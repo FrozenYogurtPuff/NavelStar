@@ -452,8 +452,8 @@ function EffectiveTimePicker({
               className={`relative block w-full rounded-xl px-3 py-2.5 text-left ${overridden && selectedId === "baseline" ? "bg-[#fff4dc]" : "hover:bg-[#faf6ef]"}`}
             >
               <span className="absolute -left-[19px] top-3 h-2.5 w-2.5 rounded-full border-2 border-[#fffdf9] bg-[#a79b8d]" />
-              <div className="text-[11px] font-medium text-[#51483e]">基线</div>
-              <div className="mt-1 text-[10px] leading-4 text-[#9b8d7d]">不绑定具体时点，逻辑上早于时间轴</div>
+              <div className="text-[11px] font-medium text-[#51483e]">初始</div>
+              <div className="mt-1 text-[10px] leading-4 text-[#9b8d7d]">不绑定具体时间点，逻辑上早于时间轴</div>
             </button>
             {work.timePoints.map((point) => (
               <button

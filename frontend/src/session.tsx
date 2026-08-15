@@ -412,7 +412,7 @@ export function useChapter() {
           id: session.timeOverride || null,
           title:
             work.timePoints.find((point) => point.id === session.timeOverride)
-              ?.title ?? "基线",
+              ?.title ?? "初始",
           source: "本轮覆盖",
         };
   return {

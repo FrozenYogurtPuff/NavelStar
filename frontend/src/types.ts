@@ -2,10 +2,28 @@ export type Surface = "write" | "plan" | "world";
 export type WorldPane = "setting" | "material";
 export type PlanPane = "tree" | "timeline";
 
+/**
+ * A point on the story timeline. `sequence` is the single ordering: it is both
+ * story order and display order. There is deliberately no second position
+ * field — segments derive their place from the points they contain.
+ */
 export type TimePoint = {
   id: string;
   title: string;
   description: string;
+  sequence: number;
+};
+
+/**
+ * A contiguous run of time points, used for grouping and folding. A segment is
+ * a stretch of time, not a moment, so it can never be chosen as a 对应时间.
+ */
+export type TimeSegment = {
+  id: string;
+  parentId: string | null;
+  title: string;
+  fromSequence: number;
+  toSequence: number;
 };
 
 export type Beat = {
@@ -40,28 +58,81 @@ export type Volume = {
   title: string;
 };
 
+/** A position in narrative order. `beatId: null` means whole-chapter granularity. */
+export type NarrativePoint = {
+  chapterId: string;
+  beatId: string | null;
+};
+
+/** A stretch of narrative. `from` equal to `to` is a single point. */
+export type NarrativeSpan = {
+  from: NarrativePoint;
+  to: NarrativePoint;
+};
+
+/**
+ * 对应正文 — one place a plan node lands. A node may hold several of these and
+ * they need not be adjacent: one trick used in five scattered chapters is one
+ * node with five refs.
+ *
+ * `timePointId` is 对应时间 for this particular place; null inherits the node's.
+ */
+export type TextRef = NarrativeSpan & {
+  id: string;
+  timePointId: string | null;
+};
+
+/**
+ * A node on a story line. There is no folder/leaf split: every node can carry
+ * body text, can hold 对应正文, and can be broken down into a child line. A
+ * node's children *are* its sub-line — sub-lines are not separate objects.
+ */
 export type PlanNode = {
   id: string;
   lineId: string;
   parentId: string | null;
+  position: number;
   title: string;
   body: string;
-  chapterIds: string[];
+  textRefs: TextRef[];
+  /** Node-level 对应时间. Still meaningful when textRefs is empty — an unwritten
+   * plan node must be placeable in story time. */
   timePointId: string | null;
 };
 
-export type PlanLine = {
+/** A top-level, author-named line. Its nodes' children form the sub-lines. */
+export type StoryLine = {
   id: string;
   title: string;
   color: string;
 };
 
-export type Concept = {
+/**
+ * Fields shared by every card whose description changes over story time.
+ * Concepts and relations use the same mechanism so the author learns it once
+ * and `project()` only exists in one place.
+ */
+export type Tensed = {
+  /** 初始 — not bound to any time point, logically earlier than all of them. */
+  description: string;
+  /** timePointId -> the whole description as of that point. */
+  snapshots: Record<string, string>;
+  existsFrom: string | null;
+  existsUntil: string | null;
+};
+
+export type Concept = Tensed & {
   id: string;
   title: string;
   type: string;
-  baseline: string;
-  snapshots: Record<string, string>;
+};
+
+export type Relation = Tensed & {
+  id: string;
+  aId: string;
+  bId: string;
+  type: string;
+  directed: boolean;
 };
 
 export type Material = {
@@ -113,9 +184,11 @@ export type Work = {
   volumes: Volume[];
   chapters: Chapter[];
   timePoints: TimePoint[];
-  lines: PlanLine[];
+  timeSegments: TimeSegment[];
+  lines: StoryLine[];
   nodes: PlanNode[];
   concepts: Concept[];
+  relations: Relation[];
   materials: Material[];
   revisions: Revision[];
   context: ContextItem[];
