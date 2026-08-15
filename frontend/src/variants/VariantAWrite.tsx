@@ -60,7 +60,21 @@ function StructureTree({
   return (
     <aside className="flex min-h-0 w-[232px] shrink-0 flex-col border-r border-[#d8cfc4] bg-[#f4f0ea] transition">
       <div
-        className={`flex items-center justify-between px-4 pb-3 pt-5 transition ${
+        className={`px-4 pt-4 transition ${
+          dimmed ? "pointer-events-none opacity-35" : ""
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => session.setSearchOpen(true)}
+          className="flex w-full items-center gap-2 rounded-lg bg-white px-3 py-2 text-left text-[11px] text-[#756b62] shadow-sm ring-1 ring-[#e3dbd2]"
+        >
+          <Glyph name="search" className="text-[16px]" />搜索全书
+          <span className="ml-auto text-[10px] text-[#b4a99e]">⌘ K</span>
+        </button>
+      </div>
+      <div
+        className={`flex items-center justify-between px-4 pb-3 pt-4 transition ${
           dimmed ? "pointer-events-none opacity-35" : ""
         }`}
       >
@@ -324,20 +338,6 @@ function StructureTree({
           }`}
         >
           <Glyph name="plus" />新建章
-        </button>
-      </div>
-      <div
-        className={`border-t border-[#d8cfc4] p-3 transition ${
-          dimmed ? "pointer-events-none opacity-35" : ""
-        }`}
-      >
-        <button
-          type="button"
-          onClick={() => session.setSearchOpen(true)}
-          className="flex w-full items-center gap-2 rounded-lg bg-white px-3 py-2 text-left text-[11px] text-[#756b62] shadow-sm ring-1 ring-[#e3dbd2]"
-        >
-          <Glyph name="search" className="text-[16px]" />搜索全书
-          <span className="ml-auto text-[10px] text-[#b4a99e]">⌘ K</span>
         </button>
       </div>
     </aside>
