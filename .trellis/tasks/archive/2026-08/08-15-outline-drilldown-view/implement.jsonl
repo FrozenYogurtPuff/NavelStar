@@ -1,0 +1,4 @@
+{"file": ".trellis/tasks/08-15-story-structure-unification/design.md", "reason": "跨子任务共享合同；P0 已落地的类型与九个 helper 的准确签名与语义"}
+{"file": ".trellis/tasks/08-15-story-structure-unification/prd.md", "reason": "产品决策，尤其「多处对应是一等公民」「未落笔节点必须能标对应时间」「任何节点都可编辑并可下钻」"}
+{"file": ".trellis/spec/frontend/type-safety.md", "reason": "派生值不落库、共享行为用交叉类型、哨兵值必须处理三条约定"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "禁止手工比较叙述位置；测试运行器与用例约定"}

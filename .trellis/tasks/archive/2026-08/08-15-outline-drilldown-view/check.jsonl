@@ -1,0 +1,3 @@
+{"file": ".trellis/tasks/08-15-outline-drilldown-view/prd.md", "reason": "12 条验收逐条核对，重点是下钻返回、逐处时间控件的出现条件、创作页第 N / M 处"}
+{"file": ".trellis/tasks/08-15-outline-drilldown-view/design.md", "reason": "核对风险表：是否有调用点仍读冻结的 work 而非 planWork；⊕ 热区是否独立；planFocusId 与 nodeId 是否互不写对方"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "前端质量与测试要求"}
