@@ -16,8 +16,11 @@ npm run dev
 
 ```bash
 npm run typecheck
+npm run test:run
 npm run build
 ```
+
+开发时 `npm run test` 进入 watch。
 
 ## 当前前端边界
 

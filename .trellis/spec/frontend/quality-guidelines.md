@@ -38,9 +38,32 @@ Questions to answer:
 
 ## Testing Requirements
 
-<!-- What level of testing is expected -->
+Runner: **vitest** (added 2026-08-15, task `08-15-frontend-test-runner`). It shares the Vite
+config — `frontend/vite.config.ts` imports `defineConfig` from `vitest/config`, so there is only
+one build pipeline. Do not add a second config file.
 
-(To be filled by the team)
+| Command | When |
+| --- | --- |
+| `npm run test` | watch mode while developing |
+| `npm run test:run` | single run — **part of the verification set, alongside `typecheck` and `build`** |
+
+Conventions:
+
+- Test files sit **next to the file under test** and end in `.test.ts` / `.test.tsx`. No
+  `__tests__/` directory tree.
+- Environment is jsdom with `@testing-library/react`; `src/test-setup.ts` registers the
+  jest-dom matchers and runs `cleanup()` after each test.
+- Import `describe` / `it` / `expect` / `vi` explicitly from `vitest`. Globals are **not**
+  enabled, so no extra type config is needed for them.
+- Pure logic in `model.ts` / `manuscript.ts` is the primary target: narrative-position ordering,
+  derived plan-node values, story-time resolution and tensed projection are all pure functions
+  and must be covered including their **refusal branches** (ambiguous input must not be guessed).
+- Component tests assert observable output — accessible role/name, `aria-hidden`, rendered text,
+  computed style. Drag and pointer-heavy interactions are still verified by manual browser
+  regression, not by testing-library.
+- Tests are excluded from the production bundle automatically because nothing in the `main.tsx`
+  entry graph imports them. Do not add them to `tsconfig` excludes — `tsc --noEmit` must keep
+  type-checking them.
 
 ---
 
