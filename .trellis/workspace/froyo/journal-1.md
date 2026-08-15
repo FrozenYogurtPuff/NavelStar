@@ -150,3 +150,36 @@ P0 只动模型与纯函数，不交付界面。`PlanNode` 去掉全部 folder /
 ### Next Steps
 
 - None - task complete
+
+
+## Session 3: Complete outline drilldown workbench
+
+**Date**: 2026-08-15
+**Task**: Complete outline drilldown workbench
+**Branch**: `main`
+
+### Summary
+
+Implemented centered drilldown node chains, precise insertion and drag reorder, confirmed subtree deletion, editable multi-place text references with manuscript navigation, derived time and range guidance, viewport-contained panels, polished hover and drag feedback, and full regression coverage.
+
+### Main Changes
+
+- Detailed change bullets were not supplied; see the summary above.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `f807b9c` | (see git log) |
+
+### Testing
+
+- Validation was not recorded for this session.
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete
