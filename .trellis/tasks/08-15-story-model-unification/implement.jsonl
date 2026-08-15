@@ -1,0 +1,4 @@
+{"file": ".trellis/tasks/08-15-story-structure-unification/design.md", "reason": "跨子任务共享类型与不变式（计划树、时间轴、当前故事时间、时态投影），本任务是这些合同的落地方"}
+{"file": ".trellis/tasks/08-15-story-structure-unification/prd.md", "reason": "产品决策清单，尤其「不存在 folder/leaf」「父节点属性取子树并集」「未落笔节点必须能标对应时间」三条不可推翻"}
+{"file": "docs/predecessor.md", "reason": "术语对齐：叙述位置 vs 故事时间、计划节点、时点快照在两个仓库中的同一含义"}
+{"file": ".trellis/spec/frontend/index.md", "reason": "前端规范索引，写码前确认当前项目约定"}

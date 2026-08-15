@@ -1,0 +1,198 @@
+# 技术设计：故事结构统一（跨子任务共享合同）
+
+本文只定义**跨子任务共享**的类型、推导规则与不变式。各子任务的内部实现写在自己的 `design.md`。
+
+## Boundaries
+
+只重构 `frontend/` 的 fixture 模型、会话状态与交互承载，不接入后端持久化。现有 A · 工作台布局、纯文本正文编辑与 `✦` 协作流继续作为界面合同。
+
+## 1 · 计划树
+
+### 类型
+
+```ts
+type StoryLine = {
+  id: string;
+  title: string;
+  color: string;
+};
+
+type NarrativePoint = {
+  chapterId: string;
+  beatId: string | null;       // null = 整章粒度
+};
+
+type TextRef = {               // UI 文案：对应正文
+  id: string;
+  from: NarrativePoint;
+  to: NarrativePoint;          // from 与 to 相等即单点
+  timePointId: string | null;  // UI 文案：对应时间；null = 继承节点级
+};
+
+type PlanNode = {
+  id: string;
+  lineId: string;              // 整棵子树同线
+  parentId: string | null;     // null = 直接挂在根线上
+  position: number;            // 同级顺序
+  title: string;
+  body: string;
+  textRefs: TextRef[];         // 可为空；多处对应是常态而非例外
+  timePointId: string | null;  // 节点级对应时间；未落笔节点唯一可存处
+};
+```
+
+**没有 `kind` 判别字段。**不存在 folder。子线不是独立对象，就是 `children(node)`。
+
+### 不变式
+
+- `lineId` 在整棵子树上一致；移动节点跨线时整棵子树一起改。
+- `position` 在同一 `(lineId, parentId)` 分组内唯一且连续。
+- `textRefs[].from` 不得晚于 `to`（按全书线性序比较）。
+- 允许 `textRefs` 为空、允许多段、允许段与段之间不相邻。
+
+### 派生量（不存储）
+
+| 派生量 | 规则 |
+| --- | --- |
+| 节点编号 | 按 `position` 递归拼接，`2`、`2.1`、`2.1.1` |
+| 父节点对应正文 | 子树全部 `textRefs` 的并集，合并相邻后输出（「第 3、7、9–12、16 章」）。节点自身有 `textRefs` 时以自身为准 |
+| 父节点对应时间 | 子树全部对应时间的最早 – 最晚区间。节点自身有 `timePointId` 时以自身为准 |
+| 某处正文的对应时间 | `TextRef.timePointId ?? node.timePointId ?? 最近有值的祖先节点` |
+
+父子不一致（手工值不覆盖子树）只产生提示，不阻止保存。
+
+### 线性序
+
+`NarrativePoint` 的比较依赖一个全书线性序：
+
+```ts
+function narrativeIndex(work: Work, point: NarrativePoint): number
+```
+
+由 `volumes → chapters → beats` 的顺序展开生成。所有区间包含判断、时序图横轴、父节点包络合并都走这一个函数，不允许各处自行比较 id。
+
+## 2 · 时间轴
+
+### 类型
+
+```ts
+type TimePoint = {
+  id: string;
+  title: string;
+  description: string;
+  sequence: number;            // 唯一顺序，即故事先后
+};
+
+type TimeSegment = {           // UI 文案：段 / 时代
+  id: string;
+  parentId: string | null;     // 可嵌套
+  title: string;
+  fromSequence: number;        // 闭区间，必须连续
+  toSequence: number;
+};
+```
+
+### 不变式
+
+- **只有一套顺序。**`sequence` 同时是显示顺序与故事顺序。不存在第二个 `position`。
+- 段是**连续区间**：段内不得跳过区间中的任何时间点。
+- 同级段之间不重叠；子段区间必须完全落在父段区间内。
+- 段**不是**可选的时间引用。所有 selector 只提供「初始」与时间点。
+- 把一个时间点拖入另一段 = 改变它的 `sequence`，归属由新 `sequence` 落在哪个区间自动得出。段不单独存归属关系。
+
+系统首项「初始」是合成值（`timePointId === null`），不属于任何段，不可删除，逻辑上早于全部时间点。
+
+### 派生量
+
+| 派生量 | 用途 |
+| --- | --- |
+| 时间点引用计数 | `{ nodes, textRefs, conceptSnapshots, relationSnapshots }`，用于列表徽章与「无引用」筛选 |
+| 段的区间标签 | 由 `fromSequence`/`toSequence` 对应的时间点标题生成 |
+
+## 3 · 当前故事时间推导
+
+创作页徽章与所有投影共用同一个函数。旧名「有效时点」全部替换。
+
+```ts
+function currentStoryTime(
+  work: Work,
+  at: NarrativePoint,
+  override?: string | null,
+): {
+  id: string | null;           // null = 初始
+  title: string;
+  tier: "override" | "explicit" | "inherited" | "carried" | "initial";
+  source: string;              // 面向作者的来源说明
+  conflicts?: string[];        // tier 落空是因为冲突时列出竞争的时间点
+}
+```
+
+四层加一个临时覆盖：
+
+| 层 | 规则 |
+| --- | --- |
+| `override` | 本轮临时覆盖，不写回作品 |
+| `explicit` | 覆盖该位置的 `TextRef.timePointId`（更精确者优先：节拍级 > 整章级）；其次是章上手工钉住的时间点 |
+| `inherited` | 上述 `TextRef` 所属节点的 `timePointId`，再沿祖先节点向上 |
+| `carried` | 沿**叙述顺序**向前，最近一个能解析出时间的位置 |
+| `initial` | 初始 |
+
+**冲突不猜。**同一位置被多个 `TextRef` 覆盖且显式时间不一致时，跳过该层继续向下，并在返回值里带上 `conflicts`，界面显示「此处有 N 处冲突标注」并允许当场选定。
+
+## 4 · 世界观时态投影
+
+```ts
+type Tensed = {
+  description: string;                     // 初始描述
+  snapshots: Record<string, string>;       // timePointId -> 该时刻起的整份描述
+  existsFrom: string | null;               // null = 自始存在
+  existsUntil: string | null;              // null = 一直存在
+};
+
+type Concept  = { id; title; type; } & Tensed;
+type Relation = { id; aId; bId; type; directed: boolean } & Tensed;
+```
+
+概念与关系**共用同一套时态机制**，投影函数只写一份：
+
+```ts
+function project(card: Tensed, timeId: string | null, points: TimePoint[]):
+  | { state: "not-yet" }        // timeId < existsFrom
+  | { state: "ended" }          // timeId > existsUntil
+  | { state: "active"; text: string; asOf: string | null }
+```
+
+`active` 时取 `sequence ≤ 当前` 的最近一份快照，没有则用初始描述；`asOf` 是该快照所属时间点，用于注入前缀。
+
+## 5 · 注入合同
+
+上下文清单构建时，每张设定 / 关系卡按 `project()` 的结果处理：
+
+| state | 清单中的呈现 | 默认是否注入 |
+| --- | --- | --- |
+| `not-yet` | 标记「此刻尚未出现」 | 否，可手工加入 |
+| `ended` | 标记「此刻已不成立」 | 否，可手工加入 |
+| `active` | 正常 | 是 |
+
+注入文本前缀：`（截至：<asOf 的标题，或「初始」>）`。
+
+计划节点进入上下文时，必须标注为**尚未在正文中发生的安排**，不得与已成立事实混排。
+
+## 6 · 术语与迁移
+
+| 旧 | 新 | 范围 |
+| --- | --- | --- |
+| 基线 | 初始 | 用户可见文案；`Concept.baseline` 字段暂留 |
+| 有效时点 | 当前故事时间 | 用户可见文案与函数名 |
+| 落点 / 锚 | 对应正文 | 用户可见文案；内部类型名 `TextRef` |
+| 时刻（节点字段） | 对应时间 | 用户可见文案 |
+| `chapterIds: string[]` | `textRefs: TextRef[]` | 模型迁移，无向后兼容包袱（仍是 fixture 阶段） |
+
+fixture 保留现有 id（`t1`–`t4`、`n1`–`n5`、`c1`–`c4`、`b1`–`b6`），新增 `sequence`、`position`、段与 `TextRef` id。
+
+## 7 · 验证策略
+
+- 类型层面：`PlanNode` 无判别字段后，folder 相关的防御性分支应在编译期全部消失。
+- `narrativeIndex` 与 `currentStoryTime` 应可脱离 UI 单独验证（含冲突分支与 `carried` 分支）。
+- 时间轴需要一份 200+ 时间点的压力 fixture，验证折叠、筛选与滚动。
+- 时序图两种模式各需一份含倒叙与多处对应的 fixture。
