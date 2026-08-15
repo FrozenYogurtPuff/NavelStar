@@ -3,7 +3,7 @@
   "name": "workspace-hierarchy-refinement",
   "title": "工作台交互与层级导航重构",
   "description": "统筹 Beat 段落交互、嵌套时间节点、故事计划文件夹树和创作侧栏导航的产品与前端重构。",
-  "status": "planning",
+  "status": "completed",
   "dev_type": null,
   "scope": "frontend",
   "package": null,
@@ -11,7 +11,7 @@
   "creator": "froyo",
   "assignee": "froyo",
   "createdAt": "2026-08-14",
-  "completedAt": null,
+  "completedAt": "2026-08-15",
   "branch": null,
   "base_branch": "main",
   "worktree_path": null,
@@ -19,12 +19,10 @@
   "pr_url": null,
   "subtasks": [],
   "children": [
-    "08-14-beat-range-focus-interactions",
-    "08-14-nested-time-nodes",
-    "08-14-plan-folder-tree-sidebar"
+    "08-14-beat-range-focus-interactions"
   ],
   "parent": null,
   "relatedFiles": [],
-  "notes": "",
+  "notes": "部分完成结项：需求 1-7、10 已交付；folder/leaf 方案（需求 8、9、11、12）作废，改由 08-15-story-structure-unification 任务树承接。详见 prd.md 结项说明。",
   "meta": {}
 }

@@ -3,7 +3,7 @@
   "name": "plan-folder-tree-sidebar",
   "title": "故事计划文件夹树与结构侧栏",
   "description": "把故事计划改为 folder/leaf 树，只允许叶节点挂章和选择，并调整创作侧栏搜索入口。",
-  "status": "planning",
+  "status": "completed",
   "dev_type": null,
   "scope": "frontend/plan-sidebar",
   "package": null,
@@ -11,7 +11,7 @@
   "creator": "froyo",
   "assignee": "froyo",
   "createdAt": "2026-08-14",
-  "completedAt": null,
+  "completedAt": "2026-08-15",
   "branch": null,
   "base_branch": "main",
   "worktree_path": null,
@@ -21,6 +21,6 @@
   "children": [],
   "parent": "08-14-workspace-hierarchy-refinement",
   "relatedFiles": [],
-  "notes": "",
+  "notes": "用户要求暂缓，改为重新规划大纲/故事线/时间轴/世界观的统一设计。",
   "meta": {}
 }

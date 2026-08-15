@@ -3,7 +3,7 @@
   "name": "nested-time-nodes",
   "title": "嵌套时间节点与有效节点选择",
   "description": "把故事时间轴改为可折叠 folder/leaf 树，分离层级与故事时间顺序，并统一初始节点和有效节点选择。",
-  "status": "planning",
+  "status": "completed",
   "dev_type": null,
   "scope": "frontend/time",
   "package": null,
@@ -11,7 +11,7 @@
   "creator": "froyo",
   "assignee": "froyo",
   "createdAt": "2026-08-14",
-  "completedAt": null,
+  "completedAt": "2026-08-15",
   "branch": null,
   "base_branch": "main",
   "worktree_path": null,
@@ -21,6 +21,6 @@
   "children": [],
   "parent": "08-14-workspace-hierarchy-refinement",
   "relatedFiles": [],
-  "notes": "",
+  "notes": "用户要求暂缓，改为重新规划大纲/故事线/时间轴/世界观的统一设计。",
   "meta": {}
 }
