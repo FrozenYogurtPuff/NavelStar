@@ -82,3 +82,71 @@
 ### Next Steps
 
 - None - task complete
+
+
+## Session 2: 统一故事结构模型（P0）
+
+**Date**: 2026-08-15
+**Task**: 统一故事结构模型（P0）
+**Branch**: `main`
+
+### Summary
+
+去掉 folder/leaf 分层，落地多处对应正文、两级对应时间、单一时间顺序与共用时态机制；测试抓到并修复 spanRange 反向区间丢槽位的 bug。
+
+### Main Changes
+
+## 交付
+
+P0 只动模型与纯函数，不交付界面。`PlanNode` 去掉全部 folder / leaf 判别；`chapterIds: string[]` 换成 `textRefs: TextRef[]`（`from → to` 叙述区间，端点为章或章内节拍，可多处不相邻，每处带可空对应时间）；`TimePoint.sequence` 成为唯一顺序；新增 `TimeSegment`（连续区间）；`Concept` 与新增的 `Relation` 通过 `Tensed` 交叉类型共用时态字段，`project()` 因此只存在一份。
+
+交给 P1–P4 的九个 helper 已稳定：`narrativeIndex` · `spanRange` · `spanCovers` · `nodeNumber` · `derivedTextRefs` · `derivedTimeRange` · `timeAt` · `project` · `planNodesForChapter`。
+
+## 测试抓到的真 bug
+
+`spanRange` 最初按「`from` 取区间起点、`to` 取区间终点」解析。端点写反时（`c4 → c2`）得到 `[4, 9]`，丢掉了 c2 自己的整章槽位——于是一个整章区间会覆盖不到该章本身，只覆盖它的节拍。改成**两端各自展开成完整槽位区间再取并集**，结果与端点书写顺序无关。
+
+这条已写进 `.trellis/spec/frontend/quality-guidelines.md` 的禁用模式：不允许任何地方手工比较叙述位置，一律走 `narrativeIndex` / `spanRange` / `spanCovers`。手写比较不会被任何测试覆盖到，这次是因为有专门的反向区间用例才暴露。
+
+## 相对 design.md 的三处偏离（已回写设计文档）
+
+1. `Concept.baseline` 立即改名为 `Tensed.description`，而非原定「暂留」。`Tensed` 要被概念与关系共用，留一个只对概念成立的旧名会让共享类型说不通；当前无持久化，改名零成本。
+2. `derivedTextRefs` 返回 `{ derived, spans }`，而非带逐项 `derived` 标记的 `TextRef[]`。「值是自己填的还是推出来的」本来就是节点级判断。
+3. `timeAt(work, node, ref)` 而非 `timeAt(work, textRef)`。后者需要扫全表反查属主节点，显式传参更诚实。
+
+另有 `PlanLine` → `StoryLine`，按设计文档统一命名。
+
+## 一处刻意没做
+
+「有效时点」没有改名为「当前故事时间」。新名字承诺的是四层推导规则，而那属于 P2；规则没到位就改标签会误导读者。`effectiveTime` 保留旧的三步行为并留了 `// P2` 标记。「基线 → 初始」是纯改名、无语义变化，活代码里已改完。
+
+## 浏览器回归
+
+三层嵌套 `1 → 1.1 → 1.1.1` 渲染正确，中间层 `1.1` 有自己的正文和对应正文——证明它不是空壳。五处对应渲染为「第一章·名册、第二章·旧档、第三章–第四章、第六章、第八章」，详情面板逐处编号并显示各自时间，第 5 处显示「结案前夜 ⟨继承⟩」。单处对应的节点只显示「对应时间」、无逐处控件，渐进披露按设计生效。未落笔节点显示「结案前夜 / 尚未对应正文」。全程无 console 报错。
+
+## 遗留
+
+- `VariantA.tsx` 里 `ChapterRail` / `TimeBadge` / `ManuscriptCanvas` / `CollaborationRail` / `HistorySheet` 五个组件已被 `WriteSurface` 取代、无人渲染，仍带旧文案。`noUnusedLocals: false` 所以编译器不报。下一步清理。
+- 世界观页 `textarea` 用 `defaultValue`，切换时间点不刷新正文。原型既有限制，P4 重做该页时处理。
+- dev server 只绑在 `[::1]:5173`，`127.0.0.1:5173` 连不上。Vite 默认 `host: localhost` 在本机的解析结果，需要时在 `vite.config.ts` 显式设 `host`。
+- 下一步：清死代码，然后 P1 `08-15-outline-drilldown-view`（需先补 design.md 与 implement.md）。
+
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `772c70e` | (see git log) |
+| `c0c6cca` | (see git log) |
+
+### Testing
+
+- Validation was not recorded for this session.
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete

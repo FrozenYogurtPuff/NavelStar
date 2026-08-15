@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 1
+- **Total Sessions**: 2
 - **Last Active**: 2026-08-15
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~84 | Active |
+| `journal-1.md` | ~152 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 2 | 2026-08-15 | 统一故事结构模型（P0） | `772c70e`, `c0c6cca` | `main` |
 | 1 | 2026-08-15 | 统一大纲 · 时间轴 · 世界观的故事结构方案 | `b755373`, `13bc591`, `4fe7a25`, `21ffdb2`, `036f69f`, `9689a07` | `main` |
 <!-- @@@/auto:session-history -->
 
