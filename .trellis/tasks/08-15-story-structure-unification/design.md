@@ -52,24 +52,40 @@ type PlanNode = {
 
 ### 派生量（不存储）
 
-| 派生量 | 规则 |
-| --- | --- |
-| 节点编号 | 按 `position` 递归拼接，`2`、`2.1`、`2.1.1` |
-| 父节点对应正文 | 子树全部 `textRefs` 的并集，合并相邻后输出（「第 3、7、9–12、16 章」）。节点自身有 `textRefs` 时以自身为准 |
-| 父节点对应时间 | 子树全部对应时间的最早 – 最晚区间。节点自身有 `timePointId` 时以自身为准 |
-| 某处正文的对应时间 | `TextRef.timePointId ?? node.timePointId ?? 最近有值的祖先节点` |
+| 派生量 | 函数 | 规则 |
+| --- | --- | --- |
+| 节点编号 | `nodeNumber(work, nodeId)` | 按 `position` 递归拼接，`2`、`2.1`、`2.1.1` |
+| 父节点对应正文 | `derivedTextRefs(work, nodeId)` | 子树全部 `textRefs` 的并集，合并相邻后输出（「第 3、7、9–12、16 章」）。节点自身有 `textRefs` 时以自身为准 |
+| 父节点对应时间 | `derivedTimeRange(work, nodeId)` | 子树全部对应时间的最早 – 最晚区间。节点自身有 `timePointId` 时以自身为准 |
+| 某处正文的对应时间 | `timeAt(work, node, ref)` | `TextRef.timePointId ?? node.timePointId ?? 最近有值的祖先节点` |
 
 父子不一致（手工值不覆盖子树）只产生提示，不阻止保存。
+
+派生结果都带一个 `derived` 布尔，供界面决定是否灰显：
+
+```ts
+type ResolvedSpans     = { derived: boolean; spans: NarrativeSpan[] };
+type ResolvedTimeRange = { derived: boolean; from: string; to: string };
+```
+
+标记放在整个结果上而不是逐项，因为「这个节点的值是自己填的还是推出来的」本来就是节点级判断。
 
 ### 线性序
 
 `NarrativePoint` 的比较依赖一个全书线性序：
 
 ```ts
-function narrativeIndex(work: Work, point: NarrativePoint): number
+function narrativeIndex(work: Work, point: NarrativePoint): number   // -1 = 已失效
+function spanRange(work: Work, span: NarrativeSpan): [number, number] | null
+function spanCovers(work: Work, span: NarrativeSpan, point: NarrativePoint): boolean
 ```
 
-由 `volumes → chapters → beats` 的顺序展开生成。所有区间包含判断、时序图横轴、父节点包络合并都走这一个函数，不允许各处自行比较 id。
+由 `volumes → chapters → beats` 的顺序展开生成；不属于任何已知卷的章追加在最后，保证序是全序且确定。所有区间包含判断、时序图横轴、父节点包络合并都走这一组函数，不允许各处自行比较 id。
+
+`spanRange` **两端各自展开再取并集**，不是「`from` 取起点、`to` 取终点」：
+
+- 整章端点展开为该章的完整槽位区间，因此「节点对应第三章」自动覆盖第三章的每个节拍；
+- 端点写反时结果与写正相同（早期实现按 from/to 固定取端，反向区间会丢掉一端的整章槽位，已由测试捕获）。
 
 ## 2 · 时间轴
 
@@ -164,6 +180,8 @@ function project(card: Tensed, timeId: string | null, points: TimePoint[]):
 
 `active` 时取 `sequence ≤ 当前` 的最近一份快照，没有则用初始描述；`asOf` 是该快照所属时间点，用于注入前缀。
 
+约定：**「初始」（`timeId === null`）早于一切具名时间点**，因此 `existsFrom` 非空的卡在初始下判为 `not-yet`。指向已删除时间点的快照被忽略而不是报错——时间点删除会连带清快照，孤儿快照只可能是脏数据。
+
 ## 5 · 注入合同
 
 上下文清单构建时，每张设定 / 关系卡按 `project()` 的结果处理：
@@ -182,11 +200,12 @@ function project(card: Tensed, timeId: string | null, points: TimePoint[]):
 
 | 旧 | 新 | 范围 |
 | --- | --- | --- |
-| 基线 | 初始 | 用户可见文案；`Concept.baseline` 字段暂留 |
-| 有效时点 | 当前故事时间 | 用户可见文案与函数名 |
+| 基线 | 初始 | 用户可见文案。字段一并改名 `Concept.baseline` → `Tensed.description`：`Tensed` 要被概念与关系共用，留一个只对概念成立的旧名会让共享类型说不通，而当前还没有持久化，改名无成本 |
+| 有效时点 | 当前故事时间 | 函数与文案一起改，**在 P2 交付四层推导时**。P0 不提前改标签——新名字承诺的是新规则，规则没到位就改名会误导 |
 | 落点 / 锚 | 对应正文 | 用户可见文案；内部类型名 `TextRef` |
-| 时刻（节点字段） | 对应时间 | 用户可见文案 |
+| 时刻（节点字段） | 对应时间 | 用户可见文案。节点有 ≥2 处对应正文时，节点级字段显示为「默认对应时间」 |
 | `chapterIds: string[]` | `textRefs: TextRef[]` | 模型迁移，无向后兼容包袱（仍是 fixture 阶段） |
+| `PlanLine` | `StoryLine` | 类型名统一，避免与「计划节点」混读 |
 
 fixture 保留现有 id（`t1`–`t4`、`n1`–`n5`、`c1`–`c4`、`b1`–`b6`），新增 `sequence`、`position`、段与 `TextRef` id。
 

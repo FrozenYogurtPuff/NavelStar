@@ -22,9 +22,17 @@ Questions to answer:
 
 ## Forbidden Patterns
 
-<!-- Patterns that should never be used and why -->
+**Never compare narrative positions by hand.** Do not index into
+`work.chapters`, compare chapter ids, or assume beats are ordered by array
+position. Go through `narrativeIndex` / `spanRange` / `spanCovers` in
+`model.ts`, which flatten volumes → chapters → beats into one total order.
 
-(To be filled by the team)
+Why it matters: a span's two endpoints must each be expanded before comparing.
+An early version resolved the range as "start of `from`, end of `to`", which
+silently dropped a chapter's own slot when the author wrote the endpoints
+backwards — a whole-chapter span then failed to cover that chapter. The unit
+test for reversed spans caught it; hand-rolled comparisons elsewhere would not
+have been caught at all.
 
 ---
 

@@ -3,7 +3,7 @@
   "name": "story-model-unification",
   "title": "统一故事结构模型",
   "description": "P0：删除 folder/leaf 二分，引入多段对应正文、锚级对应时间、自动编号与父节点并集推导。",
-  "status": "planning",
+  "status": "in_progress",
   "dev_type": null,
   "scope": null,
   "package": null,
