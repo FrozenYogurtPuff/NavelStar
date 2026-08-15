@@ -11,21 +11,34 @@ import {
   alignBeatRangesToParagraphs,
   remapBeatRangesAfterTextChange,
 } from "./manuscript";
-import { chapterOf, effectiveTime } from "./model";
+import {
+  chapterOf,
+  effectiveTime,
+  insertNodeAt,
+  moveSiblingNode,
+  removeNodeSubtree,
+} from "./model";
 import type {
   Beat,
   BeatRangeUpdate,
   BeatTextRange,
   ContextItem,
+  NarrativePoint,
+  NarrativeSpan,
+  PlanNode,
   PlanPane,
   Surface,
+  TextRef,
+  Work,
   WorldPane,
+  WritingTarget,
 } from "./types";
 
 export type Session = {
   surface: Surface;
   chapterId: string;
   beatId: string | null;
+  writingTarget: WritingTarget | null;
   paragraph: number | null;
   planPane: PlanPane;
   lineId: string;
@@ -41,6 +54,8 @@ export type Session = {
   searchOpen: boolean;
   compose: string;
   drafts: Record<string, string>;
+  planWork: Work;
+  planFocusId: string | null;
   beatsByChapter: Record<string, Beat[]>;
   beatRanges: Record<string, BeatTextRange | null>;
   beatColors: Record<string, string>;
@@ -48,6 +63,8 @@ export type Session = {
   setSurface: (surface: Surface) => void;
   setChapterId: (id: string) => void;
   setBeatId: (id: string | null) => void;
+  openWritingAt: (point: NarrativePoint) => void;
+  clearWritingTarget: () => void;
   setParagraph: (index: number | null) => void;
   setPlanPane: (pane: PlanPane) => void;
   setLineId: (id: string) => void;
@@ -62,6 +79,15 @@ export type Session = {
   setHistoryOpen: (open: boolean) => void;
   setSearchOpen: (open: boolean) => void;
   setCompose: (text: string) => void;
+  setPlanFocus: (id: string | null) => void;
+  insertPlanNode: (lineId: string, parentId: string | null, position: number) => string;
+  ensureChildAndDrill: (nodeId: string) => string;
+  reorderPlanNode: (nodeId: string, targetSlot: number) => void;
+  deletePlanNode: (nodeId: string) => void;
+  updateNode: (nodeId: string, patch: Partial<Pick<PlanNode, "title" | "body" | "timePointId">>) => void;
+  addTextRef: (nodeId: string, span: NarrativeSpan) => string;
+  updateTextRef: (nodeId: string, refId: string, patch: Partial<Pick<TextRef, "from" | "to" | "timePointId">>) => void;
+  removeTextRef: (nodeId: string, refId: string) => void;
   setDraftText: (chapterId: string, text: string) => void;
   setBeatRanges: (updates: readonly BeatRangeUpdate[]) => void;
   addBeat: (chapterId: string, title: string) => string | null;
@@ -83,10 +109,18 @@ const DEFAULT_BEAT_COLORS = [
   "#6b9e3a",
 ] as const;
 
-export function SessionProvider({ children }: { children: ReactNode }) {
-  const [surface, setSurface] = useState<Surface>("write");
+export function SessionProvider({
+  children,
+  initialSurface = "write",
+}: {
+  children: ReactNode;
+  initialSurface?: Surface;
+}) {
+  const [surface, setSurface] = useState<Surface>(initialSurface);
   const [chapterId, setChapterId] = useState("c3");
   const [beatId, setBeatId] = useState<string | null>(null);
+  const [writingTarget, setWritingTarget] = useState<WritingTarget | null>(null);
+  const writingTargetSequenceRef = useRef(0);
   const [paragraph, setParagraph] = useState<number | null>(1);
   const [planPane, setPlanPane] = useState<PlanPane>("tree");
   const [lineId, setLineId] = useState("l1");
@@ -104,6 +138,22 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     "这一段只写他认得纸，不要写成回忆杀。",
   );
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [nodes, setNodesState] = useState<PlanNode[]>(() =>
+    work.nodes.map((node) => ({
+      ...node,
+      textRefs: node.textRefs.map((ref) => ({
+        ...ref,
+        from: { ...ref.from },
+        to: { ...ref.to },
+      })),
+    })),
+  );
+  const nodesRef = useRef(nodes);
+  const [planFocusId, setPlanFocusId] = useState<string | null>(null);
+  const planNodeSequenceRef = useRef(work.nodes.length);
+  const textRefSequenceRef = useRef(
+    work.nodes.reduce((count, node) => count + node.textRefs.length, 0),
+  );
   const draftsRef = useRef<Record<string, string>>({});
   const [beatsByChapter, setBeatsByChapter] = useState<Record<string, Beat[]>>(
     () =>
@@ -169,15 +219,150 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   );
 
   const beatRangesRef = useRef(beatRanges);
+  nodesRef.current = nodes;
   beatsByChapterRef.current = beatsByChapter;
   beatTailFollowingRef.current = beatTailFollowing;
   beatRangesRef.current = beatRanges;
+
+  const planWork = useMemo<Work>(
+    () => ({
+      ...work,
+      nodes,
+      chapters: work.chapters.map((chapter) => ({
+        ...chapter,
+        beats: beatsByChapter[chapter.id] ?? chapter.beats,
+      })),
+    }),
+    [nodes, beatsByChapter],
+  );
+
+  const setPlanNodes = (next: PlanNode[]) => {
+    nodesRef.current = next;
+    setNodesState(next);
+  };
+
+  const insertPlanNode = (
+    targetLineId: string,
+    parentId: string | null,
+    position: number,
+  ): string => {
+    const id = `n${++planNodeSequenceRef.current}`;
+    const nextNode: PlanNode = {
+      id,
+      lineId: targetLineId,
+      parentId,
+      position,
+      title: "新节点",
+      body: "",
+      textRefs: [],
+      timePointId: null,
+    };
+    setPlanNodes(insertNodeAt(nodesRef.current, nextNode, position));
+    setNodeId(id);
+    return id;
+  };
+
+  const ensureChildAndDrill = (targetNodeId: string): string => {
+    const target = nodesRef.current.find((node) => node.id === targetNodeId);
+    if (!target) return "";
+    const childNodes = nodesRef.current
+      .filter((node) => node.parentId === targetNodeId && node.lineId === target.lineId)
+      .sort((a, b) => a.position - b.position);
+    if (childNodes.length === 0) {
+      const childId = insertPlanNode(target.lineId, targetNodeId, 0);
+      setPlanFocusId(targetNodeId);
+      return childId;
+    }
+    setPlanFocusId(targetNodeId);
+    setNodeId(childNodes[0].id);
+    return childNodes[0].id;
+  };
+
+  const deletePlanNode = (targetNodeId: string) => {
+    const target = nodesRef.current.find((node) => node.id === targetNodeId);
+    if (!target) return;
+    const siblings = nodesRef.current
+      .filter(
+        (node) =>
+          node.lineId === target.lineId && node.parentId === target.parentId,
+      )
+      .sort((a, b) => a.position - b.position);
+    const targetIndex = siblings.findIndex((node) => node.id === targetNodeId);
+    const fallback = siblings[targetIndex + 1] ?? siblings[targetIndex - 1];
+    const result = removeNodeSubtree(nodesRef.current, targetNodeId);
+    setPlanNodes(result.nodes);
+    setNodeId((current) =>
+      current !== null && result.removedIds.has(current)
+        ? (fallback?.id ?? target.parentId)
+        : current,
+    );
+    setPlanFocusId((current) => {
+      if (current === null) return null;
+      if (result.removedIds.has(current)) return target.parentId;
+      if (result.nodes.some((node) => node.parentId === current)) return current;
+      return result.nodes.find((node) => node.id === current)?.parentId ?? null;
+    });
+  };
+
+  const updateNode = (
+    targetNodeId: string,
+    patch: Partial<Pick<PlanNode, "title" | "body" | "timePointId">>,
+  ) => {
+    setPlanNodes(
+      nodesRef.current.map((node) =>
+        node.id === targetNodeId ? { ...node, ...patch } : node,
+      ),
+    );
+  };
+
+  const addTextRef = (targetNodeId: string, span: NarrativeSpan): string => {
+    const id = `ref-${targetNodeId}-${++textRefSequenceRef.current}`;
+    const nextRef: TextRef = { ...span, id, timePointId: null };
+    setPlanNodes(
+      nodesRef.current.map((node) =>
+        node.id === targetNodeId
+          ? { ...node, textRefs: [...node.textRefs, nextRef] }
+          : node,
+      ),
+    );
+    return id;
+  };
+
+  const updateTextRef = (
+    targetNodeId: string,
+    refId: string,
+    patch: Partial<Pick<TextRef, "from" | "to" | "timePointId">>,
+  ) => {
+    setPlanNodes(
+      nodesRef.current.map((node) =>
+        node.id === targetNodeId
+          ? {
+              ...node,
+              textRefs: node.textRefs.map((ref) =>
+                ref.id === refId ? { ...ref, ...patch } : ref,
+              ),
+            }
+          : node,
+      ),
+    );
+  };
+
+  const removeTextRef = (targetNodeId: string, refId: string) => {
+    setPlanNodes(
+      nodesRef.current.map((node) =>
+        node.id === targetNodeId
+          ? { ...node, textRefs: node.textRefs.filter((ref) => ref.id !== refId) }
+          : node,
+      ),
+    );
+  };
 
   const value = useMemo<Session>(
     () => ({
       surface,
       chapterId,
       beatId,
+      writingTarget,
       paragraph,
       planPane,
       lineId,
@@ -193,6 +378,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       searchOpen,
       compose,
       drafts,
+      planWork,
+      planFocusId,
       beatsByChapter,
       beatRanges,
       beatColors,
@@ -200,6 +387,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setSurface,
       setChapterId,
       setBeatId,
+      openWritingAt: (point) => {
+        setChapterId(point.chapterId);
+        setBeatId(null);
+        setParagraph(null);
+        setWritingTarget({
+          ...point,
+          requestId: ++writingTargetSequenceRef.current,
+        });
+        setSurface("write");
+      },
+      clearWritingTarget: () => setWritingTarget(null),
       setParagraph,
       setPlanPane,
       setLineId,
@@ -219,6 +417,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setHistoryOpen,
       setSearchOpen,
       setCompose,
+      setPlanFocus: setPlanFocusId,
+      insertPlanNode,
+      ensureChildAndDrill,
+      reorderPlanNode: (targetNodeId, targetSlot) =>
+        setPlanNodes(moveSiblingNode(nodesRef.current, targetNodeId, targetSlot)),
+      deletePlanNode,
+      updateNode,
+      addTextRef,
+      updateTextRef,
+      removeTextRef,
       setDraftText: (targetChapterId, text) => {
         const chapter = work.chapters.find(
           (item) => item.id === targetChapterId,
@@ -364,6 +572,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       surface,
       chapterId,
       beatId,
+      writingTarget,
       paragraph,
       planPane,
       lineId,
@@ -379,6 +588,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       searchOpen,
       compose,
       drafts,
+      planWork,
+      planFocusId,
       beatsByChapter,
       beatRanges,
       beatColors,
@@ -399,19 +610,19 @@ export function useSession(): Session {
 
 export function useChapter() {
   const session = useSession();
-  const fixtureChapter = chapterOf(work, session.chapterId);
+  const fixtureChapter = chapterOf(session.planWork, session.chapterId);
   const chapter = {
     ...fixtureChapter,
     beats: session.beatsByChapter[fixtureChapter.id] ?? fixtureChapter.beats,
   };
-  const derived = effectiveTime(work, chapter);
+  const derived = effectiveTime(session.planWork, chapter);
   const time =
     session.timeOverride === null
       ? derived
       : {
           id: session.timeOverride || null,
           title:
-            work.timePoints.find((point) => point.id === session.timeOverride)
+            session.planWork.timePoints.find((point) => point.id === session.timeOverride)
               ?.title ?? "初始",
           source: "本轮覆盖",
         };

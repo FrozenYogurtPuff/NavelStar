@@ -19,6 +19,25 @@ body {
   text-rendering: optimizeLegibility;
 }
 
+@keyframes outline-drag-float {
+  from {
+    transform: translateY(-1px) rotate(-1deg) scale(0.98);
+  }
+  to {
+    transform: translateY(2px) rotate(1deg) scale(1);
+  }
+}
+
+@keyframes outline-drop-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
 button,
 textarea,
 input,

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { work } from "../fixture";
 import { manuscriptCharacterCount } from "../manuscript";
-import { timeTitle } from "../model";
+import { planNodesAt, refOrdinalAt, timeTitle } from "../model";
 import { useChapter, useSession } from "../session";
 import type { ContextItem } from "../types";
 import {
@@ -625,8 +625,11 @@ function MarginPanel({
   dimmed?: boolean;
 }) {
   const session = useSession();
+  const { chapter } = useChapter();
   const [tab, setTab] = useState<"context" | "thread">("context");
   const included = session.context.filter((item) => item.included).length;
+  const referencePoint = { chapterId: chapter.id, beatId: session.beatId };
+  const planHits = planNodesAt(session.planWork, referencePoint);
   return (
     <aside
       className={`flex min-h-0 w-[316px] shrink-0 flex-col border-l border-[#d8cfc4] bg-[#f7f4ef] transition ${
@@ -677,6 +680,34 @@ function MarginPanel({
             <div className="mb-3 rounded-xl border border-[#e4d9cb] bg-[#fffaf1] p-3 text-[10px] leading-5 text-[#8c7860]">
               自动匹配是本轮工作集建议，不会永久钉选。发送前仍可逐项剔除。
             </div>
+            {planHits.length > 0 && (
+              <div className="mb-3 rounded-xl border border-[#ded4c9] bg-white p-3">
+                <div className="mb-2 text-[10px] font-semibold tracking-[0.08em] text-[#9a8d81]">本处的计划</div>
+                <div className="space-y-1.5">
+                  {planHits.map((node) => {
+                    const ordinal = refOrdinalAt(session.planWork, node, referencePoint);
+                    return (
+                      <button
+                        key={node.id}
+                        type="button"
+                        onClick={() => {
+                          session.setSurface("plan");
+                          session.setLineId(node.lineId);
+                          session.setPlanFocus(node.parentId);
+                          session.setNodeId(node.id);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left hover:bg-[#f7f1e8]"
+                      >
+                        <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: session.planWork.lines.find((line) => line.id === node.lineId)?.color ?? "#999" }} />
+                        <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-[#514840]">{node.title}</span>
+                        {ordinal && ordinal.total > 1 && <span className="shrink-0 text-[10px] text-[#a0958a]">第 {ordinal.index} / {ordinal.total} 处</span>}
+                        <Glyph name="arrow" className="text-[#bdb1a5]" />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
             {session.context.map((item) => (
               <ContextItemRow
                 key={item.id}
@@ -970,6 +1001,12 @@ export function WriteSurface() {
           resetSelectionToken={resetSelectionToken}
           beatBands={beatBands}
           initialBeatSelection={initialBeatSelection}
+          writingTarget={
+            session.writingTarget?.chapterId === chapter.id
+              ? session.writingTarget
+              : null
+          }
+          onWritingTargetHandled={session.clearWritingTarget}
           onTextChange={(next) => session.setDraftText(chapter.id, next)}
           onBeatRangesDraft={(updates) => session.setBeatRanges(updates)}
           onBeatRangesCommit={(updates, reason, activeBeatId) => {

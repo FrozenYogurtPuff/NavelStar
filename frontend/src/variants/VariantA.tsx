@@ -1,18 +1,23 @@
-import { useState } from "react";
+import { Fragment, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { work } from "../fixture";
 import {
+  ancestorsOf,
   childrenOf,
   conceptText,
   derivedTextRefs,
   derivedTimeRange,
+  nodeById,
   nodeNumber,
   rootNodesOf,
   spanLabel,
+  subtreeOutsideOwn,
+  subtreeTimeDiffersFromOwn,
   timeAt,
   timeTitle,
 } from "../model";
 import { useSession } from "../session";
-import type { PlanNode, Surface } from "../types";
+import type { NarrativeSpan, PlanNode, Surface, Work } from "../types";
 import { Glyph, Kicker, Rule, Tag, TinyButton } from "../ui";
 import { WriteSurface } from "./VariantAWrite";
 
@@ -80,30 +85,341 @@ function WriteWorkbench() {
 
 function PlanHeader() {
   const session = useSession();
-  return <div className="flex items-end justify-between border-b border-[#d8cfc4] bg-[#fbfaf7] px-8 pb-4 pt-7"><div><Kicker className="text-[#a0958a]">还没有写进正文的安排</Kicker><h1 className="mt-2 font-serif text-[30px] font-semibold text-[#2d3733]">故事计划</h1><p className="mt-1 text-[11px] text-[#958a80]">用线和节点安排将要发生的事；时间轴只记录故事世界里的先后。</p></div><div className="flex items-center gap-2"><button type="button" onClick={() => session.setPlanPane("tree")} className={`rounded-lg px-3 py-2 text-[11px] ${session.planPane === "tree" ? "bg-[#172c2a] text-[#f6e7b0]" : "border border-[#d8cfc4] bg-white text-[#756b62]"}`}>节点树</button><button type="button" onClick={() => session.setPlanPane("timeline")} className={`rounded-lg px-3 py-2 text-[11px] ${session.planPane === "timeline" ? "bg-[#172c2a] text-[#f6e7b0]" : "border border-[#d8cfc4] bg-white text-[#756b62]"}`}><Glyph name="clock" />时间轴</button><button type="button" className="rounded-lg border border-[#d8cfc4] bg-white px-3 py-2 text-[11px] text-[#756b62]"><Glyph name="plus" />新建节点</button></div></div>;
+  return (
+    <div className="flex shrink-0 items-end justify-between border-b border-[#d8cfc4] bg-[#fbfaf7] px-7 pb-4 pt-5">
+      <div>
+        <Kicker className="text-[#a0958a]">还没有写进正文的安排</Kicker>
+        <h1 className="mt-2 font-serif text-[28px] font-semibold tracking-tight text-[#2d3733]">故事计划</h1>
+        <p className="mt-1 text-[11px] text-[#958a80]">用线和节点安排将要发生的事；时间轴只记录故事世界里的先后。</p>
+      </div>
+      <div className="flex items-center gap-1 rounded-xl bg-[#eee9e2] p-1">
+        <button type="button" onClick={() => session.setPlanPane("tree")} className={`rounded-lg px-3 py-2 text-[11px] transition ${session.planPane === "tree" ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "text-[#756b62] hover:bg-white/75"}`}>节点树</button>
+        <button type="button" onClick={() => session.setPlanPane("timeline")} className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-[11px] transition ${session.planPane === "timeline" ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "text-[#756b62] hover:bg-white/75"}`}><Glyph name="clock" />时间轴</button>
+      </div>
+    </div>
+  );
 }
 
-function NodeTree({ node, depth = 0 }: { node: PlanNode; depth?: number }) {
+function outlineTimeLabel(currentWork: Work, node: PlanNode): string {
+  const range = derivedTimeRange(currentWork, node.id);
+  if (!range) return "未指定";
+  return range.from === range.to
+    ? timeTitle(currentWork, range.from)
+    : `${timeTitle(currentWork, range.from)} – ${timeTitle(currentWork, range.to)}`;
+}
+
+function NodeTree({
+  node,
+  depth = 0,
+  onSelect,
+}: {
+  node: PlanNode;
+  depth?: number;
+  onSelect: (node: PlanNode) => void;
+}) {
   const session = useSession();
-  const children = childrenOf(work, node);
-  const refs = derivedTextRefs(work, node.id);
-  const range = derivedTimeRange(work, node.id);
-  const timeLabel = range
-    ? range.from === range.to
-      ? timeTitle(work, range.from)
-      : `${timeTitle(work, range.from)} – ${timeTitle(work, range.to)}`
-    : "未指定";
-  return <div className="relative" style={{ marginLeft: depth * 22 }}><button type="button" onClick={() => session.setNodeId(node.id)} className={`group mb-2 flex w-full items-start gap-3 rounded-xl border p-3 text-left ${session.nodeId === node.id ? "border-[#dcb668] bg-[#fff8e8] shadow-sm" : "border-[#e4ddd5] bg-white hover:border-[#cabba9]"}`}><span className="mt-1.5 h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: work.lines.find((line) => line.id === node.lineId)?.color ?? "#999" }} /><span className="min-w-0 flex-1"><span className="block text-[13px] font-medium text-[#403a35]"><span className="mr-1.5 text-[#a29487]">{nodeNumber(work, node.id)}</span>{node.title}</span><span className="mt-1 block line-clamp-1 text-[11px] text-[#978c82]">{node.body}</span><span className="mt-2 flex items-center gap-2 text-[10px] text-[#a29487]"><Tag tone="paper" className={range?.derived ? "opacity-55" : ""}>{timeLabel}</Tag>{refs.spans.length > 0 && <span className={refs.derived ? "opacity-55" : ""}>{refs.spans.map((span) => spanLabel(work, span)).join("、")}</span>}{refs.spans.length === 0 && <span className="opacity-55">尚未对应正文</span>}</span></span><Glyph name="more" className="text-[#b6aa9f]" /></button>{children.map((child) => <NodeTree key={child.id} node={child} depth={depth + 1} />)}</div>;
+  const currentWork = session.planWork;
+  const children = childrenOf(currentWork, node);
+  const refs = derivedTextRefs(currentWork, node.id);
+  return (
+    <div className="relative" style={{ marginLeft: Math.min(depth, 3) * 16 }}>
+      <button
+        type="button"
+        onClick={() => onSelect(node)}
+        className={`group mb-2.5 flex w-full items-start gap-3 rounded-xl border p-3.5 text-left transition ${session.nodeId === node.id ? "border-[#d7ad5c] bg-[#fff8e8] shadow-[0_5px_16px_rgba(142,100,35,0.1)]" : "border-[#e4ddd5] bg-[#fffdf9] hover:border-[#cabba9] hover:shadow-sm"}`}
+      >
+        <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: currentWork.lines.find((line) => line.id === node.lineId)?.color ?? "#999" }} />
+        <span className="min-w-0 flex-1">
+          <span className="block text-[13px] font-medium text-[#403a35]"><span className="mr-1.5 text-[#a29487]">{nodeNumber(currentWork, node.id)}</span>{node.title}</span>
+          <span className="mt-1 block line-clamp-1 text-[11px] text-[#978c82]">{node.body || "未写正文"}</span>
+          <span className="mt-2 flex items-center gap-2 text-[10px] text-[#a0958a]"><Tag tone="paper" className={derivedTimeRange(currentWork, node.id)?.derived ? "opacity-55" : ""}>{outlineTimeLabel(currentWork, node)}</Tag>{refs.spans.length > 0 ? <span className={refs.derived ? "opacity-55" : ""}>{refs.spans.map((span) => spanLabel(currentWork, span)).join("、")}</span> : <span className="opacity-55">尚未对应正文</span>}</span>
+        </span>
+        {children.length > 0 && <span className="mt-1 text-[11px] text-[#a0958a]">↓</span>}
+      </button>
+      {children.map((child) => <NodeTree key={child.id} node={child} depth={depth + 1} onSelect={onSelect} />)}
+    </div>
+  );
+}
+
+function PlanBreadcrumb({
+  currentWork,
+  lineId,
+  focusNode,
+  onLine,
+  onNode,
+}: {
+  currentWork: Work;
+  lineId: string;
+  focusNode?: PlanNode;
+  onLine: () => void;
+  onNode: (node: PlanNode) => void;
+}) {
+  const line = currentWork.lines.find((item) => item.id === lineId);
+  const ancestors = focusNode ? [...ancestorsOf(currentWork, focusNode).reverse(), focusNode] : [];
+  return (
+    <div className="mb-4 flex flex-wrap items-center gap-1 text-[11px] text-[#8f8479]">
+      <button type="button" onClick={onLine} className="font-medium text-[#655a51] hover:text-[#9a5a00]">{line?.title ?? "故事线"}</button>
+      {ancestors.map((ancestor) => <span key={ancestor.id} className="flex items-center gap-1"><span className="text-[#c1b5a9]">/</span><button type="button" onClick={() => onNode(ancestor)} className="hover:text-[#9a5a00]">{nodeNumber(currentWork, ancestor.id)} {ancestor.title}</button></span>)}
+    </div>
+  );
+}
+
+function InsertSlot({
+  position,
+  active,
+  edge = false,
+  onInsert,
+  onDragOver,
+  onDrop,
+}: {
+  position: number;
+  active: boolean;
+  edge?: boolean;
+  onInsert: () => void;
+  onDragOver: () => void;
+  onDrop: (nodeId: string) => void;
+}) {
+  return (
+    <div className={`group relative flex ${edge ? "w-10 min-w-10 flex-none" : "w-[88px] min-w-[88px] flex-none"} items-center justify-center self-stretch`} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; onDragOver(); }} onDrop={(event) => { event.preventDefault(); const nodeId = event.dataTransfer.getData("text/plain"); if (nodeId) onDrop(nodeId); }}>
+      <span className={`absolute inset-x-0 top-1/2 h-px bg-[#d4c6b8] transition ${active ? "bg-[#b87819] animate-[outline-drop-pulse_900ms_ease-in-out_infinite]" : "group-hover:bg-[#b87819]"}`} />
+      <button type="button" aria-label={`在第 ${position + 1} 个位置插入节点`} onClick={onInsert} className={`relative z-10 grid h-6 w-6 place-items-center rounded-full border text-[15px] transition ${active ? "border-[#b87819] bg-[#fff8e8] text-[#9a5a00] opacity-100" : "border-[#d8cfc4] bg-[#f7f3ee] text-[#b8aa9c] opacity-0 group-hover:opacity-100"}`}>+</button>
+    </div>
+  );
+}
+
+function ChainConnector() {
+  return (
+    <div aria-hidden="true" className="relative w-[88px] min-w-[88px] flex-none self-stretch">
+      <span className="absolute inset-x-0 top-1/2 h-px bg-[#d4c6b8]" />
+    </div>
+  );
+}
+
+function NodeCard({
+  currentWork,
+  node,
+  context,
+  ownerId,
+  selected,
+  dragging = false,
+  onSelect,
+  onDrill,
+  onDelete,
+  onDragStart,
+  onDragEnd,
+}: {
+  currentWork: Work;
+  node: PlanNode;
+  context?: boolean;
+  ownerId?: string | null;
+  selected: boolean;
+  dragging?: boolean;
+  onSelect: () => void;
+  onDrill: () => void;
+  onDelete?: () => void;
+  onDragStart?: () => void;
+  onDragEnd?: () => void;
+}) {
+  const hasChildren = childrenOf(currentWork, node).length > 0;
+  const owner = context && ownerId === node.id;
+  return (
+    <article onClick={onSelect} className={`group relative flex ${context ? "w-[196px] min-w-[196px]" : "w-[220px] min-w-[220px]"} min-h-[214px] flex-none cursor-pointer flex-col rounded-[20px] border bg-[#fffdf9] p-4 shadow-[0_5px_18px_rgba(73,58,43,0.06)] transition ${selected ? "border-[#c99745] bg-[#fffaf0] shadow-[0_9px_24px_rgba(142,100,35,0.14)] ring-2 ring-[#e6c98e]/35" : "border-[#e4ddd5] hover:border-[#cbbcae] hover:shadow-[0_8px_22px_rgba(73,58,43,0.1)]"} ${context ? "scale-[.96] opacity-85" : ""} ${dragging ? "scale-[.98] opacity-60 ring-2 ring-[#d5a35c]/45" : ""}`}>
+      {!context && onDelete && <button type="button" aria-label={`删除节点：${node.title}`} onClick={(event) => { event.stopPropagation(); onDelete(); }} className="absolute right-3 top-3 z-10 text-lg leading-none text-[#a79b90] opacity-0 transition hover:text-[#5f554c] focus-visible:opacity-100 group-hover:opacity-100">×</button>}
+      <div className="flex items-start gap-2 pr-6">
+        {!context && <span role="button" tabIndex={0} draggable onDragStart={(event) => {
+          event.dataTransfer.effectAllowed = "move";
+          event.dataTransfer.setData("text/plain", node.id);
+          if (typeof event.dataTransfer.setDragImage === "function") {
+            const transparentImage = document.createElement("div");
+            transparentImage.style.width = "1px";
+            transparentImage.style.height = "1px";
+            transparentImage.style.opacity = "0";
+            transparentImage.style.position = "fixed";
+            transparentImage.style.left = "-9999px";
+            document.body.appendChild(transparentImage);
+            event.dataTransfer.setDragImage(transparentImage, 0, 0);
+            window.setTimeout(() => transparentImage.remove(), 0);
+          }
+          onDragStart?.();
+        }} onDragEnd={onDragEnd} className={`cursor-grab select-none pt-0.5 text-[13px] text-[#b8aa9c] outline-none transition active:cursor-grabbing focus-visible:text-[#9a5a00] ${dragging ? "text-[#9a5a00]" : ""}`} aria-label={`拖拽排序：${node.title}`}>⠿</span>}
+        <button type="button" onClick={onSelect} className="min-w-0 flex-1 text-left">
+          <span className="block text-[10px] font-semibold tracking-[0.08em] text-[#a29487]">{nodeNumber(currentWork, node.id)}</span>
+          <span className="mt-1 block line-clamp-2 text-[14px] font-medium leading-5 text-[#403a35]">{node.title}</span>
+          <span className="mt-1 block line-clamp-3 text-[10px] leading-4 text-[#988c81]">{node.body || "未写正文"}</span>
+        </button>
+      </div>
+      <div className="mt-3 flex items-center gap-2 text-[10px] text-[#a0958a]">
+        <Tag tone="paper" className={derivedTimeRange(currentWork, node.id)?.derived ? "opacity-55" : ""}>{outlineTimeLabel(currentWork, node)}</Tag>
+        <span className={derivedTextRefs(currentWork, node.id).derived ? "opacity-55" : ""}>{derivedTextRefs(currentWork, node.id).spans.length > 0 ? derivedTextRefs(currentWork, node.id).spans.map((span) => spanLabel(currentWork, span)).join("、") : "尚未对应正文"}</span>
+      </div>
+      <button type="button" aria-label={owner ? `回到${node.title}所在层` : hasChildren ? `下钻到${node.title}` : `为${node.title}添加子节点`} onClick={(event) => { event.stopPropagation(); onDrill(); }} className={`mx-auto mt-auto grid h-7 w-9 place-items-center rounded-full border text-[15px] transition ${owner ? "border-[#b87819] bg-[#fff0c8] text-[#9a5a00]" : "border-[#ded2c5] bg-white text-[#a0958a] hover:border-[#b87819] hover:bg-[#fff7e8] hover:text-[#9a5a00]"}`}>{owner ? "↑" : hasChildren ? "↓" : "+"}</button>
+    </article>
+  );
+}
+
+function NodeChain({
+  currentWork,
+  nodes,
+  context = false,
+  ownerId = null,
+  selectedId,
+  onSelect,
+  onDrill,
+  onDelete,
+  onInsert,
+  draggingId,
+  dragSlot,
+  onDragSlot,
+  onDrop,
+  onDragStart,
+  onDragEnd,
+}: {
+  currentWork: Work;
+  nodes: PlanNode[];
+  context?: boolean;
+  ownerId?: string | null;
+  selectedId: string | null;
+  onSelect: (node: PlanNode) => void;
+  onDrill: (node: PlanNode) => void;
+  onDelete?: (node: PlanNode) => void;
+  onInsert?: (position: number) => void;
+  draggingId?: string | null;
+  dragSlot?: number | null;
+  onDragSlot?: (position: number) => void;
+  onDrop?: (nodeId: string, position: number) => void;
+  onDragStart?: (node: PlanNode) => void;
+  onDragEnd?: () => void;
+}) {
+  if (context) {
+    return <div className="min-w-0 overflow-x-auto px-1 pb-2 pt-3"><div className="relative flex w-max min-w-full items-stretch justify-center"><span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-[#d4c6b8]" />{nodes.map((node, index) => <Fragment key={node.id}>{index > 0 && <ChainConnector />}<NodeCard currentWork={currentWork} node={node} context ownerId={ownerId} selected={ownerId === node.id} onSelect={() => onSelect(node)} onDrill={() => onDrill(node)} /></Fragment>)}</div></div>;
+  }
+  return (
+    <div className="min-h-[232px] min-w-0 overflow-x-auto px-1 pb-3 pt-3"><div className="relative flex w-max min-w-full items-stretch justify-center"><span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-[#d4c6b8]" />
+      <InsertSlot edge position={0} active={dragSlot === 0} onInsert={() => onInsert?.(0)} onDragOver={() => onDragSlot?.(0)} onDrop={(nodeId) => onDrop?.(nodeId, 0)} />
+      {nodes.map((node, index) => <Fragment key={node.id}><NodeCard currentWork={currentWork} node={node} dragging={draggingId === node.id} selected={selectedId === node.id} onSelect={() => onSelect(node)} onDrill={() => onDrill(node)} onDelete={onDelete ? () => onDelete(node) : undefined} onDragStart={() => onDragStart?.(node)} onDragEnd={onDragEnd} /><InsertSlot edge={index === nodes.length - 1} position={index + 1} active={dragSlot === index + 1 && draggingId !== null} onInsert={() => onInsert?.(index + 1)} onDragOver={() => onDragSlot?.(index + 1)} onDrop={(nodeId) => onDrop?.(nodeId, index + 1)} /></Fragment>)}
+      {nodes.length === 0 && <div className="flex min-w-[240px] flex-1 items-center justify-center rounded-2xl border border-dashed border-[#d8cfc4] bg-white/45 text-[11px] text-[#a0958a]">从这里开始添加节点</div>}
+    </div></div>
+  );
+}
+
+function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node: PlanNode; onDelete: (node: PlanNode) => void }) {
+  const session = useSession();
+  const [refEditorOpen, setRefEditorOpen] = useState(false);
+  const [fromChapter, setFromChapter] = useState(currentWork.chapters[0]?.id ?? "");
+  const [fromBeat, setFromBeat] = useState("");
+  const [toChapter, setToChapter] = useState(currentWork.chapters[0]?.id ?? "");
+  const [toBeat, setToBeat] = useState("");
+  const [toEdited, setToEdited] = useState(false);
+  useEffect(() => {
+    const first = currentWork.chapters[0]?.id ?? "";
+    setFromChapter(first); setToChapter(first); setFromBeat(""); setToBeat(""); setToEdited(false); setRefEditorOpen(false);
+  }, [node.id]);
+  const refs = derivedTextRefs(currentWork, node.id);
+  const resolvedTime = derivedTimeRange(currentWork, node.id);
+  const timeMismatch = subtreeTimeDiffersFromOwn(currentWork, node.id);
+  const selectedPoint = node.timePointId ? currentWork.timePoints.find((point) => point.id === node.timePointId) : null;
+  const beatsFor = (chapterId: string) => currentWork.chapters.find((chapter) => chapter.id === chapterId)?.beats ?? [];
+  const jumpToReference = (span: NarrativeSpan) => session.openWritingAt(span.from);
+  const toggleRefEditor = () => {
+    if (!refEditorOpen) {
+      const first = currentWork.chapters[0]?.id ?? "";
+      setFromChapter(first);
+      setToChapter(first);
+      setFromBeat("");
+      setToBeat("");
+      setToEdited(false);
+    }
+    setRefEditorOpen((open) => !open);
+  };
+  return (
+    <aside className="rounded-2xl border border-[#dfd5ca] bg-[#fffdf9] p-5 shadow-[0_5px_18px_rgba(73,58,43,0.06)]">
+      <div className="flex items-center justify-between"><Kicker className="text-[#a0958a]">节点详情</Kicker><TinyButton onClick={() => onDelete(node)} className="h-7 rounded-lg border border-[#e9caca] px-2 text-[#a66060]">删除</TinyButton></div>
+      <input aria-label="节点标题" value={node.title} onChange={(event) => session.updateNode(node.id, { title: event.target.value })} className="mt-3 w-full rounded-lg border border-transparent bg-transparent p-0 font-serif text-[25px] leading-tight text-[#2d3733] outline-none focus:border-[#d4b277]" />
+      <textarea aria-label="节点正文" value={node.body} onChange={(event) => session.updateNode(node.id, { body: event.target.value })} className="mt-4 h-28 w-full resize-none rounded-lg border border-[#e4ddd5] bg-[#faf8f4] p-3 text-[12px] leading-5 text-[#5f554c] outline-none focus:border-[#c69745]" placeholder="补充这个节点要表达的安排……" />
+      <Rule className="my-5 text-[#d8cfc4]" />
+      <div className="space-y-4 text-[11px]">
+        <div><div className="mb-1 text-[#a0958a]">所属线</div><div className="font-medium text-[#504840]">{currentWork.lines.find((line) => line.id === node.lineId)?.title}</div></div>
+        <div><div className="mb-1 text-[#a0958a]">{node.textRefs.length >= 2 ? "默认对应时间" : "对应时间"}</div><select aria-label="对应时间" value={node.timePointId ?? "none"} onChange={(event) => session.updateNode(node.id, { timePointId: event.target.value === "none" ? null : event.target.value })} className="w-full rounded-lg border border-[#e4ddd5] bg-white px-2 py-2 text-[11px] text-[#504840]"><option value="none">未指定 · 初始</option>{[...currentWork.timePoints].sort((a, b) => a.sequence - b.sequence).map((point) => <option key={point.id} value={point.id}>{point.title}</option>)}</select>{!node.timePointId && resolvedTime?.derived && <div className="mt-1 text-[10px] text-[#a0958a]">拆解时间范围：{outlineTimeLabel(currentWork, node)}</div>}</div>
+        <div>
+          <div className="mb-1 flex items-center justify-between"><div className="text-[#a0958a]">对应正文{refs.derived && <span className="ml-1 text-[10px] opacity-70">· 来自拆解</span>}</div><button type="button" onClick={toggleRefEditor} className="text-[#9a5a00]">＋ 添加</button></div>
+          <div className="flex flex-col gap-2">{refs.spans.map((span, index) => <div key={`${span.from.chapterId}-${span.from.beatId}-${index}`} className={`flex items-center gap-2 rounded-xl border border-[#eee6dd] bg-[#fcfaf6] px-2.5 py-2 ${refs.derived ? "opacity-60" : ""}`}><Tag tone="paper" className="min-w-0 flex-1 truncate"><span className="mr-1 opacity-60">{index + 1}.</span>{spanLabel(currentWork, span)}</Tag><button type="button" aria-label={`跳转到第 ${index + 1} 处对应正文`} onClick={() => jumpToReference(span)} className="grid h-7 w-7 shrink-0 place-items-center rounded-lg border border-[#e4ddd5] bg-white text-[#9a5a00] transition hover:border-[#c69745] hover:bg-[#fff6e7]"><Glyph name="arrow" /></button><span className="flex shrink-0 items-center gap-1">{node.textRefs.length >= 2 && node.textRefs[index] && <select aria-label={`第 ${index + 1} 处对应时间`} value={node.textRefs[index].timePointId ?? "inherit"} onChange={(event) => session.updateTextRef(node.id, node.textRefs[index].id, { timePointId: event.target.value === "inherit" ? null : event.target.value })} className="max-w-[112px] rounded border border-[#e4ddd5] bg-white px-1 py-1 text-[10px] text-[#8d8176]"><option value="inherit">{timeTitle(currentWork, timeAt(currentWork, node, node.textRefs[index]))}（继承）</option>{currentWork.timePoints.map((point) => <option key={point.id} value={point.id}>{point.title}</option>)}</select>}{!refs.derived && node.textRefs[index] && <button type="button" aria-label={`删除第 ${index + 1} 处对应正文`} onClick={() => session.removeTextRef(node.id, node.textRefs[index].id)} className="grid h-7 w-7 place-items-center rounded-lg text-[#a66060] hover:bg-[#f8e8e8]">×</button>}</span></div>)}{refs.spans.length === 0 && <span className="text-[#a0958a]">尚未对应正文</span>}</div>
+          {refEditorOpen && <div className="mt-3 space-y-2 rounded-xl border border-[#e4ddd5] bg-[#faf8f4] p-3"><div className="text-[10px] text-[#a0958a]">新增一处对应正文</div><div className="grid grid-cols-2 gap-2"><select aria-label="对应正文起始章" value={fromChapter} onChange={(event) => { const chapterId = event.target.value; setFromChapter(chapterId); setFromBeat(""); if (!toEdited) { setToChapter(chapterId); setToBeat(""); } }} className="rounded border border-[#e4ddd5] bg-white px-2 py-1.5 text-[10px]"><option value="">选择起始章</option>{currentWork.chapters.map((chapter) => <option key={chapter.id} value={chapter.id}>{chapter.title}</option>)}</select><select aria-label="对应正文起始节拍" value={fromBeat} onChange={(event) => { const beatId = event.target.value; setFromBeat(beatId); if (!toEdited) setToBeat(beatId); }} className="rounded border border-[#e4ddd5] bg-white px-2 py-1.5 text-[10px]"><option value="">整章</option>{beatsFor(fromChapter).map((beat) => <option key={beat.id} value={beat.id}>{beat.title}</option>)}</select><select aria-label="对应正文结束章" value={toChapter} onChange={(event) => { setToEdited(true); setToChapter(event.target.value); setToBeat(""); }} className="rounded border border-[#e4ddd5] bg-white px-2 py-1.5 text-[10px]"><option value="">选择结束章</option>{currentWork.chapters.map((chapter) => <option key={chapter.id} value={chapter.id}>{chapter.title}</option>)}</select><select aria-label="对应正文结束节拍" value={toBeat} onChange={(event) => { setToEdited(true); setToBeat(event.target.value); }} className="rounded border border-[#e4ddd5] bg-white px-2 py-1.5 text-[10px]"><option value="">整章</option>{beatsFor(toChapter).map((beat) => <option key={beat.id} value={beat.id}>{beat.title}</option>)}</select></div><button type="button" disabled={!fromChapter || !toChapter} onClick={() => { session.addTextRef(node.id, { from: { chapterId: fromChapter, beatId: fromBeat || null }, to: { chapterId: toChapter, beatId: toBeat || null } }); setRefEditorOpen(false); }} className="w-full rounded-lg bg-[#172c2a] py-2 text-[10px] text-[#f6e7b0] disabled:opacity-40">添加对应正文</button></div>}
+        </div>
+      </div>
+      {subtreeOutsideOwn(currentWork, node.id).length > 0 && <div className="mt-4 rounded-xl border border-[#ecd8bd] bg-[#fff8e8] p-3 text-[10px] leading-4 text-[#8b6c42]">拆解中的对应正文有部分超出本节点自身范围；这是提示，不阻止保存。</div>}
+      {timeMismatch && <div className="mt-2 rounded-xl border border-[#ecd8bd] bg-[#fff8e8] p-3 text-[10px] leading-4 text-[#8b6c42]">本节点的对应时间与拆解中的时间范围不一致；这是提示，不阻止保存。</div>}
+      {selectedPoint && <div className="mt-5 rounded-xl bg-[#f6f0e4] p-3"><div className="flex items-center gap-2 text-[11px] font-medium text-[#76552a]"><Glyph name="clock" />{selectedPoint.title}</div><p className="mt-1 text-[10px] leading-4 text-[#8d7962]">{selectedPoint.description}</p></div>}
+    </aside>
+  );
 }
 
 function PlanWorkbench() {
   const session = useSession();
-  const [lineFilter, setLineFilter] = useState("l1");
-  const node = work.nodes.find((item) => item.id === session.nodeId) ?? work.nodes[0];
-  const selectedPoint = node.timePointId ? work.timePoints.find((point) => point.id === node.timePointId) : null;
-  const refs = derivedTextRefs(work, node.id);
-  const firstChapter = refs.spans[0]?.from.chapterId ?? null;
-  return <div className="min-h-0 flex-1 overflow-y-auto bg-[#f7f3ee]"><PlanHeader /><div className="grid grid-cols-[minmax(0,1fr)_330px] gap-6 p-8"><main className="min-w-0"><div className="mb-5 flex items-center gap-2"><Kicker className="mr-2 text-[#a0958a]">线</Kicker>{work.lines.map((line) => <button key={line.id} type="button" onClick={() => setLineFilter(line.id)} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] ${lineFilter === line.id ? "bg-[#172c2a] text-[#f6e7b0]" : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5]"}`}><span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: line.color }} />{line.title}</button>)}<button type="button" onClick={() => setLineFilter("all")} className={`rounded-full px-3 py-1.5 text-[11px] ${lineFilter === "all" ? "bg-[#172c2a] text-[#f6e7b0]" : "text-[#9c9187]"}`}>全部</button></div><div className="mb-6 rounded-xl border border-[#e4ddd5] bg-white px-4 py-3 text-[11px] text-[#80756b]"><span className="font-medium text-[#4b433b]">计划规则</span><span className="mx-2 text-[#c1b5a9]">·</span>每个节点只属于一条线，可继续分解成子线；对应正文可以有多处且互不相邻，每处可各自指定对应时间。</div><div className="space-y-3">{work.lines.filter((line) => lineFilter === "all" || line.id === lineFilter).map((line) => <section key={line.id}><div className="mb-3 flex items-center gap-2 text-[12px] font-semibold text-[#504840]"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: line.color }} />{line.title}<span className="text-[10px] font-normal text-[#aaa095]">{work.nodes.filter((node) => node.lineId === line.id).length} 个节点</span></div>{rootNodesOf(work, line.id).map((node) => <NodeTree key={node.id} node={node} />)}</section>)}</div></main><aside className="h-fit rounded-2xl border border-[#ddd4ca] bg-[#fffdf9] p-5 shadow-sm"><div className="flex items-center justify-between"><Kicker className="text-[#a0958a]">节点详情</Kicker><TinyButton className="h-7 w-7 rounded-lg p-0 text-[#958a80]"><Glyph name="more" /></TinyButton></div><h2 className="mt-3 font-serif text-[25px] leading-tight text-[#2d3733]">{node.title}</h2><textarea defaultValue={node.body} className="mt-4 h-28 w-full resize-none rounded-lg border border-[#e4ddd5] bg-[#faf8f4] p-3 text-[12px] leading-5 text-[#5f554c] outline-none focus:border-[#c69745]" /><Rule className="my-5 text-[#d8cfc4]" /><div className="space-y-4 text-[11px]"><div><div className="mb-1 text-[#a0958a]">所属线</div><div className="font-medium text-[#504840]">{work.lines.find((line) => line.id === node.lineId)?.title}</div></div><div><div className="mb-1 text-[#a0958a]">{node.textRefs.length >= 2 ? "默认对应时间" : "对应时间"}</div><select className="w-full rounded-lg border border-[#e4ddd5] bg-white px-2 py-2 text-[11px] text-[#504840]" defaultValue={node.timePointId ?? "none"}><option value="none">未指定 · 初始</option>{[...work.timePoints].sort((a, b) => a.sequence - b.sequence).map((point) => <option key={point.id} value={point.id}>{point.title}</option>)}</select></div><div><div className="mb-1 text-[#a0958a]">对应正文{refs.derived && <span className="ml-1 text-[10px] opacity-70">· 来自子线</span>}</div><div className="flex flex-col gap-1.5">{refs.spans.map((span, index) => <div key={`${span.from.chapterId}-${span.from.beatId}-${index}`} className={`flex items-center justify-between gap-2 ${refs.derived ? "opacity-55" : ""}`}><Tag tone="paper">{refs.spans.length > 1 && <span className="mr-1 opacity-60">{index + 1}</span>}{spanLabel(work, span)}</Tag>{node.textRefs.length >= 2 && node.textRefs[index] && <span className="shrink-0 text-[10px] text-[#a0958a]">{node.textRefs[index].timePointId ? timeTitle(work, node.textRefs[index].timePointId) : `${timeTitle(work, timeAt(work, node, node.textRefs[index]))} ⟨继承⟩`}</span>}</div>)}{refs.spans.length === 0 && <span className="text-[#a0958a]">尚未对应正文</span>}</div></div></div>{selectedPoint && <div className="mt-5 rounded-xl bg-[#f6f0e4] p-3"><div className="flex items-center gap-2 text-[11px] font-medium text-[#76552a]"><Glyph name="clock" />{selectedPoint.title}</div><p className="mt-1 text-[10px] leading-4 text-[#8d7962]">{selectedPoint.description}</p></div>}<button type="button" className="mt-5 w-full rounded-lg bg-[#172c2a] py-2.5 text-[11px] text-[#f6e7b0]" disabled={!firstChapter} onClick={() => { if (firstChapter) { session.setChapterId(firstChapter); session.setSurface("write"); } }}>去写对应正文 <Glyph name="arrow" /></button></aside></div></div>;
+  const currentWork = session.planWork;
+  const [lineFilter, setLineFilter] = useState(session.lineId);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dragSlot, setDragSlot] = useState<number | null>(null);
+  const [dragPreview, setDragPreview] = useState<{ nodeId: string; x: number; y: number } | null>(null);
+  const focusNode = session.planFocusId ? nodeById(currentWork, session.planFocusId) : undefined;
+  const activeLineId = focusNode?.lineId ?? lineFilter;
+  const currentNodes = focusNode ? childrenOf(currentWork, focusNode) : rootNodesOf(currentWork, activeLineId);
+  const parentNodes = focusNode ? (focusNode.parentId ? childrenOf(currentWork, nodeById(currentWork, focusNode.parentId)!) : rootNodesOf(currentWork, focusNode.lineId)) : [];
+  const selectedNode = nodeById(currentWork, session.nodeId ?? "") ?? currentNodes[0] ?? focusNode;
+  const confirmDelete = (node: PlanNode) => {
+    if (window.confirm(`删除「${node.title}」及其全部子节点？`)) session.deletePlanNode(node.id);
+  };
+  const selectNode = (node: PlanNode) => session.setNodeId(node.id);
+  const goToLayer = (node?: PlanNode) => {
+    if (node) {
+      session.setPlanFocus(node.parentId);
+      session.setNodeId(node.id);
+      return;
+    }
+    const roots = rootNodesOf(currentWork, activeLineId);
+    session.setPlanFocus(null);
+    session.setNodeId(roots[0]?.id ?? null);
+  };
+  const drill = (node: PlanNode) => { if (session.planFocusId !== null && node.id === session.planFocusId) { goToLayer(node); return; } session.ensureChildAndDrill(node.id); };
+  const insert = (position: number) => session.insertPlanNode(activeLineId, focusNode?.id ?? null, position);
+  const handleDrop = (nodeId: string, position: number) => { session.reorderPlanNode(nodeId, position); setDraggingId(null); setDragSlot(null); setDragPreview(null); };
+  useEffect(() => {
+    if (!draggingId) return;
+    const handleDragOver = (event: DragEvent) => {
+      setDragPreview({ nodeId: draggingId, x: event.clientX, y: event.clientY });
+    };
+    document.addEventListener("dragover", handleDragOver);
+    return () => document.removeEventListener("dragover", handleDragOver);
+  }, [draggingId]);
+  const dragNode = dragPreview ? nodeById(currentWork, dragPreview.nodeId) : undefined;
+  const selectFromTree = (node: PlanNode) => {
+    setLineFilter(node.lineId);
+    session.setLineId(node.lineId);
+    session.setPlanFocus(node.parentId);
+    session.setNodeId(node.id);
+  };
+  return (
+    <>
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#f7f3ee]"><PlanHeader /><div className="grid min-h-0 flex-1 grid-cols-[272px_minmax(420px,1fr)_348px] overflow-hidden">
+      <aside className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 py-5"><div className="mb-4 flex flex-wrap items-center gap-2"><Kicker className="mr-1 text-[#a0958a]">线</Kicker>{currentWork.lines.map((line) => <button key={line.id} type="button" onClick={() => { setLineFilter(line.id); session.setLineId(line.id); session.setPlanFocus(null); session.setNodeId(rootNodesOf(currentWork, line.id)[0]?.id ?? null); }} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[10px] transition ${activeLineId === line.id ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]"}`}><span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: line.color }} />{line.title}</button>)}</div><div className="mb-5 rounded-2xl border border-[#e4ddd5] bg-[#fffdf9]/80 px-3.5 py-3 text-[10px] leading-5 text-[#80756b] shadow-[0_3px_12px_rgba(73,58,43,0.03)]">当前层在线上编辑；parent 层只用于参考和导航。</div>{currentWork.lines.map((line) => <section key={line.id} className="mb-7"><div className="mb-2.5 flex items-center gap-2 px-1 text-[11px] font-semibold text-[#504840]"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: line.color }} />{line.title}<span className="text-[9px] font-normal text-[#aaa095]">{currentWork.nodes.filter((node) => node.lineId === line.id).length}</span></div>{rootNodesOf(currentWork, line.id).map((node) => <NodeTree key={node.id} node={node} onSelect={selectFromTree} />)}</section>)}</aside>
+      <main className="min-h-0 min-w-0 overflow-y-auto border-r border-[#e0d7ce] bg-[#f8f5f0] px-6 py-5"><PlanBreadcrumb currentWork={currentWork} lineId={activeLineId} focusNode={focusNode} onLine={() => goToLayer()} onNode={(node) => goToLayer(node)} />{focusNode && <div className="mb-4 rounded-2xl border border-[#e6ddd3] bg-[#f1ece6] p-4 shadow-[0_3px_12px_rgba(73,58,43,0.03)]"><div className="mb-3 flex items-center justify-between text-[10px] font-semibold tracking-[0.08em] text-[#9b8e82]">PARENT · 参考与导航<span className="rounded-full bg-[#e8e0d7] px-2 py-1 font-normal tracking-normal text-[#a29589]">不可插入 · 不可拖拽</span></div><NodeChain currentWork={currentWork} nodes={parentNodes} context ownerId={focusNode.id} selectedId={focusNode.id} onSelect={(node) => goToLayer(node)} onDrill={(node) => { if (node.id === focusNode.id) goToLayer(node); else session.ensureChildAndDrill(node.id); }} /></div>}<section className="rounded-2xl border border-[#e5ddd4] bg-[#fffdf9] p-4 shadow-[0_5px_18px_rgba(73,58,43,0.05)]"><div className="mb-2 flex items-end justify-between"><div><Kicker className="text-[#a0958a]">当前层</Kicker><div className="mt-1 text-[12px] font-medium text-[#4f4842]">{focusNode ? `${focusNode.title}的拆解` : `${currentWork.lines.find((line) => line.id === activeLineId)?.title ?? "故事线"} · 根层`}</div></div><div className="rounded-full bg-[#f3eee7] px-2.5 py-1 text-[10px] text-[#aa9e93]">{currentNodes.length} 个节点</div></div><NodeChain currentWork={currentWork} nodes={currentNodes} selectedId={session.nodeId} onSelect={selectNode} onDrill={drill} onDelete={confirmDelete} onInsert={insert} draggingId={draggingId} dragSlot={dragSlot} onDragSlot={setDragSlot} onDrop={handleDrop} onDragStart={(node) => { setDraggingId(node.id); setDragSlot(null); }} onDragEnd={() => { setDraggingId(null); setDragSlot(null); setDragPreview(null); }} /></section></main>
+      <div className="min-h-0 overflow-y-auto bg-[#f3eee8] px-5 py-5">{selectedNode ? <PlanDetails currentWork={currentWork} node={selectedNode} onDelete={confirmDelete} /> : <div className="rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 p-6 text-[11px] text-[#a0958a]">先在线上添加一个节点。</div>}</div>
+      </div></div>
+      {dragPreview && dragNode && createPortal(
+        <div
+          aria-hidden="true"
+          data-testid="outline-drag-preview"
+          className="pointer-events-none fixed z-[100] w-[188px] rounded-xl border border-[#d2a25b]/70 bg-[#fffaf0]/85 px-3 py-2.5 shadow-[0_10px_26px_rgba(73,58,43,0.16)] backdrop-blur-sm"
+          style={{ left: dragPreview.x + 16, top: dragPreview.y + 16 }}
+        >
+          <div className="animate-[outline-drag-float_700ms_ease-in-out_infinite_alternate]">
+            <div className="text-[10px] font-semibold tracking-[0.08em] text-[#a29487]">{nodeNumber(currentWork, dragNode.id)}</div>
+            <div className="mt-0.5 truncate text-[12px] font-medium text-[#403a35]">{dragNode.title || "未命名节点"}</div>
+          </div>
+        </div>,
+        document.body,
+      )}
+    </>
+  );
 }
 
 function WorldWorkbench() {

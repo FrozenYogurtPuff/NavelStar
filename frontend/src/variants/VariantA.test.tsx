@@ -1,0 +1,283 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { SessionProvider } from "../session";
+import { VariantA } from "./VariantA";
+
+function openPlan() {
+  render(
+    <SessionProvider initialSurface="plan">
+      <VariantA />
+    </SessionProvider>,
+  );
+}
+
+describe("outline drilldown editing", () => {
+  it("inserts a node at an exact current-layer slot and selects it", () => {
+    openPlan();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "在第 2 个位置插入节点" }),
+    );
+
+    expect(screen.getByLabelText("节点标题")).toHaveValue("新节点");
+    expect(screen.getByText("4 个节点")).toBeInTheDocument();
+  });
+
+  it("creates the first child from the node footer and drills into it", () => {
+    openPlan();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "为当众揭穿添加子节点" }),
+    );
+
+    expect(
+      screen.getByRole("button", { name: "回到当众揭穿所在层" }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("节点标题")).toHaveValue("新节点");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "回到当众揭穿所在层" }),
+    );
+    expect(screen.getByLabelText("节点标题")).toHaveValue("当众揭穿");
+  });
+
+  it("uses a down arrow for a node that can be drilled into", () => {
+    openPlan();
+
+    expect(
+      screen.getByRole("button", { name: "下钻到青绫私信" }),
+    ).toHaveTextContent("↓");
+  });
+
+  it("names a drilled layer after the parent node's breakdown", () => {
+    openPlan();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "下钻到青绫私信" }),
+    );
+
+    expect(screen.getByText("青绫私信的拆解")).toBeInTheDocument();
+    expect(screen.queryByText("2 的子线")).not.toBeInTheDocument();
+  });
+
+  it("selects a node when clicking its metadata area, not just its title", () => {
+    openPlan();
+
+    const titleButton = screen
+      .getAllByRole("button", { name: /1\s*沈砚入巡夜司/ })
+      .find((button) => button.closest("article"));
+    const card = titleButton?.closest("article");
+    expect(card).not.toBeNull();
+
+    fireEvent.click(within(card as HTMLElement).getByText("入司夜"));
+
+    expect(screen.getByLabelText("节点标题")).toHaveValue("沈砚入巡夜司");
+  });
+
+  it("shows a card delete button and keeps the subtree confirmation", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    openPlan();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "删除节点：青绫私信" }),
+    );
+
+    expect(confirm).toHaveBeenCalledWith("删除「青绫私信」及其全部子节点？");
+    expect(screen.getByLabelText("节点标题")).toHaveValue("当众揭穿");
+    confirm.mockRestore();
+  });
+
+  it("reorders siblings by dropping a drag handle on an insertion slot", () => {
+    openPlan();
+    const values = new Map<string, string>();
+    const setDragImage = vi.fn();
+    const dataTransfer = {
+      dropEffect: "none",
+      effectAllowed: "none",
+      getData: (type: string) => values.get(type) ?? "",
+      setDragImage,
+      setData: (type: string, value: string) => values.set(type, value),
+    };
+
+    fireEvent.dragStart(
+      screen.getByRole("button", { name: "拖拽排序：沈砚入巡夜司" }),
+      { dataTransfer },
+    );
+    const finalSlot = screen.getByRole("button", {
+      name: "在第 4 个位置插入节点",
+    });
+    fireEvent.dragOver(finalSlot, { dataTransfer });
+    expect(setDragImage).toHaveBeenCalled();
+    expect(screen.getByTestId("outline-drag-preview")).toHaveTextContent(
+      "沈砚入巡夜司",
+    );
+    fireEvent.drop(finalSlot, { dataTransfer });
+
+    expect(
+      screen.getByRole("button", {
+        name: "3沈砚入巡夜司以夜试入职，不提北衙旧事。",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows per-place time controls when a node gains a second text reference", () => {
+    openPlan();
+
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "添加对应正文" }),
+    );
+
+    expect(screen.getByText("默认对应时间")).toBeInTheDocument();
+    expect(screen.getByLabelText("第 1 处对应时间")).toBeInTheDocument();
+    expect(screen.getByLabelText("第 2 处对应时间")).toBeInTheDocument();
+  });
+
+  it("numbers a corresponding-text row even when there is only one", () => {
+    openPlan();
+
+    const jump = screen.getByRole("button", {
+      name: "跳转到第 1 处对应正文",
+    });
+    expect(jump.closest("div")).toHaveTextContent("1.");
+  });
+
+  it("warns when a node's own time disagrees with its breakdown", () => {
+    openPlan();
+
+    expect(
+      screen.getByText(
+        "本节点的对应时间与拆解中的时间范围不一致；这是提示，不阻止保存。",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the derived breakdown time when the node has no own time", () => {
+    openPlan();
+
+    fireEvent.change(screen.getByLabelText("对应时间"), {
+      target: { value: "none" },
+    });
+
+    expect(screen.getByText("拆解时间范围：南市火后")).toBeInTheDocument();
+  });
+
+  it("keeps a new text reference end aligned with its start until edited", () => {
+    openPlan();
+
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
+    const fromChapter = screen.getByLabelText("对应正文起始章");
+    const fromBeat = screen.getByLabelText("对应正文起始节拍");
+    const toChapter = screen.getByLabelText("对应正文结束章");
+    const toBeat = screen.getByLabelText("对应正文结束节拍");
+
+    fireEvent.change(fromChapter, { target: { value: "c2" } });
+    expect(toChapter).toHaveValue("c2");
+    fireEvent.change(fromBeat, { target: { value: "b3" } });
+    expect(toBeat).toHaveValue("b3");
+
+    fireEvent.change(toChapter, { target: { value: "c3" } });
+    fireEvent.change(fromChapter, { target: { value: "c1" } });
+    expect(toChapter).toHaveValue("c3");
+
+    fireEvent.click(screen.getByRole("button", { name: "添加对应正文" }));
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
+    const nextFromChapter = screen.getByLabelText("对应正文起始章");
+    const nextToChapter = screen.getByLabelText("对应正文结束章");
+    fireEvent.change(nextFromChapter, { target: { value: "c2" } });
+    expect(nextToChapter).toHaveValue("c2");
+  });
+
+  it("jumps from each corresponding-text row into the matching manuscript place", () => {
+    openPlan();
+
+    fireEvent.click(
+      screen.getAllByRole("button", { name: /2\s*核心诡计/ })[0],
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "跳转到第 2 处对应正文" }),
+    );
+
+    expect(
+      screen.getByRole("heading", { name: "第二章 名册" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("去写对应正文"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "完成节拍范围调整" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("switches directly from one parent node's child line to another", () => {
+    openPlan();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "下钻到沈砚入巡夜司" }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "下钻到青绫私信" }),
+    );
+
+    expect(
+      screen.getByRole("button", { name: "回到青绫私信所在层" }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("节点标题")).toHaveValue("南市放火");
+  });
+
+  it("returns a parent selected from the full tree to the editable main layer", () => {
+    openPlan();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "下钻到青绫私信" }),
+    );
+    fireEvent.click(
+      screen.getAllByRole("button", { name: /^2青绫私信/ })[0],
+    );
+
+    expect(
+      screen.queryByRole("button", { name: "回到青绫私信所在层" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("主线 · 根层")).toBeInTheDocument();
+    expect(screen.getByLabelText("节点标题")).toHaveValue("青绫私信");
+  });
+
+  it("confirms and cascades deletion, then selects a surviving sibling", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    openPlan();
+
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+
+    expect(confirm).toHaveBeenCalledWith("删除「青绫私信」及其全部子节点？");
+    expect(screen.getByLabelText("节点标题")).toHaveValue("当众揭穿");
+    confirm.mockRestore();
+  });
+
+  it("returns from an emptied child layer after deleting its last child", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    openPlan();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "下钻到沈砚入巡夜司" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+
+    expect(
+      screen.getByRole("button", { name: "为沈砚入巡夜司添加子节点" }),
+    ).toBeInTheDocument();
+    confirm.mockRestore();
+  });
+
+  it("shows an empty current layer after deleting its final root node", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    openPlan();
+
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+
+    expect(screen.getByText("先在线上添加一个节点。")).toBeInTheDocument();
+    expect(screen.queryByLabelText("节点标题")).not.toBeInTheDocument();
+    confirm.mockRestore();
+  });
+});

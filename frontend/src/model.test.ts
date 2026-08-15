@@ -4,12 +4,19 @@ import {
   conceptText,
   derivedTextRefs,
   derivedTimeRange,
+  insertNodeAt,
+  moveSiblingNode,
   narrativeIndex,
   nodeNumber,
   planNodesForChapter,
   project,
+  refOrdinalAt,
+  removeNodeSubtree,
   spanCovers,
   spanRange,
+  subtreeOutsideOwn,
+  subtreeTimeDiffersFromOwn,
+  subtreeTimeRange,
   timeAt,
   timeTitle,
 } from "./model";
@@ -247,6 +254,61 @@ describe("nodeNumber", () => {
   });
 });
 
+describe("plan tree mutations", () => {
+  it("inserts at the beginning, middle, and end while keeping positions contiguous", () => {
+    const base = [node({ id: "a", position: 0 }), node({ id: "b", position: 1 })];
+    const withMiddle = insertNodeAt(base, node({ id: "m" }), 1);
+    expect(withMiddle.filter((item) => item.parentId === null).sort((a, b) => a.position - b.position).map((item) => item.id)).toEqual(["a", "m", "b"]);
+    const withFirst = insertNodeAt(withMiddle, node({ id: "f" }), 0);
+    const withLast = insertNodeAt(withFirst, node({ id: "z" }), 4);
+    expect(withLast.filter((item) => item.parentId === null).sort((a, b) => a.position - b.position).map((item) => item.id)).toEqual(["f", "a", "m", "b", "z"]);
+    expect(withLast.filter((item) => item.parentId === null).map((item) => item.position).sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4]);
+  });
+
+  it("moves within one sibling group without changing parentage", () => {
+    const base = [
+      node({ id: "a", position: 0 }),
+      node({ id: "b", position: 1 }),
+      node({ id: "c", position: 2 }),
+      node({ id: "child", parentId: "a", position: 0 }),
+    ];
+    const moved = moveSiblingNode(base, "a", 3);
+    expect(moved.filter((item) => item.parentId === null).sort((a, b) => a.position - b.position).map((item) => item.id)).toEqual(["b", "c", "a"]);
+    expect(moved.find((item) => item.id === "child")?.parentId).toBe("a");
+  });
+
+  it("moves backward and keeps adjacent self slots as no-ops", () => {
+    const base = [
+      node({ id: "a", position: 0 }),
+      node({ id: "b", position: 1 }),
+      node({ id: "c", position: 2 }),
+    ];
+    const idsInOrder = (items: PlanNode[]) =>
+      items
+        .filter((item) => item.parentId === null)
+        .sort((a, b) => a.position - b.position)
+        .map((item) => item.id);
+
+    expect(idsInOrder(moveSiblingNode(base, "c", 0))).toEqual(["c", "a", "b"]);
+    expect(idsInOrder(moveSiblingNode(base, "b", 1))).toEqual(["a", "b", "c"]);
+    expect(idsInOrder(moveSiblingNode(base, "b", 2))).toEqual(["a", "b", "c"]);
+  });
+
+  it("removes a whole subtree and closes only the affected sibling gap", () => {
+    const base = [
+      node({ id: "a", position: 0 }),
+      node({ id: "a1", parentId: "a", position: 0 }),
+      node({ id: "a2", parentId: "a", position: 1 }),
+      node({ id: "b", position: 1 }),
+      node({ id: "other", lineId: "l2", position: 0 }),
+    ];
+    const result = removeNodeSubtree(base, "a");
+    expect([...result.removedIds].sort()).toEqual(["a", "a1", "a2"]);
+    expect(result.nodes.find((item) => item.id === "b")?.position).toBe(0);
+    expect(result.nodes.find((item) => item.id === "other")?.position).toBe(0);
+  });
+});
+
 describe("derivedTextRefs", () => {
   it("lets a node's own places win outright", () => {
     const own = derivedTextRefs(work, "n8");
@@ -358,6 +420,24 @@ describe("derivedTimeRange", () => {
       to: "t5",
     });
   });
+
+  it("compares an explicit node time with the detailed range underneath", () => {
+    const tree = scoped({
+      nodes: [
+        node({ id: "parent", timePointId: "t2" }),
+        node({ id: "kid1", parentId: "parent", timePointId: "t1" }),
+        node({ id: "kid2", parentId: "parent", position: 1, timePointId: "t4" }),
+      ],
+    });
+
+    expect(subtreeTimeRange(tree, "parent")).toEqual({
+      derived: true,
+      from: "t1",
+      to: "t4",
+    });
+    expect(subtreeTimeDiffersFromOwn(tree, "parent")).toBe(true);
+    expect(subtreeTimeDiffersFromOwn(tree, "kid1")).toBe(false);
+  });
 });
 
 describe("timeAt", () => {
@@ -386,6 +466,28 @@ describe("timeAt", () => {
     });
     const kid = tree.nodes[1];
     expect(timeAt(tree, kid, kid.textRefs[0])).toBeNull();
+  });
+});
+
+describe("outline helper projections", () => {
+  it("finds descendant spans that extend outside a node's own span", () => {
+    const tree = scoped({
+      nodes: [
+        node({ id: "parent", textRefs: [ref("own", "c2", "c3")] }),
+        node({ id: "inside", parentId: "parent", textRefs: [ref("inside-ref", "c2")] }),
+        node({ id: "outside", parentId: "parent", position: 1, textRefs: [ref("outside-ref", "c6")] }),
+      ],
+    });
+    expect(subtreeOutsideOwn(tree, "parent").map((span) => span.from.chapterId)).toEqual(["c6"]);
+  });
+
+  it("returns the ordinal of the precise ref covering a point", () => {
+    const nodeWithRefs = node({
+      id: "multi",
+      textRefs: [ref("r1", "c1"), ref("r2", "c3"), ref("r3", "c6")],
+    });
+    expect(refOrdinalAt(work, nodeWithRefs, { chapterId: "c3", beatId: null })).toEqual({ index: 2, total: 3 });
+    expect(refOrdinalAt(work, nodeWithRefs, { chapterId: "c5", beatId: null })).toBeNull();
   });
 });
 

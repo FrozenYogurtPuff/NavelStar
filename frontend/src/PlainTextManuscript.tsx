@@ -12,7 +12,7 @@ import {
   manuscriptParagraphRanges,
   type ManuscriptParagraphRange,
 } from "./manuscript";
-import type { BeatRangeUpdate, BeatTextRange } from "./types";
+import type { BeatRangeUpdate, BeatTextRange, WritingTarget } from "./types";
 
 export type ManuscriptSelection = {
   /** UTF-16 offsets in the current plain-text chapter. */
@@ -105,6 +105,8 @@ type PlainTextManuscriptProps = {
   initialBeatSelection?: boolean;
   onInitialBeatSelectionComplete?: () => void;
   onInitialBeatSelectionCancel?: () => void;
+  writingTarget?: WritingTarget | null;
+  onWritingTargetHandled?: () => void;
   /** The card is intentionally rendered by the parent; this component only owns placement. */
   renderSelectionPanel: (
     selection: ManuscriptSelection,
@@ -130,7 +132,7 @@ export function manuscriptBeatColor(index: number): string {
 function normalizeEditorText(root: HTMLElement): string {
   // Keep this a normal text surface. Do not trim, collapse blank lines, or otherwise
   // reinterpret the author's input in the prototype.
-  return root.innerText.replaceAll("\u00a0", " ");
+  return (root.innerText ?? root.textContent ?? "").replaceAll("\u00a0", " ");
 }
 
 function rangeOffset(root: HTMLElement, node: Node, offset: number): number {
@@ -237,6 +239,8 @@ export function PlainTextManuscript({
   initialBeatSelection = false,
   onInitialBeatSelectionComplete,
   onInitialBeatSelectionCancel,
+  writingTarget = null,
+  onWritingTargetHandled,
   renderSelectionPanel,
 }: PlainTextManuscriptProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -258,6 +262,8 @@ export function PlainTextManuscript({
   const onInitialBeatSelectionCancelRef = useRef(
     onInitialBeatSelectionCancel,
   );
+  const onWritingTargetHandledRef = useRef(onWritingTargetHandled);
+  const handledWritingTargetRef = useRef<number | null>(null);
   const focusRef = useRef<PositionedFocus | null>(null);
   const dragDraftRef = useRef<readonly BeatRangeUpdate[] | null>(null);
   const lastEditorPointerRef = useRef<{
@@ -284,6 +290,7 @@ export function PlainTextManuscript({
   onInitialBeatSelectionCompleteRef.current =
     onInitialBeatSelectionComplete;
   onInitialBeatSelectionCancelRef.current = onInitialBeatSelectionCancel;
+  onWritingTargetHandledRef.current = onWritingTargetHandled;
 
   const setPanelVisibility = useCallback((open: boolean) => {
     setPanelOpen(open);
@@ -342,10 +349,16 @@ export function PlainTextManuscript({
       } catch {
         continue;
       }
-      const clientRects = Array.from(range.getClientRects()).filter(
-        (rect) => rect.height > 0 && rect.width > 2,
-      );
-      const fallbackRect = range.getBoundingClientRect();
+      const clientRects =
+        typeof range.getClientRects === "function"
+          ? Array.from(range.getClientRects()).filter(
+              (rect) => rect.height > 0 && rect.width > 2,
+            )
+          : [];
+      const fallbackRect =
+        typeof range.getBoundingClientRect === "function"
+          ? range.getBoundingClientRect()
+          : { height: 0, width: 0, top: 0, left: 0 };
       const sourceRects =
         clientRects.length > 0
           ? clientRects
@@ -578,6 +591,37 @@ export function PlainTextManuscript({
   useLayoutEffect(() => {
     measureBeatVisuals();
   }, [chapterKey, measureBeatVisuals, text]);
+
+  useEffect(() => {
+    if (
+      writingTarget === null ||
+      writingTarget.chapterId !== chapterKey ||
+      handledWritingTargetRef.current === writingTarget.requestId
+    ) {
+      return;
+    }
+    const scroll = scrollRef.current;
+    if (scroll === null) return;
+    if (writingTarget.beatId === null) {
+      scroll.scrollTop = 0;
+      handledWritingTargetRef.current = writingTarget.requestId;
+      onWritingTargetHandledRef.current?.();
+      return;
+    }
+    const visual = beatVisuals.find((item) => item.id === writingTarget.beatId);
+    if (visual === undefined) {
+      const targetBand = beatBands.find((item) => item.id === writingTarget.beatId);
+      if (targetBand?.range === null) {
+        scroll.scrollTop = 0;
+        handledWritingTargetRef.current = writingTarget.requestId;
+        onWritingTargetHandledRef.current?.();
+      }
+      return;
+    }
+    scroll.scrollTop = Math.max(0, (visual.rects[0]?.top ?? 0) - 72);
+    handledWritingTargetRef.current = writingTarget.requestId;
+    onWritingTargetHandledRef.current?.();
+  }, [beatBands, beatVisuals, chapterKey, writingTarget]);
 
   useEffect(() => {
     const onResize = () => measureBeatVisuals();

@@ -64,6 +64,11 @@ export type NarrativePoint = {
   beatId: string | null;
 };
 
+/** A one-shot navigation request from plan references into the manuscript. */
+export type WritingTarget = NarrativePoint & {
+  requestId: number;
+};
+
 /** A stretch of narrative. `from` equal to `to` is a single point. */
 export type NarrativeSpan = {
   from: NarrativePoint;

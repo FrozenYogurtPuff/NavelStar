@@ -171,6 +171,104 @@ export function rootNodesOf(work: Work, lineId: string): PlanNode[] {
     .sort((a, b) => a.position - b.position);
 }
 
+function sameSiblingGroup(
+  node: PlanNode,
+  lineId: string,
+  parentId: string | null,
+): boolean {
+  return node.lineId === lineId && node.parentId === parentId;
+}
+
+function withSiblingOrder(
+  nodes: readonly PlanNode[],
+  lineId: string,
+  parentId: string | null,
+  ordered: readonly PlanNode[],
+): PlanNode[] {
+  const positions = new Map(
+    ordered.map((node, position) => [node.id, position] as const),
+  );
+  return nodes.map((node) => {
+    if (!sameSiblingGroup(node, lineId, parentId)) return node;
+    const position = positions.get(node.id);
+    return position === undefined || position === node.position
+      ? node
+      : { ...node, position };
+  });
+}
+
+/** Inserts one node into a sibling group and keeps positions contiguous. */
+export function insertNodeAt(
+  nodes: readonly PlanNode[],
+  node: PlanNode,
+  position: number,
+): PlanNode[] {
+  const siblings = nodes
+    .filter((item) => sameSiblingGroup(item, node.lineId, node.parentId))
+    .sort((a, b) => a.position - b.position);
+  const target = Math.max(0, Math.min(position, siblings.length));
+  const inserted = { ...node, position: target };
+  siblings.splice(target, 0, inserted);
+  return [
+    ...withSiblingOrder(nodes, node.lineId, node.parentId, siblings),
+    inserted,
+  ];
+}
+
+/**
+ * Moves a node to one of the insertion slots around its siblings. `targetSlot`
+ * is measured against the pre-move list, so a group of three has four slots.
+ */
+export function moveSiblingNode(
+  nodes: readonly PlanNode[],
+  nodeId: string,
+  targetSlot: number,
+): PlanNode[] {
+  const node = nodes.find((item) => item.id === nodeId);
+  if (!node) return [...nodes];
+  const siblings = nodes
+    .filter((item) => sameSiblingGroup(item, node.lineId, node.parentId))
+    .sort((a, b) => a.position - b.position);
+  const from = siblings.findIndex((item) => item.id === nodeId);
+  if (from < 0) return [...nodes];
+  const without = siblings.filter((item) => item.id !== nodeId);
+  const clampedSlot = Math.max(0, Math.min(targetSlot, siblings.length));
+  const target = Math.max(
+    0,
+    Math.min(clampedSlot > from ? clampedSlot - 1 : clampedSlot, without.length),
+  );
+  without.splice(target, 0, node);
+  return withSiblingOrder(nodes, node.lineId, node.parentId, without);
+}
+
+/** Deletes a node and every descendant, then closes the sibling position gap. */
+export function removeNodeSubtree(
+  nodes: readonly PlanNode[],
+  nodeId: string,
+): { nodes: PlanNode[]; removedIds: Set<string> } {
+  const root = nodes.find((node) => node.id === nodeId);
+  if (!root) return { nodes: [...nodes], removedIds: new Set() };
+
+  const removedIds = new Set<string>();
+  const collect = (id: string) => {
+    if (removedIds.has(id)) return;
+    removedIds.add(id);
+    nodes
+      .filter((node) => node.parentId === id)
+      .forEach((child) => collect(child.id));
+  };
+  collect(nodeId);
+
+  const remaining = nodes.filter((node) => !removedIds.has(node.id));
+  const siblings = remaining
+    .filter((node) => sameSiblingGroup(node, root.lineId, root.parentId))
+    .sort((a, b) => a.position - b.position);
+  return {
+    nodes: withSiblingOrder(remaining, root.lineId, root.parentId, siblings),
+    removedIds,
+  };
+}
+
 export function ancestorsOf(work: Work, node: PlanNode): PlanNode[] {
   const chain: PlanNode[] = [];
   const seen = new Set<string>([node.id]);
@@ -277,18 +375,16 @@ export type ResolvedTimeRange = {
 };
 
 /**
- * 对应时间 for a node: its own if set, otherwise the earliest–latest span of
- * everything underneath. Returns null when nothing in the subtree is placed.
+ * Earliest–latest placement underneath a node, excluding the node-level
+ * default itself. Per-reference times owned by the node still participate,
+ * because they are part of the node's detailed breakdown.
  */
-export function derivedTimeRange(
+export function subtreeTimeRange(
   work: Work,
   nodeId: string,
 ): ResolvedTimeRange | null {
   const node = nodeById(work, nodeId);
   if (!node) return null;
-  if (node.timePointId) {
-    return { derived: false, from: node.timePointId, to: node.timePointId };
-  }
 
   const ids = [
     ...node.textRefs.map((ref) => ref.timePointId),
@@ -313,6 +409,35 @@ export function derivedTimeRange(
     from: placed[0].id,
     to: placed[placed.length - 1].id,
   };
+}
+
+/**
+ * 对应时间 for a node: its own if set, otherwise the earliest–latest span of
+ * everything underneath. Returns null when nothing in the subtree is placed.
+ */
+export function derivedTimeRange(
+  work: Work,
+  nodeId: string,
+): ResolvedTimeRange | null {
+  const node = nodeById(work, nodeId);
+  if (!node) return null;
+  if (node.timePointId) {
+    return { derived: false, from: node.timePointId, to: node.timePointId };
+  }
+  return subtreeTimeRange(work, nodeId);
+}
+
+/** Whether a node-level 对应时间 disagrees with placed details underneath. */
+export function subtreeTimeDiffersFromOwn(
+  work: Work,
+  nodeId: string,
+): boolean {
+  const node = nodeById(work, nodeId);
+  if (!node?.timePointId) return false;
+  const range = subtreeTimeRange(work, nodeId);
+  return range !== null && (
+    range.from !== node.timePointId || range.to !== node.timePointId
+  );
 }
 
 /**
@@ -348,6 +473,40 @@ export function planNodesAt(work: Work, point: NarrativePoint): PlanNode[] {
   return work.nodes.filter((node) =>
     node.textRefs.some((ref) => spanCovers(work, ref, point)),
   );
+}
+
+/** Descendant spans that extend beyond every span explicitly owned by a node. */
+export function subtreeOutsideOwn(
+  work: Work,
+  nodeId: string,
+): NarrativeSpan[] {
+  const node = nodeById(work, nodeId);
+  if (!node || node.textRefs.length === 0) return [];
+  const ownRanges = node.textRefs.flatMap((ref) => {
+    const range = spanRange(work, ref);
+    return range ? [range] : [];
+  });
+  return subtreeOf(work, node)
+    .slice(1)
+    .flatMap((item) => item.textRefs)
+    .filter((ref) => {
+      const range = spanRange(work, ref);
+      return (
+        range !== null &&
+        !ownRanges.some(([start, end]) => start <= range[0] && end >= range[1])
+      );
+    })
+    .map(({ from, to }) => ({ from, to }));
+}
+
+/** The 1-based place number whose span covers a narrative point. */
+export function refOrdinalAt(
+  work: Work,
+  node: PlanNode,
+  point: NarrativePoint,
+): { index: number; total: number } | null {
+  const index = node.textRefs.findIndex((ref) => spanCovers(work, ref, point));
+  return index < 0 ? null : { index: index + 1, total: node.textRefs.length };
 }
 
 // ---------------------------------------------------------------------------
