@@ -1,0 +1,114 @@
+import type { ButtonHTMLAttributes, ReactNode } from "react";
+
+const glyphs: Record<string, string> = {
+  book: "▥",
+  write: "✎",
+  plan: "⌘",
+  world: "◌",
+  search: "⌕",
+  settings: "⚙",
+  plus: "+",
+  arrow: "↗",
+  back: "←",
+  forward: "→",
+  close: "×",
+  more: "···",
+  clock: "◷",
+  history: "↺",
+  spark: "✦",
+  link: "⌁",
+  check: "✓",
+  filter: "≡",
+  file: "▤",
+  export: "⇩",
+  import: "⇧",
+  target: "⊙",
+  note: "▱",
+};
+
+export function Glyph({
+  name,
+  className = "",
+}: {
+  name: string;
+  className?: string;
+}) {
+  return (
+    <span aria-hidden="true" className={`inline-flex leading-none ${className}`}>
+      {glyphs[name] ?? "·"}
+    </span>
+  );
+}
+
+export function Kicker({
+  children,
+  className = "",
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div
+      className={`text-[10px] font-semibold uppercase tracking-[0.18em] ${className}`}
+    >
+      {children}
+    </div>
+  );
+}
+
+export function Tag({
+  children,
+  tone = "neutral",
+  className = "",
+}: {
+  children: ReactNode;
+  tone?: "neutral" | "accent" | "green" | "pink" | "dark" | "paper";
+  className?: string;
+}) {
+  const tones = {
+    neutral: "bg-black/[0.05] text-current/60",
+    accent: "bg-[#f4b942]/20 text-[#9a5a00]",
+    green: "bg-emerald-700/10 text-emerald-800",
+    pink: "bg-rose-700/10 text-rose-800",
+    dark: "bg-white/10 text-white/70",
+    paper: "bg-[#55483f]/[0.08] text-[#55483f]/70",
+  };
+  return (
+    <span
+      className={`inline-flex items-center rounded-full px-2 py-1 text-[10px] font-medium ${tones[tone]} ${className}`}
+    >
+      {children}
+    </span>
+  );
+}
+
+export function TinyButton({
+  children,
+  className = "",
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement> & { children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      {...props}
+      className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] transition ${className}`}
+    >
+      {children}
+    </button>
+  );
+}
+
+export function Rule({ className = "" }: { className?: string }) {
+  return <div className={`h-px bg-current opacity-10 ${className}`} />;
+}
+
+export function Meter({ value, className = "" }: { value: number; className?: string }) {
+  return (
+    <div className={`h-1.5 overflow-hidden rounded-full bg-current/10 ${className}`}>
+      <div
+        className="h-full rounded-full bg-current/60 transition-all"
+        style={{ width: `${Math.max(0, Math.min(100, value))}%` }}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,1458 @@
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
+import {
+  manuscriptCharacterCount,
+  manuscriptParagraphRanges,
+  type ManuscriptParagraphRange,
+} from "./manuscript";
+import type { BeatRangeUpdate, BeatTextRange } from "./types";
+
+export type ManuscriptSelection = {
+  /** UTF-16 offsets in the current plain-text chapter. */
+  from: number;
+  to: number;
+  /** Empty when the focus is a caret rather than a non-empty range. */
+  text: string;
+  paragraphIndex: number;
+};
+
+export type ManuscriptBeatBand = {
+  id: string;
+  title: string;
+  range: BeatTextRange | null;
+  colorIndex: number;
+  color?: string;
+  active: boolean;
+};
+
+type PositionedFocus = ManuscriptSelection & {
+  panelTop: number;
+  panelLeft: number;
+  markerTop: number;
+  markerLeft: number;
+};
+
+type RelativeRect = {
+  top: number;
+  left: number;
+  width: number;
+  height: number;
+};
+
+type BeatVisual = ManuscriptBeatBand & {
+  from: number;
+  to: number;
+  color: string;
+  rects: readonly RelativeRect[];
+  startHandle: { top: number; left: number; width: number };
+  endHandle: { top: number; left: number; width: number };
+  removeHandle: { top: number; left: number };
+  startParagraphIndex: number;
+  endParagraphIndex: number;
+  paragraphCount: number;
+  characterCount: number;
+};
+
+type BeatDrag = {
+  beatId: string;
+  edge: "start" | "end";
+  pointerId: number;
+  paragraphs: readonly ManuscriptParagraphRange[];
+  activeIndex: number;
+  fixedParagraphIndex: number;
+  previousOriginalSpan: { start: number; end: number } | null;
+  nextOriginalSpan: { start: number; end: number } | null;
+  previousRecoveryStart: number;
+  nextRecoveryEnd: number;
+  minimumParagraphIndex: number;
+  maximumParagraphIndex: number;
+  originalUpdates: readonly BeatRangeUpdate[];
+};
+
+type InitialBeatDrag = {
+  beatId: string;
+  pointerId: number;
+  anchorParagraphIndex: number;
+  paragraphs: readonly ManuscriptParagraphRange[];
+  originalUpdates: readonly BeatRangeUpdate[];
+  originalSpans: Readonly<Record<string, { start: number; end: number } | null>>;
+};
+
+type PlainTextManuscriptProps = {
+  chapterKey: string;
+  chapterTitle: string;
+  text: string;
+  resetSelectionToken: number;
+  beatBands?: readonly ManuscriptBeatBand[];
+  onTextChange: (text: string) => void;
+  onSelectionChange?: (selection: ManuscriptSelection | null) => void;
+  onBeatRangesDraft?: (updates: readonly BeatRangeUpdate[]) => void;
+  onBeatRangesCommit?: (
+    updates: readonly BeatRangeUpdate[],
+    reason: "start" | "end" | "initial",
+    activeBeatId: string,
+  ) => void;
+  onBeatRangeRemove?: (beatId: string) => void;
+  onBeatAtCaret?: (beatId: string) => void;
+  onBeatModeExit?: () => void;
+  initialBeatSelection?: boolean;
+  onInitialBeatSelectionComplete?: () => void;
+  onInitialBeatSelectionCancel?: () => void;
+  /** The card is intentionally rendered by the parent; this component only owns placement. */
+  renderSelectionPanel: (
+    selection: ManuscriptSelection,
+    closePanel: () => void,
+  ) => ReactNode;
+};
+
+export const MANUSCRIPT_BEAT_COLORS = [
+  "#5b8def",
+  "#3cb371",
+  "#d49a18",
+  "#d4679a",
+  "#8a7ce6",
+  "#2aa8a0",
+  "#e07a4c",
+  "#6b9e3a",
+] as const;
+
+export function manuscriptBeatColor(index: number): string {
+  return MANUSCRIPT_BEAT_COLORS[index % MANUSCRIPT_BEAT_COLORS.length];
+}
+
+function normalizeEditorText(root: HTMLElement): string {
+  // Keep this a normal text surface. Do not trim, collapse blank lines, or otherwise
+  // reinterpret the author's input in the prototype.
+  return root.innerText.replaceAll("\u00a0", " ");
+}
+
+function rangeOffset(root: HTMLElement, node: Node, offset: number): number {
+  // Range#toString keeps this implementation independent of paragraph wrappers. The editor may
+  // acquire div/br nodes after Enter, while the exposed authority remains plain text.
+  const probe = document.createRange();
+  probe.selectNodeContents(root);
+  try {
+    probe.setEnd(node, offset);
+  } catch {
+    return normalizeEditorText(root).length;
+  }
+  return probe.toString().length;
+}
+
+function domPointAtOffset(
+  root: HTMLElement,
+  targetOffset: number,
+): { node: Node; offset: number } {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let remaining = Math.max(0, targetOffset);
+  let lastTextNode: Node | null = null;
+  let node = walker.nextNode();
+  while (node !== null) {
+    lastTextNode = node;
+    const length = node.textContent?.length ?? 0;
+    if (remaining <= length) {
+      return { node, offset: remaining };
+    }
+    remaining -= length;
+    node = walker.nextNode();
+  }
+  if (lastTextNode !== null) {
+    return {
+      node: lastTextNode,
+      offset: lastTextNode.textContent?.length ?? 0,
+    };
+  }
+  return { node: root, offset: 0 };
+}
+
+function caretOffsetFromPoint(
+  editor: HTMLElement,
+  clientX: number,
+  clientY: number,
+): number | null {
+  const documentWithCaret = document as Document & {
+    caretPositionFromPoint?: (
+      x: number,
+      y: number,
+    ) => { offsetNode: Node; offset: number } | null;
+    caretRangeFromPoint?: (x: number, y: number) => Range | null;
+  };
+  const position = documentWithCaret.caretPositionFromPoint?.(clientX, clientY);
+  if (position !== null && position !== undefined) {
+    if (!editor.contains(position.offsetNode)) return null;
+    return rangeOffset(editor, position.offsetNode, position.offset);
+  }
+  const range = documentWithCaret.caretRangeFromPoint?.(clientX, clientY);
+  if (range === null || range === undefined || !editor.contains(range.startContainer)) {
+    return null;
+  }
+  return rangeOffset(editor, range.startContainer, range.startOffset);
+}
+
+function closestParagraphIndex(
+  paragraphs: readonly ManuscriptParagraphRange[],
+  offset: number,
+): number {
+  let closestIndex = 0;
+  let closestDistance = Number.POSITIVE_INFINITY;
+  paragraphs.forEach((paragraph, index) => {
+    const distance =
+      offset < paragraph.from
+        ? paragraph.from - offset
+        : offset > paragraph.to
+          ? offset - paragraph.to
+          : 0;
+    if (distance < closestDistance) {
+      closestIndex = index;
+      closestDistance = distance;
+    }
+  });
+  return closestIndex;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(value, max));
+}
+
+export function PlainTextManuscript({
+  chapterKey,
+  chapterTitle,
+  text,
+  resetSelectionToken,
+  beatBands = [],
+  onTextChange,
+  onSelectionChange,
+  onBeatRangesDraft,
+  onBeatRangesCommit,
+  onBeatRangeRemove,
+  onBeatAtCaret,
+  onBeatModeExit,
+  initialBeatSelection = false,
+  onInitialBeatSelectionComplete,
+  onInitialBeatSelectionCancel,
+  renderSelectionPanel,
+}: PlainTextManuscriptProps) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const editorRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const previousChapterRef = useRef<string | null>(null);
+  const lastEditorTextRef = useRef(text);
+  const previousResetTokenRef = useRef(resetSelectionToken);
+  const onTextChangeRef = useRef(onTextChange);
+  const onSelectionChangeRef = useRef(onSelectionChange);
+  const onBeatRangesDraftRef = useRef(onBeatRangesDraft);
+  const onBeatRangesCommitRef = useRef(onBeatRangesCommit);
+  const onBeatRangeRemoveRef = useRef(onBeatRangeRemove);
+  const onBeatAtCaretRef = useRef(onBeatAtCaret);
+  const onBeatModeExitRef = useRef(onBeatModeExit);
+  const onInitialBeatSelectionCompleteRef = useRef(
+    onInitialBeatSelectionComplete,
+  );
+  const onInitialBeatSelectionCancelRef = useRef(
+    onInitialBeatSelectionCancel,
+  );
+  const focusRef = useRef<PositionedFocus | null>(null);
+  const dragDraftRef = useRef<readonly BeatRangeUpdate[] | null>(null);
+  const lastEditorPointerRef = useRef<{
+    x: number;
+    y: number;
+    at: number;
+  } | null>(null);
+  const [focus, setFocus] = useState<PositionedFocus | null>(null);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [markerVisible, setMarkerVisible] = useState(false);
+  const [markerHovered, setMarkerHovered] = useState(false);
+  const [beatVisuals, setBeatVisuals] = useState<readonly BeatVisual[]>([]);
+  const [dragging, setDragging] = useState<BeatDrag | null>(null);
+  const [initialDragging, setInitialDragging] =
+    useState<InitialBeatDrag | null>(null);
+
+  onTextChangeRef.current = onTextChange;
+  onSelectionChangeRef.current = onSelectionChange;
+  onBeatRangesDraftRef.current = onBeatRangesDraft;
+  onBeatRangesCommitRef.current = onBeatRangesCommit;
+  onBeatRangeRemoveRef.current = onBeatRangeRemove;
+  onBeatAtCaretRef.current = onBeatAtCaret;
+  onBeatModeExitRef.current = onBeatModeExit;
+  onInitialBeatSelectionCompleteRef.current =
+    onInitialBeatSelectionComplete;
+  onInitialBeatSelectionCancelRef.current = onInitialBeatSelectionCancel;
+
+  const setPanelVisibility = useCallback((open: boolean) => {
+    setPanelOpen(open);
+    setMarkerVisible(!open && focusRef.current !== null);
+    if (open) setMarkerHovered(false);
+  }, []);
+
+  const resetFocus = useCallback(() => {
+    const nativeSelection = window.getSelection();
+    if (nativeSelection !== null) {
+      nativeSelection.removeAllRanges();
+    }
+    focusRef.current = null;
+    setFocus(null);
+    setMarkerVisible(false);
+    setMarkerHovered(false);
+    setPanelVisibility(false);
+    onSelectionChangeRef.current?.(null);
+  }, [setPanelVisibility]);
+
+  const measureBeatVisuals = useCallback(() => {
+    const editor = editorRef.current;
+    const scroll = scrollRef.current;
+    if (editor === null || scroll === null) {
+      setBeatVisuals([]);
+      return;
+    }
+    const rawText = normalizeEditorText(editor);
+    const paragraphs = manuscriptParagraphRanges(rawText);
+    const scrollRect = scroll.getBoundingClientRect();
+    const editorRect = editor.getBoundingClientRect();
+    const handleLeft =
+      editorRect.left - scrollRect.left + scroll.scrollLeft;
+    const handleWidth = editorRect.width;
+    const nextVisuals: BeatVisual[] = [];
+
+    for (const band of beatBands) {
+      if (band.range === null || paragraphs.length === 0) continue;
+      const from = clamp(
+        Math.min(band.range.start, band.range.end),
+        0,
+        rawText.length,
+      );
+      const to = clamp(
+        Math.max(band.range.start, band.range.end),
+        from,
+        rawText.length,
+      );
+      if (to <= from) continue;
+      const startPoint = domPointAtOffset(editor, from);
+      const endPoint = domPointAtOffset(editor, to);
+      const range = document.createRange();
+      try {
+        range.setStart(startPoint.node, startPoint.offset);
+        range.setEnd(endPoint.node, endPoint.offset);
+      } catch {
+        continue;
+      }
+      const clientRects = Array.from(range.getClientRects()).filter(
+        (rect) => rect.height > 0 && rect.width > 2,
+      );
+      const fallbackRect = range.getBoundingClientRect();
+      const sourceRects =
+        clientRects.length > 0
+          ? clientRects
+          : fallbackRect.height > 0 && fallbackRect.width > 2
+            ? [fallbackRect]
+            : [];
+      if (sourceRects.length === 0) continue;
+      const rects = sourceRects.map((rect) => ({
+        top: rect.top - scrollRect.top + scroll.scrollTop,
+        left: rect.left - scrollRect.left + scroll.scrollLeft,
+        width: Math.max(2, rect.width),
+        height: rect.height,
+      }));
+      const first = rects[0];
+      const last = rects[rects.length - 1];
+      const startParagraphIndex = closestParagraphIndex(paragraphs, from);
+      const endParagraphIndex = closestParagraphIndex(
+        paragraphs,
+        Math.max(from, to - 1),
+      );
+      nextVisuals.push({
+        ...band,
+        from,
+        to,
+        color: band.color ?? manuscriptBeatColor(band.colorIndex),
+        rects,
+        startHandle: {
+          top: Math.max(6, first.top - 22),
+          left: handleLeft,
+          width: handleWidth,
+        },
+        endHandle: {
+          top: last.top + last.height + 1,
+          left: handleLeft,
+          width: handleWidth,
+        },
+        removeHandle: {
+          top: Math.max(4, first.top - 8),
+          left: Math.min(
+            handleLeft + handleWidth - 18,
+            first.left + first.width + 7,
+          ),
+        },
+        startParagraphIndex,
+        endParagraphIndex,
+        paragraphCount: endParagraphIndex - startParagraphIndex + 1,
+        characterCount: manuscriptCharacterCount(rawText, from, to),
+      });
+    }
+    setBeatVisuals(nextVisuals);
+  }, [beatBands]);
+
+  const syncSelection = useCallback(() => {
+    const editor = editorRef.current;
+    const scroll = scrollRef.current;
+    const nativeSelection = window.getSelection();
+    if (
+      editor === null ||
+      scroll === null ||
+      nativeSelection === null ||
+      nativeSelection.rangeCount === 0 ||
+      nativeSelection.anchorNode === null ||
+      nativeSelection.focusNode === null ||
+      !editor.contains(nativeSelection.anchorNode) ||
+      !editor.contains(nativeSelection.focusNode)
+    ) {
+      return;
+    }
+
+    const range = nativeSelection.getRangeAt(0);
+    const rawText = normalizeEditorText(editor);
+    const start = rangeOffset(editor, range.startContainer, range.startOffset);
+    const end = rangeOffset(editor, range.endContainer, range.endOffset);
+    const from = clamp(Math.min(start, end), 0, rawText.length);
+    const rawTo = clamp(Math.max(start, end), from, rawText.length);
+    const rawSelectedText = rawText.slice(from, rawTo);
+    const hasTextRange = from < rawTo && rawSelectedText.trim() !== "";
+    const to = hasTextRange ? rawTo : from;
+    const selectedText = hasTextRange ? rawSelectedText : "";
+
+    const rects = Array.from(range.getClientRects());
+    let rangeRect = rects.at(-1) ?? range.getBoundingClientRect();
+    let visualRight = rangeRect.right || rangeRect.left;
+    let pointerAnchored = false;
+    const computed = window.getComputedStyle(editor);
+    const lineHeight = Number.parseFloat(computed.lineHeight) || 34;
+    const recentPointer = lastEditorPointerRef.current;
+    if (
+      from === to &&
+      recentPointer !== null &&
+      performance.now() - recentPointer.at < 800
+    ) {
+      const caretCandidates: Array<{ rect: DOMRect; x: number }> = [];
+      if (from > 0) {
+        const previousStart = domPointAtOffset(editor, from - 1);
+        const previousEnd = domPointAtOffset(editor, from);
+        const previousRange = document.createRange();
+        try {
+          previousRange.setStart(previousStart.node, previousStart.offset);
+          previousRange.setEnd(previousEnd.node, previousEnd.offset);
+          const previousRect = Array.from(previousRange.getClientRects()).at(-1);
+          if (previousRect !== undefined && previousRect.width > 0) {
+            caretCandidates.push({ rect: previousRect, x: previousRect.right });
+          }
+        } catch {
+          // The browser caret rect remains the fallback.
+        }
+      }
+      if (from < rawText.length) {
+        const nextStart = domPointAtOffset(editor, from);
+        const nextEnd = domPointAtOffset(editor, from + 1);
+        const nextRange = document.createRange();
+        try {
+          nextRange.setStart(nextStart.node, nextStart.offset);
+          nextRange.setEnd(nextEnd.node, nextEnd.offset);
+          const nextRect = Array.from(nextRange.getClientRects())[0];
+          if (nextRect !== undefined && nextRect.width > 0) {
+            caretCandidates.push({ rect: nextRect, x: nextRect.left });
+          }
+        } catch {
+          // The browser caret rect remains the fallback.
+        }
+      }
+      const closest = caretCandidates.sort(
+        (left, right) =>
+          Math.abs(left.rect.top + left.rect.height / 2 - recentPointer.y) -
+          Math.abs(right.rect.top + right.rect.height / 2 - recentPointer.y),
+      )[0];
+      const closestDistance =
+        closest === undefined
+          ? Number.POSITIVE_INFINITY
+          : Math.abs(
+              closest.rect.top + closest.rect.height / 2 - recentPointer.y,
+            );
+      const nativeRectMissing =
+        rangeRect.width === 0 &&
+        rangeRect.height === 0 &&
+        rangeRect.left === 0 &&
+        rangeRect.top === 0;
+      if (closest !== undefined && closestDistance <= lineHeight * 0.65) {
+        rangeRect = closest.rect;
+        visualRight = closest.x;
+      } else if (nativeRectMissing || closestDistance > lineHeight * 0.65) {
+        const editorRect = editor.getBoundingClientRect();
+        const pointerX = clamp(
+          recentPointer.x,
+          editorRect.left + 2,
+          editorRect.right - 2,
+        );
+        rangeRect = new DOMRect(
+          pointerX,
+          recentPointer.y - lineHeight / 2,
+          1,
+          lineHeight,
+        );
+        visualRight = pointerX;
+        pointerAnchored = true;
+      }
+    }
+    const visualHeight = rangeRect.height || lineHeight;
+    const visualBottom = rangeRect.top + visualHeight;
+    const scrollRect = scroll.getBoundingClientRect();
+    const panelWidth = Math.min(430, Math.max(320, scroll.clientWidth - 48));
+    const panelLeft = clamp(
+      rangeRect.left - scrollRect.left,
+      20,
+      Math.max(20, scroll.clientWidth - panelWidth - 20),
+    );
+    const panelTop = Math.max(
+      24,
+      visualBottom - scrollRect.top + scroll.scrollTop + 14,
+    );
+    const markerLeft = clamp(
+      pointerAnchored && recentPointer !== null
+        ? recentPointer.x - scrollRect.left + scroll.scrollLeft - 14
+        : visualRight - scrollRect.left + scroll.scrollLeft - 8,
+      18,
+      Math.max(18, scroll.clientWidth - 30),
+    );
+    const markerTop = Math.max(
+      18,
+      pointerAnchored && recentPointer !== null
+        ? recentPointer.y - scrollRect.top + scroll.scrollTop - 14
+        : visualBottom - scrollRect.top + scroll.scrollTop + 3,
+    );
+    const before = rawText.slice(0, from);
+    const nextFocus: PositionedFocus = {
+      from,
+      to,
+      text: selectedText,
+      paragraphIndex: Math.max(0, before.split(/\n\s*\n/).length - 1),
+      panelTop,
+      panelLeft,
+      markerTop,
+      markerLeft,
+    };
+    const previous = focusRef.current;
+    const sameLocation =
+      previous !== null &&
+      previous.from === nextFocus.from &&
+      previous.to === nextFocus.to &&
+      previous.text === nextFocus.text;
+
+    focusRef.current = nextFocus;
+    setFocus(nextFocus);
+    setMarkerVisible(!hasTextRange);
+    setMarkerHovered(false);
+    onSelectionChangeRef.current?.(nextFocus);
+    // A fresh non-empty selection opens the card. A fresh caret only exposes the small marker.
+    // When the author closes the card, the same focus remains and therefore stays closed.
+    if (!sameLocation) {
+      setPanelVisibility(hasTextRange);
+    }
+  }, [setPanelVisibility]);
+
+  useLayoutEffect(() => {
+    const editor = editorRef.current;
+    if (editor === null) return;
+
+    const chapterChanged = previousChapterRef.current !== chapterKey;
+    const changedOutsideEditor = text !== lastEditorTextRef.current;
+    if (chapterChanged || changedOutsideEditor) {
+      editor.textContent = text;
+      lastEditorTextRef.current = text;
+      previousChapterRef.current = chapterKey;
+      resetFocus();
+    }
+  }, [chapterKey, resetFocus, text]);
+
+  useLayoutEffect(() => {
+    measureBeatVisuals();
+  }, [chapterKey, measureBeatVisuals, text]);
+
+  useEffect(() => {
+    const onResize = () => measureBeatVisuals();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [measureBeatVisuals]);
+
+  useEffect(() => {
+    if (previousResetTokenRef.current === resetSelectionToken) return;
+    previousResetTokenRef.current = resetSelectionToken;
+    resetFocus();
+  }, [resetFocus, resetSelectionToken]);
+
+  useEffect(() => {
+    const onDocumentSelectionChange = () => {
+      const editor = editorRef.current;
+      const nativeSelection = window.getSelection();
+      if (
+        editor !== null &&
+        nativeSelection !== null &&
+        (editor.contains(nativeSelection.anchorNode) ||
+          editor.contains(nativeSelection.focusNode))
+      ) {
+        syncSelection();
+      }
+    };
+    document.addEventListener("selectionchange", onDocumentSelectionChange);
+    return () =>
+      document.removeEventListener(
+        "selectionchange",
+        onDocumentSelectionChange,
+      );
+  }, [syncSelection]);
+
+  const rangeFromParagraphs = useCallback(
+    (
+      paragraphs: readonly ManuscriptParagraphRange[],
+      startIndex: number,
+      endIndex: number,
+    ): BeatTextRange | null => {
+      if (
+        startIndex < 0 ||
+        endIndex < startIndex ||
+        endIndex >= paragraphs.length
+      ) {
+        return null;
+      }
+      return {
+        start: paragraphs[startIndex].from,
+        end: paragraphs[endIndex].to,
+      };
+    },
+    [],
+  );
+
+  const paragraphSpanForBand = useCallback(
+    (
+      band: ManuscriptBeatBand | null,
+      paragraphs: readonly ManuscriptParagraphRange[],
+    ): { start: number; end: number } | null => {
+      if (band?.range === null || band === null) return null;
+      return {
+        start: closestParagraphIndex(paragraphs, band.range.start),
+        end: closestParagraphIndex(
+          paragraphs,
+          Math.max(band.range.start, band.range.end - 1),
+        ),
+      };
+    },
+    [],
+  );
+
+  const updatesForBoundary = useCallback(
+    (drag: BeatDrag, paragraphIndex: number): readonly BeatRangeUpdate[] => {
+      const active = beatBands[drag.activeIndex];
+      const previous =
+        drag.activeIndex > 0 ? beatBands[drag.activeIndex - 1] : null;
+      const next =
+        drag.activeIndex < beatBands.length - 1
+          ? beatBands[drag.activeIndex + 1]
+          : null;
+      const target = clamp(
+        paragraphIndex,
+        drag.minimumParagraphIndex,
+        drag.maximumParagraphIndex,
+      );
+      const updates: BeatRangeUpdate[] = [];
+
+      if (drag.edge === "start") {
+        updates.push({
+          beatId: active.id,
+          range: rangeFromParagraphs(
+            drag.paragraphs,
+            target,
+            drag.fixedParagraphIndex,
+          ),
+        });
+        if (previous !== null) {
+          updates.push({
+            beatId: previous.id,
+            range:
+              drag.previousOriginalSpan === null
+                ? rangeFromParagraphs(
+                    drag.paragraphs,
+                    drag.previousRecoveryStart,
+                    target - 1,
+                  )
+                : rangeFromParagraphs(
+                    drag.paragraphs,
+                    drag.previousOriginalSpan.start,
+                    target - 1,
+                  ),
+          });
+        }
+        return updates;
+      }
+
+      updates.push({
+        beatId: active.id,
+        range: rangeFromParagraphs(
+          drag.paragraphs,
+          drag.fixedParagraphIndex,
+          target,
+        ),
+      });
+      if (next !== null) {
+        updates.push({
+          beatId: next.id,
+          range:
+            drag.nextOriginalSpan === null
+              ? rangeFromParagraphs(
+                  drag.paragraphs,
+                  target + 1,
+                  drag.nextRecoveryEnd,
+                )
+              : rangeFromParagraphs(
+                  drag.paragraphs,
+                  target + 1,
+                  drag.nextOriginalSpan.end,
+                ),
+        });
+      }
+      return updates;
+    },
+    [beatBands, paragraphSpanForBand, rangeFromParagraphs],
+  );
+
+  const paragraphIndexAtPoint = useCallback(
+    (
+      paragraphs: readonly ManuscriptParagraphRange[],
+      clientX: number,
+      clientY: number,
+    ) => {
+      const editor = editorRef.current;
+      if (editor === null) return null;
+      const offset = caretOffsetFromPoint(editor, clientX, clientY);
+      if (offset === null) return null;
+      return closestParagraphIndex(paragraphs, offset);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (dragging === null) return;
+    const updatesAtEvent = (event: PointerEvent) => {
+      const paragraphIndex = paragraphIndexAtPoint(
+        dragging.paragraphs,
+        event.clientX,
+        event.clientY,
+      );
+      return paragraphIndex === null
+        ? null
+        : updatesForBoundary(dragging, paragraphIndex);
+    };
+    const onPointerMove = (event: PointerEvent) => {
+      if (event.pointerId !== dragging.pointerId) return;
+      const updates = updatesAtEvent(event);
+      if (updates === null) return;
+      dragDraftRef.current = updates;
+      onBeatRangesDraftRef.current?.(updates);
+    };
+    const finish = (event: PointerEvent) => {
+      if (event.pointerId !== dragging.pointerId) return;
+      const updates = dragDraftRef.current ?? updatesAtEvent(event);
+      if (updates !== null) {
+        onBeatRangesCommitRef.current?.(
+          updates,
+          dragging.edge,
+          dragging.beatId,
+        );
+      }
+      dragDraftRef.current = null;
+      setDragging(null);
+    };
+    const cancel = (event: PointerEvent) => {
+      if (event.pointerId !== dragging.pointerId) return;
+      onBeatRangesDraftRef.current?.(dragging.originalUpdates);
+      dragDraftRef.current = null;
+      setDragging(null);
+    };
+    window.addEventListener("pointermove", onPointerMove, true);
+    window.addEventListener("pointerup", finish, true);
+    window.addEventListener("pointercancel", cancel, true);
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove, true);
+      window.removeEventListener("pointerup", finish, true);
+      window.removeEventListener("pointercancel", cancel, true);
+    };
+  }, [dragging, paragraphIndexAtPoint, updatesForBoundary]);
+
+  const beginBeatDrag = (
+    event: ReactPointerEvent<HTMLButtonElement>,
+    band: ManuscriptBeatBand,
+    edge: "start" | "end",
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const editor = editorRef.current;
+    if (editor === null || band.range === null) return;
+    const paragraphs = manuscriptParagraphRanges(normalizeEditorText(editor));
+    if (paragraphs.length === 0) return;
+
+    const activeIndex = beatBands.findIndex((item) => item.id === band.id);
+    if (activeIndex < 0) return;
+    const activeSpan = paragraphSpanForBand(band, paragraphs);
+    if (activeSpan === null) return;
+    const adjacentIndex = edge === "start" ? activeIndex - 1 : activeIndex + 1;
+    const adjacent = beatBands[adjacentIndex] ?? null;
+    const adjacentSpan = paragraphSpanForBand(adjacent, paragraphs);
+    const earlierSpan =
+      activeIndex > 1
+        ? paragraphSpanForBand(beatBands[activeIndex - 2], paragraphs)
+        : null;
+    const laterSpan =
+      activeIndex < beatBands.length - 2
+        ? paragraphSpanForBand(beatBands[activeIndex + 2], paragraphs)
+        : null;
+    let minimumParagraphIndex = activeSpan.start;
+    let maximumParagraphIndex = activeSpan.end;
+
+    if (edge === "start") {
+      if (adjacentSpan !== null) {
+        minimumParagraphIndex = adjacentSpan.start;
+      } else {
+        const earlier = beatBands
+          .slice(0, Math.max(0, activeIndex - 1))
+          .reverse()
+          .map((item) => paragraphSpanForBand(item, paragraphs))
+          .find((span) => span !== null);
+        minimumParagraphIndex = earlier === undefined ? 0 : earlier.end + 1;
+      }
+    } else if (adjacentSpan !== null) {
+      maximumParagraphIndex = adjacentSpan.end;
+    } else {
+      const later = beatBands
+        .slice(activeIndex + 2)
+        .map((item) => paragraphSpanForBand(item, paragraphs))
+        .find((span) => span !== null);
+      maximumParagraphIndex =
+        later === undefined ? paragraphs.length - 1 : later.start - 1;
+    }
+
+    const affected = [band, adjacent].filter(
+      (item): item is ManuscriptBeatBand => item !== null,
+    );
+    const originalUpdates = affected.map((item) => ({
+      beatId: item.id,
+      range: item.range,
+    }));
+    dragDraftRef.current = originalUpdates;
+    setDragging({
+      beatId: band.id,
+      edge,
+      pointerId: event.pointerId,
+      paragraphs,
+      activeIndex,
+      fixedParagraphIndex:
+        edge === "start" ? activeSpan.end : activeSpan.start,
+      previousOriginalSpan: paragraphSpanForBand(
+        activeIndex > 0 ? beatBands[activeIndex - 1] : null,
+        paragraphs,
+      ),
+      nextOriginalSpan: paragraphSpanForBand(
+        activeIndex < beatBands.length - 1
+          ? beatBands[activeIndex + 1]
+          : null,
+        paragraphs,
+      ),
+      previousRecoveryStart:
+        earlierSpan === null ? 0 : earlierSpan.end + 1,
+      nextRecoveryEnd:
+        laterSpan === null ? paragraphs.length - 1 : laterSpan.start - 1,
+      minimumParagraphIndex,
+      maximumParagraphIndex,
+      originalUpdates,
+    });
+  };
+
+  const updatesForInitialRange = useCallback(
+    (
+      beatId: string,
+      paragraphs: readonly ManuscriptParagraphRange[],
+      startIndex: number,
+      endIndex: number,
+      originalSpans?: Readonly<
+        Record<string, { start: number; end: number } | null>
+      >,
+    ): readonly BeatRangeUpdate[] => {
+      const activeIndex = beatBands.findIndex((item) => item.id === beatId);
+      if (activeIndex < 0) return [];
+      const previous = activeIndex > 0 ? beatBands[activeIndex - 1] : null;
+      const next =
+        activeIndex < beatBands.length - 1
+          ? beatBands[activeIndex + 1]
+          : null;
+      const updates: BeatRangeUpdate[] = [
+        {
+          beatId,
+          range: rangeFromParagraphs(paragraphs, startIndex, endIndex),
+        },
+      ];
+      const previousSpan =
+        previous === null
+          ? null
+          : (originalSpans?.[previous.id] ??
+            paragraphSpanForBand(previous, paragraphs));
+      if (previous !== null && previousSpan !== null) {
+        updates.push({
+          beatId: previous.id,
+          range: rangeFromParagraphs(
+            paragraphs,
+            previousSpan.start,
+            Math.min(previousSpan.end, startIndex - 1),
+          ),
+        });
+      }
+      const nextSpan =
+        next === null
+          ? null
+          : (originalSpans?.[next.id] ??
+            paragraphSpanForBand(next, paragraphs));
+      if (next !== null && nextSpan !== null) {
+        updates.push({
+          beatId: next.id,
+          range: rangeFromParagraphs(
+            paragraphs,
+            Math.max(nextSpan.start, endIndex + 1),
+            nextSpan.end,
+          ),
+        });
+      }
+      return updates;
+    },
+    [beatBands, paragraphSpanForBand, rangeFromParagraphs],
+  );
+
+  const beginInitialBeatSelection = (
+    event: ReactPointerEvent<HTMLDivElement>,
+  ) => {
+    if (!initialBeatSelection || initialDragging !== null) return;
+    const activeIndex = beatBands.findIndex((item) => item.active);
+    const active = beatBands[activeIndex];
+    const editor = editorRef.current;
+    if (active === undefined || editor === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    resetFocus();
+    const paragraphs = manuscriptParagraphRanges(normalizeEditorText(editor));
+    const paragraphIndex = paragraphIndexAtPoint(
+      paragraphs,
+      event.clientX,
+      event.clientY,
+    );
+    if (paragraphIndex === null) return;
+    const previous = activeIndex > 0 ? beatBands[activeIndex - 1] : null;
+    const next =
+      activeIndex < beatBands.length - 1
+        ? beatBands[activeIndex + 1]
+        : null;
+    const previousPrevious =
+      activeIndex > 1 ? beatBands[activeIndex - 2] : null;
+    const nextNext =
+      activeIndex < beatBands.length - 2
+        ? beatBands[activeIndex + 2]
+        : null;
+    const previousPreviousSpan = paragraphSpanForBand(
+      previousPrevious,
+      paragraphs,
+    );
+    const nextNextSpan = paragraphSpanForBand(nextNext, paragraphs);
+    const minimum = previousPreviousSpan?.end !== undefined
+      ? previousPreviousSpan.end + 1
+      : 0;
+    const maximum = nextNextSpan?.start !== undefined
+      ? nextNextSpan.start - 1
+      : paragraphs.length - 1;
+    const anchor = clamp(paragraphIndex, minimum, maximum);
+    const affectedBands = [previous, active, next].filter(
+      (item): item is ManuscriptBeatBand => item !== null,
+    );
+    const originalUpdates = affectedBands.map((item) => ({
+      beatId: item.id,
+      range: item.range,
+    }));
+    const originalSpans = Object.fromEntries(
+      affectedBands.map((item) => [
+        item.id,
+        paragraphSpanForBand(item, paragraphs),
+      ]),
+    );
+    const updates = updatesForInitialRange(
+      active.id,
+      paragraphs,
+      anchor,
+      anchor,
+      originalSpans,
+    );
+    dragDraftRef.current = updates;
+    onBeatRangesDraftRef.current?.(updates);
+    setInitialDragging({
+      beatId: active.id,
+      pointerId: event.pointerId,
+      anchorParagraphIndex: anchor,
+      paragraphs: paragraphs.slice(minimum, maximum + 1).map((paragraph, index) => ({
+        ...paragraph,
+        index: minimum + index,
+      })),
+      originalUpdates,
+      originalSpans,
+    });
+  };
+
+  useEffect(() => {
+    if (initialDragging === null) return;
+    const updatesAtEvent = (event: PointerEvent) => {
+      const editor = editorRef.current;
+      if (editor === null) return null;
+      const fullParagraphs = manuscriptParagraphRanges(normalizeEditorText(editor));
+      const paragraphIndex = paragraphIndexAtPoint(
+        fullParagraphs,
+        event.clientX,
+        event.clientY,
+      );
+      if (paragraphIndex === null) return null;
+      const allowedIndices = initialDragging.paragraphs.map(
+        (paragraph) => paragraph.index,
+      );
+      const minimum = Math.min(...allowedIndices);
+      const maximum = Math.max(...allowedIndices);
+      const current = clamp(paragraphIndex, minimum, maximum);
+      return updatesForInitialRange(
+        initialDragging.beatId,
+        fullParagraphs,
+        Math.min(initialDragging.anchorParagraphIndex, current),
+        Math.max(initialDragging.anchorParagraphIndex, current),
+        initialDragging.originalSpans,
+      );
+    };
+    const move = (event: PointerEvent) => {
+      if (event.pointerId !== initialDragging.pointerId) return;
+      const updates = updatesAtEvent(event);
+      if (updates === null) return;
+      dragDraftRef.current = updates;
+      onBeatRangesDraftRef.current?.(updates);
+    };
+    const finish = (event: PointerEvent) => {
+      if (event.pointerId !== initialDragging.pointerId) return;
+      const updates = dragDraftRef.current ?? updatesAtEvent(event);
+      if (updates !== null) {
+        onBeatRangesCommitRef.current?.(
+          updates,
+          "initial",
+          initialDragging.beatId,
+        );
+      }
+      dragDraftRef.current = null;
+      setInitialDragging(null);
+      onInitialBeatSelectionCompleteRef.current?.();
+    };
+    const cancel = (event: PointerEvent) => {
+      if (event.pointerId !== initialDragging.pointerId) return;
+      onBeatRangesDraftRef.current?.(initialDragging.originalUpdates);
+      dragDraftRef.current = null;
+      setInitialDragging(null);
+      onInitialBeatSelectionCancelRef.current?.();
+    };
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", finish, true);
+    window.addEventListener("pointercancel", cancel, true);
+    return () => {
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", finish, true);
+      window.removeEventListener("pointercancel", cancel, true);
+    };
+  }, [
+    initialDragging,
+    paragraphIndexAtPoint,
+    updatesForInitialRange,
+  ]);
+
+  useEffect(() => {
+    if (!initialBeatSelection) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (initialDragging !== null) {
+        onBeatRangesDraftRef.current?.(initialDragging.originalUpdates);
+        setInitialDragging(null);
+      }
+      onInitialBeatSelectionCancelRef.current?.();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [initialBeatSelection, initialDragging]);
+
+  useEffect(() => {
+    if (!markerVisible || markerHovered || panelOpen) return;
+    const timeout = window.setTimeout(() => setMarkerVisible(false), 3000);
+    return () => window.clearTimeout(timeout);
+  }, [focus, markerHovered, markerVisible, panelOpen]);
+
+  useEffect(() => {
+    if (!panelOpen) return;
+    const dismiss = (event: PointerEvent) => {
+      if (panelRef.current?.contains(event.target as Node)) return;
+      event.preventDefault();
+      setPanelVisibility(false);
+    };
+    document.addEventListener("pointerdown", dismiss, true);
+    return () => document.removeEventListener("pointerdown", dismiss, true);
+  }, [panelOpen, setPanelVisibility]);
+
+  const closePanel = useCallback(() => {
+    // Do not clear the native range. The author can still see what is focused and reopen
+    // the card from the marker at its lower-right edge.
+    setPanelVisibility(false);
+  }, [setPanelVisibility]);
+
+  const activeVisual = beatVisuals.find((visual) => visual.active) ?? null;
+  const beatModeActive = beatBands.some((band) => band.active);
+
+  const switchBeatAtCaret = () => {
+    if (!beatModeActive || initialBeatSelection) return;
+    const editor = editorRef.current;
+    const nativeSelection = window.getSelection();
+    if (
+      editor === null ||
+      nativeSelection === null ||
+      !nativeSelection.isCollapsed ||
+      nativeSelection.anchorNode === null ||
+      !editor.contains(nativeSelection.anchorNode)
+    ) {
+      return;
+    }
+    const offset = rangeOffset(
+      editor,
+      nativeSelection.anchorNode,
+      nativeSelection.anchorOffset,
+    );
+    const paragraphs = manuscriptParagraphRanges(normalizeEditorText(editor));
+    const paragraphIndex = closestParagraphIndex(paragraphs, offset);
+    const hit = beatBands.find((band) => {
+      const span = paragraphSpanForBand(band, paragraphs);
+      return (
+        span !== null &&
+        paragraphIndex >= span.start &&
+        paragraphIndex <= span.end
+      );
+    });
+    if (hit !== undefined) onBeatAtCaretRef.current?.(hit.id);
+  };
+
+  return (
+    <div
+      ref={scrollRef}
+      className="relative min-h-0 flex-1 overflow-y-auto bg-[#fffdf9]"
+      onScroll={() => focusRef.current !== null && syncSelection()}
+      onPointerDown={(event) => {
+        if (!beatModeActive || initialBeatSelection) return;
+        const editor = editorRef.current;
+        if (editor === null || editor.contains(event.target as Node)) return;
+        const rect = editor.getBoundingClientRect();
+        if (event.clientX < rect.left || event.clientX > rect.right) {
+          onBeatModeExitRef.current?.();
+        }
+      }}
+    >
+      {beatModeActive && (
+        <>
+          <button
+            type="button"
+            aria-label={
+              initialBeatSelection
+                ? "取消设置节拍初始范围（左页边）"
+                : "退出节拍范围调整（左页边）"
+            }
+            onClick={() =>
+              initialBeatSelection
+                ? onInitialBeatSelectionCancelRef.current?.()
+                : onBeatModeExitRef.current?.()
+            }
+            className="absolute inset-y-0 left-0 z-10 bg-[#172c2a]/18 transition"
+            style={{ width: "max(0px, calc(50% - 324px))" }}
+          />
+          <button
+            type="button"
+            aria-label={
+              initialBeatSelection
+                ? "取消设置节拍初始范围（右页边）"
+                : "退出节拍范围调整（右页边）"
+            }
+            onClick={() =>
+              initialBeatSelection
+                ? onInitialBeatSelectionCancelRef.current?.()
+                : onBeatModeExitRef.current?.()
+            }
+            className="absolute inset-y-0 right-0 z-10 bg-[#172c2a]/18 transition"
+            style={{ width: "max(0px, calc(50% - 324px))" }}
+          />
+        </>
+      )}
+      <div className="mx-auto min-h-full max-w-[760px] px-14 pb-52 pt-7">
+        <div
+          ref={editorRef}
+          contentEditable
+          suppressContentEditableWarning
+          role="textbox"
+          aria-label="章节正文"
+          aria-multiline="true"
+          spellCheck={false}
+          className="relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 font-serif text-[18px] leading-[2.15] tracking-[0.01em] text-[#302d2a] outline-none caret-[#9a5a00] empty:before:pointer-events-none empty:before:text-[#b8afa6] empty:before:content-['在这里开始写这一章……']"
+          onPointerDown={(event) => {
+            lastEditorPointerRef.current = {
+              x: event.clientX,
+              y: event.clientY,
+              at: performance.now(),
+            };
+            beginInitialBeatSelection(event);
+          }}
+          onInput={(event) => {
+            const next = normalizeEditorText(event.currentTarget);
+            lastEditorTextRef.current = next;
+            onTextChangeRef.current(next);
+            syncSelection();
+          }}
+          onMouseUp={() => {
+            syncSelection();
+            switchBeatAtCaret();
+          }}
+          onKeyUp={syncSelection}
+        />
+      </div>
+
+      {!beatModeActive &&
+        beatVisuals.map((visual) => (
+          <button
+            type="button"
+            key={`label-${visual.id}`}
+            aria-label={`调整节拍「${visual.title}」的正文范围`}
+            className="absolute z-[4] flex items-center gap-2 rounded-md px-1 py-0.5 text-[10px] font-medium tracking-[0.08em] outline-none transition hover:bg-white/85 hover:shadow-sm focus-visible:ring-2 focus-visible:ring-[#b87819]/40"
+            style={{
+              top: Math.max(6, visual.rects[0].top - 22),
+              left: visual.rects[0].left - 3,
+              color: `color-mix(in srgb, ${visual.color} 68%, #8d847a)`,
+            }}
+            onPointerDown={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+            }}
+            onClick={() => onBeatAtCaretRef.current?.(visual.id)}
+          >
+            <span
+              className="h-px w-4 opacity-65"
+              style={{ background: visual.color }}
+            />
+            <span>{visual.title}</span>
+          </button>
+        ))}
+
+      {beatModeActive &&
+        beatVisuals.map((visual) =>
+          visual.rects.map((rect, index) => (
+            <div
+              key={`${visual.id}-${index}`}
+              aria-hidden="true"
+              className="pointer-events-none absolute z-[3] rounded-[3px]"
+              style={{
+                top: rect.top,
+                left: rect.left,
+                width: rect.width,
+                height: rect.height,
+                background: `color-mix(in srgb, ${visual.color} ${visual.active ? 28 : 12}%, transparent)`,
+                boxShadow: visual.active
+                  ? `inset 0 -2px color-mix(in srgb, ${visual.color} 72%, transparent)`
+                  : "none",
+              }}
+            />
+          )),
+        )}
+
+      {activeVisual !== null && (
+        <>
+          <div
+            className="pointer-events-none absolute z-[22] flex max-w-[360px] items-center gap-1.5 rounded-md px-2 py-1 text-[10px] font-medium shadow-sm"
+            style={{
+              top: Math.max(5, activeVisual.startHandle.top - 27),
+              left: activeVisual.startHandle.left + 8,
+              color: activeVisual.color,
+              background: `color-mix(in srgb, ${activeVisual.color} 13%, #fffdf9)`,
+              borderLeft: `3px solid ${activeVisual.color}`,
+            }}
+          >
+            <span className="truncate">{chapterTitle}</span>
+            <span className="opacity-45">·</span>
+            <span className="truncate">{activeVisual.title}</span>
+            <span className="shrink-0 tabular-nums opacity-70">
+              {activeVisual.paragraphCount} 段 · {activeVisual.characterCount} 字
+            </span>
+          </div>
+          <button
+            type="button"
+            aria-label={`移除节拍「${activeVisual.title}」的正文范围`}
+            className="absolute z-30 grid h-5 w-5 place-items-center rounded-full border bg-[#fffdf9] text-[12px] leading-none shadow-sm transition hover:scale-110"
+            style={{
+              top: activeVisual.removeHandle.top,
+              left: activeVisual.removeHandle.left,
+              borderColor: activeVisual.color,
+              color: activeVisual.color,
+            }}
+            onPointerDown={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+            }}
+            onClick={() => onBeatRangeRemoveRef.current?.(activeVisual.id)}
+          >
+            ×
+          </button>
+          <div
+            className="pointer-events-none absolute z-20 flex h-[22px] items-center"
+            style={{
+              top: activeVisual.startHandle.top,
+              left: activeVisual.startHandle.left,
+              width: activeVisual.startHandle.width,
+            }}
+          >
+            <span
+              className="h-px flex-1 opacity-60"
+              style={{ background: activeVisual.color }}
+            />
+            <button
+              type="button"
+              role="slider"
+              aria-orientation="vertical"
+              aria-label={`调整节拍「${activeVisual.title}」起始段落`}
+              aria-valuemin={1}
+              aria-valuemax={activeVisual.endParagraphIndex + 1}
+              aria-valuenow={activeVisual.startParagraphIndex + 1}
+              aria-valuetext={`第 ${activeVisual.startParagraphIndex + 1} 段`}
+              className="pointer-events-auto mx-2 grid h-5 w-11 shrink-0 touch-none place-items-center rounded-full border bg-[#fffdf9] shadow-sm outline-none transition hover:scale-105 focus-visible:ring-2 focus-visible:ring-[#b87819]/50"
+              style={{
+                borderColor: activeVisual.color,
+                cursor: "ns-resize",
+              }}
+              onPointerDown={(event) =>
+                beginBeatDrag(event, activeVisual, "start")
+              }
+            >
+              <span className="flex flex-col gap-[2px]">
+                <span className="h-px w-3" style={{ background: activeVisual.color }} />
+                <span className="h-px w-3" style={{ background: activeVisual.color }} />
+                <span className="h-px w-3" style={{ background: activeVisual.color }} />
+              </span>
+            </button>
+            <span
+              className="h-px flex-1 opacity-60"
+              style={{ background: activeVisual.color }}
+            />
+          </div>
+          <div
+            className="pointer-events-none absolute z-20 flex h-[22px] items-center"
+            style={{
+              top: activeVisual.endHandle.top,
+              left: activeVisual.endHandle.left,
+              width: activeVisual.endHandle.width,
+            }}
+          >
+            <span
+              className="h-px flex-1 opacity-60"
+              style={{ background: activeVisual.color }}
+            />
+            <button
+              type="button"
+              role="slider"
+              aria-orientation="vertical"
+              aria-label={`调整节拍「${activeVisual.title}」结束段落`}
+              aria-valuemin={activeVisual.startParagraphIndex + 1}
+              aria-valuemax={Math.max(
+                activeVisual.startParagraphIndex + 1,
+                manuscriptParagraphRanges(text).length,
+              )}
+              aria-valuenow={activeVisual.endParagraphIndex + 1}
+              aria-valuetext={`第 ${activeVisual.endParagraphIndex + 1} 段`}
+              className="pointer-events-auto mx-2 grid h-5 w-11 shrink-0 touch-none place-items-center rounded-full border bg-[#fffdf9] shadow-sm outline-none transition hover:scale-105 focus-visible:ring-2 focus-visible:ring-[#b87819]/50"
+              style={{
+                borderColor: activeVisual.color,
+                cursor: "ns-resize",
+              }}
+              onPointerDown={(event) =>
+                beginBeatDrag(event, activeVisual, "end")
+              }
+            >
+              <span className="flex flex-col gap-[2px]">
+                <span className="h-px w-3" style={{ background: activeVisual.color }} />
+                <span className="h-px w-3" style={{ background: activeVisual.color }} />
+                <span className="h-px w-3" style={{ background: activeVisual.color }} />
+              </span>
+            </button>
+            <span
+              className="h-px flex-1 opacity-60"
+              style={{ background: activeVisual.color }}
+            />
+          </div>
+        </>
+      )}
+
+      {focus !== null && !panelOpen && dragging === null && initialDragging === null && (
+        <button
+          type="button"
+          tabIndex={markerVisible ? 0 : -1}
+          aria-hidden={!markerVisible}
+          className={`absolute z-40 grid h-7 w-7 place-items-center rounded-full border border-[#d9c39b] bg-[#fff8e9] text-[15px] text-[#a86612] shadow-[0_5px_18px_rgba(106,78,37,0.18)] transition-all duration-500 hover:scale-110 hover:bg-[#f7e6c0] ${
+            markerVisible
+              ? "pointer-events-auto scale-100 opacity-100"
+              : "pointer-events-none scale-90 opacity-0"
+          }`}
+          style={{ top: focus.markerTop, left: focus.markerLeft }}
+          aria-label={
+            focus.from === focus.to ? "在当前位置打开协作" : "重新打开选区协作"
+          }
+          onMouseDown={(event) => {
+            // Keep the underlying caret/range alive while the marker receives the click.
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onMouseEnter={() => {
+            setMarkerHovered(true);
+            setMarkerVisible(true);
+          }}
+          onMouseLeave={() => {
+            setMarkerHovered(false);
+            setMarkerVisible(true);
+          }}
+          onFocus={() => {
+            setMarkerHovered(true);
+            setMarkerVisible(true);
+          }}
+          onBlur={() => {
+            setMarkerHovered(false);
+            setMarkerVisible(true);
+          }}
+          onClick={() => setPanelVisibility(true)}
+        >
+          ✦
+        </button>
+      )}
+      {focus !== null && panelOpen && dragging === null && initialDragging === null && (
+        <div
+          ref={panelRef}
+          className="absolute z-30 w-[min(430px,calc(100%-48px))]"
+          style={{ top: focus.panelTop, left: focus.panelLeft }}
+          onPointerDown={(event) => event.stopPropagation()}
+          onMouseDown={(event) => event.stopPropagation()}
+        >
+          {renderSelectionPanel(focus, closePanel)}
+        </div>
+      )}
+    </div>
+  );
+}

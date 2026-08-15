@@ -1,0 +1,182 @@
+export type ManuscriptParagraphRange = {
+  index: number;
+  from: number;
+  to: number;
+};
+
+type OffsetRange = {
+  id: string;
+  start: number;
+  end: number;
+};
+
+export function paragraphs(text: string): string[] {
+  if (!text.trim()) return ["（这一章还没有正文。）"];
+  return text.split(/\n\s*\n+/);
+}
+
+/** Paragraphs are separated by one or more blank logical lines. */
+export function manuscriptParagraphRanges(
+  text: string,
+): ManuscriptParagraphRange[] {
+  if (text.length === 0) return [];
+
+  const ranges: ManuscriptParagraphRange[] = [];
+  const separator = /\n(?:[\t ]*\n)+/g;
+  let from = 0;
+  let match = separator.exec(text);
+
+  while (match !== null) {
+    if (match.index > from) {
+      ranges.push({ index: ranges.length, from, to: match.index });
+    }
+    from = match.index + match[0].length;
+    match = separator.exec(text);
+  }
+
+  if (from < text.length) {
+    ranges.push({ index: ranges.length, from, to: text.length });
+  }
+
+  return ranges;
+}
+
+function nearestIndex(values: readonly number[], target: number): number {
+  let bestIndex = 0;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  values.forEach((value, index) => {
+    const distance = Math.abs(value - target);
+    if (distance < bestDistance) {
+      bestIndex = index;
+      bestDistance = distance;
+    }
+  });
+  return bestIndex;
+}
+
+/**
+ * Convert fixture-era character ranges to whole-paragraph ranges. Ranges are
+ * processed in beat order so a later beat never reclaims a paragraph already
+ * assigned to an earlier beat.
+ */
+export function alignBeatRangesToParagraphs(
+  text: string,
+  beats: readonly OffsetRange[],
+): Record<string, { start: number; end: number } | null> {
+  const paragraphRanges = manuscriptParagraphRanges(text);
+  if (paragraphRanges.length === 0) {
+    return Object.fromEntries(beats.map((beat) => [beat.id, null]));
+  }
+
+  const starts = paragraphRanges.map((paragraph) => paragraph.from);
+  const ends = paragraphRanges.map((paragraph) => paragraph.to);
+  let previousEnd = 0;
+
+  return Object.fromEntries(
+    beats.map((beat) => {
+      const firstAvailable = paragraphRanges.findIndex(
+        (paragraph) => paragraph.from >= previousEnd,
+      );
+      if (firstAvailable === -1) {
+        return [beat.id, null];
+      }
+
+      const startIndex = Math.max(
+        firstAvailable,
+        nearestIndex(starts, beat.start),
+      );
+      if (startIndex >= paragraphRanges.length) {
+        return [beat.id, null];
+      }
+      const endIndex = Math.max(startIndex, nearestIndex(ends, beat.end));
+      const range = {
+        start: paragraphRanges[startIndex].from,
+        end: paragraphRanges[Math.min(endIndex, paragraphRanges.length - 1)].to,
+      };
+      previousEnd = range.end;
+      return [beat.id, range.end > range.start ? range : null];
+    }),
+  );
+}
+
+export function remapBeatRangesAfterTextChange(
+  previousText: string,
+  nextText: string,
+  beats: readonly OffsetRange[],
+  currentRanges: Readonly<
+    Record<string, { start: number; end: number } | null>
+  >,
+): Record<string, { start: number; end: number } | null> {
+  let changeStart = 0;
+  const commonLength = Math.min(previousText.length, nextText.length);
+  while (
+    changeStart < commonLength &&
+    previousText[changeStart] === nextText[changeStart]
+  ) {
+    changeStart += 1;
+  }
+
+  let suffixLength = 0;
+  while (
+    suffixLength < previousText.length - changeStart &&
+    suffixLength < nextText.length - changeStart &&
+    previousText[previousText.length - suffixLength - 1] ===
+      nextText[nextText.length - suffixLength - 1]
+  ) {
+    suffixLength += 1;
+  }
+
+  const previousChangeEnd = previousText.length - suffixLength;
+  const nextChangeEnd = nextText.length - suffixLength;
+  const delta = nextChangeEnd - previousChangeEnd;
+  const mapOffset = (offset: number, association: -1 | 1) => {
+    if (previousText === nextText) return offset;
+    const safe = Math.max(0, Math.min(offset, previousText.length));
+    if (safe <= changeStart) return safe;
+    if (safe >= previousChangeEnd) {
+      return Math.max(0, Math.min(nextText.length, safe + delta));
+    }
+    return association < 0 ? changeStart : nextChangeEnd;
+  };
+
+  const remappable = beats.flatMap((beat) => {
+    const current = currentRanges[beat.id];
+    if (current === null) return [];
+    const range = current ?? { start: beat.start, end: beat.end };
+    return [
+      {
+        id: beat.id,
+        start: mapOffset(range.start, -1),
+        end: mapOffset(range.end, 1),
+      },
+    ];
+  });
+  const aligned = alignBeatRangesToParagraphs(nextText, remappable);
+
+  return Object.fromEntries(
+    beats.map((beat) => [
+      beat.id,
+      currentRanges[beat.id] === null ? null : (aligned[beat.id] ?? null),
+    ]),
+  );
+}
+
+export function manuscriptCharacterCount(
+  text: string,
+  start: number,
+  end: number,
+): number {
+  return text.slice(start, end).replace(/\s/g, "").length;
+}
+
+export function beatForParagraph(index: number): {
+  id: string;
+  title: string;
+  tone: string;
+} {
+  if (index <= 0) return { id: "b4", title: "雨停", tone: "bg-amber-50" };
+  if (index === 1) {
+    return { id: "b5", title: "未拆的信", tone: "bg-rose-50" };
+  }
+  return { id: "b6", title: "南市火光", tone: "bg-sky-50" };
+}
