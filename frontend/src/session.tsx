@@ -13,7 +13,7 @@ import {
 } from "./manuscript";
 import {
   chapterOf,
-  effectiveTime,
+  currentStoryTime,
   insertNodeAt,
   moveSiblingNode,
   removeNodeSubtree,
@@ -112,9 +112,16 @@ const DEFAULT_BEAT_COLORS = [
 export function SessionProvider({
   children,
   initialSurface = "write",
+  initialNodes,
 }: {
   children: ReactNode;
   initialSurface?: Surface;
+  /**
+   * Seeds the plan tree with something other than the fixture. The fixture is
+   * a coherent sample and should stay that way, so states it deliberately does
+   * not contain — chiefly contradictory time marks — are set up here instead.
+   */
+  initialNodes?: readonly PlanNode[];
 }) {
   const [surface, setSurface] = useState<Surface>(initialSurface);
   const [chapterId, setChapterId] = useState("c3");
@@ -139,7 +146,7 @@ export function SessionProvider({
   );
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [nodes, setNodesState] = useState<PlanNode[]>(() =>
-    work.nodes.map((node) => ({
+    (initialNodes ?? work.nodes).map((node) => ({
       ...node,
       textRefs: node.textRefs.map((ref) => ({
         ...ref,
@@ -615,17 +622,16 @@ export function useChapter() {
     ...fixtureChapter,
     beats: session.beatsByChapter[fixtureChapter.id] ?? fixtureChapter.beats,
   };
-  const derived = effectiveTime(session.planWork, chapter);
+  // Position, not just chapter: a beat-level mark is how a flashback inside an
+  // otherwise present-tense chapter resolves to its own earlier time.
+  const at = { chapterId: chapter.id, beatId: session.beatId };
+  const derived = currentStoryTime(session.planWork, at);
+  // The session sentinel (null = no override, "" = 初始) is converted here so
+  // it never reaches the model, where null legitimately means 初始.
   const time =
     session.timeOverride === null
       ? derived
-      : {
-          id: session.timeOverride || null,
-          title:
-            session.planWork.timePoints.find((point) => point.id === session.timeOverride)
-              ?.title ?? "初始",
-          source: "本轮覆盖",
-        };
+      : currentStoryTime(session.planWork, at, session.timeOverride || null);
   return {
     session,
     chapter,

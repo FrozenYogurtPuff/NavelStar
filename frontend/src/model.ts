@@ -9,6 +9,7 @@ import type {
   Tensed,
   TextRef,
   TimePoint,
+  TimeSegment,
   Work,
   WorldPane,
 } from "./types";
@@ -24,6 +25,35 @@ export function timeTitle(work: Work, id: string | null): string {
 
 export function pointById(work: Work, id: string): TimePoint | undefined {
   return work.timePoints.find((point) => point.id === id);
+}
+
+/**
+ * The sequence range a segment spans, derived from its endpoints. Returns null
+ * when either endpoint is gone — a segment whose bounds no longer exist is not
+ * silently widened to something plausible.
+ */
+export function segmentRange(
+  work: Work,
+  segment: TimeSegment,
+): [number, number] | null {
+  const from = pointById(work, segment.fromPointId);
+  const to = pointById(work, segment.toPointId);
+  if (!from || !to) return null;
+  return [
+    Math.min(from.sequence, to.sequence),
+    Math.max(from.sequence, to.sequence),
+  ];
+}
+
+/** Time points a segment contains, in story order. */
+export function pointsInSegment(work: Work, segment: TimeSegment): TimePoint[] {
+  const range = segmentRange(work, segment);
+  if (!range) return [];
+  return work.timePoints
+    .filter(
+      (point) => point.sequence >= range[0] && point.sequence <= range[1],
+    )
+    .sort((a, b) => a.sequence - b.sequence);
 }
 
 // ---------------------------------------------------------------------------
@@ -566,43 +596,280 @@ export function conceptText(
 }
 
 // ---------------------------------------------------------------------------
-// Effective story time
+// Current story time
 // ---------------------------------------------------------------------------
 
-// P2 (08-15-timeline-segments-resolution): replace this with the four-tier
-// currentStoryTime — override / explicit / inherited / carried / initial, with
-// conflicts surfaced instead of guessed. Kept behaviour-compatible for now so
-// the existing badge keeps working on the new model.
-export function effectiveTime(
-  work: Work,
-  chapter: Chapter,
-): {
+export type StoryTimeTier =
+  | "override"
+  | "explicit"
+  | "inherited"
+  | "carried"
+  | "initial";
+
+export type StoryTimeConflict = {
+  timePointId: string;
+  nodeId: string;
+  refId: string;
+};
+
+export type StoryTime = {
   id: string | null;
   title: string;
+  tier: StoryTimeTier;
+  /** One sentence the author can read, e.g. 「来自计划节点 2.2 青绫私信」. */
   source: string;
-} {
-  if (chapter.timePointId) {
+  /** Non-empty when the explicit tier was skipped because it disagreed. */
+  conflicts?: StoryTimeConflict[];
+};
+
+type RefHit = {
+  node: PlanNode;
+  ref: TextRef;
+  precision: "beat" | "chapter";
+};
+
+function refsCovering(work: Work, at: NarrativePoint): RefHit[] {
+  return work.nodes.flatMap((node) =>
+    node.textRefs
+      .filter((ref) => spanCovers(work, ref, at))
+      .map((ref) => ({ node, ref, precision: refPrecision(ref) })),
+  );
+}
+
+type TierPick =
+  | { kind: "hit"; timePointId: string; hits: RefHit[] }
+  | { kind: "conflict"; conflicts: StoryTimeConflict[] }
+  | { kind: "none" };
+
+/** One precision group agrees only when every marked ref names the same point. */
+function pickWithinGroup(group: RefHit[]): TierPick {
+  const marked = group.filter((hit) => hit.ref.timePointId);
+  if (marked.length === 0) return { kind: "none" };
+  const distinct = [...new Set(marked.map((hit) => hit.ref.timePointId!))];
+  if (distinct.length === 1) {
+    return { kind: "hit", timePointId: distinct[0], hits: marked };
+  }
+  return {
+    kind: "conflict",
+    conflicts: marked.map((hit) => ({
+      timePointId: hit.ref.timePointId!,
+      nodeId: hit.node.id,
+      refId: hit.ref.id,
+    })),
+  };
+}
+
+/**
+ * Beat-level marks beat chapter-level ones, which is what makes a flashback
+ * inside an otherwise present-tense chapter resolve correctly. A disagreement
+ * is only a conflict *within* one precision group — beat vs chapter is the
+ * normal shape, not a contradiction.
+ */
+function explicitAt(work: Work, at: NarrativePoint): TierPick {
+  const covering = refsCovering(work, at);
+  const beat = pickWithinGroup(covering.filter((hit) => hit.precision === "beat"));
+  if (beat.kind !== "none") return beat;
+  return pickWithinGroup(covering.filter((hit) => hit.precision === "chapter"));
+}
+
+/** Walks the owning node then its ancestors for the nearest marked time. */
+function inheritedFrom(work: Work, hits: RefHit[]): TierPick {
+  const found = hits.flatMap((hit) => {
+    const owner = hit.node.timePointId
+      ? hit.node
+      : ancestorsOf(work, hit.node).find((item) => item.timePointId);
+    return owner?.timePointId
+      ? [{ hit, owner, timePointId: owner.timePointId }]
+      : [];
+  });
+  if (found.length === 0) return { kind: "none" };
+  const distinct = [...new Set(found.map((item) => item.timePointId))];
+  if (distinct.length === 1) {
+    return {
+      kind: "hit",
+      timePointId: distinct[0],
+      hits: found.map((item) => ({ ...item.hit, node: item.owner })),
+    };
+  }
+  return {
+    kind: "conflict",
+    conflicts: found.map((item) => ({
+      timePointId: item.timePointId,
+      nodeId: item.owner.id,
+      refId: item.hit.ref.id,
+    })),
+  };
+}
+
+type CarriedTable = {
+  /** Slot -> time resolved at that slot by explicit/inherited, if any. */
+  resolved: (string | null)[];
+  /** Slot -> nearest resolved time at or before it, in narrative order. */
+  carried: (string | null)[];
+  /** Slot -> which slot the carried value came from. */
+  carriedFrom: (number | null)[];
+  /** Slot -> author-facing label of that slot, for the source sentence. */
+  labels: string[];
+};
+
+const carriedCache = new WeakMap<Work, CarriedTable>();
+
+/**
+ * Resolving `carried` by scanning backwards per position is O(n²) over a whole
+ * book. Instead every slot is resolved once and then filled forward, and the
+ * table is cached per Work. Session updates replace `planWork` wholesale, so
+ * the WeakMap entry falls away with the old object — no manual invalidation.
+ */
+function buildCarriedTable(work: Work): CarriedTable {
+  const order = narrativeOrder(work);
+  const size = order.index.size;
+  const resolved: (string | null)[] = new Array(size).fill(null);
+  const labels: string[] = new Array(size).fill("");
+
+  work.chapters.forEach((chapter) => {
+    const points: NarrativePoint[] = [
+      { chapterId: chapter.id, beatId: null },
+      ...chapter.beats.map((beat) => ({
+        chapterId: chapter.id,
+        beatId: beat.id,
+      })),
+    ];
+    points.forEach((point) => {
+      const slot = narrativeIndex(work, point);
+      if (slot < 0) return;
+      labels[slot] = point.beatId
+        ? `${chapter.title} · ${
+            chapter.beats.find((beat) => beat.id === point.beatId)?.title ?? ""
+          }`
+        : chapter.title;
+      const explicit = explicitAt(work, point);
+      if (explicit.kind === "hit") {
+        resolved[slot] = explicit.timePointId;
+        return;
+      }
+      if (explicit.kind === "conflict") return;
+      if (chapter.timePointId) {
+        resolved[slot] = chapter.timePointId;
+        return;
+      }
+      const inherited = inheritedFrom(work, refsCovering(work, point));
+      if (inherited.kind === "hit") resolved[slot] = inherited.timePointId;
+    });
+  });
+
+  const carried: (string | null)[] = new Array(size).fill(null);
+  const carriedFrom: (number | null)[] = new Array(size).fill(null);
+  let lastId: string | null = null;
+  let lastSlot: number | null = null;
+  for (let slot = 0; slot < size; slot += 1) {
+    if (resolved[slot]) {
+      lastId = resolved[slot];
+      lastSlot = slot;
+    }
+    carried[slot] = lastId;
+    carriedFrom[slot] = lastSlot;
+  }
+
+  return { resolved, carried, carriedFrom, labels };
+}
+
+function carriedTable(work: Work): CarriedTable {
+  const cached = carriedCache.get(work);
+  if (cached) return cached;
+  const built = buildCarriedTable(work);
+  carriedCache.set(work, built);
+  return built;
+}
+
+/** 「2.2 青绫私信」 — how a node is named to the author. */
+export function nodeLabel(work: Work, nodeId: string): string {
+  const node = nodeById(work, nodeId);
+  if (!node) return "已失效的节点";
+  const number = nodeNumber(work, nodeId);
+  return number ? `${number} ${node.title}` : node.title;
+}
+
+/**
+ * Which story time applies at a narrative position.
+ *
+ * Tiers are tried in order and the first that yields a single answer wins.
+ * `carried` is what lets an author mark three nodes and still have every
+ * chapter resolve. Disagreement is never guessed away: the tier is skipped and
+ * the competing marks are handed back for the author to settle.
+ *
+ * `override` uses undefined for "no override" so that null can keep meaning
+ * 初始, which is itself a legitimate choice.
+ */
+export function currentStoryTime(
+  work: Work,
+  at: NarrativePoint,
+  override?: string | null,
+): StoryTime {
+  if (override !== undefined) {
+    return {
+      id: override,
+      title: timeTitle(work, override),
+      tier: "override",
+      source: "本轮覆盖，不写回作品",
+    };
+  }
+
+  const conflicts: StoryTimeConflict[] = [];
+
+  const explicit = explicitAt(work, at);
+  if (explicit.kind === "hit") {
+    return {
+      id: explicit.timePointId,
+      title: timeTitle(work, explicit.timePointId),
+      tier: "explicit",
+      source: `来自计划节点 ${nodeLabel(work, explicit.hits[0].node.id)}`,
+    };
+  }
+  if (explicit.kind === "conflict") conflicts.push(...explicit.conflicts);
+
+  const chapter = work.chapters.find((item) => item.id === at.chapterId);
+  if (conflicts.length === 0 && chapter?.timePointId) {
     return {
       id: chapter.timePointId,
       title: timeTitle(work, chapter.timePointId),
-      source: "章钉住的时间点",
+      tier: "explicit",
+      source: "本章钉住的时间点",
     };
   }
-  const times = [
-    ...new Set(
-      planNodesForChapter(work, chapter.id)
-        .map((node) => node.timePointId)
-        .filter((id): id is string => Boolean(id)),
-    ),
-  ];
-  if (times.length === 1) {
+
+  const inherited = inheritedFrom(work, refsCovering(work, at));
+  if (conflicts.length === 0 && inherited.kind === "hit") {
     return {
-      id: times[0],
-      title: timeTitle(work, times[0]),
-      source: "本章所挂计划",
+      id: inherited.timePointId,
+      title: timeTitle(work, inherited.timePointId),
+      tier: "inherited",
+      source: `继承自计划节点 ${nodeLabel(work, inherited.hits[0].node.id)}`,
     };
   }
-  return { id: null, title: "初始", source: "没有单一时间点" };
+  if (inherited.kind === "conflict") conflicts.push(...inherited.conflicts);
+
+  const table = carriedTable(work);
+  const slot = narrativeIndex(work, at);
+  const carriedId = slot >= 0 ? table.carried[slot] : null;
+  const from = slot >= 0 ? table.carriedFrom[slot] : null;
+  if (carriedId && from !== null && from !== slot) {
+    return {
+      id: carriedId,
+      title: timeTitle(work, carriedId),
+      tier: "carried",
+      source: `沿用${table.labels[from]}`,
+      ...(conflicts.length > 0 ? { conflicts } : {}),
+    };
+  }
+
+  return {
+    id: null,
+    title: timeTitle(work, null),
+    tier: "initial",
+    source:
+      conflicts.length > 0 ? "此处标注互相矛盾" : "全书尚未标注时间",
+    ...(conflicts.length > 0 ? { conflicts } : {}),
+  };
 }
 
 export function chapterTitle(work: Work, id: string): string {

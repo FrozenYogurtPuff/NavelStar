@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { work } from "../fixture";
 import { manuscriptCharacterCount } from "../manuscript";
-import { planNodesAt, refOrdinalAt, timeTitle } from "../model";
+import { nodeLabel, planNodesAt, refOrdinalAt, timeTitle } from "../model";
 import { useChapter, useSession } from "../session";
 import type { ContextItem } from "../types";
+import type { StoryTime } from "../model";
 import {
   manuscriptBeatColor,
   PlainTextManuscript,
@@ -344,17 +345,20 @@ function StructureTree({
   );
 }
 
-function EffectiveTimePicker({
+function CurrentStoryTimePicker({
   time,
   derived,
 }: {
-  time: { id: string | null; title: string; source: string };
-  derived: { id: string | null; title: string; source: string };
+  time: StoryTime;
+  derived: StoryTime;
 }) {
   const session = useSession();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const overridden = session.timeOverride !== null;
+  // Conflicts belong to the derived result: an override is the author already
+  // having settled it for this round.
+  const conflicts = derived.conflicts ?? [];
   const selectedId = overridden
     ? session.timeOverride || "baseline"
     : derived.id ?? "default-baseline";
@@ -385,7 +389,7 @@ function EffectiveTimePicker({
       <div className="flex items-center gap-1.5">
         <button
           type="button"
-          aria-label={`有效时点：${time.title}`}
+          aria-label={`当前故事时间：${time.title}`}
           aria-expanded={open}
           onClick={() => setOpen((value) => !value)}
           className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-[11px] transition ${
@@ -397,6 +401,11 @@ function EffectiveTimePicker({
           <Glyph name="clock" className="text-[14px] text-[#b87819]" />
           <span className="font-medium">{time.title}</span>
           {overridden && <Tag tone="accent" className="px-1.5 py-0.5">本轮</Tag>}
+          {conflicts.length > 0 && (
+            <Tag tone="pink" className="px-1.5 py-0.5">
+              {conflicts.length} 处冲突
+            </Tag>
+          )}
           <span className="text-[#aa9a89]">⌄</span>
         </button>
         {overridden && (
@@ -413,12 +422,12 @@ function EffectiveTimePicker({
       {open && (
         <div
           role="dialog"
-          aria-label="选择有效时点"
+          aria-label="选择当前故事时间"
           className="absolute right-0 top-11 z-50 w-[326px] rounded-2xl border border-[#dfd2c1] bg-[#fffdf9] p-4 shadow-[0_18px_55px_rgba(70,56,41,0.18)]"
         >
           <div className="flex items-start justify-between gap-3 border-b border-[#eee5da] pb-3">
             <div>
-              <Kicker className="text-[#a0958a]">本轮有效时点</Kicker>
+              <Kicker className="text-[#a0958a]">本轮当前故事时间</Kicker>
               <div className="mt-1 text-[12px] font-medium text-[#4c443c]">
                 {overridden ? "已手动覆盖" : "按作品规则计算"}
               </div>
@@ -427,6 +436,51 @@ function EffectiveTimePicker({
               {overridden ? "本轮覆盖" : "默认"}
             </Tag>
           </div>
+          {conflicts.length > 0 && (
+            <div
+              role="group"
+              aria-label="互相矛盾的时间标注"
+              className="mt-3 rounded-xl border border-[#eccfcf] bg-[#fdf4f4] p-3"
+            >
+              <div className="text-[11px] font-medium text-[#96504f]">
+                此处有 {conflicts.length} 处互相矛盾的标注
+              </div>
+              <p className="mt-1 text-[10px] leading-4 text-[#a7807f]">
+                系统不会替你挑一个。下面选定只对本轮生效，不会改动计划。
+              </p>
+              <div className="mt-2 space-y-1">
+                {conflicts.map((conflict) => (
+                  <button
+                    type="button"
+                    key={`${conflict.nodeId}-${conflict.refId}`}
+                    onClick={() => {
+                      session.setTimeOverride(conflict.timePointId);
+                      setOpen(false);
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-lg bg-white px-2.5 py-2 text-left text-[10px] text-[#7c6b5c] ring-1 ring-[#f0dede] hover:ring-[#dcb0b0]"
+                  >
+                    <span className="font-medium text-[#5f544a]">
+                      {timeTitle(session.planWork, conflict.timePointId)}
+                    </span>
+                    <span className="truncate text-[#a89a8c]">
+                      {nodeLabel(session.planWork, conflict.nodeId)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  session.setNodeId(conflicts[0].nodeId);
+                  session.setSurface("plan");
+                  setOpen(false);
+                }}
+                className="mt-2 flex w-full items-center justify-center gap-1 rounded-lg border border-[#e6cccc] px-2 py-1.5 text-[10px] text-[#96504f] hover:bg-white"
+              >
+                去计划页查看这 {conflicts.length} 处 <Glyph name="arrow" />
+              </button>
+            </div>
+          )}
           <div className="mt-4 space-y-1 border-l border-[#e1d5c6] pl-3">
             <button
               type="button"
@@ -652,7 +706,7 @@ function MarginPanel({
         </div>
         <p className="mt-3 text-[11px] leading-5 text-[#81766d]">
           {selection === null
-            ? "这里显示当前有效时点和本轮实际会参考的作品材料。"
+            ? "这里显示当前故事时间和本轮实际会参考的作品材料。"
             : selection.from === selection.to
               ? "点击光标旁的 ✦ 可以从当前位置生成并插入正文。"
               : "协作输入会浮在选中段落下方；关闭后可用选区右下角的 ✦ 再次打开。"}
@@ -748,7 +802,7 @@ function MarginPanel({
         )}
       </div>
       <div className="border-t border-[#ded6cd] px-5 py-3 text-[10px] leading-4 text-[#9b9086]">
-        有效时点来源：{time.source}。本轮覆盖不写回作品。
+        当前故事时间来源：{time.source}
       </div>
     </aside>
   );
@@ -944,7 +998,7 @@ export function WriteSurface() {
               </div>
             </div>
             <div className="flex flex-col items-end gap-2">
-              <EffectiveTimePicker time={time} derived={derived} />
+              <CurrentStoryTimePicker time={time} derived={derived} />
               <div className="flex items-center gap-3 text-[11px] text-[#897d72]">
                 <span className="flex items-center gap-1.5">
                   <span className="h-2 w-2 rounded-full bg-emerald-500" />

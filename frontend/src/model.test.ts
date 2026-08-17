@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { work } from "./fixture";
 import {
   conceptText,
+  currentStoryTime,
   derivedTextRefs,
   derivedTimeRange,
   insertNodeAt,
@@ -9,8 +10,10 @@ import {
   narrativeIndex,
   nodeNumber,
   planNodesForChapter,
+  pointsInSegment,
   project,
   refOrdinalAt,
+  segmentRange,
   removeNodeSubtree,
   spanCovers,
   spanRange,
@@ -600,12 +603,52 @@ describe("timeline ordering", () => {
 
   it("keeps every segment a contiguous run inside its parent", () => {
     work.timeSegments.forEach((segment) => {
-      expect(segment.fromSequence).toBeLessThanOrEqual(segment.toSequence);
+      const range = segmentRange(work, segment)!;
+      expect(range[0]).toBeLessThanOrEqual(range[1]);
       if (!segment.parentId) return;
-      const parent = work.timeSegments.find((item) => item.id === segment.parentId)!;
-      expect(segment.fromSequence).toBeGreaterThanOrEqual(parent.fromSequence);
-      expect(segment.toSequence).toBeLessThanOrEqual(parent.toSequence);
+      const parent = work.timeSegments.find(
+        (item) => item.id === segment.parentId,
+      )!;
+      const parentRange = segmentRange(work, parent)!;
+      expect(range[0]).toBeGreaterThanOrEqual(parentRange[0]);
+      expect(range[1]).toBeLessThanOrEqual(parentRange[1]);
     });
+  });
+
+  it("holds every point between its endpoints, skipping none", () => {
+    work.timeSegments.forEach((segment) => {
+      const range = segmentRange(work, segment)!;
+      const held = pointsInSegment(work, segment).map((p) => p.sequence);
+      expect(held).toEqual(
+        Array.from({ length: range[1] - range[0] + 1 }, (_, i) => range[0] + i),
+      );
+    });
+  });
+
+  it("survives an insertion between its endpoints without being edited", () => {
+    // 端点存储的意义：在段中间插入时间点，段本身一个字都不用改。
+    const segment = work.timeSegments.find((item) => item.id === "s2")!;
+    const before = pointsInSegment(work, segment).length;
+    const inserted = scoped({
+      timePoints: [
+        ...work.timePoints.map((point) =>
+          point.sequence >= 3 ? { ...point, sequence: point.sequence + 1 } : point,
+        ),
+        { id: "t-new", title: "暗访", description: "", sequence: 3 },
+      ],
+    });
+    expect(pointsInSegment(inserted, segment).map((p) => p.id)).toContain(
+      "t-new",
+    );
+    expect(pointsInSegment(inserted, segment)).toHaveLength(before + 1);
+  });
+
+  it("refuses to guess a range when an endpoint is gone", () => {
+    const orphaned = scoped({
+      timePoints: work.timePoints.filter((point) => point.id !== "t5"),
+    });
+    const segment = work.timeSegments.find((item) => item.id === "s2")!;
+    expect(segmentRange(orphaned, segment)).toBeNull();
   });
 
   it("places the fixture's flashback earlier in story time than in narration", () => {
@@ -615,5 +658,179 @@ describe("timeline ordering", () => {
     expect(
       narrativeIndex(work, flashback.textRefs[0].from),
     ).toBeGreaterThan(narrativeIndex(work, opening.textRefs[0].from));
+  });
+});
+
+// --- current story time -----------------------------------------------------
+
+const at = (chapterId: string, beatId: string | null = null) => ({
+  chapterId,
+  beatId,
+});
+
+/** A minimal book so a tier can be exercised without fixture noise. */
+function book(chapters: Chapter[], nodes: PlanNode[]): Work {
+  return scoped({ volumes: [{ id: "v1", title: "卷一" }], chapters, nodes });
+}
+
+describe("currentStoryTime · explicit", () => {
+  it("takes the time marked on a covering 对应正文", () => {
+    const result = currentStoryTime(work, at("c3"));
+    expect(result).toMatchObject({ id: "t3", tier: "explicit" });
+    expect(result.source).toContain("计划节点");
+  });
+
+  it("lets a beat-level mark win over the chapter-level one", () => {
+    // 第三章整体发生在「青绫抵司」，但「未拆的信」这一节拍是三年前的回忆。
+    expect(currentStoryTime(work, at("c3")).id).toBe("t3");
+    expect(currentStoryTime(work, at("c3", "b5"))).toMatchObject({
+      id: "t0",
+      tier: "explicit",
+    });
+  });
+
+  it("does not treat beat-vs-chapter disagreement as a conflict", () => {
+    expect(currentStoryTime(work, at("c3", "b5")).conflicts).toBeUndefined();
+  });
+
+  it("falls back to the chapter's own pin when no covering ref is marked", () => {
+    const result = currentStoryTime(work, at("c2"));
+    expect(result).toMatchObject({ id: "t2", tier: "explicit" });
+    expect(result.source).toBe("本章钉住的时间点");
+  });
+});
+
+describe("currentStoryTime · inherited", () => {
+  it("uses the owning node when the place itself is unmarked", () => {
+    const scene = book(
+      [chapter({ id: "cx", timePointId: null })],
+      [node({ id: "nx", timePointId: "t2", textRefs: [ref("rx", "cx")] })],
+    );
+    const result = currentStoryTime(scene, at("cx"));
+    expect(result).toMatchObject({ id: "t2", tier: "inherited" });
+    expect(result.source).toContain("继承自计划节点");
+  });
+
+  it("walks up to the nearest marked ancestor", () => {
+    const scene = book(
+      [chapter({ id: "cx", timePointId: null })],
+      [
+        node({ id: "root", timePointId: "t4" }),
+        node({ id: "mid", parentId: "root", timePointId: null }),
+        node({
+          id: "leaf",
+          parentId: "mid",
+          timePointId: null,
+          textRefs: [ref("rx", "cx")],
+        }),
+      ],
+    );
+    expect(currentStoryTime(scene, at("cx"))).toMatchObject({
+      id: "t4",
+      tier: "inherited",
+    });
+  });
+});
+
+describe("currentStoryTime · carried", () => {
+  it("carries the previous position's time forward in narrative order", () => {
+    // 第五章没有任何标注，沿叙述顺序继承第四章。
+    const result = currentStoryTime(work, at("c5"));
+    expect(result).toMatchObject({ id: "t3", tier: "carried" });
+    expect(result.source).toContain("沿用");
+  });
+
+  it("names the position it carried from", () => {
+    const fourth = work.chapters.find((item) => item.id === "c4")!;
+    expect(currentStoryTime(work, at("c5")).source).toBe(`沿用${fourth.title}`);
+  });
+
+  it("keeps carrying across several unmarked chapters", () => {
+    expect(currentStoryTime(work, at("c7")).tier).toBe("carried");
+  });
+
+  it("does not carry backwards into positions before the first mark", () => {
+    const scene = book(
+      [
+        chapter({ id: "c-early", timePointId: null }),
+        chapter({ id: "c-late", timePointId: null }),
+      ],
+      [node({ id: "nx", timePointId: "t3", textRefs: [ref("rx", "c-late")] })],
+    );
+    expect(currentStoryTime(scene, at("c-early")).tier).toBe("initial");
+    expect(currentStoryTime(scene, at("c-late")).id).toBe("t3");
+  });
+});
+
+describe("currentStoryTime · initial", () => {
+  it("reports that nothing is marked rather than inventing a time", () => {
+    const scene = book([chapter({ id: "cx", timePointId: null })], []);
+    expect(currentStoryTime(scene, at("cx"))).toMatchObject({
+      id: null,
+      tier: "initial",
+      source: "全书尚未标注时间",
+    });
+  });
+
+  it("stays at initial for a position that no longer resolves", () => {
+    expect(currentStoryTime(work, at("c-gone")).tier).toBe("initial");
+  });
+});
+
+describe("currentStoryTime · conflict", () => {
+  const clashing = () =>
+    book(
+      [chapter({ id: "cx", timePointId: null })],
+      [
+        node({
+          id: "main",
+          lineId: "l1",
+          textRefs: [ref("r1", "cx", "cx", "t2")],
+        }),
+        node({
+          id: "side",
+          lineId: "l2",
+          textRefs: [ref("r2", "cx", "cx", "t4")],
+        }),
+      ],
+    );
+
+  it("skips the explicit tier instead of picking a winner", () => {
+    expect(currentStoryTime(clashing(), at("cx")).tier).not.toBe("explicit");
+  });
+
+  it("hands back every competing mark with its source", () => {
+    const conflicts = currentStoryTime(clashing(), at("cx")).conflicts!;
+    expect(conflicts.map((item) => item.timePointId).sort()).toEqual([
+      "t2",
+      "t4",
+    ]);
+    expect(conflicts.map((item) => item.nodeId).sort()).toEqual([
+      "main",
+      "side",
+    ]);
+  });
+
+  it("says the marks disagree rather than that nothing is marked", () => {
+    expect(currentStoryTime(clashing(), at("cx")).source).toBe(
+      "此处标注互相矛盾",
+    );
+  });
+});
+
+describe("currentStoryTime · override", () => {
+  it("wins over every derived tier and says it does not persist", () => {
+    const result = currentStoryTime(work, at("c3"), "t1");
+    expect(result).toMatchObject({ id: "t1", tier: "override" });
+    expect(result.source).toContain("不写回作品");
+  });
+
+  it("treats null as an explicit choice of 初始, not as absence", () => {
+    expect(currentStoryTime(work, at("c3"), null)).toMatchObject({
+      id: null,
+      title: "初始",
+      tier: "override",
+    });
+    expect(currentStoryTime(work, at("c3"), undefined).tier).toBe("explicit");
   });
 });
