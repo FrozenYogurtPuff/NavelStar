@@ -73,6 +73,33 @@ Conventions:
   entry graph imports them. Do not add them to `tsconfig` excludes — `tsc --noEmit` must keep
   type-checking them.
 
+### The fixture stays coherent; bad states are seeded per test
+
+`src/fixture.ts` is a readable sample of one book — it is what the running app shows. It must
+stay a **valid** book. States that only exist because the author's data is wrong (contradictory
+time marks, dangling references) do **not** belong in it: shipping a deliberately broken sample
+makes the demo app look broken and makes every other test read against a book that does not
+make sense.
+
+Seed those states instead:
+
+- Pure functions: build a scoped `Work` in the test (`{ ...work, chapters, nodes }`).
+- Components: pass a seed prop to `SessionProvider` (`initialSurface`, `initialNodes`). These
+  props exist for exactly this reason. Add another one rather than corrupting the fixture.
+
+### Query by accessible name, and scope with `within`
+
+Chinese UI text repeats across a screen — a time point's title appears both in a conflict list
+and in the picker below it, a beat title appears in the sidebar and in the manuscript. A bare
+`getByText("名册被点")` then fails with "found multiple elements", and the fix is *not* to grab
+`[0]`:
+
+- Give the container a real accessible name (`role="group" aria-label="…"`, `role="dialog"`)
+  and scope with `within(...)`. This improves the actual accessibility of the UI, not just the
+  test.
+- Prefer `getByRole("button", { name: … })` over `getByText`. Interactive elements already carry
+  a specific `aria-label` in this codebase (`节拍「未拆的信」字数 64`), which disambiguates for free.
+
 ---
 
 ## Code Review Checklist

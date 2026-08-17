@@ -103,18 +103,43 @@ type TimeSegment = {           // UI 文案：段 / 时代
   id: string;
   parentId: string | null;     // 可嵌套
   title: string;
-  fromSequence: number;        // 闭区间，必须连续
-  toSequence: number;
+  fromPointId: string;         // 闭区间的两个端点，按引用而不是按值
+  toPointId: string;
 };
 ```
+
+### 段按端点存，不按 sequence 值存
+
+段记住的是「从哪个时间点到哪个时间点」，区间由端点的 `sequence` 推出：
+
+```ts
+function segmentRange(work: Work, segment: TimeSegment): [number, number] | null
+function pointsInSegment(work: Work, segment: TimeSegment): TimePoint[]
+```
+
+端点失效时 `segmentRange` 返回 `null`，不把区间悄悄放宽成看似合理的范围。
+
+**理由**：`sequence` 会因插入而整体重排。若段存 `fromSequence/toSequence`，每插入一个时间点就要同步所有段（含嵌套子段）的两个数字，漏改即错位，且要构造「嵌套段 + 中间插入」才能触发，测试容易漏。
+
+按端点存之后：
+
+| 操作 | 段需要做什么 |
+| --- | --- |
+| 在段中间插入时间点 | **什么都不用做**，新点的 `sequence` 落在两端之间即自动属于该段 |
+| 拖动时间点进出段 | **什么都不用做**，归属随新 `sequence` 自动得出 |
+| 删除段的端点 | 端点收缩到段内相邻的时间点 |
+| 删除段内最后一个时间点 | 该段一并删除（空段不存在） |
+
+代价只有最后两条，且都集中在删除路径一处。
 
 ### 不变式
 
 - **只有一套顺序。**`sequence` 同时是显示顺序与故事顺序。不存在第二个 `position`。
-- 段是**连续区间**：段内不得跳过区间中的任何时间点。
+- 段是**连续区间**：段覆盖 `[fromPointId.sequence, toPointId.sequence]` 之间的全部时间点，不得跳过其中任何一个。
+- 段的两个端点必须指向存在的时间点；不存在空段。
 - 同级段之间不重叠；子段区间必须完全落在父段区间内。
 - 段**不是**可选的时间引用。所有 selector 只提供「初始」与时间点。
-- 把一个时间点拖入另一段 = 改变它的 `sequence`，归属由新 `sequence` 落在哪个区间自动得出。段不单独存归属关系。
+- 段由「选中一段连续的时间点 → 归为一段」产生，不提供「先建空段再往里拖」的路径——前者天然满足连续性不变式。
 
 系统首项「初始」是合成值（`timePointId === null`），不属于任何段，不可删除，逻辑上早于全部时间点。
 
@@ -123,7 +148,7 @@ type TimeSegment = {           // UI 文案：段 / 时代
 | 派生量 | 用途 |
 | --- | --- |
 | 时间点引用计数 | `{ nodes, textRefs, conceptSnapshots, relationSnapshots }`，用于列表徽章与「无引用」筛选 |
-| 段的区间标签 | 由 `fromSequence`/`toSequence` 对应的时间点标题生成 |
+| 段的区间标签 | 由 `fromPointId`/`toPointId` 对应的时间点标题生成 |
 
 ## 3 · 当前故事时间推导
 
@@ -153,7 +178,11 @@ function currentStoryTime(
 | `carried` | 沿**叙述顺序**向前，最近一个能解析出时间的位置 |
 | `initial` | 初始 |
 
-**冲突不猜。**同一位置被多个 `TextRef` 覆盖且显式时间不一致时，跳过该层继续向下，并在返回值里带上 `conflicts`，界面显示「此处有 N 处冲突标注」并允许当场选定。
+**冲突不猜。**同一位置被多个 `TextRef` 覆盖且显式时间不一致时，跳过该层继续向下，并在返回值里带上 `conflicts`，界面显示「此处有 N 处冲突标注」。
+
+作者在徽章上选定其中之一时，**结果只作 `override`（本轮生效，不写回作品）**，并同时提供跳转到计划页查看这 N 处的入口。不写回的理由：冲突的根源是多个计划节点自身矛盾，在创作页静默改写计划数据会让作者事后无从追溯是谁改了哪个节点；正确的修法在计划页。
+
+`carried` 层若朴素实现（每个位置向前线性扫描）在全书尺度是 O(n²)。实现须一次性预计算「每个 slot 的 carried 结果」前缀数组，与 `narrativeOrder` 一样按 `Work` 缓存在 `WeakMap` 上。
 
 ## 4 · 世界观时态投影
 

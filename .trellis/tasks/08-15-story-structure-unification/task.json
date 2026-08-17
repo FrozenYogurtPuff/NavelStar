@@ -21,9 +21,10 @@
   "children": [
     "08-15-story-model-unification",
     "08-15-outline-drilldown-view",
-    "08-15-timeline-segments-resolution",
     "08-15-chronology-chart",
-    "08-15-relation-cards-injection"
+    "08-15-relation-cards-injection",
+    "08-17-current-story-time",
+    "08-17-timeline-segments-page"
   ],
   "parent": null,
   "relatedFiles": [],
