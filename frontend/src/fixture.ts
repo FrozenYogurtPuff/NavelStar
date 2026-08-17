@@ -113,9 +113,9 @@ export const work: Work = {
   // 段是轴上一段连续区间，不是自由文件夹：它的位置由所含时间点推出，
   // 因此全局只有 sequence 一套顺序。管理界面在 P2。
   timeSegments: [
-    { id: "s1", parentId: null, title: "入司之前", fromSequence: 0, toSequence: 0 },
-    { id: "s2", parentId: null, title: "卷一 · 青绫", fromSequence: 1, toSequence: 5 },
-    { id: "s3", parentId: "s2", title: "青绫案发", fromSequence: 3, toSequence: 5 },
+    { id: "s1", parentId: null, title: "入司之前", fromPointId: "t0", toPointId: "t0" },
+    { id: "s2", parentId: null, title: "卷一 · 青绫", fromPointId: "t1", toPointId: "t5" },
+    { id: "s3", parentId: "s2", title: "青绫案发", fromPointId: "t3", toPointId: "t5" },
   ],
   lines: [
     { id: "l1", title: "主线", color: "#b45309" },

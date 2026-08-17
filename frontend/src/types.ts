@@ -17,13 +17,19 @@ export type TimePoint = {
 /**
  * A contiguous run of time points, used for grouping and folding. A segment is
  * a stretch of time, not a moment, so it can never be chosen as a 对应时间.
+ *
+ * The bounds are stored **by endpoint, not by sequence value**. Inserting a
+ * time point renumbers every `sequence` after it; storing numbers here would
+ * mean re-syncing every segment (and every nested child) on each insert, and a
+ * missed one silently misplaces a segment. By endpoint, a point inserted
+ * between the two bounds simply falls inside the segment with no bookkeeping.
  */
 export type TimeSegment = {
   id: string;
   parentId: string | null;
   title: string;
-  fromSequence: number;
-  toSequence: number;
+  fromPointId: string;
+  toPointId: string;
 };
 
 export type Beat = {
