@@ -21,9 +21,40 @@ the rest conversationally.
 
 ## Status (update the checkboxes as you complete each item)
 
-- [ ] Fill backend guidelines
-- [ ] Fill frontend guidelines
-- [ ] Add code examples
+- [ ] Fill backend guidelines — **无法进行**，见下方结项说明
+- [~] Fill frontend guidelines — 部分完成
+- [~] Add code examples — 已填的部分带真实路径与真实约定
+
+---
+
+## 结项说明（2026-08-17）
+
+本任务以**部分完成 · 被增量方式取代**结项，不再作为待办保留。
+
+### 为什么不继续按原方式做
+
+原设计假定「先一次性把 spec 填满，之后所有 AI 会话照着写」。这个项目里它不成立：
+
+- **后端还不存在。**范围 PRD 写明第一版后端是本机 Python 服务，但仓库里目前只有 `frontend/`。`backend/` 下那五份文档要求记录 ORM、迁移、错误处理、日志格式——没有代码可依据，现在写只能写成理想而非现实，而本任务自己第 93 行明确禁止这么做（「document reality, not ideals」）。
+- **前端仍在快速成形。**模型层在 08-15 任务树里被整体重构过一次（folder/leaf 废弃、`chapterIds` → `textRefs`）。若在重构前把组件与状态约定写死，写下的就是即将作废的约定。
+
+### 实际采用的方式
+
+改为**在 Phase 3.3 增量沉淀**：每个任务收尾时判断是否产生了值得记录的知识，有则当场写进对应 spec。这样写下的每一条都有真实来由。
+
+已经这样填入的内容：
+
+| 文件 | 已有真实内容 | 来源任务 |
+| --- | --- | --- |
+| `frontend/quality-guidelines.md` | 测试运行器与约定（vitest 共用 Vite 配置、测试文件同目录、`test:run` 属于验证命令集）、fixture 保持自洽而坏状态按测试注入、按可及名查询并用 `within` 收窄 | `08-15-frontend-test-runner`、`08-17-current-story-time` |
+| `frontend/type-safety.md` | 派生值不落库、叙述位置只经 `narrativeIndex` / `spanRange` 比较 | `08-15-story-model-unification` |
+| `guides/*.md` | 随 `trellis init` 预置，未改 | — |
+
+### 仍是占位的
+
+`frontend/` 的 `directory-structure` / `component-guidelines` / `hook-guidelines` / `state-management`，以及 `backend/` 全部五份。
+
+**这不构成待办。**它们应当在有真实约定可写时，由当时的任务在 Phase 3.3 填入：前端四份等组件边界稳定（`VariantAWrite.tsx` 已 1098 行，拆分时自然会产生约定）；后端五份等 Python 服务落地。
 
 ---
 
