@@ -183,3 +183,86 @@ Implemented centered drilldown node chains, precise insertion and drag reorder, 
 ### Next Steps
 
 - None - task complete
+
+
+## Session 4: 当前故事时间五层推导，并拆分时间轴任务
+
+**Date**: 2026-08-17
+**Task**: 当前故事时间五层推导，并拆分时间轴任务
+**Branch**: `main`
+
+### Summary
+
+把章级 effectiveTime 换成位置级五层 currentStoryTime：节拍级标注赢过整章级使回忆段落解析正确，carried 层预计算避免 O(n²)，同精度冲突不猜。段改为按端点存储。范围合同与路线文档补回三处漂移。
+
+### Main Changes
+
+## 背景
+
+上一轮建的 `08-15-timeline-segments-resolution` 把四件不相干的事塞在一起：新页面、新交互、模型重写、全局改名。与作者讨论后拆分，先做不含新页面的推导部分。
+
+## 讨论中定下的六条
+
+1. **段记端点，不记 sequence 数字。**按值存储时，每插入一个时间点就要同步所有段（含嵌套子段）的两个数字，漏改即错位，且要「嵌套段 + 中间插入」才能复现，测试极易漏。按端点存之后，插入落在两端之间的点自动属于该段，零维护。
+2. **冲突当场选定只作本轮覆盖，不写回计划。**矛盾的根源是多个计划节点自身打架；在创作页静默改写计划数据，作者事后无从追溯是谁改了哪个节点。正确的修法在计划页，所以徽章另给跳转入口。
+3. **「⌘K 搜到时间点」移出范围。**`App.tsx` 的搜索层当时是三条写死的假数据，query 不参与过滤。满足那条验收等于先做全书检索——那是范围 PRD 里单列的能力。改为时间轴页内的筛选框。
+4. **不引虚拟滚动库。**200 个 DOM 节点原生滚动毫无压力，先用段折叠 + 原生滚动，实测 1000 条掉帧再说。
+5. **段由「选中一段连续的时间点 → 归为一段」产生**，不提供「先建空段再往里拖」——前者天然满足连续性，也不会留下空段。
+6. **拆成 P2a / P2b**，先做 P2a。P3 时序图的纵轴与 P4 的注入合同都只依赖 P2a 的时间语义，不依赖时间轴页，先做 P2a 可以解开后两个任务的阻塞。
+
+## 交付：当前故事时间五层推导
+
+`effectiveTime(work, chapter)` → `currentStoryTime(work, at: NarrativePoint, override?)`。
+
+从章级三步变成位置级五层：本轮覆盖 → 显式标注 → 继承计划 → 顺序继承 → 初始。
+
+三个关键判断：
+
+- **节拍级标注赢过整章级**。第三章整体是「青绫抵司」，但「未拆的信」这一节拍被标为「三年前」，于是那段回忆解析成三年前——AI 写它时注入的是三年前的沈砚。
+- **冲突只在同一精度内判定**。beat 与 chapter 不一致不是冲突，那正是回忆段落的正常形态。同精度内不一致才跳层并交回作者。
+- **carried 层预计算**。朴素实现按位置向前回扫在全书尺度是 O(n²)。改为遍历全部 slot 求 resolved 再前缀填充，按 `Work` 缓存在 WeakMap 上——会话每次改动都产生新 `Work`，缓存天然随旧对象失效，无需手工清理。
+
+`override` 用 `undefined` 表示「无覆盖」，`null` 表示「本轮用初始」，因为初始本身是合法取值。会话层的 sentinel（`null` = 未覆盖、`""` = 初始）在边界处转换，不泄漏进模型。
+
+## 测试策略上的一个判断
+
+fixture 是一份能读的叙事样本，也是运行中的应用所展示的内容，必须保持是一本**成立**的书。冲突是作者数据出错才有的状态，往里塞会让 demo 看起来坏掉，也让其他测试对着一本讲不通的书断言。
+
+改为给 `SessionProvider` 加 `initialNodes` 种子（与已有的 `initialSurface` 同一模式），冲突 UI 因此获得长期组件覆盖。这条连同「用可及名 + `within` 收窄，而不是抓 `[0]`」一起写进了 spec。
+
+## 同期修正的文档漂移
+
+作者 review 时要求核对，发现范围 PRD 落下了三处本轮决定：仍承诺全书搜索跳时间点、冲突选定语义悬空、段怎么产生没写。`docs/frontend-roadmap.md` 整体停在原型阶段描述，把已完成的故事计划排在第 6 位。均已修正。
+
+## 00-bootstrap-guidelines 结项
+
+以「部分完成 · 被增量方式取代」结项，未标记为完成。理由：后端 5 份 spec 写不了（Python 服务尚不存在，而该任务自己禁止 document ideals）；前端组件类 4 份不该在模型刚被整体重构后写死。改为在 Phase 3.3 增量沉淀，已填的两份都标注了来源任务。
+
+## 遗留
+
+- 时间轴按钮点击仍无反应，页面待 `08-17-timeline-segments-page` 实现。
+- `App.tsx` 的 `SearchLayer` 仍是假数据。
+- `.trellis/spec/` 尚有 10 份占位，按约定不作为待办。
+
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `cce02a5` | (see git log) |
+| `b6eed24` | (see git log) |
+| `4803f47` | (see git log) |
+| `6a16c4d` | (see git log) |
+| `758b5e8` | (see git log) |
+
+### Testing
+
+- Validation was not recorded for this session.
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete
