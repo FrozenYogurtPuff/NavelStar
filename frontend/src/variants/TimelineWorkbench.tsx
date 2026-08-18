@@ -1,7 +1,7 @@
 import { useState } from "react";
 import {
   cardsChangingAt,
-  nodeNumber,
+  planNodeNumberLabel,
   planNodesAtTime,
   timeNodeById,
   timeOrder,
@@ -12,6 +12,9 @@ import type { TimeNode, Work } from "../types";
 import { Glyph, Kicker, Tag, TinyButton } from "../ui";
 
 type Filter = "all" | "nodes" | "snapshots" | "unused";
+
+const lineColor = (currentWork: Work, lineId: string) =>
+  currentWork.lines.find((line) => line.id === lineId)?.color ?? "#8b8177";
 
 const FILTERS: { id: Filter; label: string }[] = [
   { id: "all", label: "全部" },
@@ -347,13 +350,28 @@ function TimelineDetail({
                     session.setNodeId(planNode.id);
                     session.setPlanPane("tree");
                   }}
-                  className="mb-1 flex w-full items-center gap-2 rounded-lg bg-[#faf8f4] px-2.5 py-2 text-left text-[11px] text-[#5f554c] ring-1 ring-[#eee6dd] hover:ring-[#d7c4a8]"
+                  className="mb-1.5 block w-full rounded-lg bg-[#faf8f4] px-2.5 py-2 text-left ring-1 ring-[#eee6dd] hover:ring-[#d7c4a8]"
                 >
-                  <span className="text-[#a29487]">
-                    {nodeNumber(currentWork, planNode.id)}
+                  <span className="flex items-center gap-2 text-[11px] text-[#5f554c]">
+                    <span
+                      className="shrink-0 rounded px-1.5 py-0.5 text-[10px]"
+                      style={{
+                        backgroundColor: `${lineColor(currentWork, planNode.lineId)}1a`,
+                        color: lineColor(currentWork, planNode.lineId),
+                      }}
+                    >
+                      {planNodeNumberLabel(currentWork, planNode.id)}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate font-medium">
+                      {planNode.title}
+                    </span>
+                    <Glyph name="arrow" className="text-[#9a5a00]" />
                   </span>
-                  <span className="min-w-0 flex-1 truncate">{planNode.title}</span>
-                  <Glyph name="arrow" className="text-[#9a5a00]" />
+                  {planNode.body && (
+                    <span className="mt-1 block line-clamp-1 text-[10px] leading-4 text-[#978c82]">
+                      {planNode.body}
+                    </span>
+                  )}
                 </button>
               ))}
             </div>
@@ -377,13 +395,25 @@ function TimelineDetail({
                     session.setWorldTimeId(node.id);
                     session.setSurface("world");
                   }}
-                  className="mb-1 flex w-full items-center gap-2 rounded-lg bg-[#faf8f4] px-2.5 py-2 text-left text-[11px] text-[#5f554c] ring-1 ring-[#eee6dd] hover:ring-[#d7c4a8]"
+                  className="mb-1.5 block w-full rounded-lg bg-[#faf8f4] px-2.5 py-2 text-left ring-1 ring-[#eee6dd] hover:ring-[#d7c4a8]"
                 >
-                  <span className="min-w-0 flex-1 truncate">{card.label}</span>
-                  <Tag tone="paper">
-                    {card.kind === "concept" ? "设定" : "关系"}
-                  </Tag>
-                  <Glyph name="arrow" className="text-[#9a5a00]" />
+                  <span className="flex items-center gap-2 text-[11px] text-[#5f554c]">
+                    <span className="min-w-0 flex-1 truncate font-medium">
+                      {card.label}
+                    </span>
+                    <Tag tone="paper">
+                      {card.kind === "concept" ? "设定" : "关系"}
+                    </Tag>
+                    <Glyph name="arrow" className="text-[#9a5a00]" />
+                  </span>
+                  <span className="mt-1 block font-mono text-[10px] leading-4">
+                    <span className="block line-clamp-1 text-[#a37a7a]">
+                      − {card.before ?? "此前尚未出现"}
+                    </span>
+                    <span className="block line-clamp-1 text-[#5f8a6a]">
+                      ＋ {card.after}
+                    </span>
+                  </span>
                 </button>
               ))}
             </div>

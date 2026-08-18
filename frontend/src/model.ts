@@ -1142,13 +1142,38 @@ export function planNodesAtTime(work: Work, timePointId: string): PlanNode[] {
   );
 }
 
-/** Cards that record a different description starting at this point. */
-export function cardsChangingAt(
-  work: Work,
-  timePointId: string,
-): { id: string; label: string; kind: "concept" | "relation" }[] {
-  const title = (id: string) =>
+/** The moment immediately before this one in story order, or null for the first. */
+export function previousPointId(work: Work, timePointId: string): string | null {
+  const { points, rankOf } = timeOrder(work);
+  const rank = rankOf.get(timePointId);
+  if (rank === undefined || rank === 0) return null;
+  return points[rank - 1].id;
+}
+
+export type CardChange = {
+  id: string;
+  label: string;
+  kind: "concept" | "relation";
+  /** What the card said just before. null when it had not appeared yet. */
+  before: string | null;
+  after: string;
+};
+
+/**
+ * Cards that record a different description starting at this point, each with
+ * the version it replaces — the author should be able to see what changed
+ * without opening the card.
+ */
+export function cardsChangingAt(work: Work, timePointId: string): CardChange[] {
+  const previous = previousPointId(work, timePointId);
+  const conceptTitle = (id: string) =>
     work.concepts.find((card) => card.id === id)?.title ?? "已失效的概念";
+
+  const before = (card: Tensed): string | null => {
+    const projected = project(work, card, previous);
+    return projected.state === "active" ? projected.text : null;
+  };
+
   return [
     ...work.concepts
       .filter((card) => timePointId in card.snapshots)
@@ -1156,13 +1181,26 @@ export function cardsChangingAt(
         id: card.id,
         label: card.title,
         kind: "concept" as const,
+        before: before(card),
+        after: card.snapshots[timePointId],
       })),
     ...work.relations
       .filter((card) => timePointId in card.snapshots)
       .map((card) => ({
         id: card.id,
-        label: `${title(card.aId)} ${card.directed ? "→" : "—"} ${title(card.bId)}`,
+        label: `${conceptTitle(card.aId)} ${card.directed ? "→" : "—"} ${conceptTitle(card.bId)}`,
         kind: "relation" as const,
+        before: before(card),
+        after: card.snapshots[timePointId],
       })),
   ];
+}
+
+/** 「主线 · 2」 — which line a plan node is on, and where it sits. */
+export function planNodeNumberLabel(work: Work, nodeId: string): string {
+  const node = nodeById(work, nodeId);
+  if (!node) return "";
+  const line = work.lines.find((item) => item.id === node.lineId);
+  const number = nodeNumber(work, nodeId);
+  return line ? `${line.title} · ${number}` : number;
 }

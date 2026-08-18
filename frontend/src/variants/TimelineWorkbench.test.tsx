@@ -87,6 +87,40 @@ describe("timeline page", () => {
     expect(screen.getByRole("button", { name: /沈砚 → 程录事/ })).toBeInTheDocument();
   });
 
+  it("names the line on a node number, since each line numbers from one", () => {
+    openTimeline();
+    fireEvent.click(screen.getByRole("button", { name: /青绫抵司/ }));
+
+    // 两条线都有自己的 2，只写数字会撞车。
+    expect(screen.getByText("主线 · 2")).toBeInTheDocument();
+    expect(screen.getByText("北衙旧案 · 2")).toBeInTheDocument();
+  });
+
+  it("carries the node's own words so the list reads on its own", () => {
+    openTimeline();
+    fireEvent.click(screen.getByRole("button", { name: /青绫抵司/ }));
+
+    expect(
+      screen.getByText("信只露纸，不露字。沈砚因纸识人。"),
+    ).toBeInTheDocument();
+  });
+
+  it("shows what a card said before against what it says now", () => {
+    openTimeline();
+    fireEvent.click(screen.getByRole("button", { name: /青绫抵司/ }));
+
+    expect(screen.getByText(/− 巡夜司夜官。三年前曾在北衙抄档/)).toBeInTheDocument();
+    expect(screen.getByText(/＋ 巡夜司夜官。已认出青绫纸/)).toBeInTheDocument();
+  });
+
+  it("says a card had not appeared rather than inventing a previous version", () => {
+    openTimeline();
+    fireEvent.click(screen.getByRole("button", { name: /青绫抵司/ }));
+
+    // 这张关系卡的存在区间就从此刻开始，此前没有任何版本可言。
+    expect(screen.getByText("− 此前尚未出现")).toBeInTheDocument();
+  });
+
   it("dissolves a folder without disturbing what was inside", () => {
     openTimeline();
     fireEvent.click(screen.getByRole("button", { name: /青绫案发/ }));
