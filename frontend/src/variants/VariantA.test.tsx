@@ -138,7 +138,7 @@ describe("outline drilldown editing", () => {
     openPlan();
 
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
-    pickChapterVia("选择对应正文起点", /^选择 第二章/);
+    pickChapterVia("选择对应正文位置", /^选择 第二章/);
     fireEvent.click(screen.getByRole("button", { name: "添加对应正文" }));
 
     expect(screen.getByText("默认对应时间")).toBeInTheDocument();
@@ -173,36 +173,94 @@ describe("outline drilldown editing", () => {
     expect(screen.getByText("拆解时间范围：南市火后")).toBeInTheDocument();
   });
 
-  it("carries the start over to the end so a single place needs one choice", () => {
+  it("asks for one position, because one is what most references are", () => {
+    openPlan();
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
+
+    expect(
+      screen.getByRole("button", { name: "选择对应正文位置" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "选择对应正文起点" })).toBeNull();
+    expect(screen.getByLabelText("选取范围")).not.toBeChecked();
+  });
+
+  it("backs out without adding anything", () => {
     openPlan();
 
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
-    pickChapterVia("选择对应正文起点", /^选择 第二章/);
+    pickChapterVia("选择对应正文位置", /^选择 第二章/);
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
 
-    // 单点是最常见的形态，所以终点自动带上起点，作者不必再选一次。
+    expect(screen.queryByRole("button", { name: "添加对应正文" })).toBeNull();
     expect(
-      screen.getByRole("button", { name: "选择对应正文终点" }),
-    ).toHaveTextContent("第二章");
+      screen.queryByRole("button", { name: "跳转到第 2 处对应正文" }),
+    ).toBeNull();
+  });
 
+  it("starts clean after a cancel rather than reopening the old draft", () => {
+    openPlan();
+
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
+    pickChapterVia("选择对应正文位置", /^选择 第二章/);
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
+
+    expect(
+      screen.getByRole("button", { name: "选择对应正文位置" }),
+    ).toHaveTextContent("选择章节或节拍");
+    expect(screen.getByLabelText("选取范围")).not.toBeChecked();
+  });
+
+  it("adds a single place from one choice", () => {
+    openPlan();
+
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
+    pickChapterVia("选择对应正文位置", /^选择 第二章/);
     fireEvent.click(screen.getByRole("button", { name: "添加对应正文" }));
+
     expect(
       screen.getByRole("button", { name: "跳转到第 2 处对应正文" }),
     ).toBeInTheDocument();
   });
 
-  it("lets the end be moved on its own to make a range", () => {
+  it("splits into start and end only once a range is asked for", () => {
     openPlan();
 
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
-    pickChapterVia("选择对应正文起点", /^选择 第二章/);
-    pickChapterVia("选择对应正文终点", /^选择 第四章/);
+    pickChapterVia("选择对应正文位置", /^选择 第二章/);
+    fireEvent.click(screen.getByLabelText("选取范围"));
 
+    // 勾选时终点先跟上起点，只有真要改才动第二个。
     expect(
       screen.getByRole("button", { name: "选择对应正文起点" }),
     ).toHaveTextContent("第二章");
     expect(
       screen.getByRole("button", { name: "选择对应正文终点" }),
+    ).toHaveTextContent("第二章");
+
+    pickChapterVia("选择对应正文终点", /^选择 第四章/);
+    expect(
+      screen.getByRole("button", { name: "选择对应正文终点" }),
     ).toHaveTextContent("第四章");
+  });
+
+  it("drops the end when the range is unchecked again", () => {
+    openPlan();
+
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
+    pickChapterVia("选择对应正文位置", /^选择 第二章/);
+    fireEvent.click(screen.getByLabelText("选取范围"));
+    pickChapterVia("选择对应正文终点", /^选择 第四章/);
+    fireEvent.click(screen.getByLabelText("选取范围"));
+    fireEvent.click(screen.getByRole("button", { name: "添加对应正文" }));
+
+    // 收起范围后加出来的是单点，而不是被一个看不见的旧终点悄悄拉长。
+    const row = screen
+      .getByRole("button", { name: "跳转到第 2 处对应正文" })
+      .closest("div")!;
+    expect(row.textContent).toContain("第二章");
+    expect(row.textContent).not.toContain("第四章");
+    expect(row.textContent).not.toContain("–");
   });
 
   it("jumps from each corresponding-text row into the matching manuscript place", () => {

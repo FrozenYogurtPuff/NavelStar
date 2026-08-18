@@ -314,9 +314,11 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
   const [refEditorOpen, setRefEditorOpen] = useState(false);
   const [draftFrom, setDraftFrom] = useState<NarrativePoint | null>(null);
   const [draftTo, setDraftTo] = useState<NarrativePoint | null>(null);
+  const [rangeMode, setRangeMode] = useState(false);
   useEffect(() => {
     setDraftFrom(null);
     setDraftTo(null);
+    setRangeMode(false);
     setRefEditorOpen(false);
   }, [node.id]);
   const refs = derivedTextRefs(currentWork, node.id);
@@ -328,6 +330,7 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
     if (!refEditorOpen) {
       setDraftFrom(null);
       setDraftTo(null);
+      setRangeMode(false);
     }
     setRefEditorOpen((open) => !open);
   };
@@ -355,12 +358,33 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
           <div className="flex flex-col gap-2">{refs.spans.map((span, index) => <div key={`${span.from.chapterId}-${span.from.beatId}-${index}`} className={`flex items-center gap-2 rounded-xl border border-[#eee6dd] bg-[#fcfaf6] px-2.5 py-2 ${refs.derived ? "opacity-60" : ""}`}><Tag tone="paper" className="min-w-0 flex-1 truncate"><span className="mr-1 opacity-60">{index + 1}.</span>{spanLabel(currentWork, span)}</Tag><button type="button" aria-label={`跳转到第 ${index + 1} 处对应正文`} onClick={() => jumpToReference(span)} className="grid h-7 w-7 shrink-0 place-items-center rounded-lg border border-[#e4ddd5] bg-white text-[#9a5a00] transition hover:border-[#c69745] hover:bg-[#fff6e7]"><Glyph name="arrow" /></button><span className="flex shrink-0 items-center gap-1">{node.textRefs.length >= 2 && node.textRefs[index] && <button type="button" aria-label={`第 ${index + 1} 处对应时间`} onClick={() => pickTime(`选择第 ${index + 1} 处的对应时间`, node.textRefs[index].timePointId, (id) => session.updateTextRef(node.id, node.textRefs[index].id, { timePointId: id }))} className="max-w-[128px] truncate rounded border border-[#e4ddd5] bg-white px-1.5 py-1 text-[10px] text-[#8d8176] transition hover:border-[#c69745]">{node.textRefs[index].timePointId ? timeTitle(currentWork, node.textRefs[index].timePointId) : `${timeTitle(currentWork, timeAt(currentWork, node, node.textRefs[index]))}（继承）`}</button>}{!refs.derived && node.textRefs[index] && <button type="button" aria-label={`删除第 ${index + 1} 处对应正文`} onClick={() => session.removeTextRef(node.id, node.textRefs[index].id)} className="grid h-7 w-7 place-items-center rounded-lg text-[#a66060] hover:bg-[#f8e8e8]">×</button>}</span></div>)}{refs.spans.length === 0 && <span className="text-[#a0958a]">尚未对应正文</span>}</div>
           {refEditorOpen && (
             <div className="mt-3 space-y-2 rounded-xl border border-[#e4ddd5] bg-[#faf8f4] p-3">
-              <div className="text-[10px] text-[#a0958a]">新增一处对应正文</div>
-              {(
-                [
-                  ["起点", draftFrom, (point: NarrativePoint) => { setDraftFrom(point); if (!draftTo) setDraftTo(point); }],
-                  ["终点", draftTo, (point: NarrativePoint) => setDraftTo(point)],
-                ] as const
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] text-[#a0958a]">新增一处对应正文</span>
+                {/* 绝大多数对应正文落在一处，所以单点是默认；跨段落是要
+                    主动说出口的例外。 */}
+                <label className="flex cursor-pointer items-center gap-1.5 text-[10px] text-[#8d8176]">
+                  <input
+                    type="checkbox"
+                    checked={rangeMode}
+                    onChange={(event) => {
+                      const on = event.target.checked;
+                      setRangeMode(on);
+                      // 打开范围时终点先跟随起点；收起时把终点丢掉，
+                      // 免得一个看不见的旧值悄悄决定了结果。
+                      setDraftTo(on ? draftTo ?? draftFrom : null);
+                    }}
+                    className="accent-[#b87819]"
+                  />
+                  选取范围
+                </label>
+              </div>
+
+              {(rangeMode
+                ? ([
+                    ["起点", draftFrom, (point: NarrativePoint) => { setDraftFrom(point); if (!draftTo) setDraftTo(point); }],
+                    ["终点", draftTo, (point: NarrativePoint) => setDraftTo(point)],
+                  ] as const)
+                : ([["位置", draftFrom, (point: NarrativePoint) => setDraftFrom(point)]] as const)
               ).map(([label, value, onPick]) => (
                 <button
                   type="button"
@@ -376,18 +400,31 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
                   <span className="shrink-0 text-[#a79b8d]">⌵</span>
                 </button>
               ))}
-              <button
-                type="button"
-                disabled={!draftFrom || !draftTo}
-                onClick={() => {
-                  if (!draftFrom || !draftTo) return;
-                  session.addTextRef(node.id, { from: draftFrom, to: draftTo });
-                  setRefEditorOpen(false);
-                }}
-                className="w-full rounded-lg bg-[#172c2a] py-2 text-[10px] text-[#f6e7b0] disabled:opacity-40"
-              >
-                添加对应正文
-              </button>
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={toggleRefEditor}
+                  className="rounded-lg border border-[#ded4c9] bg-white px-3 py-2 text-[10px] text-[#756b62] transition hover:border-[#c69745]"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  disabled={!draftFrom || (rangeMode && !draftTo)}
+                  onClick={() => {
+                    if (!draftFrom) return;
+                    session.addTextRef(node.id, {
+                      from: draftFrom,
+                      to: rangeMode ? draftTo ?? draftFrom : draftFrom,
+                    });
+                    setRefEditorOpen(false);
+                  }}
+                  className="flex-1 rounded-lg bg-[#172c2a] py-2 text-[10px] text-[#f6e7b0] disabled:opacity-40"
+                >
+                  添加对应正文
+                </button>
+              </div>
             </div>
           )}
         </div>

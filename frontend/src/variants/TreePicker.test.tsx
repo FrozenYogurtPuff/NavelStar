@@ -10,7 +10,7 @@ function openChapterPicker() {
     </SessionProvider>,
   );
   fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
-  fireEvent.click(screen.getByRole("button", { name: "选择对应正文起点" }));
+  fireEvent.click(screen.getByRole("button", { name: "选择对应正文位置" }));
   return screen.getByRole("dialog");
 }
 
@@ -91,7 +91,7 @@ describe("chapter picker", () => {
 
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(
-      screen.getByRole("button", { name: "选择对应正文起点" }),
+      screen.getByRole("button", { name: "选择对应正文位置" }),
     ).toHaveTextContent("未拆的信");
   });
 
@@ -101,7 +101,7 @@ describe("chapter picker", () => {
 
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(
-      screen.getByRole("button", { name: "选择对应正文起点" }),
+      screen.getByRole("button", { name: "选择对应正文位置" }),
     ).toHaveTextContent("选择章节或节拍");
   });
 });
