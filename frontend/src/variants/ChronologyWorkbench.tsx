@@ -11,14 +11,23 @@ import { useSession } from "../session";
 import type { Work } from "../types";
 import { Kicker } from "../ui";
 
-const COL_W = 58;
-const ROW_H = 26;
-const BAND_H = 18;
-const AXIS_W = 108;
-const PAD_TOP = 10;
-const PAD_BOTTOM = 34;
+const ROW_H = 28;
+const BAND_H = 22;
+const LABEL_H = 26;
+const AXIS_W = 118;
+const PAD_TOP = 8;
+const PAD_BOTTOM = 14;
 
 const NEUTRAL = "#8b8177";
+
+/**
+ * Columns widen to fit their longest label rather than truncating everything
+ * to a fixed width — a chart of 「1.1.1 墨点是谁点的」 is unreadable at 58px.
+ */
+function columnWidth(labels: string[]): number {
+  const longest = labels.reduce((max, label) => Math.max(max, label.length), 0);
+  return Math.min(148, Math.max(72, longest * 8 + 26));
+}
 
 function markColor(currentWork: Work, mark: ChartMark): string {
   const line = currentWork.lines.find((item) => item.id === mark.lineId);
@@ -76,12 +85,19 @@ function Chart({
   const bandRows = axis.bands.length
     ? Math.max(...axis.bands.map((band) => band.depth)) + 1
     : 0;
+  const colW = columnWidth([
+    ...axis.columns.map((column) => column.label),
+    ...axis.bands.map((band) => band.label),
+  ]);
   const bandsH = bandRows * BAND_H;
-  const plotTop = PAD_TOP + bandsH;
+  const labelsTop = PAD_TOP + bandsH;
+  // Bands and column labels both live above the plot, so an item does not jump
+  // from the bottom of the chart to the top just because it was expanded.
+  const plotTop = labelsTop + LABEL_H;
   const height = plotTop + axis.rows.length * ROW_H + PAD_BOTTOM;
-  const width = AXIS_W + axis.columns.length * COL_W;
+  const width = AXIS_W + axis.columns.length * colW;
   const rowY = (index: number) => plotTop + index * ROW_H + ROW_H / 2;
-  const colX = (index: number) => AXIS_W + index * COL_W + COL_W / 2;
+  const colX = (index: number) => AXIS_W + index * colW + colW / 2;
   const rankOf = new Map(axis.rows.map((row, index) => [row.id, index]));
 
   if (axis.columns.length === 0) {
@@ -116,7 +132,7 @@ function Chart({
               x={AXIS_W - 10}
               y={rowY(index) + 3.5}
               textAnchor="end"
-              className="fill-[#7d7268] text-[10px]"
+              className="fill-[#6f655c] text-[11px]"
             >
               {row.title}
             </text>
@@ -128,16 +144,16 @@ function Chart({
         {axis.bands.map((band) => (
           <foreignObject
             key={`${band.depth}-${band.id}`}
-            x={AXIS_W + band.from * COL_W + 2}
+            x={AXIS_W + band.from * colW + 2}
             y={PAD_TOP + band.depth * BAND_H}
-            width={(band.to - band.from + 1) * COL_W - 4}
+            width={(band.to - band.from + 1) * colW - 4}
             height={BAND_H - 4}
           >
             <button
               type="button"
               aria-label={`收起 ${band.label}`}
               onClick={() => onToggle(band.id)}
-              className="flex h-full w-full items-center gap-1 truncate rounded px-1.5 text-left text-[9px] text-[#7d7268] transition hover:bg-[#e6ddd3]"
+              className="flex h-full w-full items-center gap-1 truncate rounded px-2 text-left text-[11px] text-[#6f655c] transition hover:bg-[#e6ddd3]"
               style={{ backgroundColor: "rgba(139,129,119,0.10)" }}
             >
               <span className="shrink-0">▾</span>
@@ -157,10 +173,10 @@ function Chart({
             <g key={column.id}>
               {selected && (
                 <rect
-                  x={AXIS_W + index * COL_W}
-                  y={plotTop - 4}
-                  width={COL_W}
-                  height={axis.rows.length * ROW_H + 8}
+                  x={AXIS_W + index * colW}
+                  y={labelsTop}
+                  width={colW}
+                  height={LABEL_H + axis.rows.length * ROW_H + 6}
                   fill="#c69745"
                   opacity={0.1}
                 />
@@ -211,32 +227,20 @@ function Chart({
                 );
               })}
 
-              {column.conflicts > 0 && (
-                <text
-                  x={x}
-                  y={plotTop - 3}
-                  textAnchor="middle"
-                  className="fill-[#a66060] text-[10px]"
-                  aria-label={`${column.label} 有 ${column.conflicts} 处冲突标注`}
-                >
-                  ⚠
-                </text>
-              )}
-
               <foreignObject
                 data-testid="column-label"
-                x={AXIS_W + index * COL_W}
-                y={plotTop + axis.rows.length * ROW_H + 4}
-                width={COL_W}
-                height={PAD_BOTTOM - 6}
+                x={AXIS_W + index * colW}
+                y={labelsTop}
+                width={colW}
+                height={LABEL_H}
               >
-                <div className="flex h-full items-start justify-center gap-0.5 px-0.5">
+                <div className="flex h-full items-center gap-1 px-1.5">
                   {column.expandable && (
                     <button
                       type="button"
                       aria-label={`展开 ${column.label}`}
                       onClick={() => onToggle(column.id)}
-                      className="shrink-0 text-[9px] leading-4 text-[#a79b8d] hover:text-[#5a5149]"
+                      className="shrink-0 text-[11px] leading-none text-[#a79b8d] hover:text-[#5a5149]"
                     >
                       ▸
                     </button>
@@ -245,12 +249,21 @@ function Chart({
                     type="button"
                     onClick={() => onSelect(column)}
                     title={column.label}
-                    className={`min-w-0 truncate text-[9px] leading-4 ${
-                      selected ? "font-medium text-[#8b5716]" : "text-[#7d7268]"
+                    className={`min-w-0 flex-1 truncate text-left text-[11px] leading-tight ${
+                      selected ? "font-medium text-[#8b5716]" : "text-[#6f655c]"
                     }`}
                   >
                     {column.label}
                   </button>
+                  {column.conflicts > 0 && (
+                    <span
+                      role="img"
+                      aria-label={`${column.label} 有 ${column.conflicts} 处冲突标注`}
+                      className="shrink-0 text-[11px] leading-none text-[#a66060]"
+                    >
+                      ⚠
+                    </span>
+                  )}
                 </div>
               </foreignObject>
             </g>
@@ -302,9 +315,30 @@ export function ChronologySurface() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-[#f8f5f0]">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[#e2d9cf] px-6 py-3">
-        <div className="flex items-center gap-2">
-          <Kicker className="mr-1 text-[#a0958a]">横轴</Kicker>
+      <div className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-4 border-b border-[#e2d9cf] px-6 py-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {mode === "node" &&
+            currentWork.lines.map((line) => (
+              <button
+                type="button"
+                key={line.id}
+                onClick={() => session.setLineId(line.id)}
+                className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] transition ${
+                  session.lineId === line.id
+                    ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm"
+                    : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]"
+                }`}
+              >
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: line.color }}
+                />
+                {line.title}
+              </button>
+            ))}
+        </div>
+
+        <div className="flex items-center rounded-xl bg-[#eee9e2] p-1">
           {(
             [
               ["node", "节点序"],
@@ -315,10 +349,10 @@ export function ChronologySurface() {
               type="button"
               key={id}
               onClick={() => setMode(id)}
-              className={`rounded-lg px-3 py-1.5 text-[11px] transition ${
+              className={`rounded-lg px-4 py-2 text-[12px] font-medium transition ${
                 mode === id
                   ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm"
-                  : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]"
+                  : "text-[#756b62] hover:bg-white/75"
               }`}
             >
               {label}
@@ -326,44 +360,20 @@ export function ChronologySurface() {
           ))}
         </div>
 
-        {mode === "node" && (
-          <div className="flex items-center gap-2">
-            <Kicker className="mr-1 text-[#a0958a]">线</Kicker>
-            {currentWork.lines.map((line) => (
-              <button
-                type="button"
-                key={line.id}
-                onClick={() => session.setLineId(line.id)}
-                className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[10px] transition ${
-                  session.lineId === line.id
-                    ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm"
-                    : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5]"
-                }`}
-              >
-                <span
-                  className="h-1.5 w-1.5 rounded-full"
-                  style={{ backgroundColor: line.color }}
-                />
-                {line.title}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <div className="flex shrink-0 flex-wrap items-center gap-4 border-b border-[#eee6dd] px-6 py-2 text-[10px] text-[#8b8177]">
-        <span className="flex items-center gap-1.5">
-          <span className="inline-block h-2 w-2 rounded-full bg-[#7d7268]" />
-          显式标注
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="inline-block h-2 w-2 rounded-full bg-[#7d7268] opacity-55" />
-          从计划继承
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="inline-block h-2 w-2 rounded-full border border-dashed border-[#7d7268]" />
-          沿叙述顺序顺下来，这一段没人标过
-        </span>
+        <div className="flex flex-wrap items-center justify-end gap-3 text-[11px] text-[#8b8177]">
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block h-2.5 w-2.5 rounded-full bg-[#7d7268]" />
+            声明
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block h-2.5 w-2.5 rounded-full bg-[#7d7268] opacity-55" />
+            继承
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block h-2.5 w-2.5 rounded-full border border-dashed border-[#7d7268]" />
+            补间
+          </span>
+        </div>
       </div>
 
       <Chart

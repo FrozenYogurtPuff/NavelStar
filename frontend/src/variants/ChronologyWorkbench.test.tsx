@@ -167,6 +167,44 @@ describe("chronology chart", () => {
     expect(columns()).toContain("1.1 名册第三十七行");
   });
 
+  it("keeps a volume in the top strip whether or not it is expanded", () => {
+    openChart();
+    toChapters();
+    const bandY = screen
+      .getByRole("button", { name: "收起 卷一 · 青绫" })
+      .closest("foreignObject")!
+      .getAttribute("y");
+
+    fireEvent.click(screen.getByRole("button", { name: "收起 卷一 · 青绫" }));
+
+    const columnY = [...chart().querySelectorAll('[data-testid="column-label"]')]
+      .find((slot) => slot.textContent?.includes("卷一"))!
+      .getAttribute("y");
+    // 展开在带子行、收起在标签行，都在图的上方——不会从底部跳到顶部。
+    expect(Number(columnY)).toBeGreaterThan(Number(bandY));
+    expect(Number(columnY)).toBeLessThan(60);
+  });
+
+  it("names the three tiers in the legend", () => {
+    openChart();
+    ["声明", "继承", "补间"].forEach((label) =>
+      expect(screen.getByText(label)).toBeInTheDocument(),
+    );
+  });
+
+  it("widens columns to fit their labels instead of truncating everything", () => {
+    openChart();
+    const narrow = Number(chart().getAttribute("width"));
+    fireEvent.click(
+      screen.getByRole("button", { name: "展开 1 沈砚入巡夜司" }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "展开 1.1 名册第三十七行" }),
+    );
+    // 「1.1.1 墨点是谁点的」比根节点标签长，列宽跟着变。
+    expect(Number(chart().getAttribute("width"))).not.toBe(narrow);
+  });
+
   it("offers no drag handles — this is a place to look, not to edit", () => {
     openChart();
     expect(chart().querySelectorAll("[draggable]").length).toBe(0);
