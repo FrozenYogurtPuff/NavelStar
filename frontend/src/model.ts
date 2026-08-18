@@ -675,6 +675,8 @@ export type StoryTime = {
   tier: StoryTimeTier;
   /** One sentence the author can read, e.g. 「来自计划节点 2.2 青绫私信」. */
   source: string;
+  /** The plan node the answer came from, when one did. Drives colour-by-source. */
+  sourceNodeId?: string;
   /** Non-empty when the explicit tier was skipped because it disagreed. */
   conflicts?: StoryTimeConflict[];
 };
@@ -880,6 +882,7 @@ export function currentStoryTime(
       title: timeTitle(work, explicit.timePointId),
       tier: "explicit",
       source: `来自计划节点 ${nodeLabel(work, explicit.hits[0].node.id)}`,
+      sourceNodeId: explicit.hits[0].node.id,
     };
   }
   if (explicit.kind === "conflict") conflicts.push(...explicit.conflicts);
@@ -901,6 +904,7 @@ export function currentStoryTime(
       title: timeTitle(work, inherited.timePointId),
       tier: "inherited",
       source: `继承自计划节点 ${nodeLabel(work, inherited.hits[0].node.id)}`,
+      sourceNodeId: inherited.hits[0].node.id,
     };
   }
   if (inherited.kind === "conflict") conflicts.push(...inherited.conflicts);
