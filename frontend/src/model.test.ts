@@ -10,6 +10,10 @@ import {
   narrativeIndex,
   nodeNumber,
   planNodesForChapter,
+  timePointUsage,
+  removeTimeSubtree,
+  moveTimeNode,
+  dissolveTimeFolder,
   timeNodesInFolder,
   timePointsOf,
   timeOrder,
@@ -31,6 +35,7 @@ import type {
   PlanNode,
   Tensed,
   TextRef,
+  TimeNode,
   Work,
 } from "./types";
 
@@ -876,5 +881,128 @@ describe("currentStoryTime · override", () => {
       tier: "override",
     });
     expect(currentStoryTime(work, at("c3"), undefined).tier).toBe("explicit");
+  });
+});
+
+// --- timeline tree edits ----------------------------------------------------
+
+function tnode(overrides: Partial<TimeNode> & { id: string }): TimeNode {
+  return {
+    parentId: null,
+    position: 0,
+    kind: "point",
+    title: `时刻 ${overrides.id}`,
+    description: "",
+    ...overrides,
+  };
+}
+
+const treeOf = (nodes: TimeNode[]) =>
+  timeOrder(scoped({ timeNodes: nodes })).flat.map(
+    (row) => `${row.depth}:${row.node.id}`,
+  );
+
+describe("moveTimeNode", () => {
+  const base = () => [
+    tnode({ id: "f1", kind: "folder", position: 0 }),
+    tnode({ id: "a", parentId: "f1", position: 0 }),
+    tnode({ id: "b", position: 1 }),
+  ];
+
+  it("moves a point into a folder and story order follows", () => {
+    const moved = moveTimeNode(base(), "b", "f1", 1);
+    expect(treeOf(moved)).toEqual(["0:f1", "1:a", "1:b"]);
+  });
+
+  it("moves a point back out of a folder", () => {
+    const inside = moveTimeNode(base(), "b", "f1", 1);
+    const out = moveTimeNode(inside, "b", null, 1);
+    expect(treeOf(out)).toEqual(["0:f1", "1:a", "0:b"]);
+  });
+
+  it("carries the whole subtree when a folder moves", () => {
+    const nodes = [
+      ...base(),
+      tnode({ id: "f2", kind: "folder", position: 2 }),
+    ];
+    const moved = moveTimeNode(nodes, "f1", "f2", 0);
+    expect(treeOf(moved)).toEqual(["0:b", "0:f2", "1:f1", "2:a"]);
+  });
+
+  it("refuses to drop a folder inside its own subtree", () => {
+    const nodes = [
+      tnode({ id: "outer", kind: "folder", position: 0 }),
+      tnode({ id: "inner", kind: "folder", parentId: "outer", position: 0 }),
+    ];
+    expect(treeOf(moveTimeNode(nodes, "outer", "inner", 0))).toEqual(
+      treeOf(nodes),
+    );
+  });
+
+  it("refuses to nest anything under a point", () => {
+    const nodes = base();
+    expect(treeOf(moveTimeNode(nodes, "b", "a", 0))).toEqual(treeOf(nodes));
+  });
+
+  it("leaves sibling positions contiguous from zero", () => {
+    const moved = moveTimeNode(base(), "b", "f1", 0);
+    const inside = moved
+      .filter((node) => node.parentId === "f1")
+      .sort((a, b) => a.position - b.position);
+    expect(inside.map((node) => node.position)).toEqual([0, 1]);
+  });
+});
+
+describe("dissolveTimeFolder", () => {
+  it("keeps the contents in place and only drops the grouping", () => {
+    const nodes = [
+      tnode({ id: "before", position: 0 }),
+      tnode({ id: "f1", kind: "folder", position: 1 }),
+      tnode({ id: "a", parentId: "f1", position: 0 }),
+      tnode({ id: "b", parentId: "f1", position: 1 }),
+      tnode({ id: "after", position: 2 }),
+    ];
+    expect(treeOf(dissolveTimeFolder(nodes, "f1"))).toEqual([
+      "0:before",
+      "0:a",
+      "0:b",
+      "0:after",
+    ]);
+  });
+
+  it("does not touch a point", () => {
+    const nodes = [tnode({ id: "a" })];
+    expect(dissolveTimeFolder(nodes, "a")).toEqual(nodes);
+  });
+});
+
+describe("removeTimeSubtree", () => {
+  it("takes the whole subtree when a folder goes", () => {
+    const nodes = [
+      tnode({ id: "f1", kind: "folder", position: 0 }),
+      tnode({ id: "a", parentId: "f1", position: 0 }),
+      tnode({ id: "b", position: 1 }),
+    ];
+    expect(treeOf(removeTimeSubtree(nodes, "f1"))).toEqual(["0:b"]);
+  });
+});
+
+describe("timePointUsage", () => {
+  it("counts every kind of reference the author would lose", () => {
+    // t3 在 fixture 里被计划节点、对应正文、章节钉住和设定快照同时引用。
+    const usage = timePointUsage(work, "t3");
+    expect(usage.nodes).toBeGreaterThan(0);
+    expect(usage.textRefs).toBeGreaterThan(0);
+    expect(usage.chapters).toBeGreaterThan(0);
+    expect(usage.snapshots).toBeGreaterThan(0);
+  });
+
+  it("reports zero for a point nothing points at", () => {
+    expect(timePointUsage(work, "t-gone")).toEqual({
+      nodes: 0,
+      textRefs: 0,
+      chapters: 0,
+      snapshots: 0,
+    });
   });
 });

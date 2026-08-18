@@ -14,9 +14,14 @@ import {
 import {
   chapterOf,
   currentStoryTime,
+  dissolveTimeFolder,
   insertNodeAt,
+  insertTimeNodeAt,
   moveSiblingNode,
+  moveTimeNode,
   removeNodeSubtree,
+  removeTimeSubtree,
+  timeSubtreeIds,
 } from "./model";
 import type {
   Beat,
@@ -29,6 +34,7 @@ import type {
   PlanPane,
   Surface,
   TextRef,
+  TimeNode,
   Work,
   WorldPane,
   WritingTarget,
@@ -94,6 +100,13 @@ export type Session = {
   renameBeat: (chapterId: string, beatId: string, title: string) => void;
   setBeatColor: (beatId: string, color: string) => void;
   setBeatTailFollowing: (beatId: string, following: boolean) => void;
+  insertTimeNode: (kind: TimeNode["kind"], parentId: string | null, position: number) => string;
+  updateTimeNode: (id: string, patch: Partial<Pick<TimeNode, "title" | "description">>) => void;
+  relocateTimeNode: (id: string, targetParentId: string | null, targetPosition: number) => void;
+  dissolveFolder: (id: string) => void;
+  deleteTimeNode: (id: string) => void;
+  timeNodeId: string | null;
+  setTimeNodeId: (id: string | null) => void;
 };
 
 const SessionContext = createContext<Session | null>(null);
@@ -156,7 +169,18 @@ export function SessionProvider({
     })),
   );
   const nodesRef = useRef(nodes);
+  const [timeNodes, setTimeNodesState] = useState<TimeNode[]>(() =>
+    work.timeNodes.map((node) => ({ ...node })),
+  );
+  const timeNodesRef = useRef(timeNodes);
+  // Overrides only for chapters the author has re-pinned; anything absent
+  // falls through to the fixture value.
+  const [chapterTimePoints, setChapterTimePoints] = useState<
+    Record<string, string | null>
+  >({});
+  const timeNodeSequenceRef = useRef(work.timeNodes.length);
   const [planFocusId, setPlanFocusId] = useState<string | null>(null);
+  const [timeNodeId, setTimeNodeId] = useState<string | null>("t3");
   const planNodeSequenceRef = useRef(work.nodes.length);
   const textRefSequenceRef = useRef(
     work.nodes.reduce((count, node) => count + node.textRefs.length, 0),
@@ -227,6 +251,7 @@ export function SessionProvider({
 
   const beatRangesRef = useRef(beatRanges);
   nodesRef.current = nodes;
+  timeNodesRef.current = timeNodes;
   beatsByChapterRef.current = beatsByChapter;
   beatTailFollowingRef.current = beatTailFollowing;
   beatRangesRef.current = beatRanges;
@@ -235,12 +260,17 @@ export function SessionProvider({
     () => ({
       ...work,
       nodes,
+      timeNodes,
       chapters: work.chapters.map((chapter) => ({
         ...chapter,
         beats: beatsByChapter[chapter.id] ?? chapter.beats,
+        timePointId:
+          chapter.id in chapterTimePoints
+            ? chapterTimePoints[chapter.id]
+            : chapter.timePointId,
       })),
     }),
-    [nodes, beatsByChapter],
+    [nodes, timeNodes, chapterTimePoints, beatsByChapter],
   );
 
   const setPlanNodes = (next: PlanNode[]) => {
@@ -364,6 +394,98 @@ export function SessionProvider({
     );
   };
 
+  const setTimeNodes = (next: TimeNode[]) => {
+    timeNodesRef.current = next;
+    setTimeNodesState(next);
+  };
+
+  const insertTimeNode = (
+    kind: TimeNode["kind"],
+    parentId: string | null,
+    position: number,
+  ) => {
+    timeNodeSequenceRef.current += 1;
+    const id = `${kind === "folder" ? "sf" : "t"}-new-${timeNodeSequenceRef.current}`;
+    setTimeNodes(
+      insertTimeNodeAt(
+        timeNodesRef.current,
+        {
+          id,
+          parentId,
+          position,
+          kind,
+          title: kind === "folder" ? "新文件夹" : "新时间点",
+          description: "",
+        },
+        position,
+      ),
+    );
+    return id;
+  };
+
+  const updateTimeNode = (
+    id: string,
+    patch: Partial<Pick<TimeNode, "title" | "description">>,
+  ) => {
+    setTimeNodes(
+      timeNodesRef.current.map((node) =>
+        node.id === id ? { ...node, ...patch } : node,
+      ),
+    );
+  };
+
+  const relocateTimeNode = (
+    id: string,
+    targetParentId: string | null,
+    targetPosition: number,
+  ) => {
+    setTimeNodes(
+      moveTimeNode(timeNodesRef.current, id, targetParentId, targetPosition),
+    );
+  };
+
+  const dissolveFolder = (id: string) => {
+    setTimeNodes(dissolveTimeFolder(timeNodesRef.current, id));
+  };
+
+  /**
+   * Deleting a moment also clears what pointed at it. Snapshots keyed on it are
+   * left alone on purpose: the key can never be looked up again, `project()`
+   * skips unresolvable keys, and setting cards are not editable yet — they get
+   * cleaned when they become so.
+   */
+  const deleteTimeNode = (id: string) => {
+    const doomed = timeSubtreeIds(timeNodesRef.current, id);
+    setTimeNodes(removeTimeSubtree(timeNodesRef.current, id));
+    setPlanNodes(
+      nodesRef.current.map((node) => ({
+        ...node,
+        timePointId:
+          node.timePointId && doomed.has(node.timePointId)
+            ? null
+            : node.timePointId,
+        textRefs: node.textRefs.map((ref) => ({
+          ...ref,
+          timePointId:
+            ref.timePointId && doomed.has(ref.timePointId)
+              ? null
+              : ref.timePointId,
+        })),
+      })),
+    );
+    setChapterTimePoints((current) => {
+      const next = { ...current };
+      work.chapters.forEach((chapter) => {
+        const pinned =
+          chapter.id in current ? current[chapter.id] : chapter.timePointId;
+        if (pinned && doomed.has(pinned)) next[chapter.id] = null;
+      });
+      return next;
+    });
+    if (timeOverride && doomed.has(timeOverride)) setTimeOverride(null);
+    if (worldTimeId && doomed.has(worldTimeId)) setWorldTimeId(null);
+  };
+
   const value = useMemo<Session>(
     () => ({
       surface,
@@ -434,6 +556,13 @@ export function SessionProvider({
       addTextRef,
       updateTextRef,
       removeTextRef,
+      insertTimeNode,
+      updateTimeNode,
+      relocateTimeNode,
+      dissolveFolder,
+      deleteTimeNode,
+      timeNodeId,
+      setTimeNodeId,
       setDraftText: (targetChapterId, text) => {
         const chapter = work.chapters.find(
           (item) => item.id === targetChapterId,

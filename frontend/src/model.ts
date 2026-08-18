@@ -966,3 +966,169 @@ export const contextTone: Record<ContextItem["kind"], string> = {
   material: "资料",
   plan: "计划",
 };
+
+// ---------------------------------------------------------------------------
+// Timeline tree edits
+// ---------------------------------------------------------------------------
+
+function timeSiblings(
+  nodes: readonly TimeNode[],
+  parentId: string | null,
+): TimeNode[] {
+  return nodes
+    .filter((node) => node.parentId === parentId)
+    .sort((a, b) => a.position - b.position);
+}
+
+/** Rewrites one sibling group so positions run 0,1,2… in the given order. */
+function withTimeOrderApplied(
+  nodes: readonly TimeNode[],
+  parentId: string | null,
+  ordered: readonly TimeNode[],
+): TimeNode[] {
+  const positions = new Map(ordered.map((node, index) => [node.id, index]));
+  return nodes.map((node) => {
+    if (node.parentId !== parentId) return node;
+    const position = positions.get(node.id);
+    return position === undefined || position === node.position
+      ? node
+      : { ...node, position };
+  });
+}
+
+export function insertTimeNodeAt(
+  nodes: readonly TimeNode[],
+  node: TimeNode,
+  position: number,
+): TimeNode[] {
+  const siblings = timeSiblings(nodes, node.parentId);
+  const target = Math.max(0, Math.min(position, siblings.length));
+  const inserted = { ...node, position: target };
+  siblings.splice(target, 0, inserted);
+  return [...withTimeOrderApplied(nodes, node.parentId, siblings), inserted];
+}
+
+/** Ids of a node and everything under it. */
+export function timeSubtreeIds(
+  nodes: readonly TimeNode[],
+  rootId: string,
+): Set<string> {
+  const ids = new Set<string>([rootId]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    nodes.forEach((node) => {
+      if (node.parentId && ids.has(node.parentId) && !ids.has(node.id)) {
+        ids.add(node.id);
+        grew = true;
+      }
+    });
+  }
+  return ids;
+}
+
+/**
+ * Moves a node, possibly to a different parent — which is what makes dragging
+ * into a folder work. Dropping a folder inside its own subtree would detach
+ * that subtree from the root and lose it from the order, so it is refused.
+ */
+export function moveTimeNode(
+  nodes: readonly TimeNode[],
+  nodeId: string,
+  targetParentId: string | null,
+  targetPosition: number,
+): TimeNode[] {
+  const node = nodes.find((item) => item.id === nodeId);
+  if (!node) return [...nodes];
+  if (targetParentId !== null) {
+    const parent = nodes.find((item) => item.id === targetParentId);
+    if (!parent || parent.kind !== "folder") return [...nodes];
+    if (timeSubtreeIds(nodes, nodeId).has(targetParentId)) return [...nodes];
+  }
+
+  const detached = nodes.filter((item) => item.id !== nodeId);
+  const sameParent = node.parentId === targetParentId;
+  const siblings = timeSiblings(detached, targetParentId);
+  // Measured against the pre-move list, so a group of three offers four slots.
+  const shift =
+    sameParent && node.position < targetPosition ? targetPosition - 1 : targetPosition;
+  const target = Math.max(0, Math.min(shift, siblings.length));
+  const moved = { ...node, parentId: targetParentId, position: target };
+  siblings.splice(target, 0, moved);
+
+  const compacted = sameParent
+    ? detached
+    : withTimeOrderApplied(
+        detached,
+        node.parentId,
+        timeSiblings(detached, node.parentId),
+      );
+  return [
+    ...withTimeOrderApplied(compacted, targetParentId, siblings),
+    moved,
+  ];
+}
+
+/** Removes a folder but keeps its contents, splicing them into its place. */
+export function dissolveTimeFolder(
+  nodes: readonly TimeNode[],
+  folderId: string,
+): TimeNode[] {
+  const folder = nodes.find((item) => item.id === folderId);
+  if (!folder || folder.kind !== "folder") return [...nodes];
+  const children = timeSiblings(nodes, folderId);
+  const siblings = timeSiblings(nodes, folder.parentId).filter(
+    (item) => item.id !== folderId,
+  );
+  siblings.splice(folder.position, 0, ...children);
+  const promoted = nodes
+    .filter((item) => item.id !== folderId)
+    .map((item) =>
+      item.parentId === folderId ? { ...item, parentId: folder.parentId } : item,
+    );
+  return withTimeOrderApplied(
+    promoted,
+    folder.parentId,
+    siblings.map((item) => ({ ...item, parentId: folder.parentId })),
+  );
+}
+
+/** Removes a node and, for folders, everything under it. */
+export function removeTimeSubtree(
+  nodes: readonly TimeNode[],
+  nodeId: string,
+): TimeNode[] {
+  const node = nodes.find((item) => item.id === nodeId);
+  if (!node) return [...nodes];
+  const doomed = timeSubtreeIds(nodes, nodeId);
+  const kept = nodes.filter((item) => !doomed.has(item.id));
+  return withTimeOrderApplied(
+    kept,
+    node.parentId,
+    timeSiblings(kept, node.parentId),
+  );
+}
+
+/** Everything that points at a time point, for the delete confirmation. */
+export type TimePointUsage = {
+  nodes: number;
+  textRefs: number;
+  chapters: number;
+  snapshots: number;
+};
+
+export function timePointUsage(work: Work, id: string): TimePointUsage {
+  return {
+    nodes: work.nodes.filter((node) => node.timePointId === id).length,
+    textRefs: work.nodes.reduce(
+      (count, node) =>
+        count + node.textRefs.filter((ref) => ref.timePointId === id).length,
+      0,
+    ),
+    chapters: work.chapters.filter((chapter) => chapter.timePointId === id)
+      .length,
+    snapshots:
+      work.concepts.filter((card) => id in card.snapshots).length +
+      work.relations.filter((card) => id in card.snapshots).length,
+  };
+}
