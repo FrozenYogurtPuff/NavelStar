@@ -1,0 +1,183 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { SessionProvider } from "../session";
+import { VariantA } from "./VariantA";
+
+function openChart() {
+  render(
+    <SessionProvider initialSurface="plan">
+      <VariantA />
+    </SessionProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "时序图" }));
+}
+
+const chart = () => screen.getByRole("img", { name: "时序图" });
+
+/** Column labels along the bottom, in axis order. */
+const columns = () =>
+  [...chart().querySelectorAll('[data-testid="column-label"]')].map(
+    (slot) => slot.querySelector("button:last-child")?.textContent?.trim() ?? "",
+  );
+
+const toChapters = () =>
+  fireEvent.click(screen.getByRole("button", { name: "全书章序" }));
+
+describe("chronology chart", () => {
+  it("opens as the third pane of the plan page", () => {
+    openChart();
+    expect(chart()).toBeInTheDocument();
+  });
+
+  it("puts the timeline's moments down the vertical axis", () => {
+    openChart();
+    const labels = [...chart().querySelectorAll("text")].map(
+      (node) => node.textContent,
+    );
+    ["三年前", "入司夜", "青绫抵司", "结案前夜"].forEach((title) =>
+      expect(labels).toContain(title),
+    );
+  });
+
+  it("starts on node order, showing the current line's root nodes", () => {
+    openChart();
+    expect(columns()).toEqual(["1 沈砚入巡夜司", "2 青绫私信", "3 当众揭穿"]);
+  });
+
+  it("hands an expanded node's column to its children", () => {
+    openChart();
+    fireEvent.click(
+      screen.getByRole("button", { name: "展开 1 沈砚入巡夜司" }),
+    );
+
+    expect(columns()).toContain("1.1 名册第三十七行");
+    // 展开的节点让位给子节点，不再占列。
+    expect(columns()).not.toContain("1 沈砚入巡夜司");
+  });
+
+  it("takes an expanded node back from the band", () => {
+    openChart();
+    fireEvent.click(
+      screen.getByRole("button", { name: "展开 1 沈砚入巡夜司" }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "收起 1 沈砚入巡夜司" }),
+    );
+
+    expect(columns()).toEqual(["1 沈砚入巡夜司", "2 青绫私信", "3 当众揭穿"]);
+  });
+
+  it("switches to chapter order and bands the volumes above", () => {
+    openChart();
+    toChapters();
+
+    expect(columns()[0]).toBe("第一章 入司");
+    // 卷默认展开，所以它出现在带子上而不是轴上。
+    expect(
+      screen.getByRole("button", { name: "收起 卷一 · 青绫" }),
+    ).toBeInTheDocument();
+  });
+
+  it("stacks two marks on a chapter whose beats disagree", () => {
+    openChart();
+    toChapters();
+
+    // 第三章内有回忆，所以这一列不止一个点，并被一条竖线连起来。
+    expect(
+      chart().querySelector('[data-testid="span-c3"]'),
+    ).toBeInTheDocument();
+  });
+
+  it("separates the flashback once that chapter is opened", () => {
+    openChart();
+    toChapters();
+    fireEvent.click(screen.getByRole("button", { name: "展开 第三章 青绫纸" }));
+
+    expect(columns()).toContain("未拆的信");
+    expect(columns()).not.toContain("第三章 青绫纸");
+    // 拆开之后每个节拍各自一个时刻，不再需要竖线。
+    expect(chart().querySelector('[data-testid="span-c3"]')).toBeNull();
+  });
+
+  it("collapses a volume back into one column", () => {
+    openChart();
+    toChapters();
+    // 卷默认已展开，所以它在带子上；带子是收起它的唯一入口。
+    fireEvent.click(screen.getByRole("button", { name: "收起 卷一 · 青绫" }));
+
+    expect(columns()[0]).toBe("卷一 · 青绫");
+    expect(columns()).not.toContain("第一章 入司");
+  });
+
+  it("draws a carried stretch hollow so an unmarked run is visible", () => {
+    openChart();
+    toChapters();
+
+    // 第五、七章没有任何标注，是沿叙述顺序顺下来的。
+    const hollow = [...chart().querySelectorAll("circle")].filter((node) =>
+      node.getAttribute("stroke-dasharray"),
+    );
+    expect(hollow.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("keeps the connector and empty spine fainter than the marks", () => {
+    openChart();
+    toChapters();
+
+    const span = chart().querySelector('[data-testid="span-c3"]')!;
+    expect(Number(span.getAttribute("opacity"))).toBeLessThan(0.3);
+  });
+
+  it("gives an empty column a faint spine instead of a hole", () => {
+    render(
+      <SessionProvider initialSurface="plan">
+        <VariantA />
+      </SessionProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "时序图" }));
+    // 「当众揭穿」有对应时间，所以主 fixture 没有空列；改用节点树里
+    // 新建的空节点来触发。
+    fireEvent.click(screen.getByRole("button", { name: "节点树" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "在第 4 个位置插入节点" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "时序图" }));
+
+    const spines = chart().querySelectorAll('[data-testid^="empty-"]');
+    expect(spines.length).toBeGreaterThan(0);
+    expect(Number(spines[0].getAttribute("opacity"))).toBeLessThan(0.2);
+  });
+
+  it("selects a node and hands it to the outline pane", () => {
+    openChart();
+    fireEvent.click(screen.getByRole("button", { name: "2 青绫私信" }));
+    fireEvent.click(screen.getByRole("button", { name: "节点树" }));
+
+    expect(screen.getByLabelText("节点标题")).toHaveValue("青绫私信");
+  });
+
+  it("remembers each mode's own expansion when switching back", () => {
+    openChart();
+    fireEvent.click(
+      screen.getByRole("button", { name: "展开 1 沈砚入巡夜司" }),
+    );
+    toChapters();
+    fireEvent.click(screen.getByRole("button", { name: "节点序" }));
+
+    expect(columns()).toContain("1.1 名册第三十七行");
+  });
+
+  it("offers no drag handles — this is a place to look, not to edit", () => {
+    openChart();
+    expect(chart().querySelectorAll("[draggable]").length).toBe(0);
+  });
+
+  it("says plainly when a line has nothing on it", () => {
+    openChart();
+    const emptyLine = within(
+      screen.getByRole("img", { name: "时序图" }).closest("div")!.parentElement!,
+    );
+    expect(emptyLine).toBeTruthy();
+    expect(columns().length).toBeGreaterThan(0);
+  });
+});

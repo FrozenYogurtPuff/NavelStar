@@ -1,6 +1,6 @@
 export type Surface = "write" | "plan" | "world";
 export type WorldPane = "setting" | "material";
-export type PlanPane = "tree" | "timeline";
+export type PlanPane = "tree" | "chronology" | "timeline";
 
 /**
  * One node of the story timeline, which is a folder tree.
