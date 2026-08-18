@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import {
   cardsChangingAt,
   planNodeNumberLabel,
@@ -7,6 +7,7 @@ import {
   timeOrder,
   timePointUsage,
 } from "../model";
+import { timeSubtreeIds } from "../model";
 import { useSession } from "../session";
 import type { TimeNode, Work } from "../types";
 import { Glyph, Kicker, Tag, TinyButton } from "../ui";
@@ -15,6 +16,18 @@ type Filter = "all" | "nodes" | "snapshots" | "unused";
 
 const lineColor = (currentWork: Work, lineId: string) =>
   currentWork.lines.find((line) => line.id === lineId)?.color ?? "#8b8177";
+
+/**
+ * A gap between two rows of a flattened tree is ambiguous — it could mean
+ * "after this row", "first child of it", or "after its parent". Only two
+ * unambiguous targets are offered, which between them reach every position:
+ * drop *before a row* to become its sibling, or drop *on a folder* to go
+ * inside it.
+ */
+type DropTarget =
+  | { kind: "before"; id: string }
+  | { kind: "into"; id: string }
+  | { kind: "end" };
 
 const FILTERS: { id: Filter; label: string }[] = [
   { id: "all", label: "全部" },
@@ -51,7 +64,81 @@ function TimelineList({
   const session = useSession();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
   const order = timeOrder(currentWork);
+
+  const forbidden = dragging
+    ? timeSubtreeIds(currentWork.timeNodes, dragging)
+    : new Set<string>();
+
+  const endDrag = () => {
+    setDragging(null);
+    setDropTarget(null);
+  };
+
+  const applyDrop = (target: DropTarget) => {
+    const id = dragging;
+    endDrag();
+    if (!id) return;
+    if (target.kind === "end") {
+      session.relocateTimeNode(
+        id,
+        null,
+        currentWork.timeNodes.filter((node) => node.parentId === null).length,
+      );
+      return;
+    }
+    if (target.kind === "into") {
+      if (forbidden.has(target.id)) return;
+      session.relocateTimeNode(
+        id,
+        target.id,
+        currentWork.timeNodes.filter((node) => node.parentId === target.id)
+          .length,
+      );
+      return;
+    }
+    const anchor = currentWork.timeNodes.find((node) => node.id === target.id);
+    if (!anchor || forbidden.has(anchor.id)) return;
+    session.relocateTimeNode(id, anchor.parentId, anchor.position);
+  };
+
+  const dragProps = (node: TimeNode) => ({
+    draggable: true,
+    onDragStart: (event: React.DragEvent) => {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", node.id);
+      setDragging(node.id);
+    },
+    onDragEnd: endDrag,
+  });
+
+  const slot = (target: DropTarget, key: string) => {
+    const active =
+      dropTarget !== null &&
+      dropTarget.kind === target.kind &&
+      (target.kind === "end" ||
+        (dropTarget.kind !== "end" && dropTarget.id === target.id));
+    return (
+      <div
+        key={key}
+        onDragOver={(event) => {
+          if (!dragging) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "move";
+          setDropTarget(target);
+        }}
+        onDrop={(event) => {
+          event.preventDefault();
+          applyDrop(target);
+        }}
+        className={`-my-0.5 h-2 rounded-full transition ${
+          active && dragging ? "bg-[#c69745]" : ""
+        }`}
+      />
+    );
+  };
 
   const text = query.trim();
   const hits = (node: TimeNode) =>
@@ -142,39 +229,59 @@ function TimelineList({
           const selected = session.timeNodeId === node.id;
           if (node.kind === "folder") {
             const open = !collapsed.has(node.id);
+            const isTarget =
+              dropTarget?.kind === "into" && dropTarget.id === node.id;
+            const canAccept = dragging !== null && !forbidden.has(node.id);
             return (
-              <div
-                key={node.id}
-                style={{ paddingLeft: depth * 14 }}
-                className="mb-0.5"
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    onToggle(node.id);
-                    session.setTimeNodeId(node.id);
+              <Fragment key={node.id}>
+                {slot({ kind: "before", id: node.id }, `slot-${node.id}`)}
+                <div
+                  style={{ paddingLeft: depth * 14 }}
+                  className={`mb-0.5 ${dragging === node.id ? "opacity-40" : ""}`}
+                  onDragOver={(event) => {
+                    if (!canAccept) return;
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = "move";
+                    setDropTarget({ kind: "into", id: node.id });
                   }}
-                  className={`flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] font-semibold transition ${
-                    selected
-                      ? "bg-white text-[#4a4139] shadow-sm ring-1 ring-[#ded4c9]"
-                      : "text-[#766b60] hover:bg-white/60"
-                  }`}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    applyDrop({ kind: "into", id: node.id });
+                  }}
                 >
-                  <span className="text-[#a79b8d]">{open ? "▾" : "▸"}</span>
-                  <span className="min-w-0 flex-1 truncate">{node.title}</span>
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    {...dragProps(node)}
+                    onClick={() => {
+                      onToggle(node.id);
+                      session.setTimeNodeId(node.id);
+                    }}
+                    className={`flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] font-semibold transition ${
+                      isTarget && canAccept
+                        ? "bg-[#fff4dc] ring-1 ring-[#c69745]"
+                        : selected
+                          ? "bg-white text-[#4a4139] shadow-sm ring-1 ring-[#ded4c9]"
+                          : "text-[#766b60] hover:bg-white/60"
+                    }`}
+                  >
+                    <span className="text-[#a79b8d]">{open ? "▾" : "▸"}</span>
+                    <span className="min-w-0 flex-1 truncate">{node.title}</span>
+                  </button>
+                </div>
+              </Fragment>
             );
           }
           const usage = timePointUsage(currentWork, node.id);
           return (
-            <div
-              key={node.id}
-              style={{ paddingLeft: depth * 14 + 16 }}
-              className="mb-0.5"
-            >
+            <Fragment key={node.id}>
+              {slot({ kind: "before", id: node.id }, `slot-${node.id}`)}
+              <div
+                style={{ paddingLeft: depth * 14 + 16 }}
+                className={`mb-0.5 ${dragging === node.id ? "opacity-40" : ""}`}
+              >
               <button
                 type="button"
+                {...dragProps(node)}
                 onClick={() => session.setTimeNodeId(node.id)}
                 className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition ${
                   selected
@@ -189,9 +296,11 @@ function TimelineList({
                   {usage.nodes + usage.textRefs}节点·{usage.snapshots}快照
                 </span>
               </button>
-            </div>
+              </div>
+            </Fragment>
           );
         })}
+        {slot({ kind: "end" }, "slot-end")}
       </div>
 
       <div className="flex shrink-0 flex-wrap gap-2 border-t border-[#ded5cb] px-4 py-3">

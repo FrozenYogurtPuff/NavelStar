@@ -164,3 +164,95 @@ describe("timeline page", () => {
     confirm.mockRestore();
   });
 });
+
+// --- dragging ---------------------------------------------------------------
+
+/** jsdom has no real DnD, so a minimal transfer object stands in. */
+function transfer() {
+  const data = new Map<string, string>();
+  return {
+    effectAllowed: "",
+    dropEffect: "",
+    setData: (key: string, value: string) => void data.set(key, value),
+    getData: (key: string) => data.get(key) ?? "",
+  };
+}
+
+/** Titles also appear inside the detail panel's diff, so rows are found in the list. */
+const listPanel = () => screen.getByLabelText("筛选时间点").closest("aside")!;
+
+const listRow = (name: RegExp) =>
+  within(listPanel()).getByRole("button", { name });
+
+function dragOnto(sourceName: RegExp, targetElement: Element) {
+  const dataTransfer = transfer();
+  fireEvent.dragStart(listRow(sourceName), { dataTransfer });
+  fireEvent.dragOver(targetElement, { dataTransfer });
+  fireEvent.drop(targetElement, { dataTransfer });
+}
+
+const listOrder = () => {
+  return within(listPanel())
+    .getAllByRole("button")
+    .map((button) => button.textContent?.trim() ?? "")
+    .filter((text) => !text.includes("新建") && !["全部", "有节点", "有快照", "无引用"].includes(text));
+};
+
+describe("timeline dragging", () => {
+  it("moves a moment into a folder and story order follows the page", () => {
+    openTimeline();
+    const folderRow = listRow(/卷二 · 未名/).closest("div")!;
+
+    dragOnto(/三年前/, folderRow);
+
+    // 「三年前」原本在最前，拖进最后一个文件夹后就成了最晚的时刻。
+    const order = listOrder();
+    expect(order.at(-1)).toContain("三年前");
+  });
+
+  it("keeps a folder's contents with it when the folder moves", () => {
+    openTimeline();
+    const target = listRow(/入司之前/).closest("div")!;
+
+    dragOnto(/青绫案发/, target);
+
+    const order = listOrder().map((row) => row.replace(/\d+节点.*/, "").trim());
+    const at = (title: string) => order.findIndex((row) => row.includes(title));
+    // 文件夹连着它的三个时间点一起搬走了。
+    expect(at("青绫抵司")).toBe(at("青绫案发") + 1);
+    expect(at("南市火后")).toBe(at("青绫案发") + 2);
+    expect(at("结案前夜")).toBe(at("青绫案发") + 3);
+  });
+
+  it("refuses to drop a folder inside itself", () => {
+    openTimeline();
+    const before = listOrder();
+    const inner = listRow(/青绫案发/).closest("div")!;
+
+    dragOnto(/卷一 · 青绫/, inner);
+
+    expect(listOrder()).toEqual(before);
+  });
+
+  it("agrees with what the manuscript badge resolves after a move", () => {
+    render(
+      <SessionProvider initialSurface="plan">
+        <VariantA />
+      </SessionProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "时间轴" }));
+
+    const folderRow = listRow(/卷二 · 未名/).closest("div")!;
+    dragOnto(/三年前/, folderRow);
+
+    // 第三章「未拆的信」这一节拍标的是三年前；它现在是最晚的时刻，
+    // 徽章仍应报出同一个名字——页面顺序与解析结果是同一份数据。
+    fireEvent.click(screen.getByRole("button", { name: "创作" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: /节拍「未拆的信」字数/ }),
+    );
+    expect(
+      screen.getByRole("button", { name: "当前故事时间：三年前" }),
+    ).toBeInTheDocument();
+  });
+});
