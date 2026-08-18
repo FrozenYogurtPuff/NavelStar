@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
-import { Glyph, Meter, ScrollXPane, Tag, TinyButton } from "./ui";
+import { render, screen } from "@testing-library/react";
+import { Glyph, Meter, Tag, TinyButton } from "./ui";
 
 describe("Glyph", () => {
   it("is hidden from assistive technology", () => {
@@ -50,44 +50,3 @@ describe("Meter", () => {
   });
 });
 
-describe("ScrollXPane", () => {
-  function pane(contentWidth: number, viewportWidth: number) {
-    const { container } = render(
-      <ScrollXPane>
-        <div style={{ width: contentWidth }}>内容</div>
-      </ScrollXPane>,
-    );
-    // The pane renders an outer flex column whose first child is the viewport.
-    const viewport = container.firstElementChild!
-      .firstElementChild! as HTMLElement;
-    Object.defineProperty(viewport, "clientWidth", { value: viewportWidth });
-    Object.defineProperty(viewport, "scrollWidth", { value: contentWidth });
-    return { container, viewport };
-  }
-
-  it("stays out of the way when everything already fits", () => {
-    pane(200, 400);
-    expect(screen.queryByRole("scrollbar")).toBeNull();
-  });
-
-  it("shows a bar as soon as content runs past the edge", () => {
-    const { viewport } = pane(1200, 400);
-    fireEvent.scroll(viewport);
-    expect(screen.getByRole("scrollbar", { name: "横向滚动" })).toBeInTheDocument();
-  });
-
-  it("sizes the thumb to the share of content on screen", () => {
-    const { viewport } = pane(1200, 400);
-    fireEvent.scroll(viewport);
-    const thumb = screen.getByRole("scrollbar").firstElementChild as HTMLElement;
-    expect(thumb.style.width).toBe(`${(400 / 1200) * 100}%`);
-  });
-
-  it("reports how far along the author has scrolled", () => {
-    const { viewport } = pane(1200, 400);
-    viewport.scrollLeft = 400;
-    fireEvent.scroll(viewport);
-    // 400 of a possible 800.
-    expect(screen.getByRole("scrollbar")).toHaveAttribute("aria-valuenow", "50");
-  });
-});
