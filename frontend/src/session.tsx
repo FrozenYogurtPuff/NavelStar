@@ -6,7 +6,18 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { work } from "./fixture";
+import { work as sampleWork } from "./fixture";
+import { stressWork } from "./stressFixture";
+
+/**
+ * `?fixture=stress` swaps in a few hundred moments so the timeline can be
+ * exercised at scale. Dev-only in effect — nothing in the UI links to it.
+ */
+const work: typeof sampleWork =
+  typeof location !== "undefined" &&
+  new URLSearchParams(location.search).get("fixture") === "stress"
+    ? stressWork
+    : sampleWork;
 import {
   alignBeatRangesToParagraphs,
   remapBeatRangesAfterTextChange,
@@ -103,6 +114,7 @@ export type Session = {
   insertTimeNode: (kind: TimeNode["kind"], parentId: string | null, position: number) => string;
   updateTimeNode: (id: string, patch: Partial<Pick<TimeNode, "title" | "description">>) => void;
   relocateTimeNode: (id: string, targetParentId: string | null, targetPosition: number) => void;
+  insertTimeNodeAfter: (afterId: string | null) => string;
   dissolveFolder: (id: string) => void;
   deleteTimeNode: (id: string) => void;
   timeNodeId: string | null;
@@ -444,6 +456,22 @@ export function SessionProvider({
     );
   };
 
+  /**
+   * Creates a moment immediately after another, wherever that one sits in the
+   * tree. Lets every time selector offer 「＋ 新建时间点」 without sending the
+   * author to the timeline page and back.
+   */
+  const insertTimeNodeAfter = (afterId: string | null) => {
+    const anchor = afterId
+      ? timeNodesRef.current.find((node) => node.id === afterId)
+      : undefined;
+    return insertTimeNode(
+      "point",
+      anchor?.parentId ?? null,
+      anchor ? anchor.position + 1 : timeNodesRef.current.filter((node) => node.parentId === null).length,
+    );
+  };
+
   const dissolveFolder = (id: string) => {
     setTimeNodes(dissolveTimeFolder(timeNodesRef.current, id));
   };
@@ -559,6 +587,7 @@ export function SessionProvider({
       insertTimeNode,
       updateTimeNode,
       relocateTimeNode,
+      insertTimeNodeAfter,
       dissolveFolder,
       deleteTimeNode,
       timeNodeId,

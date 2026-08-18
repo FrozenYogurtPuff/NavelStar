@@ -4,13 +4,8 @@ import { VariantA } from "./variants/VariantA";
 
 function SearchLayer() {
   const session = useSession();
-  const [query, setQuery] = useState("青绫");
+  const [query, setQuery] = useState("");
   if (!session.searchOpen) return null;
-  const hits = [
-    { place: "第三章 青绫纸", text: "信是用旧年的青绫纸封的。" },
-    { place: "设定 · 青绫纸", text: "北衙内库用纸，浆色难仿。" },
-    { place: "资料 · 青绫与笺纸笔记", text: "青绫纸多用于内库档册与密笺。" },
-  ];
   return (
     <div
       className="absolute inset-0 z-40 grid place-items-start bg-[#172c2a]/35 pt-24 backdrop-blur-[2px]"
@@ -33,21 +28,15 @@ function SearchLayer() {
             Esc
           </span>
         </div>
-        <div className="px-3 pb-3 pt-2">
-          <div className="px-2 py-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#a1968b]">
-            全部结果
+        {/* Showed three hard-coded hits regardless of the query, which reads as
+            a broken search rather than an unbuilt one. */}
+        <div className="px-6 py-8 text-center">
+          <div className="text-[12px] font-medium text-[#6b6058]">
+            全书搜索尚未接入
           </div>
-          <ul className="space-y-1">
-            {hits.map((hit, index) => (
-              <li
-                key={hit.place}
-                className={`rounded-xl px-3 py-3 text-[12px] ${index === 0 ? "bg-[#f6f0e4]" : "hover:bg-[#f5f2ed]"}`}
-              >
-                <div className="text-[10px] text-[#a1968b]">{hit.place}</div>
-                <div className="mt-1 text-[#4c4540]">{hit.text}</div>
-              </li>
-            ))}
-          </ul>
+          <p className="mx-auto mt-2 max-w-[380px] text-[11px] leading-5 text-[#a1968b]">
+            接入后会一并检索正文、计划节点、设定与资料。眼下请从左侧结构树或故事计划进入。
+          </p>
         </div>
       </div>
     </div>

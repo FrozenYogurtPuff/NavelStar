@@ -188,6 +188,10 @@ function TimelineList({
     .map((row, index) => ({ ...row, index }))
     .filter((row) => kept.has(row.node.id) && !hiddenByCollapse(row.index));
 
+  const unusedIds = order.points
+    .filter((point) => matchesFilter(currentWork, point, "unused"))
+    .map((point) => point.id);
+
   return (
     <aside className="flex min-h-0 flex-col border-r border-[#ded5cb] bg-[#f4f0ea]">
       <div className="shrink-0 px-4 pb-3 pt-4">
@@ -218,6 +222,28 @@ function TimelineList({
           ))}
         </div>
       </div>
+
+      {filter === "unused" && unusedIds.length > 0 && (
+        <div className="mx-4 mb-2 flex shrink-0 items-center justify-between rounded-lg bg-[#f6f0e4] px-3 py-2 text-[10px] text-[#7a6a52]">
+          <span>{unusedIds.length} 个时间点没有任何引用</span>
+          <button
+            type="button"
+            onClick={() => {
+              if (
+                window.confirm(
+                  `删除这 ${unusedIds.length} 个没有任何引用的时间点？`,
+                )
+              ) {
+                unusedIds.forEach((id) => session.deleteTimeNode(id));
+                session.setTimeNodeId(null);
+              }
+            }}
+            className="rounded px-2 py-1 text-[#a66060] hover:bg-white"
+          >
+            全部删除
+          </button>
+        </div>
+      )}
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
         {rows.length === 0 && (

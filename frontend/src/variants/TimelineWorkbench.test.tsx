@@ -256,3 +256,52 @@ describe("timeline dragging", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("timeline at scale", () => {
+  it("offers to clear every unreferenced moment at once", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    openTimeline();
+    // 先造两个没人引用的时间点。
+    fireEvent.click(screen.getByRole("button", { name: "新建时间点" }));
+    fireEvent.click(screen.getByRole("button", { name: "新建时间点" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "无引用" }));
+    expect(screen.getByText("2 个时间点没有任何引用")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "全部删除" }));
+    expect(screen.getByText("没有符合的时间点。")).toBeInTheDocument();
+    confirm.mockRestore();
+  });
+
+  it("leaves referenced moments alone when clearing", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    openTimeline();
+    fireEvent.click(screen.getByRole("button", { name: "新建时间点" }));
+    fireEvent.click(screen.getByRole("button", { name: "无引用" }));
+    fireEvent.click(screen.getByRole("button", { name: "全部删除" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "全部" }));
+    expect(listRow(/青绫抵司/)).toBeInTheDocument();
+    confirm.mockRestore();
+  });
+});
+
+describe("creating a moment from where it is needed", () => {
+  it("adds one straight from the plan node's selector", () => {
+    render(
+      <SessionProvider initialSurface="plan">
+        <VariantA />
+      </SessionProvider>,
+    );
+
+    const selector = screen.getByLabelText("对应时间") as HTMLSelectElement;
+    const before = selector.options.length;
+
+    fireEvent.change(selector, { target: { value: "__new" } });
+
+    const after = screen.getByLabelText("对应时间") as HTMLSelectElement;
+    // 多了一个时刻，并且这个节点已经指向它——不用去时间轴页走一趟。
+    expect(after.options.length).toBe(before + 1);
+    expect(after.selectedOptions[0].textContent).toBe("新时间点");
+  });
+});
