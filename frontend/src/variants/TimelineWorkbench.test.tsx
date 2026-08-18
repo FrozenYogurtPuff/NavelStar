@@ -113,12 +113,12 @@ describe("timeline page", () => {
     expect(screen.getByText(/＋ 巡夜司夜官。已认出青绫纸/)).toBeInTheDocument();
   });
 
-  it("says a card had not appeared rather than inventing a previous version", () => {
+  it("marks a card as new rather than inventing a previous version", () => {
     openTimeline();
     fireEvent.click(screen.getByRole("button", { name: /青绫抵司/ }));
 
-    // 这张关系卡的存在区间就从此刻开始，此前没有任何版本可言。
-    expect(screen.getByText("− 此前尚未出现")).toBeInTheDocument();
+    // 这张关系卡的存在区间就从此刻开始，没有旧版本可对照。
+    expect(screen.getByText("新增")).toBeInTheDocument();
   });
 
   it("dissolves a folder without disturbing what was inside", () => {

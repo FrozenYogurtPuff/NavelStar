@@ -408,7 +408,7 @@ function TimelineDetail({
                   </span>
                   <span className="mt-1 block font-mono text-[10px] leading-4">
                     <span className="block line-clamp-1 text-[#a37a7a]">
-                      − {card.before ?? "此前尚未出现"}
+                      {card.before === null ? "新增" : `− ${card.before}`}
                     </span>
                     <span className="block line-clamp-1 text-[#5f8a6a]">
                       ＋ {card.after}
