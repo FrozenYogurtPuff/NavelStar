@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { work } from "./fixture";
 import {
   chronologyAxis,
+  chronologyRows,
   defaultChapterExpansion,
   type ChronologyAxis,
 } from "./chronology";
@@ -264,5 +265,79 @@ describe("chronologyAxis · edges", () => {
     });
     expect(axis.columns).toEqual([]);
     expect(axis.rows.length).toBeGreaterThan(0);
+  });
+});
+
+// --- vertical folding -------------------------------------------------------
+
+describe("chronologyRows", () => {
+  const rowsWith = (expanded: string[]) =>
+    chronologyRows(work, new Set(expanded));
+
+  it("shows every moment when the timeline is small enough to read", () => {
+    // 主 fixture 只有 6 个时刻，默认就该看到每一个。
+    expect(chronologyRows(work).rows.map((row) => row.id)).toEqual([
+      "t0",
+      "t1",
+      "t2",
+      "t3",
+      "t4",
+      "t5",
+    ]);
+  });
+
+  it("falls back to the top level when there are too many to read", () => {
+    const many = scoped({
+      timeNodes: [
+        { id: "f", parentId: null, position: 0, kind: "folder", title: "全部", description: "" },
+        ...Array.from({ length: 60 }, (_, index) => ({
+          id: `p${index}`,
+          parentId: "f",
+          position: index,
+          kind: "point" as const,
+          title: `时刻 ${index}`,
+          description: "",
+        })),
+      ],
+    });
+    expect(chronologyRows(many).rows.map((row) => row.id)).toEqual(["f"]);
+  });
+
+  it("folds a group's moments onto the group's own row", () => {
+    const { rows, rowOfPoint } = rowsWith(["sf1", "sf2"]);
+    const at = rows.findIndex((row) => row.id === "sf3");
+    expect(at).toBeGreaterThanOrEqual(0);
+    // 青绫案发 收起时，它的三个时刻都落在它这一行。
+    expect(rowOfPoint.get("t3")).toBe(at);
+    expect(rowOfPoint.get("t4")).toBe(at);
+    expect(rowOfPoint.get("t5")).toBe(at);
+  });
+
+  it("folds all the way up to the outermost group", () => {
+    const { rows, rowOfPoint } = rowsWith([]);
+    expect(rows.map((row) => row.id)).toEqual(["sf1", "sf2"]);
+    // 1-1-1 式的深层时刻最终落在最外层那一行上。
+    expect(rowOfPoint.get("t3")).toBe(rows.findIndex((row) => row.id === "sf2"));
+    expect(rowOfPoint.get("t0")).toBe(rows.findIndex((row) => row.id === "sf1"));
+  });
+
+  it("puts a moment back on its own row once the group opens", () => {
+    const { rows, rowOfPoint } = rowsWith(["sf1", "sf2", "sf3"]);
+    expect(rowOfPoint.get("t3")).toBe(rows.findIndex((row) => row.id === "t3"));
+  });
+
+  it("leaves an empty folder off the axis — it holds no story time", () => {
+    expect(rowsWith([]).rows.map((row) => row.id)).not.toContain("sf4");
+  });
+
+  it("marks a folder row expandable and a moment row not", () => {
+    const { rows } = rowsWith([]);
+    expect(rows.every((row) => row.expandable)).toBe(true);
+    expect(chronologyRows(work).rows.every((row) => !row.expandable)).toBe(true);
+  });
+
+  it("keeps the axis in story order however it is folded", () => {
+    const { rows } = rowsWith(["sf2"]);
+    expect(rows.map((row) => row.id)).toEqual(["sf1", "t1", "t2", "sf3"]);
   });
 });

@@ -31,8 +31,8 @@ describe("chronology chart", () => {
 
   it("puts the timeline's moments down the vertical axis", () => {
     openChart();
-    const labels = [...chart().querySelectorAll("text")].map(
-      (node) => node.textContent,
+    const labels = [...chart().querySelectorAll('[data-testid="row-label"]')].map(
+      (slot) => slot.textContent?.trim() ?? "",
     );
     ["三年前", "入司夜", "青绫抵司", "结案前夜"].forEach((title) =>
       expect(labels).toContain(title),

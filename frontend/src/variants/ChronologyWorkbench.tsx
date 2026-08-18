@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   chronologyAxis,
   defaultChapterExpansion,
+  defaultRowExpansion,
   type ChartColumn,
   type ChartMark,
   type ChronologyMode,
@@ -19,6 +20,12 @@ const PAD_TOP = 8;
 const PAD_BOTTOM = 14;
 
 const NEUTRAL = "#8b8177";
+
+const TIER_RANK: Record<ChartMark["tier"], number> = {
+  explicit: 0,
+  inherited: 1,
+  carried: 2,
+};
 
 /**
  * Columns widen to fit their longest label rather than truncating everything
@@ -69,7 +76,9 @@ function Chart({
   mode,
   lineId,
   expanded,
+  rowExpanded,
   onToggle,
+  onToggleRow,
   onSelect,
   selectedId,
 }: {
@@ -77,11 +86,13 @@ function Chart({
   mode: ChronologyMode;
   lineId: string;
   expanded: ReadonlySet<string>;
+  rowExpanded: ReadonlySet<string>;
   onToggle: (id: string) => void;
+  onToggleRow: (id: string) => void;
   onSelect: (column: ChartColumn) => void;
   selectedId: string | null;
 }) {
-  const axis = chronologyAxis(currentWork, mode, { lineId, expanded });
+  const axis = chronologyAxis(currentWork, mode, { lineId, expanded, rowExpanded });
   const bandRows = axis.bands.length
     ? Math.max(...axis.bands.map((band) => band.depth)) + 1
     : 0;
@@ -98,7 +109,6 @@ function Chart({
   const width = AXIS_W + axis.columns.length * colW;
   const rowY = (index: number) => plotTop + index * ROW_H + ROW_H / 2;
   const colX = (index: number) => AXIS_W + index * colW + colW / 2;
-  const rankOf = new Map(axis.rows.map((row, index) => [row.id, index]));
 
   if (axis.columns.length === 0) {
     return (
@@ -128,14 +138,39 @@ function Chart({
               strokeWidth={1}
               opacity={0.08}
             />
-            <text
-              x={AXIS_W - 10}
-              y={rowY(index) + 3.5}
-              textAnchor="end"
-              className="fill-[#6f655c] text-[11px]"
+            <foreignObject
+              data-testid="row-label"
+              x={0}
+              y={rowY(index) - ROW_H / 2}
+              width={AXIS_W - 8}
+              height={ROW_H}
             >
-              {row.title}
-            </text>
+              <div
+                className="flex h-full items-center justify-end gap-1 pr-1"
+                style={{ paddingLeft: row.depth * 10 }}
+              >
+                {row.expandable && (
+                  <button
+                    type="button"
+                    aria-label={`${rowExpanded.has(row.id) ? "收起" : "展开"}时间分组 ${row.label}`}
+                    onClick={() => onToggleRow(row.id)}
+                    className="shrink-0 text-[13px] leading-none text-[#8b7f72] transition hover:text-[#3f3730]"
+                  >
+                    {rowExpanded.has(row.id) ? "▾" : "▸"}
+                  </button>
+                )}
+                <span
+                  title={row.label}
+                  className={`min-w-0 truncate text-right text-[11px] ${
+                    row.kind === "folder"
+                      ? "font-semibold text-[#8b8177]"
+                      : "text-[#6f655c]"
+                  }`}
+                >
+                  {row.label}
+                </span>
+              </div>
+            </foreignObject>
           </g>
         ))}
 
@@ -164,10 +199,21 @@ function Chart({
 
         {axis.columns.map((column, index) => {
           const x = colX(index);
-          const ys = column.marks
-            .map((mark) => rankOf.get(mark.timePointId ?? ""))
-            .filter((value): value is number => value !== undefined)
-            .map(rowY);
+          // Folding the vertical axis can land several moments on one row;
+          // that column then shows one mark there, at the strongest tier.
+          const byRow = new Map<number, ChartMark>();
+          column.marks.forEach((mark) => {
+            const at = mark.timePointId
+              ? axis.rowOfPoint.get(mark.timePointId)
+              : undefined;
+            if (at === undefined) return;
+            const held = byRow.get(at);
+            if (!held || TIER_RANK[mark.tier] < TIER_RANK[held.tier]) {
+              byRow.set(at, mark);
+            }
+          });
+          const placed = [...byRow.entries()].sort((a, b) => a[0] - b[0]);
+          const ys = placed.map(([at]) => rowY(at));
           const selected = selectedId === column.id;
           return (
             <g key={column.id}>
@@ -207,25 +253,21 @@ function Chart({
                   x2={x}
                   y1={Math.min(...ys)}
                   y2={Math.max(...ys)}
-                  stroke={markColor(currentWork, column.marks[0])}
+                  stroke={markColor(currentWork, placed[0][1])}
                   strokeWidth={1}
                   opacity={0.22}
                 />
               )}
 
-              {column.marks.map((mark) => {
-                const index = rankOf.get(mark.timePointId ?? "");
-                if (index === undefined) return null;
-                return (
-                  <Mark
-                    key={`${column.id}-${mark.timePointId}`}
-                    x={x}
-                    y={rowY(index)}
-                    color={markColor(currentWork, mark)}
-                    tier={mark.tier}
-                  />
-                );
-              })}
+              {placed.map(([at, mark]) => (
+                <Mark
+                  key={`${column.id}-${at}`}
+                  x={x}
+                  y={rowY(at)}
+                  color={markColor(currentWork, mark)}
+                  tier={mark.tier}
+                />
+              ))}
 
               <foreignObject
                 data-testid="column-label"
@@ -282,9 +324,20 @@ export function ChronologySurface() {
   const [chapterExpanded, setChapterExpanded] = useState<Set<string>>(() =>
     defaultChapterExpansion(currentWork),
   );
+  const [rowExpanded, setRowExpanded] = useState<Set<string>>(() =>
+    defaultRowExpansion(currentWork),
+  );
 
   const expanded = mode === "node" ? nodeExpanded : chapterExpanded;
   const setExpanded = mode === "node" ? setNodeExpanded : setChapterExpanded;
+
+  const toggleRow = (id: string) =>
+    setRowExpanded((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   const toggle = (id: string) =>
     setExpanded((current) => {
@@ -387,7 +440,9 @@ export function ChronologySurface() {
         mode={mode}
         lineId={session.lineId}
         expanded={expanded}
+        rowExpanded={rowExpanded}
         onToggle={toggle}
+        onToggleRow={toggleRow}
         onSelect={select}
         selectedId={selectedId}
       />
