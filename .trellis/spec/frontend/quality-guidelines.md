@@ -87,6 +87,34 @@ Seed those states instead:
 - Components: pass a seed prop to `SessionProvider` (`initialSurface`, `initialNodes`). These
   props exist for exactly this reason. Add another one rather than corrupting the fixture.
 
+### Verifying HTML5 drag and drop in a real browser
+
+Drag reordering in this codebase uses native HTML5 DnD (`draggable` plus
+`onDragStart` / `onDragOver` / `onDrop`). Two things make it awkward to drive
+from a script, and both cost time to rediscover:
+
+- **Synthetic mouse events do not start a drag.** Chromium only begins a drag
+  for `Input.dispatchDragEvent`, so a browser tool's `drag` action that moves
+  the pointer will appear to do nothing at all. Dispatch real `DragEvent`s with
+  a constructed `DataTransfer` instead.
+- **The events must not share a tick.** `dragstart` sets React state that
+  `dragover` reads; fired back to back the drop target is still computing
+  against `null` and the drop is discarded. Await a timeout between them. This
+  is a scripting artefact, not a defect — a real drag spans many frames.
+
+```js
+const dt = new DataTransfer();
+const fire = (el, type) =>
+  el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt }));
+fire(source, "dragstart");
+await wait();          // let React re-render
+fire(target, "dragover");
+await wait();
+fire(target, "drop");
+```
+
+Component tests do not hit this: `fireEvent` flushes between calls.
+
 ### Query by accessible name, and scope with `within`
 
 Chinese UI text repeats across a screen — a time point's title appears both in a conflict list
