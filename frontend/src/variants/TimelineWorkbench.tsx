@@ -185,7 +185,7 @@ function TimelineList({
                 <span className="min-w-0 flex-1 truncate text-[12px] text-[#4f4842]">
                   {node.title}
                 </span>
-                <span className="shrink-0 text-[10px] text-[#a79b8d]">
+                <span className="shrink-0 text-[10px] text-[#b0a498]">
                   {usage.nodes + usage.textRefs}节点·{usage.snapshots}快照
                 </span>
               </button>
@@ -194,7 +194,7 @@ function TimelineList({
         })}
       </div>
 
-      <div className="flex shrink-0 gap-2 border-t border-[#ded5cb] px-4 py-3">
+      <div className="flex shrink-0 flex-wrap gap-2 border-t border-[#ded5cb] px-4 py-3">
         <TinyButton
           onClick={() => {
             const id = session.insertTimeNode(
@@ -205,7 +205,7 @@ function TimelineList({
             );
             session.setTimeNodeId(id);
           }}
-          className="flex-1 bg-white text-[#756b62] shadow-sm ring-1 ring-[#e3dbd2]"
+          className="bg-white text-[#756b62] shadow-sm ring-1 ring-[#e3dbd2]"
         >
           <Glyph name="plus" />新建时间点
         </TinyButton>
@@ -219,7 +219,7 @@ function TimelineList({
             );
             session.setTimeNodeId(id);
           }}
-          className="flex-1 bg-white text-[#756b62] shadow-sm ring-1 ring-[#e3dbd2]"
+          className="bg-white text-[#756b62] shadow-sm ring-1 ring-[#e3dbd2]"
         >
           <Glyph name="plus" />新建文件夹
         </TinyButton>
@@ -441,21 +441,27 @@ export function TimelineSurface() {
     });
 
   return (
-    <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_340px] overflow-hidden">
-      <TimelineList
-        currentWork={currentWork}
-        collapsed={collapsed}
-        onToggle={toggle}
-      />
-      {selected ? (
-        <TimelineDetail currentWork={currentWork} node={selected} />
-      ) : (
-        <section className="min-h-0 overflow-y-auto bg-[#f3eee8] px-5 py-5">
-          <p className="text-[11px] leading-5 text-[#a0958a]">
-            选一个时间点或文件夹，这里显示它的内容与此刻发生的事。
-          </p>
-        </section>
-      )}
+    // The list is intrinsically narrow — short labels and a count — while the
+    // detail carries wrapping prose. Letting the list take the slack stretched
+    // every row across the window, so the pair is centred at a readable width
+    // with the slack outside it.
+    <div className="min-h-0 flex-1 overflow-hidden bg-[#efeae4]">
+      <div className="mx-auto grid h-full max-w-[980px] grid-cols-[320px_minmax(0,1fr)] border-x border-[#e2d9cf]">
+        <TimelineList
+          currentWork={currentWork}
+          collapsed={collapsed}
+          onToggle={toggle}
+        />
+        {selected ? (
+          <TimelineDetail currentWork={currentWork} node={selected} />
+        ) : (
+          <section className="min-h-0 overflow-y-auto bg-[#f3eee8] px-5 py-5">
+            <p className="text-[11px] leading-5 text-[#a0958a]">
+              选一个时间点或文件夹，这里显示它的内容与此刻发生的事。
+            </p>
+          </section>
+        )}
+      </div>
     </div>
   );
 }
