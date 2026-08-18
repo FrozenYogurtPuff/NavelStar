@@ -36,6 +36,40 @@ Card interaction hotzones are deliberately layered:
 
 Native HTML5 drag feedback is customized: set a transparent native drag image, render the small semi-transparent preview through a portal, and update its position from `dragover`. Keep the source card and active insertion slot visually distinct, while leaving final ordering in the session/model commands.
 
+## Hand-written SVG charts
+
+The chronology chart is plain SVG — no chart library. The data is a chapter
+count by a moment count, which does not justify a dependency, and every visual
+rule in it (three tiers of mark, faint connectors, a dashed spine for an empty
+column) is specific enough that a library would be fought rather than used.
+
+Two conventions make such a chart usable and testable:
+
+- **Interactive parts go in `<foreignObject>`, as real buttons.** An SVG
+  `<text>` with an `onClick` has no role and no accessible name, so it cannot be
+  found by `getByRole` and is invisible to a screen reader. Labels, expanders
+  and collapse handles are HTML buttons inside `foreignObject`; only inert
+  marks, rules and axis text stay as raw SVG.
+- **Tag the label layer.** Bands and column labels are both `foreignObject`, so
+  a test that wants "the columns" needs a discriminator —
+  `data-testid="column-label"` — rather than guessing by position.
+
+## Keep a control near what it controls, even as the thing moves
+
+The chronology chart lets an item expand: it gives up its column and becomes a
+band above the plot. The first version put column labels *below* the plot and
+bands *above* it, so collapsing a volume made it leap from the bottom of the
+figure to the top, and the author lost track of what they had just clicked.
+
+Both now sit above the plot: expanding moves an item one row, not across the
+whole figure. The general rule — **when an element changes representation, keep
+the two representations in the same region of the screen** — applies anywhere a
+thing can be folded, promoted, or otherwise re-rendered as something else.
+
+Related: an expanded item has no column, so the collapse affordance has to live
+on the band. Whenever a control disappears with the thing it acted on, check
+that the reverse action still has a home.
+
 ---
 
 ## Component Structure
@@ -77,3 +111,5 @@ Native HTML5 drag feedback is customized: set a transparent native drag image, r
 - Using `flex-1` for an outline connector when the desired behavior is a centered fixed track.
 - Attaching outline-card selection only to the title button, making metadata and whitespace inert.
 - Adding a parent-layer delete shortcut that bypasses the rule that parents must become the主体层 before editing.
+- Rendering an SVG chart's labels below the plot while its grouping bands sit above it, so folding an item throws it across the figure.
+- Making an SVG label clickable via `<text onClick>` instead of a button in `foreignObject`, leaving it unreachable by role and by assistive technology.
