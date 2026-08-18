@@ -39,6 +39,18 @@ describe("chronology chart", () => {
     );
   });
 
+  it("picks the line from a dropdown rather than a row of pills", () => {
+    openChart();
+    const picker = screen.getByLabelText("故事线") as HTMLSelectElement;
+    expect([...picker.options].map((option) => option.textContent)).toEqual([
+      "主线",
+      "北衙旧案",
+    ]);
+
+    fireEvent.change(picker, { target: { value: "l2" } });
+    expect(columns()).toContain("2 核心诡计 · 青绫辨伪");
+  });
+
   it("starts on node order, showing the current line's root nodes", () => {
     openChart();
     expect(columns()).toEqual(["1 沈砚入巡夜司", "2 青绫私信", "3 当众揭穿"]);
@@ -162,7 +174,7 @@ describe("chronology chart", () => {
       screen.getByRole("button", { name: "展开 1 沈砚入巡夜司" }),
     );
     toChapters();
-    fireEvent.click(screen.getByRole("button", { name: "节点序" }));
+    fireEvent.click(screen.getByRole("button", { name: "计划节点序" }));
 
     expect(columns()).toContain("1.1 名册第三十七行");
   });

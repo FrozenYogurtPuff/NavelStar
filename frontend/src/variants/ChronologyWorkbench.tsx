@@ -156,7 +156,7 @@ function Chart({
               className="flex h-full w-full items-center gap-1 truncate rounded px-2 text-left text-[11px] text-[#6f655c] transition hover:bg-[#e6ddd3]"
               style={{ backgroundColor: "rgba(139,129,119,0.10)" }}
             >
-              <span className="shrink-0">▾</span>
+              <span className="shrink-0 text-[15px] leading-none text-[#8b7f72]">▾</span>
               <span className="truncate">{band.label}</span>
             </button>
           </foreignObject>
@@ -240,7 +240,7 @@ function Chart({
                       type="button"
                       aria-label={`展开 ${column.label}`}
                       onClick={() => onToggle(column.id)}
-                      className="shrink-0 text-[11px] leading-none text-[#a79b8d] hover:text-[#5a5149]"
+                      className="shrink-0 text-[15px] leading-none text-[#8b7f72] transition hover:text-[#3f3730]"
                     >
                       ▸
                     </button>
@@ -317,31 +317,37 @@ export function ChronologySurface() {
     <div className="flex min-h-0 flex-1 flex-col bg-[#f8f5f0]">
       <div className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-4 border-b border-[#e2d9cf] px-6 py-3">
         <div className="flex flex-wrap items-center gap-2">
-          {mode === "node" &&
-            currentWork.lines.map((line) => (
-              <button
-                type="button"
-                key={line.id}
-                onClick={() => session.setLineId(line.id)}
-                className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] transition ${
-                  session.lineId === line.id
-                    ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm"
-                    : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]"
-                }`}
+          {mode === "node" && (
+            <>
+              <span
+                aria-hidden="true"
+                className="h-2.5 w-2.5 shrink-0 rounded-full"
+                style={{
+                  backgroundColor:
+                    currentWork.lines.find((line) => line.id === session.lineId)
+                      ?.color ?? NEUTRAL,
+                }}
+              />
+              <select
+                aria-label="故事线"
+                value={session.lineId}
+                onChange={(event) => session.setLineId(event.target.value)}
+                className="rounded-lg border border-[#ded4c9] bg-white px-2.5 py-1.5 text-[12px] text-[#504840] outline-none focus:border-[#c69745]"
               >
-                <span
-                  className="h-1.5 w-1.5 rounded-full"
-                  style={{ backgroundColor: line.color }}
-                />
-                {line.title}
-              </button>
-            ))}
+                {currentWork.lines.map((line) => (
+                  <option key={line.id} value={line.id}>
+                    {line.title}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
         </div>
 
         <div className="flex items-center rounded-xl bg-[#eee9e2] p-1">
           {(
             [
-              ["node", "节点序"],
+              ["node", "计划节点序"],
               ["chapter", "全书章序"],
             ] as const
           ).map(([id, label]) => (
