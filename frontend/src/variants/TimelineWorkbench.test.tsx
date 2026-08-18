@@ -155,12 +155,14 @@ describe("timeline page", () => {
     fireEvent.click(screen.getByRole("button", { name: "删除" }));
 
     expect(screen.queryByRole("button", { name: /青绫抵司/ })).toBeNull();
-    // 计划页的对应时间下拉里也不该再有它。
+
+    // 计划页的对应时间选择里也不该再有它。
     fireEvent.click(screen.getByRole("button", { name: "节点树" }));
-    const options = screen
-      .getAllByRole("option")
-      .map((option) => option.textContent);
-    expect(options).not.toContain("青绫抵司");
+    fireEvent.click(screen.getByRole("button", { name: "对应时间" }));
+    const picker = screen.getByRole("dialog");
+    expect(
+      within(picker).queryByRole("button", { name: "选择 青绫抵司" }),
+    ).toBeNull();
     confirm.mockRestore();
   });
 });
@@ -287,21 +289,32 @@ describe("timeline at scale", () => {
 });
 
 describe("creating a moment from where it is needed", () => {
-  it("adds one straight from the plan node's selector", () => {
+  it("adds one straight from the plan node's picker", () => {
     render(
       <SessionProvider initialSurface="plan">
         <VariantA />
       </SessionProvider>,
     );
 
-    const selector = screen.getByLabelText("对应时间") as HTMLSelectElement;
-    const before = selector.options.length;
+    fireEvent.click(screen.getByRole("button", { name: "对应时间" }));
+    const picker = screen.getByRole("dialog");
+    const before = within(picker).getAllByRole("button", {
+      name: /^选择 /,
+    }).length;
 
-    fireEvent.change(selector, { target: { value: "__new" } });
+    fireEvent.click(
+      within(picker).getByRole("button", { name: /在「.+」之后新建时间点/ }),
+    );
 
-    const after = screen.getByLabelText("对应时间") as HTMLSelectElement;
-    // 多了一个时刻，并且这个节点已经指向它——不用去时间轴页走一趟。
-    expect(after.options.length).toBe(before + 1);
-    expect(after.selectedOptions[0].textContent).toBe("新时间点");
+    // 建完直接指向新时刻，不必去时间轴页走一趟。
+    expect(
+      screen.getByRole("button", { name: "对应时间" }),
+    ).toHaveTextContent("新时间点");
+
+    fireEvent.click(screen.getByRole("button", { name: "对应时间" }));
+    const after = within(screen.getByRole("dialog")).getAllByRole("button", {
+      name: /^选择 /,
+    }).length;
+    expect(after).toBe(before + 1);
   });
 });

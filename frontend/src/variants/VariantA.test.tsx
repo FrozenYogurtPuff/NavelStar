@@ -11,6 +11,20 @@ function openPlan() {
   );
 }
 
+/** Drives the chapter picker: open it from a field, then click a row. */
+function pickChapterVia(fieldName: string | RegExp, rowName: string | RegExp) {
+  fireEvent.click(screen.getByRole("button", { name: fieldName }));
+  const dialog = screen.getByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: rowName }));
+}
+
+/** Drives the timeline picker the same way. */
+function pickTimeVia(fieldName: string | RegExp, rowName: string | RegExp) {
+  fireEvent.click(screen.getByRole("button", { name: fieldName }));
+  const dialog = screen.getByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: rowName }));
+}
+
 describe("outline drilldown editing", () => {
   it("inserts a node at an exact current-layer slot and selects it", () => {
     openPlan();
@@ -124,9 +138,8 @@ describe("outline drilldown editing", () => {
     openPlan();
 
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
-    fireEvent.click(
-      screen.getByRole("button", { name: "添加对应正文" }),
-    );
+    pickChapterVia("选择对应正文起点", /^选择 第二章/);
+    fireEvent.click(screen.getByRole("button", { name: "添加对应正文" }));
 
     expect(screen.getByText("默认对应时间")).toBeInTheDocument();
     expect(screen.getByLabelText("第 1 处对应时间")).toBeInTheDocument();
@@ -155,37 +168,41 @@ describe("outline drilldown editing", () => {
   it("shows the derived breakdown time when the node has no own time", () => {
     openPlan();
 
-    fireEvent.change(screen.getByLabelText("对应时间"), {
-      target: { value: "none" },
-    });
+    pickTimeVia("对应时间", "选择 初始");
 
     expect(screen.getByText("拆解时间范围：南市火后")).toBeInTheDocument();
   });
 
-  it("keeps a new text reference end aligned with its start until edited", () => {
+  it("carries the start over to the end so a single place needs one choice", () => {
     openPlan();
 
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
-    const fromChapter = screen.getByLabelText("对应正文起始章");
-    const fromBeat = screen.getByLabelText("对应正文起始节拍");
-    const toChapter = screen.getByLabelText("对应正文结束章");
-    const toBeat = screen.getByLabelText("对应正文结束节拍");
+    pickChapterVia("选择对应正文起点", /^选择 第二章/);
 
-    fireEvent.change(fromChapter, { target: { value: "c2" } });
-    expect(toChapter).toHaveValue("c2");
-    fireEvent.change(fromBeat, { target: { value: "b3" } });
-    expect(toBeat).toHaveValue("b3");
-
-    fireEvent.change(toChapter, { target: { value: "c3" } });
-    fireEvent.change(fromChapter, { target: { value: "c1" } });
-    expect(toChapter).toHaveValue("c3");
+    // 单点是最常见的形态，所以终点自动带上起点，作者不必再选一次。
+    expect(
+      screen.getByRole("button", { name: "选择对应正文终点" }),
+    ).toHaveTextContent("第二章");
 
     fireEvent.click(screen.getByRole("button", { name: "添加对应正文" }));
+    expect(
+      screen.getByRole("button", { name: "跳转到第 2 处对应正文" }),
+    ).toBeInTheDocument();
+  });
+
+  it("lets the end be moved on its own to make a range", () => {
+    openPlan();
+
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
-    const nextFromChapter = screen.getByLabelText("对应正文起始章");
-    const nextToChapter = screen.getByLabelText("对应正文结束章");
-    fireEvent.change(nextFromChapter, { target: { value: "c2" } });
-    expect(nextToChapter).toHaveValue("c2");
+    pickChapterVia("选择对应正文起点", /^选择 第二章/);
+    pickChapterVia("选择对应正文终点", /^选择 第四章/);
+
+    expect(
+      screen.getByRole("button", { name: "选择对应正文起点" }),
+    ).toHaveTextContent("第二章");
+    expect(
+      screen.getByRole("button", { name: "选择对应正文终点" }),
+    ).toHaveTextContent("第四章");
   });
 
   it("jumps from each corresponding-text row into the matching manuscript place", () => {

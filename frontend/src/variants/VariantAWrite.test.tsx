@@ -20,6 +20,14 @@ function openBadge() {
   return badge;
 }
 
+/** The badge no longer lists moments inline; it opens the timeline picker. */
+function overrideWith(title: string) {
+  const panel = screen.getByRole("dialog", { name: "选择当前故事时间" });
+  fireEvent.click(within(panel).getByRole("button", { name: /改用别的时间点/ }));
+  const dialog = screen.getByRole("dialog", { name: "本轮改用哪个时间点" });
+  fireEvent.click(within(dialog).getByRole("button", { name: `选择 ${title}` }));
+}
+
 describe("current story time badge", () => {
   it("names the time for the chapter the author is in", () => {
     openWrite();
@@ -53,7 +61,7 @@ describe("current story time badge", () => {
     openWrite();
     openBadge();
 
-    fireEvent.click(screen.getByRole("button", { name: /入司夜/ }));
+    overrideWith("入司夜");
 
     expect(
       screen.getByRole("button", { name: /当前故事时间：入司夜/ }),
@@ -64,7 +72,7 @@ describe("current story time badge", () => {
   it("resets an override back to the derived answer", () => {
     openWrite();
     openBadge();
-    fireEvent.click(screen.getByRole("button", { name: /入司夜/ }));
+    overrideWith("入司夜");
 
     fireEvent.click(screen.getByRole("button", { name: "重置为默认时点" }));
 

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { work } from "../fixture";
 import { manuscriptCharacterCount } from "../manuscript";
-import { nodeLabel, planNodesAt, refOrdinalAt, timePointsOf, timeTitle } from "../model";
+import { nodeLabel, planNodesAt, refOrdinalAt, timeTitle } from "../model";
 import { useChapter, useSession } from "../session";
+import { usePicker } from "./PickerHost";
 import type { ContextItem } from "../types";
 import type { StoryTime } from "../model";
 import {
@@ -353,6 +354,7 @@ function CurrentStoryTimePicker({
   derived: StoryTime;
 }) {
   const session = useSession();
+  const openPicker = usePicker();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const overridden = session.timeOverride !== null;
@@ -497,36 +499,34 @@ function CurrentStoryTimePicker({
               </div>
               <div className="mt-1 text-[10px] leading-4 text-[#9b8d7d]">{derived.source}</div>
             </button>
+            {/* 具体时刻改由时间轴 picker 选取：扁平列表在压力样本的
+                240 个时间点下完全不可用，也看不见作者建的分组。 */}
             <button
               type="button"
               onClick={() => {
-                session.setTimeOverride("");
+                openPicker({
+                  kind: "time",
+                  title: "本轮改用哪个时间点",
+                  current: overridden ? session.timeOverride || null : derived.id,
+                  onPick: (id) => session.setTimeOverride(id ?? ""),
+                });
                 setOpen(false);
               }}
-              className={`relative block w-full rounded-xl px-3 py-2.5 text-left ${overridden && selectedId === "baseline" ? "bg-[#fff4dc]" : "hover:bg-[#faf6ef]"}`}
+              className="relative block w-full rounded-xl px-3 py-2.5 text-left hover:bg-[#faf6ef]"
             >
-              <span className="absolute -left-[19px] top-3 h-2.5 w-2.5 rounded-full border-2 border-[#fffdf9] bg-[#a79b8d]" />
-              <div className="text-[11px] font-medium text-[#51483e]">初始</div>
-              <div className="mt-1 text-[10px] leading-4 text-[#9b8d7d]">不绑定具体时间点，逻辑上早于时间轴</div>
+              <span className="absolute -left-[19px] top-3 h-2.5 w-2.5 rounded-full border-2 border-[#fffdf9] bg-[#c69745]" />
+              <div className="flex items-center justify-between text-[11px] font-medium text-[#51483e]">
+                <span>
+                  {overridden
+                    ? timeTitle(session.planWork, session.timeOverride || null)
+                    : "改用别的时间点…"}
+                </span>
+                <span className="text-[#a79b8d]">⌵</span>
+              </div>
+              <div className="mt-1 text-[10px] leading-4 text-[#9b8d7d]">
+                在时间轴上按分组查找，可搜索
+              </div>
             </button>
-            {timePointsOf(session.planWork).map((point) => (
-              <button
-                type="button"
-                key={point.id}
-                onClick={() => {
-                  session.setTimeOverride(point.id);
-                  setOpen(false);
-                }}
-                className={`relative block w-full rounded-xl px-3 py-2.5 text-left ${overridden && selectedId === point.id ? "bg-[#fff4dc]" : "hover:bg-[#faf6ef]"}`}
-              >
-                <span className="absolute -left-[19px] top-3 h-2.5 w-2.5 rounded-full border-2 border-[#fffdf9] bg-[#c69745]" />
-                <div className="flex items-center justify-between text-[11px] font-medium text-[#51483e]">
-                  <span>{point.title}</span>
-                  {overridden && selectedId === point.id && <span className="text-[10px] text-[#b87819]">已选</span>}
-                </div>
-                <div className="mt-1 text-[10px] leading-4 text-[#9b8d7d]">{point.description}</div>
-              </button>
-            ))}
           </div>
           <div className="mt-4 flex items-center justify-between border-t border-[#eee5da] pt-3">
             <span className="text-[10px] text-[#a0958a]">手动选择只影响本轮协作与查看</span>
