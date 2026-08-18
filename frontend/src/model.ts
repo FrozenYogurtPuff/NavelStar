@@ -1132,3 +1132,37 @@ export function timePointUsage(work: Work, id: string): TimePointUsage {
       work.relations.filter((card) => id in card.snapshots).length,
   };
 }
+
+/** Plan nodes whose 对应时间 — their own or one of their references — is this point. */
+export function planNodesAtTime(work: Work, timePointId: string): PlanNode[] {
+  return work.nodes.filter(
+    (node) =>
+      node.timePointId === timePointId ||
+      node.textRefs.some((ref) => ref.timePointId === timePointId),
+  );
+}
+
+/** Cards that record a different description starting at this point. */
+export function cardsChangingAt(
+  work: Work,
+  timePointId: string,
+): { id: string; label: string; kind: "concept" | "relation" }[] {
+  const title = (id: string) =>
+    work.concepts.find((card) => card.id === id)?.title ?? "已失效的概念";
+  return [
+    ...work.concepts
+      .filter((card) => timePointId in card.snapshots)
+      .map((card) => ({
+        id: card.id,
+        label: card.title,
+        kind: "concept" as const,
+      })),
+    ...work.relations
+      .filter((card) => timePointId in card.snapshots)
+      .map((card) => ({
+        id: card.id,
+        label: `${title(card.aId)} ${card.directed ? "→" : "—"} ${title(card.bId)}`,
+        kind: "relation" as const,
+      })),
+  ];
+}

@@ -1,0 +1,431 @@
+import { useState } from "react";
+import {
+  cardsChangingAt,
+  nodeNumber,
+  planNodesAtTime,
+  timeNodeById,
+  timeOrder,
+  timePointUsage,
+} from "../model";
+import { useSession } from "../session";
+import type { TimeNode, Work } from "../types";
+import { Glyph, Kicker, Tag, TinyButton } from "../ui";
+
+type Filter = "all" | "nodes" | "snapshots" | "unused";
+
+const FILTERS: { id: Filter; label: string }[] = [
+  { id: "all", label: "全部" },
+  { id: "nodes", label: "有节点" },
+  { id: "snapshots", label: "有快照" },
+  { id: "unused", label: "无引用" },
+];
+
+function matchesFilter(work: Work, node: TimeNode, filter: Filter): boolean {
+  if (node.kind === "folder") return true;
+  const usage = timePointUsage(work, node.id);
+  const referenced = usage.nodes + usage.textRefs + usage.chapters;
+  switch (filter) {
+    case "nodes":
+      return referenced > 0;
+    case "snapshots":
+      return usage.snapshots > 0;
+    case "unused":
+      return referenced === 0 && usage.snapshots === 0;
+    default:
+      return true;
+  }
+}
+
+function TimelineList({
+  currentWork,
+  collapsed,
+  onToggle,
+}: {
+  currentWork: Work;
+  collapsed: Set<string>;
+  onToggle: (id: string) => void;
+}) {
+  const session = useSession();
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<Filter>("all");
+  const order = timeOrder(currentWork);
+
+  const text = query.trim();
+  const hits = (node: TimeNode) =>
+    text === "" ||
+    node.title.includes(text) ||
+    node.description.includes(text);
+
+  const filtering = text !== "" || filter !== "all";
+
+  // A folder survives filtering when anything under it survives, otherwise the
+  // tree would break apart into orphaned rows. With nothing filtered it always
+  // survives — an empty folder the author just made as a placeholder has to
+  // stay visible or there is nothing to drag into.
+  const kept = new Set<string>();
+  [...order.flat].reverse().forEach(({ node }) => {
+    if (node.kind === "point") {
+      if (hits(node) && matchesFilter(currentWork, node, filter)) {
+        kept.add(node.id);
+      }
+      return;
+    }
+    if (!filtering) {
+      kept.add(node.id);
+      return;
+    }
+    const range = order.subtree.get(node.id);
+    const hasKeptChild =
+      range !== undefined &&
+      order.flat
+        .slice(range[0] + 1, range[1] + 1)
+        .some((row) => kept.has(row.node.id));
+    // `hits` is vacuously true with an empty query, so a folder only earns its
+    // place on its own name when the author actually typed something.
+    if (hasKeptChild || (text !== "" && hits(node))) kept.add(node.id);
+  });
+
+  const hiddenByCollapse = (index: number) =>
+    order.flat.some(({ node }, other) => {
+      if (other >= index || node.kind !== "folder" || !collapsed.has(node.id)) {
+        return false;
+      }
+      const range = order.subtree.get(node.id);
+      return range !== undefined && index > range[0] && index <= range[1];
+    });
+
+  const rows = order.flat
+    .map((row, index) => ({ ...row, index }))
+    .filter((row) => kept.has(row.node.id) && !hiddenByCollapse(row.index));
+
+  return (
+    <aside className="flex min-h-0 flex-col border-r border-[#ded5cb] bg-[#f4f0ea]">
+      <div className="shrink-0 px-4 pb-3 pt-4">
+        <div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2">
+          <Glyph name="search" className="text-[#a0958a]" />
+          <input
+            aria-label="筛选时间点"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="筛选…"
+            className="min-w-0 flex-1 bg-transparent text-[12px] outline-none"
+          />
+        </div>
+        <div className="mt-2 flex gap-1">
+          {FILTERS.map((item) => (
+            <button
+              type="button"
+              key={item.id}
+              onClick={() => setFilter(item.id)}
+              className={`rounded-md px-2 py-1 text-[10px] transition ${
+                filter === item.id
+                  ? "bg-[#172c2a] text-[#f6e7b0]"
+                  : "bg-white text-[#8b8177] ring-1 ring-[#e3dbd2] hover:text-[#5a5149]"
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+        {rows.length === 0 && (
+          <p className="px-3 py-6 text-[11px] leading-5 text-[#a0958a]">
+            没有符合的时间点。
+          </p>
+        )}
+        {rows.map(({ node, depth }) => {
+          const selected = session.timeNodeId === node.id;
+          if (node.kind === "folder") {
+            const open = !collapsed.has(node.id);
+            return (
+              <div
+                key={node.id}
+                style={{ paddingLeft: depth * 14 }}
+                className="mb-0.5"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    onToggle(node.id);
+                    session.setTimeNodeId(node.id);
+                  }}
+                  className={`flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] font-semibold transition ${
+                    selected
+                      ? "bg-white text-[#4a4139] shadow-sm ring-1 ring-[#ded4c9]"
+                      : "text-[#766b60] hover:bg-white/60"
+                  }`}
+                >
+                  <span className="text-[#a79b8d]">{open ? "▾" : "▸"}</span>
+                  <span className="min-w-0 flex-1 truncate">{node.title}</span>
+                </button>
+              </div>
+            );
+          }
+          const usage = timePointUsage(currentWork, node.id);
+          return (
+            <div
+              key={node.id}
+              style={{ paddingLeft: depth * 14 + 16 }}
+              className="mb-0.5"
+            >
+              <button
+                type="button"
+                onClick={() => session.setTimeNodeId(node.id)}
+                className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition ${
+                  selected
+                    ? "bg-white shadow-sm ring-1 ring-[#ded4c9]"
+                    : "hover:bg-white/60"
+                }`}
+              >
+                <span className="min-w-0 flex-1 truncate text-[12px] text-[#4f4842]">
+                  {node.title}
+                </span>
+                <span className="shrink-0 text-[10px] text-[#a79b8d]">
+                  {usage.nodes + usage.textRefs}节点·{usage.snapshots}快照
+                </span>
+              </button>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="flex shrink-0 gap-2 border-t border-[#ded5cb] px-4 py-3">
+        <TinyButton
+          onClick={() => {
+            const id = session.insertTimeNode(
+              "point",
+              null,
+              currentWork.timeNodes.filter((node) => node.parentId === null)
+                .length,
+            );
+            session.setTimeNodeId(id);
+          }}
+          className="flex-1 bg-white text-[#756b62] shadow-sm ring-1 ring-[#e3dbd2]"
+        >
+          <Glyph name="plus" />新建时间点
+        </TinyButton>
+        <TinyButton
+          onClick={() => {
+            const id = session.insertTimeNode(
+              "folder",
+              null,
+              currentWork.timeNodes.filter((node) => node.parentId === null)
+                .length,
+            );
+            session.setTimeNodeId(id);
+          }}
+          className="flex-1 bg-white text-[#756b62] shadow-sm ring-1 ring-[#e3dbd2]"
+        >
+          <Glyph name="plus" />新建文件夹
+        </TinyButton>
+      </div>
+    </aside>
+  );
+}
+
+function TimelineDetail({
+  currentWork,
+  node,
+}: {
+  currentWork: Work;
+  node: TimeNode;
+}) {
+  const session = useSession();
+  const isFolder = node.kind === "folder";
+  const usage = isFolder ? null : timePointUsage(currentWork, node.id);
+  const atThisTime = isFolder ? [] : planNodesAtTime(currentWork, node.id);
+  const changing = isFolder ? [] : cardsChangingAt(currentWork, node.id);
+
+  const confirmDeletePoint = () => {
+    if (!usage) return;
+    const lines = [
+      `删除「${node.title}」？`,
+      "",
+      "会受影响：",
+      `  ${usage.nodes} 个计划节点的对应时间会被清空`,
+      `  ${usage.textRefs} 处对应正文的对应时间会被清空`,
+      `  ${usage.chapters} 个章节钉住的时间点会被清空`,
+      `  ${usage.snapshots} 张设定/关系卡在这一刻的快照会被删除`,
+      "",
+      "初始描述不受影响。",
+    ];
+    if (window.confirm(lines.join("\n"))) {
+      session.deleteTimeNode(node.id);
+      session.setTimeNodeId(null);
+    }
+  };
+
+  return (
+    <section className="min-h-0 overflow-y-auto bg-[#f3eee8] px-5 py-5">
+      <div className="rounded-2xl border border-[#ddd4ca] bg-[#fffdf9] p-5 shadow-sm">
+        <div className="flex items-start justify-between gap-2">
+          <Kicker className="text-[#a0958a]">
+            {isFolder ? "文件夹 · 一段时间" : "时间点 · 一个时刻"}
+          </Kicker>
+          {isFolder ? (
+            <div className="flex gap-1">
+              <TinyButton
+                onClick={() => {
+                  session.dissolveFolder(node.id);
+                  session.setTimeNodeId(null);
+                }}
+                className="border border-[#ded4c9] bg-white text-[#6d6258]"
+              >
+                解散分组
+              </TinyButton>
+              <TinyButton
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      `连同「${node.title}」里的全部时间点一起删除？这会清空它们的引用与快照。`,
+                    )
+                  ) {
+                    session.deleteTimeNode(node.id);
+                    session.setTimeNodeId(null);
+                  }
+                }}
+                className="border border-[#e9caca] text-[#a66060]"
+              >
+                连内容删除
+              </TinyButton>
+            </div>
+          ) : (
+            <TinyButton
+              onClick={confirmDeletePoint}
+              className="border border-[#e9caca] text-[#a66060]"
+            >
+              删除
+            </TinyButton>
+          )}
+        </div>
+
+        <input
+          aria-label={isFolder ? "文件夹名称" : "时间点名称"}
+          value={node.title}
+          onChange={(event) =>
+            session.updateTimeNode(node.id, { title: event.target.value })
+          }
+          className="mt-3 w-full rounded-lg border border-[#e4ddd5] bg-white px-3 py-2 font-serif text-[20px] text-[#2d3733] outline-none focus:border-[#c69745]"
+        />
+        <textarea
+          aria-label="描述"
+          value={node.description}
+          onChange={(event) =>
+            session.updateTimeNode(node.id, { description: event.target.value })
+          }
+          placeholder={isFolder ? "这段时间是什么" : "此刻世界是什么样"}
+          className="mt-2 h-20 w-full resize-none rounded-lg border border-[#e4ddd5] bg-[#faf8f4] p-3 text-[12px] leading-5 text-[#5f554c] outline-none focus:border-[#c69745]"
+        />
+
+        {isFolder && (
+          <p className="mt-3 text-[10px] leading-4 text-[#a0958a]">
+            文件夹是一段时间，不是一个时刻，因此不会出现在任何对应时间的选择里。解散只去掉分组，里面的时间点原地保留。
+          </p>
+        )}
+
+        {!isFolder && (
+          <>
+            <div className="mt-5">
+              <div className="mb-2 flex items-center justify-between text-[11px]">
+                <span className="font-medium text-[#4f4842]">
+                  此刻发生的计划节点
+                </span>
+                <span className="text-[#a79b8d]">{atThisTime.length}</span>
+              </div>
+              {atThisTime.length === 0 && (
+                <p className="text-[11px] text-[#a0958a]">没有计划节点标在这一刻。</p>
+              )}
+              {atThisTime.map((planNode) => (
+                <button
+                  type="button"
+                  key={planNode.id}
+                  onClick={() => {
+                    session.setLineId(planNode.lineId);
+                    session.setPlanFocus(planNode.parentId);
+                    session.setNodeId(planNode.id);
+                    session.setPlanPane("tree");
+                  }}
+                  className="mb-1 flex w-full items-center gap-2 rounded-lg bg-[#faf8f4] px-2.5 py-2 text-left text-[11px] text-[#5f554c] ring-1 ring-[#eee6dd] hover:ring-[#d7c4a8]"
+                >
+                  <span className="text-[#a29487]">
+                    {nodeNumber(currentWork, planNode.id)}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate">{planNode.title}</span>
+                  <Glyph name="arrow" className="text-[#9a5a00]" />
+                </button>
+              ))}
+            </div>
+
+            <div className="mt-5">
+              <div className="mb-2 flex items-center justify-between text-[11px]">
+                <span className="font-medium text-[#4f4842]">
+                  此刻改变的设定与关系
+                </span>
+                <span className="text-[#a79b8d]">{changing.length}</span>
+              </div>
+              {changing.length === 0 && (
+                <p className="text-[11px] text-[#a0958a]">这一刻没有设定改写。</p>
+              )}
+              {changing.map((card) => (
+                <button
+                  type="button"
+                  key={`${card.kind}-${card.id}`}
+                  onClick={() => {
+                    if (card.kind === "concept") session.setConceptId(card.id);
+                    session.setWorldTimeId(node.id);
+                    session.setSurface("world");
+                  }}
+                  className="mb-1 flex w-full items-center gap-2 rounded-lg bg-[#faf8f4] px-2.5 py-2 text-left text-[11px] text-[#5f554c] ring-1 ring-[#eee6dd] hover:ring-[#d7c4a8]"
+                >
+                  <span className="min-w-0 flex-1 truncate">{card.label}</span>
+                  <Tag tone="paper">
+                    {card.kind === "concept" ? "设定" : "关系"}
+                  </Tag>
+                  <Glyph name="arrow" className="text-[#9a5a00]" />
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
+
+export function TimelineSurface() {
+  const session = useSession();
+  const currentWork = session.planWork;
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const selected = session.timeNodeId
+    ? timeNodeById(currentWork, session.timeNodeId)
+    : undefined;
+
+  const toggle = (id: string) =>
+    setCollapsed((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  return (
+    <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_340px] overflow-hidden">
+      <TimelineList
+        currentWork={currentWork}
+        collapsed={collapsed}
+        onToggle={toggle}
+      />
+      {selected ? (
+        <TimelineDetail currentWork={currentWork} node={selected} />
+      ) : (
+        <section className="min-h-0 overflow-y-auto bg-[#f3eee8] px-5 py-5">
+          <p className="text-[11px] leading-5 text-[#a0958a]">
+            选一个时间点或文件夹，这里显示它的内容与此刻发生的事。
+          </p>
+        </section>
+      )}
+    </div>
+  );
+}

@@ -726,6 +726,7 @@ export function SessionProvider({
       drafts,
       planWork,
       planFocusId,
+      timeNodeId,
       beatsByChapter,
       beatRanges,
       beatColors,
