@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { work } from "../fixture";
 import { manuscriptCharacterCount } from "../manuscript";
-import { nodeLabel, planNodesAt, refOrdinalAt, timeTitle } from "../model";
+import { nodeLabel, planNodesAt, refOrdinalAt, timePointsOf, timeTitle } from "../model";
 import { useChapter, useSession } from "../session";
 import type { ContextItem } from "../types";
 import type { StoryTime } from "../model";
@@ -509,7 +509,7 @@ function CurrentStoryTimePicker({
               <div className="text-[11px] font-medium text-[#51483e]">初始</div>
               <div className="mt-1 text-[10px] leading-4 text-[#9b8d7d]">不绑定具体时间点，逻辑上早于时间轴</div>
             </button>
-            {work.timePoints.map((point) => (
+            {timePointsOf(session.planWork).map((point) => (
               <button
                 type="button"
                 key={point.id}

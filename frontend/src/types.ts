@@ -3,33 +3,31 @@ export type WorldPane = "setting" | "material";
 export type PlanPane = "tree" | "timeline";
 
 /**
- * A point on the story timeline. `sequence` is the single ordering: it is both
- * story order and display order. There is deliberately no second position
- * field — segments derive their place from the points they contain.
- */
-export type TimePoint = {
-  id: string;
-  title: string;
-  description: string;
-  sequence: number;
-};
-
-/**
- * A contiguous run of time points, used for grouping and folding. A segment is
- * a stretch of time, not a moment, so it can never be chosen as a 对应时间.
+ * One node of the story timeline, which is a folder tree.
  *
- * The bounds are stored **by endpoint, not by sequence value**. Inserting a
- * time point renumbers every `sequence` after it; storing numbers here would
- * mean re-syncing every segment (and every nested child) on each insert, and a
- * missed one silently misplaces a segment. By endpoint, a point inserted
- * between the two bounds simply falls inside the segment with no bookkeeping.
+ * Story order is the pre-order traversal of that tree — read top to bottom and
+ * that is the order events happen in. There is deliberately **no** sequence
+ * field: a second ordering alongside the tree is exactly what made the earlier
+ * folder design collapse.
+ *
+ * Because a folder holds its own children, everything inside one is necessarily
+ * adjacent once flattened. "A group must be contiguous" is therefore structural
+ * — there is no way to express a group that skips over something — rather than
+ * a rule that has to be validated.
+ *
+ * A `folder` is a stretch of time, not a moment, so it can never be chosen as a
+ * 对应时间. (This folder/leaf split is right here and wrong on the plan tree: a
+ * plan node like 「第二幕」 genuinely *is* an arrangement as well as a container,
+ * whereas 「卷一」 is not a moment.)
  */
-export type TimeSegment = {
+export type TimeNode = {
   id: string;
   parentId: string | null;
+  /** Order among siblings. Unique and contiguous within one parent. */
+  position: number;
+  kind: "point" | "folder";
   title: string;
-  fromPointId: string;
-  toPointId: string;
+  description: string;
 };
 
 export type Beat = {
@@ -194,8 +192,7 @@ export type Work = {
   packageName: string;
   volumes: Volume[];
   chapters: Chapter[];
-  timePoints: TimePoint[];
-  timeSegments: TimeSegment[];
+  timeNodes: TimeNode[];
   lines: StoryLine[];
   nodes: PlanNode[];
   concepts: Concept[];

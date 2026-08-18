@@ -10,10 +10,12 @@ import {
   narrativeIndex,
   nodeNumber,
   planNodesForChapter,
-  pointsInSegment,
+  timeNodesInFolder,
+  timePointsOf,
+  timeOrder,
+  pointRank,
   project,
   refOrdinalAt,
-  segmentRange,
   removeNodeSubtree,
   spanCovers,
   spanRange,
@@ -29,7 +31,6 @@ import type {
   PlanNode,
   Tensed,
   TextRef,
-  TimePoint,
   Work,
 } from "./types";
 
@@ -77,8 +78,7 @@ function scoped(parts: Partial<Work>): Work {
   return { ...work, ...parts };
 }
 
-const points = work.timePoints;
-const seq = (id: string) => points.find((p) => p.id === id)!.sequence;
+const seq = (id: string) => pointRank(work, id);
 
 function tensed(overrides: Partial<Tensed>): Tensed {
   return {
@@ -516,34 +516,34 @@ describe("planNodesForChapter", () => {
 describe("project", () => {
   it("reports a card as not yet present before its existsFrom", () => {
     const card = tensed({ existsFrom: "t3" });
-    expect(project(card, "t1", points)).toEqual({ state: "not-yet" });
+    expect(project(work, card, "t1")).toEqual({ state: "not-yet" });
   });
 
   it("treats 初始 as earlier than every named time point", () => {
     const card = tensed({ existsFrom: "t0" });
-    expect(project(card, null, points)).toEqual({ state: "not-yet" });
+    expect(project(work, card, null)).toEqual({ state: "not-yet" });
   });
 
   it("becomes active exactly at existsFrom", () => {
     const card = tensed({ existsFrom: "t3" });
-    expect(project(card, "t3", points)).toMatchObject({ state: "active" });
+    expect(project(work, card, "t3")).toMatchObject({ state: "active" });
   });
 
   it("reports a card as ended after its existsUntil", () => {
     const card = tensed({ existsUntil: "t2" });
-    expect(project(card, "t2", points)).toMatchObject({ state: "active" });
-    expect(project(card, "t3", points)).toEqual({ state: "ended" });
+    expect(project(work, card, "t2")).toMatchObject({ state: "active" });
+    expect(project(work, card, "t3")).toEqual({ state: "ended" });
   });
 
   it("carries the most recent earlier snapshot forward", () => {
     const card = tensed({ snapshots: { t1: "早", t4: "晚" } });
-    expect(project(card, "t3", points)).toMatchObject({ text: "早", asOf: "t1" });
-    expect(project(card, "t5", points)).toMatchObject({ text: "晚", asOf: "t4" });
+    expect(project(work, card, "t3")).toMatchObject({ text: "早", asOf: "t1" });
+    expect(project(work, card, "t5")).toMatchObject({ text: "晚", asOf: "t4" });
   });
 
   it("falls back to the 初始 description before the first snapshot", () => {
     const card = tensed({ snapshots: { t4: "晚" } });
-    expect(project(card, "t1", points)).toMatchObject({
+    expect(project(work, card, "t1")).toMatchObject({
       text: "初始描述",
       asOf: null,
     });
@@ -551,7 +551,7 @@ describe("project", () => {
 
   it("ignores snapshots pinned to a time point that no longer exists", () => {
     const card = tensed({ snapshots: { "t-gone": "孤儿" } });
-    expect(project(card, "t5", points)).toMatchObject({
+    expect(project(work, card, "t5")).toMatchObject({
       text: "初始描述",
       asOf: null,
     });
@@ -559,8 +559,8 @@ describe("project", () => {
 
   it("works the same for a relation as for a concept", () => {
     const relation = work.relations.find((item) => item.id === "rel1")!;
-    expect(project(relation, "t1", points)).toEqual({ state: "not-yet" });
-    expect(project(relation, "t4", points)).toMatchObject({
+    expect(project(work, relation, "t1")).toEqual({ state: "not-yet" });
+    expect(project(work, relation, "t4")).toMatchObject({
       text: relation.snapshots.t3,
       asOf: "t3",
     });
@@ -570,18 +570,18 @@ describe("project", () => {
 describe("conceptText", () => {
   it("reads the 初始 description when no time point is selected", () => {
     const concept = work.concepts.find((item) => item.id === "k1")!;
-    expect(conceptText(concept, null, points)).toBe(concept.description);
+    expect(conceptText(work, concept, null)).toBe(concept.description);
   });
 
   it("reads the snapshot saved at that time point", () => {
     const concept = work.concepts.find((item) => item.id === "k1")!;
-    expect(conceptText(concept, "t3", points)).toBe(concept.snapshots.t3);
+    expect(conceptText(work, concept, "t3")).toBe(concept.snapshots.t3);
   });
 
   it("shows the 初始 description rather than nothing for a not-yet concept", () => {
     const concept = work.concepts.find((item) => item.id === "k5")!;
-    expect(project(concept, "t1", points)).toEqual({ state: "not-yet" });
-    expect(conceptText(concept, "t1", points)).toBe(concept.description);
+    expect(project(work, concept, "t1")).toEqual({ state: "not-yet" });
+    expect(conceptText(work, concept, "t1")).toBe(concept.description);
   });
 });
 
@@ -596,59 +596,103 @@ describe("timeTitle", () => {
 });
 
 describe("timeline ordering", () => {
-  it("has exactly one ordering: sequence is unique and total", () => {
-    const sequences = points.map((point: TimePoint) => point.sequence);
-    expect(new Set(sequences).size).toBe(sequences.length);
+  it("reads story order straight off the tree, top to bottom", () => {
+    expect(timePointsOf(work).map((point) => point.id)).toEqual([
+      "t0",
+      "t1",
+      "t2",
+      "t3",
+      "t4",
+      "t5",
+    ]);
   });
 
-  it("keeps every segment a contiguous run inside its parent", () => {
-    work.timeSegments.forEach((segment) => {
-      const range = segmentRange(work, segment)!;
-      expect(range[0]).toBeLessThanOrEqual(range[1]);
-      if (!segment.parentId) return;
-      const parent = work.timeSegments.find(
-        (item) => item.id === segment.parentId,
-      )!;
-      const parentRange = segmentRange(work, parent)!;
-      expect(range[0]).toBeGreaterThanOrEqual(parentRange[0]);
-      expect(range[1]).toBeLessThanOrEqual(parentRange[1]);
-    });
+  it("has exactly one ordering — no stored rank to fall out of sync", () => {
+    const ranks = timePointsOf(work).map((point) => pointRank(work, point.id));
+    expect(ranks).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(work.timeNodes.every((node) => !("sequence" in node))).toBe(true);
   });
 
-  it("holds every point between its endpoints, skipping none", () => {
-    work.timeSegments.forEach((segment) => {
-      const range = segmentRange(work, segment)!;
-      const held = pointsInSegment(work, segment).map((p) => p.sequence);
-      expect(held).toEqual(
-        Array.from({ length: range[1] - range[0] + 1 }, (_, i) => range[0] + i),
-      );
-    });
+  it("puts 初始 before every named point", () => {
+    expect(pointRank(work, null)).toBe(Number.NEGATIVE_INFINITY);
+    expect(pointRank(work, null)).toBeLessThan(pointRank(work, "t0"));
   });
 
-  it("survives an insertion between its endpoints without being edited", () => {
-    // 端点存储的意义：在段中间插入时间点，段本身一个字都不用改。
-    const segment = work.timeSegments.find((item) => item.id === "s2")!;
-    const before = pointsInSegment(work, segment).length;
-    const inserted = scoped({
-      timePoints: [
-        ...work.timePoints.map((point) =>
-          point.sequence >= 3 ? { ...point, sequence: point.sequence + 1 } : point,
-        ),
-        { id: "t-new", title: "暗访", description: "", sequence: 3 },
+  it("treats a point that no longer resolves as earliest rather than guessing", () => {
+    expect(pointRank(work, "t-gone")).toBe(Number.NEGATIVE_INFINITY);
+  });
+
+  it("cannot express a group that skips over a point", () => {
+    // 结构自带的不变式：文件夹装的就是它的子项，摊平后必然挨着。
+    work.timeNodes
+      .filter((node) => node.kind === "folder")
+      .forEach((folder) => {
+        const held = timeNodesInFolder(work, folder.id)
+          .filter((node) => node.kind === "point")
+          .map((node) => pointRank(work, node.id));
+        if (held.length === 0) return;
+        expect(held).toEqual(
+          Array.from({ length: held.length }, (_, i) => held[0] + i),
+        );
+      });
+  });
+
+  it("allows an empty folder to sit in the tree as a placeholder", () => {
+    const empty = work.timeNodes.find((node) => node.id === "sf4")!;
+    expect(empty.kind).toBe("folder");
+    expect(timeNodesInFolder(work, "sf4")).toEqual([]);
+  });
+
+  it("keeps nested folders and points interleaved in one order", () => {
+    const flat = timeOrder(work).flat.map((row) => `${row.depth}:${row.node.id}`);
+    expect(flat).toEqual([
+      "0:sf1",
+      "1:t0",
+      "0:sf2",
+      "1:t1",
+      "1:t2",
+      "1:sf3",
+      "2:t3",
+      "2:t4",
+      "2:t5",
+      "0:sf4",
+    ]);
+  });
+
+  it("appends an orphaned node instead of dropping it from the order", () => {
+    const orphaned = scoped({
+      timeNodes: [
+        ...work.timeNodes,
+        {
+          id: "t-orphan",
+          parentId: "sf-gone",
+          position: 0,
+          kind: "point" as const,
+          title: "孤儿",
+          description: "",
+        },
       ],
     });
-    expect(pointsInSegment(inserted, segment).map((p) => p.id)).toContain(
-      "t-new",
-    );
-    expect(pointsInSegment(inserted, segment)).toHaveLength(before + 1);
+    const ids = timePointsOf(orphaned).map((point) => point.id);
+    expect(ids).toContain("t-orphan");
+    expect(ids.at(-1)).toBe("t-orphan");
   });
 
-  it("refuses to guess a range when an endpoint is gone", () => {
-    const orphaned = scoped({
-      timePoints: work.timePoints.filter((point) => point.id !== "t5"),
+  it("reorders story time when the author moves a folder", () => {
+    // 把「入司之前」挪到最后，三年前就成了最晚的时刻——顺序完全由树给出。
+    const moved = scoped({
+      timeNodes: work.timeNodes.map((node) =>
+        node.id === "sf1" ? { ...node, position: 9 } : node,
+      ),
     });
-    const segment = work.timeSegments.find((item) => item.id === "s2")!;
-    expect(segmentRange(orphaned, segment)).toBeNull();
+    expect(timePointsOf(moved).map((point) => point.id)).toEqual([
+      "t1",
+      "t2",
+      "t3",
+      "t4",
+      "t5",
+      "t0",
+    ]);
   });
 
   it("places the fixture's flashback earlier in story time than in narration", () => {

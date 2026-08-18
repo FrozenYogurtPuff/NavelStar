@@ -8,8 +8,7 @@ import type {
   Surface,
   Tensed,
   TextRef,
-  TimePoint,
-  TimeSegment,
+  TimeNode,
   Work,
   WorldPane,
 } from "./types";
@@ -20,40 +19,105 @@ export function chapterOf(work: Work, id: string): Chapter {
 
 export function timeTitle(work: Work, id: string | null): string {
   if (!id) return "初始";
-  return work.timePoints.find((point) => point.id === id)?.title ?? "未知时点";
+  const found = work.timeNodes.find(
+    (node) => node.id === id && node.kind === "point",
+  );
+  return found?.title ?? "未知时点";
 }
 
-export function pointById(work: Work, id: string): TimePoint | undefined {
-  return work.timePoints.find((point) => point.id === id);
+export function timeNodeById(work: Work, id: string): TimeNode | undefined {
+  return work.timeNodes.find((node) => node.id === id);
+}
+
+// ---------------------------------------------------------------------------
+// Story time order
+// ---------------------------------------------------------------------------
+
+export type TimeOrder = {
+  /** Pre-order traversal including folders — what the timeline page renders. */
+  flat: { node: TimeNode; depth: number }[];
+  /** Points only, in story order. */
+  points: TimeNode[];
+  /** pointId -> index in `points`. */
+  rankOf: Map<string, number>;
+  /** folderId -> inclusive range it occupies in `flat`, itself included. */
+  subtree: Map<string, [number, number]>;
+};
+
+const timeOrderCache = new WeakMap<Work, TimeOrder>();
+
+/**
+ * Flattens the timeline tree in pre-order. That traversal *is* story order —
+ * read the page top to bottom and that is the order events happen in.
+ *
+ * Nodes whose parent is missing, or that sit in a cycle, are appended at the
+ * end rather than dropped, so the order stays total and deterministic. Same
+ * principle as `buildNarrativeOrder` with volume-less chapters.
+ */
+export function buildTimeOrder(work: Work): TimeOrder {
+  const flat: { node: TimeNode; depth: number }[] = [];
+  const points: TimeNode[] = [];
+  const rankOf = new Map<string, number>();
+  const subtree = new Map<string, [number, number]>();
+  const visited = new Set<string>();
+
+  const childrenOfParent = (parentId: string | null) =>
+    work.timeNodes
+      .filter((node) => node.parentId === parentId)
+      .sort((a, b) => a.position - b.position);
+
+  const walk = (node: TimeNode, depth: number) => {
+    if (visited.has(node.id)) return;
+    visited.add(node.id);
+    const start = flat.length;
+    flat.push({ node, depth });
+    if (node.kind === "point") {
+      rankOf.set(node.id, points.length);
+      points.push(node);
+    } else {
+      childrenOfParent(node.id).forEach((child) => walk(child, depth + 1));
+      subtree.set(node.id, [start, flat.length - 1]);
+    }
+  };
+
+  childrenOfParent(null).forEach((node) => walk(node, 0));
+  work.timeNodes
+    .filter((node) => !visited.has(node.id))
+    .forEach((node) => walk(node, 0));
+
+  return { flat, points, rankOf, subtree };
+}
+
+export function timeOrder(work: Work): TimeOrder {
+  const cached = timeOrderCache.get(work);
+  if (cached) return cached;
+  const built = buildTimeOrder(work);
+  timeOrderCache.set(work, built);
+  return built;
+}
+
+/** Time points in story order. Folders are not moments and never appear. */
+export function timePointsOf(work: Work): TimeNode[] {
+  return timeOrder(work).points;
 }
 
 /**
- * The sequence range a segment spans, derived from its endpoints. Returns null
- * when either endpoint is gone — a segment whose bounds no longer exist is not
- * silently widened to something plausible.
+ * How far along the timeline a point sits. 初始 (`null`) is earlier than every
+ * named point; an id that no longer resolves is treated the same way rather
+ * than being placed somewhere plausible.
  */
-export function segmentRange(
-  work: Work,
-  segment: TimeSegment,
-): [number, number] | null {
-  const from = pointById(work, segment.fromPointId);
-  const to = pointById(work, segment.toPointId);
-  if (!from || !to) return null;
-  return [
-    Math.min(from.sequence, to.sequence),
-    Math.max(from.sequence, to.sequence),
-  ];
+export function pointRank(work: Work, id: string | null): number {
+  if (!id) return Number.NEGATIVE_INFINITY;
+  const rank = timeOrder(work).rankOf.get(id);
+  return rank === undefined ? Number.NEGATIVE_INFINITY : rank;
 }
 
-/** Time points a segment contains, in story order. */
-export function pointsInSegment(work: Work, segment: TimeSegment): TimePoint[] {
-  const range = segmentRange(work, segment);
+/** Every node inside a folder, itself excluded, in pre-order. */
+export function timeNodesInFolder(work: Work, folderId: string): TimeNode[] {
+  const order = timeOrder(work);
+  const range = order.subtree.get(folderId);
   if (!range) return [];
-  return work.timePoints
-    .filter(
-      (point) => point.sequence >= range[0] && point.sequence <= range[1],
-    )
-    .sort((a, b) => a.sequence - b.sequence);
+  return order.flat.slice(range[0] + 1, range[1] + 1).map((row) => row.node);
 }
 
 // ---------------------------------------------------------------------------
@@ -426,18 +490,15 @@ export function subtreeTimeRange(
       ]),
   ].filter((id): id is string => Boolean(id));
 
-  const placed = ids
-    .flatMap((id) => {
-      const point = pointById(work, id);
-      return point ? [point] : [];
-    })
-    .sort((a, b) => a.sequence - b.sequence);
+  const placed = [...new Set(ids)]
+    .filter((id) => timeOrder(work).rankOf.has(id))
+    .sort((a, b) => pointRank(work, a) - pointRank(work, b));
 
   if (placed.length === 0) return null;
   return {
     derived: true,
-    from: placed[0].id,
-    to: placed[placed.length - 1].id,
+    from: placed[0],
+    to: placed[placed.length - 1],
   };
 }
 
@@ -548,50 +609,46 @@ export type Projection =
   | { state: "ended" }
   | { state: "active"; text: string; asOf: string | null };
 
-/** 初始 sits before every named time point. */
-function sequenceOf(points: readonly TimePoint[], id: string | null): number {
-  if (!id) return Number.NEGATIVE_INFINITY;
-  const found = points.find((point) => point.id === id);
-  return found ? found.sequence : Number.NEGATIVE_INFINITY;
-}
-
 /**
  * What a tensed card says at a given story time. Shared by concepts and
  * relations — the mechanism exists once, not once per card kind.
+ *
+ * All ordering goes through `pointRank`, so it follows the timeline tree and
+ * there is nothing to keep in sync when the author rearranges it.
  */
 export function project(
+  work: Work,
   card: Tensed,
   timeId: string | null,
-  points: readonly TimePoint[],
 ): Projection {
-  const now = sequenceOf(points, timeId);
-  if (card.existsFrom && now < sequenceOf(points, card.existsFrom)) {
+  const now = pointRank(work, timeId);
+  if (card.existsFrom && now < pointRank(work, card.existsFrom)) {
     return { state: "not-yet" };
   }
-  if (card.existsUntil && now > sequenceOf(points, card.existsUntil)) {
+  if (card.existsUntil && now > pointRank(work, card.existsUntil)) {
     return { state: "ended" };
   }
 
+  const { rankOf } = timeOrder(work);
   const latest = Object.keys(card.snapshots)
-    .flatMap((id) => {
-      const point = points.find((item) => item.id === id);
-      return point && point.sequence <= now ? [point] : [];
-    })
-    .sort((a, b) => a.sequence - b.sequence)
+    // A snapshot keyed on a deleted time point can never be found again. It is
+    // inert rather than an error, so it is skipped instead of throwing.
+    .filter((id) => rankOf.has(id) && rankOf.get(id)! <= now)
+    .sort((a, b) => rankOf.get(a)! - rankOf.get(b)!)
     .pop();
 
   return latest
-    ? { state: "active", text: card.snapshots[latest.id], asOf: latest.id }
+    ? { state: "active", text: card.snapshots[latest], asOf: latest }
     : { state: "active", text: card.description, asOf: null };
 }
 
 /** Convenience for the setting page, which always renders something. */
 export function conceptText(
+  work: Work,
   concept: Concept,
   timeId: string | null,
-  points: readonly TimePoint[],
 ): string {
-  const projected = project(concept, timeId, points);
+  const projected = project(work, concept, timeId);
   return projected.state === "active" ? projected.text : concept.description;
 }
 

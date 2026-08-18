@@ -102,20 +102,25 @@ export const work: Work = {
       text: "",
     },
   ],
-  timePoints: [
-    { id: "t0", title: "三年前", description: "北衙抄档。此时沈砚还不在巡夜司。", sequence: 0 },
-    { id: "t1", title: "入司夜", description: "沈砚第一次值夜。世界按旧例运转。", sequence: 1 },
-    { id: "t2", title: "名册被点", description: "他看见被墨点过的第三十七行，尚不知其人。", sequence: 2 },
-    { id: "t3", title: "青绫抵司", description: "北衙旧纸出现在他手里。界限被第一次试探。", sequence: 3 },
-    { id: "t4", title: "南市火后", description: "火不是意外。信与火指向同一处。", sequence: 4 },
-    { id: "t5", title: "结案前夜", description: "该问的都问过了，只剩谁先开口。", sequence: 5 },
-  ],
-  // 段是轴上一段连续区间，不是自由文件夹：它的位置由所含时间点推出，
-  // 因此全局只有 sequence 一套顺序。管理界面在 P2。
-  timeSegments: [
-    { id: "s1", parentId: null, title: "入司之前", fromPointId: "t0", toPointId: "t0" },
-    { id: "s2", parentId: null, title: "卷一 · 青绫", fromPointId: "t1", toPointId: "t5" },
-    { id: "s3", parentId: "s2", title: "青绫案发", fromPointId: "t3", toPointId: "t5" },
+  // 时间轴是一棵文件夹树，先后就是它摊平的样子——从上往下读即故事顺序。
+  // 一个文件夹装的就是它的子项，因此「分组里的时刻必然挨着」是结构自带的，
+  // 不需要另设规则去校验，也不可能表达出跳着装的分组。
+  timeNodes: [
+    { id: "sf1", parentId: null, position: 0, kind: "folder", title: "入司之前", description: "沈砚还不在巡夜司的那些年。" },
+    { id: "t0", parentId: "sf1", position: 0, kind: "point", title: "三年前", description: "北衙抄档。此时沈砚还不在巡夜司。" },
+
+    { id: "sf2", parentId: null, position: 1, kind: "folder", title: "卷一 · 青绫", description: "从入司到结案前夜。" },
+    { id: "t1", parentId: "sf2", position: 0, kind: "point", title: "入司夜", description: "沈砚第一次值夜。世界按旧例运转。" },
+    { id: "t2", parentId: "sf2", position: 1, kind: "point", title: "名册被点", description: "他看见被墨点过的第三十七行，尚不知其人。" },
+
+    // 文件夹里可以再套文件夹，也可以和时间点交错。
+    { id: "sf3", parentId: "sf2", position: 2, kind: "folder", title: "青绫案发", description: "界限被试探之后的三个时刻。" },
+    { id: "t3", parentId: "sf3", position: 0, kind: "point", title: "青绫抵司", description: "北衙旧纸出现在他手里。界限被第一次试探。" },
+    { id: "t4", parentId: "sf3", position: 1, kind: "point", title: "南市火后", description: "火不是意外。信与火指向同一处。" },
+    { id: "t5", parentId: "sf3", position: 2, kind: "point", title: "结案前夜", description: "该问的都问过了，只剩谁先开口。" },
+
+    // 空文件夹：先占位，之后再往里拖。区间存储做不到这一点。
+    { id: "sf4", parentId: null, position: 2, kind: "folder", title: "卷二 · 未名", description: "还没想好。" },
   ],
   lines: [
     { id: "l1", title: "主线", color: "#b45309" },
