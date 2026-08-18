@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 5
+- **Total Sessions**: 6
 - **Last Active**: 2026-08-18
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~366 | Active |
+| `journal-1.md` | ~456 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 6 | 2026-08-18 | 时序图：叙述顺序对照故事时间 | `dfbc54e`, `fc49363`, `b3df30d`, `7ce34dc`, `7f0a1be`, `b87ea74` | `main` |
 | 5 | 2026-08-18 | 时间轴改为文件夹树，并建成时间轴页 | `2a11983`, `d87129f`, `f906b6d`, `c7f6c47`, `dff02de`, `89b8f8a`, `c58efe5`, `d6a6a84`, `e65b376`, `6d918ec`, `8c71d7b`, `5fe27f9` | `main` |
 | 4 | 2026-08-17 | 当前故事时间五层推导，并拆分时间轴任务 | `cce02a5`, `b6eed24`, `4803f47`, `6a16c4d`, `758b5e8` | `main` |
 | 3 | 2026-08-15 | Complete outline drilldown workbench | `f807b9c` | `main` |
