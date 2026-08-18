@@ -1,1 +1,4 @@
-{"_example": "Fill with {\"file\": \"<path>\", \"reason\": \"<why>\"}. Put spec/research files only — no code paths. Run `python3 .trellis/scripts/get_context.py --mode packages` to list available specs. Delete this line once real entries are added."}
+{"file": ".trellis/tasks/08-15-story-structure-unification/design.md", "reason": "第 2 节是时间轴的共享合同：TimeNode 树、timeOrder/pointRank、folder 不可选、删文件夹只解散"}
+{"file": ".trellis/tasks/08-15-story-structure-unification/prd.md", "reason": "产品决策，尤其「时间轴是文件夹树、先后即摊平顺序」与「不写少建时间点的引导文案」"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "测试约定：测试文件同目录、test:run 属验证命令集、fixture 保持自洽而坏状态按测试注入、按可及名查询"}
+{"file": ".trellis/spec/frontend/type-safety.md", "reason": "派生值不落库、位置比较只经统一入口的既有约定"}

@@ -89,66 +89,78 @@ function spanCovers(work: Work, span: NarrativeSpan, point: NarrativePoint): boo
 
 ## 2 · 时间轴
 
-### 类型
+### 时间轴是一棵树，顺序就是这棵树摊平的样子
 
 ```ts
-type TimePoint = {
+type TimeNode = {
   id: string;
+  parentId: string | null;     // null = 顶层
+  position: number;            // 同级顺序
+  kind: "point" | "folder";    // point = 一个时刻；folder = 一段时间
   title: string;
   description: string;
-  sequence: number;            // 唯一顺序，即故事先后
-};
-
-type TimeSegment = {           // UI 文案：段 / 时代
-  id: string;
-  parentId: string | null;     // 可嵌套
-  title: string;
-  fromPointId: string;         // 闭区间的两个端点，按引用而不是按值
-  toPointId: string;
 };
 ```
 
-### 段按端点存，不按 sequence 值存
-
-段记住的是「从哪个时间点到哪个时间点」，区间由端点的 `sequence` 推出：
+`Work` 只持有 `timeNodes: TimeNode[]`。**没有 `sequence` 字段**：故事先后由这棵树的先序遍历给出。
 
 ```ts
-function segmentRange(work: Work, segment: TimeSegment): [number, number] | null
-function pointsInSegment(work: Work, segment: TimeSegment): TimePoint[]
+function timeOrder(work: Work): {
+  flat: TimeNode[];                    // 先序遍历，含 folder，供渲染
+  points: TimeNode[];                  // 只含 point，按故事先后
+  rankOf: Map<string, number>;         // pointId -> 在 points 中的下标
+  subtree: Map<string, [number, number]>;  // folderId -> 它在 flat 中的闭区间
+}
+function pointRank(work: Work, timePointId: string | null): number  // null = -Infinity
 ```
 
-端点失效时 `segmentRange` 返回 `null`，不把区间悄悄放宽成看似合理的范围。
+与叙述侧完全同构：`narrativeOrder` 把 `卷 → 章 → 节拍` 摊平成线性位置，`timeOrder` 把 `文件夹 → 时间点` 摊平成线性先后。两边共用同一套「摊平 + 缓存 + 比较」写法。
 
-**理由**：`sequence` 会因插入而整体重排。若段存 `fromSequence/toSequence`，每插入一个时间点就要同步所有段（含嵌套子段）的两个数字，漏改即错位，且要构造「嵌套段 + 中间插入」才能触发，测试容易漏。
+### 为什么用树，而不是「扁平列表 + 区间」
 
-按端点存之后：
+先前的方案把段存成一段区间（先按 `sequence` 值，后改按端点），需要一条不变式来保证「段是连续的」，并要写代码校验它。
 
-| 操作 | 段需要做什么 |
+改成树之后，**这条不变式变成结构上不可能违反**：一个文件夹装的就是它的子项，摊平后必然挨着。作者无法表达出「装着 t1、t9、t17 但跳过中间」的分组，因为没有语法可以写出它。
+
+| | 扁平列表 + 区间 | 树 |
+| --- | --- | --- |
+| 「段必须连续」 | 需要校验 | 结构自带，无从违反 |
+| 空文件夹 | 不可能存在（没有点就没有区间） | 允许，可先占位再往里填 |
+| 建立方式 | 需要「选中一段连续的时间点」这种新交互 | 新建 + 拖入，与文件管理器一致 |
+| 顺序数量 | 一套（`sequence`） | 一套（树的先序） |
+| 同级段重叠 | 需要校验 | 结构上不可能 |
+
+### folder / leaf 在这里成立，在计划树上不成立
+
+故事计划里废掉了 folder / leaf 的区分，理由是「第二幕」本身就是一条安排、同时还能继续拆，强行让它变成空壳是模型迁就实现。
+
+时间轴上这个区分是对的，因为两者语义不同：
+
+| 对象 | 是什么 |
 | --- | --- |
-| 在段中间插入时间点 | **什么都不用做**，新点的 `sequence` 落在两端之间即自动属于该段 |
-| 拖动时间点进出段 | **什么都不用做**，归属随新 `sequence` 自动得出 |
-| 删除段的端点 | 端点收缩到段内相邻的时间点 |
-| 删除段内最后一个时间点 | 该段一并删除（空段不存在） |
+| 计划节点「第二幕」 | 一条安排，**并且**能拆成子线 |
+| 时间文件夹「卷一 · 青绫」 | **一段时间**，它不是一个时刻 |
 
-代价只有最后两条，且都集中在删除路径一处。
+设定与关系的快照只能挂在一个时刻上。文件夹不能被选作对应时间——这不别扭，因为它本来就不是时刻。
+
+同一种形式在两处一对一错，取决于对象本身的语义，不是前后矛盾。
 
 ### 不变式
 
-- **只有一套顺序。**`sequence` 同时是显示顺序与故事顺序。不存在第二个 `position`。
-- 段是**连续区间**：段覆盖 `[fromPointId.sequence, toPointId.sequence]` 之间的全部时间点，不得跳过其中任何一个。
-- 段的两个端点必须指向存在的时间点；不存在空段。
-- 同级段之间不重叠；子段区间必须完全落在父段区间内。
-- 段**不是**可选的时间引用。所有 selector 只提供「初始」与时间点。
-- 段由「选中一段连续的时间点 → 归为一段」产生，不提供「先建空段再往里拖」的路径——前者天然满足连续性不变式。
-
-系统首项「初始」是合成值（`timePointId === null`），不属于任何段，不可删除，逻辑上早于全部时间点。
+- **只有一套顺序**：树的先序遍历。不存在第二个排序字段。
+- `position` 在同一 `parentId` 分组内唯一且连续。
+- `kind: "folder"` 的节点**不可**被任何时间选择器选中；所有 selector 只提供「初始」与 `kind: "point"`。
+- 允许空文件夹。
+- 文件夹可以嵌套文件夹与时间点，二者可交错。
+- 删除文件夹默认**只解散分组**：子项升到上一层的原位置，时间点及其快照、引用一律不动。连同内容一起删除是另一个明确入口，须列出影响面。
+- 系统首项「初始」是合成值（`timePointId === null`），不在树中，不可删除，`pointRank` 为 `-Infinity`。
 
 ### 派生量
 
 | 派生量 | 用途 |
 | --- | --- |
-| 时间点引用计数 | `{ nodes, textRefs, conceptSnapshots, relationSnapshots }`，用于列表徽章与「无引用」筛选 |
-| 段的区间标签 | 由 `fromPointId`/`toPointId` 对应的时间点标题生成 |
+| 时间点引用计数 | `{ nodes, textRefs, chapters, conceptSnapshots, relationSnapshots }`，用于列表徽章与「无引用」筛选 |
+| 文件夹的区间标签 | 由子树中首尾两个时间点的标题生成 |
 
 ## 3 · 当前故事时间推导
 
@@ -201,13 +213,13 @@ type Relation = { id; aId; bId; type; directed: boolean } & Tensed;
 概念与关系**共用同一套时态机制**，投影函数只写一份：
 
 ```ts
-function project(card: Tensed, timeId: string | null, points: TimePoint[]):
-  | { state: "not-yet" }        // timeId < existsFrom
-  | { state: "ended" }          // timeId > existsUntil
+function project(work: Work, card: Tensed, timeId: string | null):
+  | { state: "not-yet" }        // timeId 早于 existsFrom
+  | { state: "ended" }          // timeId 晚于 existsUntil
   | { state: "active"; text: string; asOf: string | null }
 ```
 
-`active` 时取 `sequence ≤ 当前` 的最近一份快照，没有则用初始描述；`asOf` 是该快照所属时间点，用于注入前缀。
+先后一律用 `pointRank(work, id)` 比较，不再读 `sequence` 字段。`active` 时取 rank 不晚于当前的最近一份快照，没有则用初始描述；`asOf` 是该快照所属时间点，用于注入前缀。
 
 约定：**「初始」（`timeId === null`）早于一切具名时间点**，因此 `existsFrom` 非空的卡在初始下判为 `not-yet`。指向已删除时间点的快照被忽略而不是报错——时间点删除会连带清快照，孤儿快照只可能是脏数据。
 
@@ -235,12 +247,13 @@ function project(card: Tensed, timeId: string | null, points: TimePoint[]):
 | 时刻（节点字段） | 对应时间 | 用户可见文案。节点有 ≥2 处对应正文时，节点级字段显示为「默认对应时间」 |
 | `chapterIds: string[]` | `textRefs: TextRef[]` | 模型迁移，无向后兼容包袱（仍是 fixture 阶段） |
 | `PlanLine` | `StoryLine` | 类型名统一，避免与「计划节点」混读 |
+| `TimePoint` + `TimeSegment` + `sequence` | `TimeNode`（`kind: point / folder`）+ 树的先序 | 段改成文件夹树后，「连续」由结构保证而非校验保证；`sequence` 随之取消 |
 
-fixture 保留现有 id（`t1`–`t4`、`n1`–`n5`、`c1`–`c4`、`b1`–`b6`），新增 `sequence`、`position`、段与 `TextRef` id。
+fixture 保留现有 id（`t0`–`t5`、`n1`–`n8`、`c1`–`c8`、`b1`–`b6`），新增 `position`、文件夹与 `TextRef` id。
 
 ## 7 · 验证策略
 
 - 类型层面：`PlanNode` 无判别字段后，folder 相关的防御性分支应在编译期全部消失。
 - `narrativeIndex` 与 `currentStoryTime` 应可脱离 UI 单独验证（含冲突分支与 `carried` 分支）。
-- 时间轴需要一份 200+ 时间点的压力 fixture，验证折叠、筛选与滚动。
+- 时间轴需要一份 200+ 时间点的压力 fixture（单独存放，经 `?fixture=stress` 载入，不污染主 fixture），验证折叠、筛选与滚动。
 - 时序图两种模式各需一份含倒叙与多处对应的 fixture。

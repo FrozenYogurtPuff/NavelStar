@@ -3,7 +3,7 @@
   "name": "timeline-segments-page",
   "title": "时间轴页与分段",
   "description": "P2b：时间轴页、连续区间分段、就地筛选、引用计数、删除影响面、创建入口下沉。",
-  "status": "planning",
+  "status": "in_progress",
   "dev_type": null,
   "scope": null,
   "package": null,
