@@ -285,6 +285,26 @@ describe("timeline dragging", () => {
     expect(highlighted()).toEqual(["结案前夜"]);
   });
 
+  it("pins the drag ghost to one row, then takes the clone away", async () => {
+    openTimeline();
+    const setDragImage = vi.fn();
+    const source = listRow(/名册被点/);
+
+    fireEvent.dragStart(source, {
+      dataTransfer: { ...transfer(), setDragImage },
+    });
+
+    // 不交代的话浏览器自己挑快照,在密集列表里会把邻居一起框进去。
+    expect(setDragImage).toHaveBeenCalledTimes(1);
+    const ghost = setDragImage.mock.calls[0][0] as HTMLElement;
+    expect(ghost).not.toBe(source);
+    expect(ghost.textContent).toContain("名册被点");
+    expect(document.body.contains(ghost)).toBe(true);
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(document.body.contains(ghost)).toBe(false);
+  });
+
   it("still refuses a moment dropped on its own row", () => {
     openTimeline();
     const before = listOrder();

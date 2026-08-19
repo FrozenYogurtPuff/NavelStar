@@ -35,6 +35,39 @@ type DropTarget =
   | { kind: "end" };
 
 /**
+ * Makes the drag ghost exactly the row being dragged.
+ *
+ * Left to itself the browser decides what to snapshot, and in a dense list it
+ * took in several neighbouring rows — the author saw a smear of five rows
+ * trailing the pointer. A detached clone is used rather than the live row
+ * because the row is about to be dimmed to show it is in flight, and the
+ * snapshot must not catch that.
+ *
+ * The clone is removed on the next tick: the browser only needs it long enough
+ * to take the picture, and it must never be visible or focusable.
+ */
+function pinGhostToRow(event: React.DragEvent) {
+  if (typeof event.dataTransfer.setDragImage !== "function") return;
+  const row = event.currentTarget;
+  const box = row.getBoundingClientRect();
+  const ghost = row.cloneNode(true) as HTMLElement;
+  ghost.style.position = "fixed";
+  ghost.style.top = "-9999px";
+  ghost.style.left = "-9999px";
+  ghost.style.width = `${box.width}px`;
+  ghost.style.opacity = "1";
+  ghost.style.backgroundColor = "#fffdf9";
+  ghost.setAttribute("aria-hidden", "true");
+  document.body.appendChild(ghost);
+  event.dataTransfer.setDragImage(
+    ghost,
+    event.clientX - box.left,
+    event.clientY - box.top,
+  );
+  window.setTimeout(() => ghost.remove(), 0);
+}
+
+/**
  * Which half of a row the pointer is in. Exported so it can be tested at all:
  * jsdom has no `DragEvent`, so Testing Library falls back to a plain `Event`
  * and drops `clientY` — a component test cannot reach this decision.
@@ -151,6 +184,7 @@ function TimelineList({
     onDragStart: (event: React.DragEvent) => {
       event.dataTransfer.effectAllowed = "move";
       event.dataTransfer.setData("text/plain", node.id);
+      pinGhostToRow(event);
       setDragging(node.id);
     },
     onDragEnd: endDrag,

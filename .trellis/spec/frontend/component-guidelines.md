@@ -159,6 +159,25 @@ Two things worth carrying:
 - **When a drag "springs back", suspect a missing `preventDefault` before
   suspecting the model.** The move logic here was correct the whole time.
 
+### Set the drag image; do not let the browser choose
+
+With no `setDragImage` call the browser snapshots whatever it decides the drag
+source amounts to. In the dense timeline list that came out as roughly five
+rows smeared behind the pointer instead of the one being dragged. There is no
+API to read back what it picked, so the fix is not to leave it to chance.
+
+Both panes now say what the ghost is, for different reasons:
+
+- The outline pane hands over a detached transparent 1×1 element, killing the
+  ghost entirely, because it draws its own floating card from `dragPreview`.
+- The timeline hands over a **detached clone of the row**, so the ghost is
+  exactly that row, anchored at the point it was grabbed.
+
+Clone rather than pass the live element: the row is about to be dimmed to show
+it is in flight, and the snapshot must not catch that. Append the clone off
+screen, pass it, and remove it on the next tick — the browser only needs it
+long enough to take the picture, and it must never be visible or focusable.
+
 ### A list that reorders under the pointer cannot use CSS `:hover`
 
 A drop rearranges rows without the mouse moving. The browser then reapplies
@@ -340,3 +359,4 @@ and **character count is not width in a Chinese interface.**
 - Adding more context to a view without making each unit of it smaller, turning "keep it all" into "scroll past it all".
 - Leaving a row of a drag-reorderable list with no `onDragOver`, so the drop is refused and the drag silently springs back.
 - Using CSS `:hover` in a list that reorders under a stationary pointer.
+- Leaving the drag ghost to the browser, which in a dense list snapshots more than the row you grabbed.
