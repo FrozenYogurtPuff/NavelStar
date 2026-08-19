@@ -63,6 +63,51 @@ describe("outline drilldown editing", () => {
     ).toHaveTextContent("↓");
   });
 
+  it("keeps every layer drilled through, not only the one just above", () => {
+    openPlan();
+    fireEvent.click(screen.getByRole("button", { name: "下钻到沈砚入巡夜司" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "下钻到名册第三十七行" }),
+    );
+
+    const above = screen.getAllByTestId("ancestor-layer");
+    expect(above).toHaveLength(2);
+    expect(above[0]).toHaveTextContent("主线 · 根层");
+    expect(above[1]).toHaveTextContent("沈砚入巡夜司的拆解");
+    // 最深的那一层不在参考层里,它是可编辑的那一层。
+    expect(screen.getByText("名册第三十七行的拆解")).toBeInTheDocument();
+  });
+
+  it("shows nothing above the root layer, having come from nowhere", () => {
+    openPlan();
+    expect(screen.queryAllByTestId("ancestor-layer")).toHaveLength(0);
+  });
+
+  it("leaves every layer above read-only", () => {
+    openPlan();
+    fireEvent.click(screen.getByRole("button", { name: "下钻到沈砚入巡夜司" }));
+
+    const above = screen.getAllByTestId("ancestor-layer")[0];
+    expect(
+      within(above).queryByRole("button", { name: /插入节点/ }),
+    ).toBeNull();
+    expect(within(above).queryByRole("button", { name: /^删除/ })).toBeNull();
+  });
+
+  it("goes back up by clicking a card two layers above", () => {
+    openPlan();
+    fireEvent.click(screen.getByRole("button", { name: "下钻到沈砚入巡夜司" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "下钻到名册第三十七行" }),
+    );
+
+    const root = screen.getAllByTestId("ancestor-layer")[0];
+    fireEvent.click(within(root).getByText("青绫私信"));
+
+    expect(screen.queryAllByTestId("ancestor-layer")).toHaveLength(0);
+    expect(screen.getByLabelText("节点标题")).toHaveValue("青绫私信");
+  });
+
   it("names a drilled layer after the parent node's breakdown", () => {
     openPlan();
 

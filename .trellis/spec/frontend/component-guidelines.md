@@ -110,6 +110,25 @@ Two things follow:
   shouting. The caret is 12px against 13px text: the shape does the work the
   size was being asked to do.
 
+## Keeping a path on screen means making each step of it cheap
+
+The outline pane drills into a node by replacing the layer, and it used to keep
+exactly one row of context: the row the focused node sits in. From 1.1.1 you
+could no longer see that you came in through 1, and the breadcrumb alone does
+not show the siblings you passed.
+
+Every layer drilled through is now kept, root-most first. That only works
+because the reference cards were cut down at the same time: they carry the
+number, the title, and the way back, and drop the body text and the time/text
+metadata. A full card is 214px tall — four of those above the layer you are
+actually editing is a wall of text nobody reads. The compact one is ~120px, and
+the detail panel is one click away for everything left out.
+
+**The general point: showing more context is only an improvement if each unit
+of context gets cheaper at the same time.** Otherwise "keep it all" turns into
+"scroll past it all". Editing stays on the deepest layer alone; the rows above
+are for orientation and for getting back, and say so.
+
 ## Indentation only reads if the rows share a left edge
 
 The chart's vertical axis was right-aligned, so every label's *end* lined up
@@ -249,3 +268,4 @@ and **character count is not width in a Chinese interface.**
 - Mirroring another pane's selection in a figure that has no other notion of selection.
 - Putting a caret and its title in two separate buttons, giving one action two targets and two identical names.
 - Making a foldable item's title do something other than fold it, so the row's two halves disagree.
+- Adding more context to a view without making each unit of it smaller, turning "keep it all" into "scroll past it all".

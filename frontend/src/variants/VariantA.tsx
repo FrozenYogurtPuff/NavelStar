@@ -170,6 +170,36 @@ function PlanBreadcrumb({
   );
 }
 
+/**
+ * Every layer the author drilled through on the way here, root-most first,
+ * each paired with the card they opened to reach the next one.
+ *
+ * The current layer is not in this list: it is the one that can be edited, and
+ * it is rendered on its own. These are kept only so the path down stays on
+ * screen — showing one ancestor row meant that from 1.1.1 you could no longer
+ * see that you came in through 1.
+ */
+function ancestorLayers(
+  currentWork: Work,
+  focusNode: PlanNode | undefined,
+  lineId: string,
+): { id: string; title: string; nodes: PlanNode[] }[] {
+  if (!focusNode) return [];
+  const lineTitle =
+    currentWork.lines.find((line) => line.id === lineId)?.title ?? "故事线";
+  const path = [...ancestorsOf(currentWork, focusNode).reverse(), focusNode];
+  return path.map((node, index) => {
+    const above = path[index - 1];
+    return {
+      id: node.id,
+      title: above ? `${above.title}的拆解` : `${lineTitle} · 根层`,
+      nodes: above
+        ? childrenOf(currentWork, above)
+        : rootNodesOf(currentWork, focusNode.lineId),
+    };
+  });
+}
+
 function InsertSlot({
   position,
   active,
@@ -228,8 +258,12 @@ function NodeCard({
 }) {
   const hasChildren = childrenOf(currentWork, node).length > 0;
   const owner = context && ownerId === node.id;
+  // A reference card carries only what you navigate by — number, title, and the
+  // way back. Every layer above stays on screen now, so at four levels deep the
+  // full card would be a wall of text nobody is reading. The details are one
+  // click away in the panel.
   return (
-    <article onClick={onSelect} className={`group relative flex ${context ? "w-[196px] min-w-[196px]" : "w-[220px] min-w-[220px]"} min-h-[214px] flex-none cursor-pointer flex-col rounded-[20px] border bg-[#fffdf9] p-4 shadow-[0_5px_18px_rgba(73,58,43,0.06)] transition ${selected ? "border-[#c99745] bg-[#fffaf0] shadow-[0_9px_24px_rgba(142,100,35,0.14)] ring-2 ring-[#e6c98e]/35" : "border-[#e4ddd5] hover:border-[#cbbcae] hover:shadow-[0_8px_22px_rgba(73,58,43,0.1)]"} ${context ? "scale-[.96] opacity-85" : ""} ${dragging ? "scale-[.98] opacity-60 ring-2 ring-[#d5a35c]/45" : ""}`}>
+    <article onClick={onSelect} className={`group relative flex ${context ? "w-[176px] min-w-[176px] p-3" : "min-h-[214px] w-[220px] min-w-[220px] p-4"} flex-none cursor-pointer flex-col rounded-[20px] border bg-[#fffdf9] shadow-[0_5px_18px_rgba(73,58,43,0.06)] transition ${selected ? "border-[#c99745] bg-[#fffaf0] shadow-[0_9px_24px_rgba(142,100,35,0.14)] ring-2 ring-[#e6c98e]/35" : "border-[#e4ddd5] hover:border-[#cbbcae] hover:shadow-[0_8px_22px_rgba(73,58,43,0.1)]"} ${context ? "scale-[.96] opacity-85" : ""} ${dragging ? "scale-[.98] opacity-60 ring-2 ring-[#d5a35c]/45" : ""}`}>
       {!context && onDelete && <button type="button" aria-label={`删除节点：${node.title}`} onClick={(event) => { event.stopPropagation(); onDelete(); }} className="absolute right-3 top-3 z-10 text-lg leading-none text-[#a79b90] opacity-0 transition hover:text-[#5f554c] focus-visible:opacity-100 group-hover:opacity-100">×</button>}
       <div className="flex items-start gap-2 pr-6">
         {!context && <span role="button" tabIndex={0} draggable onDragStart={(event) => {
@@ -251,14 +285,14 @@ function NodeCard({
         <button type="button" onClick={onSelect} className="min-w-0 flex-1 text-left">
           <span className="block text-[12px] font-semibold tracking-[0.08em] text-[#a29487]">{nodeNumber(currentWork, node.id)}</span>
           <span className="mt-1 block line-clamp-2 text-[16px] font-medium leading-5 text-[#403a35]">{node.title}</span>
-          <span className="mt-1 block line-clamp-3 text-[12px] leading-4 text-[#988c81]">{node.body || "未写正文"}</span>
+          {!context && <span className="mt-1 block line-clamp-3 text-[12px] leading-4 text-[#988c81]">{node.body || "未写正文"}</span>}
         </button>
       </div>
-      <div className="mt-3 flex items-center gap-2 text-[12px] text-[#a0958a]">
+      {!context && <div className="mt-3 flex items-center gap-2 text-[12px] text-[#a0958a]">
         <Tag tone="paper" className={derivedTimeRange(currentWork, node.id)?.derived ? "opacity-55" : ""}>{outlineTimeLabel(currentWork, node)}</Tag>
         <span className={derivedTextRefs(currentWork, node.id).derived ? "opacity-55" : ""}>{derivedTextRefs(currentWork, node.id).spans.length > 0 ? derivedTextRefs(currentWork, node.id).spans.map((span) => spanLabel(currentWork, span)).join("、") : "尚未对应正文"}</span>
-      </div>
-      <button type="button" aria-label={owner ? `回到${node.title}所在层` : hasChildren ? `下钻到${node.title}` : `为${node.title}添加子节点`} onClick={(event) => { event.stopPropagation(); onDrill(); }} className={`mx-auto mt-auto grid h-7 w-9 place-items-center rounded-full border text-[17px] transition ${owner ? "border-[#b87819] bg-[#fff0c8] text-[#9a5a00]" : "border-[#ded2c5] bg-white text-[#a0958a] hover:border-[#b87819] hover:bg-[#fff7e8] hover:text-[#9a5a00]"}`}>{owner ? "↑" : hasChildren ? "↓" : "+"}</button>
+      </div>}
+      <button type="button" aria-label={owner ? `回到${node.title}所在层` : hasChildren ? `下钻到${node.title}` : `为${node.title}添加子节点`} onClick={(event) => { event.stopPropagation(); onDrill(); }} className={`mx-auto grid h-7 w-9 place-items-center rounded-full border text-[17px] transition ${context ? "mt-2" : "mt-auto"} ${owner ? "border-[#b87819] bg-[#fff0c8] text-[#9a5a00]" : "border-[#ded2c5] bg-white text-[#a0958a] hover:border-[#b87819] hover:bg-[#fff7e8] hover:text-[#9a5a00]"}`}>{owner ? "↑" : hasChildren ? "↓" : "+"}</button>
     </article>
   );
 }
@@ -446,7 +480,7 @@ function PlanWorkbench() {
   const focusNode = session.planFocusId ? nodeById(currentWork, session.planFocusId) : undefined;
   const activeLineId = focusNode?.lineId ?? lineFilter;
   const currentNodes = focusNode ? childrenOf(currentWork, focusNode) : rootNodesOf(currentWork, activeLineId);
-  const parentNodes = focusNode ? (focusNode.parentId ? childrenOf(currentWork, nodeById(currentWork, focusNode.parentId)!) : rootNodesOf(currentWork, focusNode.lineId)) : [];
+  const layers = ancestorLayers(currentWork, focusNode, activeLineId);
   const selectedNode = nodeById(currentWork, session.nodeId ?? "") ?? currentNodes[0] ?? focusNode;
   const confirmDelete = (node: PlanNode) => {
     if (window.confirm(`删除「${node.title}」及其全部子节点？`)) session.deletePlanNode(node.id);
@@ -483,8 +517,8 @@ function PlanWorkbench() {
   return (
     <>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#f7f3ee]"><PlanHeader />{session.planPane === "timeline" ? <TimelineSurface /> : session.planPane === "chronology" ? <ChronologySurface /> : <><div className="grid min-h-0 flex-1 grid-cols-[272px_minmax(420px,1fr)_348px] overflow-x-auto">
-      <aside className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 py-5"><div className="mb-4 flex flex-wrap items-center gap-2"><Kicker className="mr-1 text-[#a0958a]">线</Kicker>{currentWork.lines.map((line) => <button key={line.id} type="button" onClick={() => { setLineFilter(line.id); session.setLineId(line.id); session.setPlanFocus(null); session.setNodeId(rootNodesOf(currentWork, line.id)[0]?.id ?? null); }} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition ${activeLineId === line.id ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]"}`}><span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: line.color }} />{line.title}</button>)}</div><div className="mb-5 rounded-2xl border border-[#e4ddd5] bg-[#fffdf9]/80 px-3.5 py-3 text-[12px] leading-5 text-[#80756b] shadow-[0_3px_12px_rgba(73,58,43,0.03)]">当前层在线上编辑；parent 层只用于参考和导航。</div>{currentWork.lines.map((line) => <section key={line.id} className="mb-7"><div className="mb-2.5 flex items-center gap-2 px-1 text-[13px] font-semibold text-[#504840]"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: line.color }} />{line.title}<span className="text-[11px] font-normal text-[#aaa095]">{currentWork.nodes.filter((node) => node.lineId === line.id).length}</span></div>{rootNodesOf(currentWork, line.id).map((node) => <NodeTree key={node.id} node={node} onSelect={selectFromTree} />)}</section>)}</aside>
-      <main className="min-h-0 min-w-0 overflow-y-auto border-r border-[#e0d7ce] bg-[#f8f5f0] px-6 py-5"><PlanBreadcrumb currentWork={currentWork} lineId={activeLineId} focusNode={focusNode} onLine={() => goToLayer()} onNode={(node) => goToLayer(node)} />{focusNode && <div className="mb-4 rounded-2xl border border-[#e6ddd3] bg-[#f1ece6] p-4 shadow-[0_3px_12px_rgba(73,58,43,0.03)]"><div className="mb-3 flex items-center justify-between text-[12px] font-semibold tracking-[0.08em] text-[#9b8e82]">PARENT · 参考与导航<span className="rounded-full bg-[#e8e0d7] px-2 py-1 font-normal tracking-normal text-[#a29589]">不可插入 · 不可拖拽</span></div><NodeChain currentWork={currentWork} nodes={parentNodes} context ownerId={focusNode.id} selectedId={focusNode.id} onSelect={(node) => goToLayer(node)} onDrill={(node) => { if (node.id === focusNode.id) goToLayer(node); else session.ensureChildAndDrill(node.id); }} /></div>}<section className="rounded-2xl border border-[#e5ddd4] bg-[#fffdf9] p-4 shadow-[0_5px_18px_rgba(73,58,43,0.05)]"><div className="mb-2 flex items-end justify-between"><div><Kicker className="text-[#a0958a]">当前层</Kicker><div className="mt-1 text-[14px] font-medium text-[#4f4842]">{focusNode ? `${focusNode.title}的拆解` : `${currentWork.lines.find((line) => line.id === activeLineId)?.title ?? "故事线"} · 根层`}</div></div><div className="rounded-full bg-[#f3eee7] px-2.5 py-1 text-[12px] text-[#aa9e93]">{currentNodes.length} 个节点</div></div><NodeChain currentWork={currentWork} nodes={currentNodes} selectedId={session.nodeId} onSelect={selectNode} onDrill={drill} onDelete={confirmDelete} onInsert={insert} draggingId={draggingId} dragSlot={dragSlot} onDragSlot={setDragSlot} onDrop={handleDrop} onDragStart={(node) => { setDraggingId(node.id); setDragSlot(null); }} onDragEnd={() => { setDraggingId(null); setDragSlot(null); setDragPreview(null); }} /></section></main>
+      <aside className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 py-5"><div className="mb-4 flex flex-wrap items-center gap-2"><Kicker className="mr-1 text-[#a0958a]">线</Kicker>{currentWork.lines.map((line) => <button key={line.id} type="button" onClick={() => { setLineFilter(line.id); session.setLineId(line.id); session.setPlanFocus(null); session.setNodeId(rootNodesOf(currentWork, line.id)[0]?.id ?? null); }} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition ${activeLineId === line.id ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]"}`}><span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: line.color }} />{line.title}</button>)}</div><div className="mb-5 rounded-2xl border border-[#e4ddd5] bg-[#fffdf9]/80 px-3.5 py-3 text-[12px] leading-5 text-[#80756b] shadow-[0_3px_12px_rgba(73,58,43,0.03)]">最深的一层在线上编辑；上面每一层都留着，只用于参考和导航。</div>{currentWork.lines.map((line) => <section key={line.id} className="mb-7"><div className="mb-2.5 flex items-center gap-2 px-1 text-[13px] font-semibold text-[#504840]"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: line.color }} />{line.title}<span className="text-[11px] font-normal text-[#aaa095]">{currentWork.nodes.filter((node) => node.lineId === line.id).length}</span></div>{rootNodesOf(currentWork, line.id).map((node) => <NodeTree key={node.id} node={node} onSelect={selectFromTree} />)}</section>)}</aside>
+      <main className="min-h-0 min-w-0 overflow-y-auto border-r border-[#e0d7ce] bg-[#f8f5f0] px-6 py-5"><PlanBreadcrumb currentWork={currentWork} lineId={activeLineId} focusNode={focusNode} onLine={() => goToLayer()} onNode={(node) => goToLayer(node)} />{layers.map((layer) => <div key={layer.id} data-testid="ancestor-layer" className="mb-3 rounded-2xl border border-[#e6ddd3] bg-[#f1ece6] px-4 pb-1 pt-3 shadow-[0_3px_12px_rgba(73,58,43,0.03)]"><div className="flex items-center justify-between"><div className="text-[13px] text-[#8a7f74]">{layer.title}</div><span className="rounded-full bg-[#e8e0d7] px-2 py-1 text-[11px] text-[#a29589]">参考与导航</span></div><NodeChain currentWork={currentWork} nodes={layer.nodes} context ownerId={layer.id} selectedId={layer.id} onSelect={(node) => goToLayer(node)} onDrill={(node) => { if (node.id === layer.id) goToLayer(node); else session.ensureChildAndDrill(node.id); }} /></div>)}<section className="rounded-2xl border border-[#e5ddd4] bg-[#fffdf9] p-4 shadow-[0_5px_18px_rgba(73,58,43,0.05)]"><div className="mb-2 flex items-end justify-between"><div><Kicker className="text-[#a0958a]">当前层</Kicker><div className="mt-1 text-[14px] font-medium text-[#4f4842]">{focusNode ? `${focusNode.title}的拆解` : `${currentWork.lines.find((line) => line.id === activeLineId)?.title ?? "故事线"} · 根层`}</div></div><div className="rounded-full bg-[#f3eee7] px-2.5 py-1 text-[12px] text-[#aa9e93]">{currentNodes.length} 个节点</div></div><NodeChain currentWork={currentWork} nodes={currentNodes} selectedId={session.nodeId} onSelect={selectNode} onDrill={drill} onDelete={confirmDelete} onInsert={insert} draggingId={draggingId} dragSlot={dragSlot} onDragSlot={setDragSlot} onDrop={handleDrop} onDragStart={(node) => { setDraggingId(node.id); setDragSlot(null); }} onDragEnd={() => { setDraggingId(null); setDragSlot(null); setDragPreview(null); }} /></section></main>
       <div className="min-h-0 overflow-y-auto bg-[#f3eee8] px-5 py-5">{selectedNode ? <PlanDetails currentWork={currentWork} node={selectedNode} onDelete={confirmDelete} /> : <div className="rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 p-6 text-[13px] text-[#a0958a]">先在线上添加一个节点。</div>}</div>
       </div></>}</div>
       {dragPreview && dragNode && createPortal(
