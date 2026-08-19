@@ -12,7 +12,7 @@ import {
   type ManuscriptBeatBand,
   type ManuscriptSelection,
 } from "../PlainTextManuscript";
-import { Glyph, Kicker, Rule, Tag, TinyButton } from "../ui";
+import { CARET_OPEN, Glyph, Kicker, Rule, Tag, TinyButton } from "../ui";
 
 function StructureTree({
   dimmed = false,
@@ -69,10 +69,10 @@ function StructureTree({
         <button
           type="button"
           onClick={() => session.setSearchOpen(true)}
-          className="flex w-full items-center gap-2 rounded-lg bg-white px-3 py-2 text-left text-[11px] text-[#756b62] shadow-sm ring-1 ring-[#e3dbd2]"
+          className="flex w-full items-center gap-2 rounded-lg bg-white px-3 py-2 text-left text-[13px] text-[#756b62] shadow-sm ring-1 ring-[#e3dbd2]"
         >
-          <Glyph name="search" className="text-[16px]" />搜索全书
-          <span className="ml-auto text-[10px] text-[#b4a99e]">⌘ K</span>
+          <Glyph name="search" className="text-[18px]" />搜索全书
+          <span className="ml-auto text-[12px] text-[#b4a99e]">⌘ K</span>
         </button>
       </div>
       <div
@@ -82,7 +82,7 @@ function StructureTree({
       >
         <div>
           <Kicker className="text-[#988d82]">作品结构</Kicker>
-          <div className="mt-1 text-[12px] font-medium text-[#4f4842]">卷与章</div>
+          <div className="mt-1 text-[14px] font-medium text-[#4f4842]">卷与章</div>
         </div>
         <TinyButton className="h-7 w-7 rounded-lg bg-white p-0 text-[#977044] shadow-sm ring-1 ring-[#ded4c9]">
           <Glyph name="plus" />
@@ -92,7 +92,7 @@ function StructureTree({
         {work.volumes.map((volume) => (
           <div key={volume.id} className="mb-5">
             <div
-              className={`flex items-center gap-2 px-2 pb-2 text-[11px] font-semibold text-[#766b60] transition ${
+              className={`flex items-center gap-2 px-2 pb-2 text-[13px] font-semibold text-[#766b60] transition ${
                 dimmed ? "opacity-35" : ""
               }`}
             >
@@ -120,16 +120,16 @@ function StructureTree({
                     }`}
                   >
                     <span
-                      className={`text-[11px] ${
+                      className={`text-[13px] ${
                         item.id === chapter.id
                           ? "text-[#b87819]"
                           : "text-[#a79b8d]"
                       }`}
                     >
-                      {item.id === chapter.id ? "▾" : "·"}
+                      {item.id === chapter.id ? CARET_OPEN : "·"}
                     </span>
                     <span
-                      className={`min-w-0 flex-1 truncate text-[12px] ${
+                      className={`min-w-0 flex-1 truncate text-[14px] ${
                         item.id === chapter.id
                           ? "font-semibold text-[#2c3734]"
                           : "text-[#645b53]"
@@ -137,7 +137,7 @@ function StructureTree({
                     >
                       {item.title.replace(/^第.+章\s/, "")}
                     </span>
-                    <span className="text-[10px] text-[#aaa095]">
+                    <span className="text-[12px] text-[#aaa095]">
                       {item.wordCount || "—"}
                     </span>
                   </button>
@@ -162,7 +162,7 @@ function StructureTree({
                         return (
                           <div
                             key={beat.id}
-                            className={`relative flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11px] transition ${
+                            className={`relative flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] transition ${
                               active
                                 ? "z-20 font-medium opacity-100 shadow-sm"
                                 : "text-[#958a7f] hover:text-[#5a5149]"
@@ -218,7 +218,7 @@ function StructureTree({
                                     setEditingBeatId(null);
                                   }
                                 }}
-                                className="min-w-0 flex-1 border-0 bg-transparent p-0 text-[11px] font-medium outline-none"
+                                className="min-w-0 flex-1 border-0 bg-transparent p-0 text-[13px] font-medium outline-none"
                               />
                             ) : (
                               <span className="min-w-0 flex-1 truncate">
@@ -233,7 +233,7 @@ function StructureTree({
                                   event.stopPropagation();
                                   confirmRename(beat.id);
                                 }}
-                                className="ml-auto grid h-5 w-5 place-items-center rounded-md bg-white/80 text-[12px] shadow-sm"
+                                className="ml-auto grid h-5 w-5 place-items-center rounded-md bg-white/80 text-[14px] shadow-sm"
                               >
                                 ✓
                               </button>
@@ -247,7 +247,7 @@ function StructureTree({
                                   setEditingBeatId(beat.id);
                                   setEditingTitle(beat.title);
                                 }}
-                                className="ml-auto text-[10px] tabular-nums opacity-60"
+                                className="ml-auto text-[12px] tabular-nums opacity-60"
                               >
                                 {characterCount > 0 ? characterCount : "—"}
                               </button>
@@ -281,7 +281,7 @@ function StructureTree({
                                     />
                                   ))}
                                 </div>
-                                <label className="mt-2 flex items-center justify-between text-[10px] text-[#8f8378]">
+                                <label className="mt-2 flex items-center justify-between text-[12px] text-[#8f8378]">
                                   自定义颜色
                                   <input
                                     type="color"
@@ -302,7 +302,7 @@ function StructureTree({
                         );
                       })}
                       <div className="mt-1 flex w-full items-center gap-2 rounded-md border border-dashed border-[#cfc4b8] px-2 py-1.5 transition">
-                        <span className="w-2.5 text-center text-[12px] text-[#b29f89]">＋</span>
+                        <span className="w-2.5 text-center text-[14px] text-[#b29f89]">＋</span>
                         <input
                           aria-label="添加节奏"
                           value={newBeatTitle}
@@ -315,14 +315,14 @@ function StructureTree({
                             if (event.key === "Escape") setNewBeatTitle("");
                           }}
                           placeholder="添加节奏"
-                          className="min-w-0 flex-1 bg-transparent font-mono text-[10px] text-[#6f655c] outline-none placeholder:text-[#aa9e92]"
+                          className="min-w-0 flex-1 bg-transparent font-mono text-[12px] text-[#6f655c] outline-none placeholder:text-[#aa9e92]"
                         />
                         <button
                           type="button"
                           aria-label="确认添加节奏"
                           disabled={newBeatTitle.trim() === ""}
                           onClick={addBeat}
-                          className="grid h-5 w-5 place-items-center rounded-md text-[12px] text-[#8e651f] disabled:text-[#b9aea3]"
+                          className="grid h-5 w-5 place-items-center rounded-md text-[14px] text-[#8e651f] disabled:text-[#b9aea3]"
                         >
                           {newBeatTitle.trim() === "" ? "—" : "✓"}
                         </button>
@@ -335,7 +335,7 @@ function StructureTree({
         ))}
         <button
           type="button"
-          className={`flex w-full items-center gap-2 rounded-lg border border-dashed border-[#cfc4b8] px-3 py-2 text-left text-[11px] text-[#a09284] hover:bg-white/50 ${
+          className={`flex w-full items-center gap-2 rounded-lg border border-dashed border-[#cfc4b8] px-3 py-2 text-left text-[13px] text-[#a09284] hover:bg-white/50 ${
             dimmed ? "pointer-events-none opacity-35" : ""
           }`}
         >
@@ -394,13 +394,13 @@ function CurrentStoryTimePicker({
           aria-label={`当前故事时间：${time.title}`}
           aria-expanded={open}
           onClick={() => setOpen((value) => !value)}
-          className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-[11px] transition ${
+          className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-[13px] transition ${
             open
               ? "border-[#c69745] bg-[#fff8e8] text-[#7f541b]"
               : "border-[#ded4c9] bg-[#faf7f1] text-[#514840] hover:border-[#c69745]"
           }`}
         >
-          <Glyph name="clock" className="text-[14px] text-[#b87819]" />
+          <Glyph name="clock" className="text-[16px] text-[#b87819]" />
           <span className="font-medium">{time.title}</span>
           {overridden && <Tag tone="accent" className="px-1.5 py-0.5">本轮</Tag>}
           {conflicts.length > 0 && (
@@ -415,7 +415,7 @@ function CurrentStoryTimePicker({
             type="button"
             aria-label="重置为默认时点"
             onClick={() => session.setTimeOverride(null)}
-            className="grid h-7 w-7 place-items-center rounded-lg border border-[#ded4c9] bg-white text-[14px] text-[#927044] hover:border-[#c69745] hover:bg-[#fff8e8]"
+            className="grid h-7 w-7 place-items-center rounded-lg border border-[#ded4c9] bg-white text-[16px] text-[#927044] hover:border-[#c69745] hover:bg-[#fff8e8]"
           >
             ↺
           </button>
@@ -430,7 +430,7 @@ function CurrentStoryTimePicker({
           <div className="flex items-start justify-between gap-3 border-b border-[#eee5da] pb-3">
             <div>
               <Kicker className="text-[#a0958a]">本轮当前故事时间</Kicker>
-              <div className="mt-1 text-[12px] font-medium text-[#4c443c]">
+              <div className="mt-1 text-[14px] font-medium text-[#4c443c]">
                 {overridden ? "已手动覆盖" : "按作品规则计算"}
               </div>
             </div>
@@ -444,10 +444,10 @@ function CurrentStoryTimePicker({
               aria-label="互相矛盾的时间标注"
               className="mt-3 rounded-xl border border-[#eccfcf] bg-[#fdf4f4] p-3"
             >
-              <div className="text-[11px] font-medium text-[#96504f]">
+              <div className="text-[13px] font-medium text-[#96504f]">
                 此处有 {conflicts.length} 处互相矛盾的标注
               </div>
-              <p className="mt-1 text-[10px] leading-4 text-[#a7807f]">
+              <p className="mt-1 text-[12px] leading-4 text-[#a7807f]">
                 系统不会替你挑一个。下面选定只对本轮生效，不会改动计划。
               </p>
               <div className="mt-2 space-y-1">
@@ -459,7 +459,7 @@ function CurrentStoryTimePicker({
                       session.setTimeOverride(conflict.timePointId);
                       setOpen(false);
                     }}
-                    className="flex w-full items-center justify-between gap-2 rounded-lg bg-white px-2.5 py-2 text-left text-[10px] text-[#7c6b5c] ring-1 ring-[#f0dede] hover:ring-[#dcb0b0]"
+                    className="flex w-full items-center justify-between gap-2 rounded-lg bg-white px-2.5 py-2 text-left text-[12px] text-[#7c6b5c] ring-1 ring-[#f0dede] hover:ring-[#dcb0b0]"
                   >
                     <span className="font-medium text-[#5f544a]">
                       {timeTitle(session.planWork, conflict.timePointId)}
@@ -477,7 +477,7 @@ function CurrentStoryTimePicker({
                   session.setSurface("plan");
                   setOpen(false);
                 }}
-                className="mt-2 flex w-full items-center justify-center gap-1 rounded-lg border border-[#e6cccc] px-2 py-1.5 text-[10px] text-[#96504f] hover:bg-white"
+                className="mt-2 flex w-full items-center justify-center gap-1 rounded-lg border border-[#e6cccc] px-2 py-1.5 text-[12px] text-[#96504f] hover:bg-white"
               >
                 去计划页查看这 {conflicts.length} 处 <Glyph name="arrow" />
               </button>
@@ -493,11 +493,11 @@ function CurrentStoryTimePicker({
               className={`relative block w-full rounded-xl px-3 py-2.5 text-left ${selectedId === (derived.id ?? "default-baseline") && !overridden ? "bg-[#fff4dc]" : "hover:bg-[#faf6ef]"}`}
             >
               <span className="absolute -left-[19px] top-3 h-2.5 w-2.5 rounded-full border-2 border-[#fffdf9] bg-[#b87819]" />
-              <div className="flex items-center justify-between text-[11px] font-medium text-[#51483e]">
+              <div className="flex items-center justify-between text-[13px] font-medium text-[#51483e]">
                 <span>{derived.title}</span>
-                {!overridden && <span className="text-[10px] text-[#b87819]">当前默认</span>}
+                {!overridden && <span className="text-[12px] text-[#b87819]">当前默认</span>}
               </div>
-              <div className="mt-1 text-[10px] leading-4 text-[#9b8d7d]">{derived.source}</div>
+              <div className="mt-1 text-[12px] leading-4 text-[#9b8d7d]">{derived.source}</div>
             </button>
             {/* 具体时刻改由时间轴 picker 选取：扁平列表在压力样本的
                 240 个时间点下完全不可用，也看不见作者建的分组。 */}
@@ -515,7 +515,7 @@ function CurrentStoryTimePicker({
               className="relative block w-full rounded-xl px-3 py-2.5 text-left hover:bg-[#faf6ef]"
             >
               <span className="absolute -left-[19px] top-3 h-2.5 w-2.5 rounded-full border-2 border-[#fffdf9] bg-[#c69745]" />
-              <div className="flex items-center justify-between text-[11px] font-medium text-[#51483e]">
+              <div className="flex items-center justify-between text-[13px] font-medium text-[#51483e]">
                 <span>
                   {overridden
                     ? timeTitle(session.planWork, session.timeOverride || null)
@@ -523,13 +523,13 @@ function CurrentStoryTimePicker({
                 </span>
                 <span className="text-[#a79b8d]">⌵</span>
               </div>
-              <div className="mt-1 text-[10px] leading-4 text-[#9b8d7d]">
+              <div className="mt-1 text-[12px] leading-4 text-[#9b8d7d]">
                 在时间轴上按分组查找，可搜索
               </div>
             </button>
           </div>
           <div className="mt-4 flex items-center justify-between border-t border-[#eee5da] pt-3">
-            <span className="text-[10px] text-[#a0958a]">手动选择只影响本轮协作与查看</span>
+            <span className="text-[12px] text-[#a0958a]">手动选择只影响本轮协作与查看</span>
             <button
               type="button"
               disabled={!overridden}
@@ -537,7 +537,7 @@ function CurrentStoryTimePicker({
                 session.setTimeOverride(null);
                 setOpen(false);
               }}
-              className="text-[10px] text-[#9a5a00] disabled:cursor-not-allowed disabled:opacity-35"
+              className="text-[12px] text-[#9a5a00] disabled:cursor-not-allowed disabled:opacity-35"
             >
               ↺ 重置为默认
             </button>
@@ -575,13 +575,13 @@ function SelectionPrompt({
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <span className="grid h-6 w-6 place-items-center rounded-lg bg-[#f7e6c0] text-[13px] text-[#9a5a00]">
+            <span className="grid h-6 w-6 place-items-center rounded-lg bg-[#f7e6c0] text-[15px] text-[#9a5a00]">
               ✦
             </span>
             <Kicker className="text-[#a0958a]">{hasRange ? "就这段" : "当前位置"}</Kicker>
             <Tag tone="accent">{hasRange ? "修改候选" : "插入候选"}</Tag>
           </div>
-          <p className="mt-2 line-clamp-2 text-[11px] leading-5 text-[#786d63]">
+          <p className="mt-2 line-clamp-2 text-[13px] leading-5 text-[#786d63]">
             {hasRange ? `“${quote}”` : "将在当前光标位置插入正文"}
           </p>
         </div>
@@ -600,7 +600,7 @@ function SelectionPrompt({
             type="button"
             key={preset}
             onClick={() => session.setCompose(preset)}
-            className="rounded-full border border-[#e3d8cc] bg-[#faf7f2] px-2.5 py-1 text-[10px] text-[#8b7c6d] hover:border-[#cda96c] hover:bg-[#fff7e7]"
+            className="rounded-full border border-[#e3d8cc] bg-[#faf7f2] px-2.5 py-1 text-[12px] text-[#8b7c6d] hover:border-[#cda96c] hover:bg-[#fff7e7]"
           >
             {preset}
           </button>
@@ -614,7 +614,7 @@ function SelectionPrompt({
             onChange={(event) => session.setCompose(event.target.value)}
             rows={3}
             placeholder={hasRange ? "描述你希望怎样修改这段文字……" : "描述你希望在这里写入什么……"}
-            className="mt-3 w-full resize-none rounded-xl border border-[#e3d8cc] bg-[#faf8f4] px-3 py-2.5 text-[12px] leading-5 text-[#403a35] outline-none placeholder:text-[#b1a59a] focus:border-[#c2914d]"
+            className="mt-3 w-full resize-none rounded-xl border border-[#e3d8cc] bg-[#faf8f4] px-3 py-2.5 text-[14px] leading-5 text-[#403a35] outline-none placeholder:text-[#b1a59a] focus:border-[#c2914d]"
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();
@@ -623,14 +623,14 @@ function SelectionPrompt({
             }}
           />
           <div className="mt-3 flex items-center justify-between gap-3">
-            <span className="text-[10px] text-[#a0958a]">
+            <span className="text-[12px] text-[#a0958a]">
               生成候选，不会直接改动正文
             </span>
             <button
               type="button"
               onClick={onSubmit}
               disabled={session.compose.trim() === ""}
-              className="rounded-lg bg-[#172c2a] px-3.5 py-2 text-[11px] font-medium text-[#f6e7b0] shadow-sm disabled:cursor-not-allowed disabled:opacity-40"
+              className="rounded-lg bg-[#172c2a] px-3.5 py-2 text-[13px] font-medium text-[#f6e7b0] shadow-sm disabled:cursor-not-allowed disabled:opacity-40"
             >
               生成正文候选 <Glyph name="arrow" />
             </button>
@@ -639,26 +639,26 @@ function SelectionPrompt({
       ) : (
         <div className="mt-3 rounded-xl border border-[#dfd1bf] bg-[#fcf8ef] p-3">
           <div className="flex items-center justify-between">
-            <div className="text-[11px] font-medium text-[#51483e]">
+            <div className="text-[13px] font-medium text-[#51483e]">
               {candidate.label} · 纯正文候选
             </div>
-            <span className="text-[10px] text-[#a0958a]">可编辑 / 待采纳</span>
+            <span className="text-[12px] text-[#a0958a]">可编辑 / 待采纳</span>
           </div>
-          <p className="mt-2 font-serif text-[13px] leading-6 text-[#433b34]">
+          <p className="mt-2 font-serif text-[15px] leading-6 text-[#433b34]">
             {candidate.text}
           </p>
           <div className="mt-3 flex gap-2">
             <button
               type="button"
               onClick={onAccept}
-              className="rounded-lg bg-[#172c2a] px-3 py-2 text-[11px] text-[#f6e7b0]"
+              className="rounded-lg bg-[#172c2a] px-3 py-2 text-[13px] text-[#f6e7b0]"
             >
               预览并采纳
             </button>
             <button
               type="button"
               onClick={() => session.setCandidateId("v2")}
-              className="rounded-lg border border-[#d8cfc4] bg-white px-3 py-2 text-[11px] text-[#6e6257]"
+              className="rounded-lg border border-[#d8cfc4] bg-white px-3 py-2 text-[13px] text-[#6e6257]"
             >
               再要一版
             </button>
@@ -694,7 +694,7 @@ function MarginPanel({
         <div className="flex items-start justify-between gap-2">
           <div>
             <Kicker className="text-[#a0958a]">页边协作</Kicker>
-            <div className="mt-1 text-[12px] font-medium text-[#3f4844]">
+            <div className="mt-1 text-[14px] font-medium text-[#3f4844]">
               {selection === null
                 ? "等待正文焦点"
                 : selection.from === selection.to
@@ -704,7 +704,7 @@ function MarginPanel({
           </div>
           <Tag tone="green">{time.title}</Tag>
         </div>
-        <p className="mt-3 text-[11px] leading-5 text-[#81766d]">
+        <p className="mt-3 text-[13px] leading-5 text-[#81766d]">
           {selection === null
             ? "这里显示当前故事时间和本轮实际会参考的作品材料。"
             : selection.from === selection.to
@@ -716,14 +716,14 @@ function MarginPanel({
         <button
           type="button"
           onClick={() => setTab("context")}
-          className={`flex-1 border-b-2 pb-2.5 text-[11px] ${tab === "context" ? "border-[#b87819] font-medium text-[#8b5716]" : "border-transparent text-[#9d9389]"}`}
+          className={`flex-1 border-b-2 pb-2.5 text-[13px] ${tab === "context" ? "border-[#b87819] font-medium text-[#8b5716]" : "border-transparent text-[#9d9389]"}`}
         >
           正在参考 · {included}
         </button>
         <button
           type="button"
           onClick={() => setTab("thread")}
-          className={`flex-1 border-b-2 pb-2.5 text-[11px] ${tab === "thread" ? "border-[#b87819] font-medium text-[#8b5716]" : "border-transparent text-[#9d9389]"}`}
+          className={`flex-1 border-b-2 pb-2.5 text-[13px] ${tab === "thread" ? "border-[#b87819] font-medium text-[#8b5716]" : "border-transparent text-[#9d9389]"}`}
         >
           协作脉络
         </button>
@@ -731,12 +731,12 @@ function MarginPanel({
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
         {tab === "context" ? (
           <>
-            <div className="mb-3 rounded-xl border border-[#e4d9cb] bg-[#fffaf1] p-3 text-[10px] leading-5 text-[#8c7860]">
+            <div className="mb-3 rounded-xl border border-[#e4d9cb] bg-[#fffaf1] p-3 text-[12px] leading-5 text-[#8c7860]">
               自动匹配是本轮工作集建议，不会永久钉选。发送前仍可逐项剔除。
             </div>
             {planHits.length > 0 && (
               <div className="mb-3 rounded-xl border border-[#ded4c9] bg-white p-3">
-                <div className="mb-2 text-[10px] font-semibold tracking-[0.08em] text-[#9a8d81]">本处的计划</div>
+                <div className="mb-2 text-[12px] font-semibold tracking-[0.08em] text-[#9a8d81]">本处的计划</div>
                 <div className="space-y-1.5">
                   {planHits.map((node) => {
                     const ordinal = refOrdinalAt(session.planWork, node, referencePoint);
@@ -753,8 +753,8 @@ function MarginPanel({
                         className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left hover:bg-[#f7f1e8]"
                       >
                         <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: session.planWork.lines.find((line) => line.id === node.lineId)?.color ?? "#999" }} />
-                        <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-[#514840]">{node.title}</span>
-                        {ordinal && ordinal.total > 1 && <span className="shrink-0 text-[10px] text-[#a0958a]">第 {ordinal.index} / {ordinal.total} 处</span>}
+                        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-[#514840]">{node.title}</span>
+                        {ordinal && ordinal.total > 1 && <span className="shrink-0 text-[12px] text-[#a0958a]">第 {ordinal.index} / {ordinal.total} 处</span>}
                         <Glyph name="arrow" className="text-[#bdb1a5]" />
                       </button>
                     );
@@ -771,7 +771,7 @@ function MarginPanel({
             ))}
             <button
               type="button"
-              className="mt-3 w-full rounded-lg border border-[#d8cfc4] bg-white py-2.5 text-[11px] text-[#75695f] hover:border-[#c69745]"
+              className="mt-3 w-full rounded-lg border border-[#d8cfc4] bg-white py-2.5 text-[13px] text-[#75695f] hover:border-[#c69745]"
             >
               预览实际上下文清单
             </button>
@@ -783,25 +783,25 @@ function MarginPanel({
                 key={entry.id}
                 className="rounded-xl border border-[#e1d8ce] bg-white p-3"
               >
-                <div className="mb-1 flex items-center gap-2 text-[10px] text-[#a0958a]">
+                <div className="mb-1 flex items-center gap-2 text-[12px] text-[#a0958a]">
                   <span
                     className={`h-1.5 w-1.5 rounded-full ${entry.role === "author" ? "bg-[#b87819]" : "bg-[#a7beb5]"}`}
                   />
                   {entry.role === "author" ? "作者" : "协作"} · {entry.kind}
                 </div>
-                <p className="text-[11px] leading-5 text-[#756b63]">{entry.text}</p>
+                <p className="text-[13px] leading-5 text-[#756b63]">{entry.text}</p>
               </div>
             ))}
             <button
               type="button"
-              className="w-full rounded-lg border border-[#d8cfc4] bg-white py-2.5 text-[11px] text-[#75695f]"
+              className="w-full rounded-lg border border-[#d8cfc4] bg-white py-2.5 text-[13px] text-[#75695f]"
             >
               打开完整脉络
             </button>
           </div>
         )}
       </div>
-      <div className="border-t border-[#ded6cd] px-5 py-3 text-[10px] leading-4 text-[#9b9086]">
+      <div className="border-t border-[#ded6cd] px-5 py-3 text-[12px] leading-4 text-[#9b9086]">
         当前故事时间来源：{time.source}
       </div>
     </aside>
@@ -826,10 +826,10 @@ function ContextItemRow({
         className="mt-0.5 accent-[#b87819]"
       />
       <span className="min-w-0">
-        <span className="block text-[11px] font-medium text-[#514840]">
+        <span className="block text-[13px] font-medium text-[#514840]">
           {item.title}
         </span>
-        <span className="mt-1 block text-[10px] leading-4 text-[#958a80]">
+        <span className="mt-1 block text-[12px] leading-4 text-[#958a80]">
           {item.excerpt}
         </span>
       </span>
@@ -863,7 +863,7 @@ function HistorySheet() {
             ×
           </button>
         </div>
-        <p className="mt-3 text-[11px] leading-5 text-[#8b8076]">
+        <p className="mt-3 text-[13px] leading-5 text-[#8b8076]">
           自动保存形成不可变修订。恢复会生成新修订，历史不会被抹掉。
         </p>
         <div className="mt-6 space-y-2">
@@ -875,13 +875,13 @@ function HistorySheet() {
               <div className="flex items-start gap-3">
                 <span className="mt-1 h-2 w-2 rounded-full bg-[#b87819]" />
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between text-[12px] font-medium text-[#484039]">
+                  <div className="flex items-center justify-between text-[14px] font-medium text-[#484039]">
                     <span>{item.summary}</span>
-                    <span className="text-[10px] font-normal text-[#a59b91]">
+                    <span className="text-[12px] font-normal text-[#a59b91]">
                       {item.at}
                     </span>
                   </div>
-                  <div className="mt-1 text-[10px] text-[#a1988e]">
+                  <div className="mt-1 text-[12px] text-[#a1988e]">
                     {item.source}
                     {item.bookmark ? ` · 书签「${item.bookmark}」` : ""}
                   </div>
@@ -898,7 +898,7 @@ function HistorySheet() {
             </div>
           ))}
         </div>
-        <div className="mt-5 rounded-xl border border-dashed border-[#d8cfc4] p-4 text-center text-[11px] text-[#998e84]">
+        <div className="mt-5 rounded-xl border border-dashed border-[#d8cfc4] p-4 text-center text-[13px] text-[#998e84]">
           <Glyph name="plus" /> 给某一版加书签
         </div>
       </div>
@@ -983,7 +983,7 @@ export function WriteSurface() {
         >
           <div className="flex items-start justify-between gap-5">
             <div>
-              <div className="flex items-center gap-2 text-[11px] text-[#a0958a]">
+              <div className="flex items-center gap-2 text-[13px] text-[#a0958a]">
                 <span>{work.volumes.find((volume) => volume.id === chapter.volumeId)?.title}</span>
                 <span>/</span>
                 <span>工作稿</span>
@@ -992,14 +992,14 @@ export function WriteSurface() {
                 <h1 className="font-serif text-[31px] font-semibold tracking-tight text-[#2b3432]">
                   {chapter.title}
                 </h1>
-                <span className="shrink-0 text-[11px] tabular-nums text-[#9b9086]">
+                <span className="shrink-0 text-[13px] tabular-nums text-[#9b9086]">
                   {text.length} 字
                 </span>
               </div>
             </div>
             <div className="flex flex-col items-end gap-2">
               <CurrentStoryTimePicker time={time} derived={derived} />
-              <div className="flex items-center gap-3 text-[11px] text-[#897d72]">
+              <div className="flex items-center gap-3 text-[13px] text-[#897d72]">
                 <span className="flex items-center gap-1.5">
                   <span className="h-2 w-2 rounded-full bg-emerald-500" />
                   自动保存
@@ -1014,7 +1014,7 @@ export function WriteSurface() {
               </div>
             </div>
           </div>
-          <div className="mt-4 flex items-center gap-2 rounded-lg bg-[#faf7f1] px-3 py-2 text-[10px] text-[#9a8c7e]">
+          <div className="mt-4 flex items-center gap-2 rounded-lg bg-[#faf7f1] px-3 py-2 text-[12px] text-[#9a8c7e]">
             {selectedBeat === null ? (
               <>
                 <Glyph name="write" className="text-[#b87819]" />
@@ -1124,7 +1124,7 @@ export function WriteSurface() {
             session.setBeatId(null);
             setInitialBeatId(null);
           }}
-          className="absolute left-1/2 top-3 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/45 bg-[#172c2a]/90 px-4 py-2 text-[11px] text-white shadow-lg"
+          className="absolute left-1/2 top-3 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/45 bg-[#172c2a]/90 px-4 py-2 text-[13px] text-white shadow-lg"
         >
           <span
             className="h-2 w-2 rounded-full"
@@ -1141,7 +1141,7 @@ export function WriteSurface() {
             session.setBeatId(null);
             setInitialBeatId(null);
           }}
-          className="absolute left-1/2 top-3 z-40 -translate-x-1/2 rounded-full border border-white/45 bg-[#172c2a]/90 px-4 py-2 text-[11px] text-white shadow-lg"
+          className="absolute left-1/2 top-3 z-40 -translate-x-1/2 rounded-full border border-white/45 bg-[#172c2a]/90 px-4 py-2 text-[13px] text-white shadow-lg"
         >
           在文稿中点击一个段落，或按住并上下拖动选择连续段落 · Esc 取消
         </button>

@@ -10,12 +10,13 @@ import {
 import { nodeById, timeTitle } from "../model";
 import { useSession } from "../session";
 import type { Work } from "../types";
-import { Kicker } from "../ui";
+import { Caret } from "../ui";
 
-const ROW_H = 28;
-const BAND_H = 22;
-const LABEL_H = 26;
-const AXIS_W = 118;
+// Sized to the text they hold: every one of these grew when the labels did.
+const ROW_H = 30;
+const BAND_H = 26;
+const LABEL_H = 30;
+const AXIS_W = 148;
 const PAD_TOP = 8;
 const PAD_BOTTOM = 14;
 
@@ -27,13 +28,19 @@ const TIER_RANK: Record<ChartMark["tier"], number> = {
   carried: 2,
 };
 
+/** Room a fold caret takes out of the label beside it. */
+const CARET_W = 18;
+
 /**
  * Columns widen to fit their longest label rather than truncating everything
  * to a fixed width — a chart of 「1.1.1 墨点是谁点的」 is unreadable at 58px.
+ * The caret has to be counted too: it is drawn inside the column, so a width
+ * measured from the text alone truncates exactly the columns you can open.
  */
-function columnWidth(labels: string[]): number {
+function columnWidth(labels: string[], withCaret: boolean): number {
   const longest = labels.reduce((max, label) => Math.max(max, label.length), 0);
-  return Math.min(148, Math.max(72, longest * 8 + 26));
+  const room = longest * 9 + 30 + (withCaret ? CARET_W : 0);
+  return Math.min(190, Math.max(84, room));
 }
 
 function markColor(currentWork: Work, mark: ChartMark): string {
@@ -96,10 +103,13 @@ function Chart({
   const bandRows = axis.bands.length
     ? Math.max(...axis.bands.map((band) => band.depth)) + 1
     : 0;
-  const colW = columnWidth([
-    ...axis.columns.map((column) => column.label),
-    ...axis.bands.map((band) => band.label),
-  ]);
+  const colW = columnWidth(
+    [
+      ...axis.columns.map((column) => column.label),
+      ...axis.bands.map((band) => band.label),
+    ],
+    axis.columns.some((column) => column.expandable),
+  );
   const bandsH = bandRows * BAND_H;
   const labelsTop = PAD_TOP + bandsH;
   // Bands and column labels both live above the plot, so an item does not jump
@@ -112,7 +122,7 @@ function Chart({
 
   if (axis.columns.length === 0) {
     return (
-      <p className="px-6 py-10 text-[11px] leading-5 text-[#a0958a]">
+      <p className="px-6 py-10 text-[13px] leading-5 text-[#a0958a]">
         这条线上还没有节点。
       </p>
     );
@@ -154,17 +164,17 @@ function Chart({
                     type="button"
                     aria-label={`${rowExpanded.has(row.id) ? "收起" : "展开"}时间分组 ${row.label}`}
                     onClick={() => onToggleRow(row.id)}
-                    className="shrink-0 text-[13px] leading-none text-[#8b7f72] transition hover:text-[#3f3730]"
+                    className="text-[#8b7f72] transition hover:text-[#3f3730]"
                   >
-                    {rowExpanded.has(row.id) ? "▾" : "▸"}
+                    <Caret open={rowExpanded.has(row.id)} />
                   </button>
                 )}
                 <span
                   title={row.label}
                   className={`min-w-0 truncate text-right ${
                     row.kind === "folder"
-                      ? "text-[10px] font-semibold uppercase tracking-[0.04em] text-[#a0958a]"
-                      : "text-[11px] text-[#6f655c]"
+                      ? "text-[12px] font-semibold uppercase tracking-[0.04em] text-[#a0958a]"
+                      : "text-[13px] text-[#6f655c]"
                   }`}
                 >
                   {row.label}
@@ -188,10 +198,10 @@ function Chart({
               type="button"
               aria-label={`收起 ${band.label}`}
               onClick={() => onToggle(band.id)}
-              className="flex h-full w-full items-center gap-1 truncate rounded px-2 text-left text-[11px] text-[#6f655c] transition hover:bg-[#e6ddd3]"
+              className="flex h-full w-full items-center gap-1 truncate rounded px-2 text-left text-[13px] text-[#6f655c] transition hover:bg-[#e6ddd3]"
               style={{ backgroundColor: "rgba(139,129,119,0.10)" }}
             >
-              <span className="shrink-0 text-[15px] leading-none text-[#8b7f72]">▾</span>
+              <Caret open className="text-[#8b7f72]" />
               <span className="truncate">{band.label}</span>
             </button>
           </foreignObject>
@@ -282,16 +292,16 @@ function Chart({
                       type="button"
                       aria-label={`展开 ${column.label}`}
                       onClick={() => onToggle(column.id)}
-                      className="shrink-0 text-[15px] leading-none text-[#8b7f72] transition hover:text-[#3f3730]"
+                      className="text-[#8b7f72] transition hover:text-[#3f3730]"
                     >
-                      ▸
+                      <Caret open={false} />
                     </button>
                   )}
                   <button
                     type="button"
                     onClick={() => onSelect(column)}
                     title={column.label}
-                    className={`min-w-0 flex-1 truncate text-left text-[11px] leading-tight ${
+                    className={`min-w-0 flex-1 truncate text-left text-[13px] leading-tight ${
                       selected ? "font-medium text-[#8b5716]" : "text-[#6f655c]"
                     }`}
                   >
@@ -301,7 +311,7 @@ function Chart({
                     <span
                       role="img"
                       aria-label={`${column.label} 有 ${column.conflicts} 处冲突标注`}
-                      className="shrink-0 text-[11px] leading-none text-[#a66060]"
+                      className="shrink-0 text-[13px] leading-none text-[#a66060]"
                     >
                       ⚠
                     </span>
@@ -392,7 +402,7 @@ export function ChronologySurface() {
                 aria-label="故事线"
                 value={session.lineId}
                 onChange={(event) => session.setLineId(event.target.value)}
-                className="rounded-lg border border-[#ded4c9] bg-white px-2.5 py-1.5 text-[12px] text-[#504840] outline-none focus:border-[#c69745]"
+                className="rounded-lg border border-[#ded4c9] bg-white px-2.5 py-1.5 text-[14px] text-[#504840] outline-none focus:border-[#c69745]"
               >
                 {currentWork.lines.map((line) => (
                   <option key={line.id} value={line.id}>
@@ -415,7 +425,7 @@ export function ChronologySurface() {
               type="button"
               key={id}
               onClick={() => setMode(id)}
-              className={`rounded-lg px-4 py-2 text-[12px] font-medium transition ${
+              className={`rounded-lg px-4 py-2 text-[14px] font-medium transition ${
                 mode === id
                   ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm"
                   : "text-[#756b62] hover:bg-white/75"
@@ -426,7 +436,7 @@ export function ChronologySurface() {
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-3 text-[11px] text-[#8b8177]">
+        <div className="flex flex-wrap items-center justify-end gap-3 text-[13px] text-[#8b8177]">
           <span className="flex items-center gap-1.5">
             <span className="inline-block h-2.5 w-2.5 rounded-full bg-[#7d7268]" />
             声明
@@ -454,7 +464,7 @@ export function ChronologySurface() {
         selectedId={selectedId}
       />
 
-      <div className="shrink-0 border-t border-[#eee6dd] px-6 py-2 text-[10px] text-[#a0958a]">
+      <div className="shrink-0 border-t border-[#eee6dd] px-6 py-2 text-[12px] text-[#a0958a]">
         纵轴是故事时间，横轴是叙述顺序。顺叙向右下走；某一列往上跳，就是插叙或倒叙。
         {mode === "chapter" && " 一列有多个点，说明这一段内部时间不一致——展开看是哪一节拍。"}
       </div>

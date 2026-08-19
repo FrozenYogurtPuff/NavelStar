@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { SessionProvider } from "../session";
+import { CARET_CLOSED, CARET_OPEN } from "../ui";
 import { VariantA } from "./VariantA";
 
 function openChart() {
@@ -22,7 +23,10 @@ const columns = () =>
 
 const rowLabels = () =>
   [...chart().querySelectorAll('[data-testid="row-label"]')].map(
-    (slot) => slot.textContent?.replace(/^[▸▾]/, "").trim() ?? "",
+    (slot) =>
+      slot.textContent
+        ?.replace(new RegExp(`^[${CARET_OPEN}${CARET_CLOSED}]`), "")
+        .trim() ?? "",
   );
 
 const toChapters = () =>

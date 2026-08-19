@@ -1251,7 +1251,7 @@ export function PlainTextManuscript({
           aria-label="章节正文"
           aria-multiline="true"
           spellCheck={false}
-          className="relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 font-serif text-[18px] leading-[2.15] tracking-[0.01em] text-[#302d2a] outline-none caret-[#9a5a00] empty:before:pointer-events-none empty:before:text-[#b8afa6] empty:before:content-['在这里开始写这一章……']"
+          className="relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 font-serif text-[20px] leading-[2.15] tracking-[0.01em] text-[#302d2a] outline-none caret-[#9a5a00] empty:before:pointer-events-none empty:before:text-[#b8afa6] empty:before:content-['在这里开始写这一章……']"
           onPointerDown={(event) => {
             lastEditorPointerRef.current = {
               x: event.clientX,
@@ -1280,7 +1280,7 @@ export function PlainTextManuscript({
             type="button"
             key={`label-${visual.id}`}
             aria-label={`调整节拍「${visual.title}」的正文范围`}
-            className="absolute z-[4] flex items-center gap-2 rounded-md px-1 py-0.5 text-[10px] font-medium tracking-[0.08em] outline-none transition hover:bg-white/85 hover:shadow-sm focus-visible:ring-2 focus-visible:ring-[#b87819]/40"
+            className="absolute z-[4] flex items-center gap-2 rounded-md px-1 py-0.5 text-[12px] font-medium tracking-[0.08em] outline-none transition hover:bg-white/85 hover:shadow-sm focus-visible:ring-2 focus-visible:ring-[#b87819]/40"
             style={{
               top: Math.max(6, visual.rects[0].top - 22),
               left: visual.rects[0].left - 3,
@@ -1324,7 +1324,7 @@ export function PlainTextManuscript({
       {activeVisual !== null && (
         <>
           <div
-            className="pointer-events-none absolute z-[22] flex max-w-[360px] items-center gap-1.5 rounded-md px-2 py-1 text-[10px] font-medium shadow-sm"
+            className="pointer-events-none absolute z-[22] flex max-w-[360px] items-center gap-1.5 rounded-md px-2 py-1 text-[12px] font-medium shadow-sm"
             style={{
               top: Math.max(5, activeVisual.startHandle.top - 27),
               left: activeVisual.startHandle.left + 8,
@@ -1343,7 +1343,7 @@ export function PlainTextManuscript({
           <button
             type="button"
             aria-label={`移除节拍「${activeVisual.title}」的正文范围`}
-            className="absolute z-30 grid h-5 w-5 place-items-center rounded-full border bg-[#fffdf9] text-[12px] leading-none shadow-sm transition hover:scale-110"
+            className="absolute z-30 grid h-5 w-5 place-items-center rounded-full border bg-[#fffdf9] text-[14px] leading-none shadow-sm transition hover:scale-110"
             style={{
               top: activeVisual.removeHandle.top,
               left: activeVisual.removeHandle.left,
@@ -1451,7 +1451,7 @@ export function PlainTextManuscript({
           type="button"
           tabIndex={markerVisible ? 0 : -1}
           aria-hidden={!markerVisible}
-          className={`absolute z-40 grid h-7 w-7 place-items-center rounded-full border border-[#d9c39b] bg-[#fff8e9] text-[15px] text-[#a86612] shadow-[0_5px_18px_rgba(106,78,37,0.18)] transition-all duration-500 hover:scale-110 hover:bg-[#f7e6c0] ${
+          className={`absolute z-40 grid h-7 w-7 place-items-center rounded-full border border-[#d9c39b] bg-[#fff8e9] text-[17px] text-[#a86612] shadow-[0_5px_18px_rgba(106,78,37,0.18)] transition-all duration-500 hover:scale-110 hover:bg-[#f7e6c0] ${
             markerVisible
               ? "pointer-events-auto scale-100 opacity-100"
               : "pointer-events-none scale-90 opacity-0"

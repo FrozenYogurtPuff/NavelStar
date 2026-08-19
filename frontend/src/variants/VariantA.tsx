@@ -39,12 +39,12 @@ function TopBar() {
   return (
     <header className="flex h-[68px] shrink-0 items-center justify-between border-b border-[#d8cfc4] bg-[#fbfaf7] px-6">
       <div className="flex items-center gap-3">
-        <div className="grid h-9 w-9 place-items-center rounded-xl bg-[#172c2a] text-[18px] text-[#f6e7b0] shadow-sm">
+        <div className="grid h-9 w-9 place-items-center rounded-xl bg-[#172c2a] text-[20px] text-[#f6e7b0] shadow-sm">
           <Glyph name="book" />
         </div>
         <div>
-          <div className="font-serif text-[17px] font-semibold tracking-tight text-[#273331]">{work.title}</div>
-          <div className="mt-0.5 text-[10px] text-[#8d8277]">本机项目 · {work.packageName}</div>
+          <div className="font-serif text-[19px] font-semibold tracking-tight text-[#273331]">{work.title}</div>
+          <div className="mt-0.5 text-[12px] text-[#8d8277]">本机项目 · {work.packageName}</div>
         </div>
       </div>
       <nav className="flex items-center gap-1 rounded-xl bg-[#f0ece6] p-1">
@@ -53,18 +53,18 @@ function TopBar() {
             key={item.id}
             type="button"
             onClick={() => session.setSurface(item.id)}
-            className={`flex items-center gap-2 rounded-lg px-4 py-2 text-[12px] font-medium transition ${
+            className={`flex items-center gap-2 rounded-lg px-4 py-2 text-[14px] font-medium transition ${
               session.surface === item.id
                 ? "bg-white text-[#172c2a] shadow-sm"
                 : "text-[#887e74] hover:text-[#384540]"
             }`}
           >
-            <Glyph name={item.icon} className="text-[14px]" />
+            <Glyph name={item.icon} className="text-[16px]" />
             {item.label}
           </button>
         ))}
       </nav>
-      <div className="flex items-center gap-3 text-[11px] text-[#8d8277]">
+      <div className="flex items-center gap-3 text-[13px] text-[#8d8277]">
         <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-emerald-500" />已保存</span>
         <div className="relative">
           <TinyButton className="border border-[#d8cfc4] bg-white text-[#5c554e]" onClick={() => setMenuOpen(!menuOpen)}>
@@ -72,10 +72,10 @@ function TopBar() {
           </TinyButton>
           {menuOpen && (
             <div className="absolute right-0 top-9 z-30 w-36 rounded-xl border border-[#d8cfc4] bg-white p-1.5 text-[#4d4742] shadow-xl">
-              <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[11px] hover:bg-[#f5f1eb]"><Glyph name="import" />导入 TXT</button>
-              <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[11px] hover:bg-[#f5f1eb]"><Glyph name="export" />导出整书</button>
+              <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="import" />导入 TXT</button>
+              <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="export" />导出整书</button>
               <Rule className="my-1" />
-              <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[11px] hover:bg-[#f5f1eb]"><Glyph name="settings" />项目设置</button>
+              <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="settings" />项目设置</button>
             </div>
           )}
         </div>
@@ -95,12 +95,12 @@ function PlanHeader() {
       <div>
         <Kicker className="text-[#a0958a]">还没有写进正文的安排</Kicker>
         <h1 className="mt-2 font-serif text-[28px] font-semibold tracking-tight text-[#2d3733]">故事计划</h1>
-        <p className="mt-1 text-[11px] text-[#958a80]">用线和节点安排将要发生的事；时间轴只记录故事世界里的先后。</p>
+        <p className="mt-1 text-[13px] text-[#958a80]">用线和节点安排将要发生的事；时间轴只记录故事世界里的先后。</p>
       </div>
       <div className="flex items-center gap-1 rounded-xl bg-[#eee9e2] p-1">
-        <button type="button" onClick={() => session.setPlanPane("tree")} className={`rounded-lg px-3 py-2 text-[11px] transition ${session.planPane === "tree" ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "text-[#756b62] hover:bg-white/75"}`}>节点树</button>
-        <button type="button" onClick={() => session.setPlanPane("chronology")} className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-[11px] transition ${session.planPane === "chronology" ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "text-[#756b62] hover:bg-white/75"}`}>时序图</button>
-        <button type="button" onClick={() => session.setPlanPane("timeline")} className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-[11px] transition ${session.planPane === "timeline" ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "text-[#756b62] hover:bg-white/75"}`}><Glyph name="clock" />时间轴</button>
+        <button type="button" onClick={() => session.setPlanPane("tree")} className={`rounded-lg px-3 py-2 text-[13px] transition ${session.planPane === "tree" ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "text-[#756b62] hover:bg-white/75"}`}>节点树</button>
+        <button type="button" onClick={() => session.setPlanPane("chronology")} className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-[13px] transition ${session.planPane === "chronology" ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "text-[#756b62] hover:bg-white/75"}`}>时序图</button>
+        <button type="button" onClick={() => session.setPlanPane("timeline")} className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-[13px] transition ${session.planPane === "timeline" ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "text-[#756b62] hover:bg-white/75"}`}><Glyph name="clock" />时间轴</button>
       </div>
     </div>
   );
@@ -136,11 +136,11 @@ function NodeTree({
       >
         <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: currentWork.lines.find((line) => line.id === node.lineId)?.color ?? "#999" }} />
         <span className="min-w-0 flex-1">
-          <span className="block text-[13px] font-medium text-[#403a35]"><span className="mr-1.5 text-[#a29487]">{nodeNumber(currentWork, node.id)}</span>{node.title}</span>
-          <span className="mt-1 block line-clamp-1 text-[11px] text-[#978c82]">{node.body || "未写正文"}</span>
-          <span className="mt-2 flex items-center gap-2 text-[10px] text-[#a0958a]"><Tag tone="paper" className={derivedTimeRange(currentWork, node.id)?.derived ? "opacity-55" : ""}>{outlineTimeLabel(currentWork, node)}</Tag>{refs.spans.length > 0 ? <span className={refs.derived ? "opacity-55" : ""}>{refs.spans.map((span) => spanLabel(currentWork, span)).join("、")}</span> : <span className="opacity-55">尚未对应正文</span>}</span>
+          <span className="block text-[15px] font-medium text-[#403a35]"><span className="mr-1.5 text-[#a29487]">{nodeNumber(currentWork, node.id)}</span>{node.title}</span>
+          <span className="mt-1 block line-clamp-1 text-[13px] text-[#978c82]">{node.body || "未写正文"}</span>
+          <span className="mt-2 flex items-center gap-2 text-[12px] text-[#a0958a]"><Tag tone="paper" className={derivedTimeRange(currentWork, node.id)?.derived ? "opacity-55" : ""}>{outlineTimeLabel(currentWork, node)}</Tag>{refs.spans.length > 0 ? <span className={refs.derived ? "opacity-55" : ""}>{refs.spans.map((span) => spanLabel(currentWork, span)).join("、")}</span> : <span className="opacity-55">尚未对应正文</span>}</span>
         </span>
-        {children.length > 0 && <span className="mt-1 text-[11px] text-[#a0958a]">↓</span>}
+        {children.length > 0 && <span className="mt-1 text-[13px] text-[#a0958a]">↓</span>}
       </button>
       {children.map((child) => <NodeTree key={child.id} node={child} depth={depth + 1} onSelect={onSelect} />)}
     </div>
@@ -163,7 +163,7 @@ function PlanBreadcrumb({
   const line = currentWork.lines.find((item) => item.id === lineId);
   const ancestors = focusNode ? [...ancestorsOf(currentWork, focusNode).reverse(), focusNode] : [];
   return (
-    <div className="mb-4 flex flex-wrap items-center gap-1 text-[11px] text-[#8f8479]">
+    <div className="mb-4 flex flex-wrap items-center gap-1 text-[13px] text-[#8f8479]">
       <button type="button" onClick={onLine} className="font-medium text-[#655a51] hover:text-[#9a5a00]">{line?.title ?? "故事线"}</button>
       {ancestors.map((ancestor) => <span key={ancestor.id} className="flex items-center gap-1"><span className="text-[#c1b5a9]">/</span><button type="button" onClick={() => onNode(ancestor)} className="hover:text-[#9a5a00]">{nodeNumber(currentWork, ancestor.id)} {ancestor.title}</button></span>)}
     </div>
@@ -188,7 +188,7 @@ function InsertSlot({
   return (
     <div className={`group relative flex ${edge ? "w-10 min-w-10 flex-none" : "w-[88px] min-w-[88px] flex-none"} items-center justify-center self-stretch`} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; onDragOver(); }} onDrop={(event) => { event.preventDefault(); const nodeId = event.dataTransfer.getData("text/plain"); if (nodeId) onDrop(nodeId); }}>
       <span className={`absolute inset-x-0 top-1/2 h-px bg-[#d4c6b8] transition ${active ? "bg-[#b87819] animate-[outline-drop-pulse_900ms_ease-in-out_infinite]" : "group-hover:bg-[#b87819]"}`} />
-      <button type="button" aria-label={`在第 ${position + 1} 个位置插入节点`} onClick={onInsert} className={`relative z-10 grid h-6 w-6 place-items-center rounded-full border text-[15px] transition ${active ? "border-[#b87819] bg-[#fff8e8] text-[#9a5a00] opacity-100" : "border-[#d8cfc4] bg-[#f7f3ee] text-[#b8aa9c] opacity-0 group-hover:opacity-100"}`}>+</button>
+      <button type="button" aria-label={`在第 ${position + 1} 个位置插入节点`} onClick={onInsert} className={`relative z-10 grid h-6 w-6 place-items-center rounded-full border text-[17px] transition ${active ? "border-[#b87819] bg-[#fff8e8] text-[#9a5a00] opacity-100" : "border-[#d8cfc4] bg-[#f7f3ee] text-[#b8aa9c] opacity-0 group-hover:opacity-100"}`}>+</button>
     </div>
   );
 }
@@ -247,18 +247,18 @@ function NodeCard({
             window.setTimeout(() => transparentImage.remove(), 0);
           }
           onDragStart?.();
-        }} onDragEnd={onDragEnd} className={`cursor-grab select-none pt-0.5 text-[13px] text-[#b8aa9c] outline-none transition active:cursor-grabbing focus-visible:text-[#9a5a00] ${dragging ? "text-[#9a5a00]" : ""}`} aria-label={`拖拽排序：${node.title}`}>⠿</span>}
+        }} onDragEnd={onDragEnd} className={`cursor-grab select-none pt-0.5 text-[15px] text-[#b8aa9c] outline-none transition active:cursor-grabbing focus-visible:text-[#9a5a00] ${dragging ? "text-[#9a5a00]" : ""}`} aria-label={`拖拽排序：${node.title}`}>⠿</span>}
         <button type="button" onClick={onSelect} className="min-w-0 flex-1 text-left">
-          <span className="block text-[10px] font-semibold tracking-[0.08em] text-[#a29487]">{nodeNumber(currentWork, node.id)}</span>
-          <span className="mt-1 block line-clamp-2 text-[14px] font-medium leading-5 text-[#403a35]">{node.title}</span>
-          <span className="mt-1 block line-clamp-3 text-[10px] leading-4 text-[#988c81]">{node.body || "未写正文"}</span>
+          <span className="block text-[12px] font-semibold tracking-[0.08em] text-[#a29487]">{nodeNumber(currentWork, node.id)}</span>
+          <span className="mt-1 block line-clamp-2 text-[16px] font-medium leading-5 text-[#403a35]">{node.title}</span>
+          <span className="mt-1 block line-clamp-3 text-[12px] leading-4 text-[#988c81]">{node.body || "未写正文"}</span>
         </button>
       </div>
-      <div className="mt-3 flex items-center gap-2 text-[10px] text-[#a0958a]">
+      <div className="mt-3 flex items-center gap-2 text-[12px] text-[#a0958a]">
         <Tag tone="paper" className={derivedTimeRange(currentWork, node.id)?.derived ? "opacity-55" : ""}>{outlineTimeLabel(currentWork, node)}</Tag>
         <span className={derivedTextRefs(currentWork, node.id).derived ? "opacity-55" : ""}>{derivedTextRefs(currentWork, node.id).spans.length > 0 ? derivedTextRefs(currentWork, node.id).spans.map((span) => spanLabel(currentWork, span)).join("、") : "尚未对应正文"}</span>
       </div>
-      <button type="button" aria-label={owner ? `回到${node.title}所在层` : hasChildren ? `下钻到${node.title}` : `为${node.title}添加子节点`} onClick={(event) => { event.stopPropagation(); onDrill(); }} className={`mx-auto mt-auto grid h-7 w-9 place-items-center rounded-full border text-[15px] transition ${owner ? "border-[#b87819] bg-[#fff0c8] text-[#9a5a00]" : "border-[#ded2c5] bg-white text-[#a0958a] hover:border-[#b87819] hover:bg-[#fff7e8] hover:text-[#9a5a00]"}`}>{owner ? "↑" : hasChildren ? "↓" : "+"}</button>
+      <button type="button" aria-label={owner ? `回到${node.title}所在层` : hasChildren ? `下钻到${node.title}` : `为${node.title}添加子节点`} onClick={(event) => { event.stopPropagation(); onDrill(); }} className={`mx-auto mt-auto grid h-7 w-9 place-items-center rounded-full border text-[17px] transition ${owner ? "border-[#b87819] bg-[#fff0c8] text-[#9a5a00]" : "border-[#ded2c5] bg-white text-[#a0958a] hover:border-[#b87819] hover:bg-[#fff7e8] hover:text-[#9a5a00]"}`}>{owner ? "↑" : hasChildren ? "↓" : "+"}</button>
     </article>
   );
 }
@@ -303,7 +303,7 @@ function NodeChain({
     <div className="min-h-[232px] min-w-0 overflow-x-auto px-1 pb-3 pt-3"><div className="relative flex w-max min-w-full items-stretch justify-center"><span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-[#d4c6b8]" />
       <InsertSlot edge position={0} active={dragSlot === 0} onInsert={() => onInsert?.(0)} onDragOver={() => onDragSlot?.(0)} onDrop={(nodeId) => onDrop?.(nodeId, 0)} />
       {nodes.map((node, index) => <Fragment key={node.id}><NodeCard currentWork={currentWork} node={node} dragging={draggingId === node.id} selected={selectedId === node.id} onSelect={() => onSelect(node)} onDrill={() => onDrill(node)} onDelete={onDelete ? () => onDelete(node) : undefined} onDragStart={() => onDragStart?.(node)} onDragEnd={onDragEnd} /><InsertSlot edge={index === nodes.length - 1} position={index + 1} active={dragSlot === index + 1 && draggingId !== null} onInsert={() => onInsert?.(index + 1)} onDragOver={() => onDragSlot?.(index + 1)} onDrop={(nodeId) => onDrop?.(nodeId, index + 1)} /></Fragment>)}
-      {nodes.length === 0 && <div className="flex min-w-[240px] flex-1 items-center justify-center rounded-2xl border border-dashed border-[#d8cfc4] bg-white/45 text-[11px] text-[#a0958a]">从这里开始添加节点</div>}
+      {nodes.length === 0 && <div className="flex min-w-[240px] flex-1 items-center justify-center rounded-2xl border border-dashed border-[#d8cfc4] bg-white/45 text-[13px] text-[#a0958a]">从这里开始添加节点</div>}
     </div></div>
   );
 }
@@ -348,21 +348,21 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
     <aside className="rounded-2xl border border-[#dfd5ca] bg-[#fffdf9] p-5 shadow-[0_5px_18px_rgba(73,58,43,0.06)]">
       <div className="flex items-center justify-between"><Kicker className="text-[#a0958a]">节点详情</Kicker><TinyButton onClick={() => onDelete(node)} className="h-7 rounded-lg border border-[#e9caca] px-2 text-[#a66060]">删除</TinyButton></div>
       <input aria-label="节点标题" value={node.title} onChange={(event) => session.updateNode(node.id, { title: event.target.value })} className="mt-3 w-full rounded-lg border border-transparent bg-transparent p-0 font-serif text-[25px] leading-tight text-[#2d3733] outline-none focus:border-[#d4b277]" />
-      <textarea aria-label="节点正文" value={node.body} onChange={(event) => session.updateNode(node.id, { body: event.target.value })} className="mt-4 h-28 w-full resize-none rounded-lg border border-[#e4ddd5] bg-[#faf8f4] p-3 text-[12px] leading-5 text-[#5f554c] outline-none focus:border-[#c69745]" placeholder="补充这个节点要表达的安排……" />
+      <textarea aria-label="节点正文" value={node.body} onChange={(event) => session.updateNode(node.id, { body: event.target.value })} className="mt-4 h-28 w-full resize-none rounded-lg border border-[#e4ddd5] bg-[#faf8f4] p-3 text-[14px] leading-5 text-[#5f554c] outline-none focus:border-[#c69745]" placeholder="补充这个节点要表达的安排……" />
       <Rule className="my-5 text-[#d8cfc4]" />
-      <div className="space-y-4 text-[11px]">
+      <div className="space-y-4 text-[13px]">
         <div><div className="mb-1 text-[#a0958a]">所属线</div><div className="font-medium text-[#504840]">{currentWork.lines.find((line) => line.id === node.lineId)?.title}</div></div>
-        <div><div className="mb-1 text-[#a0958a]">{node.textRefs.length >= 2 ? "默认对应时间" : "对应时间"}</div><button type="button" aria-label="对应时间" onClick={() => pickTime("选择对应时间", node.timePointId, (id) => session.updateNode(node.id, { timePointId: id }))} className="flex w-full items-center gap-2 rounded-lg border border-[#e4ddd5] bg-white px-2.5 py-2 text-left text-[11px] text-[#504840] transition hover:border-[#c69745]"><span className="min-w-0 flex-1 truncate">{node.timePointId ? timeTitle(currentWork, node.timePointId) : "未指定 · 初始"}</span><span className="shrink-0 text-[#a79b8d]">⌵</span></button>{!node.timePointId && resolvedTime?.derived && <div className="mt-1 text-[10px] text-[#a0958a]">拆解时间范围：{outlineTimeLabel(currentWork, node)}</div>}</div>
+        <div><div className="mb-1 text-[#a0958a]">{node.textRefs.length >= 2 ? "默认对应时间" : "对应时间"}</div><button type="button" aria-label="对应时间" onClick={() => pickTime("选择对应时间", node.timePointId, (id) => session.updateNode(node.id, { timePointId: id }))} className="flex w-full items-center gap-2 rounded-lg border border-[#e4ddd5] bg-white px-2.5 py-2 text-left text-[13px] text-[#504840] transition hover:border-[#c69745]"><span className="min-w-0 flex-1 truncate">{node.timePointId ? timeTitle(currentWork, node.timePointId) : "未指定 · 初始"}</span><span className="shrink-0 text-[#a79b8d]">⌵</span></button>{!node.timePointId && resolvedTime?.derived && <div className="mt-1 text-[12px] text-[#a0958a]">拆解时间范围：{outlineTimeLabel(currentWork, node)}</div>}</div>
         <div>
-          <div className="mb-1 flex items-center justify-between"><div className="text-[#a0958a]">对应正文{refs.derived && <span className="ml-1 text-[10px] opacity-70">· 来自拆解</span>}</div><button type="button" onClick={toggleRefEditor} className="text-[#9a5a00]">＋ 添加</button></div>
-          <div className="flex flex-col gap-2">{refs.spans.map((span, index) => <div key={`${span.from.chapterId}-${span.from.beatId}-${index}`} className={`flex items-center gap-2 rounded-xl border border-[#eee6dd] bg-[#fcfaf6] px-2.5 py-2 ${refs.derived ? "opacity-60" : ""}`}><Tag tone="paper" className="min-w-0 flex-1 truncate"><span className="mr-1 opacity-60">{index + 1}.</span>{spanLabel(currentWork, span)}</Tag><button type="button" aria-label={`跳转到第 ${index + 1} 处对应正文`} onClick={() => jumpToReference(span)} className="grid h-7 w-7 shrink-0 place-items-center rounded-lg border border-[#e4ddd5] bg-white text-[#9a5a00] transition hover:border-[#c69745] hover:bg-[#fff6e7]"><Glyph name="arrow" /></button><span className="flex shrink-0 items-center gap-1">{node.textRefs.length >= 2 && node.textRefs[index] && <button type="button" aria-label={`第 ${index + 1} 处对应时间`} onClick={() => pickTime(`选择第 ${index + 1} 处的对应时间`, node.textRefs[index].timePointId, (id) => session.updateTextRef(node.id, node.textRefs[index].id, { timePointId: id }))} className="max-w-[128px] truncate rounded border border-[#e4ddd5] bg-white px-1.5 py-1 text-[10px] text-[#8d8176] transition hover:border-[#c69745]">{node.textRefs[index].timePointId ? timeTitle(currentWork, node.textRefs[index].timePointId) : `${timeTitle(currentWork, timeAt(currentWork, node, node.textRefs[index]))}（继承）`}</button>}{!refs.derived && node.textRefs[index] && <button type="button" aria-label={`删除第 ${index + 1} 处对应正文`} onClick={() => session.removeTextRef(node.id, node.textRefs[index].id)} className="grid h-7 w-7 place-items-center rounded-lg text-[#a66060] hover:bg-[#f8e8e8]">×</button>}</span></div>)}{refs.spans.length === 0 && <span className="text-[#a0958a]">尚未对应正文</span>}</div>
+          <div className="mb-1 flex items-center justify-between"><div className="text-[#a0958a]">对应正文{refs.derived && <span className="ml-1 text-[12px] opacity-70">· 来自拆解</span>}</div><button type="button" onClick={toggleRefEditor} className="text-[#9a5a00]">＋ 添加</button></div>
+          <div className="flex flex-col gap-2">{refs.spans.map((span, index) => <div key={`${span.from.chapterId}-${span.from.beatId}-${index}`} className={`flex items-center gap-2 rounded-xl border border-[#eee6dd] bg-[#fcfaf6] px-2.5 py-2 ${refs.derived ? "opacity-60" : ""}`}><Tag tone="paper" className="min-w-0 flex-1 truncate"><span className="mr-1 opacity-60">{index + 1}.</span>{spanLabel(currentWork, span)}</Tag><button type="button" aria-label={`跳转到第 ${index + 1} 处对应正文`} onClick={() => jumpToReference(span)} className="grid h-7 w-7 shrink-0 place-items-center rounded-lg border border-[#e4ddd5] bg-white text-[#9a5a00] transition hover:border-[#c69745] hover:bg-[#fff6e7]"><Glyph name="arrow" /></button><span className="flex shrink-0 items-center gap-1">{node.textRefs.length >= 2 && node.textRefs[index] && <button type="button" aria-label={`第 ${index + 1} 处对应时间`} onClick={() => pickTime(`选择第 ${index + 1} 处的对应时间`, node.textRefs[index].timePointId, (id) => session.updateTextRef(node.id, node.textRefs[index].id, { timePointId: id }))} className="max-w-[128px] truncate rounded border border-[#e4ddd5] bg-white px-1.5 py-1 text-[12px] text-[#8d8176] transition hover:border-[#c69745]">{node.textRefs[index].timePointId ? timeTitle(currentWork, node.textRefs[index].timePointId) : `${timeTitle(currentWork, timeAt(currentWork, node, node.textRefs[index]))}（继承）`}</button>}{!refs.derived && node.textRefs[index] && <button type="button" aria-label={`删除第 ${index + 1} 处对应正文`} onClick={() => session.removeTextRef(node.id, node.textRefs[index].id)} className="grid h-7 w-7 place-items-center rounded-lg text-[#a66060] hover:bg-[#f8e8e8]">×</button>}</span></div>)}{refs.spans.length === 0 && <span className="text-[#a0958a]">尚未对应正文</span>}</div>
           {refEditorOpen && (
             <div className="mt-3 space-y-2 rounded-xl border border-[#e4ddd5] bg-[#faf8f4] p-3">
               <div className="flex items-center justify-between">
-                <span className="text-[10px] text-[#a0958a]">新增一处对应正文</span>
+                <span className="text-[12px] text-[#a0958a]">新增一处对应正文</span>
                 {/* 绝大多数对应正文落在一处，所以单点是默认；跨段落是要
                     主动说出口的例外。 */}
-                <label className="flex cursor-pointer items-center gap-1.5 text-[10px] text-[#8d8176]">
+                <label className="flex cursor-pointer items-center gap-1.5 text-[12px] text-[#8d8176]">
                   <input
                     type="checkbox"
                     checked={rangeMode}
@@ -391,7 +391,7 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
                   key={label}
                   aria-label={`选择对应正文${label}`}
                   onClick={() => pickChapter(`选择对应正文${label}`, value, onPick)}
-                  className="flex w-full items-center gap-2 rounded-lg border border-[#e4ddd5] bg-white px-3 py-2 text-left text-[11px] transition hover:border-[#c69745]"
+                  className="flex w-full items-center gap-2 rounded-lg border border-[#e4ddd5] bg-white px-3 py-2 text-left text-[13px] transition hover:border-[#c69745]"
                 >
                   <span className="shrink-0 text-[#a0958a]">{label}</span>
                   <span className={`min-w-0 flex-1 truncate ${value ? "text-[#504840]" : "text-[#b0a498]"}`}>
@@ -405,7 +405,7 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
                 <button
                   type="button"
                   onClick={toggleRefEditor}
-                  className="rounded-lg border border-[#ded4c9] bg-white px-3 py-2 text-[10px] text-[#756b62] transition hover:border-[#c69745]"
+                  className="rounded-lg border border-[#ded4c9] bg-white px-3 py-2 text-[12px] text-[#756b62] transition hover:border-[#c69745]"
                 >
                   取消
                 </button>
@@ -420,7 +420,7 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
                     });
                     setRefEditorOpen(false);
                   }}
-                  className="flex-1 rounded-lg bg-[#172c2a] py-2 text-[10px] text-[#f6e7b0] disabled:opacity-40"
+                  className="flex-1 rounded-lg bg-[#172c2a] py-2 text-[12px] text-[#f6e7b0] disabled:opacity-40"
                 >
                   添加对应正文
                 </button>
@@ -429,9 +429,9 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
           )}
         </div>
       </div>
-      {subtreeOutsideOwn(currentWork, node.id).length > 0 && <div className="mt-4 rounded-xl border border-[#ecd8bd] bg-[#fff8e8] p-3 text-[10px] leading-4 text-[#8b6c42]">拆解中的对应正文有部分超出本节点自身范围；这是提示，不阻止保存。</div>}
-      {timeMismatch && <div className="mt-2 rounded-xl border border-[#ecd8bd] bg-[#fff8e8] p-3 text-[10px] leading-4 text-[#8b6c42]">本节点的对应时间与拆解中的时间范围不一致；这是提示，不阻止保存。</div>}
-      {selectedPoint && <div className="mt-5 rounded-xl bg-[#f6f0e4] p-3"><div className="flex items-center gap-2 text-[11px] font-medium text-[#76552a]"><Glyph name="clock" />{selectedPoint.title}</div><p className="mt-1 text-[10px] leading-4 text-[#8d7962]">{selectedPoint.description}</p></div>}
+      {subtreeOutsideOwn(currentWork, node.id).length > 0 && <div className="mt-4 rounded-xl border border-[#ecd8bd] bg-[#fff8e8] p-3 text-[12px] leading-4 text-[#8b6c42]">拆解中的对应正文有部分超出本节点自身范围；这是提示，不阻止保存。</div>}
+      {timeMismatch && <div className="mt-2 rounded-xl border border-[#ecd8bd] bg-[#fff8e8] p-3 text-[12px] leading-4 text-[#8b6c42]">本节点的对应时间与拆解中的时间范围不一致；这是提示，不阻止保存。</div>}
+      {selectedPoint && <div className="mt-5 rounded-xl bg-[#f6f0e4] p-3"><div className="flex items-center gap-2 text-[13px] font-medium text-[#76552a]"><Glyph name="clock" />{selectedPoint.title}</div><p className="mt-1 text-[12px] leading-4 text-[#8d7962]">{selectedPoint.description}</p></div>}
     </aside>
   );
 }
@@ -483,9 +483,9 @@ function PlanWorkbench() {
   return (
     <>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#f7f3ee]"><PlanHeader />{session.planPane === "timeline" ? <TimelineSurface /> : session.planPane === "chronology" ? <ChronologySurface /> : <><div className="grid min-h-0 flex-1 grid-cols-[272px_minmax(420px,1fr)_348px] overflow-x-auto">
-      <aside className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 py-5"><div className="mb-4 flex flex-wrap items-center gap-2"><Kicker className="mr-1 text-[#a0958a]">线</Kicker>{currentWork.lines.map((line) => <button key={line.id} type="button" onClick={() => { setLineFilter(line.id); session.setLineId(line.id); session.setPlanFocus(null); session.setNodeId(rootNodesOf(currentWork, line.id)[0]?.id ?? null); }} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[10px] transition ${activeLineId === line.id ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]"}`}><span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: line.color }} />{line.title}</button>)}</div><div className="mb-5 rounded-2xl border border-[#e4ddd5] bg-[#fffdf9]/80 px-3.5 py-3 text-[10px] leading-5 text-[#80756b] shadow-[0_3px_12px_rgba(73,58,43,0.03)]">当前层在线上编辑；parent 层只用于参考和导航。</div>{currentWork.lines.map((line) => <section key={line.id} className="mb-7"><div className="mb-2.5 flex items-center gap-2 px-1 text-[11px] font-semibold text-[#504840]"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: line.color }} />{line.title}<span className="text-[9px] font-normal text-[#aaa095]">{currentWork.nodes.filter((node) => node.lineId === line.id).length}</span></div>{rootNodesOf(currentWork, line.id).map((node) => <NodeTree key={node.id} node={node} onSelect={selectFromTree} />)}</section>)}</aside>
-      <main className="min-h-0 min-w-0 overflow-y-auto border-r border-[#e0d7ce] bg-[#f8f5f0] px-6 py-5"><PlanBreadcrumb currentWork={currentWork} lineId={activeLineId} focusNode={focusNode} onLine={() => goToLayer()} onNode={(node) => goToLayer(node)} />{focusNode && <div className="mb-4 rounded-2xl border border-[#e6ddd3] bg-[#f1ece6] p-4 shadow-[0_3px_12px_rgba(73,58,43,0.03)]"><div className="mb-3 flex items-center justify-between text-[10px] font-semibold tracking-[0.08em] text-[#9b8e82]">PARENT · 参考与导航<span className="rounded-full bg-[#e8e0d7] px-2 py-1 font-normal tracking-normal text-[#a29589]">不可插入 · 不可拖拽</span></div><NodeChain currentWork={currentWork} nodes={parentNodes} context ownerId={focusNode.id} selectedId={focusNode.id} onSelect={(node) => goToLayer(node)} onDrill={(node) => { if (node.id === focusNode.id) goToLayer(node); else session.ensureChildAndDrill(node.id); }} /></div>}<section className="rounded-2xl border border-[#e5ddd4] bg-[#fffdf9] p-4 shadow-[0_5px_18px_rgba(73,58,43,0.05)]"><div className="mb-2 flex items-end justify-between"><div><Kicker className="text-[#a0958a]">当前层</Kicker><div className="mt-1 text-[12px] font-medium text-[#4f4842]">{focusNode ? `${focusNode.title}的拆解` : `${currentWork.lines.find((line) => line.id === activeLineId)?.title ?? "故事线"} · 根层`}</div></div><div className="rounded-full bg-[#f3eee7] px-2.5 py-1 text-[10px] text-[#aa9e93]">{currentNodes.length} 个节点</div></div><NodeChain currentWork={currentWork} nodes={currentNodes} selectedId={session.nodeId} onSelect={selectNode} onDrill={drill} onDelete={confirmDelete} onInsert={insert} draggingId={draggingId} dragSlot={dragSlot} onDragSlot={setDragSlot} onDrop={handleDrop} onDragStart={(node) => { setDraggingId(node.id); setDragSlot(null); }} onDragEnd={() => { setDraggingId(null); setDragSlot(null); setDragPreview(null); }} /></section></main>
-      <div className="min-h-0 overflow-y-auto bg-[#f3eee8] px-5 py-5">{selectedNode ? <PlanDetails currentWork={currentWork} node={selectedNode} onDelete={confirmDelete} /> : <div className="rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 p-6 text-[11px] text-[#a0958a]">先在线上添加一个节点。</div>}</div>
+      <aside className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 py-5"><div className="mb-4 flex flex-wrap items-center gap-2"><Kicker className="mr-1 text-[#a0958a]">线</Kicker>{currentWork.lines.map((line) => <button key={line.id} type="button" onClick={() => { setLineFilter(line.id); session.setLineId(line.id); session.setPlanFocus(null); session.setNodeId(rootNodesOf(currentWork, line.id)[0]?.id ?? null); }} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition ${activeLineId === line.id ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]"}`}><span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: line.color }} />{line.title}</button>)}</div><div className="mb-5 rounded-2xl border border-[#e4ddd5] bg-[#fffdf9]/80 px-3.5 py-3 text-[12px] leading-5 text-[#80756b] shadow-[0_3px_12px_rgba(73,58,43,0.03)]">当前层在线上编辑；parent 层只用于参考和导航。</div>{currentWork.lines.map((line) => <section key={line.id} className="mb-7"><div className="mb-2.5 flex items-center gap-2 px-1 text-[13px] font-semibold text-[#504840]"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: line.color }} />{line.title}<span className="text-[11px] font-normal text-[#aaa095]">{currentWork.nodes.filter((node) => node.lineId === line.id).length}</span></div>{rootNodesOf(currentWork, line.id).map((node) => <NodeTree key={node.id} node={node} onSelect={selectFromTree} />)}</section>)}</aside>
+      <main className="min-h-0 min-w-0 overflow-y-auto border-r border-[#e0d7ce] bg-[#f8f5f0] px-6 py-5"><PlanBreadcrumb currentWork={currentWork} lineId={activeLineId} focusNode={focusNode} onLine={() => goToLayer()} onNode={(node) => goToLayer(node)} />{focusNode && <div className="mb-4 rounded-2xl border border-[#e6ddd3] bg-[#f1ece6] p-4 shadow-[0_3px_12px_rgba(73,58,43,0.03)]"><div className="mb-3 flex items-center justify-between text-[12px] font-semibold tracking-[0.08em] text-[#9b8e82]">PARENT · 参考与导航<span className="rounded-full bg-[#e8e0d7] px-2 py-1 font-normal tracking-normal text-[#a29589]">不可插入 · 不可拖拽</span></div><NodeChain currentWork={currentWork} nodes={parentNodes} context ownerId={focusNode.id} selectedId={focusNode.id} onSelect={(node) => goToLayer(node)} onDrill={(node) => { if (node.id === focusNode.id) goToLayer(node); else session.ensureChildAndDrill(node.id); }} /></div>}<section className="rounded-2xl border border-[#e5ddd4] bg-[#fffdf9] p-4 shadow-[0_5px_18px_rgba(73,58,43,0.05)]"><div className="mb-2 flex items-end justify-between"><div><Kicker className="text-[#a0958a]">当前层</Kicker><div className="mt-1 text-[14px] font-medium text-[#4f4842]">{focusNode ? `${focusNode.title}的拆解` : `${currentWork.lines.find((line) => line.id === activeLineId)?.title ?? "故事线"} · 根层`}</div></div><div className="rounded-full bg-[#f3eee7] px-2.5 py-1 text-[12px] text-[#aa9e93]">{currentNodes.length} 个节点</div></div><NodeChain currentWork={currentWork} nodes={currentNodes} selectedId={session.nodeId} onSelect={selectNode} onDrill={drill} onDelete={confirmDelete} onInsert={insert} draggingId={draggingId} dragSlot={dragSlot} onDragSlot={setDragSlot} onDrop={handleDrop} onDragStart={(node) => { setDraggingId(node.id); setDragSlot(null); }} onDragEnd={() => { setDraggingId(null); setDragSlot(null); setDragPreview(null); }} /></section></main>
+      <div className="min-h-0 overflow-y-auto bg-[#f3eee8] px-5 py-5">{selectedNode ? <PlanDetails currentWork={currentWork} node={selectedNode} onDelete={confirmDelete} /> : <div className="rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 p-6 text-[13px] text-[#a0958a]">先在线上添加一个节点。</div>}</div>
       </div></>}</div>
       {dragPreview && dragNode && createPortal(
         <div
@@ -495,8 +495,8 @@ function PlanWorkbench() {
           style={{ left: dragPreview.x + 16, top: dragPreview.y + 16 }}
         >
           <div className="animate-[outline-drag-float_700ms_ease-in-out_infinite_alternate]">
-            <div className="text-[10px] font-semibold tracking-[0.08em] text-[#a29487]">{nodeNumber(currentWork, dragNode.id)}</div>
-            <div className="mt-0.5 truncate text-[12px] font-medium text-[#403a35]">{dragNode.title || "未命名节点"}</div>
+            <div className="text-[12px] font-semibold tracking-[0.08em] text-[#a29487]">{nodeNumber(currentWork, dragNode.id)}</div>
+            <div className="mt-0.5 truncate text-[14px] font-medium text-[#403a35]">{dragNode.title || "未命名节点"}</div>
           </div>
         </div>,
         document.body,
@@ -514,7 +514,7 @@ function WorldWorkbench() {
   const material = work.materials.find((item) => item.id === session.materialId) ?? work.materials[0];
   const settingMatches = work.concepts.filter((item) => `${item.title}${item.type}${item.description}`.includes(query));
   const materialMatches = work.materials.filter((item) => `${item.title}${item.body}${item.useWhen}`.includes(query));
-  return <div className="min-h-0 flex-1 overflow-y-auto bg-[#f7f3ee]"><div className="flex items-end justify-between border-b border-[#d8cfc4] bg-[#fbfaf7] px-8 pb-4 pt-7"><div><Kicker className="text-[#a0958a]">世界之内 · 世界之外</Kicker><h1 className="mt-2 font-serif text-[30px] font-semibold text-[#2d3733]">世界观</h1><p className="mt-1 text-[11px] text-[#958a80]">设定是故事世界里成立的概念；资料是作者保留的外部材料。</p></div><button type="button" className="rounded-lg bg-[#172c2a] px-3 py-2 text-[11px] text-[#f6e7b0]"><Glyph name="plus" />新建条目</button></div><div className="grid grid-cols-[340px_minmax(0,1fr)] gap-0"><aside className="border-r border-[#d8cfc4] p-6"><div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2"><Glyph name="search" className="text-[#a0958a]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索设定与资料" className="min-w-0 flex-1 bg-transparent text-[12px] outline-none" /><span className="text-[10px] text-[#b2a79c]">⌘ K</span></div><div className="mt-7 flex items-center justify-between"><div className="flex gap-1 rounded-lg bg-[#ece7e0] p-1"><button type="button" onClick={() => session.setWorldPane("setting")} className={`rounded-md px-3 py-1.5 text-[11px] ${session.worldPane === "setting" ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278]"}`}>设定 <span className="ml-1 text-[10px]">{settingMatches.length}</span></button><button type="button" onClick={() => session.setWorldPane("material")} className={`rounded-md px-3 py-1.5 text-[11px] ${session.worldPane === "material" ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278]"}`}>资料 <span className="ml-1 text-[10px]">{materialMatches.length}</span></button></div><TinyButton className="h-7 w-7 rounded-lg p-0 text-[#927044]"><Glyph name="filter" /></TinyButton></div><div className="mt-5 space-y-1">{session.worldPane === "setting" ? settingMatches.map((item) => <button type="button" key={item.id} onClick={() => session.setConceptId(item.id)} className={`group flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left ${item.id === concept.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 rounded-full bg-[#7aa28f]" /><span className="min-w-0 flex-1"><span className="block text-[12px] font-medium text-[#4d4540]">{item.title}</span><span className="mt-1 block text-[10px] text-[#a2978d]">{item.type}</span></span><Glyph name="arrow" className="text-[#bdb1a5] opacity-0 group-hover:opacity-100" /></button>) : materialMatches.map((item) => <button type="button" key={item.id} onClick={() => session.setMaterialId(item.id)} className={`group flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left ${item.id === material.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 rounded-full bg-[#c59a62]" /><span className="min-w-0 flex-1"><span className="block text-[12px] font-medium text-[#4d4540]">{item.title}</span><span className="mt-1 block line-clamp-1 text-[10px] text-[#a2978d]">{item.useWhen}</span></span><Glyph name="arrow" className="text-[#bdb1a5] opacity-0 group-hover:opacity-100" /></button>)}</div></aside><section className="min-h-[calc(100vh-155px)] bg-[#fffdf9] px-12 py-9"><div className="mx-auto max-w-[760px]">{session.worldPane === "setting" ? <><div className="flex items-center justify-between"><div><Tag tone="green">{concept.type}</Tag><h2 className="mt-3 font-serif text-[38px] font-semibold text-[#2d3733]">{concept.title}</h2></div><TinyButton className="border border-[#d8cfc4] bg-white text-[#71675e]"><Glyph name="more" /></TinyButton></div><div className="mt-8 flex items-center justify-between rounded-xl border border-[#e0d6c9] bg-[#faf7f1] px-4 py-3"><div><div className="text-[10px] text-[#a0958a]">正在查看的描述</div><div className="mt-1 text-[12px] font-medium text-[#504840]">{timeTitle(currentWork, session.worldTimeId)}</div></div><button type="button" aria-label="查看时间点" onClick={() => openPicker({ kind: "time", title: "选择查看的时间点", current: session.worldTimeId, onPick: (id) => session.setWorldTimeId(id) })} className="flex items-center gap-2 rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1.5 text-[11px] text-[#6d6258] transition hover:border-[#c69745]">{timeTitle(currentWork, session.worldTimeId)}<span className="text-[#a79b8d]">⌵</span></button></div><textarea defaultValue={conceptText(currentWork, concept, session.worldTimeId)} className="mt-6 h-64 w-full resize-none rounded-xl border border-[#e4ddd5] bg-white p-5 font-serif text-[17px] leading-9 text-[#3b3631] outline-none focus:border-[#c69745]" /><div className="mt-3 flex items-center justify-between text-[10px] text-[#a0958a]"><span>描述按故事时间保存；没有时间点的版本写入初始。</span><button type="button" className="text-[#9a5a00]">查看修改记录 <Glyph name="arrow" /></button></div></> : <><div className="flex items-center justify-between"><div><Tag tone="accent">参考资料</Tag><h2 className="mt-3 font-serif text-[38px] font-semibold text-[#2d3733]">{material.title}</h2></div><TinyButton className="border border-[#d8cfc4] bg-white text-[#71675e]"><Glyph name="more" /></TinyButton></div><div className="mt-8 rounded-xl bg-[#f6f0e4] p-4"><div className="text-[10px] text-[#a0958a]">何时参考</div><div className="mt-1 text-[12px] text-[#675b50]">{material.useWhen}</div></div><textarea defaultValue={material.body} className="mt-6 h-64 w-full resize-none rounded-xl border border-[#e4ddd5] bg-white p-5 font-serif text-[17px] leading-9 text-[#3b3631] outline-none focus:border-[#c69745]" /><div className="mt-3 text-[10px] text-[#a0958a]">资料参与检索与阅读，不会自动变成设定或故事事实。</div></>}</div></section></div></div>;
+  return <div className="min-h-0 flex-1 overflow-y-auto bg-[#f7f3ee]"><div className="flex items-end justify-between border-b border-[#d8cfc4] bg-[#fbfaf7] px-8 pb-4 pt-7"><div><Kicker className="text-[#a0958a]">世界之内 · 世界之外</Kicker><h1 className="mt-2 font-serif text-[30px] font-semibold text-[#2d3733]">世界观</h1><p className="mt-1 text-[13px] text-[#958a80]">设定是故事世界里成立的概念；资料是作者保留的外部材料。</p></div><button type="button" className="rounded-lg bg-[#172c2a] px-3 py-2 text-[13px] text-[#f6e7b0]"><Glyph name="plus" />新建条目</button></div><div className="grid grid-cols-[340px_minmax(0,1fr)] gap-0"><aside className="border-r border-[#d8cfc4] p-6"><div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2"><Glyph name="search" className="text-[#a0958a]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索设定与资料" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none" /><span className="text-[12px] text-[#b2a79c]">⌘ K</span></div><div className="mt-7 flex items-center justify-between"><div className="flex gap-1 rounded-lg bg-[#ece7e0] p-1"><button type="button" onClick={() => session.setWorldPane("setting")} className={`rounded-md px-3 py-1.5 text-[13px] ${session.worldPane === "setting" ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278]"}`}>设定 <span className="ml-1 text-[12px]">{settingMatches.length}</span></button><button type="button" onClick={() => session.setWorldPane("material")} className={`rounded-md px-3 py-1.5 text-[13px] ${session.worldPane === "material" ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278]"}`}>资料 <span className="ml-1 text-[12px]">{materialMatches.length}</span></button></div><TinyButton className="h-7 w-7 rounded-lg p-0 text-[#927044]"><Glyph name="filter" /></TinyButton></div><div className="mt-5 space-y-1">{session.worldPane === "setting" ? settingMatches.map((item) => <button type="button" key={item.id} onClick={() => session.setConceptId(item.id)} className={`group flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left ${item.id === concept.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 rounded-full bg-[#7aa28f]" /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]">{item.title}</span><span className="mt-1 block text-[12px] text-[#a2978d]">{item.type}</span></span><Glyph name="arrow" className="text-[#bdb1a5] opacity-0 group-hover:opacity-100" /></button>) : materialMatches.map((item) => <button type="button" key={item.id} onClick={() => session.setMaterialId(item.id)} className={`group flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left ${item.id === material.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 rounded-full bg-[#c59a62]" /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]">{item.title}</span><span className="mt-1 block line-clamp-1 text-[12px] text-[#a2978d]">{item.useWhen}</span></span><Glyph name="arrow" className="text-[#bdb1a5] opacity-0 group-hover:opacity-100" /></button>)}</div></aside><section className="min-h-[calc(100vh-155px)] bg-[#fffdf9] px-12 py-9"><div className="mx-auto max-w-[760px]">{session.worldPane === "setting" ? <><div className="flex items-center justify-between"><div><Tag tone="green">{concept.type}</Tag><h2 className="mt-3 font-serif text-[38px] font-semibold text-[#2d3733]">{concept.title}</h2></div><TinyButton className="border border-[#d8cfc4] bg-white text-[#71675e]"><Glyph name="more" /></TinyButton></div><div className="mt-8 flex items-center justify-between rounded-xl border border-[#e0d6c9] bg-[#faf7f1] px-4 py-3"><div><div className="text-[12px] text-[#a0958a]">正在查看的描述</div><div className="mt-1 text-[14px] font-medium text-[#504840]">{timeTitle(currentWork, session.worldTimeId)}</div></div><button type="button" aria-label="查看时间点" onClick={() => openPicker({ kind: "time", title: "选择查看的时间点", current: session.worldTimeId, onPick: (id) => session.setWorldTimeId(id) })} className="flex items-center gap-2 rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1.5 text-[13px] text-[#6d6258] transition hover:border-[#c69745]">{timeTitle(currentWork, session.worldTimeId)}<span className="text-[#a79b8d]">⌵</span></button></div><textarea defaultValue={conceptText(currentWork, concept, session.worldTimeId)} className="mt-6 h-64 w-full resize-none rounded-xl border border-[#e4ddd5] bg-white p-5 font-serif text-[19px] leading-9 text-[#3b3631] outline-none focus:border-[#c69745]" /><div className="mt-3 flex items-center justify-between text-[12px] text-[#a0958a]"><span>描述按故事时间保存；没有时间点的版本写入初始。</span><button type="button" className="text-[#9a5a00]">查看修改记录 <Glyph name="arrow" /></button></div></> : <><div className="flex items-center justify-between"><div><Tag tone="accent">参考资料</Tag><h2 className="mt-3 font-serif text-[38px] font-semibold text-[#2d3733]">{material.title}</h2></div><TinyButton className="border border-[#d8cfc4] bg-white text-[#71675e]"><Glyph name="more" /></TinyButton></div><div className="mt-8 rounded-xl bg-[#f6f0e4] p-4"><div className="text-[12px] text-[#a0958a]">何时参考</div><div className="mt-1 text-[14px] text-[#675b50]">{material.useWhen}</div></div><textarea defaultValue={material.body} className="mt-6 h-64 w-full resize-none rounded-xl border border-[#e4ddd5] bg-white p-5 font-serif text-[19px] leading-9 text-[#3b3631] outline-none focus:border-[#c69745]" /><div className="mt-3 text-[12px] text-[#a0958a]">资料参与检索与阅读，不会自动变成设定或故事事实。</div></>}</div></section></div></div>;
 }
 
 export function VariantA() {

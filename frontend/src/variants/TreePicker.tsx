@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { PickerRow } from "../pickers";
-import { Glyph } from "../ui";
+import { Caret, Glyph } from "../ui";
 
 /**
  * One modal for both structure pickers. The two differ only in where the tree
@@ -100,11 +100,11 @@ export function TreePicker({
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex shrink-0 items-center justify-between border-b border-[#e1d8ce] px-5 py-3">
-          <div className="text-[12px] font-medium text-[#4c443c]">{title}</div>
+          <div className="text-[14px] font-medium text-[#4c443c]">{title}</div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md bg-[#f0ece6] px-2 py-1 text-[10px] text-[#9e9388] hover:text-[#5a5149]"
+            className="rounded-md bg-[#f0ece6] px-2 py-1 text-[12px] text-[#9e9388] hover:text-[#5a5149]"
           >
             Esc
           </button>
@@ -118,7 +118,7 @@ export function TreePicker({
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder={placeholder}
-            className="min-w-0 flex-1 bg-transparent text-[12px] text-[#3f3934] outline-none"
+            className="min-w-0 flex-1 bg-transparent text-[14px] text-[#3f3934] outline-none"
           />
         </div>
 
@@ -126,7 +126,7 @@ export function TreePicker({
 
         <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
           {visible.length === 0 && (
-            <p className="px-3 py-8 text-center text-[11px] leading-5 text-[#a0958a]">
+            <p className="px-3 py-8 text-center text-[13px] leading-5 text-[#a0958a]">
               没有符合的条目。
             </p>
           )}
@@ -141,15 +141,13 @@ export function TreePicker({
                   key={row.id}
                   onClick={() => row.expandable && toggle(row.id)}
                   style={{ paddingLeft: row.depth * 16 + 8 }}
-                  className="flex w-full items-center gap-1.5 rounded-lg py-1.5 pr-3 text-left text-[11px] font-semibold text-[#8b8177] hover:bg-[#f5f1eb]"
+                  className="flex w-full items-center gap-1.5 rounded-lg py-1.5 pr-3 text-left text-[13px] font-semibold text-[#8b8177] hover:bg-[#f5f1eb]"
                 >
                   {row.expandable && (
-                    <span className="shrink-0 text-[13px] leading-none text-[#a79b8d]">
-                      {open ? "▾" : "▸"}
-                    </span>
+                    <Caret open={open} className="text-[#a79b8d]" />
                   )}
                   <span className="min-w-0 flex-1 truncate">{row.label}</span>
-                  <span className="shrink-0 text-[10px] font-normal text-[#b0a498]">
+                  <span className="shrink-0 text-[12px] font-normal text-[#b0a498]">
                     {row.hint}
                   </span>
                 </button>
@@ -163,9 +161,9 @@ export function TreePicker({
                     aria-label={`展开 ${row.label}`}
                     onClick={() => toggle(row.id)}
                     style={{ marginLeft: row.depth * 16 + 8 }}
-                    className="shrink-0 text-[13px] leading-none text-[#a79b8d] hover:text-[#3f3730]"
+                    className="text-[#a79b8d] hover:text-[#3f3730]"
                   >
-                    {open ? "▾" : "▸"}
+                    <Caret open={open} />
                   </button>
                 ) : (
                   <span style={{ marginLeft: row.depth * 16 + 8 }} />
@@ -182,13 +180,13 @@ export function TreePicker({
                   }`}
                 >
                   <span
-                    className={`min-w-0 flex-1 truncate text-[12px] ${
+                    className={`min-w-0 flex-1 truncate text-[14px] ${
                       selected ? "font-medium text-[#8b5716]" : "text-[#4f4842]"
                     }`}
                   >
                     {row.label}
                   </span>
-                  <span className="shrink-0 text-[10px] text-[#b0a498]">
+                  <span className="shrink-0 text-[12px] text-[#b0a498]">
                     {row.hint}
                   </span>
                 </button>

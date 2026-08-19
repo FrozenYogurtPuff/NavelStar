@@ -87,6 +87,35 @@ Two things generalise from making the same mistake twice:
   reading the book. Anything a mode-specific control writes to belongs to that
   mode unless there is a reason to share it.
 
+## One glyph, one home
+
+The fold arrow appears in five places — the timeline page, both pickers, and
+both axes of the chart. It was typed inline at each of them, so "make it
+bigger" meant five edits at four different sizes, and it stayed illegible
+because ▸/▾ are the *small* triangle codepoints and draw at roughly half the
+height of the text beside them. It now lives in `ui.tsx` as `Caret`, over
+`CARET_OPEN` / `CARET_CLOSED` (the full-size ▼/►, neither of which has an emoji
+presentation for a browser to substitute).
+
+Two things follow:
+
+- **A mark that means one thing should be one component.** If the same
+  affordance is typed out at several call sites, the sizes drift and a request
+  to change it is a search-and-replace rather than an edit.
+- **Tests should reference the constant, not the character.** The timeline and
+  chart tests matched on `"▾"` literally, so swapping the glyph broke them for
+  no behavioural reason. They import `CARET_OPEN` now.
+
+## A computed width has to count the controls, not just the text
+
+The chart sizes each column from its longest label. Growing the caret pushed
+the label out of its own column — but only for the columns that *had* a caret,
+which is to say exactly the ones worth clicking. `columnWidth` now takes
+whether a caret is drawn and reserves room for it.
+
+Whenever a width is measured from content, check what else is laid out inside
+that box. Padding, gaps and adjacent controls are part of the demand.
+
 ---
 
 ## Component Structure
@@ -132,3 +161,6 @@ Two things generalise from making the same mistake twice:
 - Making an SVG label clickable via `<text onClick>` instead of a button in `foreignObject`, leaving it unreachable by role and by assistive technology.
 - Removing an expanded item's own row or column without checking that something else can fold it back.
 - Sharing one expansion set between two view modes, so a fold made in one silently applies to the other.
+- Typing a shared affordance's glyph inline at every call site, so its size drifts and changing it means editing five files.
+- Reaching for ▸/▾ (the *small* triangles) where ►/▼ is meant, then trying to fix the legibility with font size.
+- Sizing a box from its text alone when a control is laid out inside it too.

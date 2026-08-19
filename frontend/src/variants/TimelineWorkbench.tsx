@@ -10,7 +10,7 @@ import {
 import { timeSubtreeIds } from "../model";
 import { useSession } from "../session";
 import type { TimeNode, Work } from "../types";
-import { Glyph, Kicker, Tag, TinyButton } from "../ui";
+import { Caret, Glyph, Kicker, Tag, TinyButton } from "../ui";
 
 type Filter = "all" | "nodes" | "snapshots" | "unused";
 
@@ -202,7 +202,7 @@ function TimelineList({
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="筛选…"
-            className="min-w-0 flex-1 bg-transparent text-[12px] outline-none"
+            className="min-w-0 flex-1 bg-transparent text-[14px] outline-none"
           />
         </div>
         <div className="mt-2 flex gap-1">
@@ -211,7 +211,7 @@ function TimelineList({
               type="button"
               key={item.id}
               onClick={() => setFilter(item.id)}
-              className={`rounded-md px-2 py-1 text-[10px] transition ${
+              className={`rounded-md px-2 py-1 text-[12px] transition ${
                 filter === item.id
                   ? "bg-[#172c2a] text-[#f6e7b0]"
                   : "bg-white text-[#8b8177] ring-1 ring-[#e3dbd2] hover:text-[#5a5149]"
@@ -224,7 +224,7 @@ function TimelineList({
       </div>
 
       {filter === "unused" && unusedIds.length > 0 && (
-        <div className="mx-4 mb-2 flex shrink-0 items-center justify-between rounded-lg bg-[#f6f0e4] px-3 py-2 text-[10px] text-[#7a6a52]">
+        <div className="mx-4 mb-2 flex shrink-0 items-center justify-between rounded-lg bg-[#f6f0e4] px-3 py-2 text-[12px] text-[#7a6a52]">
           <span>{unusedIds.length} 个时间点没有任何引用</span>
           <button
             type="button"
@@ -247,7 +247,7 @@ function TimelineList({
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
         {rows.length === 0 && (
-          <p className="px-3 py-6 text-[11px] leading-5 text-[#a0958a]">
+          <p className="px-3 py-6 text-[13px] leading-5 text-[#a0958a]">
             没有符合的时间点。
           </p>
         )}
@@ -282,7 +282,7 @@ function TimelineList({
                       onToggle(node.id);
                       session.setTimeNodeId(node.id);
                     }}
-                    className={`flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] font-semibold transition ${
+                    className={`flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[13px] font-semibold transition ${
                       isTarget && canAccept
                         ? "bg-[#fff4dc] ring-1 ring-[#c69745]"
                         : selected
@@ -290,7 +290,7 @@ function TimelineList({
                           : "text-[#766b60] hover:bg-white/60"
                     }`}
                   >
-                    <span className="text-[#a79b8d]">{open ? "▾" : "▸"}</span>
+                    <Caret open={open} className="text-[#a79b8d]" />
                     <span className="min-w-0 flex-1 truncate">{node.title}</span>
                   </button>
                 </div>
@@ -315,10 +315,10 @@ function TimelineList({
                     : "hover:bg-white/60"
                 }`}
               >
-                <span className="min-w-0 flex-1 truncate text-[12px] text-[#4f4842]">
+                <span className="min-w-0 flex-1 truncate text-[14px] text-[#4f4842]">
                   {node.title}
                 </span>
-                <span className="shrink-0 text-[10px] text-[#b0a498]">
+                <span className="shrink-0 text-[12px] text-[#b0a498]">
                   {usage.nodes + usage.textRefs}节点·{usage.snapshots}快照
                 </span>
               </button>
@@ -454,11 +454,11 @@ function TimelineDetail({
             session.updateTimeNode(node.id, { description: event.target.value })
           }
           placeholder={isFolder ? "这段时间是什么" : "此刻世界是什么样"}
-          className="mt-2 h-20 w-full resize-none rounded-lg border border-[#e4ddd5] bg-[#faf8f4] p-3 text-[12px] leading-5 text-[#5f554c] outline-none focus:border-[#c69745]"
+          className="mt-2 h-20 w-full resize-none rounded-lg border border-[#e4ddd5] bg-[#faf8f4] p-3 text-[14px] leading-5 text-[#5f554c] outline-none focus:border-[#c69745]"
         />
 
         {isFolder && (
-          <p className="mt-3 text-[10px] leading-4 text-[#a0958a]">
+          <p className="mt-3 text-[12px] leading-4 text-[#a0958a]">
             文件夹是一段时间，不是一个时刻，因此不会出现在任何对应时间的选择里。解散只去掉分组，里面的时间点原地保留。
           </p>
         )}
@@ -466,14 +466,14 @@ function TimelineDetail({
         {!isFolder && (
           <>
             <div className="mt-5">
-              <div className="mb-2 flex items-center justify-between text-[11px]">
+              <div className="mb-2 flex items-center justify-between text-[13px]">
                 <span className="font-medium text-[#4f4842]">
                   此刻发生的计划节点
                 </span>
                 <span className="text-[#a79b8d]">{atThisTime.length}</span>
               </div>
               {atThisTime.length === 0 && (
-                <p className="text-[11px] text-[#a0958a]">没有计划节点标在这一刻。</p>
+                <p className="text-[13px] text-[#a0958a]">没有计划节点标在这一刻。</p>
               )}
               {atThisTime.map((planNode) => (
                 <button
@@ -487,9 +487,9 @@ function TimelineDetail({
                   }}
                   className="mb-1.5 block w-full rounded-lg bg-[#faf8f4] px-2.5 py-2 text-left ring-1 ring-[#eee6dd] hover:ring-[#d7c4a8]"
                 >
-                  <span className="flex items-center gap-2 text-[11px] text-[#5f554c]">
+                  <span className="flex items-center gap-2 text-[13px] text-[#5f554c]">
                     <span
-                      className="shrink-0 rounded px-1.5 py-0.5 text-[10px]"
+                      className="shrink-0 rounded px-1.5 py-0.5 text-[12px]"
                       style={{
                         backgroundColor: `${lineColor(currentWork, planNode.lineId)}1a`,
                         color: lineColor(currentWork, planNode.lineId),
@@ -503,7 +503,7 @@ function TimelineDetail({
                     <Glyph name="arrow" className="text-[#9a5a00]" />
                   </span>
                   {planNode.body && (
-                    <span className="mt-1 block line-clamp-1 text-[10px] leading-4 text-[#978c82]">
+                    <span className="mt-1 block line-clamp-1 text-[12px] leading-4 text-[#978c82]">
                       {planNode.body}
                     </span>
                   )}
@@ -512,14 +512,14 @@ function TimelineDetail({
             </div>
 
             <div className="mt-5">
-              <div className="mb-2 flex items-center justify-between text-[11px]">
+              <div className="mb-2 flex items-center justify-between text-[13px]">
                 <span className="font-medium text-[#4f4842]">
                   此刻改变的设定与关系
                 </span>
                 <span className="text-[#a79b8d]">{changing.length}</span>
               </div>
               {changing.length === 0 && (
-                <p className="text-[11px] text-[#a0958a]">这一刻没有设定改写。</p>
+                <p className="text-[13px] text-[#a0958a]">这一刻没有设定改写。</p>
               )}
               {changing.map((card) => (
                 <button
@@ -532,7 +532,7 @@ function TimelineDetail({
                   }}
                   className="mb-1.5 block w-full rounded-lg bg-[#faf8f4] px-2.5 py-2 text-left ring-1 ring-[#eee6dd] hover:ring-[#d7c4a8]"
                 >
-                  <span className="flex items-center gap-2 text-[11px] text-[#5f554c]">
+                  <span className="flex items-center gap-2 text-[13px] text-[#5f554c]">
                     <span className="min-w-0 flex-1 truncate font-medium">
                       {card.label}
                     </span>
@@ -541,7 +541,7 @@ function TimelineDetail({
                     </Tag>
                     <Glyph name="arrow" className="text-[#9a5a00]" />
                   </span>
-                  <span className="mt-1 block font-mono text-[10px] leading-4">
+                  <span className="mt-1 block font-mono text-[12px] leading-4">
                     <span className="block line-clamp-1 text-[#a37a7a]">
                       {card.before === null ? "新增" : `− ${card.before}`}
                     </span>
@@ -591,7 +591,7 @@ export function TimelineSurface() {
           <TimelineDetail currentWork={currentWork} node={selected} />
         ) : (
           <section className="min-h-0 overflow-y-auto bg-[#f3eee8] px-5 py-5">
-            <p className="text-[11px] leading-5 text-[#a0958a]">
+            <p className="text-[13px] leading-5 text-[#a0958a]">
               选一个时间点或文件夹，这里显示它的内容与此刻发生的事。
             </p>
           </section>

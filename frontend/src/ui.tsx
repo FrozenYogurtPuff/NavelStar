@@ -40,6 +40,35 @@ export function Glyph({
   );
 }
 
+/**
+ * The fold arrow for every tree in the app: the timeline, both pickers, and
+ * both axes of the chart. It lives here because it has been resized twice
+ * already — a caret that reads clearly in one tree and not in another is one
+ * control pretending to be two.
+ *
+ * Full-size triangles rather than ▸/▾, which are the *small* variants and draw
+ * at roughly half the height of the text beside them. Neither of these has an
+ * emoji presentation, so no browser swaps in a colour glyph.
+ */
+export const CARET_OPEN = "▼";
+export const CARET_CLOSED = "►";
+
+export function Caret({
+  open,
+  className = "",
+}: {
+  open: boolean;
+  className?: string;
+}) {
+  return (
+    <span
+      className={`inline-flex shrink-0 justify-center text-[16px] leading-none ${className}`}
+    >
+      {open ? CARET_OPEN : CARET_CLOSED}
+    </span>
+  );
+}
+
 export function Kicker({
   children,
   className = "",
@@ -49,7 +78,7 @@ export function Kicker({
 }) {
   return (
     <div
-      className={`text-[10px] font-semibold uppercase tracking-[0.18em] ${className}`}
+      className={`text-[12px] font-semibold uppercase tracking-[0.18em] ${className}`}
     >
       {children}
     </div>
@@ -75,7 +104,7 @@ export function Tag({
   };
   return (
     <span
-      className={`inline-flex items-center rounded-full px-2 py-1 text-[10px] font-medium ${tones[tone]} ${className}`}
+      className={`inline-flex items-center rounded-full px-2 py-1 text-[12px] font-medium ${tones[tone]} ${className}`}
     >
       {children}
     </span>
@@ -91,7 +120,7 @@ export function TinyButton({
     <button
       type="button"
       {...props}
-      className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] transition ${className}`}
+      className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-[13px] transition ${className}`}
     >
       {children}
     </button>

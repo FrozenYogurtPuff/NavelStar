@@ -85,8 +85,8 @@ export function PickerHost({ children }: { children: ReactNode }) {
               }`}
             >
               <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full border border-[#a79b8d]" />
-              <span className="text-[12px] font-medium text-[#4f4842]">初始</span>
-              <span className="text-[10px] text-[#a0958a]">
+              <span className="text-[14px] font-medium text-[#4f4842]">初始</span>
+              <span className="text-[12px] text-[#a0958a]">
                 不绑定时间点，早于全部时刻
               </span>
             </button>
@@ -99,7 +99,7 @@ export function PickerHost({ children }: { children: ReactNode }) {
                 request.onPick(created);
                 close();
               }}
-              className="flex w-full items-center gap-1.5 rounded-lg px-3 py-2 text-left text-[11px] text-[#756b62] hover:bg-[#f5f1eb]"
+              className="flex w-full items-center gap-1.5 rounded-lg px-3 py-2 text-left text-[13px] text-[#756b62] hover:bg-[#f5f1eb]"
             >
               ＋ 在「{timeTitle(currentWork, request.current)}」之后新建时间点
             </button>

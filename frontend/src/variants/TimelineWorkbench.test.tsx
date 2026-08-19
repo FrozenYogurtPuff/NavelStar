@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { SessionProvider } from "../session";
+import { CARET_CLOSED, CARET_OPEN } from "../ui";
 import { VariantA } from "./VariantA";
 
 function openTimeline() {
@@ -16,7 +17,9 @@ const rowNames = () =>
   screen
     .getAllByRole("button")
     .map((button) => button.textContent?.trim() ?? "")
-    .filter((text) => text.startsWith("▾") || text.startsWith("▸"));
+    .filter(
+      (text) => text.startsWith(CARET_OPEN) || text.startsWith(CARET_CLOSED),
+    );
 
 describe("timeline page", () => {
   it("opens instead of leaving the toggle inert", () => {
@@ -39,7 +42,7 @@ describe("timeline page", () => {
 
   it("keeps an empty folder visible so there is something to drag into", () => {
     openTimeline();
-    expect(rowNames()).toContain("▾卷二 · 未名");
+    expect(rowNames()).toContain(`${CARET_OPEN}卷二 · 未名`);
   });
 
   it("folds a folder away and back", () => {
@@ -59,7 +62,7 @@ describe("timeline page", () => {
     expect(screen.getByRole("button", { name: /南市火后/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /入司夜/ })).toBeNull();
     // 祖先文件夹要留着，否则命中项会变成孤儿行。
-    expect(rowNames()).toContain("▾青绫案发");
+    expect(rowNames()).toContain(`${CARET_OPEN}青绫案发`);
   });
 
   it("says so plainly when a filter matches nothing", () => {
@@ -75,7 +78,7 @@ describe("timeline page", () => {
     const title = screen.getByLabelText("文件夹名称");
     expect(title).toHaveValue("新文件夹");
     fireEvent.change(title, { target: { value: "卷三" } });
-    expect(rowNames()).toContain("▾卷三");
+    expect(rowNames()).toContain(`${CARET_OPEN}卷三`);
   });
 
   it("shows what is happening at a moment and what changes there", () => {
@@ -126,7 +129,7 @@ describe("timeline page", () => {
     fireEvent.click(screen.getByRole("button", { name: /青绫案发/ }));
     fireEvent.click(screen.getByRole("button", { name: "解散分组" }));
 
-    expect(rowNames()).not.toContain("▾青绫案发");
+    expect(rowNames()).not.toContain(`${CARET_OPEN}青绫案发`);
     ["青绫抵司", "南市火后", "结案前夜"].forEach((title) => {
       expect(screen.getByRole("button", { name: new RegExp(title) })).toBeInTheDocument();
     });

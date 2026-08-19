@@ -1,0 +1,4 @@
+{"file": ".trellis/tasks/08-15-story-structure-unification/design.md", "reason": "共享合同：时间轴文件夹树与「文件夹不可被选为对应时间」的不变式（第 2 节）"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "搜索保留祖先、hits 空查询恒真这两个坑的记录；测试约定"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "扁平数组 + depth 缩进而非递归组件；控件与其作用对象要留在同一区域"}
+{"file": ".trellis/spec/frontend/type-safety.md", "reason": "叙述位置只经 narrativeIndex/spanRange 的既有约定"}
