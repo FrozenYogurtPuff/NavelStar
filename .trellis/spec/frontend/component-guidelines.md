@@ -105,6 +105,10 @@ Two things follow:
 - **Tests should reference the constant, not the character.** The timeline and
   chart tests matched on `"▾"` literally, so swapping the glyph broke them for
   no behavioural reason. They import `CARET_OPEN` now.
+- **Size a solid mark below the text it sits beside.** A filled triangle is far
+  more ink than a letter at the same font size, so ►/▼ at the body size read as
+  shouting. The caret is 12px against 13px text: the shape does the work the
+  size was being asked to do.
 
 ## A computed width has to count the controls, not just the text
 
@@ -113,8 +117,13 @@ the label out of its own column — but only for the columns that *had* a caret,
 which is to say exactly the ones worth clicking. `columnWidth` now takes
 whether a caret is drawn and reserves room for it.
 
-Whenever a width is measured from content, check what else is laid out inside
-that box. Padding, gaps and adjacent controls are part of the demand.
+It also measured the label with `.length`, which reads `1 沈砚入巡夜司` as nine
+of something when it is a narrow digit, a narrow space and six hanzi roughly
+twice as wide. `labelWidth` weights CJK against everything else instead.
+
+Two rules: **whenever a width is measured from content, count what else is laid
+out in that box** — padding, gaps and adjacent controls are part of the demand;
+and **character count is not width in a Chinese interface.**
 
 ---
 
@@ -164,3 +173,5 @@ that box. Padding, gaps and adjacent controls are part of the demand.
 - Typing a shared affordance's glyph inline at every call site, so its size drifts and changing it means editing five files.
 - Reaching for ▸/▾ (the *small* triangles) where ►/▼ is meant, then trying to fix the legibility with font size.
 - Sizing a box from its text alone when a control is laid out inside it too.
+- Measuring a label's width with `.length`, which counts a digit and a hanzi as the same.
+- Sizing a solid glyph to match the text beside it, so it out-weighs what it is marking.

@@ -29,17 +29,32 @@ const TIER_RANK: Record<ChartMark["tier"], number> = {
 };
 
 /** Room a fold caret takes out of the label beside it. */
-const CARET_W = 18;
+const CARET_W = 14;
+/** Padding and gap inside a column label, plus a little slack. */
+const LABEL_CHROME = 20;
+
+/**
+ * `1 沈砚入巡夜司` is nine characters but not nine of anything: the number and
+ * its space are about half as wide as the hanzi. Counting characters made the
+ * column too narrow for exactly the labels worth reading.
+ */
+function labelWidth(label: string): number {
+  let width = 0;
+  for (const char of label) {
+    width += /[⺀-鿿＀-￯]/.test(char) ? 13 : 7;
+  }
+  return width;
+}
 
 /**
  * Columns widen to fit their longest label rather than truncating everything
  * to a fixed width — a chart of 「1.1.1 墨点是谁点的」 is unreadable at 58px.
- * The caret has to be counted too: it is drawn inside the column, so a width
- * measured from the text alone truncates exactly the columns you can open.
+ * The caret counts too: it is drawn inside the column, so a width measured
+ * from the text alone truncates exactly the columns you can open.
  */
 function columnWidth(labels: string[], withCaret: boolean): number {
-  const longest = labels.reduce((max, label) => Math.max(max, label.length), 0);
-  const room = longest * 9 + 30 + (withCaret ? CARET_W : 0);
+  const widest = labels.reduce((max, label) => Math.max(max, labelWidth(label)), 0);
+  const room = widest + LABEL_CHROME + (withCaret ? CARET_W : 0);
   return Math.min(190, Math.max(84, room));
 }
 

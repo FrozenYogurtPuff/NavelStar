@@ -53,6 +53,12 @@ export function Glyph({
 export const CARET_OPEN = "▼";
 export const CARET_CLOSED = "►";
 
+/**
+ * Sized well below the text it sits beside. A solid triangle carries far more
+ * ink than a letter of the same font size, so matching sizes makes the arrow
+ * shout; at 12px against 13px text it reads as the subordinate mark it is.
+ * The fixed width keeps the label from jogging when ► swaps for ▼.
+ */
 export function Caret({
   open,
   className = "",
@@ -62,7 +68,7 @@ export function Caret({
 }) {
   return (
     <span
-      className={`inline-flex shrink-0 justify-center text-[16px] leading-none ${className}`}
+      className={`inline-flex w-3.5 shrink-0 justify-center text-[12px] leading-none ${className}`}
     >
       {open ? CARET_OPEN : CARET_CLOSED}
     </span>
