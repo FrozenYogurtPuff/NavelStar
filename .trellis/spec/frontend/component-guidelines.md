@@ -110,6 +110,31 @@ Two things follow:
   shouting. The caret is 12px against 13px text: the shape does the work the
   size was being asked to do.
 
+## An empty container needs an interior to drop into
+
+The timeline drops into a folder by hitting the folder's own row, and reorders
+by hitting an 8px strip rendered before every row. For a folder *with* contents
+those two agree closely enough: the strip below the folder means "before the
+first child", which is inside it either way.
+
+An **empty** folder has no interior on screen at all. The strip below it belongs
+to the next row, at whatever depth that sits — and a folder the author has just
+created is both empty and at the end of the root list, so that strip is the
+"move to the end of the root" target. Aim at the folder, land four pixels low,
+and the moment appears immediately beneath it at the wrong depth. At a glance
+that reads as the drag having done nothing, which is what was reported: *"有时候
+好用有时候不好用."*
+
+An open empty folder now renders a dashed well as its interior — a real `into`
+target that says 「空文件夹」, and 「放到这里，收进这个文件夹」 while a drag is
+in progress. The contiguous "into this folder" band went from 31px to 63px, and
+the ambiguous strip moved a full row away from where the author is aiming.
+
+**The rule: if a container can be dropped into, it must occupy space even when
+it is empty.** A target you can only hit by aiming at a label is a target you
+will miss, and the miss lands somewhere plausible enough not to look like a
+miss.
+
 ## Keeping a path on screen means making each step of it cheap
 
 The outline pane drills into a node by replacing the layer, and it used to keep

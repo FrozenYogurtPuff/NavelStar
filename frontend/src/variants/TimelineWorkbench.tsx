@@ -258,22 +258,28 @@ function TimelineList({
             const isTarget =
               dropTarget?.kind === "into" && dropTarget.id === node.id;
             const canAccept = dragging !== null && !forbidden.has(node.id);
+            const holdsNothing = !currentWork.timeNodes.some(
+              (item) => item.parentId === node.id,
+            );
+            const intoProps = {
+              onDragOver: (event: React.DragEvent) => {
+                if (!canAccept) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "move";
+                setDropTarget({ kind: "into", id: node.id });
+              },
+              onDrop: (event: React.DragEvent) => {
+                event.preventDefault();
+                applyDrop({ kind: "into", id: node.id });
+              },
+            };
             return (
               <Fragment key={node.id}>
                 {slot({ kind: "before", id: node.id }, `slot-${node.id}`)}
                 <div
                   style={{ paddingLeft: depth * 14 }}
                   className={`mb-0.5 ${dragging === node.id ? "opacity-40" : ""}`}
-                  onDragOver={(event) => {
-                    if (!canAccept) return;
-                    event.preventDefault();
-                    event.dataTransfer.dropEffect = "move";
-                    setDropTarget({ kind: "into", id: node.id });
-                  }}
-                  onDrop={(event) => {
-                    event.preventDefault();
-                    applyDrop({ kind: "into", id: node.id });
-                  }}
+                  {...intoProps}
                 >
                   <button
                     type="button"
@@ -294,6 +300,32 @@ function TimelineList({
                     <span className="min-w-0 flex-1 truncate">{node.title}</span>
                   </button>
                 </div>
+                {/* An empty folder has no interior on screen, so the only thing
+                    to aim at is its own row — and the 8px strip just below that
+                    belongs to the *next* row, at whatever depth that sits. Drop
+                    a few pixels low and the moment lands beside the folder
+                    rather than in it, which at a glance reads as the drag
+                    having done nothing. A folder with contents does not have
+                    the problem: that strip means "before the first child",
+                    which is inside it either way. */}
+                {open && holdsNothing && (
+                  <div
+                    data-testid="empty-folder-well"
+                    style={{ paddingLeft: depth * 14 + 30 }}
+                    className="mb-0.5"
+                    {...intoProps}
+                  >
+                    <div
+                      className={`rounded-lg border border-dashed px-2 py-1.5 text-[12px] transition ${
+                        isTarget && canAccept
+                          ? "border-[#c69745] bg-[#fff4dc] text-[#8b5716]"
+                          : "border-[#e2d9cf] text-[#b7aca1]"
+                      }`}
+                    >
+                      {dragging ? "放到这里，收进这个文件夹" : "空文件夹"}
+                    </div>
+                  </div>
+                )}
               </Fragment>
             );
           }

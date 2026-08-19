@@ -115,6 +115,30 @@ fire(target, "drop");
 
 Component tests do not hit this: `fireEvent` flushes between calls.
 
+### An intermittent drag is usually geometry — measure it, don't reason about it
+
+A scripted drag dispatches its `dragover` and `drop` straight at an element, so
+it lands dead centre every time and every case passes. That tells you the
+handlers are wired; it tells you nothing about a drag that "sometimes works",
+because the thing that varies for a human is *which element the pointer is over
+at the moment they let go.*
+
+Walk the list container's children and print each one's `getBoundingClientRect`
+top/bottom along with what it is:
+
+```js
+[...list.children].map((el) => ({
+  label: el.textContent.trim().slice(0, 10) || "(slot)",
+  top: Math.round(el.getBoundingClientRect().top),
+  bottom: Math.round(el.getBoundingClientRect().bottom),
+}));
+```
+
+That prints the real vertical bands, including where negative margins make
+neighbours overlap — and paint order decides the overlap, so a later sibling
+wins. Reading which band belongs to which drop target found the timeline bug in
+one call, after reading the code had turned up nothing.
+
 ### CSS `:hover` cannot be driven from a script; a mouse handler can
 
 Same family of limitation, worth stating separately because the failure looks

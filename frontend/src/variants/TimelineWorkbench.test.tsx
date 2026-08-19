@@ -229,6 +229,34 @@ describe("timeline dragging", () => {
     expect(at("结案前夜")).toBe(at("青绫案发") + 3);
   });
 
+  it("gives a new empty folder an interior to drop into", () => {
+    openTimeline();
+    fireEvent.click(
+      within(listPanel()).getByRole("button", { name: /新建文件夹/ }),
+    );
+
+    // 新文件夹建在根层末尾,所以它的坑是最后一个。
+    const well = screen.getAllByTestId("empty-folder-well").at(-1)!;
+    dragOnto(/三年前/, well);
+
+    // 空文件夹在屏幕上没有内部,只有它自己那一行；下方那 8px 属于下一行,
+    // 落偏几个像素时刻就掉在文件夹旁边而不是里面。
+    const order = listOrder();
+    expect(order.at(-2)).toContain("新文件夹");
+    expect(order.at(-1)).toContain("三年前");
+  });
+
+  it("takes the interior away once the folder holds something", () => {
+    openTimeline();
+    // fixture 里只有 卷二 · 未名 是空的。
+    expect(screen.getAllByTestId("empty-folder-well")).toHaveLength(1);
+
+    // 名册被点 来自卷一,卷一还剩别的孩子,所以不会腾出第二个空文件夹。
+    dragOnto(/名册被点/, listRow(/卷二 · 未名/).closest("div")!);
+
+    expect(screen.queryAllByTestId("empty-folder-well")).toHaveLength(0);
+  });
+
   it("refuses to drop a folder inside itself", () => {
     openTimeline();
     const before = listOrder();
