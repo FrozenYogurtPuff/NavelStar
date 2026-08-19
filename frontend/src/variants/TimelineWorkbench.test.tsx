@@ -263,7 +263,7 @@ describe("timeline dragging", () => {
     expect(order[order.indexOf("名册被点") + 1]).toBe("结案前夜");
   });
 
-  it("keeps the hover highlight on the row that moved, not on its old spot", () => {
+  it("takes the highlight only from a move the author actually made", () => {
     openTimeline();
     const highlighted = () =>
       within(listPanel())
@@ -273,16 +273,27 @@ describe("timeline dragging", () => {
         .filter((button) => button.className.split(" ").includes("bg-white/60"))
         .map((button) => button.textContent?.replace(/\d+节点.*/, "").trim());
 
-    fireEvent.mouseOver(listRow(/结案前夜/).closest("div")!, {
-      relatedTarget: document.body,
-    });
+    const move = (name: RegExp, clientX: number) =>
+      fireEvent.mouseMove(listRow(name).closest("div")!, {
+        clientX,
+        clientY: 200,
+      });
+
+    move(/结案前夜/, 40);
     expect(highlighted()).toEqual(["结案前夜"]);
 
     dragOnto(/结案前夜/, listRow(/名册被点/).closest("div")!);
 
-    // 拖动期间没有鼠标事件,浏览器事后按拖拽起点重算 :hover,高亮就会落在
-    // 挪进旧位置的那一行上。高亮记 id,才会跟着它自己那一行走。
-    expect(highlighted()).toEqual(["结案前夜"]);
+    // 指针没动,列表却变了。这时候点亮任何一行都是猜的。
+    expect(highlighted()).toEqual([]);
+
+    // 浏览器事后的重同步落在同一个坐标上,而且是按尚未重排的行发的——忽略。
+    move(/南市火后/, 40);
+    expect(highlighted()).toEqual([]);
+
+    // 真动了一下,才点亮指针底下的那一行。
+    move(/南市火后/, 41);
+    expect(highlighted()).toEqual(["南市火后"]);
   });
 
   it("pins the drag ghost to one row, then takes the clone away", async () => {

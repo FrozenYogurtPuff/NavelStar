@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import {
   cardsChangingAt,
   planNodeNumberLabel,
@@ -118,21 +118,33 @@ function TimelineList({
   const [dragging, setDragging] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
   /**
-   * Which row the pointer is on, by id rather than by CSS `:hover`. A drop
-   * reorders the list without the mouse moving, and the browser then reapplies
-   * `:hover` against the position it last saw the pointer at — which is where
-   * the drag *started*, since a drag stops mouse events. The highlight would
-   * land on whichever row had moved into the old spot. Holding the id instead
-   * lets the highlight travel with the row it belongs to.
+   * Which row the pointer is on, by id rather than by CSS `:hover`.
+   *
+   * A drop reorders the list without the pointer having moved, and the browser
+   * then resyncs its idea of what is under the pointer — firing that resync
+   * against the rows as they stand *before* React re-renders them. Whatever was
+   * at the drop point a moment ago lights up and stays lit. Using `:hover` or
+   * `onMouseEnter` makes no difference; both are downstream of that resync.
+   *
+   * So the highlight is taken only from a move the author actually made: the
+   * resync arrives at the very coordinates already on record, and is ignored.
+   * Nothing is highlighted between a drop and the next real movement, which is
+   * honest — until the pointer moves, the layout under it has changed and we
+   * have not been told where it landed.
    */
   const [hovered, setHovered] = useState<string | null>(null);
+  const pointer = useRef<{ x: number; y: number } | null>(null);
   const order = timeOrder(currentWork);
 
-  const hoverProps = (id: string) => ({
-    onMouseEnter: () => setHovered(id),
-    onMouseLeave: () =>
-      setHovered((held) => (held === id ? null : held)),
-  });
+  const trackHover = (event: React.MouseEvent) => {
+    const held = pointer.current;
+    if (held && held.x === event.clientX && held.y === event.clientY) return;
+    pointer.current = { x: event.clientX, y: event.clientY };
+    const row = (event.target as HTMLElement).closest?.<HTMLElement>(
+      "[data-row-id]",
+    );
+    setHovered(row?.dataset.rowId ?? null);
+  };
 
   const forbidden = dragging
     ? timeSubtreeIds(currentWork.timeNodes, dragging)
@@ -141,6 +153,7 @@ function TimelineList({
   const endDrag = () => {
     setDragging(null);
     setDropTarget(null);
+    setHovered(null);
   };
 
   const applyDrop = (target: DropTarget) => {
@@ -185,9 +198,15 @@ function TimelineList({
       event.dataTransfer.effectAllowed = "move";
       event.dataTransfer.setData("text/plain", node.id);
       pinGhostToRow(event);
+      setHovered(null);
       setDragging(node.id);
     },
-    onDragEnd: endDrag,
+    onDragEnd: (event: React.DragEvent) => {
+      // Where the pointer actually ended up. The browser's own resync will
+      // arrive here too, and matching coordinates is how it gets ignored.
+      pointer.current = { x: event.clientX, y: event.clientY };
+      endDrag();
+    },
   });
 
   const slot = (target: DropTarget, key: string) => {
@@ -321,7 +340,11 @@ function TimelineList({
         </div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+      <div
+        className="min-h-0 flex-1 overflow-y-auto px-2 pb-4"
+        onMouseMove={trackHover}
+        onMouseLeave={() => setHovered(null)}
+      >
         {rows.length === 0 && (
           <p className="px-3 py-6 text-[13px] leading-5 text-[#a0958a]">
             没有符合的时间点。
@@ -353,10 +376,10 @@ function TimelineList({
               <Fragment key={node.id}>
                 {slot({ kind: "before", id: node.id }, `slot-${node.id}`)}
                 <div
+                  data-row-id={node.id}
                   style={{ paddingLeft: depth * 14 }}
                   className={`mb-0.5 ${dragging === node.id ? "opacity-40" : ""}`}
                   {...intoProps}
-                  {...hoverProps(node.id)}
                 >
                   <button
                     type="button"
@@ -425,6 +448,7 @@ function TimelineList({
                   the sliver of gap above — and anywhere else the drag sprang
                   back with nothing to say for itself. */}
               <div
+                data-row-id={node.id}
                 style={{ paddingLeft: depth * 14 + 16 }}
                 // An inset shadow rather than a border: the indicator must not
                 // change the row's height, or the list nudges under the pointer
@@ -446,7 +470,6 @@ function TimelineList({
                   event.preventDefault();
                   applyDrop(besideRow(event, node.id));
                 }}
-                {...hoverProps(node.id)}
               >
               <button
                 type="button"

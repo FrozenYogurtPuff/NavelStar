@@ -178,25 +178,40 @@ it is in flight, and the snapshot must not catch that. Append the clone off
 screen, pass it, and remove it on the next tick — the browser only needs it
 long enough to take the picture, and it must never be visible or focusable.
 
-### A list that reorders under the pointer cannot use CSS `:hover`
+### A list that reorders under a stationary pointer must ignore the resync
 
-A drop rearranges rows without the mouse moving. The browser then reapplies
-`:hover` against the last position it saw the pointer at — and a drag suppresses
-mouse events, so that position is where the drag *started*. The highlight lands
-on whichever row has since moved into the old spot, and stays there until the
-author jiggles the mouse.
+A drop rearranges rows without the pointer having moved. The browser then
+resyncs what it thinks is under the pointer — and fires that resync against the
+rows *as they stand before React re-renders them*. Whatever sat at the drop
+point a moment ago lights up and stays lit.
 
-The timeline's rows hold the hovered id in state and set it from
-`onMouseEnter` / `onMouseLeave` instead. The highlight is then attached to a
-row rather than to a coordinate, and travels with the row when the list
-reorders.
+The first attempt at this held the hovered id in state and set it from
+`onMouseEnter` instead of using CSS `:hover`. **It did not work, and could not
+have:** `onMouseEnter` is downstream of the same resync. Swapping the mechanism
+that reads the browser's answer does nothing when the browser's answer is the
+problem.
+
+What works is refusing the resync. The highlight is set only from a `mousemove`
+whose coordinates differ from the ones already on record, and the pointer is
+recorded on `dragend` — so the resync arrives at coordinates already held and is
+dropped. Between a drop and the next real movement nothing is highlighted, which
+is the honest state: the layout under the pointer has changed and nobody has
+told us where it landed.
+
+Two things generalise:
+
+- **When a highlight must survive something other than the pointer moving, do
+  not ask the browser where the pointer is — record where the author last put
+  it.** Coordinates the author produced are the only trustworthy input.
+- **Changing which API reads a wrong answer does not make the answer right.**
+  If a fix cannot be explained in terms of what was actually wrong, it is a
+  guess wearing a mechanism.
 
 This is the second place in the app where hover had to be owned rather than
-declared — the chronology crosshair was the first, for a different reason
-(overlapping bands, and only the topmost element takes `:hover`). Both share a
-tell: **if a highlight must survive something other than the pointer moving,
-CSS `:hover` is the wrong tool.** The useful side effect is that a
-state-driven highlight is testable, which `:hover` is not.
+declared; the chronology crosshair was the first, for an unrelated reason
+(overlapping bands, and only the topmost element takes `:hover`). The useful
+side effect both times is that a state-driven highlight is testable, which
+`:hover` is not.
 
 ## Keeping a path on screen means making each step of it cheap
 
@@ -358,5 +373,5 @@ and **character count is not width in a Chinese interface.**
 - Making a foldable item's title do something other than fold it, so the row's two halves disagree.
 - Adding more context to a view without making each unit of it smaller, turning "keep it all" into "scroll past it all".
 - Leaving a row of a drag-reorderable list with no `onDragOver`, so the drop is refused and the drag silently springs back.
-- Using CSS `:hover` in a list that reorders under a stationary pointer.
+- Trusting the browser's hover resync in a list that reorders under a stationary pointer — `:hover` and `onMouseEnter` are equally wrong there.
 - Leaving the drag ghost to the browser, which in a dense list snapshots more than the row you grabbed.
