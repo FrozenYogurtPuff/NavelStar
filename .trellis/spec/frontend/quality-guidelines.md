@@ -115,6 +115,27 @@ fire(target, "drop");
 
 Component tests do not hit this: `fireEvent` flushes between calls.
 
+### `:hover` cannot be driven from a script either
+
+Same family of limitation, worth stating separately because the failure looks
+different. A browser tool's `hover` moves the pointer, but the CSS `:hover`
+state does not survive into a following `evaluate` or `screenshot` — nothing
+matches `:hover`, and a hover-only style photographs as absent. jsdom has no
+cascade at all, so a component test cannot cover it either.
+
+When a hover style is the deliverable, verify what *can* be verified and say
+what could not be:
+
+- the generated rule resolves (walk `document.styleSheets` for the selector and
+  read its declaration),
+- the elements carry the classes, and the styled node is a descendant of the
+  `group`,
+- any property the rule depends on resolves — `pointer-events` in particular,
+  since an SVG shape only takes the pointer where it is painted, and a
+  `fill-transparent` hit area never is.
+
+Then tell the reader you did not see it, rather than implying you did.
+
 ### Query by accessible name, and scope with `within`
 
 Chinese UI text repeats across a screen — a time point's title appears both in a conflict list

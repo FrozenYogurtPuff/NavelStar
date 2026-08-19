@@ -110,6 +110,22 @@ Two things follow:
   shouting. The caret is 12px against 13px text: the shape does the work the
   size was being asked to do.
 
+## Indentation only reads if the rows share a left edge
+
+The chart's vertical axis was right-aligned, so every label's *end* lined up
+and its `paddingLeft` did nothing visible. A top-level 卷2 with a short title
+appeared further right than a nested 卷1 · 第2段 — the indent was in the code
+and nowhere on the screen.
+
+It is left-aligned now, indented by depth, like the timeline page and the
+pickers already were. Two supports go with that:
+
+- **A leaf keeps the caret's gutter.** Otherwise a moment's title starts where
+  its sibling folders' arrows do and the column of titles goes ragged.
+- **The whole row lights on hover.** Indenting moves a short label away from
+  its marks, and this axis can run to hundreds of rows, so a full-width band
+  under the pointer is what makes a row traceable across the plot.
+
 ## A computed width has to count the controls, not just the text
 
 The chart sizes each column from its longest label. Growing the caret pushed
@@ -175,3 +191,5 @@ and **character count is not width in a Chinese interface.**
 - Sizing a box from its text alone when a control is laid out inside it too.
 - Measuring a label's width with `.length`, which counts a digit and a hanzi as the same.
 - Sizing a solid glyph to match the text beside it, so it out-weighs what it is marking.
+- Indenting rows by depth while right-aligning them, so the indent is in the code and not on the screen.
+- Giving a tree's leaves no caret gutter, so their titles line up with their siblings' arrows.

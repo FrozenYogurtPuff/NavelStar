@@ -16,7 +16,8 @@ import { Caret } from "../ui";
 const ROW_H = 30;
 const BAND_H = 26;
 const LABEL_H = 30;
-const AXIS_W = 148;
+// Wide enough that the indent has somewhere to go without eating the titles.
+const AXIS_W = 168;
 const PAD_TOP = 8;
 const PAD_BOTTOM = 14;
 
@@ -153,7 +154,19 @@ function Chart({
         className="block"
       >
         {axis.rows.map((row, index) => (
-          <g key={row.id}>
+          <g key={row.id} className="group">
+            {/* Hovering anywhere on a row lights the whole width of it. Indented
+                labels leave a short title a long way from its marks, and this
+                axis can run to hundreds of rows. */}
+            <rect
+              x={0}
+              y={rowY(index) - ROW_H / 2}
+              width={width}
+              height={ROW_H}
+              // `pointer-events` is spelled out because an SVG shape only takes
+              // the pointer where it is painted, and this one never is.
+              className="fill-transparent transition-colors [pointer-events:all] group-hover:fill-[#efe8dd]"
+            />
             <line
               x1={AXIS_W}
               x2={width}
@@ -170,11 +183,15 @@ function Chart({
               width={AXIS_W - 8}
               height={ROW_H}
             >
+              {/* Indented from the left, like the timeline page and the pickers.
+                  Right-aligning these lined up every label's *end*, which put a
+                  top-level 卷2 further right than a nested 第2段 and read as no
+                  hierarchy at all. */}
               <div
-                className="flex h-full items-center justify-end gap-1 pr-1"
-                style={{ paddingLeft: row.depth * 10 }}
+                className="flex h-full items-center gap-1 pr-2"
+                style={{ paddingLeft: row.depth * 12 + 6 }}
               >
-                {row.expandable && (
+                {row.expandable ? (
                   <button
                     type="button"
                     aria-label={`${rowExpanded.has(row.id) ? "收起" : "展开"}时间分组 ${row.label}`}
@@ -183,10 +200,14 @@ function Chart({
                   >
                     <Caret open={rowExpanded.has(row.id)} />
                   </button>
+                ) : (
+                  // A moment keeps the caret's gutter, so its title lines up
+                  // with the titles around it rather than with their arrows.
+                  <span className="w-3.5 shrink-0" />
                 )}
                 <span
                   title={row.label}
-                  className={`min-w-0 truncate text-right ${
+                  className={`min-w-0 truncate ${
                     row.kind === "folder"
                       ? "text-[12px] font-semibold uppercase tracking-[0.04em] text-[#a0958a]"
                       : "text-[13px] text-[#6f655c]"
