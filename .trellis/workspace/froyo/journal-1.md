@@ -454,3 +454,41 @@ fixture 是一份能读的叙事样本，也是运行中的应用所展示的内
 ### Next Steps
 
 - None - task complete
+
+
+## Session 7: 时序图纵轴折叠，以及五轮界面收敛
+
+**Date**: 2026-08-19
+**Task**: 时序图纵轴折叠，以及五轮界面收敛
+**Branch**: `main`
+
+### Summary
+
+纵轴按时间轴文件夹树折叠：一行是展开边界上的一项，折叠的文件夹吃掉内部所有时刻的标记，同一行多个标记合成一个点取最强档。默认边界按时间点数量自动决定，压力样本 240 个时刻收成个位数行。修了两个同类 bug：展开的文件夹保留表头（否则收不回去，与横轴同一个错犯第二次），以及两种模式各存一份纵轴折叠状态。随后作者连续五轮界面反馈都在这张图上：折叠三角换成全尺寸字符并收进 ui.tsx 的 Caret、全局小字 +2px；三角回调到 12px 并把 columnWidth 改为按中日韩字宽而非字符数；纵轴由右对齐改为左对齐缩进（右对齐让 paddingLeft 在屏幕上毫无效果）；去掉横轴持久选中态，两轴统一为跟随指针的行列十字准星（一份 state，不是两条 :hover——只有最上层元素拿得到 :hover）；每一列每一行成为通往对应页面的入口（计划节点→节点树、节拍/章→创作页并滚到位、时刻→时间轴页）。改成 JS 驱动同时补上了上一轮无法验证的缺口：hover 现在可测。251 个测试通过。
+
+### Main Changes
+
+- Detailed change bullets were not supplied; see the summary above.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `a487cbc` | (see git log) |
+| `fc8ae61` | (see git log) |
+| `7994a90` | (see git log) |
+| `7029e61` | (see git log) |
+| `6117f49` | (see git log) |
+| `cff488e` | (see git log) |
+
+### Testing
+
+- Validation was not recorded for this session.
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete
