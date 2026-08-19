@@ -263,6 +263,28 @@ describe("timeline dragging", () => {
     expect(order[order.indexOf("名册被点") + 1]).toBe("结案前夜");
   });
 
+  it("keeps the hover highlight on the row that moved, not on its old spot", () => {
+    openTimeline();
+    const highlighted = () =>
+      within(listPanel())
+        .getAllByRole("button")
+        // The exact token, not a substring: `hover:bg-white/60` — the CSS
+        // version this replaced — sits on every row and would match.
+        .filter((button) => button.className.split(" ").includes("bg-white/60"))
+        .map((button) => button.textContent?.replace(/\d+节点.*/, "").trim());
+
+    fireEvent.mouseOver(listRow(/结案前夜/).closest("div")!, {
+      relatedTarget: document.body,
+    });
+    expect(highlighted()).toEqual(["结案前夜"]);
+
+    dragOnto(/结案前夜/, listRow(/名册被点/).closest("div")!);
+
+    // 拖动期间没有鼠标事件,浏览器事后按拖拽起点重算 :hover,高亮就会落在
+    // 挪进旧位置的那一行上。高亮记 id,才会跟着它自己那一行走。
+    expect(highlighted()).toEqual(["结案前夜"]);
+  });
+
   it("still refuses a moment dropped on its own row", () => {
     openTimeline();
     const before = listOrder();

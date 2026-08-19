@@ -159,6 +159,26 @@ Two things worth carrying:
 - **When a drag "springs back", suspect a missing `preventDefault` before
   suspecting the model.** The move logic here was correct the whole time.
 
+### A list that reorders under the pointer cannot use CSS `:hover`
+
+A drop rearranges rows without the mouse moving. The browser then reapplies
+`:hover` against the last position it saw the pointer at — and a drag suppresses
+mouse events, so that position is where the drag *started*. The highlight lands
+on whichever row has since moved into the old spot, and stays there until the
+author jiggles the mouse.
+
+The timeline's rows hold the hovered id in state and set it from
+`onMouseEnter` / `onMouseLeave` instead. The highlight is then attached to a
+row rather than to a coordinate, and travels with the row when the list
+reorders.
+
+This is the second place in the app where hover had to be owned rather than
+declared — the chronology crosshair was the first, for a different reason
+(overlapping bands, and only the topmost element takes `:hover`). Both share a
+tell: **if a highlight must survive something other than the pointer moving,
+CSS `:hover` is the wrong tool.** The useful side effect is that a
+state-driven highlight is testable, which `:hover` is not.
+
 ## Keeping a path on screen means making each step of it cheap
 
 The outline pane drills into a node by replacing the layer, and it used to keep
@@ -318,3 +338,5 @@ and **character count is not width in a Chinese interface.**
 - Putting a caret and its title in two separate buttons, giving one action two targets and two identical names.
 - Making a foldable item's title do something other than fold it, so the row's two halves disagree.
 - Adding more context to a view without making each unit of it smaller, turning "keep it all" into "scroll past it all".
+- Leaving a row of a drag-reorderable list with no `onDragOver`, so the drop is refused and the drag silently springs back.
+- Using CSS `:hover` in a list that reorders under a stationary pointer.

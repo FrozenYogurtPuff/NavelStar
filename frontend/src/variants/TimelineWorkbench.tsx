@@ -84,7 +84,22 @@ function TimelineList({
   const [filter, setFilter] = useState<Filter>("all");
   const [dragging, setDragging] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
+  /**
+   * Which row the pointer is on, by id rather than by CSS `:hover`. A drop
+   * reorders the list without the mouse moving, and the browser then reapplies
+   * `:hover` against the position it last saw the pointer at — which is where
+   * the drag *started*, since a drag stops mouse events. The highlight would
+   * land on whichever row had moved into the old spot. Holding the id instead
+   * lets the highlight travel with the row it belongs to.
+   */
+  const [hovered, setHovered] = useState<string | null>(null);
   const order = timeOrder(currentWork);
+
+  const hoverProps = (id: string) => ({
+    onMouseEnter: () => setHovered(id),
+    onMouseLeave: () =>
+      setHovered((held) => (held === id ? null : held)),
+  });
 
   const forbidden = dragging
     ? timeSubtreeIds(currentWork.timeNodes, dragging)
@@ -307,6 +322,7 @@ function TimelineList({
                   style={{ paddingLeft: depth * 14 }}
                   className={`mb-0.5 ${dragging === node.id ? "opacity-40" : ""}`}
                   {...intoProps}
+                  {...hoverProps(node.id)}
                 >
                   <button
                     type="button"
@@ -320,7 +336,9 @@ function TimelineList({
                         ? "bg-[#fff4dc] ring-1 ring-[#c69745]"
                         : selected
                           ? "bg-white text-[#4a4139] shadow-sm ring-1 ring-[#ded4c9]"
-                          : "text-[#766b60] hover:bg-white/60"
+                          : hovered === node.id
+                            ? "bg-white/60 text-[#766b60]"
+                            : "text-[#766b60]"
                     }`}
                   >
                     <Caret open={open} className="text-[#a79b8d]" />
@@ -394,6 +412,7 @@ function TimelineList({
                   event.preventDefault();
                   applyDrop(besideRow(event, node.id));
                 }}
+                {...hoverProps(node.id)}
               >
               <button
                 type="button"
@@ -402,7 +421,9 @@ function TimelineList({
                 className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition ${
                   selected
                     ? "bg-white shadow-sm ring-1 ring-[#ded4c9]"
-                    : "hover:bg-white/60"
+                    : hovered === node.id
+                      ? "bg-white/60"
+                      : ""
                 }`}
               >
                 <span className="min-w-0 flex-1 truncate text-[14px] text-[#4f4842]">
