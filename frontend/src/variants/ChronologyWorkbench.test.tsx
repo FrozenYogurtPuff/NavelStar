@@ -32,6 +32,23 @@ const rowLabels = () =>
 const toChapters = () =>
   fireEvent.click(screen.getByRole("button", { name: "全书章序" }));
 
+const columnSlots = () =>
+  chart().querySelectorAll('[data-testid="column-label"]');
+const rowSlots = () => chart().querySelectorAll('[data-testid="row-label"]');
+
+/**
+ * A point just inside the cell where a column and a row cross. jsdom has no
+ * layout, so the chart's box reads as 0,0 and client coordinates land straight
+ * on the SVG's own — which is what makes the crosshair testable at all.
+ */
+const pointAt = (column: number, row: number) => ({
+  clientX: Number(columnSlots()[column].getAttribute("x")) + 4,
+  clientY: Number(rowSlots()[row].getAttribute("y")) + 4,
+});
+
+const lit = (axis: "row" | "column") =>
+  chart().querySelector(`[data-testid="hover-${axis}"]`);
+
 describe("chronology chart", () => {
   it("opens as the third pane of the plan page", () => {
     openChart();
@@ -258,6 +275,58 @@ describe("chronology chart", () => {
   it("offers no drag handles — this is a place to look, not to edit", () => {
     openChart();
     expect(chart().querySelectorAll("[draggable]").length).toBe(0);
+  });
+
+  it("lights the row and the column the pointer is on", () => {
+    openChart();
+    fireEvent.mouseMove(chart(), pointAt(1, 2));
+
+    expect(lit("column")!.getAttribute("x")).toBe(
+      columnSlots()[1].getAttribute("x"),
+    );
+    expect(lit("row")!.getAttribute("y")).toBe(rowSlots()[2].getAttribute("y"));
+  });
+
+  it("lights only the row when the pointer is out among the titles", () => {
+    openChart();
+    fireEvent.mouseMove(chart(), {
+      clientX: 4,
+      clientY: Number(rowSlots()[2].getAttribute("y")) + 4,
+    });
+
+    expect(lit("row")).toBeInTheDocument();
+    expect(lit("column")).toBeNull();
+  });
+
+  it("lights only the column when the pointer is up on its label", () => {
+    openChart();
+    fireEvent.mouseMove(chart(), {
+      clientX: Number(columnSlots()[1].getAttribute("x")) + 4,
+      clientY: Number(columnSlots()[1].getAttribute("y")) + 4,
+    });
+
+    expect(lit("column")).toBeInTheDocument();
+    expect(lit("row")).toBeNull();
+  });
+
+  it("clears both when the pointer leaves the chart", () => {
+    openChart();
+    fireEvent.mouseMove(chart(), pointAt(1, 2));
+    fireEvent.mouseOut(chart(), { relatedTarget: document.body });
+
+    expect(lit("row")).toBeNull();
+    expect(lit("column")).toBeNull();
+  });
+
+  it("leaves no mark on a column once it has been clicked", () => {
+    openChart();
+    fireEvent.click(screen.getByRole("button", { name: "2 青绫私信" }));
+
+    // 点击仍然跳转（见上一条），但图上只显示指针在哪，不显示别处选中了什么。
+    expect(lit("column")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "2 青绫私信" }).className,
+    ).not.toContain("font-medium");
   });
 
   it("says plainly when a line has nothing on it", () => {

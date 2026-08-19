@@ -126,6 +126,29 @@ pickers already were. Two supports go with that:
   its marks, and this axis can run to hundreds of rows, so a full-width band
   under the pointer is what makes a row traceable across the plot.
 
+## The chart shows where you are pointing, not what is selected
+
+The horizontal axis used to keep a gold band on whichever column had last been
+clicked, mirroring a selection that actually lives in the outline pane. The
+vertical axis had no such thing, so the two halves of one figure disagreed
+about what a highlight meant. Both are now the same: a translucent band follows
+the pointer, and where the row and the column cross is the darkest patch on the
+chart without anything being drawn there. Clicking a column still navigates —
+it just no longer marks itself.
+
+The crosshair is one piece of state rather than two `:hover` rules, because
+only the topmost element under the pointer takes `:hover`; a row band and a
+column band overlap, so the one painted later would swallow the other. A single
+`onMouseMove` on the `<svg>` divides the offset by the row height and the
+column width instead. Two things fall out of that:
+
+- **Compare before setting.** Returning the held object when the cell has not
+  changed keeps a pointer crossing a row from redrawing a chart that looks
+  identical.
+- **Memoise what the pointer must not pay for.** Resolving every position's
+  story time is the expensive half of a redraw; `chronologyAxis` is behind a
+  `useMemo` so hovering does not recompute it.
+
 ## A computed width has to count the controls, not just the text
 
 The chart sizes each column from its longest label. Growing the caret pushed
@@ -193,3 +216,6 @@ and **character count is not width in a Chinese interface.**
 - Sizing a solid glyph to match the text beside it, so it out-weighs what it is marking.
 - Indenting rows by depth while right-aligning them, so the indent is in the code and not on the screen.
 - Giving a tree's leaves no caret gutter, so their titles line up with their siblings' arrows.
+- Reaching for `:hover` where two highlights overlap — only the topmost element under the pointer gets it.
+- Recomputing a chart's whole model on a pointer move because the axis was built inline rather than memoised.
+- Mirroring another pane's selection in a figure that has no other notion of selection.

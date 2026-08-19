@@ -115,7 +115,7 @@ fire(target, "drop");
 
 Component tests do not hit this: `fireEvent` flushes between calls.
 
-### `:hover` cannot be driven from a script either
+### CSS `:hover` cannot be driven from a script; a mouse handler can
 
 Same family of limitation, worth stating separately because the failure looks
 different. A browser tool's `hover` moves the pointer, but the CSS `:hover`
@@ -123,18 +123,23 @@ state does not survive into a following `evaluate` or `screenshot` — nothing
 matches `:hover`, and a hover-only style photographs as absent. jsdom has no
 cascade at all, so a component test cannot cover it either.
 
-When a hover style is the deliverable, verify what *can* be verified and say
-what could not be:
+A highlight driven from `onMouseMove` has neither problem. The native event
+fires for a CDP mouse move and for `fireEvent.mouseMove`, and the resulting
+state outlives both, so the same feature is verifiable in a browser *and* in a
+component test. When the design already wants JS — the chart's crosshair does,
+because only the topmost element under the pointer takes `:hover` — take the
+testability with it.
 
-- the generated rule resolves (walk `document.styleSheets` for the selector and
-  read its declaration),
-- the elements carry the classes, and the styled node is a descendant of the
-  `group`,
-- any property the rule depends on resolves — `pointer-events` in particular,
-  since an SVG shape only takes the pointer where it is painted, and a
-  `fill-transparent` hit area never is.
+jsdom reports every box as 0,0, which is what makes the coordinates workable:
+`clientX` lands directly on the SVG's own coordinate system, so a test can read
+a column's `x` off the DOM, add a few pixels, and assert which cell lit.
 
-Then tell the reader you did not see it, rather than implying you did.
+If a hover style genuinely has to be CSS, verify what can be verified — that
+the generated rule resolves (walk `document.styleSheets`), that the elements
+carry the classes, that the styled node descends from the `group`, and that
+anything the rule depends on resolves (`pointer-events` especially: an SVG
+shape only takes the pointer where it is painted, and a `fill-transparent` hit
+area never is) — and then say you did not see it, rather than implying you did.
 
 ### Query by accessible name, and scope with `within`
 

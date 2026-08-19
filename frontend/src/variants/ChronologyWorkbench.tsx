@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useRef, useState, type MouseEvent } from "react";
 import {
   chronologyAxis,
   defaultChapterExpansion,
@@ -103,7 +103,6 @@ function Chart({
   onToggle,
   onToggleRow,
   onSelect,
-  selectedId,
 }: {
   currentWork: Work;
   mode: ChronologyMode;
@@ -113,9 +112,18 @@ function Chart({
   onToggle: (id: string) => void;
   onToggleRow: (id: string) => void;
   onSelect: (column: ChartColumn) => void;
-  selectedId: string | null;
 }) {
-  const axis = chronologyAxis(currentWork, mode, { lineId, expanded, rowExpanded });
+  const frame = useRef<SVGSVGElement>(null);
+  // -1 on either coordinate means the pointer is beside that axis rather than
+  // on it: over a row's title, or over a column's label above the plot.
+  const [hover, setHover] = useState<{ row: number; col: number } | null>(null);
+
+  // Resolving every position's story time is the expensive part of a redraw,
+  // and the pointer moving must not pay for it.
+  const axis = useMemo(
+    () => chronologyAxis(currentWork, mode, { lineId, expanded, rowExpanded }),
+    [currentWork, mode, lineId, expanded, rowExpanded],
+  );
   const bandRows = axis.bands.length
     ? Math.max(...axis.bands.map((band) => band.depth)) + 1
     : 0;
@@ -136,6 +144,22 @@ function Chart({
   const rowY = (index: number) => plotTop + index * ROW_H + ROW_H / 2;
   const colX = (index: number) => AXIS_W + index * colW + colW / 2;
 
+  const track = (event: MouseEvent<SVGSVGElement>) => {
+    const box = frame.current?.getBoundingClientRect();
+    if (!box) return;
+    const row = Math.floor((event.clientY - box.top - plotTop) / ROW_H);
+    const col = Math.floor((event.clientX - box.left - AXIS_W) / colW);
+    const at = {
+      row: row >= 0 && row < axis.rows.length ? row : -1,
+      col: col >= 0 && col < axis.columns.length ? col : -1,
+    };
+    // Same cell, same object: the pointer crossing a row must not redraw a
+    // chart that has not changed.
+    setHover((held) =>
+      held && held.row === at.row && held.col === at.col ? held : at,
+    );
+  };
+
   if (axis.columns.length === 0) {
     return (
       <p className="px-6 py-10 text-[13px] leading-5 text-[#a0958a]">
@@ -147,26 +171,45 @@ function Chart({
   return (
     <div className="min-h-0 flex-1 overflow-auto">
       <svg
+        ref={frame}
         width={width}
         height={height}
         role="img"
         aria-label="时序图"
         className="block"
+        onMouseMove={track}
+        onMouseLeave={() => setHover(null)}
       >
+        {/* The row and column under the pointer, from one piece of state rather
+            than two `:hover` rules — only the topmost element under the pointer
+            takes `:hover`, so a crosshair cannot be written that way. They are
+            translucent, so the cell where they cross is the darkest thing on
+            the chart without anything special being drawn there. */}
+        {hover && hover.row >= 0 && (
+          <rect
+            data-testid="hover-row"
+            x={0}
+            y={rowY(hover.row) - ROW_H / 2}
+            width={width}
+            height={ROW_H}
+            fill={NEUTRAL}
+            opacity={0.08}
+          />
+        )}
+        {hover && hover.col >= 0 && (
+          <rect
+            data-testid="hover-column"
+            x={AXIS_W + hover.col * colW}
+            y={labelsTop}
+            width={colW}
+            height={LABEL_H + axis.rows.length * ROW_H}
+            fill={NEUTRAL}
+            opacity={0.08}
+          />
+        )}
+
         {axis.rows.map((row, index) => (
-          <g key={row.id} className="group">
-            {/* Hovering anywhere on a row lights the whole width of it. Indented
-                labels leave a short title a long way from its marks, and this
-                axis can run to hundreds of rows. */}
-            <rect
-              x={0}
-              y={rowY(index) - ROW_H / 2}
-              width={width}
-              height={ROW_H}
-              // `pointer-events` is spelled out because an SVG shape only takes
-              // the pointer where it is painted, and this one never is.
-              className="fill-transparent transition-colors [pointer-events:all] group-hover:fill-[#efe8dd]"
-            />
+          <g key={row.id}>
             <line
               x1={AXIS_W}
               x2={width}
@@ -260,20 +303,8 @@ function Chart({
           });
           const placed = [...byRow.entries()].sort((a, b) => a[0] - b[0]);
           const ys = placed.map(([at]) => rowY(at));
-          const selected = selectedId === column.id;
           return (
             <g key={column.id}>
-              {selected && (
-                <rect
-                  x={AXIS_W + index * colW}
-                  y={labelsTop}
-                  width={colW}
-                  height={LABEL_H + axis.rows.length * ROW_H + 6}
-                  fill="#c69745"
-                  opacity={0.1}
-                />
-              )}
-
               {/* A column with nothing to place still exists; a faint dashed
                   spine says so rather than leaving a hole that reads as a bug. */}
               {ys.length === 0 && (
@@ -337,9 +368,7 @@ function Chart({
                     type="button"
                     onClick={() => onSelect(column)}
                     title={column.label}
-                    className={`min-w-0 flex-1 truncate text-left text-[13px] leading-tight ${
-                      selected ? "font-medium text-[#8b5716]" : "text-[#6f655c]"
-                    }`}
+                    className="min-w-0 flex-1 truncate text-left text-[13px] leading-tight text-[#6f655c] transition hover:text-[#3f3730]"
                   >
                     {column.label}
                   </button>
@@ -400,6 +429,9 @@ export function ChronologySurface() {
       return next;
     });
 
+  // Clicking a column still takes you to what it stands for. What it no longer
+  // does is mark itself: the chart shows where the pointer is, not what is
+  // selected somewhere else.
   const select = (column: ChartColumn) => {
     if (column.kind === "node") {
       const node = nodeById(currentWork, column.id);
@@ -415,9 +447,6 @@ export function ChronologySurface() {
       session.setChapterId(chapterId);
     }
   };
-
-  const selectedId =
-    mode === "node" ? session.nodeId : session.chapterId;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-[#f8f5f0]">
@@ -497,7 +526,6 @@ export function ChronologySurface() {
         onToggle={toggle}
         onToggleRow={toggleRow}
         onSelect={select}
-        selectedId={selectedId}
       />
 
       <div className="shrink-0 border-t border-[#eee6dd] px-6 py-2 text-[12px] text-[#a0958a]">
