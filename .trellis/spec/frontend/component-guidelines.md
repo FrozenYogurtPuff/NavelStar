@@ -135,6 +135,30 @@ it is empty.** A target you can only hit by aiming at a label is a target you
 will miss, and the miss lands somewhere plausible enough not to look like a
 miss.
 
+### The larger half of that bug: rows that took no drop at all
+
+Fixing the empty folder fixed one report and left the real one standing. A
+*moment's* row had no `onDragOver` whatsoever, so the only way to place
+something between two moments was the gap strip above one — and negative
+margins left barely 6px of that exposed, out of a 39px pitch. Everywhere else
+`dragover` went un-`preventDefault`ed, the browser refused the drop, and the
+drag sprang back with nothing to say for itself. That is the whole of *"拖动到
+1-1-10 下面或者上面都会弹回去"*.
+
+A moment's row is now a target over its full height, split at the midpoint:
+above means before it, below means after. Every band in the list accepts a drop
+now — slots, folder rows, empty-folder wells, and moment rows — so there is no
+longer anywhere to aim that does nothing.
+
+Two things worth carrying:
+
+- **A gap between rows is a bad target and a worse affordance.** Express drops
+  against the rows themselves — beside one, or inside one — and let the row's
+  own height do the work. Gaps that stay should be a convenience, not the only
+  way through.
+- **When a drag "springs back", suspect a missing `preventDefault` before
+  suspecting the model.** The move logic here was correct the whole time.
+
 ## Keeping a path on screen means making each step of it cheap
 
 The outline pane drills into a node by replacing the layer, and it used to keep

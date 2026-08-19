@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { SessionProvider } from "../session";
 import { CARET_CLOSED, CARET_OPEN } from "../ui";
+import { rowHalf } from "./TimelineWorkbench";
 import { VariantA } from "./VariantA";
 
 function openTimeline() {
@@ -170,6 +171,20 @@ describe("timeline page", () => {
   });
 });
 
+describe("rowHalf", () => {
+  it("reads the top of a row as above it", () => {
+    expect(rowHalf(104, 100, 32)).toBe("before");
+  });
+
+  it("reads the bottom of a row as below it", () => {
+    expect(rowHalf(128, 100, 32)).toBe("after");
+  });
+
+  it("gives the exact midpoint to the lower half, so neither is a gap", () => {
+    expect(rowHalf(116, 100, 32)).toBe("after");
+  });
+});
+
 // --- dragging ---------------------------------------------------------------
 
 /** jsdom has no real DnD, so a minimal transfer object stands in. */
@@ -189,12 +204,22 @@ const listPanel = () => screen.getByLabelText("筛选时间点").closest("aside"
 const listRow = (name: RegExp) =>
   within(listPanel()).getByRole("button", { name });
 
+/**
+ * Which half of a moment's row was hit decides above vs below. It cannot be
+ * driven from here: jsdom has no `DragEvent`, so Testing Library falls back to
+ * a plain `Event` and `clientY` never arrives. It reads as 0 against a 0×0 box,
+ * which lands in the lower half — so these drops all mean "below". The halving
+ * itself is covered by the `rowHalf` unit tests.
+ */
 function dragOnto(sourceName: RegExp, targetElement: Element) {
   const dataTransfer = transfer();
   fireEvent.dragStart(listRow(sourceName), { dataTransfer });
   fireEvent.dragOver(targetElement, { dataTransfer });
   fireEvent.drop(targetElement, { dataTransfer });
 }
+
+const plainOrder = () =>
+  listOrder().map((row) => row.replace(/\d+节点.*/, "").trim());
 
 const listOrder = () => {
   return within(listPanel())
@@ -227,6 +252,24 @@ describe("timeline dragging", () => {
     expect(at("青绫抵司")).toBe(at("青绫案发") + 1);
     expect(at("南市火后")).toBe(at("青绫案发") + 2);
     expect(at("结案前夜")).toBe(at("青绫案发") + 3);
+  });
+
+  it("takes a drop anywhere on a moment's row, not just the gap above it", () => {
+    openTimeline();
+    // 结案前夜 在「青绫案发」里,名册被点 在「卷一 · 青绫」里——跨层。
+    dragOnto(/结案前夜/, listRow(/名册被点/).closest("div")!);
+
+    const order = plainOrder();
+    expect(order[order.indexOf("名册被点") + 1]).toBe("结案前夜");
+  });
+
+  it("still refuses a moment dropped on its own row", () => {
+    openTimeline();
+    const before = listOrder();
+
+    dragOnto(/名册被点/, listRow(/名册被点/).closest("div")!);
+
+    expect(listOrder()).toEqual(before);
   });
 
   it("gives a new empty folder an interior to drop into", () => {

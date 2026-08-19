@@ -19,15 +19,33 @@ const lineColor = (currentWork: Work, lineId: string) =>
 
 /**
  * A gap between two rows of a flattened tree is ambiguous — it could mean
- * "after this row", "first child of it", or "after its parent". Only two
- * unambiguous targets are offered, which between them reach every position:
- * drop *before a row* to become its sibling, or drop *on a folder* to go
- * inside it.
+ * "after this row", "first child of it", or "after its parent". So a drop is
+ * always expressed against a row rather than against a gap: beside one (as its
+ * sibling, above or below it) or inside a folder.
+ *
+ * `after` exists so that a moment's row can be a target over its whole height,
+ * split at the midpoint. Without it the only place to aim between two moments
+ * was the 6px sliver of gap left exposed between them, and everything else was
+ * dead: the drag simply sprang back.
  */
 type DropTarget =
   | { kind: "before"; id: string }
+  | { kind: "after"; id: string }
   | { kind: "into"; id: string }
   | { kind: "end" };
+
+/**
+ * Which half of a row the pointer is in. Exported so it can be tested at all:
+ * jsdom has no `DragEvent`, so Testing Library falls back to a plain `Event`
+ * and drops `clientY` — a component test cannot reach this decision.
+ */
+export function rowHalf(
+  clientY: number,
+  top: number,
+  height: number,
+): "before" | "after" {
+  return clientY < top + height / 2 ? "before" : "after";
+}
 
 const FILTERS: { id: Filter; label: string }[] = [
   { id: "all", label: "全部" },
@@ -101,7 +119,16 @@ function TimelineList({
     }
     const anchor = currentWork.timeNodes.find((node) => node.id === target.id);
     if (!anchor || forbidden.has(anchor.id)) return;
-    session.relocateTimeNode(id, anchor.parentId, anchor.position);
+    session.relocateTimeNode(
+      id,
+      anchor.parentId,
+      target.kind === "after" ? anchor.position + 1 : anchor.position,
+    );
+  };
+
+  const besideRow = (event: React.DragEvent, id: string): DropTarget => {
+    const box = event.currentTarget.getBoundingClientRect();
+    return { kind: rowHalf(event.clientY, box.top, box.height), id };
   };
 
   const dragProps = (node: TimeNode) => ({
@@ -330,12 +357,43 @@ function TimelineList({
             );
           }
           const usage = timePointUsage(currentWork, node.id);
+          const beside =
+            dropTarget !== null &&
+            (dropTarget.kind === "before" || dropTarget.kind === "after") &&
+            dropTarget.id === node.id &&
+            dragging !== null &&
+            !forbidden.has(node.id)
+              ? dropTarget.kind
+              : null;
           return (
             <Fragment key={node.id}>
               {slot({ kind: "before", id: node.id }, `slot-${node.id}`)}
+              {/* The whole row takes the drop, split at its midpoint. It used
+                  to take none at all, so the only way between two moments was
+                  the sliver of gap above — and anywhere else the drag sprang
+                  back with nothing to say for itself. */}
               <div
                 style={{ paddingLeft: depth * 14 + 16 }}
-                className={`mb-0.5 ${dragging === node.id ? "opacity-40" : ""}`}
+                // An inset shadow rather than a border: the indicator must not
+                // change the row's height, or the list nudges under the pointer
+                // mid-drag and you end up aiming at a row that moved.
+                className={`mb-0.5 ${dragging === node.id ? "opacity-40" : ""} ${
+                  beside === "before"
+                    ? "shadow-[inset_0_2px_0_0_#c69745]"
+                    : beside === "after"
+                      ? "shadow-[inset_0_-2px_0_0_#c69745]"
+                      : ""
+                }`}
+                onDragOver={(event) => {
+                  if (dragging === null || forbidden.has(node.id)) return;
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = "move";
+                  setDropTarget(besideRow(event, node.id));
+                }}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  applyDrop(besideRow(event, node.id));
+                }}
               >
               <button
                 type="button"

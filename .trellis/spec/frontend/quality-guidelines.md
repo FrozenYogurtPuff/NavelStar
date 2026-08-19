@@ -139,6 +139,25 @@ neighbours overlap — and paint order decides the overlap, so a later sibling
 wins. Reading which band belongs to which drop target found the timeline bug in
 one call, after reading the code had turned up nothing.
 
+Print **whether each band accepts a drop at all**, not only which target it
+maps to. The first pass over this list checked only the mapping and so found
+one real fault while missing a larger one: the rows in between had no
+`onDragOver` at all and were simply dead.
+
+### jsdom has no `DragEvent`, so pointer coordinates never arrive
+
+`fireEvent.dragOver(el, { clientY: -1 })` looks like it passes a coordinate. It
+does not: jsdom does not implement `DragEvent`, Testing Library falls back to a
+plain `Event`, and `clientY` reads back `undefined`. Combined with every box
+measuring 0×0, any "which half of the row was hit" logic collapses to one
+branch, silently.
+
+Do not write a component test that appears to cover both branches — it will
+pass for the wrong reason. Pull the decision out as a pure function over
+numbers, unit-test that, and let the component test cover the wiring. Say in
+the test file which half jsdom actually lands in, so the next reader does not
+assume the other one is covered somewhere.
+
 ### CSS `:hover` cannot be driven from a script; a mouse handler can
 
 Same family of limitation, worth stating separately because the failure looks
