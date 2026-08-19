@@ -186,12 +186,30 @@ describe("chronology chart", () => {
     expect(Number(spines[0].getAttribute("opacity"))).toBeLessThan(0.2);
   });
 
-  it("opens a plan node in the outline pane", () => {
+  it("opens a plan node with nothing under it in the outline pane", () => {
+    openChart();
+    fireEvent.click(screen.getByRole("button", { name: "3 当众揭穿" }));
+
+    // 不用再手动切回节点树——点击本身就是过去。
+    expect(screen.getByLabelText("节点标题")).toHaveValue("当众揭穿");
+  });
+
+  it("opens a plan node that has children rather than leaving the chart", () => {
     openChart();
     fireEvent.click(screen.getByRole("button", { name: "2 青绫私信" }));
 
-    // 不用再手动切回节点树——点击本身就是过去。
-    expect(screen.getByLabelText("节点标题")).toHaveValue("青绫私信");
+    // 还能展开就还是一组，点它是打开这一组,不是去某个地方。
+    expect(columns()).toContain("2.1 南市放火");
+    expect(chart()).toBeInTheDocument();
+  });
+
+  it("opens a chapter that still has beats rather than leaving the chart", () => {
+    openChart();
+    toChapters();
+    fireEvent.click(screen.getByRole("button", { name: "第三章 青绫纸" }));
+
+    expect(columns()).toContain("未拆的信");
+    expect(chart()).toBeInTheDocument();
   });
 
   it("opens a beat on the writing page", () => {
@@ -374,13 +392,13 @@ describe("chronology chart", () => {
 
   it("comes back with no mark left on the column that was clicked", () => {
     openChart();
-    fireEvent.click(screen.getByRole("button", { name: "2 青绫私信" }));
+    fireEvent.click(screen.getByRole("button", { name: "3 当众揭穿" }));
     fireEvent.click(screen.getByRole("button", { name: "时序图" }));
 
     // 图上只显示指针在哪,不显示别处选中了什么。
     expect(lit("column")).toBeNull();
     expect(
-      screen.getByRole("button", { name: "2 青绫私信" }).className,
+      screen.getByRole("button", { name: "3 当众揭穿" }).className,
     ).not.toContain("font-medium");
   });
 

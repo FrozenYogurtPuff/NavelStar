@@ -136,22 +136,29 @@ the pointer, and where the row and the column cross is the darkest patch on the
 chart without anything being drawn there. Clicking a column still navigates —
 it just no longer marks itself.
 
-What a click does instead is go there, to wherever the thing actually lives:
+What a click does instead depends on one thing only: **whether the item can
+still be opened.**
 
-| clicked | goes to |
+| clicked | does |
 | --- | --- |
-| a plan node column | the outline pane, on that node |
-| a beat column | the writing page, scrolled to that beat |
-| a chapter column | the writing page, at that chapter |
-| a moment on the time axis | the timeline page, on that moment |
-| a volume column | nowhere — it opens, being a group of places rather than one |
-| a folder on the time axis | nowhere — it folds, for the same reason |
+| anything with a caret | opens it — it is a group, whatever it is made of |
+| a plan node with nothing under it | goes to the outline pane, on that node |
+| a beat | goes to the writing page, scrolled to that beat |
+| a chapter with no beats | goes to the writing page, at that chapter |
+| a moment on the time axis | goes to the timeline page, on that moment |
+| a volume with no chapters | nothing — neither a group nor a place |
 
-The rule underneath is that **a thing you can be at navigates; a thing that
-merely contains them opens.** Which is which is not "is it a leaf": a plan node
-with children is still a node you can open, and a chapter with beats is still a
-chapter you can read. A volume and a time folder are the two that are only ever
-groups.
+The first version of this made an exception: a plan node navigated whether or
+not it had children, reasoning that a parent node is still a node you can open.
+That is true and beside the point — **on a chart, an item with a caret is a
+fold, and clicking its title has to mean the same thing as clicking the caret.**
+An author reading a folded 「2 青绫私信」 is looking at a stand-in for what is
+inside it; taking them off the page instead is a different action wearing the
+same clothes. Both axes now read the same way, and neither needs a special
+case per kind.
+
+A column is only ever drawn collapsed — an expanded one has given up its slot
+and lives on the band — so "can be opened" needs no direction attached to it.
 
 Where a row or column both folds and carries a title, the caret and the title
 are **one button**, not two. Two adjacent controls doing the same thing is two
@@ -241,3 +248,4 @@ and **character count is not width in a Chinese interface.**
 - Recomputing a chart's whole model on a pointer move because the axis was built inline rather than memoised.
 - Mirroring another pane's selection in a figure that has no other notion of selection.
 - Putting a caret and its title in two separate buttons, giving one action two targets and two identical names.
+- Making a foldable item's title do something other than fold it, so the row's two halves disagree.

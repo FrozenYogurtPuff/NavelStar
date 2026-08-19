@@ -440,12 +440,20 @@ export function ChronologySurface() {
     });
 
   /**
-   * A column is a way in, not something to mark. Each kind goes where it
-   * actually lives: a plan node to the outline, a stretch of manuscript to the
-   * page it is written on. A volume is the one column that is not a place —
-   * it is a group of them — so its label opens the group instead.
+   * A column that can still be opened is a group, whatever it is made of, and
+   * opening it is what its title means — the same rule the time axis follows.
+   * Only a column with nothing left inside it is a place, and then it is a way
+   * in to wherever that place actually lives.
+   *
+   * A column is only ever drawn collapsed: an expanded one has given up its
+   * slot to its children and lives on the band, which is where its collapse
+   * lives too. So `expandable` here always means "opens".
    */
   const select = (column: ChartColumn) => {
+    if (column.expandable) {
+      toggle(column.id);
+      return;
+    }
     if (column.kind === "node") {
       const node = nodeById(currentWork, column.id);
       if (!node) return;
@@ -462,9 +470,8 @@ export function ChronologySurface() {
     }
     if (column.kind === "chapter") {
       session.openWritingAt({ chapterId: column.id, beatId: null });
-      return;
     }
-    toggle(column.id);
+    // A volume with no chapters is neither a group nor a place; it stays put.
   };
 
   const openTimeNode = (timeNodeId: string) => {
