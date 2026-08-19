@@ -186,12 +186,66 @@ describe("chronology chart", () => {
     expect(Number(spines[0].getAttribute("opacity"))).toBeLessThan(0.2);
   });
 
-  it("selects a node and hands it to the outline pane", () => {
+  it("opens a plan node in the outline pane", () => {
     openChart();
     fireEvent.click(screen.getByRole("button", { name: "2 青绫私信" }));
-    fireEvent.click(screen.getByRole("button", { name: "节点树" }));
 
+    // 不用再手动切回节点树——点击本身就是过去。
     expect(screen.getByLabelText("节点标题")).toHaveValue("青绫私信");
+  });
+
+  it("opens a beat on the writing page", () => {
+    openChart();
+    toChapters();
+    fireEvent.click(screen.getByRole("button", { name: "展开 第三章 青绫纸" }));
+    fireEvent.click(screen.getByRole("button", { name: "未拆的信" }));
+
+    // 落在正确的章上。滚到哪一节拍靠 writingTarget,jsdom 没有布局,看不到。
+    expect(
+      screen.getByRole("heading", { name: "第三章 青绫纸" }),
+    ).toBeInTheDocument();
+  });
+
+  it("opens a chapter that has no beats of its own", () => {
+    openChart();
+    toChapters();
+    // 第五章没有节拍,所以章本身就是叶子——没有可展开的三角。
+    expect(
+      screen.queryByRole("button", { name: "展开 第五章 火班" }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "第五章 火班" }));
+
+    expect(
+      screen.getByRole("heading", { name: "第五章 火班" }),
+    ).toBeInTheDocument();
+  });
+
+  it("opens a folded volume instead of going nowhere", () => {
+    openChart();
+    toChapters();
+    fireEvent.click(screen.getByRole("button", { name: "收起 卷一 · 青绫" }));
+    // 卷不是正文里的一个位置,所以它的标签只能是打开这一组。
+    fireEvent.click(screen.getByRole("button", { name: "卷一 · 青绫" }));
+
+    expect(columns()).toContain("第一章 入司");
+  });
+
+  it("opens a moment on the timeline page", () => {
+    openChart();
+    // 不用时间轴默认选中的那个,否则分不清是跳过去了还是本来就在。
+    fireEvent.click(screen.getByRole("button", { name: "跳到时间点 结案前夜" }));
+
+    expect(screen.getByLabelText("时间点名称")).toHaveValue("结案前夜");
+  });
+
+  it("folds a time group rather than leaving the chart", () => {
+    openChart();
+    fireEvent.click(
+      screen.getByRole("button", { name: "收起时间分组 青绫案发" }),
+    );
+
+    expect(chart()).toBeInTheDocument();
+    expect(rowLabels()).not.toContain("青绫抵司");
   });
 
   it("remembers each mode's own expansion when switching back", () => {
@@ -318,11 +372,12 @@ describe("chronology chart", () => {
     expect(lit("column")).toBeNull();
   });
 
-  it("leaves no mark on a column once it has been clicked", () => {
+  it("comes back with no mark left on the column that was clicked", () => {
     openChart();
     fireEvent.click(screen.getByRole("button", { name: "2 青绫私信" }));
+    fireEvent.click(screen.getByRole("button", { name: "时序图" }));
 
-    // 点击仍然跳转（见上一条），但图上只显示指针在哪，不显示别处选中了什么。
+    // 图上只显示指针在哪,不显示别处选中了什么。
     expect(lit("column")).toBeNull();
     expect(
       screen.getByRole("button", { name: "2 青绫私信" }).className,

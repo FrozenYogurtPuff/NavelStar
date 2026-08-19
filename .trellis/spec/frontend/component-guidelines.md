@@ -136,6 +136,27 @@ the pointer, and where the row and the column cross is the darkest patch on the
 chart without anything being drawn there. Clicking a column still navigates —
 it just no longer marks itself.
 
+What a click does instead is go there, to wherever the thing actually lives:
+
+| clicked | goes to |
+| --- | --- |
+| a plan node column | the outline pane, on that node |
+| a beat column | the writing page, scrolled to that beat |
+| a chapter column | the writing page, at that chapter |
+| a moment on the time axis | the timeline page, on that moment |
+| a volume column | nowhere — it opens, being a group of places rather than one |
+| a folder on the time axis | nowhere — it folds, for the same reason |
+
+The rule underneath is that **a thing you can be at navigates; a thing that
+merely contains them opens.** Which is which is not "is it a leaf": a plan node
+with children is still a node you can open, and a chapter with beats is still a
+chapter you can read. A volume and a time folder are the two that are only ever
+groups.
+
+Where a row or column both folds and carries a title, the caret and the title
+are **one button**, not two. Two adjacent controls doing the same thing is two
+things to aim at and two identical accessible names to disambiguate in tests.
+
 The crosshair is one piece of state rather than two `:hover` rules, because
 only the topmost element under the pointer takes `:hover`; a row band and a
 column band overlap, so the one painted later would swallow the other. A single
@@ -219,3 +240,4 @@ and **character count is not width in a Chinese interface.**
 - Reaching for `:hover` where two highlights overlap — only the topmost element under the pointer gets it.
 - Recomputing a chart's whole model on a pointer move because the axis was built inline rather than memoised.
 - Mirroring another pane's selection in a figure that has no other notion of selection.
+- Putting a caret and its title in two separate buttons, giving one action two targets and two identical names.

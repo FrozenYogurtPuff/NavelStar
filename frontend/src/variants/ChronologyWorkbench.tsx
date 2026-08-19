@@ -103,6 +103,7 @@ function Chart({
   onToggle,
   onToggleRow,
   onSelect,
+  onOpenRow,
 }: {
   currentWork: Work;
   mode: ChronologyMode;
@@ -112,6 +113,7 @@ function Chart({
   onToggle: (id: string) => void;
   onToggleRow: (id: string) => void;
   onSelect: (column: ChartColumn) => void;
+  onOpenRow: (timeNodeId: string) => void;
 }) {
   const frame = useRef<SVGSVGElement>(null);
   // -1 on either coordinate means the pointer is beside that axis rather than
@@ -231,33 +233,41 @@ function Chart({
                   top-level 卷2 further right than a nested 第2段 and read as no
                   hierarchy at all. */}
               <div
-                className="flex h-full items-center gap-1 pr-2"
+                className="flex h-full items-center pr-2"
                 style={{ paddingLeft: row.depth * 12 + 6 }}
               >
+                {/* A group folds; a moment is a place, so it opens. The caret
+                    and the title are one button either way — two buttons doing
+                    the same thing would only be two things to aim at. */}
                 {row.expandable ? (
                   <button
                     type="button"
                     aria-label={`${rowExpanded.has(row.id) ? "收起" : "展开"}时间分组 ${row.label}`}
+                    title={row.label}
                     onClick={() => onToggleRow(row.id)}
-                    className="text-[#8b7f72] transition hover:text-[#3f3730]"
+                    className="flex min-w-0 items-center gap-1 text-left text-[#a0958a] transition hover:text-[#6f655c]"
                   >
-                    <Caret open={rowExpanded.has(row.id)} />
+                    <Caret open={rowExpanded.has(row.id)} className="text-[#8b7f72]" />
+                    <span className="min-w-0 truncate text-[12px] font-semibold uppercase tracking-[0.04em]">
+                      {row.label}
+                    </span>
                   </button>
                 ) : (
-                  // A moment keeps the caret's gutter, so its title lines up
-                  // with the titles around it rather than with their arrows.
-                  <span className="w-3.5 shrink-0" />
+                  <button
+                    type="button"
+                    aria-label={`跳到时间点 ${row.label}`}
+                    title={row.label}
+                    onClick={() => onOpenRow(row.id)}
+                    className="flex min-w-0 items-center gap-1 text-left text-[#6f655c] transition hover:text-[#3f3730]"
+                  >
+                    {/* A moment keeps the caret's gutter, so its title lines up
+                        with the titles around it, not with their arrows. */}
+                    <span className="w-3.5 shrink-0" />
+                    <span className="min-w-0 truncate text-[13px]">
+                      {row.label}
+                    </span>
+                  </button>
                 )}
-                <span
-                  title={row.label}
-                  className={`min-w-0 truncate ${
-                    row.kind === "folder"
-                      ? "text-[12px] font-semibold uppercase tracking-[0.04em] text-[#a0958a]"
-                      : "text-[13px] text-[#6f655c]"
-                  }`}
-                >
-                  {row.label}
-                </span>
               </div>
             </foreignObject>
           </g>
@@ -429,9 +439,12 @@ export function ChronologySurface() {
       return next;
     });
 
-  // Clicking a column still takes you to what it stands for. What it no longer
-  // does is mark itself: the chart shows where the pointer is, not what is
-  // selected somewhere else.
+  /**
+   * A column is a way in, not something to mark. Each kind goes where it
+   * actually lives: a plan node to the outline, a stretch of manuscript to the
+   * page it is written on. A volume is the one column that is not a place —
+   * it is a group of them — so its label opens the group instead.
+   */
   const select = (column: ChartColumn) => {
     if (column.kind === "node") {
       const node = nodeById(currentWork, column.id);
@@ -439,13 +452,24 @@ export function ChronologySurface() {
       session.setLineId(node.lineId);
       session.setPlanFocus(node.parentId);
       session.setNodeId(node.id);
+      session.setPlanPane("tree");
       return;
     }
-    if (column.kind === "chapter") session.setChapterId(column.id);
     if (column.kind === "beat") {
-      const [chapterId] = column.id.split(":");
-      session.setChapterId(chapterId);
+      const [chapterId, beatId] = column.id.split(":");
+      session.openWritingAt({ chapterId, beatId });
+      return;
     }
+    if (column.kind === "chapter") {
+      session.openWritingAt({ chapterId: column.id, beatId: null });
+      return;
+    }
+    toggle(column.id);
+  };
+
+  const openTimeNode = (timeNodeId: string) => {
+    session.setTimeNodeId(timeNodeId);
+    session.setPlanPane("timeline");
   };
 
   return (
@@ -526,6 +550,7 @@ export function ChronologySurface() {
         onToggle={toggle}
         onToggleRow={toggleRow}
         onSelect={select}
+        onOpenRow={openTimeNode}
       />
 
       <div className="shrink-0 border-t border-[#eee6dd] px-6 py-2 text-[12px] text-[#a0958a]">
