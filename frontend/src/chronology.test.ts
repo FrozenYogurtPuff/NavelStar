@@ -32,10 +32,14 @@ const times = (axis: ChronologyAxis, match: string) =>
 
 describe("chronologyAxis · rows", () => {
   it("uses the timeline's own order as the vertical axis", () => {
+    // 展开的文件夹留作分组行，所以纵轴读起来和时间轴页一样。
     expect(nodeAxis().rows.map((row) => row.id)).toEqual([
+      "sf1",
       "t0",
+      "sf2",
       "t1",
       "t2",
+      "sf3",
       "t3",
       "t4",
       "t5",
@@ -276,14 +280,22 @@ describe("chronologyRows", () => {
 
   it("shows every moment when the timeline is small enough to read", () => {
     // 主 fixture 只有 6 个时刻，默认就该看到每一个。
-    expect(chronologyRows(work).rows.map((row) => row.id)).toEqual([
-      "t0",
-      "t1",
-      "t2",
-      "t3",
-      "t4",
-      "t5",
-    ]);
+    expect(
+      chronologyRows(work)
+        .rows.filter((row) => row.kind === "point")
+        .map((row) => row.id),
+    ).toEqual(["t0", "t1", "t2", "t3", "t4", "t5"]);
+  });
+
+  it("keeps an expanded group as a header, so it can be folded back", () => {
+    const { rows } = chronologyRows(work);
+    const header = rows.find((row) => row.id === "sf3")!;
+    expect(header.kind).toBe("folder");
+    expect(header.expandable).toBe(true);
+    // 分组行本身不承接任何时刻——它的时刻各自占行。
+    expect(chronologyRows(work).rowOfPoint.get("t3")).toBe(
+      rows.findIndex((row) => row.id === "t3"),
+    );
   });
 
   it("falls back to the top level when there are too many to read", () => {
@@ -326,18 +338,34 @@ describe("chronologyRows", () => {
     expect(rowOfPoint.get("t3")).toBe(rows.findIndex((row) => row.id === "t3"));
   });
 
+  it("can be folded back after opening, because the header stays", () => {
+    // 展开 → 收起，回到原状。分组行消失就没有任何地方能收回来了。
+    // sf3 在 sf2 里，父级收着就到不了它。
+    const opened = rowsWith(["sf1", "sf2", "sf3"]);
+    expect(opened.rows.map((row) => row.id)).toContain("t3");
+    const closed = chronologyRows(work, new Set());
+    expect(closed.rows.map((row) => row.id)).not.toContain("t3");
+    expect(closed.rowOfPoint.get("t3")).toBe(
+      closed.rows.findIndex((row) => row.id === "sf2"),
+    );
+  });
+
   it("leaves an empty folder off the axis — it holds no story time", () => {
     expect(rowsWith([]).rows.map((row) => row.id)).not.toContain("sf4");
   });
 
   it("marks a folder row expandable and a moment row not", () => {
-    const { rows } = rowsWith([]);
-    expect(rows.every((row) => row.expandable)).toBe(true);
-    expect(chronologyRows(work).rows.every((row) => !row.expandable)).toBe(true);
+    const { rows } = chronologyRows(work);
+    expect(
+      rows.filter((row) => row.kind === "folder").every((row) => row.expandable),
+    ).toBe(true);
+    expect(
+      rows.filter((row) => row.kind === "point").every((row) => !row.expandable),
+    ).toBe(true);
   });
 
   it("keeps the axis in story order however it is folded", () => {
     const { rows } = rowsWith(["sf2"]);
-    expect(rows.map((row) => row.id)).toEqual(["sf1", "t1", "t2", "sf3"]);
+    expect(rows.map((row) => row.id)).toEqual(["sf1", "sf2", "t1", "t2", "sf3"]);
   });
 });

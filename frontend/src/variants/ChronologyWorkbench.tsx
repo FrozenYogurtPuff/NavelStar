@@ -161,10 +161,10 @@ function Chart({
                 )}
                 <span
                   title={row.label}
-                  className={`min-w-0 truncate text-right text-[11px] ${
+                  className={`min-w-0 truncate text-right ${
                     row.kind === "folder"
-                      ? "font-semibold text-[#8b8177]"
-                      : "text-[#6f655c]"
+                      ? "text-[10px] font-semibold uppercase tracking-[0.04em] text-[#a0958a]"
+                      : "text-[11px] text-[#6f655c]"
                   }`}
                 >
                   {row.label}
@@ -324,12 +324,19 @@ export function ChronologySurface() {
   const [chapterExpanded, setChapterExpanded] = useState<Set<string>>(() =>
     defaultChapterExpansion(currentWork),
   );
-  const [rowExpanded, setRowExpanded] = useState<Set<string>>(() =>
+  // Each mode keeps its own vertical fold: the timeline is the same, but how
+  // much of it you want open differs between reading a line and reading the book.
+  const [nodeRows, setNodeRows] = useState<Set<string>>(() =>
+    defaultRowExpansion(currentWork),
+  );
+  const [chapterRows, setChapterRows] = useState<Set<string>>(() =>
     defaultRowExpansion(currentWork),
   );
 
   const expanded = mode === "node" ? nodeExpanded : chapterExpanded;
   const setExpanded = mode === "node" ? setNodeExpanded : setChapterExpanded;
+  const rowExpanded = mode === "node" ? nodeRows : chapterRows;
+  const setRowExpanded = mode === "node" ? setNodeRows : setChapterRows;
 
   const toggleRow = (id: string) =>
     setRowExpanded((current) => {

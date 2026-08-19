@@ -70,6 +70,23 @@ Related: an expanded item has no column, so the collapse affordance has to live
 on the band. Whenever a control disappears with the thing it acted on, check
 that the reverse action still has a home.
 
+**This was then repeated on the other axis.** Folding the chart's rows reused
+the same "expanded items give up their slot" rule, and again left an opened
+group with nowhere to click to close it — this time with no band to fall back
+on. Rows now keep an expanded folder as a header, the way the timeline page and
+the pickers already did.
+
+Two things generalise from making the same mistake twice:
+
+- **A rule that suits one axis is not automatically right for the other.** On
+  columns, a plan node genuinely has its own mark to hide when expanded. A time
+  folder has no mark of its own, so removing its row bought nothing and cost
+  the fold-back.
+- **Per-view state should be per view.** Both chart modes shared one row
+  expansion, so folding a group while reading a line silently refolded it while
+  reading the book. Anything a mode-specific control writes to belongs to that
+  mode unless there is a reason to share it.
+
 ---
 
 ## Component Structure
@@ -113,3 +130,5 @@ that the reverse action still has a home.
 - Adding a parent-layer delete shortcut that bypasses the rule that parents must become the主体层 before editing.
 - Rendering an SVG chart's labels below the plot while its grouping bands sit above it, so folding an item throws it across the figure.
 - Making an SVG label clickable via `<text onClick>` instead of a button in `foreignObject`, leaving it unreachable by role and by assistive technology.
+- Removing an expanded item's own row or column without checking that something else can fold it back.
+- Sharing one expansion set between two view modes, so a fold made in one silently applies to the other.

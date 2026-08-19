@@ -20,6 +20,11 @@ const columns = () =>
     (slot) => slot.querySelector("button:last-child")?.textContent?.trim() ?? "",
   );
 
+const rowLabels = () =>
+  [...chart().querySelectorAll('[data-testid="row-label"]')].map(
+    (slot) => slot.textContent?.replace(/^[▸▾]/, "").trim() ?? "",
+  );
+
 const toChapters = () =>
   fireEvent.click(screen.getByRole("button", { name: "全书章序" }));
 
@@ -215,6 +220,35 @@ describe("chronology chart", () => {
     );
     // 「1.1.1 墨点是谁点的」比根节点标签长，列宽跟着变。
     expect(Number(chart().getAttribute("width"))).not.toBe(narrow);
+  });
+
+  it("keeps each mode's vertical fold to itself", () => {
+    openChart();
+    fireEvent.click(
+      screen.getByRole("button", { name: "收起时间分组 青绫案发" }),
+    );
+    const foldedRows = rowLabels();
+
+    toChapters();
+    // 全书章序那边没有被折过，仍是展开的。
+    expect(rowLabels()).not.toEqual(foldedRows);
+    expect(rowLabels()).toContain("青绫抵司");
+
+    fireEvent.click(screen.getByRole("button", { name: "计划节点序" }));
+    expect(rowLabels()).toEqual(foldedRows);
+  });
+
+  it("can fold a time group back, because its header stays put", () => {
+    openChart();
+    fireEvent.click(
+      screen.getByRole("button", { name: "收起时间分组 青绫案发" }),
+    );
+    expect(rowLabels()).not.toContain("青绫抵司");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "展开时间分组 青绫案发" }),
+    );
+    expect(rowLabels()).toContain("青绫抵司");
   });
 
   it("offers no drag handles — this is a place to look, not to edit", () => {
