@@ -492,3 +492,42 @@ fixture 是一份能读的叙事样本，也是运行中的应用所展示的内
 ### Next Steps
 
 - None - task complete
+
+
+## Session 8: 节点树保留全部层级，以及时间轴拖放的四轮排查
+
+**Date**: 2026-08-20
+**Task**: 节点树保留全部层级，以及时间轴拖放的四轮排查
+**Branch**: `main`
+
+### Summary
+
+无 Trellis 任务，作者选择直接改。先修上一轮自己开的例外：时序图横轴我让计划节点无论有无子节点都跳转，理由是「父节点也是能打开的节点」——跑题了，图上带三角的就是折叠项，点标题必须和点三角同义。改成统一规则：能展开的就展开，不能展开的才是地点。节点树改为下钻后保留全部祖先层（原本只留紧邻的一层，从 1.1.1 看不出是从 1 进来的），同时把参考卡片精简到编号+标题+返回键，288px 降到 170px——加更多上下文只有在每份上下文同时变便宜时才是改进。然后是时间轴拖放的连环排查：(1) 空文件夹在屏幕上没有内部，下方 8px 属于下一行，新建文件夹又恰在根层末尾，落偏四像素就掉到根层——给空文件夹加了虚线坑作为真实落点，命中带 31px→63px；(2) 更大的一半：时刻行根本没有 onDragOver，行与行之间只露出约 6px，其余全是死区，松手就弹回——整行变成落点、按中线分上下；(3) 虚影带进五行邻居——改为交出该行的游离副本给 setDragImage；(4) 落点后高亮错行：我第一次把 :hover 换成 onMouseEnter 并称高亮会跟着行走，这不可能有用，两者都在浏览器重同步的下游，我换的是读取错误答案的 API 而非拒绝答案；真正修法是只采纳坐标与已记录值不同的 mousemove，重同步因同坐标被丢弃。排查方法也记了：打印列表每个子元素的边界与「是否接受落点」，读代码找不到的东西一次就看出来；jsdom 没有 DragEvent，clientY 传不进来，所以 rowHalf 抽成纯函数单测。266 个测试通过。
+
+### Main Changes
+
+- Detailed change bullets were not supplied; see the summary above.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `586584d` | (see git log) |
+| `d94e479` | (see git log) |
+| `3bf58c7` | (see git log) |
+| `8df0383` | (see git log) |
+| `75d0171` | (see git log) |
+| `13d5e51` | (see git log) |
+| `19b4543` | (see git log) |
+
+### Testing
+
+- Validation was not recorded for this session.
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete
