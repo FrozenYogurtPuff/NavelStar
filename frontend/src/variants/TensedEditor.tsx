@@ -1,18 +1,14 @@
+import type { ReactNode } from "react";
 import { project, timeTitle, versionAt } from "../model";
 import { useSession, type CardKind } from "../session";
 import type { Tensed, Work } from "../types";
 import { usePicker } from "./PickerHost";
+import { VersionDiff } from "./VersionDiff";
 import { VersionRail } from "./VersionRail";
 
-const STATE_WORD = {
-  active: "成立",
-  "not-yet": "尚未出现",
-  ended: "已不成立",
-} as const;
-
 /**
- * Everything below a tensed card's heading: the moment strip, the description
- * for the moment being viewed, and the existence range.
+ * Everything below a tensed card's heading: when it is on stage, the moment
+ * strip, and what it says at the moment being viewed.
  *
  * Concepts and relations render the same instance of this. The PRD asks that
  * an author "learn it once and know both" — the way to guarantee that is to
@@ -27,6 +23,7 @@ export function TensedEditor({
   viewingId,
   nowId,
   onView,
+  heading,
 }: {
   currentWork: Work;
   kind: CardKind;
@@ -35,6 +32,8 @@ export function TensedEditor({
   viewingId: string | null;
   nowId: string | null;
   onView: (timeId: string | null) => void;
+  /** The card's own top matter, which differs between a concept and a relation. */
+  heading: ReactNode;
 }) {
   const session = useSession();
   const openPicker = usePicker();
@@ -49,109 +48,139 @@ export function TensedEditor({
     field: "existsFrom" | "existsUntil",
     title: string,
     current: string | null,
+    unbound: "initial" | "forever",
   ) =>
     openPicker({
       kind: "time",
       title,
       current,
+      unbound,
       onPick: (picked) => session.setCardExistence(kind, id, { [field]: picked }),
     });
 
   return (
     <>
-      <div className="mt-6">
-        <VersionRail
-          currentWork={currentWork}
-          card={card}
-          viewingId={viewingId}
-          nowId={nowId}
-          onView={onView}
-        />
-      </div>
-
-      <textarea
-        aria-label="描述"
-        readOnly={inherited}
-        value={inForce.text}
-        onChange={(event) =>
-          session.writeCardText(kind, id, viewingId, event.target.value)
-        }
-        className={`mt-4 h-56 w-full resize-none rounded-xl border p-5 font-serif text-[19px] leading-9 outline-none ${
-          inherited
-            ? "border-[#e8e1d9] bg-[#f7f4ef] text-[#7b736c]"
-            : "border-[#e4ddd5] bg-white text-[#3b3631] focus:border-[#c69745]"
-        }`}
+      {/* The rail sits above everything, including the card's own name: it is
+          the lens the rest of the card is read through, not a field on it. */}
+      <VersionRail
+        currentWork={currentWork}
+        card={card}
+        viewingId={viewingId}
+        nowId={nowId}
+        onView={onView}
       />
 
-      {/* Viewing a moment this card has no words of its own at, the author is
-          reading an inherited version. Letting them type here would fork a new
-          version they never asked for — the timeline would show a change, the
-          reference count would go up, and they were only looking. One click
-          buys out a whole class of accidents. */}
-      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[#a0958a]">
-        {inherited ? (
-          <>
-            <span>
-              这一刻沿用《{timeTitle(currentWork, inForce.asOf)}》的版本
-            </span>
-            <button
-              type="button"
-              onClick={() =>
-                session.writeCardText(kind, id, viewingId, inForce.text)
-              }
-              className="font-medium text-[#9a5a00] hover:underline"
-            >
-              从这一刻起改写
-            </button>
-          </>
-        ) : viewingId === null ? (
-          <span>这是初始版本，早于全部时刻。</span>
-        ) : (
-          <>
-            <span>这一版从《{timeTitle(currentWork, viewingId)}》起</span>
-            <button
-              type="button"
-              onClick={() => session.clearCardVersion(kind, id, viewingId)}
-              className="text-[#a66060] hover:underline"
-            >
-              删除这一刻的版本
-            </button>
-          </>
-        )}
-      </div>
+      <div className="mt-7">{heading}</div>
 
-      <div className="mt-6 flex flex-wrap items-center gap-3 rounded-xl border border-[#e0d6c9] bg-[#faf7f1] px-4 py-3">
-        <span className="text-[13px] text-[#a0958a]">存在区间</span>
-        <button
-          type="button"
-          aria-label="存在起点"
-          onClick={() =>
-            pickBoundary("existsFrom", "从哪一刻起成立", card.existsFrom)
-          }
-          className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1.5 text-[13px] text-[#504840] transition hover:border-[#c69745]"
-        >
-          自 {card.existsFrom ? timeTitle(currentWork, card.existsFrom) : "初始"} 起
-        </button>
-        <button
-          type="button"
-          aria-label="存在终点"
-          onClick={() =>
-            pickBoundary("existsUntil", "到哪一刻为止", card.existsUntil)
-          }
-          className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1.5 text-[13px] text-[#504840] transition hover:border-[#c69745]"
-        >
-          至 {card.existsUntil ? timeTitle(currentWork, card.existsUntil) : "一直"} 止
-        </button>
-        {/* The range itself is abstract; what the author wants to know is
-            whether the moment they are looking at counts. */}
-        <span
-          className={`ml-auto text-[13px] ${
-            state === "active" ? "text-[#6f8a76]" : "text-[#a66060]"
-          }`}
-        >
-          这一刻（{timeTitle(currentWork, viewingId)}）：{STATE_WORD[state]}
+      {/* On stage before what it says: the range decides whether there is
+          anything to read at all. */}
+      <div className="mt-6 flex items-center justify-center gap-6 rounded-xl border border-[#e0d6c9] bg-[#faf7f1] px-5 py-3">
+        <span className="flex items-center gap-2.5">
+          <span className="text-[13px] text-[#a0958a]">登场时间</span>
+          <button
+            type="button"
+            aria-label="登场时间"
+            onClick={() =>
+              pickBoundary("existsFrom", "从哪一刻起登场", card.existsFrom, "initial")
+            }
+            className="rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[13px] text-[#504840] transition hover:border-[#c69745]"
+          >
+            {card.existsFrom ? timeTitle(currentWork, card.existsFrom) : "初始"}
+          </button>
+        </span>
+        <span className="text-[#c2b6a9]">→</span>
+        <span className="flex items-center gap-2.5">
+          <span className="text-[13px] text-[#a0958a]">退场时间</span>
+          <button
+            type="button"
+            aria-label="退场时间"
+            onClick={() =>
+              pickBoundary("existsUntil", "到哪一刻退场", card.existsUntil, "forever")
+            }
+            className="rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[13px] text-[#504840] transition hover:border-[#c69745]"
+          >
+            {card.existsUntil ? timeTitle(currentWork, card.existsUntil) : "结束"}
+          </button>
         </span>
       </div>
+
+      {state !== "active" ? (
+        /* Outside its range the card has nothing to say, so the box shuts
+           rather than showing words that do not apply here. */
+        <div className="mt-4 grid h-56 w-full place-items-center rounded-xl border border-dashed border-[#ded5cb] bg-[#f4f1ec] px-6 text-center">
+          <div>
+            <div className="text-[15px] text-[#8b8177]">
+              {state === "not-yet"
+                ? "此刻这张卡还没有登场"
+                : "此刻这张卡已经退场"}
+            </div>
+            <div className="mt-1.5 text-[13px] text-[#b0a498]">
+              {state === "not-yet"
+                ? `登场时间是「${timeTitle(currentWork, card.existsFrom)}」`
+                : `退场时间是「${timeTitle(currentWork, card.existsUntil)}」`}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <>
+          <textarea
+            aria-label="描述"
+            readOnly={inherited}
+            value={inForce.text}
+            onChange={(event) =>
+              session.writeCardText(kind, id, viewingId, event.target.value)
+            }
+            className={`mt-4 h-56 w-full resize-none rounded-xl border p-5 font-serif text-[19px] leading-9 outline-none ${
+              inherited
+                ? "border-[#e8e1d9] bg-[#f7f4ef] text-[#7b736c]"
+                : "border-[#e4ddd5] bg-white text-[#3b3631] focus:border-[#c69745]"
+            }`}
+          />
+
+          {/* Viewing a moment this card has no words of its own at, the author
+              is reading an inherited version. Letting them type here would fork
+              a version they never asked for — the timeline would show a change
+              and the reference count would rise, and they were only looking.
+              One click buys out a whole class of accidents. */}
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-[#a0958a]">
+            {inherited ? (
+              <>
+                <span>沿用 {timeTitle(currentWork, inForce.asOf)} 版本</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    session.writeCardText(kind, id, viewingId, inForce.text)
+                  }
+                  className="font-medium text-[#9a5a00] hover:underline"
+                >
+                  更新当前版本
+                </button>
+              </>
+            ) : viewingId === null ? (
+              <span>这是初始版本，早于全部时刻。</span>
+            ) : (
+              <>
+                <span className="font-medium text-[#8b5716]">更新</span>
+                <button
+                  type="button"
+                  onClick={() => session.clearCardVersion(kind, id, viewingId)}
+                  className="text-[#a66060] hover:underline"
+                >
+                  删除当前版本
+                </button>
+              </>
+            )}
+          </div>
+
+          {own && (
+            <VersionDiff
+              currentWork={currentWork}
+              card={card}
+              viewingId={viewingId}
+            />
+          )}
+        </>
+      )}
     </>
   );
 }

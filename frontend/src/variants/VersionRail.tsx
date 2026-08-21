@@ -1,13 +1,17 @@
 import { useEffect, useState } from "react";
-import { firstPointIn, versionRail } from "../versionRail";
+import { defaultFolded, versionRail } from "../versionRail";
 import type { Tensed, Work } from "../types";
+import { Caret } from "../ui";
+
+const TICK_W = 84;
 
 /**
- * The moment strip along the top of a tensed card. Solid dot = this card says
- * something of its own here; hollow = it carries the earlier version forward.
+ * The moment strip. Ticks along an axis, open folders drawn above it as
+ * labelled range bars, and the stretch where the card is off stage greyed out.
  *
- * Clicking a moment views it. Clicking a collapsed folder opens it at its first
- * moment — the chips are navigation, not a second kind of selection.
+ * Fixed-width ticks rather than content-width: the bars have to line up with
+ * exactly the ticks they own, and a bar whose ends drift with the length of a
+ * label is worse than no bar.
  */
 export function VersionRail({
   currentWork,
@@ -22,108 +26,146 @@ export function VersionRail({
   nowId: string | null;
   onView: (timeId: string | null) => void;
 }) {
-  // The last moment actually visited, so stepping onto 初始 does not fold the
-  // rail up and lose the author's place.
-  const [anchor, setAnchor] = useState<string | null>(viewingId ?? nowId);
+  const [folded, setFolded] = useState<Set<string>>(() =>
+    defaultFolded(currentWork, viewingId),
+  );
+  // Following a moment from elsewhere — the outline, 回到此刻 — has to open the
+  // stretch it lives in, or the author is sent to a rail that does not show it.
   useEffect(() => {
-    if (viewingId !== null) setAnchor(viewingId);
-  }, [viewingId]);
+    setFolded((held) => {
+      const next = new Set(held);
+      let at = viewingId
+        ? (currentWork.timeNodes.find((node) => node.id === viewingId)
+            ?.parentId ?? null)
+        : null;
+      let opened = false;
+      while (at) {
+        if (next.delete(at)) opened = true;
+        at =
+          currentWork.timeNodes.find((node) => node.id === at)?.parentId ?? null;
+      }
+      return opened ? next : held;
+    });
+  }, [viewingId, currentWork.timeNodes]);
 
-  const stops = versionRail(currentWork, card, viewingId, nowId, anchor);
-  // 「回到此刻」 only means something once a 此刻 has been derived; until then
-  // it would be a button that walks you somewhere arbitrary.
-  const adrift = nowId !== null && viewingId !== nowId;
+  const { ticks, bands } = versionRail(
+    currentWork,
+    card,
+    viewingId,
+    nowId,
+    folded,
+  );
+  const bandRows = bands.length
+    ? Math.max(...bands.map((band) => band.depth)) + 1
+    : 0;
+
+  const toggle = (id: string) =>
+    setFolded((held) => {
+      const next = new Set(held);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   return (
-    <div className="rounded-xl border border-[#e4ddd5] bg-[#faf7f1] px-3 py-2.5">
-      <div
-        role="group"
-        aria-label="版本轴"
-        className="flex min-w-0 items-stretch gap-1 overflow-x-auto pb-1"
-      >
-        {stops.map((stop) => {
-          if (stop.kind === "folder") {
-            if (stop.open) {
-              return (
-                <span
-                  key={stop.id}
-                  className="flex shrink-0 items-center px-1.5 text-[12px] font-medium text-[#a0958a]"
-                >
-                  {stop.title}
-                </span>
-              );
-            }
-            return (
-              <button
-                key={stop.id}
-                type="button"
-                aria-label={`展开 ${stop.title}`}
-                onClick={() => {
-                  const first = firstPointIn(currentWork, stop.id);
-                  if (first) onView(first);
-                }}
-                className="flex shrink-0 items-center gap-1 rounded-lg border border-[#e4ddd5] bg-white px-2 py-1 text-[12px] text-[#8b8177] transition hover:border-[#c69745]"
-              >
-                {stop.title}
-                <span className="text-[11px] text-[#b7aca1]">
-                  {stop.versions > 0 ? `${stop.versions}/${stop.points}` : stop.points}
-                </span>
-              </button>
-            );
-          }
+    <div className="rounded-xl border border-[#e4ddd5] bg-[#faf7f1] px-3 pb-2 pt-2.5">
+      {/* One scroller for bars and ticks together, so they stay aligned. */}
+      <div className="overflow-x-auto pb-2">
+        <div style={{ width: ticks.length * TICK_W }}>
+          {Array.from({ length: bandRows }, (_, row) => (
+            <div key={row} className="relative mb-1 h-5">
+              {bands
+                .filter((band) => band.depth === row)
+                .map((band) => (
+                  <button
+                    key={band.id}
+                    type="button"
+                    aria-label={`折叠 ${band.title}`}
+                    onClick={() => toggle(band.id)}
+                    style={{
+                      left: band.from * TICK_W + 3,
+                      width: (band.to - band.from + 1) * TICK_W - 6,
+                    }}
+                    className="absolute flex h-5 items-center gap-1 truncate rounded border border-[#e0d6c9] bg-white/70 px-2 text-[12px] text-[#8b8177] transition hover:border-[#c69745]"
+                  >
+                    <Caret open className="text-[13px] text-[#a79b8d]" />
+                    <span className="truncate">{band.title}</span>
+                  </button>
+                ))}
+            </div>
+          ))}
 
-          const id = stop.kind === "initial" ? null : stop.id;
-          const title = stop.kind === "initial" ? "初始" : stop.title;
-          const now = stop.kind === "point" && stop.now;
-          return (
-            <button
-              key={stop.kind === "initial" ? "initial" : stop.id}
-              type="button"
-              aria-label={`查看 ${title}${stop.hasVersion ? " · 有自己的版本" : ""}`}
-              onClick={() => onView(id)}
-              className={`flex shrink-0 flex-col items-center gap-1 rounded-lg px-2 py-1 transition ${
-                stop.viewing
-                  ? "bg-white shadow-sm ring-1 ring-[#c69745]"
-                  : "hover:bg-white/70"
-              }`}
-            >
-              <span
-                aria-hidden="true"
-                className={`h-2.5 w-2.5 rounded-full border ${
-                  stop.hasVersion
-                    ? "border-[#8b5716] bg-[#b87819]"
-                    : "border-[#c2b6a9] bg-transparent"
-                }`}
-              />
-              <span
-                className={`whitespace-nowrap text-[12px] ${
-                  stop.viewing ? "font-medium text-[#4a4139]" : "text-[#8b8177]"
-                }`}
-              >
-                {title}
-              </span>
-              {now && (
-                <span className="whitespace-nowrap text-[10px] text-[#9a5a00]">
-                  此刻
-                </span>
-              )}
-            </button>
-          );
-        })}
+          <div role="group" aria-label="版本轴" className="relative flex">
+            {ticks.map((tick, index) => {
+              const label = tick.folded
+                ? `展开 ${tick.title}`
+                : `查看 ${tick.title}${tick.updated ? " · 更新" : ""}`;
+              return (
+                <button
+                  key={`${tick.id ?? "initial"}-${index}`}
+                  type="button"
+                  aria-label={label}
+                  onClick={() =>
+                    tick.folded ? toggle(tick.folded.id) : onView(tick.id)
+                  }
+                  style={{ width: TICK_W }}
+                  className={`flex shrink-0 flex-col items-center gap-1 rounded-lg px-1 py-1.5 transition ${
+                    tick.viewing
+                      ? "bg-white shadow-sm ring-1 ring-[#c69745]"
+                      : "hover:bg-white/70"
+                  } ${tick.onStage ? "" : "opacity-45"}`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`h-2.5 w-2.5 rounded-full border ${
+                      tick.folded
+                        ? "border-[#a79b8d] border-dashed bg-transparent"
+                        : tick.updated
+                          ? "border-[#8b5716] bg-[#b87819]"
+                          : "border-[#c2b6a9] bg-transparent"
+                    }`}
+                  />
+                  <span
+                    className={`w-full truncate text-center text-[12px] ${
+                      tick.viewing
+                        ? "font-medium text-[#4a4139]"
+                        : "text-[#8b8177]"
+                    }`}
+                  >
+                    {tick.title}
+                  </span>
+                  <span className="h-3 text-[10px] leading-3">
+                    {tick.now ? (
+                      <span className="text-[#9a5a00]">此刻</span>
+                    ) : tick.folded ? (
+                      <span className="text-[#b7aca1]">
+                        {tick.folded.points}
+                      </span>
+                    ) : null}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
 
-      <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#a0958a]">
+      <div className="flex items-center justify-between text-[12px] text-[#a0958a]">
         <span className="flex items-center gap-3">
           <span className="flex items-center gap-1">
             <span className="inline-block h-2 w-2 rounded-full bg-[#b87819]" />
-            这一刻有自己的版本
+            更新
           </span>
           <span className="flex items-center gap-1">
             <span className="inline-block h-2 w-2 rounded-full border border-[#c2b6a9]" />
-            沿用前一版
+            不变
+          </span>
+          <span className="flex items-center gap-1 opacity-45">
+            <span className="inline-block h-2 w-2 rounded-full border border-[#c2b6a9]" />
+            未登场 / 已退场
           </span>
         </span>
-        {adrift && (
+        {nowId !== null && viewingId !== nowId && (
           <button
             type="button"
             onClick={() => onView(nowId)}

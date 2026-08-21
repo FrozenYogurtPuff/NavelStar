@@ -24,7 +24,7 @@ import {
 } from "../model";
 import { useSession } from "../session";
 import type { Concept, NarrativePoint, NarrativeSpan, PlanNode, Relation, SettingView, Surface, Work } from "../types";
-import { Glyph, Kicker, Rule, Tag, TinyButton } from "../ui";
+import { Caret, Glyph, Kicker, Rule, Tag, TinyButton } from "../ui";
 import { ChronologySurface } from "./ChronologyWorkbench";
 import { PickerHost, usePicker } from "./PickerHost";
 import { RelationSection } from "./RelationSection";
@@ -570,33 +570,6 @@ function ConceptCard({
 
   return (
     <>
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0 flex-1">
-          <input
-            aria-label="设定类型"
-            value={concept.type}
-            onChange={(event) =>
-              session.updateConcept(concept.id, { type: event.target.value })
-            }
-            className="w-28 rounded-full bg-emerald-700/10 px-3 py-1 text-[12px] font-medium text-emerald-800 outline-none focus:bg-emerald-700/15"
-          />
-          <input
-            aria-label="设定标题"
-            value={concept.title}
-            onChange={(event) =>
-              session.updateConcept(concept.id, { title: event.target.value })
-            }
-            className="mt-3 w-full rounded-lg border border-transparent bg-transparent p-0 font-serif text-[38px] font-semibold text-[#2d3733] outline-none focus:border-[#d4b277]"
-          />
-        </div>
-        <TinyButton
-          onClick={remove}
-          className="mt-1 shrink-0 border border-[#e4d4d4] bg-white text-[#a66060]"
-        >
-          删除
-        </TinyButton>
-      </div>
-
       <TensedEditor
         currentWork={currentWork}
         kind="concept"
@@ -605,6 +578,34 @@ function ConceptCard({
         viewingId={session.worldTimeId}
         nowId={null}
         onView={(id) => session.setWorldTimeId(id)}
+        heading={
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0 flex-1">
+              <input
+                aria-label="设定类型"
+                value={concept.type}
+                onChange={(event) =>
+                  session.updateConcept(concept.id, { type: event.target.value })
+                }
+                className="w-28 rounded-full bg-emerald-700/10 px-3 py-1 text-center text-[12px] font-medium text-emerald-800 outline-none focus:bg-emerald-700/15"
+              />
+              <input
+                aria-label="设定标题"
+                value={concept.title}
+                onChange={(event) =>
+                  session.updateConcept(concept.id, { title: event.target.value })
+                }
+                className="mt-3 w-full rounded-lg border border-transparent bg-transparent p-0 font-serif text-[38px] font-semibold text-[#2d3733] outline-none focus:border-[#d4b277]"
+              />
+            </div>
+            <TinyButton
+              onClick={remove}
+              className="mt-1 shrink-0 border border-[#e4d4d4] bg-white text-[#a66060]"
+            >
+              删除
+            </TinyButton>
+          </div>
+        }
       />
 
       <RelationSection
@@ -642,6 +643,15 @@ const NOW_GROUPS = [
 function SettingList({ currentWork, query }: { currentWork: Work; query: string }) {
   const session = useSession();
   const at = session.worldTimeId;
+  const [byType, setByType] = useState(false);
+  const [shut, setShut] = useState<Set<string>>(new Set());
+  const toggleType = (type: string) =>
+    setShut((held) => {
+      const next = new Set(held);
+      if (next.has(type)) next.delete(type);
+      else next.add(type);
+      return next;
+    });
 
   const hit = (text: string) => text.includes(query);
   const concepts = currentWork.concepts.filter((card) =>
@@ -659,6 +669,24 @@ function SettingList({ currentWork, query }: { currentWork: Work; query: string 
     session.setRelationId(id);
     session.setSettingView("relation");
   };
+
+  const sortToggle = session.settingView === "concept" && (
+    <div className="mb-2 flex items-center justify-end gap-2 px-1 text-[12px] text-[#a0958a]">
+      {[
+        { id: false, label: "按标题" },
+        { id: true, label: "按分类" },
+      ].map((option) => (
+        <button
+          key={String(option.id)}
+          type="button"
+          onClick={() => setByType(option.id)}
+          className={`rounded px-1.5 py-0.5 transition ${byType === option.id ? "bg-white font-medium text-[#5a5149] shadow-sm" : "hover:text-[#5a5149]"}`}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
 
   const row = (
     key: string,
@@ -758,18 +786,63 @@ function SettingList({ currentWork, query }: { currentWork: Work; query: string 
     );
   }
 
+  if (byType) {
+    const groups = new Map<string, typeof concepts>();
+    concepts.forEach((card) => {
+      const held = groups.get(card.type) ?? [];
+      held.push(card);
+      groups.set(card.type, held);
+    });
+    return (
+      <>
+        {sortToggle}
+        {[...groups.entries()].map(([type, cards]) => (
+          <div key={type} className="mb-2">
+            <button
+              type="button"
+              aria-label={`${shut.has(type) ? "展开" : "收起"}分类 ${type}`}
+              onClick={() => toggleType(type)}
+              className="mb-1 flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[13px] font-semibold text-[#8b8177] transition hover:bg-white/60"
+            >
+              <Caret open={!shut.has(type)} className="text-[#a79b8d]" />
+              <span className="min-w-0 flex-1 truncate">{type}</span>
+              <span className="text-[12px] font-normal text-[#b0a498]">
+                {cards.length}
+              </span>
+            </button>
+            {!shut.has(type) &&
+              cards.map((card) =>
+                row(
+                  card.id,
+                  card.title,
+                  "",
+                  card.id === session.conceptId &&
+                    session.settingView === "concept",
+                  "bg-[#7aa28f]",
+                  () => openConcept(card.id),
+                ),
+              )}
+          </div>
+        ))}
+      </>
+    );
+  }
+
   return (
     <>
-      {concepts.map((card) =>
-        row(
-          card.id,
-          card.title,
-          card.type,
-          card.id === session.conceptId && session.settingView === "concept",
-          "bg-[#7aa28f]",
-          () => openConcept(card.id),
-        ),
-      )}
+      {sortToggle}
+      {[...concepts]
+        .sort((a, b) => a.title.localeCompare(b.title, "zh"))
+        .map((card) =>
+          row(
+            card.id,
+            card.title,
+            card.type,
+            card.id === session.conceptId && session.settingView === "concept",
+            "bg-[#7aa28f]",
+            () => openConcept(card.id),
+          ),
+        )}
     </>
   );
 }
@@ -784,77 +857,76 @@ function RelationCard({
   const session = useSession();
 
   return (
-    <>
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <input
-              aria-label="关系类型"
-              value={relation.type}
-              onChange={(event) =>
-                session.updateRelation(relation.id, { type: event.target.value })
-              }
-              className="w-28 rounded-full bg-[#f4b942]/20 px-3 py-1 text-[12px] font-medium text-[#9a5a00] outline-none focus:bg-[#f4b942]/30"
-            />
-            <button
-              type="button"
-              aria-label="关系方向"
-              onClick={() =>
-                session.updateRelation(relation.id, {
-                  directed: !relation.directed,
-                })
-              }
-              className="rounded-full border border-[#ded4c9] bg-white px-3 py-1 text-[12px] text-[#756b62] transition hover:border-[#c69745]"
+    <TensedEditor
+      currentWork={currentWork}
+      kind="relation"
+      id={relation.id}
+      card={relation}
+      viewingId={session.worldTimeId}
+      nowId={null}
+      onView={(id) => session.setWorldTimeId(id)}
+      heading={
+    <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <input
+                  aria-label="关系类型"
+                  value={relation.type}
+                  onChange={(event) =>
+                    session.updateRelation(relation.id, { type: event.target.value })
+                  }
+                  className="w-28 rounded-full bg-[#f4b942]/20 px-3 py-1 text-center text-[12px] font-medium text-[#9a5a00] outline-none focus:bg-[#f4b942]/30"
+                />
+                <button
+                  type="button"
+                  aria-label="关系方向"
+                  onClick={() =>
+                    session.updateRelation(relation.id, {
+                      directed: !relation.directed,
+                    })
+                  }
+                  className="rounded-full border border-[#ded4c9] bg-white px-3 py-1 text-[12px] text-[#756b62] transition hover:border-[#c69745]"
+                >
+                  {relation.directed ? "有向" : "无向"}
+                </button>
+              </div>
+              <h2 className="mt-3 flex flex-wrap items-baseline gap-2 font-serif text-[30px] font-semibold text-[#2d3733]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    session.setConceptId(relation.aId);
+                    session.setSettingView("concept");
+                  }}
+                  className="hover:text-[#9a5a00]"
+                >
+                  {conceptTitle(currentWork, relation.aId)}
+                </button>
+                <span className="text-[22px] text-[#a79b8d]">
+                  {relation.directed ? "→" : "—"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    session.setConceptId(relation.bId);
+                    session.setSettingView("concept");
+                  }}
+                  className="hover:text-[#9a5a00]"
+                >
+                  {conceptTitle(currentWork, relation.bId)}
+                </button>
+              </h2>
+            </div>
+            <TinyButton
+              onClick={() => {
+                if (window.confirm(`删除这条关系？`)) session.deleteRelation(relation.id);
+              }}
+              className="mt-1 shrink-0 border border-[#e4d4d4] bg-white text-[#a66060]"
             >
-              {relation.directed ? "有向" : "无向"}
-            </button>
+              删除
+            </TinyButton>
           </div>
-          <h2 className="mt-3 flex flex-wrap items-baseline gap-2 font-serif text-[30px] font-semibold text-[#2d3733]">
-            <button
-              type="button"
-              onClick={() => {
-                session.setConceptId(relation.aId);
-                session.setSettingView("concept");
-              }}
-              className="hover:text-[#9a5a00]"
-            >
-              {conceptTitle(currentWork, relation.aId)}
-            </button>
-            <span className="text-[22px] text-[#a79b8d]">
-              {relation.directed ? "→" : "—"}
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                session.setConceptId(relation.bId);
-                session.setSettingView("concept");
-              }}
-              className="hover:text-[#9a5a00]"
-            >
-              {conceptTitle(currentWork, relation.bId)}
-            </button>
-          </h2>
-        </div>
-        <TinyButton
-          onClick={() => {
-            if (window.confirm(`删除这条关系？`)) session.deleteRelation(relation.id);
-          }}
-          className="mt-1 shrink-0 border border-[#e4d4d4] bg-white text-[#a66060]"
-        >
-          删除
-        </TinyButton>
-      </div>
-
-      <TensedEditor
-        currentWork={currentWork}
-        kind="relation"
-        id={relation.id}
-        card={relation}
-        viewingId={session.worldTimeId}
-        nowId={null}
-        onView={(id) => session.setWorldTimeId(id)}
-      />
-    </>
+      }
+    />
   );
 }
 

@@ -1,96 +1,102 @@
-import { timeNodesInFolder, timeOrder } from "./model";
+import { pointRank, timeNodesInFolder, timeOrder } from "./model";
 import type { Tensed, Work } from "./types";
 
 /**
- * The strip of moments along the top of a tensed card.
+ * The strip of moments across the top of a tensed card.
  *
- * It is two things at once, which is why it is worth having: a way to move
- * through story time, and the card's own version history — the moments where
- * this card says something of its own are drawn solid, the rest hollow. The
- * author sees at a glance that 沈砚 changed twice, and where.
+ * It does three jobs at once, which is why it earns the space: it moves
+ * through story time, it *is* the card's version history — solid where this
+ * card says something of its own, hollow where it carries the earlier version
+ * forward — and it shades the stretch where the card is not on stage at all.
  *
  * The timeline is a folder tree and a work may hold hundreds of moments, so
- * the rail shows only the folder the author is currently inside; its siblings
- * collapse to chips. Same idea as the chart's axes — a tree flattened to an
- * expansion frontier — with the frontier fixed by where you are rather than by
- * what you have opened.
+ * folders can be folded. A folded folder becomes one tick standing in for
+ * everything inside it. The open ones are drawn above the axis as labelled
+ * range bars, which is what makes the nesting legible: a bar spans exactly the
+ * ticks it owns.
  */
-export type RailStop =
-  | { kind: "initial"; hasVersion: boolean; viewing: boolean }
-  | {
-      kind: "point";
-      id: string;
-      title: string;
-      hasVersion: boolean;
-      now: boolean;
-      viewing: boolean;
-    }
-  | {
-      kind: "folder";
-      id: string;
-      title: string;
-      /** Moments inside, at any depth. Zero means it is not drawn at all. */
-      points: number;
-      /** How many of those this card has its own version at. */
-      versions: number;
-      /** True when the author is inside it, so it reads as a heading. */
-      open: boolean;
-    };
+export type RailTick = {
+  /** null is 初始, which sits before the tree rather than inside it. */
+  id: string | null;
+  title: string;
+  /** This card says something of its own here. */
+  updated: boolean;
+  now: boolean;
+  viewing: boolean;
+  /** The card is on stage at this moment. */
+  onStage: boolean;
+  /** A folded folder standing in for the moments inside it. */
+  folded: false | { id: string; points: number };
+};
 
-/** Folder ids from a moment up to the root. */
-function foldersAbove(work: Work, pointId: string | null): Set<string> {
-  const above = new Set<string>();
-  let at = pointId
-    ? (work.timeNodes.find((node) => node.id === pointId)?.parentId ?? null)
-    : null;
-  while (at) {
-    above.add(at);
-    at = work.timeNodes.find((node) => node.id === at)?.parentId ?? null;
-  }
-  return above;
-}
+/** An open folder, drawn as a bar over the ticks it spans. */
+export type RailBand = {
+  id: string;
+  title: string;
+  depth: number;
+  /** Indices into `ticks`. */
+  from: number;
+  to: number;
+};
+
+export type Rail = { ticks: RailTick[]; bands: RailBand[] };
 
 export function versionRail(
   work: Work,
   card: Tensed,
   viewingId: string | null,
   nowId: string | null,
-  /**
-   * Which stretch stands open. Normally the folder around the moment being
-   * viewed — but 初始 sits above the tree rather than inside it, so viewing it
-   * would collapse the whole rail and throw the author back to the opening
-   * stretch. The caller keeps the last moment actually visited and passes it
-   * here, so 初始 is a stop you can step onto and off again.
-   */
-  anchorId: string | null,
-): RailStop[] {
-  const open = foldersAbove(
-    work,
-    anchorId ?? viewingId ?? nowId ?? timeOrder(work).points[0]?.id ?? null,
-  );
-  const stops: RailStop[] = [
-    {
-      kind: "initial",
-      hasVersion: card.description.trim() !== "",
-      viewing: viewingId === null,
-    },
-  ];
+  folded: ReadonlySet<string>,
+): Rail {
+  const ticks: RailTick[] = [];
+  const bands: RailBand[] = [];
+  const from = pointRank(work, card.existsFrom);
+  const until = card.existsUntil
+    ? pointRank(work, card.existsUntil)
+    : Number.POSITIVE_INFINITY;
+  const onStage = (id: string | null) => {
+    const at = pointRank(work, id);
+    return at >= from && at <= until;
+  };
 
+  ticks.push({
+    id: null,
+    title: "初始",
+    updated: card.description.trim() !== "",
+    now: nowId === null,
+    viewing: viewingId === null,
+    onStage: onStage(null),
+    folded: false,
+  });
+
+  const open: { id: string; title: string; depth: number; from: number }[] = [];
   let skipDeeperThan: number | null = null;
+
+  const close = (downTo: number) => {
+    while (open.length > 0 && open[open.length - 1].depth >= downTo) {
+      const band = open.pop()!;
+      if (ticks.length - 1 >= band.from) {
+        bands.push({ ...band, to: ticks.length - 1 });
+      }
+    }
+  };
+
   timeOrder(work).flat.forEach(({ node, depth }) => {
     if (skipDeeperThan !== null) {
       if (depth > skipDeeperThan) return;
       skipDeeperThan = null;
     }
+    close(depth);
 
     if (node.kind === "point") {
-      stops.push({
-        kind: "point",
+      ticks.push({
         id: node.id,
         title: node.title,
-        hasVersion: node.id in card.snapshots,
+        updated: node.id in card.snapshots,
         now: node.id === nowId,
         viewing: node.id === viewingId,
+        onStage: onStage(node.id),
+        folded: false,
       });
       return;
     }
@@ -101,26 +107,51 @@ export function versionRail(
     // An empty folder holds no moment, so there is nothing to stand for.
     if (inside.length === 0) return;
 
-    stops.push({
-      kind: "folder",
-      id: node.id,
-      title: node.title,
-      points: inside.length,
-      versions: inside.filter((item) => item.id in card.snapshots).length,
-      open: open.has(node.id),
-    });
-    // An open folder lets its own moments through; a closed one stands in for
-    // everything under it.
-    if (!open.has(node.id)) skipDeeperThan = depth;
+    if (folded.has(node.id)) {
+      ticks.push({
+        id: inside[0].id,
+        title: node.title,
+        updated: inside.some((item) => item.id in card.snapshots),
+        now: inside.some((item) => item.id === nowId),
+        viewing: inside.some((item) => item.id === viewingId),
+        onStage: inside.some((item) => onStage(item.id)),
+        folded: { id: node.id, points: inside.length },
+      });
+      skipDeeperThan = depth;
+      return;
+    }
+
+    open.push({ id: node.id, title: node.title, depth, from: ticks.length });
   });
 
-  return stops;
+  close(0);
+
+  return {
+    ticks,
+    bands: bands.sort((a, b) => a.depth - b.depth || a.from - b.from),
+  };
 }
 
-/** The first moment inside a folder, for when a chip is clicked open. */
-export function firstPointIn(work: Work, folderId: string): string | null {
-  return (
-    timeNodesInFolder(work, folderId).find((item) => item.kind === "point")
-      ?.id ?? null
+/**
+ * Which folders start folded: everything except the ones the author is
+ * standing inside. A work with three hundred moments should not open with
+ * three hundred ticks.
+ */
+export function defaultFolded(
+  work: Work,
+  viewingId: string | null,
+): Set<string> {
+  const above = new Set<string>();
+  let at = viewingId
+    ? (work.timeNodes.find((node) => node.id === viewingId)?.parentId ?? null)
+    : null;
+  while (at) {
+    above.add(at);
+    at = work.timeNodes.find((node) => node.id === at)?.parentId ?? null;
+  }
+  return new Set(
+    work.timeNodes
+      .filter((node) => node.kind === "folder" && !above.has(node.id))
+      .map((node) => node.id),
   );
 }

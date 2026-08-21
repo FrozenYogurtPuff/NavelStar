@@ -26,6 +26,12 @@ export type PickerRequest =
       kind: "time";
       title: string;
       current: string | null;
+      /**
+       * What the unbound value means here. A start with no moment is 初始,
+       * earlier than everything; an end with no moment is 结束, later than
+       * everything. Same null, opposite ends of the story.
+       */
+      unbound?: "initial" | "forever";
       onPick: (timePointId: string | null) => void;
     }
   | {
@@ -98,7 +104,7 @@ export function PickerHost({ children }: { children: ReactNode }) {
             // gets its own fixed row above the list.
             <button
               type="button"
-              aria-label="选择 初始"
+              aria-label={`选择 ${request.unbound === "forever" ? "结束" : "初始"}`}
               onClick={() => {
                 request.onPick(null);
                 close();
@@ -108,9 +114,13 @@ export function PickerHost({ children }: { children: ReactNode }) {
               }`}
             >
               <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full border border-[#a79b8d]" />
-              <span className="text-[14px] font-medium text-[#4f4842]">初始</span>
+              <span className="text-[14px] font-medium text-[#4f4842]">
+                {request.unbound === "forever" ? "结束" : "初始"}
+              </span>
               <span className="text-[12px] text-[#a0958a]">
-                不绑定时间点，早于全部时刻
+                {request.unbound === "forever"
+                  ? "不绑定时间点，晚于全部时刻"
+                  : "不绑定时间点，早于全部时刻"}
               </span>
             </button>
           }
