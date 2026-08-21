@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
 import {
   chapterPickerRows,
+  conceptPickerRows,
   pointFromRowId,
   rowIdFromPoint,
   timePickerRows,
@@ -26,6 +27,14 @@ export type PickerRequest =
       title: string;
       current: string | null;
       onPick: (timePointId: string | null) => void;
+    }
+  | {
+      kind: "concept";
+      title: string;
+      current: string | null;
+      /** Usually the card you are standing on: nothing relates to itself. */
+      exclude?: string[];
+      onPick: (conceptId: string) => void;
     };
 
 const PickerContext = createContext<(request: PickerRequest) => void>(() => {});
@@ -53,6 +62,20 @@ export function PickerHost({ children }: { children: ReactNode }) {
           selectedId={request.current ? rowIdFromPoint(request.current) : null}
           onPick={(id) => {
             request.onPick(pointFromRowId(id));
+            close();
+          }}
+          onClose={close}
+        />
+      )}
+
+      {request?.kind === "concept" && (
+        <TreePicker
+          title={request.title}
+          placeholder="搜索设定…"
+          rows={conceptPickerRows(currentWork, request.exclude ?? [])}
+          selectedId={request.current}
+          onPick={(id) => {
+            request.onPick(id);
             close();
           }}
           onClose={close}

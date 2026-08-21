@@ -45,6 +45,7 @@ import type {
   PlanNode,
   PlanPane,
   Relation,
+  SettingView,
   Surface,
   Tensed,
   TextRef,
@@ -66,6 +67,10 @@ export type Session = {
   lineId: string;
   nodeId: string | null;
   worldPane: WorldPane;
+  settingView: SettingView;
+  setSettingView: (view: SettingView) => void;
+  relationId: string | null;
+  setRelationId: (id: string | null) => void;
   conceptId: string;
   materialId: string;
   worldTimeId: string | null;
@@ -185,6 +190,8 @@ export function SessionProvider({
   const [lineId, setLineId] = useState("l1");
   const [nodeId, setNodeId] = useState<string | null>("n3");
   const [worldPane, setWorldPane] = useState<WorldPane>("setting");
+  const [settingView, setSettingView] = useState<SettingView>("concept");
+  const [relationId, setRelationId] = useState<string | null>("rel1");
   const [conceptId, setConceptId] = useState("k1");
   const [materialId, setMaterialId] = useState("m2");
   const [worldTimeId, setWorldTimeId] = useState<string | null>("t3");
@@ -570,6 +577,14 @@ export function SessionProvider({
     if (conceptId === id) {
       setConceptId(conceptsRef.current.find((card) => card.id !== id)?.id ?? "");
     }
+    if (
+      relationId &&
+      relationsRef.current.some(
+        (card) => card.id === relationId && (card.aId === id || card.bId === id),
+      )
+    ) {
+      setRelationId(null);
+    }
   };
 
   const insertRelation = (aId: string, bId: string) => {
@@ -595,6 +610,7 @@ export function SessionProvider({
 
   const deleteRelation = (id: string) => {
     setRelations(relationsRef.current.filter((card) => card.id !== id));
+    if (relationId === id) setRelationId(null);
   };
 
   /** One walk over whichever list holds this kind of card. */
@@ -705,6 +721,10 @@ export function SessionProvider({
       lineId,
       nodeId,
       worldPane,
+      settingView,
+      setSettingView,
+      relationId,
+      setRelationId,
       conceptId,
       materialId,
       worldTimeId,
@@ -932,6 +952,8 @@ export function SessionProvider({
       lineId,
       nodeId,
       worldPane,
+      settingView,
+      relationId,
       conceptId,
       materialId,
       worldTimeId,

@@ -176,3 +176,101 @@ describe("world page: deleting a concept", () => {
     confirm.mockRestore();
   });
 });
+
+describe("world page: relations", () => {
+  const relationRow = (name: RegExp) =>
+    screen.getByRole("button", { name });
+
+  it("lists the relations a concept takes part in", () => {
+    openWorld();
+    expect(relationRow(/打开关系 怀疑 程录事/)).toBeInTheDocument();
+    expect(relationRow(/打开关系 隶属 巡夜司/)).toBeInTheDocument();
+  });
+
+  it("opens a relation into the same editor a concept uses", () => {
+    openWorld();
+    fireEvent.click(relationRow(/打开关系 怀疑 程录事/));
+
+    // 同一条版本轴、同一个描述框、同一个存在区间。
+    expect(rail()).toBeInTheDocument();
+    expect(screen.getByLabelText("描述")).toBeInTheDocument();
+    expect(screen.getByLabelText("存在起点")).toBeInTheDocument();
+    expect(screen.getByLabelText("关系类型")).toHaveValue("怀疑");
+  });
+
+  it("shows the same relation from the other end, arrow turned round", () => {
+    openWorld();
+    fireEvent.click(relationRow(/打开关系 怀疑 程录事/));
+    // 从关系卡跳到对端概念。
+    fireEvent.click(screen.getByRole("button", { name: "程录事" }));
+
+    expect(screen.getByLabelText("设定标题")).toHaveValue("程录事");
+    expect(relationRow(/打开关系 怀疑 沈砚/)).toBeInTheDocument();
+  });
+
+  it("creates a relation from one card and finds it on the other", () => {
+    openWorld();
+    fireEvent.click(screen.getByRole("button", { name: "＋ 新建关系" }));
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "选择 北衙",
+      }),
+    );
+
+    // 建完直接落在这条新关系上，两端都是它。
+    expect(screen.getByLabelText("关系类型")).toHaveValue("关联");
+    expect(screen.getByRole("button", { name: "北衙" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "沈砚" })).toBeInTheDocument();
+  });
+
+  it("cannot relate a concept to itself", () => {
+    openWorld();
+    fireEvent.click(screen.getByRole("button", { name: "＋ 新建关系" }));
+
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).queryByRole("button", { name: "选择 沈砚" })).toBeNull();
+  });
+
+  it("turns a relation's direction on and off", () => {
+    openWorld();
+    fireEvent.click(relationRow(/打开关系 怀疑 程录事/));
+    fireEvent.click(screen.getByLabelText("关系方向"));
+
+    expect(screen.getByLabelText("关系方向")).toHaveTextContent("无向");
+  });
+});
+
+describe("world page: the 此刻 view", () => {
+  const openNow = () => {
+    openWorld();
+    fireEvent.click(screen.getByRole("button", { name: "此刻" }));
+  };
+
+  const groupCount = (label: string) => {
+    const heading = screen.getByText(label).parentElement!;
+    return heading.textContent?.replace(label, "").trim();
+  };
+
+  it("splits everything into 成立 / 尚未出现 / 已不成立", () => {
+    openNow();
+    ["成立", "尚未出现", "已不成立"].forEach((label) =>
+      expect(screen.getByText(label)).toBeInTheDocument(),
+    );
+  });
+
+  it("answers what the model would see at an earlier moment", () => {
+    openNow();
+    view("入司夜");
+
+    // 程录事 自「青绫抵司」起才成立,入司夜时他还没出现。
+    expect(groupCount("尚未出现")).not.toBe("0");
+    expect(screen.getAllByText(/自「青绫抵司」起/).length).toBeGreaterThan(0);
+  });
+
+  it("counts relations alongside concepts, not separately", () => {
+    openNow();
+    view("入司夜");
+    // rel1 的存在区间也从青绫抵司开始,它和程录事一起落在同一组。
+    expect(screen.getAllByText(/自「青绫抵司」起/).length).toBeGreaterThan(1);
+  });
+});

@@ -1,5 +1,11 @@
 export type Surface = "write" | "plan" | "world";
 export type WorldPane = "setting" | "material";
+/**
+ * How the setting list is enumerated. A relation is the second kind of setting
+ * card, not a third thing beside 资料 — so it lives one level down, under
+ * 设定, rather than becoming a `WorldPane` of its own.
+ */
+export type SettingView = "concept" | "relation" | "now";
 export type PlanPane = "tree" | "chronology" | "timeline";
 
 /**

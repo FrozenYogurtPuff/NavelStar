@@ -120,3 +120,49 @@ export function timePickerRows(work: Work): PickerRow[] {
     };
   });
 }
+
+/**
+ * Concepts, grouped by type. Flat one level deep — a concept has no children,
+ * so the "tree" here is only the grouping, which still earns the shared picker:
+ * search, ancestor retention and folding all come for free.
+ */
+export function conceptPickerRows(work: Work, exclude: string[] = []): PickerRow[] {
+  const rows: PickerRow[] = [];
+  const byType = new Map<string, typeof work.concepts>();
+  work.concepts
+    .filter((concept) => !exclude.includes(concept.id))
+    .forEach((concept) => {
+      const held = byType.get(concept.type) ?? [];
+      held.push(concept);
+      byType.set(concept.type, held);
+    });
+
+  byType.forEach((concepts, type) => {
+    rows.push({
+      id: `type:${type}`,
+      label: type,
+      depth: 0,
+      selectable: false,
+      hint: `${concepts.length}`,
+      expandable: true,
+    });
+    concepts.forEach((concept) => {
+      rows.push({
+        id: concept.id,
+        label: concept.title,
+        depth: 1,
+        selectable: true,
+        hint: relationCountHint(work, concept.id),
+        expandable: false,
+      });
+    });
+  });
+  return rows;
+}
+
+function relationCountHint(work: Work, conceptId: string): string {
+  const count = work.relations.filter(
+    (relation) => relation.aId === conceptId || relation.bId === conceptId,
+  ).length;
+  return count > 0 ? `${count}条关系` : "";
+}
