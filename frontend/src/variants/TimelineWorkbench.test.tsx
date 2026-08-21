@@ -88,7 +88,10 @@ describe("timeline page", () => {
 
     expect(screen.getByText("此刻发生的计划节点")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /青绫私信/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /沈砚 → 程录事/ })).toBeInTheDocument();
+    // 标签带上关系类型：「谁对谁怎么样」比「谁连着谁」有用得多。
+    expect(
+      screen.getByRole("button", { name: /沈砚 →怀疑→ 程录事/ }),
+    ).toBeInTheDocument();
   });
 
   it("names the line on a node number, since each line numbers from one", () => {

@@ -1,6 +1,7 @@
 import type {
   Chapter,
   Concept,
+  Relation,
   ContextItem,
   NarrativePoint,
   NarrativeSpan,
@@ -629,6 +630,24 @@ export function project(
     return { state: "ended" };
   }
 
+  const { text, asOf } = versionAt(work, card, timeId);
+  return { state: "active", text, asOf };
+}
+
+/**
+ * The words in force at a moment, and which moment they were written at —
+ * ignoring whether the card exists then.
+ *
+ * The editor needs this: an author viewing a card outside its existence range
+ * still has to see and edit what it says, otherwise setting the range wrong
+ * once would lock the card shut.
+ */
+export function versionAt(
+  work: Work,
+  card: Tensed,
+  timeId: string | null,
+): { text: string; asOf: string | null } {
+  const now = pointRank(work, timeId);
   const { rankOf } = timeOrder(work);
   const latest = Object.keys(card.snapshots)
     // A snapshot keyed on a deleted time point can never be found again. It is
@@ -638,8 +657,8 @@ export function project(
     .pop();
 
   return latest
-    ? { state: "active", text: card.snapshots[latest], asOf: latest }
-    : { state: "active", text: card.description, asOf: null };
+    ? { text: card.snapshots[latest], asOf: latest }
+    : { text: card.description, asOf: null };
 }
 
 /** Convenience for the setting page, which always renders something. */
@@ -1163,6 +1182,46 @@ export type CardChange = {
   after: string;
 };
 
+/** The concept a relation end points at, or a stand-in if it has been deleted. */
+export function conceptTitle(work: Work, id: string): string {
+  return work.concepts.find((card) => card.id === id)?.title ?? "已失效的概念";
+}
+
+/** 「沈砚 →怀疑→ 程录事」 — how a relation is named to the author. */
+export function relationLabel(work: Work, relation: Relation): string {
+  const arrow = relation.directed ? "→" : "—";
+  return `${conceptTitle(work, relation.aId)} ${arrow}${relation.type}${arrow} ${conceptTitle(work, relation.bId)}`;
+}
+
+/**
+ * Every relation one concept takes part in, either end. A relation is not owned
+ * by either side — it is maintained from whichever card the author opened, and
+ * shows up on both.
+ */
+export function relationsOf(work: Work, conceptId: string): Relation[] {
+  return work.relations.filter(
+    (relation) => relation.aId === conceptId || relation.bId === conceptId,
+  );
+}
+
+/** The other end, as the author reads it from `conceptId`'s card. */
+export function relationFacing(
+  work: Work,
+  relation: Relation,
+  conceptId: string,
+): { type: string; arrow: string; otherId: string; otherTitle: string } {
+  const outgoing = relation.aId === conceptId;
+  const otherId = outgoing ? relation.bId : relation.aId;
+  return {
+    type: relation.type,
+    // An undirected relation reads the same from both ends; a directed one
+    // points away from the card you are standing on, or back at it.
+    arrow: relation.directed ? (outgoing ? "→" : "←") : "—",
+    otherId,
+    otherTitle: conceptTitle(work, otherId),
+  };
+}
+
 /**
  * Cards that record a different description starting at this point, each with
  * the version it replaces — the author should be able to see what changed
@@ -1170,8 +1229,6 @@ export type CardChange = {
  */
 export function cardsChangingAt(work: Work, timePointId: string): CardChange[] {
   const previous = previousPointId(work, timePointId);
-  const conceptTitle = (id: string) =>
-    work.concepts.find((card) => card.id === id)?.title ?? "已失效的概念";
 
   const before = (card: Tensed): string | null => {
     const projected = project(work, card, previous);
@@ -1192,7 +1249,7 @@ export function cardsChangingAt(work: Work, timePointId: string): CardChange[] {
       .filter((card) => timePointId in card.snapshots)
       .map((card) => ({
         id: card.id,
-        label: `${conceptTitle(card.aId)} ${card.directed ? "→" : "—"} ${conceptTitle(card.bId)}`,
+        label: relationLabel(work, card),
         kind: "relation" as const,
         before: before(card),
         after: card.snapshots[timePointId],

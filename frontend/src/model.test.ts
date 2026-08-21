@@ -10,6 +10,9 @@ import {
   narrativeIndex,
   nodeNumber,
   planNodesForChapter,
+  relationFacing,
+  relationLabel,
+  relationsOf,
   timePointUsage,
   removeTimeSubtree,
   moveTimeNode,
@@ -587,6 +590,48 @@ describe("conceptText", () => {
     const concept = work.concepts.find((item) => item.id === "k5")!;
     expect(project(work, concept, "t1")).toEqual({ state: "not-yet" });
     expect(conceptText(work, concept, "t1")).toBe(concept.description);
+  });
+});
+
+describe("relations", () => {
+  it("finds a concept's relations from either end", () => {
+    // rel1 是「沈砚 →怀疑→ 程录事」，两头都该找得到它。
+    expect(relationsOf(work, "k1").map((card) => card.id)).toContain("rel1");
+    expect(relationsOf(work, "k5").map((card) => card.id)).toContain("rel1");
+  });
+
+  it("finds both when a concept takes part in more than one", () => {
+    // 沈砚 既怀疑程录事,又供职于巡夜司。
+    expect(relationsOf(work, "k1")).toHaveLength(2);
+  });
+
+  it("finds nothing for a concept nobody is connected to", () => {
+    // 北衙 是地点,fixture 里没有关系连着它。
+    expect(relationsOf(work, "k4")).toEqual([]);
+  });
+
+  it("names a relation with its type, not just its two ends", () => {
+    const relation = work.relations.find((card) => card.id === "rel1")!;
+    // 「谁连着谁」没有信息量,「谁对谁怎么样」才有。
+    expect(relationLabel(work, relation)).toBe("沈砚 →怀疑→ 程录事");
+  });
+
+  it("turns the arrow around when read from the other end", () => {
+    const relation = work.relations.find((card) => card.id === "rel1")!;
+    expect(relationFacing(work, relation, "k1")).toMatchObject({
+      arrow: "→",
+      otherTitle: "程录事",
+    });
+    expect(relationFacing(work, relation, "k5")).toMatchObject({
+      arrow: "←",
+      otherTitle: "沈砚",
+    });
+  });
+
+  it("says so rather than throwing when one end has been deleted", () => {
+    const orphaned = { ...work, concepts: work.concepts.filter((c) => c.id !== "k5") };
+    const relation = work.relations.find((card) => card.id === "rel1")!;
+    expect(relationLabel(orphaned, relation)).toContain("已失效的概念");
   });
 });
 

@@ -38,18 +38,23 @@ import type {
   Beat,
   BeatRangeUpdate,
   BeatTextRange,
+  Concept,
   ContextItem,
   NarrativePoint,
   NarrativeSpan,
   PlanNode,
   PlanPane,
+  Relation,
   Surface,
+  Tensed,
   TextRef,
   TimeNode,
   Work,
   WorldPane,
   WritingTarget,
 } from "./types";
+
+export type CardKind = "concept" | "relation";
 
 export type Session = {
   surface: Surface;
@@ -117,6 +122,28 @@ export type Session = {
   insertTimeNodeAfter: (afterId: string | null) => string;
   dissolveFolder: (id: string) => void;
   deleteTimeNode: (id: string) => void;
+
+  /**
+   * Concepts and relations share one set of writes. `project()` exists once in
+   * the model for the same reason: two copies of a mechanism become two
+   * mechanisms.
+   */
+  insertConcept: () => string;
+  updateConcept: (id: string, patch: Partial<Pick<Concept, "title" | "type">>) => void;
+  deleteConcept: (id: string) => void;
+  insertRelation: (aId: string, bId: string) => string;
+  updateRelation: (id: string, patch: Partial<Pick<Relation, "type" | "directed">>) => void;
+  deleteRelation: (id: string) => void;
+  /** Writes 初始 when `timeId` is null, otherwise that moment's own version. */
+  writeCardText: (kind: CardKind, id: string, timeId: string | null, text: string) => void;
+  /** Drops one moment's version so the card inherits the earlier one again. */
+  clearCardVersion: (kind: CardKind, id: string, timeId: string) => void;
+  setCardExistence: (
+    kind: CardKind,
+    id: string,
+    patch: Partial<Pick<Tensed, "existsFrom" | "existsUntil">>,
+  ) => void;
+
   timeNodeId: string | null;
   setTimeNodeId: (id: string | null) => void;
 };
@@ -185,6 +212,15 @@ export function SessionProvider({
     work.timeNodes.map((node) => ({ ...node })),
   );
   const timeNodesRef = useRef(timeNodes);
+  const [concepts, setConceptsState] = useState<Concept[]>(() =>
+    work.concepts.map((card) => ({ ...card, snapshots: { ...card.snapshots } })),
+  );
+  const conceptsRef = useRef(concepts);
+  const [relations, setRelationsState] = useState<Relation[]>(() =>
+    work.relations.map((card) => ({ ...card, snapshots: { ...card.snapshots } })),
+  );
+  const relationsRef = useRef(relations);
+  const cardSequenceRef = useRef(work.concepts.length + work.relations.length);
   // Overrides only for chapters the author has re-pinned; anything absent
   // falls through to the fixture value.
   const [chapterTimePoints, setChapterTimePoints] = useState<
@@ -273,6 +309,8 @@ export function SessionProvider({
       ...work,
       nodes,
       timeNodes,
+      concepts,
+      relations,
       chapters: work.chapters.map((chapter) => ({
         ...chapter,
         beats: beatsByChapter[chapter.id] ?? chapter.beats,
@@ -282,7 +320,7 @@ export function SessionProvider({
             : chapter.timePointId,
       })),
     }),
-    [nodes, timeNodes, chapterTimePoints, beatsByChapter],
+    [nodes, timeNodes, concepts, relations, chapterTimePoints, beatsByChapter],
   );
 
   const setPlanNodes = (next: PlanNode[]) => {
@@ -482,6 +520,129 @@ export function SessionProvider({
    * skips unresolvable keys, and setting cards are not editable yet — they get
    * cleaned when they become so.
    */
+  const setConcepts = (next: Concept[]) => {
+    conceptsRef.current = next;
+    setConceptsState(next);
+  };
+
+  const setRelations = (next: Relation[]) => {
+    relationsRef.current = next;
+    setRelationsState(next);
+  };
+
+  const blankTensed = (): Tensed => ({
+    description: "",
+    snapshots: {},
+    existsFrom: null,
+    existsUntil: null,
+  });
+
+  const insertConcept = () => {
+    cardSequenceRef.current += 1;
+    const id = `k-new-${cardSequenceRef.current}`;
+    setConcepts([
+      ...conceptsRef.current,
+      { ...blankTensed(), id, title: "新设定", type: "概念" },
+    ]);
+    return id;
+  };
+
+  const updateConcept = (
+    id: string,
+    patch: Partial<Pick<Concept, "title" | "type">>,
+  ) => {
+    setConcepts(
+      conceptsRef.current.map((card) =>
+        card.id === id ? { ...card, ...patch } : card,
+      ),
+    );
+  };
+
+  const deleteConcept = (id: string) => {
+    setConcepts(conceptsRef.current.filter((card) => card.id !== id));
+    // A relation with only one end left is not a relation. The confirm the
+    // author sees says how many will go, so this is not a silent cascade.
+    setRelations(
+      relationsRef.current.filter(
+        (card) => card.aId !== id && card.bId !== id,
+      ),
+    );
+    if (conceptId === id) {
+      setConceptId(conceptsRef.current.find((card) => card.id !== id)?.id ?? "");
+    }
+  };
+
+  const insertRelation = (aId: string, bId: string) => {
+    cardSequenceRef.current += 1;
+    const id = `rel-new-${cardSequenceRef.current}`;
+    setRelations([
+      ...relationsRef.current,
+      { ...blankTensed(), id, aId, bId, type: "关联", directed: false },
+    ]);
+    return id;
+  };
+
+  const updateRelation = (
+    id: string,
+    patch: Partial<Pick<Relation, "type" | "directed">>,
+  ) => {
+    setRelations(
+      relationsRef.current.map((card) =>
+        card.id === id ? { ...card, ...patch } : card,
+      ),
+    );
+  };
+
+  const deleteRelation = (id: string) => {
+    setRelations(relationsRef.current.filter((card) => card.id !== id));
+  };
+
+  /** One walk over whichever list holds this kind of card. */
+  const patchCard = (
+    kind: CardKind,
+    id: string,
+    change: (card: Concept | Relation) => Concept | Relation,
+  ) => {
+    if (kind === "concept") {
+      setConcepts(
+        conceptsRef.current.map((card) =>
+          card.id === id ? (change(card) as Concept) : card,
+        ),
+      );
+      return;
+    }
+    setRelations(
+      relationsRef.current.map((card) =>
+        card.id === id ? (change(card) as Relation) : card,
+      ),
+    );
+  };
+
+  const writeCardText = (
+    kind: CardKind,
+    id: string,
+    timeId: string | null,
+    text: string,
+  ) =>
+    patchCard(kind, id, (card) =>
+      timeId === null
+        ? { ...card, description: text }
+        : { ...card, snapshots: { ...card.snapshots, [timeId]: text } },
+    );
+
+  const clearCardVersion = (kind: CardKind, id: string, timeId: string) =>
+    patchCard(kind, id, (card) => {
+      const snapshots = { ...card.snapshots };
+      delete snapshots[timeId];
+      return { ...card, snapshots };
+    });
+
+  const setCardExistence = (
+    kind: CardKind,
+    id: string,
+    patch: Partial<Pick<Tensed, "existsFrom" | "existsUntil">>,
+  ) => patchCard(kind, id, (card) => ({ ...card, ...patch }));
+
   const deleteTimeNode = (id: string) => {
     const doomed = timeSubtreeIds(timeNodesRef.current, id);
     setTimeNodes(removeTimeSubtree(timeNodesRef.current, id));
@@ -510,6 +671,25 @@ export function SessionProvider({
       });
       return next;
     });
+    // Versions keyed on a deleted moment go with it, and so does an existence
+    // range that pointed at one. 初始 is never touched.
+    const forget = <T extends Tensed>(card: T): T => {
+      const snapshots = Object.fromEntries(
+        Object.entries(card.snapshots).filter(([at]) => !doomed.has(at)),
+      );
+      return {
+        ...card,
+        snapshots,
+        existsFrom:
+          card.existsFrom && doomed.has(card.existsFrom) ? null : card.existsFrom,
+        existsUntil:
+          card.existsUntil && doomed.has(card.existsUntil)
+            ? null
+            : card.existsUntil,
+      };
+    };
+    setConcepts(conceptsRef.current.map(forget));
+    setRelations(relationsRef.current.map(forget));
     if (timeOverride && doomed.has(timeOverride)) setTimeOverride(null);
     if (worldTimeId && doomed.has(worldTimeId)) setWorldTimeId(null);
   };
@@ -590,6 +770,15 @@ export function SessionProvider({
       insertTimeNodeAfter,
       dissolveFolder,
       deleteTimeNode,
+      insertConcept,
+      updateConcept,
+      deleteConcept,
+      insertRelation,
+      updateRelation,
+      deleteRelation,
+      writeCardText,
+      clearCardVersion,
+      setCardExistence,
       timeNodeId,
       setTimeNodeId,
       setDraftText: (targetChapterId, text) => {
