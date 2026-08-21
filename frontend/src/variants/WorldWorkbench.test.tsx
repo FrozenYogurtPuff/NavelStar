@@ -176,7 +176,7 @@ describe("world page: existence range", () => {
 
     // 正在看的是青绫抵司，而它现在要到南市火后才登场——没有话可读。
     expect(screen.queryByLabelText("描述")).toBeNull();
-    expect(screen.getByText("此刻这张卡还没有登场")).toBeInTheDocument();
+    expect(screen.getByText("此刻这个设定尚未登场")).toBeInTheDocument();
     expect(screen.getByText(/登场时间是「南市火后」/)).toBeInTheDocument();
   });
 });
@@ -298,5 +298,60 @@ describe("world page: the 此刻 view", () => {
     view("入司夜");
     // rel1 的存在区间也从青绫抵司开始,它和程录事一起落在同一组。
     expect(screen.getAllByText(/自「青绫抵司」起/).length).toBeGreaterThan(1);
+  });
+});
+
+describe("world page: stepping between versions", () => {
+  it("walks to the next moment this card was rewritten at", () => {
+    openWorld();
+    // 沈砚 只在 初始 和 青绫抵司 有自己的版本。
+    fireEvent.click(screen.getByLabelText("上一个更新版本"));
+    expect(description()).toHaveValue(
+      "巡夜司夜官。三年前曾在北衙抄档，对外从不提起。",
+    );
+  });
+
+  it("dims the step when there is nothing further that way", () => {
+    openWorld();
+    fireEvent.click(screen.getByLabelText("上一个更新版本"));
+    // 已经在最早的一版上，再往前没有了。
+    expect(screen.getByLabelText("上一个更新版本")).toBeDisabled();
+    expect(screen.getByLabelText("下一个更新版本")).not.toBeDisabled();
+  });
+
+  it("offers a way back to whatever moment the manuscript is at", () => {
+    openWorld();
+    view("南市火后");
+    expect(screen.getByLabelText("当前时刻")).not.toBeDisabled();
+
+    fireEvent.click(screen.getByLabelText("当前时刻"));
+    // 光标在第三章,推出来的此刻是青绫抵司。
+    expect(screen.getByLabelText("当前时刻")).toBeDisabled();
+  });
+});
+
+describe("world page: sorting the list", () => {
+  const titles = () =>
+    within(document.querySelector("aside")!)
+      .getAllByRole("button")
+      .map((button) => button.textContent?.trim() ?? "");
+
+  it("sorts concepts by when they come on stage", () => {
+    openWorld();
+    fireEvent.click(screen.getByRole("button", { name: "按登场时间" }));
+
+    const shown = titles();
+    // 程录事 自「青绫抵司」起才登场，排在自始就有的那些后面。
+    const at = (title: string) => shown.findIndex((text) => text.startsWith(title));
+    expect(at("沈砚")).toBeLessThan(at("程录事"));
+  });
+
+  it("offers 按分类 only where a type exists to group by", () => {
+    openWorld();
+    expect(screen.getByRole("button", { name: "按分类" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "按关系" }));
+    expect(screen.queryByRole("button", { name: "按分类" })).toBeNull();
+    expect(screen.getByRole("button", { name: "按登场时间" })).toBeInTheDocument();
   });
 });

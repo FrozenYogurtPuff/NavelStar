@@ -82,6 +82,12 @@ export type Session = {
   compose: string;
   drafts: Record<string, string>;
   planWork: Work;
+  /**
+   * 此刻 — which story time applies where the author is writing. Derived from
+   * the caret, not stored: the world page reads it so that opening a card
+   * lands on the version the manuscript is actually using.
+   */
+  nowTimeId: string | null;
   planFocusId: string | null;
   beatsByChapter: Record<string, Beat[]>;
   beatRanges: Record<string, BeatTextRange | null>;
@@ -328,6 +334,16 @@ export function SessionProvider({
       })),
     }),
     [nodes, timeNodes, concepts, relations, chapterTimePoints, beatsByChapter],
+  );
+
+  const nowTimeId = useMemo(
+    () =>
+      currentStoryTime(
+        planWork,
+        { chapterId, beatId },
+        timeOverride === null ? undefined : timeOverride || null,
+      ).id,
+    [planWork, chapterId, beatId, timeOverride],
   );
 
   const setPlanNodes = (next: PlanNode[]) => {
@@ -736,6 +752,7 @@ export function SessionProvider({
       compose,
       drafts,
       planWork,
+      nowTimeId,
       planFocusId,
       beatsByChapter,
       beatRanges,
@@ -965,6 +982,7 @@ export function SessionProvider({
       compose,
       drafts,
       planWork,
+      nowTimeId,
       planFocusId,
       timeNodeId,
       beatsByChapter,

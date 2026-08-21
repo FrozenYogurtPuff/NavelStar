@@ -110,9 +110,9 @@ export function TensedEditor({
         <div className="mt-4 grid h-56 w-full place-items-center rounded-xl border border-dashed border-[#ded5cb] bg-[#f4f1ec] px-6 text-center">
           <div>
             <div className="text-[15px] text-[#8b8177]">
-              {state === "not-yet"
-                ? "此刻这张卡还没有登场"
-                : "此刻这张卡已经退场"}
+              {`此刻这个${kind === "relation" ? "关系" : "设定"}${
+                state === "not-yet" ? "尚未登场" : "已经退场"
+              }`}
             </div>
             <div className="mt-1.5 text-[13px] text-[#b0a498]">
               {state === "not-yet"

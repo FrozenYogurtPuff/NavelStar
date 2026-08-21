@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
-import { defaultFolded, versionRail } from "../versionRail";
+import { defaultFolded, stepUpdate, versionRail } from "../versionRail";
 import type { Tensed, Work } from "../types";
 import { Caret } from "../ui";
 
 const TICK_W = 84;
+/** Room for the viewing tick's ring, which is drawn outside its border box. */
+const RAIL_PAD = 8;
 
 /**
  * The moment strip. Ticks along an axis, open folders drawn above it as
@@ -59,6 +61,26 @@ export function VersionRail({
     ? Math.max(...bands.map((band) => band.depth)) + 1
     : 0;
 
+  const viewing = ticks.find((tick) => tick.viewing && !tick.folded);
+  const back = stepUpdate(currentWork, card, viewingId, -1);
+  const ahead = stepUpdate(currentWork, card, viewingId, 1);
+
+  const step = (to: string | null | undefined, label: string, glyph: string) => (
+    <button
+      type="button"
+      aria-label={label}
+      disabled={to === undefined}
+      onClick={() => to !== undefined && onView(to)}
+      className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg border text-[16px] transition ${
+        to === undefined
+          ? "cursor-default border-[#eee5da] text-[#d3cabf]"
+          : "border-[#ded4c9] bg-white text-[#8b7f72] hover:border-[#c69745] hover:text-[#5a5149]"
+      }`}
+    >
+      {glyph}
+    </button>
+  );
+
   const toggle = (id: string) =>
     setFolded((held) => {
       const next = new Set(held);
@@ -69,9 +91,37 @@ export function VersionRail({
 
   return (
     <div className="rounded-xl border border-[#e4ddd5] bg-[#faf7f1] px-3 pb-2 pt-2.5">
-      {/* One scroller for bars and ticks together, so they stay aligned. */}
-      <div className="overflow-x-auto pb-2">
-        <div style={{ width: ticks.length * TICK_W }}>
+      <div className="mb-1.5 flex items-center justify-between text-[12px] text-[#a0958a]">
+        <span>
+          正在看 <span className="text-[#5a5149]">{viewing?.title ?? "初始"}</span>
+        </span>
+        {/* Back to whatever moment the manuscript is at — the point of the
+            world page following the caret rather than keeping its own clock. */}
+        <button
+          type="button"
+          aria-label="当前时刻"
+          disabled={viewingId === nowId}
+          onClick={() => onView(nowId)}
+          className={`rounded-md px-2 py-0.5 transition ${
+            viewingId === nowId
+              ? "cursor-default text-[#c2b6a9]"
+              : "text-[#9a5a00] hover:bg-white"
+          }`}
+        >
+          ⟳ 当前时刻
+        </button>
+      </div>
+      <div className="flex items-center gap-2">
+        {step(back, "上一个更新版本", "‹")}
+        {/* One scroller for bars and ticks together, so they stay aligned. */}
+        <div className="min-w-0 flex-1 overflow-x-auto pb-2">
+          <div
+            style={{
+              width: ticks.length * TICK_W + RAIL_PAD * 2,
+              paddingLeft: RAIL_PAD,
+              paddingRight: RAIL_PAD,
+            }}
+          >
           {Array.from({ length: bandRows }, (_, row) => (
             <div key={row} className="relative mb-1 h-5">
               {bands
@@ -115,16 +165,23 @@ export function VersionRail({
                       : "hover:bg-white/70"
                   } ${tick.onStage ? "" : "opacity-45"}`}
                 >
-                  <span
-                    aria-hidden="true"
-                    className={`h-2.5 w-2.5 rounded-full border ${
-                      tick.folded
-                        ? "border-[#a79b8d] border-dashed bg-transparent"
-                        : tick.updated
+                  {tick.folded ? (
+                    /* A dashed dot and a small count did not read as «this
+                       opens». A closed caret does. */
+                    <Caret
+                      open={false}
+                      className={`text-[13px] ${tick.updated ? "text-[#b87819]" : "text-[#a79b8d]"}`}
+                    />
+                  ) : (
+                    <span
+                      aria-hidden="true"
+                      className={`h-2.5 w-2.5 rounded-full border ${
+                        tick.updated
                           ? "border-[#8b5716] bg-[#b87819]"
                           : "border-[#c2b6a9] bg-transparent"
-                    }`}
-                  />
+                      }`}
+                    />
+                  )}
                   <span
                     className={`w-full truncate text-center text-[12px] ${
                       tick.viewing
@@ -147,7 +204,9 @@ export function VersionRail({
               );
             })}
           </div>
+          </div>
         </div>
+        {step(ahead, "下一个更新版本", "›")}
       </div>
 
       <div className="flex items-center justify-between text-[12px] text-[#a0958a]">
@@ -165,15 +224,6 @@ export function VersionRail({
             未登场 / 已退场
           </span>
         </span>
-        {nowId !== null && viewingId !== nowId && (
-          <button
-            type="button"
-            onClick={() => onView(nowId)}
-            className="rounded-md px-2 py-0.5 text-[#9a5a00] transition hover:bg-white"
-          >
-            ⟳ 回到此刻
-          </button>
-        )}
       </div>
     </div>
   );

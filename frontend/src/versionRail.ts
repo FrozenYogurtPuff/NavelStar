@@ -155,3 +155,38 @@ export function defaultFolded(
       .map((node) => node.id),
   );
 }
+
+/**
+ * Every moment this card says something of its own at, in story order, with
+ * 初始 first when it has words there.
+ *
+ * Independent of folding: stepping to the next update should not depend on
+ * which stretches happen to be open.
+ */
+export function updatedMoments(work: Work, card: Tensed): (string | null)[] {
+  const { points } = timeOrder(work);
+  const moments: (string | null)[] = card.description.trim() !== "" ? [null] : [];
+  points.forEach((point) => {
+    if (point.id in card.snapshots) moments.push(point.id);
+  });
+  return moments;
+}
+
+/**
+ * The next moment with an update in the given direction, or undefined when
+ * there is none — which is what dims the button rather than making it a no-op
+ * the author has to discover by clicking.
+ */
+export function stepUpdate(
+  work: Work,
+  card: Tensed,
+  viewingId: string | null,
+  direction: -1 | 1,
+): string | null | undefined {
+  const moments = updatedMoments(work, card);
+  const here = pointRank(work, viewingId);
+  const ranked = moments.map((id) => ({ id, at: pointRank(work, id) }));
+  return direction === 1
+    ? ranked.find((moment) => moment.at > here)?.id
+    : [...ranked].reverse().find((moment) => moment.at < here)?.id;
+}

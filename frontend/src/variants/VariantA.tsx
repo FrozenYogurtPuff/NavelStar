@@ -10,6 +10,7 @@ import {
   derivedTimeRange,
   nodeById,
   nodeNumber,
+  pointRank,
   project,
   relationLabel,
   relationsOf,
@@ -643,7 +644,8 @@ const NOW_GROUPS = [
 function SettingList({ currentWork, query }: { currentWork: Work; query: string }) {
   const session = useSession();
   const at = session.worldTimeId;
-  const [byType, setByType] = useState(false);
+  const [sortBy, setSortBy] = useState<"title" | "type" | "entrance">("title");
+  const byType = sortBy === "type";
   const [shut, setShut] = useState<Set<string>>(new Set());
   const toggleType = (type: string) =>
     setShut((held) => {
@@ -670,21 +672,37 @@ function SettingList({ currentWork, query }: { currentWork: Work; query: string 
     session.setSettingView("relation");
   };
 
-  const sortToggle = session.settingView === "concept" && (
+  // 登场时间 orders by when a card comes on stage; 初始 sorts first, which is
+  // what an unset 登场时间 means.
+  const byEntrance = <T extends { existsFrom: string | null }>(cards: T[]) =>
+    [...cards].sort(
+      (a, b) => pointRank(currentWork, a.existsFrom) - pointRank(currentWork, b.existsFrom),
+    );
+
+  const sortToggle = (session.settingView === "concept" ||
+    session.settingView === "relation") && (
     <div className="mb-2 flex items-center justify-end gap-2 px-1 text-[12px] text-[#a0958a]">
-      {[
-        { id: false, label: "按标题" },
-        { id: true, label: "按分类" },
-      ].map((option) => (
+      {(
+        [
+          { id: "title", label: "按标题" },
+          { id: "type", label: "按分类" },
+          { id: "entrance", label: "按登场时间" },
+        ] as const
+      )
+        .filter(
+          (option) =>
+            option.id !== "type" || session.settingView === "concept",
+        )
+        .map((option) => (
         <button
-          key={String(option.id)}
+          key={option.id}
           type="button"
-          onClick={() => setByType(option.id)}
-          className={`rounded px-1.5 py-0.5 transition ${byType === option.id ? "bg-white font-medium text-[#5a5149] shadow-sm" : "hover:text-[#5a5149]"}`}
+          onClick={() => setSortBy(option.id)}
+          className={`rounded px-1.5 py-0.5 transition ${sortBy === option.id ? "bg-white font-medium text-[#5a5149] shadow-sm" : "hover:text-[#5a5149]"}`}
         >
           {option.label}
         </button>
-      ))}
+        ))}
     </div>
   );
 
@@ -714,7 +732,16 @@ function SettingList({ currentWork, query }: { currentWork: Work; query: string 
   if (session.settingView === "relation") {
     return (
       <>
-        {relations.map((card) =>
+        {sortToggle}
+        {(sortBy === "entrance"
+          ? byEntrance(relations)
+          : [...relations].sort((a, b) =>
+              relationLabel(currentWork, a).localeCompare(
+                relationLabel(currentWork, b),
+                "zh",
+              ),
+            )
+        ).map((card) =>
           row(
             card.id,
             relationLabel(currentWork, card),
@@ -831,9 +858,10 @@ function SettingList({ currentWork, query }: { currentWork: Work; query: string 
   return (
     <>
       {sortToggle}
-      {[...concepts]
-        .sort((a, b) => a.title.localeCompare(b.title, "zh"))
-        .map((card) =>
+      {(sortBy === "entrance"
+        ? byEntrance(concepts)
+        : [...concepts].sort((a, b) => a.title.localeCompare(b.title, "zh"))
+      ).map((card) =>
           row(
             card.id,
             card.title,
