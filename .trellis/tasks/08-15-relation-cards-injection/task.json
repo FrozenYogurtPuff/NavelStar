@@ -3,7 +3,7 @@
   "name": "relation-cards-injection",
   "title": "关系卡与时态注入合同",
   "description": "P4：概念关系卡、存在区间、按当前故事时间投影的上下文注入合同。",
-  "status": "planning",
+  "status": "in_progress",
   "dev_type": null,
   "scope": null,
   "package": null,
