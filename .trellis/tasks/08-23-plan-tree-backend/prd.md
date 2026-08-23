@@ -19,7 +19,7 @@
 - `story_line` / `plan_node` / `text_ref` 三张表的写入（父任务 design 1.2）。
 - 节点插入到精确位置；同级重排（`model.ts:317` `moveSiblingNode`）；级联删除整棵子树（`model.ts:340` `removeNodeSubtree`）。重排与级联都在**一个事务**里完成。
 - 不变量校验：整棵子树同线；`position` 在同一 parent 下唯一且连续；`text_ref` 的 `position` 决定「第 N 处」。
-- 章被删除后指向它的对应处失效（`08-14-first-version-scope/prd.md:200`）。本 child 只需保证外键/清理规则存在；建章删章的界面不在本树范围内。
+- 章被删除后指向它的对应处失效（`08-14-first-version-scope/prd.md:136`）。本 child 只需保证外键/清理规则存在；建章删章的界面不在本树范围内。
 - **不做**：节点编号、子树并集推导、子树时间区间——全是派生（父任务 design 1.3）。
 
 ### 前端

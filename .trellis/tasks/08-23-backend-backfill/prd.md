@@ -14,10 +14,10 @@
 | --- | --- |
 | 第一版是**本机单用户网页应用**：浏览器写作、后端跑在本机、无账号体系、无多设备同步 | `08-14-first-version-scope/prd.md:17` |
 | 后端语言是 **Python**，前端是 React + Tailwind | `docs/predecessor.md:14`、`:58` |
-| 一部作品是可整体复制的 **`.navelstar` 项目包**；正文与作品知识的**权威状态在包内**，索引等派生数据**必须能从权威状态重建** | `08-14-first-version-scope/prd.md:41`、`docs/predecessor.md:41` |
+| 一部作品是可整体复制的 **`.navelstar` 项目包**；正文与作品知识的**权威状态在包内**，索引等派生数据**必须能从权威状态重建** | `08-14-first-version-scope/prd.md:55`、`docs/predecessor.md:41` |
 | `fixture.ts` 的归宿是**后端返回的作品、章节、计划、设定与资料 DTO** | `docs/frontend-roadmap.md:41` |
 | 正文保存必须带上**作者所见的版本预期**，章在保存期间已被更新时不得覆盖较新正文 | `08-14-first-version-scope/prd.md:80` |
-| 日志与错误信息**不得写出作品正文或密钥** | `08-14-first-version-scope/prd.md:250` |
+| 日志与错误信息**不得写出作品正文或密钥** | `08-14-first-version-scope/prd.md:300` |
 
 ## 能力清单
 

@@ -168,6 +168,22 @@ cd backend  && <child 1 在 quality-guidelines 里定下的 lint / typecheck / t
 - 第 1 波是唯一不可回滚到「有后端但没地基」的中间态——它要么整体合入，要么整体不合。
 - 迁移路径（design 3.4）本身就是回滚设计：阶段 0 落地后即便后面全部停摆，作品也已经能从磁盘读出来，前端功能一个不少。
 
+## 向 CONTROL 汇报的格式
+
+**只准传四类，每条 ≤10 行：**
+
+| 传 | 不传 |
+| --- | --- |
+| **路径** — 任务目录、文件、worktree、分支、commit hash | PRD / design / implement 的正文**或摘要** |
+| **状态** — 哪一波、哪个 worker、跑着 / 收了 / 退回 | 代码、diff、文件内容 |
+| **决策** — 一句话结论 + 谁定的 | 评审报告正文或逐条清单 |
+| **blocker** — 卡在什么上、需要谁做什么 | 终端日志、测试输出、长篇理由 |
+
+需要细节时 CONTROL 自己去读给出的路径，**所以路径必须准**——先把内容落成文件，再传路径。
+需要 CONTROL 拍板的走 `ask`；其余用 `worker_done` / `status`。
+
+用户会直接在本终端对话，不经 CONTROL 转述。
+
 ## 本树保留的职责
 
 `task.py start`、planning baseline commit、Orca Run 创建、FE/BE Orca Task 创建、worker 监督、交叉评审的组织、每一波的集成验证、最终验收，以及把每一个新出现的决策报给 CONTROL 等用户点头。
