@@ -7,6 +7,17 @@ import { VersionDiff } from "./VersionDiff";
 import { VersionRail } from "./VersionRail";
 
 /**
+ * The three answers a projection can give, worded exactly as the 此刻 list
+ * words them — an author who learns them in one place should not have to
+ * re-learn them in the other.
+ */
+const VERDICT = {
+  active: { label: "成立", tone: "text-[#2d3733]" },
+  "not-yet": { label: "尚未出现", tone: "text-[#a66060]" },
+  ended: { label: "已不成立", tone: "text-[#a66060]" },
+} as const;
+
+/**
  * Everything below a tensed card's heading: when it is on stage, the moment
  * strip, and what it says at the moment being viewed.
  *
@@ -101,6 +112,23 @@ export function TensedEditor({
           >
             {card.existsUntil ? timeTitle(currentWork, card.existsUntil) : "结束"}
           </button>
+        </span>
+      </div>
+
+      {/* The row above is the rule; this is what the rule answers at the moment
+          being viewed. Without it the projection — the reason the timeline
+          exists — is only visible when it says no, and an author who never
+          dials off stage never learns the concept is there.
+
+          Named by moment rather than 「此刻」: 此刻 is the caret's moment alone,
+          and this page can be dialled somewhere else entirely. */}
+      <div
+        aria-label="投影结果"
+        className="mt-2 text-center text-[12px] text-[#a0958a]"
+      >
+        {`在「${timeTitle(currentWork, viewingId)}」`}
+        <span className={`ml-0.5 font-medium ${VERDICT[state].tone}`}>
+          {VERDICT[state].label}
         </span>
       </div>
 

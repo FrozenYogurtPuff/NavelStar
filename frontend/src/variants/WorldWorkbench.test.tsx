@@ -193,6 +193,128 @@ describe("world page: existence range", () => {
   });
 });
 
+describe("world page: what the range says at the moment being viewed", () => {
+  const verdict = () => screen.getByLabelText("投影结果").textContent;
+
+  /** 存在区间的两个端点都是同一个时间点 picker。 */
+  const setBoundary = (field: string, moment: string) => {
+    fireEvent.click(screen.getByLabelText(field));
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: `选择 ${moment}`,
+      }),
+    );
+  };
+
+  it("says 成立 at a moment the card is on stage, and names that moment", () => {
+    openWorld();
+    // 这一行本身就是「投影」这个概念的唯一露面处：只在不成立时说话的话，
+    // 从不拨轴的作者永远不知道有这回事。
+    expect(verdict()).toBe("在「青绫抵司」成立");
+
+    view("南市火后");
+    // 跟的是查看时刻，不是此刻——世界观页可以被拨到别处去。
+    expect(verdict()).toBe("在「南市火后」成立");
+  });
+
+  it("says 尚未出现 before the card comes on stage", () => {
+    openWorld();
+    setBoundary("登场时间", "南市火后");
+
+    expect(verdict()).toBe("在「青绫抵司」尚未出现");
+  });
+
+  it("says 已不成立 after it has left", () => {
+    openWorld();
+    setBoundary("退场时间", "入司夜");
+
+    expect(verdict()).toBe("在「青绫抵司」已不成立");
+  });
+});
+
+describe("world page: dragging the cursor along the rail", () => {
+  /** 和 VersionRail 里的 TICK_W 一致：刻度定宽，上面的文件夹横条要对齐。 */
+  const TICK_W = 84;
+  const middleOf = (index: number) => index * TICK_W + TICK_W / 2;
+
+  /** jsdom 不排版，得先告诉这条轴它自己在哪儿。 */
+  const measureRail = () => {
+    vi.spyOn(rail(), "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      right: TICK_W * stops().length,
+      bottom: 0,
+      width: TICK_W * stops().length,
+      height: 0,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+  };
+
+  const cursorIndex = () =>
+    within(rail())
+      .getAllByRole("button")
+      .findIndex((tick) => tick.className.includes("cursor-grab"));
+
+  const drag = (to: number, { release = true } = {}) => {
+    measureRail();
+    const from = middleOf(cursorIndex());
+    fireEvent.pointerDown(rail(), { pointerId: 1, button: 0, clientX: from });
+    fireEvent.pointerMove(rail(), { pointerId: 1, clientX: middleOf(to) });
+    if (release) fireEvent.pointerUp(rail(), { pointerId: 1, clientX: middleOf(to) });
+  };
+
+  it("follows the pointer while dragging and lands on the tick it is let go over", () => {
+    openWorld();
+    // 刻度顺序：初始 · 入司之前(收起) · 入司夜 · 名册被点 · 青绫抵司 · 南市火后 · 结案前夜
+    expect(viewing()).toBe("青绫抵司");
+
+    drag(3, { release: false });
+    // 跟手：还没松开，描述框就已经是那一刻的了。
+    expect(viewing()).toBe("名册被点");
+
+    fireEvent.pointerUp(rail(), { pointerId: 1, clientX: middleOf(6) });
+    expect(viewing()).toBe("结案前夜");
+  });
+
+  it("drops into the stretch a folded tick stands for, not onto the folder", () => {
+    openWorld();
+    expect(stops()).toContain("展开 入司之前");
+
+    drag(1);
+
+    // 落在这一段里的第一刻，并且那一段展开了——不是停在一个装成时刻的文件夹上。
+    expect(viewing()).toBe("三年前");
+    expect(stops()).toContain("查看 三年前");
+  });
+
+  it("does not also take the drag as a click on where it started", () => {
+    openWorld();
+    const startedOn = within(rail()).getByRole("button", {
+      name: /^查看 青绫抵司/,
+    });
+    drag(6);
+
+    // 有些浏览器会把 drag 之后那一下 click 派回起点，回到起点就白拖了。
+    fireEvent.click(startedOn);
+    expect(viewing()).toBe("结案前夜");
+  });
+
+  it("leaves a press that goes nowhere as an ordinary click", () => {
+    openWorld();
+    measureRail();
+    const here = middleOf(cursorIndex());
+    fireEvent.pointerDown(rail(), { pointerId: 1, button: 0, clientX: here });
+    fireEvent.pointerUp(rail(), { pointerId: 1, clientX: here + 1 });
+
+    // 手抖一像素不该算拖动，点开折叠段这类事情得照旧。
+    fireEvent.click(within(rail()).getByRole("button", { name: "展开 入司之前" }));
+    expect(stops()).toContain("查看 三年前");
+    expect(viewing()).toBe("青绫抵司");
+  });
+});
+
 describe("world page: deleting a concept", () => {
   it("says how many relations go with it", () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
@@ -284,15 +406,18 @@ describe("world page: the 此刻 view", () => {
     fireEvent.click(screen.getByRole("button", { name: "此刻" }));
   };
 
+  // 分组标题只在左栏。同样这三个词也是打开那张卡的投影结果，右边那份不算。
+  const list = () => within(document.querySelector("aside")!);
+
   const groupCount = (label: string) => {
-    const heading = screen.getByText(label).parentElement!;
+    const heading = list().getByText(label).parentElement!;
     return heading.textContent?.replace(label, "").trim();
   };
 
   it("splits everything into 成立 / 尚未出现 / 已不成立", () => {
     openNow();
     ["成立", "尚未出现", "已不成立"].forEach((label) =>
-      expect(screen.getByText(label)).toBeInTheDocument(),
+      expect(list().getByText(label)).toBeInTheDocument(),
     );
   });
 
