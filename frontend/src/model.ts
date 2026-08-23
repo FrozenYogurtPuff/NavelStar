@@ -671,6 +671,61 @@ export function conceptText(
   return projected.state === "active" ? projected.text : concept.description;
 }
 
+/**
+ * Who a tensed card is, apart from what it says at any one moment. Concepts and
+ * relations answer this the same way, which is what lets one lookup serve both.
+ */
+export type CardIdentity = {
+  id: string;
+  kind: "concept" | "relation";
+  /** 「沈砚」 / 「沈砚 →怀疑→ 程录事」 — the name the author reads it by. */
+  label: string;
+  /** The author's own word for the sort of card: 人物, 物件, 怀疑, 隶属. */
+  type: string;
+};
+
+export type TensedCard = CardIdentity & { card: Tensed };
+
+/** A card looked up by id, as of a moment. `missing` is not a failure state. */
+export type ProjectedCard =
+  | { state: "missing"; id: string }
+  | (CardIdentity & Projection);
+
+/** One tensed card by id, whichever kind it is. */
+export function tensedCardById(work: Work, id: string): TensedCard | undefined {
+  return tensedCards(work).find((entry) => entry.id === id);
+}
+
+/**
+ * What one card says at a moment, found by id.
+ *
+ * `project()` takes the card object because everything on the world page
+ * already holds one. A tool call does not: an agent asking 查设定「程录事」 has
+ * an id and nothing else, so the lookup belongs inside the unit — and
+ * 「找不到这张卡」 has to be tellable from 「找到了但此刻不成立」.
+ *
+ * Projection semantics are not restated here. This is `project()` plus a lookup
+ * plus the card's name, so the two cannot drift.
+ *
+ * A `not-yet` or `ended` card deliberately carries no text, and that absence is
+ * the guard: an agent asking about someone who has not appeared is told they
+ * have not appeared, rather than handed their future description.
+ */
+export function projectCard(
+  work: Work,
+  cardId: string,
+  atTimeId: string | null,
+): ProjectedCard {
+  const found = tensedCardById(work, cardId);
+  if (!found) return { state: "missing", id: cardId };
+
+  const { card, ...identity } = found;
+  const projected = project(work, card, atTimeId);
+  return projected.state === "active"
+    ? { ...identity, state: "active", text: projected.text, asOf: projected.asOf }
+    : { ...identity, state: projected.state };
+}
+
 // ---------------------------------------------------------------------------
 // Current story time
 // ---------------------------------------------------------------------------
@@ -1276,20 +1331,20 @@ export function relationFacing(
  * relations, and a relation is labelled differently". A fourth question about
  * a moment should extend `cardsAt`, not copy it.
  */
-function tensedCards(
-  work: Work,
-): { card: Tensed; id: string; label: string; kind: CardChange["kind"] }[] {
+export function tensedCards(work: Work): TensedCard[] {
   return [
     ...work.concepts.map((card) => ({
       card,
       id: card.id,
       label: card.title,
+      type: card.type,
       kind: "concept" as const,
     })),
     ...work.relations.map((card) => ({
       card,
       id: card.id,
       label: relationLabel(work, card),
+      type: card.type,
       kind: "relation" as const,
     })),
   ];
