@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
 import { defaultFolded, stepUpdate, versionRail } from "../versionRail";
 import type { Tensed, Work } from "../types";
 import { Caret } from "../ui";
@@ -28,27 +28,48 @@ export function VersionRail({
   nowId: string | null;
   onView: (timeId: string | null) => void;
 }) {
+  const track = useRef<HTMLDivElement>(null);
+  const drag = useRef<{
+    pointerId: number;
+    startX: number;
+    moved: boolean;
+  } | null>(null);
+  /** Outlives the drag, so the click the browser fires afterwards is ignored. */
+  const dragged = useRef(false);
+
   const [folded, setFolded] = useState<Set<string>>(() =>
     defaultFolded(currentWork, viewingId),
   );
+
+  /** Open every folder a moment sits inside, so the rail actually shows it. */
+  const openAround = useCallback(
+    (id: string | null) =>
+      setFolded((held) => {
+        const next = new Set(held);
+        let at = id
+          ? (currentWork.timeNodes.find((node) => node.id === id)?.parentId ??
+            null)
+          : null;
+        let opened = false;
+        while (at) {
+          if (next.delete(at)) opened = true;
+          at =
+            currentWork.timeNodes.find((node) => node.id === at)?.parentId ??
+            null;
+        }
+        return opened ? next : held;
+      }),
+    [currentWork.timeNodes],
+  );
+
   // Following a moment from elsewhere — the outline, 回到此刻 — has to open the
   // stretch it lives in, or the author is sent to a rail that does not show it.
   useEffect(() => {
-    setFolded((held) => {
-      const next = new Set(held);
-      let at = viewingId
-        ? (currentWork.timeNodes.find((node) => node.id === viewingId)
-            ?.parentId ?? null)
-        : null;
-      let opened = false;
-      while (at) {
-        if (next.delete(at)) opened = true;
-        at =
-          currentWork.timeNodes.find((node) => node.id === at)?.parentId ?? null;
-      }
-      return opened ? next : held;
-    });
-  }, [viewingId, currentWork.timeNodes]);
+    // Mid-drag is the exception: opening a stretch here would slide the ticks
+    // out from under the pointer. The drop does the opening instead.
+    if (drag.current) return;
+    openAround(viewingId);
+  }, [viewingId, openAround]);
 
   const { ticks, bands } = versionRail(
     currentWork,
@@ -80,6 +101,73 @@ export function VersionRail({
       {glyph}
     </button>
   );
+
+  /**
+   * The tick a pointer is over. Ticks are a fixed width, so this is division —
+   * and reading the track's box each time is what makes it work while the axis
+   * is scrolled sideways.
+   */
+  const tickAt = (clientX: number) => {
+    const box = track.current?.getBoundingClientRect();
+    if (!box || ticks.length === 0) return null;
+    const index = Math.floor((clientX - box.left) / TICK_W);
+    return ticks[Math.min(Math.max(index, 0), ticks.length - 1)];
+  };
+
+  /**
+   * Dragging the cursor. The cursor alone is the handle — press anywhere else
+   * and the axis still scrolls, which on a touch screen is the only way to
+   * reach the moments off the edge. Dropping snaps to whichever tick the
+   * pointer was let go over, because a tick is the only thing there is to be
+   * between.
+   */
+  const startDrag = (event: PointerEvent<HTMLDivElement>) => {
+    // Every press on the axis lands here, which is the place to forget the
+    // last drag: otherwise a drag whose click the browser never delivers
+    // leaves the guard armed and eats the next real click.
+    dragged.current = false;
+    if (event.button > 0 || drag.current) return;
+    const under = tickAt(event.clientX);
+    if (!under?.viewing) return;
+    drag.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      moved: false,
+    };
+  };
+
+  const moveDrag = (event: PointerEvent<HTMLDivElement>) => {
+    const held = drag.current;
+    if (!held || held.pointerId !== event.pointerId) return;
+    if (!held.moved) {
+      // A few pixels of slop, so a click that trembles stays a click.
+      if (Math.abs(event.clientX - held.startX) < 3) return;
+      held.moved = true;
+      dragged.current = true;
+      // Captured only once it is really a drag: taking the pointer on press
+      // would swallow the click that opens a folded stretch.
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    }
+    const under = tickAt(event.clientX);
+    if (under && under.id !== viewingId) onView(under.id);
+  };
+
+  const endDrag = (event: PointerEvent<HTMLDivElement>) => {
+    const held = drag.current;
+    if (!held || held.pointerId !== event.pointerId) return;
+    // Capture is released implicitly by pointerup / pointercancel; asking for
+    // it back by hand is what throws once the pointer is already gone.
+    drag.current = null;
+    if (!held.moved) return;
+
+    const under = tickAt(event.clientX);
+    if (!under) return;
+    if (under.id !== viewingId) onView(under.id);
+    // A folded tick stands for a whole stretch, so being dropped on means
+    // being dropped *into* it: it opens, and the cursor lands on the first
+    // moment inside rather than on a folder pretending to be a moment.
+    openAround(under.id);
+  };
 
   const toggle = (id: string) =>
     setFolded((held) => {
@@ -145,7 +233,16 @@ export function VersionRail({
             </div>
           ))}
 
-          <div role="group" aria-label="版本轴" className="relative flex">
+          <div
+            role="group"
+            aria-label="版本轴"
+            ref={track}
+            onPointerDown={startDrag}
+            onPointerMove={moveDrag}
+            onPointerUp={endDrag}
+            onPointerCancel={endDrag}
+            className="relative flex"
+          >
             {ticks.map((tick, index) => {
               const label = tick.folded
                 ? `展开 ${tick.title}`
@@ -155,13 +252,23 @@ export function VersionRail({
                   key={`${tick.id ?? "initial"}-${index}`}
                   type="button"
                   aria-label={label}
-                  onClick={() =>
-                    tick.folded ? toggle(tick.folded.id) : onView(tick.id)
-                  }
-                  style={{ width: TICK_W }}
+                  onClick={() => {
+                    if (dragged.current) {
+                      dragged.current = false;
+                      return;
+                    }
+                    if (tick.folded) toggle(tick.folded.id);
+                    else onView(tick.id);
+                  }}
+                  style={{
+                    width: TICK_W,
+                    // Only the handle takes the touch gesture; everywhere else
+                    // it stays with the scroller.
+                    touchAction: tick.viewing ? "none" : undefined,
+                  }}
                   className={`flex shrink-0 flex-col items-center gap-1 rounded-lg px-1 py-1.5 transition ${
                     tick.viewing
-                      ? "bg-white shadow-sm ring-1 ring-[#c69745]"
+                      ? "cursor-grab bg-white shadow-sm ring-1 ring-[#c69745] active:cursor-grabbing"
                       : "hover:bg-white/70"
                   } ${tick.onStage ? "" : "opacity-45"}`}
                 >
