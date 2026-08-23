@@ -14,6 +14,7 @@ import {
   narrativeIndex,
   nodeNumber,
   planNodesForChapter,
+  projectCard,
   relationFacing,
   relationLabel,
   relationsOf,
@@ -575,6 +576,56 @@ describe("project", () => {
     expect(project(work, relation, "t4")).toMatchObject({
       text: relation.snapshots.t3,
       asOf: "t3",
+    });
+  });
+});
+
+describe("projectCard", () => {
+  it("tells 找不到这张卡 apart from 此刻不成立", () => {
+    expect(projectCard(work, "no-such-card", "t5")).toEqual({
+      state: "missing",
+      id: "no-such-card",
+    });
+    expect(projectCard(work, "k5", "t1")).toMatchObject({
+      state: "not-yet",
+      id: "k5",
+      label: "程录事",
+      kind: "concept",
+    });
+  });
+
+  it("hands back the version in force, not the newest one", () => {
+    const concept = work.concepts.find((item) => item.id === "k1")!;
+    expect(projectCard(work, "k1", "t5")).toMatchObject({
+      state: "active",
+      text: concept.snapshots.t3,
+      asOf: "t3",
+    });
+  });
+
+  it("says nothing at all about a card that has not appeared", () => {
+    // The absence *is* the spoiler guard: 查设定「程录事」 in 第一章 must not
+    // come back with what he turns out to be.
+    const answer = projectCard(work, "k5", "t1");
+    expect(answer).not.toHaveProperty("text");
+  });
+
+  it("finds relations by id too, under the name the author reads", () => {
+    expect(projectCard(work, "rel1", "t5")).toMatchObject({
+      state: "active",
+      kind: "relation",
+      label: relationLabel(work, work.relations.find((r) => r.id === "rel1")!),
+      type: "怀疑",
+      asOf: "t5",
+    });
+  });
+
+  it("agrees with project() exactly, since it is project() plus a lookup", () => {
+    const concept = work.concepts.find((item) => item.id === "k3")!;
+    ["t1", "t3", "t5", null].forEach((at) => {
+      const direct = project(work, concept, at);
+      const byId = projectCard(work, "k3", at);
+      expect(byId).toMatchObject(direct);
     });
   });
 });
