@@ -165,12 +165,51 @@ export type Revision = {
   bookmark: string | null;
 };
 
+/**
+ * The prototype's flat 正在参考 list. Superseded by `contextList.ts` and no
+ * longer read by any surface; `work.context` is kept only so the fixture and
+ * `model.ts`'s `contextTone` still compile. Both go when those files are next
+ * opened.
+ */
 export type ContextItem = {
   id: string;
   kind: "focus" | "neighbor" | "retrieval" | "setting" | "material" | "plan";
   title: string;
   excerpt: string;
   included: boolean;
+};
+
+/**
+ * One author edit to the 上下文清单, keyed by the entry's stable id.
+ *
+ * **Sparse — never a snapshot of the whole list.** The default list is
+ * recomputed from where the caret is and what holds at 此刻, and only the keys
+ * the author actually touched are laid over it. That is the single reason a
+ * card can light up on its own as the author writes forward: store the list
+ * whole and it freezes into the world it was taken from, and every entry the
+ * author never looked at stops tracking the manuscript.
+ *
+ * An absent field means「跟默认走」, which is not the same as a field set to the
+ * value the default happens to have right now.
+ */
+export type ContextOverride = {
+  /** Ticked against the default. */
+  included?: boolean;
+  /** The author's one line, sent with the entry. */
+  note?: string;
+  /** Cards only: which moments this card is taken at. `null` is 初始. */
+  moments?: (string | null)[];
+};
+
+/**
+ * An entry the author added by hand. Nothing but the target is stored — the
+ * entry itself is rebuilt from the model on every render, so a hand-added card
+ * still tracks edits to the card.
+ */
+export type ContextAddition = {
+  /** The same stable id the automatic entry would have had. */
+  id: string;
+  section: "plan" | "text" | "setting" | "material";
 };
 
 export type CandidateVersion = {
