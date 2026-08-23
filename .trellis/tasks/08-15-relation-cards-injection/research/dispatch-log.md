@@ -72,12 +72,54 @@ task 落到 `failed`，但 worktree 与终端都已建好。按恢复流程：`t
 
 ---
 
+## W2
+
+| | rci-fe-buttons | rci-fe-patch |
+| --- | --- | --- |
+| 交付 | 第 4 段其余：两个新查询、时间轴页 ⟳此刻 + 新出现/退场两组 + 自己的查看时间、节点树 ⟳此刻（A/B/C）、计划节点 picker | 第 2/3 段补缺：active 态的投影结果行、游标可拖 |
+| agent | claude | claude |
+| task | `task_9ede32e18d3f` | `task_67efa6cbbd4c` |
+| dispatch | `ctx_11aeafd83d9d` | `ctx_223a45d254a2` |
+| terminal | `term_25dfa9a8-9caf-4544-802d-7a632b9fda97` | `term_40d8780f-7b1c-4b97-af81-8b27c4c483c0` |
+| 只准动 | `model.ts(+test)`、`TimelineWorkbench.tsx(+test)`、`VariantA.tsx(+test)`、`PickerHost.tsx`、`pickers.ts`、（必要时 `session.tsx`） | `TensedEditor.tsx`、`VersionRail.tsx`、`WorldWorkbench.test.tsx` |
+
+base 都是 `relation-cards-injection` @ `f34da7a`（含 W1）。两边文件零重叠。
+
+**协调者在任务书里替 `rci-fe-patch` 定了一处文档打架**：投影结果那一行，PRD 说「下方一行」、design 的 ASCII 草图画在同一行右侧。让它**按 PRD 做**（PRD 是验收依据），做完我把 design 草图改一致。
+
+---
+
+## W2 结果 + G2
+
+| | 提交 | 测试 |
+| --- | --- | --- |
+| rci-fe-patch | `e20fa89`（**协调者代提交**：worker 把改动留在了工作区） | 326 → 333 |
+| rci-fe-buttons | `0389a0c` | 326 → 355 |
+
+已合入（`f31b74d`、`23e0912`）。合并后 **typecheck ✓ / 362 tests ✓ / build ✓**（326 + 7 + 29，数目精确对上）。
+
+| | rci-fe-w2-review |
+| --- | --- |
+| agent | **pi** |
+| task | `task_7097884246d0` |
+| dispatch | `ctx_02a01a4a7a67`（残留已吊销） |
+| terminal | `term_20d7b7d4-9a38-4ffb-aa34-6cb2242be625` |
+| worktree | `…/rci-fe-w2-review`，base `relation-cards-injection` @ `f31b74d` |
+
+**新增一条派发教训**：任务书必须写「做完提交到本子分支」。`rci-fe-patch` 只说了「留工作区或提交都可以」（那句是给 W1 写的），结果它留在工作区，`git merge` 报 Already up to date，差点漏掉整条。G2 的任务书已加这条，往后照写。
+
+---
+
 ## 待办
 
 - [x] W1 两条收回、已合回特性分支
 - [x] 门 G1 **通过**，无新增问题。四条必查都是实测而非泛读：把 `nowId` 改回 `null` 后目标测试确实因收到「初始」而红；
       混传单选/多选 props 的临时 `tsc` 确实报错；三态查看时间没有反写「此刻」；没有引入第三处折叠前沿。
-- [ ] W2：`rci-fe-buttons` + `rci-fe-patch` → G2
+- [x] W2 两条已收回合并
+- [x] 门 G2 **通过**，无客观问题。变异验证：把 `cardsAppearingAt` 改成 snapshots 的负向变体后 `model.test.ts` 两条如期变红并已恢复。
+      三个查询同形且各自独立过滤（`model.ts:1279-1351`）；计划节点 picker 确为 TreePicker 复用且只列候选（`pickers.ts:194-232`）；
+      A/B/C 走 `sourceNodeId`/`conflicts`（`model.ts:975-1003`、`VariantA.tsx:620-688`）。
+      两处 jsdom 覆盖不足（`nowTimeId=null`、非空 `existsUntil`）判为 fixture 限制，可接受，非本波阻塞。
 - [ ] W3：`rci-fe-core`（第 6 段纯函数层）→ G3（最重要）
 - [ ] W4：`rci-fe-list`（五区 UI + 稀疏覆盖）→ G4 → 收尾
 
