@@ -35,6 +35,47 @@ import { WriteSurface } from "./VariantAWrite";
 
 export const variantName = "工作台";
 
+/**
+ * 此刻 — the moment the manuscript is at, derived from the caret and shown
+ * here read-only. Nothing anywhere writes it back: what moves is each page's
+ * own viewing time, and when the world page has been dialed off 此刻 this strip
+ * is where the author finds that out, and the way back.
+ */
+function NowStrip() {
+  const session = useSession();
+  const drifted = session.worldTimeId !== session.nowTimeId;
+  return (
+    <div
+      role="group"
+      aria-label="此刻"
+      className="flex h-9 shrink-0 items-center gap-4 border-t border-[#ece5db] px-6 text-[13px]"
+    >
+      <span className="flex items-center gap-2 text-[#8d8277]">
+        <Glyph name="clock" className="text-[14px] text-[#a0958a]" />
+        此刻
+        <span className="font-medium text-[#4a4139]">
+          {timeTitle(session.planWork, session.nowTimeId)}
+        </span>
+      </span>
+      {drifted && (
+        <>
+          <span className="text-[#9a5a00]">
+            ⚠ 世界观页正在查看「{timeTitle(session.planWork, session.worldTimeId)}」
+          </span>
+          <button
+            type="button"
+            aria-label="世界观页回到当前时刻"
+            onClick={() => session.setWorldTimeId(session.nowTimeId)}
+            className="rounded-md px-2 py-0.5 text-[#9a5a00] transition hover:bg-white"
+          >
+            ⟳ 当前时刻
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
 function TopBar() {
   const session = useSession();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -44,49 +85,52 @@ function TopBar() {
     { id: "world", label: "世界观", icon: "world" },
   ];
   return (
-    <header className="flex h-[68px] shrink-0 items-center justify-between border-b border-[#d8cfc4] bg-[#fbfaf7] px-6">
-      <div className="flex items-center gap-3">
-        <div className="grid h-9 w-9 place-items-center rounded-xl bg-[#172c2a] text-[20px] text-[#f6e7b0] shadow-sm">
-          <Glyph name="book" />
+    <header className="shrink-0 border-b border-[#d8cfc4] bg-[#fbfaf7]">
+      <div className="flex h-[68px] items-center justify-between px-6">
+        <div className="flex items-center gap-3">
+          <div className="grid h-9 w-9 place-items-center rounded-xl bg-[#172c2a] text-[20px] text-[#f6e7b0] shadow-sm">
+            <Glyph name="book" />
+          </div>
+          <div>
+            <div className="font-serif text-[19px] font-semibold tracking-tight text-[#273331]">{work.title}</div>
+            <div className="mt-0.5 text-[12px] text-[#8d8277]">本机项目 · {work.packageName}</div>
+          </div>
         </div>
-        <div>
-          <div className="font-serif text-[19px] font-semibold tracking-tight text-[#273331]">{work.title}</div>
-          <div className="mt-0.5 text-[12px] text-[#8d8277]">本机项目 · {work.packageName}</div>
+        <nav className="flex items-center gap-1 rounded-xl bg-[#f0ece6] p-1">
+          {nav.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => session.setSurface(item.id)}
+              className={`flex items-center gap-2 rounded-lg px-4 py-2 text-[14px] font-medium transition ${
+                session.surface === item.id
+                  ? "bg-white text-[#172c2a] shadow-sm"
+                  : "text-[#887e74] hover:text-[#384540]"
+              }`}
+            >
+              <Glyph name={item.icon} className="text-[16px]" />
+              {item.label}
+            </button>
+          ))}
+        </nav>
+        <div className="flex items-center gap-3 text-[13px] text-[#8d8277]">
+          <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-emerald-500" />已保存</span>
+          <div className="relative">
+            <TinyButton className="border border-[#d8cfc4] bg-white text-[#5c554e]" onClick={() => setMenuOpen(!menuOpen)}>
+              <Glyph name="more" />
+            </TinyButton>
+            {menuOpen && (
+              <div className="absolute right-0 top-9 z-30 w-36 rounded-xl border border-[#d8cfc4] bg-white p-1.5 text-[#4d4742] shadow-xl">
+                <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="import" />导入 TXT</button>
+                <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="export" />导出整书</button>
+                <Rule className="my-1" />
+                <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="settings" />项目设置</button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
-      <nav className="flex items-center gap-1 rounded-xl bg-[#f0ece6] p-1">
-        {nav.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => session.setSurface(item.id)}
-            className={`flex items-center gap-2 rounded-lg px-4 py-2 text-[14px] font-medium transition ${
-              session.surface === item.id
-                ? "bg-white text-[#172c2a] shadow-sm"
-                : "text-[#887e74] hover:text-[#384540]"
-            }`}
-          >
-            <Glyph name={item.icon} className="text-[16px]" />
-            {item.label}
-          </button>
-        ))}
-      </nav>
-      <div className="flex items-center gap-3 text-[13px] text-[#8d8277]">
-        <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-emerald-500" />已保存</span>
-        <div className="relative">
-          <TinyButton className="border border-[#d8cfc4] bg-white text-[#5c554e]" onClick={() => setMenuOpen(!menuOpen)}>
-            <Glyph name="more" />
-          </TinyButton>
-          {menuOpen && (
-            <div className="absolute right-0 top-9 z-30 w-36 rounded-xl border border-[#d8cfc4] bg-white p-1.5 text-[#4d4742] shadow-xl">
-              <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="import" />导入 TXT</button>
-              <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="export" />导出整书</button>
-              <Rule className="my-1" />
-              <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="settings" />项目设置</button>
-            </div>
-          )}
-        </div>
-      </div>
+      <NowStrip />
     </header>
   );
 }
@@ -577,7 +621,7 @@ function ConceptCard({
         id={concept.id}
         card={concept}
         viewingId={session.worldTimeId}
-        nowId={null}
+        nowId={session.nowTimeId}
         onView={(id) => session.setWorldTimeId(id)}
         heading={
           <div className="flex items-start justify-between gap-4">
@@ -891,7 +935,7 @@ function RelationCard({
       id={relation.id}
       card={relation}
       viewingId={session.worldTimeId}
-      nowId={null}
+      nowId={session.nowTimeId}
       onView={(id) => session.setWorldTimeId(id)}
       heading={
     <div className="flex items-start justify-between gap-4">

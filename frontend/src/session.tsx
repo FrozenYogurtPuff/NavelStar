@@ -73,6 +73,11 @@ export type Session = {
   setRelationId: (id: string | null) => void;
   conceptId: string;
   materialId: string;
+  /**
+   * Which moment the world page is reading at. Follows 此刻 until the author
+   * dials the rail somewhere else — the page has its own viewing time, but its
+   * default is wherever the manuscript is.
+   */
   worldTimeId: string | null;
   timeOverride: string | null;
   context: ContextItem[];
@@ -200,7 +205,12 @@ export function SessionProvider({
   const [relationId, setRelationId] = useState<string | null>("rel1");
   const [conceptId, setConceptId] = useState("k1");
   const [materialId, setMaterialId] = useState("m2");
-  const [worldTimeId, setWorldTimeId] = useState<string | null>("t3");
+  // `undefined` — still following 此刻 — is not the same as `null`, which is a
+  // moment the author can genuinely be looking at (初始). Hence the third state
+  // rather than seeding this with 此刻 once at mount and letting it go stale.
+  const [worldTimeOverride, setWorldTimeOverride] = useState<
+    string | null | undefined
+  >(undefined);
   const [timeOverride, setTimeOverride] = useState<string | null>(null);
   const [context, setContext] = useState(work.context);
   const [candidateId, setCandidateId] = useState("v1");
@@ -345,6 +355,16 @@ export function SessionProvider({
       ).id,
     [planWork, chapterId, beatId, timeOverride],
   );
+
+  const worldTimeId =
+    worldTimeOverride === undefined ? nowTimeId : worldTimeOverride;
+  /**
+   * Dialing the rail back onto 此刻 drops the override rather than pinning that
+   * id: otherwise the world page would silently fall behind the next time the
+   * caret moves, while the top bar still claimed it was in step.
+   */
+  const setWorldTimeId = (id: string | null) =>
+    setWorldTimeOverride(id === nowTimeId ? undefined : id);
 
   const setPlanNodes = (next: PlanNode[]) => {
     nodesRef.current = next;
@@ -723,7 +743,10 @@ export function SessionProvider({
     setConcepts(conceptsRef.current.map(forget));
     setRelations(relationsRef.current.map(forget));
     if (timeOverride && doomed.has(timeOverride)) setTimeOverride(null);
-    if (worldTimeId && doomed.has(worldTimeId)) setWorldTimeId(null);
+    // Back to following 此刻, not to 初始: the moment the author was reading at
+    // is gone, and 此刻 is the one answer that is still true.
+    if (worldTimeOverride && doomed.has(worldTimeOverride))
+      setWorldTimeOverride(undefined);
   };
 
   const value = useMemo<Session>(

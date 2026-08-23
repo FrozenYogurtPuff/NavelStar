@@ -11,6 +11,14 @@ function openWorld() {
   );
 }
 
+function openWrite() {
+  render(
+    <SessionProvider>
+      <VariantA />
+    </SessionProvider>,
+  );
+}
+
 const rail = () => screen.getByRole("group", { name: "版本轴" });
 const description = () => screen.getByLabelText("描述") as HTMLTextAreaElement;
 
@@ -19,6 +27,10 @@ const stops = () =>
   within(rail())
     .getAllByRole("button")
     .map((button) => button.getAttribute("aria-label") ?? "");
+
+/** Which moment the rail says it is showing, by name. */
+const viewing = () =>
+  screen.getByText(/^正在看/).textContent?.replace("正在看", "").trim();
 
 const view = (title: string | RegExp) =>
   fireEvent.click(
@@ -325,8 +337,64 @@ describe("world page: stepping between versions", () => {
     expect(screen.getByLabelText("当前时刻")).not.toBeDisabled();
 
     fireEvent.click(screen.getByLabelText("当前时刻"));
-    // 光标在第三章,推出来的此刻是青绫抵司。
+    // 光标在第三章,推出来的此刻是青绫抵司。名字要断言到——只查按钮变灰的话,
+    // 这条在此刻还没接上、一路回到「初始」的年代也照样通过。
+    expect(viewing()).toBe("青绫抵司");
+    expect(description()).toHaveValue(
+      "巡夜司夜官。已认出青绫纸来自北衙内库，仍未拆信。开始考虑是否越界。",
+    );
     expect(screen.getByLabelText("当前时刻")).toBeDisabled();
+  });
+});
+
+describe("此刻: one clock, and each page's own viewing time", () => {
+  const nowStrip = () => screen.getByRole("group", { name: "此刻" });
+  const goTo = (surface: string) =>
+    fireEvent.click(screen.getByRole("button", { name: surface }));
+
+  it("names the moment the manuscript is at, read-only, in the top bar", () => {
+    openWorld();
+    // 光标在第三章,此刻是青绫抵司。顶栏说出来,世界观页默认就停在那里。
+    expect(nowStrip()).toHaveTextContent(/此刻\s*青绫抵司/);
+    expect(viewing()).toBe("青绫抵司");
+  });
+
+  it("starts the world page wherever the caret is, not at a fixed moment", () => {
+    openWrite();
+    // 光标挪到第二章,它钉在「名册被点」。
+    fireEvent.click(screen.getByText("名册"));
+    goTo("世界观");
+
+    expect(nowStrip()).toHaveTextContent(/此刻\s*名册被点/);
+    expect(viewing()).toBe("名册被点");
+  });
+
+  it("says so in the top bar once the world page is dialed away", () => {
+    openWorld();
+    view("结案前夜");
+
+    expect(nowStrip()).toHaveTextContent("世界观页正在查看「结案前夜」");
+    // 拨动的是查看时间,此刻本身没有跟着走——它没有反向写入的口子。
+    expect(nowStrip()).toHaveTextContent(/此刻\s*青绫抵司/);
+
+    fireEvent.click(screen.getByLabelText("世界观页回到当前时刻"));
+    expect(viewing()).toBe("青绫抵司");
+    expect(screen.queryByLabelText("世界观页回到当前时刻")).toBeNull();
+  });
+
+  it("leaves the write page where the caret put it", () => {
+    openWorld();
+    view("结案前夜");
+    goTo("创作");
+
+    // 这条是「此刻只读 + 每页各有查看时间」的全部保护:世界观页拨到哪儿,
+    // 创作页要参考的仍然是光标推出来的那一刻。
+    expect(screen.getByLabelText("当前故事时间：青绫抵司")).toBeInTheDocument();
+    expect(screen.queryByText("结案前夜")).toBeNull();
+
+    // 而世界观页自己拨到的那一刻也没被顺手抹掉。
+    goTo("世界观");
+    expect(viewing()).toBe("结案前夜");
   });
 });
 
