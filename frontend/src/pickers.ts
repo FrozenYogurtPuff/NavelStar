@@ -1,5 +1,6 @@
-import { timeOrder, timePointUsage } from "./model";
-import type { NarrativePoint, Work } from "./types";
+import { timeNodesInFolder, timeOrder, timePointUsage } from "./model";
+import { stepUpdate } from "./versionRail";
+import type { NarrativePoint, Tensed, Work } from "./types";
 
 /**
  * Rows for the two structure pickers. Both trees are flattened to an array
@@ -16,6 +17,15 @@ export type PickerRow = {
   /** Trailing detail: granularity for chapters, reference counts for moments. */
   hint: string;
   expandable: boolean;
+  /**
+   * Multi-select decoration, same vocabulary as `RailTick` on a card's version
+   * rail: solid where the card says something of its own, hollow where it
+   * carries the earlier version forward. Left undefined by the pickers that
+   * are not about one card's versions, and then nothing is drawn.
+   */
+  updated?: boolean;
+  /** Current story time falls here — or, on a group row, somewhere inside it. */
+  now?: boolean;
 };
 
 /** `chapterId` or `chapterId:beatId`, matching narrativeIndex's key shape. */
@@ -165,4 +175,64 @@ function relationCountHint(work: Work, conceptId: string): string {
     (relation) => relation.aId === conceptId || relation.bId === conceptId,
   ).length;
   return count > 0 ? `${count}条关系` : "";
+}
+
+/**
+ * The same tree as `timePickerRows`, told which moments this one card says
+ * something of its own at and where the story is standing.
+ *
+ * Solid/hollow means exactly what it means on the world page's version rail —
+ * one visual language for «this card has its own version here», learned once.
+ */
+export function momentPickerRows(
+  work: Work,
+  card: Tensed,
+  nowId: string | null,
+): PickerRow[] {
+  return timePickerRows(work).map((row) => {
+    if (!row.selectable) {
+      // A folder cannot be picked, so it gets no bullet — but it still has to
+      // say 此刻 is inside, or folding one hides the author's own position.
+      const inside = timeNodesInFolder(work, row.id);
+      return { ...row, now: inside.some((node) => node.id === nowId) };
+    }
+    return { ...row, updated: row.id in card.snapshots, now: row.id === nowId };
+  });
+}
+
+export type MomentDefault = {
+  /** Which versions to start on, in story order. `null` is 初始. */
+  selected: (string | null)[];
+  /**
+   * This card changes at 此刻 and there is an earlier version to contrast it
+   * with — the reason two moments were chosen rather than one.
+   */
+  changingNow: boolean;
+};
+
+/**
+ * Which versions of a card to take when the author has not said.
+ *
+ * Normally the one in force right now, and nothing else — a card with one
+ * version is sent without a time point name at all.
+ *
+ * But a card that has its own version *exactly* at 此刻 is a card that is
+ * changing in the passage being written, and the pair before/at is what makes
+ * that legible. Choosing both is a default rather than a rule: 重置默认 comes
+ * back to it, and the author can drop either half.
+ */
+export function defaultMoments(
+  work: Work,
+  card: Tensed,
+  nowId: string | null,
+): MomentDefault {
+  const ownVersionNow =
+    nowId === null ? card.description.trim() !== "" : nowId in card.snapshots;
+  const previous = stepUpdate(work, card, nowId, -1);
+  // Nothing earlier to contrast with: the card is not turning here, it is
+  // simply starting. One version, and no 转变 wording downstream.
+  if (!ownVersionNow || previous === undefined) {
+    return { selected: [nowId], changingNow: false };
+  }
+  return { selected: [previous, nowId], changingNow: true };
 }
