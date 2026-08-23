@@ -1,4 +1,46 @@
-import type { Work } from "./types";
+import { alignBeatRangesToParagraphs, defaultBeatColor } from "./manuscript";
+import type {
+  Beat,
+  Chapter,
+  Material,
+  PlanNode,
+  StoryLine,
+  TextRef,
+  Volume,
+  Work,
+} from "./types";
+
+/**
+ * The sample book as it was hand-written: array order stands in for
+ * `position`, beat ranges are hand-picked character offsets, and a beat's
+ * colour and tail-following are not written down at all.
+ *
+ * `normalize` below turns that into a real `Work`. It runs the same
+ * conversion the session used to run at load time — that pass was always a
+ * fixture-era one (parent design 1.3), and now that the backend stores
+ * positions explicitly and stores beat ranges already paragraph-aligned, the
+ * read path must not run it. So it lives here, with the data that needs it.
+ */
+type SeedBeat = { id: string; title: string; start: number; end: number };
+
+type SeedChapter = Omit<
+  Chapter,
+  "position" | "version" | "wordCount" | "beats"
+> & { beats: SeedBeat[] };
+
+type SeedWork = Omit<
+  Work,
+  "revision" | "volumes" | "chapters" | "lines" | "nodes" | "materials"
+> & {
+  volumes: Omit<Volume, "position">[];
+  chapters: SeedChapter[];
+  lines: Omit<StoryLine, "position">[];
+  nodes: (Omit<PlanNode, "textRefs"> & {
+    textRefs: Omit<TextRef, "position">[];
+  })[];
+  materials: Omit<Material, "position">[];
+};
+
 
 const chapter3 = `雨落到第三更才停。沈砚站在巡夜司廊下，手里那封未拆的信已经被潮气浸透一角。
 
@@ -14,7 +56,7 @@ const chapter3 = `雨落到第三更才停。沈砚站在巡夜司廊下，手�
 
 可火光已经亮了。`;
 
-export const work: Work = {
+const seed: SeedWork = {
   title: "巡夜录",
   packageName: "巡夜录.navelstar",
   volumes: [
@@ -26,7 +68,6 @@ export const work: Work = {
       id: "c1",
       volumeId: "v1",
       title: "第一章 入司",
-      wordCount: 2840,
       timePointId: "t1",
       beats: [
         { id: "b1", title: "夜试", start: 0, end: 40 },
@@ -38,7 +79,6 @@ export const work: Work = {
       id: "c2",
       volumeId: "v1",
       title: "第二章 名册",
-      wordCount: 3120,
       timePointId: "t2",
       beats: [{ id: "b3", title: "旧档", start: 0, end: 50 }],
       text: "名册上第三十七行被墨点过。",
@@ -47,7 +87,6 @@ export const work: Work = {
       id: "c3",
       volumeId: "v1",
       title: "第三章 青绫纸",
-      wordCount: 1860,
       timePointId: "t3",
       beats: [
         { id: "b4", title: "雨停", start: 0, end: 28 },
@@ -60,7 +99,6 @@ export const work: Work = {
       id: "c4",
       volumeId: "v1",
       title: "第四章 南市",
-      wordCount: 0,
       timePointId: null,
       beats: [],
       text: "",
@@ -69,7 +107,6 @@ export const work: Work = {
       id: "c5",
       volumeId: "v1",
       title: "第五章 火班",
-      wordCount: 0,
       timePointId: null,
       beats: [],
       text: "",
@@ -78,7 +115,6 @@ export const work: Work = {
       id: "c6",
       volumeId: "v1",
       title: "第六章 对质",
-      wordCount: 0,
       timePointId: null,
       beats: [],
       text: "",
@@ -87,7 +123,6 @@ export const work: Work = {
       id: "c7",
       volumeId: "v2",
       title: "第七章 旧档重启",
-      wordCount: 0,
       timePointId: null,
       beats: [],
       text: "",
@@ -96,7 +131,6 @@ export const work: Work = {
       id: "c8",
       volumeId: "v2",
       title: "第八章 认纸",
-      wordCount: 0,
       timePointId: null,
       beats: [],
       text: "",
@@ -431,6 +465,71 @@ export const work: Work = {
     },
   ],
 };
+
+/**
+ * Place every beat in its chapter's text. Lifted verbatim out of
+ * `SessionProvider`: align to paragraph boundaries, then let the last beat run
+ * to the end of the chapter so that typing extends it.
+ */
+function placeBeats(text: string, beats: readonly SeedBeat[]): Beat[] {
+  const aligned = alignBeatRangesToParagraphs(text, beats);
+  const lastBeat = beats.at(-1);
+  if (lastBeat !== undefined) {
+    const previousBeat = beats.at(-2);
+    const start =
+      aligned[lastBeat.id]?.start ??
+      (previousBeat === undefined
+        ? 0
+        : (aligned[previousBeat.id]?.end ?? text.length));
+    aligned[lastBeat.id] =
+      text.length > start ? { start, end: text.length } : null;
+  }
+  return beats.map((beat, position) => ({
+    id: beat.id,
+    position,
+    title: beat.title,
+    range: aligned[beat.id] ?? null,
+    color: defaultBeatColor(position),
+    tailFollowing: position === beats.length - 1,
+  }));
+}
+
+function normalize(source: SeedWork): Work {
+  // Chapter positions restart inside each volume, matching what the backend
+  // stores; volume-less chapters are their own run.
+  const taken = new Map<string | null, number>();
+  const chapterPosition = new Map<string, number>();
+  source.chapters.forEach((chapter) => {
+    const next = taken.get(chapter.volumeId) ?? 0;
+    chapterPosition.set(chapter.id, next);
+    taken.set(chapter.volumeId, next + 1);
+  });
+
+  return {
+    ...source,
+    revision: 0,
+    volumes: source.volumes.map((volume, position) => ({ ...volume, position })),
+    chapters: source.chapters.map((chapter) => ({
+      ...chapter,
+      position: chapterPosition.get(chapter.id) ?? 0,
+      version: 0,
+      // Derived, exactly as the server derives it.
+      wordCount: chapter.text.length,
+      beats: placeBeats(chapter.text, chapter.beats),
+    })),
+    lines: source.lines.map((line, position) => ({ ...line, position })),
+    nodes: source.nodes.map((node) => ({
+      ...node,
+      textRefs: node.textRefs.map((ref, position) => ({ ...ref, position })),
+    })),
+    materials: source.materials.map((material, position) => ({
+      ...material,
+      position,
+    })),
+  };
+}
+
+export const work: Work = normalize(seed);
 
 export const kindLabel: Record<Work["context"][number]["kind"], string> = {
   focus: "焦点",

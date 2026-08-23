@@ -1,11 +1,12 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { SessionProvider } from "../session";
+import { work } from "../fixture";
 import { VariantA } from "./VariantA";
 
 function openPlan() {
   render(
-    <SessionProvider initialSurface="plan">
+    <SessionProvider work={work} initialSurface="plan">
       <VariantA />
     </SessionProvider>,
   );

@@ -23,6 +23,16 @@
 
 ## 作为正式前端的起点
 
-本目录已经从 `prototype/creation-workspace` 提升为 `frontend/`。它仍然保留 fixture 和内存态，原因是当前阶段先稳定界面与交互合同，再逐步替换真实数据源；后续代码应直接在此基础上演进，而不是另起一套正式前端。
+本目录已经从 `prototype/creation-workspace` 提升为 `frontend/`。后续代码应直接在此基础上演进，而不是另起一套正式前端。
+
+## 数据源：已经换成项目包（只读）
+
+`SessionProvider` 启动时拉一次 `GET /work`，不再 `import fixture`。这是迁移的第 0 阶段：**读换了，写没换**——三十多个变更函数一个都还是纯内存的，签名也没动。分阶段的理由是一次全切会得到一个没人能审的 PR，而只读切换已经能立刻验证 DTO 的形状对不对。
+
+`fixture.ts` 因此改成了「种子」：它原来手写的字符偏移、靠数组下标表达的顺序，都在文件内部一次性转成真正的 `Work`。那次段落对齐是 fixture 时代的转换，后端存的范围已经对齐过，**读取路径不再跑第二遍**。
+
+Beat 的 `color` / `tailFollowing` / 可空 `range` 原来活在 `session.tsx` 的三个旁路 Record 里，因为 `Beat` 类型装不下；现在装得下了，三个 Record 一并收回节拍本体。
+
+作者新建的对象由前端发 ULID（`ids.ts`，十几行，无依赖）。理由是 `ensureChildAndDrill` 建完子节点立刻用它的 id 选中并下钻——后端发号会把这类同步返回全改成异步，而那正是这套树现在手感好的原因。
 
 正式化路线见 `docs/frontend-roadmap.md`。任何接入后端的改动都要继续遵守范围 PRD 和 `docs/predecessor.md` 的术语边界。

@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  defaultBeatColor,
   manuscriptCharacterCount,
   manuscriptParagraphRanges,
   type ManuscriptParagraphRange,
@@ -114,19 +115,8 @@ type PlainTextManuscriptProps = {
   ) => ReactNode;
 };
 
-export const MANUSCRIPT_BEAT_COLORS = [
-  "#5b8def",
-  "#3cb371",
-  "#d49a18",
-  "#d4679a",
-  "#8a7ce6",
-  "#2aa8a0",
-  "#e07a4c",
-  "#6b9e3a",
-] as const;
-
 export function manuscriptBeatColor(index: number): string {
-  return MANUSCRIPT_BEAT_COLORS[index % MANUSCRIPT_BEAT_COLORS.length];
+  return defaultBeatColor(index);
 }
 
 function normalizeEditorText(root: HTMLElement): string {

@@ -1,12 +1,13 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { SessionProvider } from "../session";
+import { work } from "../fixture";
 import { CARET_CLOSED, CARET_OPEN } from "../ui";
 import { VariantA } from "./VariantA";
 
 function openChart() {
   render(
-    <SessionProvider initialSurface="plan">
+    <SessionProvider work={work} initialSurface="plan">
       <VariantA />
     </SessionProvider>,
   );
@@ -168,7 +169,7 @@ describe("chronology chart", () => {
 
   it("gives an empty column a faint spine instead of a hole", () => {
     render(
-      <SessionProvider initialSurface="plan">
+      <SessionProvider work={work} initialSurface="plan">
         <VariantA />
       </SessionProvider>,
     );
