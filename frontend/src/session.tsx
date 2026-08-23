@@ -251,7 +251,13 @@ export function SessionProvider({
   >({});
   const timeNodeSequenceRef = useRef(work.timeNodes.length);
   const [planFocusId, setPlanFocusId] = useState<string | null>(null);
-  const [timeNodeId, setTimeNodeId] = useState<string | null>("t3");
+  // The timeline page's own viewing time. Which row is selected *is* that
+  // viewing time — a page holding both would be showing two moments at once —
+  // so it carries the same three states as the world page: `undefined` follows
+  // 此刻, `null` is nothing selected, a string is the row the author chose.
+  const [timelineNodeOverride, setTimelineNodeOverride] = useState<
+    string | null | undefined
+  >(undefined);
   const planNodeSequenceRef = useRef(work.nodes.length);
   const textRefSequenceRef = useRef(
     work.nodes.reduce((count, node) => count + node.textRefs.length, 0),
@@ -365,6 +371,12 @@ export function SessionProvider({
    */
   const setWorldTimeId = (id: string | null) =>
     setWorldTimeOverride(id === nowTimeId ? undefined : id);
+
+  const timeNodeId =
+    timelineNodeOverride === undefined ? nowTimeId : timelineNodeOverride;
+  /** Selecting 此刻's own row resumes following it, for the same reason. */
+  const setTimeNodeId = (id: string | null) =>
+    setTimelineNodeOverride(id === nowTimeId ? undefined : id);
 
   const setPlanNodes = (next: PlanNode[]) => {
     nodesRef.current = next;
@@ -747,6 +759,8 @@ export function SessionProvider({
     // is gone, and 此刻 is the one answer that is still true.
     if (worldTimeOverride && doomed.has(worldTimeOverride))
       setWorldTimeOverride(undefined);
+    if (timelineNodeOverride && doomed.has(timelineNodeOverride))
+      setTimelineNodeOverride(undefined);
   };
 
   const value = useMemo<Session>(

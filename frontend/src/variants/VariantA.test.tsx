@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { SessionProvider } from "../session";
+import type { PlanNode } from "../types";
 import { VariantA } from "./VariantA";
 
 function openPlan() {
@@ -399,5 +400,149 @@ describe("outline drilldown editing", () => {
     expect(screen.getByText("先在线上添加一个节点。")).toBeInTheDocument();
     expect(screen.queryByLabelText("节点标题")).not.toBeInTheDocument();
     confirm.mockRestore();
+  });
+});
+
+// --- 节点树的「⟳ 此刻」 ------------------------------------------------------
+
+/** A node covering the caret's chapter (c3), marked with one moment. */
+function covering(
+  id: string,
+  lineId: string,
+  timePointId: string | null,
+  chapterId = "c3",
+): PlanNode {
+  return {
+    id,
+    lineId,
+    parentId: null,
+    position: 0,
+    title: `节点 ${id}`,
+    body: "",
+    timePointId: null,
+    textRefs: [
+      {
+        id: `r-${id}`,
+        from: { chapterId, beatId: null },
+        to: { chapterId, beatId: null },
+        timePointId,
+      },
+    ],
+  };
+}
+
+function openPlanWith(nodes: readonly PlanNode[]) {
+  render(
+    <SessionProvider initialSurface="plan" initialNodes={nodes}>
+      <VariantA />
+    </SessionProvider>,
+  );
+}
+
+const goToNowNode = () =>
+  fireEvent.click(screen.getByRole("button", { name: "跳到此刻对应的计划节点" }));
+
+describe("node tree: which plan node is this passage", () => {
+  it("drills to the layer the one covering node lives on, and selects it", () => {
+    // 唯一覆盖第三章的节点埋在第二层：光靠选中不够，得先下钻到它那一层。
+    const top = { ...covering("top", "l1", null, "c1"), title: "上层" };
+    const deep = { ...covering("deep", "l1", "t3"), parentId: "top" };
+    openPlanWith([top, deep]);
+    expect(screen.getByLabelText("节点标题")).toHaveValue("上层");
+
+    goToNowNode();
+    expect(screen.getByLabelText("节点标题")).toHaveValue("节点 deep");
+    expect(screen.getByText("上层的拆解")).toBeInTheDocument();
+  });
+
+  it("says this line has nothing here, and offers the line that does", () => {
+    // fixture 里第三章的来源是 n8「核心诡计 · 青绫辨伪」，它在北衙旧案线上。
+    openPlan();
+    goToNowNode();
+
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveTextContent("「主线」上没有节点对应到这里");
+    // 换线是作者的决定，所以给的是入口，不是替他跳过去。
+    expect(screen.getByLabelText("节点标题")).not.toHaveValue(
+      "核心诡计 · 青绫辨伪",
+    );
+
+    fireEvent.click(
+      within(notice).getByRole("button", { name: /核心诡计 · 青绫辨伪/ }),
+    );
+    expect(screen.getByLabelText("节点标题")).toHaveValue("核心诡计 · 青绫辨伪");
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("drops the notice when the author switches lines rather than rewording it", () => {
+    // 提示写的是「按下按钮时那条线」；换了线还留着，它就在说一句不成立的话。
+    openPlan();
+    goToNowNode();
+    expect(screen.getByRole("status")).toHaveTextContent("「主线」");
+
+    fireEvent.click(screen.getByRole("button", { name: "北衙旧案" }));
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("says nothing covers the caret rather than inventing a node", () => {
+    // 唯一的节点标在第一章，第三章的时间是沿用来的——沿用不指向任何节点。
+    openPlanWith([covering("elsewhere", "l1", "t1", "c1")]);
+    goToNowNode();
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "没有任何计划节点对应到这里",
+    );
+  });
+
+  it("asks when two nodes cover the caret and disagree about when", () => {
+    openPlanWith([
+      covering("main", "l1", "t2"),
+      covering("side", "l2", "t4"),
+      covering("far", "l1", "t1", "c1"),
+    ]);
+    goToNowNode();
+
+    const dialog = screen.getByRole("dialog", {
+      name: "这一段对应到哪个计划节点？",
+    });
+    expect(within(dialog).getByRole("button", { name: /节点 main/ })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: /节点 side/ })).toBeInTheDocument();
+    // 只列候选：另一处正文上的节点不该出现在这里。
+    expect(within(dialog).queryByRole("button", { name: /节点 far/ })).toBeNull();
+  });
+
+  it("names the moment each candidate puts the passage at", () => {
+    openPlanWith([covering("main", "l1", "t2"), covering("side", "l2", "t4")]);
+    goToNowNode();
+
+    const dialog = screen.getByRole("dialog");
+    // 冲突的正是时间，所以候选行右侧写的是各自标的那一刻。
+    expect(within(dialog).getByRole("button", { name: /节点 main/ })).toHaveTextContent(
+      "名册被点",
+    );
+    expect(within(dialog).getByRole("button", { name: /节点 side/ })).toHaveTextContent(
+      "南市火后",
+    );
+  });
+
+  it("groups the candidates by the line each sits on", () => {
+    openPlanWith([covering("main", "l1", "t2"), covering("side", "l2", "t4")]);
+    goToNowNode();
+
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("主线")).toBeInTheDocument();
+    expect(within(dialog).getByText("北衙旧案")).toBeInTheDocument();
+  });
+
+  it("selects the candidate the author settles on, line and all", () => {
+    openPlanWith([covering("main", "l1", "t2"), covering("side", "l2", "t4")]);
+    goToNowNode();
+
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: /节点 side/,
+      }),
+    );
+    expect(screen.getByLabelText("节点标题")).toHaveValue("节点 side");
   });
 });
