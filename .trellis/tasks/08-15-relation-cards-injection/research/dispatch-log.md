@@ -1,0 +1,85 @@
+# 派发台账 · 08-15-relation-cards-injection
+
+协调者 worktree：`/Users/froyo/.orca/worktrees/NavelStarReload/relation-cards-injection`
+协调者终端：`term_036fad90-6df6-4584-8bcf-4fd6bbf71284`
+Run：`run_5e8c276ada7e`
+特性分支：`relation-cards-injection` · planning baseline commit `09c8ee3`
+
+BE 线已推迟（归 `backend-backfill`），本 Run 只跑 FE 四波。
+
+---
+
+## W1
+
+| | rci-fe-now | rci-fe-picker |
+| --- | --- | --- |
+| 交付 | 第 4 段「此刻」跨页底座 | 第 5 段 多选时间点 picker |
+| agent | claude | claude |
+| task | `task_459200c4c73f` | `task_996a6cefc148` |
+| dispatch | `ctx_d29a2f2a00bd` | `ctx_9586aa0e62cb` |
+| terminal | `term_83a5ac83-91ae-40ca-8dd5-da275de7837d` | `term_06411cf9-640a-419a-8f7b-f62bcd1394c1` |
+| worktree | `31b1392b-6e03-4d83-98f0-c1b2ee830f4c::/Users/froyo/.orca/worktrees/NavelStarReload/rci-fe-now` | `…/rci-fe-picker` |
+| 分支 | `rci-fe-now`（base `relation-cards-injection` @ 09c8ee3） | `rci-fe-picker`（同） |
+| transcript | `~/.claude/projects/-Users-froyo--orca-worktrees-NavelStarReload-rci-fe-now/*.jsonl` | `…-rci-fe-picker/*.jsonl` |
+| 只准动 | `session.tsx`、`variants/VariantA.tsx`、`variants/WorldWorkbench.test.tsx` | `variants/TreePicker.tsx` 及其测试、`pickers.ts`、`variants/PickerHost.tsx` |
+
+**启动经过**：两次 `worker-start` 都在 `dispatch_input` 阶段握手失败（Orca 自动注入前导在 Claude TUI 上的已知问题），
+task 落到 `failed`，但 worktree 与终端都已建好。按恢复流程：`task-update --status ready` 复位 →
+`dispatch --return-preamble` **各取各的**前导（没有复用改 ID）→ `terminal send` 手动送入。两边都已确认接手。
+
+**第二个坑（`worker-start` 恢复流程的副作用）**：失败那次 `worker-start` 的前导其实**已经落进了终端**，只是握手没被检测到。
+所以手动送入之后，每个 worker 的终端里躺着**两份**前导，各带一个 dispatch id，而第一份的已被吊销：
+
+| worker | 残留（已吊销） | 权威 |
+| --- | --- | --- |
+| rci-fe-now | `ctx_388bdc63fb16` | `ctx_d29a2f2a00bd` |
+| rci-fe-picker | `ctx_b1eb1fed6032` | `ctx_9586aa0e62cb` |
+
+`rci-fe-picker` 先用残留那个发心跳，被 Orca 拒（`dispatch_capability_invalid`），自己改用了正确的。
+已向两边各发一条定正，写明权威的 task-id / dispatch-id。**下一波要记得：手动送前导之后先定正 ID，别等 worker 撞一次拒绝。**
+
+送入前导时追加了两条协调者约束：① 子 worker 绝对不许 `run-create` / `run-use` / `run-current`；② 心跳 20 分钟一次。
+
+---
+
+## G1 · W1 交叉评审
+
+| | rci-fe-w1-review |
+| --- | --- |
+| 交付 | 评审 W1 合并后的结果（`09c8ee3..HEAD`） |
+| agent | **pi** |
+| task | `task_c1f9ac580351` |
+| dispatch | `ctx_d7a3c4deeca3`（残留已吊销：`ctx_e0de4a02b156`） |
+| terminal | `term_dedfea4e-e9a7-4c97-8bd3-4955ea47182b` |
+| worktree | `…/rci-fe-w1-review`，base `relation-cards-injection` |
+
+这次手动送前导时**把权威 ID 直接写进了追加段**，没等 worker 撞拒绝——上一波的教训已应用。
+
+---
+
+## W1 结果
+
+| | 提交 | 文件 | 测试 |
+| --- | --- | --- | --- |
+| rci-fe-now | `6bc47ed` | session.tsx / VariantA.tsx / WorldWorkbench.test.tsx | 307 |
+| rci-fe-picker | `937f347` | pickers.ts / TreePicker.tsx / TreePicker.test.tsx / PickerHost.tsx | 322 |
+
+两条已合进特性分支（`e94b377`、`7d0d7bf`）。合并后 **typecheck ✓ / 326 tests ✓ / build ✓** —— 303 + 4 + 19，数目对得上，合并没吃掉任何测试。
+
+**W4 要用的接口**（picker 留下的）：`PickerHost` 新 request kind `moments`；纯函数 `defaultMoments(work, card, nowId) -> { selected, changingNow }` 在 `pickers.ts`，`changingNow` 直接决定要不要预填「这一刻正在转变…」。
+
+**一条留给 W4 的尾巴**：picker 不显示卡的存在区间，作者选一个该卡尚未登场的时点时没有提示。协调者判定不回头改 picker——手动加入本来就是为了故意拉进此刻不成立的卡（选将来的时点＝埋伏笔），在 picker 里警告会跟这个用途打架；「这一版是空的」该出现在清单条目上，属于 W4。
+
+---
+
+## 待办
+
+- [x] W1 两条收回、已合回特性分支
+- [x] 门 G1 **通过**，无新增问题。四条必查都是实测而非泛读：把 `nowId` 改回 `null` 后目标测试确实因收到「初始」而红；
+      混传单选/多选 props 的临时 `tsc` 确实报错；三态查看时间没有反写「此刻」；没有引入第三处折叠前沿。
+- [ ] W2：`rci-fe-buttons` + `rci-fe-patch` → G2
+- [ ] W3：`rci-fe-core`（第 6 段纯函数层）→ G3（最重要）
+- [ ] W4：`rci-fe-list`（五区 UI + 稀疏覆盖）→ G4 → 收尾
+
+每收一批 `worker_done` 之后跑一次 `orca orchestration run-current --json`，确认协调者仍绑在 `run_5e8c276ada7e`
+——这个状态被别的 agent 顶掉是静默的，Orca 不给提示。
