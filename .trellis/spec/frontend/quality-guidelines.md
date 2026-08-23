@@ -34,6 +34,32 @@ backwards — a whole-chapter span then failed to cover that chapter. The unit
 test for reversed spans caught it; hand-rolled comparisons elsewhere would not
 have been caught at all.
 
+**Never write a second implementation of the projection.** `project(work, card, timeId)`
+in `model.ts` is the only place that decides whether a tensed card is `not-yet`,
+`ended`, or `active`, and which snapshot `active` resolves to. `projectCard`
+(the id-taking form a tool will expose) is a lookup that delegates to it;
+`versionAt` is the same walk with the existence range ignored, and it is
+deliberately the one the editor uses so that setting a range wrongly cannot
+lock a card shut.
+
+Why it matters: the feature exists so that what the author sees and what the
+model receives are the same world. Two implementations of the projection make
+those two answers drift, and the drift is invisible — both look right in
+isolation. If you need projection somewhere new, call it; do not inline the
+three-way test.
+
+**Never assemble the sent wording a second time.** `contextList.ts` owns how a
+card is written out — whether it carries a moment name at all, the ordering
+words (「先前（青绫抵司）」/「此刻（结案前夜）」), the `◷` badge, and the group
+headings. Everything that needs a rendered entry calls `buildCardEntry`, and
+everything that needs the whole text calls `renderContextList`.
+
+Why it matters: the ordering words are what let a model line two cards up on
+the same moment. A second copy in the UI layer would look correct on the day it
+was written and disagree with the first one later — the same class of failure
+the feature was built to remove, reintroduced one layer up. The UI may choose
+*which* moments an entry carries; it may not choose how they are worded.
+
 ---
 
 ## Required Patterns

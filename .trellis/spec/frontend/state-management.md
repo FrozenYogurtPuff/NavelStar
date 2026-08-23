@@ -6,46 +6,91 @@
 
 ## Overview
 
-<!--
-Document your project's state management conventions here.
+All application state lives in one React context, `session.tsx`, built from
+plain `useState`. There is no store library, no server state, and nothing is
+persisted — reloading the page returns to the fixture. `SessionProvider` also
+assembles `planWork`, a `useMemo` that overlays every edited collection onto
+the fixture `Work` so the rest of the app reads one object.
 
-Questions to answer:
-- What state management solution do you use?
-- How is local vs global state decided?
-- How do you handle server state?
-- What are the patterns for derived state?
--->
+Two consequences worth stating up front:
 
-(To be filled by the team)
-
----
-
-## State Categories
-
-<!-- Local state, global state, server state, URL state -->
-
-(To be filled by the team)
+- **Anything added to `planWork` must be in its dependency array.** The
+  chronology chart and the timeline both memoize off it; a missing dependency
+  does not break rendering, it makes those two views quietly stale.
+- **A `useState` holding a list needs a ref beside it** when callbacks batch
+  several updates in one tick. `session.tsx` pairs `conceptsRef` with
+  `concepts`, `nodesRef` with `nodes`, and so on, and every setter writes both.
+  Deleting a concept and its relations in one call reads the ref, not the state.
 
 ---
 
-## When to Use Global State
+## Derived state is derived, never copied
 
-<!-- Criteria for promoting state to global -->
+**此刻 — the story time the manuscript is at — is computed from the caret and
+is read-only.** `currentStoryTime()` resolves it through five tiers;
+`session.nowTimeId` exposes the result. Nothing writes it back.
 
-(To be filled by the team)
+The world page and the timeline page each keep their *own* viewing time, and
+each is a three-state value:
+
+```
+undefined  follow 此刻
+null       初始 (before every moment)
+string     this moment, chosen deliberately
+```
+
+**Do not initialise a viewing time by copying 此刻 at mount.** It reads as
+equivalent and is not: the copy goes stale the moment the author moves the
+caret, and the top bar then reports a 此刻 that nothing else agrees with.
+`undefined` means "whatever it is right now", which stays true. Dialling back
+to 此刻 *drops* the override rather than pinning today's value.
+
+The boundary this protects: **moving the world page's viewing time must not
+change what the writing page sends to the model.** That is the entire reason
+each page has its own. There is a regression test for it; if you touch either
+page's viewing time, make sure it still fails when you wire the two together.
 
 ---
 
-## Server State
+## Sparse overrides, not whole snapshots
 
-<!-- How server data is cached and synchronized -->
+The context list is rebuilt from scratch on every render by
+`buildContextList(work, focus, now)`. What the session stores is only the
+author's *departures* from it:
 
-(To be filled by the team)
+```ts
+contextOverrides: Record<string, ContextOverride>   // override[id] ?? default
+contextAdditions: …                                 // cards the author pinned in
+```
+
+**Never store the assembled list.** The two designs behave identically while
+the caret sits still, and diverge the moment it moves — which is the only
+moment that matters. A stored list keeps showing the world as it was at the
+old position; a sparse override lets every item the author did *not* touch
+follow the caret, while the ones they did touch stay put.
+
+That property is why an author can write forward and watch a card light up on
+its own. It is the point of the whole feature, and it is invisible in any
+static test.
+
+**Test it by moving the caret.** A test that only asserts the list looks right
+at one position passes under both designs. The discriminating test is: change
+one item → move the caret so the defaults change → assert the untouched items
+followed and the changed one did not.
+
+Item ids therefore have to be stable across rebuilds — `card:<cardId>`,
+`text:<chapterId>`, `plan:<nodeId>`, and so on. An id derived from list
+position would silently reattach an override to a different item.
 
 ---
 
 ## Common Mistakes
 
-<!-- State management mistakes your team has made -->
-
-(To be filled by the team)
+- **Copying a derived value into state "for convenience."** See 此刻 above. If
+  it is computable, compute it.
+- **Storing the output of an assembler instead of the input to it.** See sparse
+  overrides above.
+- **Adding to `planWork` without adding to its dependency array.** Nothing
+  breaks loudly; two other pages just stop updating.
+- **Updating a list from a callback without the paired ref.** Two updates in
+  one tick and the second reads a stale closure.

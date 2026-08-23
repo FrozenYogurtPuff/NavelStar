@@ -86,14 +86,14 @@
 - [x] `buildContextList(work, 焦点, 此刻)` —— **纯函数**，不读组件状态　←（`contextList.ts`；评审实测：插一个 `Date.now()` 进去，纯函数测试就红）
 - [x] `projectCard(cardId, 此刻)` —— 独立单元　←（`model.ts`，查找 + 转调 `project()`，没有第二份投影语义；`not-yet` / `ended` 刻意不带 `text`——agent 查一个还没出场的人，该得到「还没出场」，不是他将来的样子）
       （这两条是 `08-21-agent-context-retrieval` 的前置接口，形状不要走样）
-- [ ] 五区渲染：当前选区 / 计划 / 关联正文 / 关联设定与关系 / 关联资料
-- [ ] 每区「＋ 加入其他…」；每项可写一句说明；手动项带图钉、排在自动项之后
-- [ ] 顶部「重置」；手动项 ✕；改过版本的自动项 ⟲
-- [ ] 勾选与版本选择存**稀疏覆盖**（`override[id] ?? 默认值`），不是整份快照
-- [ ] 关联正文按章补足预算，每章一条带字数　←（**算法 W3 已完成**，`EntryDetail.kind = "chapter"` 带字数；剩渲染）
+- [x] 五区渲染：当前选区 / 计划 / 关联正文 / 关联设定与关系 / 关联资料　←（顺序即送出顺序，评审逐段对过 `renderContextList`）
+- [x] 每区「＋ 加入其他…」；每项可写一句说明；手动项带图钉、排在自动项之后
+- [x] 顶部「重置」；手动项 ✕；改过版本的自动项 ⟲
+- [x] 勾选与版本选择存**稀疏覆盖**（`override[id] ?? 默认值`），不是整份快照　←（`session.tsx` 的 `contextOverrides` / `contextAdditions` + 纯函数 `applyContextOverrides`；判别性测试：改一项→移光标→未改的跟着变、改过的保持覆盖且顺序词重算）
+- [x] 关联正文按章补足预算，每章一条带字数
 - [x] 送出文本：单版本不带时间点名；多版本写「先前（X）…… 此刻（Y）……」；计划节点标注为安排　←（`renderContextList`，只依赖 list 不依赖 `work`；「（截至：」有专门测试守住，评审实测能红）
-- [ ] 版本标签写作「◷ 时间点名」　←（**badge 字符串 W3 已算好**，多版本用「+」连；剩渲染）
-- [ ] 「＋ 加入大纲」占位（等 `08-21-volume-chapter-outline`）
+- [x] 版本标签写作「◷ 时间点名」　←（点它跳到世界观页那张卡的那一刻）
+- [x] 「＋ 加入大纲」占位（等 `08-21-volume-chapter-outline`）　←（显示为不可用而非隐藏；`available=false` 的项无论勾没勾都不进送出文本）
 
 **验收**：把光标移到第八章，清单里沈砚是「◷ 青绫抵司」那一版；手动加入那条怀疑关系并选前后两版，预览里出现「先前（青绫抵司）…… 此刻（结案前夜）……」。
 
@@ -150,6 +150,45 @@ orca orchestration worker-start --task <task_id> --worktree new-child \
 - 任务书里要写清**只准动哪些文件**（见下表），同一波内文件不重叠是并行安全的唯一保证。
 - worker 有问题走 `orca orchestration ask` 阻塞提问，不要让它把问题写进文件然后停下。
 
+### worktree 命名规范
+
+规范全文在主 checkout 的 `docs/conventions/worktree-naming.md`。要点：
+
+**分控自己**用完整特性名不缩写（本 worktree `relation-cards-injection` 已合规）。
+
+**派生的实现 / 评审 worktree**，顺序固定不可调换：
+
+```
+<initials>-<fe|be>[-w<N>][-<slug>][-r<N>][-review]
+```
+
+| 段 | 说明 |
+| --- | --- |
+| `<initials>` | 特性名各段首字母。`relation-cards-injection` → `rci` |
+| `<fe\|be>` | **必填，紧跟首字母**。前端 `fe` / 后端 `be`——它同时决定实现用哪个 agent |
+| `w<N>` | 期数。只有一期时省略，多期从 `w1` 起 |
+| `<slug>` | 该期做什么，kebab-case，两三个词 |
+| `r<N>` | 轮数。**第一轮省略**，返修后从 `r2` 起 |
+| `review` | 评审 worktree 加在最后 |
+
+```
+tmc-fe-now                       前端，无期号
+tmc-be-w1                        后端，第一期
+tmc-fe-w2-time-picker            前端，第二期，时间选取
+tmc-fe-w2-time-picker-review     首次评审
+tmc-fe-w2-time-picker-r2-review  第二轮评审
+```
+
+配套三条：
+
+- **worktree 名 = 分支名**，不要另起分支名。
+- **base 永远是本特性分支**，`worker-start` 显式带 `--base-branch relation-cards-injection`。
+- **display name 与 worktree 名一致**，不要另起中文显示名——中文名在 CLI 选择器里不好用。
+
+> **本任务已经在跑的不改名。**改名要连分支与 dispatch 一起动，代价大于收益。
+> W1–W4 建于规范之前，缺 `w<N>` 段（`rci-fe-now` 本该是 `rci-fe-w1-now`，`rci-fe-core` 本该是 `rci-fe-w3-core`，
+> 依此类推）。**从 G4 起新开的一律照规范**，例如 `rci-fe-w4-list-review`。
+
 ### 波次
 
 | 波 | 子 worktree | agent | 只准动 | 交付 |
@@ -186,9 +225,9 @@ orca orchestration worker-start --task <task_id> --worktree new-child \
 
 ## 收尾
 
-- [ ] `.trellis/spec/frontend/` 记录本次学到的东西　←（已写入一条：两处折叠前沿实现必须同步改。其余等各波做完再补）
-- [ ] `npm run typecheck` / `npm run test:run` / `npm run build`
-- [ ] 浏览器回归：主 fixture 与 `?fixture=stress` 各走一遍
+- [x] `.trellis/spec/frontend/` 记录本次学到的东西　←（三处：`component-guidelines.md` 两处折叠前沿必须同步改；`state-management.md` 填了「派生值不复制」的三态查看时间与「稀疏覆盖不是整份快照」含判别性测试的写法；`quality-guidelines.md` 加了两条禁令——投影语义只有一份、送出措辞只有一处）
+- [x] `npm run typecheck` / `npm run test:run` / `npm run build`　←（432 项全过）
+- [x] 浏览器回归：主 fixture 与 `?fixture=stress` 各走一遍　←（见 `research/browser-regression.md`）
 - [ ] 特性分支合回 `main`
 - [ ] 提交、归档、记 journal
 

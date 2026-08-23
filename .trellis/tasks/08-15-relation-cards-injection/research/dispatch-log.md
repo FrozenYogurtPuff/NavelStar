@@ -161,6 +161,75 @@ renderContextList(list) -> string                      // 只依赖 list，不�
 
 ---
 
+## W4（末波）
+
+| | rci-fe-list |
+| --- | --- |
+| 交付 | 第 6 段其余：五区 UI、稀疏覆盖、重置/✕/⟲、加入设定走多选 picker、版本标签跳转、预览送出文本 |
+| agent | claude |
+| task | `task_33b4de44feb1` |
+| dispatch | `ctx_308fabb5614e` |
+| terminal | `term_1b4eb44e-5335-4525-b0a3-f7e05b66aa47` |
+| worktree | `…/rci-fe-list`，base `relation-cards-injection` @ `09f2e40` |
+| 只准动 | `VariantAWrite.tsx`、`session.tsx`、`types.ts` + 对应测试 |
+
+**给它的红线**：改某张卡取哪几刻时调 `buildCardEntry` 重建，**不要自己拼顺序词**——送出措辞只有 `contextList.ts` 一处实现，
+另拼一份就有了两份会分叉的措辞，正是本任务要解决的问题的翻版。
+
+**指定的一条关键测试**：改一项 → 移动光标使默认清单变化 → 未被改过的项跟着变、被改过的项保持覆盖。
+这是「稀疏覆盖 vs 整份快照」的判别性测试。
+
+---
+
+## 命名规范（2026-08-24 起）
+
+`<initials>-<fe|be>[-w<N>][-<slug>][-r<N>][-review]`，顺序固定。全文见 `implement.md` 派发一节，
+规范原文在主 checkout 的 `docs/conventions/worktree-naming.md`。
+
+**W1–W4 建于规范之前，不改名**（改名要连分支与 dispatch 一起动）。它们缺 `w<N>` 段：
+
+| 现名 | 按规范本该叫 |
+| --- | --- |
+| `rci-fe-now` / `rci-fe-picker` | `rci-fe-w1-now` / `rci-fe-w1-picker` |
+| `rci-fe-buttons` / `rci-fe-patch` | `rci-fe-w2-buttons` / `rci-fe-w2-patch` |
+| `rci-fe-core` | `rci-fe-w3-core` |
+| `rci-fe-list` | `rci-fe-w4-list` |
+| `rci-fe-w1-review` / `w2` / `w3` | 缺 `<slug>` 段 |
+
+**从 G4 起新开的一律照规范**，下一个是 `rci-fe-w4-list-review`。
+
+---
+
+## W4 结果 + G4（末门）
+
+`rci-fe-list` 交付 `fdb8d72`，已合入。**typecheck ✓ / 432 tests ✓ / build ✓**（405 + 27）。
+
+右栏「正在参考」整栏重建：五区、每区「＋加入其他…」+ 一句说明、手动项带图钉排后、重置/✕/⟲、
+「＋加入设定」走 W1 的多选时点 picker（变化卡默认前后两版并预填「这一刻正在转变…」）、
+「＋加入大纲」占位不可用、`◷` 标签点击跳世界观页那一刻、预览按钮接上 `renderContextList`。
+
+稀疏覆盖落在 `session.tsx` 的 `contextOverrides` / `contextAdditions` + 导出纯函数 `applyContextOverrides`。
+**红线守住了**：改版本一律回调 `buildCardEntry`，没有自拼顺序词。
+
+**中途一次断线**：00:43 撞 `API Error: Connection lost mid-response`，空停约半小时。
+协调者先读产出（1380 行、覆盖已建好、三个接口都接对）判定是断线而非做错，发一条催醒消息让它从断点继续，
+没有重启也没有接管——重启会白扔掉那些活。**这条比额度限制更值得记：断线的 worker 看起来和卡住的一样，
+但处理方式相反。判据是去看它的工作区有没有产出。**
+
+| | rci-fe-w4-list-review |
+| --- | --- |
+| agent | **pi** |
+| task | `task_007c62a700d4` |
+| dispatch | `ctx_4c0a53075dc2` |
+| terminal | `term_1ebe848b-1217-4f73-9a66-6feb69119ce3` |
+
+**首个按新命名规范建的 worktree**（`<initials>-<fe|be>-w<N>-<slug>-review`）。
+
+**一条遗留**：`ContextItem` 与 `work.context`（旧扁平原型清单）保留未用——退役要碰 `model.ts` 的 `contextTone`
+与 `fixture.ts` 的 `kindLabel`，不在 W4 的文件清单内。已让 G4 判断是收尾清掉还是现在处理。
+
+---
+
 ## 待办
 
 - [x] W1 两条收回、已合回特性分支
@@ -175,7 +244,19 @@ renderContextList(list) -> string                      // 只依赖 list，不�
 - [x] 门 G3 **通过**，无客观错误。破坏性实验两条都成立：插入 `Date.now()` 使纯函数测试变红；
       还原「（截至：X）」前缀使守它的那条测试变红。纯函数性、深拷贝下的缓存隔离、稳定 id、
       投影复用、送出措辞、以及第八章／结案前夜那个场景均已实测核对。
-- [ ] W4：`rci-fe-list`（五区 UI + 稀疏覆盖）→ G4 → 收尾
+- [x] W4 已收回合并
+- [x] 门 G4 **通过**，无客观问题。稀疏覆盖确为按 id 合并、五区顺序与 `renderContextList` 一致、顺序词与 `◷` badge 统一经 `buildCardEntry` 生成。`ContextItem` / `work.context` 判为可接受收尾遗留。
+- [x] 收尾 · spec 沉淀（3 个文件，见下）
+- [x] 收尾 · 浏览器回归（`research/browser-regression.md`）
+- [ ] 收尾 · 归档、记 journal、特性分支合回 `main`
+
+### spec 沉淀落点
+
+| 文件 | 写了什么 |
+| --- | --- |
+| `component-guidelines.md` | 两处折叠前沿实现必须同步改（D3） |
+| `state-management.md`（原为空模板） | 派生值不复制——「此刻」只读 + 各页三态查看时间；稀疏覆盖不是整份快照，含判别性测试的写法 |
+| `quality-guidelines.md` | 两条禁令：投影语义只有一份；送出措辞只有一处 |
 
 每收一批 `worker_done` 之后跑一次 `orca orchestration run-current --json`，确认协调者仍绑在 `run_5e8c276ada7e`
 ——这个状态被别的 agent 顶掉是静默的，Orca 不给提示。
