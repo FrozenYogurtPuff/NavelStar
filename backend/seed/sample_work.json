@@ -1,0 +1,499 @@
+{
+  "title": "巡夜录",
+  "volumes": [
+    {
+      "id": "v1",
+      "position": 0,
+      "title": "卷一 · 青绫"
+    },
+    {
+      "id": "v2",
+      "position": 1,
+      "title": "卷二 · 未名"
+    }
+  ],
+  "chapters": [
+    {
+      "id": "c1",
+      "volumeId": "v1",
+      "position": 0,
+      "title": "第一章 入司",
+      "text": "沈砚入司的那个晚上没有月亮。",
+      "timePointId": "t1",
+      "beats": [
+        {
+          "id": "b1",
+          "position": 0,
+          "title": "夜试",
+          "range": {
+            "start": 0,
+            "end": 14
+          },
+          "color": "#5b8def",
+          "tailFollowing": false
+        },
+        {
+          "id": "b2",
+          "position": 1,
+          "title": "名册",
+          "range": null,
+          "color": "#3cb371",
+          "tailFollowing": true
+        }
+      ]
+    },
+    {
+      "id": "c2",
+      "volumeId": "v1",
+      "position": 1,
+      "title": "第二章 名册",
+      "text": "名册上第三十七行被墨点过。",
+      "timePointId": "t2",
+      "beats": [
+        {
+          "id": "b3",
+          "position": 0,
+          "title": "旧档",
+          "range": {
+            "start": 0,
+            "end": 13
+          },
+          "color": "#5b8def",
+          "tailFollowing": true
+        }
+      ]
+    },
+    {
+      "id": "c3",
+      "volumeId": "v1",
+      "position": 2,
+      "title": "第三章 青绫纸",
+      "text": "雨落到第三更才停。沈砚站在巡夜司廊下，手里那封未拆的信已经被潮气浸透一角。\n\n信是用旧年的青绫纸封的。这种纸只在北衙内库里有，外面仿得再像，浆色也对不上。他本不该认得，可三年前他在北衙抄档时摸过同样的一批。\n\n「大人。」值夜的伍长把灯笼又举高了一寸，「南市方向有火光。按旧例，该报火班，不该报我们。」\n\n「报。」沈砚把信收进袖里，「先报火班，再报我。」\n\n伍长应声下去。廊下只剩雨后的滴水和远处隐约的铜铃声。沈砚没有立刻回值房。他在想那张纸——以及纸背后那个人为什么此刻才肯让他看见。\n\n巡夜司不查文官私信。这是北衙与南衙心照不宣的界限。越过这条线，不是立功，是把脖子伸进别人的刀把里。\n\n可火光已经亮了。",
+      "timePointId": "t3",
+      "beats": [
+        {
+          "id": "b4",
+          "position": 0,
+          "title": "雨停",
+          "range": {
+            "start": 0,
+            "end": 37
+          },
+          "color": "#5b8def",
+          "tailFollowing": false
+        },
+        {
+          "id": "b5",
+          "position": 1,
+          "title": "未拆的信",
+          "range": {
+            "start": 39,
+            "end": 103
+          },
+          "color": "#3cb371",
+          "tailFollowing": false
+        },
+        {
+          "id": "b6",
+          "position": 2,
+          "title": "南市火光",
+          "range": {
+            "start": 105,
+            "end": 242
+          },
+          "color": "#d49a18",
+          "tailFollowing": true
+        }
+      ]
+    },
+    {
+      "id": "c4",
+      "volumeId": "v1",
+      "position": 3,
+      "title": "第四章 南市",
+      "text": "",
+      "timePointId": null,
+      "beats": []
+    },
+    {
+      "id": "c5",
+      "volumeId": "v1",
+      "position": 4,
+      "title": "第五章 火班",
+      "text": "",
+      "timePointId": null,
+      "beats": []
+    },
+    {
+      "id": "c6",
+      "volumeId": "v1",
+      "position": 5,
+      "title": "第六章 对质",
+      "text": "",
+      "timePointId": null,
+      "beats": []
+    },
+    {
+      "id": "c7",
+      "volumeId": "v2",
+      "position": 0,
+      "title": "第七章 旧档重启",
+      "text": "",
+      "timePointId": null,
+      "beats": []
+    },
+    {
+      "id": "c8",
+      "volumeId": "v2",
+      "position": 1,
+      "title": "第八章 认纸",
+      "text": "",
+      "timePointId": null,
+      "beats": []
+    }
+  ],
+  "timeNodes": [
+    {
+      "id": "sf1",
+      "parentId": null,
+      "position": 0,
+      "kind": "folder",
+      "title": "入司之前",
+      "description": "沈砚还不在巡夜司的那些年。"
+    },
+    {
+      "id": "t0",
+      "parentId": "sf1",
+      "position": 0,
+      "kind": "point",
+      "title": "三年前",
+      "description": "北衙抄档。此时沈砚还不在巡夜司。"
+    },
+    {
+      "id": "sf2",
+      "parentId": null,
+      "position": 1,
+      "kind": "folder",
+      "title": "卷一 · 青绫",
+      "description": "从入司到结案前夜。"
+    },
+    {
+      "id": "t1",
+      "parentId": "sf2",
+      "position": 0,
+      "kind": "point",
+      "title": "入司夜",
+      "description": "沈砚第一次值夜。世界按旧例运转。"
+    },
+    {
+      "id": "t2",
+      "parentId": "sf2",
+      "position": 1,
+      "kind": "point",
+      "title": "名册被点",
+      "description": "他看见被墨点过的第三十七行，尚不知其人。"
+    },
+    {
+      "id": "sf3",
+      "parentId": "sf2",
+      "position": 2,
+      "kind": "folder",
+      "title": "青绫案发",
+      "description": "界限被试探之后的三个时刻。"
+    },
+    {
+      "id": "t3",
+      "parentId": "sf3",
+      "position": 0,
+      "kind": "point",
+      "title": "青绫抵司",
+      "description": "北衙旧纸出现在他手里。界限被第一次试探。"
+    },
+    {
+      "id": "t4",
+      "parentId": "sf3",
+      "position": 1,
+      "kind": "point",
+      "title": "南市火后",
+      "description": "火不是意外。信与火指向同一处。"
+    },
+    {
+      "id": "t5",
+      "parentId": "sf3",
+      "position": 2,
+      "kind": "point",
+      "title": "结案前夜",
+      "description": "该问的都问过了，只剩谁先开口。"
+    },
+    {
+      "id": "sf4",
+      "parentId": null,
+      "position": 2,
+      "kind": "folder",
+      "title": "卷二 · 未名",
+      "description": "还没想好。"
+    }
+  ],
+  "lines": [
+    {
+      "id": "l1",
+      "position": 0,
+      "title": "主线",
+      "color": "#b45309"
+    },
+    {
+      "id": "l2",
+      "position": 1,
+      "title": "北衙旧案",
+      "color": "#0f766e"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "n1",
+      "lineId": "l1",
+      "parentId": null,
+      "position": 0,
+      "title": "沈砚入巡夜司",
+      "body": "以夜试入职，不提北衙旧事。",
+      "timePointId": "t1",
+      "textRefs": [
+        {
+          "id": "ref-n1-1",
+          "position": 0,
+          "from": {
+            "chapterId": "c1",
+            "beatId": null
+          },
+          "to": {
+            "chapterId": "c1",
+            "beatId": null
+          },
+          "timePointId": null
+        }
+      ]
+    },
+    {
+      "id": "n2",
+      "lineId": "l1",
+      "parentId": "n1",
+      "position": 0,
+      "title": "名册第三十七行",
+      "body": "让读者先看见墨点，不解释是谁。这一段本身要写足，不只是一个分组。",
+      "timePointId": "t2",
+      "textRefs": [
+        {
+          "id": "ref-n2-1",
+          "position": 0,
+          "from": {
+            "chapterId": "c2",
+            "beatId": null
+          },
+          "to": {
+            "chapterId": "c2",
+            "beatId": null
+          },
+          "timePointId": null
+        }
+      ]
+    },
+    {
+      "id": "n7",
+      "lineId": "l1",
+      "parentId": "n2",
+      "position": 0,
+      "title": "墨点是谁点的",
+      "body": "第三层：只留下痕迹，不给出手的人。",
+      "timePointId": null,
+      "textRefs": [
+        {
+          "id": "ref-n7-1",
+          "position": 0,
+          "from": {
+            "chapterId": "c2",
+            "beatId": "b3"
+          },
+          "to": {
+            "chapterId": "c2",
+            "beatId": "b3"
+          },
+          "timePointId": null
+        }
+      ]
+    },
+    {
+      "id": "n3",
+      "lineId": "l1",
+      "parentId": null,
+      "position": 1,
+      "title": "青绫私信",
+      "body": "信只露纸，不露字。沈砚因纸识人。",
+      "timePointId": "t3",
+      "textRefs": [
+        {
+          "id": "ref-n3-1",
+          "position": 0,
+          "from": {
+            "chapterId": "c3",
+            "beatId": null
+          },
+          "to": {
+            "chapterId": "c3",
+            "beatId": null
+          },
+          "timePointId": null
+        }
+      ]
+    },
+    {
+      "id": "n4",
+      "lineId": "l1",
+      "parentId": "n3",
+      "position": 0,
+      "title": "南市放火",
+      "body": "火班先到，巡夜司后到。沈砚必须越界。",
+      "timePointId": "t4",
+      "textRefs": [
+        {
+          "id": "ref-n4-1",
+          "position": 0,
+          "from": {
+            "chapterId": "c4",
+            "beatId": null
+          },
+          "to": {
+            "chapterId": "c4",
+            "beatId": null
+          },
+          "timePointId": null
+        }
+      ]
+    },
+    {
+      "id": "n6",
+      "lineId": "l1",
+      "parentId": null,
+      "position": 2,
+      "title": "当众揭穿",
+      "body": "还没写到。放在结案前夜之后。",
+      "timePointId": "t5",
+      "textRefs": []
+    },
+    {
+      "id": "n5",
+      "lineId": "l2",
+      "parentId": null,
+      "position": 0,
+      "title": "北衙抄档旧事",
+      "body": "三年前他不该摸到那批青绫纸。",
+      "timePointId": "t0",
+      "textRefs": [
+        {
+          "id": "ref-n5-1",
+          "position": 0,
+          "from": {
+            "chapterId": "c3",
+            "beatId": "b5"
+          },
+          "to": {
+            "chapterId": "c3",
+            "beatId": "b5"
+          },
+          "timePointId": "t0"
+        }
+      ]
+    },
+    {
+      "id": "n8",
+      "lineId": "l2",
+      "parentId": null,
+      "position": 1,
+      "title": "核心诡计 · 青绫辨伪",
+      "body": "同一手法要用五次，读者第五次才该看懂。",
+      "timePointId": "t5",
+      "textRefs": [
+        {
+          "id": "ref-n8-1",
+          "position": 0,
+          "from": {
+            "chapterId": "c1",
+            "beatId": "b2"
+          },
+          "to": {
+            "chapterId": "c1",
+            "beatId": "b2"
+          },
+          "timePointId": "t1"
+        },
+        {
+          "id": "ref-n8-2",
+          "position": 1,
+          "from": {
+            "chapterId": "c2",
+            "beatId": "b3"
+          },
+          "to": {
+            "chapterId": "c2",
+            "beatId": "b3"
+          },
+          "timePointId": "t2"
+        },
+        {
+          "id": "ref-n8-3",
+          "position": 2,
+          "from": {
+            "chapterId": "c3",
+            "beatId": null
+          },
+          "to": {
+            "chapterId": "c4",
+            "beatId": null
+          },
+          "timePointId": "t3"
+        },
+        {
+          "id": "ref-n8-4",
+          "position": 3,
+          "from": {
+            "chapterId": "c6",
+            "beatId": null
+          },
+          "to": {
+            "chapterId": "c6",
+            "beatId": null
+          },
+          "timePointId": "t4"
+        },
+        {
+          "id": "ref-n8-5",
+          "position": 4,
+          "from": {
+            "chapterId": "c8",
+            "beatId": null
+          },
+          "to": {
+            "chapterId": "c8",
+            "beatId": null
+          },
+          "timePointId": null
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "id": "m1",
+      "position": 0,
+      "title": "唐代巡夜职掌摘录",
+      "useWhen": "写值夜程序、报火旧例",
+      "body": "夜漏尽，街使巡行。火起则先告左右巡，再告金吾。文官私第，非诏不得入。"
+    },
+    {
+      "id": "m2",
+      "position": 1,
+      "title": "青绫与笺纸笔记",
+      "useWhen": "写纸色、封缄、辨伪",
+      "body": "青绫纸多用于内库档册与密笺。浆色偏青灰，潮后更显。市面仿纸偏白，易辨。"
+    }
+  ]
+}

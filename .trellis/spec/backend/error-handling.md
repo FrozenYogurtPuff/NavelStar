@@ -1,51 +1,32 @@
 # Error Handling
 
-> How errors are handled in this project.
+## The error types
 
----
+[`backend/storage.py`](../../../backend/storage.py) raises domain errors; [`backend/app.py`](../../../backend/app.py) is the only place that turns them into HTTP.
 
-## Overview
+| Raised | Meaning | Status | Body |
+|---|---|---|---|
+| `PackageNotFoundError` | Nothing to open at that path | 404 | `{"error":"package_not_found","detail":…}` |
+| `FutureSchemaError` | The package was written by a newer build | 409 | `{"error":"unsupported_schema","detail":…}` |
+| `PackageError` (other) | Bad suffix, missing work record, missing migration | 422 | `{"error":"invalid_package","detail":…}` |
+| — | No package path given at all | 400 | FastAPI's `detail` |
 
-<!--
-Document your project's error handling conventions here.
+`PackageNotFoundError` subclasses `PackageError`, and Starlette resolves handlers along the MRO, so the most specific handler wins. Register a new error's handler in `create_app` next to these; never let a raw `sqlite3` exception or a traceback reach the browser. Add a safe domain error instead.
 
-Questions to answer:
-- What error types do you define?
-- How are errors propagated?
-- How are errors logged?
-- How are errors returned to clients?
--->
+`404` and `422` are deliberately different answers: "there is no package here" is a mistyped path, and the backend must not create one to make the error go away (see database-guidelines). "This is not a usable package" is a package that exists and is wrong.
 
-(To be filled by the team)
+### Why `FutureSchemaError` stays 409
 
----
+The client cannot fix this by changing the request, which argues against 4xx generally; but the failure is not a server fault either, which rules out 5xx. RFC 9110 §15.5.10 defines 409 as a conflict with the state of the target resource — the target resource is the package, and its `schema_version` genuinely conflicts with what this build can serve. The browser branches on `error: "unsupported_schema"`, not on the number, so the code carries no behaviour of its own. Changing it now would invalidate the handoff already given to `08-15` and any front-end work in flight, for no gain. Keep 409.
 
-## Error Types
+## No manuscript, no keys, in any error
 
-<!-- Custom error classes/types -->
+`08-14-first-version-scope/prd.md:300`. This is held structurally, not by good intentions:
 
-(To be filled by the team)
+1. Handlers interpolate only `str(exc)` from the domain errors above, and those messages are fixed strings plus schema *numbers* — no row, no field value, no request body.
+2. `load_work` never constructs an error out of loaded data; the failure cases are decided before any content is read.
+3. `create_package` deletes a package it failed to write, so a partially seeded book cannot be re-read into a later error message.
 
----
+`backend/tests/test_no_content_leaks.py` makes it executable: it pulls every chapter paragraph, material body and plan-node body out of the seeded work and asserts none of them appear in the 404 response, the 409 response, a failed-seed exception, or the captured log — while separately asserting the 200 response *does* carry the manuscript, so the test cannot pass by the work being empty. Add a case there whenever you add a handler.
 
-## Error Handling Patterns
-
-<!-- Try-catch patterns, error propagation -->
-
-(To be filled by the team)
-
----
-
-## API Error Responses
-
-<!-- Standard error response format -->
-
-(To be filled by the team)
-
----
-
-## Common Mistakes
-
-<!-- Error handling mistakes your team has made -->
-
-(To be filled by the team)
+The app performs no telemetry and no crash reporting: a failure is answered to the caller and stays on the machine.

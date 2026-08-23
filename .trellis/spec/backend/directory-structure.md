@@ -1,54 +1,45 @@
 # Directory Structure
 
-> How backend code is organized in this project.
+## Actual layout
 
----
-
-## Overview
-
-<!--
-Document your project's backend directory structure here.
-
-Questions to answer:
-- How are modules/packages organized?
-- Where does business logic live?
-- Where are API endpoints defined?
-- How are utilities and helpers organized?
--->
-
-(To be filled by the team)
-
----
-
-## Directory Layout
-
-```
-<!-- Replace with your actual structure -->
-src/
-├── ...
-└── ...
+```text
+backend/
+├── app.py           # FastAPI factory, GET /work, error handlers, CLI entry point
+├── storage.py       # package paths, connection, migrations, section loaders
+├── aggregate.py     # AggregateAssembler and CascadeRegistry — the two extension points
+├── timeline.py      # delete-a-time-node use case; the real caller of cascade_registry
+├── __main__.py      # python -m backend
+├── pyproject.toml   # pytest, ruff, mypy configuration
+├── requirements.txt
+├── seed/
+│   └── sample_work.json   # 《巡夜录》, mirroring frontend/src/fixture.ts
+└── tests/
+    ├── conftest.py             # `seeded` package fixture, types.ts parsing
+    ├── test_seed.py            # the sample work is real content
+    ├── test_package.py         # open vs create, copying, derived/
+    ├── test_schema.py          # position constraints, migrations
+    ├── test_contract.py        # GET /work against frontend/src/types.ts
+    ├── test_aggregate.py       # assembler and cascade, through the real paths
+    └── test_no_content_leaks.py
 ```
 
----
+## Where code goes
 
-## Module Organization
+- HTTP translation stays in `backend/app.py`: routes, status codes, error handlers. No SQL.
+- SQLite access and DTO assembly stay in `backend/storage.py`.
+- A use case that changes several tables at once gets its own module, like `backend/timeline.py`. Routes call it; it owns the transaction.
+- A new entity contributes to `GET /work` by registering a loader on [`aggregate_assembler`](../../../backend/aggregate.py). Never edit `load_work` to add a section — it only assembles.
+- Cleanup that must happen when a time point disappears registers a callable on [`cascade_registry`](../../../backend/aggregate.py). Registration lives next to the actions, at module import (see the loop at the top of `backend/timeline.py`), so importing the module is what installs them.
+- Tests live in `backend/tests/` and assert contracts. `backend/tests/__init__.py` makes them a package so `from .conftest import ...` works.
 
-<!-- How should new features/modules be organized? -->
+Python files and functions are snake_case. JSON keys stay camelCase because they are read directly by `frontend/src/types.ts`.
 
-(To be filled by the team)
+## Runtime
 
----
+`create_app(default_package)` holds the default package as **runtime app state**, not a module-level constant, and `GET /work?package=/path/书.navelstar` selects another package per request (design 2.1). Storage functions always take the package path as an argument. `backend/tests/test_package.py::test_the_open_package_is_a_runtime_argument_not_a_global` holds this.
 
-## Naming Conventions
-
-<!-- File and folder naming rules -->
-
-(To be filled by the team)
-
----
-
-## Examples
-
-<!-- Link to well-organized modules as examples -->
-
-(To be filled by the team)
+```bash
+python3 -m backend path/to/作品.navelstar --port 8000
+curl -s http://127.0.0.1:8000/work
+curl -s http://127.0.0.1:8000/openapi.json    # source for frontend/src/api/schema.ts
+```

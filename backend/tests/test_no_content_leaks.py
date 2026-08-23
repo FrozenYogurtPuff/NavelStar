@@ -1,0 +1,104 @@
+"""Errors and logs must never carry the manuscript or a key.
+
+`08-14-first-version-scope/prd.md:300` 「日志与错误信息不得写出作品正文或密钥」. A guideline that says "do not log the
+manuscript" is worth nothing on its own; these tests are how the rule is held.
+"""
+from __future__ import annotations
+
+import logging
+import sqlite3
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.app import create_app
+from backend.storage import (
+    CURRENT_SCHEMA_VERSION,
+    create_package,
+    sample_seed,
+    seed_package,
+)
+
+BACKEND = Path(__file__).resolve().parents[1]
+
+
+def _secret_fragments() -> list[str]:
+    """Distinctive strings from the work that must never appear in an error."""
+    seed = sample_seed()
+    fragments = [seed["title"]]
+    for chapter in seed["chapters"]:
+        fragments.extend(part for part in chapter["text"].split("\n") if len(part) > 8)
+    fragments.extend(material["body"] for material in seed["materials"])
+    fragments.extend(node["body"] for node in seed["nodes"])
+    return [fragment for fragment in fragments if fragment]
+
+
+def _assert_clean(text: str, fragments: list[str]) -> None:
+    for fragment in fragments:
+        assert fragment not in text, f"leaked author content: {fragment[:16]}…"
+
+
+def test_a_mistyped_path_leaks_nothing(tmp_path: Path, caplog) -> None:
+    fragments = _secret_fragments()
+    caplog.set_level(logging.DEBUG)
+    client = TestClient(create_app(), raise_server_exceptions=False)
+    response = client.get("/work", params={"package": str(tmp_path / "巡夜彔.navelstar")})
+    assert response.status_code == 404
+    _assert_clean(response.text, fragments)
+    _assert_clean(caplog.text, fragments)
+
+
+def test_a_future_schema_rejection_leaks_nothing(seeded: Path, caplog) -> None:
+    fragments = _secret_fragments()
+    conn = sqlite3.connect(seeded / "work.sqlite3")
+    conn.execute("UPDATE work SET schema_version=?", (CURRENT_SCHEMA_VERSION + 1,))
+    conn.commit()
+    conn.close()
+
+    caplog.set_level(logging.DEBUG)
+    response = TestClient(create_app(seeded), raise_server_exceptions=False).get("/work")
+    assert response.status_code == 409
+    # The detail may name version numbers and nothing else.
+    _assert_clean(response.text, fragments)
+    _assert_clean(caplog.text, fragments)
+
+
+def test_a_failed_seed_leaks_nothing(tmp_path: Path, caplog) -> None:
+    fragments = _secret_fragments()
+    bad = sample_seed()
+    bad["materials"].append(dict(bad["materials"][0]))  # duplicate primary key
+
+    caplog.set_level(logging.DEBUG)
+    with pytest.raises(sqlite3.IntegrityError) as raised:
+        create_package(tmp_path / "broken.navelstar", bad)
+    _assert_clean(str(raised.value), fragments)
+    _assert_clean(caplog.text, fragments)
+
+
+def test_a_healthy_read_is_the_only_place_the_manuscript_appears(seeded: Path, caplog) -> None:
+    caplog.set_level(logging.DEBUG)
+    response = TestClient(create_app(seeded)).get("/work")
+    assert response.status_code == 200
+    assert "青绫纸封的" in response.text, "the read path does serve the manuscript"
+    _assert_clean(caplog.text, _secret_fragments())
+
+
+def test_no_module_logs_a_body_and_no_remote_sink_exists() -> None:
+    """The enforcement `logging-guidelines.md` claims, made executable."""
+    sources = "\n".join(
+        path.read_text(encoding="utf-8") for path in sorted(BACKEND.glob("*.py"))
+    )
+    for forbidden in ("request.body", "response.body", "sentry", "telemetry", "logging.basicConfig"):
+        assert forbidden not in sources, f"{forbidden} appeared in backend/*.py"
+
+    requirements = (BACKEND / "requirements.txt").read_text(encoding="utf-8").lower()
+    for package in ("sentry", "opentelemetry", "datadog", "posthog", "segment"):
+        assert package not in requirements, f"{package} is a remote sink"
+
+
+def test_seed_package_is_a_thin_wrapper_over_create(tmp_path: Path) -> None:
+    package = tmp_path / "wrapper.navelstar"
+    seed_package(package)
+    assert (package / "work.sqlite3").is_file()
+    assert (package / "derived").is_dir()

@@ -1,51 +1,26 @@
 # Logging Guidelines
 
-> How logging is done in this project.
+The backend writes to the local process log only. There is no telemetry client, analytics SDK, crash uploader, or remote log sink, and none may be added — `08-14-first-version-scope/prd.md:57` 「应用不建设使用遥测或自动崩溃上报」 makes this binding.
 
----
+No module calls `logging.basicConfig`, installs logging middleware, or logs a request or response body. `backend/app.py` has no middleware at all.
 
-## Overview
+## Levels
 
-<!--
-Document your project's logging conventions here.
+- `INFO`: service lifecycle and schema-version transitions — event names and numeric versions only.
+- `WARNING`: rejected package or client input — a reason code, never the input.
+- `ERROR`: unexpected local failure — exception type and operation name, never a database row.
+- `DEBUG`: off by default, and still forbidden from carrying author content.
 
-Questions to answer:
-- What logging library do you use?
-- What are the log levels and when to use each?
-- What should be logged?
-- What should NOT be logged (PII, secrets)?
--->
+## Never log
 
-(To be filled by the team)
+Chapter text, beat excerpts, material bodies, concept or relation descriptions, candidate text, context payloads, API keys, bearer tokens, cookies, or a whole request or response body.
 
----
+If structured logging is ever added, the field set is: `event`, `schema_version`, entity type, count, duration, and a generated request id. Package paths are reduced to a basename.
 
-## Log Levels
+## How this is held
 
-<!-- When to use each level: debug, info, warn, error -->
+`backend/tests/test_no_content_leaks.py::test_no_module_logs_a_body_and_no_remote_sink_exists` greps every `backend/*.py` for `request.body`, `response.body`, `logging.basicConfig`, `sentry` and `telemetry`, and greps [`backend/requirements.txt`](../../../backend/requirements.txt) for the common remote sinks. The other tests in that file capture logs at `DEBUG` across the read path and all three error paths and assert no fragment of the seeded work appears. Both fail loudly rather than drifting.
 
-(To be filled by the team)
+## Known gap: uvicorn's access log
 
----
-
-## Structured Logging
-
-<!-- Log format, required fields -->
-
-(To be filled by the team)
-
----
-
-## What to Log
-
-<!-- Important events to log -->
-
-(To be filled by the team)
-
----
-
-## What NOT to Log
-
-<!-- Sensitive data, PII, secrets -->
-
-(To be filled by the team)
+`python3 -m backend …` runs uvicorn, whose access log records the request line. `GET /work?package=/Users/…/巡夜录.navelstar` therefore puts a package path — and so a work *title* — in the terminal. It is local-only and no manuscript text is involved, so it is accepted for now. When the package-opening UI replaces the startup argument (design 2.1), pass the package by a means other than a query string, or configure uvicorn's access formatter to drop the query. Do not paste that log into a bug report unedited.
