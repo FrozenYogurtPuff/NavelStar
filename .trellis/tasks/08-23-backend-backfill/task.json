@@ -1,0 +1,32 @@
+{
+  "id": "backend-backfill",
+  "name": "backend-backfill",
+  "title": "后端补齐：已实现前端功能的持久化",
+  "description": "为 frontend/ 中已经实现的功能补上 Python 后端：项目包存储、作品读取、正文与节拍、故事计划、时间轴、资料。不含 08-15-relation-cards-injection 负责的概念/关系/时态投影/上下文清单。",
+  "status": "planning",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P0",
+  "creator": "froyo",
+  "assignee": "froyo",
+  "createdAt": "2026-08-23",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "backend-backfill",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "08-23-work-package-and-read",
+    "08-23-manuscript-save-and-beats",
+    "08-23-plan-tree-backend",
+    "08-23-timeline-backend",
+    "08-23-materials-and-fixture-retirement"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}

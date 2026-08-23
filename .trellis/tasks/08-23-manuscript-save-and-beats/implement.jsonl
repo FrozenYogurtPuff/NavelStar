@@ -1,0 +1,4 @@
+{"file": ".trellis/tasks/08-23-backend-backfill/prd.md", "reason": "父任务：能力清单与不做什么"}
+{"file": ".trellis/tasks/08-23-backend-backfill/design.md", "reason": "父任务：数据模型、包与存储、边界与契约、与 08-15 的分工"}
+{"file": ".trellis/tasks/08-14-first-version-scope/prd.md", "reason": "第一版范围合同"}
+{"file": ".trellis/spec/backend/index.md", "reason": "后端约定索引"}

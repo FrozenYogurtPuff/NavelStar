@@ -1,0 +1,173 @@
+# 执行计划：后端补齐
+
+父任务不承担实现。本文写的是**协调动作**：什么时候开哪个子 worktree、给谁、任务书边界到哪、在哪个点收回来交叉评审、怎么合并。
+
+## 前置门禁
+
+> **已放行**（2026-08-23，用户原话「接受。然后放行吧。」）。原 12 条决策全部有结论，无待定项——状态表见 `prd.md`。
+> 执行顺序：**先落 planning baseline commit，再开波 1，波 1 单独走完才开波 2。**
+
+## 角色与地址
+
+| 角色 | 谁 | 在哪 |
+| --- | --- | --- |
+| 协调（本会话） | Feature Coordinator | 本 worktree `backend-backfill` |
+| 前端实现 | `--agent claude` | 子 worktree `<child>-fe` |
+| 前端评审 | Pi | 子 worktree（评审也在 worktree 里跑） |
+| 后端实现 | `--agent pi` | 子 worktree `<child>-be` |
+| 后端评审 | Claude | 子 worktree（评审也在 worktree 里跑） |
+
+**本 worktree 内不开 sub-agent 干活，也不自己改业务代码。**
+
+## 派发形态：orchestration 受监督 worker
+
+**【用户已定】** 不用 `orca worktree create`。开 FE / BE 线一律走 `orca orchestration worker-start`——子 worktree、终端、Task、Dispatch 一次建好，协调端能真正 `等 worker_done`，而不是靠轮询终端猜进度。
+
+每一条实现线的固定四步：
+
+```bash
+# 0. 本树先绑一个 Run（整棵 feature 树一个 Run，只做一次）
+orca orchestration run-create --json
+
+# 1. 给这条线建一个 orchestration Task
+orca orchestration task-create --title "<child> · BE" --json     # 记下 task_id
+
+# 2. 起 worker（子 worktree + 终端 + Dispatch 一次建好）
+orca orchestration worker-start \
+  --task <task_id> \
+  --worktree new-child \
+  --name <child>-be \
+  --base-branch backend-backfill \
+  --agent pi \
+  --json
+
+# 3. 监督与收活
+orca orchestration worker-show <dispatch_id> --json    # 看状态
+orca orchestration worker-read <dispatch_id> --json    # 读有界输出
+# worker 完成时自己发 worker_done，本树在那里收活，不轮询
+```
+
+要点：
+
+- `--base-branch backend-backfill` 必须**显式**带。不带的话用仓库默认 base（`main`），违反用户已定的「汇到特性分支再合 main」。
+- `--worktree new-child` 让子 worktree 挂在本树名下，Orca 里看得出树形。
+- `--agent` 已经占用了子 worktree 的第一个终端，**不要**再 `terminal create` 同一个 agent。
+- 记下每个 Dispatch 的 `task_id` / `dispatch_id` 与终端 handle——这是监督、催促、收活的唯一地址。
+- **进度以 `worker_done` 与 `worker-read` 为准**，不要靠 `orca terminal read` 去猜 Claude TUI 的屏幕（screen 源会被它自己的滚动位置卡住，stream 源只有启动回显）。真要看原始轨迹时，读 `~/.claude/projects/<worktree 绝对路径把 / 换成 - 的编码目录>/*.jsonl` 的末尾 assistant 消息，那是兜底不是主路径。
+- 任务书（`--prompt` 或首条 dispatch）里必须交代两件被 gitignore 的本地准备，否则 worker 一上来就卡：
+  - `.trellis/.developer` 要自己建，两行：`name=froyo`、`initialized_at=<ISO>`；
+  - 碰前端的话先 `cd frontend && npm ci`。
+
+### agent 分工（不变）
+
+| 线 | 实现 | 评审 |
+| --- | --- | --- |
+| 后端 | `--agent pi` | `--agent claude` |
+| 前端 | `--agent claude` | `--agent pi` |
+
+评审同样是一个 `worker-start` 起的受监督 worker，跑在 worktree 里，**不在本 worktree 内开 sub-agent 代替**。
+
+## 每份任务书必须包含的东西
+
+给子 worker 的任务书（`worker-start --prompt` 或首条 `terminal send`）少一条就会卡住，逐条对齐：
+
+1. `python3 ./.trellis/scripts/task.py start .trellis/tasks/<child 目录>` —— 先激活 Trellis 任务再动代码。
+2. 补 `.trellis/.developer`（被 gitignore，子 worktree 里没有）：两行 `name=froyo`、`initialized_at=<ISO>`。
+3. 动前端的话先 `cd frontend && npm ci`。
+4. **只准动哪些文件** —— 明确列出，越界就是评审要挡的。
+5. 验证命令（见下「验证命令」一节）。
+6. 有问题走 `orca orchestration ask` 阻塞提问，**不要用 AskUserQuestion**（那会开一个协调端看不见的本地 TUI 提示，会话直接挂死）。
+7. 下面这条上报规矩，**原样抄进每份任务书**。
+
+### 上报规矩：先过滤再上报
+
+用户 2026-08-23 立的规矩：**只有需要他拍板的才上报。** 判据是一句话——
+
+> **这条答案不同，对他有什么不同？**
+
+- **要发 `ask`**：有 owner 级取舍的。范围、成本、产品行为、违反已经写下的要求、或者会在代码库留下永久代价。
+- **自己定，在 `worker_done` 里说一声即可**：记账、机制、被技术约束逼出来的方案（只有一条路可走的，不算取舍）。
+
+发之前先问自己：如果他答 A 和答 B，我做出来的东西会不一样吗？不会，就别问。
+
+## 已知的坑
+
+**Orca 自动注入生命周期前导在 Claude TUI 上握手失败**（`agent_prompt_stalled`）。`worker-start` 返回 `state: failed / stage: dispatch_input` 时**不是 worker 挂了**，按这个顺序复位：
+
+```bash
+orca orchestration task-update --id <task_id> --status ready
+orca orchestration dispatch --task <task_id> --to <handle> --return-preamble
+# 把取回的前导自己 terminal send 过去
+```
+
+**给每个 worker 取各自的前导，绝不拿一份改 ID 复用。** 前导里的 TASK block 是任务描述正文，只换 ID 不换正文会把 worker 指到别的任务上——这个错已经真实发生过一次。
+
+Pi 的 TUI 握手行为未知，**第一次派 Pi 时留意是否也失败**。
+
+## 波次
+
+每一波的形状相同：**开 BE + FE 两个子 worktree → 各自实现 → 交叉评审 → 两条子分支合回 `backend-backfill` → 本树跑一次集成验证 → 下一波。**
+
+### 第 0 波 · planning baseline（本树自己做）
+
+绑 Run 也在这一波（`orca orchestration run-create`）。
+
+批准后、开任何子 worktree 之前：
+
+1. `python3 ./.trellis/scripts/task.py start .trellis/tasks/08-23-backend-backfill`
+2. 把五个 child 的 planning artifacts 补完（本轮已写父任务的，children 的 prd 在批准后按各自边界展开）
+3. planning baseline commit 到 `backend-backfill`。子分支要以它为 base。
+
+### 第 1 波 · `08-23-work-package-and-read`（切片 1）
+
+这一波是地基，**必须单独走完再开第 2 波**——后面三波都长在它上面，它错了后面全要返工。
+
+| | BE（`work-package-and-read-be`，agent = pi） | FE（`work-package-and-read-fe`，agent = claude） |
+| --- | --- | --- |
+| 边界 | 新建 `backend/`；FastAPI 骨架；`.navelstar` 目录包与 `work.sqlite3`；design 第 1 节的全部权威表 + 迁移机制 + `schema_version`；`GET /work` 返回整个 `Work` 聚合；OpenAPI 输出；`.trellis/spec/backend/` 六份中的 directory-structure / database-guidelines / error-handling / logging-guidelines / index | `SessionProvider` 从 `import fixture` 改成启动时拉一次 `GET /work`；loading / error 壳；`api/schema.ts` 的生成链与 CI 校验；`types.ts` 按 design 1.4 长出缺的字段 |
+| 不做 | 任何写接口 | 任何变更函数改成异步 |
+| 独立验收 | 指向一个包启动服务，`GET /work` 的 JSON 能填满 `Work`；删掉 `derived/` 重启，作品完好；打开更新版本的包被明确拒绝 | 前端不再 import `fixture` 于启动路径；`npm run typecheck` / `test:run` / `build` 全绿；生成的 `api/schema.ts` 与后端 schema 一致 |
+| 交叉评审 | 评审人 = Claude。重点：权威 / 派生是否真的分家、事务边界、错误与日志里有没有漏出正文 | 评审人 = Pi。重点：`types.ts` 的改动有没有把注释里的设计判断弄丢、乐观更新路径有没有被提前动过 |
+
+**收敛点**：两边合回 `backend-backfill` 之后，本树亲自跑一次：起服务 → 开浏览器 → 看到的是包里的作品。这一条过不了，第 2 波不开。
+
+**并且**：本波结束时向 `08-15` 那棵树交出 design 4.3(5) 的三样交接物（包布局、迁移怎么加、级联钩子怎么注册），写进它的任务目录。不交，它一定会重造一套。
+
+### 第 2 波 · 三条并行
+
+第 1 波收敛后，下面三个 child 只依赖它、彼此不依赖，可以同时开六个子 worktree。是否真的同时开，看当时的机器与注意力预算；建议先开 `manuscript-save-and-beats`，它是作者最痛的一条。
+
+| child | BE 边界 | FE 边界 | 交叉评审重点 |
+| --- | --- | --- | --- |
+| `08-23-manuscript-save-and-beats` | 章正文写入（带 `expected_version`、409 带回服务端版本）、design 1.5 的单点保存用例、节拍 CRUD 与范围 / 颜色 / 末尾跟随落库；填 quality-guidelines | `setDraftText` / `setBeatRanges` / `addBeat` / `renameBeat` / `setBeatColor` / `setBeatTailFollowing` 接上写调用（乐观更新 + 失败回滚）；顶栏 `VariantA.tsx:75` 那颗写死的绿点接真实状态 | BE 看事务与冲突分支；FE 看回滚路径是否真的把本地状态复原，以及 `remapBeatRangesAfterTextChange` 之后写回的是不是对齐后的值 |
+| `08-23-plan-tree-backend` | 线 / 计划节点树 / 对应正文的写入；同级重排的事务与 position 重排策略；级联删除子树 | `insertPlanNode` / `ensureChildAndDrill` / `reorderPlanNode` / `deletePlanNode` / `updateNode` / `addTextRef` / `updateTextRef` / `removeTextRef` 接上写调用；id 改成 design 3.1 定的形式 | BE 看整棵子树同线的不变量有没有被校验；FE 看 `ensureChildAndDrill` 的同步返回有没有被破坏 |
+| `08-23-timeline-backend` | 时间点 / 文件夹树写入、移动、解散、删除的影响面接口与执行接口、design 4.3(3) 的级联钩子注册机制 | `insertTimeNode` / `updateTimeNode` / `relocateTimeNode` / `insertTimeNodeAfter` / `dissolveFolder` / `deleteTimeNode` 接上写调用；删除前展示影响面 | BE 看「解散」与「连同内容删除」是不是两个独立操作、级联钩子机制能不能让 `08-15` 零改本树代码接进来；FE 看影响面确认流 |
+
+三条各自合回 `backend-backfill` 时都要单独过一次交叉评审，不攒在一起。
+
+### 第 3 波 · `08-23-materials-and-fixture-retirement`
+
+前面全部收敛后开。BE：资料 CRUD、作品元信息。FE：世界观页那个非受控 `<textarea defaultValue={material.body}>`（`VariantA.tsx:972`）接上真实写入；`session.tsx:16-20` 的 `?fixture=stress` 运行时分支改成后端种子包；运行路径彻底不再 import fixture。
+
+交叉评审重点：fixture 是不是真的只剩测试与种子用途（`grep` 一遍运行路径）。
+
+## 验证命令
+
+每一波结束、合并之前，两边都要绿：
+
+```bash
+cd frontend && npm run typecheck && npm run test:run && npm run build
+cd backend  && <child 1 在 quality-guidelines 里定下的 lint / typecheck / test 命令>
+```
+
+父任务集成验收跑 `prd.md`「跨 child 验收标准」那 10 条，逐条手动过。
+
+## 回滚点
+
+- 每一波的合并点就是回滚点：子分支合回 `backend-backfill` 之前，特性分支始终是上一波的完好状态。
+- 第 1 波是唯一不可回滚到「有后端但没地基」的中间态——它要么整体合入，要么整体不合。
+- 迁移路径（design 3.4）本身就是回滚设计：阶段 0 落地后即便后面全部停摆，作品也已经能从磁盘读出来，前端功能一个不少。
+
+## 本树保留的职责
+
+`task.py start`、planning baseline commit、Orca Run 创建、FE/BE Orca Task 创建、worker 监督、交叉评审的组织、每一波的集成验证、最终验收，以及把每一个新出现的决策报给 CONTROL 等用户点头。
