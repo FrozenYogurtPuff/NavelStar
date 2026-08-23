@@ -110,6 +110,57 @@ base 都是 `relation-cards-injection` @ `f34da7a`（含 W1）。两边文件零
 
 ---
 
+## W3
+
+| | rci-fe-core |
+| --- | --- |
+| 交付 | 第 6 段纯函数层：`projectCard` / `buildContextList` / 送出文本渲染 |
+| agent | claude |
+| task | `task_6df7f1b40341` |
+| dispatch | `ctx_e5e76d0fa21f` |
+| terminal | `term_4d7bbb60-8ee4-467c-b1d9-a129c14e5fb1` |
+| worktree | `…/rci-fe-core`，base `relation-cards-injection` @ `2346fc2` |
+| 只准动 | `model.ts` 或新建 `contextList.ts` + 测试 + 必要时 `types.ts`。**一行 `.tsx` 都不碰。** |
+
+**这一波单独开、单独评审的理由**（已写进任务书）：两个函数是 `08-21-agent-context-retrieval` 直接暴露成 tool 的接口，
+`design.md` 1.9 明写「形状不要走样」。现在定的形状决定那一版是「加一层适配」还是「重写」。
+
+任务书里额外压了一条容易漏的硬要求：**每一项必须有稳定 id**——W4 的稀疏覆盖是 `override[id] ?? 默认值`，
+没有稳定 id 就挂不上去，而稀疏覆盖是「作者往后写、某张卡自己亮起来」成立的唯一原因。
+
+---
+
+## W3 结果 + G3
+
+`rci-fe-core` 交付 `0f97d49`，已合入（`8a55a4e` 附近）。**typecheck ✓ / 405 tests ✓ / build ✓**（362 + 43）。
+
+新建 `frontend/src/contextList.ts`（`buildContextList` / `buildCardEntry` / `renderContextList`），
+`model.ts` 加 `projectCard` / `tensedCardById`，`tensedCards` 由私有改导出。**一行 `.tsx` 未动。**
+
+**W4 照着接的签名**（完整版见该 worker 的 worker_done）：
+
+```
+projectCard(work, cardId, atTimeId) -> ProjectedCard   // { state:"missing"; id } | (CardIdentity & Projection)
+buildContextList(work, focus, nowId, options?) -> ContextList
+buildCardEntry(work, cardId, moments, nowId, extra?) -> ContextEntry | null
+renderContextList(list) -> string                      // 只依赖 list，不需要 work
+稳定 id：selection / plan:<nodeId> / plan:outline:volume|chapter / text:<chapterId> / card:<cardId> / material:<materialId>
+```
+
+**W4 的红线**：改某张卡取哪几刻时调 `buildCardEntry` 重建，**不要自己拼顺序词**，否则送出措辞会有两份实现。
+
+**实现者发现的文档矛盾（协调者已修）**：`design.md` 1.8 说变化卡「只给此刻那版」，第 6 节 ⑦（更晚）说要给前后两版让模型写得出「变成」。
+按晚者为准，1.8 已加修订说明，决定表补两行（含新增的第三组【以下已经不再成立】）。
+
+| | rci-fe-w3-review |
+| --- | --- |
+| agent | **pi** |
+| task | `task_06463088ab12` |
+| dispatch | `ctx_f886b5f2f6e9` |
+| terminal | `term_df645056-f245-49cc-8bdc-f4d5cf81aa1f` |
+
+---
+
 ## 待办
 
 - [x] W1 两条收回、已合回特性分支
@@ -120,7 +171,10 @@ base 都是 `relation-cards-injection` @ `f34da7a`（含 W1）。两边文件零
       三个查询同形且各自独立过滤（`model.ts:1279-1351`）；计划节点 picker 确为 TreePicker 复用且只列候选（`pickers.ts:194-232`）；
       A/B/C 走 `sourceNodeId`/`conflicts`（`model.ts:975-1003`、`VariantA.tsx:620-688`）。
       两处 jsdom 覆盖不足（`nowTimeId=null`、非空 `existsUntil`）判为 fixture 限制，可接受，非本波阻塞。
-- [ ] W3：`rci-fe-core`（第 6 段纯函数层）→ G3（最重要）
+- [x] W3 已收回合并
+- [x] 门 G3 **通过**，无客观错误。破坏性实验两条都成立：插入 `Date.now()` 使纯函数测试变红；
+      还原「（截至：X）」前缀使守它的那条测试变红。纯函数性、深拷贝下的缓存隔离、稳定 id、
+      投影复用、送出措辞、以及第八章／结案前夜那个场景均已实测核对。
 - [ ] W4：`rci-fe-list`（五区 UI + 稀疏覆盖）→ G4 → 收尾
 
 每收一批 `worker_done` 之后跑一次 `orca orchestration run-current --json`，确认协调者仍绑在 `run_5e8c276ada7e`
