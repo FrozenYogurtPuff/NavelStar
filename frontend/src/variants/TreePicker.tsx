@@ -3,32 +3,49 @@ import type { PickerRow } from "../pickers";
 import { Caret, Glyph } from "../ui";
 
 /**
- * One modal for both structure pickers. The two differ only in where the tree
+ * One modal for every structure picker. They differ only in where the tree
  * comes from, which rows may be chosen, and what sits at the end of a row —
  * search, folding, ancestor retention and dismissal are shared.
+ *
+ * Selection comes in two shapes. Single: picking a row *is* the answer, so it
+ * hands the id back and the caller closes. Multi: a row toggles, the dialog
+ * stays open, and the caller commits from the footer. The two are a props
+ * union rather than "single is a multi of length one" — the three single-select
+ * callers keep `selectedId` / `onPick` and a mixed pair does not compile.
  */
-export function TreePicker({
-  title,
-  rows,
-  selectedId,
-  onPick,
-  onClose,
-  placeholder,
-  leading,
-  footer,
-}: {
+type TreePickerProps = {
   title: string;
   rows: PickerRow[];
-  selectedId: string | null;
-  onPick: (id: string) => void;
   onClose: () => void;
   placeholder: string;
   leading?: ReactNode;
   footer?: ReactNode;
-}) {
+} & (
+  | {
+      selectedId: string | null;
+      onPick: (id: string) => void;
+      selectedIds?: undefined;
+      onToggle?: undefined;
+    }
+  | {
+      selectedIds: ReadonlySet<string>;
+      onToggle: (id: string) => void;
+      selectedId?: undefined;
+      onPick?: undefined;
+    }
+);
+
+export function TreePicker(props: TreePickerProps) {
+  const { title, rows, onClose, placeholder, leading, footer } = props;
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const selectedRef = useRef<HTMLButtonElement>(null);
+
+  const multi = props.selectedIds !== undefined;
+  const isSelected = (id: string) =>
+    props.selectedIds ? props.selectedIds.has(id) : props.selectedId === id;
+  const choose = (id: string) =>
+    props.onToggle ? props.onToggle(id) : props.onPick(id);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -88,6 +105,15 @@ export function TreePicker({
       return next;
     });
 
+  // The row that scrolls itself into view on open. In multi-select the answer
+  // is a set, so the first taken row stands for all of them.
+  const anchorId = visible.find((row) => row.selectable && isSelected(row.id))?.id;
+
+  const nowMark = (row: PickerRow) =>
+    row.now ? (
+      <span className="shrink-0 text-[12px] text-[#9a5a00]">← 此刻</span>
+    ) : null;
+
   return (
     <div
       className="absolute inset-0 z-50 grid place-items-start bg-[#172c2a]/35 pt-20 backdrop-blur-[2px]"
@@ -133,7 +159,7 @@ export function TreePicker({
 
           {visible.map((row) => {
             const open = !collapsed.has(row.id);
-            const selected = selectedId === row.id;
+            const selected = isSelected(row.id);
             if (!row.selectable) {
               return (
                 <button
@@ -147,6 +173,7 @@ export function TreePicker({
                     <Caret open={open} className="text-[#a79b8d]" />
                   )}
                   <span className="min-w-0 flex-1 truncate">{row.label}</span>
+                  {nowMark(row)}
                   <span className="shrink-0 text-[12px] font-normal text-[#b0a498]">
                     {row.hint}
                   </span>
@@ -169,16 +196,31 @@ export function TreePicker({
                   <span style={{ marginLeft: row.depth * 16 + 8 }} />
                 )}
                 <button
-                  ref={selected ? selectedRef : undefined}
+                  ref={row.id === anchorId ? selectedRef : undefined}
                   type="button"
-                  aria-label={`选择 ${row.label}`}
-                  onClick={() => onPick(row.id)}
+                  role={multi ? "checkbox" : undefined}
+                  aria-checked={multi ? selected : undefined}
+                  // 更新 rides in the name rather than beside it: the bullet is
+                  // the only thing that distinguishes two identical rows, and a
+                  // decorative dot cannot be read out or asserted on.
+                  aria-label={`选择 ${row.label}${row.updated ? " · 更新" : ""}`}
+                  onClick={() => choose(row.id)}
                   className={`flex min-w-0 flex-1 items-center gap-2 rounded-lg py-1.5 pl-1.5 pr-3 text-left transition ${
                     selected
                       ? "bg-[#fff4dc] ring-1 ring-[#e0c58a]"
                       : "hover:bg-[#f5f1eb]"
                   }`}
                 >
+                  {row.updated !== undefined && (
+                    <span
+                      aria-hidden="true"
+                      className={`h-2.5 w-2.5 shrink-0 rounded-full border ${
+                        row.updated
+                          ? "border-[#8b5716] bg-[#b87819]"
+                          : "border-[#c2b6a9] bg-transparent"
+                      }`}
+                    />
+                  )}
                   <span
                     className={`min-w-0 flex-1 truncate text-[14px] ${
                       selected ? "font-medium text-[#8b5716]" : "text-[#4f4842]"
@@ -186,6 +228,12 @@ export function TreePicker({
                   >
                     {row.label}
                   </span>
+                  {nowMark(row)}
+                  {multi && selected && (
+                    <span className="shrink-0 text-[12px] text-[#8b5716]">
+                      ✓ 已选
+                    </span>
+                  )}
                   <span className="shrink-0 text-[12px] text-[#b0a498]">
                     {row.hint}
                   </span>
