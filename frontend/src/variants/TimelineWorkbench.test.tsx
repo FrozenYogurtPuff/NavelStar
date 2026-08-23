@@ -124,8 +124,21 @@ describe("timeline page", () => {
     openTimeline();
     fireEvent.click(screen.getByRole("button", { name: /青绫抵司/ }));
 
-    // 这张关系卡的存在区间就从此刻开始，没有旧版本可对照。
-    expect(screen.getByText("新增")).toBeInTheDocument();
+    // 这张关系卡的存在区间就从此刻开始，没有旧版本可对照——所以它属于
+    // 「新出现」，而不该在「改变」里跟一个不存在的旧版本对照。
+    const appearing = screen.getByRole("group", {
+      name: "此刻新出现的设定与关系",
+    });
+    expect(
+      within(appearing).getByRole("button", { name: /沈砚 →怀疑→ 程录事/ }),
+    ).toBeInTheDocument();
+
+    const changing = screen.getByRole("group", {
+      name: "此刻改变的设定与关系",
+    });
+    expect(
+      within(changing).queryByRole("button", { name: /沈砚 →怀疑→ 程录事/ }),
+    ).toBeNull();
   });
 
   it("dissolves a folder without disturbing what was inside", () => {
@@ -446,5 +459,124 @@ describe("creating a moment from where it is needed", () => {
       name: /^选择 /,
     }).length;
     expect(after).toBe(before + 1);
+  });
+});
+
+describe("timeline page: its own viewing time, and the way back to 此刻", () => {
+  const nowStrip = () => screen.getByRole("group", { name: "此刻" });
+  const selectedTitle = () => screen.getByLabelText("时间点名称");
+  const goToNow = () =>
+    fireEvent.click(screen.getByRole("button", { name: "滚动到此刻" }));
+
+  it("opens on 此刻 rather than on a moment fixed at mount", () => {
+    openTimeline();
+    // 光标在第三章，此刻是青绫抵司——时间轴页默认就停在那里。
+    expect(selectedTitle()).toHaveValue("青绫抵司");
+  });
+
+  it("says so in the top bar once dialed away, and goes back in one click", () => {
+    openTimeline();
+    fireEvent.click(listRow(/结案前夜/));
+    expect(selectedTitle()).toHaveValue("结案前夜");
+
+    expect(nowStrip()).toHaveTextContent("时间轴页正在查看「结案前夜」");
+    // 拨的是查看时间，此刻没有跟着走。
+    expect(nowStrip()).toHaveTextContent(/此刻\s*青绫抵司/);
+
+    fireEvent.click(screen.getByLabelText("时间轴页回到当前时刻"));
+    expect(selectedTitle()).toHaveValue("青绫抵司");
+    expect(screen.queryByLabelText("时间轴页回到当前时刻")).toBeNull();
+  });
+
+  it("does not call a selected folder a viewing time", () => {
+    openTimeline();
+    // 文件夹是一段时间不是一个时刻，选中它没有「拨到别处」这回事。
+    fireEvent.click(listRow(/青绫案发/));
+    expect(screen.getByLabelText("文件夹名称")).toHaveValue("青绫案发");
+    expect(screen.queryByLabelText("时间轴页回到当前时刻")).toBeNull();
+  });
+
+  it("opens the folders 此刻 is folded inside", () => {
+    openTimeline();
+    fireEvent.click(listRow(/结案前夜/));
+    // 把 t3 所在的文件夹折起来，行就不在列表里了。
+    fireEvent.click(listRow(/青绫案发/));
+    expect(within(listPanel()).queryByRole("button", { name: /青绫抵司/ })).toBeNull();
+
+    goToNow();
+    expect(listRow(/青绫抵司/)).toBeInTheDocument();
+    expect(selectedTitle()).toHaveValue("青绫抵司");
+  });
+
+  it("clears a filter that was hiding 此刻, and only then", () => {
+    openTimeline();
+    fireEvent.click(listRow(/结案前夜/));
+    fireEvent.change(screen.getByLabelText("筛选时间点"), {
+      target: { value: "南市" },
+    });
+    expect(within(listPanel()).queryByRole("button", { name: /青绫抵司/ })).toBeNull();
+
+    goToNow();
+    expect(screen.getByLabelText("筛选时间点")).toHaveValue("");
+    expect(selectedTitle()).toHaveValue("青绫抵司");
+  });
+
+  it("leaves a filter alone when 此刻 is showing under it anyway", () => {
+    openTimeline();
+    fireEvent.click(listRow(/结案前夜/));
+    fireEvent.change(screen.getByLabelText("筛选时间点"), {
+      target: { value: "青绫" },
+    });
+
+    goToNow();
+    // 筛选是作者自己开的，此刻既然就在里面，就不该顺手替他关掉。
+    expect(screen.getByLabelText("筛选时间点")).toHaveValue("青绫");
+    expect(selectedTitle()).toHaveValue("青绫抵司");
+  });
+});
+
+describe("timeline page: what appears, changes and ends at a moment", () => {
+  const group = (name: string) => screen.getByRole("group", { name });
+
+  it("lists the cards whose 登场时间 is this moment", () => {
+    openTimeline();
+    fireEvent.click(listRow(/青绫抵司/));
+
+    const appearing = group("此刻新出现的设定与关系");
+    expect(
+      within(appearing).getByRole("button", { name: /^程录事/ }),
+    ).toBeInTheDocument();
+    expect(
+      within(appearing).getByRole("button", { name: /沈砚 →怀疑→ 程录事/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("says a moment has no departures rather than leaving the group out", () => {
+    openTimeline();
+    fireEvent.click(listRow(/青绫抵司/));
+
+    expect(
+      within(group("此刻退场的设定与关系")).getByText("这一刻没有设定退场。"),
+    ).toBeInTheDocument();
+  });
+
+  it("opens the card at that moment from any of the three groups", () => {
+    openTimeline();
+    fireEvent.click(listRow(/青绫抵司/));
+    fireEvent.click(
+      within(group("此刻新出现的设定与关系")).getByRole("button", {
+        name: /^程录事/,
+      }),
+    );
+
+    expect(screen.getByLabelText("设定标题")).toHaveValue("程录事");
+  });
+
+  it("shows none of the three for a folder, which is not a moment", () => {
+    openTimeline();
+    fireEvent.click(listRow(/青绫案发/));
+
+    expect(screen.queryByRole("group", { name: "此刻新出现的设定与关系" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "此刻退场的设定与关系" })).toBeNull();
   });
 });

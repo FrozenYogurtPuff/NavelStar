@@ -1,11 +1,15 @@
-import { Fragment, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import {
+  cardsAppearingAt,
   cardsChangingAt,
+  cardsEndingAt,
   planNodeNumberLabel,
   planNodesAtTime,
   timeNodeById,
   timeOrder,
   timePointUsage,
+  timeTitle,
+  type CardChange,
 } from "../model";
 import { timeSubtreeIds } from "../model";
 import { useSession } from "../session";
@@ -107,14 +111,25 @@ function TimelineList({
   currentWork,
   collapsed,
   onToggle,
+  onReveal,
 }: {
   currentWork: Work;
   collapsed: Set<string>;
   onToggle: (id: string) => void;
+  /** Opens whatever folders stand between the list's root and this row. */
+  onReveal: (id: string) => void;
 }) {
   const session = useSession();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
+  /**
+   * The row ⟳此刻 asked for. It cannot scroll in the click handler: the row may
+   * still be inside a folded folder or filtered out at that moment, and only
+   * after the re-render those two changes cause is there an element to scroll
+   * to.
+   */
+  const [scrollTo, setScrollTo] = useState<string | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
   /**
@@ -135,6 +150,16 @@ function TimelineList({
   const [hovered, setHovered] = useState<string | null>(null);
   const pointer = useRef<{ x: number; y: number } | null>(null);
   const order = timeOrder(currentWork);
+
+  useEffect(() => {
+    if (!scrollTo) return;
+    const row = listRef.current?.querySelector<HTMLElement>(
+      `[data-row-id="${scrollTo}"]`,
+    );
+    // Guarded because jsdom has no layout and therefore no scrollIntoView.
+    row?.scrollIntoView?.({ block: "center" });
+    setScrollTo(null);
+  }, [scrollTo]);
 
   const trackHover = (event: React.MouseEvent) => {
     const held = pointer.current;
@@ -287,6 +312,25 @@ function TimelineList({
     .filter((point) => matchesFilter(currentWork, point, "unused"))
     .map((point) => point.id);
 
+  const nowId = session.nowTimeId;
+  /**
+   * 此刻 in a list that can run to hundreds of rows. Selecting it is not
+   * enough — the row may be inside a folded folder or filtered away, and a
+   * selection nobody can see is the same as no answer.
+   */
+  const goToNow = () => {
+    if (!nowId) return;
+    // Only cleared when the row is actually being hidden: the button's job is
+    // to reach 此刻, not to undo a filter the author is deliberately using.
+    if (!kept.has(nowId)) {
+      setQuery("");
+      setFilter("all");
+    }
+    onReveal(nowId);
+    session.setTimeNodeId(nowId);
+    setScrollTo(nowId);
+  };
+
   return (
     <aside className="flex min-h-0 flex-col border-r border-[#ded5cb] bg-[#f4f0ea]">
       <div className="shrink-0 px-4 pb-3 pt-4">
@@ -300,7 +344,7 @@ function TimelineList({
             className="min-w-0 flex-1 bg-transparent text-[14px] outline-none"
           />
         </div>
-        <div className="mt-2 flex gap-1">
+        <div className="mt-2 flex items-center gap-1">
           {FILTERS.map((item) => (
             <button
               type="button"
@@ -315,6 +359,24 @@ function TimelineList({
               {item.label}
             </button>
           ))}
+          <button
+            type="button"
+            aria-label="滚动到此刻"
+            disabled={nowId === null}
+            title={
+              nowId === null
+                ? "此刻还没有落在任何时间点上"
+                : `此刻：${timeTitle(currentWork, nowId)}`
+            }
+            onClick={goToNow}
+            className={`ml-auto shrink-0 rounded-md px-2 py-1 text-[12px] transition ${
+              nowId === null
+                ? "cursor-default text-[#c2b6a9]"
+                : "text-[#9a5a00] hover:bg-white"
+            }`}
+          >
+            ⟳ 此刻
+          </button>
         </div>
       </div>
 
@@ -341,6 +403,7 @@ function TimelineList({
       )}
 
       <div
+        ref={listRef}
         className="min-h-0 flex-1 overflow-y-auto px-2 pb-4"
         onMouseMove={trackHover}
         onMouseLeave={() => setHovered(null)}
@@ -531,6 +594,70 @@ function TimelineList({
   );
 }
 
+/**
+ * One of the three things that can happen to a card at a moment. They are the
+ * same list with a different question asked of it, so they are one component
+ * rather than three blocks that drift apart.
+ */
+function CardGroup({
+  title,
+  empty,
+  cards,
+  diff,
+  onOpen,
+}: {
+  title: string;
+  empty: string;
+  cards: CardChange[];
+  /** 改变 is the only one with something to contrast against. */
+  diff: boolean;
+  onOpen: (card: CardChange) => void;
+}) {
+  return (
+    <div role="group" aria-label={title} className="mt-5">
+      <div className="mb-2 flex items-center justify-between text-[13px]">
+        <span className="font-medium text-[#4f4842]">{title}</span>
+        <span className="text-[#a79b8d]">{cards.length}</span>
+      </div>
+      {cards.length === 0 && (
+        <p className="text-[13px] text-[#a0958a]">{empty}</p>
+      )}
+      {cards.map((card) => (
+        <button
+          type="button"
+          key={`${card.kind}-${card.id}`}
+          onClick={() => onOpen(card)}
+          className="mb-1.5 block w-full rounded-lg bg-[#faf8f4] px-2.5 py-2 text-left ring-1 ring-[#eee6dd] hover:ring-[#d7c4a8]"
+        >
+          <span className="flex items-center gap-2 text-[13px] text-[#5f554c]">
+            <span className="min-w-0 flex-1 truncate font-medium">
+              {card.label}
+            </span>
+            <Tag tone="paper">
+              {card.kind === "concept" ? "设定" : "关系"}
+            </Tag>
+            <Glyph name="arrow" className="text-[#9a5a00]" />
+          </span>
+          {diff ? (
+            <span className="mt-1 block font-mono text-[12px] leading-4">
+              <span className="block line-clamp-1 text-[#a37a7a]">
+                {card.before === null ? "新增" : `− ${card.before}`}
+              </span>
+              <span className="block line-clamp-1 text-[#5f8a6a]">
+                ＋ {card.after}
+              </span>
+            </span>
+          ) : (
+            <span className="mt-1 block line-clamp-1 text-[12px] leading-4 text-[#978c82]">
+              {card.after}
+            </span>
+          )}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function TimelineDetail({
   currentWork,
   node,
@@ -542,7 +669,27 @@ function TimelineDetail({
   const isFolder = node.kind === "folder";
   const usage = isFolder ? null : timePointUsage(currentWork, node.id);
   const atThisTime = isFolder ? [] : planNodesAtTime(currentWork, node.id);
-  const changing = isFolder ? [] : cardsChangingAt(currentWork, node.id);
+  const appearing = isFolder ? [] : cardsAppearingAt(currentWork, node.id);
+  const ending = isFolder ? [] : cardsEndingAt(currentWork, node.id);
+  // The three queries each answer their own field, so a card that both comes
+  // into existence here and writes its first version here answers two of them.
+  // Both are true, but the author should not read the same row twice: coming
+  // or going is the larger fact, so 改变 is what is left over. Nothing is lost
+  // — every row shows what the card says at this moment either way.
+  const alreadyShown = new Set(
+    [...appearing, ...ending].map((card) => `${card.kind}-${card.id}`),
+  );
+  const changing = isFolder
+    ? []
+    : cardsChangingAt(currentWork, node.id).filter(
+        (card) => !alreadyShown.has(`${card.kind}-${card.id}`),
+      );
+
+  const openCard = (card: CardChange) => {
+    if (card.kind === "concept") session.setConceptId(card.id);
+    session.setWorldTimeId(node.id);
+    session.setSurface("world");
+  };
 
   const confirmDeletePoint = () => {
     if (!usage) return;
@@ -679,47 +826,29 @@ function TimelineDetail({
               ))}
             </div>
 
-            <div className="mt-5">
-              <div className="mb-2 flex items-center justify-between text-[13px]">
-                <span className="font-medium text-[#4f4842]">
-                  此刻改变的设定与关系
-                </span>
-                <span className="text-[#a79b8d]">{changing.length}</span>
-              </div>
-              {changing.length === 0 && (
-                <p className="text-[13px] text-[#a0958a]">这一刻没有设定改写。</p>
-              )}
-              {changing.map((card) => (
-                <button
-                  type="button"
-                  key={`${card.kind}-${card.id}`}
-                  onClick={() => {
-                    if (card.kind === "concept") session.setConceptId(card.id);
-                    session.setWorldTimeId(node.id);
-                    session.setSurface("world");
-                  }}
-                  className="mb-1.5 block w-full rounded-lg bg-[#faf8f4] px-2.5 py-2 text-left ring-1 ring-[#eee6dd] hover:ring-[#d7c4a8]"
-                >
-                  <span className="flex items-center gap-2 text-[13px] text-[#5f554c]">
-                    <span className="min-w-0 flex-1 truncate font-medium">
-                      {card.label}
-                    </span>
-                    <Tag tone="paper">
-                      {card.kind === "concept" ? "设定" : "关系"}
-                    </Tag>
-                    <Glyph name="arrow" className="text-[#9a5a00]" />
-                  </span>
-                  <span className="mt-1 block font-mono text-[12px] leading-4">
-                    <span className="block line-clamp-1 text-[#a37a7a]">
-                      {card.before === null ? "新增" : `− ${card.before}`}
-                    </span>
-                    <span className="block line-clamp-1 text-[#5f8a6a]">
-                      ＋ {card.after}
-                    </span>
-                  </span>
-                </button>
-              ))}
-            </div>
+            <CardGroup
+              title="此刻新出现的设定与关系"
+              empty="这一刻没有设定登场。"
+              cards={appearing}
+              diff={false}
+              onOpen={openCard}
+            />
+
+            <CardGroup
+              title="此刻改变的设定与关系"
+              empty="这一刻没有设定改写。"
+              cards={changing}
+              diff
+              onOpen={openCard}
+            />
+
+            <CardGroup
+              title="此刻退场的设定与关系"
+              empty="这一刻没有设定退场。"
+              cards={ending}
+              diff={false}
+              onOpen={openCard}
+            />
           </>
         )}
       </div>
@@ -743,6 +872,24 @@ export function TimelineSurface() {
       return next;
     });
 
+  /**
+   * Opens every folder between the root and this row.
+   *
+   * A plain parent walk, not the folded frontier the chronology axis and the
+   * version rail each flatten — nothing here is being collapsed into a
+   * stand-in, so this is not a third copy of that.
+   */
+  const reveal = (id: string) => {
+    const parents = new Set<string>();
+    const byId = new Map(currentWork.timeNodes.map((node) => [node.id, node]));
+    let current = byId.get(id)?.parentId ?? null;
+    while (current && !parents.has(current)) {
+      parents.add(current);
+      current = byId.get(current)?.parentId ?? null;
+    }
+    setCollapsed((held) => new Set([...held].filter((one) => !parents.has(one))));
+  };
+
   return (
     // The list is intrinsically narrow — short labels and a count — while the
     // detail carries wrapping prose. Letting the list take the slack stretched
@@ -754,6 +901,7 @@ export function TimelineSurface() {
           currentWork={currentWork}
           collapsed={collapsed}
           onToggle={toggle}
+          onReveal={reveal}
         />
         {selected ? (
           <TimelineDetail currentWork={currentWork} node={selected} />

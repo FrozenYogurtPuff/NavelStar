@@ -10,6 +10,8 @@ import {
   derivedTimeRange,
   nodeById,
   nodeNumber,
+  planNodeAtCaret,
+  planNodeNumberLabel,
   pointRank,
   project,
   relationLabel,
@@ -43,35 +45,60 @@ export const variantName = "工作台";
  */
 function NowStrip() {
   const session = useSession();
-  const drifted = session.worldTimeId !== session.nowTimeId;
+  const selectedMoment = session.timeNodeId
+    ? timeNodeById(session.planWork, session.timeNodeId)
+    : undefined;
+
+  const drifts: { page: string; title: string; back: () => void }[] = [];
+  if (session.worldTimeId !== session.nowTimeId) {
+    drifts.push({
+      page: "世界观页",
+      title: timeTitle(session.planWork, session.worldTimeId),
+      back: () => session.setWorldTimeId(session.nowTimeId),
+    });
+  }
+  // A folder is a stretch of time rather than a moment, so having one selected
+  // is not the timeline page reading at another time — there is nothing to
+  // warn about, and 「未知时点」 is what naming it would produce.
+  if (
+    selectedMoment?.kind === "point" &&
+    selectedMoment.id !== session.nowTimeId
+  ) {
+    drifts.push({
+      page: "时间轴页",
+      title: selectedMoment.title,
+      back: () => session.setTimeNodeId(session.nowTimeId),
+    });
+  }
+
   return (
     <div
       role="group"
       aria-label="此刻"
-      className="flex h-9 shrink-0 items-center gap-4 border-t border-[#ece5db] px-6 text-[13px]"
+      className="flex h-9 shrink-0 items-center gap-4 overflow-x-auto border-t border-[#ece5db] px-6 text-[13px]"
     >
-      <span className="flex items-center gap-2 text-[#8d8277]">
+      <span className="flex shrink-0 items-center gap-2 text-[#8d8277]">
         <Glyph name="clock" className="text-[14px] text-[#a0958a]" />
         此刻
         <span className="font-medium text-[#4a4139]">
           {timeTitle(session.planWork, session.nowTimeId)}
         </span>
       </span>
-      {drifted && (
-        <>
+      {drifts.map((drift) => (
+        <span key={drift.page} className="flex shrink-0 items-center gap-1">
           <span className="text-[#9a5a00]">
-            ⚠ 世界观页正在查看「{timeTitle(session.planWork, session.worldTimeId)}」
+            ⚠ {drift.page}正在查看「{drift.title}」
           </span>
           <button
             type="button"
-            aria-label="世界观页回到当前时刻"
-            onClick={() => session.setWorldTimeId(session.nowTimeId)}
+            aria-label={`${drift.page}回到当前时刻`}
+            onClick={drift.back}
             className="rounded-md px-2 py-0.5 text-[#9a5a00] transition hover:bg-white"
           >
             ⟳ 当前时刻
           </button>
-        </>
-      )}
+        </span>
+      ))}
     </div>
   );
 }
@@ -523,8 +550,22 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
 
 function PlanWorkbench() {
   const session = useSession();
+  const openPicker = usePicker();
   const currentWork = session.planWork;
   const [lineFilter, setLineFilter] = useState(session.lineId);
+  /**
+   * What ⟳此刻 found when it could not simply drill: either nothing in the
+   * whole book covers the caret, or what does is on another line. Held rather
+   * than flashed — a notice nobody can read is not an answer.
+   *
+   * The line is recorded rather than read back live: it is the line the author
+   * pressed the button on, and switching lines afterwards would otherwise
+   * rewrite the sentence into one that is no longer true.
+   */
+  const [nowMiss, setNowMiss] = useState<{
+    nodeId: string | null;
+    lineTitle: string;
+  } | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragSlot, setDragSlot] = useState<number | null>(null);
   const [dragPreview, setDragPreview] = useState<{ nodeId: string; x: number; y: number } | null>(null);
@@ -565,10 +606,101 @@ function PlanWorkbench() {
     session.setPlanFocus(node.parentId);
     session.setNodeId(node.id);
   };
+
+  /**
+   * 「我正写的这一段，对应哪个计划节点」.
+   *
+   * The app already decided this when it worked out 此刻, so this reads that
+   * decision rather than taking a second one. Three answers, three different
+   * things to do: drill to it; say this line has nothing here and offer the
+   * way to what does; or, when two nodes cover the passage and disagree about
+   * when it happens, ask — there is no answer to jump to, only a question.
+   */
+  const goToNowNode = () => {
+    const answer = planNodeAtCaret(currentWork, {
+      chapterId: session.chapterId,
+      beatId: session.beatId,
+    });
+
+    if (answer.kind === "several") {
+      setNowMiss(null);
+      openPicker({
+        kind: "planNode",
+        title: "这一段对应到哪个计划节点？",
+        choices: answer.choices,
+        current: session.nodeId,
+        onPick: (nodeId) => {
+          const picked = nodeById(currentWork, nodeId);
+          if (picked) selectFromTree(picked);
+        },
+      });
+      return;
+    }
+
+    const lineTitle =
+      currentWork.lines.find((line) => line.id === activeLineId)?.title ??
+      "本线";
+    const found =
+      answer.kind === "one" ? nodeById(currentWork, answer.nodeId) : undefined;
+    if (!found) {
+      setNowMiss({ nodeId: null, lineTitle });
+      return;
+    }
+    if (found.lineId !== activeLineId) {
+      setNowMiss({ nodeId: found.id, lineTitle });
+      return;
+    }
+    setNowMiss(null);
+    selectFromTree(found);
+  };
+
+  const missNode = nowMiss?.nodeId
+    ? nodeById(currentWork, nowMiss.nodeId)
+    : undefined;
   return (
     <>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#f7f3ee]"><PlanHeader />{session.planPane === "timeline" ? <TimelineSurface /> : session.planPane === "chronology" ? <ChronologySurface /> : <><div className="grid min-h-0 flex-1 grid-cols-[272px_minmax(420px,1fr)_348px] overflow-x-auto">
-      <aside className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 py-5"><div className="mb-4 flex flex-wrap items-center gap-2"><Kicker className="mr-1 text-[#a0958a]">线</Kicker>{currentWork.lines.map((line) => <button key={line.id} type="button" onClick={() => { setLineFilter(line.id); session.setLineId(line.id); session.setPlanFocus(null); session.setNodeId(rootNodesOf(currentWork, line.id)[0]?.id ?? null); }} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition ${activeLineId === line.id ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]"}`}><span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: line.color }} />{line.title}</button>)}</div><div className="mb-5 rounded-2xl border border-[#e4ddd5] bg-[#fffdf9]/80 px-3.5 py-3 text-[12px] leading-5 text-[#80756b] shadow-[0_3px_12px_rgba(73,58,43,0.03)]">最深的一层在线上编辑；上面每一层都留着，只用于参考和导航。</div>{currentWork.lines.map((line) => <section key={line.id} className="mb-7"><div className="mb-2.5 flex items-center gap-2 px-1 text-[13px] font-semibold text-[#504840]"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: line.color }} />{line.title}<span className="text-[11px] font-normal text-[#aaa095]">{currentWork.nodes.filter((node) => node.lineId === line.id).length}</span></div>{rootNodesOf(currentWork, line.id).map((node) => <NodeTree key={node.id} node={node} onSelect={selectFromTree} />)}</section>)}</aside>
+      <aside className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 py-5"><div className="mb-4 flex flex-wrap items-center gap-2"><Kicker className="mr-1 text-[#a0958a]">线</Kicker>{currentWork.lines.map((line) => <button key={line.id} type="button" onClick={() => { setNowMiss(null); setLineFilter(line.id); session.setLineId(line.id); session.setPlanFocus(null); session.setNodeId(rootNodesOf(currentWork, line.id)[0]?.id ?? null); }} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition ${activeLineId === line.id ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]"}`}><span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: line.color }} />{line.title}</button>)}</div>
+      <div className="mb-4">
+        <button
+          type="button"
+          aria-label="跳到此刻对应的计划节点"
+          onClick={goToNowNode}
+          className="rounded-lg bg-white px-3 py-1.5 text-[12px] text-[#9a5a00] shadow-sm ring-1 ring-[#e4ddd5] transition hover:ring-[#d7c4a8]"
+        >
+          ⟳ 此刻
+        </button>
+        {nowMiss && (
+          <div
+            role="status"
+            className="mt-2 rounded-xl border border-[#ecd8bd] bg-[#fff8e8] p-3 text-[12px] leading-4 text-[#8b6c42]"
+          >
+            {missNode ? (
+              <>
+                <span>「{nowMiss.lineTitle}」上没有节点对应到这里。</span>
+                {/* 来源节点在别的线上，所以给的是入口而不是直接跳——换线是
+                    作者的决定，不该由一个按钮替他做。 */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNowMiss(null);
+                    selectFromTree(missNode);
+                  }}
+                  className="mt-1.5 flex w-full items-center gap-1.5 rounded-lg bg-white px-2 py-1.5 text-left text-[12px] text-[#9a5a00] ring-1 ring-[#e4ddd5] transition hover:ring-[#d7c4a8]"
+                >
+                  <span className="min-w-0 flex-1 truncate">
+                    跳到 {planNodeNumberLabel(currentWork, missNode.id)} {missNode.title}
+                  </span>
+                  <Glyph name="arrow" />
+                </button>
+              </>
+            ) : (
+              <span>没有任何计划节点对应到这里。</span>
+            )}
+          </div>
+        )}
+      </div>
+      <div className="mb-5 rounded-2xl border border-[#e4ddd5] bg-[#fffdf9]/80 px-3.5 py-3 text-[12px] leading-5 text-[#80756b] shadow-[0_3px_12px_rgba(73,58,43,0.03)]">最深的一层在线上编辑；上面每一层都留着，只用于参考和导航。</div>{currentWork.lines.map((line) => <section key={line.id} className="mb-7"><div className="mb-2.5 flex items-center gap-2 px-1 text-[13px] font-semibold text-[#504840]"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: line.color }} />{line.title}<span className="text-[11px] font-normal text-[#aaa095]">{currentWork.nodes.filter((node) => node.lineId === line.id).length}</span></div>{rootNodesOf(currentWork, line.id).map((node) => <NodeTree key={node.id} node={node} onSelect={selectFromTree} />)}</section>)}</aside>
       <main className="min-h-0 min-w-0 overflow-y-auto border-r border-[#e0d7ce] bg-[#f8f5f0] px-6 py-5"><PlanBreadcrumb currentWork={currentWork} lineId={activeLineId} focusNode={focusNode} onLine={() => goToLayer()} onNode={(node) => goToLayer(node)} />{layers.map((layer) => <div key={layer.id} data-testid="ancestor-layer" className="mb-3 rounded-2xl border border-[#e6ddd3] bg-[#f1ece6] px-4 pb-1 pt-3 shadow-[0_3px_12px_rgba(73,58,43,0.03)]"><div className="flex items-center justify-between"><div className="text-[13px] text-[#8a7f74]">{layer.title}</div><span className="rounded-full bg-[#e8e0d7] px-2 py-1 text-[11px] text-[#a29589]">参考与导航</span></div><NodeChain currentWork={currentWork} nodes={layer.nodes} context ownerId={layer.id} selectedId={layer.id} onSelect={(node) => goToLayer(node)} onDrill={(node) => { if (node.id === layer.id) goToLayer(node); else session.ensureChildAndDrill(node.id); }} /></div>)}<section className="rounded-2xl border border-[#e5ddd4] bg-[#fffdf9] p-4 shadow-[0_5px_18px_rgba(73,58,43,0.05)]"><div className="mb-2 flex items-end justify-between"><div><Kicker className="text-[#a0958a]">当前层</Kicker><div className="mt-1 text-[14px] font-medium text-[#4f4842]">{focusNode ? `${focusNode.title}的拆解` : `${currentWork.lines.find((line) => line.id === activeLineId)?.title ?? "故事线"} · 根层`}</div></div><div className="rounded-full bg-[#f3eee7] px-2.5 py-1 text-[12px] text-[#aa9e93]">{currentNodes.length} 个节点</div></div><NodeChain currentWork={currentWork} nodes={currentNodes} selectedId={session.nodeId} onSelect={selectNode} onDrill={drill} onDelete={confirmDelete} onInsert={insert} draggingId={draggingId} dragSlot={dragSlot} onDragSlot={setDragSlot} onDrop={handleDrop} onDragStart={(node) => { setDraggingId(node.id); setDragSlot(null); }} onDragEnd={() => { setDraggingId(null); setDragSlot(null); setDragPreview(null); }} /></section></main>
       <div className="min-h-0 overflow-y-auto bg-[#f3eee8] px-5 py-5">{selectedNode ? <PlanDetails currentWork={currentWork} node={selectedNode} onDelete={confirmDelete} /> : <div className="rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 p-6 text-[13px] text-[#a0958a]">先在线上添加一个节点。</div>}</div>
       </div></>}</div>
