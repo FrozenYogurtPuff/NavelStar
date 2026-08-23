@@ -10,11 +10,11 @@
 
 **为什么第一**：世界观页现在只能看不能改（描述框是 `defaultValue`，session 里没有任何设定相关的变更函数）。后面每一段都依赖「设定能改」。
 
-- [ ] `concepts` / `relations` 进 session 状态，纳入 `planWork`
-- [ ] 概念：新建、改标题 / 类型 / 描述、删除
-- [ ] 删除概念时的确认框带上连带失效的关系数量
-- [ ] 关系：新建、改类型 / 方向 / 描述、删除
-- [ ] 描述写入的目标由「正在查看的时刻」决定：初始 → `description`，某时刻 → `snapshots[id]`
+- [x] `concepts` / `relations` 进 session 状态，纳入 `planWork`
+- [x] 概念：新建、改标题 / 类型 / 描述、删除
+- [x] 删除概念时的确认框带上连带失效的关系数量
+- [x] 关系：新建、改类型 / 方向 / 描述、删除
+- [x] 描述写入的目标由「正在查看的时刻」决定：初始 → `description`，某时刻 → `snapshots[id]`
 
 **验收**：在世界观页改一段描述，切走再回来，改动还在。
 
@@ -26,12 +26,12 @@
 
 **产出**：一个组件，概念卡与关系卡共用。
 
-- [ ] 横排时间点；有自己版本的点实心，其余空心
-- [ ] 游标标出当前查看时刻，可点可拖
-- [ ] 「⟳ 回到此刻」
-- [ ] 时间点多时按文件夹折叠——**复用 `chronologyRows` 那套展开边界**，不要另写
-- [ ] 拨到没有自己版本的时刻：描述框只读 + 「这一刻沿用《X》的版本 · 从这一刻起改写」
-- [ ] 「删除这一刻的版本」
+- [x] 横排时间点；有自己版本的点实心，其余空心
+- [ ] 游标标出当前查看时刻，可点可拖　←（只做了点，未做拖动）
+- [ ] 「⟳ 当前时刻」　←（按钮已在 `VersionRail.tsx`，但 `nowId` 恒为 `null`，行为不成立；等第 4 段接通再勾）
+- [x] 时间点多时按文件夹折叠——**复用 `chronologyRows` 那套展开边界**，不要另写　←（**偏离**：另写了 `versionRail.ts`，未复用 `chronologyRows`。作者已接受不重写；约束已记入 `.trellis/spec/frontend/component-guidelines.md`「The time tree is flattened to a folded frontier in two places, on purpose」——**改折叠规则时两处都要改**）
+- [x] 拨到没有自己版本的时刻：描述框只读 + 描述框**下方**写「沿用 X 版本」＋「更新当前版本」
+- [x] 「删除这一刻的版本」
 
 **验收**：`?fixture=stress` 下拨动版本轴不卡、不溢出；沈砚这张卡看得到它在「青绫抵司」有版本、别处没有。
 
@@ -39,12 +39,12 @@
 
 ## 第 3 段　存在区间与关系区
 
-- [ ] 存在区间：两个可空时间选择器（复用已有的时间点 picker）
-- [ ] 下方一行显示当前查看时刻下的投影结果（成立 / 尚未出现 / 已不成立）
-- [ ] 概念卡内的关系区：列出该概念参与的全部关系，显示对端、类型、方向、此刻状态
-- [ ] 就地新建关系；建完两端都看得见
-- [ ] 设定列表切换「按概念 / 按关系 / 此刻」
-- [ ] 「此刻」这一档分三组列出全部设定与关系
+- [x] 存在区间：两个可空时间选择器（复用已有的时间点 picker）
+- [ ] 下方一行显示当前查看时刻下的投影结果（成立 / 尚未出现 / 已不成立）　←（只在「尚未登场 / 已经退场」时有反馈，缺 active 态那一行）
+- [x] 概念卡内的关系区：列出该概念参与的全部关系，显示对端、类型、方向、此刻状态
+- [x] 就地新建关系；建完两端都看得见
+- [x] 设定列表切换「按概念 / 按关系 / 此刻」
+- [x] 「此刻」这一档分三组列出全部设定与关系
 
 **验收**：给程录事设上「自青绫抵司起」，把版本轴拨到入司夜，左栏「此刻」档里他出现在「尚未出现」组。
 
@@ -99,11 +99,95 @@
 
 ---
 
+## 第 7 段　后端 —— **已推迟，本任务不做**
+
+> **2026-08-23 状态变更。** 本任务**不建后端**，回到纯 fixture 阶段推进（与 `docs/frontend-roadmap.md:51` 一致）。
+> 后端地基由 **`backend-backfill`** 那条 feature 线施工；等它并入 `main` 之后，本任务再开一轮，
+> **基于那时的真实后端**更新进展。
+>
+> 下面的清单**不派发、不勾**，只作为届时对齐用的议题表。技术选型（FastAPI / SQLite / `backend/` 目录）
+> 与表结构一律归 `backend-backfill` 定，本任务不替它选。`.trellis/spec/backend/` 六份空模板同样归它。
+
+- [ ] 建 `backend/` 骨架；填 `.trellis/spec/backend/` 六份空模板（现在全是 700–800 B 的占位）
+- [ ] 概念与关系的表结构、DTO，以及**共用一条时态写入路径**
+- [ ] 快照读写、存在区间、删某一时点的版本
+- [ ] 删概念 → 连带删关系；以及**删除前**的「会连带失效几条」查询
+- [ ] `projectCard`；与前端 `model.ts` 共用一份语言无关的用例表，两侧各跑一遍
+- [ ] `cardsChangingAt` / `cardsAppearingAt` / `cardsEndingAt`
+- [ ] `buildContextList` 服务端实现；已发出清单的存档与读取
+- [ ] **不做**保存冲突保护（作者已定为过度设计，见 `design.md` 7.9）
+
+**验收**：改一张设定卡，关掉浏览器再打开，改动还在；同一时刻同一张卡，世界观页显示的描述与送给模型的描述逐字相同。
+
+**回看点**：`projectCard` 与 `buildContextList` 是 `08-21-agent-context-retrieval` 直接暴露成 tool 的接口，形状不要走样。
+
+---
+
+## 派发
+
+**本 worktree 只做规划、设计与协调，不写业务代码，也不在本 worktree 里开 sub-agent 干活。**每条实现线走 orchestration 起一个子 worktree —— 子 worktree、终端、Task、Dispatch 一次建好，协调者可以真正等 `worker_done`，而不是轮询终端：
+
+```bash
+# 先为这条线建 Task，拿到 <task_id>，然后：
+orca orchestration worker-start --task <task_id> --worktree new-child \
+  --name <名字> --base-branch relation-cards-injection --agent claude    # 前端实现
+orca orchestration worker-start --task <task_id> --worktree new-child \
+  --name <名字> --base-branch relation-cards-injection --agent pi        # 后端实现
+```
+
+固定分工：**前端实现 claude / 前端评审 pi；后端实现 pi / 后端评审 claude。** 评审同样是一条 worker-start，不用 sub-agent 代替。
+
+**2026-08-23：本任务只剩 FE 四波。**后端已推迟（见第 7 段），BE 那三波与 G-B1/G-B2/G-B3 三道门本轮都不派发，保留在表里是为了等 `backend-backfill` 并入 `main` 后再开一轮时不用重写。
+
+几条只会踩一次的坑：
+
+- **不要用 `orca worktree create`。** 它只建 worktree 和终端，没有 Task / Dispatch，协调者只能轮询终端去猜进度。`worker-start` 才有 `worker_done` 可等。
+- `--base-branch relation-cards-injection` 必须显式给，否则用仓库默认 base（`main`）。子分支汇到本特性分支，收尾时特性分支一次性合回 `main`，过程中不往 `main` 直推。
+- `--worktree new-child` 让子 worktree 挂在协调者名下，Orca 里能看出树形。
+- **每份任务书都要交代开工前提**，否则 worker 一上来就卡：`python3 ./.trellis/scripts/task.py start 08-15-relation-cards-injection`；补 `.trellis/.developer`（被 gitignore，新 worktree 没有，两行 `name=` / `initialized_at=`）；前端线还要 `cd frontend && npm ci`；验证命令 `npm run typecheck` / `npm run test:run` / `npm run build` 都在 `frontend/` 下。
+- 任务书里要写清**只准动哪些文件**（见下表），同一波内文件不重叠是并行安全的唯一保证。
+- worker 有问题走 `orca orchestration ask` 阻塞提问，不要让它把问题写进文件然后停下。
+
+### 波次
+
+| 波 | 子 worktree | agent | 只准动 | 交付 |
+| --- | --- | --- | --- | --- |
+| W1 | `rci-fe-now` | claude | `session.tsx`、`variants/VariantA.tsx`、`variants/WorldWorkbench.test.tsx` | 第 4 段的「此刻」底座：顶栏只读此刻、世界观页查看时间默认等于此刻、偏离提示与一键回去、`nowId` 接真值；补「拨世界观页不影响创作页」的测试；修好 `WorldWorkbench.test.tsx:322` 那条**因为错误原因通过**的测试 |
+| W1 | `rci-fe-picker` | claude | `variants/TreePicker.tsx` 及其测试、`pickers.ts`、`variants/PickerHost.tsx` | 第 5 段整段 |
+| ~~W1~~ | ~~`rci-be-base`~~ | ~~pi~~ | — | **已推迟** —— 归 `backend-backfill` |
+| — | | | | **门 G1**（`rci-fe-w1-review` / pi） |
+| W2 | `rci-fe-buttons` | claude | `model.ts`、`variants/TimelineWorkbench.tsx`、计划页节点树、`variants/PickerHost.tsx` | 第 4 段其余：两个新查询、时间轴页与节点树的 ⟳此刻、计划节点 picker |
+| W2 | `rci-fe-patch` | claude | `variants/TensedEditor.tsx`、`variants/VersionRail.tsx` | 第 2/3 段补缺：active 态的投影结果行、游标可拖 |
+| ~~W2~~ | ~~`rci-be-cards`~~ | ~~pi~~ | — | **已推迟** |
+| — | | | | **门 G2** |
+| W3 | `rci-fe-core` | claude | `model.ts` 或新建 `contextList.ts` + 测试，**不碰任何 `.tsx`** | 第 6 段前两条 + 送出文本渲染 |
+| — | | | | **门 G3 —— 最重要**：这两个函数是 `08-21` 的对外接口 |
+| W4 | `rci-fe-list` | claude | `variants/VariantAWrite.tsx`、`session.tsx`、`types.ts` | 第 6 段其余：五区 UI、稀疏覆盖 |
+| ~~W4~~ | ~~`rci-be-project`~~ | ~~pi~~ | — | **已推迟** |
+| — | | | | **门 G4** + 全量 check + 收尾 |
+
+同一波内没有任何文件被两个子 worktree 共享。每一波做完，子分支合回本特性分支；收尾时特性分支一次性合回 `main`，过程中不往 `main` 直推。
+
+### 每道门要盯什么
+
+| 门 | 评审 | 必查 |
+| --- | --- | --- |
+| G1 | pi 评前端 | 「此刻」是只读推导值，不能被反向写；拨世界观页**不得**影响创作页，且测试真的断言了具体时刻而不是只断言 disabled；TreePicker 多选没有破坏已有的单选调用方 |
+| G2 | pi 评前端 | 三个 `cardsXxxAt` 同形；计划节点 picker 是 TreePicker 复用而不是新组件；节点树 ⟳此刻 的冲突分支走了 `currentStoryTime()` 的 `conflicts` / `sourceNodeId` |
+| G3 | pi 评前端 | 两个函数是**纯函数**，不读组件状态；签名与 `design.md` 1.9 一致；送出措辞逐条对 PRD，**全文不出现「（截至：X）」** |
+| G4 | pi 评前端 | 稀疏覆盖是 `override[id] ?? 默认值`，不是整份快照；清单顺序 = 送出顺序 |
+| ~~G-B1~~ | ~~claude 评后端~~（**已推迟**） | 目录与新填的 spec 一致；错误与日志不写出正文与密钥 |
+| ~~G-B2~~ | ~~claude 评后端~~（**已推迟**） | 级联与 `session.tsx` 的 `deleteConcept` 逐条对齐；影响面查询的数字与界面一致；概念与关系确实共用一条时态写入路径 |
+| ~~G-B3~~ | ~~claude 评后端~~（**已推迟**） | 共享用例表两侧都跑通；`projectCard` 三态边界与 `model.ts` 的 `project()` 完全一致 |
+
+---
+
 ## 收尾
 
-- [ ] `.trellis/spec/frontend/` 记录本次学到的东西
+- [ ] `.trellis/spec/frontend/` 记录本次学到的东西　←（已写入一条：两处折叠前沿实现必须同步改。其余等各波做完再补）
 - [ ] `npm run typecheck` / `npm run test:run` / `npm run build`
 - [ ] 浏览器回归：主 fixture 与 `?fixture=stress` 各走一遍
+- [ ] 特性分支合回 `main`
 - [ ] 提交、归档、记 journal
 
 ---
