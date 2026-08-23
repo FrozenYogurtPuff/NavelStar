@@ -1,0 +1,11 @@
+# Python backend generated files
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local NavelStar packages and SQLite runtime files
+*.navelstar/
+*.sqlite3-wal
+*.sqlite3-shm

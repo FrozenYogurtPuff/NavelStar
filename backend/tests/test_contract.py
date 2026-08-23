@@ -1,0 +1,175 @@
+"""`GET /work` against the shape the browser actually consumes."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from backend.app import create_app
+from backend.storage import create_package, load_work, sample_seed
+
+from .conftest import work_keys_from_types_ts
+
+# `revision` rides along with every read (design 3.2) and is the one field the
+# aggregate carries beyond `types.ts`. See
+# `research/dto-vs-types-ts.md` for the deltas the front end owes this DTO.
+EXTRA_OVER_TYPES_TS = {"revision"}
+
+CHAPTER_FIELDS = {
+    "id", "volumeId", "position", "title", "wordCount", "version",
+    "timePointId", "beats", "text",
+}
+BEAT_FIELDS = {"id", "position", "title", "range", "color", "tailFollowing"}
+TIME_NODE_FIELDS = {"id", "parentId", "position", "kind", "title", "description"}
+PLAN_NODE_FIELDS = {
+    "id", "lineId", "parentId", "position", "title", "body", "textRefs", "timePointId",
+}
+TEXT_REF_FIELDS = {"id", "position", "from", "to", "timePointId"}
+VOLUME_FIELDS = {"id", "position", "title"}
+LINE_FIELDS = {"id", "position", "title", "color"}
+MATERIAL_FIELDS = {"id", "position", "title", "useWhen", "body"}
+
+
+def test_top_level_shape_tracks_types_ts(seeded: Path) -> None:
+    payload = TestClient(create_app(seeded)).get("/work").json()
+    assert set(payload) == work_keys_from_types_ts() | EXTRA_OVER_TYPES_TS
+
+
+def test_every_row_carries_every_field(seeded: Path) -> None:
+    """Field-by-field, on real rows.
+
+    With an empty seed each of these loops is vacuously true, which is exactly
+    how a contract test can pass while checking nothing.
+    """
+    payload = TestClient(create_app(seeded)).get("/work").json()
+    assert payload["chapters"] and payload["timeNodes"] and payload["nodes"]
+
+    for volume in payload["volumes"]:
+        assert set(volume) == VOLUME_FIELDS
+    seen_beats = 0
+    for chapter in payload["chapters"]:
+        assert set(chapter) == CHAPTER_FIELDS
+        assert isinstance(chapter["wordCount"], int)
+        for beat in chapter["beats"]:
+            assert set(beat) == BEAT_FIELDS
+            assert beat["range"] is None or set(beat["range"]) == {"start", "end"}
+            seen_beats += 1
+    assert seen_beats == 6
+
+    for node in payload["timeNodes"]:
+        assert set(node) == TIME_NODE_FIELDS
+        assert node["kind"] in {"point", "folder"}
+    for line in payload["lines"]:
+        assert set(line) == LINE_FIELDS
+    seen_refs = 0
+    for node in payload["nodes"]:
+        assert set(node) == PLAN_NODE_FIELDS
+        for ref in node["textRefs"]:
+            assert set(ref) == TEXT_REF_FIELDS
+            assert set(ref["from"]) == {"chapterId", "beatId"}
+            assert set(ref["to"]) == {"chapterId", "beatId"}
+            seen_refs += 1
+    assert seen_refs == 11
+    for material in payload["materials"]:
+        assert set(material) == MATERIAL_FIELDS
+
+
+def test_revision_is_served_with_every_read(seeded: Path) -> None:
+    payload = TestClient(create_app(seeded)).get("/work").json()
+    assert payload["revision"] == 0
+    assert load_work(seeded)["revision"] == 0
+
+
+def _two_volume_package(root: Path, first_id: str, second_id: str) -> Path:
+    """A package whose volume ids sort the opposite way to their positions."""
+    package = root / "order.navelstar"
+    create_package(
+        package,
+        {
+            "title": "排序",
+            "volumes": [
+                {"id": first_id, "position": 0, "title": "卷一"},
+                {"id": second_id, "position": 1, "title": "卷二"},
+            ],
+            "chapters": [
+                {"id": "ch-a", "volumeId": first_id, "position": 0, "title": "第一章"},
+                {"id": "ch-b", "volumeId": first_id, "position": 1, "title": "第二章"},
+                {"id": "ch-c", "volumeId": second_id, "position": 0, "title": "第三章"},
+            ],
+        },
+    )
+    return package
+
+
+def test_chapters_follow_volume_position_not_volume_id(tmp_path: Path) -> None:
+    """Ids are front-end-generated ULIDs (design 3.1).
+
+    Ordering chapters by `volume_id` happens to work while ids are `v1`/`v2`
+    and scrambles the book the moment they are not.
+    """
+    package = _two_volume_package(tmp_path, "01JZZZ", "01JAAA")
+    chapters = [chapter["id"] for chapter in load_work(package)["chapters"]]
+    assert chapters == ["ch-a", "ch-b", "ch-c"]
+
+
+def test_volume_less_chapters_come_last(tmp_path: Path) -> None:
+    """Matches `buildNarrativeOrder` (`frontend/src/model.ts:141`)."""
+    package = tmp_path / "loose.navelstar"
+    create_package(
+        package,
+        {
+            "title": "散章",
+            "volumes": [{"id": "vol", "position": 0, "title": "卷一"}],
+            "chapters": [
+                {"id": "loose", "volumeId": None, "position": 0, "title": "无卷章"},
+                {"id": "bound", "volumeId": "vol", "position": 0, "title": "卷内章"},
+            ],
+        },
+    )
+    assert [c["id"] for c in load_work(package)["chapters"]] == ["bound", "loose"]
+
+
+def test_trees_arrive_in_pre_order(seeded: Path) -> None:
+    """Parents before children, siblings by position.
+
+    The browser rebuilds both trees from `parentId` + `position`
+    (`frontend/src/model.ts:58`), so this is a readability guarantee rather
+    than a correctness one — but it must not depend on id strings either.
+    """
+    work = load_work(seeded)
+    assert [node["id"] for node in work["timeNodes"]] == [
+        "sf1", "t0", "sf2", "t1", "t2", "sf3", "t3", "t4", "t5", "sf4",
+    ]
+    assert [node["id"] for node in work["nodes"]] == [
+        "n1", "n2", "n7", "n3", "n4", "n6", "n5", "n8",
+    ]
+
+    for collection in (work["timeNodes"], work["nodes"]):
+        seen: set[str] = set()
+        for node in collection:
+            if node["parentId"] is not None:
+                assert node["parentId"] in seen, f"{node['id']} arrived before its parent"
+            seen.add(node["id"])
+
+
+def test_openapi_schema_is_exportable(seeded: Path) -> None:
+    schema = TestClient(create_app(seeded)).get("/openapi.json").json()
+    assert "/work" in schema["paths"]
+
+
+def test_seeded_package_ships_no_orphan_references(seeded: Path) -> None:
+    work = load_work(seeded)
+    chapters = {chapter["id"] for chapter in work["chapters"]}
+    beats = {beat["id"] for chapter in work["chapters"] for beat in chapter["beats"]}
+    points = {node["id"] for node in work["timeNodes"] if node["kind"] == "point"}
+
+    for chapter in work["chapters"]:
+        assert chapter["timePointId"] is None or chapter["timePointId"] in points
+    for node in work["nodes"]:
+        assert node["timePointId"] is None or node["timePointId"] in points
+        for ref in node["textRefs"]:
+            for end in (ref["from"], ref["to"]):
+                assert end["chapterId"] in chapters
+                assert end["beatId"] is None or end["beatId"] in beats
+            assert ref["timePointId"] is None or ref["timePointId"] in points
+    assert sample_seed()["title"] == work["title"]

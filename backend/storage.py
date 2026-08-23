@@ -1,0 +1,564 @@
+"""Package storage, schema migrations, and read-only aggregate loading.
+
+Opening an existing package and creating a new one are two separate operations:
+:func:`connect` never creates anything, so a mistyped path is an error rather
+than a brand new empty book. New packages go through :func:`create_package`.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+from .aggregate import aggregate_assembler
+
+CURRENT_SCHEMA_VERSION = 1
+PACKAGE_SUFFIX = ".navelstar"
+DB_FILENAME = "work.sqlite3"
+DERIVED_DIRNAME = "derived"
+SEED_PATH = Path(__file__).parent / "seed" / "sample_work.json"
+
+
+class BackendError(Exception):
+    """Base error safe to expose without data payloads."""
+
+
+class PackageError(BackendError):
+    pass
+
+
+class PackageNotFoundError(PackageError):
+    """No package exists at the given path. Never raised for a broken package."""
+
+
+class FutureSchemaError(PackageError):
+    pass
+
+
+Migration = Callable[[sqlite3.Connection], None]
+
+
+def _migration_1(conn: sqlite3.Connection) -> None:
+    existing_work = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='work'"
+    ).fetchone()
+    if existing_work is not None:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(work)")}
+        if "revision" not in columns:
+            conn.execute("ALTER TABLE work ADD COLUMN revision INTEGER NOT NULL DEFAULT 0")
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS work (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          title TEXT NOT NULL,
+          schema_version INTEGER NOT NULL,
+          revision INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS volume (
+          id TEXT PRIMARY KEY, position INTEGER NOT NULL, title TEXT NOT NULL,
+          UNIQUE(position)
+        );
+        CREATE TABLE IF NOT EXISTS chapter (
+          id TEXT PRIMARY KEY, volume_id TEXT REFERENCES volume(id) ON DELETE SET NULL,
+          position INTEGER NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL DEFAULT '',
+          time_point_id TEXT, version INTEGER NOT NULL DEFAULT 0,
+          UNIQUE(volume_id, position)
+        );
+        CREATE TABLE IF NOT EXISTS beat (
+          id TEXT PRIMARY KEY, chapter_id TEXT NOT NULL REFERENCES chapter(id) ON DELETE CASCADE,
+          position INTEGER NOT NULL, title TEXT NOT NULL, range_start INTEGER,
+          range_end INTEGER, color TEXT NOT NULL DEFAULT '#64748b',
+          tail_following INTEGER NOT NULL DEFAULT 0 CHECK(tail_following IN (0,1)),
+          UNIQUE(chapter_id, position)
+        );
+        CREATE TABLE IF NOT EXISTS time_node (
+          id TEXT PRIMARY KEY, parent_id TEXT REFERENCES time_node(id) ON DELETE CASCADE,
+          position INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('point','folder')),
+          title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+          UNIQUE(parent_id, position)
+        );
+        CREATE TABLE IF NOT EXISTS story_line (
+          id TEXT PRIMARY KEY, position INTEGER NOT NULL, title TEXT NOT NULL,
+          color TEXT NOT NULL, UNIQUE(position)
+        );
+        CREATE TABLE IF NOT EXISTS plan_node (
+          id TEXT PRIMARY KEY, line_id TEXT NOT NULL REFERENCES story_line(id) ON DELETE CASCADE,
+          parent_id TEXT REFERENCES plan_node(id) ON DELETE CASCADE, position INTEGER NOT NULL,
+          title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', time_point_id TEXT,
+          UNIQUE(line_id, parent_id, position)
+        );
+        CREATE TABLE IF NOT EXISTS text_ref (
+          id TEXT PRIMARY KEY, node_id TEXT NOT NULL REFERENCES plan_node(id) ON DELETE CASCADE,
+          position INTEGER NOT NULL, from_chapter_id TEXT NOT NULL, from_beat_id TEXT,
+          to_chapter_id TEXT NOT NULL, to_beat_id TEXT, time_point_id TEXT,
+          UNIQUE(node_id, position)
+        );
+        CREATE TABLE IF NOT EXISTS material (
+          id TEXT PRIMARY KEY, position INTEGER NOT NULL, title TEXT NOT NULL,
+          use_when TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '', UNIQUE(position)
+        );
+
+        -- SQLite treats NULLs as distinct, so the table-level UNIQUE constraints
+        -- above stop applying exactly at each tree's root. These partial indexes
+        -- close that hole: root time nodes, root plan nodes and volume-less
+        -- chapters are ordered too, and their order is the story's own order.
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_time_node_root_position
+          ON time_node(position) WHERE parent_id IS NULL;
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_plan_node_root_position
+          ON plan_node(line_id, position) WHERE parent_id IS NULL;
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_chapter_no_volume_position
+          ON chapter(position) WHERE volume_id IS NULL;
+
+        CREATE TABLE IF NOT EXISTS schema_migration (
+          version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL
+        );
+        INSERT OR IGNORE INTO schema_migration(version, applied_at)
+          VALUES (1, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+        """
+    )
+
+
+MIGRATIONS: dict[int, Migration] = {1: _migration_1}
+
+
+def _package_root(package_path: str | Path) -> Path:
+    path = Path(package_path).expanduser().resolve()
+    if path.suffix != PACKAGE_SUFFIX:
+        raise PackageError(f"package path must end in {PACKAGE_SUFFIX}")
+    return path
+
+
+def package_db_path(package_path: str | Path) -> Path:
+    """Locate an existing package's authoritative database.
+
+    This is the *open* path and it never creates a package: a mistyped path
+    raises :class:`PackageNotFoundError` instead of leaving a new empty book on
+    disk. Only ``derived/`` is restored, because it is rebuildable by
+    definition and the author is allowed to delete it.
+    """
+    root = _package_root(package_path)
+    db_path = root / DB_FILENAME
+    if not root.is_dir():
+        raise PackageNotFoundError("no package directory at the given path")
+    if not db_path.is_file():
+        raise PackageNotFoundError(f"package directory has no {DB_FILENAME}")
+    (root / DERIVED_DIRNAME).mkdir(exist_ok=True)
+    return db_path
+
+
+def _open_connection(db_path: Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA journal_mode=WAL")
+    return conn
+
+
+def connect(package_path: str | Path) -> sqlite3.Connection:
+    """Open an existing package, migrating it forward if needed."""
+    conn = _open_connection(package_db_path(package_path))
+    try:
+        _migrate(conn)
+    except Exception:
+        conn.close()
+        raise
+    return conn
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    row = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='work'"
+    ).fetchone()
+    if row is None:
+        _migration_1(conn)
+        conn.commit()
+        return
+    current = conn.execute("SELECT schema_version FROM work WHERE id=1").fetchone()
+    if current is None:
+        # The table exists but the singleton row does not: a package whose
+        # creation was interrupted, or one damaged from outside. Say so plainly
+        # instead of letting `None[0]` surface as a TypeError.
+        raise PackageError(
+            "package is incomplete: work.sqlite3 has no work record. "
+            "It was probably interrupted while being created."
+        )
+    version = int(current[0])
+    if version > CURRENT_SCHEMA_VERSION:
+        raise FutureSchemaError(
+            f"package schema version {version} is newer than supported "
+            f"version {CURRENT_SCHEMA_VERSION}"
+        )
+    for target in range(version + 1, CURRENT_SCHEMA_VERSION + 1):
+        migration = MIGRATIONS.get(target)
+        if migration is None:
+            raise PackageError(f"missing migration for schema version {target}")
+        with conn:
+            migration(conn)
+            conn.execute("UPDATE work SET schema_version=? WHERE id=1", (target,))
+
+
+@contextmanager
+def open_package(package_path: str | Path) -> Iterator[sqlite3.Connection]:
+    conn = connect(package_path)
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def create_package(package_path: str | Path, seed: dict[str, Any] | None = None) -> Path:
+    """Create a new package. Refuses to touch an existing one.
+
+    A half-written package is worse than none, so a failure part-way through
+    removes what was created rather than leaving a book with no work record.
+    """
+    root = _package_root(package_path)
+    db_path = root / DB_FILENAME
+    if db_path.exists():
+        raise PackageError("a package already exists at the given path")
+    created_root = not root.exists()
+    root.mkdir(parents=True, exist_ok=True)
+    (root / DERIVED_DIRNAME).mkdir(exist_ok=True)
+    conn = _open_connection(db_path)
+    try:
+        # `executescript` commits any open transaction before it runs, so the
+        # schema is laid down first and the seed gets its own transaction.
+        _migration_1(conn)
+        conn.commit()
+        with conn:
+            _insert_seed(conn, seed if seed is not None else {"title": "未命名"})
+    except Exception:
+        conn.close()
+        db_path.unlink(missing_ok=True)
+        for stray in root.glob(f"{DB_FILENAME}-*"):
+            stray.unlink(missing_ok=True)
+        if created_root:
+            (root / DERIVED_DIRNAME).rmdir()
+            root.rmdir()
+        raise
+    conn.close()
+    return db_path
+
+
+def seed_package(package_path: str | Path, source_json: str | Path | None = None) -> None:
+    """Create a package holding the checked-in sample work."""
+    seed = json.loads(Path(source_json).read_text(encoding="utf-8")) if source_json else sample_seed()
+    create_package(package_path, seed)
+
+
+def _insert_seed(conn: sqlite3.Connection, seed: dict[str, Any]) -> None:
+    conn.execute(
+        "INSERT INTO work(id,title,schema_version) VALUES(1,?,?)",
+        (seed["title"], CURRENT_SCHEMA_VERSION),
+    )
+    for i, item in enumerate(seed.get("volumes", [])):
+        conn.execute(
+            "INSERT INTO volume VALUES(?,?,?)",
+            (item["id"], item.get("position", i), item["title"]),
+        )
+    for i, item in enumerate(seed.get("chapters", [])):
+        conn.execute(
+            "INSERT INTO chapter(id,volume_id,position,title,text,time_point_id) "
+            "VALUES(?,?,?,?,?,?)",
+            (
+                item["id"],
+                item.get("volumeId"),
+                item.get("position", i),
+                item["title"],
+                item.get("text", ""),
+                item.get("timePointId"),
+            ),
+        )
+        for j, beat in enumerate(item.get("beats", [])):
+            rng = beat.get("range")
+            conn.execute(
+                "INSERT INTO beat VALUES(?,?,?,?,?,?,?,?)",
+                (
+                    beat["id"],
+                    item["id"],
+                    beat.get("position", j),
+                    beat["title"],
+                    None if rng is None else rng.get("start"),
+                    None if rng is None else rng.get("end"),
+                    beat.get("color", "#64748b"),
+                    int(beat.get("tailFollowing", False)),
+                ),
+            )
+    for i, item in enumerate(seed.get("timeNodes", [])):
+        conn.execute(
+            "INSERT INTO time_node VALUES(?,?,?,?,?,?)",
+            (
+                item["id"],
+                item.get("parentId"),
+                item.get("position", i),
+                item["kind"],
+                item["title"],
+                item.get("description", ""),
+            ),
+        )
+    for i, item in enumerate(seed.get("lines", [])):
+        conn.execute(
+            "INSERT INTO story_line VALUES(?,?,?,?)",
+            (item["id"], item.get("position", i), item["title"], item.get("color", "#64748b")),
+        )
+    for i, item in enumerate(seed.get("nodes", [])):
+        conn.execute(
+            "INSERT INTO plan_node VALUES(?,?,?,?,?,?,?)",
+            (
+                item["id"],
+                item["lineId"],
+                item.get("parentId"),
+                item.get("position", i),
+                item["title"],
+                item.get("body", ""),
+                item.get("timePointId"),
+            ),
+        )
+        for j, ref in enumerate(item.get("textRefs", [])):
+            conn.execute(
+                "INSERT INTO text_ref VALUES(?,?,?,?,?,?,?,?)",
+                (
+                    ref["id"],
+                    item["id"],
+                    ref.get("position", j),
+                    ref["from"]["chapterId"],
+                    ref["from"].get("beatId"),
+                    ref["to"]["chapterId"],
+                    ref["to"].get("beatId"),
+                    ref.get("timePointId"),
+                ),
+            )
+    for i, item in enumerate(seed.get("materials", [])):
+        conn.execute(
+            "INSERT INTO material VALUES(?,?,?,?,?)",
+            (
+                item["id"],
+                item.get("position", i),
+                item["title"],
+                item.get("useWhen", ""),
+                item.get("body", ""),
+            ),
+        )
+
+
+def sample_seed() -> dict[str, Any]:
+    """The checked-in 《巡夜录》 sample, mirroring `frontend/src/fixture.ts`."""
+    loaded: dict[str, Any] = json.loads(SEED_PATH.read_text(encoding="utf-8"))
+    return loaded
+
+
+def _rows(conn: sqlite3.Connection, table: str, order: str = "position") -> list[sqlite3.Row]:
+    return list(conn.execute(f"SELECT * FROM {table} ORDER BY {order}"))
+
+
+def _preorder(
+    rows: list[sqlite3.Row], parent_of: Callable[[sqlite3.Row], str | None]
+) -> list[sqlite3.Row]:
+    """Depth-first by (position, id), parents before children.
+
+    `rows` must already be sorted by position. Orphans and cycles are appended
+    rather than dropped so the sequence stays total, the same rule
+    `buildTimeOrder` (`frontend/src/model.ts:58`) applies on the other side.
+    """
+    children: dict[str | None, list[sqlite3.Row]] = {}
+    for row in rows:
+        children.setdefault(parent_of(row), []).append(row)
+    ordered: list[sqlite3.Row] = []
+    seen: set[str] = set()
+
+    def walk(parent: str | None) -> None:
+        for row in children.get(parent, []):
+            if row["id"] in seen:
+                continue
+            seen.add(row["id"])
+            ordered.append(row)
+            walk(row["id"])
+
+    walk(None)
+    ordered.extend(row for row in rows if row["id"] not in seen)
+    return ordered
+
+
+def _load_meta(conn: sqlite3.Connection) -> dict[str, Any]:
+    work = conn.execute("SELECT title, revision FROM work WHERE id=1").fetchone()
+    if work is None:
+        raise PackageError("package has no work record")
+    # `revision` rides along with every read (design 3.2): the browser uses it
+    # as a weak "your view is stale" hint. It never blocks a write.
+    return {"title": work["title"], "revision": work["revision"]}
+
+
+def _load_volumes(conn: sqlite3.Connection) -> dict[str, Any]:
+    return {
+        "volumes": [
+            {"id": v["id"], "position": v["position"], "title": v["title"]}
+            for v in _rows(conn, "volume")
+        ]
+    }
+
+
+def _load_chapters(conn: sqlite3.Connection) -> dict[str, Any]:
+    # Ordered by the volume's own position, not by its id: ids are
+    # front-end-generated ULIDs (design 3.1), so ordering on the id string
+    # would scramble chapters across volumes. Volume-less chapters go last,
+    # matching `buildNarrativeOrder` (`frontend/src/model.ts:141`).
+    chapters = list(
+        conn.execute(
+            "SELECT c.* FROM chapter c LEFT JOIN volume v ON v.id = c.volume_id "
+            "ORDER BY (v.position IS NULL), v.position, c.position, c.id"
+        )
+    )
+    beat_by_chapter: dict[str, list[dict[str, Any]]] = {}
+    for b in _rows(conn, "beat", "chapter_id, position"):
+        beat_by_chapter.setdefault(b["chapter_id"], []).append(
+            {
+                "id": b["id"],
+                "position": b["position"],
+                "title": b["title"],
+                "range": None
+                if b["range_start"] is None or b["range_end"] is None
+                else {"start": b["range_start"], "end": b["range_end"]},
+                "color": b["color"],
+                "tailFollowing": bool(b["tail_following"]),
+            }
+        )
+    return {
+        "chapters": [
+            {
+                "id": c["id"],
+                "volumeId": c["volume_id"],
+                "position": c["position"],
+                "title": c["title"],
+                # Derived from `text`, never stored (design 1.3).
+                "wordCount": len(c["text"]),
+                "version": c["version"],
+                "timePointId": c["time_point_id"],
+                "beats": beat_by_chapter.get(c["id"], []),
+                "text": c["text"],
+            }
+            for c in chapters
+        ]
+    }
+
+
+def _load_time_nodes(conn: sqlite3.Connection) -> dict[str, Any]:
+    nodes = _preorder(_rows(conn, "time_node", "position, id"), lambda r: r["parent_id"])
+    return {
+        "timeNodes": [
+            {
+                "id": t["id"],
+                "parentId": t["parent_id"],
+                "position": t["position"],
+                "kind": t["kind"],
+                "title": t["title"],
+                "description": t["description"],
+            }
+            for t in nodes
+        ]
+    }
+
+
+def _load_lines(conn: sqlite3.Connection) -> dict[str, Any]:
+    return {
+        "lines": [
+            {"id": r["id"], "position": r["position"], "title": r["title"], "color": r["color"]}
+            for r in _rows(conn, "story_line")
+        ]
+    }
+
+
+def _load_plan_nodes(conn: sqlite3.Connection) -> dict[str, Any]:
+    refs_by_node: dict[str, list[dict[str, Any]]] = {}
+    for r in _rows(conn, "text_ref", "node_id, position"):
+        refs_by_node.setdefault(r["node_id"], []).append(
+            {
+                "id": r["id"],
+                "position": r["position"],
+                "from": {"chapterId": r["from_chapter_id"], "beatId": r["from_beat_id"]},
+                "to": {"chapterId": r["to_chapter_id"], "beatId": r["to_beat_id"]},
+                "timePointId": r["time_point_id"],
+            }
+        )
+    line_order = {row["id"]: row["position"] for row in _rows(conn, "story_line")}
+    rows = sorted(
+        _rows(conn, "plan_node", "position, id"),
+        key=lambda r: (line_order.get(r["line_id"], len(line_order)), r["position"], r["id"]),
+    )
+    nodes = _preorder(rows, lambda r: r["parent_id"])
+    return {
+        "nodes": [
+            {
+                "id": n["id"],
+                "lineId": n["line_id"],
+                "parentId": n["parent_id"],
+                "position": n["position"],
+                "title": n["title"],
+                "body": n["body"],
+                "textRefs": refs_by_node.get(n["id"], []),
+                "timePointId": n["time_point_id"],
+            }
+            for n in nodes
+        ]
+    }
+
+
+def _load_materials(conn: sqlite3.Connection) -> dict[str, Any]:
+    return {
+        "materials": [
+            {
+                "id": m["id"],
+                "position": m["position"],
+                "title": m["title"],
+                "useWhen": m["use_when"],
+                "body": m["body"],
+            }
+            for m in _rows(conn, "material")
+        ]
+    }
+
+
+def _load_unowned_sections(_: sqlite3.Connection) -> dict[str, Any]:
+    """Aggregate fields this tree deliberately does not persist.
+
+    `concepts` / `relations` belong to `08-15`, which registers a loader of its
+    own later and overrides these. The remaining five back interfaces that are
+    still mock-ups; no table is created for them (design 1.4).
+    """
+    return {
+        "concepts": [],
+        "relations": [],
+        "revisions": [],
+        "context": [],
+        "candidates": [],
+        "analysis": [],
+        "thread": [],
+    }
+
+
+SECTION_LOADERS: tuple[Callable[[sqlite3.Connection], dict[str, Any]], ...] = (
+    _load_meta,
+    _load_volumes,
+    _load_chapters,
+    _load_time_nodes,
+    _load_lines,
+    _load_plan_nodes,
+    _load_materials,
+    _load_unowned_sections,
+)
+
+for _loader in SECTION_LOADERS:
+    aggregate_assembler.register(_loader)
+
+
+def load_work(package_path: str | Path) -> dict[str, Any]:
+    """Read the whole `Work` aggregate out of an existing package.
+
+    Every section is a loader registered on `aggregate_assembler`; `08-15` adds
+    its cards the same way rather than editing this function.
+    """
+    with open_package(package_path) as conn:
+        base = {"packageName": _package_root(package_path).name}
+        return aggregate_assembler.assemble(conn, base)
