@@ -1,10 +1,27 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { work } from "../fixture";
 import { manuscriptCharacterCount } from "../manuscript";
-import { nodeLabel, planNodesAt, refOrdinalAt, timeTitle } from "../model";
-import { useChapter, useSession } from "../session";
+import {
+  nodeById,
+  nodeLabel,
+  planNodeNumberLabel,
+  project,
+  tensedCardById,
+  tensedCards,
+  timeTitle,
+} from "../model";
+import { applyContextOverrides, useChapter, useSession } from "../session";
 import { usePicker } from "./PickerHost";
-import type { ContextItem } from "../types";
+import { TreePicker } from "./TreePicker";
+import { buildContextList, renderContextList } from "../contextList";
+import type {
+  ContextEntry,
+  ContextList,
+  ContextSection,
+} from "../contextList";
+import { defaultMoments } from "../pickers";
+import type { PickerRow } from "../pickers";
+import type { Work } from "../types";
 import type { StoryTime } from "../model";
 import {
   manuscriptBeatColor,
@@ -669,6 +686,15 @@ function SelectionPrompt({
   );
 }
 
+/**
+ * 正在参考 — the 上下文清单, five sections, in the order they are sent.
+ *
+ * The list itself is not held here. `buildContextList` recomputes it from the
+ * caret and 此刻 on every render, and only the entries the author actually
+ * touched are laid over it (`applyContextOverrides`). That sparseness is the
+ * whole point: write forward, and a card whose moment has come lights up on its
+ * own, while the one entry the author pinned or re-versioned stays put.
+ */
 function MarginPanel({
   selection,
   time,
@@ -678,12 +704,16 @@ function MarginPanel({
   time: { title: string; source: string };
   dimmed?: boolean;
 }) {
-  const session = useSession();
-  const { chapter } = useChapter();
   const [tab, setTab] = useState<"context" | "thread">("context");
-  const included = session.context.filter((item) => item.included).length;
-  const referencePoint = { chapterId: chapter.id, beatId: session.beatId };
-  const planHits = planNodesAt(session.planWork, referencePoint);
+  const list = useContextList(selection);
+  const included = list.sections.reduce(
+    (sum, section) =>
+      sum +
+      section.entries.filter((entry) => entry.included && entry.available)
+        .length,
+    0,
+  );
+
   return (
     <aside
       className={`flex min-h-0 w-[316px] shrink-0 flex-col border-l border-[#d8cfc4] bg-[#f7f4ef] transition ${
@@ -730,52 +760,7 @@ function MarginPanel({
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
         {tab === "context" ? (
-          <>
-            <div className="mb-3 rounded-xl border border-[#e4d9cb] bg-[#fffaf1] p-3 text-[12px] leading-5 text-[#8c7860]">
-              自动匹配是本轮工作集建议，不会永久钉选。发送前仍可逐项剔除。
-            </div>
-            {planHits.length > 0 && (
-              <div className="mb-3 rounded-xl border border-[#ded4c9] bg-white p-3">
-                <div className="mb-2 text-[12px] font-semibold tracking-[0.08em] text-[#9a8d81]">本处的计划</div>
-                <div className="space-y-1.5">
-                  {planHits.map((node) => {
-                    const ordinal = refOrdinalAt(session.planWork, node, referencePoint);
-                    return (
-                      <button
-                        key={node.id}
-                        type="button"
-                        onClick={() => {
-                          session.setSurface("plan");
-                          session.setLineId(node.lineId);
-                          session.setPlanFocus(node.parentId);
-                          session.setNodeId(node.id);
-                        }}
-                        className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left hover:bg-[#f7f1e8]"
-                      >
-                        <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: session.planWork.lines.find((line) => line.id === node.lineId)?.color ?? "#999" }} />
-                        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-[#514840]">{node.title}</span>
-                        {ordinal && ordinal.total > 1 && <span className="shrink-0 text-[12px] text-[#a0958a]">第 {ordinal.index} / {ordinal.total} 处</span>}
-                        <Glyph name="arrow" className="text-[#bdb1a5]" />
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-            {session.context.map((item) => (
-              <ContextItemRow
-                key={item.id}
-                item={item}
-                onToggle={() => session.toggleContext(item.id)}
-              />
-            ))}
-            <button
-              type="button"
-              className="mt-3 w-full rounded-lg border border-[#d8cfc4] bg-white py-2.5 text-[13px] text-[#75695f] hover:border-[#c69745]"
-            >
-              预览实际上下文清单
-            </button>
-          </>
+          <ContextPanel list={list} />
         ) : (
           <div className="space-y-3">
             {work.thread.map((entry) => (
@@ -808,32 +793,663 @@ function MarginPanel({
   );
 }
 
-function ContextItemRow({
-  item,
-  onToggle,
+/**
+ * The default list, then the author's edits — recomputed, never stored.
+ *
+ * The chapter being typed into lives in `drafts` until it is saved, and the
+ * preview has to show what is actually about to be sent, so the drafts are
+ * patched into the `Work` handed to the pure layer rather than the panel
+ * quietly sending the last saved text.
+ */
+function useContextList(selection: ManuscriptSelection | null): ContextList {
+  const session = useSession();
+  const { chapter } = useChapter();
+  const selected = selection === null ? "" : selection.text;
+  const drafts = session.drafts;
+
+  const work = useMemo<Work>(
+    () => ({
+      ...session.planWork,
+      chapters: session.planWork.chapters.map((item) =>
+        item.id in drafts ? { ...item, text: drafts[item.id] } : item,
+      ),
+    }),
+    [session.planWork, drafts],
+  );
+
+  const base = useMemo(
+    () =>
+      buildContextList(
+        work,
+        {
+          at: { chapterId: chapter.id, beatId: session.beatId },
+          selection: selected,
+        },
+        session.nowTimeId,
+      ),
+    [work, chapter.id, session.beatId, selected, session.nowTimeId],
+  );
+
+  return useMemo(
+    () =>
+      applyContextOverrides(
+        base,
+        work,
+        session.nowTimeId,
+        session.contextOverrides,
+        session.contextAdditions,
+      ),
+    [
+      base,
+      work,
+      session.nowTimeId,
+      session.contextOverrides,
+      session.contextAdditions,
+    ],
+  );
+}
+
+/** What ＋加入设定 writes into the note box when the card turns at 此刻. */
+const TURNING_NOTE = "这一刻正在转变……";
+
+function ContextPanel({ list }: { list: ContextList }) {
+  const session = useSession();
+  const [preview, setPreview] = useState(false);
+  const [noting, setNoting] = useState<string | null>(null);
+  const [adding, setAdding] = useState<"plan" | "setting" | "material" | null>(
+    null,
+  );
+
+  const touched =
+    Object.keys(session.contextOverrides).length +
+    session.contextAdditions.length;
+
+  return (
+    <>
+      <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-[#e4d9cb] bg-[#fffaf1] px-3 py-2">
+        <span className="min-w-0 flex-1 text-[12px] leading-4 text-[#8c7860]">
+          {touched === 0
+            ? "全部由当前位置与此刻自动带出，随光标变。"
+            : `已手动改动 ${touched} 处`}
+        </span>
+        <TinyButton
+          onClick={session.resetContext}
+          disabled={touched === 0}
+          aria-label="重置上下文清单"
+          className={
+            touched === 0
+              ? "cursor-default text-[#c6bcae]"
+              : "text-[#8b5716] hover:bg-[#f6ead6]"
+          }
+        >
+          重置 <Glyph name="history" />
+        </TinyButton>
+      </div>
+
+      {list.sections.map((section) => (
+        <ContextSectionBlock
+          key={section.id}
+          section={section}
+          noting={noting}
+          setNoting={setNoting}
+          onAdd={setAdding}
+        />
+      ))}
+
+      <button
+        type="button"
+        onClick={() => setPreview((open) => !open)}
+        className="mt-3 w-full rounded-lg border border-[#d8cfc4] bg-white py-2.5 text-[13px] text-[#75695f] hover:border-[#c69745]"
+      >
+        预览实际上下文清单
+      </button>
+      {preview && (
+        <pre
+          aria-label="实际送出内容"
+          className="mt-2 max-h-[320px] overflow-auto whitespace-pre-wrap rounded-lg border border-[#e1d8ce] bg-white p-3 text-[12px] leading-5 text-[#5b5249]"
+        >
+          {renderContextList(list)}
+        </pre>
+      )}
+
+      {adding !== null && (
+        <AddPicker section={adding} onClose={() => setAdding(null)} onNote={setNoting} />
+      )}
+    </>
+  );
+}
+
+function ContextSectionBlock({
+  section,
+  noting,
+  setNoting,
+  onAdd,
 }: {
-  item: ContextItem;
-  onToggle: () => void;
+  section: ContextSection;
+  noting: string | null;
+  setNoting: (id: string | null) => void;
+  onAdd: (section: "plan" | "setting" | "material") => void;
+}) {
+  const session = useSession();
+  const openPicker = usePicker();
+
+  return (
+    <section aria-label={section.title} className="mb-4">
+      <div className="mb-1.5 flex items-baseline justify-between gap-2 px-0.5">
+        <div className="text-[12px] font-semibold tracking-[0.08em] text-[#9a8d81]">
+          {section.title}
+        </div>
+        {section.hint !== "" && (
+          <div className="text-[12px] text-[#a99e92]">{section.hint}</div>
+        )}
+      </div>
+
+      {section.id === "selection" ? (
+        <SelectionCard section={section} />
+      ) : (
+        <div className="space-y-1.5">
+          {section.entries.map((entry) => (
+            <ContextRow
+              key={entry.id}
+              entry={entry}
+              noting={noting === entry.id}
+              setNoting={setNoting}
+            />
+          ))}
+          {section.entries.length === 0 && (
+            <div className="rounded-xl border border-dashed border-[#ded4c9] px-3 py-2.5 text-[12px] text-[#a99e92]">
+              这一区暂时没有内容
+            </div>
+          )}
+        </div>
+      )}
+
+      {section.more > 0 && (
+        <div className="mt-1 px-1 text-[12px] text-[#a99e92]">
+          还有 {section.more} 条，可从下方加入
+        </div>
+      )}
+
+      {section.id !== "selection" && (
+        <div className="mt-1.5 flex flex-wrap justify-end gap-1">
+          {section.id === "plan" && (
+            <>
+              <AddButton label="＋ 加入计划节点" onClick={() => onAdd("plan")} />
+              {/* 卷纲 / 章纲 have no fields yet (08-21-volume-chapter-outline).
+                  Shown disabled rather than hidden: a button that is missing
+                  reads as a feature that was never planned. */}
+              <AddButton label="＋ 加入大纲" disabled hint="等卷纲章纲落地" />
+            </>
+          )}
+          {section.id === "text" && (
+            <AddButton
+              label="＋ 加入正文"
+              onClick={() =>
+                openPicker({
+                  kind: "chapter",
+                  title: "加入哪一章正文",
+                  current: null,
+                  onPick: (point) =>
+                    session.addContextEntry({
+                      id: `text:${point.chapterId}`,
+                      section: "text",
+                    }),
+                })
+              }
+            />
+          )}
+          {section.id === "setting" && (
+            <AddButton label="＋ 加入设定" onClick={() => onAdd("setting")} />
+          )}
+          {section.id === "material" && (
+            <AddButton label="＋ 加入资料" onClick={() => onAdd("material")} />
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function AddButton({
+  label,
+  onClick,
+  disabled = false,
+  hint,
+}: {
+  label: string;
+  onClick?: () => void;
+  disabled?: boolean;
+  hint?: string;
 }) {
   return (
-    <label
-      className={`mb-2 flex cursor-pointer gap-2 rounded-xl border p-3 ${item.included ? "border-[#e1d4c3] bg-white" : "border-transparent bg-[#eeeae5] opacity-60"}`}
+    <TinyButton
+      onClick={onClick}
+      disabled={disabled}
+      title={hint}
+      aria-label={label}
+      className={
+        disabled
+          ? "cursor-default text-[#bfb5a8]"
+          : "text-[#8b5716] hover:bg-[#f6ead6]"
+      }
     >
-      <input
-        type="checkbox"
-        checked={item.included}
-        onChange={onToggle}
-        className="mt-0.5 accent-[#b87819]"
+      {label}
+      {disabled && hint !== undefined && (
+        <span className="text-[11px] text-[#c3b9ac]">—— 尚未支持 ——</span>
+      )}
+    </TinyButton>
+  );
+}
+
+/** ①当前选区 — the words under the caret, never ticked off. */
+function SelectionCard({ section }: { section: ContextSection }) {
+  const entry = section.entries[0];
+  if (entry === undefined || entry.detail.kind !== "selection") return null;
+  return (
+    <div className="rounded-xl border border-[#e1d4c3] bg-white p-3">
+      <div className="text-[12px] text-[#a0958a]">{entry.detail.where}</div>
+      <p className="mt-1 text-[13px] leading-5 text-[#514840]">
+        {entry.detail.text.trim() === ""
+          ? "还没有选中任何文字。"
+          : entry.detail.text}
+      </p>
+    </div>
+  );
+}
+
+function ContextRow({
+  entry,
+  noting,
+  setNoting,
+}: {
+  entry: ContextEntry;
+  noting: boolean;
+  setNoting: (id: string | null) => void;
+}) {
+  const session = useSession();
+  const openPicker = usePicker();
+  const card = entry.detail.kind === "card" ? entry.detail : null;
+  const reVersioned =
+    session.contextOverrides[entry.id]?.moments !== undefined;
+  const changingNow = entry.reason === "此刻正在改变";
+
+  /** Which moment the 「◷ …」 label points at — the version actually in force. */
+  const inForce = card?.versions.at(-1)?.asOf ?? null;
+
+  const jumpToCard = () => {
+    if (card === null) return;
+    session.setSurface("world");
+    session.setWorldPane("setting");
+    if (card.cardKind === "relation") {
+      session.setSettingView("relation");
+      session.setRelationId(card.cardId);
+    } else {
+      session.setSettingView("concept");
+      session.setConceptId(card.cardId);
+    }
+    session.setWorldTimeId(inForce);
+  };
+
+  /** The 计划 rows are also how the author gets back to the arrangement itself. */
+  const jumpToPlan = () => {
+    if (entry.detail.kind !== "plan") return;
+    const node = nodeById(session.planWork, entry.detail.nodeId);
+    if (node === undefined) return;
+    session.setSurface("plan");
+    session.setPlanPane("tree");
+    session.setLineId(node.lineId);
+    session.setPlanFocus(node.parentId);
+    session.setNodeId(node.id);
+  };
+
+  const pickMoments = () => {
+    if (card === null) return;
+    const found = tensedCardById(session.planWork, card.cardId);
+    if (found === undefined) return;
+    openPicker({
+      kind: "moments",
+      title: `${entry.title} · 取哪几刻的版本`,
+      card: found.card,
+      now: session.nowTimeId,
+      current: card.moments,
+      onPick: (ids) => session.setContextMoments(entry.id, ids),
+    });
+  };
+
+  return (
+    <div
+      role="group"
+      aria-label={entry.title}
+      className={`rounded-xl border p-3 ${
+        entry.available
+          ? entry.included
+            ? "border-[#e1d4c3] bg-white"
+            : "border-transparent bg-[#eeeae5] opacity-70"
+          : "border-dashed border-[#ded4c9] bg-[#f3efe9] opacity-70"
+      }`}
+    >
+      <div className="flex items-start gap-2">
+        <input
+          type="checkbox"
+          checked={entry.included && entry.available}
+          disabled={!entry.available}
+          aria-label={`选中 ${entry.title}`}
+          onChange={(event) =>
+            session.setContextIncluded(entry.id, event.target.checked)
+          }
+          className="mt-0.5 accent-[#b87819]"
+        />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-baseline gap-1.5">
+            {entry.pinned && (
+              <span title="手动加入，固定不动" aria-label="手动加入">
+                📌
+              </span>
+            )}
+            {entry.detail.kind === "plan" ? (
+              <button
+                type="button"
+                onClick={jumpToPlan}
+                aria-label={`去计划页查看 ${entry.title}`}
+                className="min-w-0 flex-1 truncate text-left text-[13px] font-medium text-[#514840] hover:text-[#8b5716]"
+              >
+                {entry.title}
+              </button>
+            ) : (
+              <span className="min-w-0 flex-1 text-[13px] font-medium text-[#514840]">
+                {entry.title}
+              </span>
+            )}
+            {entry.badge !== "" &&
+              (card === null ? (
+                <span className="shrink-0 text-[12px] text-[#a0958a]">
+                  {entry.badge}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={jumpToCard}
+                  aria-label={`${entry.title} · ${entry.badge}`}
+                  className="shrink-0 rounded px-1 text-[12px] text-[#8b5716] underline decoration-dotted hover:bg-[#f6ead6]"
+                >
+                  {entry.badge}
+                </button>
+              ))}
+          </div>
+
+          {changingNow && (
+            <div className="mt-1 text-[12px] text-[#9a5a00]">此刻正在改变</div>
+          )}
+
+          {card === null ? (
+            <RowExcerpt entry={entry} />
+          ) : (
+            <div className="mt-1 space-y-0.5">
+              {card.versions.map((version, index) => (
+                <p
+                  key={`${version.at ?? "初始"}-${index}`}
+                  className="text-[12px] leading-4 text-[#958a80]"
+                >
+                  {version.order === ""
+                    ? version.text
+                    : `${version.order}（${version.name}）：${version.text}`}
+                </p>
+              ))}
+            </div>
+          )}
+
+          {entry.note.trim() !== "" && !noting && (
+            <p className="mt-1.5 text-[12px] leading-4 text-[#8b5716]">
+              ↳ {entry.note}
+            </p>
+          )}
+
+          {noting && (
+            <textarea
+              autoFocus
+              aria-label={`${entry.title} 的说明`}
+              value={entry.note}
+              onChange={(event) =>
+                session.setContextNote(entry.id, event.target.value)
+              }
+              onBlur={() => setNoting(null)}
+              rows={2}
+              placeholder="写一句说明，随这一项一起送出"
+              className="mt-1.5 w-full rounded-lg border border-[#ded4c9] bg-white p-2 text-[12px] leading-4 text-[#514840]"
+            />
+          )}
+
+          {entry.available && (
+            <div className="mt-1 flex flex-wrap items-center justify-end gap-0.5">
+              <TinyButton
+                onClick={() => setNoting(noting ? null : entry.id)}
+                aria-label={`为 ${entry.title} 写一句说明`}
+                className="px-1.5 py-1 text-[#9a8d81] hover:bg-[#f5f1eb]"
+              >
+                <Glyph name="write" />
+              </TinyButton>
+              {card !== null && (
+                <TinyButton
+                  onClick={pickMoments}
+                  aria-label={`为 ${entry.title} 选择版本`}
+                  className="px-1.5 py-1 text-[#9a8d81] hover:bg-[#f5f1eb]"
+                >
+                  换版本
+                </TinyButton>
+              )}
+              {reVersioned && !entry.pinned && (
+                <TinyButton
+                  onClick={() => session.clearContextMoments(entry.id)}
+                  aria-label={`把 ${entry.title} 的版本退回默认`}
+                  className="px-1.5 py-1 text-[#8b5716] hover:bg-[#f6ead6]"
+                >
+                  <Glyph name="history" />
+                </TinyButton>
+              )}
+              {entry.pinned && (
+                <TinyButton
+                  onClick={() => session.removeContextEntry(entry.id)}
+                  aria-label={`移除 ${entry.title}`}
+                  className="px-1.5 py-1 text-[#9a8d81] hover:bg-[#f5f1eb]"
+                >
+                  <Glyph name="close" />
+                </TinyButton>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * One line of what a non-card entry actually holds.
+ *
+ * A chapter shows only where the selection fell, never its text: the whole
+ * chapter is what is being sent, and pouring it into a 316px column would bury
+ * every other section under it. The 字数 badge is what the author judges it by.
+ */
+function RowExcerpt({ entry }: { entry: ContextEntry }) {
+  const detail = entry.detail;
+  const text =
+    detail.kind === "plan"
+      ? detail.body
+      : detail.kind === "chapter"
+        ? detail.current && detail.beatTitle !== null
+          ? `选区在「${detail.beatTitle}」这一节拍`
+          : ""
+        : detail.kind === "material"
+          ? detail.body
+          : "";
+  if (text.trim() === "") return null;
+  return (
+    <p className="mt-1 line-clamp-2 text-[12px] leading-4 text-[#958a80]">
+      {text}
+    </p>
+  );
+}
+
+/**
+ * ＋ 加入其他… for the three sections the shared pickers do not already cover.
+ *
+ * 正文 reuses the chapter picker as it stands; these three build their rows here
+ * and hand them to the same `TreePicker`, so search, folding and dismissal stay
+ * one implementation.
+ */
+function AddPicker({
+  section,
+  onClose,
+  onNote,
+}: {
+  section: "plan" | "setting" | "material";
+  onClose: () => void;
+  onNote: (id: string | null) => void;
+}) {
+  const session = useSession();
+  const openPicker = usePicker();
+  const work = session.planWork;
+  const listed = new Set(session.contextAdditions.map((entry) => entry.id));
+
+  if (section === "plan") {
+    const rows: PickerRow[] = [];
+    work.lines.forEach((line) => {
+      const held = work.nodes.filter((node) => node.lineId === line.id);
+      if (held.length === 0) return;
+      rows.push({
+        id: `line:${line.id}`,
+        label: line.title,
+        depth: 0,
+        selectable: false,
+        hint: `${held.length}`,
+        expandable: true,
+      });
+      held.forEach((node) =>
+        rows.push({
+          id: node.id,
+          label: `${planNodeNumberLabel(work, node.id)} ${node.title}`.trim(),
+          depth: 1,
+          selectable: true,
+          hint: listed.has(`plan:${node.id}`)
+            ? "已在清单"
+            : timeTitle(work, node.timePointId),
+          expandable: false,
+        }),
+      );
+    });
+    return (
+      <TreePicker
+        title="加入计划节点"
+        placeholder="搜索计划节点…"
+        rows={rows}
+        selectedId={null}
+        onPick={(id) => {
+          session.addContextEntry({ id: `plan:${id}`, section: "plan" });
+          onClose();
+        }}
+        onClose={onClose}
       />
-      <span className="min-w-0">
-        <span className="block text-[13px] font-medium text-[#514840]">
-          {item.title}
-        </span>
-        <span className="mt-1 block text-[12px] leading-4 text-[#958a80]">
-          {item.excerpt}
-        </span>
-      </span>
-    </label>
+    );
+  }
+
+  if (section === "material") {
+    const rows: PickerRow[] = work.materials.map((material) => ({
+      id: material.id,
+      label: material.title,
+      depth: 0,
+      selectable: true,
+      hint: listed.has(`material:${material.id}`)
+        ? "已在清单"
+        : material.useWhen,
+      expandable: false,
+    }));
+    return (
+      <TreePicker
+        title="加入资料"
+        placeholder="搜索资料…"
+        rows={rows}
+        selectedId={null}
+        onPick={(id) => {
+          session.addContextEntry({
+            id: `material:${id}`,
+            section: "material",
+          });
+          onClose();
+        }}
+        onClose={onClose}
+      />
+    );
+  }
+
+  const cards = tensedCards(work);
+  const rows: PickerRow[] = [];
+  (
+    [
+      ["设定", "concept"],
+      ["关系", "relation"],
+    ] as const
+  ).forEach(([title, kind]) => {
+    const held = cards.filter((entry) => entry.kind === kind);
+    if (held.length === 0) return;
+    rows.push({
+      id: `kind:${kind}`,
+      label: title,
+      depth: 0,
+      selectable: false,
+      hint: `${held.length}`,
+      expandable: true,
+    });
+    held.forEach((entry) => {
+      const standing = project(work, entry.card, session.nowTimeId).state;
+      rows.push({
+        id: entry.id,
+        label: entry.label,
+        depth: 1,
+        selectable: true,
+        hint: listed.has(`card:${entry.id}`)
+          ? "已在清单"
+          : standing === "not-yet"
+            ? "此刻尚未出现"
+            : standing === "ended"
+              ? "此刻已不成立"
+              : entry.type,
+        expandable: false,
+      });
+    });
+  });
+
+  return (
+    <TreePicker
+      title="加入设定与关系"
+      placeholder="搜索设定或关系…"
+      rows={rows}
+      selectedId={null}
+      onPick={(cardId) => {
+        onClose();
+        const found = tensedCardById(work, cardId);
+        if (found === undefined) return;
+        // A card that turns exactly at 此刻 opens on both sides of the turn and
+        // says so in the note box, so the model can write the *becoming* rather
+        // than just the new fact. Both are defaults; the author edits or clears
+        // either one.
+        const turning = defaultMoments(work, found.card, session.nowTimeId)
+          .changingNow;
+        openPicker({
+          kind: "moments",
+          title: `${found.label} · 取哪几刻的版本`,
+          card: found.card,
+          now: session.nowTimeId,
+          onPick: (ids) => {
+            session.addContextEntry(
+              { id: `card:${cardId}`, section: "setting" },
+              { moments: ids, ...(turning ? { note: TURNING_NOTE } : {}) },
+            );
+            if (turning) onNote(`card:${cardId}`);
+          },
+        });
+      }}
+      onClose={onClose}
+    />
   );
 }
 
