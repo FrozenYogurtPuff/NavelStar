@@ -1,0 +1,174 @@
+"""Typed response models for the read-only ``GET /work`` aggregate."""
+from __future__ import annotations
+
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class ResponseModel(BaseModel):
+    """Accept the storage layer's camelCase JSON while documenting that shape."""
+
+    model_config = ConfigDict(
+        alias_generator=lambda name: "".join(
+            part if index == 0 else part[:1].upper() + part[1:]
+            for index, part in enumerate(name.split("_"))
+        ),
+        populate_by_name=True,
+    )
+
+
+class BeatTextRange(ResponseModel):
+    start: int
+    end: int
+
+
+class Beat(ResponseModel):
+    id: str
+    position: int
+    title: str
+    range: BeatTextRange | None
+    color: str
+    tail_following: bool
+
+
+class Volume(ResponseModel):
+    id: str
+    position: int
+    title: str
+
+
+class Chapter(ResponseModel):
+    id: str
+    volume_id: str | None
+    position: int
+    title: str
+    word_count: int
+    version: int
+    time_point_id: str | None
+    beats: list[Beat]
+    text: str
+
+
+class TimeNode(ResponseModel):
+    id: str
+    parent_id: str | None
+    position: int
+    kind: Literal["point", "folder"]
+    title: str
+    description: str
+
+
+class NarrativePoint(ResponseModel):
+    chapter_id: str
+    beat_id: str | None
+
+
+class TextRef(ResponseModel):
+    id: str
+    position: int
+    from_: Annotated[NarrativePoint, Field(alias="from")]
+    to: NarrativePoint
+    time_point_id: str | None
+
+
+class StoryLine(ResponseModel):
+    id: str
+    position: int
+    title: str
+    color: str
+
+
+class PlanNode(ResponseModel):
+    id: str
+    line_id: str
+    parent_id: str | None
+    position: int
+    title: str
+    body: str
+    text_refs: list[TextRef]
+    time_point_id: str | None
+
+
+class Tensed(ResponseModel):
+    description: str
+    snapshots: dict[str, str]
+    exists_from: str | None
+    exists_until: str | None
+
+
+class Concept(Tensed):
+    id: str
+    title: str
+    type: str
+
+
+class Relation(Tensed):
+    id: str
+    a_id: str
+    b_id: str
+    type: str
+    directed: bool
+
+
+class Material(ResponseModel):
+    id: str
+    position: int
+    title: str
+    use_when: str
+    body: str
+
+
+class Revision(ResponseModel):
+    id: str
+    at: str
+    source: str
+    summary: str
+    bookmark: str | None
+
+
+class ContextItem(ResponseModel):
+    id: str
+    kind: Literal["focus", "neighbor", "retrieval", "setting", "material", "plan"]
+    title: str
+    excerpt: str
+    included: bool
+
+
+class CandidateVersion(ResponseModel):
+    id: str
+    label: str
+    text: str
+
+
+class AnalysisPoint(ResponseModel):
+    id: str
+    title: str
+    body: str
+    evidence: str
+
+
+class ThreadEntry(ResponseModel):
+    id: str
+    role: Literal["author", "assistant"]
+    kind: Literal["note", "candidate", "analysis"]
+    text: str
+
+
+class Work(ResponseModel):
+    title: str
+    package_name: str
+    revision: int
+    volumes: list[Volume]
+    chapters: list[Chapter]
+    time_nodes: list[TimeNode]
+    lines: list[StoryLine]
+    nodes: list[PlanNode]
+    concepts: list[Concept]
+    relations: list[Relation]
+    materials: list[Material]
+    revisions: list[Revision]
+    context: list[ContextItem]
+    candidates: list[CandidateVersion]
+    analysis: list[AnalysisPoint]
+    thread: list[ThreadEntry]
