@@ -3,7 +3,7 @@
   "name": "materials-and-fixture-retirement",
   "title": "资料持久化与 fixture 退场",
   "description": "切片6之三。资料卡 CRUD，作品元信息，并把 fixture.ts / stressFixture.ts 移出运行路径，只留作测试与新包种子。",
-  "status": "planning",
+  "status": "in_progress",
   "dev_type": null,
   "scope": null,
   "package": null,

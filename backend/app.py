@@ -19,6 +19,13 @@ from . import manuscript as _manuscript
 from . import timeline as _timeline  # noqa: F401  (imported for its registrations)
 from .app_requests import StrictRequest
 from .manuscript import DuplicateIdError
+from .materials import (
+    create_material,
+    delete_material,
+    reorder_materials,
+    update_material,
+    update_work_title,
+)
 from .plan import (
     DuplicatePlanIdError,
     PlanConstraintError,
@@ -111,6 +118,28 @@ class TimeNodeLocation(StrictRequest):
     orderedSiblingIds: list[str]
 
 
+class MaterialCreate(StrictRequest):
+    id: str
+    position: int = Field(ge=0)
+    title: str
+    useWhen: str = ""
+    body: str = ""
+
+
+class MaterialPatch(StrictRequest):
+    title: str | None = None
+    useWhen: str | None = None
+    body: str | None = None
+
+
+class MaterialOrder(StrictRequest):
+    materialIds: list[str]
+
+
+class WorkPatch(StrictRequest):
+    title: str
+
+
 def create_app(default_package: str | Path | None = None) -> FastAPI:
     app = FastAPI(title="NavelStar Backend", version="0.1.0")
     app.state.default_package = Path(default_package).expanduser() if default_package else None
@@ -182,6 +211,26 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         package: Annotated[str | None, Query(description="Path to a .navelstar package")] = None,
     ) -> dict[str, Any]:
         return load_work(selected_package(package))
+
+    @app.patch("/work", response_model=None, responses={200: {"model": RevisionResponse}})
+    def patch_work(body: WorkPatch, package: str | None = None) -> dict[str, int]:
+        return update_work_title(str(selected_package(package)), body.title)
+
+    @app.post("/materials", response_model=None, responses={200: {"model": RevisionResponse}})
+    def post_material(body: MaterialCreate, package: str | None = None) -> dict[str, int]:
+        return create_material(str(selected_package(package)), body.model_dump())
+
+    @app.patch("/materials/{material_id}", response_model=None, responses={200: {"model": RevisionResponse}})
+    def patch_material(material_id: str, body: MaterialPatch, package: str | None = None) -> dict[str, int]:
+        return update_material(str(selected_package(package)), material_id, body.model_dump(exclude_unset=True))
+
+    @app.delete("/materials/{material_id}", response_model=None, responses={200: {"model": DeletionResponse}})
+    def remove_material(material_id: str, package: str | None = None) -> dict[str, Any]:
+        return delete_material(str(selected_package(package)), material_id)
+
+    @app.put("/materials/order", response_model=None, responses={200: {"model": RevisionResponse}})
+    def put_material_order(body: MaterialOrder, package: str | None = None) -> dict[str, int]:
+        return reorder_materials(str(selected_package(package)), body.materialIds)
 
     @app.put("/chapters/{chapter_id}/text", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_chapter_text(

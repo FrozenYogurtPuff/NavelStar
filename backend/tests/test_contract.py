@@ -189,6 +189,11 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("get", "/time-nodes/{node_id}/delete-impact"): (
             "DeleteImpact", {"timeNodes", "planNodes", "textRefs", "chapters", "cards"}
         ),
+        ("patch", "/work"): ("RevisionResponse", {"revision"}),
+        ("post", "/materials"): ("RevisionResponse", {"revision"}),
+        ("patch", "/materials/{material_id}"): ("RevisionResponse", {"revision"}),
+        ("delete", "/materials/{material_id}"): ("DeletionResponse", {"revision", "deleted"}),
+        ("put", "/materials/order"): ("RevisionResponse", {"revision"}),
     }
     write_routes = {
         (method.lower(), route.path)
