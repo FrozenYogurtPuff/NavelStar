@@ -214,3 +214,118 @@ R1 的洞不是这条线发明的，是照 spec 写就会有：`database-guideli
 
 - **本评审未改动任何被评审代码。** 全部证伪与并发复现都在一个临时 detached worktree 里做，每次改完立即 `git checkout` 还原（末次 `git status --porcelain backend/` 为空），worktree 用完即删。实现方的 worktree 全程未被触碰。
 - 本文件是本评审唯一写下的产物。
+
+---
+---
+
+# 第 4 轮部分 —— `e68ef2c` 复审结论（协调端叫「第 4 轮」；本仓库里这是第三份评审报告）
+
+2026-08-24 追加。轮次编号说明见文末「轮次对照」。**长版在 [`review-w2-plan-tree-r3.md`](./review-w2-plan-tree-r3.md)**，本节是给协调端读的结论页。
+
+## 结论：不通过。全部条目都是「小问题」，没有一条够得上「改动过多」——不必另开 `-r4` 分支
+
+协调端交办的 7 项**全部达标**，变异存活数明显下降。但发现**一条今天就能触发的、200 OK 的静默写坏**，以及本轮新修的行为又出现了 4 个没人守的缺口，因此不放行。
+
+`ruff` / `mypy`（18 files）全绿，`67 passed`（上轮 62）。既有测试仍未被改松。
+
+## 交办 7 项，逐项结论
+
+| # | 项目 | 结论 | 标记 |
+| --- | --- | --- | --- |
+| 1 | **R3** 缺字段请求体 | ✅ **修好**。上轮 9 打 9 全 500 → 现在 **11 打 11 全 422**（含 2 个我另加的边角：`lineIds` 非 list、body 非 JSON 对象）。新模块 `backend/plan_request_models.py`，12 个端点全换 Pydantic | 已关闭 |
+| 2 | **R4** `node-order` 缺 `parentId` | ✅ **修好**，且**故事顺序确认没被动**：缺键 → 422，顺序 `['n1','n3','n6']` 前后一致；显式 `parentId:null` 的根层重排仍走得通（200，顺序变 `['n6','n3','n1']`），没误伤 | 已关闭 |
+| 3 | **R8** 重排测试分不出真假 | ✅ **修好**。新测试真断言了顺序（`actual_children == [A,"n2"]`），变异 M8（空操作重排）被杀。**但你的前提要更正**：种子里没有多孩子的计划节点（`n1→n2`、`n2→n7`、`n3→n4` 全是单孩子），实现方在测试里先建了第二个孩子再重排——当前种子下唯一的做法 | 已关闭 |
+| 4 | **R9** `RequestError` 没接 handler | ⚠️ **接上了，留两条尾巴**。`constraint_violated` 生效、MRO 优先级也对；但 `_validate_id`（"id must be a ULID"）与 `_validate_point`（"beat does not belong to endpoint chapter"）仍抛裸 `PackageError`，继续报「包坏了」。各改一个异常类型即可 | **小问题** |
+| 5 | **变异存活数** | ✅ **明显下降**。同一组 16 个：**7 存活 → 3 存活**；你点名的 **M5 / M8 / M9 / M10 四个全部被杀**。新增 5 个针对本轮修复的变异体里 M17/M18/M19/M20 也全死。总计 21 个变异体、**7 个存活**（名单见下） | **小问题** |
+| 6 | **新发现三条** | ✅ **N2 修好**：503 `write_busy` / 0.29s（上轮 500 / 5.2s），且 `busy_timeout=250` **不误伤**——8 线程 240+ 次操作 **0 次** 503。✅ **N3 修好**：folder 在四条写路径全被拒，正常时刻（`t1`）不受影响。**`storage.py` 与 spec:42 按你说的归你，本评审不判** | 已关闭 |
+| 7 | **commit body** | ✅ **达标**。R11 / R12 两条推后的**理由**都写清楚了，正是上轮缺的东西。唯一瑕疵：正文嵌了字面量 `\n\n` 而非真换行，纯手滑 | 已关闭 |
+
+**额外复验**：`_write_package` 本轮动过（`BEGIN IMMEDIATE` 前多了 `PRAGMA busy_timeout=250`），所以按你的条件重验了事务边界——12 个写函数 `BEGIN IMMEDIATE` 之前**只有那句 PRAGMA**，被读语句抢跑的函数数量 **0**，锁仍证明先于任何读取持有；8 线程压测同时确认 `negatives=0 / contiguous=True`。
+
+## 不通过的原因
+
+### 🔴 N5 [小问题] `PATCH /story-lines/{id}` 收显式 `null` → **200 OK 并把字符串 `"None"` 写进库**
+
+**这是活的 bug，不是变异体。** 未改动的构建上直接可触发：
+
+```
+story_line l1 before: {'title': '主线', 'color': '#b45309'}
+PATCH /story-lines/l1  {"color": null}   -> 200 {'revision': 1}
+story_line l1 after :  {'title': '主线', 'color': 'None'}      ← 字面量字符串
+PATCH /story-lines/l1  {"title": null}   -> 200；title 变成 'None'
+```
+
+根因：`StoryLinePatch` 把 `title`/`color` 声明成 `str | None = None`（`| None` 本意是「可缺省」），而 `update_story_line` 用 `values.append(str(data[key]))` 强转——`str(None)` 就是 `"None"`，顺利通过 `NOT NULL`。
+
+对照组证明这不是设计意图：`POST /story-lines color=null` 拒了 422；`PATCH /plan-nodes title=null` / `body=null` 也拒了 422（`plan_node` 没做 `str()` 强转，`NOT NULL` 挡住了）。**只有 story_line 的 PATCH 会静默写坏。** 作者改个线名、前端顺手带上 `color: null`（乐观更新里很常见），线的颜色就变成字符串 `"None"`，服务端回 200 说成功了。这正是协调端说的「静默」那一类。
+
+修法：PATCH 模型里非空字段不许收显式 `null`（或领域层拒 `None`），并去掉 `update_story_line` 的 `str()` 强转——它掩盖了类型错误。
+
+### 🔴 N6 [小问题] PATCH 的「局部性」是本轮新引入的关键行为，三条路径**一条测试都没有**
+
+`exclude_unset=True` 是「只改我发的字段」的唯一保障。当前行为是**对的**（逐条验过：改 title 不动 body/对应时间；改 timePointId 不动 from/to；改 title 不动 color）。**但把它拿掉，67 条测试全绿。** 三个变异体的实际后果：
+
+| 变异 | 后果 | 测试反应 |
+| --- | --- | --- |
+| M22 `patch_plan_node` 去掉 `exclude_unset` | 局部 PATCH 变 422（`body NOT NULL` 挡住） | 🟢 全绿 |
+| M23 `patch_text_ref` 去掉 `exclude_unset` | 局部 PATCH 变 **500**（`_validate_point(None)` → TypeError） | 🟢 全绿 |
+| M24 `patch_story_line` 去掉 `exclude_unset` | **200 OK，`color` 写成字符串 `"None"`** | 🟢 全绿 |
+
+M24 与 N5 是同一个洞的两面：一个今天就能从外部触发，一个等着下次有人碰这行代码。
+
+### 🟡 N7 [小问题] M13 / M14 两轮未修，也未在 commit body 里说明推后
+
+commit body 交代了 R11、R12，这两条没提，属于默默跳过。**M14 更要紧**：`_set_order` 的完整性校验是契约「**整组兄弟的完整顺序**，禁止挪到第 N 位」的**唯一执行点**，也是并发下把陈旧重排变成明确 4xx 而不是静默 no-op 的东西；换成「不匹配就按原样」，67 条全绿。**M13**：「整棵子树同线」在 `create` 上有测试（M12 被杀），在 `reorder` 上没有。
+
+### 🟠 N8 [**待协调端裁定**] `extra="forbid"` 与契约里的「完整 node」打架
+
+```
+POST /plan-nodes  {id, lineId, parentId, position, title, body, textRefs: [], timePointId}
+  -> 422 {"type":"extra_forbidden","loc":["body","textRefs"]}
+同一 body 去掉 textRefs
+  -> 200 {"revision": 1}
+```
+
+`types.ts:125-141` 的 `PlanNode` **就是带 `textRefs` 的**，而 `write-api-contract.md` 写「`POST /plan-nodes` 完整 node」。前端乐观更新时手上正好是这个对象。
+
+- **A**：「完整 node」= types.ts 那个类型 → `extra="forbid"` 是 bug，服务端应忽略多余字段。
+- **B**：「完整 node」= 服务端建这行所需的全部字段 → `forbid` 是对的（能挡 `parentID` 这类拼写错），但「前端只发服务端要的字段」这条**没写在契约里**，前端线只能靠撞 422 才发现。
+
+**我不替协调端选。** 不论选哪个，建议在 `write-api-contract.md` 里写死一句，否则三条线各猜各的。
+（本轮 `orca orchestration ask` 不可用——无活跃 Dispatch——故写在此处等裁定。）
+
+### ⚪ 其余存活变异体 [小问题·低优先]
+
+- **M21** `PlanNodeCreate.title` 改可选 → 全绿。`test_invalid_bodies_...` 里 `POST /plan-nodes` 那条先在 `position:"x"` 上失败了，没验到缺 title。补一个 case 即可。
+- **M11** `_write_package` 不转换 `IntegrityError` → 全绿。有 `BEGIN IMMEDIATE` 后基本不可达，与上轮判断一致，**不要求补**。
+
+## 21 个变异体，7 个存活
+
+**死掉的 14 个**：M1（`BEGIN IMMEDIATE` 删掉）、M5、M6、M7、M8、M9、M10、M12、M15、M16、M17（folder）、M18（`RequestError` handler）、M19（busy 变回 500）、M20（`parentId` 变回可选）。
+
+**活着的 7 个**：M11（低优先，不要求补）、**M13**（reorder 跨线校验）、**M14**（`_set_order` 完整性校验）、**M21**（缺 title）、**M22 / M23 / M24**（三条 PATCH 的 `exclude_unset`）。
+
+## 下一轮返修清单
+
+1. **N5** —— `PATCH /story-lines/{id}` 收显式 `null` 必须拒，别再 `str()` 强转。**今天就能触发的静默写坏，优先级最高。**
+2. **N6** —— 三条 PATCH 路径的局部性各补一条测试（M22 / M23 / M24 必须变红）。
+3. **N7** —— M14、M13 补测试；若决定推后，写进 commit body，别默默跳过。
+4. **R9 收尾** —— `_validate_id` 与 `_validate_point` 改抛 `RequestError`。
+5. **M21** —— 补一个「缺 title」的 case。
+6. **N8** —— 等协调端裁定后再动。**M11 不要求补。**
+
+全部是「小问题」，改完仍交回本终端（`bb-be-w2-plan-tree-review`）复审。
+
+## 轮次对照
+
+| 协调端叫法 | 本仓库报告 | 被评审的实现 |
+| --- | --- | --- |
+| 第 1 轮 | `review-w2-plan-tree.md`（本文件上半部分） | `ee266de` + `8b49f5c` 初版 |
+| 第 2 轮 | `review-w2-plan-tree-r2.md` | `34eaab7` `a306061` `a98347e` 第 1 次返修 |
+| 「第 4 轮」（= 本节） | `review-w2-plan-tree-r3.md` | `e68ef2c` 第 2 次返修 |
+
+编号以**提交号**为准。本节里的「下一轮返修清单」指的是**下一次返修要做的事**，不是本轮结论。
+
+## 评审过程说明（本轮）
+
+- **本评审未改动任何被评审代码。** 21 个变异体、并发压测、语句序列记录全部在临时 detached worktree 里做，每个变异体跑完立即 `git checkout` 还原；末次 `git status --porcelain backend/` 为空，worktree 已删除。实现方的 worktree 全程未被触碰。
