@@ -1,0 +1,360 @@
+# 波 4「资料与收口」后端评审报告
+
+- 被评审：分支 `bb-be-w4-materials`，提交 `40b0b86`（实现）与 `ee7c984`（测试）
+- 基线：`backend-backfill`
+- 评审：Claude（`bb-be-w4-materials-review`），2026-08-25
+- 方法：`git archive` 到 scratchpad 副本上跑，**未触碰实现方 worktree**；证伪用的临时改动全部在副本上做并已删除（已用 md5 逐文件核对副本与分支一致）
+
+## 结论
+
+**小问题，就地返修，交回 Pi。** 不是「改动过多」。
+
+实现侧只有两处真缺陷（各 3–10 行）；主要工作量在**补测试**——14 个细粒度变异里 **12 个存活**，另加 `seed.py::main` 整体掏空后 112 个测试仍然全绿。事务、契约、`packageName` 不可改、三个种子入口这四项，**行为本身都是对的**，问题在于没有一条测试能证伪它们。
+
+---
+
+## ① 测试数只从 110 涨到 112 —— 盖不住。【小问题】
+
+`backend/tests/test_materials.py` 只有 2 个测试函数，都只走 happy path。
+
+### 变异结果
+
+先做粗粒度（整函数掏空成 `NotImplementedError`）：8 个目标里 7 个被杀——但那只证明 happy path 被覆盖，不证明校验被覆盖。所以改做细粒度变异，只挖掉**单条校验/单个行为**：
+
+| # | 变异 | 结果 |
+|---|---|---|
+| 1 | `_require_id` → `return`（ULID 校验去掉） | **存活** 112 绿 |
+| 2 | `_ensure_unique_id` → `return`（重复 id 409 去掉） | **存活** 112 绿 |
+| 3 | `create_material` 去掉 `position < 0` 校验 | **存活** 112 绿 |
+| 4 | `MaterialCreate.position` 去掉 `Field(ge=0)` | **存活** 112 绿 |
+| 5 | `update_material` 去掉 404 检查 | **存活** 112 绿 |
+| 6 | `update_material` 去掉空 patch 守卫 | **存活** 112 绿 |
+| 7 | `delete_material` 去掉 404 检查 | **存活** 112 绿 |
+| 8 | `delete_material` 去掉整段 position 压实 | **存活** 112 绿 |
+| 9 | `delete_material` 去掉停放步骤（直接改号） | **存活** 112 绿 |
+| 10 | `reorder_materials` 去掉「必须是整组完整顺序」校验 | **存活** 112 绿 ← **契约核心条款** |
+| 11 | `reorder_materials` 把 `BEGIN IMMEDIATE` 挪到读兄弟之后 | **存活** 112 绿 ← **spec 核心条款** |
+| 12 | `WorkPatch` 加一个 `packageName` 字段（即包名变成可改） | **存活** 112 绿 ← **④ 的守卫本身没测试** |
+| 13 | `stress_seed` 把 240 个点全挂到 `sv0` 一个文件夹下 | **存活** 112 绿 |
+| 14 | `stress_seed` 拍平成 240 个根节点 + 30 个孤立文件夹 | **存活** 112 绿 |
+| 15 | `backend/seed.py::main` 整体 `raise NotImplementedError` | **存活** 112 绿 ← CLI 入口零测试 |
+| — | `reorder_materials` 去掉停放步骤 | killed（真撞 UNIQUE） |
+| — | `update_work_title` 不写 title | killed |
+
+13 个变异 / 15 次尝试存活。
+
+`test_materials.py:31` 那条 `assert len({node["parentId"] for node in stress["timeNodes"] if node["kind"] == "point"}) < 240` **是恒真的**：把所有点拍平到根，集合就是 `{None}`，`1 < 240` 照样过。它写的是「不能拍平」，但它挡不住拍平。
+
+### 项目 spec 已经写死了这一条
+
+`.trellis/spec/backend/quality-guidelines.md`：
+
+> 新增测试必须能证伪实现：……**写入、唯一 ID、范围边界、重排、revision、自增和失败事务均需覆盖**。
+
+所以这不是评审偏好，是违反已写下的要求。
+
+### 建议补的测试（对应上表）
+
+1. `POST /materials` 非 ULID id → 422 `invalid_package`
+2. `POST /materials` 重复 id → **409 `duplicate_id`**（并断言它不是写入冲突）
+3. `POST /materials` `position: -1` → 422 `invalid_request`
+4. `PATCH /materials/{未知 id}` → 404，`DELETE /materials/{未知 id}` → 404
+5. `PATCH /materials/{id}` 空 body → 422
+6. `PUT /materials/order` 少给一个 id / 多给一个陌生 id / 给相对移动式的部分列表 → 全部 422（这条直接对着契约「禁止挪到第 N 位」）
+7. `DELETE` 之后 position 连续（删中间一张，断言剩下的是 `[0,1,...]`）
+8. `PATCH /work` 带 `packageName` → 422，且包名前后不变
+9. `stress_seed()` 的**层级**断言换成真的：`根节点 == 6`、`按深度分桶 == {0:6, 1:24, 2:240}`、`每个叶文件夹恰好 10 个点`
+10. `backend/seed.py` 的三个 CLI 分支各一条（子进程或直接调 `main()` 带 `sys.argv`），断言生成的包 `load_work` 之后是空包 / 巡夜录 / 压力包
+11. 一条并发测试：两个线程同时 `reorder_materials`，断言 position 唯一且连续（把 `BEGIN IMMEDIATE` 改成 `BEGIN` 时必须红）
+
+---
+
+## ② `BEGIN IMMEDIATE` 覆盖 —— 全覆盖，**通过**。
+
+`backend/materials.py` 五个写入用例全部在**读之前**执行 `BEGIN IMMEDIATE`：
+
+| 函数 | 行 | 读兄弟/校验 在锁之后？ |
+|---|---|---|
+| `create_material` | 36 | ✓（`_ensure_unique_id` 在 38） |
+| `update_material` | 59 | ✓（存在性检查在 61） |
+| `delete_material` | 79 | ✓（存在性检查在 81、survivors 读在 84） |
+| `reorder_materials` | 97 | ✓（`current` 读在 99） |
+| `update_work_title` | 114 | ✓ |
+
+### 并发实测（不是读代码判断）
+
+直接起线程打领域函数，每个场景独立建包：
+
+```
+S1 同 id 并发 create ×6，40 轮      -> 40/40 干净（恰好 1 个 ok，其余 DuplicateIdError，落库 1 行）
+S2 同 position 并发 create ×6，40 轮 -> 40/40 干净（恰好 1 个 ok，position 无重复）
+S3 reorder‖create 交叉 ×4，40 轮    -> 40/40 干净（position 唯一且连续，无意外异常）
+S4 delete‖reorder 交叉 ×4，40 轮    -> 40/40 干净
+S5 并发 PATCH /work ×8，20 轮       -> 20/20 干净（revision 恰好 1..8，无丢失自增）
+```
+
+### 探针有效性证伪
+
+把五处 `BEGIN IMMEDIATE` 全换成 `BEGIN DEFERRED`，同一探针立刻转红：
+
+```
+S1 -> 大量 OperationalError: database is locked
+S3 -> 1/40 干净（39 轮出现 database is locked / 落库为空 / position 不连续）
+S4 -> 3/40 干净
+```
+
+所以 S1–S5 的绿是真的，不是探针无能。**证伪副本已删除，`w4` 副本与分支 md5 一致。**
+
+一处**记账性**差异，不是缺陷：`plan.py::_write_package` 会 `PRAGMA busy_timeout=250` 并把锁等待翻译成 `WriteBusyError` → 503；`materials.py` 和 `manuscript.py` / `timeline.py` 一样不设，走 `sqlite3.connect` 默认的 5 秒等待。三条线里两条是后者，materials 跟的是多数派，我判定不用改。
+
+---
+
+## ③ 契约合规 —— **全部通过**。
+
+实测（`TestClient`，`raise_server_exceptions=False`）：
+
+| 请求 | 实际 |
+|---|---|
+| `POST /materials` 正常 | 200 `{"revision":1}` |
+| `POST /materials` 重复 id | **409 `{"error":"duplicate_id"}`** |
+| `POST /materials` 非 ULID id | 422 `invalid_package` |
+| `POST /materials` 多带字段 | 422 `invalid_request` / `extra_forbidden` |
+| `PATCH /materials/{未知}` | 404 `not_found` |
+| `PATCH /materials/{id}` 带 `position` | 422 `extra_forbidden`（position 不可 PATCH ✓） |
+| `DELETE /materials/{id}` | 200 `{"revision":n,"deleted":[id]}` |
+| `PUT /materials/order` 部分列表（相对移动式） | 422 `material order must contain exactly all materials` |
+| `PUT /materials/order` 全序 | 200 `{"revision":n}` |
+| `PUT /materials/order` 夹带 `expected_version` | 422 `extra_forbidden` |
+
+- **响应只有 `{revision}`**（删除加 `deleted`）：✓，五条路由实测响应体逐字相符。
+- **声明方式**：五条全部 `response_model=None` + `responses={200: {"model": X}}`，**没有一条**用 `response_model=X`。项目里 `test_contract.py::test_write_routes_disable_response_filtering` 对**全部**路由断言 `route.response_field is None`，`test_write_responses_describe_contract_shapes` 用 `set(expected) == write_routes` 断言「新增写路由必须登记」——这两条是真正承重的，本波新加的 5 条也确实登记进去了。聚合装配点塞的字段不会被静默截断。
+- **重排走 `PUT /materials/order`，body 是整组完整顺序**：✓。校验是 `len 相等 且 set 相等`，这个组合在数学上也排除了重复 id（若有重复则 `|set| < |list| = |current| = |set(current)|`，矛盾），实测 `["m1","m1"]` 确实 422。
+- **`duplicate_id` 是唯一性校验不是写入冲突**：✓ 走的是 `manuscript.DuplicateIdError` → 409 `duplicate_id`，与正文线同一个类，语义一致。
+- **无 `expected_version` / 写入冲突 409 残留**：✓ 本波源码里零出现（仅正文线既有测试里作为「必须被拒绝」的负例出现）。
+- 错误 detail 不泄漏作者内容：✓ 五种错误路径各塞一段中文正文进去，响应体里都搜不到。
+
+---
+
+## ④ `packageName` 不可改 —— **通过**（但守卫没测试）。
+
+```python
+class WorkPatch(StrictRequest):
+    title: str
+```
+
+`StrictRequest` 是 `extra="forbid"`。实测：
+
+| 请求 | 实际 |
+|---|---|
+| `PATCH /work {"title":"新名"}` | 200 `{"revision":n}`，title 落库 |
+| `PATCH /work {"packageName":"x"}` | 422 `extra_forbidden` |
+| `PATCH /work {"title":"y","packageName":"x"}` | 422 `extra_forbidden` |
+| `PATCH /work {}` | 422 `missing title` |
+
+前后 `load_work(pkg)["packageName"]` 不变（仍是包目录名）。`update_work_title` 的 SQL 只有 `UPDATE work SET title = ?`，没有第二个可写列。**符合 design 1.3。**
+
+⚠️ 但**这条守卫本身没有任何测试**（变异 #12：给 `WorkPatch` 加上 `packageName` 字段，112 个测试照样全绿）。以后谁把它加回去都不会有人拦。见 ① 的补测清单第 8 条。
+
+---
+
+## ⑤ 种子入口 —— **三个都可用**，`sample` 没退化，`stress` 层级是真的。
+
+### `sample_seed()` ✓
+
+读 `backend/seed/sample_work.json`（本波**未改动**）：2 卷 / 8 章 / 6 节拍 / 10 时间节点 / 2 故事线 / 8 计划节点 / 11 textRef / 2 资料卡，正文 330 字。波 1 留下的 `backend/tests/test_seed.py` 9 条断言（含开头那段「空 seed 让整个套件恒真」的注释）仍然在守，**没有退回去**。
+
+### `stress_seed()` ✓ 层级是真的
+
+实际建包后 `load_work` 出来：
+
+```
+总节点 270 | 时间点 240 | 文件夹 30 | 根节点 6
+深度分桶      {0: 6, 1: 24, 2: 240}
+时间点深度     全部为 2
+每个叶文件夹   恰好 10 个时间点（24 个叶文件夹 × 10）
+前序遍历       sv0, sv0-a0, sv0-a0-t0, sv0-a0-t1, ...
+title          压力测试
+```
+
+**不是拍平的 240 个根节点**，6×4×10 与实现方的说法一致。同包里还带着示例作品的 8 章 / 2 卷 / 2 故事线 / 8 计划节点 / 11 textRef / 2 资料卡，所以时间轴之外的界面也有东西可看。
+
+### 空包 ✓
+
+`python3 -m backend.seed <path>` → `title=未命名`、`revision=0`、13 个列表字段全空、`GET /work` 200 且 16 个键齐全。**是可用的空作品，不是崩溃也不是半成品。**
+
+### CLI 入口（协调端要的文档素材）
+
+```bash
+python3 -m backend.seed <path>              # 空包，title = "未命名"
+python3 -m backend.seed --sample <path>     # 《巡夜录》全量示例包
+python3 -m backend.seed --stress <path>     # 压力包，270 时间节点 / 240 时间点 / 30 文件夹，title = "压力测试"
+```
+
+- `<path>` 是**位置参数**，`.navelstar` 目录路径。目录可以已存在（文件选择器场景），但里面不能已有 `work.sqlite3`。
+- `--sample` 与 `--stress` **互斥**（`add_mutually_exclusive_group`），同时给会 argparse 报错退出。
+- `--help` 里 prog 名显示成 `seed.py`（argparse 取 `sys.argv[0]`），不是 `python3 -m backend.seed`。
+- 程序内等价入口：`backend.storage.seed_package(path, source_json=None)`（= `--sample`）、`backend.storage.sample_seed()` / `stress_seed()` 返回 seed dict、`backend.storage.create_package(path, seed)` 落盘。
+
+---
+
+## ⑥ 既有 110 个测试 —— **一条没挂、一条没改松**。
+
+`git diff --numstat backend-backfill...bb-be-w4-materials`：
+
+```
+1  1  .trellis/tasks/.../task.json
+49 0  backend/app.py
+122 0 backend/materials.py
+22 0  backend/seed.py
+19 0  backend/storage.py
+5  0  backend/tests/test_contract.py     ← 纯新增 5 行（往 expected 字典里登记 5 条新路由）
+32 0  backend/tests/test_materials.py    ← 新文件
+```
+
+**两个测试文件的删除行数都是 0**，没有任何既有断言被改写或放松。全量 112 绿。
+
+---
+
+## 缺陷清单
+
+### F1 —— `POST /materials` 只能追加到末尾，插到中间会 422、插到远处会留洞。【小问题 / 必须修】
+
+`seeded` 包里已有 `m1@0`、`m2@1`。实测：
+
+| 请求 | 实际 | 应该 |
+|---|---|---|
+| `POST /materials position=0`（在列表**顶部**新建一张卡） | **422 `material position is already used`** | 200，m1/m2 顺延 |
+| `POST /materials position=1`（插到**中间**） | **422** | 200 |
+| `POST /materials position=2`（追加到末尾） | 200 | 200 |
+| `POST /materials position=99` | **200，落库 position 变成 `[0,1,2,99]`** | 200 或 422，但不能留洞 |
+
+同一个包上，另外两条线的同类操作是对的：
+
+```
+POST /time-nodes  position=0（根层已占用） -> 200，根层 position 变成 [0,1,2,3]
+POST /plan-nodes  position=0（根层已占用） -> 200
+```
+
+`timeline.py::create_time_node:140-148` 的做法是：读兄弟 → `ordered.insert(min(position, len(ordered)), node_id)` → `_park(...)` → 用临时 position 插入 → `_write_order(...)`。`plan.py:120` 则先校验 `0 <= position <= len(siblings)`。`materials.py::create_material:43` 是直接把客户端给的 position 原样 INSERT，撞了就翻译成 422。
+
+两个后果：
+
+1. **「在资料列表顶部/中间新建一张卡」这个普通 UI 动作会 422。** 前端能做的只有追加。
+2. `[0,1,2,99]` 直接违反 `.trellis/spec/backend/database-guidelines.md`：「`position` is unique and contiguous among siblings — ... and the top-level `volume` / `story_line` / `material` lists」。**`material` 是被点名列出来的。**
+
+而且它跟同文件里的 `delete_material` 自相矛盾——删除**是**会把 position 压实回连续的。
+
+**修法**：照抄 `create_time_node` 的形状（读兄弟 → insert 到 `min(position, len)` → 逐 id 停放 → 写连续终值）。约 10 行，`BEGIN IMMEDIATE` 位置不用动。加一条测试：在 position 0 新建，断言其余卡片顺延且 position 连续。
+
+### F2 —— `PATCH /materials/{id}` 传显式 `null` → **500**。【小问题 / 必须修】
+
+```
+PATCH /materials/m1 {"title": null}   -> 500 Internal Server Error
+PATCH /materials/m1 {"useWhen": null} -> 500 Internal Server Error
+PATCH /materials/m1 {"body": null}    -> 500 Internal Server Error
+PATCH /materials/m1 {"title": ""}     -> 200   （空串是合法的，没问题）
+```
+
+成因：`MaterialPatch` 用 `str | None = None` 表示「没给」，但 `model_dump(exclude_unset=True)` 会**保留显式传进来的 `null`**，于是 `UPDATE material SET title = NULL`，撞上 `title TEXT NOT NULL` → `sqlite3.IntegrityError` 逃出 `update_material`（那里的 `except Exception` 只 rollback 后原样 re-raise），没有任何 handler 认领 → 500。
+
+其余两条线同样输入的表现：
+
+```
+PATCH /story-lines/{id} {"title": null} -> 422 invalid_request（字段级 validator）
+PATCH /plan-nodes/n1    {"title": null} -> 422 constraint_violated
+PATCH /time-nodes/t1    {"title": null} -> 422 constraint_violated
+```
+
+**修法**：二选一——(a) 在 `update_material` 里把值为 `None` 的键当作「没给」剔掉（与「全字段可选」的契约语义一致，且 `NOT NULL` 列本来就没有「清空」这个语义）；或 (b) 捕 `sqlite3.IntegrityError` 翻成 `PackageError`。我建议 (a)：`null` 对一个 `NOT NULL` 列不是有意义的意图，应当在到达 SQL 之前就被挡住。约 3 行 + 1 条测试。
+
+> 顺带：`PATCH /beats/{id} {"title": null}` 也是 **500**，同一个成因。那是**正文线既有的**洞，不在本波范围内，我不要求 Pi 修，单独报给协调端。
+
+### F3 —— 测试覆盖不足。【小问题（条数多，但全是加测试）】
+
+见 ① 的完整变异表与补测清单。
+
+### F4 —— `seed.py` 的 `--sample` help 写着「(default)」，但不带 flag 的默认是**空包**。【小问题】
+
+```
+--sample    seed 《巡夜录》 (default)
+```
+
+实际 `seed = stress_seed() if args.stress else sample_seed() if args.sample else {"title": "未命名"}`——不给 flag 得到的是空包。
+
+我判定**该改的是 help 文本**，不是默认行为：`create_package` 自己的默认 seed 就是 `{"title": "未命名"}`，PRD 的验收也是「新建一个空包，能得到可用的空作品」，空包做默认是自洽的。把 `(default)` 从 `--sample` 挪走、在 parser 的 `description` 里写明「不给 flag 建空包」即可。（协调端若想反过来把 `--sample` 变成真默认，也是一行——请明说。）
+
+### F5 —— stress 包里没有任何对象指向新时间点，删除那一半压不到。【小问题 / 建议修】
+
+`stress_seed()` 把示例作品全部 8 章、8 个计划节点、11 个 textRef 的 `timePointId` **一律置 None**（因为示例的 `t1..t5` 在新时间轴里不存在了）。实测建出来的包：`any(chapter.timePointId) == False`、`any(planNode.timePointId) == False`。
+
+后果：这个包上删一个时间点，`DELETE /time-nodes/{id}` 的 `cleared` 与 `GET /time-nodes/{id}/delete-impact` **永远是全 0**。PRD 给这个种子写的用途是「让时间轴在真实量级下被**拖动、重排、删除**」——删除这一半在这个包上等于没被压到。
+
+**修法**：不要全置 None，挑几个新 id 接上去（例如把 8 章分别指到 `sv0-a0-t0`…`sv1-a1-t3`，把 n8 的 5 个 textRef 指到不同的点）。一行 map 改成一个小映射表。
+
+### F6 —— 行宽明显长过周边。【小问题（低）】
+
+`materials.py` 有 11 行 >100 字符（最长 143）；`storage.py::stress_seed` 新增 4 行 >100（最长 **254**）。`backend/pyproject.toml` 配了 `line-length = 100`，但 ruff 没 `select` E501 所以不报——**lint 绿不代表符合配置**。
+
+基线对照：`timeline.py` 最长 100、`aggregate.py` 95、`response_models.py` 82；base 分支的 `storage.py` 全文只有 1 行 >100，这波加到 5 行。`app.py` 本来就有 24 行超（路由装饰器），属既有情况。
+
+不阻塞合并，但和周边代码风格不一致，建议顺手折行。
+
+### F7 —— CLI 对已存在的包会打 traceback。【小问题（低）】
+
+```
+$ python3 -m backend.seed <已有包路径>
+Traceback (most recent call last):
+  ...
+backend.storage.PackageError: a package already exists at the given path
+```
+
+建议 `except PackageError as exc: parser.error(str(exc))`。
+
+### F8 —— `WorkPatch.title` 必填而 `MaterialPatch` 全可选。【观察，判定不用改】
+
+契约通则写「部分更新 body 全部字段可选」。`WorkPatch` 只有一个字段，必填的实际效果是「空 body 直接 422」而不是「白白 bump 一次 revision」，行为上更好。同一文件里两个 patch 模型策略不同，建议加一行注释说明理由即可。**我判定不需要返修。**
+
+---
+
+## 范围说明（不是对 Pi 的意见）
+
+本分支**只有后端**。PRD 的前端那一半没在这里：
+
+```
+$ grep -rn "fixture" frontend/src --include='*.tsx' --include='*.ts' | grep -v '\.test\.'
+15 处，含 session.tsx:11 import { work as sampleWork } from "./fixture"
+        session.tsx:260 new URLSearchParams(location.search).get("fixture") === "stress"
+```
+
+所以 PRD 里这几条验收标准**不能由本分支关闭**：受控 textarea、`session.tsx` 的 material 变更函数、`?fixture=stress` 运行时分支删除、运行路径不再 import `fixture.ts`。后端已经把它们需要的东西（四条 material 写路由 + 压力种子包）备好了。
+
+`types.ts` 的 `revisions` / `context` / `candidates` / `analysis` / `thread` —— 后端选的是**给空数组**（`storage.py::_load_unowned_sections`，不建表），既有测试 `test_seed.py::test_cards_stay_empty_because_they_belong_to_the_other_tree` 在守。PRD 要求「把选择写进父任务 design」，**这一步没做**，需要有人补。
+
+---
+
+## 验证命令（只读地跑在 scratchpad 副本上）
+
+```
+ruff check backend   -> All checks passed!
+mypy backend         -> Success: no issues found in 25 source files
+python3 -m pytest backend/tests -> 112 passed, 1 warning in 4.76s
+```
+
+---
+
+## 返修清单（交回 Pi，改完交回本评审复审）
+
+必须改：
+
+1. **F1** `create_material` 改成「读兄弟 → 插到 `min(position, len)` → 逐 id 停放 → 写连续终值」，照 `timeline.py::create_time_node`。+1 测试
+2. **F2** `update_material` 把值为 `None` 的键当作「没给」剔掉（或捕 `IntegrityError` 翻 422）。+1 测试
+3. **F3** 按 ① 的 11 条补测试；其中第 6 条（整组完整顺序）、第 8 条（`packageName` 被拒）、第 9 条（stress 层级按深度分桶）、第 10 条（三个 CLI 分支）**必须有**——这四条对应的正是本波最容易悄悄退化的四个承诺
+4. **F4** 改 `--sample` 的 help 文本（或按协调端裁定改默认）
+
+建议改：
+
+5. **F5** stress 种子挑几个对象接回新时间点，让删除级联在压力包上也能被压到
+6. **F6** 折一下 `materials.py` / `stress_seed` 里超过 100 字符的行
+7. **F7** CLI 的 `PackageError` 走 `parser.error` 而不是 traceback
+
+不用改：F8。
