@@ -168,7 +168,6 @@ export type Session = {
   insertTimeNode: (kind: TimeNode["kind"], parentId: string | null, position: number) => string;
   updateTimeNode: (id: string, patch: Partial<Pick<TimeNode, "title" | "description">>) => void;
   relocateTimeNode: (id: string, targetParentId: string | null, targetPosition: number) => void;
-  insertTimeNodeAfter: (afterId: string | null) => string;
   dissolveFolder: (id: string) => void;
   deleteTimeNode: (id: string) => void;
 
@@ -594,22 +593,6 @@ export function SessionProvider({
     );
   };
 
-  /**
-   * Creates a moment immediately after another, wherever that one sits in the
-   * tree. Lets every time selector offer 「＋ 新建时间点」 without sending the
-   * author to the timeline page and back.
-   */
-  const insertTimeNodeAfter = (afterId: string | null) => {
-    const anchor = afterId
-      ? timeNodesRef.current.find((node) => node.id === afterId)
-      : undefined;
-    return insertTimeNode(
-      "point",
-      anchor?.parentId ?? null,
-      anchor ? anchor.position + 1 : timeNodesRef.current.filter((node) => node.parentId === null).length,
-    );
-  };
-
   const dissolveFolder = (id: string) => {
     setTimeNodes(dissolveTimeFolder(timeNodesRef.current, id));
   };
@@ -921,7 +904,6 @@ export function SessionProvider({
       insertTimeNode,
       updateTimeNode,
       relocateTimeNode,
-      insertTimeNodeAfter,
       dissolveFolder,
       deleteTimeNode,
       insertConcept,
