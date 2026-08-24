@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from backend.app import create_app
 from backend.plan import (
+    PlanConstraintError,
     create_plan_node,
     create_text_ref,
     delete_plan_node,
@@ -15,7 +16,7 @@ from backend.plan import (
     reorder_plan_nodes,
     reorder_text_refs,
 )
-from backend.storage import PackageError, RequestError, connect, load_work
+from backend.storage import PackageError, connect, load_work
 
 A = "01ARZ3NDEKTSV4RRFFQ69G5FAA"
 B = "01ARZ3NDEKTSV4RRFFQ69G5FAB"
@@ -150,7 +151,7 @@ def test_concurrent_insert_and_reorder_never_commit_temporary_positions(seeded: 
             ]
         try:
             reorder_plan_nodes(seeded, "l1", None, list(reversed(ids)))
-        except RequestError as exc:
+        except PlanConstraintError as exc:
             # A complete order can become stale before the use case acquires
             # its lock. That is an explicit domain rejection, never sqlite3.
             assert "order must contain" in str(exc)
@@ -300,6 +301,13 @@ def test_write_lock_timeout_is_fast_typed_response(seeded: Path) -> None:
     assert elapsed < 1.0
     assert response.status_code == 503
     assert response.json()["error"] == "write_busy"
+
+
+def test_missing_package_path_is_a_clear_400() -> None:
+    client = TestClient(create_app(), raise_server_exceptions=False)
+    response = client.get("/work")
+    assert response.status_code == 400
+    assert response.json()["detail"] == "package path is required"
 
 
 def test_http_contract_and_duplicate_id_409(seeded: Path) -> None:

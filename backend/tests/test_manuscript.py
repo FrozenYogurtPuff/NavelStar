@@ -1,0 +1,378 @@
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from pathlib import Path
+from threading import Event, Lock
+from typing import Any
+
+from fastapi.testclient import TestClient
+
+from backend import manuscript
+from backend.app import create_app
+from backend.storage import load_work
+
+ULID_A = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+ULID_B = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
+ULID_C = "01ARZ3NDEKTSV4RRFFQ69G5FAX"
+ULID_D = "01ARZ3NDEKTSV4RRFFQ69G5FAY"
+
+
+def _client(package: Path) -> TestClient:
+    return TestClient(create_app(package))
+
+
+def _chapter(package: Path, chapter_id: str) -> dict:
+    return next(
+        chapter for chapter in load_work(package)["chapters"] if chapter["id"] == chapter_id
+    )
+
+
+def _beats(package: Path, chapter_id: str) -> list[dict]:
+    return _chapter(package, chapter_id)["beats"]
+
+
+def test_write_routes_persist_and_return_revision_only(seeded: Path) -> None:
+    client = _client(seeded)
+    assert client.put("/chapters/c4/text", json={"text": "abcdef"}).json() == {"revision": 1}
+    created = client.post(
+        "/chapters/c4/beats",
+        json={"id": ULID_A, "position": 0, "title": "一", "range": {"start": 0, "end": 3}},
+    )
+    assert created.status_code == 200 and created.json() == {"revision": 2}
+    updated = client.patch(f"/beats/{ULID_A}", json={"range": None, "tailFollowing": True})
+    assert updated.json() == {"revision": 3}
+    assert client.delete(f"/beats/{ULID_A}").json() == {"revision": 4, "deleted": [ULID_A]}
+    assert _chapter(seeded, "c4")["text"] == "abcdef"
+
+
+def test_duplicate_id_is_a_409_not_a_write_conflict(seeded: Path) -> None:
+    client = _client(seeded)
+    body = {"id": ULID_A, "position": 0, "title": "一"}
+    assert client.post("/chapters/c4/beats", json=body).status_code == 200
+    response = client.post("/chapters/c4/beats", json=body)
+    assert response.status_code == 409
+    assert response.json()["error"] == "duplicate_id"
+
+
+def test_position_constraint_is_a_safe_4xx(seeded: Path) -> None:
+    client = _client(seeded)
+    assert (
+        client.post(
+            "/chapters/c4/beats", json={"id": ULID_A, "position": 0, "title": "一"}
+        ).status_code
+        == 200
+    )
+    response = client.post("/chapters/c4/beats", json={"id": ULID_B, "position": 0, "title": "二"})
+    assert response.status_code == 422
+    assert response.json()["detail"] == "beat position or reference is already used"
+
+
+def test_post_beat_requires_position_from_write_contract(seeded: Path) -> None:
+    response = _client(seeded).post("/chapters/c4/beats", json={"id": ULID_A, "title": "一"})
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"][-1] == "position"
+
+
+def test_invalid_ulids_are_rejected(seeded: Path) -> None:
+    client = _client(seeded)
+    for invalid in ("", "01arz3ndektsv4rrffq69g5fav", "01ARZ3NDEKTSV4RRFFQ69G5FAI", "short"):
+        response = client.post(
+            "/chapters/c4/beats", json={"id": invalid, "position": 0, "title": "一"}
+        )
+        assert response.status_code == 422
+        assert response.json()["detail"] == "id must be a valid ULID"
+
+
+def test_overlapping_beat_ranges_are_rejected_by_server(seeded: Path) -> None:
+    client = _client(seeded)
+    response = client.post(
+        "/chapters/c3/beats",
+        json={
+            "id": ULID_A,
+            "position": 3,
+            "title": "重叠",
+            "range": {"start": 20, "end": 30},
+        },
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"] == "beat ranges must not overlap"
+
+
+def test_overlapping_posts_serialize_behind_immediate_lock(seeded: Path, monkeypatch: Any) -> None:
+    first_validation_entered = Event()
+    release_first_validation = Event()
+    validation_calls = 0
+    calls_lock = Lock()
+    original_validate = manuscript._validate_no_overlap
+
+    def blocked_validate(*args: Any, **kwargs: Any) -> None:
+        nonlocal validation_calls
+        with calls_lock:
+            is_first = validation_calls == 0
+            validation_calls += 1
+        if is_first:
+            first_validation_entered.set()
+            assert release_first_validation.wait(5)
+        original_validate(*args, **kwargs)
+
+    monkeypatch.setattr(manuscript, "_validate_no_overlap", blocked_validate)
+    first_client = _client(seeded)
+    second_client = _client(seeded)
+    assert first_client.put("/chapters/c4/text", json={"text": "abcdefghij"}).status_code == 200
+
+    first_body = {
+        "id": ULID_A,
+        "position": 0,
+        "title": "先写",
+        "range": {"start": 0, "end": 6},
+    }
+    second_body = {
+        "id": ULID_B,
+        "position": 1,
+        "title": "后写",
+        "range": {"start": 4, "end": 10},
+    }
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(first_client.post, "/chapters/c4/beats", json=first_body)
+        assert first_validation_entered.wait(5)
+        second = pool.submit(second_client.post, "/chapters/c4/beats", json=second_body)
+        assert all(
+            validation_calls == 1 and not release_first_validation.wait(0.01) for _ in range(40)
+        )
+        with calls_lock:
+            assert validation_calls == 1
+        release_first_validation.set()
+        responses = [first.result(timeout=5), second.result(timeout=5)]
+
+    assert sorted(response.status_code for response in responses) == [200, 422]
+    rejected = next(response for response in responses if response.status_code == 422)
+    assert rejected.json()["detail"] == "beat ranges must not overlap"
+    persisted = _beats(seeded, "c4")
+    assert len(persisted) == 1
+    assert persisted[0]["range"] in (
+        {"start": 0, "end": 6},
+        {"start": 4, "end": 10},
+    )
+
+
+def test_range_boundaries_and_patch_fields_are_persisted(seeded: Path) -> None:
+    client = _client(seeded)
+    client.put("/chapters/c4/text", json={"text": "abcdefghij"})
+    for invalid_range in (
+        {"start": -1, "end": 2},
+        {"start": 2, "end": 2},
+        {"start": 3, "end": 2},
+        {"start": 0, "end": 11},
+    ):
+        response = client.post(
+            "/chapters/c4/beats",
+            json={"id": ULID_A, "position": 0, "title": "坏范围", "range": invalid_range},
+        )
+        assert response.status_code == 422
+    assert (
+        client.post(
+            "/chapters/c4/beats",
+            json={"id": ULID_A, "position": 0, "title": "一", "range": {"start": 0, "end": 10}},
+        ).status_code
+        == 200
+    )
+    assert (
+        client.patch(
+            f"/beats/{ULID_A}",
+            json={"title": "改名", "color": "#123456", "tailFollowing": True},
+        ).status_code
+        == 200
+    )
+    assert client.patch(f"/beats/{ULID_A}", json={"range": None}).status_code == 200
+    beat = _beats(seeded, "c4")[0]
+    assert beat == {
+        "id": ULID_A,
+        "position": 0,
+        "title": "改名",
+        "range": None,
+        "color": "#123456",
+        "tailFollowing": True,
+    }
+
+
+def test_patch_overlap_is_rejected_and_existing_ranges_remain(seeded: Path) -> None:
+    client = _client(seeded)
+    assert client.put("/chapters/c4/text", json={"text": "abcdefghij"}).status_code == 200
+    assert (
+        client.post(
+            "/chapters/c4/beats",
+            json={"id": ULID_A, "position": 0, "title": "一", "range": {"start": 0, "end": 4}},
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            "/chapters/c4/beats",
+            json={"id": ULID_B, "position": 1, "title": "二", "range": {"start": 5, "end": 10}},
+        ).status_code
+        == 200
+    )
+    response = client.patch(f"/beats/{ULID_B}", json={"range": {"start": 2, "end": 6}})
+    assert response.status_code == 422
+    assert _beats(seeded, "c4")[1]["range"] == {"start": 5, "end": 10}
+
+
+def test_overlapping_patches_serialize_behind_immediate_lock(
+    seeded: Path, monkeypatch: Any
+) -> None:
+    client = _client(seeded)
+    assert client.put("/chapters/c4/text", json={"text": "abcdefghij"}).status_code == 200
+    for beat_id, position in ((ULID_A, 0), (ULID_B, 1)):
+        assert (
+            client.post(
+                "/chapters/c4/beats",
+                json={"id": beat_id, "position": position, "title": beat_id},
+            ).status_code
+            == 200
+        )
+
+    first_validation_entered = Event()
+    release_first_validation = Event()
+    validation_calls = 0
+    calls_lock = Lock()
+    original_validate = manuscript._validate_no_overlap
+
+    def blocked_validate(*args: Any, **kwargs: Any) -> None:
+        nonlocal validation_calls
+        with calls_lock:
+            is_first = validation_calls == 0
+            validation_calls += 1
+        if is_first:
+            first_validation_entered.set()
+            assert release_first_validation.wait(5)
+        original_validate(*args, **kwargs)
+
+    monkeypatch.setattr(manuscript, "_validate_no_overlap", blocked_validate)
+    first_client = _client(seeded)
+    second_client = _client(seeded)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(
+            first_client.patch,
+            f"/beats/{ULID_A}",
+            json={"range": {"start": 0, "end": 6}},
+        )
+        assert first_validation_entered.wait(5)
+        second = pool.submit(
+            second_client.patch,
+            f"/beats/{ULID_B}",
+            json={"range": {"start": 4, "end": 10}},
+        )
+        assert all(
+            validation_calls == 1 and not release_first_validation.wait(0.01) for _ in range(40)
+        )
+        with calls_lock:
+            assert validation_calls == 1
+        release_first_validation.set()
+        responses = [first.result(timeout=5), second.result(timeout=5)]
+
+    assert sorted(response.status_code for response in responses) == [200, 422]
+    rejected = next(response for response in responses if response.status_code == 422)
+    assert rejected.json()["detail"] == "beat ranges must not overlap"
+    ranges = [beat["range"] for beat in _beats(seeded, "c4") if beat["range"] is not None]
+    assert len(ranges) == 1
+    assert ranges[0] in ({"start": 0, "end": 6}, {"start": 4, "end": 10})
+
+
+def test_reorder_is_complete_idempotent_and_atomic(seeded: Path) -> None:
+    client = _client(seeded)
+    order = ["b6", "b4", "b5"]
+    assert client.put("/chapters/c3/beats/order", json={"beatIds": order}).status_code == 200
+    assert [beat["id"] for beat in _beats(seeded, "c3")] == order
+    assert [beat["position"] for beat in _beats(seeded, "c3")] == [0, 1, 2]
+    assert client.put("/chapters/c3/beats/order", json={"beatIds": order}).status_code == 200
+    before = [(beat["id"], beat["position"]) for beat in _beats(seeded, "c3")]
+    for invalid in (["b6", "b4"], ["b6", "b4", "b5", ULID_A], ["b6", "b6", "b5"]):
+        response = client.put("/chapters/c3/beats/order", json={"beatIds": invalid})
+        assert response.status_code == 422
+        assert [(beat["id"], beat["position"]) for beat in _beats(seeded, "c3")] == before
+
+
+def test_reorder_begins_immediate_before_chapter_and_sibling_reads(
+    seeded: Path, monkeypatch: Any
+) -> None:
+    traces: list[list[str]] = []
+    original_open_package = manuscript.open_package
+
+    @contextmanager
+    def traced_open_package(path: str) -> Iterator[Any]:
+        with original_open_package(path) as conn:
+            statements: list[str] = []
+            conn.set_trace_callback(statements.append)
+            try:
+                yield conn
+            finally:
+                conn.set_trace_callback(None)
+                traces.append(statements)
+
+    monkeypatch.setattr(manuscript, "open_package", traced_open_package)
+    assert manuscript.reorder_beats(str(seeded), "c3", ["b6", "b4", "b5"]) == {"revision": 1}
+
+    statements = [statement.strip().upper() for statement in traces[0]]
+    begin = statements.index("BEGIN IMMEDIATE")
+    chapter_read = next(
+        index
+        for index, statement in enumerate(statements)
+        if statement.startswith("SELECT ID, TEXT FROM CHAPTER WHERE ID =")
+    )
+    sibling_read = next(
+        index
+        for index, statement in enumerate(statements)
+        if statement.startswith("SELECT ID FROM BEAT WHERE CHAPTER_ID = 'C3' ORDER BY POSITION")
+    )
+    assert begin < chapter_read
+    assert begin < sibling_read
+
+
+def test_delete_reindexes_and_allows_append(seeded: Path) -> None:
+    client = _client(seeded)
+    assert client.delete("/beats/b5").status_code == 200
+    assert [(beat["id"], beat["position"]) for beat in _beats(seeded, "c3")] == [
+        ("b4", 0),
+        ("b6", 1),
+    ]
+    assert (
+        client.post(
+            "/chapters/c3/beats",
+            json={"id": ULID_A, "position": 2, "title": "追加"},
+        ).status_code
+        == 200
+    )
+    assert [beat["position"] for beat in _beats(seeded, "c3")] == [0, 1, 2]
+
+
+def test_text_extra_expected_version_is_rejected_and_version_is_returned(seeded: Path) -> None:
+    client = _client(seeded)
+    assert _chapter(seeded, "c4")["version"] == 0
+    assert client.put("/chapters/c4/text", json={"text": "a"}).status_code == 200
+    assert _chapter(seeded, "c4")["version"] == 1
+    assert client.put("/chapters/c4/text", json={"text": "ab"}).status_code == 200
+    assert _chapter(seeded, "c4")["version"] == 2
+    response = client.put("/chapters/c4/text", json={"text": "abc", "expected_version": 2})
+    assert response.status_code == 422
+
+
+def test_beat_order_extra_expected_version_is_rejected(seeded: Path) -> None:
+    response = _client(seeded).put(
+        "/chapters/c3/beats/order",
+        json={"beatIds": ["b4", "b5", "b6"], "expected_version": 1},
+    )
+    assert response.status_code == 422
+
+
+def test_missing_entities_are_404(seeded: Path) -> None:
+    client = _client(seeded)
+    assert client.put("/chapters/nope/text", json={"text": "x"}).status_code == 404
+    assert (
+        client.post(
+            "/chapters/nope/beats", json={"id": ULID_A, "position": 0, "title": "一"}
+        ).status_code
+        == 404
+    )
+    assert client.patch(f"/beats/{ULID_A}", json={"title": "一"}).status_code == 404
+    assert client.delete(f"/beats/{ULID_A}").status_code == 404
+    assert client.put("/chapters/nope/beats/order", json={"beatIds": []}).status_code == 404

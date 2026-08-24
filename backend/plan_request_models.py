@@ -3,21 +3,19 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import Field, field_validator
+
+from .app_requests import StrictRequest
 
 
-class RequestBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-
-class StoryLineCreate(RequestBody):
+class StoryLineCreate(StrictRequest):
     id: str
     position: int
     title: str
     color: str
 
 
-class StoryLinePatch(RequestBody):
+class StoryLinePatch(StrictRequest):
     title: str | None = None
     color: str | None = None
 
@@ -29,11 +27,11 @@ class StoryLinePatch(RequestBody):
         return value
 
 
-class StoryLineOrder(RequestBody):
+class StoryLineOrder(StrictRequest):
     lineIds: list[str]
 
 
-class PlanNodeCreate(RequestBody):
+class PlanNodeCreate(StrictRequest):
     id: str
     lineId: str
     parentId: str | None
@@ -43,23 +41,23 @@ class PlanNodeCreate(RequestBody):
     timePointId: str | None = None
 
 
-class PlanNodePatch(RequestBody):
+class PlanNodePatch(StrictRequest):
     title: str | None = None
     body: str | None = None
     timePointId: str | None = None
 
 
-class PlanNodeOrder(RequestBody):
+class PlanNodeOrder(StrictRequest):
     parentId: str | None
     nodeIds: list[str]
 
 
-class NarrativePoint(RequestBody):
+class NarrativePoint(StrictRequest):
     chapterId: str
     beatId: str | None = None
 
 
-class TextRefCreate(RequestBody):
+class TextRefCreate(StrictRequest):
     id: str
     position: int
     from_: NarrativePoint = Field(alias="from")
@@ -71,7 +69,7 @@ class TextRefCreate(RequestBody):
         return data
 
 
-class TextRefPatch(RequestBody):
+class TextRefPatch(StrictRequest):
     from_: NarrativePoint | None = Field(default=None, alias="from")
     to: NarrativePoint | None = None
     timePointId: str | None = None
@@ -80,5 +78,5 @@ class TextRefPatch(RequestBody):
         return self.model_dump(by_alias=True, exclude_unset=True)
 
 
-class TextRefOrder(RequestBody):
+class TextRefOrder(StrictRequest):
     textRefIds: list[str]

@@ -8,16 +8,18 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from .storage import (
-    ConflictError,
-    EntityNotFoundError,
-    PackageError,
-    RequestError,
-    open_package,
-)
+from .storage import NotFoundError, PackageError, open_package
 
 
-class WriteBusyError(RequestError):
+class DuplicatePlanIdError(PackageError):
+    """A frontend-generated plan entity id is already in use."""
+
+
+class PlanConstraintError(PackageError):
+    """A plan write violates a story-plan domain invariant."""
+
+
+class WriteBusyError(PlanConstraintError):
     """The package write lock could not be acquired promptly."""
 
 
@@ -36,7 +38,7 @@ def _write_package(package: str | Path) -> Iterator[sqlite3.Connection]:
             yield conn
         except sqlite3.IntegrityError:
             conn.rollback()
-            raise RequestError("write violates a data constraint") from None
+            raise PlanConstraintError("write violates a data constraint") from None
         except BaseException:
             conn.rollback()
             raise
@@ -48,14 +50,14 @@ _ULID = re.compile(r"^[0-9ABCDEFGHJKMNPQRSTVWXYZ]{26}$")
 
 def _validate_id(value: str) -> str:
     if not _ULID.fullmatch(value):
-        raise PackageError("id must be a ULID")
+        raise PlanConstraintError("id must be a ULID")
     return value
 
 
 def _require(conn: sqlite3.Connection, table: str, entity_id: str, label: str) -> sqlite3.Row:
     row = conn.execute(f"SELECT * FROM {table} WHERE id=?", (entity_id,)).fetchone()
     if row is None:
-        raise EntityNotFoundError(f"no such {label}")
+        raise NotFoundError(f"no such {label}")
     return row
 
 
@@ -64,8 +66,8 @@ def _insert_unique(conn: sqlite3.Connection, sql: str, values: tuple[Any, ...]) 
         conn.execute(sql, values)
     except sqlite3.IntegrityError as exc:
         if "UNIQUE constraint failed" in str(exc):
-            raise ConflictError("id already exists") from None
-        raise PackageError("write violates a data constraint") from None
+            raise DuplicatePlanIdError("id already exists") from None
+        raise PlanConstraintError("write violates a data constraint") from None
 
 
 def _bump(conn: sqlite3.Connection) -> int:
@@ -90,7 +92,7 @@ def _set_order(
 ) -> None:
     existing = _ordered_ids(conn, table, where, args)
     if len(set(ordered_ids)) != len(ordered_ids) or set(existing) != set(ordered_ids):
-        raise RequestError("order must contain every sibling exactly once")
+        raise PlanConstraintError("order must contain every sibling exactly once")
     # Park only the validated sibling IDs, one row at a time, at unique
     # positions outside the valid range. This works for operations that touch
     # more than one parent group and cannot sweep in a concurrent insertion.
@@ -116,7 +118,7 @@ def _insert_at(
 ) -> None:
     siblings = _ordered_ids(conn, table, where, args)
     if not 0 <= position <= len(siblings):
-        raise RequestError("position is outside the sibling insertion range")
+        raise PlanConstraintError("position is outside the sibling insertion range")
     conn.executemany(
         f"UPDATE {table} SET position=? WHERE id=?",
         [(-index - 1, sibling_id) for index, sibling_id in enumerate(siblings)],
@@ -135,7 +137,7 @@ def _validate_time_point(conn: sqlite3.Connection, value: Any) -> str | None:
     time_point_id = str(value)
     time_point = _require(conn, "time_node", time_point_id, "time point")
     if time_point["kind"] != "point":
-        raise RequestError("folders cannot be used as time points")
+        raise PlanConstraintError("folders cannot be used as time points")
     return time_point_id
 
 
@@ -147,7 +149,7 @@ def _validate_point(conn: sqlite3.Connection, point: dict[str, Any]) -> tuple[st
     if beat_id is not None:
         row = _require(conn, "beat", beat_id, "beat")
         if row["chapter_id"] != chapter_id:
-            raise PackageError("beat does not belong to endpoint chapter")
+            raise PlanConstraintError("beat does not belong to endpoint chapter")
     return chapter_id, beat_id
 
 
@@ -212,7 +214,7 @@ def create_plan_node(package: str | Path, data: dict[str, Any]) -> dict[str, int
         if parent_id is not None:
             parent = _require(conn, "plan_node", str(parent_id), "parent node")
             if parent["line_id"] != line_id:
-                raise RequestError("parent and child must belong to the same story line")
+                raise PlanConstraintError("parent and child must belong to the same story line")
         _insert_at(
             conn, "plan_node", "line_id=? AND parent_id IS ?", (line_id, parent_id),
             node_id, position, "INSERT INTO plan_node VALUES(?,?,?,?,?,?,?)",
@@ -245,7 +247,7 @@ def reorder_plan_nodes(
         if parent_id is not None:
             parent = _require(conn, "plan_node", parent_id, "parent node")
             if parent["line_id"] != line_id:
-                raise RequestError("parent does not belong to the story line")
+                raise PlanConstraintError("parent does not belong to the story line")
         _set_order(conn, "plan_node", "line_id=? AND parent_id IS ?", (line_id, parent_id), node_ids)
         revision = _bump(conn)
     return {"revision": revision}

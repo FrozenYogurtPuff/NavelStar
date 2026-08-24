@@ -3,7 +3,7 @@
   "name": "manuscript-save-and-beats",
   "title": "正文保存与节拍持久化",
   "description": "切片2的持久化半边。章正文自动保存、带版本预期的冲突保护、节拍的结构与正文范围/颜色/末尾跟随落库。",
-  "status": "planning",
+  "status": "in_progress",
   "dev_type": null,
   "scope": null,
   "package": null,

@@ -3,6 +3,7 @@
 `08-14-first-version-scope/prd.md:300` 「日志与错误信息不得写出作品正文或密钥」. A guideline that says "do not log the
 manuscript" is worth nothing on its own; these tests are how the rule is held.
 """
+
 from __future__ import annotations
 
 import logging
@@ -49,6 +50,34 @@ def test_a_mistyped_path_leaks_nothing(tmp_path: Path, caplog) -> None:
     _assert_clean(caplog.text, fragments)
 
 
+def test_manuscript_request_validation_does_not_echo_author_content(seeded: Path) -> None:
+    secret = "正文线作者内容：不要回显这段"
+    response = TestClient(create_app(seeded), raise_server_exceptions=False).put(
+        "/chapters/c4/text", json={"text": secret, "unexpected": secret}
+    )
+    assert response.status_code == 422
+    assert response.json()["error"] == "invalid_request"
+    assert secret not in response.text
+    assert '"input"' not in response.text
+
+
+def test_request_validation_does_not_echo_author_content(seeded: Path) -> None:
+    secret = "沈砚把青绫压在灯下——只有作者知道的句子"
+    response = TestClient(create_app(seeded), raise_server_exceptions=False).post(
+        "/time-nodes",
+        json={
+            "id": "01J8Z3N6A7B8C9D0E1F2G3H4J5",
+            "kind": "point",
+            "position": 0,
+            "description": secret,
+        },
+    )
+    assert response.status_code == 422
+    assert response.json()["error"] == "invalid_request"
+    assert secret not in response.text
+    assert '"input"' not in response.text
+
+
 def test_a_future_schema_rejection_leaks_nothing(seeded: Path, caplog) -> None:
     fragments = _secret_fragments()
     conn = sqlite3.connect(seeded / "work.sqlite3")
@@ -86,10 +115,14 @@ def test_a_healthy_read_is_the_only_place_the_manuscript_appears(seeded: Path, c
 
 def test_no_module_logs_a_body_and_no_remote_sink_exists() -> None:
     """The enforcement `logging-guidelines.md` claims, made executable."""
-    sources = "\n".join(
-        path.read_text(encoding="utf-8") for path in sorted(BACKEND.glob("*.py"))
-    )
-    for forbidden in ("request.body", "response.body", "sentry", "telemetry", "logging.basicConfig"):
+    sources = "\n".join(path.read_text(encoding="utf-8") for path in sorted(BACKEND.glob("*.py")))
+    for forbidden in (
+        "request.body",
+        "response.body",
+        "sentry",
+        "telemetry",
+        "logging.basicConfig",
+    ):
         assert forbidden not in sources, f"{forbidden} appeared in backend/*.py"
 
     requirements = (BACKEND / "requirements.txt").read_text(encoding="utf-8").lower()

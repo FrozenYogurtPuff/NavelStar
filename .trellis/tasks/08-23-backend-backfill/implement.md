@@ -74,9 +74,9 @@ orca orchestration worker-read <dispatch_id> --json    # 读有界输出
 | --- | --- |
 | `<initials>` | 特性名各段首字母。本树恒为 `bb` |
 | `<fe\|be>` | **必填，紧跟首字母**。它同时决定实现用哪个 agent |
-| `w<N>` | 期数。只有一期时省略；本树有三波，一律带 `w1`/`w2`/`w3` |
+| `w<N>` | **只标 sub-feature —— 这个特性里一块独立的新工作。** 它回答「第几块新工作」，不是「第几次返工」。只有一块时省略；本树三波，一律带 `w1`/`w2`/`w3` |
 | `<slug>` | 该期做什么，kebab-case，两三个词 |
-| `r<N>` | 轮数。**第一轮省略**，返修后从 `r2` 起 |
+| `r<N>` | 轮数。**第一轮省略**，返修后从 `r2` 起。**挂在原 sub-feature 名下，`w` 号不变** |
 | `review` | 评审 worktree 加在最后 |
 
 配套三条：
@@ -87,6 +87,24 @@ orca orchestration worker-read <dispatch_id> --json    # 读有界输出
 
 **已经在跑的不改名**（改名要连分支与 dispatch 一起动，代价大于收益）。已存在的 `work-package-and-read-be` 保持原样，只约束新开的。
 
+#### 禁止拿 `w` 当返工计数器【用户已定 · 2026-08-24】
+
+> 只有不同的 sub-feature 才需要用 w 来分期……这些调整并没有创造新的 sub-feature，因此禁止自增 w 期数。
+
+**评审意见与对应修改不是新的 sub-feature。** 处理顺序：
+
+1. **优先交回原 implementer 原地改、原 reviewer 复审** —— worktree 与终端都还活着，**连新 worktree 都不用开**。这是默认路径。
+2. 原地做不了（改动过多）才开 `-r<N>`，**挂在原 sub-feature 名下、`w` 号不变**。
+
+```
+bb-be-w2-timeline             第二块新工作
+bb-be-w2-timeline-review      它的评审
+bb-be-w2-timeline-r2          改动过多，另开一轮 —— w 号仍是 w2
+bb-be-w2-timeline-r2-review   对应评审
+```
+
+错的写法：把一批评审修改叫成 `bb-be-w3-review-fixes`。
+
 本树接下来的名字：
 
 ```
@@ -95,7 +113,8 @@ bb-fe-w1-work-read-review       波 1 前端评审
 bb-be-w2-manuscript-beats       波 2 正文与节拍
 bb-be-w2-plan-tree              波 2 计划树
 bb-be-w2-timeline               波 2 时间轴
-bb-be-w3-materials              波 3 收口
+bb-fe-w3-main-merge             追平 main（rci 先合）
+bb-be-w4-materials              波 4 收口
 ```
 
 ### agent 分工（不变）
@@ -106,6 +125,51 @@ bb-be-w3-materials              波 3 收口
 | 前端 | `--agent claude` | `--agent pi` |
 
 评审同样是一个 `worker-start` 起的受监督 worker，跑在 worktree 里，**不在本 worktree 内开 sub-agent 代替**。
+
+## 协调端主循环【用户已定 · 2026-08-24】
+
+**只要还有 worker 活着，就不能结束回合去空闲。** worker 一旦阻塞在 `ask` 上，那就是纯粹的死时间——它不干活，也不会自己超时继续。
+
+```
+派完这一波的全部 worker
+  ↓
+orca orchestration check --run <run> --wait \
+  --types worker_done,escalation,question,status --timeout-ms 1800000 --json
+  ↓
+处理整批：question 立刻 reply；worker_done 复核；escalation 判断要不要上浮
+  ↓
+--ack <deliveryId>，然后再 --wait，循环
+```
+
+四条铁律：
+
+1. **`--types` 里绝不能漏 `question`。** 漏掉它 worker 的提问会静静躺在收件箱里，它一直等到超时自取默认值——已经真实发生过一次（波 1 FE 的两条提问）。
+2. **超时不等于出事**，是检查点，继续 `--wait` 就行。别把超时当成「没人干活了」而收工。
+3. **回复 ≠ ack。** 不 `--ack <deliveryId>` 会一直重放同一批。
+4. **一个 Run 同时只能有一个 waiter**，别并发起两个 `--wait`。
+5. **`--timeout-ms` 不要超过 shell 的 600000（10 分钟）上限**，否则 Bash 工具先超时、`--wait` 被杀掉。用 `--timeout-ms 540000` 反复循环，别指望一次等 25 分钟。
+
+只有**所有 worker 都 settle、这一波真的收口**之后，才停下来报告。
+
+**停下之前先跑一次** `orca orchestration check --run <CONTROL 的 run> --peek --format --json`，看有没有 CONTROL 的信。
+
+### dispatch settle 之后，worker 就成了哑巴
+
+返修循环里最常见的卡点：worker 的 dispatch 一旦 settle（它发过一次 `worker_done`），后面几轮它**既发不出 `worker_done`**（`dispatch already completed`）**也用不了 `ask`**（`ask requires an active supervised Dispatch`）。它把活干完了，报告写好了，然后安静地停在提示符上——协调端在 `--wait` 里什么也等不到。
+
+已经真实发生过四次，最久的一次白等近一小时。
+
+**协调端要做的：**
+
+- 返修循环里**不要指望 `worker_done`**。每隔一两个 `--wait` 周期就 `orca terminal read --terminal <handle> --screen --limit 40` 去读它们的终端，结论就在屏幕上。
+- 看到「idle」而近期又有提交，基本就是做完了没发出来 —— 直接读屏，别再等。
+- 顺手催一句让它改用 `--type status`，但**不要依赖它记得**。
+
+**给 worker 的任务书里要写：** dispatch settle 后就用 `orca orchestration send --type status`，或者干脆把结论打在自己终端上；**绝不要**对协调端的 Run 执行 `check` / `--ack` —— 有一个 worker 这么干过，ack 会把整批标记已读，吃掉别的 worker 发给协调端的消息。
+
+### 绝不要拿真问题当探针
+
+想知道哪些 `question` 还没答，**看 `--peek` 的输出**，不要用 `reply --body "probe"` 去试——`reply` 是一次性的，探针会变成那条问题的正式答复，worker 拿到 "probe" 就带着它继续干活了。这个错我犯过一次，补救办法是立刻 `orca terminal send` 把真答复直接推进 worker 终端。
 
 ## 每份任务书必须包含的东西
 
@@ -199,7 +263,32 @@ Pi 的 TUI 握手行为未知，**第一次派 Pi 时留意是否也失败**。
 
 三条各自合回 `backend-backfill` 时都要单独过一次交叉评审，不攒在一起。
 
-### 第 3 波 · `08-23-materials-and-fixture-retirement`
+### 第 3 波 · 追平 `main`（rci 先合，我们独自吃冲突）【用户已定 · 2026-08-24】
+
+用户裁定 `relation-cards-injection` **先合进 `main`**，本树随后追平。两棵树都从 `c5e98d0` 分出、都没合，**12 个文件两边都改了**：`session.tsx`、`VariantA.tsx`、`VariantAWrite.tsx`、`model.ts`、`types.ts`、`pickers.ts` 加 6 个对应测试。后合的一方独自吃全部冲突——**那就是我们**。
+
+**时机（最要紧的一条）**
+
+- **收到 CONTROL 通知后第一时间做**，不要攒。`session.tsx` 与 `VariantA.tsx` 两边都是重写级改动，攒到全部做完再合，等于让一个 worker 面对一次没人能审的巨型冲突——就是 `backend/app.py` 那次「不是纯并集」的情形，规模大几十倍。
+- **挑在两波之间做**，不要在某一波 worker 正开着的时候做，那会让正在跑的 worker 脚下换地板。
+- 当前节奏正好：波 2 收口、波 4 未派，窗口就在这里。
+
+**冲突面是纯前端。** rci 的后端已推迟，它是前端树（38 个文件）；本树的 `backend/**` 与它零重叠。所以：
+
+| 文件 | 本树改了什么 | 预计冲突性质 |
+| --- | --- | --- |
+| `types.ts` | `Beat` / `Volume` / `Chapter` / `StoryLine` / `Material` / `TextRef` 加字段 | rci 动的是 `Concept` / `Relation` / `Tensed`，**同文件不同类型，多半可并** |
+| `session.tsx` | Provider 改成拉 `GET /work`、ULID、`withDeferredCards` | rci 加了卡片变更函数，**两边都动 Provider，真冲突** |
+| `VariantA.tsx` / `VariantAWrite.tsx` | 载入壳、保存指示 | rci 是世界观页重写，**真冲突** |
+| `model.ts` / `pickers.ts` | 基本没动（派生逻辑留在前端） | 多半是 rci 单边改动，可直接取它 |
+
+**谁来解**：交给**前端实现方（Claude）**，命名 `bb-fe-w3-main-merge`；评审用 **Pi**（`bb-fe-w3-main-merge-review`）。解冲突仍走原地闭环，reviewer 只出意见。
+
+**对 rci 改动意图有疑问时**：通过 CONTROL 问。rci 的 worktree 与台账会留着当权威解释，不归档。
+
+**验收**：`npm run verify` 全绿（含 `api:check` 契约校验）、后端测试不受影响、两棵树的功能都在——尤其确认 `withDeferredCards` 该不该在此时删掉（rci 若已带来卡片的前端实现，但后端仍未落地，那它还得留着；见 design 2.0）。
+
+### 第 4 波 · `08-23-materials-and-fixture-retirement`
 
 前面全部收敛后开。BE：资料 CRUD、作品元信息。FE：世界观页那个非受控 `<textarea defaultValue={material.body}>`（`VariantA.tsx:972`）接上真实写入；`session.tsx:16-20` 的 `?fixture=stress` 运行时分支改成后端种子包；运行路径彻底不再 import fixture。
 
