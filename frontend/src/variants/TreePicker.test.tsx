@@ -157,11 +157,12 @@ describe("timeline picker", () => {
     ).toContain("ring-[#e0c58a]");
   });
 
-  it("offers to create a moment after the current one", () => {
+  it("no longer offers to append a moment after whatever is selected", () => {
+    // 作者原话：这个功能一点都不实用，因为现在无法选定具体是在哪里创建。
     const dialog = openTimePicker();
     expect(
-      within(dialog).getByRole("button", { name: /在「青绫抵司」之后新建时间点/ }),
-    ).toBeInTheDocument();
+      within(dialog).queryByRole("button", { name: /新建时间点/ }),
+    ).toBeNull();
   });
 
   it("closes when the backdrop is clicked", () => {
@@ -429,5 +430,287 @@ describe("defaultMoments", () => {
       selected: ["t4"],
       changingNow: false,
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 插入模式
+// ---------------------------------------------------------------------------
+
+/** 「选择 X」按钮与勾选框，按屏幕上的先后——也就是故事顺序。 */
+const momentOrder = (dialog: HTMLElement) =>
+  [
+    ...within(dialog).queryAllByRole("button", { name: /^选择 / }),
+    ...within(dialog).queryAllByRole("checkbox", { name: /^选择 / }),
+  ]
+    .sort((a, b) =>
+      a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
+    )
+    .map((node) => (node.getAttribute("aria-label") ?? "").replace("选择 ", ""));
+
+/** 文件夹行的「N 时刻」提示——一个时刻落进了哪个文件夹，这里看得出来。 */
+const folderHint = (dialog: HTMLElement, title: string) =>
+  within(dialog)
+    .getAllByRole("button")
+    .find((button) => (button.textContent ?? "").includes(title))
+    ?.textContent?.trim() ?? "";
+
+/** 同一次 render 里再开一次，而不是重新挂一个应用。 */
+const reopenTimePicker = () => {
+  fireEvent.click(screen.getByRole("button", { name: "对应时间" }));
+  return screen.getByRole("dialog");
+};
+
+const enterInsertMode = (dialog: HTMLElement) =>
+  fireEvent.click(within(dialog).getByRole("button", { name: "插入时间点" }));
+
+const draftInto = (dialog: HTMLElement, gap: string, title: string) => {
+  fireEvent.click(within(dialog).getByRole("button", { name: gap }));
+  fireEvent.change(within(dialog).getByLabelText("新时间点名称"), {
+    target: { value: title },
+  });
+};
+
+describe("inserting a moment from the picker", () => {
+  it("keeps the gaps out of the way until ＋ is pressed", () => {
+    const dialog = openTimePicker();
+    expect(
+      within(dialog).queryByRole("button", { name: /插入时间点$/ }),
+    ).not.toBeNull(); // 就是 ＋ 自己
+    expect(
+      within(dialog).queryByRole("button", { name: /之后插入时间点/ }),
+    ).toBeNull();
+
+    enterInsertMode(dialog);
+    expect(
+      within(dialog).getAllByRole("button", { name: /插入时间点$/ }).length,
+    ).toBeGreaterThan(1);
+  });
+
+  it("names each gap by the slot it will fill", () => {
+    const dialog = openTimePicker();
+    enterInsertMode(dialog);
+
+    // 列表最顶上：根、最前面。作者要在「入司之前」之前放一刻，走这里。
+    expect(
+      within(dialog).getByRole("button", { name: "在最前面插入时间点" }),
+    ).toBeInTheDocument();
+    // 展开的文件夹表头之下：插进这个文件夹的开头。缝隙画在表头和第一个孩子
+    // 之间，插到别处针就在骗人。
+    expect(
+      within(dialog).getByRole("button", { name: "在「入司之前」开头插入时间点" }),
+    ).toBeInTheDocument();
+    // 同深度两行之间：接在上一行后面。
+    expect(
+      within(dialog).getByRole("button", { name: "在「入司夜」之后插入时间点" }),
+    ).toBeInTheDocument();
+  });
+
+  it("reads a step back out as the innermost slot", () => {
+    // 「三年前」是「入司之前」里的最后一刻，下一行是根上的「卷一 · 青绫」。
+    // 这条缝可以是「入司之前的末尾」也可以是「根上、卷一之前」——取里面那个。
+    const dialog = openTimePicker();
+    enterInsertMode(dialog);
+    draftInto(dialog, "在「三年前」之后插入时间点", "抄档之后");
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认创建" }));
+
+    const reopened = reopenTimePicker();
+    expect(momentOrder(reopened)).toEqual([
+      "初始",
+      "三年前",
+      "抄档之后",
+      "入司夜",
+      "名册被点",
+      "青绫抵司",
+      "南市火后",
+      "结案前夜",
+    ]);
+    // 故事顺序两种解释一样，差别在归属：它进了「入司之前」。
+    expect(folderHint(reopened, "入司之前")).toContain("2 时刻");
+  });
+
+  it("puts one at the very front, ahead of every folder", () => {
+    const dialog = openTimePicker();
+    enterInsertMode(dialog);
+    draftInto(dialog, "在最前面插入时间点", "开篇之前");
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认创建" }));
+
+    const reopened = reopenTimePicker();
+    expect(momentOrder(reopened)[1]).toBe("开篇之前");
+    // 根上，不在任何文件夹里。
+    expect(folderHint(reopened, "入司之前")).toContain("1 时刻");
+  });
+
+  it("puts one inside an open folder when the gap sits under its header", () => {
+    const dialog = openTimePicker();
+    enterInsertMode(dialog);
+    draftInto(dialog, "在「青绫案发」开头插入时间点", "案发当日");
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认创建" }));
+
+    const reopened = reopenTimePicker();
+    expect(momentOrder(reopened)).toContain("案发当日");
+    expect(folderHint(reopened, "青绫案发")).toContain("4 时刻");
+  });
+
+  it("edits the new moment's name in place and refuses an empty one", () => {
+    const dialog = openTimePicker();
+    enterInsertMode(dialog);
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "在「入司夜」之后插入时间点" }),
+    );
+
+    // ✅ 在其他行显示「x 节点 · x 快照」的那一列。空标题不给落地。
+    expect(within(dialog).getByRole("button", { name: "确认创建" })).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText("新时间点名称"), {
+      target: { value: "点名之后" },
+    });
+    expect(
+      within(dialog).getByRole("button", { name: "确认创建" }),
+    ).not.toBeDisabled();
+  });
+
+  it("selects the new moment and closes, in the single-select shape", () => {
+    const dialog = openTimePicker();
+    enterInsertMode(dialog);
+    draftInto(dialog, "在「入司夜」之后插入时间点", "点名之后");
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认创建" }));
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "对应时间" })).toHaveTextContent(
+      "点名之后",
+    );
+  });
+
+  it("commits on Enter as well as on ✅", () => {
+    const dialog = openTimePicker();
+    enterInsertMode(dialog);
+    draftInto(dialog, "在「入司夜」之后插入时间点", "点名之后");
+    fireEvent.keyDown(within(dialog).getByLabelText("新时间点名称"), {
+      key: "Enter",
+    });
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "对应时间" })).toHaveTextContent(
+      "点名之后",
+    );
+  });
+
+  it("makes the rows inert while a gap is being aimed at", () => {
+    const dialog = openTimePicker();
+    enterInsertMode(dialog);
+    // 瞄歪一行本来会选中一个时刻并把窗口关掉——插入模式下不该有这种事。
+    const row = within(dialog).getByRole("button", { name: "选择 入司夜" });
+    expect(row).toBeDisabled();
+    fireEvent.click(row);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("lets Esc back out of insert mode before it closes anything", () => {
+    const dialog = openTimePicker();
+    enterInsertMode(dialog);
+    draftInto(dialog, "在「入司夜」之后插入时间点", "半个名字");
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(
+      within(dialog).queryByRole("button", { name: /之后插入时间点/ }),
+    ).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "选择 入司夜" })).not
+      .toBeDisabled();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("does not point at gaps in a filtered list", () => {
+    const dialog = openTimePicker();
+    fireEvent.change(within(dialog).getByLabelText(/搜索$/), {
+      target: { value: "结案" },
+    });
+    enterInsertMode(dialog);
+
+    // 筛过的列表不是那棵树：屏幕上挨着的两行之间可能还有别的，缝隙指不准。
+    expect(within(dialog).getByLabelText(/搜索$/)).toHaveValue("");
+    expect(
+      within(dialog).getByRole("button", { name: "在「入司夜」之后插入时间点" }),
+    ).toBeInTheDocument();
+  });
+
+  it("leaves insert mode as soon as the author searches again", () => {
+    const dialog = openTimePicker();
+    enterInsertMode(dialog);
+    fireEvent.change(within(dialog).getByLabelText(/搜索$/), {
+      target: { value: "结案" },
+    });
+
+    expect(
+      within(dialog).queryByRole("button", { name: /插入时间点$/ }),
+    ).toHaveAccessibleName("插入时间点"); // ＋ 自己还在，缝隙没了
+    expect(
+      within(dialog).queryByRole("button", { name: /之后插入时间点/ }),
+    ).toBeNull();
+  });
+
+  it("takes the new moment into the selection and stays open, when multi", () => {
+    const { dialog, picked } = openMomentPicker({ card: suspicion });
+    enterInsertMode(dialog);
+    draftInto(dialog, "在「结案前夜」之后插入时间点", "结案之后");
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认创建" }));
+
+    // 多选档关窗等于把作者已经选好的都扔掉，所以这里只是「选上」。
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(taken(dialog)).toEqual([
+      "选择 青绫抵司 · 更新",
+      "选择 结案前夜 · 更新",
+      "选择 结案之后",
+    ]);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "确定" }));
+    expect(picked).toHaveLength(1);
+    expect(picked[0]).toHaveLength(3);
+  });
+});
+
+describe("inserting around a folded stretch", () => {
+  // 插入模式下缝隙也叫「…青绫案发…」，所以认表头要从展开的箭头认起。
+  const fold = (dialog: HTMLElement, title: string) =>
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: new RegExp(`^▼${title}`) }),
+    );
+
+  it("reads the gap under a folded stretch as sitting after all of it", () => {
+    const dialog = openTimePicker();
+    fold(dialog, "青绫案发");
+    enterInsertMode(dialog);
+    draftInto(dialog, "在「青绫案发」之后插入时间点", "案子之后");
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认创建" }));
+
+    const reopened = reopenTimePicker();
+    // 折起来的时候，那条缝在它所有内容的下面——插进去就不再是「开头」。
+    expect(folderHint(reopened, "青绫案发")).toContain("3 时刻");
+    expect(folderHint(reopened, "卷一 · 青绫")).toContain("6 时刻");
+    expect(momentOrder(reopened)).toEqual([
+      "初始",
+      "三年前",
+      "入司夜",
+      "名册被点",
+      "青绫抵司",
+      "南市火后",
+      "结案前夜",
+      "案子之后",
+    ]);
+  });
+
+  it("drops a half-aimed draft rather than letting a fold move it", () => {
+    const dialog = openTimePicker();
+    enterInsertMode(dialog);
+    draftInto(dialog, "在「入司夜」之后插入时间点", "半个名字");
+
+    fold(dialog, "青绫案发");
+    expect(within(dialog).queryByLabelText("新时间点名称")).toBeNull();
+    // 插入模式还在，只是要重新瞄一次。
+    expect(
+      within(dialog).getByRole("button", { name: "在「入司夜」之后插入时间点" }),
+    ).toBeInTheDocument();
   });
 });
