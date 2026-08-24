@@ -308,11 +308,25 @@ describe("world page: dragging the cursor along the rail", () => {
   });
 });
 
-describe("world page: deleting a concept", () => {
-  it("says how many relations go with it", () => {
+describe("world page: deleting the open card", () => {
+  const removeOpen = () =>
+    fireEvent.click(screen.getByRole("button", { name: "删除条目" }));
+
+  it("sits next to 新建设定 rather than in the card's heading", () => {
+    openWorld();
+    const remove = screen.getByRole("button", { name: "删除条目" });
+    const add = screen.getByRole("button", { name: "＋ 新建设定" });
+
+    // 加和减是同一张清单上的一对,放在一起。
+    expect(remove.parentElement).toBe(add.parentElement);
+    // 抬头里那个走了,不然两处都能删同一张卡。
+    expect(screen.queryByRole("button", { name: "删除" })).toBeNull();
+  });
+
+  it("says how many relations go with a concept", () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     openWorld();
-    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    removeOpen();
 
     // 沈砚 参与两条关系，作者有权在按下去之前知道。
     expect(confirm.mock.calls[0][0]).toContain("2 条关系");
@@ -323,9 +337,25 @@ describe("world page: deleting a concept", () => {
   it("takes the relations with it once confirmed", () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     openWorld();
-    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    removeOpen();
 
     expect(screen.getByLabelText("设定标题")).not.toHaveValue("沈砚");
+    confirm.mockRestore();
+  });
+
+  it("deletes the relation instead when a relation is what is open", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    openWorld();
+    fireEvent.click(screen.getByRole("button", { name: /打开关系 怀疑 程录事/ }));
+    removeOpen();
+
+    // 关系没有连带失效的东西,不该借用概念那句话。
+    expect(confirm.mock.calls[0][0]).not.toContain("条关系");
+    // 删掉之后落回概念卡,沈砚 还在。
+    expect(screen.getByLabelText("设定标题")).toHaveValue("沈砚");
+    expect(
+      screen.queryByRole("button", { name: /打开关系 怀疑 程录事/ }),
+    ).toBeNull();
     confirm.mockRestore();
   });
 });
@@ -586,6 +616,25 @@ describe("world page: sorting the list", () => {
     // 程录事 自「青绫抵司」起才登场，排在自始就有的那些后面。
     const at = (title: string) => shown.findIndex((text) => text.startsWith(title));
     expect(at("沈砚")).toBeLessThan(at("程录事"));
+  });
+
+  it("puts the cards under the type heading, indented", () => {
+    openWorld();
+    fireEvent.click(screen.getByRole("button", { name: "按分类" }));
+
+    // 只有这一档在条目上面有一行分类标题,条目得看得出来是它下面的。
+    const group = screen.getByRole("group", { name: "人物 条目" });
+    expect(within(group).getByText("沈砚")).toBeInTheDocument();
+    expect(group.className).toMatch(/\bpl-\d/);
+  });
+
+  it("leaves the other views flush, having no heading to sit under", () => {
+    openWorld();
+    // 概念这一档是平的一列,内缩会缩得没有道理。
+    expect(screen.queryByRole("group", { name: /条目$/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "按登场时间" }));
+    expect(screen.queryByRole("group", { name: /条目$/ })).toBeNull();
   });
 
   it("offers 按分类 only where a type exists to group by", () => {
