@@ -5,7 +5,7 @@ import argparse
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import Body, FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import JSONResponse
 
 # This module is the composition root. Modules that register aggregate loaders
@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 # a cascade. `08-15` adds its card module to this list.
 from . import timeline as _timeline  # noqa: F401  (imported for its registrations)
 from .plan import (
+    WriteBusyError,
     create_plan_node,
     create_story_line,
     create_text_ref,
@@ -27,6 +28,17 @@ from .plan import (
     update_story_line,
     update_text_ref,
 )
+from .plan_request_models import (
+    PlanNodeCreate,
+    PlanNodeOrder,
+    PlanNodePatch,
+    StoryLineCreate,
+    StoryLineOrder,
+    StoryLinePatch,
+    TextRefCreate,
+    TextRefOrder,
+    TextRefPatch,
+)
 from .response_models import Work
 from .storage import (
     ConflictError,
@@ -34,6 +46,7 @@ from .storage import (
     FutureSchemaError,
     PackageError,
     PackageNotFoundError,
+    RequestError,
     load_work,
 )
 
@@ -54,6 +67,14 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     @app.exception_handler(EntityNotFoundError)
     async def entity_not_found_handler(_: Any, exc: EntityNotFoundError) -> JSONResponse:
         return JSONResponse(status_code=404, content={"error": "not_found", "detail": str(exc)})
+
+    @app.exception_handler(RequestError)
+    async def request_error_handler(_: Any, exc: RequestError) -> JSONResponse:
+        return JSONResponse(status_code=422, content={"error": "constraint_violated", "detail": str(exc)})
+
+    @app.exception_handler(WriteBusyError)
+    async def write_busy_handler(_: Any, exc: WriteBusyError) -> JSONResponse:
+        return JSONResponse(status_code=503, content={"error": "write_busy", "detail": str(exc)})
 
     @app.exception_handler(FutureSchemaError)
     async def future_schema_handler(_: Any, exc: FutureSchemaError) -> JSONResponse:
@@ -85,52 +106,52 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         return load_work(selected_package(package))
 
     @app.post("/story-lines")
-    def post_story_line(data: Annotated[dict[str, Any], Body()], package: PackageQuery = None) -> dict[str, Any]:
-        return create_story_line(selected_package(package), data)
+    def post_story_line(data: StoryLineCreate, package: PackageQuery = None) -> dict[str, Any]:
+        return create_story_line(selected_package(package), data.model_dump())
 
     @app.patch("/story-lines/{line_id}")
-    def patch_story_line(line_id: str, data: Annotated[dict[str, Any], Body()], package: PackageQuery = None) -> dict[str, Any]:
-        return update_story_line(selected_package(package), line_id, data)
+    def patch_story_line(line_id: str, data: StoryLinePatch, package: PackageQuery = None) -> dict[str, Any]:
+        return update_story_line(selected_package(package), line_id, data.model_dump(exclude_unset=True))
 
     @app.delete("/story-lines/{line_id}")
     def remove_story_line(line_id: str, package: PackageQuery = None) -> dict[str, Any]:
         return delete_story_line(selected_package(package), line_id)
 
     @app.put("/story-lines/order")
-    def put_story_line_order(data: Annotated[dict[str, Any], Body()], package: PackageQuery = None) -> dict[str, Any]:
-        return reorder_story_lines(selected_package(package), list(data["lineIds"]))
+    def put_story_line_order(data: StoryLineOrder, package: PackageQuery = None) -> dict[str, Any]:
+        return reorder_story_lines(selected_package(package), data.lineIds)
 
     @app.post("/plan-nodes")
-    def post_plan_node(data: Annotated[dict[str, Any], Body()], package: PackageQuery = None) -> dict[str, Any]:
-        return create_plan_node(selected_package(package), data)
+    def post_plan_node(data: PlanNodeCreate, package: PackageQuery = None) -> dict[str, Any]:
+        return create_plan_node(selected_package(package), data.model_dump())
 
     @app.patch("/plan-nodes/{node_id}")
-    def patch_plan_node(node_id: str, data: Annotated[dict[str, Any], Body()], package: PackageQuery = None) -> dict[str, Any]:
-        return update_plan_node(selected_package(package), node_id, data)
+    def patch_plan_node(node_id: str, data: PlanNodePatch, package: PackageQuery = None) -> dict[str, Any]:
+        return update_plan_node(selected_package(package), node_id, data.model_dump(exclude_unset=True))
 
     @app.delete("/plan-nodes/{node_id}")
     def remove_plan_node(node_id: str, package: PackageQuery = None) -> dict[str, Any]:
         return delete_plan_node(selected_package(package), node_id)
 
     @app.put("/story-lines/{line_id}/node-order")
-    def put_node_order(line_id: str, data: Annotated[dict[str, Any], Body()], package: PackageQuery = None) -> dict[str, Any]:
-        return reorder_plan_nodes(selected_package(package), line_id, data.get("parentId"), list(data["nodeIds"]))
+    def put_node_order(line_id: str, data: PlanNodeOrder, package: PackageQuery = None) -> dict[str, Any]:
+        return reorder_plan_nodes(selected_package(package), line_id, data.parentId, data.nodeIds)
 
     @app.post("/plan-nodes/{node_id}/text-refs")
-    def post_text_ref(node_id: str, data: Annotated[dict[str, Any], Body()], package: PackageQuery = None) -> dict[str, Any]:
-        return create_text_ref(selected_package(package), node_id, data)
+    def post_text_ref(node_id: str, data: TextRefCreate, package: PackageQuery = None) -> dict[str, Any]:
+        return create_text_ref(selected_package(package), node_id, data.domain_data())
 
     @app.patch("/text-refs/{ref_id}")
-    def patch_text_ref(ref_id: str, data: Annotated[dict[str, Any], Body()], package: PackageQuery = None) -> dict[str, Any]:
-        return update_text_ref(selected_package(package), ref_id, data)
+    def patch_text_ref(ref_id: str, data: TextRefPatch, package: PackageQuery = None) -> dict[str, Any]:
+        return update_text_ref(selected_package(package), ref_id, data.domain_data())
 
     @app.delete("/text-refs/{ref_id}")
     def remove_text_ref(ref_id: str, package: PackageQuery = None) -> dict[str, Any]:
         return delete_text_ref(selected_package(package), ref_id)
 
     @app.put("/plan-nodes/{node_id}/text-refs/order")
-    def put_text_ref_order(node_id: str, data: Annotated[dict[str, Any], Body()], package: PackageQuery = None) -> dict[str, Any]:
-        return reorder_text_refs(selected_package(package), node_id, list(data["textRefIds"]))
+    def put_text_ref_order(node_id: str, data: TextRefOrder, package: PackageQuery = None) -> dict[str, Any]:
+        return reorder_text_refs(selected_package(package), node_id, data.textRefIds)
 
     return app
 

@@ -67,15 +67,30 @@ def test_delete_middle_node_reindexes_remaining_siblings(seeded: Path) -> None:
     assert [row["position"] for row in rows] == [0, 1]
 
 
-def test_plan_node_reorder_handles_root_and_child_groups(seeded: Path) -> None:
-    roots = [node["id"] for node in load_work(seeded)["nodes"] if node["lineId"] == "l1" and node["parentId"] is None]
-    reorder_plan_nodes(seeded, "l1", None, list(reversed(roots)))
-    children = [node["id"] for node in load_work(seeded)["nodes"] if node["parentId"] == "n1"]
-    if len(children) > 1:
-        reorder_plan_nodes(seeded, "l1", "n1", list(reversed(children)))
+def test_plan_node_reorder_persists_root_and_multi_child_order(seeded: Path) -> None:
+    roots = [
+        node["id"]
+        for node in load_work(seeded)["nodes"]
+        if node["lineId"] == "l1" and node["parentId"] is None
+    ]
+    expected_roots = list(reversed(roots))
+    reorder_plan_nodes(seeded, "l1", None, expected_roots)
+
+    create_plan_node(
+        seeded,
+        {"id": A, "lineId": "l1", "parentId": "n1", "position": 1, "title": "second child"},
+    )
+    reorder_plan_nodes(seeded, "l1", "n1", [A, "n2"])
+
     work = load_work(seeded)
-    root_positions = [node["position"] for node in work["nodes"] if node["lineId"] == "l1" and node["parentId"] is None]
-    assert root_positions == list(range(len(root_positions)))
+    actual_roots = [
+        node["id"]
+        for node in work["nodes"]
+        if node["lineId"] == "l1" and node["parentId"] is None
+    ]
+    actual_children = [node["id"] for node in work["nodes"] if node["parentId"] == "n1"]
+    assert actual_roots == expected_roots
+    assert actual_children == [A, "n2"]
 
 
 def test_five_nonadjacent_text_refs_keep_author_order(seeded: Path) -> None:
@@ -155,6 +170,71 @@ def test_concurrent_insert_and_reorder_never_commit_temporary_positions(seeded: 
             )
         ]
     assert positions == list(range(len(positions)))
+
+
+def test_delete_plan_node_reports_descendant_text_refs(seeded: Path) -> None:
+    result = delete_plan_node(seeded, "n1")
+    assert {"n1", "n2", "n7", "ref-n1-1", "ref-n2-1", "ref-n7-1"}.issubset(
+        result["deleted"]
+    )
+
+
+def test_invalid_bodies_are_422_and_node_order_requires_parent_id(seeded: Path) -> None:
+    client = TestClient(create_app(seeded), raise_server_exceptions=False)
+    cases = [
+        ("post", "/story-lines", {"id": A}),
+        ("patch", "/story-lines/l1", {"title": 42}),
+        ("put", "/story-lines/order", {}),
+        ("post", "/plan-nodes", {"id": A, "lineId": "l1", "parentId": None, "position": "x"}),
+        ("patch", "/plan-nodes/n1", {"title": 42}),
+        ("put", "/story-lines/l1/node-order", {"nodeIds": ["n6", "n3", "n1"]}),
+        ("post", "/plan-nodes/n1/text-refs", {"id": A, "position": 1}),
+        ("patch", "/text-refs/ref-n1-1", {"from": {}}),
+        ("put", "/plan-nodes/n1/text-refs/order", {}),
+    ]
+    before = [node["id"] for node in load_work(seeded)["nodes"] if node["lineId"] == "l1" and node["parentId"] is None]
+    for method, path, body in cases:
+        response = getattr(client, method)(path, json=body)
+        assert response.status_code == 422, (method, path, response.text)
+    after = [node["id"] for node in load_work(seeded)["nodes"] if node["lineId"] == "l1" and node["parentId"] is None]
+    assert after == before
+
+
+def test_domain_errors_use_honest_codes(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    missing = client.patch("/plan-nodes/nope", json={"title": "x"})
+    assert missing.status_code == 404
+    assert missing.json()["error"] == "not_found"
+    cross_line = client.post(
+        "/plan-nodes",
+        json={"id": A, "lineId": "l2", "parentId": "n1", "position": 0, "title": "wrong"},
+    )
+    assert cross_line.status_code == 422
+    assert cross_line.json()["error"] == "constraint_violated"
+
+
+def test_folder_cannot_be_used_as_time_point(seeded: Path) -> None:
+    with connect(seeded) as conn:
+        folder_id = str(conn.execute("SELECT id FROM time_node WHERE kind='folder' LIMIT 1").fetchone()[0])
+    client = TestClient(create_app(seeded))
+    response = client.patch("/plan-nodes/n1", json={"timePointId": folder_id})
+    assert response.status_code == 422
+    assert response.json()["error"] == "constraint_violated"
+    assert next(node for node in load_work(seeded)["nodes"] if node["id"] == "n1")["timePointId"] == "t1"
+
+
+def test_write_lock_timeout_is_fast_typed_response(seeded: Path) -> None:
+    client = TestClient(create_app(seeded), raise_server_exceptions=False)
+    with connect(seeded) as blocker:
+        blocker.execute("BEGIN IMMEDIATE")
+        from time import monotonic
+
+        started = monotonic()
+        response = client.patch("/plan-nodes/n1", json={"title": "blocked"})
+        elapsed = monotonic() - started
+    assert elapsed < 1.0
+    assert response.status_code == 503
+    assert response.json()["error"] == "write_busy"
 
 
 def test_http_contract_and_duplicate_id_409(seeded: Path) -> None:

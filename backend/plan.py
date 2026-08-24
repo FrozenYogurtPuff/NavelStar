@@ -17,11 +17,21 @@ from .storage import (
 )
 
 
+class WriteBusyError(RequestError):
+    """The package write lock could not be acquired promptly."""
+
+
 @contextmanager
 def _write_package(package: str | Path) -> Iterator[sqlite3.Connection]:
     """Acquire SQLite's write lock before reading any mutable sibling set."""
     with open_package(package) as conn:
-        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute("PRAGMA busy_timeout=250")
+            conn.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as exc:
+            if "locked" in str(exc).lower():
+                raise WriteBusyError("package is busy; retry the request") from None
+            raise
         try:
             yield conn
         except sqlite3.IntegrityError:
@@ -123,7 +133,9 @@ def _validate_time_point(conn: sqlite3.Connection, value: Any) -> str | None:
     if value is None:
         return None
     time_point_id = str(value)
-    _require(conn, "time_node", time_point_id, "time point")
+    time_point = _require(conn, "time_node", time_point_id, "time point")
+    if time_point["kind"] != "point":
+        raise RequestError("folders cannot be used as time points")
     return time_point_id
 
 
