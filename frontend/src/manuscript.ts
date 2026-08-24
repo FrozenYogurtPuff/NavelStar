@@ -10,6 +10,26 @@ type OffsetRange = {
   end: number;
 };
 
+/**
+ * The colour a beat gets when nothing has chosen one for it. Beats carry their
+ * own colour now, so this is only reached twice: seeding the sample book, and
+ * minting a beat the author just added.
+ */
+const DEFAULT_BEAT_COLORS = [
+  "#5b8def",
+  "#3cb371",
+  "#d49a18",
+  "#d4679a",
+  "#8a7ce6",
+  "#2aa8a0",
+  "#e07a4c",
+  "#6b9e3a",
+] as const;
+
+export function defaultBeatColor(index: number): string {
+  return DEFAULT_BEAT_COLORS[index % DEFAULT_BEAT_COLORS.length];
+}
+
 export function paragraphs(text: string): string[] {
   if (!text.trim()) return ["（这一章还没有正文。）"];
   return text.split(/\n\s*\n+/);

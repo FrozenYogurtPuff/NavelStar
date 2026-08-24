@@ -39,7 +39,7 @@ export function chapterPickerRows(work: Work): PickerRow[] {
   const pushChapter = (chapterId: string, depth: number) => {
     const chapter = work.chapters.find((item) => item.id === chapterId);
     if (!chapter) return;
-    const beats = [...chapter.beats].sort((a, b) => a.start - b.start);
+    const beats = [...chapter.beats].sort((a, b) => a.position - b.position);
     rows.push({
       id: chapter.id,
       label: chapter.title,
@@ -54,7 +54,7 @@ export function chapterPickerRows(work: Work): PickerRow[] {
         label: beat.title,
         depth: depth + 1,
         selectable: true,
-        hint: `${Math.max(0, beat.end - beat.start)} 字`,
+        hint: `${beat.range === null ? 0 : Math.max(0, beat.range.end - beat.range.start)} 字`,
         expandable: false,
       }),
     );

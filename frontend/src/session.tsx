@@ -1,25 +1,19 @@
 import {
   createContext,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
+import { fetchWork, type WorkLoadFailure } from "./api/client";
 import { work as sampleWork } from "./fixture";
+import { ulid } from "./ids";
 import { stressWork } from "./stressFixture";
-
-/**
- * `?fixture=stress` swaps in a few hundred moments so the timeline can be
- * exercised at scale. Dev-only in effect — nothing in the UI links to it.
- */
-const work: typeof sampleWork =
-  typeof location !== "undefined" &&
-  new URLSearchParams(location.search).get("fixture") === "stress"
-    ? stressWork
-    : sampleWork;
+import { WorkLoading, WorkUnavailable } from "./WorkGate";
 import {
-  alignBeatRangesToParagraphs,
+  defaultBeatColor,
   remapBeatRangesAfterTextChange,
 } from "./manuscript";
 import {
@@ -89,10 +83,12 @@ export type Session = {
    */
   nowTimeId: string | null;
   planFocusId: string | null;
+  /**
+   * Beats as they stand right now, per chapter. Range, colour and
+   * tail-following used to live in three Records beside this one only because
+   * `Beat` could not hold them; it can, so they are on the beat.
+   */
   beatsByChapter: Record<string, Beat[]>;
-  beatRanges: Record<string, BeatTextRange | null>;
-  beatColors: Record<string, string>;
-  beatTailFollowing: Record<string, boolean>;
   setSurface: (surface: Surface) => void;
   setChapterId: (id: string) => void;
   setBeatId: (id: string | null) => void;
@@ -161,31 +157,159 @@ export type Session = {
 
 const SessionContext = createContext<Session | null>(null);
 
-const DEFAULT_BEAT_COLORS = [
-  "#5b8def",
-  "#3cb371",
-  "#d49a18",
-  "#d4679a",
-  "#8a7ce6",
-  "#2aa8a0",
-  "#e07a4c",
-  "#6b9e3a",
-] as const;
+/**
+ * `manuscript.ts` still speaks in raw offsets. A beat with no range has none;
+ * the zeroes are never read, because every beat handed over also has an entry
+ * in the ranges record beside it, and that entry wins.
+ */
+function beatOffsets(
+  beats: readonly Beat[],
+): { id: string; start: number; end: number }[] {
+  return beats.map((beat) => ({
+    id: beat.id,
+    start: beat.range?.start ?? 0,
+    end: beat.range?.end ?? 0,
+  }));
+}
 
-export function SessionProvider({
-  children,
-  initialSurface = "write",
-  initialNodes,
-}: {
+function rangesOf(
+  beats: readonly Beat[],
+): Record<string, BeatTextRange | null> {
+  return Object.fromEntries(beats.map((beat) => [beat.id, beat.range]));
+}
+
+type SessionProviderProps = {
   children: ReactNode;
   initialSurface?: Surface;
   /**
-   * Seeds the plan tree with something other than the fixture. The fixture is
-   * a coherent sample and should stay that way, so states it deliberately does
+   * Seeds the plan tree with something other than the loaded work. The sample
+   * book is coherent and should stay that way, so states it deliberately does
    * not contain — chiefly contradictory time marks — are set up here instead.
    */
   initialNodes?: readonly PlanNode[];
-}) {
+  /**
+   * Renders against this work instead of reading one. Tests hand in the sample
+   * book here so they stay synchronous; the app never passes it.
+   */
+  work?: Work;
+};
+
+/**
+ * Stage 0 of the move onto a real package (parent design 3.4): the work is
+ * read once at startup, and every mutation below stays pure in-memory state.
+ * Nothing here writes back yet — that is the next wave.
+ */
+export function SessionProvider({ work, ...rest }: SessionProviderProps) {
+  if (work !== undefined) return <SessionState {...rest} work={work} />;
+  return <LoadedSessionProvider {...rest} />;
+}
+
+/**
+ * `?fixture=stress` swaps in a few hundred moments so the timeline can be
+ * exercised at scale. A development bypass, and deliberately a bypass: it
+ * short-circuits the read entirely rather than standing in the middle of it,
+ * so nothing on the normal path has to know it exists. Child 5 replaces it
+ * with a seeded package.
+ */
+function stressBypassWork(): Work | null {
+  if (typeof location === "undefined") return null;
+  return new URLSearchParams(location.search).get("fixture") === "stress"
+    ? stressWork
+    : null;
+}
+
+/**
+ * Temporary, and child 5 removes it (parent design 1.4, 3.4 stage 2).
+ * `revisions` / `context` / `candidates` / `analysis` / `thread` have no
+ * tables: the panels behind them are still mock-ups, so the backend returns []
+ * for all five. Until child 5 decides where they come from they keep coming
+ * from the sample seed, which is where they came from before this change.
+ */
+function withMockedPanels(loaded: Work): Work {
+  return {
+    ...loaded,
+    revisions: sampleWork.revisions,
+    context: sampleWork.context,
+    candidates: sampleWork.candidates,
+    analysis: sampleWork.analysis,
+    thread: sampleWork.thread,
+  };
+}
+
+/**
+ * Also temporary, and for a different reason than `withMockedPanels`.
+ * `concepts` and `relations` belong to `08-15`, whose backend is deferred
+ * until this tree reaches main (parent design 4.3), so `GET /work` returns []
+ * for both. Handing over the sample cards keeps 世界 · 设定 populated in the
+ * meantime; when `08-15` lands its own tables this function goes away, and
+ * the world surface below already renders correctly without it.
+ */
+function withDeferredCards(loaded: Work): Work {
+  return {
+    ...loaded,
+    concepts: sampleWork.concepts,
+    relations: sampleWork.relations,
+  };
+}
+
+type WorkLoad =
+  | { status: "loading" }
+  | { status: "ready"; work: Work }
+  | { status: "failed"; failure: WorkLoadFailure };
+
+function LoadedSessionProvider({
+  children,
+  ...rest
+}: Omit<SessionProviderProps, "work">) {
+  const [attempt, setAttempt] = useState(0);
+  const [load, setLoad] = useState<WorkLoad>(() => {
+    const bypass = stressBypassWork();
+    return bypass === null
+      ? { status: "loading" }
+      : { status: "ready", work: bypass };
+  });
+
+  useEffect(() => {
+    if (stressBypassWork() !== null) return;
+    const controller = new AbortController();
+    let live = true;
+    setLoad({ status: "loading" });
+    void fetchWork(controller.signal).then((result) => {
+      if (!live) return;
+      setLoad(
+        result.ok
+          ? { status: "ready", work: withDeferredCards(withMockedPanels(result.work)) }
+          : { status: "failed", failure: result.failure },
+      );
+    });
+    return () => {
+      live = false;
+      controller.abort();
+    };
+  }, [attempt]);
+
+  if (load.status === "loading") return <WorkLoading />;
+  if (load.status === "failed") {
+    return (
+      <WorkUnavailable
+        failure={load.failure}
+        onRetry={() => setAttempt((count) => count + 1)}
+      />
+    );
+  }
+  return (
+    <SessionState {...rest} work={load.work}>
+      {children}
+    </SessionState>
+  );
+}
+
+function SessionState({
+  children,
+  initialSurface = "write",
+  initialNodes,
+  work,
+}: Omit<SessionProviderProps, "work"> & { work: Work }) {
   const [surface, setSurface] = useState<Surface>(initialSurface);
   const [chapterId, setChapterId] = useState("c3");
   const [beatId, setBeatId] = useState<string | null>(null);
@@ -233,20 +357,20 @@ export function SessionProvider({
     work.relations.map((card) => ({ ...card, snapshots: { ...card.snapshots } })),
   );
   const relationsRef = useRef(relations);
-  const cardSequenceRef = useRef(work.concepts.length + work.relations.length);
   // Overrides only for chapters the author has re-pinned; anything absent
   // falls through to the fixture value.
   const [chapterTimePoints, setChapterTimePoints] = useState<
     Record<string, string | null>
   >({});
-  const timeNodeSequenceRef = useRef(work.timeNodes.length);
   const [planFocusId, setPlanFocusId] = useState<string | null>(null);
   const [timeNodeId, setTimeNodeId] = useState<string | null>("t3");
-  const planNodeSequenceRef = useRef(work.nodes.length);
-  const textRefSequenceRef = useRef(
-    work.nodes.reduce((count, node) => count + node.textRefs.length, 0),
-  );
   const draftsRef = useRef<Record<string, string>>({});
+  /**
+   * Beats arrive already placed. The backend stores paragraph-aligned ranges
+   * and the sample seed runs that conversion where it is written, so the read
+   * path must not align again (parent design 1.3) — doing so would apply a
+   * fixture-era pass to data that has already had it.
+   */
   const [beatsByChapter, setBeatsByChapter] = useState<Record<string, Beat[]>>(
     () =>
       Object.fromEntries(
@@ -257,65 +381,32 @@ export function SessionProvider({
       ),
   );
   const beatsByChapterRef = useRef(beatsByChapter);
-  const [beatColors, setBeatColors] = useState<Record<string, string>>(() =>
-    Object.fromEntries(
-      work.chapters.flatMap((chapter) =>
-        chapter.beats.map((beat, index) => [
-          beat.id,
-          DEFAULT_BEAT_COLORS[index % DEFAULT_BEAT_COLORS.length],
-        ]),
-      ),
-    ),
-  );
-  const [beatTailFollowing, setBeatTailFollowingState] = useState<
-    Record<string, boolean>
-  >(() =>
-    Object.fromEntries(
-      work.chapters.flatMap((chapter) =>
-        chapter.beats.map((beat, index) => [
-          beat.id,
-          index === chapter.beats.length - 1,
-        ]),
-      ),
-    ),
-  );
-  const beatTailFollowingRef = useRef(beatTailFollowing);
-  const beatIdSequenceRef = useRef(
-    work.chapters.reduce((count, chapter) => count + chapter.beats.length, 0),
-  );
-  const [beatRanges, setBeatRangesState] = useState<
-    Record<string, BeatTextRange | null>
-  >(() =>
-    Object.fromEntries(
-      work.chapters.flatMap((chapter) => {
-        const aligned = alignBeatRangesToParagraphs(
-          chapter.text,
-          chapter.beats,
-        );
-        const lastBeat = chapter.beats.at(-1);
-        if (lastBeat !== undefined) {
-          const previousBeat = chapter.beats.at(-2);
-          const start =
-            aligned[lastBeat.id]?.start ??
-            (previousBeat === undefined
-              ? 0
-              : (aligned[previousBeat.id]?.end ?? chapter.text.length));
-          aligned[lastBeat.id] =
-            chapter.text.length > start
-              ? { start, end: chapter.text.length }
-              : null;
-        }
-        return Object.entries(aligned);
-      }),
-    ),
-  );
 
-  const beatRangesRef = useRef(beatRanges);
   nodesRef.current = nodes;
   timeNodesRef.current = timeNodes;
   beatsByChapterRef.current = beatsByChapter;
-  beatTailFollowingRef.current = beatTailFollowing;
-  beatRangesRef.current = beatRanges;
+
+  const setBeats = (targetChapterId: string, next: Beat[]) => {
+    beatsByChapterRef.current = {
+      ...beatsByChapterRef.current,
+      [targetChapterId]: next,
+    };
+    setBeatsByChapter(beatsByChapterRef.current);
+  };
+
+  /** Beat ids are unique across the work, so a change keyed by id alone can
+   *  still find the chapter that holds it. */
+  const patchBeat = (targetBeatId: string, patch: (beat: Beat) => Beat) => {
+    const found = Object.entries(beatsByChapterRef.current).find(([, beats]) =>
+      beats.some((beat) => beat.id === targetBeatId),
+    );
+    if (found === undefined) return;
+    const [holderId, beats] = found;
+    setBeats(
+      holderId,
+      beats.map((beat) => (beat.id === targetBeatId ? patch(beat) : beat)),
+    );
+  };
 
   const planWork = useMemo<Work>(
     () => ({
@@ -356,7 +447,7 @@ export function SessionProvider({
     parentId: string | null,
     position: number,
   ): string => {
-    const id = `n${++planNodeSequenceRef.current}`;
+    const id = ulid();
     const nextNode: PlanNode = {
       id,
       lineId: targetLineId,
@@ -426,12 +517,18 @@ export function SessionProvider({
   };
 
   const addTextRef = (targetNodeId: string, span: NarrativeSpan): string => {
-    const id = `ref-${targetNodeId}-${++textRefSequenceRef.current}`;
-    const nextRef: TextRef = { ...span, id, timePointId: null };
+    const id = ulid();
     setPlanNodes(
       nodesRef.current.map((node) =>
         node.id === targetNodeId
-          ? { ...node, textRefs: [...node.textRefs, nextRef] }
+          ? {
+              ...node,
+              textRefs: [
+                ...node.textRefs,
+                // 「第 N / M 处」 counts these, so the new one goes last.
+                { ...span, id, position: node.textRefs.length, timePointId: null },
+              ],
+            }
           : node,
       ),
     );
@@ -477,8 +574,7 @@ export function SessionProvider({
     parentId: string | null,
     position: number,
   ) => {
-    timeNodeSequenceRef.current += 1;
-    const id = `${kind === "folder" ? "sf" : "t"}-new-${timeNodeSequenceRef.current}`;
+    const id = ulid();
     setTimeNodes(
       insertTimeNodeAt(
         timeNodesRef.current,
@@ -561,8 +657,7 @@ export function SessionProvider({
   });
 
   const insertConcept = () => {
-    cardSequenceRef.current += 1;
-    const id = `k-new-${cardSequenceRef.current}`;
+    const id = ulid();
     setConcepts([
       ...conceptsRef.current,
       { ...blankTensed(), id, title: "新设定", type: "概念" },
@@ -604,8 +699,7 @@ export function SessionProvider({
   };
 
   const insertRelation = (aId: string, bId: string) => {
-    cardSequenceRef.current += 1;
-    const id = `rel-new-${cardSequenceRef.current}`;
+    const id = ulid();
     setRelations([
       ...relationsRef.current,
       { ...blankTensed(), id, aId, bId, type: "关联", directed: false },
@@ -755,9 +849,6 @@ export function SessionProvider({
       nowTimeId,
       planFocusId,
       beatsByChapter,
-      beatRanges,
-      beatColors,
-      beatTailFollowing,
       setSurface,
       setChapterId,
       setBeatId,
@@ -829,62 +920,77 @@ export function SessionProvider({
           [targetChapterId]: text,
         };
         setDrafts(draftsRef.current);
-        if (chapter !== undefined) {
-          const beats = beatsByChapterRef.current[targetChapterId] ?? [];
-          setBeatRangesState((current) => {
-            const remapped = remapBeatRangesAfterTextChange(
-              previousText,
-              text,
-              beats,
-              current,
-            );
-            const lastBeat = beats.at(-1);
-            if (lastBeat !== undefined) {
-              if (beatTailFollowingRef.current[lastBeat.id]) {
-                const previousBeat = beats.at(-2);
-                if (previousBeat !== undefined && text.startsWith(previousText)) {
-                  const previousRange = current[previousBeat.id];
-                  if (previousRange !== null && previousRange !== undefined) {
-                    remapped[previousBeat.id] = {
-                      start: Math.min(previousRange.start, text.length),
-                      end: Math.min(previousRange.end, text.length),
-                    };
-                  }
-                }
-                const start =
-                  remapped[lastBeat.id]?.start ??
-                  (previousBeat === undefined
-                    ? 0
-                    : (remapped[previousBeat.id]?.end ?? text.length));
-                remapped[lastBeat.id] =
-                  text.length > start ? { start, end: text.length } : null;
-              } else if (text.startsWith(previousText)) {
-                const previousRange = current[lastBeat.id];
+        const beats = beatsByChapterRef.current[targetChapterId] ?? [];
+        if (chapter !== undefined && beats.length > 0) {
+          const current = rangesOf(beats);
+          const remapped = remapBeatRangesAfterTextChange(
+            previousText,
+            text,
+            beatOffsets(beats),
+            current,
+          );
+          const lastBeat = beats.at(-1);
+          if (lastBeat !== undefined) {
+            if (lastBeat.tailFollowing) {
+              const previousBeat = beats.at(-2);
+              if (previousBeat !== undefined && text.startsWith(previousText)) {
+                const previousRange = current[previousBeat.id];
                 if (previousRange !== null && previousRange !== undefined) {
-                  remapped[lastBeat.id] = {
+                  remapped[previousBeat.id] = {
                     start: Math.min(previousRange.start, text.length),
                     end: Math.min(previousRange.end, text.length),
                   };
                 }
               }
+              const start =
+                remapped[lastBeat.id]?.start ??
+                (previousBeat === undefined
+                  ? 0
+                  : (remapped[previousBeat.id]?.end ?? text.length));
+              remapped[lastBeat.id] =
+                text.length > start ? { start, end: text.length } : null;
+            } else if (text.startsWith(previousText)) {
+              const previousRange = current[lastBeat.id];
+              if (previousRange !== null && previousRange !== undefined) {
+                remapped[lastBeat.id] = {
+                  start: Math.min(previousRange.start, text.length),
+                  end: Math.min(previousRange.end, text.length),
+                };
+              }
             }
-            return { ...current, ...remapped };
-          });
+          }
+          const merged = { ...current, ...remapped };
+          setBeats(
+            targetChapterId,
+            beats.map((beat) => ({ ...beat, range: merged[beat.id] ?? null })),
+          );
         }
       },
-      setBeatRanges: (updates) =>
-        setBeatRangesState((current) => ({
-          ...current,
-          ...Object.fromEntries(
-            updates.map((update) => [
-              update.beatId,
-              update.range !== null &&
-              update.range.end > update.range.start
-                ? update.range
-                : null,
-            ]),
-          ),
-        })),
+      setBeatRanges: (updates) => {
+        if (updates.length === 0) return;
+        const wanted = new Map<string, BeatTextRange | null>(
+          updates.map((update) => [
+            update.beatId,
+            update.range !== null && update.range.end > update.range.start
+              ? update.range
+              : null,
+          ]),
+        );
+        const next = { ...beatsByChapterRef.current };
+        let touched = false;
+        Object.entries(next).forEach(([holderId, beats]) => {
+          if (!beats.some((beat) => wanted.has(beat.id))) return;
+          touched = true;
+          next[holderId] = beats.map((beat) =>
+            wanted.has(beat.id)
+              ? { ...beat, range: wanted.get(beat.id) ?? null }
+              : beat,
+          );
+        });
+        if (!touched) return;
+        beatsByChapterRef.current = next;
+        setBeatsByChapter(next);
+      },
       addBeat: (targetChapterId, rawTitle) => {
         const title = rawTitle.trim();
         if (title === "") return null;
@@ -895,69 +1001,48 @@ export function SessionProvider({
         const currentBeats = beatsByChapterRef.current[targetChapterId] ?? [];
         const previousLast = currentBeats.at(-1);
         const currentText = draftsRef.current[targetChapterId] ?? chapter.text;
-        const previousLastRange =
-          previousLast === undefined
-            ? null
-            : beatRangesRef.current[previousLast.id];
-        const anchor = previousLastRange?.end ?? currentText.length;
-        const id = `b${++beatIdSequenceRef.current}`;
+        const anchor = previousLast?.range?.end ?? currentText.length;
+        const id = ulid();
         const nextBeat: Beat = {
           id,
+          position: currentBeats.length,
           title,
-          start: anchor,
-          end: anchor,
-        };
-        const nextBeats = [...currentBeats, nextBeat];
-        beatsByChapterRef.current = {
-          ...beatsByChapterRef.current,
-          [targetChapterId]: nextBeats,
-        };
-        setBeatsByChapter(beatsByChapterRef.current);
-        setBeatRangesState((current) => ({
-          ...current,
-          [id]:
+          range:
             currentText.length > anchor
               ? { start: anchor, end: currentText.length }
               : null,
-        }));
-        setBeatColors((current) => ({
-          ...current,
-          [id]: DEFAULT_BEAT_COLORS[
-            currentBeats.length % DEFAULT_BEAT_COLORS.length
-          ],
-        }));
-        setBeatTailFollowingState((current) => {
-          const next = {
-            ...current,
-            ...(previousLast === undefined ? {} : { [previousLast.id]: false }),
-            [id]: true,
-          };
-          beatTailFollowingRef.current = next;
-          return next;
-        });
+          color: defaultBeatColor(currentBeats.length),
+          // The new beat takes over growing with the text.
+          tailFollowing: true,
+        };
+        setBeats(targetChapterId, [
+          ...currentBeats.map((beat) =>
+            beat.id === previousLast?.id
+              ? { ...beat, tailFollowing: false }
+              : beat,
+          ),
+          nextBeat,
+        ]);
         return id;
       },
       renameBeat: (targetChapterId, targetBeatId, rawTitle) => {
         const title = rawTitle.trim();
         if (title === "") return;
         const currentBeats = beatsByChapterRef.current[targetChapterId] ?? [];
-        const nextBeats = currentBeats.map((beat) =>
-          beat.id === targetBeatId ? { ...beat, title } : beat,
+        setBeats(
+          targetChapterId,
+          currentBeats.map((beat) =>
+            beat.id === targetBeatId ? { ...beat, title } : beat,
+          ),
         );
-        beatsByChapterRef.current = {
-          ...beatsByChapterRef.current,
-          [targetChapterId]: nextBeats,
-        };
-        setBeatsByChapter(beatsByChapterRef.current);
       },
       setBeatColor: (targetBeatId, color) =>
-        setBeatColors((current) => ({ ...current, [targetBeatId]: color })),
+        patchBeat(targetBeatId, (beat) => ({ ...beat, color })),
       setBeatTailFollowing: (targetBeatId, following) =>
-        setBeatTailFollowingState((current) => {
-          const next = { ...current, [targetBeatId]: following };
-          beatTailFollowingRef.current = next;
-          return next;
-        }),
+        patchBeat(targetBeatId, (beat) => ({
+          ...beat,
+          tailFollowing: following,
+        })),
     }),
     [
       surface,
@@ -986,9 +1071,6 @@ export function SessionProvider({
       planFocusId,
       timeNodeId,
       beatsByChapter,
-      beatRanges,
-      beatColors,
-      beatTailFollowing,
     ],
   );
 

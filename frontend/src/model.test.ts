@@ -33,12 +33,14 @@ import {
   timeTitle,
 } from "./model";
 import type {
+  Beat,
   Chapter,
   NarrativeSpan,
   PlanNode,
   Tensed,
   TextRef,
   TimeNode,
+  Volume,
   Work,
 } from "./types";
 
@@ -47,13 +49,30 @@ import type {
 function chapter(overrides: Partial<Chapter> & { id: string }): Chapter {
   return {
     volumeId: "v1",
+    position: 0,
     title: `章 ${overrides.id}`,
     wordCount: 0,
+    version: 0,
     timePointId: null,
     beats: [],
     text: "",
     ...overrides,
   };
+}
+
+function beat(overrides: Partial<Beat> & { id: string }): Beat {
+  return {
+    position: 0,
+    title: `节拍 ${overrides.id}`,
+    range: null,
+    color: "#5b8def",
+    tailFollowing: false,
+    ...overrides,
+  };
+}
+
+function volume(id: string, position = 0): Volume {
+  return { id, position, title: `卷 ${id}` };
 }
 
 function ref(
@@ -66,11 +85,11 @@ function ref(
     const [chapterId, beatId] = raw.split(":");
     return { chapterId, beatId: beatId ?? null };
   };
-  return { id, from: point(from), to: point(to), timePointId };
+  return { id, position: 0, from: point(from), to: point(to), timePointId };
 }
 
 function node(overrides: Partial<PlanNode> & { id: string }): PlanNode {
-  return {
+  const merged: PlanNode = {
     lineId: "l1",
     parentId: null,
     position: 0,
@@ -79,6 +98,11 @@ function node(overrides: Partial<PlanNode> & { id: string }): PlanNode {
     textRefs: [],
     timePointId: null,
     ...overrides,
+  };
+  // 「第 N / M 处」 counts array order; keep the stored positions agreeing.
+  return {
+    ...merged,
+    textRefs: merged.textRefs.map((ref, position) => ({ ...ref, position })),
   };
 }
 
@@ -119,18 +143,18 @@ describe("narrativeIndex", () => {
     expect(b2).toBeLessThan(c2);
   });
 
-  it("orders beats by their position in the text, not by array order", () => {
+  it("orders beats by their own position, not by array order", () => {
     const shuffled = scoped({
       chapters: [
         chapter({
           id: "cx",
           beats: [
-            { id: "late", title: "后", start: 90, end: 120 },
-            { id: "early", title: "先", start: 0, end: 90 },
+            beat({ id: "late", title: "后", position: 1 }),
+            beat({ id: "early", title: "先", position: 0 }),
           ],
         }),
       ],
-      volumes: [{ id: "v1", title: "卷一" }],
+      volumes: [volume("v1")],
     });
     expect(
       narrativeIndex(shuffled, { chapterId: "cx", beatId: "early" }),
@@ -139,7 +163,7 @@ describe("narrativeIndex", () => {
 
   it("appends chapters with no known volume instead of dropping them", () => {
     const orphaned = scoped({
-      volumes: [{ id: "v1", title: "卷一" }],
+      volumes: [volume("v1")],
       chapters: [
         chapter({ id: "orphan", volumeId: null }),
         chapter({ id: "inside", volumeId: "v1" }),
@@ -764,7 +788,7 @@ const at = (chapterId: string, beatId: string | null = null) => ({
 
 /** A minimal book so a tier can be exercised without fixture noise. */
 function book(chapters: Chapter[], nodes: PlanNode[]): Work {
-  return scoped({ volumes: [{ id: "v1", title: "卷一" }], chapters, nodes });
+  return scoped({ volumes: [volume("v1")], chapters, nodes });
 }
 
 describe("currentStoryTime · explicit", () => {

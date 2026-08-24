@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { work } from "../fixture";
 import { manuscriptCharacterCount } from "../manuscript";
 import { nodeLabel, planNodesAt, refOrdinalAt, timeTitle } from "../model";
 import { useChapter, useSession } from "../session";
@@ -7,7 +6,6 @@ import { usePicker } from "./PickerHost";
 import type { ContextItem } from "../types";
 import type { StoryTime } from "../model";
 import {
-  manuscriptBeatColor,
   PlainTextManuscript,
   type ManuscriptBeatBand,
   type ManuscriptSelection,
@@ -89,7 +87,7 @@ function StructureTree({
         </TinyButton>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-6">
-        {work.volumes.map((volume) => (
+        {session.planWork.volumes.map((volume) => (
           <div key={volume.id} className="mb-5">
             <div
               className={`flex items-center gap-2 px-2 pb-2 text-[13px] font-semibold text-[#766b60] transition ${
@@ -99,7 +97,7 @@ function StructureTree({
               <span className="h-1.5 w-1.5 rounded-full bg-[#d79a35]" />
               {volume.title}
             </div>
-            {work.chapters
+            {session.planWork.chapters
               .filter((item) => item.volumeId === volume.id)
               .map((item) => (
                 <div key={item.id}>
@@ -146,10 +144,8 @@ function StructureTree({
                       {chapter.beats.map((beat, beatIndex) => {
                         const active = session.beatId === beat.id;
                         const editing = editingBeatId === beat.id;
-                        const color =
-                          session.beatColors[beat.id] ??
-                          manuscriptBeatColor(beatIndex);
-                        const range = session.beatRanges[beat.id];
+                        const color = beat.color;
+                        const range = beat.range;
                         const itemText = session.drafts[item.id] ?? item.text;
                         const characterCount =
                           range === null || range === undefined
@@ -562,7 +558,7 @@ function SelectionPrompt({
   onAccept: () => void;
 }) {
   const session = useSession();
-  const candidate = work.candidates.find(
+  const candidate = session.planWork.candidates.find(
     (item) => item.id === session.candidateId,
   )!;
   const hasRange = selection.from !== selection.to && selection.text.trim() !== "";
@@ -778,7 +774,7 @@ function MarginPanel({
           </>
         ) : (
           <div className="space-y-3">
-            {work.thread.map((entry) => (
+            {session.planWork.thread.map((entry) => (
               <div
                 key={entry.id}
                 className="rounded-xl border border-[#e1d8ce] bg-white p-3"
@@ -867,10 +863,10 @@ function HistorySheet() {
           自动保存形成不可变修订。恢复会生成新修订，历史不会被抹掉。
         </p>
         <div className="mt-6 space-y-2">
-          {work.revisions.map((item, index) => (
+          {session.planWork.revisions.map((item, index) => (
             <div
               key={item.id}
-              className={`rounded-xl border p-3 ${index === work.revisions.length - 1 ? "border-[#e8c982] bg-[#fff8e8]" : "border-[#e4ddd5] bg-white"}`}
+              className={`rounded-xl border p-3 ${index === session.planWork.revisions.length - 1 ? "border-[#e8c982] bg-[#fff8e8]" : "border-[#e4ddd5] bg-white"}`}
             >
               <div className="flex items-start gap-3">
                 <span className="mt-1 h-2 w-2 rounded-full bg-[#b87819]" />
@@ -891,7 +887,7 @@ function HistorySheet() {
                 <TinyButton className="border border-[#d8cfc4] bg-white text-[#665b52]">
                   查看差异
                 </TinyButton>
-                {index !== work.revisions.length - 1 && (
+                {index !== session.planWork.revisions.length - 1 && (
                   <TinyButton className="text-[#9a5a00]">恢复这一版</TinyButton>
                 )}
               </div>
@@ -915,21 +911,17 @@ export function WriteSurface() {
   const [initialBeatId, setInitialBeatId] = useState<string | null>(null);
   const selectedBeat =
     chapter.beats.find((beat) => beat.id === session.beatId) ?? null;
-  const selectedBeatIndex = chapter.beats.findIndex(
-    (beat) => beat.id === session.beatId,
-  );
   const selectedBeatColor =
-    selectedBeatIndex >= 0
-      ? session.beatColors[session.beatId ?? ""] ??
-        manuscriptBeatColor(selectedBeatIndex)
-      : "#b87819";
+    selectedBeat === null
+      ? "#b87819"
+      : selectedBeat.color;
   const beatBands: readonly ManuscriptBeatBand[] = chapter.beats.map(
     (beat, index) => ({
       id: beat.id,
       title: beat.title,
-      range: session.beatRanges[beat.id] ?? null,
+      range: beat.range,
       colorIndex: index,
-      color: session.beatColors[beat.id],
+      color: beat.color,
       active: beat.id === session.beatId,
     }),
   );
@@ -939,7 +931,7 @@ export function WriteSurface() {
 
   const replaceSelection = () => {
     if (selection === null) return;
-    const candidate = work.candidates.find(
+    const candidate = session.planWork.candidates.find(
       (item) => item.id === session.candidateId,
     );
     if (candidate === undefined) return;
@@ -971,7 +963,9 @@ export function WriteSurface() {
           }
           session.setBeatId(beatId);
           setInitialBeatId(
-            session.beatRanges[beatId] === null ? beatId : null,
+            chapter.beats.find((beat) => beat.id === beatId)?.range === null
+              ? beatId
+              : null,
           );
         }}
       />
@@ -984,7 +978,7 @@ export function WriteSurface() {
           <div className="flex items-start justify-between gap-5">
             <div>
               <div className="flex items-center gap-2 text-[13px] text-[#a0958a]">
-                <span>{work.volumes.find((volume) => volume.id === chapter.volumeId)?.title}</span>
+                <span>{session.planWork.volumes.find((volume) => volume.id === chapter.volumeId)?.title}</span>
                 <span>/</span>
                 <span>工作稿</span>
               </div>

@@ -7,7 +7,7 @@ import { VariantA } from "./VariantA";
 
 function openWrite() {
   render(
-    <SessionProvider initialSurface="write">
+    <SessionProvider work={work} initialSurface="write">
       <VariantA />
     </SessionProvider>,
   );
@@ -107,6 +107,7 @@ describe("current story time badge · conflict", () => {
       textRefs: [
         {
           id: "r-main",
+          position: 0,
           from: { chapterId: "c3", beatId: null },
           to: { chapterId: "c3", beatId: null },
           timePointId: "t2",
@@ -124,6 +125,7 @@ describe("current story time badge · conflict", () => {
       textRefs: [
         {
           id: "r-side",
+          position: 0,
           from: { chapterId: "c3", beatId: null },
           to: { chapterId: "c3", beatId: null },
           timePointId: "t4",
@@ -134,7 +136,7 @@ describe("current story time badge · conflict", () => {
 
   function openClashing() {
     render(
-      <SessionProvider initialSurface="write" initialNodes={clashing}>
+      <SessionProvider work={work} initialSurface="write" initialNodes={clashing}>
         <VariantA />
       </SessionProvider>,
     );
@@ -191,7 +193,7 @@ describe("current story time badge · conflict", () => {
 
   it("does not flag the fixture, whose marks are consistent", () => {
     render(
-      <SessionProvider initialSurface="write">
+      <SessionProvider work={work} initialSurface="write">
         <VariantA />
       </SessionProvider>,
     );

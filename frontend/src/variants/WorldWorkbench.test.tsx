@@ -1,11 +1,12 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { SessionProvider } from "../session";
+import { work } from "../fixture";
 import { VariantA } from "./VariantA";
 
 function openWorld() {
   render(
-    <SessionProvider initialSurface="world">
+    <SessionProvider work={work} initialSurface="world">
       <VariantA />
     </SessionProvider>,
   );

@@ -166,7 +166,7 @@ export function buildNarrativeOrder(work: Work): NarrativeOrder {
     index.set(chapter.id, slot);
     slot += 1;
     [...chapter.beats]
-      .sort((a, b) => a.start - b.start)
+      .sort((a, b) => a.position - b.position)
       .forEach((beat) => {
         index.set(`${chapter.id}:${beat.id}`, slot);
         slot += 1;

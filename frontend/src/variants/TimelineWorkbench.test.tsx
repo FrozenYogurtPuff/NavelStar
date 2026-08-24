@@ -1,13 +1,14 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { SessionProvider } from "../session";
+import { work } from "../fixture";
 import { CARET_CLOSED, CARET_OPEN } from "../ui";
 import { rowHalf } from "./TimelineWorkbench";
 import { VariantA } from "./VariantA";
 
 function openTimeline() {
   render(
-    <SessionProvider initialSurface="plan">
+    <SessionProvider work={work} initialSurface="plan">
       <VariantA />
     </SessionProvider>,
   );
@@ -368,7 +369,7 @@ describe("timeline dragging", () => {
 
   it("agrees with what the manuscript badge resolves after a move", () => {
     render(
-      <SessionProvider initialSurface="plan">
+      <SessionProvider work={work} initialSurface="plan">
         <VariantA />
       </SessionProvider>,
     );
@@ -421,7 +422,7 @@ describe("timeline at scale", () => {
 describe("creating a moment from where it is needed", () => {
   it("adds one straight from the plan node's picker", () => {
     render(
-      <SessionProvider initialSurface="plan">
+      <SessionProvider work={work} initialSurface="plan">
         <VariantA />
       </SessionProvider>,
     );

@@ -36,16 +36,30 @@ export type TimeNode = {
   description: string;
 };
 
-export type Beat = {
-  id: string;
-  title: string;
+/** Half-open character range into the chapter text, aligned to paragraphs. */
+export type BeatTextRange = {
   start: number;
   end: number;
 };
 
-export type BeatTextRange = {
-  start: number;
-  end: number;
+export type Beat = {
+  id: string;
+  /** Order within the chapter. Unique and contiguous. */
+  position: number;
+  title: string;
+  /**
+   * Where this beat sits in the chapter text — null when it could not be
+   * placed at all, which is a real state and not a missing value: a beat the
+   * author has named but not yet written has nowhere to point.
+   *
+   * Stored already aligned to paragraph boundaries. The load path must not
+   * re-align; only a text edit re-derives it, through
+   * `remapBeatRangesAfterTextChange`.
+   */
+  range: BeatTextRange | null;
+  color: string;
+  /** The last beat grows with the text as the author keeps typing. */
+  tailFollowing: boolean;
 };
 
 export type BeatRangeUpdate = {
@@ -56,8 +70,17 @@ export type BeatRangeUpdate = {
 export type Chapter = {
   id: string;
   volumeId: string | null;
+  /** Order within the volume. Restarts at 0 inside each one. */
+  position: number;
   title: string;
+  /** Server-computed from `text` and never stored — read-only to the client. */
   wordCount: number;
+  /**
+   * Bumped on every stored text write. Nothing sends it back yet: the first
+   * version deliberately has no conflict protection, and this field exists so
+   * that reinstating it later is not a migration.
+   */
+  version: number;
   timePointId: string | null;
   beats: Beat[];
   text: string;
@@ -65,6 +88,7 @@ export type Chapter = {
 
 export type Volume = {
   id: string;
+  position: number;
   title: string;
 };
 
@@ -94,6 +118,8 @@ export type NarrativeSpan = {
  */
 export type TextRef = NarrativeSpan & {
   id: string;
+  /** Order within the node. Author-visible: 「第 N / M 处」 counts it. */
+  position: number;
   timePointId: string | null;
 };
 
@@ -118,6 +144,7 @@ export type PlanNode = {
 /** A top-level, author-named line. Its nodes' children form the sub-lines. */
 export type StoryLine = {
   id: string;
+  position: number;
   title: string;
   color: string;
 };
@@ -152,6 +179,7 @@ export type Relation = Tensed & {
 
 export type Material = {
   id: string;
+  position: number;
   title: string;
   useWhen: string;
   body: string;
@@ -195,7 +223,16 @@ export type ThreadEntry = {
 
 export type Work = {
   title: string;
+  /**
+   * The package directory's own name. Derived from the path, never stored —
+   * renaming the folder must not be able to disagree with what is inside it.
+   */
   packageName: string;
+  /**
+   * Bumped by structural writes. A weak "your view is stale" hint: it blocks
+   * nothing and no write waits on it.
+   */
+  revision: number;
   volumes: Volume[];
   chapters: Chapter[];
   timeNodes: TimeNode[];

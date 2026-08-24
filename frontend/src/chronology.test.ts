@@ -189,7 +189,7 @@ describe("chronologyAxis · chapter mode", () => {
 describe("chronologyAxis · edges", () => {
   it("gives an empty volume a column with no marks rather than dropping it", () => {
     const bare = scoped({
-      volumes: [...work.volumes, { id: "v3", title: "卷三 · 空" }],
+      volumes: [...work.volumes, { id: "v3", position: 2, title: "卷三 · 空" }],
     });
     const axis = chronologyAxis(bare, "chapter", {
       expanded: defaultChapterExpansion(bare),
@@ -213,6 +213,7 @@ describe("chronologyAxis · edges", () => {
           textRefs: [
             {
               id: "r1",
+              position: 0,
               from: { chapterId: "c4", beatId: null },
               to: { chapterId: "c4", beatId: null },
               timePointId: "t2",
@@ -230,6 +231,7 @@ describe("chronologyAxis · edges", () => {
           textRefs: [
             {
               id: "r2",
+              position: 0,
               from: { chapterId: "c4", beatId: null },
               to: { chapterId: "c4", beatId: null },
               timePointId: "t4",
