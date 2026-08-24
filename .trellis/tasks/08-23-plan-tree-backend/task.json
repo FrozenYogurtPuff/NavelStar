@@ -3,7 +3,7 @@
   "name": "plan-tree-backend",
   "title": "故事计划持久化：线、节点、对应正文",
   "description": "切片6之一。线与计划节点树的插入/同级重排/级联删除，节点的多处对应正文与对应时间落库。",
-  "status": "planning",
+  "status": "in_progress",
   "dev_type": null,
   "scope": null,
   "package": null,
