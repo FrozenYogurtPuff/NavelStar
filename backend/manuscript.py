@@ -11,6 +11,10 @@ _ULID = re.compile(r"^[0-9A-HJKMNP-TV-Z]{26}$")
 _DEFAULT_COLOR = "#64748b"
 
 
+class DuplicateIdError(PackageError):
+    """The client-provided id is already used by another entity."""
+
+
 def _require_id(value: str) -> None:
     if not _ULID.fullmatch(value):
         raise PackageError("id must be a valid ULID")
@@ -34,6 +38,10 @@ def _chapter(conn: sqlite3.Connection, chapter_id: str) -> sqlite3.Row:
 def _validate_range(value: dict[str, int] | None, text_length: int) -> None:
     if value is None:
         return
+    if set(value) != {"start", "end"} or not all(
+        isinstance(v, int) and not isinstance(v, bool) for v in value.values()
+    ):
+        raise PackageError("beat range must contain integer start and end")
     start, end = value["start"], value["end"]
     if start < 0 or end <= start or end > text_length:
         raise PackageError("beat range is outside chapter text")
@@ -68,7 +76,7 @@ def create_beat(package_path: str, chapter_id: str, beat: dict[str, Any]) -> dic
     with open_package(package_path) as conn:
         chapter = _chapter(conn, chapter_id)
         if conn.execute("SELECT 1 FROM beat WHERE id = ?", (beat["id"],)).fetchone() is not None:
-            raise PackageError("id already exists")
+            raise DuplicateIdError("id already exists")
         rng = beat.get("range")
         _validate_range(rng, len(chapter["text"]))
         _validate_no_overlap(conn, chapter_id, None, rng)

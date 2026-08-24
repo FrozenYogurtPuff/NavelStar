@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict
 
 from . import manuscript as _manuscript
 from . import timeline as _timeline  # noqa: F401
+from .manuscript import DuplicateIdError
 from .response_models import Work
 from .storage import FutureSchemaError, PackageError, PackageNotFoundError, load_work
 
@@ -52,6 +53,10 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     @app.exception_handler(PackageNotFoundError)
     async def package_missing_handler(_: Any, exc: PackageNotFoundError) -> JSONResponse:
         return JSONResponse(status_code=404, content={"error": "package_not_found", "detail": str(exc)})
+
+    @app.exception_handler(DuplicateIdError)
+    async def duplicate_id_handler(_: Any, exc: DuplicateIdError) -> JSONResponse:
+        return JSONResponse(status_code=409, content={"error": "id_conflict", "detail": str(exc)})
 
     @app.exception_handler(PackageError)
     async def package_handler(_: Any, exc: PackageError) -> JSONResponse:
