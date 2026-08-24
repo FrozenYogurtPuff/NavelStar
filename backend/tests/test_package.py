@@ -58,13 +58,60 @@ def test_creating_refuses_to_overwrite_an_existing_package(tmp_path: Path) -> No
     assert load_work(package)["title"] == "巡夜录"
 
 
+def _unseedable() -> dict:
+    seed = sample_seed()
+    seed["chapters"].append(dict(seed["chapters"][0]))  # duplicate primary key
+    return seed
+
+
 def test_a_failed_creation_leaves_nothing_behind(tmp_path: Path) -> None:
     package = tmp_path / "broken.navelstar"
-    bad = sample_seed()
-    bad["chapters"].append(dict(bad["chapters"][0]))  # duplicate primary key
     with pytest.raises(sqlite3.IntegrityError):
-        create_package(package, bad)
+        create_package(package, _unseedable())
     assert not package.exists(), "a half-written package is worse than none"
+
+
+def test_creating_into_a_directory_the_caller_prepared(tmp_path: Path) -> None:
+    """Making the folder first and asking for it to become a package is allowed.
+
+    That is how a file picker will hand us a path (design 2.1).
+    """
+    package = tmp_path / "prepared.navelstar"
+    package.mkdir()
+    create_package(package, sample_seed())
+    assert load_work(package)["title"] == "巡夜录"
+
+
+def test_a_failed_creation_into_a_prepared_directory_cleans_up_only_its_own(
+    tmp_path: Path,
+) -> None:
+    """The branch where the root exists but is not yet a package.
+
+    `derived/` is created by this call, so a failure has to take it back —
+    otherwise the caller is left with a directory that looks half like a
+    package. The directory itself was not ours to make and is not ours to
+    delete.
+    """
+    package = tmp_path / "prepared.navelstar"
+    package.mkdir()
+    with pytest.raises(sqlite3.IntegrityError):
+        create_package(package, _unseedable())
+    assert package.is_dir(), "a directory the caller made is not ours to remove"
+    assert list(package.iterdir()) == [], "but everything this call made is gone"
+
+
+def test_a_failed_creation_keeps_what_it_found(tmp_path: Path) -> None:
+    """Rollback removes what was created, never what was already there."""
+    package = tmp_path / "prepared.navelstar"
+    (package / "derived").mkdir(parents=True)
+    keepsake = package / "derived" / "notes.txt"
+    keepsake.write_text("作者自己放进来的东西", encoding="utf-8")
+
+    with pytest.raises(sqlite3.IntegrityError):
+        create_package(package, _unseedable())
+    assert keepsake.read_text(encoding="utf-8") == "作者自己放进来的东西"
+    assert not (package / "work.sqlite3").exists()
+    assert list(package.glob("work.sqlite3-*")) == []
 
 
 def test_a_package_missing_its_work_record_says_so(tmp_path: Path) -> None:
