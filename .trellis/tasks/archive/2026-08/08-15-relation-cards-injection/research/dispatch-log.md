@@ -263,19 +263,38 @@ renderContextList(list) -> string                      // 只依赖 list，不�
 
 ---
 
-## W5 · 作者 review 返修（2026-08-24）
+## 作者 review 返修（2026-08-24）
 
 作者看过跑起来的界面后给了 7 条。**未合并，这是 review 后的返修。**
 
-| | rci-fe-w5-review-fixes |
-| --- | --- |
-| agent | claude |
-| task | `task_2a4043012b69` |
-| dispatch | `ctx_56bbaf1336f8` |
-| terminal | `term_30de3dae-e8bd-4046-8ad6-06d42a878af2` |
-| base | `relation-cards-injection` |
+**一次命名与路由的更正，值得记**：我最初开了 `rci-fe-w5-review-fixes`，是错的。
+`w<N>` 只标 **sub-feature**（这个特性里的哪一块新工作）；**评审意见与对应修改不是新的 sub-feature，禁止自增 `w`**。
+正确做法是**用原来的 implementer 与 reviewer 就地做**——它们的 worktree 与终端本来就该保持存活；
+原地做不了才开 `-r2` / `-r3`，挂在原 sub-feature 名下、`w` 号不变。
 
-七条：① 步进按钮 `‹›` → `<<>>`　② **删掉投影结果行**　③「按概念/按关系」→「概念/关系」
+那个错名 worktree 零产出（无提交、工作区干净），已 `worktree rm`。四个原 worker 终端经查全部存活。
+
+**复用原 worker 的做法**：不开新 worktree，建新 orchestration task 后
+`orca orchestration dispatch --task <新> --to <原终端 handle>`，拿一个新的 dispatch id 落在原终端上。
+
+### 归口与顺序
+
+按 §5.6 文件所有权表分给两个原 implementer：
+
+| 条目 | 文件 | 交给 |
+| --- | --- | --- |
+| ① 步进按钮 `‹›` → `<<>>`　② 删投影结果行　④ 只读框左上角加跳转标识（新）　⑤ 版本轴「⟳ 当前时刻」字号 | `TensedEditor.tsx` / `VersionRail.tsx` / `WorldWorkbench.test.tsx` | **`rci-fe-patch`**（W2 原 implementer） |
+| ③「按概念/按关系」→「概念/关系」　⑥ 列表条目加删除入口（新）　⑦ 顶栏改「⟳ 回到当前时刻」 | `VariantA.tsx` | **`rci-fe-now`**（W1 原 implementer） |
+
+**串行，不并行。**两边的测试都会落在 `WorldWorkbench.test.tsx`（② 要删 196 行那个 describe；
+⑥ 的列表测试在 318 行附近），同波共享文件违反自己定的纪律。先 `rci-fe-patch` 做完合入，
+再让 `rci-fe-now` 在其上做。
+
+⑤ 与 ⑦ 是两个不同位置的同名按钮，两份任务书里都写了警告别改混。
+
+第一轮已派：`rci-fe-patch` → task `task_1095e4403a1e` / dispatch `ctx_b413b7a69b84` / 终端 `term_40d8780f-7b1c-4b97-af81-8b27c4c483c0`。
+
+原七条：① 步进按钮 `‹›` → `<<>>`　② **删掉投影结果行**　③「按概念/按关系」→「概念/关系」
 ④ 只读描述框左上角加「跳转到当前版本起始位置 ⟨X⟩」（新）　⑤ 版本轴「⟳ 当前时刻」字号调大
 ⑥ 设定列表条目右下角加删除入口，确认框须说出连带关系数（新）　⑦ 顶栏那个改成「⟳ 回到当前时刻」
 
