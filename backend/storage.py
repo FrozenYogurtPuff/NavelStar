@@ -378,6 +378,45 @@ def sample_seed() -> dict[str, Any]:
     return loaded
 
 
+def stress_seed() -> dict[str, Any]:
+    """A nested timeline at the scale of the former frontend stress fixture."""
+    seed = sample_seed()
+    nodes: list[dict[str, Any]] = []
+    for volume in range(6):
+        volume_id = f"sv{volume}"
+        nodes.append({"id": volume_id, "parentId": None, "position": volume, "kind": "folder", "title": f"卷{volume + 1}", "description": f"第 {volume + 1} 卷的全部时刻。"})
+        for arc in range(4):
+            arc_id = f"{volume_id}-a{arc}"
+            nodes.append({"id": arc_id, "parentId": volume_id, "position": arc, "kind": "folder", "title": f"卷{volume + 1} · 第{arc + 1}段", "description": ""})
+            for moment in range(10):
+                nodes.append({"id": f"{arc_id}-t{moment}", "parentId": arc_id, "position": moment, "kind": "point", "title": f"{volume + 1}-{arc + 1}-{moment + 1} 时刻", "description": "世界在这里换了一次样子。" if moment % 3 == 0 else ""})
+    seed["timeNodes"] = nodes
+    seed["title"] = "压力测试"
+    point_ids = [node["id"] for node in nodes if node["kind"] == "point"]
+    seed["chapters"] = [
+        {**chapter, "timePointId": point_ids[(index * 30) % len(point_ids)]}
+        for index, chapter in enumerate(seed.get("chapters", []))
+    ]
+    ref_index = 0
+    stress_nodes: list[dict[str, Any]] = []
+    for index, node in enumerate(seed.get("nodes", [])):
+        refs: list[dict[str, Any]] = []
+        for ref in node.get("textRefs", []):
+            refs.append(
+                {**ref, "timePointId": point_ids[(120 + ref_index * 5) % len(point_ids)]}
+            )
+            ref_index += 1
+        stress_nodes.append(
+            {
+                **node,
+                "timePointId": point_ids[(60 + index * 20) % len(point_ids)],
+                "textRefs": refs,
+            }
+        )
+    seed["nodes"] = stress_nodes
+    return seed
+
+
 def _rows(conn: sqlite3.Connection, table: str, order: str = "position") -> list[sqlite3.Row]:
     return list(conn.execute(f"SELECT * FROM {table} ORDER BY {order}"))
 
