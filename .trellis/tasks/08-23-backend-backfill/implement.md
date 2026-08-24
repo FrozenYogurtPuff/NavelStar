@@ -107,6 +107,36 @@ bb-be-w3-materials              波 3 收口
 
 评审同样是一个 `worker-start` 起的受监督 worker，跑在 worktree 里，**不在本 worktree 内开 sub-agent 代替**。
 
+## 协调端主循环【用户已定 · 2026-08-24】
+
+**只要还有 worker 活着，就不能结束回合去空闲。** worker 一旦阻塞在 `ask` 上，那就是纯粹的死时间——它不干活，也不会自己超时继续。
+
+```
+派完这一波的全部 worker
+  ↓
+orca orchestration check --run <run> --wait \
+  --types worker_done,escalation,question,status --timeout-ms 1800000 --json
+  ↓
+处理整批：question 立刻 reply；worker_done 复核；escalation 判断要不要上浮
+  ↓
+--ack <deliveryId>，然后再 --wait，循环
+```
+
+四条铁律：
+
+1. **`--types` 里绝不能漏 `question`。** 漏掉它 worker 的提问会静静躺在收件箱里，它一直等到超时自取默认值——已经真实发生过一次（波 1 FE 的两条提问）。
+2. **超时不等于出事**，是检查点，继续 `--wait` 就行。别把超时当成「没人干活了」而收工。
+3. **回复 ≠ ack。** 不 `--ack <deliveryId>` 会一直重放同一批。
+4. **一个 Run 同时只能有一个 waiter**，别并发起两个 `--wait`。
+
+只有**所有 worker 都 settle、这一波真的收口**之后，才停下来报告。
+
+**停下之前先跑一次** `orca orchestration check --run <CONTROL 的 run> --peek --format --json`，看有没有 CONTROL 的信。
+
+### 绝不要拿真问题当探针
+
+想知道哪些 `question` 还没答，**看 `--peek` 的输出**，不要用 `reply --body "probe"` 去试——`reply` 是一次性的，探针会变成那条问题的正式答复，worker 拿到 "probe" 就带着它继续干活了。这个错我犯过一次，补救办法是立刻 `orca terminal send` 把真答复直接推进 worker 终端。
+
 ## 每份任务书必须包含的东西
 
 给子 worker 的任务书（`worker-start --prompt` 或首条 `terminal send`）少一条就会卡住，逐条对齐：
