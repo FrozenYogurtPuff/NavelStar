@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -38,16 +40,66 @@ def test_create_patch_and_root_reorder_round_trip(seeded: Path) -> None:
         title="新点",
     )
     relocate_time_node(
-        seeded,
-        NEW_FOLDER,
-        parent_id=None,
-        ordered_sibling_ids=["sf1", NEW_FOLDER, "sf2", "sf4"]
+        seeded, NEW_FOLDER, parent_id=None, ordered_sibling_ids=["sf1", NEW_FOLDER, "sf2", "sf4"]
     )
     nodes = load_work(seeded)["timeNodes"]
-    assert [(node["id"], node["parentId"], node["position"]) for node in nodes if node["parentId"] is None] == [
-        ("sf1", None, 0), (NEW_FOLDER, None, 1), ("sf2", None, 2), ("sf4", None, 3)
-    ]
+    assert [
+        (node["id"], node["parentId"], node["position"])
+        for node in nodes
+        if node["parentId"] is None
+    ] == [("sf1", None, 0), (NEW_FOLDER, None, 1), ("sf2", None, 2), ("sf4", None, 3)]
     assert next(node for node in nodes if node["id"] == NEW_POINT)["parentId"] == NEW_FOLDER
+
+
+def test_patch_updates_fields_without_moving_node(seeded: Path) -> None:
+    client = TestClient(create_app(seeded), raise_server_exceptions=False)
+    before = next(node for node in load_work(seeded)["timeNodes"] if node["id"] == "t1")
+    response = client.patch(
+        "/time-nodes/t1",
+        json={"title": "改名", "description": "新描述", "parentId": "sf1", "position": 99},
+    )
+    assert response.status_code == 422
+    assert response.json()["error"] == "invalid_request"
+    after = next(node for node in load_work(seeded)["timeNodes"] if node["id"] == "t1")
+    assert (after["parentId"], after["position"]) == (before["parentId"], before["position"])
+
+
+def test_dissolve_promotes_children_at_folder_position(seeded: Path) -> None:
+    dissolve_folder(seeded, "sf2")
+    roots = [node for node in load_work(seeded)["timeNodes"] if node["parentId"] is None]
+    assert [(node["id"], node["position"]) for node in roots] == [
+        ("sf1", 0),
+        ("t1", 1),
+        ("t2", 2),
+        ("sf3", 3),
+        ("sf4", 4),
+    ]
+
+
+def test_delete_repairs_surviving_sibling_positions(seeded: Path) -> None:
+    delete_time_node(seeded, "sf2")
+    roots = [node for node in load_work(seeded)["timeNodes"] if node["parentId"] is None]
+    assert [node["position"] for node in roots] == list(range(len(roots)))
+
+
+def test_location_requires_explicit_parent_id(seeded: Path) -> None:
+    client = TestClient(create_app(seeded), raise_server_exceptions=False)
+    response = client.put("/time-nodes/t1/location", json={"orderedSiblingIds": ["t1", "t2"]})
+    assert response.status_code == 422
+    assert response.json()["error"] == "invalid_request"
+
+
+def test_domain_errors_use_entity_and_constraint_codes(seeded: Path) -> None:
+    client = TestClient(create_app(seeded), raise_server_exceptions=False)
+    missing = client.patch("/time-nodes/missing", json={"title": "x"})
+    assert missing.status_code == 404
+    assert missing.json()["error"] == "not_found"
+    bad_parent = client.post(
+        "/time-nodes",
+        json={"id": NEW_POINT, "kind": "point", "parentId": "t0", "position": 0, "title": "x"},
+    )
+    assert bad_parent.status_code == 422
+    assert bad_parent.json()["error"] == "constraint_violated"
 
 
 def test_dissolve_preserves_references(seeded: Path) -> None:
@@ -55,8 +107,13 @@ def test_dissolve_preserves_references(seeded: Path) -> None:
     dissolve_folder(seeded, "sf2")
     after = load_work(seeded)
     assert "sf2" not in {node["id"] for node in after["timeNodes"]}
-    assert {node["id"] for node in after["timeNodes"]} == {node["id"] for node in before["timeNodes"]} - {"sf2"}
-    assert next(chapter for chapter in after["chapters"] if chapter["id"] == "c1")["timePointId"] == "t1"
+    assert {node["id"] for node in after["timeNodes"]} == {
+        node["id"] for node in before["timeNodes"]
+    } - {"sf2"}
+    assert (
+        next(chapter for chapter in after["chapters"] if chapter["id"] == "c1")["timePointId"]
+        == "t1"
+    )
     assert next(node for node in after["nodes"] if node["id"] == "n1")["timePointId"] == "t1"
 
 
@@ -64,19 +121,81 @@ def test_delete_impact_and_cleared_ids_are_accurate(seeded: Path) -> None:
     impact = time_node_impact(seeded, "t1")
     assert impact == {"timeNodes": 1, "planNodes": 1, "textRefs": 1, "chapters": 1, "cards": 0}
     result = delete_time_node(seeded, "t1")
-    assert result["cleared"] == {"planNodes": ["n1"], "textRefs": ["ref-n8-1"], "chapters": ["c1"], "cards": []}
+    assert result["cleared"] == {
+        "planNodes": ["n1"],
+        "textRefs": ["ref-n8-1"],
+        "chapters": ["c1"],
+        "cards": [],
+    }
 
 
 def test_http_contract_and_duplicate_id(seeded: Path) -> None:
     client = TestClient(create_app(seeded))
-    payload = {"id": NEW_POINT, "kind": "point", "parentId": None, "position": 0, "title": "点", "description": ""}
+    payload = {
+        "id": NEW_POINT,
+        "kind": "point",
+        "parentId": None,
+        "position": 0,
+        "title": "点",
+        "description": "",
+    }
     response = client.post("/time-nodes", json=payload)
     assert response.status_code == 200 and set(response.json()) == {"revision"}
     duplicate = client.post("/time-nodes", json=payload)
     assert duplicate.status_code == 409
+    assert duplicate.json()["error"] == "duplicate_id"
     impact = client.get(f"/time-nodes/{NEW_POINT}/delete-impact")
     assert impact.status_code == 200 and impact.json()["cards"] == 0
     assert client.delete(f"/time-nodes/{NEW_POINT}").json()["deleted"] == [NEW_POINT]
+
+
+def test_concurrent_create_and_reorder_leave_valid_positions(seeded: Path) -> None:
+    errors: list[BaseException] = []
+
+    def create_batch(worker: int) -> None:
+        for index in range(12):
+            suffix = worker * 12 + index
+            try:
+                create_time_node(
+                    seeded,
+                    node_id=f"01J8Z3N6A7B8C9D0E1F2G{suffix:05d}",
+                    kind="point",
+                    parent_id=None,
+                    position=0,
+                    title="并发点",
+                )
+            except (sqlite3.Error, RuntimeError, OSError) as exc:
+                errors.append(exc)
+
+    def reorder_batch() -> None:
+        for _ in range(24):
+            roots = [
+                node["id"] for node in load_work(seeded)["timeNodes"] if node["parentId"] is None
+            ]
+            if not roots:
+                continue
+            try:
+                relocate_time_node(
+                    seeded,
+                    roots[-1],
+                    parent_id=None,
+                    ordered_sibling_ids=list(reversed(roots)),
+                )
+            except PackageError:
+                pass  # A stale complete-order request is an expected rejection.
+            except (sqlite3.Error, RuntimeError, OSError) as exc:
+                errors.append(exc)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = [pool.submit(create_batch, worker) for worker in range(2)]
+        futures.extend(pool.submit(reorder_batch) for _ in range(2))
+        for future in futures:
+            future.result()
+
+    assert errors == []
+    roots = [node for node in load_work(seeded)["timeNodes"] if node["parentId"] is None]
+    assert [node["position"] for node in roots] == list(range(len(roots)))
+    assert all(node["position"] >= 0 for node in roots)
 
 
 def test_location_rejects_incomplete_sibling_order(seeded: Path) -> None:

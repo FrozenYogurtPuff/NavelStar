@@ -1,14 +1,15 @@
 """FastAPI application factory. Package path remains request/runtime state."""
+
 from __future__ import annotations
 
 import argparse
-import sqlite3
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 # This module is the composition root. Modules that register aggregate loaders
 # or cascade actions do so at import, so every one of them must be imported
@@ -19,6 +20,8 @@ from .response_models import Work
 from .storage import FutureSchemaError, PackageError, PackageNotFoundError, load_work
 from .timeline import (
     DuplicateTimeNodeError,
+    TimeNodeConstraintError,
+    TimeNodeNotFoundError,
     create_time_node,
     delete_time_node,
     dissolve_folder,
@@ -28,7 +31,11 @@ from .timeline import (
 )
 
 
-class TimeNodeCreate(BaseModel):
+class StrictRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class TimeNodeCreate(StrictRequest):
     id: str
     parentId: str | None = None
     position: int = Field(ge=0)
@@ -37,13 +44,13 @@ class TimeNodeCreate(BaseModel):
     description: str = ""
 
 
-class TimeNodePatch(BaseModel):
+class TimeNodePatch(StrictRequest):
     title: str | None = None
     description: str | None = None
 
 
-class TimeNodeLocation(BaseModel):
-    parentId: str | None = None
+class TimeNodeLocation(StrictRequest):
+    parentId: str | None
     orderedSiblingIds: list[str]
 
 
@@ -60,16 +67,29 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             status_code=409, content={"error": "unsupported_schema", "detail": str(exc)}
         )
 
-    @app.exception_handler(sqlite3.IntegrityError)
-    async def integrity_handler(_: Any, exc: sqlite3.IntegrityError) -> JSONResponse:
+    @app.exception_handler(RequestValidationError)
+    async def request_validation_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
+        details = []
+        for error in exc.errors():
+            details.append(
+                {"type": error.get("type"), "loc": error.get("loc"), "msg": error.get("msg")}
+            )
         return JSONResponse(
-            status_code=409, content={"error": "constraint_violation", "detail": "write violates a package constraint"}
+            status_code=422, content={"error": "invalid_request", "detail": details}
         )
 
     @app.exception_handler(DuplicateTimeNodeError)
     async def duplicate_time_node_handler(_: Any, exc: DuplicateTimeNodeError) -> JSONResponse:
+        return JSONResponse(status_code=409, content={"error": "duplicate_id", "detail": str(exc)})
+
+    @app.exception_handler(TimeNodeNotFoundError)
+    async def time_node_missing_handler(_: Any, exc: TimeNodeNotFoundError) -> JSONResponse:
+        return JSONResponse(status_code=404, content={"error": "not_found", "detail": str(exc)})
+
+    @app.exception_handler(TimeNodeConstraintError)
+    async def time_node_constraint_handler(_: Any, exc: TimeNodeConstraintError) -> JSONResponse:
         return JSONResponse(
-            status_code=409, content={"error": "duplicate_id", "detail": str(exc)}
+            status_code=422, content={"error": "constraint_violated", "detail": str(exc)}
         )
 
     @app.exception_handler(PackageNotFoundError)
@@ -90,21 +110,35 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         selected = Path(package).expanduser() if package else app.state.default_package
         if selected is None:
             raise HTTPException(status_code=400, detail="package path is required")
-        return create_time_node(selected, node_id=body.id, kind=body.kind, parent_id=body.parentId, position=body.position, title=body.title, description=body.description)
+        return create_time_node(
+            selected,
+            node_id=body.id,
+            kind=body.kind,
+            parent_id=body.parentId,
+            position=body.position,
+            title=body.title,
+            description=body.description,
+        )
 
     @app.patch("/time-nodes/{node_id}")
-    def patch_time_node(node_id: str, body: TimeNodePatch, package: str | None = None) -> dict[str, int]:
+    def patch_time_node(
+        node_id: str, body: TimeNodePatch, package: str | None = None
+    ) -> dict[str, int]:
         selected = Path(package).expanduser() if package else app.state.default_package
         if selected is None:
             raise HTTPException(status_code=400, detail="package path is required")
         return update_time_node(selected, node_id, title=body.title, description=body.description)
 
     @app.put("/time-nodes/{node_id}/location")
-    def put_time_node_location(node_id: str, body: TimeNodeLocation, package: str | None = None) -> dict[str, int]:
+    def put_time_node_location(
+        node_id: str, body: TimeNodeLocation, package: str | None = None
+    ) -> dict[str, int]:
         selected = Path(package).expanduser() if package else app.state.default_package
         if selected is None:
             raise HTTPException(status_code=400, detail="package path is required")
-        return relocate_time_node(selected, node_id, parent_id=body.parentId, ordered_sibling_ids=body.orderedSiblingIds)
+        return relocate_time_node(
+            selected, node_id, parent_id=body.parentId, ordered_sibling_ids=body.orderedSiblingIds
+        )
 
     @app.post("/time-nodes/{node_id}/dissolve")
     def post_time_node_dissolve(node_id: str, package: str | None = None) -> dict[str, int]:
