@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import argparse
+import sqlite3
 from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 
 # This module is the composition root. Modules that register aggregate loaders
 # or cascade actions do so at import, so every one of them must be imported
@@ -15,6 +17,34 @@ from fastapi.responses import JSONResponse
 from . import timeline as _timeline  # noqa: F401  (imported for its registrations)
 from .response_models import Work
 from .storage import FutureSchemaError, PackageError, PackageNotFoundError, load_work
+from .timeline import (
+    DuplicateTimeNodeError,
+    create_time_node,
+    delete_time_node,
+    dissolve_folder,
+    relocate_time_node,
+    time_node_impact,
+    update_time_node,
+)
+
+
+class TimeNodeCreate(BaseModel):
+    id: str
+    parentId: str | None = None
+    position: int = Field(ge=0)
+    kind: str
+    title: str
+    description: str = ""
+
+
+class TimeNodePatch(BaseModel):
+    title: str | None = None
+    description: str | None = None
+
+
+class TimeNodeLocation(BaseModel):
+    parentId: str | None = None
+    orderedSiblingIds: list[str]
 
 
 def create_app(default_package: str | Path | None = None) -> FastAPI:
@@ -30,6 +60,18 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             status_code=409, content={"error": "unsupported_schema", "detail": str(exc)}
         )
 
+    @app.exception_handler(sqlite3.IntegrityError)
+    async def integrity_handler(_: Any, exc: sqlite3.IntegrityError) -> JSONResponse:
+        return JSONResponse(
+            status_code=409, content={"error": "constraint_violation", "detail": "write violates a package constraint"}
+        )
+
+    @app.exception_handler(DuplicateTimeNodeError)
+    async def duplicate_time_node_handler(_: Any, exc: DuplicateTimeNodeError) -> JSONResponse:
+        return JSONResponse(
+            status_code=409, content={"error": "duplicate_id", "detail": str(exc)}
+        )
+
     @app.exception_handler(PackageNotFoundError)
     async def package_missing_handler(_: Any, exc: PackageNotFoundError) -> JSONResponse:
         # Opening is not creating: a mistyped path is a miss, not a new book.
@@ -42,6 +84,48 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         return JSONResponse(
             status_code=422, content={"error": "invalid_package", "detail": str(exc)}
         )
+
+    @app.post("/time-nodes")
+    def post_time_node(body: TimeNodeCreate, package: str | None = None) -> dict[str, int]:
+        selected = Path(package).expanduser() if package else app.state.default_package
+        if selected is None:
+            raise HTTPException(status_code=400, detail="package path is required")
+        return create_time_node(selected, node_id=body.id, kind=body.kind, parent_id=body.parentId, position=body.position, title=body.title, description=body.description)
+
+    @app.patch("/time-nodes/{node_id}")
+    def patch_time_node(node_id: str, body: TimeNodePatch, package: str | None = None) -> dict[str, int]:
+        selected = Path(package).expanduser() if package else app.state.default_package
+        if selected is None:
+            raise HTTPException(status_code=400, detail="package path is required")
+        return update_time_node(selected, node_id, title=body.title, description=body.description)
+
+    @app.put("/time-nodes/{node_id}/location")
+    def put_time_node_location(node_id: str, body: TimeNodeLocation, package: str | None = None) -> dict[str, int]:
+        selected = Path(package).expanduser() if package else app.state.default_package
+        if selected is None:
+            raise HTTPException(status_code=400, detail="package path is required")
+        return relocate_time_node(selected, node_id, parent_id=body.parentId, ordered_sibling_ids=body.orderedSiblingIds)
+
+    @app.post("/time-nodes/{node_id}/dissolve")
+    def post_time_node_dissolve(node_id: str, package: str | None = None) -> dict[str, int]:
+        selected = Path(package).expanduser() if package else app.state.default_package
+        if selected is None:
+            raise HTTPException(status_code=400, detail="package path is required")
+        return dissolve_folder(selected, node_id)
+
+    @app.get("/time-nodes/{node_id}/delete-impact")
+    def get_time_node_impact(node_id: str, package: str | None = None) -> dict[str, int]:
+        selected = Path(package).expanduser() if package else app.state.default_package
+        if selected is None:
+            raise HTTPException(status_code=400, detail="package path is required")
+        return time_node_impact(selected, node_id)
+
+    @app.delete("/time-nodes/{node_id}")
+    def remove_time_node(node_id: str, package: str | None = None) -> dict[str, Any]:
+        selected = Path(package).expanduser() if package else app.state.default_package
+        if selected is None:
+            raise HTTPException(status_code=400, detail="package path is required")
+        return delete_time_node(selected, node_id)
 
     @app.get("/work", response_model=None, responses={200: {"model": Work}})
     def get_work(

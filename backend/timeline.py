@@ -1,18 +1,10 @@
-"""Deleting a time node, and the cascade every module hangs off it.
-
-This is the one real caller of `cascade_registry`. Wave 1 exposes no write
-route, so nothing here is reachable over HTTP yet; the use case exists now so
-that `08-15` has somewhere to register its card cleanup (design 4.3(3)) and so
-that wave 2's timeline routes call an already-tested function instead of
-inventing a second cascade.
-
-Deleting a folder deletes the stretch of time it holds. Dissolving a folder is
-a different operation that touches no reference at all (design 3.3) and is
-deliberately not folded in here as a flag.
-"""
+"""Time-node write use cases and cascade cleanup."""
 from __future__ import annotations
 
+import re
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -20,43 +12,220 @@ from .aggregate import cascade_registry
 from .storage import PackageError, open_package
 
 
+@contextmanager
+def _write_package(package_path: str | Path) -> Iterator[sqlite3.Connection]:
+    """Acquire SQLite's write lock before reading any state used for a write."""
+    with open_package(package_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield conn
+        except BaseException:
+            conn.rollback()
+            raise
+        else:
+            conn.commit()
+
+_ULID_RE = re.compile(r"^[0-9A-HJKMNP-TV-Z]{26}$")
+
+
+class DuplicateTimeNodeError(PackageError):
+    """A front-end-generated time-node id is already in use."""
+
+
 def _clear_plan_node_time_point(conn: sqlite3.Connection, time_node_id: str) -> None:
-    conn.execute(
-        "UPDATE plan_node SET time_point_id=NULL WHERE time_point_id=?", (time_node_id,)
-    )
+    conn.execute("UPDATE plan_node SET time_point_id=NULL WHERE time_point_id=?", (time_node_id,))
 
 
 def _clear_text_ref_time_point(conn: sqlite3.Connection, time_node_id: str) -> None:
-    conn.execute(
-        "UPDATE text_ref SET time_point_id=NULL WHERE time_point_id=?", (time_node_id,)
-    )
+    conn.execute("UPDATE text_ref SET time_point_id=NULL WHERE time_point_id=?", (time_node_id,))
 
 
 def _clear_chapter_time_point(conn: sqlite3.Connection, time_node_id: str) -> None:
-    conn.execute(
-        "UPDATE chapter SET time_point_id=NULL WHERE time_point_id=?", (time_node_id,)
-    )
+    conn.execute("UPDATE chapter SET time_point_id=NULL WHERE time_point_id=?", (time_node_id,))
 
 
-# This tree owns three references to a time point; `08-15` registers its
-# snapshot and existence-range cleanup the same way when it lands. Until then
-# the cascade is complete, not partial.
-for _action in (
-    _clear_plan_node_time_point,
-    _clear_text_ref_time_point,
-    _clear_chapter_time_point,
-):
+for _action in (_clear_plan_node_time_point, _clear_text_ref_time_point, _clear_chapter_time_point):
     cascade_registry.register(_action)
 
 
+def _node(conn: sqlite3.Connection, node_id: str) -> sqlite3.Row:
+    row = conn.execute("SELECT * FROM time_node WHERE id=?", (node_id,)).fetchone()
+    if row is None:
+        raise PackageError("no such time node")
+    return row
+
+
+def _siblings(conn: sqlite3.Connection, parent_id: str | None) -> list[sqlite3.Row]:
+    if parent_id is None:
+        return list(
+            conn.execute("SELECT * FROM time_node WHERE parent_id IS NULL ORDER BY position, id")
+        )
+    return list(
+        conn.execute(
+            "SELECT * FROM time_node WHERE parent_id=? ORDER BY position, id", (parent_id,)
+        )
+    )
+
+
+def _park(conn: sqlite3.Connection, node_ids: list[str]) -> None:
+    """Move rows away from non-negative positions before writing a final order."""
+    if not node_ids:
+        return
+    # The WHERE is exactly the request's affected ids. BEGIN IMMEDIATE has
+    # already frozen the group before it was read; each row gets a disjoint slot.
+    for index, node_id in enumerate(node_ids):
+        conn.execute(
+            "UPDATE time_node SET position=? WHERE id=?",
+            (-1_000_000 - index, node_id),
+        )
+
+
+def _write_order(
+    conn: sqlite3.Connection, parent_id: str | None, ordered_ids: list[str]
+) -> None:
+    for position, node_id in enumerate(ordered_ids):
+        conn.execute(
+            "UPDATE time_node SET parent_id=?, position=? WHERE id=?",
+            (parent_id, position, node_id),
+        )
+
+
+def _bump_revision(conn: sqlite3.Connection) -> int:
+    conn.execute("UPDATE work SET revision=revision+1 WHERE id=1")
+    return int(conn.execute("SELECT revision FROM work WHERE id=1").fetchone()[0])
+
+
+def _validate_parent(conn: sqlite3.Connection, parent_id: str | None) -> None:
+    if parent_id is not None and _node(conn, parent_id)["kind"] != "folder":
+        raise PackageError("time node parent must be a folder")
+
+
+def create_time_node(
+    package_path: str | Path,
+    *,
+    node_id: str,
+    kind: str,
+    parent_id: str | None,
+    position: int,
+    title: str,
+    description: str = "",
+) -> dict[str, int]:
+    if not _ULID_RE.fullmatch(node_id):
+        raise PackageError("time node id must be a ULID")
+    if kind not in ("point", "folder"):
+        raise PackageError("time node kind must be point or folder")
+    if position < 0:
+        raise PackageError("time node position must be non-negative")
+
+    with _write_package(package_path) as conn:
+        if conn.execute("SELECT 1 FROM time_node WHERE id=?", (node_id,)).fetchone():
+            raise DuplicateTimeNodeError("time node id already exists")
+        _validate_parent(conn, parent_id)
+        ordered = [row["id"] for row in _siblings(conn, parent_id)]
+        ordered.insert(min(position, len(ordered)), node_id)
+        _park(conn, [item_id for item_id in ordered if item_id != node_id])
+        temporary_position = -1 - len(ordered)
+        conn.execute(
+            "INSERT INTO time_node VALUES(?,?,?,?,?,?)",
+            (node_id, parent_id, temporary_position, kind, title, description),
+        )
+        _write_order(conn, parent_id, ordered)
+        revision = _bump_revision(conn)
+    return {"revision": revision}
+
+
+def update_time_node(
+    package_path: str | Path,
+    node_id: str,
+    *,
+    title: str | None = None,
+    description: str | None = None,
+) -> dict[str, int]:
+    if title is None and description is None:
+        raise PackageError("time node update is empty")
+    with _write_package(package_path) as conn:
+        _node(conn, node_id)
+        fields: list[str] = []
+        values: list[Any] = []
+        if title is not None:
+            fields.append("title=?")
+            values.append(title)
+        if description is not None:
+            fields.append("description=?")
+            values.append(description)
+        conn.execute(
+            f"UPDATE time_node SET {', '.join(fields)} WHERE id=?", [*values, node_id]
+        )
+        revision = _bump_revision(conn)
+    return {"revision": revision}
+
+
+def relocate_time_node(
+    package_path: str | Path,
+    node_id: str,
+    *,
+    parent_id: str | None,
+    ordered_sibling_ids: list[str],
+) -> dict[str, int]:
+    """Move a node using the target sibling group's complete final order."""
+    if len(ordered_sibling_ids) != len(set(ordered_sibling_ids)):
+        raise PackageError("ordered sibling ids must be unique")
+    with _write_package(package_path) as conn:
+        node = _node(conn, node_id)
+        _validate_parent(conn, parent_id)
+        if parent_id in set(time_subtree_ids(conn, node_id)):
+            raise PackageError("time node cannot be moved into its own subtree")
+
+        old_parent = node["parent_id"]
+        old_order = [row["id"] for row in _siblings(conn, old_parent) if row["id"] != node_id]
+        target_existing = [
+            row["id"] for row in _siblings(conn, parent_id) if row["id"] != node_id
+        ]
+        expected = set(target_existing) | {node_id}
+        if set(ordered_sibling_ids) != expected or len(ordered_sibling_ids) != len(expected):
+            raise PackageError("ordered sibling ids must be the complete target sibling group")
+
+        affected = list(dict.fromkeys([*old_order, *target_existing, node_id]))
+        _park(conn, affected)
+        if old_parent != parent_id:
+            _write_order(conn, old_parent, old_order)
+        _write_order(conn, parent_id, ordered_sibling_ids)
+        revision = _bump_revision(conn)
+    return {"revision": revision}
+
+
+def dissolve_folder(package_path: str | Path, folder_id: str) -> dict[str, int]:
+    """Remove only a folder and splice its children into its former position."""
+    with _write_package(package_path) as conn:
+        folder = _node(conn, folder_id)
+        if folder["kind"] != "folder":
+            raise PackageError("only folders can be dissolved")
+        parent_id = folder["parent_id"]
+        siblings = _siblings(conn, parent_id)
+        children = _siblings(conn, folder_id)
+        folder_index = next(i for i, row in enumerate(siblings) if row["id"] == folder_id)
+        final_order = [row["id"] for row in siblings if row["id"] != folder_id]
+        final_order[folder_index:folder_index] = [row["id"] for row in children]
+
+        affected = [row["id"] for row in siblings] + [row["id"] for row in children]
+        _park(conn, affected)
+        for child in children:
+            conn.execute(
+                "UPDATE time_node SET parent_id=? WHERE id=?", (parent_id, child["id"])
+            )
+        conn.execute("DELETE FROM time_node WHERE id=?", (folder_id,))
+        _write_order(conn, parent_id, final_order)
+        revision = _bump_revision(conn)
+    return {"revision": revision}
+
+
 def time_subtree_ids(conn: sqlite3.Connection, time_node_id: str) -> list[str]:
-    """The node and everything under it, parents before children."""
     rows = conn.execute(
         """
         WITH RECURSIVE doomed(id) AS (
-          SELECT id FROM time_node WHERE id = ?
+          SELECT id FROM time_node WHERE id=?
           UNION ALL
-          SELECT n.id FROM time_node n JOIN doomed d ON n.parent_id = d.id
+          SELECT n.id FROM time_node n JOIN doomed d ON n.parent_id=d.id
         )
         SELECT id FROM doomed
         """,
@@ -67,48 +236,49 @@ def time_subtree_ids(conn: sqlite3.Connection, time_node_id: str) -> list[str]:
     return [row["id"] for row in rows]
 
 
-def time_node_impact(package_path: str | Path, time_node_id: str) -> dict[str, Any]:
-    """What deleting this node would clear, so the author can see it first.
+def _referencing_ids(
+    conn: sqlite3.Connection, table: str, doomed: list[str]
+) -> list[str]:
+    marks = ",".join("?" for _ in doomed)
+    return [
+        row["id"]
+        for row in conn.execute(
+            f"SELECT id FROM {table} WHERE time_point_id IN ({marks}) ORDER BY id", doomed
+        )
+    ]
 
-    `cards` stays 0 until `08-15` lands its backend; the field exists now so
-    that adding it later is not a change to this tree's response shape.
-    """
+
+def time_node_impact(package_path: str | Path, time_node_id: str) -> dict[str, int]:
     with open_package(package_path) as conn:
         doomed = time_subtree_ids(conn, time_node_id)
-        marks = ",".join("?" * len(doomed))
-
-        def count(sql: str) -> int:
-            return int(conn.execute(sql, doomed).fetchone()[0])
-
         return {
             "timeNodes": len(doomed),
-            "planNodes": count(
-                f"SELECT COUNT(*) FROM plan_node WHERE time_point_id IN ({marks})"
-            ),
-            "textRefs": count(
-                f"SELECT COUNT(*) FROM text_ref WHERE time_point_id IN ({marks})"
-            ),
-            "chapters": count(
-                f"SELECT COUNT(*) FROM chapter WHERE time_point_id IN ({marks})"
-            ),
+            "planNodes": len(_referencing_ids(conn, "plan_node", doomed)),
+            "textRefs": len(_referencing_ids(conn, "text_ref", doomed)),
+            "chapters": len(_referencing_ids(conn, "chapter", doomed)),
             "cards": 0,
         }
 
 
 def delete_time_node(package_path: str | Path, time_node_id: str) -> dict[str, Any]:
-    """Delete a time node and its subtree, clearing every reference to it.
-
-    One transaction: either the moments are gone and nothing still points at
-    them, or nothing changed at all.
-    """
-    with open_package(package_path) as conn:
+    with _write_package(package_path) as conn:
         doomed = time_subtree_ids(conn, time_node_id)
-        with conn:
-            for node_id in doomed:
-                cascade_registry.clear_time_node(conn, node_id)
-            # The self-referencing FK is ON DELETE CASCADE, so removing the root
-            # takes the subtree with it.
-            conn.execute("DELETE FROM time_node WHERE id=?", (time_node_id,))
-            conn.execute("UPDATE work SET revision = revision + 1 WHERE id=1")
-        revision = conn.execute("SELECT revision FROM work WHERE id=1").fetchone()[0]
-    return {"deleted": doomed, "revision": revision}
+        cleared = {
+            "planNodes": _referencing_ids(conn, "plan_node", doomed),
+            "textRefs": _referencing_ids(conn, "text_ref", doomed),
+            "chapters": _referencing_ids(conn, "chapter", doomed),
+            "cards": [],
+        }
+        root = _node(conn, time_node_id)
+        survivors = [
+            row["id"]
+            for row in _siblings(conn, root["parent_id"])
+            if row["id"] != time_node_id
+        ]
+        for node_id in doomed:
+            cascade_registry.clear_time_node(conn, node_id)
+        conn.execute("DELETE FROM time_node WHERE id=?", (time_node_id,))
+        _park(conn, survivors)
+        _write_order(conn, root["parent_id"], survivors)
+        revision = _bump_revision(conn)
+    return {"revision": revision, "deleted": doomed, "cleared": cleared}
