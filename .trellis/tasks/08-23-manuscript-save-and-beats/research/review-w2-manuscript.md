@@ -8,8 +8,9 @@
 **契约、单点、重叠校验、revision、不越界——五条硬要求全部通过。**
 **测试面不够**：11 个变异里 **6 个存活**（整条重排路由、ULID 校验、PATCH 三个字段、范围边界、`range: null` 清空，删掉都不变红）。
 另有 **1 个日常操作路径上的 500**：删一条节拍再加一条节拍就会撞唯一约束。
+**跨线复查（问题 11）**：`database-guidelines.md:42` 的两条洞，**(a) 命中**（读兄弟在事务外，实测能让重排返回 200 却留下破洞），**(b) 不命中**（本线翻负是逐 id 精确的，结构上留不下负数；约 600 次并发请求实测 0 负数 0 未捕获异常）。
 
-全部问题都是**小问题**，就地返修即可，**不需要开 `-r2`**。合计约 40 行实现 + 约 150 行测试；模块结构、契约形状、校验逻辑一处都不用重做。
+全部问题都是**小问题**，就地返修即可，**不需要开 `-r2`**。合计约 45 行实现 + 约 160 行测试；模块结构、契约形状、校验逻辑一处都不用重做。
 
 ## 怎么验的
 
@@ -256,6 +257,76 @@ PUT /chapters/c3/text {text:"短"}   -> 200
 
 **我不建议加服务端夹取**——PRD 明确把重对齐交给客户端的 `remapBeatRangesAfterTextChange`，服务端夹取会跟它打架。只建议在 `save_chapter_text` 里加**一行注释**点明这个不对称，免得下一个读到的人把它「修好」。
 
+## 🔴 问题 11【小问题】跨线复查：`(a) 命中，(b) 不命中`
+
+协调端从计划树线转来两条共享 spec 的洞（`database-guidelines.md:42`），要求对 `PUT /chapters/{chapter_id}/beats/order` 同查。**结论：(a) 命中且可确定性复现；(b) 这条线不命中，别照抄计划树线的结论。**
+
+### (a) 读兄弟列表在事务之外 —— ✅ 命中
+
+```python
+def reorder_beats(...):
+    with open_package(package_path) as conn:
+        _chapter(conn, chapter_id)
+        current = [r[0] for r in conn.execute("SELECT id FROM beat WHERE chapter_id = ? ORDER BY position", ...)]
+        if len(beat_ids) != len(current) or set(beat_ids) != set(current):
+            raise PackageError("beat order must contain exactly the chapter beats")   # ← 校验用的是事务外的快照
+        with conn:                                                                     # ← 事务从这里才开始
+```
+
+而且**光把 SELECT 挪进 `with conn:` 不够**。我实测了协调端说的那条机制（Python 3.11.15，`isolation_level=''`）：
+
+```
+inside `with conn:` BEFORE any DML -> in_transaction = False
+after a SELECT                     -> in_transaction = False   ← SELECT 不开事务
+after the first INSERT (DML)       -> in_transaction = True
+```
+
+`with conn:` 只管出口的 commit/rollback，BEGIN 推迟到第一条 DML。所以必须**显式 `conn.execute("BEGIN IMMEDIATE")`**，再读兄弟、再校验、再写。
+
+**实测后果**（把窗口临时撑到 0.6 秒，让时序确定；改动只在 scratchpad 副本里，已还原并逐字节比对过）：在窗口里落一条 `DELETE /beats/{中间那条}` ——
+
+```
+delete in window : 200 {"revision":6,"deleted":[…03]}
+reorder result   : 200 {"revision":7}          ← 谎报成功
+落库 positions   : [0, 1, 3, 4]                 ← 破洞，contiguous=False
+```
+
+重排**返回 200 说自己成功了**，实际是拿一份已经过期的快照做的校验，写完在 `position` 上留了个洞。客户端得到的是「一切正常」。
+
+这个洞接着喂给**问题 1**：位置一旦不连续，前端按 `beats.length` 追加下一条就撞 `UNIQUE(chapter_id, position)` → 500。两个缺陷是同一条链。
+
+### (b) 翻负的 WHERE 太宽 —— ❌ 不命中
+
+这条线的翻负是**逐 id 精确命中**的，不是无差别翻负：
+
+```python
+conn.executemany("UPDATE beat SET position = ? WHERE id = ?", [(-1000000000 - i, bid) for i, bid in enumerate(beat_ids)])
+conn.executemany("UPDATE beat SET position = ? WHERE id = ?", [(i, bid) for i, bid in enumerate(beat_ids)])
+```
+
+`WHERE id = ?` 只覆盖请求里带的那组 id，**不是** `WHERE chapter_id = ?`。翻负与还原在同一个事务里、覆盖同一组 id，于是：提交 → 每个 id 都拿到最终非负位置；回滚 → 一个都没翻。**结构上不可能留下负数**，并发插进来的行也不会被带下水——计划树线那 6 个负 position 的成因在这里不存在。
+
+### 亲手跑的并发（不是读代码判断）
+
+四组场景，各自 2–4 线程、约 600 次请求，全部经由真实 HTTP 路由：
+
+| 场景 | 结果 |
+| --- | --- |
+| 2 建 + 2 重排，创建落在**被重排的位置区间内** | negative=0, dup=0, 重排 80/80 → 200 |
+| 2 建 + 2 重排，创建落在区间**之上**（对照组） | negative=0, dup=0, contiguous ✅ |
+| 4 线程**纯重排**互撞 | negative=0, dup=0, 160/160 → 200 |
+| 1 删 + 2 重排 | negative=0, contiguous ✅ |
+
+**四组全部：0 个负 position、0 个重复 position、重排路由 0 次未捕获异常**（没有 `IntegrityError`，也没有 `database is locked`）。与计划树线「13 个根节点里 6 个负数 + 86 个未捕获 IntegrityError」形成对照——**(b) 那条不要重复指派给本线。**
+
+> 顺带一个自然跑出来的确定性结论：第一组里创建者往**已被占用**的 position 插入时，**80 次全部 500**。那不是并发问题，是问题 2 / 问题 3 的确定性表现——「在中间插入一条节拍」这个操作现在 100% 坏掉，跟并发无关。
+
+### 建议
+
+`reorder_beats` 开头改成显式 `BEGIN IMMEDIATE`，把 `_chapter` / 读兄弟 / 集合校验全部移进去，出口仍用现有的 commit/rollback。翻负那两行**不用动**——它已经是对的。另加一条测试：窗口里删掉一条后，重排要么失败要么留下连续位置，不许 200 + 破洞。
+
+（`database-guidelines.md:42` 那两条 spec 本身归计划树线的实现方改，本线不重复指派。但本线修完之后，`reorder_beats` 就是那条 spec 修订版的现成样板。）
+
 ---
 
 # 三、分流
@@ -272,5 +343,6 @@ PUT /chapters/c3/text {text:"短"}   -> 200
 | 8 | 删掉 12 行承重注释 | 小问题 | ~12 行 |
 | 9 | 16 行超 line-length | 小问题 | 折行 |
 | 10 | 缩短正文晾出旧范围 | 观察 | 1 行注释 |
+| 11 | 重排读兄弟在事务外 → 200 谎报成功 + 破洞（(b) 不命中） | 小问题 | ~4 行 + 1 测试 |
 
 **全部是「小问题」，就地返修，不需要 `-r2`。** 模块划分、单点、契约形状、重叠校验、revision 全对，一处都不用重做；返修合计约 40 行实现 + 约 150 行测试。改完请交回**同一个评审人**复审。
