@@ -175,6 +175,7 @@ class CascadeDeletionResponse(DeletionResponse):
 
 
 class DeleteImpact(ResponseModel):
+    time_nodes: int
     plan_nodes: int
     text_refs: int
     chapters: int
