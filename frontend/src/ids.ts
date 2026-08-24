@@ -55,34 +55,37 @@ let lastDigits: number[] = [];
  * so a burst of ids created in a single tick still sorts in creation order.
  * That is the ULID spec's monotonic factory; it matters here because several
  * nodes can be inserted before React ever paints.
+ *
+ * A clock moving backwards is treated as the same millisecond. If the random
+ * half overflows, advance the timestamp rather than redrawing: both cases
+ * preserve the strict ordering promised by a monotonic factory.
  */
-function nextDigits(milliseconds: number): number[] {
-  if (milliseconds !== lastMilliseconds) {
-    lastMilliseconds = milliseconds;
+function nextParts(milliseconds: number): { milliseconds: number; digits: number[] } {
+  const effectiveMilliseconds = Math.max(milliseconds, lastMilliseconds);
+  if (effectiveMilliseconds !== lastMilliseconds) {
+    lastMilliseconds = effectiveMilliseconds;
     lastDigits = randomDigits();
-    return lastDigits;
+    return { milliseconds: effectiveMilliseconds, digits: lastDigits };
   }
   const digits = [...lastDigits];
   for (let index = digits.length - 1; index >= 0; index -= 1) {
     if (digits[index] < 31) {
       digits[index] += 1;
       lastDigits = digits;
-      return digits;
+      return { milliseconds: effectiveMilliseconds, digits };
     }
     digits[index] = 0;
   }
-  // All ones: the millisecond is exhausted. Redrawing loses monotonicity for
-  // this one id, which beats returning a duplicate.
-  lastDigits = randomDigits();
-  return lastDigits;
+  lastMilliseconds = effectiveMilliseconds + 1;
+  lastDigits = digits;
+  return { milliseconds: lastMilliseconds, digits };
 }
 
 export function ulid(now: number = Date.now()): string {
+  const next = nextParts(now);
   return (
-    encodeTime(now) +
-    nextDigits(now)
-      .map((digit) => ALPHABET[digit])
-      .join("")
+    encodeTime(next.milliseconds) +
+    next.digits.map((digit) => ALPHABET[digit]).join("")
   );
 }
 

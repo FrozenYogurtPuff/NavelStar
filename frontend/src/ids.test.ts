@@ -1,5 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
 import { isUlid, ulid } from "./ids";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe("ulid", () => {
   it("mints 26 Crockford base32 characters", () => {
@@ -25,6 +30,27 @@ describe("ulid", () => {
     const earlier = ulid(1_700_000_000_000);
     const later = ulid(1_700_000_000_001);
     expect(earlier < later).toBe(true);
+  });
+
+  it("stays strictly increasing when the clock moves backwards", () => {
+    const first = ulid(1_800_000_000_000);
+    const second = ulid(1_799_000_000_000);
+    expect(first < second).toBe(true);
+  });
+
+  it("advances the timestamp when the random half overflows", async () => {
+    vi.stubGlobal("crypto", {
+      getRandomValues(bytes: Uint8Array) {
+        bytes.fill(255);
+        return bytes;
+      },
+    });
+    vi.resetModules();
+    const isolated = await import("./ids");
+    const first = isolated.ulid(1_900_000_000_000);
+    const second = isolated.ulid(1_900_000_000_000);
+    expect(first < second).toBe(true);
+    expect(isolated.isUlid(second)).toBe(true);
   });
 
   it("rejects the id shapes it replaced", () => {
