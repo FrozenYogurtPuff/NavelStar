@@ -445,14 +445,20 @@ describe("creating a moment from where it is needed", () => {
       name: /^选择 /,
     }).length;
 
+    // 点 ＋ 进插入模式，点一条缝隙说清楚建在哪，就地写名字，✅ 落地。
+    fireEvent.click(within(picker).getByRole("button", { name: "插入时间点" }));
     fireEvent.click(
-      within(picker).getByRole("button", { name: /在「.+」之后新建时间点/ }),
+      within(picker).getByRole("button", { name: "在「入司夜」之后插入时间点" }),
     );
+    fireEvent.change(within(picker).getByLabelText("新时间点名称"), {
+      target: { value: "点名之后" },
+    });
+    fireEvent.click(within(picker).getByRole("button", { name: "确认创建" }));
 
     // 建完直接指向新时刻，不必去时间轴页走一趟。
     expect(
       screen.getByRole("button", { name: "对应时间" }),
-    ).toHaveTextContent("新时间点");
+    ).toHaveTextContent("点名之后");
 
     fireEvent.click(screen.getByRole("button", { name: "对应时间" }));
     const after = within(screen.getByRole("dialog")).getAllByRole("button", {

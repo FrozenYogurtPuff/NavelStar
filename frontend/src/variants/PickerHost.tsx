@@ -14,8 +14,9 @@ import {
   pointFromRowId,
   rowIdFromPoint,
   timePickerRows,
+  type InsertTarget,
 } from "../pickers";
-import { pointRank, timeTitle, type PlanNodeChoice } from "../model";
+import { pointRank, type PlanNodeChoice } from "../model";
 import { useSession } from "../session";
 import type { NarrativePoint, Tensed, Work } from "../types";
 import { TreePicker } from "./TreePicker";
@@ -166,6 +167,13 @@ export function PickerHost({ children }: { children: ReactNode }) {
             close();
           }}
           onClose={close}
+          insert={{
+            draftPlaceholder: "新时间点",
+            onInsert: (target, title) => {
+              request.onPick(createMoment(session, target, title));
+              close();
+            },
+          }}
           leading={
             // 初始 is a synthetic value rather than a node in the tree, so it
             // gets its own fixed row above the list.
@@ -191,23 +199,26 @@ export function PickerHost({ children }: { children: ReactNode }) {
               </span>
             </button>
           }
-          footer={
-            <button
-              type="button"
-              onClick={() => {
-                const created = session.insertTimeNodeAfter(request.current);
-                request.onPick(created);
-                close();
-              }}
-              className="flex w-full items-center gap-1.5 rounded-lg px-3 py-2 text-left text-[13px] text-[#756b62] hover:bg-[#f5f1eb]"
-            >
-              ＋ 在「{timeTitle(currentWork, request.current)}」之后新建时间点
-            </button>
-          }
         />
       )}
     </PickerContext.Provider>
   );
+}
+
+/**
+ * Both time pickers create a moment the same way, through the writes the
+ * session already exposes: the title arrives separately because
+ * `insertTimeNode` names every new moment 「新时间点」 and the author has just
+ * typed something better.
+ */
+function createMoment(
+  session: ReturnType<typeof useSession>,
+  target: InsertTarget,
+  title: string,
+): string {
+  const id = session.insertTimeNode("point", target.parentId, target.position);
+  session.updateTimeNode(id, { title });
+  return id;
 }
 
 /**
@@ -227,6 +238,7 @@ function MomentPicker({
   request: MomentRequest;
   onClose: () => void;
 }) {
+  const session = useSession();
   const fallback = useMemo(
     () => defaultMoments(currentWork, request.card, request.now),
     [currentWork, request.card, request.now],
@@ -264,6 +276,16 @@ function MomentPicker({
       selectedIds={new Set([...taken].filter((id): id is string => id !== null))}
       onToggle={toggle}
       onClose={onClose}
+      insert={{
+        draftPlaceholder: "新时间点",
+        onInsert: (target, title) => {
+          // Taken, not committed. Closing here would throw away every other
+          // moment the author had picked — the single-select shape can close
+          // on creation only because there is nothing else to lose.
+          const id = createMoment(session, target, title);
+          setTaken((held) => new Set(held).add(id));
+        },
+      }}
       leading={
         <button
           type="button"

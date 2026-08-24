@@ -34,7 +34,28 @@ export type PickerRow = {
   updated?: boolean;
   /** Current story time falls here — or, on a group row, somewhere inside it. */
   now?: boolean;
+  /**
+   * Where this row sits in the source tree. Only the picker that can create a
+   * row fills it in — without it the gaps between rows have no target, and
+   * insert mode is not offered at all.
+   */
+  place?: { parentId: string | null; position: number };
 };
+
+/**
+ * A slot between two rows, resolved to the tree.
+ *
+ * The gaps on an indented list are not a total description of the tree: where
+ * the list steps back out — the last moment of a stretch, then the next
+ * stretch's header — one gap stands for two or three real slots. This picks
+ * the innermost of them: 「right after that row, alongside it」.
+ *
+ * Choosing the innermost costs nothing in story order: the timeline is walked
+ * in pre-order, so «last inside this folder» and «first outside it» are the
+ * same rank. What differs is which folder the new moment belongs to, and that
+ * is a drag away on the timeline page.
+ */
+export type InsertTarget = { parentId: string | null; position: number };
 
 /** `chapterId` or `chapterId:beatId`, matching narrativeIndex's key shape. */
 export function pointFromRowId(id: string): NarrativePoint {
@@ -125,6 +146,7 @@ export function timePickerRows(work: Work): PickerRow[] {
         selectable: false,
         hint: `${held} 时刻`,
         expandable: held > 0,
+        place: { parentId: node.parentId, position: node.position },
       };
     }
     const usage = timePointUsage(work, node.id);
@@ -135,6 +157,7 @@ export function timePickerRows(work: Work): PickerRow[] {
       selectable: true,
       hint: `${usage.nodes + usage.textRefs}节点 · ${usage.snapshots}快照`,
       expandable: false,
+      place: { parentId: node.parentId, position: node.position },
     };
   });
 }
