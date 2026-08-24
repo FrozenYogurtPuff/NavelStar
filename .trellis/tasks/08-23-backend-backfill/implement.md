@@ -167,6 +167,25 @@ orca orchestration check --run <run> --wait \
 
 **给 worker 的任务书里要写：** dispatch settle 后就用 `orca orchestration send --type status`，或者干脆把结论打在自己终端上；**绝不要**对协调端的 Run 执行 `check` / `--ack` —— 有一个 worker 这么干过，ack 会把整批标记已读，吃掉别的 worker 发给协调端的消息。
 
+### 合并方向：`--ours` 在「把主干合进特性分支」时是反的
+
+worker 在自己分支上跑 `git merge backend-backfill` 时：
+
+| | 指向 |
+| --- | --- |
+| `--ours` | **worker 自己那一版** |
+| `--theirs` | **`backend-backfill` 那一版**（含其他线已合入的成果） |
+
+直觉容易反过来（「主干是别人的，所以是 theirs」——恰好对，但很多人会以为「我要的是主干所以是 ours」）。已经真实发生过一次：计划树线对 `app.py` 跑 `--ours`，差点把时间轴线的 `selected_package()`、`StrictRequest`、错误码词表、app 级脱敏处理器全丢掉——**其中脱敏处理器丢了就等于把「错误信息不得写出作品正文」这条硬要求打回原形**。
+
+**协调端派合并任务时要逐文件写清处置**，不要只说「解一下冲突」：
+
+- 基础设施类文件（`app.py` 这种多线共用的）——**不能 checkout 任何一侧**，必须真三方解：保住主干侧的基础设施，把自己的部分改成用它。
+- 共享定义类（`storage.py` 的 `NotFoundError`）——取主干侧打底，自己的增量加回去，**不许再定义一份**。
+- 单一所有者的文档（`database-guidelines.md`）——才是 `--theirs` 直接取。
+
+**给一个可自查的判据**：合并后测试数应当是「主干的数 + 自己这条线的增量」。如果只剩自己那条线的量级，就是把主干侧丢了。
+
 ### 绝不要拿真问题当探针
 
 想知道哪些 `question` 还没答，**看 `--peek` 的输出**，不要用 `reply --body "probe"` 去试——`reply` 是一次性的，探针会变成那条问题的正式答复，worker 拿到 "probe" 就带着它继续干活了。这个错我犯过一次，补救办法是立刻 `orca terminal send` 把真答复直接推进 worker 终端。
