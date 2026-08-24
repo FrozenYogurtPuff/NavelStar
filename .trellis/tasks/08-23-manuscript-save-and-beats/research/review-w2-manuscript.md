@@ -489,3 +489,95 @@ def update_beat(package_path, beat_id, changes):
 | 12 | `create_beat` / `update_beat` 的校验读仍在事务外，重叠保证被并发击穿 | 小问题 | ~8 行 + 1 测试 |
 
 **就地返修，仍不需要 `-r2`。** 改完交回我，我只需重跑变异矩阵 + 那个两标签页拖范围的复现。
+
+---
+
+# 五、第三轮复审（返修 `c3dc8f6`）
+
+同一评审人，仍未改动任何代码。scratchpad 副本上的临时改动全部还原并逐字节比对。
+
+## 结论：**实现修好了，但两条新测试守不住它——不通过**
+
+问题 12 的**实现**是真修好的，我用第二轮那两个复现逐字重跑确认。但新加的两条测试**拿掉 `BEGIN IMMEDIATE` 也不变红**，等于给这个修复配了一个假的护栏。差一行就对，见下。
+
+## ✅ 实现确实修好了
+
+第二轮那两个复现，逐字照搬重跑：
+
+| 复现 | 第二轮 | 本轮 |
+| --- | --- | --- |
+| 两标签页同时拖范围，40 轮 | **19/40 落库重叠**（第 2 轮就中） | **0/40**，40×200 + 40×422 一胜一负完全串行 |
+| 6 线程抢同一段范围，150 次 | **3 对重叠范围共存** | **0 对**，149 拒 1 过 |
+
+再加一个第二轮没跑过的混合负载——8 线程建 / 改范围 / 重排 / 删，约 240 次请求：
+
+```
+create 200:48  create 422:12   patch 200:39  patch 404:13  patch 422:8
+order 200:5    order 422:55    delete 200:47 delete 404:4
+negative=0  dup=0  contiguous=True  重叠对数=0  未捕获异常=0  500=0
+```
+
+### ✅ 两个函数都改了（additional 1）
+
+`create_beat` 与 `update_beat` **各自**都把 `_chapter` / 重复 id 检查 / `_validate_range` / `_validate_no_overlap` 关进了 `BEGIN IMMEDIATE`。不是又只改一个。
+
+### ✅ 没有越界（additional 3）
+
+`git diff --name-only f50ef69..c3dc8f6` 只有 `backend/manuscript.py` 和 `backend/tests/test_manuscript.py`。全分支 diff 里仍搜不到 `plan_node` / `text_ref` / `time_node` / `story_line`。既有 7 个测试文件 + `conftest.py` 的 diff 仍是 **0 行**，67 → 69。
+
+`ruff` / `mypy`（17 files）/ `pytest`（**69 passed**）三条全绿。
+
+### ✅ 无退化
+
+第二轮 26 条变异里挑了 13 条关键项重跑（重叠校验、重复 id 409、ULID、PATCH 字段、`chapter.version`、`work.revision`、范围边界、`range=None` 清空、delete 重编号、边界差一、`NotFoundError`、重排集合校验、`position` 默认值）——**全部仍然变红**。换事务写法没弄坏任何既有保证。
+
+## 🔴 问题 13【小问题】两条新测试不能证伪——差一行
+
+**additional 2 的答案是否定的。** 逐个拆：
+
+| 把实现改成 | 结果 |
+| --- | --- |
+| 只从 `create_beat` 拿掉 `BEGIN IMMEDIATE` | 🟢 **69 passed** |
+| 只从 `update_beat` 拿掉 | 🟢 **69 passed** |
+| **两个都拿掉** | 🟢 **69 passed** |
+| `create_beat` 降级成 deferred `BEGIN` | 🟢 **69 passed** |
+| `update_beat` 降级成 deferred `BEGIN` | 🟢 **69 passed** |
+| `create_beat` 的 `BEGIN` 挪到校验之后 | 🟢 **69 passed** |
+| （对照）`reorder_beats` 的 `BEGIN` 拿掉 | 🔴 变红，第二轮那条 trace 测试咬住了 |
+
+也就是说：**问题 12 的修复可以从代码里整个删掉，69 个测试还是全绿。** 下一次有人重构这两个函数，护栏不会响——而这条线上一轮栽的正是这个跟头（`reorder` 改了、`create`/`update` 忘了）。
+
+### 病灶：断言是对的，检查时机太早
+
+```python
+        second = pool.submit(second_client.post, ...)
+        assert not second.done()          # ← 刚 submit 微秒级，必然 not done，恒真
+        with calls_lock:
+            assert validation_calls == 1  # ← 第二个线程还没来得及跑到校验
+```
+
+`validation_calls == 1` 正是该断言的东西——有锁时第二个请求会卡在自己的 `BEGIN IMMEDIATE` 上，永远进不了 `_validate_no_overlap`。但断言紧跟着 `submit` 就执行了，第二个线程连启动都未必来得及，所以有锁没锁都是 1。
+
+而末尾那两条 `[200, 422]` 和「只落一条范围」也不解决问题：monkeypatch 的 `blocked_validate` **自己就制造了串行**（第一个调用者阻塞在调用 `original_validate` 之前），于是即使没有锁，第二个请求先校验先插入、第一个被放行后再校验就撞上——结果照样是一胜一负。**测试观察到的是自己那个桩的时序，不是数据库锁。**
+
+### 证据：补上一个等待，它就立刻能证伪
+
+我在两条断言前插入 0.3 秒（只改副本里的测试，已还原）：
+
+| | 结果 |
+| --- | --- |
+| 实现不动 + 断言前等 0.3s | 🟢 **16 passed**（不抖，锁真的挡住了第二个请求） |
+| 两个 `BEGIN IMMEDIATE` 都拿掉 + 等 0.3s | 🔴 **两条都失败** |
+
+**建议**：把 `assert not second.done()` 换成一个有界等待，确认第二个请求在这段时间里**始终**没能进入校验，再断言 `validation_calls == 1`。轮询比 `sleep` 更稳，例如在 0.3–0.5 秒内反复确认 `validation_calls` 恒为 1（或用 `second.result(timeout=0.3)` 期待超时）。两条测试各改一行。
+
+> 顺带一条**不是缺陷**的说明，免得下一轮误判：我拿掉 `create_beat` / `update_beat` 里的 `conn.rollback()` 时测试也不变红，但那是我的变异本身接近空操作——`open_package` 的 `finally: conn.close()` 会隐式回滚未提交事务（我实测确认：`BEGIN IMMEDIATE` + `INSERT` 后直接 `close()`，行数为 0）。所以那两行 `rollback()` 是防御性的冗余，**不需要为它补测试**。
+
+## 分流
+
+| # | 问题 | 判定 | 工作量 |
+| --- | --- | --- | --- |
+| 12 | `create_beat` / `update_beat` 的校验读在事务外 | ✅ **实现已修，实测 19/40 → 0/40** | — |
+| 13 | 守它的两条新测试不能证伪 | 小问题 | 每条 1 行 |
+
+**就地返修，不需要 `-r2`。** 改完交回我，我只需重跑那 6 条拆 `BEGIN IMMEDIATE` 的变异——它们必须变红。
