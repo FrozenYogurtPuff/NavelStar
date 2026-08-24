@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class RequestBody(BaseModel):
@@ -20,6 +20,13 @@ class StoryLineCreate(RequestBody):
 class StoryLinePatch(RequestBody):
     title: str | None = None
     color: str | None = None
+
+    @field_validator("title", "color", mode="before")
+    @classmethod
+    def reject_null(cls, value: Any) -> Any:
+        if value is None:
+            raise ValueError("must not be null")
+        return value
 
 
 class StoryLineOrder(RequestBody):

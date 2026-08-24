@@ -186,6 +186,7 @@ def test_invalid_bodies_are_422_and_node_order_requires_parent_id(seeded: Path) 
         ("patch", "/story-lines/l1", {"title": 42}),
         ("put", "/story-lines/order", {}),
         ("post", "/plan-nodes", {"id": A, "lineId": "l1", "parentId": None, "position": "x"}),
+        ("post", "/plan-nodes", {"id": A, "lineId": "l1", "parentId": None, "position": 3}),
         ("patch", "/plan-nodes/n1", {"title": 42}),
         ("put", "/story-lines/l1/node-order", {"nodeIds": ["n6", "n3", "n1"]}),
         ("post", "/plan-nodes/n1/text-refs", {"id": A, "position": 1}),
@@ -198,6 +199,70 @@ def test_invalid_bodies_are_422_and_node_order_requires_parent_id(seeded: Path) 
         assert response.status_code == 422, (method, path, response.text)
     after = [node["id"] for node in load_work(seeded)["nodes"] if node["lineId"] == "l1" and node["parentId"] is None]
     assert after == before
+
+
+def test_story_line_patch_rejects_explicit_null_without_writing(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    before = next(line for line in load_work(seeded)["lines"] if line["id"] == "l1")
+    for field in ("title", "color"):
+        response = client.patch("/story-lines/l1", json={field: None})
+        assert response.status_code == 422
+    after = next(line for line in load_work(seeded)["lines"] if line["id"] == "l1")
+    assert after == before
+
+
+def test_patch_routes_preserve_omitted_fields(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+
+    line_before = next(line for line in load_work(seeded)["lines"] if line["id"] == "l1")
+    assert client.patch("/story-lines/l1", json={"title": "renamed"}).status_code == 200
+    line_after = next(line for line in load_work(seeded)["lines"] if line["id"] == "l1")
+    assert line_after == {**line_before, "title": "renamed"}
+
+    node_before = next(node for node in load_work(seeded)["nodes"] if node["id"] == "n1")
+    assert client.patch("/plan-nodes/n1", json={"title": "node renamed"}).status_code == 200
+    node_after = next(node for node in load_work(seeded)["nodes"] if node["id"] == "n1")
+    assert node_after["body"] == node_before["body"]
+    assert node_after["timePointId"] == node_before["timePointId"]
+
+    ref_before = next(ref for ref in node_after["textRefs"] if ref["id"] == "ref-n1-1")
+    assert client.patch(
+        "/text-refs/ref-n1-1", json={"to": {"chapterId": "c3"}}
+    ).status_code == 200
+    ref_after = next(
+        ref
+        for ref in next(node for node in load_work(seeded)["nodes"] if node["id"] == "n1")[
+            "textRefs"
+        ]
+        if ref["id"] == "ref-n1-1"
+    )
+    assert ref_after["from"] == ref_before["from"]
+    assert ref_after["timePointId"] == ref_before["timePointId"]
+
+
+def test_reorder_rejects_cross_line_parent_and_incomplete_group(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    cross_line = client.put(
+        "/story-lines/l2/node-order", json={"parentId": "n1", "nodeIds": ["n2"]}
+    )
+    assert cross_line.status_code == 422
+    assert cross_line.json()["error"] == "constraint_violated"
+
+    roots_before = [
+        node["id"]
+        for node in load_work(seeded)["nodes"]
+        if node["lineId"] == "l1" and node["parentId"] is None
+    ]
+    incomplete = client.put(
+        "/story-lines/l1/node-order", json={"parentId": None, "nodeIds": roots_before[:-1]}
+    )
+    assert incomplete.status_code == 422
+    roots_after = [
+        node["id"]
+        for node in load_work(seeded)["nodes"]
+        if node["lineId"] == "l1" and node["parentId"] is None
+    ]
+    assert roots_after == roots_before
 
 
 def test_domain_errors_use_honest_codes(seeded: Path) -> None:
