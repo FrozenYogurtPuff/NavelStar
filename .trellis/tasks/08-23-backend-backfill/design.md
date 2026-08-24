@@ -138,7 +138,7 @@ work (单例，一个包一份)
 **这不是缺陷，是已知取舍。** 三条给下一个人：
 
 1. `08-15` 重开一轮时**删掉 `withDeferredCards`**，改从它自己的接口取。
-2. 同时检查 `withMockedPanels`（`revisions` / `context` / `candidates` / `analysis` / `thread` 那五个假面板）——它们是另一回事，界面本身还是假的，不要一起删。
+2. 同时**检查**（不是删）`withMockedPanels`（`revisions` / `context` / `candidates` / `analysis` / `thread` 那五个假面板）。CONTROL 侧 backlog 的措辞是「一并检查 `withMockedPanels` 是否也该退场」，本文与交接物的措辞是「不要顺手删」——**两句说的是同一件事**：删 `withDeferredCards` 时**顺手连它一起删是错的**，因为它们各有各的理由（卡片是后端推迟，五个面板是界面本身还没做）；但**单独评估它该不该退场是应该的**，届时若那五个界面已经做出来了，它自然就该走。
 3. 完整背景：CONTROL 侧 `docs/backlog/deferred-card-backend-and-seed.md`。
 
 ### 2.1 包怎么被打开 —— 【已批准】本树用临时形态，但不许做成死结构

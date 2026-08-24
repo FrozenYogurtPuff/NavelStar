@@ -121,7 +121,8 @@ frontend/src/session.tsx  →  withDeferredCards()
 你重开一轮时：
 
 1. **删掉 `withDeferredCards`**，改从你自己的接口取 `concepts` / `relations`。它只此一处，一删了之。
-2. **不要顺手删 `withMockedPanels`** —— 那是另一回事。`revisions` / `context` / `candidates` / `analysis` / `thread` 五个数组对应的界面本身还是假的，它们从种子取是另一条理由，与你无关。
+2. **不要顺手删 `withMockedPanels`，但要单独评估它。** 那是另一回事：`revisions` / `context` / `candidates` / `analysis` / `thread` 五个数组对应的**界面本身还是假的**，它们从种子取是另一条理由。
+   CONTROL 侧 `docs/backlog/deferred-card-backend-and-seed.md` 写的是「一并检查 `withMockedPanels` 是否也该退场」——**与本条不矛盾**：不许跟着 `withDeferredCards` 一起删（两者理由不同），但该单独看一眼；届时若那五个界面已经做出来了，它自然就该走。
 3. 后端这边，卡片表往 `backend/aggregate.py` 的 `aggregate_assembler` 注册自己的 loader，往 `cascade_registry` 注册删时间点时的快照与存在区间清理——两个注册点都已就位并有测试，见本文前面几节。
 
 完整背景：CONTROL 侧 `docs/backlog/deferred-card-backend-and-seed.md`。
