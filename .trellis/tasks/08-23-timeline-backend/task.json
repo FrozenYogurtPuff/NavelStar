@@ -3,7 +3,7 @@
   "name": "timeline-backend",
   "title": "时间轴持久化：时间点、文件夹、级联",
   "description": "切片6之二。时间轴文件夹树的增删改与移动、解散分组、删除时的引用级联与影响面统计。此表与 08-15 共用。",
-  "status": "planning",
+  "status": "in_progress",
   "dev_type": null,
   "scope": null,
   "package": null,
