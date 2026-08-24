@@ -8,7 +8,13 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from .storage import ConflictError, PackageError, open_package
+from .storage import (
+    ConflictError,
+    EntityNotFoundError,
+    PackageError,
+    RequestError,
+    open_package,
+)
 
 
 @contextmanager
@@ -18,6 +24,9 @@ def _write_package(package: str | Path) -> Iterator[sqlite3.Connection]:
         conn.execute("BEGIN IMMEDIATE")
         try:
             yield conn
+        except sqlite3.IntegrityError:
+            conn.rollback()
+            raise RequestError("write violates a data constraint") from None
         except BaseException:
             conn.rollback()
             raise
@@ -36,7 +45,7 @@ def _validate_id(value: str) -> str:
 def _require(conn: sqlite3.Connection, table: str, entity_id: str, label: str) -> sqlite3.Row:
     row = conn.execute(f"SELECT * FROM {table} WHERE id=?", (entity_id,)).fetchone()
     if row is None:
-        raise PackageError(f"no such {label}")
+        raise EntityNotFoundError(f"no such {label}")
     return row
 
 
@@ -71,7 +80,7 @@ def _set_order(
 ) -> None:
     existing = _ordered_ids(conn, table, where, args)
     if len(set(ordered_ids)) != len(ordered_ids) or set(existing) != set(ordered_ids):
-        raise PackageError("order must contain every sibling exactly once")
+        raise RequestError("order must contain every sibling exactly once")
     # Only the validated sibling set may enter the temporary range. In
     # particular, do not move a row inserted by a concurrent writer.
     if existing:
@@ -98,7 +107,7 @@ def _insert_at(
 ) -> None:
     siblings = _ordered_ids(conn, table, where, args)
     if not 0 <= position <= len(siblings):
-        raise PackageError("position is outside the sibling insertion range")
+        raise RequestError("position is outside the sibling insertion range")
     if siblings:
         marks = ",".join("?" for _ in siblings)
         conn.execute(
@@ -111,6 +120,14 @@ def _insert_at(
         f"UPDATE {table} SET position=? WHERE id=?",
         [(index, sibling_id) for index, sibling_id in enumerate(siblings)],
     )
+
+
+def _validate_time_point(conn: sqlite3.Connection, value: Any) -> str | None:
+    if value is None:
+        return None
+    time_point_id = str(value)
+    _require(conn, "time_node", time_point_id, "time point")
+    return time_point_id
 
 
 def _validate_point(conn: sqlite3.Connection, point: dict[str, Any]) -> tuple[str, str | None]:
@@ -186,12 +203,12 @@ def create_plan_node(package: str | Path, data: dict[str, Any]) -> dict[str, int
         if parent_id is not None:
             parent = _require(conn, "plan_node", str(parent_id), "parent node")
             if parent["line_id"] != line_id:
-                raise PackageError("parent and child must belong to the same story line")
+                raise RequestError("parent and child must belong to the same story line")
         _insert_at(
             conn, "plan_node", "line_id=? AND parent_id IS ?", (line_id, parent_id),
             node_id, position, "INSERT INTO plan_node VALUES(?,?,?,?,?,?,?)",
             (node_id, line_id, parent_id, position, str(data["title"]),
-             str(data.get("body", "")), data.get("timePointId")),
+             str(data.get("body", "")), _validate_time_point(conn, data.get("timePointId"))),
         )
         revision = _bump(conn)
     return {"revision": revision}
@@ -205,7 +222,7 @@ def update_plan_node(package: str | Path, node_id: str, data: dict[str, Any]) ->
         if keys:
             conn.execute(
                 f"UPDATE plan_node SET {', '.join(f'{columns[key]}=?' for key in keys)} WHERE id=?",
-                (*(data[key] for key in keys), node_id),
+                (*(data[key] if key != "timePointId" else _validate_time_point(conn, data[key]) for key in keys), node_id),
             )
         revision = _bump(conn)
     return {"revision": revision}
@@ -219,7 +236,7 @@ def reorder_plan_nodes(
         if parent_id is not None:
             parent = _require(conn, "plan_node", parent_id, "parent node")
             if parent["line_id"] != line_id:
-                raise PackageError("parent does not belong to the story line")
+                raise RequestError("parent does not belong to the story line")
         _set_order(conn, "plan_node", "line_id=? AND parent_id IS ?", (line_id, parent_id), node_ids)
         revision = _bump(conn)
     return {"revision": revision}
@@ -233,13 +250,19 @@ def delete_plan_node(package: str | Path, node_id: str) -> dict[str, Any]:
             "UNION ALL SELECT n.id FROM plan_node n JOIN doomed d ON n.parent_id=d.id) "
             "SELECT id FROM doomed", (node_id,)
         )]
+        refs = [str(row[0]) for row in conn.execute(
+            "WITH RECURSIVE doomed(id) AS (SELECT id FROM plan_node WHERE id=? "
+            "UNION ALL SELECT n.id FROM plan_node n JOIN doomed d ON n.parent_id=d.id) "
+            "SELECT r.id FROM text_ref r JOIN doomed d ON d.id=r.node_id ORDER BY r.position,r.id",
+            (node_id,),
+        )]
         conn.execute("DELETE FROM plan_node WHERE id=?", (node_id,))
         siblings = _ordered_ids(
             conn, "plan_node", "line_id=? AND parent_id IS ?", (node["line_id"], node["parent_id"])
         )
         _set_order(conn, "plan_node", "line_id=? AND parent_id IS ?", (node["line_id"], node["parent_id"]), siblings)
         revision = _bump(conn)
-    return {"revision": revision, "deleted": doomed}
+    return {"revision": revision, "deleted": [*doomed, *refs]}
 
 
 def create_text_ref(package: str | Path, node_id: str, data: dict[str, Any]) -> dict[str, int]:
@@ -253,7 +276,7 @@ def create_text_ref(package: str | Path, node_id: str, data: dict[str, Any]) -> 
             conn, "text_ref", "node_id=?", (node_id,), ref_id, position,
             "INSERT INTO text_ref VALUES(?,?,?,?,?,?,?,?)",
             (ref_id, node_id, position, from_chapter, from_beat, to_chapter, to_beat,
-             data.get("timePointId")),
+             _validate_time_point(conn, data.get("timePointId"))),
         )
         revision = _bump(conn)
     return {"revision": revision}
@@ -266,7 +289,7 @@ def update_text_ref(package: str | Path, ref_id: str, data: dict[str, Any]) -> d
         end = data.get("to", {"chapterId": current["to_chapter_id"], "beatId": current["to_beat_id"]})
         from_chapter, from_beat = _validate_point(conn, start)
         to_chapter, to_beat = _validate_point(conn, end)
-        time_point = data.get("timePointId", current["time_point_id"])
+        time_point = _validate_time_point(conn, data.get("timePointId", current["time_point_id"]))
         conn.execute(
             "UPDATE text_ref SET from_chapter_id=?,from_beat_id=?,to_chapter_id=?,to_beat_id=?,time_point_id=? WHERE id=?",
             (from_chapter, from_beat, to_chapter, to_beat, time_point, ref_id),

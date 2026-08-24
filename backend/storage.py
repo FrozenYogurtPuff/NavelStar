@@ -38,6 +38,14 @@ class ConflictError(PackageError):
     """The requested identifier already exists."""
 
 
+class RequestError(PackageError):
+    """A syntactically valid request violates a domain rule."""
+
+
+class EntityNotFoundError(RequestError):
+    """A requested entity does not exist in the open package."""
+
+
 class FutureSchemaError(PackageError):
     pass
 

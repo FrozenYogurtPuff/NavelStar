@@ -11,10 +11,11 @@ from backend.plan import (
     create_plan_node,
     create_text_ref,
     delete_plan_node,
+    delete_story_line,
     reorder_plan_nodes,
     reorder_text_refs,
 )
-from backend.storage import PackageError, connect, load_work
+from backend.storage import PackageError, RequestError, connect, load_work
 
 A = "01ARZ3NDEKTSV4RRFFQ69G5FAA"
 B = "01ARZ3NDEKTSV4RRFFQ69G5FAB"
@@ -43,6 +44,38 @@ def test_three_level_subtree_delete_leaves_no_orphans(seeded: Path) -> None:
         assert conn.execute("SELECT COUNT(*) FROM plan_node n LEFT JOIN plan_node p ON p.id=n.parent_id WHERE n.parent_id IS NOT NULL AND p.id IS NULL").fetchone()[0] == 0
         positions = [row[0] for row in conn.execute("SELECT position FROM plan_node WHERE line_id='l1' AND parent_id IS NULL ORDER BY position")]
     assert positions == list(range(len(positions)))
+
+
+def test_delete_story_line_reports_nodes_and_refs(seeded: Path) -> None:
+    result = delete_story_line(seeded, "l1")
+    assert result["deleted"][0] == "l1"
+    assert {"n1", "n2", "n3", "n4", "n6", "n7"}.issubset(result["deleted"]) 
+    assert {"ref-n1-1", "ref-n2-1", "ref-n3-1", "ref-n4-1", "ref-n7-1"}.issubset(result["deleted"])
+    work = load_work(seeded)
+    assert [line["id"] for line in work["lines"]] == ["l2"]
+    assert {node["id"] for node in work["nodes"]} == {"n5", "n8"}
+
+
+def test_delete_middle_node_reindexes_remaining_siblings(seeded: Path) -> None:
+    before = [node["id"] for node in load_work(seeded)["nodes"] if node["lineId"] == "l1" and node["parentId"] is None]
+    delete_plan_node(seeded, before[1])
+    with connect(seeded) as conn:
+        rows = conn.execute(
+            "SELECT id,position FROM plan_node WHERE line_id='l1' AND parent_id IS NULL ORDER BY position"
+        ).fetchall()
+    assert [row["id"] for row in rows] == [before[0], before[2]]
+    assert [row["position"] for row in rows] == [0, 1]
+
+
+def test_plan_node_reorder_handles_root_and_child_groups(seeded: Path) -> None:
+    roots = [node["id"] for node in load_work(seeded)["nodes"] if node["lineId"] == "l1" and node["parentId"] is None]
+    reorder_plan_nodes(seeded, "l1", None, list(reversed(roots)))
+    children = [node["id"] for node in load_work(seeded)["nodes"] if node["parentId"] == "n1"]
+    if len(children) > 1:
+        reorder_plan_nodes(seeded, "l1", "n1", list(reversed(children)))
+    work = load_work(seeded)
+    root_positions = [node["position"] for node in work["nodes"] if node["lineId"] == "l1" and node["parentId"] is None]
+    assert root_positions == list(range(len(root_positions)))
 
 
 def test_five_nonadjacent_text_refs_keep_author_order(seeded: Path) -> None:
@@ -102,7 +135,7 @@ def test_concurrent_insert_and_reorder_never_commit_temporary_positions(seeded: 
             ]
         try:
             reorder_plan_nodes(seeded, "l1", None, list(reversed(ids)))
-        except PackageError as exc:
+        except RequestError as exc:
             # A complete order can become stale before the use case acquires
             # its lock. That is an explicit domain rejection, never sqlite3.
             assert "order must contain" in str(exc)
