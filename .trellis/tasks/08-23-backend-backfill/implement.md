@@ -152,6 +152,20 @@ orca orchestration check --run <run> --wait \
 
 **停下之前先跑一次** `orca orchestration check --run <CONTROL 的 run> --peek --format --json`，看有没有 CONTROL 的信。
 
+### dispatch settle 之后，worker 就成了哑巴
+
+返修循环里最常见的卡点：worker 的 dispatch 一旦 settle（它发过一次 `worker_done`），后面几轮它**既发不出 `worker_done`**（`dispatch already completed`）**也用不了 `ask`**（`ask requires an active supervised Dispatch`）。它把活干完了，报告写好了，然后安静地停在提示符上——协调端在 `--wait` 里什么也等不到。
+
+已经真实发生过四次，最久的一次白等近一小时。
+
+**协调端要做的：**
+
+- 返修循环里**不要指望 `worker_done`**。每隔一两个 `--wait` 周期就 `orca terminal read --terminal <handle> --screen --limit 40` 去读它们的终端，结论就在屏幕上。
+- 看到「idle」而近期又有提交，基本就是做完了没发出来 —— 直接读屏，别再等。
+- 顺手催一句让它改用 `--type status`，但**不要依赖它记得**。
+
+**给 worker 的任务书里要写：** dispatch settle 后就用 `orca orchestration send --type status`，或者干脆把结论打在自己终端上；**绝不要**对协调端的 Run 执行 `check` / `--ack` —— 有一个 worker 这么干过，ack 会把整批标记已读，吃掉别的 worker 发给协调端的消息。
+
 ### 绝不要拿真问题当探针
 
 想知道哪些 `question` 还没答，**看 `--peek` 的输出**，不要用 `reply --body "probe"` 去试——`reply` 是一次性的，探针会变成那条问题的正式答复，worker 拿到 "probe" 就带着它继续干活了。这个错我犯过一次，补救办法是立刻 `orca terminal send` 把真答复直接推进 worker 终端。
