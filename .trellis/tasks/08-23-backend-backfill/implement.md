@@ -74,9 +74,9 @@ orca orchestration worker-read <dispatch_id> --json    # 读有界输出
 | --- | --- |
 | `<initials>` | 特性名各段首字母。本树恒为 `bb` |
 | `<fe\|be>` | **必填，紧跟首字母**。它同时决定实现用哪个 agent |
-| `w<N>` | 期数。只有一期时省略；本树有三波，一律带 `w1`/`w2`/`w3` |
+| `w<N>` | **只标 sub-feature —— 这个特性里一块独立的新工作。** 它回答「第几块新工作」，不是「第几次返工」。只有一块时省略；本树三波，一律带 `w1`/`w2`/`w3` |
 | `<slug>` | 该期做什么，kebab-case，两三个词 |
-| `r<N>` | 轮数。**第一轮省略**，返修后从 `r2` 起 |
+| `r<N>` | 轮数。**第一轮省略**，返修后从 `r2` 起。**挂在原 sub-feature 名下，`w` 号不变** |
 | `review` | 评审 worktree 加在最后 |
 
 配套三条：
@@ -86,6 +86,24 @@ orca orchestration worker-read <dispatch_id> --json    # 读有界输出
 - **display name 与 worktree 名一致**，不要另起中文显示名——中文名在 CLI 选择器里不好用。
 
 **已经在跑的不改名**（改名要连分支与 dispatch 一起动，代价大于收益）。已存在的 `work-package-and-read-be` 保持原样，只约束新开的。
+
+#### 禁止拿 `w` 当返工计数器【用户已定 · 2026-08-24】
+
+> 只有不同的 sub-feature 才需要用 w 来分期……这些调整并没有创造新的 sub-feature，因此禁止自增 w 期数。
+
+**评审意见与对应修改不是新的 sub-feature。** 处理顺序：
+
+1. **优先交回原 implementer 原地改、原 reviewer 复审** —— worktree 与终端都还活着，**连新 worktree 都不用开**。这是默认路径。
+2. 原地做不了（改动过多）才开 `-r<N>`，**挂在原 sub-feature 名下、`w` 号不变**。
+
+```
+bb-be-w2-timeline             第二块新工作
+bb-be-w2-timeline-review      它的评审
+bb-be-w2-timeline-r2          改动过多，另开一轮 —— w 号仍是 w2
+bb-be-w2-timeline-r2-review   对应评审
+```
+
+错的写法：把一批评审修改叫成 `bb-be-w3-review-fixes`。
 
 本树接下来的名字：
 
@@ -128,6 +146,7 @@ orca orchestration check --run <run> --wait \
 2. **超时不等于出事**，是检查点，继续 `--wait` 就行。别把超时当成「没人干活了」而收工。
 3. **回复 ≠ ack。** 不 `--ack <deliveryId>` 会一直重放同一批。
 4. **一个 Run 同时只能有一个 waiter**，别并发起两个 `--wait`。
+5. **`--timeout-ms` 不要超过 shell 的 600000（10 分钟）上限**，否则 Bash 工具先超时、`--wait` 被杀掉。用 `--timeout-ms 540000` 反复循环，别指望一次等 25 分钟。
 
 只有**所有 worker 都 settle、这一波真的收口**之后，才停下来报告。
 
