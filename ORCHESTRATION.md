@@ -227,6 +227,8 @@ rci-fe-w2-time-picker-r2-review   对应的评审
 | **`orchestration send` 不唤醒终端** | 发出去了、`ok: true`，但对方永远没反应 | `send` 只是投进收件箱，对方要自己跑 `check` 才看得到。**凡是要对方立刻动作的，一律用 `terminal send`**；`orchestration send` 只用于对方正阻塞在 `check --wait` 上的情况。尤其别和「等我答复前不要推进」这类指令叠加——那会让它永远等不到 |
 | **发完不验证** | 以为送到了，其实没有 | 发完之后 grep 对方的 transcript 确认收到，再报「已下达」。一条命令的事 |
 | **529 之后 worker 不会自己恢复** | worker 撞 `API Error: 529 Overloaded`，之后终端 running 但分支 head 一直不动 | Claude Code 的 TUI 在回应失败后停在输入框等下一条输入，**它不是在重试，是在等人**。等多久都不会动。直接重催：`orca terminal send --terminal <handle> --text "继续" --enter`，上下文还在。**怎么判它是停住还是在想**：**看 transcript 文件的 mtime**——几秒内还在写就是在干活；mtime 停住 + 末尾是 API 错误，才是停住。**不要用「分支 head 不动」判断**：worker 从收到任务到第一个 commit 之间可能长时间只改工作区，head 不动是正常的 |
+| **评审 worktree 的 base 不含被评审的改动** | 评审报出「不通过」，但被评的东西其实是对的 | 开评审 worktree 时 base 挑成了主干而不是含该改动的分支，于是评审者在一份没有那些改动的代码上核验，自然处处对不上。**开评审 worktree 前先确认 base 含被评审的提交**，报出异常先怀疑这一条 |
+| **消息正文被 shell 吃掉** | 发给 agent 的文本里，反引号包住的部分变成空白 | `terminal send --text "...内容..."` 用双引号内联时，反引号里的东西会被 shell 当命令执行。**给 agent 的文本一律先写进文件**（用带引号的 heredoc，`<<'EOF'`），再 `--text "$(cat 文件)"`。发完顺手核对对方收到的原文 |
 | **心跳过密** | 前导默认每 5 分钟一次，把上层反复唤醒 | 派工后改成 20 分钟一次；`worker_done` / `ask` / `escalation` 本身就是存活信号 |
 
 ---
