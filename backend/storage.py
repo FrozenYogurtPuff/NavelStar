@@ -34,6 +34,10 @@ class PackageNotFoundError(PackageError):
     """No package exists at the given path. Never raised for a broken package."""
 
 
+class NotFoundError(PackageError):
+    """A requested entity does not exist in an otherwise valid package."""
+
+
 class FutureSchemaError(PackageError):
     pass
 
