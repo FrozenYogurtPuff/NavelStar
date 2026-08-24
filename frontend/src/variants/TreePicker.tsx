@@ -135,9 +135,13 @@ export function TreePicker(props: TreePickerProps) {
   }, [rows, text, collapsed]);
 
   const toggle = (id: string) => {
-    // The draft is held by gap index, and folding renumbers the gaps. Dropping
-    // it is the honest move: keeping it would silently retarget a moment the
-    // author had already aimed.
+    // The draft is held by gap index, and folding *above* it renumbers the
+    // gaps under it — keeping the draft would then silently move a moment to a
+    // slot the author never pointed at. Folding below it changes no index, so
+    // this drops more than it strictly must. That is the trade wanted: the two
+    // mistakes are a retyped name against a moment quietly filed in the wrong
+    // place, and folding is how a target gets found in the first place, which
+    // happens before the aiming rather than during it.
     setDraftAt(null);
     setCollapsed((current) => {
       const next = new Set(current);

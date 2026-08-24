@@ -704,13 +704,21 @@ describe("inserting around a folded stretch", () => {
   it("drops a half-aimed draft rather than letting a fold move it", () => {
     const dialog = openTimePicker();
     enterInsertMode(dialog);
+    // 「入司夜」之后是从上往下数第 5 条缝。
     draftInto(dialog, "在「入司夜」之后插入时间点", "半个名字");
 
-    fold(dialog, "青绫案发");
+    // 折的是这条缝**上面**那一段：「三年前」收进去，它下面每一行都往上挪一
+    // 格，第 5 条缝于是变成「名册被点」之后。折下面的「青绫案发」不算数——
+    // 那只删掉缝隙之后的行，下标一个都不动，草稿留着也不会跑。
+    fold(dialog, "入司之前");
+
     expect(within(dialog).queryByLabelText("新时间点名称")).toBeNull();
-    // 插入模式还在，只是要重新瞄一次。
+    // 两条缝都还是空的缝：草稿没有被悄悄挪到隔壁那一条上去。
     expect(
       within(dialog).getByRole("button", { name: "在「入司夜」之后插入时间点" }),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("button", { name: "在「名册被点」之后插入时间点" }),
     ).toBeInTheDocument();
   });
 });
