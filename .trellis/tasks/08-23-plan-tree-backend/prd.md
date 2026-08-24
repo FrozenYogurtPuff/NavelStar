@@ -28,6 +28,16 @@
 - id 生成方式改成父任务 design 3.1 定下的形式（现在是 `n${seq}` / `ref-${nodeId}-${seq}`，`session.tsx:359,429`）。
 - **`insertPlanNode` 与 `ensureChildAndDrill` 的同步返回 id 不得破坏**——`ensureChildAndDrill`（`session.tsx:375`）建完子节点立刻用它的 id 选中并下钻，改成异步会让下钻手感垮掉。
 
+## 带触发条件的欠账：`text_ref` 缺外键
+
+评审实测：`text_ref` 只有 `node_id` 一个外键，`from_chapter_id` / `from_beat_id` / `to_chapter_id` / `to_beat_id` **全裸**。手工删掉一章不会报错，当场留下悬空的对应处。
+
+**本轮不修**，理由是具体的：本树里**没有任何删除章或删除节拍的代码路径**——建章删章的界面不在本树范围。所以今天没有入口能造出悬空对应处，这个外键保护的是一个不存在的操作。而补它要加 schema version 2 重建表，`MIGRATIONS` 是时间轴线正在加的共享映射，被引用的 `chapter` / `beat` 又正被正文线改；三条线并行时动共享 migration，冲突概率高、收益为零。
+
+> **触发条件（硬性）**：谁将来加「删除章」或「删除节拍」的接口，**必须在同一个 PR 里先补上这两组外键**。不许先上接口、后补约束。
+
+这不是含糊的 TODO，是一条带条件的欠账。范围合同那句「章被删除后指向它的对应处失效」（`.trellis/tasks/08-14-first-version-scope/prd.md:136`）在删除接口出现之前无从违反，出现之后必须同时满足。
+
 ## Acceptance Criteria
 
 - [ ] 建线、建节点、下钻建子节点、拖拽重排、删除子树，逐项重开后仍在，且顺序与层级一致。
