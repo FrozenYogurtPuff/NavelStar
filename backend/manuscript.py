@@ -5,7 +5,7 @@ import re
 import sqlite3
 from typing import Any
 
-from .storage import PackageError, open_package
+from .storage import NotFoundError, PackageError, open_package
 
 _ULID = re.compile(r"^[0-9A-HJKMNP-TV-Z]{26}$")
 _DEFAULT_COLOR = "#64748b"
@@ -31,7 +31,7 @@ def _bump_revision(conn: sqlite3.Connection) -> int:
 def _chapter(conn: sqlite3.Connection, chapter_id: str) -> sqlite3.Row:
     row = conn.execute("SELECT id, text FROM chapter WHERE id = ?", (chapter_id,)).fetchone()
     if row is None:
-        raise PackageError("no such chapter")
+        raise NotFoundError("no such chapter")
     return row
 
 
@@ -47,8 +47,12 @@ def _validate_range(value: dict[str, int] | None, text_length: int) -> None:
         raise PackageError("beat range is outside chapter text")
 
 
-def _validate_no_overlap(conn: sqlite3.Connection, chapter_id: str, beat_id: str | None,
-                         value: dict[str, int] | None) -> None:
+def _validate_no_overlap(
+    conn: sqlite3.Connection,
+    chapter_id: str,
+    beat_id: str | None,
+    value: dict[str, int] | None,
+) -> None:
     if value is None:
         return
     rows = conn.execute(
@@ -66,7 +70,11 @@ def save_chapter_text(package_path: str, chapter_id: str, text: str) -> dict[str
     with open_package(package_path) as conn:
         _chapter(conn, chapter_id)
         with conn:
-            conn.execute("UPDATE chapter SET text = ?, version = version + 1 WHERE id = ?", (text, chapter_id))
+            # Shortened text is re-aligned by the client; the server does not clamp old ranges.
+            conn.execute(
+                "UPDATE chapter SET text = ?, version = version + 1 WHERE id = ?",
+                (text, chapter_id),
+            )
             revision = _bump_revision(conn)
         return {"revision": revision}
 
@@ -80,17 +88,25 @@ def create_beat(package_path: str, chapter_id: str, beat: dict[str, Any]) -> dic
         rng = beat.get("range")
         _validate_range(rng, len(chapter["text"]))
         _validate_no_overlap(conn, chapter_id, None, rng)
-        position = int(beat.get("position", conn.execute(
-            "SELECT COALESCE(MAX(position) + 1, 0) FROM beat WHERE chapter_id = ?", (chapter_id,)
-        ).fetchone()[0]))
+        position = int(beat["position"])
         with conn:
-            conn.execute(
-                "INSERT INTO beat(id,chapter_id,position,title,range_start,range_end,color,tail_following) "
-                "VALUES(?,?,?,?,?,?,?,?)",
-                (beat["id"], chapter_id, position, beat["title"],
-                 None if rng is None else rng["start"], None if rng is None else rng["end"],
-                 beat.get("color", _DEFAULT_COLOR), int(bool(beat.get("tailFollowing", False)))),
-            )
+            try:
+                conn.execute(
+                    "INSERT INTO beat(id,chapter_id,position,title,range_start,range_end,color,"
+                    "tail_following) VALUES(?,?,?,?,?,?,?,?)",
+                    (
+                        beat["id"],
+                        chapter_id,
+                        position,
+                        beat["title"],
+                        None if rng is None else rng["start"],
+                        None if rng is None else rng["end"],
+                        beat.get("color", _DEFAULT_COLOR),
+                        int(bool(beat.get("tailFollowing", False))),
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise PackageError("beat position or reference is already used") from exc
             revision = _bump_revision(conn)
         return {"revision": revision}
 
@@ -98,16 +114,22 @@ def create_beat(package_path: str, chapter_id: str, beat: dict[str, Any]) -> dic
 def update_beat(package_path: str, beat_id: str, changes: dict[str, Any]) -> dict[str, Any]:
     with open_package(package_path) as conn:
         row = conn.execute(
-            "SELECT b.chapter_id, c.text FROM beat b JOIN chapter c ON c.id = b.chapter_id WHERE b.id = ?",
+            "SELECT b.chapter_id, c.text FROM beat b JOIN chapter c ON c.id = b.chapter_id "
+            "WHERE b.id = ?",
             (beat_id,),
         ).fetchone()
         if row is None:
-            raise PackageError("no such beat")
+            raise NotFoundError("no such beat")
         if "range" in changes:
             rng = changes["range"]
             _validate_range(rng, len(row["text"]))
             _validate_no_overlap(conn, row["chapter_id"], beat_id, rng)
-        allowed = {"title": "title", "range": "range", "color": "color", "tailFollowing": "tail_following"}
+        allowed = {
+            "title": "title",
+            "range": "range",
+            "color": "color",
+            "tailFollowing": "tail_following",
+        }
         assignments: list[str] = []
         values: list[Any] = []
         for key, column in allowed.items():
@@ -115,7 +137,12 @@ def update_beat(package_path: str, beat_id: str, changes: dict[str, Any]) -> dic
                 assignments.append(f"{column} = ?")
                 value = changes[key]
                 if key == "range":
-                    values.extend([None if value is None else value["start"], None if value is None else value["end"]])
+                    values.extend(
+                        [
+                            None if value is None else value["start"],
+                            None if value is None else value["end"],
+                        ]
+                    )
                     assignments[-1:] = ["range_start = ?", "range_end = ?"]
                 else:
                     values.append(int(bool(value)) if key == "tailFollowing" else value)
@@ -130,22 +157,46 @@ def update_beat(package_path: str, beat_id: str, changes: dict[str, Any]) -> dic
 
 def delete_beat(package_path: str, beat_id: str) -> dict[str, Any]:
     with open_package(package_path) as conn:
-        if conn.execute("SELECT 1 FROM beat WHERE id = ?", (beat_id,)).fetchone() is None:
-            raise PackageError("no such beat")
+        row = conn.execute("SELECT chapter_id FROM beat WHERE id = ?", (beat_id,)).fetchone()
+        if row is None:
+            raise NotFoundError("no such beat")
         with conn:
             conn.execute("DELETE FROM beat WHERE id = ?", (beat_id,))
+            survivors = conn.execute(
+                "SELECT id FROM beat WHERE chapter_id = ? ORDER BY position", (row["chapter_id"],)
+            ).fetchall()
+            conn.executemany(
+                "UPDATE beat SET position = ? WHERE id = ?",
+                [(-1000000000 - index, survivor["id"]) for index, survivor in enumerate(survivors)],
+            )
+            conn.executemany(
+                "UPDATE beat SET position = ? WHERE id = ?",
+                [(index, survivor["id"]) for index, survivor in enumerate(survivors)],
+            )
             revision = _bump_revision(conn)
         return {"revision": revision, "deleted": [beat_id]}
 
 
 def reorder_beats(package_path: str, chapter_id: str, beat_ids: list[str]) -> dict[str, Any]:
     with open_package(package_path) as conn:
-        _chapter(conn, chapter_id)
-        current = [r[0] for r in conn.execute("SELECT id FROM beat WHERE chapter_id = ? ORDER BY position", (chapter_id,))]
-        if len(beat_ids) != len(current) or set(beat_ids) != set(current):
-            raise PackageError("beat order must contain exactly the chapter beats")
         with conn:
-            conn.executemany("UPDATE beat SET position = ? WHERE id = ?", [(-1000000000 - i, bid) for i, bid in enumerate(beat_ids)])
-            conn.executemany("UPDATE beat SET position = ? WHERE id = ?", [(i, bid) for i, bid in enumerate(beat_ids)])
+            conn.execute("BEGIN IMMEDIATE")
+            _chapter(conn, chapter_id)
+            current = [
+                row[0]
+                for row in conn.execute(
+                    "SELECT id FROM beat WHERE chapter_id = ? ORDER BY position", (chapter_id,)
+                )
+            ]
+            if len(beat_ids) != len(current) or set(beat_ids) != set(current):
+                raise PackageError("beat order must contain exactly the chapter beats")
+            conn.executemany(
+                "UPDATE beat SET position = ? WHERE id = ?",
+                [(-1000000000 - index, beat_id) for index, beat_id in enumerate(beat_ids)],
+            )
+            conn.executemany(
+                "UPDATE beat SET position = ? WHERE id = ?",
+                [(index, beat_id) for index, beat_id in enumerate(beat_ids)],
+            )
             revision = _bump_revision(conn)
         return {"revision": revision}
