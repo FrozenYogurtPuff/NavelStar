@@ -58,6 +58,46 @@ orca orchestration worker-read <dispatch_id> --json    # 读有界输出
   - `.trellis/.developer` 要自己建，两行：`name=froyo`、`initialized_at=<ISO>`；
   - 碰前端的话先 `cd frontend && npm ci`。
 
+### worktree 命名规范【用户已定】
+
+规范全文在主 checkout 的 `docs/conventions/worktree-naming.md`。本树的首字母是 **`bb`**（`backend-backfill`）。
+
+**分控自己**用完整特性名不缩写——本 worktree `backend-backfill` 已合规。
+
+**派生的实现 / 评审 worktree**，顺序固定不可调换：
+
+```
+<initials>-<fe|be>[-w<N>][-<slug>][-r<N>][-review]
+```
+
+| 段 | 规则 |
+| --- | --- |
+| `<initials>` | 特性名各段首字母。本树恒为 `bb` |
+| `<fe\|be>` | **必填，紧跟首字母**。它同时决定实现用哪个 agent |
+| `w<N>` | 期数。只有一期时省略；本树有三波，一律带 `w1`/`w2`/`w3` |
+| `<slug>` | 该期做什么，kebab-case，两三个词 |
+| `r<N>` | 轮数。**第一轮省略**，返修后从 `r2` 起 |
+| `review` | 评审 worktree 加在最后 |
+
+配套三条：
+
+- **worktree 名 = 分支名**，不要另起分支名。
+- **base 永远是本特性分支** `backend-backfill`，`worker-start` 显式带 `--base-branch`。
+- **display name 与 worktree 名一致**，不要另起中文显示名——中文名在 CLI 选择器里不好用。
+
+**已经在跑的不改名**（改名要连分支与 dispatch 一起动，代价大于收益）。已存在的 `work-package-and-read-be` 保持原样，只约束新开的。
+
+本树接下来的名字：
+
+```
+bb-fe-w1-work-read              波 1 前端实现
+bb-fe-w1-work-read-review       波 1 前端评审
+bb-be-w2-manuscript-beats       波 2 正文与节拍
+bb-be-w2-plan-tree              波 2 计划树
+bb-be-w2-timeline               波 2 时间轴
+bb-be-w3-materials              波 3 收口
+```
+
 ### agent 分工（不变）
 
 | 线 | 实现 | 评审 |
@@ -79,16 +119,30 @@ orca orchestration worker-read <dispatch_id> --json    # 读有界输出
 6. 有问题走 `orca orchestration ask` 阻塞提问，**不要用 AskUserQuestion**（那会开一个协调端看不见的本地 TUI 提示，会话直接挂死）。
 7. 下面这条上报规矩，**原样抄进每份任务书**。
 
-### 上报规矩：先过滤再上报
+### 上报规矩：两条判据，先后套用
 
-用户 2026-08-23 立的规矩：**只有需要他拍板的才上报。** 判据是一句话——
+**第一条 —— 拿不准就立刻上浮**【用户已定 · 2026-08-24】。原话：
+
+> feature 有任何拿不准的决策，及时报告给我让我决定
+
+不管看起来多小。**不要「先按自己的想法做着，回头再说」，也不要攒到 `worker_done` 里一起报**——用 `ask` 阻塞等答复。
+
+怎么判断自己算不算「拿不准」，五个信号，出现任何一个就是：
+
+1. 你在两个方案之间来回
+2. 你要写「我倾向……但是」
+3. 你发现文档和代码打架
+4. 你要替用户推断他没说过的意图
+5. 你准备在报告里用「暂时」「先这样」给一个选择打补丁
+
+**第二条 —— 有把握的才过滤**（2026-08-23 立）。确定自己有把握之后，再看这一句：
 
 > **这条答案不同，对他有什么不同？**
 
 - **要发 `ask`**：有 owner 级取舍的。范围、成本、产品行为、违反已经写下的要求、或者会在代码库留下永久代价。
 - **自己定，在 `worker_done` 里说一声即可**：记账、机制、被技术约束逼出来的方案（只有一条路可走的，不算取舍）。
 
-发之前先问自己：如果他答 A 和答 B，我做出来的东西会不一样吗？不会，就别问。
+两条不冲突：**先问「我有把握吗」，没把握就上浮；有把握，再问「答案不同对他有什么不同」。**
 
 ## 已知的坑
 
@@ -161,6 +215,31 @@ cd backend  && <child 1 在 quality-guidelines 里定下的 lint / typecheck / t
 ```
 
 父任务集成验收跑 `prd.md`「跨 child 验收标准」那 10 条，逐条手动过。
+
+## 收尾：不合 main，请用户 review【用户已定 · 2026-08-24】
+
+波 3 收敛之后**不合并**。改成：
+
+**端口必须随机取，且 `--strictPort`**【用户已定 · 2026-08-24】。默认的 5173 已经被别的 worktree 占过，打开会看到别人的代码；不加 `--strictPort` 的话 vite 会悄悄往上递增，正好递到别人的端口上。
+
+```bash
+PORT=$((RANDOM % 10000 + 30000))
+cd frontend && npm run dev -- --port $PORT --strictPort    # 后台起，别阻塞协调端自己
+orca tab create --url http://localhost:$PORT --json
+```
+
+失败就重取一次。**汇报里必须写出实际端口**，不许写「默认端口」或「5173」。
+
+然后邀请用户 review，告诉他四件事：
+
+1. **URL**
+2. **这一版包含什么** —— 哪几波落了、作品数据来自哪个包
+3. **建议重点看哪几处** —— 本树的话至少：改正文后刷新还在、节拍范围与颜色、计划树的顺序与「第 N / M 处」、时间轴拖动后的先后、资料卡
+4. **两条 fixture 怎么切** —— 主 fixture 与 `?fixture=stress`（波 3 之后 stress 改由后端种子包提供）
+
+合不合 `main` 由用户看过之后决定。**不许替他合，也不许把合并当作 blocker 交给 CONTROL。**
+
+子分支 → 特性分支的逐波合并**不变**，交叉评审仍然是那个合并点。变的只有最后一步。
 
 ## 回滚点
 

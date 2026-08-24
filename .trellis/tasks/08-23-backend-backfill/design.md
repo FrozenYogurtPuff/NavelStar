@@ -315,7 +315,13 @@ work (单例，一个包一份)
 
 **【用户已定】** 分支怎么走：「汇到特性分支再合 main」。
 
-**【CONTROL 建议】** 具体机制：FE / BE 子 worktree 各带一条分支，`--base-branch` 显式指向本特性分支（否则 Orca 用仓库默认 base `main`）；每一波做完子分支合回特性分支，交叉评审就是合并点；收尾时特性分支一次性合回 `main`，过程中不往 `main` 直推。
+**【CONTROL 建议】** 具体机制：FE / BE 子 worktree 各带一条分支，`--base-branch` 显式指向本特性分支（否则 Orca 用仓库默认 base `main`）；每一波做完子分支合回特性分支，交叉评审就是合并点；过程中不往 `main` 直推。
+
+**【用户已定 · 2026-08-24】收尾不合 main。** 原话：
+
+> 以后总是先不合并，完成后在 feature worktree 中运行 dev，并在 orca 浏览器中运行，邀请用户进行 review
+
+即：特性做完后**不由本树合并**，改成把成品摆到用户面前——在本 worktree 起 dev、用 Orca 内置浏览器打开、邀请用户 review。合不合 main 由他看过之后决定。**不许替他合，也不许把合并当作 blocker 上交 CONTROL。** 规则写在工程根 `ORCHESTRATION.md`。
 
 **【已批准】**（用户 2026-08-23：「B7需要呀」）本特性分支 `backend-backfill` 在开第一个子 worktree **之前**，先落一个 planning baseline commit（只含本任务目录的 planning artifacts 与 `.trellis/.developer` 之外的部分）。理由是子分支要以它为 base，base 上没有 planning artifacts 的话，worker 在自己的 worktree 里读不到任务书之外的上下文。
 
