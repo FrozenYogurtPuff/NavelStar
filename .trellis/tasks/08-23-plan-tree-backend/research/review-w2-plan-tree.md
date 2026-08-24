@@ -428,3 +428,77 @@ M13 alive（校验拿掉）
 ## 下一轮
 
 只剩一条：**M13 的一行断言**。改完交回本终端复审。
+
+---
+---
+
+# 最终确认 —— `e5e0a20`（`test(backend): make cross-line reorder guard falsifiable`）
+
+2026-08-24。按协调端裁定，只跑 M13 一个变异。
+
+## 结论：通过。可以合这条线
+
+### 1. 实现零改动 —— 确认
+
+```
+git diff --stat 4f6e2ff..e5e0a20 -- backend/plan.py backend/app.py \
+                                     backend/plan_request_models.py backend/storage.py
+  (空)
+git diff --stat 4f6e2ff..e5e0a20
+  backend/tests/test_plan.py | 2 +-
+  1 file changed, 1 insertion(+), 1 deletion(-)
+```
+
+改的是 `test_plan.py:244` 一行，采用改法 B：
+
+```diff
+-        "/story-lines/l2/node-order", json={"parentId": "n1", "nodeIds": ["n2"]}
++        "/story-lines/l2/node-order", json={"parentId": "n1", "nodeIds": []}
+```
+
+### 2. M13 变红 —— 确认
+
+拿掉 `backend/plan.py:247-248` 的跨线父节点校验：
+
+```
+BASELINE           70 passed
+M13 ALIVE          1 failed, 69 passed
+                   FAILED test_plan.py::test_reorder_rejects_cross_line_parent_and_incomplete_group
+RESTORED           70 passed
+```
+
+现在测试踩的正是那条唯一会返回 200 的路径：
+
+```
+校验拿掉后：PUT /story-lines/l2/node-order {"parentId":"n1","nodeIds":[]} -> 200 {"revision": 1}
+```
+
+上一轮那条用例给的是 `nodeIds: ["n2"]`，兄弟列表不完整，M14 的完整性校验先抛了同样的 `422 constraint_violated`，M13 根本没被触发。换成空列表就绕开了那层遮蔽——这正是 commit body 自己写下的诊断，与我实测一致。
+
+### 3. commit body 纠正了上一轮的错话 —— 确认
+
+> Correct the prior round's inaccurate coverage claim: the earlier cross-line reorder case supplied an incomplete sibling list, so M14 rejected it before M13 could be exercised. This round uses the complete empty sibling group for the foreign parent, making removal of `reorder_plan_nodes`' cross-line parent check return 200 and fail the test. The implementation is unchanged.
+
+哪句话错了、为什么错、这一轮怎么才算真覆盖，三样都写清了。协调端裁定的第二件到位。
+
+（`\n\n` 字面量仍有两处，协调端已明确记一笔、不为此 amend。）
+
+## 变异体最终状态：22 个，存活 1 个
+
+唯一存活的是 **M11**（`_write_package` 不转换 `IntegrityError`）——协调端已明确不要求补，理由是 `BEGIN IMMEDIATE` 之下这条路径在单写事务里基本不可达，与我前三轮的判断一致。
+
+M13 关闭后，这条线上**所有被点名的评审项全部关闭**。
+
+## 五轮评审的账
+
+| 轮次 | 被评审提交 | 结论 |
+| --- | --- | --- |
+| 1 | `ee266de` `8b49f5c` | 12 条意见（含并发下负位次被提交进库） |
+| 2 | `34eaab7` `a306061` `a98347e` | 并发修好；2 条未动、2 条半修、7 个变异体存活 |
+| 3 | `e68ef2c` | 交办七项全达标；发现 `PATCH` 显式 null 静默写坏 |
+| 4 | `4f6e2ff` | 只剩 M13；且 commit body 声称已覆盖但未覆盖 |
+| 5 | `e5e0a20` | **通过** |
+
+## 评审过程说明
+
+- **本评审全程未改动任何被评审代码。** 本轮的 M13 变异在临时 detached worktree 里做，跑完 `git checkout` 还原（还原后 70 passed，`git status --porcelain` 为空），worktree 已删除。实现方的 worktree 全程未被触碰。
