@@ -222,3 +222,22 @@ def test_concurrent_create_and_reorder_leave_valid_positions(seeded: Path) -> No
 def test_location_rejects_incomplete_sibling_order(seeded: Path) -> None:
     with pytest.raises(PackageError, match="complete target sibling"):
         relocate_time_node(seeded, "t0", parent_id=None, ordered_sibling_ids=["t0"])
+
+
+def test_location_rejects_moving_folder_into_its_descendant(seeded: Path) -> None:
+    with pytest.raises(PackageError, match="own subtree"):
+        relocate_time_node(seeded, "sf2", parent_id="sf3", ordered_sibling_ids=["t3", "t4", "sf2"])
+
+
+def test_create_rejects_unknown_kind(seeded: Path) -> None:
+    with pytest.raises(PackageError, match="point or folder"):
+        create_time_node(
+            seeded, node_id=NEW_POINT, kind="chapter", parent_id=None, position=0, title="点"
+        )
+
+
+def test_create_rejects_malformed_ulid(seeded: Path) -> None:
+    with pytest.raises(PackageError, match="must be a ULID"):
+        create_time_node(
+            seeded, node_id="not-a-ulid", kind="point", parent_id=None, position=0, title="点"
+        )
