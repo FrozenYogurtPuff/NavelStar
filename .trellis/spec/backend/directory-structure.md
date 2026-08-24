@@ -4,12 +4,13 @@
 
 ```text
 backend/
-├── app.py           # FastAPI factory, GET /work, error handlers, CLI entry point
-├── storage.py       # package paths, connection, migrations, section loaders
-├── aggregate.py     # AggregateAssembler and CascadeRegistry — the two extension points
-├── timeline.py      # delete-a-time-node use case; the real caller of cascade_registry
-├── __main__.py      # python -m backend
-├── pyproject.toml   # pytest, ruff, mypy configuration
+├── app.py              # FastAPI factory, GET /work, error handlers, CLI entry point
+├── storage.py          # package paths, connection, migrations, section loaders
+├── aggregate.py        # AggregateAssembler and CascadeRegistry — the two extension points
+├── timeline.py         # delete-a-time-node use case; the real caller of cascade_registry
+├── response_models.py  # pydantic models documenting the GET /work shape for OpenAPI
+├── __main__.py         # python -m backend
+├── pyproject.toml      # pytest, ruff, mypy configuration
 ├── requirements.txt
 ├── seed/
 │   └── sample_work.json   # 《巡夜录》, mirroring frontend/src/fixture.ts
@@ -27,6 +28,7 @@ backend/
 
 - HTTP translation stays in `backend/app.py`: routes, status codes, error handlers. No SQL.
 - SQLite access and DTO assembly stay in `backend/storage.py`.
+- The response *shape* is declared separately, in `backend/response_models.py`: pydantic models attached to the route for OpenAPI only, which is what `frontend/src/api/schema.ts` is generated from (design 3.5). They document the aggregate; they do not validate it, so the assembler stays open to sections whose model has not landed yet. A new section adds its model here alongside its loader.
 - A use case that changes several tables at once gets its own module, like `backend/timeline.py`. Routes call it; it owns the transaction.
 - A new entity contributes to `GET /work` by registering a loader on [`aggregate_assembler`](../../../backend/aggregate.py). Never edit `load_work` to add a section — it only assembles.
 - Cleanup that must happen when a time point disappears registers a callable on [`cascade_registry`](../../../backend/aggregate.py). Registration lives next to the actions, at module import (see the loop at the top of `backend/timeline.py`), so importing the module is what installs them.

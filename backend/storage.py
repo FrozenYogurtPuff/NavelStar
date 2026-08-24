@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -213,18 +213,47 @@ def open_package(package_path: str | Path) -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+def _undo_creation(root: Path, *, created_root: bool, created_derived: bool) -> None:
+    """Remove what `create_package` made, and only that.
+
+    Best effort by design: this runs while an exception is in flight, and the
+    caller needs to see *why* creation failed far more than it needs to hear
+    that tidying up afterwards also went wrong. `rmdir` refuses a directory
+    that is not empty, which is the safety we want — anything the caller put
+    there survives.
+    """
+    (root / DB_FILENAME).unlink(missing_ok=True)
+    for stray in root.glob(f"{DB_FILENAME}-*"):  # -wal, -shm
+        stray.unlink(missing_ok=True)
+    if created_derived:
+        with suppress(OSError):
+            (root / DERIVED_DIRNAME).rmdir()
+    if created_root:
+        with suppress(OSError):
+            root.rmdir()
+
+
 def create_package(package_path: str | Path, seed: dict[str, Any] | None = None) -> Path:
-    """Create a new package. Refuses to touch an existing one.
+    """Create a new package. Refuses a path that already holds one.
+
+    The directory itself may already exist — a caller is allowed to make the
+    folder first and ask for it to become a package, which is how a file
+    picker will hand us one (design 2.1).
 
     A half-written package is worse than none, so a failure part-way through
-    removes what was created rather than leaving a book with no work record.
+    removes everything *this call* created and nothing it merely found: a
+    directory the caller prepared stays, along with whatever was already in
+    it. Directories created above the package root by `parents=True` are left
+    alone too — the package boundary is as far as this reaches.
     """
     root = _package_root(package_path)
     db_path = root / DB_FILENAME
     if db_path.exists():
         raise PackageError("a package already exists at the given path")
+    # Record what we make, so the rollback below can be exactly that much.
     created_root = not root.exists()
     root.mkdir(parents=True, exist_ok=True)
+    created_derived = not (root / DERIVED_DIRNAME).exists()
     (root / DERIVED_DIRNAME).mkdir(exist_ok=True)
     conn = _open_connection(db_path)
     try:
@@ -236,12 +265,7 @@ def create_package(package_path: str | Path, seed: dict[str, Any] | None = None)
             _insert_seed(conn, seed if seed is not None else {"title": "未命名"})
     except Exception:
         conn.close()
-        db_path.unlink(missing_ok=True)
-        for stray in root.glob(f"{DB_FILENAME}-*"):
-            stray.unlink(missing_ok=True)
-        if created_root:
-            (root / DERIVED_DIRNAME).rmdir()
-            root.rmdir()
+        _undo_creation(root, created_root=created_root, created_derived=created_derived)
         raise
     conn.close()
     return db_path
