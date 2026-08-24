@@ -122,6 +122,25 @@ work (单例，一个包一份)
 - SQLite 连接：`journal_mode=WAL`、`foreign_keys=ON`。前者让「写正文的同时读结构」不互相阻塞，后者让第 3.3 节的级联有数据库层兜底而不只靠应用层记得清。
 - 密钥不进包（`08-14-first-version-scope/prd.md:56`）。本树不碰密钥，存储布局也不给它留位置。
 
+### 2.0 设定页现在是混着的 —— 有意为之【用户已定 · 2026-08-24】
+
+用户原话：「不用，目前按现状走，种子数据保留，这个情况写在相关文档里」。
+
+所以本树落地后，世界观页处于一种**刻意的混合状态**：
+
+| 这一半 | 行为 |
+| --- | --- |
+| 卷 / 章 / 正文 / 节拍 / 计划树 / 时间轴 / 资料 | 存进包，刷新还在 |
+| **设定卡 / 关系卡** | 仍来自种子，**刷新就没** |
+
+原因：`concepts` / `relations` 的后端归 `08-15-relation-cards-injection`，而它的后端已推迟到本树并入 `main` 之后（4.3(1)）。前端用一个孤立函数 `withDeferredCards`（`frontend/src/session.tsx`）把种子里的卡片接上去，好让那个页面在此期间不空着。
+
+**这不是缺陷，是已知取舍。** 三条给下一个人：
+
+1. `08-15` 重开一轮时**删掉 `withDeferredCards`**，改从它自己的接口取。
+2. 同时检查 `withMockedPanels`（`revisions` / `context` / `candidates` / `analysis` / `thread` 那五个假面板）——它们是另一回事，界面本身还是假的，不要一起删。
+3. 完整背景：CONTROL 侧 `docs/backlog/deferred-card-backend-and-seed.md`。
+
 ### 2.1 包怎么被打开 —— 【已批准】本树用临时形态，但不许做成死结构
 
 用户 2026-08-23 原话：

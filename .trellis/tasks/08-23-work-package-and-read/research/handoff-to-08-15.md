@@ -103,3 +103,25 @@ Tests: `backend/tests/test_aggregate.py::test_a_later_module_can_add_and_overrid
 `backend/seed/sample_work.json` is 《巡夜录》 — the same work as `frontend/src/fixture.ts`, minus the cards. It deliberately carries the awkward cases (a three-level plan nest, one node with five scattered 对应正文, an empty timeline folder, a beat with a null range). **The fixture's 5 concepts and 2 relations are not in it** because their tables are yours. When you land, extend the seed with them so the sample work is whole again.
 
 `GET /work` also carries `revision`, the global counter on `work` (design 3.2). It rides along with every read and is bumped by structural writes; the browser uses it as a weak "your view is stale" hint. It blocks nothing.
+
+---
+
+## 你回来时要先删的那个函数【2026-08-24 补】
+
+本树落地后，世界观页是**刻意混着的**：卷 / 章 / 正文 / 节拍 / 计划树 / 时间轴 / 资料都存进包、刷新还在；**设定卡与关系卡仍来自种子、刷新就没**。
+
+原因是 `concepts` / `relations` 的后端归你，而你的后端已按用户决定推迟到本树并入 `main` 之后。前端用一个孤立函数把种子里的卡片接上去，好让那个页面在此期间不空着：
+
+```
+frontend/src/session.tsx  →  withDeferredCards()
+```
+
+用户 2026-08-24 原话：「不用，目前按现状走，种子数据保留，这个情况写在相关文档里」。**这是已知取舍，不是缺陷。**
+
+你重开一轮时：
+
+1. **删掉 `withDeferredCards`**，改从你自己的接口取 `concepts` / `relations`。它只此一处，一删了之。
+2. **不要顺手删 `withMockedPanels`** —— 那是另一回事。`revisions` / `context` / `candidates` / `analysis` / `thread` 五个数组对应的界面本身还是假的，它们从种子取是另一条理由，与你无关。
+3. 后端这边，卡片表往 `backend/aggregate.py` 的 `aggregate_assembler` 注册自己的 loader，往 `cascade_registry` 注册删时间点时的快照与存在区间清理——两个注册点都已就位并有测试，见本文前面几节。
+
+完整背景：CONTROL 侧 `docs/backlog/deferred-card-backend-and-seed.md`。
