@@ -82,14 +82,15 @@ def save_chapter_text(package_path: str, chapter_id: str, text: str) -> dict[str
 def create_beat(package_path: str, chapter_id: str, beat: dict[str, Any]) -> dict[str, Any]:
     _require_id(beat["id"])
     with open_package(package_path) as conn:
-        chapter = _chapter(conn, chapter_id)
-        if conn.execute("SELECT 1 FROM beat WHERE id = ?", (beat["id"],)).fetchone() is not None:
-            raise DuplicateIdError("id already exists")
-        rng = beat.get("range")
-        _validate_range(rng, len(chapter["text"]))
-        _validate_no_overlap(conn, chapter_id, None, rng)
-        position = int(beat["position"])
-        with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            chapter = _chapter(conn, chapter_id)
+            if conn.execute("SELECT 1 FROM beat WHERE id = ?", (beat["id"],)).fetchone() is not None:
+                raise DuplicateIdError("id already exists")
+            rng = beat.get("range")
+            _validate_range(rng, len(chapter["text"]))
+            _validate_no_overlap(conn, chapter_id, None, rng)
+            position = int(beat["position"])
             try:
                 conn.execute(
                     "INSERT INTO beat(id,chapter_id,position,title,range_start,range_end,color,"
@@ -108,50 +109,59 @@ def create_beat(package_path: str, chapter_id: str, beat: dict[str, Any]) -> dic
             except sqlite3.IntegrityError as exc:
                 raise PackageError("beat position or reference is already used") from exc
             revision = _bump_revision(conn)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
         return {"revision": revision}
 
 
 def update_beat(package_path: str, beat_id: str, changes: dict[str, Any]) -> dict[str, Any]:
     with open_package(package_path) as conn:
-        row = conn.execute(
-            "SELECT b.chapter_id, c.text FROM beat b JOIN chapter c ON c.id = b.chapter_id "
-            "WHERE b.id = ?",
-            (beat_id,),
-        ).fetchone()
-        if row is None:
-            raise NotFoundError("no such beat")
-        if "range" in changes:
-            rng = changes["range"]
-            _validate_range(rng, len(row["text"]))
-            _validate_no_overlap(conn, row["chapter_id"], beat_id, rng)
-        allowed = {
-            "title": "title",
-            "range": "range",
-            "color": "color",
-            "tailFollowing": "tail_following",
-        }
-        assignments: list[str] = []
-        values: list[Any] = []
-        for key, column in allowed.items():
-            if key in changes:
-                assignments.append(f"{column} = ?")
-                value = changes[key]
-                if key == "range":
-                    values.extend(
-                        [
-                            None if value is None else value["start"],
-                            None if value is None else value["end"],
-                        ]
-                    )
-                    assignments[-1:] = ["range_start = ?", "range_end = ?"]
-                else:
-                    values.append(int(bool(value)) if key == "tailFollowing" else value)
-        if not assignments:
-            raise PackageError("no beat fields to update")
-        values.append(beat_id)
-        with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            row = conn.execute(
+                "SELECT b.chapter_id, c.text FROM beat b JOIN chapter c ON c.id = b.chapter_id "
+                "WHERE b.id = ?",
+                (beat_id,),
+            ).fetchone()
+            if row is None:
+                raise NotFoundError("no such beat")
+            if "range" in changes:
+                rng = changes["range"]
+                _validate_range(rng, len(row["text"]))
+                _validate_no_overlap(conn, row["chapter_id"], beat_id, rng)
+            allowed = {
+                "title": "title",
+                "range": "range",
+                "color": "color",
+                "tailFollowing": "tail_following",
+            }
+            assignments: list[str] = []
+            values: list[Any] = []
+            for key, column in allowed.items():
+                if key in changes:
+                    assignments.append(f"{column} = ?")
+                    value = changes[key]
+                    if key == "range":
+                        values.extend(
+                            [
+                                None if value is None else value["start"],
+                                None if value is None else value["end"],
+                            ]
+                        )
+                        assignments[-1:] = ["range_start = ?", "range_end = ?"]
+                    else:
+                        values.append(int(bool(value)) if key == "tailFollowing" else value)
+            if not assignments:
+                raise PackageError("no beat fields to update")
+            values.append(beat_id)
             conn.execute(f"UPDATE beat SET {', '.join(assignments)} WHERE id = ?", values)
             revision = _bump_revision(conn)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
         return {"revision": revision}
 
 

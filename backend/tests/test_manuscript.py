@@ -1,6 +1,8 @@
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
+from threading import Event, Lock
 from typing import Any
 
 from fastapi.testclient import TestClient
@@ -97,6 +99,61 @@ def test_overlapping_beat_ranges_are_rejected_by_server(seeded: Path) -> None:
     assert response.json()["detail"] == "beat ranges must not overlap"
 
 
+def test_overlapping_posts_serialize_behind_immediate_lock(seeded: Path, monkeypatch: Any) -> None:
+    first_validation_entered = Event()
+    release_first_validation = Event()
+    validation_calls = 0
+    calls_lock = Lock()
+    original_validate = manuscript._validate_no_overlap
+
+    def blocked_validate(*args: Any, **kwargs: Any) -> None:
+        nonlocal validation_calls
+        with calls_lock:
+            is_first = validation_calls == 0
+            validation_calls += 1
+        if is_first:
+            first_validation_entered.set()
+            assert release_first_validation.wait(5)
+        original_validate(*args, **kwargs)
+
+    monkeypatch.setattr(manuscript, "_validate_no_overlap", blocked_validate)
+    first_client = _client(seeded)
+    second_client = _client(seeded)
+    assert first_client.put("/chapters/c4/text", json={"text": "abcdefghij"}).status_code == 200
+
+    first_body = {
+        "id": ULID_A,
+        "position": 0,
+        "title": "先写",
+        "range": {"start": 0, "end": 6},
+    }
+    second_body = {
+        "id": ULID_B,
+        "position": 1,
+        "title": "后写",
+        "range": {"start": 4, "end": 10},
+    }
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(first_client.post, "/chapters/c4/beats", json=first_body)
+        assert first_validation_entered.wait(5)
+        second = pool.submit(second_client.post, "/chapters/c4/beats", json=second_body)
+        assert not second.done()
+        with calls_lock:
+            assert validation_calls == 1
+        release_first_validation.set()
+        responses = [first.result(timeout=5), second.result(timeout=5)]
+
+    assert sorted(response.status_code for response in responses) == [200, 422]
+    rejected = next(response for response in responses if response.status_code == 422)
+    assert rejected.json()["detail"] == "beat ranges must not overlap"
+    persisted = _beats(seeded, "c4")
+    assert len(persisted) == 1
+    assert persisted[0]["range"] in (
+        {"start": 0, "end": 6},
+        {"start": 4, "end": 10},
+    )
+
+
 def test_range_boundaries_and_patch_fields_are_persisted(seeded: Path) -> None:
     client = _client(seeded)
     client.put("/chapters/c4/text", json={"text": "abcdefghij"})
@@ -145,6 +202,62 @@ def test_patch_overlap_is_rejected_and_existing_ranges_remain(seeded: Path) -> N
     response = client.patch(f"/beats/{ULID_B}", json={"range": {"start": 2, "end": 6}})
     assert response.status_code == 422
     assert _beats(seeded, "c4")[1]["range"] == {"start": 5, "end": 10}
+
+
+def test_overlapping_patches_serialize_behind_immediate_lock(
+    seeded: Path, monkeypatch: Any
+) -> None:
+    client = _client(seeded)
+    assert client.put("/chapters/c4/text", json={"text": "abcdefghij"}).status_code == 200
+    for beat_id, position in ((ULID_A, 0), (ULID_B, 1)):
+        assert client.post(
+            "/chapters/c4/beats",
+            json={"id": beat_id, "position": position, "title": beat_id},
+        ).status_code == 200
+
+    first_validation_entered = Event()
+    release_first_validation = Event()
+    validation_calls = 0
+    calls_lock = Lock()
+    original_validate = manuscript._validate_no_overlap
+
+    def blocked_validate(*args: Any, **kwargs: Any) -> None:
+        nonlocal validation_calls
+        with calls_lock:
+            is_first = validation_calls == 0
+            validation_calls += 1
+        if is_first:
+            first_validation_entered.set()
+            assert release_first_validation.wait(5)
+        original_validate(*args, **kwargs)
+
+    monkeypatch.setattr(manuscript, "_validate_no_overlap", blocked_validate)
+    first_client = _client(seeded)
+    second_client = _client(seeded)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(
+            first_client.patch,
+            f"/beats/{ULID_A}",
+            json={"range": {"start": 0, "end": 6}},
+        )
+        assert first_validation_entered.wait(5)
+        second = pool.submit(
+            second_client.patch,
+            f"/beats/{ULID_B}",
+            json={"range": {"start": 4, "end": 10}},
+        )
+        assert not second.done()
+        with calls_lock:
+            assert validation_calls == 1
+        release_first_validation.set()
+        responses = [first.result(timeout=5), second.result(timeout=5)]
+
+    assert sorted(response.status_code for response in responses) == [200, 422]
+    rejected = next(response for response in responses if response.status_code == 422)
+    assert rejected.json()["detail"] == "beat ranges must not overlap"
+    ranges = [beat["range"] for beat in _beats(seeded, "c4") if beat["range"] is not None]
+    assert len(ranges) == 1
+    assert ranges[0] in ({"start": 0, "end": 6}, {"start": 4, "end": 10})
 
 
 def test_reorder_is_complete_idempotent_and_atomic(seeded: Path) -> None:
