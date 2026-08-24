@@ -358,3 +358,214 @@ python3 -m pytest backend/tests -> 112 passed, 1 warning in 4.76s
 7. **F7** CLI 的 `PackageError` 走 `parser.error` 而不是 traceback
 
 不用改：F8。
+
+---
+
+# 复审（第 2 轮）—— 返修提交 `0338eb2`
+
+- 复审：Claude，2026-08-25
+- 方法同上：`git archive bb-be-w4-materials` 到 scratchpad 新副本，md5 逐文件核对无漂移，实现方 worktree 全程未动
+
+## 结论
+
+**再来一轮就地返修。** 仍然是「小问题」，不是「改动过多」。
+
+**实现侧全部通过**：两处必修缺陷都真修好了，修法正确，并且都被能证伪的测试锁住了。契约、并发、`packageName`、三个种子入口、既有测试——全部复核通过。
+
+**测试侧还差 7 条**：我上一轮那份 11 条补测清单，做了 4 条（#6 #7 #8 #10）+ 半条（#11），**#1 #2 #3 #4 #9 五条没做**。其中 **#9（stress 层级）是你点名的必须项，而且情况比上一轮更糟**——旧的那条恒真断言被删掉了，但**没有任何东西接替它**，现在压力种子的层级完全没有断言。变异实测：把 240 个时间点全部拍平成根节点、30 个文件夹留成空壳，**116 个测试仍然全绿**。
+
+## 1. 两处必修 —— 都通过 ✅
+
+### F1 `POST /materials` 插入位置
+
+`create_material` 已改成 `timeline.py::create_time_node` 的形状：读兄弟 → `ordered.insert(min(position, len(ordered)), id)` → 逐 id 停放到 `-1_000_000 - index`（跳过新 id）→ 新行以 `-1_000_000 - len(ordered)` 插入（与所有停放值不相交）→ 写连续终值。`BEGIN IMMEDIATE` 仍在读之前。
+
+实测（起始 `m1@0, m2@1`）：
+
+| 请求 | 上一轮 | 现在 |
+|---|---|---|
+| `position=0`（列表顶部） | **422** | **200**，positions `[0,1,2]` |
+| `position=1`（中间） | **422** | **200**，positions `[0,1,2,3]` |
+| `position=4`（末尾） | 200 | 200，positions `[0,1,2,3,4]` |
+| `position=99`（越界） | 200，落库 `[0,1,2,99]` **留洞** | **200**，positions `[0,1,2,3,4,5]` **无洞** |
+| `position=-1` | 422 | 422 |
+
+最终顺序也是对的：`[顶部, 中间, m1, m2, 末尾, 越界]`。`database-guidelines.md` 点名 `material` 的「unique and contiguous among siblings」现在成立。
+
+### F2 `PATCH /materials/{id}` 显式 null
+
+`update_material` 现在把值为 `None` 的键当作「没给」剔掉，全空则抛新的 `MaterialConstraintError` → 422 `constraint_violated`（与 timeline 的 `time node update is empty` 同形）。
+
+| 请求 | 上一轮 | 现在 |
+|---|---|---|
+| `{"title": null}` | **500** | 422 `constraint_violated` |
+| `{"useWhen": null}` | **500** | 422 `constraint_violated` |
+| `{"body": null}` | **500** | 422 `constraint_violated` |
+| `{}` | 422 `invalid_package` | 422 `constraint_violated` |
+| `{"title": null, "body": "改了"}` | — | 200，只写 body，title 原样保留 ✓ |
+
+没有 500 了，`NOT NULL` 列写不穿了。
+
+## 2. 变异矩阵重跑 —— 26 个变异，13 杀 / 13 存活，其中 3 个是等价变异
+
+存活的 13 个里有 3 个**不是测试的洞**，是语义等价变异，我逐个证伪过，不该记账：
+
+| 变异 | 为什么不算洞 |
+|---|---|
+| R6 去掉 `min(position, len(ordered))` | Python 的 `list.insert` 本身就 clamp（`[1,2].insert(99,'x') -> [1,2,'x']`），`min()` 是冗余的，改了行为不变 |
+| R15 去掉 `delete_material` 的停放步骤 | 删除是**单调向下**重排号，永远不会撞 UNIQUE。200 轮 × 每轮 5 次随机删除实测 200/200 干净 |
+| R19 `update_work_title` 去掉 `BEGIN IMMEDIATE` | 那个函数没有「先读后写」，两条 UPDATE 落在 pysqlite 的隐式事务里仍然原子；把全部 5 处换成 `BEGIN DEFERRED` 后，S5 并发探针照样 20/20 干净 |
+
+所以**真实存活 = 10 个**，全部集中在测试，实现侧零存活。
+
+### 你点名必须杀的四个
+
+| 你点名的 | 变异 | 结果 |
+|---|---|---|
+| 掏空 `seed.py::main` | R24 | **killed** ✅ |
+| 去掉重排的「整组完整顺序」校验 | R17 | **killed** ✅ |
+| 把 `BEGIN IMMEDIATE` 挪到读兄弟之后 | R18（reorder） | **killed** ✅ |
+| 给 `WorkPatch` 加回 `packageName` | R20 | **killed** ✅ |
+
+四个都杀掉了。
+
+⚠️ 但第三个只覆盖了 `reorder_materials` 一条：新加的 `test_material_reorder_starts_immediate_before_sibling_read` 用 `set_trace_callback` 断言 `traces[0]` 是 `BEGIN IMMEDIATE`、`traces[1]` 是 `SELECT`——只对 reorder 断言。把 `BEGIN IMMEDIATE` 从 `create_material`（R8）、`update_material`（R12）、`delete_material`（R16）挪到读之后，**116 个测试全绿**。正文线当初栽的正是「reorder 改了、create/update 忘了」这个形状，护栏现在只装在 5 条路径里的 1 条上。
+
+### 上一轮的 13 个存活，现在 7 个被杀
+
+**已关闭 ✅**：`update` 空 patch 守卫（R11）、`delete` position 压实（R14）、`reorder` 整组完整顺序（R17）、`reorder` 的 `BEGIN IMMEDIATE`（R18）、`WorkPatch` 的 `packageName`（R20）、stress 全挂一个文件夹（R21，被 `UNIQUE(parent_id, position)` 挡住，种子直接建不出来）、`seed.py::main`（R24）。
+
+**仍然存活 ❌**：
+
+| # | 变异 | 对应我的补测清单 |
+|---|---|---|
+| R1 | `_require_id` → no-op，ULID 校验没了 | #1 |
+| R2 | `_ensure_unique_id` → no-op，重复 id 的 409 没了 | #2 |
+| R3 | `create` 去掉服务端 `position >= 0` 校验 | #3 |
+| R4 | `MaterialCreate` 去掉 `Field(ge=0)` | #3 |
+| R9 | `update_material` 去掉 404 检查 | #4 |
+| R13 | `delete_material` 去掉 404 检查 | #4 |
+| R22 | **stress 种子拍平成 240 个根节点 + 30 个空壳文件夹** | **#9** |
+| R8 | `create_material` 的 `BEGIN IMMEDIATE` 挪到读之后 | ②的全路径覆盖 |
+| R12 | `update_material` 同上 | 同上 |
+| R16 | `delete_material` 同上 | 同上 |
+
+### R22 要单独说：这条比上一轮退了一步
+
+上一轮我报的是「`assert len({parentId for points}) < 240` 是恒真的」。这一轮那行被**删掉了**，替换进来的是：
+
+```python
+assert any(chapter["timePointId"] for chapter in stress["chapters"])
+assert any(node["timePointId"] for node in stress["nodes"])
+```
+
+那是 F5 的断言，不是层级断言。现在测试对 stress 层级只剩三个计数（`points == 240`、`folders == 30`、`timeNodes == 270`）。计数挡不住拍平：把 240 个点的 `parentId` 全设成 `None`、position 设成 `100+i`，文件夹原样留着，**116 全绿**。
+
+我上一轮给的写法仍然有效，照抄即可：
+
+```python
+by_id = {n["id"]: n for n in stress["timeNodes"]}
+def depth(n):
+    d = 0
+    while n["parentId"] is not None:
+        n = by_id[n["parentId"]]; d += 1
+    return d
+assert Counter(depth(n) for n in stress["timeNodes"]) == {0: 6, 1: 24, 2: 240}
+assert all(sum(1 for m in stress["timeNodes"] if m["parentId"] == f["id"]) == 10
+           for f in stress["timeNodes"] if depth(f) == 1)
+```
+
+## 3. 每条新测试都能证伪 ✅
+
+按你的要求逐条回退实现验证，6 条新测试**没有一条是恒真的**，每条都是至少一个变异的唯一杀手：
+
+| 测试 | 被它杀掉的变异 |
+|---|---|
+| `test_material_crud_and_order_are_persisted` | R5（原样 INSERT）、R7（去掉停放）、R14（去掉压实） |
+| `test_material_position_is_clamped_and_order_requires_complete_set` | R5、R17（整组完整顺序） |
+| `test_material_patch_null_does_not_write_null_or_bump_revision` | R10（null 写穿）、R11（空 patch 白 bump） |
+| `test_material_reorder_starts_immediate_before_sibling_read` | R18 |
+| `test_work_title_rejects_package_name_and_seed_cli_runs` | R20、R24、R26（默认改成 sample） |
+| `test_work_title_and_stress_seed_entrypoints` | R21、R23（timePointId 退回全 None）、R25（`--stress` 变成 sample） |
+
+## 4. 你另外定的两条
+
+### `--sample` help 文本 ✅
+
+```
+-  group.add_argument("--sample", action="store_true", help="seed 《巡夜录》 (default)")
++  group.add_argument("--sample", action="store_true", help="seed the 《巡夜录》 sample")
+```
+
+只改文本，默认行为没动：不带 flag 仍然建空包（`load_work(empty)["title"] == "未命名"`，且 R26「把默认改成 sample」会被测试杀掉，说明这条默认被锁住了）。
+
+### stress 种子挂 timePointId ✅（按你写的验收标准通过）
+
+改法：`chapters[0]`、`nodes[0]` 及 `nodes[0]` 的全部 textRef 指向 `sv0-a0-t0`，其余仍为 `None`。
+
+实测压力包上的级联**确实能压到**：
+
+```
+GET  /time-nodes/sv0-a0-t0/delete-impact -> {"timeNodes":1,"planNodes":1,"textRefs":1,"chapters":1,"cards":0}
+GET  /time-nodes/sv0-a0/delete-impact    -> {"timeNodes":11,"planNodes":1,"textRefs":1,"chapters":1,"cards":0}
+GET  /time-nodes/sv0/delete-impact       -> {"timeNodes":45,"planNodes":1,"textRefs":1,"chapters":1,"cards":0}
+DELETE /time-nodes/sv0-a0-t0 -> 200 {"revision":1,"deleted":["sv0-a0-t0"],
+                                     "cleared":{"planNodes":["n1"],"textRefs":["ref-n1-1"],
+                                                "chapters":["c1"],"cards":[]}}
+```
+
+你写的验收是「核实改了，并且压力包上删除级联确实能压到」——**两条都成立，我判定通过**。
+
+一个观察，不是缺陷、我不要求改：240 个时间点里**只有 1 个**被引用（`sv0-a0-t0`），三处引用还都挂在同一个点上。所以随手拖删中间任意一个点，`cleared` 仍然是空的。示例作品手上有 8 章 / 8 个计划节点 / 11 个 textRef，摊到不同卷不同段的点上代价一样，覆盖面会宽很多。要不要摊开是你的判断，我这边按你定的标准已经算通过。
+
+## 5. 契约 / 并发 / 既有测试 —— 全部复核通过
+
+### 契约（重跑全部探针）
+
+响应形状、声明方式（5 条全 `response_model=None` + `responses`）、`PUT /materials/order` 整组完整顺序、重复 id 走 409 `duplicate_id`、无 `expected_version` 残留、错误 detail 不泄漏正文——与上一轮一致，全部通过。两处**预期内**的错误码变化：`PATCH` 空 body / 全 null 从 `invalid_package` 变成 `constraint_violated`（新的 `MaterialConstraintError`，与 timeline 同形，更好）；`POST /materials` 撞位置从 422 变成 200 顺延（就是 F1 的修复）。
+
+### 并发（重跑 + 重新证伪）
+
+```
+S1 同 id 并发 create ×6，40 轮        -> 40/40 干净
+S2 同 position 并发 create ×6，40 轮  -> 40/40 干净   ← 语义变了，见下
+S3 reorder‖create 交叉 ×4，40 轮     -> 40/40 干净
+S4 delete‖reorder 交叉 ×4，40 轮     -> 40/40 干净
+S5 并发 PATCH /work ×8，20 轮        -> 20/20 干净
+```
+
+S2 的判据我这一轮改了：上一轮的期望是「恰好 1 个成功、其余 422」，那是**旧行为**的期望。F1 修好之后，6 个并发的同位置 create **应该全部成功并依次顺延**——实测 6 个全 ok、position `[0..7]` 唯一且连续、零意外异常。这是比上一轮更强的结果，判据是我改的，不是实现方蒙混过关。
+
+探针有效性重新证伪（把 5 处 `BEGIN IMMEDIATE` 全换成 `BEGIN DEFERRED`）：
+
+```
+S1 5/40  S2 0/40  S3 2/40  S4 14/40  S5 20/20
+```
+
+立刻转红，所以上面的绿是真的。（S5 在 DEFERRED 下仍然干净，正是 R19 那条等价变异的原因。）
+
+### 既有测试
+
+对 base 分支 `backend-backfill` 的累计 numstat：
+
+```
+5   0   backend/tests/test_contract.py
+91  0   backend/tests/test_materials.py
+```
+
+**全仓测试文件删除行数 = 0。** 增量 diff 里那 4 行「删除」全部落在 `test_materials.py` 内部，而这个文件本身就是本波新建的——既有 110 条没有一条被删、改名、skip 或改松。唯一的 `pytest.skip` 是 conftest 里既有的 `types.ts` 缺失保护，本次未触发。
+
+`116 passed`（110 + 6），`ruff check backend` / `mypy backend` 全绿。
+
+## 6. 本轮返修清单（第 3 轮，交回 Pi）
+
+必须改（全是加断言，实现一行都不用动）：
+
+1. **R22 / 清单 #9** —— stress 种子的层级断言。旧的恒真断言删掉后没人接替，现在拍平成 240 个根节点全绿。用上面给的深度分桶写法。**这是你点名的必须项。**
+2. **R1 / 清单 #1** —— `POST /materials` 非 ULID id → 422
+3. **R2 / 清单 #2** —— `POST /materials` 重复 id → **409 `duplicate_id`**
+4. **R3 R4 / 清单 #3** —— `POST /materials` `position: -1` → 422
+5. **R9 R13 / 清单 #4** —— `PATCH` / `DELETE` 未知 id → 404（两条）
+6. **R8 R12 R16** —— 把 `test_material_reorder_starts_immediate_before_sibling_read` 参数化到 `create_material` / `update_material` / `delete_material` 三条上。现在 5 条写路径只有 1 条有护栏，而正文线栽的正是「reorder 改了、create/update 忘了」
+
+不用改：R6 / R15 / R19（语义等价变异）；stress 只锚 1 个时间点（按协调端定的验收标准已通过，是否摊开由协调端定）。
