@@ -1,4 +1,5 @@
 """FastAPI application factory. Package path remains request/runtime state."""
+
 from __future__ import annotations
 
 import argparse
@@ -135,7 +136,9 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
 
     @app.exception_handler(PackageError)
     async def package_handler(_: Any, exc: PackageError) -> JSONResponse:
-        return JSONResponse(status_code=422, content={"error": "invalid_package", "detail": str(exc)})
+        return JSONResponse(
+            status_code=422, content={"error": "invalid_package", "detail": str(exc)}
+        )
 
     @app.get("/work", response_model=None, responses={200: {"model": Work}})
     def get_work(
@@ -144,12 +147,16 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         return load_work(selected_package(package))
 
     @app.put("/chapters/{chapter_id}/text")
-    def put_chapter_text(chapter_id: str, body: TextBody, package: str | None = None) -> dict[str, Any]:
+    def put_chapter_text(
+        chapter_id: str, body: TextBody, package: str | None = None
+    ) -> dict[str, Any]:
         return _manuscript.save_chapter_text(str(selected_package(package)), chapter_id, body.text)
 
     @app.post("/chapters/{chapter_id}/beats")
     def post_beat(chapter_id: str, body: BeatBody, package: str | None = None) -> dict[str, Any]:
-        return _manuscript.create_beat(str(selected_package(package)), chapter_id, body.model_dump())
+        return _manuscript.create_beat(
+            str(selected_package(package)), chapter_id, body.model_dump()
+        )
 
     @app.patch("/beats/{beat_id}")
     def patch_beat(beat_id: str, body: BeatPatch, package: str | None = None) -> dict[str, Any]:
@@ -162,7 +169,9 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         return _manuscript.delete_beat(str(selected_package(package)), beat_id)
 
     @app.put("/chapters/{chapter_id}/beats/order")
-    def put_beat_order(chapter_id: str, body: BeatOrder, package: str | None = None) -> dict[str, Any]:
+    def put_beat_order(
+        chapter_id: str, body: BeatOrder, package: str | None = None
+    ) -> dict[str, Any]:
         return _manuscript.reorder_beats(str(selected_package(package)), chapter_id, body.beatIds)
 
     @app.post("/time-nodes")
@@ -179,7 +188,9 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         )
 
     @app.patch("/time-nodes/{node_id}")
-    def patch_time_node(node_id: str, body: TimeNodePatch, package: str | None = None) -> dict[str, int]:
+    def patch_time_node(
+        node_id: str, body: TimeNodePatch, package: str | None = None
+    ) -> dict[str, int]:
         return update_time_node(
             selected_package(package), node_id, title=body.title, description=body.description
         )

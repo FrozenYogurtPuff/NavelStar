@@ -50,6 +50,17 @@ def test_a_mistyped_path_leaks_nothing(tmp_path: Path, caplog) -> None:
     _assert_clean(caplog.text, fragments)
 
 
+def test_manuscript_request_validation_does_not_echo_author_content(seeded: Path) -> None:
+    secret = "正文线作者内容：不要回显这段"
+    response = TestClient(create_app(seeded), raise_server_exceptions=False).put(
+        "/chapters/c4/text", json={"text": secret, "unexpected": secret}
+    )
+    assert response.status_code == 422
+    assert response.json()["error"] == "invalid_request"
+    assert secret not in response.text
+    assert '"input"' not in response.text
+
+
 def test_request_validation_does_not_echo_author_content(seeded: Path) -> None:
     secret = "沈砚把青绫压在灯下——只有作者知道的句子"
     response = TestClient(create_app(seeded), raise_server_exceptions=False).post(
