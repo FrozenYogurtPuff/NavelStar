@@ -71,6 +71,15 @@ describe("world page: editing a concept", () => {
 });
 
 describe("world page: the version rail", () => {
+  it("leaves room above the ticks for the cursor's ring", () => {
+    openWorld();
+    // 游标的 ring / shadow 画在 border box 外面，滚动容器会把露出 padding box
+    // 的那部分切掉——上边被削平就是这么来的。jsdom 不排版，只能直接问内边距。
+    const scroller = rail().closest(".overflow-x-auto");
+    expect(scroller?.className).toContain("pt-2");
+    expect(scroller?.className).toContain("pb-2");
+  });
+
   it("marks the moments this card has its own words at", () => {
     openWorld();
     // 沈砚 只在「青绫抵司」改过一次。
@@ -196,6 +205,17 @@ describe("world page: existence range", () => {
     openWorld();
     expect(screen.getByLabelText("登场时间")).toHaveTextContent("初始");
     expect(screen.getByLabelText("退场时间")).toHaveTextContent("结束");
+  });
+
+  it("shares the title's line instead of taking one of its own", () => {
+    openWorld();
+    // jsdom 不排版，所以只能问结构：两者在同一个横排里，区间占半幅。
+    const row = screen.getByLabelText("登场时间").closest(".items-end");
+    expect(row).toContainElement(screen.getByLabelText("设定标题"));
+    expect(row?.className).toContain("flex");
+
+    const range = screen.getByLabelText("登场时间").closest(".rounded-xl");
+    expect(range?.className).toContain("w-1/2");
   });
 
   it("offers 结束 rather than 初始 when picking the exit", () => {

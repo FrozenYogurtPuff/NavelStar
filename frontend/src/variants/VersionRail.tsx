@@ -202,7 +202,10 @@ export function VersionRail({
       <div className="flex items-center gap-2">
         {step(back, "上一个更新版本", "<<")}
         {/* One scroller for bars and ticks together, so they stay aligned. */}
-        <div className="min-w-0 flex-1 overflow-x-auto pb-2">
+        {/* Padded on both sides, not just below: the cursor's ring and shadow
+            are drawn outside its border box, and a scroller clips whatever
+            leaves its padding box — which took the top off the ring. */}
+        <div className="min-w-0 flex-1 overflow-x-auto pb-2 pt-2">
           <div
             style={{
               width: ticks.length * TICK_W + RAIL_PAD * 2,
