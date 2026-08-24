@@ -81,14 +81,13 @@ def _set_order(
     existing = _ordered_ids(conn, table, where, args)
     if len(set(ordered_ids)) != len(ordered_ids) or set(existing) != set(ordered_ids):
         raise RequestError("order must contain every sibling exactly once")
-    # Only the validated sibling set may enter the temporary range. In
-    # particular, do not move a row inserted by a concurrent writer.
-    if existing:
-        marks = ",".join("?" for _ in existing)
-        conn.execute(
-            f"UPDATE {table} SET position=-1-position WHERE id IN ({marks})",
-            tuple(existing),
-        )
+    # Park only the validated sibling IDs, one row at a time, at unique
+    # positions outside the valid range. This works for operations that touch
+    # more than one parent group and cannot sweep in a concurrent insertion.
+    conn.executemany(
+        f"UPDATE {table} SET position=? WHERE id=?",
+        [(-index - 1, entity_id) for index, entity_id in enumerate(existing)],
+    )
     conn.executemany(
         f"UPDATE {table} SET position=? WHERE id=?",
         [(position, entity_id) for position, entity_id in enumerate(ordered_ids)],
@@ -108,12 +107,10 @@ def _insert_at(
     siblings = _ordered_ids(conn, table, where, args)
     if not 0 <= position <= len(siblings):
         raise RequestError("position is outside the sibling insertion range")
-    if siblings:
-        marks = ",".join("?" for _ in siblings)
-        conn.execute(
-            f"UPDATE {table} SET position=-1-position WHERE id IN ({marks})",
-            tuple(siblings),
-        )
+    conn.executemany(
+        f"UPDATE {table} SET position=? WHERE id=?",
+        [(-index - 1, sibling_id) for index, sibling_id in enumerate(siblings)],
+    )
     _insert_unique(conn, insert_sql, insert_values)
     siblings.insert(position, entity_id)
     conn.executemany(

@@ -34,7 +34,6 @@ from .storage import (
     FutureSchemaError,
     PackageError,
     PackageNotFoundError,
-    RequestError,
     load_work,
 )
 
@@ -55,18 +54,6 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     @app.exception_handler(EntityNotFoundError)
     async def entity_not_found_handler(_: Any, exc: EntityNotFoundError) -> JSONResponse:
         return JSONResponse(status_code=404, content={"error": "not_found", "detail": str(exc)})
-
-    @app.exception_handler(RequestError)
-    async def request_error_handler(_: Any, exc: RequestError) -> JSONResponse:
-        return JSONResponse(status_code=422, content={"error": "invalid_request", "detail": str(exc)})
-
-    @app.exception_handler(KeyError)
-    async def key_error_handler(_: Any, __: KeyError) -> JSONResponse:
-        return JSONResponse(status_code=422, content={"error": "invalid_request", "detail": "required field is missing"})
-
-    @app.exception_handler(ValueError)
-    async def value_error_handler(_: Any, __: ValueError) -> JSONResponse:
-        return JSONResponse(status_code=422, content={"error": "invalid_request", "detail": "field has an invalid value"})
 
     @app.exception_handler(FutureSchemaError)
     async def future_schema_handler(_: Any, exc: FutureSchemaError) -> JSONResponse:
@@ -127,9 +114,7 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
 
     @app.put("/story-lines/{line_id}/node-order")
     def put_node_order(line_id: str, data: Annotated[dict[str, Any], Body()], package: PackageQuery = None) -> dict[str, Any]:
-        if "parentId" not in data:
-            raise RequestError("parentId is required")
-        return reorder_plan_nodes(selected_package(package), line_id, data["parentId"], list(data["nodeIds"]))
+        return reorder_plan_nodes(selected_package(package), line_id, data.get("parentId"), list(data["nodeIds"]))
 
     @app.post("/plan-nodes/{node_id}/text-refs")
     def post_text_ref(node_id: str, data: Annotated[dict[str, Any], Body()], package: PackageQuery = None) -> dict[str, Any]:
