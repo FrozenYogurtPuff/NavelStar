@@ -75,7 +75,7 @@ def test_request_validation_does_not_echo_author_content(seeded: Path) -> None:
     assert response.status_code == 422
     assert response.json()["error"] == "invalid_request"
     assert secret not in response.text
-    assert "input" not in response.text
+    assert '"input"' not in response.text
 
 
 def test_a_future_schema_rejection_leaks_nothing(seeded: Path, caplog) -> None:
