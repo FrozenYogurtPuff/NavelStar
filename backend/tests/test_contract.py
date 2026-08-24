@@ -6,6 +6,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
+from backend.response_models import Work
 from backend.storage import create_package, load_work, sample_seed
 
 from .conftest import work_keys_from_types_ts
@@ -163,7 +164,12 @@ def test_openapi_work_response_describes_the_work_model(seeded: Path) -> None:
         "application/json"
     ]["schema"]
 
-    assert response_schema != {"type": "object", "additionalProperties": True}
+    # Undocumented, this read `{"type": "object", "additionalProperties": true,
+    # "title": "Response Get Work Work Get"}`. Comparing against the bare
+    # two-key dict could therefore never fail — the generated title was always
+    # there — so assert on the substance: an aggregate that admits any property
+    # is exactly the shell the front end cannot generate a DTO from.
+    assert response_schema.get("additionalProperties") is not True
     assert response_schema["$ref"] == "#/components/schemas/Work"
     work_schema = schema["components"]["schemas"]["Work"]
     assert set(work_schema["properties"]) == {
@@ -171,6 +177,22 @@ def test_openapi_work_response_describes_the_work_model(seeded: Path) -> None:
         "nodes", "concepts", "relations", "materials", "revisions", "context", "candidates",
         "analysis", "thread",
     }
+
+
+def test_work_model_still_describes_what_load_work_returns(seeded: Path) -> None:
+    """The OpenAPI document is only worth as much as this equality.
+
+    `GET /work` documents `Work` without validating against it, because a
+    `response_model=` makes FastAPI *silently drop* every key a later
+    aggregate loader contributes (`backend/aggregate.py`) — `08-15` would ship
+    a 200 with its cards missing rather than an error. That is the right
+    trade, and this test is what pays for it: validate the real payload, dump
+    it back, and a field the model lacks, one it declares but nobody sends, or
+    a type it quietly coerces all fail here instead of reaching the browser as
+    an OpenAPI document that lies.
+    """
+    payload = load_work(seeded)
+    assert Work.model_validate(payload).model_dump(by_alias=True) == payload
 
 
 def test_seeded_package_ships_no_orphan_references(seeded: Path) -> None:
