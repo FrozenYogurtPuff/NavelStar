@@ -243,7 +243,7 @@ def test_patch_routes_preserve_omitted_fields(seeded: Path) -> None:
 def test_reorder_rejects_cross_line_parent_and_incomplete_group(seeded: Path) -> None:
     client = TestClient(create_app(seeded))
     cross_line = client.put(
-        "/story-lines/l2/node-order", json={"parentId": "n1", "nodeIds": ["n2"]}
+        "/story-lines/l2/node-order", json={"parentId": "n1", "nodeIds": []}
     )
     assert cross_line.status_code == 422
     assert cross_line.json()["error"] == "constraint_violated"
