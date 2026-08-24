@@ -305,3 +305,23 @@ renderContextList(list) -> string                      // 只依赖 list，不�
 「作废」并保留原文与日期。被推翻的那条**理由**单独留档了：措辞刻意不用「此刻」二字，
 因为「此刻」只归创作光标、而世界观页可以拨到别处——这条推理适用于将来任何想在世界观页
 显示「此刻如何」的东西，比那一行本身活得久。
+
+### 返修两批的实际结果
+
+| 批 | worker（复用原终端） | task / dispatch | 结果 |
+| --- | --- | --- | --- |
+| ①②④⑤ | `rci-fe-patch` | `task_1095e4403a1e` / `ctx_b413b7a69b84` | `7bdd146`，已合入，**432 tests 全过**（删 3 加 3 净零） |
+| ③⑥⑦ | `rci-fe-now` | `task_c361d45cb036` / `ctx_6289b1b60c08` | 进行中 |
+
+`rci-fe-patch` 报了一件对的事：**它自己分支的基线是 333 而不是 432**——HEAD 还停在它上一轮的提交上，
+没有别人后续的合并。它没有凑数字，而是把这件事说出来让协调者合的时候留意。合入后总数确认为 432。
+
+给 `rci-fe-now` 的第一条指令是**先 `git merge relation-cards-injection`**：它的分支停在 `6bc47ed`，
+而 `VariantA.tsx` 之后被 W2 的 `rci-fe-buttons` 改过，不先并就动、合回来必撞车。
+并完测试数应为 432，不是这个数就停下来 `ask`。
+
+### 一条收尾说明：`task_2a4043012b69` 为什么停在 `blocked`
+
+那是作废的 `rci-fe-w5-review-fixes`。`task-update` 只接受 pending / ready / dispatched /
+completed / failed / blocked，**没有「撤回」**。标 `completed` 会谎称做完了，标 `failed` 会谎称试过并坏了，
+所以留在 `blocked` 并在此注明：**它是被撤回的，不是卡住的，不要去追。**worktree 已删，零产出。
