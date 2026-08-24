@@ -8,9 +8,15 @@ import {
   type ReactNode,
 } from "react";
 import { fetchWork, type WorkLoadFailure } from "./api/client";
+import {
+  createMaterial,
+  deleteMaterial as deleteMaterialWrite,
+  patchMaterial,
+  type MaterialPatch,
+  type WriteResult,
+} from "./api/writes";
 import { work as sampleWork } from "./fixture";
 import { ulid } from "./ids";
-import { stressWork } from "./stressFixture";
 import { WorkLoading, WorkUnavailable } from "./WorkGate";
 import {
   defaultBeatColor,
@@ -45,6 +51,7 @@ import type {
   Concept,
   ContextAddition,
   ContextOverride,
+  Material,
   NarrativePoint,
   NarrativeSpan,
   PlanNode,
@@ -178,6 +185,30 @@ export type Session = {
   insertRelation: (aId: string, bId: string) => string;
   updateRelation: (id: string, patch: Partial<Pick<Relation, "type" | "directed">>) => void;
   deleteRelation: (id: string) => void;
+
+  /**
+   * 资料 — the first slice that actually reaches disk (parent design 3.4
+   * stage 1). Same shape as every mutation above, plus a write: change local
+   * state now, send, and put the package's own version back if it did not
+   * land. `insertMaterial` still returns its id in the same tick, for the
+   * reason `ids.ts` gives.
+   */
+  insertMaterial: () => string;
+  updateMaterial: (id: string, patch: MaterialPatch) => void;
+  deleteMaterial: (id: string) => void;
+  /**
+   * Sends the text edits waiting behind their debounce right now. The 资料
+   * pane calls it when a field loses focus, so leaving a field is a commit
+   * rather than a promise that a timer will get to it.
+   */
+  flushMaterialWrites: () => void;
+  /**
+   * What the author needs to be told when a write did not land: the local
+   * state has already been put back, so without this the text would simply
+   * revert under their hands.
+   */
+  writeError: string | null;
+  dismissWriteError: () => void;
   /** Writes 初始 when `timeId` is null, otherwise that moment's own version. */
   writeCardText: (kind: CardKind, id: string, timeId: string | null, text: string) => void;
   /** Drops one moment's version so the card inherits the earlier one again. */
@@ -193,6 +224,14 @@ export type Session = {
 };
 
 const SessionContext = createContext<Session | null>(null);
+
+/**
+ * How long typing into a 资料 field waits before the edit is sent. Short
+ * enough that the window in which a refresh loses a word stays small, long
+ * enough that a sentence is one write rather than thirty. Leaving the field
+ * sends immediately, so this only bounds the pause, never the commit.
+ */
+const MATERIAL_WRITE_DELAY = 300;
 
 /** Drops a key rather than setting it to undefined — an override map with a
  * key in it is「改过」, whatever the value. */
@@ -239,9 +278,9 @@ type SessionProviderProps = {
 };
 
 /**
- * Stage 0 of the move onto a real package (parent design 3.4): the work is
- * read once at startup, and every mutation below stays pure in-memory state.
- * Nothing here writes back yet — that is the next wave.
+ * The work is read once at startup. 资料 writes back (parent design 3.4 stage
+ * 1); every other mutation below is still pure in-memory state, because the
+ * remaining slices of stage 1 are not scheduled yet.
  */
 export function SessionProvider({ work, ...rest }: SessionProviderProps) {
   if (work !== undefined) return <SessionState {...rest} work={work} />;
@@ -249,25 +288,22 @@ export function SessionProvider({ work, ...rest }: SessionProviderProps) {
 }
 
 /**
- * `?fixture=stress` swaps in a few hundred moments so the timeline can be
- * exercised at scale. A development bypass, and deliberately a bypass: it
- * short-circuits the read entirely rather than standing in the middle of it,
- * so nothing on the normal path has to know it exists. Child 5 replaces it
- * with a seeded package.
- */
-function stressBypassWork(): Work | null {
-  if (typeof location === "undefined") return null;
-  return new URLSearchParams(location.search).get("fixture") === "stress"
-    ? stressWork
-    : null;
-}
-
-/**
- * Temporary, and child 5 removes it (parent design 1.4, 3.4 stage 2).
  * `revisions` / `context` / `candidates` / `analysis` / `thread` have no
  * tables: the panels behind them are still mock-ups, so the backend returns []
- * for all five. Until child 5 decides where they come from they keep coming
- * from the sample seed, which is where they came from before this change.
+ * for all five and the sample seed fills them in — which is where they came
+ * from before any of this.
+ *
+ * This function and `withDeferredCards` below are why `fixture.ts` is still
+ * imported here after fixture left the run path (child 5). The two are the
+ * whole of the exception, and the criterion was narrowed to match:「除这两个
+ * 已备案的临时函数外，运行路径不再 import fixture」. Copying the seed values
+ * into a second module to make a grep come out clean would have bought a
+ * second truth and a second thing to remember to delete; leaving the import
+ * where it is means it disappears the day these functions do.
+ *
+ * `08-15` deletes `withDeferredCards` when it reopens and evaluates this one
+ * separately — separately, because the two are temporary for different
+ * reasons (parent design 2.0, `handoff-to-08-15.md`).
  */
 function withMockedPanels(loaded: Work): Work {
   return {
@@ -306,15 +342,9 @@ function LoadedSessionProvider({
   ...rest
 }: Omit<SessionProviderProps, "work">) {
   const [attempt, setAttempt] = useState(0);
-  const [load, setLoad] = useState<WorkLoad>(() => {
-    const bypass = stressBypassWork();
-    return bypass === null
-      ? { status: "loading" }
-      : { status: "ready", work: bypass };
-  });
+  const [load, setLoad] = useState<WorkLoad>({ status: "loading" });
 
   useEffect(() => {
-    if (stressBypassWork() !== null) return;
     const controller = new AbortController();
     let live = true;
     setLoad({ status: "loading" });
@@ -411,6 +441,24 @@ function SessionState({
     work.relations.map((card) => ({ ...card, snapshots: { ...card.snapshots } })),
   );
   const relationsRef = useRef(relations);
+  const [materials, setMaterialsState] = useState<Material[]>(() =>
+    work.materials.map((item) => ({ ...item })),
+  );
+  const materialsRef = useRef(materials);
+  /**
+   * 资料 as the package last confirmed it. Rolling a failed write back means
+   * showing what is on disk, so the one thing worth keeping is exactly that —
+   * not a per-change snapshot, which would still be wrong once two edits are
+   * in flight at the same time.
+   */
+  const confirmedMaterialsRef = useRef(materials);
+  /**
+   * Bumped by the service on every write. Kept in state so `planWork` stops
+   * quoting the revision the page was loaded at; nothing waits on it and
+   * nothing is blocked by it (parent design 3.2).
+   */
+  const [revision, setRevision] = useState(work.revision);
+  const [writeError, setWriteError] = useState<string | null>(null);
   // Overrides only for chapters the author has re-pinned; anything absent
   // falls through to the fixture value.
   const [chapterTimePoints, setChapterTimePoints] = useState<
@@ -445,6 +493,7 @@ function SessionState({
   nodesRef.current = nodes;
   timeNodesRef.current = timeNodes;
   beatsByChapterRef.current = beatsByChapter;
+  materialsRef.current = materials;
 
   const setBeats = (targetChapterId: string, next: Beat[]) => {
     beatsByChapterRef.current = {
@@ -471,10 +520,12 @@ function SessionState({
   const planWork = useMemo<Work>(
     () => ({
       ...work,
+      revision,
       nodes,
       timeNodes,
       concepts,
       relations,
+      materials,
       chapters: work.chapters.map((chapter) => ({
         ...chapter,
         beats: beatsByChapter[chapter.id] ?? chapter.beats,
@@ -484,7 +535,16 @@ function SessionState({
             : chapter.timePointId,
       })),
     }),
-    [nodes, timeNodes, concepts, relations, chapterTimePoints, beatsByChapter],
+    [
+      nodes,
+      timeNodes,
+      concepts,
+      relations,
+      materials,
+      revision,
+      chapterTimePoints,
+      beatsByChapter,
+    ],
   );
 
   const nowTimeId = useMemo(
@@ -777,6 +837,146 @@ function SessionState({
     if (relationId === id) setRelationId(null);
   };
 
+  const setMaterials = (next: Material[]) => {
+    materialsRef.current = next;
+    setMaterialsState(next);
+  };
+
+  /**
+   * `position` is `UNIQUE` on the server and it renumbers survivors after a
+   * delete, so the list here has to renumber too — otherwise the next insert
+   * picks a position the package already holds and the write is rejected for
+   * a reason that has nothing to do with what the author did.
+   */
+  const renumbered = (list: readonly Material[]): Material[] =>
+    list.map((item, index) =>
+      item.position === index ? item : { ...item, position: index },
+    );
+
+  /**
+   * Writes go out one at a time and in order. Two edits of the same card
+   * racing each other would otherwise be settled by whichever response came
+   * back last, which is not the order the author typed them in.
+   */
+  const materialChainRef = useRef<Promise<void>>(Promise.resolve());
+  /**
+   * Bumped by a rollback. Anything queued behind the write that failed was
+   * composed against a state that has just been thrown away, so it is
+   * dropped rather than sent.
+   */
+  const materialEpochRef = useRef(0);
+  /**
+   * Typing is not one write per keystroke. Edits pile up here and go out
+   * together once the author pauses — or at once when the field is left, so
+   * that clicking away and closing the app does not lose the last sentence.
+   */
+  const pendingMaterialPatchesRef = useRef(new Map<string, MaterialPatch>());
+  const materialTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const rollBackMaterials = (failure: { kind: string; detail: string }) => {
+    materialEpochRef.current += 1;
+    pendingMaterialPatchesRef.current.clear();
+    if (materialTimerRef.current !== null) {
+      clearTimeout(materialTimerRef.current);
+      materialTimerRef.current = null;
+    }
+    setMaterials(confirmedMaterialsRef.current.map((item) => ({ ...item })));
+    setWriteError(
+      failure.kind === "unreachable"
+        ? "资料没能存进包里，刚才的改动已经还原：连不上本机服务。"
+        : `资料没能存进包里，刚才的改动已经还原。服务说：${failure.detail}`,
+    );
+  };
+
+  /**
+   * One material write: it has already happened locally, this sends it and
+   * decides what the package's own copy now is. `confirm` runs only when the
+   * service agreed, so `confirmedMaterialsRef` never drifts ahead of disk.
+   */
+  const writeMaterials = (
+    send: () => Promise<WriteResult>,
+    confirm: (held: readonly Material[]) => Material[],
+  ) => {
+    const epoch = materialEpochRef.current;
+    materialChainRef.current = materialChainRef.current.then(async () => {
+      if (epoch !== materialEpochRef.current) return;
+      const result = await send();
+      if (epoch !== materialEpochRef.current) return;
+      if (!result.ok) {
+        rollBackMaterials(result.failure);
+        return;
+      }
+      confirmedMaterialsRef.current = confirm(confirmedMaterialsRef.current);
+      setRevision(result.revision);
+      setWriteError(null);
+    });
+  };
+
+  const flushMaterialWrites = () => {
+    if (materialTimerRef.current !== null) {
+      clearTimeout(materialTimerRef.current);
+      materialTimerRef.current = null;
+    }
+    const queued = [...pendingMaterialPatchesRef.current.entries()];
+    pendingMaterialPatchesRef.current.clear();
+    for (const [id, patch] of queued) {
+      writeMaterials(
+        () => patchMaterial(id, patch),
+        (held) =>
+          held.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+      );
+    }
+  };
+
+  const insertMaterial = () => {
+    flushMaterialWrites();
+    const id = ulid();
+    const material: Material = {
+      id,
+      position: materialsRef.current.length,
+      title: "新资料",
+      useWhen: "",
+      body: "",
+    };
+    setMaterials([...materialsRef.current, material]);
+    writeMaterials(
+      () => createMaterial(material),
+      (held) => [...held, material],
+    );
+    return id;
+  };
+
+  const updateMaterial = (id: string, patch: MaterialPatch) => {
+    setMaterials(
+      materialsRef.current.map((item) =>
+        item.id === id ? { ...item, ...patch } : item,
+      ),
+    );
+    pendingMaterialPatchesRef.current.set(id, {
+      ...pendingMaterialPatchesRef.current.get(id),
+      ...patch,
+    });
+    if (materialTimerRef.current !== null)
+      clearTimeout(materialTimerRef.current);
+    materialTimerRef.current = setTimeout(
+      flushMaterialWrites,
+      MATERIAL_WRITE_DELAY,
+    );
+  };
+
+  const deleteMaterial = (id: string) => {
+    flushMaterialWrites();
+    const remaining = renumbered(
+      materialsRef.current.filter((item) => item.id !== id),
+    );
+    setMaterials(remaining);
+    if (materialId === id) setMaterialId(remaining[0]?.id ?? "");
+    writeMaterials(
+      () => deleteMaterialWrite(id),
+      (held) => renumbered(held.filter((item) => item.id !== id)),
+    );
+  };
+
   /** One walk over whichever list holds this kind of card. */
   const patchCard = (
     kind: CardKind,
@@ -1009,6 +1209,12 @@ function SessionState({
       insertRelation,
       updateRelation,
       deleteRelation,
+      insertMaterial,
+      updateMaterial,
+      deleteMaterial,
+      flushMaterialWrites,
+      writeError,
+      dismissWriteError: () => setWriteError(null),
       writeCardText,
       clearCardVersion,
       setCardExistence,
@@ -1177,6 +1383,7 @@ function SessionState({
       planFocusId,
       timeNodeId,
       beatsByChapter,
+      writeError,
     ],
   );
 
@@ -1193,10 +1400,14 @@ export function useSession(): Session {
 
 export function useChapter() {
   const session = useSession();
-  const fixtureChapter = chapterOf(session.planWork, session.chapterId);
+  // As loaded, before the session's own beat state is laid over it. It was
+  // called `fixtureChapter` when the work came from `fixture.ts`; it comes off
+  // disk now, and a name that says otherwise sends the next reader looking for
+  // a fixture on the run path.
+  const loadedChapter = chapterOf(session.planWork, session.chapterId);
   const chapter = {
-    ...fixtureChapter,
-    beats: session.beatsByChapter[fixtureChapter.id] ?? fixtureChapter.beats,
+    ...loadedChapter,
+    beats: session.beatsByChapter[loadedChapter.id] ?? loadedChapter.beats,
   };
   // Position, not just chapter: a beat-level mark is how a flashback inside an
   // otherwise present-tense chapter resolves to its own earlier time.

@@ -1,0 +1,383 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { work } from "./fixture";
+import { isUlid } from "./ids";
+import { SessionProvider, useSession, type Session } from "./session";
+import type { Work } from "./types";
+import { VariantA } from "./variants/VariantA";
+
+/**
+ * 资料 is the first slice that actually reaches disk (parent design 3.4 stage
+ * 1). Before this, the body was a `defaultValue` with no `onChange`: the
+ * author could type into it and the next reload took the lot. So these tests
+ * are about two things only — the edit leaves the browser, and when it cannot,
+ * the screen stops claiming it did.
+ */
+
+type Call = { url: string; method: string; body: Record<string, unknown> | null };
+
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+
+const accepted = (revision = 7) => json(200, { revision });
+
+/** Every request the app made, in order. */
+function stubService(respond: (call: Call) => Response = () => accepted()): Call[] {
+  const calls: Call[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: unknown, init?: RequestInit) => {
+      const call: Call = {
+        url: String(input),
+        method: init?.method ?? "GET",
+        body:
+          typeof init?.body === "string"
+            ? (JSON.parse(init.body) as Record<string, unknown>)
+            : null,
+      };
+      calls.push(call);
+      return respond(call);
+    }),
+  );
+  return calls;
+}
+
+const writes = (calls: Call[], method: string) =>
+  calls.filter((call) => call.method === method);
+
+function openMaterials(seed: Work = work) {
+  render(
+    <SessionProvider work={seed} initialSurface="world">
+      <VariantA />
+    </SessionProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /^资料/ }));
+}
+
+const body = () => screen.getByLabelText("资料正文") as HTMLTextAreaElement;
+const title = () => screen.getByLabelText("资料标题") as HTMLInputElement;
+const useWhen = () => screen.getByLabelText("何时参考") as HTMLInputElement;
+
+/** The 资料 list in the sidebar, by card name. */
+const listed = () =>
+  within(screen.getByRole("complementary"))
+    .getAllByRole("button")
+    .map((button) => button.textContent ?? "");
+
+function probe(): () => Session {
+  let captured: Session | null = null;
+  function Probe() {
+    captured = useSession();
+    return null;
+  }
+  render(
+    <SessionProvider work={work}>
+      <Probe />
+    </SessionProvider>,
+  );
+  return () => {
+    if (captured === null) throw new Error("session missing");
+    return captured;
+  };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("资料 · editing reaches the package", () => {
+  it("holds the body the author typed instead of dropping it on the floor", async () => {
+    const calls = stubService();
+    openMaterials();
+    fireEvent.change(body(), { target: { value: "改过的摘录" } });
+    fireEvent.blur(body());
+
+    // Controlled: the value survives the render the change caused.
+    expect(body()).toHaveValue("改过的摘录");
+    await waitFor(() => expect(writes(calls, "PATCH")).toHaveLength(1));
+    const [patch] = writes(calls, "PATCH");
+    expect(patch.url).toBe("/api/materials/m2");
+    expect(patch.body).toEqual({ body: "改过的摘录" });
+  });
+
+  it("writes the title and 何时参考 too, each on its own field", async () => {
+    const calls = stubService();
+    openMaterials();
+    fireEvent.change(title(), { target: { value: "唐代夜禁" } });
+    fireEvent.blur(title());
+    await waitFor(() => expect(writes(calls, "PATCH")).toHaveLength(1));
+    expect(writes(calls, "PATCH")[0].body).toEqual({ title: "唐代夜禁" });
+
+    fireEvent.change(useWhen(), { target: { value: "写夜里的规矩" } });
+    fireEvent.blur(useWhen());
+    await waitFor(() => expect(writes(calls, "PATCH")).toHaveLength(2));
+    expect(writes(calls, "PATCH")[1].body).toEqual({ useWhen: "写夜里的规矩" });
+  });
+
+  it("sends one write for a burst of typing, not one per keystroke", async () => {
+    const calls = stubService();
+    openMaterials();
+    for (const value of ["一", "一二", "一二三"]) {
+      fireEvent.change(body(), { target: { value } });
+    }
+    fireEvent.blur(body());
+    await waitFor(() => expect(writes(calls, "PATCH")).toHaveLength(1));
+    // The last value wins; the two before it never became requests of their own.
+    expect(writes(calls, "PATCH")[0].body).toEqual({ body: "一二三" });
+  });
+
+  it("commits a pause even when the field is never left", async () => {
+    const calls = stubService();
+    openMaterials();
+    fireEvent.change(body(), { target: { value: "没有失焦也要存" } });
+    await waitFor(() => expect(writes(calls, "PATCH")).toHaveLength(1));
+    expect(writes(calls, "PATCH")[0].body).toEqual({ body: "没有失焦也要存" });
+  });
+
+  it("creates a card with an id the server will accept, and lands on it", async () => {
+    const calls = stubService();
+    openMaterials();
+    const before = work.materials.length;
+    fireEvent.click(screen.getByRole("button", { name: /新建资料/ }));
+
+    expect(title()).toHaveValue("新资料");
+    await waitFor(() => expect(writes(calls, "POST")).toHaveLength(1));
+    const [post] = writes(calls, "POST");
+    expect(post.url).toBe("/api/materials");
+    expect(isUlid(String(post.body?.id))).toBe(true);
+    // Only what this endpoint writes: the models are `extra="forbid"`.
+    expect(Object.keys(post.body ?? {}).sort()).toEqual([
+      "body",
+      "id",
+      "position",
+      "title",
+      "useWhen",
+    ]);
+    expect(post.body?.position).toBe(before);
+  });
+
+  it("deletes the open card and moves to what is left", async () => {
+    const calls = stubService();
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    openMaterials();
+    const removed = title().value;
+    fireEvent.click(screen.getByRole("button", { name: "删除资料" }));
+
+    await waitFor(() => expect(writes(calls, "DELETE")).toHaveLength(1));
+    expect(writes(calls, "DELETE")[0].url).toBe("/api/materials/m2");
+    expect(listed().join()).not.toContain(removed);
+    expect(title().value).not.toBe(removed);
+  });
+
+  it("asks before deleting, and does nothing at all when the answer is no", async () => {
+    const calls = stubService();
+    vi.stubGlobal("confirm", vi.fn(() => false));
+    openMaterials();
+    const kept = title().value;
+    fireEvent.click(screen.getByRole("button", { name: "删除资料" }));
+
+    expect(title().value).toBe(kept);
+    expect(calls).toHaveLength(0);
+  });
+});
+
+describe("资料 · when the write does not land", () => {
+  it("puts the text back and says so, instead of letting it look saved", async () => {
+    const calls = stubService((call) =>
+      call.method === "PATCH"
+        ? json(404, { error: "not_found", detail: "no such material" })
+        : accepted(),
+    );
+    openMaterials();
+    const original = body().value;
+    fireEvent.change(body(), { target: { value: "存不下去的改动" } });
+    fireEvent.blur(body());
+
+    await waitFor(() => expect(writes(calls, "PATCH")).toHaveLength(1));
+    await waitFor(() => expect(body()).toHaveValue(original));
+    expect(screen.getByRole("alert").textContent).toContain("no such material");
+    expect(screen.getByRole("alert").textContent).toContain("已经还原");
+  });
+
+  it("takes a new card back off the list when the package refused it", async () => {
+    const calls = stubService((call) =>
+      call.method === "POST"
+        ? json(409, { error: "duplicate_id", detail: "id already exists" })
+        : accepted(),
+    );
+    openMaterials();
+    const before = listed().length;
+    fireEvent.click(screen.getByRole("button", { name: /新建资料/ }));
+    expect(listed()).toHaveLength(before + 1);
+
+    await waitFor(() => expect(writes(calls, "POST")).toHaveLength(1));
+    await waitFor(() => expect(listed()).toHaveLength(before));
+    expect(screen.getByRole("alert").textContent).toContain("id already exists");
+  });
+
+  it("brings a deleted card back when the delete did not happen", async () => {
+    const calls = stubService((call) =>
+      call.method === "DELETE"
+        ? json(500, { error: "package_error", detail: "磁盘满了" })
+        : accepted(),
+    );
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    openMaterials();
+    const before = listed();
+    fireEvent.click(screen.getByRole("button", { name: "删除资料" }));
+    expect(listed()).toHaveLength(before.length - 1);
+
+    await waitFor(() => expect(writes(calls, "DELETE")).toHaveLength(1));
+    await waitFor(() => expect(listed()).toEqual(before));
+  });
+
+  it("names an absent service rather than repeating a network error", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("Failed to fetch");
+      }),
+    );
+    openMaterials();
+    fireEvent.change(body(), { target: { value: "服务没开" } });
+    fireEvent.blur(body());
+
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toContain("连不上本机服务"),
+    );
+    expect(screen.getByRole("alert").textContent).not.toContain("Failed to fetch");
+  });
+
+  it("says the same thing when the dev proxy answers for the absent service", async () => {
+    // Nothing listening upstream reaches the app as a 503 from the proxy, not
+    // as a thrown fetch. Same situation, so it must read the same way — an
+    // ECONNREFUSED is not something to put in front of an author.
+    stubService(() =>
+      json(503, {
+        error: "backend_unreachable",
+        detail: "connect ECONNREFUSED 127.0.0.1:8000",
+      }),
+    );
+    openMaterials();
+    fireEvent.change(body(), { target: { value: "代理答的 503" } });
+    fireEvent.blur(body());
+
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toContain("连不上本机服务"),
+    );
+    expect(screen.getByRole("alert").textContent).not.toContain("ECONNREFUSED");
+  });
+
+  it("refuses a 200 that carries no revision — the write may not have landed", async () => {
+    stubService(() => json(200, { ok: true }));
+    openMaterials();
+    const original = body().value;
+    fireEvent.change(body(), { target: { value: "服务答了但没说 revision" } });
+    fireEvent.blur(body());
+
+    await waitFor(() => expect(body()).toHaveValue(original));
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+  });
+
+  it("lets the author put the notice away", async () => {
+    stubService(() => json(500, { error: "package_error", detail: "磁盘满了" }));
+    openMaterials();
+    fireEvent.change(body(), { target: { value: "存不下去" } });
+    fireEvent.blur(body());
+    await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+
+    // Nothing else changes when this is clicked, so the notice is the only
+    // thing that can make the session hand out a new value.
+    fireEvent.click(screen.getByRole("button", { name: "知道了" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("drops the notice again once a write lands", async () => {
+    let refuse = true;
+    stubService(() =>
+      refuse ? json(500, { error: "package_error", detail: "先失败" }) : accepted(),
+    );
+    openMaterials();
+    fireEvent.change(body(), { target: { value: "第一次" } });
+    fireEvent.blur(body());
+    await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+
+    refuse = false;
+    fireEvent.change(body(), { target: { value: "第二次" } });
+    fireEvent.blur(body());
+    await waitFor(() =>
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument(),
+    );
+  });
+});
+
+describe("资料 · a package with none", () => {
+  const empty: Work = { ...work, materials: [] };
+
+  it("says the pane is empty instead of crashing on a card that is not there", () => {
+    stubService();
+    openMaterials(empty);
+    expect(screen.getByText("还没有资料")).toBeInTheDocument();
+    // Nothing is open, so there is nothing to delete.
+    expect(screen.queryByRole("button", { name: "删除资料" })).toBeNull();
+  });
+
+  it("takes the first card from there", async () => {
+    const calls = stubService();
+    openMaterials(empty);
+    fireEvent.click(screen.getByRole("button", { name: /新建资料/ }));
+    expect(title()).toHaveValue("新资料");
+    await waitFor(() => expect(writes(calls, "POST")).toHaveLength(1));
+    expect(writes(calls, "POST")[0].body?.position).toBe(0);
+  });
+});
+
+describe("资料 · what the rest of the app relies on", () => {
+  it("hands back the new id in the same tick, like every other insert", () => {
+    stubService();
+    const session = probe();
+    let id = "";
+    // Synchronously, before React has painted: `ensureChildAndDrill` and
+    // friends are why ids are minted here rather than asked for (`ids.ts`).
+    act(() => {
+      id = session().insertMaterial();
+    });
+    expect(isUlid(id)).toBe(true);
+    expect(session().planWork.materials.at(-1)?.id).toBe(id);
+  });
+
+  it("renumbers the survivors so the next insert does not reuse a position", async () => {
+    const calls = stubService();
+    const session = probe();
+    const [first] = session().planWork.materials;
+    act(() => session().deleteMaterial(first.id));
+    await waitFor(() => expect(writes(calls, "DELETE")).toHaveLength(1));
+
+    expect(session().planWork.materials.map((item) => item.position)).toEqual(
+      session().planWork.materials.map((_, index) => index),
+    );
+    act(() => {
+      session().insertMaterial();
+    });
+    await waitFor(() => expect(writes(calls, "POST")).toHaveLength(1));
+    expect(writes(calls, "POST")[0].body?.position).toBe(
+      work.materials.length - 1,
+    );
+  });
+
+  it("moves the work's revision forward as the service reports it", async () => {
+    const calls = stubService(() => accepted(41));
+    const session = probe();
+    expect(session().planWork.revision).toBe(work.revision);
+    act(() => {
+      session().insertMaterial();
+    });
+    await waitFor(() => expect(writes(calls, "POST")).toHaveLength(1));
+    await waitFor(() => expect(session().planWork.revision).toBe(41));
+  });
+});

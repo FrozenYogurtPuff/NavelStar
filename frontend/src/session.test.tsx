@@ -98,8 +98,17 @@ describe("SessionProvider · reading the work at startup", () => {
     ).toBeInTheDocument();
   });
 
-  it("takes the stress fixture as a bypass, without touching the service", async () => {
-    const fetchSpy = vi.fn();
+  it("reads the service even with ?fixture=stress in the address bar", async () => {
+    // The runtime bypass is gone: scale comes from a seeded package now
+    // (`python3 -m backend.seed <path> --stress`), not from a query string
+    // that let the app render a work it had never read.
+    const fetchSpy = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ ...work, title: "磁盘上的那一版" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
     vi.stubGlobal("fetch", fetchSpy);
     window.history.replaceState({}, "", "/?fixture=stress");
     try {
@@ -108,11 +117,12 @@ describe("SessionProvider · reading the work at startup", () => {
           <TimeNodeCount />
         </SessionProvider>,
       );
-      // A few hundred moments, not the sample book's ten.
-      expect(Number(screen.getByTestId("time-nodes").textContent)).toBeGreaterThan(
-        100,
+      await waitFor(() => expect(fetchSpy).toHaveBeenCalled());
+      await waitFor(() =>
+        expect(screen.getByTestId("time-nodes").textContent).toBe(
+          String(work.timeNodes.length),
+        ),
       );
-      expect(fetchSpy).not.toHaveBeenCalled();
     } finally {
       window.history.replaceState({}, "", "/");
     }

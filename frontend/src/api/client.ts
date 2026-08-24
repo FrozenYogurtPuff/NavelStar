@@ -2,11 +2,13 @@ import type { Work } from "../types";
 import type { WorkDto } from "./contract";
 
 /**
- * The one read the app performs at startup. Stage 0 of the migration: the
- * work now comes off disk, every mutation is still pure in-memory state.
+ * The one read the app performs at startup. The writes live next door in
+ * `writes.ts`; only 资料 has any yet (parent design 3.4 stage 1), so every
+ * other mutation is still pure in-memory state.
  */
 
-const BASE = import.meta.env.VITE_API_BASE ?? "/api";
+/** Shared with `writes.ts`: one place decides where the service is. */
+export const API_BASE = import.meta.env.VITE_API_BASE ?? "/api";
 
 /** Every failure the shell has to be able to say something useful about. */
 export type WorkLoadFailure =
@@ -63,7 +65,7 @@ function looksLikeWork(value: unknown): value is Work {
 export async function fetchWork(signal?: AbortSignal): Promise<WorkLoadResult> {
   let response: Response;
   try {
-    response = await fetch(`${BASE}/work`, { signal });
+    response = await fetch(`${API_BASE}/work`, { signal });
   } catch (cause) {
     // No response at all: the service is not running, or the dev proxy has
     // nothing to talk to. This is the common case and deserves its own words.
