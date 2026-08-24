@@ -34,6 +34,10 @@ class PackageNotFoundError(PackageError):
     """No package exists at the given path. Never raised for a broken package."""
 
 
+class ConflictError(PackageError):
+    """The requested identifier already exists."""
+
+
 class FutureSchemaError(PackageError):
     pass
 
