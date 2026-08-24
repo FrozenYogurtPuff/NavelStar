@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
@@ -186,10 +187,18 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
             "CascadeDeletionResponse", {"revision", "deleted", "cleared"}
         ),
         ("get", "/time-nodes/{node_id}/delete-impact"): (
-            "DeleteImpact", {"planNodes", "textRefs", "chapters", "cards"}
+            "DeleteImpact", {"timeNodes", "planNodes", "textRefs", "chapters", "cards"}
         ),
     }
-    assert len(expected) == 23
+    write_routes = {
+        (method.lower(), route.path)
+        for route in create_app(seeded).routes
+        if isinstance(route, APIRoute)
+        for method in (route.methods or set())
+        if method in {"POST", "PUT", "PATCH", "DELETE"}
+    }
+    assert set(expected) == write_routes | {("get", "/time-nodes/{node_id}/delete-impact")}
+
     for (method, path), (model_name, keys) in expected.items():
         response_schema = schema["paths"][path][method]["responses"]["200"]["content"][
             "application/json"
@@ -197,10 +206,20 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         assert response_schema.get("additionalProperties") is not True, (method, path)
         assert response_schema["$ref"] == f"#/components/schemas/{model_name}"
         model_schema = schema["components"]["schemas"][model_name]
-        assert keys <= set(model_schema["properties"]), (method, path)
+        if model_name == "DeleteImpact":
+            assert set(model_schema["properties"]) == keys, (method, path)
+        else:
+            assert set(model_schema["properties"]) >= keys, (method, path)
 
     cleared = schema["components"]["schemas"]["Cleared"]
     assert set(cleared["properties"]) == {"planNodes", "textRefs", "chapters", "cards"}
+
+
+def test_write_routes_disable_response_filtering(seeded: Path) -> None:
+    app = create_app(seeded)
+    for route in app.routes:
+        if isinstance(route, APIRoute):
+            assert route.response_field is None, (sorted(route.methods or set()), route.path)
 
 
 def test_openapi_work_response_describes_the_work_model(seeded: Path) -> None:
