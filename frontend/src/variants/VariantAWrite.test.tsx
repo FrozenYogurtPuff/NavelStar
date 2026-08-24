@@ -1,9 +1,40 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionProvider } from "../session";
 import { work } from "../fixture";
 import type { PlanNode } from "../types";
 import { VariantA } from "./VariantA";
+
+/**
+ * 关联正文 fills backwards until the word budget runs out, and the budget is a
+ * module constant the panel does not take as a prop. A chapter's word count is
+ * derived from its text — the backend computes it and never stores it — and
+ * the sample book's text is a few hundred characters standing in for a novel,
+ * so under the default 4000 nothing is ever left out and the boundary stops
+ * being exercised. Tests that need a chapter dropped say so here instead of
+ * having the fixture claim a length its text does not have.
+ */
+const budget = vi.hoisted(() => ({ words: undefined as number | undefined }));
+
+vi.mock("../contextList", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../contextList")>();
+  return {
+    ...actual,
+    buildContextList: (
+      ...args: Parameters<typeof actual.buildContextList>
+    ): ReturnType<typeof actual.buildContextList> => {
+      const [source, focus, nowId, options = {}] = args;
+      return actual.buildContextList(source, focus, nowId, {
+        ...options,
+        ...(budget.words === undefined ? {} : { wordBudget: budget.words }),
+      });
+    },
+  };
+});
+
+afterEach(() => {
+  budget.words = undefined;
+});
 
 function openWrite() {
   render(
@@ -199,5 +230,394 @@ describe("current story time badge · conflict", () => {
     );
     expect(screen.queryByText(/处冲突/)).not.toBeInTheDocument();
     expect(work.nodes.length).toBeGreaterThan(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 上下文清单
+// ---------------------------------------------------------------------------
+
+const section = (title: string) => screen.getByRole("region", { name: title });
+const row = (title: string) => screen.getByRole("group", { name: title });
+const badgeOf = (title: string) =>
+  within(row(title))
+    .getByRole("button", { name: new RegExp(`^${title} · ◷`) })
+    .textContent;
+
+/**
+ * The chapter list on the left is the only way the caret changes chapters.
+ * Scoped to that pane: the same chapter can also be sitting in the right-hand
+ * 关联正文 list, and an unscoped name match would find both.
+ */
+function goToChapter(shortTitle: string) {
+  const structure = screen.getAllByRole("complementary")[0];
+  fireEvent.click(
+    within(structure).getByRole("button", { name: new RegExp(shortTitle) }),
+  );
+}
+
+function preview(): string {
+  if (screen.queryByLabelText("实际送出内容") === null)
+    fireEvent.click(screen.getByRole("button", { name: "预览实际上下文清单" }));
+  return screen.getByLabelText("实际送出内容").textContent ?? "";
+}
+
+/** Titles of the rows in one section, in the order the panel lists them. */
+function titlesIn(sectionTitle: string): string[] {
+  return within(section(sectionTitle))
+    .getAllByRole("group")
+    .map((node) => node.getAttribute("aria-label") ?? "");
+}
+
+describe("上下文清单 · 五区", () => {
+  it("lists the five sections in the order they are sent", () => {
+    openWrite();
+    const titles = screen
+      .getAllByRole("region")
+      .map((node) => node.getAttribute("aria-label"));
+    expect(titles).toEqual([
+      "当前选区",
+      "计划",
+      "关联正文",
+      "关联设定与关系",
+      "关联资料",
+    ]);
+  });
+
+  it("shows the selection as a quote rather than something to tick off", () => {
+    openWrite();
+    expect(
+      within(section("当前选区")).queryByRole("checkbox"),
+    ).not.toBeInTheDocument();
+    expect(within(section("当前选区")).getByText("第三章 青绫纸")).toBeInTheDocument();
+  });
+
+  it("carries the plan node's whole chain, titles and descriptions", () => {
+    openWrite();
+    expect(
+      within(row("北衙旧案 · 2 核心诡计 · 青绫辨伪")).getByText(
+        "同一手法要用五次，读者第五次才该看懂。",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("counts the words 关联正文 will actually send", () => {
+    // 第三章 is 303 字 and fits; 第二章 would take the total past 310 and is
+    // dropped, so the hint counts the current chapter alone.
+    budget.words = 310;
+    openWrite();
+    expect(within(section("关联正文")).getByText("约 303 字")).toBeInTheDocument();
+  });
+});
+
+describe("上下文清单 · 自动带出", () => {
+  it("takes the version in force at 此刻", () => {
+    openWrite();
+    goToChapter("认纸");
+    // 第八章由核心诡计节点定在结案前夜；沈砚在那一刻没有自己的版本，
+    // 仍沿用青绫抵司那一版。
+    expect(badgeOf("沈砚")).toBe("◷ 青绫抵司");
+  });
+
+  it("leaves out a card that does not hold at 此刻", () => {
+    openWrite();
+    expect(row("程录事")).toBeInTheDocument();
+
+    // 第一章是入司夜，程录事要到青绫抵司才登场。
+    goToChapter("入司");
+    expect(screen.queryByRole("group", { name: "程录事" })).not.toBeInTheDocument();
+  });
+
+  it("takes both sides of a card that turns at 此刻, and says so", () => {
+    openWrite();
+    goToChapter("认纸");
+    const relation = row("沈砚 →怀疑→ 程录事");
+
+    expect(badgeOf("沈砚 →怀疑→ 程录事")).toBe("◷ 青绫抵司+结案前夜");
+    expect(within(relation).getByText("此刻正在改变")).toBeInTheDocument();
+    expect(within(relation).getByText(/^先前（青绫抵司）：/)).toBeInTheDocument();
+    expect(within(relation).getByText(/^此刻（结案前夜）：/)).toBeInTheDocument();
+  });
+
+  it("shows 卷纲 and 章纲 as unavailable rather than hiding them", () => {
+    openWrite();
+    const outline = row("章纲 · 第三章 青绫纸");
+    expect(within(outline).getByText("—— 尚未支持 ——")).toBeInTheDocument();
+    expect(within(outline).getByRole("checkbox")).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "＋ 加入大纲" }),
+    ).toBeDisabled();
+  });
+});
+
+describe("上下文清单 · 手动加入", () => {
+  /** ＋ 加入设定 → 选卡 → 多选时间点 picker → 确定. */
+  function addCard(label: string) {
+    fireEvent.click(screen.getByRole("button", { name: "＋ 加入设定" }));
+    const picker = screen.getByRole("dialog", { name: "加入设定与关系" });
+    fireEvent.click(within(picker).getByRole("button", { name: `选择 ${label}` }));
+    return screen.getByRole("dialog", { name: new RegExp("取哪几刻的版本$") });
+  }
+
+  it("goes through the multi-select moment picker", () => {
+    openWrite();
+    const moments = addCard("沈砚 →怀疑→ 程录事");
+    // 时刻本身与装着它的两层文件夹都标了「← 此刻」。
+    expect(within(moments).getAllByText("← 此刻").length).toBeGreaterThan(0);
+    fireEvent.click(within(moments).getByRole("button", { name: "确定" }));
+
+    expect(row("沈砚 →怀疑→ 程录事")).toBeInTheDocument();
+  });
+
+  it("opens on both sides of the turn and prefills the note", () => {
+    openWrite();
+    goToChapter("认纸");
+    const moments = addCard("沈砚 →隶属→ 巡夜司");
+    // 隶属那条在此刻没有自己的版本，所以只默认选一刻，也不预填说明。
+    fireEvent.click(within(moments).getByRole("button", { name: "确定" }));
+    expect(
+      within(row("沈砚 →隶属→ 巡夜司")).queryByText(/这一刻正在转变/),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "移除 沈砚 →隶属→ 巡夜司" }));
+    const turning = addCard("沈砚 →怀疑→ 程录事");
+    expect(
+      within(turning).getByText(/这张卡此刻正在改变，已替你选上前后两版/),
+    ).toBeInTheDocument();
+    fireEvent.click(within(turning).getByRole("button", { name: "确定" }));
+
+    const added = row("沈砚 →怀疑→ 程录事");
+    expect(badgeOf("沈砚 →怀疑→ 程录事")).toBe("◷ 青绫抵司+结案前夜");
+    expect(
+      within(added).getByLabelText("沈砚 →怀疑→ 程录事 的说明"),
+    ).toHaveValue("这一刻正在转变……");
+  });
+
+  it("pins a hand-added entry and puts it after the automatic ones", () => {
+    openWrite();
+    goToChapter("入司");
+    const before = titlesIn("关联设定与关系");
+    expect(before).not.toContain("程录事");
+
+    const moments = addCard("程录事");
+    fireEvent.click(within(moments).getByRole("button", { name: "确定" }));
+
+    const after = titlesIn("关联设定与关系");
+    expect(after.at(-1)).toBe("程录事");
+    expect(after.slice(0, -1)).toEqual(before);
+    expect(within(row("程录事")).getByLabelText("手动加入")).toBeInTheDocument();
+  });
+
+  it("takes a hand-added card at a moment it was never active at", () => {
+    openWrite();
+    goToChapter("入司");
+    const moments = addCard("程录事");
+    fireEvent.click(within(moments).getByRole("button", { name: "确定" }));
+
+    // 此刻尚未出场的卡不与既成事实混排，送出时自带一句说明这一点的抬头。
+    expect(preview()).toContain("【以下尚未在正文中发生");
+  });
+
+  it("removes a hand-added entry with ✕", () => {
+    openWrite();
+    goToChapter("入司");
+    const moments = addCard("程录事");
+    fireEvent.click(within(moments).getByRole("button", { name: "确定" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "移除 程录事" }));
+    expect(screen.queryByRole("group", { name: "程录事" })).not.toBeInTheDocument();
+  });
+
+  it("adds a chapter through the shared chapter picker", () => {
+    // 第一章 has to be outside the budget for there to be anything to add back.
+    budget.words = 310;
+    openWrite();
+    goToChapter("认纸");
+    expect(titlesIn("关联正文")).not.toContain("第一章 入司");
+
+    fireEvent.click(screen.getByRole("button", { name: "＋ 加入正文" }));
+    const picker = screen.getByRole("dialog", { name: "加入哪一章正文" });
+    fireEvent.click(within(picker).getByRole("button", { name: "选择 第一章 入司" }));
+
+    expect(titlesIn("关联正文").at(-1)).toBe("第一章 入司");
+    expect(preview()).toContain("沈砚入司的那个晚上没有月亮。");
+  });
+
+  it("adds a plan node and a 资料 by hand", () => {
+    openWrite();
+    fireEvent.click(screen.getByRole("button", { name: "＋ 加入计划节点" }));
+    const plan = screen.getByRole("dialog", { name: "加入计划节点" });
+    fireEvent.click(
+      within(plan).getByRole("button", { name: "选择 主线 · 3 当众揭穿" }),
+    );
+    expect(titlesIn("计划").at(-1)).toBe("主线 · 3 当众揭穿");
+
+    fireEvent.click(screen.getByRole("button", { name: "＋ 加入资料" }));
+    const material = screen.getByRole("dialog", { name: "加入资料" });
+    fireEvent.click(
+      within(material).getByRole("button", { name: "选择 唐代巡夜职掌摘录" }),
+    );
+    expect(titlesIn("关联资料").at(-1)).toBe("唐代巡夜职掌摘录");
+  });
+
+  it("carries the author's own line into the sent text", () => {
+    openWrite();
+    fireEvent.click(screen.getByRole("button", { name: "为 北衙 写一句说明" }));
+    fireEvent.change(screen.getByLabelText("北衙 的说明"), {
+      target: { value: "只提一句界限，不要展开。" },
+    });
+
+    expect(preview()).toContain("作者说明：只提一句界限，不要展开。");
+  });
+});
+
+describe("上下文清单 · 稀疏覆盖", () => {
+  /** 换版本 → 在多选 picker 里改选 → 确定. */
+  function reVersion(title: string, toggle: RegExp) {
+    fireEvent.click(screen.getByRole("button", { name: `为 ${title} 选择版本` }));
+    const moments = screen.getByRole("dialog", {
+      name: new RegExp("取哪几刻的版本$"),
+    });
+    fireEvent.click(within(moments).getByRole("checkbox", { name: toggle }));
+    fireEvent.click(within(moments).getByRole("button", { name: "确定" }));
+  }
+
+  it("keeps an edited entry while the untouched ones follow the caret", () => {
+    openWrite();
+    expect(badgeOf("沈砚")).toBe("◷ 初始+青绫抵司");
+    expect(badgeOf("青绫纸")).toBe("◷ 初始+青绫抵司");
+
+    // 只改沈砚这一条：去掉初始那一版，只留此刻。
+    reVersion("沈砚", /^选择 初始/);
+    expect(badgeOf("沈砚")).toBe("◷ 青绫抵司");
+
+    // 光标退回第一章，此刻变成入司夜——默认清单跟着变了一个世界。
+    goToChapter("入司");
+    expect(badgeOf("青绫纸")).toBe("◷ 初始");
+    // 改过的那一条不动，而且顺序词随新的此刻重算成「将来」。
+    expect(badgeOf("沈砚")).toBe("◷ 青绫抵司");
+    expect(
+      within(row("沈砚")).getByText(/^将来（青绫抵司）：/),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps a tick the same way", () => {
+    openWrite();
+    fireEvent.click(screen.getByLabelText("选中 北衙"));
+    expect(screen.getByLabelText("选中 北衙")).not.toBeChecked();
+
+    goToChapter("入司");
+    expect(screen.getByLabelText("选中 北衙")).not.toBeChecked();
+    expect(preview()).not.toContain("文官档案所在");
+  });
+
+  it("puts one entry's version back with ⟲", () => {
+    openWrite();
+    reVersion("沈砚", /^选择 初始/);
+    expect(
+      screen.queryByRole("button", { name: "把 青绫纸 的版本退回默认" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "把 沈砚 的版本退回默认" }));
+    expect(badgeOf("沈砚")).toBe("◷ 初始+青绫抵司");
+  });
+
+  it("resets everything from the top", () => {
+    openWrite();
+    reVersion("沈砚", /^选择 初始/);
+    fireEvent.click(screen.getByLabelText("选中 北衙"));
+    expect(screen.getByText("已手动改动 2 处")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "重置上下文清单" }));
+
+    expect(badgeOf("沈砚")).toBe("◷ 初始+青绫抵司");
+    expect(screen.getByLabelText("选中 北衙")).toBeChecked();
+    expect(screen.getByRole("button", { name: "重置上下文清单" })).toBeDisabled();
+  });
+
+  it("drops a hand-added entry on reset too", () => {
+    openWrite();
+    goToChapter("入司");
+    fireEvent.click(screen.getByRole("button", { name: "＋ 加入设定" }));
+    const picker = screen.getByRole("dialog", { name: "加入设定与关系" });
+    fireEvent.click(within(picker).getByRole("button", { name: "选择 程录事" }));
+    fireEvent.click(
+      within(
+        screen.getByRole("dialog", { name: new RegExp("取哪几刻的版本$") }),
+      ).getByRole("button", { name: "确定" }),
+    );
+    expect(row("程录事")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "重置上下文清单" }));
+    expect(screen.queryByRole("group", { name: "程录事" })).not.toBeInTheDocument();
+  });
+});
+
+describe("上下文清单 · 送出", () => {
+  it("sends the sections in the order the panel lists them", () => {
+    openWrite();
+    const text = preview();
+    const order = [
+      "【正在写的位置】",
+      "【这一段的安排",
+      "【正文】",
+      "【设定与关系】",
+      "【资料】",
+    ].map((heading) => text.indexOf(heading));
+
+    expect(order.every((at) => at >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
+  it("sends the cards in the order the panel lists them", () => {
+    openWrite();
+    const text = preview();
+    // 卡名也会出现在别的卡的描述里（沈砚那一版就提到青绫纸），所以按行首对齐。
+    const block = text.slice(text.indexOf("【设定与关系】"));
+    const cards = "\n" + block.split("\n").slice(1).join("\n");
+    const listed = titlesIn("关联设定与关系").filter(
+      (title) => !title.includes("→"),
+    );
+    const sent = listed.map((title) => cards.indexOf(`\n${title}`));
+    expect(sent.every((at) => at >= 0)).toBe(true);
+    expect([...sent].sort((a, b) => a - b)).toEqual(sent);
+  });
+
+  it("names no time point on a single-version card, and both on a pair", () => {
+    openWrite();
+    goToChapter("认纸");
+    const text = preview();
+
+    expect(text).toContain("沈砚 —— 巡夜司夜官。已认出青绫纸来自北衙内库");
+    expect(text).toContain("先前（青绫抵司）—— ");
+    expect(text).toContain("此刻（结案前夜）—— ");
+    expect(text).not.toContain("（截至：");
+  });
+
+  it("leaves out anything unticked", () => {
+    openWrite();
+    expect(preview()).toContain("南衙下属，掌夜巡与火盗");
+
+    fireEvent.click(screen.getByLabelText("选中 巡夜司"));
+    expect(preview()).not.toContain("南衙下属，掌夜巡与火盗");
+  });
+
+  it("never sends 卷纲 or 章纲, ticked or not", () => {
+    openWrite();
+    expect(preview()).not.toContain("章纲");
+    expect(preview()).not.toContain("卷纲");
+  });
+});
+
+describe("上下文清单 · 版本标签", () => {
+  it("jumps to that card at that moment on the world page", () => {
+    openWrite();
+    goToChapter("认纸");
+    fireEvent.click(screen.getByRole("button", { name: "沈砚 · ◷ 青绫抵司" }));
+
+    // 世界观页打开在沈砚这张卡的青绫抵司那一刻，描述是那一版的原话。
+    expect(
+      screen.getByDisplayValue(/已认出青绫纸来自北衙内库，仍未拆信/),
+    ).toBeInTheDocument();
   });
 });

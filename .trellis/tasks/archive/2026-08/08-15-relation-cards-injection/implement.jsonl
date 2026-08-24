@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "组件拆分、props 形状与复用边界的项目约定；第 5 段改 TreePicker、第 6 段建五区清单都直接受它约束"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "代码标准与禁用模式；第 6 段要新建较多组件，是最容易违规的一段"}
+{"file": ".trellis/spec/frontend/type-safety.md", "reason": "类型模式；本任务新增 Tensed / SettingView / CardKind，且第 6 段要定 buildContextList 的返回形状"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "第 2 段已出现 versionRail 与 chronologyRows 的重复；第 5 段 TreePicker 第三、四处复用是本任务复用密度最高的地方"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "第 4 段「此刻」跨三个页面，第 6 段清单跨 model / session / UI 三层，是典型的跨层数据流"}
+{"file": ".trellis/tasks/08-15-relation-cards-injection/research/coordinator-state-report.md", "reason": "六段真实完成度、已知偏离，以及一条因为错误原因通过的测试（WorldWorkbench.test.tsx:322）"}

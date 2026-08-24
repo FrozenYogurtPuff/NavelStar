@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 8
-- **Last Active**: 2026-08-20
+- **Total Sessions**: 9
+- **Last Active**: 2026-08-24
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~533 | Active |
+| `journal-1.md` | ~582 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 9 | 2026-08-24 | 关系卡与时态注入合同：四波实现，四道证伪门 | `534baa7`, `5bf5adc`, `fdb8d72`, `09f2e40`, `3ac2e0b`, `0f97d49`, `2346fc2`, `f31b74d`, `e20fa89`, `23e0912`, `0389a0c`, `f34da7a`, `7d0d7bf`, `e94b377`, `6bc47ed`, `937f347`, `09c8ee3` | `relation-cards-injection` |
 | 8 | 2026-08-20 | 节点树保留全部层级，以及时间轴拖放的四轮排查 | `586584d`, `d94e479`, `3bf58c7`, `8df0383`, `75d0171`, `13d5e51`, `19b4543` | `main` |
 | 7 | 2026-08-19 | 时序图纵轴折叠，以及五轮界面收敛 | `a487cbc`, `fc8ae61`, `7994a90`, `7029e61`, `6117f49`, `cff488e` | `main` |
 | 6 | 2026-08-18 | 时序图：叙述顺序对照故事时间 | `dfbc54e`, `fc49363`, `b3df30d`, `7ce34dc`, `7f0a1be`, `b87ea74` | `main` |

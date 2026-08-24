@@ -671,6 +671,61 @@ export function conceptText(
   return projected.state === "active" ? projected.text : concept.description;
 }
 
+/**
+ * Who a tensed card is, apart from what it says at any one moment. Concepts and
+ * relations answer this the same way, which is what lets one lookup serve both.
+ */
+export type CardIdentity = {
+  id: string;
+  kind: "concept" | "relation";
+  /** 「沈砚」 / 「沈砚 →怀疑→ 程录事」 — the name the author reads it by. */
+  label: string;
+  /** The author's own word for the sort of card: 人物, 物件, 怀疑, 隶属. */
+  type: string;
+};
+
+export type TensedCard = CardIdentity & { card: Tensed };
+
+/** A card looked up by id, as of a moment. `missing` is not a failure state. */
+export type ProjectedCard =
+  | { state: "missing"; id: string }
+  | (CardIdentity & Projection);
+
+/** One tensed card by id, whichever kind it is. */
+export function tensedCardById(work: Work, id: string): TensedCard | undefined {
+  return tensedCards(work).find((entry) => entry.id === id);
+}
+
+/**
+ * What one card says at a moment, found by id.
+ *
+ * `project()` takes the card object because everything on the world page
+ * already holds one. A tool call does not: an agent asking 查设定「程录事」 has
+ * an id and nothing else, so the lookup belongs inside the unit — and
+ * 「找不到这张卡」 has to be tellable from 「找到了但此刻不成立」.
+ *
+ * Projection semantics are not restated here. This is `project()` plus a lookup
+ * plus the card's name, so the two cannot drift.
+ *
+ * A `not-yet` or `ended` card deliberately carries no text, and that absence is
+ * the guard: an agent asking about someone who has not appeared is told they
+ * have not appeared, rather than handed their future description.
+ */
+export function projectCard(
+  work: Work,
+  cardId: string,
+  atTimeId: string | null,
+): ProjectedCard {
+  const found = tensedCardById(work, cardId);
+  if (!found) return { state: "missing", id: cardId };
+
+  const { card, ...identity } = found;
+  const projected = project(work, card, atTimeId);
+  return projected.state === "active"
+    ? { ...identity, state: "active", text: projected.text, asOf: projected.asOf }
+    : { ...identity, state: projected.state };
+}
+
 // ---------------------------------------------------------------------------
 // Current story time
 // ---------------------------------------------------------------------------
@@ -952,6 +1007,51 @@ export function currentStoryTime(
   };
 }
 
+/** One plan node the caret could belong to, and the moment it puts it at. */
+export type PlanNodeChoice = { nodeId: string; timePointId: string | null };
+
+/**
+ * Which plan node the passage under the caret belongs to.
+ *
+ * The answer is already computed: `currentStoryTime` had to decide where the
+ * time came from, and it hands back either the node it took it from or the
+ * marks that disagreed. This only reads that decision — a second walk over
+ * `textRefs` would be a second opinion, and the two would drift.
+ *
+ * `several` is the case worth naming: two nodes cover this passage and put it
+ * at different moments, so there is no answer to drill to, only a question to
+ * put to the author.
+ */
+export type PlanNodeAtCaret =
+  | { kind: "one"; nodeId: string }
+  | { kind: "several"; choices: PlanNodeChoice[] }
+  | { kind: "none" };
+
+export function planNodeAtCaret(
+  work: Work,
+  at: NarrativePoint,
+): PlanNodeAtCaret {
+  const now = currentStoryTime(work, at);
+
+  // One node marked twice with two moments is a contradiction about *time*,
+  // not about which node this passage belongs to — so it collapses to that
+  // node rather than opening a picker with a single row in it.
+  const choices: PlanNodeChoice[] = [];
+  (now.conflicts ?? []).forEach((conflict) => {
+    if (choices.some((choice) => choice.nodeId === conflict.nodeId)) return;
+    choices.push({
+      nodeId: conflict.nodeId,
+      timePointId: conflict.timePointId,
+    });
+  });
+  if (choices.length > 1) return { kind: "several", choices };
+  if (choices.length === 1) return { kind: "one", nodeId: choices[0].nodeId };
+
+  return now.sourceNodeId
+    ? { kind: "one", nodeId: now.sourceNodeId }
+    : { kind: "none" };
+}
+
 export function chapterTitle(work: Work, id: string): string {
   return work.chapters.find((chapter) => chapter.id === id)?.title ?? "已失效的章";
 }
@@ -1223,38 +1323,87 @@ export function relationFacing(
 }
 
 /**
+ * Every tensed card in the work, concepts before relations, each already
+ * carrying the name the author reads it by.
+ *
+ * The three 此刻 queries below differ only in which cards they keep, so they
+ * share this one traversal rather than each restating "concepts, then
+ * relations, and a relation is labelled differently". A fourth question about
+ * a moment should extend `cardsAt`, not copy it.
+ */
+export function tensedCards(work: Work): TensedCard[] {
+  return [
+    ...work.concepts.map((card) => ({
+      card,
+      id: card.id,
+      label: card.title,
+      type: card.type,
+      kind: "concept" as const,
+    })),
+    ...work.relations.map((card) => ({
+      card,
+      id: card.id,
+      label: relationLabel(work, card),
+      type: card.type,
+      kind: "relation" as const,
+    })),
+  ];
+}
+
+/**
+ * What the kept cards said just before this moment and what they say at it.
+ *
+ * `before` is null when the card was not standing a moment ago — not yet, or
+ * already ended. That is always the case for a card appearing here, which is
+ * why the three questions can share one shape instead of one each.
+ */
+function cardsAt(
+  work: Work,
+  timePointId: string,
+  keep: (card: Tensed) => boolean,
+): CardChange[] {
+  const previous = previousPointId(work, timePointId);
+  return tensedCards(work)
+    .filter((entry) => keep(entry.card))
+    .map(({ card, id, label, kind }) => {
+      const was = project(work, card, previous);
+      return {
+        id,
+        label,
+        kind,
+        before: was.state === "active" ? was.text : null,
+        after: versionAt(work, card, timePointId).text,
+      };
+    });
+}
+
+/**
  * Cards that record a different description starting at this point, each with
  * the version it replaces — the author should be able to see what changed
  * without opening the card.
  */
 export function cardsChangingAt(work: Work, timePointId: string): CardChange[] {
-  const previous = previousPointId(work, timePointId);
+  return cardsAt(work, timePointId, (card) => timePointId in card.snapshots);
+}
 
-  const before = (card: Tensed): string | null => {
-    const projected = project(work, card, previous);
-    return projected.state === "active" ? projected.text : null;
-  };
+/**
+ * Cards whose 登场时间 is this moment — the ones the world gains here.
+ *
+ * Keyed on `existsFrom` rather than on "not-yet before, active now" so that it
+ * answers the same field the author filled in. A card that merely starts
+ * saying something here is 改变, not 新出现.
+ */
+export function cardsAppearingAt(work: Work, timePointId: string): CardChange[] {
+  return cardsAt(work, timePointId, (card) => card.existsFrom === timePointId);
+}
 
-  return [
-    ...work.concepts
-      .filter((card) => timePointId in card.snapshots)
-      .map((card) => ({
-        id: card.id,
-        label: card.title,
-        kind: "concept" as const,
-        before: before(card),
-        after: card.snapshots[timePointId],
-      })),
-    ...work.relations
-      .filter((card) => timePointId in card.snapshots)
-      .map((card) => ({
-        id: card.id,
-        label: relationLabel(work, card),
-        kind: "relation" as const,
-        before: before(card),
-        after: card.snapshots[timePointId],
-      })),
-  ];
+/**
+ * Cards whose 退场时间 is this moment. `existsUntil` is inclusive — the card
+ * still stands here and is gone from the next moment on — so `after` is the
+ * last thing it says rather than a replacement.
+ */
+export function cardsEndingAt(work: Work, timePointId: string): CardChange[] {
+  return cardsAt(work, timePointId, (card) => card.existsUntil === timePointId);
 }
 
 /** 「主线 · 2」 — which line a plan node is on, and where it sits. */

@@ -1,19 +1,29 @@
-import { createContext, useContext, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   chapterPickerRows,
   conceptPickerRows,
+  defaultMoments,
+  momentPickerRows,
+  planNodePickerRows,
   pointFromRowId,
   rowIdFromPoint,
   timePickerRows,
+  type InsertTarget,
 } from "../pickers";
-import { timeTitle } from "../model";
+import { pointRank, type PlanNodeChoice } from "../model";
 import { useSession } from "../session";
-import type { NarrativePoint } from "../types";
+import type { NarrativePoint, Tensed, Work } from "../types";
 import { TreePicker } from "./TreePicker";
 
 /**
- * The pickers are opened from three different surfaces, so the request travels
- * through context rather than being threaded down as props.
+ * The pickers are opened from several different surfaces, so the request
+ * travels through context rather than being threaded down as props.
  */
 export type PickerRequest =
   | {
@@ -41,7 +51,41 @@ export type PickerRequest =
       /** Usually the card you are standing on: nothing relates to itself. */
       exclude?: string[];
       onPick: (conceptId: string) => void;
+    }
+  | {
+      /**
+       * Which plan node a passage belongs to, when the marks disagree and the
+       * app cannot answer on its own. Only the competing nodes are offered.
+       */
+      kind: "planNode";
+      title: string;
+      choices: readonly PlanNodeChoice[];
+      current: string | null;
+      onPick: (nodeId: string) => void;
+    }
+  | {
+      /**
+       * Which versions of one card to take. Foreshadowing, a callback and a
+       * turning point are not three kinds of thing here — they are a future
+       * moment, a past moment, and two moments, chosen in this one dialog.
+       */
+      kind: "moments";
+      title: string;
+      /** The card being taken. Its snapshots are what fills the bullets in. */
+      card: Tensed;
+      /** Current story time: drives 「← 此刻」 and the defaults. */
+      now: string | null;
+      /**
+       * What is already taken. Omit when adding a card for the first time —
+       * the picker then opens on `defaultMoments`, which is also where 重置默认
+       * goes back to. `null` is 初始.
+       */
+      current?: readonly (string | null)[];
+      /** Story order, so the list and the sent text can follow it as given. */
+      onPick: (timePointIds: (string | null)[]) => void;
     };
+
+type MomentRequest = Extract<PickerRequest, { kind: "moments" }>;
 
 const PickerContext = createContext<(request: PickerRequest) => void>(() => {});
 
@@ -88,6 +132,30 @@ export function PickerHost({ children }: { children: ReactNode }) {
         />
       )}
 
+      {request?.kind === "planNode" && (
+        <TreePicker
+          title={request.title}
+          placeholder="搜索计划节点…"
+          rows={planNodePickerRows(currentWork, request.choices)}
+          selectedId={request.current}
+          onPick={(id) => {
+            request.onPick(id);
+            close();
+          }}
+          onClose={close}
+        />
+      )}
+
+      {request?.kind === "moments" && (
+        // Keyed nothing: unmounting on close is what resets the draft, so a
+        // second card never opens on the first card's selection.
+        <MomentPicker
+          currentWork={currentWork}
+          request={request}
+          onClose={close}
+        />
+      )}
+
       {request?.kind === "time" && (
         <TreePicker
           title={request.title}
@@ -99,6 +167,13 @@ export function PickerHost({ children }: { children: ReactNode }) {
             close();
           }}
           onClose={close}
+          insert={{
+            draftPlaceholder: "新时间点",
+            onInsert: (target, title) => {
+              request.onPick(createMoment(session, target, title));
+              close();
+            },
+          }}
           leading={
             // 初始 is a synthetic value rather than a node in the tree, so it
             // gets its own fixed row above the list.
@@ -124,21 +199,164 @@ export function PickerHost({ children }: { children: ReactNode }) {
               </span>
             </button>
           }
-          footer={
-            <button
-              type="button"
-              onClick={() => {
-                const created = session.insertTimeNodeAfter(request.current);
-                request.onPick(created);
-                close();
-              }}
-              className="flex w-full items-center gap-1.5 rounded-lg px-3 py-2 text-left text-[13px] text-[#756b62] hover:bg-[#f5f1eb]"
-            >
-              ＋ 在「{timeTitle(currentWork, request.current)}」之后新建时间点
-            </button>
-          }
         />
       )}
     </PickerContext.Provider>
+  );
+}
+
+/**
+ * Both time pickers create a moment the same way, through the writes the
+ * session already exposes: the title arrives separately because
+ * `insertTimeNode` names every new moment 「新时间点」 and the author has just
+ * typed something better.
+ */
+function createMoment(
+  session: ReturnType<typeof useSession>,
+  target: InsertTarget,
+  title: string,
+): string {
+  const id = session.insertTimeNode("point", target.parentId, target.position);
+  session.updateTimeNode(id, { title });
+  return id;
+}
+
+/**
+ * The multi-select version of the time picker.
+ *
+ * It holds the draft selection itself rather than committing on every click:
+ * choosing two moments is one decision, and a list that rewrote itself between
+ * the two clicks would show the author a state they never asked for. 确定
+ * commits, Esc and the backdrop discard.
+ */
+function MomentPicker({
+  currentWork,
+  request,
+  onClose,
+}: {
+  currentWork: Work;
+  request: MomentRequest;
+  onClose: () => void;
+}) {
+  const session = useSession();
+  const fallback = useMemo(
+    () => defaultMoments(currentWork, request.card, request.now),
+    [currentWork, request.card, request.now],
+  );
+  const [taken, setTaken] = useState<Set<string | null>>(
+    () => new Set(request.current ?? fallback.selected),
+  );
+
+  const toggle = (id: string | null) =>
+    setTaken((held) => {
+      const next = new Set(held);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  const commit = () => {
+    request.onPick(
+      [...taken].sort(
+        (a, b) => pointRank(currentWork, a) - pointRank(currentWork, b),
+      ),
+    );
+    onClose();
+  };
+
+  const initialTaken = taken.has(null);
+
+  return (
+    <TreePicker
+      title={request.title}
+      placeholder="搜索时间点…"
+      rows={momentPickerRows(currentWork, request.card, request.now)}
+      // 初始 never enters the row list — it is not a node in the tree — so the
+      // set handed down holds only real moments.
+      selectedIds={new Set([...taken].filter((id): id is string => id !== null))}
+      onToggle={toggle}
+      onClose={onClose}
+      insert={{
+        draftPlaceholder: "新时间点",
+        onInsert: (target, title) => {
+          // Taken, not committed. Closing here would throw away every other
+          // moment the author had picked — the single-select shape can close
+          // on creation only because there is nothing else to lose.
+          const id = createMoment(session, target, title);
+          setTaken((held) => new Set(held).add(id));
+        },
+      }}
+      leading={
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={initialTaken}
+          aria-label={`选择 初始${
+            request.card.description.trim() !== "" ? " · 更新" : ""
+          }`}
+          onClick={() => toggle(null)}
+          className={`flex w-full items-center gap-2 border-b border-[#eee5da] px-5 py-2.5 text-left transition ${
+            initialTaken ? "bg-[#fff4dc]" : "hover:bg-[#f5f1eb]"
+          }`}
+        >
+          <span
+            aria-hidden="true"
+            className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full border ${
+              request.card.description.trim() !== ""
+                ? "border-[#8b5716] bg-[#b87819]"
+                : "border-[#c2b6a9]"
+            }`}
+          />
+          <span className="text-[14px] font-medium text-[#4f4842]">初始</span>
+          {request.now === null && (
+            <span className="text-[12px] text-[#9a5a00]">← 此刻</span>
+          )}
+          <span className="flex-1 text-[12px] text-[#a0958a]">
+            不绑定时间点，早于全部时刻
+          </span>
+          {initialTaken && (
+            <span className="text-[12px] text-[#8b5716]">✓ 已选</span>
+          )}
+        </button>
+      }
+      footer={
+        <div className="flex flex-col gap-1.5 px-2 py-0.5">
+          <div className="flex items-center gap-3 text-[12px] text-[#a0958a]">
+            <span className="flex items-center gap-1">
+              <span className="inline-block h-2 w-2 rounded-full bg-[#b87819]" />
+              这一刻这张卡有自己的版本
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="inline-block h-2 w-2 rounded-full border border-[#c2b6a9]" />
+              沿用前一版
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <span className="min-w-0 flex-1 text-[12px] leading-4 text-[#9a5a00]">
+              {fallback.changingNow && "⚠ 这张卡此刻正在改变，已替你选上前后两版"}
+            </span>
+            <button
+              type="button"
+              onClick={() => setTaken(new Set(fallback.selected))}
+              className="shrink-0 rounded-md px-2.5 py-1.5 text-[13px] text-[#756b62] transition hover:bg-[#f5f1eb]"
+            >
+              重置默认
+            </button>
+            <button
+              type="button"
+              disabled={taken.size === 0}
+              onClick={commit}
+              className={`shrink-0 rounded-md px-3 py-1.5 text-[13px] transition ${
+                taken.size === 0
+                  ? "cursor-default bg-[#f0ece6] text-[#c2b6a9]"
+                  : "bg-[#b87819] text-white hover:bg-[#a06713]"
+              }`}
+            >
+              确定
+            </button>
+          </div>
+        </div>
+      }
+    />
   );
 }

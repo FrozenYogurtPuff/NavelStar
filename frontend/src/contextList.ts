@@ -1,0 +1,881 @@
+import {
+  ancestorsOf,
+  conceptTitle,
+  narrativeIndex,
+  nodeById,
+  planNodeAtCaret,
+  planNodeNumberLabel,
+  pointRank,
+  project,
+  tensedCardById,
+  tensedCards,
+  timeTitle,
+  versionAt,
+} from "./model";
+import { defaultMoments } from "./pickers";
+import type {
+  Chapter,
+  Material,
+  NarrativePoint,
+  PlanNode,
+  Relation,
+  Work,
+} from "./types";
+
+/**
+ * The 上下文清单 — what gets sent, in the order it gets sent.
+ *
+ * Everything here is a pure function of `(work, focus, now)`. That is not a
+ * style preference: `08-21-agent-context-retrieval` exposes `buildContextList`
+ * and `projectCard` as tools, and a tool that reads component state cannot be
+ * called from anywhere but the component. The panel (W4) layers sparse
+ * overrides — `override[id] ?? 默认值` — on top of what comes back, which is
+ * why every entry carries a **stable id** rather than a position.
+ *
+ * The list is also the outline of the sent text: `renderContextList` walks the
+ * same sections in the same order, so what the author confirms is what the
+ * model reads.
+ */
+
+// ---------------------------------------------------------------------------
+// Shape
+// ---------------------------------------------------------------------------
+
+export type ContextSectionId =
+  | "selection"
+  | "plan"
+  | "text"
+  | "setting"
+  | "material";
+
+/** The five sections, in send order. Section order is not configurable. */
+export const contextSections: { id: ContextSectionId; title: string }[] = [
+  { id: "selection", title: "当前选区" },
+  { id: "plan", title: "计划" },
+  { id: "text", title: "关联正文" },
+  { id: "setting", title: "关联设定与关系" },
+  { id: "material", title: "关联资料" },
+];
+
+/**
+ * One version of a card, as it will be told to the model.
+ *
+ * `at` is the moment the author asked for; `asOf` is where the words actually
+ * come from, which can be earlier when the card says nothing of its own at
+ * `at`. The author-facing 「◷ …」 label reads `asOf` — that is the version in
+ * force — while the sent text names `at`, because that is the moment other
+ * cards are being aligned to.
+ */
+export type CardVersion = {
+  at: string | null;
+  asOf: string | null;
+  /** 先前 / 更早 / 稍后 / 此刻 / 将来 / 更远. Empty when the version is unlabelled. */
+  order: string;
+  /** Title of `at`. Empty when the version is unlabelled. */
+  name: string;
+  text: string;
+};
+
+export type EntryDetail =
+  | { kind: "selection"; where: string; text: string }
+  | { kind: "plan"; nodeId: string; body: string }
+  /** 卷纲 / 章纲 — the fields do not exist yet (`08-21-volume-chapter-outline`). */
+  | { kind: "outline"; scope: "volume" | "chapter" }
+  | {
+      kind: "chapter";
+      chapterId: string;
+      words: number;
+      text: string;
+      current: boolean;
+      /** Which 节拍 the selection fell in, on the current chapter only. */
+      beatTitle: string | null;
+    }
+  | {
+      kind: "card";
+      cardId: string;
+      cardKind: "concept" | "relation";
+      /** `project()` at 此刻 — which group the card is sent under. */
+      standing: "active" | "not-yet" | "ended";
+      moments: (string | null)[];
+      versions: CardVersion[];
+    }
+  | { kind: "material"; materialId: string; useWhen: string; body: string };
+
+export type ContextEntry = {
+  /** Stable across rebuilds. Sparse overrides hang on this. */
+  id: string;
+  section: ContextSectionId;
+  /** What the panel shows. */
+  title: string;
+  /** What the sent text calls it — prose, where 「A →怀疑→ B」 is shorthand. */
+  sendTitle: string;
+  /** 「◷ 青绫抵司」, 「1200 字」, 「—— 尚未支持 ——」. */
+  badge: string;
+  included: boolean;
+  /** False for things there is no field for yet; never sent, whatever the tick. */
+  available: boolean;
+  /** 📌 — added by hand, fixed in place. Never true on an automatic entry. */
+  pinned: boolean;
+  /** The author's one line, sent with the entry. */
+  note: string;
+  /** Why it came up. Author-facing, and the only trace of the ranking. */
+  reason: string;
+  detail: EntryDetail;
+};
+
+export type ContextSection = {
+  id: ContextSectionId;
+  title: string;
+  /** 「6 项」/「约 3400 字」 — the count shown beside the section heading. */
+  hint: string;
+  entries: ContextEntry[];
+  /** 「还有 N 条」 — kept out by the cap, reachable through ＋加入其他. */
+  more: number;
+};
+
+export type ContextList = {
+  now: { id: string | null; title: string };
+  focus: NarrativePoint;
+  sections: ContextSection[];
+};
+
+/** Where the caret is and what is under it. */
+export type ContextFocus = {
+  at: NarrativePoint;
+  /** The words under the caret. Empty when nothing is selected. */
+  selection?: string;
+};
+
+export type ContextListOptions = {
+  /** 关联正文 budget in 字. A setting later; 4000 is the suggested default. */
+  wordBudget?: number;
+  /** How many cards or materials a section lists before 「还有 N 条」. */
+  cap?: number;
+};
+
+const DEFAULT_BUDGET = 4000;
+const DEFAULT_CAP = 5;
+
+// ---------------------------------------------------------------------------
+// Ordering words
+// ---------------------------------------------------------------------------
+
+/**
+ * 「先前」「此刻」「将来」 — the order word that goes in front of each version.
+ *
+ * The word is what the model understands; the time point's name rides along in
+ * brackets so it can line the same moment up across two cards. A lone time
+ * point name carries neither, which is why 「（截至：X）」 was dropped.
+ *
+ * `ats` must already be in story order. Two moments before 此刻 read
+ * 「更早」「稍后」; a third and beyond stay 「更早」, since the list is printed in
+ * order and the pair is what the design named. The future side mirrors it.
+ */
+function orderWordsFor(
+  work: Work,
+  ats: (string | null)[],
+  nowId: string | null,
+): string[] {
+  const words = ats.map(() => "");
+  const past: number[] = [];
+  const future: number[] = [];
+
+  ats.forEach((at, index) => {
+    if (at === nowId) {
+      words[index] = "此刻";
+      return;
+    }
+    if (rankOf(work, at) < rankOf(work, nowId)) past.push(index);
+    else future.push(index);
+  });
+
+  past.forEach((index, place) => {
+    words[index] =
+      past.length === 1 ? "先前" : place === past.length - 1 ? "稍后" : "更早";
+  });
+  future.forEach((index, place) => {
+    words[index] = future.length === 1 || place === 0 ? "将来" : "更远";
+  });
+
+  return words;
+}
+
+/**
+ * `pointRank` uses -Infinity for 初始, which makes `a - b` NaN when two of them
+ * meet in a comparator. -1 says the same thing and subtracts.
+ */
+function rankOf(work: Work, id: string | null): number {
+  const rank = pointRank(work, id);
+  return rank === Number.NEGATIVE_INFINITY ? -1 : rank;
+}
+
+// ---------------------------------------------------------------------------
+// One card
+// ---------------------------------------------------------------------------
+
+/** 「沈砚对程录事（怀疑）」 — how a relation is told to the model. */
+function relationProse(work: Work, relation: Relation): string {
+  const joiner = relation.directed ? "对" : "与";
+  return `${conceptTitle(work, relation.aId)}${joiner}${conceptTitle(
+    work,
+    relation.bId,
+  )}（${relation.type}）`;
+}
+
+/**
+ * One entry for one card, taking the versions at the given moments.
+ *
+ * Exported because the panel needs it too: changing which moments a card is
+ * taken at has to produce the same shape as the automatic entry did, or the
+ * order words would end up written twice and drift.
+ *
+ * **A card with one version, at 此刻, carries no time point name.** It is
+ * simply what is true now, and naming the moment would suggest there is
+ * sequencing to work out. A single version at any *other* moment is labelled —
+ * that is the 伏笔 / 回忆 case, where the whole point is that it is not now.
+ */
+export function buildCardEntry(
+  work: Work,
+  cardId: string,
+  moments: (string | null)[],
+  nowId: string | null,
+  extra: Partial<
+    Pick<ContextEntry, "note" | "reason" | "pinned" | "included">
+  > = {},
+): ContextEntry | null {
+  const found = tensedCardById(work, cardId);
+  if (!found) return null;
+
+  const asked = moments.length > 0 ? moments : [nowId];
+  const ordered = [...new Set(asked)].sort(
+    (a, b) => rankOf(work, a) - rankOf(work, b),
+  );
+  const words = orderWordsFor(work, ordered, nowId);
+  const labelled = ordered.length > 1 || ordered[0] !== nowId;
+
+  const versions: CardVersion[] = ordered.map((at, index) => {
+    const version = versionAt(work, found.card, at);
+    return {
+      at,
+      asOf: version.asOf,
+      order: labelled ? words[index] : "",
+      name: labelled ? timeTitle(work, at) : "",
+      text: version.text,
+    };
+  });
+
+  const relation =
+    found.kind === "relation"
+      ? work.relations.find((item) => item.id === cardId)
+      : undefined;
+
+  return {
+    id: `card:${cardId}`,
+    section: "setting",
+    title: found.label,
+    sendTitle: relation ? relationProse(work, relation) : found.label,
+    badge: `◷ ${versions.map((version) => timeTitle(work, version.asOf)).join("+")}`,
+    included: extra.included ?? true,
+    available: true,
+    pinned: extra.pinned ?? false,
+    note: extra.note ?? "",
+    reason: extra.reason ?? "",
+    detail: {
+      kind: "card",
+      cardId,
+      cardKind: found.kind,
+      standing: project(work, found.card, nowId).state,
+      moments: ordered,
+      versions,
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Relevance
+// ---------------------------------------------------------------------------
+
+/**
+ * What the position is about, in three strengths.
+ *
+ * First cut is keywords + the plan node + the relation carry-over, as settled
+ * in design ⑥. Vector retrieval belongs to the retrieval task; nothing here
+ * needs to change when it arrives beyond a fourth term in the sum.
+ */
+type Corpus = { selection: string; passage: string; plan: string };
+
+const WEIGHT = { selection: 6, plan: 4, passage: 3 };
+
+/** Capped so one long chapter cannot outweigh the words under the caret. */
+function occurrences(haystack: string, needle: string): number {
+  if (needle.length === 0) return 0;
+  let count = 0;
+  let from = 0;
+  while (count < 3) {
+    const at = haystack.indexOf(needle, from);
+    if (at < 0) break;
+    count += 1;
+    from = at + needle.length;
+  }
+  return count;
+}
+
+function hits(corpus: Corpus, term: string): number {
+  if (term.trim().length === 0) return 0;
+  return (
+    occurrences(corpus.selection, term) * WEIGHT.selection +
+    occurrences(corpus.plan, term) * WEIGHT.plan +
+    occurrences(corpus.passage, term) * WEIGHT.passage
+  );
+}
+
+/**
+ * How relevant each tensed card is here.
+ *
+ * A concept scores on its own name. A relation does not have a name of its own
+ * — it is named by its two ends — so it scores on them, and then hands half of
+ * a relevant end's score to the other end. That carry-over is half the reason
+ * relation cards exist: 沈砚 being on the page is what should bring 程录事 up,
+ * and the relation is the only thing that knows they are connected.
+ *
+ * One round, not a closure: two hops away is not evidence, and a closure would
+ * make the ranking depend on how densely the author happened to draw.
+ */
+function relevanceScores(
+  work: Work,
+  corpus: Corpus,
+  nowId: string | null,
+): Map<string, number> {
+  const direct = new Map<string, number>();
+  work.concepts.forEach((concept) =>
+    direct.set(concept.id, hits(corpus, concept.title)),
+  );
+
+  const score = new Map(direct);
+  work.relations.forEach((relation) => {
+    if (project(work, relation, nowId).state !== "active") {
+      score.set(relation.id, 0);
+      return;
+    }
+    const a = direct.get(relation.aId) ?? 0;
+    const b = direct.get(relation.bId) ?? 0;
+    score.set(relation.id, Math.floor(Math.max(a, b) / 2));
+    if (a > 0) score.set(relation.bId, (score.get(relation.bId) ?? 0) + Math.floor(a / 2));
+    if (b > 0) score.set(relation.aId, (score.get(relation.aId) ?? 0) + Math.floor(b / 2));
+  });
+
+  return score;
+}
+
+/** A 资料 is scored on its title and on 什么时候用, which is written for this. */
+function materialScore(material: Material, corpus: Corpus): number {
+  const phrases = material.useWhen
+    .split(/[、,，/／\s]+/)
+    .filter((phrase) => phrase.length >= 2);
+  return [material.title, ...phrases].reduce(
+    (sum, term) => sum + hits(corpus, term),
+    0,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// The list
+// ---------------------------------------------------------------------------
+
+/** The author's own 字数 where there is one, the manuscript's length otherwise. */
+function chapterWords(chapter: Chapter): number {
+  return chapter.wordCount > 0 ? chapter.wordCount : chapter.text.length;
+}
+
+/**
+ * The default 上下文清单 at a position.
+ *
+ * Automatic entries only — no pins, no overrides, no author edits. Those are
+ * the panel's, laid over this by id.
+ */
+export function buildContextList(
+  work: Work,
+  focus: ContextFocus,
+  nowId: string | null,
+  options: ContextListOptions = {},
+): ContextList {
+  const budget = options.wordBudget ?? DEFAULT_BUDGET;
+  const cap = options.cap ?? DEFAULT_CAP;
+
+  const chapter = work.chapters.find((item) => item.id === focus.at.chapterId);
+  const beat =
+    chapter && focus.at.beatId
+      ? chapter.beats.find((item) => item.id === focus.at.beatId)
+      : undefined;
+  const selection = focus.selection ?? "";
+
+  const chain = planChainAt(work, focus.at);
+  const corpus: Corpus = {
+    selection,
+    // A beat with no range is named but not yet written (`Beat.range` is null
+    // by design, not by accident), so it cannot narrow the passage. Fall back
+    // to the whole chapter — the same corpus the no-beat case gets — rather
+    // than to an empty slice, which would silently drop the passage weight.
+    passage:
+      beat && chapter && beat.range
+        ? chapter.text.slice(beat.range.start, beat.range.end)
+        : chapter?.text ?? "",
+    plan: chain.map(({ node }) => `${node.title}\n${node.body}`).join("\n"),
+  };
+
+  return {
+    now: { id: nowId, title: timeTitle(work, nowId) },
+    focus: focus.at,
+    sections: [
+      selectionSection(chapter, beat?.title ?? null, selection),
+      planSection(work, chain, chapter),
+      textSection(work, chapter, beat?.title ?? null, budget),
+      settingSection(work, corpus, nowId, cap),
+      materialSection(work, corpus, cap),
+    ],
+  };
+}
+
+/**
+ * The plan nodes this passage belongs to, root first.
+ *
+ * `several` means two nodes cover the passage and disagree about when it
+ * happens. Both chains go in: the section sends titles and descriptions only,
+ * so listing both costs little, while sending neither would quietly leave the
+ * model with no idea what this passage is for. The author unticks the wrong one.
+ */
+function planChainAt(work: Work, at: NarrativePoint): PlanLink[] {
+  const caret = planNodeAtCaret(work, at);
+  const heads =
+    caret.kind === "one"
+      ? [caret.nodeId]
+      : caret.kind === "several"
+        ? caret.choices.map((choice) => choice.nodeId)
+        : [];
+
+  const chain: PlanLink[] = [];
+  heads.forEach((id) => {
+    const node = nodeById(work, id);
+    if (!node) return;
+    [...ancestorsOf(work, node)].reverse().concat(node).forEach((item) => {
+      const held = chain.find((link) => link.node.id === item.id);
+      if (held) held.head ||= item.id === id;
+      else chain.push({ node: item, head: item.id === id });
+    });
+  });
+  return chain;
+}
+
+/** A node on the chain, and whether it is the one the passage belongs to. */
+type PlanLink = { node: PlanNode; head: boolean };
+
+function selectionSection(
+  chapter: Chapter | undefined,
+  beatTitle: string | null,
+  selection: string,
+): ContextSection {
+  const where = chapter
+    ? beatTitle
+      ? `${chapter.title} ·「${beatTitle}」这一节拍`
+      : chapter.title
+    : "未知章节";
+
+  return {
+    id: "selection",
+    title: "当前选区",
+    hint: "",
+    more: 0,
+    entries: [
+      {
+        id: "selection",
+        section: "selection",
+        title: where,
+        sendTitle: where,
+        badge: "",
+        included: true,
+        available: true,
+        pinned: false,
+        note: "",
+        reason: "光标所在",
+        detail: { kind: "selection", where, text: selection },
+      },
+    ],
+  };
+}
+
+/**
+ * 计划 — the node's whole ancestor chain, titles and descriptions.
+ *
+ * Deliberately does **not** follow `textRefs`. Manuscript from elsewhere is
+ * ③关联正文's, where it is counted against the budget and can be turned off one
+ * chapter at a time; pulling it in here would send it twice and count it once.
+ */
+function planSection(
+  work: Work,
+  chain: PlanLink[],
+  chapter: Chapter | undefined,
+): ContextSection {
+  const entries: ContextEntry[] = chain.map(({ node, head }) => {
+    const label = `${planNodeNumberLabel(work, node.id)} ${node.title}`.trim();
+    return {
+      id: `plan:${node.id}`,
+      section: "plan",
+      title: label,
+      sendTitle: label,
+      badge: "",
+      included: true,
+      available: true,
+      pinned: false,
+      note: "",
+      reason: head ? "当前计划节点" : "上级安排",
+      detail: { kind: "plan", nodeId: node.id, body: node.body },
+    };
+  });
+
+  const volume = chapter
+    ? work.volumes.find((item) => item.id === chapter.volumeId)
+    : undefined;
+  if (volume) entries.push(outlinePlaceholder("volume", `卷纲 · ${volume.title}`));
+  if (chapter) entries.push(outlinePlaceholder("chapter", `章纲 · ${chapter.title}`));
+
+  return {
+    id: "plan",
+    title: "计划",
+    hint: `${entries.length} 项`,
+    more: 0,
+    entries,
+  };
+}
+
+/** A row for a field that does not exist yet, so its absence is visible. */
+function outlinePlaceholder(
+  scope: "volume" | "chapter",
+  title: string,
+): ContextEntry {
+  return {
+    id: `plan:outline:${scope}`,
+    section: "plan",
+    title,
+    sendTitle: title,
+    badge: "—— 尚未支持 ——",
+    included: false,
+    available: false,
+    pinned: false,
+    note: "",
+    reason: "等 08-21-volume-chapter-outline",
+    detail: { kind: "outline", scope },
+  };
+}
+
+/**
+ * ③关联正文 — whole chapters, never single 节拍.
+ *
+ * A 节拍 can be two hundred words; handing that to a model to continue from is
+ * the same as handing it nothing. The current chapter always goes, with the
+ * selection's 节拍 named so the model knows whether it is writing into the end
+ * or into the middle. Earlier chapters fill backwards until the budget runs
+ * out, and the first one that does not fit is still listed, unticked — the
+ * author can see the next rung and take it.
+ */
+function textSection(
+  work: Work,
+  chapter: Chapter | undefined,
+  beatTitle: string | null,
+  budget: number,
+): ContextSection {
+  const entries: ContextEntry[] = [];
+  if (!chapter) {
+    return { id: "text", title: "关联正文", hint: "约 0 字", more: 0, entries };
+  }
+
+  entries.push(chapterEntry(chapter, true, beatTitle, true, "当前章"));
+  let spent = chapterWords(chapter);
+
+  const here = narrativeIndex(work, { chapterId: chapter.id, beatId: null });
+  const earlier = work.chapters
+    .map((item) => ({
+      chapter: item,
+      slot: narrativeIndex(work, { chapterId: item.id, beatId: null }),
+    }))
+    .filter((item) => item.slot >= 0 && here >= 0 && item.slot < here)
+    // An unwritten chapter costs nothing and says nothing; listing it would
+    // only push a chapter that does have words out of the budget.
+    .filter((item) => item.chapter.text.trim().length > 0)
+    .sort((a, b) => b.slot - a.slot)
+    .map((item) => item.chapter);
+
+  let listed = 0;
+  for (const item of earlier) {
+    const words = chapterWords(item);
+    listed += 1;
+    if (spent + words <= budget) {
+      entries.push(chapterEntry(item, true, null, false, "往前补足字数预算"));
+      spent += words;
+      continue;
+    }
+    entries.push(chapterEntry(item, false, null, false, "超出字数预算"));
+    break;
+  }
+
+  const included = entries
+    .filter((entry) => entry.included && entry.detail.kind === "chapter")
+    .reduce(
+      (sum, entry) =>
+        sum + (entry.detail.kind === "chapter" ? entry.detail.words : 0),
+      0,
+    );
+
+  return {
+    id: "text",
+    title: "关联正文",
+    hint: `约 ${included} 字`,
+    more: Math.max(0, earlier.length - listed),
+    entries,
+  };
+}
+
+function chapterEntry(
+  chapter: Chapter,
+  included: boolean,
+  beatTitle: string | null,
+  current: boolean,
+  reason: string,
+): ContextEntry {
+  const words = chapterWords(chapter);
+  return {
+    id: `text:${chapter.id}`,
+    section: "text",
+    title: current ? `${chapter.title}（当前章）` : chapter.title,
+    sendTitle: chapter.title,
+    badge: `${words} 字`,
+    included,
+    available: true,
+    pinned: false,
+    note: "",
+    reason,
+    detail: {
+      kind: "chapter",
+      chapterId: chapter.id,
+      words,
+      text: chapter.text,
+      current,
+      beatTitle,
+    },
+  };
+}
+
+/**
+ * ④关联设定与关系 — the cards that hold at 此刻, each at the version in force.
+ *
+ * A card that does not hold now never turns up on its own. That single rule is
+ * what the whole timeline is for: the model cannot spoil what it was not given,
+ * and cannot use a stale version it was not given either.
+ *
+ * The one exception is a card that has its own snapshot exactly at 此刻. The
+ * author is writing on its turning point, which is the strongest relevance
+ * signal there is, so it is listed whatever it scored — and it is listed with
+ * the version before it as well, because a model handed only the new version
+ * can state the new fact but cannot write the *becoming*.
+ */
+function settingSection(
+  work: Work,
+  corpus: Corpus,
+  nowId: string | null,
+  cap: number,
+): ContextSection {
+  const scores = relevanceScores(work, corpus, nowId);
+  const standing = tensedCards(work).filter(
+    (entry) => project(work, entry.card, nowId).state === "active",
+  );
+
+  const ranked = standing
+    .map((entry, index) => ({ entry, index, score: scores.get(entry.id) ?? 0 }))
+    .sort((a, b) => b.score - a.score || a.index - b.index);
+
+  const top = ranked.slice(0, cap);
+  const turning = ranked
+    .slice(cap)
+    .filter((item) => defaultMoments(work, item.entry.card, nowId).changingNow);
+
+  // The note stays empty here. 「这一刻正在转变…」 is prefilled when the author
+  // adds a card by hand and is being shown what the default did; on an
+  // automatic entry the 先前/此刻 pair already says it, and repeating one
+  // sentence under every card that turns at this moment only dilutes it.
+  const entries = [...top, ...turning].flatMap((item) => {
+    const moments = defaultMoments(work, item.entry.card, nowId);
+    const built = buildCardEntry(work, item.entry.id, moments.selected, nowId, {
+      reason: moments.changingNow ? "此刻正在改变" : "此刻成立",
+    });
+    return built ? [built] : [];
+  });
+
+  return {
+    id: "setting",
+    title: "关联设定与关系",
+    hint: `${entries.length} 项`,
+    more: Math.max(0, ranked.length - entries.length),
+    entries,
+  };
+}
+
+/** ⑤关联资料 — same shape, no tense: a 资料 is about the world, not in it. */
+function materialSection(
+  work: Work,
+  corpus: Corpus,
+  cap: number,
+): ContextSection {
+  const ranked = work.materials
+    .map((material, index) => ({
+      material,
+      index,
+      score: materialScore(material, corpus),
+    }))
+    .sort((a, b) => b.score - a.score || a.index - b.index);
+
+  const entries: ContextEntry[] = ranked.slice(0, cap).map(({ material }) => ({
+    id: `material:${material.id}`,
+    section: "material",
+    title: material.title,
+    sendTitle: material.title,
+    badge: "",
+    included: true,
+    available: true,
+    pinned: false,
+    note: "",
+    reason: material.useWhen ? `用于${material.useWhen}` : "",
+    detail: {
+      kind: "material",
+      materialId: material.id,
+      useWhen: material.useWhen,
+      body: material.body,
+    },
+  }));
+
+  return {
+    id: "material",
+    title: "关联资料",
+    hint: `${entries.length} 项`,
+    more: Math.max(0, ranked.length - entries.length),
+    entries,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// The sent text
+// ---------------------------------------------------------------------------
+
+const sendHeading: Record<ContextSectionId, string> = {
+  selection: "【正在写的位置】",
+  // Plan nodes are arrangements, not facts, and must not read as either. The
+  // heading says so once, for the whole group, rather than per line.
+  plan: "【这一段的安排 —— 是尚未写进正文的计划，不是已发生的正文】",
+  text: "【正文】",
+  setting: "【设定与关系】",
+  material: "【资料】",
+};
+
+const notYetHeading =
+  "【以下尚未在正文中发生 —— 可以埋伏笔、可以让读者隐约察觉，但不得写成已经发生的事，也不得让角色知道】";
+
+const endedHeading =
+  "【以下已经不再成立 —— 是先前的样子，供对照，不要当作现状】";
+
+/**
+ * The list, as the model reads it.
+ *
+ * Section order is list order, entry order is list order: the panel the author
+ * confirms *is* the outline the model gets. Anything unticked, and anything
+ * there is no field for yet, is simply absent.
+ *
+ * Pure in `list` alone — no `work` — so the panel can render exactly what it is
+ * about to send after applying its overrides.
+ */
+export function renderContextList(list: ContextList): string {
+  const blocks = list.sections.flatMap((section) => {
+    const entries = section.entries.filter(
+      (entry) => entry.included && entry.available,
+    );
+    if (entries.length === 0) return [];
+    if (section.id !== "setting") {
+      return [`${sendHeading[section.id]}\n${joinBlocks(entries.map(renderEntry))}`];
+    }
+    return settingGroups(entries).map(
+      ([heading, group]) => `${heading}\n${joinBlocks(group.map(renderEntry))}`,
+    );
+  });
+  return blocks.join("\n\n");
+}
+
+/** Cards are grouped by whether they hold now; empty groups print no heading. */
+function settingGroups(
+  entries: ContextEntry[],
+): [string, ContextEntry[]][] {
+  const standingOf = (entry: ContextEntry) =>
+    entry.detail.kind === "card" ? entry.detail.standing : "active";
+  const groups: [string, ContextEntry[]][] = [
+    [sendHeading.setting, entries.filter((entry) => standingOf(entry) === "active")],
+    [notYetHeading, entries.filter((entry) => standingOf(entry) === "not-yet")],
+    [endedHeading, entries.filter((entry) => standingOf(entry) === "ended")],
+  ];
+  return groups.filter(([, group]) => group.length > 0);
+}
+
+/**
+ * One blank line between blocks whenever either of them runs to more than one
+ * line, and none between two one-liners — so a run of short cards stays a list
+ * while a chapter or a multi-version card gets air around it.
+ */
+function joinBlocks(blocks: string[]): string {
+  return blocks.reduce((text, block, index) => {
+    if (index === 0) return block;
+    const gap =
+      block.includes("\n") || blocks[index - 1].includes("\n") ? "\n\n" : "\n";
+    return `${text}${gap}${block}`;
+  }, "");
+}
+
+function renderEntry(entry: ContextEntry): string {
+  const lines: string[] = [];
+  const detail = entry.detail;
+
+  switch (detail.kind) {
+    case "selection":
+      lines.push(detail.where);
+      if (detail.text.trim()) lines.push(`选区：${detail.text}`);
+      break;
+    case "plan":
+      lines.push(entry.sendTitle);
+      if (detail.body.trim()) lines.push(detail.body);
+      break;
+    case "chapter": {
+      const mark = detail.current
+        ? detail.beatTitle
+          ? `（当前章，选区在「${detail.beatTitle}」）`
+          : "（当前章）"
+        : "";
+      lines.push(`${entry.sendTitle}${mark}`);
+      if (detail.text.trim()) lines.push(detail.text);
+      break;
+    }
+    case "card": {
+      const labelled = detail.versions.some((version) => version.order !== "");
+      if (!labelled) {
+        lines.push(`${entry.sendTitle} —— ${detail.versions[0]?.text ?? ""}`);
+        break;
+      }
+      lines.push(entry.sendTitle);
+      detail.versions.forEach((version) =>
+        lines.push(`  ${version.order}（${version.name}）—— ${version.text}`),
+      );
+      break;
+    }
+    case "material":
+      lines.push(`${entry.sendTitle} —— ${detail.body}`);
+      break;
+    case "outline":
+      break;
+  }
+
+  if (entry.note.trim()) lines.push(`  作者说明：${entry.note}`);
+  return lines.join("\n");
+}

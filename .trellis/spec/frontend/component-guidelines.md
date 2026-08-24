@@ -316,6 +316,43 @@ and **character count is not width in a Chinese interface.**
 
 ---
 
+## The time tree is flattened to a folded frontier in two places, on purpose
+
+`chronology.ts` and `versionRail.ts` each walk `timeOrder(work).flat` and
+collapse it to whatever is currently showing: a folded folder becomes one entry
+standing in for every moment inside it, an empty folder is skipped because it
+holds no moment, and everything deeper than a folded folder is passed over. The
+walk is the same shape in both — same `skipDeeperThan` guard, same
+`timeNodesInFolder` call, same empty-folder skip.
+
+They were not merged, and the reason is the output rather than the walk.
+`chronologyRows()` returns `{ rows, rowOfPoint }` — a vertical axis where an
+expanded folder keeps its own header row, because dropping it would leave no way
+to fold it again. `versionRail()` returns `{ ticks, bands }` — a horizontal axis
+where an expanded folder is *not* a tick at all but a labelled bar drawn above
+the ticks it spans, because a bar is what makes the nesting legible when the
+axis runs sideways. Unifying them means teaching one function to emit both
+shapes, and the fold state itself is stored inverted on the two sides:
+`defaultRowExpansion` holds the folders that are **open**, `defaultFolded` holds
+the folders that are **shut**.
+
+So this duplication is accepted, and it comes with an obligation:
+
+- **Changing how folding works means changing both files.** Not "there is
+  duplication here" — a concrete instruction. If you touch the empty-folder
+  rule, the descendant-skipping rule, or what a folded folder stands in for,
+  the change is wrong until it has landed in `chronology.ts` *and*
+  `versionRail.ts`. A rule that holds on the timeline chart but not on a card's
+  version rail is a bug the tests will not catch, because each file's tests
+  only know about its own axis.
+- **The inverted default sets are the trap.** `defaultRowExpansion(work)`
+  returns folders to expand; `defaultFolded(work, viewingId)` returns folders to
+  collapse. Passing one where the other is expected type-checks — both are
+  `Set<string>` — and silently inverts the display.
+- **A third axis should not add a third walk.** If something else needs the
+  folded frontier, extract the walk at that point rather than copying it again;
+  two is the accepted cost, three is not.
+
 ## Component Structure
 
 <!-- Standard structure of a component file -->
