@@ -137,8 +137,31 @@ def test_work_title_and_stress_seed_entrypoints(seeded: Path, tmp_path: Path) ->
     assert len(roots) < 240
     assert all(children.get(folder["id"]) for folder in folders)
     assert any(node["parentId"] is not None and children.get(node["parentId"]) for node in stress["timeNodes"])
-    assert any(chapter["timePointId"] for chapter in stress["chapters"])
-    assert any(node["timePointId"] for node in stress["nodes"])
+    referenced = {
+        chapter["timePointId"]
+        for chapter in stress["chapters"]
+        if chapter["timePointId"] is not None
+    }
+    referenced.update(
+        node["timePointId"]
+        for node in stress["nodes"]
+        if node["timePointId"] is not None
+    )
+    referenced.update(
+        ref["timePointId"]
+        for node in stress["nodes"]
+        for ref in node["textRefs"]
+        if ref["timePointId"] is not None
+    )
+    parent_by_id = {node["id"]: node["parentId"] for node in stress["timeNodes"]}
+    volume_ids = set()
+    for point_id in referenced:
+        ancestor = point_id
+        while parent_by_id[ancestor] is not None:
+            ancestor = parent_by_id[ancestor]
+        volume_ids.add(ancestor)
+    assert len(referenced) >= 15
+    assert len(volume_ids) == 6
     stress_path = tmp_path / "stress.navelstar"
     subprocess.run([sys.executable, "-m", "backend.seed", "--stress", str(stress_path)], check=True)
     assert len(load_work(stress_path)["timeNodes"]) == 270

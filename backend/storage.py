@@ -394,7 +394,7 @@ def stress_seed() -> dict[str, Any]:
     seed["title"] = "压力测试"
     point_ids = [node["id"] for node in nodes if node["kind"] == "point"]
     seed["chapters"] = [
-        {**chapter, "timePointId": point_ids[index % len(point_ids)]}
+        {**chapter, "timePointId": point_ids[(index * 30) % len(point_ids)]}
         for index, chapter in enumerate(seed.get("chapters", []))
     ]
     ref_index = 0
@@ -402,10 +402,16 @@ def stress_seed() -> dict[str, Any]:
     for index, node in enumerate(seed.get("nodes", [])):
         refs: list[dict[str, Any]] = []
         for ref in node.get("textRefs", []):
-            refs.append({**ref, "timePointId": point_ids[ref_index % len(point_ids)]})
+            refs.append(
+                {**ref, "timePointId": point_ids[(120 + ref_index * 5) % len(point_ids)]}
+            )
             ref_index += 1
         stress_nodes.append(
-            {**node, "timePointId": point_ids[index % len(point_ids)], "textRefs": refs}
+            {
+                **node,
+                "timePointId": point_ids[(60 + index * 20) % len(point_ids)],
+                "textRefs": refs,
+            }
         )
     seed["nodes"] = stress_nodes
     return seed
