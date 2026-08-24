@@ -113,7 +113,8 @@ bb-fe-w1-work-read-review       波 1 前端评审
 bb-be-w2-manuscript-beats       波 2 正文与节拍
 bb-be-w2-plan-tree              波 2 计划树
 bb-be-w2-timeline               波 2 时间轴
-bb-be-w3-materials              波 3 收口
+bb-fe-w3-main-merge             追平 main（rci 先合）
+bb-be-w4-materials              波 4 收口
 ```
 
 ### agent 分工（不变）
@@ -262,7 +263,32 @@ Pi 的 TUI 握手行为未知，**第一次派 Pi 时留意是否也失败**。
 
 三条各自合回 `backend-backfill` 时都要单独过一次交叉评审，不攒在一起。
 
-### 第 3 波 · `08-23-materials-and-fixture-retirement`
+### 第 3 波 · 追平 `main`（rci 先合，我们独自吃冲突）【用户已定 · 2026-08-24】
+
+用户裁定 `relation-cards-injection` **先合进 `main`**，本树随后追平。两棵树都从 `c5e98d0` 分出、都没合，**12 个文件两边都改了**：`session.tsx`、`VariantA.tsx`、`VariantAWrite.tsx`、`model.ts`、`types.ts`、`pickers.ts` 加 6 个对应测试。后合的一方独自吃全部冲突——**那就是我们**。
+
+**时机（最要紧的一条）**
+
+- **收到 CONTROL 通知后第一时间做**，不要攒。`session.tsx` 与 `VariantA.tsx` 两边都是重写级改动，攒到全部做完再合，等于让一个 worker 面对一次没人能审的巨型冲突——就是 `backend/app.py` 那次「不是纯并集」的情形，规模大几十倍。
+- **挑在两波之间做**，不要在某一波 worker 正开着的时候做，那会让正在跑的 worker 脚下换地板。
+- 当前节奏正好：波 2 收口、波 4 未派，窗口就在这里。
+
+**冲突面是纯前端。** rci 的后端已推迟，它是前端树（38 个文件）；本树的 `backend/**` 与它零重叠。所以：
+
+| 文件 | 本树改了什么 | 预计冲突性质 |
+| --- | --- | --- |
+| `types.ts` | `Beat` / `Volume` / `Chapter` / `StoryLine` / `Material` / `TextRef` 加字段 | rci 动的是 `Concept` / `Relation` / `Tensed`，**同文件不同类型，多半可并** |
+| `session.tsx` | Provider 改成拉 `GET /work`、ULID、`withDeferredCards` | rci 加了卡片变更函数，**两边都动 Provider，真冲突** |
+| `VariantA.tsx` / `VariantAWrite.tsx` | 载入壳、保存指示 | rci 是世界观页重写，**真冲突** |
+| `model.ts` / `pickers.ts` | 基本没动（派生逻辑留在前端） | 多半是 rci 单边改动，可直接取它 |
+
+**谁来解**：交给**前端实现方（Claude）**，命名 `bb-fe-w3-main-merge`；评审用 **Pi**（`bb-fe-w3-main-merge-review`）。解冲突仍走原地闭环，reviewer 只出意见。
+
+**对 rci 改动意图有疑问时**：通过 CONTROL 问。rci 的 worktree 与台账会留着当权威解释，不归档。
+
+**验收**：`npm run verify` 全绿（含 `api:check` 契约校验）、后端测试不受影响、两棵树的功能都在——尤其确认 `withDeferredCards` 该不该在此时删掉（rci 若已带来卡片的前端实现，但后端仍未落地，那它还得留着；见 design 2.0）。
+
+### 第 4 波 · `08-23-materials-and-fixture-retirement`
 
 前面全部收敛后开。BE：资料 CRUD、作品元信息。FE：世界观页那个非受控 `<textarea defaultValue={material.body}>`（`VariantA.tsx:972`）接上真实写入；`session.tsx:16-20` 的 `?fixture=stress` 运行时分支改成后端种子包；运行路径彻底不再 import fixture。
 
