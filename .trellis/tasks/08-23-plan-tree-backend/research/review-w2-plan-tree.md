@@ -502,3 +502,115 @@ M13 关闭后，这条线上**所有被点名的评审项全部关闭**。
 ## 评审过程说明
 
 - **本评审全程未改动任何被评审代码。** 本轮的 M13 变异在临时 detached worktree 里做，跑完 `git checkout` 还原（还原后 70 passed，`git status --porcelain` 为空），worktree 已删除。实现方的 worktree 全程未被触碰。
+
+---
+---
+
+# 合并确认 —— `6da86cf`（`merge: integrate backend-backfill plan tree`）
+
+2026-08-24。只验合并有没有弄坏东西，未重跑计划树逻辑本身。合并双亲：`e5e0a20`（计划树）+ `05faf6e`（主干）。
+
+## 结论：通过。主干侧一个没丢，可以合
+
+`ruff` / `mypy`（22 source files）全绿，**108 passed**。**`backend/app.py` 相对主干零删除行**，`backend/storage.py` 与主干**逐字相同**——那次方向反了的 `--ours` 没有留下任何痕迹。
+
+## 1. 【最要紧】脱敏处理器：在，且三条线全覆盖，且可证伪
+
+`create_app` 内注册的 app 级 `RequestValidationError` 处理器只回 `type` / `loc` / `msg`，`input` 永不外传。给三条线各发校验失败请求，body 里塞进一句正文：
+
+```
+正文线  PUT   /chapters/{id}/text          -> 422  正文泄漏=False  含 input 键=False  OK
+正文线  PATCH /beats/{beat_id}             -> 422  正文泄漏=False  含 input 键=False  OK
+时间轴  PATCH /time-nodes/{id}             -> 422  正文泄漏=False  含 input 键=False  OK
+计划树  POST  /plan-nodes                  -> 422  正文泄漏=False  含 input 键=False  OK
+计划树  PATCH /story-lines/{id}            -> 422  正文泄漏=False  含 input 键=False  OK
+计划树  POST  /plan-nodes/{id}/text-refs   -> 422  正文泄漏=False  含 input 键=False  OK
+泄漏的路由数: 0
+```
+
+响应长这样，只有结构字段：
+
+```json
+{"error":"invalid_request","detail":[{"type":"extra_forbidden","loc":["body","bogus"],"msg":"Extra inputs are not permitted"}]}
+```
+
+**证伪**：把处理器整段拿掉——
+
+```
+4 failed, 104 passed
+  FAILED test_no_content_leaks.py::test_manuscript_request_validation_does_not_echo_author_content
+  FAILED test_no_content_leaks.py::test_request_validation_does_not_echo_author_content
+  FAILED test_timeline_writes.py::test_patch_updates_fields_without_moving_node
+  FAILED test_timeline_writes.py::test_location_requires_explicit_parent_id
+```
+
+同时**六条路由全部开始回吐正文**（泄漏的路由数：0 → 6）。这条守卫是真的，不是摆设。
+
+## 2. 共享设施确实是复用，不是各自一份
+
+| | 结论 |
+| --- | --- |
+| `selected_package()` | 全仓**唯一一处定义**（`app.py:112`），计划树的 12 条路由都走它 |
+| `StrictRequest` | 唯一一处 `extra="forbid"`（`app_requests.py:9`）。`plan_request_models.py` 已改成 `from .app_requests import StrictRequest`，原先自己那份 `RequestBody` 已删 |
+| 错误码词表 | 计划树的异常改名成 `DuplicatePlanIdError` / `PlanConstraintError`，挂进主干共用的处理器：`duplicate_id` / `not_found` / `constraint_violated` / `write_busy` / `invalid_request` / `invalid_package`。时间轴的 `TimeNodeConstraintError` 与计划树的 `PlanConstraintError` 共用同一个 `constraint_violated` 处理器 |
+
+## 3. `storage.py` 只有一个 `NotFoundError`
+
+```
+class BackendError / PackageError / PackageNotFoundError / NotFoundError / FutureSchemaError
+```
+
+计划树自己那两个（`RequestError` / `EntityNotFoundError`）已从 `storage.py` 撤走，改成 `plan.py` 内的领域异常。全仓 `grep` 无第二份定义。`storage.py` 与主干逐字相同。
+
+## 4. `database-guidelines.md` 是时间轴那一版
+
+`git diff backend-backfill..HEAD -- .trellis/spec/backend/database-guidelines.md` **为空**——与主干逐字相同，计划树自己那版没有活下来。第 42 行含 (a)(b) 两条与「为什么整组翻负不行」的理由，还带着时间轴实测的证据（六线程压测下 25/46/25 个未捕获 `IntegrityError`）。
+
+## 5. 测试：90 → 108，主干侧一条没少
+
+逐个比对测试函数名（跨全部测试文件）：
+
+- **主干有、合并后没了的：0 条。** 无删除、无改名。
+- 新增 18 条，**全部在 `test_plan.py`**。
+- 全仓无 `skip` / `xfail`（除 `conftest.py` 里既有的「types.ts 不在此 checkout」那条）。
+- 唯一被碰的主干测试文件是 `test_no_content_leaks.py`，改动就是第 6 项那条精度修正，**且它仍在上面的证伪里变红**。
+
+## 6. 顺手那两条：都做了
+
+- **缺 `package` 返回 400**：`test_missing_package_path_is_a_clear_400` 已加，断言 400 + `"package path is required"`。
+- **两条脱敏断言统一成精确的 `'"input"'`**：`test_no_content_leaks.py:61` 与 `:78` 都是 `assert '"input"' not in response.text`。
+
+  这条值得说明**为什么它不是「改松」**：干净响应里就含 `"msg":"Extra inputs are not permitted"`，裸的 `"input" not in text` 会被 `inputs` 一词误伤成假阳性。改成带引号的 JSON 键才是真正在测「不回吐 `input` 字段」，且证伪时它照样变红。
+
+## 7. 合并后重跑变异矩阵：无一复活
+
+22 个变异体（锚点已按合并后的新名字更新：`PlanConstraintError` / `DuplicatePlanIdError` / `NotFoundError` / `StrictRequest`），**存活 1 个**：
+
+- **M11**（`_write_package` 不转换 `IntegrityError`）—— 协调端已明确不要求补。
+
+与合并前完全一致。**M13 合并后仍然被杀**（`1 failed`），没有因为合并回退。
+
+## 8. 越界：一处，纯装饰性
+
+`git diff --name-only backend-backfill...HEAD` 只有计划树自己的文件，**外加一个**：
+
+```
+.trellis/tasks/08-23-work-package-and-read/research/review-w1-foundation-audit.md | 2 +-
+```
+
+查清楚了：这个文件在计划树侧的任何提交里**都不存在**（`e5e0a20` / `4f6e2ff` / `ee266de` 上都没有），只存在于主干侧；而合并后的版本与**两个双亲都不同**——也就是说这一行改动是在解冲突时手改进去的（evil merge），默认的 `git log <file>` 看不见它。
+
+改的内容是第 1 行**行尾两个空格被去掉**（markdown 的硬换行）：
+
+```diff
+-评审对象：`7974db2`（当前工作树包含其后续响应模型与前端交叉评审合并结果）␣␣
++评审对象：`7974db2`（当前工作树包含其后续响应模型与前端交叉评审合并结果）
+```
+
+大概率是跑 `git diff --check` 清行尾空白时顺手带上的。内容零损失、无代码影响，但它动的是**另一个 task（`08-23-work-package-and-read`）的评审文档**。据实记一笔，是否要求还原由协调端定。
+
+**另外澄清一个看起来像丢东西、其实不是的**：`.trellis/tasks/08-23-backend-backfill/implement.md` 相对主干**尖端**少 19 行。查过了——那 19 行来自 `ea4062c`，是主干在这次合并的 merge-base（`05faf6e`）**之后**才提交的 docs commit。合并没有丢它，只是没包含它。
+
+## 评审过程说明
+
+- **本评审全程未改动任何被评审代码。** 脱敏证伪与 22 个变异体都在临时 detached worktree 里做，每次跑完 `git checkout` 还原（还原后 108 passed，`git status --porcelain` 为空），worktree 已删除。
