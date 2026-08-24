@@ -168,7 +168,6 @@ export type Session = {
   insertTimeNode: (kind: TimeNode["kind"], parentId: string | null, position: number) => string;
   updateTimeNode: (id: string, patch: Partial<Pick<TimeNode, "title" | "description">>) => void;
   relocateTimeNode: (id: string, targetParentId: string | null, targetPosition: number) => void;
-  insertTimeNodeAfter: (afterId: string | null) => string;
   dissolveFolder: (id: string) => void;
   deleteTimeNode: (id: string) => void;
 
@@ -594,32 +593,10 @@ export function SessionProvider({
     );
   };
 
-  /**
-   * Creates a moment immediately after another, wherever that one sits in the
-   * tree. Lets every time selector offer 「＋ 新建时间点」 without sending the
-   * author to the timeline page and back.
-   */
-  const insertTimeNodeAfter = (afterId: string | null) => {
-    const anchor = afterId
-      ? timeNodesRef.current.find((node) => node.id === afterId)
-      : undefined;
-    return insertTimeNode(
-      "point",
-      anchor?.parentId ?? null,
-      anchor ? anchor.position + 1 : timeNodesRef.current.filter((node) => node.parentId === null).length,
-    );
-  };
-
   const dissolveFolder = (id: string) => {
     setTimeNodes(dissolveTimeFolder(timeNodesRef.current, id));
   };
 
-  /**
-   * Deleting a moment also clears what pointed at it. Snapshots keyed on it are
-   * left alone on purpose: the key can never be looked up again, `project()`
-   * skips unresolvable keys, and setting cards are not editable yet — they get
-   * cleaned when they become so.
-   */
   const setConcepts = (next: Concept[]) => {
     conceptsRef.current = next;
     setConceptsState(next);
@@ -752,6 +729,20 @@ export function SessionProvider({
     patch: Partial<Pick<Tensed, "existsFrom" | "existsUntil">>,
   ) => patchCard(kind, id, (card) => ({ ...card, ...patch }));
 
+  /**
+   * Deleting a moment takes the whole subtree under it, and clears every
+   * reference that named one of the moments in it: the snapshots cards keyed
+   * on them, the 登场时间 / 退场时间 ends that pointed at them, and the
+   * `timePointId` on plan nodes, on their text refs, and on chapters.
+   *
+   * A card's 初始 description survives all of this. It belongs to no moment,
+   * which is the whole reason it is the fallback `versionAt()` lands on.
+   *
+   * Cleared rather than left dangling: these cards are editable, so a snapshot
+   * under a key nothing can resolve would be a version the author can neither
+   * see, open, nor delete — and one that would come back to life if the id
+   * were ever handed out again.
+   */
   const deleteTimeNode = (id: string) => {
     const doomed = timeSubtreeIds(timeNodesRef.current, id);
     setTimeNodes(removeTimeSubtree(timeNodesRef.current, id));
@@ -780,8 +771,6 @@ export function SessionProvider({
       });
       return next;
     });
-    // Versions keyed on a deleted moment go with it, and so does an existence
-    // range that pointed at one. 初始 is never touched.
     const forget = <T extends Tensed>(card: T): T => {
       const snapshots = Object.fromEntries(
         Object.entries(card.snapshots).filter(([at]) => !doomed.has(at)),
@@ -921,7 +910,6 @@ export function SessionProvider({
       insertTimeNode,
       updateTimeNode,
       relocateTimeNode,
-      insertTimeNodeAfter,
       dissolveFolder,
       deleteTimeNode,
       insertConcept,
