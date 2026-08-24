@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 # here — a module nobody imports would have its cleanup silently skipped during
 # a cascade. `08-15` adds its card module to this list.
 from . import timeline as _timeline  # noqa: F401  (imported for its registrations)
+from .response_models import Work
 from .storage import FutureSchemaError, PackageError, PackageNotFoundError, load_work
 
 
@@ -42,11 +43,16 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             status_code=422, content={"error": "invalid_package", "detail": str(exc)}
         )
 
-    @app.get("/work")
-    def get_work(package: Annotated[str | None, Query(description="Path to a .navelstar package")] = None) -> dict[str, Any]:
+    @app.get("/work", response_model=None, responses={200: {"model": Work}})
+    def get_work(
+        package: Annotated[str | None, Query(description="Path to a .navelstar package")] = None,
+    ) -> dict[str, Any]:
         selected = Path(package).expanduser() if package else app.state.default_package
         if selected is None:
             raise HTTPException(status_code=400, detail="package path is required")
+        # The model is registered for OpenAPI documentation, while the
+        # assembler remains an extension point: later modules may contribute
+        # fields before their own response model is available.
         return load_work(selected)
 
     return app

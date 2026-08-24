@@ -157,6 +157,22 @@ def test_openapi_schema_is_exportable(seeded: Path) -> None:
     assert "/work" in schema["paths"]
 
 
+def test_openapi_work_response_describes_the_work_model(seeded: Path) -> None:
+    schema = TestClient(create_app(seeded)).get("/openapi.json").json()
+    response_schema = schema["paths"]["/work"]["get"]["responses"]["200"]["content"][
+        "application/json"
+    ]["schema"]
+
+    assert response_schema != {"type": "object", "additionalProperties": True}
+    assert response_schema["$ref"] == "#/components/schemas/Work"
+    work_schema = schema["components"]["schemas"]["Work"]
+    assert set(work_schema["properties"]) == {
+        "title", "packageName", "revision", "volumes", "chapters", "timeNodes", "lines",
+        "nodes", "concepts", "relations", "materials", "revisions", "context", "candidates",
+        "analysis", "thread",
+    }
+
+
 def test_seeded_package_ships_no_orphan_references(seeded: Path) -> None:
     work = load_work(seeded)
     chapters = {chapter["id"] for chapter in work["chapters"]}
