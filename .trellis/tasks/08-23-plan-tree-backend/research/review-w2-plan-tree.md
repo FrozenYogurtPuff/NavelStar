@@ -329,3 +329,102 @@ POST /plan-nodes  {id, lineId, parentId, position, title, body, textRefs: [], ti
 ## 评审过程说明（本轮）
 
 - **本评审未改动任何被评审代码。** 21 个变异体、并发压测、语句序列记录全部在临时 detached worktree 里做，每个变异体跑完立即 `git checkout` 还原；末次 `git status --porcelain backend/` 为空，worktree 已删除。实现方的 worktree 全程未被触碰。
+
+---
+---
+
+# 第 5 轮部分 —— `4f6e2ff` 复审结论（`fix(backend): reject null story-line patches`）
+
+2026-08-24 追加。只验协调端点名的五处，未重跑全套评审。
+
+## 结论：差一行。五处里四处半通过，**M13 仍然活着，而 commit body 声称它已被覆盖**
+
+`ruff` / `mypy`（18 files）全绿，`70 passed`（上轮 67）。本轮只动了 `plan_request_models.py`（+8/-1）与 `test_plan.py`（+65），`plan.py`、`app.py` 未动。
+
+| # | 项目 | 结论 | 标记 |
+| --- | --- | --- | --- |
+| 1 | **N5** 显式 null | ✅ **修好且可证伪** | 已关闭 |
+| 2 | **N6** 三条 PATCH 的 `exclude_unset` | ✅ **达标**（一条测试三个独立断言段，M22/M23/M24 逐个被杀） | 已关闭 |
+| 3 | **N7** M13 / M14 | ⚠️ **M14 修好；M13 仍活，且 commit body 声称已覆盖** | **小问题** |
+| 4 | **M21** 缺 title | ✅ **补上了** | 已关闭 |
+| 5 | **变异存活数** | ✅ **3 → 2**（可比的 16 组）；总 22 个存活 2 个 | — |
+
+## 1. N5 —— 修好，亲手发过
+
+未改动的构建，逐条实发：
+
+```
+before: {'title': '主线', 'color': '#b45309'}
+PATCH {'color': None}                -> 422   row 未变
+PATCH {'title': None}                -> 422   row 未变
+PATCH {'title': 'ok', 'color': None} -> 422   row 未变     ← 混合请求也没有半边落库
+revision after three rejected patches: 0
+PATCH {'color': '#123456'}           -> 200   真正的改色仍然工作
+```
+
+**证伪**：把 `StoryLinePatch` 的 `reject_null` field_validator 拿掉 → `test_story_line_patch_rejects_explicit_null_without_writing` 变红。
+
+一句备注（不是问题）：`plan.py:175` 的 `values.append(str(data[key]))` 强转**仍在**，所以模型层的 validator 是唯一那道闸。外部的洞已经堵死且可证伪；若日后想加一层纵深，领域层也拒 `None` 即可。
+
+## 2. N6 —— 达标。你担心的「一条盖三条」没有发生
+
+实现方写的是**一条测试** `test_patch_routes_preserve_omitted_fields`，里面三个独立的断言段（story-line / plan-node / text-ref 各一段）。你的顾虑是「三种后果不同（422 / 500 / 200+写坏），一条测试可能只挡住一种」——我逐个变异验了，**三个变异体各自独立被它杀掉**：
+
+| 变异 | 结果 | 杀死它的测试 |
+| --- | --- | --- |
+| M22 `patch_plan_node` 去掉 `exclude_unset` | 💀 | `test_patch_routes_preserve_omitted_fields` |
+| M23 `patch_text_ref` 去掉 `exclude_unset` | 💀 | 同上 |
+| M24 `patch_story_line` 去掉 `exclude_unset` | 💀 | 同上 |
+
+功能保证到位。是否拆成三个测试函数只是可读性偏好，不构成缺陷。
+
+## 3. N7 —— M14 修好；**M13 仍然活着，而且 commit body 说它已被覆盖**
+
+commit body 原文：
+
+> Add reorder regression tests for cross-line parents and incomplete sibling orders, **covering M13 and M14**.
+
+**M14 确实被杀**（`test_reorder_rejects_cross_line_parent_and_incomplete_group` 的 incomplete 段）。**M13 没有。**
+
+原因：新测试只断言了状态码与 `error` 码，没断言 `detail`。跨线那一发用的是 `{"parentId":"n1","nodeIds":["n2"]}`——把跨线校验拿掉之后，`_set_order` 按 `line_id='l2' AND parent_id='n1'` 去查，兄弟集合为空，于是**完整性校验替它抛了同样的 422 `constraint_violated`**，测试照样绿。
+
+实测两个构建的差别：
+
+```
+baseline（校验在）
+  PUT /story-lines/l2/node-order {"parentId":"n1","nodeIds":["n2"]} -> 422 "parent does not belong to the story line"
+  PUT /story-lines/l2/node-order {"parentId":"n1","nodeIds":[]}     -> 422 "parent does not belong to the story line"
+  revision: 0
+
+M13 alive（校验拿掉）
+  PUT /story-lines/l2/node-order {"parentId":"n1","nodeIds":["n2"]} -> 422 "order must contain every sibling exactly one"   ← 理由错了
+  PUT /story-lines/l2/node-order {"parentId":"n1","nodeIds":[]}     -> 200 {"revision": 1}                                  ← 跨线请求被当空操作接受
+  revision: 1
+```
+
+**实际危害不大**：最坏是一个跨线的空重排请求拿到 200 并把 revision 加一，没有数据损坏。**但这是第三轮 M13 没被关掉，而且这一次是被声称已关掉的**——如果不跑变异，它会就这么过去。
+
+**修法一行**：在那条测试里加 `assert "parent does not belong" in cross_line.json()["detail"]`，或者把跨线那一发改用 `"nodeIds": []`。二选一即可，M13 就死了。
+
+（若决定推后，请按你第三轮定的规矩写进 commit body，别再写成已覆盖。）
+
+## 4. M21 —— 补上了
+
+`test_invalid_bodies_...` 新增了 `("post", "/plan-nodes", {"id": A, "lineId": "l1", "parentId": None, "position": 3})`（缺 title），M21 被杀。原来那条先在 `position:"x"` 上失败、验不到缺 title 的问题解决了。
+
+## 5. 变异存活数 —— 没有回升，继续下降
+
+**可比的 16 组：3 存活 → 2 存活。** 加上本轮为 N5 新加的 M25（拿掉 `reject_null`），总计 **22 个变异体、2 个存活**：
+
+- **M11** `_write_package` 不转换 `IntegrityError` —— 协调端已明确**不要求补**，与前两轮判断一致。
+- **M13** reorder 的跨线父级校验 —— 见上，唯一未关闭项。
+
+新杀掉的：M14、M21、M22、M23、M24、M25。
+
+## N8 —— 按协调端裁定 B 归档，本评审不再判
+
+`extra="forbid"` 保留，「完整 node」指服务端建这行所需的字段；理由与条文见 `write-api-contract.md`「请求体：只带这个端点要写的字段」（`5b00666`）。前端发送前剔除嵌套集合，归前端线。commit body 也照此写了。
+
+## 下一轮
+
+只剩一条：**M13 的一行断言**。改完交回本终端复审。
