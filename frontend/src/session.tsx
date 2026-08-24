@@ -24,16 +24,27 @@ import {
   insertTimeNodeAt,
   moveSiblingNode,
   moveTimeNode,
+  nodeById,
+  planNodeNumberLabel,
   removeNodeSubtree,
   removeTimeSubtree,
+  tensedCardById,
   timeSubtreeIds,
 } from "./model";
+import { defaultMoments } from "./pickers";
+import { buildCardEntry } from "./contextList";
+import type {
+  ContextEntry,
+  ContextList,
+  ContextSection,
+} from "./contextList";
 import type {
   Beat,
   BeatRangeUpdate,
   BeatTextRange,
   Concept,
-  ContextItem,
+  ContextAddition,
+  ContextOverride,
   NarrativePoint,
   NarrativeSpan,
   PlanNode,
@@ -67,9 +78,21 @@ export type Session = {
   setRelationId: (id: string | null) => void;
   conceptId: string;
   materialId: string;
+  /**
+   * Which moment the world page is reading at. Follows 此刻 until the author
+   * dials the rail somewhere else — the page has its own viewing time, but its
+   * default is wherever the manuscript is.
+   */
   worldTimeId: string | null;
   timeOverride: string | null;
-  context: ContextItem[];
+  /**
+   * What the author changed about the 上下文清单, by entry id — and nothing
+   * else. See `ContextOverride`: the list itself is rebuilt from the caret on
+   * every render, so untouched entries keep following the manuscript forward.
+   */
+  contextOverrides: Record<string, ContextOverride>;
+  /** 📌 — entries added by hand, in the order they were added. */
+  contextAdditions: ContextAddition[];
   candidateId: string;
   historyOpen: boolean;
   searchOpen: boolean;
@@ -103,7 +126,22 @@ export type Session = {
   setMaterialId: (id: string) => void;
   setWorldTimeId: (id: string | null) => void;
   setTimeOverride: (id: string | null) => void;
-  toggleContext: (id: string) => void;
+
+  /** ☑ — tick or untick one entry, against whatever the default says. */
+  setContextIncluded: (id: string, included: boolean) => void;
+  /** The author's one line under an entry. Empty clears the override. */
+  setContextNote: (id: string, note: string) => void;
+  /** Which moments a card is taken at. */
+  setContextMoments: (id: string, moments: (string | null)[]) => void;
+  /** ⟲ — put one automatic entry's version choice back to the default. */
+  clearContextMoments: (id: string) => void;
+  /** ＋ 加入其他… — `seed` carries the picker's result and any prefilled note. */
+  addContextEntry: (entry: ContextAddition, seed?: ContextOverride) => void;
+  /** ✕ — drop a hand-added entry and everything written on it. */
+  removeContextEntry: (id: string) => void;
+  /** 重置 — back to the purely automatic list. */
+  resetContext: () => void;
+
   setCandidateId: (id: string) => void;
   setHistoryOpen: (open: boolean) => void;
   setSearchOpen: (open: boolean) => void;
@@ -126,7 +164,6 @@ export type Session = {
   insertTimeNode: (kind: TimeNode["kind"], parentId: string | null, position: number) => string;
   updateTimeNode: (id: string, patch: Partial<Pick<TimeNode, "title" | "description">>) => void;
   relocateTimeNode: (id: string, targetParentId: string | null, targetPosition: number) => void;
-  insertTimeNodeAfter: (afterId: string | null) => string;
   dissolveFolder: (id: string) => void;
   deleteTimeNode: (id: string) => void;
 
@@ -156,6 +193,13 @@ export type Session = {
 };
 
 const SessionContext = createContext<Session | null>(null);
+
+/** Drops a key rather than setting it to undefined — an override map with a
+ * key in it is「改过」, whatever the value. */
+function withoutKey<T>(held: Record<string, T>, id: string): Record<string, T> {
+  const { [id]: _dropped, ...rest } = held;
+  return rest;
+}
 
 /**
  * `manuscript.ts` still speaks in raw offsets. A beat with no range has none;
@@ -324,9 +368,19 @@ function SessionState({
   const [relationId, setRelationId] = useState<string | null>("rel1");
   const [conceptId, setConceptId] = useState("k1");
   const [materialId, setMaterialId] = useState("m2");
-  const [worldTimeId, setWorldTimeId] = useState<string | null>("t3");
+  // `undefined` — still following 此刻 — is not the same as `null`, which is a
+  // moment the author can genuinely be looking at (初始). Hence the third state
+  // rather than seeding this with 此刻 once at mount and letting it go stale.
+  const [worldTimeOverride, setWorldTimeOverride] = useState<
+    string | null | undefined
+  >(undefined);
   const [timeOverride, setTimeOverride] = useState<string | null>(null);
-  const [context, setContext] = useState(work.context);
+  const [contextOverrides, setContextOverrides] = useState<
+    Record<string, ContextOverride>
+  >({});
+  const [contextAdditions, setContextAdditions] = useState<ContextAddition[]>(
+    [],
+  );
   const [candidateId, setCandidateId] = useState("v1");
   const [historyOpen, setHistoryOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -363,7 +417,13 @@ function SessionState({
     Record<string, string | null>
   >({});
   const [planFocusId, setPlanFocusId] = useState<string | null>(null);
-  const [timeNodeId, setTimeNodeId] = useState<string | null>("t3");
+  // The timeline page's own viewing time. Which row is selected *is* that
+  // viewing time — a page holding both would be showing two moments at once —
+  // so it carries the same three states as the world page: `undefined` follows
+  // 此刻, `null` is nothing selected, a string is the row the author chose.
+  const [timelineNodeOverride, setTimelineNodeOverride] = useState<
+    string | null | undefined
+  >(undefined);
   const draftsRef = useRef<Record<string, string>>({});
   /**
    * Beats arrive already placed. The backend stores paragraph-aligned ranges
@@ -436,6 +496,22 @@ function SessionState({
       ).id,
     [planWork, chapterId, beatId, timeOverride],
   );
+
+  const worldTimeId =
+    worldTimeOverride === undefined ? nowTimeId : worldTimeOverride;
+  /**
+   * Dialing the rail back onto 此刻 drops the override rather than pinning that
+   * id: otherwise the world page would silently fall behind the next time the
+   * caret moves, while the top bar still claimed it was in step.
+   */
+  const setWorldTimeId = (id: string | null) =>
+    setWorldTimeOverride(id === nowTimeId ? undefined : id);
+
+  const timeNodeId =
+    timelineNodeOverride === undefined ? nowTimeId : timelineNodeOverride;
+  /** Selecting 此刻's own row resumes following it, for the same reason. */
+  const setTimeNodeId = (id: string | null) =>
+    setTimelineNodeOverride(id === nowTimeId ? undefined : id);
 
   const setPlanNodes = (next: PlanNode[]) => {
     nodesRef.current = next;
@@ -613,32 +689,10 @@ function SessionState({
     );
   };
 
-  /**
-   * Creates a moment immediately after another, wherever that one sits in the
-   * tree. Lets every time selector offer 「＋ 新建时间点」 without sending the
-   * author to the timeline page and back.
-   */
-  const insertTimeNodeAfter = (afterId: string | null) => {
-    const anchor = afterId
-      ? timeNodesRef.current.find((node) => node.id === afterId)
-      : undefined;
-    return insertTimeNode(
-      "point",
-      anchor?.parentId ?? null,
-      anchor ? anchor.position + 1 : timeNodesRef.current.filter((node) => node.parentId === null).length,
-    );
-  };
-
   const dissolveFolder = (id: string) => {
     setTimeNodes(dissolveTimeFolder(timeNodesRef.current, id));
   };
 
-  /**
-   * Deleting a moment also clears what pointed at it. Snapshots keyed on it are
-   * left alone on purpose: the key can never be looked up again, `project()`
-   * skips unresolvable keys, and setting cards are not editable yet — they get
-   * cleaned when they become so.
-   */
   const setConcepts = (next: Concept[]) => {
     conceptsRef.current = next;
     setConceptsState(next);
@@ -769,6 +823,20 @@ function SessionState({
     patch: Partial<Pick<Tensed, "existsFrom" | "existsUntil">>,
   ) => patchCard(kind, id, (card) => ({ ...card, ...patch }));
 
+  /**
+   * Deleting a moment takes the whole subtree under it, and clears every
+   * reference that named one of the moments in it: the snapshots cards keyed
+   * on them, the 登场时间 / 退场时间 ends that pointed at them, and the
+   * `timePointId` on plan nodes, on their text refs, and on chapters.
+   *
+   * A card's 初始 description survives all of this. It belongs to no moment,
+   * which is the whole reason it is the fallback `versionAt()` lands on.
+   *
+   * Cleared rather than left dangling: these cards are editable, so a snapshot
+   * under a key nothing can resolve would be a version the author can neither
+   * see, open, nor delete — and one that would come back to life if the id
+   * were ever handed out again.
+   */
   const deleteTimeNode = (id: string) => {
     const doomed = timeSubtreeIds(timeNodesRef.current, id);
     setTimeNodes(removeTimeSubtree(timeNodesRef.current, id));
@@ -797,8 +865,6 @@ function SessionState({
       });
       return next;
     });
-    // Versions keyed on a deleted moment go with it, and so does an existence
-    // range that pointed at one. 初始 is never touched.
     const forget = <T extends Tensed>(card: T): T => {
       const snapshots = Object.fromEntries(
         Object.entries(card.snapshots).filter(([at]) => !doomed.has(at)),
@@ -817,7 +883,12 @@ function SessionState({
     setConcepts(conceptsRef.current.map(forget));
     setRelations(relationsRef.current.map(forget));
     if (timeOverride && doomed.has(timeOverride)) setTimeOverride(null);
-    if (worldTimeId && doomed.has(worldTimeId)) setWorldTimeId(null);
+    // Back to following 此刻, not to 初始: the moment the author was reading at
+    // is gone, and 此刻 is the one answer that is still true.
+    if (worldTimeOverride && doomed.has(worldTimeOverride))
+      setWorldTimeOverride(undefined);
+    if (timelineNodeOverride && doomed.has(timelineNodeOverride))
+      setTimelineNodeOverride(undefined);
   };
 
   const value = useMemo<Session>(
@@ -839,7 +910,8 @@ function SessionState({
       materialId,
       worldTimeId,
       timeOverride,
-      context,
+      contextOverrides,
+      contextAdditions,
       candidateId,
       historyOpen,
       searchOpen,
@@ -872,12 +944,46 @@ function SessionState({
       setMaterialId,
       setWorldTimeId,
       setTimeOverride,
-      toggleContext: (id) =>
-        setContext((items) =>
-          items.map((item) =>
-            item.id === id ? { ...item, included: !item.included } : item,
-          ),
-        ),
+      setContextIncluded: (id, included) =>
+        setContextOverrides((held) => ({
+          ...held,
+          [id]: { ...held[id], included },
+        })),
+      setContextNote: (id, note) =>
+        setContextOverrides((held) => ({
+          ...held,
+          [id]: { ...held[id], note },
+        })),
+      setContextMoments: (id, moments) =>
+        setContextOverrides((held) => ({
+          ...held,
+          [id]: { ...held[id], moments },
+        })),
+      clearContextMoments: (id) =>
+        setContextOverrides((held) => {
+          const { moments: _dropped, ...rest } = held[id] ?? {};
+          return Object.keys(rest).length === 0
+            ? withoutKey(held, id)
+            : { ...held, [id]: rest };
+        }),
+      addContextEntry: (entry, seed) => {
+        setContextAdditions((held) =>
+          held.some((item) => item.id === entry.id) ? held : [...held, entry],
+        );
+        if (seed !== undefined)
+          setContextOverrides((held) => ({
+            ...held,
+            [entry.id]: { ...held[entry.id], ...seed },
+          }));
+      },
+      removeContextEntry: (id) => {
+        setContextAdditions((held) => held.filter((item) => item.id !== id));
+        setContextOverrides((held) => withoutKey(held, id));
+      },
+      resetContext: () => {
+        setContextOverrides({});
+        setContextAdditions([]);
+      },
       setCandidateId,
       setHistoryOpen,
       setSearchOpen,
@@ -895,7 +1001,6 @@ function SessionState({
       insertTimeNode,
       updateTimeNode,
       relocateTimeNode,
-      insertTimeNodeAfter,
       dissolveFolder,
       deleteTimeNode,
       insertConcept,
@@ -1060,7 +1165,8 @@ function SessionState({
       materialId,
       worldTimeId,
       timeOverride,
-      context,
+      contextOverrides,
+      contextAdditions,
       candidateId,
       historyOpen,
       searchOpen,
@@ -1109,4 +1215,192 @@ export function useChapter() {
     derived,
     time,
   };
+}
+
+// ---------------------------------------------------------------------------
+// The 上下文清单, with the author's edits laid over it
+// ---------------------------------------------------------------------------
+
+/**
+ * The default list plus the author's sparse edits — never a stored list.
+ *
+ * `buildContextList` is re-run from the caret and 此刻 on every render; this
+ * merges in only the entries the author actually touched, by id. That is what
+ * makes 「作者往后写，某张卡自己亮起来」 true: an entry nobody edited has no
+ * override to hold it still, so it simply comes and goes with the position. A
+ * stored snapshot would freeze the whole list into the world it was taken from.
+ *
+ * Hand-added entries are pinned and go last, after the automatic ones, because
+ * the automatic half moves under the author's feet and the half he chose must
+ * not. An id that is both added by hand and turned up automatically is listed
+ * once, as the pinned one: he asked for it to stay.
+ */
+export function applyContextOverrides(
+  base: ContextList,
+  work: Work,
+  nowId: string | null,
+  overrides: Record<string, ContextOverride>,
+  additions: readonly ContextAddition[],
+): ContextList {
+  const pinned = new Set(additions.map((entry) => entry.id));
+
+  const sections = base.sections.map((section) => {
+    const fromBase = new Set(section.entries.map((entry) => entry.id));
+    const automatic = section.entries
+      .filter((entry) => !pinned.has(entry.id))
+      .map((entry) => overlay(work, nowId, entry, overrides[entry.id]));
+    const manual = additions
+      .filter((entry) => entry.section === section.id)
+      .flatMap((entry) => {
+        const built = manualEntry(work, nowId, entry, overrides[entry.id]);
+        return built === null ? [] : [built];
+      });
+
+    const entries = [...automatic, ...manual];
+    return {
+      ...section,
+      entries,
+      hint: hintFor(section, entries),
+      more: Math.max(
+        0,
+        section.more - manual.filter((entry) => !fromBase.has(entry.id)).length,
+      ),
+    };
+  });
+
+  return { ...base, sections };
+}
+
+/**
+ * One automatic entry, as the author left it.
+ *
+ * A changed version choice goes back through `buildCardEntry` rather than being
+ * patched here: 「先前（X）…… 此刻（Y）……」 is written in exactly one place, and
+ * a second copy of that wording is the very problem this task exists to fix.
+ */
+function overlay(
+  work: Work,
+  nowId: string | null,
+  entry: ContextEntry,
+  override: ContextOverride | undefined,
+): ContextEntry {
+  if (override === undefined) return entry;
+  const included = override.included ?? entry.included;
+  const note = override.note ?? entry.note;
+  if (override.moments === undefined || entry.detail.kind !== "card")
+    return { ...entry, included, note };
+
+  return (
+    buildCardEntry(work, entry.detail.cardId, override.moments, nowId, {
+      included,
+      note,
+      pinned: entry.pinned,
+      reason: entry.reason,
+    }) ?? { ...entry, included, note }
+  );
+}
+
+/**
+ * An entry the author added by hand, rebuilt from the model.
+ *
+ * Only the id was stored, so the entry follows later edits to the chapter, node
+ * or card it points at — the same property the automatic half has.
+ */
+function manualEntry(
+  work: Work,
+  nowId: string | null,
+  addition: ContextAddition,
+  override: ContextOverride | undefined,
+): ContextEntry | null {
+  const target = addition.id.slice(addition.id.indexOf(":") + 1);
+  const included = override?.included ?? true;
+  const note = override?.note ?? "";
+  const common = {
+    section: addition.section,
+    available: true,
+    pinned: true,
+    included,
+    note,
+    reason: "手动加入",
+  } as const;
+
+  switch (addition.section) {
+    case "setting": {
+      const found = tensedCardById(work, target);
+      if (found === undefined) return null;
+      return buildCardEntry(work, target, override?.moments ?? [], nowId, {
+        included,
+        note,
+        pinned: true,
+        reason: defaultMoments(work, found.card, nowId).changingNow
+          ? "此刻正在改变"
+          : "手动加入",
+      });
+    }
+    case "plan": {
+      const node = nodeById(work, target);
+      if (node === undefined) return null;
+      const label = `${planNodeNumberLabel(work, node.id)} ${node.title}`.trim();
+      return {
+        ...common,
+        id: addition.id,
+        title: label,
+        sendTitle: label,
+        badge: "",
+        detail: { kind: "plan", nodeId: node.id, body: node.body },
+      };
+    }
+    case "text": {
+      const chapter = work.chapters.find((item) => item.id === target);
+      if (chapter === undefined) return null;
+      const words =
+        chapter.wordCount > 0 ? chapter.wordCount : chapter.text.length;
+      return {
+        ...common,
+        id: addition.id,
+        title: chapter.title,
+        sendTitle: chapter.title,
+        badge: `${words} 字`,
+        detail: {
+          kind: "chapter",
+          chapterId: chapter.id,
+          words,
+          text: chapter.text,
+          current: false,
+          beatTitle: null,
+        },
+      };
+    }
+    case "material": {
+      const material = work.materials.find((item) => item.id === target);
+      if (material === undefined) return null;
+      return {
+        ...common,
+        id: addition.id,
+        title: material.title,
+        sendTitle: material.title,
+        badge: "",
+        detail: {
+          kind: "material",
+          materialId: material.id,
+          useWhen: material.useWhen,
+          body: material.body,
+        },
+      };
+    }
+  }
+}
+
+/** The count beside a heading, recomputed — unticking a chapter must move it. */
+function hintFor(section: ContextSection, entries: ContextEntry[]): string {
+  if (section.id === "selection") return "";
+  if (section.id !== "text") return `${entries.length} 项`;
+  const words = entries.reduce(
+    (sum, entry) =>
+      entry.included && entry.available && entry.detail.kind === "chapter"
+        ? sum + entry.detail.words
+        : sum,
+    0,
+  );
+  return `约 ${words} 字`;
 }

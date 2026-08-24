@@ -20,7 +20,9 @@ export function VersionDiff({
   card: Tensed;
   viewingId: string | null;
 }) {
-  const [open, setOpen] = useState(false);
+  // Open to begin with: a version only means something against the one it
+  // replaced, so hiding the comparison behind a click hides the point.
+  const [open, setOpen] = useState(true);
   if (viewingId === null) return null;
 
   const before = previousPointId(currentWork, viewingId);

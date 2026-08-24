@@ -12,6 +12,14 @@ function openWorld() {
   );
 }
 
+function openWrite() {
+  render(
+    <SessionProvider work={work}>
+      <VariantA />
+    </SessionProvider>,
+  );
+}
+
 const rail = () => screen.getByRole("group", { name: "版本轴" });
 const description = () => screen.getByLabelText("描述") as HTMLTextAreaElement;
 
@@ -20,6 +28,10 @@ const stops = () =>
   within(rail())
     .getAllByRole("button")
     .map((button) => button.getAttribute("aria-label") ?? "");
+
+/** Which moment the rail says it is showing, by name. */
+const viewing = () =>
+  screen.getByText(/^正在看/).textContent?.replace("正在看", "").trim();
 
 const view = (title: string | RegExp) =>
   fireEvent.click(
@@ -60,6 +72,15 @@ describe("world page: editing a concept", () => {
 });
 
 describe("world page: the version rail", () => {
+  it("leaves room above the ticks for the cursor's ring", () => {
+    openWorld();
+    // 游标的 ring / shadow 画在 border box 外面，滚动容器会把露出 padding box
+    // 的那部分切掉——上边被削平就是这么来的。jsdom 不排版，只能直接问内边距。
+    const scroller = rail().closest(".overflow-x-auto");
+    expect(scroller?.className).toContain("pt-2");
+    expect(scroller?.className).toContain("pb-2");
+  });
+
   it("marks the moments this card has its own words at", () => {
     openWorld();
     // 沈砚 只在「青绫抵司」改过一次。
@@ -123,6 +144,38 @@ describe("world page: writing at a moment", () => {
     expect(screen.getByText(/沿用 青绫抵司 版本/)).toBeInTheDocument();
   });
 
+  it("says inside the box where the words came from, and goes there", () => {
+    openWorld();
+    view("南市火后");
+
+    const jump = screen.getByRole("button", { name: /跳转到当前版本起始位置/ });
+    expect(jump).toHaveTextContent("青绫抵司");
+    // 导航，不是编辑：框还是只读的，框下面那对「沿用 / 更新当前版本」照旧在。
+    expect(description()).toHaveAttribute("readonly");
+    expect(screen.getByRole("button", { name: "更新当前版本" })).toBeInTheDocument();
+
+    fireEvent.click(jump);
+    expect(viewing()).toBe("青绫抵司");
+    expect(description()).not.toHaveAttribute("readonly");
+  });
+
+  it("names 初始 when the words in force are the card's own opening ones", () => {
+    openWorld();
+    view("入司夜");
+
+    // 沈砚 在入司夜之前没改过，这时候读到的就是初始那一版。
+    fireEvent.click(screen.getByRole("button", { name: /跳转到当前版本起始位置/ }));
+    expect(viewing()).toBe("初始");
+  });
+
+  it("has nothing to jump to where the card has words of its own", () => {
+    openWorld();
+    // 青绫抵司 这一刻有自己的版本,「从哪儿来」这个问题不成立。
+    expect(
+      screen.queryByRole("button", { name: /跳转到当前版本起始位置/ }),
+    ).toBeNull();
+  });
+
   it("forks a new version only when asked", () => {
     openWorld();
     view("南市火后");
@@ -155,6 +208,17 @@ describe("world page: existence range", () => {
     expect(screen.getByLabelText("退场时间")).toHaveTextContent("结束");
   });
 
+  it("shares the title's line instead of taking one of its own", () => {
+    openWorld();
+    // jsdom 不排版，所以只能问结构：两者在同一个横排里，区间占半幅。
+    const row = screen.getByLabelText("登场时间").closest(".items-end");
+    expect(row).toContainElement(screen.getByLabelText("设定标题"));
+    expect(row?.className).toContain("flex");
+
+    const range = screen.getByLabelText("登场时间").closest(".rounded-xl");
+    expect(range?.className).toContain("w-1/2");
+  });
+
   it("offers 结束 rather than 初始 when picking the exit", () => {
     openWorld();
     fireEvent.click(screen.getByLabelText("退场时间"));
@@ -182,11 +246,108 @@ describe("world page: existence range", () => {
   });
 });
 
-describe("world page: deleting a concept", () => {
-  it("says how many relations go with it", () => {
+describe("world page: dragging the cursor along the rail", () => {
+  /** 和 VersionRail 里的 TICK_W 一致：刻度定宽，上面的文件夹横条要对齐。 */
+  const TICK_W = 84;
+  const middleOf = (index: number) => index * TICK_W + TICK_W / 2;
+
+  /** jsdom 不排版，得先告诉这条轴它自己在哪儿。 */
+  const measureRail = () => {
+    vi.spyOn(rail(), "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      right: TICK_W * stops().length,
+      bottom: 0,
+      width: TICK_W * stops().length,
+      height: 0,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+  };
+
+  const cursorIndex = () =>
+    within(rail())
+      .getAllByRole("button")
+      .findIndex((tick) => tick.className.includes("cursor-grab"));
+
+  const drag = (to: number, { release = true } = {}) => {
+    measureRail();
+    const from = middleOf(cursorIndex());
+    fireEvent.pointerDown(rail(), { pointerId: 1, button: 0, clientX: from });
+    fireEvent.pointerMove(rail(), { pointerId: 1, clientX: middleOf(to) });
+    if (release) fireEvent.pointerUp(rail(), { pointerId: 1, clientX: middleOf(to) });
+  };
+
+  it("follows the pointer while dragging and lands on the tick it is let go over", () => {
+    openWorld();
+    // 刻度顺序：初始 · 入司之前(收起) · 入司夜 · 名册被点 · 青绫抵司 · 南市火后 · 结案前夜
+    expect(viewing()).toBe("青绫抵司");
+
+    drag(3, { release: false });
+    // 跟手：还没松开，描述框就已经是那一刻的了。
+    expect(viewing()).toBe("名册被点");
+
+    fireEvent.pointerUp(rail(), { pointerId: 1, clientX: middleOf(6) });
+    expect(viewing()).toBe("结案前夜");
+  });
+
+  it("drops into the stretch a folded tick stands for, not onto the folder", () => {
+    openWorld();
+    expect(stops()).toContain("展开 入司之前");
+
+    drag(1);
+
+    // 落在这一段里的第一刻，并且那一段展开了——不是停在一个装成时刻的文件夹上。
+    expect(viewing()).toBe("三年前");
+    expect(stops()).toContain("查看 三年前");
+  });
+
+  it("does not also take the drag as a click on where it started", () => {
+    openWorld();
+    const startedOn = within(rail()).getByRole("button", {
+      name: /^查看 青绫抵司/,
+    });
+    drag(6);
+
+    // 有些浏览器会把 drag 之后那一下 click 派回起点，回到起点就白拖了。
+    fireEvent.click(startedOn);
+    expect(viewing()).toBe("结案前夜");
+  });
+
+  it("leaves a press that goes nowhere as an ordinary click", () => {
+    openWorld();
+    measureRail();
+    const here = middleOf(cursorIndex());
+    fireEvent.pointerDown(rail(), { pointerId: 1, button: 0, clientX: here });
+    fireEvent.pointerUp(rail(), { pointerId: 1, clientX: here + 1 });
+
+    // 手抖一像素不该算拖动，点开折叠段这类事情得照旧。
+    fireEvent.click(within(rail()).getByRole("button", { name: "展开 入司之前" }));
+    expect(stops()).toContain("查看 三年前");
+    expect(viewing()).toBe("青绫抵司");
+  });
+});
+
+describe("world page: deleting the open card", () => {
+  const removeOpen = () =>
+    fireEvent.click(screen.getByRole("button", { name: "删除条目" }));
+
+  it("sits next to 新建设定 rather than in the card's heading", () => {
+    openWorld();
+    const remove = screen.getByRole("button", { name: "删除条目" });
+    const add = screen.getByRole("button", { name: "＋ 新建设定" });
+
+    // 加和减是同一张清单上的一对,放在一起。
+    expect(remove.parentElement).toBe(add.parentElement);
+    // 抬头里那个走了,不然两处都能删同一张卡。
+    expect(screen.queryByRole("button", { name: "删除" })).toBeNull();
+  });
+
+  it("says how many relations go with a concept", () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     openWorld();
-    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    removeOpen();
 
     // 沈砚 参与两条关系，作者有权在按下去之前知道。
     expect(confirm.mock.calls[0][0]).toContain("2 条关系");
@@ -197,9 +358,81 @@ describe("world page: deleting a concept", () => {
   it("takes the relations with it once confirmed", () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     openWorld();
-    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    removeOpen();
 
     expect(screen.getByLabelText("设定标题")).not.toHaveValue("沈砚");
+    confirm.mockRestore();
+  });
+
+  it("deletes the relation instead when a relation is what is open", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    openWorld();
+    fireEvent.click(screen.getByRole("button", { name: /打开关系 怀疑 程录事/ }));
+    removeOpen();
+
+    // 关系没有连带失效的东西,不该借用概念那句话。
+    expect(confirm.mock.calls[0][0]).not.toContain("条关系");
+    // 删掉之后落回概念卡,沈砚 还在。
+    expect(screen.getByLabelText("设定标题")).toHaveValue("沈砚");
+    expect(
+      screen.queryByRole("button", { name: /打开关系 怀疑 程录事/ }),
+    ).toBeNull();
+    confirm.mockRestore();
+  });
+});
+
+describe("world page: deleting from the list", () => {
+  const aside = () => within(document.querySelector("aside")!);
+  const removeFromList = (label: string) =>
+    fireEvent.click(aside().getByRole("button", { name: `删除 ${label}` }));
+  const listed = (label: string) => aside().queryByText(label) !== null;
+  const openView = (label: string) =>
+    fireEvent.click(screen.getByRole("button", { name: label }));
+
+  it("says how many relations a concept takes with it, as the card does", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    openWorld();
+    removeFromList("沈砚");
+
+    // 与卡内那个删除同一个口径——两处说的是同一件事，不该只有一处说得出代价。
+    expect(confirm.mock.calls[0][0]).toContain("2 条关系");
+    // 没点确认,列表原封不动。
+    expect(listed("沈砚")).toBe(true);
+    confirm.mockRestore();
+  });
+
+  it("deletes the concept once confirmed", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    openWorld();
+    removeFromList("程录事");
+
+    expect(listed("程录事")).toBe(false);
+    confirm.mockRestore();
+  });
+
+  it("does not talk about relations when what goes is a relation", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    openWorld();
+    openView("关系");
+    removeFromList("沈砚 →隶属→ 巡夜司");
+
+    // 一条关系走了就是走了,没有别的东西跟着它一起失效。
+    expect(confirm.mock.calls[0][0]).not.toContain("条关系");
+    expect(listed("沈砚 →隶属→ 巡夜司")).toBe(false);
+    confirm.mockRestore();
+  });
+
+  it("deletes from the 此刻 list too, either kind", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    openWorld();
+    openView("此刻");
+    // 这一档把概念与关系混在一起分组列出,两种都要能删,口径各按各的。
+    removeFromList("沈砚 →怀疑→ 程录事");
+    expect(confirm.mock.calls[0][0]).not.toContain("条关系");
+
+    removeFromList("巡夜司");
+    expect(confirm.mock.calls[1][0]).toContain("1 条关系");
+    expect(listed("巡夜司")).toBe(false);
     confirm.mockRestore();
   });
 });
@@ -273,15 +506,18 @@ describe("world page: the 此刻 view", () => {
     fireEvent.click(screen.getByRole("button", { name: "此刻" }));
   };
 
+  // 分组标题只在左栏。同样这三个词也是打开那张卡的投影结果，右边那份不算。
+  const list = () => within(document.querySelector("aside")!);
+
   const groupCount = (label: string) => {
-    const heading = screen.getByText(label).parentElement!;
+    const heading = list().getByText(label).parentElement!;
     return heading.textContent?.replace(label, "").trim();
   };
 
   it("splits everything into 成立 / 尚未出现 / 已不成立", () => {
     openNow();
     ["成立", "尚未出现", "已不成立"].forEach((label) =>
-      expect(screen.getByText(label)).toBeInTheDocument(),
+      expect(list().getByText(label)).toBeInTheDocument(),
     );
   });
 
@@ -326,8 +562,64 @@ describe("world page: stepping between versions", () => {
     expect(screen.getByLabelText("当前时刻")).not.toBeDisabled();
 
     fireEvent.click(screen.getByLabelText("当前时刻"));
-    // 光标在第三章,推出来的此刻是青绫抵司。
+    // 光标在第三章,推出来的此刻是青绫抵司。名字要断言到——只查按钮变灰的话,
+    // 这条在此刻还没接上、一路回到「初始」的年代也照样通过。
+    expect(viewing()).toBe("青绫抵司");
+    expect(description()).toHaveValue(
+      "巡夜司夜官。已认出青绫纸来自北衙内库，仍未拆信。开始考虑是否越界。",
+    );
     expect(screen.getByLabelText("当前时刻")).toBeDisabled();
+  });
+});
+
+describe("此刻: one clock, and each page's own viewing time", () => {
+  const nowStrip = () => screen.getByRole("group", { name: "此刻" });
+  const goTo = (surface: string) =>
+    fireEvent.click(screen.getByRole("button", { name: surface }));
+
+  it("names the moment the manuscript is at, read-only, in the top bar", () => {
+    openWorld();
+    // 光标在第三章,此刻是青绫抵司。顶栏说出来,世界观页默认就停在那里。
+    expect(nowStrip()).toHaveTextContent(/此刻\s*青绫抵司/);
+    expect(viewing()).toBe("青绫抵司");
+  });
+
+  it("starts the world page wherever the caret is, not at a fixed moment", () => {
+    openWrite();
+    // 光标挪到第二章,它钉在「名册被点」。
+    fireEvent.click(screen.getByText("名册"));
+    goTo("世界观");
+
+    expect(nowStrip()).toHaveTextContent(/此刻\s*名册被点/);
+    expect(viewing()).toBe("名册被点");
+  });
+
+  it("says so in the top bar once the world page is dialed away", () => {
+    openWorld();
+    view("结案前夜");
+
+    expect(nowStrip()).toHaveTextContent("世界观页正在查看「结案前夜」");
+    // 拨动的是查看时间,此刻本身没有跟着走——它没有反向写入的口子。
+    expect(nowStrip()).toHaveTextContent(/此刻\s*青绫抵司/);
+
+    fireEvent.click(screen.getByLabelText("世界观页回到当前时刻"));
+    expect(viewing()).toBe("青绫抵司");
+    expect(screen.queryByLabelText("世界观页回到当前时刻")).toBeNull();
+  });
+
+  it("leaves the write page where the caret put it", () => {
+    openWorld();
+    view("结案前夜");
+    goTo("创作");
+
+    // 这条是「此刻只读 + 每页各有查看时间」的全部保护:世界观页拨到哪儿,
+    // 创作页要参考的仍然是光标推出来的那一刻。
+    expect(screen.getByLabelText("当前故事时间：青绫抵司")).toBeInTheDocument();
+    expect(screen.queryByText("结案前夜")).toBeNull();
+
+    // 而世界观页自己拨到的那一刻也没被顺手抹掉。
+    goTo("世界观");
+    expect(viewing()).toBe("结案前夜");
   });
 });
 
@@ -347,11 +639,30 @@ describe("world page: sorting the list", () => {
     expect(at("沈砚")).toBeLessThan(at("程录事"));
   });
 
+  it("puts the cards under the type heading, indented", () => {
+    openWorld();
+    fireEvent.click(screen.getByRole("button", { name: "按分类" }));
+
+    // 只有这一档在条目上面有一行分类标题,条目得看得出来是它下面的。
+    const group = screen.getByRole("group", { name: "人物 条目" });
+    expect(within(group).getByText("沈砚")).toBeInTheDocument();
+    expect(group.className).toMatch(/\bpl-\d/);
+  });
+
+  it("leaves the other views flush, having no heading to sit under", () => {
+    openWorld();
+    // 概念这一档是平的一列,内缩会缩得没有道理。
+    expect(screen.queryByRole("group", { name: /条目$/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "按登场时间" }));
+    expect(screen.queryByRole("group", { name: /条目$/ })).toBeNull();
+  });
+
   it("offers 按分类 only where a type exists to group by", () => {
     openWorld();
     expect(screen.getByRole("button", { name: "按分类" })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "按关系" }));
+    fireEvent.click(screen.getByRole("button", { name: "关系" }));
     expect(screen.queryByRole("button", { name: "按分类" })).toBeNull();
     expect(screen.getByRole("button", { name: "按登场时间" })).toBeInTheDocument();
   });

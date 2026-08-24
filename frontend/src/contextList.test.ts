@@ -1,0 +1,457 @@
+import { describe, expect, it, vi } from "vitest";
+import { work } from "./fixture";
+import {
+  buildCardEntry,
+  buildContextList,
+  contextSections,
+  renderContextList,
+  type ContextEntry,
+  type ContextList,
+} from "./contextList";
+import type { Work } from "./types";
+
+const AT_C8 = { chapterId: "c8", beatId: null };
+const AT_C3_B5 = { chapterId: "c3", beatId: "b5" };
+const AT_C1 = { chapterId: "c1", beatId: null };
+
+function sectionOf(list: ContextList, id: string) {
+  return list.sections.find((section) => section.id === id)!;
+}
+
+function idsOf(list: ContextList, id: string): string[] {
+  return sectionOf(list, id).entries.map((entry) => entry.id);
+}
+
+/** Every entry in the list, in send order. */
+function allEntries(list: ContextList): ContextEntry[] {
+  return list.sections.flatMap((section) => section.entries);
+}
+
+describe("buildContextList · 五个区", () => {
+  it("gives the five sections in the order they are sent", () => {
+    const list = buildContextList(work, { at: AT_C8 }, "t5");
+    expect(list.sections.map((section) => section.id)).toEqual([
+      "selection",
+      "plan",
+      "text",
+      "setting",
+      "material",
+    ]);
+    expect(list.sections.map((section) => section.title)).toEqual(
+      contextSections.map((section) => section.title),
+    );
+  });
+
+  it("names 此刻 and the position it was built for", () => {
+    const list = buildContextList(work, { at: AT_C8 }, "t5");
+    expect(list.now).toEqual({ id: "t5", title: "结案前夜" });
+    expect(list.focus).toEqual(AT_C8);
+  });
+
+  it("gives every entry a stable id, which is what overrides hang on", () => {
+    const once = allEntries(buildContextList(work, { at: AT_C3_B5 }, "t3"));
+    const again = allEntries(buildContextList(work, { at: AT_C3_B5 }, "t3"));
+    const ids = once.map((entry) => entry.id);
+    expect(ids).toEqual(again.map((entry) => entry.id));
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.every((id) => id.length > 0)).toBe(true);
+  });
+});
+
+describe("② 计划", () => {
+  it("sends the current plan node and its whole ancestor chain, root first", () => {
+    // Dropping n8's span over 第三章–第四章 leaves 第四章 to resolve through the
+    // inherited tier, which lands on n4 — a node with a parent.
+    const chained: Work = {
+      ...work,
+      nodes: work.nodes.map((node) =>
+        node.id === "n8"
+          ? {
+              ...node,
+              textRefs: node.textRefs.filter((ref) => ref.id !== "ref-n8-3"),
+            }
+          : node,
+      ),
+    };
+    const list = buildContextList(chained, { at: { chapterId: "c4", beatId: null } }, "t4");
+    expect(idsOf(list, "plan").slice(0, 2)).toEqual(["plan:n3", "plan:n4"]);
+    expect(sectionOf(list, "plan").entries[1].reason).toBe("当前计划节点");
+    expect(sectionOf(list, "plan").entries[0].reason).toBe("上级安排");
+  });
+
+  it("sends titles and descriptions, never the manuscript behind textRefs", () => {
+    const list = buildContextList(work, { at: AT_C3_B5 }, "t3");
+    const plan = sectionOf(list, "plan").entries.filter(
+      (entry) => entry.detail.kind === "plan",
+    );
+    expect(plan).toHaveLength(1);
+    expect(plan[0].detail).toMatchObject({
+      kind: "plan",
+      nodeId: "n5",
+      body: "三年前他不该摸到那批青绫纸。",
+    });
+    // 别处的正文属于③，那里有字数与开关。
+    expect(
+      sectionOf(list, "plan").entries.some((entry) => entry.detail.kind === "chapter"),
+    ).toBe(false);
+  });
+
+  it("leaves 卷纲 and 章纲 as placeholders that are never sent", () => {
+    const list = buildContextList(work, { at: AT_C8 }, "t5");
+    const outline = sectionOf(list, "plan").entries.filter(
+      (entry) => entry.detail.kind === "outline",
+    );
+    expect(outline.map((entry) => entry.id)).toEqual([
+      "plan:outline:volume",
+      "plan:outline:chapter",
+    ]);
+    expect(outline.every((entry) => !entry.available)).toBe(true);
+    expect(renderContextList(list)).not.toContain("章纲");
+  });
+});
+
+describe("③ 关联正文", () => {
+  it("always sends the current chapter, with its word count", () => {
+    const list = buildContextList(work, { at: AT_C3_B5 }, "t3");
+    const first = sectionOf(list, "text").entries[0];
+    expect(first.id).toBe("text:c3");
+    expect(first.included).toBe(true);
+    expect(first.badge).toBe("303 字");
+    expect(first.detail).toMatchObject({ kind: "chapter", current: true, words: 303 });
+  });
+
+  it("marks which 节拍 the selection fell in", () => {
+    const list = buildContextList(work, { at: AT_C3_B5 }, "t3");
+    expect(sectionOf(list, "text").entries[0].detail).toMatchObject({
+      beatTitle: "未拆的信",
+    });
+    expect(renderContextList(list)).toContain(
+      "第三章 青绫纸（当前章，选区在「未拆的信」）",
+    );
+  });
+
+  it("fills backwards a chapter at a time and stops at the budget", () => {
+    // 第三章 303 字 fits under 310; 第二章 would take it to 316, which does not.
+    // The budget is spelled out here because a chapter's word count is derived
+    // from its text — the backend computes it and never stores it — and the
+    // sample book's text is far shorter than the book it stands for.
+    const list = buildContextList(work, { at: AT_C3_B5 }, "t3", {
+      wordBudget: 310,
+    });
+    const text = sectionOf(list, "text");
+    expect(text.entries.map((entry) => entry.id)).toEqual(["text:c3", "text:c2"]);
+    expect(text.entries[1].included).toBe(false);
+    expect(text.entries[1].reason).toBe("超出字数预算");
+    expect(text.hint).toBe("约 303 字");
+    expect(text.more).toBe(1);
+  });
+
+  it("takes more chapters when the budget is raised", () => {
+    const list = buildContextList(work, { at: AT_C3_B5 }, "t3", { wordBudget: 9000 });
+    const text = sectionOf(list, "text");
+    expect(text.entries.filter((entry) => entry.included).map((entry) => entry.id))
+      .toEqual(["text:c3", "text:c2", "text:c1"]);
+    expect(text.hint).toBe("约 330 字");
+  });
+
+  it("gives each chapter its own entry so one can be dropped alone", () => {
+    const list = buildContextList(work, { at: AT_C3_B5 }, "t3", { wordBudget: 9000 });
+    sectionOf(list, "text").entries.forEach((entry) => {
+      expect(entry.detail.kind).toBe("chapter");
+      expect(entry.id.startsWith("text:")).toBe(true);
+    });
+  });
+});
+
+describe("④ 关联设定与关系", () => {
+  it("brings out the cards that hold at 此刻, each at the version in force", () => {
+    const list = buildContextList(work, { at: AT_C8 }, "t5");
+    const shen = sectionOf(list, "setting").entries.find(
+      (entry) => entry.id === "card:k1",
+    )!;
+    expect(shen.badge).toBe("◷ 青绫抵司");
+    expect(shen.detail).toMatchObject({
+      kind: "card",
+      standing: "active",
+      versions: [{ asOf: "t3", order: "", name: "" }],
+    });
+  });
+
+  it("never brings out a card that does not hold at 此刻", () => {
+    // 程录事 and the 怀疑 relation both start at 青绫抵司.
+    const list = buildContextList(work, { at: AT_C1 }, "t1", { cap: 20 });
+    const ids = idsOf(list, "setting");
+    expect(ids).not.toContain("card:k5");
+    expect(ids).not.toContain("card:rel1");
+    expect(ids).toContain("card:k1");
+  });
+
+  it("brings out a card that has a snapshot exactly at 此刻, whatever it scored", () => {
+    const list = buildContextList(work, { at: AT_C1 }, "t3", { cap: 1 });
+    const setting = sectionOf(list, "setting");
+    expect(setting.entries).toHaveLength(3);
+    expect(setting.entries.slice(1).map((entry) => entry.id).sort()).toEqual([
+      "card:k3",
+      "card:rel1",
+    ]);
+    setting.entries.slice(1).forEach((entry) => {
+      expect(entry.reason).toBe("此刻正在改变");
+    });
+    expect(setting.more).toBe(4);
+  });
+
+  it("gives a card that is turning here the version before it as well", () => {
+    // Only the new version leaves the model able to state the new fact but not
+    // to write the *becoming* — which is the reason 此刻正在改变 is singled out.
+    const list = buildContextList(work, { at: AT_C1 }, "t3", { cap: 1 });
+    const relation = sectionOf(list, "setting").entries.find(
+      (entry) => entry.id === "card:rel1",
+    )!;
+    expect(relation.detail).toMatchObject({
+      kind: "card",
+      moments: [null, "t3"],
+      versions: [
+        { order: "先前", name: "初始" },
+        { order: "此刻", name: "青绫抵司" },
+      ],
+    });
+  });
+
+  it("caps the list and counts what is left over", () => {
+    const list = buildContextList(work, { at: AT_C8 }, "t5", { cap: 2 });
+    const setting = sectionOf(list, "setting");
+    // Two by relevance, plus the 怀疑 relation, which turns at 结案前夜.
+    expect(setting.entries).toHaveLength(3);
+    expect(setting.more).toBe(4);
+    expect(setting.hint).toBe("3 项");
+  });
+
+  it("carries relevance across a relation to the other end", () => {
+    const focus = { at: AT_C1, selection: "沈砚" };
+    const withRelation = buildContextList(work, focus, "t3", { cap: 3 });
+    expect(idsOf(withRelation, "setting")).toContain("card:k5");
+
+    const without: Work = {
+      ...work,
+      relations: work.relations.filter((relation) => relation.id !== "rel1"),
+    };
+    const alone = buildContextList(without, focus, "t3", { cap: 3 });
+    // Nothing in 第一章 mentions 程录事; only the 怀疑 relation connects them.
+    expect(idsOf(alone, "setting")).not.toContain("card:k5");
+  });
+});
+
+describe("⑤ 关联资料", () => {
+  it("has the same shape as the setting section", () => {
+    const list = buildContextList(work, { at: AT_C8 }, "t5");
+    const material = sectionOf(list, "material");
+    expect(material.entries.map((entry) => entry.id)).toEqual([
+      "material:m2",
+      "material:m1",
+    ]);
+    expect(material.entries.every((entry) => entry.included && entry.available)).toBe(true);
+    expect(material.more).toBe(0);
+  });
+
+  it("ranks a 资料 by 什么时候用, and counts the rest as 还有 N 条", () => {
+    const list = buildContextList(work, { at: AT_C8 }, "t5", { cap: 1 });
+    // 「辨伪」 is in 青绫与笺纸笔记's 什么时候用 and in the plan node's title.
+    expect(idsOf(list, "material")).toEqual(["material:m2"]);
+    expect(sectionOf(list, "material").more).toBe(1);
+  });
+});
+
+describe("送出文本", () => {
+  it("sends the sections in list order", () => {
+    const list = buildContextList(work, { at: AT_C8, selection: "他把那张纸举到灯下。" }, "t5");
+    const sent = renderContextList(list);
+    const order = ["【正在写的位置】", "这一段的安排", "【正文】", "【设定与关系】", "【资料】"];
+    const places = order.map((heading) => sent.indexOf(heading));
+    expect(places.every((place) => place >= 0)).toBe(true);
+    expect([...places].sort((a, b) => a - b)).toEqual(places);
+  });
+
+  it("does not name a time point for a card with one version", () => {
+    const list = buildContextList(work, { at: AT_C8 }, "t5");
+    const sent = renderContextList(list);
+    expect(sent).toContain(
+      "沈砚 —— 巡夜司夜官。已认出青绫纸来自北衙内库，仍未拆信。开始考虑是否越界。",
+    );
+    expect(sent).not.toContain("沈砚（青绫抵司）");
+  });
+
+  it("gives a multi-version card as 顺序词（时间点名）", () => {
+    const list = buildContextList(work, { at: AT_C8 }, "t5");
+    const sent = renderContextList(list);
+    expect(sent).toContain("沈砚对程录事（怀疑）");
+    expect(sent).toContain(
+      "  先前（青绫抵司）—— 沈砚由纸推出北衙内库，开始怀疑有人在名册上留了记号。",
+    );
+    expect(sent).toContain(
+      "  此刻（结案前夜）—— 两人已当面交过手，沈砚确定是他，但拿不出能呈堂的东西。",
+    );
+  });
+
+  it("marks plan nodes as arrangements that have not happened in the manuscript", () => {
+    const list = buildContextList(work, { at: AT_C8 }, "t5");
+    expect(renderContextList(list)).toContain(
+      "【这一段的安排 —— 是尚未写进正文的计划，不是已发生的正文】",
+    );
+  });
+
+  it("sends the author's own line with the item it belongs to", () => {
+    const list = buildContextList(work, { at: AT_C8 }, "t5");
+    const pinned = buildCardEntry(work, "k4", ["t5"], "t5", {
+      pinned: true,
+      note: "只提一句火光的方向，不要写出地名。",
+    })!;
+    sectionOf(list, "setting").entries.push(pinned);
+    expect(renderContextList(list)).toContain(
+      "  作者说明：只提一句火光的方向，不要写出地名。",
+    );
+  });
+
+  it("never writes a 「（截至：X）」 prefix", () => {
+    const positions = [
+      { at: AT_C8, now: "t5" as string | null },
+      { at: AT_C3_B5, now: "t3" as string | null },
+      { at: AT_C1, now: "t1" as string | null },
+      { at: AT_C1, now: null },
+    ];
+    positions.forEach(({ at, now }) => {
+      const sent = renderContextList(
+        buildContextList(work, { at, selection: "他把那张纸举到灯下。" }, now),
+      );
+      expect(sent).not.toContain("（截至：");
+      expect(sent).not.toContain("截至");
+    });
+  });
+
+  it("leaves out anything unticked or not yet supported", () => {
+    const list = buildContextList(work, { at: AT_C3_B5 }, "t3", {
+      wordBudget: 310,
+    });
+    const sent = renderContextList(list);
+    expect(sent).not.toContain("第二章 名册");
+    expect(sent).not.toContain("尚未支持");
+  });
+
+  it("keeps a card that has not appeared yet out of the standing facts", () => {
+    const list = buildContextList(work, { at: AT_C1 }, "t1", { cap: 20 });
+    const foreshadow = buildCardEntry(work, "k5", ["t3"], "t1", {
+      pinned: true,
+      note: "只让读者看见墨点，不要出现这个名字。",
+    })!;
+    expect(foreshadow.detail).toMatchObject({ standing: "not-yet" });
+    sectionOf(list, "setting").entries.push(foreshadow);
+
+    const sent = renderContextList(list);
+    const standing = sent.indexOf("【设定与关系】");
+    const notYet = sent.indexOf("【以下尚未在正文中发生");
+    expect(notYet).toBeGreaterThan(standing);
+    expect(sent.indexOf("程录事")).toBeGreaterThan(notYet);
+    expect(sent).toContain("将来（青绫抵司）—— 北衙录事。名册第三十七行的墨点出自他手。");
+  });
+
+  it("keeps a card that no longer holds out of them too", () => {
+    const closed: Work = {
+      ...work,
+      concepts: work.concepts.map((concept) =>
+        concept.id === "k2" ? { ...concept, existsUntil: "t1" } : concept,
+      ),
+    };
+    const list = buildContextList(closed, { at: AT_C8 }, "t5");
+    const gone = buildCardEntry(closed, "k2", ["t1"], "t5", { pinned: true })!;
+    expect(gone.detail).toMatchObject({ standing: "ended" });
+    sectionOf(list, "setting").entries.push(gone);
+
+    const sent = renderContextList(list);
+    expect(sent).toContain("【以下已经不再成立");
+    expect(sent.indexOf("【以下已经不再成立")).toBeGreaterThan(
+      sent.indexOf("【设定与关系】"),
+    );
+  });
+});
+
+describe("buildCardEntry · 顺序词", () => {
+  it("labels a lone version that is not 此刻 — that is the whole point of it", () => {
+    const entry = buildCardEntry(work, "k1", ["t5"], "t1")!;
+    expect(entry.detail).toMatchObject({
+      versions: [{ order: "将来", name: "结案前夜" }],
+    });
+  });
+
+  it("reads two earlier versions as 更早 then 稍后", () => {
+    const entry = buildCardEntry(work, "rel1", ["t1", "t3"], "t5")!;
+    expect(
+      entry.detail.kind === "card" && entry.detail.versions.map((v) => v.order),
+    ).toEqual(["更早", "稍后"]);
+  });
+
+  it("reads two later versions as 将来 then 更远", () => {
+    const entry = buildCardEntry(work, "rel1", ["t5", "t3"], "t1")!;
+    expect(
+      entry.detail.kind === "card" && entry.detail.versions.map((v) => v.order),
+    ).toEqual(["将来", "更远"]);
+  });
+
+  it("sorts the moments into story order however they arrive", () => {
+    const entry = buildCardEntry(work, "rel1", ["t5", null, "t3"], "t5")!;
+    expect(entry.detail).toMatchObject({
+      moments: [null, "t3", "t5"],
+      versions: [{ order: "更早" }, { order: "稍后" }, { order: "此刻" }],
+    });
+  });
+
+  it("labels the version 此刻 sits on, and shows which version is in force", () => {
+    // 沈砚 says nothing of his own at 结案前夜, so 此刻 carries 青绫抵司's words.
+    const entry = buildCardEntry(work, "k1", ["t3", "t5"], "t5")!;
+    expect(entry.badge).toBe("◷ 青绫抵司+青绫抵司");
+    expect(entry.detail).toMatchObject({
+      versions: [
+        { at: "t3", asOf: "t3", order: "先前" },
+        { at: "t5", asOf: "t3", order: "此刻" },
+      ],
+    });
+  });
+
+  it("gives back nothing for a card that is not there", () => {
+    expect(buildCardEntry(work, "no-such-card", ["t5"], "t5")).toBeNull();
+  });
+});
+
+describe("buildContextList · 纯函数", () => {
+  it("gives the same answer for the same input", () => {
+    const focus = { at: AT_C3_B5, selection: "这种纸只在北衙内库里有" };
+    expect(buildContextList(work, focus, "t3")).toEqual(
+      buildContextList(work, focus, "t3"),
+    );
+  });
+
+  it("does not read the clock or the dice", () => {
+    const now = vi.spyOn(Date, "now");
+    const random = vi.spyOn(Math, "random");
+    const list = buildContextList(work, { at: AT_C8 }, "t5");
+    renderContextList(list);
+    expect(now).not.toHaveBeenCalled();
+    expect(random).not.toHaveBeenCalled();
+    now.mockRestore();
+    random.mockRestore();
+  });
+
+  it("depends on the work's contents, not on which object it is", () => {
+    // model.ts memoises order tables on the Work identity. A structural copy
+    // has to come back with exactly the same list, or the cache is state.
+    const copy: Work = structuredClone(work);
+    const focus = { at: AT_C8, selection: "他把那张纸举到灯下。" };
+    expect(buildContextList(copy, focus, "t5")).toEqual(
+      buildContextList(work, focus, "t5"),
+    );
+  });
+
+  it("leaves the work untouched", () => {
+    const before = structuredClone(work);
+    renderContextList(buildContextList(work, { at: AT_C3_B5 }, "t3"));
+    expect(work).toEqual(before);
+  });
+});

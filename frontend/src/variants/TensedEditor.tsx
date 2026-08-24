@@ -70,38 +70,46 @@ export function TensedEditor({
         onView={onView}
       />
 
-      <div className="mt-7">{heading}</div>
+      {/* The name and the stretch it exists for read as one statement — 「沈砚，
+          自始至终」 — so they share a line. The row is built here rather than
+          asked of the caller: a concept heading and a relation heading differ,
+          and neither should have to know where the range goes. Bottom-aligned,
+          so the range sits beside the title itself rather than the tag above
+          it. */}
+      <div className="mt-7 flex items-end gap-6">
+        <div className="min-w-0 flex-1">{heading}</div>
 
-      {/* On stage before what it says: the range decides whether there is
-          anything to read at all. */}
-      <div className="mt-6 flex items-center justify-center gap-6 rounded-xl border border-[#e0d6c9] bg-[#faf7f1] px-5 py-3">
-        <span className="flex items-center gap-2.5">
-          <span className="text-[13px] text-[#a0958a]">登场时间</span>
-          <button
-            type="button"
-            aria-label="登场时间"
-            onClick={() =>
-              pickBoundary("existsFrom", "从哪一刻起登场", card.existsFrom, "initial")
-            }
-            className="rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[13px] text-[#504840] transition hover:border-[#c69745]"
-          >
-            {card.existsFrom ? timeTitle(currentWork, card.existsFrom) : "初始"}
-          </button>
-        </span>
-        <span className="text-[#c2b6a9]">→</span>
-        <span className="flex items-center gap-2.5">
-          <span className="text-[13px] text-[#a0958a]">退场时间</span>
-          <button
-            type="button"
-            aria-label="退场时间"
-            onClick={() =>
-              pickBoundary("existsUntil", "到哪一刻退场", card.existsUntil, "forever")
-            }
-            className="rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[13px] text-[#504840] transition hover:border-[#c69745]"
-          >
-            {card.existsUntil ? timeTitle(currentWork, card.existsUntil) : "结束"}
-          </button>
-        </span>
+        {/* On stage before what it says: the range decides whether there is
+            anything to read at all. */}
+        <div className="flex w-1/2 shrink-0 flex-wrap items-center justify-center gap-x-4 gap-y-2 rounded-xl border border-[#e0d6c9] bg-[#faf7f1] px-4 py-3">
+          <span className="flex items-center gap-2.5">
+            <span className="text-[13px] text-[#a0958a]">登场时间</span>
+            <button
+              type="button"
+              aria-label="登场时间"
+              onClick={() =>
+                pickBoundary("existsFrom", "从哪一刻起登场", card.existsFrom, "initial")
+              }
+              className="rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[13px] text-[#504840] transition hover:border-[#c69745]"
+            >
+              {card.existsFrom ? timeTitle(currentWork, card.existsFrom) : "初始"}
+            </button>
+          </span>
+          <span className="text-[#c2b6a9]">→</span>
+          <span className="flex items-center gap-2.5">
+            <span className="text-[13px] text-[#a0958a]">退场时间</span>
+            <button
+              type="button"
+              aria-label="退场时间"
+              onClick={() =>
+                pickBoundary("existsUntil", "到哪一刻退场", card.existsUntil, "forever")
+              }
+              className="rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[13px] text-[#504840] transition hover:border-[#c69745]"
+            >
+              {card.existsUntil ? timeTitle(currentWork, card.existsUntil) : "结束"}
+            </button>
+          </span>
+        </div>
       </div>
 
       {state !== "active" ? (
@@ -123,19 +131,40 @@ export function TensedEditor({
         </div>
       ) : (
         <>
-          <textarea
-            aria-label="描述"
-            readOnly={inherited}
-            value={inForce.text}
-            onChange={(event) =>
-              session.writeCardText(kind, id, viewingId, event.target.value)
-            }
-            className={`mt-4 h-56 w-full resize-none rounded-xl border p-5 font-serif text-[19px] leading-9 outline-none ${
-              inherited
-                ? "border-[#e8e1d9] bg-[#f7f4ef] text-[#7b736c]"
-                : "border-[#e4ddd5] bg-white text-[#3b3631] focus:border-[#c69745]"
-            }`}
-          />
+          <div className="relative mt-4">
+            {/* Words carried forward from an earlier moment: say where they were
+                written, inside the box that is showing them, and make it the way
+                there. This is navigation — 「去看这一版是从哪儿来的」 — and it is
+                deliberately not the 更新当前版本 button below the box, which is an
+                edit. Reading and forking are different intents and get different
+                controls. */}
+            {inherited && (
+              <button
+                type="button"
+                onClick={() => onView(inForce.asOf)}
+                className="absolute left-4 top-4 rounded-md border border-[#e0d6c9] bg-white/85 px-2 py-1 text-[12px] text-[#8b7f72] transition hover:border-[#c69745] hover:text-[#5a5149]"
+              >
+                跳转到当前版本起始位置{" "}
+                <span className="text-[#8b5716]">
+                  {timeTitle(currentWork, inForce.asOf)}
+                </span>
+              </button>
+            )}
+            <textarea
+              aria-label="描述"
+              readOnly={inherited}
+              value={inForce.text}
+              onChange={(event) =>
+                session.writeCardText(kind, id, viewingId, event.target.value)
+              }
+              className={`h-56 w-full resize-none rounded-xl border font-serif text-[19px] leading-9 outline-none ${
+                inherited
+                  ? // Room for the marker sitting over the corner of the box.
+                    "px-5 pb-5 pt-16 border-[#e8e1d9] bg-[#f7f4ef] text-[#7b736c]"
+                  : "p-5 border-[#e4ddd5] bg-white text-[#3b3631] focus:border-[#c69745]"
+              }`}
+            />
+          </div>
 
           {/* Viewing a moment this card has no words of its own at, the author
               is reading an inherited version. Letting them type here would fork
@@ -160,11 +189,14 @@ export function TensedEditor({
               <span>这是初始版本，早于全部时刻。</span>
             ) : (
               <>
-                <span className="font-medium text-[#8b5716]">更新</span>
+                {/* Same shape as the inherited row above: a plain word saying
+                    what this moment is, then the one thing you can do about it
+                    picked out in weight. */}
+                <span>更新</span>
                 <button
                   type="button"
                   onClick={() => session.clearCardVersion(kind, id, viewingId)}
-                  className="text-[#a66060] hover:underline"
+                  className="font-medium text-[#a66060] hover:underline"
                 >
                   删除当前版本
                 </button>

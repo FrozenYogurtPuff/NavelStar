@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { work } from "./fixture";
 import {
+  cardsAppearingAt,
+  cardsChangingAt,
+  cardsEndingAt,
   conceptText,
   currentStoryTime,
+  planNodeAtCaret,
   derivedTextRefs,
   derivedTimeRange,
   insertNodeAt,
@@ -10,6 +14,7 @@ import {
   narrativeIndex,
   nodeNumber,
   planNodesForChapter,
+  projectCard,
   relationFacing,
   relationLabel,
   relationsOf,
@@ -599,6 +604,56 @@ describe("project", () => {
   });
 });
 
+describe("projectCard", () => {
+  it("tells 找不到这张卡 apart from 此刻不成立", () => {
+    expect(projectCard(work, "no-such-card", "t5")).toEqual({
+      state: "missing",
+      id: "no-such-card",
+    });
+    expect(projectCard(work, "k5", "t1")).toMatchObject({
+      state: "not-yet",
+      id: "k5",
+      label: "程录事",
+      kind: "concept",
+    });
+  });
+
+  it("hands back the version in force, not the newest one", () => {
+    const concept = work.concepts.find((item) => item.id === "k1")!;
+    expect(projectCard(work, "k1", "t5")).toMatchObject({
+      state: "active",
+      text: concept.snapshots.t3,
+      asOf: "t3",
+    });
+  });
+
+  it("says nothing at all about a card that has not appeared", () => {
+    // The absence *is* the spoiler guard: 查设定「程录事」 in 第一章 must not
+    // come back with what he turns out to be.
+    const answer = projectCard(work, "k5", "t1");
+    expect(answer).not.toHaveProperty("text");
+  });
+
+  it("finds relations by id too, under the name the author reads", () => {
+    expect(projectCard(work, "rel1", "t5")).toMatchObject({
+      state: "active",
+      kind: "relation",
+      label: relationLabel(work, work.relations.find((r) => r.id === "rel1")!),
+      type: "怀疑",
+      asOf: "t5",
+    });
+  });
+
+  it("agrees with project() exactly, since it is project() plus a lookup", () => {
+    const concept = work.concepts.find((item) => item.id === "k3")!;
+    ["t1", "t3", "t5", null].forEach((at) => {
+      const direct = project(work, concept, at);
+      const byId = projectCard(work, "k3", at);
+      expect(byId).toMatchObject(direct);
+    });
+  });
+});
+
 describe("conceptText", () => {
   it("reads the 初始 description when no time point is selected", () => {
     const concept = work.concepts.find((item) => item.id === "k1")!;
@@ -1073,5 +1128,158 @@ describe("timePointUsage", () => {
       chapters: 0,
       snapshots: 0,
     });
+  });
+});
+
+// --- what happens to a card at a moment -------------------------------------
+
+describe("cards at a moment", () => {
+  const cards = (
+    parts: Partial<Pick<Work, "concepts" | "relations">>,
+  ): Work => scoped({ concepts: [], relations: [], ...parts });
+
+  const concept = (id: string, overrides: Partial<Tensed>) => ({
+    ...tensed(overrides),
+    id,
+    title: `设定 ${id}`,
+    type: "人物",
+  });
+
+  it("lists a card at its 登场时间 and nowhere else", () => {
+    const scene = cards({
+      concepts: [concept("k", { existsFrom: "t3" })],
+    });
+    expect(cardsAppearingAt(scene, "t3").map((card) => card.id)).toEqual(["k"]);
+    expect(cardsAppearingAt(scene, "t4")).toEqual([]);
+  });
+
+  it("lists a card at its 退场时间, the last moment it still stands", () => {
+    const scene = cards({
+      concepts: [concept("k", { existsUntil: "t4" })],
+    });
+    expect(project(scene, scene.concepts[0], "t4")).toMatchObject({
+      state: "active",
+    });
+    expect(cardsEndingAt(scene, "t4").map((card) => card.id)).toEqual(["k"]);
+    expect(cardsEndingAt(scene, "t5")).toEqual([]);
+  });
+
+  it("says nothing came before a card that appears here", () => {
+    const scene = cards({
+      concepts: [concept("k", { existsFrom: "t3", snapshots: { t3: "开场" } })],
+    });
+    expect(cardsAppearingAt(scene, "t3")[0]).toMatchObject({
+      before: null,
+      after: "开场",
+    });
+  });
+
+  it("hands an ending card the words it ends on, inherited or its own", () => {
+    const scene = cards({
+      concepts: [
+        concept("inherit", { existsUntil: "t4", snapshots: { t1: "旧话" } }),
+        concept("own", { existsUntil: "t4", snapshots: { t4: "末话" } }),
+      ],
+    });
+    const ending = cardsEndingAt(scene, "t4");
+    expect(ending.map((card) => card.after)).toEqual(["旧话", "末话"]);
+  });
+
+  it("keeps the three queries the same shape, relations included", () => {
+    const relation = {
+      ...tensed({ existsFrom: "t3", existsUntil: "t4", snapshots: { t4: "改" } }),
+      id: "rel",
+      aId: "k1",
+      bId: "k5",
+      type: "怀疑",
+      directed: true,
+    };
+    const scene = cards({ relations: [relation] });
+
+    const shape = (card: { id: string; label: string; kind: string }) => ({
+      id: card.id,
+      label: card.label,
+      kind: card.kind,
+    });
+    const expected = {
+      id: "rel",
+      label: relationLabel(scene, relation),
+      kind: "relation",
+    };
+    expect(shape(cardsAppearingAt(scene, "t3")[0])).toEqual(expected);
+    expect(shape(cardsChangingAt(scene, "t4")[0])).toEqual(expected);
+    expect(shape(cardsEndingAt(scene, "t4")[0])).toEqual(expected);
+  });
+
+  it("still reports what a change replaces", () => {
+    // 既有行为不能因为拆出共用遍历而变样。
+    const changing = cardsChangingAt(work, "t3");
+    expect(changing.find((card) => card.id === "k1")).toMatchObject({
+      kind: "concept",
+      before: work.concepts.find((card) => card.id === "k1")!.description,
+      after: work.concepts.find((card) => card.id === "k1")!.snapshots.t3,
+    });
+  });
+});
+
+// --- which plan node the caret belongs to -----------------------------------
+
+describe("planNodeAtCaret", () => {
+  it("names the node the time was taken from", () => {
+    // 第三章由 n8 的 ref-n8-3 标着，推导时记下的来源就是它。
+    expect(currentStoryTime(work, at("c3")).sourceNodeId).toBe("n8");
+    expect(planNodeAtCaret(work, at("c3"))).toEqual({
+      kind: "one",
+      nodeId: "n8",
+    });
+  });
+
+  it("hands back every competing node when the marks disagree", () => {
+    const scene = book(
+      [chapter({ id: "cx", timePointId: null })],
+      [
+        node({ id: "main", lineId: "l1", textRefs: [ref("r1", "cx", "cx", "t2")] }),
+        node({ id: "side", lineId: "l2", textRefs: [ref("r2", "cx", "cx", "t4")] }),
+      ],
+    );
+    expect(planNodeAtCaret(scene, at("cx"))).toEqual({
+      kind: "several",
+      choices: [
+        { nodeId: "main", timePointId: "t2" },
+        { nodeId: "side", timePointId: "t4" },
+      ],
+    });
+  });
+
+  it("does not ask when one node contradicts only itself", () => {
+    // 同一个节点标了两处不同的时间：矛盾的是时间，不是「归哪个节点」。
+    const scene = book(
+      [chapter({ id: "cx", timePointId: null })],
+      [
+        node({
+          id: "solo",
+          textRefs: [ref("r1", "cx", "cx", "t2"), ref("r2", "cx", "cx", "t4")],
+        }),
+      ],
+    );
+    expect(planNodeAtCaret(scene, at("cx"))).toEqual({
+      kind: "one",
+      nodeId: "solo",
+    });
+  });
+
+  it("answers nothing rather than guessing when no node covers the caret", () => {
+    const scene = book([chapter({ id: "cx", timePointId: "t1" })], []);
+    expect(planNodeAtCaret(scene, at("cx"))).toEqual({ kind: "none" });
+  });
+
+  it("ignores a time carried forward, which names no node of its own", () => {
+    // 沿用上一处的时间说明「这里」本身没有节点覆盖。
+    const scene = book(
+      [chapter({ id: "c-first" }), chapter({ id: "c-later" })],
+      [node({ id: "only", textRefs: [ref("r1", "c-first", "c-first", "t1")] })],
+    );
+    expect(currentStoryTime(scene, at("c-later")).tier).toBe("carried");
+    expect(planNodeAtCaret(scene, at("c-later"))).toEqual({ kind: "none" });
   });
 });

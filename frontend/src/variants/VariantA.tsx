@@ -9,6 +9,8 @@ import {
   derivedTimeRange,
   nodeById,
   nodeNumber,
+  planNodeAtCaret,
+  planNodeNumberLabel,
   pointRank,
   project,
   relationLabel,
@@ -34,6 +36,72 @@ import { WriteSurface } from "./VariantAWrite";
 
 export const variantName = "工作台";
 
+/**
+ * 此刻 — the moment the manuscript is at, derived from the caret and shown
+ * here read-only. Nothing anywhere writes it back: what moves is each page's
+ * own viewing time, and when the world page has been dialed off 此刻 this strip
+ * is where the author finds that out, and the way back.
+ */
+function NowStrip() {
+  const session = useSession();
+  const selectedMoment = session.timeNodeId
+    ? timeNodeById(session.planWork, session.timeNodeId)
+    : undefined;
+
+  const drifts: { page: string; title: string; back: () => void }[] = [];
+  if (session.worldTimeId !== session.nowTimeId) {
+    drifts.push({
+      page: "世界观页",
+      title: timeTitle(session.planWork, session.worldTimeId),
+      back: () => session.setWorldTimeId(session.nowTimeId),
+    });
+  }
+  // A folder is a stretch of time rather than a moment, so having one selected
+  // is not the timeline page reading at another time — there is nothing to
+  // warn about, and 「未知时点」 is what naming it would produce.
+  if (
+    selectedMoment?.kind === "point" &&
+    selectedMoment.id !== session.nowTimeId
+  ) {
+    drifts.push({
+      page: "时间轴页",
+      title: selectedMoment.title,
+      back: () => session.setTimeNodeId(session.nowTimeId),
+    });
+  }
+
+  return (
+    <div
+      role="group"
+      aria-label="此刻"
+      className="flex h-9 shrink-0 items-center gap-4 overflow-x-auto border-t border-[#ece5db] px-6 text-[13px]"
+    >
+      <span className="flex shrink-0 items-center gap-2 text-[#8d8277]">
+        <Glyph name="clock" className="text-[14px] text-[#a0958a]" />
+        此刻
+        <span className="font-medium text-[#4a4139]">
+          {timeTitle(session.planWork, session.nowTimeId)}
+        </span>
+      </span>
+      {drifts.map((drift) => (
+        <span key={drift.page} className="flex shrink-0 items-center gap-1">
+          <span className="text-[#9a5a00]">
+            ⚠ {drift.page}正在查看「{drift.title}」
+          </span>
+          <button
+            type="button"
+            aria-label={`${drift.page}回到当前时刻`}
+            onClick={drift.back}
+            className="rounded-md px-2 py-0.5 text-[#9a5a00] transition hover:bg-white"
+          >
+            ⟳ 回到当前时刻
+          </button>
+        </span>
+      ))}
+    </div>
+  );
+}
+
 function TopBar() {
   const session = useSession();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -43,49 +111,52 @@ function TopBar() {
     { id: "world", label: "世界观", icon: "world" },
   ];
   return (
-    <header className="flex h-[68px] shrink-0 items-center justify-between border-b border-[#d8cfc4] bg-[#fbfaf7] px-6">
-      <div className="flex items-center gap-3">
-        <div className="grid h-9 w-9 place-items-center rounded-xl bg-[#172c2a] text-[20px] text-[#f6e7b0] shadow-sm">
-          <Glyph name="book" />
+    <header className="shrink-0 border-b border-[#d8cfc4] bg-[#fbfaf7]">
+      <div className="flex h-[68px] items-center justify-between px-6">
+        <div className="flex items-center gap-3">
+          <div className="grid h-9 w-9 place-items-center rounded-xl bg-[#172c2a] text-[20px] text-[#f6e7b0] shadow-sm">
+            <Glyph name="book" />
+          </div>
+          <div>
+            <div className="font-serif text-[19px] font-semibold tracking-tight text-[#273331]">{session.planWork.title}</div>
+            <div className="mt-0.5 text-[12px] text-[#8d8277]">本机项目 · {session.planWork.packageName}</div>
+          </div>
         </div>
-        <div>
-          <div className="font-serif text-[19px] font-semibold tracking-tight text-[#273331]">{session.planWork.title}</div>
-          <div className="mt-0.5 text-[12px] text-[#8d8277]">本机项目 · {session.planWork.packageName}</div>
+        <nav className="flex items-center gap-1 rounded-xl bg-[#f0ece6] p-1">
+          {nav.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => session.setSurface(item.id)}
+              className={`flex items-center gap-2 rounded-lg px-4 py-2 text-[14px] font-medium transition ${
+                session.surface === item.id
+                  ? "bg-white text-[#172c2a] shadow-sm"
+                  : "text-[#887e74] hover:text-[#384540]"
+              }`}
+            >
+              <Glyph name={item.icon} className="text-[16px]" />
+              {item.label}
+            </button>
+          ))}
+        </nav>
+        <div className="flex items-center gap-3 text-[13px] text-[#8d8277]">
+          <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-emerald-500" />已保存</span>
+          <div className="relative">
+            <TinyButton className="border border-[#d8cfc4] bg-white text-[#5c554e]" onClick={() => setMenuOpen(!menuOpen)}>
+              <Glyph name="more" />
+            </TinyButton>
+            {menuOpen && (
+              <div className="absolute right-0 top-9 z-30 w-36 rounded-xl border border-[#d8cfc4] bg-white p-1.5 text-[#4d4742] shadow-xl">
+                <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="import" />导入 TXT</button>
+                <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="export" />导出整书</button>
+                <Rule className="my-1" />
+                <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="settings" />项目设置</button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
-      <nav className="flex items-center gap-1 rounded-xl bg-[#f0ece6] p-1">
-        {nav.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => session.setSurface(item.id)}
-            className={`flex items-center gap-2 rounded-lg px-4 py-2 text-[14px] font-medium transition ${
-              session.surface === item.id
-                ? "bg-white text-[#172c2a] shadow-sm"
-                : "text-[#887e74] hover:text-[#384540]"
-            }`}
-          >
-            <Glyph name={item.icon} className="text-[16px]" />
-            {item.label}
-          </button>
-        ))}
-      </nav>
-      <div className="flex items-center gap-3 text-[13px] text-[#8d8277]">
-        <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-emerald-500" />已保存</span>
-        <div className="relative">
-          <TinyButton className="border border-[#d8cfc4] bg-white text-[#5c554e]" onClick={() => setMenuOpen(!menuOpen)}>
-            <Glyph name="more" />
-          </TinyButton>
-          {menuOpen && (
-            <div className="absolute right-0 top-9 z-30 w-36 rounded-xl border border-[#d8cfc4] bg-white p-1.5 text-[#4d4742] shadow-xl">
-              <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="import" />导入 TXT</button>
-              <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="export" />导出整书</button>
-              <Rule className="my-1" />
-              <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="settings" />项目设置</button>
-            </div>
-          )}
-        </div>
-      </div>
+      <NowStrip />
     </header>
   );
 }
@@ -478,8 +549,22 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
 
 function PlanWorkbench() {
   const session = useSession();
+  const openPicker = usePicker();
   const currentWork = session.planWork;
   const [lineFilter, setLineFilter] = useState(session.lineId);
+  /**
+   * What ⟳此刻 found when it could not simply drill: either nothing in the
+   * whole book covers the caret, or what does is on another line. Held rather
+   * than flashed — a notice nobody can read is not an answer.
+   *
+   * The line is recorded rather than read back live: it is the line the author
+   * pressed the button on, and switching lines afterwards would otherwise
+   * rewrite the sentence into one that is no longer true.
+   */
+  const [nowMiss, setNowMiss] = useState<{
+    nodeId: string | null;
+    lineTitle: string;
+  } | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragSlot, setDragSlot] = useState<number | null>(null);
   const [dragPreview, setDragPreview] = useState<{ nodeId: string; x: number; y: number } | null>(null);
@@ -520,10 +605,101 @@ function PlanWorkbench() {
     session.setPlanFocus(node.parentId);
     session.setNodeId(node.id);
   };
+
+  /**
+   * 「我正写的这一段，对应哪个计划节点」.
+   *
+   * The app already decided this when it worked out 此刻, so this reads that
+   * decision rather than taking a second one. Three answers, three different
+   * things to do: drill to it; say this line has nothing here and offer the
+   * way to what does; or, when two nodes cover the passage and disagree about
+   * when it happens, ask — there is no answer to jump to, only a question.
+   */
+  const goToNowNode = () => {
+    const answer = planNodeAtCaret(currentWork, {
+      chapterId: session.chapterId,
+      beatId: session.beatId,
+    });
+
+    if (answer.kind === "several") {
+      setNowMiss(null);
+      openPicker({
+        kind: "planNode",
+        title: "这一段对应到哪个计划节点？",
+        choices: answer.choices,
+        current: session.nodeId,
+        onPick: (nodeId) => {
+          const picked = nodeById(currentWork, nodeId);
+          if (picked) selectFromTree(picked);
+        },
+      });
+      return;
+    }
+
+    const lineTitle =
+      currentWork.lines.find((line) => line.id === activeLineId)?.title ??
+      "本线";
+    const found =
+      answer.kind === "one" ? nodeById(currentWork, answer.nodeId) : undefined;
+    if (!found) {
+      setNowMiss({ nodeId: null, lineTitle });
+      return;
+    }
+    if (found.lineId !== activeLineId) {
+      setNowMiss({ nodeId: found.id, lineTitle });
+      return;
+    }
+    setNowMiss(null);
+    selectFromTree(found);
+  };
+
+  const missNode = nowMiss?.nodeId
+    ? nodeById(currentWork, nowMiss.nodeId)
+    : undefined;
   return (
     <>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#f7f3ee]"><PlanHeader />{session.planPane === "timeline" ? <TimelineSurface /> : session.planPane === "chronology" ? <ChronologySurface /> : <><div className="grid min-h-0 flex-1 grid-cols-[272px_minmax(420px,1fr)_348px] overflow-x-auto">
-      <aside className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 py-5"><div className="mb-4 flex flex-wrap items-center gap-2"><Kicker className="mr-1 text-[#a0958a]">线</Kicker>{currentWork.lines.map((line) => <button key={line.id} type="button" onClick={() => { setLineFilter(line.id); session.setLineId(line.id); session.setPlanFocus(null); session.setNodeId(rootNodesOf(currentWork, line.id)[0]?.id ?? null); }} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition ${activeLineId === line.id ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]"}`}><span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: line.color }} />{line.title}</button>)}</div><div className="mb-5 rounded-2xl border border-[#e4ddd5] bg-[#fffdf9]/80 px-3.5 py-3 text-[12px] leading-5 text-[#80756b] shadow-[0_3px_12px_rgba(73,58,43,0.03)]">最深的一层在线上编辑；上面每一层都留着，只用于参考和导航。</div>{currentWork.lines.map((line) => <section key={line.id} className="mb-7"><div className="mb-2.5 flex items-center gap-2 px-1 text-[13px] font-semibold text-[#504840]"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: line.color }} />{line.title}<span className="text-[11px] font-normal text-[#aaa095]">{currentWork.nodes.filter((node) => node.lineId === line.id).length}</span></div>{rootNodesOf(currentWork, line.id).map((node) => <NodeTree key={node.id} node={node} onSelect={selectFromTree} />)}</section>)}</aside>
+      <aside className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 py-5"><div className="mb-4 flex flex-wrap items-center gap-2"><Kicker className="mr-1 text-[#a0958a]">线</Kicker>{currentWork.lines.map((line) => <button key={line.id} type="button" onClick={() => { setNowMiss(null); setLineFilter(line.id); session.setLineId(line.id); session.setPlanFocus(null); session.setNodeId(rootNodesOf(currentWork, line.id)[0]?.id ?? null); }} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition ${activeLineId === line.id ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]"}`}><span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: line.color }} />{line.title}</button>)}</div>
+      <div className="mb-4">
+        <button
+          type="button"
+          aria-label="跳到此刻对应的计划节点"
+          onClick={goToNowNode}
+          className="rounded-lg bg-white px-3 py-1.5 text-[12px] text-[#9a5a00] shadow-sm ring-1 ring-[#e4ddd5] transition hover:ring-[#d7c4a8]"
+        >
+          ⟳ 此刻
+        </button>
+        {nowMiss && (
+          <div
+            role="status"
+            className="mt-2 rounded-xl border border-[#ecd8bd] bg-[#fff8e8] p-3 text-[12px] leading-4 text-[#8b6c42]"
+          >
+            {missNode ? (
+              <>
+                <span>「{nowMiss.lineTitle}」上没有节点对应到这里。</span>
+                {/* 来源节点在别的线上，所以给的是入口而不是直接跳——换线是
+                    作者的决定，不该由一个按钮替他做。 */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNowMiss(null);
+                    selectFromTree(missNode);
+                  }}
+                  className="mt-1.5 flex w-full items-center gap-1.5 rounded-lg bg-white px-2 py-1.5 text-left text-[12px] text-[#9a5a00] ring-1 ring-[#e4ddd5] transition hover:ring-[#d7c4a8]"
+                >
+                  <span className="min-w-0 flex-1 truncate">
+                    跳到 {planNodeNumberLabel(currentWork, missNode.id)} {missNode.title}
+                  </span>
+                  <Glyph name="arrow" />
+                </button>
+              </>
+            ) : (
+              <span>没有任何计划节点对应到这里。</span>
+            )}
+          </div>
+        )}
+      </div>
+      <div className="mb-5 rounded-2xl border border-[#e4ddd5] bg-[#fffdf9]/80 px-3.5 py-3 text-[12px] leading-5 text-[#80756b] shadow-[0_3px_12px_rgba(73,58,43,0.03)]">最深的一层在线上编辑；上面每一层都留着，只用于参考和导航。</div>{currentWork.lines.map((line) => <section key={line.id} className="mb-7"><div className="mb-2.5 flex items-center gap-2 px-1 text-[13px] font-semibold text-[#504840]"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: line.color }} />{line.title}<span className="text-[11px] font-normal text-[#aaa095]">{currentWork.nodes.filter((node) => node.lineId === line.id).length}</span></div>{rootNodesOf(currentWork, line.id).map((node) => <NodeTree key={node.id} node={node} onSelect={selectFromTree} />)}</section>)}</aside>
       <main className="min-h-0 min-w-0 overflow-y-auto border-r border-[#e0d7ce] bg-[#f8f5f0] px-6 py-5"><PlanBreadcrumb currentWork={currentWork} lineId={activeLineId} focusNode={focusNode} onLine={() => goToLayer()} onNode={(node) => goToLayer(node)} />{layers.map((layer) => <div key={layer.id} data-testid="ancestor-layer" className="mb-3 rounded-2xl border border-[#e6ddd3] bg-[#f1ece6] px-4 pb-1 pt-3 shadow-[0_3px_12px_rgba(73,58,43,0.03)]"><div className="flex items-center justify-between"><div className="text-[13px] text-[#8a7f74]">{layer.title}</div><span className="rounded-full bg-[#e8e0d7] px-2 py-1 text-[11px] text-[#a29589]">参考与导航</span></div><NodeChain currentWork={currentWork} nodes={layer.nodes} context ownerId={layer.id} selectedId={layer.id} onSelect={(node) => goToLayer(node)} onDrill={(node) => { if (node.id === layer.id) goToLayer(node); else session.ensureChildAndDrill(node.id); }} /></div>)}<section className="rounded-2xl border border-[#e5ddd4] bg-[#fffdf9] p-4 shadow-[0_5px_18px_rgba(73,58,43,0.05)]"><div className="mb-2 flex items-end justify-between"><div><Kicker className="text-[#a0958a]">当前层</Kicker><div className="mt-1 text-[14px] font-medium text-[#4f4842]">{focusNode ? `${focusNode.title}的拆解` : `${currentWork.lines.find((line) => line.id === activeLineId)?.title ?? "故事线"} · 根层`}</div></div><div className="rounded-full bg-[#f3eee7] px-2.5 py-1 text-[12px] text-[#aa9e93]">{currentNodes.length} 个节点</div></div><NodeChain currentWork={currentWork} nodes={currentNodes} selectedId={session.nodeId} onSelect={selectNode} onDrill={drill} onDelete={confirmDelete} onInsert={insert} draggingId={draggingId} dragSlot={dragSlot} onDragSlot={setDragSlot} onDrop={handleDrop} onDragStart={(node) => { setDraggingId(node.id); setDragSlot(null); }} onDragEnd={() => { setDraggingId(null); setDragSlot(null); setDragPreview(null); }} /></section></main>
       <div className="min-h-0 overflow-y-auto bg-[#f3eee8] px-5 py-5">{selectedNode ? <PlanDetails currentWork={currentWork} node={selectedNode} onDelete={confirmDelete} /> : <div className="rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 p-6 text-[13px] text-[#a0958a]">先在线上添加一个节点。</div>}</div>
       </div></>}</div>
@@ -546,6 +722,18 @@ function PlanWorkbench() {
 }
 
 /**
+ * The one place a concept's deletion is put to the author. Deleting a concept
+ * takes its relations with it, so the count has to be said out loud wherever
+ * the author can trigger it — the card and the list must not be able to drift
+ * into telling different stories about the same cascade.
+ */
+function confirmDeleteConcept(currentWork: Work, concept: Concept): boolean {
+  const related = relationsOf(currentWork, concept.id);
+  const also = related.length > 0 ? `将同时失效 ${related.length} 条关系。` : "";
+  return window.confirm(`删除「${concept.title}」？${also}`);
+}
+
+/**
  * A concept, and everything hanging off it. The heading is the only part that
  * is specific to a concept — from the moment strip down it is the same
  * `TensedEditor` a relation card renders.
@@ -558,15 +746,6 @@ function ConceptCard({
   concept: Concept;
 }) {
   const session = useSession();
-  const related = relationsOf(currentWork, concept.id);
-
-  const remove = () => {
-    const also =
-      related.length > 0 ? `将同时失效 ${related.length} 条关系。` : "";
-    if (window.confirm(`删除「${concept.title}」？${also}`)) {
-      session.deleteConcept(concept.id);
-    }
-  };
 
   return (
     <>
@@ -576,10 +755,10 @@ function ConceptCard({
         id={concept.id}
         card={concept}
         viewingId={session.worldTimeId}
-        nowId={null}
+        nowId={session.nowTimeId}
         onView={(id) => session.setWorldTimeId(id)}
         heading={
-          <div className="flex items-start justify-between gap-4">
+          <div className="flex items-start gap-4">
             <div className="min-w-0 flex-1">
               <input
                 aria-label="设定类型"
@@ -598,12 +777,6 @@ function ConceptCard({
                 className="mt-3 w-full rounded-lg border border-transparent bg-transparent p-0 font-serif text-[38px] font-semibold text-[#2d3733] outline-none focus:border-[#d4b277]"
               />
             </div>
-            <TinyButton
-              onClick={remove}
-              className="mt-1 shrink-0 border border-[#e4d4d4] bg-white text-[#a66060]"
-            >
-              删除
-            </TinyButton>
           </div>
         }
       />
@@ -622,8 +795,8 @@ function ConceptCard({
  * `TensedEditor` a concept renders — the author learns it once.
  */
 const SETTING_VIEWS: { id: SettingView; label: string }[] = [
-  { id: "concept", label: "按概念" },
-  { id: "relation", label: "按关系" },
+  { id: "concept", label: "概念" },
+  { id: "relation", label: "关系" },
   { id: "now", label: "此刻" },
 ];
 
@@ -671,6 +844,16 @@ function SettingList({ currentWork, query }: { currentWork: Work; query: string 
     session.setSettingView("relation");
   };
 
+  const removeConcept = (card: Concept) => {
+    if (confirmDeleteConcept(currentWork, card)) session.deleteConcept(card.id);
+  };
+  // No cascade to warn about: a relation is the thing that goes, and nothing
+  // else goes with it.
+  const removeRelation = (card: Relation) => {
+    if (window.confirm(`删除「${relationLabel(currentWork, card)}」？`))
+      session.deleteRelation(card.id);
+  };
+
   // 登场时间 orders by when a card comes on stage; 初始 sorts first, which is
   // what an unset 登场时间 means.
   const byEntrance = <T extends { existsFrom: string | null }>(cards: T[]) =>
@@ -705,6 +888,14 @@ function SettingList({ currentWork, query }: { currentWork: Work; query: string 
     </div>
   );
 
+  /**
+   * One card in the list. The row itself is the jump, marked ↗ in the corner
+   * it goes to; the way out sits in the opposite corner, far enough from ↗
+   * that a slip on the way to opening a card cannot land on deleting it.
+   *
+   * The delete has to be a sibling of the row rather than a child of it — a
+   * button inside a button is not a thing the DOM has.
+   */
   const row = (
     key: string,
     label: string,
@@ -712,20 +903,35 @@ function SettingList({ currentWork, query }: { currentWork: Work; query: string 
     selected: boolean,
     dot: string,
     onClick: () => void,
+    remove: () => void,
   ) => (
-    <button
-      type="button"
-      key={key}
-      onClick={onClick}
-      className={`group flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left ${selected ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "hover:bg-white/60"}`}
-    >
-      <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${dot}`} />
-      <span className="min-w-0 flex-1">
-        <span className="block text-[14px] font-medium text-[#4d4540]">{label}</span>
-        {hint && <span className="mt-1 block text-[12px] text-[#a2978d]">{hint}</span>}
-      </span>
-      <Glyph name="arrow" className="text-[#bdb1a5] opacity-0 group-hover:opacity-100" />
-    </button>
+    <div key={key} className="group relative">
+      <button
+        type="button"
+        onClick={onClick}
+        /* group-hover, not hover: the two corner marks sit outside this button,
+           and the row should not go dark under the pointer that reached them. */
+        className={`flex min-h-[56px] w-full items-start gap-3 rounded-xl py-3 pl-3 pr-9 text-left ${selected ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "group-hover:bg-white/60"}`}
+      >
+        <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${dot}`} />
+        <span className="min-w-0 flex-1">
+          <span className="block text-[14px] font-medium text-[#4d4540]">{label}</span>
+          {hint && <span className="mt-1 block text-[12px] text-[#a2978d]">{hint}</span>}
+        </span>
+      </button>
+      <Glyph
+        name="arrow"
+        className="pointer-events-none absolute right-3 top-2.5 text-[#bdb1a5] opacity-0 transition group-hover:opacity-100"
+      />
+      <button
+        type="button"
+        aria-label={`删除 ${label}`}
+        onClick={remove}
+        className="absolute bottom-2 right-2.5 text-[16px] leading-none text-[#a79b90] opacity-0 transition hover:text-[#a66060] focus-visible:opacity-100 group-hover:opacity-100"
+      >
+        ×
+      </button>
+    </div>
   );
 
   if (session.settingView === "relation") {
@@ -748,6 +954,7 @@ function SettingList({ currentWork, query }: { currentWork: Work; query: string 
             card.id === session.relationId,
             "bg-[#c59a62]",
             () => openRelation(card.id),
+            () => removeRelation(card),
           ),
         )}
         {relations.length === 0 && (
@@ -802,6 +1009,10 @@ function SettingList({ currentWork, query }: { currentWork: Work; query: string 
                       card.kind === "concept"
                         ? openConcept(card.id)
                         : openRelation(card.id),
+                    () =>
+                      card.kind === "concept"
+                        ? removeConcept(card.range)
+                        : removeRelation(card.range),
                   ),
                 )
               )}
@@ -836,18 +1047,25 @@ function SettingList({ currentWork, query }: { currentWork: Work; query: string 
                 {cards.length}
               </span>
             </button>
-            {!shut.has(type) &&
-              cards.map((card) =>
-                row(
-                  card.id,
-                  card.title,
-                  "",
-                  card.id === session.conceptId &&
-                    session.settingView === "concept",
-                  "bg-[#7aa28f]",
-                  () => openConcept(card.id),
-                ),
-              )}
+            {/* Indented under the type that owns them: this is the only view
+                with a heading above the cards, and left-aligning the two made
+                the heading read as one more card. */}
+            {!shut.has(type) && (
+              <div role="group" aria-label={`${type} 条目`} className="pl-4">
+                {cards.map((card) =>
+                  row(
+                    card.id,
+                    card.title,
+                    "",
+                    card.id === session.conceptId &&
+                      session.settingView === "concept",
+                    "bg-[#7aa28f]",
+                    () => openConcept(card.id),
+                    () => removeConcept(card),
+                  ),
+                )}
+              </div>
+            )}
           </div>
         ))}
       </>
@@ -868,6 +1086,7 @@ function SettingList({ currentWork, query }: { currentWork: Work; query: string 
             card.id === session.conceptId && session.settingView === "concept",
             "bg-[#7aa28f]",
             () => openConcept(card.id),
+            () => removeConcept(card),
           ),
         )}
     </>
@@ -890,10 +1109,10 @@ function RelationCard({
       id={relation.id}
       card={relation}
       viewingId={session.worldTimeId}
-      nowId={null}
+      nowId={session.nowTimeId}
       onView={(id) => session.setWorldTimeId(id)}
       heading={
-    <div className="flex items-start justify-between gap-4">
+          <div className="flex items-start gap-4">
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
                 <input
@@ -943,14 +1162,6 @@ function RelationCard({
                 </button>
               </h2>
             </div>
-            <TinyButton
-              onClick={() => {
-                if (window.confirm(`删除这条关系？`)) session.deleteRelation(relation.id);
-              }}
-              className="mt-1 shrink-0 border border-[#e4d4d4] bg-white text-[#a66060]"
-            >
-              删除
-            </TinyButton>
           </div>
       }
     />
@@ -981,7 +1192,24 @@ function WorldWorkbench() {
   const settingMatches = currentWork.concepts.filter((item) => `${item.title}${item.type}${item.description}`.includes(query));
   const settingCount = settingMatches.length + currentWork.relations.length;
   const materialMatches = currentWork.materials.filter((item) => `${item.title}${item.body}${item.useWhen}`.includes(query));
-  return <div className="min-h-0 flex-1 overflow-y-auto bg-[#f7f3ee]"><div className="flex items-end justify-between border-b border-[#d8cfc4] bg-[#fbfaf7] px-8 pb-4 pt-7"><div><Kicker className="text-[#a0958a]">世界之内 · 世界之外</Kicker><h1 className="mt-2 font-serif text-[30px] font-semibold text-[#2d3733]">世界观</h1><p className="mt-1 text-[13px] text-[#958a80]">设定是故事世界里成立的概念；资料是作者保留的外部材料。</p></div><button type="button" onClick={() => { session.setWorldPane("setting"); session.setConceptId(session.insertConcept()); }} className="rounded-lg bg-[#172c2a] px-3 py-2 text-[13px] text-[#f6e7b0]"><Glyph name="plus" />新建设定</button></div><div className="grid grid-cols-[340px_minmax(0,1fr)] gap-0"><aside className="border-r border-[#d8cfc4] p-6"><div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2"><Glyph name="search" className="text-[#a0958a]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索设定与资料" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none" /><span className="text-[12px] text-[#b2a79c]">⌘ K</span></div><div className="mt-7 flex items-center justify-between"><div className="flex gap-1 rounded-lg bg-[#ece7e0] p-1"><button type="button" onClick={() => session.setWorldPane("setting")} className={`rounded-md px-3 py-1.5 text-[13px] ${session.worldPane === "setting" ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278]"}`}>设定 <span className="ml-1 text-[12px]">{settingCount}</span></button><button type="button" onClick={() => session.setWorldPane("material")} className={`rounded-md px-3 py-1.5 text-[13px] ${session.worldPane === "material" ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278]"}`}>资料 <span className="ml-1 text-[12px]">{materialMatches.length}</span></button></div><TinyButton className="h-7 w-7 rounded-lg p-0 text-[#927044]"><Glyph name="filter" /></TinyButton></div>{session.worldPane === "setting" && <div className="mt-3 flex gap-1 rounded-lg bg-[#f2eee8] p-1">{SETTING_VIEWS.map((view) => <button key={view.id} type="button" onClick={() => session.setSettingView(view.id)} className={`flex-1 rounded-md px-2 py-1 text-[12px] transition ${session.settingView === view.id ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278] hover:text-[#5a5149]"}`}>{view.label}</button>)}</div>}<div className="mt-5 space-y-1">{session.worldPane === "setting" ? <SettingList currentWork={currentWork} query={query} /> : materialMatches.map((item) => <button type="button" key={item.id} onClick={() => session.setMaterialId(item.id)} className={`group flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left ${item.id === material.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 rounded-full bg-[#c59a62]" /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]">{item.title}</span><span className="mt-1 block line-clamp-1 text-[12px] text-[#a2978d]">{item.useWhen}</span></span><Glyph name="arrow" className="text-[#bdb1a5] opacity-0 group-hover:opacity-100" /></button>)}</div></aside><section className="min-h-[calc(100vh-155px)] bg-[#fffdf9] px-12 py-9"><div className="mx-auto max-w-[760px]">{session.worldPane === "setting" ? (session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <ConceptCard currentWork={currentWork} concept={concept} />) : <><div className="flex items-center justify-between"><div><Tag tone="accent">参考资料</Tag><h2 className="mt-3 font-serif text-[38px] font-semibold text-[#2d3733]">{material.title}</h2></div><TinyButton className="border border-[#d8cfc4] bg-white text-[#71675e]"><Glyph name="more" /></TinyButton></div><div className="mt-8 rounded-xl bg-[#f6f0e4] p-4"><div className="text-[12px] text-[#a0958a]">何时参考</div><div className="mt-1 text-[14px] text-[#675b50]">{material.useWhen}</div></div><textarea defaultValue={material.body} className="mt-6 h-64 w-full resize-none rounded-xl border border-[#e4ddd5] bg-white p-5 font-serif text-[19px] leading-9 text-[#3b3631] outline-none focus:border-[#c69745]" /><div className="mt-3 text-[12px] text-[#a0958a]">资料参与检索与阅读，不会自动变成设定或故事事实。</div></>}</div></section></div></div>;
+
+  /**
+   * Whichever card the right-hand pane is showing. The delete used to live in
+   * the card's own heading, where its subject was never in doubt; up here next
+   * to 新建设定 the pair reads as 加 and 减 on the same list, so this has to
+   * resolve the subject the same way the pane below does.
+   */
+  const removeOpenCard = () => {
+    if (session.settingView === "relation" && relation) {
+      if (window.confirm(`删除「${relationLabel(currentWork, relation)}」？`))
+        session.deleteRelation(relation.id);
+      return;
+    }
+    if (concept && confirmDeleteConcept(currentWork, concept))
+      session.deleteConcept(concept.id);
+  };
+
+  return <div className="min-h-0 flex-1 overflow-y-auto bg-[#f7f3ee]"><div className="flex items-end justify-between border-b border-[#d8cfc4] bg-[#fbfaf7] px-8 pb-4 pt-7"><div><Kicker className="text-[#a0958a]">世界之内 · 世界之外</Kicker><h1 className="mt-2 font-serif text-[30px] font-semibold text-[#2d3733]">世界观</h1><p className="mt-1 text-[13px] text-[#958a80]">设定是故事世界里成立的概念；资料是作者保留的外部材料。</p></div><div className="flex shrink-0 items-center gap-2">{session.worldPane === "setting" && <button type="button" onClick={removeOpenCard} className="rounded-lg bg-[#a66060] px-3 py-2 text-[13px] text-white transition hover:bg-[#8f5252]">删除条目</button>}<button type="button" onClick={() => { session.setWorldPane("setting"); session.setConceptId(session.insertConcept()); }} className="rounded-lg bg-[#172c2a] px-3 py-2 text-[13px] text-[#f6e7b0]">＋ 新建设定</button></div></div><div className="grid grid-cols-[340px_minmax(0,1fr)] gap-0"><aside className="border-r border-[#d8cfc4] p-6"><div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2"><Glyph name="search" className="text-[#a0958a]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索设定与资料" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none" /><span className="text-[12px] text-[#b2a79c]">⌘ K</span></div><div className="mt-7 flex items-center justify-between"><div className="flex gap-1 rounded-lg bg-[#ece7e0] p-1"><button type="button" onClick={() => session.setWorldPane("setting")} className={`rounded-md px-3 py-1.5 text-[13px] ${session.worldPane === "setting" ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278]"}`}>设定 <span className="ml-1 text-[12px]">{settingCount}</span></button><button type="button" onClick={() => session.setWorldPane("material")} className={`rounded-md px-3 py-1.5 text-[13px] ${session.worldPane === "material" ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278]"}`}>资料 <span className="ml-1 text-[12px]">{materialMatches.length}</span></button></div><TinyButton className="h-7 w-7 rounded-lg p-0 text-[#927044]"><Glyph name="filter" /></TinyButton></div>{session.worldPane === "setting" && <div className="mt-3 flex gap-1 rounded-lg bg-[#f2eee8] p-1">{SETTING_VIEWS.map((view) => <button key={view.id} type="button" onClick={() => session.setSettingView(view.id)} className={`flex-1 rounded-md px-2 py-1 text-[12px] transition ${session.settingView === view.id ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278] hover:text-[#5a5149]"}`}>{view.label}</button>)}</div>}<div className="mt-5 space-y-1">{session.worldPane === "setting" ? <SettingList currentWork={currentWork} query={query} /> : materialMatches.map((item) => <button type="button" key={item.id} onClick={() => session.setMaterialId(item.id)} className={`group flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left ${item.id === material.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 rounded-full bg-[#c59a62]" /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]">{item.title}</span><span className="mt-1 block line-clamp-1 text-[12px] text-[#a2978d]">{item.useWhen}</span></span><Glyph name="arrow" className="text-[#bdb1a5] opacity-0 group-hover:opacity-100" /></button>)}</div></aside><section className="min-h-[calc(100vh-155px)] bg-[#fffdf9] px-12 py-9"><div className="mx-auto max-w-[760px]">{session.worldPane === "setting" ? (session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <ConceptCard currentWork={currentWork} concept={concept} />) : <><div className="flex items-center justify-between"><div><Tag tone="accent">参考资料</Tag><h2 className="mt-3 font-serif text-[38px] font-semibold text-[#2d3733]">{material.title}</h2></div><TinyButton className="border border-[#d8cfc4] bg-white text-[#71675e]"><Glyph name="more" /></TinyButton></div><div className="mt-8 rounded-xl bg-[#f6f0e4] p-4"><div className="text-[12px] text-[#a0958a]">何时参考</div><div className="mt-1 text-[14px] text-[#675b50]">{material.useWhen}</div></div><textarea defaultValue={material.body} className="mt-6 h-64 w-full resize-none rounded-xl border border-[#e4ddd5] bg-white p-5 font-serif text-[19px] leading-9 text-[#3b3631] outline-none focus:border-[#c69745]" /><div className="mt-3 text-[12px] text-[#a0958a]">资料参与检索与阅读，不会自动变成设定或故事事实。</div></>}</div></section></div></div>;
 }
 
 export function VariantA() {

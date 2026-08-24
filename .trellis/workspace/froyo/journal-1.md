@@ -531,3 +531,52 @@ fixture 是一份能读的叙事样本，也是运行中的应用所展示的内
 ### Next Steps
 
 - None - task complete
+
+
+## Session 9: 关系卡与时态注入合同：四波实现，四道证伪门
+
+**Date**: 2026-08-24
+**Task**: 关系卡与时态注入合同：四波实现，四道证伪门
+**Branch**: `relation-cards-injection`
+
+### Summary
+
+以协调者身份跑完 08-15-relation-cards-injection。开局先对着代码而不是 checkbox 重估进度：planning 基线之后已有四个提交落地，但 31 个框一个没勾，且第 4 段那个「此刻」底座推导好了却全仓库无人消费（两处硬编码 nowId={null}），连带一条测试因为错误的原因通过——它只断言按钮变灰，在 nowId 恒为 null 时同样成立，接对之后还会继续通过。四波子 worktree（claude 实现 / pi 评审）：W1 接通此刻 + 多选时点 picker，W2 补投影结果行、游标可拖、两个时点查询、时间轴与节点树的 ⟳此刻、计划节点 picker（TreePicker 第四处复用），W3 纯函数层 buildContextList / projectCard（08-21 的对外接口，形状不能走样），W4 五区 UI + 稀疏覆盖。四道门都要求动手证伪而非读代码：把 nowId 改回 null / 把 cardsAppearingAt 改成负向变体 / 往 buildContextList 插一个 Date.now / 把稀疏覆盖换成整份快照——四次目标测试都如期变红。测试 303 → 432。后端按作者决定整体推迟给 backend-backfill，相关章节保留但降级标注，不删。收尾把三件事沉淀进 spec：两处折叠前沿必须同步改、派生值不复制（此刻只读 + 各页三态查看时间）、以及两条禁令（投影语义只有一份、送出措辞只有一处）。浏览器回归两条 fixture 都跑了，压力档 240 个时刻折成 7 个刻度不溢出，且补上了两条 jsdom 覆盖不到的路径。
+
+### Main Changes
+
+- Detailed change bullets were not supplied; see the summary above.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `534baa7` | (see git log) |
+| `5bf5adc` | (see git log) |
+| `fdb8d72` | (see git log) |
+| `09f2e40` | (see git log) |
+| `3ac2e0b` | (see git log) |
+| `0f97d49` | (see git log) |
+| `2346fc2` | (see git log) |
+| `f31b74d` | (see git log) |
+| `e20fa89` | (see git log) |
+| `23e0912` | (see git log) |
+| `0389a0c` | (see git log) |
+| `f34da7a` | (see git log) |
+| `7d0d7bf` | (see git log) |
+| `e94b377` | (see git log) |
+| `6bc47ed` | (see git log) |
+| `937f347` | (see git log) |
+| `09c8ee3` | (see git log) |
+
+### Testing
+
+- Validation was not recorded for this session.
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete
