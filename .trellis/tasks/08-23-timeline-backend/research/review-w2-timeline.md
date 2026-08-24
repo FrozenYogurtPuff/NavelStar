@@ -100,7 +100,7 @@ t0/t1/t2/t3/t4/t5/sf1/sf2/sf3/sf4   全部 OK
 
 > **两处文档更正**（不影响结论）：
 > - 任务书说「`quality-guidelines.md` 写死『每个级联删除都要有测试』」。核了：`.trellis/spec/backend/quality-guidelines.md` 目前仍是 51 行的空模板，5 处「(To be filled by the team)」，全 `.trellis/spec/` 搜不到「级联删除」四个字。这条要求实际写在 PRD 的验收项里。**计划树线的评审已提过这一条（R6 备注），至今未改。**
-> - PRD 与契约引用 `frontend/src/types.ts:131` 指「初始描述」，当前 checkout 里 131 行是 `export type PlanNode = {`；初始描述是 `Tensed.description`，在 **`types.ts:159`**。行号已漂。
+> - PRD 与契约引用 `frontend/src/types.ts:159` 指「初始描述」，当前 checkout 里 131 行是 `export type PlanNode = {`；初始描述是 `Tensed.description`，在 **`types.ts:159`**。行号已漂。
 
 ### 4｜级联钩子机制没被改坏 —— ✅ 通过
 

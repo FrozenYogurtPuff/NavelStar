@@ -69,7 +69,7 @@ Three things to know:
 
 - **Registration happens at module import, next to the actions** — that is how `backend/timeline.py` installs this tree's three (`plan_node`, `text_ref`, `chapter` time-point clearing). Make sure something imports your module; `backend/app.py` is the composition root.
 - Your action runs **inside the caller's transaction**. Raise and the whole deletion rolls back — `test_the_cascade_is_one_transaction` proves it. Do not commit, and do not open a second connection.
-- 初始 description is never touched by a deletion (`frontend/src/types.ts:131`). Only snapshots keyed on the doomed point and existence bounds pointing at it go.
+- 初始 description is never touched by a deletion (`frontend/src/types.ts:159`). Only snapshots keyed on the doomed point and existence bounds pointing at it go.
 
 `backend/timeline.py:time_node_impact` is the "what will this delete" half (design 3.3, step 1). It returns `{"timeNodes","planNodes","textRefs","chapters","cards"}`; **`cards` is hard-coded 0 today** and is yours to fill in — the key exists now so that adding it is not a change to this tree's response shape.
 
