@@ -1,0 +1,276 @@
+# 后端评审：波 2「正文与节拍」
+
+评审对象：`bb-be-w2-manuscript-beats`，`1e54a1f` + `20e6952`（base `backend-backfill`）。
+评审人：Claude（后端评审），2026-08-24。**未改动任何实现或测试。**
+
+## 结论
+
+**契约、单点、重叠校验、revision、不越界——五条硬要求全部通过。**
+**测试面不够**：11 个变异里 **6 个存活**（整条重排路由、ULID 校验、PATCH 三个字段、范围边界、`range: null` 清空，删掉都不变红）。
+另有 **1 个日常操作路径上的 500**：删一条节拍再加一条节拍就会撞唯一约束。
+
+全部问题都是**小问题**，就地返修即可，**不需要开 `-r2`**。合计约 40 行实现 + 约 150 行测试；模块结构、契约形状、校验逻辑一处都不用重做。
+
+## 怎么验的
+
+我的评审 worktree 里没有实现代码。为了不碰实现方的 worktree、也不动 `.git/worktrees`，我把分支 `git archive` 导出到 scratchpad 的一份副本里跑。所有结论都是**亲手跑出来的**，不是读代码猜的；副本用完已确认与分支逐字节一致。
+
+三条命令在副本上全绿：`ruff check backend` → All checks passed；`mypy backend` → 17 files, no issues；`python3 -m pytest backend/tests` → **56 passed**。
+
+---
+
+# 一、通过项
+
+## ✅ 契约合规（评审点 3）
+
+五条路由与 `write-api-contract.md` 逐字对上：`PUT /chapters/{id}/text`、`POST /chapters/{id}/beats`、`PATCH /beats/{id}`、`PUT /chapters/{id}/beats/order`、`DELETE /beats/{id}`。嵌套只有一层，没有 `/parents/{pid}/children/{cid}`。
+
+- 响应**只有** `{revision}`，删除加 `deleted: [id]`。没有偷回显 entity——变异 M3（让 `save_chapter_text` 顺带回 `text`）**变红**。
+- 全仓搜不到 `expected_version`，没有写入冲突 409。
+- **id 重复的 409 判对了**：单独一个 `DuplicateIdError(PackageError)` → `{"error":"id_conflict"}`，与 schema 那条 409 分开，也与写入冲突无关。这是合法的唯一性校验，我不 judge 它。变异 M2（降级成普通 422）**变红**。
+- 重排收的是**整组兄弟的完整顺序**。亲手试过：少给一个、混进别章的 id、塞重复 id，三种都被 422 挡掉，且失败后 position 不动。重放幂等（位置不漂，只是 `revision` 各自 +1，符合「每次成功写入自增」）。
+
+## ✅ design 1.5 的单点（评审点 2）
+
+`grep "UPDATE chapter SET text"` 全分支**只有一处**：`manuscript.py:69`，在 `save_chapter_text` 里。路由层零 SQL，只做请求校验和错误翻译。将来加修订确实只改这一个地方。**真单点，不是散在路由里。**
+
+## ✅ 重叠校验在服务端（评审点 4）
+
+亲手发过重叠请求，不是读代码：
+
+```
+POST /chapters/c3/beats  range {start:0,end:20}   （种子 b4 占 [0,37)）
+  -> 422 {"error":"invalid_package","detail":"beat ranges must not overlap"}
+PATCH /beats/{新建的}     range {start:100,end:110}（种子 b5 占 [39,103)）
+  -> 422 beat ranges must not overlap
+```
+
+半开区间语义正确：`[105,242)` 之后接 `[242,250)` **允许**（相邻不算重叠）；PATCH 时正确排除自己。变异 M1（把 `_validate_no_overlap` 变成空函数）**变红**。
+
+## ✅ `work.revision`（评审点 5）
+
+每次成功写入在同一事务里 `+1` 并随响应下发。失败时**不动**——亲手验了三条失败路径（id 重复、章不存在、重排集合不对），`revision` 都停在原处。变异 M9（不自增）**变红**。
+
+## ✅ 正文不泄露（评审点 6）
+
+抽查了要求的三条路径的**日志**（`caplog` 开到 DEBUG），另外加了一条 pydantic 422：
+
+| 路径 | 日志里的正文片段 |
+| --- | --- |
+| 保存失败（`PUT /chapters/nope/text`，body 里塞了一段真正文） | **0** |
+| 重叠被拒 | **0** |
+| id 重复 409 | **0** |
+| body 类型错的 422 | **0** |
+
+种子里所有 >8 字的正文片段、材料正文、节点正文都比对过，一条没漏；我特意注入的那段字符串也没进日志。
+
+顺带一件好事：既有的 `test_no_module_logs_a_body_and_no_remote_sink_exists` 用的是 `BACKEND.glob("*.py")`，所以**新模块 `manuscript.py` 自动被那条禁字扫描覆盖**，不用改。
+
+> 一条**不算违规**的提醒，留给以后：FastAPI 默认的 422 会把客户端传错的输入原样回显到**响应体**（`{"input":{...}}`）。本次任务明说「响应体按需可以带，日志一律不许」，所以这不是违规。但如果将来有人给 `TextBody.text` 加上 `max_length` 之类的约束，那条 422 就会把**整章正文**回显进响应。到时候要记得改成自定义 handler。
+
+## ✅ 不越界（评审点 7）
+
+diff 只碰了 `backend/app.py`、`backend/manuscript.py`、`backend/tests/test_manuscript.py`、`quality-guidelines.md`、`task.json`。整个 diff 里搜不到 `plan_node` / `text_ref` / `time_node` / `story_line`。**没有越界。**
+
+## ✅ 既有 53 个测试没被改松（评审点 9）
+
+7 个既有测试文件 + `conftest.py` 的 diff 是 **0 行**。53 → 56，纯新增。
+
+---
+
+# 二、问题
+
+## 🔴 问题 1【小问题】删一条节拍再加一条 → HTTP 500
+
+**这是日常操作，两次点击的距离。** 种子 c3 有 b4/b5/b6 在 position 0/1/2：
+
+```
+DELETE /beats/b5   -> 200 {"revision":1,"deleted":["b5"]}
+                      剩下 b4@0, b6@2        ← position 出现空洞
+POST /chapters/c3/beats {id:…, position:2}   ← 前端按 beats.length 算「加在末尾」
+                   -> 500 Internal Server Error
+```
+
+`types.ts:38` 白纸黑字写着 beat 的 `position` 是 **"Unique and contiguous"**。`delete_beat` 只删行、不给幸存者重编号，空洞就留在那里。任何用数组下标算下一个位置的前端（也就是本项目的前端）必然撞上 `UNIQUE(chapter_id, position)`。
+
+500 的直接原因见问题 3。
+
+**建议**：在 `delete_beat` 的同一个事务里给同章幸存节拍重编号。`reorder_beats` 里那套「先写不相交的负数、再写连续正数」的手法现成可用。**外加一条测试**（删中间的 → 位置连续 → 再追加成功）。
+
+## 🔴 问题 2【小问题】不传 `position` 恒等于 0，且「追加到末尾」是死代码
+
+```python
+position = int(beat.get("position", conn.execute(
+    "SELECT COALESCE(MAX(position) + 1, 0) FROM beat WHERE chapter_id = ?", (chapter_id,)
+).fetchone()[0]))
+```
+
+`BeatBody.position: int = 0`，而路由用的是 `model_dump()`（不是 `exclude_unset`），所以 `"position"` **永远在字典里**——那个 `COALESCE(MAX+1)` 分支**一次都不可能执行**。而且 Python 的 `dict.get(k, expr)` 会**先求值** `expr`，所以这条查不到用的 SQL 每次创建都白跑一遍。
+
+实测：
+
+```
+POST {id:A, title:"一"}   -> 200         （落在 position 0）
+POST {id:B, title:"二"}   -> 500         （又是 position 0，撞唯一约束）
+```
+
+于是现在是两头不落好：既没有「必须传 position」的保护，也没有「不传就追加」的兜底。
+
+**建议二选一**（我不替你们定，由实现方/协调端选）：
+- **A**：把 `position` 改成必填（`position: int`，无默认）。契约原话就是「完整 beat（含 ULID、position）」，少传就该 422。
+- **B**：改用 `model_dump(exclude_unset=True)`，把追加兜底救活，并把那次 SQL 挪进真正需要它的分支。
+
+## 🔴 问题 3【小问题】`sqlite3.IntegrityError` 没人接 → 500
+
+position 撞车时抛的是 `sqlite3.IntegrityError`，它**不是** `PackageError` 的子类，所以三个 exception handler 一个都不接，直接 500 + 打 traceback。
+
+（顺带确认：这条 traceback **不泄露正文**——Python 默认不打局部变量，SQL 参数不进日志。问题 6 的结论仍然成立。）
+
+位置冲突是客户端可纠正的状况，应该回一个有类型的 4xx，不是 500。**建议**加一个 handler，或在 `create_beat` 里捕获后包成 `PackageError` 子类。
+
+## 🔴 问题 4【小问题】11 个变异里 6 个存活——整条重排路由零覆盖
+
+**这是逐条手跑的变异矩阵，不是读代码猜的。** 每一行都是把对应实现改坏之后重跑全量 56 个测试：
+
+| 把实现改成 | 结果 |
+| --- | --- |
+| 去掉重叠校验 | 🔴 1 failed |
+| id 重复 409 降级成 422 | 🔴 1 failed |
+| 正文写入顺带回显 entity | 🔴 1 failed |
+| DELETE 不再返回 `deleted[]` | 🔴 1 failed |
+| `work.revision` 不自增 | 🔴 1 failed |
+| **`reorder_beats` 整个掏空成 `NotImplementedError`** | 🟢 **56 passed** |
+| **ULID 校验整条删掉** | 🟢 **56 passed** |
+| **PATCH 丢掉 title / color / tailFollowing** | 🟢 **56 passed** |
+| **范围边界校验删掉（`end > len(text)` 也放行）** | 🟢 **56 passed** |
+| **PATCH 的 `range: null` 永不清空** | 🟢 **56 passed** |
+| **`chapter.version` 不再自增** | 🟢 **56 passed** |
+
+也就是说：**整条 `PUT /chapters/{id}/beats/order` 路由可以从代码里删干净，测试还是全绿。**
+
+按你点名的几项逐条对：
+
+| 要求覆盖的 | 现状 |
+| --- | --- |
+| 节拍重排的整组顺序 | ❌ **零测试**。实现是对的（我手验过），但没有任何测试守着它 |
+| range 为 null | ⚠️ 只断言了返回的 `revision` 数字，**没回读过行**。M11 存活证明「永不清空」也能过 |
+| 末尾跟随 | ⚠️ 同上，只 PATCH 了一次看 revision，没验落库、没验聚合里回来是 bool |
+| 删除 | ⚠️ 验了 `{revision, deleted}` 形状，**没验行真的没了**，也没验剩下的位置（问题 1 就是从这个洞里漏出来的） |
+| PATCH 的部分字段 | ❌ title / color 从未单独测过。M6 存活 |
+| ULID 校验 | ❌ **零测试**。M5 存活 |
+| 范围边界 | ❌ **零测试**。`end > len(text)`、`end <= start`、`start < 0`、以及 `end == len(text)` 应放行，都没测 |
+| PATCH 上的重叠 | ❌ 只测了 POST 那条 |
+
+还有一条**取样问题**：三个测试全都打在 `c4`——一个正文为空、一条节拍都没有的章。种子里真正有内容的 `c3`（303 字、3 条带范围的节拍）**从来没被碰过**。对着空章测重叠校验，等于对着空集合断言。
+
+另外，`chapter.version` 我核实过**不是**违反 design 3.2：`types.ts:63` 明确写了「Bumped on every stored text write. Nothing sends it back yet」——自增就是基线契约要的行为，被自增的值也确实随读取下发（实测 0 → 2）。但**它同样没有测试**（M7 存活），而它是一条写在 `types.ts` 里的契约。
+
+**建议补的测试**（每条我都已验证过「回退实现必然变红」，可直接照做）：
+
+1. 重排：整组顺序落库 → 重放幂等 → 少给 / 混外章 / 塞重复 各自被拒 → 失败后位置不变 → 成功后位置仍连续。
+2. ULID：小写、含 `I`/`L`/`O`/`U`、长度不对、空串，逐个 422。
+3. PATCH 逐字段**回读行**：`range: null` 两列都清空、`tailFollowing` 经聚合回来是 `true`、title、color。
+4. 范围边界四条，含 `end == len(text)` 必须放行。
+5. PATCH 上的重叠被拒。
+6. 删除后**回读**：行没了、剩余位置连续、紧接着追加成功（即问题 1）。
+7. 对着 `c3` 的种子节拍做一遍重叠校验，别只用空章。
+8. `chapter.version` 每次正文写入 +1，且随 `GET /work` 下发。
+9. 写入路径的日志洁净度——PRD 验收里那条「抽查『章保存失败』这条日志，确认不含正文片段」目前**没有任何可执行测试**守着。挂进既有的 `test_no_content_leaks.py` 最省事。
+
+## 🟡 问题 5【小问题】`quality-guidelines.md` 承诺了本分支没做到的覆盖
+
+文件本身填得不错——**没有模板残留、没有空话**，三条命令是真命令且我实跑全绿，「每个级联删除都要有测试」**写死了两处**（Required Patterns 一处、Code Review Checklist 一处）。评审点 8 的这三问都通过。
+
+但它自己写着：
+
+> 新增测试必须能证伪实现：……写入、唯一 ID、范围边界、重排、revision、自增和失败事务均需覆盖。
+
+对照问题 4 的矩阵：**唯一 ID（格式）、范围边界、重排、失败事务**四项都没覆盖。规范先于实现落地是好事，但落差要么补上测试、要么改措辞——不能让一份规范一上线就是假的。**建议按问题 4 补测试来消掉落差**，别改措辞。
+
+## 🟡 问题 6【小问题】`TextBody` / `BeatOrder` 会默默吞掉 `expected_version`
+
+```
+PUT  /chapters/c4/text        {text:"abc",   expected_version:7}  -> 200 ✅ 被接受
+PUT  /chapters/c3/beats/order {beatIds:[…],  expected_version:7}  -> 200 ✅ 被接受
+POST /chapters/c4/beats       {…,            expected_version:7}  -> 422 extra_forbidden
+```
+
+四个 pydantic 模型里只有 `BeatBody` / `BeatPatch` 加了 `ConfigDict(extra="forbid")`。而 `expected_version` 恰恰是契约和这条线自己写的规范都点名**禁止**的字段。现在前端要是哪天把冲突保护长回来，服务端不会告诉它，只会静默忽略。
+
+**建议**：给 `TextBody` 和 `BeatOrder` 补上同样的 `extra="forbid"`。两行。
+
+## 🟡 问题 7【小问题】「节拍不存在」回的是 422 `invalid_package`
+
+```
+DELETE /beats/<已删掉的>    -> 422 {"error":"invalid_package","detail":"no such beat"}
+PATCH  /beats/<不存在的>    -> 422
+POST   /chapters/nope/beats -> 422
+```
+
+PRD 要求前端「失败则回滚本地状态并提示」。对那段代码来说，「这条节拍已经没了，去对齐」和「你的请求体有问题，这是个 bug」是两种处境，现在都以 `invalid_package` 的面目到达。而 `invalid_package` 这个 error code 用来说「节拍不存在」本身也名不副实。
+
+**建议**：加一个 `NotFoundError(PackageError)` → 404，照着现成的 `PackageNotFoundError` 抄。三行。
+
+## 🟡 问题 8【小问题】`app.py` 删掉了 12 行注释，其中两处是承重的
+
+被删掉的：
+
+```
+- # This module is the composition root. Modules that register aggregate loaders
+- # or cascade actions do so at import, so every one of them must be imported
+- # here — a module nobody imports would have its cleanup silently skipped during
+- # a cascade. `08-15` adds its card module to this list.
+- from . import timeline as _timeline  # noqa: F401  (imported for its registrations)
+```
+
+`noqa` 后面那句「(imported for its registrations)」也一起没了。下一个来清理「这个 import 没人用」的人，会静默弄坏级联删除，而且现场不会留下任何提示。**`08-15` 的卡片模块马上要加进这张单子。**
+
+```
+- # Every handler interpolates only schema numbers and fixed validation
+- # messages. Manuscript text, card descriptions and keys never reach a
+- # response body (08-14-first-version-scope/prd.md:300 「日志与错误信息不得写出作品正文或密钥」).
+```
+
+这正是本 child 的 PRD 点名「最容易违反」的那条不变量。在**新增五条写入路由**的同一个提交里把它的说明删掉，方向反了。
+
+另有无谓的格式改动：三处 `JSONResponse(...)` 被压成单行、`import uvicorn` 后面的空行被去掉——都是本线不需要改的代码，只是给 diff 添噪音。
+
+**建议**：把这 12 行注释恢复，并顺手把新增的五条写入路由纳入第二条注释的表述范围。
+
+## 🟡 问题 9【小问题·观感】16 行超过项目自己设的 `line-length = 100`
+
+`app.py` 8 行（最长 125），`manuscript.py` 8 行（最长 133）。
+
+ruff 之所以没报，是因为 `[tool.ruff]` 只设了 `line-length`，**从没 select 过 `E501`**，默认规则集 `E4,E7,E9,F` 不含它。也就是说这个限制目前根本没在执行。
+
+**建议**：本线只需把这 16 行折一下。至于要不要给 `[tool.ruff.lint]` 加 `select = [..., "E501"]` 把限制真正打开——那是 base 分支的决定，**不该由这条线顺手改**。
+
+## ⚪ 观察 10【不要求改】缩短正文会把已有节拍范围晾在正文之外
+
+```
+PUT /chapters/c3/text {text:"短"}   -> 200
+落库仍是: b4 [0,37)  b5 [39,103)  b6 [105,242)   ← 正文现在只有 1 个字
+```
+
+`end <= len(text)` 这条边界只在**节拍写入**时校验，**正文写入**时不校验。于是库里可以存在一个 `create_beat` / `update_beat` 自己都会拒绝的状态。
+
+**我不建议加服务端夹取**——PRD 明确把重对齐交给客户端的 `remapBeatRangesAfterTextChange`，服务端夹取会跟它打架。只建议在 `save_chapter_text` 里加**一行注释**点明这个不对称，免得下一个读到的人把它「修好」。
+
+---
+
+# 三、分流
+
+| # | 问题 | 判定 | 大概工作量 |
+| --- | --- | --- | --- |
+| 1 | 删除留下 position 空洞 → 下次创建 500 | 小问题 | ~5 行 + 1 测试 |
+| 2 | `position` 默认 0 / 追加是死代码 | 小问题 | ~2 行（二选一） |
+| 3 | `IntegrityError` 没人接 → 500 | 小问题 | ~3 行 |
+| 4 | 6 个变异存活；重排与 ULID 零覆盖 | 小问题 | ~150 行测试 |
+| 5 | 规范承诺 > 实际覆盖 | 小问题 | 由 #4 一并消掉 |
+| 6 | 两个模型漏了 `extra="forbid"` | 小问题 | 2 行 |
+| 7 | 「不存在」回 422 而非 404 | 小问题 | ~6 行 |
+| 8 | 删掉 12 行承重注释 | 小问题 | ~12 行 |
+| 9 | 16 行超 line-length | 小问题 | 折行 |
+| 10 | 缩短正文晾出旧范围 | 观察 | 1 行注释 |
+
+**全部是「小问题」，就地返修，不需要 `-r2`。** 模块划分、单点、契约形状、重叠校验、revision 全对，一处都不用重做；返修合计约 40 行实现 + 约 150 行测试。改完请交回**同一个评审人**复审。
