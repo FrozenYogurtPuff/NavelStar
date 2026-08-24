@@ -569,3 +569,164 @@ S1 5/40  S2 0/40  S3 2/40  S4 14/40  S5 20/20
 6. **R8 R12 R16** —— 把 `test_material_reorder_starts_immediate_before_sibling_read` 参数化到 `create_material` / `update_material` / `delete_material` 三条上。现在 5 条写路径只有 1 条有护栏，而正文线栽的正是「reorder 改了、create/update 忘了」
 
 不用改：R6 / R15 / R19（语义等价变异）；stress 只锚 1 个时间点（按协调端定的验收标准已通过，是否摊开由协调端定）。
+
+---
+
+# 复审（第 3 轮）—— 返修提交 `713ff2f`
+
+- 复审：Claude，2026-08-25
+- 只跑点名的四处 + 变异矩阵；`materials.py` / `app.py` / `seed.py` 与第 2 轮**逐字节相同**（md5 一致），所以第 2 轮的并发结论原样成立，未重跑
+- `120 passed`，`ruff check backend` / `mypy backend` 全绿
+
+## 结论
+
+**四处里三处通过，第 4 处（stress 引用摊开）没达到你自己写的验收标准。** 差一行 + 一条断言，仍是「小问题」。
+
+变异矩阵 16 个：**14 杀 2 存活**（上一轮 26 个里 13 存活 / 10 个真缺口）。真缺口从 10 降到 **1**。
+
+## ① R22 层级断言 —— 通过 ✅
+
+新断言：
+
+```python
+children = {}
+for node in stress["timeNodes"]:
+    children.setdefault(node["parentId"], []).append(node)
+roots = children[None]
+folders = [n for n in stress["timeNodes"] if n["kind"] == "folder"]
+assert len(roots) == 6
+assert all(children.get(folder["id"]) for folder in folders)
+```
+
+按你说的**亲手拍平了一次**，另外又拍了两种别的形状，三种全红：
+
+| 变异 | 结果 |
+|---|---|
+| **T1** 240 个点全设成根节点、30 个文件夹留成空壳（你点名的那个） | **killed** ✅ |
+| T2 点提到深度 1（挂到卷下，24 个段文件夹清空） | **killed** ✅ |
+| T3 拆掉嵌套，24 个段升成根（点仍挂在段下） | **killed** ✅ |
+
+`len(roots) == 6` 挡住拍平，`all(children.get(folder))` 挡住空壳文件夹，两条合起来盖住了「层级看着在其实是平的」这一类。倒退修复了。
+
+（同一行里还有一条 `assert len(roots) < 240`——被前一行 `== 6` 完全覆盖，是死断言。无害，不要求改。）
+
+## ② `BEGIN IMMEDIATE` 护栏参数化 —— 通过 ✅
+
+`test_material_writes_begin_immediate_before_first_read` 已 `@pytest.mark.parametrize` 到 `create` / `update` / `delete` / `reorder`。逐条挪到读之后：
+
+| 变异 | 结果 |
+|---|---|
+| T5 `create_material` 的 `BEGIN IMMEDIATE` 挪到 `_ensure_unique_id` 之后 | **killed** ✅ |
+| T6 `update_material` 挪到存在性检查之后 | **killed** ✅ |
+| T7 `delete_material` 挪到存在性检查之后 | **killed** ✅ |
+| T8 `reorder_materials` 挪到读兄弟之后 | **killed** ✅ |
+
+四条全红。正文线栽的那个形状（reorder 改了、create/update 忘了）现在装不上了。
+
+关于你说的「5 条路径要 5 条护栏」：第 5 条 `update_work_title` **没有「先读后写」**——它是一条盲写 UPDATE 加一次 revision 自增，两条 DML 落在同一个隐式事务里仍然原子。这正是我上一轮判为语义等价、你已认可不用再看的 R19（全部 5 处换成 `BEGIN DEFERRED` 后，S5 并发探针照样 20/20 干净）。所以 **4 条读-校验-写路径配 4 条护栏是对的数**，不是漏了一条。
+
+## ③ 六条清单项 —— 通过 ✅
+
+新加的 `test_material_id_position_and_unknown_entity_validation` 一条盖六项，逐条证伪：
+
+| 变异 | 结果 |
+|---|---|
+| T9 `_require_id` → no-op | **killed** ✅ |
+| T10 ULID 正则放宽到接受小写 | **killed** ✅（断言是具体的，不是「随便一个 4xx」） |
+| T11 `_ensure_unique_id` → no-op | **killed** ✅ |
+| T12 重复 id 从 409 `duplicate_id` 降级成 422 | **killed** ✅（唯一性校验没被当成写入冲突） |
+| T14 `MaterialCreate` 去掉 `Field(ge=0)` | **killed** ✅ |
+| T15 `update_material` 去掉 404 检查 | **killed** ✅ |
+| T16 `delete_material` 去掉 404 检查 | **killed** ✅ |
+
+七个变异全红，测试里每一段都独立杀掉了至少一个变异，没有恒真段落。
+
+## ④ stress 引用摊开 —— **没达到你写的验收标准** ❌
+
+改法是把 `"sv0-a0-t0" if index == 0 else None` 换成 `point_ids[index % len(point_ids)]`。
+
+**这个 `%` 永远不会绕回来**：章 8 个、计划节点 8 个、textRef 11 个，全都远小于 240，所以 `index % 240 == index`——等于只取了 `point_ids` 的**前 11 个**，而 `point_ids` 是前序遍历出来的，前 11 个正好是同一个段文件夹里的连号。
+
+实测：
+
+```
+引用总数 27（章 8 / 计划节点 8 / textRef 11）
+命中不同时间点 11 / 240
+命中的点  sv0-a0-t0 … sv0-a0-t9, sv0-a1-t0
+按卷分布  {sv0: 11, sv1: 0, sv2: 0, sv3: 0, sv4: 0, sv5: 0}
+按段分布  {sv0-a0: 10, sv0-a1: 1}   （共 24 段）
+```
+
+你写的验收是两句：「核实**摊到了多个点上**，且**随机挑几个点删都能压到级联**」。
+
+- 摊到多个点上：✅ 从 1 个变成 11 个。
+- 随机挑几个点删都能压到：❌ **随机取 20 个点，只有 1 个 `delete-impact` 非零**。全量扫 240 个点，只有 11 个（**4.6%**）删除时会清理引用，且全部集中在第 1 卷；第 2–6 卷一个都没有。
+
+也就是说在压力包上随手拖删，95% 的情况 `cleared` 仍然是空的——和上一轮 1/240 相比是好转，但没到你要的「随机挑几个点删都能压到」。
+
+**而且没有任何断言锁住它。** 变异 **T4**（把 `point_ids` 截成 `[:1]`，即退回上一轮的「只锚一个点」）—— **120 个测试全绿，SURVIVED**。测试里只有 `any(chapter["timePointId"])` / `any(node["timePointId"])`，一个点就能满足。这正是本树反复出现的「断言看着在、其实拦不住退化」。
+
+### 修法（一行 + 一条断言）
+
+把取模换成等距取样。我在评审侧模拟过（没有改实现方的文件）：
+
+```python
+# 章、计划节点、textRef 各自按自己的条数等距铺开
+point_ids[index * len(point_ids) // count]
+```
+
+结果：
+
+```
+命中不同时间点 18 / 240
+按卷分布  {sv0: 3, sv1: 3, sv2: 3, sv3: 4, sv4: 3, sv5: 2}   ← 6 卷全覆盖
+按段分布  15 / 24 段
+```
+
+再补一条锁住它的断言（能杀掉 T4）：
+
+```python
+referenced = (
+    {c["timePointId"] for c in stress["chapters"]}
+    | {n["timePointId"] for n in stress["nodes"]}
+    | {r["timePointId"] for n in stress["nodes"] for r in n["textRefs"]}
+)
+assert len(referenced) >= 15
+assert len({p.split("-")[0] for p in referenced}) == 6   # 六卷都摸得到
+```
+
+## 变异矩阵总表（16 个）
+
+**killed 14**：T1 T2 T3（层级）、T5 T6 T7 T8（`BEGIN IMMEDIATE` ×4）、T9 T10 T11 T12 T14 T15 T16（六条清单项）。
+
+**survived 2**：
+
+| 变异 | 判定 |
+|---|---|
+| **T4** stress 引用退回单点 | **真缺口**，见 ④ |
+| T13 `create_material` 去掉领域层 `position >= 0` 校验 | **不记账**。HTTP 边界上 pydantic 的 `Field(ge=0)` 已经挡住（T14 被杀就是证据），去掉这层不改变任何 API 可见行为——与我上一轮判的 R6 / R15 / R19 同类。顺带一提：里面那句 `isinstance(position, bool)` 是够不着的死代码，pydantic 会先把 `true` 转成 `1` 再交给领域函数（实测 `{"position": true}` → 200，落在 position 1）。都不要求改。 |
+
+真缺口从上一轮的 **10 个降到 1 个**。
+
+## 既有测试 —— 仍然零改动 ✅
+
+对 base 分支 `backend-backfill` 的累计 numstat：
+
+```
+5    0   backend/tests/test_contract.py
+144  0   backend/tests/test_materials.py
+```
+
+**全仓测试文件删除行数仍然是 0。** 本轮只动了 `backend/storage.py`（stress 引用）与 `backend/tests/test_materials.py`（新文件）。唯一的 `pytest.skip` 是 conftest 里既有的 `types.ts` 缺失保护，本次未触发。`120 passed`（110 + 10）。
+
+## 并发 —— 沿用第 2 轮结论 ✅
+
+`materials.py` / `app.py` / `seed.py` 本轮**一个字节都没动**（对 `0338eb2` 逐文件 md5 相同），写入路径与事务边界完全未变，所以第 2 轮那份「180 轮全清 + 换 `BEGIN DEFERRED` 后 S1 5/40 / S2 0/40 / S3 2/40 / S4 14/40 立刻转红」的结论原样成立，未重跑。
+
+## 第 4 轮清单（交回 Pi）
+
+只剩一条：
+
+1. **④ stress 引用摊开** —— `stress_seed()` 里把 `point_ids[index % len(point_ids)]` 换成等距取样（章 / 计划节点 / textRef 各按自己的条数），并补一条断言锁住覆盖面（现在 T4 退回单点仍然全绿）。
+
+其余三处已通过，不用再动。
