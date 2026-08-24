@@ -167,6 +167,18 @@ orca orchestration check --run <run> --wait \
 
 **给 worker 的任务书里要写：** dispatch settle 后就用 `orca orchestration send --type status`，或者干脆把结论打在自己终端上；**绝不要**对协调端的 Run 执行 `check` / `--ack` —— 有一个 worker 这么干过，ack 会把整批标记已读，吃掉别的 worker 发给协调端的消息。
 
+### 评审合并时，worktree 必须基于合并分支
+
+派普通实现的评审，`--base-branch backend-backfill` 是对的——评审用 `git show <分支>:<文件>` 去看被评审的东西即可。
+
+**但派「合并」的评审时这样开就是错的**：worktree 里的**工作树是主干**，不含合并提交。凡是「grep 当前工作树」「跑当前工作树的测试」这类检查，验的全是合并前的状态。
+
+已经真实发生过一次：`main` 追平那条线的评审报了「`insertTimeNodeAfter` 仍残留」「`DEFAULT_BEAT_COLORS` 仍有引用」两条不通过，实际在合并分支上都是零命中——它查的是自己那棵不含合并的树。
+
+**一眼识破的信号**：**测试数对不上**。实现方报 482，评审报 328——328 正是合并前的数，说明它根本没跑到 rci 带来的测试。协调端收到评审结论时，**先对测试数**，对不上就先怀疑树不对，别急着转返修。
+
+**正确做法**：`--base-branch <合并分支>`，或者在任务书里写死「用 `git worktree add --detach <scratch> <合并提交>` 建副本再验」。后者更稳，评审方本来就常用这招做证伪。
+
 ### 合并方向：`--ours` 在「把主干合进特性分支」时是反的
 
 worker 在自己分支上跑 `git merge backend-backfill` 时：
