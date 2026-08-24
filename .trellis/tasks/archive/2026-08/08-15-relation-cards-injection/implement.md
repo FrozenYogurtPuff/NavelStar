@@ -150,6 +150,42 @@ orca orchestration worker-start --task <task_id> --worktree new-child \
 - 任务书里要写清**只准动哪些文件**（见下表），同一波内文件不重叠是并行安全的唯一保证。
 - worker 有问题走 `orca orchestration ask` 阻塞提问，不要让它把问题写进文件然后停下。
 
+### 上浮规矩（写进每一份子 worker 任务书）
+
+两条规则，分界是**你自己有没有把握**：
+
+- **有把握，且属于记账 / 机制 / 被技术约束逼出来的方案** —— 自己定，在 `worker_done` 里说一声即可。
+- **拿不准** —— 不管看起来多小，**立刻用 `orca orchestration ask` 阻塞上浮**。
+  不要「先按自己的想法做着，回头再说」，也不要攒到 `worker_done` 里一起报。
+
+判断自己算不算「拿不准」的信号，出现任何一个就是：
+
+- 你在两个方案之间来回；
+- 你要写「我倾向……但是」；
+- **你发现文档和代码打架**；
+- 你要替用户推断他没说过的意图。
+
+> 本任务里 W3 就撞上了第三条（`design.md` 1.8 与第 6 节 ⑦ 互相矛盾）。它当时按「晚者优先」自己定了、
+> 在 `worker_done` 里报的——结论正确，但按这条规矩应当当场 `ask`。文档打架意味着**有人的意图没被记下来**，
+> 猜对了也只是运气好。
+
+### 收尾：不合并，请作者 review
+
+特性做完**不要合回 `main`**。改成把成品摆到作者面前，合不合由他看过决定：
+
+```bash
+PORT=$((RANDOM % 10000 + 30000))
+cd frontend && npm run dev -- --port $PORT --strictPort
+```
+
+- **随机端口 + `--strictPort`**。默认的 5173 常被别的 worktree 占着，而 vite 不加 `--strictPort` 会
+  悄悄递增到下一个空端口——那个端口很可能是别人的服务。**汇报里必须写出实际端口号**，不要写「默认端口」。
+- 起好之后 `orca tab create --url http://localhost:$PORT --json`，然后告诉作者四样：
+  **URL、这一版包含什么、建议重点看哪几处、两条 fixture 怎么切**。
+
+> 本任务的浏览器回归里，页面自己跳到了另一个 worktree 的 5173，有一次观察是在**别人的构建**上做的。
+> 每条观察都核一下 `orca eval` 返回里的 `origin`。
+
 ### worktree 命名规范
 
 规范全文在主 checkout 的 `docs/conventions/worktree-naming.md`。要点：
