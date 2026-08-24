@@ -20,6 +20,7 @@ from . import timeline as _timeline  # noqa: F401  (imported for its registratio
 from .app_requests import StrictRequest
 from .manuscript import DuplicateIdError
 from .materials import (
+    MaterialConstraintError,
     create_material,
     delete_material,
     reorder_materials,
@@ -137,6 +138,8 @@ class MaterialOrder(StrictRequest):
 
 
 class WorkPatch(StrictRequest):
+    # The sole editable work field is intentionally required; an empty body
+    # should be rejected rather than bumping the revision for no change.
     title: str
 
 
@@ -191,6 +194,7 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
 
     @app.exception_handler(TimeNodeConstraintError)
     @app.exception_handler(PlanConstraintError)
+    @app.exception_handler(MaterialConstraintError)
     async def constraint_handler(_: Any, exc: PackageError) -> JSONResponse:
         return JSONResponse(
             status_code=422, content={"error": "constraint_violated", "detail": str(exc)}

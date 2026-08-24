@@ -392,8 +392,21 @@ def stress_seed() -> dict[str, Any]:
                 nodes.append({"id": f"{arc_id}-t{moment}", "parentId": arc_id, "position": moment, "kind": "point", "title": f"{volume + 1}-{arc + 1}-{moment + 1} 时刻", "description": "世界在这里换了一次样子。" if moment % 3 == 0 else ""})
     seed["timeNodes"] = nodes
     seed["title"] = "压力测试"
-    seed["chapters"] = [{**chapter, "timePointId": None} for chapter in seed.get("chapters", [])]
-    seed["nodes"] = [{**node, "timePointId": None, "textRefs": [{**ref, "timePointId": None} for ref in node.get("textRefs", [])]} for node in seed.get("nodes", [])]
+    seed["chapters"] = [
+        {**chapter, "timePointId": ("sv0-a0-t0" if index == 0 else None)}
+        for index, chapter in enumerate(seed.get("chapters", []))
+    ]
+    seed["nodes"] = [
+        {
+            **node,
+            "timePointId": ("sv0-a0-t0" if index == 0 else None),
+            "textRefs": [
+                {**ref, "timePointId": ("sv0-a0-t0" if index == 0 else None)}
+                for ref in node.get("textRefs", [])
+            ],
+        }
+        for index, node in enumerate(seed.get("nodes", []))
+    ]
     return seed
 
 

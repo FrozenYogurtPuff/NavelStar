@@ -11,6 +11,10 @@ from .storage import NotFoundError, PackageError, open_package
 _ULID = re.compile(r"^[0-9A-HJKMNP-TV-Z]{26}$")
 
 
+class MaterialConstraintError(PackageError):
+    """The material write violates a material-specific invariant."""
+
+
 def _require_id(value: str) -> None:
     if not _ULID.fullmatch(value):
         raise PackageError("id must be a valid ULID")
@@ -39,13 +43,20 @@ def create_material(package_path: str, material: dict[str, Any]) -> dict[str, in
             position = material["position"]
             if not isinstance(position, int) or isinstance(position, bool) or position < 0:
                 raise PackageError("material position must be non-negative")
-            try:
-                conn.execute(
-                    "INSERT INTO material(id,position,title,use_when,body) VALUES(?,?,?,?,?)",
-                    (material["id"], position, material["title"], material.get("useWhen", ""), material.get("body", "")),
-                )
-            except sqlite3.IntegrityError as exc:
-                raise PackageError("material position is already used") from exc
+            ordered = [row[0] for row in conn.execute("SELECT id FROM material ORDER BY position, id")]
+            ordered.insert(min(position, len(ordered)), material["id"])
+            conn.executemany(
+                "UPDATE material SET position = ? WHERE id = ?",
+                [(-1_000_000 - index, item_id) for index, item_id in enumerate(ordered) if item_id != material["id"]],
+            )
+            conn.execute(
+                "INSERT INTO material(id,position,title,use_when,body) VALUES(?,?,?,?,?)",
+                (material["id"], -1_000_000 - len(ordered), material["title"], material.get("useWhen", ""), material.get("body", "")),
+            )
+            conn.executemany(
+                "UPDATE material SET position = ? WHERE id = ?",
+                [(index, item_id) for index, item_id in enumerate(ordered)],
+            )
             revision = _bump_revision(conn)
             conn.commit()
         except Exception:
@@ -61,10 +72,14 @@ def update_material(package_path: str, material_id: str, changes: dict[str, Any]
             if conn.execute("SELECT 1 FROM material WHERE id = ?", (material_id,)).fetchone() is None:
                 raise NotFoundError("no such material")
             columns = {"title": "title", "useWhen": "use_when", "body": "body"}
-            assignments = [f"{column} = ?" for key, column in columns.items() if key in changes]
-            values = [changes[key] for key in columns if key in changes]
+            assignments = [
+                f"{column} = ?"
+                for key, column in columns.items()
+                if key in changes and changes[key] is not None
+            ]
+            values = [changes[key] for key in columns if key in changes and changes[key] is not None]
             if not assignments:
-                raise PackageError("no material fields to update")
+                raise MaterialConstraintError("material update is empty")
             conn.execute(f"UPDATE material SET {', '.join(assignments)} WHERE id = ?", (*values, material_id))
             revision = _bump_revision(conn)
             conn.commit()
