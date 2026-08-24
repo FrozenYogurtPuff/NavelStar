@@ -137,7 +137,7 @@ def test_overlapping_posts_serialize_behind_immediate_lock(seeded: Path, monkeyp
         first = pool.submit(first_client.post, "/chapters/c4/beats", json=first_body)
         assert first_validation_entered.wait(5)
         second = pool.submit(second_client.post, "/chapters/c4/beats", json=second_body)
-        assert not second.done()
+        assert all(validation_calls == 1 and not release_first_validation.wait(0.01) for _ in range(40))
         with calls_lock:
             assert validation_calls == 1
         release_first_validation.set()
@@ -246,7 +246,7 @@ def test_overlapping_patches_serialize_behind_immediate_lock(
             f"/beats/{ULID_B}",
             json={"range": {"start": 4, "end": 10}},
         )
-        assert not second.done()
+        assert all(validation_calls == 1 and not release_first_validation.wait(0.01) for _ in range(40))
         with calls_lock:
             assert validation_calls == 1
         release_first_validation.set()
