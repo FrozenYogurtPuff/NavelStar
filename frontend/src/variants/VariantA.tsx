@@ -748,12 +748,6 @@ function ConceptCard({
 }) {
   const session = useSession();
 
-  const remove = () => {
-    if (confirmDeleteConcept(currentWork, concept)) {
-      session.deleteConcept(concept.id);
-    }
-  };
-
   return (
     <>
       <TensedEditor
@@ -765,7 +759,7 @@ function ConceptCard({
         nowId={session.nowTimeId}
         onView={(id) => session.setWorldTimeId(id)}
         heading={
-          <div className="flex items-start justify-between gap-4">
+          <div className="flex items-start gap-4">
             <div className="min-w-0 flex-1">
               <input
                 aria-label="设定类型"
@@ -784,12 +778,6 @@ function ConceptCard({
                 className="mt-3 w-full rounded-lg border border-transparent bg-transparent p-0 font-serif text-[38px] font-semibold text-[#2d3733] outline-none focus:border-[#d4b277]"
               />
             </div>
-            <TinyButton
-              onClick={remove}
-              className="mt-1 shrink-0 border border-[#e4d4d4] bg-white text-[#a66060]"
-            >
-              删除
-            </TinyButton>
           </div>
         }
       />
@@ -1060,19 +1048,25 @@ function SettingList({ currentWork, query }: { currentWork: Work; query: string 
                 {cards.length}
               </span>
             </button>
-            {!shut.has(type) &&
-              cards.map((card) =>
-                row(
-                  card.id,
-                  card.title,
-                  "",
-                  card.id === session.conceptId &&
-                    session.settingView === "concept",
-                  "bg-[#7aa28f]",
-                  () => openConcept(card.id),
-                  () => removeConcept(card),
-                ),
-              )}
+            {/* Indented under the type that owns them: this is the only view
+                with a heading above the cards, and left-aligning the two made
+                the heading read as one more card. */}
+            {!shut.has(type) && (
+              <div role="group" aria-label={`${type} 条目`} className="pl-4">
+                {cards.map((card) =>
+                  row(
+                    card.id,
+                    card.title,
+                    "",
+                    card.id === session.conceptId &&
+                      session.settingView === "concept",
+                    "bg-[#7aa28f]",
+                    () => openConcept(card.id),
+                    () => removeConcept(card),
+                  ),
+                )}
+              </div>
+            )}
           </div>
         ))}
       </>
@@ -1119,7 +1113,7 @@ function RelationCard({
       nowId={session.nowTimeId}
       onView={(id) => session.setWorldTimeId(id)}
       heading={
-    <div className="flex items-start justify-between gap-4">
+          <div className="flex items-start gap-4">
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
                 <input
@@ -1169,14 +1163,6 @@ function RelationCard({
                 </button>
               </h2>
             </div>
-            <TinyButton
-              onClick={() => {
-                if (window.confirm(`删除这条关系？`)) session.deleteRelation(relation.id);
-              }}
-              className="mt-1 shrink-0 border border-[#e4d4d4] bg-white text-[#a66060]"
-            >
-              删除
-            </TinyButton>
           </div>
       }
     />
@@ -1194,7 +1180,24 @@ function WorldWorkbench() {
   const settingMatches = currentWork.concepts.filter((item) => `${item.title}${item.type}${item.description}`.includes(query));
   const settingCount = settingMatches.length + currentWork.relations.length;
   const materialMatches = currentWork.materials.filter((item) => `${item.title}${item.body}${item.useWhen}`.includes(query));
-  return <div className="min-h-0 flex-1 overflow-y-auto bg-[#f7f3ee]"><div className="flex items-end justify-between border-b border-[#d8cfc4] bg-[#fbfaf7] px-8 pb-4 pt-7"><div><Kicker className="text-[#a0958a]">世界之内 · 世界之外</Kicker><h1 className="mt-2 font-serif text-[30px] font-semibold text-[#2d3733]">世界观</h1><p className="mt-1 text-[13px] text-[#958a80]">设定是故事世界里成立的概念；资料是作者保留的外部材料。</p></div><button type="button" onClick={() => { session.setWorldPane("setting"); session.setConceptId(session.insertConcept()); }} className="rounded-lg bg-[#172c2a] px-3 py-2 text-[13px] text-[#f6e7b0]"><Glyph name="plus" />新建设定</button></div><div className="grid grid-cols-[340px_minmax(0,1fr)] gap-0"><aside className="border-r border-[#d8cfc4] p-6"><div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2"><Glyph name="search" className="text-[#a0958a]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索设定与资料" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none" /><span className="text-[12px] text-[#b2a79c]">⌘ K</span></div><div className="mt-7 flex items-center justify-between"><div className="flex gap-1 rounded-lg bg-[#ece7e0] p-1"><button type="button" onClick={() => session.setWorldPane("setting")} className={`rounded-md px-3 py-1.5 text-[13px] ${session.worldPane === "setting" ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278]"}`}>设定 <span className="ml-1 text-[12px]">{settingCount}</span></button><button type="button" onClick={() => session.setWorldPane("material")} className={`rounded-md px-3 py-1.5 text-[13px] ${session.worldPane === "material" ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278]"}`}>资料 <span className="ml-1 text-[12px]">{materialMatches.length}</span></button></div><TinyButton className="h-7 w-7 rounded-lg p-0 text-[#927044]"><Glyph name="filter" /></TinyButton></div>{session.worldPane === "setting" && <div className="mt-3 flex gap-1 rounded-lg bg-[#f2eee8] p-1">{SETTING_VIEWS.map((view) => <button key={view.id} type="button" onClick={() => session.setSettingView(view.id)} className={`flex-1 rounded-md px-2 py-1 text-[12px] transition ${session.settingView === view.id ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278] hover:text-[#5a5149]"}`}>{view.label}</button>)}</div>}<div className="mt-5 space-y-1">{session.worldPane === "setting" ? <SettingList currentWork={currentWork} query={query} /> : materialMatches.map((item) => <button type="button" key={item.id} onClick={() => session.setMaterialId(item.id)} className={`group flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left ${item.id === material.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 rounded-full bg-[#c59a62]" /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]">{item.title}</span><span className="mt-1 block line-clamp-1 text-[12px] text-[#a2978d]">{item.useWhen}</span></span><Glyph name="arrow" className="text-[#bdb1a5] opacity-0 group-hover:opacity-100" /></button>)}</div></aside><section className="min-h-[calc(100vh-155px)] bg-[#fffdf9] px-12 py-9"><div className="mx-auto max-w-[760px]">{session.worldPane === "setting" ? (session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : <ConceptCard currentWork={currentWork} concept={concept} />) : <><div className="flex items-center justify-between"><div><Tag tone="accent">参考资料</Tag><h2 className="mt-3 font-serif text-[38px] font-semibold text-[#2d3733]">{material.title}</h2></div><TinyButton className="border border-[#d8cfc4] bg-white text-[#71675e]"><Glyph name="more" /></TinyButton></div><div className="mt-8 rounded-xl bg-[#f6f0e4] p-4"><div className="text-[12px] text-[#a0958a]">何时参考</div><div className="mt-1 text-[14px] text-[#675b50]">{material.useWhen}</div></div><textarea defaultValue={material.body} className="mt-6 h-64 w-full resize-none rounded-xl border border-[#e4ddd5] bg-white p-5 font-serif text-[19px] leading-9 text-[#3b3631] outline-none focus:border-[#c69745]" /><div className="mt-3 text-[12px] text-[#a0958a]">资料参与检索与阅读，不会自动变成设定或故事事实。</div></>}</div></section></div></div>;
+
+  /**
+   * Whichever card the right-hand pane is showing. The delete used to live in
+   * the card's own heading, where its subject was never in doubt; up here next
+   * to 新建设定 the pair reads as 加 and 减 on the same list, so this has to
+   * resolve the subject the same way the pane below does.
+   */
+  const removeOpenCard = () => {
+    if (session.settingView === "relation" && relation) {
+      if (window.confirm(`删除「${relationLabel(currentWork, relation)}」？`))
+        session.deleteRelation(relation.id);
+      return;
+    }
+    if (concept && confirmDeleteConcept(currentWork, concept))
+      session.deleteConcept(concept.id);
+  };
+
+  return <div className="min-h-0 flex-1 overflow-y-auto bg-[#f7f3ee]"><div className="flex items-end justify-between border-b border-[#d8cfc4] bg-[#fbfaf7] px-8 pb-4 pt-7"><div><Kicker className="text-[#a0958a]">世界之内 · 世界之外</Kicker><h1 className="mt-2 font-serif text-[30px] font-semibold text-[#2d3733]">世界观</h1><p className="mt-1 text-[13px] text-[#958a80]">设定是故事世界里成立的概念；资料是作者保留的外部材料。</p></div><div className="flex shrink-0 items-center gap-2">{session.worldPane === "setting" && <button type="button" onClick={removeOpenCard} className="rounded-lg bg-[#a66060] px-3 py-2 text-[13px] text-white transition hover:bg-[#8f5252]">删除条目</button>}<button type="button" onClick={() => { session.setWorldPane("setting"); session.setConceptId(session.insertConcept()); }} className="rounded-lg bg-[#172c2a] px-3 py-2 text-[13px] text-[#f6e7b0]">＋ 新建设定</button></div></div><div className="grid grid-cols-[340px_minmax(0,1fr)] gap-0"><aside className="border-r border-[#d8cfc4] p-6"><div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2"><Glyph name="search" className="text-[#a0958a]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索设定与资料" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none" /><span className="text-[12px] text-[#b2a79c]">⌘ K</span></div><div className="mt-7 flex items-center justify-between"><div className="flex gap-1 rounded-lg bg-[#ece7e0] p-1"><button type="button" onClick={() => session.setWorldPane("setting")} className={`rounded-md px-3 py-1.5 text-[13px] ${session.worldPane === "setting" ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278]"}`}>设定 <span className="ml-1 text-[12px]">{settingCount}</span></button><button type="button" onClick={() => session.setWorldPane("material")} className={`rounded-md px-3 py-1.5 text-[13px] ${session.worldPane === "material" ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278]"}`}>资料 <span className="ml-1 text-[12px]">{materialMatches.length}</span></button></div><TinyButton className="h-7 w-7 rounded-lg p-0 text-[#927044]"><Glyph name="filter" /></TinyButton></div>{session.worldPane === "setting" && <div className="mt-3 flex gap-1 rounded-lg bg-[#f2eee8] p-1">{SETTING_VIEWS.map((view) => <button key={view.id} type="button" onClick={() => session.setSettingView(view.id)} className={`flex-1 rounded-md px-2 py-1 text-[12px] transition ${session.settingView === view.id ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278] hover:text-[#5a5149]"}`}>{view.label}</button>)}</div>}<div className="mt-5 space-y-1">{session.worldPane === "setting" ? <SettingList currentWork={currentWork} query={query} /> : materialMatches.map((item) => <button type="button" key={item.id} onClick={() => session.setMaterialId(item.id)} className={`group flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left ${item.id === material.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 rounded-full bg-[#c59a62]" /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]">{item.title}</span><span className="mt-1 block line-clamp-1 text-[12px] text-[#a2978d]">{item.useWhen}</span></span><Glyph name="arrow" className="text-[#bdb1a5] opacity-0 group-hover:opacity-100" /></button>)}</div></aside><section className="min-h-[calc(100vh-155px)] bg-[#fffdf9] px-12 py-9"><div className="mx-auto max-w-[760px]">{session.worldPane === "setting" ? (session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : <ConceptCard currentWork={currentWork} concept={concept} />) : <><div className="flex items-center justify-between"><div><Tag tone="accent">参考资料</Tag><h2 className="mt-3 font-serif text-[38px] font-semibold text-[#2d3733]">{material.title}</h2></div><TinyButton className="border border-[#d8cfc4] bg-white text-[#71675e]"><Glyph name="more" /></TinyButton></div><div className="mt-8 rounded-xl bg-[#f6f0e4] p-4"><div className="text-[12px] text-[#a0958a]">何时参考</div><div className="mt-1 text-[14px] text-[#675b50]">{material.useWhen}</div></div><textarea defaultValue={material.body} className="mt-6 h-64 w-full resize-none rounded-xl border border-[#e4ddd5] bg-white p-5 font-serif text-[19px] leading-9 text-[#3b3631] outline-none focus:border-[#c69745]" /><div className="mt-3 text-[12px] text-[#a0958a]">资料参与检索与阅读，不会自动变成设定或故事事实。</div></>}</div></section></div></div>;
 }
 
 export function VariantA() {
