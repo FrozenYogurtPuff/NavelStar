@@ -392,21 +392,22 @@ def stress_seed() -> dict[str, Any]:
                 nodes.append({"id": f"{arc_id}-t{moment}", "parentId": arc_id, "position": moment, "kind": "point", "title": f"{volume + 1}-{arc + 1}-{moment + 1} 时刻", "description": "世界在这里换了一次样子。" if moment % 3 == 0 else ""})
     seed["timeNodes"] = nodes
     seed["title"] = "压力测试"
+    point_ids = [node["id"] for node in nodes if node["kind"] == "point"]
     seed["chapters"] = [
-        {**chapter, "timePointId": ("sv0-a0-t0" if index == 0 else None)}
+        {**chapter, "timePointId": point_ids[index % len(point_ids)]}
         for index, chapter in enumerate(seed.get("chapters", []))
     ]
-    seed["nodes"] = [
-        {
-            **node,
-            "timePointId": ("sv0-a0-t0" if index == 0 else None),
-            "textRefs": [
-                {**ref, "timePointId": ("sv0-a0-t0" if index == 0 else None)}
-                for ref in node.get("textRefs", [])
-            ],
-        }
-        for index, node in enumerate(seed.get("nodes", []))
-    ]
+    ref_index = 0
+    stress_nodes: list[dict[str, Any]] = []
+    for index, node in enumerate(seed.get("nodes", [])):
+        refs: list[dict[str, Any]] = []
+        for ref in node.get("textRefs", []):
+            refs.append({**ref, "timePointId": point_ids[ref_index % len(point_ids)]})
+            ref_index += 1
+        stress_nodes.append(
+            {**node, "timePointId": point_ids[index % len(point_ids)], "textRefs": refs}
+        )
+    seed["nodes"] = stress_nodes
     return seed
 
 

@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from backend import materials
@@ -48,7 +49,10 @@ def test_material_patch_null_does_not_write_null_or_bump_revision(seeded: Path) 
     assert material["title"] and material["useWhen"] is not None and material["body"] is not None
 
 
-def test_material_reorder_starts_immediate_before_sibling_read(seeded: Path, monkeypatch: Any) -> None:
+@pytest.mark.parametrize("operation", ["create", "update", "delete", "reorder"])
+def test_material_writes_begin_immediate_before_first_read(
+    seeded: Path, monkeypatch: Any, operation: str
+) -> None:
     traces: list[str] = []
     original_open = materials.open_package
 
@@ -59,9 +63,49 @@ def test_material_reorder_starts_immediate_before_sibling_read(seeded: Path, mon
             yield conn
 
     monkeypatch.setattr(materials, "open_package", traced_open)
-    materials.reorder_materials(str(seeded), ["m2", "m1"])
+    if operation == "create":
+        materials.create_material(
+            str(seeded),
+            {"id": MATERIAL_ID, "position": 1, "title": "新卡"},
+        )
+    elif operation == "update":
+        materials.update_material(str(seeded), "m1", {"title": "改卡"})
+    elif operation == "delete":
+        materials.delete_material(str(seeded), "m1")
+    else:
+        materials.reorder_materials(str(seeded), ["m2", "m1"])
     assert traces[0].upper().startswith("BEGIN IMMEDIATE")
     assert traces[1].upper().startswith("SELECT")
+
+
+def test_material_id_position_and_unknown_entity_validation(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    for invalid_id in ("short", "01arz3ndektsv4rrffq69g5fav"):
+        response = client.post(
+            "/materials",
+            json={"id": invalid_id, "position": 0, "title": "坏 id"},
+        )
+        assert response.status_code == 422
+        assert response.json()["detail"] == "id must be a valid ULID"
+
+    valid_material = {
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "position": 0,
+        "title": "重复",
+    }
+    assert client.post("/materials", json=valid_material).status_code == 200
+    duplicate = client.post("/materials", json=valid_material)
+    assert duplicate.status_code == 409
+    assert duplicate.json()["error"] == "duplicate_id"
+
+    negative = client.post(
+        "/materials",
+        json={"id": MATERIAL_ID, "position": -1, "title": "负位置"},
+    )
+    assert negative.status_code == 422
+
+    assert client.patch("/materials/missing", json={"title": "不存在"}).status_code == 404
+    assert client.delete("/materials/missing").status_code == 404
 
 
 def test_work_title_rejects_package_name_and_seed_cli_runs(seeded: Path, tmp_path: Path) -> None:
@@ -84,6 +128,15 @@ def test_work_title_and_stress_seed_entrypoints(seeded: Path, tmp_path: Path) ->
     assert stress["title"] == "压力测试"
     assert sum(node["kind"] == "point" for node in stress["timeNodes"]) == 240
     assert sum(node["kind"] == "folder" for node in stress["timeNodes"]) == 30
+    children: dict[str | None, list[dict[str, Any]]] = {}
+    for node in stress["timeNodes"]:
+        children.setdefault(node["parentId"], []).append(node)
+    roots = children[None]
+    folders = [node for node in stress["timeNodes"] if node["kind"] == "folder"]
+    assert len(roots) == 6
+    assert len(roots) < 240
+    assert all(children.get(folder["id"]) for folder in folders)
+    assert any(node["parentId"] is not None and children.get(node["parentId"]) for node in stress["timeNodes"])
     assert any(chapter["timePointId"] for chapter in stress["chapters"])
     assert any(node["timePointId"] for node in stress["nodes"])
     stress_path = tmp_path / "stress.navelstar"
