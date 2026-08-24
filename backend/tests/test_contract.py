@@ -158,6 +158,51 @@ def test_openapi_schema_is_exportable(seeded: Path) -> None:
     assert "/work" in schema["paths"]
 
 
+def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
+    schema = TestClient(create_app(seeded)).get("/openapi.json").json()
+    expected = {
+        ("put", "/chapters/{chapter_id}/text"): ("RevisionResponse", {"revision"}),
+        ("post", "/chapters/{chapter_id}/beats"): ("RevisionResponse", {"revision"}),
+        ("patch", "/beats/{beat_id}"): ("RevisionResponse", {"revision"}),
+        ("delete", "/beats/{beat_id}"): ("DeletionResponse", {"revision", "deleted"}),
+        ("put", "/chapters/{chapter_id}/beats/order"): ("RevisionResponse", {"revision"}),
+        ("post", "/story-lines"): ("RevisionResponse", {"revision"}),
+        ("patch", "/story-lines/{line_id}"): ("RevisionResponse", {"revision"}),
+        ("delete", "/story-lines/{line_id}"): ("DeletionResponse", {"revision", "deleted"}),
+        ("put", "/story-lines/order"): ("RevisionResponse", {"revision"}),
+        ("post", "/plan-nodes"): ("RevisionResponse", {"revision"}),
+        ("patch", "/plan-nodes/{node_id}"): ("RevisionResponse", {"revision"}),
+        ("delete", "/plan-nodes/{node_id}"): ("DeletionResponse", {"revision", "deleted"}),
+        ("put", "/story-lines/{line_id}/node-order"): ("RevisionResponse", {"revision"}),
+        ("post", "/plan-nodes/{node_id}/text-refs"): ("RevisionResponse", {"revision"}),
+        ("patch", "/text-refs/{ref_id}"): ("RevisionResponse", {"revision"}),
+        ("delete", "/text-refs/{ref_id}"): ("DeletionResponse", {"revision", "deleted"}),
+        ("put", "/plan-nodes/{node_id}/text-refs/order"): ("RevisionResponse", {"revision"}),
+        ("post", "/time-nodes"): ("RevisionResponse", {"revision"}),
+        ("patch", "/time-nodes/{node_id}"): ("RevisionResponse", {"revision"}),
+        ("put", "/time-nodes/{node_id}/location"): ("RevisionResponse", {"revision"}),
+        ("post", "/time-nodes/{node_id}/dissolve"): ("RevisionResponse", {"revision"}),
+        ("delete", "/time-nodes/{node_id}"): (
+            "CascadeDeletionResponse", {"revision", "deleted", "cleared"}
+        ),
+        ("get", "/time-nodes/{node_id}/delete-impact"): (
+            "DeleteImpact", {"planNodes", "textRefs", "chapters", "cards"}
+        ),
+    }
+    assert len(expected) == 23
+    for (method, path), (model_name, keys) in expected.items():
+        response_schema = schema["paths"][path][method]["responses"]["200"]["content"][
+            "application/json"
+        ]["schema"]
+        assert response_schema.get("additionalProperties") is not True, (method, path)
+        assert response_schema["$ref"] == f"#/components/schemas/{model_name}"
+        model_schema = schema["components"]["schemas"][model_name]
+        assert keys <= set(model_schema["properties"]), (method, path)
+
+    cleared = schema["components"]["schemas"]["Cleared"]
+    assert set(cleared["properties"]) == {"planNodes", "textRefs", "chapters", "cards"}
+
+
 def test_openapi_work_response_describes_the_work_model(seeded: Path) -> None:
     schema = TestClient(create_app(seeded)).get("/openapi.json").json()
     response_schema = schema["paths"]["/work"]["get"]["responses"]["200"]["content"][

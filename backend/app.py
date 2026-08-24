@@ -47,7 +47,13 @@ from .plan_request_models import (
     TextRefOrder,
     TextRefPatch,
 )
-from .response_models import Work
+from .response_models import (
+    CascadeDeletionResponse,
+    DeleteImpact,
+    DeletionResponse,
+    RevisionResponse,
+    Work,
+)
 from .storage import FutureSchemaError, NotFoundError, PackageError, PackageNotFoundError, load_work
 from .timeline import (
     DuplicateTimeNodeError,
@@ -177,39 +183,39 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     ) -> dict[str, Any]:
         return load_work(selected_package(package))
 
-    @app.put("/chapters/{chapter_id}/text")
+    @app.put("/chapters/{chapter_id}/text", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_chapter_text(
         chapter_id: str, body: TextBody, package: str | None = None
     ) -> dict[str, Any]:
         return _manuscript.save_chapter_text(str(selected_package(package)), chapter_id, body.text)
 
-    @app.post("/chapters/{chapter_id}/beats")
+    @app.post("/chapters/{chapter_id}/beats", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_beat(chapter_id: str, body: BeatBody, package: str | None = None) -> dict[str, Any]:
         return _manuscript.create_beat(
             str(selected_package(package)), chapter_id, body.model_dump()
         )
 
-    @app.patch("/beats/{beat_id}")
+    @app.patch("/beats/{beat_id}", response_model=None, responses={200: {"model": RevisionResponse}})
     def patch_beat(beat_id: str, body: BeatPatch, package: str | None = None) -> dict[str, Any]:
         return _manuscript.update_beat(
             str(selected_package(package)), beat_id, body.model_dump(exclude_unset=True)
         )
 
-    @app.delete("/beats/{beat_id}")
+    @app.delete("/beats/{beat_id}", response_model=None, responses={200: {"model": DeletionResponse}})
     def remove_beat(beat_id: str, package: str | None = None) -> dict[str, Any]:
         return _manuscript.delete_beat(str(selected_package(package)), beat_id)
 
-    @app.put("/chapters/{chapter_id}/beats/order")
+    @app.put("/chapters/{chapter_id}/beats/order", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_beat_order(
         chapter_id: str, body: BeatOrder, package: str | None = None
     ) -> dict[str, Any]:
         return _manuscript.reorder_beats(str(selected_package(package)), chapter_id, body.beatIds)
 
-    @app.post("/story-lines")
+    @app.post("/story-lines", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_story_line(data: StoryLineCreate, package: str | None = None) -> dict[str, Any]:
         return create_story_line(selected_package(package), data.model_dump())
 
-    @app.patch("/story-lines/{line_id}")
+    @app.patch("/story-lines/{line_id}", response_model=None, responses={200: {"model": RevisionResponse}})
     def patch_story_line(
         line_id: str, data: StoryLinePatch, package: str | None = None
     ) -> dict[str, Any]:
@@ -217,21 +223,21 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             selected_package(package), line_id, data.model_dump(exclude_unset=True)
         )
 
-    @app.delete("/story-lines/{line_id}")
+    @app.delete("/story-lines/{line_id}", response_model=None, responses={200: {"model": DeletionResponse}})
     def remove_story_line(line_id: str, package: str | None = None) -> dict[str, Any]:
         return delete_story_line(selected_package(package), line_id)
 
-    @app.put("/story-lines/order")
+    @app.put("/story-lines/order", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_story_line_order(
         data: StoryLineOrder, package: str | None = None
     ) -> dict[str, Any]:
         return reorder_story_lines(selected_package(package), data.lineIds)
 
-    @app.post("/plan-nodes")
+    @app.post("/plan-nodes", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_plan_node(data: PlanNodeCreate, package: str | None = None) -> dict[str, Any]:
         return create_plan_node(selected_package(package), data.model_dump())
 
-    @app.patch("/plan-nodes/{node_id}")
+    @app.patch("/plan-nodes/{node_id}", response_model=None, responses={200: {"model": RevisionResponse}})
     def patch_plan_node(
         node_id: str, data: PlanNodePatch, package: str | None = None
     ) -> dict[str, Any]:
@@ -239,39 +245,39 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             selected_package(package), node_id, data.model_dump(exclude_unset=True)
         )
 
-    @app.delete("/plan-nodes/{node_id}")
+    @app.delete("/plan-nodes/{node_id}", response_model=None, responses={200: {"model": DeletionResponse}})
     def remove_plan_node(node_id: str, package: str | None = None) -> dict[str, Any]:
         return delete_plan_node(selected_package(package), node_id)
 
-    @app.put("/story-lines/{line_id}/node-order")
+    @app.put("/story-lines/{line_id}/node-order", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_node_order(
         line_id: str, data: PlanNodeOrder, package: str | None = None
     ) -> dict[str, Any]:
         return reorder_plan_nodes(selected_package(package), line_id, data.parentId, data.nodeIds)
 
-    @app.post("/plan-nodes/{node_id}/text-refs")
+    @app.post("/plan-nodes/{node_id}/text-refs", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_text_ref(
         node_id: str, data: TextRefCreate, package: str | None = None
     ) -> dict[str, Any]:
         return create_text_ref(selected_package(package), node_id, data.domain_data())
 
-    @app.patch("/text-refs/{ref_id}")
+    @app.patch("/text-refs/{ref_id}", response_model=None, responses={200: {"model": RevisionResponse}})
     def patch_text_ref(
         ref_id: str, data: TextRefPatch, package: str | None = None
     ) -> dict[str, Any]:
         return update_text_ref(selected_package(package), ref_id, data.domain_data())
 
-    @app.delete("/text-refs/{ref_id}")
+    @app.delete("/text-refs/{ref_id}", response_model=None, responses={200: {"model": DeletionResponse}})
     def remove_text_ref(ref_id: str, package: str | None = None) -> dict[str, Any]:
         return delete_text_ref(selected_package(package), ref_id)
 
-    @app.put("/plan-nodes/{node_id}/text-refs/order")
+    @app.put("/plan-nodes/{node_id}/text-refs/order", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_text_ref_order(
         node_id: str, data: TextRefOrder, package: str | None = None
     ) -> dict[str, Any]:
         return reorder_text_refs(selected_package(package), node_id, data.textRefIds)
 
-    @app.post("/time-nodes")
+    @app.post("/time-nodes", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_time_node(body: TimeNodeCreate, package: str | None = None) -> dict[str, int]:
         selected = selected_package(package)
         return create_time_node(
@@ -284,7 +290,7 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             description=body.description,
         )
 
-    @app.patch("/time-nodes/{node_id}")
+    @app.patch("/time-nodes/{node_id}", response_model=None, responses={200: {"model": RevisionResponse}})
     def patch_time_node(
         node_id: str, body: TimeNodePatch, package: str | None = None
     ) -> dict[str, int]:
@@ -292,7 +298,7 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             selected_package(package), node_id, title=body.title, description=body.description
         )
 
-    @app.put("/time-nodes/{node_id}/location")
+    @app.put("/time-nodes/{node_id}/location", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_time_node_location(
         node_id: str, body: TimeNodeLocation, package: str | None = None
     ) -> dict[str, int]:
@@ -303,15 +309,15 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             ordered_sibling_ids=body.orderedSiblingIds,
         )
 
-    @app.post("/time-nodes/{node_id}/dissolve")
+    @app.post("/time-nodes/{node_id}/dissolve", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_time_node_dissolve(node_id: str, package: str | None = None) -> dict[str, int]:
         return dissolve_folder(selected_package(package), node_id)
 
-    @app.get("/time-nodes/{node_id}/delete-impact")
+    @app.get("/time-nodes/{node_id}/delete-impact", response_model=None, responses={200: {"model": DeleteImpact}})
     def get_time_node_impact(node_id: str, package: str | None = None) -> dict[str, int]:
         return time_node_impact(selected_package(package), node_id)
 
-    @app.delete("/time-nodes/{node_id}")
+    @app.delete("/time-nodes/{node_id}", response_model=None, responses={200: {"model": CascadeDeletionResponse}})
     def remove_time_node(node_id: str, package: str | None = None) -> dict[str, Any]:
         return delete_time_node(selected_package(package), node_id)
 

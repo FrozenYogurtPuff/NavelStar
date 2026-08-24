@@ -155,6 +155,32 @@ class ThreadEntry(ResponseModel):
     text: str
 
 
+class RevisionResponse(ResponseModel):
+    revision: int
+
+
+class DeletionResponse(RevisionResponse):
+    deleted: list[str]
+
+
+class Cleared(ResponseModel):
+    plan_nodes: list[str]
+    text_refs: list[str]
+    chapters: list[str]
+    cards: list[str]
+
+
+class CascadeDeletionResponse(DeletionResponse):
+    cleared: Cleared
+
+
+class DeleteImpact(ResponseModel):
+    plan_nodes: int
+    text_refs: int
+    chapters: int
+    cards: int
+
+
 class Work(ResponseModel):
     title: str
     package_name: str
