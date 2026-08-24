@@ -150,6 +150,35 @@ orca orchestration worker-start --task <task_id> --worktree new-child \
 - 任务书里要写清**只准动哪些文件**（见下表），同一波内文件不重叠是并行安全的唯一保证。
 - worker 有问题走 `orca orchestration ask` 阻塞提问，不要让它把问题写进文件然后停下。
 
+### 评审返修：默认原地闭环，不开新 worktree
+
+**Reviewer 只出意见，不得改代码——实现不改，测试也不改。**评审者一旦动手，被评审的东西就没人评了。
+
+默认路径（小问题）：
+
+1. Reviewer 出意见，只出意见
+2. 协调者把意见转给**原来那个实现 worker**（它的 worktree 与终端还在），让它就地改
+3. 改完交回**同一个 Reviewer** 复审
+4. 还有意见就再来一轮，**直到无意见为止**
+
+这个循环里，实现 worker 与 reviewer 的 worktree **都保持存活**——不要 `worker-release`，不要关终端。
+
+**只有「应修改内容过多」才另开一轮实现 worktree**，命名加 `-r<N>`：
+
+```
+rci-fe-w2-time-picker            实现
+rci-fe-w2-time-picker-review     首轮评审
+rci-fe-w2-time-picker-r2         改动过多，另开一轮实现
+rci-fe-w2-time-picker-r2-review  对应的评审
+```
+
+「过多」的判据由协调者定，但**要在汇报里说清楚为什么判为过多**。
+
+> **本任务的评审任务书与这条冲突，是错的。**当时写的是「只在两种情况下动手改：客观错误（拼写、明显 bug、
+> 测试写错），且改动落在指定文件里」——那等于授权 reviewer 改代码。四道门的 reviewer 实际都没动手
+> （都报了「未改文件、无需提交」），所以结果没出事，但模板不能照抄。
+> 往后评审任务书里那一段应当写成：**只出意见，一行都不要改；需要改的交回原实现 worker。**
+
 ### 上浮规矩（写进每一份子 worker 任务书）
 
 两条规则，分界是**你自己有没有把握**：
