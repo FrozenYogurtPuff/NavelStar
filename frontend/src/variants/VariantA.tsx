@@ -95,7 +95,7 @@ function NowStrip() {
             onClick={drift.back}
             className="rounded-md px-2 py-0.5 text-[#9a5a00] transition hover:bg-white"
           >
-            ⟳ 当前时刻
+            ⟳ 回到当前时刻
           </button>
         </span>
       ))}
@@ -723,6 +723,18 @@ function PlanWorkbench() {
 }
 
 /**
+ * The one place a concept's deletion is put to the author. Deleting a concept
+ * takes its relations with it, so the count has to be said out loud wherever
+ * the author can trigger it — the card and the list must not be able to drift
+ * into telling different stories about the same cascade.
+ */
+function confirmDeleteConcept(currentWork: Work, concept: Concept): boolean {
+  const related = relationsOf(currentWork, concept.id);
+  const also = related.length > 0 ? `将同时失效 ${related.length} 条关系。` : "";
+  return window.confirm(`删除「${concept.title}」？${also}`);
+}
+
+/**
  * A concept, and everything hanging off it. The heading is the only part that
  * is specific to a concept — from the moment strip down it is the same
  * `TensedEditor` a relation card renders.
@@ -735,12 +747,9 @@ function ConceptCard({
   concept: Concept;
 }) {
   const session = useSession();
-  const related = relationsOf(currentWork, concept.id);
 
   const remove = () => {
-    const also =
-      related.length > 0 ? `将同时失效 ${related.length} 条关系。` : "";
-    if (window.confirm(`删除「${concept.title}」？${also}`)) {
+    if (confirmDeleteConcept(currentWork, concept)) {
       session.deleteConcept(concept.id);
     }
   };
@@ -799,8 +808,8 @@ function ConceptCard({
  * `TensedEditor` a concept renders — the author learns it once.
  */
 const SETTING_VIEWS: { id: SettingView; label: string }[] = [
-  { id: "concept", label: "按概念" },
-  { id: "relation", label: "按关系" },
+  { id: "concept", label: "概念" },
+  { id: "relation", label: "关系" },
   { id: "now", label: "此刻" },
 ];
 
@@ -848,6 +857,16 @@ function SettingList({ currentWork, query }: { currentWork: Work; query: string 
     session.setSettingView("relation");
   };
 
+  const removeConcept = (card: Concept) => {
+    if (confirmDeleteConcept(currentWork, card)) session.deleteConcept(card.id);
+  };
+  // No cascade to warn about: a relation is the thing that goes, and nothing
+  // else goes with it.
+  const removeRelation = (card: Relation) => {
+    if (window.confirm(`删除「${relationLabel(currentWork, card)}」？`))
+      session.deleteRelation(card.id);
+  };
+
   // 登场时间 orders by when a card comes on stage; 初始 sorts first, which is
   // what an unset 登场时间 means.
   const byEntrance = <T extends { existsFrom: string | null }>(cards: T[]) =>
@@ -882,6 +901,14 @@ function SettingList({ currentWork, query }: { currentWork: Work; query: string 
     </div>
   );
 
+  /**
+   * One card in the list. The row itself is the jump, marked ↗ in the corner
+   * it goes to; the way out sits in the opposite corner, far enough from ↗
+   * that a slip on the way to opening a card cannot land on deleting it.
+   *
+   * The delete has to be a sibling of the row rather than a child of it — a
+   * button inside a button is not a thing the DOM has.
+   */
   const row = (
     key: string,
     label: string,
@@ -889,20 +916,35 @@ function SettingList({ currentWork, query }: { currentWork: Work; query: string 
     selected: boolean,
     dot: string,
     onClick: () => void,
+    remove: () => void,
   ) => (
-    <button
-      type="button"
-      key={key}
-      onClick={onClick}
-      className={`group flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left ${selected ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "hover:bg-white/60"}`}
-    >
-      <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${dot}`} />
-      <span className="min-w-0 flex-1">
-        <span className="block text-[14px] font-medium text-[#4d4540]">{label}</span>
-        {hint && <span className="mt-1 block text-[12px] text-[#a2978d]">{hint}</span>}
-      </span>
-      <Glyph name="arrow" className="text-[#bdb1a5] opacity-0 group-hover:opacity-100" />
-    </button>
+    <div key={key} className="group relative">
+      <button
+        type="button"
+        onClick={onClick}
+        /* group-hover, not hover: the two corner marks sit outside this button,
+           and the row should not go dark under the pointer that reached them. */
+        className={`flex min-h-[56px] w-full items-start gap-3 rounded-xl py-3 pl-3 pr-9 text-left ${selected ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "group-hover:bg-white/60"}`}
+      >
+        <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${dot}`} />
+        <span className="min-w-0 flex-1">
+          <span className="block text-[14px] font-medium text-[#4d4540]">{label}</span>
+          {hint && <span className="mt-1 block text-[12px] text-[#a2978d]">{hint}</span>}
+        </span>
+      </button>
+      <Glyph
+        name="arrow"
+        className="pointer-events-none absolute right-3 top-2.5 text-[#bdb1a5] opacity-0 transition group-hover:opacity-100"
+      />
+      <button
+        type="button"
+        aria-label={`删除 ${label}`}
+        onClick={remove}
+        className="absolute bottom-2 right-2.5 text-[16px] leading-none text-[#a79b90] opacity-0 transition hover:text-[#a66060] focus-visible:opacity-100 group-hover:opacity-100"
+      >
+        ×
+      </button>
+    </div>
   );
 
   if (session.settingView === "relation") {
@@ -925,6 +967,7 @@ function SettingList({ currentWork, query }: { currentWork: Work; query: string 
             card.id === session.relationId,
             "bg-[#c59a62]",
             () => openRelation(card.id),
+            () => removeRelation(card),
           ),
         )}
         {relations.length === 0 && (
@@ -979,6 +1022,10 @@ function SettingList({ currentWork, query }: { currentWork: Work; query: string 
                       card.kind === "concept"
                         ? openConcept(card.id)
                         : openRelation(card.id),
+                    () =>
+                      card.kind === "concept"
+                        ? removeConcept(card.range)
+                        : removeRelation(card.range),
                   ),
                 )
               )}
@@ -1023,6 +1070,7 @@ function SettingList({ currentWork, query }: { currentWork: Work; query: string 
                     session.settingView === "concept",
                   "bg-[#7aa28f]",
                   () => openConcept(card.id),
+                  () => removeConcept(card),
                 ),
               )}
           </div>
@@ -1045,6 +1093,7 @@ function SettingList({ currentWork, query }: { currentWork: Work; query: string 
             card.id === session.conceptId && session.settingView === "concept",
             "bg-[#7aa28f]",
             () => openConcept(card.id),
+            () => removeConcept(card),
           ),
         )}
     </>

@@ -330,6 +330,62 @@ describe("world page: deleting a concept", () => {
   });
 });
 
+describe("world page: deleting from the list", () => {
+  const aside = () => within(document.querySelector("aside")!);
+  const removeFromList = (label: string) =>
+    fireEvent.click(aside().getByRole("button", { name: `删除 ${label}` }));
+  const listed = (label: string) => aside().queryByText(label) !== null;
+  const openView = (label: string) =>
+    fireEvent.click(screen.getByRole("button", { name: label }));
+
+  it("says how many relations a concept takes with it, as the card does", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    openWorld();
+    removeFromList("沈砚");
+
+    // 与卡内那个删除同一个口径——两处说的是同一件事，不该只有一处说得出代价。
+    expect(confirm.mock.calls[0][0]).toContain("2 条关系");
+    // 没点确认,列表原封不动。
+    expect(listed("沈砚")).toBe(true);
+    confirm.mockRestore();
+  });
+
+  it("deletes the concept once confirmed", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    openWorld();
+    removeFromList("程录事");
+
+    expect(listed("程录事")).toBe(false);
+    confirm.mockRestore();
+  });
+
+  it("does not talk about relations when what goes is a relation", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    openWorld();
+    openView("关系");
+    removeFromList("沈砚 →隶属→ 巡夜司");
+
+    // 一条关系走了就是走了,没有别的东西跟着它一起失效。
+    expect(confirm.mock.calls[0][0]).not.toContain("条关系");
+    expect(listed("沈砚 →隶属→ 巡夜司")).toBe(false);
+    confirm.mockRestore();
+  });
+
+  it("deletes from the 此刻 list too, either kind", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    openWorld();
+    openView("此刻");
+    // 这一档把概念与关系混在一起分组列出,两种都要能删,口径各按各的。
+    removeFromList("沈砚 →怀疑→ 程录事");
+    expect(confirm.mock.calls[0][0]).not.toContain("条关系");
+
+    removeFromList("巡夜司");
+    expect(confirm.mock.calls[1][0]).toContain("1 条关系");
+    expect(listed("巡夜司")).toBe(false);
+    confirm.mockRestore();
+  });
+});
+
 describe("world page: relations", () => {
   const relationRow = (name: RegExp) =>
     screen.getByRole("button", { name });
@@ -536,7 +592,7 @@ describe("world page: sorting the list", () => {
     openWorld();
     expect(screen.getByRole("button", { name: "按分类" })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "按关系" }));
+    fireEvent.click(screen.getByRole("button", { name: "关系" }));
     expect(screen.queryByRole("button", { name: "按分类" })).toBeNull();
     expect(screen.getByRole("button", { name: "按登场时间" })).toBeInTheDocument();
   });
