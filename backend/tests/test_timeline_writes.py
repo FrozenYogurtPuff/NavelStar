@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.app import create_app
+from backend.app import TimeNodePatch, create_app
 from backend.storage import PackageError, load_work
 from backend.timeline import (
     create_time_node,
@@ -52,6 +52,7 @@ def test_create_patch_and_root_reorder_round_trip(seeded: Path) -> None:
 
 
 def test_patch_updates_fields_without_moving_node(seeded: Path) -> None:
+    assert set(TimeNodePatch.model_fields) == {"title", "description"}
     client = TestClient(create_app(seeded), raise_server_exceptions=False)
     before = next(node for node in load_work(seeded)["timeNodes"] if node["id"] == "t1")
     response = client.patch(
@@ -62,6 +63,26 @@ def test_patch_updates_fields_without_moving_node(seeded: Path) -> None:
     assert response.json()["error"] == "invalid_request"
     after = next(node for node in load_work(seeded)["timeNodes"] if node["id"] == "t1")
     assert (after["parentId"], after["position"]) == (before["parentId"], before["position"])
+
+
+def test_cross_parent_relocation_repairs_source_group(seeded: Path) -> None:
+    relocate_time_node(seeded, "t1", parent_id="sf1", ordered_sibling_ids=["t0", "t1"])
+    nodes = load_work(seeded)["timeNodes"]
+    source = sorted((node["id"], node["position"]) for node in nodes if node["parentId"] == "sf2")
+    target = sorted((node["id"], node["position"]) for node in nodes if node["parentId"] == "sf1")
+    assert source == [("sf3", 1), ("t2", 0)]
+    assert target == [("t0", 0), ("t1", 1)]
+
+
+def test_only_folders_can_be_dissolved(seeded: Path) -> None:
+    before = load_work(seeded)
+    with pytest.raises(PackageError, match="only folders"):
+        dissolve_folder(seeded, "t2")
+    after = load_work(seeded)
+    assert {node["id"] for node in after["timeNodes"]} == {
+        node["id"] for node in before["timeNodes"]
+    }
+    assert next(node for node in after["nodes"] if node["id"] == "n1")["timePointId"] == "t1"
 
 
 def test_dissolve_promotes_children_at_folder_position(seeded: Path) -> None:
