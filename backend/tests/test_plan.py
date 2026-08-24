@@ -1,12 +1,19 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
-from backend.plan import create_plan_node, create_text_ref, delete_plan_node, reorder_text_refs
+from backend.plan import (
+    create_plan_node,
+    create_text_ref,
+    delete_plan_node,
+    reorder_plan_nodes,
+    reorder_text_refs,
+)
 from backend.storage import PackageError, connect, load_work
 
 A = "01ARZ3NDEKTSV4RRFFQ69G5FAA"
@@ -65,6 +72,56 @@ def test_all_four_endpoint_shapes_round_trip(seeded: Path) -> None:
         for start, end in payloads
     ]
     assert [(ref["from"], ref["to"]) for ref in refs] == expected
+
+
+def test_concurrent_insert_and_reorder_never_commit_temporary_positions(seeded: Path) -> None:
+    created = [f"01ARZ3NDEKTSV4RRFFQ69G5FA{suffix}" for suffix in "JKNQ"]
+
+    def insert(node_id: str) -> None:
+        create_plan_node(
+            seeded,
+            {
+                "id": node_id,
+                "lineId": "l1",
+                "parentId": None,
+                "position": 3,
+                "title": "concurrent",
+            },
+        )
+
+    def reorder() -> None:
+        # Obtain a current complete order for each attempt. BEGIN IMMEDIATE in
+        # the use case must make this read and its mutation one write unit.
+        with connect(seeded) as conn:
+            ids = [
+                str(row[0])
+                for row in conn.execute(
+                    "SELECT id FROM plan_node WHERE line_id='l1' AND parent_id IS NULL "
+                    "ORDER BY position,id"
+                )
+            ]
+        try:
+            reorder_plan_nodes(seeded, "l1", None, list(reversed(ids)))
+        except PackageError as exc:
+            # A complete order can become stale before the use case acquires
+            # its lock. That is an explicit domain rejection, never sqlite3.
+            assert "order must contain" in str(exc)
+
+    operations = [*(lambda value=value: insert(value) for value in created), reorder, reorder]
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        futures = [pool.submit(operation) for operation in operations]
+        for future in futures:
+            future.result()
+
+    with connect(seeded) as conn:
+        positions = [
+            int(row[0])
+            for row in conn.execute(
+                "SELECT position FROM plan_node WHERE line_id='l1' AND parent_id IS NULL "
+                "ORDER BY position"
+            )
+        ]
+    assert positions == list(range(len(positions)))
 
 
 def test_http_contract_and_duplicate_id_409(seeded: Path) -> None:

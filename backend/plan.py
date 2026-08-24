@@ -3,10 +3,26 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 from .storage import ConflictError, PackageError, open_package
+
+
+@contextmanager
+def _write_package(package: str | Path) -> Iterator[sqlite3.Connection]:
+    """Acquire SQLite's write lock before reading any mutable sibling set."""
+    with open_package(package) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield conn
+        except BaseException:
+            conn.rollback()
+            raise
+        else:
+            conn.commit()
 
 _ULID = re.compile(r"^[0-9ABCDEFGHJKMNPQRSTVWXYZ]{26}$")
 
@@ -56,7 +72,14 @@ def _set_order(
     existing = _ordered_ids(conn, table, where, args)
     if len(set(ordered_ids)) != len(ordered_ids) or set(existing) != set(ordered_ids):
         raise PackageError("order must contain every sibling exactly once")
-    conn.execute(f"UPDATE {table} SET position=-1-position WHERE {where}", args)
+    # Only the validated sibling set may enter the temporary range. In
+    # particular, do not move a row inserted by a concurrent writer.
+    if existing:
+        marks = ",".join("?" for _ in existing)
+        conn.execute(
+            f"UPDATE {table} SET position=-1-position WHERE id IN ({marks})",
+            tuple(existing),
+        )
     conn.executemany(
         f"UPDATE {table} SET position=? WHERE id=?",
         [(position, entity_id) for position, entity_id in enumerate(ordered_ids)],
@@ -76,7 +99,12 @@ def _insert_at(
     siblings = _ordered_ids(conn, table, where, args)
     if not 0 <= position <= len(siblings):
         raise PackageError("position is outside the sibling insertion range")
-    conn.execute(f"UPDATE {table} SET position=-1-position WHERE {where}", args)
+    if siblings:
+        marks = ",".join("?" for _ in siblings)
+        conn.execute(
+            f"UPDATE {table} SET position=-1-position WHERE id IN ({marks})",
+            tuple(siblings),
+        )
     _insert_unique(conn, insert_sql, insert_values)
     siblings.insert(position, entity_id)
     conn.executemany(
@@ -100,7 +128,7 @@ def _validate_point(conn: sqlite3.Connection, point: dict[str, Any]) -> tuple[st
 def create_story_line(package: str | Path, data: dict[str, Any]) -> dict[str, int]:
     line_id = _validate_id(str(data["id"]))
     position = int(data["position"])
-    with open_package(package) as conn, conn:
+    with _write_package(package) as conn:
         _insert_at(
             conn, "story_line", "1=1", (), line_id, position,
             "INSERT INTO story_line VALUES(?,?,?,?)",
@@ -111,7 +139,7 @@ def create_story_line(package: str | Path, data: dict[str, Any]) -> dict[str, in
 
 
 def update_story_line(package: str | Path, line_id: str, data: dict[str, Any]) -> dict[str, int]:
-    with open_package(package) as conn, conn:
+    with _write_package(package) as conn:
         _require(conn, "story_line", line_id, "story line")
         fields: list[str] = []
         values: list[Any] = []
@@ -126,14 +154,14 @@ def update_story_line(package: str | Path, line_id: str, data: dict[str, Any]) -
 
 
 def reorder_story_lines(package: str | Path, line_ids: list[str]) -> dict[str, int]:
-    with open_package(package) as conn, conn:
+    with _write_package(package) as conn:
         _set_order(conn, "story_line", "1=1", (), line_ids)
         revision = _bump(conn)
     return {"revision": revision}
 
 
 def delete_story_line(package: str | Path, line_id: str) -> dict[str, Any]:
-    with open_package(package) as conn, conn:
+    with _write_package(package) as conn:
         _require(conn, "story_line", line_id, "story line")
         node_ids = [str(row[0]) for row in conn.execute(
             "SELECT id FROM plan_node WHERE line_id=? ORDER BY position,id", (line_id,)
@@ -153,7 +181,7 @@ def create_plan_node(package: str | Path, data: dict[str, Any]) -> dict[str, int
     line_id = str(data["lineId"])
     parent_id = data.get("parentId")
     position = int(data["position"])
-    with open_package(package) as conn, conn:
+    with _write_package(package) as conn:
         _require(conn, "story_line", line_id, "story line")
         if parent_id is not None:
             parent = _require(conn, "plan_node", str(parent_id), "parent node")
@@ -170,7 +198,7 @@ def create_plan_node(package: str | Path, data: dict[str, Any]) -> dict[str, int
 
 
 def update_plan_node(package: str | Path, node_id: str, data: dict[str, Any]) -> dict[str, int]:
-    with open_package(package) as conn, conn:
+    with _write_package(package) as conn:
         _require(conn, "plan_node", node_id, "plan node")
         columns = {"title": "title", "body": "body", "timePointId": "time_point_id"}
         keys = [key for key in columns if key in data]
@@ -186,7 +214,7 @@ def update_plan_node(package: str | Path, node_id: str, data: dict[str, Any]) ->
 def reorder_plan_nodes(
     package: str | Path, line_id: str, parent_id: str | None, node_ids: list[str]
 ) -> dict[str, int]:
-    with open_package(package) as conn, conn:
+    with _write_package(package) as conn:
         _require(conn, "story_line", line_id, "story line")
         if parent_id is not None:
             parent = _require(conn, "plan_node", parent_id, "parent node")
@@ -198,7 +226,7 @@ def reorder_plan_nodes(
 
 
 def delete_plan_node(package: str | Path, node_id: str) -> dict[str, Any]:
-    with open_package(package) as conn, conn:
+    with _write_package(package) as conn:
         node = _require(conn, "plan_node", node_id, "plan node")
         doomed = [str(row[0]) for row in conn.execute(
             "WITH RECURSIVE doomed(id) AS (SELECT id FROM plan_node WHERE id=? "
@@ -217,7 +245,7 @@ def delete_plan_node(package: str | Path, node_id: str) -> dict[str, Any]:
 def create_text_ref(package: str | Path, node_id: str, data: dict[str, Any]) -> dict[str, int]:
     ref_id = _validate_id(str(data["id"]))
     position = int(data["position"])
-    with open_package(package) as conn, conn:
+    with _write_package(package) as conn:
         _require(conn, "plan_node", node_id, "plan node")
         from_chapter, from_beat = _validate_point(conn, data["from"])
         to_chapter, to_beat = _validate_point(conn, data["to"])
@@ -232,7 +260,7 @@ def create_text_ref(package: str | Path, node_id: str, data: dict[str, Any]) -> 
 
 
 def update_text_ref(package: str | Path, ref_id: str, data: dict[str, Any]) -> dict[str, int]:
-    with open_package(package) as conn, conn:
+    with _write_package(package) as conn:
         current = _require(conn, "text_ref", ref_id, "text reference")
         start = data.get("from", {"chapterId": current["from_chapter_id"], "beatId": current["from_beat_id"]})
         end = data.get("to", {"chapterId": current["to_chapter_id"], "beatId": current["to_beat_id"]})
@@ -248,7 +276,7 @@ def update_text_ref(package: str | Path, ref_id: str, data: dict[str, Any]) -> d
 
 
 def reorder_text_refs(package: str | Path, node_id: str, ref_ids: list[str]) -> dict[str, int]:
-    with open_package(package) as conn, conn:
+    with _write_package(package) as conn:
         _require(conn, "plan_node", node_id, "plan node")
         _set_order(conn, "text_ref", "node_id=?", (node_id,), ref_ids)
         revision = _bump(conn)
@@ -256,7 +284,7 @@ def reorder_text_refs(package: str | Path, node_id: str, ref_ids: list[str]) -> 
 
 
 def delete_text_ref(package: str | Path, ref_id: str) -> dict[str, Any]:
-    with open_package(package) as conn, conn:
+    with _write_package(package) as conn:
         ref = _require(conn, "text_ref", ref_id, "text reference")
         conn.execute("DELETE FROM text_ref WHERE id=?", (ref_id,))
         siblings = _ordered_ids(conn, "text_ref", "node_id=?", (ref["node_id"],))
