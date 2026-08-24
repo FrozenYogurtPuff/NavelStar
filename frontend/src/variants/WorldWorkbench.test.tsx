@@ -134,6 +134,38 @@ describe("world page: writing at a moment", () => {
     expect(screen.getByText(/沿用 青绫抵司 版本/)).toBeInTheDocument();
   });
 
+  it("says inside the box where the words came from, and goes there", () => {
+    openWorld();
+    view("南市火后");
+
+    const jump = screen.getByRole("button", { name: /跳转到当前版本起始位置/ });
+    expect(jump).toHaveTextContent("青绫抵司");
+    // 导航，不是编辑：框还是只读的，框下面那对「沿用 / 更新当前版本」照旧在。
+    expect(description()).toHaveAttribute("readonly");
+    expect(screen.getByRole("button", { name: "更新当前版本" })).toBeInTheDocument();
+
+    fireEvent.click(jump);
+    expect(viewing()).toBe("青绫抵司");
+    expect(description()).not.toHaveAttribute("readonly");
+  });
+
+  it("names 初始 when the words in force are the card's own opening ones", () => {
+    openWorld();
+    view("入司夜");
+
+    // 沈砚 在入司夜之前没改过，这时候读到的就是初始那一版。
+    fireEvent.click(screen.getByRole("button", { name: /跳转到当前版本起始位置/ }));
+    expect(viewing()).toBe("初始");
+  });
+
+  it("has nothing to jump to where the card has words of its own", () => {
+    openWorld();
+    // 青绫抵司 这一刻有自己的版本,「从哪儿来」这个问题不成立。
+    expect(
+      screen.queryByRole("button", { name: /跳转到当前版本起始位置/ }),
+    ).toBeNull();
+  });
+
   it("forks a new version only when asked", () => {
     openWorld();
     view("南市火后");
@@ -190,45 +222,6 @@ describe("world page: existence range", () => {
     expect(screen.queryByLabelText("描述")).toBeNull();
     expect(screen.getByText("此刻这个设定尚未登场")).toBeInTheDocument();
     expect(screen.getByText(/登场时间是「南市火后」/)).toBeInTheDocument();
-  });
-});
-
-describe("world page: what the range says at the moment being viewed", () => {
-  const verdict = () => screen.getByLabelText("投影结果").textContent;
-
-  /** 存在区间的两个端点都是同一个时间点 picker。 */
-  const setBoundary = (field: string, moment: string) => {
-    fireEvent.click(screen.getByLabelText(field));
-    fireEvent.click(
-      within(screen.getByRole("dialog")).getByRole("button", {
-        name: `选择 ${moment}`,
-      }),
-    );
-  };
-
-  it("says 成立 at a moment the card is on stage, and names that moment", () => {
-    openWorld();
-    // 这一行本身就是「投影」这个概念的唯一露面处：只在不成立时说话的话，
-    // 从不拨轴的作者永远不知道有这回事。
-    expect(verdict()).toBe("在「青绫抵司」成立");
-
-    view("南市火后");
-    // 跟的是查看时刻，不是此刻——世界观页可以被拨到别处去。
-    expect(verdict()).toBe("在「南市火后」成立");
-  });
-
-  it("says 尚未出现 before the card comes on stage", () => {
-    openWorld();
-    setBoundary("登场时间", "南市火后");
-
-    expect(verdict()).toBe("在「青绫抵司」尚未出现");
-  });
-
-  it("says 已不成立 after it has left", () => {
-    openWorld();
-    setBoundary("退场时间", "入司夜");
-
-    expect(verdict()).toBe("在「青绫抵司」已不成立");
   });
 });
 

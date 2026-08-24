@@ -7,17 +7,6 @@ import { VersionDiff } from "./VersionDiff";
 import { VersionRail } from "./VersionRail";
 
 /**
- * The three answers a projection can give, worded exactly as the 此刻 list
- * words them — an author who learns them in one place should not have to
- * re-learn them in the other.
- */
-const VERDICT = {
-  active: { label: "成立", tone: "text-[#2d3733]" },
-  "not-yet": { label: "尚未出现", tone: "text-[#a66060]" },
-  ended: { label: "已不成立", tone: "text-[#a66060]" },
-} as const;
-
-/**
  * Everything below a tensed card's heading: when it is on stage, the moment
  * strip, and what it says at the moment being viewed.
  *
@@ -115,23 +104,6 @@ export function TensedEditor({
         </span>
       </div>
 
-      {/* The row above is the rule; this is what the rule answers at the moment
-          being viewed. Without it the projection — the reason the timeline
-          exists — is only visible when it says no, and an author who never
-          dials off stage never learns the concept is there.
-
-          Named by moment rather than 「此刻」: 此刻 is the caret's moment alone,
-          and this page can be dialled somewhere else entirely. */}
-      <div
-        aria-label="投影结果"
-        className="mt-2 text-center text-[12px] text-[#a0958a]"
-      >
-        {`在「${timeTitle(currentWork, viewingId)}」`}
-        <span className={`ml-0.5 font-medium ${VERDICT[state].tone}`}>
-          {VERDICT[state].label}
-        </span>
-      </div>
-
       {state !== "active" ? (
         /* Outside its range the card has nothing to say, so the box shuts
            rather than showing words that do not apply here. */
@@ -151,19 +123,40 @@ export function TensedEditor({
         </div>
       ) : (
         <>
-          <textarea
-            aria-label="描述"
-            readOnly={inherited}
-            value={inForce.text}
-            onChange={(event) =>
-              session.writeCardText(kind, id, viewingId, event.target.value)
-            }
-            className={`mt-4 h-56 w-full resize-none rounded-xl border p-5 font-serif text-[19px] leading-9 outline-none ${
-              inherited
-                ? "border-[#e8e1d9] bg-[#f7f4ef] text-[#7b736c]"
-                : "border-[#e4ddd5] bg-white text-[#3b3631] focus:border-[#c69745]"
-            }`}
-          />
+          <div className="relative mt-4">
+            {/* Words carried forward from an earlier moment: say where they were
+                written, inside the box that is showing them, and make it the way
+                there. This is navigation — 「去看这一版是从哪儿来的」 — and it is
+                deliberately not the 更新当前版本 button below the box, which is an
+                edit. Reading and forking are different intents and get different
+                controls. */}
+            {inherited && (
+              <button
+                type="button"
+                onClick={() => onView(inForce.asOf)}
+                className="absolute left-4 top-4 rounded-md border border-[#e0d6c9] bg-white/85 px-2 py-1 text-[12px] text-[#8b7f72] transition hover:border-[#c69745] hover:text-[#5a5149]"
+              >
+                跳转到当前版本起始位置{" "}
+                <span className="text-[#8b5716]">
+                  {timeTitle(currentWork, inForce.asOf)}
+                </span>
+              </button>
+            )}
+            <textarea
+              aria-label="描述"
+              readOnly={inherited}
+              value={inForce.text}
+              onChange={(event) =>
+                session.writeCardText(kind, id, viewingId, event.target.value)
+              }
+              className={`h-56 w-full resize-none rounded-xl border font-serif text-[19px] leading-9 outline-none ${
+                inherited
+                  ? // Room for the marker sitting over the corner of the box.
+                    "px-5 pb-5 pt-16 border-[#e8e1d9] bg-[#f7f4ef] text-[#7b736c]"
+                  : "p-5 border-[#e4ddd5] bg-white text-[#3b3631] focus:border-[#c69745]"
+              }`}
+            />
+          </div>
 
           {/* Viewing a moment this card has no words of its own at, the author
               is reading an inherited version. Letting them type here would fork

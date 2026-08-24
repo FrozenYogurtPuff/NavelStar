@@ -190,7 +190,7 @@ export function VersionRail({
           aria-label="当前时刻"
           disabled={viewingId === nowId}
           onClick={() => onView(nowId)}
-          className={`rounded-md px-2 py-0.5 transition ${
+          className={`rounded-md px-2 py-0.5 text-[14px] transition ${
             viewingId === nowId
               ? "cursor-default text-[#c2b6a9]"
               : "text-[#9a5a00] hover:bg-white"
@@ -200,7 +200,7 @@ export function VersionRail({
         </button>
       </div>
       <div className="flex items-center gap-2">
-        {step(back, "上一个更新版本", "‹")}
+        {step(back, "上一个更新版本", "<<")}
         {/* One scroller for bars and ticks together, so they stay aligned. */}
         <div className="min-w-0 flex-1 overflow-x-auto pb-2">
           <div
@@ -313,7 +313,7 @@ export function VersionRail({
           </div>
           </div>
         </div>
-        {step(ahead, "下一个更新版本", "›")}
+        {step(ahead, "下一个更新版本", ">>")}
       </div>
 
       <div className="flex items-center justify-between text-[12px] text-[#a0958a]">
