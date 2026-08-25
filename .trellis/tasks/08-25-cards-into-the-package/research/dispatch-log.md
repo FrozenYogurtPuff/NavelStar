@@ -56,23 +56,6 @@ Run：`run_9734d618e96c`
 
 ---
 
-## 又一个 orchestration 坑：`waiter_exists`
-
-`check --wait` 报 `waiter_exists: Run ... already has an active actionable waiter`，
-但本地 `ps` 查不到任何 `orchestration check` 进程——**等待者是服务端持有的，本地进程死了它也不会跟着消失。**
-
-`orca orchestration reset` 只有 `--all` / `--tasks` / `--messages` 三档，**全都会毁掉本 Run 的任务记录**，
-为了清一个 waiter 不值得。
-
-**处理办法：改用不带 `--wait` 的轮询**（`check --json` 单次读取不占等待者名额），
-等上一次的 `--timeout-ms` 到期后 waiter 自然释放，再恢复 `--wait`。
-
-一并记的两条相关经验：
-- **判 reviewer 死活不能看它的分支**——reviewer 按定义不改代码，分支永远不动。要看 transcript 的 mtime。
-- **`--types` 只过滤唤醒条件**，投递批次仍按 FIFO 返回最旧的未 ack 消息，心跳照样会被投出来。
-
----
-
 ## 待办
 
 - [ ] 第 1 波四条收回 → G1（BE 评审 **claude**；三条 FE 评审 **pi**）

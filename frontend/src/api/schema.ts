@@ -665,7 +665,10 @@ export interface components {
             textRefs: string[];
             /** Chapters */
             chapters: string[];
-            /** Cards */
+            /**
+             * Cards
+             * @description Card identifiers encoded as kind:id because this field combines concepts and relations.
+             */
             cards: string[];
         };
         /** Concept */
