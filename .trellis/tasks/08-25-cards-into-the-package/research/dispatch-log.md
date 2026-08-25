@@ -43,6 +43,19 @@ Run：`run_9734d618e96c`
 
 ---
 
+## 监督方法的一个盲区（本轮发现）
+
+坑表里那条「读 worker 进展看 `~/.claude/projects/<编码路径>/*.jsonl` 的 mtime」**只对 claude worker 有效**。
+`citp-be-cards` 是 **pi**，那个目录下没有它的 transcript。
+
+对 pi worker 只能看**它 worktree 的 `git status` 有没有在变**（本轮 22:38 时 `files=10`，在写）。
+判据仍然成立——「有产出且在变 = 在干活」——只是取证的地方不同。
+
+另：`check --wait --types worker_done,escalation,question` 的 `--types` **只过滤唤醒条件**，
+投递批次仍按 FIFO 返回最旧的一条未 ack 消息，所以心跳照样会被投出来。ack 掉再等即可，不是故障。
+
+---
+
 ## 待办
 
 - [ ] 第 1 波四条收回 → G1（BE 评审 **claude**；三条 FE 评审 **pi**）
