@@ -71,7 +71,7 @@
 
 ---
 
-## 第 2 波（串行，等 BE 合入）
+## 第 2 波（两条线并行，等第 1 波合入）
 
 ### FE-d　卡片接上后端　`session.tsx`（FE-a 的同一条线）
 
@@ -85,11 +85,29 @@
 **回看点**：fixture 的 `wordCount` 是装饰性的（`c1` 标 2840，正文只有一句话 14 个字）。
 接上真后端之后那些数字会变成真的，任何靠它演示「按章补足预算」的东西都会当场失效。
 
+### FE-e　⑫ 区间外的版本失效但不删除　`model.ts` / `versionRail.ts` / `pickers.ts` / `contextList.ts` / `variants/VersionRail.tsx` / `variants/TreePicker.tsx`
+
+**失效是算出来的，不是存下来的。**判定只有一处：`project(work, card, 该版本的时间点).state !== "active"`。
+**不要另写区间比较，不要加 `disabled` 字段。**理由见 design 4.1 / 4.7。
+
+- [ ] `versionAt()` 取「≤ 当前时间的最近一份快照」时**跳过失效的**；都失效则退回初始描述
+- [ ] 版本轴的「上一个 / 下一个更新版本」步进**跳过失效的**——现在会跳进去，作者到了却读不到那一版
+- [ ] `defaultMoments()` 的默认选中与「此刻正在改变」判定只看**未失效的**快照
+- [ ] `cardsChangingAt` / `cardsAppearingAt` / `cardsEndingAt`：失效的快照**不算**在变
+- [ ] 多选时间点选择器里失效的时刻**禁选**，**复用 ⑤⑥⑦⑧ 那一套禁用样式**（不另做一套），行上写明原因
+- [ ] 版本轴的视觉**不用改**——它本来就把卡不在场的整段灰掉，失效版本正落在那一段里。要改的是逻辑
+
+**验收**：区间从 `t0-t3` 收成 `t1-t2`，`t0-t1` 与 `t2-t3` 的版本读不到也选不了、但没被删；放宽回去它们自动回来。
+
+**回看点**：`existsFrom` / `existsUntil` **那一刻本身在内**（闭区间）——这是 `project()` 已有的语义，
+不是这一条新定的。收窄后若某刻的快照失效，那一刻读到的是**初始描述**，这是正确结果不是 bug，要有测试。
+
 ---
 
 ## 门 G2 与收尾
 
-- [ ] G2：Pi 评 FE-d，重点是 `withMockedPanels` 的结论有没有理由、预算演示有没有还在靠假字数
+- [ ] G2 · FE-d：Pi 评，重点是 `withMockedPanels` 的结论有没有理由、预算演示有没有还在靠假字数
+- [ ] G2 · FE-e：Pi 评。**必查**：失效判定是不是只有 `project()` 一处（有没有偷偷另写区间比较）、有没有加 `disabled` 字段、边界是不是闭区间（`existsFrom` 那一刻的版本仍有效）、禁用样式是不是与 ⑤⑥⑦⑧ **同一套**；并**把区间放宽一次，确认那些版本自己回来了**
 - [ ] `npm run typecheck` / `npm run test:run` / `npm run build`
 - [ ] `backend/` 验证四步
 - [ ] 浏览器回归：**样例包 + 空包**各走一遍
@@ -119,4 +137,13 @@
 | `citp-fe-panel` | `frontend/src/variants/VariantAWrite.tsx`、`TreePicker.tsx`、`PickerHost.tsx` + 其测试 |
 | `citp-fe-overflow` | `frontend/src/variants/VariantA.tsx`、`frontend/src/model.ts` + 其测试 |
 
-**同波内没有任何文件被两个 worker 共享。**`session.tsx` 在两波里都归 `citp-fe-empty`，是同一条线的第二次派工。
+第 2 波两条线的文件所有权：
+
+| worker | 只准动 |
+| --- | --- |
+| `citp-fe-cards`（`citp-fe-empty` 这条线的第二次派工） | `frontend/src/session.tsx` + 其测试 |
+| `citp-fe-window`（⑫） | `model.ts`、`versionRail.ts`、`pickers.ts`、`contextList.ts`、`variants/VersionRail.tsx`、`variants/TreePicker.tsx` + 其测试 |
+
+**同波内没有任何文件被两个 worker 共享。**`session.tsx` 两波都归同一条线，是它的第二次派工。
+
+**⑫ 为什么必须在第二波**：它横跨 `model.ts` 与 `TreePicker.tsx`，第一波里这两个文件分别被 `citp-fe-overflow` 与 `citp-fe-panel` 占着；而且它要**复用 ⑤⑥⑦⑧ 建的那套禁用样式**，本来就该排在其后。
