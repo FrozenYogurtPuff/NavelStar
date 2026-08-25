@@ -194,6 +194,16 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("patch", "/materials/{material_id}"): ("RevisionResponse", {"revision"}),
         ("delete", "/materials/{material_id}"): ("DeletionResponse", {"revision", "deleted"}),
         ("put", "/materials/order"): ("RevisionResponse", {"revision"}),
+        ("post", "/concepts"): ("RevisionResponse", {"revision"}),
+        ("patch", "/concepts/{concept_id}"): ("RevisionResponse", {"revision"}),
+        ("delete", "/concepts/{concept_id}"): ("DeletionResponse", {"revision", "deleted"}),
+        ("get", "/concepts/{concept_id}/delete-impact"): ("ConceptDeleteImpact", {"relations"}),
+        ("post", "/relations"): ("RevisionResponse", {"revision"}),
+        ("patch", "/relations/{relation_id}"): ("RevisionResponse", {"revision"}),
+        ("delete", "/relations/{relation_id}"): ("DeletionResponse", {"revision", "deleted"}),
+        ("put", "/cards/{kind}/{card_id}/text"): ("RevisionResponse", {"revision"}),
+        ("delete", "/cards/{kind}/{card_id}/snapshots/{time_point_id}"): ("RevisionResponse", {"revision"}),
+        ("patch", "/cards/{kind}/{card_id}/existence"): ("RevisionResponse", {"revision"}),
     }
     write_routes = {
         (method.lower(), route.path)
@@ -202,7 +212,10 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         for method in (route.methods or set())
         if method in {"POST", "PUT", "PATCH", "DELETE"}
     }
-    assert set(expected) == write_routes | {("get", "/time-nodes/{node_id}/delete-impact")}
+    assert set(expected) == write_routes | {
+        ("get", "/time-nodes/{node_id}/delete-impact"),
+        ("get", "/concepts/{concept_id}/delete-impact"),
+    }
 
     for (method, path), (model_name, keys) in expected.items():
         response_schema = schema["paths"][path][method]["responses"]["200"]["content"][
