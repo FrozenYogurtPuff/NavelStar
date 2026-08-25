@@ -293,6 +293,12 @@ def delete_card(
             if kind == "concept"
             else []
         )
+        snapshot_ids = [card_id, *related]
+        marks = ",".join("?" for _ in snapshot_ids)
+        conn.execute(
+            f"DELETE FROM card_snapshot WHERE card_kind IN ('concept','relation') AND card_id IN ({marks})",
+            snapshot_ids,
+        )
         conn.execute(f"DELETE FROM {_table(kind)} WHERE id=?", (card_id,))
         revision = _bump_revision(conn)
     return {"revision": revision, "deleted": [card_id, *related]}
@@ -316,6 +322,8 @@ def _load_cards(conn: sqlite3.Connection) -> dict[str, Any]:
             "existsFrom": row["exists_from"],
             "existsUntil": row["exists_until"],
         }
+        # Cards have no author-defined position in the schema; this is only a
+        # deterministic display order, not persisted story order.
         for row in conn.execute("SELECT * FROM concept ORDER BY title,id")
     ]
     relations = [
@@ -330,6 +338,8 @@ def _load_cards(conn: sqlite3.Connection) -> dict[str, Any]:
             "existsFrom": row["exists_from"],
             "existsUntil": row["exists_until"],
         }
+        # Relations likewise have no position field; keep a deterministic id
+        # tie-breaker until ordering becomes an explicit product capability.
         for row in conn.execute("SELECT * FROM relation ORDER BY id")
     ]
     return {"concepts": concepts, "relations": relations}
@@ -343,8 +353,10 @@ def card_ids_referencing_time_nodes(
     marks = ",".join("?" for _ in time_node_ids)
     rows = conn.execute(
         f"""
-        SELECT card_kind || ':' || card_id AS card_key FROM card_snapshot
-        WHERE time_point_id IN ({marks})
+        SELECT s.card_kind || ':' || s.card_id AS card_key FROM card_snapshot s
+        WHERE s.time_point_id IN ({marks})
+          AND ((s.card_kind='concept' AND EXISTS (SELECT 1 FROM concept c WHERE c.id=s.card_id))
+            OR (s.card_kind='relation' AND EXISTS (SELECT 1 FROM relation r WHERE r.id=s.card_id)))
         UNION
         SELECT 'concept:' || id FROM concept
         WHERE exists_from IN ({marks}) OR exists_until IN ({marks})

@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from backend.app import create_app
 from backend.response_models import Work
-from backend.storage import create_package, load_work, sample_seed
+from backend.storage import connect, create_package, load_work, sample_seed
 
 from .conftest import work_keys_from_types_ts
 
@@ -293,3 +293,17 @@ def test_seeded_package_ships_no_orphan_references(seeded: Path) -> None:
                 assert end["beatId"] is None or end["beatId"] in beats
             assert ref["timePointId"] is None or ref["timePointId"] in points
     assert sample_seed()["title"] == work["title"]
+    assert all(
+        card["existsFrom"] is None or card["existsFrom"] in points
+        for card in [*work["concepts"], *work["relations"]]
+    )
+    assert all(
+        card["existsUntil"] is None or card["existsUntil"] in points
+        for card in [*work["concepts"], *work["relations"]]
+    )
+    with connect(seeded) as conn:
+        snapshot_points = {
+            row["time_point_id"]
+            for row in conn.execute("SELECT time_point_id FROM card_snapshot")
+        }
+    assert snapshot_points <= points
