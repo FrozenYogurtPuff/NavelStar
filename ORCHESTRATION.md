@@ -294,6 +294,7 @@ rci-fe-w2-time-picker-r2-review   对应的评审
 | **评审 worktree 的 base 不含被评审的改动** | 评审报出「不通过」，但被评的东西其实是对的 | 开评审 worktree 时 base 挑成了主干而不是含该改动的分支，于是评审者在一份没有那些改动的代码上核验，自然处处对不上。**开评审 worktree 前先确认 base 含被评审的提交**，报出异常先怀疑这一条 |
 | **消息正文被 shell 吃掉** | 发给 agent 的文本里，反引号包住的部分变成空白 | `terminal send --text "...内容..."` 用双引号内联时，反引号里的东西会被 shell 当命令执行。**给 agent 的文本一律先写进文件**（用带引号的 heredoc，`<<'EOF'`），再 `--text "$(cat 文件)"`。发完顺手核对对方收到的原文 |
 | **交接文档写完就封存，会被自己的后续波次追上** | 交接给下游的文档里，行号、迁移号、"只有一处"之类的事实已经过期 | 写交接文档的那一波之后，本树自己还会继续改动。**交接文档要在最后一波收口时再核一遍**，不是写完就封存。下游发现过期不必回头改文档，在自己的规划里纠正并说明即可 |
+| **开了 Coordinator 却没给它汇报通道** | Coordinator 干完活报不出来，CONTROL 两次等待超时都是空的，看起来像没人干活 | `worktree create --agent` 只起了 agent，**不会**建 CONTROL 侧的 task 与 dispatch。任务书里写的「走 orchestration 上浮」「拿不准就 ask」在没有 dispatch 时全部无效。**开完 Coordinator 立刻补一套**：`task-create` → `dispatch --return-preamble` → `terminal send` 送前导 |
 | **心跳过密** | 前导默认每 5 分钟一次，把上层反复唤醒 | 派工后改成 20 分钟一次；`worker_done` / `ask` / `escalation` 本身就是存活信号 |
 
 ---
