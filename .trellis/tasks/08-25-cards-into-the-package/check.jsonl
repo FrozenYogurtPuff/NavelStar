@@ -1,1 +1,9 @@
-{"_example": "Fill with {\"file\": \"<path>\", \"reason\": \"<why>\"}. Put spec/research files only — no code paths. Run `python3 .trellis/scripts/get_context.py --mode packages` to list available specs. Delete this line once real entries are added."}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "后端评审的主要依据"}
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "schema 与迁移的评审依据；根层 UNIQUE 与重排那两条要专门看"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "错误与日志不得写出正文或密钥"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "前端评审主要依据；「投影只有一份」是 ⑫ 的必查项"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "空包那条线的「没有选中是合法状态」与稀疏覆盖，都在这里"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "组件形状与复用边界"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "交叉评审要专门盯重复实现：另写区间比较、第二套禁用样式、第三处折叠前沿"}
+{"file": ".trellis/tasks/archive/2026-08/08-23-work-package-and-read/research/handoff-to-08-15.md", "reason": "评审后端时对照地基的约定，确认没有建第二套"}
+{"file": ".trellis/tasks/08-25-cards-into-the-package/research/plan-walkthrough.md", "reason": "对照本轮的决策与理由，避免把已定的取舍当成新发现"}
