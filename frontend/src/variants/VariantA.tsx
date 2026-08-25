@@ -443,10 +443,13 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
       (entry) =>
         `提示：子节点 ${entry.node.title} 范围包含正文 ${entry.spans.map((span) => spanLabel(currentWork, span)).join("、")}，超出当前节点范围`,
     ),
+    // 两边都点出来：只说落在哪里，作者不知道该改的是节点自己的对应时间，
+    // 还是那一处 / 那个子节点。节点的对应时间是一个点，不是范围，所以说的是
+    // 「不等于」，不是「超出」。
     ...subtreeTimeOutsideOwn(currentWork, node.id).map((entry) =>
       entry.kind === "self"
-        ? `提示：本节点第 ${entry.place} 处对应正文的时间节点 ${timeTitle(currentWork, entry.timePointId)}，超出当前节点范围`
-        : `提示：子节点 ${entry.node.title} 范围包含时间节点 ${timeTitle(currentWork, entry.timePointId)}，超出当前节点范围`,
+        ? `提示：本节点对应时间是「${timeTitle(currentWork, node.timePointId)}」，但第 ${entry.place} 处对应正文落在「${timeTitle(currentWork, entry.timePointId)}」`
+        : `提示：本节点对应时间是「${timeTitle(currentWork, node.timePointId)}」，但子节点「${entry.node.title}」落在「${timeTitle(currentWork, entry.timePointId)}」`,
     ),
   ];
   const selectedPoint = node.timePointId ? timeNodeById(currentWork, node.timePointId) : null;

@@ -249,7 +249,7 @@ describe("outline drilldown editing", () => {
 
     expect(
       screen.getByText(
-        "提示：子节点 南市放火 范围包含时间节点 南市火后，超出当前节点范围",
+        "提示：本节点对应时间是「青绫抵司」，但子节点「南市放火」落在「南市火后」",
       ),
     ).toBeInTheDocument();
   });
@@ -264,12 +264,12 @@ describe("outline drilldown editing", () => {
 
     expect(
       screen.getByText(
-        "提示：本节点第 1 处对应正文的时间节点 入司夜，超出当前节点范围",
+        "提示：本节点对应时间是「结案前夜」，但第 1 处对应正文落在「入司夜」",
       ),
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "提示：本节点第 4 处对应正文的时间节点 南市火后，超出当前节点范围",
+        "提示：本节点对应时间是「结案前夜」，但第 4 处对应正文落在「南市火后」",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/子节点/)).toBeNull();
