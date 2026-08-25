@@ -566,6 +566,63 @@ describe("subtreeTimeOutsideOwn", () => {
 
     expect(subtreeTimeOutsideOwn(tree, "parent")).toEqual([]);
   });
+
+  // 「本节点的时间有没有被子节点认领」是另一条判定，语义还没定。这一版只换了
+  // 返回形状——从「是否」换成「谁越界、越了什么」——所以什么时候出提示必须一字
+  // 不差地钉在原来那个布尔值上：一个都不许多，一个都不许少。
+  it("fires in exactly the cases the boolean it replaced did", () => {
+    // 换形状之前的实现，原样留在这里当参照物。
+    const differedBefore = (tree: Work, nodeId: string) => {
+      const item = nodeById(tree, nodeId);
+      if (!item?.timePointId) return false;
+      const range = subtreeTimeRange(tree, nodeId);
+      return (
+        range !== null &&
+        (range.from !== item.timePointId || range.to !== item.timePointId)
+      );
+    };
+
+    // 时间池里混进一个文件夹和一个已失效的 id：两者都排不进故事顺序，
+    // 旧实现靠 rankOf 把它们滤掉，新实现必须滤在同一处。
+    const times = [null, "t0", "t2", "t5", "sf3", "已删掉的时刻"];
+    const places = ["c1", "c3", "c6"];
+    let seed = 20260825;
+    const next = (bound: number) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed % bound;
+    };
+
+    for (let round = 0; round < 300; round += 1) {
+      const nodes: PlanNode[] = [];
+      for (let index = 0; index < 1 + next(5); index += 1) {
+        nodes.push(
+          node({
+            id: `r${round}-${index}`,
+            // 父节点只往前指，所以树里不会长出环。
+            parentId: index === 0 ? null : nodes[next(index)].id,
+            position: index,
+            timePointId: times[next(times.length)],
+            textRefs: Array.from({ length: next(3) }, (_unused, place) =>
+              ref(
+                `r${round}-${index}-${place}`,
+                places[next(places.length)],
+                places[next(places.length)],
+                times[next(times.length)],
+              ),
+            ),
+          }),
+        );
+      }
+
+      const tree = scoped({ nodes });
+      nodes.forEach((item) => {
+        expect([
+          item.id,
+          subtreeTimeOutsideOwn(tree, item.id).length > 0,
+        ]).toEqual([item.id, differedBefore(tree, item.id)]);
+      });
+    }
+  });
 });
 
 describe("timeAt", () => {
