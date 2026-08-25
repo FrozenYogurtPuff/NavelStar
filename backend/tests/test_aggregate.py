@@ -128,10 +128,12 @@ def test_the_cascade_is_one_transaction(seeded: Path) -> None:
 
     work = load_work(seeded)
     assert "t3" in {node["id"] for node in work["timeNodes"]}
-    assert next(c for c in work["chapters"] if c["id"] == "c1")["timePointId"] == "t1"
+    assert next(c for c in work["chapters"] if c["id"] == "c3")["timePointId"] == "t3"
     assert work["revision"] == 0
-    assert next(card for card in work["concepts"] if card["id"] == "k1")["snapshots"]
-    assert next(card for card in work["relations"] if card["id"] == "rel2")["existsFrom"] == "t1"
+    assert next(card for card in work["concepts"] if card["id"] == "k1")["snapshots"] == {
+        "t3": "巡夜司夜官。已认出青绫纸来自北衙内库，仍未拆信。开始考虑是否越界。"
+    }
+    assert next(card for card in work["concepts"] if card["id"] == "k5")["existsFrom"] == "t3"
 
 
 def test_an_empty_registry_is_a_no_op() -> None:

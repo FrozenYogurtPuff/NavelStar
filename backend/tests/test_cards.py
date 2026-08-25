@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
-from backend.storage import connect, load_work
+from backend.storage import DB_FILENAME, connect, load_work
 
 CONCEPT_ID = "01JAAAAAAABBBBBBBBBBBBBBBB"
 RELATION_ID = "01JRRRRRRRRRRRRRRRRRRRRRRR"
@@ -54,6 +55,17 @@ def test_relation_create_delete_impact_and_concept_cascade(seeded: Path) -> None
     assert len(load_work(seeded)["relations"]) == 0
     with connect(seeded) as conn:
         assert conn.execute("SELECT 1 FROM card_snapshot WHERE card_id=?", (RELATION_ID,)).fetchone() is None
+
+
+def test_loading_relations_keeps_damaged_orphan_rows_visible(seeded: Path) -> None:
+    raw = sqlite3.connect(seeded / DB_FILENAME)
+    raw.execute("PRAGMA foreign_keys=OFF")
+    raw.execute("DELETE FROM concept WHERE id='k1'")
+    raw.commit()
+    raw.close()
+
+    relations = load_work(seeded)["relations"]
+    assert {relation["id"] for relation in relations} == {"rel1", "rel2"}
 
 
 def test_deleting_card_cleans_snapshots_and_prevents_orphan_impact(seeded: Path) -> None:

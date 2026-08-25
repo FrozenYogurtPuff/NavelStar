@@ -344,9 +344,9 @@ def _load_cards(conn: sqlite3.Connection) -> dict[str, Any]:
             """
             SELECT r.*
             FROM relation r
-            JOIN concept a ON a.id=r.a_id
-            JOIN concept b ON b.id=r.b_id
-            ORDER BY a.title, b.title, r.type, r.id
+            LEFT JOIN concept a ON a.id=r.a_id
+            LEFT JOIN concept b ON b.id=r.b_id
+            ORDER BY COALESCE(a.title,''), COALESCE(b.title,''), r.type, r.id
             """
         )
     ]
