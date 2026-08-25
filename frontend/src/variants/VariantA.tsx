@@ -18,7 +18,7 @@ import {
   rootNodesOf,
   spanLabel,
   subtreeOutsideOwn,
-  subtreeTimeDiffersFromOwn,
+  subtreeTimeOutsideOwn,
   timeAt,
   timeNodeById,
   timePointsOf,
@@ -434,7 +434,21 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
   }, [node.id]);
   const refs = derivedTextRefs(currentWork, node.id);
   const resolvedTime = derivedTimeRange(currentWork, node.id);
-  const timeMismatch = subtreeTimeDiffersFromOwn(currentWork, node.id);
+  // 越界提示要说出「谁越界、越了什么」，所以句子里填的是实际持有那处引用 /
+  // 那个时间的后代节点，哪怕它是孙节点——指向直接子节点，作者点进去会发现
+  // 那一层什么都没有，还得自己再往下找。节点自己各处对应正文之间的时间不一致
+  // 没有子节点可指，所以那种情况单说一句。
+  const hints = [
+    ...subtreeOutsideOwn(currentWork, node.id).map(
+      (entry) =>
+        `提示：子节点 ${entry.node.title} 范围包含正文 ${entry.spans.map((span) => spanLabel(currentWork, span)).join("、")}，超出当前节点范围`,
+    ),
+    ...subtreeTimeOutsideOwn(currentWork, node.id).map((entry) =>
+      entry.kind === "self"
+        ? `提示：本节点第 ${entry.place} 处对应正文的时间节点 ${timeTitle(currentWork, entry.timePointId)}，超出当前节点范围`
+        : `提示：子节点 ${entry.node.title} 范围包含时间节点 ${timeTitle(currentWork, entry.timePointId)}，超出当前节点范围`,
+    ),
+  ];
   const selectedPoint = node.timePointId ? timeNodeById(currentWork, node.timePointId) : null;
   const jumpToReference = (span: NarrativeSpan) => session.openWritingAt(span.from);
   const toggleRefEditor = () => {
@@ -540,8 +554,7 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
           )}
         </div>
       </div>
-      {subtreeOutsideOwn(currentWork, node.id).length > 0 && <div className="mt-4 rounded-xl border border-[#ecd8bd] bg-[#fff8e8] p-3 text-[12px] leading-4 text-[#8b6c42]">拆解中的对应正文有部分超出本节点自身范围；这是提示，不阻止保存。</div>}
-      {timeMismatch && <div className="mt-2 rounded-xl border border-[#ecd8bd] bg-[#fff8e8] p-3 text-[12px] leading-4 text-[#8b6c42]">本节点的对应时间与拆解中的时间范围不一致；这是提示，不阻止保存。</div>}
+      {hints.map((hint, index) => <div key={`${index}-${hint}`} className={`${index === 0 ? "mt-4" : "mt-2"} rounded-xl border border-[#ecd8bd] bg-[#fff8e8] p-3 text-[12px] leading-4 text-[#8b6c42]`}>{hint}</div>)}
       {selectedPoint && <div className="mt-5 rounded-xl bg-[#f6f0e4] p-3"><div className="flex items-center gap-2 text-[13px] font-medium text-[#76552a]"><Glyph name="clock" />{selectedPoint.title}</div><p className="mt-1 text-[12px] leading-4 text-[#8d7962]">{selectedPoint.description}</p></div>}
     </aside>
   );
