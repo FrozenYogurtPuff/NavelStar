@@ -140,13 +140,13 @@ def test_dissolve_preserves_references(seeded: Path) -> None:
 
 def test_delete_impact_and_cleared_ids_are_accurate(seeded: Path) -> None:
     impact = time_node_impact(seeded, "t1")
-    assert impact == {"timeNodes": 1, "planNodes": 1, "textRefs": 1, "chapters": 1, "cards": 0}
+    assert impact == {"timeNodes": 1, "planNodes": 1, "textRefs": 1, "chapters": 1, "cards": 1}
     result = delete_time_node(seeded, "t1")
     assert result["cleared"] == {
         "planNodes": ["n1"],
         "textRefs": ["ref-n8-1"],
         "chapters": ["c1"],
-        "cards": [],
+        "cards": ["relation:rel2"],
     }
 
 

@@ -42,6 +42,12 @@ function StructureTree({
 }) {
   const session = useSession();
   const { chapter } = useChapter();
+  /**
+   * Which row in the tree below is the open one — null in a work with no
+   * chapters, where the loop that reads it never runs because there is no
+   * chapter row to draw.
+   */
+  const currentChapterId = chapter?.id ?? null;
   const [editingBeatId, setEditingBeatId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
   const [newBeatTitle, setNewBeatTitle] = useState("");
@@ -61,12 +67,14 @@ function StructureTree({
   }, [session.beatId]);
 
   const confirmRename = (beatId: string) => {
+    if (chapter === null) return;
     session.renameBeat(chapter.id, beatId, editingTitle);
     setEditingBeatId(null);
     onBeatTitleConfirm?.(beatId);
   };
 
   const addBeat = () => {
+    if (chapter === null) return;
     const id = session.addBeat(chapter.id, newBeatTitle);
     if (id === null) return;
     setNewBeatTitle("");
@@ -104,6 +112,15 @@ function StructureTree({
         </TinyButton>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-6">
+        {/* A package with nothing in it yet is the first one an author makes,
+            so the tree says so rather than going blank and reading as a
+            failure to load. */}
+        {session.planWork.volumes.length === 0 &&
+          session.planWork.chapters.length === 0 && (
+            <p className="px-2.5 py-2 text-[13px] leading-6 text-[#a1968b]">
+              还没有卷章。
+            </p>
+          )}
         {session.planWork.volumes.map((volume) => (
           <div key={volume.id} className="mb-5">
             <div
@@ -129,23 +146,23 @@ function StructureTree({
                     className={`group mb-1 flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left transition ${
                       dimmed ? "pointer-events-none opacity-35" : ""
                     } ${
-                      item.id === chapter.id
+                      item.id === currentChapterId
                         ? "bg-white shadow-sm ring-1 ring-[#ded4c9]"
                         : "hover:bg-white/60"
                     }`}
                   >
                     <span
                       className={`text-[13px] ${
-                        item.id === chapter.id
+                        item.id === currentChapterId
                           ? "text-[#b87819]"
                           : "text-[#a79b8d]"
                       }`}
                     >
-                      {item.id === chapter.id ? CARET_OPEN : "·"}
+                      {item.id === currentChapterId ? CARET_OPEN : "·"}
                     </span>
                     <span
                       className={`min-w-0 flex-1 truncate text-[14px] ${
-                        item.id === chapter.id
+                        item.id === currentChapterId
                           ? "font-semibold text-[#2c3734]"
                           : "text-[#645b53]"
                       }`}
@@ -156,7 +173,7 @@ function StructureTree({
                       {item.wordCount || "—"}
                     </span>
                   </button>
-                  {item.id === chapter.id && (
+                  {chapter !== null && item.id === chapter.id && (
                     <div className="mb-2 ml-5 border-l border-[#d8cfc4] pl-2">
                       {chapter.beats.map((beat, beatIndex) => {
                         const active = session.beatId === beat.id;
@@ -697,7 +714,7 @@ function MarginPanel({
   dimmed = false,
 }: {
   selection: ManuscriptSelection | null;
-  time: { title: string; source: string };
+  time: StoryTime;
   dimmed?: boolean;
 }) {
   const session = useSession();
@@ -783,9 +800,6 @@ function MarginPanel({
           </div>
         )}
       </div>
-      <div className="border-t border-[#ded6cd] px-5 py-3 text-[12px] leading-4 text-[#9b9086]">
-        当前故事时间来源：{time.source}
-      </div>
     </aside>
   );
 }
@@ -814,17 +828,22 @@ function useContextList(selection: ManuscriptSelection | null): ContextList {
     [session.planWork, drafts],
   );
 
+  // No chapter is no caret, and a list built from nowhere is empty rather than
+  // wrong: every section is read out of the work at a position, and a work
+  // with no chapters holds nothing at any position. `NarrativePoint` cannot
+  // spell 「不在任何位置」, so this spells it the way the session does.
+  const chapterId = chapter?.id ?? "";
   const base = useMemo(
     () =>
       buildContextList(
         work,
         {
-          at: { chapterId: chapter.id, beatId: session.beatId },
+          at: { chapterId, beatId: session.beatId },
           selection: selected,
         },
         session.nowTimeId,
       ),
-    [work, chapter.id, session.beatId, selected, session.nowTimeId],
+    [work, chapterId, session.beatId, selected, session.nowTimeId],
   );
 
   return useMemo(
@@ -846,8 +865,53 @@ function useContextList(selection: ManuscriptSelection | null): ContextList {
   );
 }
 
-/** What ＋加入设定 writes into the note box when the card turns at 此刻. */
+/** What ＋添加设定 writes into the note box when the card turns at 此刻. */
 const TURNING_NOTE = "这一刻正在转变……";
+
+/**
+ * Why a row in any of the four ＋添加 pickers cannot be taken again.
+ *
+ * 已添加 is 「pinned by hand」, not 「on the list」: an entry the list brought in
+ * on its own is still worth adding, because adding it is exactly what pins it
+ * in place. Written once and handed to `TreePicker`, so the four pickers dim
+ * the same way and say the same word.
+ */
+const ADDED_REASON = "已添加";
+
+/**
+ * Which rows of the shared chapter picker 「＋ 添加正文」 has already taken.
+ *
+ * What gets added is a whole chapter — a beat row hands back the chapter it
+ * sits in and nothing else — so once a chapter is on the list its beats are
+ * blocked with it. Left open they would be rows that click to nothing, which
+ * is the same wrong answer as the chapter row itself.
+ */
+function addedChapterRowIds(
+  session: ReturnType<typeof useSession>,
+): ReadonlySet<string> {
+  const chapters = new Set(
+    session.contextAdditions
+      .filter((entry) => entry.section === "text")
+      .map((entry) => entry.id.slice("text:".length)),
+  );
+  const ids = new Set(chapters);
+  session.planWork.chapters
+    .filter((chapter) => chapters.has(chapter.id))
+    .forEach((chapter) =>
+      chapter.beats.forEach((beat) => ids.add(`${chapter.id}:${beat.id}`)),
+    );
+  return ids;
+}
+
+/**
+ * What the ✎ next to an entry offers. An icon on its own said only 「something
+ * happens to this row」; the word says which of the two it is, and 编辑 against
+ * 添加 is also how the author reads off whether a line is already written
+ * without opening the box.
+ */
+function noteAction(entry: ContextEntry): string {
+  return entry.note.trim() === "" ? "添加说明文本" : "编辑说明文本";
+}
 
 function ContextPanel({ list }: { list: ContextList }) {
   const session = useSession();
@@ -866,7 +930,7 @@ function ContextPanel({ list }: { list: ContextList }) {
       <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-[#e4d9cb] bg-[#fffaf1] px-3 py-2">
         <span className="min-w-0 flex-1 text-[12px] leading-4 text-[#8c7860]">
           {touched === 0
-            ? "全部由当前位置与此刻自动带出，随光标变。"
+            ? "基于当前选区自动计算"
             : `已手动改动 ${touched} 处`}
         </span>
         <TinyButton
@@ -963,7 +1027,7 @@ function ContextSectionBlock({
 
       {section.more > 0 && (
         <div className="mt-1 px-1 text-[12px] text-[#a99e92]">
-          还有 {section.more} 条，可从下方加入
+          还有 {section.more} 条，可从下方添加
         </div>
       )}
 
@@ -971,21 +1035,25 @@ function ContextSectionBlock({
         <div className="mt-1.5 flex flex-wrap justify-end gap-1">
           {section.id === "plan" && (
             <>
-              <AddButton label="＋ 加入计划节点" onClick={() => onAdd("plan")} />
+              <AddButton label="＋ 添加计划节点" onClick={() => onAdd("plan")} />
               {/* 卷纲 / 章纲 have no fields yet (08-21-volume-chapter-outline).
                   Shown disabled rather than hidden: a button that is missing
                   reads as a feature that was never planned. */}
-              <AddButton label="＋ 加入大纲" disabled hint="等卷纲章纲落地" />
+              <AddButton label="＋ 添加大纲" disabled hint="等卷纲章纲落地" />
             </>
           )}
           {section.id === "text" && (
             <AddButton
-              label="＋ 加入正文"
+              label="＋ 添加正文"
               onClick={() =>
                 openPicker({
                   kind: "chapter",
-                  title: "加入哪一章正文",
+                  title: "添加哪一章正文",
                   current: null,
+                  unavailable: {
+                    ids: addedChapterRowIds(session),
+                    reason: ADDED_REASON,
+                  },
                   onPick: (point) =>
                     session.addContextEntry({
                       id: `text:${point.chapterId}`,
@@ -996,10 +1064,10 @@ function ContextSectionBlock({
             />
           )}
           {section.id === "setting" && (
-            <AddButton label="＋ 加入设定" onClick={() => onAdd("setting")} />
+            <AddButton label="＋ 添加设定" onClick={() => onAdd("setting")} />
           )}
           {section.id === "material" && (
-            <AddButton label="＋ 加入资料" onClick={() => onAdd("material")} />
+            <AddButton label="＋ 添加资料" onClick={() => onAdd("material")} />
           )}
         </div>
       )}
@@ -1139,7 +1207,7 @@ function ContextRow({
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-1.5">
             {entry.pinned && (
-              <span title="手动加入，固定不动" aria-label="手动加入">
+              <span title="手动添加，固定不动" aria-label="手动添加">
                 📌
               </span>
             )}
@@ -1220,18 +1288,23 @@ function ContextRow({
             <div className="mt-1 flex flex-wrap items-center justify-end gap-0.5">
               <TinyButton
                 onClick={() => setNoting(noting ? null : entry.id)}
-                aria-label={`为 ${entry.title} 写一句说明`}
+                // The row is still what tells two of these apart, so the name
+                // keeps the title — but it now carries the visible wording
+                // too, or the words next to the ✎ would be the one thing a
+                // screen reader could not hear.
+                aria-label={`为 ${entry.title} ${noteAction(entry)}`}
                 className="px-1.5 py-1 text-[#9a8d81] hover:bg-[#f5f1eb]"
               >
                 <Glyph name="write" />
+                {noteAction(entry)}
               </TinyButton>
               {card !== null && (
                 <TinyButton
                   onClick={pickMoments}
-                  aria-label={`为 ${entry.title} 选择版本`}
+                  aria-label={`为 ${entry.title} 选取时间节点`}
                   className="px-1.5 py-1 text-[#9a8d81] hover:bg-[#f5f1eb]"
                 >
-                  换版本
+                  选取时间节点
                 </TinyButton>
               )}
               {reVersioned && !entry.pinned && (
@@ -1288,7 +1361,7 @@ function RowExcerpt({ entry }: { entry: ContextEntry }) {
 }
 
 /**
- * ＋ 加入其他… for the three sections the shared pickers do not already cover.
+ * ＋ 添加其他… for the three sections the shared pickers do not already cover.
  *
  * 正文 reuses the chapter picker as it stands; these three build their rows here
  * and hand them to the same `TreePicker`, so search, folding and dismissal stay
@@ -1327,18 +1400,22 @@ function AddPicker({
           label: `${planNodeNumberLabel(work, node.id)} ${node.title}`.trim(),
           depth: 1,
           selectable: true,
-          hint: listed.has(`plan:${node.id}`)
-            ? "已在清单"
-            : timeTitle(work, node.timePointId),
+          hint: timeTitle(work, node.timePointId),
           expandable: false,
         }),
       );
     });
     return (
       <TreePicker
-        title="加入计划节点"
+        title="添加计划节点"
         placeholder="搜索计划节点…"
         rows={rows}
+        unavailable={{
+          ids: new Set(
+            rows.filter((row) => listed.has(`plan:${row.id}`)).map((row) => row.id),
+          ),
+          reason: ADDED_REASON,
+        }}
         selectedId={null}
         onPick={(id) => {
           session.addContextEntry({ id: `plan:${id}`, section: "plan" });
@@ -1355,16 +1432,22 @@ function AddPicker({
       label: material.title,
       depth: 0,
       selectable: true,
-      hint: listed.has(`material:${material.id}`)
-        ? "已在清单"
-        : material.useWhen,
+      hint: material.useWhen,
       expandable: false,
     }));
     return (
       <TreePicker
-        title="加入资料"
+        title="添加资料"
         placeholder="搜索资料…"
         rows={rows}
+        unavailable={{
+          ids: new Set(
+            rows
+              .filter((row) => listed.has(`material:${row.id}`))
+              .map((row) => row.id),
+          ),
+          reason: ADDED_REASON,
+        }}
         selectedId={null}
         onPick={(id) => {
           session.addContextEntry({
@@ -1403,9 +1486,8 @@ function AddPicker({
         label: entry.label,
         depth: 1,
         selectable: true,
-        hint: listed.has(`card:${entry.id}`)
-          ? "已在清单"
-          : standing === "not-yet"
+        hint:
+          standing === "not-yet"
             ? "此刻尚未出现"
             : standing === "ended"
               ? "此刻已不成立"
@@ -1417,9 +1499,15 @@ function AddPicker({
 
   return (
     <TreePicker
-      title="加入设定与关系"
+      title="添加设定与关系"
       placeholder="搜索设定或关系…"
       rows={rows}
+      unavailable={{
+        ids: new Set(
+          rows.filter((row) => listed.has(`card:${row.id}`)).map((row) => row.id),
+        ),
+        reason: ADDED_REASON,
+      }}
       selectedId={null}
       onPick={(cardId) => {
         onClose();
@@ -1526,6 +1614,35 @@ export function WriteSurface() {
   const [resetSelectionToken, setResetSelectionToken] = useState(0);
   const [submitted, setSubmitted] = useState(false);
   const [initialBeatId, setInitialBeatId] = useState<string | null>(null);
+
+  /**
+   * A package with no chapters has nothing to type into: the column below is
+   * built out of one chapter's text, beats and caret, and there is no honest
+   * stand-in for a chapter that does not exist. So the surface says that and
+   * keeps the structure tree, which is where the first one gets made.
+   *
+   * This is the one guard the whole file needs. `useChapter` hands back the
+   * chapter, its text and its two story times together, so ruling out the
+   * empty case here rules it out for every line after it.
+   */
+  if (chapter === null) {
+    return (
+      <div className="relative flex min-h-0 flex-1">
+        <StructureTree />
+        <main className="grid min-h-0 flex-1 place-items-center bg-[#fbfaf7] px-8">
+          <div className="max-w-[420px] text-center">
+            <div className="text-[15px] font-medium text-[#6b6058]">
+              这个作品还没有任何卷章
+            </div>
+            <p className="mt-2 text-[13px] leading-6 text-[#a1968b]">
+              正文写在章里，所以这一页暂时空着。故事计划与世界两页不依赖卷章，现在就可以用。
+            </p>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
   const selectedBeat =
     chapter.beats.find((beat) => beat.id === session.beatId) ?? null;
   const selectedBeatColor =

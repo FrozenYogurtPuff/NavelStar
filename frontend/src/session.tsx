@@ -36,6 +36,7 @@ import {
   removeTimeSubtree,
   tensedCardById,
   timeSubtreeIds,
+  type StoryTime,
 } from "./model";
 import { defaultMoments } from "./pickers";
 import { buildCardEntry } from "./contextList";
@@ -48,6 +49,7 @@ import type {
   Beat,
   BeatRangeUpdate,
   BeatTextRange,
+  Chapter,
   Concept,
   ContextAddition,
   ContextOverride,
@@ -71,11 +73,22 @@ export type CardKind = "concept" | "relation";
 
 export type Session = {
   surface: Surface;
-  chapterId: string;
+  /**
+   * Which chapter the author is on, or null when the work has none — 没有选中
+   * is a state the surfaces render, not a value that failed to arrive. The
+   * selected node, concept, relation and material read the same way.
+   */
+  chapterId: string | null;
   beatId: string | null;
   writingTarget: WritingTarget | null;
   paragraph: number | null;
   planPane: PlanPane;
+  /**
+   * The odd one out: 没有选中 is "" here, not null. The plan page already
+   * renders an empty line correctly — `rootNodesOf` on an id no line has just
+   * comes back empty — so the pages that read this were left alone rather than
+   * widened for a case they already handle.
+   */
   lineId: string;
   nodeId: string | null;
   worldPane: WorldPane;
@@ -83,8 +96,8 @@ export type Session = {
   setSettingView: (view: SettingView) => void;
   relationId: string | null;
   setRelationId: (id: string | null) => void;
-  conceptId: string;
-  materialId: string;
+  conceptId: string | null;
+  materialId: string | null;
   /**
    * Which moment the world page is reading at. Follows 此刻 until the author
    * dials the rail somewhere else — the page has its own viewing time, but its
@@ -378,6 +391,41 @@ function LoadedSessionProvider({
   );
 }
 
+/**
+ * Where the session starts, read off the work it was handed.
+ *
+ * These were fixture ids once — "c3", "l1", "n3" — which is a guess about the
+ * contents of a package the app had not opened yet. A package with no
+ * chapters is not a broken one, it is the first one an author makes, and
+ * there every guess is wrong. So each id here is either something the work
+ * actually holds or null, and null is 没有选中 rather than a lookup that
+ * failed.
+ */
+function initialSelection(work: Work): {
+  chapterId: string | null;
+  /** Null here, spelled "" by the time it reaches the session — see `Session`. */
+  lineId: string | null;
+  nodeId: string | null;
+  conceptId: string | null;
+  materialId: string | null;
+  relationId: string | null;
+} {
+  // Chapters arrive in reading order and lines in their own, so the first of
+  // each is the one the author would open by hand.
+  const lineId = work.lines[0]?.id ?? null;
+  const firstRoot = work.nodes
+    .filter((node) => node.lineId === lineId && node.parentId === null)
+    .sort((a, b) => a.position - b.position)[0];
+  return {
+    chapterId: work.chapters[0]?.id ?? null,
+    lineId,
+    nodeId: firstRoot?.id ?? null,
+    conceptId: work.concepts[0]?.id ?? null,
+    materialId: work.materials[0]?.id ?? null,
+    relationId: work.relations[0]?.id ?? null,
+  };
+}
+
 function SessionState({
   children,
   initialSurface = "write",
@@ -385,19 +433,20 @@ function SessionState({
   work,
 }: Omit<SessionProviderProps, "work"> & { work: Work }) {
   const [surface, setSurface] = useState<Surface>(initialSurface);
-  const [chapterId, setChapterId] = useState("c3");
+  const [initial] = useState(() => initialSelection(work));
+  const [chapterId, setChapterId] = useState<string | null>(initial.chapterId);
   const [beatId, setBeatId] = useState<string | null>(null);
   const [writingTarget, setWritingTarget] = useState<WritingTarget | null>(null);
   const writingTargetSequenceRef = useRef(0);
   const [paragraph, setParagraph] = useState<number | null>(1);
   const [planPane, setPlanPane] = useState<PlanPane>("tree");
-  const [lineId, setLineId] = useState("l1");
-  const [nodeId, setNodeId] = useState<string | null>("n3");
+  const [lineId, setLineId] = useState(initial.lineId ?? "");
+  const [nodeId, setNodeId] = useState<string | null>(initial.nodeId);
   const [worldPane, setWorldPane] = useState<WorldPane>("setting");
   const [settingView, setSettingView] = useState<SettingView>("concept");
-  const [relationId, setRelationId] = useState<string | null>("rel1");
-  const [conceptId, setConceptId] = useState("k1");
-  const [materialId, setMaterialId] = useState("m2");
+  const [relationId, setRelationId] = useState<string | null>(initial.relationId);
+  const [conceptId, setConceptId] = useState<string | null>(initial.conceptId);
+  const [materialId, setMaterialId] = useState<string | null>(initial.materialId);
   // `undefined` — still following 此刻 — is not the same as `null`, which is a
   // moment the author can genuinely be looking at (初始). Hence the third state
   // rather than seeding this with 此刻 once at mount and letting it go stale.
@@ -547,13 +596,21 @@ function SessionState({
     ],
   );
 
+  /**
+   * 此刻 is read off where the caret is. A work with no chapters has nowhere
+   * for a caret to be, so there is no position to ask about and the answer is
+   * 初始 — asking with a chapter id the work does not hold would be putting a
+   * question that has no subject.
+   */
   const nowTimeId = useMemo(
     () =>
-      currentStoryTime(
-        planWork,
-        { chapterId, beatId },
-        timeOverride === null ? undefined : timeOverride || null,
-      ).id,
+      chapterId === null
+        ? null
+        : currentStoryTime(
+            planWork,
+            { chapterId, beatId },
+            timeOverride === null ? undefined : timeOverride || null,
+          ).id,
     [planWork, chapterId, beatId, timeOverride],
   );
 
@@ -800,7 +857,7 @@ function SessionState({
       ),
     );
     if (conceptId === id) {
-      setConceptId(conceptsRef.current.find((card) => card.id !== id)?.id ?? "");
+      setConceptId(conceptsRef.current.find((card) => card.id !== id)?.id ?? null);
     }
     if (
       relationId &&
@@ -970,7 +1027,7 @@ function SessionState({
       materialsRef.current.filter((item) => item.id !== id),
     );
     setMaterials(remaining);
-    if (materialId === id) setMaterialId(remaining[0]?.id ?? "");
+    if (materialId === id) setMaterialId(remaining[0]?.id ?? null);
     writeMaterials(
       () => deleteMaterialWrite(id),
       (held) => renumbered(held.filter((item) => item.id !== id)),
@@ -1398,13 +1455,54 @@ export function useSession(): Session {
   return value;
 }
 
-export function useChapter() {
+/**
+ * The chapter the author is on, or the absence of one.
+ *
+ * `chapter: null` is a package with no chapters at all — the first one an
+ * author makes — and it is a state to render, not a failure. The other three
+ * fields go null with it rather than being computed against a stand-in
+ * chapter: 「这一章此刻是什么时候」 has no answer when there is no chapter, and
+ * inventing one would put a wrong time on screen instead of nothing.
+ *
+ * They travel together deliberately. `chapter === null` narrows all four, so a
+ * caller writes one guard and everything after it is a real chapter — which is
+ * the whole point of making 没有选中 legal rather than sprinkling `?.` down
+ * every read.
+ */
+export type ChapterView =
+  | {
+      session: Session;
+      chapter: null;
+      text: null;
+      derived: null;
+      time: null;
+    }
+  | {
+      session: Session;
+      chapter: Chapter;
+      text: string;
+      derived: StoryTime;
+      time: StoryTime;
+    };
+
+export function useChapter(): ChapterView {
   const session = useSession();
   // As loaded, before the session's own beat state is laid over it. It was
   // called `fixtureChapter` when the work came from `fixture.ts`; it comes off
   // disk now, and a name that says otherwise sends the next reader looking for
   // a fixture on the run path.
-  const loadedChapter = chapterOf(session.planWork, session.chapterId);
+  //
+  // `chapterOf` falls back to the first chapter, and in a work with none that
+  // fallback is `undefined` however its return type reads. The session's own
+  // chapter id is derived from the work, so null here is the honest question —
+  // and it is asked before the lookup rather than caught after it.
+  const loadedChapter: Chapter | undefined =
+    session.chapterId === null
+      ? undefined
+      : chapterOf(session.planWork, session.chapterId);
+  if (loadedChapter === undefined) {
+    return { session, chapter: null, text: null, derived: null, time: null };
+  }
   const chapter = {
     ...loadedChapter,
     beats: session.beatsByChapter[loadedChapter.id] ?? loadedChapter.beats,

@@ -629,8 +629,10 @@ function PlanWorkbench() {
    * when it happens, ask — there is no answer to jump to, only a question.
    */
   const goToNowNode = () => {
+    // With no chapter there is no 这一段 to find a node for; the answer is
+    // 「没有」, which the miss note below already knows how to say.
     const answer = planNodeAtCaret(currentWork, {
-      chapterId: session.chapterId,
+      chapterId: session.chapterId ?? "",
       beatId: session.beatId,
     });
 

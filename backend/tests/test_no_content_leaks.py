@@ -32,6 +32,9 @@ def _secret_fragments() -> list[str]:
         fragments.extend(part for part in chapter["text"].split("\n") if len(part) > 8)
     fragments.extend(material["body"] for material in seed["materials"])
     fragments.extend(node["body"] for node in seed["nodes"])
+    for card in (*seed.get("concepts", []), *seed.get("relations", [])):
+        fragments.append(card.get("description", ""))
+        fragments.extend(card.get("snapshots", {}).values())
     return [fragment for fragment in fragments if fragment]
 
 

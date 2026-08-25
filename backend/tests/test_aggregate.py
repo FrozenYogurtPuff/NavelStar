@@ -38,7 +38,7 @@ def test_a_later_module_can_add_and_override_sections(seeded: Path) -> None:
     finally:
         aggregate_assembler.loaders.remove(card_loader)
 
-    assert load_work(seeded)["concepts"] == []
+    assert len(load_work(seeded)["concepts"]) == 5
 
 
 def test_registering_the_same_loader_twice_is_harmless() -> None:
@@ -55,9 +55,7 @@ def test_deleting_a_moment_clears_every_reference_to_it(seeded: Path) -> None:
         "planNodes": 1,
         "textRefs": 1,
         "chapters": 1,
-        # Stays 0 until `08-15` registers its own cleanup; the field is here so
-        # that adding it later is not a change to this shape.
-        "cards": 0,
+        "cards": 1,
     }
 
     result = delete_time_node(seeded, "t1")
@@ -74,6 +72,7 @@ def test_deleting_a_moment_clears_every_reference_to_it(seeded: Path) -> None:
     assert next(n for n in work["nodes"] if n["id"] == "n3")["timePointId"] == "t3"
     assert n8["textRefs"][1]["timePointId"] == "t2"
     assert work["revision"] == 1
+    assert next(card for card in work["concepts"] if card["id"] == "k1")["snapshots"]["t3"]
 
 
 def test_deleting_a_folder_takes_the_whole_stretch_of_time(seeded: Path) -> None:
@@ -131,6 +130,8 @@ def test_the_cascade_is_one_transaction(seeded: Path) -> None:
     assert "t1" in {node["id"] for node in work["timeNodes"]}
     assert next(c for c in work["chapters"] if c["id"] == "c1")["timePointId"] == "t1"
     assert work["revision"] == 0
+    assert next(card for card in work["concepts"] if card["id"] == "k1")["snapshots"]["t3"]
+    assert next(card for card in work["relations"] if card["id"] == "rel2")["existsFrom"] == "t1"
 
 
 def test_an_empty_registry_is_a_no_op() -> None:

@@ -153,7 +153,7 @@ describe("timeline picker", () => {
   it("highlights the value the field already holds", () => {
     const dialog = openTimePicker();
     expect(
-      within(dialog).getByRole("button", { name: "选择 青绫抵司" }).className,
+      within(dialog).getByRole("button", { name: "选择 入司夜" }).className,
     ).toContain("ring-[#e0c58a]");
   });
 
@@ -177,7 +177,7 @@ describe("timeline picker", () => {
 // ---------------------------------------------------------------------------
 
 /**
- * 这一档还没有生产调用方——上下文清单的「＋ 加入设定」属于后面一波。所以
+ * 这一档还没有生产调用方——上下文清单的「＋ 添加设定」属于后面一波。所以
  * picker 从一个只会开它的小组件里打开，而不是从界面上点得到的地方。
  */
 function openMomentPicker(options: {
@@ -218,6 +218,77 @@ function openMomentPicker(options: {
   fireEvent.click(screen.getByRole("button", { name: "开" }));
   return { dialog: screen.getByRole("dialog"), picked };
 }
+
+// ---------------------------------------------------------------------------
+// 「这一项存在，但此刻不能选」
+// ---------------------------------------------------------------------------
+
+/**
+ * 一套禁用样式，任何调用方都能借。理由是调用方给的字符串，不是写死的「已添加」
+ * ——上下文清单的四个 ＋添加 用它说「已添加」，存在区间那一波会用它说别的。
+ */
+function openBlockedChapterPicker(reason: string) {
+  function Opener() {
+    const open = usePicker();
+    return (
+      <button
+        type="button"
+        onClick={() =>
+          open({
+            kind: "chapter",
+            title: "选哪一章",
+            current: null,
+            unavailable: { ids: new Set(["c1"]), reason },
+            onPick: () => {},
+          })
+        }
+      >
+        开
+      </button>
+    );
+  }
+
+  render(
+    <SessionProvider work={work}>
+      <PickerHost>
+        <Opener />
+      </PickerHost>
+    </SessionProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "开" }));
+  return screen.getByRole("dialog");
+}
+
+describe("picker · 不能选的行", () => {
+  it("留在原地、变淡、点不动，并说出理由", () => {
+    const dialog = openBlockedChapterPicker("不在存在区间内");
+    const blocked = within(dialog).getByRole("button", {
+      name: "选择 第一章 入司 · 不在存在区间内",
+    });
+
+    // 藏起来会让作者去找一个他明明看得见的东西。
+    expect(blocked).toBeInTheDocument();
+    expect(blocked).toBeDisabled();
+    expect(blocked).toHaveAttribute("aria-disabled", "true");
+    expect(blocked.className).toContain("cursor-not-allowed");
+    expect(blocked.className).toContain("opacity-45");
+    expect(within(blocked).getByText("不在存在区间内")).toBeInTheDocument();
+  });
+
+  it("只管点名的那几行", () => {
+    const dialog = openBlockedChapterPicker("不在存在区间内");
+    expect(
+      within(dialog).getByRole("button", { name: "选择 第二章 名册" }),
+    ).toBeEnabled();
+  });
+
+  it("没给 unavailable 时谁也不禁", () => {
+    const dialog = openChapterPicker();
+    expect(
+      within(dialog).getByRole("button", { name: "选择 第一章 入司" }),
+    ).toBeEnabled();
+  });
+});
 
 /** 沈砚 →怀疑→ 程录事：t3 与 t5 各有自己的版本，初始也有话说。 */
 const suspicion = work.relations.find((relation) => relation.id === "rel1")!;
