@@ -5,12 +5,36 @@ import { SessionProvider } from "../session";
 import type { PlanNode } from "../types";
 import { VariantA } from "./VariantA";
 
+/**
+ * 计划页，光标停在第三章。
+ *
+ * 「⟳ 此刻」问的是「我正写的这一段对应哪个计划节点」，答案跟着光标走，所以
+ * 这一整个文件的前提是光标在第三章。以前作品打开时正好停在那里，是白送的；
+ * 现在初始选中从作品推导、落在第一章，所以把它写明。
+ */
+function goToChapterThree() {
+  // 「·」开头的那一个才是结构树里的章行。
+  fireEvent.click(screen.getByRole("button", { name: /^·\s*青绫纸/ }));
+  fireEvent.click(screen.getByRole("button", { name: "故事计划" }));
+}
+
+/**
+ * 选中一个节点。卡片本身和卡片里的标题都能选中它，取前一个。
+ * 节点详情讲的是「选中的那个节点」，而选中的是哪一个不再由写死的 id 决定。
+ */
+function selectNode(title: string) {
+  fireEvent.click(
+    screen.getAllByRole("button", { name: new RegExp(`^\\d+${title}`) })[0],
+  );
+}
+
 function openPlan() {
   render(
-    <SessionProvider work={work} initialSurface="plan">
+    <SessionProvider work={work}>
       <VariantA />
     </SessionProvider>,
   );
+  goToChapterThree();
 }
 
 /** Drives the chapter picker: open it from a field, then click a row. */
@@ -138,6 +162,8 @@ describe("outline drilldown editing", () => {
   it("shows a card delete button and keeps the subtree confirmation", () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     openPlan();
+    // 节点详情讲的是选中的那个节点；它不再由写死的 id 决定，所以说明白选哪个。
+    selectNode("青绫私信");
 
     fireEvent.click(
       screen.getByRole("button", { name: "删除节点：青绫私信" }),
@@ -206,6 +232,8 @@ describe("outline drilldown editing", () => {
   // 具体的节点名与章名 / 时间节点名——名字拼错了测试就该红。
   it("names the child that reaches outside, and the text it reaches into", () => {
     openPlan();
+    // 节点详情讲的是选中的那个节点；它不再由写死的 id 决定，所以说明白选哪个。
+    selectNode("青绫私信");
 
     expect(
       screen.getByText(
@@ -216,6 +244,8 @@ describe("outline drilldown editing", () => {
 
   it("names the child sitting at a time the node's own does not cover", () => {
     openPlan();
+    // 节点详情讲的是选中的那个节点；它不再由写死的 id 决定，所以说明白选哪个。
+    selectNode("青绫私信");
 
     expect(
       screen.getByText(
@@ -247,6 +277,8 @@ describe("outline drilldown editing", () => {
 
   it("shows the derived breakdown time when the node has no own time", () => {
     openPlan();
+    // 节点详情讲的是选中的那个节点；它不再由写死的 id 决定，所以说明白选哪个。
+    selectNode("青绫私信");
 
     pickTimeVia("对应时间", "选择 初始");
 
@@ -400,6 +432,8 @@ describe("outline drilldown editing", () => {
   it("confirms and cascades deletion, then selects a surviving sibling", () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     openPlan();
+    // 节点详情讲的是选中的那个节点；它不再由写死的 id 决定，所以说明白选哪个。
+    selectNode("青绫私信");
 
     fireEvent.click(screen.getByRole("button", { name: "删除" }));
 
@@ -468,10 +502,11 @@ function covering(
 
 function openPlanWith(nodes: readonly PlanNode[]) {
   render(
-    <SessionProvider work={work} initialSurface="plan" initialNodes={nodes}>
+    <SessionProvider work={work} initialNodes={nodes}>
       <VariantA />
     </SessionProvider>,
   );
+  goToChapterThree();
 }
 
 const goToNowNode = () =>

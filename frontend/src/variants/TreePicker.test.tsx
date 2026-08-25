@@ -153,7 +153,7 @@ describe("timeline picker", () => {
   it("highlights the value the field already holds", () => {
     const dialog = openTimePicker();
     expect(
-      within(dialog).getByRole("button", { name: "选择 青绫抵司" }).className,
+      within(dialog).getByRole("button", { name: "选择 入司夜" }).className,
     ).toContain("ring-[#e0c58a]");
   });
 

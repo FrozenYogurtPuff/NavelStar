@@ -42,6 +42,12 @@ function StructureTree({
 }) {
   const session = useSession();
   const { chapter } = useChapter();
+  /**
+   * Which row in the tree below is the open one — null in a work with no
+   * chapters, where the loop that reads it never runs because there is no
+   * chapter row to draw.
+   */
+  const currentChapterId = chapter?.id ?? null;
   const [editingBeatId, setEditingBeatId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
   const [newBeatTitle, setNewBeatTitle] = useState("");
@@ -61,12 +67,14 @@ function StructureTree({
   }, [session.beatId]);
 
   const confirmRename = (beatId: string) => {
+    if (chapter === null) return;
     session.renameBeat(chapter.id, beatId, editingTitle);
     setEditingBeatId(null);
     onBeatTitleConfirm?.(beatId);
   };
 
   const addBeat = () => {
+    if (chapter === null) return;
     const id = session.addBeat(chapter.id, newBeatTitle);
     if (id === null) return;
     setNewBeatTitle("");
@@ -104,6 +112,15 @@ function StructureTree({
         </TinyButton>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-6">
+        {/* A package with nothing in it yet is the first one an author makes,
+            so the tree says so rather than going blank and reading as a
+            failure to load. */}
+        {session.planWork.volumes.length === 0 &&
+          session.planWork.chapters.length === 0 && (
+            <p className="px-2.5 py-2 text-[13px] leading-6 text-[#a1968b]">
+              还没有卷章。
+            </p>
+          )}
         {session.planWork.volumes.map((volume) => (
           <div key={volume.id} className="mb-5">
             <div
@@ -129,23 +146,23 @@ function StructureTree({
                     className={`group mb-1 flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left transition ${
                       dimmed ? "pointer-events-none opacity-35" : ""
                     } ${
-                      item.id === chapter.id
+                      item.id === currentChapterId
                         ? "bg-white shadow-sm ring-1 ring-[#ded4c9]"
                         : "hover:bg-white/60"
                     }`}
                   >
                     <span
                       className={`text-[13px] ${
-                        item.id === chapter.id
+                        item.id === currentChapterId
                           ? "text-[#b87819]"
                           : "text-[#a79b8d]"
                       }`}
                     >
-                      {item.id === chapter.id ? CARET_OPEN : "·"}
+                      {item.id === currentChapterId ? CARET_OPEN : "·"}
                     </span>
                     <span
                       className={`min-w-0 flex-1 truncate text-[14px] ${
-                        item.id === chapter.id
+                        item.id === currentChapterId
                           ? "font-semibold text-[#2c3734]"
                           : "text-[#645b53]"
                       }`}
@@ -156,7 +173,7 @@ function StructureTree({
                       {item.wordCount || "—"}
                     </span>
                   </button>
-                  {item.id === chapter.id && (
+                  {chapter !== null && item.id === chapter.id && (
                     <div className="mb-2 ml-5 border-l border-[#d8cfc4] pl-2">
                       {chapter.beats.map((beat, beatIndex) => {
                         const active = session.beatId === beat.id;
@@ -811,17 +828,22 @@ function useContextList(selection: ManuscriptSelection | null): ContextList {
     [session.planWork, drafts],
   );
 
+  // No chapter is no caret, and a list built from nowhere is empty rather than
+  // wrong: every section is read out of the work at a position, and a work
+  // with no chapters holds nothing at any position. `NarrativePoint` cannot
+  // spell 「不在任何位置」, so this spells it the way the session does.
+  const chapterId = chapter?.id ?? "";
   const base = useMemo(
     () =>
       buildContextList(
         work,
         {
-          at: { chapterId: chapter.id, beatId: session.beatId },
+          at: { chapterId, beatId: session.beatId },
           selection: selected,
         },
         session.nowTimeId,
       ),
-    [work, chapter.id, session.beatId, selected, session.nowTimeId],
+    [work, chapterId, session.beatId, selected, session.nowTimeId],
   );
 
   return useMemo(
@@ -1592,6 +1614,35 @@ export function WriteSurface() {
   const [resetSelectionToken, setResetSelectionToken] = useState(0);
   const [submitted, setSubmitted] = useState(false);
   const [initialBeatId, setInitialBeatId] = useState<string | null>(null);
+
+  /**
+   * A package with no chapters has nothing to type into: the column below is
+   * built out of one chapter's text, beats and caret, and there is no honest
+   * stand-in for a chapter that does not exist. So the surface says that and
+   * keeps the structure tree, which is where the first one gets made.
+   *
+   * This is the one guard the whole file needs. `useChapter` hands back the
+   * chapter, its text and its two story times together, so ruling out the
+   * empty case here rules it out for every line after it.
+   */
+  if (chapter === null) {
+    return (
+      <div className="relative flex min-h-0 flex-1">
+        <StructureTree />
+        <main className="grid min-h-0 flex-1 place-items-center bg-[#fbfaf7] px-8">
+          <div className="max-w-[420px] text-center">
+            <div className="text-[15px] font-medium text-[#6b6058]">
+              这个作品还没有任何卷章
+            </div>
+            <p className="mt-2 text-[13px] leading-6 text-[#a1968b]">
+              正文写在章里，所以这一页暂时空着。故事计划与世界两页不依赖卷章，现在就可以用。
+            </p>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
   const selectedBeat =
     chapter.beats.find((beat) => beat.id === session.beatId) ?? null;
   const selectedBeatColor =

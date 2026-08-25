@@ -74,15 +74,21 @@ export type CardKind = "concept" | "relation";
 export type Session = {
   surface: Surface;
   /**
-   * Which chapter the author is on, or null when the work has none. Every id
-   * below reads the same way: null is 没有选中, a state the surfaces render,
-   * not a value that failed to arrive.
+   * Which chapter the author is on, or null when the work has none — 没有选中
+   * is a state the surfaces render, not a value that failed to arrive. The
+   * selected node, concept, relation and material read the same way.
    */
   chapterId: string | null;
   beatId: string | null;
   writingTarget: WritingTarget | null;
   paragraph: number | null;
   planPane: PlanPane;
+  /**
+   * The odd one out: 没有选中 is "" here, not null. The plan page already
+   * renders an empty line correctly — `rootNodesOf` on an id no line has just
+   * comes back empty — so the pages that read this were left alone rather than
+   * widened for a case they already handle.
+   */
   lineId: string;
   nodeId: string | null;
   worldPane: WorldPane;
@@ -397,6 +403,7 @@ function LoadedSessionProvider({
  */
 function initialSelection(work: Work): {
   chapterId: string | null;
+  /** Null here, spelled "" by the time it reaches the session — see `Session`. */
   lineId: string | null;
   nodeId: string | null;
   conceptId: string | null;

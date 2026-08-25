@@ -4,12 +4,23 @@ import { SessionProvider } from "../session";
 import { work } from "../fixture";
 import { VariantA } from "./VariantA";
 
+/**
+ * 世界观页，光标停在第三章。
+ *
+ * 这一组测试讲的是版本轴与「此刻」的关系，而「此刻」是光标推出来的：第三章
+ * 钉在「青绫抵司」，版本轴因此把它所在的两层文件夹都展开。以前作品打开时正
+ * 好停在第三章，这个前提是白送的；现在初始选中从作品推导、落在第一章，所以
+ * 把它写明——测试守的是版本轴，不是默认停在哪一章。
+ */
 function openWorld() {
   render(
-    <SessionProvider work={work} initialSurface="world">
+    <SessionProvider work={work}>
       <VariantA />
     </SessionProvider>,
   );
+  // 「·」开头的那一个才是结构树里的章行。
+  fireEvent.click(screen.getByRole("button", { name: /^·\s*青绫纸/ }));
+  fireEvent.click(screen.getByRole("button", { name: "世界观" }));
 }
 
 function openWrite() {
@@ -586,8 +597,9 @@ describe("此刻: one clock, and each page's own viewing time", () => {
 
   it("starts the world page wherever the caret is, not at a fixed moment", () => {
     openWrite();
-    // 光标挪到第二章,它钉在「名册被点」。
-    fireEvent.click(screen.getByText("名册"));
+    // 光标挪到第二章,它钉在「名册被点」。「·」开头的那一个才是结构树里的
+    // 章行——页边面板此刻也提到「名册被点」。
+    fireEvent.click(screen.getByRole("button", { name: /^·\s*名册/ }));
     goTo("世界观");
 
     expect(nowStrip()).toHaveTextContent(/此刻\s*名册被点/);

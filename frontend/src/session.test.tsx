@@ -1,7 +1,9 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { work } from "./fixture";
-import { SessionProvider, useSession } from "./session";
+import { SessionProvider, useSession, type Session } from "./session";
+import type { PlanPane, SettingView, Surface, WorldPane, Work } from "./types";
+import { VariantA } from "./variants/VariantA";
 
 function TimeNodeCount() {
   const session = useSession();
@@ -171,5 +173,119 @@ describe("SessionProvider · reading the work at startup", () => {
     );
     expect(screen.getByText(`作品：${work.title}`)).toBeInTheDocument();
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 初始选中
+// ---------------------------------------------------------------------------
+
+/** Renders the work and hands the session back out to read or drive. */
+function held(work: Work, initialSurface: Surface = "write", withPages = false) {
+  const seen: { current: Session | null } = { current: null };
+  function Capture() {
+    seen.current = useSession();
+    return null;
+  }
+  const view = render(
+    <SessionProvider work={work} initialSurface={initialSurface}>
+      <Capture />
+      {withPages ? <VariantA /> : null}
+    </SessionProvider>,
+  );
+  if (seen.current === null) throw new Error("session missing");
+  return { session: seen.current, view };
+}
+
+describe("SessionProvider · 初始选中", () => {
+  it("opens on the first chapter of the work it read, not on a remembered id", () => {
+    // 这里有个约定：初始选中是从加载到的作品推导出来的。以前它是一批 fixture
+    // 年代写死的 id（"c3" "l1" "n3" …），也就是对一个还没读过的包的猜测；
+    // 换一个包，每一个猜测都是错的。
+    const { session } = held(work);
+    expect(session.chapterId).toBe(work.chapters[0].id);
+    expect(session.conceptId).toBe(work.concepts[0].id);
+    expect(session.materialId).toBe(work.materials[0].id);
+    expect(session.relationId).toBe(work.relations[0].id);
+    expect(session.lineId).toBe(work.lines[0].id);
+    // 第一条线的第一个根节点。
+    expect(session.nodeId).toBe("n1");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 一个还没有卷章的包
+// ---------------------------------------------------------------------------
+
+/**
+ * 空作品包——作者新建的第一个包就长这样。
+ *
+ * 它曾经会让界面当场白屏：写死的 "c3" 在这里查不到，展开一个 undefined 就崩。
+ * 「没有选中」现在是各页都渲染得出来的合法状态。
+ */
+const emptyWork: Work = {
+  title: "还没起名",
+  packageName: "untitled",
+  revision: 1,
+  volumes: [],
+  chapters: [],
+  timeNodes: [],
+  lines: [],
+  nodes: [],
+  concepts: [],
+  relations: [],
+  materials: [],
+  revisions: [],
+  context: [],
+  candidates: [],
+  analysis: [],
+  thread: [],
+};
+
+describe("SessionProvider · 一个还没有卷章的包", () => {
+  it("has nothing selected, rather than an id the package does not hold", () => {
+    const { session } = held(emptyWork);
+    expect(session.chapterId).toBeNull();
+    expect(session.nodeId).toBeNull();
+    expect(session.conceptId).toBeNull();
+    expect(session.materialId).toBeNull();
+    expect(session.relationId).toBeNull();
+    // 没有光标就没有此刻，答案是初始。
+    expect(session.nowTimeId).toBeNull();
+  });
+
+  it("says the work has no chapters yet instead of going blank", () => {
+    expect(() =>
+      render(
+        <SessionProvider work={emptyWork} initialSurface="write">
+          <VariantA />
+        </SessionProvider>,
+      ),
+    ).not.toThrow();
+    expect(screen.getByText("这个作品还没有任何卷章")).toBeInTheDocument();
+    expect(screen.getByText("还没有卷章。")).toBeInTheDocument();
+  });
+
+  it("renders every pane of every page", () => {
+    // 「没有选中」要在每一页都渲染得出来，而不是一个需要处处防御的意外。这条
+    // 将来还会被打破——留一条测试比留一个结论有用。
+    for (const surface of ["write", "plan", "world"] as Surface[]) {
+      const { session, view } = held(emptyWork, surface, true);
+      const drive = (change: () => void) =>
+        expect(() => act(change)).not.toThrow();
+
+      for (const pane of ["tree", "chronology", "timeline"] as PlanPane[]) {
+        drive(() => session.setPlanPane(pane));
+      }
+      for (const pane of ["setting", "material"] as WorldPane[]) {
+        for (const setting of ["concept", "relation", "now"] as SettingView[]) {
+          drive(() => {
+            session.setWorldPane(pane);
+            session.setSettingView(setting);
+          });
+        }
+      }
+      view.unmount();
+    }
   });
 });
