@@ -15,7 +15,7 @@ from typing import Any
 
 from .aggregate import aggregate_assembler
 
-CURRENT_SCHEMA_VERSION = 1
+CURRENT_SCHEMA_VERSION = 2
 PACKAGE_SUFFIX = ".navelstar"
 DB_FILENAME = "work.sqlite3"
 DERIVED_DIRNAME = "derived"
@@ -125,7 +125,48 @@ def _migration_1(conn: sqlite3.Connection) -> None:
     )
 
 
-MIGRATIONS: dict[int, Migration] = {1: _migration_1}
+def _migration_2(conn: sqlite3.Connection) -> None:
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS concept (
+          id TEXT PRIMARY KEY,
+          title TEXT NOT NULL,
+          type TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          exists_from TEXT,
+          exists_until TEXT
+        );
+        CREATE TABLE IF NOT EXISTS relation (
+          id TEXT PRIMARY KEY,
+          a_id TEXT NOT NULL REFERENCES concept(id) ON DELETE CASCADE,
+          b_id TEXT NOT NULL REFERENCES concept(id) ON DELETE CASCADE,
+          type TEXT NOT NULL,
+          directed INTEGER NOT NULL CHECK(directed IN (0,1)),
+          description TEXT NOT NULL DEFAULT '',
+          exists_from TEXT,
+          exists_until TEXT,
+          CHECK(a_id <> b_id)
+        );
+        CREATE TABLE IF NOT EXISTS card_snapshot (
+          card_id TEXT NOT NULL,
+          card_kind TEXT NOT NULL CHECK(card_kind IN ('concept','relation')),
+          time_point_id TEXT NOT NULL,
+          text TEXT NOT NULL,
+          PRIMARY KEY(card_id, card_kind, time_point_id)
+        );
+        CREATE INDEX IF NOT EXISTS ix_card_snapshot_time_point
+          ON card_snapshot(time_point_id, card_kind, card_id);
+        CREATE INDEX IF NOT EXISTS ix_concept_exists_from ON concept(exists_from);
+        CREATE INDEX IF NOT EXISTS ix_concept_exists_until ON concept(exists_until);
+        CREATE INDEX IF NOT EXISTS ix_relation_exists_from ON relation(exists_from);
+        CREATE INDEX IF NOT EXISTS ix_relation_exists_until ON relation(exists_until);
+        INSERT OR IGNORE INTO schema_migration(version, applied_at)
+          VALUES (2, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+        """
+    )
+
+
+MIGRATIONS: dict[int, Migration] = {1: _migration_1, 2: _migration_2}
 
 
 def _package_root(package_path: str | Path) -> Path:
@@ -259,7 +300,8 @@ def create_package(package_path: str | Path, seed: dict[str, Any] | None = None)
     try:
         # `executescript` commits any open transaction before it runs, so the
         # schema is laid down first and the seed gets its own transaction.
-        _migration_1(conn)
+        for migration in MIGRATIONS.values():
+            migration(conn)
         conn.commit()
         with conn:
             _insert_seed(conn, seed if seed is not None else {"title": "未命名"})
@@ -358,6 +400,42 @@ def _insert_seed(conn: sqlite3.Connection, seed: dict[str, Any]) -> None:
                     ref["to"].get("beatId"),
                     ref.get("timePointId"),
                 ),
+            )
+    for item in seed.get("concepts", []):
+        conn.execute(
+            "INSERT INTO concept VALUES(?,?,?,?,?,?)",
+            (
+                item["id"],
+                item["title"],
+                item["type"],
+                item.get("description", ""),
+                item.get("existsFrom"),
+                item.get("existsUntil"),
+            ),
+        )
+        for time_point_id, text in item.get("snapshots", {}).items():
+            conn.execute(
+                "INSERT INTO card_snapshot VALUES(?,?,?,?)",
+                (item["id"], "concept", time_point_id, text),
+            )
+    for item in seed.get("relations", []):
+        conn.execute(
+            "INSERT INTO relation VALUES(?,?,?,?,?,?,?,?)",
+            (
+                item["id"],
+                item["aId"],
+                item["bId"],
+                item["type"],
+                int(item.get("directed", False)),
+                item.get("description", ""),
+                item.get("existsFrom"),
+                item.get("existsUntil"),
+            ),
+        )
+        for time_point_id, text in item.get("snapshots", {}).items():
+            conn.execute(
+                "INSERT INTO card_snapshot VALUES(?,?,?,?)",
+                (item["id"], "relation", time_point_id, text),
             )
     for i, item in enumerate(seed.get("materials", [])):
         conn.execute(
