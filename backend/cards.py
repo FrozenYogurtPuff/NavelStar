@@ -338,9 +338,17 @@ def _load_cards(conn: sqlite3.Connection) -> dict[str, Any]:
             "existsFrom": row["exists_from"],
             "existsUntil": row["exists_until"],
         }
-        # Relations likewise have no position field; keep a deterministic id
-        # tie-breaker until ordering becomes an explicit product capability.
-        for row in conn.execute("SELECT * FROM relation ORDER BY id")
+        # Relations have no persisted author position, so use semantic endpoint
+        # titles and relation type for display order; ULID is only a final tie-breaker.
+        for row in conn.execute(
+            """
+            SELECT r.*
+            FROM relation r
+            JOIN concept a ON a.id=r.a_id
+            JOIN concept b ON b.id=r.b_id
+            ORDER BY a.title, b.title, r.type, r.id
+            """
+        )
     ]
     return {"concepts": concepts, "relations": relations}
 

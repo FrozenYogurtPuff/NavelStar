@@ -231,6 +231,7 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
 
     cleared = schema["components"]["schemas"]["Cleared"]
     assert set(cleared["properties"]) == {"planNodes", "textRefs", "chapters", "cards"}
+    assert "kind:id" in cleared["properties"]["cards"]["description"]
 
 
 def test_write_routes_disable_response_filtering(seeded: Path) -> None:
