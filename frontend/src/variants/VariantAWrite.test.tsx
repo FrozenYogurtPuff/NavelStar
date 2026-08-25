@@ -36,12 +36,20 @@ afterEach(() => {
   budget.words = undefined;
 });
 
+/**
+ * 创作页，光标停在第三章。
+ *
+ * 这个文件问的几乎全是「此刻是什么时候」「清单里带出了什么」，两者都跟着光
+ * 标走：第三章由计划节点标为「青绫抵司」。以前作品打开时正好停在那里，这个
+ * 前提是白送的；现在初始选中从作品推导、落在第一章，所以把它写明。
+ */
 function openWrite() {
   render(
     <SessionProvider work={work} initialSurface="write">
       <VariantA />
     </SessionProvider>,
   );
+  goToChapter("青绫纸");
 }
 
 /** The badge names the time; the panel behind it explains where it came from. */
@@ -62,7 +70,7 @@ function overrideWith(title: string) {
 describe("current story time badge", () => {
   it("names the time for the chapter the author is in", () => {
     openWrite();
-    // 会话默认停在第三章，该章由计划节点标为「青绫抵司」。
+    // 光标在第三章，该章由计划节点标为「青绫抵司」。
     expect(
       screen.getByRole("button", { name: "当前故事时间：青绫抵司" }),
     ).toBeInTheDocument();
@@ -171,6 +179,8 @@ describe("current story time badge · conflict", () => {
         <VariantA />
       </SessionProvider>,
     );
+    // 互相矛盾的两处标注都落在第三章上。
+    goToChapter("青绫纸");
   }
 
   it("shows how many marks disagree instead of picking one", () => {
