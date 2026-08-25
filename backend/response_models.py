@@ -168,7 +168,9 @@ class Cleared(ResponseModel):
     text_refs: list[str]
     chapters: list[str]
     # Cards use `kind:id` because one field reports both card tables.
-    cards: list[str]
+    cards: list[str] = Field(
+        description="Card identifiers encoded as kind:id because this field combines concepts and relations."
+    )
 
 
 class CascadeDeletionResponse(DeletionResponse):

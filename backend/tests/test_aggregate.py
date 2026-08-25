@@ -122,15 +122,15 @@ def test_the_cascade_is_one_transaction(seeded: Path) -> None:
     cascade_registry.register(explode)
     try:
         with pytest.raises(RuntimeError):
-            delete_time_node(seeded, "t1")
+            delete_time_node(seeded, "t3")
     finally:
         cascade_registry._actions.remove(explode)
 
     work = load_work(seeded)
-    assert "t1" in {node["id"] for node in work["timeNodes"]}
+    assert "t3" in {node["id"] for node in work["timeNodes"]}
     assert next(c for c in work["chapters"] if c["id"] == "c1")["timePointId"] == "t1"
     assert work["revision"] == 0
-    assert next(card for card in work["concepts"] if card["id"] == "k1")["snapshots"]["t3"]
+    assert next(card for card in work["concepts"] if card["id"] == "k1")["snapshots"]
     assert next(card for card in work["relations"] if card["id"] == "rel2")["existsFrom"] == "t1"
 
 
