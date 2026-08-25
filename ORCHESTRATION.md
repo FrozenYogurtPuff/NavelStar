@@ -158,6 +158,70 @@ orca terminal send --terminal <handle> --text "<前导>" --enter --json
 
 ---
 
+## 通信协议：谁用什么跟谁说话
+
+三层之间**不是一种通道**，用错了消息会石沉大海。
+
+### CONTROL → Coordinator
+
+**一律 `orca terminal send`。** 它会唤醒对方。
+
+```bash
+# 文本先写进带引号的 heredoc 文件，再读回来——不要双引号内联（反引号会被 shell 执行）
+cat > /tmp/msg.txt <<'EOF'
+...内容...
+EOF
+ORCA terminal send --terminal <handle> --text "$(cat /tmp/msg.txt)" --enter --json
+```
+
+**发完核对对方真的收到了**：grep 它的 transcript（`~/.claude/projects/<路径编码>/*.jsonl`）。
+
+**`orca orchestration send` 只投收件箱、不唤醒终端**，只在对方正阻塞于 `check --wait` 时才用。**绝不要**和「等我答复前不要推进」这类指令叠加——那会让对方永远等下去。
+
+### Coordinator → CONTROL
+
+走 orchestration，带上前导里给的 `--task-id` / `--dispatch-id`：
+
+```bash
+ORCA orchestration send --type worker_done --subject "<短状态>" \
+  --body "<路径/状态/决策/blocker，10 行内>" \
+  --task-id <id> --dispatch-id <id> --outcome succeeded
+```
+
+- 需要拍板 → `orca orchestration ask`（阻塞等回答）
+- 进度 → `status`；卡住 → `escalation`；存活 → `heartbeat`（20 分钟一次即可）
+
+**每轮活干完准备停下之前，先 `check --peek` 看一眼有没有 CONTROL 的信。**
+
+### CONTROL 侧要挂什么
+
+绑定一个 Run，然后**后台常驻**一个等待：
+
+```bash
+ORCA orchestration run-create --objective "<...>" --json     # 只做一次
+ORCA orchestration check --run <run> --wait \
+  --types worker_done,escalation,question,status --timeout-ms 3000000 --json
+```
+
+- **超时重挂、被终止也重挂**，只在汇报里说一句它是怎么结束的
+- **处理完必须 `--ack <deliveryId>`**，否则同一批会一直重放（回复 ≠ ack）
+- 一个 Run 同时只能有一个 waiter，不要并发起两个
+- 后台必须用 harness 的后台机制，**不要用 shell 的 `&`**（孤儿进程会占着 waiter 槽）
+
+### Coordinator → 它自己的 Worker
+
+**Coordinator 要有自己的 Run**（`run-create`），**绝不要 `run-use` 绑到上层的 Run** —— 那会静默顶掉上层的协调者绑定，而且上层收不到任何提示。
+
+派工按「派工标准流程」那一节（`worker-start` 必然握手失败 → 复位 → `--return-preamble` 单独取前导 → 自己 `terminal send`）。
+
+**每份 worker 任务书里写死**：不许执行 `run-create` / `run-use` / `run-current`；汇报只用前导里给的 task-id 与 dispatch-id。
+
+### Worker → Coordinator
+
+和「Coordinator → CONTROL」同形，只是收件方换成它自己的 Coordinator。Worker 不直接联系 CONTROL。
+
+---
+
 ## Coordinator 的主循环：worker 活着就不许空闲
 
 只要还有 worker 没 settle，Coordinator **不能结束回合去空闲**。worker 一旦阻塞在 `ask` 上，那就是纯粹的死时间——它不能干活，也不会自己超时继续。
@@ -244,3 +308,5 @@ rci-fe-w2-time-picker-r2-review   对应的评审
 - **有没有另写一套**：本该复用的东西是不是被重新实现了一遍。
 
 评审结论要求逐条回应「确认 / 已修 / 误报附理由」。
+
+**改动导致一批测试变红时，给接手的人一条硬约束**：只调整「这次改动本该影响」的期望值；**任何一条因别的原因红的，停下来报上来，不许改绿**。判据是一句话——「**这条测试原本在守什么？改完之后还守着同一件事吗？**」这挡住的是「测试红了就调期望直到绿」这种最常见的腐蚀方式。
