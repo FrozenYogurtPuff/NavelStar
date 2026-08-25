@@ -27,6 +27,144 @@ export interface paths {
         patch: operations["patch_work_work_patch"];
         trace?: never;
     };
+    "/concepts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Concept */
+        post: operations["post_concept_concepts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/concepts/{concept_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove Concept */
+        delete: operations["remove_concept_concepts__concept_id__delete"];
+        options?: never;
+        head?: never;
+        /** Patch Concept */
+        patch: operations["patch_concept_concepts__concept_id__patch"];
+        trace?: never;
+    };
+    "/concepts/{concept_id}/delete-impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Concept Delete Impact */
+        get: operations["get_concept_delete_impact_concepts__concept_id__delete_impact_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/relations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Relation */
+        post: operations["post_relation_relations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/relations/{relation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove Relation */
+        delete: operations["remove_relation_relations__relation_id__delete"];
+        options?: never;
+        head?: never;
+        /** Patch Relation */
+        patch: operations["patch_relation_relations__relation_id__patch"];
+        trace?: never;
+    };
+    "/cards/{kind}/{card_id}/text": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Card Text */
+        put: operations["put_card_text_cards__kind___card_id__text_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cards/{kind}/{card_id}/snapshots/{time_point_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove Card Snapshot */
+        delete: operations["remove_card_snapshot_cards__kind___card_id__snapshots__time_point_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cards/{kind}/{card_id}/existence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Patch Card Existence */
+        patch: operations["patch_card_existence_cards__kind___card_id__existence_patch"];
+        trace?: never;
+    };
     "/materials": {
         parameters: {
             query?: never;
@@ -476,6 +614,20 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** CardExistencePatch */
+        CardExistencePatch: {
+            /** Existsfrom */
+            existsFrom?: string | null;
+            /** Existsuntil */
+            existsUntil?: string | null;
+        };
+        /** CardTextBody */
+        CardTextBody: {
+            /** Timepointid */
+            timePointId?: string | null;
+            /** Text */
+            text: string;
+        };
         /** CascadeDeletionResponse */
         CascadeDeletionResponse: {
             /** Revision */
@@ -534,6 +686,32 @@ export interface components {
             title: string;
             /** Type */
             type: string;
+        };
+        /** ConceptCreate */
+        ConceptCreate: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Type */
+            type: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+        };
+        /** ConceptDeleteImpact */
+        ConceptDeleteImpact: {
+            /** Relations */
+            relations: number;
+        };
+        /** ConceptPatch */
+        ConceptPatch: {
+            /** Title */
+            title?: string | null;
+            /** Type */
+            type?: string | null;
         };
         /** ContextItem */
         ContextItem: {
@@ -713,6 +891,38 @@ export interface components {
             type: string;
             /** Directed */
             directed: boolean;
+        };
+        /** RelationCreate */
+        RelationCreate: {
+            /** Id */
+            id: string;
+            /** Aid */
+            aId: string;
+            /** Bid */
+            bId: string;
+            /** Type */
+            type: string;
+            /**
+             * Directed
+             * @default false
+             */
+            directed: boolean;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+        };
+        /** RelationPatch */
+        RelationPatch: {
+            /** Aid */
+            aId?: string | null;
+            /** Bid */
+            bId?: string | null;
+            /** Type */
+            type?: string | null;
+            /** Directed */
+            directed?: boolean | null;
         };
         /** Revision */
         Revision: {
@@ -987,6 +1197,360 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["WorkPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_concept_concepts_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConceptCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_concept_concepts__concept_id__delete: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                concept_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_concept_concepts__concept_id__patch: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                concept_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConceptPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_concept_delete_impact_concepts__concept_id__delete_impact_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                concept_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConceptDeleteImpact"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_relation_relations_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RelationCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_relation_relations__relation_id__delete: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                relation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_relation_relations__relation_id__patch: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                relation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RelationPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_card_text_cards__kind___card_id__text_put: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                kind: "concept" | "relation";
+                card_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardTextBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_card_snapshot_cards__kind___card_id__snapshots__time_point_id__delete: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                kind: "concept" | "relation";
+                card_id: string;
+                time_point_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_card_existence_cards__kind___card_id__existence_patch: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                kind: "concept" | "relation";
+                card_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardExistencePatch"];
             };
         };
         responses: {

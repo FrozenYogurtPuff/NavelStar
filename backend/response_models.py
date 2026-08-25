@@ -182,6 +182,10 @@ class DeleteImpact(ResponseModel):
     cards: int
 
 
+class ConceptDeleteImpact(ResponseModel):
+    relations: int
+
+
 class Work(ResponseModel):
     title: str
     package_name: str

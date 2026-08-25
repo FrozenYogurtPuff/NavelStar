@@ -4,6 +4,7 @@ import {
   cardsAppearingAt,
   cardsChangingAt,
   cardsEndingAt,
+  childrenOf,
   conceptText,
   currentStoryTime,
   planNodeAtCaret,
@@ -28,11 +29,13 @@ import {
   pointRank,
   project,
   refOrdinalAt,
+  nodeById,
   removeNodeSubtree,
   spanCovers,
+  spanLabel,
   spanRange,
   subtreeOutsideOwn,
-  subtreeTimeDiffersFromOwn,
+  subtreeTimeOutsideOwn,
   subtreeTimeRange,
   timeAt,
   timeTitle,
@@ -475,8 +478,93 @@ describe("derivedTimeRange", () => {
       from: "t1",
       to: "t4",
     });
-    expect(subtreeTimeDiffersFromOwn(tree, "parent")).toBe(true);
-    expect(subtreeTimeDiffersFromOwn(tree, "kid1")).toBe(false);
+  });
+});
+
+describe("subtreeTimeOutsideOwn", () => {
+  it("names each descendant and the time it holds, not just that one exists", () => {
+    const tree = scoped({
+      nodes: [
+        node({ id: "parent", timePointId: "t2" }),
+        node({ id: "kid1", parentId: "parent", title: "南市放火", timePointId: "t1" }),
+        node({ id: "kid2", parentId: "parent", position: 1, title: "当众揭穿", timePointId: "t4" }),
+      ],
+    });
+
+    expect(
+      subtreeTimeOutsideOwn(tree, "parent").map((entry) => [
+        entry.kind === "descendant" ? entry.node.title : "本节点",
+        timeTitle(tree, entry.timePointId),
+      ]),
+    ).toEqual([
+      ["南市放火", "入司夜"],
+      ["当众揭穿", "南市火后"],
+    ]);
+    expect(subtreeTimeOutsideOwn(tree, "kid1")).toEqual([]);
+  });
+
+  it("names the grandchild that holds the time, not the child it sits under", () => {
+    const tree = scoped({
+      nodes: [
+        node({ id: "parent", timePointId: "t2" }),
+        node({ id: "child", parentId: "parent", title: "名册第三十七行", timePointId: "t2" }),
+        node({ id: "grandchild", parentId: "child", title: "墨点是谁点的", timePointId: "t4" }),
+      ],
+    });
+
+    expect(subtreeTimeOutsideOwn(tree, "parent")).toEqual([
+      { kind: "descendant", node: tree.nodes[2], timePointId: "t4" },
+    ]);
+  });
+
+  // 越界的不一定是子节点：一个节点自己的几处对应正文各带一个时间，
+  // 就能和它自己的节点级对应时间对不上，这时没有子节点可指。
+  it("blames the node's own places when there is no breakdown at all", () => {
+    const trick = nodeById(work, "n8")!;
+    expect(childrenOf(work, trick)).toEqual([]);
+    expect(trick.timePointId).toBe("t5");
+
+    expect(
+      subtreeTimeOutsideOwn(work, "n8").map((entry) => [
+        entry.kind === "self" ? entry.place : entry.node.title,
+        timeTitle(work, entry.timePointId),
+      ]),
+    ).toEqual([
+      [1, "入司夜"],
+      [2, "名册被点"],
+      [3, "青绫抵司"],
+      [4, "南市火后"],
+    ]);
+  });
+
+  it("says one node carrying the same time twice only once", () => {
+    const tree = scoped({
+      nodes: [
+        node({ id: "parent", timePointId: "t2" }),
+        node({
+          id: "kid",
+          parentId: "parent",
+          title: "南市放火",
+          timePointId: "t4",
+          textRefs: [ref("r", "c4", "c4", "t4")],
+        }),
+      ],
+    });
+
+    expect(subtreeTimeOutsideOwn(tree, "parent")).toEqual([
+      { kind: "descendant", node: tree.nodes[1], timePointId: "t4" },
+    ]);
+  });
+
+  it("stays quiet while the node names no 对应时间 of its own", () => {
+    const tree = scoped({
+      nodes: [
+        node({ id: "parent" }),
+        node({ id: "kid", parentId: "parent", timePointId: "t4" }),
+      ],
+    });
+
+    expect(subtreeTimeOutsideOwn(tree, "parent")).toEqual([]);
   });
 });
 
@@ -510,15 +598,59 @@ describe("timeAt", () => {
 });
 
 describe("outline helper projections", () => {
-  it("finds descendant spans that extend outside a node's own span", () => {
+  it("names which descendant reaches outside a node's own span, and where", () => {
     const tree = scoped({
       nodes: [
         node({ id: "parent", textRefs: [ref("own", "c2", "c3")] }),
-        node({ id: "inside", parentId: "parent", textRefs: [ref("inside-ref", "c2")] }),
-        node({ id: "outside", parentId: "parent", position: 1, textRefs: [ref("outside-ref", "c6")] }),
+        node({ id: "inside", parentId: "parent", title: "章内", textRefs: [ref("inside-ref", "c2")] }),
+        node({ id: "outside", parentId: "parent", position: 1, title: "南市放火", textRefs: [ref("outside-ref", "c6")] }),
       ],
     });
-    expect(subtreeOutsideOwn(tree, "parent").map((span) => span.from.chapterId)).toEqual(["c6"]);
+
+    expect(
+      subtreeOutsideOwn(tree, "parent").map((entry) => [
+        entry.node.title,
+        entry.spans.map((span) => spanLabel(tree, span)),
+      ]),
+    ).toEqual([["南市放火", ["第六章 对质"]]]);
+  });
+
+  it("names the grandchild that holds the ref, not the child it sits under", () => {
+    const tree = scoped({
+      nodes: [
+        node({ id: "parent", textRefs: [ref("own", "c1")] }),
+        node({ id: "child", parentId: "parent", title: "名册第三十七行", textRefs: [ref("child-ref", "c1")] }),
+        node({ id: "grandchild", parentId: "child", title: "墨点是谁点的", textRefs: [ref("gc-ref", "c2:b3")] }),
+      ],
+    });
+
+    expect(
+      subtreeOutsideOwn(tree, "parent").map((entry) => [
+        entry.node.title,
+        entry.spans.map((span) => spanLabel(tree, span)),
+      ]),
+    ).toEqual([["墨点是谁点的", ["第二章 名册 · 旧档"]]]);
+  });
+
+  it("keeps every outside span of one descendant on that descendant", () => {
+    const tree = scoped({
+      nodes: [
+        node({ id: "parent", textRefs: [ref("own", "c1")] }),
+        node({
+          id: "kid",
+          parentId: "parent",
+          title: "南市放火",
+          textRefs: [ref("in", "c1"), ref("out1", "c4"), ref("out2", "c6")],
+        }),
+      ],
+    });
+
+    expect(
+      subtreeOutsideOwn(tree, "parent").map((entry) => [
+        entry.node.title,
+        entry.spans.map((span) => spanLabel(tree, span)),
+      ]),
+    ).toEqual([["南市放火", ["第四章 南市", "第六章 对质"]]]);
   });
 
   it("returns the ordinal of the precise ref covering a point", () => {

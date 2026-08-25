@@ -30,6 +30,13 @@ export type PickerRequest =
       kind: "chapter";
       title: string;
       current: NarrativePoint | null;
+      /**
+       * Rows that are shown but cannot be taken, and why — see `TreePicker`'s
+       * `unavailable`, which is where the dimming actually lives. Passed as row
+       * ids, so a caller that adds by chapter blocks the chapter's beat rows
+       * too: those name the same chapter and would otherwise click to nothing.
+       */
+      unavailable?: { ids: ReadonlySet<string>; reason: string };
       onPick: (point: NarrativePoint) => void;
     }
   | {
@@ -109,6 +116,7 @@ export function PickerHost({ children }: { children: ReactNode }) {
           title={request.title}
           placeholder="搜索章节或节拍…"
           rows={chapterPickerRows(currentWork)}
+          unavailable={request.unavailable}
           selectedId={request.current ? rowIdFromPoint(request.current) : null}
           onPick={(id) => {
             request.onPick(pointFromRowId(id));

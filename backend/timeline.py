@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from .aggregate import cascade_registry
+from .cards import card_ids_referencing_time_nodes
 from .storage import PackageError, open_package
 
 
@@ -266,7 +267,7 @@ def time_node_impact(package_path: str | Path, time_node_id: str) -> dict[str, i
             "planNodes": len(_referencing_ids(conn, "plan_node", doomed)),
             "textRefs": len(_referencing_ids(conn, "text_ref", doomed)),
             "chapters": len(_referencing_ids(conn, "chapter", doomed)),
-            "cards": 0,
+            "cards": len(card_ids_referencing_time_nodes(conn, doomed)),
         }
 
 
@@ -277,7 +278,7 @@ def delete_time_node(package_path: str | Path, time_node_id: str) -> dict[str, A
             "planNodes": _referencing_ids(conn, "plan_node", doomed),
             "textRefs": _referencing_ids(conn, "text_ref", doomed),
             "chapters": _referencing_ids(conn, "chapter", doomed),
-            "cards": [],
+            "cards": card_ids_referencing_time_nodes(conn, doomed),
         }
         root = _node(conn, time_node_id)
         survivors = [

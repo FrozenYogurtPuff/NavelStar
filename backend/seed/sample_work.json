@@ -495,5 +495,83 @@
       "useWhen": "写纸色、封缄、辨伪",
       "body": "青绫纸多用于内库档册与密笺。浆色偏青灰，潮后更显。市面仿纸偏白，易辨。"
     }
+  ],
+  "concepts": [
+    {
+      "id": "k1",
+      "title": "沈砚",
+      "type": "人物",
+      "description": "巡夜司夜官。三年前曾在北衙抄档，对外从不提起。",
+      "snapshots": {
+        "t3": "巡夜司夜官。已认出青绫纸来自北衙内库，仍未拆信。开始考虑是否越界。"
+      },
+      "existsFrom": null,
+      "existsUntil": null
+    },
+    {
+      "id": "k2",
+      "title": "巡夜司",
+      "type": "势力",
+      "description": "南衙下属，掌夜巡与火盗，明文不查文官私信。",
+      "snapshots": {},
+      "existsFrom": null,
+      "existsUntil": null
+    },
+    {
+      "id": "k3",
+      "title": "青绫纸",
+      "type": "物件",
+      "description": "北衙内库用纸，浆色难仿。",
+      "snapshots": {
+        "t3": "一封未拆的信，角已湿。出现在沈砚值夜时。"
+      },
+      "existsFrom": null,
+      "existsUntil": null
+    },
+    {
+      "id": "k4",
+      "title": "北衙",
+      "type": "地点",
+      "description": "文官档案所在。与南衙、巡夜司有心照不宣的界限。",
+      "snapshots": {},
+      "existsFrom": null,
+      "existsUntil": null
+    },
+    {
+      "id": "k5",
+      "title": "程录事",
+      "type": "人物",
+      "description": "北衙录事。名册第三十七行的墨点出自他手。",
+      "snapshots": {},
+      "existsFrom": "t3",
+      "existsUntil": null
+    }
+  ],
+  "relations": [
+    {
+      "id": "rel1",
+      "aId": "k1",
+      "bId": "k5",
+      "type": "怀疑",
+      "directed": true,
+      "description": "沈砚只见过墨点，还不知道有这个人。",
+      "snapshots": {
+        "t3": "沈砚由纸推出北衙内库，开始怀疑有人在名册上留了记号。",
+        "t5": "两人已当面交过手，沈砚确定是他，但拿不出能呈堂的东西。"
+      },
+      "existsFrom": "t3",
+      "existsUntil": null
+    },
+    {
+      "id": "rel2",
+      "aId": "k1",
+      "bId": "k2",
+      "type": "隶属",
+      "directed": true,
+      "description": "沈砚是巡夜司夜官，受其旧例约束。",
+      "snapshots": {},
+      "existsFrom": "t1",
+      "existsUntil": null
+    }
   ]
 }

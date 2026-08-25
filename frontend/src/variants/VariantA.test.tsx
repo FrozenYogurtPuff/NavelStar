@@ -202,14 +202,47 @@ describe("outline drilldown editing", () => {
     expect(jump.closest("div")).toHaveTextContent("1.");
   });
 
-  it("warns when a node's own time disagrees with its breakdown", () => {
+  // 提示只说「有越界」的话，作者还得自己回去找是哪一段；所以这三条都断言到
+  // 具体的节点名与章名 / 时间节点名——名字拼错了测试就该红。
+  it("names the child that reaches outside, and the text it reaches into", () => {
     openPlan();
 
     expect(
       screen.getByText(
-        "本节点的对应时间与拆解中的时间范围不一致；这是提示，不阻止保存。",
+        "提示：子节点 南市放火 范围包含正文 第四章 南市，超出当前节点范围",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("names the child sitting at a time the node's own does not cover", () => {
+    openPlan();
+
+    expect(
+      screen.getByText(
+        "提示：子节点 南市放火 范围包含时间节点 南市火后，超出当前节点范围",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("blames the node's own place when it has no child to blame", () => {
+    // 核心诡计没有子节点：五处对应正文各带一个时间，跟节点级的结案前夜对不上的
+    // 是它自己。这时说「子节点 xxx」就是在指一个不存在的东西。
+    openPlan();
+    fireEvent.click(
+      screen.getAllByRole("button", { name: /2\s*核心诡计/ })[0],
+    );
+
+    expect(
+      screen.getByText(
+        "提示：本节点第 1 处对应正文的时间节点 入司夜，超出当前节点范围",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "提示：本节点第 4 处对应正文的时间节点 南市火后，超出当前节点范围",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/子节点/)).toBeNull();
   });
 
   it("shows the derived breakdown time when the node has no own time", () => {
