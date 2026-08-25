@@ -519,17 +519,61 @@ export function derivedTimeRange(
   return subtreeTimeRange(work, nodeId);
 }
 
-/** Whether a node-level 对应时间 disagrees with placed details underneath. */
-export function subtreeTimeDiffersFromOwn(
+/**
+ * One placed time a node-level 对应时间 does not cover, and who holds it.
+ * `self` is one of the node's own 对应正文 — a node with several places can
+ * disagree with itself, no breakdown involved. `descendant` is the node in the
+ * breakdown that actually holds the time, however deep: a grandchild is named
+ * as itself rather than as the child it sits under, because that is where the
+ * author has to go to change it.
+ *
+ * There is no separate "does it differ" flag. An entry exists only because
+ * something is outside, so an empty list *is* agreement and the two halves can
+ * never contradict each other.
+ */
+export type TimeOutsideOwn =
+  | { kind: "self"; place: number; timePointId: string }
+  | { kind: "descendant"; node: PlanNode; timePointId: string };
+
+/** Placed times under a node that its own 对应时间 does not cover. */
+export function subtreeTimeOutsideOwn(
   work: Work,
   nodeId: string,
-): boolean {
+): TimeOutsideOwn[] {
   const node = nodeById(work, nodeId);
-  if (!node?.timePointId) return false;
-  const range = subtreeTimeRange(work, nodeId);
-  return range !== null && (
-    range.from !== node.timePointId || range.to !== node.timePointId
-  );
+  const ownTime = node?.timePointId;
+  if (!node || !ownTime) return [];
+  const outside = (id: string | null): id is string =>
+    id !== null && id !== ownTime && timeOrder(work).rankOf.has(id);
+
+  const seen = new Set<string>();
+  return [
+    ...node.textRefs.flatMap((ref, index) =>
+      outside(ref.timePointId)
+        ? [
+            {
+              kind: "self" as const,
+              place: index + 1,
+              timePointId: ref.timePointId,
+            },
+          ]
+        : [],
+    ),
+    ...subtreeOf(work, node)
+      .slice(1)
+      .flatMap((item) =>
+        [item.timePointId, ...item.textRefs.map((ref) => ref.timePointId)]
+          .filter(outside)
+          .flatMap((id) => {
+            // One node carrying the same time on itself and on one of its
+            // places is one thing to fix, so it is said once.
+            const key = `${item.id}\u0000${id}`;
+            if (seen.has(key)) return [];
+            seen.add(key);
+            return [{ kind: "descendant" as const, node: item, timePointId: id }];
+          }),
+      ),
+  ];
 }
 
 /**
@@ -567,11 +611,19 @@ export function planNodesAt(work: Work, point: NarrativePoint): PlanNode[] {
   );
 }
 
-/** Descendant spans that extend beyond every span explicitly owned by a node. */
+/**
+ * A descendant that reaches outside every span the node itself owns, together
+ * with the spans that do. Named the same way as `TimeOutsideOwn`: the node
+ * holding the ref, however deep, and no entry without spans to show — so an
+ * empty list is the whole answer to "is anything outside".
+ */
+export type OutsideOwn = { node: PlanNode; spans: NarrativeSpan[] };
+
+/** Descendants whose 对应正文 extend beyond every span owned by a node. */
 export function subtreeOutsideOwn(
   work: Work,
   nodeId: string,
-): NarrativeSpan[] {
+): OutsideOwn[] {
   const node = nodeById(work, nodeId);
   if (!node || node.textRefs.length === 0) return [];
   const ownRanges = node.textRefs.flatMap((ref) => {
@@ -580,15 +632,18 @@ export function subtreeOutsideOwn(
   });
   return subtreeOf(work, node)
     .slice(1)
-    .flatMap((item) => item.textRefs)
-    .filter((ref) => {
-      const range = spanRange(work, ref);
-      return (
-        range !== null &&
-        !ownRanges.some(([start, end]) => start <= range[0] && end >= range[1])
-      );
-    })
-    .map(({ from, to }) => ({ from, to }));
+    .flatMap((item) => {
+      const spans = item.textRefs
+        .filter((ref) => {
+          const range = spanRange(work, ref);
+          return (
+            range !== null &&
+            !ownRanges.some(([start, end]) => start <= range[0] && end >= range[1])
+          );
+        })
+        .map(({ from, to }): NarrativeSpan => ({ from, to }));
+      return spans.length > 0 ? [{ node: item, spans }] : [];
+    });
 }
 
 /** The 1-based place number whose span covers a narrative point. */
