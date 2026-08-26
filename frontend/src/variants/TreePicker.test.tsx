@@ -290,6 +290,73 @@ describe("picker · 不能选的行", () => {
   });
 });
 
+/**
+ * 存在区间收窄的那一波用的是同一套禁用样式，只是理由跟着行走：一行是「还没登场」，
+ * 下一行是「已经退场」，整批共用一句说不了这个。
+ */
+describe("picker · 落在存在区间外的版本", () => {
+  /** 从 t0-t3 收成 t1-t2 的一张卡。t0 与 t3 上各有一份版本。 */
+  const narrowed: Tensed = {
+    description: "初始描述",
+    snapshots: { t0: "最早", t1: "登场那一刻", t3: "最晚" },
+    existsFrom: "t1",
+    existsUntil: "t2",
+  };
+
+  /**
+   * 按时刻名字找，不按理由找：理由要是没写出来，这里也还是能拿到那一行，
+   * 于是断言红在「它没被禁」，而不是红在「元素找不到」。
+   */
+  const row = (dialog: HTMLElement, title: string) =>
+    within(dialog).getByRole("checkbox", {
+      name: new RegExp(`^选择 ${title}( ·|$)`),
+    });
+
+  it("把两端的时刻灰掉、点不动，并各说各的理由", () => {
+    const { dialog } = openMomentPicker({ card: narrowed, now: "t1" });
+    const before = row(dialog, "三年前");
+    const after = row(dialog, "青绫抵司");
+
+    [before, after].forEach((one) => {
+      expect(one).toBeDisabled();
+      expect(one).toHaveAttribute("aria-disabled", "true");
+      expect(one.className).toContain("cursor-not-allowed");
+      expect(one.className).toContain("opacity-45");
+    });
+
+    // 两侧不是同一句话，所以理由是行自己带的，不是整批共用一句。
+    expect(before.getAttribute("aria-label")).toBe(
+      "选择 三年前 · 更新 · 这一刻卡未登场",
+    );
+    expect(after.getAttribute("aria-label")).toBe(
+      "选择 青绫抵司 · 更新 · 这一刻卡已退场",
+    );
+  });
+
+  it("点不动就是真的取不到", () => {
+    const { dialog, picked } = openMomentPicker({ card: narrowed, now: "t1" });
+    fireEvent.click(row(dialog, "三年前"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "确定" }));
+
+    // 只剩默认的那两个（初始 + 此刻），t0 一步也没进来。
+    expect(picked).toEqual([[null, "t1"]]);
+  });
+
+  it("区间内的时刻照选不误，实心也照旧", () => {
+    const { dialog } = openMomentPicker({ card: narrowed, now: "t1" });
+    const inside = row(dialog, "入司夜");
+    expect(inside).toBeEnabled();
+    expect(inside.getAttribute("aria-label")).toBe("选择 入司夜 · 更新");
+  });
+
+  it("放宽回去，它们自己就回来了", () => {
+    const widened = { ...narrowed, existsFrom: "t0", existsUntil: "t3" };
+    const { dialog } = openMomentPicker({ card: widened, now: "t1" });
+    expect(row(dialog, "三年前")).toBeEnabled();
+    expect(row(dialog, "青绫抵司")).toBeEnabled();
+  });
+});
+
 /** 沈砚 →怀疑→ 程录事：t3 与 t5 各有自己的版本，初始也有话说。 */
 const suspicion = work.relations.find((relation) => relation.id === "rel1")!;
 /** 沈砚：只在 t3 有自己的版本，t5 沿用它。 */
@@ -428,13 +495,13 @@ describe("moment picker", () => {
   it("opens on what was already taken rather than on the defaults", () => {
     const { dialog } = openMomentPicker({
       card: suspicion,
-      current: ["t1"],
+      current: ["t4"],
     });
-    expect(taken(dialog)).toEqual(["选择 入司夜"]);
+    expect(taken(dialog)).toEqual(["选择 南市火后"]);
   });
 
   it("comes back to the defaults on 重置默认", () => {
-    const { dialog } = openMomentPicker({ card: suspicion, current: ["t1"] });
+    const { dialog } = openMomentPicker({ card: suspicion, current: ["t4"] });
     fireEvent.click(within(dialog).getByRole("button", { name: "重置默认" }));
 
     expect(taken(dialog)).toEqual([
@@ -453,7 +520,7 @@ describe("moment picker", () => {
 
   it("discards the draft when the dialog is dismissed", () => {
     const { dialog, picked } = openMomentPicker({ card: suspicion });
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: "选择 入司夜" }));
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "选择 南市火后" }));
     fireEvent.keyDown(document, { key: "Escape" });
 
     expect(picked).toEqual([]);

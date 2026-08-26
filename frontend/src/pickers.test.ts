@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 import { work } from "./fixture";
 import {
   chapterPickerRows,
+  defaultMoments,
+  momentPickerRows,
   pointFromRowId,
   rowIdFromPoint,
   timePickerRows,
 } from "./pickers";
 import { narrativeIndex } from "./model";
-import type { Work } from "./types";
+import type { Tensed, Work } from "./types";
 
 const scoped = (parts: Partial<Work>): Work => ({ ...work, ...parts });
 const row = (rows: ReturnType<typeof chapterPickerRows>, label: string) =>
@@ -111,5 +113,118 @@ describe("timePickerRows", () => {
         .filter((item) => item.selectable)
         .map((item) => item.id),
     ).toEqual(["t0", "t1", "t2", "t3", "t4", "t5"]);
+  });
+});
+
+
+describe("momentPickerRows", () => {
+  const tensed = (overrides: Partial<Tensed>): Tensed => ({
+    description: "初始描述",
+    snapshots: {},
+    existsFrom: null,
+    existsUntil: null,
+    ...overrides,
+  });
+
+  const moment = (rows: ReturnType<typeof momentPickerRows>, id: string) =>
+    rows.find((item) => item.id === id)!;
+
+  // 从 t0-t3 收成 t1-t2：两端的时刻仍然在列，但取不了。
+  const wide = tensed({
+    snapshots: { t0: "最早", t1: "登场那一刻", t3: "最晚" },
+    existsFrom: "t0",
+    existsUntil: "t3",
+  });
+  const narrow = { ...wide, existsFrom: "t1", existsUntil: "t2" };
+
+  it("takes every moment while the range holds them all", () => {
+    const rows = momentPickerRows(work, wide, "t1");
+    expect(moment(rows, "t0").unavailable).toBeUndefined();
+    expect(moment(rows, "t3").unavailable).toBeUndefined();
+  });
+
+  it("blocks the moments outside the range, and says which side", () => {
+    const rows = momentPickerRows(work, narrow, "t1");
+    // 两侧不是同一句话，所以理由跟着行走，而不是整批共用一句。
+    expect(moment(rows, "t0").unavailable).toBe("这一刻卡未登场");
+    expect(moment(rows, "t3").unavailable).toBe("这一刻卡已退场");
+    expect(moment(rows, "t1").unavailable).toBeUndefined();
+    expect(moment(rows, "t2").unavailable).toBeUndefined();
+  });
+
+  it("keeps a blocked row in the list, bullet and all", () => {
+    // 消失会让作者去找一个他知道在时间线上的时刻；灰掉并写明理由才是答案。
+    const rows = momentPickerRows(work, narrow, "t1");
+    expect(rows.map((item) => item.id)).toContain("t0");
+
+    const blocked = moment(rows, "t0");
+    expect(blocked.selectable).toBe(true);
+    expect(blocked.updated).toBe(true);
+  });
+
+  it("unblocks them again when the range is widened back", () => {
+    const widened = { ...narrow, existsFrom: "t0", existsUntil: "t3" };
+    const rows = momentPickerRows(work, widened, "t1");
+    expect(moment(rows, "t0").unavailable).toBeUndefined();
+    expect(moment(rows, "t3").unavailable).toBeUndefined();
+  });
+});
+
+describe("defaultMoments", () => {
+  const tensed = (overrides: Partial<Tensed>): Tensed => ({
+    description: "初始描述",
+    snapshots: {},
+    existsFrom: null,
+    existsUntil: null,
+    ...overrides,
+  });
+
+  it("does not call a card 正在改变 at a moment it cannot be read at", () => {
+    // t1 上有版本，但卡从 t3 才登场：那一版读不到，此刻就不是转折点。
+    const card = tensed({
+      snapshots: { t0: "前一版", t1: "这一版" },
+      existsFrom: "t3",
+    });
+    expect(defaultMoments(work, card, "t1")).toEqual({
+      selected: ["t1"],
+      changingNow: false,
+    });
+  });
+
+  it("steps over a silenced version when it looks for the 改变前 half", () => {
+    // t0 那一版落在区间外，读不到，所以不能当「改变前」拿去对照——
+    // 越过它落到 初始，而不是就近抓上一个有快照的时刻。
+    const card = tensed({
+      snapshots: { t0: "前一版", t3: "这一版" },
+      existsFrom: "t3",
+    });
+    expect(defaultMoments(work, card, "t3")).toEqual({
+      selected: [null, "t3"],
+      changingNow: true,
+    });
+  });
+
+  it("says the card is not turning when nothing readable came before", () => {
+    // 连初始都没话说，前面又只有一份失效的版本：这是它第一次开口，不是转折。
+    const card = tensed({
+      description: "",
+      snapshots: { t0: "前一版", t3: "这一版" },
+      existsFrom: "t3",
+    });
+    expect(defaultMoments(work, card, "t3")).toEqual({
+      selected: ["t3"],
+      changingNow: false,
+    });
+  });
+
+  it("picks both halves again once the range is widened back", () => {
+    const card = tensed({
+      snapshots: { t0: "前一版", t3: "这一版" },
+      existsFrom: "t0",
+    });
+    expect(defaultMoments(work, card, "t3")).toEqual({
+      selected: ["t0", "t3"],
+      changingNow: true,
+    });
   });
 });

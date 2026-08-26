@@ -677,25 +677,61 @@ export function project(
   card: Tensed,
   timeId: string | null,
 ): Projection {
-  const now = pointRank(work, timeId);
-  if (card.existsFrom && now < pointRank(work, card.existsFrom)) {
-    return { state: "not-yet" };
-  }
-  if (card.existsUntil && now > pointRank(work, card.existsUntil)) {
-    return { state: "ended" };
-  }
+  const standing = standingAt(work, card, timeId);
+  if (standing !== "active") return { state: standing };
 
   const { text, asOf } = versionAt(work, card, timeId);
   return { state: "active", text, asOf };
 }
 
 /**
- * The words in force at a moment, and which moment they were written at —
- * ignoring whether the card exists then.
+ * Whether a card is on stage at a moment — the existence-range half of
+ * `project()`, without the lookup.
  *
- * The editor needs this: an author viewing a card outside its existence range
- * still has to see and edit what it says, otherwise setting the range wrong
- * once would lock the card shut.
+ * The range is closed on both ends: 早于 `existsFrom` does not include
+ * `existsFrom` itself, 晚于 `existsUntil` does not include `existsUntil`
+ * itself. A version written at the moment the card appears still counts.
+ *
+ * This is also the whole of 「这一版还能不能读」: **a version is unusable
+ * exactly when the card does not stand at the moment it was written at**, i.e.
+ * `standingAt(work, card, 该版本的时间点) !== "active"`. Narrowing the range
+ * therefore silences the versions that fall outside it and widening it brings
+ * them back, with nothing stored and nothing to keep in sync.
+ *
+ * It exists as its own function only so that `versionAt` can ask the question
+ * without `project` asking it back — there is still one range comparison in
+ * the app, and this is it. Comparing time points anywhere else would let the
+ * same card be active by one answer and unusable by another.
+ */
+export function standingAt(
+  work: Work,
+  card: Tensed,
+  timeId: string | null,
+): Projection["state"] {
+  const now = pointRank(work, timeId);
+  if (card.existsFrom && now < pointRank(work, card.existsFrom)) {
+    return "not-yet";
+  }
+  if (card.existsUntil && now > pointRank(work, card.existsUntil)) {
+    return "ended";
+  }
+  return "active";
+}
+
+/**
+ * The words in force at a moment, and which moment they were written at —
+ * ignoring whether the card exists *then*.
+ *
+ * The editor needs that much: an author viewing a card outside its existence
+ * range still has to see and edit what it says, otherwise setting the range
+ * wrong once would lock the card shut.
+ *
+ * What it does not ignore is whether each *candidate version* was written at a
+ * moment the card stands at. A version outside the range is not deleted —
+ * nothing about the card changes — it simply stops being an answer, and comes
+ * back the moment the range is widened again. When every version is silenced
+ * this way the card falls back to 初始描述, which is bound to no moment and so
+ * can never fall outside anything.
  */
 export function versionAt(
   work: Work,
@@ -708,6 +744,7 @@ export function versionAt(
     // A snapshot keyed on a deleted time point can never be found again. It is
     // inert rather than an error, so it is skipped instead of throwing.
     .filter((id) => rankOf.has(id) && rankOf.get(id)! <= now)
+    .filter((id) => standingAt(work, card, id) === "active")
     .sort((a, b) => rankOf.get(a)! - rankOf.get(b)!)
     .pop();
 
@@ -1411,6 +1448,12 @@ export function tensedCards(work: Work): TensedCard[] {
  * `before` is null when the card was not standing a moment ago — not yet, or
  * already ended. That is always the case for a card appearing here, which is
  * why the three questions can share one shape instead of one each.
+ *
+ * A card that does not stand *here* is dropped before `keep` is consulted at
+ * all: whatever it records at this moment cannot be read at this moment, so it
+ * is not changing, appearing or ending here either. That guard lives in the
+ * shared traversal rather than in each of the three, so the three cannot
+ * disagree about it.
  */
 function cardsAt(
   work: Work,
@@ -1419,6 +1462,7 @@ function cardsAt(
 ): CardChange[] {
   const previous = previousPointId(work, timePointId);
   return tensedCards(work)
+    .filter((entry) => standingAt(work, entry.card, timePointId) === "active")
     .filter((entry) => keep(entry.card))
     .map(({ card, id, label, kind }) => {
       const was = project(work, card, previous);
