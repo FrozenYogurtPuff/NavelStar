@@ -14,7 +14,8 @@
 3. `npm run api:generate` + `api:check`。
 4. 用合并后的行号重核本文与三个 child 的 `implement.md` 里引用的每一处位置。
 5. **等 `wire-the-writes` 的写入机制规格**（`research/write-path-contract.md`，由 CONTROL 转来）。变更清单的「采纳」要走的就是那条路径——**按规格对齐，不自己发明**。规格到之前，波 3 的前端那一格不派工；波 1、波 2 不受影响。
-6. `task.py start` 对应 child → planning baseline commit 落到 `the-agent-proposes` → 再开第一个子 worktree。
+6. `task.py start` 对应 child → planning baseline commit 落到 `the-agent-proposes`（**必须在开第一个子 worktree 之前**，否则子分支的 base 上没有规划产物）。
+7. `orca orchestration run-create` —— **建自己的 Run**。绝不 `run-use` 绑到上层的 Run：那会静默顶掉 CONTROL 的协调者绑定，而且它收不到任何提示。
 
 ---
 
@@ -119,7 +120,26 @@
 
 ---
 
-## 5 · 回滚点
+## 5 · 面板、追平与收尾的三条（ORCHESTRATION 重写后新增，`274db61`）
+
+**一 · 卡片要自己维护，面板是第二个读者。** 这些时刻更新自己的：规划完成等批 / 开始一波 / 一波收口 / 退回返修 / 等某棵树的产物 / 等人拍板 / 收工。**派工时顺手写子 worktree 的卡片**（一句话说它在做什么），收活或退回时改掉。
+
+```bash
+orca worktree set --worktree active --comment "<在做什么 / 卡在什么>" --json
+orca worktree set --worktree active --workspace-status todo|in-progress|in-review|completed --json
+```
+
+一波收口就推到 `in-review`，别一路 `in-progress` 到底。**过期的 comment 比空的更坏。**本树最容易过期的一条就是「在等前置」——citp 或 wtw 一进 `main`，当场改掉。
+
+**二 · 报告不等于停下。** 一波收口报完就接着派下一波，不等 CONTROL 回话。只有三种情况停：需要人拍板（用 `ask` 阻塞问）、撞上跨树的事、整棵树干完了。本树多一种：**开工前置未满足**（等 citp / wtw）。
+
+**三 · `main` 挑在两波之间合。** citp 与 wtw 未必同时进 `main`；晚到的那次追平**不要在某一波 worker 正开着时做**（会让 worker 脚下换地板），也不要攒到最后（攒成一次没人能审的巨型冲突）。
+
+**四 · 收尾时 journal 记「判断错的地方」，不记「做了什么」**——做了什么 git log 里都有。
+
+---
+
+## 6 · 回滚点
 
 - 每个 sub-feature 一条分支，波与波之间合回 `the-agent-proposes`；过程中不往 `main` 直推。
 - **波 3 收口就是本轮的交付点**（已拍板）。波 4 在作者看过之后再启动，它延后但不取消。
@@ -127,7 +147,7 @@
 
 ---
 
-## 6 · 收尾交付（ORCHESTRATION「收尾」那一节）
+## 7 · 收尾交付（ORCHESTRATION 第 9 节）
 
 在本 worktree 起 dev 服务，随机端口 + `--strictPort`，`orca tab create` 开 Orca 浏览器，汇报四样：URL（写实际端口）、这一版包含什么、建议重点看哪几处、**怎么造三种包**——
 

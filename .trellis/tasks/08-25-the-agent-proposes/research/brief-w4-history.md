@@ -88,6 +88,9 @@ sqlite3.connect(db).execute("VACUUM INTO ?", (str(out),))
 
 ## 规矩
 
+**先读 `ORCHESTRATION.md` 的「Worker 怎么做」那一节**（它按角色重写过，只读你那一节 + 最前面的五条不变量）。下面是本树的补充。
+
+
 - 不许执行 `orca orchestration run-create` / `run-use` / `run-current`。
 - 汇报只用前导里给的 task-id 与 dispatch-id；心跳 20 分钟一次。
 - 有问题走 `orca orchestration ask` 阻塞提问。
