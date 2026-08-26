@@ -294,6 +294,14 @@ type SessionProviderProps = {
  * The work is read once at startup. 资料 writes back (parent design 3.4 stage
  * 1); every other mutation below is still pure in-memory state, because the
  * remaining slices of stage 1 are not scheduled yet.
+ *
+ * 设定卡与关系卡 are the deliberate half-step in that sentence: they now *read*
+ * from the package like everything else, and they still do not write. Edit a
+ * description and refresh and the package's own version comes back — see the
+ * test that pins exactly that. The write path is one line's work
+ * (`wire-the-writes`) precisely so optimistic update and rollback exist once:
+ * a second copy of them would put the failure branch — code that only ever
+ * runs when a write does not land — somewhere nobody exercises.
  */
 export function SessionProvider({ work, ...rest }: SessionProviderProps) {
   if (work !== undefined) return <SessionState {...rest} work={work} />;
@@ -306,17 +314,31 @@ export function SessionProvider({ work, ...rest }: SessionProviderProps) {
  * for all five and the sample seed fills them in — which is where they came
  * from before any of this.
  *
- * This function and `withDeferredCards` below are why `fixture.ts` is still
- * imported here after fixture left the run path (child 5). The two are the
- * whole of the exception, and the criterion was narrowed to match:「除这两个
- * 已备案的临时函数外，运行路径不再 import fixture」. Copying the seed values
- * into a second module to make a grep come out clean would have bought a
- * second truth and a second thing to remember to delete; leaving the import
- * where it is means it disappears the day these functions do.
+ * **Kept, deliberately — the resemblance to `withDeferredCards` was on the
+ * surface only.** That one stood in for a backend not yet written behind a 设定
+ * surface that was: the moment the cards table landed, deleting it was the
+ * whole of the work, because the real data walked in behind it. Nothing walks
+ * in behind this one. There is no table to wait for, by design
+ * (`storage.py:_load_unowned_sections`, design 1.4) — the five interfaces
+ * themselves are unbuilt, and no one has decided what they hold. Deleting this
+ * today would blank five panels that currently demonstrate correctly and would
+ * bring no real data one day closer; it would only trade a named exception for
+ * five empty rectangles. So the two came apart exactly where their reasons
+ * differ, and this one goes the day the panels behind it are designed, not the
+ * day its neighbour did.
  *
- * `08-15` deletes `withDeferredCards` when it reopens and evaluates this one
- * separately — separately, because the two are temporary for different
- * reasons (parent design 2.0, `handoff-to-08-15.md`).
+ * With `withDeferredCards` gone this is now the *only* reason `fixture.ts` is
+ * still imported on the run path (child 5), and the recorded criterion narrows
+ * with it: 「除这一个已备案的临时函数外，运行路径不再 import fixture」. Copying
+ * the seed values into a second module to make a grep come out clean would buy
+ * a second truth and a second thing to remember to delete; leaving the import
+ * where it is means it disappears the day this function does.
+ *
+ * One loose end noted rather than pulled: `work.context` is the prototype's
+ * flat 正在参考 list, which `contextList.ts` superseded — no surface reads it,
+ * only `model.ts`'s `contextTone` still compiles against it (`types.ts`). It
+ * is left in the object above because emptying it here would change a
+ * behaviour in a file this line does not own, to no one's benefit.
  */
 function withMockedPanels(loaded: Work): Work {
   return {
@@ -326,22 +348,6 @@ function withMockedPanels(loaded: Work): Work {
     candidates: sampleWork.candidates,
     analysis: sampleWork.analysis,
     thread: sampleWork.thread,
-  };
-}
-
-/**
- * Also temporary, and for a different reason than `withMockedPanels`.
- * `concepts` and `relations` belong to `08-15`, whose backend is deferred
- * until this tree reaches main (parent design 4.3), so `GET /work` returns []
- * for both. Handing over the sample cards keeps 世界 · 设定 populated in the
- * meantime; when `08-15` lands its own tables this function goes away, and
- * the world surface below already renders correctly without it.
- */
-function withDeferredCards(loaded: Work): Work {
-  return {
-    ...loaded,
-    concepts: sampleWork.concepts,
-    relations: sampleWork.relations,
   };
 }
 
@@ -365,7 +371,7 @@ function LoadedSessionProvider({
       if (!live) return;
       setLoad(
         result.ok
-          ? { status: "ready", work: withDeferredCards(withMockedPanels(result.work)) }
+          ? { status: "ready", work: withMockedPanels(result.work) }
           : { status: "failed", failure: result.failure },
       );
     });

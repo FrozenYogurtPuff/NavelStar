@@ -177,6 +177,151 @@ describe("SessionProvider · reading the work at startup", () => {
 });
 
 // ---------------------------------------------------------------------------
+// 设定卡与关系卡：来自包，不再来自种子
+// ---------------------------------------------------------------------------
+
+/**
+ * 卡片曾经绕开读取路径：`withDeferredCards()` 把种子里的那几张贴到刚读回来的
+ * 作品上，因为当时后端还没有卡片表。表在了，函数删了，这一节盯着它别以别的
+ * 形式回来——尤其是「包里没有卡就借种子的」这种看起来体贴的写法。
+ *
+ * 本轮**只接读**。写还在 `wire-the-writes` 那条线上，为的是乐观更新与回滚只
+ * 存在一份：真写出两份，「失败回滚」这种只在异常路径上跑的分支，必然有一份长
+ * 期没人验。所以此刻「改一段描述、刷新」的正确答案是**改动没了、包里那份回
+ * 来了**——这是有意的中间状态，最后一条测试把它钉住，而不是把它当缺陷绕过。
+ */
+
+/** 把这一份作品摆到 `GET /work` 后面，像本机服务真的在那儿一样。 */
+function serve(served: Work) {
+  const spy = vi.fn(
+    async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      new Response(JSON.stringify(served), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+  );
+  vi.stubGlobal("fetch", spy);
+  return spy;
+}
+
+/**
+ * 走读取路径挂载一次——相当于打开一次页面，再挂一次就相当于刷新。
+ *
+ * 交出去的是取 session 的函数而不是 session 本身：每次渲染都是新的一个，拿住
+ * 快照就只能读到写之前的世界。
+ */
+async function opened() {
+  const seen: { current: Session | null } = { current: null };
+  function Capture() {
+    seen.current = useSession();
+    return null;
+  }
+  const view = render(
+    <SessionProvider>
+      <Capture />
+    </SessionProvider>,
+  );
+  await waitFor(() => expect(seen.current).not.toBeNull());
+  return {
+    session: () => {
+      if (seen.current === null) throw new Error("session missing");
+      return seen.current;
+    },
+    view,
+  };
+}
+
+/** 种子里那张同名卡长什么样，取一次给下面几条对照用。 */
+const seedConcept = work.concepts[0];
+
+describe("SessionProvider · 设定卡与关系卡来自包", () => {
+  it("takes 设定卡与关系卡 from the package, like every other section", async () => {
+    serve({
+      ...work,
+      concepts: [
+        { ...seedConcept, id: "k1", title: "包里的设定", description: "包里那一份" },
+      ],
+      relations: [],
+    });
+    const { session } = await opened();
+
+    expect(session().planWork.concepts.map((card) => card.id)).toEqual(["k1"]);
+    expect(session().planWork.concepts[0].title).toBe("包里的设定");
+    // 种子那几张一张都不该混进来。
+    expect(session().planWork.concepts).toHaveLength(1);
+    expect(session().planWork.relations).toEqual([]);
+  });
+
+  it("leaves 设定 empty when the package holds no cards, instead of borrowing the seed's", async () => {
+    // 这条是删掉 `withDeferredCards()` 真正买到的东西：空包以前会显示别人的五
+    // 张卡，而作者手上那个包里一张也没有。
+    serve({ ...work, concepts: [], relations: [] });
+    const { session } = await opened();
+
+    expect(session().planWork.concepts).toEqual([]);
+    expect(session().planWork.relations).toEqual([]);
+    expect(session().conceptId).toBeNull();
+    expect(session().relationId).toBeNull();
+  });
+
+  it("keeps each card's own tense instead of one already-projected answer", async () => {
+    // 后端给的是原始时态数据：初始描述、各时刻的版本、登场退场。投影是前端
+    // `project()` 的事——取数时就投影掉的话，把版本轴拨到别的时刻就没东西可用了。
+    serve({
+      ...work,
+      concepts: [
+        {
+          ...seedConcept,
+          id: "k1",
+          description: "初始那一版",
+          snapshots: { t1: "青绫抵司那一版", t3: "结案前夜那一版" },
+          existsFrom: "t1",
+          existsUntil: "t3",
+        },
+      ],
+      relations: [],
+    });
+    const { session } = await opened();
+
+    const card = session().planWork.concepts[0];
+    expect(card.description).toBe("初始那一版");
+    expect(card.snapshots).toEqual({
+      t1: "青绫抵司那一版",
+      t3: "结案前夜那一版",
+    });
+    expect(card.existsFrom).toBe("t1");
+    expect(card.existsUntil).toBe("t3");
+  });
+
+  it("reads the package's description back after a refresh — this wave reads cards, it does not write them", async () => {
+    const fetchSpy = serve({
+      ...work,
+      concepts: [{ ...seedConcept, id: "k1", description: "包里那一份" }],
+      relations: [],
+    });
+
+    const first = await opened();
+    expect(first.session().planWork.concepts[0].description).toBe("包里那一份");
+
+    act(() => {
+      first.session().writeCardText("concept", "k1", null, "改过的那一份");
+    });
+    // 屏幕上确实变了——写还是本地的。
+    expect(first.session().planWork.concepts[0].description).toBe("改过的那一份");
+
+    // 刷新：卸载再挂载。服务没收到任何写，给回来的还是它自己那一份。
+    first.view.unmount();
+    const second = await opened();
+
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(fetchSpy.mock.calls.every(([, init]) => init?.method === undefined)).toBe(
+      true,
+    );
+    expect(second.session().planWork.concepts[0].description).toBe("包里那一份");
+  });
+});
+
+// ---------------------------------------------------------------------------
 // 初始选中
 // ---------------------------------------------------------------------------
 
