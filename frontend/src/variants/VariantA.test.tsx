@@ -358,6 +358,40 @@ describe("outline drilldown editing", () => {
     expect(screen.queryByRole("button", { name: /计划检查/ })).toBeNull();
   });
 
+  // 箭头是画出来的，不是打出来的：⌄(U+2304)、⌵(U+2335) 在技术符号区，各字体的
+  // 字面大小和基线都不统一，换成另一个字符只是换一种歪法。这两条各守一件事——
+  // 去掉旋转只有前一条红，改回字符只有后一条红。
+  it("turns the chevron over when the checks open, instead of swapping the mark", () => {
+    openPlan();
+    selectNode("青绫私信");
+
+    const bar = screen.getByRole("button", { name: "计划检查 · 3" });
+    const chevronClass = () => {
+      const drawn = bar.querySelector("svg");
+      if (!drawn) throw new Error("折叠条上没有画出 chevron");
+      return drawn.getAttribute("class") ?? "";
+    };
+
+    expect(chevronClass()).not.toContain("rotate-180");
+    fireEvent.click(bar);
+    expect(chevronClass()).toContain("rotate-180");
+  });
+
+  it("draws every chevron in the panel rather than spelling it as a character", () => {
+    openPlan();
+    selectNode("青绫私信");
+    expandPlanChecks();
+    // 第三处 chevron 在「新增一处对应正文」里，先把它开出来。
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
+
+    const panel = screen.getByLabelText("节点标题").closest("aside")!;
+    expect(panel.textContent).not.toMatch(/[⌄⌵⌃]/);
+    // 光是「没有那个字符」还不够——整个删掉也满足它。三处都得真画出来。
+    ["计划检查 · 3", "对应时间", "选择对应正文位置"].forEach((name) => {
+      expect(screen.getByRole("button", { name }).querySelector("svg")).not.toBeNull();
+    });
+  });
+
   it("folds back up when the author moves to another node", () => {
     openPlan();
     selectNode("青绫私信");

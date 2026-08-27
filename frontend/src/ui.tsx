@@ -75,6 +75,51 @@ export function Caret({
   );
 }
 
+/**
+ * The other arrow family — a bar that opens, or a field that drops a list —
+ * and deliberately not the same component as `Caret`.
+ *
+ * `Caret` stays a character because a solid triangle is what it wants to be:
+ * ▼ and ► are ordinary glyphs with settled metrics, and a tree's fold marker
+ * reads best as ink. A chevron has no such character. `⌄` (U+2304) and `⌵`
+ * (U+2335) sit in the technical-symbol block — never meant for an interface,
+ * and no two fonts agree on how big they draw or where they sit against the
+ * baseline. That is exactly the "too small, sitting too low" the author saw,
+ * and picking a different character only changes which way it is wrong. So
+ * this one is drawn: a stroke of a width we choose, at a size we choose.
+ *
+ * That difference is the whole reason there are two of these. Do not unify
+ * them: a triangle redrawn as SVG loses the ink that makes a fold marker
+ * legible, and a chevron spelled as a character has no correct spelling.
+ *
+ * Pass `open` for something that opens and closes — the mark turns over
+ * rather than swapping to a second path, so both states are the same shape
+ * and cannot drift apart. Leave it off for a dropdown, which points down
+ * whether or not its list is showing.
+ */
+export function Chevron({
+  open,
+  className = "",
+}: {
+  open?: boolean;
+  className?: string;
+}) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={`h-3.5 w-3.5 shrink-0 transition-transform ${open ? "rotate-180" : ""} ${className}`}
+    >
+      <path d="M4 6.5 8 10.5 12 6.5" />
+    </svg>
+  );
+}
+
 export function Kicker({
   children,
   className = "",
