@@ -1232,30 +1232,24 @@ describe("currentStoryTime · explicit", () => {
 });
 
 describe("spanMention", () => {
-  // 章号不是字段：chapter.title 是作者敲的一整串「第二章 名册」，只能按第一个
-  // 空格劈。三种形状各写一条——只测带节拍的那种，同一句话里两种 span 会长相
-  // 不一致，而那正是这条要防的。
-  it("keeps the chapter number outside and hangs the beat inside", () => {
+  // 整个标签进一对括号。只测带节拍的那种不够——同一句话里两种 span 会长相
+  // 不一致，所以「只到章的」单写一条。
+  it("brackets the whole label, beat and all", () => {
     expect(spanMention(work, { from: at("c2", "b3"), to: at("c2", "b3") })).toBe(
-      "第二章「名册·旧档」",
+      "「第二章 名册 · 旧档」",
     );
   });
 
-  it("brackets the chapter name alone when the span stops at the chapter", () => {
+  it("brackets a span that stops at the chapter", () => {
     expect(spanMention(work, { from: at("c1"), to: at("c1") })).toBe(
-      "第一章「入司」",
+      "「第一章 入司」",
     );
   });
 
-  it("brackets a title it cannot split instead of leaving the brackets empty", () => {
-    const scene = scoped({ chapters: [chapter({ id: "cw", title: "楔子" })] });
-    expect(spanMention(scene, { from: at("cw"), to: at("cw") })).toBe("「楔子」");
-  });
-
-  it("splits at the first space only, so a two-part name stays whole", () => {
-    const scene = scoped({ chapters: [chapter({ id: "cw", title: "第二章 名册 补遗" })] });
-    expect(spanMention(scene, { from: at("cw"), to: at("cw") })).toBe(
-      "第二章「名册 补遗」",
+  // 一处地方点一次名，所以跨段的区间也是一对括号，不是两对。
+  it("keeps a range inside one pair of brackets, not two", () => {
+    expect(spanMention(work, { from: at("c2"), to: at("c4") })).toBe(
+      "「第二章 名册 – 第四章 南市」",
     );
   });
 
