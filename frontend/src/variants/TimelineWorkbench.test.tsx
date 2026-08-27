@@ -2,7 +2,6 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { SessionProvider } from "../session";
 import { work } from "../fixture";
-import { CARET_CLOSED, CARET_OPEN } from "../ui";
 import { rowHalf } from "./TimelineWorkbench";
 import { VariantA } from "./VariantA";
 
@@ -15,13 +14,19 @@ function openTimeline() {
   fireEvent.click(screen.getByRole("button", { name: "时间轴" }));
 }
 
-const rowNames = () =>
-  screen
-    .getAllByRole("button")
-    .map((button) => button.textContent?.trim() ?? "")
-    .filter(
-      (text) => text.startsWith(CARET_OPEN) || text.startsWith(CARET_CLOSED),
-    );
+/**
+ * Every tree row, with the state its caret is in. That state used to ride
+ * along in the row's own text — the first character was ▼ or ► — and a drawn
+ * caret puts nothing in the text at all, so it is read off the caret instead.
+ * Spelled out rather than reusing the old characters: the screen no longer has
+ * either of them on it.
+ */
+const rowStates = () =>
+  screen.getAllByRole("button").flatMap((button) => {
+    const caret = button.querySelector("[data-caret]");
+    if (!caret) return [];
+    return [`${caret.getAttribute("data-caret")}:${button.textContent?.trim() ?? ""}`];
+  });
 
 describe("timeline page", () => {
   it("opens instead of leaving the toggle inert", () => {
@@ -42,9 +47,18 @@ describe("timeline page", () => {
     expect(at("青绫抵司")).toBeLessThan(at("结案前夜"));
   });
 
+  it("draws every fold mark on the page instead of spelling it", () => {
+    openTimeline();
+    const list = screen.getByLabelText("筛选时间点").closest("aside")!;
+
+    expect(list.textContent).not.toMatch(/[▼►]/);
+    // 「不含 ▼」把标记全删掉也满足，所以还要它们真在那儿。
+    expect(list.querySelectorAll("[data-caret] svg").length).toBeGreaterThan(0);
+  });
+
   it("keeps an empty folder visible so there is something to drag into", () => {
     openTimeline();
-    expect(rowNames()).toContain(`${CARET_OPEN}卷二 · 未名`);
+    expect(rowStates()).toContain("open:卷二 · 未名");
   });
 
   it("folds a folder away and back", () => {
@@ -64,7 +78,7 @@ describe("timeline page", () => {
     expect(screen.getByRole("button", { name: /南市火后/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /入司夜/ })).toBeNull();
     // 祖先文件夹要留着，否则命中项会变成孤儿行。
-    expect(rowNames()).toContain(`${CARET_OPEN}青绫案发`);
+    expect(rowStates()).toContain("open:青绫案发");
   });
 
   it("says so plainly when a filter matches nothing", () => {
@@ -80,7 +94,7 @@ describe("timeline page", () => {
     const title = screen.getByLabelText("文件夹名称");
     expect(title).toHaveValue("新文件夹");
     fireEvent.change(title, { target: { value: "卷三" } });
-    expect(rowNames()).toContain(`${CARET_OPEN}卷三`);
+    expect(rowStates()).toContain("open:卷三");
   });
 
   it("shows what is happening at a moment and what changes there", () => {
@@ -147,7 +161,7 @@ describe("timeline page", () => {
     fireEvent.click(screen.getByRole("button", { name: /青绫案发/ }));
     fireEvent.click(screen.getByRole("button", { name: "解散分组" }));
 
-    expect(rowNames()).not.toContain(`${CARET_OPEN}青绫案发`);
+    expect(rowStates()).not.toContain("open:青绫案发");
     ["青绫抵司", "南市火后", "结案前夜"].forEach((title) => {
       expect(screen.getByRole("button", { name: new RegExp(title) })).toBeInTheDocument();
     });

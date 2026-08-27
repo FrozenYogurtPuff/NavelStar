@@ -46,18 +46,60 @@ export function Glyph({
  * already — a caret that reads clearly in one tree and not in another is one
  * control pretending to be two.
  *
- * Full-size triangles rather than ▸/▾, which are the *small* variants and draw
- * at roughly half the height of the text beside them. Neither of these has an
- * emoji presentation, so no browser swaps in a colour glyph.
+ * A solid triangle, drawn rather than typed. Both arrow families are SVG now,
+ * so the split from `Chevron` is no longer implementation: it is shape and
+ * occasion. This one is filled and asymmetric and marks a *tree* fold, where
+ * the ink is what makes it legible at a glance down a column of rows; that one
+ * is a stroked, symmetric mark for a bar that opens or a field that drops a
+ * list. Keep them apart.
+ *
+ * Why they were both drawn in the first place, since it is the reason nobody
+ * should type either of them back in: `⌄` (U+2304) and `⌵` (U+2335) live in
+ * the technical-symbol block, never meant for an interface, and no two fonts
+ * agree on how big they draw or where they sit against the baseline. **A
+ * chevron has no correct character spelling at all.** The triangles did have
+ * one — ▼ and ► — but a family split across a character and a path is the
+ * kind of thing that drifts, so they moved too.
+ *
+ * Two paths rather than one path rotated, which is what `Chevron` does. The
+ * two states are not the same shape: the open mark was ▼ (U+25BC, the triangle
+ * family) and the closed one ► (U+25BA, the *pointer* family, drawn slimmer),
+ * so a rotation could only reproduce one of them. A filled shape is also
+ * fussier about where its mass sits than a stroked one — its centroid is a
+ * third of the way from the base — so any optical nudge belongs to one
+ * orientation and cannot be carried round by a transform.
+ *
+ * Geometry is in twelfths of an em (`viewBox="0 0 12 12"` against a `1em`
+ * box), so at the 12px this renders at, one unit is one pixel. The ink is
+ * centred in the em box, which is where the characters' ink sat too: they
+ * centre on the math axis, about half an em up, and the surrounding rows
+ * centre this box rather than aligning its baseline.
+ */
+export const CARET_DOWN = "M1.75 2.3h8.5L6 9.7Z";
+export const CARET_RIGHT = "M2.7 1.75v8.5L9.3 6Z";
+
+/**
+ * Still a character, and not a fold mark: the write page uses it to say which
+ * chapter the caret is in, opposite a `·` on every other row. Left alone here
+ * pending a ruling — the arrow family that moved to SVG is the one that folds
+ * a tree.
  */
 export const CARET_OPEN = "▼";
-export const CARET_CLOSED = "►";
 
 /**
  * Sized well below the text it sits beside. A solid triangle carries far more
  * ink than a letter of the same font size, so matching sizes makes the arrow
  * shout; at 12px against 13px text it reads as the subordinate mark it is.
  * The fixed width keeps the label from jogging when ► swaps for ▼.
+ *
+ * The mark is `1em`, not a fixed pixel size, so the one caller that asks for
+ * 13px still gets 13px.
+ *
+ * `data-caret` carries the state that used to ride along in the row's text:
+ * a tree row is one button that both selects and unfolds, so it has no
+ * `aria-expanded`, and while the arrow was ▼ / ► the text said which it was.
+ * Now the text says nothing, and this is what a test reads to ask "is this row
+ * open" without having to recognise the geometry.
  */
 export function Caret({
   open,
@@ -68,29 +110,25 @@ export function Caret({
 }) {
   return (
     <span
+      data-caret={open ? "open" : "closed"}
       className={`inline-flex w-3.5 shrink-0 justify-center text-[12px] leading-none ${className}`}
     >
-      {open ? CARET_OPEN : CARET_CLOSED}
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 12 12"
+        fill="currentColor"
+        className="h-[1em] w-[1em]"
+      >
+        <path d={open ? CARET_DOWN : CARET_RIGHT} />
+      </svg>
     </span>
   );
 }
 
 /**
- * The other arrow family — a bar that opens, or a field that drops a list —
- * and deliberately not the same component as `Caret`.
- *
- * `Caret` stays a character because a solid triangle is what it wants to be:
- * ▼ and ► are ordinary glyphs with settled metrics, and a tree's fold marker
- * reads best as ink. A chevron has no such character. `⌄` (U+2304) and `⌵`
- * (U+2335) sit in the technical-symbol block — never meant for an interface,
- * and no two fonts agree on how big they draw or where they sit against the
- * baseline. That is exactly the "too small, sitting too low" the author saw,
- * and picking a different character only changes which way it is wrong. So
- * this one is drawn: a stroke of a width we choose, at a size we choose.
- *
- * That difference is the whole reason there are two of these. Do not unify
- * them: a triangle redrawn as SVG loses the ink that makes a fold marker
- * legible, and a chevron spelled as a character has no correct spelling.
+ * The other arrow family — a bar that opens, or a field that drops a list.
+ * Stroked and symmetric, where `Caret` is filled and asymmetric; see the note
+ * there for why the two stay apart, and why neither is typed as a character.
  *
  * Pass `open` for something that opens and closes — the mark turns over
  * rather than swapping to a second path, so both states are the same shape
