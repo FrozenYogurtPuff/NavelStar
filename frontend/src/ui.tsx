@@ -74,9 +74,20 @@ export function Glyph({
  * centred in the em box, which is where the characters' ink sat too: they
  * centre on the math axis, about half an em up, and the surrounding rows
  * centre this box rather than aligning its baseline.
+ *
+ * The numbers are measured, not guessed, and the first guess was badly wrong —
+ * it drew both marks at about half the ink and the fold markers went faint.
+ * ▼ is a *full em* wide and ► five sixths of one, both 10.5/12 tall, so ▼ fills
+ * the box edge to edge and ► keeps one twelfth of margin each side. Down is
+ * wider than right, as the characters were; they are not one shape turned.
+ *
+ * Screenshot ink came out ~11% above the ideal triangle area for both marks —
+ * the same fraction twice, which is the antialiased edge being counted, and
+ * which is also what says the glyphs really were plain triangles. Match the
+ * bounding box and the ink follows.
  */
-export const CARET_DOWN = "M1.75 2.3h8.5L6 9.7Z";
-export const CARET_RIGHT = "M2.7 1.75v8.5L9.3 6Z";
+export const CARET_DOWN = "M0 0.75h12L6 11.25Z";
+export const CARET_RIGHT = "M1 0.75v10.5L11 6Z";
 
 /**
  * Still a character, and not a fold mark: the write page uses it to say which
