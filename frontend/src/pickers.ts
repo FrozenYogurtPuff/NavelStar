@@ -1,6 +1,7 @@
 import {
   nodeById,
   nodeNumber,
+  standingAt,
   timeNodesInFolder,
   timeOrder,
   timePointUsage,
@@ -34,6 +35,17 @@ export type PickerRow = {
   updated?: boolean;
   /** Current story time falls here — or, on a group row, somewhere inside it. */
   now?: boolean;
+  /**
+   * Why this one row cannot be taken, when it cannot — the row-by-row form of
+   * `TreePicker`'s `unavailable`, drawn the same way.
+   *
+   * The prop form gives one reason to a whole set of rows, which is right when
+   * the reason is the caller's («已添加»). This form is for when the reason is
+   * the row's own and differs between them: on a card's moments, one row is
+   * blocked because the card has not appeared yet and the next because it has
+   * already ended. Neither form is written into the picker itself.
+   */
+  unavailable?: string;
   /**
    * Where this row sits in the source tree. Only the picker that can create a
    * row fills it in — without it the gaps between rows have no target, and
@@ -263,6 +275,13 @@ function relationCountHint(work: Work, conceptId: string): string {
  *
  * Solid/hollow means exactly what it means on the world page's version rail —
  * one visual language for «this card has its own version here», learned once.
+ *
+ * Moments outside the card's existence range are offered but blocked, with the
+ * reason on the row. Taking one would put a version into the sent context that
+ * the card itself cannot read at that moment; hiding them instead would leave
+ * the author looking for a moment they know is on the timeline. The dimming is
+ * the same one 「已添加」 uses — 「这一项存在，但此刻不能选」 is one idea, not one
+ * per caller — and widening the range un-blocks them with nothing to undo.
  */
 export function momentPickerRows(
   work: Work,
@@ -276,7 +295,18 @@ export function momentPickerRows(
       const inside = timeNodesInFolder(work, row.id);
       return { ...row, now: inside.some((node) => node.id === nowId) };
     }
-    return { ...row, updated: row.id in card.snapshots, now: row.id === nowId };
+    const standing = standingAt(work, card, row.id);
+    return {
+      ...row,
+      updated: row.id in card.snapshots,
+      now: row.id === nowId,
+      unavailable:
+        standing === "not-yet"
+          ? "这一刻卡未登场"
+          : standing === "ended"
+            ? "这一刻卡已退场"
+            : undefined,
+    };
   });
 }
 
@@ -306,8 +336,13 @@ export function defaultMoments(
   card: Tensed,
   nowId: string | null,
 ): MomentDefault {
+  // A version the card cannot read here is not a version it turns on here, so
+  // 此刻正在改变 must not fire for one. `stepUpdate` already skips them going
+  // backwards, which leaves only 此刻 itself to check.
   const ownVersionNow =
-    nowId === null ? card.description.trim() !== "" : nowId in card.snapshots;
+    nowId === null
+      ? card.description.trim() !== ""
+      : nowId in card.snapshots && standingAt(work, card, nowId) === "active";
   const previous = stepUpdate(work, card, nowId, -1);
   // Nothing earlier to contrast with: the card is not turning here, it is
   // simply starting. One version, and no 转变 wording downstream.

@@ -1,4 +1,4 @@
-import { pointRank, timeNodesInFolder, timeOrder } from "./model";
+import { pointRank, standingAt, timeNodesInFolder, timeOrder } from "./model";
 import type { Tensed, Work } from "./types";
 
 /**
@@ -157,8 +157,17 @@ export function defaultFolded(
 }
 
 /**
- * Every moment this card says something of its own at, in story order, with
- * 初始 first when it has words there.
+ * Every moment this card says something of its own *and can be read at*, in
+ * story order, with 初始 first when it has words there.
+ *
+ * A version written outside the card's existence range is skipped: stepping is
+ * how the author walks the version history, and landing on a moment that then
+ * shows an earlier version — or 初始 — is the axis contradicting itself. The
+ * tick stays solid, because the version is still there; it is just not
+ * somewhere 「上一个更新版本」 can send anyone right now.
+ *
+ * 初始 is never skipped. It is bound to no moment, so there is no range for it
+ * to fall outside of.
  *
  * Independent of folding: stepping to the next update should not depend on
  * which stretches happen to be open.
@@ -167,7 +176,9 @@ export function updatedMoments(work: Work, card: Tensed): (string | null)[] {
   const { points } = timeOrder(work);
   const moments: (string | null)[] = card.description.trim() !== "" ? [null] : [];
   points.forEach((point) => {
-    if (point.id in card.snapshots) moments.push(point.id);
+    if (point.id in card.snapshots && standingAt(work, card, point.id) === "active") {
+      moments.push(point.id);
+    }
   });
   return moments;
 }

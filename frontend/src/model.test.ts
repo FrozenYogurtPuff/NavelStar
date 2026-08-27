@@ -37,8 +37,10 @@ import {
   subtreeOutsideOwn,
   subtreeTimeOutsideOwn,
   subtreeTimeRange,
+  standingAt,
   timeAt,
   timeTitle,
+  versionAt,
 } from "./model";
 import type {
   Beat,
@@ -1400,6 +1402,20 @@ describe("cards at a moment", () => {
     expect(shape(cardsEndingAt(scene, "t4")[0])).toEqual(expected);
   });
 
+  it("does not call a card changing at a moment it cannot be read at", () => {
+    // t1 上有一份版本，但卡从 t3 才登场：那一版此刻读不到，就不算「此刻在变」。
+    const scene = cards({
+      concepts: [concept("k", { existsFrom: "t3", snapshots: { t1: "早写的" } })],
+    });
+    expect(cardsChangingAt(scene, "t1")).toEqual([]);
+
+    // 放宽登场时间，同一份数据立刻又算在变了。
+    const widened = cards({
+      concepts: [concept("k", { existsFrom: "t1", snapshots: { t1: "早写的" } })],
+    });
+    expect(cardsChangingAt(widened, "t1").map((card) => card.id)).toEqual(["k"]);
+  });
+
   it("still reports what a change replaces", () => {
     // 既有行为不能因为拆出共用遍历而变样。
     const changing = cardsChangingAt(work, "t3");
@@ -1407,6 +1423,91 @@ describe("cards at a moment", () => {
       kind: "concept",
       before: work.concepts.find((card) => card.id === "k1")!.description,
       after: work.concepts.find((card) => card.id === "k1")!.snapshots.t3,
+    });
+  });
+});
+
+// --- versions outside the existence range -----------------------------------
+
+describe("narrowing the existence range", () => {
+  // 作者把卡从 t0-t3 收成 t1-t2：落在两端外的版本读不到，但一个字都没删。
+  const wide = tensed({
+    description: "初始描述",
+    snapshots: { t0: "最早", t1: "登场那一刻", t2: "退场那一刻", t3: "最晚" },
+    existsFrom: "t0",
+    existsUntil: "t3",
+  });
+  const narrow = { ...wide, existsFrom: "t1", existsUntil: "t2" };
+
+  it("silences the versions that fall outside, and gives them back on widening", () => {
+    // 收窄前：两端的版本都读得到。
+    expect(project(work, wide, "t0")).toMatchObject({ text: "最早", asOf: "t0" });
+    expect(project(work, wide, "t3")).toMatchObject({ text: "最晚", asOf: "t3" });
+
+    // 收窄后：t0 那一版不再是任何时刻的答案，t3 那一版也是。
+    expect(versionAt(work, narrow, "t0")).toEqual({
+      text: "初始描述",
+      asOf: null,
+    });
+    expect(versionAt(work, narrow, "t1")).toEqual({
+      text: "登场那一刻",
+      asOf: "t1",
+    });
+    expect(versionAt(work, narrow, "t3")).toEqual({
+      text: "退场那一刻",
+      asOf: "t2",
+    });
+
+    // 但没被删：数据原样在卡上，这正是「放宽就回来」能成立的原因。
+    expect(narrow.snapshots).toEqual(wide.snapshots);
+
+    // 放宽回去：不用做任何恢复动作，它们自己回来。
+    const widened = { ...narrow, existsFrom: "t0", existsUntil: "t3" };
+    expect(project(work, widened, "t0")).toMatchObject({
+      text: "最早",
+      asOf: "t0",
+    });
+    expect(project(work, widened, "t3")).toMatchObject({
+      text: "最晚",
+      asOf: "t3",
+    });
+  });
+
+  it("keeps the version written at 登场那一刻 and at 退场那一刻", () => {
+    // 闭区间：端点本身在内，端点上写的那一版仍然有效。
+    expect(project(work, narrow, "t1")).toMatchObject({ asOf: "t1" });
+    expect(project(work, narrow, "t2")).toMatchObject({ asOf: "t2" });
+  });
+
+  it("falls back to 初始描述 when every version has been silenced", () => {
+    // 区间收成 [t1, t2]，而唯一一份版本在 t0：t1 读到的是初始描述，不是 bug。
+    const card = tensed({
+      description: "初始描述",
+      snapshots: { t0: "只此一版" },
+      existsFrom: "t1",
+      existsUntil: "t2",
+    });
+    expect(project(work, card, "t1")).toEqual({
+      state: "active",
+      text: "初始描述",
+      asOf: null,
+    });
+  });
+
+  it("leaves 初始描述 itself alone — it is bound to no moment", () => {
+    // 初始不绑定时间点，谈不上落在区间外，收得再窄也还在。
+    const card = tensed({
+      description: "初始描述",
+      existsFrom: "t5",
+      existsUntil: "t5",
+    });
+    expect(project(work, card, "t5")).toMatchObject({ text: "初始描述" });
+  });
+
+  it("asks the same range question `project` asks", () => {
+    // ⑫ 的判据就是 project 的状态，不是另一套区间比较。
+    ["t0", "t1", "t2", "t3", "t4", "t5"].forEach((id) => {
+      expect(standingAt(work, narrow, id)).toBe(project(work, narrow, id).state);
     });
   });
 });
