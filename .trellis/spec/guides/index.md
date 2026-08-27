@@ -23,6 +23,7 @@ These guides help you **ask the right questions before coding**.
 |-------|---------|-------------|
 | [Code Reuse Thinking Guide](./code-reuse-thinking-guide.md) | Identify patterns and reduce duplication | When you notice repeated patterns |
 | [Cross-Layer Thinking Guide](./cross-layer-thinking-guide.md) | Think through data flow across layers | Features spanning multiple layers |
+| [Mutation Verification Guide](./mutation-verification-guide.md) | Prove a test actually guards the behavior | Before reporting any suite as green |
 
 ---
 
@@ -50,6 +51,16 @@ These guides help you **ask the right questions before coding**.
 - [ ] Multiple branches update the same derived state from `kind` / `action`
 
 → Read [Code Reuse Thinking Guide](./code-reuse-thinking-guide.md)
+
+### When Claiming a Test Guards Something
+
+- [ ] You are about to report a suite as green / a behavior as covered
+- [ ] You wrote "I broke it and the test went red" — but did not quote the assertion
+- [ ] Two mutations both went red (are they the *same* assertion?)
+- [ ] The change under test is a refactor with "no behavior in it"
+- [ ] A cascade / cleanup path where the affected row lives somewhere else
+
+→ Read [Mutation Verification Guide](./mutation-verification-guide.md)
 
 ### When Verifying AI Cross-Review Results
 
