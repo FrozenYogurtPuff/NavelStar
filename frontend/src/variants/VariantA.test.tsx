@@ -275,6 +275,35 @@ describe("outline drilldown editing", () => {
     expect(screen.queryByText(/子节点/)).toBeNull();
   });
 
+  // 另一条判定：「我指到了这一刻，但还没把它拆成子节点」。青绫私信自己那一处
+  // 落在青绫抵司，唯一的子节点南市放火站在南市火后——青绫抵司还没人接手。
+  it("names the place and the moment no child has taken over yet", () => {
+    openPlan();
+    selectNode("青绫私信");
+
+    expect(
+      screen.getByText(
+        "提示：本节点第 1 处对应正文落在「青绫抵司」，还没有子节点接手这一刻",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  // 叶节点整个豁免：「子节点中未覆盖」预设了有子节点。核心诡计五处各落一刻，
+  // 作者刻意没往下拆，一条都不该报。
+  it("says nothing about children on a node the author left whole", () => {
+    openPlan();
+    fireEvent.click(
+      screen.getAllByRole("button", { name: /2\s*核心诡计/ })[0],
+    );
+
+    expect(
+      screen.getByText(
+        "提示：本节点对应时间是「结案前夜」，但第 4 处对应正文落在「南市火后」",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/还没有子节点接手这一刻/)).toBeNull();
+  });
+
   it("shows the derived breakdown time when the node has no own time", () => {
     openPlan();
     // 节点详情讲的是选中的那个节点；它不再由写死的 id 决定，所以说明白选哪个。
