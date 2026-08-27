@@ -2,7 +2,14 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { work } from "./fixture";
 import { SessionProvider, useSession, type Session } from "./session";
-import type { PlanPane, SettingView, Surface, WorldPane, Work } from "./types";
+import type {
+  PlanPane,
+  SettingView,
+  Surface,
+  Tensed,
+  WorldPane,
+  Work,
+} from "./types";
 import { VariantA } from "./variants/VariantA";
 
 function TimeNodeCount() {
@@ -185,10 +192,9 @@ describe("SessionProvider · reading the work at startup", () => {
  * 作品上，因为当时后端还没有卡片表。表在了，函数删了，这一节盯着它别以别的
  * 形式回来——尤其是「包里没有卡就借种子的」这种看起来体贴的写法。
  *
- * 本轮**只接读**。写还在 `wire-the-writes` 那条线上，为的是乐观更新与回滚只
- * 存在一份：真写出两份，「失败回滚」这种只在异常路径上跑的分支，必然有一份长
- * 期没人验。所以此刻「改一段描述、刷新」的正确答案是**改动没了、包里那份回
- * 来了**——这是有意的中间状态，最后一条测试把它钉住，而不是把它当缺陷绕过。
+ * 这一节只管**读**：服务给什么就读什么、包里没有就是没有、时态原样穿过边界。
+ * 「改了之后刷新还在不在」是写入那件事，在下一节——它一度是「不在」（写入按
+ * 住的那一波有意的中间状态），现在是「在」。
  */
 
 /** 把这一份作品摆到 `GET /work` 后面，像本机服务真的在那儿一样。 */
@@ -293,12 +299,99 @@ describe("SessionProvider · 设定卡与关系卡来自包", () => {
     expect(card.existsUntil).toBe("t3");
   });
 
-  it("reads the package's description back after a refresh — this wave reads cards, it does not write them", async () => {
-    const fetchSpy = serve({
-      ...work,
-      concepts: [{ ...seedConcept, id: "k1", description: "包里那一份" }],
-      relations: [],
-    });
+});
+
+// ---------------------------------------------------------------------------
+// 改一段设定描述，刷新页面，改动还在
+// ---------------------------------------------------------------------------
+
+/**
+ * **本任务 PRD 的主验收条。**
+ *
+ * 上一波这里钉的是相反那一句：读得到、刷新还在、改了不会存——那是写入按住时
+ * 有意的中间状态。写入接上之后它必须反过来，所以那条测试没有留着并存，它被这
+ * 一节取代了：两条同时在，其中一条一定是在描述一个已经不存在的世界。
+ */
+
+/** 一个会记事的假包：写入真的落到它身上，`GET /work` 回它当下的样子。 */
+function packageServer(initial: Work) {
+  let held: Work = JSON.parse(JSON.stringify(initial)) as Work;
+  let revision = initial.revision;
+
+  const applyText = (
+    kind: string,
+    id: string,
+    body: { timePointId: string | null; text: string },
+  ) => {
+    const rewrite = <T extends Tensed>(card: T): T =>
+      body.timePointId === null
+        ? { ...card, description: body.text }
+        : {
+            ...card,
+            snapshots: { ...card.snapshots, [body.timePointId]: body.text },
+          };
+    held =
+      kind === "concept"
+        ? {
+            ...held,
+            concepts: held.concepts.map((card) =>
+              card.id === id ? rewrite(card) : card,
+            ),
+          }
+        : {
+            ...held,
+            relations: held.relations.map((card) =>
+              card.id === id ? rewrite(card) : card,
+            ),
+          };
+  };
+
+  const spy = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = (init?.method ?? "GET").toUpperCase();
+    const json = (body: unknown) =>
+      new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+
+    if (method === "GET") return json(held);
+
+    const text = /\/cards\/(concept|relation)\/([^/]+)\/text$/.exec(url);
+    if (method === "PUT" && text !== null) {
+      revision += 1;
+      applyText(
+        text[1],
+        decodeURIComponent(text[2]),
+        JSON.parse(String(init?.body)) as {
+          timePointId: string | null;
+          text: string;
+        },
+      );
+      return json({ revision });
+    }
+    throw new Error(`假包没有预料到 ${method} ${url}`);
+  });
+  vi.stubGlobal("fetch", spy);
+  return spy;
+}
+
+/** 把链上排着的写入推完。 */
+async function settleWrites() {
+  await act(async () => {
+    for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+  });
+}
+
+describe("SessionProvider · 改了设定描述，刷新之后还在", () => {
+  const onePackage = (description: string): Work => ({
+    ...work,
+    concepts: [{ ...seedConcept, id: "k1", description }],
+    relations: [],
+  });
+
+  it("puts an edited description into the package, so a refresh reads it back", async () => {
+    const fetchSpy = packageServer(onePackage("包里那一份"));
 
     const first = await opened();
     expect(first.session().planWork.concepts[0].description).toBe("包里那一份");
@@ -306,18 +399,88 @@ describe("SessionProvider · 设定卡与关系卡来自包", () => {
     act(() => {
       first.session().writeCardText("concept", "k1", null, "改过的那一份");
     });
-    // 屏幕上确实变了——写还是本地的。
-    expect(first.session().planWork.concepts[0].description).toBe("改过的那一份");
+    // 失焦即提交——不指望防抖那个定时器替作者兜底。
+    act(() => first.session().flushCardWrites());
+    await settleWrites();
 
-    // 刷新：卸载再挂载。服务没收到任何写，给回来的还是它自己那一份。
+    // 刷新：卸载再挂载，读的是那个假包自己现在的样子。
     first.view.unmount();
     const second = await opened();
 
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
-    expect(fetchSpy.mock.calls.every(([, init]) => init?.method === undefined)).toBe(
-      true,
+    expect(second.session().planWork.concepts[0].description).toBe("改过的那一份");
+    // 确实是走出去了一次写，不是本地状态碰巧活了下来。
+    const methods = fetchSpy.mock.calls.map(([, init]) => init?.method);
+    expect(methods).toContain("PUT");
+  });
+
+  it("writes a moment's own version at that moment, not over 初始", async () => {
+    const fetchSpy = packageServer(onePackage("初始那一版"));
+
+    const first = await opened();
+    act(() => {
+      first.session().writeCardText("concept", "k1", "t3", "t3 那一版");
+    });
+    act(() => first.session().flushCardWrites());
+    await settleWrites();
+
+    first.view.unmount();
+    const second = await opened();
+    const card = second.session().planWork.concepts[0];
+
+    expect(card.description).toBe("初始那一版");
+    expect(card.snapshots.t3).toBe("t3 那一版");
+    const put = fetchSpy.mock.calls.find(([, init]) => init?.method === "PUT");
+    expect(JSON.parse(String(put?.[1]?.body))).toEqual({
+      timePointId: "t3",
+      text: "t3 那一版",
+    });
+  });
+
+  it("coalesces a burst of typing into one request", async () => {
+    // 一次敲键一个请求，作者写一句话就是几十次写入。
+    const fetchSpy = packageServer(onePackage("原来那份"));
+    const first = await opened();
+
+    act(() => {
+      for (const text of ["青", "青绫", "青绫纸"]) {
+        first.session().writeCardText("concept", "k1", null, text);
+      }
+    });
+    act(() => first.session().flushCardWrites());
+    await settleWrites();
+
+    const puts = fetchSpy.mock.calls.filter(([, init]) => init?.method === "PUT");
+    expect(puts).toHaveLength(1);
+    expect(JSON.parse(String(puts[0][1]?.body)).text).toBe("青绫纸");
+  });
+
+  it("puts the package's own version back when the write does not land", async () => {
+    // 回滚只有槽会做，变更函数里一行回滚代码都没有——这条测的是那件事的结果。
+    packageServer(onePackage("包里那一份"));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if ((init?.method ?? "GET").toUpperCase() === "GET") {
+          return new Response(JSON.stringify(onePackage("包里那一份")), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        throw new TypeError("Failed to fetch");
+      }),
     );
-    expect(second.session().planWork.concepts[0].description).toBe("包里那一份");
+
+    const held = await opened();
+    act(() => {
+      held.session().writeCardText("concept", "k1", null, "没存住的那份");
+    });
+    expect(held.session().planWork.concepts[0].description).toBe("没存住的那份");
+
+    act(() => held.session().flushCardWrites());
+    await settleWrites();
+
+    expect(held.session().planWork.concepts[0].description).toBe("包里那一份");
+    expect(held.session().writeError).toContain("连不上本机服务");
   });
 });
 
@@ -432,5 +595,183 @@ describe("SessionProvider · 一个还没有卷章的包", () => {
       }
       view.unmount();
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 卡片的写入真的发出去了
+// ---------------------------------------------------------------------------
+
+/**
+ * 变更函数照旧先改本地状态，再把「怎么发、成功后已确认状态变成什么」交给那条
+ * 共用的写入链。这一节盯的是**交出去的那一半**：发的是哪个端点、身上带了什么、
+ * 顺序对不对。
+ *
+ * 链本身的机制（排队、epoch、防抖、回滚、状态、措辞）在
+ * `api/writeQueue.test.ts`，不在这里重来一遍——那是一份实现，也该只有一处测。
+ */
+
+/** 记下每一次请求，并按需决定服务端怎么答。 */
+function recorder(answer?: (url: string, method: string) => unknown) {
+  const spy = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = (init?.method ?? "GET").toUpperCase();
+    return new Response(JSON.stringify(answer?.(url, method) ?? { revision: 1 }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  });
+  vi.stubGlobal("fetch", spy);
+  return spy;
+}
+
+type Sent = { url: string; method: string; body: unknown };
+
+const traffic = (spy: ReturnType<typeof recorder>): Sent[] =>
+  spy.mock.calls.map(([input, init]) => ({
+    url: String(input),
+    method: (init?.method ?? "GET").toUpperCase(),
+    body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+  }));
+
+/** 和 `held` 一样，但交出去的是取 session 的函数——写入之后要读新的那个。 */
+function liveHeld(source: Work) {
+  const seen: { current: Session | null } = { current: null };
+  function Capture() {
+    seen.current = useSession();
+    return null;
+  }
+  render(
+    <SessionProvider work={source}>
+      <Capture />
+    </SessionProvider>,
+  );
+  return () => {
+    if (seen.current === null) throw new Error("session missing");
+    return seen.current;
+  };
+}
+
+describe("SessionProvider · 卡片的写入真的发出去了", () => {
+  it("creates a concept under the id the front end minted, in the same tick", async () => {
+    // 前端发号（决策台账：ULID），所以 `insertConcept` 同步就能返回 id——
+    // 界面拿它去选中那张新卡，不等服务端。
+    const spy = recorder();
+    const session = liveHeld(work);
+    let id = "";
+    act(() => {
+      id = session().insertConcept();
+    });
+    expect(id).not.toBe("");
+    await settleWrites();
+
+    const post = traffic(spy).find((call) => call.method === "POST");
+    expect(post?.url).toBe("/api/concepts");
+    expect(post?.body).toEqual({
+      id,
+      title: "新设定",
+      type: "概念",
+      description: "",
+    });
+  });
+
+  it("patches only the fields the author changed", async () => {
+    const spy = recorder();
+    const session = liveHeld(work);
+    act(() => session().updateConcept("k1", { title: "沈砚（改）" }));
+    await settleWrites();
+
+    const patch = traffic(spy).find((call) => call.method === "PATCH");
+    expect(patch?.url).toBe("/api/concepts/k1");
+    expect(patch?.body).toEqual({ title: "沈砚（改）" });
+  });
+
+  it("creates a relation with both ends", async () => {
+    const spy = recorder();
+    const session = liveHeld(work);
+    let id = "";
+    act(() => {
+      id = session().insertRelation("k2", "k3");
+    });
+    await settleWrites();
+
+    const post = traffic(spy).find((call) => call.url === "/api/relations");
+    expect(post?.body).toMatchObject({ id, aId: "k2", bId: "k3" });
+  });
+
+  it("drops one moment's version at its own route", async () => {
+    const spy = recorder();
+    const session = liveHeld(work);
+    act(() => session().clearCardVersion("concept", "k1", "t3"));
+    await settleWrites();
+
+    expect(traffic(spy)).toContainEqual({
+      url: "/api/cards/concept/k1/snapshots/t3",
+      method: "DELETE",
+      body: undefined,
+    });
+  });
+
+  it("sends one existence end as one key", async () => {
+    const spy = recorder();
+    const session = liveHeld(work);
+    act(() => session().setCardExistence("relation", "rel1", { existsUntil: "t5" }));
+    await settleWrites();
+
+    const patch = traffic(spy).find((call) =>
+      call.url.endsWith("/existence"),
+    );
+    expect(patch?.url).toBe("/api/cards/relation/rel1/existence");
+    expect(patch?.body).toEqual({ existsUntil: "t5" });
+  });
+
+  it("sends the pending text before the delete, not after it", async () => {
+    // 先删后写那一笔回来是 404——顺序不对，不是内容不对。这条测的是
+    // `deleteConcept` 开头那次 flush。
+    const spy = recorder((url, method) =>
+      method === "DELETE" ? { revision: 2, deleted: ["k1", "rel1", "rel2"] } : { revision: 1 },
+    );
+    const session = liveHeld(work);
+    act(() => session().writeCardText("concept", "k1", null, "还没发出去的那句"));
+    act(() => session().deleteConcept("k1"));
+    await settleWrites();
+
+    const methods = traffic(spy).map((call) => call.method);
+    expect(methods.indexOf("PUT")).toBeGreaterThanOrEqual(0);
+    expect(methods.indexOf("PUT")).toBeLessThan(methods.indexOf("DELETE"));
+  });
+
+  it("takes the relations with the concept, and reconciles against the server's list", async () => {
+    const spy = recorder((url, method) =>
+      method === "DELETE" ? { revision: 2, deleted: ["k1", "rel1", "rel2"] } : { revision: 1 },
+    );
+    const session = liveHeld(work);
+    act(() => session().deleteConcept("k1"));
+    await settleWrites();
+
+    expect(traffic(spy).some((call) => call.url === "/api/concepts/k1")).toBe(true);
+    // 两边算的是同一批，卡片就该留在删掉的状态。
+    expect(session().planWork.concepts.some((card) => card.id === "k1")).toBe(false);
+    expect(session().planWork.relations).toHaveLength(0);
+    expect(session().writeError).toBeNull();
+  });
+
+  it("refuses to accept a cascade the two ends disagree about", async () => {
+    // 服务端说它只删了概念，前端连着两条关系一起清了。两边对「谁该跟着走」的
+    // 理解已经分家——悄悄吞掉就等于让磁盘和屏幕从此各说各话。
+    recorder((url, method) =>
+      method === "DELETE" ? { revision: 2, deleted: ["k1"] } : { revision: 1 },
+    );
+    const session = liveHeld(work);
+    act(() => session().deleteConcept("k1"));
+    await settleWrites();
+
+    // 先问「有没有报」再问「报的是什么」：只写后一句的话，一个 null 会让断言
+    // 红在 chai 的参数类型上，而不是红在「它没报」这件事上。
+    expect(session().writeError).not.toBeNull();
+    expect(session().writeError).toContain("服务返回了错误");
+    // 回滚把它们放回来了。
+    expect(session().planWork.concepts.some((card) => card.id === "k1")).toBe(true);
+    expect(session().planWork.relations).toHaveLength(work.relations.length);
   });
 });
