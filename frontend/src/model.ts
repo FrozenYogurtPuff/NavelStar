@@ -1237,45 +1237,25 @@ export function spanLabel(work: Work, span: NarrativeSpan): string {
 }
 
 /**
- * 「第二章「名册·旧档」」 — how a stretch of text is named *inside a sentence*,
- * the same split `nodeMention` makes against `nodeLabel`: a label owns an
- * element and gets its edges from the layout, a mention has to carry its own.
+ * 「「第二章 名册 · 旧档」」 — how a stretch of text is named *inside a
+ * sentence*, the same split `nodeMention` makes against `nodeLabel`: a label
+ * owns an element and gets its edges from the layout, a mention has to carry
+ * its own. The whole label goes inside one pair of brackets, a range included
+ * — `「第二章 名册 – 第四章 南市」` is one place named once, not two.
  *
- * The bracket sits around the name only, not the number, so read the sentence
- * and the number stays outside as the address it is.
+ * Worth knowing even though nothing here depends on it any more: **a chapter
+ * has no number field.** `chapter.title` is one free string the author typed —
+ * `"第二章 名册"` — and `position` only orders it. An earlier version of this
+ * bracketed the name alone and recovered the number by splitting at the first
+ * space; that was dropped once it was clear the number is a convention inside
+ * the title rather than a field, and a convention is not something to parse.
  *
- * The thing that will trip the next person: **a chapter has no number field.**
- * `chapter.title` is one free string the author typed — `"第二章 名册"` — and
- * `position` only orders it. So the number is recovered by splitting the title
- * at its *first* space, never `split(" ")`:
- *
- * | title | → |
- * | --- | --- |
- * | `第二章 名册` | `第二章「名册」` |
- * | `第二章 名册` + beat `旧档` | `第二章「名册·旧档」` |
- * | `第二章 名册 补遗` | `第二章「名册 补遗」` — first space only |
- * | `楔子` | `「楔子」` — nothing to split, the whole title goes inside |
- *
- * `·` joins the beat with no spaces around it. `spanLabel` spaces its `·` and
- * stays that way: it is a label, and this is the other half of the same rule.
+ * One line, and staying its own function: the label/mention split still holds,
+ * and whether `spanLabel` keeps the spaces around its `·` is still open. If
+ * that tightens, it tightens here rather than in every sentence.
  */
 export function spanMention(work: Work, span: NarrativeSpan): string {
-  const mention = (point: NarrativePoint) => {
-    const chapter = work.chapters.find((item) => item.id === point.chapterId);
-    if (!chapter) return "已失效的章";
-    const cut = chapter.title.indexOf(" ");
-    const name = cut < 0 ? chapter.title : chapter.title.slice(cut + 1);
-    // A title ending in its space would otherwise bracket nothing at all.
-    const number = cut < 0 || name === "" ? "" : chapter.title.slice(0, cut);
-    const inside = number === "" ? chapter.title : name;
-    const beat = point.beatId
-      ? chapter.beats.find((item) => item.id === point.beatId)
-      : undefined;
-    return `${number}「${beat ? `${inside}·${beat.title}` : inside}」`;
-  };
-  return isSinglePoint(span)
-    ? mention(span.from)
-    : `${mention(span.from)} – ${mention(span.to)}`;
+  return `「${spanLabel(work, span)}」`;
 }
 
 export const surfaces: { id: Surface; label: string }[] = [
