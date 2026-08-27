@@ -246,7 +246,7 @@ describe("outline drilldown editing", () => {
 
     expect(
       screen.getByText(
-        "子节点 2.1「南市放火」范围包含正文「第四章 南市」，超出当前节点范围",
+        "子节点 2.1「南市放火」范围包含正文第四章「南市」，超出当前节点范围",
       ),
     ).toBeInTheDocument();
   });

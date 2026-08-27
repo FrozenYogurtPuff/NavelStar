@@ -1236,6 +1236,48 @@ export function spanLabel(work: Work, span: NarrativeSpan): string {
     : `${label(span.from)} – ${label(span.to)}`;
 }
 
+/**
+ * 「第二章「名册·旧档」」 — how a stretch of text is named *inside a sentence*,
+ * the same split `nodeMention` makes against `nodeLabel`: a label owns an
+ * element and gets its edges from the layout, a mention has to carry its own.
+ *
+ * The bracket sits around the name only, not the number, so read the sentence
+ * and the number stays outside as the address it is.
+ *
+ * The thing that will trip the next person: **a chapter has no number field.**
+ * `chapter.title` is one free string the author typed — `"第二章 名册"` — and
+ * `position` only orders it. So the number is recovered by splitting the title
+ * at its *first* space, never `split(" ")`:
+ *
+ * | title | → |
+ * | --- | --- |
+ * | `第二章 名册` | `第二章「名册」` |
+ * | `第二章 名册` + beat `旧档` | `第二章「名册·旧档」` |
+ * | `第二章 名册 补遗` | `第二章「名册 补遗」` — first space only |
+ * | `楔子` | `「楔子」` — nothing to split, the whole title goes inside |
+ *
+ * `·` joins the beat with no spaces around it. `spanLabel` spaces its `·` and
+ * stays that way: it is a label, and this is the other half of the same rule.
+ */
+export function spanMention(work: Work, span: NarrativeSpan): string {
+  const mention = (point: NarrativePoint) => {
+    const chapter = work.chapters.find((item) => item.id === point.chapterId);
+    if (!chapter) return "已失效的章";
+    const cut = chapter.title.indexOf(" ");
+    const name = cut < 0 ? chapter.title : chapter.title.slice(cut + 1);
+    // A title ending in its space would otherwise bracket nothing at all.
+    const number = cut < 0 || name === "" ? "" : chapter.title.slice(0, cut);
+    const inside = number === "" ? chapter.title : name;
+    const beat = point.beatId
+      ? chapter.beats.find((item) => item.id === point.beatId)
+      : undefined;
+    return `${number}「${beat ? `${inside}·${beat.title}` : inside}」`;
+  };
+  return isSinglePoint(span)
+    ? mention(span.from)
+    : `${mention(span.from)} – ${mention(span.to)}`;
+}
+
 export const surfaces: { id: Surface; label: string }[] = [
   { id: "write", label: "创作" },
   { id: "plan", label: "故事计划" },
