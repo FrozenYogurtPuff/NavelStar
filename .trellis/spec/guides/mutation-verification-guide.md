@@ -79,3 +79,7 @@ yourself if the log does not carry it.
 
 **Core Principle**: Green means the tests ran. Red means something broke.
 Only the message tells you whether it was the thing you meant to guard.
+
+---
+
+This is one instance of a more general rule — see [Can This Check Fail?](./can-this-check-fail.md).

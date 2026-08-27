@@ -81,3 +81,7 @@ the worker can produce it — while a pasted one leaves no trace when it fails t
 ---
 
 **Core Principle**: If your check cannot report failure, you do not have a check.
+
+---
+
+This is one instance of a more general rule — see [Can This Check Fail?](./can-this-check-fail.md).
