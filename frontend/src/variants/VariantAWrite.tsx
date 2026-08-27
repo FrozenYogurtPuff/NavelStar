@@ -27,7 +27,7 @@ import {
   type ManuscriptBeatBand,
   type ManuscriptSelection,
 } from "../PlainTextManuscript";
-import { CARET_OPEN, Glyph, Kicker, Rule, Tag, TinyButton } from "../ui";
+import { CARET_OPEN, Chevron, Glyph, Kicker, Rule, Tag, TinyButton } from "../ui";
 
 function StructureTree({
   dimmed = false,
@@ -438,7 +438,7 @@ function CurrentStoryTimePicker({
               {conflicts.length} 处冲突
             </Tag>
           )}
-          <span className="text-[#aa9a89]">⌄</span>
+          <Chevron open={open} className="text-[#aa9a89]" />
         </button>
         {overridden && (
           <button
@@ -551,7 +551,7 @@ function CurrentStoryTimePicker({
                     ? timeTitle(session.planWork, session.timeOverride || null)
                     : "改用别的时间点…"}
                 </span>
-                <span className="text-[#a79b8d]">⌵</span>
+                <Chevron className="text-[#a79b8d]" />
               </div>
               <div className="mt-1 text-[12px] leading-4 text-[#9b8d7d]">
                 在时间轴上按分组查找，可搜索
