@@ -810,11 +810,19 @@ describe("inserting a moment from the picker", () => {
 });
 
 describe("inserting around a folded stretch", () => {
-  // 插入模式下缝隙也叫「…青绫案发…」，所以认表头要从展开的箭头认起。
-  const fold = (dialog: HTMLElement, title: string) =>
-    fireEvent.click(
-      within(dialog).getByRole("button", { name: new RegExp(`^▼${title}`) }),
-    );
+  // 插入模式下缝隙也叫「…青绫案发…」，所以认表头要从展开的箭头认起。那个箭头
+  // 以前是行文本里的第一个字符 ▼，现在是画出来的，行文本里不再有它。
+  const fold = (dialog: HTMLElement, title: string) => {
+    const header = within(dialog)
+      .getAllByRole("button")
+      .find(
+        (button) =>
+          button.querySelector('[data-caret="open"]') !== null &&
+          (button.textContent ?? "").trim().startsWith(title),
+      );
+    if (!header) throw new Error(`没有展开着的「${title}」表头`);
+    fireEvent.click(header);
+  };
 
   it("reads the gap under a folded stretch as sitting after all of it", () => {
     const dialog = openTimePicker();
