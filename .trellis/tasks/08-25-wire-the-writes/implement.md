@@ -1,0 +1,198 @@
+# 执行计划：把写入接到后端
+
+设计见 `design.md`。这份只管顺序、每步做完能验证什么、在哪里停下来回看。
+
+**并行度由文件所有权决定，不由工作量决定。**
+
+---
+
+## 波 0 · 协调端自己做，不派工
+
+在开第一个子 worktree 之前，全部完成：
+
+- [ ] 确认 `cards-into-the-package` 已并入 `main`。**没并入就不开工**——本任务全部按它合并后的形态设计
+- [ ] 核对 citp 交回来的 `api/writeQueue.ts` 与 `research/write-path-contract.md` 是否一致，把偏差记进波 1 的任务书
+- [ ] `git merge main` 进 `wire-the-writes`，解冲突
+- [ ] `cd frontend && npm ci && npm run api:generate`，核对 `npm run api:check` 通过（citp 的后端会动 schema）
+- [ ] `npm run verify` 与 `ruff check backend && mypy backend && python3 -m pytest backend/tests` 全绿
+- [ ] **重核 `design.md` 里的每一处行号**，改掉过期的（citp 波 1 动过 `session.tsx:388-414` 一带，行号一定会漂）
+- [ ] `task.py start 08-25-wire-the-writes`
+- [ ] **planning baseline commit 落到 `wire-the-writes`**——必须在开第一个子 worktree 之前，否则子分支的 base 上没有规划产物，Worker 读不到任务书之外的上下文
+- [ ] `orca orchestration run-create` **建自己的 Run**。**绝不 `run-use` 绑到 CONTROL 的 Run**——那会静默顶掉上层绑定且没有任何提示
+
+---
+
+## 波 1 · 地基（并行，文件零重叠）
+
+### FE-a　收编写入链　`wtw-fe-w1-write-queue`　Claude 实现 / Pi 评审
+
+**前提变了**：`api/writeQueue.ts` 由 `cards-into-the-package` 的 `citp-fe-cards` 先建（照 `research/write-path-contract.md`），所以本线不是「建链」而是「收编 + 补齐」。**动手前先读那份规格与 citp 的实现，核对两者一致**；不一致的地方以规格为准，改动前 `ask`。
+
+**只准动**：`frontend/src/api/writeQueue.ts`、`frontend/src/api/writeQueue.test.ts`、`frontend/src/session.tsx`、`frontend/src/variants/VariantA.tsx`、`frontend/src/test-setup.ts`
+
+- [ ] **资料从它现有的私有机制（`session.tsx:861-980`）搬到这条链上，行为零变化**
+- [ ] 搬家过程中那套注释（为什么串行、为什么 epoch、为什么已确认快照不是 per-change）**一句都不许丢**——它们解释的是踩过的坑
+- [ ] 已确认状态扩成整份 `ConfirmedWork`（`chapterTexts` / `beatsByChapter` / `nodes` / `timeNodes` / `materials` / `chapterTimePoints` / `concepts` / `relations`）
+- [ ] `Session` 暴露 `saveStatus: "idle" | "saving" | "saved" | "error"`
+- [ ] `VariantA.tsx:143` 那颗写死的绿点接上 `saveStatus`（三档，**没有 `conflict`**）
+- [ ] `VariantA.tsx:1202` 的错误横条从资料专用扩成四片共用，措辞在链里组装一处（`write-path-contract.md` 4.1）
+- [ ] 默认写入桩若 citp 已装好，**核对而不是重装**；缺什么补什么
+- [ ] 补上 `failureMode: "keep"` 的语义（A2 已批准）：`keep` 只许用在 `patch` 上、持有 keep 失败的槽不参与别人触发的回滚、导出 `retry()`。三条各配一条证伪测试
+
+**验收**：资料的行为与本轮之前完全一致（`materials.test.tsx` **一行不改**仍全绿）；顶栏三档能被测试驱动出来；链只有一份。
+
+**回看点**：这条线的价值是**把两份机制收成一份**。如果最后 `session.tsx` 里资料和卡片各自还留着一套，这一波就白做了。
+
+### FE-b　写入路由　`wtw-fe-w1-write-routes`　Claude 实现 / Pi 评审
+
+**只准动**：`frontend/src/api/writes.ts`、`frontend/src/api/contract.ts`、`frontend/src/api/writes.test.ts`（新）
+
+- [ ] 三片的客户端函数全部补齐（`design.md` 5.2），**不含**批量范围端点（它在波 2）
+- [ ] 请求体类型一律从 `api/schema.ts` 的 `operations[...]` 取，**不再手写**
+- [ ] 删掉 `writes.ts` 顶部「材料路由还不在生成的 schema 里」那段**已经过期**的注释
+- [ ] `WriteResult` 多一个变体承载 `deleted` / `cleared`，调用方不用自己 `as`
+- [ ] `design.md` 5.3 那张「建了但不接」的表，**逐条抄进 `writes.ts` 的文件注释**
+
+**验收**：后端把任一写入模型改一个字段，`npm run typecheck` 当场红。
+
+**回看点**：**不要给没有前端调用点的端点造函数**（删节拍 / 重排节拍 / 故事线增删 / `PATCH /work` / `delete-impact`），沿用 `writes.ts` 对 `PUT /materials/order` 的既有处理。
+
+### BE　批量节拍范围　`wtw-be-w1-beat-ranges`　Pi 实现 / Claude 评审　**【已批准，必开】**
+
+**只准动**：`backend/**`、`frontend/src/api/schema.ts`（重新生成）
+
+- [ ] `PUT /chapters/{chapter_id}/beat-ranges`，body `{ranges: [{beatId, range|null}, …]}`，**一个事务里整组落库**，校验在整组落定之后跑
+- [ ] **不加 migration**（citp 占了 2 号，本端点是纯加法）
+- [ ] 重放幂等；少给 / 混进别章的 beatId / 塞重复 各自被 422 挡掉
+- [ ] `npm run api:generate` 并提交生成物
+
+**验收**：一次把「A 右移、B 右移」整组发过去成功，而拆成两次逐条发必然有一种顺序被旧校验判重叠——新端点两种情况都对。
+
+---
+
+## 门 G1
+
+| 线 | 评审 | 必查 |
+| --- | --- | --- |
+| FE-a | **Pi** | `materials.test.tsx` **真的一行没改**；epoch 的证伪测试（把 epoch 检查删掉，测试必须红）；顶栏三档不是写死的；抽取过程里注释没丢 |
+| FE-b | **Pi** | 类型真是从生成物取的（改后端一个字段 → typecheck 红）；**没有给无调用点的端点造函数**；`deleted`/`cleared` 不靠 `as` |
+| BE | **Claude** | 整组落库在一个事务里；校验在整组落定后跑而不是逐条跑；没有偷加 migration；错误与日志里**不含正文片段** |
+
+---
+
+## 波 2 · 正文与节拍　`wtw-fe-w2-manuscript`　Claude 实现 / Pi 评审
+
+**只准动**：`frontend/src/session.tsx`、`frontend/src/api/writes.ts`、`frontend/src/beats.test.tsx`、`frontend/src/manuscript.test.tsx`（新，若需要）
+
+- [ ] `setDraftText` 接 `PUT /chapters/{id}/text`：防抖写，**切章 / 失焦立即 flush**
+- [ ] `setBeatRanges` 接范围写入。**拖拽草稿帧不许发请求**——`onBeatRangesDraft` 与 `onBeatRangesCommit` 调的是同一个函数（`VariantAWrite.tsx:1676-1687`），靠防抖分开，**不改签名**
+- [ ] `addBeat` → `POST /chapters/{id}/beats`，**发之前先 flush 正文**（服务端拿已存正文长度校验范围）
+- [ ] `addBeat` 同时对上一个节拍发 `PATCH tailFollowing:false`
+- [ ] `renameBeat` / `setBeatColor` / `setBeatTailFollowing` → `PATCH /beats/{id}`
+- [ ] 范围写入走 `PUT /chapters/{id}/beat-ranges`，**整组一次发**（3.1B 已批准；逐条 `PATCH` 的路线作废）
+- [ ] 正文与范围**合成一个 job**，`send` 内部先正文后范围，正文没存住就不动范围（`write-path-contract.md` 5B）
+- [ ] `setDraftText` 与 `setBeatRanges` 传 `failureMode: "keep"`——**只有这两处**；同片的 `addBeat` / `renameBeat` / `setBeatColor` / `setBeatTailFollowing` 走默认回滚
+- [ ] 横条给正文那条配〔重试保存〕，调 `queue.retry()`
+
+**验收**：打一段字 → 关浏览器重开 → 字还在；断开后端打字 → 顶栏「未保存」、横条说得出原因；拖节拍边界全程只发一次请求。
+
+**回看点**：`setDraftText` 里那段范围重映射（`session.tsx:1223-1279`）**不要动逻辑**，只在它算完之后决定发什么。它是 `remapBeatRangesAfterTextChange` 加末尾跟随的三种情形，改一行就可能让节拍在改稿时错位。
+
+## 门 G2 · Pi 评
+
+必查：草稿帧真的不发请求（把防抖去掉，测试必须红）；`addBeat` 之前正文确实先落库；正文与范围是**一个 job** 而不是靠排队顺序；**只有那两处**传了 `"keep"`；断后端打字**字不消失**且重试能存进去；**日志与错误里不含正文片段**。
+
+---
+
+## 波 3 · 故事计划树　`wtw-fe-w3-plan-tree`　Claude 实现 / Pi 评审
+
+**只准动**：`frontend/src/session.tsx`、`frontend/src/session.test.tsx`、`frontend/src/plan.test.tsx`（新）
+
+- [ ] 八个变更函数接上（`design.md` 2.2 的表）
+- [ ] **`POST /plan-nodes` 的 body 不带 `textRefs`**——写入模型是 `extra="forbid"`，带了就是 422
+- [ ] 重排发 `PUT /story-lines/{lineId}/node-order`，给**整组兄弟的完整顺序**，禁止「挪到第 N 位」
+- [ ] 删除后拿响应 `deleted` 与本地 `removedIds` 对账，不一致当错误报
+- [ ] **`insertPlanNode` / `addTextRef` / `ensureChildAndDrill` 的同步返回 id 不许破坏**
+
+**验收**：建树 / 下钻 / 拖排 / 删子树各走一遍，重开后层级与顺序一致，编号仍是 `2.1.1`；下钻不闪不等。
+
+**回看点**：不要为「插入后重新编号」再补一次重排请求——服务端 `_insert_at` 已经把同级兄弟顺次挪开了（`backend/plan.py:218`）。
+
+## 门 G3 · Pi 评
+
+必查：`textRefs` 真的没发出去（构造一次创建，断言 body 的键集合）；重排是整组；`ensureChildAndDrill` 仍在同一 tick 返回 id；断后端建节点会回滚且选中项回到原处。
+
+---
+
+## 波 4 · 时间轴　`wtw-fe-w4-timeline`　Claude 实现 / Pi 评审
+
+**只准动**：`frontend/src/session.tsx`、`frontend/src/timeline.test.tsx`（新）
+
+- [ ] 五个变更函数接上（`design.md` 2.3 的表）
+- [ ] `PATCH` **不带** `parentId` / `position`；移动一律走 `PUT /time-nodes/{id}/location`，给 `{parentId, orderedSiblingIds}`
+- [ ] 解散走 `POST /time-nodes/{id}/dissolve`，**不是**带 flag 的删除
+- [ ] `deleteTimeNode` 的六样本地级联要能**整体回滚**
+- [ ] 成功后拿响应 `cleared` 再清一次（应为幂等空操作；不是就报错）
+- [ ] 确认框保持前端 `timePointUsage`（`design.md` 5.3 已记账，不调 `delete-impact`）
+
+**验收**：拖动 / 套文件夹 / 解散 / 删除各走一遍，重开后一模一样；`--stress` 包（约 240 个时间点）下可用；断后端删除时六样一起回到删除前。
+
+**回看点**：解散只动分组，**快照与引用一律不碰**。别顺手把它实现成「删除但保留子节点」。
+
+## 门 G4 · Pi 评
+
+必查：`PATCH` 的 body 键集合；解散与删除是两条不同请求；**回滚的证伪测试**（把某一样从回滚里去掉，测试必须红）；`cleared` 不一致时真的报错而不是吞掉。
+
+---
+
+## 收尾
+
+- [ ] `cd frontend && npm run verify`
+- [ ] `ruff check backend && mypy backend && python3 -m pytest backend/tests`
+- [ ] 浏览器回归，三个包各走一遍：
+  ```bash
+  python3 -m backend.seed --sample /tmp/巡夜录.navelstar    # 样例
+  python3 -m backend.seed --stress /tmp/压力.navelstar      # 约 240 个时间点
+  python3 -m backend.seed         /tmp/空包.navelstar        # 空包
+  python3 -m backend <包路径> --port <随机端口>
+  ```
+  **注意**：`?fixture=stress` 已经不再切任何东西（`stressFixture.ts` 已随波 4 退役），压力数据只能从包来。ORCHESTRATION 收尾条里「两条 fixture 怎么切」那句对本树已经过期
+- [ ] 每一片各做一次**断电测试**：写入过程中关掉后端，看屏幕说的话对不对
+- [ ] `.trellis/spec/frontend/` 记下本轮学到的（写入链的形状、防抖与 flush 的分工、默认写入桩）
+- [ ] 顺手改掉 `.trellis/spec/frontend/state-management.md` 开头那句已经过期的「nothing is persisted — reloading the page returns to the fixture」
+- [ ] **复核 `research/write-path-contract.md`** —— 它是交给 citp 的交接文档，会被本树自己的后续波次追上（行号、「只有两处」之类的事实）。收口时核一遍，不是写完就封存
+- [ ] journal **记「判断错的地方」，不记「做了什么」**——做了什么 git log 里都有
+- [ ] 起 dev（随机端口 + `--strictPort`）请作者 review，**不自行合并**
+  ```bash
+  PORT=$((RANDOM % 10000 + 30000))
+  cd frontend && npm run dev -- --port $PORT --strictPort
+  ```
+
+---
+
+## 为什么波 2 / 3 / 4 不并行
+
+三片的变更函数**全在 `session.tsx` 这一个文件里**（正文节拍在 `:1223-1356`，计划树在 `:581-700` 与 `:1194`，时间轴在 `:708-760` 与 `:1040-1100`），而并行度按文件所有权定。三个 worker 同时改同一个文件不是并行，是三份互相覆盖的返工。
+
+**考虑过、否掉了**：先把三片的变更函数抽成 `writes/manuscript.ts` / `writes/plan.ts` / `writes/timeline.ts` 三个模块，波 1 搬家、波 2 三线并行。否掉的理由是这些函数读着十几个 ref 与 setter（`deleteTimeNode` 一个就要 nodes / chapters / concepts / relations / 三个 override / planFocus），把它们参数化只是为了迁就排期，换来的是一个更难读的 `session.tsx` 和一次高风险的大搬家——**而且正好落在另一棵树刚改完同一个文件之后**。不值。
+
+真正的并行在波 1（两到三条线）与四道评审门。波 2/3/4 每一波本身很小（各 60–120 行接线），串行是可接受的代价。
+
+---
+
+## 派发
+
+- **分工**：前端实现 `claude` / 前端评审 `pi`；后端实现 `pi` / 后端评审 `claude`
+- **命名**：`<initials>-<fe|be>[-w<N>][-<slug>][-r<N>][-review]`，本任务 initials = **`wtw`**
+- **base**：**实现** worktree 一律 `--base-branch wire-the-writes`；**评审** worktree 的 base 必须是**被评审的那条实现分支**，不是特性分支。
+  base 挑错的话，评审者在一份没有那些改动的代码上核验，会报出一堆假的「不通过」——这是诊断表里点名的坑，出现异常先怀疑它
+- **`w` 只标 sub-feature**；评审意见与对应修改**不许自增 `w`**，优先交回原 implementer 与原 reviewer 原地闭环，原地做不了才 `-r<N>`
+- **reviewer 只出意见，一行都不改**
+- **上浮**：拿不准就 `ask` 阻塞；有把握且属于记账 / 机制 / 被技术约束逼出来的自己定，在 `worker_done` 里说一声
+- 每份任务书交代：`task.py start`、补 `.trellis/.developer`、`cd frontend && npm ci`、验证命令、**只准动哪些文件**、禁止 `run-create` / `run-use` / `run-current`、做完提交到本子分支
+- 心跳改成 20 分钟一次
+- **派完就更新那个子 worktree 的卡片**，写一句它在做什么；收活或退回时改掉
+- **一波收口之后自己接着派下一波，不等 CONTROL 回话。** 只有三件事该停：需要人拍板（用 `ask` 阻塞）、撞上跨树的事、整棵树干完了
+- 波 1 三份任务书已备好：`research/w1-briefs.md`
+
+**同波内没有任何文件被两个 worker 共享。**`session.tsx` 归 FE-a 一条线，波 2/3/4 是它的第二、三、四次派工。
