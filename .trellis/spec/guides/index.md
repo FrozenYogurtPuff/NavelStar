@@ -23,6 +23,7 @@ These guides help you **ask the right questions before coding**.
 |-------|---------|-------------|
 | [Code Reuse Thinking Guide](./code-reuse-thinking-guide.md) | Identify patterns and reduce duplication | When you notice repeated patterns |
 | [Cross-Layer Thinking Guide](./cross-layer-thinking-guide.md) | Think through data flow across layers | Features spanning multiple layers |
+| [Write the Reason Next to the Code](./write-the-reason-next-to-the-code.md) | Leave a decision where the next person will meet it | Any non-obvious constant, boundary, or rejected alternative |
 | [Can This Check Fail?](./can-this-check-fail.md) | The general rule behind the two below | Any time you are about to call something verified |
 | [Mutation Verification Guide](./mutation-verification-guide.md) | Prove a test actually guards the behavior | Before reporting any suite as green |
 | [Verify the Call Succeeded](./verify-the-call-succeeded.md) | Tell a failed tool call from a working one | Any `--json` CLI call, any dispatch |
@@ -53,6 +54,15 @@ These guides help you **ask the right questions before coding**.
 - [ ] Multiple branches update the same derived state from `kind` / `action`
 
 → Read [Code Reuse Thinking Guide](./code-reuse-thinking-guide.md)
+
+### When You Make a Judgment Call
+
+- [ ] You rejected an alternative that will look attractive to the next reader
+- [ ] You are changing something back to the way it was before
+- [ ] Two similar-looking things must NOT be unified
+- [ ] The author/user chose this, and a later round could quietly reverse it
+
+→ Read [Write the Reason Next to the Code](./write-the-reason-next-to-the-code.md)
 
 ### When You Are About to Say "Verified"
 
