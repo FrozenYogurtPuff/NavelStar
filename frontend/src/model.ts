@@ -893,7 +893,7 @@ export type StoryTime = {
   id: string | null;
   title: string;
   tier: StoryTimeTier;
-  /** One sentence the author can read, e.g. 「来自计划节点 2.2 青绫私信」. */
+  /** One sentence the author can read, e.g. 「来自计划节点 2.2「青绫私信」」. */
   source: string;
   /** The plan node the answer came from, when one did. Drives colour-by-source. */
   sourceNodeId?: string;
@@ -1069,6 +1069,26 @@ export function nodeLabel(work: Work, nodeId: string): string {
 }
 
 /**
+ * 「2.2「青绫私信」」 — how a node is named *inside a sentence*.
+ *
+ * A label owns an element of its own, so the layout gives it edges and it stays
+ * bare. Dropped into running text it has none: the author's own title runs into
+ * the verb that follows it, and a title with a space or a `·` in it stops being
+ * one thing. So a mention brackets the title and leaves the number outside,
+ * where it reads as the address it is.
+ *
+ * Deliberately not folded into `nodeLabel`: two occasions, two functions. The
+ * bracket travelled through three rounds of review precisely because every
+ * caller shaped its own sentence.
+ */
+export function nodeMention(work: Work, nodeId: string): string {
+  const node = nodeById(work, nodeId);
+  if (!node) return "已失效的节点";
+  const number = nodeNumber(work, nodeId);
+  return number ? `${number}「${node.title}」` : `「${node.title}」`;
+}
+
+/**
  * Which story time applies at a narrative position.
  *
  * Tiers are tried in order and the first that yields a single answer wins.
@@ -1101,7 +1121,7 @@ export function currentStoryTime(
       id: explicit.timePointId,
       title: timeTitle(work, explicit.timePointId),
       tier: "explicit",
-      source: `来自计划节点 ${nodeLabel(work, explicit.hits[0].node.id)}`,
+      source: `来自计划节点 ${nodeMention(work, explicit.hits[0].node.id)}`,
       sourceNodeId: explicit.hits[0].node.id,
     };
   }
@@ -1123,7 +1143,7 @@ export function currentStoryTime(
       id: inherited.timePointId,
       title: timeTitle(work, inherited.timePointId),
       tier: "inherited",
-      source: `继承自计划节点 ${nodeLabel(work, inherited.hits[0].node.id)}`,
+      source: `继承自计划节点 ${nodeMention(work, inherited.hits[0].node.id)}`,
       sourceNodeId: inherited.hits[0].node.id,
     };
   }

@@ -13,6 +13,8 @@ import {
   insertNodeAt,
   moveSiblingNode,
   narrativeIndex,
+  nodeLabel,
+  nodeMention,
   nodeNumber,
   planNodesForChapter,
   projectCard,
@@ -1228,6 +1230,23 @@ describe("currentStoryTime · explicit", () => {
   });
 });
 
+describe("nodeMention", () => {
+  // 两条各守一件事：删掉编号只有前一条红，删掉「」只有后一条红。并成一句
+  // 「整串相等」的话，两种改法红在同一处，就说不清守住的是哪一件。
+  it("opens with the outline number the tree shows", () => {
+    expect(nodeMention(work, "n4")).toMatch(/^2\.1/);
+  });
+
+  it("brackets the author's own title", () => {
+    expect(nodeMention(work, "n4")).toContain("「南市放火」");
+  });
+
+  // 标签自己占一个元素，边界是版面给的；句子里没有版面，才需要「」。
+  it("stays out of nodeLabel, which is a label and not a sentence", () => {
+    expect(nodeLabel(work, "n4")).toBe("2.1 南市放火");
+  });
+});
+
 describe("currentStoryTime · inherited", () => {
   it("uses the owning node when the place itself is unmarked", () => {
     const scene = book(
@@ -1236,7 +1255,8 @@ describe("currentStoryTime · inherited", () => {
     );
     const result = currentStoryTime(scene, at("cx"));
     expect(result).toMatchObject({ id: "t2", tier: "inherited" });
-    expect(result.source).toContain("继承自计划节点");
+    // 这句是给作者读的，所以点名走 nodeMention：编号在外，名字加「」。
+    expect(result.source).toBe("继承自计划节点 1「节点 nx」");
   });
 
   it("walks up to the nearest marked ancestor", () => {
