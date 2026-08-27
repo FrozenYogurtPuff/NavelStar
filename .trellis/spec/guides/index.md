@@ -24,6 +24,7 @@ These guides help you **ask the right questions before coding**.
 | [Code Reuse Thinking Guide](./code-reuse-thinking-guide.md) | Identify patterns and reduce duplication | When you notice repeated patterns |
 | [Cross-Layer Thinking Guide](./cross-layer-thinking-guide.md) | Think through data flow across layers | Features spanning multiple layers |
 | [Mutation Verification Guide](./mutation-verification-guide.md) | Prove a test actually guards the behavior | Before reporting any suite as green |
+| [Verify the Call Succeeded](./verify-the-call-succeeded.md) | Tell a failed tool call from a working one | Any `--json` CLI call, any dispatch |
 
 ---
 
@@ -51,6 +52,16 @@ These guides help you **ask the right questions before coding**.
 - [ ] Multiple branches update the same derived state from `kind` / `action`
 
 → Read [Code Reuse Thinking Guide](./code-reuse-thinking-guide.md)
+
+### When You Just Ran a Tool Call and Called It Done
+
+- [ ] You grepped the output for a substring instead of parsing the field
+- [ ] You cannot say what input would make your success-check report failure
+- [ ] You recalled a subcommand or flag rather than confirming it exists
+- [ ] You dispatched work and the only evidence it arrived is your own send call
+- [ ] A worker has been quiet longer than the work should take
+
+→ Read [Verify the Call Succeeded](./verify-the-call-succeeded.md)
 
 ### When Claiming a Test Guards Something
 
