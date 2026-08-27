@@ -592,6 +592,60 @@ export function timeAt(
   );
 }
 
+/**
+ * One place of a node whose 对应时间 no child picked up. Named the same way as
+ * `TimeOutsideOwn`'s `self` half: the place number is where the author goes to
+ * look, the time is what has no breakdown under it yet.
+ */
+export type UncoveredTime = { place: number; timePointId: string };
+
+/**
+ * Times this node points at that no child's breakdown reaches — 「你在这个节点
+ * 里指到了这一刻，但你还没把它拆成子节点」.
+ *
+ * The times the node holds are its own places resolved through `timeAt`,
+ * inheritance included; not the span of `subtreeTimeRange`. Coverage is set
+ * membership in the times the child subtrees touch, resolved the same way:
+ * span containment would call t2 covered because a child runs t1..t3, when
+ * that child may never have touched t2 at all.
+ *
+ * A leaf is exempt outright. 「子节点中未覆盖」 presupposes children, and a node
+ * the author deliberately left whole would otherwise report every one of its
+ * places forever.
+ *
+ * Sibling of `subtreeTimeOutsideOwn`, not a replacement: that one asks whether
+ * the subtree's span disagrees with the one time the node declares, this one
+ * asks whether a moment the node points at has anyone to hand it to.
+ */
+export function timeUncoveredByChildren(
+  work: Work,
+  nodeId: string,
+): UncoveredTime[] {
+  const node = nodeById(work, nodeId);
+  if (!node) return [];
+  const children = childrenOf(work, node);
+  if (children.length === 0) return [];
+
+  const covered = new Set(
+    children
+      .flatMap((child) => subtreeOf(work, child))
+      .flatMap((item) => [
+        item.timePointId,
+        ...item.textRefs.map((ref) => timeAt(work, item, ref)),
+      ])
+      .filter((id): id is string => id !== null),
+  );
+
+  return node.textRefs.flatMap((ref, index) => {
+    const id = timeAt(work, node, ref);
+    // An id that cannot be placed in story order is not a moment to hand over;
+    // same cut `subtreeTimeOutsideOwn` makes, in the same place.
+    return id !== null && !covered.has(id) && timeOrder(work).rankOf.has(id)
+      ? [{ place: index + 1, timePointId: id }]
+      : [];
+  });
+}
+
 /** Every node with a 对应正文 touching this chapter. */
 export function planNodesForChapter(work: Work, chapterId: string): PlanNode[] {
   const span = narrativeOrder(work).chapterSpan.get(chapterId);
