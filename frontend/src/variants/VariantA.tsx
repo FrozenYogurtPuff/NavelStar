@@ -18,6 +18,7 @@ import {
   relationsOf,
   rootNodesOf,
   spanLabel,
+  spanMention,
   subtreeOutsideOwn,
   subtreeTimeOutsideOwn,
   timeAt,
@@ -455,7 +456,7 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
   const planChecks = [
     ...subtreeOutsideOwn(currentWork, node.id).map(
       (entry) =>
-        `子节点 ${nodeMention(currentWork, entry.node.id)}范围包含正文${entry.spans.map((span) => `「${spanLabel(currentWork, span)}」`).join("、")}，超出当前节点范围`,
+        `子节点 ${nodeMention(currentWork, entry.node.id)}范围包含正文${entry.spans.map((span) => spanMention(currentWork, span)).join("、")}，超出当前节点范围`,
     ),
     // 两边都点出来：只说落在哪里，作者不知道该改的是节点自己的对应时间，
     // 还是那一处 / 那个子节点。节点的对应时间是一个点，不是范围，所以说的是

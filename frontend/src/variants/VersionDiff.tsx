@@ -2,6 +2,7 @@ import { useState } from "react";
 import { diffChars } from "../diff";
 import { previousPointId, timeTitle, versionAt } from "../model";
 import type { Tensed, Work } from "../types";
+import { Chevron } from "../ui";
 
 /**
  * What this version changed, against the one it replaced.
@@ -41,7 +42,7 @@ export function VersionDiff({
         onClick={() => setOpen(!open)}
         className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-[13px] text-[#8b8177] transition hover:text-[#5a5149]"
       >
-        <span className="text-[#a79b8d]">{open ? "▾" : "▸"}</span>
+        <Chevron open={open} className="text-[#a79b8d]" />
         {isFirst
           ? "这是它第一次被写下"
           : `对照上一版 · ${timeTitle(currentWork, previous.asOf)}`}

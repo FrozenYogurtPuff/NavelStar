@@ -679,3 +679,45 @@ describe("world page: sorting the list", () => {
     expect(screen.getByRole("button", { name: "按登场时间" })).toBeInTheDocument();
   });
 });
+
+/**
+ * 三角是树的惯例（收起 ▸ 朝右、展开 ▾ 朝下），chevron 是横栏的惯例（收起朝下、
+ * 展开朝上）。版本对照是一条横栏，和「计划检查」同形状，所以换族之后展开态的
+ * 方向翻了过来——那是这次收口要的结果，不是回归。
+ */
+describe("版本对照横栏的箭头", () => {
+  const diffBar = () =>
+    screen.getByRole("button", { name: /对照上一版|这是它第一次被写下/ });
+
+  const chevronClass = () => {
+    const drawn = diffBar().querySelector("svg");
+    if (!drawn) throw new Error("版本对照横栏上没有画出 chevron");
+    return drawn.getAttribute("class") ?? "";
+  };
+
+  it("一打开就是展开的，这一轮只换符号没碰这个行为", () => {
+    openWorld();
+
+    // 对照的正文就在条下面摊着——默认展开是作者上一轮定的行为。
+    expect(diffBar().parentElement).toHaveTextContent("开始考虑是否越界。");
+    expect(chevronClass()).toContain("rotate-180");
+  });
+
+  it("收起时正文收走，箭头转回朝下", () => {
+    openWorld();
+
+    fireEvent.click(diffBar());
+
+    expect(diffBar().parentElement).not.toHaveTextContent("开始考虑是否越界。");
+    expect(chevronClass()).not.toContain("rotate-180");
+  });
+
+  it("箭头是画出来的，不是打出来的", () => {
+    openWorld();
+
+    const bar = diffBar();
+    expect(bar.textContent).not.toMatch(/[▸▾⌄⌵⌃]/);
+    // 「不含那个字符」光靠把箭头删掉也能满足，所以还要它真在那儿。
+    expect(bar.querySelector("svg")).not.toBeNull();
+  });
+});

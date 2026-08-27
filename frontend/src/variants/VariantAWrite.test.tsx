@@ -816,3 +816,39 @@ describe("上下文清单 · 版本标签", () => {
     ).toBeInTheDocument();
   });
 });
+
+/**
+ * 创作页剩下的两处箭头：时间徽章（有开合，弹层锚在它上面）和弹层里那行
+ * 「改用别的时间点…」（下拉指示，常态朝下）。两处都改成画出来的 chevron——
+ * ⌄(U+2304) / ⌵(U+2335) 在技术符号区，各字体的字面大小与基线都不统一。
+ */
+describe("创作页箭头收口", () => {
+  it("时间徽章的箭头随开合翻面", () => {
+    openWrite();
+
+    const badge = screen.getByRole("button", { name: /^当前故事时间：/ });
+    const chevronClass = () => {
+      const drawn = badge.querySelector("svg");
+      if (!drawn) throw new Error("时间徽章上没有画出 chevron");
+      return drawn.getAttribute("class") ?? "";
+    };
+
+    expect(chevronClass()).not.toContain("rotate-180");
+    fireEvent.click(badge);
+    expect(chevronClass()).toContain("rotate-180");
+  });
+
+  it("两处都画出来，没有一处还是打出来的", () => {
+    openWrite();
+    const badge = openBadge();
+    const row = within(
+      screen.getByRole("dialog", { name: "选择当前故事时间" }),
+    ).getByRole("button", { name: /改用别的时间点/ });
+
+    expect(badge.textContent).not.toMatch(/[⌄⌵⌃▸▾]/);
+    expect(row.textContent).not.toMatch(/[⌄⌵⌃▸▾]/);
+    // 「不含那个字符」把箭头整个删掉也满足，所以还要它们真在那儿。
+    expect(badge.querySelector("svg")).not.toBeNull();
+    expect(row.querySelector("svg")).not.toBeNull();
+  });
+});
