@@ -8,6 +8,7 @@ import {
   derivedTextRefs,
   derivedTimeRange,
   nodeById,
+  nodeMention,
   nodeNumber,
   planNodeAtCaret,
   planNodeNumberLabel,
@@ -427,37 +428,49 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
   const [draftFrom, setDraftFrom] = useState<NarrativePoint | null>(null);
   const [draftTo, setDraftTo] = useState<NarrativePoint | null>(null);
   const [rangeMode, setRangeMode] = useState(false);
+  const [checksOpen, setChecksOpen] = useState(false);
   useEffect(() => {
     setDraftFrom(null);
     setDraftTo(null);
     setRangeMode(false);
     setRefEditorOpen(false);
+    // 展开是对这一个节点说的；换了节点还摊着，读到的就是另一份东西。
+    setChecksOpen(false);
   }, [node.id]);
   const refs = derivedTextRefs(currentWork, node.id);
   const resolvedTime = derivedTimeRange(currentWork, node.id);
-  // 越界提示要说出「谁越界、越了什么」，所以句子里填的是实际持有那处引用 /
-  // 那个时间的后代节点，哪怕它是孙节点——指向直接子节点，作者点进去会发现
-  // 那一层什么都没有，还得自己再往下找。节点自己各处对应正文之间的时间不一致
-  // 没有子节点可指，所以那种情况单说一句。
-  const hints = [
+  // 这几条叫「计划检查」，不叫「冲突」。它们不阻止任何操作，说的是计划树内部
+  // 对不齐；而「冲突」这个词在本项目已经被 StoryTimeConflict 占住了——同一处
+  // 正文被两个计划节点指到不同时间点，那件事会挡住「此刻是哪一刻」的推导。
+  // 两个概念共用一个词，作者会以为保存出了问题。所以这一片的命名一律用 check。
+  //
+  // 每条都要说出「谁越界、越了什么」，所以句子里填的是实际持有那处引用 / 那个
+  // 时间的后代节点，哪怕它是孙节点——指向直接子节点，作者点进去会发现那一层
+  // 什么都没有，还得自己再往下找。节点自己各处对应正文之间的时间不一致没有
+  // 子节点可指，所以那种情况单说一句。
+  //
+  // 句子里点名一律走 nodeMention：编号在外、名字加「」。「」本身就是边界，
+  // 所以原先靠空格把名字和后面的动词隔开的地方，空格一并去掉。折叠条已经说明
+  // 了这些是什么，所以每条不再重复「提示：」。
+  const planChecks = [
     ...subtreeOutsideOwn(currentWork, node.id).map(
       (entry) =>
-        `提示：子节点 ${entry.node.title} 范围包含正文 ${entry.spans.map((span) => spanLabel(currentWork, span)).join("、")}，超出当前节点范围`,
+        `子节点 ${nodeMention(currentWork, entry.node.id)}范围包含正文${entry.spans.map((span) => `「${spanLabel(currentWork, span)}」`).join("、")}，超出当前节点范围`,
     ),
     // 两边都点出来：只说落在哪里，作者不知道该改的是节点自己的对应时间，
     // 还是那一处 / 那个子节点。节点的对应时间是一个点，不是范围，所以说的是
     // 「不等于」，不是「超出」。
     ...subtreeTimeOutsideOwn(currentWork, node.id).map((entry) =>
       entry.kind === "self"
-        ? `提示：本节点对应时间是「${timeTitle(currentWork, node.timePointId)}」，但第 ${entry.place} 处对应正文落在「${timeTitle(currentWork, entry.timePointId)}」`
-        : `提示：本节点对应时间是「${timeTitle(currentWork, node.timePointId)}」，但子节点「${entry.node.title}」落在「${timeTitle(currentWork, entry.timePointId)}」`,
+        ? `本节点对应时间是「${timeTitle(currentWork, node.timePointId)}」，但第 ${entry.place} 处对应正文落在「${timeTitle(currentWork, entry.timePointId)}」`
+        : `本节点对应时间是「${timeTitle(currentWork, node.timePointId)}」，但子节点 ${nodeMention(currentWork, entry.node.id)}落在「${timeTitle(currentWork, entry.timePointId)}」`,
     ),
     // 另一条判定，和上面那条并存：上面问「子树的跨度对不上我声明的那一点」，
     // 这条问「我指到的某一刻还没有子节点接手」。实现里那个函数叫 uncovered，
     // 但「未覆盖」是实现者的词——对作者说的是「还没有子节点接手这一刻」。
     ...timeUncoveredByChildren(currentWork, node.id).map(
       (entry) =>
-        `提示：本节点第 ${entry.place} 处对应正文落在「${timeTitle(currentWork, entry.timePointId)}」，还没有子节点接手这一刻`,
+        `本节点第 ${entry.place} 处对应正文落在「${timeTitle(currentWork, entry.timePointId)}」，还没有子节点接手这一刻`,
     ),
   ];
   const selectedPoint = node.timePointId ? timeNodeById(currentWork, node.timePointId) : null;
@@ -487,6 +500,24 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
       <textarea aria-label="节点正文" value={node.body} onChange={(event) => session.updateNode(node.id, { body: event.target.value })} className="mt-4 h-28 w-full resize-none rounded-lg border border-[#e4ddd5] bg-[#faf8f4] p-3 text-[14px] leading-5 text-[#5f554c] outline-none focus:border-[#c69745]" placeholder="补充这个节点要表达的安排……" />
       <Rule className="my-5 text-[#d8cfc4]" />
       <div className="space-y-4 text-[13px]">
+        {/* 0 条就整条不渲染：一个写着「计划检查 · 0」的空壳，是让作者每次都
+            确认一遍没事，那不是提示，那是噪音。折起来和摊开是同一样东西的两个
+            状态，所以共用提示卡那套琥珀色。 */}
+        {planChecks.length > 0 && (
+          <div className="rounded-xl border border-[#ecd8bd] bg-[#fff8e8]">
+            <button
+              type="button"
+              aria-expanded={checksOpen}
+              onClick={() => setChecksOpen((open) => !open)}
+              className="flex w-full items-center justify-between px-3 py-2 text-left text-[12px] text-[#8b6c42]"
+            >
+              <span>计划检查 · {planChecks.length}</span>
+              {/* 「可以展开」不另写字：箭头加 aria-expanded 已经说完了。 */}
+              <span aria-hidden="true" className="text-[#aa9a89]">{checksOpen ? "⌃" : "⌄"}</span>
+            </button>
+            {checksOpen && <div className="space-y-2 px-3 pb-3">{planChecks.map((check, index) => <p key={`${index}-${check}`} data-testid="plan-check" className="text-[12px] leading-4 text-[#8b6c42]">{check}</p>)}</div>}
+          </div>
+        )}
         <div><div className="mb-1 text-[#a0958a]">所属线</div><div className="font-medium text-[#504840]">{currentWork.lines.find((line) => line.id === node.lineId)?.title}</div></div>
         <div><div className="mb-1 text-[#a0958a]">{node.textRefs.length >= 2 ? "默认对应时间" : "对应时间"}</div><button type="button" aria-label="对应时间" onClick={() => pickTime("选择对应时间", node.timePointId, (id) => session.updateNode(node.id, { timePointId: id }))} className="flex w-full items-center gap-2 rounded-lg border border-[#e4ddd5] bg-white px-2.5 py-2 text-left text-[13px] text-[#504840] transition hover:border-[#c69745]"><span className="min-w-0 flex-1 truncate">{node.timePointId ? timeTitle(currentWork, node.timePointId) : "未指定 · 初始"}</span><span className="shrink-0 text-[#a79b8d]">⌵</span></button>{!node.timePointId && resolvedTime?.derived && <div className="mt-1 text-[12px] text-[#a0958a]">拆解时间范围：{outlineTimeLabel(currentWork, node)}</div>}</div>
         <div>
@@ -565,7 +596,6 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
           )}
         </div>
       </div>
-      {hints.map((hint, index) => <div key={`${index}-${hint}`} className={`${index === 0 ? "mt-4" : "mt-2"} rounded-xl border border-[#ecd8bd] bg-[#fff8e8] p-3 text-[12px] leading-4 text-[#8b6c42]`}>{hint}</div>)}
       {selectedPoint && <div className="mt-5 rounded-xl bg-[#f6f0e4] p-3"><div className="flex items-center gap-2 text-[13px] font-medium text-[#76552a]"><Glyph name="clock" />{selectedPoint.title}</div><p className="mt-1 text-[12px] leading-4 text-[#8d7962]">{selectedPoint.description}</p></div>}
     </aside>
   );

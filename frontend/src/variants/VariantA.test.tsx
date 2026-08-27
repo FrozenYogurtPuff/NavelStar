@@ -28,6 +28,14 @@ function selectNode(title: string) {
   );
 }
 
+/** 「计划检查」默认折叠，所以要读里面写了什么，先得把它摊开。 */
+function expandPlanChecks() {
+  fireEvent.click(screen.getByRole("button", { name: /^计划检查 · \d+$/ }));
+}
+
+const planCheckTexts = () =>
+  screen.queryAllByTestId("plan-check").map((item) => item.textContent);
+
 function openPlan() {
   render(
     <SessionProvider work={work}>
@@ -234,10 +242,11 @@ describe("outline drilldown editing", () => {
     openPlan();
     // 节点详情讲的是选中的那个节点；它不再由写死的 id 决定，所以说明白选哪个。
     selectNode("青绫私信");
+    expandPlanChecks();
 
     expect(
       screen.getByText(
-        "提示：子节点 南市放火 范围包含正文 第四章 南市，超出当前节点范围",
+        "子节点 2.1「南市放火」范围包含正文「第四章 南市」，超出当前节点范围",
       ),
     ).toBeInTheDocument();
   });
@@ -246,10 +255,11 @@ describe("outline drilldown editing", () => {
     openPlan();
     // 节点详情讲的是选中的那个节点；它不再由写死的 id 决定，所以说明白选哪个。
     selectNode("青绫私信");
+    expandPlanChecks();
 
     expect(
       screen.getByText(
-        "提示：本节点对应时间是「青绫抵司」，但子节点「南市放火」落在「南市火后」",
+        "本节点对应时间是「青绫抵司」，但子节点 2.1「南市放火」落在「南市火后」",
       ),
     ).toBeInTheDocument();
   });
@@ -261,15 +271,16 @@ describe("outline drilldown editing", () => {
     fireEvent.click(
       screen.getAllByRole("button", { name: /2\s*核心诡计/ })[0],
     );
+    expandPlanChecks();
 
     expect(
       screen.getByText(
-        "提示：本节点对应时间是「结案前夜」，但第 1 处对应正文落在「入司夜」",
+        "本节点对应时间是「结案前夜」，但第 1 处对应正文落在「入司夜」",
       ),
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "提示：本节点对应时间是「结案前夜」，但第 4 处对应正文落在「南市火后」",
+        "本节点对应时间是「结案前夜」，但第 4 处对应正文落在「南市火后」",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/子节点/)).toBeNull();
@@ -280,10 +291,11 @@ describe("outline drilldown editing", () => {
   it("names the place and the moment no child has taken over yet", () => {
     openPlan();
     selectNode("青绫私信");
+    expandPlanChecks();
 
     expect(
       screen.getByText(
-        "提示：本节点第 1 处对应正文落在「青绫抵司」，还没有子节点接手这一刻",
+        "本节点第 1 处对应正文落在「青绫抵司」，还没有子节点接手这一刻",
       ),
     ).toBeInTheDocument();
   });
@@ -295,13 +307,69 @@ describe("outline drilldown editing", () => {
     fireEvent.click(
       screen.getAllByRole("button", { name: /2\s*核心诡计/ })[0],
     );
+    expandPlanChecks();
 
     expect(
       screen.getByText(
-        "提示：本节点对应时间是「结案前夜」，但第 4 处对应正文落在「南市火后」",
+        "本节点对应时间是「结案前夜」，但第 4 处对应正文落在「南市火后」",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/还没有子节点接手这一刻/)).toBeNull();
+  });
+
+  // 这两条各守一件事，所以分开写：把编号删掉只有前一条会红，把「」删掉只有
+  // 后一条会红。合成一句「整句相等」的话，两种改法红在同一处，就分不出到底
+  // 守住的是哪一件。
+  it("carries the number the tree shows", () => {
+    openPlan();
+    selectNode("青绫私信");
+    expandPlanChecks();
+
+    expect(planCheckTexts()[0]).toMatch(/^子节点 2\.1/);
+  });
+
+  it("brackets the title so it does not run into the verb after it", () => {
+    openPlan();
+    selectNode("青绫私信");
+    expandPlanChecks();
+
+    expect(planCheckTexts()[0]).toContain("「南市放火」范围包含");
+  });
+
+  it("keeps the checks folded away until the author asks for them", () => {
+    openPlan();
+    selectNode("青绫私信");
+
+    // 数字要断到具体的 3：断「有个数字」的话，数错了也照样绿。
+    const bar = screen.getByRole("button", { name: "计划检查 · 3" });
+    expect(bar).toHaveAttribute("aria-expanded", "false");
+    expect(planCheckTexts()).toEqual([]);
+
+    fireEvent.click(bar);
+    expect(bar).toHaveAttribute("aria-expanded", "true");
+    expect(planCheckTexts()).toHaveLength(3);
+  });
+
+  // 一个写着「计划检查 · 0」的空壳，是让作者每次都确认一遍没事。
+  it("renders no bar at all on a node with nothing to say", () => {
+    openPlan();
+    selectNode("当众揭穿");
+
+    expect(screen.queryByRole("button", { name: /计划检查/ })).toBeNull();
+  });
+
+  it("folds back up when the author moves to another node", () => {
+    openPlan();
+    selectNode("青绫私信");
+    expandPlanChecks();
+    expect(planCheckTexts()).not.toEqual([]);
+
+    selectNode("沈砚入巡夜司");
+
+    expect(
+      screen.getByRole("button", { name: /^计划检查 · \d+$/ }),
+    ).toHaveAttribute("aria-expanded", "false");
+    expect(planCheckTexts()).toEqual([]);
   });
 
   it("shows the derived breakdown time when the node has no own time", () => {
