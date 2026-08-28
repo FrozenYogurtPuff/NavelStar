@@ -272,9 +272,47 @@ const idsOf = (session: () => Session, lineId: string, parentId: string | null) 
 const of = (calls: Call[], method: string) =>
   calls.filter((call) => call.method === method);
 
-/** 只泵微任务，一格时间都不推进——分得出「立刻发的」和「防抖到点发的」。 */
+/**
+ * 只泵微任务，**不推进计时器**——分得出「立刻发的」和「防抖到点发的」。
+ *
+ * 凭什么：`act(async () => {})` 只是把当前的微任务队列跑干净，它不碰
+ * `setTimeout`；这里用的是真计时器，八轮微任务加起来花掉的真实时间是个位数
+ * 毫秒，够不到 `WRITE_DELAY` 的 300ms。所以「`settle()` 之后还没发出去」说的是
+ * 「它确实还压在防抖里」，不是「它已经被这个辅助函数顺手发掉了」。
+ *
+ * 这个前提本身也被守着，见「`settle()` 只泵微任务」那一条——评审点名说这是
+ * 全文件里唯一一个「自己没被反向验证过」的辅助（`review-w3-plan-tree.md`
+ * 「未覆盖」第 1 条）。它要是哪天真推进了计时器，那一条会红。
+ */
 const settle = async () => {
   for (let round = 0; round < 8; round += 1) await act(async () => {});
+};
+
+/** 一个可以中途翻脸的假包：`refuse()` 之后每一次写入都失败。 */
+function flakyPackage(): { calls: Call[]; refuse: () => void } {
+  let refusing = false;
+  const calls = stubPackage({ fail: () => (refusing ? refused("nope") : null) });
+  return {
+    calls,
+    refuse: () => {
+      refusing = true;
+    },
+  };
+}
+
+/**
+ * 一次与被测那一片**毫不相干**的写入，注定失败——用来触发别人的回滚。
+ *
+ * 挑的是 l2 根层的新建：它和 l1 的兄弟顺序、和 n8 的对应正文都没有关系，所以
+ * 「前一次的成果还在不在」问的确实是已确认值，不是这一次写入自己的副作用。
+ */
+const failElsewhere = async (session: () => Session, calls: Call[]) => {
+  const before = calls.length;
+  act(() => {
+    session().insertPlanNode("l2", null, 2);
+  });
+  await waitFor(() => expect(calls.length).toBeGreaterThan(before));
+  await waitFor(() => expect(session().writeError).not.toBeNull());
 };
 
 afterEach(() => {
@@ -618,38 +656,6 @@ describe("计划树 · 失败之后屏幕不许撒谎", () => {
     expect(session().saveStatus).toBe("error");
   });
 
-  it("回滚放回的是**已确认值**，不是载入时那棵树", async () => {
-    /**
-     * 波 1 挖出来的那个真回归（`coordinator-decisions.md` #16/#17）换成计划树的
-     * 说法：一个槽的已确认值靠它自己的写入推进，推进不了的话，一次失败会把作者
-     * 这一整场会话的改动整片打回载入态——而且**每一条只看单次写入的测试都是绿的**。
-     *
-     * 所以这里先让一次写入真的成功，再让下一次失败：先建的那个节点必须还在。
-     */
-    let refuse = false;
-    const calls = stubPackage({ fail: () => (refuse ? refused("nope") : null) });
-    const session = open();
-    let first = "";
-    act(() => {
-      first = session().insertPlanNode("l1", null, 3);
-    });
-    await waitFor(() => expect(of(calls, "POST")).toHaveLength(1));
-    await settle();
-    expect(session().writeError).toBeNull();
-
-    refuse = true;
-    let second = "";
-    act(() => {
-      second = session().insertPlanNode("l1", null, 4);
-    });
-    await waitFor(() => expect(of(calls, "POST")).toHaveLength(2));
-    await waitFor(() => expect(session().writeError).not.toBeNull());
-
-    expect(nodeOf(session, second)).toBeUndefined();
-    // 前一个是落了库的，回滚不该碰它。
-    expect(idsOf(session, "l1", null)).toEqual(["n1", "n3", "n6", first]);
-  });
-
   it("重排没存住，兄弟顺序整组回到原样", async () => {
     const calls = stubPackage({
       fail: (call) => (call.method === "PUT" ? refused("nope") : null),
@@ -699,5 +705,163 @@ describe("计划树 · 失败之后屏幕不许撒谎", () => {
     expect(nodeOf(session, "n6")?.textRefs).toEqual([]);
     expect(refId).not.toBe("");
     expect(session().writeError).toContain("对应正文「当众揭穿」");
+  });
+});
+
+/**
+ * 每一次成功都要把**已确认值**往前推一格。
+ *
+ * 这一组只问一件事，而这件事没有别的问法：`confirm` 推不动已确认值的伤害
+ * **从来不落在做这件事的那次写入上**——那一次是成功的，屏幕上一切正常——而落在
+ * **下一次毫不相干的失败**上：回滚把整片放回一个还停在上一步的已确认值，作者这
+ * 一场会话里已经落库的东西被一起抹掉。
+ *
+ * 所以每一条只看单次写入的测试都是绿的。评审实测过：七个 `confirm` 逐个换成
+ * `(held) => held`，707 条里**六个全绿**，只有新建那一条红（`review-w3-plan-tree.md`
+ * F1）。这正是 `can-this-check-fail.md` 第 4 例、也是本树 `coordinator-decisions.md`
+ * #16/#17 那个真回归的形状。
+ *
+ * 形状一律是：**先成功一次 → 让一次不相干的写入失败 → 断言前一次的成果还在。**
+ */
+describe("计划树 · 已确认值跟着每一次成功往前走", () => {
+  it("建过的节点，不因为下一次不相干的失败被抹掉", async () => {
+    const { calls, refuse } = flakyPackage();
+    const session = open();
+    let first = "";
+    act(() => {
+      first = session().insertPlanNode("l1", null, 3);
+    });
+    await waitFor(() => expect(of(calls, "POST")).toHaveLength(1));
+    await settle();
+    expect(session().writeError).toBeNull();
+
+    refuse();
+    await failElsewhere(session, calls);
+
+    expect(idsOf(session, "l1", null)).toEqual(["n1", "n3", "n6", first]);
+  });
+
+  it("重排过的兄弟顺序，不因为下一次不相干的失败被打回去", async () => {
+    const { calls, refuse } = flakyPackage();
+    const session = open();
+    act(() => session().reorderPlanNode("n6", 0));
+    await waitFor(() => expect(of(calls, "PUT")).toHaveLength(1));
+    await settle();
+    expect(session().writeError).toBeNull();
+
+    refuse();
+    await failElsewhere(session, calls);
+
+    expect(idsOf(session, "l1", null)).toEqual(["n6", "n1", "n3"]);
+  });
+
+  it("删掉的子树，不因为下一次不相干的失败活回来", async () => {
+    const { calls, refuse } = flakyPackage();
+    const session = open();
+    act(() => session().deletePlanNode("n3"));
+    await waitFor(() => expect(of(calls, "DELETE")).toHaveLength(1));
+    await settle();
+    expect(session().writeError).toBeNull();
+
+    refuse();
+    await failElsewhere(session, calls);
+
+    expect(nodeOf(session, "n3")).toBeUndefined();
+    expect(nodeOf(session, "n4")).toBeUndefined();
+    expect(idsOf(session, "l1", null)).toEqual(["n1", "n6"]);
+  });
+
+  it("改过的标题，不因为下一次不相干的失败退回旧名字", async () => {
+    const { calls, refuse } = flakyPackage();
+    const session = open();
+    act(() => session().updateNode("n3", { title: "青绫私信 · 改过" }));
+    await waitFor(() => expect(of(calls, "PATCH")).toHaveLength(1));
+    await settle();
+    expect(session().writeError).toBeNull();
+
+    refuse();
+    await failElsewhere(session, calls);
+
+    expect(nodeOf(session, "n3")?.title).toBe("青绫私信 · 改过");
+  });
+
+  it("新加的那一处对应正文，不因为下一次不相干的失败消失", async () => {
+    const { calls, refuse } = flakyPackage();
+    const session = open();
+    let refId = "";
+    act(() => {
+      refId = session().addTextRef("n6", {
+        from: { chapterId: "c1", beatId: null },
+        to: { chapterId: "c1", beatId: null },
+      });
+    });
+    await waitFor(() => expect(of(calls, "POST")).toHaveLength(1));
+    await settle();
+    expect(session().writeError).toBeNull();
+
+    refuse();
+    await failElsewhere(session, calls);
+
+    expect(nodeOf(session, "n6")?.textRefs.map((ref) => ref.id)).toEqual([refId]);
+  });
+
+  it("改过的那一处对应时间，不因为下一次不相干的失败退回去", async () => {
+    const { calls, refuse } = flakyPackage();
+    const session = open();
+    act(() => session().updateTextRef("n8", "ref-n8-2", { timePointId: "t3" }));
+    await waitFor(() => expect(of(calls, "PATCH")).toHaveLength(1));
+    await settle();
+    expect(session().writeError).toBeNull();
+
+    refuse();
+    await failElsewhere(session, calls);
+
+    expect(
+      nodeOf(session, "n8")?.textRefs.find((ref) => ref.id === "ref-n8-2")
+        ?.timePointId,
+    ).toBe("t3");
+  });
+
+  it("删掉的那一处对应正文，不因为下一次不相干的失败活回来", async () => {
+    const { calls, refuse } = flakyPackage();
+    const session = open();
+    act(() => session().removeTextRef("n8", "ref-n8-2"));
+    await waitFor(() => expect(of(calls, "DELETE")).toHaveLength(1));
+    await settle();
+    expect(session().writeError).toBeNull();
+
+    refuse();
+    await failElsewhere(session, calls);
+
+    expect(nodeOf(session, "n8")?.textRefs.map((ref) => ref.id)).toEqual([
+      "ref-n8-1",
+      "ref-n8-3",
+      "ref-n8-4",
+      "ref-n8-5",
+    ]);
+  });
+});
+
+/**
+ * 守着这个文件自己的辅助函数。
+ *
+ * `settle()` 的用处全在「它不推进计时器」这一句上：那几条「一格时间都不推进」
+ * 的断言，前提都是它。这个前提要是哪天不成立了（换成假计时器再 `advanceTimers`、
+ * 或者循环里加了 `await new Promise(r => setTimeout(r, 400))`），那几条会从
+ * 「守着立刻发」悄悄退化成「守着最后总会发」——**照样全绿**。
+ */
+describe("plan.test.tsx 自己的辅助", () => {
+  it("settle() 只泵微任务：还压在防抖里的编辑不会因为它被发出去", async () => {
+    const calls = stubPackage();
+    const session = open();
+    act(() => session().updateNode("n3", { title: "还没停手" }));
+
+    await settle();
+    expect(calls).toHaveLength(0);
+
+    // 而且这一笔确实是活的——300ms 到了它自己会走，所以上面那句 0 说的是
+    // 「还压着」，不是「这条写入路径根本是死的」。
+    await waitFor(() => expect(of(calls, "PATCH")).toHaveLength(1));
+    expect(of(calls, "PATCH")[0].body).toEqual({ title: "还没停手" });
   });
 });

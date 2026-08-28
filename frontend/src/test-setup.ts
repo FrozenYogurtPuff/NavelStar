@@ -61,6 +61,24 @@ function deletionBody(url: string): { revision: number; deleted: string[] } | nu
    * 计划节点删的是**整棵子树，连同子树上每一处对应正文**（`backend/plan.py` 的
    * `delete_plan_node`）。只回它自己一条，对账就必然不一致——那批点击型测试会
    * 因为一件与它们无关的事被打回去。
+   *
+   * **边界：级联按种子算，看不见测试当场造出来的东西。** 下面从
+   * `sampleWork.nodes` 找子节点，对应正文也从种子取——一个测试里
+   * `insertPlanNode` 新建的节点、`addTextRef` 新加的那一处，这个桩都不知道。
+   * 所以**「先建一个节点（或加一处对应正文），再删掉它的祖先」这一类测试，在默认
+   * 桩下写不了**：`session.tsx` 那边把新造的 id 算进了自己清掉的那一份，桩不会
+   * 把它算进 `deleted`，删除当场判 cascade_mismatch，节点被回滚放回屏幕上——红的
+   * 原因和那条测试问的事情无关。
+   *
+   * 撞上时**不会静默**：横条把两边的 id 列表原样念出来（「服务端删掉的是 …，这边
+   * 清掉的是 …」），多出来的那个 ULID 就是当场造的那个。要写这类测试就自己
+   * `vi.stubGlobal("fetch", …)`——`plan.test.tsx` 的 `stubPackage` 就是记状态的
+   * 那个版本，照它抄。
+   *
+   * 同样的边界在上面 concepts / relations 那两条分支上一直都在（先建一条关系、再
+   * 删它的端点概念），**不是计划树引进来的**；只是计划树的删除现在真的会对账，
+   * 踩中的面积比以前大。让桩自己记状态也能解，评审与协调端都不主张为此扩大改动面
+   * （`review-w3-plan-tree.md` F2），所以这里选的是把边界写死。
    */
   const planNode = /\/plan-nodes\/([^/?]+)$/.exec(url);
   if (planNode !== null) {
