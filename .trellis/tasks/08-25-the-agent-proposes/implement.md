@@ -223,6 +223,13 @@ loop 那格第三轮，评审**主动撤回了自己上一轮报的一条**：�
 
 **二、`worker-start` 会自动注入一份 dispatch，它会被你后来单独下发的那份顶掉。**（**四个 worker 里撞了三个**，已升级为派工流程的一步：`terminal send` 送完前导，**紧接着再发一条**把正确的 `--task-id` / `--dispatch-id` 明写给它，不要等它撞了再补。被顶掉的那份 capability revoked，worker 拿它发心跳 / `worker_done` 会被拒，**而它自己不一定看得出来**——`ask` 用对了、`worker_done` 用错了的情况本轮出现过。） 被顶掉的那份 capability revoked，worker 拿它发心跳/`worker_done` 会被拒——**而它自己不一定看得出来**。派工后第一次收到它的消息时，核一眼 payload 里的 `dispatchId` 是不是你发的那个；不是就立刻把正确的一组发过去。
 
+**十四、`task-create --spec` 不要填「见 terminal」这种占位符。** 我为返修新建 dispatch 时这么干了，指望正文随后用 `terminal send` 补——**那条正文没送达，而我没核**。worker 拿到的是一份只写着「见 terminal」的 TASK 块，只能自己去 base 上倒推这一格要干什么。它倒推得很准，**但倒推出来的是另一件事**（它以为要接新字段，实际是修一条行为缺陷）。
+
+**规矩**：`--spec` 里放完整任务书。`terminal send` 只用来发**补充**，不用来发正文——
+正文靠一条可能静默失败的通道传递，等于把任务书押在「ok: true」上（见第 2A 节）。
+
+**worker 侧的对应做法**：TASK 块只有占位符时**直接问**，不要按倒推的干。这一格做对了。
+
 **十三、一个 orchestration task 在第一次 `worker_done` 之后就 settled，多轮评审要给它新的 dispatch。** loop 那格的评审第二轮报不出来：`inactive dispatch ctx_...: it or task ... is already settled`。它改用 `status` 把同一份内容发了过来（做得对，内容没丢），但**这不是可依赖的路径**。
 **做法**：每轮复审前，用 `orca orchestration task-create` + `dispatch --return-preamble` 给同一个评审 worktree **开一份新的 task/dispatch**，并把新的一组 id 明写给它（和第二条同一个动作）。评审 worktree 与终端保持存活，只换通道。
 
