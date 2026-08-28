@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+from pytest import mark
 
 from backend.app import create_app
 from backend.history import (
@@ -13,6 +14,7 @@ from backend.history import (
     create_version,
     ensure_session_snapshot,
     list_versions,
+    restore_impact,
     restore_version,
 )
 from backend.storage import connect, create_package
@@ -123,6 +125,59 @@ def test_history_restore_impact_reads_snapshot_identity(tmp_path: Path) -> None:
         "createdAt": version["createdAt"],
         "integrityOk": True,
     }
+
+
+@mark.parametrize("kind", ["garbage", "empty", "unreadable", "permission"])
+def test_restore_impact_reports_read_failures_without_raising(
+    tmp_path: Path, kind: str
+) -> None:
+    path = package(tmp_path)
+    version = create_version(path, label=kind)
+    snapshot = path / "history" / f"{version['id']}.sqlite3"
+    if kind == "garbage":
+        snapshot.write_bytes(b"not sqlite")
+    elif kind == "empty":
+        snapshot.write_bytes(b"")
+    else:
+        # Inject the snapshot-open failure directly; this is portable when the
+        # suite runs as root, where chmod(000) may still be readable.
+        real_connect = sqlite3.connect
+        with patch(
+            "backend.history.sqlite3.connect",
+            side_effect=[
+                real_connect(path / "history" / "index.sqlite3"),
+                OSError(kind),
+            ],
+        ):
+            impact = restore_impact(path, version["id"])
+        assert impact["integrityOk"] is False
+        return
+    impact = restore_impact(path, version["id"])
+    assert impact == {
+        "packageTitle": "",
+        "createdAt": version["createdAt"],
+        "integrityOk": False,
+    }
+
+
+def test_restore_impact_reports_directory_as_missing(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    version = create_version(path, label="目录")
+    snapshot = path / "history" / f"{version['id']}.sqlite3"
+    snapshot.unlink()
+    snapshot.mkdir()
+    response = TestClient(create_app(path)).get(f"/history/{version['id']}/restore-impact")
+    assert response.status_code == 404
+    assert response.json()["error"] == "not_found"
+
+
+def test_restore_impact_reports_missing_snapshot_as_not_found(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    version = create_version(path, label="缺失")
+    (path / "history" / f"{version['id']}.sqlite3").unlink()
+    response = TestClient(create_app(path)).get(f"/history/{version['id']}/restore-impact")
+    assert response.status_code == 404
+    assert response.json()["error"] == "not_found"
 
 
 def test_restore_snapshot_validation_happens_before_replacement(tmp_path: Path) -> None:

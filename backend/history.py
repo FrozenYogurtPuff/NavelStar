@@ -197,6 +197,9 @@ def list_versions(package: str | Path) -> list[dict[str, str]]:
 
 def restore_impact(package: str | Path, version_id: str) -> dict[str, Any]:
     """Inspect the actual snapshot for the restore confirmation dialog."""
+    # The preview is intentionally not a reservation: external file changes
+    # are out of scope for the single-user app, and retention may still remove
+    # the version before restore, which then correctly returns 404.
     conn = _index(package)
     try:
         row = conn.execute(
@@ -207,12 +210,17 @@ def restore_impact(package: str | Path, version_id: str) -> dict[str, Any]:
     if row is None:
         raise NotFoundError(f"history version does not exist: {version_id}")
     snapshot = _history_dir(package) / f"{version_id}.sqlite3"
+    if not snapshot.is_file():
+        raise NotFoundError(f"history snapshot is missing: {version_id}")
     try:
         with sqlite3.connect(snapshot) as check:
             integrity = check.execute("PRAGMA integrity_check").fetchone() == ("ok",)
             title_row = check.execute("SELECT title FROM work WHERE id=1").fetchone()
             package_title = str(title_row[0]) if title_row else ""
     except (sqlite3.DatabaseError, OSError):
+        # The impact endpoint is a best-effort confirmation preview; malformed
+        # snapshot contents are reported as integrityOk=false. A missing file
+        # remains a clean 404 above, matching restore_version without creating it.
         integrity = False
         package_title = ""
     return {
