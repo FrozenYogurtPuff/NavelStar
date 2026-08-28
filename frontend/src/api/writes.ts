@@ -105,9 +105,17 @@ type Body<O extends keyof operations> = operations[O] extends {
  * title is not. So `null` survives here only where the domain keeps it, and
  * `patchBeat(id, {title: null})` — which would otherwise typecheck and then
  * store a null title — does not compile.
+ *
+ * Note the mapping carries **no `?` of its own**: it is homomorphic, so each
+ * key keeps whatever the generated body said about it. Writing `?` here would
+ * make every field optional no matter what the wire requires — the client would
+ * then be free to omit a field the server has started demanding, and the
+ * mismatch would surface as a 422 at runtime instead of a red typecheck.
+ * `contract.ts` asserts separately that a patch body has no required key at
+ * all; that assertion is only meaningful because this one preserves them.
  */
 type Patch<O extends keyof operations, Domain> = {
-  [K in keyof Body<O>]?: K extends keyof Domain
+  [K in keyof Body<O>]: K extends keyof Domain
     ? Exclude<Body<O>[K], null> | Extract<Domain[K], null>
     : never;
 };
