@@ -260,7 +260,13 @@ orca orchestration check --run <你的 Run> --wait \
 
 处理整批 → `--ack <deliveryId>` → 再 `--wait`。
 
-- **超时是检查点，不是出事。** 继续等
+- **超时是检查点，不是出事。** 但**超时之后先扫一遍分支再决定继续等还是去收**：
+
+  ```bash
+  git rev-list --count <你的特性分支>..<每条 worker 分支>
+  ```
+
+  **worker 报不出来时，沉默和「还在干活」长得一模一样**（`orchestration send` 会因为引号、命令名、参数写错而失败，而失败长得像没消息）。只阻塞在 `check --wait` 上的话，一条早就交付的线会一直挂着。这是不变量六在你这一层的做法
 - **worker 阻塞在 `ask` 上时是纯死时间**，它不会自己超时继续。你必须在场
 - 每收一批之后顺手 `run-current` 自检，确认你的 Run 绑定没被顶掉
 
