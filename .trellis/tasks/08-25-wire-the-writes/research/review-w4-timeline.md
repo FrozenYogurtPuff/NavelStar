@@ -81,3 +81,63 @@
 ## 交付状态
 
 报告为本轮唯一保留的工作产物；实现与测试未修改。
+## 第八条补验
+
+四件变异均确认打入 `frontend/src/api/writeQueue.ts` 的 `resetConfirmed`，并分别运行 `cd frontend && npm test -- --run src/api/writeQueue.test.ts`；四次均 RC=1，且失败均落在对应的专项测试。变异后每次都从 `/tmp/writeQueue.ts.review8` 还原，未留下实现改动。
+
+### 1. 去掉 `epoch += 1`
+
+回退行：`epoch += 1;`。
+
+观察：`写入链 · 包被整个换掉 > epoch +1：还原之后才回来的那一笔不再推进已确认值` 失败：
+
+`AssertionError: expected [ [ '还原后', '还原前的成果' ] ] to deeply equal [ [ '还原后' ] ]`
+
+结论：确认。旧包在途请求会错误推进新包的已确认值，测试有效变红。
+
+### 2. 去掉 `pending.clear()` 与 `stopTimer()`
+
+回退行：连续去掉 `pending.clear();` 与 `stopTimer();`。
+
+观察：`写入链 · 包被整个换掉 > 清合并器：还原前压在防抖里的补丁不会再发出去` 失败：
+
+`AssertionError: expected [ '还原前的字' ] to deeply equal []`
+
+结论：确认。旧包防抖补丁在 reset 后仍被发送，测试有效变红。
+
+### 3. 去掉 `for (const slot of slots) slot.keepFailed = false`
+
+回退行：`for (const slot of slots) slot.keepFailed = false;`。
+
+观察：`写入链 · 包被整个换掉 > 清 keepFailed：还原前那次 keep 失败不再让这一槽躲开回滚` 失败：
+
+`AssertionError: expected [] to deeply equal [ [ '还原后' ] ]`
+
+结论：确认。旧世界的 keep 失败状态未清除，相关槽错误地躲过回滚；测试有效变红。
+
+### 4. 去掉失败痕迹三行
+
+回退行：
+
+- `failed = false;`
+- `handlersRef.current.onFailure(null);`
+- `status("idle");`
+
+观察：`写入链 · 包被整个换掉 > 收起失败的痕迹：还原之后不再挂着一句讲旧包的话` 失败：
+
+`AssertionError: expected '时间轴「腊月初七」没能从包里删掉，刚才的改动已经还原。原因：连不上本机服务…' to be null`
+
+结论：确认。旧横条/失败状态仍可见，测试有效变红。
+
+### “不调 resetConfirmed”端到端修法复核
+
+另存 `/tmp/session.tsx.review8` 后，将 `reloadWork` 中唯一的 `queue.resetConfirmed();` 替换为注释，运行 `cd frontend && npm test -- --run src/timeline.test.tsx`，RC=1；专项端到端测试实际变红：
+
+1. `回滚放回来的是还原后的那一份，还原前压在防抖里的字也不会再发出去`：`expected ... to have a length of 1 but got 2`，说明还原前压在防抖中的写确实会被错误发送。
+2. `还原把还原前那次失败的痕迹一并收起来`：失败信息仍为旧包的时间轴错误，而不是 `null`。
+
+这确认实现方报告中所述修法成立：测试不再处于“合并器为空、失败痕迹不存在”的恒真/无效状态，而是同时保留待发旧包补丁与旧失败痕迹，移除 reset 后能够稳定暴露问题。该变异随后已还原。
+
+### 第 8 条结论
+
+**第 8 条确认。** 四件各自缺失都会由对应测试变红，未发现该条的 finding。
