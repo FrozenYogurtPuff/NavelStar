@@ -45,6 +45,11 @@ import {
   timeTitle,
   versionAt,
 } from "./model";
+import type { Projection } from "./model";
+// 合同正文，不是 fixture：仓库根的 contracts/ 下那一份，后端读的是同一个文件。
+// `?raw` 而非 JSON import —— tsconfig 没开 resolveJsonModule，而 vite/client
+// 已经把 `*?raw` 声明成 string，不必为了读一份用例表去动编译配置。
+import goldenRaw from "../../contracts/projection-golden.json?raw";
 import type {
   Beat,
   Chapter,
@@ -744,48 +749,115 @@ describe("planNodesForChapter", () => {
 
 // --- tensed projection ------------------------------------------------------
 
-describe("project", () => {
-  it("reports a card as not yet present before its existsFrom", () => {
-    const card = tensed({ existsFrom: "t3" });
-    expect(project(work, card, "t1")).toEqual({ state: "not-yet" });
+// --- the shared projection contract -----------------------------------------
+
+// `contracts/projection-golden.json` 是投影语义的黄金用例表。后端
+// `backend/tests/test_projection.py` 逐条读同一份文件——两侧共用一份用例、各跑
+// 一遍，是「投影语义以 model.ts 为准、后端照抄」这句话唯一挡得住分叉的地方。
+// 只有一个读者的合同挡不住任何东西。
+//
+// 用例表自带 `timeNodes` 与 `cards`，是自包含的，不跑在 fixture 的世界里：
+// fixture 的时间线里没有 t7，而 t7 正是「树序先于 id 序」那条用例的全部内容。
+// 拿 fixture 去跑它，跑的就是另一条时间线。
+
+type GoldenExpected =
+  | { state: "not-yet" | "ended" }
+  | { state: "active"; text: string; as_of: string | null };
+
+type GoldenContract = {
+  /** 合同只钉住排序需要的字段；title / description 与投影无关。 */
+  timeNodes: (Pick<TimeNode, "id" | "parentId" | "position" | "kind"> &
+    Partial<Pick<TimeNode, "title" | "description">>)[];
+  cards: Record<string, Tensed>;
+  cases: {
+    name: string;
+    card: string;
+    time: string | null;
+    expected: GoldenExpected;
+  }[];
+  version_cases: {
+    name: string;
+    card: string;
+    time: string | null;
+    expected: { text: string; as_of: string | null };
+  }[];
+};
+
+const golden = JSON.parse(goldenRaw) as GoldenContract;
+
+/** 用例表描述的那条时间线，其余一律为空——投影只读 timeNodes。 */
+const goldenWork: Work = {
+  title: "projection-golden",
+  packageName: "projection-golden",
+  revision: 0,
+  volumes: [],
+  chapters: [],
+  timeNodes: golden.timeNodes.map((node) => ({
+    title: node.id,
+    description: "",
+    ...node,
+  })),
+  lines: [],
+  nodes: [],
+  concepts: [],
+  relations: [],
+  materials: [],
+  revisions: [],
+  context: [],
+  candidates: [],
+  analysis: [],
+  thread: [],
+};
+
+/** 合同写 `as_of`（后端的词），TS 读 `asOf`。整份合同只有这一个词要翻译。 */
+function asProjection(expected: GoldenExpected): Projection {
+  return expected.state === "active"
+    ? { state: "active", text: expected.text, asOf: expected.as_of }
+    : { state: expected.state };
+}
+
+describe("projection golden contract", () => {
+  it("carries cases for both projection shapes", () => {
+    // 用例表清空之后，下面两组 it.each 会一起消失，而「一条测试都没有」和
+    // 「测试全过」在报告里长得一模一样——这一条就是那个区别。
+    // 下界钉在实际条数上，所以删掉一条也红，不是只有清空才红。
+    expect(golden.cases.length).toBeGreaterThan(0);
+    expect(golden.version_cases.length).toBeGreaterThan(0);
+    expect(golden.cases.length).toBeGreaterThanOrEqual(20);
+    expect(golden.version_cases.length).toBeGreaterThanOrEqual(2);
   });
 
+  it("names only cards the contract defines", () => {
+    // 用例点名一张不存在的卡时，失败信息该说「卡没了」，而不是让 project()
+    // 拿着 undefined 去抛一句读不懂的话。
+    const defined = Object.keys(golden.cards);
+    [...golden.cases, ...golden.version_cases].forEach((entry) => {
+      expect(defined, entry.name).toContain(entry.card);
+    });
+  });
+
+  it.each(golden.cases)("project · $name", (entry) => {
+    expect(project(goldenWork, golden.cards[entry.card], entry.time)).toEqual(
+      asProjection(entry.expected),
+    );
+  });
+
+  it.each(golden.version_cases)("versionAt · $name", (entry) => {
+    expect(versionAt(goldenWork, golden.cards[entry.card], entry.time)).toEqual({
+      text: entry.expected.text,
+      asOf: entry.expected.as_of,
+    });
+  });
+});
+
+// 逐条投影语义已经在上面的黄金合同里跑过了。留在这里的只有合同够不到的两条：
+// 一条钉的是「初始早于最早的那个时间点」——合同里的 range_from 从 t3 起，
+// 不是最早的点，把 null 当成 rank 0 的实现照样能过；另一条走的是 fixture 里
+// 真正的 Relation 对象，合同的 relation 卡没有 not-yet 那一半。
+describe("project", () => {
   it("treats 初始 as earlier than every named time point", () => {
     const card = tensed({ existsFrom: "t0" });
     expect(project(work, card, null)).toEqual({ state: "not-yet" });
-  });
-
-  it("becomes active exactly at existsFrom", () => {
-    const card = tensed({ existsFrom: "t3" });
-    expect(project(work, card, "t3")).toMatchObject({ state: "active" });
-  });
-
-  it("reports a card as ended after its existsUntil", () => {
-    const card = tensed({ existsUntil: "t2" });
-    expect(project(work, card, "t2")).toMatchObject({ state: "active" });
-    expect(project(work, card, "t3")).toEqual({ state: "ended" });
-  });
-
-  it("carries the most recent earlier snapshot forward", () => {
-    const card = tensed({ snapshots: { t1: "早", t4: "晚" } });
-    expect(project(work, card, "t3")).toMatchObject({ text: "早", asOf: "t1" });
-    expect(project(work, card, "t5")).toMatchObject({ text: "晚", asOf: "t4" });
-  });
-
-  it("falls back to the 初始 description before the first snapshot", () => {
-    const card = tensed({ snapshots: { t4: "晚" } });
-    expect(project(work, card, "t1")).toMatchObject({
-      text: "初始描述",
-      asOf: null,
-    });
-  });
-
-  it("ignores snapshots pinned to a time point that no longer exists", () => {
-    const card = tensed({ snapshots: { "t-gone": "孤儿" } });
-    expect(project(work, card, "t5")).toMatchObject({
-      text: "初始描述",
-      asOf: null,
-    });
   });
 
   it("works the same for a relation as for a concept", () => {
@@ -1525,36 +1597,9 @@ describe("narrowing the existence range", () => {
     });
   });
 
-  it("keeps the version written at 登场那一刻 and at 退场那一刻", () => {
-    // 闭区间：端点本身在内，端点上写的那一版仍然有效。
-    expect(project(work, narrow, "t1")).toMatchObject({ asOf: "t1" });
-    expect(project(work, narrow, "t2")).toMatchObject({ asOf: "t2" });
-  });
-
-  it("falls back to 初始描述 when every version has been silenced", () => {
-    // 区间收成 [t1, t2]，而唯一一份版本在 t0：t1 读到的是初始描述，不是 bug。
-    const card = tensed({
-      description: "初始描述",
-      snapshots: { t0: "只此一版" },
-      existsFrom: "t1",
-      existsUntil: "t2",
-    });
-    expect(project(work, card, "t1")).toEqual({
-      state: "active",
-      text: "初始描述",
-      asOf: null,
-    });
-  });
-
-  it("leaves 初始描述 itself alone — it is bound to no moment", () => {
-    // 初始不绑定时间点，谈不上落在区间外，收得再窄也还在。
-    const card = tensed({
-      description: "初始描述",
-      existsFrom: "t5",
-      existsUntil: "t5",
-    });
-    expect(project(work, card, "t5")).toMatchObject({ text: "初始描述" });
-  });
+  // 端点在内、版本全被压住时回落初始、初始本身不受区间影响——这三条已经
+  // 是黄金合同的 narrow / only_outside / initial_only。这里只剩合同没有的：
+  // wide 那一侧的读数、放宽之后自己回来，以及 standingAt 与 project 同源。
 
   it("asks the same range question `project` asks", () => {
     // ⑫ 的判据就是 project 的状态，不是另一套区间比较。

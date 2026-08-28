@@ -5,6 +5,16 @@ import tailwindcss from "@tailwindcss/vite";
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
+    // 黄金合同 contracts/projection-golden.json 在仓库根，而 vite 的 root 是
+    // frontend/——默认的 fs.allow 到 frontend/ 为止（package-lock.json 在这里），
+    // model.test.ts 读它会被拦成 "Denied ID"。
+    //
+    // 不把它复制进 frontend/：那份用例表前后端各跑一遍，一复制就有了两份说法，
+    // 而挡住两份说法正是它存在的全部理由。
+    //
+    // 只放行 contracts/，不是 ".."：开得比需要的宽，是下一个人误以为「这里本来
+    // 就什么都能读」的起点。给了数组就替换默认值，所以 "." 必须留着。
+    fs: { allow: [".", "../contracts"] },
     port: 5173,
     strictPort: true,
     proxy: {
