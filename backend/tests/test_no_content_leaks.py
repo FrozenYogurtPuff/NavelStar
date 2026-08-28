@@ -6,6 +6,7 @@ manuscript" is worth nothing on its own; these tests are how the rule is held.
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 from pathlib import Path
@@ -114,6 +115,40 @@ def test_a_healthy_read_is_the_only_place_the_manuscript_appears(seeded: Path, c
     assert response.status_code == 200
     assert "青绫纸封的" in response.text, "the read path does serve the manuscript"
     _assert_clean(caplog.text, _secret_fragments())
+
+
+def test_corrupt_agent_history_has_safe_distinct_error(seeded: Path, monkeypatch) -> None:
+    secret = "沈砚杀了程录事——不应出现在错误响应"
+    monkeypatch.setenv("NAVELSTAR_AGENT_MODEL", "test")
+    collab = sqlite3.connect(seeded / "collab.sqlite3")
+    collab.executescript(
+        """
+        CREATE TABLE thread(id TEXT PRIMARY KEY,focus_json TEXT,created_at TEXT,updated_at TEXT);
+        CREATE TABLE round(id TEXT PRIMARY KEY,thread_id TEXT,created_at TEXT,user_message TEXT,
+                           messages_json TEXT,focus_json TEXT);
+        """
+    )
+    collab.execute("INSERT INTO thread VALUES(?,?,?,?)", ("t", "{}", "1", "1"))
+    collab.execute(
+        "INSERT INTO round VALUES(?,?,?,?,?,?)",
+        ("r", "t", "1", "q", json.dumps([{"kind": "future-response", "secret": secret}]), "{}"),
+    )
+    collab.commit()
+    collab.close()
+
+    response = TestClient(create_app(seeded), raise_server_exceptions=False).post(
+        "/agent/chat",
+        headers={"x-agent-thread-id": "t", "x-agent-focus": "{}"},
+        json={
+            "threadId": "t", "runId": "r2",
+            "messages": [{"id": "u", "role": "user", "content": "继续"}],
+            "tools": [], "context": [], "forwardedProps": {},
+        },
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"] == "协作历史无法读取；请保留作品包并联系支持人员"
+    assert secret not in response.text
+    assert "input_value" not in response.text
 
 
 def test_no_module_logs_a_body_and_no_remote_sink_exists() -> None:

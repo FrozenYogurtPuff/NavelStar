@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 # Importing the card module registers its aggregate loader, as the application does.
 from backend import cards as _cards  # noqa: F401
 from backend.agent_tools import (
@@ -10,6 +12,82 @@ from backend.agent_tools import (
     search_text,
 )
 from backend.storage import load_work
+
+
+def _assert_no_snapshots(value: object) -> None:
+    if isinstance(value, dict):
+        assert "snapshots" not in value
+        for item in value.values():
+            _assert_no_snapshots(item)
+    elif isinstance(value, list):
+        for item in value:
+            _assert_no_snapshots(item)
+
+
+@pytest.mark.parametrize("shape, expected_found", [
+    ("search_hit", True), ("chapter_hit", True), ("setting_hit", True),
+    ("plan_hit", True), ("material_hit", True), ("search_missing", False),
+    ("chapter_missing", False), ("setting_missing", False), ("plan_missing", False),
+    ("material_missing", False), ("setting_ambiguous", False),
+])
+def test_every_return_shape_has_current_time_and_safe_missing_or_ambiguous_result(
+    seeded, shape: str, expected_found: bool,
+) -> None:
+    work = load_work(seeded)
+    results = {
+        "search_hit": search_text(work, "青绫", "t3"),
+        "chapter_hit": read_chapter(work, "c1", "t3"),
+        "setting_hit": read_setting_card(work, "k1", "t3"),
+        "plan_hit": read_plan_node(work, "n1", "t3"),
+        "material_hit": read_material(work, "m1", "t3"),
+        "search_missing": search_text(work, "不存在", "t3"),
+        "chapter_missing": read_chapter(work, "gone", "t3"),
+        "setting_missing": read_setting_card(work, "missing", "t3"),
+        "plan_missing": read_plan_node(work, "missing", "t3"),
+        "material_missing": read_material(work, "missing", "t3"),
+        "setting_ambiguous": read_setting_card({
+            "concepts": [{"id": "a", "title": "同名", "snapshots": {"t": "secret"}},
+                         {"id": "b", "title": "同名"}]}, "同名", "t3"),
+    }
+    assert len(results) >= 11
+    result = results[shape]
+    assert "此刻" in result and "now_time_id" in result and "now_time_title" in result
+    assert result["found"] is expected_found
+    if expected_found is False:
+        assert "查不到" in result.get("message", "") or result.get("ambiguous") is True
+    _assert_no_snapshots(result)
+
+
+def test_limits_apply_to_explicit_ranges_and_empty_half_open_range_is_valid() -> None:
+    paragraphs = [f"段落{i}" for i in range(500)]
+    work = {"chapters": [{"id": "long", "title": "长章", "text": "\n\n".join(paragraphs)}]}
+    default = read_chapter(work, "long", "t1")
+    assert len(default["paragraphs"]) == 100
+    assert default["total"] == 500 and default["truncated"] is True
+    whole = read_chapter(work, "long", "t1", (0, 500))
+    assert len(whole["paragraphs"]) == 100
+    assert whole["total"] == 500 and whole["truncated"] is True
+    assert whole["paragraph_range"] == {"start": 0, "end": 100}
+    tail = read_chapter(work, "long", "t1", (450, 550))
+    assert tail["found"] is True and len(tail["paragraphs"]) == 50
+    assert tail["paragraph_range"] == {"start": 450, "end": 500}
+    empty = read_chapter(work, "long", "t1", (0, 0))
+    assert empty["found"] is True and empty["paragraphs"] == []
+    assert empty["paragraph_range"] == {"start": 0, "end": 0}
+
+
+def test_chapter_tool_start_only_reads_to_chapter_end(seeded) -> None:
+    work = {"chapters": [{"id": "short", "text": "\n\n".join(f"段落{i}" for i in range(5))}]}
+    result = read_chapter(work, "short", "t1", (3, 103))
+    assert result["found"] is True
+    assert result["paragraphs"] == ["段落3", "段落4"]
+    assert result["paragraph_range"] == {"start": 3, "end": 5}
+
+
+def test_search_limit_is_bounded_and_marks_truncation() -> None:
+    work = {"chapters": [{"id": "c", "text": "\n\n".join(["关键词"] * 150)}]}
+    result = search_text(work, "关键词", "t1")
+    assert len(result["hits"]) == 100 and result["truncated"] is True
 
 
 def test_search_text_returns_hit_and_current_time(seeded) -> None:
@@ -79,6 +157,8 @@ def test_plan_node_is_marked_as_future_arrangement(seeded) -> None:
     )
     assert ambiguous["ambiguous"] is True
     assert [candidate["id"] for candidate in ambiguous["candidates"]] == ["n-a", "n-b"]
+    assert all(candidate["message"] == "尚未在正文中发生的安排"
+               for candidate in ambiguous["candidates"])
     assert "有多条同名" in ambiguous["message"]
     assert read_plan_node(work, "n1", None)["now_time_title"] == "初始"
     assert read_plan_node(work, "missing", "t1")["found"] is False

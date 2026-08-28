@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import sqlite3
 from pathlib import Path
@@ -12,6 +13,8 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import Field
+
+from . import agent as _agent
 
 # This module is the composition root. Modules that register aggregate loaders
 # or cascade actions do so at import, so every one of them must be imported
@@ -34,6 +37,7 @@ from .cards import (
     update_relation,
     write_card_text,
 )
+from .collab import InvalidCollaborationHistoryError, ThreadFocusConflictError
 from .history import (
     InvalidSnapshotError,
     create_version,
@@ -322,6 +326,29 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         return JSONResponse(
             status_code=422, content={"error": "invalid_package", "detail": str(exc)}
         )
+
+    @app.post("/agent/chat", response_model=None)
+    async def post_agent_chat(request: Request, package: str | None = None) -> Any:
+        """Dispatch an AG-UI request using server-owned conversation history."""
+        selected = selected_package(package)
+        thread_id = request.headers.get("x-agent-thread-id") or request.query_params.get("threadId")
+        if not thread_id:
+            raise HTTPException(status_code=422, detail="thread id is required")
+        now_time_id = request.headers.get("x-agent-now-time-id") or request.query_params.get("nowTimeId")
+        focus_raw = request.headers.get("x-agent-focus") or request.query_params.get("focus") or "{}"
+        try:
+            focus = json.loads(focus_raw)
+        except json.JSONDecodeError:
+            raise HTTPException(status_code=422, detail="invalid focus") from None
+        if not isinstance(focus, dict):
+            raise HTTPException(status_code=422, detail="invalid focus")
+        try:
+            return await _agent.dispatch(request, str(selected), thread_id=thread_id,
+                                         now_time_id=now_time_id, focus=focus)
+        except ThreadFocusConflictError as exc:
+            raise HTTPException(status_code=409, detail="这条协作脉络已钉在另一个焦点上") from exc
+        except InvalidCollaborationHistoryError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.get("/history", response_model=list[HistoryVersion], responses={200: {"model": list[HistoryVersion]}})
     def get_history(

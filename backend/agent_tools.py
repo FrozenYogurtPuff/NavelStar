@@ -33,8 +33,13 @@ def _items(work: Mapping[str, Any], key: str) -> list[Mapping[str, Any]]:
     return list(work.get(key, []))
 
 
+MAX_SEARCH_HITS = 100
+MAX_CHAPTER_PARAGRAPHS = 100
+
+
 def search_text(
-    work: Mapping[str, Any], keyword: str, now_time_id: str | None, chapter_ids: Sequence[str] | None = None
+    work: Mapping[str, Any], keyword: str, now_time_id: str | None, chapter_ids: Sequence[str] | None = None,
+    limit: int = MAX_SEARCH_HITS,
 ) -> dict[str, Any]:
     """Find keyword-containing paragraphs, optionally limited to chapters."""
     allowed = set(chapter_ids) if chapter_ids is not None else None
@@ -52,9 +57,15 @@ def search_text(
                     "beat": _beat_for_paragraph(chapter, paragraph),
                     "paragraph": paragraph,
                 })
+                if len(hits) > max(0, limit):
+                    break
+        if len(hits) > max(0, limit):
+            break
     if not hits:
         return _not_found(f"正文关键词「{keyword}」", work, now_time_id)
-    return {**_now(work, now_time_id), "found": True, "keyword": keyword, "hits": hits}
+    truncated = len(hits) > limit
+    return {**_now(work, now_time_id), "found": True, "keyword": keyword,
+            "hits": hits[:max(0, limit)], "truncated": truncated}
 
 
 def _paragraphs(text: str) -> list[str]:
@@ -86,18 +97,22 @@ def read_chapter(
         return _not_found(f"章节「{chapter_id}」", work, now_time_id)
     paragraphs = _paragraphs(str(chapter.get("text", "")))
     if paragraph_range is None:
-        selected = paragraphs
+        truncated = len(paragraphs) > MAX_CHAPTER_PARAGRAPHS
+        selected = paragraphs[:MAX_CHAPTER_PARAGRAPHS]
         range_value = None
     else:
-        start, end = paragraph_range
-        if start < 0 or end < start or start >= len(paragraphs):
+        start, requested_end = paragraph_range
+        if start < 0 or requested_end < start or start > len(paragraphs):
             return _not_found(f"章节「{chapter_id}」的段落区间", work, now_time_id)
+        end = min(requested_end, len(paragraphs))
         selected = paragraphs[start:end]
-        range_value = {"start": start, "end": end}
+        truncated = len(selected) > MAX_CHAPTER_PARAGRAPHS
+        selected = selected[:MAX_CHAPTER_PARAGRAPHS]
+        range_value = {"start": start, "end": start + len(selected)}
     return {
         **_now(work, now_time_id), "found": True, "chapter_id": chapter_id,
         "chapter_title": chapter.get("title", ""), "paragraph_range": range_value,
-        "total": len(paragraphs), "paragraphs": selected,
+        "total": len(paragraphs), "paragraphs": selected, "truncated": truncated,
     }
 
 
@@ -170,7 +185,8 @@ def read_plan_node(
         return _ambiguous(
             f"计划节点「{id_or_keyword}」",
             [{"id": item["id"], "title": item.get("title", ""),
-              "time_point_id": item.get("timePointId", item.get("time_point_id"))} for item in matches],
+              "time_point_id": item.get("timePointId", item.get("time_point_id")),
+              "message": "尚未在正文中发生的安排"} for item in matches],
             work,
             now_time_id,
         )

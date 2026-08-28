@@ -162,7 +162,8 @@ def test_openapi_schema_is_exportable(seeded: Path) -> None:
 def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
     schema = TestClient(create_app(seeded)).get("/openapi.json").json()
     expected = {
-        ("get", "/history"): ("HistoryVersion", {"id", "createdAt", "label", "packageTitle", "source"}),
+        ("post", "/agent/chat"): ("Response", set()),
+        ("get", "/history"):  ("HistoryVersion", {"id", "createdAt", "label", "packageTitle", "source"}),
         ("get", "/history/{version_id}/restore-impact"): (
             "HistoryRestoreImpact", {"packageTitle", "createdAt", "integrityOk"}
         ),
@@ -232,6 +233,9 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
             "application/json"
         ]["schema"]
         assert response_schema.get("additionalProperties") is not True, (method, path)
+        if method == "post" and path == "/agent/chat":
+            assert response_schema == {}
+            continue
         if method == "get" and path == "/history":
             assert response_schema["type"] == "array"
             assert response_schema["items"]["$ref"] == f"#/components/schemas/{model_name}"
