@@ -28,6 +28,8 @@ import {
   type ManuscriptSelection,
 } from "../PlainTextManuscript";
 import { CARET_OPEN, Chevron, Glyph, Kicker, Rule, Tag, TinyButton } from "../ui";
+import { CollabThread } from "../agent/CollabThread";
+import { chapterFocus, liveNowTimeId } from "../agent/focus";
 
 function StructureTree({
   dimmed = false,
@@ -776,31 +778,78 @@ function MarginPanel({
         {tab === "context" ? (
           <ContextPanel list={list} />
         ) : (
-          <div className="space-y-3">
-            {session.planWork.thread.map((entry) => (
-              <div
-                key={entry.id}
-                className="rounded-xl border border-[#e1d8ce] bg-white p-3"
-              >
-                <div className="mb-1 flex items-center gap-2 text-[12px] text-[#a0958a]">
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${entry.role === "author" ? "bg-[#b87819]" : "bg-[#a7beb5]"}`}
-                  />
-                  {entry.role === "author" ? "作者" : "协作"} · {entry.kind}
-                </div>
-                <p className="text-[13px] leading-5 text-[#756b63]">{entry.text}</p>
-              </div>
-            ))}
-            <button
-              type="button"
-              className="w-full rounded-lg border border-[#d8cfc4] bg-white py-2.5 text-[13px] text-[#75695f]"
-            >
-              打开完整脉络
-            </button>
-          </div>
+          <CollabTab selection={selection} list={list} />
         )}
       </div>
     </aside>
+  );
+}
+
+/**
+ * 「协作脉络」那一格接进真对话的地方。
+ *
+ * 这里只做三件 MarginPanel 才知道的事，剩下的都在 `src/agent/`：
+ *
+ * - **焦点是章**，不是选区。选区一直在动，章不动；`focus.ts` 说明了为什么焦点里
+ *   只放 id 不放标题。
+ * - **送出的清单原文就是「正在参考」那一格给作者看的那一段**——同一个
+ *   `renderContextList(list)`，不是照它再拼一份。「作者确认的就是送出的」因此是
+ *   字面成立的。
+ * - **「此刻」先确认还活着**。服务端不校验这个 id，传一个已删的时间点不会报错，
+ *   只会让五个工具一致地答「此刻尚未出现」。
+ */
+function CollabTab({
+  selection,
+  list,
+}: {
+  selection: ManuscriptSelection | null;
+  list: ContextList;
+}) {
+  const session = useSession();
+  const { chapter } = useChapter();
+  const focus = chapterFocus(chapter?.id ?? null);
+  const liveTimeNodeIds = useMemo(
+    () => new Set(session.planWork.timeNodes.map((node) => node.id)),
+    [session.planWork.timeNodes],
+  );
+  const nowTimeId = liveNowTimeId(liveTimeNodeIds, session.nowTimeId);
+  // 标签从**焦点**里查，不从光标那一章直接读。两边各算各的，焦点错了标签还是
+  // 对的——屏幕上说钉在第三章，实际钉在第一章，而两处都不会报错。
+  const pinned =
+    focus === null
+      ? undefined
+      : session.planWork.chapters.find((item) => item.id === focus.id);
+  const focusLabel = pinned?.title ?? "（未落在任何一章）";
+
+  return (
+    <CollabThread
+      focus={focus}
+      focusLabel={focusLabel}
+      contextText={renderContextList(list)}
+      nowTimeId={nowTimeId}
+      onFlushWrites={() => {
+        // 两处待写入各有各的防抖：卡片正文压在写入队列里，资料压在自己的待发
+        // 表里。工具读的是作品包，两边都得先发。
+        //
+        // **只能发，不能等。** 这两个函数都不返回 Promise，写入队列的
+        // `onStatus` 也没有接出来（`session.tsx` 那边挂的是
+        // `ignoreWriteStatus`），所以这一侧拿不到「落盘了」这个信号。
+        //
+        // 于是**这里有一个竞态，不是没有**：flush 发出去的 PUT 与下面这一轮
+        // 协作请求是两条并行的路，服务端先处理哪一条没有保证。极端情况下工具
+        // 会读到没落盘的旧状态，而「工具读到的世界与作者屏幕上的世界必须是同
+        // 一个」是 design 的要求。本轮判为可接受（写入链串行、防抖窗口几百毫
+        // 秒，而一轮协作要等模型往返，量级差很远），但它是被接受的风险，
+        // **不是已经解决的问题**。
+        //
+        // 将来 `flush()` 返回 Promise 之后要改的就是这一处：把这个回调改成
+        // async、`await` 这两句，并把 `CollabThread` 的 `onFlushWrites`
+        // 类型从 `() => void` 改成 `() => void | Promise<void>`，在 `send`
+        // 里 await 它之后再 `runtime.thread.append(text)`。
+        session.flushCardWrites();
+        session.flushMaterialWrites();
+      }}
+    />
   );
 }
 

@@ -15,6 +15,9 @@
     "verify": "npm run api:check && npm run typecheck && npm run test:run && npm run build"
   },
   "dependencies": {
+    "@ag-ui/client": "^0.0.58",
+    "@assistant-ui/react": "^0.15.17",
+    "@assistant-ui/react-ag-ui": "^0.0.57",
     "react": "^19.1.1",
     "react-dom": "^19.1.1"
   },

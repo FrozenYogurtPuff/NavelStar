@@ -1,0 +1,297 @@
+import { describe, expect, it, vi } from "vitest";
+import type { ChatFailure } from "./errors";
+import type { AgentFocus } from "./focus";
+import {
+  AGENT_CHAT_URL,
+  loadStoredThread,
+  makeChatFetch,
+  NavelStarAgent,
+  probeModel,
+  type RunParams,
+} from "./transport";
+
+const FOCUS: AgentFocus = { kind: "chapter", id: "c1" };
+
+const HISTORY_SENTENCE = "协作历史无法读取；请保留作品包并联系支持人员";
+
+/** 一段能被 AG-UI 客户端读完的最小 SSE 流：开始，结束。 */
+function sseResponse(runId = "r1", threadId = "chapter:c1"): Response {
+  const events = [
+    { type: "RUN_STARTED", threadId, runId },
+    { type: "RUN_FINISHED", threadId, runId },
+  ];
+  const body = events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("");
+  return new Response(body, {
+    status: 200,
+    headers: { "Content-Type": "text/event-stream" },
+  });
+}
+
+function jsonResponse(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+async function runOnce(params: RunParams, capture: RequestInit[]): Promise<void> {
+  const agent = new NavelStarAgent({
+    url: AGENT_CHAT_URL,
+    threadId: params.threadId,
+    params,
+    fetch: async (_url, init) => {
+      capture.push(init);
+      return sseResponse();
+    },
+  });
+  agent.addMessage({ id: "m1", role: "user", content: "沈砚是谁？" });
+  await agent.runAgent();
+}
+
+describe("请求真正带出去的东西", () => {
+  it("开场上下文清单走 forwardedProps.contextText —— 唯一一条通道", async () => {
+    // 走错通道不报错：清单既不进模型也不落库，界面上还照样显示已送出。所以这
+    // 一条要在真跑一轮之后从请求体里读出来，不能只看我们「打算」放哪。
+    const capture: RequestInit[] = [];
+    await runOnce(
+      {
+        threadId: "chapter:c1",
+        focus: FOCUS,
+        nowTimeId: "t3",
+        contextText: "【正在参考】\n- 设定卡 · 沈砚",
+      },
+      capture,
+    );
+
+    expect(capture).toHaveLength(1);
+    const body = JSON.parse(String(capture[0].body));
+    expect(body.forwardedProps.contextText).toBe("【正在参考】\n- 设定卡 · 沈砚");
+  });
+
+  it("焦点与脉络与此刻都在 header 上，焦点是那个稳定的写法", async () => {
+    const capture: RequestInit[] = [];
+    await runOnce(
+      { threadId: "chapter:c1", focus: FOCUS, nowTimeId: "t3", contextText: "" },
+      capture,
+    );
+    const headers = capture[0].headers as Record<string, string>;
+    expect(headers["x-agent-thread-id"]).toBe("chapter:c1");
+    expect(headers["x-agent-focus"]).toBe('{"id":"c1","kind":"chapter"}');
+    expect(headers["x-agent-now-time-id"]).toBe("t3");
+  });
+
+  it("此刻是「初始」时不带那个头", async () => {
+    const capture: RequestInit[] = [];
+    await runOnce(
+      { threadId: "chapter:c1", focus: FOCUS, nowTimeId: null, contextText: "" },
+      capture,
+    );
+    expect(capture[0].headers as Record<string, string>).not.toHaveProperty(
+      "x-agent-now-time-id",
+    );
+  });
+
+  it("就算上游声明了前端工具，也不会送出去", async () => {
+    // 服务端会把请求体里的 tools 清空，模型只看得见服务端那五个只读工具；送了
+    // 不报错，只是永远不会被调用。
+    //
+    // 这一条**必须让 input.tools 非空**才有意义：`prepareRunAgentInput` 默认就
+    // 给空数组，拿默认值去断言「是空的」，删掉清空逻辑照样绿——那是一个不会红
+    // 的检查。实测过：第一版就是那样写的，删掉 `tools: []` 一条都没红。
+    const capture: RequestInit[] = [];
+    const params: RunParams = {
+      threadId: "chapter:c1",
+      focus: FOCUS,
+      nowTimeId: null,
+      contextText: "",
+    };
+    const agent = new NavelStarAgent({
+      url: AGENT_CHAT_URL,
+      threadId: params.threadId,
+      params,
+      fetch: async (_url, init) => {
+        capture.push(init);
+        return sseResponse();
+      },
+    });
+    agent.addMessage({ id: "m1", role: "user", content: "q" });
+    await agent.runAgent({
+      tools: [{ name: "前端工具", description: "不该被送出去", parameters: {} }],
+    });
+    expect(JSON.parse(String(capture[0].body)).tools).toEqual([]);
+  });
+
+  it("换了此刻之后发的那一轮用新的此刻，不是构造时那个", async () => {
+    // params 是活的引用，正是为了这件事。抄一份快照的话，作者改了此刻再问一句，
+    // 工具答的还是旧的那一刻——而两边都不会报错。
+    const capture: RequestInit[] = [];
+    const params: RunParams = {
+      threadId: "chapter:c1",
+      focus: FOCUS,
+      nowTimeId: "t1",
+      contextText: "旧清单",
+    };
+    const agent = new NavelStarAgent({
+      url: AGENT_CHAT_URL,
+      threadId: params.threadId,
+      params,
+      fetch: async (_url, init) => {
+        capture.push(init);
+        return sseResponse();
+      },
+    });
+    agent.addMessage({ id: "m1", role: "user", content: "一" });
+    await agent.runAgent();
+
+    params.nowTimeId = "t9";
+    params.contextText = "新清单";
+    agent.addMessage({ id: "m2", role: "user", content: "二" });
+    await agent.runAgent();
+
+    expect(capture).toHaveLength(2);
+    expect((capture[0].headers as Record<string, string>)["x-agent-now-time-id"]).toBe("t1");
+    expect((capture[1].headers as Record<string, string>)["x-agent-now-time-id"]).toBe("t9");
+    expect(JSON.parse(String(capture[1].body)).forwardedProps.contextText).toBe("新清单");
+  });
+});
+
+describe("失败在 fetch 这一层就被认出来", () => {
+  it("409 认成焦点冲突，响应照样往下走", async () => {
+    const seen: ChatFailure[] = [];
+    const wrapped = makeChatFetch(
+      (failure) => seen.push(failure),
+      async () => jsonResponse(409, { detail: "这条协作脉络已钉在另一个焦点上" }),
+    );
+    const response = await wrapped(AGENT_CHAT_URL, {});
+    expect(response.status).toBe(409);
+    expect(seen.map((failure) => failure.kind)).toEqual(["focus_conflict"]);
+  });
+
+  it("422 认成协作历史读不动", async () => {
+    const seen: ChatFailure[] = [];
+    const wrapped = makeChatFetch(
+      (failure) => seen.push(failure),
+      async () => jsonResponse(422, { detail: HISTORY_SENTENCE }),
+    );
+    await wrapped(AGENT_CHAT_URL, {});
+    expect(seen[0].kind).toBe("history_unreadable");
+    expect(seen[0].message).toBe(HISTORY_SENTENCE);
+  });
+
+  it("成功的那一次不报任何失败", async () => {
+    const seen: ChatFailure[] = [];
+    const wrapped = makeChatFetch(
+      (failure) => seen.push(failure),
+      async () => sseResponse(),
+    );
+    await wrapped(AGENT_CHAT_URL, {});
+    expect(seen).toEqual([]);
+  });
+
+  it("连不上时先报一声再把错抛回去", async () => {
+    const seen: ChatFailure[] = [];
+    const wrapped = makeChatFetch(
+      (failure) => seen.push(failure),
+      async () => {
+        throw new TypeError("Failed to fetch");
+      },
+    );
+    await expect(wrapped(AGENT_CHAT_URL, {})).rejects.toThrow("Failed to fetch");
+    expect(seen[0].kind).toBe("unreachable");
+  });
+});
+
+describe("模型配没配 —— 零副作用探测", () => {
+  it("空请求体，只在明确的 503 上判「没配」", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(503, {
+        error: "model_not_configured",
+        detail: "未配置模型；请设置 NAVELSTAR_AGENT_MODEL 或 OPENAI_MODEL",
+      }),
+    );
+    const probe = await probeModel(fetchMock as unknown as typeof fetch);
+    expect(probe).toEqual({
+      kind: "not_configured",
+      message: "未配置模型；请设置 NAVELSTAR_AGENT_MODEL 或 OPENAI_MODEL",
+    });
+    // 探测不能带 body：带了就会真的跑一轮、真的落一条 round 进作品包。
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(init.body).toBeUndefined();
+    expect(init.method).toBe("POST");
+  });
+
+  it("配了模型时空请求体会得到 400，那算「配了」", async () => {
+    const probe = await probeModel(
+      (async () =>
+        jsonResponse(400, { detail: "request body must be non-empty JSON" })) as typeof fetch,
+    );
+    expect(probe).toEqual({ kind: "configured" });
+  });
+
+  it("503 但不是 model_not_configured 的不算「没配」", async () => {
+    const probe = await probeModel(
+      (async () => jsonResponse(503, { detail: "upstream busy" })) as typeof fetch,
+    );
+    expect(probe).toEqual({ kind: "configured" });
+  });
+
+  it("连不上和没配模型是两回事", async () => {
+    const probe = await probeModel(
+      (async () => {
+        throw new TypeError("Failed to fetch");
+      }) as typeof fetch,
+    );
+    expect(probe).toEqual({ kind: "unreachable" });
+  });
+});
+
+describe("读回这条脉络已经发生过的轮次", () => {
+  it("200 就照形状解析", async () => {
+    const stored = await loadStoredThread(
+      "chapter:c1",
+      (async () =>
+        jsonResponse(200, {
+          rounds: [{ userMessage: "沈砚是谁？", assistantText: "他是……", toolCalls: [] }],
+        })) as typeof fetch,
+    );
+    expect(stored.kind).toBe("ok");
+    if (stored.kind !== "ok") return;
+    expect(stored.rounds[0].question).toBe("沈砚是谁？");
+  });
+
+  it("404 是「这条脉络还没有过一轮」，可以安心画成空的", async () => {
+    const stored = await loadStoredThread(
+      "chapter:c1",
+      (async () => jsonResponse(404, { detail: "Not Found" })) as typeof fetch,
+    );
+    expect(stored).toEqual({ kind: "absent" });
+  });
+
+  it("422 原样带出那句话，不当成空脉络", async () => {
+    const stored = await loadStoredThread(
+      "chapter:c1",
+      (async () => jsonResponse(422, { detail: HISTORY_SENTENCE })) as typeof fetch,
+    );
+    expect(stored).toEqual({ kind: "unreadable", message: HISTORY_SENTENCE });
+  });
+
+  it("读失败是 unsupported，不是空脉络", async () => {
+    // 一次 500 与「这条脉络还没说过话」在屏幕上必须不一样：后者是事实，前者是
+    // 一次失败，而画成前者的话作者看到的是「我上次说的话没了」。
+    const stored = await loadStoredThread(
+      "chapter:c1",
+      (async () => jsonResponse(500, { detail: "boom" })) as typeof fetch,
+    );
+    expect(stored).toEqual({ kind: "unsupported" });
+  });
+
+  it("连不上时也是 unsupported，不是空脉络", async () => {
+    const stored = await loadStoredThread(
+      "chapter:c1",
+      (async () => {
+        throw new TypeError("Failed to fetch");
+      }) as typeof fetch,
+    );
+    expect(stored).toEqual({ kind: "unsupported" });
+  });
+});
