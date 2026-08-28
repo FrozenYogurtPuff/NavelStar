@@ -48,6 +48,23 @@ those two answers drift, and the drift is invisible — both look right in
 isolation. If you need projection somewhere new, call it; do not inline the
 three-way test.
 
+**One write queue, not one per slice.** Every mutation that reaches disk goes through
+`api/writeQueue.ts`: one serial chain, one epoch, one confirmed-state slot per slice.
+Do not build a second chain, a second debounce, or a second confirmed snapshot for your
+slice — extend the queue instead, and ask first.
+
+Why it matters: the rollback is shared. Deleting a time node cascades across time nodes,
+plan nodes, text refs, chapter pins and cards, so its rollback spans slices that a
+per-slice snapshot could not restore. A second mechanism also means a second set of
+failure wordings, and the author would meet two different vocabularies for one event.
+
+**A slot registered for a later stage must be `live: false`.** It then hands back a
+`ReservedSlot` with no `write` / `patch` / `commit`, so the stage that adopts it cannot
+skip flipping it — that is a compile error, not a thing to remember. A live-but-unwired
+slot is worse than no slot: its confirmed value never advances, so any unrelated write
+failure rolls that whole slice back to load time. 637 tests were green while that was
+true; see `../guides/can-this-check-fail.md` case 4.
+
 **Never assemble the sent wording a second time.** `contextList.ts` owns how a
 card is written out — whether it carries a moment name at all, the ordering
 words (「先前（青绫抵司）」/「此刻（结案前夜）」), the `◷` badge, and the group
