@@ -12,18 +12,25 @@ import {
   createBeat,
   createConcept,
   createMaterial,
+  createPlanNode,
   createRelation,
+  createTextRef,
   deleteCardSnapshot,
   deleteConcept as deleteConceptWrite,
   deleteMaterial as deleteMaterialWrite,
+  deletePlanNode as deletePlanNodeWrite,
   deleteRelation as deleteRelationWrite,
+  deleteTextRef as deleteTextRefWrite,
   patchBeat as patchBeatWrite,
   patchCardExistence,
   patchConcept,
   patchMaterial,
+  patchPlanNode,
   patchRelation,
+  patchTextRef,
   putBeatRanges,
   putCardText,
+  reorderPlanNodes,
   saveChapterText,
   type BeatPatchBody,
   type BeatRangesBody,
@@ -301,14 +308,30 @@ const copyTensed = <T extends Tensed>(card: T): T => ({
  * 同一条理由，换成计划节点：`textRefs` 与它两端的 `from` / `to` 都是对象，浅拷
  * 一层的话，本地状态与已确认值会共享它们——一次本地编辑就会改掉「磁盘上那份」。
  */
+const copyTextRef = (ref: TextRef): TextRef => ({
+  ...ref,
+  from: { ...ref.from },
+  to: { ...ref.to },
+});
+
 const copyPlanNode = (node: PlanNode): PlanNode => ({
   ...node,
-  textRefs: node.textRefs.map((ref) => ({
-    ...ref,
-    from: { ...ref.from },
-    to: { ...ref.to },
-  })),
+  textRefs: node.textRefs.map(copyTextRef),
 });
+
+/**
+ * 同一父级下的全部兄弟，按 `position` 排好。重排请求收的就是这一份——**整组，
+ * 完整，一个不少**（`backend/plan.py` 的 `_set_order`）。
+ */
+const siblingOrder = (
+  nodes: readonly PlanNode[],
+  lineId: string,
+  parentId: string | null,
+): string[] =>
+  nodes
+    .filter((node) => node.lineId === lineId && node.parentId === parentId)
+    .sort((a, b) => a.position - b.position)
+    .map((node) => node.id);
 
 /** 作者眼里这是哪一片——失败横条的第一个词。 */
 const cardScope = (kind: CardKind) =>
@@ -742,128 +765,6 @@ function SessionState({
   const setPlanNodes = (next: PlanNode[]) => {
     nodesRef.current = next;
     setNodesState(next);
-  };
-
-  const insertPlanNode = (
-    targetLineId: string,
-    parentId: string | null,
-    position: number,
-  ): string => {
-    const id = ulid();
-    const nextNode: PlanNode = {
-      id,
-      lineId: targetLineId,
-      parentId,
-      position,
-      title: "新节点",
-      body: "",
-      textRefs: [],
-      timePointId: null,
-    };
-    setPlanNodes(insertNodeAt(nodesRef.current, nextNode, position));
-    setNodeId(id);
-    return id;
-  };
-
-  const ensureChildAndDrill = (targetNodeId: string): string => {
-    const target = nodesRef.current.find((node) => node.id === targetNodeId);
-    if (!target) return "";
-    const childNodes = nodesRef.current
-      .filter((node) => node.parentId === targetNodeId && node.lineId === target.lineId)
-      .sort((a, b) => a.position - b.position);
-    if (childNodes.length === 0) {
-      const childId = insertPlanNode(target.lineId, targetNodeId, 0);
-      setPlanFocusId(targetNodeId);
-      return childId;
-    }
-    setPlanFocusId(targetNodeId);
-    setNodeId(childNodes[0].id);
-    return childNodes[0].id;
-  };
-
-  const deletePlanNode = (targetNodeId: string) => {
-    const target = nodesRef.current.find((node) => node.id === targetNodeId);
-    if (!target) return;
-    const siblings = nodesRef.current
-      .filter(
-        (node) =>
-          node.lineId === target.lineId && node.parentId === target.parentId,
-      )
-      .sort((a, b) => a.position - b.position);
-    const targetIndex = siblings.findIndex((node) => node.id === targetNodeId);
-    const fallback = siblings[targetIndex + 1] ?? siblings[targetIndex - 1];
-    const result = removeNodeSubtree(nodesRef.current, targetNodeId);
-    setPlanNodes(result.nodes);
-    setNodeId((current) =>
-      current !== null && result.removedIds.has(current)
-        ? (fallback?.id ?? target.parentId)
-        : current,
-    );
-    setPlanFocusId((current) => {
-      if (current === null) return null;
-      if (result.removedIds.has(current)) return target.parentId;
-      if (result.nodes.some((node) => node.parentId === current)) return current;
-      return result.nodes.find((node) => node.id === current)?.parentId ?? null;
-    });
-  };
-
-  const updateNode = (
-    targetNodeId: string,
-    patch: Partial<Pick<PlanNode, "title" | "body" | "timePointId">>,
-  ) => {
-    setPlanNodes(
-      nodesRef.current.map((node) =>
-        node.id === targetNodeId ? { ...node, ...patch } : node,
-      ),
-    );
-  };
-
-  const addTextRef = (targetNodeId: string, span: NarrativeSpan): string => {
-    const id = ulid();
-    setPlanNodes(
-      nodesRef.current.map((node) =>
-        node.id === targetNodeId
-          ? {
-              ...node,
-              textRefs: [
-                ...node.textRefs,
-                // 「第 N / M 处」 counts these, so the new one goes last.
-                { ...span, id, position: node.textRefs.length, timePointId: null },
-              ],
-            }
-          : node,
-      ),
-    );
-    return id;
-  };
-
-  const updateTextRef = (
-    targetNodeId: string,
-    refId: string,
-    patch: Partial<Pick<TextRef, "from" | "to" | "timePointId">>,
-  ) => {
-    setPlanNodes(
-      nodesRef.current.map((node) =>
-        node.id === targetNodeId
-          ? {
-              ...node,
-              textRefs: node.textRefs.map((ref) =>
-                ref.id === refId ? { ...ref, ...patch } : ref,
-              ),
-            }
-          : node,
-      ),
-    );
-  };
-
-  const removeTextRef = (targetNodeId: string, refId: string) => {
-    setPlanNodes(
-      nodesRef.current.map((node) =>
-        node.id === targetNodeId
-          ? { ...node, textRefs: node.textRefs.filter((ref) => ref.id !== refId) }
-          : node,
-      ),
-    );
   };
 
   const setTimeNodes = (next: TimeNode[]) => {
@@ -1300,7 +1201,7 @@ function SessionState({
   const reservedSlotsRef = useRef<{
     chapterTexts: Slot<Record<string, ConfirmedManuscript>>;
     beats: Slot<Record<string, Beat[]>>;
-    planNodes: ReservedSlot;
+    planNodes: Slot<PlanNode[]>;
     timeNodes: ReservedSlot;
     chapterTimePoints: ReservedSlot;
   } | null>(null);
@@ -1405,13 +1306,23 @@ function SessionState({
           ]),
         ),
       }),
+      /**
+       * 波 3 把这一槽从 `ReservedSlot` 翻成了活的：八个变更函数都接上了写入，
+       * 已确认值靠它们自己推进。
+       *
+       * **还有一处没接上，留给波 4：`deleteTimeNode` 会顺手清掉计划节点与对应
+       * 正文身上指向被删时刻的 `timePointId`，那一遍目前没有任何写入跟着。** 在
+       * 波 4 把时间轴接上之前，删完时间点又撞上一次别的写入失败，这一遍清空会被
+       * 回滚放回去——屏幕上那几个 `timePointId` 会活回来，而包里它们已经没了。
+       * 记在这里而不是等谁想起来：这正是「登记了但没接线」那类看不见的洞
+       * （`.trellis/spec/guides/can-this-check-fail.md` 第 4 例）。
+       */
       planNodes: queue.register<PlanNode[]>({
         read: () => nodesRef.current,
         // 节点自带 `textRefs`，里面的 `from` / `to` 是对象——照 `copyTensed` 的
         // 理由连它们一起拷，否则一次本地编辑会改到「磁盘上那份」。
         restore: (confirmed) => setPlanNodes(confirmed.map(copyPlanNode)),
         initial: (initialNodes ?? work.nodes).map(copyPlanNode),
-        live: false,
       }),
       timeNodes: queue.register<TimeNode[]>({
         read: () => timeNodesRef.current,
@@ -1446,6 +1357,362 @@ function SessionState({
   }
   const chapterTextSlot = reservedSlotsRef.current.chapterTexts;
   const beatSlot = reservedSlotsRef.current.beats;
+
+  const planSlot = reservedSlotsRef.current.planNodes;
+
+  /** 失败横条里这个节点叫什么。 */
+  const nodeLabel = (id: string): string =>
+    nodesRef.current.find((node) => node.id === id)?.title ?? "";
+
+  const insertPlanNode = (
+    targetLineId: string,
+    parentId: string | null,
+    position: number,
+  ): string => {
+    const id = ulid();
+    const nextNode: PlanNode = {
+      id,
+      lineId: targetLineId,
+      parentId,
+      position,
+      title: "新节点",
+      body: "",
+      textRefs: [],
+      timePointId: null,
+    };
+    const placed = insertNodeAt(nodesRef.current, nextNode, position);
+    setPlanNodes(placed);
+    setNodeId(id);
+    /**
+     * 发出去的是**落定之后**的 position，不是调用方给的那个数。
+     *
+     * `insertNodeAt` 把越界的插入点夹到兄弟组两端，而服务端 `_insert_at`
+     * （`backend/plan.py:118`）对同一个范围是**拒绝**而不是夹。原样转发，一次界
+     * 外插入就会在屏幕上成功、在包里 422——两边对同一个动作给出不同答案，正是
+     * 乐观更新最难查的一类。读回来而不是在这里再夹一次：夹的规则只该有一份。
+     */
+    const stored = placed.find((node) => node.id === id) ?? nextNode;
+    planSlot.write({
+      /**
+       * **body 里没有 `textRefs`。** 写入模型是 `extra="forbid"`，多一个键就是
+       * 422；而新节点本来也不带对应正文——每一处是它自己的一行，走自己的路由。
+       * 所以这里逐个字段点名，而不是把手上那个 `PlanNode` 摊开：日后给领域对象
+       * 加一个字段，不会顺手把它捎进请求里。
+       */
+      send: () =>
+        createPlanNode({
+          id: stored.id,
+          lineId: stored.lineId,
+          parentId: stored.parentId,
+          position: stored.position,
+          title: stored.title,
+          body: stored.body,
+          timePointId: stored.timePointId,
+        }),
+      confirm: (held) => insertNodeAt(held, copyPlanNode(stored), stored.position),
+      describe: { scope: "计划树", subject: stored.title, action: "create" },
+    });
+    /**
+     * **同步返回 id。** `ensureChildAndDrill` 建完子节点当场选中并下钻，改成等
+     * 服务端发号手感就垮了。id 由前端发号（ULID，与服务端 `_validate_id` 认的
+     * 是同一套字母表），`send` 里不等任何东西。
+     */
+    return id;
+  };
+
+  const ensureChildAndDrill = (targetNodeId: string): string => {
+    const target = nodesRef.current.find((node) => node.id === targetNodeId);
+    if (!target) return "";
+    const childNodes = nodesRef.current
+      .filter((node) => node.parentId === targetNodeId && node.lineId === target.lineId)
+      .sort((a, b) => a.position - b.position);
+    if (childNodes.length === 0) {
+      // 复用上面那一个，所以这里没有第二次写入——两条建节点的路只有一份请求。
+      const childId = insertPlanNode(target.lineId, targetNodeId, 0);
+      setPlanFocusId(targetNodeId);
+      return childId;
+    }
+    setPlanFocusId(targetNodeId);
+    setNodeId(childNodes[0].id);
+    return childNodes[0].id;
+  };
+
+  const reorderPlanNode = (targetNodeId: string, targetSlot: number) => {
+    const target = nodesRef.current.find((node) => node.id === targetNodeId);
+    if (!target) return;
+    const moved = moveSiblingNode(nodesRef.current, targetNodeId, targetSlot);
+    setPlanNodes(moved);
+    /**
+     * **整组兄弟的完整顺序，不是「挪到第 N 位」。**
+     *
+     * 服务端 `_set_order`（`backend/plan.py:88`）要求这一组恰好是同父级下的每个
+     * 兄弟各出现一次，然后整组重排。只发被挪动的那一个既过不了那道校验，也把
+     * 「中间状态」放进了接口——一次重放就会漂。
+     */
+    const nodeIds = siblingOrder(moved, target.lineId, target.parentId);
+    planSlot.write({
+      send: () =>
+        reorderPlanNodes(target.lineId, {
+          parentId: target.parentId,
+          nodeIds,
+        }),
+      // 服务端拿这一份顺序重编号，已确认值就照着编一遍，不再自己算一次「挪到
+      // 哪」——两份算法迟早会分叉，而分叉是看不见的。
+      confirm: (held) => {
+        const order = new Map(
+          nodeIds.map((nodeId, position) => [nodeId, position] as const),
+        );
+        return held.map((node) => {
+          const position = order.get(node.id);
+          return position === undefined || position === node.position
+            ? node
+            : { ...node, position };
+        });
+      },
+      describe: {
+        scope: "计划树",
+        subject: target.title,
+        action: "reorder",
+      },
+    });
+  };
+
+  const deletePlanNode = (targetNodeId: string) => {
+    const target = nodesRef.current.find((node) => node.id === targetNodeId);
+    if (!target) return;
+    // 这棵子树上可能还压着没发出去的标题 / 正文编辑。不先发就成了「先删后写」，
+    // 那一笔回来是 404——顺序不对，不是内容不对（规格 2.4，同 `deleteMaterial`）。
+    queue.flush();
+    const name = target.title;
+    const siblings = nodesRef.current
+      .filter(
+        (node) =>
+          node.lineId === target.lineId && node.parentId === target.parentId,
+      )
+      .sort((a, b) => a.position - b.position);
+    const targetIndex = siblings.findIndex((node) => node.id === targetNodeId);
+    const fallback = siblings[targetIndex + 1] ?? siblings[targetIndex - 1];
+    const result = removeNodeSubtree(nodesRef.current, targetNodeId);
+    /**
+     * 对账用的那一份**要在清空之前算**，而且**要把对应正文算进去**。
+     *
+     * 服务端 `delete_plan_node`（`backend/plan.py:255`）回的 `deleted` 是整棵子树
+     * 的节点 id **加上**这些节点身上每一处对应正文的 id。只拿节点比，「服务端多
+     * 删了几处对应正文」或「少删了几处」就永远看不出来——那种对账不可能变红。
+     */
+    const expected = [
+      ...result.removedIds,
+      ...nodesRef.current
+        .filter((node) => result.removedIds.has(node.id))
+        .flatMap((node) => node.textRefs.map((ref) => ref.id)),
+    ];
+    setPlanNodes(result.nodes);
+    setNodeId((current) =>
+      current !== null && result.removedIds.has(current)
+        ? (fallback?.id ?? target.parentId)
+        : current,
+    );
+    setPlanFocusId((current) => {
+      if (current === null) return null;
+      if (result.removedIds.has(current)) return target.parentId;
+      if (result.nodes.some((node) => node.parentId === current)) return current;
+      return result.nodes.find((node) => node.id === current)?.parentId ?? null;
+    });
+    planSlot.write({
+      /**
+       * 级联删除按规格 5B：前端乐观清一遍，服务端在**一个事务**里清干净，成功后
+       * 拿响应里的 `deleted` **对账**——不一致就报错，不要悄悄吞掉。
+       *
+       * 对账不是把 `deleted` 应用上去。应用它等于承认前端那一遍白清了；比起来
+       * 才能发现两边对「这棵子树到哪为止」的理解已经分家。
+       */
+      send: async () => {
+        const answered = await deletePlanNodeWrite(targetNodeId);
+        if (!answered.ok) return answered;
+        const got = [...answered.deleted].sort();
+        const want = [...expected].sort();
+        if (got.length !== want.length || got.some((x, i) => x !== want[i])) {
+          return {
+            ok: false,
+            failure: {
+              kind: "cascade_mismatch",
+              detail: `服务端删掉的是 ${got.join("、")}，这边清掉的是 ${want.join("、")}。`,
+            },
+          };
+        }
+        return { ok: true, revision: answered.revision };
+      },
+      confirm: (held) => removeNodeSubtree(held, targetNodeId).nodes,
+      describe: { scope: "计划树", subject: name, action: "delete" },
+    });
+  };
+
+  const updateNode = (
+    targetNodeId: string,
+    patch: Partial<Pick<PlanNode, "title" | "body" | "timePointId">>,
+  ) => {
+    setPlanNodes(
+      nodesRef.current.map((node) =>
+        node.id === targetNodeId ? { ...node, ...patch } : node,
+      ),
+    );
+    planSlot.patch<Partial<Pick<PlanNode, "title" | "body" | "timePointId">>>({
+      // 标题与正文是打字，所以走合并器：同一个节点上的连续编辑合成一次 PATCH，
+      // 静止 300ms 或失焦时发出去。
+      key: targetNodeId,
+      merge: (previous) => ({ ...previous, ...patch }),
+      send: (merged) => patchPlanNode(targetNodeId, merged),
+      confirm: (held, merged) =>
+        held.map((node) =>
+          node.id === targetNodeId ? { ...node, ...merged } : node,
+        ),
+      describe: {
+        scope: "计划树",
+        subject: nodeLabel(targetNodeId),
+        action: "update",
+      },
+      /**
+       * **不传 `failureMode`。** 标题与正文确实是作者打进去的字，但它们是一个结构
+       * 对象的属性，不是那份「本地状态本身就是劳动」的东西——规格 5.1 的名单上只
+       * 有 `setDraftText` 与 `setBeatRanges` 两处，计划树一处都没有。
+       */
+    });
+  };
+
+  const addTextRef = (targetNodeId: string, span: NarrativeSpan): string => {
+    const id = ulid();
+    const holder = nodesRef.current.find((node) => node.id === targetNodeId);
+    // 「第 N / M 处」按这个数数，新的一处排在最后。服务端 `_insert_at` 对
+    // `text_ref` 用同一个范围，所以「现在有几处」就是合法的插入点。
+    const ref: TextRef = {
+      ...span,
+      id,
+      position: holder?.textRefs.length ?? 0,
+      timePointId: null,
+    };
+    setPlanNodes(
+      nodesRef.current.map((node) =>
+        node.id === targetNodeId
+          ? { ...node, textRefs: [...node.textRefs, ref] }
+          : node,
+      ),
+    );
+    // 节点不在手上时本地那一趟本来就什么都没改，也就没有什么可写的。
+    if (holder === undefined) return id;
+    planSlot.write({
+      send: () =>
+        createTextRef(targetNodeId, {
+          id: ref.id,
+          position: ref.position,
+          from: ref.from,
+          to: ref.to,
+          timePointId: ref.timePointId,
+        }),
+      confirm: (held) =>
+        held.map((node) =>
+          node.id === targetNodeId
+            ? { ...node, textRefs: [...node.textRefs, copyTextRef(ref)] }
+            : node,
+        ),
+      describe: {
+        scope: "对应正文",
+        subject: holder.title,
+        action: "create",
+      },
+    });
+    // 同步返回，理由同 `insertPlanNode`：右栏建完当场跳到新的一处。
+    return id;
+  };
+
+  const updateTextRef = (
+    targetNodeId: string,
+    refId: string,
+    patch: Partial<Pick<TextRef, "from" | "to" | "timePointId">>,
+  ) => {
+    setPlanNodes(
+      nodesRef.current.map((node) =>
+        node.id === targetNodeId
+          ? {
+              ...node,
+              textRefs: node.textRefs.map((ref) =>
+                ref.id === refId ? { ...ref, ...patch } : ref,
+              ),
+            }
+          : node,
+      ),
+    );
+    planSlot.patch<Partial<Pick<TextRef, "from" | "to" | "timePointId">>>({
+      // 拖两端是连续动作，和改标题同一个理由走合并器。
+      key: refId,
+      merge: (previous) => ({ ...previous, ...patch }),
+      send: (merged) => patchTextRef(refId, merged),
+      confirm: (held, merged) =>
+        held.map((node) =>
+          node.id === targetNodeId
+            ? {
+                ...node,
+                textRefs: node.textRefs.map((ref) =>
+                  ref.id === refId ? copyTextRef({ ...ref, ...merged }) : ref,
+                ),
+              }
+            : node,
+        ),
+      describe: {
+        scope: "对应正文",
+        subject: nodeLabel(targetNodeId),
+        action: "update",
+      },
+    });
+  };
+
+  const removeTextRef = (targetNodeId: string, refId: string) => {
+    // 这一处上可能还压着没发出去的编辑，同 `deletePlanNode`：先发再删。
+    queue.flush();
+    const holder = nodesRef.current.find((node) => node.id === targetNodeId);
+    setPlanNodes(
+      nodesRef.current.map((node) =>
+        node.id === targetNodeId
+          ? { ...node, textRefs: node.textRefs.filter((ref) => ref.id !== refId) }
+          : node,
+      ),
+    );
+    if (holder === undefined) return;
+    if (!holder.textRefs.some((ref) => ref.id === refId)) return;
+    planSlot.write({
+      /**
+       * 对应正文没有级联，`deleted` 里就它自己一条——但照样要对账。放过这一条
+       * 就等于「有级联的对账、没级联的不对账」，而两者的响应是同一个形状。
+       */
+      send: async () => {
+        const answered = await deleteTextRefWrite(refId);
+        if (!answered.ok) return answered;
+        if (answered.deleted.length !== 1 || answered.deleted[0] !== refId) {
+          return {
+            ok: false,
+            failure: {
+              kind: "cascade_mismatch",
+              detail: `服务端删掉的是 ${answered.deleted.join("、")}，这边清掉的是 ${refId}。`,
+            },
+          };
+        }
+        return { ok: true, revision: answered.revision };
+      },
+      confirm: (held) =>
+        held.map((node) =>
+          node.id === targetNodeId
+            ? {
+                ...node,
+                textRefs: node.textRefs.filter((ref) => ref.id !== refId),
+              }
+            : node,
+        ),
+      describe: {
+        scope: "对应正文",
+        subject: holder.title,
+        action: "delete",
+      },
+    });
+  };
 
   /** 失败横条里这个节拍叫什么。 */
   const beatLabel = (id: string): string => {
@@ -1949,8 +2216,7 @@ function SessionState({
       setPlanFocus: setPlanFocusId,
       insertPlanNode,
       ensureChildAndDrill,
-      reorderPlanNode: (targetNodeId, targetSlot) =>
-        setPlanNodes(moveSiblingNode(nodesRef.current, targetNodeId, targetSlot)),
+      reorderPlanNode,
       deletePlanNode,
       updateNode,
       addTextRef,
