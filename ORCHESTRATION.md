@@ -458,6 +458,7 @@ orca orchestration send --type worker_done --subject "<短状态>" \
 | `worker-start` 报 `agent_prompt_stalled`，stage=`dispatch_input` | 与 agent 无关，Claude 和 Pi 都一样。Orca 对 TUI 接手的检测在这个环境下普遍失效 | **不是失败**，worktree 和终端已建好。复位 task → `--return-preamble` 取前导 → 自己 `terminal send` |
 | Coordinator 干完活报不出来，等待一直超时 | `worktree create --agent` 只起了 agent，**没建 task 与 dispatch** | 补一套：`task-create` → `dispatch --return-preamble` → `terminal send` |
 | 消息发出去了、`ok: true`，对方永远没反应 | `orchestration send` 只投收件箱，不唤醒终端 | 改用 `terminal send`。**尤其别和「等我答复前不要推进」叠加** |
+| `terminal send` 回了 `ok: true`，对方却一直是停的 | **漏了 `--enter`。** `ok: true` 只表示「字送进终端了」，不表示「提交了」——文本就停在输入行里，攒着，对方根本没看见。连发几条就攒几条 | `terminal send` **每次都带 `--enter`**。怀疑没送到就 `terminal read` 看输入行；已经攒住了就补一次 `terminal send --terminal <handle> --enter`（不带 `--text`），把攒下的一起提交 |
 | 发给 agent 的文本里有几句变成空白 | `--text "..."` 双引号内联时，反引号被 shell 当命令执行了 | 文本写进带引号的 heredoc 文件，再 `$(cat 文件)` |
 | 同一批消息反复出现 | 回复了但没 ack | `check --ack <deliveryId>`。**回复不算 ack** |
 | `check --wait` 报 `waiter_exists` | 有孤儿等待进程占着槽（多半是用 shell 的 `&` 起的） | 后台一律用 harness 的后台机制 |
