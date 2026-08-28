@@ -30,7 +30,29 @@
 12. **计划节点的 `candidates` 里没有「尚未在正文中发生的安排」标注**，模型拿到的是「当众揭穿 · t5」这样的条目，读起来像既成事实。
     **裁决：加上。**`08-14` PRD:255 的原话是「不与已成立的事实混排」，那是对**所有**计划节点出场处的要求，不只是主返回体。代价是一个字段。
 
-## 跨线路由（11）
+## 已关闭
+
+**第 11 条（黄金合同的 TS 半边）已完成**，`tap-fe-w1-golden` / `833a7d3`，合回于波 2。
+`grep projection-golden frontend/src` 从 0 命中变成 4 命中；20 条 `cases` 喂 `project()`、2 条 `version_cases` 喂 `versionAt()`，
+用 `it.each` 让每条用例在报告里有自己的名字。同时删掉 9 条被合同覆盖的手写断言（**黄金是唯一真相，手写的是副本**），
+并留了两条合同够不到、理由写在代码旁边的手写断言。
+
+**协调端复验的三个变异，都红在该红的地方**：
+
+| 变异 | 结果 |
+| --- | --- |
+| 清空 `cases` 与 `version_cases` | 红在 `carries cases for both projection shapes`：`expected 0 to be greater than 0` |
+| `standingAt` 闭区间改开区间 | 红 3 条，含 `project · exact existsFrom` |
+| `versionAt` 去掉「跳过失效版本」的 filter | 红 2 条，含 `only outside falls back initial` |
+
+**其中第一条值得单独记下来**：清空之后用例总数从 150 掉到 128——**22 条 `it.each` 是静默消失的，不是失败的**。
+参数化用例在数据源为空时会一起蒸发，而蒸发不会让任何东西变红。
+**所以「用例数下界」这条断言不是锦上添花，它是唯一拦得住这件事的东西**；
+以后任何由数据驱动的参数化测试都要配一条。
+
+---
+
+## 跨线路由（11 —— 已关闭，见上）
 
 11. **黄金合同的 TS 半边**：`grep -rn "projection-golden" frontend/` 0 命中，而 PRD 要求「Python 与 TS 两侧各自断言」。
     要动 `frontend/`，不在后端那格的边界内。**归波 2 的前端那一格，作为显式条目。**
