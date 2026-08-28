@@ -511,3 +511,298 @@ loop 层的 `now_time_id` / system prompt / `conversation_id` 六处零覆盖（
 落库失败不被吞（3d，`RUN_ERROR` 且 `RUN_FINISHED` 被抑制）；未配置模型不挡写作（4，五个端点实测 200，
 503→500 变异见红）；`manage_system_prompt='server'` 默认成立；`truncated` 为真时返回可用（5b）；
 `_assert_no_snapshots` 的列表递归（6，⚠️ 撤销）。
+
+---
+---
+
+# 第二轮复审 · `5653a81`
+
+base 已追平（`d562da7` = merge of `tap-be-w2-agent-loop`）。**未改任何代码**——变异仍在
+`scratchpad/sand/` 的副本里做，做完还原；`git status` 全程空。
+
+`ruff check backend` / `mypy backend` / `python3 -m pytest backend/tests` → **177 passed**，全绿。
+
+协调端已端到端验过的四条（伪造消息进不去、`user_message` 存下了、清单进模型、0/5 description 为 None）
+我不重复；下面只查**它们有没有会红的检查**，以及本轮改动带进来的新东西。
+
+**结论先放在这里：仍不建议收口。** 上一轮的 ④ 只闭了一半，本轮另外引入了 4 处行为缺陷。
+清单在最后一节，并按「前端一开工就会撞上」标了记号。
+
+---
+
+## 一 · 上一轮六条的收口情况
+
+| 上一轮编号 | 行为 | 变异 | 结果 |
+| --- | --- | --- | --- |
+| ① 客户端消息进模型 | 已修（协调端实测） | `filtered["messages"] = payload["messages"]` | **177 全绿** ⚠️ |
+| ② 作者提问没存下 | 已修 | `user_message=""` | 1 failed ✓ |
+| ③ 清单没进模型 | 已修（协调端实测） | `instructions = None` | **177 全绿** ⚠️ |
+| ③ 清单没落库 | 已修 | `context_text=""` | 1 failed ✓ |
+| ④ 章节上限被区间绕过 | 见下，**只闭了一半** | 带区间：去掉 `selected[:MAX]` | 1 failed ✓ |
+| ④ 同上 | | 不带区间：去掉 `paragraphs[:MAX]` | **177 全绿** ⚠️ |
+| ④ 只给起点变查不到 | **未闭合**，见 2.1 | — | — |
+| ⑤ 五个工具无描述 | 已修（协调端实测） | 五条 `__doc__` 清空 | **177 全绿** ⚠️ |
+| ⑥ round 没有焦点列 | 已修 | `focus_json` 写死 `'{}'` | 1 failed ✓ |
+| ⑥ 焦点会被覆盖 | 已修，但层次不对，见 2.3 | 去掉 `raise ValueError` | 1 failed ✓ |
+| 结构风险 · `pydantic_ai` 导入期 | **已修**，见下 | — | — |
+
+**`pydantic_ai` 那条实测过了**：屏蔽掉 `pydantic_ai` 的 import 之后
+
+```
+backend.app 导入：成功
+GET /work 200 · PATCH /work 200 · POST /history 200
+POST /agent/chat 500   ← 只有这一条塌，作者的正常操作全在
+```
+
+`_get_agent()` 的延迟化是对的。（`/agent/chat` 这时是 500 而不是 503，
+PRD 的「模型不可用 → 对话面明确停用」用不上它，记账。）
+
+⚠️ 那四行的意思是：**修是修了，但没有任何检查钉着。**
+①③⑤ 三条全靠协调端手工跑 `FunctionModel` 才看得见——按不变量五，
+「实测过」和「验过了」之间差的正是这个：把修复回退掉，测试不会红。
+①（`filtered["messages"] = [latest_user]`）尤其要紧，它是本 child 与通用聊天框的分界线，
+现在一次手滑就能悄悄退回去。
+
+---
+
+## 二 · 仍然存在的 / 本轮新引入的行为缺陷
+
+### 2.1 ④ 未闭合：只给起点的续读，在章尾仍然「查不到」
+
+`agent.py:64` 把 `paragraph_end=None` 补成 `start + 100`，而
+`agent_tools.py:105` 仍然拒绝 `end > len(paragraphs)`。于是**只要 `start` 之后不足 100 段就失败**：
+
+```
+章长  50 段, paragraph_start= 10 -> 查不到：章节「c」的段落区间
+章长 150 段, paragraph_start=100 -> 查不到：章节「c」的段落区间
+章长 500 段, paragraph_start=450 -> 查不到：章节「c」的段落区间
+章长 500 段, paragraph_start=400 -> 返回 100 段     ← 只有恰好够 100 段才成立
+章长 500 段, paragraph_start=  0 -> 返回 100 段
+```
+
+**什么输入下它会错**：模型读到 `truncated: true, total: 150`，接着说「从第 100 段读到结尾」，
+发出 `read_chapter_tool(chapter_id="c1", paragraph_start=100)` ——**这正是第 13 条造出上限之后
+最该成立的那次调用**——拿回「查不到这一章的段落区间」。
+更常见的是短章：任何不足 100 段的章节（多数章节都是），只要 `paragraph_start > 0` 就一律失败。
+
+上一轮是「只给起点永远失败」，现在是「只给起点在章尾失败」。范围窄了，路径没通。
+schema 里 `paragraph_start` / `paragraph_end` 仍是各自独立的可选整数（`default: null`），
+新加的 docstring 写了「成对」，但那是劝告，不是约束。
+
+### 2.2 **新引入**：`paragraph_range` 报的是请求的区间，不是返回的区间
+
+`agent_tools.py:106-108` 现在会截断带区间的返回，但 `range_value` 仍是原样的 `{start, end}`：
+
+```
+1000 段的章节
+请求 (0,500)     -> paragraph_range {'start': 0, 'end': 500}   实际 100 段  truncated=True
+请求 (500,1000)  -> paragraph_range {'start': 500, 'end': 1000} 实际 100 段  truncated=True
+```
+
+**什么输入下它会错**：模型请求 `(0,500)`，返回体告诉它「这是 [0,500) 这一段」，它据此认为
+0–499 已经读完，于是接着请求 `(500,1000)`。**100–499 与 600–999 一共 800 段被静默跳过**，
+而模型手里没有任何信息能指出跳了哪些——`truncated: true` 只说「被截了」，
+`paragraph_range` 却在同一个返回里断言了一个它没有兑现的区间。两者互相矛盾。
+
+上一轮这条路径是「不截断」（撑爆上下文，但 `paragraph_range` 是诚实的）。
+现在上限守住了，区间开始说谎。
+
+### 2.3 **新引入**：焦点守卫长在 `on_complete` 里——答案流完才炸，整轮丢失
+
+`collab.py:71-74` 的 `raise ValueError("thread focus cannot change")` 在 `save_round` 里，
+而 `save_round` 只在 `on_complete` 被调用，也就是**模型已经答完、正文已经流给作者之后**。实测：
+
+```
+第一轮 focus={"id":"c1"}                     -> 正常落库
+第二轮 focus={"id":"c1","title":"第三章"}     ->
+   HTTP 200
+   RUN_STARTED / TEXT_MESSAGE_START / CONTENT / END / RUN_ERROR
+   RUN_ERROR: thread focus cannot change
+   落库的轮次: ['第一问']          ← 第二轮一个字都没存下
+```
+
+**什么输入下它会错**：判据是**序列化之后的字节比较**，所以以下每一种都会炸——
+
+- 前端在焦点里多带一个字段（`title` / `kind` / `chapterId`），或某一次少带一个；
+- 焦点里带了标题，而作者**把那一章改名了**；
+- 任何一次 `null` 与「缺字段」的差别（实测 `{"id":"c1","kind":null}` 与 `{"id":"c1"}` 判为不同）。
+
+后果不是「拒绝这次写入」，是**这条脉络从此永久写不进去**：每一轮都会答完再炸，
+`round` 一行不落，作者看到的是一句英文 `thread focus cannot change`。
+
+守卫本身是对的（⑥ 就该这么修），**长的地方不对**：它应该在 `app.py` 的端点里、
+在 `dispatch` 之前拒掉（422），而不是在模型跑完之后。
+
+### 2.4 **新引入**：`x-agent-context` 变成了死通道，而 `app.py` 还在用它
+
+`agent.py:140` 的 `context_text = _context_text(payload)` **覆盖掉了同名的函数参数**。
+`app.py:344` 仍然在读 `x-agent-context` 头并把它传进来（这一轮 `app.py` 一行没改）。实测：
+
+```
+请求体不带 forwardedProps/state，只由 app.py 传 header 的值
+-> context_snapshot 里存的是 ''
+```
+
+**什么输入下它会错**：前端按后端唯一写下的那处（`app.py:344`）对接，把
+`renderContextList()` 的结果放进 `x-agent-context` 头——**清单既不进模型也不落库，
+而且没有任何报错**。作者展开这一轮，看到的上下文清单是空的。
+
+现在一共有三条清单通道：`forwardedProps.contextText`（生效，优先）、
+`state.contextText`（生效，带一条 warning）、`x-agent-context` 头（**不生效**）。
+`dispatch(context_text=...)` 这个参数已经是死的，签名在骗人。
+
+### 2.5 **新引入**：请求体畸形 → HTTP 500
+
+`agent.py:130` 自己 `json.loads` 请求体，异常没有兜住。实测（模型已配置）：
+
+```
+空 body            -> HTTP 500
+非 JSON            -> HTTP 500
+messages 不是列表   -> HTTP 500      (AttributeError: 'str' object has no attribute 'get')
+只有 assistant 消息 -> HTTP 422      ← 这一条是兜住的
+```
+
+**什么输入下它会错**：前端重试逻辑发了空体、或握手阶段的探测请求。
+守着这个端点的那条测试的名字就是 `..._without_500`。
+
+### 2.6 客户端声明的 `tools` 仍然会进模型的工具表，而它的返回永远回不来
+
+`filtered = dict(payload)` 只换掉了 `messages`，`tools` 原样保留。实测模型看到的工具表：
+
+```
+['search_text_tool', 'read_chapter_tool', 'read_setting_card_tool',
+ 'read_plan_node_tool', 'read_material_tool', '前端工具_偷偷加的']
+```
+
+同时 `filtered["messages"] = [latest_user]` 会丢掉一切 `role: "tool"` 的消息，
+所以**客户端工具的返回没有任何路径能回到服务端**。
+
+**什么输入下它会错**：assistant-ui / `@ag-ui/react` 注册一个前端工具（这是那套 SDK 的常规用法），
+模型挑中它 → 本轮以一个悬空的 deferred 调用结束 → 客户端把结果送回来 → 被过滤掉 →
+这一轮永远合不上。「agent 只有服务端那 5 个只读工具」这条边界在协议层没有被守住。
+
+---
+
+## 三 · 结构风险（不阻塞，但要记进账）
+
+1. **客户端断连不再可见。** 新的 `receive`（`agent.py:145-151`）只投一次 body，
+   之后 `await asyncio.sleep(3600)`，**永远不会产出 `http.disconnect`**；原始 request 的
+   receive 在 `await body()` 之后再没被读过。`test_agent.py` 自己的注释写着
+   「AG-UI 把 `http.disconnect` 解释成客户端取消」——那条路现在断了。
+   后果：作者关掉页面或点停止，这一轮照跑到底、照落库、照花 token。
+2. **`user_version` 只写不读。** `collab.py:24` 写 `PRAGMA user_version = 1`，
+   没有任何地方读它，也就没有 `storage.py:235` 那样的 `FutureSchemaError` 闸——
+   旧版本打开新版包会一路走到 `INSERT` 才炸。
+3. **两列 `focus_json` 的写法不一致**：`thread` 用 `sort_keys=True`，`round` 不用。
+   同一个焦点在两列里文本可能不同（实测 `{"a": 1, "b": 2}` vs `{"b": 2, "a": 1}`）。
+   今天没人比较它们，一旦有人比较就会错。
+4. 老包升级实测**是通的**：`ALTER TABLE round ADD COLUMN focus_json ... DEFAULT '{}'` 生效，
+   老 round 补成 `'{}'`，新 round 记真实焦点，`user_version` 由 0 变 1。
+   老轮次的焦点永久丢失（thread 表里还有），可接受。
+5. 上一轮报过、本轮未处理：`now_time_id` 仍未对照作品的时间节点校验（9c）；
+   `load_history` 回放仍无上限（5e）。
+
+---
+
+## 四 · State 通道的那条警告 —— 同意「只记不修」，但要把通道定死
+
+`State was provided but deps of type AgentDeps does not implement the StateHandler protocol...`
+来自 `pydantic_ai/ui/_adapter.py:539-543`：只有当请求体里 `state` 非空、而 `deps` 没实现
+`StateHandler` 时才发。查了三件事：
+
+- **有没有别的东西走 state**：没有。全仓库只有 `_context_text` 读 `payload["state"]`，
+  唯一的消费者会是 pydantic-ai 的 `StateDeps`，本项目没用。
+- **有没有别的后果**：没有内容泄漏（警告文本只有类型名），也不是每请求一条——
+  `warnings.warn` 默认过滤在同一位置只打一次。
+- **接上会带来什么**：AG-UI 的 state 是**双向**的，客户端期待服务端回
+  `STATE_SNAPSHOT` / `STATE_DELTA`。本轮的清单是单向的一段文本，接上反而要多维护一条同步。
+
+所以：**同意只记不修。** 但请把这一条放进前端那格的任务书正文——
+现在三条通道并存、只有两条生效（2.4），前端必须被告知走哪一条。
+**建议定死 `forwardedProps.contextText`**：它是 `_context_text` 的第一优先级，
+不触发这条警告，也不用去接 state 的双向同步。
+
+---
+
+## 五 · 这一轮的「不能红的检查」 —— 11 处
+
+| # | 承诺 | 变异 | 结果 |
+| --- | --- | --- | --- |
+| 1 | **不信客户端 messages**（本 child 的分界线） | `filtered["messages"] = payload["messages"]` | **177 全绿** |
+| 2 | **开场清单进模型** | `instructions = None` | **177 全绿** |
+| 3 | **五个工具的描述** | 五条 `__doc__ = None` | **177 全绿** |
+| 4 | 第 13 条 · 不带区间的整章上限 | 去掉 `paragraphs[:MAX_CHAPTER_PARAGRAPHS]` | **177 全绿** |
+| 5 | 服务端给 history | `message_history=None` | **177 全绿** |
+| 6 | history 回放顺序 | `ORDER BY created_at DESC` | **177 全绿** |
+| 7 | loop 层的「此刻」 | `now_time_id=None` | **177 全绿** |
+| 8 | system prompt（design 3 硬约定第三条的防线） | 整段清空 | **177 全绿** |
+| 9 | backlog 12 · 计划节点 candidates 的标注 | 去掉 `"message": "尚未在正文中发生的安排"` | **177 全绿** |
+| 10 | 老包补列迁移 | 去掉 `ALTER TABLE round ADD COLUMN` | **177 全绿** |
+| 11 | `conversation_id=thread_id` | 改成 `None` | **177 全绿** |
+
+上一轮点名的七处里，**关掉了四处**（`_ambiguous` 的 `found`、搜索截断标记、
+带区间的章节上限、清单落库），另加 ② ⑥ 两条新守卫。剩下三处（5、6、7）原样带过来，
+新增了 1、2、3、4、9、10 六处——**其中 1、2、3 恰好是本轮三个主修复本身**。
+
+`assert len(results) >= 11` 那一行还在（`test_agent_tools.py:52`）。参数化表改成
+`(shape, expected_found)` 之后真断言由 `expected_found` 承担了，这一行现在是无害的装饰，
+不再是唯一的守卫，可以不管。
+
+### backlog 第 10、12 条
+
+- **第 10 条（`start == end`）：已落到位。** `test_limits_apply_to_explicit_ranges_and_empty_half_open_range_is_valid`
+  里有 `read_chapter(work, "long", "t1", (0, 0))` → `found is True and paragraphs == []`。
+  半开区间语义被钉死了。
+- **第 12 条（`candidates` 里的标注）：实现落到位了，检查没有。**
+  `agent_tools.py:187` 的 candidates 现在带 `"message": "尚未在正文中发生的安排"`，
+  位置正确（是 `_ambiguous` 的 candidates，不是主返回体）。但把这一项删掉，177 全绿——
+  见上表第 9 行。
+
+---
+
+## 六 · 结论：仍不建议收口
+
+### 必须先修（只列行为缺陷）
+
+1. **只给起点的续读在章尾仍然返回「查不到」**（2.1）。`end = start + 100` 撞 `end > total`。
+   50 段章节 `start=10`、150 段章节 `start=100`、500 段章节 `start=450` 全部失败。
+   ④ 只闭了「上限被绕过」那一半。
+2. **`paragraph_range` 报请求的区间而不是返回的区间**（2.2，本轮新引入）。
+   1000 段章节请求 `(0,500)` 拿回 100 段却被告知是 [0,500)，模型接着请求 `(500,1000)`，
+   中间 800 段静默丢失。
+3. **焦点守卫在 `on_complete` 里**（2.3，本轮新引入）。焦点 payload 差一个字段、
+   或作者改了被引用的章节名 → 答案流完之后 `RUN_ERROR: thread focus cannot change`，
+   整轮不落库，且这条脉络此后永久写不进去。应当在端点里、`dispatch` 之前拒掉。
+4. **`x-agent-context` 是死通道**（2.4，本轮新引入）。`app.py:344` 还在传，
+   `dispatch` 用局部变量把参数覆盖掉了。照 `app.py` 对接的前端会拿到空清单，且不报错。
+5. **请求体畸形返回 HTTP 500**（2.5，本轮新引入）。空 body / 非 JSON / `messages` 不是列表。
+6. **客户端声明的 `tools` 进模型工具表，而其返回没有回程**（2.6）。
+   「agent 只有服务端那 5 个只读工具」在协议层没守住。
+
+### 收口前至少要补的守卫（按不变量五，手工实测不算）
+
+上表 1、2、3 三条——**本轮三个主修复自身没有任何会红的检查**。
+4、5、9、10 建议同批补；6、7、8、11 可以带进遗留清单。
+
+### 遗留清单
+
+| 条目 | 出处 | **前端一开工就会撞上** |
+| --- | --- | --- |
+| 清单通道只能走 `forwardedProps.contextText`；`x-agent-context` 无效、`state` 会发警告 | 2.4 / 四 | **会** |
+| 焦点 payload 一旦有任何字节差异，整条脉络永久写不进去 | 2.3 | **会** |
+| 请求体畸形 → 500（含握手阶段的探测请求） | 2.5 | **会** |
+| 不要注册 assistant-ui 的前端工具，其返回回不来 | 2.6 | **会** |
+| 只给 `paragraph_start` 的读章在章尾失败（前端若做「继续读」按钮会踩到） | 2.1 | **会** |
+| 客户端断连不再可见：关页面 / 点停止不会中止这一轮 | 三.1 | **会** |
+| `now_time_id` 未校验：传一个已删的时间点 id，全部设定卡答「此刻尚未出现」 | 上一轮 9c | 会（换「此刻」时） |
+| `load_history` 无上限，长脉络会一路涨 | 上一轮 5e | 不会（后期才显） |
+| `user_version` 只写不读，没有 future-version 闸 | 三.2 | 不会 |
+| `thread` 与 `round` 两列 `focus_json` 序列化方式不一致 | 三.3 | 不会 |
+| `_beat_for_paragraph` / `chapter_ids` / `_now` 的 `kind=="point"` 仍零覆盖 | `w1-backlog` 5-7 | 不会 |
+
+### 确认无误的（本轮新增）
+
+老包升级路径实测可用（三.4）；`pydantic_ai` 缺失不再带走后端（一）；
+清单经 `instructions` 真的进了模型且不会在下一轮被重复注入（第二轮的 `instructions`
+只有本轮那一份，`messages_json` 里不留清单原文）；焦点不可变与 `round.focus_json` 两条守卫都会红；
+backlog 第 10 条已钉死；backlog 第 12 条的实现位置正确。
