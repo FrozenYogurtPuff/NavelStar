@@ -18,6 +18,10 @@ def _connect(package: str | Path) -> sqlite3.Connection:
     conn = sqlite3.connect(root / "collab.sqlite3")
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(round)")}
+    if columns and "focus_json" not in columns:
+        conn.execute("ALTER TABLE round ADD COLUMN focus_json TEXT NOT NULL DEFAULT '{}'")
+    conn.execute("PRAGMA user_version = 1")
     conn.executescript(
         """
         CREATE TABLE IF NOT EXISTS thread (
@@ -27,7 +31,7 @@ def _connect(package: str | Path) -> sqlite3.Connection:
         CREATE TABLE IF NOT EXISTS round (
           id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES thread(id),
           created_at TEXT NOT NULL, user_message TEXT NOT NULL,
-          messages_json TEXT NOT NULL
+          messages_json TEXT NOT NULL, focus_json TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS context_snapshot (
           id INTEGER PRIMARY KEY AUTOINCREMENT, round_id TEXT NOT NULL REFERENCES round(id),
@@ -64,14 +68,19 @@ def save_round(
     message_json = ModelMessagesTypeAdapter.dump_json(messages, ensure_ascii=False).decode()
     now = _now()
     with _connect(package) as conn:
+        focus_json = json.dumps(focus, ensure_ascii=False, sort_keys=True)
+        existing = conn.execute("SELECT focus_json FROM thread WHERE id=?", (thread_id,)).fetchone()
+        if existing is not None and existing[0] != focus_json:
+            raise ValueError("thread focus cannot change")
         conn.execute(
             "INSERT INTO thread(id,focus_json,created_at,updated_at) VALUES(?,?,?,?) "
-            "ON CONFLICT(id) DO UPDATE SET focus_json=excluded.focus_json,updated_at=excluded.updated_at",
-            (thread_id, json.dumps(focus, ensure_ascii=False), now, now),
+            "ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at",
+            (thread_id, focus_json, now, now),
         )
         conn.execute(
-            "INSERT INTO round(id,thread_id,created_at,user_message,messages_json) VALUES(?,?,?,?,?)",
-            (round_id, thread_id, now, user_message, message_json),
+            "INSERT INTO round(id,thread_id,created_at,user_message,messages_json,focus_json) VALUES(?,?,?,?,?,?)",
+            (round_id, thread_id, now, user_message, message_json,
+             json.dumps(focus, ensure_ascii=False)),
         )
         conn.execute("INSERT INTO context_snapshot(round_id,context_text) VALUES(?,?)", (round_id, context_text))
         conn.executemany(
