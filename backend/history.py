@@ -25,6 +25,10 @@ class HistoryError(PackageError):
     """Invalid history request or damaged history store."""
 
 
+class InvalidSnapshotError(HistoryError):
+    """A history file is not a usable work database."""
+
+
 def _history_dir(package: str | Path) -> Path:
     root = package_db_path(package).parent / HISTORY_DIRNAME
     root.mkdir(exist_ok=True)
@@ -54,7 +58,7 @@ def _new_id() -> str:
     return datetime.now(UTC).strftime("%Y%m%d%H%M%S") + secrets.token_hex(8)
 
 
-def _cleanup(conn: sqlite3.Connection, now: datetime) -> None:
+def _cleanup(conn: sqlite3.Connection, now: datetime) -> list[str]:
     """Keep manual rows, recent automatic rows, daily and weekly sentinels."""
     rows = conn.execute(
         "SELECT id, created_at, source FROM version WHERE source <> 'manual' ORDER BY created_at DESC"
@@ -79,6 +83,7 @@ def _cleanup(conn: sqlite3.Connection, now: datetime) -> None:
             weekly.setdefault(key, row[0])
     keep.update(daily.values())
     keep.update(weekly.values())
+    removed = [row[0] for row in rows if row[0] not in keep]
     if keep:
         marks = ",".join("?" for _ in keep)
         conn.execute(
@@ -87,6 +92,10 @@ def _cleanup(conn: sqlite3.Connection, now: datetime) -> None:
         )
     elif rows:
         conn.execute("DELETE FROM version WHERE source <> 'manual'")
+    # Delete the index rows first. If the process dies while unlinking, the
+    # result is only an orphan file, which can be cleaned later; the inverse
+    # order would leave an index row pointing at an unusable snapshot.
+    return removed
 
 
 def create_version(
@@ -121,10 +130,16 @@ def create_version(
         # Retention is evaluated against the newest stored edit time, which
         # keeps deterministic historical imports from making newer rows look
         # like future data during a batch cleanup.
-        newest = conn.execute("SELECT max(created_at) FROM version").fetchone()[0]
+        newest = conn.execute(
+            "SELECT max(created_at) FROM version WHERE source <> 'manual'"
+        ).fetchone()[0]
         cleanup_at = _timestamp(datetime.fromisoformat(newest)) if newest else stamp
-        _cleanup(conn, cleanup_at)
+        removed = _cleanup(conn, cleanup_at)
         conn.commit()
+        # Filesystem cleanup follows the committed index transaction. A crash
+        # here leaves only unindexed orphan snapshots, never an indexed hole.
+        for removed_id in removed:
+            (history / f"{removed_id}.sqlite3").unlink(missing_ok=True)
     except Exception:
         conn.rollback()
         output.unlink(missing_ok=True)
@@ -157,30 +172,51 @@ def restore_version(package: str | Path, version_id: str) -> dict[str, Any]:
     snapshot = _history_dir(package) / f"{version_id}.sqlite3"
     if not snapshot.is_file():
         raise NotFoundError(f"history snapshot is missing: {version_id}")
+    # Validate before touching the authoritative database: external sync tools
+    # can leave a truncated or non-SQLite snapshot behind.
+    try:
+        with sqlite3.connect(snapshot) as check:
+            check.execute("PRAGMA integrity_check").fetchone()
+            table = check.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='work'"
+            ).fetchone()
+            if table is None:
+                raise InvalidSnapshotError(f"history snapshot has no work table: {version_id}")
+            work = check.execute("SELECT revision FROM work WHERE id=1").fetchone()
+            if work is None:
+                raise InvalidSnapshotError(f"history snapshot has no work row: {version_id}")
+            restored_revision = int(work[0])
+    except (sqlite3.DatabaseError, OSError) as exc:
+        raise InvalidSnapshotError(f"history snapshot is damaged: {version_id}") from exc
     # This must complete before touching the authoritative database.
-    before = create_version(package, source="before-restore", label="还原前")
+    before = before_restore(package)
     db = package_db_path(package)
     replacement = db.with_name(f".{db.name}.{secrets.token_hex(8)}.tmp")
     try:
         shutil.copyfile(snapshot, replacement)
         replacement.replace(db)
+        # Crash-window acceptance (single-user v1): a process stop between
+        # rename and sidecar removal may let an old WAL replay on next open.
+        # Eliminating this requires an application-wide connection registry.
         for sidecar in (Path(f"{db}-wal"), Path(f"{db}-shm")):
             sidecar.unlink(missing_ok=True)
+        # Derived cleanup is best-effort in v1; there are no current readers,
+        # so a locked/unwritable cache is tolerated until a rebuild consumer
+        # exists and can turn this into an observable error.
         shutil.rmtree(db.parent / DERIVED_DIRNAME, ignore_errors=True)
         (db.parent / DERIVED_DIRNAME).mkdir(exist_ok=True)
     except Exception:
         replacement.unlink(missing_ok=True)
         raise
-    restored_conn = sqlite3.connect(db)
-    try:
-        revision = int(restored_conn.execute("SELECT revision FROM work WHERE id=1").fetchone()[0])
-    finally:
-        restored_conn.close()
-    return {"revision": revision, "beforeRestoreId": before["id"]}
+    return {"revision": restored_revision, "beforeRestoreId": before["id"]}
 
 
 def ensure_session_snapshot(package: str | Path, *, now: datetime | None = None) -> dict[str, str] | None:
-    """Create at most one session snapshot per UTC day."""
+    """Create at most one session snapshot per UTC day.
+
+    UTC is intentional; the known trade-off is that travel across time zones
+    can yield duplicate or missing snapshots relative to a local calendar day.
+    """
     stamp = _timestamp(now)
     rows = list_versions(package)
     for row in rows:

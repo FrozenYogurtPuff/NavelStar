@@ -3,8 +3,15 @@ from __future__ import annotations
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
-from backend.history import create_version, ensure_session_snapshot, list_versions, restore_version
+from backend.history import (
+    InvalidSnapshotError,
+    create_version,
+    ensure_session_snapshot,
+    list_versions,
+    restore_version,
+)
 from backend.storage import connect, create_package
 
 
@@ -54,7 +61,7 @@ def test_session_snapshot_is_once_per_day(tmp_path: Path) -> None:
 
 def test_manual_never_cleaned_and_automatic_retention(tmp_path: Path) -> None:
     path = package(tmp_path)
-    now = datetime(2026, 8, 25, tzinfo=UTC)
+    now = datetime(2026, 8, 25, 12, tzinfo=UTC)
     create_version(path, label="手动保留", created_at=now - timedelta(days=100))
     for days in range(40):
         create_version(path, source="session", label="自动", created_at=now - timedelta(days=days))
@@ -63,3 +70,50 @@ def test_manual_never_cleaned_and_automatic_retention(tmp_path: Path) -> None:
     automatic = [row for row in rows if row["source"] != "manual"]
     # The seven-day window is inclusive, so days 0..7 are retained.
     assert len(automatic) == 8 + 23 + 2
+    # Two rows on day 8 distinguish the latest daily sentinel from the first.
+    # Use a fresh package because each save prunes immediately.
+    path = package(tmp_path / "daily")
+    create_version(path, source="session", label="现在", created_at=now)
+    day8 = now - timedelta(days=8)
+    old = create_version(path, source="session", label="旧", created_at=day8 - timedelta(minutes=1))
+    new = create_version(path, source="session", label="新", created_at=day8)
+    rows = list_versions(path)
+    assert old["id"] not in {row["id"] for row in rows}
+    assert new["id"] in {row["id"] for row in rows}
+    # Day 7 is recent while day 8 is in the daily bucket.
+    day7 = create_version(path, source="session", label="第7天", created_at=now - timedelta(days=7))
+    day8b = create_version(path, source="session", label="第8天", created_at=now - timedelta(days=8) + timedelta(minutes=1))
+    rows = list_versions(path)
+    assert day7["id"] in {row["id"] for row in rows}
+    assert day8b["id"] in {row["id"] for row in rows}
+
+
+def test_restore_snapshot_validation_happens_before_replacement(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    version = create_version(path, label="有效")
+    snapshot = path / "history" / f"{version['id']}.sqlite3"
+    snapshot.write_bytes(b"not sqlite")
+    before = (path / "work.sqlite3").read_bytes()
+    try:
+        restore_version(path, version["id"])
+    except InvalidSnapshotError:
+        pass
+    else:
+        raise AssertionError("damaged snapshot unexpectedly restored")
+    assert (path / "work.sqlite3").read_bytes() == before
+    assert len(list_versions(path)) == 1
+
+
+def test_restore_stops_when_before_snapshot_fails(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    version = create_version(path, label="目标")
+    before = (path / "work.sqlite3").read_bytes()
+    with patch("backend.history.before_restore", side_effect=OSError("disk full")):
+        try:
+            restore_version(path, version["id"])
+        except OSError:
+            pass
+        else:
+            raise AssertionError("failed before snapshot unexpectedly continued")
+    assert (path / "work.sqlite3").read_bytes() == before
+    assert len(list_versions(path)) == 1

@@ -162,6 +162,7 @@ def test_openapi_schema_is_exportable(seeded: Path) -> None:
 def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
     schema = TestClient(create_app(seeded)).get("/openapi.json").json()
     expected = {
+        ("get", "/history"): ("HistoryVersion", {"id", "createdAt", "label", "source"}),
         ("put", "/chapters/{chapter_id}/text"): ("RevisionResponse", {"revision"}),
         ("post", "/chapters/{chapter_id}/beats"): ("RevisionResponse", {"revision"}),
         ("patch", "/beats/{beat_id}"): ("RevisionResponse", {"revision"}),
@@ -209,24 +210,29 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("delete", "/cards/{kind}/{card_id}/snapshots/{time_point_id}"): ("RevisionResponse", {"revision"}),
         ("patch", "/cards/{kind}/{card_id}/existence"): ("RevisionResponse", {"revision"}),
     }
-    write_routes = {
+    app_routes = {
         (method.lower(), route.path)
         for route in create_app(seeded).routes
         if isinstance(route, APIRoute)
         for method in (route.methods or set())
-        if method in {"POST", "PUT", "PATCH", "DELETE"}
+        if method in {"GET", "POST", "PUT", "PATCH", "DELETE"}
     }
-    assert set(expected) == write_routes | {
+    assert set(expected) | {
+        ("get", "/work"),
         ("get", "/time-nodes/{node_id}/delete-impact"),
         ("get", "/concepts/{concept_id}/delete-impact"),
-    }
+    } == app_routes
 
     for (method, path), (model_name, keys) in expected.items():
         response_schema = schema["paths"][path][method]["responses"]["200"]["content"][
             "application/json"
         ]["schema"]
         assert response_schema.get("additionalProperties") is not True, (method, path)
-        assert response_schema["$ref"] == f"#/components/schemas/{model_name}"
+        if method == "get" and path == "/history":
+            assert response_schema["type"] == "array"
+            assert response_schema["items"]["$ref"] == f"#/components/schemas/{model_name}"
+        else:
+            assert response_schema["$ref"] == f"#/components/schemas/{model_name}"
         model_schema = schema["components"]["schemas"][model_name]
         if model_name == "DeleteImpact":
             assert set(model_schema["properties"]) == keys, (method, path)
@@ -241,7 +247,7 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
 def test_write_routes_disable_response_filtering(seeded: Path) -> None:
     app = create_app(seeded)
     for route in app.routes:
-        if isinstance(route, APIRoute):
+        if isinstance(route, APIRoute) and route.path != "/history":
             assert route.response_field is None, (sorted(route.methods or set()), route.path)
 
 

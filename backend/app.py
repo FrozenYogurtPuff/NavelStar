@@ -6,7 +6,7 @@ import argparse
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import Field
@@ -32,7 +32,13 @@ from .cards import (
     update_relation,
     write_card_text,
 )
-from .history import create_version, list_versions, restore_version
+from .history import (
+    InvalidSnapshotError,
+    create_version,
+    ensure_session_snapshot,
+    list_versions,
+    restore_version,
+)
 from .manuscript import DuplicateIdError
 from .materials import (
     MaterialConstraintError,
@@ -215,8 +221,21 @@ class HistoryRestoreResponse(ResponseModel):
     before_restore_id: str
 
 
+async def history_write_guard(request: Request) -> None:
+    """Take the once-per-UTC-day session point before the first content write.
+
+    UTC is intentional: local-day semantics would require a persisted author
+    timezone and travel can produce surprising duplicate/missing local days.
+    History endpoints themselves are excluded because they are metadata actions.
+    """
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not request.url.path.startswith("/history"):
+        package = request.query_params.get("package") or request.app.state.default_package
+        if package is not None:
+            ensure_session_snapshot(package)
+
+
 def create_app(default_package: str | Path | None = None) -> FastAPI:
-    app = FastAPI(title="NavelStar Backend", version="0.1.0")
+    app = FastAPI(title="NavelStar Backend", version="0.1.0", dependencies=[Depends(history_write_guard)])
     app.state.default_package = Path(default_package).expanduser() if default_package else None
 
     def selected_package(package: str | None) -> Path:
@@ -276,13 +295,17 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     async def write_busy_handler(_: Any, exc: WriteBusyError) -> JSONResponse:
         return JSONResponse(status_code=503, content={"error": "write_busy", "detail": str(exc)})
 
+    @app.exception_handler(InvalidSnapshotError)
+    async def invalid_snapshot_handler(_: Any, exc: InvalidSnapshotError) -> JSONResponse:
+        return JSONResponse(status_code=422, content={"error": "invalid_snapshot", "detail": str(exc)})
+
     @app.exception_handler(PackageError)
     async def package_handler(_: Any, exc: PackageError) -> JSONResponse:
         return JSONResponse(
             status_code=422, content={"error": "invalid_package", "detail": str(exc)}
         )
 
-    @app.get("/history", response_model=None)
+    @app.get("/history", response_model=list[HistoryVersion], responses={200: {"model": list[HistoryVersion]}})
     def get_history(
         package: Annotated[str | None, Query(description="Path to a .navelstar package")] = None,
     ) -> list[dict[str, str]]:
