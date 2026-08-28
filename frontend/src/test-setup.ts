@@ -57,6 +57,36 @@ function deletionBody(url: string): { revision: number; deleted: string[] } | nu
   if (relation !== null) {
     return { revision, deleted: [decodeURIComponent(relation[1])] };
   }
+  /**
+   * 计划节点删的是**整棵子树，连同子树上每一处对应正文**（`backend/plan.py` 的
+   * `delete_plan_node`）。只回它自己一条，对账就必然不一致——那批点击型测试会
+   * 因为一件与它们无关的事被打回去。
+   */
+  const planNode = /\/plan-nodes\/([^/?]+)$/.exec(url);
+  if (planNode !== null) {
+    const doomed = new Set<string>();
+    const collect = (nodeId: string) => {
+      if (doomed.has(nodeId)) return;
+      doomed.add(nodeId);
+      sampleWork.nodes
+        .filter((node) => node.parentId === nodeId)
+        .forEach((child) => collect(child.id));
+    };
+    collect(decodeURIComponent(planNode[1]));
+    return {
+      revision,
+      deleted: [
+        ...doomed,
+        ...sampleWork.nodes
+          .filter((node) => doomed.has(node.id))
+          .flatMap((node) => node.textRefs.map((ref) => ref.id)),
+      ],
+    };
+  }
+  const textRef = /\/text-refs\/([^/?]+)$/.exec(url);
+  if (textRef !== null) {
+    return { revision, deleted: [decodeURIComponent(textRef[1])] };
+  }
   return null;
 }
 
