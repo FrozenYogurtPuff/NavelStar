@@ -435,7 +435,11 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
         outstanding -= 1;
         // 链真的空了、而且没有挂着的失败，才敢说「已保存」——中间那些成功只是
         // 路过，而 `error` 不能被一句迟到的 `saved` 盖掉。
-        if (outstanding === 0 && !failed) status("saved");
+        //
+        // **合并器也要空。** 一笔立刻发出去的写入落库了，不代表还等在防抖里的
+        // 那句话也落库了：它们是两回事，而顶栏只有一颗点。漏掉这个条件，作者
+        // 敲完字随手点一下别的东西，顶栏就会替一句还在内存里的话打包票。
+        if (outstanding === 0 && pending.size === 0 && !failed) status("saved");
       }
     });
   };
@@ -509,6 +513,15 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
         describe: job.describe,
         mode: job.failureMode ?? "rollback",
       });
+      /**
+       * **进了合并器就算「保存中」，不必等它真的发出去**（design.md 4.1：saving
+       * 是「链上有未完成的写入，**或防抖里有待发的补丁**」）。
+       *
+       * 这 300 毫秒正是顶栏最该说实话的时候：作者刚敲完一句，屏幕上有、磁盘上
+       * 没有。等到请求发出去才转「保存中」，顶栏就会在这段窗口里显示绿色的
+       * 「已保存」——那是它存在的理由被反过来用了。
+       */
+      status("saving");
       stopTimer();
       timer = setTimeout(flushPending, WRITE_DELAY);
     };
