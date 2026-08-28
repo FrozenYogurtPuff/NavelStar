@@ -507,9 +507,9 @@ describe("timeline page: its own viewing time, and the way back to 此刻", () =
     // 拨的是查看时间，此刻没有跟着走。
     expect(nowStrip()).toHaveTextContent(/此刻\s*入司夜/);
 
-    fireEvent.click(screen.getByLabelText("时间轴页回到当前时刻"));
+    fireEvent.click(screen.getByLabelText("时间轴页回到此刻"));
     expect(selectedTitle()).toHaveValue("入司夜");
-    expect(screen.queryByLabelText("时间轴页回到当前时刻")).toBeNull();
+    expect(screen.queryByLabelText("时间轴页回到此刻")).toBeNull();
   });
 
   it("does not call a selected folder a viewing time", () => {
@@ -517,7 +517,7 @@ describe("timeline page: its own viewing time, and the way back to 此刻", () =
     // 文件夹是一段时间不是一个时刻，选中它没有「拨到别处」这回事。
     fireEvent.click(listRow(/青绫案发/));
     expect(screen.getByLabelText("文件夹名称")).toHaveValue("青绫案发");
-    expect(screen.queryByLabelText("时间轴页回到当前时刻")).toBeNull();
+    expect(screen.queryByLabelText("时间轴页回到此刻")).toBeNull();
   });
 
   it("opens the folders 此刻 is folded inside", () => {

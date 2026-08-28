@@ -76,30 +76,51 @@ function NowStrip() {
     <div
       role="group"
       aria-label="此刻"
-      className="flex h-9 shrink-0 items-center gap-4 overflow-x-auto border-t border-[#ece5db] px-6 text-[13px]"
+      className="relative flex h-9 shrink-0 items-center border-t border-[#ece5db] px-6 text-[13px]"
     >
-      <span className="flex shrink-0 items-center gap-2 text-[#8d8277]">
-        <Glyph name="clock" className="text-[14px] text-[#a0958a]" />
-        此刻
-        <span className="font-medium text-[#4a4139]">
-          {timeTitle(session.planWork, session.nowTimeId)}
+      {/*
+        「此刻 X ⚠ 某页正在查看「Y」」相对**整条栏**居中，所以它绝对定位，不和
+        右边那些按钮排在同一条流里。
+
+        把文字和按钮放进同一个 flex 行再 `justify-center` 是不行的：那样居中的是
+        「文字 + 按钮」这个整体，按钮有多宽，文字就偏左多少——而按钮的宽度取决于
+        当下有几页在漂移，于是同一句话会随着别处的状态左右挪动。绝对定位让这段
+        文字的位置只由它自己决定：**把按钮整个拿掉，它一个像素都不会动。**
+
+        不可点，所以 `pointer-events-none`——它盖在整条栏上，挡住右边的按钮就是
+        另一种「屏幕上能点的东西点了没反应」。
+      */}
+      <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-4 overflow-hidden px-6">
+        <span className="flex shrink-0 items-center gap-2 text-[#8d8277]">
+          <Glyph name="clock" className="text-[14px] text-[#a0958a]" />
+          此刻
+          <span className="font-medium text-[#4a4139]">
+            {timeTitle(session.planWork, session.nowTimeId)}
+          </span>
         </span>
-      </span>
-      {drifts.map((drift) => (
-        <span key={drift.page} className="flex shrink-0 items-center gap-1">
-          <span className="text-[#9a5a00]">
+        {drifts.map((drift) => (
+          <span key={drift.page} className="shrink-0 truncate text-[#9a5a00]">
             ⚠ {drift.page}正在查看「{drift.title}」
           </span>
+        ))}
+      </div>
+      {/*
+        按钮靠右。`relative` 是为了排在上面那层绝对定位的兄弟之上——同为定位元素
+        时后来者在上，它才点得到。
+      */}
+      <div className="relative ml-auto flex shrink-0 items-center gap-1">
+        {drifts.map((drift) => (
           <button
+            key={drift.page}
             type="button"
-            aria-label={`${drift.page}回到当前时刻`}
+            aria-label={`${drift.page}回到此刻`}
             onClick={drift.back}
             className="rounded-md px-2 py-0.5 text-[#9a5a00] transition hover:bg-white"
           >
-            ⟳ 回到当前时刻
+            ⟳ 回到此刻
           </button>
-        </span>
-      ))}
+        ))}
+      </div>
     </div>
   );
 }
