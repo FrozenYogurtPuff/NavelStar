@@ -62,3 +62,45 @@ if (composingRef.current) return;
 ## 建议
 
 返还实现方补充一个真正可观察且 mutation-backed 的组合期间标记测试（例如以可控 selection/range 或 spy 断言 `syncSelection` 的实际效果/调用结果，确保去掉组合 guard 后测试失败），并重新核实/修正 `9213328` 关于旧测试形态“确实不能红”的证据说明。实现代码本轮未修改；所有临时变异均已还原。
+
+## 第二轮
+
+通过
+
+### 1. 两条对照独立复现
+
+- **去掉 `if (composingRef.current) return;`：确认能红。** 临时删除 `PlainTextManuscript.tsx` 中 `syncSelection` 的组合守卫后，运行 `cd frontend && npx vitest run src/manuscript.test.tsx`，新增测试失败：
+
+  ```text
+  expected "vi.fn()" to not be called at all, but actually been called 2 times
+  ```
+
+  两次调用均来自组合期间的两次 `keyUp`，直接证明标记/选区回调在组合期间被错误触发。
+
+- **去掉几何补丁：确认正向对照先塌。** 临时将 `withCaretGeometry` 改为不安装 `Range.prototype.getClientRects` / `getBoundingClientRect` 补丁后，同一测试失败于正向基线断言：
+
+  ```text
+  expected "vi.fn()" to be called 1 times, but got 0 times
+  ```
+
+  同时捕获未处理错误：
+
+  ```text
+  TypeError: range.getClientRects is not a function
+  ```
+
+  这证明正向基线确实依赖几何补丁来跑通 `syncSelection`，负向断言不是“天然不调用”的恒真断言。
+
+两条对照均按收口判据独立复现，未发现“该红而不红”。
+
+### 2. 几何补丁的恒真风险
+
+未发现。补丁只为 jsdom 补齐被测路径实际调用的两个几何 API，并在测试结束后恢复原实现；正向基线明确要求回调调用一次且检查 `{from: 2, to: 2}`，组合期间明确要求零次调用，`compositionend` 后又明确要求一次调用并检查 `{from: 4, to: 4}`，这些断言仍有真实的失败条件。
+
+### 3. verify
+
+先执行 `uptime`，load averages 为 `5.66 5.72 6.51`，低于 25，无需等待。随后执行 `cd frontend && npm run verify`，全绿：23 个测试文件、756 条测试通过，API check、typecheck、test、build 均通过。
+
+### 未覆盖
+
+无；本轮仅核验新增组合标记测试及其两条指定反向变异，上一轮 Finding 5 按要求不在本轮范围内。
