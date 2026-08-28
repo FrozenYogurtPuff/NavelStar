@@ -196,6 +196,22 @@
   一句「等结论出来我再处理」是计划不是动作，回合一结束就没人在等，worker 报上来的东西
   只会躺在收件箱里。自查一招：`orca terminal read --terminal <自己的 handle>`，
   看状态栏有没有 `N shell`；没有就是没在等
+- **怎么判一个 worker 是在想还是停住了**（2026-08-28 实测，别再重新试一遍）：
+
+  | 探针 | 对 Claude worker | 对 Pi worker |
+  | --- | --- | --- |
+  | transcript mtime（`~/.claude/projects/<路径转->/`）| **可靠**，几秒内还在写就是在干活 | 无 transcript，用不了 |
+  | `orca terminal read`（默认与 `--screen`）| **没用**，已知在干活的终端也返回 0 字 | 同样 0 字 |
+  | worktree 的 `lastActivityAt` | **不可靠**，正在写代码的 worker 显示 73 分钟没动 | 同样不可靠 |
+  | 工作区文件 mtime（含 `.git`）| 会漏，评审跑完变异会改回去 | **已交报告的对照也是 0**，分不出来 |
+
+  **Pi worker 目前没有可用的存活探针。** 判据只能是「与同批兄弟任务的耗时对比」，
+  外加它开工时留下的痕迹（`npm ci` 建的 `node_modules`、补的 `.trellis/.developer`）。
+  真要确认就 `terminal send` 问一句——但那会打断它，别当默认动作。
+
+  **每次用一个新探针之前，先拿一个「我确知在干活」的终端做对照。** 这一天里两个探针
+  都是靠对照才发现它们对任何输入都给同一个答案的。
+
 - **`check --wait` 超时后第一件事是扫分支，不是接着等**：
   ```bash
   for B in <本波每条 worker 分支>; do echo "$B: $(git rev-list --count wire-the-writes..$B)"; done
