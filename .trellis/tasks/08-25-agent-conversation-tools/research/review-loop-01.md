@@ -1081,3 +1081,128 @@ POST /agent/chat?package=<打错的路径>  -> 404 package_not_found
 - 用户消息的 `content` 若是结构化数组，`round.user_message` 里存的是 JSON 串而不是文本
   （AG-UI 协议里它是字符串，风险低）
 - `w1-backlog` 5、6、7（`_beat_for_paragraph` / `chapter_ids` 过滤 / `_now` 的 `kind=="point"`）仍零覆盖
+
+---
+---
+
+# 收口结论 · `f865de6`
+
+base：`9969ca2`。**未改任何代码**，`git status` 全程空。
+`ruff check backend` / `mypy backend` / `python3 -m pytest backend/tests` → **183 passed**。
+
+协调端已端到端验过的那条必修（422 + 固定安全句 + 守卫真红）我不重复。
+下面只做三件事：对账、查这一笔有没有带进新东西、给最终清单。
+
+**结论：建议收口。**
+
+---
+
+## 一 · 三轮的行为缺陷对账 —— 19 条全部关闭
+
+我按「主条目」记了 14 条，协调端按「可独立观察的错误行为」记了 19 条。两个数对得上，
+差的 5 条是主条目里各自含两个独立观察点（下表用 `a/b` 标出）。
+
+| # | 行为缺陷 | 提出 | 现状 | 凭什么说关闭 |
+| --- | --- | --- | --- | --- |
+| 1a | 客户端伪造的 assistant 轮次进模型 | 一轮 | 关 | 协调端实测；`filtered["messages"] = payload["messages"]` → 红 |
+| 1b | 客户端伪造的**工具返回**进模型，而 `tool_call` 不留痕 | 一轮 | 关 | 同上一条守卫 |
+| 2 | 作者的提问一条也没存下 | 一轮 | 关 | `user_message=""` → 红 |
+| 3a | 开场上下文清单从没进过模型 | 一轮 | 关 | `instructions = None` → 红 |
+| 3b | 中文清单经 `x-agent-context` 头传不过来（拒发／乱码） | 一轮 | 关 | 通道已整条删除，改走请求体 |
+| 4a | 章节上限被显式区间绕过 | 一轮 | 关 | 去掉带区间的截断 → 红；本轮又补上**不带区间**那条 → 红 |
+| 4b | 只给 `paragraph_start` 的续读返回「查不到」 | 一轮 | 关 | 八个边界实测（含 `start==len` / `start>len` / 超界） |
+| 5 | 五个工具到模型手里 `description` 全是 `None` | 一轮 | 关 | 五条 `__doc__ = None` → 红 |
+| 6a | `thread.focus_json` 被最新一轮覆盖，历史轮次被追溯改标 | 一轮 | 关 | 去掉守卫 → 红 |
+| 6b | `round` 没有自己的焦点列 | 一轮 | 关 | `focus_json` 写死 `'{}'` → 红 |
+| 7 | `pydantic_ai` 导不进来会带走整个后端 | 一轮（结构风险） | 关 | 屏蔽 import 后 `/work`、`/history`、写入端点全 200 |
+| 8 | 章尾续读仍「查不到」（④ 只闭了一半） | 二轮 | 关 | 50/10→40 段、150/100→50 段、500/450→50 段 |
+| 9 | `paragraph_range` 报的是请求区间而非返回区间 | 二轮 | 关 | 改回 `{"start": start, "end": end}` → 红 |
+| 10 | 焦点守卫长在 `on_complete`，答案流完才炸且整轮丢失 | 二轮 | 关 | 流前 409，流出事件为零；去掉 `validate_thread_focus` → 红 |
+| 11 | `x-agent-context` 成了死通道而 `app.py` 还在传 | 二轮 | 关 | `app.py` 零残留；`state`、AG-UI `context` 字段都验过进不去 |
+| 12 | 请求体畸形返回 HTTP 500 | 二轮 | 关 | 八种畸形全 4xx，措辞可读 |
+| 13 | 客户端声明的 `tools` 进模型工具表且返回无回程 | 二轮 | 关 | 去掉 `filtered["tools"] = []` → 红 |
+| 14a | 历史读不动时把作品正文写进错误响应 | 三轮 | 关 | 协调端实测；`collab.py` 的安全措辞换回 `str(exc)` → 红 |
+| 14b | 损坏的历史与焦点冲突共用 409，前端会显示成焦点冲突 | 三轮 | 关 | 把 422 改回 409 → **红**（我复核过，`1 failed`） |
+
+**外加一条我自己撤回的误报**：二轮报的「客户端断连不再可见」。断连检测在
+`StreamingResponse` 拿到的服务器 receive 上，按真实 ASGI 路径复核，关页面会中止这一轮
+且不落库。已从前端清单删除。
+
+## 二 · `f865de6` 有没有带进新的行为缺陷 —— 没有
+
+这一笔只做了三件事，逐条看过：
+
+1. **两个具名异常替掉裸 `ValueError`**（`ThreadFocusConflictError` / `InvalidCollaborationHistoryError`），
+   `app.py` 分成 409 / 422 两个分支。原来那个 `except ValueError` 的打击面随之消失——
+   我把 `dispatch` 里所有可能抛 `ValueError` 的点重新过了一遍：`json.loads` 内部已兜成 400，
+   `_user_message` 兜成 422，`load_work` 抛的是 `PackageError`（有自己的 handler，不是 `ValueError`）。
+   **没有哪一类异常因为这次收窄而变成 500。**
+2. **措辞在 `collab.py` 的异常源头包装**，不在 handler 里过滤。这一处我同意协调端的判断：
+   `load_history` 只在 `dispatch` 里被调用，但源头包装意味着**将来任何新调用点自动继承安全措辞**，
+   handler 过滤做不到这一点。
+3. **409 的 `detail` 换成了中文**「这条协作脉络已钉在另一个焦点上」。
+   这顺带关掉了我三轮记的那条账（409 措辞是英文、会直接落到作者眼前）。
+
+守卫落在 `test_no_content_leaks.py` 里，这同时补上了我一轮就报过的
+「那份文件对 `/agent/chat` 零覆盖」。
+
+## 三 · 遗留守卫缺口 —— 6 处，都不是行为缺陷
+
+12 条变异，沙箱每条前后与仓库逐字节比对，结束状态干净。
+
+**本轮关闭的（现在会红）**：服务端给 history（开了三轮）、不带区间的整章上限（三轮）、
+history 回放顺序（三轮）、计划节点 `candidates` 的标注（两轮），
+加上新增的 422/409 分流与 `load_history` 的异常包装。
+
+**仍然不能红的 6 处：**
+
+| # | 承诺 | 变异 | 结果 |
+| --- | --- | --- | --- |
+| 1 | loop 层的「此刻」 | `deps` 里 `now_time_id=None` | 183 全绿 |
+| 2 | system prompt（design 3 硬约定第三条的防线） | 整段清空 | 183 全绿 |
+| 3 | 老包补列迁移 | 去掉 `ALTER TABLE round ADD COLUMN` | 183 全绿 |
+| 4 | `conversation_id=thread_id` | 改成 `None` | 183 全绿 |
+| 5 | `payload` 必须是 JSON 对象 | 去掉 `isinstance(payload, dict)` 判断 | 183 全绿 |
+| 6 | **新增** · 焦点冲突的中文措辞 | `detail` 改回 `str(exc)` | 183 全绿 |
+
+第 6 条是本轮新出现的：`test_focus_mismatch_...` 只断言状态码 409，没断言那句话，
+所以措辞可以被悄悄换回英文。六条都只是「没人钉」，行为本身逐条实测都是对的。
+
+`w1-backlog` 的 5、6、7（`_beat_for_paragraph` / `chapter_ids` 过滤 / `_now` 的
+`kind=="point"`）仍零覆盖，原样带走。
+
+## 四 · 前端对话面「一开工就会撞上」—— 最终版
+
+⚠️ 与三轮那版比有两处变动：**第 2 条的措辞改了**（409 现在是中文），**新增第 7 条**
+（`f865de6` 引入的 422）。二轮列过的「客户端断连不再可见」已撤回，「畸形请求体 500」
+「只给 `paragraph_start` 的读章失败」已修，都不在下面。
+
+以下可原样粘进对话面那一格的任务书正文：
+
+| # | 事实 | 后果 / 怎么绕 |
+| --- | --- | --- |
+| 1 | **开场上下文清单只有一条通道**：请求体的 `forwardedProps.contextText`（字符串）。`x-agent-context` 头已删；AG-UI 的 `state` 与 `context` 字段都不会到模型手里 | 走错通道不报错，只是清单既不进模型也不落库 |
+| 2 | **同一条脉络的 `x-agent-focus` 必须逐字节稳定**。服务端拿 `json.dumps(focus, sort_keys=True)` 比较，多一个字段、少一个字段、或值变了（焦点里带章节标题而作者改了名），都会在流开始前返回 **409 `{"detail":"这条协作脉络已钉在另一个焦点上"}`** | 焦点只放不会变的标识（`kind` + `id`），不要放标题一类跟着作品变的东西。换焦点＝换 `thread_id` |
+| 3 | **不要注册 assistant-ui / `@ag-ui/react` 的前端工具**。服务端会把请求体里的 `tools` 清空，模型只看得见服务端那 5 个只读工具 | 前端工具不报错，只是永远不会被调用 |
+| 4 | **客户端重发的整条 thread 会被丢掉**，只有最后一条 `role: "user"` 消息过界；历史一律来自 `collab.sqlite3` | 前端不需要维护历史，也不能靠重发来「补」服务端缺的轮次 |
+| 5 | **`x-agent-now-time-id` 没有被校验**。传一个已删的时间点 id，五个工具会一致地答「此刻尚未出现」「未知时点」，不报错 | 换「此刻」时前端要自己保证 id 还活着 |
+| 6 | **未配置模型只能靠 POST 一次才知道**。全应用只有 `/agent/chat` 这一条 agent 路由，没有能力／健康端点；返回 `503 {"error":"model_not_configured","detail":"未配置模型；请设置 NAVELSTAR_AGENT_MODEL 或 OPENAI_MODEL"}` | 验收条要的是「对话面停用并说明」。前端要么先发一次探测，要么这一格需要后端补一个查询点 |
+| 7 | **协作历史损坏／版本不兼容时返回 `422 {"detail":"协作历史无法读取；请保留作品包并联系支持人员"}`**，与第 2 条的 409 是两种不同情况 | 422 不要提示作者「换个焦点」；这条要原样显示，并且**不要清掉作品包** |
+
+## 五 · 不阻塞、也不影响前端开工的遗留
+
+- `validate_thread_focus` 在打错的包路径上会 `mkdir` 出一个空作品；今天被 `history_write_guard`
+  在路由前抛 404 挡着够不到（三轮 N2）
+- `load_history` 回放无上限，长脉络会一路涨（一轮 5e）
+- `collab.sqlite3` 的 `user_version` 只写不读，没有 future-version 闸（二轮 三.2）
+- `thread` 与 `round` 两列 `focus_json` 的序列化方式不一致（`sort_keys` 有无）（二轮 三.3）
+- 用户消息的 `content` 若是结构化数组，`round.user_message` 里存的是 JSON 串而不是文本
+  （AG-UI 协议里它是字符串，风险低）
+- `search_text` 的 `limit<=0` 会返回 `found=True` 且零命中；模型够不到（`limit` 不在工具 schema 里），
+  批 4 若把它暴露出去就要一起处理（一轮 5a）
+- 上面第三节那 6 处守卫缺口
+
+---
+
+**收口。** 三轮 19 条行为缺陷全部关闭，`f865de6` 没有带进新的行为缺陷，
+剩余的全是「行为对、没人钉」的守卫缺口，已逐条列进遗留清单。
