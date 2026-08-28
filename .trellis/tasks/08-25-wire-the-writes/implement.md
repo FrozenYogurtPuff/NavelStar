@@ -196,6 +196,31 @@
   一句「等结论出来我再处理」是计划不是动作，回合一结束就没人在等，worker 报上来的东西
   只会躺在收件箱里。自查一招：`orca terminal read --terminal <自己的 handle>`，
   看状态栏有没有 `N shell`；没有就是没在等
+- **派工后必须验「它拿到的是哪个 dispatch id」**（2026-08-28 实测，四例三反一正）：
+
+  `worker-start` 在启动 agent 时**自己注入了一份前导**（dispatch A），而五步流程里的
+  `task-update --status ready` **正是把 A 作废的那一步**。随后 `dispatch --return-preamble`
+  取到的是 B，但 worker 的上下文里往往只有 A —— 于是它干完活报 `worker_done`，
+  收到 `Dispatch ctx_... capability is revoked`，**那条通道已作废，重试多少次都没用**。
+
+  | worker | transcript 里的 ctx | 送进去的 ctx | 报告 |
+  | --- | --- | --- | --- |
+  | write-queue / write-routes / BE 评审 | 只有 A | B | 全被拒 |
+  | 波 2 manuscript | A **和** B 都有 | B | **成功** |
+
+  **派完立刻验**（一条命令，比事后巡检便宜得多）：
+
+  ```bash
+  grep -c "<你送进去的 ctx>" ~/.claude/projects/<worktree 路径转->/*.jsonl
+  ```
+
+  数到 0 就说明**这个 worker 报不出来**——别再等它的 `worker_done`，直接按扫分支收。
+  Pi worker 没有 transcript，验不了，一律当作报不出来处理。
+
+- **消息通道不可靠时，收活靠扫分支，不靠等消息。** 所以 `check --wait` 的 timeout 要短
+  （几分钟量级），**让每次醒来都做一次扫描**——超时设 50 分钟而分支 7 分钟前就好了，
+  等于白等 43 分钟。扫描是主循环的常态动作，不是超时后的补救。
+
 - **怎么判一个 worker 是在想还是停住了**（2026-08-28 实测，别再重新试一遍）：
 
   | 探针 | 对 Claude worker | 对 Pi worker |
