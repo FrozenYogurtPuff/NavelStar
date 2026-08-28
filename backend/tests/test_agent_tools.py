@@ -24,12 +24,15 @@ def _assert_no_snapshots(value: object) -> None:
             _assert_no_snapshots(item)
 
 
-@pytest.mark.parametrize("shape", [
-    "search_hit", "chapter_hit", "setting_hit", "plan_hit", "material_hit",
-    "search_missing", "chapter_missing", "setting_missing", "plan_missing",
-    "material_missing", "setting_ambiguous",
+@pytest.mark.parametrize("shape, expected_found", [
+    ("search_hit", True), ("chapter_hit", True), ("setting_hit", True),
+    ("plan_hit", True), ("material_hit", True), ("search_missing", False),
+    ("chapter_missing", False), ("setting_missing", False), ("plan_missing", False),
+    ("material_missing", False), ("setting_ambiguous", False),
 ])
-def test_every_return_shape_has_current_time_and_safe_missing_or_ambiguous_result(seeded, shape: str) -> None:
+def test_every_return_shape_has_current_time_and_safe_missing_or_ambiguous_result(
+    seeded, shape: str, expected_found: bool,
+) -> None:
     work = load_work(seeded)
     results = {
         "search_hit": search_text(work, "青绫", "t3"),
@@ -49,9 +52,26 @@ def test_every_return_shape_has_current_time_and_safe_missing_or_ambiguous_resul
     assert len(results) >= 11
     result = results[shape]
     assert "此刻" in result and "now_time_id" in result and "now_time_title" in result
-    if not result["found"]:
+    assert result["found"] is expected_found
+    if expected_found is False:
         assert "查不到" in result.get("message", "") or result.get("ambiguous") is True
     _assert_no_snapshots(result)
+
+
+def test_limits_apply_to_explicit_ranges_and_empty_half_open_range_is_valid() -> None:
+    paragraphs = [f"段落{i}" for i in range(500)]
+    work = {"chapters": [{"id": "long", "title": "长章", "text": "\n\n".join(paragraphs)}]}
+    whole = read_chapter(work, "long", "t1", (0, 500))
+    assert len(whole["paragraphs"]) == 100
+    assert whole["total"] == 500 and whole["truncated"] is True
+    empty = read_chapter(work, "long", "t1", (0, 0))
+    assert empty["found"] is True and empty["paragraphs"] == []
+
+
+def test_search_limit_is_bounded_and_marks_truncation() -> None:
+    work = {"chapters": [{"id": "c", "text": "\n\n".join(["关键词"] * 150)}]}
+    result = search_text(work, "关键词", "t1")
+    assert len(result["hits"]) == 100 and result["truncated"] is True
 
 
 def test_search_text_returns_hit_and_current_time(seeded) -> None:

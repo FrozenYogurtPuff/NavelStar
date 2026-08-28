@@ -102,11 +102,11 @@ def read_chapter(
         range_value = None
     else:
         start, end = paragraph_range
-        if (start < 0 or end < start or end > len(paragraphs)
-                or (start >= len(paragraphs) and start != end)):
+        if start < 0 or end < start or end > len(paragraphs):
             return _not_found(f"章节「{chapter_id}」的段落区间", work, now_time_id)
         selected = paragraphs[start:end]
-        truncated = False
+        truncated = len(selected) > MAX_CHAPTER_PARAGRAPHS
+        selected = selected[:MAX_CHAPTER_PARAGRAPHS]
         range_value = {"start": start, "end": end}
     return {
         **_now(work, now_time_id), "found": True, "chapter_id": chapter_id,
@@ -184,7 +184,8 @@ def read_plan_node(
         return _ambiguous(
             f"计划节点「{id_or_keyword}」",
             [{"id": item["id"], "title": item.get("title", ""),
-              "time_point_id": item.get("timePointId", item.get("time_point_id"))} for item in matches],
+              "time_point_id": item.get("timePointId", item.get("time_point_id")),
+              "message": "尚未在正文中发生的安排"} for item in matches],
             work,
             now_time_id,
         )

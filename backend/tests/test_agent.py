@@ -5,6 +5,7 @@ import json
 import sqlite3
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 from pydantic_ai.models.test import TestModel
 
@@ -22,7 +23,10 @@ def test_agent_chat_reports_unconfigured_model_without_500(seeded: Path, monkeyp
         content=b"{}",
     )
     assert response.status_code == 503
-    assert response.json() == {"error": "model_not_configured", "detail": "未配置模型"}
+    assert response.json() == {
+        "error": "model_not_configured",
+        "detail": "未配置模型；请设置 NAVELSTAR_AGENT_MODEL 或 OPENAI_MODEL",
+    }
 
 
 def test_agui_dispatch_streams_tool_events_and_persists_tool_call(seeded: Path, monkeypatch) -> None:
@@ -35,7 +39,7 @@ def test_agui_dispatch_streams_tool_events_and_persists_tool_call(seeded: Path, 
     body = json.dumps({
         "threadId": "thread-e2e", "runId": "run-e2e",
         "messages": [{"id": "msg", "role": "user", "content": "查正文"}],
-        "tools": [], "context": [], "forwardedProps": None,
+        "tools": [], "context": [], "forwardedProps": {"contextText": "【本轮上下文】焦点：第三章"},
     }, ensure_ascii=False).encode()
     receive_count = 0
 
@@ -65,6 +69,22 @@ def test_agui_dispatch_streams_tool_events_and_persists_tool_call(seeded: Path, 
     }
     with sqlite3.connect(seeded / "collab.sqlite3") as conn:
         assert conn.execute("SELECT count(*) FROM tool_call WHERE round_id != ''").fetchone()[0] > 0
+        assert conn.execute("SELECT user_message FROM round WHERE id = 'run-e2e'").fetchone() is None
+        row = conn.execute("SELECT user_message FROM round ORDER BY created_at DESC LIMIT 1").fetchone()
+        assert row is not None and row[0] == "查正文"
+        assert conn.execute("SELECT context_text FROM context_snapshot ORDER BY id DESC LIMIT 1").fetchone()[0] == "【本轮上下文】焦点：第三章"
+
+
+def test_thread_focus_is_immutable_and_each_round_keeps_focus(tmp_path: Path) -> None:
+    package = tmp_path / "book.navelstar"
+    package.mkdir()
+    save_round(package, thread_id="t", round_id="r1", focus={"id": "c1"}, user_message="q1",
+               context_text="", messages=[], tool_calls=[])
+    with pytest.raises(ValueError, match="focus"):
+        save_round(package, thread_id="t", round_id="r2", focus={"id": "c2"}, user_message="q2",
+                   context_text="", messages=[], tool_calls=[])
+    with sqlite3.connect(package / "collab.sqlite3") as conn:
+        assert conn.execute("SELECT focus_json FROM round WHERE id='r1'").fetchone()[0] == '{"id": "c1"}'
 
 
 def test_collaboration_records_are_outside_work_database(tmp_path: Path) -> None:

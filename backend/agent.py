@@ -1,12 +1,15 @@
 """Pydantic-AI agent loop and its request-scoped read tools."""
 from __future__ import annotations
 
+import asyncio
+import json
 import os
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from pydantic_ai import Agent, RunContext
+if TYPE_CHECKING:
+    from pydantic_ai import RunContext
 
 from .agent_tools import read_chapter, read_material, read_plan_node, read_setting_card, search_text
 from .collab import load_history, save_round
@@ -25,71 +28,141 @@ class AgentDeps:
         return result
 
 
-agent = Agent(
-    defer_model_check=True,
-    deps_type=AgentDeps,
-    system_prompt=(
-        "你是 NavelStar 写作协作助手。你只能读取作品并分析；不要声称已修改作品。"
-        "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。"
-    ),
-)
+_agent: Any | None = None
 
 
-@agent.tool
+def _get_agent() -> Any:
+    global _agent
+    if _agent is None:
+        from pydantic_ai import Agent, RunContext
+        globals()["RunContext"] = RunContext
+        _agent = Agent(defer_model_check=True, deps_type=AgentDeps, system_prompt=(
+            "你是 NavelStar 写作协作助手。你只能读取作品并分析；不要声称已修改作品。"
+            "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。"
+        ))
+        _register_tools(_agent)
+    return _agent
+
+
+def _register_tools(target: Any) -> None:
+    target.tool(search_text_tool)
+    target.tool(read_chapter_tool)
+    target.tool(read_setting_card_tool)
+    target.tool(read_plan_node_tool)
+    target.tool(read_material_tool)
+
+
 def search_text_tool(ctx: RunContext[AgentDeps], keyword: str, chapter_ids: list[str] | None = None) -> dict[str, Any]:
     args = {"keyword": keyword, "chapter_ids": chapter_ids}
     return ctx.deps.call("search_text", args, search_text(ctx.deps.work, keyword, ctx.deps.now_time_id, chapter_ids))
 
 
-@agent.tool
 def read_chapter_tool(ctx: RunContext[AgentDeps], chapter_id: str, paragraph_start: int | None = None, paragraph_end: int | None = None) -> dict[str, Any]:
-    paragraph_range = None if paragraph_start is None and paragraph_end is None else (paragraph_start or 0, paragraph_end or 0)
+    if paragraph_start is None and paragraph_end is None:
+        paragraph_range = None
+    else:
+        start = paragraph_start or 0
+        end = paragraph_end if paragraph_end is not None else start + 100
+        paragraph_range = (start, end)
     args = {"chapter_id": chapter_id, "paragraph_start": paragraph_start, "paragraph_end": paragraph_end}
     return ctx.deps.call("read_chapter", args, read_chapter(ctx.deps.work, chapter_id, ctx.deps.now_time_id, paragraph_range))
 
 
-@agent.tool
 def read_setting_card_tool(ctx: RunContext[AgentDeps], title_or_id: str) -> dict[str, Any]:
     args = {"title_or_id": title_or_id}
     return ctx.deps.call("read_setting_card", args, read_setting_card(ctx.deps.work, title_or_id, ctx.deps.now_time_id))
 
 
-@agent.tool
 def read_plan_node_tool(ctx: RunContext[AgentDeps], id_or_keyword: str) -> dict[str, Any]:
     args = {"id_or_keyword": id_or_keyword}
     return ctx.deps.call("read_plan_node", args, read_plan_node(ctx.deps.work, id_or_keyword, ctx.deps.now_time_id))
 
 
-@agent.tool
 def read_material_tool(ctx: RunContext[AgentDeps], id_or_keyword: str) -> dict[str, Any]:
     args = {"id_or_keyword": id_or_keyword}
     return ctx.deps.call("read_material", args, read_material(ctx.deps.work, id_or_keyword, ctx.deps.now_time_id))
 
 
-def configured_model() -> str | None:
+search_text_tool.__doc__ = "搜索正文中的关键词；返回当前故事时间、命中段落和是否截断。"
+read_chapter_tool.__doc__ = "读取章节段落；paragraph_start/end 是成对的半开区间 [start,end)，单次最多返回 100 段。"
+read_setting_card_tool.__doc__ = "读取按当前故事时间投影后的设定卡；尚未出现或已结束时不返回正文。"
+read_plan_node_tool.__doc__ = "读取计划节点；结果是尚未在正文中发生的安排，不代表既成事实。"
+read_material_tool.__doc__ = "读取资料卡的正文和使用提示。"
+
+
+def configured_model() -> Any | None:
     """Return the configured model name; absence is a normal disabled state."""
     return os.getenv("NAVELSTAR_AGENT_MODEL") or os.getenv("OPENAI_MODEL")
+
+
+def _context_text(payload: dict[str, Any]) -> str:
+    forwarded = payload.get("forwardedProps")
+    if isinstance(forwarded, dict) and isinstance(forwarded.get("contextText"), str):
+        return forwarded["contextText"]
+    state = payload.get("state")
+    if isinstance(state, dict) and isinstance(state.get("contextText"), str):
+        return state["contextText"]
+    return ""
+
+
+def _user_message(payload: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    users = [item for item in payload.get("messages", []) if item.get("role") == "user"]
+    if not users:
+        raise ValueError("a user message is required")
+    latest = users[-1]
+    content = latest.get("content", "")
+    return latest, content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
 
 
 async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: str | None,
                   focus: dict[str, Any], context_text: str = "") -> Any:
     from pydantic_ai.ui.ag_ui import AGUIAdapter
+    from starlette.requests import Request
 
     model = configured_model()
     if not model:
         from fastapi.responses import JSONResponse
-        return JSONResponse(status_code=503, content={"error": "model_not_configured", "detail": "未配置模型"})
+        return JSONResponse(status_code=503, content={
+            "error": "model_not_configured",
+            "detail": "未配置模型；请设置 NAVELSTAR_AGENT_MODEL 或 OPENAI_MODEL",
+        })
+    body_reader = request.__getattribute__("body")
+    payload = json.loads((await body_reader()).decode())
+    try:
+        latest_user, user_message = _user_message(payload)
+    except ValueError as exc:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    # The protocol normally resends the whole client-owned thread. It is not
+    # authoritative here: only the newly submitted user message crosses into
+    # the adapter; prior messages come exclusively from collab.sqlite3.
+    filtered = dict(payload)
+    filtered["messages"] = [latest_user]
+    context_text = _context_text(payload)
+    body = json.dumps(filtered, ensure_ascii=False).encode()
+    sent = False
+
+    async def receive() -> dict[str, Any]:
+        nonlocal sent
+        if not sent:
+            sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        await asyncio.sleep(3600)
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    filtered_request = Request(request.scope, receive)
     work = load_work(package)
     deps = AgentDeps(work=work, now_time_id=now_time_id, focus=focus)
     history = load_history(package, thread_id)
+    instructions = f"本轮开场上下文清单（作者已确认，原文如下）：\n{context_text}" if context_text else None
     round_id = str(uuid4())
 
     async def on_complete(result: Any) -> None:
         save_round(package, thread_id=thread_id, round_id=round_id, focus=focus,
-                   user_message="", context_text=context_text,
+                   user_message=user_message, context_text=context_text,
                    messages=list(result.new_messages()), tool_calls=deps.tool_calls)
 
     return await AGUIAdapter.dispatch_request(
-        request, agent=agent, model=model, message_history=history, deps=deps,
-        on_complete=on_complete, conversation_id=thread_id,
+        filtered_request, agent=_get_agent(), model=model, message_history=history, deps=deps,
+        instructions=instructions, on_complete=on_complete, conversation_id=thread_id,
     )
