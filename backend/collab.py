@@ -1,0 +1,82 @@
+"""Persistence for agent collaboration records, outside the authoritative work DB."""
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _connect(package: str | Path) -> sqlite3.Connection:
+    root = Path(package).expanduser().resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(root / "collab.sqlite3")
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS thread (
+          id TEXT PRIMARY KEY, focus_json TEXT NOT NULL, created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS round (
+          id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES thread(id),
+          created_at TEXT NOT NULL, user_message TEXT NOT NULL,
+          messages_json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS context_snapshot (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, round_id TEXT NOT NULL REFERENCES round(id),
+          context_text TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS tool_call (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, round_id TEXT NOT NULL REFERENCES round(id),
+          tool_name TEXT NOT NULL, arguments_json TEXT NOT NULL, result_json TEXT NOT NULL
+        );
+        """
+    )
+    conn.commit()
+    return conn
+
+
+def load_history(package: str | Path, thread_id: str) -> list[Any]:
+    from pydantic_ai.messages import ModelMessagesTypeAdapter
+    with _connect(package) as conn:
+        rows = conn.execute(
+            "SELECT messages_json FROM round WHERE thread_id=? ORDER BY created_at",
+            (thread_id,),
+        ).fetchall()
+    messages: list[Any] = []
+    for row in rows:
+        messages.extend(ModelMessagesTypeAdapter.validate_json(row[0]))
+    return messages
+
+
+def save_round(
+    package: str | Path, *, thread_id: str, round_id: str, focus: dict[str, Any],
+    user_message: str, context_text: str, messages: list[Any], tool_calls: list[dict[str, Any]],
+) -> None:
+    from pydantic_ai.messages import ModelMessagesTypeAdapter
+    message_json = ModelMessagesTypeAdapter.dump_json(messages, ensure_ascii=False).decode()
+    now = _now()
+    with _connect(package) as conn:
+        conn.execute(
+            "INSERT INTO thread(id,focus_json,created_at,updated_at) VALUES(?,?,?,?) "
+            "ON CONFLICT(id) DO UPDATE SET focus_json=excluded.focus_json,updated_at=excluded.updated_at",
+            (thread_id, json.dumps(focus, ensure_ascii=False), now, now),
+        )
+        conn.execute(
+            "INSERT INTO round(id,thread_id,created_at,user_message,messages_json) VALUES(?,?,?,?,?)",
+            (round_id, thread_id, now, user_message, message_json),
+        )
+        conn.execute("INSERT INTO context_snapshot(round_id,context_text) VALUES(?,?)", (round_id, context_text))
+        conn.executemany(
+            "INSERT INTO tool_call(round_id,tool_name,arguments_json,result_json) VALUES(?,?,?,?)",
+            [(round_id, item["name"], json.dumps(item["arguments"], ensure_ascii=False),
+              json.dumps(item["result"], ensure_ascii=False)) for item in tool_calls],
+        )
+        conn.commit()
