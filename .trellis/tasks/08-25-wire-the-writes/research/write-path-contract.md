@@ -182,8 +182,8 @@ export type WriteDescription = {
 
 ### 4.3 横条与顶栏归谁接
 
-- **横条**已经在 `VariantA.tsx:1202` 了，读的是 `session.writeError`。`citp-fe-cards` **不需要改 `VariantA.tsx`**，把链的 `onFailure` 接到 `setWriteError` 即可。
-- **顶栏三档**（`VariantA.tsx:143` 那颗写死的绿点）由 `wire-the-writes` 波 1 接。在那之前 `onStatus` 可以先接一个空实现——**但链必须已经把 status 算出来**，否则后面要改链。
+- **横条**已经在 `VariantA.tsx:1251` 了，读的是 `session.writeError`。`citp-fe-cards` **不需要改 `VariantA.tsx`**，把链的 `onFailure` 接到 `setWriteError` 即可。
+- **顶栏三档**（`VariantA.tsx:145` 那颗写死的绿点）由 `wire-the-writes` 波 1 接。在那之前 `onStatus` 可以先接一个空实现——**但链必须已经把 status 算出来**，否则后面要改链。
 
 ---
 
@@ -268,7 +268,7 @@ A[0,10] B[10,20]，把边界往右拖到 14 → 目标 A[0,14] B[14,20]
 
 ### `cards-into-the-package` 需要吗：**核过了，不需要**
 
-`Concept` 与 `Relation` **没有 `position` 字段**（`types.ts:167-176`），卡片没有任何排序，也就没有整组重排。`snapshots` 是一个 `Record<timePointId, string>`，但作者一次只改一份快照，不是整组。
+`Concept` 与 `Relation` **没有 `position` 字段**（`types.ts:166-176`），卡片没有任何排序，也就没有整组重排。`snapshots` 是一个 `Record<timePointId, string>`，但作者一次只改一份快照，不是整组。
 
 **但它有一处形状相邻的东西**：删掉一个概念会连带失效引用它的关系（`session.tsx` 的 `deleteConcept`），这是**服务端级联**，走的是第 5B 节。
 
@@ -348,9 +348,9 @@ manuscript.patch({
 
 原本波 1 要建这条链；`citp-fe-cards` 先建之后，波 1 改为：
 
-- 把**资料**那一片从它现有的私有机制（`session.tsx:861-980`）搬到这条链上，**行为零变化**——`materials.test.tsx` 一行不改仍全绿是验收凭证
+- 把**资料**那一片从它现有的私有机制（`session.tsx:1179-1299`）搬到这条链上，**行为零变化**——`materials.test.tsx` 一行不改仍全绿是验收凭证
 - 已确认状态扩齐到四片
-- 接顶栏三档（`VariantA.tsx:143`）与共用横条（`VariantA.tsx:1202`）
+- 接顶栏三档（`VariantA.tsx:145`）与共用横条（`VariantA.tsx:1251`）
 - 若默认写入桩已由 citp 装好，核对一遍而不是重装
 
 `implement.md` 波 1 已按此改过。

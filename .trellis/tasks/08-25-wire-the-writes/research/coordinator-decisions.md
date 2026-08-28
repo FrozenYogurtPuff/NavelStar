@@ -32,9 +32,9 @@
 | # | 决策 | 为什么 |
 | --- | --- | --- |
 | 1 | **一条公共写入链**，四片共用，不是每片一条 | 删时间点的回滚跨三片兜不住；正文必须先于变长的节拍范围落库；顶栏那颗点只能有一个真相来源。代价（一次失败会还原当时未确认的其他改动）在 `design.md` 1 里写明了 |
-| 2 | 已确认状态是**整份 `ConfirmedWork`**，不是每次改动一份快照 | 照抄资料那一片的理由（`session.tsx:454` 的注释）：两笔改动同时在飞时，per-change 快照是错的 |
+| 2 | 已确认状态是**整份 `ConfirmedWork`**，不是每次改动一份快照 | 照抄资料那一片的理由（`session.tsx:557` 的注释）：两笔改动同时在飞时，per-change 快照是错的 |
 | 3 | 把资料那套机制**抽成 `api/writeQueue.ts`**，资料改用它 | 否则四份同样的链 / epoch / 防抖。`materials.test.tsx` 一行不改仍全绿是这次搬家的验收凭证 |
-| 4 | **拖拽草稿帧靠防抖吃掉，不改函数签名** | `onBeatRangesDraft` 与 `onBeatRangesCommit` 调的是同一个 `session.setBeatRanges`（`VariantAWrite.tsx:1676-1687`），函数分不出草稿与落定。加参数就得改 `VariantAWrite.tsx`，而父设计写死了「变更函数签名不变」 |
+| 4 | **拖拽草稿帧靠防抖吃掉，不改函数签名** | `onBeatRangesDraft` 与 `onBeatRangesCommit` 调的是同一个 `session.setBeatRanges`（`VariantAWrite.tsx:1793-1804`），函数分不出草稿与落定。加参数就得改 `VariantAWrite.tsx`，而父设计写死了「变更函数签名不变」 |
 | 5 | **`addBeat` 之前先 flush 正文** | 新节拍带 `range.end = 草稿长度`，服务端拿已存正文校验。手法照抄 `insertMaterial` 先 `flushMaterialWrites()` |
 | 6 | 客户端请求体**从 `api/schema.ts` 取型**，不再手写 | 波 4 已经把四片写路由生成进去了；`writes.ts` 顶部那句「材料路由还不在生成的 schema 里」已经过期。取型之后后端一改字段 `typecheck` 当场红 |
 | 7 | **不给没有前端调用点的端点造客户端函数** | 删节拍 / 重排节拍 / 故事线增删 / `PATCH /work` 在界面里根本没有入口（已 grep 全 `frontend/src`）。沿用 `writes.ts` 对 `PUT /materials/order` 的既有处理。逐条记账在 `design.md` 5.3 |

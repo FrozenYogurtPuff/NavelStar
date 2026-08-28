@@ -25,17 +25,22 @@ worktree/分支  wtw-fe-w1-write-queue      base  wire-the-writes      agent  cl
 
 ### 做什么
 
-链本身由 `citp-fe-cards` 先建（照上面那份规格）。**你这条线不是建链，是收编 + 补齐。**
+链已经由 `citp-fe-cards` 建好并合入 `main`（`frontend/src/api/writeQueue.ts`，459 行，配 514 行测试）。**2026-08-28 核过，它与规格一致**，而且这几件**已经做完了，不要重做**：
 
-- [ ] 核对 citp 的实现与规格是否一致。**不一致的地方以规格为准**；要偏离规格先 `ask`，不要自己改了再说
-- [ ] **把资料那一片从它现有的私有机制（`session.tsx:861-980`）搬到这条链上，行为零变化**
+| 已完成 | 在哪 |
+| --- | --- |
+| `register` / `write` / `patch` / `flush` / `retry` / `commit` 全部签名 | `writeQueue.ts:93-124` |
+| 失败措辞在一处组装，六种 `kind` 的中文对照 | `writeQueue.ts:136-175` |
+| `failureMode: "keep"` **三条规矩全实现且有测试**：`write`+`keep` 抛错、keep 槽不参与别人的回滚、`retry()` | `writeQueue.ts:220-310`、`writeQueue.test.ts:242-330` |
+| `test-setup.ts` 默认写入桩（含删除类响应的 `deleted`） | `test-setup.ts` |
+| 卡片那一片已接上链 | `session.tsx:891-1140` |
+
+**所以这条线只剩四件：**
+
+- [ ] **把资料从它的私有机制（`session.tsx:1179-1299`：`materialChainRef` / `materialEpochRef` / `confirmedMaterialsRef` / `writeMaterials` / `pendingMaterialPatchesRef`）搬到链上。** citp 在 `session.tsx:888` 留了注释指明这段归本波收编
 - [ ] 搬家时那套注释（为什么串行、为什么 epoch、为什么已确认快照不是 per-change）**一句都不许丢**——它们解释的是踩过的坑
-- [ ] 已确认状态扩成整份 `ConfirmedWork`：`chapterTexts` / `beatsByChapter` / `nodes` / `timeNodes` / `materials` / `chapterTimePoints` / `concepts` / `relations`
-- [ ] `Session` 暴露 `saveStatus: "idle" | "saving" | "saved" | "error"`
-- [ ] `VariantA.tsx:143` 那颗写死的绿点接上 `saveStatus`（三档，**没有 `conflict` 这一档**）
-- [ ] `VariantA.tsx:1202` 的错误横条从资料专用扩成四片共用，**措辞在链里组装一处**（规格 4.1 / 4.2）
-- [ ] 补 `failureMode: "keep"` 的语义（A2 已批准，规格 5.2）：只许用在 `patch` 上、`write` + `keep` 直接抛错、**持有 keep 失败的槽不参与别人触发的回滚**、导出 `retry()`
-- [ ] 默认写入桩若 citp 已装好，**核对而不是重装**；缺什么补什么
+- [ ] `Session` 暴露 `saveStatus`，`VariantA.tsx:145` 那颗**仍然写死的**绿点接上去（三档，**没有 `conflict`**）
+- [ ] 已确认状态为后面三波留好槽：`chapterTexts` / `beatsByChapter` / `nodes` / `timeNodes` / `chapterTimePoints`。**只注册槽，不接任何变更函数**——那是波 2/3/4 的活
 
 ### 只准动
 
@@ -53,9 +58,11 @@ frontend/src/test-setup.ts
 
 资料行为与本轮之前完全一致（`materials.test.tsx` 未改仍全绿）；顶栏三档能被测试驱动出来；`session.tsx` 里**只剩一份**写入机制。
 
-### 能证伪的测试（至少四条）
+### 能证伪的测试
 
-把 epoch 检查删掉 → 必须红；把「confirm 只在成功后跑」改成无条件跑 → 必须红；把「keep 槽不参与别人的回滚」去掉 → 必须红；`write` + `keep` 不抛错 → 必须红。
+链自己那几条已经有了，**不要重写**。你这条线要新加的是：把资料的 `confirm` 改成无条件跑 → `materials.test.tsx` 必须红；把 `saveStatus` 写死成 `"saved"` → 顶栏测试必须红。
+
+先读 `.trellis/spec/guides/can-this-check-fail.md`：**绿只有在红可达时才是信息**。搬家类改动最容易写出「怎么改都绿」的测试。
 
 ### 回看点
 
@@ -79,9 +86,10 @@ worktree/分支  wtw-fe-w1-write-routes     base  wire-the-writes      agent  cl
       正文与节拍 `saveChapterText` / `createBeat` / `patchBeat`（`putBeatRanges` 由 BE 线交付端点后，在波 2 补）
       计划树 `createPlanNode` / `patchPlanNode` / `deletePlanNode` / `reorderPlanNodes` / `createTextRef` / `patchTextRef` / `deleteTextRef`
       时间轴 `createTimeNode` / `patchTimeNode` / `relocateTimeNode` / `dissolveTimeNode` / `deleteTimeNode`
-- [ ] 请求体类型一律从 `api/schema.ts` 的 `operations[...]["requestBody"]["content"]["application/json"]` 取，**不手写**
-- [ ] 删掉 `writes.ts` 顶部「材料路由还不在生成的 schema 里」那段注释——**已经过期**，波 4 早就重新生成过了
-- [ ] `WriteResult` 多一个变体承载 `deleted` / `cleared`，调用方不用自己 `as`
+- [ ] 请求体类型走 **`writes.ts` 里已有的 `Body<O>` 辅助类型**（citp 已建，`writes.ts:191-195`），**不手写、也不另起一个**
+- [ ] 删掉 `writes.ts:24-25`「材料路由还不在生成的 schema 里」那段注释——**已经过期**（2026-08-28 核过，那段还在，而四片写路由早就在 `schema.ts` 里了）
+- [ ] 删除类响应**复用已有的 `DeletionResult` 与 `sendDeletion`**（`writes.ts:214-240`），不要另造一套。时间轴的 `DELETE` 还多一个 `cleared`，**扩它，不要 fork**
+- [ ] 顺手把**资料那三个函数**也改成用 `Body<O>` 取型——它们是唯一还手写着类型的，正是上面那段过期注释的遗留
 - [ ] 把 `design.md` 5.3 那张「建了但不接」的表**逐条抄进 `writes.ts` 的文件注释**
 
 ### 只准动

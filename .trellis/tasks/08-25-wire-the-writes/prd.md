@@ -12,7 +12,7 @@
 ## 现状（2026-08-25 核过，不是抄交接文档）
 
 - 读已经切完：`session.tsx:346` 启动拉一次 `GET /work`；载入壳在 `WorkGate.tsx`。
-- **资料是唯一接完的一片**，范本在 `session.tsx:861-980`（链 / epoch / 已确认快照 / 防抖 / 回滚）与 `api/writes.ts`。
+- **资料是唯一接完的一片**，范本在 `session.tsx:1179-1299`（链 / epoch / 已确认快照 / 防抖 / 回滚）与 `api/writes.ts`。
 - `api/schema.ts` 已经在波 4 重新生成过，**四片的写路由都在生成物里**（`put_chapter_text_…` / `post_beat_…` / `post_plan_node_…` / `post_time_node_…` 等）。`api/writes.ts` 里「材料路由还不在生成的 schema 里所以手写类型」那段注释**已经过期**。
 - `npm run verify` = `api:check && typecheck && test:run && build`；`api:check` 直接 import FastAPI app 取 OpenAPI，**不需要起服务**，但需要 `python3` 与仓库根在 path 上。
 - `stressFixture.ts` 已经不存在，`?fixture=stress` 不再切任何东西（`session.test.tsx:101` 就是守这条的）。压力数据现在靠 `python3 -m backend.seed --stress` 建包。ORCHESTRATION 收尾条里「两条 fixture 怎么切」这句**对本树已经过期**。
@@ -48,8 +48,8 @@
 
 这是本任务最容易做砸、也最值钱的一半。三件事必须成立：
 
-1. **顶栏那颗写死的绿点接上真实状态**（`VariantA.tsx:143`）：`保存中` / `已保存` / `未保存`。**没有 `冲突` 这一档。**
-2. **失败提示要说清三件事**：哪一样东西没存进去、它现在处于什么状态（还原了 / 还在屏幕上）、为什么。错误横条已经有了（`VariantA.tsx:1202`），本轮把它从「资料专用」扩成四片共用，并按片给措辞。
+1. **顶栏那颗写死的绿点接上真实状态**（`VariantA.tsx:145`）：`保存中` / `已保存` / `未保存`。**没有 `冲突` 这一档。**
+2. **失败提示要说清三件事**：哪一样东西没存进去、它现在处于什么状态（还原了 / 还在屏幕上）、为什么。错误横条已经有了（`VariantA.tsx:1251`），本轮把它从「资料专用」扩成四片共用，并按片给措辞。
 3. **正文失败不吞字**：见 `design.md` 3.2——正文与节拍范围失败时**不回滚**，保留作者写的字并明确标成未保存；其余结构性写入失败一律回滚。**用户 2026-08-26 已批准。** 父设计 3.4 与 `08-23-manuscript-save-and-beats/prd.md` 里「失败则回滚本地状态并提示」那句因此成为需要回写的旧文（归档目录，由 CONTROL 在主 checkout 回写）。
 
 ## Acceptance Criteria

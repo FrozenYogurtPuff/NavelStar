@@ -30,14 +30,12 @@
 
 **只准动**：`frontend/src/api/writeQueue.ts`、`frontend/src/api/writeQueue.test.ts`、`frontend/src/session.tsx`、`frontend/src/variants/VariantA.tsx`、`frontend/src/test-setup.ts`
 
-- [ ] **资料从它现有的私有机制（`session.tsx:861-980`）搬到这条链上，行为零变化**
-- [ ] 搬家过程中那套注释（为什么串行、为什么 epoch、为什么已确认快照不是 per-change）**一句都不许丢**——它们解释的是踩过的坑
-- [ ] 已确认状态扩成整份 `ConfirmedWork`（`chapterTexts` / `beatsByChapter` / `nodes` / `timeNodes` / `materials` / `chapterTimePoints` / `concepts` / `relations`）
-- [ ] `Session` 暴露 `saveStatus: "idle" | "saving" | "saved" | "error"`
-- [ ] `VariantA.tsx:143` 那颗写死的绿点接上 `saveStatus`（三档，**没有 `conflict`**）
-- [ ] `VariantA.tsx:1202` 的错误横条从资料专用扩成四片共用，措辞在链里组装一处（`write-path-contract.md` 4.1）
-- [ ] 默认写入桩若 citp 已装好，**核对而不是重装**；缺什么补什么
-- [ ] 补上 `failureMode: "keep"` 的语义（A2 已批准）：`keep` 只许用在 `patch` 上、持有 keep 失败的槽不参与别人触发的回滚、导出 `retry()`。三条各配一条证伪测试
+- [ ] **资料从它的私有机制（`session.tsx:1179-1299`）搬到链上**，行为零变化
+- [ ] 搬家时那套注释一句都不许丢
+- [ ] `Session` 暴露 `saveStatus`，`VariantA.tsx:145` 那颗写死的绿点接上（三档，**没有 `conflict`**）
+- [ ] 为波 2/3/4 注册好已确认状态的槽，**不接变更函数**
+
+**2026-08-28 核过、已由 citp 完成、不要重做**：链的全部签名、失败措辞一处组装、`failureMode: "keep"` 三条规矩连测试、`test-setup.ts` 默认写入桩。
 
 **验收**：资料的行为与本轮之前完全一致（`materials.test.tsx` **一行不改**仍全绿）；顶栏三档能被测试驱动出来；链只有一份。
 
@@ -85,7 +83,7 @@
 **只准动**：`frontend/src/session.tsx`、`frontend/src/api/writes.ts`、`frontend/src/beats.test.tsx`、`frontend/src/manuscript.test.tsx`（新，若需要）
 
 - [ ] `setDraftText` 接 `PUT /chapters/{id}/text`：防抖写，**切章 / 失焦立即 flush**
-- [ ] `setBeatRanges` 接范围写入。**拖拽草稿帧不许发请求**——`onBeatRangesDraft` 与 `onBeatRangesCommit` 调的是同一个函数（`VariantAWrite.tsx:1676-1687`），靠防抖分开，**不改签名**
+- [ ] `setBeatRanges` 接范围写入。**拖拽草稿帧不许发请求**——`onBeatRangesDraft` 与 `onBeatRangesCommit` 调的是同一个函数（`VariantAWrite.tsx:1793-1804`），靠防抖分开，**不改签名**
 - [ ] `addBeat` → `POST /chapters/{id}/beats`，**发之前先 flush 正文**（服务端拿已存正文长度校验范围）
 - [ ] `addBeat` 同时对上一个节拍发 `PATCH tailFollowing:false`
 - [ ] `renameBeat` / `setBeatColor` / `setBeatTailFollowing` → `PATCH /beats/{id}`
@@ -96,7 +94,7 @@
 
 **验收**：打一段字 → 关浏览器重开 → 字还在；断开后端打字 → 顶栏「未保存」、横条说得出原因；拖节拍边界全程只发一次请求。
 
-**回看点**：`setDraftText` 里那段范围重映射（`session.tsx:1223-1279`）**不要动逻辑**，只在它算完之后决定发什么。它是 `remapBeatRangesAfterTextChange` 加末尾跟随的三种情形，改一行就可能让节拍在改稿时错位。
+**回看点**：`setDraftText` 里那段范围重映射（`session.tsx:1606-1279`）**不要动逻辑**，只在它算完之后决定发什么。它是 `remapBeatRangesAfterTextChange` 加末尾跟随的三种情形，改一行就可能让节拍在改稿时错位。
 
 ## 门 G2 · Pi 评
 

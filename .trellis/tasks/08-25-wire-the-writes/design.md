@@ -6,7 +6,7 @@
 
 ## 1. 一条写入链，一份已确认状态
 
-资料那一片已经把形状定下来了（`session.tsx:861-980`）：一条串行 Promise 链、一个 epoch 计数器、一份「包里最后确认的样子」、一层防抖。本轮**不为另外三片各抄一份**，而是把它抽成一个模块，四片共用。
+资料那一片已经把形状定下来了（`session.tsx:1179-1299`）：一条串行 Promise 链、一个 epoch 计数器、一份「包里最后确认的样子」、一层防抖。本轮**不为另外三片各抄一份**，而是把它抽成一个模块，四片共用。
 
 ```
 frontend/src/api/writeQueue.ts   （新文件）
@@ -19,7 +19,7 @@ frontend/src/api/writeQueue.ts   （新文件）
 
 三个理由，按分量排：
 
-1. **删时间点的回滚跨片。** `deleteTimeNode`（`session.tsx:1040`）一次动时间节点、计划节点、对应正文、章的钉住、卡片快照与存在区间。它失败时要还原的东西横跨三片，per-slice 的「已确认快照」根本兜不住。
+1. **删时间点的回滚跨片。** `deleteTimeNode`（`session.tsx:1422`）一次动时间节点、计划节点、对应正文、章的钉住、卡片快照与存在区间。它失败时要还原的东西横跨三片，per-slice 的「已确认快照」根本兜不住。
 2. **正文与节拍范围之间有硬顺序。** 服务端 `_validate_range` 拿**已存的**正文长度校验（`backend/manuscript.py:38-47`），所以正文必须先于任何变长的节拍范围落库。一条串行链让「提交顺序即发送顺序」，这个顺序天然成立；两条链就要另造一套跨链栅栏。
 3. **顶栏那颗点只有一个。** 一个 `status` 只能有一个真相来源。
 
@@ -27,7 +27,7 @@ frontend/src/api/writeQueue.ts   （新文件）
 
 ### 已确认状态存什么
 
-一份 `ConfirmedWork`：`{ chapterTexts, beatsByChapter, nodes, timeNodes, materials, chapterTimePoints }`，加上 `cards-into-the-package` 落地后它自己那两份（`concepts` / `relations`——见第 6 节）。**不是每次改动一份快照**，而是「包里最后确认的那一版」，和资料现在的 `confirmedMaterialsRef`（`session.tsx:454`）一个道理。
+一份 `ConfirmedWork`：`{ chapterTexts, beatsByChapter, nodes, timeNodes, materials, chapterTimePoints }`，加上 `cards-into-the-package` 落地后它自己那两份（`concepts` / `relations`——见第 6 节）。**不是每次改动一份快照**，而是「包里最后确认的那一版」，和资料现在的 `confirmedMaterialsRef`（`session.tsx:557`）一个道理。
 
 ### epoch 的作用不变
 
@@ -43,18 +43,18 @@ frontend/src/api/writeQueue.ts   （新文件）
 
 | 变更函数 | 位置 | 端点 | 时机 |
 | --- | --- | --- | --- |
-| `setDraftText` | `session.tsx:1223` | `PUT /chapters/{id}/text` | 防抖；切章 / 失焦立即 flush |
-| `setBeatRanges` | `session.tsx:1280` | `PATCH /beats/{id}`（`range`） | 防抖（拖拽过程被它吃掉） |
-| `addBeat` | `session.tsx:1305` | `POST /chapters/{id}/beats` + 对上一个节拍的 `PATCH`（`tailFollowing:false`） | 立即，**前面先 flush 正文** |
-| `renameBeat` | `session.tsx:1339` | `PATCH /beats/{id}`（`title`） | 防抖 |
-| `setBeatColor` | `session.tsx:1350` | `PATCH /beats/{id}`（`color`） | 立即 |
-| `setBeatTailFollowing` | `session.tsx:1352` | `PATCH /beats/{id}`（`tailFollowing`） | 立即 |
+| `setDraftText` | `session.tsx:1606` | `PUT /chapters/{id}/text` | 防抖；切章 / 失焦立即 flush |
+| `setBeatRanges` | `session.tsx:1663` | `PATCH /beats/{id}`（`range`） | 防抖（拖拽过程被它吃掉） |
+| `addBeat` | `session.tsx:1688` | `POST /chapters/{id}/beats` + 对上一个节拍的 `PATCH`（`tailFollowing:false`） | 立即，**前面先 flush 正文** |
+| `renameBeat` | `session.tsx:1722` | `PATCH /beats/{id}`（`title`） | 防抖 |
+| `setBeatColor` | `session.tsx:1733` | `PATCH /beats/{id}`（`color`） | 立即 |
+| `setBeatTailFollowing` | `session.tsx:1735` | `PATCH /beats/{id}`（`tailFollowing`） | 立即 |
 
 三处必须做对的地方：
 
-**(a) 拖拽不能每帧一次请求。** `VariantAWrite.tsx:1676` 的 `onBeatRangesDraft` 与 `:1677` 的 `onBeatRangesCommit` **调的是同一个 `session.setBeatRanges`**，函数自己分不出草稿和落定。**用防抖解决，不改签名**——草稿帧互相覆盖，最后落定的那一份赢。这也是「变更函数签名不变」这条硬要求能守住的原因。
+**(a) 拖拽不能每帧一次请求。** `VariantAWrite.tsx:1793` 的 `onBeatRangesDraft` 与 `:1677` 的 `onBeatRangesCommit` **调的是同一个 `session.setBeatRanges`**，函数自己分不出草稿和落定。**用防抖解决，不改签名**——草稿帧互相覆盖，最后落定的那一份赢。这也是「变更函数签名不变」这条硬要求能守住的原因。
 
-**(b) 正文先于范围。** `addBeat` 建的新节拍带 `range.end = 当前草稿长度`（`session.tsx:1319`），而服务端拿**已存**正文校验，草稿没落库就会被判越界。所以 `addBeat` 第一件事是 flush 正文，和 `insertMaterial` 先 `flushMaterialWrites()`（`session.tsx:932`）同一个手法。
+**(b) 正文先于范围。** `addBeat` 建的新节拍带 `range.end = 当前草稿长度`（`session.tsx:1701`），而服务端拿**已存**正文校验，草稿没落库就会被判越界。所以 `addBeat` 第一件事是 flush 正文，和 `insertMaterial` 先 `flushMaterialWrites()`（`session.tsx:1249`）同一个手法。
 
 **(c) 范围重排会撞服务端的不重叠校验。** `_validate_no_overlap`（`backend/manuscript.py:50`）拿新范围与**其余节拍当前已存的**范围比。一次重排里逐条 `PATCH` 会经过中间状态：
 
@@ -70,14 +70,14 @@ A[0,10] B[10,20]，把边界拖到 14 → A[0,14] B[14,20]
 
 | 变更函数 | 位置 | 端点 |
 | --- | --- | --- |
-| `insertPlanNode` | `session.tsx:581` | `POST /plan-nodes`（**不带 `textRefs`**） |
-| `ensureChildAndDrill` | `session.tsx:602` | 复用 `insertPlanNode`，无独立写入 |
-| `reorderPlanNode` | `session.tsx:1194` | `PUT /story-lines/{lineId}/node-order`（`{parentId, nodeIds}`） |
-| `deletePlanNode` | `session.tsx:618` | `DELETE /plan-nodes/{id}` |
-| `updateNode` | `session.tsx:644` | `PATCH /plan-nodes/{id}` |
-| `addTextRef` | `session.tsx:655` | `POST /plan-nodes/{nodeId}/text-refs` |
-| `updateTextRef` | `session.tsx:674` | `PATCH /text-refs/{id}` |
-| `removeTextRef` | `session.tsx:693` | `DELETE /text-refs/{id}` |
+| `insertPlanNode` | `session.tsx:692` | `POST /plan-nodes`（**不带 `textRefs`**） |
+| `ensureChildAndDrill` | `session.tsx:713` | 复用 `insertPlanNode`，无独立写入 |
+| `reorderPlanNode` | `session.tsx:1576` | `PUT /story-lines/{lineId}/node-order`（`{parentId, nodeIds}`） |
+| `deletePlanNode` | `session.tsx:729` | `DELETE /plan-nodes/{id}` |
+| `updateNode` | `session.tsx:755` | `PATCH /plan-nodes/{id}` |
+| `addTextRef` | `session.tsx:766` | `POST /plan-nodes/{nodeId}/text-refs` |
+| `updateTextRef` | `session.tsx:785` | `PATCH /text-refs/{id}` |
+| `removeTextRef` | `session.tsx:804` | `DELETE /text-refs/{id}` |
 
 - **同步返回 id 不许破坏。** `insertPlanNode` 与 `addTextRef` 当场返回 id，`ensureChildAndDrill` 建完立刻选中并下钻。id 由前端发号（父设计 3.1，用户 2026-08-23 已批准），`ids.ts` 的 ULID 与服务端 `^[0-9A-HJKMNP-TV-Z]{26}$` 对得上。**内部多一次 fetch，返回值仍在同一个 tick。**
 - **位置由服务端顶开。** `create_plan_node` 走 `_insert_at`（`backend/plan.py:218`），会把同级后面的兄弟顺次挪开；前端 `insertNodeAt` 做同一件事。所以只发 `position`，不要额外发一次重排。
@@ -89,21 +89,21 @@ A[0,10] B[10,20]，把边界拖到 14 → A[0,14] B[14,20]
 
 | 变更函数 | 位置 | 端点 |
 | --- | --- | --- |
-| `insertTimeNode` | `session.tsx:708` | `POST /time-nodes` |
-| `updateTimeNode` | `session.tsx:731` | `PATCH /time-nodes/{id}`（防抖：描述是长文本） |
-| `relocateTimeNode` | `session.tsx:742` | `PUT /time-nodes/{id}/location`（`{parentId, orderedSiblingIds}`） |
-| `dissolveFolder` | `session.tsx:752` | `POST /time-nodes/{id}/dissolve` |
-| `deleteTimeNode` | `session.tsx:1040` | `DELETE /time-nodes/{id}` |
+| `insertTimeNode` | `session.tsx:819` | `POST /time-nodes` |
+| `updateTimeNode` | `session.tsx:842` | `PATCH /time-nodes/{id}`（防抖：描述是长文本） |
+| `relocateTimeNode` | `session.tsx:853` | `PUT /time-nodes/{id}/location`（`{parentId, orderedSiblingIds}`） |
+| `dissolveFolder` | `session.tsx:863` | `POST /time-nodes/{id}/dissolve` |
+| `deleteTimeNode` | `session.tsx:1422` | `DELETE /time-nodes/{id}` |
 
 - `PATCH` **不许**带 `parentId` / `position`——移动只走 `location`，它跨 parent，所以要「目标父级 + 该父级下的完整新顺序」一起给。`orderedSiblingIds` 从 `moveTimeNode` 之后的状态里取。
 - **解散与删除是两个路由**，不是带 flag 的一个。解散只动分组，快照与引用一律不碰（`08-14` PRD:154）。
-- **删除的乐观级联要能整体回滚。** `deleteTimeNode` 本地一次清六样东西（`session.tsx:1040-1095`）。失败时这六样要**一起**回到删除前——这正是第 1 节要一条公共链的原因。
+- **删除的乐观级联要能整体回滚。** `deleteTimeNode` 本地一次清六样东西（`session.tsx:1422-1095`）。失败时这六样要**一起**回到删除前——这正是第 1 节要一条公共链的原因。
 - 成功后拿响应里的 `cleared`（`{planNodes, textRefs, chapters, cards}`）**再清一次**。它应当是幂等空操作；不是的话，说明前端算的影响面与服务端的级联对不上，要当错误报出来而不是悄悄吞掉。
 - **`GET /time-nodes/{id}/delete-impact` 本轮不调用**，理由见 5.3。
 
 ### 2.4 资料
 
-不改行为，只是把 `session.tsx:861-980` 那套机制换成公共模块的调用。**`materials.test.tsx` 一行都不许改**——它是这次搬家有没有改变行为的唯一凭证。
+不改行为，只是把 `session.tsx:1179-1299` 那套机制换成公共模块的调用。**`materials.test.tsx` 一行都不许改**——它是这次搬家有没有改变行为的唯一凭证。
 
 ---
 
@@ -157,7 +157,7 @@ A[0,10] B[10,20]，把边界拖到 14 → A[0,14] B[14,20]
 
 ## 4. 作者看到什么
 
-### 4.1 顶栏（`VariantA.tsx:143` 那颗写死的绿点）
+### 4.1 顶栏（`VariantA.tsx:145` 那颗写死的绿点）
 
 | 状态 | 显示 | 何时 |
 | --- | --- | --- |
@@ -167,7 +167,7 @@ A[0,10] B[10,20]，把边界拖到 14 → A[0,14] B[14,20]
 
 **没有 `conflict` 这一档。**
 
-### 4.2 横条（`VariantA.tsx:1202`，现有的资料专用横条扩成四片共用）
+### 4.2 横条（`VariantA.tsx:1251`，现有的资料专用横条扩成四片共用）
 
 一句话必须回答三件事：**哪一样**、**它现在什么状态**、**为什么**。
 
