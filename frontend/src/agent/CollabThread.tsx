@@ -1,0 +1,366 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import { AssistantRuntimeProvider, type ThreadMessage } from "@assistant-ui/react";
+import { useAgUiRuntime } from "@assistant-ui/react-ag-ui";
+import type { ChatFailure } from "./errors";
+import { threadIdForFocus, type AgentFocus } from "./focus";
+import { buildRounds, mergeRounds, type Round, type StoredThread } from "./rounds";
+import {
+  AGENT_CHAT_URL,
+  loadStoredThread,
+  makeChatFetch,
+  NavelStarAgent,
+  probeModel,
+  type ModelProbe,
+  type RunParams,
+} from "./transport";
+
+/**
+ * 「协作脉络」那一格 —— 一条能来回、agent 能调工具的对话。
+ *
+ * 三件在界面上必须一直成立的事：
+ *
+ * - **焦点始终钉住可见**。顶上那一条不是装饰：换焦点＝换脉络，作者要随时说得出
+ *   眼前这条钉在哪，否则「这条脉络里怎么没有我刚才说的话」就没有答案。
+ * - **每一轮可展开**。本轮的上下文清单原文 + agent 调过哪些工具、取到了什么。
+ *   这是 `08-14` PRD:242-243 回写后的承诺。
+ * - **没配模型时停用并说明**，不是空白也不是报错——写作、历史版本、导入导出都
+ *   照常，停的只有这一格。
+ */
+
+export type CollabThreadProps = {
+  /** `null` 表示还没有落在任何一章上——没有焦点就没有脉络。 */
+  focus: AgentFocus | null;
+  /** 给作者读的那句「钉在哪」，例如「第三章 · 雨夜」。 */
+  focusLabel: string;
+  /** 本轮要送出的清单原文（`renderContextList()` 的结果）。 */
+  contextText: string;
+  /** 已经确认还活着的时间点 id；「初始」是 `null`。 */
+  nowTimeId: string | null;
+  /**
+   * 发起一轮之前把等在防抖里的写入立刻发出去。不先发，工具读到的是还没落盘的
+   * 旧状态——而作者看到的是新的，两边对不上却没有任何一处会报错。
+   */
+  onFlushWrites: () => void;
+};
+
+export function CollabThread(props: CollabThreadProps) {
+  if (props.focus === null) {
+    return (
+      <Notice title="还没有落在哪一章上">
+        把光标放进正文，这一格才知道要钉在哪一章。
+      </Notice>
+    );
+  }
+  // 焦点变了就是另一条脉络：连 runtime 一起换掉，本次会话攒下的那些轮不会跟着
+  // 漂到新脉络上。`key` 承担的正是这件事。
+  const threadId = threadIdForFocus(props.focus);
+  return <PinnedThread key={threadId} {...props} focus={props.focus} threadId={threadId} />;
+}
+
+function PinnedThread({
+  focus,
+  focusLabel,
+  contextText,
+  nowTimeId,
+  onFlushWrites,
+  threadId,
+}: CollabThreadProps & { focus: AgentFocus; threadId: string }) {
+  const [failure, setFailure] = useState<ChatFailure | null>(null);
+  const [probe, setProbe] = useState<ModelProbe | null>(null);
+  const [stored, setStored] = useState<StoredThread | null>(null);
+
+  /**
+   * 每一轮发出去时的焦点 / 此刻 / 清单。是一个活的对象而不是 props 的快照：
+   * 发起一轮的是 `useAgUiRuntime`，`requestInit` 才是我们能插进去的那一点。
+   *
+   * 在 render 里赋值，不在 effect 里：effect 排在绘制之后，作者改完此刻紧接着
+   * 按发送（同一拍），effect 还没跑，送出去的就是上一刻。赋的是同一份 props
+   * 算出来的值，重跑一次 render 结果一样。
+   */
+  const params = useRef<RunParams>({ threadId, focus, nowTimeId, contextText });
+  params.current = { threadId, focus, nowTimeId, contextText };
+
+  const agent = useMemo(
+    () =>
+      new NavelStarAgent({
+        url: AGENT_CHAT_URL,
+        threadId,
+        params: params.current,
+        fetch: makeChatFetch(setFailure),
+      }),
+    [threadId],
+  );
+
+  const runtime = useAgUiRuntime({
+    agent,
+    /*
+      流跑到一半断了、或者 `makeChatFetch` 没能从响应体里认出是哪一种失败时，
+      错误会从 `runAgent` 抛出来。不接住的话它就是一条 unhandled rejection：
+      作者那边什么都不会变——发送键复位，屏幕上没有任何一句话说刚才那一轮没成。
+    */
+    onError: (error) =>
+      setFailure(
+        (current) =>
+          current ?? {
+            kind: "other",
+            message: `这一轮没有说完：${error.message}`,
+            remedy: "再问一次；一直这样就先看看后端还在不在。",
+            disablesChat: false,
+          },
+      ),
+  });
+
+  useEffect(() => {
+    let alive = true;
+    void probeModel().then((result) => {
+      if (alive) setProbe(result);
+    });
+    void loadStoredThread(threadId).then((result) => {
+      if (alive) setStored(result);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [threadId]);
+
+  const [messages, setMessages] = useState<readonly ThreadMessage[]>([]);
+  const [running, setRunning] = useState(false);
+  useEffect(() => {
+    const read = () => {
+      const state = runtime.thread.getState();
+      setMessages(state.messages);
+      setRunning(state.isRunning);
+    };
+    read();
+    return runtime.thread.subscribe(read);
+  }, [runtime]);
+
+  /** 第 n 次发送送出的清单原文，按发送顺序——`buildRounds` 按位置配回每一轮。 */
+  const sentContexts = useRef<string[]>([]);
+  const [contextRevision, setContextRevision] = useState(0);
+
+  const send = useCallback(
+    (text: string) => {
+      onFlushWrites();
+      sentContexts.current = [...sentContexts.current, params.current.contextText];
+      setContextRevision((value) => value + 1);
+      setFailure(null);
+      runtime.thread.append(text);
+    },
+    [onFlushWrites, runtime],
+  );
+
+  const liveRounds = useMemo(
+    () => buildRounds(messages, sentContexts.current),
+    // `sentContexts` 是 ref，改了不会触发重算，所以把发送次数一起列进来。
+    [messages, contextRevision],
+  );
+  const storedRounds: readonly Round[] = stored?.kind === "ok" ? stored.rounds : [];
+  const rounds = mergeRounds(storedRounds, liveRounds);
+
+  const disabling = failure?.disablesChat === true ? failure : null;
+  const notConfigured = probe?.kind === "not_configured" ? probe.message : null;
+  const disabledMessage = disabling?.message ?? notConfigured;
+
+  return (
+    <AssistantRuntimeProvider runtime={runtime}>
+      <div className="flex min-h-0 flex-col gap-3">
+        <FocusBanner label={focusLabel} />
+        <StoredNotice stored={stored} storedCount={storedRounds.length} />
+        {/*
+          「还没说过话」只有在**服务端确认过**这条脉络是空的时候才成立。历史还
+          没读回来（`null`）或者读不回来（`unsupported` / `unreadable`）时说这
+          句话，就是在跟旁边那条「历史读不回来」的提示互相矛盾——而作者只会信
+          其中一句。
+        */}
+        {rounds.length === 0 &&
+          disabledMessage === null &&
+          (stored?.kind === "absent" || stored?.kind === "ok") && (
+            <p className="text-[13px] leading-5 text-[#a0958a]">
+              这条脉络还没有说过话。写下想问的，agent 会照本轮的上下文清单去读作品。
+            </p>
+          )}
+        <div className="space-y-3">
+          {rounds.map((round) => (
+            <RoundCard key={round.id} round={round} />
+          ))}
+        </div>
+        {failure !== null && failure.disablesChat === false && (
+          <FailureNote failure={failure} />
+        )}
+        {disabledMessage === null ? (
+          <Composer onSend={send} running={running} />
+        ) : (
+          <Notice title="对话暂时停用">{disabledMessage}</Notice>
+        )}
+      </div>
+    </AssistantRuntimeProvider>
+  );
+}
+
+function FocusBanner({ label }: { label: string }) {
+  return (
+    <div className="rounded-xl border border-[#e1d8ce] bg-[#efe9e0] px-3 py-2 text-[12px] leading-5 text-[#75695f]">
+      本条脉络钉在：<span className="font-medium text-[#3f4844]">{label}</span>
+    </div>
+  );
+}
+
+/**
+ * 重开之后那一段历史读没读回来。
+ *
+ * 读不回来时**要说出来**：脉络在服务端是完整的，模型看得见、也能接着说，只是这
+ * 一侧现在展示不出来。画成空的会让作者以为记录丢了，然后去做找回记录的事。
+ */
+function StoredNotice({
+  stored,
+  storedCount,
+}: {
+  stored: StoredThread | null;
+  storedCount: number;
+}) {
+  if (stored === null || stored.kind === "absent") return null;
+  if (stored.kind === "ok") {
+    if (storedCount === 0) return null;
+    return (
+      <p className="text-[12px] leading-5 text-[#a0958a]">
+        以下 {storedCount} 轮来自作品包里的协作记录。
+      </p>
+    );
+  }
+  if (stored.kind === "unreadable") {
+    // 422：原样显示，不提示换焦点，不清作品包。
+    return <Notice title="协作记录读不动">{stored.message}</Notice>;
+  }
+  return (
+    <Notice title="这条脉络的历史轮次暂时读不回来">
+      服务端保存的记录是完整的，接着说没有问题；能展开的只有本次打开之后发生的
+      那几轮。
+    </Notice>
+  );
+}
+
+function FailureNote({ failure }: { failure: ChatFailure }) {
+  return (
+    <div className="rounded-xl border border-[#e0c9a6] bg-[#fbf3e6] px-3 py-2.5">
+      <p className="text-[13px] leading-5 text-[#8b5716]">{failure.message}</p>
+      {failure.remedy !== null && (
+        <p className="mt-1 text-[12px] leading-5 text-[#a0958a]">{failure.remedy}</p>
+      )}
+    </div>
+  );
+}
+
+function RoundCard({ round }: { round: Round }) {
+  const [open, setOpen] = useState(false);
+  const detailId = `round-detail-${round.id}`;
+  return (
+    <div className="rounded-xl border border-[#e1d8ce] bg-white p-3">
+      <div className="mb-1 flex items-center gap-2 text-[12px] text-[#a0958a]">
+        <span className="h-1.5 w-1.5 rounded-full bg-[#b87819]" />
+        作者
+      </div>
+      <p className="whitespace-pre-wrap text-[13px] leading-5 text-[#3f4844]">
+        {round.question}
+      </p>
+      <div className="mt-3 mb-1 flex items-center gap-2 text-[12px] text-[#a0958a]">
+        <span className="h-1.5 w-1.5 rounded-full bg-[#a7beb5]" />
+        协作{round.running && " · 正在读作品…"}
+      </div>
+      <p className="whitespace-pre-wrap text-[13px] leading-5 text-[#756b63]">
+        {round.answer}
+      </p>
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        aria-controls={detailId}
+        className="mt-2 text-[12px] text-[#8b5716] underline underline-offset-2"
+      >
+        {open ? "收起本轮依据" : `展开本轮依据 · 工具 ${round.tools.length}`}
+      </button>
+      {open && (
+        <div id={detailId} className="mt-2 space-y-2 border-t border-[#ece5dc] pt-2">
+          <section>
+            <h4 className="text-[12px] font-medium text-[#75695f]">本轮上下文清单</h4>
+            {round.contextText === null ? (
+              <p className="mt-1 text-[12px] leading-5 text-[#a0958a]">
+                这一轮的清单不在手上。
+              </p>
+            ) : (
+              <pre className="mt-1 whitespace-pre-wrap break-words text-[12px] leading-5 text-[#81766d]">
+                {round.contextText}
+              </pre>
+            )}
+          </section>
+          <section>
+            <h4 className="text-[12px] font-medium text-[#75695f]">
+              agent 调过的工具 · {round.tools.length}
+            </h4>
+            {round.tools.length === 0 ? (
+              <p className="mt-1 text-[12px] leading-5 text-[#a0958a]">
+                这一轮没有调用工具。
+              </p>
+            ) : (
+              <ul className="mt-1 space-y-1.5">
+                {round.tools.map((tool) => (
+                  <li key={tool.id} className="rounded-lg bg-[#f7f4ef] p-2">
+                    <div className="text-[12px] font-medium text-[#3f4844]">{tool.name}</div>
+                    <pre className="mt-0.5 whitespace-pre-wrap break-words text-[11px] leading-4 text-[#a0958a]">
+                      {tool.args}
+                    </pre>
+                    <pre className="mt-1 whitespace-pre-wrap break-words text-[11px] leading-4 text-[#81766d]">
+                      {tool.result ?? "（还没有返回）"}
+                    </pre>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Composer({ onSend, running }: { onSend: (text: string) => void; running: boolean }) {
+  const [text, setText] = useState("");
+  const submit = () => {
+    const trimmed = text.trim();
+    if (trimmed === "" || running) return;
+    setText("");
+    onSend(trimmed);
+  };
+  return (
+    <div className="rounded-xl border border-[#d8cfc4] bg-white p-2">
+      <textarea
+        aria-label="对这一章说点什么"
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+        rows={3}
+        placeholder="对这一章说点什么…"
+        className="w-full resize-none bg-transparent text-[13px] leading-5 text-[#3f4844] outline-none"
+      />
+      <div className="mt-1 flex justify-end">
+        <button
+          type="button"
+          onClick={submit}
+          disabled={running || text.trim() === ""}
+          className="rounded-lg bg-[#172c2a] px-3 py-1.5 text-[13px] text-[#f6e7b0] disabled:opacity-40"
+        >
+          {running ? "正在回答…" : "发送"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Notice({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="rounded-xl border border-[#e1d8ce] bg-[#f7f4ef] px-3 py-2.5">
+      <p className="text-[13px] font-medium text-[#3f4844]">{title}</p>
+      <p className="mt-1 text-[12px] leading-5 text-[#81766d]">{children}</p>
+    </div>
+  );
+}

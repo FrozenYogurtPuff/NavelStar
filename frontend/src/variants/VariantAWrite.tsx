@@ -28,6 +28,8 @@ import {
   type ManuscriptSelection,
 } from "../PlainTextManuscript";
 import { CARET_OPEN, Chevron, Glyph, Kicker, Rule, Tag, TinyButton } from "../ui";
+import { CollabThread } from "../agent/CollabThread";
+import { chapterFocus, liveNowTimeId } from "../agent/focus";
 
 function StructureTree({
   dimmed = false,
@@ -776,31 +778,62 @@ function MarginPanel({
         {tab === "context" ? (
           <ContextPanel list={list} />
         ) : (
-          <div className="space-y-3">
-            {session.planWork.thread.map((entry) => (
-              <div
-                key={entry.id}
-                className="rounded-xl border border-[#e1d8ce] bg-white p-3"
-              >
-                <div className="mb-1 flex items-center gap-2 text-[12px] text-[#a0958a]">
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${entry.role === "author" ? "bg-[#b87819]" : "bg-[#a7beb5]"}`}
-                  />
-                  {entry.role === "author" ? "作者" : "协作"} · {entry.kind}
-                </div>
-                <p className="text-[13px] leading-5 text-[#756b63]">{entry.text}</p>
-              </div>
-            ))}
-            <button
-              type="button"
-              className="w-full rounded-lg border border-[#d8cfc4] bg-white py-2.5 text-[13px] text-[#75695f]"
-            >
-              打开完整脉络
-            </button>
-          </div>
+          <CollabTab selection={selection} list={list} />
         )}
       </div>
     </aside>
+  );
+}
+
+/**
+ * 「协作脉络」那一格接进真对话的地方。
+ *
+ * 这里只做三件 MarginPanel 才知道的事，剩下的都在 `src/agent/`：
+ *
+ * - **焦点是章**，不是选区。选区一直在动，章不动；`focus.ts` 说明了为什么焦点里
+ *   只放 id 不放标题。
+ * - **送出的清单原文就是「正在参考」那一格给作者看的那一段**——同一个
+ *   `renderContextList(list)`，不是照它再拼一份。「作者确认的就是送出的」因此是
+ *   字面成立的。
+ * - **「此刻」先确认还活着**。服务端不校验这个 id，传一个已删的时间点不会报错，
+ *   只会让五个工具一致地答「此刻尚未出现」。
+ */
+function CollabTab({
+  selection,
+  list,
+}: {
+  selection: ManuscriptSelection | null;
+  list: ContextList;
+}) {
+  const session = useSession();
+  const { chapter } = useChapter();
+  const focus = chapterFocus(chapter?.id ?? null);
+  const liveTimeNodeIds = useMemo(
+    () => new Set(session.planWork.timeNodes.map((node) => node.id)),
+    [session.planWork.timeNodes],
+  );
+  const nowTimeId = liveNowTimeId(liveTimeNodeIds, session.nowTimeId);
+  // 标签从**焦点**里查，不从光标那一章直接读。两边各算各的，焦点错了标签还是
+  // 对的——屏幕上说钉在第三章，实际钉在第一章，而两处都不会报错。
+  const pinned =
+    focus === null
+      ? undefined
+      : session.planWork.chapters.find((item) => item.id === focus.id);
+  const focusLabel = pinned?.title ?? "（未落在任何一章）";
+
+  return (
+    <CollabThread
+      focus={focus}
+      focusLabel={focusLabel}
+      contextText={renderContextList(list)}
+      nowTimeId={nowTimeId}
+      onFlushWrites={() => {
+        // 两处待写入各有各的防抖：卡片正文压在写入队列里，资料压在自己的
+        // 待发表里。工具读的是作品包，两边都得先落。
+        session.flushCardWrites();
+        session.flushMaterialWrites();
+      }}
+    />
   );
 }
 

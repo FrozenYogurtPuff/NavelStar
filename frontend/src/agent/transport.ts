@@ -1,0 +1,200 @@
+import { HttpAgent, type HttpAgentFetchFn, type RunAgentInput } from "@ag-ui/client";
+import { API_BASE } from "../api/client";
+import { classifyChatFailure, type ChatFailure } from "./errors";
+import { focusHeader, type AgentFocus } from "./focus";
+import { parseStoredThread, type StoredThread } from "./rounds";
+
+/**
+ * 这一侧和 `POST /agent/chat` 之间的全部约定。
+ *
+ * 四件交接过来的事实决定了这个文件的形状：
+ *
+ * 1. 开场上下文清单**只有一条通道**：请求体的 `forwardedProps.contextText`。
+ *    `x-agent-context` 头已经删了，AG-UI 的 `state` 与 `context` 也都到不了模型
+ *    手里。走错通道不报错——清单既不进模型也不落库，界面上还照样显示「已送出」。
+ *    所以它在 `requestInit` 里拼进请求体，不是在别处「顺手带上」。
+ * 2. **不注册前端工具**。服务端会把请求体里的 `tools` 清空，模型只看得见服务端
+ *    那五个只读工具。注册了也不报错，只是永远不会被调用。
+ * 3. 客户端重发的整条 thread 会被丢掉，只有最后一条 `role: "user"` 过界；历史
+ *    一律来自 `collab.sqlite3`。所以这一侧不维护历史，也不能靠重发来补。
+ * 4. 焦点与「此刻」走 header，且要每一轮都取当下的值——所以 `params` 是一个活的
+ *    引用，不是构造时抄下来的一份。
+ */
+
+export const AGENT_CHAT_URL = `${API_BASE}/agent/chat`;
+
+export function agentThreadUrl(threadId: string): string {
+  return `${API_BASE}/agent/threads/${encodeURIComponent(threadId)}`;
+}
+
+/** 探测用的脉络 id。见 `probeModel`：这条 id 不会在库里留下任何东西。 */
+export const PROBE_THREAD_ID = "model-probe";
+
+export type RunParams = {
+  threadId: string;
+  focus: AgentFocus;
+  nowTimeId: string | null;
+  /** 作者确认后的清单原文，`renderContextList()` 的结果。 */
+  contextText: string;
+};
+
+/**
+ * `HttpAgent` 加上这条路要的 header 与 `forwardedProps`。
+ *
+ * 覆盖 `requestInit` 而不是在 `runAgent` 的参数里传，是因为发起这一轮的是
+ * `useAgUiRuntime`，不是我们——参数那条路我们插不进去。`requestInit` 每次请求都
+ * 会被调一次，读的是 `params` 当下的值，于是「换了此刻之后发的那一轮用新的此
+ * 刻」是构造出来的，不是要记得同步的。
+ */
+export class NavelStarAgent extends HttpAgent {
+  /** 活的引用：调用方改它，下一次请求就用新的。 */
+  params: RunParams;
+
+  constructor(config: {
+    url: string;
+    threadId: string;
+    params: RunParams;
+    fetch?: HttpAgentFetchFn;
+  }) {
+    super({ url: config.url, threadId: config.threadId, fetch: config.fetch });
+    this.params = config.params;
+  }
+
+  protected override requestInit(input: RunAgentInput): RequestInit {
+    const { threadId, focus, nowTimeId, contextText } = this.params;
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+      "x-agent-thread-id": threadId,
+      "x-agent-focus": focusHeader(focus),
+    };
+    // 「初始」是 `null`，而 header 里没有「传了一个 null」这种写法——不带这个头
+    // 与传 null 在服务端是同一件事，所以不带。
+    if (nowTimeId !== null) headers["x-agent-now-time-id"] = nowTimeId;
+    return {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        ...input,
+        // 服务端会清空它。这里也不放，省得下一个人看到一个非空的 tools 以为前端
+        // 工具是能用的。
+        tools: [],
+        forwardedProps: { ...input.forwardedProps, contextText },
+      }),
+      signal: this.abortController.signal,
+    };
+  }
+
+  override clone(): NavelStarAgent {
+    const copy = super.clone() as NavelStarAgent;
+    // 抄的是引用，不是值：克隆出来的那个也要跟着焦点和此刻走。
+    copy.params = this.params;
+    return copy;
+  }
+}
+
+/**
+ * 把非 2xx 的响应翻译成一条 `ChatFailure`，再原样放行。
+ *
+ * 为什么在 fetch 这一层拦：`useAgUiRuntime` 的 `onError` 只拿得到一个
+ * `Error`，状态码和响应体在那之前就被吃掉了，而 409 / 422 / 503 要说的是三句
+ * 完全不同的话——分不出状态码就只能都说成「出错了」。
+ */
+export function makeChatFetch(
+  onFailure: (failure: ChatFailure) => void,
+  baseFetch: typeof fetch = fetch,
+): HttpAgentFetchFn {
+  return async (url, init) => {
+    let response: Response;
+    try {
+      response = await baseFetch(url, init);
+    } catch (error) {
+      onFailure(classifyChatFailure(null, null));
+      throw error;
+    }
+    if (!response.ok) {
+      const body = await response
+        .clone()
+        .json()
+        .catch(() => null);
+      onFailure(classifyChatFailure(response.status, body));
+    }
+    return response;
+  };
+}
+
+export type ModelProbe =
+  | { kind: "configured" }
+  | { kind: "not_configured"; message: string }
+  | { kind: "unreachable" };
+
+/**
+ * 有没有配模型 —— 一次零副作用的探测。
+ *
+ * 全应用只有 `/agent/chat` 这一条 agent 路由，没有能力／健康端点，所以「配没配」
+ * 只能靠 POST 一次才知道。麻烦的是一次正常的 POST 会真的跑一轮、真的落一条
+ * round 进作品包。
+ *
+ * 空请求体绕开了这件事，因为服务端的顺序是：先查模型 → 再读 body → 再校验焦点。
+ * 于是
+ *
+ * - 没配模型：`503 {"error":"model_not_configured"}`（在读 body 之前就返回了）
+ * - 配了模型：`400 request body must be non-empty JSON`（在校验焦点之前就返回了）
+ *
+ * 两条路都没走到建 thread / 落 round。**实测过**：探测之后 `collab.sqlite3` 的
+ * `thread` 表里没有 `model-probe` 这一行。
+ *
+ * 只有明确的 503 才判「没配」。别的都当「配了」——把一个未知的失败读成「没配
+ * 模型」，作者会去改一个本来就没错的配置。
+ */
+export async function probeModel(baseFetch: typeof fetch = fetch): Promise<ModelProbe> {
+  let response: Response;
+  try {
+    response = await baseFetch(AGENT_CHAT_URL, {
+      method: "POST",
+      headers: { "x-agent-thread-id": PROBE_THREAD_ID },
+    });
+  } catch {
+    return { kind: "unreachable" };
+  }
+  if (response.status !== 503) return { kind: "configured" };
+  const body = await response.json().catch(() => null);
+  const failure = classifyChatFailure(503, body);
+  if (failure.kind !== "model_not_configured") return { kind: "configured" };
+  return { kind: "not_configured", message: failure.message };
+}
+
+/**
+ * 把这条脉络已经发生过的轮次读回来。
+ *
+ * 查询点由协调端拍板补（本轮 `ask` 的结论 A）。端点没落地之前这里会拿到 404 或
+ * 405 之外的东西，一律走 `unsupported`——界面照实说「读不回来」，不假装这条脉络
+ * 是空的。
+ *
+ * 404 与 `unsupported` 是两件事：404 是服务端说「这条脉络没有过一轮」，那可以
+ * 安心画成空的。
+ */
+export async function loadStoredThread(
+  threadId: string,
+  baseFetch: typeof fetch = fetch,
+): Promise<StoredThread> {
+  let response: Response;
+  try {
+    response = await baseFetch(agentThreadUrl(threadId), {
+      headers: { Accept: "application/json" },
+    });
+  } catch {
+    return { kind: "unsupported" };
+  }
+  if (response.status === 404) return { kind: "absent" };
+  if (response.status === 422) {
+    const body = await response.json().catch(() => null);
+    const failure = classifyChatFailure(422, body);
+    return failure.kind === "history_unreadable"
+      ? { kind: "unreadable", message: failure.message }
+      : { kind: "unsupported" };
+  }
+  if (!response.ok) return { kind: "unsupported" };
+  const body = await response.json().catch(() => null);
+  return parseStoredThread(body);
+}
