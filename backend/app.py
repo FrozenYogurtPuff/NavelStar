@@ -115,6 +115,15 @@ class BeatOrder(StrictRequest):
     beatIds: list[str]
 
 
+class BeatRangeUpdate(StrictRequest):
+    beatId: str
+    range: dict[str, int] | None = None
+
+
+class BeatRanges(StrictRequest):
+    ranges: list[BeatRangeUpdate]
+
+
 class TimeNodeCreate(StrictRequest):
     id: str
     parentId: str | None = None
@@ -362,6 +371,16 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         chapter_id: str, body: BeatOrder, package: str | None = None
     ) -> dict[str, Any]:
         return _manuscript.reorder_beats(str(selected_package(package)), chapter_id, body.beatIds)
+
+    @app.put("/chapters/{chapter_id}/beat-ranges", response_model=None, responses={200: {"model": RevisionResponse}})
+    def put_beat_ranges(
+        chapter_id: str, body: BeatRanges, package: str | None = None
+    ) -> dict[str, Any]:
+        return _manuscript.update_beat_ranges(
+            str(selected_package(package)),
+            chapter_id,
+            [item.model_dump() for item in body.ranges],
+        )
 
     @app.post("/story-lines", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_story_line(data: StoryLineCreate, package: str | None = None) -> dict[str, Any]:

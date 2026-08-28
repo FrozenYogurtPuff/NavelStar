@@ -364,6 +364,74 @@ def test_beat_order_extra_expected_version_is_rejected(seeded: Path) -> None:
     assert response.status_code == 422
 
 
+def test_batch_beat_ranges_moves_adjacent_boundaries_atomically(seeded: Path) -> None:
+    client = _client(seeded)
+    assert client.put("/chapters/c4/text", json={"text": "abcdefghijklmnopqrst"}).status_code == 200
+    for beat_id, position, value in (
+        (ULID_A, 0, {"start": 0, "end": 10}),
+        (ULID_B, 1, {"start": 10, "end": 20}),
+    ):
+        assert client.post(
+            "/chapters/c4/beats",
+            json={"id": beat_id, "position": position, "title": beat_id, "range": value},
+        ).status_code == 200
+
+    moved_right = {"ranges": [
+        {"beatId": ULID_A, "range": {"start": 0, "end": 14}},
+        {"beatId": ULID_B, "range": {"start": 14, "end": 20}},
+    ]}
+    assert client.put("/chapters/c4/beat-ranges", json=moved_right).json() == {"revision": 4}
+    assert client.put("/chapters/c4/beat-ranges", json=moved_right).json() == {"revision": 5}
+
+    moved_left = {"ranges": [
+        {"beatId": ULID_A, "range": {"start": 0, "end": 9}},
+        {"beatId": ULID_B, "range": {"start": 9, "end": 20}},
+    ]}
+    assert client.put("/chapters/c4/beat-ranges", json=moved_left).status_code == 200
+    assert [beat["range"] for beat in _beats(seeded, "c4")] == [
+        {"start": 0, "end": 9},
+        {"start": 9, "end": 20},
+    ]
+
+
+def test_batch_beat_ranges_requires_exact_unique_chapter_ids_and_is_atomic(seeded: Path) -> None:
+    client = _client(seeded)
+    before = [(beat["id"], beat["range"]) for beat in _beats(seeded, "c3")]
+    valid = [{"beatId": beat_id, "range": value} for beat_id, value in (
+        ("b4", {"start": 0, "end": 20}),
+        ("b5", {"start": 20, "end": 80}),
+        ("b6", {"start": 80, "end": 200}),
+    )]
+    for ranges in (valid[:-1], valid + [{"beatId": "b4", "range": None}],
+                   [{"beatId": "b4", "range": None}, {"beatId": "b4", "range": None}, valid[2]]):
+        response = client.put("/chapters/c3/beat-ranges", json={"ranges": ranges})
+        assert response.status_code == 422
+        assert [(beat["id"], beat["range"]) for beat in _beats(seeded, "c3")] == before
+
+    cross_chapter = [*valid[:2], {"beatId": "b3", "range": {"start": 80, "end": 200}}]
+    response = client.put("/chapters/c3/beat-ranges", json={"ranges": cross_chapter})
+    assert response.status_code == 422
+    assert [(beat["id"], beat["range"]) for beat in _beats(seeded, "c3")] == before
+
+
+def test_batch_beat_ranges_validates_overlap_after_all_updates(seeded: Path) -> None:
+    client = _client(seeded)
+    client.put("/chapters/c4/text", json={"text": "abcdefghijklmnopqrst"})
+    for beat_id, position in ((ULID_A, 0), (ULID_B, 1)):
+        assert client.post("/chapters/c4/beats", json={
+            "id": beat_id, "position": position, "title": beat_id,
+            "range": {"start": position * 10, "end": (position + 1) * 10},
+        }).status_code == 200
+    response = client.put("/chapters/c4/beat-ranges", json={"ranges": [
+        {"beatId": ULID_A, "range": {"start": 0, "end": 11}},
+        {"beatId": ULID_B, "range": {"start": 10, "end": 20}},
+    ]})
+    assert response.status_code == 422
+    assert [beat["range"] for beat in _beats(seeded, "c4")] == [
+        {"start": 0, "end": 10}, {"start": 10, "end": 20}
+    ]
+
+
 def test_missing_entities_are_404(seeded: Path) -> None:
     client = _client(seeded)
     assert client.put("/chapters/nope/text", json={"text": "x"}).status_code == 404
