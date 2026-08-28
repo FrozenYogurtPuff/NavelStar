@@ -200,6 +200,9 @@
 
 **二、`worker-start` 会自动注入一份 dispatch，它会被你后来单独下发的那份顶掉。**（**四个 worker 里撞了三个**，已升级为派工流程的一步：`terminal send` 送完前导，**紧接着再发一条**把正确的 `--task-id` / `--dispatch-id` 明写给它，不要等它撞了再补。被顶掉的那份 capability revoked，worker 拿它发心跳 / `worker_done` 会被拒，**而它自己不一定看得出来**——`ask` 用对了、`worker_done` 用错了的情况本轮出现过。） 被顶掉的那份 capability revoked，worker 拿它发心跳/`worker_done` 会被拒——**而它自己不一定看得出来**。派工后第一次收到它的消息时，核一眼 payload 里的 `dispatchId` 是不是你发的那个；不是就立刻把正确的一组发过去。
 
+**十三、一个 orchestration task 在第一次 `worker_done` 之后就 settled，多轮评审要给它新的 dispatch。** loop 那格的评审第二轮报不出来：`inactive dispatch ctx_...: it or task ... is already settled`。它改用 `status` 把同一份内容发了过来（做得对，内容没丢），但**这不是可依赖的路径**。
+**做法**：每轮复审前，用 `orca orchestration task-create` + `dispatch --return-preamble` 给同一个评审 worktree **开一份新的 task/dispatch**，并把新的一组 id 明写给它（和第二条同一个动作）。评审 worktree 与终端保持存活，只换通道。
+
 **十一、把失败输出 `grep` 掉，等于把唯一的证据扔了。** 波 2 的前端实现方遇到一次 `npm run verify` 报 `1 failed`，**输出被 grep 过滤掉了，没留下是哪条**；此后 18 次连跑全绿，但那一次到底是什么永远查不回来了。它如实报了这件事，做得对——但代价已经付了。**跑验证命令时不要用 `grep` 只留自己想看的行**；要摘要就先把完整输出落盘再摘。这和第九、第十条同族：**为了省事而放弃读，之后就只能靠猜。**
 
 **十二、变异验证一律用 `cp` 备份，不要用 `git checkout` 撤销。** 同一个 worker 用 `git checkout <file>` 撤销一次变异，把**同一文件里尚未提交的新测试一起冲掉**，重写了一遍。`git checkout` 撤销的是整个文件到 HEAD，不是你刚才那一处改动。
