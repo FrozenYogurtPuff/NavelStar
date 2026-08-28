@@ -1017,6 +1017,11 @@ function SessionState({
        */
       send: () => dissolveTimeNode(id),
       confirm: (confirmed) => dissolveTimeFolder(confirmed, id),
+      /**
+       * `action` 是 `update` 而不是 `delete`：横条那句话说给作者听，而作者按的
+       * 那一下叫「解散」。说成「没能从包里删掉」会让人以为里面那几个时刻本来
+       * 要一起没——恰恰是这条路由与 `DELETE` 的分别所在。
+       */
       describe: { scope: "时间轴", subject: folder.title, action: "update" },
     });
   };
