@@ -229,3 +229,141 @@ cd frontend && npm run verify
 - **记录在案不要求改**：`saveStatus.test.tsx:182` 的 `not.toHaveBeenCalled()` 对「防抖是否
   还在」不敏感（防抖本身另有三条测试钉着）；`keepPending` 不重启定时器的既有形状，波 2
   接正文时一并看
+
+---
+
+## 第三轮
+
+**通过**
+
+评审提交：`6029d21`「横条收起之后，红点不再承诺一趟它带不成的路」（`wtw-fe-w1-write-queue`）
+范围：只看第二轮的 F3。
+
+改动面：**2 个文件**，`saveStatus.test.tsx` **36 增 0 删**（纯追加，没碰任何既有断言），
+`VariantA.tsx` **9 增 1 删**——那 1 删就是被替换掉的条件行本身，其余 8 行是注释。
+`session.tsx`、`writeQueue.ts`、`materials.test.tsx` 一行未动。
+
+## 1. F3 是否真的修好了 —— **是**
+
+修法正是 F3 里提的那一条：`VariantA.tsx:204` 的条件从一件事变成两件事——
+
+```tsx
+if (session.saveStatus === "error" && session.writeError !== null) {
+```
+
+这把「按钮存在」的条件对齐成了「锚点存在」的条件：`WriteErrorNotice` 也正是
+`session.writeError !== null` 才渲染（`VariantA.tsx:1325`）。两处读同一个值，所以
+**按钮存在 ⟺ 它要去的那个元素存在**，不再是两件各自成立、恰好今天对得上的事。
+
+不看它自己的测试，我用第二轮那份复现脚本原样跑了一遍（临时探针，跑完即删）：
+
+```
+[probe] BEFORE dismiss  tag = BUTTON | aria = 未保存——去看是哪一笔没存住 | alert = present
+[probe] AFTER  dismiss  text = "未保存" | tag = SPAN | aria = null
+[probe] AFTER  dismiss  click -> 0 element(s) scrolled
+[probe] AFTER  new fail tag = BUTTON
+[probe] AFTER  new fail click -> 1 element(s) total; last is alert? true
+```
+
+三件都对上了：
+
+- 收起横条之后那颗点**不再是按钮**，`aria-label` 一并消失——读屏用户不会再听到一个
+  兑现不了的「……按钮」；
+- **「未保存」这一档没有跟着被收掉**。收起的是那句话，不是那件事。这是关键的一半：
+  另一种「修法」是让「知道了」顺手把档也清了，那样顶栏会对着一次没恢复的失败说
+  「已保存」，等于把第一轮 F1 又犯一遍；
+- **再来一次失败，路会回来**：横条重新渲染，点也重新变成按钮，点它滚到的确实是横条
+  本身。修复没有把这扇门永久关上——这是我特意补看的一格，因为「修掉一个空头承诺」最
+  容易顺手改成「以后再也不承诺」。
+
+## 2. 这次修复自己配的测试能不能被证伪 —— **能，而且两个方向都能**
+
+新增的 `stops offering the trip once the author has put the sentence away`
+（`saveStatus.test.tsx:288`）：
+
+| # | 变异 | 结果 | 失败信息 |
+| --- | --- | --- | --- |
+| M1 | 把条件退回 `d6bf956` 的 `saveStatus === "error"`（即把修复原样撤掉） | **红，且只红这一条** | `expected 'BUTTON' to be 'SPAN'` |
+| M2 | 让 `dismissWriteError` 顺手 `setSaveStatus("saved")`（注释里声称被钉住的反方向） | **红** | `expected '已保存' to contain '未保存'` |
+
+两条都成立，这一点值得单说。M1 是必须的：修复撤掉它就红。**M2 才是这条测试比一般
+返修测试强的地方**——它在同一条测试里钉住了两个相反的错法，而且注释把这件事写了出来。
+按 `can-this-check-fail.md` 的问法，「什么会让它报错」有两个互不重叠的答案，不是一个。
+我没有采信注释里那句声明，而是把那个反向实现真的做出来跑了一遍。
+
+M1 只红这一条，说明它是靠自己站住的，没有搭在别的测试上；也说明第二轮的 F3 缺口确实
+是当时整套测试的一个洞——现在补上了。
+
+## 3. 有没有再一次「为了修 A 而动了 B」 —— **没有**
+
+**测试文件 0 行删除**，这是最硬的一条证据：`git diff --numstat d6bf956..6029d21` 给出
+`36  0  saveStatus.test.tsx`。没有任何既有断言被放松、改写或删掉，新的一条是加上去的。
+
+第二轮和第一轮的全部反向变异，在 `6029d21` 上逐条重跑：
+
+| # | 变异 | 第二轮 | 第三轮 |
+| --- | --- | --- | --- |
+| A1 | 删 `slotPatch` 的 `status("saving")` | 1 红 | **1 红**（同一条） |
+| A2 | `saved` 条件退回不看 `pending.size` | 1 红 | **1 红**（同一条） |
+| A3 | 横条搬回资料页 | 2 红 | **3 红**（新测试也红） |
+| A4 | `SaveDot` 永不为按钮 | 1 红 | **2 红**（新测试也红） |
+| B1 | 点击滚到 `document.body` | 1 红 | **1 红**（同一条） |
+| B2 | `SaveDot` 永远是按钮 | 1 红 | **2 红**（新测试也红） |
+| R1-M1 | `submit()` 里无条件 `confirm()` | 8 红 / 3 文件 | **8 红 / 3 文件**（一模一样） |
+| R1-M2 | `SaveDot` 写死成绿色「已保存」span | 6 红 | **7 红** |
+
+没有一条变弱，三条变强。R1-M2 从第一轮的 3 红、第二轮的 6 红涨到 7 红，一路单调。
+
+A3 那一格顺带回答了我第二轮留下的一个疑问：按钮的条件读的是 `session.writeError`
+（会话状态），而不是「DOM 里有没有那个锚点」。这两件事今天对得上，是因为横条挂在外壳
+上、渲染条件相同。**如果将来哪一波又把横条挪回某一片里，这个等价关系就断了**——而
+A3 正是那个情形，新测试当场红。所以这层耦合是被测试钉住的，不是靠人记得。不构成 Finding。
+
+另外查过：新加的微任务排干（见下）用的是真实定时器，`setTimeout(300)` 是宏任务，8 轮
+微任务推不动它，所以不会把防抖测试变成时序抖动的来源；A1 仍能把同一条打红，说明排干
+也没有把 `保存中` 那半句断言冲淡。
+
+## 4. 第二轮记在案的那处「成色不足」 —— **一并好了**
+
+第二轮记录：`saveStatus.test.tsx` 的 `expect(fetchMock).not.toHaveBeenCalled()` 对它名字
+里那半句 "before any request goes out" 不敏感——把防抖整个拆掉，它照样绿，因为 `send`
+走 promise 链，同步断言先跑完了。
+
+这次在断言前加了 8 轮微任务排干（`saveStatus.test.tsx:182-188`），并且注释把理由写清楚
+了。我重跑了第二轮那条判它无效的变异：把 `timer = setTimeout(flushPending, WRITE_DELAY)`
+换成立即 `flushPending()`——
+
+| | 第二轮 | 第三轮 |
+| --- | --- | --- |
+| `says 保存中 the moment the keystroke lands, before any request goes out` | **绿**（漏） | **红**：`expected "vi.fn()" to not be called at all, but actually been called 1 times`（`:189`） |
+
+现在这条断言真的管得住它名字里承诺的那件事。同一变异下另外四条（`materials.test.tsx`、
+`session.test.tsx`、`writeQueue.test.ts` 各自的合并器测试）仍然一起红，防抖本身依旧被
+多处钉着——补上的是这一条自己的成色，不是把别处的覆盖搬过来充数。
+
+## 5. 验证记录
+
+还原全部变异、删除临时探针之后：
+
+```zsh
+git diff --stat 6029d21   # 空
+git status --short        # 只有本报告（未跟踪）
+cd frontend && npm run verify
+```
+
+- OpenAPI：`src/api/schema.ts matches the backend's OpenAPI document.`
+- TypeScript：通过
+- Vitest：**20 files / 645 passed**（上一轮 644 + 本轮 1）
+- Vite build：通过
+
+## 本轮状态词
+
+- **已修**：F3（横条收起后红点回落为 `<span>`，那一档不改口；新失败会把路还回来）
+- **需返修**：无
+- **修得不对**：无
+- **误报**：无
+- **一并修掉的记录项**：`not.toHaveBeenCalled()` 的成色（第二轮记在案，现已可证伪）
+- **仍在案、不要求现在改**：`keepPending` 不重启定时器的既有形状——`failureMode: "keep"`
+  目前生产代码一处未用，接波 2 正文（它的唯一使用者）时一并看
+
+**三轮下来 F1 / F2 / F3 全部收口，波 1 的写入链与顶栏三档从我这边通过。**
