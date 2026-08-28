@@ -179,6 +179,13 @@ describe("顶栏那颗点 · 防抖窗口里也得说实话", () => {
     });
 
     // 300 毫秒还没到：这一笔还躺在合并器里，一个请求都没发出去。
+    //
+    // **微任务要先排干净再问这句话。** `send` 走的是 promise 链，同步断言会在
+    // 请求真的发出去之前就跑完——那样的话，防抖被整个拆掉这条也照样绿，而它名字
+    // 里那半句 "before any request goes out" 正是它该管的事（评审记录在案）。
+    await act(async () => {
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+    });
     expect(fetchMock).not.toHaveBeenCalled();
     // 但屏幕上这句话，磁盘上没有。
     expect(dot()).toContain("保存中");
@@ -266,6 +273,35 @@ describe("失败横条 · 四片共用的那一条", () => {
   it("offers nothing to click when there is nowhere to go", () => {
     mount();
     expect(dot()).toContain("已保存");
+    expect(screen.getByTestId("save-status").tagName).toBe("SPAN");
+  });
+
+  /**
+   * 「未保存」这一档要等下一次写入成功才会离开，而横条按一下「知道了」就没了。
+   * 中间那段时间**两句话只剩一句还是真的**：「未保存」仍然属实，「去看是哪一笔
+   * 没存住」已经无处可去——点下去只会静默地什么都不发生，读屏用户听到的却是
+   * 「……按钮」。
+   *
+   * 这一条同时钉住反方向：让「知道了」顺手把那一档也收掉的话，顶栏会对着一次没
+   * 恢复的失败说「已保存」，`未保存` 那句断言当场红。
+   */
+  it("stops offering the trip once the author has put the sentence away", async () => {
+    refusingService();
+    const session = mount();
+
+    act(() => {
+      session().insertConcept();
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("save-status").tagName).toBe("BUTTON"),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "知道了" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+
+    // 那件事还没解决，所以这一档不许改口。
+    expect(dot()).toContain("未保存");
+    // 但那句话已经不在屏幕上了，顶栏就不该再承诺带谁去看它。
     expect(screen.getByTestId("save-status").tagName).toBe("SPAN");
   });
 });
