@@ -183,10 +183,42 @@ function SaveDot() {
       : session.saveStatus === "error"
         ? { dot: "bg-rose-500", label: "未保存" }
         : { dot: "bg-emerald-500", label: "已保存" };
-  return (
-    <span className="flex items-center gap-1.5" data-testid="save-status">
+  const body = (
+    <>
       <span className={`h-2 w-2 rounded-full ${dot}`} />
       {label}
+    </>
+  );
+
+  /**
+   * **只有「未保存」这一档可点**（design.md 4.1：红点·未保存（可点），点它滚到
+   * 横条）。另外两档没有可去的地方，做成按钮只是个骗人的可点外观。
+   *
+   * 点它做的是**把那句话找出来**：顶栏只放得下一个词，「哪一样 · 什么状态 ·
+   * 为什么」在横条上。作者知道出了事之后，下一个问题一定是「出了什么事」。
+   */
+  if (session.saveStatus === "error") {
+    return (
+      <button
+        type="button"
+        data-testid="save-status"
+        aria-label="未保存——去看是哪一笔没存住"
+        onClick={() => {
+          const notice = document.getElementById(WRITE_ERROR_ANCHOR);
+          // jsdom 没有实现 scrollIntoView。可选调用而不是硬调，是为了让一个忘了
+          // 桩它的测试点这颗点时得到「什么都没滚」，而不是一个和它要问的事毫无
+          // 关系的崩溃。
+          notice?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+        }}
+        className="flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-[#8f4a3c] transition hover:bg-[#f5e4df]"
+      >
+        {body}
+      </button>
+    );
+  }
+  return (
+    <span className="flex items-center gap-1.5" data-testid="save-status">
+      {body}
     </span>
   );
 }
@@ -1268,10 +1300,22 @@ function EmptyMaterialPane() {
 }
 
 /**
+ * 顶栏那颗点滚过来的落点。写在一处，好让它**不是某一片的私产**。
+ *
+ * 用 id 而不是把 ref 一路传下去：横条挂在外壳上，点在顶栏里，两者中间隔着三个
+ * 界面——为一次滚动穿一条 ref 通道，是让整棵树认识一件只有这两个地方在乎的事。
+ */
+const WRITE_ERROR_ANCHOR = "write-error-notice";
+
+/**
  * What a failed write looks like — the whole sentence, assembled once in
  * `api/writeQueue.ts` and handed over ready to show. Nothing here composes
  * wording of its own: a second copy reads right the day it is written and
  * quietly parts company with the first afterwards.
+ *
+ * **它挂在外壳上，四片共用一条**（design.md 4.2）。原先它只在资料页里，那时资料
+ * 是唯一会写盘的一片；现在卡片也接上了链，波 2/3/4 跟着接——把它留在资料页，等于
+ * 「设定卡没存住」这句话只有翻到资料页才看得见，而作者根本不会翻过去。
  *
  * 顶栏那颗点已经不是装饰了（见 `SaveDot`）。两者说的不是同一件事，所以两个都
  * 留着：点说的是「现在整体处于哪一档」，横条说的是「刚才那一笔具体怎么了、你
@@ -1282,8 +1326,9 @@ function WriteErrorNotice() {
   if (session.writeError === null) return null;
   return (
     <div
+      id={WRITE_ERROR_ANCHOR}
       role="alert"
-      className="mb-6 flex items-start gap-3 rounded-xl border border-[#e0c0b6] bg-[#fbf0ec] px-4 py-3"
+      className="mx-6 mt-4 flex shrink-0 items-start gap-3 rounded-xl border border-[#e0c0b6] bg-[#fbf0ec] px-4 py-3"
     >
       <span className="flex-1 text-[13px] leading-6 text-[#8f4a3c]">
         {session.writeError}
@@ -1394,7 +1439,7 @@ function WorldWorkbench() {
       session.deleteMaterial(material.id);
   };
 
-  return <div className="min-h-0 flex-1 overflow-y-auto bg-[#f7f3ee]"><div className="flex items-end justify-between border-b border-[#d8cfc4] bg-[#fbfaf7] px-8 pb-4 pt-7"><div><Kicker className="text-[#a0958a]">世界之内 · 世界之外</Kicker><h1 className="mt-2 font-serif text-[30px] font-semibold text-[#2d3733]">世界观</h1><p className="mt-1 text-[13px] text-[#958a80]">设定是故事世界里成立的概念；资料是作者保留的外部材料。</p></div><div className="flex shrink-0 items-center gap-2">{session.worldPane === "setting" ? <><button type="button" onClick={removeOpenCard} className="rounded-lg bg-[#a66060] px-3 py-2 text-[13px] text-white transition hover:bg-[#8f5252]">删除条目</button><button type="button" onClick={() => { session.setWorldPane("setting"); session.setConceptId(session.insertConcept()); }} className="rounded-lg bg-[#172c2a] px-3 py-2 text-[13px] text-[#f6e7b0]">＋ 新建设定</button></> : <>{material !== undefined && <button type="button" onClick={removeOpenMaterial} className="rounded-lg bg-[#a66060] px-3 py-2 text-[13px] text-white transition hover:bg-[#8f5252]">删除资料</button>}<button type="button" onClick={() => session.setMaterialId(session.insertMaterial())} className="rounded-lg bg-[#172c2a] px-3 py-2 text-[13px] text-[#f6e7b0]">＋ 新建资料</button></>}</div></div><div className="grid grid-cols-[340px_minmax(0,1fr)] gap-0"><aside className="border-r border-[#d8cfc4] p-6"><div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2"><Glyph name="search" className="text-[#a0958a]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索设定与资料" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none" /><span className="text-[12px] text-[#b2a79c]">⌘ K</span></div><div className="mt-7 flex items-center justify-between"><div className="flex gap-1 rounded-lg bg-[#ece7e0] p-1"><button type="button" onClick={() => session.setWorldPane("setting")} className={`rounded-md px-3 py-1.5 text-[13px] ${session.worldPane === "setting" ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278]"}`}>设定 <span className="ml-1 text-[12px]">{settingCount}</span></button><button type="button" onClick={() => session.setWorldPane("material")} className={`rounded-md px-3 py-1.5 text-[13px] ${session.worldPane === "material" ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278]"}`}>资料 <span className="ml-1 text-[12px]">{materialMatches.length}</span></button></div><TinyButton className="h-7 w-7 rounded-lg p-0 text-[#927044]"><Glyph name="filter" /></TinyButton></div>{session.worldPane === "setting" && <div className="mt-3 flex gap-1 rounded-lg bg-[#f2eee8] p-1">{SETTING_VIEWS.map((view) => <button key={view.id} type="button" onClick={() => session.setSettingView(view.id)} className={`flex-1 rounded-md px-2 py-1 text-[12px] transition ${session.settingView === view.id ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278] hover:text-[#5a5149]"}`}>{view.label}</button>)}</div>}<div className="mt-5 space-y-1">{session.worldPane === "setting" ? <SettingList currentWork={currentWork} query={query} /> : materialMatches.map((item) => <button type="button" key={item.id} onClick={() => session.setMaterialId(item.id)} className={`group flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left ${item.id === material?.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 rounded-full bg-[#c59a62]" /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]">{item.title}</span><span className="mt-1 block line-clamp-1 text-[12px] text-[#a2978d]">{item.useWhen}</span></span><Glyph name="arrow" className="text-[#bdb1a5] opacity-0 group-hover:opacity-100" /></button>)}</div></aside><section className="min-h-[calc(100vh-155px)] bg-[#fffdf9] px-12 py-9"><div className="mx-auto max-w-[760px]">{session.worldPane === "setting" ? (session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <ConceptCard currentWork={currentWork} concept={concept} />) : <><WriteErrorNotice />{material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} />}</>}</div></section></div></div>;
+  return <div className="min-h-0 flex-1 overflow-y-auto bg-[#f7f3ee]"><div className="flex items-end justify-between border-b border-[#d8cfc4] bg-[#fbfaf7] px-8 pb-4 pt-7"><div><Kicker className="text-[#a0958a]">世界之内 · 世界之外</Kicker><h1 className="mt-2 font-serif text-[30px] font-semibold text-[#2d3733]">世界观</h1><p className="mt-1 text-[13px] text-[#958a80]">设定是故事世界里成立的概念；资料是作者保留的外部材料。</p></div><div className="flex shrink-0 items-center gap-2">{session.worldPane === "setting" ? <><button type="button" onClick={removeOpenCard} className="rounded-lg bg-[#a66060] px-3 py-2 text-[13px] text-white transition hover:bg-[#8f5252]">删除条目</button><button type="button" onClick={() => { session.setWorldPane("setting"); session.setConceptId(session.insertConcept()); }} className="rounded-lg bg-[#172c2a] px-3 py-2 text-[13px] text-[#f6e7b0]">＋ 新建设定</button></> : <>{material !== undefined && <button type="button" onClick={removeOpenMaterial} className="rounded-lg bg-[#a66060] px-3 py-2 text-[13px] text-white transition hover:bg-[#8f5252]">删除资料</button>}<button type="button" onClick={() => session.setMaterialId(session.insertMaterial())} className="rounded-lg bg-[#172c2a] px-3 py-2 text-[13px] text-[#f6e7b0]">＋ 新建资料</button></>}</div></div><div className="grid grid-cols-[340px_minmax(0,1fr)] gap-0"><aside className="border-r border-[#d8cfc4] p-6"><div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2"><Glyph name="search" className="text-[#a0958a]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索设定与资料" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none" /><span className="text-[12px] text-[#b2a79c]">⌘ K</span></div><div className="mt-7 flex items-center justify-between"><div className="flex gap-1 rounded-lg bg-[#ece7e0] p-1"><button type="button" onClick={() => session.setWorldPane("setting")} className={`rounded-md px-3 py-1.5 text-[13px] ${session.worldPane === "setting" ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278]"}`}>设定 <span className="ml-1 text-[12px]">{settingCount}</span></button><button type="button" onClick={() => session.setWorldPane("material")} className={`rounded-md px-3 py-1.5 text-[13px] ${session.worldPane === "material" ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278]"}`}>资料 <span className="ml-1 text-[12px]">{materialMatches.length}</span></button></div><TinyButton className="h-7 w-7 rounded-lg p-0 text-[#927044]"><Glyph name="filter" /></TinyButton></div>{session.worldPane === "setting" && <div className="mt-3 flex gap-1 rounded-lg bg-[#f2eee8] p-1">{SETTING_VIEWS.map((view) => <button key={view.id} type="button" onClick={() => session.setSettingView(view.id)} className={`flex-1 rounded-md px-2 py-1 text-[12px] transition ${session.settingView === view.id ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278] hover:text-[#5a5149]"}`}>{view.label}</button>)}</div>}<div className="mt-5 space-y-1">{session.worldPane === "setting" ? <SettingList currentWork={currentWork} query={query} /> : materialMatches.map((item) => <button type="button" key={item.id} onClick={() => session.setMaterialId(item.id)} className={`group flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left ${item.id === material?.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 rounded-full bg-[#c59a62]" /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]">{item.title}</span><span className="mt-1 block line-clamp-1 text-[12px] text-[#a2978d]">{item.useWhen}</span></span><Glyph name="arrow" className="text-[#bdb1a5] opacity-0 group-hover:opacity-100" /></button>)}</div></aside><section className="min-h-[calc(100vh-155px)] bg-[#fffdf9] px-12 py-9"><div className="mx-auto max-w-[760px]">{session.worldPane === "setting" ? (session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <ConceptCard currentWork={currentWork} concept={concept} />) : <>{material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} />}</>}</div></section></div></div>;
 }
 
 export function VariantA() {
@@ -1409,5 +1454,5 @@ export function VariantA() {
 
 function Workbench() {
   const session = useSession();
-  return <div className="flex h-full flex-col bg-[#f7f3ee] text-[#38332e]"><TopBar />{session.surface === "write" && <WriteWorkbench />}{session.surface === "plan" && <PlanWorkbench />}{session.surface === "world" && <WorldWorkbench />}</div>;
+  return <div className="flex h-full flex-col bg-[#f7f3ee] text-[#38332e]"><TopBar /><WriteErrorNotice />{session.surface === "write" && <WriteWorkbench />}{session.surface === "plan" && <PlanWorkbench />}{session.surface === "world" && <WorldWorkbench />}</div>;
 }
