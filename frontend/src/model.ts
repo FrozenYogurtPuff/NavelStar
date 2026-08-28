@@ -519,17 +519,77 @@ export function derivedTimeRange(
   return subtreeTimeRange(work, nodeId);
 }
 
-/** Whether a node-level 对应时间 disagrees with placed details underneath. */
-export function subtreeTimeDiffersFromOwn(
+/**
+ * One placed time a node-level 对应时间 does not cover, and who holds it.
+ * `self` is one of the node's own 对应正文 — a node with several places can
+ * disagree with itself, no breakdown involved. `descendant` is the node in the
+ * breakdown that actually holds the time, however deep: a grandchild is named
+ * as itself rather than as the child it sits under, because that is where the
+ * author has to go to change it.
+ *
+ * There is no separate "does it differ" flag. An entry exists only because
+ * something is outside, so an empty list *is* agreement and the two halves can
+ * never contradict each other.
+ */
+export type TimeOutsideOwn =
+  | { kind: "self"; place: number; timePointId: string }
+  | { kind: "descendant"; node: PlanNode; timePointId: string };
+
+/**
+ * Placed times under a node that its own 对应时间 does not cover.
+ *
+ * The mirror check — 「本节点指到的某一刻，没有任何子节点接手」 — was built
+ * (`timeUncoveredByChildren`) and **the author withdrew it on 2026-08-28 after
+ * seeing it run**: it assumes a plan tree is a strict decomposition, that once
+ * a node is broken down every detail belongs to a child. The author's trees
+ * are not: a node holds 对应正文 of its own alongside its children — the parent
+ * keeps the opening, the children each carry on from there — so the check sat
+ * on a perfectly sound structure and complained forever. Exempting leaves cut
+ * most of the noise and none of the cause. Do not rebuild it: this direction
+ * only asks a real question under an assumption this project does not make.
+ *
+ * The two that remain ask the opposite, and still hold: 「子树跨出了本节点声明
+ * 的范围」 (`subtreeOutsideOwn`, spans) and 「子树落在我声明的那一点之外」
+ * (here, times).
+ */
+export function subtreeTimeOutsideOwn(
   work: Work,
   nodeId: string,
-): boolean {
+): TimeOutsideOwn[] {
   const node = nodeById(work, nodeId);
-  if (!node?.timePointId) return false;
-  const range = subtreeTimeRange(work, nodeId);
-  return range !== null && (
-    range.from !== node.timePointId || range.to !== node.timePointId
-  );
+  const ownTime = node?.timePointId;
+  if (!node || !ownTime) return [];
+  const outside = (id: string | null): id is string =>
+    id !== null && id !== ownTime && timeOrder(work).rankOf.has(id);
+
+  const seen = new Set<string>();
+  return [
+    ...node.textRefs.flatMap((ref, index) =>
+      outside(ref.timePointId)
+        ? [
+            {
+              kind: "self" as const,
+              place: index + 1,
+              timePointId: ref.timePointId,
+            },
+          ]
+        : [],
+    ),
+    ...subtreeOf(work, node)
+      .slice(1)
+      .flatMap((item) =>
+        [item.timePointId, ...item.textRefs.map((ref) => ref.timePointId)]
+          .filter(outside)
+          .flatMap((id) => {
+            // One node carrying the same time on itself and on one of its
+            // places is one thing to fix, so it is said once.
+            const key = `${item.id}\u0000${id}`;
+            if (seen.has(key)) return [];
+            seen.add(key);
+            return [{ kind: "descendant" as const, node: item, timePointId: id }];
+          }),
+      ),
+  ];
 }
 
 /**
@@ -567,11 +627,19 @@ export function planNodesAt(work: Work, point: NarrativePoint): PlanNode[] {
   );
 }
 
-/** Descendant spans that extend beyond every span explicitly owned by a node. */
+/**
+ * A descendant that reaches outside every span the node itself owns, together
+ * with the spans that do. Named the same way as `TimeOutsideOwn`: the node
+ * holding the ref, however deep, and no entry without spans to show — so an
+ * empty list is the whole answer to "is anything outside".
+ */
+export type OutsideOwn = { node: PlanNode; spans: NarrativeSpan[] };
+
+/** Descendants whose 对应正文 extend beyond every span owned by a node. */
 export function subtreeOutsideOwn(
   work: Work,
   nodeId: string,
-): NarrativeSpan[] {
+): OutsideOwn[] {
   const node = nodeById(work, nodeId);
   if (!node || node.textRefs.length === 0) return [];
   const ownRanges = node.textRefs.flatMap((ref) => {
@@ -580,15 +648,18 @@ export function subtreeOutsideOwn(
   });
   return subtreeOf(work, node)
     .slice(1)
-    .flatMap((item) => item.textRefs)
-    .filter((ref) => {
-      const range = spanRange(work, ref);
-      return (
-        range !== null &&
-        !ownRanges.some(([start, end]) => start <= range[0] && end >= range[1])
-      );
-    })
-    .map(({ from, to }) => ({ from, to }));
+    .flatMap((item) => {
+      const spans = item.textRefs
+        .filter((ref) => {
+          const range = spanRange(work, ref);
+          return (
+            range !== null &&
+            !ownRanges.some(([start, end]) => start <= range[0] && end >= range[1])
+          );
+        })
+        .map(({ from, to }): NarrativeSpan => ({ from, to }));
+      return spans.length > 0 ? [{ node: item, spans }] : [];
+    });
 }
 
 /** The 1-based place number whose span covers a narrative point. */
@@ -622,25 +693,61 @@ export function project(
   card: Tensed,
   timeId: string | null,
 ): Projection {
-  const now = pointRank(work, timeId);
-  if (card.existsFrom && now < pointRank(work, card.existsFrom)) {
-    return { state: "not-yet" };
-  }
-  if (card.existsUntil && now > pointRank(work, card.existsUntil)) {
-    return { state: "ended" };
-  }
+  const standing = standingAt(work, card, timeId);
+  if (standing !== "active") return { state: standing };
 
   const { text, asOf } = versionAt(work, card, timeId);
   return { state: "active", text, asOf };
 }
 
 /**
- * The words in force at a moment, and which moment they were written at —
- * ignoring whether the card exists then.
+ * Whether a card is on stage at a moment — the existence-range half of
+ * `project()`, without the lookup.
  *
- * The editor needs this: an author viewing a card outside its existence range
- * still has to see and edit what it says, otherwise setting the range wrong
- * once would lock the card shut.
+ * The range is closed on both ends: 早于 `existsFrom` does not include
+ * `existsFrom` itself, 晚于 `existsUntil` does not include `existsUntil`
+ * itself. A version written at the moment the card appears still counts.
+ *
+ * This is also the whole of 「这一版还能不能读」: **a version is unusable
+ * exactly when the card does not stand at the moment it was written at**, i.e.
+ * `standingAt(work, card, 该版本的时间点) !== "active"`. Narrowing the range
+ * therefore silences the versions that fall outside it and widening it brings
+ * them back, with nothing stored and nothing to keep in sync.
+ *
+ * It exists as its own function only so that `versionAt` can ask the question
+ * without `project` asking it back — there is still one range comparison in
+ * the app, and this is it. Comparing time points anywhere else would let the
+ * same card be active by one answer and unusable by another.
+ */
+export function standingAt(
+  work: Work,
+  card: Tensed,
+  timeId: string | null,
+): Projection["state"] {
+  const now = pointRank(work, timeId);
+  if (card.existsFrom && now < pointRank(work, card.existsFrom)) {
+    return "not-yet";
+  }
+  if (card.existsUntil && now > pointRank(work, card.existsUntil)) {
+    return "ended";
+  }
+  return "active";
+}
+
+/**
+ * The words in force at a moment, and which moment they were written at —
+ * ignoring whether the card exists *then*.
+ *
+ * The editor needs that much: an author viewing a card outside its existence
+ * range still has to see and edit what it says, otherwise setting the range
+ * wrong once would lock the card shut.
+ *
+ * What it does not ignore is whether each *candidate version* was written at a
+ * moment the card stands at. A version outside the range is not deleted —
+ * nothing about the card changes — it simply stops being an answer, and comes
+ * back the moment the range is widened again. When every version is silenced
+ * this way the card falls back to 初始描述, which is bound to no moment and so
+ * can never fall outside anything.
  */
 export function versionAt(
   work: Work,
@@ -653,6 +760,7 @@ export function versionAt(
     // A snapshot keyed on a deleted time point can never be found again. It is
     // inert rather than an error, so it is skipped instead of throwing.
     .filter((id) => rankOf.has(id) && rankOf.get(id)! <= now)
+    .filter((id) => standingAt(work, card, id) === "active")
     .sort((a, b) => rankOf.get(a)! - rankOf.get(b)!)
     .pop();
 
@@ -747,7 +855,7 @@ export type StoryTime = {
   id: string | null;
   title: string;
   tier: StoryTimeTier;
-  /** One sentence the author can read, e.g. 「来自计划节点 2.2 青绫私信」. */
+  /** One sentence the author can read, e.g. 「来自计划节点 2.2「青绫私信」」. */
   source: string;
   /** The plan node the answer came from, when one did. Drives colour-by-source. */
   sourceNodeId?: string;
@@ -923,6 +1031,26 @@ export function nodeLabel(work: Work, nodeId: string): string {
 }
 
 /**
+ * 「2.2「青绫私信」」 — how a node is named *inside a sentence*.
+ *
+ * A label owns an element of its own, so the layout gives it edges and it stays
+ * bare. Dropped into running text it has none: the author's own title runs into
+ * the verb that follows it, and a title with a space or a `·` in it stops being
+ * one thing. So a mention brackets the title and leaves the number outside,
+ * where it reads as the address it is.
+ *
+ * Deliberately not folded into `nodeLabel`: two occasions, two functions. The
+ * bracket travelled through three rounds of review precisely because every
+ * caller shaped its own sentence.
+ */
+export function nodeMention(work: Work, nodeId: string): string {
+  const node = nodeById(work, nodeId);
+  if (!node) return "已失效的节点";
+  const number = nodeNumber(work, nodeId);
+  return number ? `${number}「${node.title}」` : `「${node.title}」`;
+}
+
+/**
  * Which story time applies at a narrative position.
  *
  * Tiers are tried in order and the first that yields a single answer wins.
@@ -955,7 +1083,7 @@ export function currentStoryTime(
       id: explicit.timePointId,
       title: timeTitle(work, explicit.timePointId),
       tier: "explicit",
-      source: `来自计划节点 ${nodeLabel(work, explicit.hits[0].node.id)}`,
+      source: `来自计划节点 ${nodeMention(work, explicit.hits[0].node.id)}`,
       sourceNodeId: explicit.hits[0].node.id,
     };
   }
@@ -977,7 +1105,7 @@ export function currentStoryTime(
       id: inherited.timePointId,
       title: timeTitle(work, inherited.timePointId),
       tier: "inherited",
-      source: `继承自计划节点 ${nodeLabel(work, inherited.hits[0].node.id)}`,
+      source: `继承自计划节点 ${nodeMention(work, inherited.hits[0].node.id)}`,
       sourceNodeId: inherited.hits[0].node.id,
     };
   }
@@ -1068,6 +1196,28 @@ export function spanLabel(work: Work, span: NarrativeSpan): string {
   return isSinglePoint(span)
     ? label(span.from)
     : `${label(span.from)} – ${label(span.to)}`;
+}
+
+/**
+ * 「「第二章 名册 · 旧档」」 — how a stretch of text is named *inside a
+ * sentence*, the same split `nodeMention` makes against `nodeLabel`: a label
+ * owns an element and gets its edges from the layout, a mention has to carry
+ * its own. The whole label goes inside one pair of brackets, a range included
+ * — `「第二章 名册 – 第四章 南市」` is one place named once, not two.
+ *
+ * Worth knowing even though nothing here depends on it any more: **a chapter
+ * has no number field.** `chapter.title` is one free string the author typed —
+ * `"第二章 名册"` — and `position` only orders it. An earlier version of this
+ * bracketed the name alone and recovered the number by splitting at the first
+ * space; that was dropped once it was clear the number is a convention inside
+ * the title rather than a field, and a convention is not something to parse.
+ *
+ * One line, and staying its own function: the label/mention split still holds,
+ * and whether `spanLabel` keeps the spaces around its `·` is still open. If
+ * that tightens, it tightens here rather than in every sentence.
+ */
+export function spanMention(work: Work, span: NarrativeSpan): string {
+  return `「${spanLabel(work, span)}」`;
 }
 
 export const surfaces: { id: Surface; label: string }[] = [
@@ -1356,6 +1506,12 @@ export function tensedCards(work: Work): TensedCard[] {
  * `before` is null when the card was not standing a moment ago — not yet, or
  * already ended. That is always the case for a card appearing here, which is
  * why the three questions can share one shape instead of one each.
+ *
+ * A card that does not stand *here* is dropped before `keep` is consulted at
+ * all: whatever it records at this moment cannot be read at this moment, so it
+ * is not changing, appearing or ending here either. That guard lives in the
+ * shared traversal rather than in each of the three, so the three cannot
+ * disagree about it.
  */
 function cardsAt(
   work: Work,
@@ -1364,6 +1520,7 @@ function cardsAt(
 ): CardChange[] {
   const previous = previousPointId(work, timePointId);
   return tensedCards(work)
+    .filter((entry) => standingAt(work, entry.card, timePointId) === "active")
     .filter((entry) => keep(entry.card))
     .map(({ card, id, label, kind }) => {
       const was = project(work, card, previous);

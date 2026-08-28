@@ -23,6 +23,11 @@ These guides help you **ask the right questions before coding**.
 |-------|---------|-------------|
 | [Code Reuse Thinking Guide](./code-reuse-thinking-guide.md) | Identify patterns and reduce duplication | When you notice repeated patterns |
 | [Cross-Layer Thinking Guide](./cross-layer-thinking-guide.md) | Think through data flow across layers | Features spanning multiple layers |
+| [Build It to Find Out If It's Noise](./build-it-to-find-out-if-it-is-noise.md) | Judge a rule against real content, and delete it cleanly | A check/warning/hint whose value depends on how often it fires |
+| [Write the Reason Next to the Code](./write-the-reason-next-to-the-code.md) | Leave a decision where the next person will meet it | Any non-obvious constant, boundary, or rejected alternative |
+| [Can This Check Fail?](./can-this-check-fail.md) | The general rule behind the two below | Any time you are about to call something verified |
+| [Mutation Verification Guide](./mutation-verification-guide.md) | Prove a test actually guards the behavior | Before reporting any suite as green |
+| [Verify the Call Succeeded](./verify-the-call-succeeded.md) | Tell a failed tool call from a working one | Any `--json` CLI call, any dispatch |
 
 ---
 
@@ -50,6 +55,53 @@ These guides help you **ask the right questions before coding**.
 - [ ] Multiple branches update the same derived state from `kind` / `action`
 
 → Read [Code Reuse Thinking Guide](./code-reuse-thinking-guide.md)
+
+### When You Are Adding a Check, Warning, or Hint
+
+- [ ] Its value depends on how often it fires, and you have only fixtures to judge by
+- [ ] It assumes something about the shape of the user's data that is nowhere written down
+- [ ] A request to change wording is turning into a change of behaviour
+- [ ] Something you built is being withdrawn after the author saw it
+
+→ Read [Build It to Find Out If It's Noise](./build-it-to-find-out-if-it-is-noise.md)
+
+### When You Make a Judgment Call
+
+- [ ] You rejected an alternative that will look attractive to the next reader
+- [ ] You are changing something back to the way it was before
+- [ ] Two similar-looking things must NOT be unified
+- [ ] The author/user chose this, and a later round could quietly reverse it
+
+→ Read [Write the Reason Next to the Code](./write-the-reason-next-to-the-code.md)
+
+### When You Are About to Say "Verified"
+
+- [ ] You cannot name the input that would make this check report a problem
+- [ ] An assertion quantifies over a collection that might be empty
+- [ ] Your evidence is an absence — no error, no diff, no reply
+- [ ] You have never once seen this check come out the other way
+
+→ Read [Can This Check Fail?](./can-this-check-fail.md)
+
+### When You Just Ran a Tool Call and Called It Done
+
+- [ ] You grepped the output for a substring instead of parsing the field
+- [ ] You cannot say what input would make your success-check report failure
+- [ ] You recalled a subcommand or flag rather than confirming it exists
+- [ ] You dispatched work and the only evidence it arrived is your own send call
+- [ ] A worker has been quiet longer than the work should take
+
+→ Read [Verify the Call Succeeded](./verify-the-call-succeeded.md)
+
+### When Claiming a Test Guards Something
+
+- [ ] You are about to report a suite as green / a behavior as covered
+- [ ] You wrote "I broke it and the test went red" — but did not quote the assertion
+- [ ] Two mutations both went red (are they the *same* assertion?)
+- [ ] The change under test is a refactor with "no behavior in it"
+- [ ] A cascade / cleanup path where the affected row lives somewhere else
+
+→ Read [Mutation Verification Guide](./mutation-verification-guide.md)
 
 ### When Verifying AI Cross-Review Results
 

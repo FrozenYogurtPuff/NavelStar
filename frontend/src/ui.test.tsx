@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
-import { Glyph, Meter, Tag, TinyButton } from "./ui";
+import { CARET_DOWN, CARET_RIGHT, Caret, Glyph, Meter, Tag, TinyButton } from "./ui";
 
 describe("Glyph", () => {
   it("is hidden from assistive technology", () => {
@@ -50,3 +50,44 @@ describe("Meter", () => {
   });
 });
 
+/**
+ * 折叠标记从 ▼/► 两个字符改成画出来的实心三角。造型要和原来一样，所以几何对不对
+ * 是拿截图比的，不是这里能断的；这几条守的是别的东西：没有退回字符、没有变成
+ * 描边、两个状态确实是两条不同的路径。
+ */
+describe("Caret", () => {
+  const drawn = (open: boolean) => {
+    const { container } = render(<Caret open={open} />);
+    return container;
+  };
+
+  it("draws the mark instead of spelling it with a character", () => {
+    const box = drawn(true);
+
+    expect(box.textContent).not.toMatch(/[▼►]/);
+    // 「不含 ▼」把整个标记删掉也满足，所以还要它真在那儿。
+    expect(box.querySelector("svg")).not.toBeNull();
+  });
+
+  it("keeps its ink: filled, not stroked like the chevron family", () => {
+    const svg = drawn(true).querySelector("svg")!;
+
+    expect(svg.getAttribute("fill")).toBe("currentColor");
+    expect(svg.getAttribute("stroke")).toBeNull();
+  });
+
+  it("points down when open", () => {
+    expect(drawn(true).querySelector("path")?.getAttribute("d")).toBe(CARET_DOWN);
+  });
+
+  it("points right when closed, from a second path rather than a rotation", () => {
+    const shut = drawn(false);
+
+    expect(shut.querySelector("path")?.getAttribute("d")).toBe(CARET_RIGHT);
+    expect(shut.querySelector("svg")?.getAttribute("class")).not.toContain("rotate");
+  });
+
+  it("scales with the font size, so the 13px caller still gets 13px", () => {
+    expect(drawn(true).querySelector("svg")).toHaveClass("h-[1em]", "w-[1em]");
+  });
+});

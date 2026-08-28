@@ -9,12 +9,22 @@ import {
 } from "react";
 import { fetchWork, type WorkLoadFailure } from "./api/client";
 import {
+  createConcept,
   createMaterial,
+  createRelation,
+  deleteCardSnapshot,
+  deleteConcept as deleteConceptWrite,
   deleteMaterial as deleteMaterialWrite,
+  deleteRelation as deleteRelationWrite,
+  patchCardExistence,
+  patchConcept,
   patchMaterial,
+  patchRelation,
+  putCardText,
   type MaterialPatch,
   type WriteResult,
 } from "./api/writes";
+import { useWriteQueue, type Slot } from "./api/writeQueue";
 import { work as sampleWork } from "./fixture";
 import { ulid } from "./ids";
 import { WorkLoading, WorkUnavailable } from "./WorkGate";
@@ -36,6 +46,7 @@ import {
   removeTimeSubtree,
   tensedCardById,
   timeSubtreeIds,
+  type StoryTime,
 } from "./model";
 import { defaultMoments } from "./pickers";
 import { buildCardEntry } from "./contextList";
@@ -48,6 +59,7 @@ import type {
   Beat,
   BeatRangeUpdate,
   BeatTextRange,
+  Chapter,
   Concept,
   ContextAddition,
   ContextOverride,
@@ -71,11 +83,22 @@ export type CardKind = "concept" | "relation";
 
 export type Session = {
   surface: Surface;
-  chapterId: string;
+  /**
+   * Which chapter the author is on, or null when the work has none — 没有选中
+   * is a state the surfaces render, not a value that failed to arrive. The
+   * selected node, concept, relation and material read the same way.
+   */
+  chapterId: string | null;
   beatId: string | null;
   writingTarget: WritingTarget | null;
   paragraph: number | null;
   planPane: PlanPane;
+  /**
+   * The odd one out: 没有选中 is "" here, not null. The plan page already
+   * renders an empty line correctly — `rootNodesOf` on an id no line has just
+   * comes back empty — so the pages that read this were left alone rather than
+   * widened for a case they already handle.
+   */
   lineId: string;
   nodeId: string | null;
   worldPane: WorldPane;
@@ -83,8 +106,8 @@ export type Session = {
   setSettingView: (view: SettingView) => void;
   relationId: string | null;
   setRelationId: (id: string | null) => void;
-  conceptId: string;
-  materialId: string;
+  conceptId: string | null;
+  materialId: string | null;
   /**
    * Which moment the world page is reading at. Follows 此刻 until the author
    * dials the rail somewhere else — the page has its own viewing time, but its
@@ -211,6 +234,13 @@ export type Session = {
   dismissWriteError: () => void;
   /** Writes 初始 when `timeId` is null, otherwise that moment's own version. */
   writeCardText: (kind: CardKind, id: string, timeId: string | null, text: string) => void;
+  /**
+   * Sends the card text waiting behind its debounce right now — the same
+   * commit-on-blur `flushMaterialWrites` performs for 资料, and for the same
+   * reason: leaving a field should be a commit, not a promise that a timer
+   * will get to it.
+   */
+  flushCardWrites: () => void;
   /** Drops one moment's version so the card inherits the earlier one again. */
   clearCardVersion: (kind: CardKind, id: string, timeId: string) => void;
   setCardExistence: (
@@ -232,6 +262,37 @@ const SessionContext = createContext<Session | null>(null);
  * sends immediately, so this only bounds the pause, never the commit.
  */
 const MATERIAL_WRITE_DELAY = 300;
+
+/**
+ * 设定卡与关系卡在写入链上共用一个槽，所以已确认值是这两张表一起的一份。
+ * 理由见 `SessionState` 里注册那一处。
+ */
+type CardState = { concepts: Concept[]; relations: Relation[] };
+
+/**
+ * 卡片进已确认值时要连 `snapshots` 一起拷。
+ *
+ * 已确认值是「包里最后确认的样子」，回滚要把本地状态放回它——两边共享同一个
+ * `snapshots` 对象的话，一次本地编辑会顺手改掉那份「磁盘上的样子」，回滚就回
+ * 到了它本来要撤销的那个值上。
+ */
+const copyTensed = <T extends Tensed>(card: T): T => ({
+  ...card,
+  snapshots: { ...card.snapshots },
+});
+
+/**
+ * 顶栏那三档由 `wire-the-writes` 波 1 接（规格 4.3）。
+ *
+ * 链已经把 status 算出来了——规格明写「在那之前 `onStatus` 可以先接一个空实现，
+ * 但链必须已经把 status 算出来，否则后面要改链」。这里不消费它：接一个没人读
+ * 的 state 只会白白多一次渲染。链那边的状态机有自己的测试。
+ */
+const ignoreWriteStatus = () => {};
+
+/** 作者眼里这是哪一片——失败横条的第一个词。 */
+const cardScope = (kind: CardKind) =>
+  kind === "concept" ? "设定卡" : "关系卡";
 
 /** Drops a key rather than setting it to undefined — an override map with a
  * key in it is「改过」, whatever the value. */
@@ -281,6 +342,14 @@ type SessionProviderProps = {
  * The work is read once at startup. 资料 writes back (parent design 3.4 stage
  * 1); every other mutation below is still pure in-memory state, because the
  * remaining slices of stage 1 are not scheduled yet.
+ *
+ * 设定卡与关系卡 are the deliberate half-step in that sentence: they now *read*
+ * from the package like everything else, and they still do not write. Edit a
+ * description and refresh and the package's own version comes back — see the
+ * test that pins exactly that. The write path is one line's work
+ * (`wire-the-writes`) precisely so optimistic update and rollback exist once:
+ * a second copy of them would put the failure branch — code that only ever
+ * runs when a write does not land — somewhere nobody exercises.
  */
 export function SessionProvider({ work, ...rest }: SessionProviderProps) {
   if (work !== undefined) return <SessionState {...rest} work={work} />;
@@ -293,17 +362,31 @@ export function SessionProvider({ work, ...rest }: SessionProviderProps) {
  * for all five and the sample seed fills them in — which is where they came
  * from before any of this.
  *
- * This function and `withDeferredCards` below are why `fixture.ts` is still
- * imported here after fixture left the run path (child 5). The two are the
- * whole of the exception, and the criterion was narrowed to match:「除这两个
- * 已备案的临时函数外，运行路径不再 import fixture」. Copying the seed values
- * into a second module to make a grep come out clean would have bought a
- * second truth and a second thing to remember to delete; leaving the import
- * where it is means it disappears the day these functions do.
+ * **Kept, deliberately — the resemblance to `withDeferredCards` was on the
+ * surface only.** That one stood in for a backend not yet written behind a 设定
+ * surface that was: the moment the cards table landed, deleting it was the
+ * whole of the work, because the real data walked in behind it. Nothing walks
+ * in behind this one. There is no table to wait for, by design
+ * (`storage.py:_load_unowned_sections`, design 1.4) — the five interfaces
+ * themselves are unbuilt, and no one has decided what they hold. Deleting this
+ * today would blank five panels that currently demonstrate correctly and would
+ * bring no real data one day closer; it would only trade a named exception for
+ * five empty rectangles. So the two came apart exactly where their reasons
+ * differ, and this one goes the day the panels behind it are designed, not the
+ * day its neighbour did.
  *
- * `08-15` deletes `withDeferredCards` when it reopens and evaluates this one
- * separately — separately, because the two are temporary for different
- * reasons (parent design 2.0, `handoff-to-08-15.md`).
+ * With `withDeferredCards` gone this is now the *only* reason `fixture.ts` is
+ * still imported on the run path (child 5), and the recorded criterion narrows
+ * with it: 「除这一个已备案的临时函数外，运行路径不再 import fixture」. Copying
+ * the seed values into a second module to make a grep come out clean would buy
+ * a second truth and a second thing to remember to delete; leaving the import
+ * where it is means it disappears the day this function does.
+ *
+ * One loose end noted rather than pulled: `work.context` is the prototype's
+ * flat 正在参考 list, which `contextList.ts` superseded — no surface reads it,
+ * only `model.ts`'s `contextTone` still compiles against it (`types.ts`). It
+ * is left in the object above because emptying it here would change a
+ * behaviour in a file this line does not own, to no one's benefit.
  */
 function withMockedPanels(loaded: Work): Work {
   return {
@@ -313,22 +396,6 @@ function withMockedPanels(loaded: Work): Work {
     candidates: sampleWork.candidates,
     analysis: sampleWork.analysis,
     thread: sampleWork.thread,
-  };
-}
-
-/**
- * Also temporary, and for a different reason than `withMockedPanels`.
- * `concepts` and `relations` belong to `08-15`, whose backend is deferred
- * until this tree reaches main (parent design 4.3), so `GET /work` returns []
- * for both. Handing over the sample cards keeps 世界 · 设定 populated in the
- * meantime; when `08-15` lands its own tables this function goes away, and
- * the world surface below already renders correctly without it.
- */
-function withDeferredCards(loaded: Work): Work {
-  return {
-    ...loaded,
-    concepts: sampleWork.concepts,
-    relations: sampleWork.relations,
   };
 }
 
@@ -352,7 +419,7 @@ function LoadedSessionProvider({
       if (!live) return;
       setLoad(
         result.ok
-          ? { status: "ready", work: withDeferredCards(withMockedPanels(result.work)) }
+          ? { status: "ready", work: withMockedPanels(result.work) }
           : { status: "failed", failure: result.failure },
       );
     });
@@ -378,6 +445,41 @@ function LoadedSessionProvider({
   );
 }
 
+/**
+ * Where the session starts, read off the work it was handed.
+ *
+ * These were fixture ids once — "c3", "l1", "n3" — which is a guess about the
+ * contents of a package the app had not opened yet. A package with no
+ * chapters is not a broken one, it is the first one an author makes, and
+ * there every guess is wrong. So each id here is either something the work
+ * actually holds or null, and null is 没有选中 rather than a lookup that
+ * failed.
+ */
+function initialSelection(work: Work): {
+  chapterId: string | null;
+  /** Null here, spelled "" by the time it reaches the session — see `Session`. */
+  lineId: string | null;
+  nodeId: string | null;
+  conceptId: string | null;
+  materialId: string | null;
+  relationId: string | null;
+} {
+  // Chapters arrive in reading order and lines in their own, so the first of
+  // each is the one the author would open by hand.
+  const lineId = work.lines[0]?.id ?? null;
+  const firstRoot = work.nodes
+    .filter((node) => node.lineId === lineId && node.parentId === null)
+    .sort((a, b) => a.position - b.position)[0];
+  return {
+    chapterId: work.chapters[0]?.id ?? null,
+    lineId,
+    nodeId: firstRoot?.id ?? null,
+    conceptId: work.concepts[0]?.id ?? null,
+    materialId: work.materials[0]?.id ?? null,
+    relationId: work.relations[0]?.id ?? null,
+  };
+}
+
 function SessionState({
   children,
   initialSurface = "write",
@@ -385,19 +487,20 @@ function SessionState({
   work,
 }: Omit<SessionProviderProps, "work"> & { work: Work }) {
   const [surface, setSurface] = useState<Surface>(initialSurface);
-  const [chapterId, setChapterId] = useState("c3");
+  const [initial] = useState(() => initialSelection(work));
+  const [chapterId, setChapterId] = useState<string | null>(initial.chapterId);
   const [beatId, setBeatId] = useState<string | null>(null);
   const [writingTarget, setWritingTarget] = useState<WritingTarget | null>(null);
   const writingTargetSequenceRef = useRef(0);
   const [paragraph, setParagraph] = useState<number | null>(1);
   const [planPane, setPlanPane] = useState<PlanPane>("tree");
-  const [lineId, setLineId] = useState("l1");
-  const [nodeId, setNodeId] = useState<string | null>("n3");
+  const [lineId, setLineId] = useState(initial.lineId ?? "");
+  const [nodeId, setNodeId] = useState<string | null>(initial.nodeId);
   const [worldPane, setWorldPane] = useState<WorldPane>("setting");
   const [settingView, setSettingView] = useState<SettingView>("concept");
-  const [relationId, setRelationId] = useState<string | null>("rel1");
-  const [conceptId, setConceptId] = useState("k1");
-  const [materialId, setMaterialId] = useState("m2");
+  const [relationId, setRelationId] = useState<string | null>(initial.relationId);
+  const [conceptId, setConceptId] = useState<string | null>(initial.conceptId);
+  const [materialId, setMaterialId] = useState<string | null>(initial.materialId);
   // `undefined` — still following 此刻 — is not the same as `null`, which is a
   // moment the author can genuinely be looking at (初始). Hence the third state
   // rather than seeding this with 此刻 once at mount and letting it go stale.
@@ -547,13 +650,21 @@ function SessionState({
     ],
   );
 
+  /**
+   * 此刻 is read off where the caret is. A work with no chapters has nowhere
+   * for a caret to be, so there is no position to ask about and the answer is
+   * 初始 — asking with a chapter id the work does not hold would be putting a
+   * question that has no subject.
+   */
   const nowTimeId = useMemo(
     () =>
-      currentStoryTime(
-        planWork,
-        { chapterId, beatId },
-        timeOverride === null ? undefined : timeOverride || null,
-      ).id,
+      chapterId === null
+        ? null
+        : currentStoryTime(
+            planWork,
+            { chapterId, beatId },
+            timeOverride === null ? undefined : timeOverride || null,
+          ).id,
     [planWork, chapterId, beatId, timeOverride],
   );
 
@@ -770,12 +881,99 @@ function SessionState({
     existsUntil: null,
   });
 
+  /**
+   * 卡片这一片接上那条**全应用唯一**的写入链（规格 `write-path-contract.md`）。
+   *
+   * 卡片是第一个接上来的，等于替四片先验一遍机制；资料那一片眼下还走它自己的
+   * 私有实现（下面 `writeMaterials` 那一段），由 `wire-the-writes` 波 1 收编，
+   * 收编的验收凭证是 `materials.test.tsx` 一行不改仍全绿。**本线不动它。**
+   */
+  const queue = useWriteQueue({
+    onRevision: setRevision,
+    onStatus: ignoreWriteStatus,
+    onFailure: setWriteError,
+  });
+
+  /**
+   * 概念与关系合成一个槽，而不是各占一个。
+   *
+   * 规格第 7 节两种都允许，选合一是因为删一个概念会连带失效引用它的关系——
+   * 那一次写入的已确认值横跨两张表。分成两槽的话，这次级联要么推进两槽（等于
+   * 两槽从来不是独立的），要么漏掉一槽（等于已确认值和磁盘对不上）。
+   */
+  const cardSlotRef = useRef<Slot<CardState> | null>(null);
+  if (cardSlotRef.current === null) {
+    cardSlotRef.current = queue.register<CardState>({
+      read: () => ({
+        concepts: conceptsRef.current,
+        relations: relationsRef.current,
+      }),
+      restore: (confirmed) => {
+        setConcepts(confirmed.concepts.map(copyTensed));
+        setRelations(confirmed.relations.map(copyTensed));
+      },
+      initial: {
+        concepts: work.concepts.map(copyTensed),
+        relations: work.relations.map(copyTensed),
+      },
+    });
+  }
+  const cards = cardSlotRef.current;
+
+  /** 失败横条里这张卡叫什么。关系没有标题，用两端的名字拼一个。 */
+  const cardLabel = (kind: CardKind, id: string): string => {
+    if (kind === "concept") {
+      return conceptsRef.current.find((card) => card.id === id)?.title ?? "";
+    }
+    const relation = relationsRef.current.find((card) => card.id === id);
+    if (relation === undefined) return "";
+    const titleOf = (cardId: string) =>
+      conceptsRef.current.find((card) => card.id === cardId)?.title ?? "？";
+    return `${titleOf(relation.aId)} · ${relation.type} · ${titleOf(relation.bId)}`;
+  };
+
+  /**
+   * 把一次时态改动同样落到已确认值上。
+   *
+   * 和上面 `patchCard` 是同一个形状，但**不能合并成一个**：那一个改的是本地
+   * 状态（会 setState），这一个是 `confirm` 的一部分，必须是纯函数——在
+   * `confirm` 里 setState 会让「已确认」跑到磁盘前面去（规格第 3 节）。
+   */
+  const confirmedWithCard = (
+    held: CardState,
+    kind: CardKind,
+    id: string,
+    change: (card: Tensed) => Tensed,
+  ): CardState =>
+    kind === "concept"
+      ? {
+          ...held,
+          concepts: held.concepts.map((card) =>
+            card.id === id ? { ...card, ...change(card) } : card,
+          ),
+        }
+      : {
+          ...held,
+          relations: held.relations.map((card) =>
+            card.id === id ? { ...card, ...change(card) } : card,
+          ),
+        };
+
   const insertConcept = () => {
     const id = ulid();
-    setConcepts([
-      ...conceptsRef.current,
-      { ...blankTensed(), id, title: "新设定", type: "概念" },
-    ]);
+    const card: Concept = { ...blankTensed(), id, title: "新设定", type: "概念" };
+    setConcepts([...conceptsRef.current, card]);
+    cards.write({
+      send: () =>
+        createConcept({
+          id,
+          title: card.title,
+          type: card.type,
+          description: card.description,
+        }),
+      confirm: (held) => ({ ...held, concepts: [...held.concepts, card] }),
+      describe: { scope: "设定卡", subject: card.title, action: "create" },
+    });
     return id;
   };
 
@@ -788,9 +986,31 @@ function SessionState({
         card.id === id ? { ...card, ...patch } : card,
       ),
     );
+    cards.write({
+      send: () => patchConcept(id, patch),
+      confirm: (held) => ({
+        ...held,
+        concepts: held.concepts.map((card) =>
+          card.id === id ? { ...card, ...patch } : card,
+        ),
+      }),
+      describe: {
+        scope: "设定卡",
+        subject: cardLabel("concept", id),
+        action: "update",
+      },
+    });
   };
 
   const deleteConcept = (id: string) => {
+    // 这张卡身上可能还压着没发出去的正文编辑。不先发就会变成「先删后写」，
+    // 那一笔回来是 404——顺序不对，不是内容不对（规格 2.4）。
+    queue.flush();
+    const name = cardLabel("concept", id);
+    const doomed = relationsRef.current
+      .filter((card) => card.aId === id || card.bId === id)
+      .map((card) => card.id);
+
     setConcepts(conceptsRef.current.filter((card) => card.id !== id));
     // A relation with only one end left is not a relation. The confirm the
     // author sees says how many will go, so this is not a silent cascade.
@@ -800,7 +1020,7 @@ function SessionState({
       ),
     );
     if (conceptId === id) {
-      setConceptId(conceptsRef.current.find((card) => card.id !== id)?.id ?? "");
+      setConceptId(conceptsRef.current.find((card) => card.id !== id)?.id ?? null);
     }
     if (
       relationId &&
@@ -810,14 +1030,70 @@ function SessionState({
     ) {
       setRelationId(null);
     }
+
+    const expected = [id, ...doomed];
+    cards.write({
+      /**
+       * 级联删除按规格 5B：前端乐观清一遍，服务端在**一个事务**里清干净，
+       * 成功后拿响应里的 `deleted` **对账**——不一致就报错，不要悄悄吞掉。
+       *
+       * 对账不是把 `deleted` 应用上去。应用它等于承认前端那一遍白清了；比
+       * 起来才能发现两边对「谁该跟着走」的理解已经分家。
+       */
+      send: async () => {
+        const result = await deleteConceptWrite(id);
+        if (!result.ok) return result;
+        const got = [...result.deleted].sort();
+        const want = [...expected].sort();
+        if (got.length !== want.length || got.some((x, i) => x !== want[i])) {
+          return {
+            ok: false,
+            failure: {
+              kind: "cascade_mismatch",
+              detail: `服务端删掉的是 ${got.join("、")}，这边清掉的是 ${want.join("、")}。`,
+            },
+          };
+        }
+        return { ok: true, revision: result.revision };
+      },
+      confirm: (held) => ({
+        concepts: held.concepts.filter((card) => card.id !== id),
+        relations: held.relations.filter(
+          (card) => card.aId !== id && card.bId !== id,
+        ),
+      }),
+      describe: { scope: "设定卡", subject: name, action: "delete" },
+    });
   };
 
   const insertRelation = (aId: string, bId: string) => {
     const id = ulid();
-    setRelations([
-      ...relationsRef.current,
-      { ...blankTensed(), id, aId, bId, type: "关联", directed: false },
-    ]);
+    const card: Relation = {
+      ...blankTensed(),
+      id,
+      aId,
+      bId,
+      type: "关联",
+      directed: false,
+    };
+    setRelations([...relationsRef.current, card]);
+    cards.write({
+      send: () =>
+        createRelation({
+          id,
+          aId,
+          bId,
+          type: card.type,
+          directed: card.directed,
+          description: card.description,
+        }),
+      confirm: (held) => ({ ...held, relations: [...held.relations, card] }),
+      describe: {
+        scope: "关系卡",
+        subject: cardLabel("relation", id),
+        action: "create",
+      },
+    });
     return id;
   };
 
@@ -830,11 +1106,53 @@ function SessionState({
         card.id === id ? { ...card, ...patch } : card,
       ),
     );
+    cards.write({
+      send: () => patchRelation(id, patch),
+      confirm: (held) => ({
+        ...held,
+        relations: held.relations.map((card) =>
+          card.id === id ? { ...card, ...patch } : card,
+        ),
+      }),
+      describe: {
+        scope: "关系卡",
+        subject: cardLabel("relation", id),
+        action: "update",
+      },
+    });
   };
 
   const deleteRelation = (id: string) => {
+    // 同 `deleteConcept`：先把压在这张卡上的正文编辑发出去，再删。
+    queue.flush();
+    const name = cardLabel("relation", id);
     setRelations(relationsRef.current.filter((card) => card.id !== id));
     if (relationId === id) setRelationId(null);
+    cards.write({
+      /**
+       * 关系没有级联，`deleted` 里就它自己一条——但照样要对账。放过这一条
+       * 就等于「有级联的对账、没级联的不对账」，而两者的响应是同一个形状。
+       */
+      send: async () => {
+        const result = await deleteRelationWrite(id);
+        if (!result.ok) return result;
+        if (result.deleted.length !== 1 || result.deleted[0] !== id) {
+          return {
+            ok: false,
+            failure: {
+              kind: "cascade_mismatch",
+              detail: `服务端删掉的是 ${result.deleted.join("、")}，这边清掉的是 ${id}。`,
+            },
+          };
+        }
+        return { ok: true, revision: result.revision };
+      },
+      confirm: (held) => ({
+        ...held,
+        relations: held.relations.filter((card) => card.id !== id),
+      }),
+      describe: { scope: "关系卡", subject: name, action: "delete" },
+    });
   };
 
   const setMaterials = (next: Material[]) => {
@@ -970,7 +1288,7 @@ function SessionState({
       materialsRef.current.filter((item) => item.id !== id),
     );
     setMaterials(remaining);
-    if (materialId === id) setMaterialId(remaining[0]?.id ?? "");
+    if (materialId === id) setMaterialId(remaining[0]?.id ?? null);
     writeMaterials(
       () => deleteMaterialWrite(id),
       (held) => renumbered(held.filter((item) => item.id !== id)),
@@ -998,30 +1316,94 @@ function SessionState({
     );
   };
 
+  /**
+   * 卡片正文是打字，所以走合并器：同一张卡的同一个时刻反复敲，合成一次
+   * `PUT`，静止 300ms 或失焦（`flushCardWrites`）时发出去。
+   *
+   * key 里必须带上时刻——同一张卡的「初始」和某一刻的版本是两份文本，共用一个
+   * key 会让后写的那份把前一份挤掉，而它们本该各发各的。
+   */
   const writeCardText = (
     kind: CardKind,
     id: string,
     timeId: string | null,
     text: string,
-  ) =>
+  ) => {
     patchCard(kind, id, (card) =>
       timeId === null
         ? { ...card, description: text }
         : { ...card, snapshots: { ...card.snapshots, [timeId]: text } },
     );
+    cards.patch<{ timePointId: string | null; text: string }>({
+      key: `${kind}:${id}:${timeId ?? ""}`,
+      // 整段文本是一次全量 PUT，后一次直接盖掉前一次——没有要累加的东西。
+      merge: () => ({ timePointId: timeId, text }),
+      send: (merged) => putCardText(kind, id, merged),
+      confirm: (held, merged) =>
+        confirmedWithCard(held, kind, id, (card) =>
+          merged.timePointId === null
+            ? { ...card, description: merged.text }
+            : {
+                ...card,
+                snapshots: {
+                  ...card.snapshots,
+                  [merged.timePointId]: merged.text,
+                },
+              },
+        ),
+      describe: {
+        scope: cardScope(kind),
+        subject: cardLabel(kind, id),
+        action: "update",
+      },
+    });
+  };
 
-  const clearCardVersion = (kind: CardKind, id: string, timeId: string) =>
+  /** 失焦时把等在防抖里的卡片正文立刻发出去（规格 2.4）。 */
+  const flushCardWrites = () => queue.flush();
+
+  const clearCardVersion = (kind: CardKind, id: string, timeId: string) => {
+    // 删的正是可能还压在合并器里的那一刻。不先发就会「先删后写」，那一版会
+    // 自己活回来。
+    queue.flush();
+    const name = cardLabel(kind, id);
     patchCard(kind, id, (card) => {
       const snapshots = { ...card.snapshots };
       delete snapshots[timeId];
       return { ...card, snapshots };
     });
+    cards.write({
+      send: () => deleteCardSnapshot(kind, id, timeId),
+      confirm: (held) =>
+        confirmedWithCard(held, kind, id, (card) => {
+          const snapshots = { ...card.snapshots };
+          delete snapshots[timeId];
+          return { ...card, snapshots };
+        }),
+      describe: { scope: cardScope(kind), subject: name, action: "delete" },
+    });
+  };
 
   const setCardExistence = (
     kind: CardKind,
     id: string,
     patch: Partial<Pick<Tensed, "existsFrom" | "existsUntil">>,
-  ) => patchCard(kind, id, (card) => ({ ...card, ...patch }));
+  ) => {
+    // 收窄存在区间会让区间外的版本失效。先把待发的那一版发出去，两笔的先后
+    // 才是作者动作的先后。
+    queue.flush();
+    patchCard(kind, id, (card) => ({ ...card, ...patch }));
+    cards.write({
+      send: () => patchCardExistence(kind, id, patch),
+      confirm: (held) =>
+        confirmedWithCard(held, kind, id, (card) => ({ ...card, ...patch })),
+      describe: {
+        scope: cardScope(kind),
+        subject: cardLabel(kind, id),
+        action: "update",
+      },
+    });
+  };
 
   /**
    * Deleting a moment takes the whole subtree under it, and clears every
@@ -1216,6 +1598,7 @@ function SessionState({
       writeError,
       dismissWriteError: () => setWriteError(null),
       writeCardText,
+      flushCardWrites,
       clearCardVersion,
       setCardExistence,
       timeNodeId,
@@ -1398,13 +1781,54 @@ export function useSession(): Session {
   return value;
 }
 
-export function useChapter() {
+/**
+ * The chapter the author is on, or the absence of one.
+ *
+ * `chapter: null` is a package with no chapters at all — the first one an
+ * author makes — and it is a state to render, not a failure. The other three
+ * fields go null with it rather than being computed against a stand-in
+ * chapter: 「这一章此刻是什么时候」 has no answer when there is no chapter, and
+ * inventing one would put a wrong time on screen instead of nothing.
+ *
+ * They travel together deliberately. `chapter === null` narrows all four, so a
+ * caller writes one guard and everything after it is a real chapter — which is
+ * the whole point of making 没有选中 legal rather than sprinkling `?.` down
+ * every read.
+ */
+export type ChapterView =
+  | {
+      session: Session;
+      chapter: null;
+      text: null;
+      derived: null;
+      time: null;
+    }
+  | {
+      session: Session;
+      chapter: Chapter;
+      text: string;
+      derived: StoryTime;
+      time: StoryTime;
+    };
+
+export function useChapter(): ChapterView {
   const session = useSession();
   // As loaded, before the session's own beat state is laid over it. It was
   // called `fixtureChapter` when the work came from `fixture.ts`; it comes off
   // disk now, and a name that says otherwise sends the next reader looking for
   // a fixture on the run path.
-  const loadedChapter = chapterOf(session.planWork, session.chapterId);
+  //
+  // `chapterOf` falls back to the first chapter, and in a work with none that
+  // fallback is `undefined` however its return type reads. The session's own
+  // chapter id is derived from the work, so null here is the honest question —
+  // and it is asked before the lookup rather than caught after it.
+  const loadedChapter: Chapter | undefined =
+    session.chapterId === null
+      ? undefined
+      : chapterOf(session.planWork, session.chapterId);
+  if (loadedChapter === undefined) {
+    return { session, chapter: null, text: null, derived: null, time: null };
+  }
   const chapter = {
     ...loadedChapter,
     beats: session.beatsByChapter[loadedChapter.id] ?? loadedChapter.beats,

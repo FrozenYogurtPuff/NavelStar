@@ -1,5 +1,6 @@
 import type { Material } from "../types";
 import { API_BASE } from "./client";
+import type { operations } from "./schema";
 
 /**
  * The writing half of the boundary. Stage 1 of the migration (parent design
@@ -44,11 +45,24 @@ function stringField(body: unknown, key: keyof ErrorBody): string | null {
   return typeof value === "string" && value !== "" ? value : null;
 }
 
-async function send(
+/** A request that came back, before anyone decides what the body had to hold. */
+type Answered =
+  | { ok: true; payload: unknown }
+  | { ok: false; failure: WriteFailure };
+
+/**
+ * One request, and the one place a failure gets its name.
+ *
+ * `send` and `sendDeletion` below both narrow this rather than each running
+ * their own fetch: the rules about what counts as a failure — 502-504 is
+ * really "nothing is listening", the backend's own `error` slug otherwise —
+ * are the sort that get fixed in one copy and not the other.
+ */
+async function request(
   path: string,
   method: string,
   body?: unknown,
-): Promise<WriteResult> {
+): Promise<Answered> {
   let response: Response;
   try {
     response = await fetch(`${API_BASE}${path}`, {
@@ -85,13 +99,26 @@ async function send(
       },
     };
   }
+  return { ok: true, payload };
+}
 
-  const revision =
-    typeof payload === "object" &&
+function revisionOf(payload: unknown): number | null {
+  return typeof payload === "object" &&
     payload !== null &&
     typeof (payload as { revision?: unknown }).revision === "number"
-      ? (payload as { revision: number }).revision
-      : null;
+    ? (payload as { revision: number }).revision
+    : null;
+}
+
+async function send(
+  path: string,
+  method: string,
+  body?: unknown,
+): Promise<WriteResult> {
+  const answered = await request(path, method, body);
+  if (!answered.ok) return answered;
+
+  const revision = revisionOf(answered.payload);
   if (revision === null) {
     // A 200 without a revision means the write and this client disagree about
     // the contract. Treating it as success would leave the author believing
@@ -129,4 +156,156 @@ export function patchMaterial(
 
 export function deleteMaterial(id: string): Promise<WriteResult> {
   return send(`/materials/${encodeURIComponent(id)}`, "DELETE");
+}
+
+// ---------------------------------------------------------------------------
+// 设定卡与关系卡
+// ---------------------------------------------------------------------------
+
+/**
+ * The card half of the boundary — transport only.
+ *
+ * **These are wrappers, not a write mechanism.** Optimistic update, rollback,
+ * the in-flight epoch guard and the confirm-only-on-success rule all belong to
+ * one implementation shared by every slice (task design 1.7), and that
+ * implementation is specified in `wire-the-writes`'s
+ * `research/write-path-contract.md`. Nothing below decides any of it: each
+ * function sends one request and reports what came back.
+ *
+ * Bodies are typed off `schema.ts`'s `operations[...]` rather than spelled out
+ * again here. The material routes above predate the generated schema and are
+ * hand-typed for that reason; the card routes are in it, so a hand-written
+ * body would be a second description of a wire that already has one — and the
+ * models are `extra="forbid"`, so the two parting company is a 422 at runtime
+ * rather than a red typecheck.
+ *
+ * `GET /concepts/{id}/delete-impact` is deliberately absent: it feeds the
+ * 「连带失效 N 条关系」 confirm, which lives on a surface this line must not
+ * touch (spec §7). Same rule the materials note above states — an endpoint
+ * nobody calls is an endpoint nobody tests.
+ */
+
+/** Which of the two card tables a route is addressing. */
+export type CardKindPath = "concept" | "relation";
+
+type Body<O extends keyof operations> = operations[O] extends {
+  requestBody: { content: { "application/json": infer B } };
+}
+  ? B
+  : never;
+
+export type ConceptCreateBody = Body<"post_concept_concepts_post">;
+export type ConceptPatchBody = Body<"patch_concept_concepts__concept_id__patch">;
+export type RelationCreateBody = Body<"post_relation_relations_post">;
+export type RelationPatchBody = Body<"patch_relation_relations__relation_id__patch">;
+export type CardTextBody = Body<"put_card_text_cards__kind___card_id__text_put">;
+export type CardExistenceBody =
+  Body<"patch_card_existence_cards__kind___card_id__existence_patch">;
+
+/**
+ * Deleting a card is the one write whose response says more than `revision`.
+ *
+ * A concept takes its relations with it, in one server-side transaction. The
+ * caller clears the same set optimistically, so `deleted` is what the two
+ * accounts get reconciled against — not a list to apply. Applying it would
+ * make the optimistic clear pointless; comparing it is what catches the two
+ * having disagreed.
+ */
+export type DeletionResult =
+  | { ok: true; revision: number; deleted: string[] }
+  | { ok: false; failure: WriteFailure };
+
+async function sendDeletion(path: string): Promise<DeletionResult> {
+  const answered = await request(path, "DELETE");
+  if (!answered.ok) return answered;
+
+  const revision = revisionOf(answered.payload);
+  const deleted = (answered.payload as { deleted?: unknown } | null)?.deleted;
+  if (
+    revision === null ||
+    !Array.isArray(deleted) ||
+    !deleted.every((id): id is string => typeof id === "string")
+  ) {
+    // Same reasoning as the missing-revision case above: without the list
+    // there is nothing to reconcile against, and reporting success would
+    // assert an agreement that was never checked.
+    return {
+      ok: false,
+      failure: {
+        kind: "invalid_response",
+        detail: "删除响应里没有 revision 与 deleted。",
+      },
+    };
+  }
+  return { ok: true, revision, deleted };
+}
+
+const id = encodeURIComponent;
+
+export function createConcept(body: ConceptCreateBody): Promise<WriteResult> {
+  return send("/concepts", "POST", body);
+}
+
+export function patchConcept(
+  conceptId: string,
+  body: ConceptPatchBody,
+): Promise<WriteResult> {
+  return send(`/concepts/${id(conceptId)}`, "PATCH", body);
+}
+
+export function deleteConcept(conceptId: string): Promise<DeletionResult> {
+  return sendDeletion(`/concepts/${id(conceptId)}`);
+}
+
+export function createRelation(body: RelationCreateBody): Promise<WriteResult> {
+  return send("/relations", "POST", body);
+}
+
+export function patchRelation(
+  relationId: string,
+  body: RelationPatchBody,
+): Promise<WriteResult> {
+  return send(`/relations/${id(relationId)}`, "PATCH", body);
+}
+
+export function deleteRelation(relationId: string): Promise<DeletionResult> {
+  return sendDeletion(`/relations/${id(relationId)}`);
+}
+
+/**
+ * 初始 when `timePointId` is null, that moment's own version otherwise — the
+ * same null-means-初始 spelling the model uses, carried through unchanged so
+ * the two ends do not need a translation table.
+ */
+export function putCardText(
+  kind: CardKindPath,
+  cardId: string,
+  body: CardTextBody,
+): Promise<WriteResult> {
+  return send(`/cards/${kind}/${id(cardId)}/text`, "PUT", body);
+}
+
+export function deleteCardSnapshot(
+  kind: CardKindPath,
+  cardId: string,
+  timePointId: string,
+): Promise<WriteResult> {
+  return send(
+    `/cards/${kind}/${id(cardId)}/snapshots/${id(timePointId)}`,
+    "DELETE",
+  );
+}
+
+/**
+ * Both ends are optional *and* nullable on the wire, and the two are not the
+ * same thing: an absent key leaves that end alone, an explicit `null` clears
+ * it. `JSON.stringify` drops `undefined`, so a patch naming one end travels as
+ * one key — which is what `extra="forbid"` on the far side requires.
+ */
+export function patchCardExistence(
+  kind: CardKindPath,
+  cardId: string,
+  body: CardExistenceBody,
+): Promise<WriteResult> {
+  return send(`/cards/${kind}/${id(cardId)}/existence`, "PATCH", body);
 }

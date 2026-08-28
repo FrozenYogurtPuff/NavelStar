@@ -85,7 +85,7 @@ def test_an_older_package_migrates_forward(tmp_path: Path) -> None:
         applied = {
             row["version"] for row in migrated.execute("SELECT version FROM schema_migration")
         }
-    assert applied == {1}
+    assert applied == set(range(1, CURRENT_SCHEMA_VERSION + 1))
 
 
 def test_a_newer_package_is_refused_with_a_reason(seeded: Path) -> None:

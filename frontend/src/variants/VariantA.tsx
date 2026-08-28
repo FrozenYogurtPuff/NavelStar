@@ -8,6 +8,7 @@ import {
   derivedTextRefs,
   derivedTimeRange,
   nodeById,
+  nodeMention,
   nodeNumber,
   planNodeAtCaret,
   planNodeNumberLabel,
@@ -17,8 +18,9 @@ import {
   relationsOf,
   rootNodesOf,
   spanLabel,
+  spanMention,
   subtreeOutsideOwn,
-  subtreeTimeDiffersFromOwn,
+  subtreeTimeOutsideOwn,
   timeAt,
   timeNodeById,
   timePointsOf,
@@ -26,7 +28,7 @@ import {
 } from "../model";
 import { useSession } from "../session";
 import type { Concept, Material, NarrativePoint, NarrativeSpan, PlanNode, Relation, SettingView, Surface, Work } from "../types";
-import { Caret, Glyph, Kicker, Rule, Tag, TinyButton } from "../ui";
+import { Caret, Chevron, Glyph, Kicker, Rule, Tag, TinyButton } from "../ui";
 import { ChronologySurface } from "./ChronologyWorkbench";
 import { PickerHost, usePicker } from "./PickerHost";
 import { RelationSection } from "./RelationSection";
@@ -426,15 +428,44 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
   const [draftFrom, setDraftFrom] = useState<NarrativePoint | null>(null);
   const [draftTo, setDraftTo] = useState<NarrativePoint | null>(null);
   const [rangeMode, setRangeMode] = useState(false);
+  const [checksOpen, setChecksOpen] = useState(false);
   useEffect(() => {
     setDraftFrom(null);
     setDraftTo(null);
     setRangeMode(false);
     setRefEditorOpen(false);
+    // 展开是对这一个节点说的；换了节点还摊着，读到的就是另一份东西。
+    setChecksOpen(false);
   }, [node.id]);
   const refs = derivedTextRefs(currentWork, node.id);
   const resolvedTime = derivedTimeRange(currentWork, node.id);
-  const timeMismatch = subtreeTimeDiffersFromOwn(currentWork, node.id);
+  // 这几条叫「计划检查」，不叫「冲突」。它们不阻止任何操作，说的是计划树内部
+  // 对不齐；而「冲突」这个词在本项目已经被 StoryTimeConflict 占住了——同一处
+  // 正文被两个计划节点指到不同时间点，那件事会挡住「此刻是哪一刻」的推导。
+  // 两个概念共用一个词，作者会以为保存出了问题。所以这一片的命名一律用 check。
+  //
+  // 每条都要说出「谁越界、越了什么」，所以句子里填的是实际持有那处引用 / 那个
+  // 时间的后代节点，哪怕它是孙节点——指向直接子节点，作者点进去会发现那一层
+  // 什么都没有，还得自己再往下找。节点自己各处对应正文之间的时间不一致没有
+  // 子节点可指，所以那种情况单说一句。
+  //
+  // 句子里点名一律走 nodeMention：编号在外、名字加「」。「」本身就是边界，
+  // 所以原先靠空格把名字和后面的动词隔开的地方，空格一并去掉。折叠条已经说明
+  // 了这些是什么，所以每条不再重复「提示：」。
+  const planChecks = [
+    ...subtreeOutsideOwn(currentWork, node.id).map(
+      (entry) =>
+        `子节点 ${nodeMention(currentWork, entry.node.id)}范围包含正文${entry.spans.map((span) => spanMention(currentWork, span)).join("、")}，超出当前节点范围`,
+    ),
+    // 两边都点出来：只说落在哪里，作者不知道该改的是节点自己的对应时间，
+    // 还是那一处 / 那个子节点。节点的对应时间是一个点，不是范围，所以说的是
+    // 「不等于」，不是「超出」。
+    ...subtreeTimeOutsideOwn(currentWork, node.id).map((entry) =>
+      entry.kind === "self"
+        ? `本节点对应时间是「${timeTitle(currentWork, node.timePointId)}」，但第 ${entry.place} 处对应正文落在「${timeTitle(currentWork, entry.timePointId)}」`
+        : `本节点对应时间是「${timeTitle(currentWork, node.timePointId)}」，但子节点 ${nodeMention(currentWork, entry.node.id)}落在「${timeTitle(currentWork, entry.timePointId)}」`,
+    ),
+  ];
   const selectedPoint = node.timePointId ? timeNodeById(currentWork, node.timePointId) : null;
   const jumpToReference = (span: NarrativeSpan) => session.openWritingAt(span.from);
   const toggleRefEditor = () => {
@@ -462,8 +493,26 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
       <textarea aria-label="节点正文" value={node.body} onChange={(event) => session.updateNode(node.id, { body: event.target.value })} className="mt-4 h-28 w-full resize-none rounded-lg border border-[#e4ddd5] bg-[#faf8f4] p-3 text-[14px] leading-5 text-[#5f554c] outline-none focus:border-[#c69745]" placeholder="补充这个节点要表达的安排……" />
       <Rule className="my-5 text-[#d8cfc4]" />
       <div className="space-y-4 text-[13px]">
+        {/* 0 条就整条不渲染：一个写着「计划检查 · 0」的空壳，是让作者每次都
+            确认一遍没事，那不是提示，那是噪音。折起来和摊开是同一样东西的两个
+            状态，所以共用提示卡那套琥珀色。 */}
+        {planChecks.length > 0 && (
+          <div className="rounded-xl border border-[#ecd8bd] bg-[#fff8e8]">
+            <button
+              type="button"
+              aria-expanded={checksOpen}
+              onClick={() => setChecksOpen((open) => !open)}
+              className="flex w-full items-center justify-between px-3 py-2 text-left text-[12px] text-[#8b6c42]"
+            >
+              <span>计划检查 · {planChecks.length}</span>
+              {/* 「可以展开」不另写字：箭头加 aria-expanded 已经说完了。 */}
+              <Chevron open={checksOpen} className="text-[#aa9a89]" />
+            </button>
+            {checksOpen && <div className="space-y-2 px-3 pb-3">{planChecks.map((check, index) => <p key={`${index}-${check}`} data-testid="plan-check" className="text-[12px] leading-4 text-[#8b6c42]">{check}</p>)}</div>}
+          </div>
+        )}
         <div><div className="mb-1 text-[#a0958a]">所属线</div><div className="font-medium text-[#504840]">{currentWork.lines.find((line) => line.id === node.lineId)?.title}</div></div>
-        <div><div className="mb-1 text-[#a0958a]">{node.textRefs.length >= 2 ? "默认对应时间" : "对应时间"}</div><button type="button" aria-label="对应时间" onClick={() => pickTime("选择对应时间", node.timePointId, (id) => session.updateNode(node.id, { timePointId: id }))} className="flex w-full items-center gap-2 rounded-lg border border-[#e4ddd5] bg-white px-2.5 py-2 text-left text-[13px] text-[#504840] transition hover:border-[#c69745]"><span className="min-w-0 flex-1 truncate">{node.timePointId ? timeTitle(currentWork, node.timePointId) : "未指定 · 初始"}</span><span className="shrink-0 text-[#a79b8d]">⌵</span></button>{!node.timePointId && resolvedTime?.derived && <div className="mt-1 text-[12px] text-[#a0958a]">拆解时间范围：{outlineTimeLabel(currentWork, node)}</div>}</div>
+        <div><div className="mb-1 text-[#a0958a]">{node.textRefs.length >= 2 ? "默认对应时间" : "对应时间"}</div><button type="button" aria-label="对应时间" onClick={() => pickTime("选择对应时间", node.timePointId, (id) => session.updateNode(node.id, { timePointId: id }))} className="flex w-full items-center gap-2 rounded-lg border border-[#e4ddd5] bg-white px-2.5 py-2 text-left text-[13px] text-[#504840] transition hover:border-[#c69745]"><span className="min-w-0 flex-1 truncate">{node.timePointId ? timeTitle(currentWork, node.timePointId) : "未指定 · 初始"}</span><Chevron className="text-[#a79b8d]" /></button>{!node.timePointId && resolvedTime?.derived && <div className="mt-1 text-[12px] text-[#a0958a]">拆解时间范围：{outlineTimeLabel(currentWork, node)}</div>}</div>
         <div>
           <div className="mb-1 flex items-center justify-between"><div className="text-[#a0958a]">对应正文{refs.derived && <span className="ml-1 text-[12px] opacity-70">· 来自拆解</span>}</div><button type="button" onClick={toggleRefEditor} className="text-[#9a5a00]">＋ 添加</button></div>
           <div className="flex flex-col gap-2">{refs.spans.map((span, index) => <div key={`${span.from.chapterId}-${span.from.beatId}-${index}`} className={`flex items-center gap-2 rounded-xl border border-[#eee6dd] bg-[#fcfaf6] px-2.5 py-2 ${refs.derived ? "opacity-60" : ""}`}><Tag tone="paper" className="min-w-0 flex-1 truncate"><span className="mr-1 opacity-60">{index + 1}.</span>{spanLabel(currentWork, span)}</Tag><button type="button" aria-label={`跳转到第 ${index + 1} 处对应正文`} onClick={() => jumpToReference(span)} className="grid h-7 w-7 shrink-0 place-items-center rounded-lg border border-[#e4ddd5] bg-white text-[#9a5a00] transition hover:border-[#c69745] hover:bg-[#fff6e7]"><Glyph name="arrow" /></button><span className="flex shrink-0 items-center gap-1">{node.textRefs.length >= 2 && node.textRefs[index] && <button type="button" aria-label={`第 ${index + 1} 处对应时间`} onClick={() => pickTime(`选择第 ${index + 1} 处的对应时间`, node.textRefs[index].timePointId, (id) => session.updateTextRef(node.id, node.textRefs[index].id, { timePointId: id }))} className="max-w-[128px] truncate rounded border border-[#e4ddd5] bg-white px-1.5 py-1 text-[12px] text-[#8d8176] transition hover:border-[#c69745]">{node.textRefs[index].timePointId ? timeTitle(currentWork, node.textRefs[index].timePointId) : `${timeTitle(currentWork, timeAt(currentWork, node, node.textRefs[index]))}（继承）`}</button>}{!refs.derived && node.textRefs[index] && <button type="button" aria-label={`删除第 ${index + 1} 处对应正文`} onClick={() => session.removeTextRef(node.id, node.textRefs[index].id)} className="grid h-7 w-7 place-items-center rounded-lg text-[#a66060] hover:bg-[#f8e8e8]">×</button>}</span></div>)}{refs.spans.length === 0 && <span className="text-[#a0958a]">尚未对应正文</span>}</div>
@@ -508,7 +557,7 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
                   <span className={`min-w-0 flex-1 truncate ${value ? "text-[#504840]" : "text-[#b0a498]"}`}>
                     {value ? spanLabel(currentWork, { from: value, to: value }) : "选择章节或节拍"}
                   </span>
-                  <span className="shrink-0 text-[#a79b8d]">⌵</span>
+                  <Chevron className="text-[#a79b8d]" />
                 </button>
               ))}
 
@@ -540,8 +589,6 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
           )}
         </div>
       </div>
-      {subtreeOutsideOwn(currentWork, node.id).length > 0 && <div className="mt-4 rounded-xl border border-[#ecd8bd] bg-[#fff8e8] p-3 text-[12px] leading-4 text-[#8b6c42]">拆解中的对应正文有部分超出本节点自身范围；这是提示，不阻止保存。</div>}
-      {timeMismatch && <div className="mt-2 rounded-xl border border-[#ecd8bd] bg-[#fff8e8] p-3 text-[12px] leading-4 text-[#8b6c42]">本节点的对应时间与拆解中的时间范围不一致；这是提示，不阻止保存。</div>}
       {selectedPoint && <div className="mt-5 rounded-xl bg-[#f6f0e4] p-3"><div className="flex items-center gap-2 text-[13px] font-medium text-[#76552a]"><Glyph name="clock" />{selectedPoint.title}</div><p className="mt-1 text-[12px] leading-4 text-[#8d7962]">{selectedPoint.description}</p></div>}
     </aside>
   );
@@ -616,8 +663,10 @@ function PlanWorkbench() {
    * when it happens, ask — there is no answer to jump to, only a question.
    */
   const goToNowNode = () => {
+    // With no chapter there is no 这一段 to find a node for; the answer is
+    // 「没有」, which the miss note below already knows how to say.
     const answer = planNodeAtCaret(currentWork, {
-      chapterId: session.chapterId,
+      chapterId: session.chapterId ?? "",
       beatId: session.beatId,
     });
 

@@ -2,7 +2,6 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { SessionProvider } from "../session";
 import { work } from "../fixture";
-import { CARET_CLOSED, CARET_OPEN } from "../ui";
 import { rowHalf } from "./TimelineWorkbench";
 import { VariantA } from "./VariantA";
 
@@ -15,13 +14,19 @@ function openTimeline() {
   fireEvent.click(screen.getByRole("button", { name: "时间轴" }));
 }
 
-const rowNames = () =>
-  screen
-    .getAllByRole("button")
-    .map((button) => button.textContent?.trim() ?? "")
-    .filter(
-      (text) => text.startsWith(CARET_OPEN) || text.startsWith(CARET_CLOSED),
-    );
+/**
+ * Every tree row, with the state its caret is in. That state used to ride
+ * along in the row's own text — the first character was ▼ or ► — and a drawn
+ * caret puts nothing in the text at all, so it is read off the caret instead.
+ * Spelled out rather than reusing the old characters: the screen no longer has
+ * either of them on it.
+ */
+const rowStates = () =>
+  screen.getAllByRole("button").flatMap((button) => {
+    const caret = button.querySelector("[data-caret]");
+    if (!caret) return [];
+    return [`${caret.getAttribute("data-caret")}:${button.textContent?.trim() ?? ""}`];
+  });
 
 describe("timeline page", () => {
   it("opens instead of leaving the toggle inert", () => {
@@ -42,9 +47,18 @@ describe("timeline page", () => {
     expect(at("青绫抵司")).toBeLessThan(at("结案前夜"));
   });
 
+  it("draws every fold mark on the page instead of spelling it", () => {
+    openTimeline();
+    const list = screen.getByLabelText("筛选时间点").closest("aside")!;
+
+    expect(list.textContent).not.toMatch(/[▼►]/);
+    // 「不含 ▼」把标记全删掉也满足，所以还要它们真在那儿。
+    expect(list.querySelectorAll("[data-caret] svg").length).toBeGreaterThan(0);
+  });
+
   it("keeps an empty folder visible so there is something to drag into", () => {
     openTimeline();
-    expect(rowNames()).toContain(`${CARET_OPEN}卷二 · 未名`);
+    expect(rowStates()).toContain("open:卷二 · 未名");
   });
 
   it("folds a folder away and back", () => {
@@ -64,7 +78,7 @@ describe("timeline page", () => {
     expect(screen.getByRole("button", { name: /南市火后/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /入司夜/ })).toBeNull();
     // 祖先文件夹要留着，否则命中项会变成孤儿行。
-    expect(rowNames()).toContain(`${CARET_OPEN}青绫案发`);
+    expect(rowStates()).toContain("open:青绫案发");
   });
 
   it("says so plainly when a filter matches nothing", () => {
@@ -80,7 +94,7 @@ describe("timeline page", () => {
     const title = screen.getByLabelText("文件夹名称");
     expect(title).toHaveValue("新文件夹");
     fireEvent.change(title, { target: { value: "卷三" } });
-    expect(rowNames()).toContain(`${CARET_OPEN}卷三`);
+    expect(rowStates()).toContain("open:卷三");
   });
 
   it("shows what is happening at a moment and what changes there", () => {
@@ -147,7 +161,7 @@ describe("timeline page", () => {
     fireEvent.click(screen.getByRole("button", { name: /青绫案发/ }));
     fireEvent.click(screen.getByRole("button", { name: "解散分组" }));
 
-    expect(rowNames()).not.toContain(`${CARET_OPEN}青绫案发`);
+    expect(rowStates()).not.toContain("open:青绫案发");
     ["青绫抵司", "南市火后", "结案前夜"].forEach((title) => {
       expect(screen.getByRole("button", { name: new RegExp(title) })).toBeInTheDocument();
     });
@@ -394,6 +408,9 @@ describe("timeline dragging", () => {
     // 第三章「未拆的信」这一节拍标的是三年前；它现在是最晚的时刻，
     // 徽章仍应报出同一个名字——页面顺序与解析结果是同一份数据。
     fireEvent.click(screen.getByRole("button", { name: "创作" }));
+    // 作品打开时停在第一章，而这一节拍在第三章——先走过去。
+    // 「·」开头的那一个才是结构树里的章行；页边面板也提到这一章。
+    fireEvent.click(screen.getByRole("button", { name: /^·\s*青绫纸/ }));
     fireEvent.click(
       screen.getByRole("button", { name: /节拍「未拆的信」字数/ }),
     );
@@ -477,8 +494,8 @@ describe("timeline page: its own viewing time, and the way back to 此刻", () =
 
   it("opens on 此刻 rather than on a moment fixed at mount", () => {
     openTimeline();
-    // 光标在第三章，此刻是青绫抵司——时间轴页默认就停在那里。
-    expect(selectedTitle()).toHaveValue("青绫抵司");
+    // 光标在第一章，此刻是入司夜——时间轴页默认就停在那里。
+    expect(selectedTitle()).toHaveValue("入司夜");
   });
 
   it("says so in the top bar once dialed away, and goes back in one click", () => {
@@ -488,10 +505,10 @@ describe("timeline page: its own viewing time, and the way back to 此刻", () =
 
     expect(nowStrip()).toHaveTextContent("时间轴页正在查看「结案前夜」");
     // 拨的是查看时间，此刻没有跟着走。
-    expect(nowStrip()).toHaveTextContent(/此刻\s*青绫抵司/);
+    expect(nowStrip()).toHaveTextContent(/此刻\s*入司夜/);
 
     fireEvent.click(screen.getByLabelText("时间轴页回到当前时刻"));
-    expect(selectedTitle()).toHaveValue("青绫抵司");
+    expect(selectedTitle()).toHaveValue("入司夜");
     expect(screen.queryByLabelText("时间轴页回到当前时刻")).toBeNull();
   });
 
@@ -506,13 +523,13 @@ describe("timeline page: its own viewing time, and the way back to 此刻", () =
   it("opens the folders 此刻 is folded inside", () => {
     openTimeline();
     fireEvent.click(listRow(/结案前夜/));
-    // 把 t3 所在的文件夹折起来，行就不在列表里了。
-    fireEvent.click(listRow(/青绫案发/));
-    expect(within(listPanel()).queryByRole("button", { name: /青绫抵司/ })).toBeNull();
+    // 把 t1 所在的文件夹折起来，行就不在列表里了。
+    fireEvent.click(listRow(/卷一 · 青绫/));
+    expect(within(listPanel()).queryByRole("button", { name: /入司夜/ })).toBeNull();
 
     goToNow();
-    expect(listRow(/青绫抵司/)).toBeInTheDocument();
-    expect(selectedTitle()).toHaveValue("青绫抵司");
+    expect(listRow(/入司夜/)).toBeInTheDocument();
+    expect(selectedTitle()).toHaveValue("入司夜");
   });
 
   it("clears a filter that was hiding 此刻, and only then", () => {
@@ -521,24 +538,24 @@ describe("timeline page: its own viewing time, and the way back to 此刻", () =
     fireEvent.change(screen.getByLabelText("筛选时间点"), {
       target: { value: "南市" },
     });
-    expect(within(listPanel()).queryByRole("button", { name: /青绫抵司/ })).toBeNull();
+    expect(within(listPanel()).queryByRole("button", { name: /入司夜/ })).toBeNull();
 
     goToNow();
     expect(screen.getByLabelText("筛选时间点")).toHaveValue("");
-    expect(selectedTitle()).toHaveValue("青绫抵司");
+    expect(selectedTitle()).toHaveValue("入司夜");
   });
 
   it("leaves a filter alone when 此刻 is showing under it anyway", () => {
     openTimeline();
     fireEvent.click(listRow(/结案前夜/));
     fireEvent.change(screen.getByLabelText("筛选时间点"), {
-      target: { value: "青绫" },
+      target: { value: "入司" },
     });
 
     goToNow();
     // 筛选是作者自己开的，此刻既然就在里面，就不该顺手替他关掉。
-    expect(screen.getByLabelText("筛选时间点")).toHaveValue("青绫");
-    expect(selectedTitle()).toHaveValue("青绫抵司");
+    expect(screen.getByLabelText("筛选时间点")).toHaveValue("入司");
+    expect(selectedTitle()).toHaveValue("入司夜");
   });
 });
 

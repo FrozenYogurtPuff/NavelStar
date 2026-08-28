@@ -99,7 +99,7 @@ describe("资料 · editing reaches the package", () => {
     expect(body()).toHaveValue("改过的摘录");
     await waitFor(() => expect(writes(calls, "PATCH")).toHaveLength(1));
     const [patch] = writes(calls, "PATCH");
-    expect(patch.url).toBe("/api/materials/m2");
+    expect(patch.url).toBe("/api/materials/m1");
     expect(patch.body).toEqual({ body: "改过的摘录" });
   });
 
@@ -167,7 +167,7 @@ describe("资料 · editing reaches the package", () => {
     fireEvent.click(screen.getByRole("button", { name: "删除资料" }));
 
     await waitFor(() => expect(writes(calls, "DELETE")).toHaveLength(1));
-    expect(writes(calls, "DELETE")[0].url).toBe("/api/materials/m2");
+    expect(writes(calls, "DELETE")[0].url).toBe("/api/materials/m1");
     expect(listed().join()).not.toContain(removed);
     expect(title().value).not.toBe(removed);
   });
