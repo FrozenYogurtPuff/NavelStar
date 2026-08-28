@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionProvider } from "../session";
 import { work } from "../fixture";
@@ -36,12 +36,20 @@ afterEach(() => {
   budget.words = undefined;
 });
 
+/**
+ * 创作页，光标停在第三章。
+ *
+ * 这个文件问的几乎全是「此刻是什么时候」「清单里带出了什么」，两者都跟着光
+ * 标走：第三章由计划节点标为「青绫抵司」。以前作品打开时正好停在那里，这个
+ * 前提是白送的；现在初始选中从作品推导、落在第一章，所以把它写明。
+ */
 function openWrite() {
   render(
     <SessionProvider work={work} initialSurface="write">
       <VariantA />
     </SessionProvider>,
   );
+  goToChapter("青绫纸");
 }
 
 /** The badge names the time; the panel behind it explains where it came from. */
@@ -62,7 +70,7 @@ function overrideWith(title: string) {
 describe("current story time badge", () => {
   it("names the time for the chapter the author is in", () => {
     openWrite();
-    // 会话默认停在第三章，该章由计划节点标为「青绫抵司」。
+    // 光标在第三章，该章由计划节点标为「青绫抵司」。
     expect(
       screen.getByRole("button", { name: "当前故事时间：青绫抵司" }),
     ).toBeInTheDocument();
@@ -171,6 +179,8 @@ describe("current story time badge · conflict", () => {
         <VariantA />
       </SessionProvider>,
     );
+    // 互相矛盾的两处标注都落在第三章上。
+    goToChapter("青绫纸");
   }
 
   it("shows how many marks disagree instead of picking one", () => {
@@ -345,16 +355,16 @@ describe("上下文清单 · 自动带出", () => {
     expect(within(outline).getByText("—— 尚未支持 ——")).toBeInTheDocument();
     expect(within(outline).getByRole("checkbox")).toBeDisabled();
     expect(
-      screen.getByRole("button", { name: "＋ 加入大纲" }),
+      screen.getByRole("button", { name: "＋ 添加大纲" }),
     ).toBeDisabled();
   });
 });
 
-describe("上下文清单 · 手动加入", () => {
-  /** ＋ 加入设定 → 选卡 → 多选时间点 picker → 确定. */
+describe("上下文清单 · 手动添加", () => {
+  /** ＋ 添加设定 → 选卡 → 多选时间点 picker → 确定. */
   function addCard(label: string) {
-    fireEvent.click(screen.getByRole("button", { name: "＋ 加入设定" }));
-    const picker = screen.getByRole("dialog", { name: "加入设定与关系" });
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加设定" }));
+    const picker = screen.getByRole("dialog", { name: "添加设定与关系" });
     fireEvent.click(within(picker).getByRole("button", { name: `选择 ${label}` }));
     return screen.getByRole("dialog", { name: new RegExp("取哪几刻的版本$") });
   }
@@ -405,7 +415,7 @@ describe("上下文清单 · 手动加入", () => {
     const after = titlesIn("关联设定与关系");
     expect(after.at(-1)).toBe("程录事");
     expect(after.slice(0, -1)).toEqual(before);
-    expect(within(row("程录事")).getByLabelText("手动加入")).toBeInTheDocument();
+    expect(within(row("程录事")).getByLabelText("手动添加")).toBeInTheDocument();
   });
 
   it("takes a hand-added card at a moment it was never active at", () => {
@@ -435,8 +445,8 @@ describe("上下文清单 · 手动加入", () => {
     goToChapter("认纸");
     expect(titlesIn("关联正文")).not.toContain("第一章 入司");
 
-    fireEvent.click(screen.getByRole("button", { name: "＋ 加入正文" }));
-    const picker = screen.getByRole("dialog", { name: "加入哪一章正文" });
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加正文" }));
+    const picker = screen.getByRole("dialog", { name: "添加哪一章正文" });
     fireEvent.click(within(picker).getByRole("button", { name: "选择 第一章 入司" }));
 
     expect(titlesIn("关联正文").at(-1)).toBe("第一章 入司");
@@ -445,15 +455,15 @@ describe("上下文清单 · 手动加入", () => {
 
   it("adds a plan node and a 资料 by hand", () => {
     openWrite();
-    fireEvent.click(screen.getByRole("button", { name: "＋ 加入计划节点" }));
-    const plan = screen.getByRole("dialog", { name: "加入计划节点" });
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加计划节点" }));
+    const plan = screen.getByRole("dialog", { name: "添加计划节点" });
     fireEvent.click(
       within(plan).getByRole("button", { name: "选择 主线 · 3 当众揭穿" }),
     );
     expect(titlesIn("计划").at(-1)).toBe("主线 · 3 当众揭穿");
 
-    fireEvent.click(screen.getByRole("button", { name: "＋ 加入资料" }));
-    const material = screen.getByRole("dialog", { name: "加入资料" });
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加资料" }));
+    const material = screen.getByRole("dialog", { name: "添加资料" });
     fireEvent.click(
       within(material).getByRole("button", { name: "选择 唐代巡夜职掌摘录" }),
     );
@@ -462,7 +472,7 @@ describe("上下文清单 · 手动加入", () => {
 
   it("carries the author's own line into the sent text", () => {
     openWrite();
-    fireEvent.click(screen.getByRole("button", { name: "为 北衙 写一句说明" }));
+    fireEvent.click(screen.getByRole("button", { name: "为 北衙 添加说明文本" }));
     fireEvent.change(screen.getByLabelText("北衙 的说明"), {
       target: { value: "只提一句界限，不要展开。" },
     });
@@ -471,10 +481,195 @@ describe("上下文清单 · 手动加入", () => {
   });
 });
 
+describe("上下文清单 · 已添加的不再给选", () => {
+  /**
+   * 四个 ＋添加 picker 各走一遍：加一条，再打开同一个 picker，那一行还在原地，
+   * 但已经点不动了，行上写着为什么。
+   *
+   * 四个用例分别拿到自己那一行，最后一个用例把四行的样式并排比一次——这一条
+   * 才是重点：作者只该学一次「变淡了就是已经加过」。
+   */
+  function addedSettingRow(): HTMLElement {
+    goToChapter("入司");
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加设定" }));
+    const picker = screen.getByRole("dialog", { name: "添加设定与关系" });
+    fireEvent.click(within(picker).getByRole("button", { name: "选择 程录事" }));
+    fireEvent.click(
+      within(
+        screen.getByRole("dialog", { name: new RegExp("取哪几刻的版本$") }),
+      ).getByRole("button", { name: "确定" }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加设定" }));
+    return within(
+      screen.getByRole("dialog", { name: "添加设定与关系" }),
+    ).getByRole("button", { name: "选择 程录事 · 已添加" });
+  }
+
+  function addedTextRow(): HTMLElement {
+    // 第一章得先落在预算外，才有东西可以加回来。
+    budget.words = 310;
+    goToChapter("认纸");
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加正文" }));
+    fireEvent.click(
+      within(
+        screen.getByRole("dialog", { name: "添加哪一章正文" }),
+      ).getByRole("button", { name: "选择 第一章 入司" }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加正文" }));
+    return within(
+      screen.getByRole("dialog", { name: "添加哪一章正文" }),
+    ).getByRole("button", { name: "选择 第一章 入司 · 已添加" });
+  }
+
+  function addedPlanRow(): HTMLElement {
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加计划节点" }));
+    fireEvent.click(
+      within(
+        screen.getByRole("dialog", { name: "添加计划节点" }),
+      ).getByRole("button", { name: "选择 主线 · 3 当众揭穿" }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加计划节点" }));
+    return within(
+      screen.getByRole("dialog", { name: "添加计划节点" }),
+    ).getByRole("button", { name: "选择 主线 · 3 当众揭穿 · 已添加" });
+  }
+
+  function addedMaterialRow(): HTMLElement {
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加资料" }));
+    fireEvent.click(
+      within(
+        screen.getByRole("dialog", { name: "添加资料" }),
+      ).getByRole("button", { name: "选择 唐代巡夜职掌摘录" }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加资料" }));
+    return within(
+      screen.getByRole("dialog", { name: "添加资料" }),
+    ).getByRole("button", { name: "选择 唐代巡夜职掌摘录 · 已添加" });
+  }
+
+  it("⑤ 已添加的设定不再给选", () => {
+    openWrite();
+    expect(addedSettingRow()).toBeDisabled();
+  });
+
+  it("⑥ 已添加的章节不再给选，连它的节拍一起", () => {
+    openWrite();
+    const chapter = addedTextRow();
+    expect(chapter).toBeDisabled();
+    // 节拍行交回的也是同一章，留着就是一行点了没反应的按钮。
+    expect(
+      within(screen.getByRole("dialog", { name: "添加哪一章正文" })).getByRole(
+        "button",
+        { name: "选择 夜试 · 已添加" },
+      ),
+    ).toBeDisabled();
+    // 别的章一点没受影响。
+    expect(
+      within(screen.getByRole("dialog", { name: "添加哪一章正文" })).getByRole(
+        "button",
+        { name: "选择 第二章 名册" },
+      ),
+    ).toBeEnabled();
+  });
+
+  it("⑦ 已添加的计划节点不再给选", () => {
+    openWrite();
+    expect(addedPlanRow()).toBeDisabled();
+  });
+
+  it("⑧ 已添加的资料不再给选", () => {
+    openWrite();
+    expect(addedMaterialRow()).toBeDisabled();
+  });
+
+  it("点不动，而且清单里也没有多出第二条", () => {
+    openWrite();
+    const material = addedMaterialRow();
+    fireEvent.click(material);
+
+    expect(
+      titlesIn("关联资料").filter((title) => title === "唐代巡夜职掌摘录"),
+    ).toHaveLength(1);
+  });
+
+  it("四处长得一模一样，禁用样式只有一套", () => {
+    const looks = [
+      addedSettingRow,
+      addedTextRow,
+      addedPlanRow,
+      addedMaterialRow,
+    ].map((open) => {
+      openWrite();
+      const found = open();
+      const look = {
+        className: found.className,
+        ariaDisabled: found.getAttribute("aria-disabled"),
+        reason: within(found).getByText("已添加").className,
+      };
+      cleanup();
+      budget.words = undefined;
+      return look;
+    });
+
+    expect(new Set(looks.map((look) => JSON.stringify(look))).size).toBe(1);
+    expect(looks[0].className).toContain("cursor-not-allowed");
+    expect(looks[0].className).toContain("opacity-45");
+    expect(looks[0].ariaDisabled).toBe("true");
+  });
+});
+
+describe("上下文清单 · 页边说明", () => {
+  it("① 顶部说明只讲清单是怎么来的", () => {
+    openWrite();
+    expect(screen.getByText("基于当前选区自动计算")).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("随光标变");
+  });
+
+  it("③ ✎ 按上有字，没说明时是「添加」，有说明时是「编辑」", () => {
+    openWrite();
+    expect(
+      within(row("北衙")).getByRole("button", { name: "为 北衙 添加说明文本" }),
+    ).toHaveTextContent("添加说明文本");
+
+    fireEvent.click(screen.getByRole("button", { name: "为 北衙 添加说明文本" }));
+    fireEvent.change(screen.getByLabelText("北衙 的说明"), {
+      target: { value: "只提一句界限，不要展开。" },
+    });
+    fireEvent.blur(screen.getByLabelText("北衙 的说明"));
+
+    expect(
+      within(row("北衙")).getByRole("button", { name: "为 北衙 编辑说明文本" }),
+    ).toHaveTextContent("编辑说明文本");
+    expect(
+      within(row("北衙")).queryByRole("button", { name: "为 北衙 添加说明文本" }),
+    ).toBeNull();
+  });
+
+  it("④ 换版本改叫选取时间节点", () => {
+    openWrite();
+    expect(
+      within(row("沈砚")).getByRole("button", { name: "为 沈砚 选取时间节点" }),
+    ).toHaveTextContent("选取时间节点");
+    expect(document.body.textContent).not.toContain("换版本");
+  });
+
+  it("⑪ 底部那条「当前故事时间来源」已经整条删掉", () => {
+    openWrite();
+    expect(document.body.textContent).not.toContain("当前故事时间来源");
+    // 顶上那枚时间标签不在这一条的范围里，仍然照旧。
+    const panel = screen.getAllByRole("complementary").at(-1)!;
+    expect(within(panel).getByText("青绫抵司")).toBeInTheDocument();
+  });
+});
+
 describe("上下文清单 · 稀疏覆盖", () => {
-  /** 换版本 → 在多选 picker 里改选 → 确定. */
+  /** 选取时间节点 → 在多选 picker 里改选 → 确定. */
   function reVersion(title: string, toggle: RegExp) {
-    fireEvent.click(screen.getByRole("button", { name: `为 ${title} 选择版本` }));
+    fireEvent.click(screen.getByRole("button", { name: `为 ${title} 选取时间节点` }));
     const moments = screen.getByRole("dialog", {
       name: new RegExp("取哪几刻的版本$"),
     });
@@ -538,8 +733,8 @@ describe("上下文清单 · 稀疏覆盖", () => {
   it("drops a hand-added entry on reset too", () => {
     openWrite();
     goToChapter("入司");
-    fireEvent.click(screen.getByRole("button", { name: "＋ 加入设定" }));
-    const picker = screen.getByRole("dialog", { name: "加入设定与关系" });
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加设定" }));
+    const picker = screen.getByRole("dialog", { name: "添加设定与关系" });
     fireEvent.click(within(picker).getByRole("button", { name: "选择 程录事" }));
     fireEvent.click(
       within(
@@ -619,5 +814,41 @@ describe("上下文清单 · 版本标签", () => {
     expect(
       screen.getByDisplayValue(/已认出青绫纸来自北衙内库，仍未拆信/),
     ).toBeInTheDocument();
+  });
+});
+
+/**
+ * 创作页剩下的两处箭头：时间徽章（有开合，弹层锚在它上面）和弹层里那行
+ * 「改用别的时间点…」（下拉指示，常态朝下）。两处都改成画出来的 chevron——
+ * ⌄(U+2304) / ⌵(U+2335) 在技术符号区，各字体的字面大小与基线都不统一。
+ */
+describe("创作页箭头收口", () => {
+  it("时间徽章的箭头随开合翻面", () => {
+    openWrite();
+
+    const badge = screen.getByRole("button", { name: /^当前故事时间：/ });
+    const chevronClass = () => {
+      const drawn = badge.querySelector("svg");
+      if (!drawn) throw new Error("时间徽章上没有画出 chevron");
+      return drawn.getAttribute("class") ?? "";
+    };
+
+    expect(chevronClass()).not.toContain("rotate-180");
+    fireEvent.click(badge);
+    expect(chevronClass()).toContain("rotate-180");
+  });
+
+  it("两处都画出来，没有一处还是打出来的", () => {
+    openWrite();
+    const badge = openBadge();
+    const row = within(
+      screen.getByRole("dialog", { name: "选择当前故事时间" }),
+    ).getByRole("button", { name: /改用别的时间点/ });
+
+    expect(badge.textContent).not.toMatch(/[⌄⌵⌃▸▾]/);
+    expect(row.textContent).not.toMatch(/[⌄⌵⌃▸▾]/);
+    // 「不含那个字符」把箭头整个删掉也满足，所以还要它们真在那儿。
+    expect(badge.querySelector("svg")).not.toBeNull();
+    expect(row.querySelector("svg")).not.toBeNull();
   });
 });

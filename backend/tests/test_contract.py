@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from backend.app import create_app
 from backend.response_models import Work
-from backend.storage import create_package, load_work, sample_seed
+from backend.storage import connect, create_package, load_work, sample_seed
 
 from .conftest import work_keys_from_types_ts
 
@@ -194,6 +194,16 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("patch", "/materials/{material_id}"): ("RevisionResponse", {"revision"}),
         ("delete", "/materials/{material_id}"): ("DeletionResponse", {"revision", "deleted"}),
         ("put", "/materials/order"): ("RevisionResponse", {"revision"}),
+        ("post", "/concepts"): ("RevisionResponse", {"revision"}),
+        ("patch", "/concepts/{concept_id}"): ("RevisionResponse", {"revision"}),
+        ("delete", "/concepts/{concept_id}"): ("DeletionResponse", {"revision", "deleted"}),
+        ("get", "/concepts/{concept_id}/delete-impact"): ("ConceptDeleteImpact", {"relations"}),
+        ("post", "/relations"): ("RevisionResponse", {"revision"}),
+        ("patch", "/relations/{relation_id}"): ("RevisionResponse", {"revision"}),
+        ("delete", "/relations/{relation_id}"): ("DeletionResponse", {"revision", "deleted"}),
+        ("put", "/cards/{kind}/{card_id}/text"): ("RevisionResponse", {"revision"}),
+        ("delete", "/cards/{kind}/{card_id}/snapshots/{time_point_id}"): ("RevisionResponse", {"revision"}),
+        ("patch", "/cards/{kind}/{card_id}/existence"): ("RevisionResponse", {"revision"}),
     }
     write_routes = {
         (method.lower(), route.path)
@@ -202,7 +212,10 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         for method in (route.methods or set())
         if method in {"POST", "PUT", "PATCH", "DELETE"}
     }
-    assert set(expected) == write_routes | {("get", "/time-nodes/{node_id}/delete-impact")}
+    assert set(expected) == write_routes | {
+        ("get", "/time-nodes/{node_id}/delete-impact"),
+        ("get", "/concepts/{concept_id}/delete-impact"),
+    }
 
     for (method, path), (model_name, keys) in expected.items():
         response_schema = schema["paths"][path][method]["responses"]["200"]["content"][
@@ -218,6 +231,7 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
 
     cleared = schema["components"]["schemas"]["Cleared"]
     assert set(cleared["properties"]) == {"planNodes", "textRefs", "chapters", "cards"}
+    assert "kind:id" in cleared["properties"]["cards"]["description"]
 
 
 def test_write_routes_disable_response_filtering(seeded: Path) -> None:
@@ -280,3 +294,17 @@ def test_seeded_package_ships_no_orphan_references(seeded: Path) -> None:
                 assert end["beatId"] is None or end["beatId"] in beats
             assert ref["timePointId"] is None or ref["timePointId"] in points
     assert sample_seed()["title"] == work["title"]
+    assert all(
+        card["existsFrom"] is None or card["existsFrom"] in points
+        for card in [*work["concepts"], *work["relations"]]
+    )
+    assert all(
+        card["existsUntil"] is None or card["existsUntil"] in points
+        for card in [*work["concepts"], *work["relations"]]
+    )
+    with connect(seeded) as conn:
+        snapshot_points = {
+            row["time_point_id"]
+            for row in conn.execute("SELECT time_point_id FROM card_snapshot")
+        }
+    assert snapshot_points <= points

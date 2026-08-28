@@ -1,0 +1,514 @@
+import { act, renderHook } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  failureSentence,
+  useWriteQueue,
+  WRITE_DELAY,
+  type WriteQueue,
+  type WriteQueueHandlers,
+  type WriteStatus,
+} from "./writeQueue";
+import type { WriteResult } from "./writes";
+
+/**
+ * 那条**全应用唯一**的写入链（规格 `write-path-contract.md`）。
+ *
+ * 这个文件测的是机制本身，不是任何一片的领域行为：排队、epoch、防抖、回滚、
+ * 状态、把失败翻成一句话。链不认识领域类型，所以这里的槽装的是字符串数组。
+ *
+ * 规格第 7 节点名要有两条**能证伪**的测试，它们在最后一节，各自标了出来。
+ */
+
+const ok = (revision = 1): WriteResult => ({ ok: true, revision });
+const fail = (kind = "unreachable", detail = "Failed to fetch"): WriteResult => ({
+  ok: false,
+  failure: { kind, detail },
+});
+
+type Harness = {
+  queue: WriteQueue;
+  status: WriteStatus[];
+  failures: (string | null)[];
+  revisions: number[];
+};
+
+function harness(): Harness {
+  const status: WriteStatus[] = [];
+  const failures: (string | null)[] = [];
+  const revisions: number[] = [];
+  const handlers: WriteQueueHandlers = {
+    onStatus: (next) => status.push(next),
+    onFailure: (message) => failures.push(message),
+    onRevision: (revision) => revisions.push(revision),
+  };
+  const { result } = renderHook(() => useWriteQueue(handlers));
+  return { queue: result.current, status, failures, revisions };
+}
+
+/** 把链上排着的都推完。链是 promise 串起来的，不 await 就什么都没发生。 */
+async function settle() {
+  await act(async () => {
+    for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+  });
+}
+
+/** 一个最普通的槽：本地状态一个数组，回滚就是整个换掉。 */
+function slotOf(queue: WriteQueue, initial: string[] = []) {
+  const local = { current: [...initial] };
+  const restored: string[][] = [];
+  const slot = queue.register<string[]>({
+    read: () => local.current,
+    restore: (confirmed) => {
+      local.current = [...confirmed];
+      restored.push([...confirmed]);
+    },
+    initial: [...initial],
+  });
+  return { slot, local, restored };
+}
+
+describe("写入链 · 提交顺序即发送顺序", () => {
+  it("sends one at a time, in the order they were submitted", async () => {
+    const { queue } = harness();
+    const { slot } = slotOf(queue);
+    const order: string[] = [];
+    let releaseFirst = () => {};
+    const firstAnswered = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    // 第一笔卡在服务端不回。并发的话第二笔这会儿早就发出去了。
+    slot.write({
+      send: async () => {
+        order.push("第一笔发出");
+        await firstAnswered;
+        return ok(1);
+      },
+      confirm: (held) => held,
+      describe: { scope: "设定卡", action: "create" },
+    });
+    slot.write({
+      send: async () => {
+        order.push("第二笔发出");
+        return ok(2);
+      },
+      confirm: (held) => held,
+      describe: { scope: "设定卡", action: "create" },
+    });
+    await settle();
+
+    expect(order).toEqual(["第一笔发出"]);
+
+    releaseFirst();
+    await settle();
+    expect(order).toEqual(["第一笔发出", "第二笔发出"]);
+  });
+});
+
+describe("写入链 · 已确认状态只由 confirm 推进", () => {
+  it("advances the confirmed value with what confirm returns", async () => {
+    const { queue } = harness();
+    const { slot, local, restored } = slotOf(queue, ["甲"]);
+
+    local.current = ["甲", "乙"];
+    slot.write({
+      send: async () => ok(2),
+      confirm: (held) => [...held, "乙"],
+      describe: { scope: "设定卡", action: "create" },
+    });
+    await settle();
+
+    // 已确认值现在是 [甲, 乙]：下一次回滚要回到这里，而不是回到载入时的 [甲]。
+    local.current = ["甲", "乙", "丙"];
+    slot.write({
+      send: async () => fail(),
+      confirm: (held) => [...held, "丙"],
+      describe: { scope: "设定卡", action: "create" },
+    });
+    await settle();
+
+    expect(restored.at(-1)).toEqual(["甲", "乙"]);
+    expect(local.current).toEqual(["甲", "乙"]);
+  });
+
+  it("rolls every slot back together, because one chain is why they share one", async () => {
+    const { queue } = harness();
+    const a = slotOf(queue, ["a0"]);
+    const b = slotOf(queue, ["b0"]);
+
+    a.local.current = ["a0", "a1"];
+    b.local.current = ["b0", "b1"];
+    a.slot.write({
+      send: async () => fail(),
+      confirm: (held) => held,
+      describe: { scope: "设定卡", action: "create" },
+    });
+    await settle();
+
+    expect(a.local.current).toEqual(["a0"]);
+    expect(b.local.current).toEqual(["b0"]);
+  });
+});
+
+describe("写入链 · 合并器", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("coalesces edits of one key and sends them once after the pause", async () => {
+    const { queue } = harness();
+    const { slot } = slotOf(queue);
+    const sent: string[] = [];
+
+    for (const text of ["青", "青绫", "青绫纸"]) {
+      slot.patch<{ text: string }>({
+        key: "k1",
+        merge: () => ({ text }),
+        send: async (merged) => {
+          sent.push(merged.text);
+          return ok();
+        },
+        confirm: (held) => held,
+        describe: { scope: "设定卡", action: "update" },
+      });
+    }
+    expect(sent).toEqual([]);
+
+    await act(async () => {
+      vi.advanceTimersByTime(WRITE_DELAY);
+    });
+    await act(async () => {
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+    });
+
+    // 三次敲键一次请求，发出去的是最后那一版。
+    expect(sent).toEqual(["青绫纸"]);
+  });
+
+  it("keeps different keys apart rather than letting the later one win", async () => {
+    const { queue } = harness();
+    const { slot } = slotOf(queue);
+    const sent: string[] = [];
+    const patch = (key: string, text: string) =>
+      slot.patch<{ text: string }>({
+        key,
+        merge: () => ({ text }),
+        send: async (merged) => {
+          sent.push(`${key}=${merged.text}`);
+          return ok();
+        },
+        confirm: (held) => held,
+        describe: { scope: "设定卡", action: "update" },
+      });
+
+    patch("concept:k1:", "初始那一版");
+    patch("concept:k1:t3", "t3 那一版");
+    await act(async () => {
+      queue.flush();
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+    });
+
+    expect(sent).toEqual(["concept:k1:=初始那一版", "concept:k1:t3=t3 那一版"]);
+  });
+
+  it("flush() sends what is waiting without waiting for the timer", async () => {
+    const { queue } = harness();
+    const { slot } = slotOf(queue);
+    const sent: string[] = [];
+
+    slot.patch<{ text: string }>({
+      key: "k1",
+      merge: () => ({ text: "还没停手" }),
+      send: async (merged) => {
+        sent.push(merged.text);
+        return ok();
+      },
+      confirm: (held) => held,
+      describe: { scope: "设定卡", action: "update" },
+    });
+    await act(async () => {
+      queue.flush();
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+    });
+
+    expect(sent).toEqual(["还没停手"]);
+    // 定时器不该再补发一次。
+    await act(async () => {
+      vi.advanceTimersByTime(WRITE_DELAY * 2);
+    });
+    expect(sent).toEqual(["还没停手"]);
+  });
+});
+
+describe("写入链 · keep 只给打字用", () => {
+  it("throws when write() is handed failureMode keep, instead of quietly doing nothing", () => {
+    // 规格 5.2 第 1 条：write 没有合并器，也就没有可重发的东西。静默接受会让
+    // 调用点以为自己做了一件没做的事。
+    const { queue } = harness();
+    const { slot } = slotOf(queue);
+
+    expect(() =>
+      slot.write({
+        send: async () => ok(),
+        confirm: (held) => held,
+        describe: { scope: "正文", action: "update" },
+        failureMode: "keep",
+      }),
+    ).toThrow(/keep/);
+  });
+
+  it("leaves local state alone on a keep failure and resends on the next flush", async () => {
+    const { queue } = harness();
+    const { slot, local, restored } = slotOf(queue, ["磁盘上那份"]);
+    const sent: string[] = [];
+    let answer = fail();
+
+    local.current = ["作者刚敲的"];
+    const type = () =>
+      slot.patch<{ text: string }>({
+        key: "chapter",
+        merge: () => ({ text: "作者刚敲的" }),
+        send: async (merged) => {
+          sent.push(merged.text);
+          return answer;
+        },
+        confirm: (held, merged) => [...held, merged.text],
+        describe: { scope: "正文", subject: "第三章", action: "update" },
+        failureMode: "keep",
+      });
+
+    type();
+    await act(async () => {
+      queue.flush();
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+    });
+
+    // 字还在，没有被回滚抹掉。
+    expect(local.current).toEqual(["作者刚敲的"]);
+    expect(restored).toEqual([]);
+
+    // 合并器里那一项留着，retry() 把它重发一次。
+    answer = ok(9);
+    await act(async () => {
+      queue.retry();
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+    });
+    expect(sent).toEqual(["作者刚敲的", "作者刚敲的"]);
+  });
+
+  it("does not drag a keep-failed slot into somebody else's rollback", async () => {
+    // 规格 5.2 第 2 条：否则一次无关的计划树写入失败，会顺手把作者刚敲的正文
+    // 一起抹掉。这条是「正文不回滚」能成立的前提。
+    const { queue } = harness();
+    const text = slotOf(queue, ["磁盘上那份"]);
+    const tree = slotOf(queue, ["树"]);
+
+    text.local.current = ["作者刚敲的"];
+    text.slot.patch<{ text: string }>({
+      key: "chapter",
+      merge: () => ({ text: "作者刚敲的" }),
+      send: async () => fail(),
+      confirm: (held) => held,
+      describe: { scope: "正文", action: "update" },
+      failureMode: "keep",
+    });
+    await act(async () => {
+      queue.flush();
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+    });
+    expect(text.local.current).toEqual(["作者刚敲的"]);
+
+    // 另一片写失败，触发回滚。
+    tree.local.current = ["树", "新枝"];
+    tree.slot.write({
+      send: async () => fail(),
+      confirm: (held) => held,
+      describe: { scope: "计划树", action: "create" },
+    });
+    await settle();
+
+    expect(tree.local.current).toEqual(["树"]);
+    // 正文那一片不参与，字还在。
+    expect(text.local.current).toEqual(["作者刚敲的"]);
+  });
+});
+
+describe("写入链 · 顶栏那三档", () => {
+  it("goes saving then saved, and lands on error when a write fails", async () => {
+    const { queue, status } = harness();
+    const { slot } = slotOf(queue);
+
+    slot.write({
+      send: async () => ok(3),
+      confirm: (held) => held,
+      describe: { scope: "设定卡", action: "create" },
+    });
+    await settle();
+    expect(status).toEqual(["saving", "saved"]);
+
+    slot.write({
+      send: async () => fail(),
+      confirm: (held) => held,
+      describe: { scope: "设定卡", action: "create" },
+    });
+    await settle();
+    expect(status.at(-1)).toBe("error");
+  });
+
+  it("does not let a late saved paper over an error", async () => {
+    // error 表达的是「屏幕上的东西和磁盘上的不一样」，它要一直挂着。
+    const { queue, status } = harness();
+    const { slot } = slotOf(queue);
+
+    slot.write({
+      send: async () => fail(),
+      confirm: (held) => held,
+      describe: { scope: "设定卡", action: "create" },
+    });
+    await settle();
+
+    expect(status.at(-1)).toBe("error");
+    expect(status).not.toContain("saved");
+  });
+
+  it("hands the revision out on success and clears the banner", async () => {
+    const { queue, revisions, failures } = harness();
+    const { slot } = slotOf(queue);
+
+    slot.write({
+      send: async () => ok(42),
+      confirm: (held) => held,
+      describe: { scope: "设定卡", action: "create" },
+    });
+    await settle();
+
+    expect(revisions).toEqual([42]);
+    expect(failures.at(-1)).toBeNull();
+  });
+});
+
+describe("写入链 · 失败那句话在一处组装", () => {
+  const card = { scope: "设定卡", subject: "青绫", action: "update" } as const;
+
+  it("answers 哪一样东西 · 什么状态 · 为什么, in that order", () => {
+    expect(
+      failureSentence(card, { kind: "unreachable", detail: "x" }, "rollback"),
+    ).toBe(
+      "设定卡「青绫」的改动没能存进包里，刚才的改动已经还原。原因：连不上本机服务（后端没起来？）",
+    );
+  });
+
+  it("says the words are still there when the write kept them", () => {
+    expect(
+      failureSentence(
+        { scope: "正文", subject: "第三章", action: "update" },
+        { kind: "unreachable", detail: "x" },
+        "keep",
+      ),
+    ).toBe(
+      "正文「第三章」还没存进包里——你写的字还在，没有丢。原因：连不上本机服务（后端没起来？）",
+    );
+  });
+
+  it("names what the action was, so a failed delete does not read like a failed edit", () => {
+    expect(
+      failureSentence(
+        { ...card, action: "delete" },
+        { kind: "not_found", detail: "x" },
+        "rollback",
+      ),
+    ).toContain("没能从包里删掉");
+  });
+
+  it("falls back to the scope alone when the thing has no name of its own", () => {
+    expect(
+      failureSentence(
+        { scope: "设定卡", action: "create" },
+        { kind: "unreachable", detail: "x" },
+        "rollback",
+      ),
+    ).toBe("设定卡没能建进包里，刚才的改动已经还原。原因：连不上本机服务（后端没起来？）");
+  });
+
+  it("translates each failure kind rather than dumping the server's English", () => {
+    const reason = (kind: string, detail = "boom") =>
+      failureSentence(card, { kind, detail }, "rollback").split("原因：")[1];
+
+    expect(reason("not_found")).toContain("包里已经没有这个对象了");
+    expect(reason("invalid_request")).toBe("服务拒绝了这次写入：boom");
+    expect(reason("duplicate_id")).toContain("这是程序的 bug");
+    expect(reason("write_busy")).toContain("包正被别的写入占着");
+    expect(reason("http_500")).toBe("服务返回了 500：boom");
+    expect(reason("cascade_mismatch")).toBe("服务返回了错误：boom");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 规格第 7 节点名的两条能证伪的测试
+// ---------------------------------------------------------------------------
+
+describe("写入链 · 两条证伪测试", () => {
+  /**
+   * **证伪一：把 epoch 检查删掉，这条必须变红。**
+   *
+   * 回滚之后，排在失败那笔后面的写入是对着一份**刚被扔掉的状态**算出来的。
+   * 照发不误的话，服务端会收到一笔基于幻影状态的写入，而且它多半会成功——
+   * 于是磁盘上留下一个作者从没同意过的中间态。
+   */
+  it("drops what was queued behind a failure instead of sending it", async () => {
+    const { queue } = harness();
+    const { slot } = slotOf(queue, ["磁盘上那份"]);
+    const sent: string[] = [];
+
+    slot.write({
+      send: async () => {
+        sent.push("第一笔");
+        return fail();
+      },
+      confirm: (held) => held,
+      describe: { scope: "设定卡", action: "create" },
+    });
+    slot.write({
+      send: async () => {
+        sent.push("第二笔");
+        return ok();
+      },
+      confirm: (held) => [...held, "不该出现"],
+      describe: { scope: "设定卡", action: "create" },
+    });
+    await settle();
+
+    expect(sent).toEqual(["第一笔"]);
+  });
+
+  /**
+   * **证伪二：把「confirm 只在成功后跑」改成无条件跑，这条必须变红。**
+   *
+   * 已确认值是「包里最后确认的样子」，回滚要回到它。失败也推进它，等于让
+   * 「已确认」跑到磁盘前面去——之后每一次回滚都会回到一个磁盘上从来没有过的
+   * 值，而且**回滚本身看起来还是好的**，这才是它难查的地方。
+   */
+  it("leaves the confirmed value where it was when the service said no", async () => {
+    const { queue } = harness();
+    const { slot, local, restored } = slotOf(queue, ["磁盘上那份"]);
+    const failing = (mark: string) => {
+      local.current = ["磁盘上那份", mark];
+      slot.write({
+        send: async () => fail(),
+        confirm: (held) => [...held, mark],
+        describe: { scope: "设定卡", action: "create" },
+      });
+    };
+
+    failing("没存住的那份");
+    await settle();
+
+    // **要失败两次才问得出来。** 第一次回滚发生在 confirm 之前，所以就算
+    // confirm 跑了，第一次的落点也还是对的——只验一次的话，这条测试看不到自己
+    // 要守的那个东西。已确认值被推歪了没有，要由**下一次**回滚的落点来招供。
+    failing("又一次没存住");
+    await settle();
+
+    expect(restored).toEqual([["磁盘上那份"], ["磁盘上那份"]]);
+    expect(local.current).toEqual(["磁盘上那份"]);
+  });
+});

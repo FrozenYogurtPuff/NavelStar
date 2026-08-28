@@ -4,6 +4,7 @@ import {
   cardsAppearingAt,
   cardsChangingAt,
   cardsEndingAt,
+  childrenOf,
   conceptText,
   currentStoryTime,
   planNodeAtCaret,
@@ -12,6 +13,8 @@ import {
   insertNodeAt,
   moveSiblingNode,
   narrativeIndex,
+  nodeLabel,
+  nodeMention,
   nodeNumber,
   planNodesForChapter,
   projectCard,
@@ -28,14 +31,19 @@ import {
   pointRank,
   project,
   refOrdinalAt,
+  nodeById,
   removeNodeSubtree,
   spanCovers,
+  spanLabel,
+  spanMention,
   spanRange,
   subtreeOutsideOwn,
-  subtreeTimeDiffersFromOwn,
+  subtreeTimeOutsideOwn,
   subtreeTimeRange,
+  standingAt,
   timeAt,
   timeTitle,
+  versionAt,
 } from "./model";
 import type {
   Beat,
@@ -475,8 +483,150 @@ describe("derivedTimeRange", () => {
       from: "t1",
       to: "t4",
     });
-    expect(subtreeTimeDiffersFromOwn(tree, "parent")).toBe(true);
-    expect(subtreeTimeDiffersFromOwn(tree, "kid1")).toBe(false);
+  });
+});
+
+describe("subtreeTimeOutsideOwn", () => {
+  it("names each descendant and the time it holds, not just that one exists", () => {
+    const tree = scoped({
+      nodes: [
+        node({ id: "parent", timePointId: "t2" }),
+        node({ id: "kid1", parentId: "parent", title: "南市放火", timePointId: "t1" }),
+        node({ id: "kid2", parentId: "parent", position: 1, title: "当众揭穿", timePointId: "t4" }),
+      ],
+    });
+
+    expect(
+      subtreeTimeOutsideOwn(tree, "parent").map((entry) => [
+        entry.kind === "descendant" ? entry.node.title : "本节点",
+        timeTitle(tree, entry.timePointId),
+      ]),
+    ).toEqual([
+      ["南市放火", "入司夜"],
+      ["当众揭穿", "南市火后"],
+    ]);
+    expect(subtreeTimeOutsideOwn(tree, "kid1")).toEqual([]);
+  });
+
+  it("names the grandchild that holds the time, not the child it sits under", () => {
+    const tree = scoped({
+      nodes: [
+        node({ id: "parent", timePointId: "t2" }),
+        node({ id: "child", parentId: "parent", title: "名册第三十七行", timePointId: "t2" }),
+        node({ id: "grandchild", parentId: "child", title: "墨点是谁点的", timePointId: "t4" }),
+      ],
+    });
+
+    expect(subtreeTimeOutsideOwn(tree, "parent")).toEqual([
+      { kind: "descendant", node: tree.nodes[2], timePointId: "t4" },
+    ]);
+  });
+
+  // 越界的不一定是子节点：一个节点自己的几处对应正文各带一个时间，
+  // 就能和它自己的节点级对应时间对不上，这时没有子节点可指。
+  it("blames the node's own places when there is no breakdown at all", () => {
+    const trick = nodeById(work, "n8")!;
+    expect(childrenOf(work, trick)).toEqual([]);
+    expect(trick.timePointId).toBe("t5");
+
+    expect(
+      subtreeTimeOutsideOwn(work, "n8").map((entry) => [
+        entry.kind === "self" ? entry.place : entry.node.title,
+        timeTitle(work, entry.timePointId),
+      ]),
+    ).toEqual([
+      [1, "入司夜"],
+      [2, "名册被点"],
+      [3, "青绫抵司"],
+      [4, "南市火后"],
+    ]);
+  });
+
+  it("says one node carrying the same time twice only once", () => {
+    const tree = scoped({
+      nodes: [
+        node({ id: "parent", timePointId: "t2" }),
+        node({
+          id: "kid",
+          parentId: "parent",
+          title: "南市放火",
+          timePointId: "t4",
+          textRefs: [ref("r", "c4", "c4", "t4")],
+        }),
+      ],
+    });
+
+    expect(subtreeTimeOutsideOwn(tree, "parent")).toEqual([
+      { kind: "descendant", node: tree.nodes[1], timePointId: "t4" },
+    ]);
+  });
+
+  it("stays quiet while the node names no 对应时间 of its own", () => {
+    const tree = scoped({
+      nodes: [
+        node({ id: "parent" }),
+        node({ id: "kid", parentId: "parent", timePointId: "t4" }),
+      ],
+    });
+
+    expect(subtreeTimeOutsideOwn(tree, "parent")).toEqual([]);
+  });
+
+  // 「本节点的时间有没有被子节点认领」是另一条判定，语义还没定。这一版只换了
+  // 返回形状——从「是否」换成「谁越界、越了什么」——所以什么时候出提示必须一字
+  // 不差地钉在原来那个布尔值上：一个都不许多，一个都不许少。
+  it("fires in exactly the cases the boolean it replaced did", () => {
+    // 换形状之前的实现，原样留在这里当参照物。
+    const differedBefore = (tree: Work, nodeId: string) => {
+      const item = nodeById(tree, nodeId);
+      if (!item?.timePointId) return false;
+      const range = subtreeTimeRange(tree, nodeId);
+      return (
+        range !== null &&
+        (range.from !== item.timePointId || range.to !== item.timePointId)
+      );
+    };
+
+    // 时间池里混进一个文件夹和一个已失效的 id：两者都排不进故事顺序，
+    // 旧实现靠 rankOf 把它们滤掉，新实现必须滤在同一处。
+    const times = [null, "t0", "t2", "t5", "sf3", "已删掉的时刻"];
+    const places = ["c1", "c3", "c6"];
+    let seed = 20260825;
+    const next = (bound: number) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed % bound;
+    };
+
+    for (let round = 0; round < 300; round += 1) {
+      const nodes: PlanNode[] = [];
+      for (let index = 0; index < 1 + next(5); index += 1) {
+        nodes.push(
+          node({
+            id: `r${round}-${index}`,
+            // 父节点只往前指，所以树里不会长出环。
+            parentId: index === 0 ? null : nodes[next(index)].id,
+            position: index,
+            timePointId: times[next(times.length)],
+            textRefs: Array.from({ length: next(3) }, (_unused, place) =>
+              ref(
+                `r${round}-${index}-${place}`,
+                places[next(places.length)],
+                places[next(places.length)],
+                times[next(times.length)],
+              ),
+            ),
+          }),
+        );
+      }
+
+      const tree = scoped({ nodes });
+      nodes.forEach((item) => {
+        expect([
+          item.id,
+          subtreeTimeOutsideOwn(tree, item.id).length > 0,
+        ]).toEqual([item.id, differedBefore(tree, item.id)]);
+      });
+    }
   });
 });
 
@@ -510,15 +660,59 @@ describe("timeAt", () => {
 });
 
 describe("outline helper projections", () => {
-  it("finds descendant spans that extend outside a node's own span", () => {
+  it("names which descendant reaches outside a node's own span, and where", () => {
     const tree = scoped({
       nodes: [
         node({ id: "parent", textRefs: [ref("own", "c2", "c3")] }),
-        node({ id: "inside", parentId: "parent", textRefs: [ref("inside-ref", "c2")] }),
-        node({ id: "outside", parentId: "parent", position: 1, textRefs: [ref("outside-ref", "c6")] }),
+        node({ id: "inside", parentId: "parent", title: "章内", textRefs: [ref("inside-ref", "c2")] }),
+        node({ id: "outside", parentId: "parent", position: 1, title: "南市放火", textRefs: [ref("outside-ref", "c6")] }),
       ],
     });
-    expect(subtreeOutsideOwn(tree, "parent").map((span) => span.from.chapterId)).toEqual(["c6"]);
+
+    expect(
+      subtreeOutsideOwn(tree, "parent").map((entry) => [
+        entry.node.title,
+        entry.spans.map((span) => spanLabel(tree, span)),
+      ]),
+    ).toEqual([["南市放火", ["第六章 对质"]]]);
+  });
+
+  it("names the grandchild that holds the ref, not the child it sits under", () => {
+    const tree = scoped({
+      nodes: [
+        node({ id: "parent", textRefs: [ref("own", "c1")] }),
+        node({ id: "child", parentId: "parent", title: "名册第三十七行", textRefs: [ref("child-ref", "c1")] }),
+        node({ id: "grandchild", parentId: "child", title: "墨点是谁点的", textRefs: [ref("gc-ref", "c2:b3")] }),
+      ],
+    });
+
+    expect(
+      subtreeOutsideOwn(tree, "parent").map((entry) => [
+        entry.node.title,
+        entry.spans.map((span) => spanLabel(tree, span)),
+      ]),
+    ).toEqual([["墨点是谁点的", ["第二章 名册 · 旧档"]]]);
+  });
+
+  it("keeps every outside span of one descendant on that descendant", () => {
+    const tree = scoped({
+      nodes: [
+        node({ id: "parent", textRefs: [ref("own", "c1")] }),
+        node({
+          id: "kid",
+          parentId: "parent",
+          title: "南市放火",
+          textRefs: [ref("in", "c1"), ref("out1", "c4"), ref("out2", "c6")],
+        }),
+      ],
+    });
+
+    expect(
+      subtreeOutsideOwn(tree, "parent").map((entry) => [
+        entry.node.title,
+        entry.spans.map((span) => spanLabel(tree, span)),
+      ]),
+    ).toEqual([["南市放火", ["第四章 南市", "第六章 对质"]]]);
   });
 
   it("returns the ordinal of the precise ref covering a point", () => {
@@ -873,6 +1067,54 @@ describe("currentStoryTime · explicit", () => {
   });
 });
 
+describe("spanMention", () => {
+  // 整个标签进一对括号。只测带节拍的那种不够——同一句话里两种 span 会长相
+  // 不一致，所以「只到章的」单写一条。
+  it("brackets the whole label, beat and all", () => {
+    expect(spanMention(work, { from: at("c2", "b3"), to: at("c2", "b3") })).toBe(
+      "「第二章 名册 · 旧档」",
+    );
+  });
+
+  it("brackets a span that stops at the chapter", () => {
+    expect(spanMention(work, { from: at("c1"), to: at("c1") })).toBe(
+      "「第一章 入司」",
+    );
+  });
+
+  // 一处地方点一次名，所以跨段的区间也是一对括号，不是两对。
+  it("keeps a range inside one pair of brackets, not two", () => {
+    expect(spanMention(work, { from: at("c2"), to: at("c4") })).toBe(
+      "「第二章 名册 – 第四章 南市」",
+    );
+  });
+
+  // 标签自己占一个元素，边界是版面给的；句子里没有版面，才需要「」。这条守的
+  // 是那一半没有跟着动——包括它 · 两边的空格。
+  it("leaves spanLabel bare, spaces and all", () => {
+    expect(spanLabel(work, { from: at("c2", "b3"), to: at("c2", "b3") })).toBe(
+      "第二章 名册 · 旧档",
+    );
+  });
+});
+
+describe("nodeMention", () => {
+  // 两条各守一件事：删掉编号只有前一条红，删掉「」只有后一条红。并成一句
+  // 「整串相等」的话，两种改法红在同一处，就说不清守住的是哪一件。
+  it("opens with the outline number the tree shows", () => {
+    expect(nodeMention(work, "n4")).toMatch(/^2\.1/);
+  });
+
+  it("brackets the author's own title", () => {
+    expect(nodeMention(work, "n4")).toContain("「南市放火」");
+  });
+
+  // 标签自己占一个元素，边界是版面给的；句子里没有版面，才需要「」。
+  it("stays out of nodeLabel, which is a label and not a sentence", () => {
+    expect(nodeLabel(work, "n4")).toBe("2.1 南市放火");
+  });
+});
+
 describe("currentStoryTime · inherited", () => {
   it("uses the owning node when the place itself is unmarked", () => {
     const scene = book(
@@ -881,7 +1123,8 @@ describe("currentStoryTime · inherited", () => {
     );
     const result = currentStoryTime(scene, at("cx"));
     expect(result).toMatchObject({ id: "t2", tier: "inherited" });
-    expect(result.source).toContain("继承自计划节点");
+    // 这句是给作者读的，所以点名走 nodeMention：编号在外，名字加「」。
+    expect(result.source).toBe("继承自计划节点 1「节点 nx」");
   });
 
   it("walks up to the nearest marked ancestor", () => {
@@ -1211,6 +1454,20 @@ describe("cards at a moment", () => {
     expect(shape(cardsEndingAt(scene, "t4")[0])).toEqual(expected);
   });
 
+  it("does not call a card changing at a moment it cannot be read at", () => {
+    // t1 上有一份版本，但卡从 t3 才登场：那一版此刻读不到，就不算「此刻在变」。
+    const scene = cards({
+      concepts: [concept("k", { existsFrom: "t3", snapshots: { t1: "早写的" } })],
+    });
+    expect(cardsChangingAt(scene, "t1")).toEqual([]);
+
+    // 放宽登场时间，同一份数据立刻又算在变了。
+    const widened = cards({
+      concepts: [concept("k", { existsFrom: "t1", snapshots: { t1: "早写的" } })],
+    });
+    expect(cardsChangingAt(widened, "t1").map((card) => card.id)).toEqual(["k"]);
+  });
+
   it("still reports what a change replaces", () => {
     // 既有行为不能因为拆出共用遍历而变样。
     const changing = cardsChangingAt(work, "t3");
@@ -1218,6 +1475,91 @@ describe("cards at a moment", () => {
       kind: "concept",
       before: work.concepts.find((card) => card.id === "k1")!.description,
       after: work.concepts.find((card) => card.id === "k1")!.snapshots.t3,
+    });
+  });
+});
+
+// --- versions outside the existence range -----------------------------------
+
+describe("narrowing the existence range", () => {
+  // 作者把卡从 t0-t3 收成 t1-t2：落在两端外的版本读不到，但一个字都没删。
+  const wide = tensed({
+    description: "初始描述",
+    snapshots: { t0: "最早", t1: "登场那一刻", t2: "退场那一刻", t3: "最晚" },
+    existsFrom: "t0",
+    existsUntil: "t3",
+  });
+  const narrow = { ...wide, existsFrom: "t1", existsUntil: "t2" };
+
+  it("silences the versions that fall outside, and gives them back on widening", () => {
+    // 收窄前：两端的版本都读得到。
+    expect(project(work, wide, "t0")).toMatchObject({ text: "最早", asOf: "t0" });
+    expect(project(work, wide, "t3")).toMatchObject({ text: "最晚", asOf: "t3" });
+
+    // 收窄后：t0 那一版不再是任何时刻的答案，t3 那一版也是。
+    expect(versionAt(work, narrow, "t0")).toEqual({
+      text: "初始描述",
+      asOf: null,
+    });
+    expect(versionAt(work, narrow, "t1")).toEqual({
+      text: "登场那一刻",
+      asOf: "t1",
+    });
+    expect(versionAt(work, narrow, "t3")).toEqual({
+      text: "退场那一刻",
+      asOf: "t2",
+    });
+
+    // 但没被删：数据原样在卡上，这正是「放宽就回来」能成立的原因。
+    expect(narrow.snapshots).toEqual(wide.snapshots);
+
+    // 放宽回去：不用做任何恢复动作，它们自己回来。
+    const widened = { ...narrow, existsFrom: "t0", existsUntil: "t3" };
+    expect(project(work, widened, "t0")).toMatchObject({
+      text: "最早",
+      asOf: "t0",
+    });
+    expect(project(work, widened, "t3")).toMatchObject({
+      text: "最晚",
+      asOf: "t3",
+    });
+  });
+
+  it("keeps the version written at 登场那一刻 and at 退场那一刻", () => {
+    // 闭区间：端点本身在内，端点上写的那一版仍然有效。
+    expect(project(work, narrow, "t1")).toMatchObject({ asOf: "t1" });
+    expect(project(work, narrow, "t2")).toMatchObject({ asOf: "t2" });
+  });
+
+  it("falls back to 初始描述 when every version has been silenced", () => {
+    // 区间收成 [t1, t2]，而唯一一份版本在 t0：t1 读到的是初始描述，不是 bug。
+    const card = tensed({
+      description: "初始描述",
+      snapshots: { t0: "只此一版" },
+      existsFrom: "t1",
+      existsUntil: "t2",
+    });
+    expect(project(work, card, "t1")).toEqual({
+      state: "active",
+      text: "初始描述",
+      asOf: null,
+    });
+  });
+
+  it("leaves 初始描述 itself alone — it is bound to no moment", () => {
+    // 初始不绑定时间点，谈不上落在区间外，收得再窄也还在。
+    const card = tensed({
+      description: "初始描述",
+      existsFrom: "t5",
+      existsUntil: "t5",
+    });
+    expect(project(work, card, "t5")).toMatchObject({ text: "初始描述" });
+  });
+
+  it("asks the same range question `project` asks", () => {
+    // ⑫ 的判据就是 project 的状态，不是另一套区间比较。
+    ["t0", "t1", "t2", "t3", "t4", "t5"].forEach((id) => {
+      expect(standingAt(work, narrow, id)).toBe(project(work, narrow, id).state);
     });
   });
 });

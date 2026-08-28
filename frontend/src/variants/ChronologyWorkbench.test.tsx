@@ -2,7 +2,6 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { SessionProvider } from "../session";
 import { work } from "../fixture";
-import { CARET_CLOSED, CARET_OPEN } from "../ui";
 import { VariantA } from "./VariantA";
 
 function openChart() {
@@ -24,10 +23,9 @@ const columns = () =>
 
 const rowLabels = () =>
   [...chart().querySelectorAll('[data-testid="row-label"]')].map(
-    (slot) =>
-      slot.textContent
-        ?.replace(new RegExp(`^[${CARET_OPEN}${CARET_CLOSED}]`), "")
-        .trim() ?? "",
+    // 折叠标记以前是行文本里的一个字符，得先剥掉；现在它是画出来的，行文本
+    // 里本来就只剩标题。
+    (slot) => slot.textContent?.trim() ?? "",
   );
 
 const toChapters = () =>

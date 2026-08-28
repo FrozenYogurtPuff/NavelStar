@@ -455,3 +455,47 @@ describe("buildContextList · 纯函数", () => {
     expect(work).toEqual(before);
   });
 });
+
+describe("清单与存在区间", () => {
+  const shenyan = work.concepts.find((concept) => concept.id === "k1")!;
+  /** 沈砚只在 t3 有自己的一版；把区间收成 t4-t5，那一版就落在外面了。 */
+  const narrowed: Work = {
+    ...work,
+    concepts: work.concepts.map((concept) =>
+      concept.id === "k1"
+        ? { ...concept, existsFrom: "t4", existsUntil: "t5" }
+        : concept,
+    ),
+  };
+
+  it("takes the version the card itself would read, and no other", () => {
+    // 收窄前：t5 沿用 t3 那一版。
+    expect(buildCardEntry(work, "k1", ["t5"], "t5")!.detail).toMatchObject({
+      versions: [{ at: "t5", asOf: "t3", text: shenyan.snapshots.t3 }],
+    });
+
+    // 收窄后：t3 那一版读不到，退回初始描述——清单不会自己另算一份。
+    expect(buildCardEntry(narrowed, "k1", ["t5"], "t5")!.detail).toMatchObject({
+      versions: [{ at: "t5", asOf: null, text: shenyan.description }],
+    });
+  });
+
+  it("names 初始 in the badge rather than a moment the card cannot read", () => {
+    expect(buildCardEntry(work, "k1", ["t5"], "t5")!.badge).toBe("◷ 青绫抵司");
+    expect(buildCardEntry(narrowed, "k1", ["t5"], "t5")!.badge).toBe("◷ 初始");
+  });
+
+  it("gives the version back when the range is widened again", () => {
+    const widened: Work = {
+      ...work,
+      concepts: work.concepts.map((concept) =>
+        concept.id === "k1"
+          ? { ...concept, existsFrom: "t3", existsUntil: "t5" }
+          : concept,
+      ),
+    };
+    expect(buildCardEntry(widened, "k1", ["t5"], "t5")!.detail).toMatchObject({
+      versions: [{ at: "t5", asOf: "t3", text: shenyan.snapshots.t3 }],
+    });
+  });
+});

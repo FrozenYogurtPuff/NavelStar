@@ -4,12 +4,23 @@ import { SessionProvider } from "../session";
 import { work } from "../fixture";
 import { VariantA } from "./VariantA";
 
+/**
+ * 世界观页，光标停在第三章。
+ *
+ * 这一组测试讲的是版本轴与「此刻」的关系，而「此刻」是光标推出来的：第三章
+ * 钉在「青绫抵司」，版本轴因此把它所在的两层文件夹都展开。以前作品打开时正
+ * 好停在第三章，这个前提是白送的；现在初始选中从作品推导、落在第一章，所以
+ * 把它写明——测试守的是版本轴，不是默认停在哪一章。
+ */
 function openWorld() {
   render(
-    <SessionProvider work={work} initialSurface="world">
+    <SessionProvider work={work}>
       <VariantA />
     </SessionProvider>,
   );
+  // 「·」开头的那一个才是结构树里的章行。
+  fireEvent.click(screen.getByRole("button", { name: /^·\s*青绫纸/ }));
+  fireEvent.click(screen.getByRole("button", { name: "世界观" }));
 }
 
 function openWrite() {
@@ -586,8 +597,9 @@ describe("此刻: one clock, and each page's own viewing time", () => {
 
   it("starts the world page wherever the caret is, not at a fixed moment", () => {
     openWrite();
-    // 光标挪到第二章,它钉在「名册被点」。
-    fireEvent.click(screen.getByText("名册"));
+    // 光标挪到第二章,它钉在「名册被点」。「·」开头的那一个才是结构树里的
+    // 章行——页边面板此刻也提到「名册被点」。
+    fireEvent.click(screen.getByRole("button", { name: /^·\s*名册/ }));
     goTo("世界观");
 
     expect(nowStrip()).toHaveTextContent(/此刻\s*名册被点/);
@@ -665,5 +677,47 @@ describe("world page: sorting the list", () => {
     fireEvent.click(screen.getByRole("button", { name: "关系" }));
     expect(screen.queryByRole("button", { name: "按分类" })).toBeNull();
     expect(screen.getByRole("button", { name: "按登场时间" })).toBeInTheDocument();
+  });
+});
+
+/**
+ * 三角是树的惯例（收起 ▸ 朝右、展开 ▾ 朝下），chevron 是横栏的惯例（收起朝下、
+ * 展开朝上）。版本对照是一条横栏，和「计划检查」同形状，所以换族之后展开态的
+ * 方向翻了过来——那是这次收口要的结果，不是回归。
+ */
+describe("版本对照横栏的箭头", () => {
+  const diffBar = () =>
+    screen.getByRole("button", { name: /对照上一版|这是它第一次被写下/ });
+
+  const chevronClass = () => {
+    const drawn = diffBar().querySelector("svg");
+    if (!drawn) throw new Error("版本对照横栏上没有画出 chevron");
+    return drawn.getAttribute("class") ?? "";
+  };
+
+  it("一打开就是展开的，这一轮只换符号没碰这个行为", () => {
+    openWorld();
+
+    // 对照的正文就在条下面摊着——默认展开是作者上一轮定的行为。
+    expect(diffBar().parentElement).toHaveTextContent("开始考虑是否越界。");
+    expect(chevronClass()).toContain("rotate-180");
+  });
+
+  it("收起时正文收走，箭头转回朝下", () => {
+    openWorld();
+
+    fireEvent.click(diffBar());
+
+    expect(diffBar().parentElement).not.toHaveTextContent("开始考虑是否越界。");
+    expect(chevronClass()).not.toContain("rotate-180");
+  });
+
+  it("箭头是画出来的，不是打出来的", () => {
+    openWorld();
+
+    const bar = diffBar();
+    expect(bar.textContent).not.toMatch(/[▸▾⌄⌵⌃]/);
+    // 「不含那个字符」光靠把箭头删掉也能满足，所以还要它真在那儿。
+    expect(bar.querySelector("svg")).not.toBeNull();
   });
 });

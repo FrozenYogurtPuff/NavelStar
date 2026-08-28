@@ -43,6 +43,24 @@ type TreePickerProps = {
     /** Shown in the empty draft field, e.g. 「新时间点」. */
     draftPlaceholder: string;
   };
+  /**
+   * Rows that are in the tree but cannot be taken *right now*, and the one
+   * phrase that says why for all of them — 「已添加」.
+   *
+   * Dimmed and inert where they stand rather than filtered out: a row that
+   * vanishes sends the author hunting for something they can see belongs
+   * there, and the reason is the answer they came for. It is one shape rather
+   * than a flag per caller because 「这一项存在，但此刻不能选」 is one idea; four
+   * call sites each drawing their own would be four things to learn.
+   *
+   * When the reason belongs to the row rather than to the whole set, the row
+   * carries it instead — see `PickerRow.unavailable`. Same dimming, same
+   * sentence in the accessible name; only where the words come from differs.
+   */
+  unavailable?: {
+    ids: ReadonlySet<string>;
+    reason: string;
+  };
 } & (
   | {
       selectedId: string | null;
@@ -59,7 +77,8 @@ type TreePickerProps = {
 );
 
 export function TreePicker(props: TreePickerProps) {
-  const { title, rows, onClose, placeholder, leading, footer, insert } = props;
+  const { title, rows, onClose, placeholder, leading, footer, insert, unavailable } =
+    props;
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   /** Which gap the draft row is sitting in, by index into `visible`. */
@@ -71,6 +90,16 @@ export function TreePicker(props: TreePickerProps) {
   const multi = props.selectedIds !== undefined;
   const isSelected = (id: string) =>
     props.selectedIds ? props.selectedIds.has(id) : props.selectedId === id;
+  /**
+   * Why a row cannot be taken, or null when it can. The row's own reason wins:
+   * `unavailable` gives one phrase to a set of rows, which cannot say that
+   * this moment is blocked because the card has not appeared and the next
+   * because it has already ended. Both forms come from the caller and land in
+   * the same dimming below — the picker never decides that something is
+   * unavailable, and never supplies the words for it.
+   */
+  const blockedReason = (row: PickerRow) =>
+    row.unavailable ?? (unavailable?.ids.has(row.id) ? unavailable.reason : null);
   const choose = (id: string) =>
     props.onToggle ? props.onToggle(id) : props.onPick(id);
 
@@ -369,6 +398,8 @@ export function TreePicker(props: TreePickerProps) {
                 </Fragment>
               );
             }
+            const reason = blockedReason(row);
+            const blocked = reason !== null;
             return (
               <Fragment key={row.id}>
                 {gap(index)}
@@ -393,23 +424,31 @@ export function TreePicker(props: TreePickerProps) {
                     aria-checked={multi ? selected : undefined}
                     // 更新 rides in the name rather than beside it: the bullet is
                     // the only thing that distinguishes two identical rows, and a
-                    // decorative dot cannot be read out or asserted on.
-                    aria-label={`选择 ${row.label}${row.updated ? " · 更新" : ""}`}
+                    // decorative dot cannot be read out or asserted on. The
+                    // reason rides there too, for the same reason: `aria-label`
+                    // shadows the text inside the button, so a reason left only
+                    // on screen would never be heard.
+                    aria-label={`选择 ${row.label}${row.updated ? " · 更新" : ""}${
+                      reason ? ` · ${reason}` : ""
+                    }`}
                     // Inert while a gap is being aimed at: a click that lands an
                     // inch high would otherwise pick a moment and, in the single
                     // shape, close the dialog on the way out.
-                    disabled={inserting}
+                    disabled={inserting || blocked}
+                    aria-disabled={blocked || undefined}
                     onClick={() => choose(row.id)}
                     className={`flex min-w-0 flex-1 items-center gap-2 rounded-lg py-1.5 pl-1.5 pr-3 text-left transition ${
                       selected
                         ? "bg-[#fff4dc] ring-1 ring-[#e0c58a]"
-                        : "hover:bg-[#f5f1eb]"
+                        : blocked
+                          ? ""
+                          : "hover:bg-[#f5f1eb]"
                     } ${
                       // Faded rather than merely inert: without it the only sign
                       // the mode is on is the ＋ turning gold, and the gaps
                       // themselves stay invisible until one is hovered.
                       inserting ? "opacity-55" : ""
-                    }`}
+                    } ${blocked ? "cursor-not-allowed opacity-45" : ""}`}
                   >
                     {row.updated !== undefined && (
                       <span
@@ -432,6 +471,14 @@ export function TreePicker(props: TreePickerProps) {
                     {multi && selected && (
                       <span className="shrink-0 text-[12px] text-[#8b5716]">
                         ✓ 已选
+                      </span>
+                    )}
+                    {blocked && (
+                      <span
+                        aria-hidden="true"
+                        className="shrink-0 text-[12px] text-[#a99e92]"
+                      >
+                        {reason}
                       </span>
                     )}
                     <span className="shrink-0 text-[12px] text-[#b0a498]">

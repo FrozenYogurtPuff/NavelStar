@@ -15,9 +15,23 @@ from pydantic import Field
 # or cascade actions do so at import, so every one of them must be imported
 # here — a module nobody imports would have its cleanup silently skipped during
 # a cascade. `08-15` adds its card module to this list.
+from . import cards as _cards  # noqa: F401  (imported for registrations)
 from . import manuscript as _manuscript
 from . import timeline as _timeline  # noqa: F401  (imported for its registrations)
 from .app_requests import StrictRequest
+from .cards import (
+    CardConstraintError,
+    CardKind,
+    concept_delete_impact,
+    create_concept,
+    create_relation,
+    delete_card,
+    delete_card_snapshot,
+    set_card_existence,
+    update_concept,
+    update_relation,
+    write_card_text,
+)
 from .manuscript import DuplicateIdError
 from .materials import (
     MaterialConstraintError,
@@ -57,6 +71,7 @@ from .plan_request_models import (
 )
 from .response_models import (
     CascadeDeletionResponse,
+    ConceptDeleteImpact,
     DeleteImpact,
     DeletionResponse,
     RevisionResponse,
@@ -143,6 +158,44 @@ class WorkPatch(StrictRequest):
     title: str
 
 
+class ConceptCreate(StrictRequest):
+    id: str
+    title: str
+    type: str
+    description: str = ""
+
+
+class ConceptPatch(StrictRequest):
+    title: str | None = None
+    type: str | None = None
+
+
+class RelationCreate(StrictRequest):
+    id: str
+    aId: str
+    bId: str
+    type: str
+    directed: bool = False
+    description: str = ""
+
+
+class RelationPatch(StrictRequest):
+    aId: str | None = None
+    bId: str | None = None
+    type: str | None = None
+    directed: bool | None = None
+
+
+class CardTextBody(StrictRequest):
+    timePointId: str | None = None
+    text: str
+
+
+class CardExistencePatch(StrictRequest):
+    existsFrom: str | None = None
+    existsUntil: str | None = None
+
+
 def create_app(default_package: str | Path | None = None) -> FastAPI:
     app = FastAPI(title="NavelStar Backend", version="0.1.0")
     app.state.default_package = Path(default_package).expanduser() if default_package else None
@@ -215,6 +268,52 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         package: Annotated[str | None, Query(description="Path to a .navelstar package")] = None,
     ) -> dict[str, Any]:
         return load_work(selected_package(package))
+
+    @app.exception_handler(CardConstraintError)
+    async def card_constraint_handler(_: Any, exc: CardConstraintError) -> JSONResponse:
+        return JSONResponse(
+            status_code=422, content={"error": "constraint_violated", "detail": str(exc)}
+        )
+
+    @app.post("/concepts", response_model=None, responses={200: {"model": RevisionResponse}})
+    def post_concept(body: ConceptCreate, package: str | None = None) -> dict[str, int]:
+        return create_concept(str(selected_package(package)), body.model_dump())
+
+    @app.patch("/concepts/{concept_id}", response_model=None, responses={200: {"model": RevisionResponse}})
+    def patch_concept(concept_id: str, body: ConceptPatch, package: str | None = None) -> dict[str, int]:
+        return update_concept(str(selected_package(package)), concept_id, body.model_dump(exclude_unset=True))
+
+    @app.delete("/concepts/{concept_id}", response_model=None, responses={200: {"model": DeletionResponse}})
+    def remove_concept(concept_id: str, package: str | None = None) -> dict[str, Any]:
+        return delete_card(str(selected_package(package)), "concept", concept_id)
+
+    @app.get("/concepts/{concept_id}/delete-impact", response_model=None, responses={200: {"model": ConceptDeleteImpact}})
+    def get_concept_delete_impact(concept_id: str, package: str | None = None) -> dict[str, int]:
+        return concept_delete_impact(str(selected_package(package)), concept_id)
+
+    @app.post("/relations", response_model=None, responses={200: {"model": RevisionResponse}})
+    def post_relation(body: RelationCreate, package: str | None = None) -> dict[str, int]:
+        return create_relation(str(selected_package(package)), body.model_dump())
+
+    @app.patch("/relations/{relation_id}", response_model=None, responses={200: {"model": RevisionResponse}})
+    def patch_relation(relation_id: str, body: RelationPatch, package: str | None = None) -> dict[str, int]:
+        return update_relation(str(selected_package(package)), relation_id, body.model_dump(exclude_unset=True))
+
+    @app.delete("/relations/{relation_id}", response_model=None, responses={200: {"model": DeletionResponse}})
+    def remove_relation(relation_id: str, package: str | None = None) -> dict[str, Any]:
+        return delete_card(str(selected_package(package)), "relation", relation_id)
+
+    @app.put("/cards/{kind}/{card_id}/text", response_model=None, responses={200: {"model": RevisionResponse}})
+    def put_card_text(kind: CardKind, card_id: str, body: CardTextBody, package: str | None = None) -> dict[str, int]:
+        return write_card_text(str(selected_package(package)), kind, card_id, time_point_id=body.timePointId, text=body.text)
+
+    @app.delete("/cards/{kind}/{card_id}/snapshots/{time_point_id}", response_model=None, responses={200: {"model": RevisionResponse}})
+    def remove_card_snapshot(kind: CardKind, card_id: str, time_point_id: str, package: str | None = None) -> dict[str, int]:
+        return delete_card_snapshot(str(selected_package(package)), kind, card_id, time_point_id)
+
+    @app.patch("/cards/{kind}/{card_id}/existence", response_model=None, responses={200: {"model": RevisionResponse}})
+    def patch_card_existence(kind: CardKind, card_id: str, body: CardExistencePatch, package: str | None = None) -> dict[str, int]:
+        return set_card_existence(str(selected_package(package)), kind, card_id, body.model_dump(exclude_unset=True))
 
     @app.patch("/work", response_model=None, responses={200: {"model": RevisionResponse}})
     def patch_work(body: WorkPatch, package: str | None = None) -> dict[str, int]:

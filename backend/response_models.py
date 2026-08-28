@@ -167,7 +167,10 @@ class Cleared(ResponseModel):
     plan_nodes: list[str]
     text_refs: list[str]
     chapters: list[str]
-    cards: list[str]
+    # Cards use `kind:id` because one field reports both card tables.
+    cards: list[str] = Field(
+        description="Card identifiers encoded as kind:id because this field combines concepts and relations."
+    )
 
 
 class CascadeDeletionResponse(DeletionResponse):
@@ -180,6 +183,10 @@ class DeleteImpact(ResponseModel):
     text_refs: int
     chapters: int
     cards: int
+
+
+class ConceptDeleteImpact(ResponseModel):
+    relations: int
 
 
 class Work(ResponseModel):

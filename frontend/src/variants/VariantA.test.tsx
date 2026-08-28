@@ -5,12 +5,44 @@ import { SessionProvider } from "../session";
 import type { PlanNode } from "../types";
 import { VariantA } from "./VariantA";
 
+/**
+ * 计划页，光标停在第三章。
+ *
+ * 「⟳ 此刻」问的是「我正写的这一段对应哪个计划节点」，答案跟着光标走，所以
+ * 这一整个文件的前提是光标在第三章。以前作品打开时正好停在那里，是白送的；
+ * 现在初始选中从作品推导、落在第一章，所以把它写明。
+ */
+function goToChapterThree() {
+  // 「·」开头的那一个才是结构树里的章行。
+  fireEvent.click(screen.getByRole("button", { name: /^·\s*青绫纸/ }));
+  fireEvent.click(screen.getByRole("button", { name: "故事计划" }));
+}
+
+/**
+ * 选中一个节点。卡片本身和卡片里的标题都能选中它，取前一个。
+ * 节点详情讲的是「选中的那个节点」，而选中的是哪一个不再由写死的 id 决定。
+ */
+function selectNode(title: string) {
+  fireEvent.click(
+    screen.getAllByRole("button", { name: new RegExp(`^\\d+${title}`) })[0],
+  );
+}
+
+/** 「计划检查」默认折叠，所以要读里面写了什么，先得把它摊开。 */
+function expandPlanChecks() {
+  fireEvent.click(screen.getByRole("button", { name: /^计划检查 · \d+$/ }));
+}
+
+const planCheckTexts = () =>
+  screen.queryAllByTestId("plan-check").map((item) => item.textContent);
+
 function openPlan() {
   render(
-    <SessionProvider work={work} initialSurface="plan">
+    <SessionProvider work={work}>
       <VariantA />
     </SessionProvider>,
   );
+  goToChapterThree();
 }
 
 /** Drives the chapter picker: open it from a field, then click a row. */
@@ -138,6 +170,8 @@ describe("outline drilldown editing", () => {
   it("shows a card delete button and keeps the subtree confirmation", () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     openPlan();
+    // 节点详情讲的是选中的那个节点；它不再由写死的 id 决定，所以说明白选哪个。
+    selectNode("青绫私信");
 
     fireEvent.click(
       screen.getByRole("button", { name: "删除节点：青绫私信" }),
@@ -202,18 +236,164 @@ describe("outline drilldown editing", () => {
     expect(jump.closest("div")).toHaveTextContent("1.");
   });
 
-  it("warns when a node's own time disagrees with its breakdown", () => {
+  // 提示只说「有越界」的话，作者还得自己回去找是哪一段；所以这三条都断言到
+  // 具体的节点名与章名 / 时间节点名——名字拼错了测试就该红。
+  it("names the child that reaches outside, and the text it reaches into", () => {
     openPlan();
+    // 节点详情讲的是选中的那个节点；它不再由写死的 id 决定，所以说明白选哪个。
+    selectNode("青绫私信");
+    expandPlanChecks();
 
     expect(
       screen.getByText(
-        "本节点的对应时间与拆解中的时间范围不一致；这是提示，不阻止保存。",
+        "子节点 2.1「南市放火」范围包含正文「第四章 南市」，超出当前节点范围",
       ),
     ).toBeInTheDocument();
   });
 
+  it("names the child sitting at a time the node's own does not cover", () => {
+    openPlan();
+    // 节点详情讲的是选中的那个节点；它不再由写死的 id 决定，所以说明白选哪个。
+    selectNode("青绫私信");
+    expandPlanChecks();
+
+    expect(
+      screen.getByText(
+        "本节点对应时间是「青绫抵司」，但子节点 2.1「南市放火」落在「南市火后」",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("blames the node's own place when it has no child to blame", () => {
+    // 核心诡计没有子节点：五处对应正文各带一个时间，跟节点级的结案前夜对不上的
+    // 是它自己。这时说「子节点 xxx」就是在指一个不存在的东西。
+    openPlan();
+    fireEvent.click(
+      screen.getAllByRole("button", { name: /2\s*核心诡计/ })[0],
+    );
+    expandPlanChecks();
+
+    expect(
+      screen.getByText(
+        "本节点对应时间是「结案前夜」，但第 1 处对应正文落在「入司夜」",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "本节点对应时间是「结案前夜」，但第 4 处对应正文落在「南市火后」",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/子节点/)).toBeNull();
+  });
+
+  // 这两条各守一件事，所以分开写：把编号删掉只有前一条会红，把「」删掉只有
+  // 后一条会红。合成一句「整句相等」的话，两种改法红在同一处，就分不出到底
+  // 守住的是哪一件。
+  it("carries the number the tree shows", () => {
+    openPlan();
+    selectNode("青绫私信");
+    expandPlanChecks();
+
+    expect(planCheckTexts()[0]).toMatch(/^子节点 2\.1/);
+  });
+
+  it("brackets the title so it does not run into the verb after it", () => {
+    openPlan();
+    selectNode("青绫私信");
+    expandPlanChecks();
+
+    expect(planCheckTexts()[0]).toContain("「南市放火」范围包含");
+  });
+
+  it("keeps the checks folded away until the author asks for them", () => {
+    openPlan();
+    selectNode("青绫私信");
+
+    // 数字要断到具体的 3：断「有个数字」的话，数错了也照样绿。
+    const bar = screen.getByRole("button", { name: "计划检查 · 2" });
+    expect(bar).toHaveAttribute("aria-expanded", "false");
+    expect(planCheckTexts()).toEqual([]);
+
+    fireEvent.click(bar);
+    expect(bar).toHaveAttribute("aria-expanded", "true");
+    expect(planCheckTexts()).toHaveLength(2);
+  });
+
+  // 一个写着「计划检查 · 0」的空壳，是让作者每次都确认一遍没事。
+  it("renders no bar at all on a node with nothing to say", () => {
+    openPlan();
+    selectNode("当众揭穿");
+
+    expect(screen.queryByRole("button", { name: /计划检查/ })).toBeNull();
+  });
+
+  // 上一条那个节点是空的——没有对应正文也没有子节点，两条检查都还没开口就
+  // 返回了。这一条要的是另一种 0：名册第三十七行有对应正文、有对应时间、有
+  // 子节点，两条检查都真跑了一遍，跑完没话说。作者最常看见的正是这一种，
+  // 而它在此之前凑不出来（撤掉的那条判定会在这里响一声）。
+  it("renders no bar on a node whose breakdown checks out", () => {
+    openPlan();
+    fireEvent.click(screen.getByRole("button", { name: "下钻到沈砚入巡夜司" }));
+    fireEvent.click(
+      screen.getAllByRole("button", { name: /^[\d.]+名册第三十七行/ })[0],
+    );
+
+    expect(screen.getByLabelText("节点标题")).toHaveValue("名册第三十七行");
+    expect(screen.queryByRole("button", { name: /计划检查/ })).toBeNull();
+  });
+
+  // 箭头是画出来的，不是打出来的：⌄(U+2304)、⌵(U+2335) 在技术符号区，各字体的
+  // 字面大小和基线都不统一，换成另一个字符只是换一种歪法。这两条各守一件事——
+  // 去掉旋转只有前一条红，改回字符只有后一条红。
+  it("turns the chevron over when the checks open, instead of swapping the mark", () => {
+    openPlan();
+    selectNode("青绫私信");
+
+    const bar = screen.getByRole("button", { name: "计划检查 · 2" });
+    const chevronClass = () => {
+      const drawn = bar.querySelector("svg");
+      if (!drawn) throw new Error("折叠条上没有画出 chevron");
+      return drawn.getAttribute("class") ?? "";
+    };
+
+    expect(chevronClass()).not.toContain("rotate-180");
+    fireEvent.click(bar);
+    expect(chevronClass()).toContain("rotate-180");
+  });
+
+  it("draws every chevron in the panel rather than spelling it as a character", () => {
+    openPlan();
+    selectNode("青绫私信");
+    expandPlanChecks();
+    // 第三处 chevron 在「新增一处对应正文」里，先把它开出来。
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
+
+    const panel = screen.getByLabelText("节点标题").closest("aside")!;
+    expect(panel.textContent).not.toMatch(/[⌄⌵⌃]/);
+    // 光是「没有那个字符」还不够——整个删掉也满足它。三处都得真画出来。
+    ["计划检查 · 2", "对应时间", "选择对应正文位置"].forEach((name) => {
+      expect(screen.getByRole("button", { name }).querySelector("svg")).not.toBeNull();
+    });
+  });
+
+  it("folds back up when the author moves to another node", () => {
+    openPlan();
+    selectNode("青绫私信");
+    expandPlanChecks();
+    expect(planCheckTexts()).not.toEqual([]);
+
+    selectNode("沈砚入巡夜司");
+
+    expect(
+      screen.getByRole("button", { name: /^计划检查 · \d+$/ }),
+    ).toHaveAttribute("aria-expanded", "false");
+    expect(planCheckTexts()).toEqual([]);
+  });
+
   it("shows the derived breakdown time when the node has no own time", () => {
     openPlan();
+    // 节点详情讲的是选中的那个节点；它不再由写死的 id 决定，所以说明白选哪个。
+    selectNode("青绫私信");
 
     pickTimeVia("对应时间", "选择 初始");
 
@@ -367,6 +547,8 @@ describe("outline drilldown editing", () => {
   it("confirms and cascades deletion, then selects a surviving sibling", () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     openPlan();
+    // 节点详情讲的是选中的那个节点；它不再由写死的 id 决定，所以说明白选哪个。
+    selectNode("青绫私信");
 
     fireEvent.click(screen.getByRole("button", { name: "删除" }));
 
@@ -435,10 +617,11 @@ function covering(
 
 function openPlanWith(nodes: readonly PlanNode[]) {
   render(
-    <SessionProvider work={work} initialSurface="plan" initialNodes={nodes}>
+    <SessionProvider work={work} initialNodes={nodes}>
       <VariantA />
     </SessionProvider>,
   );
+  goToChapterThree();
 }
 
 const goToNowNode = () =>

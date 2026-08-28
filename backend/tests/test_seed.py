@@ -27,12 +27,12 @@ def test_seed_holds_the_whole_sample_work(seeded: Path) -> None:
     assert len(work["materials"]) == 2
 
 
-def test_cards_stay_empty_because_they_belong_to_the_other_tree(seeded: Path) -> None:
+def test_seed_holds_cards_and_unowned_panels_remain_empty(seeded: Path) -> None:
     work = load_work(seeded)
-    assert work["concepts"] == []
-    assert work["relations"] == []
-    # No table is created for these five; the interfaces behind them are still
-    # mock-ups (design 1.4).
+    assert len(work["concepts"]) == 5
+    assert len(work["relations"]) == 2
+    assert next(card for card in work["concepts"] if card["id"] == "k1")["snapshots"]["t3"]
+    assert next(card for card in work["relations"] if card["id"] == "rel1")["snapshots"]["t5"]
     for field in ("revisions", "context", "candidates", "analysis", "thread"):
         assert work[field] == []
 

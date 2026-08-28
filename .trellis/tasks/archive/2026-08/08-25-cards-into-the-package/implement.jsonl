@@ -1,0 +1,12 @@
+{"file": ".trellis/tasks/archive/2026-08/08-23-work-package-and-read/research/handoff-to-08-15.md", "reason": "地基交接：包布局、迁移怎么加、级联钩子与聚合 loader 怎么注册。后端线动手前必读，不要建第二套地基"}
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "两条会咬人的 schema 规则：可空父的 UNIQUE 管不住根层、同级重排走临时负数区间不许摘约束"}
+{"file": ".trellis/spec/backend/directory-structure.md", "reason": "backend/ 的模块布局与放置规则"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "错误处理约定；PRD:250 有「日志与错误不得写出正文或密钥」的硬约束"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "后端代码标准与禁用模式"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "两条状态规则：派生值不复制（此刻只读 + 各页三态查看时间）、稀疏覆盖不是整份快照。空包那条线与 ⑫ 都直接受它约束"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "两条禁令：投影语义只有一份、送出措辞只有一处。⑫ 的失效判定必须复用 project()，正是这条"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "组件形状与复用边界；含「两处折叠前沿必须同步改」那条已知约束"}
+{"file": ".trellis/spec/frontend/type-safety.md", "reason": "类型模式；⑨⑩ 要改模型层返回形状、⑫ 要改 MarginPanel 的 prop"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "本轮复用密度高：⑤⑥⑦⑧ 一套禁用样式、⑫ 复用它、失效判定复用 project()"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "卡片要走完后端→DTO→前端→投影一整条链；⑫ 横跨模型层与三处界面"}
+{"file": ".trellis/tasks/08-25-cards-into-the-package/research/plan-walkthrough.md", "reason": "本轮盘子的完整说明：三块工作、四条线怎么分、每条决策的理由"}
