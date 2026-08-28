@@ -38,13 +38,16 @@ def test_read_chapter_supports_frontend_paragraph_ranges_and_missing() -> None:
     assert result["now_time_title"] == "未知时点"
     assert result["total"] == 2
     assert read_chapter(work, "c", "t2", (-1, 1))["found"] is False
-    assert read_chapter(work, "c", "t2", (2, 1))["found"] is False
+    assert read_chapter(work, "c", "t2", (1, 0))["found"] is False
     assert read_chapter(work, "c", "t2", (9, 10))["found"] is False
     assert read_chapter(work, "gone", "t2")["found"] is False
 
 
-def test_empty_chapter_has_no_fake_paragraph() -> None:
+def test_empty_chapter_has_no_fake_paragraph_but_whitespace_is_addressable() -> None:
     assert read_chapter({"chapters": [{"id": "c", "text": ""}]}, "c", None)["paragraphs"] == []
+    whitespace = read_chapter({"chapters": [{"id": "c", "text": "\n"}]}, "c", None, (0, 1))
+    assert whitespace["found"] is True
+    assert whitespace["paragraphs"] == ["\n"]
 
 
 def test_setting_card_projects_and_hides_not_yet_text(seeded) -> None:
@@ -71,8 +74,28 @@ def test_plan_node_is_marked_as_future_arrangement(seeded) -> None:
     assert result["message"] == "尚未在正文中发生的安排"
     assert result["now_time_title"] == "入司夜"
     assert read_plan_node(work, "青绫", "t1")["found"] is False
+    ambiguous = read_plan_node(
+        {"nodes": [{"id": "n-a", "title": "同名"}, {"id": "n-b", "title": "同名"}]}, "同名", "t1",
+    )
+    assert ambiguous["ambiguous"] is True
+    assert [candidate["id"] for candidate in ambiguous["candidates"]] == ["n-a", "n-b"]
+    assert "有多条同名" in ambiguous["message"]
     assert read_plan_node(work, "n1", None)["now_time_title"] == "初始"
     assert read_plan_node(work, "missing", "t1")["found"] is False
+
+
+def test_setting_card_reports_ambiguous_title_and_deleted_endpoint_label() -> None:
+    work = {
+        "concepts": [{"id": "a", "title": "同名"}, {"id": "b", "title": "同名"}],
+        "relations": [{"id": "r", "aId": "gone", "bId": "a", "type": "关联", "directed": True,
+                       "description": "", "snapshots": {}}],
+    }
+    ambiguous = read_setting_card(work, "同名", None)
+    assert ambiguous["ambiguous"] is True
+    assert [candidate["id"] for candidate in ambiguous["candidates"]] == ["a", "b"]
+    deleted_endpoint = read_setting_card(work, "已失效的概念 →关联→ 同名", None)
+    assert deleted_endpoint["found"] is True
+    assert deleted_endpoint["title"] == "已失效的概念 →关联→ 同名"
 
 
 def test_setting_card_ended_does_not_leak_text(seeded) -> None:
@@ -93,4 +116,13 @@ def test_material_returns_body_use_when_and_missing(seeded) -> None:
     assert result["use_when"]
     assert result["now_time_title"] == "入司夜"
     assert read_material(work, "missing", "t1")["found"] is False
-    assert read_material({"materials": [{"id": "a", "title": "同名"}, {"id": "b", "title": "同名"}]}, "同名", "t1")["found"] is False
+    ambiguous = read_material(
+        {"materials": [{"id": "a", "title": "同名", "useWhen": "甲"},
+                       {"id": "b", "title": "同名", "useWhen": "乙"}]}, "同名", "t1",
+    )
+    assert ambiguous["ambiguous"] is True
+    assert "有多条同名" in ambiguous["message"]
+    assert ambiguous["candidates"] == [
+        {"id": "a", "title": "同名", "use_when": "甲"},
+        {"id": "b", "title": "同名", "use_when": "乙"},
+    ]

@@ -58,7 +58,7 @@ def search_text(
 
 
 def _paragraphs(text: str) -> list[str]:
-    if not text.strip():
+    if not text:
         return []
     # Mirror manuscriptParagraphRanges: leading separators do not create an
     # addressable empty paragraph.
@@ -105,6 +105,18 @@ def _cards(work: Mapping[str, Any]) -> list[tuple[str, Mapping[str, Any]]]:
     return [(kind, card) for kind in ("concept", "relation") for card in _items(work, f"{kind}s")]
 
 
+def _ambiguous(
+    label: str, candidates: list[dict[str, Any]], work: Mapping[str, Any], now_time_id: str | None,
+) -> dict[str, Any]:
+    return {
+        **_now(work, now_time_id),
+        "found": False,
+        "ambiguous": True,
+        "message": f"有多条同名：{label}，请改用 id",
+        "candidates": candidates,
+    }
+
+
 def read_setting_card(
     work: Mapping[str, Any], title_or_id: str, now_time_id: str | None,
 ) -> dict[str, Any]:
@@ -116,11 +128,20 @@ def read_setting_card(
         marker = "→" if card.get("directed") else "—"
         return f"{concepts.get(card.get('aId'), '已失效的概念')} {marker}{card.get('type', '')}{marker} {concepts.get(card.get('bId'), '已失效的概念')}"
 
-    matches = [(kind, card) for kind, card in _cards(work)
-               if card.get("id") == title_or_id or label(kind, card) == title_or_id]
-    match = matches[0] if len(matches) == 1 else None
-    if match is None:
+    cards = _cards(work)
+    matches = [(kind, card) for kind, card in cards if card.get("id") == title_or_id]
+    if not matches:
+        matches = [(kind, card) for kind, card in cards if label(kind, card) == title_or_id]
+    if len(matches) > 1:
+        return _ambiguous(
+            f"设定卡「{title_or_id}」",
+            [{"id": card["id"], "kind": kind, "title": label(kind, card)} for kind, card in matches],
+            work,
+            now_time_id,
+        )
+    if not matches:
         return _not_found(f"设定卡「{title_or_id}」", work, now_time_id)
+    match = matches[0]
     kind, card = match
     projected = project(work, card, now_time_id)
     title = card.get("title", card.get("type", ""))
@@ -141,11 +162,21 @@ def read_plan_node(
     work: Mapping[str, Any], id_or_keyword: str, now_time_id: str | None,
 ) -> dict[str, Any]:
     """Read a plan node by exact id or exact title as a future arrangement."""
-    matches = [item for item in _items(work, "nodes")
-               if item.get("id") == id_or_keyword or item.get("title") == id_or_keyword]
-    node = matches[0] if len(matches) == 1 else None
-    if node is None:
+    nodes = _items(work, "nodes")
+    matches = [item for item in nodes if item.get("id") == id_or_keyword]
+    if not matches:
+        matches = [item for item in nodes if item.get("title") == id_or_keyword]
+    if len(matches) > 1:
+        return _ambiguous(
+            f"计划节点「{id_or_keyword}」",
+            [{"id": item["id"], "title": item.get("title", ""),
+              "time_point_id": item.get("timePointId", item.get("time_point_id"))} for item in matches],
+            work,
+            now_time_id,
+        )
+    if not matches:
         return _not_found(f"计划节点「{id_or_keyword}」", work, now_time_id)
+    node = matches[0]
     return {**_now(work, now_time_id), "found": True, "id": node["id"], "title": node.get("title", ""),
             "body": node.get("body", ""), "time_point_id": node.get("timePointId", node.get("time_point_id")),
             "message": "尚未在正文中发生的安排"}
@@ -155,11 +186,21 @@ def read_material(
     work: Mapping[str, Any], id_or_keyword: str, now_time_id: str | None,
 ) -> dict[str, Any]:
     """Read a reference material card by exact id or exact title."""
-    matches = [item for item in _items(work, "materials")
-               if item.get("id") == id_or_keyword or item.get("title") == id_or_keyword]
-    material = matches[0] if len(matches) == 1 else None
-    if material is None:
+    materials = _items(work, "materials")
+    matches = [item for item in materials if item.get("id") == id_or_keyword]
+    if not matches:
+        matches = [item for item in materials if item.get("title") == id_or_keyword]
+    if len(matches) > 1:
+        return _ambiguous(
+            f"资料卡「{id_or_keyword}」",
+            [{"id": item["id"], "title": item.get("title", ""),
+              "use_when": item.get("useWhen", item.get("use_when", ""))} for item in matches],
+            work,
+            now_time_id,
+        )
+    if not matches:
         return _not_found(f"资料卡「{id_or_keyword}」", work, now_time_id)
+    material = matches[0]
     return {**_now(work, now_time_id), "found": True, "id": material["id"], "title": material.get("title", ""),
             "body": material.get("body", ""), "use_when": material.get("useWhen", material.get("use_when", ""))}
 

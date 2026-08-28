@@ -34,12 +34,15 @@ def test_every_projection_golden_case() -> None:
         assert actual == case["expected"], case["name"]
 
 
-def test_narrow_range_version_at_uses_projection_range_rule() -> None:
+def test_every_version_golden_case() -> None:
     work = _work()
-    narrow = GOLDEN["cards"]["narrow"]
-    assert version_at(work, narrow, "t0") == {"text": "初始描述", "as_of": None}
-    assert version_at(work, narrow, "t3") == {"text": "退场那一刻", "as_of": "t2"}
-    assert narrow["snapshots"] == GOLDEN["cards"]["wide"]["snapshots"]
+    for case in GOLDEN["version_cases"]:
+        actual = version_at(work, GOLDEN["cards"][case["card"]], case["time"])
+        assert actual == case["expected"], case["name"]
+
+
+def test_narrow_fixture_reuses_wide_snapshots() -> None:
+    assert GOLDEN["cards"]["narrow"]["snapshots"] == GOLDEN["cards"]["wide"]["snapshots"]
 
 
 def test_orphan_time_point_is_retained_and_point_children_are_not_walked() -> None:
@@ -48,8 +51,9 @@ def test_orphan_time_point_is_retained_and_point_children_are_not_walked() -> No
         {"id": "tP", "parentId": None, "position": 1, "kind": "point"},
         {"id": "tQ", "parentId": None, "position": 2, "kind": "point"},
         {"id": "tC", "parentId": "tP", "position": 0, "kind": "point"},
+        {"id": "t-orphan", "parentId": "deleted-folder", "position": 0, "kind": "point"},
     ]}
-    assert list(point_ranks(work)) == ["t0", "tP", "tQ", "tC"]
+    assert list(point_ranks(work)) == ["t0", "tP", "tQ", "tC", "t-orphan"]
 
 
 def test_project_never_returns_deleted_time_point_snapshot() -> None:
