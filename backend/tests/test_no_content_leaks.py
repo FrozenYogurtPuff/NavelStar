@@ -170,8 +170,13 @@ def test_corrupt_agent_thread_read_has_safe_error(seeded: Path) -> None:
     response = TestClient(create_app(seeded), raise_server_exceptions=False).get(
         "/agent/threads/read-bad", params={"package": str(seeded)}
     )
-    assert response.status_code == 422
-    assert response.json()["detail"] == "协作历史无法读取；请保留作品包并联系支持人员"
+    assert response.status_code == 200
+    body = response.json()
+    assert body["rounds"][0]["userMessage"] == "q"
+    assert body["rounds"][0]["contextText"] == ""
+    assert body["rounds"][0]["toolCalls"] == []
+    assert body["rounds"][0]["assistantText"] == ""
+    assert body["rounds"][0]["assistantTextUnavailable"] is True
     assert secret not in response.text
     assert "input_value" not in response.text
 

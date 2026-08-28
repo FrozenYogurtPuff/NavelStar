@@ -92,7 +92,14 @@ from .response_models import (
     RevisionResponse,
     Work,
 )
-from .storage import FutureSchemaError, NotFoundError, PackageError, PackageNotFoundError, load_work
+from .storage import (
+    FutureSchemaError,
+    NotFoundError,
+    PackageError,
+    PackageNotFoundError,
+    load_work,
+    package_db_path,
+)
 from .timeline import (
     DuplicateTimeNodeError,
     TimeNodeConstraintError,
@@ -249,6 +256,7 @@ class AgentRound(ResponseModel):
     context_text: str
     tool_calls: list[AgentToolCall]
     assistant_text: str
+    assistant_text_unavailable: bool
 
 
 class AgentThread(ResponseModel):
@@ -376,8 +384,12 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         responses={200: {"model": AgentThread}},
     )
     def get_agent_thread(thread_id: str, package: str | None = None) -> dict[str, Any]:
+        selected = selected_package(package)
+        package_db_path(selected)
+        if not (selected / "collab.sqlite3").is_file():
+            raise HTTPException(status_code=404, detail="thread not found")
         try:
-            thread = load_thread(str(selected_package(package)), thread_id)
+            thread = load_thread(str(selected), thread_id)
         except InvalidCollaborationHistoryError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         if thread is None:
