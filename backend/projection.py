@@ -24,7 +24,8 @@ def _time_nodes(work: Mapping[str, Any]) -> list[Mapping[str, Any]]:
                 continue
             seen.add(node_id)
             ordered.append(node)
-            visit(node_id)
+            if node.get("kind") == "folder":
+                visit(node_id)
 
     visit(None)
     # Match buildTimeOrder: disconnected nodes are retained in input order and
@@ -35,7 +36,8 @@ def _time_nodes(work: Mapping[str, Any]) -> list[Mapping[str, Any]]:
             continue
         seen.add(node_id)
         ordered.append(node)
-        visit(node_id)
+        if node.get("kind") == "folder":
+            visit(node_id)
     return ordered
 
 

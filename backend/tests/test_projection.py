@@ -22,6 +22,11 @@ def test_fixture_timeline_is_preorder_and_folders_have_no_rank() -> None:
     assert point_rank(work, "t7") < point_rank(work, "t0")
 
 
+def test_golden_contract_has_cases_for_both_projection_shapes() -> None:
+    assert len(GOLDEN["cases"]) >= 19
+    assert len(GOLDEN["version_cases"]) >= 2
+
+
 def test_every_projection_golden_case() -> None:
     work = _work()
     for case in GOLDEN["cases"]:
@@ -37,19 +42,14 @@ def test_narrow_range_version_at_uses_projection_range_rule() -> None:
     assert narrow["snapshots"] == GOLDEN["cards"]["wide"]["snapshots"]
 
 
-def test_version_golden_cases() -> None:
-    work = _work()
-    for case in GOLDEN["version_cases"]:
-        assert version_at(work, GOLDEN["cards"][case["card"]], case["time"]) == case["expected"], case["name"]
-
-
-def test_orphan_time_point_is_retained_at_end() -> None:
+def test_orphan_time_point_is_retained_and_point_children_are_not_walked() -> None:
     work = {"timeNodes": [
         {"id": "t0", "parentId": None, "position": 0, "kind": "point"},
-        {"id": "t-orphan", "parentId": "deleted-folder", "position": 0, "kind": "point"},
-        {"id": "t-child", "parentId": "t-orphan", "position": 0, "kind": "point"},
+        {"id": "tP", "parentId": None, "position": 1, "kind": "point"},
+        {"id": "tQ", "parentId": None, "position": 2, "kind": "point"},
+        {"id": "tC", "parentId": "tP", "position": 0, "kind": "point"},
     ]}
-    assert list(point_ranks(work)) == ["t0", "t-orphan", "t-child"]
+    assert list(point_ranks(work)) == ["t0", "tP", "tQ", "tC"]
 
 
 def test_project_never_returns_deleted_time_point_snapshot() -> None:

@@ -59,8 +59,10 @@ def search_text(
 
 def _paragraphs(text: str) -> list[str]:
     if not text.strip():
-        return ["（这一章还没有正文。）"]
-    return re.split(r"\n\s*\n+", text)
+        return []
+    # Mirror manuscriptParagraphRanges: leading separators do not create an
+    # addressable empty paragraph.
+    return [part for part in re.split(r"\n(?:[\t ]*\n)+", text) if part]
 
 
 def _beat_for_paragraph(chapter: Mapping[str, Any], paragraph: str) -> str | None:
@@ -111,7 +113,8 @@ def read_setting_card(
         if kind != "relation":
             return str(card.get("title", ""))
         concepts = {item.get("id"): item.get("title", "") for item in _items(work, "concepts")}
-        return f"{concepts.get(card.get('aId'), '未知')} →{card.get('type', '')}→ {concepts.get(card.get('bId'), '未知')}"
+        marker = "→" if card.get("directed") else "—"
+        return f"{concepts.get(card.get('aId'), '已失效的概念')} {marker}{card.get('type', '')}{marker} {concepts.get(card.get('bId'), '已失效的概念')}"
 
     matches = [(kind, card) for kind, card in _cards(work)
                if card.get("id") == title_or_id or label(kind, card) == title_or_id]
@@ -152,8 +155,9 @@ def read_material(
     work: Mapping[str, Any], id_or_keyword: str, now_time_id: str | None,
 ) -> dict[str, Any]:
     """Read a reference material card by exact id or exact title."""
-    material = next((item for item in _items(work, "materials")
-                     if item.get("id") == id_or_keyword or item.get("title") == id_or_keyword), None)
+    matches = [item for item in _items(work, "materials")
+               if item.get("id") == id_or_keyword or item.get("title") == id_or_keyword]
+    material = matches[0] if len(matches) == 1 else None
     if material is None:
         return _not_found(f"资料卡「{id_or_keyword}」", work, now_time_id)
     return {**_now(work, now_time_id), "found": True, "id": material["id"], "title": material.get("title", ""),
