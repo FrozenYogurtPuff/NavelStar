@@ -180,6 +180,20 @@ ls <任务目录>/research/
 
 **判「在干活」还是「停了」**：transcript 最后一句是工具调用或半截思考 → 在干活；是一段完整的交付说明或「已上报」→ 它停了，等人。
 
+**存活探针里有一半是骗人的。**下面这张表是实测出来的，不是推理出来的：
+
+| 探针 | 能不能用 |
+| --- | --- |
+| `orca terminal read` 看屏幕 | **能用，而且该第一个用**——原因常常原样印在屏幕上（配额打满、usage limit、跑到第几步）。**内容在 `result.terminal.tail`，不在 `result` 顶层**；在顶层找 `text`/`content` 取不到，会让你误判「这个工具没用」 |
+| Claude worker 的 transcript mtime | **能用**，几秒内还在写就是在干活 |
+| 「让它写个文件」的主动探针 | **能用**。**Pi 没有 transcript，这是对 Pi 唯一能用的一个** |
+| 分支提交数 / 工作区 diff 大小 | **能用**，交付与否的独立事实。**diff 大小比「有没有未提交」更能分出「在推进」和「原地打转」** |
+| worktree 的 `lastActivityAt` | **骗人**——正在写代码的 worker 显示 73 分钟没动 |
+| 工作区文件 mtime（含 `.git`） | **骗人**——已经交了报告的评审同样是 0 |
+
+**用一个新探针之前，先拿一个「你确知在干活」的对象做对照。** 上面那两个骗人的都是靠对照才发现的——**它们对任何输入都给同一个答案**，而那正是「不会失败的检查」在运维上的样子（见 `.trellis/spec/guides/can-this-check-fail.md`）。
+
+
 **发现有人干完了没被收走、或有人停在不该停的地方，直接去踢**（不变量二：报告不等于停下）。
 
 ### 把巡检做成定时任务，别做成口头承诺
@@ -251,6 +265,17 @@ orca terminal send --terminal <handle> --text "<前导>" --enter --json
 - **每个 worker 单独取前导，取完核对 TASK block 是它那份任务书**
 - 派完**更新它的卡片**，写一句它在做什么
 
+**派完立刻验它能不能报回来**，别等它干完才发现：
+
+```bash
+grep -c "<你送进去的那个 ctx>" ~/.claude/projects/<路径转->/*.jsonl    # 数到 0 = 它报不出来
+```
+
+**这条经常不成立，而且有确定的原因**：`worker-start` 启动 agent 时自己注入了一份前导（dispatch A），而上面五步里的 `task-update --status ready` **正是把 A 作废的那一步**；随后 `--return-preamble` 取到的 B 常常没进 worker 的上下文，于是它一律拿 A 去报，一律被拒（`Dispatch ctx_... capability is revoked`）。
+
+- 数到 0 就**当它报不出来**，在任务书里写清「报不出来就把结论和提交 hash 写在终端第一行然后停下」
+- **Pi 没有 transcript，验不了，一律按报不出来处理**
+
 ## 5 · 等 worker：不许空闲
 
 ```bash
@@ -268,6 +293,9 @@ orca orchestration check --run <你的 Run> --wait \
 
   **worker 报不出来时，沉默和「还在干活」长得一模一样**（`orchestration send` 会因为引号、命令名、参数写错而失败，而失败长得像没消息）。只阻塞在 `check --wait` 上的话，一条早就交付的线会一直挂着。这是不变量六在你这一层的做法
 - **worker 阻塞在 `ask` 上时是纯死时间**，它不会自己超时继续。你必须在场
+- **`--timeout-ms` 设短（4–5 分钟），让扫分支成为常态而不是例外。** 收活靠扫分支，不靠等消息
+- **被拒的 `worker_done` 会以新的 delivery id 反复重放**，别把它当唤醒信号——`--types` 里去掉它，只留 `escalation,question`
+- **`--ack` 收的是批次级的 `result.deliveryId`，不是消息 id。** 用消息 id 会报 `stale_delivery`，而那个错误信息会让你以为消息不属于这个 Run，其实只是参数类型不对
 - 每收一批之后顺手 `run-current` 自检，确认你的 Run 绑定没被顶掉
 
 ## 6 · 收活与评审
@@ -295,6 +323,16 @@ orca orchestration check --run <你的 Run> --wait \
 循环期间两边 worktree **都保持存活**。只有「应修改内容过多」才另开 `-r<N>`，挂在原 sub-feature 名下、**`w` 号不变**。
 
 **改动导致一批测试变红时**，给接手的人一条硬约束：只调整「这次改动本该影响」的期望值；**任何一条因别的原因红的，停下来报上来，不许改绿**。判据是「这条测试原本在守什么？改完之后还守着同一件事吗？」
+
+### 催的时候要给判据，不是只催
+
+**卡住的往往不是干活，是不知道怎样才算干完。**
+
+- 评审慢：只说「先交部分」没用，它会继续纠结要不要下结论。补上判据它当小时就交——「**已验过的那几处都红了就判通过、把剩下的列为未覆盖；只有验到某一处不红才判需返修**」
+- 实现方压着不提交：催的理由不是进度，是「**这些改动只存在于你的工作区；在你提交之前，从树外看你等于什么都没交**」
+- 读了很久不落笔：**给它一个现成的参照，把探索面收窄**。「某某那一组就是上一波刚做完的同形状，照抄；先把开关翻开，**让编译器告诉你范围，比读两千行找范围快**」
+
+**别在变异验证中途打断评审者**——那会把源码留在被改坏的状态。判据：`git diff` 是「把正确实现换成错的那一种、且只动一处」= 它在做变异，不是越界。
 
 ## 8 · 一波收口之后：自己接着派下一波
 
@@ -459,6 +497,8 @@ orca orchestration send --type worker_done --subject "<短状态>" \
 | Coordinator 干完活报不出来，等待一直超时 | `worktree create --agent` 只起了 agent，**没建 task 与 dispatch** | 补一套：`task-create` → `dispatch --return-preamble` → `terminal send` |
 | 消息发出去了、`ok: true`，对方永远没反应 | `orchestration send` 只投收件箱，不唤醒终端 | 改用 `terminal send`。**尤其别和「等我答复前不要推进」叠加** |
 | `terminal send` 回了 `ok: true`，对方却一直是停的 | **漏了 `--enter`。** `ok: true` 只表示「字送进终端了」，不表示「提交了」——文本就停在输入行里，攒着，对方根本没看见。连发几条就攒几条 | `terminal send` **每次都带 `--enter`**。怀疑没送到就 `terminal read` 看输入行；已经攒住了就补一次 `terminal send --terminal <handle> --enter`（不带 `--text`），把攒下的一起提交 |
+| `check` 加了 `--from` 之类不存在的 flag | 命令报 `ok:false`，但 **shell 退出码仍是 0** | 任何 `orca` 调用都解析 JSON 取 `ok`，别用退出码，也别用 grep 看形状 |
+| 后台轮询循环被 harness 报成 failed，看着像出事 | 循环跑满自然结束时退出码非 0 | 循环末尾加 `exit 0` |
 | 发给 agent 的文本里有几句变成空白 | `--text "..."` 双引号内联时，反引号被 shell 当命令执行了 | 文本写进带引号的 heredoc 文件，再 `$(cat 文件)` |
 | 同一批消息反复出现 | 回复了但没 ack | `check --ack <deliveryId>`。**回复不算 ack** |
 | `check --wait` 报 `waiter_exists` | 有孤儿等待进程占着槽（多半是用 shell 的 `&` 起的） | 后台一律用 harness 的后台机制 |
