@@ -286,37 +286,6 @@ describe("outline drilldown editing", () => {
     expect(screen.queryByText(/子节点/)).toBeNull();
   });
 
-  // 另一条判定：「我指到了这一刻，但还没把它拆成子节点」。青绫私信自己那一处
-  // 落在青绫抵司，唯一的子节点南市放火站在南市火后——青绫抵司还没人接手。
-  it("names the place and the moment no child has taken over yet", () => {
-    openPlan();
-    selectNode("青绫私信");
-    expandPlanChecks();
-
-    expect(
-      screen.getByText(
-        "本节点第 1 处对应正文落在「青绫抵司」，还没有子节点接手这一刻",
-      ),
-    ).toBeInTheDocument();
-  });
-
-  // 叶节点整个豁免：「子节点中未覆盖」预设了有子节点。核心诡计五处各落一刻，
-  // 作者刻意没往下拆，一条都不该报。
-  it("says nothing about children on a node the author left whole", () => {
-    openPlan();
-    fireEvent.click(
-      screen.getAllByRole("button", { name: /2\s*核心诡计/ })[0],
-    );
-    expandPlanChecks();
-
-    expect(
-      screen.getByText(
-        "本节点对应时间是「结案前夜」，但第 4 处对应正文落在「南市火后」",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/还没有子节点接手这一刻/)).toBeNull();
-  });
-
   // 这两条各守一件事，所以分开写：把编号删掉只有前一条会红，把「」删掉只有
   // 后一条会红。合成一句「整句相等」的话，两种改法红在同一处，就分不出到底
   // 守住的是哪一件。
@@ -341,13 +310,13 @@ describe("outline drilldown editing", () => {
     selectNode("青绫私信");
 
     // 数字要断到具体的 3：断「有个数字」的话，数错了也照样绿。
-    const bar = screen.getByRole("button", { name: "计划检查 · 3" });
+    const bar = screen.getByRole("button", { name: "计划检查 · 2" });
     expect(bar).toHaveAttribute("aria-expanded", "false");
     expect(planCheckTexts()).toEqual([]);
 
     fireEvent.click(bar);
     expect(bar).toHaveAttribute("aria-expanded", "true");
-    expect(planCheckTexts()).toHaveLength(3);
+    expect(planCheckTexts()).toHaveLength(2);
   });
 
   // 一个写着「计划检查 · 0」的空壳，是让作者每次都确认一遍没事。
@@ -358,6 +327,21 @@ describe("outline drilldown editing", () => {
     expect(screen.queryByRole("button", { name: /计划检查/ })).toBeNull();
   });
 
+  // 上一条那个节点是空的——没有对应正文也没有子节点，两条检查都还没开口就
+  // 返回了。这一条要的是另一种 0：名册第三十七行有对应正文、有对应时间、有
+  // 子节点，两条检查都真跑了一遍，跑完没话说。作者最常看见的正是这一种，
+  // 而它在此之前凑不出来（撤掉的那条判定会在这里响一声）。
+  it("renders no bar on a node whose breakdown checks out", () => {
+    openPlan();
+    fireEvent.click(screen.getByRole("button", { name: "下钻到沈砚入巡夜司" }));
+    fireEvent.click(
+      screen.getAllByRole("button", { name: /^[\d.]+名册第三十七行/ })[0],
+    );
+
+    expect(screen.getByLabelText("节点标题")).toHaveValue("名册第三十七行");
+    expect(screen.queryByRole("button", { name: /计划检查/ })).toBeNull();
+  });
+
   // 箭头是画出来的，不是打出来的：⌄(U+2304)、⌵(U+2335) 在技术符号区，各字体的
   // 字面大小和基线都不统一，换成另一个字符只是换一种歪法。这两条各守一件事——
   // 去掉旋转只有前一条红，改回字符只有后一条红。
@@ -365,7 +349,7 @@ describe("outline drilldown editing", () => {
     openPlan();
     selectNode("青绫私信");
 
-    const bar = screen.getByRole("button", { name: "计划检查 · 3" });
+    const bar = screen.getByRole("button", { name: "计划检查 · 2" });
     const chevronClass = () => {
       const drawn = bar.querySelector("svg");
       if (!drawn) throw new Error("折叠条上没有画出 chevron");
@@ -387,7 +371,7 @@ describe("outline drilldown editing", () => {
     const panel = screen.getByLabelText("节点标题").closest("aside")!;
     expect(panel.textContent).not.toMatch(/[⌄⌵⌃]/);
     // 光是「没有那个字符」还不够——整个删掉也满足它。三处都得真画出来。
-    ["计划检查 · 3", "对应时间", "选择对应正文位置"].forEach((name) => {
+    ["计划检查 · 2", "对应时间", "选择对应正文位置"].forEach((name) => {
       expect(screen.getByRole("button", { name }).querySelector("svg")).not.toBeNull();
     });
   });
