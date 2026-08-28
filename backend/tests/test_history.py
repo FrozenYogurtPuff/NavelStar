@@ -1,0 +1,286 @@
+from __future__ import annotations
+
+import sqlite3
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+from pytest import mark
+
+from backend.app import create_app
+from backend.history import (
+    InvalidSnapshotError,
+    create_version,
+    ensure_session_snapshot,
+    list_versions,
+    restore_impact,
+    restore_version,
+)
+from backend.storage import connect, create_package
+
+
+def package(tmp_path: Path) -> Path:
+    path = tmp_path / "history.navelstar"
+    create_package(path, {"title": "初稿", "chapters": [{"id": "c", "position": 0, "title": "章", "text": ""}]})
+    return path
+
+
+def test_vacuum_snapshot_includes_uncheckpointed_wal_and_restore(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    with connect(path) as conn:
+        conn.execute("UPDATE work SET title='WAL 内容' WHERE id=1")
+        conn.commit()
+    version = create_version(path, label="检查点")
+    with connect(path) as conn:
+        conn.execute("UPDATE work SET title='后来内容' WHERE id=1")
+        conn.commit()
+    restore_version(path, version["id"])
+    with connect(path) as conn:
+        assert conn.execute("SELECT title FROM work WHERE id=1").fetchone()[0] == "WAL 内容"
+
+
+def test_restore_preserves_collab_and_history_and_clears_derived(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    collab = path / "collab.sqlite3"
+    with sqlite3.connect(collab) as conn:
+        conn.execute("CREATE TABLE events (id INTEGER)")
+        conn.execute("INSERT INTO events VALUES (1)")
+        conn.commit()
+    (path / "derived" / "cache").write_text("x")
+    version = create_version(path, label="保留边界")
+    restore_version(path, version["id"])
+    with sqlite3.connect(collab) as conn:
+        assert conn.execute("SELECT count(*) FROM events").fetchone()[0] == 1
+    assert not (path / "derived" / "cache").exists()
+    assert len(list_versions(path)) == 2
+
+
+def test_unwritable_history_does_not_block_work_write(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    history = path / "history"
+    history.mkdir()
+    history.chmod(0o500)
+    try:
+        response = TestClient(create_app(path)).patch("/work", json={"title": "已保存"})
+    finally:
+        history.chmod(0o700)
+    assert response.status_code == 200
+    with connect(path) as conn:
+        assert conn.execute("SELECT title FROM work WHERE id=1").fetchone()[0] == "已保存"
+
+
+def test_session_snapshot_is_once_per_day(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    now = datetime(2026, 8, 25, 10, tzinfo=UTC)
+    assert ensure_session_snapshot(path, now=now) is not None
+    assert ensure_session_snapshot(path, now=now + timedelta(hours=2)) is None
+    assert ensure_session_snapshot(path, now=now + timedelta(days=1)) is not None
+
+
+def test_manual_never_cleaned_and_automatic_retention(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    now = datetime(2026, 8, 25, 12, tzinfo=UTC)
+    create_version(path, label="手动保留", created_at=now - timedelta(days=100))
+    for days in range(40):
+        create_version(path, source="session", label="自动", created_at=now - timedelta(days=days))
+    rows = list_versions(path)
+    assert any(row["label"] == "手动保留" for row in rows)
+    automatic = [row for row in rows if row["source"] != "manual"]
+    # The seven-day window is inclusive, so days 0..7 are retained.
+    assert len(automatic) == 8 + 23 + 2
+    # Two rows on day 8 distinguish the latest daily sentinel from the first.
+    # Use a fresh package because each save prunes immediately.
+    path = package(tmp_path / "daily")
+    create_version(path, source="session", label="现在", created_at=now)
+    day8 = now - timedelta(days=8)
+    old = create_version(path, source="session", label="旧", created_at=day8 - timedelta(minutes=1))
+    new = create_version(path, source="session", label="新", created_at=day8)
+    rows = list_versions(path)
+    assert old["id"] not in {row["id"] for row in rows}
+    assert new["id"] in {row["id"] for row in rows}
+    # Two automatic rows inside the recent window must both survive; this
+    # catches a retention window that is accidentally tightened.
+    recent_a = create_version(path, source="session", label="近期较早", created_at=now - timedelta(days=6))
+    recent_b = create_version(path, source="session", label="近期较晚", created_at=now - timedelta(days=6) + timedelta(minutes=1))
+    # Day 7 is recent while day 8 is in the daily bucket.
+    day7 = create_version(path, source="session", label="第7天", created_at=now - timedelta(days=7))
+    day8b = create_version(path, source="session", label="第8天", created_at=now - timedelta(days=8) + timedelta(minutes=1))
+    rows = list_versions(path)
+    assert day7["id"] in {row["id"] for row in rows}
+    assert day8b["id"] in {row["id"] for row in rows}
+    assert recent_a["id"] in {row["id"] for row in rows}
+    assert recent_b["id"] in {row["id"] for row in rows}
+
+
+def test_history_restore_impact_reads_snapshot_identity(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    version = create_version(path, label="查看")
+    client = TestClient(create_app(path))
+    response = client.get(f"/history/{version['id']}/restore-impact")
+    assert response.status_code == 200
+    impact = response.json()
+    assert impact == {
+        "packageTitle": "初稿",
+        "createdAt": version["createdAt"],
+        "integrityOk": True,
+    }
+
+
+@mark.parametrize("kind", ["garbage", "empty", "unreadable", "permission"])
+def test_restore_impact_reports_read_failures_without_raising(
+    tmp_path: Path, kind: str
+) -> None:
+    path = package(tmp_path)
+    version = create_version(path, label=kind)
+    snapshot = path / "history" / f"{version['id']}.sqlite3"
+    if kind == "garbage":
+        snapshot.write_bytes(b"not sqlite")
+    elif kind == "empty":
+        snapshot.write_bytes(b"")
+    else:
+        # Inject the snapshot-open failure directly; this is portable when the
+        # suite runs as root, where chmod(000) may still be readable.
+        real_connect = sqlite3.connect
+        with patch(
+            "backend.history.sqlite3.connect",
+            side_effect=[
+                real_connect(path / "history" / "index.sqlite3"),
+                OSError(kind),
+            ],
+        ):
+            impact = restore_impact(path, version["id"])
+        assert impact["integrityOk"] is False
+        return
+    impact = restore_impact(path, version["id"])
+    assert impact == {
+        "packageTitle": "",
+        "createdAt": version["createdAt"],
+        "integrityOk": False,
+    }
+
+
+def test_restore_impact_reports_directory_as_missing(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    version = create_version(path, label="目录")
+    snapshot = path / "history" / f"{version['id']}.sqlite3"
+    snapshot.unlink()
+    snapshot.mkdir()
+    response = TestClient(create_app(path)).get(f"/history/{version['id']}/restore-impact")
+    assert response.status_code == 404
+    assert response.json()["error"] == "not_found"
+
+
+def test_restore_impact_reports_missing_snapshot_as_not_found(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    version = create_version(path, label="缺失")
+    (path / "history" / f"{version['id']}.sqlite3").unlink()
+    response = TestClient(create_app(path)).get(f"/history/{version['id']}/restore-impact")
+    assert response.status_code == 404
+    assert response.json()["error"] == "not_found"
+
+
+def test_restore_snapshot_validation_happens_before_replacement(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    version = create_version(path, label="有效")
+    snapshot = path / "history" / f"{version['id']}.sqlite3"
+    snapshot.write_bytes(b"not sqlite")
+    before = (path / "work.sqlite3").read_bytes()
+    try:
+        restore_version(path, version["id"])
+    except InvalidSnapshotError:
+        pass
+    else:
+        raise AssertionError("damaged snapshot unexpectedly restored")
+    assert (path / "work.sqlite3").read_bytes() == before
+    assert len(list_versions(path)) == 1
+    assert list_versions(path)[0]["packageTitle"] == "初稿"
+
+
+def test_bad_history_timestamp_does_not_block_work_write(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    create_version(path, source="session", label="基准")
+    index = path / "history" / "index.sqlite3"
+    with sqlite3.connect(index) as conn:
+        conn.execute("UPDATE version SET created_at='not-a-date'")
+        conn.commit()
+    response = TestClient(create_app(path)).patch("/work", json={"title": "时间损坏仍保存"})
+    assert response.status_code == 200
+    with connect(path) as conn:
+        assert conn.execute("SELECT title FROM work WHERE id=1").fetchone()[0] == "时间损坏仍保存"
+
+
+def test_snapshot_integrity_failure_is_rejected(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    version = create_version(path, label="完整性")
+    snapshot = path / "history" / f"{version['id']}.sqlite3"
+    with sqlite3.connect(snapshot) as conn:
+        conn.execute("CREATE TABLE broken (value INTEGER CHECK(value > 0))")
+        conn.execute("PRAGMA ignore_check_constraints=ON")
+        conn.execute("INSERT INTO broken VALUES (-1)")
+        conn.commit()
+    try:
+        restore_version(path, version["id"])
+    except InvalidSnapshotError as exc:
+        assert "integrity" in str(exc)
+    else:
+        raise AssertionError("integrity failure unexpectedly restored")
+
+
+def test_snapshot_without_work_table_is_rejected(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    version = create_version(path, label="空结构")
+    snapshot = path / "history" / f"{version['id']}.sqlite3"
+    snapshot.unlink()
+    with sqlite3.connect(snapshot) as conn:
+        conn.execute("CREATE TABLE other (id INTEGER)")
+        conn.commit()
+    try:
+        restore_version(path, version["id"])
+    except InvalidSnapshotError as exc:
+        assert "work table" in str(exc)
+    else:
+        raise AssertionError("snapshot without work table unexpectedly restored")
+
+
+def test_snapshot_without_work_row_is_rejected(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    version = create_version(path, label="空行")
+    snapshot = path / "history" / f"{version['id']}.sqlite3"
+    with sqlite3.connect(snapshot) as conn:
+        conn.execute("DELETE FROM work WHERE id=1")
+        conn.commit()
+    try:
+        restore_version(path, version["id"])
+    except InvalidSnapshotError as exc:
+        assert "work row" in str(exc)
+    else:
+        raise AssertionError("snapshot without work row unexpectedly restored")
+
+
+def test_cleanup_unlink_failure_keeps_new_index_and_file(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    now = datetime(2026, 8, 25, 12, tzinfo=UTC)
+    old = create_version(path, source="session", label="旧", created_at=now - timedelta(days=8))
+    create_version(path, source="session", label="同日新", created_at=now - timedelta(days=8) + timedelta(minutes=1))
+    old_path = path / "history" / f"{old['id']}.sqlite3"
+    old_path.unlink()
+    old_path.mkdir()
+    new = create_version(path, source="session", label="新", created_at=now)
+    assert new["id"] in {row["id"] for row in list_versions(path)}
+    assert (path / "history" / f"{new['id']}.sqlite3").is_file()
+
+
+def test_restore_stops_when_before_snapshot_fails(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    version = create_version(path, label="目标")
+    before = (path / "work.sqlite3").read_bytes()
+    with patch("backend.history.before_restore", side_effect=OSError("disk full")):
+        try:
+            restore_version(path, version["id"])
+        except OSError:
+            pass
+        else:
+            raise AssertionError("failed before snapshot unexpectedly continued")
+    assert (path / "work.sqlite3").read_bytes() == before
+    assert len(list_versions(path)) == 1
