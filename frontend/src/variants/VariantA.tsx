@@ -142,7 +142,7 @@ function TopBar() {
           ))}
         </nav>
         <div className="flex items-center gap-3 text-[13px] text-[#8d8277]">
-          <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-emerald-500" />已保存</span>
+          <SaveDot />
           <div className="relative">
             <TinyButton className="border border-[#d8cfc4] bg-white text-[#5c554e]" onClick={() => setMenuOpen(!menuOpen)}>
               <Glyph name="more" />
@@ -160,6 +160,34 @@ function TopBar() {
       </div>
       <NowStrip />
     </header>
+  );
+}
+
+/**
+ * 顶栏那颗点。**三档，没有「冲突」这一档**——本项目不做保存冲突保护（父设计
+ * 3.2，用户 2026-08-23 已定），造一档没有来源的状态出来等于让顶栏说一件应用无从
+ * 知道的事。
+ *
+ * 读的是 `session.saveStatus`，也就是那条**全应用唯一**的写入链自己算出来的那一
+ * 个状态。这里不数在飞的请求、不看有没有横条：链是唯一知道「还有几笔没落地、上
+ * 一笔收没收场」的东西，顶栏再算一份，两处迟早会在某一刻说不一样的话。
+ *
+ * `idle` 与 `saved` 落在同一档。刚载入、一次都没写过的包，屏幕上每一个字都是从
+ * 包里读出来的——说它「未保存」是撒谎。
+ */
+function SaveDot() {
+  const session = useSession();
+  const { dot, label } =
+    session.saveStatus === "saving"
+      ? { dot: "bg-amber-500", label: "保存中" }
+      : session.saveStatus === "error"
+        ? { dot: "bg-rose-500", label: "未保存" }
+        : { dot: "bg-emerald-500", label: "已保存" };
+  return (
+    <span className="flex items-center gap-1.5" data-testid="save-status">
+      <span className={`h-2 w-2 rounded-full ${dot}`} />
+      {label}
+    </span>
   );
 }
 
@@ -1240,11 +1268,14 @@ function EmptyMaterialPane() {
 }
 
 /**
- * What a failed write looks like. It is here rather than in the top bar
- * because 资料 is the only slice that writes at all (parent design 3.4 stage
- * 1): a whole-app indicator would be claiming something about the surfaces
- * that still keep everything in memory. When the rest of stage 1 lands, this
- * moves up to the shell and the top bar's green dot stops being a decoration.
+ * What a failed write looks like — the whole sentence, assembled once in
+ * `api/writeQueue.ts` and handed over ready to show. Nothing here composes
+ * wording of its own: a second copy reads right the day it is written and
+ * quietly parts company with the first afterwards.
+ *
+ * 顶栏那颗点已经不是装饰了（见 `SaveDot`）。两者说的不是同一件事，所以两个都
+ * 留着：点说的是「现在整体处于哪一档」，横条说的是「刚才那一笔具体怎么了、你
+ * 的东西还在不在」。
  */
 function WriteErrorNotice() {
   const session = useSession();

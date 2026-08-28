@@ -22,9 +22,13 @@ import {
   patchRelation,
   putCardText,
   type MaterialPatch,
-  type WriteResult,
 } from "./api/writes";
-import { useWriteQueue, type Slot } from "./api/writeQueue";
+import {
+  useWriteQueue,
+  type ReservedSlot,
+  type Slot,
+  type WriteStatus,
+} from "./api/writeQueue";
 import { work as sampleWork } from "./fixture";
 import { ulid } from "./ids";
 import { WorkLoading, WorkUnavailable } from "./WorkGate";
@@ -210,7 +214,7 @@ export type Session = {
   deleteRelation: (id: string) => void;
 
   /**
-   * 资料 — the first slice that actually reaches disk (parent design 3.4
+   * 资料 — the first slice that actually reached disk (parent design 3.4
    * stage 1). Same shape as every mutation above, plus a write: change local
    * state now, send, and put the package's own version back if it did not
    * land. `insertMaterial` still returns its id in the same tick, for the
@@ -223,6 +227,10 @@ export type Session = {
    * Sends the text edits waiting behind their debounce right now. The 资料
    * pane calls it when a field loses focus, so leaving a field is a commit
    * rather than a promise that a timer will get to it.
+   *
+   * 和 `flushCardWrites` 现在是同一条路径——合并器只有一个，因为链只有一条。
+   * 两个名字留着的理由与链上 `flush` / `retry` 分成两个名字是同一条：调用点想说
+   * 的是「资料这一栏我写完了」，不是「把全应用等着的都发出去」。
    */
   flushMaterialWrites: () => void;
   /**
@@ -232,6 +240,16 @@ export type Session = {
    */
   writeError: string | null;
   dismissWriteError: () => void;
+  /**
+   * 顶栏那颗点读的就是它——写入链自己算出来的那一个状态，不是每一片各报各的。
+   *
+   * 四个值映射到顶栏三档：`idle` 与 `saved` 都是「已保存」（刚载入、一次都没写
+   * 过的包，屏幕上每一个字都是从包里读出来的，说它「未保存」是撒谎），`saving`
+   * 是「保存中」，`error` 是「未保存」。**没有「冲突」这一档**——本项目不做保存
+   * 冲突保护（父设计 3.2，用户 2026-08-23 已定），造一档没有来源的状态出来，等于
+   * 让顶栏说一件应用无从知道的事。
+   */
+  saveStatus: WriteStatus;
   /** Writes 初始 when `timeId` is null, otherwise that moment's own version. */
   writeCardText: (kind: CardKind, id: string, timeId: string | null, text: string) => void;
   /**
@@ -256,14 +274,6 @@ export type Session = {
 const SessionContext = createContext<Session | null>(null);
 
 /**
- * How long typing into a 资料 field waits before the edit is sent. Short
- * enough that the window in which a refresh loses a word stays small, long
- * enough that a sentence is one write rather than thirty. Leaving the field
- * sends immediately, so this only bounds the pause, never the commit.
- */
-const MATERIAL_WRITE_DELAY = 300;
-
-/**
  * 设定卡与关系卡在写入链上共用一个槽，所以已确认值是这两张表一起的一份。
  * 理由见 `SessionState` 里注册那一处。
  */
@@ -282,13 +292,17 @@ const copyTensed = <T extends Tensed>(card: T): T => ({
 });
 
 /**
- * 顶栏那三档由 `wire-the-writes` 波 1 接（规格 4.3）。
- *
- * 链已经把 status 算出来了——规格明写「在那之前 `onStatus` 可以先接一个空实现，
- * 但链必须已经把 status 算出来，否则后面要改链」。这里不消费它：接一个没人读
- * 的 state 只会白白多一次渲染。链那边的状态机有自己的测试。
+ * 同一条理由，换成计划节点：`textRefs` 与它两端的 `from` / `to` 都是对象，浅拷
+ * 一层的话，本地状态与已确认值会共享它们——一次本地编辑就会改掉「磁盘上那份」。
  */
-const ignoreWriteStatus = () => {};
+const copyPlanNode = (node: PlanNode): PlanNode => ({
+  ...node,
+  textRefs: node.textRefs.map((ref) => ({
+    ...ref,
+    from: { ...ref.from },
+    to: { ...ref.to },
+  })),
+});
 
 /** 作者眼里这是哪一片——失败横条的第一个词。 */
 const cardScope = (kind: CardKind) =>
@@ -522,14 +536,7 @@ function SessionState({
   );
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [nodes, setNodesState] = useState<PlanNode[]>(() =>
-    (initialNodes ?? work.nodes).map((node) => ({
-      ...node,
-      textRefs: node.textRefs.map((ref) => ({
-        ...ref,
-        from: { ...ref.from },
-        to: { ...ref.to },
-      })),
-    })),
+    (initialNodes ?? work.nodes).map(copyPlanNode),
   );
   const nodesRef = useRef(nodes);
   const [timeNodes, setTimeNodesState] = useState<TimeNode[]>(() =>
@@ -549,24 +556,23 @@ function SessionState({
   );
   const materialsRef = useRef(materials);
   /**
-   * 资料 as the package last confirmed it. Rolling a failed write back means
-   * showing what is on disk, so the one thing worth keeping is exactly that —
-   * not a per-change snapshot, which would still be wrong once two edits are
-   * in flight at the same time.
-   */
-  const confirmedMaterialsRef = useRef(materials);
-  /**
    * Bumped by the service on every write. Kept in state so `planWork` stops
    * quoting the revision the page was loaded at; nothing waits on it and
    * nothing is blocked by it (parent design 3.2).
    */
   const [revision, setRevision] = useState(work.revision);
   const [writeError, setWriteError] = useState<string | null>(null);
+  /**
+   * 顶栏那颗点。**它只从链那里来**：链是唯一知道「还有几笔在飞、上一笔收没收场」
+   * 的东西，任何一片自己再算一份都会在某个时刻和它说不一样的话。
+   */
+  const [saveStatus, setSaveStatus] = useState<WriteStatus>("idle");
   // Overrides only for chapters the author has re-pinned; anything absent
   // falls through to the fixture value.
   const [chapterTimePoints, setChapterTimePoints] = useState<
     Record<string, string | null>
   >({});
+  const chapterTimePointsRef = useRef(chapterTimePoints);
   const [planFocusId, setPlanFocusId] = useState<string | null>(null);
   // The timeline page's own viewing time. Which row is selected *is* that
   // viewing time — a page holding both would be showing two moments at once —
@@ -597,6 +603,7 @@ function SessionState({
   timeNodesRef.current = timeNodes;
   beatsByChapterRef.current = beatsByChapter;
   materialsRef.current = materials;
+  chapterTimePointsRef.current = chapterTimePoints;
 
   const setBeats = (targetChapterId: string, next: Beat[]) => {
     beatsByChapterRef.current = {
@@ -882,15 +889,18 @@ function SessionState({
   });
 
   /**
-   * 卡片这一片接上那条**全应用唯一**的写入链（规格 `write-path-contract.md`）。
+   * 那条**全应用唯一**的写入链（规格 `write-path-contract.md`）。
    *
-   * 卡片是第一个接上来的，等于替四片先验一遍机制；资料那一片眼下还走它自己的
-   * 私有实现（下面 `writeMaterials` 那一段），由 `wire-the-writes` 波 1 收编，
-   * 收编的验收凭证是 `materials.test.tsx` 一行不改仍全绿。**本线不动它。**
+   * 卡片是第一个接上来的，等于替四片先验一遍机制；资料那一片原本另有一套私有
+   * 实现（串行链 / epoch / 已确认快照 / 防抖各一份），`wire-the-writes` 波 1 把
+   * 它收编到这里，验收凭证是 `materials.test.tsx` 一行不改仍全绿。
+   *
+   * **这个文件里不该再有第二套写入机制。** 想给自己那一片另建一条链、一套防抖
+   * 或一份已确认快照的时候，先看规格第 6 节第 6 条：扩这条链，不要 fork 它。
    */
   const queue = useWriteQueue({
     onRevision: setRevision,
-    onStatus: ignoreWriteStatus,
+    onStatus: setSaveStatus,
     onFailure: setWriteError,
   });
 
@@ -1172,82 +1182,148 @@ function SessionState({
     );
 
   /**
-   * Writes go out one at a time and in order. Two edits of the same card
-   * racing each other would otherwise be settled by whichever response came
-   * back last, which is not the order the author typed them in.
+   * 资料这一片的槽。
+   *
+   * 这里原本另有一整套私有的写入机制——串行链、epoch、已确认快照、防抖合并器
+   * 各一份。它们现在都在 `api/writeQueue.ts` 里，四片共用一条，所以那些理由跟着
+   * 机制一起搬了过去（串行见那里的 `chain`，epoch 见 `epoch`，合并器见
+   * `WRITE_DELAY` 与 `pending`，已确认值见 `SlotState.confirmed`）。这一段只剩
+   * 「资料长什么样、怎么放回去、载入时是什么」——一片该知道的就这三件。
    */
-  const materialChainRef = useRef<Promise<void>>(Promise.resolve());
-  /**
-   * Bumped by a rollback. Anything queued behind the write that failed was
-   * composed against a state that has just been thrown away, so it is
-   * dropped rather than sent.
-   */
-  const materialEpochRef = useRef(0);
-  /**
-   * Typing is not one write per keystroke. Edits pile up here and go out
-   * together once the author pauses — or at once when the field is left, so
-   * that clicking away and closing the app does not lose the last sentence.
-   */
-  const pendingMaterialPatchesRef = useRef(new Map<string, MaterialPatch>());
-  const materialTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const rollBackMaterials = (failure: { kind: string; detail: string }) => {
-    materialEpochRef.current += 1;
-    pendingMaterialPatchesRef.current.clear();
-    if (materialTimerRef.current !== null) {
-      clearTimeout(materialTimerRef.current);
-      materialTimerRef.current = null;
-    }
-    setMaterials(confirmedMaterialsRef.current.map((item) => ({ ...item })));
-    setWriteError(
-      failure.kind === "unreachable"
-        ? "资料没能存进包里，刚才的改动已经还原：连不上本机服务。"
-        : `资料没能存进包里，刚才的改动已经还原。服务说：${failure.detail}`,
-    );
-  };
-
-  /**
-   * One material write: it has already happened locally, this sends it and
-   * decides what the package's own copy now is. `confirm` runs only when the
-   * service agreed, so `confirmedMaterialsRef` never drifts ahead of disk.
-   */
-  const writeMaterials = (
-    send: () => Promise<WriteResult>,
-    confirm: (held: readonly Material[]) => Material[],
-  ) => {
-    const epoch = materialEpochRef.current;
-    materialChainRef.current = materialChainRef.current.then(async () => {
-      if (epoch !== materialEpochRef.current) return;
-      const result = await send();
-      if (epoch !== materialEpochRef.current) return;
-      if (!result.ok) {
-        rollBackMaterials(result.failure);
-        return;
-      }
-      confirmedMaterialsRef.current = confirm(confirmedMaterialsRef.current);
-      setRevision(result.revision);
-      setWriteError(null);
+  const materialSlotRef = useRef<Slot<Material[]> | null>(null);
+  if (materialSlotRef.current === null) {
+    materialSlotRef.current = queue.register<Material[]>({
+      read: () => materialsRef.current,
+      /**
+       * 回滚放回去的必须是新对象。两边共用同一批 `Material` 的话，一次本地编辑
+       * 会顺手改掉那份「磁盘上的样子」，回滚就回到了它本来要撤销的那个值上——
+       * 与卡片那边 `copyTensed` 防的是同一件事。
+       */
+      restore: (confirmed) =>
+        setMaterials(confirmed.map((item) => ({ ...item }))),
+      initial: work.materials.map((item) => ({ ...item })),
     });
-  };
+  }
+  const materialSlot = materialSlotRef.current;
 
-  const flushMaterialWrites = () => {
-    if (materialTimerRef.current !== null) {
-      clearTimeout(materialTimerRef.current);
-      materialTimerRef.current = null;
-    }
-    const queued = [...pendingMaterialPatchesRef.current.entries()];
-    pendingMaterialPatchesRef.current.clear();
-    for (const [id, patch] of queued) {
-      writeMaterials(
-        () => patchMaterial(id, patch),
-        (held) =>
-          held.map((item) => (item.id === id ? { ...item, ...patch } : item)),
-      );
-    }
-  };
+  /**
+   * 波 2 / 3 / 4 那三片的槽，**现在就登记，但一个变更函数都不接**。
+   *
+   * 登记的是这一片的形状：它长什么样、怎么把它放回去、载入时是什么。到那一波接
+   * 变更函数时，要动的就只有 `live` 那一个字。
+   *
+   * **全部 `live: false`，这一条不是保守，是必需的。** 一个槽的已确认值靠它自己
+   * 的写入推进；这几片还没接上链，所以它们的已确认值会一直停在载入那一刻。让它
+   * 们参与回滚的话，一次毫不相干的写入失败（资料没存住就够了）会把作者在计划树
+   * 或时间轴上的改动整片打回载入时的样子——**637 条测试没有一条抓得到这件事**，
+   * 是拿探针试出来的。理由的全文在 `writeQueue.ts` 的 `SlotSpec.live`。
+   *
+   * 所以这里拿到的是 `ReservedSlot`：**没有 `write`、没有 `patch`、没有 `commit`**。
+   * 波 2（正文与节拍）、波 3（计划树）、波 4（时间轴）各自接上第一个变更函数时把
+   * `live` 改成 `true`，不改就编译不过。
+   *
+   * 收在 ref 里、眼下没有一个读的地方，和 `cardSlotRef` 是同一个理由：登记只能
+   * 发生一次，而这个组件每次渲染都会重跑。到那一波，读它的就是那一片的变更函数。
+   */
+  const reservedSlotsRef = useRef<{
+    chapterTexts: ReservedSlot;
+    beats: ReservedSlot;
+    planNodes: ReservedSlot;
+    timeNodes: ReservedSlot;
+    chapterTimePoints: ReservedSlot;
+  } | null>(null);
+  if (reservedSlotsRef.current === null) {
+    reservedSlotsRef.current = {
+      /**
+       * 正文按章存一份。屏幕上那份是 `drafts[id] ?? chapter.text`——两个来源一个
+       * 意思，所以槽里放的是**合并之后**的样子，回滚就是把每一章都写回 `drafts`，
+       * 不必去想这一章有没有被改过。
+       */
+      chapterTexts: queue.register<Record<string, string>>({
+        read: () =>
+          Object.fromEntries(
+            work.chapters.map((chapter) => [
+              chapter.id,
+              draftsRef.current[chapter.id] ?? chapter.text,
+            ]),
+          ),
+        restore: (confirmed) => {
+          draftsRef.current = { ...confirmed };
+          setDrafts(draftsRef.current);
+        },
+        initial: Object.fromEntries(
+          work.chapters.map((chapter) => [chapter.id, chapter.text]),
+        ),
+        live: false,
+      }),
+      beats: queue.register<Record<string, Beat[]>>({
+        read: () => beatsByChapterRef.current,
+        restore: (confirmed) => {
+          beatsByChapterRef.current = Object.fromEntries(
+            Object.entries(confirmed).map(([id, beats]) => [
+              id,
+              beats.map((beat) => ({ ...beat })),
+            ]),
+          );
+          setBeatsByChapter(beatsByChapterRef.current);
+        },
+        initial: Object.fromEntries(
+          work.chapters.map((chapter) => [
+            chapter.id,
+            chapter.beats.map((beat) => ({ ...beat })),
+          ]),
+        ),
+        live: false,
+      }),
+      planNodes: queue.register<PlanNode[]>({
+        read: () => nodesRef.current,
+        // 节点自带 `textRefs`，里面的 `from` / `to` 是对象——照 `copyTensed` 的
+        // 理由连它们一起拷，否则一次本地编辑会改到「磁盘上那份」。
+        restore: (confirmed) => setPlanNodes(confirmed.map(copyPlanNode)),
+        initial: (initialNodes ?? work.nodes).map(copyPlanNode),
+        live: false,
+      }),
+      timeNodes: queue.register<TimeNode[]>({
+        read: () => timeNodesRef.current,
+        restore: (confirmed) => setTimeNodes(confirmed.map((node) => ({ ...node }))),
+        initial: work.timeNodes.map((node) => ({ ...node })),
+        live: false,
+      }),
+      /**
+       * 「这一章此刻是什么时候」。本地只存作者重新钉过的那些章（见
+       * `chapterTimePoints` 的声明），槽里同样放合并之后的样子，理由同 `chapterTexts`。
+       */
+      chapterTimePoints: queue.register<Record<string, string | null>>({
+        read: () =>
+          Object.fromEntries(
+            work.chapters.map((chapter) => [
+              chapter.id,
+              chapter.id in chapterTimePointsRef.current
+                ? chapterTimePointsRef.current[chapter.id]
+                : chapter.timePointId,
+            ]),
+          ),
+        restore: (confirmed) => {
+          chapterTimePointsRef.current = { ...confirmed };
+          setChapterTimePoints(chapterTimePointsRef.current);
+        },
+        initial: Object.fromEntries(
+          work.chapters.map((chapter) => [chapter.id, chapter.timePointId]),
+        ),
+        live: false,
+      }),
+    };
+  }
+
+  /** 失败横条里这份资料叫什么。 */
+  const materialLabel = (id: string): string =>
+    materialsRef.current.find((item) => item.id === id)?.title ?? "";
 
   const insertMaterial = () => {
-    flushMaterialWrites();
+    // 这份资料身上可能还压着没发出去的编辑。新建带的是「现在有几份」算出来的
+    // position，而服务端拿包里已存的那些校验它的唯一性——先把等着的发出去，
+    // 这一次才是对着同一份状态算的（规格 2.4）。
+    queue.flush();
     const id = ulid();
     const material: Material = {
       id,
@@ -1257,10 +1333,11 @@ function SessionState({
       body: "",
     };
     setMaterials([...materialsRef.current, material]);
-    writeMaterials(
-      () => createMaterial(material),
-      (held) => [...held, material],
-    );
+    materialSlot.write({
+      send: () => createMaterial(material),
+      confirm: (held) => [...held, material],
+      describe: { scope: "资料", subject: material.title, action: "create" },
+    });
     return id;
   };
 
@@ -1270,29 +1347,31 @@ function SessionState({
         item.id === id ? { ...item, ...patch } : item,
       ),
     );
-    pendingMaterialPatchesRef.current.set(id, {
-      ...pendingMaterialPatchesRef.current.get(id),
-      ...patch,
+    materialSlot.patch<MaterialPatch>({
+      key: id,
+      merge: (previous) => ({ ...previous, ...patch }),
+      send: (merged) => patchMaterial(id, merged),
+      confirm: (held, merged) =>
+        held.map((item) => (item.id === id ? { ...item, ...merged } : item)),
+      describe: { scope: "资料", subject: materialLabel(id), action: "update" },
     });
-    if (materialTimerRef.current !== null)
-      clearTimeout(materialTimerRef.current);
-    materialTimerRef.current = setTimeout(
-      flushMaterialWrites,
-      MATERIAL_WRITE_DELAY,
-    );
   };
 
   const deleteMaterial = (id: string) => {
-    flushMaterialWrites();
+    // 同 `insertMaterial`：先把压在这份资料上的编辑发出去，再删。不然那一笔回来
+    // 是 404——顺序不对，不是内容不对。
+    queue.flush();
+    const name = materialLabel(id);
     const remaining = renumbered(
       materialsRef.current.filter((item) => item.id !== id),
     );
     setMaterials(remaining);
     if (materialId === id) setMaterialId(remaining[0]?.id ?? null);
-    writeMaterials(
-      () => deleteMaterialWrite(id),
-      (held) => renumbered(held.filter((item) => item.id !== id)),
-    );
+    materialSlot.write({
+      send: () => deleteMaterialWrite(id),
+      confirm: (held) => renumbered(held.filter((item) => item.id !== id)),
+      describe: { scope: "资料", subject: name, action: "delete" },
+    });
   };
 
   /** One walk over whichever list holds this kind of card. */
@@ -1594,9 +1673,10 @@ function SessionState({
       insertMaterial,
       updateMaterial,
       deleteMaterial,
-      flushMaterialWrites,
+      flushMaterialWrites: queue.flush,
       writeError,
       dismissWriteError: () => setWriteError(null),
+      saveStatus,
       writeCardText,
       flushCardWrites,
       clearCardVersion,
@@ -1767,6 +1847,7 @@ function SessionState({
       timeNodeId,
       beatsByChapter,
       writeError,
+      saveStatus,
     ],
   );
 
