@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 # Importing the card module registers its aggregate loader, as the application does.
 from backend import cards as _cards  # noqa: F401
 from backend.agent_tools import (
@@ -10,6 +12,46 @@ from backend.agent_tools import (
     search_text,
 )
 from backend.storage import load_work
+
+
+def _assert_no_snapshots(value: object) -> None:
+    if isinstance(value, dict):
+        assert "snapshots" not in value
+        for item in value.values():
+            _assert_no_snapshots(item)
+    elif isinstance(value, list):
+        for item in value:
+            _assert_no_snapshots(item)
+
+
+@pytest.mark.parametrize("shape", [
+    "search_hit", "chapter_hit", "setting_hit", "plan_hit", "material_hit",
+    "search_missing", "chapter_missing", "setting_missing", "plan_missing",
+    "material_missing", "setting_ambiguous",
+])
+def test_every_return_shape_has_current_time_and_safe_missing_or_ambiguous_result(seeded, shape: str) -> None:
+    work = load_work(seeded)
+    results = {
+        "search_hit": search_text(work, "青绫", "t3"),
+        "chapter_hit": read_chapter(work, "c1", "t3"),
+        "setting_hit": read_setting_card(work, "k1", "t3"),
+        "plan_hit": read_plan_node(work, "n1", "t3"),
+        "material_hit": read_material(work, "m1", "t3"),
+        "search_missing": search_text(work, "不存在", "t3"),
+        "chapter_missing": read_chapter(work, "gone", "t3"),
+        "setting_missing": read_setting_card(work, "missing", "t3"),
+        "plan_missing": read_plan_node(work, "missing", "t3"),
+        "material_missing": read_material(work, "missing", "t3"),
+        "setting_ambiguous": read_setting_card({
+            "concepts": [{"id": "a", "title": "同名", "snapshots": {"t": "secret"}},
+                         {"id": "b", "title": "同名"}]}, "同名", "t3"),
+    }
+    assert len(results) >= 11
+    result = results[shape]
+    assert "此刻" in result and "now_time_id" in result and "now_time_title" in result
+    if not result["found"]:
+        assert "查不到" in result.get("message", "") or result.get("ambiguous") is True
+    _assert_no_snapshots(result)
 
 
 def test_search_text_returns_hit_and_current_time(seeded) -> None:
