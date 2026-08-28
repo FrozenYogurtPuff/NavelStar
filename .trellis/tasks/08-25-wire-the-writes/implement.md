@@ -192,6 +192,10 @@
 - **派完就更新那个子 worktree 的卡片**，写一句它在做什么；收活或退回时改掉
 - **一波收口之后自己接着派下一波，不等 CONTROL 回话。** 只有三件事该停：需要人拍板（用 `ask` 阻塞）、撞上跨树的事、整棵树干完了
 - **每份任务书必须写「`worker_done` 发不出去时把 hash 写在终端第一行然后停下」**（见 `research/w1-briefs.md` 公共段）
+- **每个回合的最后一个工具调用必须是 `check --wait`。** 总结写在等待**之前**，不写在之后——
+  一句「等结论出来我再处理」是计划不是动作，回合一结束就没人在等，worker 报上来的东西
+  只会躺在收件箱里。自查一招：`orca terminal read --terminal <自己的 handle>`，
+  看状态栏有没有 `N shell`；没有就是没在等
 - **`check --wait` 超时后第一件事是扫分支，不是接着等**：
   ```bash
   for B in <本波每条 worker 分支>; do echo "$B: $(git rev-list --count wire-the-writes..$B)"; done

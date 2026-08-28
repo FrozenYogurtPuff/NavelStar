@@ -108,6 +108,14 @@ frontend/src/timeline.test.tsx      （新建）
 
 ---
 
+### 发消息看着成功、对方却毫无反应
+
+`orca terminal send` **漏了 `--enter` 时会返回 `ok: true`**，但那段字只是停在对方的输入行里，
+从来没提交。返回值说的是「送到了终端」，不是「对方收到了」。
+
+对方长时间没反应时，**先 `orca terminal read --terminal <handle>` 看它的输入行**，
+再补一次 `terminal send --terminal <handle> --enter`。不要直接重发整段——那会变成两条。
+
 ## 两波都要交代的公共部分
 
 与 `w1-briefs.md` 的公共段相同，**包括**：

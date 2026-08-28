@@ -149,6 +149,14 @@ frontend/src/api/schema.ts        （只准是 npm run api:generate 的产物，
 
 ## 三份都要交代的公共部分
 
+### 发消息看着成功、对方却毫无反应
+
+`orca terminal send` **漏了 `--enter` 时会返回 `ok: true`**，但那段字只是停在对方的输入行里，
+从来没提交。返回值说的是「送到了终端」，不是「对方收到了」。
+
+对方长时间没反应时，**先 `orca terminal read --terminal <handle>` 看它的输入行**，
+再补一次 `terminal send --terminal <handle> --enter`。不要直接重发整段——那会变成两条。
+
 ### `worker_done` 发不出去时怎么办（**必写进每一份任务书**）
 
 `orca orchestration send` 有一类失败很常见：`--text` / `--body` 用双引号内联时，
