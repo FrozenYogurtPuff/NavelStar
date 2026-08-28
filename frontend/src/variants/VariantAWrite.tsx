@@ -1551,7 +1551,7 @@ function HistorySheet() {
       >
         <div className="flex items-start justify-between">
           <div>
-            <Kicker className="text-[#9c9187]">版本与恢复</Kicker>
+            <Kicker className="text-[#9c9187]">本章修订</Kicker>
             <h2 className="mt-2 font-serif text-2xl text-[#2d3733]">
               第三章的修订
             </h2>

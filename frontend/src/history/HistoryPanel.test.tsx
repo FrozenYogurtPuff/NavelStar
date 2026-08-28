@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { HistoryRestoreResponse, HistoryVersion } from "../api/writes";
 import { HistoryPanel } from "./HistoryPanel";
@@ -228,11 +228,18 @@ describe("还原", () => {
     await waitFor(() => expect(button).toBeEnabled());
     fireEvent.click(button);
 
-    await waitFor(() => expect(onRestored).toHaveBeenCalledWith(restored));
+    await waitFor(() => expect(onRestored).toHaveBeenCalled());
     expect(
       calls.some((call) => call.method === "POST" && call.url.endsWith("/history/m1/restore")),
     ).toBe(true);
-    expect(await screen.findByRole("status")).toHaveTextContent("可以再撤销回去");
+
+    // 回执**必须交到调用点手上**。只断言面板里画出了那句话是不够的：今天调用点
+    // 会整页重载，面板连同它自己的提示一起没了，那种断言绿了也和作者看到的东西
+    // 无关。真正送到作者眼前的是这第二个参数（见 `VariantA` 的 `RestoreNotice`）。
+    expect(onRestored).toHaveBeenCalledWith(
+      restored,
+      expect.stringContaining("可以再撤销回去"),
+    );
   });
 
   it("确认之后收到 404：说这一份被自动清理掉了，不交给调用点", async () => {
@@ -269,5 +276,102 @@ describe("还原", () => {
       expect(within(confirm).getByText(/自动清理/)).toBeInTheDocument();
     });
     expect(within(confirm).queryByRole("button", { name: "还原" })).not.toBeInTheDocument();
+  });
+});
+
+/**
+ * 防混第 4 条在**组件层**的那一半。
+ *
+ * `versions.test.ts` 那条只对 `versions.ts` 的导出求值，`HistoryPanel.tsx` 自己那十几条
+ * 字面量一条都不在它的集合里——把「正在读历史版本…」改成「正在读版本…」，677 条照样全绿。
+ * 这一条把面板真正画出来的字（含 `aria-label`）整个扫一遍，堵上那一半。
+ */
+describe("防混第 4 条 · 组件层文案", () => {
+  /** 面板此刻画出来的全部人话：正文 + 每一个 aria-label。 */
+  const wordsOnScreen = (): string => {
+    const labels = [...document.body.querySelectorAll("[aria-label]")]
+      .map((node) => node.getAttribute("aria-label") ?? "")
+      .join(" ");
+    return `${document.body.textContent ?? ""} ${labels}`;
+  };
+
+  const bareVersionIn = (text: string): boolean =>
+    text.split("历史版本").join("").includes("版本");
+
+  it("面板每一屏都不出现单独的「版本」二字", async () => {
+    const seen: string[] = [];
+
+    /*
+     * 〇 · 还在读，以及 一 · 一份都没有。
+     *
+     * 评审举的例子（「正在读历史版本…」→「正在读版本…」）就在读取中这一屏。用一个
+     * **可以由测试放行**的 promise 把它按住，捕完再放行——不要用永不落定的 promise：
+     * 那会在整个套件跑完之前一直挂着一个未决的请求，是这一份文件里唯一一处这样的东西，
+     * 而「跑一千次绿一千次」和「留着一个不确定因素」是两回事。
+     */
+    let release: (response: Response) => void = () => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise<Response>((resolve) => (release = resolve))),
+    );
+    open();
+    await screen.findByText(/正在读/);
+    seen.push(wordsOnScreen());
+
+    release(json(200, []));
+    await screen.findByText(/还没有存下任何一份/);
+    seen.push(wordsOnScreen());
+    cleanup();
+
+    // 二 · 列表读回来了，手动 + 自动都展开。
+    service();
+    open();
+    await screen.findByText("改结局之前");
+    fireEvent.click(screen.getByRole("button", { name: /自动存下的/ }));
+    seen.push(wordsOnScreen());
+
+    // 三 · 确认框（可还原）与四 · 确认框（快照损坏）。
+    fireEvent.click(screen.getAllByRole("button", { name: "还原到这一份" })[0]);
+    await screen.findByRole("dialog", { name: "还原确认" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "还原" })).toBeEnabled());
+    seen.push(wordsOnScreen());
+    cleanup();
+
+    service((call) =>
+      call.url.includes("/restore-impact")
+        ? json(200, { packageTitle: "巡夜司", createdAt: at(1, 2, 9, 30), integrityOk: false })
+        : null,
+    );
+    open();
+    await screen.findByText("改结局之前");
+    fireEvent.click(screen.getAllByRole("button", { name: "还原到这一份" })[0]);
+    await screen.findByRole("dialog", { name: "还原确认" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "还原" })).toBeDisabled());
+    seen.push(wordsOnScreen());
+    cleanup();
+
+    // 五 · 历史面不可用。
+    service((call) =>
+      call.method === "GET" && call.url.endsWith("/history")
+        ? json(500, { error: "invalid_package", detail: "history index unreadable" })
+        : null,
+    );
+    open();
+    await screen.findByText(/历史版本暂时不可用/);
+    seen.push(wordsOnScreen());
+
+    // 断言是对集合求值的：先把集合钉成非空、而且确实是画出来的东西。
+    expect(seen.length).toBe(6);
+    expect(seen[0]).toContain("正在读");
+    expect(seen[1]).toContain("还没有存下任何一份");
+    expect(seen[2]).toContain("你自己存的");
+    expect(seen[3]).toContain("还原到这一份");
+    expect(seen[4]).toContain("损坏");
+    expect(seen[5]).toContain("写入不受影响");
+    // 五屏都确实被扫到了，而且这个扫描看得见「版本」二字——面板标题就含它。
+    // 没有这一句，下面那条过滤器在扫到空串时也会说「合规」。
+    expect(seen.every((text) => text.includes("历史版本"))).toBe(true);
+
+    expect(seen.filter(bareVersionIn)).toEqual([]);
   });
 });

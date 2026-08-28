@@ -36,10 +36,18 @@ const at = (
   minute: number,
 ): string => new Date(year, month - 1, day, hour, minute).toISOString();
 
+/**
+ * `packageTitle` 一律喂成**真的时间点名**。
+ *
+ * 这是防混第 5 条唯一抓得住的回归形状：`label` 是作者自己打的字（他把一份存成
+ * 「结案前夜」是他的自由，界面照原样显示不算违规），而 `packageTitle` 是**系统填进去
+ * 的**，它一旦被透传到界面上，列表里就出现了一个不该出现的名字。喂成「巡夜司」的话，
+ * 把 `versionTitle` 换成 `(v) => v.packageTitle` 这种很自然的回归**检查不出来**。
+ */
 const version = (over: Partial<HistoryVersion> & { id: string }): HistoryVersion => ({
   createdAt: at(2026, 8, 28, 14, 2),
   label: "",
-  packageTitle: "巡夜司",
+  packageTitle: "青绫抵司",
   source: "session",
   ...over,
 });
@@ -162,7 +170,7 @@ describe("versionTitle", () => {
       id: "m",
       source: "manual",
       label: "改结局之前",
-      packageTitle: "这是包被串之前的旧作品名",
+      packageTitle: "南市火后",
     });
     expect(versionTitle(stale)).not.toContain(stale.packageTitle);
   });
@@ -357,7 +365,7 @@ describe("防混（design 6）", () => {
         now,
       ),
       restoreConfirmView(failed<HistoryRestoreImpact>("not_found"), now),
-      restoreConfirmView(failed<HistoryRestoreImpact>("write_busy"), now),
+      restoreConfirmView(failed<HistoryRestoreImpact>("invalid_response", "还原预检的响应形状不对。"), now),
     ];
 
     return [
