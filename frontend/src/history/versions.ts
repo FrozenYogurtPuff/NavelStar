@@ -170,6 +170,11 @@ export function groupVersions(versions: readonly HistoryVersion[]): VersionGroup
  * 是假的。同一个函数说两件不同的事，比两句话更贵。
  */
 function reasonOf(failure: WriteFailure): string {
+  // 没有 `write_busy` 这一支，而且不该加：历史版本的四条路由一条都不经过
+  // `backend/plan.py` 的 `_write_package`（`history_write_guard` 也明确排除了
+  // `/history` 前缀），而且就算后端回了它，`writes.ts` 的 `request()` 把 502-504
+  // 一律判成 `unreachable`，这个 kind 根本走不到这里。**留一支到不了的分支，
+  // 下一个人会以为它是活的**，而拿它当测试输入就是拿一个不可能的状态当验过。
   switch (failure.kind) {
     case "unreachable":
       return "连不上本机服务（后端没起来？）";
@@ -177,8 +182,6 @@ function reasonOf(failure: WriteFailure): string {
       return "它已经不在了";
     case "invalid_snapshot":
       return "它的快照读不出来，文件可能损坏";
-    case "write_busy":
-      return "包正被别的写入占着，稍后再试";
     case "invalid_request":
     case "invalid_package":
       return failure.detail;

@@ -147,8 +147,12 @@ export function HistoryPanel({
   /**
    * 还原成功之后。**调用点必须把整个应用的状态换掉**——理由见 `VariantA` 里那一处
    * 的注释，那是这条不变量今天唯一的落点。
+   *
+   * `message` 是已经组装好的那句回执（含「可以再撤销回去」）。**它必须由调用点负责
+   * 送到作者眼前**：今天换状态的手段是整页重载，而重载会把这个面板连同它自己的提示
+   * 一起带走——回执在这里 `setNotice` 一次是不够的，那一帧作者根本看不到。
    */
-  onRestored: (restored: HistoryRestoreResponse) => void;
+  onRestored: (restored: HistoryRestoreResponse, message: string) => void;
 }) {
   const [load, setLoad] = useState<Fetched<HistoryVersion[]> | null>(null);
   const [automaticOpen, setAutomaticOpen] = useState(false);
@@ -196,11 +200,14 @@ export function HistoryPanel({
     if (busy) return;
     setBusy(true);
     const result = await restoreHistoryVersion(version.id);
-    setNotice(restoreOutcomeMessage(result, clock));
+    const message = restoreOutcomeMessage(result, clock);
+    setNotice(message);
     setConfirming(null);
     setBusy(false);
     if (result.ok) {
-      onRestored(result.value);
+      // 同一句话，一个组装点。面板里显示一次是给「调用点不重载」的将来留的
+      // （波 4 的 `reloadWork()`），今天真正送到作者眼前的是这个参数。
+      onRestored(result.value, message);
       return;
     }
     // 失败里有一种是「这一份刚被自动清理掉了」，列表因此已经过期。

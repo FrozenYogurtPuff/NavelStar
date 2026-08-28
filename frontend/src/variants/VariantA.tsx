@@ -27,6 +27,11 @@ import {
   timeTitle,
 } from "../model";
 import { HistoryPanel } from "../history/HistoryPanel";
+import {
+  clearRestoreNotice,
+  readRestoreNotice,
+  stashRestoreNotice,
+} from "../history/restoreNotice";
 import { useSession } from "../session";
 import type { Concept, Material, NarrativePoint, NarrativeSpan, PlanNode, Relation, SettingView, Surface, Work } from "../types";
 import { Caret, Chevron, Glyph, Kicker, Rule, Tag, TinyButton } from "../ui";
@@ -130,11 +135,57 @@ function NowStrip() {
  * 那一波正是把最后两个 ReservedSlot 翻成 live 的一波：**这个洞的爆炸半径正比于活槽
  * 数量**，今天漏掉的是三片，波 4 之后漏掉的是整部作品——所以它排在那里，不是遗留条目。
  *
- * 顺带：还原成功那句「可以再撤销回去」会被这次重载冲掉。作者不会因此丢掉那条信息
- * ——重载后的列表最上面就是那条「还原前」，它本身就是那句话的凭证。
+ * **回执必须自己穿过这次重载。** 重载会把面板连同它刚 `setNotice` 的那句话一起带走——
+ * 实测在 `reload()` 被调用的那一刻，那句话还没进 DOM。作者按下这一格里唯一一个破坏性
+ * 动作，页面一闪，什么都没说；而「可以再撤销回去」**正是让他敢按下去的那句话**，
+ * 兑现了却没人告诉他，等于没兑现。所以先把它写进 `sessionStorage`，重载之后由
+ * `TopBar` 读出来显示一次（见 `RestoreNotice`）。
+ *
+ * 不能反过来「先把提示显示完再重载」：那会把还原后到重载前那段窗口重新打开，
+ * 在途的写入会带着还原前的已确认状态落到新世界上。
  */
-function reloadAfterRestore() {
+function reloadAfterRestore(_restored: unknown, message: string) {
+  stashRestoreNotice(message);
   window.location.reload();
+}
+
+/**
+ * 重载之后那条回执。**读是纯的、清在 effect 里**——应用跑在 `StrictMode` 下，
+ * 初始挂载时两者都会跑两次，拆开之后跑几次都是同一个结果（见 `restoreNotice.ts`）。
+ *
+ * 带一颗「打开历史版本」：撤销就在那个面板里，别让作者自己想起来去哪儿找。
+ */
+function RestoreNotice({ onOpen }: { onOpen: () => void }) {
+  const [message, setMessage] = useState(() => readRestoreNotice());
+  useEffect(() => {
+    clearRestoreNotice();
+  }, []);
+
+  if (message === null) return null;
+  return (
+    <div
+      role="status"
+      className="flex shrink-0 items-center gap-3 border-t border-[#e6dcc8] bg-[#f6f0e4] px-6 py-2.5 text-[13px] text-[#6b5a33]"
+    >
+      <Glyph name="check" className="text-[14px] text-[#8a7433]" />
+      <span className="min-w-0 flex-1">{message}</span>
+      <button
+        type="button"
+        onClick={onOpen}
+        className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[12px] text-[#5c554e] transition hover:bg-[#fffdf9]"
+      >
+        打开历史版本
+      </button>
+      <button
+        type="button"
+        aria-label="收起这条提示"
+        onClick={() => setMessage(null)}
+        className="shrink-0 rounded-lg px-2 py-1 text-[#a1968b] transition hover:bg-white"
+      >
+        <Glyph name="close" />
+      </button>
+    </div>
+  );
 }
 
 function TopBar() {
@@ -206,6 +257,7 @@ function TopBar() {
         </div>
       </div>
       <NowStrip />
+      <RestoreNotice onOpen={() => setVersionsOpen(true)} />
       {versionsOpen &&
         createPortal(
           <HistoryPanel
