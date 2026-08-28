@@ -106,3 +106,11 @@
 - `revisions` / `context` / `candidates` / `analysis` / `thread` 五个面板的真实实现（`withMockedPanels` 的去留只做评估，不在本轮实现那些界面）
 - 项目包的打开 / 切换 UI（另有 backlog 记录）
 - 卷纲 / 章纲（另立任务）
+
+## 第四轮 review 之后的范围变更（2026-08-28）
+
+- **⑩「本节点指到的某一刻还没有子节点接手」整条移除。** 需求原文保留在上文与 `design.md` 第 3 节。
+  移除理由：该检查假定计划树是严格分解，而作者的树是父子共同持有。见 `design.md` 5.5。
+- **⑤ 正文段名「章号在括号外」的形状撤回**，回到整串加括号。见 `design.md` 5.4 与
+  `research/chapter-numbering-is-not-a-field.md`。
+- 其余六条（编号与「」、计划检查折叠条、去「提示：」、两族箭头改 SVG、三处箭头收口）已交付。
