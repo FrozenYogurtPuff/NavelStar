@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
 from pydantic_ai.models.test import TestModel
 
 import backend.agent as agent_module
@@ -155,12 +156,67 @@ def test_focus_mismatch_is_rejected_before_stream_and_does_not_poison_thread(see
         assert conn.execute("SELECT count(*) FROM round WHERE thread_id='t'").fetchone()[0] == 1
 
 
+def test_server_history_is_loaded_in_chronological_order_and_sent_to_model(
+    seeded: Path, monkeypatch,
+) -> None:
+    save_round(seeded, thread_id="history", round_id="r1", focus={}, user_message="第一问",
+               context_text="", messages=[
+                   ModelRequest(parts=[UserPromptPart(content="第一问")]),
+                   ModelResponse(parts=[TextPart(content="第一答")]),
+               ], tool_calls=[])
+    save_round(seeded, thread_id="history", round_id="r2", focus={}, user_message="第二问",
+               context_text="", messages=[
+                   ModelRequest(parts=[UserPromptPart(content="第二问")]),
+                   ModelResponse(parts=[TextPart(content="第二答")]),
+               ], tool_calls=[])
+    observed: dict[str, object] = {}
+
+    async def stream_function(messages, _agent_info):
+        observed["messages"] = messages
+        yield "第三答"
+
+    function_model = __import__(
+        "pydantic_ai.models.function", fromlist=["FunctionModel"]
+    ).FunctionModel(stream_function=stream_function)
+    monkeypatch.setattr(agent_module, "configured_model", lambda: function_model)
+    body = json.dumps({
+        "threadId": "history", "runId": "r3",
+        "messages": [{"id": "u3", "role": "user", "content": "第三问"}],
+        "tools": [], "context": [], "forwardedProps": {},
+    }).encode()
+    sent = False
+
+    async def receive():
+        nonlocal sent
+        if not sent:
+            sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        await asyncio.sleep(3600)
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def run():
+        from starlette.requests import Request
+        request = Request({"type": "http", "method": "POST", "path": "/agent/chat",
+                           "headers": [], "query_string": b""}, receive)
+        response = await agent_module.dispatch(request, str(seeded), thread_id="history",
+                                               now_time_id="t1", focus={})
+        async for _ in response.body_iterator:
+            pass
+
+    asyncio.run(run())
+    rendered = repr(observed["messages"])
+    assert rendered.index("第一问") < rendered.index("第一答")
+    assert rendered.index("第一答") < rendered.index("第二问")
+    assert rendered.index("第二问") < rendered.index("第二答")
+    assert rendered.index("第二答") < rendered.index("第三问")
+
+
 def test_thread_focus_is_immutable_and_each_round_keeps_focus(tmp_path: Path) -> None:
     package = tmp_path / "book.navelstar"
     package.mkdir()
     save_round(package, thread_id="t", round_id="r1", focus={"id": "c1"}, user_message="q1",
                context_text="", messages=[], tool_calls=[])
-    with pytest.raises(ValueError, match="focus"):
+    with pytest.raises(Exception, match="focus"):
         save_round(package, thread_id="t", round_id="r2", focus={"id": "c2"}, user_message="q2",
                    context_text="", messages=[], tool_calls=[])
     with sqlite3.connect(package / "collab.sqlite3") as conn:

@@ -8,6 +8,14 @@ from pathlib import Path
 from typing import Any
 
 
+class ThreadFocusConflictError(Exception):
+    """A client attempted to reuse a collaboration thread for another focus."""
+
+
+class InvalidCollaborationHistoryError(Exception):
+    """Stored collaboration messages cannot be decoded by this build."""
+
+
 def _now() -> str:
     return datetime.now(UTC).isoformat()
 
@@ -53,7 +61,7 @@ def validate_thread_focus(package: str | Path, thread_id: str, focus: dict[str, 
     with _connect(package) as conn:
         existing = conn.execute("SELECT focus_json FROM thread WHERE id=?", (thread_id,)).fetchone()
     if existing is not None and existing[0] != focus_json:
-        raise ValueError("thread focus cannot change")
+        raise ThreadFocusConflictError("thread focus cannot change")
 
 
 def load_history(package: str | Path, thread_id: str) -> list[Any]:
@@ -64,8 +72,13 @@ def load_history(package: str | Path, thread_id: str) -> list[Any]:
             (thread_id,),
         ).fetchall()
     messages: list[Any] = []
-    for row in rows:
-        messages.extend(ModelMessagesTypeAdapter.validate_json(row[0]))
+    try:
+        for row in rows:
+            messages.extend(ModelMessagesTypeAdapter.validate_json(row[0]))
+    except ValueError as exc:
+        raise InvalidCollaborationHistoryError(
+            "协作历史无法读取；请保留作品包并联系支持人员"
+        ) from exc
     return messages
 
 
@@ -83,7 +96,7 @@ def save_round(
             # Defensive transaction-level guard for direct callers. The HTTP
             # path validates before dispatch so an answer is never streamed
             # before this rejection.
-            raise ValueError("thread focus cannot change")
+            raise ThreadFocusConflictError("thread focus cannot change")
         conn.execute(
             "INSERT INTO thread(id,focus_json,created_at,updated_at) VALUES(?,?,?,?) "
             "ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at",
