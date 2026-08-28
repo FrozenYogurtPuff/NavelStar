@@ -1,0 +1,53 @@
+{
+  "timeNodes": [
+    {"id":"sf1","parentId":null,"position":0,"kind":"folder"},
+    {"id":"t7","parentId":"sf1","position":0,"kind":"point"},
+    {"id":"t0","parentId":"sf1","position":1,"kind":"point"},
+    {"id":"sf2","parentId":null,"position":1,"kind":"folder"},
+    {"id":"t1","parentId":"sf2","position":0,"kind":"point"},
+    {"id":"t2","parentId":"sf2","position":1,"kind":"point"},
+    {"id":"sf3","parentId":"sf2","position":2,"kind":"folder"},
+    {"id":"t3","parentId":"sf3","position":0,"kind":"point"},
+    {"id":"t4","parentId":"sf3","position":1,"kind":"point"},
+    {"id":"t5","parentId":"sf3","position":2,"kind":"point"},
+    {"id":"sf4","parentId":null,"position":2,"kind":"folder"}
+  ],
+  "cards": {
+    "range_from": {"description":"初始描述","snapshots":{},"existsFrom":"t3","existsUntil":null},
+    "range_until": {"description":"初始描述","snapshots":{},"existsFrom":null,"existsUntil":"t2"},
+    "carry": {"description":"初始描述","snapshots":{"t1":"早","t4":"晚"},"existsFrom":null,"existsUntil":null},
+    "tree_order": {"description":"初始描述","snapshots":{"t7":"树序较早"},"existsFrom":null,"existsUntil":null},
+    "before_first": {"description":"初始描述","snapshots":{"t4":"晚"},"existsFrom":null,"existsUntil":null},
+    "orphan": {"description":"初始描述","snapshots":{"t-gone":"孤儿"},"existsFrom":null,"existsUntil":null},
+    "relation": {"description":"关系初始","snapshots":{"t3":"关系版本"},"existsFrom":"t3","existsUntil":null},
+    "wide": {"description":"初始描述","snapshots":{"t0":"最早","t1":"登场那一刻","t2":"退场那一刻","t3":"最晚"},"existsFrom":"t0","existsUntil":"t3"},
+    "narrow": {"description":"初始描述","snapshots":{"t0":"最早","t1":"登场那一刻","t2":"退场那一刻","t3":"最晚"},"existsFrom":"t1","existsUntil":"t2"},
+    "only_outside": {"description":"初始描述","snapshots":{"t0":"只此一版"},"existsFrom":"t1","existsUntil":"t2"},
+    "initial_only": {"description":"初始描述","snapshots":{},"existsFrom":"t5","existsUntil":"t5"},
+    "k5": {"id":"k5","title":"程录事","type":"人物","description":"北衙录事。名册第三十七行的墨点出自他手。","snapshots":{},"existsFrom":"t3","existsUntil":null},
+    "k1": {"id":"k1","title":"沈砚","type":"人物","description":"初始沈砚","snapshots":{"t3":"沈砚的第三章版本"},"existsFrom":null,"existsUntil":null},
+    "rel1": {"id":"rel1","aId":"k1","bId":"k5","type":"怀疑","directed":true,"description":"关系初始","snapshots":{"t3":"关系第三章版本","t5":"关系第五章版本"},"existsFrom":"t3","existsUntil":null}
+  },
+  "cases": [
+    {"name":"before existsFrom","card":"range_from","time":"t1","expected":{"state":"not-yet"}},
+    {"name":"initial before named point","card":"range_from","time":null,"expected":{"state":"not-yet"}},
+    {"name":"exact existsFrom","card":"range_from","time":"t3","expected":{"state":"active","text":"初始描述","as_of":null}},
+    {"name":"exact existsUntil active","card":"range_until","time":"t2","expected":{"state":"active","text":"初始描述","as_of":null}},
+    {"name":"after existsUntil","card":"range_until","time":"t3","expected":{"state":"ended"}},
+    {"name":"carry latest earlier snapshot","card":"carry","time":"t3","expected":{"state":"active","text":"早","as_of":"t1"}},
+    {"name":"tree preorder beats id order","card":"tree_order","time":"t0","expected":{"state":"active","text":"树序较早","as_of":"t7"}},
+    {"name":"carry latest snapshot","card":"carry","time":"t5","expected":{"state":"active","text":"晚","as_of":"t4"}},
+    {"name":"fallback initial","card":"before_first","time":"t1","expected":{"state":"active","text":"初始描述","as_of":null}},
+    {"name":"ignore orphan snapshot","card":"orphan","time":"t5","expected":{"state":"active","text":"初始描述","as_of":null}},
+    {"name":"relation same projection","card":"relation","time":"t4","expected":{"state":"active","text":"关系版本","as_of":"t3"}},
+    {"name":"narrow silences first","card":"narrow","time":"t0","expected":{"state":"not-yet"}},
+    {"name":"narrow keeps from endpoint","card":"narrow","time":"t1","expected":{"state":"active","text":"登场那一刻","as_of":"t1"}},
+    {"name":"narrow keeps until endpoint","card":"narrow","time":"t2","expected":{"state":"active","text":"退场那一刻","as_of":"t2"}},
+    {"name":"narrow after endpoint falls back to ended","card":"narrow","time":"t3","expected":{"state":"ended"}},
+    {"name":"only outside falls back initial","card":"only_outside","time":"t1","expected":{"state":"active","text":"初始描述","as_of":null}},
+    {"name":"initial description survives narrow range","card":"initial_only","time":"t5","expected":{"state":"active","text":"初始描述","as_of":null}},
+    {"name":"projectCard not-yet","card":"k5","time":"t1","expected":{"state":"not-yet"}},
+    {"name":"projectCard active version","card":"k1","time":"t5","expected":{"state":"active","text":"沈砚的第三章版本","as_of":"t3"}},
+    {"name":"projectCard relation active version","card":"rel1","time":"t5","expected":{"state":"active","text":"关系第五章版本","as_of":"t5"}}
+  ]
+}
