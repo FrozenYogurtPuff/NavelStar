@@ -26,6 +26,7 @@ import {
   timePointsOf,
   timeTitle,
 } from "../model";
+import { HistoryPanel } from "../history/HistoryPanel";
 import { useSession } from "../session";
 import type { Concept, Material, NarrativePoint, NarrativeSpan, PlanNode, Relation, SettingView, Surface, Work } from "../types";
 import { Caret, Chevron, Glyph, Kicker, Rule, Tag, TinyButton } from "../ui";
@@ -104,9 +105,42 @@ function NowStrip() {
   );
 }
 
+/**
+ * 还原成功之后，整个应用必须换掉手里那份状态。
+ *
+ * **为什么是整页重载。** 判据不是 `revision`——它还原后会倒退、之后还会重号，拿数字
+ * 比大小会判反。真正的判据是「`restore` 成功返回了」，收到之后要重新 `GET /work`，
+ * 并把 `writeQueue` 的**已确认状态整体换掉**（design 5.4 第 5 步 / 交接第 2 条）。
+ * 而 `frontend/src/api/writeQueue.ts` 今天没有这个入口：只有槽级的 `slot.commit()`，
+ * 没有队列级的「作废在途 + 整体换掉」；触发重读的 `LoadedSessionProvider` 也没有把
+ * `reloadWork()` 暴露到 `Session` 上。那两个文件属于 `wire-the-writes` 那棵树，
+ * 按写入规格第 6.6 条不在这一格里私自扩——已 `ask`，协调端定为本波先这样接。
+ *
+ * **它凭什么是对的。** 进程重来一次，`useWriteQueue` 那条链连同已确认状态、`epoch`、
+ * 合并器里待发的那些、`keepFailed`、错误横条全部一起没了，新链从新读到的 `work` 起步
+ * ——正是这条不变量要的效果。**这不是图省事，是今天唯一能把这件事做对的接法。**
+ * 少了它，链手里还攥着还原前的已确认状态，下一次写入失败回滚就会把还原前的内容写回去。
+ *
+ * **什么时候换掉、谁来给。** `resetConfirmed()`（epoch+1 / 清合并器 / 清 keepFailed /
+ * 收横条）与 `Session.reloadWork()` 由 **`wire-the-writes` 波 4**（时间轴那一波）提供，
+ * 已接单，不是「将来某天」。落地之后把下面这一行 `window.location.reload()` 换成
+ * `session.reloadWork()`（内部：重新 `GET /work` → `queue.resetConfirmed()` →
+ * 各槽 `commit` 新值），这个文件其余一行都不用动。
+ *
+ * 那一波正是把最后两个 ReservedSlot 翻成 live 的一波：**这个洞的爆炸半径正比于活槽
+ * 数量**，今天漏掉的是三片，波 4 之后漏掉的是整部作品——所以它排在那里，不是遗留条目。
+ *
+ * 顺带：还原成功那句「可以再撤销回去」会被这次重载冲掉。作者不会因此丢掉那条信息
+ * ——重载后的列表最上面就是那条「还原前」，它本身就是那句话的凭证。
+ */
+function reloadAfterRestore() {
+  window.location.reload();
+}
+
 function TopBar() {
   const session = useSession();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [versionsOpen, setVersionsOpen] = useState(false);
   const nav: { id: Surface; label: string; icon: string }[] = [
     { id: "write", label: "创作", icon: "write" },
     { id: "plan", label: "故事计划", icon: "plan" },
@@ -144,11 +178,24 @@ function TopBar() {
         <div className="flex items-center gap-3 text-[13px] text-[#8d8277]">
           <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-emerald-500" />已保存</span>
           <div className="relative">
-            <TinyButton className="border border-[#d8cfc4] bg-white text-[#5c554e]" onClick={() => setMenuOpen(!menuOpen)}>
+            <TinyButton aria-label="作品菜单" aria-expanded={menuOpen} className="border border-[#d8cfc4] bg-white text-[#5c554e]" onClick={() => setMenuOpen(!menuOpen)}>
               <Glyph name="more" />
             </TinyButton>
             {menuOpen && (
               <div className="absolute right-0 top-9 z-30 w-36 rounded-xl border border-[#d8cfc4] bg-white p-1.5 text-[#4d4742] shadow-xl">
+                {/* 作品级的唯一入口（design 6.1）。**不出现在世界观页面内**——
+                    那里是设定卡与关系卡的版本轴，两者不同框。 */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setVersionsOpen(true);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"
+                >
+                  <Glyph name="file" />历史版本…
+                </button>
+                <Rule className="my-1" />
                 <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="import" />导入 TXT</button>
                 <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="export" />导出整书</button>
                 <Rule className="my-1" />
@@ -159,6 +206,14 @@ function TopBar() {
         </div>
       </div>
       <NowStrip />
+      {versionsOpen &&
+        createPortal(
+          <HistoryPanel
+            onClose={() => setVersionsOpen(false)}
+            onRestored={reloadAfterRestore}
+          />,
+          document.body,
+        )}
     </header>
   );
 }
