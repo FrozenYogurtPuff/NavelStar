@@ -25,7 +25,6 @@ import {
   timeNodeById,
   timePointsOf,
   timeTitle,
-  timeUncoveredByChildren,
 } from "../model";
 import { useSession } from "../session";
 import type { Concept, Material, NarrativePoint, NarrativeSpan, PlanNode, Relation, SettingView, Surface, Work } from "../types";
@@ -465,13 +464,6 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
       entry.kind === "self"
         ? `本节点对应时间是「${timeTitle(currentWork, node.timePointId)}」，但第 ${entry.place} 处对应正文落在「${timeTitle(currentWork, entry.timePointId)}」`
         : `本节点对应时间是「${timeTitle(currentWork, node.timePointId)}」，但子节点 ${nodeMention(currentWork, entry.node.id)}落在「${timeTitle(currentWork, entry.timePointId)}」`,
-    ),
-    // 另一条判定，和上面那条并存：上面问「子树的跨度对不上我声明的那一点」，
-    // 这条问「我指到的某一刻还没有子节点接手」。实现里那个函数叫 uncovered，
-    // 但「未覆盖」是实现者的词——对作者说的是「还没有子节点接手这一刻」。
-    ...timeUncoveredByChildren(currentWork, node.id).map(
-      (entry) =>
-        `本节点第 ${entry.place} 处对应正文落在「${timeTitle(currentWork, entry.timePointId)}」，还没有子节点接手这一刻`,
     ),
   ];
   const selectedPoint = node.timePointId ? timeNodeById(currentWork, node.timePointId) : null;

@@ -535,7 +535,23 @@ export type TimeOutsideOwn =
   | { kind: "self"; place: number; timePointId: string }
   | { kind: "descendant"; node: PlanNode; timePointId: string };
 
-/** Placed times under a node that its own 对应时间 does not cover. */
+/**
+ * Placed times under a node that its own 对应时间 does not cover.
+ *
+ * The mirror check — 「本节点指到的某一刻，没有任何子节点接手」 — was built
+ * (`timeUncoveredByChildren`) and **the author withdrew it on 2026-08-28 after
+ * seeing it run**: it assumes a plan tree is a strict decomposition, that once
+ * a node is broken down every detail belongs to a child. The author's trees
+ * are not: a node holds 对应正文 of its own alongside its children — the parent
+ * keeps the opening, the children each carry on from there — so the check sat
+ * on a perfectly sound structure and complained forever. Exempting leaves cut
+ * most of the noise and none of the cause. Do not rebuild it: this direction
+ * only asks a real question under an assumption this project does not make.
+ *
+ * The two that remain ask the opposite, and still hold: 「子树跨出了本节点声明
+ * 的范围」 (`subtreeOutsideOwn`, spans) and 「子树落在我声明的那一点之外」
+ * (here, times).
+ */
 export function subtreeTimeOutsideOwn(
   work: Work,
   nodeId: string,
@@ -590,60 +606,6 @@ export function timeAt(
   return (
     ancestorsOf(work, node).find((item) => item.timePointId)?.timePointId ?? null
   );
-}
-
-/**
- * One place of a node whose 对应时间 no child picked up. Named the same way as
- * `TimeOutsideOwn`'s `self` half: the place number is where the author goes to
- * look, the time is what has no breakdown under it yet.
- */
-export type UncoveredTime = { place: number; timePointId: string };
-
-/**
- * Times this node points at that no child's breakdown reaches — 「你在这个节点
- * 里指到了这一刻，但你还没把它拆成子节点」.
- *
- * The times the node holds are its own places resolved through `timeAt`,
- * inheritance included; not the span of `subtreeTimeRange`. Coverage is set
- * membership in the times the child subtrees touch, resolved the same way:
- * span containment would call t2 covered because a child runs t1..t3, when
- * that child may never have touched t2 at all.
- *
- * A leaf is exempt outright. 「子节点中未覆盖」 presupposes children, and a node
- * the author deliberately left whole would otherwise report every one of its
- * places forever.
- *
- * Sibling of `subtreeTimeOutsideOwn`, not a replacement: that one asks whether
- * the subtree's span disagrees with the one time the node declares, this one
- * asks whether a moment the node points at has anyone to hand it to.
- */
-export function timeUncoveredByChildren(
-  work: Work,
-  nodeId: string,
-): UncoveredTime[] {
-  const node = nodeById(work, nodeId);
-  if (!node) return [];
-  const children = childrenOf(work, node);
-  if (children.length === 0) return [];
-
-  const covered = new Set(
-    children
-      .flatMap((child) => subtreeOf(work, child))
-      .flatMap((item) => [
-        item.timePointId,
-        ...item.textRefs.map((ref) => timeAt(work, item, ref)),
-      ])
-      .filter((id): id is string => id !== null),
-  );
-
-  return node.textRefs.flatMap((ref, index) => {
-    const id = timeAt(work, node, ref);
-    // An id that cannot be placed in story order is not a moment to hand over;
-    // same cut `subtreeTimeOutsideOwn` makes, in the same place.
-    return id !== null && !covered.has(id) && timeOrder(work).rankOf.has(id)
-      ? [{ place: index + 1, timePointId: id }]
-      : [];
-  });
 }
 
 /** Every node with a 对应正文 touching this chapter. */
