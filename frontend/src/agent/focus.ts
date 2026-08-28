@@ -76,19 +76,41 @@ export function sameFocus(a: AgentFocus | null, b: AgentFocus | null): boolean {
   return a.kind === b.kind && a.id === b.id;
 }
 
+/** 这道判断只看两件事，所以只收这两件。 */
+export type TimeNodeIdentity = {
+  readonly id: string;
+  readonly kind: "point" | "folder";
+};
+
 /**
- * 「此刻」的 id 还活着吗。
+ * 这个 id 能不能当「此刻」送出去。
  *
- * 服务端**不校验** `x-agent-now-time-id`：传一个已经删掉的时间点，五个工具会
- * 一致地答「此刻尚未出现」，一句报错都没有。也就是说传错了不会被挡下来，只会
- * 让这一轮的每个答案都悄悄偏掉——所以这一关只能在这一侧把住。
+ * 服务端**不校验** `x-agent-now-time-id`：传错了不会被挡下来，只会让这一轮的每
+ * 个答案都悄悄偏掉——所以这一关只能在这一侧把住。而「能当此刻」是**两个**条件，
+ * 不是一个：
  *
- * 传 `null` 是有意义的一个值（「初始」），所以查不到时退回 `null` 而不是抛。
+ * 1. **它还在。** 删掉的时间点传过去，五个工具会一致地答「此刻尚未出现」。
+ * 2. **它是个时点，不是文件夹。** 这一条更隐蔽：文件夹的 id 是存在的，所以只查
+ *    「在不在」会**放行**它；而后端 `point_ranks()` 根本不给文件夹 rank，
+ *    `point_rank()` 返回 `-inf`，等同「初始」。于是**模型按初始时点作答，作者
+ *    以为自己钉在某个时刻上，两边都不报错**。
+ *    `08-15` design 第 2 节写死了：文件夹是一段时间不是一个时间点，不能被选作
+ *    对应时间。
+ *
+ * 判断放在这里、而不是让调用方先筛一遍再把 id 传进来：这个函数存在的全部理由就
+ * 是回答「这个 id 能不能当此刻」，把其中一半留给调用方去记得，就是把一条静默失
+ * 效的路留在原地。**上一版正是那样写的**——调用方喂了一个含 folder 的全量 id
+ * 集合，函数照单放行。
+ *
+ * 传 `null` 是有意义的一个值（「初始」），所以不合格时退回 `null` 而不是抛。
  */
 export function liveNowTimeId(
-  liveTimeNodeIds: ReadonlySet<string>,
+  timeNodes: readonly TimeNodeIdentity[],
   nowTimeId: string | null,
 ): string | null {
   if (nowTimeId === null) return null;
-  return liveTimeNodeIds.has(nowTimeId) ? nowTimeId : null;
+  const usable = timeNodes.some(
+    (node) => node.id === nowTimeId && node.kind === "point",
+  );
+  return usable ? nowTimeId : null;
 }

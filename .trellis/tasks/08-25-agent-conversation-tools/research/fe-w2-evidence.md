@@ -168,6 +168,55 @@ LIVE_TOOL0_RESULT  { "now_time_id": null, …, "此刻": "初始", "found": fals
 
 ---
 
+## 「此刻」的守卫漏了一半：**文件夹的 id 也能通过**
+
+评审逮到的，是我引入的缺陷。上一版 `liveNowTimeId` 只问「这个 id 还在不在」，
+而调用点喂进去的是 `session.planWork.timeNodes` 的**全量 id，含 folder**。
+
+后果比「绕过校验」更具体（协调端实测）：
+
+```
+work.timeNodes = [ sf1(folder), t0(point) ]
+后端 point_ranks(work)        →  {'t0': 0}     # folder 根本没有 rank
+后端 point_rank(work, 'sf1')  →  -inf          # 等同「初始」
+```
+
+于是传一个**存在的** folder id：前端放行 → 后端当成「初始」→
+**模型按初始时点作答，而作者以为自己钉在某个时刻上，两边都不报错。**
+`08-15` design 第 2 节写死了：文件夹是一段时间不是一个时间点，不能被选作对应时间。
+
+**修法：判断放进 `liveNowTimeId` 自己**，签名从 `ReadonlySet<string>` 换成
+`readonly {id, kind}[]`。理由是这个函数存在的全部理由就是回答「这个 id 能不能当
+此刻」——把其中一半留给调用方去记得，就是把一条静默失效的路留在原地，而**上一版
+正是那样坏的**：调用方喂了含 folder 的全量集合，函数照单放行。换了签名之后，调
+用方连「只传时点」这件事都不需要知道。
+
+守卫能红，验过：去掉 `kind === "point"` 那道判断 → 两条红
+（`expected 'sf1' to be null`）。
+另外在 `margin-panel.test.tsx` 加了一条接线断言：真正进 header 的那个 id
+解析出来必须 `kind === "point"`。
+
+---
+
+## 读不出来的那一轮：**明说，不画成空白**
+
+`design.md` 1.0A（`f41f4e3`）：协作记录两条读路径遇到坏数据的处置**相反**——
+喂模型的 `load_history` 整条 422，喂界面的 `GET /agent/threads/{id}` 逐轮兜住。
+后端 `fbf5159` 随之给 `AgentRound` 加了 `assistantTextUnavailable: boolean`。
+
+这一位必须接，因为服务端此时给的 `assistantText` 是**空串**，而
+**空串在屏幕上和「agent 那一轮什么都没说」长得一模一样**——两件事对作者的意义
+完全相反。现在那一轮画的是一句明说的话，且**本轮的清单与工具调用照常能展开**
+（回答缺一块不该让整轮变得没用）。
+
+`parseStoredThread` 只在服务端**明说** `true` 时才标：字段缺了按「读得出来」算。
+把一段正常的回答标成读不出来，作者会去查一个根本不存在的损坏。
+
+反向验过：不读这个字段 → 红（`expected false to be true`）；
+`contract.ts` 里把它写成 `assistant_text_unavailable` → `typecheck` 红。
+
+---
+
 ## 测试里被逮到的两个「不会红的检查」
 
 写的时候按 `can-this-check-fail.md` 逐条反向验，逮到两条：
@@ -183,6 +232,15 @@ LIVE_TOOL0_RESULT  { "now_time_id": null, …, "此刻": "初始", "found": fals
 
 另外逮到一个真的界面矛盾：历史读不回来时，界面同时说「历史读不回来」和
 「这条脉络还没有说过话」。「还没说过话」现在只在服务端确认过是空的时候才出现。
+
+**第三条是自己回头逮到的，也是同一个形状。** `git diff` 把
+`margin-panel.test.tsx` 显示成 `Bin`（二进制），追下去发现文件里有一个 NUL 字
+节，落在
+`expect(headers["x-agent-focus"]).not.toContain(chapter?.title ?? "\x00")`
+的兜底值上——**任何字符串都不含 NUL，这一行恒真，等于没写**。
+兜底值去掉了：fixture 坏了直接抛，不用一个「安全」的默认值把断言悄悄变成永远
+成立。顺带把这一行在那条测试里的位置写明——键集与 kind 那两条先红，它是补位
+不是承重（两种变异都试过）。
 
 反向验过的还有：清单不走 `forwardedProps` → 红；422 并进 409 → 红；
 422 也提示换焦点 → 红；缺清单给空串而不是 `null` → 红；

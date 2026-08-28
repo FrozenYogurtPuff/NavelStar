@@ -232,6 +232,32 @@ describe("重开之后", () => {
     expect(screen.queryByText(/这条脉络还没有说过话/)).not.toBeInTheDocument();
   });
 
+  it("读不出来的那一轮明说，不画成一片空白", async () => {
+    const { fireEvent } = await import("@testing-library/react");
+    stubBackend({
+      stored: () =>
+        json(200, {
+          rounds: [
+            {
+              id: "r-broken",
+              userMessage: "上一次问的",
+              contextText: "上一次的清单",
+              toolCalls: [{ name: "search_text", args: { keyword: "雨" }, result: { found: true } }],
+              assistantText: "",
+              assistantTextUnavailable: true,
+            },
+          ],
+        }),
+    });
+    renderThread();
+
+    await waitFor(() => expect(screen.getByText(/这一轮的回答读不出来/)).toBeInTheDocument());
+    // 这一轮的其余部分照常能展开 —— 回答缺一块不该让整轮变得没用。
+    fireEvent.click(screen.getByRole("button", { name: /展开本轮依据/ }));
+    expect(screen.getByText("上一次的清单")).toBeInTheDocument();
+    expect(screen.getByText("search_text")).toBeInTheDocument();
+  });
+
   it("404 才是真的还没说过话", async () => {
     stubBackend({ stored: () => json(404, { detail: "Not Found" }) });
     renderThread();

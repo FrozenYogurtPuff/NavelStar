@@ -59,18 +59,35 @@ describe("焦点", () => {
   });
 });
 
-describe("此刻的 id 还活着吗", () => {
-  it("已经删掉的时间点退回「初始」，不原样送出去", () => {
-    // 服务端不校验这个 id：送一个删掉的进去，五个工具会一致地答「此刻尚未出
-    // 现」，一句报错都没有。所以这一关只能在这一侧把住。
-    expect(liveNowTimeId(new Set(["t1", "t2"]), "t9")).toBeNull();
+describe("这个 id 能不能当「此刻」", () => {
+  const point = (id: string) => ({ id, kind: "point" as const });
+  const folder = (id: string) => ({ id, kind: "folder" as const });
+  const NODES = [folder("sf1"), point("t0"), point("t1")];
+
+  it("还在、而且是时点 —— 原样留下", () => {
+    expect(liveNowTimeId(NODES, "t1")).toBe("t1");
   });
 
-  it("还活着的原样留下", () => {
-    expect(liveNowTimeId(new Set(["t1", "t2"]), "t2")).toBe("t2");
+  it("已经删掉的时间点退回「初始」，不原样送出去", () => {
+    // 服务端不校验这个 id：送一个删掉的进去，五个工具会一致地答「此刻尚未出
+    // 现」，一句报错都没有。
+    expect(liveNowTimeId(NODES, "t9")).toBeNull();
+  });
+
+  it("**文件夹的 id 也退回「初始」**，哪怕它确实存在", () => {
+    // 这一条是这个函数存在的第二个理由，也是更隐蔽的那个：文件夹的 id 是存在
+    // 的，所以只查「在不在」会放行它；而后端 point_ranks() 不给文件夹 rank，
+    // point_rank() 返回 -inf，等同「初始」——模型按初始时点作答，作者以为自己
+    // 钉在某个时刻上，两边都不报错。
+    expect(liveNowTimeId(NODES, "sf1")).toBeNull();
   });
 
   it("null 本来就是「初始」，不是查不到", () => {
-    expect(liveNowTimeId(new Set(["t1"]), null)).toBeNull();
+    expect(liveNowTimeId(NODES, null)).toBeNull();
+  });
+
+  it("一个时点都没有的作品里，什么都当不成此刻", () => {
+    expect(liveNowTimeId([], "t1")).toBeNull();
+    expect(liveNowTimeId([folder("sf1")], "sf1")).toBeNull();
   });
 });

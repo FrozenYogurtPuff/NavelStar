@@ -808,11 +808,10 @@ function CollabTab({
   const session = useSession();
   const { chapter } = useChapter();
   const focus = chapterFocus(chapter?.id ?? null);
-  const liveTimeNodeIds = useMemo(
-    () => new Set(session.planWork.timeNodes.map((node) => node.id)),
-    [session.planWork.timeNodes],
+  const nowTimeId = useMemo(
+    () => liveNowTimeId(session.planWork.timeNodes, session.nowTimeId),
+    [session.planWork.timeNodes, session.nowTimeId],
   );
-  const nowTimeId = liveNowTimeId(liveTimeNodeIds, session.nowTimeId);
   // 标签从**焦点**里查，不从光标那一章直接读。两边各算各的，焦点错了标签还是
   // 对的——屏幕上说钉在第三章，实际钉在第一章，而两处都不会报错。
   const pinned =
