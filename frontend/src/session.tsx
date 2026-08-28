@@ -213,6 +213,14 @@ export type Session = {
   renameBeat: (chapterId: string, beatId: string, title: string) => void;
   setBeatColor: (beatId: string, color: string) => void;
   setBeatTailFollowing: (beatId: string, following: boolean) => void;
+  /**
+   * 包被整个换掉之后（全局历史版本的「还原」），把新包读回来接上。
+   *
+   * `true` 表示新包已经在屏幕上、写入链手里的已确认状态也已经换成它的了；`false`
+   * 表示没读回来，**这个会话一个字都没动**。措辞由调用方给：链上那句失败横条讲的
+   * 是写入，这一次失败的是读。
+   */
+  reloadWork: () => Promise<boolean>;
   insertTimeNode: (kind: TimeNode["kind"], parentId: string | null, position: number) => string;
   updateTimeNode: (id: string, patch: Partial<Pick<TimeNode, "title" | "description">>) => void;
   relocateTimeNode: (id: string, targetParentId: string | null, targetPosition: number) => void;
@@ -632,8 +640,26 @@ function SessionState({
   children,
   initialSurface = "write",
   initialNodes,
-  work,
+  work: loadedWork,
 }: Omit<SessionProviderProps, "work"> & { work: Work }) {
+  /**
+   * 载入的那个包，**存在 state 里而不是直接用 prop**。
+   *
+   * 因为它会被整个换掉：全局历史版本的「还原」（`the-agent-proposes`）替换的是
+   * `work.sqlite3` 本身，之后 `reloadWork()` 把新包读回来接在这里。prop 只是它
+   * 的第一版。
+   */
+  const [work, setWorkState] = useState(loadedWork);
+  /**
+   * 当下这个包，给**登记时那一次就定死了的闭包**读。
+   *
+   * 槽的 `read` / `restore` 只在第一次渲染时建一次（`reservedSlotsRef`），所以它们
+   * 捕获的是**那一刻**的 `work`。平时无所谓——包不会变。`reloadWork()` 让它会变：
+   * 还原之后那些闭包会继续拿还原前的章去比对，而「哪几章对不上」正是它们要算的
+   * 东西。渲染体里的函数不受这一条影响（每次渲染重建），只有登记时那几个要走 ref。
+   */
+  const workRef = useRef(work);
+  workRef.current = work;
   const [surface, setSurface] = useState<Surface>(initialSurface);
   const [initial] = useState(() => initialSelection(work));
   const [chapterId, setChapterId] = useState<string | null>(initial.chapterId);
@@ -1403,7 +1429,7 @@ function SessionState({
       chapterTexts: queue.register<Record<string, ConfirmedManuscript>>({
         read: () =>
           Object.fromEntries(
-            work.chapters.map((chapter) => [
+            workRef.current.chapters.map((chapter) => [
               chapter.id,
               manuscriptOnScreen(chapter),
             ]),
@@ -1465,7 +1491,7 @@ function SessionState({
           const held = rolledBackManuscriptRef.current;
           rolledBackManuscriptRef.current = null;
           if (held === null) return;
-          work.chapters.forEach((chapter) => {
+          workRef.current.chapters.forEach((chapter) => {
             const onScreen = manuscriptOnScreen(chapter);
             const heldChapter = held[chapter.id];
             if (sameManuscript(onScreen, heldChapter)) return;
@@ -1511,7 +1537,7 @@ function SessionState({
       chapterTimePoints: queue.register<Record<string, string | null>>({
         read: () =>
           Object.fromEntries(
-            work.chapters.map((chapter) => [
+            workRef.current.chapters.map((chapter) => [
               chapter.id,
               chapter.id in chapterTimePointsRef.current
                 ? chapterTimePointsRef.current[chapter.id]
@@ -1931,7 +1957,11 @@ function SessionState({
   });
 
   const writeManuscript = (targetChapterId: string, textChanged: boolean) => {
-    const chapter = work.chapters.find((item) => item.id === targetChapterId);
+    // 走 ref：这个函数会被节拍那一槽的 `restore` 调到，而那是个登记时就定死的
+    // 闭包，它手上的 `writeManuscript` 永远是第一次渲染的那一个。
+    const chapter = workRef.current.chapters.find(
+      (item) => item.id === targetChapterId,
+    );
     if (chapter === undefined) return;
     chapterTextSlot.patch<ManuscriptChange>({
       key: targetChapterId,
@@ -2410,6 +2440,99 @@ function SessionState({
       setTimelineNodeOverride(undefined);
   };
 
+  /**
+   * 把包整个从磁盘读回来，接在当前这个会话上。
+   *
+   * **为什么必须有这个出口。** 全局历史版本的「还原」（`the-agent-proposes`）
+   * 替换的是 `work.sqlite3` 整个文件。还原之后，写入链手里的已确认状态属于**还原
+   * 前的世界**——而回滚做的事就是「把本地状态放回已确认值」，于是下一次写入失败
+   * 会把还原前的内容原样写回屏幕，静默覆盖作者刚还原出来的东西。四片全部接上链
+   * 之后，这个洞的爆炸半径是整部作品。
+   *
+   * 顺序是定死的：**读回来 → 换掉包 → `resetConfirmed()` → 各槽 commit 新值**。
+   * `resetConfirmed` 只拆旧世界的引线（作废在途、清合并器、清 keepFailed、收起
+   * 失败的痕迹），新世界的已确认值只有这里知道，所以由这里给。
+   *
+   * **读不回来就什么都不动。** 旧包仍然是此刻唯一说得清的那一份，把已确认状态
+   * 清成一个还没读到的包，等于拿一份谁都没见过的状态去回滚。措辞不在这里拼——
+   * 回一个布尔，让触发还原的那个界面用它自己的话说（规格 4.1：任何一片都不许自
+   * 己拼失败句子）。
+   *
+   * 现状的重载走的是 `LoadedSessionProvider` 里的 `setAttempt`，那条路是**载入
+   * 失败壳的重试**：它把整棵树卸掉重挂，所以不需要谁去清已确认值。它留着，因为
+   * 那时候会话还不存在，而这里的还原发生在会话正开着的时候。
+   */
+  const reloadWork = async (): Promise<boolean> => {
+    const result = await fetchWork();
+    if (!result.ok) return false;
+    // 那五个还没有表的面板照旧由种子填（见 `withMockedPanels`）——重载一次不该
+    // 让它们变成五个空矩形。
+    const next = withMockedPanels(result.work);
+    setWorkState(next);
+    setRevision(next.revision);
+
+    /**
+     * 本地状态整份换成新包的样子。
+     *
+     * **待发的草稿一并丢掉**：`drafts` 里压着的是还原前那个包的字，留着它，屏幕
+     * 上盖在新包正文之上的仍然是旧世界——而作者按的那一下叫「还原」。
+     */
+    setPlanNodes(next.nodes.map(copyPlanNode));
+    setTimeNodes(next.timeNodes.map((node) => ({ ...node })));
+    setConcepts(next.concepts.map(copyTensed));
+    setRelations(next.relations.map(copyTensed));
+    setMaterials(next.materials.map((item) => ({ ...item })));
+    draftsRef.current = {};
+    setDrafts({});
+    beatsByChapterRef.current = Object.fromEntries(
+      next.chapters.map((chapter) => [
+        chapter.id,
+        chapter.beats.map((beat) => ({ ...beat })),
+      ]),
+    );
+    setBeatsByChapter(beatsByChapterRef.current);
+    // 覆盖表清空——作者重新钉过的那些章属于旧包，新包自己带着它的钉住。
+    chapterTimePointsRef.current = {};
+    setChapterTimePoints({});
+
+    queue.resetConfirmed();
+
+    /**
+     * 七个槽一个不落。**漏掉哪一个，那一片的已确认值就还停在还原前**，下一次不
+     * 相干的写入失败会把它整片打回旧世界——和「登记了但没接线」是同一个洞，只是
+     * 从另一个门进来（`.trellis/spec/guides/can-this-check-fail.md` 第 4 例）。
+     */
+    chapterTextSlot.commit(
+      Object.fromEntries(
+        next.chapters.map((chapter) => [
+          chapter.id,
+          { text: chapter.text, ranges: rangesOf(chapter.beats) },
+        ]),
+      ),
+    );
+    beatSlot.commit(
+      Object.fromEntries(
+        next.chapters.map((chapter) => [
+          chapter.id,
+          chapter.beats.map((beat) => ({ ...beat })),
+        ]),
+      ),
+    );
+    planSlot.commit(next.nodes.map(copyPlanNode));
+    timeSlot.commit(next.timeNodes.map((node) => ({ ...node })));
+    chapterTimePointSlot.commit(
+      Object.fromEntries(
+        next.chapters.map((chapter) => [chapter.id, chapter.timePointId]),
+      ),
+    );
+    cards.commit({
+      concepts: next.concepts.map(copyTensed),
+      relations: next.relations.map(copyTensed),
+    });
+    materialSlot.commit(next.materials.map((item) => ({ ...item })));
+    return true;
+  };
+
   const value = useMemo<Session>(
     () => ({
       surface,
@@ -2516,6 +2639,7 @@ function SessionState({
       addTextRef,
       updateTextRef,
       removeTextRef,
+      reloadWork,
       insertTimeNode,
       updateTimeNode,
       relocateTimeNode,

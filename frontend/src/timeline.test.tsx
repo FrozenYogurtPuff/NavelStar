@@ -103,6 +103,8 @@ function stubPackage(
   options: {
     fail?: (call: Call) => Response | null;
     answer?: (call: Call, body: Record<string, unknown>) => unknown;
+    /** `GET /work` 回什么。只有还原那几条要用——不给就没人读，读了就是无意的。 */
+    reload?: () => unknown;
   } = {},
 ): Call[] {
   const calls: Call[] = [];
@@ -152,6 +154,14 @@ function stubPackage(
             : null,
       };
       calls.push(call);
+      if (call.url === "/api/work" && call.method === "GET") {
+        const loaded = options.reload?.();
+        // 没给 reload 还去读，多半是无意的——说出来，别悄悄给它一个空作品
+        // （同 `test-setup.ts` 对没预料到的读请求的处理）。
+        if (loaded === undefined)
+          throw new Error("timeline.test: 没有预料到的 GET /api/work");
+        return json(200, loaded);
+      }
       const forced = options.fail?.(call) ?? null;
       if (forced !== null) return forced;
       revision += 1;
@@ -328,10 +338,20 @@ const settle = async () => {
   for (let round = 0; round < 8; round += 1) await act(async () => {});
 };
 
-/** 一个可以中途翻脸的假包：`refuse()` 之后每一次写入都失败。 */
-function flakyPackage(): { calls: Call[]; refuse: () => void } {
+/**
+ * 一个可以中途翻脸的假包：`refuse()` 之后每一次写入都失败。
+ *
+ * `reload` 是 `GET /work` 的答案，只有还原那几条给——不给就没人读，读了就是无意的。
+ */
+function flakyPackage(reload?: () => unknown): {
+  calls: Call[];
+  refuse: () => void;
+} {
   let refusing = false;
-  const calls = stubPackage({ fail: () => (refusing ? refused("nope") : null) });
+  const calls = stubPackage({
+    fail: () => (refusing ? refused("nope") : null),
+    reload,
+  });
   return {
     calls,
     refuse: () => {
@@ -853,5 +873,191 @@ describe("timeline.test.tsx 自己的辅助", () => {
     // 「还压着」，不是「这条写入路径根本是死的」。
     await waitFor(() => expect(of(calls, "PATCH")).toHaveLength(1));
     expect(of(calls, "PATCH")[0].body).toEqual({ description: "还没停手" });
+  });
+});
+
+/**
+ * 包被整个换掉之后：`reloadWork()`。
+ *
+ * 来源是全局历史版本的「还原」（`the-agent-proposes`）——它替换的是
+ * `work.sqlite3` 本身。还原之后写入链手里的已确认状态属于**还原前的世界**，而回滚
+ * 做的事就是「把本地状态放回已确认值」：下一次写入失败会把还原前的内容原样写回
+ * 屏幕，静默覆盖作者刚还原出来的东西。
+ *
+ * 链那一头四件不变量各有一条守着（`api/writeQueue.test.ts` 的「包被整个换掉」）。
+ * 这里守的是另一半：**`reloadWork` 有没有把七个槽的已确认值都换成新包的**。少
+ * commit 哪一个，那一片下一次就会被打回旧世界。
+ */
+describe("时间轴 · 还原之后紧接一次写入失败", () => {
+  /**
+   * 还原出来的那个包。**七个槽各改一样**，一个不落——只改一片的话，「七个槽都要
+   * commit」这句话就只有那一片被守着，其余六片漏掉哪一个都不会红。
+   */
+  const restoredWork = {
+    ...work,
+    revision: work.revision + 50,
+    // 时间轴：换了个名字，而且少了一整个文件夹。
+    timeNodes: work.timeNodes
+      .filter((node) => node.id !== "sf4")
+      .map((node) =>
+        node.id === "t3" ? { ...node, title: "还原出来的青绫抵司" } : node,
+      ),
+    // 计划树。
+    nodes: work.nodes.map((node) =>
+      node.id === "n3" ? { ...node, title: "还原出来的 n3" } : node,
+    ),
+    chapters: work.chapters.map((chapter) => {
+      // 正文槽：这一章的字换了。节拍槽：第一拍换了名字。章的钉住：c3 松开了。
+      if (chapter.id === "c1")
+        return {
+          ...chapter,
+          text: "还原出来的第一章。",
+          beats: chapter.beats.map((beat, at) =>
+            at === 0 ? { ...beat, title: "还原出来的第一拍" } : beat,
+          ),
+        };
+      if (chapter.id === "c3") return { ...chapter, timePointId: null };
+      return chapter;
+    }),
+    // 卡片。
+    concepts: work.concepts.map((card) =>
+      card.id === "k1" ? { ...card, description: "还原出来的沈砚" } : card,
+    ),
+    // 资料。
+    materials: work.materials.map((item) =>
+      item.id === "m1" ? { ...item, title: "还原出来的资料" } : item,
+    ),
+  };
+
+  /** 七个槽各看一样，好让「漏掉哪一个」看得见是哪一个。 */
+  const sevenSlots = (session: () => Session) => ({
+    时间轴: [
+      timeNodeOf(session, "t3")?.title,
+      timeNodeOf(session, "sf4") === undefined,
+    ],
+    计划树: planNodeOf(session, "n3")?.title,
+    节拍: session().beatsByChapter.c1?.[0]?.title,
+    章的钉住: chapterOf(session, "c3")?.timePointId,
+    卡片: conceptOf(session, "k1")?.description,
+    资料: session().planWork.materials.find((item) => item.id === "m1")?.title,
+  });
+
+  const restored = {
+    时间轴: ["还原出来的青绫抵司", true],
+    计划树: "还原出来的 n3",
+    节拍: "还原出来的第一拍",
+    章的钉住: null,
+    卡片: "还原出来的沈砚",
+    资料: "还原出来的资料",
+  };
+
+  /** 把等在防抖里的立刻发出去——横条上〔重试保存〕与失焦走的是同一条。 */
+  const flush = async (session: () => Session) => {
+    await act(async () => {
+      session().flushMaterialWrites();
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+    });
+  };
+
+  it("回滚放回来的是还原后的那一份，还原前压在防抖里的字也不会再发出去", async () => {
+    const { calls, refuse } = flakyPackage(() => restoredWork);
+    const session = open();
+
+    // 还原之前两件事各留一样：一次改名**存住了**（已确认值就此停在还原前的世界），
+    // 另一次还压在合并器里没发。两样都属于旧包。
+    act(() => session().updateTimeNode("t3", { title: "还原前改的" }));
+    await waitFor(() => expect(of(calls, "PATCH")).toHaveLength(1));
+    await settle();
+    expect(timeNodeOf(session, "t3")?.title).toBe("还原前改的");
+    expect(session().writeError).toBeNull();
+
+    act(() =>
+      session().updateTimeNode("t3", { description: "还原前压在防抖里的字" }),
+    );
+    await settle();
+    expect(of(calls, "PATCH")).toHaveLength(1);
+
+    // 还原。
+    await act(async () => {
+      await session().reloadWork();
+    });
+    expect(timeNodeOf(session, "t3")?.title).toBe("还原出来的青绫抵司");
+    expect(timeNodeOf(session, "sf4")).toBeUndefined();
+    expect(session().writeError).toBeNull();
+
+    // 压着那一句属于旧包。还原之后再发出去，就是拿还原前的字写进**新包的磁盘**。
+    await flush(session);
+    expect(of(calls, "PATCH")).toHaveLength(1);
+
+    // 还原之后紧接一次写入失败。
+    refuse();
+    await failElsewhere(session, calls);
+
+    /**
+     * **这一段是整条测试的全部。** 已确认值没跟着还原走的话，回滚会把还原前的
+     * 那一片写回屏幕——而作者刚刚按的那一下叫「还原」。七个槽逐个点名，漏掉哪
+     * 一个，红的就是那一行。
+     */
+    expect(sevenSlots(session)).toEqual(restored);
+    /**
+     * 第七个槽（正文）看的是**有没有多出一次写**：它的 `restore` 不放回正文，
+     * 只记下「屏幕上和已确认值对不上的章」，然后由节拍那一槽重排一次正文 job。
+     * 已确认的正文没跟着还原走的话，这里就会凭空冒出一次拿还原后的字去对还原前
+     * 那一版的写。
+     *
+     * **要再 flush 一次才看得见**：重排出来的是个 patch，压在合并器里等防抖。
+     * 不 flush 就断言，问的是「这一瞬间发出去了没有」，而答案永远是没有——那种
+     * 断言不可能变红。
+     */
+    await flush(session);
+    expect(calls.filter((call) => call.url.startsWith("/api/chapters"))).toEqual(
+      [],
+    );
+  });
+
+  it("还原把还原前那次失败的痕迹一并收起来", async () => {
+    stubPackage({
+      reload: () => restoredWork,
+      fail: (call) => (call.method === "DELETE" ? refused("nope") : null),
+    });
+    const session = open();
+    act(() => session().deleteTimeNode("t4"));
+    await waitFor(() => expect(session().writeError).not.toBeNull());
+    await settle();
+    expect(session().saveStatus).toBe("error");
+
+    await act(async () => {
+      await session().reloadWork();
+    });
+
+    // 新包是刚从磁盘读出来的，屏幕上每一个字都在包里。横条还挂着、顶栏还红着的
+    // 话，作者看到的是一句讲已经不存在的那个包的话。
+    expect(session().writeError).toBeNull();
+    expect(session().saveStatus).toBe("idle");
+  });
+
+  it("读不回来就什么都不动，压在防抖里的那一笔照旧会发出去", async () => {
+    const calls = stubPackage({ reload: () => ({ nope: true }) });
+    const session = open();
+    act(() => session().updateTimeNode("t3", { title: "还原前改的" }));
+    await settle();
+    expect(of(calls, "PATCH")).toHaveLength(0);
+
+    let answered: boolean | null = null;
+    await act(async () => {
+      answered = await session().reloadWork();
+    });
+    expect(answered).toBe(false);
+
+    /**
+     * 旧包仍然是此刻唯一说得清的那一份：屏幕没动，**压在合并器里那一笔也还在**。
+     * 后半句才是这条的分量所在——读失败时顺手把链清一遍，屏幕上完全看不出来，
+     * 而作者那句话就此永远不会落库。
+     */
+    expect(timeNodeOf(session, "t3")?.title).toBe("还原前改的");
+    expect(timeNodeOf(session, "sf4")).toBeDefined();
+    await flush(session);
+    expect(of(calls, "PATCH")).toHaveLength(1);
+    expect(of(calls, "PATCH")[0].body).toEqual({ title: "还原前改的" });
   });
 });
