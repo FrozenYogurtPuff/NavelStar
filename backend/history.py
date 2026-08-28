@@ -147,7 +147,12 @@ def create_version(
         newest = conn.execute(
             "SELECT max(created_at) FROM version WHERE source <> 'manual'"
         ).fetchone()[0]
-        cleanup_at = _timestamp(datetime.fromisoformat(newest)) if newest else stamp
+        try:
+            cleanup_at = _timestamp(datetime.fromisoformat(newest)) if newest else stamp
+        except ValueError:
+            # A damaged index timestamp must not turn the history fallback into
+            # a write blocker; _cleanup already skips that malformed row.
+            cleanup_at = stamp
         removed = _cleanup(conn, cleanup_at)
         conn.commit()
     except Exception:
@@ -162,7 +167,11 @@ def create_version(
         try:
             (history / f"{removed_id}.sqlite3").unlink(missing_ok=True)
         except OSError as exc:
-            _LOG.warning("history snapshot cleanup skipped: id=%s error=%s", removed_id, exc)
+            _LOG.warning(
+                "history snapshot cleanup skipped: id=%s reason=%s",
+                removed_id,
+                type(exc).__name__,
+            )
     return {
         "id": version_id,
         "createdAt": stamp.isoformat().replace("+00:00", "Z"),
@@ -184,6 +193,33 @@ def list_versions(package: str | Path) -> list[dict[str, str]]:
         ]
     finally:
         conn.close()
+
+
+def restore_impact(package: str | Path, version_id: str) -> dict[str, Any]:
+    """Inspect the actual snapshot for the restore confirmation dialog."""
+    conn = _index(package)
+    try:
+        row = conn.execute(
+            "SELECT created_at FROM version WHERE id = ?", (version_id,)
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is None:
+        raise NotFoundError(f"history version does not exist: {version_id}")
+    snapshot = _history_dir(package) / f"{version_id}.sqlite3"
+    try:
+        with sqlite3.connect(snapshot) as check:
+            integrity = check.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+            title_row = check.execute("SELECT title FROM work WHERE id=1").fetchone()
+            package_title = str(title_row[0]) if title_row else ""
+    except (sqlite3.DatabaseError, OSError):
+        integrity = False
+        package_title = ""
+    return {
+        "packageTitle": package_title,
+        "createdAt": row[0],
+        "integrityOk": integrity,
+    }
 
 
 def restore_version(package: str | Path, version_id: str) -> dict[str, Any]:
@@ -263,6 +299,9 @@ def ensure_session_snapshot(package: str | Path, *, now: datetime | None = None)
     can yield duplicate or missing snapshots relative to a local calendar day.
     """
     stamp = _timestamp(now)
+    # This lock is intentionally process-local. The current uvicorn entrypoint
+    # runs one process; future multi-process workers may create a few duplicate
+    # session points, which is acceptable noise until a unique index is added.
     with _SESSION_LOCK:
         rows = list_versions(package)
         for row in rows:

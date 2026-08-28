@@ -111,6 +111,20 @@ def test_manual_never_cleaned_and_automatic_retention(tmp_path: Path) -> None:
     assert recent_b["id"] in {row["id"] for row in rows}
 
 
+def test_history_restore_impact_reads_snapshot_identity(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    version = create_version(path, label="查看")
+    client = TestClient(create_app(path))
+    response = client.get(f"/history/{version['id']}/restore-impact")
+    assert response.status_code == 200
+    impact = response.json()
+    assert impact == {
+        "packageTitle": "初稿",
+        "createdAt": version["createdAt"],
+        "integrityOk": True,
+    }
+
+
 def test_restore_snapshot_validation_happens_before_replacement(tmp_path: Path) -> None:
     path = package(tmp_path)
     version = create_version(path, label="有效")
@@ -125,6 +139,20 @@ def test_restore_snapshot_validation_happens_before_replacement(tmp_path: Path) 
         raise AssertionError("damaged snapshot unexpectedly restored")
     assert (path / "work.sqlite3").read_bytes() == before
     assert len(list_versions(path)) == 1
+    assert list_versions(path)[0]["packageTitle"] == "初稿"
+
+
+def test_bad_history_timestamp_does_not_block_work_write(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    create_version(path, source="session", label="基准")
+    index = path / "history" / "index.sqlite3"
+    with sqlite3.connect(index) as conn:
+        conn.execute("UPDATE version SET created_at='not-a-date'")
+        conn.commit()
+    response = TestClient(create_app(path)).patch("/work", json={"title": "时间损坏仍保存"})
+    assert response.status_code == 200
+    with connect(path) as conn:
+        assert conn.execute("SELECT title FROM work WHERE id=1").fetchone()[0] == "时间损坏仍保存"
 
 
 def test_snapshot_integrity_failure_is_rejected(tmp_path: Path) -> None:
@@ -179,6 +207,7 @@ def test_cleanup_unlink_failure_keeps_new_index_and_file(tmp_path: Path) -> None
     path = package(tmp_path)
     now = datetime(2026, 8, 25, 12, tzinfo=UTC)
     old = create_version(path, source="session", label="旧", created_at=now - timedelta(days=8))
+    create_version(path, source="session", label="同日新", created_at=now - timedelta(days=8) + timedelta(minutes=1))
     old_path = path / "history" / f"{old['id']}.sqlite3"
     old_path.unlink()
     old_path.mkdir()

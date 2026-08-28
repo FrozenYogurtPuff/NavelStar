@@ -162,7 +162,10 @@ def test_openapi_schema_is_exportable(seeded: Path) -> None:
 def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
     schema = TestClient(create_app(seeded)).get("/openapi.json").json()
     expected = {
-        ("get", "/history"): ("HistoryVersion", {"id", "createdAt", "label", "source"}),
+        ("get", "/history"): ("HistoryVersion", {"id", "createdAt", "label", "packageTitle", "source"}),
+        ("get", "/history/{version_id}/restore-impact"): (
+            "HistoryRestoreImpact", {"packageTitle", "createdAt", "integrityOk"}
+        ),
         ("put", "/chapters/{chapter_id}/text"): ("RevisionResponse", {"revision"}),
         ("post", "/chapters/{chapter_id}/beats"): ("RevisionResponse", {"revision"}),
         ("patch", "/beats/{beat_id}"): ("RevisionResponse", {"revision"}),
@@ -221,6 +224,7 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("get", "/work"),
         ("get", "/time-nodes/{node_id}/delete-impact"),
         ("get", "/concepts/{concept_id}/delete-impact"),
+        ("get", "/history/{version_id}/restore-impact"),
     } == app_routes
 
     for (method, path), (model_name, keys) in expected.items():

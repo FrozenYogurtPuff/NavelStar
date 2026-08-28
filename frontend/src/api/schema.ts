@@ -27,6 +27,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/history/{version_id}/restore-impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get History Restore Impact */
+        get: operations["get_history_restore_impact_history__version_id__restore_impact_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/history/{version_id}/restore": {
         parameters: {
             query?: never;
@@ -803,6 +820,15 @@ export interface components {
              */
             source: "manual" | "before-apply" | "before-import" | "before-restore" | "session";
         };
+        /** HistoryRestoreImpact */
+        HistoryRestoreImpact: {
+            /** Packagetitle */
+            packageTitle: string;
+            /** Createdat */
+            createdAt: string;
+            /** Integrityok */
+            integrityOk: boolean;
+        };
         /** HistoryRestoreResponse */
         HistoryRestoreResponse: {
             /** Revision */
@@ -1281,6 +1307,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HistoryVersion"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_history_restore_impact_history__version_id__restore_impact_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryRestoreImpact"];
                 };
             };
             /** @description Validation Error */
