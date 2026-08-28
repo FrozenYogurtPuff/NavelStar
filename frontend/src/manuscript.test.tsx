@@ -1,0 +1,712 @@
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { work } from "./fixture";
+import { SessionProvider, useSession, type Session } from "./session";
+import type { BeatTextRange } from "./types";
+import { VariantA } from "./variants/VariantA";
+
+/**
+ * 正文与节拍这一片接上写入之后的行为。
+ *
+ * 这里问的**不是**「本地状态对不对」——那是 `beats.test.tsx` 的事，它一行没改。
+ * 这里问的是四件在本地状态上完全看不出来的事：
+ *
+ *  1. 发出去的**顺序**对不对（正文必须先于范围落库）；
+ *  2. 一次拖拽发了**几次**请求；
+ *  3. 失败之后作者的字**还在不在**；
+ *  4. 结构性变更失败之后屏幕**有没有撒谎**。
+ *
+ * 所以桩不是「一律回 200」。下面那个假包把 `backend/manuscript.py` 的三条校验
+ * 照抄了一遍——范围要落在**已存**正文里、一章的范围要整组给齐、组内不许重叠。
+ * 一个一律点头的桩会让「先发正文」这条测试永远绿，无论代码把顺序写成什么样：
+ * 那种测试**不可能变红**，也就什么都没守住（`.trellis/spec/guides/can-this-check-fail.md`）。
+ */
+
+type Call = { url: string; method: string; body: Record<string, unknown> | null };
+type Range = BeatTextRange | null;
+type RangeUpdate = { beatId: string; range: Range };
+
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+
+/** 后端把 `PackageError` 回成 422 + `invalid_package`，核过真服务。 */
+const refused = (detail: string) =>
+  json(422, { error: "invalid_package", detail });
+
+/** 越界的那句话与 `_validate_range` 抛的是同一句。 */
+function outside(range: Range, textLength: number): string | null {
+  if (range === null || range === undefined) return null;
+  return range.start < 0 || range.end <= range.start || range.end > textLength
+    ? "beat range is outside chapter text"
+    : null;
+}
+
+function overlapping(updates: readonly RangeUpdate[]): boolean {
+  const placed = updates
+    .map((item) => item.range)
+    .filter((range): range is BeatTextRange => range !== null)
+    .sort((a, b) => a.start - b.start);
+  return placed.some(
+    (range, index) => index > 0 && range.start < placed[index - 1].end,
+  );
+}
+
+/**
+ * 一个记着「包里现在存的是什么」的假服务。
+ *
+ * 它只知道正文与节拍范围这两样，因为只有这两样之间有顺序依赖——别的写入一律
+ * 点头。`fail` 让一条测试挑一种请求让它失败，不挑就全按上面的规则判。
+ */
+function stubPackage(fail: (call: Call) => Response | null = () => null): Call[] {
+  const calls: Call[] = [];
+  const texts = new Map(work.chapters.map((item) => [item.id, item.text]));
+  const beats = new Map<string, { chapterId: string; range: Range }>();
+  work.chapters.forEach((chapter) =>
+    chapter.beats.forEach((beat) =>
+      beats.set(beat.id, { chapterId: chapter.id, range: beat.range }),
+    ),
+  );
+  let revision = 0;
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: unknown, init?: RequestInit) => {
+      const call: Call = {
+        url: String(input),
+        method: (init?.method ?? "GET").toUpperCase(),
+        body:
+          typeof init?.body === "string"
+            ? (JSON.parse(init.body) as Record<string, unknown>)
+            : null,
+      };
+      calls.push(call);
+      const forced = fail(call);
+      if (forced !== null) return forced;
+      revision += 1;
+      const accepted = json(200, { revision });
+
+      const stored = /\/api\/chapters\/([^/?]+)\/text$/.exec(call.url);
+      if (stored !== null && call.method === "PUT") {
+        texts.set(stored[1], String(call.body?.text ?? ""));
+        return accepted;
+      }
+
+      const group = /\/api\/chapters\/([^/?]+)\/beat-ranges$/.exec(call.url);
+      if (group !== null && call.method === "PUT") {
+        const chapterId = group[1];
+        const updates = (call.body?.ranges ?? []) as RangeUpdate[];
+        const own = [...beats.entries()]
+          .filter(([, held]) => held.chapterId === chapterId)
+          .map(([id]) => id)
+          .sort();
+        const asked = updates.map((item) => item.beatId).sort();
+        if (own.join() !== asked.join())
+          return refused("beat ranges must contain exactly the chapter beats");
+        const limit = (texts.get(chapterId) ?? "").length;
+        for (const item of updates) {
+          const bad = outside(item.range, limit);
+          if (bad !== null) return refused(bad);
+        }
+        if (overlapping(updates)) return refused("beat ranges must not overlap");
+        updates.forEach((item) =>
+          beats.set(item.beatId, { chapterId, range: item.range }),
+        );
+        return accepted;
+      }
+
+      const created = /\/api\/chapters\/([^/?]+)\/beats$/.exec(call.url);
+      if (created !== null && call.method === "POST") {
+        const chapterId = created[1];
+        const range = (call.body?.range ?? null) as Range;
+        const bad = outside(range, (texts.get(chapterId) ?? "").length);
+        if (bad !== null) return refused(bad);
+        beats.set(String(call.body?.id), { chapterId, range });
+        return accepted;
+      }
+
+      return accepted;
+    }),
+  );
+  return calls;
+}
+
+function open(): () => Session {
+  let captured: Session | null = null;
+  function Probe() {
+    captured = useSession();
+    return null;
+  }
+  render(
+    <SessionProvider work={work}>
+      <Probe />
+    </SessionProvider>,
+  );
+  return () => {
+    if (captured === null) throw new Error("session missing");
+    return captured;
+  };
+}
+
+const chapter3 = work.chapters.find((item) => item.id === "c3")!;
+const beatsOf = (session: () => Session) => session().beatsByChapter["c3"] ?? [];
+const textOf = (session: () => Session) =>
+  session().drafts["c3"] ?? chapter3.text;
+const urls = (calls: Call[]) => calls.map((call) => call.url);
+const of = (calls: Call[], suffix: string) =>
+  calls.filter((call) => call.url.endsWith(suffix));
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("正文 · 从真正的编辑器打进去", () => {
+  /**
+   * 上面那些测试驱的是 `Session` 的变更函数。这一条驱的是**作者手里那个框**：
+   * 创作页、第三章、往 contentEditable 里敲字，看请求有没有出去。
+   *
+   * 它守的是「界面接到 `setDraftText` 上了」这一件事——一整条通路上唯一一段
+   * 上面那些测试碰不到、而且断掉之后每一条都还是绿的地方。
+   */
+  it("在创作页敲字，正文与范围就进了包", async () => {
+    const calls = stubPackage();
+    render(
+      <SessionProvider work={work} initialSurface="write">
+        <VariantA />
+      </SessionProvider>,
+    );
+    fireEvent.click(
+      within(screen.getAllByRole("complementary")[0]).getByRole("button", {
+        name: /青绫纸/,
+      }),
+    );
+
+    const editor = screen.getByRole("textbox", { name: "章节正文" });
+    const typed = `${chapter3.text}\n\n落款那一行还没写。`;
+    editor.textContent = typed;
+    fireEvent.input(editor);
+
+    await waitFor(() =>
+      expect(urls(calls)).toEqual([
+        "/api/chapters/c3/text",
+        "/api/chapters/c3/beat-ranges",
+      ]),
+    );
+    expect(calls[0].body).toEqual({ text: typed });
+    // 末尾跟随的那个节拍一路长到了新正文的末尾，而且是在正文之后才发出去的。
+    const sent = calls[1].body?.ranges as RangeUpdate[];
+    expect(sent.at(-1)?.range?.end).toBe(typed.length);
+  });
+
+  /**
+   * **离开正文框是一次提交，不是「等计时器想起来」**（规格 2.4）。
+   *
+   * 这一条把 300ms 那个计时器**冻住**再断言：只泵微任务、一格时间都不推进。
+   * 用 `waitFor` 等就分不出「失焦发的」和「防抖自然到点发的」——那样的测试对
+   * 「根本没接失焦」这件事是全绿的。
+   */
+  it("离开正文框就立刻发，不等那 300ms", async () => {
+    vi.useFakeTimers();
+    try {
+      const calls = stubPackage();
+      render(
+        <SessionProvider work={work} initialSurface="write">
+          <VariantA />
+        </SessionProvider>,
+      );
+      fireEvent.click(
+        within(screen.getAllByRole("complementary")[0]).getByRole("button", {
+          name: /青绫纸/,
+        }),
+      );
+      const editor = screen.getByRole("textbox", { name: "章节正文" });
+      const typed = `${chapter3.text}\n\n写完就走的一句。`;
+      editor.textContent = typed;
+      fireEvent.input(editor);
+      // 还压在防抖里。
+      expect(calls).toHaveLength(0);
+
+      fireEvent.blur(editor);
+      // 一格时间都不推进，只把微任务放完。
+      for (let round = 0; round < 8; round += 1) await act(async () => {});
+
+      expect(urls(calls)).toEqual([
+        "/api/chapters/c3/text",
+        "/api/chapters/c3/beat-ranges",
+      ]);
+      expect(calls[0].body).toEqual({ text: typed });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("正文 · 打的字进得了包", () => {
+  it("一次停顿只发两次：先正文，后整组范围", async () => {
+    const calls = stubPackage();
+    const session = open();
+    const longer = `${chapter3.text}\n\n雨又落回瓦上。`;
+    act(() => session().setDraftText("c3", longer));
+
+    await waitFor(() => expect(calls.length).toBeGreaterThan(0));
+    await waitFor(() =>
+      expect(urls(calls)).toEqual([
+        "/api/chapters/c3/text",
+        "/api/chapters/c3/beat-ranges",
+      ]),
+    );
+    expect(calls[0].body).toEqual({ text: longer });
+    expect(session().writeError).toBeNull();
+  });
+
+  /**
+   * **这一条守的是「一个 job」，不是「碰巧的排队顺序」。**
+   *
+   * 合并器按 key 的插入顺序出队。作者「先拖节拍再打字」时，出队顺序就和依赖
+   * 顺序反了——把正文与范围拆成两条独立的 patch，这里发出去的第一个请求就会是
+   * 范围，而范围引用的是刚打出来的那段还没落库的字，假包会当场按
+   * `_validate_range` 判它越界。
+   */
+  it("先拖节拍再打字，落库顺序仍然是正文在前", async () => {
+    const calls = stubPackage();
+    const session = open();
+    const last = chapter3.beats.at(-1)!;
+    const longer = `${chapter3.text}还有一句。`;
+
+    act(() =>
+      session().setBeatRanges([
+        { beatId: last.id, range: { start: last.range!.start, end: chapter3.text.length } },
+      ]),
+    );
+    act(() => session().setDraftText("c3", longer));
+
+    await waitFor(() => expect(calls.length).toBe(2));
+    expect(urls(calls)).toEqual([
+      "/api/chapters/c3/text",
+      "/api/chapters/c3/beat-ranges",
+    ]);
+    // 范围一路长到了新正文的末尾，而它先落了库，所以没有被判越界。
+    const sent = of(calls, "/beat-ranges")[0].body?.ranges as RangeUpdate[];
+    expect(sent.find((item) => item.beatId === last.id)?.range?.end).toBe(
+      longer.length,
+    );
+    expect(session().writeError).toBeNull();
+  });
+
+  it("切到另一章时立刻把压着的正文发出去，不等防抖", async () => {
+    const calls = stubPackage();
+    const session = open();
+    const longer = `${chapter3.text}\n\n临走前补的一句。`;
+    act(() => session().setDraftText("c3", longer));
+    // 还压在防抖里：这一刻一个请求都还没发。
+    expect(calls).toHaveLength(0);
+
+    await act(async () => {
+      session().setChapterId("c4");
+    });
+    expect(urls(calls)).toEqual([
+      "/api/chapters/c3/text",
+      "/api/chapters/c3/beat-ranges",
+    ]);
+    expect(calls[0].body).toEqual({ text: longer });
+  });
+});
+
+describe("节拍范围 · 拖动是一次写入，不是一帧一次", () => {
+  /**
+   * `onBeatRangesDraft` 与 `onBeatRangesCommit` 调的是同一个 `setBeatRanges`，
+   * 函数自己分不出草稿和落定——**去掉防抖，这一条就变成 21 次请求**。
+   */
+  it("整场拖拽只发一次请求，最后那一帧赢", async () => {
+    const calls = stubPackage();
+    const session = open();
+    const first = chapter3.beats[0];
+    const second = chapter3.beats[1];
+    for (let boundary = 10; boundary <= 30; boundary += 1) {
+      act(() =>
+        session().setBeatRanges([
+          { beatId: first.id, range: { start: 0, end: boundary } },
+          { beatId: second.id, range: { start: boundary, end: second.range!.end } },
+        ]),
+      );
+    }
+
+    await waitFor(() => expect(calls.length).toBeGreaterThan(0));
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+    expect(urls(calls)).toEqual(["/api/chapters/c3/beat-ranges"]);
+    const sent = calls[0].body?.ranges as RangeUpdate[];
+    expect(sent.find((item) => item.beatId === first.id)?.range).toEqual({
+      start: 0,
+      end: 30,
+    });
+  });
+
+  it("发的是整章的范围，没动过的那些也一起给", async () => {
+    const calls = stubPackage();
+    const session = open();
+    const first = chapter3.beats[0];
+    act(() =>
+      session().setBeatRanges([
+        { beatId: first.id, range: { start: 0, end: 12 } },
+        { beatId: chapter3.beats[1].id, range: { start: 12, end: 96 } },
+      ]),
+    );
+
+    await waitFor(() => expect(calls.length).toBe(1));
+    const sent = calls[0].body?.ranges as RangeUpdate[];
+    // 假包与后端一样，拿到的不是整章就拒收——所以「只发动过的那几个」在这里是红的。
+    expect(sent.map((item) => item.beatId).sort()).toEqual(
+      chapter3.beats.map((beat) => beat.id).sort(),
+    );
+    expect(session().writeError).toBeNull();
+  });
+
+  it("清空一个范围发的是 null，不是把它从这一组里漏掉", async () => {
+    const calls = stubPackage();
+    const session = open();
+    act(() =>
+      session().setBeatRanges([{ beatId: chapter3.beats[0].id, range: null }]),
+    );
+
+    await waitFor(() => expect(calls.length).toBe(1));
+    const sent = calls[0].body?.ranges as RangeUpdate[];
+    expect(sent).toHaveLength(chapter3.beats.length);
+    expect(sent.find((item) => item.beatId === chapter3.beats[0].id)?.range).toBeNull();
+    expect(beatsOf(session)[0].range).toBeNull();
+  });
+});
+
+describe("节拍 · 结构性变更", () => {
+  /**
+   * 新节拍的 `range.end` 是**当前草稿**的长度，而服务端拿**已存的**正文校验它。
+   * 拿掉 `addBeat` 开头那一句 `queue.flush()`，`POST` 就排在正文前面发出去，
+   * 假包会按 `_validate_range` 判它越界——新节拍被撤回，横条亮起来。
+   */
+  it("新建之前先把正文落库，否则新节拍会被判越界", async () => {
+    const calls = stubPackage();
+    const session = open();
+    // 末尾跟随的那个节拍会一路长到正文末尾，新节拍就分不到范围了。先把它关掉，
+    // 新节拍才会带着「从上一段之后到当前草稿末尾」这一段进来——那正是要越界的那段。
+    act(() => session().setBeatTailFollowing("b6", false));
+    const longer = `${chapter3.text}\n\n刚写完还没停手的一段。`;
+    act(() => session().setDraftText("c3", longer));
+    let id: string | null = null;
+    act(() => {
+      id = session().addBeat("c3", "新节拍");
+    });
+
+    await waitFor(() => expect(of(calls, "/c3/beats").length).toBe(1));
+    expect(urls(calls)).toEqual([
+      "/api/beats/b6",
+      "/api/chapters/c3/text",
+      "/api/chapters/c3/beat-ranges",
+      "/api/chapters/c3/beats",
+    ]);
+    const posted = of(calls, "/c3/beats")[0];
+    expect(posted.body?.id).toBe(id);
+    // 新节拍要到的位置比**载入时**那份正文长——正文没先落库，这里就是 422。
+    expect((posted.body?.range as Range)?.end).toBe(longer.length);
+    expect(longer.length).toBeGreaterThan(chapter3.text.length);
+    await waitFor(() => expect(session().writeError).toBeNull());
+    expect(beatsOf(session).at(-1)?.id).toBe(id);
+  });
+
+  it("建节拍与交棒各发各的：新的跟随末尾，旧的不再跟随", async () => {
+    const calls = stubPackage();
+    const session = open();
+    const previous = chapter3.beats.at(-1)!;
+    // 先把正文写长一点，新节拍才拿得到一段自己的范围。
+    act(() => session().setDraftText("c3", `${chapter3.text}\n\n新的一段。`));
+    act(() => {
+      session().addBeat("c3", "南市之后");
+    });
+
+    await waitFor(() => expect(of(calls, `/beats/${previous.id}`).length).toBe(1));
+    const posted = of(calls, "/beats")[0];
+    expect(posted.body?.tailFollowing).toBe(true);
+    const handover = of(calls, `/beats/${previous.id}`)[0];
+    expect(handover.method).toBe("PATCH");
+    // 只带自己那一个字段：写入模型是 extra="forbid"。
+    expect(handover.body).toEqual({ tailFollowing: false });
+  });
+
+  /**
+   * 结构性变更**一律回滚**（规格 5.1）：半个节拍比没有更糟。`"keep"` 只给
+   * `setDraftText` 与 `setBeatRanges` 两处，这一条守的就是那条边界的另一侧。
+   */
+  it("新建没成，节拍不留在屏幕上", async () => {
+    const calls = stubPackage((call) =>
+      call.method === "POST" && call.url.endsWith("/beats")
+        ? json(409, { error: "duplicate_id", detail: "id already exists" })
+        : null,
+    );
+    const session = open();
+    const before = beatsOf(session).length;
+    act(() => {
+      session().addBeat("c3", "存不进去的节拍");
+    });
+    expect(beatsOf(session)).toHaveLength(before + 1);
+
+    await waitFor(() => expect(of(calls, "/beats").length).toBe(1));
+    await waitFor(() => expect(beatsOf(session)).toHaveLength(before));
+    expect(session().writeError).toContain("已经还原");
+    expect(session().writeError).toContain("id already exists");
+    expect(session().saveStatus).toBe("error");
+  });
+
+  /**
+   * **新建成功、交棒失败，是「看起来失败了其实存了」。**
+   *
+   * 两个 HTTP 请求没有共同的服务端事务。把它们写成一个 job、只在两步都成的时候
+   * 推进已确认值，第二步失败就会把**服务端已经建好**的那个节拍从屏幕上撤掉——包
+   * 里有、屏幕上没有，重新载入它自己冒出来。所以两次提交各推进各的：谁成了，谁
+   * 就进已确认值。
+   */
+  it("新建成功、交棒没成时，屏幕上留着的是包里真有的那一份", async () => {
+    const previous = chapter3.beats.at(-1)!;
+    const calls = stubPackage((call) =>
+      call.method === "PATCH" && call.url.endsWith(`/beats/${previous.id}`)
+        ? json(503, { error: "backend_unreachable", detail: "" })
+        : null,
+    );
+    const session = open();
+    let id: string | null = null;
+    act(() => {
+      id = session().addBeat("c3", "南市之后");
+    });
+
+    await waitFor(() => expect(session().saveStatus).toBe("error"));
+    // POST 成功了，包里就有这个节拍——屏幕上也必须有。
+    expect(beatsOf(session).map((beat) => beat.id)).toContain(id);
+    // 退回去的只有交棒那一下：旧的那个仍然跟着末尾，和包里一样。
+    expect(
+      beatsOf(session).find((beat) => beat.id === previous.id)?.tailFollowing,
+    ).toBe(true);
+    // 不需要补偿删除——已确认值已经把新节拍算进去了。
+    expect(calls.filter((call) => call.method === "DELETE")).toHaveLength(0);
+    // 新节拍已经在包里，而正文那一槽记的整组范围还是三个——回滚后的对账会把整组
+    // 重发一次，把它补齐。
+    await waitFor(() => expect(of(calls, "/beat-ranges")).toHaveLength(1));
+    const group = of(calls, "/beat-ranges")[0].body?.ranges as RangeUpdate[];
+    expect(group.map((item) => item.beatId)).toContain(id);
+  });
+
+  it("改名走合并器：一串按键是一次 PATCH，最后那个名字赢", async () => {
+    const calls = stubPackage();
+    const session = open();
+    for (const title of ["未", "未拆", "未拆的信件"]) {
+      act(() => session().renameBeat("c3", "b5", title));
+    }
+
+    await waitFor(() => expect(calls.length).toBe(1));
+    expect(calls[0].url).toBe("/api/beats/b5");
+    expect(calls[0].method).toBe("PATCH");
+    expect(calls[0].body).toEqual({ title: "未拆的信件" });
+  });
+
+  it("换色与末尾跟随立刻发，各自只带自己那个字段", async () => {
+    const calls = stubPackage();
+    const session = open();
+    act(() => session().setBeatColor("b5", "#123456"));
+    await waitFor(() => expect(calls.length).toBe(1));
+    expect(calls[0].url).toBe("/api/beats/b5");
+    expect(calls[0].body).toEqual({ color: "#123456" });
+
+    act(() => session().setBeatTailFollowing("b4", true));
+    await waitFor(() => expect(calls.length).toBe(2));
+    expect(calls[1].body).toEqual({ tailFollowing: true });
+  });
+
+  /**
+   * 改名是**结构性变更**，判据在规格 5.1：只有「本地状态本身就是作者亲手打进去
+   * 的那份劳动」才配 `"keep"`，而一个改到一半的标题不是。没有这一条，给
+   * `renameBeat` 错标一个 `failureMode: "keep"` 也全绿。
+   */
+  it("改名没成就把名字改回来", async () => {
+    const calls = stubPackage((call) =>
+      call.method === "PATCH" && call.url.endsWith("/beats/b5")
+        ? json(404, { error: "not_found", detail: "no such beat" })
+        : null,
+    );
+    const session = open();
+    const before = beatsOf(session)[1].title;
+    act(() => session().renameBeat("c3", "b5", "改不进去的名字"));
+    expect(beatsOf(session)[1].title).toBe("改不进去的名字");
+
+    await waitFor(() => expect(calls).toHaveLength(1));
+    await waitFor(() => expect(beatsOf(session)[1].title).toBe(before));
+    expect(session().writeError).toContain("已经还原");
+    expect(session().writeError).toContain("no such beat");
+  });
+
+  it("换色没成就换回来", async () => {
+    const calls = stubPackage((call) =>
+      call.url.endsWith("/beats/b5")
+        ? json(404, { error: "not_found", detail: "no such beat" })
+        : null,
+    );
+    const session = open();
+    const before = beatsOf(session)[1].color;
+    act(() => session().setBeatColor("b5", "#123456"));
+
+    await waitFor(() => expect(calls.length).toBe(1));
+    await waitFor(() => expect(beatsOf(session)[1].color).toBe(before));
+    expect(session().writeError).toContain("no such beat");
+  });
+});
+
+describe("正文 · 写不进去的时候", () => {
+  /**
+   * **决策 A2，用户 2026-08-26 批准。** 回滚存在的意义是不让屏幕撒谎；一个一直
+   * 挂着「未保存」的顶栏同样不撒谎，而且不销毁作者的劳动。把 `failureMode`
+   * 改回默认回滚，这一条立刻变红。
+   */
+  it("断开后端打字：字留在屏幕上，顶栏说未保存", async () => {
+    const calls = stubPackage(() =>
+      json(503, { error: "backend_unreachable", detail: "" }),
+    );
+    const session = open();
+    const longer = `${chapter3.text}\n\n后端没起来的时候写的一段。`;
+    act(() => session().setDraftText("c3", longer));
+
+    await waitFor(() => expect(session().saveStatus).toBe("error"));
+    expect(textOf(session)).toBe(longer);
+    expect(session().writeError).toContain("你写的字还在，没有丢");
+    expect(session().writeError).toContain("连不上本机服务");
+    /**
+     * **正文没存住就一步也不许往下走。** 范围是拿**已存的**正文长度校验的；
+     * 正文失败之后还发范围，服务端拿的就是上一版正文——只看文本、错误句与顶栏
+     * 状态的断言，对「失败了还照发」这种写法是全绿的。
+     */
+    expect(of(calls, "/beat-ranges")).toHaveLength(0);
+  });
+
+  /**
+   * **F1：`keep` 的保护要在 job 还没轮到发送时就成立。**
+   *
+   * `writeQueue` 的 `keepFailed` 只有等 keep job **自己发过并失败**才置上。作者
+   * 打完字、300ms 还没到就点了一下换色，换色立刻发、立刻失败，回滚就会把还压在
+   * 合并器里的正文 job 删掉，再把正文放回已确认值——`keep` 的承诺在这个窗口里
+   * 是不成立的。
+   */
+  it("正文还压在防抖里时别人失败了：字还在，而且照样会发出去", async () => {
+    const calls = stubPackage((call) =>
+      call.method === "PATCH" && call.url.endsWith("/beats/b5")
+        ? json(503, { error: "backend_unreachable", detail: "" })
+        : null,
+    );
+    const session = open();
+    const longer = `${chapter3.text}\n\n防抖期间写下的一句。`;
+    act(() => {
+      session().setDraftText("c3", longer);
+      session().setBeatColor("b5", "#123456");
+    });
+
+    await waitFor(() => expect(session().saveStatus).toBe("error"));
+    // 一、字没有被别人的失败抹掉。
+    expect(textOf(session)).toBe(longer);
+    // 二、也没有停在「屏幕上有、包里没有、再没人会发它」那个状态。
+    await waitFor(() => expect(of(calls, "/c3/text")).toHaveLength(1));
+    expect(of(calls, "/c3/text")[0].body).toEqual({ text: longer });
+    expect(of(calls, "/beat-ranges")).toHaveLength(1);
+  });
+
+  it("范围还压在防抖里时别人失败了：范围还在，而且照样会发出去", async () => {
+    const calls = stubPackage((call) =>
+      call.method === "PATCH" && call.url.endsWith("/beats/b5")
+        ? json(503, { error: "backend_unreachable", detail: "" })
+        : null,
+    );
+    const session = open();
+    const dragged = { start: 0, end: 12 };
+    act(() => {
+      session().setBeatRanges([{ beatId: "b4", range: dragged }]);
+      session().setBeatColor("b5", "#123456");
+    });
+
+    await waitFor(() => expect(session().saveStatus).toBe("error"));
+    expect(beatsOf(session)[0].range).toEqual(dragged);
+    await waitFor(() => expect(of(calls, "/beat-ranges")).toHaveLength(1));
+    const sent = of(calls, "/beat-ranges")[0].body?.ranges as RangeUpdate[];
+    expect(sent.find((item) => item.beatId === "b4")?.range).toEqual(dragged);
+    // 正文一个字没变，重排出来的那一次就不该顺手把整章正文再写一遍。
+    expect(of(calls, "/c3/text")).toHaveLength(0);
+  });
+
+  /**
+   * **F2：`null` 是一个合法的范围，不是「没找到」。**
+   *
+   * 清空已经成功落库了，磁盘上是 `null`；一次毫不相干的结构失败把屏幕上的范围
+   * 变回旧值，屏幕就开始撒谎，而下一次整组写还会把旧值重新写回磁盘。
+   */
+  it("已经存进去的「清空范围」，不会被后来的结构失败变回旧范围", async () => {
+    let colorFails = false;
+    const calls = stubPackage((call) =>
+      colorFails && call.method === "PATCH" && call.url.endsWith("/beats/b5")
+        ? json(503, { error: "backend_unreachable", detail: "" })
+        : null,
+    );
+    const session = open();
+    act(() => session().setBeatRanges([{ beatId: "b4", range: null }]));
+    await waitFor(() => expect(of(calls, "/beat-ranges")).toHaveLength(1));
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+    expect(beatsOf(session)[0].range).toBeNull();
+
+    colorFails = true;
+    act(() => session().setBeatColor("b5", "#123456"));
+    await waitFor(() => expect(session().saveStatus).toBe("error"));
+    expect(beatsOf(session)[0].range).toBeNull();
+    // 已经和包里一致了，就不该再排一次多余的重写。
+    expect(of(calls, "/beat-ranges")).toHaveLength(1);
+  });
+
+  it("留下的那份字会在下一次写入时自己补进去", async () => {
+    let down = true;
+    const calls = stubPackage(() =>
+      down ? json(503, { error: "backend_unreachable", detail: "" }) : null,
+    );
+    const session = open();
+    act(() => session().setDraftText("c3", `${chapter3.text}\n\n第一段。`));
+    await waitFor(() => expect(session().saveStatus).toBe("error"));
+
+    down = false;
+    const finished = `${chapter3.text}\n\n第一段。第二段。`;
+    act(() => session().setDraftText("c3", finished));
+
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+    expect(session().writeError).toBeNull();
+    expect(of(calls, "/c3/text").at(-1)?.body).toEqual({ text: finished });
+    expect(textOf(session)).toBe(finished);
+  });
+
+  /**
+   * 规格 5.2 第 2 条：**持有 keep 失败的槽，不参与别人触发的回滚。** 否则一次
+   * 毫不相干的资料写入失败，会顺手把作者刚敲的正文一起抹掉——那正是 A2 要防的
+   * 那件事，只是从另一个门进来。
+   */
+  it("别的片写入没成，也不会把作者留在屏幕上的字抹掉", async () => {
+    stubPackage(() => json(503, { error: "backend_unreachable", detail: "" }));
+    const session = open();
+    const longer = `${chapter3.text}\n\n和资料无关的一段。`;
+    act(() => session().setDraftText("c3", longer));
+    await waitFor(() => expect(session().saveStatus).toBe("error"));
+
+    // 资料那一片自己失败一次，触发一次回滚。
+    act(() => {
+      session().insertMaterial();
+    });
+    await waitFor(() =>
+      expect(session().planWork.materials).toHaveLength(work.materials.length),
+    );
+    expect(textOf(session)).toBe(longer);
+  });
+});

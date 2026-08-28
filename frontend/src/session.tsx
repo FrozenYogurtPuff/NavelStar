@@ -9,6 +9,7 @@ import {
 } from "react";
 import { fetchWork, type WorkLoadFailure } from "./api/client";
 import {
+  createBeat,
   createConcept,
   createMaterial,
   createRelation,
@@ -16,11 +17,16 @@ import {
   deleteConcept as deleteConceptWrite,
   deleteMaterial as deleteMaterialWrite,
   deleteRelation as deleteRelationWrite,
+  patchBeat as patchBeatWrite,
   patchCardExistence,
   patchConcept,
   patchMaterial,
   patchRelation,
+  putBeatRanges,
   putCardText,
+  saveChapterText,
+  type BeatPatchBody,
+  type BeatRangesBody,
   type MaterialPatch,
 } from "./api/writes";
 import {
@@ -336,6 +342,40 @@ function rangesOf(
   return Object.fromEntries(beats.map((beat) => [beat.id, beat.range]));
 }
 
+/**
+ * 「这一章的正文，包里最后确认的那一版」——正文与整组范围一起，因为正文 job
+ * 一次写的就是这两样。
+ */
+type ConfirmedManuscript = {
+  text: string;
+  ranges: Record<string, BeatTextRange | null>;
+};
+
+function sameRange(a: BeatTextRange | null, b: BeatTextRange | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.start === b.start && a.end === b.end;
+}
+
+/**
+ * 屏幕上这一章和包里那一版是不是同一个东西。
+ *
+ * 回滚之后拿它决定要不要把这一章重新排一次 job，所以**它宁可说不一样**：多排
+ * 一次是一次幂等的重写，漏排一次是作者的字留在屏幕上再也不会落库。`held` 为
+ * `undefined`（载入之后新出现的章）就当作不一样。
+ */
+function sameManuscript(
+  onScreen: ConfirmedManuscript,
+  held: ConfirmedManuscript | undefined,
+): boolean {
+  if (held === undefined) return false;
+  if (onScreen.text !== held.text) return false;
+  const ids = Object.keys(onScreen.ranges);
+  if (ids.length !== Object.keys(held.ranges).length) return false;
+  return ids.every(
+    (id) => id in held.ranges && sameRange(onScreen.ranges[id], held.ranges[id]),
+  );
+}
+
 type SessionProviderProps = {
   children: ReactNode;
   initialSurface?: Surface;
@@ -614,17 +654,25 @@ function SessionState({
   };
 
   /** Beat ids are unique across the work, so a change keyed by id alone can
-   *  still find the chapter that holds it. */
-  const patchBeat = (targetBeatId: string, patch: (beat: Beat) => Beat) => {
+   *  still find the chapter that holds it.
+   *
+   *  Reports whether it found one: the callers pair this with a write, and a
+   *  write for a beat the session does not hold would be a `PATCH` the package
+   *  answers 404 to — a failure banner about a change that never happened. */
+  const patchBeat = (
+    targetBeatId: string,
+    patch: (beat: Beat) => Beat,
+  ): boolean => {
     const found = Object.entries(beatsByChapterRef.current).find(([, beats]) =>
       beats.some((beat) => beat.id === targetBeatId),
     );
-    if (found === undefined) return;
+    if (found === undefined) return false;
     const [holderId, beats] = found;
     setBeats(
       holderId,
       beats.map((beat) => (beat.id === targetBeatId ? patch(beat) : beat)),
     );
+    return true;
   };
 
   const planWork = useMemo<Work>(
@@ -1207,27 +1255,51 @@ function SessionState({
   const materialSlot = materialSlotRef.current;
 
   /**
-   * 波 2 / 3 / 4 那三片的槽，**现在就登记，但一个变更函数都不接**。
+   * 正文与节拍两片的槽（波 2 接上了）；计划树与时间轴还只是登记。
    *
-   * 登记的是这一片的形状：它长什么样、怎么把它放回去、载入时是什么。到那一波接
-   * 变更函数时，要动的就只有 `live` 那一个字。
+   * 登记的是这一片的形状：它长什么样、怎么把它放回去、载入时是什么。接变更函数
+   * 的那一波要动的就只有 `live` 那一个字。
    *
-   * **全部 `live: false`，这一条不是保守，是必需的。** 一个槽的已确认值靠它自己
-   * 的写入推进；这几片还没接上链，所以它们的已确认值会一直停在载入那一刻。让它
-   * 们参与回滚的话，一次毫不相干的写入失败（资料没存住就够了）会把作者在计划树
-   * 或时间轴上的改动整片打回载入时的样子——**637 条测试没有一条抓得到这件事**，
-   * 是拿探针试出来的。理由的全文在 `writeQueue.ts` 的 `SlotSpec.live`。
+   * **还没接的一律 `live: false`，这一条不是保守，是必需的。** 一个槽的已确认值
+   * 靠它自己的写入推进；没接上链的片，已确认值会一直停在载入那一刻。让它们参与
+   * 回滚的话，一次毫不相干的写入失败（资料没存住就够了）会把作者在计划树或时间
+   * 轴上的改动整片打回载入时的样子——**637 条测试没有一条抓得到这件事**，是拿
+   * 探针试出来的。理由的全文在 `writeQueue.ts` 的 `SlotSpec.live`。
    *
-   * 所以这里拿到的是 `ReservedSlot`：**没有 `write`、没有 `patch`、没有 `commit`**。
-   * 波 2（正文与节拍）、波 3（计划树）、波 4（时间轴）各自接上第一个变更函数时把
-   * `live` 改成 `true`，不改就编译不过。
+   * 没接的那几片拿到的是 `ReservedSlot`：**没有 `write`、没有 `patch`、没有
+   * `commit`**。波 3（计划树）、波 4（时间轴）各自接上第一个变更函数时把 `live`
+   * 改成 `true`，不改就编译不过。
    *
-   * 收在 ref 里、眼下没有一个读的地方，和 `cardSlotRef` 是同一个理由：登记只能
-   * 发生一次，而这个组件每次渲染都会重跑。到那一波，读它的就是那一片的变更函数。
+   * 收在 ref 里和 `cardSlotRef` 是同一个理由：登记只能发生一次，而这个组件每次
+   * 渲染都会重跑。
    */
+  /**
+   * 屏幕上这一章的正文与整组范围，合成正文 job 写的那个形状。
+   *
+   * 屏幕上的正文是 `drafts[id] ?? chapter.text`——两个来源一个意思，所以这里给的
+   * 是**合并之后**的样子，比较时不必去想这一章有没有被改过。
+   */
+  const manuscriptOnScreen = (chapter: Chapter): ConfirmedManuscript => ({
+    text: draftsRef.current[chapter.id] ?? chapter.text,
+    ranges: rangesOf(beatsByChapterRef.current[chapter.id] ?? chapter.beats),
+  });
+
+  /**
+   * 回滚进行到一半时，正文那一槽的已确认值。
+   *
+   * 正文那一槽的 `restore` 把它放进来，节拍那一槽的 `restore` 拿它对账并把对不上
+   * 的章重新排一次。两步分开是因为**对账要用放回之后的节拍**：正文那一槽先跑，
+   * 那时节拍还是回滚前的样子，拿它比会把「刚被撤销的那个节拍」当成没落库的改动，
+   * 每一次失败的新建都会多出一对没必要的写。回滚之外它恒为 `null`。
+   */
+  const rolledBackManuscriptRef = useRef<Record<
+    string,
+    ConfirmedManuscript
+  > | null>(null);
+
   const reservedSlotsRef = useRef<{
-    chapterTexts: ReservedSlot;
-    beats: ReservedSlot;
+    chapterTexts: Slot<Record<string, ConfirmedManuscript>>;
+    beats: Slot<Record<string, Beat[]>>;
     planNodes: ReservedSlot;
     timeNodes: ReservedSlot;
     chapterTimePoints: ReservedSlot;
@@ -1235,37 +1307,96 @@ function SessionState({
   if (reservedSlotsRef.current === null) {
     reservedSlotsRef.current = {
       /**
-       * 正文按章存一份。屏幕上那份是 `drafts[id] ?? chapter.text`——两个来源一个
-       * 意思，所以槽里放的是**合并之后**的样子，回滚就是把每一章都写回 `drafts`，
-       * 不必去想这一章有没有被改过。
+       * 一章的正文**连同它整组节拍范围**——正文 job 一次写的就是这两样，所以
+       * 已确认值也一起存。只存正文的话，「范围已经落库了没有」就没有来源，
+       * 而下面那段重排全靠它。
+       *
+       * **`restore` 什么都不放回，这不是漏写。** 这一槽的已确认值只由正文 job
+       * 推进，而正文 job 一律 `failureMode: "keep"`、从不触发自己的回滚——所以
+       * 走到这里的每一次回滚都是**别人**的失败（换个颜色没存住就够了）。把作者
+       * 亲手打进去的字放回去，正是决策 A2 要防的那件事，只是从另一个门进来。
+       *
+       * 但光不放回还不够：`writeQueue` 的 `rollBack` 会把还压在合并器里、**还没
+       * 轮到发送**的正文 job 一起删掉（那时 `keepFailed` 还是 false，保护还没
+       * 生效）。屏幕上留着字、包里没有、而且再没有任何东西会发它——顶栏说
+       * 「未保存」是对的，可〔重试保存〕手上是空的。所以这里把「屏幕上和已确认
+       * 值对不上的章」记下来，等节拍那一槽放回完就重新排一次。
+       *
+       * 「对不上」拿的是链自己给的已确认值，不是本地另存的一份快照。
        */
-      chapterTexts: queue.register<Record<string, string>>({
+      chapterTexts: queue.register<Record<string, ConfirmedManuscript>>({
         read: () =>
           Object.fromEntries(
             work.chapters.map((chapter) => [
               chapter.id,
-              draftsRef.current[chapter.id] ?? chapter.text,
+              manuscriptOnScreen(chapter),
             ]),
           ),
         restore: (confirmed) => {
-          draftsRef.current = { ...confirmed };
-          setDrafts(draftsRef.current);
+          rolledBackManuscriptRef.current = confirmed;
         },
         initial: Object.fromEntries(
-          work.chapters.map((chapter) => [chapter.id, chapter.text]),
+          work.chapters.map((chapter) => [
+            chapter.id,
+            { text: chapter.text, ranges: rangesOf(chapter.beats) },
+          ]),
         ),
-        live: false,
       }),
+      /**
+       * **登记顺序在这里是有意义的：正文排在节拍前面。**
+       *
+       * 回滚时 `writeQueue` 按登记顺序调 `restore`。正文那一槽只**记下**哪几章
+       * 对不上（它手里才有已确认值），真正重排 job 的是下面这一槽——因为算整组
+       * 范围要用**放回之后**的节拍。两步顺序反过来，重排出来的整组会带上一个刚
+       * 被撤销的节拍，一发就是 422「must contain exactly the chapter beats」，
+       * 而且它是 keep，会一直卡在那里。
+       *
+       * 这一槽本身存的是节拍的**结构**——有哪些节拍、叫什么、什么颜色、谁跟着
+       * 末尾长。
+       *
+       * **范围不在回滚的范围里，这一条是刻意的。** 范围是从作者打进去的字算出来
+       * 的：正文写入失败不回滚（决策 A2，用户 2026-08-26 批准），范围跟着正文走，
+       * 正文留下而范围被打回去，屏幕上两者当场对不上——那正是这条决定要防的事
+       * （任务 `design.md` 3.2 最后一段的原话）。
+       *
+       * 所以这里放回去的是「已确认的那一份结构 + 屏幕上现在的范围」。
+       */
       beats: queue.register<Record<string, Beat[]>>({
         read: () => beatsByChapterRef.current,
         restore: (confirmed) => {
+          const onScreen = beatsByChapterRef.current;
           beatsByChapterRef.current = Object.fromEntries(
             Object.entries(confirmed).map(([id, beats]) => [
               id,
-              beats.map((beat) => ({ ...beat })),
+              beats.map((beat) => {
+                /**
+                 * **按「屏幕上还有没有这个节拍」判断，不按范围的值判断。**
+                 * `null` 是一个合法的业务值——作者刚把这个节拍的范围清空了——
+                 * 写成 `onScreen…?.range ?? beat.range` 就会把「已经成功清空」
+                 * 当成「没找到」，把磁盘上已经是 null 的范围在屏幕上变回旧值，
+                 * 下一次整组写还会把旧值重新写回磁盘。
+                 */
+                const held = onScreen[id]?.find((item) => item.id === beat.id);
+                return { ...beat, range: held === undefined ? beat.range : held.range };
+              }),
             ]),
           );
           setBeatsByChapter(beatsByChapterRef.current);
+          /**
+           * 结构放回去了、范围留着，这一章现在长什么样已经定了——拿正文那一槽的
+           * 已确认值对一次账，对不上的章重新排一次 job。见 `chapterTexts.restore`。
+           */
+          const held = rolledBackManuscriptRef.current;
+          rolledBackManuscriptRef.current = null;
+          if (held === null) return;
+          work.chapters.forEach((chapter) => {
+            const onScreen = manuscriptOnScreen(chapter);
+            const heldChapter = held[chapter.id];
+            if (sameManuscript(onScreen, heldChapter)) return;
+            // 只有正文真的对不上才把正文也重发一遍：纯拖范围的那次回滚，重排出来
+            // 的 job 就该只有一个整组范围。
+            writeManuscript(chapter.id, onScreen.text !== heldChapter?.text);
+          });
         },
         initial: Object.fromEntries(
           work.chapters.map((chapter) => [
@@ -1273,7 +1404,6 @@ function SessionState({
             chapter.beats.map((beat) => ({ ...beat })),
           ]),
         ),
-        live: false,
       }),
       planNodes: queue.register<PlanNode[]>({
         read: () => nodesRef.current,
@@ -1314,8 +1444,175 @@ function SessionState({
       }),
     };
   }
+  const chapterTextSlot = reservedSlotsRef.current.chapterTexts;
+  const beatSlot = reservedSlotsRef.current.beats;
 
-  /** 失败横条里这份资料叫什么。 */
+  /** 失败横条里这个节拍叫什么。 */
+  const beatLabel = (id: string): string => {
+    for (const beats of Object.values(beatsByChapterRef.current)) {
+      const found = beats.find((beat) => beat.id === id);
+      if (found !== undefined) return found.title;
+    }
+    return "";
+  };
+
+  /**
+   * 一章的正文与它整组节拍范围，合成**一个** job。
+   *
+   * 两件事必须一起说清：
+   *
+   * **(1) 顺序是硬的，而且不能交给合并器。** 服务端拿**已存的**正文长度校验范围
+   * （`backend/manuscript.py` 的 `_validate_range`），所以正文必须先落库。合并器
+   * 按 key 插入顺序出队，而作者的操作顺序不等于依赖顺序——「先拖节拍再打字」出队
+   * 顺序就和依赖顺序反了。所以顺序写在 `send` 内部：正文没存住就不动范围
+   * （规格 5B）。一个 job 一个失败面，要么两步都落库，要么这一次什么都不算数、
+   * 留在合并器里等重发。
+   *
+   * **(2) 范围一律整组发。** 服务端拿其余兄弟**当前已存的**值校验一条新范围，逐条
+   * `PATCH` 会经过中间状态，而哪个顺序对取决于往左拖还是往右拖——没有一个固定顺序
+   * 两边都对。整组端点让中间状态根本进不了接口（规格 5A，用户 2026-08-26 批准）。
+   * 端点还要求这一组**恰好是这一章的全部节拍**，所以这里发的是整章，不是动过的那几个。
+   *
+   * `textChanged` 记的是「这一批合并进来的编辑里有没有正文改动」。它待在合并器
+   * 里、跟着合并一起累积，所以既不是第二份已确认状态，也不会因为一次 keep 失败
+   * 而丢：纯拖范围时正文一个字没变，重发一遍整章正文只是白写一次盘。
+   */
+  type ManuscriptChange = {
+    textChanged: boolean;
+  } & ConfirmedManuscript;
+
+  /** 领域里的整组范围换成这个端点收的形状。 */
+  const rangesBody = (
+    ranges: Record<string, BeatTextRange | null>,
+  ): BeatRangesBody => ({
+    ranges: Object.entries(ranges).map(([beatId, range]) => ({ beatId, range })),
+  });
+
+  const writeManuscript = (targetChapterId: string, textChanged: boolean) => {
+    const chapter = work.chapters.find((item) => item.id === targetChapterId);
+    if (chapter === undefined) return;
+    chapterTextSlot.patch<ManuscriptChange>({
+      key: targetChapterId,
+      merge: (previous) => ({
+        // 合并进来的任何一次正文改动都让这一批带上正文。
+        textChanged: (previous?.textChanged ?? false) || textChanged,
+        // 每次合并都重新照一遍当下的状态，而不是在 `previous` 上打补丁：一次
+        // keep 失败会把这一项原样放回合并器等重发，而节拍数在那期间可能已经变了
+        // （比如新建成功了）。重照一遍，下一次编辑就把那份过期的整组换掉。
+        ...manuscriptOnScreen(chapter),
+      }),
+      send: async (merged) => {
+        const ranges = rangesBody(merged.ranges);
+        if (ranges.ranges.length === 0)
+          return saveChapterText(targetChapterId, { text: merged.text });
+        if (!merged.textChanged)
+          return putBeatRanges(targetChapterId, ranges);
+        const stored = await saveChapterText(targetChapterId, {
+          text: merged.text,
+        });
+        // 正文没存住就不动范围：范围是拿已存的正文长度校验的，先发范围会被判越界。
+        if (!stored.ok) return stored;
+        return putBeatRanges(targetChapterId, ranges);
+      },
+      /**
+       * 推进的是这一章「正文 + 整组范围」那一份，而且**只推进真发出去的那半**：
+       * 纯拖范围时正文没发，已确认的正文就不该跟着动。
+       */
+      confirm: (held, merged) => {
+        const previous = held[targetChapterId];
+        return {
+          ...held,
+          [targetChapterId]: {
+            text: merged.textChanged ? merged.text : previous.text,
+            ranges:
+              Object.keys(merged.ranges).length === 0
+                ? previous.ranges
+                : merged.ranges,
+          },
+        };
+      },
+      describe: { scope: "正文", subject: chapter.title, action: "update" },
+      /**
+       * **允许 `"keep"` 的两处之一**（另一处是同走这个 job 的 `setBeatRanges`）。
+       * 判据是「本地状态本身就是作者亲手打进去的那份劳动」：回滚会把作者刚敲的
+       * 一段字从屏幕上抹掉，那正是这条写入线要防的损失。用户 2026-08-26 批准。
+       *
+       * 同一片的 `addBeat` / `renameBeat` / `setBeatColor` /
+       * `setBeatTailFollowing` **一律默认回滚**——它们是结构性变更，不是打进去的字。
+       */
+      failureMode: "keep",
+    });
+  };
+
+  /**
+   * 换一章之前，把等在防抖里的正文立刻发出去。
+   *
+   * 离开一章是一次提交，不是「等计时器想起来」——作者写完一章、切走、把应用关掉，
+   * 中间只隔着一次点击，那 300 毫秒足够把最后一句话留在内存里。这与资料失焦时
+   * `flushMaterialWrites` 做的是同一件事（规格 2.4：切换到另一个对象 / 另一章时
+   * 必须 flush）。
+   *
+   * 失焦那一档由下面那个监听器管，不在这里。
+   */
+  const goToChapter = (id: string) => {
+    queue.flush();
+    setChapterId(id);
+  };
+
+  /**
+   * **离开一个字段就是一次提交**（规格 2.4 的第一种时刻）。
+   *
+   * 这一条装在 `document` 上，不是装在某个输入框上，理由有两条：
+   *
+   * 1. **正文编辑器没有可挂的口子。** `PlainTextManuscript` 那个 contentEditable
+   *    只有 `onInput`，props 里也没有 commit / blur 回调，而本波不动那个文件。
+   * 2. **就算有，一个口子也不够。** 「离开编辑器」有很多种走法——点顶栏、点右
+   *    栏、切标签页、按 Tab。要的是「焦点离开了这个字段」这件事本身，而它只有
+   *    一个来源。
+   *
+   * 判据是「这是不是一个能打字的地方」，不是「这是不是正文框」：作者在任何字段
+   * 里敲完字挪开，都该当场落库。资料那边失焦时也调 `flushMaterialWrites`，两者
+   * 从此是同一件事说两遍——重复调一次 `flush()` 是空操作。
+   *
+   * **捕获阶段，因为 `blur` 不冒泡。** 冒泡的那一个是 `focusout`，装它也行；选
+   * `blur` 是因为真浏览器两个都发，而 `fireEvent.blur` 这类测试助手只发一个，
+   * 装 `focusout` 会让「有没有接上失焦」这件事在测试里问不出来。
+   */
+  useEffect(() => {
+    const commitOnLeavingAField = (event: FocusEvent) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      const typable =
+        target.isContentEditable ||
+        target.hasAttribute("contenteditable") ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLInputElement;
+      if (typable) queue.flush();
+    };
+    document.addEventListener("blur", commitOnLeavingAField, true);
+    return () =>
+      document.removeEventListener("blur", commitOnLeavingAField, true);
+  }, [queue]);
+
+  /** 一个节拍身上的属性改动：结构性的，所以一律默认回滚。 */
+  const writeBeatPatch = (
+    beatId: string,
+    body: BeatPatchBody,
+    change: (beat: Beat) => Beat,
+  ) => {
+    beatSlot.write({
+      send: () => patchBeatWrite(beatId, body),
+      confirm: (held) =>
+        Object.fromEntries(
+          Object.entries(held).map(([holderId, beats]) => [
+            holderId,
+            beats.map((beat) => (beat.id === beatId ? change(beat) : beat)),
+          ]),
+        ),
+      describe: { scope: "节拍", subject: beatLabel(beatId), action: "update" },
+    });
+  };
+
   const materialLabel = (id: string): string =>
     materialsRef.current.find((item) => item.id === id)?.title ?? "";
 
@@ -1583,10 +1880,10 @@ function SessionState({
       planFocusId,
       beatsByChapter,
       setSurface,
-      setChapterId,
+      setChapterId: goToChapter,
       setBeatId,
       openWritingAt: (point) => {
-        setChapterId(point.chapterId);
+        goToChapter(point.chapterId);
         setBeatId(null);
         setParagraph(null);
         setWritingTarget({
@@ -1739,6 +2036,9 @@ function SessionState({
             beats.map((beat) => ({ ...beat, range: merged[beat.id] ?? null })),
           );
         }
+        // 正文与它带着挪动的那组范围是同一个 job：打字让末尾跟随的节拍一路长长，
+        // 两者分开发就会有一瞬间「范围超出已存正文」——服务端会当场判越界。
+        writeManuscript(targetChapterId, true);
       },
       setBeatRanges: (updates) => {
         if (updates.length === 0) return;
@@ -1751,19 +2051,29 @@ function SessionState({
           ]),
         );
         const next = { ...beatsByChapterRef.current };
-        let touched = false;
+        const touched: string[] = [];
         Object.entries(next).forEach(([holderId, beats]) => {
           if (!beats.some((beat) => wanted.has(beat.id))) return;
-          touched = true;
+          touched.push(holderId);
           next[holderId] = beats.map((beat) =>
             wanted.has(beat.id)
               ? { ...beat, range: wanted.get(beat.id) ?? null }
               : beat,
           );
         });
-        if (!touched) return;
+        if (touched.length === 0) return;
         beatsByChapterRef.current = next;
         setBeatsByChapter(next);
+        /**
+         * **草稿帧与落定帧走的是同一个入口。** `VariantAWrite.tsx` 的
+         * `onBeatRangesDraft` 与 `onBeatRangesCommit` 调的都是这一个函数，签名里
+         * 没有任何东西能把「拖到一半」和「松手了」分开——那是刻意的，两者对
+         * `Session` 来说本来就是同一件事：范围变成了这个样子。
+         *
+         * 分开它们靠的是合并器：同 key 的草稿帧互相覆盖，静止 300ms 后只有最后
+         * 那一份变成请求。**去掉防抖，一次拖拽就会变成几十次 `PUT`。**
+         */
+        touched.forEach((holderId) => writeManuscript(holderId, false));
       },
       addBeat: (targetChapterId, rawTitle) => {
         const title = rawTitle.trim();
@@ -1772,6 +2082,18 @@ function SessionState({
           (item) => item.id === targetChapterId,
         );
         if (chapter === undefined) return null;
+        /**
+         * **第一件事：把等在防抖里的正文发出去。**
+         *
+         * 下面算出来的 `range.end` 是**当前草稿**的长度，而服务端拿包里**已存的**
+         * 正文长度校验它（`backend/manuscript.py` 的 `_validate_range`）。草稿还
+         * 压在合并器里没发出去的话，这一次新建就会被判「beat range is outside
+         * chapter text」——顺序不对，不是内容不对。
+         *
+         * 链是串行的，所以这一句 `flush()` 之后 `createBeat` 排在正文后面发，
+         * 与 `insertMaterial` 先 flush 再新建是同一个手法（规格 2.4）。
+         */
+        queue.flush();
         const currentBeats = beatsByChapterRef.current[targetChapterId] ?? [];
         const previousLast = currentBeats.at(-1);
         const currentText = draftsRef.current[targetChapterId] ?? chapter.text;
@@ -1789,6 +2111,11 @@ function SessionState({
           // The new beat takes over growing with the text.
           tailFollowing: true,
         };
+        /** 交棒：上一个末尾跟随的节拍不再跟随，新的那个接过去。 */
+        const handedOver =
+          previousLast !== undefined && previousLast.tailFollowing
+            ? previousLast
+            : null;
         setBeats(targetChapterId, [
           ...currentBeats.map((beat) =>
             beat.id === previousLast?.id
@@ -1797,26 +2124,84 @@ function SessionState({
           ),
           nextBeat,
         ]);
+        /**
+         * **建节拍与交棒是两次提交，一次一个失败面。**
+         *
+         * 一开始这里是一个 job：`send` 里先 `POST`，成功了再 `PATCH` 上一个节拍。
+         * 那样写的注释说「要么两步都落库，要么什么都不算数」——**而它做不到**。
+         * 两个 HTTP 请求没有共同的服务端事务：`POST` 已经 200、`PATCH` 才失败时，
+         * 队列按整个 job 失败把本地回滚，包里那一行却留着。屏幕上没有、包里有，
+         * 重新载入它就冒出来——「看起来失败了其实存了」比反过来更难查。
+         *
+         * 拆成两次之后每一次成功各自推进已确认值，两种失败都对得上磁盘：
+         *
+         *  - `POST` 失败：epoch 一涨，排在后面的交棒**根本不会发**，回滚把新节拍
+         *    撤掉。屏幕与包里都没有它。
+         *  - `POST` 成功、交棒失败：已确认值里已经有新节拍了，回滚只把交棒那一下
+         *    退回去。屏幕与包里都是「新节拍在，旧节拍还跟着末尾」。
+         *
+         * 串行链保证 `POST` 一定排在交棒前面，所以拆开不会把顺序拆散。这不违反
+         * 规格 5B——5B 管的是**有依赖**的请求（范围要拿已存的正文校验），而这两
+         * 个请求各写各的节拍，谁都不拿对方的结果当输入。
+         */
+        beatSlot.write({
+          send: () =>
+            createBeat(targetChapterId, {
+              id,
+              position: nextBeat.position,
+              title: nextBeat.title,
+              range: nextBeat.range,
+              color: nextBeat.color,
+              tailFollowing: nextBeat.tailFollowing,
+            }),
+          confirm: (held) => ({
+            ...held,
+            [targetChapterId]: [...(held[targetChapterId] ?? []), { ...nextBeat }],
+          }),
+          describe: { scope: "节拍", subject: title, action: "create" },
+        });
+        if (handedOver !== null)
+          writeBeatPatch(handedOver.id, { tailFollowing: false }, (beat) => ({
+            ...beat,
+            tailFollowing: false,
+          }));
         return id;
       },
       renameBeat: (targetChapterId, targetBeatId, rawTitle) => {
         const title = rawTitle.trim();
         if (title === "") return;
         const currentBeats = beatsByChapterRef.current[targetChapterId] ?? [];
+        if (!currentBeats.some((beat) => beat.id === targetBeatId)) return;
         setBeats(
           targetChapterId,
           currentBeats.map((beat) =>
             beat.id === targetBeatId ? { ...beat, title } : beat,
           ),
         );
+        // 改名是打字，所以走合并器：一个字一次 `PATCH` 是三十次写入，不是一次。
+        beatSlot.patch<{ title: string }>({
+          key: targetBeatId,
+          merge: () => ({ title }),
+          send: (merged) => patchBeatWrite(targetBeatId, merged),
+          confirm: (held, merged) => ({
+            ...held,
+            [targetChapterId]: (held[targetChapterId] ?? []).map((beat) =>
+              beat.id === targetBeatId ? { ...beat, ...merged } : beat,
+            ),
+          }),
+          describe: { scope: "节拍", subject: title, action: "update" },
+        });
       },
-      setBeatColor: (targetBeatId, color) =>
-        patchBeat(targetBeatId, (beat) => ({ ...beat, color })),
-      setBeatTailFollowing: (targetBeatId, following) =>
-        patchBeat(targetBeatId, (beat) => ({
-          ...beat,
-          tailFollowing: following,
-        })),
+      setBeatColor: (targetBeatId, color) => {
+        if (!patchBeat(targetBeatId, (beat) => ({ ...beat, color }))) return;
+        // 换色是点一下就定了的，没有「打到一半」，所以立刻发。
+        writeBeatPatch(targetBeatId, { color }, (beat) => ({ ...beat, color }));
+      },
+      setBeatTailFollowing: (targetBeatId, following) => {
+        const change = (beat: Beat) => ({ ...beat, tailFollowing: following });
+        if (!patchBeat(targetBeatId, change)) return;
+        writeBeatPatch(targetBeatId, { tailFollowing: following }, change);
+      },
     }),
     [
       surface,
