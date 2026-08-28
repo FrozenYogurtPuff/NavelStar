@@ -1,4 +1,5 @@
 import type { ThreadMessage, ToolCallMessagePart } from "@assistant-ui/react";
+import type { components } from "../api/schema";
 import type { RoundMessage } from "./rounds";
 
 /**
@@ -37,3 +38,34 @@ export type _TextPartFits = Assert<
 
 /** 整条消息也要能原样喂进 `buildRounds`，不用先转一道。 */
 export type _ThreadMessageFits = Assert<ThreadMessage extends RoundMessage ? true : false>;
+
+/**
+ * `GET /agent/threads/{threadId}` 的响应形状。
+ *
+ * `parseStoredThread` 是按键名从 `unknown` 里挑字段的——挑不到就静默地少画一轮
+ * 或者少画一次工具调用，一条报错都没有。所以那几个键名在这里对着**生成的
+ * DTO**（`api:check` 保证它与后端的 OpenAPI 一致）钉一次。
+ *
+ * 后端把 `toolCalls` 改成 `tool_calls`、或者把 `args` 改回 `arguments`，
+ * `npm run api:check` 重新生成 `schema.ts` 之后 `typecheck` 就红，
+ * 而不是等到界面上「工具那一栏空了」才有人发现。
+ *
+ * 能证伪：把下面的 `contextText` 改成 `context_text`，typecheck 必须红。
+ */
+type StoredThreadShape = {
+  readonly rounds: readonly {
+    readonly id: string;
+    readonly userMessage: string;
+    readonly contextText: string;
+    readonly assistantText: string;
+    readonly toolCalls: readonly {
+      readonly name: string;
+      readonly args: unknown;
+      readonly result: unknown;
+    }[];
+  }[];
+};
+
+export type _StoredThreadFits = Assert<
+  components["schemas"]["AgentThread"] extends StoredThreadShape ? true : false
+>;

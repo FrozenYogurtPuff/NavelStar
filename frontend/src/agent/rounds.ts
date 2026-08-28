@@ -165,9 +165,10 @@ export function mergeRounds(stored: readonly Round[], live: readonly Round[]): R
 /**
  * `GET /agent/threads/{threadId}` 的四种结果。
  *
- * `unsupported` 是查询点还没落地时的状态，**要在界面上说出来**：这条脉络在服务
- * 端是有历史的（模型看得见、也能接着说），只是这一侧现在还读不回来。把它画成
- * 「空脉络」是在说一句假话。
+ * `unsupported` 是**读回来的东西不认识**：响应不是 2xx / 不是 JSON / 没有
+ * `rounds`。它和 `absent`（404，服务端明确说这条脉络没有过一轮）是两件事，
+ * 而且**不能画成同一个样子**——一次读失败画成空脉络，作者看到的是「我上次说的
+ * 话没了」，然后他会去找记录。所以这一支要在界面上说出来。
  */
 export type StoredThread =
   | { readonly kind: "ok"; readonly rounds: Round[] }
@@ -192,9 +193,10 @@ function storedToolTrace(value: unknown, index: number): ToolTrace | null {
 /**
  * 解析查询点的 200 响应。
  *
- * 顶层只认 `rounds`——协调端给定的形状里它是唯一一个这一侧要用的键；`threadId`
- * 与 `focus` 就算在也不读，焦点这一侧本来就知道，从响应里再读一遍只会多出一处
- * 可以不一致的地方。
+ * 真实顶层是 `{threadId, focus, rounds}`（`components["schemas"]["AgentThread"]`），
+ * 这里**只读 `rounds`**：焦点这一侧本来就知道——它就是我们发出去的那个——从响应
+ * 里再读一遍只会多出一处可以不一致的地方，而且不一致时没有任何人有权威。
+ * 键名对不对由 `contract.ts` 顶着生成的 DTO 在编译期查。
  *
  * 认不出形状返回 `unsupported` 而不是空脉络：空脉络会被画成「这条脉络还没说过
  * 话」，那是一句假话。

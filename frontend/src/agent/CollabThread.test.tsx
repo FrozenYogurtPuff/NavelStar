@@ -221,12 +221,12 @@ describe("重开之后", () => {
     expect(screen.getByText("search_text")).toBeInTheDocument();
   });
 
-  it("查询点读不回来时照实说，不画成空脉络", async () => {
-    stubBackend({ stored: () => json(405, { detail: "Method Not Allowed" }) });
+  it("历史没能读回来时照实说，不画成空脉络", async () => {
+    stubBackend({ stored: () => json(500, { detail: "boom" }) });
     renderThread();
 
     await waitFor(() =>
-      expect(screen.getByText("这条脉络的历史轮次暂时读不回来")).toBeInTheDocument(),
+      expect(screen.getByText("这条脉络的历史没能读回来")).toBeInTheDocument(),
     );
     // 「还没说过话」是另一句话，说错了作者会去找记录。
     expect(screen.queryByText(/这条脉络还没有说过话/)).not.toBeInTheDocument();

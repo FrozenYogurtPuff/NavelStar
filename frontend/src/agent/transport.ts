@@ -167,12 +167,13 @@ export async function probeModel(baseFetch: typeof fetch = fetch): Promise<Model
 /**
  * 把这条脉络已经发生过的轮次读回来。
  *
- * 查询点由协调端拍板补（本轮 `ask` 的结论 A）。端点没落地之前这里会拿到 404 或
- * 405 之外的东西，一律走 `unsupported`——界面照实说「读不回来」，不假装这条脉络
- * 是空的。
+ * 三种结果各有各的下一步，**不能合并**：
  *
- * 404 与 `unsupported` 是两件事：404 是服务端说「这条脉络没有过一轮」，那可以
- * 安心画成空的。
+ * - `404` → `absent`。服务端明确说这条脉络没有过一轮，可以安心画成空的。
+ * - `422` → `unreadable`。作品包里的协作记录这一版读不动，那句话原样显示，
+ *   不提示换焦点、不清作品包（与 `/agent/chat` 的 422 是同一件事）。
+ * - 其它任何读不成的情况 → `unsupported`。这是一次**失败**，不是「这条脉络是
+ *   空的」；画成空的，作者看到的是「我上次说的话没了」。
  */
 export async function loadStoredThread(
   threadId: string,

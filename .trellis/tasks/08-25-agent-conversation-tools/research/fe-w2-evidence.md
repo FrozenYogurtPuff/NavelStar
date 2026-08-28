@@ -3,7 +3,8 @@
 配套代码：`frontend/src/agent/`、`frontend/src/variants/VariantAWrite.tsx` 的
 `CollabTab`、`frontend/package.json`。
 
-`npm run verify`：**30 files / 774 tests 全绿**，build 通过（进树前 704，本轮加了 70 条）。
+`npm run verify`：**30 files / 775 tests 全绿**，build 通过（进树前 704，本轮加了 71 条）。
+合并 `the-agent-proposes`（含 `230cb81` 查询点）之后重跑过。
 
 ---
 
@@ -115,39 +116,55 @@ https://react.dev/errors/
 `session.flushMaterialWrites()`（两处待写入各有各的防抖）。
 测试里比的是**调用顺序**：flush 的 invocation order 必须早于那条 chat 请求。
 
-**一处诚实的余量**：`flush()` 只是把等在防抖里的写入**发出去**，不等它们落盘——
-session 那两个函数都不返回 Promise，写入队列的 `onStatus` 也没有接出来
-（`session.tsx:893` 是 `ignoreWriteStatus`）。要真的「等落盘」得动
-`session.tsx` / `writeQueue.ts`，不在这一格的可动文件里。**留给下一格判断要不要收。**
+**一处被接受的竞态，不是已解决的问题**：`flush()` 只把等在防抖里的写入**发出
+去**，不等它们落盘——session 那两个函数都不返回 Promise，写入队列的 `onStatus`
+也没有接出来（`session.tsx` 挂的是 `ignoreWriteStatus`）。于是 flush 发出的 PUT
+与那一轮协作请求是两条并行的路，极端情况下工具会读到没落盘的旧状态。
+
+协调端本轮判为可接受（写入链串行、防抖窗口几百毫秒，而一轮协作要等模型往返，量
+级差很远），并要求把「为什么只能发不能等 / 竞态窗口是什么 / 将来 `flush()` 返回
+Promise 之后改哪一行」写在调用点旁边。**已写**，见 `VariantAWrite.tsx` 的
+`onFlushWrites`。要真的等落盘得动 `session.tsx` / `writeQueue.ts`，那是
+wire-the-writes 那一趟的文件。
 
 ---
 
-## 历史轮次的查询点（协调端本轮拍板的 A）
+## 历史轮次的查询点：**已落地，桩已换成真的**
 
-`collab.sqlite3` 目前**只有写入口**：`app.py` 全部 42 条路由里 agent 只有
-`POST /agent/chat`。所以刷新之后「脉络还在」只能做到「能接着说」（历史在服务端，
-模型看得见），屏幕上是空的。
+后端 `230cb81`（`GET /agent/threads/{thread_id}`）合进 `the-agent-proposes`，
+本分支已 merge。`npm run api:check`：`schema.ts` 与后端 OpenAPI 一致。
 
-协调端选了 A，给定形状：
+**拿真的 `loadStoredThread()` 打真端点跑过**（先 POST 一轮，再 GET 读回来）：
 
 ```
-GET /agent/threads/{threadId}?package=…
-→ 200 { …, "rounds": [{
-      "id", "createdAt", "userMessage", "contextText",
-      "toolCalls": [{"name","args","result"}], "assistantText" }] }
-→ 404  这条脉络不存在
-→ 422  协作历史读不动（与 /agent/chat 同一句安全措辞，不回显正文）
+LIVE_ROUNDS        1
+LIVE_QUESTION      沈砚是谁？
+LIVE_CONTEXT       "【正在参考】\n- 设定卡 · 沈砚"      ← 与送出去的一字不差
+LIVE_TOOLS         ["search_text","read_chapter","read_setting_card",
+                    "read_plan_node","read_material"]
+LIVE_TOOL0_ARGS    { "keyword": "a", "chapter_ids": null }
+LIVE_TOOL0_RESULT  { "now_time_id": null, …, "此刻": "初始", "found": false, … }
+不存在的脉络        404 → absent
 ```
 
-`loadStoredThread()` + `parseStoredThread()` 已经照这个形状写好，端点落地即通。
+于是 `08-14` PRD:260 与 242-243 那两条（脉络重开可看、每轮可展开）现在真能过：
+重开之后库里的轮次接在本次会话那几轮之前，展开看得到当时的清单原文与每一次工具
+调用的名字 / 参数 / 返回。
 
-**顶层键**没确认（追问那条 `ask` 超时未答），所以解析只认 `rounds`——
-`threadId` / `focus` 就算在也不读，焦点这一侧本来就知道，从响应里再读一遍只会
-多出一处可以不一致的地方。顶层多几个键不影响。
+**降级文案去掉了。** `unsupported` 这一支的含义随之改变：不再是「查询点还没落
+地」，而是**一次真的读失败**（非 2xx / 不是 JSON / 没有 `rounds`）。界面上仍然
+要说出来——一次 500 画成空脉络，作者看到的是「我上次说的话没了」，然后他会去找
+记录。只有 404（服务端明确说这条脉络没有过一轮）才画成空的。
 
-端点没落地之前，界面**照实说**：「这条脉络的历史轮次暂时读不回来；服务端保存的
-记录是完整的，接着说没有问题」。**不画成空脉络**——那是一句假话，而且作者没法
-从界面上分辨它和「记录丢了」。404 才画成空的。
+**键名对不对，编译期查。** `parseStoredThread` 是按键名从 `unknown` 里挑字段
+的，挑不到就静默地少画一轮或少画一次工具调用。所以 `contract.ts` 拿生成的
+`components["schemas"]["AgentThread"]` 把 `rounds` / `userMessage` /
+`contextText` / `assistantText` / `toolCalls[{name,args,result}]` 钉了一次。
+反向验过：把 `contextText` 写成 `context_text`，`typecheck` 红。
+
+顶层的 `threadId` 与 `focus` **仍然不读**：焦点这一侧本来就知道（就是我们发出去
+的那个），从响应里再读一遍只会多出一处可以不一致的地方，而不一致时没有任何一边
+有权威。
 
 ---
 
@@ -187,3 +204,5 @@ GET /agent/threads/{threadId}?package=…
 `@ag-ui/client` 必须显式声明：`HttpAgent` 从它来（`react-ag-ui` 不转出），
 只靠它是 `react-ag-ui` 的传递依赖去 import，某次 dedupe 就可能把它挪走。
 版本与 `react-ag-ui` 自己要的 `^0.0.58` 同一条，`npm ls` 显示 deduped 成一份。
+
+协调端本轮裁决：**留着**——显式声明自己直接 import 的包是对的，算修正任务书的疏漏。

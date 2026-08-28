@@ -828,8 +828,24 @@ function CollabTab({
       contextText={renderContextList(list)}
       nowTimeId={nowTimeId}
       onFlushWrites={() => {
-        // 两处待写入各有各的防抖：卡片正文压在写入队列里，资料压在自己的
-        // 待发表里。工具读的是作品包，两边都得先落。
+        // 两处待写入各有各的防抖：卡片正文压在写入队列里，资料压在自己的待发
+        // 表里。工具读的是作品包，两边都得先发。
+        //
+        // **只能发，不能等。** 这两个函数都不返回 Promise，写入队列的
+        // `onStatus` 也没有接出来（`session.tsx` 那边挂的是
+        // `ignoreWriteStatus`），所以这一侧拿不到「落盘了」这个信号。
+        //
+        // 于是**这里有一个竞态，不是没有**：flush 发出去的 PUT 与下面这一轮
+        // 协作请求是两条并行的路，服务端先处理哪一条没有保证。极端情况下工具
+        // 会读到没落盘的旧状态，而「工具读到的世界与作者屏幕上的世界必须是同
+        // 一个」是 design 的要求。本轮判为可接受（写入链串行、防抖窗口几百毫
+        // 秒，而一轮协作要等模型往返，量级差很远），但它是被接受的风险，
+        // **不是已经解决的问题**。
+        //
+        // 将来 `flush()` 返回 Promise 之后要改的就是这一处：把这个回调改成
+        // async、`await` 这两句，并把 `CollabThread` 的 `onFlushWrites`
+        // 类型从 `() => void` 改成 `() => void | Promise<void>`，在 `send`
+        // 里 await 它之后再 `runtime.thread.append(text)`。
         session.flushCardWrites();
         session.flushMaterialWrites();
       }}

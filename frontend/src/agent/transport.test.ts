@@ -275,12 +275,12 @@ describe("读回这条脉络已经发生过的轮次", () => {
     expect(stored).toEqual({ kind: "unreadable", message: HISTORY_SENTENCE });
   });
 
-  it("查询点还没落地时是 unsupported，不是空脉络", async () => {
-    // 端点没上线之前 FastAPI 给的是 404 还是 405 取决于路由表长什么样；两种都
-    // 不能画成「这条脉络还没说过话」，只有 404 那种被服务端明确认领的除外。
+  it("读失败是 unsupported，不是空脉络", async () => {
+    // 一次 500 与「这条脉络还没说过话」在屏幕上必须不一样：后者是事实，前者是
+    // 一次失败，而画成前者的话作者看到的是「我上次说的话没了」。
     const stored = await loadStoredThread(
       "chapter:c1",
-      (async () => jsonResponse(405, { detail: "Method Not Allowed" })) as typeof fetch,
+      (async () => jsonResponse(500, { detail: "boom" })) as typeof fetch,
     );
     expect(stored).toEqual({ kind: "unsupported" });
   });

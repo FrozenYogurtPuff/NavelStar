@@ -141,6 +141,55 @@ describe("库里读回来的轮次", () => {
     expect(parsed.rounds[0].source).toBe("stored");
   });
 
+  it("真后端那一版原样喂进来，读得出每一项", () => {
+    // 这一段是从跑起来的服务上抄下来的（`GET /agent/threads/chapter%3Ac1`），
+    // 不是照文档手写的。手写的话，写的是我以为的形状。
+    const parsed = parseStoredThread({
+      threadId: "chapter:c1",
+      focus: { id: "c1", kind: "chapter" },
+      rounds: [
+        {
+          id: "27734e00-0baa-4eea-b80c-5a43c8e74a49",
+          createdAt: "2026-08-28T17:39:18.410296+00:00",
+          userMessage: "沈砚是谁？",
+          contextText: "【正在参考】\n- 设定卡 · 沈砚",
+          toolCalls: [
+            {
+              name: "search_text",
+              args: { keyword: "a", chapter_ids: null },
+              result: {
+                now_time_id: null,
+                now_time_title: "初始",
+                此刻: "初始",
+                found: false,
+                message: "查不到：正文关键词「a」",
+              },
+            },
+            {
+              name: "read_chapter",
+              args: { chapter_id: "a", paragraph_start: null, paragraph_end: null },
+              result: { now_time_id: null, 此刻: "初始", found: false },
+            },
+          ],
+          assistantText: "他是……",
+        },
+      ],
+    });
+
+    expect(parsed.kind).toBe("ok");
+    if (parsed.kind !== "ok") return;
+    const round = parsed.rounds[0];
+    expect(round.id).toBe("27734e00-0baa-4eea-b80c-5a43c8e74a49");
+    expect(round.question).toBe("沈砚是谁？");
+    expect(round.contextText).toBe("【正在参考】\n- 设定卡 · 沈砚");
+    expect(round.answer).toBe("他是……");
+    expect(round.tools.map((tool) => tool.name)).toEqual(["search_text", "read_chapter"]);
+    // 参数与返回都要读得出来：少读一样，作者就少看见一件 agent 做过的事。
+    expect(round.tools[0].args).toContain("keyword");
+    expect(round.tools[0].result).toContain("查不到");
+    expect(round.tools[1].result).toContain("此刻");
+  });
+
   it("认不出的形状是 unsupported，不是空脉络", () => {
     // 空脉络会被画成「这条脉络还没说过话」——那是一句假话，而且作者没法从界面
     // 上分辨它和「记录丢了」。
