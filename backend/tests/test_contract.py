@@ -199,6 +199,10 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("delete", "/concepts/{concept_id}"): ("DeletionResponse", {"revision", "deleted"}),
         ("get", "/concepts/{concept_id}/delete-impact"): ("ConceptDeleteImpact", {"relations"}),
         ("post", "/relations"): ("RevisionResponse", {"revision"}),
+        ("post", "/history"): ("HistoryVersion", {"id", "createdAt", "label", "source"}),
+        ("post", "/history/{version_id}/restore"): (
+            "HistoryRestoreResponse", {"revision", "beforeRestoreId"}
+        ),
         ("patch", "/relations/{relation_id}"): ("RevisionResponse", {"revision"}),
         ("delete", "/relations/{relation_id}"): ("DeletionResponse", {"revision", "deleted"}),
         ("put", "/cards/{kind}/{card_id}/text"): ("RevisionResponse", {"revision"}),

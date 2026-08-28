@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -32,6 +32,7 @@ from .cards import (
     update_relation,
     write_card_text,
 )
+from .history import create_version, list_versions, restore_version
 from .manuscript import DuplicateIdError
 from .materials import (
     MaterialConstraintError,
@@ -74,6 +75,7 @@ from .response_models import (
     ConceptDeleteImpact,
     DeleteImpact,
     DeletionResponse,
+    ResponseModel,
     RevisionResponse,
     Work,
 )
@@ -196,6 +198,23 @@ class CardExistencePatch(StrictRequest):
     existsUntil: str | None = None
 
 
+class HistoryCreate(StrictRequest):
+    label: str = Field(min_length=1)
+    source: Literal["manual", "before-apply", "before-import", "before-restore", "session"] = "manual"
+
+
+class HistoryVersion(ResponseModel):
+    id: str
+    created_at: str
+    label: str
+    source: Literal["manual", "before-apply", "before-import", "before-restore", "session"]
+
+
+class HistoryRestoreResponse(ResponseModel):
+    revision: int
+    before_restore_id: str
+
+
 def create_app(default_package: str | Path | None = None) -> FastAPI:
     app = FastAPI(title="NavelStar Backend", version="0.1.0")
     app.state.default_package = Path(default_package).expanduser() if default_package else None
@@ -262,6 +281,24 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         return JSONResponse(
             status_code=422, content={"error": "invalid_package", "detail": str(exc)}
         )
+
+    @app.get("/history", response_model=None)
+    def get_history(
+        package: Annotated[str | None, Query(description="Path to a .navelstar package")] = None,
+    ) -> list[dict[str, str]]:
+        return list_versions(selected_package(package))
+
+    @app.post("/history", response_model=None, responses={200: {"model": HistoryVersion}})
+    def post_history(body: HistoryCreate, package: str | None = None) -> dict[str, str]:
+        return create_version(str(selected_package(package)), label=body.label, source=body.source)
+
+    @app.post(
+        "/history/{version_id}/restore",
+        response_model=None,
+        responses={200: {"model": HistoryRestoreResponse}},
+    )
+    def post_history_restore(version_id: str, package: str | None = None) -> dict[str, Any]:
+        return restore_version(str(selected_package(package)), version_id)
 
     @app.get("/work", response_model=None, responses={200: {"model": Work}})
     def get_work(
