@@ -178,6 +178,20 @@
 
 ---
 
+## 临时例外：前端评审改用 Claude（2026-08-28）
+
+**用户裁定，临时，不是分工变更。**
+
+- **例外范围**：仅前端评审。**后端实现仍然只能是 Pi**，那部分排队等，不许改派 Claude
+- **原因**：Codex 短窗配额打满（`Codex S 100% ⟳ 约 3.5h`），Pi 终端一律回
+  `Error: Codex error: The usage limit has been reached`，前端评审无人可派
+- **涉及的 worktree**：`wtw-fe-w1-write-queue-r2-review`、`wtw-fe-w1-write-routes-r2-review`、
+  `wtw-fe-w2-manuscript-r2-review` —— 三条均改用 `claude` 实例评审（独立 worktree、
+  独立上下文、与实现方不同实例）
+- **何时恢复**：Codex 配额恢复后，前端评审改回 Pi。**收尾汇报时必须把这条列出来**
+
+---
+
 ## 派发
 
 - **分工**：前端实现 `claude` / 前端评审 `pi`；后端实现 `pi` / 后端评审 `claude`
@@ -226,13 +240,25 @@
   | 探针 | 对 Claude worker | 对 Pi worker |
   | --- | --- | --- |
   | transcript mtime（`~/.claude/projects/<路径转->/`）| **可靠**，几秒内还在写就是在干活 | 无 transcript，用不了 |
-  | `orca terminal read`（默认与 `--screen`）| **没用**，已知在干活的终端也返回 0 字 | 同样 0 字 |
+  | `orca terminal read --screen` | **可靠且必做** —— 屏幕上常常直接印着原因 | **可靠**，Pi 唯一能用的探针 |
   | worktree 的 `lastActivityAt` | **不可靠**，正在写代码的 worker 显示 73 分钟没动 | 同样不可靠 |
   | 工作区文件 mtime（含 `.git`）| 会漏，评审跑完变异会改回去 | **已交报告的对照也是 0**，分不出来 |
 
-  **Pi worker 目前没有可用的存活探针。** 判据只能是「与同批兄弟任务的耗时对比」，
-  外加它开工时留下的痕迹（`npm ci` 建的 `node_modules`、补的 `.trellis/.developer`）。
-  真要确认就 `terminal send` 问一句——但那会打断它，别当默认动作。
+  **读终端的正确姿势**（2026-08-28 血的教训）：输出在 `result.terminal.tail` 里，**不在
+  `result` 顶层**。我一度在顶层找 `text` / `content` / `output`，取不到就报「0 字」，
+  据此断言「这个探针没用」并写进了这份文件——**一条建立在我自己解析 bug 上的规矩**。
+
+  ```bash
+  orca terminal read --terminal <handle> --screen --limit 60 --json \
+    | python3 -c 'import sys,json; print(json.load(sys.stdin)["result"]["terminal"]["tail"])'
+  ```
+
+  **探针失败时，读屏幕是必做的下一步，不是可选项。** 「没反应」只是症状，
+  原因往往原样印在屏幕上——这次印的是 `Error: Codex error: The usage limit has been reached`
+  和状态条 `Codex S ████████ 100%`。我少了这一步，就把「配额打满」误判成了「Pi 全线故障」，
+  还向上报了一个「波及所有树」的错误结论（实际别的树的 Pi 正在干活）。
+
+  这与 `ok: true` 那条是同一类：**返回值只回答「我这一步做成了没有」，不回答「对面发生了什么」。**
 
   **每次用一个新探针之前，先拿一个「我确知在干活」的终端做对照。** 这一天里两个探针
   都是靠对照才发现它们对任何输入都给同一个答案的。
