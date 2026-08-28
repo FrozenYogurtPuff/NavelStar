@@ -16,7 +16,12 @@ Active task: `.trellis/tasks/08-25-history-versions`
 backend/history.py             新
 backend/tests/test_history.py  新
 backend/app.py                 只加路由，不改已有 handler
+backend/tests/test_contract.py 只往 expected 表里加你自己的写路由
 ```
+
+**关于 `test_contract.py`**：`test_write_responses_describe_contract_shapes` 里的 `expected` 是**写路由的完整清单**，用集合相等断言。新加写端点就必须往里加一条并声明响应模型——**那是它的设计意图，不是「改动既有契约」**。
+
+**绝对不要**为了让这条断言不看见你的端点而把路由注册成裸 `starlette.routing.Route`（`isinstance(route, APIRoute)` 会跳过它）。那样端点不进 `/openapi.json`，前端 `api:generate` 生成不出客户端，而 `api:check` 依然全绿——检查还在，但它对自己要守的东西失去了敏感性。见 `.trellis/spec/guides/can-this-check-fail.md`。**让检查通过，不是让它看不见。**
 
 本波另一个 worker（`tap-be-w1-projection-tools`）**不动 `app.py`**，所以这个文件本波归你。别动 `storage.py` 的已有函数；需要新的辅助函数就加在 `history.py` 里。
 
@@ -85,6 +90,10 @@ sqlite3.connect(db).execute("VACUUM INTO ?", (str(out),))
 2. **协作记录那条**：还原前后 `collab.sqlite3` 的行数不变。（波 2 之前 `collab.sqlite3` 还不存在，就用一个占位文件验「还原不碰包内除 `work.sqlite3` 与 `derived/` 之外的任何东西」。）
 
 外加：保留策略——造 40 条自动版本 + 若干手动版本，清理后条数符合规则且**手动的一条没少**。
+
+## 干完了要提交
+
+**在你自己的分支上提交。**评审要另开 worktree，base 必须含被评审的改动；不提交的话评审者会在一份没有你代码的树上核验，然后报出一堆假的「不通过」。提交信息按仓库惯例（中文、说清为什么），末尾带 `Co-Authored-By` 那一行。
 
 ## 规矩
 
