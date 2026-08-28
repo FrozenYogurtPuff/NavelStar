@@ -253,3 +253,161 @@ N1（`createdAt` 那行自己等于自己）、`test_agent.py:19` 的 `\\n` 字�
 安全话在 `collab.py` 的三份拷贝。
 
 契约表（第 2 条）和与 `/agent/chat` 的措辞一致性（第 3 条）**确认无问题**，不必返工。
+
+---
+
+# 收口复核 · `fbf5159`（第二轮）
+
+base 已追平（`55de774` merge，含 `fbf5159`）。复跑：**187 passed** · `ruff check backend` All checks passed ·
+`mypy backend` 36 files, no issues。
+
+> **负载纪律**：按协调端要求先 `uptime`。首次 187 passed 时 1 分钟负载 14.82（合格）。
+> 变异批跑到一半负载冲到 66，**那一批里 N7 报了红**——单跑复核是绿的（`187 passed`，rc=0）。
+> **那是假红，不是守卫。** 下面所有「红」的结论都单跑复核过并记下了失败测试名；所有「绿」是 187 全过，
+> 超时只会把绿变红、不会把红变绿，所以绿的结论不受负载影响。
+
+## 一 · 四条必修，逐条
+
+### 必修 1 · 内心独白进正文 —— **关闭**
+
+`_assistant_text` 加了 `part.__class__.__name__ != "TextPart"` 白名单（`collab.py:85`）。
+实测一轮里同时塞 `CompactionPart` + `ThinkingPart` + `TextPart`：
+
+```
+assistantText = '正式回答'      内心独白/摘要泄漏: False
+```
+
+`ThinkingPart` 和 `CompactionPart` 都被挡住了——我上一轮点名的两个 part 类型都覆盖到。
+**守卫真实**：去掉白名单 → 红，失败的是
+`test_agent.py::test_get_agent_thread_projects_rounds_without_changing_context_text`
+（该测试现在把 `ThinkingPart(content="内心独白")` 写进了夹具）。
+
+### 必修 2 · 一坏轮拖垮整条 —— **关闭**
+
+`_assistant_text` 改成返回 `(text, unavailable)`，decode 失败就地兜住返回 `("", True)`（`collab.py:79-82`）。
+造了一条**三轮、中间那轮用未知 `part_kind` 写坏**的脉络：
+
+```
+status: 200
+  a: userMessage='提问a' contextText='清单a' assistantText='第一轮回答' unavailable=False
+  b: userMessage='提问b' contextText='清单b' assistantText=''         unavailable=True
+  c: userMessage='提问c' contextText='清单c' assistantText='第三轮回答' unavailable=False
+坏轮正文泄漏: False | input_value 出现: False
+```
+
+协调端拍板的三条约束全部落地：整条打得开、坏那轮被标出来、`str(exc)` 没进返回。
+**守卫真实**：逐轮兜底改回抛 → 红（`test_no_content_leaks.py::test_corrupt_agent_thread_read_has_safe_error`）；
+把坏轮的 `userMessage` 也吞掉 → 红（同一条测试）——**「其余字段照读」也被钉住了**，不只是状态码。
+
+422 并没有变成死路：`focus_json` 坏 / 是数组 / `arguments_json` 坏 / `result_json` 坏，四种输入
+实测仍是 422 + 那句固定安全话，四种都不泄漏。这条对前端要紧，见下面第三节。
+
+### 必修 3 · GET 建空包 —— **关闭**
+
+`package_db_path(selected)` + `collab.sqlite3` 存在性校验前置到路由里（`app.py:387-390`）。
+与 `/work` 逐个对照，**三种输入现在完全一致，且磁盘上什么都不建**：
+
+| 输入 | GET /agent/threads | GET /work | 新建目录 |
+| --- | --- | --- | --- |
+| 不存在的包 | 404 `package_not_found` | 404 `package_not_found` | 否 |
+| 不带 `.navelstar` 后缀 | 422 `invalid_package` | 422 `invalid_package` | 否 |
+| 路径指向普通文件 | 422 `invalid_package` | 422 `invalid_package` | 否 |
+| 合法包、还没有过对话 | 404 `thread not found` | — | 否（`collab.sqlite3` 没被建出来） |
+
+只读的合法包（外接盘 / 只读挂载）两边都是 500——**这条我上一轮列在必修 3 里，现在它不再是本端点的偏差，
+而是全站读路径共有的行为**（`/work` 一模一样）。按「剩余守卫缺口进遗留清单」处理，见下。
+
+### 必修 4 · 测试字面量 —— **关闭**
+
+`test_agent.py:19` 从 `"...\\n..."` 改成 `"...\n..."`。求值确认：
+
+```
+修前: 含真换行符 False   含字面反斜杠n True
+修后: 含真换行符 True    含字面反斜杠n False
+```
+
+现在测的是它宣称在测的东西。代价是**字面反斜杠的往返覆盖没了**（两者本来可以并存）；
+不是缺陷，进遗留清单。
+
+## 二 · 有没有新引入的
+
+**没有新的行为缺陷。** 逐项查过：
+
+- 新字段 `assistantTextUnavailable` 进了 `AgentRound`、进了 OpenAPI、`schema.ts` 已重生成。
+  恒 `False` → 红，恒 `True` → 红，两个方向都被钉住。
+- `load_thread` 里那句 `except InvalidCollaborationHistoryError: raise`（`collab.py:139`）**现在是死代码**——
+  try 块内已经没有东西会抛它了（`_assistant_text` 自己兜住了）。不影响行为，可删。
+- 新测试 `test_get_agent_thread_preserves_round_order` 有效但**只挡住一半**：见遗留清单 R2。
+- 契约表、`test_write_routes_disable_response_filtering`、与 `/agent/chat` 的措辞一致性，均未被这次改动动摇。
+
+## 三 · 遗留清单
+
+### ⚠️ 前端对话面会撞上的（只有这一条，但它是必须处理的）
+
+**F1 · `assistantTextUnavailable` 会被前端静默丢掉，坏轮画成一个空的回答气泡。**
+
+对话面在 `the-agent-proposes` 上（`tap-fe-w2-chat` 合回的），**不在本评审 base 上**，所以这一条是跨树读代码得出的：
+
+- `frontend/src/agent/rounds.ts` 的 `parseStoredThread` 按键名挑五个字段
+  （`id` / `userMessage` / `contextText` / `assistantText` / `toolCalls`），
+  新字段不在其中，`Round` 类型里也没有位置放它 → **直接丢掉**。
+  坏轮的 `assistantText` 是 `""` → `answer: ""` → 画出来就是一轮「agent 什么也没说」。
+- `frontend/src/agent/contract.ts` 的 `_StoredThreadFits` 是
+  `components["schemas"]["AgentThread"] extends StoredThreadShape` —— **`extends` 对多出来的字段是放行的**，
+  所以 `npm run api:check` + `typecheck` 全绿，编译期一个信号都不会有。
+- 更要紧的是这与前端**自己写下的规矩**直接冲突。`rounds.ts:168-172` 原文：
+  > `unsupported` 是**读回来的东西不认识**……它和 `absent`（404，服务端明确说这条脉络没有过一轮）是两件事，
+  > 而且**不能画成同一个样子**——一次读失败画成空脉络，作者看到的是「我上次说的话没了」，
+  > 然后他会去找记录。所以这一支要在界面上说出来。
+
+  后端这次把「读不出正文」从 422（前端 `unreadable` 分支，会渲染 `<Notice title="协作记录读不动">`）
+  搬进了 200 的正常分支。**前端那句规矩在轮这一级上正好被绕过去了。**
+- 协调端给这次修复的约束 2 是「作者要能分清『这一轮没回答』和『这一轮读不出来』」。
+  **后端已经把这个区分带出来了，前端把它扔了——端到端还没成立。**
+
+前端要做的：`Round` 上加一个位，`parseStoredThread` 里读 `assistantTextUnavailable`，
+在那一轮的位置上画一句「这一轮的回答读不出来」，与「没回答」区分开。
+
+附带两条，前端顺手要知道：
+- 前端的 `unreadable`（422）分支**没有死**，仍然由坏掉的 `focus_json` / `arguments_json` / `result_json` 触发（实测四种都是 422），保留。
+- `rounds.test.ts:145` 那段「从跑起来的服务上抄下来的」夹具现在缺 `assistantTextUnavailable`，与真实响应已经不一致了。
+
+### 后端守卫缺口（都不是行为缺陷，现行行为实测正确，只是没上锁）
+
+按重要性排：
+
+| # | 缺口 | 单点变异结果 |
+| --- | --- | --- |
+| R1 | **必修 3 整条零覆盖**：去掉 `package_db_path(selected)`，或去掉 `collab.sqlite3` 存在性校验 | 都是 187 passed（协调端已在表里标 `—`） |
+| R2 | **轮次顺序只挡住一半**：新测试的夹具两轮按 `created_at` 与 rowid **正好反向**，所以 `ORDER BY rowid DESC` 和 `ORDER BY id` 都能通过；只有 `created_at DESC` 会红。补一轮（三轮、rowid 与时序同向）即可全挡 | `rowid DESC` 绿 / `ORDER BY id` 绿 / `created_at DESC` **红** |
+| R3 | `load_thread` 自己那份安全话换回 `str(exc)`（兜的是坏 `focus_json` / `arguments_json` / `result_json`） | 绿。**现行不泄漏**（那些异常的 `str()` 只带位置不带内容），是没上锁的门 |
+| R4 | 工具调用顺序倒过来 | 绿。「agent 调过哪些工具」按调用序读，顺序错了没人管 |
+| R5 | 上下文快照取最早那条而不是最新 | 绿。`save_round` 一轮只插一条，够不到 |
+| R6 | `focus` 不是 dict 时不再报错、原样吐出去 | 绿（**批跑时的红是负载 66 的假红，单跑复核 rc=0**） |
+| R7 | `except (TypeError, ValueError)` 收窄成 `except ValueError`（R6 那条 `TypeError` 逃出去 → 500） | 绿 |
+| R8 | `createdAt` 换成固定 ISO 串 | 绿。比上一轮好了一点（现在断言非空且含 `T`），值仍然不检查 |
+| R9 | 多段正文改成带分隔符拼 | 绿 |
+| R10 | 只读的合法包 → 裸 500 | 全站读路径共有（`/work` 同样 500），不是本端点的事 |
+
+另两条非缺口的清理项：`collab.py:139` 那句死掉的 `except InvalidCollaborationHistoryError: raise`；
+`test_agent.py:19` 丢掉的字面反斜杠覆盖。
+
+`_assistant_text` 里 `message.__class__.__name__ != "ModelResponse"` 那道过滤现在是**冗余**的
+（`ModelRequest` 里没有 `TextPart`），去掉它测试也绿——但这是因为白名单已经更严，**不列为缺口**。
+
+## 四 · 收口结论
+
+**建议收口。**
+
+四条必修全部关闭，我逐条独立复验过，不是照抄协调端的结论：
+内心独白（`ThinkingPart` + `CompactionPart` 都挡住了）、
+一坏轮不再拖垮整条（三轮脉络 200 打得开、坏轮标出、其余字段照读、不泄漏）、
+GET 不再建包（与 `/work` 三种输入逐个一致）、测试字面量（求值确认是真换行）。
+前两条的守卫我单跑复核过，红在正确的测试上。**没有新引入的行为缺陷。**
+
+后端这一格可以收。**但 F1 必须开一格前端的活**——不是打磨，是这次修复的后半截：
+后端已经把「这一轮读不出来」和「这一轮没回答」分开了，前端现在把这个区分丢在地上，
+而 `api:check` 和 `typecheck` 都不会告诉任何人。在前端补上之前，
+协调端给这次修复的约束 2 在作者眼里还没成立。
+
+R1–R10 是守卫缺口，行为实测都对，按遗留清单走，不阻塞收口。
