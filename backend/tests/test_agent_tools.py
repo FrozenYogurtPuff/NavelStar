@@ -61,6 +61,9 @@ def test_every_return_shape_has_current_time_and_safe_missing_or_ambiguous_resul
 def test_limits_apply_to_explicit_ranges_and_empty_half_open_range_is_valid() -> None:
     paragraphs = [f"段落{i}" for i in range(500)]
     work = {"chapters": [{"id": "long", "title": "长章", "text": "\n\n".join(paragraphs)}]}
+    default = read_chapter(work, "long", "t1")
+    assert len(default["paragraphs"]) == 100
+    assert default["total"] == 500 and default["truncated"] is True
     whole = read_chapter(work, "long", "t1", (0, 500))
     assert len(whole["paragraphs"]) == 100
     assert whole["total"] == 500 and whole["truncated"] is True
@@ -154,6 +157,8 @@ def test_plan_node_is_marked_as_future_arrangement(seeded) -> None:
     )
     assert ambiguous["ambiguous"] is True
     assert [candidate["id"] for candidate in ambiguous["candidates"]] == ["n-a", "n-b"]
+    assert all(candidate["message"] == "尚未在正文中发生的安排"
+               for candidate in ambiguous["candidates"])
     assert "有多条同名" in ambiguous["message"]
     assert read_plan_node(work, "n1", None)["now_time_title"] == "初始"
     assert read_plan_node(work, "missing", "t1")["found"] is False

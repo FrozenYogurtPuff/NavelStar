@@ -37,6 +37,7 @@ from .cards import (
     update_relation,
     write_card_text,
 )
+from .collab import InvalidCollaborationHistoryError, ThreadFocusConflictError
 from .history import (
     InvalidSnapshotError,
     create_version,
@@ -344,8 +345,10 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         try:
             return await _agent.dispatch(request, str(selected), thread_id=thread_id,
                                          now_time_id=now_time_id, focus=focus)
-        except ValueError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ThreadFocusConflictError as exc:
+            raise HTTPException(status_code=409, detail="这条协作脉络已钉在另一个焦点上") from exc
+        except InvalidCollaborationHistoryError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.get("/history", response_model=list[HistoryVersion], responses={200: {"model": list[HistoryVersion]}})
     def get_history(
