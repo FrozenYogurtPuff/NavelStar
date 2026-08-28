@@ -11,6 +11,7 @@ import { work } from "./fixture";
 import { SessionProvider, useSession, type Session } from "./session";
 import type { BeatTextRange } from "./types";
 import { VariantA } from "./variants/VariantA";
+import { PlainTextManuscript } from "./PlainTextManuscript";
 
 /**
  * 正文与节拍这一片接上写入之后的行为。
@@ -837,5 +838,96 @@ describe("正文 · 写不进去的时候", () => {
       expect(session().planWork.materials).toHaveLength(work.materials.length),
     );
     expect(textOf(session)).toBe(longer);
+  });
+});
+
+/**
+ * 光标旁那一半的组合守卫——`syncSelection` 里那一行。
+ *
+ * 上面那条组合测试驱的是 `onInput`（重算与写盘）。这一条驱的是另一半：组合中
+ * **每敲一个字母都会发一次 `keyUp`**，而 `onKeyUp` 直接接的就是 `syncSelection`。
+ * 不守住它，光标旁的标记与选区面板会跟着候选串一路跑。
+ *
+ * 这里直接渲染 `PlainTextManuscript` 而不是整个创作页：守卫在这个组件里，
+ * `onSelectionChange` 是它唯一把「我动了光标」说出口的地方。
+ */
+describe("正文编辑器 · 组合期间不动光标旁的东西", () => {
+  const NO_BANDS: never[] = [];
+  const NO_PANEL = () => null;
+
+  /**
+   * **补上 jsdom 缺的那点几何，否则这条测试问不出任何事。**
+   *
+   * jsdom 的 `Range` 没有 `getClientRects`，`syncSelection` 一进去就抛——装了
+   * 守卫和没装守卫，从外面看都是「什么都没发生」。**不是断言写松了，是被观测的
+   * 行为压根没发生。** 那样的负向断言不可能变红，也就什么都没守住
+   * （`.trellis/spec/guides/can-this-check-fail.md`）。补上之后那条路才真的通，
+   * 下面第一步的正向对照才立得住——去掉这两行，那一步当场塌。
+   */
+  function withCaretGeometry(run: () => void) {
+    const proto = Range.prototype as unknown as {
+      getClientRects?: () => DOMRect[];
+      getBoundingClientRect?: () => DOMRect;
+    };
+    const heldRects = proto.getClientRects;
+    const heldBox = proto.getBoundingClientRect;
+    proto.getClientRects = () => [];
+    proto.getBoundingClientRect = () => new DOMRect(0, 0, 0, 18);
+    try {
+      run();
+    } finally {
+      proto.getClientRects = heldRects;
+      proto.getBoundingClientRect = heldBox;
+    }
+  }
+
+  function placeCaret(editor: HTMLElement, offset: number) {
+    const node = editor.firstChild ?? editor;
+    const range = document.createRange();
+    range.setStart(node, offset);
+    range.setEnd(node, offset);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  }
+
+  it("组合中的每一次按键都不报光标，上屏之后才报", () => {
+    withCaretGeometry(() => {
+      const seen = vi.fn();
+      render(
+        <PlainTextManuscript
+          chapterKey="c1"
+          chapterTitle="第一章"
+          text={"第一段。\n\n第二段。"}
+          resetSelectionToken={0}
+          beatBands={NO_BANDS}
+          onTextChange={() => undefined}
+          onSelectionChange={seen}
+          renderSelectionPanel={NO_PANEL}
+        />,
+      );
+      const editor = screen.getByRole("textbox", { name: "章节正文" });
+
+      // 正向对照：不在组合中，一次 keyUp 就报出一个光标位置。没有这一步，
+      // 下面那句 `not.toHaveBeenCalled()` 可能只是因为这条路根本不通。
+      placeCaret(editor, 2);
+      seen.mockClear();
+      fireEvent.keyUp(editor);
+      expect(seen).toHaveBeenCalledTimes(1);
+      expect(seen.mock.calls[0][0]).toMatchObject({ from: 2, to: 2 });
+
+      // 组合期间：同样的按键，一次都不报。
+      seen.mockClear();
+      fireEvent.compositionStart(editor);
+      placeCaret(editor, 4);
+      fireEvent.keyUp(editor);
+      fireEvent.keyUp(editor);
+      expect(seen).not.toHaveBeenCalled();
+
+      // 上屏那一下把该做的一次做完。
+      fireEvent.compositionEnd(editor);
+      expect(seen).toHaveBeenCalledTimes(1);
+      expect(seen.mock.calls[0][0]).toMatchObject({ from: 4, to: 4 });
+    });
   });
 });
