@@ -55,8 +55,12 @@ import type { components, operations } from "./schema";
  * | `PUT /plan-nodes/{id}/text-refs/order` | Removing one 对应正文 leaves the others' `position` alone (`session.tsx` `removeTextRef` filters, it does not renumber), and nothing drags them. There is no order to send |
  *
  * `PUT /chapters/{id}/beat-ranges` — one whole group of beat ranges in one
- * request — is missing for the opposite reason: the surface wants it and the
- * endpoint is still being built. It lands in wave 2.
+ * request — was on that list while the endpoint was being built. It is wired
+ * now (`putBeatRanges`), and it is the only route `session.tsx` sends a range
+ * through: the beat `PATCH` it uses carries a title, a colour or a tail flag.
+ * The `PATCH` still accepts `range` — one beat's range is a legitimate request
+ * and the transport does not get to decide otherwise — but a caller reaching
+ * for it to move a boundary is reaching for the bug described above.
  */
 
 /** `{"error": ..., "detail": ...}` — the shape every backend handler returns. */
@@ -436,6 +440,8 @@ export function patchCardExistence(
 export type ChapterTextBody = Body<"put_chapter_text_chapters__chapter_id__text_put">;
 export type BeatCreateBody = Body<"post_beat_chapters__chapter_id__beats_post">;
 export type BeatPatchBody = Patch<"patch_beat_beats__beat_id__patch", Beat>;
+export type BeatRangesBody =
+  Body<"put_beat_ranges_chapters__chapter_id__beat_ranges_put">;
 
 /**
  * The whole chapter text, every time. `wordCount` and `version` come back
@@ -464,6 +470,30 @@ export function patchBeat(
   body: BeatPatchBody,
 ): Promise<WriteResult> {
   return send(`/beats/${id(beatId)}`, "PATCH", body);
+}
+
+/**
+ * Every range in the chapter, in one transaction — never one `PATCH` per beat.
+ *
+ * The server validates a new range against the ranges its siblings currently
+ * hold (`backend/manuscript.py` `_validate_no_overlap`), so sending a group one
+ * at a time walks through states the batch never has. Dragging the boundary
+ * between `A[0,10]` and `B[10,20]` rightwards to 14 means `A[0,14]` overlaps
+ * the stored `B[10,20]` if A goes first; dragging leftwards inverts which order
+ * works. **No fixed per-beat order is right in both directions** — and the bug
+ * only shows on one drag direction, which is exactly the shape that survives a
+ * review. `update_beat_ranges` writes the whole batch before it validates, so
+ * the intermediate state never exists (task design 3.1B, approved 2026-08-26).
+ *
+ * The body must name **every** beat in the chapter, not just the moved ones:
+ * the handler rejects a set that is not exactly the chapter's beats, which is
+ * what makes a replay of this request idempotent rather than partial.
+ */
+export function putBeatRanges(
+  chapterId: string,
+  body: BeatRangesBody,
+): Promise<WriteResult> {
+  return send(`/chapters/${id(chapterId)}/beat-ranges`, "PUT", body);
 }
 
 // ---------------------------------------------------------------------------
