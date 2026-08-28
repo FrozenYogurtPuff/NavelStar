@@ -15,6 +15,36 @@ from backend.app import create_app
 from backend.collab import load_history, save_round
 
 
+def test_get_agent_thread_projects_rounds_without_changing_context_text(seeded: Path) -> None:
+    context = "清单第一行\\n特殊字符：{} []\\n最后一行"
+    save_round(
+        seeded, thread_id="read-thread", round_id="read-round", focus={"id": "c1"},
+        user_message="问题", context_text=context,
+        messages=[ModelResponse(parts=[TextPart(content="回答正文")])],
+        tool_calls=[{"name": "search_text", "arguments": {"keyword": "词"}, "result": {"found": True}}],
+    )
+    response = TestClient(create_app(seeded)).get(
+        "/agent/threads/read-thread", params={"package": str(seeded)}
+    )
+    assert response.status_code == 200
+    assert response.json() == {
+        "threadId": "read-thread", "focus": {"id": "c1"},
+        "rounds": [{
+            "id": "read-round", "createdAt": response.json()["rounds"][0]["createdAt"],
+            "userMessage": "问题", "contextText": context,
+            "toolCalls": [{"name": "search_text", "args": {"keyword": "词"}, "result": {"found": True}}],
+            "assistantText": "回答正文",
+        }],
+    }
+
+
+def test_get_agent_thread_returns_404_for_unknown_thread(seeded: Path) -> None:
+    response = TestClient(create_app(seeded)).get(
+        "/agent/threads/missing", params={"package": str(seeded)}
+    )
+    assert response.status_code == 404
+
+
 def test_agent_chat_reports_unconfigured_model_without_500(seeded: Path, monkeypatch) -> None:
     monkeypatch.delenv("NAVELSTAR_AGENT_MODEL", raising=False)
     monkeypatch.delenv("OPENAI_MODEL", raising=False)

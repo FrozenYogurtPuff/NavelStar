@@ -163,6 +163,7 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
     schema = TestClient(create_app(seeded)).get("/openapi.json").json()
     expected = {
         ("post", "/agent/chat"): ("Response", set()),
+        ("get", "/agent/threads/{thread_id}"): ("AgentThread", {"threadId", "focus", "rounds"}),
         ("get", "/history"):  ("HistoryVersion", {"id", "createdAt", "label", "packageTitle", "source"}),
         ("get", "/history/{version_id}/restore-impact"): (
             "HistoryRestoreImpact", {"packageTitle", "createdAt", "integrityOk"}
