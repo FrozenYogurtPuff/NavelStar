@@ -1574,8 +1574,9 @@ function SessionState({
    * 里敲完字挪开，都该当场落库。资料那边失焦时也调 `flushMaterialWrites`，两者
    * 从此是同一件事说两遍——重复调一次 `flush()` 是空操作。
    *
-   * **捕获阶段，因为 `blur` 不冒泡。** `focusout` 会冒泡，但真浏览器两个都发而
-   * 测试里往往只发一个，捕获阶段的 `blur` 两种都收得到。
+   * **捕获阶段，因为 `blur` 不冒泡。** 冒泡的那一个是 `focusout`，装它也行；选
+   * `blur` 是因为真浏览器两个都发，而 `fireEvent.blur` 这类测试助手只发一个，
+   * 装 `focusout` 会让「有没有接上失焦」这件事在测试里问不出来。
    */
   useEffect(() => {
     const commitOnLeavingAField = (event: FocusEvent) => {
