@@ -109,11 +109,18 @@ describe("beats carry their own placement", () => {
           ? chapter
           : {
               ...chapter,
-              beats: chapter.beats.map((beat) => ({
-                ...beat,
-                // 「名册」无处可指，包里却说它跟着文末长。
-                tailFollowing: beat.id === "b2",
-              })),
+              beats: chapter.beats.map((beat) =>
+                beat.id === "b2"
+                  ? // 「名册」无处可指，包里却说它跟着文末长。
+                    { ...beat, range: null, tailFollowing: true }
+                  : // 「夜试」故意不跑到章末，后面留一段没人认领的正文——
+                    // 那正是旧代码会拿来给「名册」当起点的那一段。
+                    {
+                      ...beat,
+                      range: { start: 0, end: 8 },
+                      tailFollowing: false,
+                    },
+              ),
             },
       ),
     };
