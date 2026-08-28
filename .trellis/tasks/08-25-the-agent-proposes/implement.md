@@ -126,6 +126,8 @@
 
 **二、`worker-start` 会自动注入一份 dispatch，它会被你后来单独下发的那份顶掉。** 被顶掉的那份 capability revoked，worker 拿它发心跳/`worker_done` 会被拒——**而它自己不一定看得出来**。派工后第一次收到它的消息时，核一眼 payload 里的 `dispatchId` 是不是你发的那个；不是就立刻把正确的一组发过去。
 
+**五、`deliveryId` 每次 `check` 都变，只能 ack 你正在处理的那个响应里的那一个。** 拿旧 id 去 ack 会得到 `ok: true` + 那个旧 id 的 `acknowledged`（幂等），但当前这批照样重放。另外后台任务的输出文件会被截断，**id 不要从那个文件里抠**，前台再 `check` 一次拿准的。
+
 **四、`--ack` 要核 `acknowledged` 的值，不能只看 `ok: true`。** 我用 `grep -o '"deliveryId": "[^"]*"'` 取 id，rtk 的输出格式让它取空了，`--ack ''` 照样回 `ok: true`，那一批于是原样重放了一次。**判据是 `result.acknowledged == <你要 ack 的那个 id>`**——这正是 `can-this-check-fail.md` 第三个实例：成功检查匹配了输出的**形状**，而它本可以读**值**。
 
 **三、评审任务书里写明「协调端已经验过哪几条」。** 省掉一整轮重复劳动，也让评审者把力气放在你验不到的地方。波 1 两份评审都这么写的，回来的报告确实全落在新地方。
