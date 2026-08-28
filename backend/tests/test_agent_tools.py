@@ -64,8 +64,21 @@ def test_limits_apply_to_explicit_ranges_and_empty_half_open_range_is_valid() ->
     whole = read_chapter(work, "long", "t1", (0, 500))
     assert len(whole["paragraphs"]) == 100
     assert whole["total"] == 500 and whole["truncated"] is True
+    assert whole["paragraph_range"] == {"start": 0, "end": 100}
+    tail = read_chapter(work, "long", "t1", (450, 550))
+    assert tail["found"] is True and len(tail["paragraphs"]) == 50
+    assert tail["paragraph_range"] == {"start": 450, "end": 500}
     empty = read_chapter(work, "long", "t1", (0, 0))
     assert empty["found"] is True and empty["paragraphs"] == []
+    assert empty["paragraph_range"] == {"start": 0, "end": 0}
+
+
+def test_chapter_tool_start_only_reads_to_chapter_end(seeded) -> None:
+    work = {"chapters": [{"id": "short", "text": "\n\n".join(f"段落{i}" for i in range(5))}]}
+    result = read_chapter(work, "short", "t1", (3, 103))
+    assert result["found"] is True
+    assert result["paragraphs"] == ["段落3", "段落4"]
+    assert result["paragraph_range"] == {"start": 3, "end": 5}
 
 
 def test_search_limit_is_bounded_and_marks_truncation() -> None:

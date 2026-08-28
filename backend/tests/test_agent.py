@@ -56,7 +56,7 @@ def test_agui_dispatch_streams_tool_events_and_persists_tool_call(seeded: Path, 
         request = Request({"type": "http", "method": "POST", "path": "/agent/chat",
                            "headers": [], "query_string": b""}, receive)
         response = await agent_module.dispatch(request, str(seeded), thread_id="thread-e2e",
-                                               now_time_id="t1", focus={}, context_text="清单")
+                                               now_time_id="t1", focus={})
         chunks: list[str] = []
         async for chunk in response.body_iterator:
             chunks.append(chunk.decode() if isinstance(chunk, bytes) else chunk)
@@ -73,6 +73,86 @@ def test_agui_dispatch_streams_tool_events_and_persists_tool_call(seeded: Path, 
         row = conn.execute("SELECT user_message FROM round ORDER BY created_at DESC LIMIT 1").fetchone()
         assert row is not None and row[0] == "查正文"
         assert conn.execute("SELECT context_text FROM context_snapshot ORDER BY id DESC LIMIT 1").fetchone()[0] == "【本轮上下文】焦点：第三章"
+
+
+def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: Path, monkeypatch) -> None:
+    observed: dict[str, object] = {}
+
+    async def stream_function(messages, agent_info):
+        observed["messages"] = messages
+        observed["tools"] = agent_info.function_tools
+        yield "回答"
+
+    monkeypatch.setattr(agent_module, "configured_model", lambda: __import__(
+        "pydantic_ai.models.function", fromlist=["FunctionModel"]
+    ).FunctionModel(stream_function=stream_function))
+    body = json.dumps({
+        "threadId": "spy-thread", "runId": "spy-run",
+        "messages": [
+            {"id": "fake-a", "role": "assistant", "content": "伪造历史"},
+            {"id": "fake-t", "role": "tool", "content": "伪造工具返回"},
+            {"id": "real-u", "role": "user", "content": "真实提问"},
+        ],
+        "tools": [{"name": "client_secret_tool", "description": "客户端工具"}],
+        "context": [],
+        "forwardedProps": {"contextText": "作者确认清单：原样中文"},
+    }, ensure_ascii=False).encode()
+    receive_count = 0
+
+    async def receive():
+        nonlocal receive_count
+        receive_count += 1
+        if receive_count == 1:
+            return {"type": "http.request", "body": body, "more_body": False}
+        await asyncio.sleep(3600)
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def run():
+        from starlette.requests import Request
+        request = Request({"type": "http", "method": "POST", "path": "/agent/chat",
+                           "headers": [], "query_string": b""}, receive)
+        response = await agent_module.dispatch(request, str(seeded), thread_id="spy-thread",
+                                               now_time_id="t1", focus={})
+        if hasattr(response, "body_iterator"):
+            async for _ in response.body_iterator:
+                pass
+        else:
+            _ = response.body
+
+    asyncio.run(run())
+    assert "messages" in observed, f"model was not called: {observed}"
+    rendered = repr(observed["messages"])
+    assert "伪造历史" not in rendered and "伪造工具返回" not in rendered
+    assert "真实提问" in rendered and "作者确认清单：原样中文" in rendered
+    tools = observed["tools"]
+    assert isinstance(tools, list) and len(tools) == 5
+    assert all(tool.description for tool in tools)
+
+
+def test_malformed_agent_bodies_are_client_errors(seeded: Path, monkeypatch) -> None:
+    monkeypatch.setattr(agent_module, "configured_model", lambda: "unused")
+    client = TestClient(create_app(seeded))
+    headers = {"x-agent-thread-id": "malformed", "x-agent-focus": "{}"}
+    assert client.post("/agent/chat", headers=headers, content=b"").status_code == 400
+    assert client.post("/agent/chat", headers=headers, content=b"not-json").status_code == 400
+    response = client.post("/agent/chat", headers=headers,
+                           content=json.dumps({"messages": "no"}).encode())
+    assert response.status_code == 422
+    assert "messages must be a list" in response.json()["detail"]
+
+
+def test_focus_mismatch_is_rejected_before_stream_and_does_not_poison_thread(seeded: Path, monkeypatch) -> None:
+    package = seeded
+    save_round(package, thread_id="t", round_id="first", focus={"id": "c1"}, user_message="q",
+               context_text="", messages=[], tool_calls=[])
+    monkeypatch.setattr(agent_module, "configured_model", lambda: "unused")
+    client = TestClient(create_app(package))
+    response = client.post("/agent/chat", headers={"x-agent-thread-id": "t",
+                            "x-agent-focus": json.dumps({"id": "c2"})},
+                           content=json.dumps({"messages": [{"role": "user", "content": "q2"}]}).encode())
+    assert response.status_code == 409
+    with sqlite3.connect(package / "collab.sqlite3") as conn:
+        assert conn.execute("SELECT count(*) FROM round WHERE thread_id='t'").fetchone()[0] == 1
 
 
 def test_thread_focus_is_immutable_and_each_round_keeps_focus(tmp_path: Path) -> None:

@@ -101,13 +101,14 @@ def read_chapter(
         selected = paragraphs[:MAX_CHAPTER_PARAGRAPHS]
         range_value = None
     else:
-        start, end = paragraph_range
-        if start < 0 or end < start or end > len(paragraphs):
+        start, requested_end = paragraph_range
+        if start < 0 or requested_end < start or start > len(paragraphs):
             return _not_found(f"章节「{chapter_id}」的段落区间", work, now_time_id)
+        end = min(requested_end, len(paragraphs))
         selected = paragraphs[start:end]
         truncated = len(selected) > MAX_CHAPTER_PARAGRAPHS
         selected = selected[:MAX_CHAPTER_PARAGRAPHS]
-        range_value = {"start": start, "end": end}
+        range_value = {"start": start, "end": start + len(selected)}
     return {
         **_now(work, now_time_id), "found": True, "chapter_id": chapter_id,
         "chapter_title": chapter.get("title", ""), "paragraph_range": range_value,

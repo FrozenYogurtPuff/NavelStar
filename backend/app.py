@@ -341,10 +341,11 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             raise HTTPException(status_code=422, detail="invalid focus") from None
         if not isinstance(focus, dict):
             raise HTTPException(status_code=422, detail="invalid focus")
-        context_text = request.headers.get("x-agent-context", "")
-        return await _agent.dispatch(request, str(selected), thread_id=thread_id,
-                                     now_time_id=now_time_id, focus=focus,
-                                     context_text=context_text)
+        try:
+            return await _agent.dispatch(request, str(selected), thread_id=thread_id,
+                                         now_time_id=now_time_id, focus=focus)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.get("/history", response_model=list[HistoryVersion], responses={200: {"model": list[HistoryVersion]}})
     def get_history(
