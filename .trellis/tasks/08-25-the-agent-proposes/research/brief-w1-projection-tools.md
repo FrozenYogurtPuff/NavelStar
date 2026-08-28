@@ -8,7 +8,7 @@ Active task: `.trellis/tasks/08-25-agent-conversation-tools`
 1. `python3 ./.trellis/scripts/task.py start 08-25-agent-conversation-tools`
 2. 补 `.trellis/.developer`（被 gitignore，新 worktree 没有）：两行 `name=<你>` / `initialized_at=<ISO8601>`
 3. 读：本 worktree 的 `.trellis/tasks/08-25-the-agent-proposes/design.md` **第 2、3 节**（投影下沉、工具面），以及 `08-25-agent-conversation-tools/prd.md`
-4. 验证命令：`cd backend && python -m pytest && ruff check . && mypy .`
+4. 验证命令：**从仓库根**跑（`.trellis/spec/backend/index.md`）：`ruff check backend` / `mypy backend` / `python3 -m pytest backend/tests`。**不要 `cd backend` 再跑**——`test_materials.py` 会 spawn `python3 -m backend.seed`，在 `backend/` 里跑会报 `No module named 'backend'`，那是跑错位置，不是代码坏了
 
 ## 只准动这些文件
 
@@ -31,59 +31,43 @@ contracts/projection-golden.json   新（仓库根，新目录）
    - `active` 时取 rank 不晚于当前的**最近一份有效快照**；没有则用初始描述，`as_of=None`。
    - **闭区间**：落在 `exists_from` / `exists_until` 那一刻本身**仍然有效**。
    - 指向已删除时间点的孤儿快照**忽略，不报错**。
-3. **存在区间之外的快照失效**（`cards-into-the-package` 需求四）。**这是最容易漏的一条**：落在存在区间之外的快照不参与计算。**它是算出来的，不存字段**——后端没有也不许有 `disabled` 列。区间放宽时那些快照自动恢复，因为它从来没被删过。
+3. **存在区间之外的快照失效**。判定方式见下面「二·补」那一节——**复用 `project()`，不要另写区间比较**。它是算出来的，**后端没有也不许有 `disabled` 列**（citp design 4.1 已锁死这条契约）；区间放宽时那些快照自动恢复，因为它从来没被删过。
 
 先后比较一律走 `rank`，不要读任何 `sequence` 字段（那个字段已经取消了）。
 
 ### 二、`contracts/projection-golden.json`
 
-**用例语义由协调端定。你负责让它通过，不许增删或改写任何一条用例的期望值。**觉得某条不对，`orca orchestration ask` 问，不要自己改。
+**用例不是新发明的，是整理来的。**`08-15-relation-cards-injection/design.md` 第 7.5 节（已归档）定了：投影的权威语义以前端 `model.ts` 的 `project()` / `versionAt()` 为**唯一定义**，后端照抄，**两侧共用一份语言无关的用例表，由 `model.test.ts` 的 project / versionAt 用例整理而来**。
 
-作品（先序摊平后 rank 依次为 0/1/2/3）：
+所以你的第一步是**读这三段现成的用例**，把它们整理成 JSON：
 
-```
-t1  point   初春
-F1  folder  中卷
-  t2 point  青绫抵司
-  t3 point  结案前夜
-t4  point   雪后
-```
+| 位置 | 覆盖 |
+| --- | --- |
+| `frontend/src/model.test.ts` `describe("project")`（约 747–800 行） | not-yet / 初始早于一切 / 恰好 existsFrom / ended / 快照前推 / 退回初始 / 孤儿快照 / 关系与概念同一套 |
+| 同文件 `describe("projectCard")`（约 801 行起） | 「取此刻在用的那一版，不是最新的」 |
+| 同文件 `describe("narrowing the existence range")`（约 1484–1565 行） | ⑫ 区间收窄的全部行为 |
 
-卡片：
+时间轴用 **fixture 自己那一条**（`frontend/src/fixture.ts`）：`sf1/sf2/sf3/sf4` 四个文件夹套着 `t0`–`t5` 六个时间点，**先序摊平后就是 t0 < t1 < t2 < t3 < t4 < t5**。它本身就是「文件夹嵌套 + 与时间点交错 + 空文件夹」的压力形状，比另造一条干净的更值钱。
 
-| id | description | snapshots | exists_from | exists_until |
-| --- | --- | --- | --- | --- |
-| c1 | `初始描述A` | t2→`B`, t4→`D` | — | — |
-| c2 | （空串） | t3→`C` | t2 | t3 |
-| c3 | `X` | t1→`X1`, t3→`X3` | t1 | — |
-| c4 | `Y` | `tX`(已删)→`Z`, t2→`Y2` | — | — |
-| c5 | `初始E` | t1→`E1`, t3→`E3` | t2 | — |
+**规矩：**
 
-期望（19 条，一条不许少）：
+- **不许增删或改写任何一条用例的期望值。**觉得某条不对，`orca orchestration ask` 问，不要自己改。
+- **可以补**「TS 那边已经断言、但整理成 JSON 时漏掉」的条目——补之前先 `ask` 说明你要补哪一条、为什么。
+- 整理完之后，**`model.test.ts` 要改成读这份 JSON**（那三个 describe 的期望值从此只有一份来源）。这一步归波 2 的前端那一格做，你只负责 JSON 与 Python 侧；**在任务书里写清楚交接点**。
 
-| # | 查询 | 期望 | 守的是什么 |
-| --- | --- | --- | --- |
-| 1 | c1 @ 初始 | active `初始描述A`, as_of=初始 | 初始层 |
-| 2 | c1 @ t1 | active `初始描述A`, as_of=初始 | 早于第一份快照 |
-| 3 | c1 @ t2 | active `B`, as_of=t2 | 恰好命中 |
-| 4 | c1 @ t3 | active `B`, as_of=t2 | 落在两份快照之间 |
-| 5 | c1 @ t4 | active `D`, as_of=t4 | 后一份接管 |
-| 6 | c2 @ 初始 | **not-yet** | 初始早于 exists_from |
-| 7 | c2 @ t1 | **not-yet** | 早于 exists_from |
-| 8 | c2 @ t2 | active `""`, as_of=初始 | **闭区间起点本身有效** |
-| 9 | c2 @ t3 | active `C`, as_of=t3 | **闭区间终点本身有效** |
-| 10 | c2 @ t4 | **ended** | 晚于 exists_until |
-| 11 | c3 @ 初始 | **not-yet** | 同 6，换一张卡 |
-| 12 | c3 @ t1 | active `X1`, as_of=t1 | 起点本身且命中快照 |
-| 13 | c3 @ t3 | active `X3`, as_of=t3 | 普通命中 |
-| 14 | c4 @ 初始 | active `Y`, as_of=初始 | 有孤儿快照也不影响初始 |
-| 15 | c4 @ t2 | active `Y2`, as_of=t2 | **孤儿快照被忽略，不报错** |
-| 16 | c5 @ t1 | **not-yet** | 早于 exists_from |
-| 17 | **c5 @ t2** | **active `初始E`, as_of=初始** | **区间外快照失效**——不实现这条会错误地返回 `E1` |
-| 18 | c5 @ t3 | active `E3`, as_of=t3 | 区间内的快照正常生效 |
-| 19 | c5 @ t4 | active `E3`, as_of=t3 | 失效不影响后续 |
+### 二·补　失效的判定：复用 `project()`，不要另写区间比较
 
-**第 17 条是这份用例的核心**，它是唯一能把「实现了区间失效」和「没实现」区分开的一条。
+`cards-into-the-package/design.md` 第 4.2 节（已归档，已合入 main）把这条钉死了：
+
+> **一个版本是否失效，就是 `project(work, card, 该版本的时间点).state !== "active"`。**
+> 不要为 ⑫ 另写一个区间比较。另写一个的后果是：同一张卡在同一刻，可能「按 `project()` 是 active、按 ⑫ 的判定是 disabled」——两个都对不上的答案。
+
+前端已经有 `standingAt()`（`model.ts`，`pickers.ts` 在用），做的就是这件事。**Python 侧照这个形状写**：一个函数问区间，所有需要「这一版还算不算数」的地方都问它，不要在 `versionAt` 里内联一段区间比较。
+
+同节还有两条推论，都要有测试：
+
+- **初始描述不受影响**——它不绑定任何时间点，谈不上落在区间外，区间收得再窄也还在。
+- **区间收窄后，原先命中某个快照的时刻可能退回初始描述**（区间收成 `[t1,t2]`、唯一一版在 t0，则 t1 读到初始描述）。**这不是 bug，是这条规则的正确结果。**
 
 ### 三、批 1 的五个只读工具（`backend/agent_tools.py`）
 
@@ -105,7 +89,10 @@ t4  point   雪后
 ## 测试要求
 
 - `test_projection.py` 逐条断言上表 19 条。
-- **可证伪检查（评审会验）**：把闭区间改成开区间，第 8、9、12 条**必须红**；去掉区间失效那段，第 17 条**必须红**。写完自己先反向验一次。
+- **可证伪检查（评审会验）**。先读 `.trellis/spec/guides/can-this-check-fail.md`——这个项目已经被同一个形状咬过三次：**检查是对的，但它答不出另一种答案**。
+  - 把闭区间改成开区间 → 「恰好 existsFrom 时 active」「退场那一刻仍 active」这两类**必须红**。
+  - 去掉区间失效那段 → 「唯一一版在区间外时退回初始描述」**必须红**。
+  - **每一条都要真的红一次给自己看**，并确认失败信息说的是那件事、不是旁边那件。断言里凡是对集合求值的，确保那个集合**非空**再跑（第一次咬中就是空种子让六条断言恒真）。
 - `test_agent_tools.py`：每个工具至少一条「查得到」和一条「查不到」。
 
 ## 规矩

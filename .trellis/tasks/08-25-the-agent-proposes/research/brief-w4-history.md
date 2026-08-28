@@ -8,7 +8,7 @@ Active task: `.trellis/tasks/08-25-history-versions`
 1. `python3 ./.trellis/scripts/task.py start 08-25-history-versions`
 2. 补 `.trellis/.developer`：两行 `name=<你>` / `initialized_at=<ISO8601>`
 3. 读：`.trellis/tasks/08-25-the-agent-proposes/design.md` **第 1.1、5 节**，`08-25-history-versions/prd.md`，以及实测 `research/snapshot-cost.md`
-4. 验证命令：`cd backend && python -m pytest && ruff check . && mypy .`
+4. 验证命令：**从仓库根**跑（`.trellis/spec/backend/index.md`）：`ruff check backend` / `mypy backend` / `python3 -m pytest backend/tests`。**不要 `cd backend` 再跑**——`test_materials.py` 会 spawn `python3 -m backend.seed`，在 `backend/` 里跑会报 `No module named 'backend'`，那是跑错位置，不是代码坏了
 
 ## 只准动这些文件
 
