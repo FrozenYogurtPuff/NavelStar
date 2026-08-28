@@ -58,7 +58,22 @@ export type Beat = {
    */
   range: BeatTextRange | null;
   color: string;
-  /** The last beat grows with the text as the author keeps typing. */
+  /**
+   * Whether this beat grows with the text as the author keeps typing. It
+   * belongs to the last **placed** beat, not the last one by position.
+   *
+   * Following presupposes a start to grow from, so a beat whose `range` is
+   * null cannot take it — and that is not a technicality. A flag on an
+   * unplaced beat gets cashed in the moment anyone types: it has no start of
+   * its own, so a start gets borrowed from the beat before it, and a beat the
+   * author never placed acquires a position out of nowhere. The screen then
+   * shows a mark for work that was never done.
+   *
+   * So this can sit on a beat with unplaced beats after it, and a new beat
+   * with nowhere to sit does not take the baton — handing it over anyway would
+   * leave nothing following at all, and the text written next would belong to
+   * no beat.
+   */
   tailFollowing: boolean;
 };
 
