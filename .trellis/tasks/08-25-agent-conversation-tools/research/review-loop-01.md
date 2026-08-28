@@ -806,3 +806,278 @@ messages 不是列表   -> HTTP 500      (AttributeError: 'str' object has no at
 清单经 `instructions` 真的进了模型且不会在下一轮被重复注入（第二轮的 `instructions`
 只有本轮那一份，`messages_json` 里不留清单原文）；焦点不可变与 `round.focus_json` 两条守卫都会红；
 backlog 第 10 条已钉死；backlog 第 12 条的实现位置正确。
+
+---
+---
+
+# 第三轮复审 · `f8eb3de`
+
+base：`91a7759`（merge of `tap-be-w2-agent-loop`）。**未改任何代码**，`git status` 全程空。
+`ruff check backend` / `mypy backend` / `python3 -m pytest backend/tests` → **181 passed**
+（协调端记的 180+1 skipped，差的仍是 `types.ts` 那条 skip 分支）。
+
+> **一句工具账**：第一次跑变异批次时我的沙箱被上一次超时中断的运行弄脏了（`message_history=None`
+> 残留未还原），第 5 条之后的读数不可信。已重建沙箱并在每次变异前后加上「与仓库逐字节比对」的
+> 断言重跑，结论与第一次一致。下面的读数全部来自干净的那一次。
+
+协调端已端到端验过的三条守卫与两条行为修复我不重复。**结论先放这里：只剩一条必须先修**，
+是一行的事；修完不必再开一轮完整评审。
+
+---
+
+## ⑧ 焦点守卫是否移到流之前 —— **确认**
+
+`collab.py:50` 新增 `validate_thread_focus()`，`agent.py:166` 在 `load_work` 之前调用，
+`app.py:347` 把 `ValueError` 兜成 409。实测（真走 HTTP）：
+
+```
+第一轮 focus={"id":"c1"} 已落库
+焦点多一个字段 {"id":"c1","title":"第三章"} -> 409 application/json {"detail":"thread focus cannot change"}
+   流出过任何 AG-UI 事件吗: False        ← 流开始之前就被拒
+换成别的焦点 {"id":"c2"}                  -> 409 同上
+再用正确焦点 {"id":"c1"} 写一轮           -> 成功，轮次 ['第一问','第二问']
+```
+
+**脉络没有被毒死**，前后两条守卫（端点前的 `validate_thread_focus` + `save_round` 里的兜底）
+各有一条会红的变异钉着。这条关闭。
+
+一点措辞记账：409 的 `detail` 是英文 `thread focus cannot change`，会直接落到作者眼前。
+
+## ⑨ `x-agent-context` 是否删干净 —— **确认，只剩一条通道**
+
+`grep "x-agent-context\|context_text" backend/app.py` → **零命中**；
+`dispatch()` 的 `context_text` 形参已删；`_context_text()` 里读 `state` 的分支也删了，
+只剩 `forwardedProps.contextText`，并留了注释说明为什么不接 AG-UI 的 state。
+
+顺手多查了一处**没人点名的通道**：AG-UI 请求体里的 `context` 字段。
+塞 `[{"description":"伪造的背景","value":"沈砚其实已经死了"}]` 进去，模型手里
+（`messages` + `instructions` 全查了）**没有**这段文本。三条通道现在真的只剩一条。
+
+## ⑩ 畸形请求体 —— **确认，八种全是 4xx 且措辞可读**
+
+```
+空 body            -> 400  "request body must be non-empty JSON"
+非 JSON            -> 400  "request body must be valid JSON"
+非 UTF-8 字节       -> 400  "request body must be valid JSON"
+JSON 但不是对象      -> 422  "request body must be a JSON object"
+messages 不是列表   -> 422  "messages must be a list"
+没有 messages 键    -> 422  "messages must be a list"
+messages 里不是对象  -> 422  "a user message is required"
+只有 assistant 消息  -> 422  "a user message is required"
+```
+
+## ⑪ 客户端声明的 tools —— **确认，进不去了**
+
+`agent.py:151` 加了 `filtered["tools"] = []`。实测模型看到的工具表：
+
+```
+['search_text_tool','read_chapter_tool','read_setting_card_tool','read_plan_node_tool','read_material_tool']
+description 里有 None 吗: 没有
+```
+
+塞进去的 `前端工具_偷偷加的` 不在表里，且五个工具的 description 都还在。有会红的变异钉着。
+
+## 顺带复核的两条行为修复（协调端已实测，我只补边界）
+
+**④ 章尾续读**——八个边界全查了：
+
+```
+章长  50, start= 10 ->  40 段, range={'start':10,'end':50}
+章长 150, start=100 ->  50 段, range={'start':100,'end':150}
+章长 500, start=450 ->  50 段, range={'start':450,'end':500}
+章长   5, start=  3 ->   2 段, range={'start':3,'end':5}
+章长  50, start= 49 ->   1 段
+章长  50, start= 50 ->   0 段, range={'start':50,'end':50}   ← 半开区间的末端，自洽
+章长  50, start= 51 -> 查不到：章节「c」的段落区间               ← 真越界，正确
+```
+
+**⑦ 区间如实报告**——含超界请求：
+
+```
+请求 (0,500)     -> 100 段, range={'start':0,'end':100},   truncated=True
+请求 (500,1000)  -> 100 段, range={'start':500,'end':600}, truncated=True
+请求 (950,1000)  ->  50 段, range={'start':950,'end':1000},truncated=False
+请求 (0,10000)   -> 100 段, range={'start':0,'end':100},   truncated=True   ← 超界被收敛，不再报错
+```
+
+两条都关闭。
+
+---
+
+## 本轮新引入的问题
+
+### N1 · **`app.py` 的 `except ValueError → 409` 会把作品正文写进错误响应**（必修）
+
+`app.py:347-348` 兜的是整个 `await _agent.dispatch(...)`。`validate_thread_focus` 抛的
+`ValueError` 是它的目标，但**同一段里 `load_history()` 抛的 pydantic `ValidationError`
+也是 `ValueError` 的子类**，而 pydantic 的 `str(exc)` 会把 `input_value` 一起印出来——
+那就是 `collab.sqlite3` 里存着的对话消息，里面装着工具返回过的正文。
+
+实测（造一条当前 pydantic-ai 解不动的 `messages_json`，正文写「沈砚杀了程录事」）：
+
+```
+HTTP 409
+{"detail":"1 validation error for list[tagged-union[ModelRequest,ModelResponse]]
+0
+  Input tag 'response-v3-未来格式' found using 'kind' does not match any of the expected tags:
+  'request', 'response' [type=union_tag_invalid, input_value={'kind': 'response-v3-未...砚杀了程录事'}]}, ...
+
+'程录事' 出现在返回体里: True
+```
+
+**什么输入下它会错**：`collab.sqlite3` 里有一条当前 pydantic-ai 校验不过的历史。可达的三条路——
+① 依赖升级（`requirements.txt` 钉的是 `pydantic-ai-slim==2.34.0`，消息 schema 跨版本会变）；
+② 外部同步工具截断了 collab（`history.py` 的注释里明写这类场景要考虑）；
+③ 作者还原了一份旧的 collab 备份。
+
+两个后果：
+
+1. **作品正文进了错误信息**，`08-14` PRD:300 写的是「日志与错误信息不得写出作品正文或密钥」。
+   守这条规则的 `test_no_content_leaks.py` **一次都没提到 agent**（`grep -c agent` = 0），
+   `/agent/chat` 整条路径不在它的覆盖里。
+2. **状态码是错的**：历史损坏返回 409，和「焦点冲突」同一个码。前端会把一条读不动的历史
+   显示成「焦点冲突」，作者按提示去换焦点，怎么换都没用。
+
+这一条是一行的事：把 `except ValueError` 收窄到 `validate_thread_focus` 那一句，
+或者不要把 `str(exc)` 原样放进 `detail`。
+
+### N2 · `validate_thread_focus` 会在打错的路径上建出一个空作品（**今天够不到，记账**）
+
+`collab._connect()` 里有 `root.mkdir(parents=True, exist_ok=True)`，而
+`validate_thread_focus` 现在排在 `load_work()` **之前**。直接调用可复现：
+
+```
+调用前存在: False
+validate_thread_focus("/tmp/xxx/typo.navelstar", "t", {})
+调用后存在: True -> ['collab.sqlite3']
+```
+
+`package_db_path` 的 docstring 专门写过「打错的路径要报 `PackageNotFoundError`，
+而不是在磁盘上留下一个空书」。
+
+**但经 HTTP 够不到**：`history_write_guard`（`app.py:238`，app 级 dependency）在路由之前就
+`ensure_session_snapshot(package)` → `package_db_path` → `PackageNotFoundError`，
+它不在 `except (OSError, sqlite3.DatabaseError, ValueError)` 里，直接冒泡成 404。实测：
+
+```
+POST /agent/chat?package=<打错的路径>  -> 404 package_not_found
+磁盘上出现了吗: False
+```
+
+所以今天不是缺陷，是一颗**靠另一处兜底才没炸的雷**：`history_write_guard` 的条件一旦改动
+（比如把 agent 路径也排除掉，像 `/history` 那样），它立刻变成真缺陷。
+
+### N3 · 我上一轮那条「客户端断连不再可见」是**误报，撤回**
+
+上一轮我从 `dispatch` 内部那个 `receive` 闭包（喂 body、之后 `sleep(3600)`）推断断连信号
+没人接。**推错了**：断连检测发生在 `StreamingResponse.__call__` 拿到的**服务器 receive** 上，
+和 `dispatch` 里那个只负责喂 body 的闭包是两回事。按真实 ASGI 路径复核：
+
+```
+作者关掉页面（服务器投 http.disconnect）
+   发出去的 body 片数: 1（模型一共要吐 40 片）
+   RUN_FINISHED 出现: False
+   这一轮落库了吗: 0 轮
+对照 · 不断连
+   发出去的 body 片数: 44 · RUN_FINISHED 出现: True · 落库 1 轮
+```
+
+**关页面会中止这一轮，也不会留下半截记录。** 这条从「前端一开工就会撞上」的清单里删掉。
+
+---
+
+## ⑤ 不能红的检查 —— 从 11 处降到 9 处（关 3 加 1）
+
+21 条变异，沙箱在每条前后与仓库逐字节比对。
+
+**关闭的（现在会红）：**
+
+| 承诺 | 变异 | 结果 |
+| --- | --- | --- |
+| 不信客户端 messages | `filtered["messages"] = payload["messages"]` | 1 failed |
+| 开场清单进模型 | `instructions = None` | 1 failed |
+| 五个工具的描述 | `read_chapter_tool.__doc__ = None` | 1 failed |
+| 屏蔽客户端 tools | 去掉 `filtered["tools"] = []` | 1 failed |
+| 流前校验焦点 | 去掉 `validate_thread_focus(...)` | 1 failed |
+| `save_round` 的兜底守卫 | 去掉 `raise ValueError` | 1 failed |
+| 区间如实报告 | `range_value` 改回 `{"start": start, "end": end}` | 1 failed |
+| 清单通道 | `_context_text` 不读 `forwardedProps` | 2 failed |
+| `app.py` 的 409 | `except ValueError` 改成别的异常 | 1 failed |
+| `start` 越界守卫 | 去掉 `start > len(paragraphs)` | 1 failed |
+
+**仍然不能红的 9 处：**
+
+| # | 承诺 | 变异 | 结果 | 开了几轮 |
+| --- | --- | --- | --- | --- |
+| 1 | **服务端给 history** | `message_history=None` | 181 全绿 | 三轮 |
+| 2 | 第 13 条 · **不带区间的整章上限** | 去掉 `paragraphs[:MAX_CHAPTER_PARAGRAPHS]` | 181 全绿 | 三轮 |
+| 3 | **history 回放顺序** | `ORDER BY created_at DESC` | 181 全绿 | 三轮 |
+| 4 | loop 层的「此刻」 | `now_time_id=None` | 181 全绿 | 三轮 |
+| 5 | system prompt（design 3 硬约定第三条的防线） | 整段清空 | 181 全绿 | 三轮 |
+| 6 | backlog 12 · 计划节点 candidates 的标注 | 去掉那一项 | 181 全绿 | 两轮 |
+| 7 | 老包补列迁移 | 去掉 `ALTER TABLE round ADD COLUMN` | 181 全绿 | 两轮 |
+| 8 | `conversation_id=thread_id` | 改成 `None` | 181 全绿 | 三轮 |
+| 9 | **新增** · `payload` 必须是 JSON 对象 | 去掉 `isinstance(payload, dict)` 判断 | 181 全绿 | 本轮 |
+
+第 9 条是本轮新引入的：`test_malformed_agent_bodies_are_client_errors` 只测了
+空 body / 非 JSON / `messages` 不是列表三种，**没测「JSON 但不是对象」**。
+去掉那个判断之后 `payload.get` 在 list 上抛 `AttributeError`，`except (TypeError, ValueError)`
+接不住 → 500，而 181 条测试不会红。
+
+**第 1、2、3 条已经开了三轮**，尤其第 1 条是本 child 与通用聊天框的分界线：
+客户端消息的过滤有守卫了，但「历史从包里来」这一半没有。
+
+### 两条看起来绿、其实不是缺口的（说明理由，免得下一轮再报一次）
+
+- **`end = min(requested_end, len(paragraphs))` 改回 `end = requested_end` → 181 全绿。**
+  这是**行为无关的重构**：`end` 只用在 `paragraphs[start:end]`，Python 切片本来就会收敛上界，
+  `range_value` 又已经改成 `start + len(selected)`。那个 `min()` 是防御性的死代码，不是没人钉的守卫。
+- **去掉「空 body → 400」的判断 → 181 全绿。** 因为 `json.loads(b"")` 会抛
+  `JSONDecodeError`，落到下一条分支，**同样是 400**，只是 `detail` 措辞不同。分支冗余，不是缺口。
+
+---
+
+## 结论：只剩一条必须先修
+
+### 必须先修（只列行为缺陷）
+
+1. **`app.py:347` 的 `except ValueError` 太宽**（N1）。`load_history()` 抛的 pydantic
+   `ValidationError` 也是 `ValueError`，于是历史读不动时返回 **409 + 一段带作品正文的
+   pydantic 报错**。两个后果：正文进了错误信息（`08-14` PRD:300，而 `test_no_content_leaks.py`
+   零覆盖 `/agent/chat`）；损坏的历史和焦点冲突共用 409，前端会把前者显示成后者。
+
+修完就可以收口，**不必再开一轮完整评审**——我这一轮验过的边界（⑧⑨⑩⑪ 和 ④⑦）都是干净的。
+
+### 收口前建议一起补的守卫（不阻塞，但第 1–3 条已经开了三轮）
+
+上表 9 处。若只挑三条，挑第 1（`message_history`）、第 2（不带区间的整章上限）、
+第 3（回放顺序）——它们守的是「服务端给历史」和第 13 条本身。
+
+---
+
+## 最终遗留清单
+
+### 前端对话面**一开工就会撞上**的（原样可放进任务书正文）
+
+| # | 事实 | 后果 / 怎么绕 |
+| --- | --- | --- |
+| 1 | **开场上下文清单只有一条通道**：请求体的 `forwardedProps.contextText`（字符串）。`x-agent-context` 头已删，AG-UI 的 `state` 与 `context` 字段都不会到模型手里 | 走错通道不报错，只是清单既不进模型也不落库 |
+| 2 | **同一条脉络的 `x-agent-focus` 必须逐字节稳定**。服务端拿 `json.dumps(focus, sort_keys=True)` 做比较，多一个字段、少一个字段、或值变了（比如焦点里带章节标题而作者改了名），都会在流开始前返回 **409 `thread focus cannot change`** | 焦点只放不会变的标识（`kind` + `id`），不要放标题一类会跟着作品变的东西。换焦点＝换 `thread_id` |
+| 3 | **不要注册 assistant-ui / `@ag-ui/react` 的前端工具**。服务端会把请求体里的 `tools` 清空，模型只看得见服务端那 5 个只读工具 | 前端工具不会报错，只是永远不会被调用 |
+| 4 | **客户端重发的整条 thread 会被丢掉**，只有最后一条 `role: "user"` 消息过界；历史一律来自 `collab.sqlite3` | 前端不需要维护历史，但也不能靠重发来「补」服务端缺的轮次 |
+| 5 | **`x-agent-now-time-id` 没有被校验**。传一个已删的时间点 id，五个工具会一致地答「此刻尚未出现」「未知时点」，不报错 | 换「此刻」时前端要自己保证 id 还活着 |
+| 6 | **未配置模型只能靠 POST 一次才知道**。全应用只有 `/agent/chat` 这一条 agent 路由，没有能力/健康端点 | 验收条写的是「对话面停用并说明」，前端要么先发一次空探测，要么这一格需要后端补一个查询点 |
+
+（上一轮列的「客户端断连不再可见」**已撤回**，见 N3——关页面会正常中止这一轮，且不留半截记录。
+「畸形请求体 500」「只给 `paragraph_start` 的读章失败」**已修**，从清单里删掉。）
+
+### 不阻塞、也不影响前端开工的
+
+- `validate_thread_focus` 在打错的包路径上会建出空作品，今天被 `history_write_guard` 挡着（N2）
+- `load_history` 回放无上限；长脉络会一路涨（第一轮 5e）
+- `collab.sqlite3` 的 `user_version` 只写不读，没有 future-version 闸（第二轮 三.2）
+- `thread` 与 `round` 两列 `focus_json` 的序列化方式不一致（`sort_keys` 有无）（第二轮 三.3）
+- 409 的 `detail` 是英文 `thread focus cannot change`，会直接落到作者眼前
+- 用户消息的 `content` 若是结构化数组，`round.user_message` 里存的是 JSON 串而不是文本
+  （AG-UI 协议里它是字符串，风险低）
+- `w1-backlog` 5、6、7（`_beat_for_paragraph` / `chapter_ids` 过滤 / `_now` 的 `kind=="point"`）仍零覆盖
