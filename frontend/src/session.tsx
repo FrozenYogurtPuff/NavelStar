@@ -2689,32 +2689,52 @@ function SessionState({
             beatOffsets(beats),
             current,
           );
-          const lastBeat = beats.at(-1);
-          if (lastBeat !== undefined) {
-            if (lastBeat.tailFollowing) {
-              const previousBeat = beats.at(-2);
-              if (previousBeat !== undefined && text.startsWith(previousText)) {
-                const previousRange = current[previousBeat.id];
-                if (previousRange !== null && previousRange !== undefined) {
-                  remapped[previousBeat.id] = {
-                    start: Math.min(previousRange.start, text.length),
-                    end: Math.min(previousRange.end, text.length),
-                  };
-                }
-              }
-              const start =
-                remapped[lastBeat.id]?.start ??
-                (previousBeat === undefined
-                  ? 0
-                  : (remapped[previousBeat.id]?.end ?? text.length));
-              remapped[lastBeat.id] =
-                text.length > start ? { start, end: text.length } : null;
-            } else if (text.startsWith(previousText)) {
-              const previousRange = current[lastBeat.id];
+          /** 一个节拍在这次重算之后的范围。`remapped` 里有就以它为准，哪怕是 `null`。 */
+          const rangeAfterRemap = (beat: Beat): BeatTextRange | null =>
+            beat.id in remapped
+              ? (remapped[beat.id] ?? null)
+              : (current[beat.id] ?? null);
+          /**
+           * **跟着文末长的是打着这面旗的那个节拍，而且它得先有一个起点。**
+           *
+           * 两处都改过，各修一个真 bug：
+           *
+           * 1. **不再假定它是位置上最后一个。** 一个还没安放的节拍可以排在它后面
+           *    ——`addBeat` 遇到分不到正文的新节拍时不交这一棒（见那里）。照位置
+           *    找，旗子就找丢了，作者接着写的字谁都不认领。
+           * 2. **`range` 为 `null` 就不跟随。** `null` 是真实状态不是缺省值
+           *    （`types.ts` 的 `Beat.range`：「作者起了名字但还没写的节拍无处可
+           *    指」）。原来写的是 `remapped[lastBeat.id]?.start ?? 上一个节拍的
+           *    结尾`——`null` 的 `?.start` 是 `undefined`，`??` 就退到上一个节拍的
+           *    结尾，于是正文一超过那个点，**一个作者从没安放过的节拍会因为别人
+           *    打字自己长出位置**，标记凭空蹦出来。用户 2026-08-29 报的就是这个。
+           */
+          const follower = beats.filter((beat) => beat.tailFollowing).at(-1);
+          const followedFrom =
+            follower === undefined ? null : rangeAfterRemap(follower);
+          if (follower !== undefined && followedFrom !== null) {
+            const previousBeat = beats[beats.indexOf(follower) - 1];
+            if (previousBeat !== undefined && text.startsWith(previousText)) {
+              const previousRange = current[previousBeat.id];
               if (previousRange !== null && previousRange !== undefined) {
-                remapped[lastBeat.id] = {
+                remapped[previousBeat.id] = {
                   start: Math.min(previousRange.start, text.length),
                   end: Math.min(previousRange.end, text.length),
+                };
+              }
+            }
+            const start = followedFrom.start;
+            remapped[follower.id] =
+              text.length > start ? { start, end: text.length } : null;
+          } else {
+            // 没有节拍在跟随文末，位置上最后那个也不许越过正文的末尾。
+            const lastBeat = beats.at(-1);
+            if (lastBeat !== undefined && text.startsWith(previousText)) {
+              const lastRange = current[lastBeat.id];
+              if (lastRange !== null && lastRange !== undefined) {
+                remapped[lastBeat.id] = {
+                  start: Math.min(lastRange.start, text.length),
+                  end: Math.min(lastRange.end, text.length),
                 };
               }
             }
@@ -2788,26 +2808,43 @@ function SessionState({
         const currentText = draftsRef.current[targetChapterId] ?? chapter.text;
         const anchor = previousLast?.range?.end ?? currentText.length;
         const id = ulid();
+        /**
+         * 上一个节拍之后还剩着没人认领的正文，新节拍就落在那一段上；一个字都不
+         * 剩（上一个节拍正跟着文末长，最常见的情形）就是 `null`——**作者起了名字
+         * 但还没写的节拍无处可指**（`types.ts` 的 `Beat.range`）。
+         */
+        const range =
+          currentText.length > anchor
+            ? { start: anchor, end: currentText.length }
+            : null;
+        /**
+         * **没安放的节拍接不了「跟着文末长」这一棒。**
+         *
+         * 跟随预设了它已经有一个起点：一个 `range` 为 `null` 的节拍没有起点可长。
+         * 原来这里一律给 `true`，于是光标已在文末（`range` 正是 `null`）时新建一个
+         * 节拍，作者接着打字，它就会拿上一个节拍的结尾当起点凭空长出范围——用户
+         * 2026-08-29 截图里那个「名册」就是这么蹦出来的。
+         *
+         * 接不了棒时**这一棒不交**：上一个节拍继续跟着文末长。否则新建一次就把
+         * 「跟随」整个关掉了——旧的不再跟，新的又不能跟，作者接着写的字谁都不认。
+         */
+        const takesOverTail = range !== null;
         const nextBeat: Beat = {
           id,
           position: currentBeats.length,
           title,
-          range:
-            currentText.length > anchor
-              ? { start: anchor, end: currentText.length }
-              : null,
+          range,
           color: defaultBeatColor(currentBeats.length),
-          // The new beat takes over growing with the text.
-          tailFollowing: true,
+          tailFollowing: takesOverTail,
         };
         /** 交棒：上一个末尾跟随的节拍不再跟随，新的那个接过去。 */
         const handedOver =
-          previousLast !== undefined && previousLast.tailFollowing
+          takesOverTail && previousLast !== undefined && previousLast.tailFollowing
             ? previousLast
             : null;
         setBeats(targetChapterId, [
           ...currentBeats.map((beat) =>
-            beat.id === previousLast?.id
+            beat.id === handedOver?.id
               ? { ...beat, tailFollowing: false }
               : beat,
           ),
