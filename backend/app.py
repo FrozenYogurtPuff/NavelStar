@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import logging
+import sqlite3
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -213,12 +215,14 @@ class HistoryVersion(ResponseModel):
     id: str
     created_at: str
     label: str
+    package_title: str
     source: Literal["manual", "before-apply", "before-import", "before-restore", "session"]
 
 
 class HistoryRestoreResponse(ResponseModel):
     revision: int
     before_restore_id: str
+    package_title: str
 
 
 async def history_write_guard(request: Request) -> None:
@@ -231,7 +235,12 @@ async def history_write_guard(request: Request) -> None:
     if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not request.url.path.startswith("/history"):
         package = request.query_params.get("package") or request.app.state.default_package
         if package is not None:
-            ensure_session_snapshot(package)
+            try:
+                ensure_session_snapshot(package)
+            except (OSError, sqlite3.DatabaseError):
+                logging.getLogger(__name__).warning(
+                    "session history snapshot skipped for package=%s", Path(package).name
+                )
 
 
 def create_app(default_package: str | Path | None = None) -> FastAPI:

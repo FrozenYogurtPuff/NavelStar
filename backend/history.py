@@ -6,9 +6,11 @@ mechanism.  The history index is deliberately outside every work snapshot.
 """
 from __future__ import annotations
 
+import logging
 import secrets
 import shutil
 import sqlite3
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -19,6 +21,8 @@ HISTORY_DIRNAME = "history"
 INDEX_FILENAME = "index.sqlite3"
 AUTOMATIC_SOURCES = {"before-apply", "before-import", "before-restore", "session"}
 SOURCES = AUTOMATIC_SOURCES | {"manual"}
+_SESSION_LOCK = threading.Lock()
+_LOG = logging.getLogger(__name__)
 
 
 class HistoryError(PackageError):
@@ -42,10 +46,14 @@ def _index(package: str | Path) -> sqlite3.Connection:
     conn.execute(
         """CREATE TABLE IF NOT EXISTS version (
           id TEXT PRIMARY KEY, created_at TEXT NOT NULL, label TEXT NOT NULL,
+          package_title TEXT NOT NULL DEFAULT '',
           source TEXT NOT NULL CHECK(source IN ('manual','before-apply',
             'before-import','before-restore','session'))
         )"""
     )
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(version)")}
+    if "package_title" not in columns:
+        conn.execute("ALTER TABLE version ADD COLUMN package_title TEXT NOT NULL DEFAULT ''")
     conn.commit()
     return conn
 
@@ -123,9 +131,15 @@ def create_version(
         source_conn.close()
     conn = _index(package)
     try:
+        title_conn = sqlite3.connect(db)
+        try:
+            title_row = title_conn.execute("SELECT title FROM work WHERE id=1").fetchone()
+        finally:
+            title_conn.close()
+        package_title = str(title_row[0]) if title_row else ""
         conn.execute(
-            "INSERT INTO version(id, created_at, label, source) VALUES (?, ?, ?, ?)",
-            (version_id, stamp.isoformat().replace("+00:00", "Z"), label, source),
+            "INSERT INTO version(id, created_at, label, package_title, source) VALUES (?, ?, ?, ?, ?)",
+            (version_id, stamp.isoformat().replace("+00:00", "Z"), label, package_title, source),
         )
         # Retention is evaluated against the newest stored edit time, which
         # keeps deterministic historical imports from making newer rows look
@@ -136,26 +150,38 @@ def create_version(
         cleanup_at = _timestamp(datetime.fromisoformat(newest)) if newest else stamp
         removed = _cleanup(conn, cleanup_at)
         conn.commit()
-        # Filesystem cleanup follows the committed index transaction. A crash
-        # here leaves only unindexed orphan snapshots, never an indexed hole.
-        for removed_id in removed:
-            (history / f"{removed_id}.sqlite3").unlink(missing_ok=True)
     except Exception:
         conn.rollback()
         output.unlink(missing_ok=True)
         raise
     finally:
         conn.close()
-    return {"id": version_id, "createdAt": stamp.isoformat().replace("+00:00", "Z"), "label": label, "source": source}
+    # Cleanup follows the committed index transaction. A crash leaves orphan
+    # files, while an unlink failure must not delete the newly indexed file.
+    for removed_id in removed:
+        try:
+            (history / f"{removed_id}.sqlite3").unlink(missing_ok=True)
+        except OSError as exc:
+            _LOG.warning("history snapshot cleanup skipped: id=%s error=%s", removed_id, exc)
+    return {
+        "id": version_id,
+        "createdAt": stamp.isoformat().replace("+00:00", "Z"),
+        "label": label,
+        "packageTitle": package_title,
+        "source": source,
+    }
 
 
 def list_versions(package: str | Path) -> list[dict[str, str]]:
     conn = _index(package)
     try:
         rows = conn.execute(
-            "SELECT id, created_at, label, source FROM version ORDER BY created_at DESC"
+            "SELECT id, created_at, label, package_title, source FROM version ORDER BY created_at DESC"
         ).fetchall()
-        return [{"id": r[0], "createdAt": r[1], "label": r[2], "source": r[3]} for r in rows]
+        return [
+            {"id": r[0], "createdAt": r[1], "label": r[2], "packageTitle": r[3], "source": r[4]}
+            for r in rows
+        ]
     finally:
         conn.close()
 
@@ -175,17 +201,25 @@ def restore_version(package: str | Path, version_id: str) -> dict[str, Any]:
     # Validate before touching the authoritative database: external sync tools
     # can leave a truncated or non-SQLite snapshot behind.
     try:
-        with sqlite3.connect(snapshot) as check:
-            check.execute("PRAGMA integrity_check").fetchone()
+        check = sqlite3.connect(snapshot)
+        try:
+            integrity = check.execute("PRAGMA integrity_check").fetchone()
+            if integrity != ("ok",):
+                raise InvalidSnapshotError(f"history snapshot failed integrity check: {version_id}")
             table = check.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='work'"
             ).fetchone()
             if table is None:
                 raise InvalidSnapshotError(f"history snapshot has no work table: {version_id}")
-            work = check.execute("SELECT revision FROM work WHERE id=1").fetchone()
+            work = check.execute("SELECT revision, title FROM work WHERE id=1").fetchone()
             if work is None:
                 raise InvalidSnapshotError(f"history snapshot has no work row: {version_id}")
             restored_revision = int(work[0])
+            restored_title = str(work[1])
+        finally:
+            check.close()
+    except InvalidSnapshotError:
+        raise
     except (sqlite3.DatabaseError, OSError) as exc:
         raise InvalidSnapshotError(f"history snapshot is damaged: {version_id}") from exc
     # This must complete before touching the authoritative database.
@@ -208,7 +242,18 @@ def restore_version(package: str | Path, version_id: str) -> dict[str, Any]:
     except Exception:
         replacement.unlink(missing_ok=True)
         raise
-    return {"revision": restored_revision, "beforeRestoreId": before["id"]}
+    # `revision` is the snapshot's counter: restore can move it backward, and
+    # later writes can reuse the same number for different content. Do not use
+    # it alone to decide staleness. A successful restore is the signal to
+    # re-GET /work and replace writeQueue's entire confirmed state. The backend
+    # does not block pre-restore queued writes: a concurrent write can return
+    # 200 and commit successfully, yet its content is discarded into the old
+    # inode after replacement because revision never blocks writes.
+    return {
+        "revision": restored_revision,
+        "beforeRestoreId": before["id"],
+        "packageTitle": restored_title,
+    }
 
 
 def ensure_session_snapshot(package: str | Path, *, now: datetime | None = None) -> dict[str, str] | None:
@@ -218,11 +263,12 @@ def ensure_session_snapshot(package: str | Path, *, now: datetime | None = None)
     can yield duplicate or missing snapshots relative to a local calendar day.
     """
     stamp = _timestamp(now)
-    rows = list_versions(package)
-    for row in rows:
-        if row["source"] == "session" and row["createdAt"][:10] == stamp.date().isoformat():
-            return None
-    return create_version(package, source="session", label="会话开始前", created_at=stamp)
+    with _SESSION_LOCK:
+        rows = list_versions(package)
+        for row in rows:
+            if row["source"] == "session" and row["createdAt"][:10] == stamp.date().isoformat():
+                return None
+        return create_version(package, source="session", label="会话开始前", created_at=stamp)
 
 
 def before_apply(package: str | Path) -> dict[str, str]:

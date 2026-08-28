@@ -809,6 +809,8 @@ export interface components {
             revision: number;
             /** Beforerestoreid */
             beforeRestoreId: string;
+            /** Packagetitle */
+            packageTitle: string;
         };
         /** HistoryVersion */
         HistoryVersion: {
@@ -818,6 +820,8 @@ export interface components {
             createdAt: string;
             /** Label */
             label: string;
+            /** Packagetitle */
+            packageTitle: string;
             /**
              * Source
              * @enum {string}

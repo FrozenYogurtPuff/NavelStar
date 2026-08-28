@@ -5,6 +5,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+from fastapi.testclient import TestClient
+
+from backend.app import create_app
 from backend.history import (
     InvalidSnapshotError,
     create_version,
@@ -51,6 +54,20 @@ def test_restore_preserves_collab_and_history_and_clears_derived(tmp_path: Path)
     assert len(list_versions(path)) == 2
 
 
+def test_unwritable_history_does_not_block_work_write(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    history = path / "history"
+    history.mkdir()
+    history.chmod(0o500)
+    try:
+        response = TestClient(create_app(path)).patch("/work", json={"title": "已保存"})
+    finally:
+        history.chmod(0o700)
+    assert response.status_code == 200
+    with connect(path) as conn:
+        assert conn.execute("SELECT title FROM work WHERE id=1").fetchone()[0] == "已保存"
+
+
 def test_session_snapshot_is_once_per_day(tmp_path: Path) -> None:
     path = package(tmp_path)
     now = datetime(2026, 8, 25, 10, tzinfo=UTC)
@@ -80,12 +97,18 @@ def test_manual_never_cleaned_and_automatic_retention(tmp_path: Path) -> None:
     rows = list_versions(path)
     assert old["id"] not in {row["id"] for row in rows}
     assert new["id"] in {row["id"] for row in rows}
+    # Two automatic rows inside the recent window must both survive; this
+    # catches a retention window that is accidentally tightened.
+    recent_a = create_version(path, source="session", label="近期较早", created_at=now - timedelta(days=6))
+    recent_b = create_version(path, source="session", label="近期较晚", created_at=now - timedelta(days=6) + timedelta(minutes=1))
     # Day 7 is recent while day 8 is in the daily bucket.
     day7 = create_version(path, source="session", label="第7天", created_at=now - timedelta(days=7))
     day8b = create_version(path, source="session", label="第8天", created_at=now - timedelta(days=8) + timedelta(minutes=1))
     rows = list_versions(path)
     assert day7["id"] in {row["id"] for row in rows}
     assert day8b["id"] in {row["id"] for row in rows}
+    assert recent_a["id"] in {row["id"] for row in rows}
+    assert recent_b["id"] in {row["id"] for row in rows}
 
 
 def test_restore_snapshot_validation_happens_before_replacement(tmp_path: Path) -> None:
@@ -102,6 +125,66 @@ def test_restore_snapshot_validation_happens_before_replacement(tmp_path: Path) 
         raise AssertionError("damaged snapshot unexpectedly restored")
     assert (path / "work.sqlite3").read_bytes() == before
     assert len(list_versions(path)) == 1
+
+
+def test_snapshot_integrity_failure_is_rejected(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    version = create_version(path, label="完整性")
+    snapshot = path / "history" / f"{version['id']}.sqlite3"
+    with sqlite3.connect(snapshot) as conn:
+        conn.execute("CREATE TABLE broken (value INTEGER CHECK(value > 0))")
+        conn.execute("PRAGMA ignore_check_constraints=ON")
+        conn.execute("INSERT INTO broken VALUES (-1)")
+        conn.commit()
+    try:
+        restore_version(path, version["id"])
+    except InvalidSnapshotError as exc:
+        assert "integrity" in str(exc)
+    else:
+        raise AssertionError("integrity failure unexpectedly restored")
+
+
+def test_snapshot_without_work_table_is_rejected(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    version = create_version(path, label="空结构")
+    snapshot = path / "history" / f"{version['id']}.sqlite3"
+    snapshot.unlink()
+    with sqlite3.connect(snapshot) as conn:
+        conn.execute("CREATE TABLE other (id INTEGER)")
+        conn.commit()
+    try:
+        restore_version(path, version["id"])
+    except InvalidSnapshotError as exc:
+        assert "work table" in str(exc)
+    else:
+        raise AssertionError("snapshot without work table unexpectedly restored")
+
+
+def test_snapshot_without_work_row_is_rejected(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    version = create_version(path, label="空行")
+    snapshot = path / "history" / f"{version['id']}.sqlite3"
+    with sqlite3.connect(snapshot) as conn:
+        conn.execute("DELETE FROM work WHERE id=1")
+        conn.commit()
+    try:
+        restore_version(path, version["id"])
+    except InvalidSnapshotError as exc:
+        assert "work row" in str(exc)
+    else:
+        raise AssertionError("snapshot without work row unexpectedly restored")
+
+
+def test_cleanup_unlink_failure_keeps_new_index_and_file(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    now = datetime(2026, 8, 25, 12, tzinfo=UTC)
+    old = create_version(path, source="session", label="旧", created_at=now - timedelta(days=8))
+    old_path = path / "history" / f"{old['id']}.sqlite3"
+    old_path.unlink()
+    old_path.mkdir()
+    new = create_version(path, source="session", label="新", created_at=now)
+    assert new["id"] in {row["id"] for row in list_versions(path)}
+    assert (path / "history" / f"{new['id']}.sqlite3").is_file()
 
 
 def test_restore_stops_when_before_snapshot_fails(tmp_path: Path) -> None:
