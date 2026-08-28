@@ -269,9 +269,22 @@ function RoundCard({ round }: { round: Round }) {
         <span className="h-1.5 w-1.5 rounded-full bg-[#a7beb5]" />
         协作{round.running && " · 正在读作品…"}
       </div>
-      <p className="whitespace-pre-wrap text-[13px] leading-5 text-[#756b63]">
-        {round.answer}
-      </p>
+      {/*
+        读不出来的那一轮**必须明说**。服务端此时给的回答是空串，直接画出来就是
+        一片空白——而空白在作者眼里等于「agent 那一轮什么都没说」，与「他说了，
+        但这一版读不出来」意思完全相反。这一轮的清单与工具调用照常能展开，所以
+        整轮仍然是有价值的，只是回答正文缺了一块。
+      */}
+      {round.answerUnavailable ? (
+        <p className="rounded-lg bg-[#f7f4ef] px-2 py-1.5 text-[13px] leading-5 text-[#8b5716]">
+          这一轮的回答读不出来 —— 记录是更新的版本写下的。本轮的上下文清单与工具
+          调用仍在下面。
+        </p>
+      ) : (
+        <p className="whitespace-pre-wrap text-[13px] leading-5 text-[#756b63]">
+          {round.answer}
+        </p>
+      )}
       <button
         type="button"
         onClick={() => setOpen(!open)}

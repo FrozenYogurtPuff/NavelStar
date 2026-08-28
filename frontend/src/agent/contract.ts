@@ -58,6 +58,7 @@ type StoredThreadShape = {
     readonly userMessage: string;
     readonly contextText: string;
     readonly assistantText: string;
+    readonly assistantTextUnavailable: boolean;
     readonly toolCalls: readonly {
       readonly name: string;
       readonly args: unknown;

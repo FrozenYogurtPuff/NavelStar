@@ -190,6 +190,36 @@ describe("库里读回来的轮次", () => {
     expect(round.tools[1].result).toContain("此刻");
   });
 
+  it("读不出来的那一轮标出来，而不是当成「他没说话」", () => {
+    // design 1.0A：喂界面这条路遇到解不动的轮次要逐轮兜住。服务端给的 answer
+    // 是空串，而空串与「agent 那轮什么都没说」在屏幕上长得一模一样。
+    const parsed = parseStoredThread({
+      rounds: [
+        { userMessage: "问", assistantText: "", assistantTextUnavailable: true, toolCalls: [] },
+        { userMessage: "另一问", assistantText: "答", assistantTextUnavailable: false, toolCalls: [] },
+      ],
+    });
+    expect(parsed.kind).toBe("ok");
+    if (parsed.kind !== "ok") return;
+    expect(parsed.rounds[0].answerUnavailable).toBe(true);
+    // 其余照显示 —— 一轮读不出来不该连累整条脉络。
+    expect(parsed.rounds).toHaveLength(2);
+    expect(parsed.rounds[1].answerUnavailable).toBe(false);
+    expect(parsed.rounds[1].answer).toBe("答");
+  });
+
+  it("字段缺了按「读得出来」算，不按「读不出来」算", () => {
+    // 把一段正常的回答标成读不出来，作者会去查一个根本不存在的损坏。
+    const parsed = parseStoredThread({ rounds: [{ userMessage: "问", assistantText: "答" }] });
+    if (parsed.kind !== "ok") return;
+    expect(parsed.rounds[0].answerUnavailable).toBe(false);
+  });
+
+  it("本次会话里发生的轮次永远不是「读不出来」", () => {
+    const rounds = buildRounds([user("问"), assistant([text("答")])]);
+    expect(rounds[0].answerUnavailable).toBe(false);
+  });
+
   it("认不出的形状是 unsupported，不是空脉络", () => {
     // 空脉络会被画成「这条脉络还没说过话」——那是一句假话，而且作者没法从界面
     // 上分辨它和「记录丢了」。

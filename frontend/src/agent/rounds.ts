@@ -48,6 +48,17 @@ export type Round = {
   readonly contextText: string | null;
   readonly tools: readonly ToolTrace[];
   readonly answer: string;
+  /**
+   * 这一轮的回答**读不出来**（不是「agent 没说话」）。
+   *
+   * 只可能出现在从作品包里读回来的轮次上：那一轮的消息是用更新 schema 写下的，
+   * 这一版解不动。服务端此时给的 `answer` 是空串——**空串在界面上和「他那轮什么
+   * 都没说」长得一模一样**，而这两件事对作者的意义完全相反。所以要有这一位，
+   * 让界面能把话说明白。
+   *
+   * 本次会话里发生的轮次永远是 `false`：那些消息是刚刚流过来的，没有解不动的余地。
+   */
+  readonly answerUnavailable: boolean;
   /** 这一轮还在跑。 */
   readonly running: boolean;
   /** 本次会话里发生的，还是重开之后从作品包里读回来的。 */
@@ -127,6 +138,7 @@ export function buildRounds(
       contextText: index < contextTexts.length ? contextTexts[index] : null,
       tools,
       answer,
+      answerUnavailable: false,
       running,
       source: "live",
     });
@@ -213,6 +225,7 @@ export function parseStoredThread(payload: unknown): StoredThread {
         userMessage?: unknown;
         contextText?: unknown;
         assistantText?: unknown;
+        assistantTextUnavailable?: unknown;
         toolCalls?: unknown;
       };
       const toolCalls = Array.isArray(record.toolCalls) ? record.toolCalls : [];
@@ -224,6 +237,10 @@ export function parseStoredThread(payload: unknown): StoredThread {
           .map((call, callIndex) => storedToolTrace(call, callIndex))
           .filter((trace): trace is ToolTrace => trace !== null),
         answer: typeof record.assistantText === "string" ? record.assistantText : "",
+        // 只有服务端明说读不出来才是读不出来。字段缺了（旧包、或者哪天形状变
+        // 了）按「读得出来」算——把一段正常的回答标成「读不出来」，作者会去查一
+        // 个根本不存在的损坏。
+        answerUnavailable: record.assistantTextUnavailable === true,
         running: false,
         source: "stored",
       };
