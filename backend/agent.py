@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from pydantic_ai import RunContext
 
 from .agent_tools import read_chapter, read_material, read_plan_node, read_setting_card, search_text
-from .collab import load_history, save_round
+from .collab import load_history, save_round, validate_thread_focus
 from .storage import load_work
 
 
@@ -99,14 +99,16 @@ def _context_text(payload: dict[str, Any]) -> str:
     forwarded = payload.get("forwardedProps")
     if isinstance(forwarded, dict) and isinstance(forwarded.get("contextText"), str):
         return forwarded["contextText"]
-    state = payload.get("state")
-    if isinstance(state, dict) and isinstance(state.get("contextText"), str):
-        return state["contextText"]
+    # AG-UI state is deliberately not a fallback: adopting it would require
+    # maintaining bidirectional STATE_SNAPSHOT/STATE_DELTA synchronization.
     return ""
 
 
 def _user_message(payload: dict[str, Any]) -> tuple[dict[str, Any], str]:
-    users = [item for item in payload.get("messages", []) if item.get("role") == "user"]
+    messages = payload.get("messages")
+    if not isinstance(messages, list):
+        raise TypeError("messages must be a list")
+    users = [item for item in messages if isinstance(item, dict) and item.get("role") == "user"]
     if not users:
         raise ValueError("a user message is required")
     latest = users[-1]
@@ -115,7 +117,7 @@ def _user_message(payload: dict[str, Any]) -> tuple[dict[str, Any], str]:
 
 
 async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: str | None,
-                  focus: dict[str, Any], context_text: str = "") -> Any:
+                  focus: dict[str, Any]) -> Any:
     from pydantic_ai.ui.ag_ui import AGUIAdapter
     from starlette.requests import Request
 
@@ -126,18 +128,29 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
             "error": "model_not_configured",
             "detail": "未配置模型；请设置 NAVELSTAR_AGENT_MODEL 或 OPENAI_MODEL",
         })
+    from fastapi import HTTPException
     body_reader = request.__getattribute__("body")
-    payload = json.loads((await body_reader()).decode())
+    raw_body = await body_reader()
+    if not raw_body:
+        raise HTTPException(status_code=400, detail="request body must be non-empty JSON")
+    try:
+        payload = json.loads(raw_body)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=400, detail="request body must be valid JSON") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=422, detail="request body must be a JSON object")
     try:
         latest_user, user_message = _user_message(payload)
-    except ValueError as exc:
-        from fastapi import HTTPException
+    except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     # The protocol normally resends the whole client-owned thread. It is not
     # authoritative here: only the newly submitted user message crosses into
     # the adapter; prior messages come exclusively from collab.sqlite3.
     filtered = dict(payload)
     filtered["messages"] = [latest_user]
+    # Client-declared tools cannot complete through this server-owned-history
+    # boundary, so do not advertise them to the model.
+    filtered["tools"] = []
     context_text = _context_text(payload)
     body = json.dumps(filtered, ensure_ascii=False).encode()
     sent = False
@@ -151,6 +164,7 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         return {"type": "http.request", "body": b"", "more_body": False}
 
     filtered_request = Request(request.scope, receive)
+    validate_thread_focus(package, thread_id, focus)
     work = load_work(package)
     deps = AgentDeps(work=work, now_time_id=now_time_id, focus=focus)
     history = load_history(package, thread_id)

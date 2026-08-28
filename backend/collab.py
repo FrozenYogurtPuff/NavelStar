@@ -47,6 +47,15 @@ def _connect(package: str | Path) -> sqlite3.Connection:
     return conn
 
 
+def validate_thread_focus(package: str | Path, thread_id: str, focus: dict[str, Any]) -> None:
+    """Reject a changed focus before starting an expensive model run."""
+    focus_json = json.dumps(focus, ensure_ascii=False, sort_keys=True)
+    with _connect(package) as conn:
+        existing = conn.execute("SELECT focus_json FROM thread WHERE id=?", (thread_id,)).fetchone()
+    if existing is not None and existing[0] != focus_json:
+        raise ValueError("thread focus cannot change")
+
+
 def load_history(package: str | Path, thread_id: str) -> list[Any]:
     from pydantic_ai.messages import ModelMessagesTypeAdapter
     with _connect(package) as conn:
@@ -71,6 +80,9 @@ def save_round(
         focus_json = json.dumps(focus, ensure_ascii=False, sort_keys=True)
         existing = conn.execute("SELECT focus_json FROM thread WHERE id=?", (thread_id,)).fetchone()
         if existing is not None and existing[0] != focus_json:
+            # Defensive transaction-level guard for direct callers. The HTTP
+            # path validates before dispatch so an answer is never streamed
+            # before this rejection.
             raise ValueError("thread focus cannot change")
         conn.execute(
             "INSERT INTO thread(id,focus_json,created_at,updated_at) VALUES(?,?,?,?) "
