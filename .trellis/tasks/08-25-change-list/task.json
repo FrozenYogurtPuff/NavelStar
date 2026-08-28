@@ -12,7 +12,7 @@
   "assignee": "froyo",
   "createdAt": "2026-08-25",
   "completedAt": null,
-  "branch": null,
+  "branch": "the-agent-proposes",
   "base_branch": "the-agent-proposes",
   "worktree_path": null,
   "commit": null,
