@@ -635,6 +635,8 @@ export interface components {
             toolCalls: components["schemas"]["AgentToolCall"][];
             /** Assistanttext */
             assistantText: string;
+            /** Assistanttextunavailable */
+            assistantTextUnavailable: boolean;
         };
         /** AgentThread */
         AgentThread: {

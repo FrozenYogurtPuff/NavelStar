@@ -75,17 +75,22 @@ def _decode_messages(messages_json: str) -> list[Any]:
         ) from exc
 
 
-def _assistant_text(messages_json: str) -> str:
-    messages = _decode_messages(messages_json)
+def _assistant_text(messages_json: str) -> tuple[str, bool]:
+    try:
+        messages = _decode_messages(messages_json)
+    except InvalidCollaborationHistoryError:
+        return "", True
     parts: list[str] = []
     for message in messages:
         if message.__class__.__name__ != "ModelResponse":
             continue
         for part in getattr(message, "parts", []):
+            if part.__class__.__name__ != "TextPart":
+                continue
             content = getattr(part, "content", None)
             if isinstance(content, str):
                 parts.append(content)
-    return "".join(parts)
+    return "".join(parts), False
 
 
 def load_thread(package: str | Path, thread_id: str) -> dict[str, Any] | None:
@@ -121,13 +126,15 @@ def load_thread(package: str | Path, thread_id: str) -> dict[str, Any] | None:
                         "args": json.loads(tool["arguments_json"]),
                         "result": json.loads(tool["result_json"]),
                     })
+                assistant_text, assistant_text_unavailable = _assistant_text(row["messages_json"])
                 result.append({
                     "id": row["id"],
                     "createdAt": row["created_at"],
                     "userMessage": row["user_message"],
                     "contextText": context["context_text"] if context is not None else "",
                     "toolCalls": tools,
-                    "assistantText": _assistant_text(row["messages_json"]),
+                    "assistantText": assistant_text,
+                    "assistantTextUnavailable": assistant_text_unavailable,
                 })
         except InvalidCollaborationHistoryError:
             raise
