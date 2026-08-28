@@ -23,6 +23,7 @@ These guides help you **ask the right questions before coding**.
 |-------|---------|-------------|
 | [Code Reuse Thinking Guide](./code-reuse-thinking-guide.md) | Identify patterns and reduce duplication | When you notice repeated patterns |
 | [Cross-Layer Thinking Guide](./cross-layer-thinking-guide.md) | Think through data flow across layers | Features spanning multiple layers |
+| [Build It to Find Out If It's Noise](./build-it-to-find-out-if-it-is-noise.md) | Judge a rule against real content, and delete it cleanly | A check/warning/hint whose value depends on how often it fires |
 | [Write the Reason Next to the Code](./write-the-reason-next-to-the-code.md) | Leave a decision where the next person will meet it | Any non-obvious constant, boundary, or rejected alternative |
 | [Can This Check Fail?](./can-this-check-fail.md) | The general rule behind the two below | Any time you are about to call something verified |
 | [Mutation Verification Guide](./mutation-verification-guide.md) | Prove a test actually guards the behavior | Before reporting any suite as green |
@@ -54,6 +55,15 @@ These guides help you **ask the right questions before coding**.
 - [ ] Multiple branches update the same derived state from `kind` / `action`
 
 → Read [Code Reuse Thinking Guide](./code-reuse-thinking-guide.md)
+
+### When You Are Adding a Check, Warning, or Hint
+
+- [ ] Its value depends on how often it fires, and you have only fixtures to judge by
+- [ ] It assumes something about the shape of the user's data that is nowhere written down
+- [ ] A request to change wording is turning into a change of behaviour
+- [ ] Something you built is being withdrawn after the author saw it
+
+→ Read [Build It to Find Out If It's Noise](./build-it-to-find-out-if-it-is-noise.md)
 
 ### When You Make a Judgment Call
 
