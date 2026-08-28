@@ -64,6 +64,80 @@ def validate_thread_focus(package: str | Path, thread_id: str, focus: dict[str, 
         raise ThreadFocusConflictError("thread focus cannot change")
 
 
+def _decode_messages(messages_json: str) -> list[Any]:
+    from pydantic_ai.messages import ModelMessagesTypeAdapter
+
+    try:
+        return list(ModelMessagesTypeAdapter.validate_json(messages_json))
+    except ValueError as exc:
+        raise InvalidCollaborationHistoryError(
+            "协作历史无法读取；请保留作品包并联系支持人员"
+        ) from exc
+
+
+def _assistant_text(messages_json: str) -> str:
+    messages = _decode_messages(messages_json)
+    parts: list[str] = []
+    for message in messages:
+        if message.__class__.__name__ != "ModelResponse":
+            continue
+        for part in getattr(message, "parts", []):
+            content = getattr(part, "content", None)
+            if isinstance(content, str):
+                parts.append(content)
+    return "".join(parts)
+
+
+def load_thread(package: str | Path, thread_id: str) -> dict[str, Any] | None:
+    """Return the UI projection of one collaboration thread."""
+    with _connect(package) as conn:
+        thread = conn.execute(
+            "SELECT id, focus_json FROM thread WHERE id=?", (thread_id,)
+        ).fetchone()
+        if thread is None:
+            return None
+        try:
+            focus = json.loads(thread["focus_json"])
+            if not isinstance(focus, dict):
+                raise TypeError
+            rounds = conn.execute(
+                "SELECT id, created_at, user_message, messages_json FROM round "
+                "WHERE thread_id=? ORDER BY created_at, rowid", (thread_id,)
+            ).fetchall()
+            result: list[dict[str, Any]] = []
+            for row in rounds:
+                context = conn.execute(
+                    "SELECT context_text FROM context_snapshot WHERE round_id=? "
+                    "ORDER BY id DESC LIMIT 1", (row["id"],)
+                ).fetchone()
+                tool_rows = conn.execute(
+                    "SELECT tool_name, arguments_json, result_json FROM tool_call "
+                    "WHERE round_id=? ORDER BY id", (row["id"],)
+                ).fetchall()
+                tools: list[dict[str, Any]] = []
+                for tool in tool_rows:
+                    tools.append({
+                        "name": tool["tool_name"],
+                        "args": json.loads(tool["arguments_json"]),
+                        "result": json.loads(tool["result_json"]),
+                    })
+                result.append({
+                    "id": row["id"],
+                    "createdAt": row["created_at"],
+                    "userMessage": row["user_message"],
+                    "contextText": context["context_text"] if context is not None else "",
+                    "toolCalls": tools,
+                    "assistantText": _assistant_text(row["messages_json"]),
+                })
+        except InvalidCollaborationHistoryError:
+            raise
+        except (TypeError, ValueError) as exc:
+            raise InvalidCollaborationHistoryError(
+                "协作历史无法读取；请保留作品包并联系支持人员"
+            ) from exc
+    return {"threadId": thread["id"], "focus": focus, "rounds": result}
+
+
 def load_history(package: str | Path, thread_id: str) -> list[Any]:
     from pydantic_ai.messages import ModelMessagesTypeAdapter
     with _connect(package) as conn:

@@ -29,6 +29,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/threads/{thread_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Agent Thread */
+        get: operations["get_agent_thread_agent_threads__thread_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/history": {
         parameters: {
             query?: never;
@@ -604,6 +621,43 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AgentRound */
+        AgentRound: {
+            /** Id */
+            id: string;
+            /** Createdat */
+            createdAt: string;
+            /** Usermessage */
+            userMessage: string;
+            /** Contexttext */
+            contextText: string;
+            /** Toolcalls */
+            toolCalls: components["schemas"]["AgentToolCall"][];
+            /** Assistanttext */
+            assistantText: string;
+        };
+        /** AgentThread */
+        AgentThread: {
+            /** Threadid */
+            threadId: string;
+            /** Focus */
+            focus: {
+                [key: string]: unknown;
+            };
+            /** Rounds */
+            rounds: components["schemas"]["AgentRound"][];
+        };
+        /** AgentToolCall */
+        AgentToolCall: {
+            /** Name */
+            name: string;
+            /** Args */
+            args: {
+                [key: string]: unknown;
+            };
+            /** Result */
+            result: unknown;
+        };
         /** AnalysisPoint */
         AnalysisPoint: {
             /** Id */
@@ -1291,6 +1345,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_agent_thread_agent_threads__thread_id__get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentThread"];
                 };
             };
             /** @description Validation Error */
