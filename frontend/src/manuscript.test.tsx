@@ -1,8 +1,16 @@
-import { act, render, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { work } from "./fixture";
 import { SessionProvider, useSession, type Session } from "./session";
 import type { BeatTextRange } from "./types";
+import { VariantA } from "./variants/VariantA";
 
 /**
  * 正文与节拍这一片接上写入之后的行为。
@@ -31,8 +39,9 @@ const json = (status: number, body: unknown) =>
     headers: { "Content-Type": "application/json" },
   });
 
+/** 后端把 `PackageError` 回成 422 + `invalid_package`，核过真服务。 */
 const refused = (detail: string) =>
-  json(422, { error: "invalid_request", detail });
+  json(422, { error: "invalid_package", detail });
 
 /** 越界的那句话与 `_validate_range` 抛的是同一句。 */
 function outside(range: Range, textLength: number): string | null {
@@ -158,6 +167,45 @@ const of = (calls: Call[], suffix: string) =>
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+describe("正文 · 从真正的编辑器打进去", () => {
+  /**
+   * 上面那些测试驱的是 `Session` 的变更函数。这一条驱的是**作者手里那个框**：
+   * 创作页、第三章、往 contentEditable 里敲字，看请求有没有出去。
+   *
+   * 它守的是「界面接到 `setDraftText` 上了」这一件事——一整条通路上唯一一段
+   * 上面那些测试碰不到、而且断掉之后每一条都还是绿的地方。
+   */
+  it("在创作页敲字，正文与范围就进了包", async () => {
+    const calls = stubPackage();
+    render(
+      <SessionProvider work={work} initialSurface="write">
+        <VariantA />
+      </SessionProvider>,
+    );
+    fireEvent.click(
+      within(screen.getAllByRole("complementary")[0]).getByRole("button", {
+        name: /青绫纸/,
+      }),
+    );
+
+    const editor = screen.getByRole("textbox", { name: "章节正文" });
+    const typed = `${chapter3.text}\n\n落款那一行还没写。`;
+    editor.textContent = typed;
+    fireEvent.input(editor);
+
+    await waitFor(() =>
+      expect(urls(calls)).toEqual([
+        "/api/chapters/c3/text",
+        "/api/chapters/c3/beat-ranges",
+      ]),
+    );
+    expect(calls[0].body).toEqual({ text: typed });
+    // 末尾跟随的那个节拍一路长到了新正文的末尾，而且是在正文之后才发出去的。
+    const sent = calls[1].body?.ranges as RangeUpdate[];
+    expect(sent.at(-1)?.range?.end).toBe(typed.length);
+  });
 });
 
 describe("正文 · 打的字进得了包", () => {

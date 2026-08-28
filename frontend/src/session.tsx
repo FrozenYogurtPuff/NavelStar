@@ -1348,10 +1348,6 @@ function SessionState({
   const chapterTextSlot = reservedSlotsRef.current.chapterTexts;
   const beatSlot = reservedSlotsRef.current.beats;
 
-  /** 失败横条里这一章叫什么。 */
-  const chapterLabel = (id: string): string =>
-    work.chapters.find((item) => item.id === id)?.title ?? "";
-
   /** 失败横条里这个节拍叫什么。 */
   const beatLabel = (id: string): string => {
     for (const beats of Object.values(beatsByChapterRef.current)) {
@@ -1396,6 +1392,9 @@ function SessionState({
       merge: (previous) => ({
         // 合并进来的任何一次正文改动都让这一批带上正文。
         textChanged: (previous?.textChanged ?? false) || textChanged,
+        // 每次合并都重新照一遍当下的状态，而不是在 `previous` 上打补丁：一次
+        // keep 失败会把这一项原样放回合并器等重发，而节拍数在那期间可能已经变了
+        // （比如新建成功了）。重照一遍，下一次编辑就把那份过期的整组换掉。
         text: draftsRef.current[targetChapterId] ?? chapter.text,
         ranges: (beatsByChapterRef.current[targetChapterId] ?? []).map(
           (beat) => ({ beatId: beat.id, range: beat.range }),
