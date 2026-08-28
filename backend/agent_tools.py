@@ -6,18 +6,27 @@ aggregate in a later wave.
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 from .projection import project
 
 
-def _now(now_time_id: str | None) -> dict[str, str | None]:
-    return {"now_time_id": now_time_id, "此刻时间点": now_time_id}
+def _now(work: Mapping[str, Any], now_time_id: str | None) -> dict[str, Any]:
+    if now_time_id is None:
+        title = "初始"
+    else:
+        title = next(
+            (str(node.get("title", "未知时点")) for node in _items(work, "timeNodes")
+             if node.get("id") == now_time_id and node.get("kind") == "point"),
+            "未知时点",
+        )
+    return {"now_time_id": now_time_id, "now_time_title": title, "此刻": title}
 
 
-def _not_found(message: str, now_time_id: str | None) -> dict[str, Any]:
-    return {**_now(now_time_id), "found": False, "message": f"查不到：{message}"}
+def _not_found(message: str, work: Mapping[str, Any], now_time_id: str | None) -> dict[str, Any]:
+    return {**_now(work, now_time_id), "found": False, "message": f"查不到：{message}"}
 
 
 def _items(work: Mapping[str, Any], key: str) -> list[Mapping[str, Any]]:
@@ -35,7 +44,7 @@ def search_text(
         if allowed is not None and chapter_id not in allowed:
             continue
         text = str(chapter.get("text", ""))
-        for paragraph in text.split("\n\n"):
+        for paragraph in _paragraphs(text):
             if keyword and keyword in paragraph:
                 hits.append({
                     "chapter_id": chapter_id,
@@ -44,8 +53,14 @@ def search_text(
                     "paragraph": paragraph,
                 })
     if not hits:
-        return _not_found(f"正文关键词「{keyword}」", now_time_id)
-    return {**_now(now_time_id), "found": True, "keyword": keyword, "hits": hits}
+        return _not_found(f"正文关键词「{keyword}」", work, now_time_id)
+    return {**_now(work, now_time_id), "found": True, "keyword": keyword, "hits": hits}
+
+
+def _paragraphs(text: str) -> list[str]:
+    if not text.strip():
+        return ["（这一章还没有正文。）"]
+    return re.split(r"\n\s*\n+", text)
 
 
 def _beat_for_paragraph(chapter: Mapping[str, Any], paragraph: str) -> str | None:
@@ -63,23 +78,24 @@ def read_chapter(
     work: Mapping[str, Any], chapter_id: str, now_time_id: str | None,
     paragraph_range: tuple[int, int] | None = None,
 ) -> dict[str, Any]:
+    """Read a chapter, optionally returning a half-open paragraph range."""
     chapter = next((item for item in _items(work, "chapters") if item.get("id") == chapter_id), None)
     if chapter is None:
-        return _not_found(f"章节「{chapter_id}」", now_time_id)
-    paragraphs = str(chapter.get("text", "")).split("\n\n") if chapter.get("text", "") else []
+        return _not_found(f"章节「{chapter_id}」", work, now_time_id)
+    paragraphs = _paragraphs(str(chapter.get("text", "")))
     if paragraph_range is None:
         selected = paragraphs
         range_value = None
     else:
         start, end = paragraph_range
-        if start < 0 or end < start:
-            return _not_found(f"章节「{chapter_id}」的段落区间", now_time_id)
+        if start < 0 or end < start or start >= len(paragraphs):
+            return _not_found(f"章节「{chapter_id}」的段落区间", work, now_time_id)
         selected = paragraphs[start:end]
         range_value = {"start": start, "end": end}
     return {
-        **_now(now_time_id), "found": True, "chapter_id": chapter_id,
+        **_now(work, now_time_id), "found": True, "chapter_id": chapter_id,
         "chapter_title": chapter.get("title", ""), "paragraph_range": range_value,
-        "paragraphs": selected,
+        "total": len(paragraphs), "paragraphs": selected,
     }
 
 
@@ -90,16 +106,25 @@ def _cards(work: Mapping[str, Any]) -> list[tuple[str, Mapping[str, Any]]]:
 def read_setting_card(
     work: Mapping[str, Any], title_or_id: str, now_time_id: str | None,
 ) -> dict[str, Any]:
-    match = next(
-        ((kind, card) for kind, card in _cards(work)
-         if card.get("id") == title_or_id or card.get("title") == title_or_id), None
-    )
+    """Read one concept or relation as projected at the requested story time."""
+    def label(kind: str, card: Mapping[str, Any]) -> str:
+        if kind != "relation":
+            return str(card.get("title", ""))
+        concepts = {item.get("id"): item.get("title", "") for item in _items(work, "concepts")}
+        return f"{concepts.get(card.get('aId'), '未知')} →{card.get('type', '')}→ {concepts.get(card.get('bId'), '未知')}"
+
+    matches = [(kind, card) for kind, card in _cards(work)
+               if card.get("id") == title_or_id or label(kind, card) == title_or_id]
+    match = matches[0] if len(matches) == 1 else None
     if match is None:
-        return _not_found(f"设定卡「{title_or_id}」", now_time_id)
+        return _not_found(f"设定卡「{title_or_id}」", work, now_time_id)
     kind, card = match
     projected = project(work, card, now_time_id)
-    result: dict[str, Any] = {**_now(now_time_id), "found": True, "id": card["id"], "kind": kind,
-                               "title": card.get("title", card.get("type", "")), "state": projected["state"]}
+    title = card.get("title", card.get("type", ""))
+    if kind == "relation":
+        title = label(kind, card)
+    result: dict[str, Any] = {**_now(work, now_time_id), "found": True, "id": card["id"], "kind": kind,
+                               "title": title, "state": projected["state"]}
     if projected["state"] == "active":
         result.update({"text": projected["text"], "as_of": projected["as_of"]})
     elif projected["state"] == "not-yet":
@@ -112,11 +137,13 @@ def read_setting_card(
 def read_plan_node(
     work: Mapping[str, Any], id_or_keyword: str, now_time_id: str | None,
 ) -> dict[str, Any]:
-    node = next((item for item in _items(work, "nodes")
-                 if item.get("id") == id_or_keyword or id_or_keyword in str(item.get("title", ""))), None)
+    """Read a plan node by exact id or exact title as a future arrangement."""
+    matches = [item for item in _items(work, "nodes")
+               if item.get("id") == id_or_keyword or item.get("title") == id_or_keyword]
+    node = matches[0] if len(matches) == 1 else None
     if node is None:
-        return _not_found(f"计划节点「{id_or_keyword}」", now_time_id)
-    return {**_now(now_time_id), "found": True, "id": node["id"], "title": node.get("title", ""),
+        return _not_found(f"计划节点「{id_or_keyword}」", work, now_time_id)
+    return {**_now(work, now_time_id), "found": True, "id": node["id"], "title": node.get("title", ""),
             "body": node.get("body", ""), "time_point_id": node.get("timePointId", node.get("time_point_id")),
             "message": "尚未在正文中发生的安排"}
 
@@ -124,11 +151,12 @@ def read_plan_node(
 def read_material(
     work: Mapping[str, Any], id_or_keyword: str, now_time_id: str | None,
 ) -> dict[str, Any]:
+    """Read a reference material card by exact id or exact title."""
     material = next((item for item in _items(work, "materials")
-                     if item.get("id") == id_or_keyword or id_or_keyword in str(item.get("title", ""))), None)
+                     if item.get("id") == id_or_keyword or item.get("title") == id_or_keyword), None)
     if material is None:
-        return _not_found(f"资料卡「{id_or_keyword}」", now_time_id)
-    return {**_now(now_time_id), "found": True, "id": material["id"], "title": material.get("title", ""),
+        return _not_found(f"资料卡「{id_or_keyword}」", work, now_time_id)
+    return {**_now(work, now_time_id), "found": True, "id": material["id"], "title": material.get("title", ""),
             "body": material.get("body", ""), "use_when": material.get("useWhen", material.get("use_when", ""))}
 
 

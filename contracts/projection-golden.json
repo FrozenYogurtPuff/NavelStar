@@ -28,6 +28,10 @@
     "k1": {"id":"k1","title":"沈砚","type":"人物","description":"初始沈砚","snapshots":{"t3":"沈砚的第三章版本"},"existsFrom":null,"existsUntil":null},
     "rel1": {"id":"rel1","aId":"k1","bId":"k5","type":"怀疑","directed":true,"description":"关系初始","snapshots":{"t3":"关系第三章版本","t5":"关系第五章版本"},"existsFrom":"t3","existsUntil":null}
   },
+  "version_cases": [
+    {"name":"narrow version after range","card":"narrow","time":"t3","expected":{"text":"退场那一刻","as_of":"t2"}},
+    {"name":"narrow version before range","card":"narrow","time":"t0","expected":{"text":"初始描述","as_of":null}}
+  ],
   "cases": [
     {"name":"before existsFrom","card":"range_from","time":"t1","expected":{"state":"not-yet"}},
     {"name":"initial before named point","card":"range_from","time":null,"expected":{"state":"not-yet"}},

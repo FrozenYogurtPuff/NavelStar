@@ -27,9 +27,15 @@ def _time_nodes(work: Mapping[str, Any]) -> list[Mapping[str, Any]]:
             visit(node_id)
 
     visit(None)
+    # Match buildTimeOrder: disconnected nodes are retained in input order and
+    # appended after reachable roots, rather than being silently dropped.
     for node in nodes:
-        if str(node["id"]) not in seen:
-            visit(str(node["id"]))
+        node_id = str(node["id"])
+        if node_id in seen:
+            continue
+        seen.add(node_id)
+        ordered.append(node)
+        visit(node_id)
     return ordered
 
 

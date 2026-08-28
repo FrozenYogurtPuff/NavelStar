@@ -37,6 +37,21 @@ def test_narrow_range_version_at_uses_projection_range_rule() -> None:
     assert narrow["snapshots"] == GOLDEN["cards"]["wide"]["snapshots"]
 
 
+def test_version_golden_cases() -> None:
+    work = _work()
+    for case in GOLDEN["version_cases"]:
+        assert version_at(work, GOLDEN["cards"][case["card"]], case["time"]) == case["expected"], case["name"]
+
+
+def test_orphan_time_point_is_retained_at_end() -> None:
+    work = {"timeNodes": [
+        {"id": "t0", "parentId": None, "position": 0, "kind": "point"},
+        {"id": "t-orphan", "parentId": "deleted-folder", "position": 0, "kind": "point"},
+        {"id": "t-child", "parentId": "t-orphan", "position": 0, "kind": "point"},
+    ]}
+    assert list(point_ranks(work)) == ["t0", "t-orphan", "t-child"]
+
+
 def test_project_never_returns_deleted_time_point_snapshot() -> None:
     work = _work()
     result = project(work, GOLDEN["cards"]["orphan"], "t5")
