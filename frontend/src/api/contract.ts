@@ -40,8 +40,16 @@ type Assert<T extends true> = T;
  * distribute the conditional away and answer `never` instead of `true`. */
 type Empty<T> = [T] extends [never] ? true : false;
 
-/** Mutual assignability, for shapes with no domain counterpart to lean on. */
+/** Mutual assignability. A one-way `extends` between key sets says only that
+ * nothing unknown appeared; it stays true when a key the client still needs
+ * silently disappears, which is exactly one of the drifts this file exists to
+ * catch. Every key-set check below is therefore mutual. */
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+
+/** The keys of `T` a caller cannot omit. */
+type RequiredKeys<T> = {
+  [K in keyof T]-?: Record<never, never> extends Pick<T, K> ? never : K;
+}[keyof T];
 
 /**
  * What design 3.5 asks for: the domain model must fit the shape the server
@@ -58,13 +66,53 @@ type _WorkFitsTheTransportShape = Assert<Work extends WorkDto ? true : false>;
  * check has to be pinned to something that did not move — the domain model —
  * or the acceptance criterion「后端改一个字段就当场红」is decoration.
  *
- * So: creates are pinned by whether the domain object can still *be* the body,
- * patches by whether every key they name is still a field the model has, and
- * the two order-shaped bodies — which have no domain counterpart — by their own
- * shape, exactly, so an added key is red too.
+ * Each body is pinned twice, because one pin alone leaves a hole:
+ *
+ *  - **The key set, spelled out and exact.** The literal list is the point: it
+ *    is the one thing that does not move when the schema does. A one-way
+ *    `keyof Body extends keyof Domain` would pass a *deleted* field — the set
+ *    only got smaller — and a field the client still has to send would go
+ *    missing with nothing to say so.
+ *  - **The values, against the domain model.** That is what notices a field
+ *    which kept its name and changed its type.
+ *
+ * Patch bodies get a third: **no key may be required.** `Patch<>` in
+ * `writes.ts` is homomorphic, so a field the server starts demanding arrives
+ * here required, and every partial update in the app would begin failing with
+ * a 422. The assertion turns that into a compile error instead.
+ *
+ * Adding a key is red too, and deliberately: a new writable field is a decision
+ * about whether this client should be writing it, not a detail to absorb.
  */
 
-// --- 创建：领域对象仍然能当这个端点的 body 用 -------------------------------
+// --- 创建 / 正文：键集合逐字写死，值靠领域对象钉住 ---------------------------
+
+type _ChapterTextBodyKeys = Assert<Same<keyof ChapterTextBody, "text">>;
+type _MaterialCreateBodyKeys = Assert<
+  Same<keyof MaterialCreateBody, "id" | "position" | "title" | "useWhen" | "body">
+>;
+type _BeatCreateBodyKeys = Assert<
+  Same<
+    keyof BeatCreateBody,
+    "id" | "position" | "title" | "range" | "color" | "tailFollowing"
+  >
+>;
+type _PlanNodeCreateBodyKeys = Assert<
+  Same<
+    keyof PlanNodeCreateBody,
+    "id" | "lineId" | "parentId" | "position" | "title" | "body" | "timePointId"
+  >
+>;
+type _TextRefCreateBodyKeys = Assert<
+  Same<keyof TextRefCreateBody, "id" | "position" | "from" | "to" | "timePointId">
+>;
+type _TimeNodeCreateBodyKeys = Assert<
+  Same<
+    keyof TimeNodeCreateBody,
+    "id" | "parentId" | "position" | "kind" | "title" | "description"
+  >
+>;
+
 
 type _MaterialFitsItsCreateBody = Assert<
   Material extends MaterialCreateBody ? true : false
@@ -91,6 +139,11 @@ type _PlanNodeFitsItsCreateBody = Assert<
  * And the far side must keep refusing the key. A server that started accepting
  * `textRefs` would answer 200 for refs it never stored — the silent failure the
  * contract calls out as costing more than a loud one.
+ *
+ * The exact key set above would already catch that. This one is kept because it
+ * fails under a different mutation: widening the expected list to make that
+ * assertion green again, which is the lazy way out and the one that loses the
+ * rule. Here the rule is named, with its reason attached.
  */
 type _PlanNodeCreateTakesNoNestedRefs = Assert<
   Empty<Extract<keyof PlanNodeCreateBody, "textRefs">>
@@ -101,23 +154,34 @@ type _ChapterTextIsJustTheText = Assert<
   Pick<Chapter, "text"> extends ChapterTextBody ? true : false
 >;
 
-// --- 补丁：每个键都还是领域模型真有的字段 -----------------------------------
+// --- 补丁：可写键集合精确到字，且一个都不许是必填 ---------------------------
 
-type _MaterialPatchNamesMaterialFields = Assert<
-  keyof MaterialPatch extends keyof Material ? true : false
+type _MaterialPatchKeys = Assert<
+  Same<keyof MaterialPatch, "title" | "useWhen" | "body">
 >;
-type _BeatPatchNamesBeatFields = Assert<
-  keyof BeatPatchBody extends keyof Beat ? true : false
+type _BeatPatchKeys = Assert<
+  Same<keyof BeatPatchBody, "title" | "range" | "color" | "tailFollowing">
 >;
-type _PlanNodePatchNamesPlanNodeFields = Assert<
-  keyof PlanNodePatchBody extends keyof PlanNode ? true : false
+type _PlanNodePatchKeys = Assert<
+  Same<keyof PlanNodePatchBody, "title" | "body" | "timePointId">
 >;
-type _TextRefPatchNamesTextRefFields = Assert<
-  keyof TextRefPatchBody extends keyof TextRef ? true : false
+type _TextRefPatchKeys = Assert<
+  Same<keyof TextRefPatchBody, "from" | "to" | "timePointId">
 >;
-type _TimeNodePatchNamesTimeNodeFields = Assert<
-  keyof TimeNodePatchBody extends keyof TimeNode ? true : false
+type _TimeNodePatchKeys = Assert<
+  Same<keyof TimeNodePatchBody, "title" | "description">
 >;
+
+/**
+ * 部分更新的定义就是每一项都可以不带（写入契约 · 通则）。一个变必填的字段会让
+ * 「只改 description」这类请求当场 422，而调用点可能要到几波之后才出现——那时
+ * 已经没人记得是这次漂移。
+ */
+type _MaterialPatchIsAllOptional = Assert<Empty<RequiredKeys<MaterialPatch>>>;
+type _BeatPatchIsAllOptional = Assert<Empty<RequiredKeys<BeatPatchBody>>>;
+type _PlanNodePatchIsAllOptional = Assert<Empty<RequiredKeys<PlanNodePatchBody>>>;
+type _TextRefPatchIsAllOptional = Assert<Empty<RequiredKeys<TextRefPatchBody>>>;
+type _TimeNodePatchIsAllOptional = Assert<Empty<RequiredKeys<TimeNodePatchBody>>>;
 
 /**
  * And the values each key still takes are the domain's own. `Patch<>` in
@@ -155,9 +219,10 @@ type _TimeNodePatchTakesTimeNodeValues = Assert<
  * The timeline's first hard rule (write contract, 时间轴): `PATCH` may not move
  * a node. Moving crosses parents, so it needs the target parent *and* that
  * parent's complete new order together — a patch that could set `parentId`
- * alone would land a reparent with no sibling order. `parentId` and `position`
- * are both real `TimeNode` fields, so the assertion above cannot catch this
- * one; it needs its own.
+ * alone would land a reparent with no sibling order.
+ *
+ * Kept alongside the exact key set for the same reason as the `textRefs` one:
+ * it survives someone widening the expected list, and it carries the reason.
  */
 type _TimeNodePatchCannotMoveANode = Assert<
   Empty<Extract<keyof TimeNodePatchBody, "parentId" | "position">>
