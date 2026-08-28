@@ -146,6 +146,8 @@ Codex 配额未恢复 ⇒ **Pi 不可用**。固定分工（前端实现 Claude 
 
 **二、`worker-start` 会自动注入一份 dispatch，它会被你后来单独下发的那份顶掉。**（**四个 worker 里撞了三个**，已升级为派工流程的一步：`terminal send` 送完前导，**紧接着再发一条**把正确的 `--task-id` / `--dispatch-id` 明写给它，不要等它撞了再补。被顶掉的那份 capability revoked，worker 拿它发心跳 / `worker_done` 会被拒，**而它自己不一定看得出来**——`ask` 用对了、`worker_done` 用错了的情况本轮出现过。） 被顶掉的那份 capability revoked，worker 拿它发心跳/`worker_done` 会被拒——**而它自己不一定看得出来**。派工后第一次收到它的消息时，核一眼 payload 里的 `dispatchId` 是不是你发的那个；不是就立刻把正确的一组发过去。
 
+**十、要读回执就读回执，不要用一次新的写入去试探。** `tap-fe-w4-history` 想确认自己的 `worker_done` 有没有被接住，用 `send` 发了一条 `probe` 去试——**等于又发了一条真的**，Run 里多了一条不该存在的记录，它随后自己发 `escalation` 更正。**「确认送达」和「再送一次」是两件事**：前者读 `check` 的返回，后者会改变状态。这和第九条同族——为了读一个值而付出改变状态的代价，是今天反复出现的形状。
+
 **九、交出树外的 hash / 路径，交之前自己验一次。**
 
 ```bash
