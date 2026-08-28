@@ -260,7 +260,13 @@ orca orchestration check --run <你的 Run> --wait \
 
 处理整批 → `--ack <deliveryId>` → 再 `--wait`。
 
-- **超时是检查点，不是出事。** 继续等
+- **超时是检查点，不是出事。** 但**超时之后先扫一遍分支再决定继续等还是去收**：
+
+  ```bash
+  git rev-list --count <你的特性分支>..<每条 worker 分支>
+  ```
+
+  **worker 报不出来时，沉默和「还在干活」长得一模一样**（`orchestration send` 会因为引号、命令名、参数写错而失败，而失败长得像没消息）。只阻塞在 `check --wait` 上的话，一条早就交付的线会一直挂着。这是不变量六在你这一层的做法
 - **worker 阻塞在 `ask` 上时是纯死时间**，它不会自己超时继续。你必须在场
 - 每收一批之后顺手 `run-current` 自检，确认你的 Run 绑定没被顶掉
 
@@ -452,6 +458,7 @@ orca orchestration send --type worker_done --subject "<短状态>" \
 | `worker-start` 报 `agent_prompt_stalled`，stage=`dispatch_input` | 与 agent 无关，Claude 和 Pi 都一样。Orca 对 TUI 接手的检测在这个环境下普遍失效 | **不是失败**，worktree 和终端已建好。复位 task → `--return-preamble` 取前导 → 自己 `terminal send` |
 | Coordinator 干完活报不出来，等待一直超时 | `worktree create --agent` 只起了 agent，**没建 task 与 dispatch** | 补一套：`task-create` → `dispatch --return-preamble` → `terminal send` |
 | 消息发出去了、`ok: true`，对方永远没反应 | `orchestration send` 只投收件箱，不唤醒终端 | 改用 `terminal send`。**尤其别和「等我答复前不要推进」叠加** |
+| `terminal send` 回了 `ok: true`，对方却一直是停的 | **漏了 `--enter`。** `ok: true` 只表示「字送进终端了」，不表示「提交了」——文本就停在输入行里，攒着，对方根本没看见。连发几条就攒几条 | `terminal send` **每次都带 `--enter`**。怀疑没送到就 `terminal read` 看输入行；已经攒住了就补一次 `terminal send --terminal <handle> --enter`（不带 `--text`），把攒下的一起提交 |
 | 发给 agent 的文本里有几句变成空白 | `--text "..."` 双引号内联时，反引号被 shell 当命令执行了 | 文本写进带引号的 heredoc 文件，再 `$(cat 文件)` |
 | 同一批消息反复出现 | 回复了但没 ack | `check --ack <deliveryId>`。**回复不算 ack** |
 | `check --wait` 报 `waiter_exists` | 有孤儿等待进程占着槽（多半是用 shell 的 `&` 起的） | 后台一律用 harness 的后台机制 |
