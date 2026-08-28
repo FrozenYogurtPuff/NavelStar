@@ -37,7 +37,7 @@ from .cards import (
     update_relation,
     write_card_text,
 )
-from .collab import InvalidCollaborationHistoryError, ThreadFocusConflictError
+from .collab import InvalidCollaborationHistoryError, ThreadFocusConflictError, load_thread
 from .history import (
     InvalidSnapshotError,
     create_version,
@@ -236,6 +236,27 @@ class HistoryRestoreResponse(ResponseModel):
     package_title: str
 
 
+class AgentToolCall(ResponseModel):
+    name: str
+    args: dict[str, Any]
+    result: Any
+
+
+class AgentRound(ResponseModel):
+    id: str
+    created_at: str
+    user_message: str
+    context_text: str
+    tool_calls: list[AgentToolCall]
+    assistant_text: str
+
+
+class AgentThread(ResponseModel):
+    thread_id: str
+    focus: dict[str, Any]
+    rounds: list[AgentRound]
+
+
 async def history_write_guard(request: Request) -> None:
     """Take the once-per-UTC-day session point before the first content write.
 
@@ -349,6 +370,19 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             raise HTTPException(status_code=409, detail="这条协作脉络已钉在另一个焦点上") from exc
         except InvalidCollaborationHistoryError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.get(
+        "/agent/threads/{thread_id}", response_model=None,
+        responses={200: {"model": AgentThread}},
+    )
+    def get_agent_thread(thread_id: str, package: str | None = None) -> dict[str, Any]:
+        try:
+            thread = load_thread(str(selected_package(package)), thread_id)
+        except InvalidCollaborationHistoryError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if thread is None:
+            raise HTTPException(status_code=404, detail="thread not found")
+        return thread
 
     @app.get("/history", response_model=list[HistoryVersion], responses={200: {"model": list[HistoryVersion]}})
     def get_history(

@@ -151,6 +151,31 @@ def test_corrupt_agent_history_has_safe_distinct_error(seeded: Path, monkeypatch
     assert "input_value" not in response.text
 
 
+def test_corrupt_agent_thread_read_has_safe_error(seeded: Path) -> None:
+    secret = "正文秘密-读取端点不应泄漏"
+    collab = sqlite3.connect(seeded / "collab.sqlite3")
+    collab.executescript(
+        """
+        CREATE TABLE thread(id TEXT PRIMARY KEY,focus_json TEXT,created_at TEXT,updated_at TEXT);
+        CREATE TABLE round(id TEXT PRIMARY KEY,thread_id TEXT,created_at TEXT,user_message TEXT,
+                           messages_json TEXT,focus_json TEXT);
+        """
+    )
+    collab.execute("INSERT INTO thread VALUES(?,?,?,?)", ("read-bad", "{}", "1", "1"))
+    collab.execute("INSERT INTO round VALUES(?,?,?,?,?,?)", (
+        "r", "read-bad", "1", "q", json.dumps([{"kind": "future-response", "secret": secret}]), "{}"
+    ))
+    collab.commit()
+    collab.close()
+    response = TestClient(create_app(seeded), raise_server_exceptions=False).get(
+        "/agent/threads/read-bad", params={"package": str(seeded)}
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"] == "协作历史无法读取；请保留作品包并联系支持人员"
+    assert secret not in response.text
+    assert "input_value" not in response.text
+
+
 def test_no_module_logs_a_body_and_no_remote_sink_exists() -> None:
     """The enforcement `logging-guidelines.md` claims, made executable."""
     sources = "\n".join(path.read_text(encoding="utf-8") for path in sorted(BACKEND.glob("*.py")))
