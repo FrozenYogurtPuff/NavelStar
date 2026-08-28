@@ -238,6 +238,21 @@ export function PlainTextManuscript({
   const panelRef = useRef<HTMLDivElement>(null);
   const previousChapterRef = useRef<string | null>(null);
   const lastEditorTextRef = useRef(text);
+  /**
+   * 输入法正在组合一个字的时候为 `true`（`compositionstart` 到 `compositionend`）。
+   *
+   * 拼音、注音、假名这些输入法在真正上屏之前，会把候选串一路写进 contentEditable
+   * 里，每敲一个字母都发一次 `input`。那串东西**不是作者写下的字**，是输入法的
+   * 工作台。把它当成正文会连出三件错事：
+   *
+   *  1. 节拍范围跟着它一路重算，标记在屏幕上跳；
+   *  2. 防抖只有 300 毫秒，组合中一停顿，`ni hv` 这样的半成品就落进包里了——
+   *     这一条不是观感问题，是**数据问题**；
+   *  3. 光标旁的标记跟着候选串跑。
+   *
+   * 所以组合期间这三件一件都不做，等 `compositionend` 一次性做完。
+   */
+  const composingRef = useRef(false);
   const previousResetTokenRef = useRef(resetSelectionToken);
   const onTextChangeRef = useRef(onTextChange);
   const onSelectionChangeRef = useRef(onSelectionChange);
@@ -402,6 +417,10 @@ export function PlainTextManuscript({
   }, [beatBands]);
 
   const syncSelection = useCallback(() => {
+    // 组合期间不动光标旁那些东西。守在这里而不是在每个调用点：`onInput`、
+    // `onKeyUp`（组合中每敲一个字母都发）、`onMouseUp`、`onScroll` 与
+    // `document` 上那个 `selectionchange` 监听都走这一条路，守一处就够。
+    if (composingRef.current) return;
     const editor = editorRef.current;
     const scroll = scrollRef.current;
     const nativeSelection = window.getSelection();
@@ -563,6 +582,22 @@ export function PlainTextManuscript({
       setPanelVisibility(hasTextRange);
     }
   }, [setPanelVisibility]);
+
+  /**
+   * 把编辑器里现在这份文本交出去，顺带把光标旁那些东西对齐一次。
+   *
+   * `onInput` 与 `onCompositionEnd` 走的是同一条路——上屏那一刻和普通敲一个字，
+   * 对这一层来说是同一件事：文本变成了这个样子。
+   */
+  const commitEditorText = useCallback(
+    (editor: HTMLElement) => {
+      const next = normalizeEditorText(editor);
+      lastEditorTextRef.current = next;
+      onTextChangeRef.current(next);
+      syncSelection();
+    },
+    [syncSelection],
+  );
 
   useLayoutEffect(() => {
     const editor = editorRef.current;
@@ -1250,11 +1285,19 @@ export function PlainTextManuscript({
             };
             beginInitialBeatSelection(event);
           }}
+          onCompositionStart={() => {
+            composingRef.current = true;
+          }}
+          onCompositionEnd={(event) => {
+            composingRef.current = false;
+            // 上屏的那一下由这里交出去，不等下一个 `input`：浏览器之间
+            // `compositionend` 与最后一个 `input` 谁先谁后并不一致，等它就有可能
+            // 等不到。两个都到了也无妨——文本一样，第二次是空操作。
+            commitEditorText(event.currentTarget);
+          }}
           onInput={(event) => {
-            const next = normalizeEditorText(event.currentTarget);
-            lastEditorTextRef.current = next;
-            onTextChangeRef.current(next);
-            syncSelection();
+            if (composingRef.current) return;
+            commitEditorText(event.currentTarget);
           }}
           onMouseUp={() => {
             syncSelection();

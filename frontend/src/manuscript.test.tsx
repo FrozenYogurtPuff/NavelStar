@@ -165,6 +165,53 @@ const urls = (calls: Call[]) => calls.map((call) => call.url);
 const of = (calls: Call[], suffix: string) =>
   calls.filter((call) => call.url.endsWith(suffix));
 
+/**
+ * 把最后一个节拍缩短，让它后面留一段没人认领的正文。
+ *
+ * 新建的节拍落在「上一个节拍的结尾」到「正文末尾」那一段上；上一个正跑到章末时
+ * 它一个字都分不到，`range` 是 `null`，也就接不了「跟着文末长」这一棒。要测交棒
+ * 就得先腾出这一段来。
+ */
+async function leaveRoomAfterTheLastBeat(
+  session: () => Session,
+  calls: Call[],
+) {
+  const last = chapter3.beats.at(-1)!;
+  act(() =>
+    session().setBeatRanges([
+      { beatId: last.id, range: { start: last.range!.start, end: last.range!.start + 40 } },
+    ]),
+  );
+  await waitFor(() => expect(of(calls, "/beat-ranges")).toHaveLength(1));
+  await waitFor(() => expect(session().saveStatus).toBe("saved"));
+}
+
+/** 创作页，光标停在第三章，外加一个能读到 `Session` 的探针。 */
+function openWriteSurface(): () => Session {
+  let captured: Session | null = null;
+  function Probe() {
+    captured = useSession();
+    return null;
+  }
+  render(
+    <SessionProvider work={work} initialSurface="write">
+      <VariantA />
+      <Probe />
+    </SessionProvider>,
+  );
+  fireEvent.click(
+    within(screen.getAllByRole("complementary")[0]).getByRole("button", {
+      name: /青绫纸/,
+    }),
+  );
+  return () => {
+    if (captured === null) throw new Error("session missing");
+    return captured;
+  };
+}
+
+const editorBox = () => screen.getByRole("textbox", { name: "章节正文" });
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
@@ -244,6 +291,64 @@ describe("正文 · 从真正的编辑器打进去", () => {
         "/api/chapters/c3/beat-ranges",
       ]);
       expect(calls[0].body).toEqual({ text: typed });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  /**
+   * **输入法还在组合的时候，什么都不该发生。**
+   *
+   * 拼音、注音、假名这些输入法在上屏之前，会把候选串一路写进 contentEditable，
+   * 每敲一个字母发一次 `input`。那串东西不是作者写下的字。把它当成正文，两件
+   * 事会当场出错：节拍范围跟着它一路重算（标记在屏幕上跳），以及——更要紧的
+   * ——防抖只有 300 毫秒，组合中一停顿，`ni hv` 这样的半成品就**落进包里**了。
+   *
+   * 所以这一条把计时器推过整个防抖窗口再断言：不是「还没来得及发」，是**过了
+   * 该发的时候也没发**。
+   *
+   * 标记那一项：屏幕上的节拍标记是从范围算出来的，范围在下面断言了；光标旁那
+   * 个标记走的是 `syncSelection`，与这两件事守在同一处，而 jsdom 造不出真的
+   * 光标几何（`getClientRects` 全是零），所以这里**不写**一条它永远不会红的
+   * 断言去装作测过了。
+   */
+  it("输入法组合期间不重算、不写盘", async () => {
+    vi.useFakeTimers();
+    try {
+      const calls = stubPackage();
+      const session = openWriteSurface();
+      const editor = editorBox();
+      const before = JSON.stringify(session().beatsByChapter["c3"]);
+
+      fireEvent.compositionStart(editor);
+      editor.textContent = `${chapter3.text}ni hv`;
+      fireEvent.input(editor);
+      // 推过整个防抖窗口——该发的时候到了。
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(400);
+      });
+
+      // ① 范围没被那串候选字重算。
+      expect(JSON.stringify(session().beatsByChapter["c3"])).toBe(before);
+      // ② 一个写请求都没有：半成品没有落进包里。
+      expect(calls).toEqual([]);
+      // 草稿本身也没被污染——顶栏据此判断「有没有没存的东西」。
+      expect(session().drafts["c3"]).toBeUndefined();
+
+      // 上屏之后照常进行。
+      const committed = `${chapter3.text}你好`;
+      editor.textContent = committed;
+      fireEvent.compositionEnd(editor);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(400);
+      });
+
+      expect(urls(calls)).toEqual([
+        "/api/chapters/c3/text",
+        "/api/chapters/c3/beat-ranges",
+      ]);
+      expect(calls[0].body).toEqual({ text: committed });
+      expect(session().drafts["c3"]).toBe(committed);
     } finally {
       vi.useRealTimers();
     }
@@ -424,19 +529,42 @@ describe("节拍 · 结构性变更", () => {
     const calls = stubPackage();
     const session = open();
     const previous = chapter3.beats.at(-1)!;
-    // 先把正文写长一点，新节拍才拿得到一段自己的范围。
-    act(() => session().setDraftText("c3", `${chapter3.text}\n\n新的一段。`));
+    await leaveRoomAfterTheLastBeat(session, calls);
     act(() => {
       session().addBeat("c3", "南市之后");
     });
 
     await waitFor(() => expect(of(calls, `/beats/${previous.id}`).length).toBe(1));
-    const posted = of(calls, "/beats")[0];
+    const posted = of(calls, "/c3/beats")[0];
+    // 分到了一段正文，所以它接得住这一棒。
+    expect(posted.body?.range).not.toBeNull();
     expect(posted.body?.tailFollowing).toBe(true);
     const handover = of(calls, `/beats/${previous.id}`)[0];
     expect(handover.method).toBe("PATCH");
     // 只带自己那一个字段：写入模型是 extra="forbid"。
     expect(handover.body).toEqual({ tailFollowing: false });
+  });
+
+  /**
+   * 反过来的那一半：上一个节拍正跑到章末，新建的那个一个字都分不到。它接不了
+   * 「跟着文末长」这一棒——**所以这一棒不交**，一个 PATCH 都不该发出去。
+   */
+  it("新节拍分不到正文时，这一棒不交，也不发交棒请求", async () => {
+    const calls = stubPackage();
+    const session = open();
+    const previous = chapter3.beats.at(-1)!;
+    act(() => {
+      session().addBeat("c3", "还没写的一节");
+    });
+
+    await waitFor(() => expect(of(calls, "/c3/beats")).toHaveLength(1));
+    expect(of(calls, "/c3/beats")[0].body?.range).toBeNull();
+    expect(of(calls, "/c3/beats")[0].body?.tailFollowing).toBe(false);
+    expect(of(calls, `/beats/${previous.id}`)).toHaveLength(0);
+    // 旗子留在原处，作者接着写的字才有人认领。
+    expect(
+      beatsOf(session).find((beat) => beat.id === previous.id)?.tailFollowing,
+    ).toBe(true);
   });
 
   /**
@@ -479,6 +607,7 @@ describe("节拍 · 结构性变更", () => {
         : null,
     );
     const session = open();
+    await leaveRoomAfterTheLastBeat(session, calls);
     let id: string | null = null;
     act(() => {
       id = session().addBeat("c3", "南市之后");
@@ -495,8 +624,8 @@ describe("节拍 · 结构性变更", () => {
     expect(calls.filter((call) => call.method === "DELETE")).toHaveLength(0);
     // 新节拍已经在包里，而正文那一槽记的整组范围还是三个——回滚后的对账会把整组
     // 重发一次，把它补齐。
-    await waitFor(() => expect(of(calls, "/beat-ranges")).toHaveLength(1));
-    const group = of(calls, "/beat-ranges")[0].body?.ranges as RangeUpdate[];
+    await waitFor(() => expect(of(calls, "/beat-ranges")).toHaveLength(2));
+    const group = of(calls, "/beat-ranges")[1].body?.ranges as RangeUpdate[];
     expect(group.map((item) => item.beatId)).toContain(id);
   });
 
