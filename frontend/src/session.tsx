@@ -15,12 +15,15 @@ import {
   createPlanNode,
   createRelation,
   createTextRef,
+  createTimeNode,
   deleteCardSnapshot,
   deleteConcept as deleteConceptWrite,
   deleteMaterial as deleteMaterialWrite,
   deletePlanNode as deletePlanNodeWrite,
   deleteRelation as deleteRelationWrite,
   deleteTextRef as deleteTextRefWrite,
+  deleteTimeNode as deleteTimeNodeWrite,
+  dissolveTimeNode,
   patchBeat as patchBeatWrite,
   patchCardExistence,
   patchConcept,
@@ -28,17 +31,19 @@ import {
   patchPlanNode,
   patchRelation,
   patchTextRef,
+  patchTimeNode,
   putBeatRanges,
   putCardText,
+  relocateTimeNode as relocateTimeNodeWrite,
   reorderPlanNodes,
   saveChapterText,
   type BeatPatchBody,
+  type ClearedRefs,
   type BeatRangesBody,
   type MaterialPatch,
 } from "./api/writes";
 import {
   useWriteQueue,
-  type ReservedSlot,
   type Slot,
   type WriteStatus,
 } from "./api/writeQueue";
@@ -208,6 +213,14 @@ export type Session = {
   renameBeat: (chapterId: string, beatId: string, title: string) => void;
   setBeatColor: (beatId: string, color: string) => void;
   setBeatTailFollowing: (beatId: string, following: boolean) => void;
+  /**
+   * 包被整个换掉之后（全局历史版本的「还原」），把新包读回来接上。
+   *
+   * `true` 表示新包已经在屏幕上、写入链手里的已确认状态也已经换成它的了；`false`
+   * 表示没读回来，**这个会话一个字都没动**。措辞由调用方给：链上那句失败横条讲的
+   * 是写入，这一次失败的是读。
+   */
+  reloadWork: () => Promise<boolean>;
   insertTimeNode: (kind: TimeNode["kind"], parentId: string | null, position: number) => string;
   updateTimeNode: (id: string, patch: Partial<Pick<TimeNode, "title" | "description">>) => void;
   relocateTimeNode: (id: string, targetParentId: string | null, targetPosition: number) => void;
@@ -332,6 +345,72 @@ const siblingOrder = (
     .filter((node) => node.lineId === lineId && node.parentId === parentId)
     .sort((a, b) => a.position - b.position)
     .map((node) => node.id);
+
+/**
+ * 同一父级下的全部时刻，按 `position` 排好。移动请求收的就是这一份——**整组，
+ * 完整，一个不少**（`backend/timeline.py` 的 `relocate_time_node`）。
+ *
+ * 和 `siblingOrder` 分成两个而不是一个泛型：计划节点的兄弟组由「故事线 + 父级」
+ * 两个键定，时间节点只由父级定。合成一个就要给时间轴造一个它没有的 `lineId`。
+ */
+const timeSiblingOrder = (
+  nodes: readonly TimeNode[],
+  parentId: string | null,
+): string[] =>
+  nodes
+    .filter((node) => node.parentId === parentId)
+    .sort((a, b) => a.position - b.position)
+    .map((node) => node.id);
+
+/**
+ * 级联清空的那张账上每一组在作者嘴里叫什么。
+ *
+ * `satisfies Record<keyof ClearedRefs, string>` 是这份表的用处所在：后端给
+ * `Cleared` 加一组、改个名或去掉一组，这里当场编译红，而不是让那一组悄悄退出对账
+ * ——一份少数了一组的账，和没有账是一回事。
+ */
+const CLEARED_LABELS = {
+  planNodes: "计划节点的对应时间",
+  textRefs: "对应正文的对应时间",
+  chapters: "章的钉住",
+  cards: "卡片的快照与存在区间",
+} as const satisfies Record<keyof ClearedRefs, string>;
+
+const idList = (ids: readonly string[]): string =>
+  ids.length === 0 ? "（无）" : [...ids].sort().join("、");
+
+const sameIds = (a: readonly string[], b: readonly string[]): boolean => {
+  const left = [...a].sort();
+  const right = [...b].sort();
+  return left.length === right.length && left.every((id, at) => id === right[at]);
+};
+
+/**
+ * 删一个时刻之后，前端算的影响面与服务端级联清掉的那一份对不对得上。
+ *
+ * 对得上回 `null`；对不上回一句说清**哪一组、两边各是什么**的话——那是「前端算错
+ * 了」和「服务端级联漏了」的分界，只说「对不上」的横条分不出这两件事。
+ */
+function cascadeMismatch(
+  expectedDeleted: readonly string[],
+  expectedCleared: ClearedRefs,
+  gotDeleted: readonly string[],
+  gotCleared: ClearedRefs,
+): string | null {
+  const differ: string[] = [];
+  if (!sameIds(expectedDeleted, gotDeleted)) {
+    differ.push(
+      `删掉的时刻：服务端是 ${idList(gotDeleted)}，这边清掉的是 ${idList(expectedDeleted)}`,
+    );
+  }
+  for (const group of Object.keys(CLEARED_LABELS) as (keyof ClearedRefs)[]) {
+    if (sameIds(expectedCleared[group], gotCleared[group])) continue;
+    differ.push(
+      `${CLEARED_LABELS[group]}：服务端清空的是 ${idList(gotCleared[group])}，这边清空的是 ${idList(expectedCleared[group])}`,
+    );
+  }
+  return differ.length === 0 ? null : differ.join("；");
+}
 
 /** 作者眼里这是哪一片——失败横条的第一个词。 */
 const cardScope = (kind: CardKind) =>
@@ -561,8 +640,26 @@ function SessionState({
   children,
   initialSurface = "write",
   initialNodes,
-  work,
+  work: loadedWork,
 }: Omit<SessionProviderProps, "work"> & { work: Work }) {
+  /**
+   * 载入的那个包，**存在 state 里而不是直接用 prop**。
+   *
+   * 因为它会被整个换掉：全局历史版本的「还原」（`the-agent-proposes`）替换的是
+   * `work.sqlite3` 本身，之后 `reloadWork()` 把新包读回来接在这里。prop 只是它
+   * 的第一版。
+   */
+  const [work, setWorkState] = useState(loadedWork);
+  /**
+   * 当下这个包，给**登记时那一次就定死了的闭包**读。
+   *
+   * 槽的 `read` / `restore` 只在第一次渲染时建一次（`reservedSlotsRef`），所以它们
+   * 捕获的是**那一刻**的 `work`。平时无所谓——包不会变。`reloadWork()` 让它会变：
+   * 还原之后那些闭包会继续拿还原前的章去比对，而「哪几章对不上」正是它们要算的
+   * 东西。渲染体里的函数不受这一条影响（每次渲染重建），只有登记时那几个要走 ref。
+   */
+  const workRef = useRef(work);
+  workRef.current = work;
   const [surface, setSurface] = useState<Surface>(initialSurface);
   const [initial] = useState(() => initialSelection(work));
   const [chapterId, setChapterId] = useState<string | null>(initial.chapterId);
@@ -772,26 +869,49 @@ function SessionState({
     setTimeNodesState(next);
   };
 
+  /** 失败横条里这个时刻叫什么。 */
+  const timeNodeLabel = (id: string): string =>
+    timeNodesRef.current.find((node) => node.id === id)?.title ?? "";
+
   const insertTimeNode = (
     kind: TimeNode["kind"],
     parentId: string | null,
     position: number,
   ) => {
     const id = ulid();
-    setTimeNodes(
-      insertTimeNodeAt(
-        timeNodesRef.current,
-        {
-          id,
-          parentId,
-          position,
-          kind,
-          title: kind === "folder" ? "新文件夹" : "新时间点",
-          description: "",
-        },
-        position,
-      ),
-    );
+    const nextNode: TimeNode = {
+      id,
+      parentId,
+      position,
+      kind,
+      title: kind === "folder" ? "新文件夹" : "新时间点",
+      description: "",
+    };
+    const placed = insertTimeNodeAt(timeNodesRef.current, nextNode, position);
+    setTimeNodes(placed);
+    /**
+     * 发出去的是**落定之后**的 position，同 `insertPlanNode`：`insertTimeNodeAt`
+     * 把越界的插入点夹到兄弟组两端，服务端 `create_time_node`
+     * （`backend/timeline.py:142`）对上界也是夹、对负数却是拒。原样转发，一次界外
+     * 插入就会在屏幕上成功、在包里 422。读回来而不是再夹一次：夹的规则只该有一份。
+     */
+    const stored = placed.find((node) => node.id === id) ?? nextNode;
+    timeSlot.write({
+      // 逐个字段点名，不摊开手上那个 `TimeNode`：写入模型是 `extra="forbid"`，
+      // 日后给领域对象加一个字段不会顺手把它捎进请求里。
+      send: () =>
+        createTimeNode({
+          id: stored.id,
+          parentId: stored.parentId,
+          position: stored.position,
+          kind: stored.kind,
+          title: stored.title,
+          description: stored.description,
+        }),
+      confirm: (held) => insertTimeNodeAt(held, { ...stored }, stored.position),
+      describe: { scope: "时间轴", subject: stored.title, action: "create" },
+    });
+    // **同步返回 id**，同 `insertPlanNode`：新建一个时刻当场就要能选中、改名。
     return id;
   };
 
@@ -799,11 +919,28 @@ function SessionState({
     id: string,
     patch: Partial<Pick<TimeNode, "title" | "description">>,
   ) => {
+    // 横条上要说的是作者认得的那个名字，所以在改名落到本地状态**之前**取。
+    const name = timeNodeLabel(id);
     setTimeNodes(
       timeNodesRef.current.map((node) =>
         node.id === id ? { ...node, ...patch } : node,
       ),
     );
+    timeSlot.patch<Partial<Pick<TimeNode, "title" | "description">>>({
+      // 标题短、描述是长文本，两者都是打字，所以走合并器：同一个时刻上的连续
+      // 编辑合成一次 PATCH，静止 300ms 或失焦时发出去。
+      key: id,
+      merge: (previous) => ({ ...previous, ...patch }),
+      /**
+       * **body 里只有 title 与 description。** 移动只走 `location`
+       * （`relocateTimeNode`）——一个还能改 `parentId` 的 PATCH 会让「移动」以
+       * 「换了爹但没给兄弟顺序」的样子落库，那正是整组端点存在的理由。
+       */
+      send: (merged) => patchTimeNode(id, merged),
+      confirm: (held, merged) =>
+        held.map((node) => (node.id === id ? { ...node, ...merged } : node)),
+      describe: { scope: "时间轴", subject: name, action: "update" },
+    });
   };
 
   const relocateTimeNode = (
@@ -811,13 +948,82 @@ function SessionState({
     targetParentId: string | null,
     targetPosition: number,
   ) => {
-    setTimeNodes(
-      moveTimeNode(timeNodesRef.current, id, targetParentId, targetPosition),
-    );
+    const held = timeNodesRef.current;
+    const node = held.find((item) => item.id === id);
+    if (node === undefined) return;
+    const moved = moveTimeNode(held, id, targetParentId, targetPosition);
+    /**
+     * `moveTimeNode` 对「父级不是文件夹」「挪进自己的子树」是**原样返回**，服务端
+     * `relocate_time_node` 对同样两件事是 422。拿结果判而不是把那两条规则再写一
+     * 遍：规则只该有一份，而这里问的是「它到底挪过去了没有」。
+     *
+     * 同父级内的纯重排永远挪得动（父级已经是合法父级，也不可能是自己的子树），
+     * 所以这一判不会把一次正当的重排当成被拒。
+     */
+    const placed = moved.find((item) => item.id === id);
+    if (placed === undefined || placed.parentId !== targetParentId) return;
+    setTimeNodes(moved);
+    /**
+     * **目标父级 + 该父级下的完整新顺序**一起给。移动跨 parent，所以它不是纯重排：
+     * 服务端 `relocate_time_node`（`backend/timeline.py:198`）要求这一组恰好是目标
+     * 父级下的每个兄弟各出现一次，然后整组重排——只发「挪到第 N 位」既过不了那道
+     * 校验，也把中间状态放进了接口。
+     */
+    const orderedSiblingIds = timeSiblingOrder(moved, targetParentId);
+    // 服务端换了 parent 时也会把**原来那一组**顺次补齐（`_write_order(old_parent,
+    // old_order)`），已确认值照着补一遍，否则原地那一组的 position 会和包里分家。
+    const oldParentId = node.parentId;
+    const vacatedIds =
+      oldParentId === targetParentId ? [] : timeSiblingOrder(moved, oldParentId);
+    timeSlot.write({
+      send: () =>
+        relocateTimeNodeWrite(id, {
+          parentId: targetParentId,
+          orderedSiblingIds,
+        }),
+      // 已确认值照着**发出去的那一份**重编号，不再自己算一次「挪到哪」——两份算法
+      // 迟早会分叉，而分叉是看不见的（同 `reorderPlanNode`）。
+      confirm: (confirmed) => {
+        const at = new Map<string, { parentId: string | null; position: number }>();
+        orderedSiblingIds.forEach((nodeId, position) =>
+          at.set(nodeId, { parentId: targetParentId, position }),
+        );
+        vacatedIds.forEach((nodeId, position) =>
+          at.set(nodeId, { parentId: oldParentId, position }),
+        );
+        return confirmed.map((item) => {
+          const place = at.get(item.id);
+          return place === undefined ? item : { ...item, ...place };
+        });
+      },
+      describe: { scope: "时间轴", subject: node.title, action: "move" },
+    });
   };
 
   const dissolveFolder = (id: string) => {
-    setTimeNodes(dissolveTimeFolder(timeNodesRef.current, id));
+    const held = timeNodesRef.current;
+    const folder = held.find((item) => item.id === id);
+    if (folder === undefined) return;
+    const dissolved = dissolveTimeFolder(held, id);
+    // 同 `relocateTimeNode`：`dissolveTimeFolder` 对「不是文件夹」原样返回，服务端
+    // 对同一件事是 422。文件夹还在结果里就是没散开，那就什么都别发。
+    if (dissolved.some((item) => item.id === id)) return;
+    setTimeNodes(dissolved);
+    timeSlot.write({
+      /**
+       * **解散与删除是两个路由，不是带 flag 的一个**（`08-14` PRD:154）。解散只
+       * 去掉这一层分组、把里面的时刻原位提上来，**快照与引用一律不碰**——所以它
+       * 回的只有 revision，没有 `deleted`、没有 `cleared`，也没有什么要对账的。
+       */
+      send: () => dissolveTimeNode(id),
+      confirm: (confirmed) => dissolveTimeFolder(confirmed, id),
+      /**
+       * `action` 是 `update` 而不是 `delete`：横条那句话说给作者听，而作者按的
+       * 那一下叫「解散」。说成「没能从包里删掉」会让人以为里面那几个时刻本来
+       * 要一起没——恰恰是这条路由与 `DELETE` 的分别所在。
+       */
+      describe: { scope: "时间轴", subject: folder.title, action: "update" },
+    });
   };
 
   const setConcepts = (next: Concept[]) => {
@@ -1156,20 +1362,20 @@ function SessionState({
   const materialSlot = materialSlotRef.current;
 
   /**
-   * 正文与节拍两片的槽（波 2 接上了）；计划树与时间轴还只是登记。
+   * 四片的槽。**到这里全部接上了链**：正文与节拍（波 2）、计划树（波 3）、时间轴
+   * 与章的钉住（波 4），加上上面卡片与资料各自那一个。
    *
-   * 登记的是这一片的形状：它长什么样、怎么把它放回去、载入时是什么。接变更函数
-   * 的那一波要动的就只有 `live` 那一个字。
+   * 登记的是这一片的形状：它长什么样、怎么把它放回去、载入时是什么。
    *
-   * **还没接的一律 `live: false`，这一条不是保守，是必需的。** 一个槽的已确认值
-   * 靠它自己的写入推进；没接上链的片，已确认值会一直停在载入那一刻。让它们参与
-   * 回滚的话，一次毫不相干的写入失败（资料没存住就够了）会把作者在计划树或时间
-   * 轴上的改动整片打回载入时的样子——**637 条测试没有一条抓得到这件事**，是拿
-   * 探针试出来的。理由的全文在 `writeQueue.ts` 的 `SlotSpec.live`。
+   * **一个槽在它自己的变更函数接上之前必须 `live: false`，这一条不是保守，是必需
+   * 的。** 一个槽的已确认值靠它自己的写入推进；没接上链的片，已确认值会一直停在
+   * 载入那一刻。让它们参与回滚的话，一次毫不相干的写入失败（资料没存住就够了）会
+   * 把作者在那一片上的改动整片打回载入时的样子——**637 条测试没有一条抓得到这件
+   * 事**，是拿探针试出来的。理由的全文在 `writeQueue.ts` 的 `SlotSpec.live`。
    *
-   * 没接的那几片拿到的是 `ReservedSlot`：**没有 `write`、没有 `patch`、没有
-   * `commit`**。波 3（计划树）、波 4（时间轴）各自接上第一个变更函数时把 `live`
-   * 改成 `true`，不改就编译不过。
+   * 那个防线留着：没接的片拿到的是 `ReservedSlot`——**没有 `write`、没有 `patch`、
+   * 没有 `commit`**，接上第一个变更函数的那一波不把 `live` 改掉就编译不过。**下一
+   * 个往这里加片的人照办**，别因为「现在全是活的」就以为这条已经过去了。
    *
    * 收在 ref 里和 `cardSlotRef` 是同一个理由：登记只能发生一次，而这个组件每次
    * 渲染都会重跑。
@@ -1202,8 +1408,8 @@ function SessionState({
     chapterTexts: Slot<Record<string, ConfirmedManuscript>>;
     beats: Slot<Record<string, Beat[]>>;
     planNodes: Slot<PlanNode[]>;
-    timeNodes: ReservedSlot;
-    chapterTimePoints: ReservedSlot;
+    timeNodes: Slot<TimeNode[]>;
+    chapterTimePoints: Slot<Record<string, string | null>>;
   } | null>(null);
   if (reservedSlotsRef.current === null) {
     reservedSlotsRef.current = {
@@ -1228,7 +1434,7 @@ function SessionState({
       chapterTexts: queue.register<Record<string, ConfirmedManuscript>>({
         read: () =>
           Object.fromEntries(
-            work.chapters.map((chapter) => [
+            workRef.current.chapters.map((chapter) => [
               chapter.id,
               manuscriptOnScreen(chapter),
             ]),
@@ -1290,7 +1496,7 @@ function SessionState({
           const held = rolledBackManuscriptRef.current;
           rolledBackManuscriptRef.current = null;
           if (held === null) return;
-          work.chapters.forEach((chapter) => {
+          workRef.current.chapters.forEach((chapter) => {
             const onScreen = manuscriptOnScreen(chapter);
             const heldChapter = held[chapter.id];
             if (sameManuscript(onScreen, heldChapter)) return;
@@ -1310,12 +1516,9 @@ function SessionState({
        * 波 3 把这一槽从 `ReservedSlot` 翻成了活的：八个变更函数都接上了写入，
        * 已确认值靠它们自己推进。
        *
-       * **还有一处没接上，留给波 4：`deleteTimeNode` 会顺手清掉计划节点与对应
-       * 正文身上指向被删时刻的 `timePointId`，那一遍目前没有任何写入跟着。** 在
-       * 波 4 把时间轴接上之前，删完时间点又撞上一次别的写入失败，这一遍清空会被
-       * 回滚放回去——屏幕上那几个 `timePointId` 会活回来，而包里它们已经没了。
-       * 记在这里而不是等谁想起来：这正是「登记了但没接线」那类看不见的洞
-       * （`.trellis/spec/guides/can-this-check-fail.md` 第 4 例）。
+       * 波 3 记下的那处缺口——`deleteTimeNode` 会顺手清掉计划节点与对应正文身上
+       * 指向被删时刻的 `timePointId`，而那一遍没有写入跟着——**波 4 补上了**：删
+       * 时刻那一次是 `queue.write` 的多槽形式，成功后连这一槽一起 `commit`。
        */
       planNodes: queue.register<PlanNode[]>({
         read: () => nodesRef.current,
@@ -1324,11 +1527,13 @@ function SessionState({
         restore: (confirmed) => setPlanNodes(confirmed.map(copyPlanNode)),
         initial: (initialNodes ?? work.nodes).map(copyPlanNode),
       }),
+      /**
+       * 波 4 把这一槽与下面 `chapterTimePoints` 一起翻成了活的，四片到此全部接线。
+       */
       timeNodes: queue.register<TimeNode[]>({
         read: () => timeNodesRef.current,
         restore: (confirmed) => setTimeNodes(confirmed.map((node) => ({ ...node }))),
         initial: work.timeNodes.map((node) => ({ ...node })),
-        live: false,
       }),
       /**
        * 「这一章此刻是什么时候」。本地只存作者重新钉过的那些章（见
@@ -1337,7 +1542,7 @@ function SessionState({
       chapterTimePoints: queue.register<Record<string, string | null>>({
         read: () =>
           Object.fromEntries(
-            work.chapters.map((chapter) => [
+            workRef.current.chapters.map((chapter) => [
               chapter.id,
               chapter.id in chapterTimePointsRef.current
                 ? chapterTimePointsRef.current[chapter.id]
@@ -1351,7 +1556,6 @@ function SessionState({
         initial: Object.fromEntries(
           work.chapters.map((chapter) => [chapter.id, chapter.timePointId]),
         ),
-        live: false,
       }),
     };
   }
@@ -1359,6 +1563,8 @@ function SessionState({
   const beatSlot = reservedSlotsRef.current.beats;
 
   const planSlot = reservedSlotsRef.current.planNodes;
+  const timeSlot = reservedSlotsRef.current.timeNodes;
+  const chapterTimePointSlot = reservedSlotsRef.current.chapterTimePoints;
 
   /** 失败横条里这个节点叫什么。 */
   const nodeLabel = (id: string): string =>
@@ -1756,7 +1962,11 @@ function SessionState({
   });
 
   const writeManuscript = (targetChapterId: string, textChanged: boolean) => {
-    const chapter = work.chapters.find((item) => item.id === targetChapterId);
+    // 走 ref：这个函数会被节拍那一槽的 `restore` 调到，而那是个登记时就定死的
+    // 闭包，它手上的 `writeManuscript` 永远是第一次渲染的那一个。
+    const chapter = workRef.current.chapters.find(
+      (item) => item.id === targetChapterId,
+    );
     if (chapter === undefined) return;
     chapterTextSlot.patch<ManuscriptChange>({
       key: targetChapterId,
@@ -2049,6 +2259,48 @@ function SessionState({
   };
 
   /**
+   * 前端这一边数出来的「被清空了引用的那些行」，形状与服务端 `delete_time_node`
+   * 回的 `cleared` 一模一样，好让两份账能直接比。
+   *
+   * **从删除之前的状态数**——调用点负责这一点，见 `deleteTimeNode`。
+   */
+  const clearedAccount = (doomed: ReadonlySet<string>): ClearedRefs => {
+    const hit = (at: string | null): boolean => at !== null && doomed.has(at);
+    // 快照的键、登场时间、退场时间——三者任意一样指向被删的时刻，这张卡就在账上。
+    const touched = (card: Tensed): boolean =>
+      Object.keys(card.snapshots).some((at) => doomed.has(at)) ||
+      hit(card.existsFrom) ||
+      hit(card.existsUntil);
+    return {
+      planNodes: nodesRef.current
+        .filter((node) => hit(node.timePointId))
+        .map((node) => node.id),
+      textRefs: nodesRef.current.flatMap((node) =>
+        node.textRefs.filter((ref) => hit(ref.timePointId)).map((ref) => ref.id),
+      ),
+      chapters: work.chapters
+        .filter((chapter) =>
+          hit(
+            chapter.id in chapterTimePointsRef.current
+              ? chapterTimePointsRef.current[chapter.id]
+              : chapter.timePointId,
+          ),
+        )
+        .map((chapter) => chapter.id),
+      // 服务端把两张卡表并成一列，键是 `kind:id`（`backend/cards.py:364`）——照它
+      // 的形状数，否则两份账连比都比不了。
+      cards: [
+        ...conceptsRef.current
+          .filter(touched)
+          .map((card) => `concept:${card.id}`),
+        ...relationsRef.current
+          .filter(touched)
+          .map((card) => `relation:${card.id}`),
+      ],
+    };
+  };
+
+  /**
    * Deleting a moment takes the whole subtree under it, and clears every
    * reference that named one of the moments in it: the snapshots cards keyed
    * on them, the 登场时间 / 退场时间 ends that pointed at them, and the
@@ -2063,33 +2315,59 @@ function SessionState({
    * were ever handed out again.
    */
   const deleteTimeNode = (id: string) => {
-    const doomed = timeSubtreeIds(timeNodesRef.current, id);
-    setTimeNodes(removeTimeSubtree(timeNodesRef.current, id));
-    setPlanNodes(
-      nodesRef.current.map((node) => ({
-        ...node,
+    const held = timeNodesRef.current;
+    if (!held.some((node) => node.id === id)) return;
+    /**
+     * 这棵子树上可能还压着没发出去的标题 / 描述编辑。不先发就成了「先删后写」，
+     * 那一笔回来是 404——顺序不对，不是内容不对（规格 2.4，同 `deletePlanNode`）。
+     */
+    queue.flush();
+    const name = timeNodeLabel(id);
+    const doomed = timeSubtreeIds(held, id);
+
+    /**
+     * 对账用的两份账**都在清空之前算**，而且都从清空前的状态算：清完再数，数出来
+     * 的永远是空的，那种对账不可能变红
+     * （`.trellis/spec/guides/can-this-check-fail.md`）。
+     */
+    const expectedDeleted = [...doomed];
+    const expectedCleared = clearedAccount(doomed);
+
+    const nextTimeNodes = removeTimeSubtree(held, id);
+    setTimeNodes(nextTimeNodes);
+    const nextNodes = nodesRef.current.map((node) => ({
+      ...node,
+      timePointId:
+        node.timePointId && doomed.has(node.timePointId)
+          ? null
+          : node.timePointId,
+      textRefs: node.textRefs.map((ref) => ({
+        ...ref,
         timePointId:
-          node.timePointId && doomed.has(node.timePointId)
+          ref.timePointId && doomed.has(ref.timePointId)
             ? null
-            : node.timePointId,
-        textRefs: node.textRefs.map((ref) => ({
-          ...ref,
-          timePointId:
-            ref.timePointId && doomed.has(ref.timePointId)
-              ? null
-              : ref.timePointId,
-        })),
+            : ref.timePointId,
       })),
-    );
-    setChapterTimePoints((current) => {
-      const next = { ...current };
-      work.chapters.forEach((chapter) => {
-        const pinned =
-          chapter.id in current ? current[chapter.id] : chapter.timePointId;
-        if (pinned && doomed.has(pinned)) next[chapter.id] = null;
-      });
-      return next;
+    }));
+    setPlanNodes(nextNodes);
+    /**
+     * 本地只存作者重新钉过的那些章，槽里存的是**合并之后**的整张表（见槽的
+     * `read`）。所以这里两份都要算：一份放回本地那个覆盖表，一份给槽做已确认值。
+     */
+    const nextPins = { ...chapterTimePointsRef.current };
+    work.chapters.forEach((chapter) => {
+      const pinned =
+        chapter.id in nextPins ? nextPins[chapter.id] : chapter.timePointId;
+      if (pinned !== null && doomed.has(pinned)) nextPins[chapter.id] = null;
     });
+    chapterTimePointsRef.current = nextPins;
+    setChapterTimePoints(nextPins);
+    const nextConfirmedPins = Object.fromEntries(
+      work.chapters.map((chapter) => [
+        chapter.id,
+        chapter.id in nextPins ? nextPins[chapter.id] : chapter.timePointId,
+      ]),
+    );
     const forget = <T extends Tensed>(card: T): T => {
       const snapshots = Object.fromEntries(
         Object.entries(card.snapshots).filter(([at]) => !doomed.has(at)),
@@ -2105,8 +2383,59 @@ function SessionState({
             : card.existsUntil,
       };
     };
-    setConcepts(conceptsRef.current.map(forget));
-    setRelations(relationsRef.current.map(forget));
+    const nextConcepts = conceptsRef.current.map(forget);
+    const nextRelations = relationsRef.current.map(forget);
+    setConcepts(nextConcepts);
+    setRelations(nextRelations);
+
+    /**
+     * **一次写入动到四个槽**，所以走 `queue.write` 而不是某一槽自己的 `write`
+     * （规格 2.5）。失败时四个槽一起回滚，上面那六样——时间节点子树、计划节点的
+     * 对应时间、对应正文的对应时间、章的钉住、卡片快照、存在区间——整体回到删除
+     * 前。**这正是当初要一条公共链、而不是每片一条的原因**（规格第 1 节）。
+     */
+    queue.write({
+      send: async () => {
+        const answered = await deleteTimeNodeWrite(id);
+        if (!answered.ok) return answered;
+        /**
+         * 两份账各对一次，**不一致就报错，不要吞掉**。
+         *
+         * `deleted` 是被删掉的那些时刻，`cleared` 是**没被删、只被清空了一个字段**
+         * 的那些行。前端已经把同样这六样乐观清过一遍了，所以拿响应里的 `cleared`
+         * 「再清一次」应当是一次幂等空操作——而「它是不是空操作」等价于「两边数出
+         * 来的是不是同一份」，因为前端清掉的恰好是它自己数出来的那一份。
+         *
+         * 所以这里比的是两份账，不是真去清第二遍：真清一遍只看得出「服务端清得比
+         * 前端多」，比一比连**反方向**（前端清多了，包里那一行其实还留着引用）一起
+         * 看得出。少的那半同样是数据在撒谎，只是撒在磁盘上。
+         */
+        const mismatch = cascadeMismatch(
+          expectedDeleted,
+          expectedCleared,
+          answered.deleted,
+          answered.cleared,
+        );
+        if (mismatch !== null) {
+          return {
+            ok: false,
+            failure: { kind: "cascade_mismatch", detail: mismatch },
+          };
+        }
+        return { ok: true, revision: answered.revision };
+      },
+      confirm: () => {
+        timeSlot.commit(nextTimeNodes.map((node) => ({ ...node })));
+        planSlot.commit(nextNodes.map(copyPlanNode));
+        chapterTimePointSlot.commit(nextConfirmedPins);
+        cards.commit({
+          concepts: nextConcepts.map(copyTensed),
+          relations: nextRelations.map(copyTensed),
+        });
+      },
+      describe: { scope: "时间轴", subject: name, action: "delete" },
+    });
+
     if (timeOverride && doomed.has(timeOverride)) setTimeOverride(null);
     // Back to following 此刻, not to 初始: the moment the author was reading at
     // is gone, and 此刻 is the one answer that is still true.
@@ -2114,6 +2443,99 @@ function SessionState({
       setWorldTimeOverride(undefined);
     if (timelineNodeOverride && doomed.has(timelineNodeOverride))
       setTimelineNodeOverride(undefined);
+  };
+
+  /**
+   * 把包整个从磁盘读回来，接在当前这个会话上。
+   *
+   * **为什么必须有这个出口。** 全局历史版本的「还原」（`the-agent-proposes`）
+   * 替换的是 `work.sqlite3` 整个文件。还原之后，写入链手里的已确认状态属于**还原
+   * 前的世界**——而回滚做的事就是「把本地状态放回已确认值」，于是下一次写入失败
+   * 会把还原前的内容原样写回屏幕，静默覆盖作者刚还原出来的东西。四片全部接上链
+   * 之后，这个洞的爆炸半径是整部作品。
+   *
+   * 顺序是定死的：**读回来 → 换掉包 → `resetConfirmed()` → 各槽 commit 新值**。
+   * `resetConfirmed` 只拆旧世界的引线（作废在途、清合并器、清 keepFailed、收起
+   * 失败的痕迹），新世界的已确认值只有这里知道，所以由这里给。
+   *
+   * **读不回来就什么都不动。** 旧包仍然是此刻唯一说得清的那一份，把已确认状态
+   * 清成一个还没读到的包，等于拿一份谁都没见过的状态去回滚。措辞不在这里拼——
+   * 回一个布尔，让触发还原的那个界面用它自己的话说（规格 4.1：任何一片都不许自
+   * 己拼失败句子）。
+   *
+   * 现状的重载走的是 `LoadedSessionProvider` 里的 `setAttempt`，那条路是**载入
+   * 失败壳的重试**：它把整棵树卸掉重挂，所以不需要谁去清已确认值。它留着，因为
+   * 那时候会话还不存在，而这里的还原发生在会话正开着的时候。
+   */
+  const reloadWork = async (): Promise<boolean> => {
+    const result = await fetchWork();
+    if (!result.ok) return false;
+    // 那五个还没有表的面板照旧由种子填（见 `withMockedPanels`）——重载一次不该
+    // 让它们变成五个空矩形。
+    const next = withMockedPanels(result.work);
+    setWorkState(next);
+    setRevision(next.revision);
+
+    /**
+     * 本地状态整份换成新包的样子。
+     *
+     * **待发的草稿一并丢掉**：`drafts` 里压着的是还原前那个包的字，留着它，屏幕
+     * 上盖在新包正文之上的仍然是旧世界——而作者按的那一下叫「还原」。
+     */
+    setPlanNodes(next.nodes.map(copyPlanNode));
+    setTimeNodes(next.timeNodes.map((node) => ({ ...node })));
+    setConcepts(next.concepts.map(copyTensed));
+    setRelations(next.relations.map(copyTensed));
+    setMaterials(next.materials.map((item) => ({ ...item })));
+    draftsRef.current = {};
+    setDrafts({});
+    beatsByChapterRef.current = Object.fromEntries(
+      next.chapters.map((chapter) => [
+        chapter.id,
+        chapter.beats.map((beat) => ({ ...beat })),
+      ]),
+    );
+    setBeatsByChapter(beatsByChapterRef.current);
+    // 覆盖表清空——作者重新钉过的那些章属于旧包，新包自己带着它的钉住。
+    chapterTimePointsRef.current = {};
+    setChapterTimePoints({});
+
+    queue.resetConfirmed();
+
+    /**
+     * 七个槽一个不落。**漏掉哪一个，那一片的已确认值就还停在还原前**，下一次不
+     * 相干的写入失败会把它整片打回旧世界——和「登记了但没接线」是同一个洞，只是
+     * 从另一个门进来（`.trellis/spec/guides/can-this-check-fail.md` 第 4 例）。
+     */
+    chapterTextSlot.commit(
+      Object.fromEntries(
+        next.chapters.map((chapter) => [
+          chapter.id,
+          { text: chapter.text, ranges: rangesOf(chapter.beats) },
+        ]),
+      ),
+    );
+    beatSlot.commit(
+      Object.fromEntries(
+        next.chapters.map((chapter) => [
+          chapter.id,
+          chapter.beats.map((beat) => ({ ...beat })),
+        ]),
+      ),
+    );
+    planSlot.commit(next.nodes.map(copyPlanNode));
+    timeSlot.commit(next.timeNodes.map((node) => ({ ...node })));
+    chapterTimePointSlot.commit(
+      Object.fromEntries(
+        next.chapters.map((chapter) => [chapter.id, chapter.timePointId]),
+      ),
+    );
+    cards.commit({
+      concepts: next.concepts.map(copyTensed),
+      relations: next.relations.map(copyTensed),
+    });
+    materialSlot.commit(next.materials.map((item) => ({ ...item })));
+    return true;
   };
 
   const value = useMemo<Session>(
@@ -2222,6 +2644,7 @@ function SessionState({
       addTextRef,
       updateTextRef,
       removeTextRef,
+      reloadWork,
       insertTimeNode,
       updateTimeNode,
       relocateTimeNode,

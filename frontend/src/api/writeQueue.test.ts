@@ -596,3 +596,184 @@ describe("写入链 · 两条证伪测试", () => {
     expect(local.current).toEqual(["磁盘上那份"]);
   });
 });
+
+/**
+ * 包被整个换掉之后：`resetConfirmed()`。
+ *
+ * 来源是全局历史版本的「还原」——它替换的是 `work.sqlite3` 本身。还原之后链手里
+ * 的已确认状态属于**还原前的世界**，而回滚是「把本地状态放回已确认值」，于是下一
+ * 次写入失败会把还原前的内容写回去，静默覆盖作者刚还原的东西。
+ *
+ * 那张单说的是「缺任何一件不变量就不成立」，所以这里**四件各一条**，而不是一条把
+ * 四件都盖住的大测试：一条大的只要有一件还在就还是绿的，那样「四件缺一不可」这句
+ * 话就没有任何一条测试真的守着。下面每一条都逐个打掉验过：去掉它守的那一件必须
+ * 红，去掉另外三件里的任意一件仍然绿。
+ */
+describe("写入链 · 包被整个换掉", () => {
+  /** 还原前发出去、还原后才回来的那一笔。 */
+  function inFlight(slot: ReturnType<typeof slotOf>["slot"]) {
+    let release = () => {};
+    const answered = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    slot.write({
+      send: async () => {
+        await answered;
+        return ok(2);
+      },
+      // 这一笔是对着**还原前那个包**算出来的：它往已确认值里塞的是旧世界的东西。
+      confirm: (held) => [...held, "还原前的成果"],
+      describe: { scope: "时间轴", action: "create" },
+    });
+    return release;
+  }
+
+  it("epoch +1：还原之后才回来的那一笔不再推进已确认值", async () => {
+    const { queue } = harness();
+    const { slot, local, restored } = slotOf(queue, ["还原前"]);
+    const release = inFlight(slot);
+    await settle();
+
+    act(() => {
+      queue.resetConfirmed();
+      slot.commit(["还原后"]);
+    });
+    local.current = ["还原后"];
+
+    release();
+    await settle();
+
+    // 让一次写入失败，看回滚放回来的是哪个世界的那一份。
+    local.current = ["还原后", "还原之后改的"];
+    slot.write({
+      send: async () => fail(),
+      confirm: (held) => held,
+      describe: { scope: "时间轴", action: "update" },
+    });
+    await settle();
+
+    expect(restored).toEqual([["还原后"]]);
+    expect(local.current).toEqual(["还原后"]);
+  });
+
+  it("清合并器：还原前压在防抖里的补丁不会再发出去", async () => {
+    const { queue } = harness();
+    const { slot } = slotOf(queue, ["还原前"]);
+    const sent: string[] = [];
+
+    slot.patch<{ text: string }>({
+      key: "t1",
+      merge: () => ({ text: "还原前的字" }),
+      send: async (merged) => {
+        sent.push(merged.text);
+        return ok(2);
+      },
+      confirm: (held) => held,
+      describe: { scope: "时间轴", subject: "腊月初七", action: "update" },
+    });
+
+    act(() => {
+      queue.resetConfirmed();
+      slot.commit(["还原后"]);
+    });
+
+    // flush 就是「把等着的全发出去」。合并器真清了，它手上就没有东西可发——留着
+    // 的话，还原前那句话会被写进**新包的磁盘**。
+    await act(async () => {
+      queue.flush();
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+    });
+    expect(sent).toEqual([]);
+  });
+
+  it("清 keepFailed：还原前那次 keep 失败不再让这一槽躲开回滚", async () => {
+    const { queue } = harness();
+    const text = slotOf(queue, ["还原前"]);
+    const other = slotOf(queue, ["别的一片"]);
+
+    // 还原之前，正文那一片挂着一次 keep 失败——它从此不参与别人触发的回滚
+    // （规格 5.2 第 2 条）。那次失败属于旧世界。
+    text.local.current = ["还原前", "作者刚敲的"];
+    text.slot.patch<{ text: string }>({
+      key: "c3",
+      merge: () => ({ text: "作者刚敲的" }),
+      send: async () => fail(),
+      confirm: (held) => held,
+      describe: { scope: "正文", action: "update" },
+      failureMode: "keep",
+    });
+    await act(async () => {
+      queue.flush();
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+    });
+    expect(text.restored).toEqual([]);
+
+    act(() => {
+      queue.resetConfirmed();
+      text.slot.commit(["还原后"]);
+      other.slot.commit(["别的一片"]);
+    });
+    text.local.current = ["还原后"];
+
+    // 还原之后作者又改了正文那一片，然后一次不相干的写入失败。
+    text.local.current = ["还原后", "还原之后改的"];
+    other.local.current = ["别的一片", "新的"];
+    other.slot.write({
+      send: async () => fail(),
+      confirm: (held) => held,
+      describe: { scope: "计划树", action: "create" },
+    });
+    await settle();
+
+    // 旧世界那次 keep 没清掉的话，这一槽会继续躲开回滚，和磁盘越走越远。
+    expect(text.restored).toEqual([["还原后"]]);
+    expect(text.local.current).toEqual(["还原后"]);
+  });
+
+  it("收起失败的痕迹：还原之后不再挂着一句讲旧包的话", async () => {
+    const { queue, failures, status } = harness();
+    const { slot } = slotOf(queue, ["还原前"]);
+
+    slot.write({
+      send: async () => fail(),
+      confirm: (held) => held,
+      describe: { scope: "时间轴", subject: "腊月初七", action: "delete" },
+    });
+    await settle();
+    expect(failures.at(-1)).toContain("腊月初七");
+    expect(status.at(-1)).toBe("error");
+
+    act(() => {
+      queue.resetConfirmed();
+      slot.commit(["还原后"]);
+    });
+
+    // 新包是刚从磁盘读出来的，屏幕上每一个字都在包里——横条与顶栏都不该再说
+    // 「未保存」，那句话讲的是一个已经不存在的包。
+    expect(failures.at(-1)).toBeNull();
+    expect(status.at(-1)).toBe("idle");
+  });
+
+  it("一个请求都不发", async () => {
+    const { queue, revisions } = harness();
+    const { slot } = slotOf(queue, ["还原前"]);
+    const sent: string[] = [];
+
+    slot.patch<{ text: string }>({
+      key: "t1",
+      merge: () => ({ text: "还原前的字" }),
+      send: async (merged) => {
+        sent.push(merged.text);
+        return ok(2);
+      },
+      confirm: (held) => held,
+      describe: { scope: "时间轴", action: "update" },
+    });
+
+    act(() => queue.resetConfirmed());
+    await settle();
+
+    expect(sent).toEqual([]);
+    expect(revisions).toEqual([]);
+  });
+});
