@@ -178,17 +178,45 @@
 
 ---
 
-## 临时例外：前端评审改用 Claude（2026-08-28）
+## 已结束的临时例外：前端评审曾改用 Claude（2026-08-28 当天开始、当天结束）
 
-**用户裁定，临时，不是分工变更。**
+**用户裁定的临时例外，已恢复原分工。收尾汇报必须列出这一条。**
 
-- **例外范围**：仅前端评审。**后端实现仍然只能是 Pi**，那部分排队等，不许改派 Claude
-- **原因**：Codex 短窗配额打满（`Codex S 100% ⟳ 约 3.5h`），Pi 终端一律回
-  `Error: Codex error: The usage limit has been reached`，前端评审无人可派
-- **涉及的 worktree**：`wtw-fe-w1-write-queue-r2-review`、`wtw-fe-w1-write-routes-r2-review`、
-  `wtw-fe-w2-manuscript-r2-review` —— 三条均改用 `claude` 实例评审（独立 worktree、
-  独立上下文、与实现方不同实例）
-- **何时恢复**：Codex 配额恢复后，前端评审改回 Pi。**收尾汇报时必须把这条列出来**
+| 项 | 内容 |
+| --- | --- |
+| **例外内容** | 仅**前端评审**改用 Claude 实例（独立 worktree、独立上下文、与实现方不同实例）。**后端实现始终只能是 Pi**，从未放宽 |
+| **原因** | Codex 短窗配额打满（`Codex S ████████ 100%`）。Pi 终端一律回 `Error: Codex error: The usage limit has been reached`，前端评审无人可派 |
+| **涉及的 worktree** | `wtw-fe-w1-write-queue-r2-review`、`wtw-fe-w1-write-routes-r2-review`、`wtw-fe-w2-manuscript-r2-review`、`wtw-fe-w3-plan-tree-review` |
+| **恢复时间与依据** | 2026-08-28，用户更换为有余额的模型后。CONTROL 用可证伪探针确认（向此前不执行的 Pi 终端发写文件命令，文件出现），不是听说 |
+| **恢复后的处置** | 例外期内已完成或在跑的 Claude 评审**结论有效、照常收口合入**，不推倒重来。换回只针对此后新派的评审 |
+
+**波 4 的评审用 Pi。**
+
+---
+
+## 返回值只回答「我这一步做成了」，不回答「对面怎么了」
+
+**今天四次事故是同一个形状**，写在这里免得第五次：
+
+| 现象 | 返回值说的 | 真相 |
+| --- | --- | --- |
+| `terminal send` 漏 `--enter` | `ok: true` | 字停在对方输入行里，从没提交 |
+| 参数名写错（`--text` 之于 `--body`、`--from` 之于 `check`） | `ok: false` | 但输出看着像成功，退出码还是 0 |
+| handle 取错 | `ok: false` | 发给了不存在的终端 |
+| `worker_done` 通道作废 | worker 侧报错 | 与「还在干活」长得一模一样 |
+
+**唯一挡得住的做法是换一个能证伪的观测点**，而且这个观测点必须**不经过你刚才那次调用**：
+
+1. **读对方输入行** —— `orca terminal read --terminal <h> --screen`，
+   内容在 `result.terminal.tail`，**不在 `result` 顶层**
+2. **transcript mtime** —— Claude worker 最可靠的存活信号
+3. **发一条写文件的探针** —— 让对方 `echo alive > /tmp/xxx`，文件出现才算活着
+4. **数分支提交数 / 工作区改动** —— 交付与否的独立事实
+
+今天判 Pi 死活、判自己有没有在等、判 worker 交没交，全靠这四样，**没有一样是靠返回值**。
+
+**每次用一个新观测点之前，先拿一个「我确知在干活」的对象做对照。** 今天两个观测点
+（`terminal read` 的错误解析、工作区文件 mtime）都是靠对照才发现它们对任何输入都给同一个答案。
 
 ---
 
