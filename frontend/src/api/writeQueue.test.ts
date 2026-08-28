@@ -386,6 +386,56 @@ describe("写入链 · 顶栏那三档", () => {
   });
 });
 
+/**
+ * 已经登记、但这一片还没接上变更函数的槽。
+ *
+ * 这是 `wire-the-writes` 波 1 给波 2/3/4 留的位置，也是一个**测试抓不到的回归**
+ * 曾经藏身的地方：这样的槽如果参与回滚，一次毫不相干的写入失败就会把作者在那一
+ * 片上的改动整片打回载入时的样子——因为它的已确认值靠自己的写入推进，而它还没有
+ * 写入，所以永远停在载入那一刻。
+ */
+describe("写入链 · 还没接上的片不参与别人的回滚", () => {
+  it("leaves a reserved slot alone when someone else's write fails", async () => {
+    const { queue } = harness();
+    const { slot, restored } = slotOf(queue, ["磁盘上那份"]);
+
+    const reservedRestores: string[][] = [];
+    queue.register<string[]>({
+      read: () => ["作者这一场改出来的样子"],
+      restore: (confirmed) => reservedRestores.push([...confirmed]),
+      initial: ["载入那一刻的样子"],
+      live: false,
+    });
+
+    slot.write({
+      send: async () => fail(),
+      confirm: (held) => held,
+      describe: { scope: "资料", action: "create" },
+    });
+    await settle();
+
+    // 接上了的那一片照常回滚——否则这条测试是靠「什么都没发生」通过的。
+    expect(restored).toEqual([["磁盘上那份"]]);
+    expect(reservedRestores).toEqual([]);
+  });
+
+  /** 没有 `write` / `patch` / `commit`——一个发不出写入的槽拿着这些方法只会误导人。 */
+  it("hands back no way to write through a slot that is not wired yet", () => {
+    const { queue } = harness();
+    const reserved = queue.register<string[]>({
+      read: () => [],
+      restore: () => {},
+      initial: [],
+      live: false,
+    });
+
+    expect(reserved).toEqual({ reserved: true });
+    expect("write" in reserved).toBe(false);
+    expect("patch" in reserved).toBe(false);
+    expect("commit" in reserved).toBe(false);
+  });
+});
+
 describe("写入链 · 失败那句话在一处组装", () => {
   const card = { scope: "设定卡", subject: "青绫", action: "update" } as const;
 
@@ -439,6 +489,40 @@ describe("写入链 · 失败那句话在一处组装", () => {
     expect(reason("write_busy")).toContain("包正被别的写入占着");
     expect(reason("http_500")).toBe("服务返回了 500：boom");
     expect(reason("cascade_mismatch")).toBe("服务返回了错误：boom");
+  });
+
+  /**
+   * 人话是主句，但服务端那句话得跟在后面——**只有它说得出是哪一个、为什么**。
+   * 丢掉它，「可能在别处被删过」和「这是程序的 bug」就都成了不可证伪的安慰话。
+   */
+  it("keeps the service's own words after the plain-language reason", () => {
+    const reason = (kind: string, detail: string) =>
+      failureSentence(card, { kind, detail }, "rollback").split("原因：")[1];
+
+    expect(reason("not_found", "no such material")).toBe(
+      "包里已经没有这个对象了，可能在别处被删过。建议重新载入。服务说：no such material",
+    );
+    expect(reason("duplicate_id", "id already exists")).toBe(
+      "这个 id 在包里已经存在——这是程序的 bug，请记下当时在做什么。服务说：id already exists",
+    );
+    // 没有 detail 的时候不要留一个空的「服务说：」挂在句尾。
+    expect(reason("not_found", "")).toBe(
+      "包里已经没有这个对象了，可能在别处被删过。建议重新载入。",
+    );
+  });
+
+  /**
+   * **`unreachable` 是唯一不缀 detail 的一档。** 它的 detail 是网络栈的字符串，
+   * 说的是浏览器里发生了什么，不是包里发生了什么。
+   */
+  it("never puts the network stack's own error in front of the author", () => {
+    const sentence = failureSentence(
+      card,
+      { kind: "unreachable", detail: "connect ECONNREFUSED 127.0.0.1:8000" },
+      "rollback",
+    );
+    expect(sentence).toContain("连不上本机服务");
+    expect(sentence).not.toContain("ECONNREFUSED");
   });
 });
 

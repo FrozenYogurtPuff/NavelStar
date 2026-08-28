@@ -70,6 +70,18 @@ export type SlotSpec<T> = {
   restore: (confirmed: T) => void;
   /** 载入时包里的样子。 */
   initial: T;
+  /**
+   * 这一片的变更函数**接上链了吗**。默认 `true`；只有还没接的槽传 `false`。
+   *
+   * 一个槽的已确认值是靠它自己的写入推进的。**没接上链的片，已确认值会永远停在
+   * 载入那一刻**——本地怎么改都不会推进它。这样的槽如果参与回滚，一次毫不相干的
+   * 写入失败（比如资料没存住）就会把作者在这一片上的改动整片打回载入时的样子。
+   *
+   * 所以 `live: false` 的槽**不参与别人触发的回滚**，而且**根本发不出写入**：
+   * `register` 给它的返回类型里没有 `write` / `patch` / `commit`。接上第一个变更
+   * 函数的那一波把这里改成 `true` —— 不改就编译不过，忘不掉。
+   */
+  live?: boolean;
 };
 
 export type SlotWriteJob<T> = {
@@ -100,6 +112,17 @@ export type Slot<T> = {
   commit: (next: T) => void;
 };
 
+/**
+ * 已经登记、但这一片还没有任何写入路径的槽。
+ *
+ * 它只做一件事：**从载入那一刻起就持有这一片的已确认值与放回它的办法**。没有
+ * `write` / `patch` / `commit`——一个发不出写入的槽拿着这些方法，只会让人以为
+ * 这一片已经接上了。
+ */
+export type ReservedSlot = {
+  readonly reserved: true;
+};
+
 export type QueueWriteJob = {
   send: () => Promise<WriteResult>;
   /** 多槽形式：无参，自己在里面 `slot.commit(...)`。 */
@@ -108,7 +131,14 @@ export type QueueWriteJob = {
 };
 
 export type WriteQueue = {
-  register: <T>(spec: SlotSpec<T>) => Slot<T>;
+  /**
+   * 传 `live: false` 拿到的是 `ReservedSlot`——占着已确认值，但发不出写入，也不
+   * 参与别人的回滚。理由见 `SlotSpec.live`。
+   */
+  register: {
+    <T>(spec: SlotSpec<T> & { live: false }): ReservedSlot;
+    <T>(spec: SlotSpec<T>): Slot<T>;
+  };
   /** 一次写入动到多片时用这个。失败时**所有槽一起回滚**。 */
   write: (job: QueueWriteJob) => void;
   /** 把等在防抖里的全部立刻发出去。 */
@@ -124,9 +154,14 @@ export type WriteQueue = {
 };
 
 /**
- * 打字停多久才发。取的是资料那一片既有的节奏（`session.tsx` 的
- * `MATERIAL_WRITE_DELAY`），不是新定的一个数——规格没点名这个值，沿用现成的
- * 比另起一个少一份说法。
+ * 打字停多久才发。
+ *
+ * 取的是资料那一片既有的节奏（原 `session.tsx` 的 `MATERIAL_WRITE_DELAY`，随
+ * 那一片搬上链时并到这里），不是新定的一个数——规格没点名这个值，沿用现成的比
+ * 另起一个少一份说法。它当初为什么是这个量级，原话值得留着：
+ *
+ * > 短到一次刷新只会丢掉一个词，长到一整句是一次写入而不是三十次。**离开字段
+ * > 立刻就发**，所以这个数只框住停顿，从来框不住提交。
  */
 export const WRITE_DELAY = 300;
 
@@ -169,10 +204,27 @@ function stateClauseOf(
 }
 
 /**
+ * 服务端自己那句话，缀在人话后面。
+ *
+ * **人话是主句，detail 从来不是**（规格 4.2）——但也不能丢掉它：只有服务端说得
+ * 出**是哪一个对象、为什么**。丢了它，「可能在别处被删过」与「这是程序的 bug」
+ * 就都成了不可证伪的安慰话，作者分不清自己撞上的是哪一种。
+ *
+ * 这是 2026-08-28 分控拍的板（规格 4.2 那张表同步改成「人话 + 追加 detail」）：
+ * 资料那一片搬上链之前一直是这么说的，收编不该让作者少知道一件事。
+ */
+function serviceSaid(detail: string): string {
+  return detail === "" ? "" : `服务说：${detail}`;
+}
+
+/**
  * 为什么——按失败类型翻成人话。
  *
- * **不要把服务端的英文 detail 直接甩出去当主句**（规格 4.2）。detail 只在它
- * 确实是给人看的那两档里出现。
+ * **不要把服务端的英文 detail 直接甩出去当主句**（规格 4.2）；它跟在人话后面。
+ *
+ * **只有 `unreachable` 一档不缀。** 它的 detail 是网络栈丢出来的字符串
+ * （`Failed to fetch`、`connect ECONNREFUSED 127.0.0.1:8000`），说的是浏览器
+ * 里发生了什么，不是包里发生了什么——把它推到作者面前，正是这份规格要防的事。
  *
  * `write_busy` 这一行**目前到不了**：`writes.ts` 的 `request()` 把 502-504
  * 一律判成 `unreachable`（那条规则是为 dev proxy 写的），而后端的 write_busy
@@ -184,14 +236,14 @@ function reasonOf(failure: WriteFailure): string {
     case "unreachable":
       return "连不上本机服务（后端没起来？）";
     case "not_found":
-      return "包里已经没有这个对象了，可能在别处被删过。建议重新载入。";
+      return `包里已经没有这个对象了，可能在别处被删过。建议重新载入。${serviceSaid(failure.detail)}`;
     case "invalid_request":
     case "invalid_package":
       return `服务拒绝了这次写入：${failure.detail}`;
     case "duplicate_id":
-      return "这个 id 在包里已经存在——这是程序的 bug，请记下当时在做什么。";
+      return `这个 id 在包里已经存在——这是程序的 bug，请记下当时在做什么。${serviceSaid(failure.detail)}`;
     case "write_busy":
-      return "包正被别的写入占着，稍后再试。";
+      return `包正被别的写入占着，稍后再试。${serviceSaid(failure.detail)}`;
     default: {
       const status = /^http_(\d+)$/.exec(failure.kind)?.[1];
       return status === undefined
@@ -215,6 +267,15 @@ export function failureSentence(
 
 type SlotState<T> = {
   spec: SlotSpec<T>;
+  /** 见 `SlotSpec.live`。`false` 的槽只持有已确认值，不参与回滚。 */
+  live: boolean;
+  /**
+   * 「包里最后确认的样子」。回滚是把本地状态放回它，所以值得留着的**只有这一
+   * 份**——**不是每次改动一份快照**。
+   *
+   * per-change 快照在两笔编辑同时在飞的时候就已经是错的：第二笔存下来的那份里
+   * 含着第一笔的乐观结果，拿它回滚等于把一笔从没落库的改动当成了磁盘上的事实。
+   */
   confirmed: T;
   /**
    * 这一槽正持有一次 keep 失败。
@@ -226,7 +287,12 @@ type SlotState<T> = {
   keepFailed: boolean;
 };
 
-/** 合并器里的一项：同 key 的编辑合到一起，等静止或 flush。 */
+/**
+ * 合并器里的一项：同 key 的编辑合到一起，等静止或 flush。
+ *
+ * **打字不是一次按键一次写入。** 编辑堆在这里，等作者停下来一起发；离开字段则
+ * 立刻发，好让点开别处再把应用关掉不会丢掉最后一句话。
+ */
 type Pending = {
   slot: SlotState<unknown>;
   merged: unknown;
@@ -248,7 +314,8 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
 
   /**
    * 写请求一个一个发，**提交顺序即发送顺序**。两笔改同一个对象的写不会被
-   * 「谁先回来谁说了算」决定。
+   * 「谁先回来谁说了算」决定——最后回来的那个响应说了算的话，落库的就是**响应
+   * 到达的顺序**，而那不是作者敲下去的顺序。
    */
   let chain: Promise<void> = Promise.resolve();
   /**
@@ -274,6 +341,10 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
    *
    * 持有 keep 失败的槽整个跳过——本地状态不动，合并器里属于它的那些也留着等
    * 重发。
+   *
+   * **还没接上链的槽（`live: false`）也跳过**，理由不同但同样是前提性的：它的
+   * 已确认值停在载入那一刻，本地怎么改都不会推进它，所以「放回已确认值」放回的
+   * 不是磁盘上那份，而是作者这一整场会话之前的样子。见 `SlotSpec.live`。
    */
   const rollBack = () => {
     epoch += 1;
@@ -282,7 +353,7 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
     }
     if (pending.size === 0) stopTimer();
     for (const slot of slots) {
-      if (slot.keepFailed) continue;
+      if (slot.keepFailed || !slot.live) continue;
       slot.spec.restore(slot.confirmed);
     }
   };
@@ -392,13 +463,19 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
     }
   };
 
-  const register = <T,>(spec: SlotSpec<T>): Slot<T> => {
+  const register = <T,>(spec: SlotSpec<T>): Slot<T> | ReservedSlot => {
+    const live = spec.live ?? true;
     const state: SlotState<T> = {
       spec,
+      live,
       confirmed: spec.initial,
       keepFailed: false,
     };
     slots.push(state as SlotState<unknown>);
+
+    // 还没接上链的片只登记，不给入口。类型上它拿到的是 `ReservedSlot`，所以这
+    // 不是运行时才发现的事——接变更函数的那一波改不了 `live` 就编译不过。
+    if (!live) return { reserved: true };
 
     const slotWrite = (job: SlotWriteJob<T>) => {
       const mode = job.failureMode ?? "rollback";
@@ -446,7 +523,7 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
   };
 
   const queue: WriteQueue = {
-    register,
+    register: register as WriteQueue["register"],
     write: (job) => {
       // 多片：失败时所有槽一起回滚，所以不绑在某一槽上。
       submit(job.describe, "rollback", null, job.send, () => job.confirm());
