@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
+from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, ThinkingPart, UserPromptPart
 from pydantic_ai.models.test import TestModel
 
 import backend.agent as agent_module
@@ -16,26 +16,40 @@ from backend.collab import load_history, save_round
 
 
 def test_get_agent_thread_projects_rounds_without_changing_context_text(seeded: Path) -> None:
-    context = "清单第一行\\n特殊字符：{} []\\n最后一行"
+    context = "清单第一行\n特殊字符：{} []\n最后一行"
     save_round(
         seeded, thread_id="read-thread", round_id="read-round", focus={"id": "c1"},
         user_message="问题", context_text=context,
-        messages=[ModelResponse(parts=[TextPart(content="回答正文")])],
+        messages=[ModelResponse(parts=[ThinkingPart(content="内心独白"), TextPart(content="回答正文")])],
         tool_calls=[{"name": "search_text", "arguments": {"keyword": "词"}, "result": {"found": True}}],
     )
     response = TestClient(create_app(seeded)).get(
         "/agent/threads/read-thread", params={"package": str(seeded)}
     )
     assert response.status_code == 200
-    assert response.json() == {
-        "threadId": "read-thread", "focus": {"id": "c1"},
-        "rounds": [{
-            "id": "read-round", "createdAt": response.json()["rounds"][0]["createdAt"],
-            "userMessage": "问题", "contextText": context,
-            "toolCalls": [{"name": "search_text", "args": {"keyword": "词"}, "result": {"found": True}}],
-            "assistantText": "回答正文",
-        }],
-    }
+    body = response.json()
+    assert body["threadId"] == "read-thread"
+    assert body["focus"] == {"id": "c1"}
+    assert len(body["rounds"]) == 1
+    assert body["rounds"][0]["id"] == "read-round"
+    assert body["rounds"][0]["createdAt"]
+    assert "T" in body["rounds"][0]["createdAt"]
+    assert body["rounds"][0]["userMessage"] == "问题"
+    assert body["rounds"][0]["contextText"] == context
+    assert body["rounds"][0]["toolCalls"] == [{"name": "search_text", "args": {"keyword": "词"}, "result": {"found": True}}]
+    assert body["rounds"][0]["assistantText"] == "回答正文"
+    assert body["rounds"][0]["assistantTextUnavailable"] is False
+
+
+def test_get_agent_thread_preserves_round_order(seeded: Path) -> None:
+    for round_id, created_at in (("second", "2026-01-02T00:00:00+00:00"), ("first", "2026-01-01T00:00:00+00:00")):
+        save_round(seeded, thread_id="ordered", round_id=round_id, focus={}, user_message=round_id,
+                   context_text=round_id, messages=[], tool_calls=[])
+        with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+            conn.execute("UPDATE round SET created_at=? WHERE id=?", (created_at, round_id))
+            conn.commit()
+    response = TestClient(create_app(seeded)).get("/agent/threads/ordered", params={"package": str(seeded)})
+    assert [item["id"] for item in response.json()["rounds"]] == ["first", "second"]
 
 
 def test_get_agent_thread_returns_404_for_unknown_thread(seeded: Path) -> None:
