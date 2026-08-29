@@ -190,6 +190,8 @@ ls <任务目录>/research/
 | 分支提交数 / 工作区 diff 大小 | **能用**，交付与否的独立事实。**diff 大小比「有没有未提交」更能分出「在推进」和「原地打转」** |
 | worktree 的 `lastActivityAt` | **骗人**——正在写代码的 worker 显示 73 分钟没动 |
 | 工作区文件 mtime（含 `.git`） | **骗人**——已经交了报告的评审同样是 0 |
+| `terminal send` 返回的 `ok: false` / `agent_prompt_stalled` | **骗人**——报了 `agent_prompt_stalled`，消息其实已经落进终端、对方已经在照着干。**失败的返回值和成功的返回值一样不可信**：一律回头 `terminal read` 看屏幕 |
+| 只 curl `127.0.0.1:<port>` | **会骗人**——Vite 常常只监听 IPv6 `[::1]`，`127.0.0.1` 拿到 000 而 `localhost` 是 200。**先 `lsof -nP -iTCP -sTCP:LISTEN` 看它到底听在哪个地址族**，再决定用什么主机名去 curl |
 
 **用一个新探针之前，先拿一个「你确知在干活」的对象做对照。** 上面那两个骗人的都是靠对照才发现的——**它们对任何输入都给同一个答案**，而那正是「不会失败的检查」在运维上的样子（见 `.trellis/spec/guides/can-this-check-fail.md`）。
 
