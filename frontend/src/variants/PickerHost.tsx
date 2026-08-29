@@ -10,13 +10,12 @@ import {
   conceptPickerRows,
   defaultMoments,
   momentPickerRows,
-  planNodePickerRows,
   pointFromRowId,
   rowIdFromPoint,
   timePickerRows,
   type InsertTarget,
 } from "../pickers";
-import { pointRank, type PlanNodeChoice } from "../model";
+import { pointRank } from "../model";
 import { useSession } from "../session";
 import type { NarrativePoint, Tensed, Work } from "../types";
 import { TreePicker } from "./TreePicker";
@@ -58,17 +57,6 @@ export type PickerRequest =
       /** Usually the card you are standing on: nothing relates to itself. */
       exclude?: string[];
       onPick: (conceptId: string) => void;
-    }
-  | {
-      /**
-       * Which plan node a passage belongs to, when the marks disagree and the
-       * app cannot answer on its own. Only the competing nodes are offered.
-       */
-      kind: "planNode";
-      title: string;
-      choices: readonly PlanNodeChoice[];
-      current: string | null;
-      onPick: (nodeId: string) => void;
     }
   | {
       /**
@@ -131,20 +119,6 @@ export function PickerHost({ children }: { children: ReactNode }) {
           title={request.title}
           placeholder="搜索设定…"
           rows={conceptPickerRows(currentWork, request.exclude ?? [])}
-          selectedId={request.current}
-          onPick={(id) => {
-            request.onPick(id);
-            close();
-          }}
-          onClose={close}
-        />
-      )}
-
-      {request?.kind === "planNode" && (
-        <TreePicker
-          title={request.title}
-          placeholder="搜索计划节点…"
-          rows={planNodePickerRows(currentWork, request.choices)}
           selectedId={request.current}
           onPick={(id) => {
             request.onPick(id);

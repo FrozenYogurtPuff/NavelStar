@@ -586,7 +586,7 @@ describe("outline drilldown editing", () => {
   });
 });
 
-// --- 节点树的「⟳ 此刻」 ------------------------------------------------------
+// --- 计划树：光标停在哪个节点上 ----------------------------------------------
 
 /** A node covering the caret's chapter (c3), marked with one moment. */
 function covering(
@@ -624,110 +624,180 @@ function openPlanWith(nodes: readonly PlanNode[]) {
   goToChapterThree();
 }
 
-const goToNowNode = () =>
-  fireEvent.click(screen.getByRole("button", { name: "跳到此刻对应的计划节点" }));
+/** 树里被点亮的那些行——`aria-current` 是那道高亮说给读屏用户听的那一份。 */
+const highlighted = () =>
+  screen
+    .queryAllByRole("button", { current: true })
+    .map((button) => button.textContent ?? "");
 
 describe("node tree: which plan node is this passage", () => {
-  it("drills to the layer the one covering node lives on, and selects it", () => {
-    // 唯一覆盖第三章的节点埋在第二层：光靠选中不够，得先下钻到它那一层。
+  it("highlights the one node the caret's passage belongs to, and only it", () => {
+    // 唯一覆盖第三章的节点埋在第二层：高亮常驻，不需要先下钻到它那一层。
     const top = { ...covering("top", "l1", null, "c1"), title: "上层" };
     const deep = { ...covering("deep", "l1", "t3"), parentId: "top" };
     openPlanWith([top, deep]);
-    expect(screen.getByLabelText("节点标题")).toHaveValue("上层");
 
-    goToNowNode();
-    expect(screen.getByLabelText("节点标题")).toHaveValue("节点 deep");
-    expect(screen.getByText("上层的拆解")).toBeInTheDocument();
+    expect(highlighted()).toHaveLength(1);
+    expect(highlighted()[0]).toContain("节点 deep");
   });
 
-  it("says this line has nothing here, and offers the line that does", () => {
-    // fixture 里第三章的来源是 n8「核心诡计 · 青绫辨伪」，它在北衙旧案线上。
-    openPlan();
-    goToNowNode();
+  it("keeps the highlight on its own row rather than over the whole subtree", () => {
+    // 高亮的这一行有后代。竖线画在这一行的按钮上，不在装着「这一行 + 全部
+    // 后代行」的那个容器上——挂错地方会画成一条罩住整棵子树的长竖线。
+    const top = covering("top", "l1", "t3");
+    const kid = { ...covering("kid", "l1", "t1", "c1"), parentId: "top" };
+    openPlanWith([top, kid]);
 
-    const notice = screen.getByRole("status");
-    expect(notice).toHaveTextContent("「主线」上没有节点对应到这里");
-    // 换线是作者的决定，所以给的是入口，不是替他跳过去。
-    expect(screen.getByLabelText("节点标题")).not.toHaveValue(
-      "核心诡计 · 青绫辨伪",
-    );
-
-    fireEvent.click(
-      within(notice).getByRole("button", { name: /核心诡计 · 青绫辨伪/ }),
-    );
-    expect(screen.getByLabelText("节点标题")).toHaveValue("核心诡计 · 青绫辨伪");
-    expect(screen.queryByRole("status")).toBeNull();
+    const row = screen.getByRole("button", { current: true });
+    expect(row.textContent).toContain("节点 top");
+    expect(row.contains(screen.getByTestId("caret-rail"))).toBe(true);
+    // 后代那一行不在这颗按钮里，所以竖线也够不到它。
+    const kidRow = screen
+      .getAllByRole("button")
+      .find((button) => button.textContent?.includes("节点 kid"))!;
+    expect(row.contains(kidRow)).toBe(false);
   });
 
-  it("drops the notice when the author switches lines rather than rewording it", () => {
-    // 提示写的是「按下按钮时那条线」；换了线还留着，它就在说一句不成立的话。
-    openPlan();
-    goToNowNode();
-    expect(screen.getByRole("status")).toHaveTextContent("「主线」");
+  it("shows the highlight and the selection at once, neither covering the other", () => {
+    openPlanWith([covering("here", "l1", "t3")]);
 
-    fireEvent.click(screen.getByRole("button", { name: "北衙旧案" }));
-    expect(screen.queryByRole("status")).toBeNull();
+    const row = screen.getByRole("button", { current: true });
+    fireEvent.click(row);
+
+    const after = screen.getByRole("button", { current: true });
+    // 选中态是琥珀底，高亮是另外那层罩子加竖线——同一行上两者都还在。
+    // 断言 class 是脆的，但「选中」在这棵树上没有别的出口。
+    expect(after.className).toContain("#fff8e8");
+    expect(after.contains(screen.getByTestId("caret-rail"))).toBe(true);
   });
 
-  it("says nothing covers the caret rather than inventing a node", () => {
-    // 唯一的节点标在第一章，第三章的时间是沿用来的——沿用不指向任何节点。
-    openPlanWith([covering("elsewhere", "l1", "t1", "c1")]);
-    goToNowNode();
-
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "没有任何计划节点对应到这里",
-    );
-  });
-
-  it("asks when two nodes cover the caret and disagree about when", () => {
+  it("highlights nothing when two nodes cover the caret and disagree about when", () => {
     openPlanWith([
       covering("main", "l1", "t2"),
       covering("side", "l2", "t4"),
       covering("far", "l1", "t1", "c1"),
     ]);
-    goToNowNode();
 
-    const dialog = screen.getByRole("dialog", {
-      name: "这一段对应到哪个计划节点？",
-    });
-    expect(within(dialog).getByRole("button", { name: /节点 main/ })).toBeInTheDocument();
-    expect(within(dialog).getByRole("button", { name: /节点 side/ })).toBeInTheDocument();
-    // 只列候选：另一处正文上的节点不该出现在这里。
-    expect(within(dialog).queryByRole("button", { name: /节点 far/ })).toBeNull();
+    // 分歧没有一个可高亮的答案——两行都点亮等于把分歧说成了共识。
+    expect(highlighted()).toEqual([]);
+    // 也不再拦下作者问一句：常驻反馈不该弹窗。
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("names the moment each candidate puts the passage at", () => {
-    openPlanWith([covering("main", "l1", "t2"), covering("side", "l2", "t4")]);
-    goToNowNode();
+  it("highlights nothing, and says nothing, when no node covers the caret", () => {
+    // 唯一的节点标在第一章，第三章的时间是沿用来的——沿用不指向任何节点。
+    openPlanWith([covering("elsewhere", "l1", "t1", "c1")]);
 
-    const dialog = screen.getByRole("dialog");
-    // 冲突的正是时间，所以候选行右侧写的是各自标的那一刻。
-    expect(within(dialog).getByRole("button", { name: /节点 main/ })).toHaveTextContent(
-      "名册被点",
+    expect(highlighted()).toEqual([]);
+    // 没命中就是没有高亮：不出提示块，也不留那颗按钮。
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByLabelText("跳到此刻对应的计划节点")).toBeNull();
+  });
+
+  it("highlights the row on whichever line the node sits on", () => {
+    // 侧栏本来就把所有线的树都渲染出来，「节点在另一条线上」不再是一种失败。
+    openPlan();
+
+    const row = screen.getByRole("button", { current: true });
+    expect(row.textContent).toContain("核心诡计 · 青绫辨伪");
+    // 高亮不替作者换线：中间栏还停在主线上。
+    expect(screen.getByLabelText("节点标题")).not.toHaveValue(
+      "核心诡计 · 青绫辨伪",
     );
-    expect(within(dialog).getByRole("button", { name: /节点 side/ })).toHaveTextContent(
-      "南市火后",
-    );
   });
 
-  it("groups the candidates by the line each sits on", () => {
-    openPlanWith([covering("main", "l1", "t2"), covering("side", "l2", "t4")]);
-    goToNowNode();
+  it("drops the sidebar's note about which layer is editable", () => {
+    openPlan();
+    expect(screen.queryByText(/最深的一层在线上编辑/)).toBeNull();
 
-    const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByText("主线")).toBeInTheDocument();
-    expect(within(dialog).getByText("北衙旧案")).toBeInTheDocument();
-  });
-
-  it("selects the candidate the author settles on, line and all", () => {
-    openPlanWith([covering("main", "l1", "t2"), covering("side", "l2", "t4")]);
-    goToNowNode();
-
+    // 中间栏祖先层卡片上那个「参考与导航」讲的是另一件事，留着。
     fireEvent.click(
-      within(screen.getByRole("dialog")).getByRole("button", {
-        name: /节点 side/,
-      }),
+      screen.getByRole("button", { name: "下钻到沈砚入巡夜司" }),
     );
-    expect(screen.getByLabelText("节点标题")).toHaveValue("节点 side");
+    expect(screen.getAllByText("参考与导航").length).toBeGreaterThan(0);
+  });
+});
+
+// --- 顶栏「此刻」只跟当前页 --------------------------------------------------
+
+const nowStrip = () => screen.getByRole("group", { name: "此刻" });
+const goTo = (surface: string) =>
+  fireEvent.click(screen.getByRole("button", { name: surface }));
+
+/**
+ * 把两页都拨到别处，然后停在创作页上。
+ *
+ * 世界观页从版本轴上拨，时间轴页从它自己的列表上拨——两页各有各的查看时间，
+ * 这个 fixture 的全部意义就是让它们同时不在此刻上。
+ */
+function dialBothPagesAway() {
+  render(
+    <SessionProvider work={work}>
+      <VariantA />
+    </SessionProvider>,
+  );
+  goToChapterThree();
+
+  goTo("时间轴");
+  fireEvent.click(
+    within(screen.getByLabelText("筛选时间点").closest("aside")!).getByRole(
+      "button",
+      { name: /结案前夜/ },
+    ),
+  );
+
+  goTo("世界观");
+  fireEvent.click(
+    within(screen.getByRole("group", { name: "版本轴" })).getByRole("button", {
+      name: /^查看 名册被点/,
+    }),
+  );
+}
+
+describe("此刻 strip: only the page in front of the author", () => {
+  it("names one page's drift at a time, whichever page that is", () => {
+    dialBothPagesAway();
+
+    // 两页都拨走了，但世界观页上只说世界观页的事，也只给它那一颗按钮。
+    expect(nowStrip()).toHaveTextContent("世界观页正在查看「名册被点」");
+    expect(nowStrip()).not.toHaveTextContent("时间轴页正在查看");
+    expect(screen.getByLabelText("世界观页回到此刻")).toBeInTheDocument();
+    expect(screen.queryByLabelText("时间轴页回到此刻")).toBeNull();
+
+    goTo("故事计划");
+    fireEvent.click(screen.getByRole("button", { name: "时间轴" }));
+
+    // 换一页，换一条——另一页的漂移原样留着，只是不在这条栏上喊。
+    expect(nowStrip()).toHaveTextContent("时间轴页正在查看「结案前夜」");
+    expect(nowStrip()).not.toHaveTextContent("世界观页正在查看");
+    expect(screen.getByLabelText("时间轴页回到此刻")).toBeInTheDocument();
+    expect(screen.queryByLabelText("世界观页回到此刻")).toBeNull();
+  });
+
+  it("says nothing on the write page, 此刻 itself aside", () => {
+    dialBothPagesAway();
+    goTo("创作");
+
+    // 创作页没有自己的查看时间，别页拨到哪儿它都做不了什么。
+    expect(screen.queryByText(/正在查看/)).toBeNull();
+    expect(screen.queryByLabelText(/回到此刻/)).toBeNull();
+    // 左边那句只读的「此刻 X」不受影响。
+    expect(nowStrip()).toHaveTextContent(/此刻\s*青绫抵司/);
+  });
+
+  it("says nothing on the plan page's other panes either", () => {
+    dialBothPagesAway();
+    goTo("故事计划");
+    fireEvent.click(screen.getByRole("button", { name: "节点树" }));
+
+    // 树和时序图都不按查看时间读，替它们报一句「正在查看别处」是在说
+    // 一件屏幕上不成立的事。
+    expect(screen.queryByText(/正在查看/)).toBeNull();
+    expect(screen.queryByLabelText(/回到此刻/)).toBeNull();
+    expect(nowStrip()).toHaveTextContent(/此刻\s*青绫抵司/);
+
+    fireEvent.click(screen.getByRole("button", { name: "时序图" }));
+    expect(screen.queryByText(/正在查看/)).toBeNull();
+    expect(screen.queryByLabelText(/回到此刻/)).toBeNull();
   });
 });
