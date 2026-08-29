@@ -238,6 +238,24 @@
   一句「等结论出来我再处理」是计划不是动作，回合一结束就没人在等，worker 报上来的东西
   只会躺在收件箱里。自查一招：`orca terminal read --terminal <自己的 handle>`，
   看状态栏有没有 `N shell`；没有就是没在等
+- **收尾的 `check` 必须带上一轮的 `--ack <delivery_id>`**（2026-08-30 查明）。绑定 Run
+  **会一直重放同一批投递直到 ack**（`check --help` 原文）。只跑 `check --wait` 不 ack，
+  队列被旧批顶死原地打转，新消息永远排在后面进不来。
+  **「`--wait` 立刻返回同一条」是没 ack 的症状，不是通道故障**——我曾据此误判「dispatch 通道
+  不可靠」并上报，错了。一条 2026-08-28 的越界请示就这么卡了两天（见决策 #21）。
+
+- **`--return-preamble` 的输出千万别用 `tail` 截**。前导**只在 dispatch 当刻产生、不落库**，
+  `dispatch-show` 只回状态行不回正文，截掉就再也取不回来。**一律 `> 文件`，再核对字节数与
+  TASK 段**。取不回时的唯一出路：`worker-abandon --dispatch <ctx>` 围掉旧 dispatch
+  （保留终端进程）→ `task-update --status ready` → 重新 dispatch。
+
+- **`worker-start` 报 `dispatch_input: agent_prompt_stalled` 之后，那个失败的 dispatch 仍然是
+  active**，会挡住 `task-update --status ready`（「cannot move to ready while Dispatch … is
+  active」）。完整顺序是：`worker-start`（预期失败）→ **`worker-abandon` 掉它报出的 ctx** →
+  `task-update --status ready` → `dispatch --return-preamble > 文件` → `terminal send --enter`。
+
+- **`--effort` 必须配 `--model`**，单独给会被拒。
+
 - **长任务书一律写文件、只发一行路径**（2026-08-30 用户裁定）。往输入行灌几千字本身就是
   那条吃字故障的触发条件；任务书先提交到 base 分支，派工消息里只给「分支 + 仓库内相对路径」。
   **放行阀**：改动小、只碰一两个文件时，通道再吃一次就别再修了——协调端自己实现、提交，
