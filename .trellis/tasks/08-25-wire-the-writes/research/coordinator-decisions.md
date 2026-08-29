@@ -151,3 +151,53 @@ timeline+TreePicker 87）。
 ~~1. cards 树波 2 到底怎么写卡片。~~ **2026-08-26 已解决。** CONTROL 跨树问过，答案是**它没定型**——`citp-fe-cards` 那条线只写了四件读侧的事，写入机制是它规划里的一个真空缺，由它自己核出来的。裁定：**写入机制由本树定、citp 照做**，规格见 `write-path-contract.md`。它先落地，等于替四片先验一遍机制。
 
 1. **失败提示的具体措辞**。`design.md` 4.2 与 `write-path-contract.md` 4.2 那两张表是我写的，作者可能有自己的说法。可以晚一步定，不阻塞实现。
+
+---
+
+## B6 · 一条迟到两天的越界请示（2026-08-30 补答）
+
+### 决策 #21 — 授权补 `test-setup.ts` 的 `/time-nodes/` 删除分支，另派一条小线做
+
+波 4 的 worker 在 **2026-08-28 12:24** 通过 `orca orchestration ask` 发过一条越界请示，
+选项是「授权我改 test-setup.ts / 不改，写进报告交评审 / 你先别动我来处理」。
+**我从没答复**——不是我判断了不回，是那条消息一直没到我眼前。
+
+根因：`orca orchestration check` 的绑定 Run **会一直重放同一批投递，直到 `--ack <delivery_id>`**
+（`check --help`：「A bound Run replays the same Delivery until --ack; process every message
+before acknowledging.」）。我此前每轮收尾都只跑 `check --wait`，从不 ack，于是队列顶着
+一批旧消息原地打转，`--wait` 每次立刻返回同一条，新消息全排在它后面进不来。
+我一度把这个现象读成「通道坏了 / worker_done 报不出来」，**读错了**——通道一直是好的，
+是我没按协议确认。波 4 交付里那句「一条越界请示未获答复」说的就是这条。
+
+### 请示的内容属实，且波 4 已经合入，所以这个洞现在在 `wire-the-writes` 上
+
+2026-08-30 我逐条核过：
+
+| 事实 | 位置 |
+| --- | --- |
+| 删时刻走 `sendDeletion(path, true)`，期望 `deleted`（另有 `cleared` 要对账） | `frontend/src/api/writes.ts:644`、`:47` |
+| 没有 `deleted` 就判 `invalid_response`，措辞「删除响应里没有…」 | `writes.ts:288-298` |
+| 默认桩的 `deletionBody` 只有 concepts / relations / plan-nodes / text-refs 四条分支 | `frontend/src/test-setup.ts:42-108` |
+| 没匹配上就 `return null`，DELETE 于是只回 `{revision}` | `test-setup.ts:124` |
+
+worker 当时还跑了探针，实测到 `writeError`「时间轴「南市火后」没能从包里删掉…」、
+节点被回滚放回、`saveStatus=error`。
+
+**为什么今天还是绿的**：`TimelineWorkbench.test.tsx` 那四处删除（`:174/:190/:434/:444`）的断言是
+同步的，回滚落在断言之后。**这四条测试今天绿，绿的原因和它们问的事情无关**——正是那个文件
+开头自己警告过的间歇性失败。按 `.trellis/spec/guides/can-this-check-fail.md` 的说法：
+它们的红不可达，所以它们的绿不是信息。
+
+### 怎么做
+
+**授权**（等于当初三个选项里的第一个），但**不由波 4 那条已经结束的线做，另派一条小线**：
+照 `plan-nodes` 那条分支的形状补 `/time-nodes/`，`deleted` 取子树 id，`cleared` 按种子的四组算
+（计划节点 / 对应正文 / 钉在该时刻的章 / 卡片快照——`writes.ts:47` 列的就是这四样）。
+
+交付必须带一条**能证伪**的东西：把新分支的 `deleted` 改成只回它自己一条 → 对应测试必须红；
+并且把那四处删除的断言改成能看见回滚（否则补了桩也仍然是「怎么改都绿」）。
+
+### 留给下次的操作规矩
+
+**每轮收尾的 `check` 必须带上一轮的 `--ack`**，否则新消息永远排在旧批后面进不来。
+「`--wait` 立刻返回同一条」是队列没 ack 的症状，不是通道故障——别再往通道上修。
