@@ -1,12 +1,9 @@
 import {
-  nodeById,
-  nodeNumber,
   standingAt,
   timeNodesInFolder,
   timeOrder,
   timePointUsage,
   timeTitle,
-  type PlanNodeChoice,
 } from "./model";
 import { stepUpdate } from "./versionRail";
 import type { NarrativePoint, Tensed, Work } from "./types";
@@ -210,55 +207,6 @@ export function conceptPickerRows(work: Work, exclude: string[] = []): PickerRow
       });
     });
   });
-  return rows;
-}
-
-/**
- * The candidate plan nodes, grouped by the line each sits on.
- *
- * This picker only ever opens to settle an ambiguity, so it lists the
- * candidates and nothing else: the whole tree would bury the two rows that are
- * actually in question. The line is what tells them apart at a glance — the
- * ambiguity is usually 主线 against a side line — and the moment each one puts
- * the passage at is the hint, because that disagreement is the reason there is
- * a question to answer.
- *
- * A node's number carries its path, so the candidates need no ancestor rows to
- * be locatable.
- */
-export function planNodePickerRows(
-  work: Work,
-  choices: readonly PlanNodeChoice[],
-): PickerRow[] {
-  const rows: PickerRow[] = [];
-
-  work.lines.forEach((line) => {
-    const held = choices.filter(
-      (choice) => nodeById(work, choice.nodeId)?.lineId === line.id,
-    );
-    if (held.length === 0) return;
-    rows.push({
-      id: `line:${line.id}`,
-      label: line.title,
-      depth: 0,
-      selectable: false,
-      hint: `${held.length}`,
-      expandable: true,
-    });
-    held.forEach((choice) => {
-      const node = nodeById(work, choice.nodeId)!;
-      const number = nodeNumber(work, node.id);
-      rows.push({
-        id: node.id,
-        label: number ? `${number} ${node.title}` : node.title,
-        depth: 1,
-        selectable: true,
-        hint: timeTitle(work, choice.timePointId),
-        expandable: false,
-      });
-    });
-  });
-
   return rows;
 }
 
