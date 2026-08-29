@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { SessionProvider } from "../session";
 import { work } from "../fixture";
@@ -27,6 +27,47 @@ const rowStates = () =>
     if (!caret) return [];
     return [`${caret.getAttribute("data-caret")}:${button.textContent?.trim() ?? ""}`];
   });
+
+/** 顶栏那颗点念出来的那个词：保存中 / 已保存 / 未保存（`VariantA` 的 `SaveDot`）。 */
+const dot = () => screen.getByTestId("save-status").textContent ?? "";
+
+/**
+ * 等这一笔写入**走完一个来回**再断言。
+ *
+ * 删除是这一页上唯一会发真请求的操作，而**回滚是 `.then()` 里跑的**：它落在断言
+ * 之前还是之后，取决于那一次的微任务排布（`test-setup.ts` 开头警告的正是这件事）。
+ * 同步断言「删掉的那一行不在屏幕上了」于是问不出任何东西——它在回滚把那一行放回来
+ * 之前就已经看过一眼了，所以桩回什么它都绿。
+ * 按 `.trellis/spec/guides/can-this-check-fail.md`：**绿只有在红可达时才是信息。**
+ *
+ * `submit` 是同步把这一档推成「保存中」的（`writeQueue.ts:443`），所以「不再是保存
+ * 中」就是这一笔已经收场——成了是「已保存」，砸了是「未保存」。
+ */
+const settled = () => waitFor(() => expect(dot()).not.toContain("保存中"));
+
+/**
+ * 横条上那句话，没有横条就是 `null`（`VariantA` 的 `WriteErrorNotice`）。
+ *
+ * 取 `textContent` 而不是断言元素本身为空，是为了让红的时候**失败信息里就是那句
+ * 话**——「时间轴「…」没能从包里删掉…」直接印出来，而不是一句「收到了一个
+ * HTMLElement」，还要再回来一趟才知道是哪一样对不上。
+ */
+const writeErrorText = () => screen.queryByRole("alert")?.textContent ?? null;
+
+/**
+ * 这一次测试里真发出去的那些删除请求的地址。
+ *
+ * 只挑 `DELETE`，不问「一个请求都没发过吗」：上面那条改名的测试留了一笔防抖里的
+ * `PATCH`，它会在后面某一条测试的桩上落地（`fetch` 是每条测试各装一个的）。那笔
+ * 与删不删无关，把它算进来只会让这条断言随测试顺序时红时绿。
+ */
+const deletionsSent = () =>
+  vi
+    .mocked(fetch)
+    .mock.calls.filter(
+      ([, init]) => (init?.method ?? "GET").toUpperCase() === "DELETE",
+    )
+    .map(([input]) => String(input));
 
 describe("timeline page", () => {
   it("opens instead of leaving the toggle inert", () => {
@@ -167,7 +208,7 @@ describe("timeline page", () => {
     });
   });
 
-  it("spells out the damage before deleting a moment", () => {
+  it("spells out the damage before deleting a moment", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     openTimeline();
     fireEvent.click(screen.getByRole("button", { name: /青绫抵司/ }));
@@ -178,17 +219,34 @@ describe("timeline page", () => {
     expect(prompt).toContain("处对应正文");
     expect(prompt).toContain("个章节钉住");
     expect(prompt).toContain("张设定/关系卡");
-    // 取消就什么都不做。
+
+    /**
+     * 取消就什么都不做——而「什么都不做」是一个**缺席**，缺席本身不是证据。
+     * 「那一行还在屏幕上」在答了「否」和「答了否却照删、只是回滚又把它放了回来」
+     * 这两种情况下长得一模一样，所以这里问的是**有没有请求发出去**，那是这两件事
+     * 唯一分得开的地方。
+     */
+    await settled();
+    expect(deletionsSent()).toEqual([]);
+    expect(writeErrorText()).toBeNull();
     expect(screen.getByRole("button", { name: /青绫抵司/ })).toBeInTheDocument();
     confirm.mockRestore();
   });
 
-  it("clears the references a deleted moment leaves behind", () => {
+  it("clears the references a deleted moment leaves behind", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     openTimeline();
     fireEvent.click(screen.getByRole("button", { name: /青绫抵司/ }));
     fireEvent.click(screen.getByRole("button", { name: "删除" }));
 
+    /**
+     * 先等这一笔落地，再看屏幕。青绫抵司身上挂着四组引用（计划节点 n3、对应正文
+     * ref-n8-3、第三章的钉住、三张卡的快照与存在区间），所以这一条同时是**那份
+     * `cleared` 对不对得上**的检查：桩少数一组，删除当场判 cascade_mismatch，四个
+     * 槽一起回滚，这一行就会被放回来。
+     */
+    await settled();
+    expect(writeErrorText()).toBeNull();
     expect(screen.queryByRole("button", { name: /青绫抵司/ })).toBeNull();
 
     // 计划页的对应时间选择里也不该再有它。
@@ -198,6 +256,30 @@ describe("timeline page", () => {
     expect(
       within(picker).queryByRole("button", { name: "选择 青绫抵司" }),
     ).toBeNull();
+    confirm.mockRestore();
+  });
+
+  /**
+   * 删文件夹连里面的时刻一起走——**这一页上唯一一处 `deleted` 会多于一条的删除**。
+   * 上面那两条删的都是叶子时刻，「子树漏掉了」在它们身上看不出来：一个没有子节点
+   * 的时刻，整棵子树就是它自己。要让「子树算错了」变红，得真删一棵有内容的。
+   */
+  it("takes the moments inside a folder down with it", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    openTimeline();
+    // 点两下：行既选中也折叠，第二下把它重新展开——里面那三个时刻要留在屏幕上，
+    // 才看得见它们有没有被放回来。
+    fireEvent.click(screen.getByRole("button", { name: /青绫案发/ }));
+    fireEvent.click(screen.getByRole("button", { name: /青绫案发/ }));
+    fireEvent.click(screen.getByRole("button", { name: "连内容删除" }));
+
+    await settled();
+    expect(writeErrorText()).toBeNull();
+    ["青绫案发", "青绫抵司", "南市火后", "结案前夜"].forEach((title) => {
+      expect(
+        screen.queryByRole("button", { name: new RegExp(title) }),
+      ).toBeNull();
+    });
     confirm.mockRestore();
   });
 });
@@ -421,7 +503,7 @@ describe("timeline dragging", () => {
 });
 
 describe("timeline at scale", () => {
-  it("offers to clear every unreferenced moment at once", () => {
+  it("offers to clear every unreferenced moment at once", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     openTimeline();
     // 先造两个没人引用的时间点。
@@ -432,16 +514,28 @@ describe("timeline at scale", () => {
     expect(screen.getByText("2 个时间点没有任何引用")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "全部删除" }));
+    // 两笔删除，两个来回。回滚会把这两个时刻放回来，而它们仍然没人引用——「无引用」
+    // 这一档于是重新数得出东西来，所以这条空列表的断言要等链收场之后再问。
+    await settled();
+    expect(writeErrorText()).toBeNull();
     expect(screen.getByText("没有符合的时间点。")).toBeInTheDocument();
     confirm.mockRestore();
   });
 
-  it("leaves referenced moments alone when clearing", () => {
+  it("leaves referenced moments alone when clearing", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     openTimeline();
     fireEvent.click(screen.getByRole("button", { name: "新建时间点" }));
     fireEvent.click(screen.getByRole("button", { name: "无引用" }));
     fireEvent.click(screen.getByRole("button", { name: "全部删除" }));
+
+    /**
+     * 这一条问的是「有引用的那些一个都没动」，而一次失败的删除**回滚之后屏幕也是
+     * 原样**——所以光看青绫抵司还在，答不出「它是没被删」还是「它被删了又被放回
+     * 来」。横条是这两件事分得开的地方：真没动的话，那上面一句话都没有。
+     */
+    await settled();
+    expect(writeErrorText()).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "全部" }));
     expect(listRow(/青绫抵司/)).toBeInTheDocument();
