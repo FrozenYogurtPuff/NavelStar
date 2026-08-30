@@ -59,7 +59,8 @@ def test_get_agent_thread_returns_404_for_unknown_thread(seeded: Path) -> None:
     assert response.status_code == 404
 
 
-def test_agent_chat_reports_unconfigured_model_without_500(seeded: Path, monkeypatch) -> None:
+def test_agent_chat_reports_unconfigured_model_without_500(seeded: Path, monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
     response = TestClient(create_app(seeded)).post(
         "/agent/chat",
         headers={"x-agent-thread-id": "thread-1", "x-agent-focus": "{}"},
@@ -68,7 +69,7 @@ def test_agent_chat_reports_unconfigured_model_without_500(seeded: Path, monkeyp
     assert response.status_code == 503
     assert response.json() == {
         "error": "model_not_configured",
-        "detail": "未配置模型；请设置 NAVELSTAR_AGENT_MODEL 或 OPENAI_MODEL",
+        "detail": "未配置模型；请前往项目设置配置模型",
     }
 
 

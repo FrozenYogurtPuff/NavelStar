@@ -139,7 +139,7 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         from fastapi.responses import JSONResponse
         return JSONResponse(status_code=503, content={
             "error": "model_not_configured",
-            "detail": "未配置模型；请设置 NAVELSTAR_AGENT_MODEL 或 OPENAI_MODEL",
+            "detail": "未配置模型；请前往项目设置配置模型",
         })
     from fastapi import HTTPException
     body_reader = request.__getattribute__("body")

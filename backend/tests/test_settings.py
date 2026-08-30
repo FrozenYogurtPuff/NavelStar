@@ -132,17 +132,18 @@ def test_effort_retry_behaviour_and_memory(monkeypatch) -> None:
     model = EffortRetryModel("demo", provider=OpenAIProvider(api_key="-"))
     messages = [ModelRequest([UserPromptPart(content="hello")])]
     settings = {"openai_reasoning_effort": "medium"}
+    request_messages = messages  # type: ignore[assignment]
     async def run() -> None:
         with pytest.raises(RuntimeError, match="model_not_found"):
-            await model._completions_create(messages, False, settings, ModelRequestParameters())  # type: ignore[arg-type]
+            await model.request(request_messages, settings, ModelRequestParameters())  # type: ignore[arg-type]
         assert len(calls) == 1
         calls.clear(); mode[0] = "unsupported"
-        await model._completions_create(messages, False, settings, ModelRequestParameters())  # type: ignore[arg-type]
+        await model.request(request_messages, settings, ModelRequestParameters())  # type: ignore[arg-type]
         assert len(calls) == 2
         assert "openai_reasoning_effort" in calls[0]
         assert "openai_reasoning_effort" not in calls[1]
         calls.clear(); mode[0] = "memory"
-        await model._completions_create(messages, False, settings, ModelRequestParameters())  # type: ignore[arg-type]
+        await model.request(request_messages, settings, ModelRequestParameters())  # type: ignore[arg-type]
         assert len(calls) == 1
         assert "openai_reasoning_effort" not in calls[0]
         _EFFORT_UNSUPPORTED.clear()
