@@ -1,0 +1,168 @@
+import type { MaskedApiKey, ReasoningEffort } from "../api/settings";
+
+/**
+ * 设置面板的判断，一条 React 都不含。
+ *
+ * 和 `history/versions.ts` 分家的理由相同：界面点得动、判断验不动。「没碰输入框
+ * 时该发什么」「启用池该由哪几份并出来」「那句常驻说明怎么写」都是能单独钉住的
+ * 事实，混进组件里之后唯一的验证方式就是点一遍界面——而那种测试问的是渲染。
+ */
+
+/** 模态框的标题，也是入口按钮上的那四个字——两处必须是同一份。 */
+export const SETTINGS_TITLE = "项目设置";
+
+/** 左侧分类。**由数组驱动**：加一项是加数据，不是改结构（design 8.7）。 */
+export type SettingsCategoryId = "model";
+
+export type SettingsCategory = { id: SettingsCategoryId; label: string };
+
+/**
+ * 第一版只有一项。
+ *
+ * **不预置灰掉的「外观 / 导出」占位。** 一个点不开的分类在作者眼里不是「以后会
+ * 有」，是「这里坏了」——空分类比没有分类更像 bug（design 8.7）。
+ */
+export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [{ id: "model", label: "模型" }];
+
+/**
+ * key 输入框的状态。
+ *
+ * 「有没有被碰过」是一个**独立于内容**的事实，不能从「输入框是不是空的」推出来：
+ * 空输入框既可能是「作者没管它」（要保持不变），也可能是「作者把它清空了」
+ * （要显式清除）。两者发出去的东西不一样，所以这里记的是有没有碰过。
+ */
+export type KeyEdit = { touched: false } | { touched: true; value: string };
+
+export const UNTOUCHED_KEY: KeyEdit = { touched: false };
+
+/**
+ * 这一次 PUT 该把 `apiKey` 发成什么（后端 `settings.py:104` 的三态）。
+ *
+ * - 没碰过 → `null` → 后端保持已存的那一份不变。
+ * - 碰过、空串 → `""` → 显式清除。
+ * - 碰过、非空 → 覆盖。
+ *
+ * **绝不能把 `hint` 当成「当前值」回填进输入框再原样发回来**：那会把遮蔽串
+ * `…f4a2` 当成真 key 存进配置文件，而界面上一切看起来都正常——下一次对话才会
+ * 以一句 401 的形式露出来，而那时没人会想到是设置面板把 key 吃掉了。
+ */
+export function apiKeyForSave(edit: KeyEdit): string | null {
+  return edit.touched ? edit.value : null;
+}
+
+/**
+ * 输入框里的 Base URL 已经和**读回来的那一份**不一样了。
+ *
+ * 比的是「读回来的那一份」而不是「上一次渲染的那一份」：作者在框里敲字的过程中
+ * 每一帧都在变，但那不叫换了服务商；换没换，只有和服务端存着的那一份比才知道。
+ * `null` ＝ 还没读到，那时什么都不知道，一律当没换。
+ */
+export function baseUrlChanged(typed: string, stored: string | null): boolean {
+  return stored !== null && typed !== stored;
+}
+
+/**
+ * 发给服务商那两条路（拉列表 / 保存）时，`apiKey` 该是什么。
+ *
+ * 比 `apiKeyForSave` 多问一件事：**Base URL 换了没有。**
+ *
+ * 换了、而 key 输入框没被碰过，发的是 `""` 而不是 `null`。两者在界面上都是「作者
+ * 没动那个框」，发出去必须不一样：`null` 的意思是「用已存的那把」，而已存的那把
+ * 是**上一个服务商的**——照 `null` 发出去，本机后端会拿着 A 家的密钥去连 B 家，
+ * 而 B 家在自己的日志里就收到了 A 家的密钥。作者做的事只是改了个地址。
+ *
+ * `""` 的意思是「这一次别用已存的那把」。它落到保存上就是把那把 key 清掉——本来
+ * 也该清：它跟着上一个地址走，留着只会在下一次被再发一遍。面板上那句
+ * `OTHER_PROVIDER_KEY_NOTE` 就是为这件事写的，两者必须同时在。
+ */
+export function apiKeyForProvider(edit: KeyEdit, typed: string, stored: string | null): string | null {
+  if (edit.touched) return apiKeyForSave(edit);
+  return baseUrlChanged(typed, stored) ? "" : apiKeyForSave(edit);
+}
+
+/**
+ * Base URL 换了、key 还没重填时，面板上**一直**挂着的那句话。
+ *
+ * 不做成 toast、不做成一闪而过的东西：作者可能先改地址、去别处翻一遍新 key、
+ * 几分钟后才回来。一句只出现两秒的提示，在他回来的时候什么都不剩，而屏幕上
+ * 「已配置 · …cdef」还挂在那儿——他会以为 key 是好的。
+ */
+export const OTHER_PROVIDER_KEY_NOTE =
+  "Base URL 变了。已存的那把 key 是上一个服务商的，这一次不会再用它——请重新填一把这个服务商的 key。";
+
+/** 那句话现在该不该在。没存过 key 就没什么可警告的，那时不写。 */
+export function showsOtherProviderKeyNote(
+  edit: KeyEdit,
+  typed: string,
+  stored: string | null,
+  configured: boolean,
+): boolean {
+  return !edit.touched && configured && baseUrlChanged(typed, stored);
+}
+
+/** key 的状态说明。**只用遮蔽串，永远不碰明文**——前端根本没有拿到明文的路。 */
+export function keyStatusLabel(key: MaskedApiKey): string {
+  if (!key.configured) return "未配置";
+  return key.hint === null ? "已配置" : `已配置 · ${key.hint}`;
+}
+
+/**
+ * 勾选启用池时列出来的候选。
+ *
+ * 三份并起来，顺序稳定、去重：拉回来的（`availableModels`）、已经勾上的
+ * （`enabledModels`，可能是上一台机器上拉到、这次没拉的）、以及作者这次手填的。
+ *
+ * **已经勾上的那些必须在**：否则一次拉取失败就会让作者眼睁睁看着自己的选择从
+ * 列表里消失，而配置文件里其实还在。
+ */
+export function modelPool(
+  available: readonly string[],
+  enabled: readonly string[],
+  added: readonly string[],
+): string[] {
+  const seen = new Set<string>();
+  const pool: string[] = [];
+  for (const name of [...available, ...enabled, ...added]) {
+    if (name === "" || seen.has(name)) continue;
+    seen.add(name);
+    pool.push(name);
+  }
+  return pool;
+}
+
+/**
+ * 落库的 effort 里，界面认得的那一档。
+ *
+ * SDK 有七档，后端收四档（多一个 `"none"`），**界面只出三档 + 「不指定」**
+ * （design 8.5）：作者要的是「想深一点还是快一点」，七档只会让人停下来研究档位
+ * 差别。认不出来的一律显示成「不指定」，而不是画一个空的下拉——包括后端允许、
+ * 界面不出的 `"none"`。
+ */
+export function effortChoice(stored: string | null): ReasoningEffort | null {
+  return stored === "low" || stored === "medium" || stored === "high" ? stored : null;
+}
+
+/** 下拉里「不指定」那一项的值。选中它发出去的是 `null`，不是这个字符串。 */
+export const EFFORT_UNSPECIFIED = "";
+
+export const EFFORT_LABELS: Record<ReasoningEffort, string> = {
+  low: "低",
+  medium: "中",
+  high: "高",
+};
+
+/**
+ * 面板顶部那句**常驻**说明：哪一半跟机器走、哪一半跟书走，以及 key 存在哪个文件。
+ *
+ * 路径是后端给的（`configPath`），**不在这里拼**。字段还没到位时退到不写绝对
+ * 路径的那一句，而不是猜一条出来：key 是明文存在一个 `0600` 文件里的，作者有权
+ * 知道它在哪（design 8.2），但指错地方比不指更糟。
+ */
+export function storageNote(configPath: string | null): string {
+  const where =
+    configPath === null ? "用户级配置文件" : `用户级配置文件（${configPath}）`;
+  return (
+    `Base URL、API key、启用哪些模型跟这台机器走，明文存在${where}；` +
+    `这本书选中的模型与 thinking effort 跟这本书走，存在作品包里，换台机器打开还是它。`
+  );
+}

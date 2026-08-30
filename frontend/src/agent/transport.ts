@@ -126,6 +126,8 @@ export function makeChatFetch(
 export type ModelProbe =
   | { kind: "configured" }
   | { kind: "not_configured"; message: string }
+  /** 配了，但这本书指定的那个本机没启用。停用的动作相同，说的话不同。 */
+  | { kind: "unavailable"; message: string }
   | { kind: "unreachable" };
 
 /**
@@ -139,13 +141,21 @@ export type ModelProbe =
  * 于是
  *
  * - 没配模型：`503 {"error":"model_not_configured"}`（在读 body 之前就返回了）
+ * - 配了、但这本书那个没启用：`503 {"error":"model_unavailable"}`（同上，
+ *   后端 `agent.py:132` 在同一个位置抛）
  * - 配了模型：`400 request body must be non-empty JSON`（在校验焦点之前就返回了）
  *
  * 两条路都没走到建 thread / 落 round。**实测过**：探测之后 `collab.sqlite3` 的
  * `thread` 表里没有 `model-probe` 这一行。
  *
- * 只有明确的 503 才判「没配」。别的都当「配了」——把一个未知的失败读成「没配
- * 模型」，作者会去改一个本来就没错的配置。
+ * 判据是**错误码白名单**，不是状态码：`503` 在这个后端上不只表示「模型的事」，
+ * 写入排队冲突走的也是 `503`（`backend/app.py:361` 的 `write_busy_handler` 返回
+ * `{"error": "write_busy"}`）。按状态码判，一次正好撞上的写入冲突就会让整格对话
+ * 停用，并且告诉作者「去配模型」——而他的模型一点问题都没有，配了也不会好。
+ *
+ * 白名单里只有 `model_not_configured` 和 `model_unavailable` 两个。**其余 503 一
+ * 律当「配了」**，行为和这次改动之前一个字不差：把一个未知的失败读成「没配模型」，
+ * 作者会去改一个本来就没错的配置。
  */
 export async function probeModel(baseFetch: typeof fetch = fetch): Promise<ModelProbe> {
   let response: Response;
@@ -160,8 +170,13 @@ export async function probeModel(baseFetch: typeof fetch = fetch): Promise<Model
   if (response.status !== 503) return { kind: "configured" };
   const body = await response.json().catch(() => null);
   const failure = classifyChatFailure(503, body);
-  if (failure.kind !== "model_not_configured") return { kind: "configured" };
-  return { kind: "not_configured", message: failure.message };
+  if (failure.kind === "model_not_configured") {
+    return { kind: "not_configured", message: failure.message };
+  }
+  if (failure.kind === "model_unavailable") {
+    return { kind: "unavailable", message: failure.message };
+  }
+  return { kind: "configured" };
 }
 
 /**

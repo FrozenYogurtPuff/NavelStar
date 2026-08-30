@@ -46,7 +46,7 @@ function stringField(body: unknown, key: keyof ErrorBody): string | null {
 }
 
 /** A request that came back, before anyone decides what the body had to hold. */
-type Answered =
+export type Answered =
   | { ok: true; payload: unknown }
   | { ok: false; failure: WriteFailure };
 
@@ -57,8 +57,15 @@ type Answered =
  * their own fetch: the rules about what counts as a failure — 502-504 is
  * really "nothing is listening", the backend's own `error` slug otherwise —
  * are the sort that get fixed in one copy and not the other.
+ *
+ * Exported for `settings.ts`, which needs those same rules but **not** `send`:
+ * the four `/settings/*` routes answer `{saved: true}` / `{models: [...]}` and
+ * carry no `revision`, because settings are not work content (task design 8.3).
+ * Going through `send` would fail every one of them on a missing revision — and
+ * a settings client that re-read `/work` to "refresh" would be telling the app
+ * the work changed when it did not.
  */
-async function request(
+export async function request(
   path: string,
   method: string,
   body?: unknown,
