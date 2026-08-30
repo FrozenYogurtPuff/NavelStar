@@ -1071,6 +1071,8 @@ export interface components {
             reasoningEffort: string | null;
             /** Availablemodels */
             availableModels: string[];
+            /** Configpath */
+            configPath: string;
         };
         /** NarrativePoint */
         "NarrativePoint-Input": {
