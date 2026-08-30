@@ -5,7 +5,7 @@ import {
   PlainTextManuscript,
   type ManuscriptBeatBand,
 } from "./PlainTextManuscript";
-import { manuscriptParagraphRanges } from "./manuscript";
+import { manuscriptParagraphRanges, paragraphs } from "./manuscript";
 import type { BeatRangeUpdate, BeatTextRange } from "./types";
 
 /**
@@ -264,6 +264,24 @@ describe("节拍范围 · 在编辑器里拖", () => {
     // 这条在修之前断言的是 1 段(旧模型),翻面是对的,不是 bug。
     expect(manuscriptParagraphRanges(TYPED_LINES.text)).toHaveLength(4);
     expect(manuscriptParagraphRanges(BLANK_LINES.text)).toHaveLength(4);
+  });
+
+  it("两个切分函数说的是同一套话:paragraphs() 也是回车即分段", () => {
+    // `paragraphs()` 目前全仓没有调用点,但它是导出的,而且跟
+    // `manuscriptParagraphRanges` 同住一个文件、共用一套段落口径。真正的风险不是
+    // 「界面会坏」——没人调用它,界面坏不了——而是**两条规则各说各话**:改甲的时候
+    // 只改一个、漏掉另一个,以后谁接上这个导出就会拿到旧模型。这条守的是这个。
+    expect(paragraphs(TYPED_LINES.text)).toEqual([
+      "第一行文字",
+      "第二行文字",
+      "第三行文字",
+      "第四行文字",
+    ]);
+    // 对照:空行分段的那份,新旧两套规则都切成四段,单独看它拦不住任何东西。
+    expect(paragraphs(BLANK_LINES.text)).toHaveLength(4);
+    expect(paragraphs(TYPED_LINES.text)).toHaveLength(
+      manuscriptParagraphRanges(TYPED_LINES.text).length,
+    );
   });
 
   it("给没有范围的 B 划范围时,拖动没碰到的那部分 A 原样保住,绝不清零", () => {
