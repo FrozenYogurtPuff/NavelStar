@@ -280,3 +280,34 @@ worker 当时还跑了探针，实测到 `writeError`「时间轴「南市火后
 
 **但要改一处做法**：发现别处有同类物件，照旧报上来（这次报了，CONTROL 才发现自己漏裁），
 **报的时候直接带一句自己的建议**，CONTROL 按建议裁。这次没带建议，于是多挂了一轮待确认。
+
+### C2 · 节奏变更：不再按批叫验收；交付物是一个能整体跑的原型（2026-08-30）
+
+作者：「我这边没什么可测试的，继续做，等你们先合并出来一个可以测的原型再通知我。」
+
+- **停掉**「每批起 dev server 请作者来点」这个模式。继续做，做完自己收口，评审照跑。
+- 最终交付物 = **wtw + tap 合起来的一个原型**。
+- 因此这棵树**随时保持可合**。集成那一步 CONTROL 另派，不占本树。
+- 第 3 批挂账的 `TimelineWorkbench.test.tsx:122` PATCH 泄漏，原本挂在「等作者复验之后」，
+  复验这个闸门没了 —— **改挂在「集成之前」**，仍然是延后不是取消。
+
+### C3 · 交给集成的分支 = `wire-the-writes`（根树）（2026-08-30）
+
+ui4 已并回根树（`git merge-tree` 干跑零冲突，实际合并也零冲突），根树现在含全部七条线。
+选根树不选 `wtw-fe-ui4` 的理由：**批次分支名会一直往前挪（ui4→ui5→…），
+集成拿一个会挪的名字迟早拿错；根树是新批次落地的地方，名字不动。** 与 tap 侧对称。
+
+**更正 CONTROL 的一处事实**：ui2(`0afa24c`)、ui3(`6ef8ab9`) **本来就已经在根树里**，
+缺的只有 ui4 那一段 8 个提交（`70b79e8`..`e40abaf`，含甲 `8b50db1`）。
+
+### C4 · 与 tap 的 6 个冲突面文件，改动要克制（2026-08-30）
+
+```
+backend/app.py                      backend/tests/test_contract.py
+frontend/src/api/schema.ts          frontend/src/api/writes.ts
+frontend/src/variants/VariantA.tsx  frontend/src/variants/VariantAWrite.tsx
+```
+
+能不动就不动；非动不可就写小、写局部；**禁止顺手的重构与格式化**。
+第 5 批的主改动落在 `PlainTextManuscript.tsx`（不在名单里），
+`VariantAWrite.tsx` 最多动提示语那一行。
