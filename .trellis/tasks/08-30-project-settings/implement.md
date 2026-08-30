@@ -1,0 +1,98 @@
+# 执行计划：项目设置与模型配置
+
+父 [`implement.md`](../08-25-the-agent-proposes/implement.md) 的第 2A/2B/2C 节（派工教训）与第 3 节
+（**每份 worker 任务书必须包含的 11 条**）**原样适用**，此处不复述，派工时逐条抄进任务书。
+
+## 0 · 门禁状态
+
+**本文件写完时，本任务仍是 `planning`。** 未 `task.py start`、未开任何子 worktree、未动一行实现代码。
+等作者点头后才进入第 1 节。三个待拍板项（Q1/Q2/Q3，见第 4 节）**未全部回来之前不许开工**——
+Q1 决定错误码要不要新增，Q3 决定 effort 的失败路径，两条都在实现的第一天就会撞上。
+
+## 1 · 两块工作，串行不并行
+
+| 序 | worktree | 实现 | 评审 | 内容 |
+| --- | --- | --- | --- | --- |
+| 1 | `tap-be-settings` / `tap-be-settings-review` | **Pi** | **Claude** | 两个配置文件的读写、四个接口、`configured_model()` 换血 |
+| 2 | `tap-fe-settings` / `tap-fe-settings-review` | **Claude** | **Pi** | 设置模态框、模型面板、对话框右下选择器、停用态去路 |
+
+**命名**：不带 `w<N>`。这不是 tap 树的「第五块新工作」——波 3（变更清单）**从未开工**、波 4（结构类工具）
+**延后不是取消**，占用 `w5` 会让读的人以为前四块都做完了。按规范 `w<N>` 本就可省。
+若前端确实需要拆成两块，用 slug 区分（`tap-fe-settings-modal` / `tap-fe-settings-picker`），**仍不引入 `w5`**。
+
+**为什么串行**：前端 `npm run api:check` 拿生成的 openapi schema 对表，后端四个路由没合进来之前它必红。
+先后端、评审通过、合回 `the-agent-proposes`，再起前端。前端等待期间可以先做纯 UI 壳（不接 API 的那部分），
+但**不要**为了并行去手写一份假 schema——那正是「测量工具坏了看起来像被测对象坏了」的第八次。
+
+## 2 · 文件归属（只准动这些）
+
+**`tap-be-settings`**
+
+```
+backend/settings.py                 新增：两个配置文件的读写 + 遮蔽
+backend/agent.py                    改 configured_model()（agent 构造与工具注册不动）
+backend/app.py                      新增四条 /settings/* 路由
+backend/response_models.py          新增响应模型
+backend/tests/test_settings.py      新增
+backend/tests/test_agent.py         改 63–64 行那两条 monkeypatch.delenv（见 design 8.4）
+backend/tests/test_contract.py      把四条新路由加进 164 行的白名单集合
+backend/tests/test_no_content_leaks.py  加 key 泄漏守卫
+```
+
+**`tap-fe-settings`**
+
+```
+frontend/src/settings/**            新增：SettingsModal、模型面板、右下选择器
+frontend/src/variants/VariantA.tsx  253 行那个按钮接上 onClick（其余不动）
+frontend/src/agent/errors.ts        仅在 Q1 裁成 B 时新增 model_unavailable 分支
+frontend/src/agent/CollabThread.tsx 停用态加「去设置里配」入口
+frontend/src/api/**                 生成的类型跟着 openapi 更新
+```
+
+**两边都不许动**：`backend/history.py`、`backend/collab.py`、`backend/storage.py` 的迁移、
+`backend/projection.py`、`contracts/projection-golden.json`。本任务与它们无关，改到就是越界。
+
+## 3 · 验证（两边都跑，报告里贴实际数字）
+
+```
+后端：ruff check backend && mypy backend && python3 -m pytest backend -q
+前端：cd frontend && npm ci && npm run verify
+```
+
+起 verify 之前先 `uptime` 量负载——**负载会把绿变红，但永远不会把红变绿**（父 implement §2A-bis）。
+负载高于 ~15 时先等，不要把超时失败当成代码失败报上来。
+
+## 4 · 待作者拍板（三个 decision gate，2026-08-30）
+
+`orca orchestration ask` 走不通：本会话没有 active supervised Dispatch（Orca 重启后 dispatch 已结束），
+三次调用全部返回 `dispatch_inactive`。**这是照着返回值核实出来的，不是从 `ok` 推的。**
+改用 `orchestration task-create` + `gate-create`，问题挂在任务 `task_55361d84f7ee` 上，`gate-list` 已核实三条均为 `pending`：
+
+| # | gate | 问题 | 我的建议 | 影响 |
+| --- | --- | --- | --- | --- |
+| Q1 | `gate_d17b48121258` | 作品包指定的模型不在本机启用池时怎么办 | B：停用并提示去设置里选，**绝不静默换模型** | 决定要不要新增 `model_unavailable` 错误码（design 8.4 表第二行） |
+| Q2 | `gate_340ae0bfe2f0` | 右下选择器列的就是设置里勾选的启用池，确认 | 是 | 决定选择器的数据源 |
+| Q3 | `gate_34be076478e0` | `reasoning_effort` 不被支持时的表现 | C：照发→被拒则去键重试一次并记住 | 决定 design 8.5 的失败路径 |
+
+
+## 5 · 评审要盯的（除父 §4 通用清单外）
+
+| 门 | 可核对的检查 |
+| --- | --- |
+| key 不进包 | 配好 key、写点正文、存一份历史版本，然后 `grep -r` 整个 `.navelstar`（含 `history/*`）——**一个片段都搜不到**。把 key 故意写进包内任一文件，该测试**必须变红** |
+| key 不回显 | 四个接口的响应体全文里搜不到明文，**包括刚 `PUT` 完那一次的回包** |
+| 不偷环境变量 | 设 `OPENAI_API_KEY=leaked`、配置里不填 key → 发出去的请求带的不是 `leaked`。**这条要能红**：把 `api_key or "-"` 改回省略参数，测试必须变红 |
+| 停用态没退化 | 完全没配时仍是 `503 model_not_configured` 老码老文案；写作、历史版本、导入导出全部照常。删掉「去设置里配」的入口，测试**不**该红（那是 UI 增量）；改掉错误码，测试**必须**红 |
+| 还原不吃设置 | 存历史版本 → 改模型选择 → 还原 → **模型选择还是改后的那个**（design 8.1 的文件边界） |
+| 拉不到列表不卡死 | 把 base_url 指向一个不存在的域名：面板给出可读原因，**并且手填模型名这条路本来就在那儿**，不是失败后才冒出来 |
+| 配置文件容错 | 两个 `settings.json` 分别缺失 / 空对象 / 坏 JSON，六种情形应用都能起来，且设置面板说得清楚 |
+| 测试不写真实目录 | 全套测试跑完，`~/.config/navelstar/` **没有被创建或修改**（`NAVELSTAR_CONFIG_HOME` 有没有真的生效） |
+
+## 6 · 与其它波次的关系
+
+不依赖波 3、不解锁波 3、不改变波 4 的断点。详见 `design.md` 8.8。
+**波 3（`08-25-change-list`）至今未开工**——读到这份计划的人不要据此以为清单已经做完。
+
+## 7 · 不合并到 `main`
+
+本任务的产出合回 `the-agent-proposes`，由作者验收后统一决定。

@@ -15,6 +15,7 @@
 | [`08-25-agent-conversation-tools`](../08-25-agent-conversation-tools/prd.md) | 对话式协作与工具面（含投影下沉到后端） |
 | [`08-25-change-list`](../08-25-change-list/prd.md) | 变更清单：暂存、预览、逐项采纳、重新确认目标 |
 | [`08-25-history-versions`](../08-25-history-versions/prd.md) | 全局历史版本：手动 / 自动保存、切换、完整撤销 |
+| [`08-30-project-settings`](../08-30-project-settings/prd.md) | 项目设置模态框与模型配置（2026-08-30 追加，**不占波 1–4 编号**） |
 
 ## 一句话的产品判断（本轮的立足点）
 

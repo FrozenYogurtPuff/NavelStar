@@ -1,0 +1,140 @@
+# 技术设计：项目设置与模型配置
+
+本文是父 [`design.md`](../08-25-the-agent-proposes/design.md) 的**第 8 节**，编号沿用父文档的续号，
+只在这里展开。父文档第 1–7 节的约定（包内文件布局、投影、工具面、变更清单、历史版本、命名）全部继续有效。
+
+实测依据：[`research/pydantic-ai-provider-probe.md`](./research/pydantic-ai-provider-probe.md)
+
+## 8.1 两个落点，靠文件边界分开
+
+```
+~/.config/navelstar/settings.json        ← 用户级：base_url / api_key / 启用池   跟机器走
+<pkg>.navelstar/
+  work.sqlite3                           ← 作品内容。还原会整体替换它
+  settings.json                          ← 作品级：选中的模型 + reasoning effort  跟书走
+  collab.sqlite3                         ← 协作记录。不随还原回退
+  history/                               ← 快照。只装 work.sqlite3 的副本
+  derived/
+```
+
+**为什么作品级偏好不进 `work.sqlite3`**：`backend/history.py:233 restore_version()` 的原话是
+"replace only work.sqlite3 and clear derived"。放进去 = 还原到昨天会把模型选择一起回退。
+这和「协作记录不随还原回退」是同一条道理，也用同一种手段保证：**放在另一个文件里，让还原根本碰不到它**，
+而不是在还原逻辑里写一段「记得保留模型设置」。后者迟早会被下一个人漏掉。
+
+顺带：`history/` 只装 `work.sqlite3` 的 `VACUUM INTO` 副本，所以**包级 `settings.json` 也不进快照**——
+这正好也是 key 不进快照的第二重保障（第一重是 key 根本不在包里）。
+
+## 8.2 用户级配置文件
+
+- 路径：`${NAVELSTAR_CONFIG_HOME}` → `${XDG_CONFIG_HOME}/navelstar` → `~/.config/navelstar`，文件 `settings.json`。
+- **`NAVELSTAR_CONFIG_HOME` 这个覆写口不是可选项**：没有它，测试就会去写真实用户目录，
+  于是「key 存对了没有」这类断言要么不敢写、要么污染开发者的机器。有了它，测试跑在 tmp 里，守卫才敢真的读文件。
+- 权限 `0600`，创建时就设，不依赖 umask。
+- 格式 JSON，明文。**不做钥匙串/加密**：第一版加密只会把 key 换个地方放（解密密钥还得存在同一台机器上），
+  却要引入平台分支和新依赖。`~/.aws/credentials`、`~/.npmrc` 是同一套取舍。面板上如实写明它存在哪个文件。
+- 多个作品共享这一份，无需迁移逻辑：它本来就是「这台机器怎么连模型服务」。
+
+```jsonc
+// ~/.config/navelstar/settings.json
+{
+  "version": 1,
+  "provider": { "baseUrl": "https://api.example.com/v1", "apiKey": "sk-..." },
+  "enabledModels": ["gpt-5.2", "qwen3-max"]
+}
+```
+
+```jsonc
+// <pkg>.navelstar/settings.json
+{ "version": 1, "agent": { "model": "gpt-5.2", "reasoningEffort": "medium" } }
+```
+
+两个文件都要能**缺失、能是空对象、能是坏 JSON** 而不让应用起不来——坏 JSON 时按「未配置」处理并在设置面板里说清楚，
+而不是 500。这跟父 design 1.0A 对协作记录的处置是同一个取舍方向：**喂给人看的那条路要容错**。
+
+## 8.3 后端接口
+
+| 方法 | 路径 | 作用 |
+| --- | --- | --- |
+| `GET` | `/settings/model` | 合并视图：用户级（key 已遮蔽）+ 作品级 + 本机启用池 |
+| `PUT` | `/settings/provider` | 写用户级 base_url / api_key / 启用池 |
+| `POST` | `/settings/provider/models` | 向服务商拉模型列表（**会真的走网络**） |
+| `PUT` | `/settings/agent` | 写作品级 model + reasoningEffort |
+
+- 三个写接口**都不返回 `revision`**，也不 bump `work.revision`：设置不是作品内容，
+  不该让前端以为作品变了而去重载。新路由要进 `backend/tests/test_contract.py:164` 的白名单（那是个全等集合，漏了会红）。
+- `POST /settings/provider/models` 单独成一条、不塞进 `PUT` 里：拉列表是**有网络副作用、会慢、会失败**的动作，
+  和「保存配置」的成功语义完全不同。合在一起会逼出「保存成功但列表没拉到算不算成功」这种没法回答的状态。
+- key 的返回形状固定为 `{"configured": true, "hint": "…f4a2"}`（末四位），**永不回明文，刚写入那次也不回显**。
+  一旦存在一条能吐明文的路径，就会有人复用它。
+
+## 8.4 模型怎么构造（替换 `backend/agent.py:93 configured_model()`）
+
+现在：`os.getenv("NAVELSTAR_AGENT_MODEL") or os.getenv("OPENAI_MODEL")` → 返回字符串。
+改成：读两个配置文件，返回**构造好的 `OpenAIChatModel` 对象**（或 `None`）。
+
+```
+OpenAIChatModel(work_settings.model,
+                provider=OpenAIProvider(base_url=user.baseUrl, api_key=user.apiKey or "-"))
+```
+
+- `api_key or "-"`：实测 `api_key=""` 直接抛 `OpenAIError`，而**省略 `api_key` 会让 SDK 回落读环境变量
+  `OPENAI_API_KEY`**。Ollama / vLLM 不需要 key，但也不能因此省略参数——否则会在一台恰好设了该环境变量的机器上
+  悄悄用别人的额度，而界面显示「未配置」。占位符是显式的、可断言的。
+- **环境变量作为配置来源就此退场**。`NAVELSTAR_AGENT_MODEL` / `OPENAI_MODEL` 不再被读取；
+  `backend/tests/test_agent.py:63` 那两行 `monkeypatch.delenv` 要跟着改，否则它会变成一个测不到东西的仪式。
+
+### 停用态有三种，不要合并成一种
+
+| 情形 | HTTP | code | 前端表现 |
+| --- | --- | --- | --- |
+| 完全没配（没 base_url 或没选模型） | 503 | `model_not_configured` | **既有停用态原样保留**，文案里加「去设置里配」按钮 |
+| 配了，但作品包指定的模型不在本机启用池 | 503 | `model_unavailable`（**新码**） | 按 Q1 裁决 |
+| 配了、模型也在，但服务商拒了 | 既有失败路径 | 不变 | 不变 |
+
+**新码不复用 `model_not_configured`**：`frontend/src/agent/errors.ts:73` 与 `transport.ts:163` 已经有测试钉住
+「503 + 这个码 = 没配」。让第二种情形也走这个码，等于让已交付的验收测试对一个它从没见过的情况自动变绿——
+那就是个不能红的守卫。第三种情形 Q1 若裁成 A（静默回退），`model_unavailable` 就不存在，此表相应删一行。
+
+## 8.5 thinking effort
+
+- 落点：`dispatch_request(model_settings=OpenAIChatModelSettings(openai_reasoning_effort=...))`（实测形参存在）。
+- SDK 允许七档 `none|minimal|low|medium|high|xhigh|max`。**界面只出 `low / medium / high` 三档 + 「不指定」**：
+  作者要的是「想深一点还是快一点」，七档只会让人停下来研究档位差别。不指定 = 不传这个键。
+- 不支持时怎么办 → **Q3 待作者拍板**。我的建议是 C：先照发；被服务端以参数错误拒了就**自动去掉该键重试一次**，
+  并按 `(baseUrl, model)` 记住「这个模型不支持」，之后把控件标成「此模型不支持」。
+  理由：事先探测不可靠（兼容服务不会诚实申报能力），会把能用的档位误灰掉；而「照发不管」在一部分服务上是直接 400，
+  作者只会看到一次莫名其妙的失败。**这条依赖 Q3 的答复，未定之前实现波次不要开工。**
+
+## 8.6 模型列表：拉不到必须能手填
+
+```
+POST /settings/provider/models  → { "models": [...] }              成功
+                                → { "error": "...", "reason": "…" } 失败，附可读原因
+```
+
+- 用 `OpenAIProvider(...).client.models.list()`（实测 `AsyncOpenAI` 自带），不手写 HTTP、不加新依赖。
+- 超时要短（建议 10s）：一个转圈不停的设置面板比一句「拉不到」更糟。
+- **失败不是终点**：面板永远有「手动添加模型名」的输入框，不是只在失败后才出现的补救 UI。
+  很多自建服务压根不实现 `/models`。
+- 失败原因要区分「域名不通 / 401 / 超时 / 返回的不是列表」，四种给四句人话。**原因文本里不许出现 key。**
+
+## 8.7 前端形状
+
+- `SettingsModal`：左侧分类列表 + 右侧面板，`createPortal` 到 `document.body`，
+  与 `VariantA.tsx:262` 的 `HistoryPanel` 同一套上层模态框做法。入口是 `VariantA.tsx:253` 那个现在什么都不做的按钮。
+- **左侧第一版只有「模型」一项**，但列表由数组驱动，加一项是加数据不是改结构。
+  **不预置灰掉的「外观 / 导出」占位** —— 空分类比没有分类更像 bug。
+- 面板顶部一句常驻说明：哪一半跟机器走、哪一半跟书走，并写出用户级文件的实际路径。
+- 对话框右下侧栏：模型下拉（列本机启用池）+ effort 下拉。选中即写 `PUT /settings/agent`。
+- 停用态里的「去设置里配」直接打开本模态框并定位到「模型」分类。
+
+## 8.8 与波 3 / 波 4 的关系
+
+**本任务不是波 3，也不解锁波 3。** 三者互不依赖：
+
+- 波 3 变更清单（`08-25-change-list`）—— **从未开工，仍是 planning**。本任务不碰它的任何文件。
+- 波 4 结构类工具 —— **延后，不是取消**。本任务不改变那个断点。
+- 本任务只换掉「模型从哪来」，对话回路本身（波 2，已交付）形状不变。
+
+排期上可以在波 3 之前做完，因为它换的是配置来源，不是对话协议。

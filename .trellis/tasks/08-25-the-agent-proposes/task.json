@@ -21,7 +21,8 @@
   "children": [
     "08-25-agent-conversation-tools",
     "08-25-change-list",
-    "08-25-history-versions"
+    "08-25-history-versions",
+    "08-30-project-settings"
   ],
   "parent": null,
   "relatedFiles": [],
