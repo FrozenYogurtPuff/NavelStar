@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Glyph } from "../ui";
+import { focusables, trapTarget } from "./focusTrap";
 import { ModelPanel } from "./ModelPanel";
 import {
   SETTINGS_CATEGORIES,
@@ -20,6 +21,11 @@ import {
  *   多余的一层；但一个分类的加法必须是往数组里加一条，不是往 JSX 里再嵌一层
  *   if（design 8.7）。**没有灰掉的占位**：点不开的分类在作者眼里不是「以后会
  *   有」，是「这里坏了」。
+ *
+ * 以及键盘这一半。`role="dialog"` + `aria-modal="true"` 是**声明**：读屏软件据此
+ * 把背景藏起来，浏览器对键盘焦点一个字都不管。所以下面四件全都是自己写的，
+ * 一件都不能靠属性白送：Esc 关闭、打开时把焦点搬进来、关闭时还回去、Tab 出不去。
+ * 少任何一件，这个框对只有键盘的作者来说都是一个进得去出不来的地方。
  */
 
 export type SettingsModalProps = {
@@ -30,6 +36,54 @@ export type SettingsModalProps = {
 
 export function SettingsModal({ initialCategory = "model", onClose }: SettingsModalProps) {
   const [active, setActive] = useState<SettingsCategoryId>(initialCategory);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  /*
+    打开时焦点搬进来，关闭时**原样**还给开框的那个控件。
+
+    还回去这一半才是难的那一半：不还，焦点就掉回 `<body>`，只有键盘的作者按下一次
+    Tab 会从整页的第一个控件重新开始——他刚才在作品菜单里的位置没了。所以这里记的
+    是**开框那一瞬间的 `document.activeElement`**，不是「随便找个能聚焦的」。
+
+    `isConnected` 那一道：开框的控件有可能在框开着的时候被卸载掉（菜单收起、页面
+    切走）。往一个已经脱离文档的节点上 `focus()` 是无声的空操作，焦点会停在
+    `<body>` 上——判一次比让它悄悄失效强。
+  */
+  useEffect(() => {
+    const opener = document.activeElement;
+    const dialog = dialogRef.current;
+    // 第一个可聚焦控件；真没有就退到对话框容器自己（它带 `tabIndex={-1}`）。
+    if (dialog !== null) (focusables(dialog)[0] ?? dialog).focus();
+    return () => {
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
+  }, []);
+
+  /*
+    Esc 与 Tab。**挂在 `document` 上，不是挂在对话框上**：焦点有可能不在对话框里
+    （作者点了遮罩，或者上一次渲染把当时聚焦的控件换掉了），而那正是最需要 Esc
+    和「把焦点拉回来」的时刻——挂在对话框上的监听器在那一刻收不到任何按键。
+  */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const dialog = dialogRef.current;
+      if (dialog === null) return;
+      // 每一次按键重新查一遍环：面板里的控件随状态出现和消失。
+      const target = trapTarget(focusables(dialog), document.activeElement, event.shiftKey);
+      // `null` ＝ 环内的普通一步，交给浏览器；只有要绕回去时才接管。
+      if (target === null) return;
+      event.preventDefault();
+      target.focus();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
 
   return createPortal(
     <div
@@ -37,10 +91,12 @@ export function SettingsModal({ initialCategory = "model", onClose }: SettingsMo
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={SETTINGS_TITLE}
-        className="relative flex max-h-full w-[640px] max-w-full flex-col overflow-hidden rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] shadow-2xl"
+        tabIndex={-1}
+        className="relative flex max-h-full w-[640px] max-w-full flex-col overflow-hidden rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] shadow-2xl outline-none"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex shrink-0 items-center justify-between border-b border-[#e1d8ce] px-6 py-4">

@@ -252,7 +252,12 @@ function TopBar() {
                 <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="import" />导入 TXT</button>
                 <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="export" />导出整书</button>
                 <Rule className="my-1" />
-                <button type="button" onClick={() => { setMenuOpen(false); setSettingsOpen(true); }} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="settings" />项目设置</button>
+                {/* **开框时不收菜单。** 收了这一项就跟着卸载，关框时焦点没有能还回去的
+                    地方（`SettingsModal` 那道 `isConnected` 会拦下来，焦点掉回 `<body>`，
+                    只有键盘的作者得从整页第一个控件重新数）。菜单 z-30、遮罩 z-40，框开着
+                    的时候它本来就在遮罩底下；关掉之后作者回到的正是他点下去的那一行。
+                    `focus()` 一句是补浏览器的差：Safari 点按钮不给它焦点。 */}
+                <button type="button" onClick={(event) => { event.currentTarget.focus(); setSettingsOpen(true); }} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="settings" />项目设置</button>
               </div>
             )}
           </div>

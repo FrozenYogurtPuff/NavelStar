@@ -50,6 +50,56 @@ export function apiKeyForSave(edit: KeyEdit): string | null {
   return edit.touched ? edit.value : null;
 }
 
+/**
+ * 输入框里的 Base URL 已经和**读回来的那一份**不一样了。
+ *
+ * 比的是「读回来的那一份」而不是「上一次渲染的那一份」：作者在框里敲字的过程中
+ * 每一帧都在变，但那不叫换了服务商；换没换，只有和服务端存着的那一份比才知道。
+ * `null` ＝ 还没读到，那时什么都不知道，一律当没换。
+ */
+export function baseUrlChanged(typed: string, stored: string | null): boolean {
+  return stored !== null && typed !== stored;
+}
+
+/**
+ * 发给服务商那两条路（拉列表 / 保存）时，`apiKey` 该是什么。
+ *
+ * 比 `apiKeyForSave` 多问一件事：**Base URL 换了没有。**
+ *
+ * 换了、而 key 输入框没被碰过，发的是 `""` 而不是 `null`。两者在界面上都是「作者
+ * 没动那个框」，发出去必须不一样：`null` 的意思是「用已存的那把」，而已存的那把
+ * 是**上一个服务商的**——照 `null` 发出去，本机后端会拿着 A 家的密钥去连 B 家，
+ * 而 B 家在自己的日志里就收到了 A 家的密钥。作者做的事只是改了个地址。
+ *
+ * `""` 的意思是「这一次别用已存的那把」。它落到保存上就是把那把 key 清掉——本来
+ * 也该清：它跟着上一个地址走，留着只会在下一次被再发一遍。面板上那句
+ * `OTHER_PROVIDER_KEY_NOTE` 就是为这件事写的，两者必须同时在。
+ */
+export function apiKeyForProvider(edit: KeyEdit, typed: string, stored: string | null): string | null {
+  if (edit.touched) return apiKeyForSave(edit);
+  return baseUrlChanged(typed, stored) ? "" : apiKeyForSave(edit);
+}
+
+/**
+ * Base URL 换了、key 还没重填时，面板上**一直**挂着的那句话。
+ *
+ * 不做成 toast、不做成一闪而过的东西：作者可能先改地址、去别处翻一遍新 key、
+ * 几分钟后才回来。一句只出现两秒的提示，在他回来的时候什么都不剩，而屏幕上
+ * 「已配置 · …cdef」还挂在那儿——他会以为 key 是好的。
+ */
+export const OTHER_PROVIDER_KEY_NOTE =
+  "Base URL 变了。已存的那把 key 是上一个服务商的，这一次不会再用它——请重新填一把这个服务商的 key。";
+
+/** 那句话现在该不该在。没存过 key 就没什么可警告的，那时不写。 */
+export function showsOtherProviderKeyNote(
+  edit: KeyEdit,
+  typed: string,
+  stored: string | null,
+  configured: boolean,
+): boolean {
+  return !edit.touched && configured && baseUrlChanged(typed, stored);
+}
+
 /** key 的状态说明。**只用遮蔽串，永远不碰明文**——前端根本没有拿到明文的路。 */
 export function keyStatusLabel(key: MaskedApiKey): string {
   if (!key.configured) return "未配置";

@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  apiKeyForProvider,
   apiKeyForSave,
+  baseUrlChanged,
   effortChoice,
   EFFORT_LABELS,
   EFFORT_UNSPECIFIED,
   keyStatusLabel,
   modelPool,
+  showsOtherProviderKeyNote,
   SETTINGS_CATEGORIES,
   storageNote,
   UNTOUCHED_KEY,
@@ -123,5 +126,44 @@ describe("那句常驻说明", () => {
     expect(note).not.toContain("~");
     expect(note).not.toContain("navelstar/settings.json");
     expect(note).toContain("用户级配置文件");
+  });
+});
+
+describe("换了 Base URL 之后，已存的那把 key 属于上一个服务商", () => {
+  const A = "https://api.example.com/v1";
+  const B = "https://api.other.com/v1";
+
+  it("还没读到设置时，一律当没换", () => {
+    // `null` ＝ 还不知道服务端存的是什么。那时候什么都不该断言。
+    expect(baseUrlChanged(B, null)).toBe(false);
+    expect(apiKeyForProvider(UNTOUCHED_KEY, B, null)).toBeNull();
+  });
+
+  it("地址没动 → 还是 null（用已存的那把）", () => {
+    expect(baseUrlChanged(A, A)).toBe(false);
+    expect(apiKeyForProvider(UNTOUCHED_KEY, A, A)).toBeNull();
+  });
+
+  it("**地址换了、key 没碰 → 空串，不是 null**", () => {
+    // 两者在界面上都是「作者没动那个框」，发出去必须不一样：`null` 会让本机后端
+    // 拿着 A 家的密钥去连 B 家。
+    expect(baseUrlChanged(B, A)).toBe(true);
+    expect(apiKeyForProvider(UNTOUCHED_KEY, B, A)).toBe("");
+  });
+
+  it("碰过输入框时，三态照旧——「换了地址」不许把作者刚敲的那把吃掉", () => {
+    expect(apiKeyForProvider({ touched: true, value: "sk-live-abcd" }, B, A)).toBe("sk-live-abcd");
+    expect(apiKeyForProvider({ touched: true, value: "" }, B, A)).toBe("");
+    expect(apiKeyForProvider({ touched: true, value: "sk-live-abcd" }, A, A)).toBe("sk-live-abcd");
+  });
+
+  it("那句提示：只在「换了地址 + 没碰 key + 确实存过一把」时出现", () => {
+    expect(showsOtherProviderKeyNote(UNTOUCHED_KEY, B, A, true)).toBe(true);
+    // 没存过 key 就没什么可警告的。
+    expect(showsOtherProviderKeyNote(UNTOUCHED_KEY, B, A, false)).toBe(false);
+    // 已经在重填了。
+    expect(showsOtherProviderKeyNote({ touched: true, value: "x" }, B, A, true)).toBe(false);
+    // 地址没换。
+    expect(showsOtherProviderKeyNote(UNTOUCHED_KEY, A, A, true)).toBe(false);
   });
 });

@@ -81,34 +81,71 @@ function stringOrNull(value: unknown): string | null {
   return typeof value === "string" && value !== "" ? value : null;
 }
 
-function stringList(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
-}
-
-function maskedKey(value: unknown): MaskedApiKey {
-  const held = record(value);
-  return {
-    configured: held?.configured === true,
-    hint: stringOrNull(held?.hint),
-  };
+/**
+ * **每一个成员都得是字符串。** 挑出字符串、扔掉别的，是这一层最容易顺手写出来、
+ * 也最危险的一行：`["gpt-4o", 7]` 会变成 `["gpt-4o"]`，界面照常渲染，作者看到的
+ * 启用池比配置文件里少一项——而没有任何地方说过它少了。少一项模型和一个报错，
+ * 前者才是那个查不出来的。
+ */
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
 /**
- * 一次浅校验，不是验证器——和 `client.ts:looksLikeWork` 同一个取舍：形状由后端的
- * 契约测试负责，这里只让不一致在边界上具名浮出来，而不是三个渲染之后崩在别处。
+ * 「可以是字符串、也可以没有」的字段。
+ *
+ * **`null` 和缺席都是合法的**，这一条不能收紧：`model` / `reasoningEffort` / `hint`
+ * 本来就有「没设」这个状态，后端如实回 `null`；`configPath` 是**按设计可缺省**的
+ * （`settings.py:72 model_view()` 现在还不回这个键）。把它们判成畸形，作者会在一本
+ * 全新的书上看到「响应不是模型设置的形状」——而后端一个字都没错。
+ */
+function isNullableString(value: unknown): value is string | null | undefined {
+  return value === undefined || value === null || typeof value === "string";
+}
+
+/** 校验通过之后的归一：缺席、`null`、空串都是「没有」。 */
+function nullable(value: string | null | undefined): string | null {
+  return value === undefined || value === "" ? null : value;
+}
+
+/** `{configured: boolean, hint: string | null}`，两个键都要对得上。 */
+function isMaskedKey(value: unknown): value is { configured: boolean; hint?: string | null } {
+  const held = record(value);
+  return held !== null && typeof held.configured === "boolean" && isNullableString(held.hint);
+}
+
+/**
+ * 形状不对就**具名拒绝**，不是尽力凑一份出来。
+ *
+ * 这里曾经是「一次浅校验」：`baseUrl` 是字符串就放行，剩下的字段各自尽力——
+ * `enabledModels` 不是数组就当空数组，`model` 不是字符串就当 `null`，`apiKey` 不是
+ * 对象就当「未配置」。结果是一份畸形响应会变成一份**看起来完全正常的空设置**：
+ * 作者打开面板，Base URL 在、模型列表空了、key 显示「未配置」——每一处都像是他自己
+ * 还没填，没有一处像是出了错。他会重新填一遍，然后保存，把真正存着的那份覆盖掉。
+ *
+ * 所以宁可在这里返回 `null`（上面会变成一句 `invalid_response`），也不要交出一份
+ * 编出来的设置。**唯一不收紧的是可缺省/可为 `null` 的那几个字段**——见
+ * `isNullableString`。
  */
 function parseModelSettings(payload: unknown): ModelSettings | null {
   const held = record(payload);
-  if (held === null || typeof held.baseUrl !== "string") return null;
+  if (held === null) return null;
+  if (typeof held.baseUrl !== "string") return null;
+  if (!isMaskedKey(held.apiKey)) return null;
+  if (!isStringArray(held.enabledModels)) return null;
+  if (!isStringArray(held.availableModels)) return null;
+  if (!isNullableString(held.model)) return null;
+  if (!isNullableString(held.reasoningEffort)) return null;
+  if (!isNullableString(held.configPath)) return null;
   return {
     baseUrl: held.baseUrl,
-    apiKey: maskedKey(held.apiKey),
-    enabledModels: stringList(held.enabledModels),
-    availableModels: stringList(held.availableModels),
-    model: stringOrNull(held.model),
-    reasoningEffort: stringOrNull(held.reasoningEffort),
+    apiKey: { configured: held.apiKey.configured, hint: nullable(held.apiKey.hint) },
+    enabledModels: held.enabledModels,
+    availableModels: held.availableModels,
+    model: nullable(held.model),
+    reasoningEffort: nullable(held.reasoningEffort),
     // 后端还没有这个键时是 `undefined` → `null`，面板据此退到不写路径那句话。
-    configPath: stringOrNull(held.configPath),
+    configPath: nullable(held.configPath),
   };
 }
 
@@ -155,12 +192,18 @@ export async function saveAgent(body: {
  * 失败时后端答的是 `200 + {models: [], error, reason}`，不是非 2xx —— 拉不到不是
  * 这次调用失败，是服务商那边的事，而 `reason` 是要给作者看的那句话。
  */
+/** 拉回来的东西根本不是一份模型列表时，作者看到的那一句。 */
+const MALFORMED_MODEL_LIST = "服务商返回的不是模型列表";
+
 export async function fetchProviderModels(body: ProviderBody): Promise<ProviderModels> {
   const answered = await request("/settings/provider/models", "POST", body);
   if (!answered.ok) return { ok: false, reason: answered.failure.detail };
   const held = record(answered.payload);
-  const reason = stringOrNull(held?.reason);
+  if (held === null) return { ok: false, reason: MALFORMED_MODEL_LIST };
+  const reason = stringOrNull(held.reason);
   if (reason !== null) return { ok: false, reason };
-  if (held !== null && Array.isArray(held.models)) return { ok: true, models: stringList(held.models) };
-  return { ok: false, reason: "服务商返回的不是模型列表" };
+  // `["gpt-4o", 7]` 也走这一条。挑出字符串继续，等于把一份坏掉的列表画成一份
+  // 短一点的好列表——作者会以为服务商就只有这几个模型。
+  if (!isStringArray(held.models)) return { ok: false, reason: MALFORMED_MODEL_LIST };
+  return { ok: true, models: held.models };
 }

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ModelPanel } from "./ModelPanel";
+import { OTHER_PROVIDER_KEY_NOTE } from "./panel";
 
 const CONFIG_PATH = "/Users/an/.config/navelstar/settings.json";
 /** 作者这一次真的敲进去的那一串。**任何地方**出现它都是事故。 */
@@ -60,6 +61,13 @@ function savedKey(calls: Call[]): string | null | undefined {
   return (JSON.parse(String(put.init?.body)) as { apiKey: string | null }).apiKey;
 }
 
+/** 这一次「获取模型列表」请求体里的 `apiKey`。`undefined` 表示压根没发过。 */
+function pulledKey(calls: Call[]): string | null | undefined {
+  const post = calls.find((call) => call.url.endsWith("/settings/provider/models"));
+  if (post === undefined) return undefined;
+  return (JSON.parse(String(post.init?.body)) as { apiKey: string | null }).apiKey;
+}
+
 /**
  * 明文有没有从**作者正在敲的那个框以外**的地方漏出来。
  *
@@ -94,13 +102,11 @@ describe("key 绝不回填进输入框", () => {
     expect(screen.getByText("已配置 · …cdef")).toBeInTheDocument();
   });
 
-  it("没碰过输入框就保存 → 发出去的 apiKey 是 null", async () => {
+  it("没碰过输入框、地址也没换 → 发出去的 apiKey 是 null", async () => {
     const calls = stubBackend();
     await renderPanel();
 
-    fireEvent.change(screen.getByLabelText("Base URL"), {
-      target: { value: "https://api.other.com/v1" },
-    });
+    // **地址不动。** 换了地址是另一回事，见「换了 Base URL 就不再用已存的那把 key」。
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
     await waitFor(() => expect(savedKey(calls)).toBeNull());
@@ -256,5 +262,87 @@ describe("那句常驻说明", () => {
 
     expect(screen.getByText(/用户级配置文件/)).toBeInTheDocument();
     expect(screen.queryByText(new RegExp(CONFIG_PATH))).not.toBeInTheDocument();
+  });
+});
+
+describe("换了 Base URL 就不再用已存的那把 key", () => {
+  const OTHER = "https://api.other.com/v1";
+  const NEW_KEY = "sk-live-fedcba9876543210";
+
+  const typeBaseUrl = (value: string) =>
+    fireEvent.change(screen.getByLabelText("Base URL"), { target: { value } });
+
+  it("改了地址、没碰 key → **拉列表**的出站请求体里是空串，不是 null", async () => {
+    const calls = stubBackend();
+    await renderPanel();
+
+    typeBaseUrl(OTHER);
+    fireEvent.click(screen.getByRole("button", { name: "获取模型列表" }));
+
+    /*
+      断言的是**实际出站的那个请求体**，不是组件里的哪个状态。`null` 的意思是
+      「用已存的那把」——本机后端会拿着上一个服务商的密钥去连这一个，而那一个
+      在自己的日志里就收到了别人家的密钥。作者做的事只是改了个地址。
+    */
+    await waitFor(() => expect(pulledKey(calls)).toBe(""));
+    expect(pulledKey(calls)).not.toBeNull();
+  });
+
+  it("改了地址、没碰 key → **保存**的出站请求体里也是空串", async () => {
+    const calls = stubBackend();
+    await renderPanel();
+
+    typeBaseUrl(OTHER);
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    // 存下来的 key 是跟地址绑在一起的。地址换了还留着它，之后每一次对话都会
+    // 拿着上一个服务商的密钥去连新的那个。
+    await waitFor(() => expect(savedKey(calls)).toBe(""));
+  });
+
+  it("改了地址又填了新 key → 发的是新 key", async () => {
+    const calls = stubBackend();
+    await renderPanel();
+
+    typeBaseUrl(OTHER);
+    fireEvent.change(screen.getByLabelText("API key"), { target: { value: NEW_KEY } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    // 「换了地址就发空串」不能把作者刚敲进去的那一把也吃掉。
+    await waitFor(() => expect(savedKey(calls)).toBe(NEW_KEY));
+  });
+
+  it("把地址改回读回来的那一份 → 又回到 null", async () => {
+    const calls = stubBackend();
+    await renderPanel();
+
+    typeBaseUrl(OTHER);
+    typeBaseUrl(STORED.baseUrl);
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    // 改了一半又改回来不算换服务商。判成换了，作者会平白丢掉一把好好的 key。
+    await waitFor(() => expect(savedKey(calls)).toBeNull());
+  });
+
+  it("面板上那句提示是**常驻**的，不是一闪而过", async () => {
+    stubBackend();
+    await renderPanel();
+
+    expect(screen.queryByText(OTHER_PROVIDER_KEY_NOTE)).not.toBeInTheDocument();
+
+    typeBaseUrl(OTHER);
+    expect(screen.getByText(OTHER_PROVIDER_KEY_NOTE)).toBeInTheDocument();
+
+    // 拉一次、再等一轮渲染，它还得在：作者可能先改地址、去别处翻一遍新 key、
+    // 几分钟后才回来。那时屏幕上「已配置 · …cdef」还挂着，只有这句话能说清
+    // 那个「已配置」指的是上一个服务商。
+    fireEvent.click(screen.getByRole("button", { name: "获取模型列表" }));
+    await waitFor(() => expect(screen.getByLabelText("gpt-4o-mini")).toBeInTheDocument());
+    expect(screen.getByText(OTHER_PROVIDER_KEY_NOTE)).toBeInTheDocument();
+    expect(screen.getByText("已配置 · …cdef")).toBeInTheDocument();
+
+    // 填了新 key 就不用再说了。
+    fireEvent.change(screen.getByLabelText("API key"), { target: { value: NEW_KEY } });
+    expect(screen.queryByText(OTHER_PROVIDER_KEY_NOTE)).not.toBeInTheDocument();
   });
 });

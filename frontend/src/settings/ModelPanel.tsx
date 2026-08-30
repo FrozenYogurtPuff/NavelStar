@@ -7,9 +7,11 @@ import {
 } from "../api/settings";
 import { Glyph } from "../ui";
 import {
-  apiKeyForSave,
+  apiKeyForProvider,
   keyStatusLabel,
   modelPool,
+  OTHER_PROVIDER_KEY_NOTE,
+  showsOtherProviderKeyNote,
   storageNote,
   UNTOUCHED_KEY,
   type KeyEdit,
@@ -28,6 +30,8 @@ import {
  *   （design 8.6）。
  * - **拉取失败时把服务端那句 `reason` 原样显示。** 四种人话已经在后端分好了，
  *   前端再编一套，作者看到的就是两个不一致的说法。
+ * - **换了 Base URL 就不再用已存的那把 key。** 出去的两条路都发 `""`，并且面板上
+ *   一直挂着一句话说明为什么。这一侧不许因为「后端会比对」就不做——反过来也一样。
  */
 
 type Fetching = { state: "idle" } | { state: "loading" } | { state: "failed"; reason: string };
@@ -88,7 +92,8 @@ export function ModelPanel() {
     setNotice(null);
     const result = await fetchProviderModels({
       baseUrl,
-      apiKey: apiKeyForSave(keyEdit),
+      // 换了地址、又没重填 key，这里发的是 `""`：别拿上一个服务商的密钥去连这一个。
+      apiKey: apiKeyForProvider(keyEdit, baseUrl, load?.baseUrl ?? null),
       enabledModels: enabled,
     });
     if (result.ok) {
@@ -105,7 +110,9 @@ export function ModelPanel() {
     setNotice(null);
     const result = await saveProvider({
       baseUrl,
-      apiKey: apiKeyForSave(keyEdit),
+      // 同一条规则。存下来的那把 key 是和地址绑在一起的：地址换了还留着它，
+      // 之后**每一次**对话都会拿着上一个服务商的密钥去连新的那个。
+      apiKey: apiKeyForProvider(keyEdit, baseUrl, load?.baseUrl ?? null),
       enabledModels: enabled,
     });
     if (result.ok) {
@@ -163,6 +170,21 @@ export function ModelPanel() {
             {keyStatusLabel(load?.apiKey ?? { configured: false, hint: null })}
           </span>
         </div>
+        {/*
+          常驻，不是 toast：作者可能先改地址、去别处翻一遍新 key、几分钟后才回来。
+          一句只出现两秒的提示在他回来时什么都不剩，而「已配置 · …cdef」还挂在
+          旁边——他会以为 key 是好的。
+        */}
+        {showsOtherProviderKeyNote(
+          keyEdit,
+          baseUrl,
+          load?.baseUrl ?? null,
+          load?.apiKey.configured ?? false,
+        ) && (
+          <p role="status" className="mt-2 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[13px] leading-5 text-[#9a5a00]">
+            {OTHER_PROVIDER_KEY_NOTE}
+          </p>
+        )}
         <p className="mt-1 text-[12px] leading-5 text-[#a1968b]">
           输进来的 key 只会随这一次保存发给本机后端；这一侧不留任何副本。清空并保存＝删掉已存的那一份。
         </p>
