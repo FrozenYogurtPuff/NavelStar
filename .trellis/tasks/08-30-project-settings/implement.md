@@ -182,5 +182,21 @@ frontend/src/variants/VariantAWrite.tsx      ← 见下，第 6 个有条件
 两个数字都记下来，不是为了纠正谁：**它说明第 6 个文件什么时候变成冲突是有条件的**，
 `wtw-fe-ui4` 落地那一刻起要按 6 个算。按 6 个防守是对的。
 
-**`tap-fe-settings` 三个都会碰到**（设置入口挂在 `VariantA.tsx` / `VariantAWrite.tsx`，
-settings 的 DTO 落在 `schema.ts`），已在开工当天告知实现者。
+**`tap-fe-settings` 实际只会碰到其中 2 个，不是 3 个。**CONTROL 预判它会碰
+`VariantA.tsx` / `VariantAWrite.tsx` / `schema.ts` 三个；派工时给的文件边界已经把第二个排除了：
+
+| 文件 | tap-fe-settings 是否碰 | 说明 |
+| --- | --- | --- |
+| `frontend/src/variants/VariantA.tsx` | 碰 | 只接 253 行那个既有按钮的 `onClick`，其余一行不动 |
+| `frontend/src/variants/VariantAWrite.tsx` | **不碰** | 我核过：这个文件里根本没有「项目设置」按钮，写作变体的入口不在这一轮。已明令实现者不要去加 |
+| `frontend/src/api/schema.ts` | 碰 | `npm run api:generate` 的生成结果，不手改 |
+
+`frontend/src/agent/errors.ts` / `transport.ts` / `CollabThread.tsx` / `frontend/src/settings/**`
+都在这一格的边界里，但**都不在冲突面上**，改它们零集成代价。
+
+**给集成那一步的一条提醒**：`frontend/src/api/schema.ts` 是 `frontend/scripts/openapi.mjs` 从
+`backend.app.create_app().openapi()` 生成的，**不要手工解它的冲突**——两边后端先合完，
+再跑一次 `npm run api:generate` 让它重新生成，比逐行合并又快又不会合错。
+
+冲突面约束已于 2026-08-30 单独发给 `tap-fe-settings` 实现者（`msg_391941892b0d`），
+后端 r4 的任务书里也写了同一条（`backend/app.py`、`backend/tests/test_contract.py` 两个命中）。
