@@ -88,8 +88,11 @@ from .response_models import (
     ConceptDeleteImpact,
     DeleteImpact,
     DeletionResponse,
+    ModelSettingsResponse,
+    ProviderModelsResponse,
     ResponseModel,
     RevisionResponse,
+    SettingsSavedResponse,
     Work,
 )
 from .storage import (
@@ -172,6 +175,17 @@ class MaterialPatch(StrictRequest):
 
 class MaterialOrder(StrictRequest):
     materialIds: list[str]
+
+
+class ProviderSettingsBody(StrictRequest):
+    baseUrl: str
+    apiKey: str = ""
+    enabledModels: list[str] = Field(default_factory=list)
+
+
+class AgentSettingsBody(StrictRequest):
+    model: str | None = None
+    reasoningEffort: Literal["none", "low", "medium", "high"] | None = None
 
 
 class WorkPatch(StrictRequest):
@@ -355,6 +369,41 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         return JSONResponse(
             status_code=422, content={"error": "invalid_package", "detail": str(exc)}
         )
+
+    @app.get("/settings/model", response_model=None, responses={200: {"model": ModelSettingsResponse}})
+    def get_model_settings(package: str | None = None) -> dict[str, Any]:
+        from .settings import model_view
+        return model_view(str(selected_package(package)))
+
+    @app.put("/settings/provider", response_model=None, responses={200: {"model": SettingsSavedResponse}})
+    def put_provider_settings(body: ProviderSettingsBody) -> dict[str, Any]:
+        from .settings import write_provider
+        return write_provider(body.baseUrl, body.apiKey, body.enabledModels)
+
+    @app.post("/settings/provider/models", response_model=None, responses={200: {"model": ProviderModelsResponse}})
+    async def post_provider_models(body: ProviderSettingsBody) -> dict[str, Any]:
+        from pydantic_ai.providers.openai import OpenAIProvider
+        try:
+            client = OpenAIProvider(base_url=body.baseUrl, api_key=body.apiKey or "-").client
+            result = await client.models.list()
+            return {"models": [item.id for item in result.data]}
+        except Exception as exc:  # noqa: BLE001 - provider SDK errors vary by transport
+            text = str(exc)
+            lowered = text.lower()
+            if "401" in text or "unauthorized" in lowered:
+                reason = "服务商拒绝了请求（401）"
+            elif "timeout" in lowered or "timed out" in lowered:
+                reason = "连接服务商超时"
+            elif "model" in lowered and "list" in lowered:
+                reason = "服务商返回的不是模型列表"
+            else:
+                reason = "无法连接服务商，请检查域名和 Base URL"
+            return {"models": [], "error": "model_list_failed", "reason": reason}
+
+    @app.put("/settings/agent", response_model=None, responses={200: {"model": SettingsSavedResponse}})
+    def put_agent_settings(body: AgentSettingsBody, package: str | None = None) -> dict[str, Any]:
+        from .settings import write_agent
+        return write_agent(str(selected_package(package)), body.model, body.reasoningEffort)
 
     @app.post("/agent/chat", response_model=None)
     async def post_agent_chat(request: Request, package: str | None = None) -> Any:

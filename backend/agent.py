@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -13,6 +12,8 @@ if TYPE_CHECKING:
 
 from .agent_tools import read_chapter, read_material, read_plan_node, read_setting_card, search_text
 from .collab import load_history, save_round, validate_thread_focus
+from .settings import configured_model as _configured_model
+from .settings import reasoning_effort
 from .storage import load_work
 
 
@@ -91,8 +92,8 @@ read_material_tool.__doc__ = "读取资料卡的正文和使用提示。"
 
 
 def configured_model() -> Any | None:
-    """Return the configured model name; absence is a normal disabled state."""
-    return os.getenv("NAVELSTAR_AGENT_MODEL") or os.getenv("OPENAI_MODEL")
+    """Return the configured model object; absence is a normal disabled state."""
+    return _configured_model()
 
 
 def _context_text(payload: dict[str, Any]) -> str:
@@ -121,7 +122,19 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     from pydantic_ai.ui.ag_ui import AGUIAdapter
     from starlette.requests import Request
 
-    model = configured_model()
+    from .settings import ModelUnavailableError, reset_package, set_package
+    package_token = set_package(package)
+    try:
+        try:
+            model = configured_model()
+        except ModelUnavailableError:
+            from fastapi.responses import JSONResponse
+            return JSONResponse(status_code=503, content={
+                "error": "model_unavailable",
+                "detail": "这本书指定的模型本机没有，去设置里选",
+            })
+    finally:
+        reset_package(package_token)
     if not model:
         from fastapi.responses import JSONResponse
         return JSONResponse(status_code=503, content={
@@ -176,7 +189,15 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
                    user_message=user_message, context_text=context_text,
                    messages=list(result.new_messages()), tool_calls=deps.tool_calls)
 
+    model_settings = None
+    effort = reasoning_effort(package)
+    if effort:
+        from typing import cast
+
+        from pydantic_ai.models.openai import OpenAIChatModelSettings
+        model_settings = OpenAIChatModelSettings(openai_reasoning_effort=cast(Any, effort))
     return await AGUIAdapter.dispatch_request(
         filtered_request, agent=_get_agent(), model=model, message_history=history, deps=deps,
         instructions=instructions, on_complete=on_complete, conversation_id=thread_id,
+        model_settings=model_settings,
     )

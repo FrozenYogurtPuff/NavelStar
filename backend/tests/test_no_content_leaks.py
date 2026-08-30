@@ -13,7 +13,9 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic_ai.models.test import TestModel
 
+import backend.agent as agent_module
 from backend.app import create_app
 from backend.storage import (
     CURRENT_SCHEMA_VERSION,
@@ -119,7 +121,7 @@ def test_a_healthy_read_is_the_only_place_the_manuscript_appears(seeded: Path, c
 
 def test_corrupt_agent_history_has_safe_distinct_error(seeded: Path, monkeypatch) -> None:
     secret = "沈砚杀了程录事——不应出现在错误响应"
-    monkeypatch.setenv("NAVELSTAR_AGENT_MODEL", "test")
+    monkeypatch.setattr(agent_module, "configured_model", lambda: TestModel())
     collab = sqlite3.connect(seeded / "collab.sqlite3")
     collab.executescript(
         """

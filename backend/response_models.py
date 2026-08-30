@@ -159,6 +159,30 @@ class RevisionResponse(ResponseModel):
     revision: int
 
 
+class MaskedApiKey(ResponseModel):
+    configured: bool
+    hint: str | None = None
+
+
+class ModelSettingsResponse(ResponseModel):
+    base_url: str
+    api_key: MaskedApiKey
+    enabled_models: list[str]
+    model: str | None
+    reasoning_effort: str | None
+    available_models: list[str]
+
+
+class SettingsSavedResponse(ResponseModel):
+    saved: bool
+
+
+class ProviderModelsResponse(ResponseModel):
+    models: list[str] = Field(default_factory=list)
+    error: str | None = None
+    reason: str | None = None
+
+
 class DeletionResponse(RevisionResponse):
     deleted: list[str]
 

@@ -227,6 +227,10 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("get", "/time-nodes/{node_id}/delete-impact"),
         ("get", "/concepts/{concept_id}/delete-impact"),
         ("get", "/history/{version_id}/restore-impact"),
+        ("get", "/settings/model"),
+        ("put", "/settings/provider"),
+        ("post", "/settings/provider/models"),
+        ("put", "/settings/agent"),
     } == app_routes
 
     for (method, path), (model_name, keys) in expected.items():
