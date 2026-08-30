@@ -332,3 +332,14 @@ frontend/src/variants/VariantA.tsx  frontend/src/variants/VariantAWrite.tsx
    **settings 一并回，这份试合作废，要重跑** —— 不要拿「只剩 1 个冲突」当定论。
 2. 冲突面比预想小得多，**因此不要为了躲冲突去改结构**。C4 的「克制」是不做顺手重构，
    不是把代码写扭曲。正常写。
+
+**C5 补订（同日，CONTROL 自我更正）**：tap 的 settings 实际落在 **`VariantA.tsx`**，
+不是 `VariantAWrite.tsx`。所以 **`VariantAWrite.tsx` 对波 5 是干净的，不会撞车**。
+
+但 settings 也在改 `frontend/src/api/writes.ts` —— 就是唯一那个真冲突文件，
+合完会有**三段**追加落在同一个文件尾。**硬规矩：在 `writes.ts` 里只往文件末尾追加，
+不要动 445 行以前的公共段**（`request` / `send` / `sendDeletion` / `Answered` /
+`WriteResult` / `WriteFailure` 都在那儿，两棵树都靠它；本树的「正文与节拍」块正是从 444 行起）。
+碰了公共段，现在这个补一个 `}` 就能解的假冲突会变成真冲突。
+
+**对波 5 的实际影响：零。** 波 5 是纯前端选区行为，不新增接口，`writes.ts` 一行都不动。
