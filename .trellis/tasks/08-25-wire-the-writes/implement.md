@@ -345,3 +345,33 @@
 - 波 1 三份任务书已备好：`research/w1-briefs.md`
 
 **同波内没有任何文件被两个 worker 共享。**`session.tsx` 归 FE-a 一条线，波 2/3/4 是它的第二、三、四次派工。
+
+## 第六条协议修正：清输入行要用 `Esc`，`^U ^K` 清不掉多行草稿（2026-08-30）
+
+派 `wtw-fe-ui4` 时又撞上 `agent_prompt_stalled`。这次我按规矩**先看了输入行**，
+看到整段 preamble 以 `draft` 的形态躺在那里（打进去了，没回车）。
+
+**清它的时候发现记在这里的手法是错的：**
+
+```
+连发 6 次 \x15\x0b（^U ^K）→ draft 仍在，只是被削短
+连发 3 次 \x1b（Esc）      → draft = None
+```
+
+`^U`/`^K` 是**单行**编辑键，Claude Code 的 TUI 里一段多行粘贴它们只能啃掉一行。
+**Esc 才是清整个输入框的那个键。**
+
+以后六步里的第三步写死为：
+
+```
+orca terminal send --terminal <T> --text $'\x1b'   # ×3
+orca terminal read  --terminal <T> --json | ... 断言 draft == None
+```
+
+**断言那一步不能省。**「我发了 Esc」和「输入行空了」是两件事——
+返回值只回答「我这一步做成了」。这次是 `draft = None` 让我确信可以往下走。
+
+另：新 preamble 送出去之后，我 grep 了它里面的 `ctx_`：
+新的 `ctx_cb07660b089b` 出现 3 次，被弃的 `ctx_729d4d7cc1ed` 出现 **0 次**。
+上一轮就是这一处没查，实现者读到了旧 ctx，`worker_done` 全被判「能力已撤销」。
+**这个 grep 从今天起是六步的一部分。**
