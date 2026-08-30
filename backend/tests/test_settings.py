@@ -135,3 +135,38 @@ def test_effort_retry_behaviour_and_memory(monkeypatch) -> None:
         assert "openai_reasoning_effort" not in calls[0]
         _EFFORT_UNSUPPORTED.clear()
     asyncio.run(run())
+
+@pytest.mark.parametrize(
+    ("failure", "expected"),
+    [
+        (RuntimeError("connection refused"), "无法连接服务商，请检查域名和 Base URL"),
+        (RuntimeError("401 Unauthorized"), "服务商拒绝了请求（401）"),
+        (RuntimeError("Request timed out"), "连接服务商超时"),
+    ],
+)
+def test_provider_model_list_failure_reasons(tmp_path: Path, monkeypatch, failure: Exception, expected: str) -> None:
+    import openai
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = tmp_path / "book.navelstar"; seed_package(package)
+    class Models:
+        async def list(self): raise failure
+    class FakeClient: models = Models()
+    monkeypatch.setattr(openai, "AsyncOpenAI", lambda **kwargs: FakeClient())
+    response = TestClient(create_app(package)).post("/settings/provider/models", json={"baseUrl": "http://fake/v1"})
+    assert response.status_code == 200
+    assert response.json() == {"models": [], "error": "model_list_failed", "reason": expected}
+
+
+def test_provider_model_list_rejects_non_list_data(tmp_path: Path, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    import openai
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = tmp_path / "book.navelstar"; seed_package(package)
+    class Models:
+        async def list(self): return SimpleNamespace(data=None)
+    class FakeClient: models = Models()
+    monkeypatch.setattr(openai, "AsyncOpenAI", lambda **kwargs: FakeClient())
+    response = TestClient(create_app(package)).post("/settings/provider/models", json={"baseUrl": "http://fake/v1"})
+    assert response.status_code == 200
+    assert response.json() == {"models": [], "error": "model_list_failed", "reason": "服务商返回的不是模型列表"}
