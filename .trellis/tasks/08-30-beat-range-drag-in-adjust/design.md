@@ -144,7 +144,17 @@ Escape:
 全文件没有 `user-select` / `select-none` 的开关。`resetFocus()` 的 `removeAllRanges()`
 只清一次选区，不改变可选性。
 
-所以 R5 的守卫就是 AC7 那对双向断言：**这条测试的价值全在「退出之后」那一半**。
+所以 R5 的守卫是 AC7 那对双向断言：**这条测试的价值全在「退出之后」那一半**。
+
+**但只有 AC7 不够——CONTROL 2026-08-30 加了 AC7b。** 上面那段推理（「没有别的东西会挡路」）
+是**现在这份源码**的结论，不是**改完之后**的保证：接管要新增状态（草稿、latch、
+`resetFocus` 的调用点），任何一个在退出后没清干净，`defaultPrevented` 都还是 false，
+AC7 照样绿，而划词已经坏了。**AC7 测的是代理指标，AC7b 测那件事本身。**
+
+AC7b 落在 `syncSelection` 的出口 `onSelectionChangeRef.current?.(nextFocus)`（`:617`）上：
+退出后由测试显式建一个跨段 Range 并 `addRange`，发 `mouseUp`，断言交出来的 selection
+非空且跨段。jsdom 不会从指针事件生出原生选区，所以「划词」这一半必须由测试自己造——
+断言的重点在**造完之后这条链还走不走得通**。判据全文与可行性核验见 `prd.md` 的 AC7b。
 
 ### 3.8 提示语（R6）
 

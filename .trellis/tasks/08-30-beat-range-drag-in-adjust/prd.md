@@ -65,6 +65,10 @@ if (!initialBeatSelection || initialDragging !== null) return;
 - 退出调整模式的**下一次**按下拖动，必须能正常做原生划词、能正常送 AI 改写。
 - 具体口径：调整模式下 editor 上的 pointerdown `defaultPrevented === true`；
   退出之后同样的 pointerdown `defaultPrevented === false`。两个方向都要断言。
+- **`defaultPrevented === false` 只是必要条件。** 它证明「不再拦」，不证明「还能用」——
+  接管代码可以在别处（`resetFocus` / `syncSelection` / 草稿清理）把选区弄坏，
+  而 `defaultPrevented` 照样是 false。所以这条要求**同时**由 AC7 和 **AC7b** 守：
+  AC7 守「不再拦」，AC7b 守「退出后划词这条链真的还通」。
 
 ### R6 模式本身要可发现（CONTROL 硬性要求）
 
@@ -122,6 +126,31 @@ if (!initialBeatSelection || initialDragging !== null) return;
 - [ ] **AC7 退出后原生选区恢复**：调整模式下 editor 的 pointerdown `defaultPrevented === true`；
       退出调整模式后同一个 pointerdown `defaultPrevented === false`。
       **M8**：把守卫里的模式判断删掉（退出后仍然接管）→ 后半条必红。
+- [ ] **AC7b 退出后「划词」这条链真的还活着**（CONTROL 加的一条，2026-08-30）：
+      `defaultPrevented === false` 是那句承诺的**必要条件，不是充分条件**——接管代码可以在
+      `resetFocus` / `syncSelection` / 草稿清理里把选区弄坏，而 `defaultPrevented` 照样是 false，
+      AC7 照样绿。那就是「守卫存在但守不住」。
+      判据：**调整模式下先真的拖一次**（接管路径跑过，不是空跑）→ 退出调整模式 →
+      在正文里建一个**跨段**的原生选区 → 在 editor 上发 `mouseUp` →
+      `onSelectionChange` 收到的 selection **非空**，且 `from < to`、
+      `text` 里**含 `\n`**（即选区确实跨过了段落边界，进到了第二段）。
+      **M10**：见 `implement.md` 第 4 节。**跑不出「AC7 仍绿而 AC7b 红」，就是 AC7b 写歪了，重写。**
+
+      **为什么不是字面上的「拖一次然后读 `window.getSelection()`」**：jsdom 没有排版，
+      指针事件**不产生**原生选区（现有 harness 正是因此才自己桩了 `caretPositionFromPoint`
+      和 `getClientRects`）。字面写法在这里永远是空选区，红得与实现无关——那不是判据。
+      所以「划词」由测试**显式建 Range 再 `addRange`**，断言落在这条链的**出口**
+      （`onSelectionChange`，`PlainTextManuscript.tsx:617`）上。它证明的是同一件事：
+      退出后选区**读得出、算得对、交得出去**。CONTROL 原话已经允许这个替换：
+      「或者你们 harness 里等价的、能证明划词真的可用的那个断言」。
+
+      **在 jsdom 里确实跑得通，已逐环节核过**（不是推断）：
+      `:648 editor.textContent = text` ⇒ 编辑器只有**一个文本节点**（`installGeometry`
+      的 `caretPositionFromPoint` 桩已经在用 `editor.firstChild`）；`rangeOffset` 走
+      `probe.toString().length`，与排版无关；`Range.getClientRects` 已被 harness 桩掉，
+      `rects.at(-1)` 有值；`getComputedStyle(editor).lineHeight` 在 jsdom 里是空串，
+      `Number.parseFloat("") || 34` 兜住。整条 `syncSelection` 能走到 `:617`。
+      用 `TYPED_LINES` 时，`setStart(node, 2)` / `setEnd(node, 9)` 就跨了段（`\n` 在 offset 5）。
 - [ ] **AC8 可发现**：调整模式提示语里能查到新手势的关键词，且**查不到**旧句。两个方向都断言。
       **M9**：把提示语改回旧句 → AC8 必红。
 - [ ] **AC9 影响面**：`git diff --stat` 里**没有** `frontend/src/api/writes.ts`；

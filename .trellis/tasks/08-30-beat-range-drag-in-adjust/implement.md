@@ -91,10 +91,15 @@ if (!takeoverActive || initialDragging !== null || dragging !== null) return;
 `installGeometry` / `atLine` / `drag` / `mount`，`LINE_HEIGHT = 20`、`LINE_LENGTH = 5`、
 `TYPED_LINES`（4 行，lineStarts `[0,6,12,18]`）。
 
-需要对 harness 做两处**追加**（不改已有断言）：
+需要对 harness 做几处**追加**（不改已有断言）：
 
 - `Harness` 的 `onBeatRangesCommit` 现在丢掉了 `reason` / `activeBeatId`——**捞出来存下**，AC5 要读。
 - `Harness` 没有传 `onBeatAtCaret`——**补上并记录调用**，AC4 要读。
+- `Harness` 没有传 `onSelectionChange`——**补上并记录最后一次调用**（含 `null`），AC7b 要读。
+- `mount()` 现在只 `render` 一次，没有退出调整模式的办法。**把 `render` 的 `rerender` 带出来**
+  （或给 `Harness` 一个能把 `activeId` 置空的入口）：`beatModeActive` 就是
+  `beatBands.some(b => b.active)`（`PlainTextManuscript.tsx:1229`），
+  **所有 band 都不 active 就是「退出调整模式」**。AC7 后半和 AC7b 都要它。
 - 再加一个「按下即松开、中间不移动（或移动仍在同一行）」的 helper，`drag` 只覆盖跨行。
 
 ### 步骤 9 — 跑变异（第 4 节），逐条看见红
@@ -140,6 +145,20 @@ git diff -- frontend/src/variants/VariantAWrite.tsx | grep '^[+-]' | grep -v '^[
 | M7 | Escape 分叉里 adjust 也调 `onInitialBeatSelectionCancel` | AC6 |
 | M8 | 守卫里去掉模式判断（`const takeoverActive = true`），退出后仍然接管 | AC7 后半（退出后 `defaultPrevented === false`） |
 | M9 | `VariantAWrite.tsx:1763` 提示语改回旧句 | AC8 |
+| M10 | 在 editor 的 `onMouseUp` 里、`syncSelection()` **之前**插一句 `resetFocus()`（它内部就是 `nativeSelection.removeAllRanges()`） | **AC7b 必红，AC7 必须仍绿** |
+
+**M10 为什么挪了位置——CONTROL 的字面写法在这里咬不动**：原话是「在退出路径上留一句
+`selection.removeAllRanges()`」。但退出路径**跑在测试建选区之前**：AC7b 的顺序是
+「退出 → 建 Range → `addRange` → `mouseUp`」，退出时清掉的是一个空选区，
+`addRange` 随后把选区又建起来，AC7b 照样绿——**这条变异会证明不了任何事**。
+所以把同一个清选区动作挪到它**确实在断言之前跑**的地方：editor 的 `onMouseUp`。
+它保持了 CONTROL 要的性质（清选区动作、AC7 不受影响、只咬 AC7b），
+只是站在了能咬到的位置上。**M10 存在的意义是证明 AC7 和 AC7b 不是同一条——
+这个位置能证明，原位置不能。**
+
+**若实现最后长出了一个「接管中」的 latch**（比如一个 `takeoverRef`，`syncSelection`
+在它为真时早退）：**改用「删掉退出时清 latch 的那一行」作为 M10**，它更贴近真实回归。
+两种都行，**红/绿记录里必须写清用的是哪一种、改的是哪一行**。
 
 **M4 为什么在 jsdom 里真的会红**：harness 的 `caretPositionFromPoint` 是按指针 `clientY` 算行的，
 和 `window.getSelection()` **分开控制**；接管后 `preventDefault` 让原生选区不跟着走，
@@ -149,7 +168,11 @@ git diff -- frontend/src/variants/VariantAWrite.tsx | grep '^[+-]' | grep -v '^[
 
 - 实现：Claude（前端实现线）。评审：Pi（前端评审线）。**评审员不改代码，findings 回原实现者返修后复评。**
 - 复评必看：
-  1. 第 4 节九条变异的红/绿记录**在不在**、是不是逐条真跑过；
+  1. 第 4 节**十条**变异的红/绿记录**在不在**、是不是逐条真跑过（记录落在
+     `.trellis/tasks/08-30-beat-range-drag-in-adjust/research/` 下，逐条写明**哪条测试、什么报错**。
+     **复评看不到这份记录就是没验收**，不接受一句「都跑过了」）；
+  1b. **M10 那条必须同时记下 AC7 的绿**——「AC7b 红 + AC7 绿」是一条记录，不是两条。
+     只记到「AC7b 红」不算数：那证明不了这两条 AC 不是同一条；
   2. `git diff --stat` 里有没有 `writes.ts`；
   3. `VariantAWrite.tsx` 的 diff 是不是只有提示语一处；
   4. `mode === "initial"` 那一支是不是**逐字未变**（初始选区模式零回归）；
