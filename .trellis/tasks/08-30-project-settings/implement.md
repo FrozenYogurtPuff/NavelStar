@@ -319,3 +319,88 @@ RuntimeError: Unsupported parameter: reasoning_effort
 **这一轮的教训值得记一句**：r4 交了 `assert hasattr(OpenAIChatModel, "_completions_create")`
 就想收工，它挡改名不挡绕过。**「守卫存在」和「守卫守得住那个具体的失效方式」是两件事**——
 判据必须写成「让 X 发生，测试必须红」，而不是「加一个关于 X 的断言」。
+
+### 5.2 · 前端 `tap-fe-settings` 收口于 `716b9dc`
+
+`716b9dc1cd166fbc72cd2d8403545128424e8e09`（`feat(frontend): add project settings modal and model config`），
+19 个文件，+2155/−32，**全部在 `frontend/src/` 下**。
+
+我自己在那棵树上跑了 `npm run verify`：api:check、tsc、**35 个文件 / 843 个测试**、vite build 全绿。
+并且亲手证伪了两条安全守卫（不是转述收工消息）：
+
+| 改坏 | 结果 |
+| --- | --- |
+| `ModelPanel.save()` 里加 `localStorage.setItem("navelstar.lastApiKey", …)` | 红在 `frontend/src/settings/ModelPanel.test.tsx:160` |
+| 删掉 `adopt()` 里的 `setKeyEdit(UNTOUCHED_KEY)` | 2 failed，含 `:166` 的 `expect(window.location.href).not.toContain(PLAINTEXT)` |
+
+两次都用 `cp` 还原，事后 `git status` 空。
+
+实现者自报三条偏离，已写进评审任务书交给评审判断，**我没有让人先改**：
+模型选择器落在 `CollabThread.tsx` 末尾而不是右侧栏（design 8.7）；
+`model_not_configured` 改用前端自己的句子而不再转发后端 detail（他们在 `a25eb76` 上，不知道 r5 已改后端文案）；
+`configPath` 缺席（这棵树基于 `a25eb76`，字段是后端 r5 之后才有的，属已知）。
+
+### 7.1.4 · 把 settings 折进去重跑试合：冲突数没变，仍然是 1
+
+CONTROL 的告警是「这份试合不含 tap-fe-settings，settings 一并回根树这份试合作废」。
+settings 已提交，我自己在对象库里跑了三段 `git merge-tree --write-tree`（**没碰任何 worktree、没动任何分支**）：
+
+```
+git merge-tree --write-tree --name-only the-agent-proposes tap-be-settings   # exit 0，干净
+C1=$(git commit-tree <T1> -p the-agent-proposes -p tap-be-settings -m tmp)
+git merge-tree --write-tree --name-only $C1 tap-fe-settings                  # exit 0，干净
+C2=$(git commit-tree <T2> -p $C1 -p tap-fe-settings -m tmp)
+git merge-tree --write-tree --name-only $C2 wire-the-writes                  # exit 1，唯一冲突
+```
+
+第三段的输出：
+
+```
+frontend/src/api/writes.ts
+
+Auto-merging backend/app.py
+Auto-merging backend/tests/test_contract.py
+Auto-merging frontend/src/api/schema.ts
+Auto-merging frontend/src/api/writes.ts
+CONFLICT (content): Merge conflict in frontend/src/api/writes.ts
+Auto-merging frontend/src/variants/VariantA.tsx
+Auto-merging frontend/src/variants/VariantAWrite.tsx
+```
+
+**结论：settings 加进来之后，冲突面还是那 6 个文件、还是只有 1 个真冲突、还是同一处尾部追加。**
+六个文件里另外五个（含 CONTROL 担心的 `VariantAWrite.tsx` 和 `schema.ts`）全部自动合上。
+
+冲突区间在合并结果的 **452–792 行**，整段落在文件尾部（`<<<<<<<` 在 452，`>>>>>>>` 在 792，中间没有第二处标记）。
+settings 那两个 `export` 落在合并结果的 **130 / 149 行**，在冲突区之外，自动合上了——
+也就是说 wtw 自己也改过 445 行以前的公共段（它把 `Answered` 之前的部分推了 ~81 行），
+两侧的前缀改动仍然互不相干。
+
+### 7.1.5 · 一条我偏离了 CONTROL 字面指令的地方，主动报上来
+
+CONTROL 的原话是「只在文件末尾追加，不要动 445 行以前的公共段」。**settings 动了那一段。**
+
+动的全部内容是两个 `export` 关键字加一段注释（`git diff a25eb76..716b9dc -- frontend/src/api/writes.ts`
+= 9 增 2 删）：`type Answered` → `export type Answered`，`async function request` → `export async function request`。
+零新增导出、零尾部追加、零逻辑改动。
+
+理由（不是「顺手」）：四条 `/settings/*` 路由的响应体里没有 `revision`，
+走 `writes.ts` 的 `send` 会把**每一次保存**都判成失败；而一个为了「刷新」去重读 `/work` 的设置客户端，
+会在作者一个字都没写的时候告诉整个应用「作品变了」。所以 `settings.ts` 复用 `request` 的失败判据，
+这需要它是导出的。
+
+我判断保留，并用 7.1.4 的实测证明它**不制造任何新冲突**。这条是我拍的板，写在这里是因为它偏离了字面指令。
+
+### 8.1 · 评审在跑（两条）
+
+| 线 | 分支 | 基线 | 评审者 | task / dispatch | 派出时间 |
+| --- | --- | --- | --- | --- | --- |
+| 后端 review r3 | `tap-be-settings-review` | `94f6e1d` | Claude | `task_4173c065ff1d` / `ctx_c684cb4ef205` | 14:06 |
+| 前端 review | `tap-fe-settings-review` | `716b9dc` | Pi | `task_e3ee0cb5d0c2` / `ctx_1573370a70c9` | 14:24 |
+
+前端这一台照例撞了 `agent_prompt_stalled`（第三次了），按老办法 `task-update --status ready` + `dispatch --inject` 救回，
+新 dispatch 是 `ctx_1573370a70c9`，已把这组 id 单独发给评审者。
+新建 worktree 没有 `node_modules`，已明确要求用 `npm ci` 而不是 `npm install`（后者会改 lockfile，收工时 `git status` 就不干净）。
+
+前端评审任务书里写明了我已经自己证伪过的那两条，让预算花在没人看过的新生产代码上——
+尤其是 `api/settings.ts`（明文唯一的出境路径）和 `settings/AgentPicker.tsx`（128 行全新，
+`saveAgent` 必须同时发 `model` 与 `reasoningEffort`，因为后端 `write_agent()` 是整段重写不是打补丁）。
