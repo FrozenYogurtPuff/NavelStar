@@ -13,7 +13,9 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic_ai.models.test import TestModel
 
+import backend.agent as agent_module
 from backend.app import create_app
 from backend.storage import (
     CURRENT_SCHEMA_VERSION,
@@ -26,9 +28,9 @@ BACKEND = Path(__file__).resolve().parents[1]
 
 
 def _secret_fragments() -> list[str]:
-    """Distinctive strings from the work that must never appear in an error."""
+    """Distinctive strings from the work and configured secrets."""
     seed = sample_seed()
-    fragments = [seed["title"]]
+    fragments = [seed["title"], "sk-test-secret-key"]
     for chapter in seed["chapters"]:
         fragments.extend(part for part in chapter["text"].split("\n") if len(part) > 8)
     fragments.extend(material["body"] for material in seed["materials"])
@@ -117,9 +119,23 @@ def test_a_healthy_read_is_the_only_place_the_manuscript_appears(seeded: Path, c
     _assert_clean(caplog.text, _secret_fragments())
 
 
+def test_provider_key_not_in_failed_dispatch_response_or_logs(seeded: Path, monkeypatch, caplog) -> None:
+    from backend.settings import write_provider
+    secret = "sk-test-secret-key"
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(seeded / "user-config"))
+    write_provider("http://invalid.local/v1", secret, ["demo"])
+    monkeypatch.setattr(agent_module, "configured_model", lambda: (_ for _ in ()).throw(RuntimeError(secret)))
+    caplog.set_level(logging.DEBUG)
+    response = TestClient(create_app(seeded), raise_server_exceptions=False).post(
+        "/agent/chat", headers={"x-agent-thread-id": "missing", "x-agent-focus": "{}"}, json={}
+    )
+    assert secret not in response.text
+    assert secret not in caplog.text
+
+
 def test_corrupt_agent_history_has_safe_distinct_error(seeded: Path, monkeypatch) -> None:
     secret = "沈砚杀了程录事——不应出现在错误响应"
-    monkeypatch.setenv("NAVELSTAR_AGENT_MODEL", "test")
+    monkeypatch.setattr(agent_module, "configured_model", lambda: TestModel())
     collab = sqlite3.connect(seeded / "collab.sqlite3")
     collab.executescript(
         """

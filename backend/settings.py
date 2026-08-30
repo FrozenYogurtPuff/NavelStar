@@ -1,0 +1,190 @@
+"""User and package model settings, kept outside the authoritative work database."""
+from __future__ import annotations
+
+import json
+import os
+from contextvars import ContextVar
+from pathlib import Path
+from typing import Any
+
+from openai import AsyncOpenAI
+from pydantic_ai.messages import ModelMessage
+from pydantic_ai.models import ModelRequestParameters
+from pydantic_ai.models.openai import OpenAIChatModel, OpenAIChatModelSettings
+from pydantic_ai.providers.openai import OpenAIProvider
+
+_PACKAGE: ContextVar[str | None] = ContextVar("settings_package", default=None)
+
+
+def set_package(package: str | None) -> Any:
+    return _PACKAGE.set(package)
+
+
+def reset_package(token: Any) -> None:
+    _PACKAGE.reset(token)
+
+
+def user_settings_path() -> Path:
+    override = os.getenv("NAVELSTAR_CONFIG_HOME")
+    if override:
+        return Path(override).expanduser() / "settings.json"
+    root = os.getenv("XDG_CONFIG_HOME")
+    base = Path(root).expanduser() if root else Path.home() / ".config"
+    return base / "navelstar" / "settings.json"
+
+
+def package_settings_path(package: str | Path) -> Path:
+    return Path(package).expanduser() / "settings.json"
+
+
+def _read(path: Path) -> dict[str, Any]:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def user_settings() -> dict[str, Any]:
+    return _read(user_settings_path())
+
+
+def package_settings(package: str | Path | None = None) -> dict[str, Any]:
+    selected = package if package is not None else _PACKAGE.get()
+    return _read(package_settings_path(selected)) if selected else {}
+
+
+def _write(path: Path, value: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        os.write(fd, data)
+    finally:
+        os.close(fd)
+
+
+def safe_api_key(key: Any) -> str:
+    return key if isinstance(key, str) and key else "-"
+
+
+def masked_key(key: Any) -> dict[str, Any]:
+    text = key if isinstance(key, str) else ""
+    return {"configured": bool(text), "hint": f"…{text[-4:]}" if len(text) >= 5 else None}
+
+
+def model_view(package: str | Path) -> dict[str, Any]:
+    user = user_settings()
+    raw_provider = user.get("provider")
+    provider: dict[str, Any] = raw_provider if isinstance(raw_provider, dict) else {}
+    raw_agent = package_settings(package).get("agent")
+    agent: dict[str, Any] = raw_agent if isinstance(raw_agent, dict) else {}
+    return {
+        "baseUrl": provider.get("baseUrl", ""),
+        "apiKey": masked_key(provider.get("apiKey")),
+        "enabledModels": user.get("enabledModels", []) if isinstance(user.get("enabledModels", []), list) else [],
+        "model": agent.get("model"),
+        "reasoningEffort": agent.get("reasoningEffort"),
+        "configPath": str(user_settings_path()),
+        "availableModels": (
+            user.get("availableModels", [])
+            if provider.get("baseUrl") == user.get("availableModelsBaseUrl")
+            and isinstance(user.get("availableModels", []), list)
+            else []
+        ),
+    }
+
+
+def save_available_models(models: list[str], base_url: str) -> None:
+    existing = user_settings()
+    raw_provider = existing.get("provider")
+    provider: dict[str, Any] = raw_provider if isinstance(raw_provider, dict) else {}
+    enabled = existing.get("enabledModels", [])
+    _write(user_settings_path(), {
+        "version": 1, "provider": provider,
+        "enabledModels": enabled if isinstance(enabled, list) else [],
+        "availableModels": models,
+        "availableModelsBaseUrl": base_url,
+    })
+
+
+def write_provider(base_url: str, api_key: str | None, enabled_models: list[str]) -> dict[str, Any]:
+    existing = user_settings()
+    raw_provider = existing.get("provider")
+    provider: dict[str, Any] = raw_provider if isinstance(raw_provider, dict) else {}
+    old_base = provider.get("baseUrl")
+    same_base = isinstance(old_base, str) and old_base.rstrip("/") == base_url.rstrip("/")
+    saved_key = provider.get("apiKey", "") if api_key is None and same_base else (api_key or "")
+    available = existing.get("availableModels", [])
+    _write(user_settings_path(), {
+        "version": 1,
+        "provider": {"baseUrl": base_url, "apiKey": saved_key},
+        "enabledModels": enabled_models,
+        "availableModels": available if isinstance(available, list) else [],
+        "availableModelsBaseUrl": existing.get("availableModelsBaseUrl"),
+    })
+    return {"saved": True}
+
+
+_EFFORT_UNSUPPORTED: set[tuple[str, str]] = set()
+
+
+def should_retry_reasoning_effort(exc: Exception, model_settings: Any) -> bool:
+    """Retry only when the provider explicitly names the unsupported parameter."""
+    return "reasoning_effort" in str(exc).lower() and "openai_reasoning_effort" in model_settings
+
+
+class EffortRetryModel(OpenAIChatModel):
+    async def _completions_create(self, messages: list[ModelMessage], stream: bool,
+                                  model_settings: OpenAIChatModelSettings,
+                                  model_request_parameters: ModelRequestParameters) -> Any:
+        key = (str(getattr(getattr(self.provider, "client", None), "base_url", "")), self.model_name)
+        if key in _EFFORT_UNSUPPORTED:
+            model_settings = dict(model_settings)  # type: ignore[assignment]
+            model_settings.pop("openai_reasoning_effort", None)
+        try:
+            return await super()._completions_create(messages, stream, model_settings, model_request_parameters)  # type: ignore[call-overload]
+        except Exception as exc:
+            if not should_retry_reasoning_effort(exc, model_settings):
+                raise
+            _EFFORT_UNSUPPORTED.add(key)
+            retry_settings = dict(model_settings)
+            retry_settings.pop("openai_reasoning_effort", None)
+            return await super()._completions_create(messages, stream, retry_settings, model_request_parameters)  # type: ignore[call-overload]
+
+
+def write_agent(package: str | Path, model: str | None, reasoning_effort: str | None) -> dict[str, Any]:
+    _write(package_settings_path(package), {"version": 1, "agent": {"model": model, "reasoningEffort": reasoning_effort}})
+    return {"saved": True}
+
+
+class ModelUnavailableError(Exception):
+    """The package model is configured but not enabled on this machine."""
+
+
+def reasoning_effort(package: str | Path | None = None) -> str | None:
+    raw = package_settings(package).get("agent")
+    agent = raw if isinstance(raw, dict) else {}
+    value = agent.get("reasoningEffort")
+    return value if value in {"none", "low", "medium", "high"} else None
+
+
+def configured_model(package: str | Path | None = None) -> OpenAIChatModel | None:
+    selected = package_settings(package)
+    raw_agent = selected.get("agent")
+    agent: dict[str, Any] = raw_agent if isinstance(raw_agent, dict) else {}
+    model = agent.get("model")
+    user = user_settings()
+    raw_provider = user.get("provider")
+    provider: dict[str, Any] = raw_provider if isinstance(raw_provider, dict) else {}
+    base_url = provider.get("baseUrl")
+    enabled = user.get("enabledModels")
+    if not isinstance(base_url, str) or not base_url or not isinstance(model, str) or not model:
+        return None
+    if not isinstance(enabled, list) or model not in enabled:
+        raise ModelUnavailableError("这本书指定的模型本机没有，去设置里选")
+    key = provider.get("apiKey")
+    safe_key = safe_api_key(key)
+    client = AsyncOpenAI(base_url=base_url, api_key=safe_key, timeout=10.0, max_retries=0)
+    return EffortRetryModel(model, provider=OpenAIProvider(openai_client=client))

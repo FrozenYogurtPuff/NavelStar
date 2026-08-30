@@ -214,6 +214,10 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("put", "/cards/{kind}/{card_id}/text"): ("RevisionResponse", {"revision"}),
         ("delete", "/cards/{kind}/{card_id}/snapshots/{time_point_id}"): ("RevisionResponse", {"revision"}),
         ("patch", "/cards/{kind}/{card_id}/existence"): ("RevisionResponse", {"revision"}),
+        ("get", "/settings/model"): ("ModelSettingsResponse", {"baseUrl", "apiKey", "enabledModels", "model", "reasoningEffort", "availableModels", "configPath"}),
+        ("put", "/settings/provider"): ("SettingsSavedResponse", {"saved"}),
+        ("post", "/settings/provider/models"): ("ProviderModelsResponse", {"models"}),
+        ("put", "/settings/agent"): ("SettingsSavedResponse", {"saved"}),
     }
     app_routes = {
         (method.lower(), route.path)
@@ -227,6 +231,10 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("get", "/time-nodes/{node_id}/delete-impact"),
         ("get", "/concepts/{concept_id}/delete-impact"),
         ("get", "/history/{version_id}/restore-impact"),
+        ("get", "/settings/model"),
+        ("put", "/settings/provider"),
+        ("post", "/settings/provider/models"),
+        ("put", "/settings/agent"),
     } == app_routes
 
     for (method, path), (model_name, keys) in expected.items():
