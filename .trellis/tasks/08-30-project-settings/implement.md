@@ -126,3 +126,33 @@ frontend/src/api/**                 生成的类型跟着 openapi 更新
 ## 7 · 不合并到 `main`
 
 本任务的产出合回 `the-agent-proposes`，由作者验收后统一决定。
+
+## 7.1 · tap 交给集成的分支 = `the-agent-proposes`
+
+2026-08-30 CONTROL 改了交付形态：不再一棵树一棵树请作者点，而是 **tap + wtw 合成一个能整体跑的原型**，
+集成另派人做。它要一个明确的分支名。**答案是 `the-agent-proposes`，不另起集成分支，
+也不把前端并进 `tap-be-settings`**——那是一格 worktree 的实现分支，把它交出去会让接手的人以为要从一格实现分支上集成。
+
+**核过的现状**（`git branch --merged the-agent-proposes`，不是从印象里写的）：
+
+| 分支 | 在 `the-agent-proposes` 里？ |
+| --- | --- |
+| `tap-be-w1-projection-tools` / `tap-be-w2-agent-loop` / `tap-be-w2-collab-read` / `tap-be-w4-history` | 是 |
+| `tap-fe-w2-chat`（含 `tap-fe-w4-history`） | 是 |
+| **`tap-fe-w1-golden`** | **是**——它没走评审、由协调端亲自复验三个变异后直接收口，但**确实已经合进主干** |
+| `tap-be-settings` | 否，评审中 |
+| `tap-fe-settings` | 否，实现中 |
+
+也就是说**前后端两条线在主干上已经接上了**，集成时不需要再去接 `tap-fe-w1-golden`。
+树外只剩本任务的两格。
+
+**合并顺序（我来做，不派人）**：
+
+1. `tap-be-settings` → `the-agent-proposes`（复评闭合之后）
+2. `tap-fe-settings` → `the-agent-proposes`（前端评审闭合之后）
+
+`tap-fe-settings` 的 base 是 `tap-be-settings@a25eb76` 而不是主干——因为
+`frontend/scripts/openapi.mjs` 是 `from backend.app import create_app` 直接导 openapi 的，
+四条 `/settings/*` 路由不在树里就生不出 schema。所以第 2 步做完时后端那条线已经在它的祖先里，两步顺序不能颠倒。
+
+**保持随时可合**：主干上不做与本任务无关的改动；两格都不许 `git merge main`。
