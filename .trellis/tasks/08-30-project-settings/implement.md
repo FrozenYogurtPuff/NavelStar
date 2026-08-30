@@ -541,3 +541,41 @@ CONTROL 独立核过那条泄漏，属实，并核到了两处代码原文：`ap
 **前端不受这条约束**：评审那 2 条（浅解析、无 Esc/焦点）不涉及安全面，
 r1 收口即并回，不等后端。已给 r1 补了一条同条件的提示语（换址保存后说明密钥已清除），
 边界写死「只动这一处分支」。
+
+### 8.6 · r6 收口于 `7e585d5`，实现对、判据缺一条 → r7
+
+Pi 22:58 交付 `7e585d5`（`fix(backend): isolate provider keys by base url`），
+ruff / mypy / 207 passed，`git status` 干净。**实现三条我逐条核过原文，都对**：
+
+| 条 | 落地 |
+| --- | --- |
+| R16 写入侧 | `same_base = old_base.rstrip("/") == base_url.rstrip("/")`；`saved_key = 旧 key if api_key is None and same_base else (api_key or "")` |
+| R17 出网侧 | `if body.apiKey is None and not same_base:` 提前返回第五种 reason，**不构造 client、不出网** |
+| R18 | `safe_api_key()` 提到 `settings.py:68`，`configured_model` 与 `post_provider_models` 两处都改调它 |
+
+`(api_key or "")` 这个写法把 `None` 和 `""` 都收成清除，语义边界是对的。
+
+#### 但 CONTROL 点名的那条序列判据不在，我实跑证明了这个洞
+
+四条新测试各测一半，**中间那步 `PUT provider {baseUrl:B, apiKey:null}` 没人接上**：
+`test_switching_base_url_without_key_clears_old_key` 断的是遮蔽视图；
+`test_models_on_new_base_url_do_not_use_old_key` 是 PUT A → 直接 POST models{B}，走「地址不同」分支。
+
+我只改写入侧（改回 `if api_key is None else api_key`）跑 `test_settings.py`：
+
+```
+FAILED test_provider_key_round_trip_semantics
+FAILED test_switching_base_url_without_key_clears_old_key   backend/tests/test_settings.py:236
+2 failed, 17 passed
+```
+
+**红的两条都是磁盘状态断言，没有任何一条出网断言变红。** 已 `cp` 还原，`git status` 空，19 passed。
+load 7.55——这次要证明的是「必须红」，负载不构成混淆。
+
+守卫确实咬得住，但咬住它的是**代理判据**（遮蔽视图说未配置），不是**真判据**（A 的 key 没出门）。
+以后谁改了 `masked_key`、或给「换址保留 key」加开关时顺手改了那条期望，就没有东西接着挡了。
+这正是 [[guard-exists-vs-guard-bites]] 那条：判据要写成「让 X 发生，测试必须红」，X 是泄漏本身，不是它的影子。
+
+**r7 已派**（`ctx_d8d2f7550b5c`，基线 `7e585d5`）：只加一条测试，实现一个字不许动。
+断言两件——出网 `api_key` 不等于 A 的字面量，且该字面量不出现在传给 `AsyncOpenAI` 的**任何** kwarg 里
+（别只比一个键，真泄漏也可能从别的口出去）。证伪：改回保留旧 key，这条新测试必须红。
