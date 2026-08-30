@@ -404,3 +404,79 @@ CONTROL 的原话是「只在文件末尾追加，不要动 445 行以前的公�
 前端评审任务书里写明了我已经自己证伪过的那两条，让预算花在没人看过的新生产代码上——
 尤其是 `api/settings.ts`（明文唯一的出境路径）和 `settings/AgentPicker.tsx`（128 行全新，
 `saveAgent` 必须同时发 `model` 与 `reasoningEffort`，因为后端 `write_agent()` 是整段重写不是打补丁）。
+
+### 8.2 · 前端评审收口：2 条 finding，基线 `716b9dc`
+
+评审报告在 `/private/tmp/08-30-project-settings-review.md`，开头复述了基线，`git status` 空。
+四条硬约束在前端半边全部走了一遍，**没有发现明文经缓存 / URL / 日志 / 异常 / 协作记录 / 第三方直连外泄的路**。
+
+我自己复验了评审给的最关键那条改坏（`AgentPicker` 是 128 行全新代码，此前没有任何人看过）：
+把 `saveAgent(next)` 改成只发 effort、`model` 送 `null` ——
+
+```
+frontend/src/settings/AgentPicker.test.tsx:129
+AssertionError: expected { Object (model, reasoningEffort) } to deeply equal { model: 'gpt-4o-mini', …(1) }
+frontend/src/settings/AgentPicker.test.tsx:139
+AssertionError: expected { model: null, …(1) } to deeply equal { model: 'o3', …(1) }
+2 failed, 7 passed
+```
+
+**守卫成立**，「后端 `write_agent()` 是整段重写、只发一个会清掉另一个」这条确实被钉住了。
+`cp` 还原，事后 `git status` 空。（跑的时候 load average 7.39——绿在负载下可信，这里要的是红，且红的是断言不是超时。）
+
+两条 finding：
+
+- **F1（中）** `api/settings.ts:84-112`：浅解析把畸形响应静默降级成「空设置」。
+  `{enabledModels:{}, availableModels:42, model:123}` 会返回 `ok:true` 的空设置而不是 `invalid_response`；
+  数组里混进非字符串会被静默过滤。真正的形状错配被吞掉，作者看到的是「未配置」。
+- **F2（中）** `settings/SettingsModal.tsx:31-89`：只有遮罩点击和关闭按钮，
+  **没有 Esc、没有焦点移入、没有焦点归还、没有 focus trap**。`role="dialog"` 只是语义声明。
+
+### 8.3 · 后端评审 r3 中途报回一条真泄漏，而且天真的修法不够
+
+评审 §1 跑完时报回两条（真跑 HTTP，不是读代码）：
+
+1. **`app.py:387-391` 的回落会把上一个服务商的 key 发到请求体指定的任意地址。**
+   存了 A 的 key 之后 `POST {baseUrl: B}`（体内无 `apiKey`），**B 收到 `Bearer sk-A-PROVIDER-SECRET`**。
+   回落没有拿 `body.baseUrl` 和已存的 `baseUrl` 比对。
+2. `safe_key` 只补了两个消费者里的一个：`configured_model` 对非字符串 key 送 `-`，
+   同一条回落路径没有——磁盘上 `apiKey=12345` 时真 HTTP 上出去的是 `Bearer 12345`。
+
+**这条回落是我拍板加的（r4 的 R18），派评审时我写明了「这条我自己做的决定，没有第二双眼睛」。
+它就是那第二双眼睛找出来的东西。**
+
+评审的可达性分析我同意（只解析 `application/json`、无 CORS 头、预检 405、默认 `--host 127.0.0.1`，
+所以不是「逛个网页就漏」）。**但严重度要往上抬一档，因为前端把作者直接领进这条路**：
+`ModelPanel.pull()` 发的是 `apiKey: apiKeyForSave(keyEdit)`，作者没碰过 key 输入框时它就是 `null`。
+「把 Base URL 从 A 改成 B、不填 key、点『获取模型列表』」是换服务商时最自然的第一个动作。
+
+#### 天真的修法不够，这一条必须写下来
+
+「回落前比对 `body.baseUrl` 与已存 `baseUrl`」**单独并不成立**。因为 `write_provider` 在
+`api_key is None`（＝保持不变）时会把已存的 key 原样留下，同时把 `baseUrl` 更新成 B——
+于是磁盘上变成「B 的地址配着 A 的 key」，下一次 `POST {baseUrl: B}` 比对**通过**，照样漏。
+
+所以修法是成对的，缺一条就还是漏：
+
+1. **`write_provider`：`baseUrl` 变了而这次没给新 key 时，已存的 key 不许被带过去。**
+   不变量是「磁盘上的 key 永远属于磁盘上的那个 baseUrl」。
+2. **回落只在 `body.baseUrl` 等于已存 `baseUrl` 时才用已存的 key**，否则当作没有 key。
+3. 回落路径也要走 `safe_key`（评审第 2 条）。
+
+有了不变量 1，比对 2 才是可靠的判据；没有它，2 只是把泄漏推迟一次保存。
+
+这三条进后端 r6，**等评审 §2 §3 跑完一次性成批派回去**——不在评审脚下移动基线。
+
+### 8.4 · 前端返工 r1 已派出（`ctx_bcb72b0ae037`）
+
+`task_b510ff5fb539` → `term_6c9c87a9-1514-4973-ae60-529a5c4e6a4f`（原实现者，`tap-fe-settings` 原地继续），
+基线钉死 `716b9dc`。三条：
+
+- **FE-R1** = 评审 F2：Esc / 焦点移入 / 焦点归还 / focus trap，四条各要一次改坏变红。
+- **FE-R2** = 评审 F1：形状拒绝。**附一条反向守卫防收紧过头**——`configPath` 缺席是按设计可缺省，
+  必须继续 `ok:true`，把这条改坏也要红。
+- **FE-R3**（我加的）：`pull()` 在 `baseUrl` 已改而 key 输入框没被碰过时发 `""` 而不是 `null`，
+  并在面板上给一句常驻提示。
+
+FE-R3 和后端那三条**不是重复**：后端保证「不管前端发什么都不会漏」，前端保证「作者知道发生了什么」。
+任务书里写明了**任何一侧都不许因为「另一侧会兜住」而不做**。
