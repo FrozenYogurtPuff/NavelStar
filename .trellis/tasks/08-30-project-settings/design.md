@@ -52,6 +52,35 @@
 两个文件都要能**缺失、能是空对象、能是坏 JSON** 而不让应用起不来——坏 JSON 时按「未配置」处理并在设置面板里说清楚，
 而不是 500。这跟父 design 1.0A 对协作记录的处置是同一个取舍方向：**喂给人看的那条路要容错**。
 
+### 8.2.1 第五条硬约束：磁盘上的 key 永远属于磁盘上的那个 baseUrl
+
+**2026-08-30 裁定。** 前四条硬约束（不进作品包 / 回前端必遮蔽 / 日志与错误里不出现 / 不回落读 `OPENAI_API_KEY`）
+管的都是「key 存在哪儿、给不给看」。它们四条全部成立，仍然漏掉了这一条——它管的是**「key 发给谁」**。
+
+漏法是实跑验出来的，不是读代码想出来的：存了服务商 A 的 key 之后，
+`POST /settings/provider/models {baseUrl: B}`（体内不带 `apiKey`），**B 收到了 `Bearer <A 的 key>`**。
+`app.py:390` 的 `request_key = body.apiKey if body.apiKey is not None else saved_key` 对 `body.baseUrl` 零校验。
+
+**不变量**：配置文件里的 `provider.apiKey` 是 `provider.baseUrl` 那一家的凭据，任何时刻都不许指向别家。
+由此两条实现约束，**必须成对成立**：
+
+1. **写入侧**：`write_provider` 换址而不给新 key，**必须清 key，不是保留**。
+   `settings.py:112` 现在的 `saved_key = provider.get("apiKey","") if api_key is None else api_key`
+   会把旧 key 原样留下、同时把 `baseUrl` 更新成 B，磁盘上变成「B 的地址配着 A 的 key」。
+2. **出网侧**：回落使用已存 key 的前提是 `body.baseUrl == 磁盘上的 baseUrl`；不等就不回落。
+
+**只做第 2 条会自愈成通过**：第 1 条不做，磁盘状态本身就已经变成「B 配 A 的 key」，
+第 2 条的比对下一次就**通过**，照样发出去。这不是两条独立的防线，是一条不变量的两半。
+
+因此守卫也必须是两条，各自能指认一个被改坏的实现——只测出网侧会漏掉自愈路径。
+序列判据写死：`PUT /settings/provider {baseUrl: B, apiKey: null}` 之后
+再 `POST /settings/provider/models {baseUrl: B}`，**断言出网的 `api_key` 不是 A 的那把**。
+
+回落路径同样要过 `safe_key`——遮蔽不能只覆盖两个消费者里的一个。
+
+**这条的由来跟前四条同一个**：作者会把作品包发给别人，也会在面板里换服务商试用。
+「换个地址试试」是最自然的第一个动作，不该是把上一家的凭据递给下一家的动作。
+
 ## 8.3 后端接口
 
 | 方法 | 路径 | 作用 |
@@ -67,6 +96,8 @@
   和「保存配置」的成功语义完全不同。合在一起会逼出「保存成功但列表没拉到算不算成功」这种没法回答的状态。
 - key 的返回形状固定为 `{"configured": true, "hint": "…f4a2"}`（末四位），**永不回明文，刚写入那次也不回显**。
   一旦存在一条能吐明文的路径，就会有人复用它。
+- **`POST /settings/provider/models` 的 key 回落受 8.2.1 约束**：请求体不带 `apiKey` 时才回落到已存 key，
+  且仅当 `body.baseUrl` 与磁盘上的 `baseUrl` 相同。这条不是接口细节，是那条不变量的出网侧。
 
 ## 8.4 模型怎么构造（替换 `backend/agent.py:93 configured_model()`）
 
