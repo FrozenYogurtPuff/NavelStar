@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { AssistantRuntimeProvider, type ThreadMessage } from "@assistant-ui/react";
 import { useAgUiRuntime } from "@assistant-ui/react-ag-ui";
+import { AgentPicker } from "../settings/AgentPicker";
+import { SettingsModal } from "../settings/SettingsModal";
 import type { ChatFailure } from "./errors";
 import { threadIdForFocus, type AgentFocus } from "./focus";
 import { buildRounds, mergeRounds, type Round, type StoredThread } from "./rounds";
@@ -25,7 +27,8 @@ import {
  * - **每一轮可展开**。本轮的上下文清单原文 + agent 调过哪些工具、取到了什么。
  *   这是 `08-14` PRD:242-243 回写后的承诺。
  * - **没配模型时停用并说明**，不是空白也不是报错——写作、历史版本、导入导出都
- *   照常，停的只有这一格。
+ *   照常，停的只有这一格。停用时旁边有一条**去得到那个设置**的路：光说「没配」
+ *   而不给入口，作者得自己想起顶栏作品菜单里有一项叫「项目设置」。
  */
 
 export type CollabThreadProps = {
@@ -68,6 +71,7 @@ function PinnedThread({
 }: CollabThreadProps & { focus: AgentFocus; threadId: string }) {
   const [failure, setFailure] = useState<ChatFailure | null>(null);
   const [probe, setProbe] = useState<ModelProbe | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [stored, setStored] = useState<StoredThread | null>(null);
 
   /**
@@ -160,8 +164,11 @@ function PinnedThread({
   const rounds = mergeRounds(storedRounds, liveRounds);
 
   const disabling = failure?.disablesChat === true ? failure : null;
-  const notConfigured = probe?.kind === "not_configured" ? probe.message : null;
-  const disabledMessage = disabling?.message ?? notConfigured;
+  // 探测的两种「模型的事」都停这一格：没配（`not_configured`）和配了但这本书那个
+  // 本机没启用（`unavailable`）。两者的 message 不同，停用的动作相同。
+  const probeMessage =
+    probe?.kind === "not_configured" || probe?.kind === "unavailable" ? probe.message : null;
+  const disabledMessage = disabling?.message ?? probeMessage;
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
@@ -192,7 +199,28 @@ function PinnedThread({
         {disabledMessage === null ? (
           <Composer onSend={send} running={running} />
         ) : (
-          <Notice title="对话暂时停用">{disabledMessage}</Notice>
+          <>
+            <Notice title="对话暂时停用">{disabledMessage}</Notice>
+            {/*
+              入口是**增量**：它在 `Notice` 外面，不包着那句话，也不替换那句话。
+              把它删掉，停用态该说的话、该藏的输入框一个都不变——所以老那条
+              「没配模型时优雅停用」不会因为这个按钮的存废而红。
+            */}
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="self-start rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+            >
+              去设置里配
+            </button>
+          </>
+        )}
+        {/* design 8.7：这本书用哪个模型、想多久，就在说话的地方旁边改。 */}
+        <AgentPicker />
+        {settingsOpen && (
+          // 直接落在「模型」那一类：从「对话停用」点进来的人要找的就是它，
+          // 让他再在左侧挑一次分类等于把刚给的路又收回去一半。
+          <SettingsModal initialCategory="model" onClose={() => setSettingsOpen(false)} />
         )}
       </div>
     </AssistantRuntimeProvider>

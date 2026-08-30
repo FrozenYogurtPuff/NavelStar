@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { MODEL_NOT_CONFIGURED_SENTENCE } from "./errors";
 import type { ChatFailure } from "./errors";
 import type { AgentFocus } from "./focus";
 import {
@@ -210,10 +211,9 @@ describe("模型配没配 —— 零副作用探测", () => {
       }),
     );
     const probe = await probeModel(fetchMock as unknown as typeof fetch);
-    expect(probe).toEqual({
-      kind: "not_configured",
-      message: "未配置模型；请设置 NAVELSTAR_AGENT_MODEL 或 OPENAI_MODEL",
-    });
+    // 「还没配模型」这一句由前端说，不转发后端那句已经过时的 detail
+    // （它指的是设置面板落地之前的那两个环境变量）——见 `errors.ts`。
+    expect(probe).toEqual({ kind: "not_configured", message: MODEL_NOT_CONFIGURED_SENTENCE });
     // 探测不能带 body：带了就会真的跑一轮、真的落一条 round 进作品包。
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(init.body).toBeUndefined();
@@ -228,9 +228,37 @@ describe("模型配没配 —— 零副作用探测", () => {
     expect(probe).toEqual({ kind: "configured" });
   });
 
-  it("503 但不是 model_not_configured 的不算「没配」", async () => {
+  it("配了、但这本书那个本机没启用 → unavailable，不是 not_configured", async () => {
+    const probe = await probeModel(
+      (async () =>
+        jsonResponse(503, {
+          error: "model_unavailable",
+          detail: "这本书指定的模型本机没有，去设置里选",
+        })) as typeof fetch,
+    );
+    expect(probe).toEqual({
+      kind: "unavailable",
+      message: "这本书指定的模型本机没有，去设置里选",
+    });
+  });
+
+  it("503 但不在那两个错误码里的不算「没配」", async () => {
     const probe = await probeModel(
       (async () => jsonResponse(503, { detail: "upstream busy" })) as typeof fetch,
+    );
+    expect(probe).toEqual({ kind: "configured" });
+  });
+
+  it("写入排队冲突也是 503，那不是模型的事", async () => {
+    /*
+      `backend/app.py:361` 的 `write_busy_handler` 返回 `503 {"error":"write_busy"}`。
+      判据要是「状态码是不是 503」，一次正好撞上的写入冲突就会把整格对话停掉，并
+      告诉作者「去配模型」——而他的模型一点问题都没有，配了也不会好。所以判据是
+      **错误码白名单**，只认 `model_not_configured` 和 `model_unavailable`。
+    */
+    const probe = await probeModel(
+      (async () =>
+        jsonResponse(503, { error: "write_busy", detail: "另一处正在写入，请稍后再试" })) as typeof fetch,
     );
     expect(probe).toEqual({ kind: "configured" });
   });

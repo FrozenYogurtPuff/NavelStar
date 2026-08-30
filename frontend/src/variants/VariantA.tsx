@@ -27,6 +27,7 @@ import {
   timeTitle,
 } from "../model";
 import { HistoryPanel } from "../history/HistoryPanel";
+import { SettingsModal } from "../settings/SettingsModal";
 import {
   clearRestoreNotice,
   readRestoreNotice,
@@ -192,6 +193,7 @@ function TopBar() {
   const session = useSession();
   const [menuOpen, setMenuOpen] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const nav: { id: Surface; label: string; icon: string }[] = [
     { id: "write", label: "创作", icon: "write" },
     { id: "plan", label: "故事计划", icon: "plan" },
@@ -250,7 +252,7 @@ function TopBar() {
                 <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="import" />导入 TXT</button>
                 <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="export" />导出整书</button>
                 <Rule className="my-1" />
-                <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="settings" />项目设置</button>
+                <button type="button" onClick={() => { setMenuOpen(false); setSettingsOpen(true); }} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="settings" />项目设置</button>
               </div>
             )}
           </div>
@@ -266,6 +268,8 @@ function TopBar() {
           />,
           document.body,
         )}
+      {/* `SettingsModal` 自己 portal 到 body——两个入口共用同一份挂载方式。 */}
+      {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
     </header>
   );
 }

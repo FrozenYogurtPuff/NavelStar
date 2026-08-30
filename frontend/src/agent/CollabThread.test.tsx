@@ -1,11 +1,25 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CollabThread } from "./CollabThread";
+import { MODEL_NOT_CONFIGURED_SENTENCE } from "./errors";
 import type { AgentFocus } from "./focus";
 
 const FOCUS: AgentFocus = { kind: "chapter", id: "c1" };
 const HISTORY_SENTENCE = "协作历史无法读取；请保留作品包并联系支持人员";
-const MODEL_SENTENCE = "未配置模型；请设置 NAVELSTAR_AGENT_MODEL 或 OPENAI_MODEL";
+/** 后端 `agent.py:142` 现在还在说的那句。前端**不转发**它，见 `errors.ts`。 */
+const STALE_MODEL_SENTENCE = "未配置模型；请设置 NAVELSTAR_AGENT_MODEL 或 OPENAI_MODEL";
+const UNAVAILABLE_SENTENCE = "这本书指定的模型本机没有，去设置里选";
+
+/** 右下那两个下拉要读的设置。这一格默认给一份配好的。 */
+const MODEL_SETTINGS = {
+  baseUrl: "https://api.example.com/v1",
+  apiKey: { configured: true, hint: "…cdef" },
+  enabledModels: ["gpt-4o-mini"],
+  availableModels: ["gpt-4o-mini", "gpt-4o"],
+  model: "gpt-4o-mini",
+  reasoningEffort: "medium",
+  configPath: "/Users/an/.config/navelstar/settings.json",
+};
 
 type Call = { url: string; init: RequestInit | undefined };
 
@@ -50,6 +64,8 @@ type BackendOptions = {
   stored?: () => Response;
   /** 一轮对话的答复。 */
   chat?: (threadId: string) => Response;
+  /** `GET /settings/model` 的答复——右下那两个下拉读它。 */
+  settings?: () => Response;
 };
 
 function stubBackend(options: BackendOptions = {}): Call[] {
@@ -59,6 +75,9 @@ function stubBackend(options: BackendOptions = {}): Call[] {
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input instanceof Request ? input.url : input);
       calls.push({ url, init });
+      if (url.includes("/settings/")) {
+        return (options.settings ?? (() => json(200, MODEL_SETTINGS)))();
+      }
       if (url.includes("/agent/threads/")) {
         return (options.stored ?? (() => json(404, { detail: "Not Found" })))();
       }
@@ -168,17 +187,91 @@ describe("一轮对话", () => {
 });
 
 describe("没配模型时优雅停用", () => {
-  it("停用对话区并把服务端那句话原样说出来", async () => {
+  it("停用对话区并说清楚现在该去哪儿配", async () => {
     stubBackend({
-      probe: () => json(503, { error: "model_not_configured", detail: MODEL_SENTENCE }),
+      probe: () => json(503, { error: "model_not_configured", detail: STALE_MODEL_SENTENCE }),
     });
     renderThread();
 
     await waitFor(() => expect(screen.getByText("对话暂时停用")).toBeInTheDocument());
-    expect(screen.getByText(MODEL_SENTENCE)).toBeInTheDocument();
+    expect(screen.getByText(MODEL_NOT_CONFIGURED_SENTENCE)).toBeInTheDocument();
+    // 后端那句已经过时的话（它指的是两个环境变量）一个字都不许上屏。
+    expect(screen.queryByText(STALE_MODEL_SENTENCE)).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("NAVELSTAR_AGENT_MODEL");
     // 不是空白也不是报错：焦点照样钉在那儿。
     expect(screen.getByText("第三章 · 雨夜")).toBeInTheDocument();
     expect(screen.queryByLabelText("对这一章说点什么")).not.toBeInTheDocument();
+  });
+
+  it("配了、但这本书那个本机没启用时，说的是另一句", async () => {
+    // 这一句是后端给的，而且现在还是对的，所以原样转发。
+    stubBackend({
+      probe: () => json(503, { error: "model_unavailable", detail: UNAVAILABLE_SENTENCE }),
+    });
+    renderThread();
+
+    await waitFor(() => expect(screen.getByText("对话暂时停用")).toBeInTheDocument());
+    expect(screen.getByText(UNAVAILABLE_SENTENCE)).toBeInTheDocument();
+    expect(screen.queryByLabelText("对这一章说点什么")).not.toBeInTheDocument();
+  });
+
+  it("写入排队冲突同样是 503，但**不**停用对话面", async () => {
+    /*
+      `backend/app.py:361` 的 `write_busy_handler` 返回 `503 {"error":"write_busy"}`。
+      判据要是「状态码是不是 503」，一次正好撞上的写入冲突就会把整格对话停掉，还
+      告诉作者去配模型——而他的模型没有任何问题。
+    */
+    stubBackend({
+      probe: () => json(503, { error: "write_busy", detail: "另一处正在写入，请稍后再试" }),
+    });
+    renderThread();
+
+    // 输入框在，就是没被停用。
+    await waitFor(() =>
+      expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument(),
+    );
+    expect(screen.queryByText("对话暂时停用")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "去设置里配" })).not.toBeInTheDocument();
+  });
+});
+
+describe("停用时有一条去得到设置的路", () => {
+  it("「去设置里配」直接打开项目设置，并落在「模型」那一类", async () => {
+    const { fireEvent } = await import("@testing-library/react");
+    stubBackend({
+      probe: () => json(503, { error: "model_not_configured", detail: STALE_MODEL_SENTENCE }),
+    });
+    renderThread();
+
+    await waitFor(() => expect(screen.getByText("对话暂时停用")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "去设置里配" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "项目设置" });
+    // 从「对话停用」点进来的人要找的就是模型。让他再挑一次分类，等于把刚给的
+    // 那条路又收回去一半。
+    expect(within(dialog).getByRole("button", { name: "模型" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(await within(dialog).findByLabelText("Base URL")).toBeInTheDocument();
+  });
+
+  it("这个入口是**增量**：把它拿掉，停用态该说的话、该藏的输入框一个都不变", async () => {
+    /*
+      守卫的是「加功能时顺手改坏旁边那个」。上面那条「没配模型时优雅停用」不依赖
+      这个按钮的存在——它断言的是提示语和输入框，两者都在按钮外面。这条只钉住
+      按钮确实是**多出来的一件东西**，不是把原来的话包起来或换掉了。
+    */
+    stubBackend({
+      probe: () => json(503, { error: "model_not_configured", detail: STALE_MODEL_SENTENCE }),
+    });
+    renderThread();
+
+    await waitFor(() => expect(screen.getByText("对话暂时停用")).toBeInTheDocument());
+    const button = screen.getByRole("button", { name: "去设置里配" });
+    // 提示语不在按钮里面：按钮删掉，那句话照样在。
+    expect(button).not.toContainElement(screen.getByText(MODEL_NOT_CONFIGURED_SENTENCE));
+    expect(button.textContent).toBe("去设置里配");
   });
 });
 

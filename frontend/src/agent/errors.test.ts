@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { classifyChatFailure, type ChatFailureKind } from "./errors";
+import {
+  classifyChatFailure,
+  MODEL_NOT_CONFIGURED_SENTENCE,
+  type ChatFailureKind,
+} from "./errors";
 
 const HISTORY_SENTENCE = "协作历史无法读取；请保留作品包并联系支持人员";
 const FOCUS_SENTENCE = "这条协作脉络已钉在另一个焦点上";
-const MODEL_SENTENCE = "未配置模型；请设置 NAVELSTAR_AGENT_MODEL 或 OPENAI_MODEL";
+/** 后端 `agent.py:142` 现在还在说的那句——**已经过时**，见下面那一组用例。 */
+const STALE_MODEL_SENTENCE = "未配置模型；请设置 NAVELSTAR_AGENT_MODEL 或 OPENAI_MODEL";
+const UNAVAILABLE_SENTENCE = "这本书指定的模型本机没有，去设置里选";
 
 /**
  * 服务端**真的**会返回的那几种。每一行的 body 都是实测抄下来的，不是照文档写
@@ -18,8 +24,14 @@ const CASES: {
   {
     name: "没配模型",
     status: 503,
-    body: { error: "model_not_configured", detail: MODEL_SENTENCE },
+    body: { error: "model_not_configured", detail: STALE_MODEL_SENTENCE },
     kind: "model_not_configured",
+  },
+  {
+    name: "配了，但这本书指定的那个本机没启用",
+    status: 503,
+    body: { error: "model_unavailable", detail: UNAVAILABLE_SENTENCE },
+    kind: "model_unavailable",
   },
   {
     name: "脉络已经钉在别的焦点上",
@@ -56,7 +68,7 @@ const CASES: {
 describe("失败分流", () => {
   // 数据源空了 `it.each` 会静默消失，一条报错都没有——所以先钉住条数。
   it("用例表不能空掉", () => {
-    expect(CASES.length).toBeGreaterThanOrEqual(6);
+    expect(CASES.length).toBeGreaterThanOrEqual(7);
   });
 
   it.each(CASES)("$name → $kind", ({ status, body, kind }) => {
@@ -69,9 +81,67 @@ describe("失败分流", () => {
     );
     expect(classifyChatFailure(409, { detail: FOCUS_SENTENCE }).message).toBe(FOCUS_SENTENCE);
     expect(
-      classifyChatFailure(503, { error: "model_not_configured", detail: MODEL_SENTENCE })
+      classifyChatFailure(503, { error: "model_unavailable", detail: UNAVAILABLE_SENTENCE })
         .message,
-    ).toBe(MODEL_SENTENCE);
+    ).toBe(UNAVAILABLE_SENTENCE);
+  });
+
+  describe("「还没配模型」这一句是唯一的例外：由前端说", () => {
+    const failure = () =>
+      classifyChatFailure(503, {
+        error: "model_not_configured",
+        detail: STALE_MODEL_SENTENCE,
+      });
+
+    it("不转发后端那句已经过时的 detail", () => {
+      /*
+        后端那句指的是「设 NAVELSTAR_AGENT_MODEL 或 OPENAI_MODEL」——那是项目设置
+        面板落地**之前**的配置方式。照转发，产品就亲手把作者指去一条自己已经废掉
+        的路，而「不许回落到环境变量」正是这一轮的安全口径。
+      */
+      expect(failure().message).not.toBe(STALE_MODEL_SENTENCE);
+      expect(failure().message).toBe(MODEL_NOT_CONFIGURED_SENTENCE);
+    });
+
+    it("那句话里一个环境变量名都没有", () => {
+      for (const name of ["NAVELSTAR_AGENT_MODEL", "OPENAI_MODEL", "OPENAI_API_KEY", "环境变量"]) {
+        expect(MODEL_NOT_CONFIGURED_SENTENCE).not.toContain(name);
+      }
+    });
+
+    it("指的是设置面板", () => {
+      expect(MODEL_NOT_CONFIGURED_SENTENCE).toContain("项目设置");
+    });
+  });
+
+  describe("没配 与 配了但这本书那个没启用，是两条", () => {
+    const notConfigured = classifyChatFailure(503, {
+      error: "model_not_configured",
+      detail: STALE_MODEL_SENTENCE,
+    });
+    const unavailable = classifyChatFailure(503, {
+      error: "model_unavailable",
+      detail: UNAVAILABLE_SENTENCE,
+    });
+
+    it("kind 不同——合并了界面就再也分不出该说哪句话", () => {
+      /*
+        两者都是 503 + 停用，看起来正好能合成一个码。合了之后，作者在「配过服务商、
+        只是这本书选中的那个没启用」时会被告知「还没配模型」，于是他去把 Base URL
+        和 key 又配一遍——而那两样本来就是好的，他要改的是这本书选中的模型。
+      */
+      expect(notConfigured.kind).not.toBe(unavailable.kind);
+      expect(unavailable.kind).toBe("model_unavailable");
+    });
+
+    it("说的话不同", () => {
+      expect(unavailable.message).not.toBe(notConfigured.message);
+    });
+
+    it("停用的动作相同", () => {
+      expect(notConfigured.disablesChat).toBe(true);
+      expect(unavailable.disablesChat).toBe(true);
+    });
   });
 
   it("协作历史读不动时**不**提示作者换焦点", () => {
@@ -86,9 +156,9 @@ describe("失败分流", () => {
     expect(classifyChatFailure(409, { detail: FOCUS_SENTENCE }).remedy).toContain("焦点");
   });
 
-  it("只有没配模型和历史读不动会停用整个对话面", () => {
+  it("只有模型的那两条和历史读不动会停用整个对话面", () => {
     expect(
-      classifyChatFailure(503, { error: "model_not_configured", detail: MODEL_SENTENCE })
+      classifyChatFailure(503, { error: "model_not_configured", detail: STALE_MODEL_SENTENCE })
         .disablesChat,
     ).toBe(true);
     expect(classifyChatFailure(422, { detail: HISTORY_SENTENCE }).disablesChat).toBe(true);
@@ -97,9 +167,14 @@ describe("失败分流", () => {
     expect(classifyChatFailure(null, null).disablesChat).toBe(false);
   });
 
-  it("503 但不是 model_not_configured 的，不当成没配模型", () => {
+  it("503 但不在那两个错误码里的，不当成模型的事", () => {
     // 把一个未知的 503 读成「没配模型」，作者会去改一个本来没错的配置。
     expect(classifyChatFailure(503, { detail: "upstream busy" }).kind).toBe("other");
+    // `write_busy` 也是 503（`backend/app.py:361`）：那是写入排队冲突，和模型
+    // 一点关系都没有，更不该把整格对话停掉。
+    const busy = classifyChatFailure(503, { error: "write_busy", detail: "另一处正在写入" });
+    expect(busy.kind).toBe("other");
+    expect(busy.disablesChat).toBe(false);
   });
 
   it("响应体解析不出来也要有话说", () => {

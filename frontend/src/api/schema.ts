@@ -9,6 +9,74 @@
  * by hand and keeps the comments explaining why it is shaped as it is.
  */
 export interface paths {
+    "/settings/model": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Model Settings */
+        get: operations["get_model_settings_settings_model_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/provider": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Provider Settings */
+        put: operations["put_provider_settings_settings_provider_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/provider/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Provider Models */
+        post: operations["post_provider_models_settings_provider_models_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/agent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Agent Settings */
+        put: operations["put_agent_settings_settings_agent_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/chat": {
         parameters: {
             query?: never;
@@ -638,6 +706,13 @@ export interface components {
             /** Assistanttextunavailable */
             assistantTextUnavailable: boolean;
         };
+        /** AgentSettingsBody */
+        AgentSettingsBody: {
+            /** Model */
+            model?: string | null;
+            /** Reasoningeffort */
+            reasoningEffort?: ("none" | "low" | "medium" | "high") | null;
+        };
         /** AgentThread */
         AgentThread: {
             /** Threadid */
@@ -930,6 +1005,13 @@ export interface components {
              */
             source: "manual" | "before-apply" | "before-import" | "before-restore" | "session";
         };
+        /** MaskedApiKey */
+        MaskedApiKey: {
+            /** Configured */
+            configured: boolean;
+            /** Hint */
+            hint?: string | null;
+        };
         /** Material */
         Material: {
             /** Id */
@@ -975,6 +1057,20 @@ export interface components {
             useWhen?: string | null;
             /** Body */
             body?: string | null;
+        };
+        /** ModelSettingsResponse */
+        ModelSettingsResponse: {
+            /** Baseurl */
+            baseUrl: string;
+            apiKey: components["schemas"]["MaskedApiKey"];
+            /** Enabledmodels */
+            enabledModels: string[];
+            /** Model */
+            model: string | null;
+            /** Reasoningeffort */
+            reasoningEffort: string | null;
+            /** Availablemodels */
+            availableModels: string[];
         };
         /** NarrativePoint */
         "NarrativePoint-Input": {
@@ -1044,6 +1140,24 @@ export interface components {
             body?: string | null;
             /** Timepointid */
             timePointId?: string | null;
+        };
+        /** ProviderModelsResponse */
+        ProviderModelsResponse: {
+            /** Models */
+            models?: string[];
+            /** Error */
+            error?: string | null;
+            /** Reason */
+            reason?: string | null;
+        };
+        /** ProviderSettingsBody */
+        ProviderSettingsBody: {
+            /** Baseurl */
+            baseUrl: string;
+            /** Apikey */
+            apiKey?: string | null;
+            /** Enabledmodels */
+            enabledModels?: string[];
         };
         /** Relation */
         Relation: {
@@ -1117,6 +1231,11 @@ export interface components {
         RevisionResponse: {
             /** Revision */
             revision: number;
+        };
+        /** SettingsSavedResponse */
+        SettingsSavedResponse: {
+            /** Saved */
+            saved: boolean;
         };
         /** StoryLine */
         StoryLine: {
@@ -1329,6 +1448,138 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_model_settings_settings_model_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelSettingsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_provider_settings_settings_provider_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderSettingsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsSavedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_provider_models_settings_provider_models_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderSettingsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderModelsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_agent_settings_settings_agent_put: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentSettingsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsSavedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     post_agent_chat_agent_chat_post: {
         parameters: {
             query?: {
