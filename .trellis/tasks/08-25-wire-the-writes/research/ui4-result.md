@@ -7,6 +7,8 @@
       d30e1ef  交付报告
       52edf6f  甲的实测数字
       8b50db1  第 2 条 落修（回车即分段）+ 后端镜像
+      e94bd47  报告收尾
+      512d886  评审 F1 / F2 返修：补上两条能打红的测试
 ```
 
 `git diff --numstat 1fbc794..HEAD`（不含 `.trellis/`）：
@@ -15,14 +17,16 @@
 frontend/src/PlainTextManuscript.tsx      +58  −3     第 1 条 实现
 frontend/src/manuscript.test.tsx         +227 −37     第 1 条 测试
 frontend/src/manuscript.ts                 +3  −3     第 2 条 根因（落修）
-frontend/src/beatRangeDrag.test.tsx      +322         第 2 条 测试（新）
+frontend/src/beatRangeDrag.test.tsx      +341         第 2 条 测试（新，含 F1 返修）
 frontend/src/variants/VariantAWrite.tsx    +1  −1     提示文案跟着改口径
+frontend/src/variants/VariantAWrite.test.tsx +31      F2 返修：守住那句文案
 backend/tests/conftest.py                  +5  −2     镜像，跟着一起动
 backend/tests/test_seed.py                +13         镜像的红（原先不可能红）
 ```
 
 **状态**：两条都做完了。第 2 条的粒度口径作者已拍板**甲（回车即分段）**
-（`ui4-ruling.md`），修已落，`npm run verify` 四步全绿：**24 个文件 / 772 条测试全过**。
+（`ui4-ruling.md`），修已落。评审（Pi）返修的 F1 / F2 已补，
+`npm run verify` 四步全绿 exit 0：**24 个文件 / 775 条测试全过**。
 后端生产代码一行没动；`backend/tests/` 里只有那条明写着「镜像前端」的切分函数和它的新测试。
 
 ---
@@ -205,9 +209,16 @@ M7 那条是实现过程中真踩的坑，不是补出来的：`syncSelection` �
 | `backend/tests/conftest.py:49` | 镜像同步：`+` → `*`。没删、没 skip。docstring 里那个过期行号也对齐了。 |
 | `frontend/src/variants/VariantAWrite.tsx:1763` | UI 文案，见「裁定要我一并交代的两条 · 二」 |
 
-加了一条测试：`backend/tests/test_seed.py:113`
-`test_paragraph_ranges_mirror_splits_on_a_single_newline`。
-**为什么要加**：没有它，镜像那处改动**一个红都打不出来**——见变异表 M10。
+加了三条测试（一条落修时就有，两条是评审返修补的，见「评审返修」节）：
+
+| 测试 | 守的是哪条改动 | 变异 |
+|---|---|---|
+| `backend/tests/test_seed.py:113` `test_paragraph_ranges_mirror_splits_on_a_single_newline` | `conftest.py:49` 的镜像 | M10 |
+| `beatRangeDrag.test.tsx:269` 「两个切分函数说的是同一套话」 | `manuscript.ts:35` 的 `paragraphs()` | M9 |
+| `VariantAWrite.test.tsx:862` 「节拍范围提示语」两条 | `VariantAWrite.tsx:1763` 的文案 | M11 |
+
+**镜像那条为什么非加不可**：没有它，`conftest.py` 那处改动**一个红都打不出来**——
+种子正文里一个单独的 `\n` 都没有，切分规则怎么改既有测试都是绿的。
 
 `beatRangeDrag.test.tsx` 里那条地基测试按裁定第 3 条翻面了：原来断言「四行 = 一段」，
 甲之下是「四行 = 四段」。这是口径变了，不是 bug。
@@ -220,14 +231,47 @@ M7 那条是实现过程中真踩的坑，不是补出来的：`syncSelection` �
 
 | 变异 | 结果 | 红在哪 |
 |---|---|---|
-| **M8** `manuscript.ts:45` 分隔符退回 `+` | 3 failed / 769 passed | `beatRangeDrag.test.tsx:265` `toHaveLength(4)`（报 `expected [ { index: +0, from: +0, to: 23 } ] to have a length of 4 but got 1`）；`:253` `expect(range).not.toBeNull()`（经 `:278`）；`:302` `aria-valuemax !== aria-valuemin` |
-| **M9** `manuscript.ts:35` `paragraphs()` 退回 | **772 passed，一条没红** | **打不出红。** 这个函数全仓库**零调用点**——`grep -rnE "[^a-zA-Z.]paragraphs\("` 只有它自己的定义。它是死代码；改它只为两个切分函数别各说各话。**这一条我没有红可以给，如实报。** |
-| **M10** `backend/tests/conftest.py:49` 镜像退回 `+` | 1 failed（另加基线那条） | `test_seed.py:120` `assert paragraph_ranges(typed) == [(0, 5), (6, 11), (12, 17), (18, 23)]`，报 `assert [(0, 23)] == [(0, 5), (6, ...17), (18, 23)]` |
-| **M11** `VariantAWrite.tsx:1763` 文案退回 | **772 passed，一条没红** | **打不出红。** 全仓库没有测试断言这句提示文案（`grep "按整段吸附"` 只有它自己）。**如实报，没有替它补测试**——本仓库的既有测试不断言这类提示语，为它单开一条会和周围不一致。 |
+| **M8** `manuscript.ts:45` 分隔符退回 `+` | 4 failed / 771 passed | `beatRangeDrag.test.tsx:265` `toHaveLength(4)`（报 `expected [ { index: +0, from: +0, to: 23 } ] to have a length of 4 but got 1`）；`:282` 两个切分函数的段数对不上；`:253` `expect(range).not.toBeNull()`（经 `:296`）；`:320` `aria-valuemax !== aria-valuemin` |
+| **M9** `manuscript.ts:35` `paragraphs()` 退回 `/\n\s*\n+/` | 1 failed | `beatRangeDrag.test.tsx:274` `toEqual([四个字符串])`，报 `expected [ '第一行文字\n第二行文字\n第三行文字\n第四行文字' ] to deeply equal [ '第一行文字', '第二行文字', … ]` |
+| **M10** `backend/tests/conftest.py:49` 镜像退回 `+` | 1 failed / 128 passed | `test_seed.py:120` `assert paragraph_ranges(typed) == [(0, 5), (6, 11), (12, 17), (18, 23)]`，报 `assert [(0, 23)] == [(0, 5), (6, ...17), (18, 23)]` |
+| **M11** `VariantAWrite.tsx:1763` 文案退回 | 2 failed | `VariantAWrite.test.tsx:873` `getByText("…范围按整段吸附，一次回车就是一段。")` 找不到元素；`:882` `not.toContain("范围始终按整段吸附")` |
 
 M10 那条红是**加了新测试才有的**。原来那条 `test_stored_beat_ranges_are_already_paragraph_aligned`
 拦不住镜像漂移：种子正文里**一个单独的 `\n` 都没有**，切分规则怎么改它都是绿的。
 镜像没有守卫就会悄悄跟前端分家，所以补了一条直接打在 `paragraph_ranges` 上的。
+
+---
+
+## 评审返修（Pi · `ui4-review.md`）
+
+评审结论是返修，两条 finding 都是同一件事：**改了但没有能打红的测试**。两条都补了，
+补完实跑变异确认真的红。评审已核过的项目（点名组合、根因证据、第 1 条三条边界、
+`/\n\s*/` 与 `/\n\s*\n*/` 的等价性穷举）不重复。
+
+### F1 · `paragraphs()` 的改动没有守卫 —— 补测试
+
+评审给了两个选项：补直接调用它的测试，或删掉这处无调用的改动。**我选补测试。**
+
+删有两种删法，都不好：只把 `:35` 退回去，会让同一个文件里两个切分函数**各说各话**
+（一个按空行切、一个按回车切），那正是这次改动要防的事；把整个函数删掉是删公开导出，
+是另一件事，超出这批范围。
+
+补的测试在 `beatRangeDrag.test.tsx:269`。它守的**不是界面行为**——没人调用
+`paragraphs()`，界面坏不了——守的是**两条规则别分家**：以后谁接上这个导出，
+拿到的必须是同一套段落口径。测试里还有一条交叉断言（`:282`），把两个函数的段数直接
+对起来，所以 M8（改 `:45`）也会打红它，见变异表。
+
+死代码本身（`paragraphs()` 零调用，删不删）我**没有动**，仍然只报不动：那是清理，不是本批的修。
+
+### F2 · 文案改动没有守卫 —— 补测试
+
+补在 `VariantAWrite.test.tsx:862`，两条：一条 `getByText` 断言那句完整提示语在选中节拍后
+可见（`:873`），一条断言界面上**不再**出现退休的旧说法「范围始终按整段吸附」（`:882`）。
+第二条是照这个文件里既有的写法来的（`:123` 那条 "no longer uses the retired wording"），
+不是我新发明的风格。
+
+**为什么要两条而不是一条**：只断言新句子在，把整句删掉确实会红，但改成别的错话也可能
+蒙混；只断言旧句子不在，把它删空也满足。两条一起，才既钉住「说了对的」又钉住「不说错的」。
 
 ---
 
@@ -237,25 +281,27 @@ M10 那条红是**加了新测试才有的**。原来那条 `test_stored_beat_ra
 cd frontend && npm run verify        ✅ 四步全绿，exit 0
   api:check  ✅
   typecheck  ✅
-  test:run   ✅  24 文件 / 772 测试
+  test:run   ✅  24 文件 / 775 测试
   build      ✅  vite build 通过
 ```
 
-对基线（23 文件 / 760 测试）：`+7` 星标测试、`+5` 拖动测试、`+1` 文件。
+对基线（23 文件 / 760 测试）：`+7` 星标测试、`+5` 拖动测试、`+3` 返修测试（F1 一条、F2 两条）、`+1` 文件。
 
 后端（不在 `verify` 里，单独跑）：
 
 ```
-python3 -m pytest tests/test_seed.py     8 passed, 1 failed
-python3 -m pytest                        126 passed, 2 failed
+python3 -m pytest backend/tests          129 passed，零红        ← 正常跑法
+python3 -m pytest backend/tests/test_seed.py   1 failed          ← 单独跑这一个文件才有
 ```
 
-**那些红全部是基线既有的，不在本批范围。** 拿 `git archive 1fbc794` 解出基线副本
-跑了同一遍对照，失败的是同样两条：`test_work_title_rejects_package_name_and_seed_cli_runs`
-和 `test_work_title_and_stress_seed_entrypoints`（整文件单跑 `test_seed.py` 时则是
-`test_seed_holds_cards_and_unowned_panels_remain_empty`，这套后端测试本身有顺序依赖）。
-我对 `backend/` 的改动只有 `tests/conftest.py` 和 `tests/test_seed.py` 两个测试文件，
-生产代码一行未改。
+**后端零红。**基线对照（`git archive 1fbc794 backend` 解到隔离目录，从根跑）是
+`127 passed + 1 skipped`——那条 skip 是隔离副本里没有 `frontend/src/types.ts`，
+在真检出里它会跑，所以基线实为 128；我的 129 就是多了那条镜像新测试。对得上。
+
+单跑 `test_seed.py` 时的那一条红（`test_seed_holds_cards_and_unowned_panels_remain_empty`，
+`assert 0 == 5`）是**导入时副作用的顺序依赖**：`backend/cards.py` 注册的 loader
+覆盖 `storage.py` 交出的空 concepts，而 `test_seed.py` 只导入 `backend.storage`、
+从不导入合成根——所以「先跑过任何别的文件」就绿。**基线既有，不是本批引入的，已另行挂账。**
 
 ---
 
@@ -294,7 +340,9 @@ python3 -m pytest                        126 passed, 2 failed
 「起始段落」「结束段落」）。只改一处会让词汇分家；全改是另一件事，动到无障碍标签，
 超出这批范围。就地把「段」定义清楚，既不留错话，也不制造两套词。
 
-**这处改动没有测试守着**（见变异表 M11），是判断，不是被验证的事实。
+判断的部分（改哪一句、不改哪四处）没有测试能替我背书，那是判断。但**这句话本身现在
+守住了**：评审 F2 返修补了 `VariantAWrite.test.tsx:873` / `:882` 两条，把它退回旧文案
+会红。见变异表 M11。
 
 ---
 
@@ -303,22 +351,23 @@ python3 -m pytest                        126 passed, 2 failed
 **没有。** 唯一那条曾经的阻塞——「一次回车算不算一段」——作者已拍板甲，
 口径在 `ui4-ruling.md`，本报告按它落的修。
 
-有两件事只报不动，别把它们算进这批：
+一件只报不动，别把它算进这批：
 
-- **后端两条红是基线既有、不在本批范围。**
-  `test_work_title_rejects_package_name_and_seed_cli_runs` 和
-  `test_work_title_and_stress_seed_entrypoints`，另加 `test_seed.py` 单跑时的
-  `test_seed_holds_cards_and_unowned_panels_remain_empty`。
-  把 `1fbc794` 的 `backend/` 整个 checkout 到隔离目录跑过对照：
-  base 125 passed / 2 failed / 1 skipped，失败的是同样这两个名字；
-  我的分支一模一样。不是本批引入的，我没动它。
-- **`paragraphs()`（`manuscript.ts:33`）全仓零调用方。** 它的切分规则我跟着改了
-  口径（保持两条规则一致），但变异 M9 证明改回去零条测试变红——因为没人调用它。
-  是死代码，删不删是另一件事，超出这批范围。
+- **单跑 `test_seed.py` 时那一条红，是基线既有的顺序依赖。**
+  正常跑法（`python3 -m pytest backend/tests`）**后端零红，129 passed**。
+  只有把 `test_seed.py` 单独拎出来跑，`test_seed_holds_cards_and_unowned_panels_remain_empty`
+  才会 `assert 0 == 5`——根因是导入时副作用，`backend/cards.py` 注册的 loader 覆盖
+  `storage.py` 交出的空 concepts，而这个文件只导入 `backend.storage`。已另行挂账，不算本批。
+
+**一处自我更正**：我先前上报「后端两条基线红」，是**错的，多报了**。那两条
+（`test_work_title_rejects_package_name_and_seed_cli_runs`、
+`test_work_title_and_stress_seed_entrypoints`）只在**从 `backend/` 目录里**调 pytest 时才红，
+是工作目录的假象，不是基线红；从仓库根跑，它们和其余全部都是绿的。
+我当初就是在 `backend/` 里跑的，没换个跑法复核。真实情况：**后端零红，一条都没有。**
 
 ---
 
 ## 下一步
 
-按裁定走评审：**前端评审是 Pi，不是 Claude**。评审员不改代码，findings 回我返修。
-**没有合并 `main`。**
+评审（Pi）的两条 finding 已返修，等复评。**评审员不改代码**，这批的所有改动都是我落的。
+**没有合并 `main`**，`.trellis/` 以外的文档一个字没动。
