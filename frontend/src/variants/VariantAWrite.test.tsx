@@ -852,3 +852,33 @@ describe("创作页箭头收口", () => {
     expect(row.querySelector("svg")).not.toBeNull();
   });
 });
+
+/**
+ * 甲（回车即分段）之下,「段」在产品里的意思变了:从此不再区分「行」和文学意义
+ * 上的「段」。页边这句提示是界面上唯一解释这件事的地方,原话「范围**始终**按整段
+ * 吸附」不算假,但读者会拿自己心里的「段」去理解它,而那个理解已经不对了。
+ * 这条测试守的就是这句话——不是守它好看,是守它别被退回去。
+ */
+describe("节拍范围提示语 · 说清楚一次回车就是一段", () => {
+  /** 选中一个已经有范围的节拍,页边就换成拖动控制柄的说明。 */
+  function selectBeat() {
+    openWrite();
+    fireEvent.click(screen.getByRole("button", { name: /节拍「未拆的信」字数/ }));
+  }
+
+  it("选中节拍后,提示语点明一次回车就是一段", () => {
+    selectBeat();
+
+    expect(
+      screen.getByText(
+        "上下拖动正文中的横向起止控制柄；范围按整段吸附，一次回车就是一段。",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("不再说「始终按整段吸附」——那句话现在是空的", () => {
+    selectBeat();
+
+    expect(document.body.textContent).not.toContain("范围始终按整段吸附");
+  });
+});
