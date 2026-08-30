@@ -1,0 +1,197 @@
+# 技术设计：调整模式下正文拖动即改范围
+
+## 1. 边界
+
+| | 文件 | 性质 |
+| --- | --- | --- |
+| 主改动 | `frontend/src/PlainTextManuscript.tsx` | **不在**集成冲突名单里，可以正常改 |
+| 提示语 | `frontend/src/variants/VariantAWrite.tsx` | **在**冲突名单里 → **只改一个字符串字面量** |
+| 测试 | `frontend/src/beatRangeDrag.test.tsx` | 沿用 ui4 建好的 harness，不新建 |
+| 零改动 | `frontend/src/api/writes.ts` | 本波不碰。集成时它只有一个一行就能解的假冲突，别把它变成真的 |
+
+后端、`schema.ts`、`app.py`、`test_contract.py`：本波零改动。
+
+## 2. 现有机制（改之前先认清，别另起一套）
+
+初始选区模式已经有一整套完备的段落吸附拖动，本波**复用它，不复制它**：
+
+```
+beginInitialBeatSelection (:1045)        pointerdown：算 anchor 段、算 clamp 上下界、
+  ├─ event.preventDefault()  (:1053)       存 originalUpdates / originalSpans、setInitialDragging
+  ├─ resetFocus()                          （resetFocus 会 removeAllRanges，原生选区当场清空）
+  ├─ paragraphIndexAtPoint (:836)
+  ├─ clamp(paragraphIndex, minimum, maximum)
+  └─ updatesForInitialRange (:987) ──→ rangeFromParagraphs (:723)   ← 吸附就在这里
+
+useEffect(initialDragging) (:1121)       pointermove / pointerup / pointercancel（capture 相）
+  ├─ move   → updatesAtEvent → onBeatRangesDraft
+  ├─ finish → onBeatRangesCommit(updates, "initial", beatId)
+  │           + onInitialBeatSelectionComplete
+  └─ cancel → 回滚 originalUpdates + onInitialBeatSelectionCancel
+
+useEffect(Escape) (:1189)                gated `if (!initialBeatSelection) return;`
+```
+
+`rangeFromParagraphs` 里那一行就是「吸附」的全部：
+
+```ts
+return { start: paragraphs[startIndex].from, end: paragraphs[endIndex].to };
+```
+
+**结论：需要的能力一条都不缺，缺的只是让调整模式走进这条路。**
+
+## 3. 改动设计
+
+### 3.1 入口守卫（核心，一处）
+
+`:1229` 的 `const beatModeActive = ...` 现在定义在 `beginInitialBeatSelection` **之后**。
+**先把它上移到 `beginInitialBeatSelection` 之前**（它只依赖 `beatBands`，纯位置移动，无行为变化）。
+不上移的话守卫读的是 TDZ 期之后才赋值的闭包变量——今天能跑，但是个坑。
+
+守卫改为：
+
+```ts
+const takeoverActive = initialBeatSelection || beatModeActive;
+if (!takeoverActive || initialDragging !== null || dragging !== null) return;
+```
+
+加 `dragging !== null` 是为了不和已有的**横向起止控制柄**拖动抢指针。
+（控制柄是 editor 的兄弟节点，本来就不会冒泡到 editor 的 `onPointerDown`；这一条是保险，成本一个词。）
+
+### 3.2 按下时不画草稿（R2 的前半条）
+
+今天 `beginInitialBeatSelection` 在 pointerdown 当场就 `onBeatRangesDraft(anchor..anchor)`。
+调整模式下这会让**每一次点击**都先把范围闪成一段，再由切换覆盖回去——视觉抖动，且如果
+pointerup 路径出任何岔子，范围就真的被压成一段了。
+
+改为：**调整模式下 pointerdown 不画草稿**，第一次画草稿推迟到「段落序号真的变了」的那次 pointermove。
+初始选区模式保持原样（它按下即成立一段是对的——那时节拍本来就没有范围）。
+
+`initialDragging` 状态加一个字段承载这件事，例如 `mode: "initial" | "adjust"` 与 `moved: boolean`
+（`moved` 用 ref 或 state 皆可，判据只有一个：**段落序号是否曾经不等于 anchor**）。
+
+### 3.3 pointerup 分叉（R1 / R2 / R3）
+
+`useEffect(initialDragging)` 的 `finish` 改成两条：
+
+```
+finish(event):
+  if mode === "initial":              // 原样，一个字不改
+      commit(updates, "initial", beatId); onInitialBeatSelectionComplete()
+  else:                               // adjust
+      if moved:  commit(updates, "drag", beatId)          // R1 + R7
+      else:      switchBeatAtAnchorParagraph()             // R2 + R3，不 commit
+```
+
+`switchBeatAtAnchorParagraph()` = 把 `switchBeatAtCaret` 里**从段落序号找 band**那半段抽出来复用：
+
+```ts
+const hit = beatBands.find((band) => {
+  const span = paragraphSpanForBand(band, paragraphs);
+  return span !== null && paragraphIndex >= span.start && paragraphIndex <= span.end;
+});
+if (hit !== undefined) onBeatAtCaretRef.current?.(hit.id);
+```
+
+差别只在**段落序号从哪来**：老路从塌缩光标算，新路直接用 pointerdown 时已经算好的
+`anchorParagraphIndex`。同一件事只留一份实现——抽成一个 `switchBeatToParagraph(paragraphIndex, paragraphs)`，
+`switchBeatAtCaret` 也改成调它。
+
+> **为什么必须重做而不能沿用 `switchBeatAtCaret`**：接管后 pointerdown 被 `preventDefault()`，
+> 浏览器不再移动光标；`switchBeatAtCaret` 在 `onMouseUp` 上读 `window.getSelection()`，
+> 读到的是**上一次**的位置 → 切到错误的节拍。这不是理论问题，是 `preventDefault` 的直接后果。
+
+### 3.4 `switchBeatAtCaret` 的调用点（R3 的后半条）
+
+editor 的 `onMouseUp`（`:1358`）现在是 `syncSelection(); switchBeatAtCaret();`。
+接管之后调整模式下的切换已经由 pointerup 分叉负责，`switchBeatAtCaret` 在调整模式下
+**只会读到脏光标**。它的守卫本来就是 `if (!beatModeActive || initialBeatSelection) return;`
+——也就是**只在调整模式下才跑**。接管后这个条件恰好完全被新路径覆盖。
+
+处理：**保留 `onMouseUp` 的 `syncSelection()`，去掉 `switchBeatAtCaret()` 这个调用点**，
+把该函数并入 3.3 抽出的 `switchBeatToParagraph`。这样「点一下切节拍」全项目只剩一条实现路径。
+
+### 3.5 `reason` 联合类型（R7）
+
+`:115` `reason: "start" | "end" | "initial"` → `reason: "start" | "end" | "initial" | "drag"`。
+
+消费端 `VariantAWrite.tsx:1795` 是 `reason !== "start"`，`"drag"` 自动落进「清掉尾随跟随」那支。
+**消费端这段逻辑一个字不用改**，这也是把冲突面改动压到只剩提示语的原因。
+
+### 3.6 Escape（R4）
+
+`useEffect` (`:1189`) 的守卫 `if (!initialBeatSelection) return;` 改为
+`if (!initialBeatSelection && !beatModeActive) return;`，处理体分叉：
+
+```
+Escape:
+  if (initialDragging !== null) 回滚 originalUpdates + setInitialDragging(null)
+  if (initialBeatSelection) onInitialBeatSelectionCancel()     // 只有初始模式才退出
+  // 调整模式：回滚完就停在调整模式里，不调任何退出回调
+```
+
+### 3.7 退出后的原生选区（R5）
+
+不需要额外做什么——**只要守卫是 `beatModeActive` 而不是别的**，模式一退出，
+`beginInitialBeatSelection` 立刻早退，`preventDefault()` 不再发生，浏览器恢复原生划词。
+
+已核实**没有**别的东西会挡路：`contentEditable` 是无条件的（`:1314`），
+全文件没有 `user-select` / `select-none` 的开关。`resetFocus()` 的 `removeAllRanges()`
+只清一次选区，不改变可选性。
+
+所以 R5 的守卫就是 AC7 那对双向断言：**这条测试的价值全在「退出之后」那一半**。
+
+### 3.8 提示语（R6）
+
+`VariantAWrite.tsx:1763` 一个字符串字面量。新句需覆盖三件事：在正文上直接拖 = 改范围、
+点一下 = 切当前节拍、按整段吸附。控制柄仍然可用，也该留一句。
+
+**只改这一处。** 这个文件在集成冲突名单里，别顺手动别的。
+
+## 4. 数据流（改完之后）
+
+```
+调整模式 · 正文 pointerdown
+  └─ preventDefault + resetFocus + 记 anchor 段 + clamp 上下界 + 存 originalUpdates
+     （不画草稿）
+        │
+        ├─ pointermove 跨到别的段 ──→ moved = true ──→ updatesForInitialRange
+        │                                              → rangeFromParagraphs（吸附）
+        │                                              → onBeatRangesDraft
+        │
+        ├─ pointerup · moved ──→ onBeatRangesCommit(updates, "drag", beatId)
+        │                        → VariantAWrite: session.setBeatRanges(updates)
+        │                                       + reason !== "start" → 关掉尾随跟随
+        │                        → PUT /chapters/{id}/beat-ranges（整组一个事务）
+        │
+        ├─ pointerup · !moved ─→ switchBeatToParagraph(anchor) → onBeatAtCaret(beatId)
+        │                        （不发任何写请求）
+        │
+        └─ Escape 途中 ────────→ 回滚 originalUpdates，留在调整模式
+```
+
+## 5. 取舍与记账
+
+| 取舍 | 选了什么 | 代价 | 可推翻性 |
+| --- | --- | --- | --- |
+| 划词 vs 拖范围 | 调整模式下正文手势归范围 | 调整模式下不能划词送 AI 改写 | 用户已明确接受 |
+| 点击判据 | **段落序号变没变**，不是像素距离 | 同一段内的拖动被当成点击 | 段落是本项目最小语义单位；像素阈值在 jsdom 里不可测 |
+| 原地按下 | 不写范围 | 「范围正好一段」要拖出去再拖回来 | **记进 `decisions-you-may-want-to-overturn.md`** |
+| 切换实现 | 从坐标重做，并入一份 | 多一个抽出来的函数 | `preventDefault` 之后没有第二条路 |
+| 复用 vs 新建状态机 | 复用 `initialDragging`，加 `mode` 字段 | 状态名叫 `initial…` 却也管 adjust | 新建第二套 = 两份吸附逻辑，违反「同一件事只有一处」 |
+
+## 6. 兼容 / 回滚
+
+- **对后端零影响**：写的还是 `PUT /chapters/{id}/beat-ranges`，请求体形状不变。
+- **对初始选区模式零影响**：`mode === "initial"` 那一支逐字保持原样，
+  `onInitialBeatSelectionComplete` 的时机不动。
+- **回滚点**：改动集中在 `PlainTextManuscript.tsx` 的一个守卫 + 一个 finish 分叉 + 一个 Escape 分叉，
+  单个 commit 可整体 revert，不牵动任何别的线。
+- **集成风险**：本波把冲突面上的改动压到「一个字符串字面量」。合并顺序无关紧要。
+
+## 7. 明确不做
+
+- 不为躲冲突改结构（CONTROL 原话）。
+- 不重构 `writes.ts`、不重排 `PlainTextManuscript.tsx` 的其余部分、不做格式化。
+- 不动初始选区模式的任何既有行为。
+- 乙、丙两条线索不留退路（用户裁定甲）；但定位报告里那三条实测证据保留。

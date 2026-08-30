@@ -343,3 +343,35 @@ frontend/src/variants/VariantA.tsx  frontend/src/variants/VariantAWrite.tsx
 碰了公共段，现在这个补一个 `}` 就能解的假冲突会变成真冲突。
 
 **对波 5 的实际影响：零。** 波 5 是纯前端选区行为，不新增接口，`writes.ts` 一行都不动。
+
+### C6 · 波 5 裁定【甲】：调整模式下正文拖动接管为「改当前节拍范围」（2026-08-30）
+
+**用户拍的是方案方向，不是激活令。**planning 产物已写完并通过 Trellis 校验，任务保持
+`planning`，未 `task.py start`，未派实现者。
+
+任务目录：`.trellis/tasks/08-30-beat-range-drag-in-adjust/`（`prd.md` / `design.md` /
+`implement.md` / 两个 jsonl 清单）。
+
+**裁定内容**：调整模式（`beatModeActive && !initialBeatSelection`）下正文上的按下拖动，
+接管为改当前节拍的范围，复用已在用的段落吸附路径
+（`paragraphIndexAtPoint` → `updatesForInitialRange` → `rangeFromParagraphs`）。
+改动点是 `PlainTextManuscript.tsx:1048` 那个早退条件——它发生在 `:1053` 的
+`preventDefault()` **之前**，所以今天这个手势根本没接上范围。**不是补字符。**
+
+**乙、丙不是被否决，是没被选中。**planning 里不留它们的退路；
+`research/batch5-diagnosis.md` 里那三条实测证据保留，别删。
+
+**CONTROL 要求写进 planning 的两件事，已各自成为一条可证伪判据**：
+1. 退出调整模式后原生选区要完好恢复 → AC7，双向断言 `defaultPrevented`，变异 M8。
+2. 模式本身要可发现 → AC8，提示语双向断言（新句在、旧句不在），变异 M9。
+
+**影响面（自证口径写进 implement.md 第 3 节）**：`writes.ts` 零改动；
+冲突名单里只碰 `VariantAWrite.tsx` 的**一个字符串字面量**（提示语），
+`reason` 扩联合后消费端的 `reason !== "start"` 分支自动覆盖 `"drag"`，逻辑一行不用改。
+主改动落在不在名单里的 `PlainTextManuscript.tsx`。
+
+**九条变异 M1–M9** 列在 `implement.md` 第 4 节，每条点名必须变红的 AC。
+复评第一件事就是查这九条的红/绿记录在不在。
+
+**我在 planning 里补的一条用户没裁定过的取舍**：原地按下（未跨段）不写范围，只切节拍。
+已记进 `decisions-you-may-want-to-overturn.md` 第 2 条，并标明**尚未实现、现在推翻成本最低**。

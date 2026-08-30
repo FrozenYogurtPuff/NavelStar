@@ -1,0 +1,170 @@
+# 执行计划：调整模式下正文拖动即改范围
+
+先读 `prd.md`，再读 `design.md`，再看这里。**判据在 prd.md 的 AC 表，变异清单在本文件第 4 节。**
+
+## 0. 动手前
+
+- 分支基线：`wire-the-writes`。**不合 `main`。**
+- 主改动文件 `frontend/src/PlainTextManuscript.tsx` **不在**集成冲突名单里，正常改。
+- `frontend/src/variants/VariantAWrite.tsx` **在**名单里：本波只改 `:1763` 那**一个字符串字面量**。
+  别顺手动别的，别格式化，也**别为了躲冲突去改结构**。
+- `frontend/src/api/writes.ts`：**一行都不碰**。收尾时用 AC9 那条命令自证。
+
+## 1. 有序清单
+
+### 步骤 1 — 把 `beatModeActive` 上移（纯位置移动）
+
+`PlainTextManuscript.tsx:1229` 的 `const beatModeActive = beatBands.some((band) => band.active);`
+移到 `beginInitialBeatSelection`（`:1045`）**之前**。只依赖 `beatBands`，无行为变化。
+
+**自检**：`npm run typecheck` 通过；测试数不变、全绿。这一步不该让任何测试变色。
+
+### 步骤 2 — 守卫接管
+
+`:1048`：
+
+```ts
+if (!initialBeatSelection || initialDragging !== null) return;
+```
+
+→
+
+```ts
+const takeoverActive = initialBeatSelection || beatModeActive;
+if (!takeoverActive || initialDragging !== null || dragging !== null) return;
+```
+
+`initialDragging` 状态加 `mode: "initial" | "adjust"`（按 `initialBeatSelection` 取值）。
+
+**这一步做完，AC1 的「commit 被调用」应当已经能过，但范围会因为步骤 3 还没做而不对。**
+
+### 步骤 3 — 按下不画草稿 + pointerup 分叉
+
+1. `beginInitialBeatSelection` 里那两行
+
+   ```ts
+   dragDraftRef.current = updates;
+   onBeatRangesDraftRef.current?.(updates);
+   ```
+
+   只在 `mode === "initial"` 时执行。adjust 模式下按下不画草稿。
+
+2. 记「有没有跨过段落」：`updatesAtEvent` 算出的 `current !== anchorParagraphIndex` 时置 `moved`。
+   **判据是段落序号，不是像素距离**（jsdom 里没有真实排版）。
+
+3. `useEffect(initialDragging)` 的 `finish` 分叉（`design.md` 3.3 的伪码）：
+
+   - `mode === "initial"` → **逐字保持原样**：`commit(updates, "initial", …)` + `onInitialBeatSelectionComplete`。
+   - `mode === "adjust"` 且 `moved` → `commit(updates, "drag", …)`，**不调** `onInitialBeatSelectionComplete`。
+   - `mode === "adjust"` 且 `!moved` → `switchBeatToParagraph(anchorParagraphIndex, paragraphs)`，**不 commit**。
+
+### 步骤 4 — 切换节拍并成一份实现
+
+把 `switchBeatAtCaret`（`:1231`）里「从段落序号找 band → `onBeatAtCaret(hit.id)`」抽成
+`switchBeatToParagraph(paragraphIndex, paragraphs)`；`switchBeatAtCaret` 改成算出段落序号后调它。
+
+然后**去掉 editor `onMouseUp`（`:1358`）里的 `switchBeatAtCaret()` 调用**，保留 `syncSelection()`。
+理由见 `design.md` 3.4：接管后它只会读到脏光标；它的守卫范围恰好被新路径完全覆盖。
+
+如果 `switchBeatAtCaret` 因此再无调用点，**删掉它**，别留死代码。
+
+### 步骤 5 — `reason` 加 `"drag"`
+
+`:115` `reason: "start" | "end" | "initial"` → `… | "drag"`。
+`VariantAWrite.tsx` 的 `reason !== "start"` 分支**不用改**——这是把冲突面改动压到只剩提示语的关键。
+
+### 步骤 6 — Escape 分叉
+
+`useEffect`（`:1189`）守卫改为 `if (!initialBeatSelection && !beatModeActive) return;`，
+`onInitialBeatSelectionCancel` 只在 `initialBeatSelection` 时调（`design.md` 3.6）。
+
+### 步骤 7 — 提示语（唯一碰冲突面的一步）
+
+`VariantAWrite.tsx:1763` 那一个字符串。要同时讲清：正文上直接拖 = 改范围、点一下 = 切当前节拍、
+按整段吸附；控制柄仍可用。**只改这一处。**
+
+### 步骤 8 — 测试
+
+写进 `frontend/src/beatRangeDrag.test.tsx`（**不新建文件**）。已有的 harness 直接可用：
+`installGeometry` / `atLine` / `drag` / `mount`，`LINE_HEIGHT = 20`、`LINE_LENGTH = 5`、
+`TYPED_LINES`（4 行，lineStarts `[0,6,12,18]`）。
+
+需要对 harness 做两处**追加**（不改已有断言）：
+
+- `Harness` 的 `onBeatRangesCommit` 现在丢掉了 `reason` / `activeBeatId`——**捞出来存下**，AC5 要读。
+- `Harness` 没有传 `onBeatAtCaret`——**补上并记录调用**，AC4 要读。
+- 再加一个「按下即松开、中间不移动（或移动仍在同一行）」的 helper，`drag` 只覆盖跨行。
+
+### 步骤 9 — 跑变异（第 4 节），逐条看见红
+
+### 步骤 10 — 全量验证 + 影响面自证（第 3 节）
+
+## 2. 每一步的自检
+
+每步做完至少跑一次：
+
+```bash
+cd frontend && npx vitest run src/beatRangeDrag.test.tsx
+```
+
+## 3. 验证命令
+
+```bash
+# 全量
+cd frontend && npm run verify        # api:check ✓ / typecheck ✓ / 全部测试 ✓ / build ✓
+
+# AC9 影响面自证（两条都必须为空 / 只有一行）
+git diff --stat -- frontend/src/api/writes.ts                 # 必须无输出
+git diff -- frontend/src/variants/VariantAWrite.tsx | grep '^[+-]' | grep -v '^[+-][+-]'
+                                                              # 必须只剩提示语那一对 +/-
+```
+
+后端本波零改动，不需要跑 `pytest` / `ruff` / `mypy`；**若它们出现在 diff 里，就是做错了。**
+
+## 4. 变异清单（可证伪判据）
+
+> **绿只有在红可达时才是信息。**下面每一条都要真的改一遍源码、真的跑、真的看见指定的测试变红，
+> 然后**改回来**。只写断言不跑变异 = 这一波没验收。
+> 在 `research/` 下留一份逐条的红/绿记录（哪条测试、什么报错），复评要看。
+
+| # | 变异（改哪里 → 改成什么） | 必须变红的 AC |
+| --- | --- | --- |
+| M1 | `:1048` 守卫改回 `if (!initialBeatSelection \|\| initialDragging !== null) return;` | AC1 |
+| M2 | `rangeFromParagraphs` 的返回改成指针处的原始字符偏移（去掉 `.from` / `.to` 吸附） | AC2 |
+| M3 | `beginInitialBeatSelection` 里的 `clamp(paragraphIndex, minimum, maximum)` 放开上下界 | AC3 |
+| M4 | 删掉坐标切换路径，`!moved` 时退回 `switchBeatAtCaret` 的光标判断 | AC4 前半（切到正确节拍） |
+| M5 | 删掉 `moved` 判定，`mode === "adjust"` 一律 commit | AC4 后半（一次都没被调用） |
+| M6 | adjust 的 commit reason 从 `"drag"` 改回 `"initial"` | AC5 |
+| M7 | Escape 分叉里 adjust 也调 `onInitialBeatSelectionCancel` | AC6 |
+| M8 | 守卫里去掉模式判断（`const takeoverActive = true`），退出后仍然接管 | AC7 后半（退出后 `defaultPrevented === false`） |
+| M9 | `VariantAWrite.tsx:1763` 提示语改回旧句 | AC8 |
+
+**M4 为什么在 jsdom 里真的会红**：harness 的 `caretPositionFromPoint` 是按指针 `clientY` 算行的，
+和 `window.getSelection()` **分开控制**；接管后 `preventDefault` 让原生选区不跟着走，
+所以退回光标路径读到的是测试从未更新过的那个选区 → 拿不到、或拿到错的 band id。
+
+## 5. 评审闸门
+
+- 实现：Claude（前端实现线）。评审：Pi（前端评审线）。**评审员不改代码，findings 回原实现者返修后复评。**
+- 复评必看：
+  1. 第 4 节九条变异的红/绿记录**在不在**、是不是逐条真跑过；
+  2. `git diff --stat` 里有没有 `writes.ts`；
+  3. `VariantAWrite.tsx` 的 diff 是不是只有提示语一处；
+  4. `mode === "initial"` 那一支是不是**逐字未变**（初始选区模式零回归）；
+  5. 「点一下切节拍」是不是真的只剩**一份**实现（`switchBeatAtCaret` 若无调用点必须删掉）。
+
+## 6. 回滚点
+
+改动集中在 `PlainTextManuscript.tsx` 的：一个守卫（步骤 2）、一个 finish 分叉（步骤 3）、
+一次函数抽取（步骤 4）、一个类型联合（步骤 5）、一个 Escape 分叉（步骤 6），
+外加 `VariantAWrite.tsx` 的一个字符串（步骤 7）。
+
+**做成一个 commit，可整体 revert，不牵动任何别的线。**若中途发现 prd 有事实错误，
+按老规矩：**按事实处理，并把与事实不符的地方写回任务书**——不要照着错的写。
+
+## 7. 本波不做
+
+- 不动 `writes.ts` / 后端 / `schema.ts` / `app.py` / `test_contract.py`。
+- 不动初始选区模式的既有行为与 `onInitialBeatSelectionComplete` 的时机。
+- 已延后（不是取消）：`TimelineWorkbench.test.tsx:122` 跨测试 PATCH 泄漏、`⟳ 此刻`、38270 四点复验。
+- 不合 `main`。
