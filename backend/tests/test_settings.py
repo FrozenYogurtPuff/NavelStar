@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
@@ -97,3 +99,39 @@ def test_effort_retry_predicate_requires_parameter_name() -> None:
     settings = {"openai_reasoning_effort": "medium"}
     assert not should_retry_reasoning_effort(Exception("400 model_not_found: model does not exist"), settings)
     assert should_retry_reasoning_effort(Exception("Unsupported parameter: reasoning_effort"), settings)
+
+def test_effort_retry_behaviour_and_memory(monkeypatch) -> None:
+    from pydantic_ai.messages import ModelRequest, UserPromptPart
+    from pydantic_ai.models import ModelRequestParameters, ModelResponse
+
+    from backend.settings import _EFFORT_UNSUPPORTED, EffortRetryModel
+    calls = []
+    mode = ["not-found"]
+    async def fake_create(self, messages, stream, model_settings, request_parameters):
+        calls.append(dict(model_settings))
+        if mode[0] == "not-found":
+            raise RuntimeError("400 model_not_found: model does not exist")
+        if mode[0] == "unsupported" and len(calls) == 1:
+            raise RuntimeError("Unsupported parameter: reasoning_effort")
+        return ModelResponse(parts=[])
+    monkeypatch.setattr("pydantic_ai.models.openai.OpenAIChatModel._completions_create", fake_create)
+    _EFFORT_UNSUPPORTED.clear()
+    from pydantic_ai.providers.openai import OpenAIProvider
+    model = EffortRetryModel("demo", provider=OpenAIProvider(api_key="-"))
+    messages = [ModelRequest([UserPromptPart(content="hello")])]
+    settings = {"openai_reasoning_effort": "medium"}
+    async def run() -> None:
+        with pytest.raises(RuntimeError, match="model_not_found"):
+            await model._completions_create(messages, False, settings, ModelRequestParameters())  # type: ignore[arg-type]
+        assert len(calls) == 1
+        calls.clear(); mode[0] = "unsupported"
+        await model._completions_create(messages, False, settings, ModelRequestParameters())  # type: ignore[arg-type]
+        assert len(calls) == 2
+        assert "openai_reasoning_effort" in calls[0]
+        assert "openai_reasoning_effort" not in calls[1]
+        calls.clear(); mode[0] = "memory"
+        await model._completions_create(messages, False, settings, ModelRequestParameters())  # type: ignore[arg-type]
+        assert len(calls) == 1
+        assert "openai_reasoning_effort" not in calls[0]
+        _EFFORT_UNSUPPORTED.clear()
+    asyncio.run(run())
