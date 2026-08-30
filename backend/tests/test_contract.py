@@ -214,6 +214,10 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("put", "/cards/{kind}/{card_id}/text"): ("RevisionResponse", {"revision"}),
         ("delete", "/cards/{kind}/{card_id}/snapshots/{time_point_id}"): ("RevisionResponse", {"revision"}),
         ("patch", "/cards/{kind}/{card_id}/existence"): ("RevisionResponse", {"revision"}),
+        ("get", "/settings/model"): ("ModelSettingsResponse", {"baseUrl", "apiKey", "enabledModels", "model", "reasoningEffort", "availableModels"}),
+        ("put", "/settings/provider"): ("SettingsSavedResponse", {"saved"}),
+        ("post", "/settings/provider/models"): ("ProviderModelsResponse", {"models"}),
+        ("put", "/settings/agent"): ("SettingsSavedResponse", {"saved"}),
     }
     app_routes = {
         (method.lower(), route.path)

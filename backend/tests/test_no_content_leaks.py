@@ -28,9 +28,9 @@ BACKEND = Path(__file__).resolve().parents[1]
 
 
 def _secret_fragments() -> list[str]:
-    """Distinctive strings from the work that must never appear in an error."""
+    """Distinctive strings from the work and configured secrets."""
     seed = sample_seed()
-    fragments = [seed["title"]]
+    fragments = [seed["title"], "sk-test-secret-key"]
     for chapter in seed["chapters"]:
         fragments.extend(part for part in chapter["text"].split("\n") if len(part) > 8)
     fragments.extend(material["body"] for material in seed["materials"])

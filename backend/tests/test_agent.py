@@ -60,8 +60,6 @@ def test_get_agent_thread_returns_404_for_unknown_thread(seeded: Path) -> None:
 
 
 def test_agent_chat_reports_unconfigured_model_without_500(seeded: Path, monkeypatch) -> None:
-    monkeypatch.delenv("NAVELSTAR_AGENT_MODEL", raising=False)
-    monkeypatch.delenv("OPENAI_MODEL", raising=False)
     response = TestClient(create_app(seeded)).post(
         "/agent/chat",
         headers={"x-agent-thread-id": "thread-1", "x-agent-focus": "{}"},

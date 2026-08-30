@@ -179,7 +179,7 @@ class MaterialOrder(StrictRequest):
 
 class ProviderSettingsBody(StrictRequest):
     baseUrl: str
-    apiKey: str = ""
+    apiKey: str | None = None
     enabledModels: list[str] = Field(default_factory=list)
 
 
@@ -382,11 +382,16 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
 
     @app.post("/settings/provider/models", response_model=None, responses={200: {"model": ProviderModelsResponse}})
     async def post_provider_models(body: ProviderSettingsBody) -> dict[str, Any]:
-        from pydantic_ai.providers.openai import OpenAIProvider
+        from openai import AsyncOpenAI
         try:
-            client = OpenAIProvider(base_url=body.baseUrl, api_key=body.apiKey or "-").client
+            client = AsyncOpenAI(base_url=body.baseUrl, api_key=body.apiKey or "-", timeout=10.0, max_retries=0)
             result = await client.models.list()
-            return {"models": [item.id for item in result.data]}
+            if not isinstance(result.data, list):
+                return {"models": [], "error": "model_list_failed", "reason": "服务商返回的不是模型列表"}
+            models = [item.id for item in result.data]
+            from .settings import save_available_models
+            save_available_models(models)
+            return {"models": models}
         except Exception as exc:  # noqa: BLE001 - provider SDK errors vary by transport
             text = str(exc)
             lowered = text.lower()

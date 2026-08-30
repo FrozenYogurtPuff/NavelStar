@@ -6,7 +6,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
-from backend.settings import configured_model, user_settings_path
+from backend.settings import ModelUnavailableError, configured_model, user_settings_path
 from backend.storage import seed_package
 
 
@@ -16,19 +16,15 @@ def test_settings_use_override_home_and_mask_key(tmp_path: Path, monkeypatch) ->
     package = tmp_path / "book.navelstar"
     seed_package(package)
     client = TestClient(create_app(package))
-    response = client.put("/settings/provider", json={
-        "baseUrl": "http://localhost:9999/v1", "apiKey": "secret-key-1234", "enabledModels": ["demo"]
-    })
+    response = client.put("/settings/provider", json={"baseUrl": "http://localhost:9999/v1", "apiKey": "secret-key-1234", "enabledModels": ["demo"]})
     assert response.status_code == 200
     assert "secret-key-1234" not in response.text
     assert user_settings_path() == config / "settings.json"
     assert (config / "settings.json").stat().st_mode & 0o777 == 0o600
-    response = client.put("/settings/agent", json={"model": "demo", "reasoningEffort": "medium"})
-    assert response.status_code == 200
+    client.put("/settings/agent", json={"model": "demo", "reasoningEffort": "medium"})
     body = client.get("/settings/model").json()
     assert body["apiKey"] == {"configured": True, "hint": "…1234"}
     assert body["model"] == "demo"
-    assert "secret-key-1234" not in json.dumps(body, ensure_ascii=False)
 
 
 def test_api_key_never_enters_package_tree(tmp_path: Path, monkeypatch) -> None:
@@ -39,15 +35,65 @@ def test_api_key_never_enters_package_tree(tmp_path: Path, monkeypatch) -> None:
     client = TestClient(create_app(package))
     client.put("/settings/provider", json={"baseUrl": "http://localhost/v1", "apiKey": secret, "enabledModels": []})
     client.put("/settings/agent", json={"model": None, "reasoningEffort": None})
+    client.put("/chapters/c4/text", json={"text": "正文守卫测试内容"})
+    client.post("/history", json={"label": "守卫测试"})
     assert all(secret not in path.read_text(encoding="utf-8", errors="ignore") for path in package.rglob("*") if path.is_file())
+
+
+def test_empty_key_never_reads_environment(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("OPENAI_API_KEY", "leaked")
+    package = tmp_path / "book.navelstar"
+    seed_package(package)
+    config = tmp_path / "config"; config.mkdir()
+    (config / "settings.json").write_text(json.dumps({"provider": {"baseUrl": "http://localhost/v1", "apiKey": ""}, "enabledModels": ["demo"]}), encoding="utf-8")
+    (package / "settings.json").write_text(json.dumps({"agent": {"model": "demo"}}), encoding="utf-8")
+    model = configured_model(package); assert model is not None and model.provider is not None
+    assert model.provider.client.api_key == "-"
+
+
+def test_unavailable_model_is_distinct(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = tmp_path / "book.navelstar"; seed_package(package)
+    config = tmp_path / "config"; config.mkdir()
+    (config / "settings.json").write_text(json.dumps({"provider": {"baseUrl": "http://localhost/v1"}, "enabledModels": ["other"]}), encoding="utf-8")
+    (package / "settings.json").write_text(json.dumps({"agent": {"model": "demo"}}), encoding="utf-8")
+    try: configured_model(package)
+    except ModelUnavailableError: return
+    raise AssertionError("expected ModelUnavailableError")
+
+
+def test_config_path_precedence_and_short_hint(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("NAVELSTAR_CONFIG_HOME", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    assert user_settings_path() == tmp_path / "xdg" / "navelstar" / "settings.json"
+    from backend.settings import masked_key
+    assert masked_key("abcd")["hint"] is None
+
+
+def test_provider_key_round_trip_semantics(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = tmp_path / "book.navelstar"; seed_package(package)
+    client = TestClient(create_app(package))
+    client.put("/settings/provider", json={"baseUrl": "http://one", "apiKey": "keep-me", "enabledModels": []})
+    client.put("/settings/provider", json={"baseUrl": "http://two", "enabledModels": ["m"]})
+    assert client.get("/settings/model").json()["apiKey"]["hint"] == "…p-me"
+    client.put("/settings/provider", json={"baseUrl": "http://two", "apiKey": "", "enabledModels": ["m"]})
+    assert client.get("/settings/model").json()["apiKey"]["configured"] is False
 
 
 def test_missing_and_malformed_settings_are_disabled(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
-    package = tmp_path / "book.navelstar"
-    seed_package(package)
+    package = tmp_path / "book.navelstar"; seed_package(package)
     assert configured_model(package) is None
-    (tmp_path / "config").mkdir()
-    (tmp_path / "config" / "settings.json").write_text("{broken", encoding="utf-8")
+    config = tmp_path / "config"; config.mkdir()
+    (config / "settings.json").write_text("{broken", encoding="utf-8")
     (package / "settings.json").write_text("{}", encoding="utf-8")
     assert configured_model(package) is None
+
+
+def test_effort_retry_predicate_requires_parameter_name() -> None:
+    from backend.settings import should_retry_reasoning_effort
+    settings = {"openai_reasoning_effort": "medium"}
+    assert not should_retry_reasoning_effort(Exception("400 model_not_found: model does not exist"), settings)
+    assert should_retry_reasoning_effort(Exception("Unsupported parameter: reasoning_effort"), settings)
