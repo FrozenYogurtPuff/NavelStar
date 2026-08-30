@@ -15,7 +15,8 @@
 ### 步骤 1 — 把 `beatModeActive` 上移（纯位置移动）
 
 `PlainTextManuscript.tsx:1229` 的 `const beatModeActive = beatBands.some((band) => band.active);`
-移到 `beginInitialBeatSelection`（`:1045`）**之前**。只依赖 `beatBands`，无行为变化。
+移到 `beginInitialBeatSelection`（`:1045`）**之前**。`beatBands` 是 prop（`:109` / `:236`），
+上移没有任何依赖顺序问题,无行为变化。
 
 **自检**：`npm run typecheck` 通过；测试数不变、全绿。这一步不该让任何测试变色。
 
@@ -66,12 +67,13 @@ if (!takeoverActive || initialDragging !== null || dragging !== null) return;
 然后**去掉 editor `onMouseUp`（`:1358`）里的 `switchBeatAtCaret()` 调用**，保留 `syncSelection()`。
 理由见 `design.md` 3.4：接管后它只会读到脏光标；它的守卫范围恰好被新路径完全覆盖。
 
-如果 `switchBeatAtCaret` 因此再无调用点，**删掉它**，别留死代码。
+**已核实它全项目只有 `:1359` 这一个调用点**，去掉之后必然归零 —— 所以这一步是
+**必须删掉 `switchBeatAtCaret`**，不是「如果没人用就删」。别留死代码。
 
 ### 步骤 5 — `reason` 加 `"drag"`
 
 `:115` `reason: "start" | "end" | "initial"` → `… | "drag"`。
-`VariantAWrite.tsx` 的 `reason !== "start"` 分支**不用改**——这是把冲突面改动压到只剩提示语的关键。
+`VariantAWrite.tsx:1794` 的 `reason !== "start"` 分支（判断行 `:1798`）**不用改**——这是把冲突面改动压到只剩提示语的关键。
 
 ### 步骤 6 — Escape 分叉
 
@@ -151,7 +153,8 @@ git diff -- frontend/src/variants/VariantAWrite.tsx | grep '^[+-]' | grep -v '^[
   2. `git diff --stat` 里有没有 `writes.ts`；
   3. `VariantAWrite.tsx` 的 diff 是不是只有提示语一处；
   4. `mode === "initial"` 那一支是不是**逐字未变**（初始选区模式零回归）；
-  5. 「点一下切节拍」是不是真的只剩**一份**实现（`switchBeatAtCaret` 若无调用点必须删掉）。
+  5. 「点一下切节拍」是不是真的只剩**一份**实现（`switchBeatAtCaret` 必须已被删掉——
+     它改前只有 `:1359` 一个调用点，改后归零）。
 
 ## 6. 回滚点
 

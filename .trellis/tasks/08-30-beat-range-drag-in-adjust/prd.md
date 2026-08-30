@@ -75,7 +75,8 @@ if (!initialBeatSelection || initialDragging !== null) return;
 ### R7 提交语义
 
 - `onBeatRangesCommit` 的 `reason` 联合类型加一个 `"drag"`（现为 `"start" | "end" | "initial"`）。
-- 消费端 `VariantAWrite.tsx:1795` 已有的 `reason !== "start"` 分支因此自动覆盖 `"drag"`：
+- 消费端 `VariantAWrite.tsx:1794` 的 commit 回调里已有的 `reason !== "start"` 分支（判断行 `:1798`）
+  因此自动覆盖 `"drag"`：
   拖了最后一个节拍的范围，就把尾随跟随关掉。**消费端不需要改这段逻辑。**
 
 ## Constraints

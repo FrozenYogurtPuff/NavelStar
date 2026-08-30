@@ -45,7 +45,8 @@ return { start: paragraphs[startIndex].from, end: paragraphs[endIndex].to };
 ### 3.1 入口守卫（核心，一处）
 
 `:1229` 的 `const beatModeActive = ...` 现在定义在 `beginInitialBeatSelection` **之后**。
-**先把它上移到 `beginInitialBeatSelection` 之前**（它只依赖 `beatBands`，纯位置移动，无行为变化）。
+**先把它上移到 `beginInitialBeatSelection` 之前**（`beatBands` 是 prop——`:109` 声明、`:236` 解构，
+所以上移无任何依赖顺序问题，纯位置移动，无行为变化）。
 不上移的话守卫读的是 TDZ 期之后才赋值的闭包变量——今天能跑，但是个坑。
 
 守卫改为：
@@ -108,14 +109,18 @@ editor 的 `onMouseUp`（`:1358`）现在是 `syncSelection(); switchBeatAtCaret
 **只会读到脏光标**。它的守卫本来就是 `if (!beatModeActive || initialBeatSelection) return;`
 ——也就是**只在调整模式下才跑**。接管后这个条件恰好完全被新路径覆盖。
 
+**已核实 `switchBeatAtCaret` 全项目只有这一个调用点（`:1359`）。**
+
 处理：**保留 `onMouseUp` 的 `syncSelection()`，去掉 `switchBeatAtCaret()` 这个调用点**，
-把该函数并入 3.3 抽出的 `switchBeatToParagraph`。这样「点一下切节拍」全项目只剩一条实现路径。
+把该函数并入 3.3 抽出的 `switchBeatToParagraph`。去掉之后它的调用点必然归零，
+**所以是「必须删掉」，不是「如果没人用就删」。**这样「点一下切节拍」全项目只剩一条实现路径。
 
 ### 3.5 `reason` 联合类型（R7）
 
 `:115` `reason: "start" | "end" | "initial"` → `reason: "start" | "end" | "initial" | "drag"`。
 
-消费端 `VariantAWrite.tsx:1795` 是 `reason !== "start"`，`"drag"` 自动落进「清掉尾随跟随」那支。
+消费端 `VariantAWrite.tsx:1794` 的 commit 回调里判断的是 `reason !== "start"`（判断行 `:1798`），
+`"drag"` 自动落进「清掉尾随跟随」那支。已核实**全项目只有这一个非测试消费点**。
 **消费端这段逻辑一个字不用改**，这也是把冲突面改动压到只剩提示语的原因。
 
 ### 3.6 Escape（R4）
