@@ -1,0 +1,319 @@
+import { useState } from "react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  PlainTextManuscript,
+  type ManuscriptBeatBand,
+} from "./PlainTextManuscript";
+import { manuscriptParagraphRanges } from "./manuscript";
+import type { BeatRangeUpdate, BeatTextRange } from "./types";
+
+/**
+ * 在编辑器里拖节拍范围。两条现场缺陷都钉在这里。
+ *
+ * 作者报的两件事:
+ *  A. 节拍句柄拖不动;
+ *  B. 四行已经属于节拍 A,选中一个**没有范围**的节拍 B,在选区模式下只拖后两行,
+ *     **B 抢走了 A 的整段范围**。
+ *
+ * 两条同源,根因不在这个组件里,在 `manuscript.ts` 的段落模型:
+ * `manuscriptParagraphRanges` 的分隔符是 `/\n(?:[\t ]*\n)+/g`,**只按空行切段**。
+ * 而作者是按回车换行写的——一次回车在 `innerText` 里只有**一个** `\n`
+ * (在真浏览器里量过:contentEditable 的 Enter 生成 `<div>` 块,块之间是单个 `\n`)。
+ * 于是整章是**一个段落**:句柄只有一个档位(现场 DOM 上就写着
+ * `aria-valuemin="1" aria-valuemax="1"`),而 `updatesForInitialRange` 给 A 算的
+ * 剩余是 `rangeFromParagraphs(paragraphs, 0, -1)` —— `endIndex < startIndex`,得 `null`。
+ *
+ * 下面两条**对照**是同样的桩、同样的拖动,只把文本换成真有空行分段的。
+ * 没有它们,上面两条的红只能证明「什么都没发生」,不能证明缺陷存在
+ * (`.trellis/spec/guides/can-this-check-fail.md`)。
+ */
+
+/** 每行 5 个字。jsdom 没有排版,「行」是这里定义出来的。 */
+const LINE_HEIGHT = 20;
+const LINE_LENGTH = 5;
+
+type Layout = {
+  readonly text: string;
+  /** 每一视觉行在文本里的起点。 */
+  readonly lineStarts: readonly number[];
+};
+
+/** 按回车换行写的四行:单个 `\n`,在段落模型里是**一个**段落。 */
+const TYPED_LINES: Layout = {
+  text: "第一行文字\n第二行文字\n第三行文字\n第四行文字",
+  lineStarts: [0, 6, 12, 18],
+};
+
+/** 对照:真有空行分段的四段。 */
+const BLANK_LINES: Layout = {
+  text: "第一行文字\n\n第二行文字\n\n第三行文字\n\n第四行文字",
+  lineStarts: [0, 7, 14, 21],
+};
+
+const rect = (top: number, height: number) =>
+  ({
+    top,
+    left: 100,
+    right: 400,
+    bottom: top + height,
+    width: 300,
+    height,
+    x: 100,
+    y: top,
+    toJSON: () => ({}),
+  }) as DOMRect;
+
+let restore: Array<() => void> = [];
+
+afterEach(() => {
+  restore.forEach((undo) => undo());
+  restore = [];
+  delete (document as unknown as Record<string, unknown>)
+    .caretPositionFromPoint;
+});
+
+/**
+ * jsdom 没有布局:`Range.getClientRects()` 是空的,`caretPositionFromPoint` 压根
+ * 不存在。不补这两样,拖动那条路一进去就掉头——**装了修与没装修,从外面看一模一样**。
+ *
+ * 必须在 `render` **之前**装:句柄的位置是 `measureBeatVisuals` 在首帧的
+ * `useLayoutEffect` 里量出来的,量不到就一个句柄都不渲染。
+ */
+function installGeometry(layout: Layout) {
+  const heldElementBox = Element.prototype.getBoundingClientRect;
+  const heldRects = Range.prototype.getClientRects;
+  const heldRangeBox = Range.prototype.getBoundingClientRect;
+
+  Element.prototype.getBoundingClientRect = function () {
+    return rect(0, 800);
+  };
+  Range.prototype.getClientRects = function (this: Range) {
+    const from = this.startOffset;
+    const to = this.endOffset;
+    return layout.lineStarts
+      .map((start, index) => ({ start, end: start + LINE_LENGTH, index }))
+      .filter((line) => line.start < to && line.end > from)
+      .map((line) =>
+        rect(line.index * LINE_HEIGHT, LINE_HEIGHT),
+      ) as unknown as DOMRectList;
+  };
+  Range.prototype.getBoundingClientRect = function () {
+    return rect(0, LINE_HEIGHT);
+  };
+  (document as unknown as Record<string, unknown>).caretPositionFromPoint = (
+    _x: number,
+    y: number,
+  ) => {
+    const line = Math.max(
+      0,
+      Math.min(layout.lineStarts.length - 1, Math.floor(y / LINE_HEIGHT)),
+    );
+    const editor = document.querySelector('[aria-label="章节正文"]');
+    const node = editor?.firstChild;
+    if (node === null || node === undefined) return null;
+    return { offsetNode: node, offset: layout.lineStarts[line] };
+  };
+
+  restore = [
+    () => (Element.prototype.getBoundingClientRect = heldElementBox),
+    () => (Range.prototype.getClientRects = heldRects),
+    () => (Range.prototype.getBoundingClientRect = heldRangeBox),
+  ];
+}
+
+/** 落到第 `index` 行中间。 */
+const atLine = (index: number) => index * LINE_HEIGHT + LINE_HEIGHT / 2;
+
+type Ranges = Record<string, BeatTextRange | null>;
+
+/**
+ * 把提交的更新按 `session.setBeatRanges` 的规矩落一遍:
+ * 空范围归一成 `null`。
+ */
+function Harness({
+  layout,
+  initial,
+  activeId,
+  initialBeatSelection,
+  onCommit,
+}: {
+  layout: Layout;
+  initial: Ranges;
+  activeId: string;
+  initialBeatSelection: boolean;
+  onCommit: (ranges: Ranges) => void;
+}) {
+  const [ranges, setRanges] = useState<Ranges>(initial);
+  const apply = (updates: readonly BeatRangeUpdate[], commit: boolean) => {
+    setRanges((current) => {
+      const next = { ...current };
+      updates.forEach((update) => {
+        next[update.beatId] =
+          update.range !== null && update.range.end > update.range.start
+            ? update.range
+            : null;
+      });
+      if (commit) onCommit(next);
+      return next;
+    });
+  };
+  const bands: readonly ManuscriptBeatBand[] = Object.keys(initial).map(
+    (id, index) => ({
+      id,
+      title: id,
+      range: ranges[id],
+      colorIndex: index,
+      active: id === activeId,
+    }),
+  );
+  return (
+    <PlainTextManuscript
+      chapterKey="c1"
+      chapterTitle="章"
+      text={layout.text}
+      resetSelectionToken={0}
+      beatBands={bands}
+      initialBeatSelection={initialBeatSelection}
+      onTextChange={() => undefined}
+      onBeatRangesDraft={(updates) => apply(updates, false)}
+      onBeatRangesCommit={(updates) => apply(updates, true)}
+      renderSelectionPanel={() => null}
+    />
+  );
+}
+
+function mount(
+  layout: Layout,
+  initial: Ranges,
+  activeId: string,
+  initialBeatSelection: boolean,
+) {
+  installGeometry(layout);
+  let committed: Ranges = { ...initial };
+  render(
+    <Harness
+      layout={layout}
+      initial={initial}
+      activeId={activeId}
+      initialBeatSelection={initialBeatSelection}
+      onCommit={(next) => (committed = next)}
+    />,
+  );
+  return {
+    editor: screen.getByRole("textbox", { name: "章节正文" }),
+    latest: () => committed,
+  };
+}
+
+function endHandle() {
+  const handle = screen
+    .getAllByRole("slider")
+    .find((slider) =>
+      slider.getAttribute("aria-label")?.includes("结束"),
+    );
+  if (handle === undefined) throw new Error("结束句柄没渲染出来");
+  return handle;
+}
+
+function drag(
+  target: HTMLElement | Window,
+  pointerId: number,
+  fromLine: number,
+  toLine: number,
+) {
+  fireEvent.pointerDown(target as HTMLElement, {
+    pointerId,
+    clientX: 150,
+    clientY: atLine(fromLine),
+  });
+  fireEvent.pointerMove(window, {
+    pointerId,
+    clientX: 150,
+    clientY: atLine(toLine),
+  });
+  fireEvent.pointerUp(window, {
+    pointerId,
+    clientX: 150,
+    clientY: atLine(toLine),
+  });
+}
+
+/**
+ * 不变量:拖动**没有碰到**的那部分,A 必须原样保住,绝不清零。
+ * 只拖第 3、4 行,那么第 1、2 行的字必须还在 A 的范围里——
+ * 无论最终段落粒度按整段算还是按行算,这条都成立。
+ */
+function expectKeepsFirstTwoLines(
+  layout: Layout,
+  range: BeatTextRange | null,
+) {
+  expect(range).not.toBeNull();
+  expect(range?.start).toBeLessThanOrEqual(0);
+  expect(range?.end).toBeGreaterThanOrEqual(
+    layout.lineStarts[1] + LINE_LENGTH,
+  );
+}
+
+describe("节拍范围 · 在编辑器里拖", () => {
+  it("按回车换行写的四行,在段落模型里只是一个段落", () => {
+    // 不是断言实现,是把下面几条测试站的地基说清楚:同样看着是四行,
+    // 一个是 1 段,一个是 4 段。两条缺陷全从这一行的差别长出来。
+    expect(manuscriptParagraphRanges(TYPED_LINES.text)).toHaveLength(1);
+    expect(manuscriptParagraphRanges(BLANK_LINES.text)).toHaveLength(4);
+  });
+
+  it("给没有范围的 B 划范围时,拖动没碰到的那部分 A 原样保住,绝不清零", () => {
+    const { editor, latest } = mount(
+      TYPED_LINES,
+      { A: { start: 0, end: TYPED_LINES.text.length }, B: null },
+      "B",
+      true,
+    );
+    // 只拖后两行。第 1、2 行 A 一个字都没被碰到。
+    drag(editor, 1, 2, 3);
+    expectKeepsFirstTwoLines(TYPED_LINES, latest().A);
+  });
+
+  it("对照 · 真有空行分段时,只拖后两段不会把前两段从 A 手里夺走", () => {
+    const { editor, latest } = mount(
+      BLANK_LINES,
+      { A: { start: 0, end: BLANK_LINES.text.length }, B: null },
+      "B",
+      true,
+    );
+    drag(editor, 1, 2, 3);
+    expectKeepsFirstTwoLines(BLANK_LINES, latest().A);
+    expect(latest().B).not.toBeNull();
+  });
+
+  it("四行都属于 A 时,A 的结束句柄拖得动", () => {
+    const { latest } = mount(
+      TYPED_LINES,
+      { A: { start: 0, end: TYPED_LINES.text.length }, B: null },
+      "A",
+      false,
+    );
+    const handle = endHandle();
+    // 现场 DOM 上这两个数就是缺陷本身:只有一个档位,拖不动。
+    expect(handle.getAttribute("aria-valuemax")).not.toBe(
+      handle.getAttribute("aria-valuemin"),
+    );
+    drag(handle, 2, 3, 1);
+    expect(latest().A?.end).toBeLessThan(TYPED_LINES.text.length);
+  });
+
+  it("对照 · 真有空行分段时,结束句柄有四个档位并且拖得动", () => {
+    const { latest } = mount(
+      BLANK_LINES,
+      { A: { start: 0, end: BLANK_LINES.text.length }, B: null },
+      "A",
+      false,
+    );
+    const handle = endHandle();
+    expect(handle.getAttribute("aria-valuemin")).toBe("1");
+    expect(handle.getAttribute("aria-valuemax")).toBe("4");
+    drag(handle, 2, 3, 1);
+    expect(latest().A?.end).toBeLessThan(BLANK_LINES.text.length);
+  });
+});
