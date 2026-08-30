@@ -579,3 +579,60 @@ load 7.55——这次要证明的是「必须红」，负载不构成混淆。
 **r7 已派**（`ctx_d8d2f7550b5c`，基线 `7e585d5`）：只加一条测试，实现一个字不许动。
 断言两件——出网 `api_key` 不等于 A 的字面量，且该字面量不出现在传给 `AsyncOpenAI` 的**任何** kwarg 里
 （别只比一个键，真泄漏也可能从别的口出去）。证伪：改回保留旧 key，这条新测试必须红。
+
+### 8.7 · r7 报 failed（对的），但把测试写歪了 → r8
+
+Pi 交付 `8ea3668`，`outcome failed`，自述「无法完成『出网 api_key 不等于旧 key』的断言」。
+**他没有把红说成绿，也没有为了收工去动实现——这两件都对。** 但他**提交了一条红的测试**，树一度是红的。
+
+他的推断错在一个地方：**这条序列不会提前返回。**
+
+```
+PUT provider {A, key}          → 磁盘 baseUrl=A, apiKey=A的key
+PUT provider {B, apiKey:null}  → 磁盘 baseUrl=B, apiKey=""      ← 地址已经是 B
+POST provider/models {B}       → same_base 为真 → 提前返回条件不成立
+                               → request_key="" → safe_api_key("")="-" → 请求照发
+```
+
+请求是发的，只是 key 是 `"-"`。这条测试要证的不是「没发请求」，是**「发了，但发出去的不是 A 的那把」**。
+他照抄了隔壁 `test_models_on_new_base_url_do_not_use_old_key`（那条走的是「地址不同」分支）的形状。
+
+#### 正确形状我两个方向都实跑验过，直接交给他，不让他二次猜
+
+在实现树上替换那三行断言为：
+
+```python
+    assert response.json() == {"models": []}
+    assert seen["api_key"] == "-"
+    assert seen["api_key"] != old_key
+    assert all(old_key not in repr(v) for v in seen.values())
+```
+
+- 正向：`1 passed`。
+- 反向（写入侧改回 `if api_key is None else api_key`）：**红在 `backend/tests/test_settings.py:254`**
+  ```
+  assert seen["api_key"] == "-"
+  E   AssertionError: assert 'sk-A-PROVIDER-SECRET' == '-'
+  ```
+
+**泄漏本身被直接点名，不是它的影子。** 这就是 8.6 里说缺的那条真判据。
+两次都 `cp` 还原，`git status` 空。
+
+最后一行断言是「别只比 `api_key` 一个键」的落地——真泄漏也可能从别的 kwarg 出去。
+
+**r8 已派**（`ctx_c1e2fc0d104d`，基线 `8ea3668`）：只换这四行，实现一个字不许动，全量必须全绿才许收工。
+
+### 8.8 · 前端 r1 收口于 `1cb34ad`，并回不等后端
+
+FE-R1/R2/R3 三条全落地，**11 次改坏各自贴了变红的 `file:line`**，含一条反向守卫
+（把 `configPath` 缺席也判成畸形 → 只有那一条红，其余 17 条绿）。
+`npm run verify` 全绿：38 文件 / 882 测试、build 成功、`api:check` 与后端 OpenAPI 一致。
+`writes.ts` 一个字没动，`VariantA.tsx` 只改一行 `onClick`（焦点归还的前提，绕不开）。
+
+**实现者独立推出了跟 CONTROL 裁定一样的结论。** 他把 FE-R3 的规则从 `pull()` 扩到了 `save()`，
+理由写的是「`write_provider` 才是真正把上一个服务商的 key 焊死在新地址上的地方」——
+他看的还是那棵树里的旧后端，却推到了和裁定同一条不变量上。这条留底。
+
+我把补订收窄了：**不加第二处提示**。他那句常驻提示在作者按下去**之前**就警告，比事后再说一遍好；
+只要求改准一个字面量——原文说「这一次不会再用它」，**没说存着的那把会被清掉**，
+而 r6 之后保存完状态会翻成「未配置」，这句话预告不了那个翻转。改完即并回，不等后端。
