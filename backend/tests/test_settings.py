@@ -250,9 +250,10 @@ def test_models_after_switch_without_key_never_send_old_key(monkeypatch, tmp_pat
     def factory(**kwargs): seen.update(kwargs); return type("C", (), {"models": Models()})()
     monkeypatch.setattr(openai, "AsyncOpenAI", factory)
     response = client.post("/settings/provider/models", json={"baseUrl": "https://b.example/v1"})
-    assert response.json()["reason"] == "这个地址还没有密钥，请先填写"
-    assert seen == {}
-    assert old_key not in repr(seen)
+    assert response.json() == {"models": []}
+    assert seen["api_key"] == "-"
+    assert seen["api_key"] != old_key
+    assert all(old_key not in repr(v) for v in seen.values())
 
 
 def test_models_on_new_base_url_do_not_use_old_key(monkeypatch, tmp_path: Path) -> None:
