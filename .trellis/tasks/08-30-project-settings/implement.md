@@ -115,6 +115,51 @@ frontend/src/api/**                 生成的类型跟着 openapi 更新
 
 同一条规矩对前端那一波照用。
 
+### 5.1.1 · 后端 sha 走过的路（评审基线每一轮都跟着前移）
+
+| 轮次 | commit | 评审在哪个 sha 上出的结论 |
+| --- | --- | --- |
+| 初评 | `a638097` | `a638097`（F1–F13） |
+| r1 | `c32891b` | — |
+| r2 | `41dabc5` | — |
+| r3 | `a25eb76` | `a25eb76`（复评：F1–F13 落实情况 + N1–N11） |
+| r4 | `3b85a8e` | 待复评 |
+| r5 | 进行中 | — |
+
+**下一轮派复评时，基线写 r5 落定后的 sha，不是 `3b85a8e`。**
+
+### 5.1.2 · r4 的独立复核（我在实现树上实跑，不是转述收工消息）
+
+`ruff check backend` → `[]`；`mypy backend` → `No issues found`；`python3 -m pytest backend -q` → **204 passed**。
+
+| 改坏 | 变红位置 |
+| --- | --- |
+| 让 `configured_model()` 的异常走一个回 `str(exc)` 的 503 分支 | `test_no_content_leaks.py:132`（密钥出现在响应体） |
+| 在同一条路径上加 `logger.exception(...); raise` | `test_no_content_leaks.py:132`（密钥出现在日志） |
+| 从 `ModelSettingsResponse` 删掉 `config_path` | `test_contract.py:257`（缺 `configPath`） |
+
+三次都用 `cp` 备份还原，事后 `git status` 与 `git diff --stat` 均空。
+
+**R17 值得单记一笔**：它原本是「守卫在守一个从没进过系统的字符串」——
+`sk-test-secret-key` 全仓库只出现在 `test_no_content_leaks.py:33` 的断言里，从未被配置过，恒真。
+现在响应与日志**两个半边分别改坏都能红**。
+
+**冲突面守住了**：`a25eb76..3b85a8e` 里 `backend/app.py` 只动 10 行、`backend/tests/test_contract.py` 只动 1 行。
+
+**r4 唯一没闭合的是重试的「可发现性」**：只加了 `assert hasattr(OpenAIChatModel, "_completions_create")`，
+它挡改名、不挡绕过——而复评模拟的正是绕过（仓库一字未改，`test_settings.py` 13 passed，重试静默消失）。
+已转 r5 的 R28，判据不变：**让 `request()` 不再经过被覆盖的方法，测试必须红。**
+
+### 5.1.3 · `model_not_configured` 文案：裁决已下，改
+
+原文案（`backend/agent.py:142`）让用户去设 `NAVELSTAR_AGENT_MODEL` / `OPENAI_MODEL`。
+面板落地之后判据变了：它把用户指去一条产品已经替换掉的路，还和「不许回落到环境变量」的安全口径唱反调。
+
+**这句话是直接显示给用户的**——前端 `errors.ts` 是 `message: detailOf(body) ?? "未配置模型。"`，
+原样渲染后端的 `detail`，前端改不动，只能后端改。已进 r5 的 R29：指向项目设置，文案里不出现任何环境变量名。
+
+`backend/agent.py` 不在冲突面那 6 个文件里。
+
 ## 6 · 与其它波次的关系
 
 不依赖波 3、不解锁波 3、不改变波 4 的断点。详见 `design.md` 8.8。
