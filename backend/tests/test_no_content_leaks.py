@@ -119,6 +119,20 @@ def test_a_healthy_read_is_the_only_place_the_manuscript_appears(seeded: Path, c
     _assert_clean(caplog.text, _secret_fragments())
 
 
+def test_provider_key_not_in_failed_dispatch_response_or_logs(seeded: Path, monkeypatch, caplog) -> None:
+    from backend.settings import write_provider
+    secret = "sk-test-secret-key"
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(seeded / "user-config"))
+    write_provider("http://invalid.local/v1", secret, ["demo"])
+    monkeypatch.setattr(agent_module, "configured_model", lambda: (_ for _ in ()).throw(RuntimeError(secret)))
+    caplog.set_level(logging.DEBUG)
+    response = TestClient(create_app(seeded), raise_server_exceptions=False).post(
+        "/agent/chat", headers={"x-agent-thread-id": "missing", "x-agent-focus": "{}"}, json={}
+    )
+    assert secret not in response.text
+    assert secret not in caplog.text
+
+
 def test_corrupt_agent_history_has_safe_distinct_error(seeded: Path, monkeypatch) -> None:
     secret = "沈砚杀了程录事——不应出现在错误响应"
     monkeypatch.setattr(agent_module, "configured_model", lambda: TestModel())

@@ -12,6 +12,14 @@ from backend.settings import ModelUnavailableError, configured_model, user_setti
 from backend.storage import seed_package
 
 
+@pytest.fixture(autouse=True)
+def clear_effort_memory():
+    from backend.settings import _EFFORT_UNSUPPORTED
+    _EFFORT_UNSUPPORTED.clear()
+    yield
+    _EFFORT_UNSUPPORTED.clear()
+
+
 def test_settings_use_override_home_and_mask_key(tmp_path: Path, monkeypatch) -> None:
     config = tmp_path / "config"
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
@@ -27,6 +35,8 @@ def test_settings_use_override_home_and_mask_key(tmp_path: Path, monkeypatch) ->
     body = client.get("/settings/model").json()
     assert body["apiKey"] == {"configured": True, "hint": "…1234"}
     assert body["model"] == "demo"
+    assert body["configPath"] == str(user_settings_path())
+    assert "secret-key-1234" not in response.text
 
 
 def test_api_key_never_enters_package_tree(tmp_path: Path, monkeypatch) -> None:
@@ -99,6 +109,8 @@ def test_effort_retry_predicate_requires_parameter_name() -> None:
     settings = {"openai_reasoning_effort": "medium"}
     assert not should_retry_reasoning_effort(Exception("400 model_not_found: model does not exist"), settings)
     assert should_retry_reasoning_effort(Exception("Unsupported parameter: reasoning_effort"), settings)
+    from pydantic_ai.models.openai import OpenAIChatModel
+    assert hasattr(OpenAIChatModel, "_completions_create")
 
 def test_effort_retry_behaviour_and_memory(monkeypatch) -> None:
     from pydantic_ai.messages import ModelRequest, UserPromptPart
@@ -170,3 +182,45 @@ def test_provider_model_list_rejects_non_list_data(tmp_path: Path, monkeypatch) 
     response = TestClient(create_app(package)).post("/settings/provider/models", json={"baseUrl": "http://fake/v1"})
     assert response.status_code == 200
     assert response.json() == {"models": [], "error": "model_list_failed", "reason": "服务商返回的不是模型列表"}
+
+
+def test_default_config_path(monkeypatch) -> None:
+    monkeypatch.delenv("NAVELSTAR_CONFIG_HOME", raising=False)
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    assert user_settings_path() == Path.home() / ".config" / "navelstar" / "settings.json"
+
+
+def test_provider_models_persist_and_retain(monkeypatch, tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    import openai
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = tmp_path / "book.navelstar"; seed_package(package)
+    class Models:
+        async def list(self): return SimpleNamespace(data=[SimpleNamespace(id="a"), SimpleNamespace(id="b")])
+    class Client: models = Models()
+    monkeypatch.setattr(openai, "AsyncOpenAI", lambda **kwargs: Client())
+    client = TestClient(create_app(package))
+    client.put("/settings/provider", json={"baseUrl": "http://one/v1", "enabledModels": ["a"]})
+    assert client.post("/settings/provider/models", json={"baseUrl": "http://one/v1"}).json()["models"] == ["a", "b"]
+    body = client.get("/settings/model").json()
+    assert body["availableModels"] == ["a", "b"] and body["availableModels"] != body["enabledModels"]
+    client.put("/settings/provider", json={"baseUrl": "http://one/v1", "enabledModels": []})
+    assert client.get("/settings/model").json()["availableModels"] == ["a", "b"]
+
+
+def test_models_request_uses_saved_key_when_omitted(monkeypatch, tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    import openai
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = tmp_path / "book.navelstar"; seed_package(package)
+    client = TestClient(create_app(package))
+    client.put("/settings/provider", json={"baseUrl": "http://fake/v1", "apiKey": "saved-secret", "enabledModels": []})
+    seen = {}
+    class Models:
+        async def list(self): return SimpleNamespace(data=[])
+    def factory(**kwargs): seen.update(kwargs); return type("Client", (), {"models": Models()})()
+    monkeypatch.setattr(openai, "AsyncOpenAI", factory)
+    assert client.post("/settings/provider/models", json={"baseUrl": "http://fake/v1"}).json() == {"models": []}
+    assert seen["api_key"] == "saved-secret"

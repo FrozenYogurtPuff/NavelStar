@@ -171,6 +171,7 @@ class ModelSettingsResponse(ResponseModel):
     model: str | None
     reasoning_effort: str | None
     available_models: list[str]
+    config_path: str
 
 
 class SettingsSavedResponse(ResponseModel):

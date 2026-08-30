@@ -59,6 +59,7 @@ def _write(path: Path, value: dict[str, Any]) -> None:
     data = (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
+        os.fchmod(fd, 0o600)
         os.write(fd, data)
     finally:
         os.close(fd)
@@ -81,11 +82,17 @@ def model_view(package: str | Path) -> dict[str, Any]:
         "enabledModels": user.get("enabledModels", []) if isinstance(user.get("enabledModels", []), list) else [],
         "model": agent.get("model"),
         "reasoningEffort": agent.get("reasoningEffort"),
-        "availableModels": user.get("availableModels", []) if isinstance(user.get("availableModels", []), list) else [],
+        "configPath": str(user_settings_path()),
+        "availableModels": (
+            user.get("availableModels", [])
+            if provider.get("baseUrl") == user.get("availableModelsBaseUrl")
+            and isinstance(user.get("availableModels", []), list)
+            else []
+        ),
     }
 
 
-def save_available_models(models: list[str]) -> None:
+def save_available_models(models: list[str], base_url: str) -> None:
     existing = user_settings()
     raw_provider = existing.get("provider")
     provider: dict[str, Any] = raw_provider if isinstance(raw_provider, dict) else {}
@@ -94,6 +101,7 @@ def save_available_models(models: list[str]) -> None:
         "version": 1, "provider": provider,
         "enabledModels": enabled if isinstance(enabled, list) else [],
         "availableModels": models,
+        "availableModelsBaseUrl": base_url,
     })
 
 
@@ -108,6 +116,7 @@ def write_provider(base_url: str, api_key: str | None, enabled_models: list[str]
         "provider": {"baseUrl": base_url, "apiKey": saved_key},
         "enabledModels": enabled_models,
         "availableModels": available if isinstance(available, list) else [],
+        "availableModelsBaseUrl": existing.get("availableModelsBaseUrl"),
     })
     return {"saved": True}
 
@@ -170,5 +179,6 @@ def configured_model(package: str | Path | None = None) -> OpenAIChatModel | Non
     if not isinstance(enabled, list) or model not in enabled:
         raise ModelUnavailableError("这本书指定的模型本机没有，去设置里选")
     key = provider.get("apiKey")
-    client = AsyncOpenAI(base_url=base_url, api_key=key or "-", timeout=10.0, max_retries=0)
+    safe_key = key if isinstance(key, str) and key else "-"
+    client = AsyncOpenAI(base_url=base_url, api_key=safe_key, timeout=10.0, max_retries=0)
     return EffortRetryModel(model, provider=OpenAIProvider(openai_client=client))
