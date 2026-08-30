@@ -156,3 +156,31 @@ frontend/src/api/**                 生成的类型跟着 openapi 更新
 四条 `/settings/*` 路由不在树里就生不出 schema。所以第 2 步做完时后端那条线已经在它的祖先里，两步顺序不能颠倒。
 
 **保持随时可合**：主干上不做与本任务无关的改动；两格都不许 `git merge main`。
+
+### 7.1.1 · wtw 与 tap 的冲突面（CONTROL 2026-08-30 给出，我复核过）
+
+共同祖先 `051c978`。两侧都改过的文件，**就这几个**：
+
+```
+backend/app.py
+backend/tests/test_contract.py
+frontend/src/api/schema.ts
+frontend/src/api/writes.ts
+frontend/src/variants/VariantA.tsx
+frontend/src/variants/VariantAWrite.tsx      ← 见下，第 6 个有条件
+```
+
+98 对 98 个提交只撞出这几个文件。**对这几个格外克制：能不动就不动，非动不可就写小的局部改动，
+不要顺手重构、不要顺手格式化。** 一次无关的格式化会把一个本来自动能合的文件变成一次手工解冲突。
+
+**复核结果（`comm -12` 两侧 `git diff --name-only 051c978...`）**：
+
+- 对 **`wire-the-writes` 当前的头**算，交集是**前 5 个**。
+- **`VariantAWrite.tsx` 是第 6 个，但只在 `wtw-fe-ui4` 合进 `wire-the-writes` 之后才成立**——
+  这个文件 tap 侧改过，wtw 侧目前只有那条**尚未合入**的分支改过（`wire-the-writes` 自己是 0）。
+
+两个数字都记下来，不是为了纠正谁：**它说明第 6 个文件什么时候变成冲突是有条件的**，
+`wtw-fe-ui4` 落地那一刻起要按 6 个算。按 6 个防守是对的。
+
+**`tap-fe-settings` 三个都会碰到**（设置入口挂在 `VariantA.tsx` / `VariantAWrite.tsx`，
+settings 的 DTO 落在 `schema.ts`），已在开工当天告知实现者。
