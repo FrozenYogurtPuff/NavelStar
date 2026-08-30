@@ -88,7 +88,7 @@ export function apiKeyForProvider(edit: KeyEdit, typed: string, stored: string |
  * 「已配置 · …cdef」还挂在那儿——他会以为 key 是好的。
  */
 export const OTHER_PROVIDER_KEY_NOTE =
-  "Base URL 变了。已存的那把 key 是上一个服务商的，这一次不会再用它——请重新填一把这个服务商的 key。";
+  "Base URL 变了。已存的那把 key 是上一个服务商的——保存时会把它清掉，不会拿去连新地址。请填一把这个服务商的 key。";
 
 /** 那句话现在该不该在。没存过 key 就没什么可警告的，那时不写。 */
 export function showsOtherProviderKeyNote(
