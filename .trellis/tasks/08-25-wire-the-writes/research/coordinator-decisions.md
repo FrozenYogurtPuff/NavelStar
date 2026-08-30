@@ -311,3 +311,24 @@ frontend/src/variants/VariantA.tsx  frontend/src/variants/VariantAWrite.tsx
 能不动就不动；非动不可就写小、写局部；**禁止顺手的重构与格式化**。
 第 5 批的主改动落在 `PlainTextManuscript.tsx`（不在名单里），
 `VariantAWrite.tsx` 最多动提示语那一行。
+
+### C5 · 集成时 `schema.ts` 不接受手工/三方合并结果，一律重生成（2026-08-30）
+
+`frontend/src/api/schema.ts` 是 `backend` OpenAPI 的生成物。文本三方合并「合上了」
+不等于「合对了」——可以产出一份两边后端都不认的 schema，而且 `git` 不会报冲突。
+
+**口径：合完 `backend/app.py` 之后，在集成树上跑 `npm run api:generate` 重新生成 `schema.ts`，
+再用 `npm run api:check` 验一遍。tap 已是这个口径，wtw 照此执行。**
+`scripts/openapi.mjs` 本身就是为这条写的：`--check` 会在提交的文件与生成结果不同时失败。
+
+**CONTROL 的两树试合（基线 wtw=`cd253ae` / tap=`1e847cb`，内存里跑，未碰 worktree）：**
+6 个冲突面自动合上 5 个，唯一真冲突是 `frontend/src/api/writes.ts` —— 两侧各自往文件尾
+追加了一整段（wtw 新增 28 个导出、tap 12 个），零撞名、公共件全在自动合好的前缀里，
+两块都留、给 wtw 那块的 `deleteTimeNode` 补一个 `}` 收尾即可。
+
+**两条不能忘的告警**：
+1. 这份试合**不含 `tap-fe-settings`**（尚未并回 tap 根树）。settings 会落在
+   `VariantAWrite.tsx` 与 `schema.ts` 上，正是这次自动合上的两个。
+   **settings 一并回，这份试合作废，要重跑** —— 不要拿「只剩 1 个冲突」当定论。
+2. 冲突面比预想小得多，**因此不要为了躲冲突去改结构**。C4 的「克制」是不做顺手重构，
+   不是把代码写扭曲。正常写。
