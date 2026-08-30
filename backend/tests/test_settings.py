@@ -236,6 +236,25 @@ def test_switching_base_url_without_key_clears_old_key(monkeypatch, tmp_path: Pa
     assert client.get("/settings/model").json()["apiKey"] == {"configured": False, "hint": None}
 
 
+def test_models_after_switch_without_key_never_send_old_key(monkeypatch, tmp_path: Path) -> None:
+    import openai
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = tmp_path / "book.navelstar"; seed_package(package)
+    client = TestClient(create_app(package))
+    old_key = "sk-A-PROVIDER-SECRET"
+    client.put("/settings/provider", json={"baseUrl": "https://a.example/v1", "apiKey": old_key, "enabledModels": []})
+    client.put("/settings/provider", json={"baseUrl": "https://b.example/v1", "apiKey": None, "enabledModels": []})
+    seen: dict[str, object] = {}
+    class Models:
+        async def list(self): return type("R", (), {"data": []})()
+    def factory(**kwargs): seen.update(kwargs); return type("C", (), {"models": Models()})()
+    monkeypatch.setattr(openai, "AsyncOpenAI", factory)
+    response = client.post("/settings/provider/models", json={"baseUrl": "https://b.example/v1"})
+    assert response.json()["reason"] == "这个地址还没有密钥，请先填写"
+    assert seen == {}
+    assert old_key not in repr(seen)
+
+
 def test_models_on_new_base_url_do_not_use_old_key(monkeypatch, tmp_path: Path) -> None:
     import openai
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
