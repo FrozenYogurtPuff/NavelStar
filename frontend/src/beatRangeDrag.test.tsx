@@ -16,13 +16,15 @@ import type { BeatRangeUpdate, BeatTextRange } from "./types";
  *  B. 四行已经属于节拍 A,选中一个**没有范围**的节拍 B,在选区模式下只拖后两行,
  *     **B 抢走了 A 的整段范围**。
  *
- * 两条同源,根因不在这个组件里,在 `manuscript.ts` 的段落模型:
- * `manuscriptParagraphRanges` 的分隔符是 `/\n(?:[\t ]*\n)+/g`,**只按空行切段**。
- * 而作者是按回车换行写的——一次回车在 `innerText` 里只有**一个** `\n`
- * (在真浏览器里量过:contentEditable 的 Enter 生成 `<div>` 块,块之间是单个 `\n`)。
- * 于是整章是**一个段落**:句柄只有一个档位(现场 DOM 上就写着
- * `aria-valuemin="1" aria-valuemax="1"`),而 `updatesForInitialRange` 给 A 算的
- * 剩余是 `rangeFromParagraphs(paragraphs, 0, -1)` —— `endIndex < startIndex`,得 `null`。
+ * 两条同源,根因不在这个组件里,在 `manuscript.ts` 的段落模型:分隔符原来是
+ * `/\n(?:[\t ]*\n)+/g`,**只按空行切段**。而作者是按回车换行写的——一次回车在
+ * `innerText` 里只有**一个** `\n`(在真浏览器里量过:contentEditable 的 Enter
+ * 生成 `<div>` 块,块之间是单个 `\n`)。于是整章是**一个段落**:句柄只有一个档位
+ * (现场 DOM 上就写着 `aria-valuemin="1" aria-valuemax="1"`),而
+ * `updatesForInitialRange` 给 A 算的剩余是 `rangeFromParagraphs(paragraphs, 0, -1)`
+ * —— `endIndex < startIndex`,得 `null`,A 被整段清零。
+ *
+ * 作者拍板选甲:**回车即分段**,`+` 改成 `*`。这个文件从此守着两件事别再退回去。
  *
  * 下面两条**对照**是同样的桩、同样的拖动,只把文本换成真有空行分段的。
  * 没有它们,上面两条的红只能证明「什么都没发生」,不能证明缺陷存在
@@ -256,10 +258,11 @@ function expectKeepsFirstTwoLines(
 }
 
 describe("节拍范围 · 在编辑器里拖", () => {
-  it("按回车换行写的四行,在段落模型里只是一个段落", () => {
-    // 不是断言实现,是把下面几条测试站的地基说清楚:同样看着是四行,
-    // 一个是 1 段,一个是 4 段。两条缺陷全从这一行的差别长出来。
-    expect(manuscriptParagraphRanges(TYPED_LINES.text)).toHaveLength(1);
+  it("回车即分段:按回车写的四行就是四段,空行分段的四段也还是四段", () => {
+    // 不是断言实现,是把下面几条测试站的地基说清楚。作者拍板选了甲:
+    // 单个 `\n` 也算段落分隔,于是「看着是几行」和「模型里是几段」从此一致。
+    // 这条在修之前断言的是 1 段(旧模型),翻面是对的,不是 bug。
+    expect(manuscriptParagraphRanges(TYPED_LINES.text)).toHaveLength(4);
     expect(manuscriptParagraphRanges(BLANK_LINES.text)).toHaveLength(4);
   });
 

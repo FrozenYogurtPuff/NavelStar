@@ -32,17 +32,17 @@ export function defaultBeatColor(index: number): string {
 
 export function paragraphs(text: string): string[] {
   if (!text.trim()) return ["（这一章还没有正文。）"];
-  return text.split(/\n\s*\n+/);
+  return text.split(/\n\s*/);
 }
 
-/** Paragraphs are separated by one or more blank logical lines. */
+/** Paragraphs are separated by a line break. One Enter starts a new one. */
 export function manuscriptParagraphRanges(
   text: string,
 ): ManuscriptParagraphRange[] {
   if (text.length === 0) return [];
 
   const ranges: ManuscriptParagraphRange[] = [];
-  const separator = /\n(?:[\t ]*\n)+/g;
+  const separator = /\n(?:[\t ]*\n)*/g;
   let from = 0;
   let match = separator.exec(text);
 

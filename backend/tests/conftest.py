@@ -38,12 +38,15 @@ def work_keys_from_types_ts() -> set[str]:
 
 
 def paragraph_ranges(text: str) -> list[tuple[int, int]]:
-    """Mirror of `manuscriptParagraphRanges` (`frontend/src/manuscript.ts:19`)."""
+    """Mirror of `manuscriptParagraphRanges` (`frontend/src/manuscript.ts:39`).
+
+    换行即分段——单个 `\n` 也算分隔。跟前端那条 `separator` 一起改的。
+    """
     if not text:
         return []
     ranges: list[tuple[int, int]] = []
     start = 0
-    for match in re.finditer(r"\n(?:[\t ]*\n)+", text):
+    for match in re.finditer(r"\n(?:[\t ]*\n)*", text):
         if match.start() > start:
             ranges.append((start, match.start()))
         start = match.end()
