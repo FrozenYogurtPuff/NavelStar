@@ -123,10 +123,10 @@ frontend/src/api/**                 生成的类型跟着 openapi 更新
 | r1 | `c32891b` | — |
 | r2 | `41dabc5` | — |
 | r3 | `a25eb76` | `a25eb76`（复评：F1–F13 落实情况 + N1–N11） |
-| r4 | `3b85a8e` | 待复评 |
-| r5 | 进行中 | — |
+| r4 | `3b85a8e` | — |
+| r5 | `94f6e1d` | `94f6e1d`（评审 r3，已派出） |
 
-**下一轮派复评时，基线写 r5 落定后的 sha，不是 `3b85a8e`。**
+评审树 `tap-be-settings-review` 已 `--ff-only` 快进到 `94f6e1d`。
 
 ### 5.1.2 · r4 的独立复核（我在实现树上实跑，不是转述收工消息）
 
@@ -295,3 +295,27 @@ CONTROL 快照时担心 settings 会在 `writes.ts` 尾部形成「第三段追�
 
 **我上一条发给实现者的「writes.ts 不归你，别碰」是错的**（它本来就在 `frontend/src/api/**` 边界内），
 已发更正并明说「别回滚那两行」，见 `msg_730751ee18e1`。
+
+### 5.1.4 · r5 的独立复核（同样是我在实现树上实跑）
+
+`ruff` → `[]`；`mypy` → `No issues found`；`python3 -m pytest backend -q` → **204 passed**。
+`grep -rn "NAVELSTAR_AGENT_MODEL\|OPENAI_MODEL" backend/` → **零命中**，环境变量名从后端用户可见文案里彻底消失。
+
+**R28 闭合，判据兑现了**：把 `EffortRetryModel._completions_create` 改名，让 `request()` 绕过覆盖
+（复评当初树外模拟的正是这一种，当时仓库一字未改仍是 `13 passed`）——
+
+```
+backend/tests/test_settings.py:127
+RuntimeError: Unsupported parameter: reasoning_effort
+1 failed, 15 passed
+```
+
+修法是二选一里的第 2 条：保留私有覆盖，但行为测试三处调用全部改走 `await model.request(...)`，
+`hasattr` 那条结构守卫保留（挡改名，正交且便宜）。**生产代码一行没动**——
+`settings.py` 不在 r5 的 `filesModified` 里，改的只有测试。这是对的：可发现性问题本来就出在测试上。
+
+`cp` 备份还原，事后 `git status` 与 `git diff --stat` 均空。
+
+**这一轮的教训值得记一句**：r4 交了 `assert hasattr(OpenAIChatModel, "_completions_create")`
+就想收工，它挡改名不挡绕过。**「守卫存在」和「守卫守得住那个具体的失效方式」是两件事**——
+判据必须写成「让 X 发生，测试必须红」，而不是「加一个关于 X 的断言」。
