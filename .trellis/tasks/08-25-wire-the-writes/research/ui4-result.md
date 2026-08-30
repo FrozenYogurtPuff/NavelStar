@@ -205,6 +205,49 @@ npx vitest run --exclude 'src/beatRangeDrag.test.tsx'     767 passed / 0 failed
 
 ---
 
+## 给拍板用的实测数字（在隔离副本里量的，分支上 `manuscript.ts` 一个字没动）
+
+等答复期间把**甲**实测了一遍，免得拿估计去让人拍板。做法同前：`git archive HEAD`
+解到 scratchpad、软链 `node_modules`，在副本里改，分支不受影响。
+
+**甲的改动量是两行**（`frontend/src/manuscript.ts`）：
+
+```
+:35   text.split(/\n\s*\n+/)        →  text.split(/\n\s*/)
+:45   /\n(?:[\t ]*\n)+/g            →  /\n(?:[\t ]*\n)*/g      （+ → *）
+```
+
+结果：
+
+| 量的东西 | 甲之下 |
+|---|---|
+| 第 2 条那两个红 | **都转绿** |
+| 既有 767 条前端测试 | **一条没坏** |
+| `npx tsc --noEmit` | 干净 |
+| 全量 | 24 文件 / 772 测试，1 failed |
+| 后端镜像 `test_stored_beat_ranges_are_already_paragraph_aligned` | 把 `conftest.py:46` 的 `+` 同步改成 `*` 之后，**仍然绿** |
+
+那 1 个 failed 是 `beatRangeDrag.test.tsx:262` —— 我自己那条**地基**测试
+`expect(manuscriptParagraphRanges(TYPED_LINES.text)).toHaveLength(1)`。它断言的是
+**当前**模型（四行 = 一段），甲之下变成四段，所以它翻面是对的，跟着改口径即可。
+
+后端镜像之所以不红：`backend/seed.py` 里**一个字面 `\n` 都没有**（数过，0 处），
+种子正文本身不含换行，切分规则怎么改它的输出都一样。这一条跟先前
+「选乙时那条镜像会变红」的预期不同——**甲之下它不红**。镜像照样要在同一次改动里
+跟着改（保持它真的是镜像），但它不会挡路。
+
+**乙没有实测**，因为它不是一个探针能量出来的：乙要另起一套「行范围」概念并改掉
+`PlainTextManuscript.tsx` 里全部吸附调用点，等于把实现做完才能跑数字。所以上表只有甲。
+如果作者倾向乙，我照做，但要先说一声那是个明显更大的改动面。
+
+顺带一笔（不是我造成的，也不在我范围内）：`backend/tests/test_seed.py` 整文件跑是
+`8 passed / 1 failed`，红的是 `test_seed_holds_cards_and_unowned_panels_remain_empty`
+（`assert 0 == 5`）；单独跑那条镜像测试是绿的。我对 `backend/` 一行未改
+（`git diff 1fbc794..HEAD -- backend/` 为空），所以这是分支基线上就有的、疑似测试间
+串扰的问题。只报，不动。
+
+---
+
 ## 阻塞
 
 **一个，等作者拍板：段落粒度改成什么。**
