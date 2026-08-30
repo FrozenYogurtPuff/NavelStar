@@ -89,7 +89,7 @@ def test_provider_key_round_trip_semantics(tmp_path: Path, monkeypatch) -> None:
     client = TestClient(create_app(package))
     client.put("/settings/provider", json={"baseUrl": "http://one", "apiKey": "keep-me", "enabledModels": []})
     client.put("/settings/provider", json={"baseUrl": "http://two", "enabledModels": ["m"]})
-    assert client.get("/settings/model").json()["apiKey"]["hint"] == "…p-me"
+    assert client.get("/settings/model").json()["apiKey"] == {"configured": False, "hint": None}
     client.put("/settings/provider", json={"baseUrl": "http://two", "apiKey": "", "enabledModels": ["m"]})
     assert client.get("/settings/model").json()["apiKey"]["configured"] is False
 
@@ -165,7 +165,7 @@ def test_provider_model_list_failure_reasons(tmp_path: Path, monkeypatch, failur
         async def list(self): raise failure
     class FakeClient: models = Models()
     monkeypatch.setattr(openai, "AsyncOpenAI", lambda **kwargs: FakeClient())
-    response = TestClient(create_app(package)).post("/settings/provider/models", json={"baseUrl": "http://fake/v1"})
+    response = TestClient(create_app(package)).post("/settings/provider/models", json={"baseUrl": "http://fake/v1", "apiKey": "test-key"})
     assert response.status_code == 200
     assert response.json() == {"models": [], "error": "model_list_failed", "reason": expected}
 
@@ -180,7 +180,7 @@ def test_provider_model_list_rejects_non_list_data(tmp_path: Path, monkeypatch) 
         async def list(self): return SimpleNamespace(data=None)
     class FakeClient: models = Models()
     monkeypatch.setattr(openai, "AsyncOpenAI", lambda **kwargs: FakeClient())
-    response = TestClient(create_app(package)).post("/settings/provider/models", json={"baseUrl": "http://fake/v1"})
+    response = TestClient(create_app(package)).post("/settings/provider/models", json={"baseUrl": "http://fake/v1", "apiKey": "test-key"})
     assert response.status_code == 200
     assert response.json() == {"models": [], "error": "model_list_failed", "reason": "服务商返回的不是模型列表"}
 
@@ -225,3 +225,37 @@ def test_models_request_uses_saved_key_when_omitted(monkeypatch, tmp_path: Path)
     monkeypatch.setattr(openai, "AsyncOpenAI", factory)
     assert client.post("/settings/provider/models", json={"baseUrl": "http://fake/v1"}).json() == {"models": []}
     assert seen["api_key"] == "saved-secret"
+
+
+def test_switching_base_url_without_key_clears_old_key(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = tmp_path / "book.navelstar"; seed_package(package)
+    client = TestClient(create_app(package))
+    client.put("/settings/provider", json={"baseUrl": "https://a.example/v1", "apiKey": "sk-A-PROVIDER-SECRET", "enabledModels": []})
+    client.put("/settings/provider", json={"baseUrl": "https://b.example/v1", "apiKey": None, "enabledModels": []})
+    assert client.get("/settings/model").json()["apiKey"] == {"configured": False, "hint": None}
+
+
+def test_models_on_new_base_url_do_not_use_old_key(monkeypatch, tmp_path: Path) -> None:
+    import openai
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = tmp_path / "book.navelstar"; seed_package(package)
+    client = TestClient(create_app(package))
+    client.put("/settings/provider", json={"baseUrl": "https://a.example/v1", "apiKey": "sk-A-PROVIDER-SECRET", "enabledModels": []})
+    seen = {"count": 0, "key": None}
+    class Models:
+        async def list(self): seen["count"] += 1; return type("R", (), {"data": []})()
+    def factory(**kwargs): seen["key"] = kwargs["api_key"]; return type("C", (), {"models": Models()})()
+    monkeypatch.setattr(openai, "AsyncOpenAI", factory)
+    response = client.post("/settings/provider/models", json={"baseUrl": "https://b.example/v1"})
+    assert response.json() == {"models": [], "error": "model_list_failed", "reason": "这个地址还没有密钥，请先填写"}
+    assert seen["count"] == 0 and seen["key"] is None
+
+
+def test_trailing_slash_base_url_keeps_key(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = tmp_path / "book.navelstar"; seed_package(package)
+    client = TestClient(create_app(package))
+    client.put("/settings/provider", json={"baseUrl": "https://x.example/v1", "apiKey": "sk-X-SECRET", "enabledModels": []})
+    client.put("/settings/provider", json={"baseUrl": "https://x.example/v1/", "apiKey": None, "enabledModels": []})
+    assert client.get("/settings/model").json()["apiKey"]["configured"] is True

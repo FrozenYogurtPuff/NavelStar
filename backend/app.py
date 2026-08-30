@@ -384,11 +384,15 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     async def post_provider_models(body: ProviderSettingsBody) -> dict[str, Any]:
         from openai import AsyncOpenAI
         try:
-            from .settings import user_settings
+            from .settings import safe_api_key, user_settings
             saved_provider = user_settings().get("provider")
+            saved_base = saved_provider.get("baseUrl") if isinstance(saved_provider, dict) else None
             saved_key = saved_provider.get("apiKey") if isinstance(saved_provider, dict) else None
+            same_base = isinstance(saved_base, str) and saved_base.rstrip("/") == body.baseUrl.rstrip("/")
+            if body.apiKey is None and not same_base:
+                return {"models": [], "error": "model_list_failed", "reason": "这个地址还没有密钥，请先填写"}
             request_key = body.apiKey if body.apiKey is not None else saved_key
-            client = AsyncOpenAI(base_url=body.baseUrl, api_key=request_key or "-", timeout=10.0, max_retries=0)
+            client = AsyncOpenAI(base_url=body.baseUrl, api_key=safe_api_key(request_key), timeout=10.0, max_retries=0)
             result = await client.models.list()
             if not isinstance(result.data, list):
                 return {"models": [], "error": "model_list_failed", "reason": "服务商返回的不是模型列表"}

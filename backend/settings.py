@@ -65,6 +65,10 @@ def _write(path: Path, value: dict[str, Any]) -> None:
         os.close(fd)
 
 
+def safe_api_key(key: Any) -> str:
+    return key if isinstance(key, str) and key else "-"
+
+
 def masked_key(key: Any) -> dict[str, Any]:
     text = key if isinstance(key, str) else ""
     return {"configured": bool(text), "hint": f"…{text[-4:]}" if len(text) >= 5 else None}
@@ -109,7 +113,9 @@ def write_provider(base_url: str, api_key: str | None, enabled_models: list[str]
     existing = user_settings()
     raw_provider = existing.get("provider")
     provider: dict[str, Any] = raw_provider if isinstance(raw_provider, dict) else {}
-    saved_key = provider.get("apiKey", "") if api_key is None else api_key
+    old_base = provider.get("baseUrl")
+    same_base = isinstance(old_base, str) and old_base.rstrip("/") == base_url.rstrip("/")
+    saved_key = provider.get("apiKey", "") if api_key is None and same_base else (api_key or "")
     available = existing.get("availableModels", [])
     _write(user_settings_path(), {
         "version": 1,
@@ -179,6 +185,6 @@ def configured_model(package: str | Path | None = None) -> OpenAIChatModel | Non
     if not isinstance(enabled, list) or model not in enabled:
         raise ModelUnavailableError("这本书指定的模型本机没有，去设置里选")
     key = provider.get("apiKey")
-    safe_key = key if isinstance(key, str) and key else "-"
+    safe_key = safe_api_key(key)
     client = AsyncOpenAI(base_url=base_url, api_key=safe_key, timeout=10.0, max_retries=0)
     return EffortRetryModel(model, provider=OpenAIProvider(openai_client=client))
