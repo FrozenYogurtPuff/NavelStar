@@ -851,46 +851,46 @@ describe("正文 · 写不进去的时候", () => {
  * 这里直接渲染 `PlainTextManuscript` 而不是整个创作页：守卫在这个组件里，
  * `onSelectionChange` 是它唯一把「我动了光标」说出口的地方。
  */
+/**
+ * **补上 jsdom 缺的那点几何，否则这条测试问不出任何事。**
+ *
+ * jsdom 的 `Range` 没有 `getClientRects`，`syncSelection` 一进去就抛——装了
+ * 守卫和没装守卫，从外面看都是「什么都没发生」。**不是断言写松了，是被观测的
+ * 行为压根没发生。** 那样的负向断言不可能变红，也就什么都没守住
+ * （`.trellis/spec/guides/can-this-check-fail.md`）。补上之后那条路才真的通，
+ * 下面第一步的正向对照才立得住——去掉这两行，那一步当场塌。
+ */
+function withCaretGeometry(run: () => void) {
+  const proto = Range.prototype as unknown as {
+    getClientRects?: () => DOMRect[];
+    getBoundingClientRect?: () => DOMRect;
+  };
+  const heldRects = proto.getClientRects;
+  const heldBox = proto.getBoundingClientRect;
+  proto.getClientRects = () => [];
+  proto.getBoundingClientRect = () => new DOMRect(0, 0, 0, 18);
+  try {
+    run();
+  } finally {
+    proto.getClientRects = heldRects;
+    proto.getBoundingClientRect = heldBox;
+  }
+}
+
+function placeCaret(editor: HTMLElement, offset: number) {
+  const node = editor.firstChild ?? editor;
+  const range = document.createRange();
+  range.setStart(node, offset);
+  range.setEnd(node, offset);
+  const selection = window.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+}
+
+const NO_BANDS: never[] = [];
+const NO_PANEL = () => null;
+
 describe("正文编辑器 · 组合期间不动光标旁的东西", () => {
-  const NO_BANDS: never[] = [];
-  const NO_PANEL = () => null;
-
-  /**
-   * **补上 jsdom 缺的那点几何，否则这条测试问不出任何事。**
-   *
-   * jsdom 的 `Range` 没有 `getClientRects`，`syncSelection` 一进去就抛——装了
-   * 守卫和没装守卫，从外面看都是「什么都没发生」。**不是断言写松了，是被观测的
-   * 行为压根没发生。** 那样的负向断言不可能变红，也就什么都没守住
-   * （`.trellis/spec/guides/can-this-check-fail.md`）。补上之后那条路才真的通，
-   * 下面第一步的正向对照才立得住——去掉这两行，那一步当场塌。
-   */
-  function withCaretGeometry(run: () => void) {
-    const proto = Range.prototype as unknown as {
-      getClientRects?: () => DOMRect[];
-      getBoundingClientRect?: () => DOMRect;
-    };
-    const heldRects = proto.getClientRects;
-    const heldBox = proto.getBoundingClientRect;
-    proto.getClientRects = () => [];
-    proto.getBoundingClientRect = () => new DOMRect(0, 0, 0, 18);
-    try {
-      run();
-    } finally {
-      proto.getClientRects = heldRects;
-      proto.getBoundingClientRect = heldBox;
-    }
-  }
-
-  function placeCaret(editor: HTMLElement, offset: number) {
-    const node = editor.firstChild ?? editor;
-    const range = document.createRange();
-    range.setStart(node, offset);
-    range.setEnd(node, offset);
-    const selection = window.getSelection();
-    selection?.removeAllRanges();
-    selection?.addRange(range);
-  }
-
   it("组合中的每一次按键都不报光标，上屏之后才报", () => {
     withCaretGeometry(() => {
       const seen = vi.fn();
@@ -929,5 +929,195 @@ describe("正文编辑器 · 组合期间不动光标旁的东西", () => {
       expect(seen).toHaveBeenCalledTimes(1);
       expect(seen.mock.calls[0][0]).toMatchObject({ from: 4, to: 4 });
     });
+  });
+});
+
+/**
+ * 打字期间那颗协作 ✦ 彻底不出现。
+ *
+ * 作者报的是：写着写着它就贴在光标边上跟着跑。旧实现里 `syncSelection` 一律
+ * `setMarkerVisible(!hasTextRange)`，而打字每敲一个字都会经 `onInput` 与
+ * `onKeyUp` 走两趟 `syncSelection`，于是它一直被重新放出来；那 3 秒淡出的
+ * `useEffect` 又把 `focus` 写进了依赖，光标一动定时器就重排，连续写的时候
+ * 根本走不到 3 秒。
+ *
+ * 判据只有一条：**这一次光标移动是不是打字造成的**。不是「距上一次输入过了
+ * 多久」——那是个新的时间阈值，写字的人停顿够久就又会被戳一下。下面第 2 条
+ * 里那句 `advanceTimersByTime(60_000)` 就是钉这一点的：光坐着等，标记不许回来。
+ *
+ * 原来那 3 秒淡出是既有行为，原样留着（第 6 条）；`markerHovered` 与 `panelOpen`
+ * 两个豁免一个字没动（第 7 条）。
+ */
+describe("正文编辑器 · 协作星标只跟刻意放置的光标走", () => {
+  const TEXT = "第一段。\n\n第二段。";
+
+  function renderEditor() {
+    render(
+      <PlainTextManuscript
+        chapterKey="c1"
+        chapterTitle="第一章"
+        text={TEXT}
+        resetSelectionToken={0}
+        beatBands={NO_BANDS}
+        onTextChange={() => undefined}
+        renderSelectionPanel={NO_PANEL}
+      />,
+    );
+    return screen.getByRole("textbox", { name: "章节正文" });
+  }
+
+  /**
+   * 标记藏起来的时候带着 `aria-hidden`，不在可及性树里，`queryByRole` 就看不到它。
+   * 「不出现」问的正是这件事：辅助技术与键盘都够不着。
+   */
+  const marker = () =>
+    screen.queryByRole("button", { name: "在当前位置打开协作" });
+
+  /** 刻意放置光标：鼠标点一下。 */
+  function clickCaretInto(editor: HTMLElement, offset: number) {
+    fireEvent.pointerDown(editor);
+    placeCaret(editor, offset);
+    fireEvent.mouseUp(editor);
+  }
+
+  /** 打字一个字：keydown(字符) → 光标被推走 → input → keyup(字符)。 */
+  function typeOneChar(editor: HTMLElement, offset: number) {
+    fireEvent.keyDown(editor, { key: "a" });
+    placeCaret(editor, offset);
+    fireEvent.input(editor);
+    fireEvent.keyUp(editor, { key: "a" });
+  }
+
+  it("刻意点进正文标记就出现，第一次敲键当场消失", () => {
+    withCaretGeometry(() => {
+      const editor = renderEditor();
+
+      clickCaretInto(editor, 2);
+      expect(marker()).not.toBeNull();
+
+      typeOneChar(editor, 3);
+      expect(marker()).toBeNull();
+    });
+  });
+
+  it("打字期间光标被推着走多少次都不出现，干等多久也不出现", () => {
+    vi.useFakeTimers();
+    try {
+      withCaretGeometry(() => {
+        const editor = renderEditor();
+
+        // 正向对照：先证明这条路是通的，标记确实能出现。没有这一步，
+        // 下面那串 `toBeNull()` 可能只是因为它压根没渲染过。
+        clickCaretInto(editor, 1);
+        expect(marker()).not.toBeNull();
+
+        for (const offset of [2, 3, 4, 5, 6]) {
+          typeOneChar(editor, offset);
+          expect(marker()).toBeNull();
+        }
+
+        // 判据不是「距上一次输入过了多久」：干坐一分钟，它也不许自己回来。
+        act(() => {
+          vi.advanceTimersByTime(60_000);
+        });
+        expect(marker()).toBeNull();
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("方向键把光标挪一格，标记回来", () => {
+    withCaretGeometry(() => {
+      const editor = renderEditor();
+      clickCaretInto(editor, 1);
+      typeOneChar(editor, 2);
+      expect(marker()).toBeNull();
+
+      fireEvent.keyDown(editor, { key: "ArrowLeft" });
+      placeCaret(editor, 1);
+      fireEvent.keyUp(editor, { key: "ArrowLeft" });
+      expect(marker()).not.toBeNull();
+    });
+  });
+
+  it("鼠标点一下，标记回来", () => {
+    withCaretGeometry(() => {
+      const editor = renderEditor();
+      clickCaretInto(editor, 1);
+      typeOneChar(editor, 2);
+      expect(marker()).toBeNull();
+
+      clickCaretInto(editor, 5);
+      expect(marker()).not.toBeNull();
+    });
+  });
+
+  it("输入法组合从头到尾都不出现，上屏那一下也不出现", () => {
+    withCaretGeometry(() => {
+      const editor = renderEditor();
+
+      clickCaretInto(editor, 1);
+      expect(marker()).not.toBeNull();
+
+      // 组合期间没有「敲了一个字」意义上的 `input` 能走到最后——`composingRef`
+      // 在那之前就掉头了。所以组合开始这一下必须自己把它藏掉。
+      fireEvent.compositionStart(editor);
+      expect(marker()).toBeNull();
+
+      // 候选串期间每敲一个字母都会发 `keyUp`，光标也在动。
+      for (const offset of [2, 3, 4]) {
+        placeCaret(editor, offset);
+        fireEvent.keyUp(editor, { key: "Process" });
+        fireEvent.input(editor);
+        expect(marker()).toBeNull();
+      }
+
+      // 上屏这一下走的是 `commitEditorText` → `syncSelection`，那条路是通的
+      // （见上面那条组合测试），它照样不许把标记放出来。
+      placeCaret(editor, 5);
+      fireEvent.compositionEnd(editor);
+      expect(marker()).toBeNull();
+    });
+  });
+
+  it("刻意放好光标之后，原来那 3 秒淡出照旧", () => {
+    vi.useFakeTimers();
+    try {
+      withCaretGeometry(() => {
+        const editor = renderEditor();
+        clickCaretInto(editor, 2);
+        expect(marker()).not.toBeNull();
+
+        // 不掐 2999/3000 那一刻：jsdom 里 React 自己也排着定时器，掐边界掐的
+        // 是调度器不是这条淡出。这里问的是「刻意放好之后，它确实会自己淡出」。
+        act(() => {
+          vi.advanceTimersByTime(3_000);
+        });
+        expect(marker()).toBeNull();
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("指针停在标记上时那 3 秒不生效，豁免没动", () => {
+    vi.useFakeTimers();
+    try {
+      withCaretGeometry(() => {
+        const editor = renderEditor();
+        clickCaretInto(editor, 2);
+        const star = marker();
+        expect(star).not.toBeNull();
+
+        fireEvent.mouseEnter(star as HTMLElement);
+        act(() => {
+          vi.advanceTimersByTime(10_000);
+        });
+        expect(marker()).not.toBeNull();
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
