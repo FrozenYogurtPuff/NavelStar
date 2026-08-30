@@ -245,3 +245,53 @@ frontend/src/variants/VariantAWrite.tsx      ← 见下，第 6 个有条件
 
 冲突面约束已于 2026-08-30 单独发给 `tap-fe-settings` 实现者（`msg_391941892b0d`），
 后端 r4 的任务书里也写了同一条（`backend/app.py`、`backend/tests/test_contract.py` 两个命中）。
+
+### 7.1.2 · 两树试合的实际结果（CONTROL 2026-08-30 内存内 `git merge-tree`，未碰任何 worktree）
+
+基线 `wtw=cd253ae` / `tap=1e847cb`。**先前圈定的 6 个冲突面，5 个自动合上，只剩 1 个真冲突。**
+
+| 文件 | 试合结果 |
+| --- | --- |
+| `backend/app.py` | 自动合上 |
+| `backend/tests/test_contract.py` | 自动合上 |
+| `frontend/src/api/schema.ts` | 自动合上（但见下，生成物不算数） |
+| `frontend/src/variants/VariantA.tsx` | 自动合上 |
+| `frontend/src/variants/VariantAWrite.tsx` | 自动合上 |
+| **`frontend/src/api/writes.ts`** | **唯一冲突**，且是假冲突 |
+
+`writes.ts` 的冲突形状：两侧各往**文件尾部**追加了一整段（tap 是历史版本那 12 个导出，
+wtw 是正文与节拍／故事计划／时间轴那 28 个）。**零撞名**；两侧依赖的公共件
+（`request` / `send` / `sendDeletion` / `Answered` / `WriteResult` / `WriteFailure`）
+全在自动合好的前缀里；末行是共用的 `}`。解法：两块都留，给后追加的那块补一个 `}` 收尾。
+
+**三条必须带走的告警：**
+
+1. **这份试合不含 `tap-fe-settings`**（当时还没提交）。settings 一并回根树，这份试合作废要重跑。
+   **不要拿「只剩 1 个冲突」当定论去放松 settings 的写法。**
+2. **`schema.ts` 自动合上 ≠ 合对了。** 它是 `openapi.mjs` 的生成物，文本合并完全可能产出
+   两边后端都不认的 schema。**统一口径：两边后端先合完，再跑一次 `npm run api:generate` 重新生成，不手工解它。**
+3. `VariantAWrite.tsx` 不会和 wtw 的波5 选区工作撞车（CONTROL 第一封说反了，第二封已纠正）。
+
+### 7.1.3 · `tap-fe-settings` 对 `writes.ts` 的实际改动（我核过工作区）
+
+CONTROL 快照时担心 settings 会在 `writes.ts` 尾部形成「第三段追加」。**实况不是这样**，
+`git -C tap-fe-settings diff -- frontend/src/api/writes.ts` 全文只有 **9 增 2 删**：
+
+```
+-type Answered =            → +export type Answered =
+-async function request(    → +export async function request(
++ 七行注释：为什么 settings.ts 复用 request 而不是 send
+```
+
+**零新增导出、零尾部追加、零逻辑改动。**所以合起来仍然是「两段尾部追加」，不是三段。
+
+这两个 `export` 是**必要的**，不是随手改：`/settings/*` 四条路由回 `{saved:true}` / `{models:[...]}`，
+不带 `revision`，走 `send` 会全部挂在缺 revision 上；而一个自己重读 `/work` 去「刷新」的 settings 客户端
+会告诉应用「作品变了」——而它没变。复用 `request` 是对的，抄第二份失败判定才会出事。
+
+**但公共段到此为止**：已明令实现者除这两个 `export` 外**前 445 行一行不动**
+（不改签名、不调顺序、不重排、不格式化），新东西一律进 `frontend/src/api/settings.ts`。
+碰了公共段，一行就能解的假冲突会变成真冲突。
+
+**我上一条发给实现者的「writes.ts 不归你，别碰」是错的**（它本来就在 `frontend/src/api/**` 边界内），
+已发更正并明说「别回滚那两行」，见 `msg_730751ee18e1`。
