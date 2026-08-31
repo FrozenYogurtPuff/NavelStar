@@ -453,4 +453,12 @@ describe("节拍范围 · 调整模式下正文里的按下", () => {
     expect(latest().B?.end).toBeGreaterThanOrEqual(12);
   });
 
+  it("AC2 · 范围按整段吸附:松手在第 3 段的段首,范围也补齐到段尾", () => {
+    const { editor, latest } = mount(TYPED_LINES, FOUR_BEATS, "B", false);
+    drag(editor, 1, 1, 2);
+    // 指针停在 offset 12(第 3 段段首),吸附之后是 17(第 3 段段尾)。
+    // 12 和 17 的差就是「有没有吸附」本身。
+    expect(latest().B).toEqual({ start: 6, end: 17 });
+  });
+
 });
