@@ -490,4 +490,11 @@ describe("节拍范围 · 调整模式下正文里的按下", () => {
     expect(switched).toEqual(["A"]);
   });
 
+  it("AC5 · 调整模式落定的理由是 drag,不是 initial", () => {
+    const { editor, commits } = mount(TYPED_LINES, FOUR_BEATS, "D", false);
+    drag(editor, 1, 3, 2);
+    expect(commits.at(-1)?.reason).toBe("drag");
+    expect(commits.at(-1)?.activeBeatId).toBe("D");
+  });
+
 });
