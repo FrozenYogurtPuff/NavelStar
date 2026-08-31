@@ -475,4 +475,19 @@ describe("节拍范围 · 调整模式下正文里的按下", () => {
     expect(latest().C?.start).toBeGreaterThanOrEqual(6);
   });
 
+  it("AC4 · 按下即松开、没跨段,是切换节拍,一个字的范围都不写", () => {
+    const { editor, switched, commits } = mount(TYPED_LINES, FOUR_BEATS, "B", false);
+    tap(editor, 1, 0);
+    expect(switched).toEqual(["A"]);
+    expect(commits).toHaveLength(0);
+  });
+
+  it("AC4 · 切换认的是按下点那一段,不是被夹过的锚点", () => {
+    // 当前是 C:锚点被夹在 `previousPrevious(A).end + 1 = 1` 上,点第 1 段拿到的
+    // 锚点是 1(B)。切换若读锚点就会切到 B——隔一个以上的节拍从此点不中。
+    const { editor, switched } = mount(TYPED_LINES, FOUR_BEATS, "C", false);
+    tap(editor, 1, 0);
+    expect(switched).toEqual(["A"]);
+  });
+
 });

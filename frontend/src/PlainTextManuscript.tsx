@@ -1210,6 +1210,14 @@ export function PlainTextManuscript({
       if (event.pointerId !== initialDragging.pointerId) return;
       const updates = updatesAtEvent(event);
       if (updates === null) return;
+      // 调整模式下**没跨段就还是什么都不画**——这是按下那一处「先不画」的另一半。
+      // 手指落下总会抖出几个 pointermove，每一个都会把这个节拍压成按下的那一段、
+      // 顺手把前一个节拍清零；而松手走的是切换那条路，它不回滚任何东西，
+      // 于是压过去的范围就那么留在屏幕上了。切换本身也会读到这份被压过的范围，
+      // 切到错的节拍上去（AC4 第二条钉的就是这个）。
+      if (initialDragging.mode === "adjust" && !initialDragMovedRef.current) {
+        return;
+      }
       dragDraftRef.current = updates;
       onBeatRangesDraftRef.current?.(updates);
     };
