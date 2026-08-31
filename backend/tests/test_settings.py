@@ -174,13 +174,13 @@ def test_effort_retry_behaviour_with_real_provider() -> None:
         _EFFORT_UNSUPPORTED.clear()
         requests.clear()
         mode["value"] = "reject_effort"
-        await make_model().request(messages, settings, ModelRequestParameters())
+        await make_model().request(messages, settings, ModelRequestParameters())  # type: ignore[arg-type]
         assert len(requests) == 2
         assert "reasoning_effort" in requests[0]
         assert "reasoning_effort" not in requests[1]
 
         requests.clear()
-        await make_model().request(messages, settings, ModelRequestParameters())
+        await make_model().request(messages, settings, ModelRequestParameters())  # type: ignore[arg-type]
         assert len(requests) == 1
         assert "reasoning_effort" not in requests[0]
 
@@ -188,7 +188,7 @@ def test_effort_retry_behaviour_with_real_provider() -> None:
         requests.clear()
         mode["value"] = "model_not_found"
         with pytest.raises(Exception, match="model demo does not exist"):
-            await make_model().request(messages, settings, ModelRequestParameters())
+            await make_model().request(messages, settings, ModelRequestParameters())  # type: ignore[arg-type]
         assert len(requests) == 1
 
     try:
@@ -320,6 +320,50 @@ def test_switching_base_url_without_key_clears_old_key(monkeypatch, tmp_path: Pa
     client.put("/settings/provider", json={"baseUrl": "https://a.example/v1", "apiKey": "sk-A-PROVIDER-SECRET", "enabledModels": []})
     client.put("/settings/provider", json={"baseUrl": "https://b.example/v1", "apiKey": None, "enabledModels": []})
     assert client.get("/settings/model").json()["apiKey"] == {"configured": False, "hint": None}
+
+
+@pytest.mark.parametrize("saved_key", [12345, ["a", "b"], {"k": "v"}, True, None])
+def test_non_string_saved_key_uses_safe_placeholder_on_wire(
+    monkeypatch, tmp_path: Path, saved_key: object,
+) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("OPENAI_API_KEY", "env-leaked-key")
+    package = tmp_path / "book.navelstar"
+    seed_package(package)
+    config = tmp_path / "config"
+    config.mkdir()
+    seen: list[str | None] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            seen.append(self.headers.get("Authorization"))
+            payload = json.dumps({"object": "list", "data": []}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *_args: object) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base_url = f"http://127.0.0.1:{server.server_address[1]}/v1"
+    (config / "settings.json").write_text(json.dumps({
+        "version": 1,
+        "provider": {"baseUrl": base_url, "apiKey": saved_key},
+        "enabledModels": [],
+    }), encoding="utf-8")
+    try:
+        response = TestClient(create_app(package)).post(
+            "/settings/provider/models", json={"baseUrl": base_url},
+        )
+        assert response.json() == {"models": []}
+        assert seen == ["Bearer -"]
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def test_models_after_switch_without_key_never_send_old_key(monkeypatch, tmp_path: Path) -> None:
