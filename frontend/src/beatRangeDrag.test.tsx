@@ -461,4 +461,18 @@ describe("节拍范围 · 调整模式下正文里的按下", () => {
     expect(latest().B).toEqual({ start: 6, end: 17 });
   });
 
+  // AC3 分成上下两条:一条测试只挂一个编辑器,`getByRole` 才不会撞见两个。
+  it("AC3 上界 · 往下拖过头,止步于 nextNext 的外沿,不吃掉 D", () => {
+    const { editor, latest } = mount(TYPED_LINES, FOUR_BEATS, "B", false);
+    drag(editor, 1, 1, 3);
+    // 只问「有没有越过 D 的地界」,不问吸到 11 还是 17——吸附是 AC2 的事。
+    expect(latest().B?.end).toBeLessThan(18);
+  });
+
+  it("AC3 下界 · 往上拖过头,止步于 previousPrevious 的外沿,不吃掉 A", () => {
+    const { editor, latest } = mount(TYPED_LINES, FOUR_BEATS, "C", false);
+    drag(editor, 1, 0, 2);
+    expect(latest().C?.start).toBeGreaterThanOrEqual(6);
+  });
+
 });
