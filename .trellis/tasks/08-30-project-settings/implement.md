@@ -701,3 +701,59 @@ R20 的判据钉死成「让 `_completions_create` 多一个位置参数，这�
 写进 `design.md` 8.2.1，把 keyless 这条开口连同两条附带的小问题写进新的 8.6.1，**一行代码不动**。
 
 **N7（`_EFFORT_UNSUPPORTED` 没有出口）** 已交 CONTROL 转问作者，代码继续冻，所有 worker 不许碰。
+
+### 8.10 冻结之上放行的两笔（2026-09-01）
+
+集成基线钉在 `b91cf2d`。CONTROL 授权在它之上落两笔代码，别的继续冻。两笔都落完了，记在这儿。
+
+#### 一、r9：两条补测试（`10e331f` 并回，实现一行没改）
+
+Pi 交回 `fb7ba5d`（R20）与 `7083faf`（R21），只动 `backend/tests/test_settings.py`，+130 行。
+**它报的红我自己重跑过一遍**——报告里的红原文不算数，我要自己看见。
+
+**R20** 起一个真的 `ThreadingHTTPServer`，配真的 `OpenAIProvider`，走完整的 `request()`，
+所以它真的踩到 `super()._completions_create`。挂 r4 那个 `upgrade_plugin`（给私有方法插一个位置参数）
+跑全量：**214 里只红这一条**，红在 `backend/settings.py:147` 的调用点上——
+
+```
+E TypeError: _upgraded() missing 1 required positional argument: 'model_request_parameters'
+backend/settings.py:147: TypeError
+```
+
+不挂插件 `214 passed`。「只红这一条」本身就是 F1 的复现：**别的 213 条谁都没走过那个 `super()`**。
+红落在调用点而不是某个签名断言上，所以下一个人**改不成绿**，除非把调用点也修对——这正是当初拒掉
+`inspect.signature` 的理由。
+
+**R21** 钉的不是类型，是**出网头**。去掉 `safe_api_key` 的 `isinstance` 跑全量：
+
+```
+E AssertionError: assert ['Bearer True'] == ['Bearer -']
+backend/tests/test_settings.py:363  （4 个参数化用例全红）
+```
+
+盘上那个非字符串值原样上了 `Authorization`。改坏用 `cp` 备份还原，两棵树 `git status` 都空。
+
+#### 二、N7：删承诺 + 加常驻说明（`3cbc597`）
+
+作者裁决：`design.md` 8.5 那句「之后把控件标成『此模型不支持』」**删掉，但不是白删**。
+理由写进了 8.5 原地，没只删不留痕：`_EFFORT_UNSUPPORTED` 是模块级 set，**没有任何读路交给前端**，
+作者永远看不见；而且判据是文本匹配，一次误判会把那个 `(baseUrl, model)` 的档位**永久静默禁掉直到
+重启后端**——作者看到的「变灰」本身也可能就是误判变出来的。补一个出口救不了这一条：
+把一个可能错的判断做成看得见、且改不回来的状态，比不做更糟。
+
+换成 `panel.ts` 的 `EFFORT_APPLIES_NOTE`，落在思考深度下拉旁边，跟 `storageNote` /
+`OTHER_PROVIDER_KEY_NOTE` 同一套做法，**没新造提示机制**。
+作者对着 GPT-4o 选「高」这件事仍然会发生；换掉的是「悄悄骗他」变成「事先说明白」。
+
+**所以判据是「常驻」，不是「渲染过一次」。** 等他选完再说，跟原来那条一样晚。
+`AgentPicker.test.tsx` 用 `it.each` 钉四种状态（选了中档 / 落库是 `none` / 用的是普通模型 / 两个都还没选）。
+证伪：改成 `{effort !== null && ...}` 有条件渲染 → 红 2 条（「落库是 none」「两个都还没选」），
+`cp` 还原。`AgentPicker.tsx` 只有一处插入，下拉没顺手重构。
+
+**重试与记忆的行为一个字没动**，Q3 继续有效。
+
+#### 三、重新冻住
+
+合并树全量：`backend 214 passed` + `ruff` + `mypy` 干净；
+`api:check` / `tsc` / `886 passed`（38 文件）/ `build` 全绿。**最终 sha 已报 CONTROL。**
+此后本树再动代码，先说。
