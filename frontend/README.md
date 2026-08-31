@@ -2,13 +2,18 @@
 
 这里是 NavelStar 第一版网页前端的起始实现。它由已确认的 A · 工作台交互方案演进而来，不再作为一次性比较原型处理。
 
-作品现在来自磁盘上的项目包：启动时拉一次 `GET /work`。所有变更仍是纯内存的——刷新回到磁盘上的那一版，写入接口是下一波的事。
+作品来自磁盘上的项目包：启动时拉一次 `GET /work`。
+
+写入是**逐片接**的，不是一次全接。今天已经接通、刷新还在的：**资料、设定卡与关系卡、历史版本**。
+仍是纯内存、刷新会丢的：**正文与节拍、计划树、时间轴**——那三片由 `wire-the-writes` 那棵树在接。
+四片共用 `src/api/writeQueue.ts` 那一条链（规格见 `wire-the-writes` 的 `research/write-path-contract.md`），
+**不要为自己那一片另开一条**。
 
 先起后端，再起前端：
 
 ```bash
-# 仓库根。没有包就先造一个：
-python3 -c "from backend.storage import seed_package; seed_package('/tmp/巡夜录.navelstar')"
+# 仓库根。没有包就先造一个（--sample 是《巡夜录》样例，不带参数是空包）：
+python3 -m backend.seed /tmp/巡夜录.navelstar --sample
 python3 -m backend /tmp/巡夜录.navelstar --port 8000
 ```
 
@@ -48,8 +53,12 @@ npm run verify     # api:check + typecheck + test:run + build
 - 候选在采纳前不改动工作稿；选区候选替换选区，光标候选从当前位置插入。
 - 有效时点默认按作品规则计算，点击时点后可临时覆盖，并可重置回默认值。
 - 卷、章、节拍、时间轴、故事计划、资料全部来自项目包。
-- 设定/关系卡以及修订历史、上下文清单、候选、分析、协作脉络这几处仍由 `fixture.ts` 的种子供给：前者的表属于 `08-15`，后者对应的界面还是假的。两处都在 `session.tsx` 里各自一个具名函数里，切片 5 摘掉。
-- `?fixture=stress` 是开发旁路：直接用几百个时刻的压力数据，完全不经过后端。
+- 设定卡与关系卡**已经进包**（`withDeferredCards` 已删）。
+- 仍由 `fixture.ts` 种子供给的只剩 `withMockedPanels` 那一处：修订历史、上下文清单、候选、分析、协作脉络五个面板。
+  它**刻意留着**——那五个界面本身还没被设计出来，删掉只会换来五个空矩形。理由写在 `session.tsx` 那个函数上方。
+  其中协作脉络与上下文清单由 `the-agent-proposes` 那棵树接手，修订历史另立任务。
+- `?fixture=stress` **不再是旁路**：`stressFixture.ts` 已删除，带这个参数照常读后端
+  （`session.test.tsx:110` 守着这条）。压力数据现在靠 `python3 -m backend.seed <path> --stress` 造包。
 
 ## 接下来的正式化顺序
 

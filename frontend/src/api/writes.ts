@@ -1,6 +1,6 @@
 import type { Material } from "../types";
 import { API_BASE } from "./client";
-import type { operations } from "./schema";
+import type { components, operations } from "./schema";
 
 /**
  * The writing half of the boundary. Stage 1 of the migration (parent design
@@ -46,7 +46,7 @@ function stringField(body: unknown, key: keyof ErrorBody): string | null {
 }
 
 /** A request that came back, before anyone decides what the body had to hold. */
-type Answered =
+export type Answered =
   | { ok: true; payload: unknown }
   | { ok: false; failure: WriteFailure };
 
@@ -57,8 +57,15 @@ type Answered =
  * their own fetch: the rules about what counts as a failure — 502-504 is
  * really "nothing is listening", the backend's own `error` slug otherwise —
  * are the sort that get fixed in one copy and not the other.
+ *
+ * Exported for `settings.ts`, which needs those same rules but **not** `send`:
+ * the four `/settings/*` routes answer `{saved: true}` / `{models: [...]}` and
+ * carry no `revision`, because settings are not work content (task design 8.3).
+ * Going through `send` would fail every one of them on a missing revision — and
+ * a settings client that re-read `/work` to "refresh" would be telling the app
+ * the work changed when it did not.
  */
-async function request(
+export async function request(
   path: string,
   method: string,
   body?: unknown,
@@ -308,4 +315,145 @@ export function patchCardExistence(
   body: CardExistenceBody,
 ): Promise<WriteResult> {
   return send(`/cards/${kind}/${id(cardId)}/existence`, "PATCH", body);
+}
+
+// ---------------------------------------------------------------------------
+// 历史版本
+// ---------------------------------------------------------------------------
+
+/**
+ * 历史版本的四条路由，以及它们的响应体唯一被检查的地方。
+ *
+ * **这几条不走 `send()`**：`send()` 存在的意义是逼每一次写入都回 `{revision}`，
+ * 而这里四条有三条回的根本不是那个（一张列表、一份预检、一份还原报告）。让
+ * 它们复用 `send()` 就得把那条规则放松，那条规则也就不值钱了。
+ *
+ * `GET /history/{id}/restore-impact` 是个只读端点，出现在这个文件里看起来与上面
+ * 两段注释的规矩相反（「没人调的端点就是没人测的端点」）。**它有人调**：还原确认框
+ * 的作品名必须从快照文件里读，不能用列表行上的 `packageTitle` —— 那个值是存快照
+ * 当时记下的，包被串过之后它是旧值、会骗人（`research/w4-handoff-to-fe.md` 第 1
+ * 条）。列表行自己的 `packageTitle` 因此一处都不显示。
+ *
+ * 读端点放在 `writes.ts` 而不是 `client.ts`，是因为这一格只被授权动这一个 API
+ * 文件；四条同源的路由分居两处会更糟。
+ */
+
+export type HistoryVersion = components["schemas"]["HistoryVersion"];
+export type HistorySource = HistoryVersion["source"];
+export type HistoryRestoreImpact = components["schemas"]["HistoryRestoreImpact"];
+export type HistoryRestoreResponse = components["schemas"]["HistoryRestoreResponse"];
+export type HistoryCreateBody = components["schemas"]["HistoryCreate"];
+
+/**
+ * 一次读回来的东西，成败两态。
+ *
+ * 和 `WriteResult` 分开，因为 `WriteResult` 的成功态只有 `revision` —— 那是
+ * 「写入落了」这件事的证据，不是一个可以往里塞任意载荷的容器。
+ */
+export type Fetched<T> = { ok: true; value: T } | { ok: false; failure: WriteFailure };
+
+const HISTORY_SOURCES: readonly HistorySource[] = [
+  "manual",
+  "before-apply",
+  "before-import",
+  "before-restore",
+  "session",
+];
+
+function field(value: unknown, key: string): unknown {
+  return typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>)[key]
+    : undefined;
+}
+
+function isHistoryVersion(value: unknown): value is HistoryVersion {
+  return (
+    typeof field(value, "id") === "string" &&
+    typeof field(value, "createdAt") === "string" &&
+    typeof field(value, "label") === "string" &&
+    typeof field(value, "packageTitle") === "string" &&
+    HISTORY_SOURCES.includes(field(value, "source") as HistorySource)
+  );
+}
+
+function isRestoreImpact(value: unknown): value is HistoryRestoreImpact {
+  return (
+    typeof field(value, "packageTitle") === "string" &&
+    typeof field(value, "createdAt") === "string" &&
+    typeof field(value, "integrityOk") === "boolean"
+  );
+}
+
+function isRestoreResponse(value: unknown): value is HistoryRestoreResponse {
+  return (
+    typeof field(value, "revision") === "number" &&
+    typeof field(value, "beforeRestoreId") === "string" &&
+    typeof field(value, "packageTitle") === "string"
+  );
+}
+
+/**
+ * 一个 200 但形状不对，和上面 `send()` 里缺 `revision` 是同一件事：这一端和线上
+ * 那一端对契约的理解分了叉。**当成成功往下传，界面就会拿一份自己没看懂的东西去
+ * 渲染**，而作者会以为他看见的是真的。
+ */
+function checked<T>(
+  answered: Answered,
+  guard: (value: unknown) => value is T,
+  what: string,
+): Fetched<T> {
+  if (!answered.ok) return answered;
+  const payload: unknown = answered.payload;
+  if (!guard(payload)) {
+    return {
+      ok: false,
+      failure: { kind: "invalid_response", detail: `${what}的响应形状不对。` },
+    };
+  }
+  return { ok: true, value: payload };
+}
+
+/** 列表。`history/` 读不出来时后端整个历史面 500，这里如实报上去。 */
+export async function listHistoryVersions(): Promise<Fetched<HistoryVersion[]>> {
+  const answered = await request("/history", "GET");
+  return checked(
+    answered,
+    (value): value is HistoryVersion[] =>
+      Array.isArray(value) && value.every(isHistoryVersion),
+    "历史版本列表",
+  );
+}
+
+/** 存一份。`label` 是作者起的名字，后端拒收空名。 */
+export async function createHistoryVersion(
+  label: string,
+): Promise<Fetched<HistoryVersion>> {
+  const body: HistoryCreateBody = { label, source: "manual" };
+  const answered = await request("/history", "POST", body);
+  return checked(answered, isHistoryVersion, "存一份历史版本");
+}
+
+/**
+ * 还原前的预检 —— 确认框里那本书的名字与时间**只能**来自这里。
+ *
+ * `integrityOk === false` 时后端仍会在替换之前拦住（422，`work.sqlite3` 一个字节
+ * 不动），所以前端这道闸失效不会丢数据；它防的是让作者点一个必然失败的按钮。
+ */
+export async function fetchRestoreImpact(
+  versionId: string,
+): Promise<Fetched<HistoryRestoreImpact>> {
+  const answered = await request(`/history/${id(versionId)}/restore-impact`, "GET");
+  return checked(answered, isRestoreImpact, "还原预检");
+}
+
+/**
+ * 还原。成功回的 `revision` 是**快照自己的计数**：还原会让它倒退，之后的写入还会
+ * 重号。**不要拿它比大小判「我过期了」**，会判反。成功返回本身才是信号——收到之后
+ * 重新 `GET /work`，并把 `writeQueue` 的已确认状态整体换掉。
+ */
+export async function restoreHistoryVersion(
+  versionId: string,
+): Promise<Fetched<HistoryRestoreResponse>> {
+  const answered = await request(`/history/${id(versionId)}/restore`, "POST");
+  return checked(answered, isRestoreResponse, "还原");
 }

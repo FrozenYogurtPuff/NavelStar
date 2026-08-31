@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import argparse
+import json
+import logging
+import sqlite3
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import Field
+
+from . import agent as _agent
 
 # This module is the composition root. Modules that register aggregate loaders
 # or cascade actions do so at import, so every one of them must be imported
@@ -31,6 +36,15 @@ from .cards import (
     update_concept,
     update_relation,
     write_card_text,
+)
+from .collab import InvalidCollaborationHistoryError, ThreadFocusConflictError, load_thread
+from .history import (
+    InvalidSnapshotError,
+    create_version,
+    ensure_session_snapshot,
+    list_versions,
+    restore_impact,
+    restore_version,
 )
 from .manuscript import DuplicateIdError
 from .materials import (
@@ -74,10 +88,21 @@ from .response_models import (
     ConceptDeleteImpact,
     DeleteImpact,
     DeletionResponse,
+    ModelSettingsResponse,
+    ProviderModelsResponse,
+    ResponseModel,
     RevisionResponse,
+    SettingsSavedResponse,
     Work,
 )
-from .storage import FutureSchemaError, NotFoundError, PackageError, PackageNotFoundError, load_work
+from .storage import (
+    FutureSchemaError,
+    NotFoundError,
+    PackageError,
+    PackageNotFoundError,
+    load_work,
+    package_db_path,
+)
 from .timeline import (
     DuplicateTimeNodeError,
     TimeNodeConstraintError,
@@ -152,6 +177,17 @@ class MaterialOrder(StrictRequest):
     materialIds: list[str]
 
 
+class ProviderSettingsBody(StrictRequest):
+    baseUrl: str
+    apiKey: str | None = None
+    enabledModels: list[str] = Field(default_factory=list)
+
+
+class AgentSettingsBody(StrictRequest):
+    model: str | None = None
+    reasoningEffort: Literal["none", "low", "medium", "high"] | None = None
+
+
 class WorkPatch(StrictRequest):
     # The sole editable work field is intentionally required; an empty body
     # should be rejected rather than bumping the revision for no change.
@@ -196,8 +232,75 @@ class CardExistencePatch(StrictRequest):
     existsUntil: str | None = None
 
 
+class HistoryCreate(StrictRequest):
+    label: str = Field(min_length=1)
+    source: Literal["manual", "before-apply", "before-import", "before-restore", "session"] = "manual"
+
+
+class HistoryVersion(ResponseModel):
+    id: str
+    created_at: str
+    label: str
+    package_title: str
+    source: Literal["manual", "before-apply", "before-import", "before-restore", "session"]
+
+
+class HistoryRestoreImpact(ResponseModel):
+    package_title: str
+    created_at: str
+    integrity_ok: bool
+
+
+class HistoryRestoreResponse(ResponseModel):
+    revision: int
+    before_restore_id: str
+    package_title: str
+
+
+class AgentToolCall(ResponseModel):
+    name: str
+    args: dict[str, Any]
+    result: Any
+
+
+class AgentRound(ResponseModel):
+    id: str
+    created_at: str
+    user_message: str
+    context_text: str
+    tool_calls: list[AgentToolCall]
+    assistant_text: str
+    assistant_text_unavailable: bool
+
+
+class AgentThread(ResponseModel):
+    thread_id: str
+    focus: dict[str, Any]
+    rounds: list[AgentRound]
+
+
+async def history_write_guard(request: Request) -> None:
+    """Take the once-per-UTC-day session point before the first content write.
+
+    UTC is intentional: local-day semantics would require a persisted author
+    timezone and travel can produce surprising duplicate/missing local days.
+    History endpoints themselves are excluded because they are metadata actions.
+    """
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not request.url.path.startswith("/history"):
+        package = request.query_params.get("package") or request.app.state.default_package
+        if package is not None:
+            try:
+                ensure_session_snapshot(package)
+            except (OSError, sqlite3.DatabaseError, ValueError) as exc:
+                logging.getLogger(__name__).warning(
+                    "session history snapshot skipped for package=%s reason=%s",
+                    Path(package).name,
+                    type(exc).__name__,
+                )
+
+
 def create_app(default_package: str | Path | None = None) -> FastAPI:
-    app = FastAPI(title="NavelStar Backend", version="0.1.0")
+    app = FastAPI(title="NavelStar Backend", version="0.1.0", dependencies=[Depends(history_write_guard)])
     app.state.default_package = Path(default_package).expanduser() if default_package else None
 
     def selected_package(package: str | None) -> Path:
@@ -257,11 +360,127 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     async def write_busy_handler(_: Any, exc: WriteBusyError) -> JSONResponse:
         return JSONResponse(status_code=503, content={"error": "write_busy", "detail": str(exc)})
 
+    @app.exception_handler(InvalidSnapshotError)
+    async def invalid_snapshot_handler(_: Any, exc: InvalidSnapshotError) -> JSONResponse:
+        return JSONResponse(status_code=422, content={"error": "invalid_snapshot", "detail": str(exc)})
+
     @app.exception_handler(PackageError)
     async def package_handler(_: Any, exc: PackageError) -> JSONResponse:
         return JSONResponse(
             status_code=422, content={"error": "invalid_package", "detail": str(exc)}
         )
+
+    @app.get("/settings/model", response_model=None, responses={200: {"model": ModelSettingsResponse}})
+    def get_model_settings(package: str | None = None) -> dict[str, Any]:
+        from .settings import model_view
+        return model_view(str(selected_package(package)))
+
+    @app.put("/settings/provider", response_model=None, responses={200: {"model": SettingsSavedResponse}})
+    def put_provider_settings(body: ProviderSettingsBody) -> dict[str, Any]:
+        from .settings import write_provider
+        return write_provider(body.baseUrl, body.apiKey, body.enabledModels)
+
+    @app.post("/settings/provider/models", response_model=None, responses={200: {"model": ProviderModelsResponse}})
+    async def post_provider_models(body: ProviderSettingsBody) -> dict[str, Any]:
+        from openai import AsyncOpenAI
+        try:
+            from .settings import safe_api_key, user_settings
+            saved_provider = user_settings().get("provider")
+            saved_base = saved_provider.get("baseUrl") if isinstance(saved_provider, dict) else None
+            saved_key = saved_provider.get("apiKey") if isinstance(saved_provider, dict) else None
+            same_base = isinstance(saved_base, str) and saved_base.rstrip("/") == body.baseUrl.rstrip("/")
+            if body.apiKey is None and not same_base:
+                return {"models": [], "error": "model_list_failed", "reason": "这个地址还没有密钥，请先填写"}
+            request_key = body.apiKey if body.apiKey is not None else saved_key
+            client = AsyncOpenAI(base_url=body.baseUrl, api_key=safe_api_key(request_key), timeout=10.0, max_retries=0)
+            result = await client.models.list()
+            if not isinstance(result.data, list):
+                return {"models": [], "error": "model_list_failed", "reason": "服务商返回的不是模型列表"}
+            models = [item.id for item in result.data]
+            from .settings import save_available_models
+            save_available_models(models, body.baseUrl)
+            return {"models": models}
+        except Exception as exc:  # noqa: BLE001 - provider SDK errors vary by transport
+            text = str(exc)
+            lowered = text.lower()
+            if "401" in text or "unauthorized" in lowered:
+                reason = "服务商拒绝了请求（401）"
+            elif "timeout" in lowered or "timed out" in lowered:
+                reason = "连接服务商超时"
+            else:
+                reason = "无法连接服务商，请检查域名和 Base URL"
+            return {"models": [], "error": "model_list_failed", "reason": reason}
+
+    @app.put("/settings/agent", response_model=None, responses={200: {"model": SettingsSavedResponse}})
+    def put_agent_settings(body: AgentSettingsBody, package: str | None = None) -> dict[str, Any]:
+        from .settings import write_agent
+        return write_agent(str(selected_package(package)), body.model, body.reasoningEffort)
+
+    @app.post("/agent/chat", response_model=None)
+    async def post_agent_chat(request: Request, package: str | None = None) -> Any:
+        """Dispatch an AG-UI request using server-owned conversation history."""
+        selected = selected_package(package)
+        thread_id = request.headers.get("x-agent-thread-id") or request.query_params.get("threadId")
+        if not thread_id:
+            raise HTTPException(status_code=422, detail="thread id is required")
+        now_time_id = request.headers.get("x-agent-now-time-id") or request.query_params.get("nowTimeId")
+        focus_raw = request.headers.get("x-agent-focus") or request.query_params.get("focus") or "{}"
+        try:
+            focus = json.loads(focus_raw)
+        except json.JSONDecodeError:
+            raise HTTPException(status_code=422, detail="invalid focus") from None
+        if not isinstance(focus, dict):
+            raise HTTPException(status_code=422, detail="invalid focus")
+        try:
+            return await _agent.dispatch(request, str(selected), thread_id=thread_id,
+                                         now_time_id=now_time_id, focus=focus)
+        except ThreadFocusConflictError as exc:
+            raise HTTPException(status_code=409, detail="这条协作脉络已钉在另一个焦点上") from exc
+        except InvalidCollaborationHistoryError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.get(
+        "/agent/threads/{thread_id}", response_model=None,
+        responses={200: {"model": AgentThread}},
+    )
+    def get_agent_thread(thread_id: str, package: str | None = None) -> dict[str, Any]:
+        selected = selected_package(package)
+        package_db_path(selected)
+        if not (selected / "collab.sqlite3").is_file():
+            raise HTTPException(status_code=404, detail="thread not found")
+        try:
+            thread = load_thread(str(selected), thread_id)
+        except InvalidCollaborationHistoryError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if thread is None:
+            raise HTTPException(status_code=404, detail="thread not found")
+        return thread
+
+    @app.get("/history", response_model=list[HistoryVersion], responses={200: {"model": list[HistoryVersion]}})
+    def get_history(
+        package: Annotated[str | None, Query(description="Path to a .navelstar package")] = None,
+    ) -> list[dict[str, str]]:
+        return list_versions(selected_package(package))
+
+    @app.get(
+        "/history/{version_id}/restore-impact",
+        response_model=None,
+        responses={200: {"model": HistoryRestoreImpact}},
+    )
+    def get_history_restore_impact(version_id: str, package: str | None = None) -> dict[str, Any]:
+        return restore_impact(str(selected_package(package)), version_id)
+
+    @app.post("/history", response_model=None, responses={200: {"model": HistoryVersion}})
+    def post_history(body: HistoryCreate, package: str | None = None) -> dict[str, str]:
+        return create_version(str(selected_package(package)), label=body.label, source=body.source)
+
+    @app.post(
+        "/history/{version_id}/restore",
+        response_model=None,
+        responses={200: {"model": HistoryRestoreResponse}},
+    )
+    def post_history_restore(version_id: str, package: str | None = None) -> dict[str, Any]:
+        return restore_version(str(selected_package(package)), version_id)
 
     @app.get("/work", response_model=None, responses={200: {"model": Work}})
     def get_work(
