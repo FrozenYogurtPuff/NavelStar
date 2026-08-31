@@ -375,3 +375,56 @@ frontend/src/variants/VariantA.tsx  frontend/src/variants/VariantAWrite.tsx
 
 **我在 planning 里补的一条用户没裁定过的取舍**：原地按下（未跨段）不写范围，只切节拍。
 已记进 `decisions-you-may-want-to-overturn.md` 第 2 条，并标明**尚未实现、现在推翻成本最低**。
+
+---
+
+## C7 · 波5 实现收工，两条 CONTROL 裁定 + 我任务书的两处漏（2026-09-01）
+
+**状态**：实现停在 `wtw-fe-w5-beat-drag` 的 **`353e271`**，**未合回 `wire-the-writes`**。
+前端评审由 CONTROL 直接派给 Pi，基线钉死 `353e271`。评审意见回原实现者，评审员不改代码。
+`wire-the-writes` 保持在 `a1b2f82` 不动，合不合等评审走完由 CONTROL 说，**`main` 一如既往不动**。
+
+### CONTROL 裁的两条
+
+1. **评审闸门 4「`mode === "initial"` 那一支逐字未变」改判为按行为、不按字面。**
+   实现者加的早退挂在 `mode === "adjust"` 上，`move` 是两模式共用的，initial 到不了，
+   波4 那批测试全绿。**闸门措辞是我写错了，不是他越界。**
+2. **AC4 跑出来的红是实现不是测试，`design.md` 3.2 / 3.3 是我漏的。**
+   3.2 只写了「按下不画草稿」，**`move` 那一半没写**——手指落下抖出的几个 `pointermove`
+   会把当前节拍压成按下那一段、顺手把前一个节拍清零，而松手走的是切换那条路、
+   **它不回滚任何东西**，压过去的范围就留在屏幕上。3.3 写的「读锚点」也与事实不符。
+   实现者修在 `39ce2f9` 并把两处回写进任务书。**记我一笔。**
+
+### 我任务书里另外两处「变异存在但咬不动」（实现者实测发现，我自己没验出来）
+
+这两条是「守卫存在不等于守卫守得住」应用在**我写的判据**上的结果，比上面两条更值得记：
+
+- **M3 落点不对。** `clamp(paragraphIndex, minimum, maximum)` 夹的是**锚点**，
+  夹不住**拖动目标**（目标的夹子在 `updatesAtEvent` 里，从 `paragraphs.slice(...)` 重算）。
+  字面版只红了「AC3 下界」，**上界仍绿**。连带结论：**AC3 必须拆成上下两条 `it`**，
+  只写一条会被字面写法骗过去。
+- **M8 字面版一条都没红（16 passed）。** 退出后没有 band 是 active，
+  `findIndex` 回 `-1` → `beatBands[-1]` 是 `undefined` → 函数在
+  `if (active === undefined || editor === null) return;` 早退，`preventDefault()` 够不着。
+  守卫里的模式项与下游那次 `undefined` 检查**互为冗余**。补 `?? beatBands[0]` 后才红。
+
+**教训**：我写变异时只核了「这一行在不在」，没核「改了它控制流走不走得到断言点」。
+下次写 M 的判据是**「让 X 发生，测试必须红」**，不是「找到一处与 X 有关的代码改掉」。
+
+### 我复核过的（不是听实现者说的）
+
+- **AC9 通过**：`f57e531..353e271` 的 numstat 里**没有** `writes.ts`；
+  `VariantAWrite.tsx` 恰好 `1 / 1`，就是 `:1763` 那个提示语字面量。
+- **十条变异的红/绿记录在**：`.trellis/tasks/08-30-beat-range-drag-in-adjust/research/mutation-red-green.md`
+  （323 行，逐条有 diff、有 vitest 逐条输出、有报错原文）。M3 / M8 各记了「字面版」
+  和「够得着的版本」两版。**M10 记成了一条**：`AC7b 红 + AC7 绿`，
+  报错原文 `AssertionError: expected null not to be null`，`1 failed | 15 passed (16)`。
+- **「每绿一条提交一次」被执行了**：`d81bd44` 起共 9 个 commit，一条 AC 一笔。
+- 成因分析另存 `research/task-doc-vs-source.md`（98 行）。
+
+### 下游要知道的
+
+- 波5 分支上的任务书是**已回写更正**的版本；**我根上这份还是旧的**，等合并时一起过来。
+  在那之前别拿我根上的 `design.md` 3.2/3.3、`implement.md` 的 M3/M8 当准。
+- 实现者往 `decisions-you-may-want-to-overturn.md` 追加了第 7 条
+  （原地按下只切节拍不写范围），内容属实，也随合并过来。
