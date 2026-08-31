@@ -1,4 +1,4 @@
-# 十条变异的红/绿记录（波5 前端实现线）
+# 变异的红/绿记录（波5 前端实现线：十条 + Pi 复评补的 F1）
 
 分支 `wtw-fe-w5-beat-drag`。每一条都**真改了源码、真跑了 vitest、真看见指定的测试变红**，
 然后 `git checkout --` 改回；每跑完一条都确认过工作区干净（`git status --porcelain` 为空）。
@@ -18,6 +18,14 @@ git checkout -- frontend/src/PlainTextManuscript.tsx
 
 基线：未变异时 `src/beatRangeDrag.test.tsx` **16 passed**，
 `src/variants/VariantAWrite.test.tsx` **54 passed**，全仓 **24 files / 786 tests 全绿**。
+
+> **Pi 复评之后（F1）**：`src/beatRangeDrag.test.tsx` **17 passed**，全仓
+> **24 files / 787 tests**。下面 M1–M10 的数字是交回当时跑的，没有回填——
+> 那时 F1 这条判据还不存在，改数字就等于谎报当时跑了什么。
+>
+> 上面那套手工步骤现在有脚本了：[`mutate.py`](./mutate.py)（十一条变异全在表里，
+> `git checkout --` 还原）。`python3 .trellis/tasks/08-30-beat-range-drag-in-adjust/research/mutate.py F1`
+> 单跑一条。**跑之前先确认工作区干净**——还原会连未提交的改动一起冲掉。
 
 ---
 
@@ -304,6 +312,50 @@ AssertionError: expected null not to be null
 
 ---
 
+## F1 — 跨段判定改回「两个夹过的数比」（Pi 复评补的第十一条）
+
+`frontend/src/PlainTextManuscript.tsx:1203`（`current` 的 clamp 在 `:1197`）
+
+```diff
+       const current = clamp(paragraphIndex, minimum, maximum);
+-      if (paragraphIndex !== initialDragging.pressedParagraphIndex) {
++      if (current !== initialDragging.anchorParagraphIndex) {
+         initialDragMovedRef.current = true;
+       }
+```
+
+这条变异就是**修之前的原样**。判据 `F1 · 按下点在允许范围之外时,跨段拖动仍然是拖动,不是点击`
+（`beatRangeDrag.test.tsx:558`）是先写出来、在未修的代码上跑红的，红完才动的实现。
+
+**结果：1 failed | 16 passed (17)。只有 F1 变红。**
+
+```
+ × src/beatRangeDrag.test.tsx > 节拍范围 · 调整模式下正文里的按下 > F1 · 按下点在允许范围之外时,跨段拖动仍然是拖动,不是点击 8ms
+   → expected [ 'D' ] to deeply equal []
+
+ FAIL  src/beatRangeDrag.test.tsx > 节拍范围 · 调整模式下正文里的按下 > F1 · 按下点在允许范围之外时,跨段拖动仍然是拖动,不是点击
+AssertionError: expected [ 'D' ] to deeply equal []
+ ❯ src/beatRangeDrag.test.tsx:573:22
+      Tests  1 failed | 16 passed (17)
+```
+
+红在 `expect(switched).toEqual([])` 上，而且红出来的值 **`['D']` 正是缺陷的形状**：
+节拍 A/B/C/D 各占一段、正在调整 B（允许范围 `p0..p2`，上界是 nextNext=D 的外沿），
+在 **p3** 按下、拖到 **p2**——`anchor` 夹成 2、`current` 也夹成 2，`2 !== 2` 为假，
+`initialDragMovedRef` 始终 `false`，`finish` 走了**点击**那条分支，
+拿 `pressedParagraphIndex = 3` 去切，切到了 p3 所属的 **D**。
+一次跨了一整段的拖动，既没落定范围（`commits` 为 0），还顺手换掉了当前节拍。
+
+改成拿**没夹过**的 `paragraphIndex` 比 `pressedParagraphIndex`，这条转绿：
+`commits` 长度 1、`reason` 为 `"drag"`、B 的范围不再是原样。
+
+**另外 16 条在这条变异下全绿**，其中 AC1／AC2／AC3 上界／AC3 下界都是**允许范围之内**的
+普通跨段拖动——它们不动，说明修法没有偏成「只认边界外那一种」。
+反过来，这 16 条全绿也说明：**光有它们守不住 F1**，按下点在范围之外这个形状，
+原来的判据一条都没覆盖到。
+
+---
+
 ## 汇总
 
 | # | 变异 | 点名的 AC | 结果 |
@@ -318,6 +370,7 @@ AssertionError: expected null not to be null
 | M8 | 守卫里去掉模式判断 | AC7 后半 | 字面版**咬不动**；加上 `?? beatBands[0]` 后红 |
 | M9 | 提示语改回旧句 | AC8 | 红（连带波4 一条） |
 | M10 | `onMouseUp` 里先 `resetFocus()` | **AC7b 红 + AC7 绿** | **红/绿组合已跑出** |
+| F1 | 跨段判定改回两个夹过的数比 | F1（Pi 复评补） | 红（只此一条，`['D']`） |
 
 跑完全部变异后工作区已还原，`git status --porcelain` 为空；
-全仓复跑 **24 files / 786 tests 全绿**。
+全仓复跑 **24 files / 786 tests 全绿**（F1 修完之后是 **787**）。

@@ -78,7 +78,19 @@ pointerup 路径出任何岔子，范围就真的被压成一段了。
 > 修在 `PlainTextManuscript.tsx` 的 `move` 里，commit `39ce2f9`。
 
 `initialDragging` 状态加一个字段承载这件事，例如 `mode: "initial" | "adjust"` 与 `moved: boolean`
-（`moved` 用 ref 或 state 皆可，判据只有一个：**段落序号是否曾经不等于 anchor**）。
+（`moved` 用 ref 或 state 皆可，判据只有一个：~~**段落序号是否曾经不等于 anchor**~~
+**当前段落序号是否曾经不等于按下那一段（两个数都不许夹）**）。
+
+> **【实现回写 · 波5 · Pi 复评 F1】比的不能是夹过的数。**
+> `anchor` 是 `clamp(paragraphIndex, minimum, maximum)` 的结果；`updatesAtEvent` 里的
+> `current` 也夹过。两个夹过的数比，**按下点落在允许范围之外时会双双落到同一个边界值上**，
+> 整段路程就此隐形：A/B/C/D 各占一段、正在调整 B（允许 `p0..p2`），在 p3 按下拖到 p2，
+> `anchor` 和 `current` 都是 2，`moved` 始终 `false`，一次真拖动被读成点击，
+> 反手切到 p3 所属的 D。
+> 夹过的数**只能拿来算范围，不能拿来判身份**——这与 3.3 那条（切换认
+> `pressedParagraphIndex`）是同一条口径的两半，当时只堵了切换那一半。
+> 判据：`F1 · 按下点在允许范围之外时,跨段拖动仍然是拖动,不是点击`
+> （`beatRangeDrag.test.tsx:558`），commit `f5e8a11`。
 
 ### 3.3 pointerup 分叉（R1 / R2 / R3）
 
@@ -188,6 +200,7 @@ AC7b 落在 `syncSelection` 的出口 `onSelectionChangeRef.current?.(nextFocus)
      （不画草稿）
         │
         ├─ pointermove 跨到别的段 ──→ moved = true ──→ updatesForInitialRange
+        │   （「跨到别的段」比的是没夹过的段落序号，见 3.2 的 F1 回写）
         │                                              → rangeFromParagraphs（吸附）
         │                                              → onBeatRangesDraft
         │
@@ -196,7 +209,8 @@ AC7b 落在 `syncSelection` 的出口 `onSelectionChangeRef.current?.(nextFocus)
         │                                       + reason !== "start" → 关掉尾随跟随
         │                        → PUT /chapters/{id}/beat-ranges（整组一个事务）
         │
-        ├─ pointerup · !moved ─→ switchBeatToParagraph(anchor) → onBeatAtCaret(beatId)
+        ├─ pointerup · !moved ─→ switchBeatToParagraph(pressed) → onBeatAtCaret(beatId)
+        │                        （~~anchor~~：夹过的数切不中隔了两格的节拍，见 3.3 回写）
         │                        （不发任何写请求）
         │
         └─ Escape 途中 ────────→ 回滚 originalUpdates，留在调整模式

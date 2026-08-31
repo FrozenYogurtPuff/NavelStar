@@ -50,14 +50,24 @@ if (!takeoverActive || initialDragging !== null || dragging !== null) return;
 
    只在 `mode === "initial"` 时执行。adjust 模式下按下不画草稿。
 
-2. 记「有没有跨过段落」：`updatesAtEvent` 算出的 `current !== anchorParagraphIndex` 时置 `moved`。
+2. 记「有没有跨过段落」：~~`updatesAtEvent` 算出的 `current !== anchorParagraphIndex` 时置 `moved`~~
+   **`paragraphIndex !== pressedParagraphIndex` 时置 `moved`（两个数都不许夹）**。
    **判据是段落序号，不是像素距离**（jsdom 里没有真实排版）。
+
+   > **【实现回写 · 波5 · Pi 复评 F1】写成 `current !== anchorParagraphIndex` 是错的。**
+   > 这两个都是夹过的数，按下点落在允许范围之外时会双双落到同一个边界值上，
+   > 跨段完全不可见，一次真拖动被读成点击（详见 `design.md` 3.2 的回写和
+   > `research/mutation-red-green.md` 的 F1 段）。变异 F1 就是把这一行改回本条原文，
+   > 改回去必红。修在 commit `f5e8a11`。
 
 3. `useEffect(initialDragging)` 的 `finish` 分叉（`design.md` 3.3 的伪码）：
 
    - `mode === "initial"` → **逐字保持原样**：`commit(updates, "initial", …)` + `onInitialBeatSelectionComplete`。
    - `mode === "adjust"` 且 `moved` → `commit(updates, "drag", …)`，**不调** `onInitialBeatSelectionComplete`。
-   - `mode === "adjust"` 且 `!moved` → `switchBeatToParagraph(anchorParagraphIndex, paragraphs)`，**不 commit**。
+   - `mode === "adjust"` 且 `!moved` → ~~`switchBeatToParagraph(anchorParagraphIndex, paragraphs)`~~
+     **`switchBeatToParagraph(pressedParagraphIndex, paragraphs)`**，**不 commit**。
+     （夹过的锚点切不中隔了两格的节拍，见 `design.md` 3.3 的回写与
+     `research/task-doc-vs-source.md` 第 1 条。）
 
 ### 步骤 4 — 切换节拍并成一份实现
 
