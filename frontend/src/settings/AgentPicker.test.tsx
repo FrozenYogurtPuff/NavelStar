@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { AgentPicker } from "./AgentPicker";
+import { EFFORT_APPLIES_NOTE } from "./panel";
 
 type Call = { url: string; init: RequestInit | undefined };
 
@@ -114,6 +115,25 @@ describe("effort", () => {
   it("落库是 none 时显示成「不指定」", async () => {
     await renderPicker({ reasoningEffort: "none" });
     expect(screen.getByLabelText("思考深度")).toHaveValue("");
+  });
+
+  /*
+    那句说明必须是**常驻**的，不是选完之后才出现的。原本 design 8.5 承诺的是
+    「试出来不支持之后把控件标成『此模型不支持』」——那条被删了（后端那份记忆没有
+    读路交到前端，而且判据是文本匹配，一次误判就把那个档位永久静默禁掉）。
+    换成事先说明白之后，「事先」就是它全部的价值：等作者选完再说，跟原来那条一样晚。
+
+    所以判据是「跟当前选了什么无关，四种状态下都在」，不是「渲染过一次」。
+    把它改成有条件渲染（比如只在选了某一档时才出），这四条里至少一条必红。
+  */
+  it.each([
+    ["选了中档", { reasoningEffort: "medium" }],
+    ["落库是 none", { reasoningEffort: "none" }],
+    ["用的是普通模型", { model: "gpt-4o" }],
+    ["两个都还没选", { model: null, reasoningEffort: null }],
+  ])("那句「只有推理模型认」的说明常驻：%s", async (_name, stored) => {
+    await renderPicker(stored as Partial<typeof STORED>);
+    expect(screen.getByText(EFFORT_APPLIES_NOTE)).toBeInTheDocument();
   });
 });
 

@@ -6,7 +6,7 @@ import {
   type ModelSettings,
   type ReasoningEffort,
 } from "../api/settings";
-import { EFFORT_LABELS, EFFORT_UNSPECIFIED, effortChoice } from "./panel";
+import { EFFORT_APPLIES_NOTE, EFFORT_LABELS, EFFORT_UNSPECIFIED, effortChoice } from "./panel";
 
 /**
  * 对话框旁边那两个下拉：这本书用哪个模型、想多久。
@@ -123,6 +123,10 @@ export function AgentPicker() {
           ))}
         </select>
       </label>
+      {/* 常驻，不随状态出现或消失：它要在作者选之前就在那儿。 */}
+      <p className="w-full text-right text-[11px] leading-4 text-[#a09585]">
+        {EFFORT_APPLIES_NOTE}
+      </p>
     </div>
   );
 }
