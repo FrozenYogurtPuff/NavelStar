@@ -1195,7 +1195,12 @@ export function PlainTextManuscript({
       const minimum = Math.min(...allowedIndices);
       const maximum = Math.max(...allowedIndices);
       const current = clamp(paragraphIndex, minimum, maximum);
-      if (current !== initialDragging.anchorParagraphIndex) {
+      // 跨没跨段,要拿**没夹过**的段落序号来判——夹过的那两个数在允许范围之外会双双
+      // 落到同一个边界上:按下在 p3、拖到 p2 而允许范围只到 p2,anchor 和 current 都是 2,
+      // 整段路程就此隐形,一次真拖动被读成点击,反手切到按下点所属的那个节拍去。
+      // 「夹过的数不能拿来判身份」在切换那一侧已经认过一次（`pressedParagraphIndex`,
+      // 见 `:104-109`）,这里是同一个洞的另一半。夹过的 anchor 只管算范围。
+      if (paragraphIndex !== initialDragging.pressedParagraphIndex) {
         initialDragMovedRef.current = true;
       }
       return updatesForInitialRange(

@@ -555,4 +555,26 @@ describe("节拍范围 · 调整模式下正文里的按下", () => {
     expect(last?.text ?? "").toContain("\n");
   });
 
+  it("F1 · 按下点在允许范围之外时,跨段拖动仍然是拖动,不是点击", () => {
+    // 正在调整 B(p1),允许范围是 p0..p2——上界是 nextNext(D) 的外沿。
+    // 手指落在 p3,**在允许范围之外**,再拖回 p2。
+    //
+    // 跨段判定原来拿两个**夹过**的数比:anchor 夹成 2、current 也夹成 2,
+    // `2 !== 2` 为假,于是整段路程都看不见,一次货真价实的拖动被读成点击,
+    // 反手切到按下点所属的 D 上去。判身份要用没夹过的段落序号,
+    // 与「点一下切节拍」认 `pressedParagraphIndex` 是同一条口径。
+    const { editor, commits, switched, latest } = mount(
+      TYPED_LINES,
+      FOUR_BEATS,
+      "B",
+      false,
+    );
+    drag(editor, 1, 3, 2);
+    expect(switched).toEqual([]);
+    expect(commits).toHaveLength(1);
+    expect(commits.at(-1)?.reason).toBe("drag");
+    // 范围吸到哪一段是 AC2 的事,这条只问「B 到底动没动」。
+    expect(latest().B).not.toEqual(FOUR_BEATS.B);
+  });
+
 });
