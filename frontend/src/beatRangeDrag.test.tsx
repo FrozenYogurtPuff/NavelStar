@@ -515,4 +515,11 @@ describe("节拍范围 · 调整模式下正文里的按下", () => {
     expect(cancels).toHaveLength(0);
   });
 
+  it("AC7 · 接管只在调整模式里发生:退出之后按下不再被拦", () => {
+    const { editor, exitBeatMode } = mount(TYPED_LINES, FOUR_BEATS, "B", false);
+    expect(tap(editor, 1, 1).defaultPrevented).toBe(true);
+    exitBeatMode();
+    expect(tap(editor, 2, 1).defaultPrevented).toBe(false);
+  });
+
 });
