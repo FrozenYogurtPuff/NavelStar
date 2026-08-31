@@ -94,8 +94,19 @@ type BeatDrag = {
 
 type InitialBeatDrag = {
   beatId: string;
+  /**
+   * 接管这次按下的是哪一种模式。初始选区模式按下即成立一段；调整模式按下什么都不画，
+   * 直到指针真的跨过段落才有草稿。分不出这两件事，调整模式下每一次点击都会先把范围闪成一段。
+   */
+  mode: "initial" | "adjust";
   pointerId: number;
   anchorParagraphIndex: number;
+  /**
+   * 按下点所在的段落，**没有**夹过。`anchorParagraphIndex` 是给范围算的，会被夹在
+   * 「隔壁的隔壁」之间；而「点一下切节拍」要切的是手指真按在哪个节拍上，夹过之后
+   * 点远处会切到边界那个节拍去。两个用途，两个数。
+   */
+  pressedParagraphIndex: number;
   paragraphs: readonly ManuscriptParagraphRange[];
   originalUpdates: readonly BeatRangeUpdate[];
   originalSpans: Readonly<Record<string, { start: number; end: number } | null>>;
@@ -112,7 +123,7 @@ type PlainTextManuscriptProps = {
   onBeatRangesDraft?: (updates: readonly BeatRangeUpdate[]) => void;
   onBeatRangesCommit?: (
     updates: readonly BeatRangeUpdate[],
-    reason: "start" | "end" | "initial",
+    reason: "start" | "end" | "initial" | "drag",
     activeBeatId: string,
   ) => void;
   onBeatRangeRemove?: (beatId: string) => void;
@@ -295,6 +306,12 @@ export function PlainTextManuscript({
   const handledWritingTargetRef = useRef<number | null>(null);
   const focusRef = useRef<PositionedFocus | null>(null);
   const dragDraftRef = useRef<readonly BeatRangeUpdate[] | null>(null);
+  /**
+   * 这次接管的拖动有没有**跨过段落**。判据是段落序号变过，不是像素距离：段落是本项目
+   * 的最小语义单位，而 jsdom 里没有真实排版，像素阈值不可测。调整模式靠它分开
+   * 「拖了一段范围」和「只是点了一下」。
+   */
+  const initialDragMovedRef = useRef(false);
   const lastEditorPointerRef = useRef<{
     x: number;
     y: number;
@@ -1042,10 +1059,41 @@ export function PlainTextManuscript({
     [beatBands, paragraphSpanForBand, rangeFromParagraphs],
   );
 
+  const beatModeActive = beatBands.some((band) => band.active);
+
+  /**
+   * 「点一下切到那个节拍」全项目只剩这一份实现。
+   *
+   * 从**段落序号**出发，不从光标出发：调整模式下正文的 pointerdown 已经被
+   * `preventDefault()` 了，浏览器不再移动光标，读 `window.getSelection()` 读到的是
+   * **上一次**的位置，会切到错误的节拍。这不是理论问题，是 `preventDefault` 的直接后果。
+   */
+  const switchBeatToParagraph = useCallback(
+    (
+      paragraphIndex: number,
+      paragraphs: readonly ManuscriptParagraphRange[],
+    ) => {
+      const hit = beatBands.find((band) => {
+        const span = paragraphSpanForBand(band, paragraphs);
+        return (
+          span !== null &&
+          paragraphIndex >= span.start &&
+          paragraphIndex <= span.end
+        );
+      });
+      if (hit !== undefined) onBeatAtCaretRef.current?.(hit.id);
+    },
+    [beatBands, paragraphSpanForBand],
+  );
+
   const beginInitialBeatSelection = (
     event: ReactPointerEvent<HTMLDivElement>,
   ) => {
-    if (!initialBeatSelection || initialDragging !== null) return;
+    // 调整模式（`beatModeActive && !initialBeatSelection`）下正文上的按下也归这条路：
+    // 范围由拖动改，浏览器不再自己划词。`dragging !== null` 是给横向起止控制柄让路——
+    // 它是 editor 的兄弟节点，本来就不冒泡到这里，这一条是保险。
+    const takeoverActive = initialBeatSelection || beatModeActive;
+    if (!takeoverActive || initialDragging !== null || dragging !== null) return;
     const activeIndex = beatBands.findIndex((item) => item.active);
     const active = beatBands[activeIndex];
     const editor = editorRef.current;
@@ -1096,19 +1144,30 @@ export function PlainTextManuscript({
         paragraphSpanForBand(item, paragraphs),
       ]),
     );
-    const updates = updatesForInitialRange(
-      active.id,
-      paragraphs,
-      anchor,
-      anchor,
-      originalSpans,
-    );
-    dragDraftRef.current = updates;
-    onBeatRangesDraftRef.current?.(updates);
+    const mode = initialBeatSelection ? "initial" : "adjust";
+    if (mode === "initial") {
+      // 初始选区模式按下即成立一段——那时这个节拍本来就没有范围。
+      const updates = updatesForInitialRange(
+        active.id,
+        paragraphs,
+        anchor,
+        anchor,
+        originalSpans,
+      );
+      dragDraftRef.current = updates;
+      onBeatRangesDraftRef.current?.(updates);
+    } else {
+      // 调整模式下按下什么都不画：这个节拍已经有范围了，先闪成一段再被切换覆盖回去是抖动；
+      // 更糟的是 pointerup 那条路一旦出岔子，范围就真的被压成一段留在那儿了。
+      dragDraftRef.current = null;
+    }
+    initialDragMovedRef.current = false;
     setInitialDragging({
       beatId: active.id,
+      mode,
       pointerId: event.pointerId,
       anchorParagraphIndex: anchor,
+      pressedParagraphIndex: paragraphIndex,
       paragraphs: paragraphs.slice(minimum, maximum + 1).map((paragraph, index) => ({
         ...paragraph,
         index: minimum + index,
@@ -1136,6 +1195,9 @@ export function PlainTextManuscript({
       const minimum = Math.min(...allowedIndices);
       const maximum = Math.max(...allowedIndices);
       const current = clamp(paragraphIndex, minimum, maximum);
+      if (current !== initialDragging.anchorParagraphIndex) {
+        initialDragMovedRef.current = true;
+      }
       return updatesForInitialRange(
         initialDragging.beatId,
         fullParagraphs,
@@ -1148,29 +1210,65 @@ export function PlainTextManuscript({
       if (event.pointerId !== initialDragging.pointerId) return;
       const updates = updatesAtEvent(event);
       if (updates === null) return;
+      // 调整模式下**没跨段就还是什么都不画**——这是按下那一处「先不画」的另一半。
+      // 手指落下总会抖出几个 pointermove，每一个都会把这个节拍压成按下的那一段、
+      // 顺手把前一个节拍清零；而松手走的是切换那条路，它不回滚任何东西，
+      // 于是压过去的范围就那么留在屏幕上了。切换本身也会读到这份被压过的范围，
+      // 切到错的节拍上去（AC4 第二条钉的就是这个）。
+      if (initialDragging.mode === "adjust" && !initialDragMovedRef.current) {
+        return;
+      }
       dragDraftRef.current = updates;
       onBeatRangesDraftRef.current?.(updates);
     };
     const finish = (event: PointerEvent) => {
       if (event.pointerId !== initialDragging.pointerId) return;
       const updates = dragDraftRef.current ?? updatesAtEvent(event);
-      if (updates !== null) {
-        onBeatRangesCommitRef.current?.(
-          updates,
-          "initial",
-          initialDragging.beatId,
-        );
+      if (initialDragging.mode === "initial") {
+        if (updates !== null) {
+          onBeatRangesCommitRef.current?.(
+            updates,
+            "initial",
+            initialDragging.beatId,
+          );
+        }
+        dragDraftRef.current = null;
+        setInitialDragging(null);
+        onInitialBeatSelectionCompleteRef.current?.();
+        return;
+      }
+      if (initialDragMovedRef.current) {
+        if (updates !== null) {
+          onBeatRangesCommitRef.current?.(
+            updates,
+            "drag",
+            initialDragging.beatId,
+          );
+        }
+      } else {
+        // 没跨过段落 = 一次点击：只把当前节拍切到按下点那一个，不写任何范围。
+        const editor = editorRef.current;
+        if (editor !== null) {
+          switchBeatToParagraph(
+            initialDragging.pressedParagraphIndex,
+            manuscriptParagraphRanges(normalizeEditorText(editor)),
+          );
+        }
       }
       dragDraftRef.current = null;
       setInitialDragging(null);
-      onInitialBeatSelectionCompleteRef.current?.();
+      // 调整模式不调 `onInitialBeatSelectionComplete`：那是初始选区模式的收尾，
+      // 消费端拿它把整个模式关掉（`VariantAWrite.tsx` 的 `setInitialBeatId(null)`）。
     };
     const cancel = (event: PointerEvent) => {
       if (event.pointerId !== initialDragging.pointerId) return;
       onBeatRangesDraftRef.current?.(initialDragging.originalUpdates);
       dragDraftRef.current = null;
       setInitialDragging(null);
-      onInitialBeatSelectionCancelRef.current?.();
+      // 与 Escape 同一条口径：只有初始选区模式才因为取消而退出，调整模式回滚完留在原地。
+      if (initialDragging.mode === "initial") {
+        onInitialBeatSelectionCancelRef.current?.();
+      }
     };
     window.addEventListener("pointermove", move, true);
     window.addEventListener("pointerup", finish, true);
@@ -1183,22 +1281,27 @@ export function PlainTextManuscript({
   }, [
     initialDragging,
     paragraphIndexAtPoint,
+    switchBeatToParagraph,
     updatesForInitialRange,
   ]);
 
   useEffect(() => {
-    if (!initialBeatSelection) return;
+    if (!initialBeatSelection && !beatModeActive) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       if (initialDragging !== null) {
         onBeatRangesDraftRef.current?.(initialDragging.originalUpdates);
         setInitialDragging(null);
       }
-      onInitialBeatSelectionCancelRef.current?.();
+      // 调整模式下 Escape 只回滚这一次拖动，人留在模式里：`onInitialBeatSelectionCancel`
+      // 是初始选区模式的退出回调，消费端拿它把节拍整个取消掉。
+      if (initialBeatSelection) {
+        onInitialBeatSelectionCancelRef.current?.();
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [initialBeatSelection, initialDragging]);
+  }, [beatModeActive, initialBeatSelection, initialDragging]);
 
   useEffect(() => {
     if (!markerVisible || markerHovered || panelOpen) return;
@@ -1226,38 +1329,6 @@ export function PlainTextManuscript({
   }, [markCaretPlacedDeliberately, setPanelVisibility]);
 
   const activeVisual = beatVisuals.find((visual) => visual.active) ?? null;
-  const beatModeActive = beatBands.some((band) => band.active);
-
-  const switchBeatAtCaret = () => {
-    if (!beatModeActive || initialBeatSelection) return;
-    const editor = editorRef.current;
-    const nativeSelection = window.getSelection();
-    if (
-      editor === null ||
-      nativeSelection === null ||
-      !nativeSelection.isCollapsed ||
-      nativeSelection.anchorNode === null ||
-      !editor.contains(nativeSelection.anchorNode)
-    ) {
-      return;
-    }
-    const offset = rangeOffset(
-      editor,
-      nativeSelection.anchorNode,
-      nativeSelection.anchorOffset,
-    );
-    const paragraphs = manuscriptParagraphRanges(normalizeEditorText(editor));
-    const paragraphIndex = closestParagraphIndex(paragraphs, offset);
-    const hit = beatBands.find((band) => {
-      const span = paragraphSpanForBand(band, paragraphs);
-      return (
-        span !== null &&
-        paragraphIndex >= span.start &&
-        paragraphIndex <= span.end
-      );
-    });
-    if (hit !== undefined) onBeatAtCaretRef.current?.(hit.id);
-  };
 
   return (
     <div
@@ -1354,10 +1425,7 @@ export function PlainTextManuscript({
             if (composingRef.current) return;
             commitEditorText(event.currentTarget);
           }}
-          onMouseUp={() => {
-            syncSelection();
-            switchBeatAtCaret();
-          }}
+          onMouseUp={syncSelection}
           onKeyUp={syncSelection}
         />
       </div>

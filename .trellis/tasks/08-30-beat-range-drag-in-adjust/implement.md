@@ -87,6 +87,13 @@ if (!takeoverActive || initialDragging !== null || dragging !== null) return;
 
 ### 步骤 8 — 测试
 
+> **【实现回写 · 波5】AC8 落不进这个文件，它在 `VariantAWrite.test.tsx`。**
+> AC8 断言的是提示语，而提示语由 `VariantAWrite` 渲染，`beatRangeDrag.test.tsx` 的 harness 里
+> 没有它。另外波4 有一条既有测试（「选中节拍后,提示语点明一次回车就是一段」）把整句**写死**了，
+> 不改它这一波就是红的。所以 AC8 写在 `VariantAWrite.test.tsx:894`，并把波4 那条的期望
+> 更新到新句。`VariantAWrite.test.tsx` **不在**零改动清单里（清单点的是 `VariantAWrite.tsx`
+> 只许改 `:1763`），不违闸。
+
 写进 `frontend/src/beatRangeDrag.test.tsx`（**不新建文件**）。已有的 harness 直接可用：
 `installGeometry` / `atLine` / `drag` / `mount`，`LINE_HEIGHT = 20`、`LINE_LENGTH = 5`、
 `TYPED_LINES`（4 行，lineStarts `[0,6,12,18]`）。
@@ -138,12 +145,12 @@ git diff -- frontend/src/variants/VariantAWrite.tsx | grep '^[+-]' | grep -v '^[
 | --- | --- | --- |
 | M1 | `:1048` 守卫改回 `if (!initialBeatSelection \|\| initialDragging !== null) return;` | AC1 |
 | M2 | `rangeFromParagraphs` 的返回改成指针处的原始字符偏移（去掉 `.from` / `.to` 吸附） | AC2 |
-| M3 | `beginInitialBeatSelection` 里的 `clamp(paragraphIndex, minimum, maximum)` 放开上下界 | AC3 |
+| M3 | ~~`beginInitialBeatSelection` 里的 `clamp(paragraphIndex, minimum, maximum)` 放开上下界~~ **改：`minimum` / `maximum` 两个常量本身放开**（见下方回写） | AC3 |
 | M4 | 删掉坐标切换路径，`!moved` 时退回 `switchBeatAtCaret` 的光标判断 | AC4 前半（切到正确节拍） |
 | M5 | 删掉 `moved` 判定，`mode === "adjust"` 一律 commit | AC4 后半（一次都没被调用） |
 | M6 | adjust 的 commit reason 从 `"drag"` 改回 `"initial"` | AC5 |
 | M7 | Escape 分叉里 adjust 也调 `onInitialBeatSelectionCancel` | AC6 |
-| M8 | 守卫里去掉模式判断（`const takeoverActive = true`），退出后仍然接管 | AC7 后半（退出后 `defaultPrevented === false`） |
+| M8 | 守卫里去掉模式判断（`const takeoverActive = true`）**并同时把 `const active = beatBands[activeIndex];` 改成 `?? beatBands[0]`**，退出后仍然接管（见下方回写：只改前一半是一条永远绿的变异） | AC7 后半（退出后 `defaultPrevented === false`） |
 | M9 | `VariantAWrite.tsx:1763` 提示语改回旧句 | AC8 |
 | M10 | 在 editor 的 `onMouseUp` 里、`syncSelection()` **之前**插一句 `resetFocus()`（它内部就是 `nativeSelection.removeAllRanges()`） | **AC7b 必红，AC7 必须仍绿** |
 
@@ -159,6 +166,21 @@ git diff -- frontend/src/variants/VariantAWrite.tsx | grep '^[+-]' | grep -v '^[
 **若实现最后长出了一个「接管中」的 latch**（比如一个 `takeoverRef`，`syncSelection`
 在它为真时早退）：**改用「删掉退出时清 latch 的那一行」作为 M10**，它更贴近真实回归。
 两种都行，**红/绿记录里必须写清用的是哪一种、改的是哪一行**。
+
+> **【实现回写 · 波5】M3 的落点不对：那一行只夹锚点，夹不住拖动目标。**
+> `clamp(paragraphIndex, minimum, maximum)` 夹的是**锚点**；**拖动目标**的夹子在
+> `updatesAtEvent` 里，min/max 是从 `paragraphs.slice(minimum, maximum + 1)` 重新算出来的。
+> 实测：字面版只红了 `AC3 下界`，**`AC3 上界` 仍绿**；把 `minimum` / `maximum` 本身放开才两条都红。
+> 连带结论：**AC3 必须拆成上下两条 `it`**，只写一条（且只测上界）会被字面写法骗过去。
+>
+> **【实现回写 · 波5】M8 字面写法咬不动，实测 16 passed，一条都没红。**
+> 退出调整模式后没有 band 是 active，`beatBands.findIndex(...)` 回 `-1`，
+> `beatBands[-1]` 是 `undefined`，函数在 `if (active === undefined || editor === null) return;`
+> **早退**，`event.preventDefault()` 够不着。`beatModeActive` 与 `active !== undefined`
+> 结构上是同一件事，守卫里的模式项与下游那次检查**互为冗余**。补上 `?? beatBands[0]`
+> 之后 AC7 才红在 `expected true to be false`。
+>
+> 两条的红/绿证据见 `research/mutation-red-green.md`，成因见 `research/task-doc-vs-source.md`。
 
 **M4 为什么在 jsdom 里真的会红**：harness 的 `caretPositionFromPoint` 是按指针 `clientY` 算行的，
 和 `window.getSelection()` **分开控制**；接管后 `preventDefault` 让原生选区不跟着走，
@@ -185,7 +207,10 @@ git diff -- frontend/src/variants/VariantAWrite.tsx | grep '^[+-]' | grep -v '^[
 一次函数抽取（步骤 4）、一个类型联合（步骤 5）、一个 Escape 分叉（步骤 6），
 外加 `VariantAWrite.tsx` 的一个字符串（步骤 7）。
 
-**做成一个 commit，可整体 revert，不牵动任何别的线。**若中途发现 prd 有事实错误，
+~~**做成一个 commit，可整体 revert，不牵动任何别的线。**~~
+**【协调者改口 · 波5】每跑绿一条判据就提交一次，不许攒。**「可整体 revert」由
+「都在 `wtw-fe-w5-beat-drag` 这一个分支上」满足，不由「只有一个 commit」满足。
+若中途发现 prd 有事实错误，
 按老规矩：**按事实处理，并把与事实不符的地方写回任务书**——不要照着错的写。
 
 ## 7. 本波不做

@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { createEvent, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   PlainTextManuscript,
   type ManuscriptBeatBand,
+  type ManuscriptSelection,
 } from "./PlainTextManuscript";
 import { manuscriptParagraphRanges, paragraphs } from "./manuscript";
 import type { BeatRangeUpdate, BeatTextRange } from "./types";
@@ -133,21 +134,43 @@ type Ranges = Record<string, BeatTextRange | null>;
  * 把提交的更新按 `session.setBeatRanges` 的规矩落一遍:
  * 空范围归一成 `null`。
  */
+type Commit = {
+  ranges: Ranges;
+  reason: string;
+  activeBeatId: string;
+};
+
+/**
+ * `activeId` 为 `null` 就是**退出调整模式**：`beatModeActive` 的定义是
+ * `beatBands.some((band) => band.active)`（`PlainTextManuscript.tsx`），
+ * 一个 band 都不 active，模式就没了。AC7 的后半条和 AC7b 都要靠它。
+ */
 function Harness({
   layout,
   initial,
   activeId,
   initialBeatSelection,
+  onDraft,
   onCommit,
+  onSwitch,
+  onSelection,
+  onCancel,
 }: {
   layout: Layout;
   initial: Ranges;
-  activeId: string;
+  activeId: string | null;
   initialBeatSelection: boolean;
-  onCommit: (ranges: Ranges) => void;
+  onDraft: (ranges: Ranges) => void;
+  onCommit: (ranges: Ranges, reason: string, activeBeatId: string) => void;
+  onSwitch: (beatId: string) => void;
+  onSelection: (selection: ManuscriptSelection | null) => void;
+  onCancel: () => void;
 }) {
   const [ranges, setRanges] = useState<Ranges>(initial);
-  const apply = (updates: readonly BeatRangeUpdate[], commit: boolean) => {
+  const apply = (
+    updates: readonly BeatRangeUpdate[],
+    committed: { reason: string; activeBeatId: string } | null,
+  ) => {
     setRanges((current) => {
       const next = { ...current };
       updates.forEach((update) => {
@@ -156,7 +179,8 @@ function Harness({
             ? update.range
             : null;
       });
-      if (commit) onCommit(next);
+      if (committed === null) onDraft(next);
+      else onCommit(next, committed.reason, committed.activeBeatId);
       return next;
     });
   };
@@ -178,8 +202,13 @@ function Harness({
       beatBands={bands}
       initialBeatSelection={initialBeatSelection}
       onTextChange={() => undefined}
-      onBeatRangesDraft={(updates) => apply(updates, false)}
-      onBeatRangesCommit={(updates) => apply(updates, true)}
+      onBeatRangesDraft={(updates) => apply(updates, null)}
+      onBeatRangesCommit={(updates, reason, activeBeatId) =>
+        apply(updates, { reason, activeBeatId })
+      }
+      onBeatAtCaret={onSwitch}
+      onSelectionChange={onSelection}
+      onInitialBeatSelectionCancel={onCancel}
       renderSelectionPanel={() => null}
     />
   );
@@ -192,19 +221,40 @@ function mount(
   initialBeatSelection: boolean,
 ) {
   installGeometry(layout);
-  let committed: Ranges = { ...initial };
-  render(
+  let applied: Ranges = { ...initial };
+  const commits: Commit[] = [];
+  const switched: string[] = [];
+  const selections: Array<ManuscriptSelection | null> = [];
+  const cancels: number[] = [];
+  const props = (id: string | null, initialMode: boolean) => (
     <Harness
       layout={layout}
       initial={initial}
-      activeId={activeId}
-      initialBeatSelection={initialBeatSelection}
-      onCommit={(next) => (committed = next)}
-    />,
+      activeId={id}
+      initialBeatSelection={initialMode}
+      onDraft={(next) => (applied = next)}
+      onCommit={(next, reason, activeBeatId) => {
+        applied = next;
+        commits.push({ ranges: next, reason, activeBeatId });
+      }}
+      onSwitch={(beatId) => switched.push(beatId)}
+      onSelection={(selection) => selections.push(selection)}
+      onCancel={() => cancels.push(1)}
+    />
   );
+  const view = render(props(activeId, initialBeatSelection));
   return {
     editor: screen.getByRole("textbox", { name: "章节正文" }),
-    latest: () => committed,
+    /** 最后一次 **落定** 之后的范围。 */
+    latest: () => commits.at(-1)?.ranges ?? { ...initial },
+    /** 最后一次 draft **或** 落定之后的范围——回滚只走 draft，这条才看得见。 */
+    current: () => applied,
+    commits,
+    switched,
+    selections,
+    cancels,
+    /** 退出调整模式：所有 band 都不 active。 */
+    exitBeatMode: () => view.rerender(props(null, false)),
   };
 }
 
@@ -218,17 +268,31 @@ function endHandle() {
   return handle;
 }
 
+/**
+ * 按下，并把事件对象交回来——AC7 要读它的 `defaultPrevented`。
+ * `fireEvent.pointerDown` 只回一个布尔,读不出「有没有被拦」这件事本身。
+ */
+function pressAt(
+  target: HTMLElement | Window,
+  pointerId: number,
+  line: number,
+) {
+  const event = createEvent.pointerDown(target as HTMLElement, {
+    pointerId,
+    clientX: 150,
+    clientY: atLine(line),
+  });
+  fireEvent(target as HTMLElement, event);
+  return event;
+}
+
 function drag(
   target: HTMLElement | Window,
   pointerId: number,
   fromLine: number,
   toLine: number,
 ) {
-  fireEvent.pointerDown(target as HTMLElement, {
-    pointerId,
-    clientX: 150,
-    clientY: atLine(fromLine),
-  });
+  pressAt(target, pointerId, fromLine);
   fireEvent.pointerMove(window, {
     pointerId,
     clientX: 150,
@@ -239,6 +303,30 @@ function drag(
     clientX: 150,
     clientY: atLine(toLine),
   });
+}
+
+/**
+ * 按下即松开,中间**不跨段**。`moveTo` 给的是「动了,但还在同一行」那种,
+ * 用来证明判据是段落序号而不是有没有发过 pointermove。
+ */
+function tap(
+  target: HTMLElement | Window,
+  pointerId: number,
+  line: number,
+  moveTo: number = line,
+) {
+  const event = pressAt(target, pointerId, line);
+  fireEvent.pointerMove(window, {
+    pointerId,
+    clientX: 150,
+    clientY: atLine(moveTo),
+  });
+  fireEvent.pointerUp(window, {
+    pointerId,
+    clientX: 150,
+    clientY: atLine(moveTo),
+  });
+  return event;
 }
 
 /**
@@ -337,4 +425,134 @@ describe("节拍范围 · 在编辑器里拖", () => {
     drag(handle, 2, 3, 1);
     expect(latest().A?.end).toBeLessThan(BLANK_LINES.text.length);
   });
+});
+
+/**
+ * 波5:调整模式下,正文里的按下被接管。
+ *
+ * 下面每条对着 `prd.md` 的一条判据,顺序与判据号一致。地基是同一份
+ * `TYPED_LINES`:四行 = 四段,`p0{0,5} p1{6,11} p2{12,17} p3{18,23}`,
+ * 四个节拍一段一个。`caretPositionFromPoint` 的桩把第 n 行落在
+ * `paragraphs[n].from` 上,所以「第 n 行」和「第 n 段」在这份布局里是同一件事。
+ */
+const FOUR_BEATS: Ranges = {
+  A: { start: 0, end: 5 },
+  B: { start: 6, end: 11 },
+  C: { start: 12, end: 17 },
+  D: { start: 18, end: 23 },
+};
+
+describe("节拍范围 · 调整模式下正文里的按下", () => {
+  it("AC1 · 正文里按下并跨段拖动,落定的是这个节拍的新范围", () => {
+    const { editor, commits, latest } = mount(TYPED_LINES, FOUR_BEATS, "B", false);
+    drag(editor, 1, 1, 2);
+    // 只问「有没有落定、有没有真的长过去」。**具体吸到哪个字**是 AC2 的事,
+    // 这条不重复断言,否则吸附那条变异会同时打红两条,分不出是哪一件坏了。
+    expect(commits).toHaveLength(1);
+    expect(latest().B?.start).toBeLessThanOrEqual(6);
+    expect(latest().B?.end).toBeGreaterThanOrEqual(12);
+  });
+
+  it("AC2 · 范围按整段吸附:松手在第 3 段的段首,范围也补齐到段尾", () => {
+    const { editor, latest } = mount(TYPED_LINES, FOUR_BEATS, "B", false);
+    drag(editor, 1, 1, 2);
+    // 指针停在 offset 12(第 3 段段首),吸附之后是 17(第 3 段段尾)。
+    // 12 和 17 的差就是「有没有吸附」本身。
+    expect(latest().B).toEqual({ start: 6, end: 17 });
+  });
+
+  // AC3 分成上下两条:一条测试只挂一个编辑器,`getByRole` 才不会撞见两个。
+  it("AC3 上界 · 往下拖过头,止步于 nextNext 的外沿,不吃掉 D", () => {
+    const { editor, latest } = mount(TYPED_LINES, FOUR_BEATS, "B", false);
+    drag(editor, 1, 1, 3);
+    // 只问「有没有越过 D 的地界」,不问吸到 11 还是 17——吸附是 AC2 的事。
+    expect(latest().B?.end).toBeLessThan(18);
+  });
+
+  it("AC3 下界 · 往上拖过头,止步于 previousPrevious 的外沿,不吃掉 A", () => {
+    const { editor, latest } = mount(TYPED_LINES, FOUR_BEATS, "C", false);
+    drag(editor, 1, 0, 2);
+    expect(latest().C?.start).toBeGreaterThanOrEqual(6);
+  });
+
+  it("AC4 · 按下即松开、没跨段,是切换节拍,一个字的范围都不写", () => {
+    const { editor, switched, commits } = mount(TYPED_LINES, FOUR_BEATS, "B", false);
+    tap(editor, 1, 0);
+    expect(switched).toEqual(["A"]);
+    expect(commits).toHaveLength(0);
+  });
+
+  it("AC4 · 切换认的是按下点那一段,不是被夹过的锚点", () => {
+    // 当前是 C:锚点被夹在 `previousPrevious(A).end + 1 = 1` 上,点第 1 段拿到的
+    // 锚点是 1(B)。切换若读锚点就会切到 B——隔一个以上的节拍从此点不中。
+    const { editor, switched } = mount(TYPED_LINES, FOUR_BEATS, "C", false);
+    tap(editor, 1, 0);
+    expect(switched).toEqual(["A"]);
+  });
+
+  it("AC5 · 调整模式落定的理由是 drag,不是 initial", () => {
+    const { editor, commits } = mount(TYPED_LINES, FOUR_BEATS, "D", false);
+    drag(editor, 1, 3, 2);
+    expect(commits.at(-1)?.reason).toBe("drag");
+    expect(commits.at(-1)?.activeBeatId).toBe("D");
+  });
+
+  it("AC6 · 拖到一半按 Escape:范围回到原样,人留在调整模式里", () => {
+    const { editor, current, commits, cancels } = mount(
+      TYPED_LINES,
+      FOUR_BEATS,
+      "B",
+      false,
+    );
+    pressAt(editor, 1, 1);
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 150, clientY: atLine(2) });
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 150, clientY: atLine(2) });
+    expect(current()).toEqual(FOUR_BEATS);
+    expect(commits).toHaveLength(0);
+    // 调整模式的 Escape 不退出模式:`onInitialBeatSelectionCancel` 是初始选区
+    // 模式的退出回调,消费端拿它把节拍整个取消掉。这里一次都不许响。
+    expect(cancels).toHaveLength(0);
+  });
+
+  it("AC7 · 接管只在调整模式里发生:退出之后按下不再被拦", () => {
+    const { editor, exitBeatMode } = mount(TYPED_LINES, FOUR_BEATS, "B", false);
+    expect(tap(editor, 1, 1).defaultPrevented).toBe(true);
+    exitBeatMode();
+    expect(tap(editor, 2, 1).defaultPrevented).toBe(false);
+  });
+
+  it("AC7b · 退出之后浏览器自己的划词还能把选区交出来", () => {
+    const { editor, commits, selections, exitBeatMode } = mount(
+      TYPED_LINES,
+      FOUR_BEATS,
+      "B",
+      false,
+    );
+    // 先真的走一遍接管:不这样,「退出后能划词」在一个从没接管过的编辑器上
+    // 也是绿的——那证明不了接管**放开了**手。
+    drag(editor, 1, 1, 2);
+    expect(commits).toHaveLength(1);
+
+    exitBeatMode();
+
+    const node = editor.firstChild;
+    if (node === null) throw new Error("编辑器里没有文本节点");
+    const nativeSelection = window.getSelection();
+    if (nativeSelection === null) throw new Error("jsdom 没给出 Selection");
+    const range = document.createRange();
+    // 跨过第 1 段和第 2 段的边界,选出来的文本里必然带一个 `\n`。
+    range.setStart(node, 2);
+    range.setEnd(node, 9);
+    nativeSelection.removeAllRanges();
+    nativeSelection.addRange(range);
+    fireEvent.mouseUp(editor);
+
+    const last = selections.at(-1) ?? null;
+    expect(last).not.toBeNull();
+    // `?? -1` 是为了让空选区在这两条上也各红一次,而不是抛在断言之前。
+    expect(last?.from ?? -1).toBeLessThan(last?.to ?? -1);
+    expect(last?.text ?? "").toContain("\n");
+  });
+
 });

@@ -68,6 +68,15 @@ pointerup 路径出任何岔子，范围就真的被压成一段了。
 改为：**调整模式下 pointerdown 不画草稿**，第一次画草稿推迟到「段落序号真的变了」的那次 pointermove。
 初始选区模式保持原样（它按下即成立一段是对的——那时节拍本来就没有范围）。
 
+> **【实现回写 · 波5】这一条要写成两半，只写按下那一半会被漏掉——本波就漏了。**
+> 「推迟到那次 pointermove」不只是**晚一点画**，是 `move` 里也要有同一个守卫：
+> `mode === "adjust" && !moved` 就**什么都不发**。手指落下总会抖出几个 `pointermove`，
+> 每一个都会把当前节拍压成按下的那一段、顺手把前一个节拍清零；而松手走的是切换那条路，
+> **它不回滚任何东西**，压过去的范围就留在屏幕上了。更直接的后果是切换本身会切错：
+> `switchBeatToParagraph` 读的是当下的 `beatBands`，读到的正是刚被草稿压过的那一份。
+> AC4 第一条一写出来就红在这里（当前节拍 B、点第 1 段却拿到 `["B"]`）。
+> 修在 `PlainTextManuscript.tsx` 的 `move` 里，commit `39ce2f9`。
+
 `initialDragging` 状态加一个字段承载这件事，例如 `mode: "initial" | "adjust"` 与 `moved: boolean`
 （`moved` 用 ref 或 state 皆可，判据只有一个：**段落序号是否曾经不等于 anchor**）。
 
@@ -95,8 +104,16 @@ if (hit !== undefined) onBeatAtCaretRef.current?.(hit.id);
 ```
 
 差别只在**段落序号从哪来**：老路从塌缩光标算，新路直接用 pointerdown 时已经算好的
-`anchorParagraphIndex`。同一件事只留一份实现——抽成一个 `switchBeatToParagraph(paragraphIndex, paragraphs)`，
-`switchBeatAtCaret` 也改成调它。
+~~`anchorParagraphIndex`~~ **`pressedParagraphIndex`**。同一件事只留一份实现——抽成一个
+`switchBeatToParagraph(paragraphIndex, paragraphs)`，`switchBeatAtCaret` 也改成调它。
+
+> **【实现回写 · 波5】读 `anchorParagraphIndex` 是错的，已按事实改成一个新字段。**
+> `anchorParagraphIndex` 是**夹过**的（`clamp(paragraphIndex, minimum, maximum)`，
+> 上下界是「隔壁的隔壁」的外沿）。拿它去切节拍，**点一个隔了两格以上的节拍会切到边界那个
+> 节拍上**——相对被删掉的 `switchBeatAtCaret` 是倒退：那份读的是没夹过的光标段落。
+> 所以 `InitialBeatDrag` 加了 `pressedParagraphIndex`（没夹过，专给切换用），
+> 夹过的 `anchorParagraphIndex` 留给范围计算。两个用途，两个数。
+> 判据：`AC4 · 切换认的是按下点那一段,不是被夹过的锚点`（`beatRangeDrag.test.tsx:485`）。
 
 > **为什么必须重做而不能沿用 `switchBeatAtCaret`**：接管后 pointerdown 被 `preventDefault()`，
 > 浏览器不再移动光标；`switchBeatAtCaret` 在 `onMouseUp` 上读 `window.getSelection()`，

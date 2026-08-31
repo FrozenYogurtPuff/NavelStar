@@ -1808,7 +1808,7 @@ export function WriteSurface() {
                 <span>
                   {initialBeatSelection
                     ? "在正文中按下一个段落并上下拖动，松手后完成初始范围。"
-                    : "上下拖动正文中的横向起止控制柄；范围按整段吸附，一次回车就是一段。"}
+                    : "在正文里上下拖动就改这个节拍的范围，点一下切到别的节拍；横向起止控制柄照旧可用。范围按整段吸附，一次回车就是一段。"}
                 </span>
                 <button
                   type="button"
