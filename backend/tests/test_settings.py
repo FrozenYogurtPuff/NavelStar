@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -111,6 +113,90 @@ def test_effort_retry_predicate_requires_parameter_name() -> None:
     assert should_retry_reasoning_effort(Exception("Unsupported parameter: reasoning_effort"), settings)
     from pydantic_ai.models.openai import OpenAIChatModel
     assert hasattr(OpenAIChatModel, "_completions_create")
+
+def test_effort_retry_behaviour_with_real_provider() -> None:
+    from openai import AsyncOpenAI
+    from pydantic_ai.messages import ModelRequest, UserPromptPart
+    from pydantic_ai.models import ModelRequestParameters
+    from pydantic_ai.providers.openai import OpenAIProvider
+
+    requests: list[dict[str, object]] = []
+    mode = {"value": "reject_effort"}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            size = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(size) or b"{}")
+            requests.append(body)
+            if mode["value"] == "reject_effort" and "reasoning_effort" in body:
+                payload = json.dumps({"error": {"message": "Unsupported parameter: reasoning_effort"}}).encode()
+                self.send_response(400)
+            elif mode["value"] == "model_not_found":
+                payload = json.dumps({"error": {"message": "The model demo does not exist"}}).encode()
+                self.send_response(400)
+            else:
+                payload = json.dumps({
+                    "id": "completion-1", "object": "chat.completion", "created": 1,
+                    "model": "demo", "choices": [{
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "hi"},
+                        "finish_reason": "stop",
+                    }],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                }).encode()
+                self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *_args: object) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base_url = f"http://127.0.0.1:{server.server_address[1]}/v1"
+
+    from backend.settings import _EFFORT_UNSUPPORTED, EffortRetryModel
+
+    def make_model() -> EffortRetryModel:
+        return EffortRetryModel(
+            "demo",
+            provider=OpenAIProvider(openai_client=AsyncOpenAI(
+                base_url=base_url, api_key="-", timeout=10.0, max_retries=0,
+            )),
+        )
+
+    messages = [ModelRequest([UserPromptPart(content="hello")])]
+    settings = {"openai_reasoning_effort": "medium"}
+
+    async def run() -> None:
+        _EFFORT_UNSUPPORTED.clear()
+        requests.clear()
+        mode["value"] = "reject_effort"
+        await make_model().request(messages, settings, ModelRequestParameters())
+        assert len(requests) == 2
+        assert "reasoning_effort" in requests[0]
+        assert "reasoning_effort" not in requests[1]
+
+        requests.clear()
+        await make_model().request(messages, settings, ModelRequestParameters())
+        assert len(requests) == 1
+        assert "reasoning_effort" not in requests[0]
+
+        _EFFORT_UNSUPPORTED.clear()
+        requests.clear()
+        mode["value"] = "model_not_found"
+        with pytest.raises(Exception, match="model demo does not exist"):
+            await make_model().request(messages, settings, ModelRequestParameters())
+        assert len(requests) == 1
+
+    try:
+        asyncio.run(run())
+    finally:
+        server.shutdown()
+        server.server_close()
+
 
 def test_effort_retry_behaviour_and_memory(monkeypatch) -> None:
     from pydantic_ai.messages import ModelRequest, UserPromptPart
