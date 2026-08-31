@@ -426,3 +426,31 @@ describe("节拍范围 · 在编辑器里拖", () => {
     expect(latest().A?.end).toBeLessThan(BLANK_LINES.text.length);
   });
 });
+
+/**
+ * 波5:调整模式下,正文里的按下被接管。
+ *
+ * 下面每条对着 `prd.md` 的一条判据,顺序与判据号一致。地基是同一份
+ * `TYPED_LINES`:四行 = 四段,`p0{0,5} p1{6,11} p2{12,17} p3{18,23}`,
+ * 四个节拍一段一个。`caretPositionFromPoint` 的桩把第 n 行落在
+ * `paragraphs[n].from` 上,所以「第 n 行」和「第 n 段」在这份布局里是同一件事。
+ */
+const FOUR_BEATS: Ranges = {
+  A: { start: 0, end: 5 },
+  B: { start: 6, end: 11 },
+  C: { start: 12, end: 17 },
+  D: { start: 18, end: 23 },
+};
+
+describe("节拍范围 · 调整模式下正文里的按下", () => {
+  it("AC1 · 正文里按下并跨段拖动,落定的是这个节拍的新范围", () => {
+    const { editor, commits, latest } = mount(TYPED_LINES, FOUR_BEATS, "B", false);
+    drag(editor, 1, 1, 2);
+    // 只问「有没有落定、有没有真的长过去」。**具体吸到哪个字**是 AC2 的事,
+    // 这条不重复断言,否则吸附那条变异会同时打红两条,分不出是哪一件坏了。
+    expect(commits).toHaveLength(1);
+    expect(latest().B?.start).toBeLessThanOrEqual(6);
+    expect(latest().B?.end).toBeGreaterThanOrEqual(12);
+  });
+
+});
