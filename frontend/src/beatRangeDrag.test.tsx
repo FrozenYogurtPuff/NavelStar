@@ -497,4 +497,22 @@ describe("节拍范围 · 调整模式下正文里的按下", () => {
     expect(commits.at(-1)?.activeBeatId).toBe("D");
   });
 
+  it("AC6 · 拖到一半按 Escape:范围回到原样,人留在调整模式里", () => {
+    const { editor, current, commits, cancels } = mount(
+      TYPED_LINES,
+      FOUR_BEATS,
+      "B",
+      false,
+    );
+    pressAt(editor, 1, 1);
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 150, clientY: atLine(2) });
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 150, clientY: atLine(2) });
+    expect(current()).toEqual(FOUR_BEATS);
+    expect(commits).toHaveLength(0);
+    // 调整模式的 Escape 不退出模式:`onInitialBeatSelectionCancel` 是初始选区
+    // 模式的退出回调,消费端拿它把节拍整个取消掉。这里一次都不许响。
+    expect(cancels).toHaveLength(0);
+  });
+
 });
