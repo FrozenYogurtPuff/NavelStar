@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { createEvent, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   PlainTextManuscript,
   type ManuscriptBeatBand,
+  type ManuscriptSelection,
 } from "./PlainTextManuscript";
 import { manuscriptParagraphRanges, paragraphs } from "./manuscript";
 import type { BeatRangeUpdate, BeatTextRange } from "./types";
@@ -133,21 +134,43 @@ type Ranges = Record<string, BeatTextRange | null>;
  * 把提交的更新按 `session.setBeatRanges` 的规矩落一遍:
  * 空范围归一成 `null`。
  */
+type Commit = {
+  ranges: Ranges;
+  reason: string;
+  activeBeatId: string;
+};
+
+/**
+ * `activeId` 为 `null` 就是**退出调整模式**：`beatModeActive` 的定义是
+ * `beatBands.some((band) => band.active)`（`PlainTextManuscript.tsx`），
+ * 一个 band 都不 active，模式就没了。AC7 的后半条和 AC7b 都要靠它。
+ */
 function Harness({
   layout,
   initial,
   activeId,
   initialBeatSelection,
+  onDraft,
   onCommit,
+  onSwitch,
+  onSelection,
+  onCancel,
 }: {
   layout: Layout;
   initial: Ranges;
-  activeId: string;
+  activeId: string | null;
   initialBeatSelection: boolean;
-  onCommit: (ranges: Ranges) => void;
+  onDraft: (ranges: Ranges) => void;
+  onCommit: (ranges: Ranges, reason: string, activeBeatId: string) => void;
+  onSwitch: (beatId: string) => void;
+  onSelection: (selection: ManuscriptSelection | null) => void;
+  onCancel: () => void;
 }) {
   const [ranges, setRanges] = useState<Ranges>(initial);
-  const apply = (updates: readonly BeatRangeUpdate[], commit: boolean) => {
+  const apply = (
+    updates: readonly BeatRangeUpdate[],
+    committed: { reason: string; activeBeatId: string } | null,
+  ) => {
     setRanges((current) => {
       const next = { ...current };
       updates.forEach((update) => {
@@ -156,7 +179,8 @@ function Harness({
             ? update.range
             : null;
       });
-      if (commit) onCommit(next);
+      if (committed === null) onDraft(next);
+      else onCommit(next, committed.reason, committed.activeBeatId);
       return next;
     });
   };
@@ -178,8 +202,13 @@ function Harness({
       beatBands={bands}
       initialBeatSelection={initialBeatSelection}
       onTextChange={() => undefined}
-      onBeatRangesDraft={(updates) => apply(updates, false)}
-      onBeatRangesCommit={(updates) => apply(updates, true)}
+      onBeatRangesDraft={(updates) => apply(updates, null)}
+      onBeatRangesCommit={(updates, reason, activeBeatId) =>
+        apply(updates, { reason, activeBeatId })
+      }
+      onBeatAtCaret={onSwitch}
+      onSelectionChange={onSelection}
+      onInitialBeatSelectionCancel={onCancel}
       renderSelectionPanel={() => null}
     />
   );
@@ -192,19 +221,40 @@ function mount(
   initialBeatSelection: boolean,
 ) {
   installGeometry(layout);
-  let committed: Ranges = { ...initial };
-  render(
+  let applied: Ranges = { ...initial };
+  const commits: Commit[] = [];
+  const switched: string[] = [];
+  const selections: Array<ManuscriptSelection | null> = [];
+  const cancels: number[] = [];
+  const props = (id: string | null, initialMode: boolean) => (
     <Harness
       layout={layout}
       initial={initial}
-      activeId={activeId}
-      initialBeatSelection={initialBeatSelection}
-      onCommit={(next) => (committed = next)}
-    />,
+      activeId={id}
+      initialBeatSelection={initialMode}
+      onDraft={(next) => (applied = next)}
+      onCommit={(next, reason, activeBeatId) => {
+        applied = next;
+        commits.push({ ranges: next, reason, activeBeatId });
+      }}
+      onSwitch={(beatId) => switched.push(beatId)}
+      onSelection={(selection) => selections.push(selection)}
+      onCancel={() => cancels.push(1)}
+    />
   );
+  const view = render(props(activeId, initialBeatSelection));
   return {
     editor: screen.getByRole("textbox", { name: "章节正文" }),
-    latest: () => committed,
+    /** 最后一次 **落定** 之后的范围。 */
+    latest: () => commits.at(-1)?.ranges ?? { ...initial },
+    /** 最后一次 draft **或** 落定之后的范围——回滚只走 draft，这条才看得见。 */
+    current: () => applied,
+    commits,
+    switched,
+    selections,
+    cancels,
+    /** 退出调整模式：所有 band 都不 active。 */
+    exitBeatMode: () => view.rerender(props(null, false)),
   };
 }
 
@@ -218,17 +268,31 @@ function endHandle() {
   return handle;
 }
 
+/**
+ * 按下，并把事件对象交回来——AC7 要读它的 `defaultPrevented`。
+ * `fireEvent.pointerDown` 只回一个布尔,读不出「有没有被拦」这件事本身。
+ */
+function pressAt(
+  target: HTMLElement | Window,
+  pointerId: number,
+  line: number,
+) {
+  const event = createEvent.pointerDown(target as HTMLElement, {
+    pointerId,
+    clientX: 150,
+    clientY: atLine(line),
+  });
+  fireEvent(target as HTMLElement, event);
+  return event;
+}
+
 function drag(
   target: HTMLElement | Window,
   pointerId: number,
   fromLine: number,
   toLine: number,
 ) {
-  fireEvent.pointerDown(target as HTMLElement, {
-    pointerId,
-    clientX: 150,
-    clientY: atLine(fromLine),
-  });
+  pressAt(target, pointerId, fromLine);
   fireEvent.pointerMove(window, {
     pointerId,
     clientX: 150,
@@ -239,6 +303,30 @@ function drag(
     clientX: 150,
     clientY: atLine(toLine),
   });
+}
+
+/**
+ * 按下即松开,中间**不跨段**。`moveTo` 给的是「动了,但还在同一行」那种,
+ * 用来证明判据是段落序号而不是有没有发过 pointermove。
+ */
+function tap(
+  target: HTMLElement | Window,
+  pointerId: number,
+  line: number,
+  moveTo: number = line,
+) {
+  const event = pressAt(target, pointerId, line);
+  fireEvent.pointerMove(window, {
+    pointerId,
+    clientX: 150,
+    clientY: atLine(moveTo),
+  });
+  fireEvent.pointerUp(window, {
+    pointerId,
+    clientX: 150,
+    clientY: atLine(moveTo),
+  });
+  return event;
 }
 
 /**
