@@ -1,0 +1,7 @@
+{"file": ".trellis/tasks/archive/2026-08/08-23-backend-backfill/research/write-api-contract.md", "reason": "评审的第一依据：请求体有没有多带字段、重排是不是整组、PATCH 有没有偷带 parentId/position"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "前端评审主要依据；必查「有没有另写一套」——写入链是不是真的只有一份"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "list 状态配 ref、planWork 依赖数组、查看时间三态；删时间点的级联同时动到这三条"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "顶栏保存指示与错误横条的组件形状"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "交叉评审专门盯重复实现：第二条写入链、第二套防抖、第二处失败措辞"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "只在开了后端线时需要：状态码约定与错误/日志不得含正文"}
+{"file": ".trellis/tasks/08-25-wire-the-writes/design.md", "reason": "对照本轮已定的取舍与记账（5.3 那张「建了但不接」的表），避免把已定的决策当成新发现报上来"}

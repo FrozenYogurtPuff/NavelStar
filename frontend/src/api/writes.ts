@@ -1,29 +1,66 @@
-import type { Material } from "../types";
+import type { Beat, Material, PlanNode, TextRef, TimeNode } from "../types";
 import { API_BASE } from "./client";
 import type { components, operations } from "./schema";
 
 /**
- * The writing half of the boundary. Stage 1 of the migration (parent design
- * 3.4) connects one slice at a time; 资料 is the first, so this file holds
- * the three material routes the 资料 pane actually calls, plus the shape every
- * other slice will reuse. (`PUT /materials/order` exists on the server; no
- * surface reorders 资料, and an endpoint nobody calls is an endpoint nobody
- * tests.)
+ * The writing half of the boundary: one function per route the interface
+ * actually calls, and nothing else.
  *
- * Two rules from the write contract (`research/write-api-contract.md`) are
- * load-bearing here and easy to lose:
+ * **These are wrappers, not a write mechanism.** Optimistic update, rollback,
+ * the in-flight epoch guard and the confirm-only-on-success rule all belong to
+ * one implementation shared by every slice (task design 1.7), specified in
+ * `wire-the-writes`'s `research/write-path-contract.md`. Nothing below decides
+ * any of it: each function sends one request and reports what came back.
+ *
+ * Two rules from the write contract
+ * (`08-23-backend-backfill/research/write-api-contract.md`) are load-bearing
+ * here and easy to lose:
  *
  *  - Requests carry **only the fields that endpoint writes**. The models are
- *    `extra="forbid"`, so a stray key is a 422 rather than a silent drop —
- *    which is why the bodies below are spelled out instead of spreading the
- *    caller's object.
+ *    `extra="forbid"`, so a stray key is a 422 rather than a silent drop. That
+ *    is why every body below is typed by `Body<O>` off the generated schema
+ *    rather than spread from the caller's domain object — and in particular why
+ *    a create body never carries that object's nested collections
+ *    (`POST /plan-nodes` takes no `textRefs`; each 对应正文 is its own row).
  *  - Responses carry `{revision}` and nothing the caller could compute. The
  *    optimistic update already knows what it wrote; a full echo would be a
- *    second truth.
+ *    second truth. Deletes add `deleted`, and the timeline's delete adds
+ *    `cleared`, because how far a cascade reached is the one thing the caller
+ *    cannot work out for itself.
  *
- * These functions are typed by hand rather than off `schema.ts`: the material
- * routes are not in the generated schema yet, because they land in the same
- * wave as this file. Regenerating is a separate step.
+ * The type aliases alone would not keep the two ends honest — a renamed field
+ * just renames the alias, and a wrapper that forwards its argument keeps
+ * compiling. What makes a backend change go red on the day it happens is the
+ * set of assertions in `contract.ts`; they are the check, these are the
+ * transport.
+ *
+ * ## Routes the server has that are deliberately absent here
+ *
+ * Task design 5.3, copied in full. **This is a ledger, not an oversight.**
+ * Whoever adds one of these surfaces wires its write in the same PR.
+ *
+ * | Route | Why it is not wired |
+ * | --- | --- |
+ * | `DELETE /beats/{id}`, `PUT /chapters/{id}/beats/order` | No surface deletes a beat, and none reorders one (grepped across `frontend/src`). A client function with no call site is a function nobody tests |
+ * | `POST` / `PATCH` / `DELETE /story-lines`, `PUT /story-lines/order` | Same reason: `Session` has no story-line mutation of any kind |
+ * | `PATCH /work` (renaming the work) | Same reason |
+ * | `GET /time-nodes/{id}/delete-impact` | The four things it counts — plan nodes, 对应正文, chapters pinned to the moment, card snapshots — are all reachable in the client now that `cards-into-the-package` has landed, and `timePointUsage` already computes the same numbers. It computes them *synchronously*, which is what `window.confirm` needs and an awaited round trip cannot give; a bulk 「全部删除」 would also turn into N round trips. The server's own count is not left unchecked — it comes back as `cleared` on the DELETE and is reconciled against there, one step later than the confirm |
+ * | `GET /concepts/{id}/delete-impact` | Same shape of reason: it feeds the 「连带失效 N 条关系」 confirm, on a surface this line must not touch (spec §7) |
+ *
+ * Two more that belong in the same ledger, found by the same grep:
+ *
+ * | Route | Why it is not wired |
+ * | --- | --- |
+ * | `PUT /materials/order` | No surface reorders 资料 |
+ * | `PUT /plan-nodes/{id}/text-refs/order` | Removing one 对应正文 leaves the others' `position` alone (`session.tsx` `removeTextRef` filters, it does not renumber), and nothing drags them. There is no order to send |
+ *
+ * `PUT /chapters/{id}/beat-ranges` — one whole group of beat ranges in one
+ * request — was on that list while the endpoint was being built. It is wired
+ * now (`putBeatRanges`), and it is the only route `session.tsx` sends a range
+ * through: the beat `PATCH` it uses carries a title, a colour or a tail flag.
+ * The `PATCH` still accepts `range` — one beat's range is a legitimate request
+ * and the transport does not get to decide otherwise — but a caller reaching
+ * for it to move a boundary is reaching for the bug described above.
  */
 
 /** `{"error": ..., "detail": ...}` — the shape every backend handler returns. */
@@ -38,6 +75,50 @@ export type WriteFailure = {
 export type WriteResult =
   | { ok: true; revision: number }
   | { ok: false; failure: WriteFailure };
+
+/**
+ * The request body one operation accepts, read straight out of the generated
+ * schema. Every slice takes its bodies from here; a hand-written one would be
+ * a second description of a wire that already has one, and the two parting
+ * company is a 422 at runtime rather than a red typecheck.
+ */
+type Body<O extends keyof operations> = operations[O] extends {
+  requestBody: { content: { "application/json": infer B } };
+}
+  ? B
+  : never;
+
+/**
+ * A patch body: the **keys** are the endpoint's, the **value types** the
+ * domain's. Both halves are doing work.
+ *
+ * The keys have to come from `schema.ts`, or a renamed backend field would go
+ * unnoticed — a key the domain model does not have resolves to `never`, so
+ * nothing at all can be passed for it, which is the shape a rename arrives in.
+ *
+ * The values cannot come from there. Every patch field on the far side is
+ * declared `X | None = None`, so the generated type says *everything* is
+ * nullable, while the handlers dump with `exclude_unset=True` — an explicit
+ * `null` is written through, not treated as "leave it alone". The two are not
+ * the same and the wire type cannot tell them apart; the domain model can. A
+ * beat's `range` and a node's `timePointId` really are clearable; a beat's
+ * title is not. So `null` survives here only where the domain keeps it, and
+ * `patchBeat(id, {title: null})` — which would otherwise typecheck and then
+ * store a null title — does not compile.
+ *
+ * Note the mapping carries **no `?` of its own**: it is homomorphic, so each
+ * key keeps whatever the generated body said about it. Writing `?` here would
+ * make every field optional no matter what the wire requires — the client would
+ * then be free to omit a field the server has started demanding, and the
+ * mismatch would surface as a 422 at runtime instead of a red typecheck.
+ * `contract.ts` asserts separately that a patch body has no required key at
+ * all; that assertion is only meaningful because this one preserves them.
+ */
+type Patch<O extends keyof operations, Domain> = {
+  [K in keyof Body<O>]: K extends keyof Domain
+    ? Exclude<Body<O>[K], null> | Extract<Domain[K], null>
+    : never;
+};
 
 function stringField(body: unknown, key: keyof ErrorBody): string | null {
   if (typeof body !== "object" || body === null) return null;
@@ -141,65 +222,155 @@ async function send(
   return { ok: true, revision };
 }
 
-/** Everything `PATCH /materials/{id}` is allowed to change. */
-export type MaterialPatch = Partial<Pick<Material, "title" | "useWhen" | "body">>;
+/**
+ * Deleting is the one write whose response says more than `revision`.
+ *
+ * A concept takes its relations with it, a plan node takes its subtree, a time
+ * node takes both and empties references besides — each in one server-side
+ * transaction. The caller clears the same set optimistically, so `deleted` is
+ * what the two accounts get reconciled against, not a list to apply. Applying
+ * it would make the optimistic clear pointless; comparing it is what catches
+ * the two having disagreed.
+ *
+ * `Extra` is how the one cascading delete carries `cleared` without there
+ * being a second result type and a second validator: the wording of
+ * `invalid_response` is the part an author reads, and two copies of it drift.
+ */
+export type DeletionResult<Extra = unknown> =
+  | ({ ok: true; revision: number; deleted: string[] } & Extra)
+  | { ok: false; failure: WriteFailure };
 
+/**
+ * The reference groups a cascading delete emptied but did not delete: rows that
+ * still exist with one field blanked. Only `DELETE /time-nodes/{id}` reaches
+ * that far.
+ */
+export type ClearedRefs = components["schemas"]["Cleared"];
+
+/** A delete whose response also accounts for what it cleared. */
+export type CascadeResult = DeletionResult<{ cleared: ClearedRefs }>;
+
+/**
+ * Keyed off `ClearedRefs` rather than spelled out: a group the backend adds,
+ * renames or drops fails here at the `satisfies`, or at the return below,
+ * instead of arriving as a silently missing account.
+ */
+const CLEARED_GROUPS = [
+  "planNodes",
+  "textRefs",
+  "chapters",
+  "cards",
+] as const satisfies readonly (keyof ClearedRefs)[];
+
+function idList(value: unknown): string[] | null {
+  return Array.isArray(value) &&
+    value.every((entry): entry is string => typeof entry === "string")
+    ? (value as string[])
+    : null;
+}
+
+function clearedOf(value: unknown): ClearedRefs | null {
+  if (typeof value !== "object" || value === null) return null;
+  const groups = value as Record<string, unknown>;
+  const cleared = {} as Record<(typeof CLEARED_GROUPS)[number], string[]>;
+  for (const group of CLEARED_GROUPS) {
+    const ids = idList(groups[group]);
+    if (ids === null) return null;
+    cleared[group] = ids;
+  }
+  return cleared;
+}
+
+/**
+ * One deletion. `cascades` is the only thing that separates the timeline's
+ * delete from every other one, so it is an argument rather than a second
+ * function.
+ */
+async function sendDeletion(path: string): Promise<DeletionResult>;
+async function sendDeletion(path: string, cascades: true): Promise<CascadeResult>;
+async function sendDeletion(
+  path: string,
+  cascades?: true,
+): Promise<DeletionResult | CascadeResult> {
+  const answered = await request(path, "DELETE");
+  if (!answered.ok) return answered;
+
+  // Same reasoning as the missing-revision case above: without the list there
+  // is nothing to reconcile against, and reporting success would assert an
+  // agreement that was never checked. Which list went missing is worth saying —
+  // it is the difference between a stale client and a half-built cascade — but
+  // it is said from one place, because the wording is what an author reads.
+  const incomplete = (missing: string): DeletionResult & CascadeResult => ({
+    ok: false,
+    failure: { kind: "invalid_response", detail: `删除响应里没有${missing}。` },
+  });
+
+  const payload = answered.payload as
+    | { deleted?: unknown; cleared?: unknown }
+    | null;
+  const revision = revisionOf(answered.payload);
+  const deleted = idList(payload?.deleted);
+  if (revision === null || deleted === null) return incomplete(" revision 与 deleted");
+  if (!cascades) return { ok: true, revision, deleted };
+
+  const cleared = clearedOf(payload?.cleared);
+  if (cleared === null) return incomplete("级联清空的那份账 cleared");
+  return { ok: true, revision, deleted, cleared };
+}
+
+const id = encodeURIComponent;
+
+// ---------------------------------------------------------------------------
+// 资料
+// ---------------------------------------------------------------------------
+
+export type MaterialCreateBody = Body<"post_material_materials_post">;
+
+/** Everything `PATCH /materials/{id}` is allowed to change. */
+export type MaterialPatch = Patch<
+  "patch_material_materials__material_id__patch",
+  Material
+>;
+
+/**
+ * The caller holds a whole `Material`; the endpoint writes five fields of it.
+ * Naming them one at a time — into a body the schema types — is what keeps a
+ * later field on the domain object from riding along into an `extra="forbid"`
+ * model as a 422.
+ */
 export function createMaterial(material: Material): Promise<WriteResult> {
-  return send("/materials", "POST", {
+  const body: MaterialCreateBody = {
     id: material.id,
     position: material.position,
     title: material.title,
     useWhen: material.useWhen,
     body: material.body,
-  });
+  };
+  return send("/materials", "POST", body);
 }
 
 export function patchMaterial(
-  id: string,
+  materialId: string,
   patch: MaterialPatch,
 ): Promise<WriteResult> {
-  return send(`/materials/${encodeURIComponent(id)}`, "PATCH", patch);
+  return send(`/materials/${id(materialId)}`, "PATCH", patch);
 }
 
-export function deleteMaterial(id: string): Promise<WriteResult> {
-  return send(`/materials/${encodeURIComponent(id)}`, "DELETE");
+/**
+ * 资料 has no dependents, so its `deleted` is always the one id the caller
+ * already removed — nothing to reconcile, and this narrows to `revision` like
+ * any other write.
+ */
+export function deleteMaterial(materialId: string): Promise<WriteResult> {
+  return send(`/materials/${id(materialId)}`, "DELETE");
 }
 
 // ---------------------------------------------------------------------------
 // 设定卡与关系卡
 // ---------------------------------------------------------------------------
 
-/**
- * The card half of the boundary — transport only.
- *
- * **These are wrappers, not a write mechanism.** Optimistic update, rollback,
- * the in-flight epoch guard and the confirm-only-on-success rule all belong to
- * one implementation shared by every slice (task design 1.7), and that
- * implementation is specified in `wire-the-writes`'s
- * `research/write-path-contract.md`. Nothing below decides any of it: each
- * function sends one request and reports what came back.
- *
- * Bodies are typed off `schema.ts`'s `operations[...]` rather than spelled out
- * again here. The material routes above predate the generated schema and are
- * hand-typed for that reason; the card routes are in it, so a hand-written
- * body would be a second description of a wire that already has one — and the
- * models are `extra="forbid"`, so the two parting company is a 422 at runtime
- * rather than a red typecheck.
- *
- * `GET /concepts/{id}/delete-impact` is deliberately absent: it feeds the
- * 「连带失效 N 条关系」 confirm, which lives on a surface this line must not
- * touch (spec §7). Same rule the materials note above states — an endpoint
- * nobody calls is an endpoint nobody tests.
- */
-
 /** Which of the two card tables a route is addressing. */
 export type CardKindPath = "concept" | "relation";
-
-type Body<O extends keyof operations> = operations[O] extends {
-  requestBody: { content: { "application/json": infer B } };
-}
-  ? B
-  : never;
 
 export type ConceptCreateBody = Body<"post_concept_concepts_post">;
 export type ConceptPatchBody = Body<"patch_concept_concepts__concept_id__patch">;
@@ -208,46 +379,6 @@ export type RelationPatchBody = Body<"patch_relation_relations__relation_id__pat
 export type CardTextBody = Body<"put_card_text_cards__kind___card_id__text_put">;
 export type CardExistenceBody =
   Body<"patch_card_existence_cards__kind___card_id__existence_patch">;
-
-/**
- * Deleting a card is the one write whose response says more than `revision`.
- *
- * A concept takes its relations with it, in one server-side transaction. The
- * caller clears the same set optimistically, so `deleted` is what the two
- * accounts get reconciled against — not a list to apply. Applying it would
- * make the optimistic clear pointless; comparing it is what catches the two
- * having disagreed.
- */
-export type DeletionResult =
-  | { ok: true; revision: number; deleted: string[] }
-  | { ok: false; failure: WriteFailure };
-
-async function sendDeletion(path: string): Promise<DeletionResult> {
-  const answered = await request(path, "DELETE");
-  if (!answered.ok) return answered;
-
-  const revision = revisionOf(answered.payload);
-  const deleted = (answered.payload as { deleted?: unknown } | null)?.deleted;
-  if (
-    revision === null ||
-    !Array.isArray(deleted) ||
-    !deleted.every((id): id is string => typeof id === "string")
-  ) {
-    // Same reasoning as the missing-revision case above: without the list
-    // there is nothing to reconcile against, and reporting success would
-    // assert an agreement that was never checked.
-    return {
-      ok: false,
-      failure: {
-        kind: "invalid_response",
-        detail: "删除响应里没有 revision 与 deleted。",
-      },
-    };
-  }
-  return { ok: true, revision, deleted };
-}
-
-const id = encodeURIComponent;
 
 export function createConcept(body: ConceptCreateBody): Promise<WriteResult> {
   return send("/concepts", "POST", body);
@@ -456,4 +587,207 @@ export async function restoreHistoryVersion(
 ): Promise<Fetched<HistoryRestoreResponse>> {
   const answered = await request(`/history/${id(versionId)}/restore`, "POST");
   return checked(answered, isRestoreResponse, "还原");
+}
+
+// ---------------------------------------------------------------------------
+// 正文与节拍
+// ---------------------------------------------------------------------------
+
+export type ChapterTextBody = Body<"put_chapter_text_chapters__chapter_id__text_put">;
+export type BeatCreateBody = Body<"post_beat_chapters__chapter_id__beats_post">;
+export type BeatPatchBody = Patch<"patch_beat_beats__beat_id__patch", Beat>;
+export type BeatRangesBody =
+  Body<"put_beat_ranges_chapters__chapter_id__beat_ranges_put">;
+
+/**
+ * The whole chapter text, every time. `wordCount` and `version` come back
+ * derived on the next read; neither is sent, and neither is echoed here.
+ */
+export function saveChapterText(
+  chapterId: string,
+  body: ChapterTextBody,
+): Promise<WriteResult> {
+  return send(`/chapters/${id(chapterId)}/text`, "PUT", body);
+}
+
+export function createBeat(
+  chapterId: string,
+  body: BeatCreateBody,
+): Promise<WriteResult> {
+  return send(`/chapters/${id(chapterId)}/beats`, "POST", body);
+}
+
+/**
+ * A beat lives under its chapter but is addressed by its own id — the contract
+ * nests one level and only to name a collection, never `/chapters/{c}/beats/{b}`.
+ */
+export function patchBeat(
+  beatId: string,
+  body: BeatPatchBody,
+): Promise<WriteResult> {
+  return send(`/beats/${id(beatId)}`, "PATCH", body);
+}
+
+/**
+ * Every range in the chapter, in one transaction — never one `PATCH` per beat.
+ *
+ * The server validates a new range against the ranges its siblings currently
+ * hold (`backend/manuscript.py` `_validate_no_overlap`), so sending a group one
+ * at a time walks through states the batch never has. Dragging the boundary
+ * between `A[0,10]` and `B[10,20]` rightwards to 14 means `A[0,14]` overlaps
+ * the stored `B[10,20]` if A goes first; dragging leftwards inverts which order
+ * works. **No fixed per-beat order is right in both directions** — and the bug
+ * only shows on one drag direction, which is exactly the shape that survives a
+ * review. `update_beat_ranges` writes the whole batch before it validates, so
+ * the intermediate state never exists (task design 3.1B, approved 2026-08-26).
+ *
+ * The body must name **every** beat in the chapter, not just the moved ones:
+ * the handler rejects a set that is not exactly the chapter's beats, which is
+ * what makes a replay of this request idempotent rather than partial.
+ */
+export function putBeatRanges(
+  chapterId: string,
+  body: BeatRangesBody,
+): Promise<WriteResult> {
+  return send(`/chapters/${id(chapterId)}/beat-ranges`, "PUT", body);
+}
+
+// ---------------------------------------------------------------------------
+// 故事计划
+// ---------------------------------------------------------------------------
+
+export type PlanNodeCreateBody = Body<"post_plan_node_plan_nodes_post">;
+export type PlanNodePatchBody = Patch<
+  "patch_plan_node_plan_nodes__node_id__patch",
+  PlanNode
+>;
+export type PlanNodeOrderBody =
+  Body<"put_node_order_story_lines__line_id__node_order_put">;
+export type TextRefCreateBody =
+  Body<"post_text_ref_plan_nodes__node_id__text_refs_post">;
+export type TextRefPatchBody = Patch<
+  "patch_text_ref_text_refs__ref_id__patch",
+  TextRef
+>;
+
+/**
+ * The body has no `textRefs`, and that is the contract's own emphasis: a new
+ * node has no 对应正文, and one that did would still have to build each ref
+ * through its own route. A server that accepted the key silently would hand
+ * the client a 200 for something it never stored.
+ */
+export function createPlanNode(
+  body: PlanNodeCreateBody,
+): Promise<WriteResult> {
+  return send("/plan-nodes", "POST", body);
+}
+
+export function patchPlanNode(
+  nodeId: string,
+  body: PlanNodePatchBody,
+): Promise<WriteResult> {
+  return send(`/plan-nodes/${id(nodeId)}`, "PATCH", body);
+}
+
+/** Takes the whole subtree with it; `deleted` is how far it actually reached. */
+export function deletePlanNode(nodeId: string): Promise<DeletionResult> {
+  return sendDeletion(`/plan-nodes/${id(nodeId)}`);
+}
+
+/**
+ * The complete new order of one parent's children, never "move to slot N" —
+ * that is what makes a replay idempotent and keeps the half-applied states a
+ * `position` unique constraint would reject out of the interface entirely.
+ *
+ * It hangs off the line rather than the parent node because a root-level node's
+ * `parentId` is `null` and cannot appear in a path; carrying it in the body
+ * covers root and non-root with one route.
+ */
+export function reorderPlanNodes(
+  lineId: string,
+  body: PlanNodeOrderBody,
+): Promise<WriteResult> {
+  return send(`/story-lines/${id(lineId)}/node-order`, "PUT", body);
+}
+
+export function createTextRef(
+  nodeId: string,
+  body: TextRefCreateBody,
+): Promise<WriteResult> {
+  return send(`/plan-nodes/${id(nodeId)}/text-refs`, "POST", body);
+}
+
+export function patchTextRef(
+  refId: string,
+  body: TextRefPatchBody,
+): Promise<WriteResult> {
+  return send(`/text-refs/${id(refId)}`, "PATCH", body);
+}
+
+export function deleteTextRef(refId: string): Promise<DeletionResult> {
+  return sendDeletion(`/text-refs/${id(refId)}`);
+}
+
+// ---------------------------------------------------------------------------
+// 时间轴
+// ---------------------------------------------------------------------------
+
+export type TimeNodeCreateBody = Body<"post_time_node_time_nodes_post">;
+export type TimeNodePatchBody = Patch<
+  "patch_time_node_time_nodes__node_id__patch",
+  TimeNode
+>;
+export type TimeNodeLocationBody =
+  Body<"put_time_node_location_time_nodes__node_id__location_put">;
+
+export function createTimeNode(
+  body: TimeNodeCreateBody,
+): Promise<WriteResult> {
+  return send("/time-nodes", "POST", body);
+}
+
+/**
+ * Title and description only. Moving a node is `relocateTimeNode`, and the
+ * split is deliberate: a patch that could also change `parentId` would let a
+ * move land as a reparent with no sibling order, which is precisely the
+ * half-applied state the order-shaped routes exist to prevent.
+ */
+export function patchTimeNode(
+  nodeId: string,
+  body: TimeNodePatchBody,
+): Promise<WriteResult> {
+  return send(`/time-nodes/${id(nodeId)}`, "PATCH", body);
+}
+
+/**
+ * A move crosses parents, so it is not a pure reorder: the target parent and
+ * that parent's complete new sibling order travel together, which keeps it
+ * idempotent all the same.
+ */
+export function relocateTimeNode(
+  nodeId: string,
+  body: TimeNodeLocationBody,
+): Promise<WriteResult> {
+  return send(`/time-nodes/${id(nodeId)}/location`, "PUT", body);
+}
+
+/**
+ * Its own route rather than a flag on DELETE (`08-14` PRD:154). Dissolving
+ * removes the grouping only: the moments inside rise to the parent in place,
+ * and no snapshot or reference is touched. Nothing is deleted, so nothing comes
+ * back but the revision.
+ */
+export function dissolveTimeNode(nodeId: string): Promise<WriteResult> {
+  return send(`/time-nodes/${id(nodeId)}/dissolve`, "POST");
+}
+
+/**
+ * The one delete that reaches past its own subtree. `deleted` accounts for the
+ * moments themselves; `cleared` accounts for the rows that survive with a
+ * reference blanked — plan nodes, 对应正文, chapters pinned to the moment, card
+ * snapshots. The client clears the same six things optimistically, so both
+ * lists are there to be compared against what it already did.
+ */
+export function deleteTimeNode(nodeId: string): Promise<CascadeResult> {
+  return sendDeletion(`/time-nodes/${id(nodeId)}`, true);
 }

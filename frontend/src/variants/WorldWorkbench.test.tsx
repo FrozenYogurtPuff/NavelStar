@@ -40,9 +40,19 @@ const stops = () =>
     .getAllByRole("button")
     .map((button) => button.getAttribute("aria-label") ?? "");
 
-/** Which moment the rail says it is showing, by name. */
+/**
+ * Which moment the rail marks as the one being viewed, by name.
+ *
+ * 轨上方那句「正在看 X」撤掉之后，这件事由选中那一格的 `aria-current` 说——也就是
+ * 读屏用户听到的那一份。改这条断言的读法而不是删掉它：它问的还是同一件事，只是
+ * 换成从**说给人听的那个出口**问。
+ */
 const viewing = () =>
-  screen.getByText(/^正在看/).textContent?.replace("正在看", "").trim();
+  within(rail())
+    .getByRole("button", { current: true })
+    .getAttribute("aria-label")
+    ?.replace(/^(查看|展开) /, "")
+    .replace(/ · 更新$/, "");
 
 const view = (title: string | RegExp) =>
   fireEvent.click(
@@ -570,16 +580,16 @@ describe("world page: stepping between versions", () => {
   it("offers a way back to whatever moment the manuscript is at", () => {
     openWorld();
     view("南市火后");
-    expect(screen.getByLabelText("当前时刻")).not.toBeDisabled();
+    expect(screen.getByLabelText("回到此刻")).not.toBeDisabled();
 
-    fireEvent.click(screen.getByLabelText("当前时刻"));
+    fireEvent.click(screen.getByLabelText("回到此刻"));
     // 光标在第三章,推出来的此刻是青绫抵司。名字要断言到——只查按钮变灰的话,
     // 这条在此刻还没接上、一路回到「初始」的年代也照样通过。
     expect(viewing()).toBe("青绫抵司");
     expect(description()).toHaveValue(
       "巡夜司夜官。已认出青绫纸来自北衙内库，仍未拆信。开始考虑是否越界。",
     );
-    expect(screen.getByLabelText("当前时刻")).toBeDisabled();
+    expect(screen.getByLabelText("回到此刻")).toBeDisabled();
   });
 });
 
@@ -606,6 +616,31 @@ describe("此刻: one clock, and each page's own viewing time", () => {
     expect(viewing()).toBe("名册被点");
   });
 
+  /**
+   * 「此刻 X ⚠ 某页正在查看「Y」」要相对**整条栏**居中，不是相对「这段文字 + 那颗
+   * 按钮」居中。
+   *
+   * jsdom 量不了像素，所以这里钉的是**区分对错的那个结构**。做错的写法只有一种
+   * 形状：把文字和按钮排进同一条 flex 流再 `justify-center`——那样按钮必然是被居
+   * 中那一层的后代，它有多宽，文字就往左偏多少，而它的宽度取决于当下有几页在漂移。
+   * 按钮不在那一层里，就是「把按钮拿掉，文字一个像素都不会动」的可断言写法。
+   */
+  it("centres the strip on the whole bar, not on the strip plus its button", () => {
+    openWorld();
+    view("结案前夜");
+
+    const strip = nowStrip();
+    const back = within(strip).getByLabelText("世界观页回到此刻");
+    const centred = within(strip).getByText(/正在查看/).closest("div");
+
+    // 居中的是这一整段话，此刻与漂移警告在同一层里。
+    expect(centred).toHaveTextContent(/此刻\s*青绫抵司/);
+    // 而按钮不在这一层里——它的宽度进不来，也就推不动这段文字。
+    expect(centred?.contains(back)).toBe(false);
+    // 按钮还在栏上，在末尾那一格（右侧）。
+    expect(strip.lastElementChild?.contains(back)).toBe(true);
+  });
+
   it("says so in the top bar once the world page is dialed away", () => {
     openWorld();
     view("结案前夜");
@@ -614,9 +649,9 @@ describe("此刻: one clock, and each page's own viewing time", () => {
     // 拨动的是查看时间,此刻本身没有跟着走——它没有反向写入的口子。
     expect(nowStrip()).toHaveTextContent(/此刻\s*青绫抵司/);
 
-    fireEvent.click(screen.getByLabelText("世界观页回到当前时刻"));
+    fireEvent.click(screen.getByLabelText("世界观页回到此刻"));
     expect(viewing()).toBe("青绫抵司");
-    expect(screen.queryByLabelText("世界观页回到当前时刻")).toBeNull();
+    expect(screen.queryByLabelText("世界观页回到此刻")).toBeNull();
   });
 
   it("leaves the write page where the caret put it", () => {

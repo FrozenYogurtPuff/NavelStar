@@ -15,6 +15,21 @@ import {
 } from "./manuscript";
 import type { BeatRangeUpdate, BeatTextRange, WritingTarget } from "./types";
 
+/**
+ * 按这些键，作者是在挑位置，不是在写字。方向键、行首行尾、翻页——
+ * 都是刻意把光标放到某处，所以标记应该重新出现。
+ */
+const CARET_PLACEMENT_KEYS = new Set([
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+]);
+
 export type ManuscriptSelection = {
   /** UTF-16 offsets in the current plain-text chapter. */
   from: number;
@@ -238,6 +253,30 @@ export function PlainTextManuscript({
   const panelRef = useRef<HTMLDivElement>(null);
   const previousChapterRef = useRef<string | null>(null);
   const lastEditorTextRef = useRef(text);
+  /**
+   * 输入法正在组合一个字的时候为 `true`（`compositionstart` 到 `compositionend`）。
+   *
+   * 拼音、注音、假名这些输入法在真正上屏之前，会把候选串一路写进 contentEditable
+   * 里，每敲一个字母都发一次 `input`。那串东西**不是作者写下的字**，是输入法的
+   * 工作台。把它当成正文会连出三件错事：
+   *
+   *  1. 节拍范围跟着它一路重算，标记在屏幕上跳；
+   *  2. 防抖只有 300 毫秒，组合中一停顿，`ni hv` 这样的半成品就落进包里了——
+   *     这一条不是观感问题，是**数据问题**；
+   *  3. 光标旁的标记跟着候选串跑。
+   *
+   * 所以组合期间这三件一件都不做，等 `compositionend` 一次性做完。
+   */
+  const composingRef = useRef(false);
+  /**
+   * 光标旁那颗 ✦ 只跟「刻意放置光标」走，不跟「打字把光标推着走」走。
+   *
+   * 判据是**这一次光标移动是不是打字造成的**，不是**距上一次输入过了多久**：
+   * 后者是个新的时间阈值，正在写的人只要停顿够久就又会被它戳一下。
+   * 打字（含输入法组合）把它置真并当场藏掉标记；鼠标点击、方向键、拖选把它置假，
+   * 之后原来那 3 秒淡出照旧。
+   */
+  const caretMovedByInputRef = useRef(false);
   const previousResetTokenRef = useRef(resetSelectionToken);
   const onTextChangeRef = useRef(onTextChange);
   const onSelectionChangeRef = useRef(onSelectionChange);
@@ -284,7 +323,11 @@ export function PlainTextManuscript({
 
   const setPanelVisibility = useCallback((open: boolean) => {
     setPanelOpen(open);
-    setMarkerVisible(!open && focusRef.current !== null);
+    // 关掉卡片会把小标记放出来——但打字造成的那次「关卡片」不算，否则
+    // `syncSelection` 里紧跟着的这一句会把上一行刚藏起来的标记又放回去。
+    setMarkerVisible(
+      !open && focusRef.current !== null && !caretMovedByInputRef.current,
+    );
     if (open) setMarkerHovered(false);
   }, []);
 
@@ -300,6 +343,17 @@ export function PlainTextManuscript({
     setPanelVisibility(false);
     onSelectionChangeRef.current?.(null);
   }, [setPanelVisibility]);
+
+  /** 打字：标记当场就藏，不等那 3 秒，也不等下一次 `syncSelection`。 */
+  const markCaretMovedByInput = useCallback(() => {
+    caretMovedByInputRef.current = true;
+    setMarkerVisible(false);
+  }, []);
+
+  /** 刻意放置光标：鼠标点击、方向键、拖选。之后标记可以再出现。 */
+  const markCaretPlacedDeliberately = useCallback(() => {
+    caretMovedByInputRef.current = false;
+  }, []);
 
   const measureBeatVisuals = useCallback(() => {
     const editor = editorRef.current;
@@ -402,6 +456,10 @@ export function PlainTextManuscript({
   }, [beatBands]);
 
   const syncSelection = useCallback(() => {
+    // 组合期间不动光标旁那些东西。守在这里而不是在每个调用点：`onInput`、
+    // `onKeyUp`（组合中每敲一个字母都发）、`onMouseUp`、`onScroll` 与
+    // `document` 上那个 `selectionchange` 监听都走这一条路，守一处就够。
+    if (composingRef.current) return;
     const editor = editorRef.current;
     const scroll = scrollRef.current;
     const nativeSelection = window.getSelection();
@@ -554,7 +612,7 @@ export function PlainTextManuscript({
 
     focusRef.current = nextFocus;
     setFocus(nextFocus);
-    setMarkerVisible(!hasTextRange);
+    setMarkerVisible(!hasTextRange && !caretMovedByInputRef.current);
     setMarkerHovered(false);
     onSelectionChangeRef.current?.(nextFocus);
     // A fresh non-empty selection opens the card. A fresh caret only exposes the small marker.
@@ -563,6 +621,22 @@ export function PlainTextManuscript({
       setPanelVisibility(hasTextRange);
     }
   }, [setPanelVisibility]);
+
+  /**
+   * 把编辑器里现在这份文本交出去，顺带把光标旁那些东西对齐一次。
+   *
+   * `onInput` 与 `onCompositionEnd` 走的是同一条路——上屏那一刻和普通敲一个字，
+   * 对这一层来说是同一件事：文本变成了这个样子。
+   */
+  const commitEditorText = useCallback(
+    (editor: HTMLElement) => {
+      const next = normalizeEditorText(editor);
+      lastEditorTextRef.current = next;
+      onTextChangeRef.current(next);
+      syncSelection();
+    },
+    [syncSelection],
+  );
 
   useLayoutEffect(() => {
     const editor = editorRef.current;
@@ -1146,8 +1220,10 @@ export function PlainTextManuscript({
   const closePanel = useCallback(() => {
     // Do not clear the native range. The author can still see what is focused and reopen
     // the card from the marker at its lower-right edge.
+    // 亲手关卡片是刻意的动作，所以标记该露出来。
+    markCaretPlacedDeliberately();
     setPanelVisibility(false);
-  }, [setPanelVisibility]);
+  }, [markCaretPlacedDeliberately, setPanelVisibility]);
 
   const activeVisual = beatVisuals.find((visual) => visual.active) ?? null;
   const beatModeActive = beatBands.some((band) => band.active);
@@ -1243,6 +1319,7 @@ export function PlainTextManuscript({
           spellCheck={false}
           className="relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 font-serif text-[20px] leading-[2.15] tracking-[0.01em] text-[#302d2a] outline-none caret-[#9a5a00] empty:before:pointer-events-none empty:before:text-[#b8afa6] empty:before:content-['在这里开始写这一章……']"
           onPointerDown={(event) => {
+            markCaretPlacedDeliberately();
             lastEditorPointerRef.current = {
               x: event.clientX,
               y: event.clientY,
@@ -1250,11 +1327,32 @@ export function PlainTextManuscript({
             };
             beginInitialBeatSelection(event);
           }}
+          onKeyDown={(event) => {
+            // 挑位置的键，不是写字的键。组合期间浏览器发的是 `Process`/229，
+            // 落不进这张表，所以选候选字不会把标记放出来。
+            if (CARET_PLACEMENT_KEYS.has(event.key)) {
+              markCaretPlacedDeliberately();
+            }
+          }}
+          onCompositionStart={() => {
+            composingRef.current = true;
+            // 组合也是打字。这里必须显式写一笔：候选串期间没有 `input` 能走到
+            // 下面那条路（被 `composingRef` 挡掉了），光标却确实被输入推着走。
+            markCaretMovedByInput();
+          }}
+          onCompositionEnd={(event) => {
+            composingRef.current = false;
+            // 上屏的那一下由这里交出去，不等下一个 `input`：浏览器之间
+            // `compositionend` 与最后一个 `input` 谁先谁后并不一致，等它就有可能
+            // 等不到。两个都到了也无妨——文本一样，第二次是空操作。
+            commitEditorText(event.currentTarget);
+          }}
           onInput={(event) => {
-            const next = normalizeEditorText(event.currentTarget);
-            lastEditorTextRef.current = next;
-            onTextChangeRef.current(next);
-            syncSelection();
+            // 置位在组合守卫之前：组合期间的 `input` 在下一行就掉头了，
+            // 但它一样是打字。
+            markCaretMovedByInput();
+            if (composingRef.current) return;
+            commitEditorText(event.currentTarget);
           }}
           onMouseUp={() => {
             syncSelection();

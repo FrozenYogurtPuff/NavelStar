@@ -82,7 +82,6 @@ export function VersionRail({
     ? Math.max(...bands.map((band) => band.depth)) + 1
     : 0;
 
-  const viewing = ticks.find((tick) => tick.viewing && !tick.folded);
   const back = stepUpdate(currentWork, card, viewingId, -1);
   const ahead = stepUpdate(currentWork, card, viewingId, 1);
 
@@ -179,15 +178,12 @@ export function VersionRail({
 
   return (
     <div className="rounded-xl border border-[#e4ddd5] bg-[#faf7f1] px-3 pb-2 pt-2.5">
-      <div className="mb-1.5 flex items-center justify-between text-[12px] text-[#a0958a]">
-        <span>
-          正在看 <span className="text-[#5a5149]">{viewing?.title ?? "初始"}</span>
-        </span>
+      <div className="mb-1.5 flex items-center justify-end text-[12px] text-[#a0958a]">
         {/* Back to whatever moment the manuscript is at — the point of the
             world page following the caret rather than keeping its own clock. */}
         <button
           type="button"
-          aria-label="当前时刻"
+          aria-label="回到此刻"
           disabled={viewingId === nowId}
           onClick={() => onView(nowId)}
           className={`rounded-md px-2 py-0.5 text-[14px] transition ${
@@ -196,7 +192,7 @@ export function VersionRail({
               : "text-[#9a5a00] hover:bg-white"
           }`}
         >
-          ⟳ 当前时刻
+          ⟳ 回到此刻
         </button>
       </div>
       <div className="flex items-center gap-2">
@@ -255,6 +251,13 @@ export function VersionRail({
                   key={`${tick.id ?? "initial"}-${index}`}
                   type="button"
                   aria-label={label}
+                  /*
+                    正在看的是哪一个，**只剩这里说得出来**。轨上方那句「正在看
+                    X」撤掉之后，选中态就只剩下高亮环与加粗——两样都是纯视觉的，
+                    读屏用户听不到，测试也问不到。`aria-current` 把它变回一件可以
+                    被问到的事，而不是只有看得见的人才知道的事。
+                  */
+                  aria-current={tick.viewing ? "true" : undefined}
                   onClick={() => {
                     if (dragged.current) {
                       dragged.current = false;

@@ -1,19 +1,39 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  createBeat,
   createConcept,
+  createPlanNode,
   createRelation,
+  createTextRef,
+  createTimeNode,
   deleteCardSnapshot,
   deleteConcept,
+  deletePlanNode,
   deleteRelation,
+  deleteTextRef,
+  deleteTimeNode,
+  dissolveTimeNode,
+  patchBeat,
   patchCardExistence,
   patchConcept,
+  patchPlanNode,
   patchRelation,
+  patchTextRef,
+  patchTimeNode,
   putCardText,
+  relocateTimeNode,
+  reorderPlanNodes,
+  saveChapterText,
 } from "./writes";
 
 /**
- * 卡片写入的**传输层**测试——只管一件事：一次调用发出去的是不是那一个请求，
+ * 写入的**传输层**测试——只管一件事：一次调用发出去的是不是那一个请求，
  * 回来的东西有没有被如实报告。
+ *
+ * 请求体一律断言**完整键集合**（`toEqual`，不是 `toMatchObject`）。后端写入模型
+ * 是 `extra="forbid"`：多一个键是 422，不是被忽略；少一个必填键同样是 422。部分
+ * 匹配对这两种错法都是绿的——发空对象也「不含 textRefs」，注入 `parentId` 也照样
+ * 「包含 title」。断言完整键集合才是这一层唯一守得住的东西。
  *
  * 乐观更新、失败回滚、在飞请求的 epoch 守卫、confirm 只在成功后跑——这些一概
  * 不在这里，也不在被测的那个文件里。它们归 `wire-the-writes` 的那份规格，全项
@@ -92,9 +112,19 @@ describe("卡片写入 · 发出去的是哪一个请求", () => {
       description: "",
     });
 
-    expect(sent(spy).url).toBe("/api/relations");
-    expect(sent(spy).method).toBe("POST");
-    expect(sent(spy).body).toMatchObject({ aId: "k1", bId: "k2" });
+    expect(sent(spy)).toEqual({
+      url: "/api/relations",
+      method: "POST",
+      body: {
+        id: "r9",
+        aId: "k1",
+        bId: "k2",
+        type: "关联",
+        directed: false,
+        description: "",
+      },
+      contentType: "application/json",
+    });
   });
 
   it("patches a relation at its own id", async () => {
@@ -112,14 +142,17 @@ describe("卡片写入 · 发出去的是哪一个请求", () => {
     await putCardText("concept", "k1", { timePointId: null, text: "初始那一版" });
     await putCardText("relation", "r1", { timePointId: "t3", text: "t3 那一版" });
 
-    expect(sent(spy, 0)).toMatchObject({
+    expect(sent(spy, 0)).toEqual({
       url: "/api/cards/concept/k1/text",
       method: "PUT",
       body: { timePointId: null, text: "初始那一版" },
+      contentType: "application/json",
     });
-    expect(sent(spy, 1)).toMatchObject({
+    expect(sent(spy, 1)).toEqual({
       url: "/api/cards/relation/r1/text",
+      method: "PUT",
       body: { timePointId: "t3", text: "t3 那一版" },
+      contentType: "application/json",
     });
   });
 
@@ -161,7 +194,12 @@ describe("卡片写入 · 删除要拿回连带删掉的那一份账", () => {
     const spy = capture(200, { revision: 12, deleted: ["k1", "rel1", "rel2"] });
     const result = await deleteConcept("k1");
 
-    expect(sent(spy)).toMatchObject({ url: "/api/concepts/k1", method: "DELETE" });
+    expect(sent(spy)).toEqual({
+      url: "/api/concepts/k1",
+      method: "DELETE",
+      body: undefined,
+      contentType: undefined,
+    });
     expect(result).toEqual({
       ok: true,
       revision: 12,
@@ -249,5 +287,320 @@ describe("卡片写入 · 失败是怎么命名的", () => {
       ok: false,
       failure: { kind: "invalid_response" },
     });
+  });
+});
+
+describe("正文与节拍 · 发出去的是哪一个请求", () => {
+  it("puts the whole chapter text at the chapter's own route", async () => {
+    const spy = capture(200, { revision: 21 });
+    const result = await saveChapterText("c3", { text: "第一段。\n\n第二段。" });
+
+    expect(sent(spy)).toEqual({
+      url: "/api/chapters/c3/text",
+      method: "PUT",
+      body: { text: "第一段。\n\n第二段。" },
+      contentType: "application/json",
+    });
+    expect(result).toEqual({ ok: true, revision: 21 });
+  });
+
+  it("posts a beat under its chapter, with the id the client generated", async () => {
+    const spy = capture(200, { revision: 22 });
+    await createBeat("c3", {
+      id: "b9",
+      position: 2,
+      title: "新节拍",
+      range: null,
+      color: "#64748b",
+      tailFollowing: false,
+    });
+
+    expect(sent(spy)).toEqual({
+      url: "/api/chapters/c3/beats",
+      method: "POST",
+      body: {
+        id: "b9",
+        position: 2,
+        title: "新节拍",
+        range: null,
+        color: "#64748b",
+        tailFollowing: false,
+      },
+      contentType: "application/json",
+    });
+  });
+
+  it("patches a beat at its own id, not nested under the chapter", async () => {
+    // 契约只嵌一层，且只在父级用来标识子集合时才嵌。改一个已有节拍不需要章。
+    const spy = capture(200, { revision: 23 });
+    await patchBeat("b1", { range: { start: 0, end: 40 } });
+
+    expect(sent(spy)).toEqual({
+      url: "/api/beats/b1",
+      method: "PATCH",
+      body: { range: { start: 0, end: 40 } },
+      contentType: "application/json",
+    });
+  });
+
+  it("sends a beat that could not be placed as an explicit null range", async () => {
+    // range 的 null 是真状态：作者取了名字但还没写。它必须走出去，不能被当成
+    // 「这一项不改」丢掉。
+    const spy = capture(200, { revision: 24 });
+    await patchBeat("b1", { range: null });
+
+    expect(sent(spy)).toEqual({
+      url: "/api/beats/b1",
+      method: "PATCH",
+      body: { range: null },
+      contentType: "application/json",
+    });
+  });
+});
+
+describe("故事计划 · 发出去的是哪一个请求", () => {
+  it("posts a plan node to the flat collection, body as handed", async () => {
+    const spy = capture(200, { revision: 31 });
+    await createPlanNode({
+      id: "n9",
+      lineId: "l1",
+      parentId: null,
+      position: 0,
+      title: "新节点",
+      body: "",
+      timePointId: null,
+    });
+
+    // 逐项写全：`textRefs` 不在里面是这条断言的一部分，但「其余字段一个不少」
+    // 同样是——只断言 textRefs 不存在的话，发一个空对象也能过。
+    expect(sent(spy)).toEqual({
+      url: "/api/plan-nodes",
+      method: "POST",
+      body: {
+        id: "n9",
+        lineId: "l1",
+        parentId: null,
+        position: 0,
+        title: "新节点",
+        body: "",
+        timePointId: null,
+      },
+      contentType: "application/json",
+    });
+  });
+
+  it("patches a plan node at its own id", async () => {
+    const spy = capture(200, { revision: 32 });
+    await patchPlanNode("n1", { timePointId: null });
+
+    expect(sent(spy)).toEqual({
+      url: "/api/plan-nodes/n1",
+      method: "PATCH",
+      body: { timePointId: null },
+      contentType: "application/json",
+    });
+  });
+
+  it("hands back the whole subtree a deleted node took with it", async () => {
+    const spy = capture(200, { revision: 33, deleted: ["n1", "n2", "n3"] });
+    const result = await deletePlanNode("n1");
+
+    expect(sent(spy)).toEqual({
+      url: "/api/plan-nodes/n1",
+      method: "DELETE",
+      body: undefined,
+      contentType: undefined,
+    });
+    expect(result).toEqual({ ok: true, revision: 33, deleted: ["n1", "n2", "n3"] });
+  });
+
+  it("reorders by sending one parent's complete order, root included", async () => {
+    // 根层节点的 parentId 是 null，进不了路径——所以重排挂在线上，parentId 走
+    // body，一条路由同时覆盖根层与非根层。
+    const spy = capture(200, { revision: 34 });
+    await reorderPlanNodes("l1", { parentId: null, nodeIds: ["n2", "n1", "n3"] });
+
+    expect(sent(spy)).toEqual({
+      url: "/api/story-lines/l1/node-order",
+      method: "PUT",
+      body: { parentId: null, nodeIds: ["n2", "n1", "n3"] },
+      contentType: "application/json",
+    });
+  });
+
+  it("posts a 对应正文 under its node, then addresses it by its own id", async () => {
+    const spy = capture(200, { revision: 35 });
+    await createTextRef("n1", {
+      id: "x9",
+      position: 0,
+      from: { chapterId: "c1", beatId: null },
+      to: { chapterId: "c1", beatId: null },
+      timePointId: null,
+    });
+    await patchTextRef("x9", { timePointId: "t3" });
+    await deleteTextRef("x9");
+
+    expect(sent(spy, 0)).toEqual({
+      url: "/api/plan-nodes/n1/text-refs",
+      method: "POST",
+      body: {
+        id: "x9",
+        position: 0,
+        from: { chapterId: "c1", beatId: null },
+        to: { chapterId: "c1", beatId: null },
+        timePointId: null,
+      },
+      contentType: "application/json",
+    });
+    expect(sent(spy, 1)).toEqual({
+      url: "/api/text-refs/x9",
+      method: "PATCH",
+      body: { timePointId: "t3" },
+      contentType: "application/json",
+    });
+    expect(sent(spy, 2)).toEqual({
+      url: "/api/text-refs/x9",
+      method: "DELETE",
+      body: undefined,
+      contentType: undefined,
+    });
+  });
+});
+
+describe("时间轴 · 发出去的是哪一个请求", () => {
+  it("posts a time node to the flat collection", async () => {
+    const spy = capture(200, { revision: 41 });
+    await createTimeNode({
+      id: "t9",
+      parentId: null,
+      position: 1,
+      kind: "point",
+      title: "新时间点",
+      description: "",
+    });
+
+    expect(sent(spy)).toEqual({
+      url: "/api/time-nodes",
+      method: "POST",
+      body: {
+        id: "t9",
+        parentId: null,
+        position: 1,
+        kind: "point",
+        title: "新时间点",
+        description: "",
+      },
+      contentType: "application/json",
+    });
+  });
+
+  it("patches title and description only — moving is a different route", async () => {
+    // 契约硬要求之一：PATCH 不许改 parentId / position。移动跨父级，需要「目标
+    // 父级 + 该父级下的完整新顺序」一起给，那是 location 的事。
+    const spy = capture(200, { revision: 42 });
+    await patchTimeNode("t1", { title: "改过的名字" });
+
+    // 完整键集合，不是部分匹配：body 里多出 parentId / position 必须当场红，
+    // 而 toMatchObject 对嵌套对象的多余键是视而不见的。
+    expect(sent(spy)).toEqual({
+      url: "/api/time-nodes/t1",
+      method: "PATCH",
+      body: { title: "改过的名字" },
+      contentType: "application/json",
+    });
+  });
+
+  it("moves a node by naming the new parent and that parent's whole order", async () => {
+    const spy = capture(200, { revision: 43 });
+    await relocateTimeNode("t3", {
+      parentId: "t1",
+      orderedSiblingIds: ["t2", "t3"],
+    });
+
+    expect(sent(spy)).toEqual({
+      url: "/api/time-nodes/t3/location",
+      method: "PUT",
+      body: { parentId: "t1", orderedSiblingIds: ["t2", "t3"] },
+      contentType: "application/json",
+    });
+  });
+
+  it("dissolves through its own route, not a flag on delete", async () => {
+    // 解散与删除是两个独立路由，不许合并成带 flag 的一个（08-14 PRD:154）：
+    // 解散只拆分组，里面的时间点原位升到上一层，快照与引用一律不碰——所以它
+    // 也没有 deleted，只回 revision。
+    const spy = capture(200, { revision: 44 });
+    const result = await dissolveTimeNode("t1");
+
+    expect(sent(spy)).toEqual({
+      url: "/api/time-nodes/t1/dissolve",
+      method: "POST",
+      body: undefined,
+      contentType: undefined,
+    });
+    expect(result).toEqual({ ok: true, revision: 44 });
+  });
+});
+
+describe("时间轴 · 删除还要拿回被清空的那一份账", () => {
+  const cleared = {
+    planNodes: ["n1"],
+    textRefs: ["x1", "x2"],
+    chapters: ["c3"],
+    cards: ["concept:k1"],
+  };
+
+  it("carries deleted and cleared through as two separate accounts", async () => {
+    // deleted 是被删掉的时间点；cleared 是留下来、只把引用清空的那些行。前端
+    // 乐观地做了同样的清除，两份都是拿来对账的。
+    const spy = capture(200, { revision: 51, deleted: ["t1", "t2"], cleared });
+    const result = await deleteTimeNode("t1");
+
+    expect(sent(spy)).toEqual({
+      url: "/api/time-nodes/t1",
+      method: "DELETE",
+      body: undefined,
+      contentType: undefined,
+    });
+    expect(result).toEqual({
+      ok: true,
+      revision: 51,
+      deleted: ["t1", "t2"],
+      cleared,
+    });
+  });
+
+  it("refuses a 200 that has deleted but no cleared, and says which is missing", async () => {
+    // 少了 cleared 就没有东西可对账，和少了 deleted 一样，不能报成功——而措辞要
+    // 点名少的是哪一份，两种缺法背后是两回事。
+    capture(200, { revision: 52, deleted: ["t1"] });
+    const result = await deleteTimeNode("t1");
+
+    expect(result).toEqual({
+      ok: false,
+      failure: {
+        kind: "invalid_response",
+        detail: "删除响应里没有级联清空的那份账 cleared。",
+      },
+    });
+  });
+
+  it("refuses a cleared that is missing one of its groups", async () => {
+    capture(200, {
+      revision: 53,
+      deleted: ["t1"],
+      cleared: { planNodes: [], textRefs: [], chapters: [] },
+    });
+    const result = await deleteTimeNode("t1");
+
+    expect(result.ok).toBe(false);
+  });
+
+  it("still accepts the deletes that do not cascade that far, with no cleared", async () => {
+    // 反过来的那一半：要求所有删除都带 cleared，会把计划树和卡片一起弄坏。
+    capture(200, { revision: 54, deleted: ["n1"] });
+    const result = await deletePlanNode("n1");
+
+    expect(result).toEqual({ ok: true, revision: 54, deleted: ["n1"] });
   });
 });

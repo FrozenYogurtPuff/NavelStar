@@ -1,0 +1,10 @@
+{"file": ".trellis/tasks/archive/2026-08/08-23-backend-backfill/research/write-api-contract.md", "reason": "四片写入的统一契约：只带这个端点要写的字段（extra=forbid）、重排收整组完整顺序、响应只回 {revision} 加算不出来的东西。动手前必读，不要各发明一套"}
+{"file": ".trellis/tasks/archive/2026-08/08-23-backend-backfill/design.md", "reason": "父设计。3.1 前端发号、3.2 不做写入冲突保护、3.3 删时间点的影响面与解散/删除两条独立路由、3.4 阶段 1 就是本任务"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "session.tsx 的状态约定：list 状态必须配 ref、planWork 的依赖数组、查看时间的三态。本任务每一片都在这三条上"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "前端禁用模式与「同一件事只有一处」；本轮把资料那套写入机制抽成公共模块，正是这条"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "组件形状与复用边界；顶栏保存指示与错误横条要改 VariantA.tsx"}
+{"file": ".trellis/spec/frontend/type-safety.md", "reason": "类型模式；客户端请求体要从生成的 schema.ts 取型，不再手写"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "本轮复用密度极高：一条写入链服务四片，且要收编 cards 树可能抄出来的第二份"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "错误码与「错误和日志不得写出正文」；正文那一片最容易违反"}
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "只在 3.1B 获批、开后端线时需要：position 约束与整组重排的事务写法"}
+{"file": ".trellis/tasks/archive/2026-08/08-23-materials-and-fixture-retirement/research/empty-package-blocks-ui.md", "reason": "空包白屏的根因与七个写死的初始选中 id。cards 树在修它，本任务的删除函数都在调整选中项，要按它修完之后的形态写"}

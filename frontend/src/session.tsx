@@ -9,22 +9,44 @@ import {
 } from "react";
 import { fetchWork, type WorkLoadFailure } from "./api/client";
 import {
+  createBeat,
   createConcept,
   createMaterial,
+  createPlanNode,
   createRelation,
+  createTextRef,
+  createTimeNode,
   deleteCardSnapshot,
   deleteConcept as deleteConceptWrite,
   deleteMaterial as deleteMaterialWrite,
+  deletePlanNode as deletePlanNodeWrite,
   deleteRelation as deleteRelationWrite,
+  deleteTextRef as deleteTextRefWrite,
+  deleteTimeNode as deleteTimeNodeWrite,
+  dissolveTimeNode,
+  patchBeat as patchBeatWrite,
   patchCardExistence,
   patchConcept,
   patchMaterial,
+  patchPlanNode,
   patchRelation,
+  patchTextRef,
+  patchTimeNode,
+  putBeatRanges,
   putCardText,
+  relocateTimeNode as relocateTimeNodeWrite,
+  reorderPlanNodes,
+  saveChapterText,
+  type BeatPatchBody,
+  type ClearedRefs,
+  type BeatRangesBody,
   type MaterialPatch,
-  type WriteResult,
 } from "./api/writes";
-import { useWriteQueue, type Slot } from "./api/writeQueue";
+import {
+  useWriteQueue,
+  type Slot,
+  type WriteStatus,
+} from "./api/writeQueue";
 import { work as sampleWork } from "./fixture";
 import { ulid } from "./ids";
 import { WorkLoading, WorkUnavailable } from "./WorkGate";
@@ -191,6 +213,14 @@ export type Session = {
   renameBeat: (chapterId: string, beatId: string, title: string) => void;
   setBeatColor: (beatId: string, color: string) => void;
   setBeatTailFollowing: (beatId: string, following: boolean) => void;
+  /**
+   * 包被整个换掉之后（全局历史版本的「还原」），把新包读回来接上。
+   *
+   * `true` 表示新包已经在屏幕上、写入链手里的已确认状态也已经换成它的了；`false`
+   * 表示没读回来，**这个会话一个字都没动**。措辞由调用方给：链上那句失败横条讲的
+   * 是写入，这一次失败的是读。
+   */
+  reloadWork: () => Promise<boolean>;
   insertTimeNode: (kind: TimeNode["kind"], parentId: string | null, position: number) => string;
   updateTimeNode: (id: string, patch: Partial<Pick<TimeNode, "title" | "description">>) => void;
   relocateTimeNode: (id: string, targetParentId: string | null, targetPosition: number) => void;
@@ -210,7 +240,7 @@ export type Session = {
   deleteRelation: (id: string) => void;
 
   /**
-   * 资料 — the first slice that actually reaches disk (parent design 3.4
+   * 资料 — the first slice that actually reached disk (parent design 3.4
    * stage 1). Same shape as every mutation above, plus a write: change local
    * state now, send, and put the package's own version back if it did not
    * land. `insertMaterial` still returns its id in the same tick, for the
@@ -223,6 +253,10 @@ export type Session = {
    * Sends the text edits waiting behind their debounce right now. The 资料
    * pane calls it when a field loses focus, so leaving a field is a commit
    * rather than a promise that a timer will get to it.
+   *
+   * 和 `flushCardWrites` 现在是同一条路径——合并器只有一个，因为链只有一条。
+   * 两个名字留着的理由与链上 `flush` / `retry` 分成两个名字是同一条：调用点想说
+   * 的是「资料这一栏我写完了」，不是「把全应用等着的都发出去」。
    */
   flushMaterialWrites: () => void;
   /**
@@ -232,6 +266,16 @@ export type Session = {
    */
   writeError: string | null;
   dismissWriteError: () => void;
+  /**
+   * 顶栏那颗点读的就是它——写入链自己算出来的那一个状态，不是每一片各报各的。
+   *
+   * 四个值映射到顶栏三档：`idle` 与 `saved` 都是「已保存」（刚载入、一次都没写
+   * 过的包，屏幕上每一个字都是从包里读出来的，说它「未保存」是撒谎），`saving`
+   * 是「保存中」，`error` 是「未保存」。**没有「冲突」这一档**——本项目不做保存
+   * 冲突保护（父设计 3.2，用户 2026-08-23 已定），造一档没有来源的状态出来，等于
+   * 让顶栏说一件应用无从知道的事。
+   */
+  saveStatus: WriteStatus;
   /** Writes 初始 when `timeId` is null, otherwise that moment's own version. */
   writeCardText: (kind: CardKind, id: string, timeId: string | null, text: string) => void;
   /**
@@ -256,14 +300,6 @@ export type Session = {
 const SessionContext = createContext<Session | null>(null);
 
 /**
- * How long typing into a 资料 field waits before the edit is sent. Short
- * enough that the window in which a refresh loses a word stays small, long
- * enough that a sentence is one write rather than thirty. Leaving the field
- * sends immediately, so this only bounds the pause, never the commit.
- */
-const MATERIAL_WRITE_DELAY = 300;
-
-/**
  * 设定卡与关系卡在写入链上共用一个槽，所以已确认值是这两张表一起的一份。
  * 理由见 `SessionState` 里注册那一处。
  */
@@ -282,13 +318,99 @@ const copyTensed = <T extends Tensed>(card: T): T => ({
 });
 
 /**
- * 顶栏那三档由 `wire-the-writes` 波 1 接（规格 4.3）。
- *
- * 链已经把 status 算出来了——规格明写「在那之前 `onStatus` 可以先接一个空实现，
- * 但链必须已经把 status 算出来，否则后面要改链」。这里不消费它：接一个没人读
- * 的 state 只会白白多一次渲染。链那边的状态机有自己的测试。
+ * 同一条理由，换成计划节点：`textRefs` 与它两端的 `from` / `to` 都是对象，浅拷
+ * 一层的话，本地状态与已确认值会共享它们——一次本地编辑就会改掉「磁盘上那份」。
  */
-const ignoreWriteStatus = () => {};
+const copyTextRef = (ref: TextRef): TextRef => ({
+  ...ref,
+  from: { ...ref.from },
+  to: { ...ref.to },
+});
+
+const copyPlanNode = (node: PlanNode): PlanNode => ({
+  ...node,
+  textRefs: node.textRefs.map(copyTextRef),
+});
+
+/**
+ * 同一父级下的全部兄弟，按 `position` 排好。重排请求收的就是这一份——**整组，
+ * 完整，一个不少**（`backend/plan.py` 的 `_set_order`）。
+ */
+const siblingOrder = (
+  nodes: readonly PlanNode[],
+  lineId: string,
+  parentId: string | null,
+): string[] =>
+  nodes
+    .filter((node) => node.lineId === lineId && node.parentId === parentId)
+    .sort((a, b) => a.position - b.position)
+    .map((node) => node.id);
+
+/**
+ * 同一父级下的全部时刻，按 `position` 排好。移动请求收的就是这一份——**整组，
+ * 完整，一个不少**（`backend/timeline.py` 的 `relocate_time_node`）。
+ *
+ * 和 `siblingOrder` 分成两个而不是一个泛型：计划节点的兄弟组由「故事线 + 父级」
+ * 两个键定，时间节点只由父级定。合成一个就要给时间轴造一个它没有的 `lineId`。
+ */
+const timeSiblingOrder = (
+  nodes: readonly TimeNode[],
+  parentId: string | null,
+): string[] =>
+  nodes
+    .filter((node) => node.parentId === parentId)
+    .sort((a, b) => a.position - b.position)
+    .map((node) => node.id);
+
+/**
+ * 级联清空的那张账上每一组在作者嘴里叫什么。
+ *
+ * `satisfies Record<keyof ClearedRefs, string>` 是这份表的用处所在：后端给
+ * `Cleared` 加一组、改个名或去掉一组，这里当场编译红，而不是让那一组悄悄退出对账
+ * ——一份少数了一组的账，和没有账是一回事。
+ */
+const CLEARED_LABELS = {
+  planNodes: "计划节点的对应时间",
+  textRefs: "对应正文的对应时间",
+  chapters: "章的钉住",
+  cards: "卡片的快照与存在区间",
+} as const satisfies Record<keyof ClearedRefs, string>;
+
+const idList = (ids: readonly string[]): string =>
+  ids.length === 0 ? "（无）" : [...ids].sort().join("、");
+
+const sameIds = (a: readonly string[], b: readonly string[]): boolean => {
+  const left = [...a].sort();
+  const right = [...b].sort();
+  return left.length === right.length && left.every((id, at) => id === right[at]);
+};
+
+/**
+ * 删一个时刻之后，前端算的影响面与服务端级联清掉的那一份对不对得上。
+ *
+ * 对得上回 `null`；对不上回一句说清**哪一组、两边各是什么**的话——那是「前端算错
+ * 了」和「服务端级联漏了」的分界，只说「对不上」的横条分不出这两件事。
+ */
+function cascadeMismatch(
+  expectedDeleted: readonly string[],
+  expectedCleared: ClearedRefs,
+  gotDeleted: readonly string[],
+  gotCleared: ClearedRefs,
+): string | null {
+  const differ: string[] = [];
+  if (!sameIds(expectedDeleted, gotDeleted)) {
+    differ.push(
+      `删掉的时刻：服务端是 ${idList(gotDeleted)}，这边清掉的是 ${idList(expectedDeleted)}`,
+    );
+  }
+  for (const group of Object.keys(CLEARED_LABELS) as (keyof ClearedRefs)[]) {
+    if (sameIds(expectedCleared[group], gotCleared[group])) continue;
+    differ.push(
+      `${CLEARED_LABELS[group]}：服务端清空的是 ${idList(gotCleared[group])}，这边清空的是 ${idList(expectedCleared[group])}`,
+    );
+  }
+  return differ.length === 0 ? null : differ.join("；");
+}
 
 /** 作者眼里这是哪一片——失败横条的第一个词。 */
 const cardScope = (kind: CardKind) =>
@@ -320,6 +442,40 @@ function rangesOf(
   beats: readonly Beat[],
 ): Record<string, BeatTextRange | null> {
   return Object.fromEntries(beats.map((beat) => [beat.id, beat.range]));
+}
+
+/**
+ * 「这一章的正文，包里最后确认的那一版」——正文与整组范围一起，因为正文 job
+ * 一次写的就是这两样。
+ */
+type ConfirmedManuscript = {
+  text: string;
+  ranges: Record<string, BeatTextRange | null>;
+};
+
+function sameRange(a: BeatTextRange | null, b: BeatTextRange | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.start === b.start && a.end === b.end;
+}
+
+/**
+ * 屏幕上这一章和包里那一版是不是同一个东西。
+ *
+ * 回滚之后拿它决定要不要把这一章重新排一次 job，所以**它宁可说不一样**：多排
+ * 一次是一次幂等的重写，漏排一次是作者的字留在屏幕上再也不会落库。`held` 为
+ * `undefined`（载入之后新出现的章）就当作不一样。
+ */
+function sameManuscript(
+  onScreen: ConfirmedManuscript,
+  held: ConfirmedManuscript | undefined,
+): boolean {
+  if (held === undefined) return false;
+  if (onScreen.text !== held.text) return false;
+  const ids = Object.keys(onScreen.ranges);
+  if (ids.length !== Object.keys(held.ranges).length) return false;
+  return ids.every(
+    (id) => id in held.ranges && sameRange(onScreen.ranges[id], held.ranges[id]),
+  );
 }
 
 type SessionProviderProps = {
@@ -484,8 +640,26 @@ function SessionState({
   children,
   initialSurface = "write",
   initialNodes,
-  work,
+  work: loadedWork,
 }: Omit<SessionProviderProps, "work"> & { work: Work }) {
+  /**
+   * 载入的那个包，**存在 state 里而不是直接用 prop**。
+   *
+   * 因为它会被整个换掉：全局历史版本的「还原」（`the-agent-proposes`）替换的是
+   * `work.sqlite3` 本身，之后 `reloadWork()` 把新包读回来接在这里。prop 只是它
+   * 的第一版。
+   */
+  const [work, setWorkState] = useState(loadedWork);
+  /**
+   * 当下这个包，给**登记时那一次就定死了的闭包**读。
+   *
+   * 槽的 `read` / `restore` 只在第一次渲染时建一次（`reservedSlotsRef`），所以它们
+   * 捕获的是**那一刻**的 `work`。平时无所谓——包不会变。`reloadWork()` 让它会变：
+   * 还原之后那些闭包会继续拿还原前的章去比对，而「哪几章对不上」正是它们要算的
+   * 东西。渲染体里的函数不受这一条影响（每次渲染重建），只有登记时那几个要走 ref。
+   */
+  const workRef = useRef(work);
+  workRef.current = work;
   const [surface, setSurface] = useState<Surface>(initialSurface);
   const [initial] = useState(() => initialSelection(work));
   const [chapterId, setChapterId] = useState<string | null>(initial.chapterId);
@@ -522,14 +696,7 @@ function SessionState({
   );
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [nodes, setNodesState] = useState<PlanNode[]>(() =>
-    (initialNodes ?? work.nodes).map((node) => ({
-      ...node,
-      textRefs: node.textRefs.map((ref) => ({
-        ...ref,
-        from: { ...ref.from },
-        to: { ...ref.to },
-      })),
-    })),
+    (initialNodes ?? work.nodes).map(copyPlanNode),
   );
   const nodesRef = useRef(nodes);
   const [timeNodes, setTimeNodesState] = useState<TimeNode[]>(() =>
@@ -549,24 +716,23 @@ function SessionState({
   );
   const materialsRef = useRef(materials);
   /**
-   * 资料 as the package last confirmed it. Rolling a failed write back means
-   * showing what is on disk, so the one thing worth keeping is exactly that —
-   * not a per-change snapshot, which would still be wrong once two edits are
-   * in flight at the same time.
-   */
-  const confirmedMaterialsRef = useRef(materials);
-  /**
    * Bumped by the service on every write. Kept in state so `planWork` stops
    * quoting the revision the page was loaded at; nothing waits on it and
    * nothing is blocked by it (parent design 3.2).
    */
   const [revision, setRevision] = useState(work.revision);
   const [writeError, setWriteError] = useState<string | null>(null);
+  /**
+   * 顶栏那颗点。**它只从链那里来**：链是唯一知道「还有几笔在飞、上一笔收没收场」
+   * 的东西，任何一片自己再算一份都会在某个时刻和它说不一样的话。
+   */
+  const [saveStatus, setSaveStatus] = useState<WriteStatus>("idle");
   // Overrides only for chapters the author has re-pinned; anything absent
   // falls through to the fixture value.
   const [chapterTimePoints, setChapterTimePoints] = useState<
     Record<string, string | null>
   >({});
+  const chapterTimePointsRef = useRef(chapterTimePoints);
   const [planFocusId, setPlanFocusId] = useState<string | null>(null);
   // The timeline page's own viewing time. Which row is selected *is* that
   // viewing time — a page holding both would be showing two moments at once —
@@ -597,6 +763,7 @@ function SessionState({
   timeNodesRef.current = timeNodes;
   beatsByChapterRef.current = beatsByChapter;
   materialsRef.current = materials;
+  chapterTimePointsRef.current = chapterTimePoints;
 
   const setBeats = (targetChapterId: string, next: Beat[]) => {
     beatsByChapterRef.current = {
@@ -607,17 +774,25 @@ function SessionState({
   };
 
   /** Beat ids are unique across the work, so a change keyed by id alone can
-   *  still find the chapter that holds it. */
-  const patchBeat = (targetBeatId: string, patch: (beat: Beat) => Beat) => {
+   *  still find the chapter that holds it.
+   *
+   *  Reports whether it found one: the callers pair this with a write, and a
+   *  write for a beat the session does not hold would be a `PATCH` the package
+   *  answers 404 to — a failure banner about a change that never happened. */
+  const patchBeat = (
+    targetBeatId: string,
+    patch: (beat: Beat) => Beat,
+  ): boolean => {
     const found = Object.entries(beatsByChapterRef.current).find(([, beats]) =>
       beats.some((beat) => beat.id === targetBeatId),
     );
-    if (found === undefined) return;
+    if (found === undefined) return false;
     const [holderId, beats] = found;
     setBeats(
       holderId,
       beats.map((beat) => (beat.id === targetBeatId ? patch(beat) : beat)),
     );
+    return true;
   };
 
   const planWork = useMemo<Work>(
@@ -689,132 +864,14 @@ function SessionState({
     setNodesState(next);
   };
 
-  const insertPlanNode = (
-    targetLineId: string,
-    parentId: string | null,
-    position: number,
-  ): string => {
-    const id = ulid();
-    const nextNode: PlanNode = {
-      id,
-      lineId: targetLineId,
-      parentId,
-      position,
-      title: "新节点",
-      body: "",
-      textRefs: [],
-      timePointId: null,
-    };
-    setPlanNodes(insertNodeAt(nodesRef.current, nextNode, position));
-    setNodeId(id);
-    return id;
-  };
-
-  const ensureChildAndDrill = (targetNodeId: string): string => {
-    const target = nodesRef.current.find((node) => node.id === targetNodeId);
-    if (!target) return "";
-    const childNodes = nodesRef.current
-      .filter((node) => node.parentId === targetNodeId && node.lineId === target.lineId)
-      .sort((a, b) => a.position - b.position);
-    if (childNodes.length === 0) {
-      const childId = insertPlanNode(target.lineId, targetNodeId, 0);
-      setPlanFocusId(targetNodeId);
-      return childId;
-    }
-    setPlanFocusId(targetNodeId);
-    setNodeId(childNodes[0].id);
-    return childNodes[0].id;
-  };
-
-  const deletePlanNode = (targetNodeId: string) => {
-    const target = nodesRef.current.find((node) => node.id === targetNodeId);
-    if (!target) return;
-    const siblings = nodesRef.current
-      .filter(
-        (node) =>
-          node.lineId === target.lineId && node.parentId === target.parentId,
-      )
-      .sort((a, b) => a.position - b.position);
-    const targetIndex = siblings.findIndex((node) => node.id === targetNodeId);
-    const fallback = siblings[targetIndex + 1] ?? siblings[targetIndex - 1];
-    const result = removeNodeSubtree(nodesRef.current, targetNodeId);
-    setPlanNodes(result.nodes);
-    setNodeId((current) =>
-      current !== null && result.removedIds.has(current)
-        ? (fallback?.id ?? target.parentId)
-        : current,
-    );
-    setPlanFocusId((current) => {
-      if (current === null) return null;
-      if (result.removedIds.has(current)) return target.parentId;
-      if (result.nodes.some((node) => node.parentId === current)) return current;
-      return result.nodes.find((node) => node.id === current)?.parentId ?? null;
-    });
-  };
-
-  const updateNode = (
-    targetNodeId: string,
-    patch: Partial<Pick<PlanNode, "title" | "body" | "timePointId">>,
-  ) => {
-    setPlanNodes(
-      nodesRef.current.map((node) =>
-        node.id === targetNodeId ? { ...node, ...patch } : node,
-      ),
-    );
-  };
-
-  const addTextRef = (targetNodeId: string, span: NarrativeSpan): string => {
-    const id = ulid();
-    setPlanNodes(
-      nodesRef.current.map((node) =>
-        node.id === targetNodeId
-          ? {
-              ...node,
-              textRefs: [
-                ...node.textRefs,
-                // 「第 N / M 处」 counts these, so the new one goes last.
-                { ...span, id, position: node.textRefs.length, timePointId: null },
-              ],
-            }
-          : node,
-      ),
-    );
-    return id;
-  };
-
-  const updateTextRef = (
-    targetNodeId: string,
-    refId: string,
-    patch: Partial<Pick<TextRef, "from" | "to" | "timePointId">>,
-  ) => {
-    setPlanNodes(
-      nodesRef.current.map((node) =>
-        node.id === targetNodeId
-          ? {
-              ...node,
-              textRefs: node.textRefs.map((ref) =>
-                ref.id === refId ? { ...ref, ...patch } : ref,
-              ),
-            }
-          : node,
-      ),
-    );
-  };
-
-  const removeTextRef = (targetNodeId: string, refId: string) => {
-    setPlanNodes(
-      nodesRef.current.map((node) =>
-        node.id === targetNodeId
-          ? { ...node, textRefs: node.textRefs.filter((ref) => ref.id !== refId) }
-          : node,
-      ),
-    );
-  };
-
   const setTimeNodes = (next: TimeNode[]) => {
     timeNodesRef.current = next;
     setTimeNodesState(next);
   };
+
+  /** 失败横条里这个时刻叫什么。 */
+  const timeNodeLabel = (id: string): string =>
+    timeNodesRef.current.find((node) => node.id === id)?.title ?? "";
 
   const insertTimeNode = (
     kind: TimeNode["kind"],
@@ -822,20 +879,39 @@ function SessionState({
     position: number,
   ) => {
     const id = ulid();
-    setTimeNodes(
-      insertTimeNodeAt(
-        timeNodesRef.current,
-        {
-          id,
-          parentId,
-          position,
-          kind,
-          title: kind === "folder" ? "新文件夹" : "新时间点",
-          description: "",
-        },
-        position,
-      ),
-    );
+    const nextNode: TimeNode = {
+      id,
+      parentId,
+      position,
+      kind,
+      title: kind === "folder" ? "新文件夹" : "新时间点",
+      description: "",
+    };
+    const placed = insertTimeNodeAt(timeNodesRef.current, nextNode, position);
+    setTimeNodes(placed);
+    /**
+     * 发出去的是**落定之后**的 position，同 `insertPlanNode`：`insertTimeNodeAt`
+     * 把越界的插入点夹到兄弟组两端，服务端 `create_time_node`
+     * （`backend/timeline.py:142`）对上界也是夹、对负数却是拒。原样转发，一次界外
+     * 插入就会在屏幕上成功、在包里 422。读回来而不是再夹一次：夹的规则只该有一份。
+     */
+    const stored = placed.find((node) => node.id === id) ?? nextNode;
+    timeSlot.write({
+      // 逐个字段点名，不摊开手上那个 `TimeNode`：写入模型是 `extra="forbid"`，
+      // 日后给领域对象加一个字段不会顺手把它捎进请求里。
+      send: () =>
+        createTimeNode({
+          id: stored.id,
+          parentId: stored.parentId,
+          position: stored.position,
+          kind: stored.kind,
+          title: stored.title,
+          description: stored.description,
+        }),
+      confirm: (held) => insertTimeNodeAt(held, { ...stored }, stored.position),
+      describe: { scope: "时间轴", subject: stored.title, action: "create" },
+    });
+    // **同步返回 id**，同 `insertPlanNode`：新建一个时刻当场就要能选中、改名。
     return id;
   };
 
@@ -843,11 +919,28 @@ function SessionState({
     id: string,
     patch: Partial<Pick<TimeNode, "title" | "description">>,
   ) => {
+    // 横条上要说的是作者认得的那个名字，所以在改名落到本地状态**之前**取。
+    const name = timeNodeLabel(id);
     setTimeNodes(
       timeNodesRef.current.map((node) =>
         node.id === id ? { ...node, ...patch } : node,
       ),
     );
+    timeSlot.patch<Partial<Pick<TimeNode, "title" | "description">>>({
+      // 标题短、描述是长文本，两者都是打字，所以走合并器：同一个时刻上的连续
+      // 编辑合成一次 PATCH，静止 300ms 或失焦时发出去。
+      key: id,
+      merge: (previous) => ({ ...previous, ...patch }),
+      /**
+       * **body 里只有 title 与 description。** 移动只走 `location`
+       * （`relocateTimeNode`）——一个还能改 `parentId` 的 PATCH 会让「移动」以
+       * 「换了爹但没给兄弟顺序」的样子落库，那正是整组端点存在的理由。
+       */
+      send: (merged) => patchTimeNode(id, merged),
+      confirm: (held, merged) =>
+        held.map((node) => (node.id === id ? { ...node, ...merged } : node)),
+      describe: { scope: "时间轴", subject: name, action: "update" },
+    });
   };
 
   const relocateTimeNode = (
@@ -855,13 +948,82 @@ function SessionState({
     targetParentId: string | null,
     targetPosition: number,
   ) => {
-    setTimeNodes(
-      moveTimeNode(timeNodesRef.current, id, targetParentId, targetPosition),
-    );
+    const held = timeNodesRef.current;
+    const node = held.find((item) => item.id === id);
+    if (node === undefined) return;
+    const moved = moveTimeNode(held, id, targetParentId, targetPosition);
+    /**
+     * `moveTimeNode` 对「父级不是文件夹」「挪进自己的子树」是**原样返回**，服务端
+     * `relocate_time_node` 对同样两件事是 422。拿结果判而不是把那两条规则再写一
+     * 遍：规则只该有一份，而这里问的是「它到底挪过去了没有」。
+     *
+     * 同父级内的纯重排永远挪得动（父级已经是合法父级，也不可能是自己的子树），
+     * 所以这一判不会把一次正当的重排当成被拒。
+     */
+    const placed = moved.find((item) => item.id === id);
+    if (placed === undefined || placed.parentId !== targetParentId) return;
+    setTimeNodes(moved);
+    /**
+     * **目标父级 + 该父级下的完整新顺序**一起给。移动跨 parent，所以它不是纯重排：
+     * 服务端 `relocate_time_node`（`backend/timeline.py:198`）要求这一组恰好是目标
+     * 父级下的每个兄弟各出现一次，然后整组重排——只发「挪到第 N 位」既过不了那道
+     * 校验，也把中间状态放进了接口。
+     */
+    const orderedSiblingIds = timeSiblingOrder(moved, targetParentId);
+    // 服务端换了 parent 时也会把**原来那一组**顺次补齐（`_write_order(old_parent,
+    // old_order)`），已确认值照着补一遍，否则原地那一组的 position 会和包里分家。
+    const oldParentId = node.parentId;
+    const vacatedIds =
+      oldParentId === targetParentId ? [] : timeSiblingOrder(moved, oldParentId);
+    timeSlot.write({
+      send: () =>
+        relocateTimeNodeWrite(id, {
+          parentId: targetParentId,
+          orderedSiblingIds,
+        }),
+      // 已确认值照着**发出去的那一份**重编号，不再自己算一次「挪到哪」——两份算法
+      // 迟早会分叉，而分叉是看不见的（同 `reorderPlanNode`）。
+      confirm: (confirmed) => {
+        const at = new Map<string, { parentId: string | null; position: number }>();
+        orderedSiblingIds.forEach((nodeId, position) =>
+          at.set(nodeId, { parentId: targetParentId, position }),
+        );
+        vacatedIds.forEach((nodeId, position) =>
+          at.set(nodeId, { parentId: oldParentId, position }),
+        );
+        return confirmed.map((item) => {
+          const place = at.get(item.id);
+          return place === undefined ? item : { ...item, ...place };
+        });
+      },
+      describe: { scope: "时间轴", subject: node.title, action: "move" },
+    });
   };
 
   const dissolveFolder = (id: string) => {
-    setTimeNodes(dissolveTimeFolder(timeNodesRef.current, id));
+    const held = timeNodesRef.current;
+    const folder = held.find((item) => item.id === id);
+    if (folder === undefined) return;
+    const dissolved = dissolveTimeFolder(held, id);
+    // 同 `relocateTimeNode`：`dissolveTimeFolder` 对「不是文件夹」原样返回，服务端
+    // 对同一件事是 422。文件夹还在结果里就是没散开，那就什么都别发。
+    if (dissolved.some((item) => item.id === id)) return;
+    setTimeNodes(dissolved);
+    timeSlot.write({
+      /**
+       * **解散与删除是两个路由，不是带 flag 的一个**（`08-14` PRD:154）。解散只
+       * 去掉这一层分组、把里面的时刻原位提上来，**快照与引用一律不碰**——所以它
+       * 回的只有 revision，没有 `deleted`、没有 `cleared`，也没有什么要对账的。
+       */
+      send: () => dissolveTimeNode(id),
+      confirm: (confirmed) => dissolveTimeFolder(confirmed, id),
+      /**
+       * `action` 是 `update` 而不是 `delete`：横条那句话说给作者听，而作者按的
+       * 那一下叫「解散」。说成「没能从包里删掉」会让人以为里面那几个时刻本来
+       * 要一起没——恰恰是这条路由与 `DELETE` 的分别所在。
+       */
+      describe: { scope: "时间轴", subject: folder.title, action: "update" },
+    });
   };
 
   const setConcepts = (next: Concept[]) => {
@@ -882,15 +1044,18 @@ function SessionState({
   });
 
   /**
-   * 卡片这一片接上那条**全应用唯一**的写入链（规格 `write-path-contract.md`）。
+   * 那条**全应用唯一**的写入链（规格 `write-path-contract.md`）。
    *
-   * 卡片是第一个接上来的，等于替四片先验一遍机制；资料那一片眼下还走它自己的
-   * 私有实现（下面 `writeMaterials` 那一段），由 `wire-the-writes` 波 1 收编，
-   * 收编的验收凭证是 `materials.test.tsx` 一行不改仍全绿。**本线不动它。**
+   * 卡片是第一个接上来的，等于替四片先验一遍机制；资料那一片原本另有一套私有
+   * 实现（串行链 / epoch / 已确认快照 / 防抖各一份），`wire-the-writes` 波 1 把
+   * 它收编到这里，验收凭证是 `materials.test.tsx` 一行不改仍全绿。
+   *
+   * **这个文件里不该再有第二套写入机制。** 想给自己那一片另建一条链、一套防抖
+   * 或一份已确认快照的时候，先看规格第 6 节第 6 条：扩这条链，不要 fork 它。
    */
   const queue = useWriteQueue({
     onRevision: setRevision,
-    onStatus: ignoreWriteStatus,
+    onStatus: setSaveStatus,
     onFailure: setWriteError,
   });
 
@@ -1172,82 +1337,767 @@ function SessionState({
     );
 
   /**
-   * Writes go out one at a time and in order. Two edits of the same card
-   * racing each other would otherwise be settled by whichever response came
-   * back last, which is not the order the author typed them in.
+   * 资料这一片的槽。
+   *
+   * 这里原本另有一整套私有的写入机制——串行链、epoch、已确认快照、防抖合并器
+   * 各一份。它们现在都在 `api/writeQueue.ts` 里，四片共用一条，所以那些理由跟着
+   * 机制一起搬了过去（串行见那里的 `chain`，epoch 见 `epoch`，合并器见
+   * `WRITE_DELAY` 与 `pending`，已确认值见 `SlotState.confirmed`）。这一段只剩
+   * 「资料长什么样、怎么放回去、载入时是什么」——一片该知道的就这三件。
    */
-  const materialChainRef = useRef<Promise<void>>(Promise.resolve());
-  /**
-   * Bumped by a rollback. Anything queued behind the write that failed was
-   * composed against a state that has just been thrown away, so it is
-   * dropped rather than sent.
-   */
-  const materialEpochRef = useRef(0);
-  /**
-   * Typing is not one write per keystroke. Edits pile up here and go out
-   * together once the author pauses — or at once when the field is left, so
-   * that clicking away and closing the app does not lose the last sentence.
-   */
-  const pendingMaterialPatchesRef = useRef(new Map<string, MaterialPatch>());
-  const materialTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const materialSlotRef = useRef<Slot<Material[]> | null>(null);
+  if (materialSlotRef.current === null) {
+    materialSlotRef.current = queue.register<Material[]>({
+      read: () => materialsRef.current,
+      /**
+       * 回滚放回去的必须是新对象。两边共用同一批 `Material` 的话，一次本地编辑
+       * 会顺手改掉那份「磁盘上的样子」，回滚就回到了它本来要撤销的那个值上——
+       * 与卡片那边 `copyTensed` 防的是同一件事。
+       */
+      restore: (confirmed) =>
+        setMaterials(confirmed.map((item) => ({ ...item }))),
+      initial: work.materials.map((item) => ({ ...item })),
+    });
+  }
+  const materialSlot = materialSlotRef.current;
 
-  const rollBackMaterials = (failure: { kind: string; detail: string }) => {
-    materialEpochRef.current += 1;
-    pendingMaterialPatchesRef.current.clear();
-    if (materialTimerRef.current !== null) {
-      clearTimeout(materialTimerRef.current);
-      materialTimerRef.current = null;
-    }
-    setMaterials(confirmedMaterialsRef.current.map((item) => ({ ...item })));
-    setWriteError(
-      failure.kind === "unreachable"
-        ? "资料没能存进包里，刚才的改动已经还原：连不上本机服务。"
-        : `资料没能存进包里，刚才的改动已经还原。服务说：${failure.detail}`,
-    );
+  /**
+   * 四片的槽。**到这里全部接上了链**：正文与节拍（波 2）、计划树（波 3）、时间轴
+   * 与章的钉住（波 4），加上上面卡片与资料各自那一个。
+   *
+   * 登记的是这一片的形状：它长什么样、怎么把它放回去、载入时是什么。
+   *
+   * **一个槽在它自己的变更函数接上之前必须 `live: false`，这一条不是保守，是必需
+   * 的。** 一个槽的已确认值靠它自己的写入推进；没接上链的片，已确认值会一直停在
+   * 载入那一刻。让它们参与回滚的话，一次毫不相干的写入失败（资料没存住就够了）会
+   * 把作者在那一片上的改动整片打回载入时的样子——**637 条测试没有一条抓得到这件
+   * 事**，是拿探针试出来的。理由的全文在 `writeQueue.ts` 的 `SlotSpec.live`。
+   *
+   * 那个防线留着：没接的片拿到的是 `ReservedSlot`——**没有 `write`、没有 `patch`、
+   * 没有 `commit`**，接上第一个变更函数的那一波不把 `live` 改掉就编译不过。**下一
+   * 个往这里加片的人照办**，别因为「现在全是活的」就以为这条已经过去了。
+   *
+   * 收在 ref 里和 `cardSlotRef` 是同一个理由：登记只能发生一次，而这个组件每次
+   * 渲染都会重跑。
+   */
+  /**
+   * 屏幕上这一章的正文与整组范围，合成正文 job 写的那个形状。
+   *
+   * 屏幕上的正文是 `drafts[id] ?? chapter.text`——两个来源一个意思，所以这里给的
+   * 是**合并之后**的样子，比较时不必去想这一章有没有被改过。
+   */
+  const manuscriptOnScreen = (chapter: Chapter): ConfirmedManuscript => ({
+    text: draftsRef.current[chapter.id] ?? chapter.text,
+    ranges: rangesOf(beatsByChapterRef.current[chapter.id] ?? chapter.beats),
+  });
+
+  /**
+   * 回滚进行到一半时，正文那一槽的已确认值。
+   *
+   * 正文那一槽的 `restore` 把它放进来，节拍那一槽的 `restore` 拿它对账并把对不上
+   * 的章重新排一次。两步分开是因为**对账要用放回之后的节拍**：正文那一槽先跑，
+   * 那时节拍还是回滚前的样子，拿它比会把「刚被撤销的那个节拍」当成没落库的改动，
+   * 每一次失败的新建都会多出一对没必要的写。回滚之外它恒为 `null`。
+   */
+  const rolledBackManuscriptRef = useRef<Record<
+    string,
+    ConfirmedManuscript
+  > | null>(null);
+
+  const reservedSlotsRef = useRef<{
+    chapterTexts: Slot<Record<string, ConfirmedManuscript>>;
+    beats: Slot<Record<string, Beat[]>>;
+    planNodes: Slot<PlanNode[]>;
+    timeNodes: Slot<TimeNode[]>;
+    chapterTimePoints: Slot<Record<string, string | null>>;
+  } | null>(null);
+  if (reservedSlotsRef.current === null) {
+    reservedSlotsRef.current = {
+      /**
+       * 一章的正文**连同它整组节拍范围**——正文 job 一次写的就是这两样，所以
+       * 已确认值也一起存。只存正文的话，「范围已经落库了没有」就没有来源，
+       * 而下面那段重排全靠它。
+       *
+       * **`restore` 什么都不放回，这不是漏写。** 这一槽的已确认值只由正文 job
+       * 推进，而正文 job 一律 `failureMode: "keep"`、从不触发自己的回滚——所以
+       * 走到这里的每一次回滚都是**别人**的失败（换个颜色没存住就够了）。把作者
+       * 亲手打进去的字放回去，正是决策 A2 要防的那件事，只是从另一个门进来。
+       *
+       * 但光不放回还不够：`writeQueue` 的 `rollBack` 会把还压在合并器里、**还没
+       * 轮到发送**的正文 job 一起删掉（那时 `keepFailed` 还是 false，保护还没
+       * 生效）。屏幕上留着字、包里没有、而且再没有任何东西会发它——顶栏说
+       * 「未保存」是对的，可〔重试保存〕手上是空的。所以这里把「屏幕上和已确认
+       * 值对不上的章」记下来，等节拍那一槽放回完就重新排一次。
+       *
+       * 「对不上」拿的是链自己给的已确认值，不是本地另存的一份快照。
+       */
+      chapterTexts: queue.register<Record<string, ConfirmedManuscript>>({
+        read: () =>
+          Object.fromEntries(
+            workRef.current.chapters.map((chapter) => [
+              chapter.id,
+              manuscriptOnScreen(chapter),
+            ]),
+          ),
+        restore: (confirmed) => {
+          rolledBackManuscriptRef.current = confirmed;
+        },
+        initial: Object.fromEntries(
+          work.chapters.map((chapter) => [
+            chapter.id,
+            { text: chapter.text, ranges: rangesOf(chapter.beats) },
+          ]),
+        ),
+      }),
+      /**
+       * **登记顺序在这里是有意义的：正文排在节拍前面。**
+       *
+       * 回滚时 `writeQueue` 按登记顺序调 `restore`。正文那一槽只**记下**哪几章
+       * 对不上（它手里才有已确认值），真正重排 job 的是下面这一槽——因为算整组
+       * 范围要用**放回之后**的节拍。两步顺序反过来，重排出来的整组会带上一个刚
+       * 被撤销的节拍，一发就是 422「must contain exactly the chapter beats」，
+       * 而且它是 keep，会一直卡在那里。
+       *
+       * 这一槽本身存的是节拍的**结构**——有哪些节拍、叫什么、什么颜色、谁跟着
+       * 末尾长。
+       *
+       * **范围不在回滚的范围里，这一条是刻意的。** 范围是从作者打进去的字算出来
+       * 的：正文写入失败不回滚（决策 A2，用户 2026-08-26 批准），范围跟着正文走，
+       * 正文留下而范围被打回去，屏幕上两者当场对不上——那正是这条决定要防的事
+       * （任务 `design.md` 3.2 最后一段的原话）。
+       *
+       * 所以这里放回去的是「已确认的那一份结构 + 屏幕上现在的范围」。
+       */
+      beats: queue.register<Record<string, Beat[]>>({
+        read: () => beatsByChapterRef.current,
+        restore: (confirmed) => {
+          const onScreen = beatsByChapterRef.current;
+          beatsByChapterRef.current = Object.fromEntries(
+            Object.entries(confirmed).map(([id, beats]) => [
+              id,
+              beats.map((beat) => {
+                /**
+                 * **按「屏幕上还有没有这个节拍」判断，不按范围的值判断。**
+                 * `null` 是一个合法的业务值——作者刚把这个节拍的范围清空了——
+                 * 写成 `onScreen…?.range ?? beat.range` 就会把「已经成功清空」
+                 * 当成「没找到」，把磁盘上已经是 null 的范围在屏幕上变回旧值，
+                 * 下一次整组写还会把旧值重新写回磁盘。
+                 */
+                const held = onScreen[id]?.find((item) => item.id === beat.id);
+                return { ...beat, range: held === undefined ? beat.range : held.range };
+              }),
+            ]),
+          );
+          setBeatsByChapter(beatsByChapterRef.current);
+          /**
+           * 结构放回去了、范围留着，这一章现在长什么样已经定了——拿正文那一槽的
+           * 已确认值对一次账，对不上的章重新排一次 job。见 `chapterTexts.restore`。
+           */
+          const held = rolledBackManuscriptRef.current;
+          rolledBackManuscriptRef.current = null;
+          if (held === null) return;
+          workRef.current.chapters.forEach((chapter) => {
+            const onScreen = manuscriptOnScreen(chapter);
+            const heldChapter = held[chapter.id];
+            if (sameManuscript(onScreen, heldChapter)) return;
+            // 只有正文真的对不上才把正文也重发一遍：纯拖范围的那次回滚，重排出来
+            // 的 job 就该只有一个整组范围。
+            writeManuscript(chapter.id, onScreen.text !== heldChapter?.text);
+          });
+        },
+        initial: Object.fromEntries(
+          work.chapters.map((chapter) => [
+            chapter.id,
+            chapter.beats.map((beat) => ({ ...beat })),
+          ]),
+        ),
+      }),
+      /**
+       * 波 3 把这一槽从 `ReservedSlot` 翻成了活的：八个变更函数都接上了写入，
+       * 已确认值靠它们自己推进。
+       *
+       * 波 3 记下的那处缺口——`deleteTimeNode` 会顺手清掉计划节点与对应正文身上
+       * 指向被删时刻的 `timePointId`，而那一遍没有写入跟着——**波 4 补上了**：删
+       * 时刻那一次是 `queue.write` 的多槽形式，成功后连这一槽一起 `commit`。
+       */
+      planNodes: queue.register<PlanNode[]>({
+        read: () => nodesRef.current,
+        // 节点自带 `textRefs`，里面的 `from` / `to` 是对象——照 `copyTensed` 的
+        // 理由连它们一起拷，否则一次本地编辑会改到「磁盘上那份」。
+        restore: (confirmed) => setPlanNodes(confirmed.map(copyPlanNode)),
+        initial: (initialNodes ?? work.nodes).map(copyPlanNode),
+      }),
+      /**
+       * 波 4 把这一槽与下面 `chapterTimePoints` 一起翻成了活的，四片到此全部接线。
+       */
+      timeNodes: queue.register<TimeNode[]>({
+        read: () => timeNodesRef.current,
+        restore: (confirmed) => setTimeNodes(confirmed.map((node) => ({ ...node }))),
+        initial: work.timeNodes.map((node) => ({ ...node })),
+      }),
+      /**
+       * 「这一章此刻是什么时候」。本地只存作者重新钉过的那些章（见
+       * `chapterTimePoints` 的声明），槽里同样放合并之后的样子，理由同 `chapterTexts`。
+       */
+      chapterTimePoints: queue.register<Record<string, string | null>>({
+        read: () =>
+          Object.fromEntries(
+            workRef.current.chapters.map((chapter) => [
+              chapter.id,
+              chapter.id in chapterTimePointsRef.current
+                ? chapterTimePointsRef.current[chapter.id]
+                : chapter.timePointId,
+            ]),
+          ),
+        restore: (confirmed) => {
+          chapterTimePointsRef.current = { ...confirmed };
+          setChapterTimePoints(chapterTimePointsRef.current);
+        },
+        initial: Object.fromEntries(
+          work.chapters.map((chapter) => [chapter.id, chapter.timePointId]),
+        ),
+      }),
+    };
+  }
+  const chapterTextSlot = reservedSlotsRef.current.chapterTexts;
+  const beatSlot = reservedSlotsRef.current.beats;
+
+  const planSlot = reservedSlotsRef.current.planNodes;
+  const timeSlot = reservedSlotsRef.current.timeNodes;
+  const chapterTimePointSlot = reservedSlotsRef.current.chapterTimePoints;
+
+  /** 失败横条里这个节点叫什么。 */
+  const nodeLabel = (id: string): string =>
+    nodesRef.current.find((node) => node.id === id)?.title ?? "";
+
+  const insertPlanNode = (
+    targetLineId: string,
+    parentId: string | null,
+    position: number,
+  ): string => {
+    const id = ulid();
+    const nextNode: PlanNode = {
+      id,
+      lineId: targetLineId,
+      parentId,
+      position,
+      title: "新节点",
+      body: "",
+      textRefs: [],
+      timePointId: null,
+    };
+    const placed = insertNodeAt(nodesRef.current, nextNode, position);
+    setPlanNodes(placed);
+    setNodeId(id);
+    /**
+     * 发出去的是**落定之后**的 position，不是调用方给的那个数。
+     *
+     * `insertNodeAt` 把越界的插入点夹到兄弟组两端，而服务端 `_insert_at`
+     * （`backend/plan.py:118`）对同一个范围是**拒绝**而不是夹。原样转发，一次界
+     * 外插入就会在屏幕上成功、在包里 422——两边对同一个动作给出不同答案，正是
+     * 乐观更新最难查的一类。读回来而不是在这里再夹一次：夹的规则只该有一份。
+     */
+    const stored = placed.find((node) => node.id === id) ?? nextNode;
+    planSlot.write({
+      /**
+       * **body 里没有 `textRefs`。** 写入模型是 `extra="forbid"`，多一个键就是
+       * 422；而新节点本来也不带对应正文——每一处是它自己的一行，走自己的路由。
+       * 所以这里逐个字段点名，而不是把手上那个 `PlanNode` 摊开：日后给领域对象
+       * 加一个字段，不会顺手把它捎进请求里。
+       */
+      send: () =>
+        createPlanNode({
+          id: stored.id,
+          lineId: stored.lineId,
+          parentId: stored.parentId,
+          position: stored.position,
+          title: stored.title,
+          body: stored.body,
+          timePointId: stored.timePointId,
+        }),
+      confirm: (held) => insertNodeAt(held, copyPlanNode(stored), stored.position),
+      describe: { scope: "计划树", subject: stored.title, action: "create" },
+    });
+    /**
+     * **同步返回 id。** `ensureChildAndDrill` 建完子节点当场选中并下钻，改成等
+     * 服务端发号手感就垮了。id 由前端发号（ULID，与服务端 `_validate_id` 认的
+     * 是同一套字母表），`send` 里不等任何东西。
+     */
+    return id;
   };
 
-  /**
-   * One material write: it has already happened locally, this sends it and
-   * decides what the package's own copy now is. `confirm` runs only when the
-   * service agreed, so `confirmedMaterialsRef` never drifts ahead of disk.
-   */
-  const writeMaterials = (
-    send: () => Promise<WriteResult>,
-    confirm: (held: readonly Material[]) => Material[],
-  ) => {
-    const epoch = materialEpochRef.current;
-    materialChainRef.current = materialChainRef.current.then(async () => {
-      if (epoch !== materialEpochRef.current) return;
-      const result = await send();
-      if (epoch !== materialEpochRef.current) return;
-      if (!result.ok) {
-        rollBackMaterials(result.failure);
-        return;
-      }
-      confirmedMaterialsRef.current = confirm(confirmedMaterialsRef.current);
-      setRevision(result.revision);
-      setWriteError(null);
+  const ensureChildAndDrill = (targetNodeId: string): string => {
+    const target = nodesRef.current.find((node) => node.id === targetNodeId);
+    if (!target) return "";
+    const childNodes = nodesRef.current
+      .filter((node) => node.parentId === targetNodeId && node.lineId === target.lineId)
+      .sort((a, b) => a.position - b.position);
+    if (childNodes.length === 0) {
+      // 复用上面那一个，所以这里没有第二次写入——两条建节点的路只有一份请求。
+      const childId = insertPlanNode(target.lineId, targetNodeId, 0);
+      setPlanFocusId(targetNodeId);
+      return childId;
+    }
+    setPlanFocusId(targetNodeId);
+    setNodeId(childNodes[0].id);
+    return childNodes[0].id;
+  };
+
+  const reorderPlanNode = (targetNodeId: string, targetSlot: number) => {
+    const target = nodesRef.current.find((node) => node.id === targetNodeId);
+    if (!target) return;
+    const moved = moveSiblingNode(nodesRef.current, targetNodeId, targetSlot);
+    setPlanNodes(moved);
+    /**
+     * **整组兄弟的完整顺序，不是「挪到第 N 位」。**
+     *
+     * 服务端 `_set_order`（`backend/plan.py:88`）要求这一组恰好是同父级下的每个
+     * 兄弟各出现一次，然后整组重排。只发被挪动的那一个既过不了那道校验，也把
+     * 「中间状态」放进了接口——一次重放就会漂。
+     */
+    const nodeIds = siblingOrder(moved, target.lineId, target.parentId);
+    planSlot.write({
+      send: () =>
+        reorderPlanNodes(target.lineId, {
+          parentId: target.parentId,
+          nodeIds,
+        }),
+      // 服务端拿这一份顺序重编号，已确认值就照着编一遍，不再自己算一次「挪到
+      // 哪」——两份算法迟早会分叉，而分叉是看不见的。
+      confirm: (held) => {
+        const order = new Map(
+          nodeIds.map((nodeId, position) => [nodeId, position] as const),
+        );
+        return held.map((node) => {
+          const position = order.get(node.id);
+          return position === undefined || position === node.position
+            ? node
+            : { ...node, position };
+        });
+      },
+      describe: {
+        scope: "计划树",
+        subject: target.title,
+        action: "reorder",
+      },
     });
   };
 
-  const flushMaterialWrites = () => {
-    if (materialTimerRef.current !== null) {
-      clearTimeout(materialTimerRef.current);
-      materialTimerRef.current = null;
-    }
-    const queued = [...pendingMaterialPatchesRef.current.entries()];
-    pendingMaterialPatchesRef.current.clear();
-    for (const [id, patch] of queued) {
-      writeMaterials(
-        () => patchMaterial(id, patch),
-        (held) =>
-          held.map((item) => (item.id === id ? { ...item, ...patch } : item)),
-      );
-    }
+  const deletePlanNode = (targetNodeId: string) => {
+    const target = nodesRef.current.find((node) => node.id === targetNodeId);
+    if (!target) return;
+    // 这棵子树上可能还压着没发出去的标题 / 正文编辑。不先发就成了「先删后写」，
+    // 那一笔回来是 404——顺序不对，不是内容不对（规格 2.4，同 `deleteMaterial`）。
+    queue.flush();
+    const name = target.title;
+    const siblings = nodesRef.current
+      .filter(
+        (node) =>
+          node.lineId === target.lineId && node.parentId === target.parentId,
+      )
+      .sort((a, b) => a.position - b.position);
+    const targetIndex = siblings.findIndex((node) => node.id === targetNodeId);
+    const fallback = siblings[targetIndex + 1] ?? siblings[targetIndex - 1];
+    const result = removeNodeSubtree(nodesRef.current, targetNodeId);
+    /**
+     * 对账用的那一份**要在清空之前算**，而且**要把对应正文算进去**。
+     *
+     * 服务端 `delete_plan_node`（`backend/plan.py:255`）回的 `deleted` 是整棵子树
+     * 的节点 id **加上**这些节点身上每一处对应正文的 id。只拿节点比，「服务端多
+     * 删了几处对应正文」或「少删了几处」就永远看不出来——那种对账不可能变红。
+     */
+    const expected = [
+      ...result.removedIds,
+      ...nodesRef.current
+        .filter((node) => result.removedIds.has(node.id))
+        .flatMap((node) => node.textRefs.map((ref) => ref.id)),
+    ];
+    setPlanNodes(result.nodes);
+    setNodeId((current) =>
+      current !== null && result.removedIds.has(current)
+        ? (fallback?.id ?? target.parentId)
+        : current,
+    );
+    setPlanFocusId((current) => {
+      if (current === null) return null;
+      if (result.removedIds.has(current)) return target.parentId;
+      if (result.nodes.some((node) => node.parentId === current)) return current;
+      return result.nodes.find((node) => node.id === current)?.parentId ?? null;
+    });
+    planSlot.write({
+      /**
+       * 级联删除按规格 5B：前端乐观清一遍，服务端在**一个事务**里清干净，成功后
+       * 拿响应里的 `deleted` **对账**——不一致就报错，不要悄悄吞掉。
+       *
+       * 对账不是把 `deleted` 应用上去。应用它等于承认前端那一遍白清了；比起来
+       * 才能发现两边对「这棵子树到哪为止」的理解已经分家。
+       */
+      send: async () => {
+        const answered = await deletePlanNodeWrite(targetNodeId);
+        if (!answered.ok) return answered;
+        const got = [...answered.deleted].sort();
+        const want = [...expected].sort();
+        if (got.length !== want.length || got.some((x, i) => x !== want[i])) {
+          return {
+            ok: false,
+            failure: {
+              kind: "cascade_mismatch",
+              detail: `服务端删掉的是 ${got.join("、")}，这边清掉的是 ${want.join("、")}。`,
+            },
+          };
+        }
+        return { ok: true, revision: answered.revision };
+      },
+      confirm: (held) => removeNodeSubtree(held, targetNodeId).nodes,
+      describe: { scope: "计划树", subject: name, action: "delete" },
+    });
   };
 
+  const updateNode = (
+    targetNodeId: string,
+    patch: Partial<Pick<PlanNode, "title" | "body" | "timePointId">>,
+  ) => {
+    setPlanNodes(
+      nodesRef.current.map((node) =>
+        node.id === targetNodeId ? { ...node, ...patch } : node,
+      ),
+    );
+    planSlot.patch<Partial<Pick<PlanNode, "title" | "body" | "timePointId">>>({
+      // 标题与正文是打字，所以走合并器：同一个节点上的连续编辑合成一次 PATCH，
+      // 静止 300ms 或失焦时发出去。
+      key: targetNodeId,
+      merge: (previous) => ({ ...previous, ...patch }),
+      send: (merged) => patchPlanNode(targetNodeId, merged),
+      confirm: (held, merged) =>
+        held.map((node) =>
+          node.id === targetNodeId ? { ...node, ...merged } : node,
+        ),
+      describe: {
+        scope: "计划树",
+        subject: nodeLabel(targetNodeId),
+        action: "update",
+      },
+      /**
+       * **不传 `failureMode`。** 标题与正文确实是作者打进去的字，但它们是一个结构
+       * 对象的属性，不是那份「本地状态本身就是劳动」的东西——规格 5.1 的名单上只
+       * 有 `setDraftText` 与 `setBeatRanges` 两处，计划树一处都没有。
+       */
+    });
+  };
+
+  const addTextRef = (targetNodeId: string, span: NarrativeSpan): string => {
+    const id = ulid();
+    const holder = nodesRef.current.find((node) => node.id === targetNodeId);
+    // 「第 N / M 处」按这个数数，新的一处排在最后。服务端 `_insert_at` 对
+    // `text_ref` 用同一个范围，所以「现在有几处」就是合法的插入点。
+    const ref: TextRef = {
+      ...span,
+      id,
+      position: holder?.textRefs.length ?? 0,
+      timePointId: null,
+    };
+    setPlanNodes(
+      nodesRef.current.map((node) =>
+        node.id === targetNodeId
+          ? { ...node, textRefs: [...node.textRefs, ref] }
+          : node,
+      ),
+    );
+    // 节点不在手上时本地那一趟本来就什么都没改，也就没有什么可写的。
+    if (holder === undefined) return id;
+    planSlot.write({
+      send: () =>
+        createTextRef(targetNodeId, {
+          id: ref.id,
+          position: ref.position,
+          from: ref.from,
+          to: ref.to,
+          timePointId: ref.timePointId,
+        }),
+      confirm: (held) =>
+        held.map((node) =>
+          node.id === targetNodeId
+            ? { ...node, textRefs: [...node.textRefs, copyTextRef(ref)] }
+            : node,
+        ),
+      describe: {
+        scope: "对应正文",
+        subject: holder.title,
+        action: "create",
+      },
+    });
+    // 同步返回，理由同 `insertPlanNode`：右栏建完当场跳到新的一处。
+    return id;
+  };
+
+  const updateTextRef = (
+    targetNodeId: string,
+    refId: string,
+    patch: Partial<Pick<TextRef, "from" | "to" | "timePointId">>,
+  ) => {
+    setPlanNodes(
+      nodesRef.current.map((node) =>
+        node.id === targetNodeId
+          ? {
+              ...node,
+              textRefs: node.textRefs.map((ref) =>
+                ref.id === refId ? { ...ref, ...patch } : ref,
+              ),
+            }
+          : node,
+      ),
+    );
+    planSlot.patch<Partial<Pick<TextRef, "from" | "to" | "timePointId">>>({
+      // 拖两端是连续动作，和改标题同一个理由走合并器。
+      key: refId,
+      merge: (previous) => ({ ...previous, ...patch }),
+      send: (merged) => patchTextRef(refId, merged),
+      confirm: (held, merged) =>
+        held.map((node) =>
+          node.id === targetNodeId
+            ? {
+                ...node,
+                textRefs: node.textRefs.map((ref) =>
+                  ref.id === refId ? copyTextRef({ ...ref, ...merged }) : ref,
+                ),
+              }
+            : node,
+        ),
+      describe: {
+        scope: "对应正文",
+        subject: nodeLabel(targetNodeId),
+        action: "update",
+      },
+    });
+  };
+
+  const removeTextRef = (targetNodeId: string, refId: string) => {
+    // 这一处上可能还压着没发出去的编辑，同 `deletePlanNode`：先发再删。
+    queue.flush();
+    const holder = nodesRef.current.find((node) => node.id === targetNodeId);
+    setPlanNodes(
+      nodesRef.current.map((node) =>
+        node.id === targetNodeId
+          ? { ...node, textRefs: node.textRefs.filter((ref) => ref.id !== refId) }
+          : node,
+      ),
+    );
+    if (holder === undefined) return;
+    if (!holder.textRefs.some((ref) => ref.id === refId)) return;
+    planSlot.write({
+      /**
+       * 对应正文没有级联，`deleted` 里就它自己一条——但照样要对账。放过这一条
+       * 就等于「有级联的对账、没级联的不对账」，而两者的响应是同一个形状。
+       */
+      send: async () => {
+        const answered = await deleteTextRefWrite(refId);
+        if (!answered.ok) return answered;
+        if (answered.deleted.length !== 1 || answered.deleted[0] !== refId) {
+          return {
+            ok: false,
+            failure: {
+              kind: "cascade_mismatch",
+              detail: `服务端删掉的是 ${answered.deleted.join("、")}，这边清掉的是 ${refId}。`,
+            },
+          };
+        }
+        return { ok: true, revision: answered.revision };
+      },
+      confirm: (held) =>
+        held.map((node) =>
+          node.id === targetNodeId
+            ? {
+                ...node,
+                textRefs: node.textRefs.filter((ref) => ref.id !== refId),
+              }
+            : node,
+        ),
+      describe: {
+        scope: "对应正文",
+        subject: holder.title,
+        action: "delete",
+      },
+    });
+  };
+
+  /** 失败横条里这个节拍叫什么。 */
+  const beatLabel = (id: string): string => {
+    for (const beats of Object.values(beatsByChapterRef.current)) {
+      const found = beats.find((beat) => beat.id === id);
+      if (found !== undefined) return found.title;
+    }
+    return "";
+  };
+
+  /**
+   * 一章的正文与它整组节拍范围，合成**一个** job。
+   *
+   * 两件事必须一起说清：
+   *
+   * **(1) 顺序是硬的，而且不能交给合并器。** 服务端拿**已存的**正文长度校验范围
+   * （`backend/manuscript.py` 的 `_validate_range`），所以正文必须先落库。合并器
+   * 按 key 插入顺序出队，而作者的操作顺序不等于依赖顺序——「先拖节拍再打字」出队
+   * 顺序就和依赖顺序反了。所以顺序写在 `send` 内部：正文没存住就不动范围
+   * （规格 5B）。一个 job 一个失败面，要么两步都落库，要么这一次什么都不算数、
+   * 留在合并器里等重发。
+   *
+   * **(2) 范围一律整组发。** 服务端拿其余兄弟**当前已存的**值校验一条新范围，逐条
+   * `PATCH` 会经过中间状态，而哪个顺序对取决于往左拖还是往右拖——没有一个固定顺序
+   * 两边都对。整组端点让中间状态根本进不了接口（规格 5A，用户 2026-08-26 批准）。
+   * 端点还要求这一组**恰好是这一章的全部节拍**，所以这里发的是整章，不是动过的那几个。
+   *
+   * `textChanged` 记的是「这一批合并进来的编辑里有没有正文改动」。它待在合并器
+   * 里、跟着合并一起累积，所以既不是第二份已确认状态，也不会因为一次 keep 失败
+   * 而丢：纯拖范围时正文一个字没变，重发一遍整章正文只是白写一次盘。
+   */
+  type ManuscriptChange = {
+    textChanged: boolean;
+  } & ConfirmedManuscript;
+
+  /** 领域里的整组范围换成这个端点收的形状。 */
+  const rangesBody = (
+    ranges: Record<string, BeatTextRange | null>,
+  ): BeatRangesBody => ({
+    ranges: Object.entries(ranges).map(([beatId, range]) => ({ beatId, range })),
+  });
+
+  const writeManuscript = (targetChapterId: string, textChanged: boolean) => {
+    // 走 ref：这个函数会被节拍那一槽的 `restore` 调到，而那是个登记时就定死的
+    // 闭包，它手上的 `writeManuscript` 永远是第一次渲染的那一个。
+    const chapter = workRef.current.chapters.find(
+      (item) => item.id === targetChapterId,
+    );
+    if (chapter === undefined) return;
+    chapterTextSlot.patch<ManuscriptChange>({
+      key: targetChapterId,
+      merge: (previous) => ({
+        // 合并进来的任何一次正文改动都让这一批带上正文。
+        textChanged: (previous?.textChanged ?? false) || textChanged,
+        // 每次合并都重新照一遍当下的状态，而不是在 `previous` 上打补丁：一次
+        // keep 失败会把这一项原样放回合并器等重发，而节拍数在那期间可能已经变了
+        // （比如新建成功了）。重照一遍，下一次编辑就把那份过期的整组换掉。
+        ...manuscriptOnScreen(chapter),
+      }),
+      send: async (merged) => {
+        const ranges = rangesBody(merged.ranges);
+        if (ranges.ranges.length === 0)
+          return saveChapterText(targetChapterId, { text: merged.text });
+        if (!merged.textChanged)
+          return putBeatRanges(targetChapterId, ranges);
+        const stored = await saveChapterText(targetChapterId, {
+          text: merged.text,
+        });
+        // 正文没存住就不动范围：范围是拿已存的正文长度校验的，先发范围会被判越界。
+        if (!stored.ok) return stored;
+        return putBeatRanges(targetChapterId, ranges);
+      },
+      /**
+       * 推进的是这一章「正文 + 整组范围」那一份，而且**只推进真发出去的那半**：
+       * 纯拖范围时正文没发，已确认的正文就不该跟着动。
+       */
+      confirm: (held, merged) => {
+        const previous = held[targetChapterId];
+        return {
+          ...held,
+          [targetChapterId]: {
+            text: merged.textChanged ? merged.text : previous.text,
+            ranges:
+              Object.keys(merged.ranges).length === 0
+                ? previous.ranges
+                : merged.ranges,
+          },
+        };
+      },
+      describe: { scope: "正文", subject: chapter.title, action: "update" },
+      /**
+       * **允许 `"keep"` 的两处之一**（另一处是同走这个 job 的 `setBeatRanges`）。
+       * 判据是「本地状态本身就是作者亲手打进去的那份劳动」：回滚会把作者刚敲的
+       * 一段字从屏幕上抹掉，那正是这条写入线要防的损失。用户 2026-08-26 批准。
+       *
+       * 同一片的 `addBeat` / `renameBeat` / `setBeatColor` /
+       * `setBeatTailFollowing` **一律默认回滚**——它们是结构性变更，不是打进去的字。
+       */
+      failureMode: "keep",
+    });
+  };
+
+  /**
+   * 换一章之前，把等在防抖里的正文立刻发出去。
+   *
+   * 离开一章是一次提交，不是「等计时器想起来」——作者写完一章、切走、把应用关掉，
+   * 中间只隔着一次点击，那 300 毫秒足够把最后一句话留在内存里。这与资料失焦时
+   * `flushMaterialWrites` 做的是同一件事（规格 2.4：切换到另一个对象 / 另一章时
+   * 必须 flush）。
+   *
+   * 失焦那一档由下面那个监听器管，不在这里。
+   */
+  const goToChapter = (id: string) => {
+    queue.flush();
+    setChapterId(id);
+  };
+
+  /**
+   * **离开一个字段就是一次提交**（规格 2.4 的第一种时刻）。
+   *
+   * 这一条装在 `document` 上，不是装在某个输入框上，理由有两条：
+   *
+   * 1. **正文编辑器没有可挂的口子。** `PlainTextManuscript` 那个 contentEditable
+   *    只有 `onInput`，props 里也没有 commit / blur 回调，而本波不动那个文件。
+   * 2. **就算有，一个口子也不够。** 「离开编辑器」有很多种走法——点顶栏、点右
+   *    栏、切标签页、按 Tab。要的是「焦点离开了这个字段」这件事本身，而它只有
+   *    一个来源。
+   *
+   * 判据是「这是不是一个能打字的地方」，不是「这是不是正文框」：作者在任何字段
+   * 里敲完字挪开，都该当场落库。资料那边失焦时也调 `flushMaterialWrites`，两者
+   * 从此是同一件事说两遍——重复调一次 `flush()` 是空操作。
+   *
+   * **捕获阶段，因为 `blur` 不冒泡。** 冒泡的那一个是 `focusout`，装它也行；选
+   * `blur` 是因为真浏览器两个都发，而 `fireEvent.blur` 这类测试助手只发一个，
+   * 装 `focusout` 会让「有没有接上失焦」这件事在测试里问不出来。
+   */
+  useEffect(() => {
+    const commitOnLeavingAField = (event: FocusEvent) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      const typable =
+        target.isContentEditable ||
+        target.hasAttribute("contenteditable") ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLInputElement;
+      if (typable) queue.flush();
+    };
+    document.addEventListener("blur", commitOnLeavingAField, true);
+    return () =>
+      document.removeEventListener("blur", commitOnLeavingAField, true);
+  }, [queue]);
+
+  /** 一个节拍身上的属性改动：结构性的，所以一律默认回滚。 */
+  const writeBeatPatch = (
+    beatId: string,
+    body: BeatPatchBody,
+    change: (beat: Beat) => Beat,
+  ) => {
+    beatSlot.write({
+      send: () => patchBeatWrite(beatId, body),
+      confirm: (held) =>
+        Object.fromEntries(
+          Object.entries(held).map(([holderId, beats]) => [
+            holderId,
+            beats.map((beat) => (beat.id === beatId ? change(beat) : beat)),
+          ]),
+        ),
+      describe: { scope: "节拍", subject: beatLabel(beatId), action: "update" },
+    });
+  };
+
+  const materialLabel = (id: string): string =>
+    materialsRef.current.find((item) => item.id === id)?.title ?? "";
+
   const insertMaterial = () => {
-    flushMaterialWrites();
+    // 这份资料身上可能还压着没发出去的编辑。新建带的是「现在有几份」算出来的
+    // position，而服务端拿包里已存的那些校验它的唯一性——先把等着的发出去，
+    // 这一次才是对着同一份状态算的（规格 2.4）。
+    queue.flush();
     const id = ulid();
     const material: Material = {
       id,
@@ -1257,10 +2107,11 @@ function SessionState({
       body: "",
     };
     setMaterials([...materialsRef.current, material]);
-    writeMaterials(
-      () => createMaterial(material),
-      (held) => [...held, material],
-    );
+    materialSlot.write({
+      send: () => createMaterial(material),
+      confirm: (held) => [...held, material],
+      describe: { scope: "资料", subject: material.title, action: "create" },
+    });
     return id;
   };
 
@@ -1270,29 +2121,31 @@ function SessionState({
         item.id === id ? { ...item, ...patch } : item,
       ),
     );
-    pendingMaterialPatchesRef.current.set(id, {
-      ...pendingMaterialPatchesRef.current.get(id),
-      ...patch,
+    materialSlot.patch<MaterialPatch>({
+      key: id,
+      merge: (previous) => ({ ...previous, ...patch }),
+      send: (merged) => patchMaterial(id, merged),
+      confirm: (held, merged) =>
+        held.map((item) => (item.id === id ? { ...item, ...merged } : item)),
+      describe: { scope: "资料", subject: materialLabel(id), action: "update" },
     });
-    if (materialTimerRef.current !== null)
-      clearTimeout(materialTimerRef.current);
-    materialTimerRef.current = setTimeout(
-      flushMaterialWrites,
-      MATERIAL_WRITE_DELAY,
-    );
   };
 
   const deleteMaterial = (id: string) => {
-    flushMaterialWrites();
+    // 同 `insertMaterial`：先把压在这份资料上的编辑发出去，再删。不然那一笔回来
+    // 是 404——顺序不对，不是内容不对。
+    queue.flush();
+    const name = materialLabel(id);
     const remaining = renumbered(
       materialsRef.current.filter((item) => item.id !== id),
     );
     setMaterials(remaining);
     if (materialId === id) setMaterialId(remaining[0]?.id ?? null);
-    writeMaterials(
-      () => deleteMaterialWrite(id),
-      (held) => renumbered(held.filter((item) => item.id !== id)),
-    );
+    materialSlot.write({
+      send: () => deleteMaterialWrite(id),
+      confirm: (held) => renumbered(held.filter((item) => item.id !== id)),
+      describe: { scope: "资料", subject: name, action: "delete" },
+    });
   };
 
   /** One walk over whichever list holds this kind of card. */
@@ -1406,6 +2259,48 @@ function SessionState({
   };
 
   /**
+   * 前端这一边数出来的「被清空了引用的那些行」，形状与服务端 `delete_time_node`
+   * 回的 `cleared` 一模一样，好让两份账能直接比。
+   *
+   * **从删除之前的状态数**——调用点负责这一点，见 `deleteTimeNode`。
+   */
+  const clearedAccount = (doomed: ReadonlySet<string>): ClearedRefs => {
+    const hit = (at: string | null): boolean => at !== null && doomed.has(at);
+    // 快照的键、登场时间、退场时间——三者任意一样指向被删的时刻，这张卡就在账上。
+    const touched = (card: Tensed): boolean =>
+      Object.keys(card.snapshots).some((at) => doomed.has(at)) ||
+      hit(card.existsFrom) ||
+      hit(card.existsUntil);
+    return {
+      planNodes: nodesRef.current
+        .filter((node) => hit(node.timePointId))
+        .map((node) => node.id),
+      textRefs: nodesRef.current.flatMap((node) =>
+        node.textRefs.filter((ref) => hit(ref.timePointId)).map((ref) => ref.id),
+      ),
+      chapters: work.chapters
+        .filter((chapter) =>
+          hit(
+            chapter.id in chapterTimePointsRef.current
+              ? chapterTimePointsRef.current[chapter.id]
+              : chapter.timePointId,
+          ),
+        )
+        .map((chapter) => chapter.id),
+      // 服务端把两张卡表并成一列，键是 `kind:id`（`backend/cards.py:364`）——照它
+      // 的形状数，否则两份账连比都比不了。
+      cards: [
+        ...conceptsRef.current
+          .filter(touched)
+          .map((card) => `concept:${card.id}`),
+        ...relationsRef.current
+          .filter(touched)
+          .map((card) => `relation:${card.id}`),
+      ],
+    };
+  };
+
+  /**
    * Deleting a moment takes the whole subtree under it, and clears every
    * reference that named one of the moments in it: the snapshots cards keyed
    * on them, the 登场时间 / 退场时间 ends that pointed at them, and the
@@ -1420,33 +2315,59 @@ function SessionState({
    * were ever handed out again.
    */
   const deleteTimeNode = (id: string) => {
-    const doomed = timeSubtreeIds(timeNodesRef.current, id);
-    setTimeNodes(removeTimeSubtree(timeNodesRef.current, id));
-    setPlanNodes(
-      nodesRef.current.map((node) => ({
-        ...node,
+    const held = timeNodesRef.current;
+    if (!held.some((node) => node.id === id)) return;
+    /**
+     * 这棵子树上可能还压着没发出去的标题 / 描述编辑。不先发就成了「先删后写」，
+     * 那一笔回来是 404——顺序不对，不是内容不对（规格 2.4，同 `deletePlanNode`）。
+     */
+    queue.flush();
+    const name = timeNodeLabel(id);
+    const doomed = timeSubtreeIds(held, id);
+
+    /**
+     * 对账用的两份账**都在清空之前算**，而且都从清空前的状态算：清完再数，数出来
+     * 的永远是空的，那种对账不可能变红
+     * （`.trellis/spec/guides/can-this-check-fail.md`）。
+     */
+    const expectedDeleted = [...doomed];
+    const expectedCleared = clearedAccount(doomed);
+
+    const nextTimeNodes = removeTimeSubtree(held, id);
+    setTimeNodes(nextTimeNodes);
+    const nextNodes = nodesRef.current.map((node) => ({
+      ...node,
+      timePointId:
+        node.timePointId && doomed.has(node.timePointId)
+          ? null
+          : node.timePointId,
+      textRefs: node.textRefs.map((ref) => ({
+        ...ref,
         timePointId:
-          node.timePointId && doomed.has(node.timePointId)
+          ref.timePointId && doomed.has(ref.timePointId)
             ? null
-            : node.timePointId,
-        textRefs: node.textRefs.map((ref) => ({
-          ...ref,
-          timePointId:
-            ref.timePointId && doomed.has(ref.timePointId)
-              ? null
-              : ref.timePointId,
-        })),
+            : ref.timePointId,
       })),
-    );
-    setChapterTimePoints((current) => {
-      const next = { ...current };
-      work.chapters.forEach((chapter) => {
-        const pinned =
-          chapter.id in current ? current[chapter.id] : chapter.timePointId;
-        if (pinned && doomed.has(pinned)) next[chapter.id] = null;
-      });
-      return next;
+    }));
+    setPlanNodes(nextNodes);
+    /**
+     * 本地只存作者重新钉过的那些章，槽里存的是**合并之后**的整张表（见槽的
+     * `read`）。所以这里两份都要算：一份放回本地那个覆盖表，一份给槽做已确认值。
+     */
+    const nextPins = { ...chapterTimePointsRef.current };
+    work.chapters.forEach((chapter) => {
+      const pinned =
+        chapter.id in nextPins ? nextPins[chapter.id] : chapter.timePointId;
+      if (pinned !== null && doomed.has(pinned)) nextPins[chapter.id] = null;
     });
+    chapterTimePointsRef.current = nextPins;
+    setChapterTimePoints(nextPins);
+    const nextConfirmedPins = Object.fromEntries(
+      work.chapters.map((chapter) => [
+        chapter.id,
+        chapter.id in nextPins ? nextPins[chapter.id] : chapter.timePointId,
+      ]),
+    );
     const forget = <T extends Tensed>(card: T): T => {
       const snapshots = Object.fromEntries(
         Object.entries(card.snapshots).filter(([at]) => !doomed.has(at)),
@@ -1462,8 +2383,59 @@ function SessionState({
             : card.existsUntil,
       };
     };
-    setConcepts(conceptsRef.current.map(forget));
-    setRelations(relationsRef.current.map(forget));
+    const nextConcepts = conceptsRef.current.map(forget);
+    const nextRelations = relationsRef.current.map(forget);
+    setConcepts(nextConcepts);
+    setRelations(nextRelations);
+
+    /**
+     * **一次写入动到四个槽**，所以走 `queue.write` 而不是某一槽自己的 `write`
+     * （规格 2.5）。失败时四个槽一起回滚，上面那六样——时间节点子树、计划节点的
+     * 对应时间、对应正文的对应时间、章的钉住、卡片快照、存在区间——整体回到删除
+     * 前。**这正是当初要一条公共链、而不是每片一条的原因**（规格第 1 节）。
+     */
+    queue.write({
+      send: async () => {
+        const answered = await deleteTimeNodeWrite(id);
+        if (!answered.ok) return answered;
+        /**
+         * 两份账各对一次，**不一致就报错，不要吞掉**。
+         *
+         * `deleted` 是被删掉的那些时刻，`cleared` 是**没被删、只被清空了一个字段**
+         * 的那些行。前端已经把同样这六样乐观清过一遍了，所以拿响应里的 `cleared`
+         * 「再清一次」应当是一次幂等空操作——而「它是不是空操作」等价于「两边数出
+         * 来的是不是同一份」，因为前端清掉的恰好是它自己数出来的那一份。
+         *
+         * 所以这里比的是两份账，不是真去清第二遍：真清一遍只看得出「服务端清得比
+         * 前端多」，比一比连**反方向**（前端清多了，包里那一行其实还留着引用）一起
+         * 看得出。少的那半同样是数据在撒谎，只是撒在磁盘上。
+         */
+        const mismatch = cascadeMismatch(
+          expectedDeleted,
+          expectedCleared,
+          answered.deleted,
+          answered.cleared,
+        );
+        if (mismatch !== null) {
+          return {
+            ok: false,
+            failure: { kind: "cascade_mismatch", detail: mismatch },
+          };
+        }
+        return { ok: true, revision: answered.revision };
+      },
+      confirm: () => {
+        timeSlot.commit(nextTimeNodes.map((node) => ({ ...node })));
+        planSlot.commit(nextNodes.map(copyPlanNode));
+        chapterTimePointSlot.commit(nextConfirmedPins);
+        cards.commit({
+          concepts: nextConcepts.map(copyTensed),
+          relations: nextRelations.map(copyTensed),
+        });
+      },
+      describe: { scope: "时间轴", subject: name, action: "delete" },
+    });
+
     if (timeOverride && doomed.has(timeOverride)) setTimeOverride(null);
     // Back to following 此刻, not to 初始: the moment the author was reading at
     // is gone, and 此刻 is the one answer that is still true.
@@ -1471,6 +2443,99 @@ function SessionState({
       setWorldTimeOverride(undefined);
     if (timelineNodeOverride && doomed.has(timelineNodeOverride))
       setTimelineNodeOverride(undefined);
+  };
+
+  /**
+   * 把包整个从磁盘读回来，接在当前这个会话上。
+   *
+   * **为什么必须有这个出口。** 全局历史版本的「还原」（`the-agent-proposes`）
+   * 替换的是 `work.sqlite3` 整个文件。还原之后，写入链手里的已确认状态属于**还原
+   * 前的世界**——而回滚做的事就是「把本地状态放回已确认值」，于是下一次写入失败
+   * 会把还原前的内容原样写回屏幕，静默覆盖作者刚还原出来的东西。四片全部接上链
+   * 之后，这个洞的爆炸半径是整部作品。
+   *
+   * 顺序是定死的：**读回来 → 换掉包 → `resetConfirmed()` → 各槽 commit 新值**。
+   * `resetConfirmed` 只拆旧世界的引线（作废在途、清合并器、清 keepFailed、收起
+   * 失败的痕迹），新世界的已确认值只有这里知道，所以由这里给。
+   *
+   * **读不回来就什么都不动。** 旧包仍然是此刻唯一说得清的那一份，把已确认状态
+   * 清成一个还没读到的包，等于拿一份谁都没见过的状态去回滚。措辞不在这里拼——
+   * 回一个布尔，让触发还原的那个界面用它自己的话说（规格 4.1：任何一片都不许自
+   * 己拼失败句子）。
+   *
+   * 现状的重载走的是 `LoadedSessionProvider` 里的 `setAttempt`，那条路是**载入
+   * 失败壳的重试**：它把整棵树卸掉重挂，所以不需要谁去清已确认值。它留着，因为
+   * 那时候会话还不存在，而这里的还原发生在会话正开着的时候。
+   */
+  const reloadWork = async (): Promise<boolean> => {
+    const result = await fetchWork();
+    if (!result.ok) return false;
+    // 那五个还没有表的面板照旧由种子填（见 `withMockedPanels`）——重载一次不该
+    // 让它们变成五个空矩形。
+    const next = withMockedPanels(result.work);
+    setWorkState(next);
+    setRevision(next.revision);
+
+    /**
+     * 本地状态整份换成新包的样子。
+     *
+     * **待发的草稿一并丢掉**：`drafts` 里压着的是还原前那个包的字，留着它，屏幕
+     * 上盖在新包正文之上的仍然是旧世界——而作者按的那一下叫「还原」。
+     */
+    setPlanNodes(next.nodes.map(copyPlanNode));
+    setTimeNodes(next.timeNodes.map((node) => ({ ...node })));
+    setConcepts(next.concepts.map(copyTensed));
+    setRelations(next.relations.map(copyTensed));
+    setMaterials(next.materials.map((item) => ({ ...item })));
+    draftsRef.current = {};
+    setDrafts({});
+    beatsByChapterRef.current = Object.fromEntries(
+      next.chapters.map((chapter) => [
+        chapter.id,
+        chapter.beats.map((beat) => ({ ...beat })),
+      ]),
+    );
+    setBeatsByChapter(beatsByChapterRef.current);
+    // 覆盖表清空——作者重新钉过的那些章属于旧包，新包自己带着它的钉住。
+    chapterTimePointsRef.current = {};
+    setChapterTimePoints({});
+
+    queue.resetConfirmed();
+
+    /**
+     * 七个槽一个不落。**漏掉哪一个，那一片的已确认值就还停在还原前**，下一次不
+     * 相干的写入失败会把它整片打回旧世界——和「登记了但没接线」是同一个洞，只是
+     * 从另一个门进来（`.trellis/spec/guides/can-this-check-fail.md` 第 4 例）。
+     */
+    chapterTextSlot.commit(
+      Object.fromEntries(
+        next.chapters.map((chapter) => [
+          chapter.id,
+          { text: chapter.text, ranges: rangesOf(chapter.beats) },
+        ]),
+      ),
+    );
+    beatSlot.commit(
+      Object.fromEntries(
+        next.chapters.map((chapter) => [
+          chapter.id,
+          chapter.beats.map((beat) => ({ ...beat })),
+        ]),
+      ),
+    );
+    planSlot.commit(next.nodes.map(copyPlanNode));
+    timeSlot.commit(next.timeNodes.map((node) => ({ ...node })));
+    chapterTimePointSlot.commit(
+      Object.fromEntries(
+        next.chapters.map((chapter) => [chapter.id, chapter.timePointId]),
+      ),
+    );
+    cards.commit({
+      concepts: next.concepts.map(copyTensed),
+      relations: next.relations.map(copyTensed),
+    });
+    materialSlot.commit(next.materials.map((item) => ({ ...item })));
+    return true;
   };
 
   const value = useMemo<Session>(
@@ -1504,10 +2569,10 @@ function SessionState({
       planFocusId,
       beatsByChapter,
       setSurface,
-      setChapterId,
+      setChapterId: goToChapter,
       setBeatId,
       openWritingAt: (point) => {
-        setChapterId(point.chapterId);
+        goToChapter(point.chapterId);
         setBeatId(null);
         setParagraph(null);
         setWritingTarget({
@@ -1573,13 +2638,13 @@ function SessionState({
       setPlanFocus: setPlanFocusId,
       insertPlanNode,
       ensureChildAndDrill,
-      reorderPlanNode: (targetNodeId, targetSlot) =>
-        setPlanNodes(moveSiblingNode(nodesRef.current, targetNodeId, targetSlot)),
+      reorderPlanNode,
       deletePlanNode,
       updateNode,
       addTextRef,
       updateTextRef,
       removeTextRef,
+      reloadWork,
       insertTimeNode,
       updateTimeNode,
       relocateTimeNode,
@@ -1594,9 +2659,10 @@ function SessionState({
       insertMaterial,
       updateMaterial,
       deleteMaterial,
-      flushMaterialWrites,
+      flushMaterialWrites: queue.flush,
       writeError,
       dismissWriteError: () => setWriteError(null),
+      saveStatus,
       writeCardText,
       flushCardWrites,
       clearCardVersion,
@@ -1623,32 +2689,52 @@ function SessionState({
             beatOffsets(beats),
             current,
           );
-          const lastBeat = beats.at(-1);
-          if (lastBeat !== undefined) {
-            if (lastBeat.tailFollowing) {
-              const previousBeat = beats.at(-2);
-              if (previousBeat !== undefined && text.startsWith(previousText)) {
-                const previousRange = current[previousBeat.id];
-                if (previousRange !== null && previousRange !== undefined) {
-                  remapped[previousBeat.id] = {
-                    start: Math.min(previousRange.start, text.length),
-                    end: Math.min(previousRange.end, text.length),
-                  };
-                }
-              }
-              const start =
-                remapped[lastBeat.id]?.start ??
-                (previousBeat === undefined
-                  ? 0
-                  : (remapped[previousBeat.id]?.end ?? text.length));
-              remapped[lastBeat.id] =
-                text.length > start ? { start, end: text.length } : null;
-            } else if (text.startsWith(previousText)) {
-              const previousRange = current[lastBeat.id];
+          /** 一个节拍在这次重算之后的范围。`remapped` 里有就以它为准，哪怕是 `null`。 */
+          const rangeAfterRemap = (beat: Beat): BeatTextRange | null =>
+            beat.id in remapped
+              ? (remapped[beat.id] ?? null)
+              : (current[beat.id] ?? null);
+          /**
+           * **跟着文末长的是打着这面旗的那个节拍，而且它得先有一个起点。**
+           *
+           * 两处都改过，各修一个真 bug：
+           *
+           * 1. **不再假定它是位置上最后一个。** 一个还没安放的节拍可以排在它后面
+           *    ——`addBeat` 遇到分不到正文的新节拍时不交这一棒（见那里）。照位置
+           *    找，旗子就找丢了，作者接着写的字谁都不认领。
+           * 2. **`range` 为 `null` 就不跟随。** `null` 是真实状态不是缺省值
+           *    （`types.ts` 的 `Beat.range`：「作者起了名字但还没写的节拍无处可
+           *    指」）。原来写的是 `remapped[lastBeat.id]?.start ?? 上一个节拍的
+           *    结尾`——`null` 的 `?.start` 是 `undefined`，`??` 就退到上一个节拍的
+           *    结尾，于是正文一超过那个点，**一个作者从没安放过的节拍会因为别人
+           *    打字自己长出位置**，标记凭空蹦出来。用户 2026-08-29 报的就是这个。
+           */
+          const follower = beats.filter((beat) => beat.tailFollowing).at(-1);
+          const followedFrom =
+            follower === undefined ? null : rangeAfterRemap(follower);
+          if (follower !== undefined && followedFrom !== null) {
+            const previousBeat = beats[beats.indexOf(follower) - 1];
+            if (previousBeat !== undefined && text.startsWith(previousText)) {
+              const previousRange = current[previousBeat.id];
               if (previousRange !== null && previousRange !== undefined) {
-                remapped[lastBeat.id] = {
+                remapped[previousBeat.id] = {
                   start: Math.min(previousRange.start, text.length),
                   end: Math.min(previousRange.end, text.length),
+                };
+              }
+            }
+            const start = followedFrom.start;
+            remapped[follower.id] =
+              text.length > start ? { start, end: text.length } : null;
+          } else {
+            // 没有节拍在跟随文末，位置上最后那个也不许越过正文的末尾。
+            const lastBeat = beats.at(-1);
+            if (lastBeat !== undefined && text.startsWith(previousText)) {
+              const lastRange = current[lastBeat.id];
+              if (lastRange !== null && lastRange !== undefined) {
+                remapped[lastBeat.id] = {
+                  start: Math.min(lastRange.start, text.length),
+                  end: Math.min(lastRange.end, text.length),
                 };
               }
             }
@@ -1659,6 +2745,9 @@ function SessionState({
             beats.map((beat) => ({ ...beat, range: merged[beat.id] ?? null })),
           );
         }
+        // 正文与它带着挪动的那组范围是同一个 job：打字让末尾跟随的节拍一路长长，
+        // 两者分开发就会有一瞬间「范围超出已存正文」——服务端会当场判越界。
+        writeManuscript(targetChapterId, true);
       },
       setBeatRanges: (updates) => {
         if (updates.length === 0) return;
@@ -1671,19 +2760,29 @@ function SessionState({
           ]),
         );
         const next = { ...beatsByChapterRef.current };
-        let touched = false;
+        const touched: string[] = [];
         Object.entries(next).forEach(([holderId, beats]) => {
           if (!beats.some((beat) => wanted.has(beat.id))) return;
-          touched = true;
+          touched.push(holderId);
           next[holderId] = beats.map((beat) =>
             wanted.has(beat.id)
               ? { ...beat, range: wanted.get(beat.id) ?? null }
               : beat,
           );
         });
-        if (!touched) return;
+        if (touched.length === 0) return;
         beatsByChapterRef.current = next;
         setBeatsByChapter(next);
+        /**
+         * **草稿帧与落定帧走的是同一个入口。** `VariantAWrite.tsx` 的
+         * `onBeatRangesDraft` 与 `onBeatRangesCommit` 调的都是这一个函数，签名里
+         * 没有任何东西能把「拖到一半」和「松手了」分开——那是刻意的，两者对
+         * `Session` 来说本来就是同一件事：范围变成了这个样子。
+         *
+         * 分开它们靠的是合并器：同 key 的草稿帧互相覆盖，静止 300ms 后只有最后
+         * 那一份变成请求。**去掉防抖，一次拖拽就会变成几十次 `PUT`。**
+         */
+        touched.forEach((holderId) => writeManuscript(holderId, false));
       },
       addBeat: (targetChapterId, rawTitle) => {
         const title = rawTitle.trim();
@@ -1692,51 +2791,143 @@ function SessionState({
           (item) => item.id === targetChapterId,
         );
         if (chapter === undefined) return null;
+        /**
+         * **第一件事：把等在防抖里的正文发出去。**
+         *
+         * 下面算出来的 `range.end` 是**当前草稿**的长度，而服务端拿包里**已存的**
+         * 正文长度校验它（`backend/manuscript.py` 的 `_validate_range`）。草稿还
+         * 压在合并器里没发出去的话，这一次新建就会被判「beat range is outside
+         * chapter text」——顺序不对，不是内容不对。
+         *
+         * 链是串行的，所以这一句 `flush()` 之后 `createBeat` 排在正文后面发，
+         * 与 `insertMaterial` 先 flush 再新建是同一个手法（规格 2.4）。
+         */
+        queue.flush();
         const currentBeats = beatsByChapterRef.current[targetChapterId] ?? [];
         const previousLast = currentBeats.at(-1);
         const currentText = draftsRef.current[targetChapterId] ?? chapter.text;
         const anchor = previousLast?.range?.end ?? currentText.length;
         const id = ulid();
+        /**
+         * 上一个节拍之后还剩着没人认领的正文，新节拍就落在那一段上；一个字都不
+         * 剩（上一个节拍正跟着文末长，最常见的情形）就是 `null`——**作者起了名字
+         * 但还没写的节拍无处可指**（`types.ts` 的 `Beat.range`）。
+         */
+        const range =
+          currentText.length > anchor
+            ? { start: anchor, end: currentText.length }
+            : null;
+        /**
+         * **没安放的节拍接不了「跟着文末长」这一棒。**
+         *
+         * 跟随预设了它已经有一个起点：一个 `range` 为 `null` 的节拍没有起点可长。
+         * 原来这里一律给 `true`，于是光标已在文末（`range` 正是 `null`）时新建一个
+         * 节拍，作者接着打字，它就会拿上一个节拍的结尾当起点凭空长出范围——用户
+         * 2026-08-29 截图里那个「名册」就是这么蹦出来的。
+         *
+         * 接不了棒时**这一棒不交**：上一个节拍继续跟着文末长。否则新建一次就把
+         * 「跟随」整个关掉了——旧的不再跟，新的又不能跟，作者接着写的字谁都不认。
+         */
+        const takesOverTail = range !== null;
         const nextBeat: Beat = {
           id,
           position: currentBeats.length,
           title,
-          range:
-            currentText.length > anchor
-              ? { start: anchor, end: currentText.length }
-              : null,
+          range,
           color: defaultBeatColor(currentBeats.length),
-          // The new beat takes over growing with the text.
-          tailFollowing: true,
+          tailFollowing: takesOverTail,
         };
+        /** 交棒：上一个末尾跟随的节拍不再跟随，新的那个接过去。 */
+        const handedOver =
+          takesOverTail && previousLast !== undefined && previousLast.tailFollowing
+            ? previousLast
+            : null;
         setBeats(targetChapterId, [
           ...currentBeats.map((beat) =>
-            beat.id === previousLast?.id
+            beat.id === handedOver?.id
               ? { ...beat, tailFollowing: false }
               : beat,
           ),
           nextBeat,
         ]);
+        /**
+         * **建节拍与交棒是两次提交，一次一个失败面。**
+         *
+         * 一开始这里是一个 job：`send` 里先 `POST`，成功了再 `PATCH` 上一个节拍。
+         * 那样写的注释说「要么两步都落库，要么什么都不算数」——**而它做不到**。
+         * 两个 HTTP 请求没有共同的服务端事务：`POST` 已经 200、`PATCH` 才失败时，
+         * 队列按整个 job 失败把本地回滚，包里那一行却留着。屏幕上没有、包里有，
+         * 重新载入它就冒出来——「看起来失败了其实存了」比反过来更难查。
+         *
+         * 拆成两次之后每一次成功各自推进已确认值，两种失败都对得上磁盘：
+         *
+         *  - `POST` 失败：epoch 一涨，排在后面的交棒**根本不会发**，回滚把新节拍
+         *    撤掉。屏幕与包里都没有它。
+         *  - `POST` 成功、交棒失败：已确认值里已经有新节拍了，回滚只把交棒那一下
+         *    退回去。屏幕与包里都是「新节拍在，旧节拍还跟着末尾」。
+         *
+         * 串行链保证 `POST` 一定排在交棒前面，所以拆开不会把顺序拆散。这不违反
+         * 规格 5B——5B 管的是**有依赖**的请求（范围要拿已存的正文校验），而这两
+         * 个请求各写各的节拍，谁都不拿对方的结果当输入。
+         */
+        beatSlot.write({
+          send: () =>
+            createBeat(targetChapterId, {
+              id,
+              position: nextBeat.position,
+              title: nextBeat.title,
+              range: nextBeat.range,
+              color: nextBeat.color,
+              tailFollowing: nextBeat.tailFollowing,
+            }),
+          confirm: (held) => ({
+            ...held,
+            [targetChapterId]: [...(held[targetChapterId] ?? []), { ...nextBeat }],
+          }),
+          describe: { scope: "节拍", subject: title, action: "create" },
+        });
+        if (handedOver !== null)
+          writeBeatPatch(handedOver.id, { tailFollowing: false }, (beat) => ({
+            ...beat,
+            tailFollowing: false,
+          }));
         return id;
       },
       renameBeat: (targetChapterId, targetBeatId, rawTitle) => {
         const title = rawTitle.trim();
         if (title === "") return;
         const currentBeats = beatsByChapterRef.current[targetChapterId] ?? [];
+        if (!currentBeats.some((beat) => beat.id === targetBeatId)) return;
         setBeats(
           targetChapterId,
           currentBeats.map((beat) =>
             beat.id === targetBeatId ? { ...beat, title } : beat,
           ),
         );
+        // 改名是打字，所以走合并器：一个字一次 `PATCH` 是三十次写入，不是一次。
+        beatSlot.patch<{ title: string }>({
+          key: targetBeatId,
+          merge: () => ({ title }),
+          send: (merged) => patchBeatWrite(targetBeatId, merged),
+          confirm: (held, merged) => ({
+            ...held,
+            [targetChapterId]: (held[targetChapterId] ?? []).map((beat) =>
+              beat.id === targetBeatId ? { ...beat, ...merged } : beat,
+            ),
+          }),
+          describe: { scope: "节拍", subject: title, action: "update" },
+        });
       },
-      setBeatColor: (targetBeatId, color) =>
-        patchBeat(targetBeatId, (beat) => ({ ...beat, color })),
-      setBeatTailFollowing: (targetBeatId, following) =>
-        patchBeat(targetBeatId, (beat) => ({
-          ...beat,
-          tailFollowing: following,
-        })),
+      setBeatColor: (targetBeatId, color) => {
+        if (!patchBeat(targetBeatId, (beat) => ({ ...beat, color }))) return;
+        // 换色是点一下就定了的，没有「打到一半」，所以立刻发。
+        writeBeatPatch(targetBeatId, { color }, (beat) => ({ ...beat, color }));
+      },
+      setBeatTailFollowing: (targetBeatId, following) => {
+        const change = (beat: Beat) => ({ ...beat, tailFollowing: following });
+        if (!patchBeat(targetBeatId, change)) return;
+        writeBeatPatch(targetBeatId, { tailFollowing: following }, change);
+      },
     }),
     [
       surface,
@@ -1767,6 +2958,7 @@ function SessionState({
       timeNodeId,
       beatsByChapter,
       writeError,
+      saveStatus,
     ],
   );
 

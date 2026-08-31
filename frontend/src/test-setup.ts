@@ -2,6 +2,8 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 import { work as sampleWork } from "./fixture";
+import type { ClearedRefs } from "./api/writes";
+import type { Tensed } from "./types";
 
 /**
  * 默认写入桩：**所有写入都成功，意料之外的请求就抛**。
@@ -39,7 +41,18 @@ const json = (body: unknown) =>
  * 后端 `cards.py` 的规则是同一条，也与 `session.tsx` 乐观清的那一遍是同一条。
  * 需要别的级联结果的测试自己桩 fetch——这只是默认值，不是唯一的答案。
  */
-function deletionBody(url: string): { revision: number; deleted: string[] } | null {
+/**
+ * `cleared` 只有级联删除（删时刻）带得起来——别的删除回了这个键就是多回了一样
+ * 调用方算不出来的东西。类型上写成可选的，是为了让「哪一条分支带 cleared」是一个
+ * 看得见的选择，而不是四条分支各回各的形状。
+ */
+type DeletionBody = {
+  revision: number;
+  deleted: string[];
+  cleared?: ClearedRefs;
+};
+
+function deletionBody(url: string): DeletionBody | null {
   const concept = /\/concepts\/([^/?]+)$/.exec(url);
   if (concept !== null) {
     const id = decodeURIComponent(concept[1]);
@@ -56,6 +69,119 @@ function deletionBody(url: string): { revision: number; deleted: string[] } | nu
   const relation = /\/relations\/([^/?]+)$/.exec(url);
   if (relation !== null) {
     return { revision, deleted: [decodeURIComponent(relation[1])] };
+  }
+  /**
+   * 计划节点删的是**整棵子树，连同子树上每一处对应正文**（`backend/plan.py` 的
+   * `delete_plan_node`）。只回它自己一条，对账就必然不一致——那批点击型测试会
+   * 因为一件与它们无关的事被打回去。
+   *
+   * **边界：级联按种子算，看不见测试当场造出来的东西。** 下面从
+   * `sampleWork.nodes` 找子节点，对应正文也从种子取——一个测试里
+   * `insertPlanNode` 新建的节点、`addTextRef` 新加的那一处，这个桩都不知道。
+   * 所以**「先建一个节点（或加一处对应正文），再删掉它的祖先」这一类测试，在默认
+   * 桩下写不了**：`session.tsx` 那边把新造的 id 算进了自己清掉的那一份，桩不会
+   * 把它算进 `deleted`，删除当场判 cascade_mismatch，节点被回滚放回屏幕上——红的
+   * 原因和那条测试问的事情无关。
+   *
+   * 撞上时**不会静默**：横条把两边的 id 列表原样念出来（「服务端删掉的是 …，这边
+   * 清掉的是 …」），多出来的那个 ULID 就是当场造的那个。要写这类测试就自己
+   * `vi.stubGlobal("fetch", …)`——`plan.test.tsx` 的 `stubPackage` 就是记状态的
+   * 那个版本，照它抄。
+   *
+   * 同样的边界在上面 concepts / relations 那两条分支上一直都在（先建一条关系、再
+   * 删它的端点概念），**不是计划树引进来的**；只是计划树的删除现在真的会对账，
+   * 踩中的面积比以前大。让桩自己记状态也能解，评审与协调端都不主张为此扩大改动面
+   * （`review-w3-plan-tree.md` F2），所以这里选的是把边界写死。
+   */
+  const planNode = /\/plan-nodes\/([^/?]+)$/.exec(url);
+  if (planNode !== null) {
+    const doomed = new Set<string>();
+    const collect = (nodeId: string) => {
+      if (doomed.has(nodeId)) return;
+      doomed.add(nodeId);
+      sampleWork.nodes
+        .filter((node) => node.parentId === nodeId)
+        .forEach((child) => collect(child.id));
+    };
+    collect(decodeURIComponent(planNode[1]));
+    return {
+      revision,
+      deleted: [
+        ...doomed,
+        ...sampleWork.nodes
+          .filter((node) => doomed.has(node.id))
+          .flatMap((node) => node.textRefs.map((ref) => ref.id)),
+      ],
+    };
+  }
+  const textRef = /\/text-refs\/([^/?]+)$/.exec(url);
+  if (textRef !== null) {
+    return { revision, deleted: [decodeURIComponent(textRef[1])] };
+  }
+  /**
+   * 删一个时刻是**唯一一个响应里还带 `cleared` 的删除**（`writes.ts:47`）：
+   * `deleted` 是被删掉的那些时刻——**整棵子树**，删文件夹连里面的时刻一起走；
+   * `cleared` 是没被删、只被清空了一个字段的那些行，四组，一组不少——计划节点
+   * 的对应时间 / 对应正文的对应时间 / 章的钉住 / 卡片的快照与存在区间。
+   *
+   * 这四组**必须按种子真数一遍，不能填空数组**。`session.tsx` 的
+   * `cascadeMismatch` 把两份账逐组对，桩少数了一组，删除当场判 cascade_mismatch，
+   * 四个槽一起回滚，刚删掉的时刻被放回屏幕上——那和不补这条分支是同一种红，只是
+   * 换了个措辞。`ClearedRefs` 是从后端 schema 生成的类型：后端给这份账加一组、
+   * 改个名或去掉一组，这里当场编译红，而不是让那一组悄悄退出对账。
+   *
+   * **边界与上面 plan-nodes 那条是同一条：级联按种子算，看不见测试当场造出来的
+   * 东西。** 子树从 `sampleWork.timeNodes` 走，四组账从种子的计划节点 / 对应正文 /
+   * 章 / 卡片取。所以**「当场把某样东西钉到一个时刻上，再删这个时刻」这一类测试，
+   * 在默认桩下写不了**：`session.tsx` 把新钉的那一条算进自己清掉的那一份，桩不会。
+   *
+   * 反过来，**当场新建、随即删掉的那个时刻是安全的**：种子里没有任何东西引用它，
+   * 四组账两边都是空的，对得上（`TimelineWorkbench.test.tsx` 的两条「全部删除」走
+   * 的正是这一条）。撞上不安全的那一类时同样不会静默——横条把两边的 id 列表原样
+   * 念出来。要写这类测试就自己 `vi.stubGlobal("fetch", …)`，照
+   * `timeline.test.tsx` 的 `stubPackage` 抄，它是记状态的那个版本。
+   */
+  const timeNode = /\/time-nodes\/([^/?]+)$/.exec(url);
+  if (timeNode !== null) {
+    const doomed = new Set<string>();
+    const collect = (nodeId: string) => {
+      if (doomed.has(nodeId)) return;
+      doomed.add(nodeId);
+      sampleWork.timeNodes
+        .filter((node) => node.parentId === nodeId)
+        .forEach((child) => collect(child.id));
+    };
+    collect(decodeURIComponent(timeNode[1]));
+    const hit = (at: string | null): boolean => at !== null && doomed.has(at);
+    // 快照的键、登场时间、退场时间——三者任意一样指向被删的时刻，这张卡就在账上
+    // （同 `session.tsx` 的 `clearedAccount`，两边数的必须是同一件事）。
+    const touched = (card: Tensed): boolean =>
+      Object.keys(card.snapshots).some((at) => doomed.has(at)) ||
+      hit(card.existsFrom) ||
+      hit(card.existsUntil);
+    return {
+      revision,
+      deleted: [...doomed],
+      cleared: {
+        planNodes: sampleWork.nodes
+          .filter((node) => hit(node.timePointId))
+          .map((node) => node.id),
+        textRefs: sampleWork.nodes.flatMap((node) =>
+          node.textRefs.filter((ref) => hit(ref.timePointId)).map((ref) => ref.id),
+        ),
+        chapters: sampleWork.chapters
+          .filter((chapter) => hit(chapter.timePointId))
+          .map((chapter) => chapter.id),
+        // 服务端把两张卡表并成一列，键是 `kind:id`（`backend/cards.py:364`）——照它
+        // 的形状数，否则两份账连比都比不了。
+        cards: [
+          ...sampleWork.concepts.filter(touched).map((card) => `concept:${card.id}`),
+          ...sampleWork.relations
+            .filter(touched)
+            .map((card) => `relation:${card.id}`),
+        ],
+      },
+    };
   }
   return null;
 }

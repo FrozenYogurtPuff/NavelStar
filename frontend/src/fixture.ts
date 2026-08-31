@@ -474,24 +474,34 @@ const seed: SeedWork = {
 function placeBeats(text: string, beats: readonly SeedBeat[]): Beat[] {
   const aligned = alignBeatRangesToParagraphs(text, beats);
   const lastBeat = beats.at(-1);
-  if (lastBeat !== undefined) {
-    const previousBeat = beats.at(-2);
-    const start =
-      aligned[lastBeat.id]?.start ??
-      (previousBeat === undefined
-        ? 0
-        : (aligned[previousBeat.id]?.end ?? text.length));
+  // 末尾那个节拍**如果安放得下**就一路跑到正文末尾，好让接着写的字延长它。
+  // 安放不下的（种子给的范围整个落在正文之外）就保持 `null`：拿上一个节拍的
+  // 结尾替它编一个起点出来，等于替作者安放了一个他没安放过的节拍。
+  const lastStart =
+    lastBeat === undefined ? undefined : aligned[lastBeat.id]?.start;
+  if (lastBeat !== undefined && lastStart !== undefined) {
     aligned[lastBeat.id] =
-      text.length > start ? { start, end: text.length } : null;
+      text.length > lastStart ? { start: lastStart, end: text.length } : null;
   }
-  return beats.map((beat, position) => ({
+  const placed = beats.map((beat, position) => ({
     id: beat.id,
     position,
     title: beat.title,
     range: aligned[beat.id] ?? null,
     color: defaultBeatColor(position),
-    tailFollowing: position === beats.length - 1,
+    tailFollowing: false,
   }));
+  /**
+   * **跟着文末长的是最后一个安放好的节拍，不是位置上的最后一个。**
+   *
+   * 原来写的是 `position === beats.length - 1`，只看位置不看有没有 range。一个
+   * `range` 为 `null` 的节拍拿到这面旗，就会在作者打字时凭空长出位置（见
+   * `session.tsx` `setDraftText` 里同一条判据）。旗子给不出去时也不要往回收：
+   * 谁都不跟随的话，作者接着写的字一个节拍都不认领。
+   */
+  const follower = placed.filter((beat) => beat.range !== null).at(-1);
+  if (follower !== undefined) follower.tailFollowing = true;
+  return placed;
 }
 
 function normalize(source: SeedWork): Work {

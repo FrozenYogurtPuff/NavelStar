@@ -116,6 +116,58 @@ def create_beat(package_path: str, chapter_id: str, beat: dict[str, Any]) -> dic
         return {"revision": revision}
 
 
+def update_beat_ranges(
+    package_path: str, chapter_id: str, ranges: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Replace every beat range in a chapter atomically.
+
+    All requested ranges are written before overlap validation.  This is
+    intentional: validating each update against the old rows would reject a
+    valid batch while its boundary is moving through an intermediate state.
+    """
+    with open_package(package_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            chapter = _chapter(conn, chapter_id)
+            current_rows = conn.execute(
+                "SELECT id FROM beat WHERE chapter_id = ? ORDER BY position", (chapter_id,)
+            ).fetchall()
+            current_ids = {str(row[0]) for row in current_rows}
+            requested_ids = [str(item["beatId"]) for item in ranges]
+            if len(requested_ids) != len(set(requested_ids)):
+                raise PackageError("beat ranges must not contain duplicate ids")
+            if set(requested_ids) != current_ids:
+                raise PackageError("beat ranges must contain exactly the chapter beats")
+
+            validated: list[tuple[str, dict[str, int] | None]] = []
+            for item in ranges:
+                value = item.get("range")
+                _validate_range(value, len(chapter["text"]))
+                validated.append((str(item["beatId"]), value))
+
+            conn.executemany(
+                "UPDATE beat SET range_start = ?, range_end = ? WHERE id = ?",
+                [
+                    (
+                        None if value is None else value["start"],
+                        None if value is None else value["end"],
+                        beat_id,
+                    )
+                    for beat_id, value in validated
+                ],
+            )
+            # Validate only after the complete batch is visible in this
+            # transaction; otherwise moving adjacent boundaries is impossible.
+            for beat_id, value in validated:
+                _validate_no_overlap(conn, chapter_id, beat_id, value)
+            revision = _bump_revision(conn)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        return {"revision": revision}
+
+
 def update_beat(package_path: str, beat_id: str, changes: dict[str, Any]) -> dict[str, Any]:
     with open_package(package_path) as conn:
         conn.execute("BEGIN IMMEDIATE")

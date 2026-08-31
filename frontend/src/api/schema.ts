@@ -443,6 +443,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/chapters/{chapter_id}/beat-ranges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Beat Ranges */
+        put: operations["put_beat_ranges_chapters__chapter_id__beat_ranges_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/story-lines": {
         parameters: {
             query?: never;
@@ -800,6 +817,20 @@ export interface components {
             color?: string | null;
             /** Tailfollowing */
             tailFollowing?: boolean | null;
+        };
+        /** BeatRangeUpdate */
+        BeatRangeUpdate: {
+            /** Beatid */
+            beatId: string;
+            /** Range */
+            range?: {
+                [key: string]: number;
+            } | null;
+        };
+        /** BeatRanges */
+        BeatRanges: {
+            /** Ranges */
+            ranges: components["schemas"]["BeatRangeUpdate"][];
         };
         /** BeatTextRange */
         BeatTextRange: {
@@ -2498,6 +2529,43 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["BeatOrder"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_beat_ranges_chapters__chapter_id__beat_ranges_put: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                chapter_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BeatRanges"];
             };
         };
         responses: {

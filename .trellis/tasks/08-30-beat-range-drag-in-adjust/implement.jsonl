@@ -1,0 +1,9 @@
+{"file": ".trellis/tasks/08-25-wire-the-writes/research/batch5-diagnosis.md", "reason": "本波的定位报告。三条线索里为什么是第三条、早退发生在 preventDefault 之前的实测证据、以及在用户构建上复现的原始数字。动手前必读——改动点是那个早退条件,不是补字符"}
+{"file": ".trellis/spec/guides/mutation-verification-guide.md", "reason": "implement.md 第 4 节那九条变异要按这里的做法跑:真改源码、真看见红、再改回来。只写断言不跑变异,这一波不算做完"}
+{"file": ".trellis/spec/guides/can-this-check-fail.md", "reason": "「绿只有在红可达时才是信息」。验收判据被要求写成可证伪的形状——不是「加一个关于吸附的断言」,是「把吸附去掉这条测试必须变红」"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "本波两处直接踩到:不新建第二套拖动状态机(复用 initialDragging),以及「点一下切节拍」全项目必须只剩一份实现(switchBeatAtCaret 若无调用点要删掉)"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "PlainTextManuscript 的 props 契约与回调形状;本波给 onBeatRangesCommit 的 reason 联合类型加一个成员,消费端不改"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "前端禁用模式与「同一件事只有一处」;另外「不留死代码」直接对应步骤 4 里 switchBeatAtCaret 的去留"}
+{"file": ".trellis/spec/frontend/type-safety.md", "reason": "reason 从三元联合扩到四元,消费端靠 !== \"start\" 自动覆盖;确认这种扩法符合本项目的类型约定"}
+{"file": ".trellis/spec/guides/write-the-reason-next-to-the-code.md", "reason": "接管为什么必须重做坐标切换(preventDefault 让光标变脏)这条,读代码的人看不出来,要写在代码旁边而不是只写在任务书里"}
+{"file": ".trellis/tasks/08-25-wire-the-writes/research/decisions-you-may-want-to-overturn.md", "reason": "「原地按下不写范围」这条取舍要追加进这个文件——用户随时可以推翻它"}

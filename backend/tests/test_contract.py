@@ -200,6 +200,7 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("patch", "/materials/{material_id}"): ("RevisionResponse", {"revision"}),
         ("delete", "/materials/{material_id}"): ("DeletionResponse", {"revision", "deleted"}),
         ("put", "/materials/order"): ("RevisionResponse", {"revision"}),
+        ("put", "/chapters/{chapter_id}/beat-ranges"): ("RevisionResponse", {"revision"}),
         ("post", "/concepts"): ("RevisionResponse", {"revision"}),
         ("patch", "/concepts/{concept_id}"): ("RevisionResponse", {"revision"}),
         ("delete", "/concepts/{concept_id}"): ("DeletionResponse", {"revision", "deleted"}),
