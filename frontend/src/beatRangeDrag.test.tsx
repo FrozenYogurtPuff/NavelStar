@@ -522,4 +522,37 @@ describe("节拍范围 · 调整模式下正文里的按下", () => {
     expect(tap(editor, 2, 1).defaultPrevented).toBe(false);
   });
 
+  it("AC7b · 退出之后浏览器自己的划词还能把选区交出来", () => {
+    const { editor, commits, selections, exitBeatMode } = mount(
+      TYPED_LINES,
+      FOUR_BEATS,
+      "B",
+      false,
+    );
+    // 先真的走一遍接管:不这样,「退出后能划词」在一个从没接管过的编辑器上
+    // 也是绿的——那证明不了接管**放开了**手。
+    drag(editor, 1, 1, 2);
+    expect(commits).toHaveLength(1);
+
+    exitBeatMode();
+
+    const node = editor.firstChild;
+    if (node === null) throw new Error("编辑器里没有文本节点");
+    const nativeSelection = window.getSelection();
+    if (nativeSelection === null) throw new Error("jsdom 没给出 Selection");
+    const range = document.createRange();
+    // 跨过第 1 段和第 2 段的边界,选出来的文本里必然带一个 `\n`。
+    range.setStart(node, 2);
+    range.setEnd(node, 9);
+    nativeSelection.removeAllRanges();
+    nativeSelection.addRange(range);
+    fireEvent.mouseUp(editor);
+
+    const last = selections.at(-1) ?? null;
+    expect(last).not.toBeNull();
+    // `?? -1` 是为了让空选区在这两条上也各红一次,而不是抛在断言之前。
+    expect(last?.from ?? -1).toBeLessThan(last?.to ?? -1);
+    expect(last?.text ?? "").toContain("\n");
+  });
+
 });
