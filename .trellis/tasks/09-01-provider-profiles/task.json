@@ -3,7 +3,7 @@
   "name": "provider-profiles",
   "title": "多套 provider 档案与快速切换",
   "description": "存 N 套「名字 + baseUrl + apiKey + 启用模型」，面板上切当前用哪一套，全局生效；含配置文件迁移与每档案 key 不变量",
-  "status": "planning",
+  "status": "in_progress",
   "dev_type": null,
   "scope": null,
   "package": null,
