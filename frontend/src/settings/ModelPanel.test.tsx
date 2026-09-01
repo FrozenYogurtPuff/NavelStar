@@ -1,7 +1,12 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ModelPanel } from "./ModelPanel";
-import { OTHER_PROVIDER_KEY_NOTE } from "./panel";
+import {
+  KEY_CONFIGURED_PLACEHOLDER,
+  KEY_EMPTY_PLACEHOLDER,
+  OTHER_PROVIDER_KEY_NOTE,
+  SAVED_NOTICE_MS,
+} from "./panel";
 
 const CONFIG_PATH = "/Users/an/.config/navelstar/settings.json";
 /** 作者这一次真的敲进去的那一串。**任何地方**出现它都是事故。 */
@@ -98,8 +103,14 @@ describe("key 绝不回填进输入框", () => {
       `…cdef` 这个遮蔽串当成真 key 存回了配置文件——界面上一切正常，下一轮对话
       才会以一句 401 的形式露出来，那时没人会想到是设置面板把 key 吃掉了。
     */
-    expect(screen.getByLabelText("API key")).toHaveValue("");
-    expect(screen.getByText("已配置 · …cdef")).toBeInTheDocument();
+    const input = screen.getByLabelText("API key");
+    expect(input).toHaveValue("");
+    // 「已配过」这件事现在由 placeholder 里那串圆点表示，旁边不再挂
+    // 「已配置 · …cdef」那个标签（A2）。圆点在 `placeholder` 上而不在 `value` 上，
+    // 正是上面这段注释要防的那件事——见「A2 圆点是形状，不是内容」。
+    expect(input).toHaveAttribute("placeholder", KEY_CONFIGURED_PLACEHOLDER);
+    expect(screen.queryByText("已配置 · …cdef")).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("…cdef");
   });
 
   it("没碰过输入框、地址也没换 → 发出去的 apiKey 是 null", async () => {
@@ -249,19 +260,65 @@ describe("拉取失败", () => {
   });
 });
 
-describe("那句常驻说明", () => {
-  it("写的是后端给的那条真实路径", async () => {
+describe("A1.1 那段「存在哪儿」的说明不再渲染", () => {
+  /*
+    这个 describe 原来问的是「那句话写得对不对」（真实路径 / 缺字段时的退路），
+    现在问的是「它还在不在」——作者连着三次要求删掉面板上的解释性文字，这是其中
+    一段。**判断本身没被删**：`storageNote()` 和它那三条测试留在 `panel.test.ts`
+    里，`configPath` 也照旧从后端读回来并解析（`api/settings.test.ts`）。这一版少
+    的只是「把它画到屏幕上」这一步。
+
+    删掉的代价写在 `panel.ts:storageNote` 的注释里，不必下一个人重新猜：界面上
+    从此没有任何地方告诉作者他的 key 明文躺在哪个文件里。安全行为一个字没变。
+  */
+  it("面板上既没有那条真实路径，也没有那句退路", async () => {
     stubBackend();
     await renderPanel();
-    expect(screen.getByText(new RegExp(CONFIG_PATH))).toBeInTheDocument();
+
+    expect(screen.queryByText(new RegExp(CONFIG_PATH))).not.toBeInTheDocument();
+    expect(screen.queryByText(/用户级配置文件/)).not.toBeInTheDocument();
+    // 整段都不在，不是「换了个说法」。
+    expect(document.body.textContent).not.toContain("跟这台机器走");
   });
 
-  it("后端还没给这个字段时，退到不写路径的那一句，而不是猜一条", async () => {
+  it("后端没给 configPath 时也不会冒出那句退路来", async () => {
+    // 从前这一条会渲染成「…明文存在用户级配置文件」。现在两种情况都不渲染，
+    // 所以「缺字段」这条路上也不该有半句。
     stubBackend({ model: () => json(200, { ...STORED, configPath: undefined }) });
     await renderPanel();
 
-    expect(screen.getByText(/用户级配置文件/)).toBeInTheDocument();
-    expect(screen.queryByText(new RegExp(CONFIG_PATH))).not.toBeInTheDocument();
+    expect(screen.queryByText(/用户级配置文件/)).not.toBeInTheDocument();
+  });
+});
+
+describe("A1.2 key 输入框下面那段说明不再渲染", () => {
+  /** 被删掉的那段的开头。整句是「输进来的 key 只会随这一次保存发给本机后端…」。 */
+  const DELETED = "输进来的 key";
+
+  it("面板上没有它", async () => {
+    stubBackend();
+    await renderPanel();
+
+    expect(screen.queryByText(new RegExp(DELETED))).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toContain(DELETED);
+  });
+
+  it("**`OTHER_PROVIDER_KEY_NOTE` 没有跟着一起被删**", async () => {
+    /*
+      两段字长得像，删的时候最容易一起划掉——但它们是两回事：上面那段是「key 会
+      被送到哪儿」的常识说明，作者说不用；这一段是**只在换了地址时才出现**的警
+      告，说的是「已存的那把是上一个服务商的」。删掉它，作者改完地址直接保存，
+      本机后端就会拿着 A 家的密钥去连 B 家，而 B 家在自己的日志里收到了 A 家的
+      密钥——而屏幕上没有一处提过这件事。
+    */
+    stubBackend();
+    await renderPanel();
+
+    fireEvent.change(screen.getByLabelText("Base URL"), {
+      target: { value: "https://api.other.com/v1" },
+    });
+
+    expect(screen.getByText(OTHER_PROVIDER_KEY_NOTE)).toBeInTheDocument();
   });
 });
 
@@ -333,13 +390,24 @@ describe("换了 Base URL 就不再用已存的那把 key", () => {
     typeBaseUrl(OTHER);
     expect(screen.getByText(OTHER_PROVIDER_KEY_NOTE)).toBeInTheDocument();
 
-    // 拉一次、再等一轮渲染，它还得在：作者可能先改地址、去别处翻一遍新 key、
-    // 几分钟后才回来。那时屏幕上「已配置 · …cdef」还挂着，只有这句话能说清
-    // 那个「已配置」指的是上一个服务商。
+    /*
+      拉一次、再等一轮渲染，它还得在：作者可能先改地址、去别处翻一遍新 key、
+      几分钟后才回来。
+
+      **理由跟着 A2 换了一半。** 从前屏幕上挂的是「已配置 · …cdef」那个标签，这
+      句话是用来解释那个「已配置」指的是上一个服务商的。那个标签删掉了，可要解释
+      的东西一点没少——输入框里那串圆点接手了它的全部含义：它就是现在屏幕上**唯
+      一**说「这儿配过一把 key」的东西，而它同样不会说那把是谁家的。所以两样必须
+      同时在场：圆点说「有一把」，这句话说「那把不是这个地址的」。少了圆点，作者
+      不知道有 key 可丢；少了这句话，他以为那把 key 现在就能用。
+    */
     fireEvent.click(screen.getByRole("button", { name: "获取模型列表" }));
     await waitFor(() => expect(screen.getByLabelText("gpt-4o-mini")).toBeInTheDocument());
     expect(screen.getByText(OTHER_PROVIDER_KEY_NOTE)).toBeInTheDocument();
-    expect(screen.getByText("已配置 · …cdef")).toBeInTheDocument();
+    expect(screen.getByLabelText("API key")).toHaveAttribute(
+      "placeholder",
+      KEY_CONFIGURED_PLACEHOLDER,
+    );
 
     // 填了新 key 就不用再说了。
     fireEvent.change(screen.getByLabelText("API key"), { target: { value: NEW_KEY } });
