@@ -30,6 +30,29 @@ const CARET_PLACEMENT_KEYS = new Set([
   "PageDown",
 ]);
 
+/**
+ * 节拍浮标签要落在正文两行之间的空隙里。下面两个数是在**真浏览器**里量的
+ * （headless chromium 1228 + 真 webfont 自托管，不是拿 line-height 推的）：
+ *
+ * - 正文 `text-[20px] leading-[2.15]`（见下面编辑器那个 div）→ 行盒 43px；
+ * - 字形盒（ascent+descent）：Noto Serif SC 实测 **29px**，掉回 Songti SC 是 28px；
+ * - 行间真空隙 = 行高 − 字形盒 = 43 − 29 = **14px**（回退字体下反而宽 1px，取窄的）。
+ *
+ * 还有一件不量就会认错的事：`visual.rects[0].top` 来自 `Range.getClientRects()`，
+ * 而它给的 rect 高实测就是 29 = **字形盒**，不是 43 的行盒。所以 `rects[0].top`
+ * 是这一行的**字形盒顶**，空隙是 `[top − 14, top]`，中点落在 `top − 7`。
+ *
+ * 标签本体 `text-[11px] py-0 leading-[12px]` 实测高 12px：居中放进 14px 的空隙，
+ * 上下各余 1px，实测油墨间距上 7.06px / 下 7.17px——两边一样宽。
+ * 原来写的 `top - 22` 是把 22px 整个顶进 14px 的空隙里：往上啃掉上一行字形盒 8px
+ * （油墨只剩 2.71px），下沿贴死自己这行的字顶。作者看到的「压着上一行」就是它。
+ *
+ * 量法与原始数据在
+ * `.trellis/tasks/08-30-beat-range-drag-in-adjust/research/label-gap-measure.md`。
+ */
+const MANUSCRIPT_LINE_GAP = 14;
+const BEAT_LABEL_HEIGHT = 12;
+
 export type ManuscriptSelection = {
   /** UTF-16 offsets in the current plain-text chapter. */
   from: number;
@@ -447,6 +470,9 @@ export function PlainTextManuscript({
         color: band.color ?? manuscriptBeatColor(band.colorIndex),
         rects,
         startHandle: {
+          // 这里的 22 **不是**标签那个被量翻的 22：句柄只在调整态出现，和标签互斥
+          // （标签是 `!beatModeActive`），它是个要按的东西，不是一行小字，
+          // 顶在行上方留出手指的地方是对的。所以这一波不跟着改。
           top: Math.max(6, first.top - 22),
           left: handleLeft,
           width: handleWidth,
@@ -1441,9 +1467,17 @@ export function PlainTextManuscript({
             type="button"
             key={`label-${visual.id}`}
             aria-label={`调整节拍「${visual.title}」的正文范围`}
-            className="absolute z-[4] flex items-center gap-2 rounded-md px-1 py-0.5 text-[12px] font-medium tracking-[0.08em] outline-none transition hover:bg-white/85 hover:shadow-sm focus-visible:ring-2 focus-visible:ring-[#b87819]/40"
+            className="absolute z-[4] flex items-center gap-2 rounded-md px-1 py-0 text-[11px] font-medium leading-[12px] tracking-[0.08em] outline-none transition hover:bg-white/85 hover:shadow-sm focus-visible:ring-2 focus-visible:ring-[#b87819]/40"
             style={{
-              top: Math.max(6, visual.rects[0].top - 22),
+              // 在行间空隙里居中：空隙中点是 `rects[0].top − 空隙/2`，
+              // 再把标签自己的一半让回去。两个数的来历见文件顶上那段注释。
+              // `Math.max(6, ...)` 是第一行的保护：上面没有行，别跑出容器。
+              top: Math.max(
+                6,
+                visual.rects[0].top -
+                  MANUSCRIPT_LINE_GAP / 2 -
+                  BEAT_LABEL_HEIGHT / 2,
+              ),
               left: visual.rects[0].left - 3,
               color: `color-mix(in srgb, ${visual.color} 68%, #8d847a)`,
             }}

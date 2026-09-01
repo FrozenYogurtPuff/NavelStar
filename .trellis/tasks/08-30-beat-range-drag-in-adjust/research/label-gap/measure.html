@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- Google 的 woff2 原样下载到本地（只留覆盖到本页字符的子集），
+         保证量到的是真 webfont，而不是掉回 Songti SC 的假数 -->
+    <link rel="stylesheet" href="fonts-local.css" />
+    <!-- 真正编译出来的 Tailwind 产物，含 preflight 与 @theme 变量 -->
+    <script>
+      // 编译产物的位置由 ?css=<绝对路径> 给，见 label-gap-measure.md
+      document.write(
+        '<link id="appcss" rel="stylesheet" href="' +
+          (new URLSearchParams(location.search).get("css") || "") +
+          '">',
+      );
+    </script>
+    <style>
+      html, body, #root { height: 100%; }
+      body { margin: 0; background: #f7f3ee; color: #38332e;
+             font-feature-settings: "kern" 1, "liga" 1; text-rendering: optimizeLegibility; }
+      button, textarea, input, select { font-family: inherit; }
+
+      /* 候选标签用到的工具类在 dist 里还没有（JIT 只产出源码里出现过的），
+         这里按 Tailwind v4 会生成的等价声明手写，改完源码重新编译后再复核。 */
+      .p-fs11 { font-size: 11px; }
+      .p-py0  { padding-block: 0; }
+      .p-lh-normal { }
+      .p-lh12px { line-height: 12px; }
+      .p-lh13px { line-height: 13px; }
+      .p-lh14px { line-height: 14px; }
+      .p-lh11   { line-height: 1.1; }
+      .p-lh12   { line-height: 1.2; }
+      .p-songti { font-family: "Songti SC", serif; }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <!-- PlainTextManuscript 的祖先链：滚动容器 → mx-auto 容器 → 编辑器 -->
+      <div
+        id="scroll"
+        class="relative min-h-0 flex-1 overflow-y-auto bg-[#fffdf9]"
+        style="height: 900px; width: 1280px"
+      >
+        <div class="mx-auto min-h-full max-w-[760px] px-14 pb-52 pt-7">
+          <div
+            id="editor"
+            contenteditable
+            role="textbox"
+            spellcheck="false"
+            class="relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 font-serif text-[20px] leading-[2.15] tracking-[0.01em] text-[#302d2a] outline-none"
+          >第一行的正文，用来量行盒
+第二行的正文，用来量行距
+第三行的正文，量字形盒
+第四行的正文，收尾</div>
+        </div>
+
+        <!-- 当前标签（源码 :1444 的 className 原样），放进真容器里量 -->
+        <button
+          id="labelNow"
+          type="button"
+          class="absolute z-[4] flex items-center gap-2 rounded-md px-1 py-0.5 text-[12px] font-medium tracking-[0.08em] outline-none transition"
+          style="top: 0; left: 0"
+        >
+          <span class="h-px w-4 opacity-65" style="background: #b87819"></span>
+          <span>名册</span>
+        </button>
+
+        <!-- 候选标签容器：宽度给足，否则绝对定位的按钮会缩到 min-content 把「名册」折成两行 -->
+        <div id="cands" style="position: absolute; top: 1000px; left: 0; width: 1200px; height: 400px"></div>
+      </div>
+
+      <!-- 字形盒探针：与编辑器同类名，行内 span 的边框盒高 = ascent+descent -->
+      <div style="position: absolute; top: 1600px; left: 0; width: 760px">
+        <div
+          id="glyphProbe"
+          class="relative whitespace-pre-wrap break-words px-1 py-5 font-serif text-[20px] leading-[2.15] tracking-[0.01em]"
+        ><span id="glyphSpan">第三行的正文，量字形盒</span></div>
+        <div
+          id="glyphProbeSongti"
+          class="p-songti relative whitespace-pre-wrap break-words px-1 py-5 text-[20px] leading-[2.15] tracking-[0.01em]"
+        ><span id="glyphSpanSongti">第三行的正文，量字形盒</span></div>
+      </div>
+    </div>
+
+    <pre id="out">PENDING</pre>
+
+    <script>
+      const r3 = (n) => Math.round(n * 1000) / 1000;
+
+      function labelBox(cls, label) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className =
+          "absolute z-[4] flex items-center gap-2 rounded-md px-1 font-medium tracking-[0.08em] outline-none transition " +
+          cls;
+        b.style.position = "relative";
+        b.innerHTML =
+          '<span class="h-px w-4 opacity-65" style="background:#b87819"></span><span>名册</span>';
+        document.getElementById("cands").appendChild(b);
+        const rect = b.getBoundingClientRect();
+        const cs = getComputedStyle(b);
+        return {
+          label,
+          height: r3(rect.height),
+          width: r3(rect.width),
+          fontSize: cs.fontSize,
+          lineHeight: cs.lineHeight,
+          padding: cs.paddingTop + "/" + cs.paddingBottom,
+        };
+      }
+
+      function ink(font, text) {
+        const ctx = document.createElement("canvas").getContext("2d");
+        ctx.font = font;
+        const m = ctx.measureText(text);
+        return {
+          font,
+          fontBox: r3(m.fontBoundingBoxAscent + m.fontBoundingBoxDescent),
+          fontAscent: r3(m.fontBoundingBoxAscent),
+          fontDescent: r3(m.fontBoundingBoxDescent),
+          inkBox: r3(m.actualBoundingBoxAscent + m.actualBoundingBoxDescent),
+          inkAscent: r3(m.actualBoundingBoxAscent),
+          inkDescent: r3(m.actualBoundingBoxDescent),
+        };
+      }
+
+      async function run() {
+        await document.fonts.load('400 20px "Noto Serif SC"', "第一行的正文");
+        await document.fonts.load('500 11px "Noto Sans SC"', "名册");
+        await document.fonts.load('400 11px "Noto Sans SC"', "名册");
+        await document.fonts.ready;
+        await new Promise((res) =>
+          requestAnimationFrame(() => requestAnimationFrame(res)),
+        );
+
+        const editor = document.getElementById("editor");
+        const scroll = document.getElementById("scroll");
+        const scrollRect = scroll.getBoundingClientRect();
+
+        // 和 PlainTextManuscript.tsx:406-435 一模一样：Range.getClientRects() → 容器坐标
+        const textNode = editor.firstChild;
+        const range = document.createRange();
+        range.setStart(textNode, 0);
+        range.setEnd(textNode, textNode.textContent.length);
+        const rects = Array.from(range.getClientRects())
+          .filter((rc) => rc.height > 0 && rc.width > 2)
+          .map((rc) => ({
+            top: r3(rc.top - scrollRect.top + scroll.scrollTop),
+            left: r3(rc.left - scrollRect.left + scroll.scrollLeft),
+            height: r3(rc.height),
+          }));
+
+        const ecs = getComputedStyle(editor);
+        const lineHeight = parseFloat(ecs.lineHeight);
+        const glyphBox = r3(
+          document.getElementById("glyphSpan").getBoundingClientRect().height,
+        );
+        const glyphBoxSongti = r3(
+          document.getElementById("glyphSpanSongti").getBoundingClientRect()
+            .height,
+        );
+        const gap = r3(lineHeight - glyphBox);
+
+        // 候选标签
+        const cands = [
+          labelBox("text-[12px] py-0.5", "现状 text-[12px] py-0.5"),
+          labelBox("p-fs11 p-py0", "11px py-0 line-height:normal"),
+          labelBox("p-fs11 p-py0 p-lh14px", "11px py-0 leading-[14px]"),
+          labelBox("p-fs11 p-py0 p-lh13px", "11px py-0 leading-[13px]"),
+          labelBox("p-fs11 p-py0 p-lh12px", "11px py-0 leading-[12px]"),
+          labelBox("p-fs11 p-py0 p-lh12", "11px py-0 leading-[1.2]"),
+          labelBox("p-fs11 p-py0 p-lh11", "11px py-0 leading-[1.1]"),
+        ];
+
+        // 用选定方案算一遍最终几何：标签放在第 2 行上方的空隙里
+        const labelH = cands.find((c) => c.label.includes("leading-[12px]")).height;
+        const prevGlyphBottom = r3(rects[0].top + rects[0].height);
+        const thisGlyphTop = rects[1].top;
+        const topOld = r3(Math.max(6, thisGlyphTop - 22));
+        const topNew = r3(Math.max(6, thisGlyphTop - gap / 2 - labelH / 2));
+
+        return {
+          fonts: {
+            editorFamily: ecs.fontFamily,
+            serifLoaded: document.fonts.check('20px "Noto Serif SC"', "第一行的正文"),
+            sansLoaded: document.fonts.check('500 11px "Noto Sans SC"', "名册"),
+          },
+          lineHeight: r3(lineHeight),
+          linePitch: r3(rects[1].top - rects[0].top),
+          rectHeight_getClientRects: rects[0].height,
+          glyphBox_NotoSerifSC: glyphBox,
+          glyphBox_SongtiSC_fallback: glyphBoxSongti,
+          gap_NotoSerifSC: gap,
+          gap_SongtiSC_fallback: r3(lineHeight - glyphBoxSongti),
+          rects,
+          ink: [
+            ink('400 20px "Noto Serif SC"', "第一行的正文"),
+            ink('400 20px "Songti SC"', "第一行的正文"),
+            ink('500 11px "Noto Sans SC"', "名册"),
+            ink('500 12px "Noto Sans SC"', "名册"),
+          ],
+          labelNow_inSitu: r3(
+            document.getElementById("labelNow").getBoundingClientRect().height,
+          ),
+          candidates: cands,
+          geometryCheck: {
+            usingLabelHeight: labelH,
+            prevLineGlyphBottom: prevGlyphBottom,
+            thisLineGlyphTop: thisGlyphTop,
+            gapSpan: [prevGlyphBottom, thisGlyphTop],
+            old_minus22: { top: topOld, bottom: r3(topOld + 22) },
+            new_centred: { top: topNew, bottom: r3(topNew + labelH) },
+            old_overlapsAbove: r3(prevGlyphBottom - topOld),
+            new_slackAbove: r3(topNew - prevGlyphBottom),
+            new_slackBelow: r3(thisGlyphTop - (topNew + labelH)),
+          },
+          inkCheck: (() => {
+            const body = ink('400 20px "Noto Serif SC"', "第一行的正文");
+            const lab = ink('500 11px "Noto Sans SC"', "名册");
+            // 行盒内 half-leading = (line-height − 字形盒)/2，基线 = 盒顶 + half-leading + ascent
+            const labBaseline = topNew + (labelH - lab.fontBox) / 2 + lab.fontAscent;
+            const labInkTop = r3(labBaseline - lab.inkAscent);
+            const labInkBottom = r3(labBaseline + lab.inkDescent);
+            const aboveInkBottom = r3(prevGlyphBottom - (body.fontDescent - body.inkDescent));
+            const belowInkTop = r3(thisGlyphTop + (body.fontAscent - body.inkAscent));
+            return {
+              aboveLineInkBottom: aboveInkBottom,
+              labelInk: [labInkTop, labInkBottom],
+              belowLineInkTop: belowInkTop,
+              inkClearanceAbove: r3(labInkTop - aboveInkBottom),
+              inkClearanceBelow: r3(belowInkTop - labInkBottom),
+              oldInkClearanceAbove: (() => {
+                const oldLab = ink('500 12px "Noto Sans SC"', "名册");
+                const oldBaseline = topOld + 2 + (18 - oldLab.fontBox) / 2 + oldLab.fontAscent;
+                return r3(oldBaseline - oldLab.inkAscent - aboveInkBottom);
+              })(),
+            };
+          })(),
+        };
+      }
+      window.__measure = () =>
+        run().then((o) => {
+          document.getElementById("out").textContent = JSON.stringify(o, null, 2);
+          return o;
+        });
+    </script>
+  </body>
+</html>

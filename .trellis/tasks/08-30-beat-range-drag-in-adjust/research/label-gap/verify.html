@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="stylesheet" href="fonts-local.css" />
+    <!-- 改完源码后重新编译出来的产物：这一版里 text-[11px]/py-0/leading-[12px] 是真有规则的 -->
+    <script>
+      // 编译产物的位置由 ?css=<绝对路径> 给，见 label-gap-measure.md
+      document.write(
+        '<link id="appcss" rel="stylesheet" href="' +
+          (new URLSearchParams(location.search).get("css") || "") +
+          '">',
+      );
+    </script>
+    <style>
+      html, body, #root { height: 100%; }
+      body { margin: 0; background: #f7f3ee; color: #38332e;
+             font-feature-settings: "kern" 1, "liga" 1; text-rendering: optimizeLegibility; }
+      button, textarea, input, select { font-family: inherit; }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <div
+        id="scroll"
+        class="relative min-h-0 flex-1 overflow-y-auto bg-[#fffdf9]"
+        style="height: 900px; width: 1280px"
+      >
+        <div class="mx-auto min-h-full max-w-[760px] px-14 pb-52 pt-7">
+          <div
+            id="editor"
+            contenteditable
+            role="textbox"
+            spellcheck="false"
+            class="relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 font-serif text-[20px] leading-[2.15] tracking-[0.01em] text-[#302d2a] outline-none"
+          >第一行的正文，用来量行盒
+第二行的正文，用来量行距
+第三行的正文，量字形盒
+第四行的正文，收尾</div>
+        </div>
+
+        <!-- 改后的 className 原样抄自 PlainTextManuscript.tsx。top 由页面按新公式算。 -->
+        <button
+          id="label"
+          type="button"
+          class="absolute z-[4] flex items-center gap-2 rounded-md px-1 py-0 text-[11px] font-medium leading-[12px] tracking-[0.08em] outline-none transition hover:bg-white/85 hover:shadow-sm focus-visible:ring-2 focus-visible:ring-[#b87819]/40"
+          style="left: 0; top: 0"
+        >
+          <span class="h-px w-4 opacity-65" style="background: #b87819"></span>
+          <span>名册</span>
+        </button>
+      </div>
+      <div style="position: absolute; top: 1600px; left: 0; width: 760px">
+        <div class="px-1 py-5 font-serif text-[20px] leading-[2.15] tracking-[0.01em]"><span id="glyphSpan">第三行的正文，量字形盒</span></div>
+      </div>
+    </div>
+    <pre id="out">PENDING</pre>
+    <script>
+      const r3 = (n) => Math.round(n * 1000) / 1000;
+      async function run() {
+        await document.fonts.load('400 20px "Noto Serif SC"', "第一行的正文");
+        await document.fonts.load('500 11px "Noto Sans SC"', "名册");
+        await document.fonts.ready;
+        await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+
+        const editor = document.getElementById("editor");
+        const scroll = document.getElementById("scroll");
+        const scrollRect = scroll.getBoundingClientRect();
+        const node = editor.firstChild;
+        const range = document.createRange();
+        range.setStart(node, 0);
+        range.setEnd(node, node.textContent.length);
+        const rects = Array.from(range.getClientRects())
+          .filter((rc) => rc.height > 0 && rc.width > 2)
+          .map((rc) => ({
+            top: r3(rc.top - scrollRect.top + scroll.scrollTop),
+            height: r3(rc.height),
+          }));
+
+        const lineHeight = parseFloat(getComputedStyle(editor).lineHeight);
+        const glyphBox = r3(document.getElementById("glyphSpan").getBoundingClientRect().height);
+        const gap = r3(lineHeight - glyphBox);
+
+        const label = document.getElementById("label");
+        const labelH = r3(label.getBoundingClientRect().height);
+        const cs = getComputedStyle(label);
+
+        // 源码里的公式，常量取实测值
+        const MANUSCRIPT_LINE_GAP = 14;
+        const BEAT_LABEL_HEIGHT = 12;
+        const top = Math.max(
+          6,
+          rects[1].top - MANUSCRIPT_LINE_GAP / 2 - BEAT_LABEL_HEIGHT / 2,
+        );
+        label.style.top = top + "px";
+        await new Promise((res) => requestAnimationFrame(res));
+        const box = label.getBoundingClientRect();
+        const boxTop = r3(box.top - scrollRect.top + scroll.scrollTop);
+
+        return {
+          compiledCss: document.getElementById("appcss").getAttribute("href"),
+          fontsLoaded: {
+            serif: document.fonts.check('20px "Noto Serif SC"', "第一行的正文"),
+            sans: document.fonts.check('500 11px "Noto Sans SC"', "名册"),
+          },
+          measured: {
+            lineBox: r3(lineHeight),
+            glyphBox,
+            gap,
+            rectHeightFromGetClientRects: rects[0].height,
+            labelHeightFromRealClasses: labelH,
+            labelComputed: {
+              fontSize: cs.fontSize,
+              lineHeight: cs.lineHeight,
+              paddingTop: cs.paddingTop,
+              paddingBottom: cs.paddingBottom,
+            },
+          },
+          placement: {
+            aboveLineGlyphBottom: r3(rects[0].top + rects[0].height),
+            thisLineGlyphTop: rects[1].top,
+            labelBox: [boxTop, r3(boxTop + box.height)],
+            slackAbove: r3(boxTop - (rects[0].top + rects[0].height)),
+            slackBelow: r3(rects[1].top - (boxTop + box.height)),
+            fitsInsideGap:
+              boxTop >= rects[0].top + rects[0].height &&
+              boxTop + box.height <= rects[1].top,
+          },
+        };
+      }
+      window.__measure = () =>
+        run().then((o) => {
+          document.getElementById("out").textContent = JSON.stringify(o, null, 2);
+          return o;
+        });
+    </script>
+  </body>
+</html>
