@@ -322,6 +322,74 @@ describe("A1.2 key 输入框下面那段说明不再渲染", () => {
   });
 });
 
+describe("A2 圆点是形状，不是内容", () => {
+  it("已配置：圆点挂在 placeholder 上，`value` 仍然是空的", async () => {
+    stubBackend();
+    await renderPanel();
+
+    const input = screen.getByLabelText("API key");
+    expect(input).toHaveAttribute("placeholder", KEY_CONFIGURED_PLACEHOLDER);
+    /*
+      **整条约束就压在这一行上。** 圆点进了 `value`，输入框就变成「看起来已经填
+      好了」，而作者按下保存时组件发出去的就是那串圆点——「我没动它」于是变成了
+      「把我的 key 改成六个点」。配置文件里那把真 key 被六个点覆盖掉，界面上一切
+      正常，下一轮对话才以一句 401 露出来。
+    */
+    expect(input).toHaveValue("");
+  });
+
+  it("不碰输入框直接保存 → 发出去的 `apiKey` 还是 `null`，尤其不是那串圆点", async () => {
+    const calls = stubBackend();
+    await renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(savedKey(calls)).toBeNull());
+    // 分开写：`toBeNull()` 只说「是 null」，下面这两条说的是「**不是**圆点」——
+    // 圆点串一旦漏进请求体，第一条会红，但红的信息是「期望 null」，看不出是圆点
+    // 干的。把它点名写出来，下一个人一眼知道自己撞的是哪条线。
+    expect(savedKey(calls)).not.toBe(KEY_CONFIGURED_PLACEHOLDER);
+    expect(calls.map((call) => String(call.init?.body ?? "")).join("\n")).not.toContain("•");
+  });
+
+  it("圆点个数与那把 key 的长度无关：hint 换一个长度，串还是同一串", async () => {
+    // 这一份的 hint 比 `STORED` 的长得多。照长度画圆点的实现，两处会画出不一样
+    // 的长度，而这一条和上面那条 `已配置：圆点挂在 placeholder 上` 只能同时绿。
+    stubBackend({
+      model: () => json(200, { ...STORED, apiKey: { configured: true, hint: "…0123456789abcdef" } }),
+    });
+    await renderPanel();
+
+    expect(screen.getByLabelText("API key")).toHaveAttribute(
+      "placeholder",
+      KEY_CONFIGURED_PLACEHOLDER,
+    );
+    // hint 本身一个字都不许出现在屏幕上——它是遮蔽串，可它仍然是那把 key 的末几位。
+    expect(document.body.textContent).not.toContain("0123456789abcdef");
+  });
+
+  it("没配过 key：还是那句空态提示，不是圆点", async () => {
+    // 一个已经画上圆点的空框会让作者以为里面有东西，他不会去填——然后每一次对话
+    // 都因为没有 key 而失败，而设置面板看起来完全正常。
+    stubBackend({
+      model: () => json(200, { ...STORED, apiKey: { configured: false, hint: null } }),
+    });
+    await renderPanel();
+
+    const input = screen.getByLabelText("API key");
+    expect(input).toHaveAttribute("placeholder", KEY_EMPTY_PLACEHOLDER);
+    expect(input).toHaveValue("");
+  });
+
+  it("旁边那个「已配置 · …」标签整个没有了", async () => {
+    stubBackend();
+    await renderPanel();
+
+    expect(screen.queryByText(/已配置/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/未配置/)).not.toBeInTheDocument();
+  });
+});
+
 describe("A1.3 一个槽，两种去留", () => {
   /*
     作者要的是「保存成功那句话别一直挂着」。这一条**只做一半**，剩下那一半是故意
