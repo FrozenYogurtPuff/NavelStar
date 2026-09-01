@@ -577,4 +577,33 @@ describe("节拍范围 · 调整模式下正文里的按下", () => {
     expect(latest().B).not.toEqual(FOUR_BEATS.B);
   });
 
+  /**
+   * jsdom 没有真实排版,所以「视觉上不压到上下两行的字」这件事**这里测不到**——
+   * 那是在真浏览器里量的,数写在 `PlainTextManuscript.tsx` 顶上那段注释里
+   * （行盒 43 / 字形盒 29 / 空隙 14 / 标签高 12）。
+   *
+   * 这条测的是能测的那一半:**摆放公式**。给定 `rects[0].top`（桩里就是行号 ×20）,
+   * 标签的 `top` 必须是「这一行的字形盒顶 − 空隙的一半 − 标签高的一半」,
+   * 也就是把标签的中心放在空隙中点上。退回成 `- 22`（把整个标签顶进空隙,
+   * 往上啃上一行）必须红。
+   */
+  it("标签摆在行间空隙的正中,不是整个顶进上一行", () => {
+    const { exitBeatMode } = mount(TYPED_LINES, FOUR_BEATS, "B", false);
+    // 标签只在**非**调整态渲染（`!beatModeActive`）。
+    exitBeatMode();
+
+    // C 占第 2 行,桩给的字形盒顶是 2×20 = 40。
+    // 40 − 14/2 − 12/2 = 27。原来的 40 − 22 = 18。
+    const labelC = screen.getByRole("button", {
+      name: "调整节拍「C」的正文范围",
+    });
+    expect(labelC.style.top).toBe("27px");
+
+    // A 占第 0 行,字形盒顶是 0:上面没有行可让,`Math.max(6, ...)` 得把它按在 6,
+    // 不许算出负数跑到容器外面去。这条守的是那个下限本身。
+    const labelA = screen.getByRole("button", {
+      name: "调整节拍「A」的正文范围",
+    });
+    expect(labelA.style.top).toBe("6px");
+  });
 });
