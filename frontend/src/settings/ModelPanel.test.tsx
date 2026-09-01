@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ModelPanel } from "./ModelPanel";
 import {
@@ -319,6 +319,120 @@ describe("A1.2 key 输入框下面那段说明不再渲染", () => {
     });
 
     expect(screen.getByText(OTHER_PROVIDER_KEY_NOTE)).toBeInTheDocument();
+  });
+});
+
+describe("A1.3 一个槽，两种去留", () => {
+  /*
+    作者要的是「保存成功那句话别一直挂着」。这一条**只做一半**，剩下那一半是故意
+    不做的：成功那句自己走，失败那句**留着**。
+
+    把两句一起塞进同一套自动消失里最省事——一个字符串、一个定时器、一次
+    `setNotice(null)`。而那正是不能做的那件事：一句会自己消失的「没能保存：…」，
+    作者三秒后回头看到的是一块干净的空白，屏幕上没有任何东西和「刚才失败了」有
+    关，他会把它读成存上了，然后关掉面板。下一次对话报 401，他不会想到是这儿。
+
+    所以下面每一条都盯着「失败那一句身上有没有沾上定时器」，而不只是盯着它这一
+    帧还在不在。
+  */
+
+  /** 装上假定时器，跑完一定卸掉。**要在 `renderPanel()` 之后装**：RTL 的
+   * `waitFor` 自己要用真的计时器，先装上它就会卡在那儿。 */
+  async function withFakeTimers(body: () => Promise<void>): Promise<void> {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await body();
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  const clickSave = async () => {
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    });
+  };
+
+  it("成功那句「已保存。」自己消失", async () => {
+    stubBackend();
+    await renderPanel();
+
+    await withFakeTimers(async () => {
+      await clickSave();
+      expect(screen.getByText("已保存。")).toBeInTheDocument();
+
+      // 差一毫秒还在：写死的那个时长是有人挑过的，不是「随便一会儿」。
+      await act(async () => void vi.advanceTimersByTime(SAVED_NOTICE_MS - 1));
+      expect(screen.getByText("已保存。")).toBeInTheDocument();
+
+      await act(async () => void vi.advanceTimersByTime(1));
+      expect(screen.queryByText("已保存。")).not.toBeInTheDocument();
+    });
+  });
+
+  it("失败那句「没能保存：…」**不**消失，而且身上一个定时器都没有", async () => {
+    stubBackend({ provider: () => json(500, { error: "boom", detail: "写不进去" }) });
+    await renderPanel();
+
+    await withFakeTimers(async () => {
+      await clickSave();
+      expect(screen.getByText("没能保存：写不进去")).toBeInTheDocument();
+
+      /*
+        断言的不是「它这一帧还在」，是**根本没人给它排过队**。只断言「还在」的
+        话，把失败那句改成 30 秒后消失，这条测试照样绿——而 30 秒后的空白和 3 秒
+        后的空白是同一件事。
+      */
+      expect(vi.getTimerCount()).toBe(0);
+
+      await act(async () => void vi.advanceTimersByTime(SAVED_NOTICE_MS * 10));
+      expect(screen.getByText("没能保存：写不进去")).toBeInTheDocument();
+    });
+  });
+
+  it("成功之后紧接着失败：成功那一句的定时器不许把失败那句一起撤掉", async () => {
+    /*
+      两句共用一个槽位，于是有一条只在时序上存在的路：先存成功（排下一个定时
+      器），三秒内再存一次、这次失败（槽里换成了报错），定时器到点——它清的是
+      「槽」，报错就跟着没了。作者看到的还是那块空白。
+    */
+    let fails = false;
+    stubBackend({
+      provider: () => (fails ? json(500, { error: "boom", detail: "写不进去" }) : json(200, { saved: true })),
+    });
+    await renderPanel();
+
+    await withFakeTimers(async () => {
+      await clickSave();
+      expect(screen.getByText("已保存。")).toBeInTheDocument();
+
+      fails = true;
+      await act(async () => void vi.advanceTimersByTime(SAVED_NOTICE_MS - 1));
+      await clickSave();
+      expect(screen.getByText("没能保存：写不进去")).toBeInTheDocument();
+
+      await act(async () => void vi.advanceTimersByTime(SAVED_NOTICE_MS * 10));
+      expect(screen.getByText("没能保存：写不进去")).toBeInTheDocument();
+    });
+  });
+
+  it("拉取失败那个槽行为不变：原样显示，也不会自己消失", async () => {
+    // 这次改的是**保存**那个槽。拉取失败那句是另一个槽、另一条路，一个字都不该
+    // 被顺手改掉——尤其不许被「统一一下提示的消失逻辑」收编进去。
+    const REASON = "连不上这个 Base URL：请检查地址和本机网络";
+    stubBackend({ models: () => json(200, { models: [], error: "unreachable", reason: REASON }) });
+    await renderPanel();
+
+    await withFakeTimers(async () => {
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "获取模型列表" }));
+      });
+      expect(screen.getByText(REASON)).toBeInTheDocument();
+      expect(vi.getTimerCount()).toBe(0);
+
+      await act(async () => void vi.advanceTimersByTime(SAVED_NOTICE_MS * 10));
+      expect(screen.getByText(REASON)).toBeInTheDocument();
+    });
   });
 });
 
