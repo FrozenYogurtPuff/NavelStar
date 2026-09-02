@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/guides/can-this-check-fail.md", "reason": "硬要求第一条:空包判据必须写成「让 X 发生,测试必须红」。写成「加一条关于空包的断言」不算数——PRD 里每条 AC 都配了红法,照这份指南的做法验它"}
+{"file": ".trellis/spec/guides/mutation-verification-guide.md", "reason": "implement.md 那十条变异要真改源码、真看见红、再改回来,并逐字记进 research/mutation-red-green.md。注意 M10:改回 `?? \"\"` 若两边全绿,说明岔路 A 只改了类型没改行为,回去重写"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "S2 要照 session.tsx:1523 planNodes 的样子新开三个写入槽。F-丙(建完直接 reloadWork)被明确排除:那等于在「只剩一份写入机制」旁边开第二条路径"}
+{"file": ".trellis/spec/frontend/type-safety.md", "reason": "岔路 A 的全部依据:`\"\"` 不是包里可能存在的值(后端 _validate_id 直接拒),一个容纳了领域禁止值的类型,缺陷在类型上不在消费者上"}
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "S0 建章端点:一个事务、末尾 _bump 返回 revision、越界拒绝不夹(口径逐条对齐 plan.py:156 create_story_line)。另外 UNIQUE(volume_id, position) 在 SQLite 里对 NULL 不生效,建表语句挡不住卷外章的 position 重复"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "S1 三个包装都从 writes.ts:142 的 send() 走,不另开 fetch;S4.1 的守卫落在 VariantA.tsx:746 一处,不往共用组件 InsertSlot 里塞空态特例"}

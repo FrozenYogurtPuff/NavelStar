@@ -1,0 +1,131 @@
+# 波1 执行计划
+
+**先读 `prd.md`，再读 `design.md`。岔路 A / B / F 由作者拍板之后才开工——
+下面的清单按推荐选项（A-乙 / B-甲 / F-甲 / C-甲 / D=顶层 POST / E-甲）写；
+作者改了哪一条，就改对应的那几行，不要整篇重写。**
+
+## 分工与顺序
+
+| 段 | 谁 | 依赖 |
+| --- | --- | --- |
+| S0　后端建章端点 | **Pi** | 无。**先落，前端段依赖它的路由形状** |
+| S1　`writes.ts` 三个包装 + 台账 | Claude | S0 的 body 形状 |
+| S2　三个写入槽 | Claude | S1 |
+| S3　`Session.lineId` 放宽（岔路 A） | Claude | 无，可与 S0 并行 |
+| S4　界面四件 | Claude | S2 + S3 |
+
+评审：前端 = Pi，后端 = Claude。**评审员不改代码，findings 回原实现者。**
+
+## 每跑绿一条判据就提交一次
+
+**不许攒。**（`08-30` 断电时一个实现者手里攒着 176 行没提交。）
+一条判据 = 一笔提交，全在一条分支上——「可回滚」靠的是同一条分支，不是只有一笔提交。
+
+---
+
+## S0　后端建章端点（Pi）
+
+- [ ] S0.1　`manuscript.py` 加 `create_chapter(package, data)`，口径逐条对齐 `plan.py:156 create_story_line`：
+      `_validate_id` / `_insert_at` 越界**拒绝不夹** / 一个事务 / 末尾 `_bump` 返回 revision。
+- [ ] S0.2　作用域谓词用 `volume_id IS ?`，**不是 `=`**。卷外的章 `volume_id` 是 NULL，`=` 一条都匹配不上。
+- [ ] S0.3　`app.py` 加 `POST /chapters`，`package: str | None = None` 照既有每条路由的样子透传 `selected_package`。
+- [ ] S0.4　pytest：建章落库 / revision 递增 / 空 id 拒 / 位置越界拒 / **卷外章与卷内章互不干扰**。
+- [ ] S0.5　`ruff check backend`、`mypy backend`、`python3 -m pytest backend/tests` 全过。
+
+> **注意 `UNIQUE(volume_id, position)` 在 SQLite 里对 NULL 不生效**（NULL 互不相等），
+> 所以卷外章的 position 唯一性**没有 schema 级保护**。别以为建表语句替你挡住了 ——
+> S0.4 最后那条测试就是为了让这件事在测试里露出来。
+
+## S1　`writes.ts`
+
+- [ ] S1.1　`createStoryLine` / `patchWork` / `createChapter`，三个都走 `send()`，不另开 fetch。
+- [ ] S1.2　删掉 `writes.ts:45-46` 台账里 `POST /story-lines` 和 `PATCH /work` 那两行
+      —— 台账自己写了「Whoever adds one of these surfaces wires its write in the same PR」。
+- [ ] S1.3　决定新的 `POST /chapters` 要不要进这张表（接了就不进；不进也要在提交说明里说一句）。
+
+## S2　三个写入槽（F-甲）
+
+- [ ] S2.1　照 `session.tsx:1523 planNodes` 的样子注册 `storyLines` / `chapters` / `workTitle`
+      三槽（`read` / `restore` / `initial`）。
+- [ ] S2.2　`planWork`（`session.tsx:798`）的合并加三处。
+- [ ] S2.3　`createStoryLine` / `createChapter` / `setWorkTitle` 三个变更函数，形状照
+      `insertPlanNode`（`session.tsx:1573`）：先本地落定，再把**落定之后的 position** 发出去。
+
+## S3　岔路 A（`Session.lineId` → `string | null`）
+
+- [ ] S3.1　`session.tsx:671` `useState<string | null>(initial.lineId)`；`:124` 类型放宽。
+      **`:174 setLineId: (id: string) => void` 不动** —— 四个调用点传的都是真 id。
+- [ ] S3.2　`ChronologyWorkbench.tsx:499` `?? ""`（渲染边界）、`:554` 传参处理、`:493` 不用动。
+- [ ] S3.3　`VariantA.tsx:722` 的 `lineFilter` 跟着放宽；`activeLineId` 在**写入边界**硬判空。
+- [ ] S3.4　**把三处旧理由一并处理**（`prd.md` 那一节）：`session.tsx:116-123`、`session.tsx:617`、
+      `writes.ts:45-46`。改对，或删掉并写清为什么。
+
+## S4　界面
+
+- [ ] S4.1　`VariantA.tsx:746` `insert` 加守卫：没有故事线时**不发请求**，改成引导去建线（E-甲）。
+- [ ] S4.2　空态引导（C-甲）：起名 / 建线 / 建章三个入口，扩写
+      `VariantAWrite.tsx:118-119` 那一支，**不做模态向导**。
+- [ ] S4.3　`VariantAWrite.tsx:372` `+新建章` 接上 `onClick`；建完 `setChapterId` 切过去。
+      **建完不切过去，和今天这个没有 `onClick` 的按钮，在屏幕上是同一个样子。**
+- [ ] S4.4　侧栏补「未分卷」桶（B-甲），与 `pickers.ts:126-129` 对齐。
+
+---
+
+## 变异清单（守卫必须咬得动）
+
+**每一条都要在 `research/mutation-red-green.md` 里留下逐字记录**：diff、命令、
+vitest/pytest 的原始输出、报错原文。**只写「跑过了」不算。**
+
+| # | 变异 | 判据 |
+| --- | --- | --- |
+| **M1** | `VariantA.tsx:746` 去掉守卫，恢复无条件 `session.insertPlanNode(activeLineId, …)` | **AC1 必红**，且红在「发出了一个 `body.lineId === ""` 的 POST」上，不是红在文案上 |
+| **M2** | `patchWork` 的 `send` 换成只改本地 state 的 no-op | **AC2 必红**，红在「一个请求都没发过」 |
+| **M3** | 建线之后那句 `setLineId` 去掉 | **AC3 必红**，红在 `session.lineId` 仍不是新线的 id |
+| **M4** | `create_chapter` 去掉 `_validate_id` | **AC4「空 id」那条必红** |
+| **M5** | `_insert_at` 的越界从「拒」改成「夹」 | **AC4「越界」那条必红** |
+| **M6** | S0.2 的 `volume_id IS ?` 改回 `=` | **AC4「卷外章与卷内章互不干扰」那条必红** |
+| **M7** | `VariantAWrite.tsx:372` 的 `onClick` 摘掉 | **AC5 必红**。这一条的红态**就是今天的形态**，所以它天然可红：测试写完先红、接上才绿 |
+| **M8** | 侧栏「未分卷」桶去掉 | **AC6 必红**，红在「侧栏里找不到这一章」 |
+| **M9** | 空态分支（`VariantAWrite.tsx:118-119` 及本波扩写）删掉 | **AC7 必红** |
+| **M10** | `session.tsx:671` 改回 `?? ""` | **AC1 或新增的空包类型判据必红**。若两边全绿，说明 A-乙 只改了类型没改行为，**回去重写** |
+
+> **写变异之前先确认控制流真的走得到断言点**，而不只是「那一行存在」。
+> 波 5 有两条变异是因为提前 return / 早退，改完一条测试都没红 —— 全绿不是通过，是变异写歪了。
+
+---
+
+## 验证命令
+
+```
+前端  cd frontend && npm run verify     # api:check / typecheck / 全量测试 / build
+后端  ruff check backend
+      mypy backend
+      python3 -m pytest backend/tests
+```
+
+**空包手验**（AC-P2，作者复验用）：
+
+```
+python3 -m backend.seed /tmp/空包.navelstar      # 不带 --sample / --stress
+python3 -m backend --package /tmp/空包.navelstar # 按本仓既有启动方式
+```
+打开界面 → 起名 → 建第一条故事线 → 建第一章 → 在章里打字，**全程不碰命令行**。
+
+---
+
+## 评审闸门（十条）
+
+1. **M1–M10 逐条有记录**：diff、命令、原始输出、报错原文，一条不缺。
+2. **AC5 的红态是当前形态**：评审员要能在**不改任何实现**的情况下，
+   把 AC5 那条测试单独跑出红来（把实现 stash 掉即可）。做不到就说明这条测试没咬住按钮。
+3. **AC1 红在请求形状上**，不是红在某句文案上。改一个字就变红的断言不算守卫。
+4. **三处旧理由都处理了**（`session.tsx:116-123` / `:617` / `writes.ts:45-46`），
+   改对或删掉并写清为什么。**留一条已经不成立的理由在源码里，比没有理由更糟。**
+5. **`setLineId` 的签名没被顺手放宽**（`session.tsx:174`）—— 四个调用点传的都是真 id，
+   放宽它是纯粹的扩面。
+6. **diff 收紧**：`session.tsx` / `VariantA*.tsx` 集成树同期在动。
+   本波在这两个文件里的每一处改动，都能指回一条 AC。指不回去的就是顺手重构，删掉。
+7. **后端 NULL 唯一性缺口有测试盯着**（S0.4 最后一条），不是只在注释里说了一句。
+8. **前端三个包装都从 `send()` 走**，没有第二条 fetch 路径。
+9. **写入没有绕开队列**（F-丙 被排除了）：建线/建章/改名之后没有直接 `reloadWork()` 抄近路。
+10. **每条判据一笔提交**，提交说明说清这一笔跑绿了哪一条、以及对应变异红在哪。
