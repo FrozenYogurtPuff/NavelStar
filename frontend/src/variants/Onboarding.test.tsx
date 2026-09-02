@@ -111,6 +111,39 @@ describe("空包开工引导", () => {
   });
 
   /**
+   * AC9。和 `VariantA.test.tsx` 那条 AC1 是一对，必须同时在：AC1 说「没有线的
+   * 时候不发」，AC9 说「建了线就得发」。只有 AC1 的时候，一个「永远不发」的守卫
+   * 也照样绿——两条一起才把它钉成**守的是没有线，而不是守死了**。
+   *
+   * 上一条（AC3）看的是 `session.lineId`，而插入位发不发请求看的是计划页自己
+   * 那份活动线。两者曾经是两份状态，`session.lineId` 指过去了、计划页没跟上，
+   * 于是 AC3 绿着、插入位一个请求都不发。这条盯的就是那道缝。
+   */
+  it("makes the first insert slot work once a line exists", async () => {
+    openEmpty("plan");
+
+    fireEvent.change(screen.getByRole("textbox", { name: "新建故事线" }), {
+      target: { value: "主线" },
+    });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "新建故事线" }), {
+      key: "Enter",
+    });
+    await settleWrites();
+    const lineId = requestsTo("/story-lines")[0].body.id;
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "在第 1 个位置插入节点" }),
+    );
+    await settleWrites();
+
+    const sent = requestsTo("/plan-nodes");
+    expect(sent).toHaveLength(1);
+    // 发的是新线的 id：既不是 `""`（那是 A-乙 之前那个会换回 404 的写法），
+    // 也不是 null。
+    expect(sent[0].body.lineId).toBe(lineId);
+  });
+
+  /**
    * AC5。这个按钮**本来就没有 `onClick`**——一个装饰件。所以这条测试的红态是
    * 当前形态，不需要人为造：把 `onClick` 摘掉，它当场回到红。
    *

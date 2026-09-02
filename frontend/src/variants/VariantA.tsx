@@ -723,12 +723,21 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
 function PlanWorkbench() {
   const session = useSession();
   const currentWork = session.planWork;
-  const [lineFilter, setLineFilter] = useState<string | null>(session.lineId);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragSlot, setDragSlot] = useState<number | null>(null);
   const [dragPreview, setDragPreview] = useState<{ nodeId: string; x: number; y: number } | null>(null);
   const focusNode = session.planFocusId ? nodeById(currentWork, session.planFocusId) : undefined;
-  const activeLineId = focusNode?.lineId ?? lineFilter;
+  /**
+   * 「现在在哪条线上」只有一个来源：会话（AC9）。
+   *
+   * 这里原本另有一份 `lineFilter`，只在挂载时拿 `session.lineId` 起个头。两处
+   * 切线的地方（线的胶囊、`selectFromTree`）一直是两个 setter 成对调的，所以它
+   * 看着像同一件事——直到**这一波多出了第三个切线的人**：走引导建线的
+   * `createStoryLine` 只调得到会话那一份，计划页那一份留在 `null`，于是线建成
+   * 了、`insert` 照旧一个请求都不发。**同步一份新状态治的是这一个入口，删掉
+   * 那份状态治的是往后每一个入口**，所以删。
+   */
+  const activeLineId = focusNode?.lineId ?? session.lineId;
   /**
    * 渲染边界。`activeLineId` 是 null 就是「这个包还没有线」，而读这一半照旧要一个
    * id：`rootNodesOf` 拿一个没有线认领的 id 回来就是空的，正是「没有选中」该有的
@@ -773,7 +782,6 @@ function PlanWorkbench() {
   }, [draggingId]);
   const dragNode = dragPreview ? nodeById(currentWork, dragPreview.nodeId) : undefined;
   const selectFromTree = (node: PlanNode) => {
-    setLineFilter(node.lineId);
     session.setLineId(node.lineId);
     session.setPlanFocus(node.parentId);
     session.setNodeId(node.id);
@@ -804,7 +812,7 @@ function PlanWorkbench() {
   return (
     <>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#f7f3ee]"><PlanHeader />{session.planPane === "timeline" ? <TimelineSurface /> : session.planPane === "chronology" ? <ChronologySurface /> : <><div className="grid min-h-0 flex-1 grid-cols-[272px_minmax(420px,1fr)_348px] overflow-x-auto">
-      <aside className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 py-5"><div className="mb-4 flex flex-wrap items-center gap-2"><Kicker className="mr-1 text-[#a0958a]">线</Kicker>{currentWork.lines.map((line) => <button key={line.id} type="button" onClick={() => { setLineFilter(line.id); session.setLineId(line.id); session.setPlanFocus(null); session.setNodeId(rootNodesOf(currentWork, line.id)[0]?.id ?? null); }} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition ${activeLineId === line.id ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]"}`}><span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: line.color }} />{line.title}</button>)}</div>
+      <aside className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 py-5"><div className="mb-4 flex flex-wrap items-center gap-2"><Kicker className="mr-1 text-[#a0958a]">线</Kicker>{currentWork.lines.map((line) => <button key={line.id} type="button" onClick={() => { session.setLineId(line.id); session.setPlanFocus(null); session.setNodeId(rootNodesOf(currentWork, line.id)[0]?.id ?? null); }} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition ${activeLineId === line.id ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]"}`}><span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: line.color }} />{line.title}</button>)}</div>
       {/* 建线的常驻入口（AC3）。同一个控件也摆在空包的结构树里，见 `Onboarding.tsx`。 */}
       <NewStoryLineField className="mb-4" />
       {currentWork.lines.map((line) => <section key={line.id} className="mb-7"><div className="mb-2.5 flex items-center gap-2 px-1 text-[13px] font-semibold text-[#504840]"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: line.color }} />{line.title}<span className="text-[11px] font-normal text-[#aaa095]">{currentWork.nodes.filter((node) => node.lineId === line.id).length}</span></div>{rootNodesOf(currentWork, line.id).map((node) => <NodeTree key={node.id} node={node} caretNodeId={caretNodeId} onSelect={selectFromTree} />)}</section>)}</aside>

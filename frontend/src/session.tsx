@@ -1766,6 +1766,9 @@ function SessionState({
    * 停在「没有选中」，和没建是同一个屏幕；而 `insertPlanNode` 的写入边界正是靠
    * `lineId` 有没有值决定发不发请求（见 `VariantA.tsx` 的 `insert`）——不指过去，
    * 插入位就还是那个什么都不发的样子。
+   *
+   * 这段因果链一度**只写在这里、没有走通**：计划页当时另有一份自己的活动线，
+   * 这一句指过去了它也不跟。AC9 钉的就是这条链的另一头。
    */
   const createStoryLine = (title: string): string => {
     const id = ulid();

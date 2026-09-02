@@ -583,3 +583,104 @@ Ignored nodes: comments, script, style
 **这条断言的是控件，不是文案**：块内取的是〔给作品起名〕那个按钮和〔新建故事线〕
 那个输入框。只把三小节的字删成一句话、控件留着，它不红；把控件拿掉，不管文案写
 得多好看，它都红。
+
+---
+
+# 返修 r1（2026-09-02，评审 F1/F2 之后）
+
+派工单：`wire-the-writes:.trellis/tasks/09-02-empty-package-onboarding/dispatch/fe-s1234-rework-r1.md`
+评审报告：`wtw-fe-w1-onboarding-review:.trellis/tasks/09-02-empty-package-onboarding/research/fe-s1234-review.md`
+返修基线：`129260f`。
+
+| 判据 | 绿 | 红（变异） | 提交 |
+| --- | --- | --- | --- |
+| AC9 | `src/variants/Onboarding.test.tsx`「makes the first insert slot work once a line exists」 | M11 | 见下 |
+
+## M11　计划页的活动线改回一份「只在挂载时取一次」的局部 state
+
+**这条的红态一开始不用造——它就是返修前的原状态**（评审 F1 复现到的那个）。
+下面记的是**在修好之后的树上**重新把它造回来的那一次：只有这样才知道守卫是这次
+真的咬住了，而不是碰巧被别的改动带绿的。
+
+### diff
+
+```diff
+--- a/src/variants/VariantA.tsx
++++ b/src/variants/VariantA.tsx
+-  const activeLineId = focusNode?.lineId ?? session.lineId;
++  const [lineFilter] = useState<string | null>(session.lineId);
++  const activeLineId = focusNode?.lineId ?? lineFilter;
+```
+
+### 命令
+
+```
+npx vitest run src/variants/Onboarding.test.tsx -t "makes the first insert slot work" --no-file-parallelism
+```
+
+### 原始输出
+
+```
+ RUN  v4.1.10 /Users/froyo/.orca/worktrees/NavelStarReload/wtw-fe-w1-onboarding/frontend
+
+ ❯ src/variants/Onboarding.test.tsx (6 tests | 1 failed | 5 skipped) 89ms
+     × makes the first insert slot work once a line exists 89ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/variants/Onboarding.test.tsx > 空包开工引导 > makes the first insert slot work once a line exists
+AssertionError: expected [] to have a length of 1 but got +0
+
+- Expected
++ Received
+
+- 1
++ 0
+
+ ❯ src/variants/Onboarding.test.tsx:140:18
+    138|
+    139|     const sent = requestsTo("/plan-nodes");
+    140|     expect(sent).toHaveLength(1);
+       |                  ^
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 5 skipped (6)
+```
+
+红在**「一条都没发」**，与派工单指定的红法、与评审探针的失败点（请求数为 0）一致。
+
+### 为什么是删状态而不是加同步
+
+评审给了两条路：「让计划页的活动线来源于会话当前线」或「在建线时同步 `lineFilter`」。
+选前者。`lineFilter` 和 `session.lineId` 从来就是同一件事的两份抄本——两个切线的
+入口（线的胶囊、`selectFromTree`）一直是两个 setter 成对调的，所以它一直看着是对的，
+直到这一波多出**第三个**切线的人（`createStoryLine`）。加一句同步只治这第三个入口；
+删掉那份抄本，治的是往后每一个入口。删完 `setLineFilter` 的两处调用一并消失，
+`activeLineId` 仍是 `string | null`，AC1 那个写入边界的硬守卫一个字没动。
+
+### AC1 与 AC9 成对，这里验一次
+
+同一次运行里两条都在：`VariantA.test.tsx`（AC1，空包不发）与 `Onboarding.test.tsx`
+（AC9，建了线就发）。
+
+```
+npx vitest run src/variants/Onboarding.test.tsx src/variants/VariantA.test.tsx --no-file-parallelism
+ Test Files  2 passed (2)
+      Tests  54 passed (54)
+```
+
+同一条命令**在 M11 之下**再跑一次——红的只有 AC9 那一条，AC1 照旧绿：
+
+```
+ FAIL  src/variants/Onboarding.test.tsx > 空包开工引导 > makes the first insert slot work once a line exists
+AssertionError: expected [] to have a length of 1 but got +0
+
+ Test Files  1 failed | 1 passed (2)
+      Tests  1 failed | 53 passed (54)
+```
+
+这就是重点：M11 正是那个「永远不发」的形态，**只有 AC1 的时候它一路绿**。
+两条一起，才把守卫钉成「守的是没有线，而不是守死了」。
