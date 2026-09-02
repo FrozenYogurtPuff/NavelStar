@@ -7,7 +7,15 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, ThinkingPart, UserPromptPart
+from pydantic_ai.messages import (
+    ModelRequest,
+    ModelResponse,
+    TextPart,
+    ThinkingPart,
+    ToolCallPart,
+    ToolReturnPart,
+    UserPromptPart,
+)
 from pydantic_ai.models.test import TestModel
 
 import backend.agent as agent_module
@@ -36,9 +44,76 @@ def test_get_agent_thread_projects_rounds_without_changing_context_text(seeded: 
     assert "T" in body["rounds"][0]["createdAt"]
     assert body["rounds"][0]["userMessage"] == "问题"
     assert body["rounds"][0]["contextText"] == context
+    assert body["rounds"][0]["segments"] == [
+        {"kind": "thinking", "text": "内心独白"},
+        {"kind": "text", "text": "回答正文"},
+        {"kind": "tool", "name": "search_text", "args": {"keyword": "词"},
+         "result": {"found": True}, "callId": None},
+    ]
     assert body["rounds"][0]["toolCalls"] == [{"name": "search_text", "args": {"keyword": "词"}, "result": {"found": True}}]
     assert body["rounds"][0]["assistantText"] == "回答正文"
     assert body["rounds"][0]["assistantTextUnavailable"] is False
+
+
+def test_projected_segments_keep_thinking_tool_and_text_order(seeded: Path) -> None:
+    from backend.collab import save_round
+
+    save_round(
+        seeded, thread_id="ordered-segments", round_id="ordered-round", focus={},
+        user_message="问题", context_text="", messages=[
+            ModelResponse(parts=[ThinkingPart(content="先想"), ToolCallPart(
+                tool_name="search_text", args={"keyword": "词"}, tool_call_id="call-1")]),
+            ModelRequest(parts=[ToolReturnPart(
+                tool_name="search_text", content={"found": True}, tool_call_id="call-1")]),
+            ModelResponse(parts=[ThinkingPart(content="再想"), TextPart(content="答案")]),
+        ], tool_calls=[],
+    )
+    body = TestClient(create_app(seeded)).get(
+        "/agent/threads/ordered-segments", params={"package": str(seeded)}
+    ).json()
+    assert body["rounds"][0]["segments"] == [
+        {"kind": "thinking", "text": "先想"},
+        {"kind": "tool", "name": "search_text", "args": {"keyword": "词"},
+         "result": {"found": True}, "callId": "call-1"},
+        {"kind": "thinking", "text": "再想"},
+        {"kind": "text", "text": "答案"},
+    ]
+    assert body["rounds"][0]["assistantText"] == "答案"
+    assert body["rounds"][0]["toolCalls"] == [
+        {"name": "search_text", "args": {"keyword": "词"}, "result": {"found": True}}
+    ]
+
+
+def test_corrupt_messages_keep_round_and_mark_answer_unavailable(seeded: Path) -> None:
+    save_round(seeded, thread_id="bad-answer", round_id="bad-round", focus={},
+               user_message="问题", context_text="", messages=[],
+               tool_calls=[{"name": "search_text", "arguments": {"keyword": "词"}, "result": {}}])
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        conn.execute("UPDATE round SET messages_json=? WHERE id=?", ("not-json", "bad-round"))
+        conn.commit()
+    round_body = TestClient(create_app(seeded)).get(
+        "/agent/threads/bad-answer", params={"package": str(seeded)}
+    ).json()["rounds"][0]
+    assert round_body["assistantTextUnavailable"] is True
+    assert round_body["assistantText"] == ""
+
+
+def test_corrupt_messages_fall_back_to_all_tool_rows(seeded: Path) -> None:
+    save_round(seeded, thread_id="bad-tools", round_id="bad-tools-round", focus={},
+               user_message="问题", context_text="", messages=[], tool_calls=[])
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        conn.execute("UPDATE round SET messages_json=? WHERE id=?", ("not-json", "bad-tools-round"))
+        conn.executemany(
+            "INSERT INTO tool_call(round_id,tool_name,arguments_json,result_json) VALUES(?,?,?,?)",
+            [("bad-tools-round", f"tool-{i}", json.dumps({"i": i}), json.dumps({"ok": i})) for i in range(3)],
+        )
+        conn.commit()
+    round_body = TestClient(create_app(seeded)).get(
+        "/agent/threads/bad-tools", params={"package": str(seeded)}
+    ).json()["rounds"][0]
+    assert [item["name"] for item in round_body["toolCalls"]] == ["tool-0", "tool-1", "tool-2"]
+    assert [item["name"] for item in round_body["segments"]] == ["tool-0", "tool-1", "tool-2"]
+    assert round_body["assistantTextUnavailable"] is True
 
 
 def test_get_agent_thread_preserves_round_order(seeded: Path) -> None:

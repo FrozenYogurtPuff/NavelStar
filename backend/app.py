@@ -259,8 +259,17 @@ class HistoryRestoreResponse(ResponseModel):
 
 class AgentToolCall(ResponseModel):
     name: str
-    args: dict[str, Any]
+    args: dict[str, Any] | None
     result: Any
+
+
+class AgentSegment(ResponseModel):
+    kind: Literal["thinking", "tool", "text"]
+    text: str | None = None
+    name: str | None = None
+    args: dict[str, Any] | None = None
+    result: Any = None
+    call_id: str | None = None
 
 
 class AgentRound(ResponseModel):
@@ -268,6 +277,7 @@ class AgentRound(ResponseModel):
     created_at: str
     user_message: str
     context_text: str
+    segments: list[AgentSegment]
     tool_calls: list[AgentToolCall]
     assistant_text: str
     assistant_text_unavailable: bool
