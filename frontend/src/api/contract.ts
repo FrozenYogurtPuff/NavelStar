@@ -94,6 +94,29 @@ type _WorkFitsTheTransportShape = Assert<Work extends WorkDto ? true : false>;
 type _ChapterCreateBodyKeys = Assert<
   Same<keyof ChapterCreateBody, "id" | "volumeId" | "position" | "title">
 >;
+/**
+ * 键集合还不够，因为 **`keyof` 把可选键也算进来**：后端把 `position` 从必填放宽成
+ * `int | None = None`，上面那条一个字都不变，而 `Chapter extends ChapterCreateBody`
+ * 也照样成立——放宽只会让 `extends` 更容易过。**两条一起对这种漂移是瞎的**，这不是
+ * 推演，是构造出来的变异实测（返修 r1 的 F1，三个数据点连原始输出在
+ * `research/mutation-red-green.md` 的「3.4 返修 r1」）。
+ *
+ * 补的是这份文件对 patch body 早就在用的那一格——`RequiredKeys<>`，下面
+ * `_MaterialPatchIsAllOptional` 那一组用的同一个工具——只是问的问题反过来：patch 那边
+ * 问「有没有哪一格变成必填」，建章这边问「今天哪几格必须发」。两个方向都盯得住：
+ * 必填变可选红，可选变必填也红。
+ *
+ * `volumeId` 不在这个集合里是**今天的事实**，不是漏写：后端 `ChapterCreate.volumeId`
+ * 带默认 `None`，卷外章发的是显式的 `null`。它哪天变成必填，这条就该红。
+ *
+ * **其余 create body 这一格还是空的**：material / beat / story-line / plan-node /
+ * time-node / text-ref 都只有 `Same<keyof …>`，同一个变异对它们同样看不见。这轮不扫是
+ * 范围问题（S5 只收建章这一条，diff 要收紧），不是它们不需要——一条一条补要各自定出
+ * 今天正确的必填集合、各自造一次变异才算数。**延后，不是不做。**
+ */
+type _ChapterCreateBodyRequired = Assert<
+  Same<RequiredKeys<ChapterCreateBody>, "id" | "position" | "title">
+>;
 type _ChapterTextBodyKeys = Assert<Same<keyof ChapterTextBody, "text">>;
 type _MaterialCreateBodyKeys = Assert<
   Same<keyof MaterialCreateBody, "id" | "position" | "title" | "useWhen" | "body">
