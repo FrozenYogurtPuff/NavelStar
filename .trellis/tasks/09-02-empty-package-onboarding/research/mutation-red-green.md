@@ -7,6 +7,76 @@
 
 ---
 
+## 验收状态（前端 S1–S4）
+
+**基线** `26003c2`。判据逐条的绿在哪、红在哪：
+
+| 判据 | 绿 | 红（变异） | 提交 |
+| --- | --- | --- | --- |
+| AC1 | `src/variants/VariantA.test.tsx`「sends nothing at all when the package has no story line」 | M1 / M10（本文件上面两节） | `9b66c69` |
+| AC2 | `src/variants/Onboarding.test.tsx`「renames the work over the wire, not just on screen」 | M2 | `6d9e507` |
+| AC3 | 同上文件「creates a story line and selects it」 | M3 | `6d9e507` |
+| AC5 | 同上文件「creates the first chapter and opens it」 | M7 | `3a6ba05` |
+| AC6 | 同上文件「puts that chapter in the tree where it can be clicked」 | M8 | `3a6ba05` |
+| AC7 | 同上文件「puts all three ways to start on the empty tree」 | M9 | `3a6ba05` |
+| AC8 | `npm run verify` 退出码 0（下面原样） | —— | 本次提交 |
+
+AC4 与 M4–M6 是后端的，不在这份记录里。
+
+### AC8 原始输出
+
+```
+> navelstar-frontend@0.1.0 verify
+> npm run api:check && npm run typecheck && npm run test:run && npm run build
+
+> navelstar-frontend@0.1.0 api:check
+> node scripts/openapi.mjs --check
+
+src/api/schema.ts matches the backend's OpenAPI document.
+
+> navelstar-frontend@0.1.0 typecheck
+> tsc --noEmit
+
+> navelstar-frontend@0.1.0 test:run
+> vitest run
+
+ RUN  v4.1.10 /Users/froyo/.orca/worktrees/NavelStarReload/wtw-fe-w1-onboarding/frontend
+
+ Test Files  25 passed (25)
+      Tests  794 passed (794)
+   Start at  15:01:43
+   Duration  16.85s (transform 2.16s, setup 4.17s, import 3.26s, tests 83.82s, environment 21.10s)
+
+> navelstar-frontend@0.1.0 build
+> vite build
+
+vite v7.3.6 building client environment for production...
+transforming...
+✓ 57 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.72 kB │ gzip:   0.39 kB
+dist/assets/index-C0wlGyw0.css   52.75 kB │ gzip:  10.45 kB
+dist/assets/index-BCTKY4_y.js   429.72 kB │ gzip: 131.97 kB
+✓ built in 614ms
+```
+
+**`api:check` 这一行在这棵树上说的是「和这棵树的后端对得上」**，而这棵树的后端还
+没有 `POST /chapters`——所以它绿不代表建章的请求体经过了校对。见下面那条卡住的地方。
+
+### 一处卡住的地方：建章的请求体是手写的
+
+`POST /chapters` 在这棵树的后端里不存在（S0 是 Pi 的），生成的 `schema.ts` 里就没有
+`ChapterCreate`，`Body<"post_chapter_chapters_post">` 解析不出来。派工单说契约在
+`design.md §4.1` 钉死、不要自己改形状、也不要等，所以 `writes.ts` 的
+`ChapterCreateBody` 是**这个文件里唯一一个手写的 body**，按 §4.1 写死，并在原地
+注明 S0 落地后要换成生成类型。
+
+**代价要说清楚：在换掉之前，后端把这个请求体改一个字段，这里不会红。** 别的 body
+都从 `schema.ts` 生成，改一个字段当场编译红——这一个不会。
+
+---
+
 ## 先记一次「变异没红，是变异写歪了」
 
 `implement.md` 提前警告过这件事，本轮第一次写 M1 就撞上了，原样留在这里：
