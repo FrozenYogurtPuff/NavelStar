@@ -3,6 +3,7 @@ import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 import { work as sampleWork } from "./fixture";
 import type { ClearedRefs } from "./api/writes";
+import { resetModelSettingsStore } from "./settings/store";
 import type { Tensed } from "./types";
 
 /**
@@ -203,6 +204,12 @@ function defaultWrites(input: RequestInfo | URL, init?: RequestInit): Response {
 }
 
 beforeEach(() => {
+  /*
+    设置那一份是**模块级**的（`settings/store.ts`），活得比一个测试长。不清，第二个
+    测试一渲染就拿到上一个测试留下的设置，而它自己桩的那份后端一次都没被问过——
+    那种绿是假的，改坏了实现也照样绿。
+  */
+  resetModelSettingsStore();
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
