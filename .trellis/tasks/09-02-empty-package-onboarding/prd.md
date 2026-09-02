@@ -94,6 +94,15 @@
 - [ ] **AC8**　`frontend`：`npm run verify` 全绿（api:check / typecheck / 全量测试 / build）。
       `backend`：`ruff` 干净、`mypy` 无 issue、`pytest` 全过。
 
+- [ ] **AC9**　空包上建完故事线，点第 0 个插入位 → **恰好一条** `POST /plan-nodes`，
+  `body.lineId` 是新线的 id。红法：去掉建线到计划页活动线的同步，必须红在「一条都没发」。
+  **与 AC1 成对**：AC1 管「没有线时不发」，AC9 管「有线了就得发」；只有 AC1 时，
+  一个「永远不发」的守卫也能绿。（2026-09-02 评审 F1 补，[[fe-s1234-rework-r1.md]]）
+- [ ] **AC10**　非空包里 `+新建章` 落在**当前章那一卷**：`body.volumeId` 是当前章的 volumeId，
+  `position` 是当前章 position + 1；没有当前章 / 当前章本就在卷外 → `volumeId: null` 落卷外末尾。
+  红法：改回无条件 `volumeId: null` 必须红；**后半句也要有覆盖**，否则「无条件取第一个卷」也能绿。
+  （2026-09-02 评审 F2 补）
+
 > **AC4 已勾**（后端建章端点）：`71d45a7` + 独立评审 `4f8ab98`。
 > **其余七条故意还空着**：前端 `129260f` 报了全绿、变异记录在
 > `research/mutation-red-green.md`，但独立评审（`wtw-fe-w1-onboarding-review`）还没出结论。
