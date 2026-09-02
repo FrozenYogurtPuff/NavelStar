@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { work } from "./fixture";
+import { emptyWork, work } from "./fixture";
 import { SessionProvider, useSession, type Session } from "./session";
 import type {
   PlanPane,
@@ -525,35 +525,14 @@ describe("SessionProvider · 初始选中", () => {
 // 一个还没有卷章的包
 // ---------------------------------------------------------------------------
 
-/**
- * 空作品包——作者新建的第一个包就长这样。
- *
- * 它曾经会让界面当场白屏：写死的 "c3" 在这里查不到，展开一个 undefined 就崩。
- * 「没有选中」现在是各页都渲染得出来的合法状态。
- */
-const emptyWork: Work = {
-  title: "还没起名",
-  packageName: "untitled",
-  revision: 1,
-  volumes: [],
-  chapters: [],
-  timeNodes: [],
-  lines: [],
-  nodes: [],
-  concepts: [],
-  relations: [],
-  materials: [],
-  revisions: [],
-  context: [],
-  candidates: [],
-  analysis: [],
-  thread: [],
-};
-
 describe("SessionProvider · 一个还没有卷章的包", () => {
   it("has nothing selected, rather than an id the package does not hold", () => {
     const { session } = held(emptyWork);
     expect(session.chapterId).toBeNull();
+    // 线也一样。这一条以前是 `""`——一个后端 `_validate_id` 直接拒的值，也就是
+    // 「没有选中」和「没有 id 可写」共用同一个拼法，`POST /plan-nodes` 拿它换回
+    // 一个 404。
+    expect(session.lineId).toBeNull();
     expect(session.nodeId).toBeNull();
     expect(session.conceptId).toBeNull();
     expect(session.materialId).toBeNull();
@@ -571,7 +550,9 @@ describe("SessionProvider · 一个还没有卷章的包", () => {
       ),
     ).not.toThrow();
     expect(screen.getByText("这个作品还没有任何卷章")).toBeInTheDocument();
-    expect(screen.getByText("还没有卷章。")).toBeInTheDocument();
+    // 这一句在 AC7 里从一句话扩写成了开工引导的开头，所以按子串匹配。这条测试管
+    // 的是「空包不白屏」，引导里有几件事是 `VariantAWrite.test.tsx` 的判据。
+    expect(screen.getByText(/还没有卷章。/)).toBeInTheDocument();
   });
 
   it("renders every pane of every page", () => {

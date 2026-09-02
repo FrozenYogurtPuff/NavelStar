@@ -36,6 +36,7 @@ import { useSession } from "../session";
 import type { Concept, Material, NarrativePoint, NarrativeSpan, PlanNode, Relation, SettingView, Surface, Work } from "../types";
 import { Caret, Chevron, Glyph, Kicker, Rule, Tag, TinyButton } from "../ui";
 import { ChronologySurface } from "./ChronologyWorkbench";
+import { NewStoryLineField, WorkTitleField } from "./Onboarding";
 import { PickerHost, usePicker } from "./PickerHost";
 import { RelationSection } from "./RelationSection";
 import { TensedEditor } from "./TensedEditor";
@@ -238,7 +239,10 @@ function TopBar() {
             <Glyph name="book" />
           </div>
           <div>
-            <div className="font-serif text-[19px] font-semibold tracking-tight text-[#273331]">{session.planWork.title}</div>
+            {/* 书名点一下就能改（AC2）。**常驻**——岔路 C-甲 点名要避开的洞
+                就是「起名只在向导里，非空包改不了名」。空包的结构树里摆的是同
+                一个控件，不是它的复制品。 */}
+            <WorkTitleField className="font-serif text-[19px] font-semibold tracking-tight text-[#273331]" inputClassName="w-[220px] border-b border-[#c9bcae] font-serif text-[19px] font-semibold tracking-tight text-[#273331]" />
             <div className="mt-0.5 text-[12px] text-[#8d8277]">本机项目 · {session.planWork.packageName}</div>
           </div>
         </div>
@@ -835,14 +839,29 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
 function PlanWorkbench() {
   const session = useSession();
   const currentWork = session.planWork;
-  const [lineFilter, setLineFilter] = useState(session.lineId);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragSlot, setDragSlot] = useState<number | null>(null);
   const [dragPreview, setDragPreview] = useState<{ nodeId: string; x: number; y: number } | null>(null);
   const focusNode = session.planFocusId ? nodeById(currentWork, session.planFocusId) : undefined;
-  const activeLineId = focusNode?.lineId ?? lineFilter;
-  const currentNodes = focusNode ? childrenOf(currentWork, focusNode) : rootNodesOf(currentWork, activeLineId);
-  const layers = ancestorLayers(currentWork, focusNode, activeLineId);
+  /**
+   * 「现在在哪条线上」只有一个来源：会话（AC9）。
+   *
+   * 这里原本另有一份 `lineFilter`，只在挂载时拿 `session.lineId` 起个头。两处
+   * 切线的地方（线的胶囊、`selectFromTree`）一直是两个 setter 成对调的，所以它
+   * 看着像同一件事——直到**这一波多出了第三个切线的人**：走引导建线的
+   * `createStoryLine` 只调得到会话那一份，计划页那一份留在 `null`，于是线建成
+   * 了、`insert` 照旧一个请求都不发。**同步一份新状态治的是这一个入口，删掉
+   * 那份状态治的是往后每一个入口**，所以删。
+   */
+  const activeLineId = focusNode?.lineId ?? session.lineId;
+  /**
+   * 渲染边界。`activeLineId` 是 null 就是「这个包还没有线」，而读这一半照旧要一个
+   * id：`rootNodesOf` 拿一个没有线认领的 id 回来就是空的，正是「没有选中」该有的
+   * 样子。写那一半不能照办 —— 见 `insert`。
+   */
+  const shownLineId = activeLineId ?? "";
+  const currentNodes = focusNode ? childrenOf(currentWork, focusNode) : rootNodesOf(currentWork, shownLineId);
+  const layers = ancestorLayers(currentWork, focusNode, shownLineId);
   const selectedNode = nodeById(currentWork, session.nodeId ?? "") ?? currentNodes[0] ?? focusNode;
   const confirmDelete = (node: PlanNode) => {
     if (window.confirm(`删除「${node.title}」及其全部子节点？`)) session.deletePlanNode(node.id);
@@ -854,12 +873,20 @@ function PlanWorkbench() {
       session.setNodeId(node.id);
       return;
     }
-    const roots = rootNodesOf(currentWork, activeLineId);
+    const roots = rootNodesOf(currentWork, shownLineId);
     session.setPlanFocus(null);
     session.setNodeId(roots[0]?.id ?? null);
   };
   const drill = (node: PlanNode) => { if (session.planFocusId !== null && node.id === session.planFocusId) { goToLayer(node); return; } session.ensureChildAndDrill(node.id); };
-  const insert = (position: number) => session.insertPlanNode(activeLineId, focusNode?.id ?? null, position);
+  /**
+   * 写入边界。空包上这个插入位照旧渲染（岔路 E-甲），但没有故事线时**一个请求都
+   * 不发**：`""` 不是包里可能存在的 id，后端 `_validate_id` 直接拒，发出去只会换回
+   * 一个 404。下一步在左边那句引导里。
+   */
+  const insert = (position: number) => {
+    if (activeLineId === null) return;
+    session.insertPlanNode(activeLineId, focusNode?.id ?? null, position);
+  };
   const handleDrop = (nodeId: string, position: number) => { session.reorderPlanNode(nodeId, position); setDraggingId(null); setDragSlot(null); setDragPreview(null); };
   useEffect(() => {
     if (!draggingId) return;
@@ -871,7 +898,6 @@ function PlanWorkbench() {
   }, [draggingId]);
   const dragNode = dragPreview ? nodeById(currentWork, dragPreview.nodeId) : undefined;
   const selectFromTree = (node: PlanNode) => {
-    setLineFilter(node.lineId);
     session.setLineId(node.lineId);
     session.setPlanFocus(node.parentId);
     session.setNodeId(node.id);
@@ -902,9 +928,16 @@ function PlanWorkbench() {
   return (
     <>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#f7f3ee]"><PlanHeader />{session.planPane === "timeline" ? <TimelineSurface /> : session.planPane === "chronology" ? <ChronologySurface /> : <><div className="grid min-h-0 flex-1 grid-cols-[272px_minmax(420px,1fr)_348px] overflow-x-auto">
-      <aside className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 py-5"><div className="mb-4 flex flex-wrap items-center gap-2"><Kicker className="mr-1 text-[#a0958a]">线</Kicker>{currentWork.lines.map((line) => <button key={line.id} type="button" onClick={() => { setLineFilter(line.id); session.setLineId(line.id); session.setPlanFocus(null); session.setNodeId(rootNodesOf(currentWork, line.id)[0]?.id ?? null); }} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition ${activeLineId === line.id ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]"}`}><span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: line.color }} />{line.title}</button>)}</div>
+      <aside className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 py-5"><div className="mb-4 flex flex-wrap items-center gap-2"><Kicker className="mr-1 text-[#a0958a]">线</Kicker>{currentWork.lines.map((line) => <button key={line.id} type="button" onClick={() => { session.setLineId(line.id); session.setPlanFocus(null); session.setNodeId(rootNodesOf(currentWork, line.id)[0]?.id ?? null); }} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition ${activeLineId === line.id ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]"}`}><span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: line.color }} />{line.title}</button>)}</div>
+      {/* 建线的常驻入口（AC3）。同一个控件也摆在空包的结构树里，见 `Onboarding.tsx`。 */}
+      <NewStoryLineField className="mb-4" />
       {currentWork.lines.map((line) => <section key={line.id} className="mb-7"><div className="mb-2.5 flex items-center gap-2 px-1 text-[13px] font-semibold text-[#504840]"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: line.color }} />{line.title}<span className="text-[11px] font-normal text-[#aaa095]">{currentWork.nodes.filter((node) => node.lineId === line.id).length}</span></div>{rootNodesOf(currentWork, line.id).map((node) => <NodeTree key={node.id} node={node} caretNodeId={caretNodeId} onSelect={selectFromTree} />)}</section>)}</aside>
-      <main className="min-h-0 min-w-0 overflow-y-auto border-r border-[#e0d7ce] bg-[#f8f5f0] px-6 py-5"><PlanBreadcrumb currentWork={currentWork} lineId={activeLineId} focusNode={focusNode} onLine={() => goToLayer()} onNode={(node) => goToLayer(node)} />{layers.map((layer) => <div key={layer.id} data-testid="ancestor-layer" className="mb-3 rounded-2xl border border-[#e6ddd3] bg-[#f1ece6] px-4 pb-1 pt-3 shadow-[0_3px_12px_rgba(73,58,43,0.03)]"><div className="flex items-center justify-between"><div className="text-[13px] text-[#8a7f74]">{layer.title}</div><span className="rounded-full bg-[#e8e0d7] px-2 py-1 text-[11px] text-[#a29589]">参考与导航</span></div><NodeChain currentWork={currentWork} nodes={layer.nodes} context ownerId={layer.id} selectedId={layer.id} onSelect={(node) => goToLayer(node)} onDrill={(node) => { if (node.id === layer.id) goToLayer(node); else session.ensureChildAndDrill(node.id); }} /></div>)}<section className="rounded-2xl border border-[#e5ddd4] bg-[#fffdf9] p-4 shadow-[0_5px_18px_rgba(73,58,43,0.05)]"><div className="mb-2 flex items-end justify-between"><div><Kicker className="text-[#a0958a]">当前层</Kicker><div className="mt-1 text-[14px] font-medium text-[#4f4842]">{focusNode ? `${focusNode.title}的拆解` : `${currentWork.lines.find((line) => line.id === activeLineId)?.title ?? "故事线"} · 根层`}</div></div><div className="rounded-full bg-[#f3eee7] px-2.5 py-1 text-[12px] text-[#aa9e93]">{currentNodes.length} 个节点</div></div><NodeChain currentWork={currentWork} nodes={currentNodes} selectedId={session.nodeId} onSelect={selectNode} onDrill={drill} onDelete={confirmDelete} onInsert={insert} draggingId={draggingId} dragSlot={dragSlot} onDragSlot={setDragSlot} onDrop={handleDrop} onDragStart={(node) => { setDraggingId(node.id); setDragSlot(null); }} onDragEnd={() => { setDraggingId(null); setDragSlot(null); setDragPreview(null); }} /></section></main>
+      <main className="min-h-0 min-w-0 overflow-y-auto border-r border-[#e0d7ce] bg-[#f8f5f0] px-6 py-5"><PlanBreadcrumb currentWork={currentWork} lineId={shownLineId} focusNode={focusNode} onLine={() => goToLayer()} onNode={(node) => goToLayer(node)} />{layers.map((layer) => <div key={layer.id} data-testid="ancestor-layer" className="mb-3 rounded-2xl border border-[#e6ddd3] bg-[#f1ece6] px-4 pb-1 pt-3 shadow-[0_3px_12px_rgba(73,58,43,0.03)]"><div className="flex items-center justify-between"><div className="text-[13px] text-[#8a7f74]">{layer.title}</div><span className="rounded-full bg-[#e8e0d7] px-2 py-1 text-[11px] text-[#a29589]">参考与导航</span></div><NodeChain currentWork={currentWork} nodes={layer.nodes} context ownerId={layer.id} selectedId={layer.id} onSelect={(node) => goToLayer(node)} onDrill={(node) => { if (node.id === layer.id) goToLayer(node); else session.ensureChildAndDrill(node.id); }} /></div>)}<section className="rounded-2xl border border-[#e5ddd4] bg-[#fffdf9] p-4 shadow-[0_5px_18px_rgba(73,58,43,0.05)]"><div className="mb-2 flex items-end justify-between"><div><Kicker className="text-[#a0958a]">当前层</Kicker><div className="mt-1 text-[14px] font-medium text-[#4f4842]">{focusNode ? `${focusNode.title}的拆解` : `${currentWork.lines.find((line) => line.id === activeLineId)?.title ?? "故事线"} · 根层`}</div></div><div className="rounded-full bg-[#f3eee7] px-2.5 py-1 text-[12px] text-[#aa9e93]">{currentNodes.length} 个节点</div></div>
+      {/* 岔路 E-甲 的后半句。插入位照旧渲染、按下去一个请求都不发（见 `insert`），
+          于是屏幕上必须有话说清楚**为什么什么都没发生**——否则静默的空操作和
+          悄悄失败的写入，在作者眼里是同一个样子。 */}
+      {activeLineId === null && <p className="mb-2 rounded-xl border border-dashed border-[#d8cfc4] bg-[#f7f3ee] px-3 py-2 text-[12px] leading-5 text-[#a0958a]">这个包还没有故事线，插入位按下去不会有节点落下来。先在左边〔新建故事线〕建一条。</p>}
+      <NodeChain currentWork={currentWork} nodes={currentNodes} selectedId={session.nodeId} onSelect={selectNode} onDrill={drill} onDelete={confirmDelete} onInsert={insert} draggingId={draggingId} dragSlot={dragSlot} onDragSlot={setDragSlot} onDrop={handleDrop} onDragStart={(node) => { setDraggingId(node.id); setDragSlot(null); }} onDragEnd={() => { setDraggingId(null); setDragSlot(null); setDragPreview(null); }} /></section></main>
       <div className="min-h-0 overflow-y-auto bg-[#f3eee8] px-5 py-5">{selectedNode ? <PlanDetails currentWork={currentWork} node={selectedNode} onDelete={confirmDelete} /> : <div className="rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 p-6 text-[13px] text-[#a0958a]">先在线上添加一个节点。</div>}</div>
       </div></>}</div>
       {dragPreview && dragNode && createPortal(

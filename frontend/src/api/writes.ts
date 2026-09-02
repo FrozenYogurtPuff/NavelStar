@@ -42,8 +42,7 @@ import type { components, operations } from "./schema";
  * | Route | Why it is not wired |
  * | --- | --- |
  * | `DELETE /beats/{id}`, `PUT /chapters/{id}/beats/order` | No surface deletes a beat, and none reorders one (grepped across `frontend/src`). A client function with no call site is a function nobody tests |
- * | `POST` / `PATCH` / `DELETE /story-lines`, `PUT /story-lines/order` | Same reason: `Session` has no story-line mutation of any kind |
- * | `PATCH /work` (renaming the work) | Same reason |
+ * | `PATCH` / `DELETE /story-lines`, `PUT /story-lines/order` | No surface renames, recolours, deletes or reorders a line. `POST` left this table when 空包开工引导 wired 建线 (`createStoryLine`) — the ledger's own rule, applied |
  * | `GET /time-nodes/{id}/delete-impact` | The four things it counts — plan nodes, 对应正文, chapters pinned to the moment, card snapshots — are all reachable in the client now that `cards-into-the-package` has landed, and `timePointUsage` already computes the same numbers. It computes them *synchronously*, which is what `window.confirm` needs and an awaited round trip cannot give; a bulk 「全部删除」 would also turn into N round trips. The server's own count is not left unchecked — it comes back as `cleared` on the DELETE and is reconciled against there, one step later than the confirm |
  * | `GET /concepts/{id}/delete-impact` | Same shape of reason: it feeds the 「连带失效 N 条关系」 confirm, on a surface this line must not touch (spec §7) |
  *
@@ -587,6 +586,52 @@ export async function restoreHistoryVersion(
 ): Promise<Fetched<HistoryRestoreResponse>> {
   const answered = await request(`/history/${id(versionId)}/restore`, "POST");
   return checked(answered, isRestoreResponse, "还原");
+}
+
+// ---------------------------------------------------------------------------
+// 作品与卷章
+// ---------------------------------------------------------------------------
+
+export type WorkPatchBody = Body<"patch_work_work_patch">;
+export type StoryLineCreateBody = Body<"post_story_line_story_lines_post">;
+
+/**
+ * 起作品名。**一个字段，没有别的** —— `WorkPatch` 只有 `title`，所以这里不用
+ * `Patch<>`：那个别名管的是「一次改哪几个字段」，而这条路由没有第二个字段可挑。
+ */
+export function patchWork(body: WorkPatchBody): Promise<WriteResult> {
+  return send("/work", "PATCH", body);
+}
+
+/**
+ * 建一条故事线。`color` 是必填 —— 后端 `StoryLineCreate` 四个字段全是必填，
+ * 少一个就是 422。第一条线的颜色取界面那组预设的第一个，不新造一套调色板
+ * （`VariantAWrite.tsx` 的 `beatPresets`）。
+ */
+export function createStoryLine(
+  body: StoryLineCreateBody,
+): Promise<WriteResult> {
+  return send("/story-lines", "POST", body);
+}
+
+export type ChapterCreateBody = Body<"post_chapter_chapters_post">;
+
+/**
+ * 建一章。
+ *
+ * **这个 body 一度是这份文件里唯一手写的一个**：`POST /chapters` 当时在前端那棵
+ * 树的后端里还不存在（S0 是另一个人的段，见任务 `design.md §4.1`），而 `schema.ts`
+ * 是从同一棵树的 FastAPI app 生成的，所以 `Body<"post_chapter_chapters_post">`
+ * 那天解析不出来；契约先钉在 `design.md §4.1`，两边各自照它实现。
+ *
+ * 两棵树合到一起、`schema.ts` 重生成之后它有了，就按当初就地留下的话换了过来。
+ * 手写那一版**钉不住后端**——后端改一个字段它不会红，这一点当时实测过一遍，记在
+ * `research/mutation-red-green.md` 的「三、S5 集成」。现在钉住它的是
+ * `contract.ts` 的 `_ChapterCreateBodyKeys` 与 `_ChapterFitsItsCreateBody`：
+ * 别名本身跟着后端一起改名、永远不会红，键集合和值才是那道咬得动的守卫。
+ */
+export function createChapter(body: ChapterCreateBody): Promise<WriteResult> {
+  return send("/chapters", "POST", body);
 }
 
 // ---------------------------------------------------------------------------

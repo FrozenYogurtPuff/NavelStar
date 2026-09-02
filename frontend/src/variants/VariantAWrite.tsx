@@ -10,6 +10,7 @@ import {
   timeTitle,
 } from "../model";
 import { applyContextOverrides, useChapter, useSession } from "../session";
+import { NewStoryLineField, WorkTitleField } from "./Onboarding";
 import { usePicker } from "./PickerHost";
 import { TreePicker } from "./TreePicker";
 import { buildContextList, renderContextList } from "../contextList";
@@ -20,7 +21,7 @@ import type {
 } from "../contextList";
 import { defaultMoments } from "../pickers";
 import type { PickerRow } from "../pickers";
-import type { Work } from "../types";
+import type { Chapter, Work } from "../types";
 import type { StoryTime } from "../model";
 import {
   PlainTextManuscript,
@@ -84,6 +85,36 @@ function StructureTree({
     setEditingBeatId(null);
   };
 
+  /**
+   * 按卷分组，末尾多一个「未分卷」桶（岔路 B-甲）。
+   *
+   * 第一章落在 `volumeId: null`——空包里一个卷都没有，为了建第一章先逼作者建一个
+   * 卷，是在开工的门槛上再加一层。而这棵树以前只画 `volumes.map`，认领不到卷的章
+   * **一章都不显示**：建出来了，屏幕上没有。
+   *
+   * 判定和顺序照 `pickers.ts` 的 `chapterPickerRows`——`volumeId` 是 null，**或者**
+   * 指着一个这个包里没有的卷，都算不认领；这类章排在所有卷之后。同一条规则不写两
+   * 份。桶是空的就不画那个标题。
+   */
+  const knownVolumeIds = new Set(
+    session.planWork.volumes.map((volume) => volume.id),
+  );
+  const orphanChapters = session.planWork.chapters.filter(
+    (item) => item.volumeId === null || !knownVolumeIds.has(item.volumeId),
+  );
+  const buckets: { key: string; title: string; chapters: Chapter[] }[] = [
+    ...session.planWork.volumes.map((volume) => ({
+      key: volume.id,
+      title: volume.title,
+      chapters: session.planWork.chapters.filter(
+        (item) => item.volumeId === volume.id,
+      ),
+    })),
+    ...(orphanChapters.length === 0
+      ? []
+      : [{ key: "未分卷", title: "未分卷", chapters: orphanChapters }]),
+  ];
+
   return (
     <aside className="flex min-h-0 w-[232px] shrink-0 flex-col border-r border-[#d8cfc4] bg-[#f4f0ea] transition">
       <div
@@ -116,26 +147,52 @@ function StructureTree({
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-6">
         {/* A package with nothing in it yet is the first one an author makes,
             so the tree says so rather than going blank and reading as a
-            failure to load. */}
+            failure to load.
+
+            这一支从「一句话」扩写成开工引导（岔路 C-甲，AC7）：空包上作者盯着的
+            就是这棵空树，所以三件事在这里同时摆出来。摆的是**常驻控件本身**，不是
+            它们的复制品——起名那个也长在顶栏、建线那个也长在计划页的「线」侧栏，
+            非空包里照样改得到（见 `Onboarding.tsx`）。第三件事就是下面那个常驻的
+            〔＋新建章〕，不在这里再做一个。 */}
         {session.planWork.volumes.length === 0 &&
           session.planWork.chapters.length === 0 && (
-            <p className="px-2.5 py-2 text-[13px] leading-6 text-[#a1968b]">
-              还没有卷章。
-            </p>
+            <div
+              data-testid="empty-onboarding"
+              className="mb-3 rounded-xl border border-dashed border-[#d8cfc4] bg-white/50 px-3 py-3"
+            >
+              <p className="text-[13px] leading-6 text-[#a1968b]">
+                还没有卷章。这个包是空的——从下面三件事里挑一件开始，顺序随你。
+              </p>
+              <div className="mt-3">
+                <div className="text-[12px] text-[#988d82]">① 给作品起名</div>
+                <WorkTitleField
+                  className="mt-1 w-full rounded-md border border-dashed border-[#cfc4b8] px-2 py-1.5 text-[13px] text-[#645b53]"
+                  inputClassName="mt-1 w-full rounded-md border border-[#cfc4b8] px-2 py-1.5 text-[13px] text-[#4f4842]"
+                />
+              </div>
+              <div className="mt-3">
+                <div className="text-[12px] text-[#988d82]">② 建一条故事线</div>
+                <NewStoryLineField className="mt-1" />
+              </div>
+              <div className="mt-3">
+                <div className="text-[12px] text-[#988d82]">③ 建第一章</div>
+                <p className="mt-1 text-[12px] leading-5 text-[#a1968b]">
+                  下面那个〔＋新建章〕。第一章先放在「未分卷」里，卷可以以后再分。
+                </p>
+              </div>
+            </div>
           )}
-        {session.planWork.volumes.map((volume) => (
-          <div key={volume.id} className="mb-5">
+        {buckets.map((bucket) => (
+          <div key={bucket.key} className="mb-5">
             <div
               className={`flex items-center gap-2 px-2 pb-2 text-[13px] font-semibold text-[#766b60] transition ${
                 dimmed ? "opacity-35" : ""
               }`}
             >
               <span className="h-1.5 w-1.5 rounded-full bg-[#d79a35]" />
-              {volume.title}
+              {bucket.title}
             </div>
-            {session.planWork.chapters
-              .filter((item) => item.volumeId === volume.id)
-              .map((item) => (
+            {bucket.chapters.map((item) => (
                 <div key={item.id}>
                   <button
                     type="button"
@@ -365,8 +422,12 @@ function StructureTree({
               ))}
           </div>
         ))}
+        {/* 常驻按钮，以前没有 `onClick`——一个装饰件（AC5）。建完**当场切过去**：
+            不切的话，屏幕上和这个装饰件是同一个样子。新章的标题照
+            `insertPlanNode` 的规矩给一个默认名，作者随后再改。 */}
         <button
           type="button"
+          onClick={() => session.createChapter("新的一章")}
           className={`flex w-full items-center gap-2 rounded-lg border border-dashed border-[#cfc4b8] px-3 py-2 text-left text-[13px] text-[#a09284] hover:bg-white/50 ${
             dimmed ? "pointer-events-none opacity-35" : ""
           }`}

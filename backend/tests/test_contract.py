@@ -168,6 +168,7 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("get", "/history/{version_id}/restore-impact"): (
             "HistoryRestoreImpact", {"packageTitle", "createdAt", "integrityOk"}
         ),
+        ("post", "/chapters"): ("RevisionResponse", {"revision"}),
         ("put", "/chapters/{chapter_id}/text"): ("RevisionResponse", {"revision"}),
         ("post", "/chapters/{chapter_id}/beats"): ("RevisionResponse", {"revision"}),
         ("patch", "/beats/{beat_id}"): ("RevisionResponse", {"revision"}),

@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { work } from "../fixture";
+import { emptyWork, work } from "../fixture";
 import { SessionProvider } from "../session";
 import type { PlanNode } from "../types";
 import { VariantA } from "./VariantA";
@@ -799,5 +799,54 @@ describe("此刻 strip: only the page in front of the author", () => {
     fireEvent.click(screen.getByRole("button", { name: "时序图" }));
     expect(screen.queryByText(/正在查看/)).toBeNull();
     expect(screen.queryByLabelText(/回到此刻/)).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 空包上的插入位
+// ---------------------------------------------------------------------------
+
+/**
+ * 默认写入桩本身就是一个 `vi.fn`（`test-setup.ts`），所以「发过什么」直接从它
+ * 身上读，不必再桩一层。
+ */
+/** 写入排在队列里发，所以断言之前要把队列跑完。同 `session.test.tsx`。 */
+async function settleWrites() {
+  await act(async () => {
+    for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+  });
+}
+
+function requestsTo(path: string) {
+  return vi
+    .mocked(globalThis.fetch)
+    .mock.calls.map(([input, init]) => ({
+      url: String(input),
+      method: (init?.method ?? "GET").toUpperCase(),
+      body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+    }))
+    .filter((sent) => sent.url.includes(path));
+}
+
+describe("空包上的插入位", () => {
+  /**
+   * 这条盯的是**请求形状**，不是屏幕上那句话：静默的空操作和悄悄失败的写入，
+   * 在屏幕上是同一个样子，区别只在有没有一个 `lineId` 是 `""` 的 POST 出去过。
+   */
+  it("sends nothing at all when the package has no story line", async () => {
+    render(
+      <SessionProvider work={emptyWork} initialSurface="plan">
+        <VariantA />
+      </SessionProvider>,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "在第 1 个位置插入节点" }),
+    );
+    // 写入是排队发的，点完当场读 `fetch` 永远是空的——那是个假绿。断言点在队列
+    // 跑完之后。
+    await settleWrites();
+
+    expect(requestsTo("/plan-nodes")).toEqual([]);
   });
 });

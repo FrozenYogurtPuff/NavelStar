@@ -374,6 +374,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/chapters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Chapter */
+        post: operations["post_chapter_chapters_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/chapters/{chapter_id}/text": {
         parameters: {
             query?: never;
@@ -890,6 +907,17 @@ export interface components {
             beats: components["schemas"]["Beat"][];
             /** Text */
             text: string;
+        };
+        /** ChapterCreate */
+        ChapterCreate: {
+            /** Id */
+            id: string;
+            /** Volumeid */
+            volumeId?: string | null;
+            /** Position */
+            position: number;
+            /** Title */
+            title: string;
         };
         /** Cleared */
         Cleared: {
@@ -2348,6 +2376,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["MaterialOrder"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_chapter_chapters_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChapterCreate"];
             };
         };
         responses: {

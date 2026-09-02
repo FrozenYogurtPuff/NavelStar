@@ -496,7 +496,8 @@ export function ChronologySurface() {
               />
               <select
                 aria-label="故事线"
-                value={session.lineId}
+                // 渲染边界：没有选中的线，空 `value` 正好就是「没选」。
+                value={session.lineId ?? ""}
                 onChange={(event) => session.setLineId(event.target.value)}
                 className="rounded-lg border border-[#ded4c9] bg-white px-2.5 py-1.5 text-[14px] text-[#504840] outline-none focus:border-[#c69745]"
               >
@@ -551,7 +552,8 @@ export function ChronologySurface() {
       <Chart
         currentWork={currentWork}
         mode={mode}
-        lineId={session.lineId}
+        // 同样是渲染边界：`rootNodesOf` 拿一个没有线认领的 id 回来就是空的。
+        lineId={session.lineId ?? ""}
         expanded={expanded}
         rowExpanded={rowExpanded}
         onToggle={toggle}
