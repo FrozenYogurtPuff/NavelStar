@@ -182,11 +182,142 @@ AssertionError: expected [ { url: '/api/plan-nodes', …(2) } ] to deeply equal 
 
 ## M2　`patchWork` 的 `send` 换成只改本地 state 的 no-op
 
-（待做）
+**判据**：AC2 必红在「一个请求都没发过」。
+
+「只改本地 state」在这里就是**把 `workTitleSlot.write(...)` 整块摘掉**——留下的
+`setTitle(title)` 正是那个 no-op 实现：屏幕上作品名照样变了，和真发出去分毫不差。
+
+### diff
+
+```diff
+--- a/src/session.tsx
++++ b/src/session.tsx
+@@ -1752,11 +1752,6 @@
+     const title = rawTitle.trim();
+     if (title === "") return;
+     setTitle(title);
+-    workTitleSlot.write({
+-      send: () => patchWork({ title }),
+-      confirm: () => title,
+-      describe: { scope: "作品", subject: title, action: "update" },
+-    });
+   };
+```
+
+### 命令
+
+```
+npx vitest run src/variants/Onboarding.test.tsx -t "renames the work over the wire"
+```
+
+### 原始输出
+
+```
+ RUN  v4.1.10 /Users/froyo/.orca/worktrees/NavelStarReload/wtw-fe-w1-onboarding/frontend
+
+ ❯ src/variants/Onboarding.test.tsx (5 tests | 1 failed | 4 skipped) 116ms
+     × renames the work over the wire, not just on screen 116ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/variants/Onboarding.test.tsx > 空包开工引导 > renames the work over the wire, not just on screen
+AssertionError: expected [] to deeply equal [ { url: '/api/work', …(2) } ]
+
+- Expected
++ Received
+
+- [
+-   {
+-     "body": {
+-       "title": "青绫记",
+-     },
+-     "method": "PATCH",
+-     "url": "/api/work",
+-   },
+- ]
++ []
+
+ ❯ src/variants/Onboarding.test.tsx:79:33
+     77|     await settleWrites();
+     78|
+     79|     expect(requestsTo("/work")).toEqual([
+       |                                 ^
+     80|       { url: "/api/work", method: "PATCH", body: { title: "青绫记" } },
+     81|     ]);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 4 skipped (5)
+```
+
+**红在请求上，不在屏幕上**：`+[]` 就是「一发都没有」。测试最后那句
+`session().planWork.title` 在变异下**照样是绿的**——这正是这条判据存在的理由。
+
+---
 
 ## M3　建线之后那句 `setLineId` 去掉
 
-（待做）
+**判据**：AC3 必红在 `session.lineId` 仍不是新线的 id。
+
+### diff
+
+```diff
+--- a/src/session.tsx
++++ b/src/session.tsx
+@@ -1778,7 +1778,6 @@
+       color: firstStoryLineColor,
+     };
+     setStoryLines([...storyLinesRef.current, { ...line }]);
+-    setLineId(id);
+     storyLineSlot.write({
+       // 四个字段全是必填（后端 `StoryLineCreate`），逐个点名而不是把 `line` 摊
+       // 开：日后给领域对象加字段不会顺手捎进请求里。同 `insertPlanNode`。
+```
+
+### 命令
+
+```
+npx vitest run src/variants/Onboarding.test.tsx -t "creates a story line and selects it"
+```
+
+### 原始输出
+
+```
+ RUN  v4.1.10 /Users/froyo/.orca/worktrees/NavelStarReload/wtw-fe-w1-onboarding/frontend
+
+ ❯ src/variants/Onboarding.test.tsx (5 tests | 1 failed | 4 skipped) 77ms
+     × creates a story line and selects it 77ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/variants/Onboarding.test.tsx > 空包开工引导 > creates a story line and selects it
+AssertionError: expected null to be '01M1GECRPRCV72GA1MRWYTACE8' // Object.is equality
+
+- Expected:
+"01M1GECRPRCV72GA1MRWYTACE8"
+
++ Received:
+null
+
+ ❯ src/variants/Onboarding.test.tsx:110:30
+    108|     });
+    109|     // 建完切过去。这一句红了就说明「新建」只做了一半。
+    110|     expect(session().lineId).toBe(sent[0].body.id);
+       |                              ^
+    111|   });
+    112|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 4 skipped (5)
+```
+
+**请求那半截全绿，红的只有选中那半截**——`POST /story-lines` 照发，`lineId` 还是
+`null`。也就是说这条判据管的确实是「建完切过去」，不是「建线发得出去」。
 
 ## M7　`VariantAWrite.tsx:372` 的 `onClick` 摘掉
 
