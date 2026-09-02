@@ -684,3 +684,134 @@ AssertionError: expected [] to have a length of 1 but got +0
 
 这就是重点：M11 正是那个「永远不发」的形态，**只有 AC1 的时候它一路绿**。
 两条一起，才把守卫钉成「守的是没有线，而不是守死了」。
+
+---
+
+| 判据 | 绿 | 红（变异） | 提交 |
+| --- | --- | --- | --- |
+| AC10 | `src/variants/VariantAWrite.test.tsx`「非空包里的〔＋新建章〕」两条 | M12 / M13 | 见下 |
+
+判据分两条写，因为规则本身有两半：**进卷的要进卷、卷外的要仍在卷外**。
+样例书里一章都不在卷外，所以后半句自带一个只多两章的包
+（`workWithLooseChapters`：卷外「番外 断简」0、「番外 残页」1）。
+
+## M12　落点改回无条件 `volumeId: null`（返修前的原状态）
+
+### diff
+
+```diff
+--- a/src/session.tsx
++++ b/src/session.tsx
+-    const current = chaptersRef.current.find((item) => item.id === chapterId);
+-    const volumeId: string | null = current?.volumeId ?? null;
++    const volumeId: string | null = null;
+-    const position =
+-      current !== undefined && current.volumeId !== null
+-        ? current.position + 1
+-        : chaptersRef.current.filter((item) => item.volumeId === null).length;
++    const position = chaptersRef.current.filter(
++      (item) => item.volumeId === volumeId,
++    ).length;
+```
+
+### 命令
+
+```
+npx vitest run src/variants/VariantAWrite.test.tsx -t "非空包里的〔＋新建章〕" --no-file-parallelism
+```
+
+### 原始输出
+
+```
+ ❯ src/variants/VariantAWrite.test.tsx (56 tests | 1 failed | 54 skipped) 263ms
+     × puts the new chapter in the volume the author is writing in 189ms
+
+ FAIL  src/variants/VariantAWrite.test.tsx > 非空包里的〔＋新建章〕 > puts the new chapter in the volume the author is writing in
+AssertionError: expected null to be 'v1' // Object.is equality
+
+- Expected:
+"v1"
+
++ Received:
+null
+
+ ❯ src/variants/VariantAWrite.test.tsx:974:35
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 1 passed | 54 skipped (56)
+```
+
+红在**「新章的 volumeId 是 null 而不是当前章那一卷」**——正是评审 F2 描述的现象。
+这条的红态就是返修前的原状态，与 M11 同理，这里是在修好之后重新造出来的那一次。
+
+## M13　落点改成「无条件取第一个卷、位置接在当前章后面」
+
+**这条是派工单点名要防的那个假绿**，也是后半句判据存在的全部理由。
+
+### diff
+
+```diff
+--- a/src/session.tsx
++++ b/src/session.tsx
+-    const current = chaptersRef.current.find((item) => item.id === chapterId);
+-    const volumeId: string | null = current?.volumeId ?? null;
++    const volumeId: string | null = work.volumes[0]?.id ?? null;
++    const current = chaptersRef.current.find((item) => item.id === chapterId);
+     const position =
+-      current !== undefined && current.volumeId !== null
++      current !== undefined
+         ? current.position + 1
+-        : chaptersRef.current.filter((item) => item.volumeId === null).length;
++        : chaptersRef.current.filter((item) => item.volumeId === volumeId).length;
+```
+
+### 命令
+
+同上。
+
+### 原始输出
+
+```
+ ❯ src/variants/VariantAWrite.test.tsx (56 tests | 1 failed | 54 skipped) 265ms
+     × keeps a chapter outside the volumes when the current one is outside too 75ms
+
+ FAIL  src/variants/VariantAWrite.test.tsx > 非空包里的〔＋新建章〕 > keeps a chapter outside the volumes when the current one is outside too
+AssertionError: expected 'v1' to be null
+
+- Expected:
+null
+
++ Received:
+"v1"
+
+ ❯ src/variants/VariantAWrite.test.tsx:995:35
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 1 passed | 54 skipped (56)
+```
+
+**「1 failed | 1 passed」这一行是这条记录的重点**：前半句那条测试在 M13 之下
+**照旧是绿的**（样例书的第一个卷正好就是当前章那一卷），红的只有后半句那条。
+只写「进卷」一条判据的话，这个把所有新章都塞进第一个卷的实现能一路绿着交出去。
+
+顺带记一次更粗的变体：把 `volumeId` 取第一个卷、`position` 仍按卷内条数数
+（即只改 `volumeId` 那一行），两条同时红——前半句红在 `expected 6 to be 3`，
+后半句红在 `expected 'v1' to be null`。粗的那个变体两条都咬得到，所以它不足以
+说明后半句是必要的；M13 才是。
+
+## 落点改对之后，本地那一份也要落在同一个地方
+
+`insertChapterAt`（`src/model.ts`）是这次新加的：读章的那几处
+（`pickers.ts` 的 `chapterPickerRows`、`VariantAWrite.tsx` 的分卷桶）都按
+`work.chapters` 的**数组顺序**取，没有一处像 `rootNodesOf` 那样先按 `position`
+排过。所以插在卷中间的一章，只把 `position` 写对、把对象追加到数组末尾是不够的
+——包里排在中间、屏幕上挂在卷末，两边对同一次新建给出不同答案。发出去的
+`position` 同 `insertPlanNode`，是**落定之后**读回来的那个数，不在这里再夹一次。
+
+### 全量
+
+```
+npx vitest run --no-file-parallelism
+ Test Files  25 passed (25)
+      Tests  797 passed (797)
+```

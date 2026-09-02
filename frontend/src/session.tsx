@@ -61,6 +61,7 @@ import {
   chapterOf,
   currentStoryTime,
   dissolveTimeFolder,
+  insertChapterAt,
   insertNodeAt,
   insertTimeNodeAt,
   moveSiblingNode,
@@ -1807,18 +1808,28 @@ function SessionState({
   const createChapter = (title: string): string => {
     const id = ulid();
     /**
-     * 落在「未分卷」（岔路 B-甲）。空包里一个卷都没有；为了建第一章先逼作者建一
-     * 个卷，是在开工的门槛上再加一层。侧栏那个「未分卷」桶收 `volumeId` 为 null
-     * 的章。
+     * 落点（`design.md:79-80`，判据 AC10）：建在**当前章所在的那一卷**里、位置
+     * 接在当前章后面；没有当前章、或当前章本来就在卷外，才落到卷外那一组的末尾。
+     *
+     * 空包走的正是后一条——一个卷都没有、也没有当前章，于是落在「未分卷」
+     * （岔路 B-甲）：为了建第一章先逼作者建一个卷，是在开工的门槛上再加一层。
+     * 侧栏那个「未分卷」桶收的就是这些 `volumeId` 为 null 的章。
+     *
+     * **这条规则一度只写在设计里、没进实现**：无条件 `volumeId: null` 在空包的
+     * AC5 / AC6 底下是绿的，非空包却会把新章甩进「未分卷」。所以 AC10 两半都
+     * 考——进卷的进卷，卷外的仍在卷外。
      */
-    const volumeId: string | null = null;
+    const current = chaptersRef.current.find((item) => item.id === chapterId);
+    const volumeId: string | null = current?.volumeId ?? null;
     /**
-     * 排在**它那一卷的末尾**。`position` 是卷内序号、每卷从 0 重新数
-     * （`types.ts` 的 `Chapter.position`），所以只数同一个 `volumeId` 的章。
+     * `position` 是卷内序号、每卷从 0 重新数（`types.ts` 的 `Chapter.position`），
+     * 所以两条路都只在同一个 `volumeId` 的那一组里算：接在当前章后面就是它的
+     * position + 1，落卷外末尾就是卷外那一组的条数。
      */
-    const position = chaptersRef.current.filter(
-      (item) => item.volumeId === volumeId,
-    ).length;
+    const position =
+      current !== undefined && current.volumeId !== null
+        ? current.position + 1
+        : chaptersRef.current.filter((item) => item.volumeId === null).length;
     const chapter: Chapter = {
       id,
       volumeId,
@@ -1832,15 +1843,33 @@ function SessionState({
       beats: [],
       text: "",
     };
-    setChapters([...chaptersRef.current, copyChapter(chapter)]);
+    const placed = insertChapterAt(
+      chaptersRef.current,
+      copyChapter(chapter),
+      position,
+    );
+    setChapters(placed);
     // 走 `goToChapter` 而不是裸 `setChapterId`：新建也是一次「离开当前这一章」，
     // 等在防抖里的正文要先发出去（规格 2.4）。
     goToChapter(id);
+    /**
+     * 发出去的是**落定之后**的 position，不是上面算的那个数——同 `insertPlanNode`：
+     * `insertChapterAt` 把越界的插入点夹到卷的两端，服务端 `_insert_at`
+     * （`design.md §4.1` 钉的口径）对同一个范围是拒绝而不是夹。读回来而不是在
+     * 这里再夹一次：夹的规则只该有一份。
+     */
+    const stored = placed.find((item) => item.id === id) ?? chapter;
     chapterSlot.write({
       // 写入模型是 `extra="forbid"`，把手上这个 `Chapter` 摊开就是 422——契约只有
       // 四个字段（任务 `design.md §4.1`）。
-      send: () => sendCreateChapter({ id, volumeId, position, title }),
-      confirm: (held) => [...held, copyChapter(chapter)],
+      send: () =>
+        sendCreateChapter({
+          id,
+          volumeId: stored.volumeId,
+          position: stored.position,
+          title,
+        }),
+      confirm: (held) => insertChapterAt(held, copyChapter(stored), stored.position),
       describe: { scope: "卷章", subject: title, action: "create" },
     });
     return id;
