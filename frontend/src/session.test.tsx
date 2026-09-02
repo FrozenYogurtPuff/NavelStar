@@ -550,7 +550,9 @@ describe("SessionProvider · 一个还没有卷章的包", () => {
       ),
     ).not.toThrow();
     expect(screen.getByText("这个作品还没有任何卷章")).toBeInTheDocument();
-    expect(screen.getByText("还没有卷章。")).toBeInTheDocument();
+    // 这一句在 AC7 里从一句话扩写成了开工引导的开头，所以按子串匹配。这条测试管
+    // 的是「空包不白屏」，引导里有几件事是 `VariantAWrite.test.tsx` 的判据。
+    expect(screen.getByText(/还没有卷章。/)).toBeInTheDocument();
   });
 
   it("renders every pane of every page", () => {

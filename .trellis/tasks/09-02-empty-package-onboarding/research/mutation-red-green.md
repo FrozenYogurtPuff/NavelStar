@@ -319,14 +319,197 @@ null
 **请求那半截全绿，红的只有选中那半截**——`POST /story-lines` 照发，`lineId` 还是
 `null`。也就是说这条判据管的确实是「建完切过去」，不是「建线发得出去」。
 
-## M7　`VariantAWrite.tsx:372` 的 `onClick` 摘掉
+## M7　`+新建章` 的 `onClick` 摘掉
 
-（待做）
+**判据**：AC5 必红。这条的红态**本来就在**——今天那个按钮就没有 `onClick`，是个
+装饰件；所以这条变异做的是把它放回今天的样子。
+
+### diff
+
+```diff
+--- a/src/variants/VariantAWrite.tsx
++++ b/src/variants/VariantAWrite.tsx
+@@ -425,7 +425,6 @@
+             `insertPlanNode` 的规矩给一个默认名，作者随后再改。 */}
+         <button
+           type="button"
+-          onClick={() => session.createChapter("新的一章")}
+           className={`flex w-full items-center gap-2 rounded-lg border border-dashed border-[#cfc4b8] px-3 py-2 text-left text-[13px] text-[#a09284] hover:bg-white/50 ${
+             dimmed ? "pointer-events-none opacity-35" : ""
+           }`}
+```
+
+### 命令
+
+```
+npx vitest run src/variants/Onboarding.test.tsx -t "creates the first chapter and opens it"
+```
+
+### 原始输出
+
+```
+ RUN  v4.1.10 /Users/froyo/.orca/worktrees/NavelStarReload/wtw-fe-w1-onboarding/frontend
+
+ ❯ src/variants/Onboarding.test.tsx (5 tests | 1 failed | 4 skipped) 78ms
+     × creates the first chapter and opens it 77ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/variants/Onboarding.test.tsx > 空包开工引导 > creates the first chapter and opens it
+AssertionError: expected [] to have a length of 1 but got +0
+
+- Expected
++ Received
+
+- 1
++ 0
+
+ ❯ src/variants/Onboarding.test.tsx:127:18
+    125|
+    126|     const sent = requestsTo("/chapters");
+    127|     expect(sent).toHaveLength(1);
+       |                  ^
+    128|     expect(sent[0].method).toBe("POST");
+    129|     expect(sent[0].body).toEqual({
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 4 skipped (5)
+```
+
+---
 
 ## M8　侧栏「未分卷」桶去掉
 
-（待做）
+**判据**：AC6 必红在「侧栏里找不到这一章」。
+
+第一版这条**红错了地方**：测试先断言「未分卷」那个桶头在，桶一去掉就先红在标题
+上——而判据说的是**那一章找不到**。把取行那一句挪到桶头断言之前，红才落在该落
+的地方。下面是挪之后重跑的。
+
+### diff
+
+```diff
+--- a/src/variants/VariantAWrite.tsx
++++ b/src/variants/VariantAWrite.tsx
+@@ -108,9 +108,6 @@
+         (item) => item.volumeId === volume.id,
+       ),
+     })),
+-    ...(orphanChapters.length === 0
+-      ? []
+-      : [{ key: "未分卷", title: "未分卷", chapters: orphanChapters }]),
+   ];
+```
+
+### 命令
+
+```
+npx vitest run src/variants/Onboarding.test.tsx -t "puts that chapter in the tree"
+```
+
+### 原始输出
+
+（中间那一大段 `Here are the accessible roles:` 的 DOM 转储略去，其余原样）
+
+```
+ RUN  v4.1.10 /Users/froyo/.orca/worktrees/NavelStarReload/wtw-fe-w1-onboarding/frontend
+
+ ❯ src/variants/Onboarding.test.tsx (5 tests | 1 failed | 4 skipped) 151ms
+     × puts that chapter in the tree where it can be clicked 150ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/variants/Onboarding.test.tsx > 空包开工引导 > puts that chapter in the tree where it can be clicked
+TestingLibraryElementError: Unable to find an accessible element with the role "button" and name `/^[▼·]\s*新的一章/`
+
+Here are the accessible roles:
+    ……
+ ❯ src/variants/Onboarding.test.tsx:155:24
+    153|     // `VariantA.test.tsx` 的取法）；正文区里也有一个名字带章名的按钮，那是
+    154|     // 「添加说明文本」，不是树上的行。
+    155|     const row = screen.getByRole("button", { name: /^[▼·]\s*新的一章/ });
+       |                        ^
+    156|     // 点得到，且点完落回的还是这一章。
+    157|     fireEvent.click(row);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 4 skipped (5)
+```
+
+**这一章发得出去、存得下来，只是树上没有它**——没有「未分卷」那个桶，新章的
+`volumeId: null` 就落不进任何一组，是个只有重开作品才发现的洞。
+
+---
 
 ## M9　空态分支删掉
 
-（待做）
+**判据**：AC7 必红。
+
+### diff
+
+```diff
+--- a/src/variants/VariantAWrite.tsx
++++ b/src/variants/VariantAWrite.tsx
+@@ -152,34 +152,6 @@
+             它们的复制品——起名那个也长在顶栏、建线那个也长在计划页的「线」侧栏，
+             非空包里照样改得到（见 `Onboarding.tsx`）。第三件事就是下面那个常驻的
+             〔＋新建章〕，不在这里再做一个。 */}
+-        {session.planWork.volumes.length === 0 &&
+-          session.planWork.chapters.length === 0 && (
+-            <div
+-              data-testid="empty-onboarding"
+-              className="mb-3 rounded-xl border border-dashed border-[#d8cfc4] bg-white/50 px-3 py-3"
+-            >
+-              <p className="text-[13px] leading-6 text-[#a1968b]">
+-                还没有卷章。这个包是空的——从下面三件事里挑一件开始，顺序随你。
+-              </p>
+-              …（整块 25 行，起名 / 建线 / 建章三小节）
+-            </div>
+-          )}
+         {buckets.map((bucket) => (
+```
+
+### 命令
+
+```
+npx vitest run src/variants/Onboarding.test.tsx -t "puts all three ways to start"
+```
+
+### 原始输出
+
+```
+ RUN  v4.1.10 /Users/froyo/.orca/worktrees/NavelStarReload/wtw-fe-w1-onboarding/frontend
+
+ ❯ src/variants/Onboarding.test.tsx (5 tests | 1 failed | 4 skipped) 25ms
+     × puts all three ways to start on the empty tree 25ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/variants/Onboarding.test.tsx > 空包开工引导 > puts all three ways to start on the empty tree
+TestingLibraryElementError: Unable to find an element by: [data-testid="empty-onboarding"]
+
+Ignored nodes: comments, script, style
+ ❯ src/variants/Onboarding.test.tsx:175:26
+    173|     openEmpty("write");
+    174|
+    175|     const block = screen.getByTestId("empty-onboarding");
+       |                          ^
+    176|     expect(
+    177|       within(block).getByRole("button", { name: "给作品起名" }),
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 4 skipped (5)
+```
+
+**这条断言的是控件，不是文案**：块内取的是〔给作品起名〕那个按钮和〔新建故事线〕
+那个输入框。只把三小节的字删成一句话、控件留着，它不红；把控件拿掉，不管文案写
+得多好看，它都红。

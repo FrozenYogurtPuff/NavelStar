@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { emptyWork } from "../fixture";
 import { SessionProvider, useSession, type Session } from "../session";
@@ -6,11 +6,14 @@ import type { Surface } from "../types";
 import { VariantA } from "./VariantA";
 
 /**
- * 起名（AC2）与建线（AC3）。
+ * 空包上作者能做的三件事：起名（AC2）、建线（AC3）、建章（AC5、AC6），外加
+ * 「三个入口都在」（AC7）。
  *
- * 两条判据放在一个文件里，是因为它们问的是**同一件事的两个面**——一个刚建出来
- * 的空包，作者按下去有没有东西真的发生。AC1（插入位一个请求都不发）留在
- * `VariantA.test.tsx`：那条问的是计划页那个插入位的写入边界，不是开工引导。
+ * 五条判据放在一个文件里，是因为它们问的是**同一件事的五个面**——一个刚建出来
+ * 的空包，作者按下去有没有东西真的发生。拆到 `VariantA.test.tsx` 和
+ * `VariantAWrite.test.tsx` 两边，读的人要跳两个文件才凑得齐这一个故事。
+ * AC1（插入位一个请求都不发）留在 `VariantA.test.tsx`：那条问的是计划页那个插入
+ * 位的写入边界，不是开工引导。
  */
 
 /** 写入排在队列里发，所以断言之前要把队列跑完。同 `session.test.tsx:380`。 */
@@ -105,5 +108,79 @@ describe("空包开工引导", () => {
     });
     // 建完切过去。这一句红了就说明「新建」只做了一半。
     expect(session().lineId).toBe(sent[0].body.id);
+  });
+
+  /**
+   * AC5。这个按钮**本来就没有 `onClick`**——一个装饰件。所以这条测试的红态是
+   * 当前形态，不需要人为造：把 `onClick` 摘掉，它当场回到红。
+   *
+   * 「切过去」和上一条同理，而且这里更要紧：建完不切，屏幕上和那个装饰按钮
+   * 分毫不差。
+   */
+  it("creates the first chapter and opens it", async () => {
+    const session = openEmpty("write");
+
+    fireEvent.click(screen.getByRole("button", { name: /新建章/ }));
+    await settleWrites();
+
+    const sent = requestsTo("/chapters");
+    expect(sent).toHaveLength(1);
+    expect(sent[0].method).toBe("POST");
+    expect(sent[0].body).toEqual({
+      id: expect.any(String),
+      // 第一章没有卷可进，落在「未分卷」里（岔路 B-甲）。
+      volumeId: null,
+      position: 0,
+      title: "新的一章",
+    });
+    expect(session().chapterId).toBe(sent[0].body.id);
+  });
+
+  /**
+   * AC6。建出来不等于**看得见**：新章的 `volumeId` 是 `null`，侧栏原本只按卷
+   * 分组渲染，没有「未分卷」那个桶的话，这一章发得出去、存得下来，却在树上
+   * 找不到——一个只有重开作品才发现的洞。
+   */
+  it("puts that chapter in the tree where it can be clicked", async () => {
+    const session = openEmpty("write");
+
+    fireEvent.click(screen.getByRole("button", { name: /新建章/ }));
+    await settleWrites();
+    const created = session().chapterId;
+
+    // 先取那一行——这条判据说的就是「侧栏里找得到它」，所以桶没了要红在这里，
+    // 不是红在桶的标题上。结构树里那一行是以游标开头的那个（同
+    // `VariantA.test.tsx` 的取法）；正文区里也有一个名字带章名的按钮，那是
+    // 「添加说明文本」，不是树上的行。
+    const row = screen.getByRole("button", { name: /^[▼·]\s*新的一章/ });
+    // 点得到，且点完落回的还是这一章。
+    fireEvent.click(row);
+    expect(session().chapterId).toBe(created);
+    // 它落在「未分卷」那个桶里（岔路 B-甲）。
+    expect(screen.getByText("未分卷")).toBeInTheDocument();
+  });
+
+  /**
+   * AC7。断言的是**控件**，不是那句文案：一句「这个包是空的」谁都写得出来，
+   * 而作者要的是三件事按得下去。
+   *
+   * 三件事在屏幕上不在一处——起名和建线摆进空态那一块，建章就是它下面那个
+   * 常驻按钮（岔路 C-甲：一处实现，两处摆放，不做只在空包里存在的向导）。
+   * 所以前两条限定在空态块内取：顶栏那个起名控件是常驻的，不限定的话空态块
+   * 整块删掉它照样能取到。
+   */
+  it("puts all three ways to start on the empty tree", () => {
+    openEmpty("write");
+
+    const block = screen.getByTestId("empty-onboarding");
+    expect(
+      within(block).getByRole("button", { name: "给作品起名" }),
+    ).toBeInTheDocument();
+    expect(
+      within(block).getByRole("textbox", { name: "新建故事线" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /新建章/ }),
+    ).toBeInTheDocument();
   });
 });
