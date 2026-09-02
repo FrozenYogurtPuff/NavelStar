@@ -34,8 +34,10 @@ A-乙 / B-甲 / C-甲 / D=顶层 POST / E-甲 / F-甲。所以本篇一行都不
 - [ ] S0.4　pytest：建章落库 / revision 递增 / 空 id 拒 / 位置越界拒 / **卷外章与卷内章互不干扰**。
 - [ ] S0.5　`ruff check backend`、`mypy backend`、`python3 -m pytest backend/tests` 全过。
 
-> **注意 `UNIQUE(volume_id, position)` 在 SQLite 里对 NULL 不生效**（NULL 互不相等），
-> 所以卷外章的 position 唯一性**没有 schema 级保护**。别以为建表语句替你挡住了 ——
+> **更正（2026-09-02，S0 评审查出，原文是我写错的）**：
+> `UNIQUE(volume_id, position)` 对 NULL 确实不生效，**但 schema 另有 partial index
+> `ux_chapter_no_volume_position`（`storage.py:116-117`，自 `b3286a4` 起，`test_schema.py:42` 盯着）兜住**。
+> 原文写的「没有 schema 级保护」是错的。插入逻辑仍须自己保证顺序 ——
 > S0.4 最后那条测试就是为了让这件事在测试里露出来。
 
 ## S1　`writes.ts`
@@ -93,6 +95,28 @@ vitest/pytest 的原始输出、报错原文。**只写「跑过了」不算。*
 
 > **写变异之前先确认控制流真的走得到断言点**，而不只是「那一行存在」。
 > 波 5 有两条变异是因为提前 return / 早退，改完一条测试都没红 —— 全绿不是通过，是变异写歪了。
+
+---
+
+## S5　集成：`schema.ts` 重生成（FC 自己排，2026-09-02）
+
+**来源**：S0 评审 Finding 1。事实两条，我各自核过：
+后端 `create_app().openapi()` 里有 `/chapters` 与 `ChapterCreate`；`frontend/src/api/schema.ts` 里
+`"/chapters":` 出现 **0** 次；`package.json` 的 `verify` 第一步就是 `api:check`。
+
+**但评审给的严重性要改一版**：它写的是「前端树现在 `npm run verify` 是红的」。
+不是。评审是在评审树里核的，那棵树同时有新路由和旧 `schema.ts`。
+**前端树 `wtw-fe-w1-onboarding` 不含 `42cc37e`，它的后端也没有 `/chapters`，两边都缺、正好对上——
+我实跑过，`api:check` 绿：「src/api/schema.ts matches the backend's OpenAPI document.」**
+
+所以真实形状是：**两棵树各自都绿，合到一起那一刻才红。** 任何一棵树的 `verify` 都看不见它。
+这种失败最容易被算到最后一个动手的人头上。
+
+**主人不是前端树。** 在前端树里跑 `api:generate` 只会再生成一份缺同一个 key 的 `schema.ts`——
+生成器读的是它自己那棵树的后端。**这活只能在两边共存的地方干**：
+合完 BE + FE 之后跑一次 `npm run api:generate`，把 `schema.ts` 一起提交，再跑全量 `verify`。
+
+**不要为此改任一棵树的评审基线。** 两棵树各自的评审照常按已钉的 sha 进行。
 
 ---
 

@@ -24,8 +24,9 @@
   `POST /chapters  body: { id, volumeId: string | null, position: int, title: str } → { revision: int }`
 - **作用域谓词必须是 `volume_id IS ?`，不是 `= ?`**。
   SQLite 里 NULL 互不相等，写成 `=` 的话卷外的章一条都匹配不上，而 B-甲 让第一章就是卷外的。
-- **`storage.py:68-72` 的 `UNIQUE(volume_id, position)` 对 `volume_id IS NULL` 的行不生效。**
-  所以卷外章 position 的唯一性**没有 schema 级保护**，只能靠插入逻辑。
+- **更正（2026-09-02，本次评审自己查出来的）**：表级 `UNIQUE(volume_id, position)` 对
+  `volume_id IS NULL` 的行不生效，**但 `storage.py:116-117` 的 partial index
+  `ux_chapter_no_volume_position` 兜住了**。原文「没有 schema 级保护」是我写错的。
   **这一条要真的去证**：造两条 `volumeId: null` 的章抢同一个 position，看它挡不挡得住。
 - **越界 position 拒绝，不夹**（`_insert_at` 既有口径）。夹的规则只该有一份，在前端。
 - **一个事务 + 末尾 `_bump(conn)`**；中途失败要能回滚干净。

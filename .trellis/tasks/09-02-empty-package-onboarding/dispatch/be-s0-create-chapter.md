@@ -34,8 +34,10 @@ POST /chapters   body: { id, volumeId: string | null, position: int, title: str 
 
 ## 一个 schema 缺口，你要自己兜住
 
-`storage.py:68-72` 的 `UNIQUE(volume_id, position)` **对 `volume_id IS NULL` 的行不生效**
-（NULL 互不相等，SQLite 不认为两行冲突）。所以**卷外章的 position 唯一性没有 schema 级保护**，
+**更正（2026-09-02，评审查出，原文是我写错的）**：`UNIQUE(volume_id, position)` 对
+`volume_id IS NULL` 的行确实不生效，**但 `storage.py:116-117` 另有 partial index
+`ux_chapter_no_volume_position ON chapter(position) WHERE volume_id IS NULL` 兜住**，
+自 `b3286a4` 就在，`test_schema.py:42` 一直盯着。原文「没有 schema 级保护」是错的。
 只能由你的插入逻辑保证。这是本单最容易写错的一处，判据里有专门一条咬它。
 
 ## 规矩

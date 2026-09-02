@@ -72,7 +72,7 @@ A-乙 让类型把它们分开，A-甲 让它们继续粘着、靠每个后来�
 
 | | 做法 | 代价 |
 | --- | --- | --- |
-| **B-甲**（推荐） | 第一章挂 `volumeId: null`，**侧栏补一个「未分卷」桶**，与 `pickers.ts` 已有的决定对齐 | `chapter` 表的 `UNIQUE(volume_id, position)` 在 SQLite 里**对 NULL 不生效**（NULL 互不相等），所以卷外章的 position 唯一性**没有 schema 级保护**，后端要自己保证顺序。**这条必须写进后端派工单** |
+| **B-甲**（推荐） | 第一章挂 `volumeId: null`，**侧栏补一个「未分卷」桶**，与 `pickers.ts` 已有的决定对齐 | `chapter` 表的 `UNIQUE(volume_id, position)` 在 SQLite 里对 NULL 不生效（NULL 互不相等），**但 schema 另有一条 partial index 兜住**：`storage.py:116-117 ux_chapter_no_volume_position ON chapter(position) WHERE volume_id IS NULL`，自 `b3286a4` 就在，`test_schema.py:42` 一直盯着。插入逻辑仍须自己保证顺序，但**不是「没有 schema 级保护」**。后端仍要自己保证顺序 |
 | **B-乙** | 建章时顺手建一个默认「第一卷」 | 给作者塞一个他没要的卷；波 1 范围从「建章」变成「建卷 + 建章」，后端要两个端点 |
 | **B-丙** | 引导里先让作者建卷，三步变四步 | 作者只想写第一章，却先被要求想一个卷名 |
 
