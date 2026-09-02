@@ -73,8 +73,6 @@ def create_chapter(package_path: str, data: dict[str, Any]) -> dict[str, int]:
     volume_id = None if volume_id is None else str(volume_id)
     position = int(data["position"])
     with _write_package(package_path) as conn:
-        if conn.execute("SELECT 1 FROM chapter WHERE id = ?", (chapter_id,)).fetchone() is not None:
-            raise DuplicateIdError("id already exists")
         if volume_id is not None and conn.execute(
             "SELECT id FROM volume WHERE id = ?", (volume_id,)
         ).fetchone() is None:
