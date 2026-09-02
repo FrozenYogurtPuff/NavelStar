@@ -815,3 +815,51 @@ npx vitest run --no-file-parallelism
  Test Files  25 passed (25)
       Tests  797 passed (797)
 ```
+
+---
+
+## 返修后的全量 `verify`（AC8 重新成立）
+
+基线 `129260f` → 返修 `b2c54d4`。命令：`cd frontend && npm run verify`，退出码 0。
+
+```
+> navelstar-frontend@0.1.0 verify
+> npm run api:check && npm run typecheck && npm run test:run && npm run build
+
+> navelstar-frontend@0.1.0 api:check
+> node scripts/openapi.mjs --check
+
+src/api/schema.ts matches the backend's OpenAPI document.
+
+> navelstar-frontend@0.1.0 typecheck
+> tsc --noEmit
+
+> navelstar-frontend@0.1.0 test:run
+> vitest run
+
+ RUN  v4.1.10 /Users/froyo/.orca/worktrees/NavelStarReload/wtw-fe-w1-onboarding/frontend
+
+ Test Files  25 passed (25)
+      Tests  797 passed (797)
+   Start at  20:03:03
+   Duration  11.59s (transform 2.05s, setup 3.20s, import 2.96s, tests 60.35s, environment 15.39s)
+
+> navelstar-frontend@0.1.0 build
+> vite build
+
+vite v7.3.6 building client environment for production...
+transforming...
+✓ 57 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.72 kB │ gzip:   0.39 kB
+dist/assets/index-C0wlGyw0.css   52.75 kB │ gzip:  10.45 kB
+dist/assets/index-NLLC4ZBg.js   430.08 kB │ gzip: 132.16 kB
+✓ built in 526ms
+```
+
+794 → 797：AC9 一条、AC10 两条。
+
+**`api:check` 的那句话不变**：它说的仍是「和**这棵树的**后端对得上」，而这棵树的
+后端还没有 `POST /chapters`，所以手写的 `ChapterCreateBody` 照旧不在它的覆盖里。
+这一条从 `129260f` 起就在，返修没有改变它——见上面「一处卡住的地方」。
