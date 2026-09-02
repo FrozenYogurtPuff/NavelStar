@@ -111,8 +111,15 @@
 > 复评还报了一条 F1（孤儿章 / 显示桶口径），**已裁为不返修**，理由与波2 的前置条件写在
 > `research/fe-s1234-review-r2-routing.md`。
 >
-> **勾完不等于波1 交付**：S5（`api:generate` + 换掉手写的 `ChapterCreateBody`）还没做，
-> 它要两棵树合到一起才做得了。
+> **S5**（`api:generate` + 换掉手写的 `ChapterCreateBody`）要两棵树合到一起才做得了，
+> 已在 `wtw-fe-w1-s5-schema` @ `f444dbc` 收口，合入点 `04f1d01`。
+> 两轮独立评审（`research/fe-s5-review.md` / `fe-s5-review-r2.md`），两轮返修：
+> r1 补必填性守卫，r2 补值类型守卫的反方向。**契约漂移在 TS 这层的三个轴现在双向都钉住了**
+> ——键集合、必填性、值类型；合前 FC 另做一遍对抗性验证（`volumeId` 放宽、字段改名、新增键）
+> 全部红在该红的断言上。
+> 复评另报的两条（`int`→`float`、`Field(max_length)`）**已裁为不返修**：变异后生成的
+> `schema.ts` 一个字节都不变，再加多少条类型断言都不可能红。能抓住它们的机制
+> （把 OpenAPI 文档本身也纳入字节比对）就地写进了 `contract.ts` 的注释，**延后，不是不做**。
 
 ## 必须一并处理的三处旧理由
 

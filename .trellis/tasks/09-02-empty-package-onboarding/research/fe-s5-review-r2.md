@@ -85,3 +85,33 @@
 以及能看见它们的那个机制长什么样。不留痕的话，下一个人只会重新构造一遍 M2 再报一次。
 
 派工单：`dispatch/fe-s5-rework-r2.md`。回原实现者（`wtw-fe-w1-s5-schema`），评审员不改代码。
+
+## 返修落地与合前的对抗性验证（以及为什么不派 r3 评审）
+
+返修 `e4e0bae`（值守卫 `_ChapterCreateBodyValues`，`contract.ts:251`）+ `f444dbc`（3.5 记录）。
+实现者交回的三个退出码与我派工时给的判据一致，延后那两条也就地留痕了，
+而且比要求的更硬——除了「`schema.ts` 字节不变」的 shasum 对照，还附了 OpenAPI 文档层的对照
+（`"type": "integer"` → `"number"`、`title` 多出 `"maxLength": 1`），
+那正是「换一层就看得见」这个判断的直接证据。
+
+**没有派第三轮评审**，改成 FC 自己做一遍对抗性验证。理由：这次的修法是我在派工**之前**
+就验过三个数据点才给出去的形状（r1 那次是实现者自拟、评审后才发现洞），diff 是一个文件、
+一条断言；而 TS 这一层的三个轴现在双向都钉住了，复评构造出的另外两类漂移已经证明
+**根本到不了这一层**。剩下的风险只有「这条新断言自己有没有洞」，那我自己构造得动。
+
+在 `f444dbc` 上跑的，三条**两轮评审都没试过**的变异：
+
+| 变异 | `npm run typecheck` |
+| --- | --- |
+| `volumeId: str \| None` → `str \| int \| None`（放宽可选字段） | exit 2，红在 `contract.ts(252,3)`，**只有新守卫这一行** |
+| `title` → `titl`（改名，AC 的头条） | exit 2，`95` / `118` / `213` / `252` 四条守卫加调用点 `session.tsx(1870,11)` 一起红 |
+| 新增一个键 `mood: str \| None = None` | exit 2，`95`（键集合）与 `252`（值）同红 |
+
+不变异全量 `npm run verify` exit 0（25 files / 797 tests / build），变异全部 `git checkout HEAD --`
+还原，`git status --porcelain` 空，HEAD 仍 `f444dbc`。
+
+第三条尤其值得记：`contract.ts` 的 doc 写着「Adding a key is red too, and deliberately」，
+**这句话此前没有人构造过**——两轮评审都在试改已有的字段。现在它有原始输出了。
+
+合入点 `04f1d01`（`git merge --no-ff`，合前 `git merge-tree --write-tree` 试合无冲突），
+合后在协调者树上重跑全量 `npm run verify` **exit 0**（25 files / 797 tests / build）。
