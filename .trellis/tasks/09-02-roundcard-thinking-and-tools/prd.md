@@ -79,7 +79,11 @@ thinking 死在这一行。这是**存盘那条读路**。
 **这条已由波 0 实测确认**（`frontend/src/agent/agUiReasoning.test.tsx`：喂照抄
 `_thinking_0_13.py` 真实发送序的事件，消息 `content` 是 `["reasoning","text"]`，
 再交给今天的 `buildRounds`，`answer` 只剩文本、思考不见了），不再是静态论证。
-唯一没证到的是 L1——模型真的回可见思考文本，见 `implement.md` 波 0 结论「还是没证的」。
+~~唯一没证到的是 L1——模型真的回可见思考文本，见 `implement.md` 波 0 结论「还是没证的」。~~
+**L1 也已闭合（2026-09-02 真模型探针）**：`ThinkingPart.content` 非空，思考与文本在
+同一条 assistant 消息里，到前端就是流式路的形状（正面印证了上面「只按流式路写」）；
+DeepSeek 实际回的字段名是 `reasoning_content`。结论存档在 `implement.md`
+「L1 · 探针结论」。**这条链现在整条都是实测过的。**
 
 ### 1.4 工具轨迹是纯显示工作 —— 成立，但界面现状比派工单描述的更糟
 
