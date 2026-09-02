@@ -206,9 +206,53 @@ type _PlanNodeCreateTakesNoNestedRefs = Assert<
  * `volumeId` 在生成类型里是可选的（后端 `ChapterCreate` 给了默认 `None`），在领域里
  * 是必有的一格；`Chapter` 那一格填 `null` 就是「卷外」，落到 body 里仍是显式的
  * `volumeId: null`，不是把键省掉。
+ *
+ * **这一条只管一个方向**，够不着的那一半在下面 `_ChapterCreateBodyValues`。
  */
 type _ChapterFitsItsCreateBody = Assert<
   Chapter extends ChapterCreateBody ? true : false
+>;
+
+/**
+ * 反方向：**body 的值也不许比领域宽**。
+ *
+ * 上面那条 `Chapter extends ChapterCreateBody` 挡得住**收窄**（后端把 `position` 改成
+ * `str`，领域里的 `number` 塞不进去，红），**挡不住放宽**：后端把 `title` 改成
+ * `str | int`，生成类型变成 `string | number`，而领域里的 `string` 照样塞得进去——
+ * 单向 `extends` 只会因为放宽而**更容易**成立。键集合和必填集合那两条也一个字不变，
+ * 于是三条守卫一起是绿的。这不是推演，是构造出来的变异实测（复评 r2 的 F1，原始输出在
+ * `research/mutation-red-green.md` 的「3.5 返修 r2」）。
+ *
+ * 反向这一半这份文件早就在用——`_StoryLineCreateBodyFitsTheDomain` 是显式补的第二个
+ * 方向，`_WorkPatchBodyFitsTheDomain` 干脆只写反向；建章这条当时只拿了一半。
+ *
+ * `Required<>` 剥的是 `volumeId?` 那个 `?` 带来的 `undefined`：领域里那一格是必有的
+ * （值可以是 `null`），不剥就是今天就红的误报。**它剥不掉 `| null`**，所以后端把某一格
+ * 从必填放宽成 `X | None`，这条和 `_ChapterCreateBodyRequired` 会**一起**红——放宽必填性
+ * 本来就同时改了值，两行都红是预期，不是重复断言。
+ *
+ * ## 有两类漂移这一层根本看不见（延后，不是不做）
+ *
+ * `position: int` → `float`，以及给 `title` 加 `Field(max_length=1)`：这两条变异之后
+ * **`schema.ts` 一个字节都没变**（shasum 与基线相同，见 3.5 的对照）。所以它们不是
+ * 「这几条守卫不够」——`int`/`float` 都映射成 `number`、`maxLength` 压根不进类型，
+ * **再加多少条类型断言都不可能红**。
+ *
+ * 能抓住它们的机制不在这一层：`api:check` 今天字节比对的是**生成出来的**
+ * `schema.ts`，而这两类漂移恰好在生成那一步被抹平了。**把 OpenAPI 文档本身也提交一份、
+ * 也字节比对**就能抓住——同样两条变异在那份 JSON 里是看得见的
+ * （`"type": "integer"` → `"number"`，`title` 多出 `"maxLength": 1`，3.5 里有原始输出），
+ * 一条类型断言都不用加。
+ *
+ * **这轮不做**：那会把 `api:check` 的敏感度扩到全仓每一次后端模型改动，是个有代价的
+ * 决定，要单独立一次改动、单独定它自己的红绿判据。留这一段是为了下一个人不必重新
+ * 构造一遍变异才知道这里为什么是空的。
+ */
+type _ChapterCreateBodyValues = Assert<
+  Same<
+    Required<ChapterCreateBody>,
+    Pick<Chapter, "id" | "volumeId" | "position" | "title">
+  >
 >;
 
 /** The chapter body is the text and nothing else; `wordCount` is derived. */
