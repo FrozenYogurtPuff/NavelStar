@@ -1,7 +1,12 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ModelPanel } from "./ModelPanel";
-import { OTHER_PROVIDER_KEY_NOTE } from "./panel";
+import {
+  KEY_CONFIGURED_PLACEHOLDER,
+  KEY_EMPTY_PLACEHOLDER,
+  OTHER_PROVIDER_KEY_NOTE,
+  SAVED_NOTICE_MS,
+} from "./panel";
 
 const CONFIG_PATH = "/Users/an/.config/navelstar/settings.json";
 /** 作者这一次真的敲进去的那一串。**任何地方**出现它都是事故。 */
@@ -98,8 +103,14 @@ describe("key 绝不回填进输入框", () => {
       `…cdef` 这个遮蔽串当成真 key 存回了配置文件——界面上一切正常，下一轮对话
       才会以一句 401 的形式露出来，那时没人会想到是设置面板把 key 吃掉了。
     */
-    expect(screen.getByLabelText("API key")).toHaveValue("");
-    expect(screen.getByText("已配置 · …cdef")).toBeInTheDocument();
+    const input = screen.getByLabelText("API key");
+    expect(input).toHaveValue("");
+    // 「已配过」这件事现在由 placeholder 里那串圆点表示，旁边不再挂
+    // 「已配置 · …cdef」那个标签（A2）。圆点在 `placeholder` 上而不在 `value` 上，
+    // 正是上面这段注释要防的那件事——见「A2 圆点是形状，不是内容」。
+    expect(input).toHaveAttribute("placeholder", KEY_CONFIGURED_PLACEHOLDER);
+    expect(screen.queryByText("已配置 · …cdef")).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("…cdef");
   });
 
   it("没碰过输入框、地址也没换 → 发出去的 apiKey 是 null", async () => {
@@ -249,19 +260,275 @@ describe("拉取失败", () => {
   });
 });
 
-describe("那句常驻说明", () => {
-  it("写的是后端给的那条真实路径", async () => {
+describe("A1.1 那段「存在哪儿」的说明不再渲染", () => {
+  /*
+    这个 describe 原来问的是「那句话写得对不对」（真实路径 / 缺字段时的退路），
+    现在问的是「它还在不在」——作者连着三次要求删掉面板上的解释性文字，这是其中
+    一段。**判断本身没被删**：`storageNote()` 和它那三条测试留在 `panel.test.ts`
+    里，`configPath` 也照旧从后端读回来并解析（`api/settings.test.ts`）。这一版少
+    的只是「把它画到屏幕上」这一步。
+
+    删掉的代价写在 `panel.ts:storageNote` 的注释里，不必下一个人重新猜：界面上
+    从此没有任何地方告诉作者他的 key 明文躺在哪个文件里。安全行为一个字没变。
+  */
+  it("面板上既没有那条真实路径，也没有那句退路", async () => {
     stubBackend();
     await renderPanel();
-    expect(screen.getByText(new RegExp(CONFIG_PATH))).toBeInTheDocument();
+
+    expect(screen.queryByText(new RegExp(CONFIG_PATH))).not.toBeInTheDocument();
+    expect(screen.queryByText(/用户级配置文件/)).not.toBeInTheDocument();
+    // 整段都不在，不是「换了个说法」。
+    expect(document.body.textContent).not.toContain("跟这台机器走");
   });
 
-  it("后端还没给这个字段时，退到不写路径的那一句，而不是猜一条", async () => {
+  it("后端没给 configPath 时也不会冒出那句退路来", async () => {
+    // 从前这一条会渲染成「…明文存在用户级配置文件」。现在两种情况都不渲染，
+    // 所以「缺字段」这条路上也不该有半句。
     stubBackend({ model: () => json(200, { ...STORED, configPath: undefined }) });
     await renderPanel();
 
-    expect(screen.getByText(/用户级配置文件/)).toBeInTheDocument();
-    expect(screen.queryByText(new RegExp(CONFIG_PATH))).not.toBeInTheDocument();
+    expect(screen.queryByText(/用户级配置文件/)).not.toBeInTheDocument();
+  });
+});
+
+describe("A1.2 key 输入框下面那段说明不再渲染", () => {
+  /** 被删掉的那段的开头。整句是「输进来的 key 只会随这一次保存发给本机后端…」。 */
+  const DELETED = "输进来的 key";
+
+  it("面板上没有它", async () => {
+    stubBackend();
+    await renderPanel();
+
+    expect(screen.queryByText(new RegExp(DELETED))).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toContain(DELETED);
+  });
+
+  it("**`OTHER_PROVIDER_KEY_NOTE` 没有跟着一起被删**", async () => {
+    /*
+      两段字长得像，删的时候最容易一起划掉——但它们是两回事：上面那段是「key 会
+      被送到哪儿」的常识说明，作者说不用；这一段是**只在换了地址时才出现**的警
+      告，说的是「已存的那把是上一个服务商的」。删掉它，作者改完地址直接保存，
+      本机后端就会拿着 A 家的密钥去连 B 家，而 B 家在自己的日志里收到了 A 家的
+      密钥——而屏幕上没有一处提过这件事。
+    */
+    stubBackend();
+    await renderPanel();
+
+    fireEvent.change(screen.getByLabelText("Base URL"), {
+      target: { value: "https://api.other.com/v1" },
+    });
+
+    expect(screen.getByText(OTHER_PROVIDER_KEY_NOTE)).toBeInTheDocument();
+  });
+});
+
+describe("A2 圆点是形状，不是内容", () => {
+  it("已配置：圆点挂在 placeholder 上，`value` 仍然是空的", async () => {
+    stubBackend();
+    await renderPanel();
+
+    const input = screen.getByLabelText("API key");
+    expect(input).toHaveAttribute("placeholder", KEY_CONFIGURED_PLACEHOLDER);
+    /*
+      **整条约束就压在这一行上。** 圆点进了 `value`，输入框就变成「看起来已经填
+      好了」，而作者按下保存时组件发出去的就是那串圆点——「我没动它」于是变成了
+      「把我的 key 改成六个点」。配置文件里那把真 key 被六个点覆盖掉，界面上一切
+      正常，下一轮对话才以一句 401 露出来。
+    */
+    expect(input).toHaveValue("");
+  });
+
+  it("不碰输入框直接保存 → 发出去的 `apiKey` 还是 `null`，尤其不是那串圆点", async () => {
+    const calls = stubBackend();
+    await renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(savedKey(calls)).toBeNull());
+    // 分开写：`toBeNull()` 只说「是 null」，下面这两条说的是「**不是**圆点」——
+    // 圆点串一旦漏进请求体，第一条会红，但红的信息是「期望 null」，看不出是圆点
+    // 干的。把它点名写出来，下一个人一眼知道自己撞的是哪条线。
+    expect(savedKey(calls)).not.toBe(KEY_CONFIGURED_PLACEHOLDER);
+    expect(calls.map((call) => String(call.init?.body ?? "")).join("\n")).not.toContain("•");
+  });
+
+  it("圆点个数与那把 key 的长度无关：hint 换一个长度，串还是同一串", async () => {
+    // 这一份的 hint 比 `STORED` 的长得多。照长度画圆点的实现，两处会画出不一样
+    // 的长度，而这一条和上面那条 `已配置：圆点挂在 placeholder 上` 只能同时绿。
+    stubBackend({
+      model: () => json(200, { ...STORED, apiKey: { configured: true, hint: "…0123456789abcdef" } }),
+    });
+    await renderPanel();
+
+    expect(screen.getByLabelText("API key")).toHaveAttribute(
+      "placeholder",
+      KEY_CONFIGURED_PLACEHOLDER,
+    );
+    // hint 本身一个字都不许出现在屏幕上——它是遮蔽串，可它仍然是那把 key 的末几位。
+    expect(document.body.textContent).not.toContain("0123456789abcdef");
+  });
+
+  it("没配过 key：还是那句空态提示，不是圆点", async () => {
+    // 一个已经画上圆点的空框会让作者以为里面有东西，他不会去填——然后每一次对话
+    // 都因为没有 key 而失败，而设置面板看起来完全正常。
+    stubBackend({
+      model: () => json(200, { ...STORED, apiKey: { configured: false, hint: null } }),
+    });
+    await renderPanel();
+
+    const input = screen.getByLabelText("API key");
+    expect(input).toHaveAttribute("placeholder", KEY_EMPTY_PLACEHOLDER);
+    expect(input).toHaveValue("");
+  });
+
+  it("旁边那个「已配置 · …」标签整个没有了", async () => {
+    stubBackend();
+    await renderPanel();
+
+    expect(screen.queryByText(/已配置/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/未配置/)).not.toBeInTheDocument();
+  });
+});
+
+describe("A3 没有「看一眼已存的 key」这个开关", () => {
+  /*
+    作者提过想在面板上看一眼已经存着的那把 key，随后**自己撤回了**：要显示它，
+    后端就得把明文回给前端，而那正撞上他自己定的那条线——「key 回给前端时必须遮
+    蔽，不回明文」。作品包是要发给别人的。
+
+    所以这一版没有眼睛图标，`backend/settings.py` 一个字节没动。这条测试是留给
+    下一个人的：那个开关做起来只要十几行，而它安静地把整条约束拆掉——UI 上多一个
+    按钮，读路上多一份明文，日志和截图里就都可能有它。要做，先来改这条测试，并且
+    连着上面那句「作者自己撤回了」一起读。
+  */
+  it("key 输入框是 password，而且没有任何东西能把它翻出来", async () => {
+    stubBackend();
+    await renderPanel();
+
+    expect(screen.getByLabelText("API key")).toHaveAttribute("type", "password");
+    for (const name of [/显示/, /查看/, /眼睛/, /明文/, /show/i, /reveal/i]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+    // 面板上一个 `<button>` 都不该多出来：获取模型列表、添加、保存，就这三个。
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "获取模型列表",
+      "+添加",
+      "保存",
+    ]);
+  });
+});
+
+describe("A1.3 一个槽，两种去留", () => {
+  /*
+    作者要的是「保存成功那句话别一直挂着」。这一条**只做一半**，剩下那一半是故意
+    不做的：成功那句自己走，失败那句**留着**。
+
+    把两句一起塞进同一套自动消失里最省事——一个字符串、一个定时器、一次
+    `setNotice(null)`。而那正是不能做的那件事：一句会自己消失的「没能保存：…」，
+    作者三秒后回头看到的是一块干净的空白，屏幕上没有任何东西和「刚才失败了」有
+    关，他会把它读成存上了，然后关掉面板。下一次对话报 401，他不会想到是这儿。
+
+    所以下面每一条都盯着「失败那一句身上有没有沾上定时器」，而不只是盯着它这一
+    帧还在不在。
+  */
+
+  /** 装上假定时器，跑完一定卸掉。**要在 `renderPanel()` 之后装**：RTL 的
+   * `waitFor` 自己要用真的计时器，先装上它就会卡在那儿。 */
+  async function withFakeTimers(body: () => Promise<void>): Promise<void> {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await body();
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  const clickSave = async () => {
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    });
+  };
+
+  it("成功那句「已保存。」自己消失", async () => {
+    stubBackend();
+    await renderPanel();
+
+    await withFakeTimers(async () => {
+      await clickSave();
+      expect(screen.getByText("已保存。")).toBeInTheDocument();
+
+      // 差一毫秒还在：写死的那个时长是有人挑过的，不是「随便一会儿」。
+      await act(async () => void vi.advanceTimersByTime(SAVED_NOTICE_MS - 1));
+      expect(screen.getByText("已保存。")).toBeInTheDocument();
+
+      await act(async () => void vi.advanceTimersByTime(1));
+      expect(screen.queryByText("已保存。")).not.toBeInTheDocument();
+    });
+  });
+
+  it("失败那句「没能保存：…」**不**消失，而且身上一个定时器都没有", async () => {
+    stubBackend({ provider: () => json(500, { error: "boom", detail: "写不进去" }) });
+    await renderPanel();
+
+    await withFakeTimers(async () => {
+      await clickSave();
+      expect(screen.getByText("没能保存：写不进去")).toBeInTheDocument();
+
+      /*
+        断言的不是「它这一帧还在」，是**根本没人给它排过队**。只断言「还在」的
+        话，把失败那句改成 30 秒后消失，这条测试照样绿——而 30 秒后的空白和 3 秒
+        后的空白是同一件事。
+      */
+      expect(vi.getTimerCount()).toBe(0);
+
+      await act(async () => void vi.advanceTimersByTime(SAVED_NOTICE_MS * 10));
+      expect(screen.getByText("没能保存：写不进去")).toBeInTheDocument();
+    });
+  });
+
+  it("成功之后紧接着失败：成功那一句的定时器不许把失败那句一起撤掉", async () => {
+    /*
+      两句共用一个槽位，于是有一条只在时序上存在的路：先存成功（排下一个定时
+      器），三秒内再存一次、这次失败（槽里换成了报错），定时器到点——它清的是
+      「槽」，报错就跟着没了。作者看到的还是那块空白。
+    */
+    let fails = false;
+    stubBackend({
+      provider: () => (fails ? json(500, { error: "boom", detail: "写不进去" }) : json(200, { saved: true })),
+    });
+    await renderPanel();
+
+    await withFakeTimers(async () => {
+      await clickSave();
+      expect(screen.getByText("已保存。")).toBeInTheDocument();
+
+      fails = true;
+      await act(async () => void vi.advanceTimersByTime(SAVED_NOTICE_MS - 1));
+      await clickSave();
+      expect(screen.getByText("没能保存：写不进去")).toBeInTheDocument();
+
+      await act(async () => void vi.advanceTimersByTime(SAVED_NOTICE_MS * 10));
+      expect(screen.getByText("没能保存：写不进去")).toBeInTheDocument();
+    });
+  });
+
+  it("拉取失败那个槽行为不变：原样显示，也不会自己消失", async () => {
+    // 这次改的是**保存**那个槽。拉取失败那句是另一个槽、另一条路，一个字都不该
+    // 被顺手改掉——尤其不许被「统一一下提示的消失逻辑」收编进去。
+    const REASON = "连不上这个 Base URL：请检查地址和本机网络";
+    stubBackend({ models: () => json(200, { models: [], error: "unreachable", reason: REASON }) });
+    await renderPanel();
+
+    await withFakeTimers(async () => {
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "获取模型列表" }));
+      });
+      expect(screen.getByText(REASON)).toBeInTheDocument();
+      expect(vi.getTimerCount()).toBe(0);
+
+      await act(async () => void vi.advanceTimersByTime(SAVED_NOTICE_MS * 10));
+      expect(screen.getByText(REASON)).toBeInTheDocument();
+    });
   });
 });
 
@@ -333,13 +600,24 @@ describe("换了 Base URL 就不再用已存的那把 key", () => {
     typeBaseUrl(OTHER);
     expect(screen.getByText(OTHER_PROVIDER_KEY_NOTE)).toBeInTheDocument();
 
-    // 拉一次、再等一轮渲染，它还得在：作者可能先改地址、去别处翻一遍新 key、
-    // 几分钟后才回来。那时屏幕上「已配置 · …cdef」还挂着，只有这句话能说清
-    // 那个「已配置」指的是上一个服务商。
+    /*
+      拉一次、再等一轮渲染，它还得在：作者可能先改地址、去别处翻一遍新 key、
+      几分钟后才回来。
+
+      **理由跟着 A2 换了一半。** 从前屏幕上挂的是「已配置 · …cdef」那个标签，这
+      句话是用来解释那个「已配置」指的是上一个服务商的。那个标签删掉了，可要解释
+      的东西一点没少——输入框里那串圆点接手了它的全部含义：它就是现在屏幕上**唯
+      一**说「这儿配过一把 key」的东西，而它同样不会说那把是谁家的。所以两样必须
+      同时在场：圆点说「有一把」，这句话说「那把不是这个地址的」。少了圆点，作者
+      不知道有 key 可丢；少了这句话，他以为那把 key 现在就能用。
+    */
     fireEvent.click(screen.getByRole("button", { name: "获取模型列表" }));
     await waitFor(() => expect(screen.getByLabelText("gpt-4o-mini")).toBeInTheDocument());
     expect(screen.getByText(OTHER_PROVIDER_KEY_NOTE)).toBeInTheDocument();
-    expect(screen.getByText("已配置 · …cdef")).toBeInTheDocument();
+    expect(screen.getByLabelText("API key")).toHaveAttribute(
+      "placeholder",
+      KEY_CONFIGURED_PLACEHOLDER,
+    );
 
     // 填了新 key 就不用再说了。
     fireEvent.change(screen.getByLabelText("API key"), { target: { value: NEW_KEY } });

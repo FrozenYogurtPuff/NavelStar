@@ -1,30 +1,27 @@
-import { useEffect, useState } from "react";
-import {
-  fetchModelSettings,
-  fetchProviderModels,
-  saveProvider,
-  type ModelSettings,
-} from "../api/settings";
+import { useEffect, useRef, useState } from "react";
+import { fetchProviderModels, saveProvider, type ModelSettings } from "../api/settings";
 import { Glyph } from "../ui";
 import {
   apiKeyForProvider,
-  keyStatusLabel,
+  keyPlaceholder,
   modelPool,
   OTHER_PROVIDER_KEY_NOTE,
+  SAVED_NOTICE_MS,
   showsOtherProviderKeyNote,
-  storageNote,
   UNTOUCHED_KEY,
   type KeyEdit,
 } from "./panel";
+import { refreshModelSettings, reloadModelSettings, useModelSettings } from "./store";
 
 /**
  * 「模型」面板 —— 服务商那一半，跟这台机器走。
  *
- * 三件在这个界面上必须一直成立、写下来是因为它们各自都能被「顺手改好一点」磨掉
+ * 五件在这个界面上必须一直成立、写下来是因为它们各自都能被「顺手改好一点」磨掉
  * 的事：
  *
- * - **key 输入框永远是空的。** 服务端回来的只有 `{configured, hint}`，遮蔽串在
- *   旁边当状态显示，**不进 `value`**。作者没碰它，这一次 PUT 就发 `null`。
+ * - **key 输入框永远是空的。** 服务端回来的只有 `{configured, hint}`，两者都
+ *   **不进 `value`**。已配置这件事由 placeholder 里那串圆点表示，圆点是形状、不是
+ *   内容（`keyPlaceholder`）。作者没碰它，这一次 PUT 就发 `null`。
  * - **「手动添加模型名」常驻。** 不是拉取失败之后才冒出来的补救 UI：很多自建服务
  *   压根不实现 `/models`，对它们来说手填是**唯一**的一条路，不是备用的那条
  *   （design 8.6）。
@@ -32,13 +29,27 @@ import {
  *   前端再编一套，作者看到的就是两个不一致的说法。
  * - **换了 Base URL 就不再用已存的那把 key。** 出去的两条路都发 `""`，并且面板上
  *   一直挂着一句话说明为什么。这一侧不许因为「后端会比对」就不做——反过来也一样。
+ * - **设置读自 `store.ts` 那一份，不是自己 fetch 一遍。** 保存完重新问后端，问到的
+ *   那一份右下角的 `AgentPicker` 同时就拿到了——两个组件之间原本没有通道，作者得
+ *   整页刷新才能在选择器里看见刚勾上的模型。
  */
 
 type Fetching = { state: "idle" } | { state: "loading" } | { state: "failed"; reason: string };
 
+/**
+ * 保存之后那个槽里装的东西。
+ *
+ * **两种，去留不一样**：成功那句自己消失，失败那句留着。做成一个字符串再共用一套
+ * 自动消失逻辑最省事，也正是不能做的那件事——报错消失之后作者看到的是一块空白，
+ * 他会以为存上了。
+ */
+type Notice = { kind: "saved" } | { kind: "failed"; detail: string };
+
 export function ModelPanel() {
-  const [load, setLoad] = useState<ModelSettings | null>(null);
-  const [loadFailure, setLoadFailure] = useState<string | null>(null);
+  const snapshot = useModelSettings();
+  const load = snapshot.state === "ready" ? snapshot.settings : null;
+  const loadFailure = snapshot.state === "failed" ? snapshot.detail : null;
+
   const [baseUrl, setBaseUrl] = useState("");
   const [keyEdit, setKeyEdit] = useState<KeyEdit>(UNTOUCHED_KEY);
   const [enabled, setEnabled] = useState<string[]>([]);
@@ -47,27 +58,42 @@ export function ModelPanel() {
   const [manual, setManual] = useState("");
   const [fetching, setFetching] = useState<Fetching>({ state: "idle" });
   const [saving, setSaving] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
 
-  const adopt = (settings: ModelSettings) => {
-    setLoad(settings);
-    setBaseUrl(settings.baseUrl);
-    setEnabled(settings.enabledModels);
-    // 读回来之后 key 输入框回到「没碰过」：刚保存那一次也不回显明文，服务端本来
-    // 就不会给，这里也不留一份自己刚拿到的假装能显示。
-    setKeyEdit(UNTOUCHED_KEY);
-  };
+  /*
+    每读回来一份新的，草稿就跟着它重来一遍。
 
+    盯的是**对象身份**而不是内容：内容一样也得重来，因为「刚保存完」这一下 key 输
+    入框必须回到「没碰过」——服务端本来就不回明文，这一侧也不留一份自己刚拿到的假
+    装能显示。按内容比，作者敲的那把 key 末四位恰好和已存的一样时就不会重置，明文
+    会留在框里。
+  */
+  const seeded = useRef<ModelSettings | null>(null);
   useEffect(() => {
-    let alive = true;
-    void fetchModelSettings().then((result) => {
-      if (!alive) return;
-      if (result.ok) adopt(result.settings);
-      else setLoadFailure(result.failure.detail);
-    });
-    return () => {
-      alive = false;
-    };
+    if (load === null || seeded.current === load) return;
+    seeded.current = load;
+    setBaseUrl(load.baseUrl);
+    setEnabled(load.enabledModels);
+    setKeyEdit(UNTOUCHED_KEY);
+  }, [load]);
+
+  /*
+    「已保存。」的定时器。只有它有；失败那句一个定时器都不许沾。
+    存进 ref 是为了在下一次保存和卸载时收掉——不收，一个已经卸载的面板会在几秒后
+    往一棵不存在的树上 setState。
+  */
+  const dismissal = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stopDismissal = () => {
+    if (dismissal.current === null) return;
+    clearTimeout(dismissal.current);
+    dismissal.current = null;
+  };
+  useEffect(() => stopDismissal, []);
+
+  // 打开面板就重新问一次后端。问到的那一份是**大家共用**的那一份，右下角的选择器
+  // 同时就跟上了。
+  useEffect(() => {
+    refreshModelSettings();
   }, []);
 
   const pool = modelPool(fetched ?? load?.availableModels ?? [], enabled, added);
@@ -107,6 +133,7 @@ export function ModelPanel() {
   const save = async () => {
     if (saving) return;
     setSaving(true);
+    stopDismissal();
     setNotice(null);
     const result = await saveProvider({
       baseUrl,
@@ -116,24 +143,26 @@ export function ModelPanel() {
       enabledModels: enabled,
     });
     if (result.ok) {
-      setNotice("已保存。");
-      // 重新读一次**设置**，不是重新读作品：保存之后 `hint` 会变，而作品一个字
-      // 都没动（design 8.3）。这条路上不许出现 `/work`。
-      const reread = await fetchModelSettings();
-      if (reread.ok) adopt(reread.settings);
+      setNotice({ kind: "saved" });
+      // 成功那句自己走。**失败那句下面一个定时器都没有**，那是故意的。
+      dismissal.current = setTimeout(() => {
+        dismissal.current = null;
+        setNotice((current) => (current?.kind === "saved" ? null : current));
+      }, SAVED_NOTICE_MS);
+      // 重新读一次**设置**，不是重新读作品：保存之后 `hint` 和启用池都会变，而作品
+      // 一个字都没动（design 8.3）。这条路上不许出现 `/work`。
+      //
+      // 读进的是**共用的那一份**：右下角那个「这本书用哪个模型」订阅的就是它，作者
+      // 刚勾上的模型在这一句之后立刻出现在下拉里，不用整页刷新。
+      await reloadModelSettings();
     } else {
-      setNotice(`没能保存：${result.failure.detail}`);
+      setNotice({ kind: "failed", detail: result.failure.detail });
     }
     setSaving(false);
   };
 
   return (
     <div className="space-y-5">
-      {/* 常驻说明。折起来、放进 tooltip、或者只在第一次显示，都会让它形同不存在。 */}
-      <p className="rounded-lg bg-[#f0ece6] px-3 py-2.5 text-[12px] leading-5 text-[#5c554e]">
-        {storageNote(load?.configPath ?? null)}
-      </p>
-
       {loadFailure !== null && (
         <p role="status" className="rounded-lg bg-[#fdf1e6] px-3 py-2 text-[13px] leading-5 text-[#9a5a00]">
           读不到当前设置：{loadFailure}
@@ -151,29 +180,28 @@ export function ModelPanel() {
       </Field>
 
       <Field label="API key">
-        <div className="flex items-center gap-2">
-          <input
-            type="password"
-            /*
-              `value` 只跟着作者这一次的输入走。**不回填 `hint`。**
-              一个「看起来已经填好了」的输入框，作者按下保存时就会把遮蔽串当成
-              真 key 存回去。
-            */
-            value={keyEdit.touched ? keyEdit.value : ""}
-            onChange={(event) => setKeyEdit({ touched: true, value: event.target.value })}
-            placeholder="留空则不改动已存的那一份"
-            aria-label="API key"
-            autoComplete="off"
-            className="min-w-0 flex-1 rounded-lg border border-[#d8cfc4] bg-white px-3 py-2 text-[13px] text-[#3f3934] outline-none placeholder:text-[#b5aca2]"
-          />
-          <span className="shrink-0 text-[12px] text-[#8d8277]">
-            {keyStatusLabel(load?.apiKey ?? { configured: false, hint: null })}
-          </span>
-        </div>
+        <input
+          type="password"
+          /*
+            `value` 只跟着作者这一次的输入走。**不回填 `hint`，也不回填那串圆点。**
+            一个「看起来已经填好了」的输入框，作者按下保存时就会把那一串当成真 key
+            存回去——「我没动」于是变成了「我要把 key 改成六个点」。
+          */
+          value={keyEdit.touched ? keyEdit.value : ""}
+          onChange={(event) => setKeyEdit({ touched: true, value: event.target.value })}
+          /*
+            「有没有配过」从这里看：配过就是一串圆点，没配过还是那句空态提示。
+            圆点是**纯展示层**，个数写死，和真 key 的长度无关（`keyPlaceholder`）。
+          */
+          placeholder={keyPlaceholder(load?.apiKey.configured ?? false)}
+          aria-label="API key"
+          autoComplete="off"
+          className="w-full rounded-lg border border-[#d8cfc4] bg-white px-3 py-2 text-[13px] text-[#3f3934] outline-none placeholder:text-[#b5aca2]"
+        />
         {/*
           常驻，不是 toast：作者可能先改地址、去别处翻一遍新 key、几分钟后才回来。
-          一句只出现两秒的提示在他回来时什么都不剩，而「已配置 · …cdef」还挂在
-          旁边——他会以为 key 是好的。
+          一句只出现两秒的提示在他回来时什么都不剩，而输入框里那串圆点还挂着——
+          它现在是屏幕上唯一说「这儿配过一把」的东西，他会以为 key 是好的。
         */}
         {showsOtherProviderKeyNote(
           keyEdit,
@@ -185,9 +213,6 @@ export function ModelPanel() {
             {OTHER_PROVIDER_KEY_NOTE}
           </p>
         )}
-        <p className="mt-1 text-[12px] leading-5 text-[#a1968b]">
-          输进来的 key 只会随这一次保存发给本机后端；这一侧不留任何副本。清空并保存＝删掉已存的那一份。
-        </p>
       </Field>
 
       <div>
@@ -258,11 +283,15 @@ export function ModelPanel() {
       </div>
 
       <div className="flex items-center justify-between gap-3 border-t border-[#e1d8ce] pt-4">
+        {/*
+          一个槽，两种去留。成功那句几秒后自己撤掉，失败那句**留着**：一句会消失
+          的报错，作者回头看到的是一块空白，他会把它读成「存上了」。
+        */}
         {notice === null ? (
           <span />
         ) : (
           <p role="status" className="text-[13px] leading-5 text-[#5c554e]">
-            {notice}
+            {notice.kind === "saved" ? "已保存。" : `没能保存：${notice.detail}`}
           </p>
         )}
         <button

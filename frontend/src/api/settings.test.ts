@@ -150,6 +150,20 @@ describe("畸形的模型设置响应被具名拒绝", () => {
 });
 
 describe("**可缺省的字段缺席不是畸形** —— 这一条防的是收紧过头", () => {
+  it("`configPath` 给了就照原样解析出来", async () => {
+    /*
+      面板这一版不再把它画到屏幕上了（任务 A1.1：作者要求删掉那段解释性文字），
+      但**返回和解析这两步都还在**——删的是渲染，不是字段。少了这一条，下一个人
+      把 `configPath` 从解析器里一并摘掉，仓库里不会有任何东西变红。
+    */
+    stubModelResponse(WELL_FORMED);
+
+    const result = await fetchModelSettings();
+
+    expect(result.ok).toBe(true);
+    expect(result.ok === true && result.settings.configPath).toBe(WELL_FORMED.configPath);
+  });
+
   it("`configPath` 整个键都没有，照样正常解析", async () => {
     const { configPath: _dropped, ...withoutConfigPath } = WELL_FORMED;
     stubModelResponse(withoutConfigPath);

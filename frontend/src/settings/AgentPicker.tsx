@@ -1,21 +1,20 @@
 import { useEffect, useState } from "react";
-import {
-  fetchModelSettings,
-  saveAgent,
-  REASONING_EFFORTS,
-  type ModelSettings,
-  type ReasoningEffort,
-} from "../api/settings";
+import { saveAgent, REASONING_EFFORTS, type ReasoningEffort } from "../api/settings";
 import { EFFORT_APPLIES_NOTE, EFFORT_LABELS, EFFORT_UNSPECIFIED, effortChoice } from "./panel";
+import { useModelSettings } from "./store";
 
 /**
  * 对话框旁边那两个下拉：这本书用哪个模型、想多久。
  *
- * 四件这里必须做对的事：
+ * 五件这里必须做对的事：
  *
  * - **列的是 `enabledModels`，不是 `availableModels`。** 后者是上一次从服务商拉
  *   回来的全部（可能上百个，也可能包含这本书根本用不了的），作者在设置里勾选过
  *   的那些才是他愿意在这本书上用的。列错一个，选中之后下一轮直接 503。
+ * - **那份启用池来自 `store.ts` 那一份共用的设置，不是自己 fetch 一遍。** 这里原
+ *   本是 `useEffect(…, [])`：只在挂载时读一次，之后再不读第二次。作者在设置面板
+ *   里勾上一个新模型并保存，这个下拉里没有它，得整页刷新才认——那是作者报的 bug。
+ *   **修在共同来源上；不许在这儿补轮询、补定时器、补 `focus` 重读。**
  * - **两个字段一起发。** 后端 `write_agent()` 是整段重写 `{"agent": {...}}`，
  *   只发 effort 会把模型一起清成 `null`。
  * - **「不指定」发 `null`，不发 `"none"`。** 后端两者都收，但含义不同：`null` 是
@@ -27,31 +26,36 @@ import { EFFORT_APPLIES_NOTE, EFFORT_LABELS, EFFORT_UNSPECIFIED, effortChoice } 
 
 type Saving = { state: "idle" } | { state: "saving" } | { state: "failed"; detail: string };
 
+type Choice = { model: string | null; reasoningEffort: ReasoningEffort | null };
+
 export function AgentPicker() {
-  const [settings, setSettings] = useState<ModelSettings | null>(null);
+  const snapshot = useModelSettings();
+  const settings = snapshot.state === "ready" ? snapshot.settings : null;
+  /*
+    作者刚点下去、后端还没确认的那一下。
+
+    **只活在这个组件里，不写回共用的那一份**：共用的那一份是「后端上一次说的」，
+    把一个还没落库的选择混进去，别的订阅者就分不出哪些是事实、哪些是期待。重新读
+    到一份新的就作废——那一份里已经有后端的说法了。
+  */
+  const [pending, setPending] = useState<Choice | null>(null);
   const [saving, setSaving] = useState<Saving>({ state: "idle" });
 
   useEffect(() => {
-    let alive = true;
-    void fetchModelSettings().then((result) => {
-      if (alive && result.ok) setSettings(result.settings);
-    });
-    return () => {
-      alive = false;
-    };
-  }, []);
+    setPending(null);
+  }, [settings]);
 
   if (settings === null) return null;
 
-  const model = settings.model;
-  const effort = effortChoice(settings.reasoningEffort);
+  const model = pending === null ? settings.model : pending.model;
+  const effort = pending === null ? effortChoice(settings.reasoningEffort) : pending.reasoningEffort;
   // 落库的那个不在启用池里也要出现在列表里——否则下拉会显示成空白，作者看不出
   // 这本书当前钉在哪个模型上，一碰下拉就等于换掉了它。
   const orphan = model !== null && !settings.enabledModels.includes(model) ? model : null;
 
-  const commit = async (next: { model: string | null; reasoningEffort: ReasoningEffort | null }) => {
+  const commit = async (next: Choice) => {
     // 先把界面切过去：这两个下拉是作者的直接操作，等一次往返再动会像是没点上。
-    setSettings({ ...settings, model: next.model, reasoningEffort: next.reasoningEffort });
+    setPending(next);
     setSaving({ state: "saving" });
     const result = await saveAgent(next);
     if (result.ok) {
@@ -61,7 +65,7 @@ export function AgentPicker() {
       return;
     }
     // 没存进去就把界面退回去，别让作者以为已经换了。
-    setSettings(settings);
+    setPending(null);
     setSaving({ state: "failed", detail: result.failure.detail });
   };
 

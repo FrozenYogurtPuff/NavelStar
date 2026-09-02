@@ -100,11 +100,50 @@ export function showsOtherProviderKeyNote(
   return !edit.touched && configured && baseUrlChanged(typed, stored);
 }
 
-/** key 的状态说明。**只用遮蔽串，永远不碰明文**——前端根本没有拿到明文的路。 */
+/**
+ * key 的状态说明。**只用遮蔽串，永远不碰明文**——前端根本没有拿到明文的路。
+ *
+ * **这一版界面上不显示它**（作者说「不需要在这里显示」，换成了输入框里的圆点占位，
+ * 见 `keyPlaceholder`）。留着的理由和后端那个 `hint` 字段一样：它是前端这一侧唯一
+ * 把「回显只能是遮蔽串」这条契约写成代码的地方，「这一版不显示」不等于「不要了」。
+ */
 export function keyStatusLabel(key: MaskedApiKey): string {
   if (!key.configured) return "未配置";
   return key.hint === null ? "已配置" : `已配置 · ${key.hint}`;
 }
+
+/**
+ * 已配置时，key 输入框里那串**只是形状**的圆点。
+ *
+ * 两件必须一起成立、少一件这个占位就从「看得见的状态」变成事故的事：
+ *
+ * 1. **它是 `placeholder`，不是 `value`。** 一个「看起来已经填好了」的输入框，作者
+ *    按下保存就会把这串圆点当成真 key 存回配置文件——界面上一切正常，下一轮对话才
+ *    以一句 401 露出来。`apiKeyForSave` 那条三态说的是同一件事：没碰过就发 `null`。
+ * 2. **个数写死，和真 key 的长度无关。** 长度本身也是信息：照着长度画，屏幕上就多
+ *    了一条关于那把 key 的事实，而前端连它有多长都不该知道。
+ */
+export const KEY_CONFIGURED_PLACEHOLDER = "••••••";
+
+/** 没配过 key 时输入框里那句空态提示。 */
+export const KEY_EMPTY_PLACEHOLDER = "留空则不改动已存的那一份";
+
+/**
+ * key 输入框的 placeholder。**只看「配过没有」这一个布尔**——它拿不到、也不该拿到
+ * 真 key 的任何一部分。
+ */
+export function keyPlaceholder(configured: boolean): string {
+  return configured ? KEY_CONFIGURED_PLACEHOLDER : KEY_EMPTY_PLACEHOLDER;
+}
+
+/**
+ * 「已保存。」在屏幕上待多久。
+ *
+ * **只管成功那一句。** 失败那句「没能保存：…」不走这条路，也不许走：一句自己消失
+ * 的报错，作者回头看到的是一块空白，他会读成「存上了」。两条提示共用一个槽位，但
+ * 它们的去留是两件事。
+ */
+export const SAVED_NOTICE_MS = 3000;
 
 /**
  * 勾选启用池时列出来的候选。
@@ -166,11 +205,17 @@ export const EFFORT_APPLIES_NOTE =
   "只有推理模型认这个档位（o 系列 / GPT-5 / R1 之类）；普通模型会忽略它。";
 
 /**
- * 面板顶部那句**常驻**说明：哪一半跟机器走、哪一半跟书走，以及 key 存在哪个文件。
+ * 哪一半跟机器走、哪一半跟书走，以及 key 存在哪个文件。
  *
- * 路径是后端给的（`configPath`），**不在这里拼**。字段还没到位时退到不写绝对
- * 路径的那一句，而不是猜一条出来：key 是明文存在一个 `0600` 文件里的，作者有权
- * 知道它在哪（design 8.2），但指错地方比不指更糟。
+ * **这一版面板上不渲染它了**——作者连着三次要求删掉解释性文字，这是其中一段。
+ * 代价记在这儿，不必下一个人重新猜：删掉之后，界面上**再没有**任何地方告诉作者
+ * 「你的 key 是明文存在磁盘上的哪个文件里」。安全行为一个字没变（key 仍然只进
+ * `0600` 的用户级配置文件、仍然不进作品包），少的是这条知情告知。这是作者自己的
+ * 选择，不要当成遗漏补回去。
+ *
+ * 函数和 `configPath` 一起留着，理由和 `keyStatusLabel` 相同：这一版不显示 ≠ 它
+ * 没用了。路径是后端给的，**不在这里拼**；字段还没到位时退到不写绝对路径的那一
+ * 句，而不是猜一条出来——指错地方比不指更糟（design 8.2）。
  */
 export function storageNote(configPath: string | null): string {
   const where =

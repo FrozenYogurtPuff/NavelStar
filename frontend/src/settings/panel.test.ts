@@ -6,6 +6,9 @@ import {
   effortChoice,
   EFFORT_LABELS,
   EFFORT_UNSPECIFIED,
+  KEY_CONFIGURED_PLACEHOLDER,
+  KEY_EMPTY_PLACEHOLDER,
+  keyPlaceholder,
   keyStatusLabel,
   modelPool,
   showsOtherProviderKeyNote,
@@ -45,6 +48,45 @@ describe("key 的状态说明只用遮蔽串", () => {
 
   it("有末四位就带上——那是服务端给的遮蔽串，不是 key", () => {
     expect(keyStatusLabel({ configured: true, hint: "…f4a2" })).toBe("已配置 · …f4a2");
+  });
+});
+
+describe("A2 已配置时输入框里那串圆点", () => {
+  /*
+    这一版界面上不再挂「已配置 · …cdef」那个标签了（作者：不需要在这里显示）。
+    「配过一把」这件事改由输入框的 placeholder 表示。上面那个 describe 留着，
+    理由和后端那个 `hint` 字段一样：它是前端这一侧唯一把「回显只能是遮蔽串」
+    写成代码的地方，「这一版不显示」不等于「不要了」。
+  */
+
+  it("只看「配过没有」这一个布尔", () => {
+    expect(keyPlaceholder(true)).toBe(KEY_CONFIGURED_PLACEHOLDER);
+    expect(keyPlaceholder(false)).toBe(KEY_EMPTY_PLACEHOLDER);
+  });
+
+  it("个数写死，和真 key 的长度无关", () => {
+    /*
+      长度本身也是信息。照着长度画圆点，屏幕上就多了一条关于那把 key 的事实，
+      而前端连它有多长都不该知道——服务端回来的只有 `{configured, hint}`。
+
+      入参只有一个布尔这件事本身就是这条约束的实现：`keyPlaceholder` 拿不到长度，
+      所以它画不出长度。谁想让圆点跟着长度走，得先改签名，改签名就得先经过这里。
+    */
+    expect(KEY_CONFIGURED_PLACEHOLDER).toMatch(/^•+$/);
+    expect(KEY_CONFIGURED_PLACEHOLDER).toHaveLength(6);
+    expect(keyPlaceholder).toHaveLength(1);
+  });
+
+  it("圆点串里没有 hint 的任何一部分", () => {
+    // 不许「圆点 + 末四位」那种折中：那只是把 `keyStatusLabel` 搬进了 placeholder，
+    // 屏幕上照样挂着那把 key 的末四位。
+    expect(KEY_CONFIGURED_PLACEHOLDER).not.toMatch(/[0-9a-zA-Z…]/);
+  });
+
+  it("没配过就还是那句空态提示，不是圆点", () => {
+    // 一个已经画上圆点的空框会让作者以为里面有东西，他不会去填——然后每一次对话
+    // 都因为没有 key 而失败。
+    expect(keyPlaceholder(false)).not.toContain("•");
   });
 });
 
