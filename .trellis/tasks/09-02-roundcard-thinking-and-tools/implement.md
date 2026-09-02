@@ -154,9 +154,12 @@ text（`:354-355`）、tool-call（`:273-274`）共用同一个数组。`segment
 ~~波 0 的结论会决定判据 4 是照做还是顺延。~~ 波 0 全链除 L1 外都证到了，
 **判据 4 照做，不顺延**。
 
-剩下的唯一缺口是 **L1**：模型真的回可见思考文本，波 0 没证到（原因见「还是没证的」）。
+~~剩下的唯一缺口是 **L1**：模型真的回可见思考文本，波 0 没证到（原因见「还是没证的」）。
 一次性真模型探针在单独一棵树上闭合它。**波 1–5 不等这个探针**——L1 不成立只会让
-界面上没东西可展开，不会让 §2 的形状是错的。
+界面上没东西可展开，不会让 §2 的形状是错的。~~
+
+**L1 已闭合（2026-09-02，探针实跑）：模型真的回可见思考文本。**
+结论存档见下面「L1 · 探针结论」。**现在没有拦路项。**
 
 ## 波 0 结论
 
@@ -176,7 +179,7 @@ L1 只证到「闸门是开的」，没证到「模型真会给出可见的思�
 
 | 环 | 处置 | 依据 | 跑的还是读的 |
 | --- | --- | --- | --- |
-| L1 | **部分证** | 见下「L1」 | 版本闸门是**跑**出来的；发不发事件是**读**出来的 |
+| L1 | ~~**部分证**~~ → **证了** | 见下「L1」+「L1 · 探针结论」 | 波 0 里闸门是**跑**、发不发是**读**；内容条件由**探针跑**出来了 |
 | L2 | **证了** | 测试 `L2 · 协议这一层认 reasoning` | **跑** |
 | L3 | **证了**（流式路） | 测试 `L3/L4 · 流式路 › 思考段与文本段同处一条 assistant 消息，且按发生序` | **跑** |
 | L3′ | 证了但**与我们无关**（快照路） | 测试 `L3 · 快照路 › …`（2 条） | **跑** |
@@ -208,7 +211,46 @@ PRD。闸门开着。
 有一条**强推断但不是实测**的旁证：PRD §1.1 记的演示包 part 分布里
 `{'thinking': 2, ...}`，而 `save_round` 存的是同一次运行的 `result.new_messages()`——
 那两个 `ThinkingPart` 的 `content` 非空，同一次流里就会走到 `:41`。
-这仍是推断，坐实它要跑真模型，本波不做。
+~~这仍是推断，坐实它要跑真模型，本波不做。~~ **已由探针坐实，见下一节。**
+
+#### L1 · 探针结论（2026-09-02，一次性真模型探针，已闭合）
+
+**这一节是结论存档，不是开工令。** 波 1–5 的形状不因它改动。
+
+上面「没证的那一条」——`ThinkingPart.content` 会不会是空、从而一条
+`REASONING_MESSAGE_CONTENT` 都不发——**答案是不会空，这一环成立**：
+
+| 问的 | 答的 |
+| --- | --- |
+| `ThinkingPart.content` 非空还是空 | **非空**；同一条 assistant 消息里 `ThinkingPart` 与 `TextPart` 并存（`text_parts: 1`） |
+| 到前端是不是流式路的形状 | **是**；逐个 `REASONING_START` / `REASONING_MESSAGE_*` / `REASONING_END`，随后同一条 assistant 消息流出 `TEXT_MESSAGE_START` / `CONTENT` / `END` |
+| DeepSeek 实际回的字段名 | **`reasoning_content`**，不是 `reasoning`；返回 part 的 `ThinkingPart.id` 就是这个值 |
+
+第二行**正面印证了波 0 定下的「`segmentsOf` 只按流式路写」**（见「对波 2 的影响」）：
+真模型回来的就是流式路的形状，快照路依旧不触发，那条分支该不加就是不加。
+
+派工时点名要排除的 A/B 歧义（`EffortRetryModel` 静默摘掉 `reasoning_effort`
+重试一次，会让「没看到思考」被误报成「模型不思考」）——**假设 B 已排除**：
+出站请求 `top_keys` = `["messages", "model", "reasoning_effort", "stream"]`，
+`has_reasoning_effort: true`，`_EFFORT_UNSUPPORTED`（`settings.py:115`）为空。
+参数是带着出去的，思考也是真回来的，两件事都不是推断。
+
+旁证一条：`ThinkingPart.provider_details` 为 `null`、`provider_name` 为 `"openai"`
+——SDK 已把 DeepSeek 的 `reasoning_content` 归一成标准 part，没有额外 provider 字段，
+所以后端这一侧不需要为 DeepSeek 写任何特例。
+
+**收尾**：探针基线 `3a5a4ab`，`git status` 干净，`/tmp` 下的探针脚本与临时空作品包已删。
+`reasoningEffort` 按「原本没有就删掉、不是设成空」还原到位。我另核了作者的真实全局
+配置 `~/.config/navelstar/settings.json`：仍是 `version: 1`、无 `profiles`、
+mtime 停在 2026-09-01T23:18，**探针没有碰过它**（这份文件本来也不该有
+`reasoningEffort`——那个键在作品包里，读取路径是 `agent.py:193` → `reasoning_effort(package)`
+→ `settings.py:250-254`）。
+
+**这份结论差点丢掉**：探针树的 `worker_done --body` 写在双引号里、正文全是反引号，
+bash 把每个反引号词当命令跑了（工具结果里一整串 `command not found`），
+消息 `msg_b6fe76aacda8` 发出去了但**正文被 shell 掏空**，编排通道这头看着像「没报」。
+分支和 worktree 随后被清扫删掉，是从 Pi 的会话记录里取回来的。
+教训归档在派工纪律里：**收工报文正文一律走文件或单引号，不要让 shell 有机会解释它。**
 
 #### L2 · 协议这一层认这些事件
 
@@ -331,7 +373,9 @@ stored 盖掉。
 
 ### 还是没证的
 
-- **L1 的内容条件**：模型到底会不会回可见的思考文本（`part.content` 非空）。
+- ~~**L1 的内容条件**：模型到底会不会回可见的思考文本（`part.content` 非空）。
   要跑真模型，本波按授权不做。若跑出来是空的，前端这条链仍然成立，只是没东西可显示，
-  那时该动的是后端的 model settings，不是 `rounds.ts`。
+  那时该动的是后端的 model settings，不是 `rounds.ts`。~~
+  **已闭合（2026-09-02 探针）：`content` 非空，不需要动 model settings。**
+  见上「L1 · 探针结论」。
 - 存盘那条路（`parseStoredThread`）本波一个字没碰，它的思考要等波 1 的 `segments`。
