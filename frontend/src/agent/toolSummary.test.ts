@@ -148,3 +148,32 @@ describe("工具摘要 · 判据 5 · 摘要不是 JSON", () => {
     expect(toolSummary("read_material", { id_or_keyword: "" }, lookup)).toBeNull();
   });
 });
+
+describe("工具摘要 · 判据 6 · 未登记的工具不编话", () => {
+  it("未登记的工具名返回 null，不抛异常", () => {
+    // 给未登记那一支加任何一句兜底文案（「调用了工具」之类），这一条就红。
+    // 留空是诚实的「我不认识这个工具」，兜底是假装认识。
+    expect(() => toolSummary("some_new_tool", { anything: 1 }, lookup)).not.toThrow();
+    expect(toolSummary("some_new_tool", { anything: 1 }, lookup)).toBeNull();
+    expect(toolSummary("some_new_tool", {}, lookup)).toBeNull();
+    expect(toolSummary("", {}, lookup)).toBeNull();
+  });
+
+  it("args 不是 dict 也不编话", () => {
+    for (const args of [null, undefined, "read_chapter", 7, true, ["c1"], []]) {
+      expect(toolSummary("read_chapter", args, lookup)).toBeNull();
+      expect(toolSummary("search_text", args, lookup)).toBeNull();
+      expect(toolSummary("some_new_tool", args, lookup)).toBeNull();
+    }
+  });
+
+  it("认不出来时连章节名都不去查 —— 没有半句话要填", () => {
+    let looked = 0;
+    const counting = (chapterId: string): string | null => {
+      looked += 1;
+      return chapterId;
+    };
+    expect(toolSummary("some_new_tool", { chapter_id: "c1" }, counting)).toBeNull();
+    expect(looked).toBe(0);
+  });
+});
