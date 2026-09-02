@@ -50,14 +50,36 @@ thinking 死在这一行。这是**存盘那条读路**。
 - 前端 `@ag-ui/core@0.0.58` 的 `EventType` 里 `REASONING_*` 一族齐全（61 处引用，
   `THINKING_*` 已标 `@deprecated`）。**两侧协议对得上。**
 - `@assistant-ui/react-ag-ui` 的 `useAgUiRuntime` 默认 `showThinking: true`
-  （`useAgUiRuntime.js:23`），`conversions.js:537-566` 把 `role === "reasoning"`
-  的消息转成 `content: [{ type: "reasoning", text }]`。
+  （`useAgUiRuntime.js:23`、`conversions.js:437` 两处都是 `?? true`，
+  `CollabThread.tsx:99` 没传这个参数、全 `src/` 搜不到它）。
+- 片段是 `RunAggregator` 出的：`run-aggregator.js:154-188` 收 `REASONING_*` 事件，
+  `:475-540` 那个循环按 `partOrder`（事件到达序）排片段，`:487-489` 产出
+  `{ type: "reasoning", text }`。reasoning 片段与文本段**同处一条 assistant 消息**。
 - 而 `rounds.ts` 的 `textOf`/`toolsOf` 只认 `type === "text"` 与 `type === "tool-call"`，
   reasoning 片段被静默滤掉。**`rounds.test.ts:110` 就是钉住这个丢弃行为的测试**
   （「认不出的片段不影响别的片段」，喂的正是 `part({ type: "reasoning", text: "..." })`）。
 
+**这一条本来引错了路。** 原文写的是 ~~`conversions.js:537-566` 把 `role === "reasoning"`
+的消息转成 `content: [{ type: "reasoning", text }]`~~——行号没错，但那是
+`fromAgUiMessages` 的**快照路**，全包只有 `AgUiThreadRuntimeCore.js:1075` 一个调用点，
+只由 `MESSAGES_SNAPSHOT` 触发，而这个事件在 `pydantic_ai/ui/` 下一处都搜不到：
+**我们的后端从不发它，对我们而言那条路是死的。** 波 0 实测更正，改引上面的流式路。
+
+两条路的**产出形状不同**，这不是同一件事的两种写法：
+
+| | 入口 | 触发它的事件 | reasoning 落在哪 |
+| --- | --- | --- | --- |
+| 快照路（**我们不走**） | `fromAgUiMessages`（`conversions.js:436`，reasoning 分支 `:537-566`） | 只有 `MESSAGES_SNAPSHOT` | **单独成一条新的 assistant 消息**，`content` 里只有它自己 |
+| 流式路（**我们走这条**） | `RunAggregator`（`run-aggregator.js:154-188` 收，`:475-540` 排，`:487-489` 出） | `REASONING_*` 逐个事件 | 与文本段**同处一条消息**，按发生序 |
+
+因此 **`segmentsOf` 只按流式路写**：遍历 `message.content` 认 `type === "reasoning"`。
+不给快照路加分支——那条路后端不触发，加了就是一段永远跑不到、也没法证伪的代码。
+
 结论：活的那条路上思考离界面只差一个判断；被丢的地方在**我们的代码**里，不在协议里。
-这条要在实现的第一步实测确认（见 `implement.md` 波 0）——上面是静态论证，不是实测。
+**这条已由波 0 实测确认**（`frontend/src/agent/agUiReasoning.test.tsx`：喂照抄
+`_thinking_0_13.py` 真实发送序的事件，消息 `content` 是 `["reasoning","text"]`，
+再交给今天的 `buildRounds`，`answer` 只剩文本、思考不见了），不再是静态论证。
+唯一没证到的是 L1——模型真的回可见思考文本，见 `implement.md` 波 0 结论「还是没证的」。
 
 ### 1.4 工具轨迹是纯显示工作 —— 成立，但界面现状比派工单描述的更糟
 
