@@ -216,6 +216,7 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("patch", "/cards/{kind}/{card_id}/existence"): ("RevisionResponse", {"revision"}),
         ("get", "/settings/model"): ("ModelSettingsResponse", {"baseUrl", "apiKey", "enabledModels", "model", "reasoningEffort", "availableModels", "configPath"}),
         ("put", "/settings/provider"): ("SettingsSavedResponse", {"saved"}),
+        ("put", "/settings/provider/active"): ("SettingsSavedResponse", {"saved"}),
         ("post", "/settings/provider/models"): ("ProviderModelsResponse", {"models"}),
         ("put", "/settings/agent"): ("SettingsSavedResponse", {"saved"}),
     }
@@ -233,6 +234,7 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("get", "/history/{version_id}/restore-impact"),
         ("get", "/settings/model"),
         ("put", "/settings/provider"),
+        ("put", "/settings/provider/active"),
         ("post", "/settings/provider/models"),
         ("put", "/settings/agent"),
     } == app_routes

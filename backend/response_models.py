@@ -164,6 +164,16 @@ class MaskedApiKey(ResponseModel):
     hint: str | None = None
 
 
+class ProviderProfileView(ResponseModel):
+    id: str
+    name: str
+    base_url: str
+    api_key: MaskedApiKey
+    enabled_models: list[str]
+    available_models: list[str]
+    keyless: bool
+
+
 class ModelSettingsResponse(ResponseModel):
     base_url: str
     api_key: MaskedApiKey
@@ -172,6 +182,8 @@ class ModelSettingsResponse(ResponseModel):
     reasoning_effort: str | None
     available_models: list[str]
     config_path: str
+    profiles: list[ProviderProfileView] = Field(default_factory=list)
+    active_profile: str | None = None
 
 
 class SettingsSavedResponse(ResponseModel):

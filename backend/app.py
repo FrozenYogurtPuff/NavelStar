@@ -181,6 +181,13 @@ class ProviderSettingsBody(StrictRequest):
     baseUrl: str
     apiKey: str | None = None
     enabledModels: list[str] = Field(default_factory=list)
+    profileId: str | None = None
+    name: str | None = None
+    keyless: bool = False
+
+
+class ActiveProfileBody(StrictRequest):
+    activeProfile: str
 
 
 class AgentSettingsBody(StrictRequest):
@@ -378,27 +385,41 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     @app.put("/settings/provider", response_model=None, responses={200: {"model": SettingsSavedResponse}})
     def put_provider_settings(body: ProviderSettingsBody) -> dict[str, Any]:
         from .settings import write_provider
-        return write_provider(body.baseUrl, body.apiKey, body.enabledModels)
+        return write_provider(body.baseUrl, body.apiKey, body.enabledModels, body.profileId, body.name, body.keyless)
+
+    @app.put("/settings/provider/active", response_model=None, responses={200: {"model": SettingsSavedResponse}})
+    def put_active_provider(body: ActiveProfileBody) -> dict[str, Any]:
+        from .settings import switch_provider
+        return switch_provider(body.activeProfile)
 
     @app.post("/settings/provider/models", response_model=None, responses={200: {"model": ProviderModelsResponse}})
     async def post_provider_models(body: ProviderSettingsBody) -> dict[str, Any]:
         from openai import AsyncOpenAI
         try:
             from .settings import safe_api_key, user_settings
-            saved_provider = user_settings().get("provider")
+            saved = user_settings()
+            profiles = saved.get("profiles")
+            target = None
+            if isinstance(profiles, list):
+                target = next((item for item in profiles if isinstance(item, dict) and item.get("id") == body.profileId), None)
+                if target is None and body.profileId is None:
+                    active = saved.get("activeProfile")
+                    target = next((item for item in profiles if isinstance(item, dict) and item.get("id") == active), None)
+            saved_provider = target if isinstance(target, dict) else saved.get("provider")
             saved_base = saved_provider.get("baseUrl") if isinstance(saved_provider, dict) else None
             saved_key = saved_provider.get("apiKey") if isinstance(saved_provider, dict) else None
+            keyless = bool(saved_provider.get("keyless", False)) if isinstance(saved_provider, dict) else False
             same_base = isinstance(saved_base, str) and saved_base.rstrip("/") == body.baseUrl.rstrip("/")
-            if body.apiKey is None and not same_base:
+            if body.apiKey is None and not same_base and not keyless:
                 return {"models": [], "error": "model_list_failed", "reason": "这个地址还没有密钥，请先填写"}
-            request_key = body.apiKey if body.apiKey is not None else saved_key
+            request_key = None if keyless else (body.apiKey if body.apiKey is not None else saved_key)
             client = AsyncOpenAI(base_url=body.baseUrl, api_key=safe_api_key(request_key), timeout=10.0, max_retries=0)
             result = await client.models.list()
             if not isinstance(result.data, list):
                 return {"models": [], "error": "model_list_failed", "reason": "服务商返回的不是模型列表"}
             models = [item.id for item in result.data]
             from .settings import save_available_models
-            save_available_models(models, body.baseUrl)
+            save_available_models(models, body.baseUrl, body.profileId)
             return {"models": models}
         except Exception as exc:  # noqa: BLE001 - provider SDK errors vary by transport
             text = str(exc)
