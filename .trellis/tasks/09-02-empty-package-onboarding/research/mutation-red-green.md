@@ -1414,3 +1414,254 @@ typecheck exit=2
 M15 的红就只剩 `session.tsx` 一处——它靠的是「对象字面量多了一个未知键」这种巧合式的红，
 调用点换个写法（先建一个变量再传进去）就没了。两条钉子是按 `contract.ts` 自己写的规矩补的，
 守卫落在契约层，不落在某一个调用点的写法上。
+
+---
+
+## 3.4　返修 r1：必填性守卫（F1）
+
+**基线**：`e89f427`（S5 那三笔之上）　**派工单**：`dispatch/fe-s5-rework-r1.md`
+**来源**：独立评审 `msg_9c14b890dd45` 的唯一一条 finding，FC 自己复现过。
+
+上面 M14 / M15 那一轮补的两条守卫挡住的是**改名**。它们挡不住**放宽**：
+
+- `Same<keyof ChapterCreateBody, …>`：**`keyof` 把可选键也算进来**，必填变可选，键集合一个字不变；
+- `Chapter extends ChapterCreateBody`：那一格从 `number` 放宽成 `number | null | undefined`，
+  领域里的 `number` 照样塞得进去——**放宽只会让 `extends` 更容易成立**，不会让它失败。
+
+所以这一小节记的是同一句话的第二遍：**守卫存在 ≠ 守卫守得住**。M15 红了，不等于这条契约上
+每一种漂移都红。下面四个数据点，前三个是「加守卫前后同一变异的差」，第四个是「反方向也盯得住」。
+
+### 变异 M16　`position` 必填 → 可选
+
+```diff
+ class ChapterCreate(StrictRequest):
+     id: str
+     volumeId: str | None = None
+-    position: int = Field(ge=0)
++    position: int | None = None
+     title: str
+```
+
+### 命令（四个数据点共用）
+
+```
+cd frontend && npm run api:generate && npm run typecheck
+```
+
+---
+
+### 数据点 1　**加守卫之前** + M16 —— **应绿，实测绿（退出码 0）**
+
+这是当时那个洞的留证。
+
+```
+$ npm run api:generate
+
+> navelstar-frontend@0.1.0 api:generate
+> node scripts/openapi.mjs
+
+wrote src/api/schema.ts
+generate exit=0
+
+$ npm run typecheck
+
+> navelstar-frontend@0.1.0 typecheck
+> tsc --noEmit
+
+typecheck exit=0
+```
+
+变异确实到达了生成结果——`frontend/src/api/schema.ts` 的 `ChapterCreate` 里那一格
+（重生成后在 `:715`）：
+
+```ts
+        ChapterCreate: {
+            /** Id */
+            id: string;
+            /** Volumeid */
+            volumeId?: string | null;
+            /** Position */
+            position?: number | null;
+            /** Title */
+            title: string;
+        };
+```
+
+**判读**：后端把「必须发的字段」放宽成「可以不发」，`schema.ts` 跟着变了，前端一行不红。
+两条守卫一起对这种漂移是瞎的。
+
+还原：`git checkout HEAD -- backend/app.py frontend/src/api/schema.ts`。
+
+---
+
+### 补上的那一条（提交 `133b3a5`）
+
+用的是这份文件对 patch body 早就在用的 `RequiredKeys<>`（`contract.ts:54`，
+`_MaterialPatchIsAllOptional` 那一组），只是问题反过来问：**今天哪几格必须发**。
+
+```ts
+type _ChapterCreateBodyRequired = Assert<
+  Same<RequiredKeys<ChapterCreateBody>, "id" | "position" | "title">
+>;
+```
+
+`volumeId` 不在这个集合里是**今天的事实**：后端 `ChapterCreate.volumeId` 带默认 `None`，
+卷外章发的是显式的 `null`。它哪天变成必填，这条就该红——数据点 4 就是考这个方向。
+
+---
+
+### 数据点 3　**加守卫之后** + **不变异** —— **应绿，实测绿（退出码 0）**
+
+先记这一条：一条一直红的断言不是守卫，是噪音。
+
+```
+$ npm run typecheck
+
+> navelstar-frontend@0.1.0 typecheck
+> tsc --noEmit
+
+typecheck exit=0
+```
+
+---
+
+### 数据点 2　**加守卫之后** + M16 —— **必须红，实测红（退出码 2）**
+
+```
+$ npm run api:generate
+
+> navelstar-frontend@0.1.0 api:generate
+> node scripts/openapi.mjs
+
+wrote src/api/schema.ts
+generate exit=0
+
+$ npm run typecheck
+
+> navelstar-frontend@0.1.0 typecheck
+> tsc --noEmit
+
+src/api/contract.ts(118,3): error TS2344: Type 'false' does not satisfy the constraint 'true'.
+typecheck exit=2
+```
+
+**红在新加的那一行，而且只有它红**——`contract.ts:118` 就是
+`Same<RequiredKeys<ChapterCreateBody>, …>` 那一行（断言从 `:117` 起）。
+数据点 1 与 2 是同一个变异、同一条命令，差别只有这条守卫在不在。
+
+还原：`git checkout HEAD -- backend/app.py frontend/src/api/schema.ts`。
+
+---
+
+### 数据点 4　反方向：`volumeId` 可选 → 必填 —— **必须红，实测红（退出码 2）**
+
+一条只挡「必填变可选」的守卫只盯住一半。反过来考一遍：
+
+```diff
+ class ChapterCreate(StrictRequest):
+     id: str
+-    volumeId: str | None = None
++    volumeId: str | None
+     position: int = Field(ge=0)
+     title: str
+```
+
+```
+$ npm run api:generate
+
+> navelstar-frontend@0.1.0 api:generate
+> node scripts/openapi.mjs
+
+wrote src/api/schema.ts
+generate exit=0
+
+$ npm run typecheck
+
+> navelstar-frontend@0.1.0 typecheck
+> tsc --noEmit
+
+src/api/contract.ts(118,3): error TS2344: Type 'false' does not satisfy the constraint 'true'.
+typecheck exit=2
+```
+
+生成结果里那一格确实从可选变成了必填（`volumeId: string | null`，问号没了）：
+
+```ts
+        ChapterCreate: {
+            /** Id */
+            id: string;
+            /** Volumeid */
+            volumeId: string | null;
+            /** Position */
+            position: number;
+            /** Title */
+            title: string;
+        };
+```
+
+还原：`git checkout HEAD -- backend/app.py frontend/src/api/schema.ts`；
+`git status --porcelain` 空，`backend/app.py` 的 `ChapterCreate` 回到 `volumeId: str | None = None`
+与 `position: int = Field(ge=0)`。
+
+> **还原只用 `git checkout HEAD -- <文件>`**。`git checkout <sha> -- <文件>` 会连索引一起写，
+> 之后裸 `git checkout -- <文件>` 还原出来的是那个旧版本、不是 HEAD——人会在旧形态上跑验证
+> 还以为是绿的。（这条是 FC 复核那轮踩出来的，抄在这里。）
+
+---
+
+### 收工时的全量 `verify`
+
+```
+> navelstar-frontend@0.1.0 verify
+> npm run api:check && npm run typecheck && npm run test:run && npm run build
+
+
+> navelstar-frontend@0.1.0 api:check
+> node scripts/openapi.mjs --check
+
+src/api/schema.ts matches the backend's OpenAPI document.
+
+> navelstar-frontend@0.1.0 typecheck
+> tsc --noEmit
+
+
+> navelstar-frontend@0.1.0 test:run
+> vitest run
+
+
+ RUN  v4.1.10 /Users/froyo/.orca/worktrees/NavelStarReload/wtw-fe-w1-s5-schema/frontend
+
+
+ Test Files  25 passed (25)
+      Tests  797 passed (797)
+   Start at  21:01:03
+   Duration  14.80s (transform 2.62s, setup 3.78s, import 3.50s, tests 78.10s, environment 19.17s)
+
+
+> navelstar-frontend@0.1.0 build
+> vite build
+
+vite v7.3.6 building client environment for production...
+transforming...
+✓ 57 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.72 kB │ gzip:   0.39 kB
+dist/assets/index-C0wlGyw0.css   52.75 kB │ gzip:  10.45 kB
+dist/assets/index-NLLC4ZBg.js   430.08 kB │ gzip: 132.16 kB
+✓ built in 577ms
+```
+
+```
+Exit status: 0
+```
+
+---
+
+### 延后一条，不是取消
+
+`contract.ts` 里其余每一个 create body（material / beat / story-line / plan-node /
+time-node / text-ref）**同样只有 `Same<keyof …>`，没有必填性那一格**，M16 这种变异对它们
+同样看不见。本轮不扫：不在 S5 范围（diff 要收紧），而且一条一条补要各自定出今天正确的
+必填集合、各自造一次变异才算数——那是它自己的一次改动。已在 `contract.ts` 新守卫的注释里
+就地留了这句话，下一个人看得见。
