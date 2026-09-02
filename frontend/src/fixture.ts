@@ -541,6 +541,33 @@ function normalize(source: SeedWork): Work {
 
 export const work: Work = normalize(seed);
 
+/**
+ * 空作品包——`python3 -m backend.seed <路径>` 不带 `--sample` 造出来的那个，
+ * 也就是作者新建的第一个包。
+ *
+ * 它曾经会让界面当场白屏：写死的 "c3" 在这里查不到，展开一个 undefined 就崩。
+ * 「没有选中」现在是各页都渲染得出来的合法状态。放在这里而不是某个测试文件里，
+ * 是因为空包的行为横跨 session 和两个界面文件，三处问的是同一个包。
+ */
+export const emptyWork: Work = {
+  title: "还没起名",
+  packageName: "untitled",
+  revision: 1,
+  volumes: [],
+  chapters: [],
+  timeNodes: [],
+  lines: [],
+  nodes: [],
+  concepts: [],
+  relations: [],
+  materials: [],
+  revisions: [],
+  context: [],
+  candidates: [],
+  analysis: [],
+  thread: [],
+};
+
 export const kindLabel: Record<Work["context"][number]["kind"], string> = {
   focus: "焦点",
   neighbor: "邻近",

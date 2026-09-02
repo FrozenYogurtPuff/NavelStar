@@ -116,12 +116,17 @@ export type Session = {
   paragraph: number | null;
   planPane: PlanPane;
   /**
-   * The odd one out: 没有选中 is "" here, not null. The plan page already
-   * renders an empty line correctly — `rootNodesOf` on an id no line has just
-   * comes back empty — so the pages that read this were left alone rather than
-   * widened for a case they already handle.
+   * Which line the plan page is filtered to, or null when the work has none.
+   *
+   * This used to be "" for 没有选中, on the grounds that the plan page renders
+   * an empty line correctly anyway. That held while nothing wrote: `""` is not
+   * an id a package can hold — the backend's `_validate_id` rejects it — so
+   * the moment 插入节点 started sending a real request, `""` reached the wire
+   * and came back 404. Reading 没有选中 and writing without an id are two
+   * different things, and `""` spelled them the same. Null spells them apart:
+   * the render boundary takes `?? ""`, the write boundary checks for null.
    */
-  lineId: string;
+  lineId: string | null;
   nodeId: string | null;
   worldPane: WorldPane;
   settingView: SettingView;
@@ -613,7 +618,6 @@ function LoadedSessionProvider({
  */
 function initialSelection(work: Work): {
   chapterId: string | null;
-  /** Null here, spelled "" by the time it reaches the session — see `Session`. */
   lineId: string | null;
   nodeId: string | null;
   conceptId: string | null;
@@ -668,7 +672,7 @@ function SessionState({
   const writingTargetSequenceRef = useRef(0);
   const [paragraph, setParagraph] = useState<number | null>(1);
   const [planPane, setPlanPane] = useState<PlanPane>("tree");
-  const [lineId, setLineId] = useState(initial.lineId ?? "");
+  const [lineId, setLineId] = useState<string | null>(initial.lineId);
   const [nodeId, setNodeId] = useState<string | null>(initial.nodeId);
   const [worldPane, setWorldPane] = useState<WorldPane>("setting");
   const [settingView, setSettingView] = useState<SettingView>("concept");
