@@ -10,6 +10,7 @@ import {
 import { fetchWork, type WorkLoadFailure } from "./api/client";
 import {
   createBeat,
+  createChapter as sendCreateChapter,
   createConcept,
   createMaterial,
   createPlanNode,
@@ -25,6 +26,7 @@ import {
   deleteTimeNode as deleteTimeNodeWrite,
   dissolveTimeNode,
   patchBeat as patchBeatWrite,
+  createStoryLine as sendCreateStoryLine,
   patchCardExistence,
   patchConcept,
   patchMaterial,
@@ -34,6 +36,7 @@ import {
   patchTimeNode,
   putBeatRanges,
   putCardText,
+  patchWork,
   relocateTimeNode as relocateTimeNodeWrite,
   reorderPlanNodes,
   saveChapterText,
@@ -58,6 +61,7 @@ import {
   chapterOf,
   currentStoryTime,
   dissolveTimeFolder,
+  insertChapterAt,
   insertNodeAt,
   insertTimeNodeAt,
   moveSiblingNode,
@@ -92,6 +96,7 @@ import type {
   PlanPane,
   Relation,
   SettingView,
+  StoryLine,
   Surface,
   Tensed,
   TextRef,
@@ -116,12 +121,17 @@ export type Session = {
   paragraph: number | null;
   planPane: PlanPane;
   /**
-   * The odd one out: 没有选中 is "" here, not null. The plan page already
-   * renders an empty line correctly — `rootNodesOf` on an id no line has just
-   * comes back empty — so the pages that read this were left alone rather than
-   * widened for a case they already handle.
+   * Which line the plan page is filtered to, or null when the work has none.
+   *
+   * This used to be "" for 没有选中, on the grounds that the plan page renders
+   * an empty line correctly anyway. That held while nothing wrote: `""` is not
+   * an id a package can hold — the backend's `_validate_id` rejects it — so
+   * the moment 插入节点 started sending a real request, `""` reached the wire
+   * and came back 404. Reading 没有选中 and writing without an id are two
+   * different things, and `""` spelled them the same. Null spells them apart:
+   * the render boundary takes `?? ""`, the write boundary checks for null.
    */
-  lineId: string;
+  lineId: string | null;
   nodeId: string | null;
   worldPane: WorldPane;
   settingView: SettingView;
@@ -199,6 +209,13 @@ export type Session = {
   setSearchOpen: (open: boolean) => void;
   setCompose: (text: string) => void;
   setPlanFocus: (id: string | null) => void;
+  /**
+   * 空包开工引导的三件事（AC2 / AC3 / AC5）。空标题不发；两个 `create` 返回新
+   * 建对象的 id，**并且当场把选中切过去**——建完不切，屏幕上和没建一样。
+   */
+  setWorkTitle: (title: string) => void;
+  createStoryLine: (title: string) => string;
+  createChapter: (title: string) => string;
   insertPlanNode: (lineId: string, parentId: string | null, position: number) => string;
   ensureChildAndDrill: (nodeId: string) => string;
   reorderPlanNode: (nodeId: string, targetSlot: number) => void;
@@ -331,6 +348,25 @@ const copyPlanNode = (node: PlanNode): PlanNode => ({
   ...node,
   textRefs: node.textRefs.map(copyTextRef),
 });
+
+/**
+ * 一章的拷贝。`beats` 是对象数组，照 `copyPlanNode` 的理由连它们一起拷——本地那份
+ * 章表被改到时不能顺着引用改到「磁盘上那份」。
+ */
+const copyChapter = (chapter: Chapter): Chapter => ({
+  ...chapter,
+  beats: chapter.beats.map((beat) => ({ ...beat })),
+});
+
+/**
+ * 第一条故事线的颜色。取的是节拍那组预设的第一个（`VariantAWrite.tsx` 里那八格
+ * 调色板，任务 `design.md §4.3`）——**不新造一套调色板**：作者在这个包里见到的第
+ * 一种颜色，该和他随后在节拍上能选到的是同一组里的。
+ *
+ * 这里复制的是一个字面量，不是引用那个数组。为了取第一项把写死在 JSX 里的预设抽
+ * 成模块级导出，是这一波不该顺手做的重构；留这一句把两处钉在一起。
+ */
+const firstStoryLineColor = "#5b8def";
 
 /**
  * 同一父级下的全部兄弟，按 `position` 排好。重排请求收的就是这一份——**整组，
@@ -613,7 +649,6 @@ function LoadedSessionProvider({
  */
 function initialSelection(work: Work): {
   chapterId: string | null;
-  /** Null here, spelled "" by the time it reaches the session — see `Session`. */
   lineId: string | null;
   nodeId: string | null;
   conceptId: string | null;
@@ -668,7 +703,7 @@ function SessionState({
   const writingTargetSequenceRef = useRef(0);
   const [paragraph, setParagraph] = useState<number | null>(1);
   const [planPane, setPlanPane] = useState<PlanPane>("tree");
-  const [lineId, setLineId] = useState(initial.lineId ?? "");
+  const [lineId, setLineId] = useState<string | null>(initial.lineId);
   const [nodeId, setNodeId] = useState<string | null>(initial.nodeId);
   const [worldPane, setWorldPane] = useState<WorldPane>("setting");
   const [settingView, setSettingView] = useState<SettingView>("concept");
@@ -716,6 +751,23 @@ function SessionState({
   );
   const materialsRef = useRef(materials);
   /**
+   * 作品名、故事线、卷章三片的本地状态。**这一波之前它们只从 `work` 上读**：没有
+   * 任何界面改得动它们，所以「包里那份」就是屏幕上那份，一份状态足够。空包开工引
+   * 导把起名、建线、建章接上写入（AC2 / AC3 / AC5 / AC6），于是它们和 `nodes` 一
+   * 样有了「屏幕上已经变了、包里还没有」的中间态——各自要一份本地状态、一个 ref、
+   * 一个槽。
+   */
+  const [workTitle, setWorkTitleState] = useState(work.title);
+  const workTitleRef = useRef(workTitle);
+  const [storyLines, setStoryLinesState] = useState<StoryLine[]>(() =>
+    work.lines.map((line) => ({ ...line })),
+  );
+  const storyLinesRef = useRef(storyLines);
+  const [chapters, setChaptersState] = useState<Chapter[]>(() =>
+    work.chapters.map(copyChapter),
+  );
+  const chaptersRef = useRef(chapters);
+  /**
    * Bumped by the service on every write. Kept in state so `planWork` stops
    * quoting the revision the page was loaded at; nothing waits on it and
    * nothing is blocked by it (parent design 3.2).
@@ -760,6 +812,9 @@ function SessionState({
   const beatsByChapterRef = useRef(beatsByChapter);
 
   nodesRef.current = nodes;
+  workTitleRef.current = workTitle;
+  storyLinesRef.current = storyLines;
+  chaptersRef.current = chapters;
   timeNodesRef.current = timeNodes;
   beatsByChapterRef.current = beatsByChapter;
   materialsRef.current = materials;
@@ -798,13 +853,15 @@ function SessionState({
   const planWork = useMemo<Work>(
     () => ({
       ...work,
+      title: workTitle,
       revision,
       nodes,
+      lines: storyLines,
       timeNodes,
       concepts,
       relations,
       materials,
-      chapters: work.chapters.map((chapter) => ({
+      chapters: chapters.map((chapter) => ({
         ...chapter,
         beats: beatsByChapter[chapter.id] ?? chapter.beats,
         timePointId:
@@ -815,6 +872,9 @@ function SessionState({
     }),
     [
       nodes,
+      workTitle,
+      storyLines,
+      chapters,
       timeNodes,
       concepts,
       relations,
@@ -867,6 +927,21 @@ function SessionState({
   const setTimeNodes = (next: TimeNode[]) => {
     timeNodesRef.current = next;
     setTimeNodesState(next);
+  };
+
+  const setTitle = (next: string) => {
+    workTitleRef.current = next;
+    setWorkTitleState(next);
+  };
+
+  const setStoryLines = (next: StoryLine[]) => {
+    storyLinesRef.current = next;
+    setStoryLinesState(next);
+  };
+
+  const setChapters = (next: Chapter[]) => {
+    chaptersRef.current = next;
+    setChaptersState(next);
   };
 
   /** 失败横条里这个时刻叫什么。 */
@@ -1410,6 +1485,9 @@ function SessionState({
     planNodes: Slot<PlanNode[]>;
     timeNodes: Slot<TimeNode[]>;
     chapterTimePoints: Slot<Record<string, string | null>>;
+    workTitle: Slot<string>;
+    storyLines: Slot<StoryLine[]>;
+    chapters: Slot<Chapter[]>;
   } | null>(null);
   if (reservedSlotsRef.current === null) {
     reservedSlotsRef.current = {
@@ -1434,7 +1512,7 @@ function SessionState({
       chapterTexts: queue.register<Record<string, ConfirmedManuscript>>({
         read: () =>
           Object.fromEntries(
-            workRef.current.chapters.map((chapter) => [
+            chaptersRef.current.map((chapter) => [
               chapter.id,
               manuscriptOnScreen(chapter),
             ]),
@@ -1496,7 +1574,7 @@ function SessionState({
           const held = rolledBackManuscriptRef.current;
           rolledBackManuscriptRef.current = null;
           if (held === null) return;
-          workRef.current.chapters.forEach((chapter) => {
+          chaptersRef.current.forEach((chapter) => {
             const onScreen = manuscriptOnScreen(chapter);
             const heldChapter = held[chapter.id];
             if (sameManuscript(onScreen, heldChapter)) return;
@@ -1542,7 +1620,7 @@ function SessionState({
       chapterTimePoints: queue.register<Record<string, string | null>>({
         read: () =>
           Object.fromEntries(
-            workRef.current.chapters.map((chapter) => [
+            chaptersRef.current.map((chapter) => [
               chapter.id,
               chapter.id in chapterTimePointsRef.current
                 ? chapterTimePointsRef.current[chapter.id]
@@ -1557,6 +1635,37 @@ function SessionState({
           work.chapters.map((chapter) => [chapter.id, chapter.timePointId]),
         ),
       }),
+      /**
+       * 作品名。**一个字符串就是一整槽**：`PATCH /work` 只有 `title` 一个字段，
+       * 这一片的全部内容就是包里那个名字，没有第二样东西要跟它一起回滚。
+       */
+      workTitle: queue.register<string>({
+        read: () => workTitleRef.current,
+        restore: (confirmed) => setTitle(confirmed),
+        initial: work.title,
+      }),
+      storyLines: queue.register<StoryLine[]>({
+        read: () => storyLinesRef.current,
+        restore: (confirmed) =>
+          setStoryLines(confirmed.map((line) => ({ ...line }))),
+        initial: work.lines.map((line) => ({ ...line })),
+      }),
+      /**
+       * 卷章。**这一槽只管结构**——新建一章。正文与整组节拍各有自己的槽
+       * （`chapterTexts` / `beats`），一章的 `text`、`beats`、`wordCount`、
+       * `version` 在本地**从不改动**：屏幕上的正文是 `drafts` 盖在 `chapter.text`
+       * 之上、节拍是 `beatsByChapter` 盖在 `chapter.beats` 之上，盖的那一层都不在
+       * 这里。所以把整个 `Chapter` 放回去，放回的是几个自始至终没动过的字段，压不
+       * 到作者正在打的字。
+       *
+       * **哪天有谁开始就地改这份章表里的正文，这一槽就得收窄到结构字段**，否则一
+       * 次不相干的回滚会把作者的字抹回载入那一刻。
+       */
+      chapters: queue.register<Chapter[]>({
+        read: () => chaptersRef.current,
+        restore: (confirmed) => setChapters(confirmed.map(copyChapter)),
+        initial: work.chapters.map(copyChapter),
+      }),
     };
   }
   const chapterTextSlot = reservedSlotsRef.current.chapterTexts;
@@ -1565,6 +1674,9 @@ function SessionState({
   const planSlot = reservedSlotsRef.current.planNodes;
   const timeSlot = reservedSlotsRef.current.timeNodes;
   const chapterTimePointSlot = reservedSlotsRef.current.chapterTimePoints;
+  const workTitleSlot = reservedSlotsRef.current.workTitle;
+  const storyLineSlot = reservedSlotsRef.current.storyLines;
+  const chapterSlot = reservedSlotsRef.current.chapters;
 
   /** 失败横条里这个节点叫什么。 */
   const nodeLabel = (id: string): string =>
@@ -1623,6 +1735,143 @@ function SessionState({
      * 服务端发号手感就垮了。id 由前端发号（ULID，与服务端 `_validate_id` 认的
      * 是同一套字母表），`send` 里不等任何东西。
      */
+    return id;
+  };
+
+  /**
+   * 起作品名（AC2）。
+   *
+   * 空包载入时叫「还没起名」——那是个占位，不是名字。所以这里是 `write` 不是
+   * `patch`：`PATCH /work` 只有 `title` 一个字段，一次起名就是一整次写，没有第二
+   * 个字段要跟它合并，也没有「一边打字一边发」的防抖账要算（作者在输入框里按下
+   * 确认才走到这儿）。
+   *
+   * 空名不发。后端收 `""` 会存下来，而屏幕上一个没有名字的作品和一个还没起名的
+   * 作品长得一样——同 `addBeat`，空标题在会话这一层就挡掉。
+   */
+  const setWorkTitle = (rawTitle: string) => {
+    const title = rawTitle.trim();
+    if (title === "") return;
+    setTitle(title);
+    workTitleSlot.write({
+      send: () => patchWork({ title }),
+      confirm: () => title,
+      describe: { scope: "作品", subject: title, action: "update" },
+    });
+  };
+
+  /**
+   * 建一条故事线（AC3）。
+   *
+   * **建完当场把 `lineId` 指过去。** 空包上作者按这一下就是为了开始排计划，建完
+   * 停在「没有选中」，和没建是同一个屏幕；而 `insertPlanNode` 的写入边界正是靠
+   * `lineId` 有没有值决定发不发请求（见 `VariantA.tsx` 的 `insert`）——不指过去，
+   * 插入位就还是那个什么都不发的样子。
+   *
+   * 这段因果链一度**只写在这里、没有走通**：计划页当时另有一份自己的活动线，
+   * 这一句指过去了它也不跟。AC9 钉的就是这条链的另一头。
+   */
+  const createStoryLine = (title: string): string => {
+    const id = ulid();
+    const line: StoryLine = {
+      id,
+      // 追加在末尾。线是一个平列表，没有兄弟组的夹取问题，所以 position 就是当下
+      // 的条数——不需要像 `insertPlanNode` 那样读回落定之后的值。
+      position: storyLinesRef.current.length,
+      title,
+      color: firstStoryLineColor,
+    };
+    setStoryLines([...storyLinesRef.current, { ...line }]);
+    setLineId(id);
+    storyLineSlot.write({
+      // 四个字段全是必填（后端 `StoryLineCreate`），逐个点名而不是把 `line` 摊
+      // 开：日后给领域对象加字段不会顺手捎进请求里。同 `insertPlanNode`。
+      send: () =>
+        sendCreateStoryLine({
+          id: line.id,
+          position: line.position,
+          title: line.title,
+          color: line.color,
+        }),
+      confirm: (held) => [...held, { ...line }],
+      describe: { scope: "故事线", subject: line.title, action: "create" },
+    });
+    return id;
+  };
+
+  /**
+   * 建一章（AC5）。
+   *
+   * **建完当场把 `chapterId` 指过去**，理由同上：作者按〔＋新建章〕是要开始写这
+   * 一章，建完不切过去，和一个没有 `onClick` 的装饰按钮在屏幕上是同一个样子。
+   */
+  const createChapter = (title: string): string => {
+    const id = ulid();
+    /**
+     * 落点（`design.md:79-80`，判据 AC10）：建在**当前章所在的那一卷**里、位置
+     * 接在当前章后面；没有当前章、或当前章本来就在卷外，才落到卷外那一组的末尾。
+     *
+     * 空包走的正是后一条——一个卷都没有、也没有当前章，于是落在「未分卷」
+     * （岔路 B-甲）：为了建第一章先逼作者建一个卷，是在开工的门槛上再加一层。
+     * 侧栏那个「未分卷」桶收的就是这些 `volumeId` 为 null 的章。
+     *
+     * **这条规则一度只写在设计里、没进实现**：无条件 `volumeId: null` 在空包的
+     * AC5 / AC6 底下是绿的，非空包却会把新章甩进「未分卷」。所以 AC10 两半都
+     * 考——进卷的进卷，卷外的仍在卷外。
+     */
+    const current = chaptersRef.current.find((item) => item.id === chapterId);
+    const volumeId: string | null = current?.volumeId ?? null;
+    /**
+     * `position` 是卷内序号、每卷从 0 重新数（`types.ts` 的 `Chapter.position`），
+     * 所以两条路都只在同一个 `volumeId` 的那一组里算：接在当前章后面就是它的
+     * position + 1，落卷外末尾就是卷外那一组的条数。
+     */
+    const position =
+      current !== undefined && current.volumeId !== null
+        ? current.position + 1
+        : chaptersRef.current.filter((item) => item.volumeId === null).length;
+    const chapter: Chapter = {
+      id,
+      volumeId,
+      position,
+      title,
+      // 字数是服务端从正文算的、`version` 是服务端每次存正文时推的（`types.ts`），
+      // 一章刚建出来两样都还没有；正文和节拍各走各的路由，所以这里都是空的。
+      wordCount: 0,
+      version: 0,
+      timePointId: null,
+      beats: [],
+      text: "",
+    };
+    const placed = insertChapterAt(
+      chaptersRef.current,
+      copyChapter(chapter),
+      position,
+    );
+    setChapters(placed);
+    // 走 `goToChapter` 而不是裸 `setChapterId`：新建也是一次「离开当前这一章」，
+    // 等在防抖里的正文要先发出去（规格 2.4）。
+    goToChapter(id);
+    /**
+     * 发出去的是**落定之后**的 position，不是上面算的那个数——同 `insertPlanNode`：
+     * `insertChapterAt` 把越界的插入点夹到卷的两端，服务端 `_insert_at`
+     * （`design.md §4.1` 钉的口径）对同一个范围是拒绝而不是夹。读回来而不是在
+     * 这里再夹一次：夹的规则只该有一份。
+     */
+    const stored = placed.find((item) => item.id === id) ?? chapter;
+    chapterSlot.write({
+      // 写入模型是 `extra="forbid"`，把手上这个 `Chapter` 摊开就是 422——契约只有
+      // 四个字段（任务 `design.md §4.1`）。
+      send: () =>
+        sendCreateChapter({
+          id,
+          volumeId: stored.volumeId,
+          position: stored.position,
+          title,
+        }),
+      confirm: (held) => insertChapterAt(held, copyChapter(stored), stored.position),
+      describe: { scope: "卷章", subject: title, action: "create" },
+    });
     return id;
   };
 
@@ -1964,7 +2213,7 @@ function SessionState({
   const writeManuscript = (targetChapterId: string, textChanged: boolean) => {
     // 走 ref：这个函数会被节拍那一槽的 `restore` 调到，而那是个登记时就定死的
     // 闭包，它手上的 `writeManuscript` 永远是第一次渲染的那一个。
-    const chapter = workRef.current.chapters.find(
+    const chapter = chaptersRef.current.find(
       (item) => item.id === targetChapterId,
     );
     if (chapter === undefined) return;
@@ -2278,7 +2527,7 @@ function SessionState({
       textRefs: nodesRef.current.flatMap((node) =>
         node.textRefs.filter((ref) => hit(ref.timePointId)).map((ref) => ref.id),
       ),
-      chapters: work.chapters
+      chapters: chaptersRef.current
         .filter((chapter) =>
           hit(
             chapter.id in chapterTimePointsRef.current
@@ -2355,7 +2604,7 @@ function SessionState({
      * `read`）。所以这里两份都要算：一份放回本地那个覆盖表，一份给槽做已确认值。
      */
     const nextPins = { ...chapterTimePointsRef.current };
-    work.chapters.forEach((chapter) => {
+    chaptersRef.current.forEach((chapter) => {
       const pinned =
         chapter.id in nextPins ? nextPins[chapter.id] : chapter.timePointId;
       if (pinned !== null && doomed.has(pinned)) nextPins[chapter.id] = null;
@@ -2363,7 +2612,7 @@ function SessionState({
     chapterTimePointsRef.current = nextPins;
     setChapterTimePoints(nextPins);
     const nextConfirmedPins = Object.fromEntries(
-      work.chapters.map((chapter) => [
+      chaptersRef.current.map((chapter) => [
         chapter.id,
         chapter.id in nextPins ? nextPins[chapter.id] : chapter.timePointId,
       ]),
@@ -2483,6 +2732,9 @@ function SessionState({
      * 上盖在新包正文之上的仍然是旧世界——而作者按的那一下叫「还原」。
      */
     setPlanNodes(next.nodes.map(copyPlanNode));
+    setTitle(next.title);
+    setStoryLines(next.lines.map((line) => ({ ...line })));
+    setChapters(next.chapters.map(copyChapter));
     setTimeNodes(next.timeNodes.map((node) => ({ ...node })));
     setConcepts(next.concepts.map(copyTensed));
     setRelations(next.relations.map(copyTensed));
@@ -2503,7 +2755,7 @@ function SessionState({
     queue.resetConfirmed();
 
     /**
-     * 七个槽一个不落。**漏掉哪一个，那一片的已确认值就还停在还原前**，下一次不
+     * 十个槽一个不落。**漏掉哪一个，那一片的已确认值就还停在还原前**，下一次不
      * 相干的写入失败会把它整片打回旧世界——和「登记了但没接线」是同一个洞，只是
      * 从另一个门进来（`.trellis/spec/guides/can-this-check-fail.md` 第 4 例）。
      */
@@ -2524,6 +2776,9 @@ function SessionState({
       ),
     );
     planSlot.commit(next.nodes.map(copyPlanNode));
+    workTitleSlot.commit(next.title);
+    storyLineSlot.commit(next.lines.map((line) => ({ ...line })));
+    chapterSlot.commit(next.chapters.map(copyChapter));
     timeSlot.commit(next.timeNodes.map((node) => ({ ...node })));
     chapterTimePointSlot.commit(
       Object.fromEntries(
@@ -2636,6 +2891,9 @@ function SessionState({
       setSearchOpen,
       setCompose,
       setPlanFocus: setPlanFocusId,
+      setWorkTitle,
+      createStoryLine,
+      createChapter,
       insertPlanNode,
       ensureChildAndDrill,
       reorderPlanNode,
@@ -2670,7 +2928,7 @@ function SessionState({
       timeNodeId,
       setTimeNodeId,
       setDraftText: (targetChapterId, text) => {
-        const chapter = work.chapters.find(
+        const chapter = chaptersRef.current.find(
           (item) => item.id === targetChapterId,
         );
         const previousText =
@@ -2787,7 +3045,7 @@ function SessionState({
       addBeat: (targetChapterId, rawTitle) => {
         const title = rawTitle.trim();
         if (title === "") return null;
-        const chapter = work.chapters.find(
+        const chapter = chaptersRef.current.find(
           (item) => item.id === targetChapterId,
         );
         if (chapter === undefined) return null;

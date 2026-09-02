@@ -1,8 +1,8 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionProvider } from "../session";
 import { work } from "../fixture";
-import type { PlanNode } from "../types";
+import type { Chapter, PlanNode, Work } from "../types";
 import { VariantA } from "./VariantA";
 
 /**
@@ -902,5 +902,99 @@ describe("节拍范围提示语 · 说清楚一次回车就是一段", () => {
     expect(hint).not.toContain(
       "上下拖动正文中的横向起止控制柄；范围按整段吸附",
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 非空包里的〔＋新建章〕（AC10）
+// ---------------------------------------------------------------------------
+
+/**
+ * 落点规则在 `design.md:79-80`：建在**当前章所在的卷**里、接在它后面；当前章没有
+ * 卷（或没有当前章）才落到卷外末尾。
+ *
+ * 空包那两条判据（AC5 / AC6）考不到这件事——包里一个卷都没有，无条件
+ * `volumeId: null` 照样绿。所以这两条测的是非空包，而且**两半都要在**：只测「进
+ * 卷」的话，把落点改成「无条件取第一个卷」也能绿。
+ */
+/** 写入排在队列里发，所以断言之前要把队列跑完。同 `session.test.tsx`。 */
+async function settleWrites() {
+  await act(async () => {
+    for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+  });
+}
+
+/**
+ * 只要建章那一发。`/chapters` 这个前缀底下还有存正文、存节拍那几条路由，按
+ * 子串取会把它们一起捞进来。
+ */
+function chapterCreations() {
+  return vi
+    .mocked(globalThis.fetch)
+    .mock.calls.map(([input, init]) => ({
+      url: String(input),
+      method: (init?.method ?? "GET").toUpperCase(),
+      body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+    }))
+    .filter((sent) => sent.method === "POST" && sent.url.endsWith("/chapters"));
+}
+
+/** 卷外还有两章的包。样例书里一章都不在卷外，而卷外正是这条规则的另一半。 */
+const looseChapter = (id: string, position: number, title: string): Chapter => ({
+  id,
+  volumeId: null,
+  position,
+  title,
+  wordCount: 0,
+  version: 0,
+  timePointId: null,
+  beats: [],
+  text: "",
+});
+const workWithLooseChapters: Work = {
+  ...work,
+  chapters: [
+    ...work.chapters,
+    looseChapter("c9", 0, "番外 断简"),
+    looseChapter("c10", 1, "番外 残页"),
+  ],
+};
+
+describe("非空包里的〔＋新建章〕", () => {
+  it("puts the new chapter in the volume the author is writing in", async () => {
+    openWrite();
+    // 光标在第三章「青绫纸」——卷一里的第三章，`volumeId: "v1"`、`position: 2`。
+
+    fireEvent.click(screen.getByRole("button", { name: /新建章/ }));
+    await settleWrites();
+
+    const sent = chapterCreations();
+    expect(sent).toHaveLength(1);
+    // 进的是当前这一卷，位置接在当前章后面——不是「未分卷」，也不是卷末。
+    expect(sent[0].body.volumeId).toBe("v1");
+    expect(sent[0].body.position).toBe(3);
+  });
+
+  /**
+   * 规则的另一半。**这一条是拿来防「无条件取第一个卷」的**：包里有卷、当前章却
+   * 在卷外，那就仍然落卷外——按卷外那一组的末尾排，不是接在当前章后面。
+   */
+  it("keeps a chapter outside the volumes when the current one is outside too", async () => {
+    render(
+      <SessionProvider work={workWithLooseChapters} initialSurface="write">
+        <VariantA />
+      </SessionProvider>,
+    );
+    goToChapter("番外 断简");
+
+    fireEvent.click(screen.getByRole("button", { name: /新建章/ }));
+    await settleWrites();
+
+    const sent = chapterCreations();
+    expect(sent).toHaveLength(1);
+    expect(sent[0].body.volumeId).toBeNull();
+    // 卷外那一组的末尾：断简 0、残页 1，新的一章排 2。当前章是断简，所以这个
+    // 数字同时把「接在当前章后面」那条规则排除掉了。
+    expect(sent[0].body.position).toBe(2);
   });
 });

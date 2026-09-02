@@ -42,8 +42,7 @@ import type { components, operations } from "./schema";
  * | Route | Why it is not wired |
  * | --- | --- |
  * | `DELETE /beats/{id}`, `PUT /chapters/{id}/beats/order` | No surface deletes a beat, and none reorders one (grepped across `frontend/src`). A client function with no call site is a function nobody tests |
- * | `POST` / `PATCH` / `DELETE /story-lines`, `PUT /story-lines/order` | Same reason: `Session` has no story-line mutation of any kind |
- * | `PATCH /work` (renaming the work) | Same reason |
+ * | `PATCH` / `DELETE /story-lines`, `PUT /story-lines/order` | No surface renames, recolours, deletes or reorders a line. `POST` left this table when 空包开工引导 wired 建线 (`createStoryLine`) — the ledger's own rule, applied |
  * | `GET /time-nodes/{id}/delete-impact` | The four things it counts — plan nodes, 对应正文, chapters pinned to the moment, card snapshots — are all reachable in the client now that `cards-into-the-package` has landed, and `timePointUsage` already computes the same numbers. It computes them *synchronously*, which is what `window.confirm` needs and an awaited round trip cannot give; a bulk 「全部删除」 would also turn into N round trips. The server's own count is not left unchecked — it comes back as `cleared` on the DELETE and is reconciled against there, one step later than the confirm |
  * | `GET /concepts/{id}/delete-impact` | Same shape of reason: it feeds the 「连带失效 N 条关系」 confirm, on a surface this line must not touch (spec §7) |
  *
@@ -439,6 +438,62 @@ export function patchCardExistence(
   body: CardExistenceBody,
 ): Promise<WriteResult> {
   return send(`/cards/${kind}/${id(cardId)}/existence`, "PATCH", body);
+}
+
+// ---------------------------------------------------------------------------
+// 作品与卷章
+// ---------------------------------------------------------------------------
+
+export type WorkPatchBody = Body<"patch_work_work_patch">;
+export type StoryLineCreateBody = Body<"post_story_line_story_lines_post">;
+
+/**
+ * 起作品名。**一个字段，没有别的** —— `WorkPatch` 只有 `title`，所以这里不用
+ * `Patch<>`：那个别名管的是「一次改哪几个字段」，而这条路由没有第二个字段可挑。
+ */
+export function patchWork(body: WorkPatchBody): Promise<WriteResult> {
+  return send("/work", "PATCH", body);
+}
+
+/**
+ * 建一条故事线。`color` 是必填 —— 后端 `StoryLineCreate` 四个字段全是必填，
+ * 少一个就是 422。第一条线的颜色取界面那组预设的第一个，不新造一套调色板
+ * （`VariantAWrite.tsx` 的 `beatPresets`）。
+ */
+export function createStoryLine(
+  body: StoryLineCreateBody,
+): Promise<WriteResult> {
+  return send("/story-lines", "POST", body);
+}
+
+/**
+ * 建一章。
+ *
+ * **这个 body 是手写的，别的都是从 `schema.ts` 生成的类型上读来的** —— 唯一的
+ * 例外，理由要写清楚：`POST /chapters` 在本树的后端还不存在（S0 是另一个人的段，
+ * 见任务 `design.md §4.1`），而 `schema.ts` 是从本树的 FastAPI app 生成的，所以
+ * `Body<"post_chapter_chapters_post">` 今天解析不出来。契约已经在 `design.md §4.1`
+ * 钉死，两边各自照它实现：
+ *
+ * ```
+ * POST /chapters   body: { id, volumeId: string | null, position: int, title: str }
+ *                  → { revision: int }
+ * ```
+ *
+ * **S0 落地之后要换掉的就是下面这一个别名**：`npm run api:check` 重新生成
+ * `schema.ts`，把 `ChapterCreateBody` 改成 `Body<"post_chapter_chapters_post">`，
+ * 再去 `contract.ts` 把键集合和值一起钉住 —— 手写的这一版**钉不住后端**，它只是
+ * 让前端这一半今天能写完。在那之前，后端改一个字段这里不会红。
+ */
+export type ChapterCreateBody = {
+  id: string;
+  volumeId: string | null;
+  position: number;
+  title: string;
+};
+
+export function createChapter(body: ChapterCreateBody): Promise<WriteResult> {
+  return send("/chapters", "POST", body);
 }
 
 // ---------------------------------------------------------------------------

@@ -1,3 +1,885 @@
+# 变异红绿记录（波1）
+
+两棵树各自写了这份记录，合并时按来源拼成两节，一个字都没删。
+前端那一节自带一句「M4 / M5 / M6 是 Pi 的、不在这份记录里」——它们就在下面第二节。
+
+---
+
+# 一、前端 S1–S4（`wtw-fe-w1-onboarding`）
+
+# 变异红绿记录（波1 · 前端 S1–S4）
+
+**树**：`wtw-fe-w1-onboarding`　**基线**：`26003c2`
+**规矩**：绿只有在红可达时才是信息。每条变异记原文——diff、命令、原始输出。
+
+后端那三条（M4 / M5 / M6）是 Pi 的，不在这份记录里。
+
+---
+
+## 验收状态（前端 S1–S4）
+
+**基线** `26003c2`。判据逐条的绿在哪、红在哪：
+
+| 判据 | 绿 | 红（变异） | 提交 |
+| --- | --- | --- | --- |
+| AC1 | `src/variants/VariantA.test.tsx`「sends nothing at all when the package has no story line」 | M1 / M10（本文件上面两节） | `9b66c69` |
+| AC2 | `src/variants/Onboarding.test.tsx`「renames the work over the wire, not just on screen」 | M2 | `6d9e507` |
+| AC3 | 同上文件「creates a story line and selects it」 | M3 | `6d9e507` |
+| AC5 | 同上文件「creates the first chapter and opens it」 | M7 | `3a6ba05` |
+| AC6 | 同上文件「puts that chapter in the tree where it can be clicked」 | M8 | `3a6ba05` |
+| AC7 | 同上文件「puts all three ways to start on the empty tree」 | M9 | `3a6ba05` |
+| AC8 | `npm run verify` 退出码 0（下面原样） | —— | 本次提交 |
+
+AC4 与 M4–M6 是后端的，不在这份记录里。
+
+### AC8 原始输出
+
+```
+> navelstar-frontend@0.1.0 verify
+> npm run api:check && npm run typecheck && npm run test:run && npm run build
+
+> navelstar-frontend@0.1.0 api:check
+> node scripts/openapi.mjs --check
+
+src/api/schema.ts matches the backend's OpenAPI document.
+
+> navelstar-frontend@0.1.0 typecheck
+> tsc --noEmit
+
+> navelstar-frontend@0.1.0 test:run
+> vitest run
+
+ RUN  v4.1.10 /Users/froyo/.orca/worktrees/NavelStarReload/wtw-fe-w1-onboarding/frontend
+
+ Test Files  25 passed (25)
+      Tests  794 passed (794)
+   Start at  15:01:43
+   Duration  16.85s (transform 2.16s, setup 4.17s, import 3.26s, tests 83.82s, environment 21.10s)
+
+> navelstar-frontend@0.1.0 build
+> vite build
+
+vite v7.3.6 building client environment for production...
+transforming...
+✓ 57 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.72 kB │ gzip:   0.39 kB
+dist/assets/index-C0wlGyw0.css   52.75 kB │ gzip:  10.45 kB
+dist/assets/index-BCTKY4_y.js   429.72 kB │ gzip: 131.97 kB
+✓ built in 614ms
+```
+
+**`api:check` 这一行在这棵树上说的是「和这棵树的后端对得上」**，而这棵树的后端还
+没有 `POST /chapters`——所以它绿不代表建章的请求体经过了校对。见下面那条卡住的地方。
+
+### 一处卡住的地方：建章的请求体是手写的
+
+`POST /chapters` 在这棵树的后端里不存在（S0 是 Pi 的），生成的 `schema.ts` 里就没有
+`ChapterCreate`，`Body<"post_chapter_chapters_post">` 解析不出来。派工单说契约在
+`design.md §4.1` 钉死、不要自己改形状、也不要等，所以 `writes.ts` 的
+`ChapterCreateBody` 是**这个文件里唯一一个手写的 body**，按 §4.1 写死，并在原地
+注明 S0 落地后要换成生成类型。
+
+**代价要说清楚：在换掉之前，后端把这个请求体改一个字段，这里不会红。** 别的 body
+都从 `schema.ts` 生成，改一个字段当场编译红——这一个不会。
+
+---
+
+## 先记一次「变异没红，是变异写歪了」
+
+`implement.md` 提前警告过这件事，本轮第一次写 M1 就撞上了，原样留在这里：
+
+第一版 AC1 的测试点完插入位当场读 `fetch.mock.calls`，**去掉守卫也是绿的**：
+
+```
+ Test Files  1 passed (1)
+      Tests  1 passed | 47 skipped (48)
+```
+
+原因不是守卫多余，是**断言点根本走不到**：写入是排队发的，点击那一拍里
+`fetch` 还没被调用过，所以「一个请求都没发」对任何实现都成立——那是一条对任何
+代码都绿的断言，不是守卫。补上 `await settleWrites()`（同 `session.test.tsx:380`）
+之后才有下面的红。
+
+---
+
+## M1　`VariantA.tsx` 的 `insert` 去掉守卫，恢复无条件调用
+
+**判据**：AC1 必红，且红在「发出了一个 `body.lineId === ""` 的 POST」上，不是红在文案上。
+
+### diff
+
+```diff
+--- a/src/variants/VariantA.tsx
++++ b/src/variants/VariantA.tsx
+@@ -754,10 +754,8 @@
+    * 不发**：`""` 不是包里可能存在的 id，后端 `_validate_id` 直接拒，发出去只会换回
+    * 一个 404。下一步在左边那句引导里。
+    */
+-  const insert = (position: number) => {
+-    if (activeLineId === null) return;
+-    session.insertPlanNode(activeLineId, focusNode?.id ?? null, position);
+-  };
++  const insert = (position: number) =>
++    session.insertPlanNode(activeLineId ?? "", focusNode?.id ?? null, position);
+   const handleDrop = (nodeId: string, position: number) => { session.reorderPlanNode(nodeId, position); setDraggingId(null); setDragSlot(null); setDragPreview(null); };
+   useEffect(() => {
+     if (!draggingId) return;
+```
+
+> `?? ""` 是这条变异的必要部分：A-乙 之后 `activeLineId` 是 `string | null`，
+> 「无条件调用」在类型上过不去。补一个 `?? ""` 正好就是**改之前那一行的运行时行为**
+> ——`lineFilter` 初值本来就是 `""`——所以这条变异复原的是今天那条 404 路径本身。
+
+### 命令
+
+```
+npx vitest run src/variants/VariantA.test.tsx -t "sends nothing at all"
+```
+
+### 原始输出
+
+```
+ RUN  v4.1.10 /Users/froyo/.orca/worktrees/NavelStarReload/wtw-fe-w1-onboarding/frontend
+
+ ❯ src/variants/VariantA.test.tsx (48 tests | 1 failed | 47 skipped) 243ms
+     × sends nothing at all when the package has no story line 241ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/variants/VariantA.test.tsx > 空包上的插入位 > sends nothing at all when the package has no story line
+AssertionError: expected [ { url: '/api/plan-nodes', …(2) } ] to deeply equal []
+
+- Expected
++ Received
+
+- []
++ [
++   {
++     "body": {
++       "body": "",
++       "id": "01M1GCHYWAJPKWM7TF8DYXJN9B",
++       "lineId": "",
++       "parentId": null,
++       "position": 0,
++       "timePointId": null,
++       "title": "新节点",
++     },
++     "method": "POST",
++     "url": "/api/plan-nodes",
++   },
++ ]
+
+ ❯ src/variants/VariantA.test.tsx:850:39
+    848|     await settleWrites();
+    849|
+    850|     expect(requestsTo("/plan-nodes")).toEqual([]);
+       |                                       ^
+    851|   });
+    852| });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 47 skipped (48)
+```
+
+**红在请求形状上**：报错正文里那个 `"lineId": ""` 就是 404 的那一发。
+改一句文案不会让这条红，删掉守卫会。
+
+---
+
+## M10　`session.tsx:671` 改回 `?? ""`
+
+**判据**：AC1 或新增的空包类型判据必红。两边全绿就说明 A-乙 只改了类型没改行为。
+
+### diff
+
+```diff
+--- a/src/session.tsx
++++ b/src/session.tsx
+@@ -672,7 +672,7 @@
+   const writingTargetSequenceRef = useRef(0);
+   const [paragraph, setParagraph] = useState<number | null>(1);
+   const [planPane, setPlanPane] = useState<PlanPane>("tree");
+-  const [lineId, setLineId] = useState<string | null>(initial.lineId);
++  const [lineId, setLineId] = useState<string | null>(initial.lineId ?? "");
+   const [nodeId, setNodeId] = useState<string | null>(initial.nodeId);
+   const [worldPane, setWorldPane] = useState<WorldPane>("setting");
+   const [settingView, setSettingView] = useState<SettingView>("concept");
+```
+
+**守卫本身一行没动。** 只把那个转换点放回去。
+
+### 命令
+
+```
+npx vitest run src/variants/VariantA.test.tsx -t "sends nothing at all"
+```
+
+### 原始输出
+
+```
+ RUN  v4.1.10 /Users/froyo/.orca/worktrees/NavelStarReload/wtw-fe-w1-onboarding/frontend
+
+ ❯ src/variants/VariantA.test.tsx (48 tests | 1 failed | 47 skipped) 1660ms
+     × sends nothing at all when the package has no story line 1657ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/variants/VariantA.test.tsx > 空包上的插入位 > sends nothing at all when the package has no story line
+AssertionError: expected [ { url: '/api/plan-nodes', …(2) } ] to deeply equal []
+
+- Expected
++ Received
+
+- []
++ [
++   {
++     "body": {
++       "body": "",
++       "id": "01M1GCJJPZXY1YH13NZQR734E7",
++       "lineId": "",
++       "parentId": null,
++       "position": 0,
++       "timePointId": null,
++       "title": "新节点",
++     },
++     "method": "POST",
++     "url": "/api/plan-nodes",
++   },
++ ]
+```
+
+**这条是 A-乙 有没有白改的判据，答案是没有白改**：守卫在原地，只把 `""` 放回去，
+那一发 `lineId: ""` 的 POST 就又出去了。也就是说守卫挡住的不是「null」这个拼法，
+是「没有线可写」这件事本身——而 `""` 会把这件事伪装成「有一个 id」。
+
+---
+
+## M2　`patchWork` 的 `send` 换成只改本地 state 的 no-op
+
+**判据**：AC2 必红在「一个请求都没发过」。
+
+「只改本地 state」在这里就是**把 `workTitleSlot.write(...)` 整块摘掉**——留下的
+`setTitle(title)` 正是那个 no-op 实现：屏幕上作品名照样变了，和真发出去分毫不差。
+
+### diff
+
+```diff
+--- a/src/session.tsx
++++ b/src/session.tsx
+@@ -1752,11 +1752,6 @@
+     const title = rawTitle.trim();
+     if (title === "") return;
+     setTitle(title);
+-    workTitleSlot.write({
+-      send: () => patchWork({ title }),
+-      confirm: () => title,
+-      describe: { scope: "作品", subject: title, action: "update" },
+-    });
+   };
+```
+
+### 命令
+
+```
+npx vitest run src/variants/Onboarding.test.tsx -t "renames the work over the wire"
+```
+
+### 原始输出
+
+```
+ RUN  v4.1.10 /Users/froyo/.orca/worktrees/NavelStarReload/wtw-fe-w1-onboarding/frontend
+
+ ❯ src/variants/Onboarding.test.tsx (5 tests | 1 failed | 4 skipped) 116ms
+     × renames the work over the wire, not just on screen 116ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/variants/Onboarding.test.tsx > 空包开工引导 > renames the work over the wire, not just on screen
+AssertionError: expected [] to deeply equal [ { url: '/api/work', …(2) } ]
+
+- Expected
++ Received
+
+- [
+-   {
+-     "body": {
+-       "title": "青绫记",
+-     },
+-     "method": "PATCH",
+-     "url": "/api/work",
+-   },
+- ]
++ []
+
+ ❯ src/variants/Onboarding.test.tsx:79:33
+     77|     await settleWrites();
+     78|
+     79|     expect(requestsTo("/work")).toEqual([
+       |                                 ^
+     80|       { url: "/api/work", method: "PATCH", body: { title: "青绫记" } },
+     81|     ]);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 4 skipped (5)
+```
+
+**红在请求上，不在屏幕上**：`+[]` 就是「一发都没有」。测试最后那句
+`session().planWork.title` 在变异下**照样是绿的**——这正是这条判据存在的理由。
+
+---
+
+## M3　建线之后那句 `setLineId` 去掉
+
+**判据**：AC3 必红在 `session.lineId` 仍不是新线的 id。
+
+### diff
+
+```diff
+--- a/src/session.tsx
++++ b/src/session.tsx
+@@ -1778,7 +1778,6 @@
+       color: firstStoryLineColor,
+     };
+     setStoryLines([...storyLinesRef.current, { ...line }]);
+-    setLineId(id);
+     storyLineSlot.write({
+       // 四个字段全是必填（后端 `StoryLineCreate`），逐个点名而不是把 `line` 摊
+       // 开：日后给领域对象加字段不会顺手捎进请求里。同 `insertPlanNode`。
+```
+
+### 命令
+
+```
+npx vitest run src/variants/Onboarding.test.tsx -t "creates a story line and selects it"
+```
+
+### 原始输出
+
+```
+ RUN  v4.1.10 /Users/froyo/.orca/worktrees/NavelStarReload/wtw-fe-w1-onboarding/frontend
+
+ ❯ src/variants/Onboarding.test.tsx (5 tests | 1 failed | 4 skipped) 77ms
+     × creates a story line and selects it 77ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/variants/Onboarding.test.tsx > 空包开工引导 > creates a story line and selects it
+AssertionError: expected null to be '01M1GECRPRCV72GA1MRWYTACE8' // Object.is equality
+
+- Expected:
+"01M1GECRPRCV72GA1MRWYTACE8"
+
++ Received:
+null
+
+ ❯ src/variants/Onboarding.test.tsx:110:30
+    108|     });
+    109|     // 建完切过去。这一句红了就说明「新建」只做了一半。
+    110|     expect(session().lineId).toBe(sent[0].body.id);
+       |                              ^
+    111|   });
+    112|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 4 skipped (5)
+```
+
+**请求那半截全绿，红的只有选中那半截**——`POST /story-lines` 照发，`lineId` 还是
+`null`。也就是说这条判据管的确实是「建完切过去」，不是「建线发得出去」。
+
+## M7　`+新建章` 的 `onClick` 摘掉
+
+**判据**：AC5 必红。这条的红态**本来就在**——今天那个按钮就没有 `onClick`，是个
+装饰件；所以这条变异做的是把它放回今天的样子。
+
+### diff
+
+```diff
+--- a/src/variants/VariantAWrite.tsx
++++ b/src/variants/VariantAWrite.tsx
+@@ -425,7 +425,6 @@
+             `insertPlanNode` 的规矩给一个默认名，作者随后再改。 */}
+         <button
+           type="button"
+-          onClick={() => session.createChapter("新的一章")}
+           className={`flex w-full items-center gap-2 rounded-lg border border-dashed border-[#cfc4b8] px-3 py-2 text-left text-[13px] text-[#a09284] hover:bg-white/50 ${
+             dimmed ? "pointer-events-none opacity-35" : ""
+           }`}
+```
+
+### 命令
+
+```
+npx vitest run src/variants/Onboarding.test.tsx -t "creates the first chapter and opens it"
+```
+
+### 原始输出
+
+```
+ RUN  v4.1.10 /Users/froyo/.orca/worktrees/NavelStarReload/wtw-fe-w1-onboarding/frontend
+
+ ❯ src/variants/Onboarding.test.tsx (5 tests | 1 failed | 4 skipped) 78ms
+     × creates the first chapter and opens it 77ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/variants/Onboarding.test.tsx > 空包开工引导 > creates the first chapter and opens it
+AssertionError: expected [] to have a length of 1 but got +0
+
+- Expected
++ Received
+
+- 1
++ 0
+
+ ❯ src/variants/Onboarding.test.tsx:127:18
+    125|
+    126|     const sent = requestsTo("/chapters");
+    127|     expect(sent).toHaveLength(1);
+       |                  ^
+    128|     expect(sent[0].method).toBe("POST");
+    129|     expect(sent[0].body).toEqual({
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 4 skipped (5)
+```
+
+---
+
+## M8　侧栏「未分卷」桶去掉
+
+**判据**：AC6 必红在「侧栏里找不到这一章」。
+
+第一版这条**红错了地方**：测试先断言「未分卷」那个桶头在，桶一去掉就先红在标题
+上——而判据说的是**那一章找不到**。把取行那一句挪到桶头断言之前，红才落在该落
+的地方。下面是挪之后重跑的。
+
+### diff
+
+```diff
+--- a/src/variants/VariantAWrite.tsx
++++ b/src/variants/VariantAWrite.tsx
+@@ -108,9 +108,6 @@
+         (item) => item.volumeId === volume.id,
+       ),
+     })),
+-    ...(orphanChapters.length === 0
+-      ? []
+-      : [{ key: "未分卷", title: "未分卷", chapters: orphanChapters }]),
+   ];
+```
+
+### 命令
+
+```
+npx vitest run src/variants/Onboarding.test.tsx -t "puts that chapter in the tree"
+```
+
+### 原始输出
+
+（中间那一大段 `Here are the accessible roles:` 的 DOM 转储略去，其余原样）
+
+```
+ RUN  v4.1.10 /Users/froyo/.orca/worktrees/NavelStarReload/wtw-fe-w1-onboarding/frontend
+
+ ❯ src/variants/Onboarding.test.tsx (5 tests | 1 failed | 4 skipped) 151ms
+     × puts that chapter in the tree where it can be clicked 150ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/variants/Onboarding.test.tsx > 空包开工引导 > puts that chapter in the tree where it can be clicked
+TestingLibraryElementError: Unable to find an accessible element with the role "button" and name `/^[▼·]\s*新的一章/`
+
+Here are the accessible roles:
+    ……
+ ❯ src/variants/Onboarding.test.tsx:155:24
+    153|     // `VariantA.test.tsx` 的取法）；正文区里也有一个名字带章名的按钮，那是
+    154|     // 「添加说明文本」，不是树上的行。
+    155|     const row = screen.getByRole("button", { name: /^[▼·]\s*新的一章/ });
+       |                        ^
+    156|     // 点得到，且点完落回的还是这一章。
+    157|     fireEvent.click(row);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 4 skipped (5)
+```
+
+**这一章发得出去、存得下来，只是树上没有它**——没有「未分卷」那个桶，新章的
+`volumeId: null` 就落不进任何一组，是个只有重开作品才发现的洞。
+
+---
+
+## M9　空态分支删掉
+
+**判据**：AC7 必红。
+
+### diff
+
+```diff
+--- a/src/variants/VariantAWrite.tsx
++++ b/src/variants/VariantAWrite.tsx
+@@ -152,34 +152,6 @@
+             它们的复制品——起名那个也长在顶栏、建线那个也长在计划页的「线」侧栏，
+             非空包里照样改得到（见 `Onboarding.tsx`）。第三件事就是下面那个常驻的
+             〔＋新建章〕，不在这里再做一个。 */}
+-        {session.planWork.volumes.length === 0 &&
+-          session.planWork.chapters.length === 0 && (
+-            <div
+-              data-testid="empty-onboarding"
+-              className="mb-3 rounded-xl border border-dashed border-[#d8cfc4] bg-white/50 px-3 py-3"
+-            >
+-              <p className="text-[13px] leading-6 text-[#a1968b]">
+-                还没有卷章。这个包是空的——从下面三件事里挑一件开始，顺序随你。
+-              </p>
+-              …（整块 25 行，起名 / 建线 / 建章三小节）
+-            </div>
+-          )}
+         {buckets.map((bucket) => (
+```
+
+### 命令
+
+```
+npx vitest run src/variants/Onboarding.test.tsx -t "puts all three ways to start"
+```
+
+### 原始输出
+
+```
+ RUN  v4.1.10 /Users/froyo/.orca/worktrees/NavelStarReload/wtw-fe-w1-onboarding/frontend
+
+ ❯ src/variants/Onboarding.test.tsx (5 tests | 1 failed | 4 skipped) 25ms
+     × puts all three ways to start on the empty tree 25ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/variants/Onboarding.test.tsx > 空包开工引导 > puts all three ways to start on the empty tree
+TestingLibraryElementError: Unable to find an element by: [data-testid="empty-onboarding"]
+
+Ignored nodes: comments, script, style
+ ❯ src/variants/Onboarding.test.tsx:175:26
+    173|     openEmpty("write");
+    174|
+    175|     const block = screen.getByTestId("empty-onboarding");
+       |                          ^
+    176|     expect(
+    177|       within(block).getByRole("button", { name: "给作品起名" }),
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 4 skipped (5)
+```
+
+**这条断言的是控件，不是文案**：块内取的是〔给作品起名〕那个按钮和〔新建故事线〕
+那个输入框。只把三小节的字删成一句话、控件留着，它不红；把控件拿掉，不管文案写
+得多好看，它都红。
+
+---
+
+# 返修 r1（2026-09-02，评审 F1/F2 之后）
+
+派工单：`wire-the-writes:.trellis/tasks/09-02-empty-package-onboarding/dispatch/fe-s1234-rework-r1.md`
+评审报告：`wtw-fe-w1-onboarding-review:.trellis/tasks/09-02-empty-package-onboarding/research/fe-s1234-review.md`
+返修基线：`129260f`。
+
+| 判据 | 绿 | 红（变异） | 提交 |
+| --- | --- | --- | --- |
+| AC9 | `src/variants/Onboarding.test.tsx`「makes the first insert slot work once a line exists」 | M11 | 见下 |
+
+## M11　计划页的活动线改回一份「只在挂载时取一次」的局部 state
+
+**这条的红态一开始不用造——它就是返修前的原状态**（评审 F1 复现到的那个）。
+下面记的是**在修好之后的树上**重新把它造回来的那一次：只有这样才知道守卫是这次
+真的咬住了，而不是碰巧被别的改动带绿的。
+
+### diff
+
+```diff
+--- a/src/variants/VariantA.tsx
++++ b/src/variants/VariantA.tsx
+-  const activeLineId = focusNode?.lineId ?? session.lineId;
++  const [lineFilter] = useState<string | null>(session.lineId);
++  const activeLineId = focusNode?.lineId ?? lineFilter;
+```
+
+### 命令
+
+```
+npx vitest run src/variants/Onboarding.test.tsx -t "makes the first insert slot work" --no-file-parallelism
+```
+
+### 原始输出
+
+```
+ RUN  v4.1.10 /Users/froyo/.orca/worktrees/NavelStarReload/wtw-fe-w1-onboarding/frontend
+
+ ❯ src/variants/Onboarding.test.tsx (6 tests | 1 failed | 5 skipped) 89ms
+     × makes the first insert slot work once a line exists 89ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/variants/Onboarding.test.tsx > 空包开工引导 > makes the first insert slot work once a line exists
+AssertionError: expected [] to have a length of 1 but got +0
+
+- Expected
++ Received
+
+- 1
++ 0
+
+ ❯ src/variants/Onboarding.test.tsx:140:18
+    138|
+    139|     const sent = requestsTo("/plan-nodes");
+    140|     expect(sent).toHaveLength(1);
+       |                  ^
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 5 skipped (6)
+```
+
+红在**「一条都没发」**，与派工单指定的红法、与评审探针的失败点（请求数为 0）一致。
+
+### 为什么是删状态而不是加同步
+
+评审给了两条路：「让计划页的活动线来源于会话当前线」或「在建线时同步 `lineFilter`」。
+选前者。`lineFilter` 和 `session.lineId` 从来就是同一件事的两份抄本——两个切线的
+入口（线的胶囊、`selectFromTree`）一直是两个 setter 成对调的，所以它一直看着是对的，
+直到这一波多出**第三个**切线的人（`createStoryLine`）。加一句同步只治这第三个入口；
+删掉那份抄本，治的是往后每一个入口。删完 `setLineFilter` 的两处调用一并消失，
+`activeLineId` 仍是 `string | null`，AC1 那个写入边界的硬守卫一个字没动。
+
+### AC1 与 AC9 成对，这里验一次
+
+同一次运行里两条都在：`VariantA.test.tsx`（AC1，空包不发）与 `Onboarding.test.tsx`
+（AC9，建了线就发）。
+
+```
+npx vitest run src/variants/Onboarding.test.tsx src/variants/VariantA.test.tsx --no-file-parallelism
+ Test Files  2 passed (2)
+      Tests  54 passed (54)
+```
+
+同一条命令**在 M11 之下**再跑一次——红的只有 AC9 那一条，AC1 照旧绿：
+
+```
+ FAIL  src/variants/Onboarding.test.tsx > 空包开工引导 > makes the first insert slot work once a line exists
+AssertionError: expected [] to have a length of 1 but got +0
+
+ Test Files  1 failed | 1 passed (2)
+      Tests  1 failed | 53 passed (54)
+```
+
+这就是重点：M11 正是那个「永远不发」的形态，**只有 AC1 的时候它一路绿**。
+两条一起，才把守卫钉成「守的是没有线，而不是守死了」。
+
+---
+
+| 判据 | 绿 | 红（变异） | 提交 |
+| --- | --- | --- | --- |
+| AC10 | `src/variants/VariantAWrite.test.tsx`「非空包里的〔＋新建章〕」两条 | M12 / M13 | 见下 |
+
+判据分两条写，因为规则本身有两半：**进卷的要进卷、卷外的要仍在卷外**。
+样例书里一章都不在卷外，所以后半句自带一个只多两章的包
+（`workWithLooseChapters`：卷外「番外 断简」0、「番外 残页」1）。
+
+## M12　落点改回无条件 `volumeId: null`（返修前的原状态）
+
+### diff
+
+```diff
+--- a/src/session.tsx
++++ b/src/session.tsx
+-    const current = chaptersRef.current.find((item) => item.id === chapterId);
+-    const volumeId: string | null = current?.volumeId ?? null;
++    const volumeId: string | null = null;
+-    const position =
+-      current !== undefined && current.volumeId !== null
+-        ? current.position + 1
+-        : chaptersRef.current.filter((item) => item.volumeId === null).length;
++    const position = chaptersRef.current.filter(
++      (item) => item.volumeId === volumeId,
++    ).length;
+```
+
+### 命令
+
+```
+npx vitest run src/variants/VariantAWrite.test.tsx -t "非空包里的〔＋新建章〕" --no-file-parallelism
+```
+
+### 原始输出
+
+```
+ ❯ src/variants/VariantAWrite.test.tsx (56 tests | 1 failed | 54 skipped) 263ms
+     × puts the new chapter in the volume the author is writing in 189ms
+
+ FAIL  src/variants/VariantAWrite.test.tsx > 非空包里的〔＋新建章〕 > puts the new chapter in the volume the author is writing in
+AssertionError: expected null to be 'v1' // Object.is equality
+
+- Expected:
+"v1"
+
++ Received:
+null
+
+ ❯ src/variants/VariantAWrite.test.tsx:974:35
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 1 passed | 54 skipped (56)
+```
+
+红在**「新章的 volumeId 是 null 而不是当前章那一卷」**——正是评审 F2 描述的现象。
+这条的红态就是返修前的原状态，与 M11 同理，这里是在修好之后重新造出来的那一次。
+
+## M13　落点改成「无条件取第一个卷、位置接在当前章后面」
+
+**这条是派工单点名要防的那个假绿**，也是后半句判据存在的全部理由。
+
+### diff
+
+```diff
+--- a/src/session.tsx
++++ b/src/session.tsx
+-    const current = chaptersRef.current.find((item) => item.id === chapterId);
+-    const volumeId: string | null = current?.volumeId ?? null;
++    const volumeId: string | null = work.volumes[0]?.id ?? null;
++    const current = chaptersRef.current.find((item) => item.id === chapterId);
+     const position =
+-      current !== undefined && current.volumeId !== null
++      current !== undefined
+         ? current.position + 1
+-        : chaptersRef.current.filter((item) => item.volumeId === null).length;
++        : chaptersRef.current.filter((item) => item.volumeId === volumeId).length;
+```
+
+### 命令
+
+同上。
+
+### 原始输出
+
+```
+ ❯ src/variants/VariantAWrite.test.tsx (56 tests | 1 failed | 54 skipped) 265ms
+     × keeps a chapter outside the volumes when the current one is outside too 75ms
+
+ FAIL  src/variants/VariantAWrite.test.tsx > 非空包里的〔＋新建章〕 > keeps a chapter outside the volumes when the current one is outside too
+AssertionError: expected 'v1' to be null
+
+- Expected:
+null
+
++ Received:
+"v1"
+
+ ❯ src/variants/VariantAWrite.test.tsx:995:35
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 1 passed | 54 skipped (56)
+```
+
+**「1 failed | 1 passed」这一行是这条记录的重点**：前半句那条测试在 M13 之下
+**照旧是绿的**（样例书的第一个卷正好就是当前章那一卷），红的只有后半句那条。
+只写「进卷」一条判据的话，这个把所有新章都塞进第一个卷的实现能一路绿着交出去。
+
+顺带记一次更粗的变体：把 `volumeId` 取第一个卷、`position` 仍按卷内条数数
+（即只改 `volumeId` 那一行），两条同时红——前半句红在 `expected 6 to be 3`，
+后半句红在 `expected 'v1' to be null`。粗的那个变体两条都咬得到，所以它不足以
+说明后半句是必要的；M13 才是。
+
+## 落点改对之后，本地那一份也要落在同一个地方
+
+`insertChapterAt`（`src/model.ts`）是这次新加的：读章的那几处
+（`pickers.ts` 的 `chapterPickerRows`、`VariantAWrite.tsx` 的分卷桶）都按
+`work.chapters` 的**数组顺序**取，没有一处像 `rootNodesOf` 那样先按 `position`
+排过。所以插在卷中间的一章，只把 `position` 写对、把对象追加到数组末尾是不够的
+——包里排在中间、屏幕上挂在卷末，两边对同一次新建给出不同答案。发出去的
+`position` 同 `insertPlanNode`，是**落定之后**读回来的那个数，不在这里再夹一次。
+
+### 全量
+
+```
+npx vitest run --no-file-parallelism
+ Test Files  25 passed (25)
+      Tests  797 passed (797)
+```
+
+---
+
+## 返修后的全量 `verify`（AC8 重新成立）
+
+基线 `129260f` → 返修 `b2c54d4`。命令：`cd frontend && npm run verify`，退出码 0。
+
+```
+> navelstar-frontend@0.1.0 verify
+> npm run api:check && npm run typecheck && npm run test:run && npm run build
+
+> navelstar-frontend@0.1.0 api:check
+> node scripts/openapi.mjs --check
+
+src/api/schema.ts matches the backend's OpenAPI document.
+
+> navelstar-frontend@0.1.0 typecheck
+> tsc --noEmit
+
+> navelstar-frontend@0.1.0 test:run
+> vitest run
+
+ RUN  v4.1.10 /Users/froyo/.orca/worktrees/NavelStarReload/wtw-fe-w1-onboarding/frontend
+
+ Test Files  25 passed (25)
+      Tests  797 passed (797)
+   Start at  20:03:03
+   Duration  11.59s (transform 2.05s, setup 3.20s, import 2.96s, tests 60.35s, environment 15.39s)
+
+> navelstar-frontend@0.1.0 build
+> vite build
+
+vite v7.3.6 building client environment for production...
+transforming...
+✓ 57 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.72 kB │ gzip:   0.39 kB
+dist/assets/index-C0wlGyw0.css   52.75 kB │ gzip:  10.45 kB
+dist/assets/index-NLLC4ZBg.js   430.08 kB │ gzip: 132.16 kB
+✓ built in 526ms
+```
+
+794 → 797：AC9 一条、AC10 两条。
+
+**`api:check` 的那句话不变**：它说的仍是「和**这棵树的**后端对得上」，而这棵树的
+后端还没有 `POST /chapters`，所以手写的 `ChapterCreateBody` 照旧不在它的覆盖里。
+这一条从 `129260f` 起就在，返修没有改变它——见上面「一处卡住的地方」。
+
+---
+
+# 二、后端 S0 建章端点（`wtw-be-w1-create-chapter`）
+
+M4 / M5 / M6 三条来自实现树；另有独立评审（`wtw-be-w1-create-chapter-review` @ `4f8ab98`）
+亲手复现的 N1 / N2 / N3，记在那棵树的 `research/be-s0-review-findings.md` 里。
+
 ## M4 — remove chapter id validation
 
 变异：删除 `create_chapter` 中 `_validate_id` 调用。

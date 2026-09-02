@@ -1,0 +1,131 @@
+import { useEffect, useRef, useState } from "react";
+import { useSession } from "../session";
+
+/**
+ * 空包开工引导的两个能力控件。
+ *
+ * **一处实现，两处摆放**，这是岔路 C-甲 的整个要点：三件事都做成**常驻能力**，
+ * 空包时把它们摆到显眼处，而不是做一个只在空包里存在的模态向导。向导专属的话，
+ * 「非空包里改不了名」就是一个新洞——而且向导一旦被跳过就回不来，作者退回白屏，
+ * 那正是这一波要治的病。
+ *
+ * 所以这两个控件各自有两个摆放点：
+ *
+ * - `WorkTitleField`　顶栏那个书名（常驻，任何包任何界面都改得到）＋ 空包的结构树；
+ * - `NewStoryLineField`　计划页「线」侧栏（常驻）＋ 空包的结构树。
+ *
+ * 第三件事——建章——本来就是常驻按钮（`VariantAWrite.tsx` 的〔＋新建章〕），
+ * 这一波只是把 `onClick` 接上，不需要在这里再做一个。
+ */
+
+/**
+ * 起名（AC2）。点一下变成输入框，回车或失焦确认，Esc 取消。
+ *
+ * 空标题不发——那一层挡在 `session.setWorkTitle` 里，不在这里：挡两遍就是两份
+ * 规则，而屏幕这一半只该管「作者打了什么、什么时候算确认」。
+ */
+export function WorkTitleField({
+  className = "",
+  inputClassName = "",
+}: {
+  className?: string;
+  inputClassName?: string;
+}) {
+  const session = useSession();
+  const [draft, setDraft] = useState<string | null>(null);
+  const editing = draft !== null;
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!editing) return;
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  }, [editing]);
+
+  const commit = () => {
+    if (draft === null) return;
+    session.setWorkTitle(draft);
+    setDraft(null);
+  };
+
+  if (!editing) {
+    return (
+      <button
+        type="button"
+        aria-label="给作品起名"
+        onClick={() => setDraft(session.planWork.title)}
+        className={`truncate text-left ${className}`}
+      >
+        {session.planWork.title}
+      </button>
+    );
+  }
+
+  return (
+    <input
+      ref={inputRef}
+      aria-label="作品名"
+      value={draft}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          commit();
+        }
+        if (event.key === "Escape") setDraft(null);
+      }}
+      className={`min-w-0 bg-transparent outline-none ${inputClassName}`}
+    />
+  );
+}
+
+/**
+ * 建线（AC3）。形状照结构树里那个「添加节奏」——同一个应用里「打个名字按确认」
+ * 只该有一种手感。
+ *
+ * 建完 `session.createStoryLine` 会把 `session.lineId` 指到新线上；那一句在会话
+ * 里，不在这里，理由同上：切过去是这次新建的一部分，不是某个界面的礼貌。
+ */
+export function NewStoryLineField({ className = "" }: { className?: string }) {
+  const session = useSession();
+  const [title, setTitle] = useState("");
+
+  const create = () => {
+    const next = title.trim();
+    if (next === "") return;
+    session.createStoryLine(next);
+    setTitle("");
+  };
+
+  return (
+    <div
+      className={`flex items-center gap-2 rounded-md border border-dashed border-[#cfc4b8] px-2 py-1.5 ${className}`}
+    >
+      <span className="w-2.5 text-center text-[14px] text-[#b29f89]">＋</span>
+      <input
+        aria-label="新建故事线"
+        value={title}
+        onChange={(event) => setTitle(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            create();
+          }
+          if (event.key === "Escape") setTitle("");
+        }}
+        placeholder="新建故事线"
+        className="min-w-0 flex-1 bg-transparent text-[12px] text-[#6f655c] outline-none placeholder:text-[#aa9e92]"
+      />
+      <button
+        type="button"
+        aria-label="确认新建故事线"
+        disabled={title.trim() === ""}
+        onClick={create}
+        className="grid h-5 w-5 place-items-center rounded-md text-[14px] text-[#8e651f] disabled:text-[#b9aea3]"
+      >
+        {title.trim() === "" ? "—" : "✓"}
+      </button>
+    </div>
+  );
+}

@@ -1,0 +1,219 @@
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { emptyWork } from "../fixture";
+import { SessionProvider, useSession, type Session } from "../session";
+import type { Surface } from "../types";
+import { VariantA } from "./VariantA";
+
+/**
+ * 空包上作者能做的三件事：起名（AC2）、建线（AC3）、建章（AC5、AC6），外加
+ * 「三个入口都在」（AC7）。
+ *
+ * 五条判据放在一个文件里，是因为它们问的是**同一件事的五个面**——一个刚建出来
+ * 的空包，作者按下去有没有东西真的发生。拆到 `VariantA.test.tsx` 和
+ * `VariantAWrite.test.tsx` 两边，读的人要跳两个文件才凑得齐这一个故事。
+ * AC1（插入位一个请求都不发）留在 `VariantA.test.tsx`：那条问的是计划页那个插入
+ * 位的写入边界，不是开工引导。
+ */
+
+/** 写入排在队列里发，所以断言之前要把队列跑完。同 `session.test.tsx:380`。 */
+async function settleWrites() {
+  await act(async () => {
+    for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+  });
+}
+
+/** 默认写入桩本身就是一个 `vi.fn`（`test-setup.ts`），发过什么直接从它身上读。 */
+function requestsTo(path: string) {
+  return vi
+    .mocked(globalThis.fetch)
+    .mock.calls.map(([input, init]) => ({
+      url: String(input),
+      method: (init?.method ?? "GET").toUpperCase(),
+      body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+    }))
+    .filter((sent) => sent.url.includes(path));
+}
+
+/**
+ * 打开一个空包。
+ *
+ * 会话按引用取：`useSession()` 每次渲染换一个新对象，交互之后要读的是**当时**
+ * 那一个，不是第一次渲染留下的快照。
+ */
+function openEmpty(surface: Surface) {
+  const seen: { current: Session | null } = { current: null };
+  function Capture() {
+    seen.current = useSession();
+    return null;
+  }
+  render(
+    <SessionProvider work={emptyWork} initialSurface={surface}>
+      <Capture />
+      <VariantA />
+    </SessionProvider>,
+  );
+  return () => {
+    if (seen.current === null) throw new Error("session missing");
+    return seen.current;
+  };
+}
+
+describe("空包开工引导", () => {
+  /**
+   * AC2。盯的是**发出去的那一发**：只改本地 state 的实现在屏幕上和这个一模一样，
+   * 区别只在有没有一个 `PATCH /work` 出去过。
+   */
+  it("renames the work over the wire, not just on screen", async () => {
+    const session = openEmpty("plan");
+
+    fireEvent.click(screen.getByRole("button", { name: "给作品起名" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "作品名" }), {
+      target: { value: "青绫记" },
+    });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "作品名" }), {
+      key: "Enter",
+    });
+    await settleWrites();
+
+    expect(requestsTo("/work")).toEqual([
+      { url: "/api/work", method: "PATCH", body: { title: "青绫记" } },
+    ]);
+    expect(session().planWork.title).toBe("青绫记");
+  });
+
+  /**
+   * AC3。两半缺一不可：建出来的线要发得出去，**并且当场就是选中的那一条**。
+   * 不切过去的话，作者建完一条线，屏幕上什么都没变——和没建是同一个样子。
+   */
+  it("creates a story line and selects it", async () => {
+    const session = openEmpty("plan");
+
+    fireEvent.change(screen.getByRole("textbox", { name: "新建故事线" }), {
+      target: { value: "主线" },
+    });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "新建故事线" }), {
+      key: "Enter",
+    });
+    await settleWrites();
+
+    const sent = requestsTo("/story-lines");
+    expect(sent).toHaveLength(1);
+    expect(sent[0].method).toBe("POST");
+    expect(sent[0].body).toEqual({
+      id: expect.any(String),
+      position: 0,
+      title: "主线",
+      color: expect.any(String),
+    });
+    // 建完切过去。这一句红了就说明「新建」只做了一半。
+    expect(session().lineId).toBe(sent[0].body.id);
+  });
+
+  /**
+   * AC9。和 `VariantA.test.tsx` 那条 AC1 是一对，必须同时在：AC1 说「没有线的
+   * 时候不发」，AC9 说「建了线就得发」。只有 AC1 的时候，一个「永远不发」的守卫
+   * 也照样绿——两条一起才把它钉成**守的是没有线，而不是守死了**。
+   *
+   * 上一条（AC3）看的是 `session.lineId`，而插入位发不发请求看的是计划页自己
+   * 那份活动线。两者曾经是两份状态，`session.lineId` 指过去了、计划页没跟上，
+   * 于是 AC3 绿着、插入位一个请求都不发。这条盯的就是那道缝。
+   */
+  it("makes the first insert slot work once a line exists", async () => {
+    openEmpty("plan");
+
+    fireEvent.change(screen.getByRole("textbox", { name: "新建故事线" }), {
+      target: { value: "主线" },
+    });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "新建故事线" }), {
+      key: "Enter",
+    });
+    await settleWrites();
+    const lineId = requestsTo("/story-lines")[0].body.id;
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "在第 1 个位置插入节点" }),
+    );
+    await settleWrites();
+
+    const sent = requestsTo("/plan-nodes");
+    expect(sent).toHaveLength(1);
+    // 发的是新线的 id：既不是 `""`（那是 A-乙 之前那个会换回 404 的写法），
+    // 也不是 null。
+    expect(sent[0].body.lineId).toBe(lineId);
+  });
+
+  /**
+   * AC5。这个按钮**本来就没有 `onClick`**——一个装饰件。所以这条测试的红态是
+   * 当前形态，不需要人为造：把 `onClick` 摘掉，它当场回到红。
+   *
+   * 「切过去」和上一条同理，而且这里更要紧：建完不切，屏幕上和那个装饰按钮
+   * 分毫不差。
+   */
+  it("creates the first chapter and opens it", async () => {
+    const session = openEmpty("write");
+
+    fireEvent.click(screen.getByRole("button", { name: /新建章/ }));
+    await settleWrites();
+
+    const sent = requestsTo("/chapters");
+    expect(sent).toHaveLength(1);
+    expect(sent[0].method).toBe("POST");
+    expect(sent[0].body).toEqual({
+      id: expect.any(String),
+      // 第一章没有卷可进，落在「未分卷」里（岔路 B-甲）。
+      volumeId: null,
+      position: 0,
+      title: "新的一章",
+    });
+    expect(session().chapterId).toBe(sent[0].body.id);
+  });
+
+  /**
+   * AC6。建出来不等于**看得见**：新章的 `volumeId` 是 `null`，侧栏原本只按卷
+   * 分组渲染，没有「未分卷」那个桶的话，这一章发得出去、存得下来，却在树上
+   * 找不到——一个只有重开作品才发现的洞。
+   */
+  it("puts that chapter in the tree where it can be clicked", async () => {
+    const session = openEmpty("write");
+
+    fireEvent.click(screen.getByRole("button", { name: /新建章/ }));
+    await settleWrites();
+    const created = session().chapterId;
+
+    // 先取那一行——这条判据说的就是「侧栏里找得到它」，所以桶没了要红在这里，
+    // 不是红在桶的标题上。结构树里那一行是以游标开头的那个（同
+    // `VariantA.test.tsx` 的取法）；正文区里也有一个名字带章名的按钮，那是
+    // 「添加说明文本」，不是树上的行。
+    const row = screen.getByRole("button", { name: /^[▼·]\s*新的一章/ });
+    // 点得到，且点完落回的还是这一章。
+    fireEvent.click(row);
+    expect(session().chapterId).toBe(created);
+    // 它落在「未分卷」那个桶里（岔路 B-甲）。
+    expect(screen.getByText("未分卷")).toBeInTheDocument();
+  });
+
+  /**
+   * AC7。断言的是**控件**，不是那句文案：一句「这个包是空的」谁都写得出来，
+   * 而作者要的是三件事按得下去。
+   *
+   * 三件事在屏幕上不在一处——起名和建线摆进空态那一块，建章就是它下面那个
+   * 常驻按钮（岔路 C-甲：一处实现，两处摆放，不做只在空包里存在的向导）。
+   * 所以前两条限定在空态块内取：顶栏那个起名控件是常驻的，不限定的话空态块
+   * 整块删掉它照样能取到。
+   */
+  it("puts all three ways to start on the empty tree", () => {
+    openEmpty("write");
+
+    const block = screen.getByTestId("empty-onboarding");
+    expect(
+      within(block).getByRole("button", { name: "给作品起名" }),
+    ).toBeInTheDocument();
+    expect(
+      within(block).getByRole("textbox", { name: "新建故事线" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /新建章/ }),
+    ).toBeInTheDocument();
+  });
+});

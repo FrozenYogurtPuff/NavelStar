@@ -311,6 +311,46 @@ export function insertNodeAt(
 }
 
 /**
+ * Inserts one chapter into its volume and keeps that volume's positions
+ * contiguous. `position` is clamped to the volume's ends, the same way
+ * `insertNodeAt` clamps to a sibling group.
+ *
+ * **和 `insertNodeAt` 有一处不同：新的一章要落在数组里的位置上，不只是把
+ * `position` 写对。** 读章的那几处都是按 `work.chapters` 的数组顺序取的
+ * （`chapterPickerRows` 的卷内那一段、`VariantAWrite.tsx` 的分卷桶），没有一处
+ * 像 `rootNodesOf` / `childrenOf` 那样先按 `position` 排过。只改 `position` 而把
+ * 新章追加在数组末尾，它在包里排在卷中间、在屏幕上却挂在卷末——两边对同一次
+ * 新建给出不同的答案。
+ */
+export function insertChapterAt(
+  chapters: readonly Chapter[],
+  chapter: Chapter,
+  position: number,
+): Chapter[] {
+  // 按 `volumeId` 严格分组，与后端那条 `volume_id IS ?` 的作用域谓词同一口径
+  // （任务 `design.md §4.1`）。侧栏的「未分卷」桶还会把卷 id 认不出来的章一起
+  // 收进去，那是显示上的收容，不是编号的分组。
+  const sameVolume = (item: Chapter) => item.volumeId === chapter.volumeId;
+  const siblings = chapters.filter(sameVolume);
+  const target = Math.max(0, Math.min(position, siblings.length));
+  const inserted = { ...chapter, position: target };
+  const shifted = chapters.map((item) =>
+    sameVolume(item) && item.position >= target
+      ? { ...item, position: item.position + 1 }
+      : item,
+  );
+  const anchor = siblings[target];
+  const at =
+    anchor === undefined
+      ? // 这一卷的末尾。卷与卷之间的先后由 `volumes` 定，所以这里只要不越过本卷
+        // 最后一章即可；一章都还没有的卷就落在数组开头。
+        shifted.reduce((last, item, index) => (sameVolume(item) ? index : last), -1) + 1
+      : shifted.findIndex((item) => item.id === anchor.id);
+  shifted.splice(at, 0, inserted);
+  return shifted;
+}
+
+/**
  * Moves a node to one of the insertion slots around its siblings. `targetSlot`
  * is measured against the pre-move list, so a group of three has four slots.
  */
