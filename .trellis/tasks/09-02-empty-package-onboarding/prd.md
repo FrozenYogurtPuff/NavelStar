@@ -72,41 +72,47 @@
 
 每条都写成「**让 X 发生，测试必须红**」。只写「加一条关于空包的断言」不算数。
 
-- [ ] **AC1**　空包渲染计划页，点第 0 个插入位：**一个 `POST /plan-nodes` 都没有发出**。
+- [x] **AC1**　空包渲染计划页，点第 0 个插入位：**一个 `POST /plan-nodes` 都没有发出**。
       **红法**：把 R1 的守卫去掉，让 `insert` 恢复无条件调用 →
       这条必须红，且**红在「发出了一个 `body.lineId === ""` 的 POST」上**，不是红在文案上。
-- [ ] **AC2**　空包上改作品名 → 发出 `PATCH /work`，body 为 `{ title: <新名> }`。
+- [x] **AC2**　空包上改作品名 → 发出 `PATCH /work`，body 为 `{ title: <新名> }`。
       **红法**：把 R2 的 `send` 换成只改本地 state 的 no-op → 必须红在「一个请求都没发过」。
-- [ ] **AC3**　空包上建故事线 → 发出 `POST /story-lines`，body 带 `id`/`position`/`title`/`color`；
+- [x] **AC3**　空包上建故事线 → 发出 `POST /story-lines`，body 带 `id`/`position`/`title`/`color`；
       **且 `session.lineId` 随即指向新线**。
       **红法**：把「建完切过去」那一句去掉 → 必须红在 `session.lineId` 仍不是新线的 id。
 - [x] **AC4**　后端建章端点：落库、bump revision、返回 `revision`；
       位置越界按 `plan.py` `_insert_at` 的既有口径**拒绝而不是夹**（两边规则只该有一份）；
       空 id 拒绝。
       **红法**：把 id 校验去掉 → 「空 id 建章」那条必须红；把越界改成夹 → 越界那条必须红。
-- [ ] **AC5**　`+新建章` 按下去 → 发出建章请求，且 `session.chapterId` 指向新章。
+- [x] **AC5**　`+新建章` 按下去 → 发出建章请求，且 `session.chapterId` 指向新章。
       **红法天然存在**：今天这个按钮没有 `onClick`，**这条测试写完先是红的**，接上才绿。
       红态就是当前形态，不需要人为造。
-- [ ] **AC6**　空包上建完第一章，**侧栏里点得到它**。
+- [x] **AC6**　空包上建完第一章，**侧栏里点得到它**。
       **红法**：把 R6 的渲染分支去掉 → 必须红在「侧栏里找不到这一章」。
-- [ ] **AC7**　空包上，起名 / 建线 / 建章三个入口都在。
+- [x] **AC7**　空包上，起名 / 建线 / 建章三个入口都在。
       **红法**：把空态分支（`VariantAWrite.tsx:118-119` 那一支及其本波扩写）删掉 → 必须红。
-- [ ] **AC8**　`frontend`：`npm run verify` 全绿（api:check / typecheck / 全量测试 / build）。
+- [x] **AC8**　`frontend`：`npm run verify` 全绿（api:check / typecheck / 全量测试 / build）。
       `backend`：`ruff` 干净、`mypy` 无 issue、`pytest` 全过。
 
-- [ ] **AC9**　空包上建完故事线，点第 0 个插入位 → **恰好一条** `POST /plan-nodes`，
+- [x] **AC9**　空包上建完故事线，点第 0 个插入位 → **恰好一条** `POST /plan-nodes`，
   `body.lineId` 是新线的 id。红法：去掉建线到计划页活动线的同步，必须红在「一条都没发」。
   **与 AC1 成对**：AC1 管「没有线时不发」，AC9 管「有线了就得发」；只有 AC1 时，
   一个「永远不发」的守卫也能绿。（2026-09-02 评审 F1 补，[[fe-s1234-rework-r1.md]]）
-- [ ] **AC10**　非空包里 `+新建章` 落在**当前章那一卷**：`body.volumeId` 是当前章的 volumeId，
+- [x] **AC10**　非空包里 `+新建章` 落在**当前章那一卷**：`body.volumeId` 是当前章的 volumeId，
   `position` 是当前章 position + 1；没有当前章 / 当前章本就在卷外 → `volumeId: null` 落卷外末尾。
   红法：改回无条件 `volumeId: null` 必须红；**后半句也要有覆盖**，否则「无条件取第一个卷」也能绿。
   （2026-09-02 评审 F2 补）
 
-> **AC4 已勾**（后端建章端点）：`71d45a7` + 独立评审 `4f8ab98`。
-> **其余七条故意还空着**：前端 `129260f` 报了全绿、变异记录在
-> `research/mutation-red-green.md`，但独立评审（`wtw-fe-w1-onboarding-review`）还没出结论。
-> 勾框的含义是「实现 + 独立评审 + 返修都过了」。
+> **勾框的含义是「实现 + 独立评审 + 返修都过了」**，不是「实现者说绿了」。
+> **AC4**（后端）：`wtw-be-w1-create-chapter` @ `71d45a7` + 独立评审 `4f8ab98` + 返修，已收口。
+> **其余九条**（前端）：`wtw-fe-w1-onboarding` @ `f7465fc`。
+> 第一轮评审 `5497c52` 报两条 finding，返修后 `f8d9f1b`（AC9）/ `b2c54d4`（AC10）；
+> 复评 `40f93e5` 的三条变异亲手复现，红在该红的断言上。
+> 复评还报了一条 F1（孤儿章 / 显示桶口径），**已裁为不返修**，理由与波2 的前置条件写在
+> `research/fe-s1234-review-r2-routing.md`。
+>
+> **勾完不等于波1 交付**：S5（`api:generate` + 换掉手写的 `ChapterCreateBody`）还没做，
+> 它要两棵树合到一起才做得了。
 
 ## 必须一并处理的三处旧理由
 
