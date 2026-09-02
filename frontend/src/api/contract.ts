@@ -12,6 +12,7 @@ import type { operations } from "./schema";
 import type {
   BeatCreateBody,
   BeatPatchBody,
+  ChapterCreateBody,
   ChapterTextBody,
   MaterialCreateBody,
   MaterialPatch,
@@ -90,6 +91,9 @@ type _WorkFitsTheTransportShape = Assert<Work extends WorkDto ? true : false>;
 
 // --- 创建 / 正文：键集合逐字写死，值靠领域对象钉住 ---------------------------
 
+type _ChapterCreateBodyKeys = Assert<
+  Same<keyof ChapterCreateBody, "id" | "volumeId" | "position" | "title">
+>;
 type _ChapterTextBodyKeys = Assert<Same<keyof ChapterTextBody, "text">>;
 type _MaterialCreateBodyKeys = Assert<
   Same<keyof MaterialCreateBody, "id" | "position" | "title" | "useWhen" | "body">
@@ -168,6 +172,20 @@ type _PlanNodeFitsItsCreateBody = Assert<
  */
 type _PlanNodeCreateTakesNoNestedRefs = Assert<
   Empty<Extract<keyof PlanNodeCreateBody, "textRefs">>
+>;
+
+/**
+ * 建一章的四个字段，值取领域里那一章的。**单向**：反过来不成立，一章还有
+ * `wordCount` / `version` / `beats` / 正文这些服务端派生或另走路由的东西，建的时候
+ * 一个都不发（写入模型 `extra="forbid"`，多发一个就是 422）。少了一个还得发的字段
+ * 由上面那条键集合负责——两条一起才是完整的一对。
+ *
+ * `volumeId` 在生成类型里是可选的（后端 `ChapterCreate` 给了默认 `None`），在领域里
+ * 是必有的一格；`Chapter` 那一格填 `null` 就是「卷外」，落到 body 里仍是显式的
+ * `volumeId: null`，不是把键省掉。
+ */
+type _ChapterFitsItsCreateBody = Assert<
+  Chapter extends ChapterCreateBody ? true : false
 >;
 
 /** The chapter body is the text and nothing else; `wordCount` is derived. */
