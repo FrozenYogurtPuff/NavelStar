@@ -1,7 +1,8 @@
 # 派工单 · 前端波1 返修 r1（原实现者 Claude，树 `wtw-fe-w1-onboarding`）
 
 **评审结论：不通过，两条 findings。** 报告全文：
-`git show wtw-fe-w1-onboarding-review:.trellis/tasks/09-02-empty-package-onboarding/research/fe-s1234-review.md`
+`git show 5497c52:.trellis/tasks/09-02-empty-package-onboarding/research/fe-s1234-review.md`
+（钉在 sha 上，不是分支名——评审树再提交，这个引用也不会跟着漂）
 
 评审基线是 `129260f`。**两条我都自己核过，成立**——下面写的是我核到的事实，不是转述。
 评审员逐字段对过你手写的 `ChapterCreateBody`，与 `design.md §4.1` 没有偏差，那块不用动。
