@@ -390,6 +390,34 @@ describe("A2 圆点是形状，不是内容", () => {
   });
 });
 
+describe("A3 没有「看一眼已存的 key」这个开关", () => {
+  /*
+    作者提过想在面板上看一眼已经存着的那把 key，随后**自己撤回了**：要显示它，
+    后端就得把明文回给前端，而那正撞上他自己定的那条线——「key 回给前端时必须遮
+    蔽，不回明文」。作品包是要发给别人的。
+
+    所以这一版没有眼睛图标，`backend/settings.py` 一个字节没动。这条测试是留给
+    下一个人的：那个开关做起来只要十几行，而它安静地把整条约束拆掉——UI 上多一个
+    按钮，读路上多一份明文，日志和截图里就都可能有它。要做，先来改这条测试，并且
+    连着上面那句「作者自己撤回了」一起读。
+  */
+  it("key 输入框是 password，而且没有任何东西能把它翻出来", async () => {
+    stubBackend();
+    await renderPanel();
+
+    expect(screen.getByLabelText("API key")).toHaveAttribute("type", "password");
+    for (const name of [/显示/, /查看/, /眼睛/, /明文/, /show/i, /reveal/i]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+    // 面板上一个 `<button>` 都不该多出来：获取模型列表、添加、保存，就这三个。
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "获取模型列表",
+      "+添加",
+      "保存",
+    ]);
+  });
+});
+
 describe("A1.3 一个槽，两种去留", () => {
   /*
     作者要的是「保存成功那句话别一直挂着」。这一条**只做一半**，剩下那一半是故意
