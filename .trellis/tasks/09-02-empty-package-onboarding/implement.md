@@ -94,6 +94,23 @@ vitest/pytest 的原始输出、报错原文。**只写「跑过了」不算。*
 
 ---
 
+## 环境红线（作者机器上有活着的东西，2026-09-02）
+
+**作者正在 5173 / 8000 上跑他自己的实例，`demo.navelstar` 是他的真数据。三条都不许碰。**
+
+- **不许起 `npm run dev`**（`vite.config.ts:8` 写死 `port: 5173`），也**不许在 8000 上起后端**。
+- **`npm run verify` 是安全的**——它跑 api:check / typecheck / 测试 / build，一个服务都不起。
+  例行验证只用它，够了。
+- **确实需要手动开界面时**，两个端口都自己改，别用默认：
+  ```
+  python3 -m backend /tmp/<你自己的>.navelstar --port 8123
+  cd frontend && VITE_API_BASE=http://127.0.0.1:8123 npm run dev -- --port 5199
+  ```
+- **包一律建在 `/tmp/` 下、名字带上你的 worktree 名**。
+  **任何情况下不许把 `demo.navelstar` 作为参数传给任何命令**——`seed` 会写它。
+
+---
+
 ## 验证命令
 
 ```
