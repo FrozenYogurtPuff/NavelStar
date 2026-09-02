@@ -32,7 +32,7 @@ from .cards import (
     update_relation,
     write_card_text,
 )
-from .manuscript import DuplicateIdError
+from .manuscript import DuplicateIdError, create_chapter
 from .materials import (
     MaterialConstraintError,
     create_material,
@@ -93,6 +93,13 @@ from .timeline import (
 
 class TextBody(StrictRequest):
     text: str
+
+
+class ChapterCreate(StrictRequest):
+    id: str
+    volumeId: str | None = None
+    position: int = Field(ge=0)
+    title: str
 
 
 class BeatBody(StrictRequest):
@@ -343,6 +350,10 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     @app.put("/materials/order", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_material_order(body: MaterialOrder, package: str | None = None) -> dict[str, int]:
         return reorder_materials(str(selected_package(package)), body.materialIds)
+
+    @app.post("/chapters", response_model=None, responses={200: {"model": RevisionResponse}})
+    def post_chapter(body: ChapterCreate, package: str | None = None) -> dict[str, int]:
+        return create_chapter(str(selected_package(package)), body.model_dump())
 
     @app.put("/chapters/{chapter_id}/text", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_chapter_text(

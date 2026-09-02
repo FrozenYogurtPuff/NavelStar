@@ -5,6 +5,7 @@ from pathlib import Path
 from threading import Event, Lock
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from backend import manuscript
@@ -15,6 +16,7 @@ ULID_A = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 ULID_B = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
 ULID_C = "01ARZ3NDEKTSV4RRFFQ69G5FAX"
 ULID_D = "01ARZ3NDEKTSV4RRFFQ69G5FAY"
+ULID_E = "01ARZ3NDEKTSV4RRFFQ69G5FAZ"
 
 
 def _client(package: Path) -> TestClient:
@@ -29,6 +31,100 @@ def _chapter(package: Path, chapter_id: str) -> dict:
 
 def _beats(package: Path, chapter_id: str) -> list[dict]:
     return _chapter(package, chapter_id)["beats"]
+
+
+def test_create_chapter_persists_bumps_revision_and_is_documented(seeded: Path) -> None:
+    client = _client(seeded)
+    response = client.post(
+        "/chapters",
+        json={"id": ULID_E, "volumeId": "v1", "position": 0, "title": "新章"},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"revision": 1}
+    created = _chapter(seeded, ULID_E)
+    assert created["volumeId"] == "v1"
+    assert created["position"] == 0
+    assert created["title"] == "新章"
+    assert client.get("/openapi.json").json()["paths"]["/chapters"]["post"]["responses"]["200"]
+
+
+def test_create_chapter_rejects_empty_or_invalid_id(seeded: Path) -> None:
+    response = _client(seeded).post(
+        "/chapters", json={"id": "", "volumeId": None, "position": 0, "title": "坏章"}
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"] == "id must be a ULID"
+
+
+def test_create_chapter_rejects_out_of_range_position(seeded: Path) -> None:
+    response = _client(seeded).post(
+        "/chapters", json={"id": ULID_E, "volumeId": "v1", "position": 99, "title": "坏位置"}
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"] == "position is outside the sibling insertion range"
+    assert ULID_E not in {chapter["id"] for chapter in load_work(seeded)["chapters"]}
+
+
+def test_create_chapter_separates_volume_and_volume_less_sibling_orders(seeded: Path) -> None:
+    client = _client(seeded)
+    volume_less = client.post(
+        "/chapters", json={"id": ULID_E, "volumeId": None, "position": 0, "title": "卷外章"}
+    )
+    second_volume_less = client.post(
+        "/chapters", json={"id": ULID_B, "volumeId": None, "position": 0, "title": "卷外新章"}
+    )
+    in_volume = client.post(
+        "/chapters", json={"id": ULID_D, "volumeId": "v1", "position": 0, "title": "卷内新章"}
+    )
+    assert volume_less.status_code == 200
+    assert second_volume_less.status_code == 200
+    assert in_volume.status_code == 200
+    chapters = {chapter["id"]: chapter for chapter in load_work(seeded)["chapters"]}
+    assert chapters[ULID_B]["volumeId"] is None
+    assert chapters[ULID_B]["position"] == 0
+    assert chapters[ULID_E]["volumeId"] is None
+    assert chapters[ULID_E]["position"] == 1
+    assert chapters[ULID_D]["volumeId"] == "v1"
+    assert chapters[ULID_D]["position"] == 0
+
+
+def test_create_chapter_rejects_duplicate_id_and_unknown_volume(seeded: Path) -> None:
+    client = _client(seeded)
+    first = client.post(
+        "/chapters", json={"id": ULID_A, "volumeId": None, "position": 0, "title": "先建"}
+    )
+    duplicate = client.post(
+        "/chapters", json={"id": ULID_A, "volumeId": None, "position": 0, "title": "重复"}
+    )
+    unknown_volume = client.post(
+        "/chapters", json={"id": ULID_E, "volumeId": "missing", "position": 0, "title": "坏卷"}
+    )
+    assert first.status_code == 200
+    assert duplicate.status_code == 409
+    assert duplicate.json()["error"] == "duplicate_id"
+    assert unknown_volume.status_code == 404
+    assert unknown_volume.json()["error"] == "not_found"
+    assert ULID_E not in {chapter["id"] for chapter in load_work(seeded)["chapters"]}
+
+
+def test_create_chapter_rolls_back_sibling_parking_and_revision_on_failure(
+    seeded: Path, monkeypatch: Any
+) -> None:
+    before = load_work(seeded)
+    original_bump = manuscript._bump
+
+    def fail_bump(_: Any) -> int:
+        raise RuntimeError("injected chapter failure")
+
+    monkeypatch.setattr(manuscript, "_bump", fail_bump)
+    with pytest.raises(RuntimeError, match="injected chapter failure"):
+        manuscript.create_chapter(
+            str(seeded), {"id": ULID_E, "volumeId": "v1", "position": 0, "title": "失败"}
+        )
+    monkeypatch.setattr(manuscript, "_bump", original_bump)
+    after = load_work(seeded)
+    assert after["revision"] == before["revision"]
+    assert after["chapters"] == before["chapters"]
 
 
 def test_write_routes_persist_and_return_revision_only(seeded: Path) -> None:

@@ -5,6 +5,7 @@ import re
 import sqlite3
 from typing import Any
 
+from .plan import _bump, _insert_at, _validate_id, _write_package
 from .storage import NotFoundError, PackageError, open_package
 
 _ULID = re.compile(r"^[0-9A-HJKMNP-TV-Z]{26}$")
@@ -63,6 +64,31 @@ def _validate_no_overlap(
     for row in rows:
         if value["start"] < row["range_end"] and row["range_start"] < value["end"]:
             raise PackageError("beat ranges must not overlap")
+
+
+def create_chapter(package_path: str, data: dict[str, Any]) -> dict[str, int]:
+    """Create a chapter in a volume or in the volume-less chapter group."""
+    chapter_id = _validate_id(str(data["id"]))
+    volume_id = data.get("volumeId")
+    volume_id = None if volume_id is None else str(volume_id)
+    position = int(data["position"])
+    with _write_package(package_path) as conn:
+        if volume_id is not None and conn.execute(
+            "SELECT id FROM volume WHERE id = ?", (volume_id,)
+        ).fetchone() is None:
+            raise NotFoundError("no such volume")
+        _insert_at(
+            conn,
+            "chapter",
+            "volume_id IS ?",
+            (volume_id,),
+            chapter_id,
+            position,
+            "INSERT INTO chapter(id, volume_id, position, title) VALUES(?,?,?,?)",
+            (chapter_id, volume_id, position, str(data["title"])),
+        )
+        revision = _bump(conn)
+    return {"revision": revision}
 
 
 def save_chapter_text(package_path: str, chapter_id: str, text: str) -> dict[str, Any]:

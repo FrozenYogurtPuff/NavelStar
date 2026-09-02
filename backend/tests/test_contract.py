@@ -162,6 +162,7 @@ def test_openapi_schema_is_exportable(seeded: Path) -> None:
 def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
     schema = TestClient(create_app(seeded)).get("/openapi.json").json()
     expected = {
+        ("post", "/chapters"): ("RevisionResponse", {"revision"}),
         ("put", "/chapters/{chapter_id}/text"): ("RevisionResponse", {"revision"}),
         ("post", "/chapters/{chapter_id}/beats"): ("RevisionResponse", {"revision"}),
         ("patch", "/beats/{beat_id}"): ("RevisionResponse", {"revision"}),
