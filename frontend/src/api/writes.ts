@@ -466,32 +466,22 @@ export function createStoryLine(
   return send("/story-lines", "POST", body);
 }
 
+export type ChapterCreateBody = Body<"post_chapter_chapters_post">;
+
 /**
  * 建一章。
  *
- * **这个 body 是手写的，别的都是从 `schema.ts` 生成的类型上读来的** —— 唯一的
- * 例外，理由要写清楚：`POST /chapters` 在本树的后端还不存在（S0 是另一个人的段，
- * 见任务 `design.md §4.1`），而 `schema.ts` 是从本树的 FastAPI app 生成的，所以
- * `Body<"post_chapter_chapters_post">` 今天解析不出来。契约已经在 `design.md §4.1`
- * 钉死，两边各自照它实现：
+ * **这个 body 一度是这份文件里唯一手写的一个**：`POST /chapters` 当时在前端那棵
+ * 树的后端里还不存在（S0 是另一个人的段，见任务 `design.md §4.1`），而 `schema.ts`
+ * 是从同一棵树的 FastAPI app 生成的，所以 `Body<"post_chapter_chapters_post">`
+ * 那天解析不出来；契约先钉在 `design.md §4.1`，两边各自照它实现。
  *
- * ```
- * POST /chapters   body: { id, volumeId: string | null, position: int, title: str }
- *                  → { revision: int }
- * ```
- *
- * **S0 落地之后要换掉的就是下面这一个别名**：`npm run api:check` 重新生成
- * `schema.ts`，把 `ChapterCreateBody` 改成 `Body<"post_chapter_chapters_post">`，
- * 再去 `contract.ts` 把键集合和值一起钉住 —— 手写的这一版**钉不住后端**，它只是
- * 让前端这一半今天能写完。在那之前，后端改一个字段这里不会红。
+ * 两棵树合到一起、`schema.ts` 重生成之后它有了，就按当初就地留下的话换了过来。
+ * 手写那一版**钉不住后端**——后端改一个字段它不会红，这一点当时实测过一遍，记在
+ * `research/mutation-red-green.md` 的「三、S5 集成」。现在钉住它的是
+ * `contract.ts` 的 `_ChapterCreateBodyKeys` 与 `_ChapterFitsItsCreateBody`：
+ * 别名本身跟着后端一起改名、永远不会红，键集合和值才是那道咬得动的守卫。
  */
-export type ChapterCreateBody = {
-  id: string;
-  volumeId: string | null;
-  position: number;
-  title: string;
-};
-
 export function createChapter(body: ChapterCreateBody): Promise<WriteResult> {
   return send("/chapters", "POST", body);
 }
