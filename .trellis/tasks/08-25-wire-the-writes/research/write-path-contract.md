@@ -187,8 +187,8 @@ export type WriteDescription = {
 
 ### 4.3 横条与顶栏归谁接
 
-- **横条**已经在 `VariantA.tsx:1251` 了，读的是 `session.writeError`。`citp-fe-cards` **不需要改 `VariantA.tsx`**，把链的 `onFailure` 接到 `setWriteError` 即可。
-- **顶栏三档**（`VariantA.tsx:145` 那颗写死的绿点）由 `wire-the-writes` 波 1 接。在那之前 `onStatus` 可以先接一个空实现——**但链必须已经把 status 算出来**，否则后面要改链。
+- **横条**已经在 `VariantA.tsx` 的 `WriteErrorNotice`（锚 `WRITE_ERROR_ANCHOR = "write-error-notice"`，2026-09-02 复核在 :1403/:1424）了，读的是 `session.writeError`。`citp-fe-cards` **不需要改 `VariantA.tsx`**，把链的 `onFailure` 接到 `setWriteError` 即可。
+- **顶栏三档**（写这份文档时是 `VariantA.tsx:145` 那颗写死的绿点）由 `wire-the-writes` 波 1 接。**波 1 已经接完**：现在是 `SaveDot()`（2026-09-02 复核在 :325），`data-testid="save-status"`，三档 保存中／未保存／已保存，只有「未保存」可点。这条对 `citp-fe-cards` 已经不再是待办，`onStatus` 也不再需要空实现。
 
 ---
 
@@ -218,6 +218,8 @@ type FailureMode = "rollback" | "keep";
 > 结构性变更——建、删、移、改属性、重排——**一律 `"rollback"`**：半个节点、半棵被删的子树、改了一半的顺序，都比没改更糟。
 
 按这条判据，**全项目允许传 `"keep"` 的只有两处**，就这两处，没有第三处：
+
+> **2026-09-02 复核**：这条判据仍然成立，但**代码里 `failureMode: "keep"` 的字面量只有一个**（`session.tsx:2020`）——`setDraftText` 与 `setBeatRanges` 合走同一个 job，所以 grep 会数出一处而不是两处。数字面量会得到错误的结论；数的是**变更函数**。
 
 | 变更函数 | 为什么 |
 | --- | --- |
@@ -273,7 +275,7 @@ A[0,10] B[10,20]，把边界往右拖到 14 → 目标 A[0,14] B[14,20]
 
 ### `cards-into-the-package` 需要吗：**核过了，不需要**
 
-`Concept` 与 `Relation` **没有 `position` 字段**（`types.ts:166-176`），卡片没有任何排序，也就没有整组重排。`snapshots` 是一个 `Record<timePointId, string>`，但作者一次只改一份快照，不是整组。
+`Concept` 与 `Relation` **没有 `position` 字段**（`types.ts` 的 `Tensed`，2026-09-02 复核在 :172-179），卡片没有任何排序，也就没有整组重排。`snapshots` 是一个 `Record<timePointId, string>`，但作者一次只改一份快照，不是整组。
 
 **但它有一处形状相邻的东西**：删掉一个概念会连带失效引用它的关系（`session.tsx` 的 `deleteConcept`），这是**服务端级联**，走的是第 5B 节。
 
@@ -353,9 +355,31 @@ manuscript.patch({
 
 原本波 1 要建这条链；`citp-fe-cards` 先建之后，波 1 改为：
 
-- 把**资料**那一片从它现有的私有机制（`session.tsx:1179-1299`）搬到这条链上，**行为零变化**——`materials.test.tsx` 一行不改仍全绿是验收凭证
+- ~~把**资料**那一片从它现有的私有机制（`session.tsx:1179-1299`）搬到这条链上~~ **已完成**（2026-09-02 复核）：资料走 `materialSlot`（`session.tsx` :1348 注册，:2110/:2124 写入），`MATERIAL_WRITE_DELAY` 已并入 `writeQueue.ts` 的 `WRITE_DELAY`。`materials.test.tsx` 一行没改仍全绿
 - 已确认状态扩齐到四片
-- 接顶栏三档（`VariantA.tsx:145`）与共用横条（`VariantA.tsx:1251`）
+- ~~接顶栏三档与共用横条~~ **已完成**（2026-09-02 复核）：`SaveDot()` 与 `WriteErrorNotice`
 - 若默认写入桩已由 citp 装好，核对一遍而不是重装
 
 `implement.md` 波 1 已按此改过。
+
+
+---
+
+## 附：2026-09-02 收口复核
+
+在 `two-roots-integration`（tap + wtw 两根合流，含 w5）上核了一遍。文档写完之后
+被后续波次追上的地方已就地改掉，改动都带日期。核到的结论：
+
+| 核的是什么 | 结果 |
+| --- | --- |
+| `VariantA.tsx:1251` 横条 | 行号过期 → `WriteErrorNotice` / `WRITE_ERROR_ANCHOR`，已改 |
+| `VariantA.tsx:145` 顶栏绿点 | 行号过期且**事实已变**：波 1 接完了，`SaveDot()` 三档。已从「待办」改成「已完成」 |
+| `session.tsx:1179-1299` 资料私有机制 | 已上链，`materialSlot`。已改 |
+| `types.ts:166-176` | 行号过期 → :172-179。「`Concept`/`Relation` 没有 `position`」**仍然成立**（有 `position` 的是 `Material`） |
+| `materials.test.tsx:201/:218` | **仍然准确**，两条断言都还在断言 `detail` 出现 |
+| 「允许 `"keep"` 的只有两处」 | 判据仍成立，但字面量只有一个（两个变更函数共用一个 job）。已注明 |
+| §5.2 第 3 条 `flush()` / `retry()` 两个名字 | **仍然成立**，两者仍是同一条路径的两个导出名 |
+
+**实测补一条（这份文档此前没有实测支撑）**：断电测试三片各做一次，`unreachable`
+分支的措辞与它承诺的状态都对得上——keep 说「你写的字还在」时字确实还在，rollback
+说「刚才的改动已经还原」时乐观插入确实已经撤掉。原样见收尾报告。

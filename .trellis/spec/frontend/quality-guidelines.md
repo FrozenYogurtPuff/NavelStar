@@ -116,6 +116,51 @@ Conventions:
   entry graph imports them. Do not add them to `tsconfig` excludes — `tsc --noEmit` must keep
   type-checking them.
 
+### The empty package is the discriminating fixture, not the sample one
+
+Every affordance in this app used to be a local mutation. Once the write chain
+went in, each one became a request that a real service can refuse — and the
+sample package hides that, because in it every entity the UI points at happens
+to exist.
+
+Regress the **empty** package too. Found this way, in one pass:
+
+- 故事计划 renders a root layer and an 「在第 1 个位置插入节点」 slot even when the
+  package has zero story lines. `lineId` falls back to `""` (`session.tsx`
+  `useState(initial.lineId ?? "")`, fed by `work.lines[0]?.id ?? null`), so the
+  insert posts `lineId: ""` and the service answers `404 no such story line`.
+  The fallback predates the write chain; before it, the insert "worked" in
+  memory and nobody could see the hole.
+- 创作's 「+新建章」 has no `onClick` at all (`VariantAWrite.tsx`) — an unwired
+  stub since `1427d33`. Clicking it is silent, which reads exactly like a write
+  that failed quietly.
+
+The rule that falls out: **an affordance is only honest if the entity it writes
+into is guaranteed to exist.** When a slice moves from local state to the write
+chain, walk its empty case and either create the parent first, hide the
+affordance, or wire the create endpoint that already exists
+(`POST /story-lines` does).
+
+### The failure sentence is a promise; test that the promise is kept
+
+`failureSentence()` in `api/writeQueue.ts` assembles one sentence: **which
+thing · what state it is in now · why.** The middle clause is a claim about the
+DOM, and it differs by `failureMode`:
+
+| mode | what the sentence promises | what must actually be true |
+| --- | --- | --- |
+| `keep` | 「你写的字还在，没有丢。」 | the characters the author typed are still in the editor |
+| `rollback` | 「刚才的改动已经还原。」 | the optimistic insert is gone from the tree |
+
+A test that only asserts the wording passes even when the behaviour behind it is
+backwards. Assert the sentence **and** the state it claims, in the same test.
+Verified by pulling the backend out mid-write on all three slices; both promises
+held.
+
+Note the reason clause has one case with no `服务说：…` suffix — `unreachable`,
+「连不上本机服务（后端没起来？）」 — because there is no service to quote. That is
+also the branch a power-cut takes, so it is the one worth exercising by hand.
+
 ### The fixture stays coherent; bad states are seeded per test
 
 `src/fixture.ts` is a readable sample of one book — it is what the running app shows. It must

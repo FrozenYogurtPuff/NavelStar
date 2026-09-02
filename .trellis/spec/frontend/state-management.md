@@ -11,11 +11,14 @@ plain `useState`. There is no store library.
 
 **State is persisted.** The work is read once at startup from `GET /work`, and every
 mutation writes back through one shared queue (`api/writeQueue.ts`) — see
-`.trellis/tasks/archive/2026-08/08-25-wire-the-writes/research/write-path-contract.md`
+`.trellis/tasks/08-25-wire-the-writes/research/write-path-contract.md`
 for its shape and the rules that keep it honest. Reloading the page returns to what is
 on disk, not to a fixture. `SessionProvider` also
 assembles `planWork`, a `useMemo` that overlays every edited collection onto
-the fixture `Work` so the rest of the app reads one object.
+the *loaded* `Work` so the rest of the app reads one object. (`fixture.ts` is
+still imported on the run path in exactly one place — `withMockedPanels`, which
+fills the five panels that have no service behind them yet. That is a recorded
+exception, not the base of `planWork`.)
 
 Two consequences worth stating up front:
 
@@ -26,6 +29,35 @@ Two consequences worth stating up front:
   several updates in one tick. `session.tsx` pairs `conceptsRef` with
   `concepts`, `nodesRef` with `nodes`, and so on, and every setter writes both.
   Deleting a concept and its relations in one call reads the ref, not the state.
+
+---
+
+## Debounce holds pauses; it never holds a commit
+
+`writeQueue.ts` owns both halves and they are not interchangeable:
+
+- **`WRITE_DELAY = 300`** — how long typing has to stop before a coalesced edit
+  is sent. It is deliberately inherited from the materials slice's old
+  `MATERIAL_WRITE_DELAY` rather than newly chosen, so there is one number and
+  one story for it. Its job is *"short enough that one crash loses a word, long
+  enough that a sentence is one write and not thirty."*
+- **`flush()`** — send everything waiting, now. Leaving a field calls it. The
+  debounce therefore only ever bounds a *pause*; **it never bounds a commit.**
+
+Do not lengthen `WRITE_DELAY` to batch more, and do not add a second timer in a
+slice. If your slice can lose the author's focus without a write going out, the
+missing call is `flush()`, not a shorter delay.
+
+`retry()` is the same code path as `flush()` under a second exported name, and
+that duplication is on purpose (contract §5.2 rule 3): the call sites are saying
+two different things — 「我写完了」 on blur, 「刚才那次没成，再来一次」 on the
+error banner's 〔重试保存〕. Keep both names; do not collapse them.
+
+`resetConfirmed()` is the third member of this family and is *not* a send at
+all — it is what a whole-package swap (history restore) calls to disarm
+everything still pointing at the package that was just replaced. Its four steps
+are individually load-bearing; the table in `writeQueue.ts` says which hole each
+one plugs. Call it **before** committing the new package's values, never after.
 
 ---
 
