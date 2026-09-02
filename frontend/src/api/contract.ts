@@ -3,6 +3,7 @@ import type {
   Chapter,
   Material,
   PlanNode,
+  StoryLine,
   TextRef,
   TimeNode,
   Work,
@@ -17,11 +18,13 @@ import type {
   PlanNodeCreateBody,
   PlanNodeOrderBody,
   PlanNodePatchBody,
+  StoryLineCreateBody,
   TextRefCreateBody,
   TextRefPatchBody,
   TimeNodeCreateBody,
   TimeNodeLocationBody,
   TimeNodePatchBody,
+  WorkPatchBody,
 } from "./writes";
 
 /**
@@ -103,6 +106,10 @@ type _PlanNodeCreateBodyKeys = Assert<
     "id" | "lineId" | "parentId" | "position" | "title" | "body" | "timePointId"
   >
 >;
+type _StoryLineCreateBodyKeys = Assert<
+  Same<keyof StoryLineCreateBody, "id" | "position" | "title" | "color">
+>;
+type _WorkPatchBodyKeys = Assert<Same<keyof WorkPatchBody, "title">>;
 type _TextRefCreateBodyKeys = Assert<
   Same<keyof TextRefCreateBody, "id" | "position" | "from" | "to" | "timePointId">
 >;
@@ -118,6 +125,20 @@ type _MaterialFitsItsCreateBody = Assert<
   Material extends MaterialCreateBody ? true : false
 >;
 type _BeatFitsItsCreateBody = Assert<Beat extends BeatCreateBody ? true : false>;
+/**
+ * 建线的 body **就是**领域里那条线的全部四个字段——两边互为子类型，不是单向的。
+ * 单向只说明「没多出没见过的键」，一个还得发的字段悄悄消失时它照样成立。
+ */
+type _StoryLineFitsItsCreateBody = Assert<
+  StoryLine extends StoryLineCreateBody ? true : false
+>;
+type _StoryLineCreateBodyFitsTheDomain = Assert<
+  StoryLineCreateBody extends StoryLine ? true : false
+>;
+/** 改名改的是作品的 `title`，值的类型也得是它的。 */
+type _WorkPatchBodyFitsTheDomain = Assert<
+  WorkPatchBody extends Pick<Work, "title"> ? true : false
+>;
 type _TextRefFitsItsCreateBody = Assert<
   TextRef extends TextRefCreateBody ? true : false
 >;
