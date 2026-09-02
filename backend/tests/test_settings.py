@@ -409,3 +409,74 @@ def test_trailing_slash_base_url_keeps_key(monkeypatch, tmp_path: Path) -> None:
     client.put("/settings/provider", json={"baseUrl": "https://x.example/v1", "apiKey": "sk-X-SECRET", "enabledModels": []})
     client.put("/settings/provider", json={"baseUrl": "https://x.example/v1/", "apiKey": None, "enabledModels": []})
     assert client.get("/settings/model").json()["apiKey"]["configured"] is True
+
+
+def test_normalize_legacy_provider_settings_preserves_provider_data_and_is_idempotent() -> None:
+    from backend.settings import normalize_user_settings
+
+    legacy = {
+        "version": 1,
+        "provider": {"baseUrl": "https://api.example/v1", "apiKey": "legacy-secret"},
+        "enabledModels": ["gpt-4o"],
+        "availableModels": ["gpt-4o", "gpt-4.1"],
+        "availableModelsBaseUrl": "https://api.example/v1",
+    }
+    normalized = normalize_user_settings(legacy)
+    assert normalized["version"] == 2
+    profile = normalized["profiles"][0]
+    old_provider = legacy["provider"]
+    assert isinstance(profile, dict) and isinstance(old_provider, dict)
+    assert profile["baseUrl"] == old_provider["baseUrl"]
+    assert profile["apiKey"] == old_provider["apiKey"]
+    assert profile["enabledModels"] == legacy["enabledModels"]
+    assert profile["availableModels"] == legacy["availableModels"]
+    assert profile["availableModelsBaseUrl"] == legacy["availableModelsBaseUrl"]
+    assert profile["keyless"] is False
+    assert normalize_user_settings(normalized) == normalized
+
+
+def test_normalize_does_not_write_legacy_file_or_add_fields_to_disk(tmp_path: Path) -> None:
+    from backend.settings import normalize_user_settings
+
+    legacy = {
+        "version": 1,
+        "provider": {"baseUrl": "https://api.example/v1", "apiKey": "legacy-secret"},
+        "enabledModels": ["gpt-4o"],
+        "availableModels": ["gpt-4o"],
+        "availableModelsBaseUrl": "https://api.example/v1",
+    }
+    path = tmp_path / "settings.json"
+    original = json.dumps(legacy, ensure_ascii=False, indent=2) + "\n"
+    path.write_text(original, encoding="utf-8")
+    normalized = normalize_user_settings(json.loads(path.read_text(encoding="utf-8")))
+    assert normalized["profiles"][0]["keyless"] is False
+    assert path.read_text(encoding="utf-8") == original
+
+
+@pytest.mark.parametrize(
+    "damaged",
+    [
+        {"version": 1, "provider": "not-an-object"},
+        {"version": 2, "profiles": {"id": "not-a-list"}},
+        {"version": 2, "profiles": [{"id": "real"}], "activeProfile": "missing"},
+    ],
+)
+def test_normalize_damaged_profile_shapes_are_not_silently_empty(damaged: dict[str, object]) -> None:
+    from backend.settings import normalize_user_settings
+
+    normalized = normalize_user_settings(damaged)
+    if damaged.get("provider") == "not-an-object" or isinstance(damaged.get("profiles"), dict):
+        assert normalized == damaged
+    else:
+        assert normalized["profiles"][0]["id"] == "real"
+        assert normalized["activeProfile"] == "real"
+        assert normalized["activeProfileFallback"] is True
+
+
+def test_normalize_v2_keyless_defaults_and_preserves_true() -> None:
+    from backend.settings import normalize_user_settings
+
+    defaulted = normalize_user_settings({"version": 2, "activeProfile": "a", "profiles": [{"id": "a"}]})
+    assert defaulted["profiles"][0]["keyless"] is False
+    keyless = normalize_user_settings({"version": 2, "activeProfile": "a", "profiles": [{"id": "a", "keyless": True}]})
+    assert keyless["profiles"][0]["keyless"] is True

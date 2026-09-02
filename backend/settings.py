@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import uuid
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
@@ -45,8 +46,81 @@ def _read(path: Path) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def normalize_user_settings(value: dict[str, Any]) -> dict[str, Any]:
+    """Normalize legacy provider settings without writing them back to disk.
+
+    This is deliberately a pure, idempotent read-side migration.  Invalid
+    profile-shaped data is returned unchanged so callers cannot mistake a
+    damaged file for a valid, empty configuration.
+    """
+    version = value.get("version", 1)
+    if version == 1:
+        raw_provider = value.get("provider")
+        if raw_provider is not None and not isinstance(raw_provider, dict):
+            return value
+        provider = raw_provider if isinstance(raw_provider, dict) else {}
+        # UUID5 makes the migration deterministic while remaining independent
+        # of the profile name and base URL as identity semantics.
+        profile_id = uuid.uuid5(uuid.NAMESPACE_URL, json.dumps(value, sort_keys=True, ensure_ascii=False)).hex
+        profile = {
+            "id": profile_id,
+            "name": "默认",
+            "baseUrl": provider.get("baseUrl", ""),
+            "apiKey": provider.get("apiKey", ""),
+            "enabledModels": value.get("enabledModels", [])
+            if isinstance(value.get("enabledModels", []), list)
+            else [],
+            "availableModels": value.get("availableModels", [])
+            if isinstance(value.get("availableModels", []), list)
+            else [],
+            "availableModelsBaseUrl": value.get("availableModelsBaseUrl"),
+            "keyless": False,
+        }
+        return {"version": 2, "activeProfile": profile_id, "profiles": [profile]}
+    if version == 2:
+        profiles = value.get("profiles")
+        if not isinstance(profiles, list) or not profiles or not all(isinstance(item, dict) for item in profiles):
+            return value
+        normalized_profiles: list[dict[str, Any]] = []
+        for item in profiles:
+            profile = dict(item)
+            profile.setdefault("keyless", False)
+            normalized_profiles.append(profile)
+        result = dict(value)
+        result["profiles"] = normalized_profiles
+        active = result.get("activeProfile")
+        ids = {item.get("id") for item in normalized_profiles}
+        if active not in ids:
+            # Keep the data usable, while retaining the original shape and
+            # making the fallback explicit for callers that inspect it.
+            result["activeProfile"] = normalized_profiles[0].get("id")
+            result["activeProfileFallback"] = True
+        return result
+    return value
+
+
 def user_settings() -> dict[str, Any]:
-    return _read(user_settings_path())
+    normalized = normalize_user_settings(_read(user_settings_path()))
+    # Keep the legacy top-level projection for the pre-profile model-list route
+    # (wave 1 intentionally does not change app.py), while all settings logic
+    # below consumes the normalized profile representation.
+    profiles = normalized.get("profiles")
+    active = normalized.get("activeProfile")
+    if isinstance(profiles, list):
+        profile = next(
+            (item for item in profiles if isinstance(item, dict) and item.get("id") == active),
+            None,
+        )
+        if isinstance(profile, dict):
+            normalized = dict(normalized)
+            normalized["provider"] = {
+                "baseUrl": profile.get("baseUrl", ""),
+                "apiKey": profile.get("apiKey", ""),
+            }
+            normalized["enabledModels"] = profile.get("enabledModels", [])
+            normalized["availableModels"] = profile.get("availableModels", [])
+            normalized["availableModelsBaseUrl"] = profile.get("availableModelsBaseUrl")
+    return normalized
 
 
 def package_settings(package: str | Path | None = None) -> dict[str, Any]:
@@ -76,21 +150,31 @@ def masked_key(key: Any) -> dict[str, Any]:
 
 def model_view(package: str | Path) -> dict[str, Any]:
     user = user_settings()
+    profiles = user.get("profiles")
+    profile: dict[str, Any] = {}
+    if isinstance(profiles, list):
+        active = user.get("activeProfile")
+        for item in profiles:
+            if isinstance(item, dict) and item.get("id") == active:
+                profile = item
+                break
     raw_provider = user.get("provider")
-    provider: dict[str, Any] = raw_provider if isinstance(raw_provider, dict) else {}
+    provider: dict[str, Any] = raw_provider if isinstance(raw_provider, dict) else profile
     raw_agent = package_settings(package).get("agent")
     agent: dict[str, Any] = raw_agent if isinstance(raw_agent, dict) else {}
     return {
         "baseUrl": provider.get("baseUrl", ""),
         "apiKey": masked_key(provider.get("apiKey")),
-        "enabledModels": user.get("enabledModels", []) if isinstance(user.get("enabledModels", []), list) else [],
+        "enabledModels": profile.get("enabledModels", user.get("enabledModels", []))
+        if isinstance(profile.get("enabledModels", user.get("enabledModels", [])), list)
+        else [],
         "model": agent.get("model"),
         "reasoningEffort": agent.get("reasoningEffort"),
         "configPath": str(user_settings_path()),
         "availableModels": (
-            user.get("availableModels", [])
-            if provider.get("baseUrl") == user.get("availableModelsBaseUrl")
-            and isinstance(user.get("availableModels", []), list)
+            profile.get("availableModels", user.get("availableModels", []))
+            if provider.get("baseUrl") == profile.get("availableModelsBaseUrl", user.get("availableModelsBaseUrl"))
+            and isinstance(profile.get("availableModels", user.get("availableModels", [])), list)
             else []
         ),
     }
@@ -176,10 +260,16 @@ def configured_model(package: str | Path | None = None) -> OpenAIChatModel | Non
     agent: dict[str, Any] = raw_agent if isinstance(raw_agent, dict) else {}
     model = agent.get("model")
     user = user_settings()
+    profiles = user.get("profiles")
+    active = user.get("activeProfile")
+    provider: dict[str, Any] = {}
+    if isinstance(profiles, list):
+        provider = next((item for item in profiles if isinstance(item, dict) and item.get("id") == active), {})
     raw_provider = user.get("provider")
-    provider: dict[str, Any] = raw_provider if isinstance(raw_provider, dict) else {}
+    if not provider and isinstance(raw_provider, dict):
+        provider = raw_provider
     base_url = provider.get("baseUrl")
-    enabled = user.get("enabledModels")
+    enabled = provider.get("enabledModels", user.get("enabledModels"))
     if not isinstance(base_url, str) or not base_url or not isinstance(model, str) or not model:
         return None
     if not isinstance(enabled, list) or model not in enabled:
