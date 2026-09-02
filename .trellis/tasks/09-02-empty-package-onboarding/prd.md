@@ -80,7 +80,7 @@
 - [ ] **AC3**　空包上建故事线 → 发出 `POST /story-lines`，body 带 `id`/`position`/`title`/`color`；
       **且 `session.lineId` 随即指向新线**。
       **红法**：把「建完切过去」那一句去掉 → 必须红在 `session.lineId` 仍不是新线的 id。
-- [ ] **AC4**　后端建章端点：落库、bump revision、返回 `revision`；
+- [x] **AC4**　后端建章端点：落库、bump revision、返回 `revision`；
       位置越界按 `plan.py` `_insert_at` 的既有口径**拒绝而不是夹**（两边规则只该有一份）；
       空 id 拒绝。
       **红法**：把 id 校验去掉 → 「空 id 建章」那条必须红；把越界改成夹 → 越界那条必须红。
@@ -93,6 +93,11 @@
       **红法**：把空态分支（`VariantAWrite.tsx:118-119` 那一支及其本波扩写）删掉 → 必须红。
 - [ ] **AC8**　`frontend`：`npm run verify` 全绿（api:check / typecheck / 全量测试 / build）。
       `backend`：`ruff` 干净、`mypy` 无 issue、`pytest` 全过。
+
+> **AC4 已勾**（后端建章端点）：`71d45a7` + 独立评审 `4f8ab98`。
+> **其余七条故意还空着**：前端 `129260f` 报了全绿、变异记录在
+> `research/mutation-red-green.md`，但独立评审（`wtw-fe-w1-onboarding-review`）还没出结论。
+> 勾框的含义是「实现 + 独立评审 + 返修都过了」。
 
 ## 必须一并处理的三处旧理由
 

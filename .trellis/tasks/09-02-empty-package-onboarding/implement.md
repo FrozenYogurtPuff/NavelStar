@@ -27,12 +27,12 @@ A-乙 / B-甲 / C-甲 / D=顶层 POST / E-甲 / F-甲。所以本篇一行都不
 
 ## S0　后端建章端点（Pi）
 
-- [ ] S0.1　`manuscript.py` 加 `create_chapter(package, data)`，口径逐条对齐 `plan.py:156 create_story_line`：
+- [x] S0.1　`manuscript.py` 加 `create_chapter(package, data)`，口径逐条对齐 `plan.py:156 create_story_line`：
       `_validate_id` / `_insert_at` 越界**拒绝不夹** / 一个事务 / 末尾 `_bump` 返回 revision。
-- [ ] S0.2　作用域谓词用 `volume_id IS ?`，**不是 `=`**。卷外的章 `volume_id` 是 NULL，`=` 一条都匹配不上。
-- [ ] S0.3　`app.py` 加 `POST /chapters`，`package: str | None = None` 照既有每条路由的样子透传 `selected_package`。
-- [ ] S0.4　pytest：建章落库 / revision 递增 / 空 id 拒 / 位置越界拒 / **卷外章与卷内章互不干扰**。
-- [ ] S0.5　`ruff check backend`、`mypy backend`、`python3 -m pytest backend/tests` 全过。
+- [x] S0.2　作用域谓词用 `volume_id IS ?`，**不是 `=`**。卷外的章 `volume_id` 是 NULL，`=` 一条都匹配不上。
+- [x] S0.3　`app.py` 加 `POST /chapters`，`package: str | None = None` 照既有每条路由的样子透传 `selected_package`。
+- [x] S0.4　pytest：建章落库 / revision 递增 / 空 id 拒 / 位置越界拒 / **卷外章与卷内章互不干扰**。
+- [x] S0.5　`ruff check backend`、`mypy backend`、`python3 -m pytest backend/tests` 全过。
 
 > **更正（2026-09-02，S0 评审查出，原文是我写错的）**：
 > `UNIQUE(volume_id, position)` 对 NULL 确实不生效，**但 schema 另有 partial index
@@ -72,6 +72,14 @@ A-乙 / B-甲 / C-甲 / D=顶层 POST / E-甲 / F-甲。所以本篇一行都不
 - [ ] S4.3　`VariantAWrite.tsx:372` `+新建章` 接上 `onClick`；建完 `setChapterId` 切过去。
       **建完不切过去，和今天这个没有 `onClick` 的按钮，在屏幕上是同一个样子。**
 - [ ] S4.4　侧栏补「未分卷」桶（B-甲），与 `pickers.ts:126-129` 对齐。
+
+> **S0 五条已勾**：实现 `71d45a7`（含 Finding 3 返修）+ 独立评审 `4f8ab98` 通过，`ruff` / `mypy` /
+> `pytest backend/tests` 135 passed，三步齐了。
+>
+> **S1–S4 故意还空着，不是漏勾。** 前端 `129260f` 已完工、七条判据各有变异记录，
+> 但**独立评审还在跑**（`wtw-fe-w1-onboarding-review`，基线钉 `129260f`）。
+> 这个项目里勾一个框的含义是「实现 + 独立评审 + 返修都过了」，不是「实现者说做完了」。
+> 评审出结论之前先勾上，等于把评审降级成一道追认手续。
 
 ---
 
