@@ -54,3 +54,27 @@ Run: npm run api:generate
 ## 收工
 
 报给 FC（`run_84e1a9fe64c3`），只要「sha + 判据状态 + 卡点」，不要贴正文。
+
+---
+
+## 事后更正（FC，2026-09-02，实现落在 `e89f427` 之后写）
+
+上面「判据」那一条里有**一句是我写错的**：
+
+> ~~**必须红，而且红在 `writes.ts` 用那个字段的地方。**~~
+
+`writes.ts` 的 `createChapter` 只是 `send("/chapters", "POST", body)`，**整个文件不出现建章那
+四个字段名**，所以红本来就不可能落在那里。这句话是我在没核实调用形状的情况下写下的，
+实现者照办会被逼着去改一个与守卫无关的地方。
+
+**正确的落点是 `contract.ts`**——那份文件本来就是干这个的，`_ChapterTextBodyKeys`
+一类断言早就在里面。实现者按它自己的规矩补了 `_ChapterCreateBodyKeys`（键集合）
+与 `_ChapterFitsItsCreateBody`（值靠领域 `Chapter` 钉）。**方向我认，这条不返修。**
+
+只换别名、不补这两条会怎样：红只剩 `session.tsx` 那一处对象字面量的巧合红
+（调用点换个写法就没了）。所以补这两条不是顺手加戏，是这一步的判据本身。
+
+FC 亲手复现过一遍（不是读记录）：后端 `ChapterCreate.title` → `titl`，`api:generate` 后，
+**换之后** `typecheck` 退出码 2，红在 `contract.ts:95` / `contract.ts:188` / `session.tsx:1870`；
+把 `writes.ts` + `contract.ts` 退回 `85e40bc` 的形态、后端同一处变异不动，
+**换之前** `typecheck` 退出码 0。换之前绿、换之后红，成立。
