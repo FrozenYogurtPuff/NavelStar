@@ -1,0 +1,44 @@
+{
+  "capturedAt": "2026-09-04",
+  "source": "agentation_get_all_pending @ http://localhost:4747",
+  "note": "逐字留档,作者当时尚未标完;后续新增标注继续追加到 annotations 数组。",
+  "count": 3,
+  "annotations": [
+    {
+      "id": "mtlp99az-6pquto",
+      "comment": "这个页边协作和协作脉络能不能合并起来？现在页边协作是查看所有的上下文，对应的计划、设定关系等。这些最终的计划是用于协作脉络的上下文。这二者能不能拆掉tab页，拼在一个侧边栏中？可以接受上下是两个section能够toggle的情况，但不认为是最优解，你可以同时做出三个这样的新原型，不需要实现功能，只做UI，我们稍后看看哪个更好。",
+      "element": "<VariantA> <PickerHost> <Workbench> <WriteWorkbench> <WriteSurface> <MarginPanel> flex min",
+      "elementPath": ".relative > .flex > .relative > .flex",
+      "url": "http://localhost:5173/",
+      "intent": null,
+      "severity": null,
+      "timestamp": 1788450509911,
+      "nearbyText": "",
+      "reactComponents": "<VariantA> <PickerHost> <Workbench> <WriteWorkbench> <WriteSurface> <MarginPanel>"
+    },
+    {
+      "id": "mtlp9l3j-amipup",
+      "comment": "这个部分也合并到侧边栏的页边协作里。",
+      "element": "<VariantA> <PickerHost> <Workbench> <WriteWorkbench> <WriteSurface> <CurrentStoryTimePicker> button [当前故事时间：入司夜]",
+      "elementPath": ".flex > .relative > .flex > .flex",
+      "url": "http://localhost:5173/",
+      "intent": null,
+      "severity": null,
+      "timestamp": 1788450525194,
+      "nearbyText": "◷入司夜",
+      "reactComponents": "<VariantA> <PickerHost> <Workbench> <WriteWorkbench> <WriteSurface> <CurrentStoryTimePicker>"
+    },
+    {
+      "id": "mtlpa2en-2ac8g6",
+      "comment": "章名前面最好还是有个章编号，如果写第二章 名册感觉冗余，写个2 名册也可以。注意章编号的字体样式要稍微不同，能看出和章名部分是两个part。",
+      "element": "<VariantA> <PickerHost> <Workbench> <WriteWorkbench> <WriteSurface> <StructureTree> button \"·名册13\"",
+      "elementPath": ".min-h-0 > .mb-5 > div > .group",
+      "url": "http://localhost:5173/",
+      "intent": null,
+      "severity": null,
+      "timestamp": 1788450547627,
+      "nearbyText": "·名册13",
+      "reactComponents": "<VariantA> <PickerHost> <Workbench> <WriteWorkbench> <WriteSurface> <StructureTree>"
+    }
+  ]
+}
