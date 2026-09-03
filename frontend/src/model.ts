@@ -1184,6 +1184,64 @@ export function chapterTitle(work: Work, id: string): string {
   return work.chapters.find((chapter) => chapter.id === id)?.title ?? "已失效的章";
 }
 
+const CN_DIGITS: Record<string, number> = {
+  〇: 0, 零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4,
+  五: 5, 六: 6, 七: 7, 八: 8, 九: 9,
+};
+
+/**
+ * 「第三十七章」 -> 37. Returns null for anything this cannot read, which is
+ * the honest answer: a made-up number would be worse than none.
+ */
+function chineseNumeral(text: string): number | null {
+  if (/^\d+$/.test(text)) return Number(text);
+  let total = 0;
+  let section = 0;
+  let seen = false;
+  for (const char of text) {
+    if (char in CN_DIGITS) {
+      section = CN_DIGITS[char];
+      seen = true;
+      continue;
+    }
+    // 十/百/千 multiply what came before them; a bare 十 ("十二") means one ten.
+    const unit = char === "十" ? 10 : char === "百" ? 100 : char === "千" ? 1000 : 0;
+    if (unit === 0) return null;
+    total += (section === 0 ? 1 : section) * unit;
+    section = 0;
+    seen = true;
+  }
+  if (!seen) return null;
+  return total + section;
+}
+
+/**
+ * A chapter row's two parts: the number, and the name without it.
+ *
+ * The tree has always drawn the name with 「第X章」 stripped off the front,
+ * which threw the author's own numbering away and left rows that read 「名册」
+ * with nothing saying which chapter that is. So split rather than strip: the
+ * number the author wrote wins, and a chapter titled without a prefix falls
+ * back to where it sits in the book — never to nothing, because a row with no
+ * number in a list of numbered rows reads as a bug.
+ */
+export function chapterHeading(
+  work: Work,
+  id: string,
+): { number: string; name: string } {
+  const chapter = work.chapters.find((item) => item.id === id);
+  if (chapter === undefined) return { number: "", name: "已失效的章" };
+  const prefix = /^第(.+?)章\s*/.exec(chapter.title);
+  const written = prefix ? chineseNumeral(prefix[1]) : null;
+  const ordinal = narrativeOrder(work).chapterOrder.get(id);
+  const number =
+    written ?? (ordinal === undefined ? null : ordinal + 1);
+  return {
+    number: number === null ? "" : String(number),
+    name: prefix ? chapter.title.slice(prefix[0].length) : chapter.title,
+  };
+}
+
 /** Author-facing label for a span, e.g. "第三章 · 未拆的信" or "第九 – 十二章". */
 export function spanLabel(work: Work, span: NarrativeSpan): string {
   const label = (point: NarrativePoint) => {

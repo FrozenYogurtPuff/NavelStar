@@ -852,3 +852,36 @@ describe("创作页箭头收口", () => {
     expect(row.querySelector("svg")).not.toBeNull();
   });
 });
+
+describe("结构树 · 章编号", () => {
+  /** 一章行里，`·` / 编号 / 章名 / 字数 四段各占一个 span。 */
+  function chapterSpans(shortTitle: string) {
+    const structure = screen.getAllByRole("complementary")[0];
+    const row = within(structure).getByRole("button", {
+      name: new RegExp(shortTitle),
+    });
+    return Array.from(row.querySelectorAll("span"));
+  }
+
+  it("章名前面给出编号，且编号与章名是两个 part", () => {
+    openWrite();
+    const [, number, name] = chapterSpans("青绫纸");
+
+    expect(number.textContent).toBe("3");
+    expect(name.textContent).toBe("青绫纸");
+    // 两段读起来要是两种东西，所以字形必须不一样 —— 合成一个 span 就换不了
+    // 字形，这条会红。
+    expect(number.className).not.toBe(name.className);
+    expect(number.className).toContain("tabular-nums");
+  });
+
+  it("用的是作者自己写的那个序数，不是把它扔掉再数一遍", () => {
+    openWrite();
+    // fixture 里这一章的标题是「第二章 名册」。作者写「二」，就显示 2。
+    const [, number, name] = chapterSpans("名册");
+
+    expect(number.textContent).toBe("2");
+    // 编号既然单独成段，章名里就不该再留一份「第二章」。
+    expect(name.textContent).toBe("名册");
+  });
+});

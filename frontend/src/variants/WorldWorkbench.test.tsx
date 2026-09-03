@@ -18,8 +18,8 @@ function openWorld() {
       <VariantA />
     </SessionProvider>,
   );
-  // 「·」开头的那一个才是结构树里的章行。
-  fireEvent.click(screen.getByRole("button", { name: /^·\s*青绫纸/ }));
+  // 「·」开头的那一个才是结构树里的章行；章名前面还有一个单独的章编号。
+  fireEvent.click(screen.getByRole("button", { name: /^·\s*3\s*青绫纸/ }));
   fireEvent.click(screen.getByRole("button", { name: "世界观" }));
 }
 
@@ -599,7 +599,7 @@ describe("此刻: one clock, and each page's own viewing time", () => {
     openWrite();
     // 光标挪到第二章,它钉在「名册被点」。「·」开头的那一个才是结构树里的
     // 章行——页边面板此刻也提到「名册被点」。
-    fireEvent.click(screen.getByRole("button", { name: /^·\s*名册/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^·\s*2\s*名册/ }));
     goTo("世界观");
 
     expect(nowStrip()).toHaveTextContent(/此刻\s*名册被点/);

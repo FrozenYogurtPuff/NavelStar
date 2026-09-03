@@ -13,8 +13,8 @@ import { VariantA } from "./VariantA";
  * 现在初始选中从作品推导、落在第一章，所以把它写明。
  */
 function goToChapterThree() {
-  // 「·」开头的那一个才是结构树里的章行。
-  fireEvent.click(screen.getByRole("button", { name: /^·\s*青绫纸/ }));
+  // 「·」开头的那一个才是结构树里的章行；章名前面还有一个单独的章编号。
+  fireEvent.click(screen.getByRole("button", { name: /^·\s*3\s*青绫纸/ }));
   fireEvent.click(screen.getByRole("button", { name: "故事计划" }));
 }
 
