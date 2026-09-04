@@ -192,3 +192,64 @@ vitest run src/agent/CollabThread.test.tsx src/agent/rounds.test.ts src/agent/of
 ## 评审结论
 
 **必须改：M1、M2。** 当前实现的主要逻辑方向正确，但这两条验收守卫没有真正钉住，建议由前端 worker 在同一评审对象基础上补测试后再复验。
+
+## r1 定点复评（700e58f）
+
+### 复评边界
+
+本节追加复评 `700e58f`，不改写上面的首次评审结论，也不重开全面评审。只复评 M1、M2、S1、S2；全量验证由调度员提供，本次没有重跑。所有变异均在从 `700e58f` 归档出的临时副本中完成，并在原地用备份还原；当前工作树未修改。
+
+### M1 · 未登记工具不得出现后半句
+
+**判定：未完全收口（仍存在测试绕法）。**
+
+返工新增 `data-testid="round-tool"`，并把未登记工具断言收紧为整块 `textContent === "· 工具：some_new_tool"`。调度员提供的直接兜底变异已变红，这比首次评审明显更硬。
+
+但仍可绕过：把 `data-testid="round-tool"` 从工具行外壳移到只包含工具名的内层 div，摘要/兜底保留在外层。这样作者仍会看到违规后半句，但 `getByTestId("round-tool").textContent` 仍严格等于 `· 工具：some_new_tool`，测试继续通过。
+
+**反向证伪：** 临时改 `CollabThread.tsx` 工具行，使 `data-testid` 只标在工具名内层；`CollabThread.test.tsx` 结果为 `21 passed`。因此当前测试把手的覆盖范围不足以证明“整个工具行只有工具名”。
+
+**建议：** 不要让测试依赖实现者放置的可移动把手来定义“整块”。可给工具行外壳一个语义稳定的选择器/角色，或在测试中通过工具名父节点向上定位真正的工具行，再断言该行完整文本；同时保留对任意兜底词的抗替换能力。
+
+### M2 · tool/text/ thinking 按发生序渲染
+
+**判定：未完全收口（仍存在多工具绕法）。**
+
+返工新增 `text → thinking → tool → text` 的 DOM 顺序测试，且调度员提供的只交换一个 tool/text 相对顺序的变异已变红；单一交错样例比首次版本有效得多。
+
+但它只含一个 tool。若实现把多个 tool block 的相对顺序反转，所有段仍会落在同一组 `text → thinking → tool → text` 位置，当前测试完全不观察多个工具之间的相对顺序。
+
+**反向证伪：** 在临时副本中仅反转 `groupSegments` 返回结果里的多个 `tool` block，保持 thinking 与 text 不动；`CollabThread.test.tsx` 结果为 `21 passed`。这是作者实际看到的工具发生顺序错误，而新增顺序断言仍绿。
+
+**建议：** 顺序测试至少放入两个可区分的 tool（例如 `read_chapter`、`search_text`），并断言完整段序 `text → thinking → tool-A → tool-B → text`；最好同时保留一个 tool/text 交错的断言，确保不同 kind 和同 kind 内部顺序都被覆盖。
+
+### S1 · 两处 remount 注释
+
+**判定：收口。**
+
+逐句核对 `700e58f`：
+
+- `CollabThread.tsx:56-60` 的 prop 文档明确说明 `useCallback` 的理由不是避免 remount；
+- 同处准确写明 `PinnedThread` 的 `key` 只有 `threadId`（实现位置 `CollabThread.tsx:85-86`，返工注释中的 `:82` 是旧行号引用）；
+- `runtime` 的 `useMemo` 依赖只有 `[threadId]`（`CollabThread.tsx:114-123`）；
+- `lookupChapterName` 不在任何 dependency array 中，仅作为 prop 传到 `ToolLine` 调用；
+- `VariantAWrite.tsx:887-890` 同样把 `useCallback` 解释为身份稳定，而不是 runtime remount。
+
+因此两处注释均已纠正为真实因果。备注：注释中的 `:82` 行号随返工后代码移动为 `:85-86`，不影响语义，但未来宜避免在注释中写易漂移的具体行号。
+
+### S2 · design.md §4.4 留痕
+
+**判定：收口。**
+
+`design.md §4.4` 保留了原案“每块一个、不合并”的删除线，注明 2026-09-04 按 Q1(b) 改为“相邻 thinking 合并，被 tool/text 隔开的另起一块”，并解释了原因：连续 delta 属于实现切片，不应把与作者无关的分片画成多个折叠块、增加点击成本。
+
+最后一句“原案真正要守的那件事没丢”成立：实现仍按 tool/text 边界分块，因此工具调用前后的 thinking 不会被合并。该结论与 `CollabThread.test.tsx` 的判据 2/2-bis 及实现逻辑一致。
+
+### r1 结论
+
+- M1：**未完全收口**，可把 testid 放到工具名子节点外绕过整块断言；需前端 worker 修正测试定位/断言范围。
+- M2：**未完全收口**，反转多个 tool 的内部顺序仍可让测试绿；需增加至少两个可区分工具的完整段序断言。
+- S1：**收口**，两处 remount 注释已逐句与实现核对一致。
+- S2：**收口**，设计文档保留原案、记录改案与原因，且“原案守卫未丢”的结论成立。
+
+本轮没有修改源码；仅追加本节评审结论。
