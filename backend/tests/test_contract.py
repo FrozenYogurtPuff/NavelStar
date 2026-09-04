@@ -164,6 +164,19 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
     expected = {
         ("post", "/agent/chat"): ("Response", set()),
         ("get", "/agent/threads/{thread_id}"): ("AgentThread", {"threadId", "focus", "rounds"}),
+        ("get", "/change-sets"): ("ChangeSetView", {"id", "threadId", "roundId", "createdAt", "status"}),
+        ("get", "/change-sets/{set_id}/items"): (
+            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status"}
+        ),
+        ("get", "/change-items/{item_id}"): (
+            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status"}
+        ),
+        ("patch", "/change-items/{item_id}/status"): (
+            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status"}
+        ),
+        ("patch", "/change-items/{item_id}/payload"): (
+            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status"}
+        ),
         ("get", "/history"):  ("HistoryVersion", {"id", "createdAt", "label", "packageTitle", "source"}),
         ("get", "/history/{version_id}/restore-impact"): (
             "HistoryRestoreImpact", {"packageTitle", "createdAt", "integrityOk"}
@@ -251,7 +264,7 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         if method == "post" and path == "/agent/chat":
             assert response_schema == {}
             continue
-        if method == "get" and path == "/history":
+        if method == "get" and path in {"/history", "/change-sets", "/change-sets/{set_id}/items"}:
             assert response_schema["type"] == "array"
             assert response_schema["items"]["$ref"] == f"#/components/schemas/{model_name}"
         else:

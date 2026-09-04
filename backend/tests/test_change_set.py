@@ -1,0 +1,116 @@
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from backend.agent_tools import propose_description_change, propose_text_change
+from backend.app import create_app
+from backend.change_set import (
+    append_item,
+    get_item,
+    list_items,
+    update_payload,
+    update_status,
+)
+from backend.storage import load_work
+
+
+def _work_revision(package: Path) -> tuple[int, dict]:
+    work = load_work(package)
+    with sqlite3.connect(package / "work.sqlite3") as conn:
+        revision = int(conn.execute("SELECT revision FROM work WHERE id=1").fetchone()[0])
+    return revision, work
+
+
+def test_proposal_tools_only_append_and_use_required_wording(seeded: Path) -> None:
+    before_revision, before_work = _work_revision(seeded)
+    text_result = propose_text_change(
+        str(seeded), "thread-1", "round-1", "c1", "原文锚点", "新文字", "理由",
+    )
+    description_result = propose_description_change(
+        str(seeded), "thread-1", "round-1", {"type": "concept", "kind": "concept", "id": "k1"},
+        "新描述", "理由",
+    )
+    after_revision, after_work = _work_revision(seeded)
+    assert after_revision == before_revision
+    assert after_work == before_work
+    assert "已记入清单第 1 条" in text_result["message"]
+    assert "已修改" not in text_result["message"]
+    assert "已记入清单第 2 条" in description_result["message"]
+    assert len(list_items(seeded, "round-1")) == 2
+
+
+def test_base_json_is_captured_before_target_changes(seeded: Path) -> None:
+    before = load_work(seeded)["chapters"][0]["text"]
+    result = propose_text_change(
+        str(seeded), "t", "r", "c1", "青绫", "替换", "because",
+    )
+    with sqlite3.connect(seeded / "work.sqlite3") as conn:
+        conn.execute("UPDATE chapter SET text=? WHERE id='c1'", ("作者后来改过",))
+        conn.commit()
+    stored = get_item(seeded, result["item"]["id"])
+    assert stored is not None
+    assert stored["base"]["text"] == before
+
+
+def test_adopting_variant_supersedes_only_pending_variants(seeded: Path) -> None:
+    common = {"chapter_id": "c1", "anchor": "same"}
+    first = append_item(seeded, thread_id="t", round_id="r1", kind="text.replace", target=common,
+                        payload={"text": "one"}, rationale="r", base={"text": "base"})
+    second = append_item(seeded, thread_id="t", round_id="r2", kind="text.replace", target=common,
+                         payload={"text": "two"}, rationale="r", base={"text": "base"})
+    third = append_item(seeded, thread_id="t", round_id="r3", kind="text.replace", target=common,
+                        payload={"text": "three"}, rationale="r", base={"text": "base"})
+    assert [item["variant_index"] for item in list_items(seeded)] == [1, 2, 3]
+    update_status(seeded, first["id"], "rejected")
+    update_status(seeded, second["id"], "adopted")
+    first_stored = get_item(seeded, first["id"])
+    second_stored = get_item(seeded, second["id"])
+    third_stored = get_item(seeded, third["id"])
+    assert first_stored is not None and first_stored["status"] == "rejected"
+    assert second_stored is not None and second_stored["status"] == "adopted"
+    assert third_stored is not None and third_stored["status"] == "superseded"
+
+
+def test_payload_edit_sets_author_flag_but_status_change_does_not(seeded: Path) -> None:
+    item = append_item(seeded, thread_id="t", round_id="r", kind="card.description",
+                       target={"kind": "concept", "id": "k1"}, payload={"description": "x"},
+                       rationale="r", base={"description": "old"})
+    initial = get_item(seeded, item["id"])
+    assert initial is not None and initial["edited_by_author"] is False
+    update_status(seeded, item["id"], "rejected")
+    after_status = get_item(seeded, item["id"])
+    assert after_status is not None and after_status["edited_by_author"] is False
+    update_payload(seeded, item["id"], {"description": "author"})
+    edited = get_item(seeded, item["id"])
+    assert edited is not None and edited["edited_by_author"] is True
+    assert edited["payload"] == {"description": "author"}
+
+
+def test_variant_group_crosses_change_sets_but_changes_with_target(seeded: Path) -> None:
+    target = {"chapter_id": "c1", "anchor": "same"}
+    first = append_item(seeded, thread_id="t", round_id="r1", kind="text.replace", target=target,
+                        payload={"text": "one"}, rationale="r", base={})
+    second = append_item(seeded, thread_id="t", round_id="r2", kind="text.replace", target=target,
+                         payload={"text": "two"}, rationale="r", base={})
+    other = append_item(seeded, thread_id="t", round_id="r3", kind="text.replace",
+                        target={"chapter_id": "c1", "anchor": "other"}, payload={"text": "x"},
+                        rationale="r", base={})
+    assert first["variant_group"] == second["variant_group"]
+    assert [first["variant_index"], second["variant_index"]] == [1, 2]
+    assert other["variant_group"] != first["variant_group"]
+
+
+def test_change_set_routes_have_minimal_shapes(seeded: Path) -> None:
+    item = append_item(seeded, thread_id="t", round_id="r", kind="text.replace",
+                       target={"chapter_id": "c1", "anchor": "x"}, payload={"text": "y"},
+                       rationale="why", base={"text": "x"})
+    client = TestClient(create_app(seeded))
+    assert client.get("/change-sets", params={"threadId": "t"}).status_code == 200
+    assert client.get("/change-sets/r/items").json()[0]["id"] == item["id"]
+    assert client.get(f"/change-items/{item['id']}").json()["id"] == item["id"]
+    assert client.patch(f"/change-items/{item['id']}/payload", json={"payload": {"text": "z"}}).status_code == 200
+    assert client.patch(f"/change-items/{item['id']}/status", json={"status": "rejected"}).status_code == 200
+    assert client.get(f"/change-items/{item['id']}").json()["status"] == "rejected"

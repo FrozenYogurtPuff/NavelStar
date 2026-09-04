@@ -10,6 +10,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from .change_set import append_item, proposal_base
 from .projection import project
 
 
@@ -221,9 +222,41 @@ def read_material(
             "body": material.get("body", ""), "use_when": material.get("useWhen", material.get("use_when", ""))}
 
 
+def propose_text_change(
+    package: str, thread_id: str, round_id: str, chapter_id: str,
+    anchored_text: str, new_text: str, rationale: str,
+) -> dict[str, Any]:
+    """Append a manuscript proposal without changing work.sqlite3."""
+    target = {"chapter_id": chapter_id, "anchor": anchored_text}
+    kind = "text.replace" if anchored_text else "text.insert"
+    item = append_item(
+        package, thread_id=thread_id, round_id=round_id, kind=kind, target=target,
+        payload={"text": new_text}, rationale=rationale,
+        base=proposal_base(package, kind, {"chapter_id": chapter_id}),
+    )
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
+def propose_description_change(
+    package: str, thread_id: str, round_id: str, target: Mapping[str, Any],
+    new_description: str, rationale: str,
+) -> dict[str, Any]:
+    """Append a card or plan description proposal without changing work."""
+    kind = "plan.node.body" if target.get("type") == "plan.node" else "card.description"
+    clean_target = dict(target)
+    item = append_item(
+        package, thread_id=thread_id, round_id=round_id, kind=kind, target=clean_target,
+        payload={"description": new_description}, rationale=rationale,
+        base=proposal_base(package, kind, clean_target),
+    )
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
 # Chinese names mirror the product-facing tool names; English names remain
 # convenient for Python callers and the future agent registration layer.
 搜正文 = search_text
+提议改一段正文 = propose_text_change
+提议改一段描述 = propose_description_change
 读一章 = read_chapter
 读设定卡 = read_setting_card
 读计划节点 = read_plan_node

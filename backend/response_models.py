@@ -159,6 +159,29 @@ class RevisionResponse(ResponseModel):
     revision: int
 
 
+class ChangeSetView(ResponseModel):
+    id: str
+    thread_id: str
+    round_id: str
+    created_at: str
+    status: Literal["pending", "adopted", "rejected", "superseded", "stale"]
+
+
+class ChangeItemView(ResponseModel):
+    id: str
+    set_id: str
+    position: int
+    kind: str
+    target: dict[str, object]
+    payload: dict[str, object]
+    rationale: str
+    base: dict[str, object]
+    variant_group: str
+    variant_index: int
+    edited_by_author: bool
+    status: Literal["pending", "adopted", "rejected", "superseded", "stale"]
+
+
 class MaskedApiKey(ResponseModel):
     configured: bool
     hint: str | None = None

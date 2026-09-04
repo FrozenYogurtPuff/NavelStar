@@ -1,0 +1,241 @@
+"""Persistence and lifecycle operations for author-reviewed change proposals."""
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from .collab import _connect
+from .storage import load_work
+
+STATUSES = {"pending", "adopted", "rejected", "superseded", "stale"}
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _ensure_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS change_set (
+          id TEXT PRIMARY KEY,
+          thread_id TEXT NOT NULL,
+          round_id TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          status TEXT NOT NULL CHECK(status IN ('pending','adopted','rejected','superseded','stale'))
+        );
+        CREATE TABLE IF NOT EXISTS change_item (
+          id TEXT PRIMARY KEY,
+          set_id TEXT NOT NULL REFERENCES change_set(id) ON DELETE CASCADE,
+          position INTEGER NOT NULL,
+          kind TEXT NOT NULL,
+          target_json TEXT NOT NULL,
+          payload_json TEXT NOT NULL,
+          rationale TEXT NOT NULL,
+          base_json TEXT NOT NULL,
+          variant_group TEXT NOT NULL,
+          variant_index INTEGER NOT NULL,
+          edited_by_author INTEGER NOT NULL DEFAULT 0 CHECK(edited_by_author IN (0,1)),
+          status TEXT NOT NULL CHECK(status IN ('pending','adopted','rejected','superseded','stale')),
+          UNIQUE(set_id, position)
+        );
+        CREATE INDEX IF NOT EXISTS ix_change_set_thread ON change_set(thread_id, created_at);
+        CREATE INDEX IF NOT EXISTS ix_change_item_group ON change_item(variant_group, variant_index);
+        """
+    )
+
+
+def _open(package: str | Path) -> sqlite3.Connection:
+    conn = _connect(package)
+    _ensure_schema(conn)
+    conn.commit()
+    return conn
+
+
+def _row(row: sqlite3.Row) -> dict[str, Any]:
+    result = dict(row)
+    for key in ("target_json", "payload_json", "base_json"):
+        result[key.removesuffix("_json")] = json.loads(result.pop(key))
+    result["edited_by_author"] = bool(result["edited_by_author"])
+    return result
+
+
+def _group(thread_id: str, kind: str, target: Mapping[str, Any]) -> str:
+    """Derive a stable cross-change-set group from the thread and target.
+
+    A changed text anchor is intentionally a different target/group; fuzzy
+    matching here would violate the no-guessing rule for proposal adoption.
+    """
+    digest = hashlib.sha256(_json({"thread_id": thread_id, "kind": kind, "target": target}).encode()).hexdigest()
+    return digest[:32]
+
+
+def ensure_change_set(package: str | Path, *, thread_id: str, round_id: str) -> str:
+    conn = _open(package)
+    try:
+        existing = conn.execute("SELECT id FROM change_set WHERE id=?", (round_id,)).fetchone()
+        if existing is not None:
+            return str(existing[0])
+        conn.execute(
+            "INSERT INTO change_set(id,thread_id,round_id,created_at,status) VALUES(?,?,?,?,?)",
+            (round_id, thread_id, round_id, _now(), "pending"),
+        )
+        conn.commit()
+        return round_id
+    finally:
+        conn.close()
+
+
+def _ensure_change_set_in_connection(
+    conn: sqlite3.Connection, *, thread_id: str, round_id: str
+) -> str:
+    existing = conn.execute("SELECT id FROM change_set WHERE id=?", (round_id,)).fetchone()
+    if existing is not None:
+        return str(existing[0])
+    conn.execute(
+        "INSERT INTO change_set(id,thread_id,round_id,created_at,status) VALUES(?,?,?,?,?)",
+        (round_id, thread_id, round_id, _now(), "pending"),
+    )
+    return round_id
+
+
+def append_item(
+    package: str | Path, *, thread_id: str, round_id: str, kind: str,
+    target: Mapping[str, Any], payload: Mapping[str, Any], rationale: str,
+    base: Mapping[str, Any],
+) -> dict[str, Any]:
+    conn = _open(package)
+    try:
+        set_id = _ensure_change_set_in_connection(conn, thread_id=thread_id, round_id=round_id)
+        group = _group(thread_id, kind, target)
+        index = int(conn.execute(
+            "SELECT COALESCE(MAX(variant_index),0)+1 FROM change_item WHERE variant_group=?", (group,)
+        ).fetchone()[0])
+        position = int(conn.execute(
+            "SELECT COALESCE(MAX(position),-1)+1 FROM change_item WHERE set_id=?", (set_id,)
+        ).fetchone()[0])
+        item_id = str(uuid4())
+        conn.execute(
+            "INSERT INTO change_item(id,set_id,position,kind,target_json,payload_json,rationale,base_json,variant_group,variant_index,edited_by_author,status) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            (item_id, set_id, position, kind, _json(target), _json(payload), rationale,
+             _json(base), group, index, 0, "pending"),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
+        assert row is not None
+        return _row(row)
+    finally:
+        conn.close()
+
+
+def list_change_sets(package: str | Path, thread_id: str | None = None) -> list[dict[str, Any]]:
+    conn = _open(package)
+    try:
+        query = "SELECT * FROM change_set"
+        args: tuple[str, ...] = ()
+        if thread_id is not None:
+            query += " WHERE thread_id=?"
+            args = (thread_id,)
+        rows = conn.execute(query + " ORDER BY created_at, rowid", args).fetchall()
+        return [dict(row) for row in rows]
+    finally:
+        conn.close()
+
+
+def list_items(package: str | Path, set_id: str | None = None) -> list[dict[str, Any]]:
+    conn = _open(package)
+    try:
+        query = "SELECT * FROM change_item"
+        args: tuple[str, ...] = ()
+        if set_id is not None:
+            query += " WHERE set_id=?"
+            args = (set_id,)
+        rows = conn.execute(query + " ORDER BY set_id, position", args).fetchall()
+        return [_row(row) for row in rows]
+    finally:
+        conn.close()
+
+
+def get_item(package: str | Path, item_id: str) -> dict[str, Any] | None:
+    conn = _open(package)
+    try:
+        row = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
+        return _row(row) if row is not None else None
+    finally:
+        conn.close()
+
+
+def update_status(package: str | Path, item_id: str, status: str) -> dict[str, Any]:
+    if status not in STATUSES:
+        raise ValueError("invalid change item status")
+    conn = _open(package)
+    try:
+        row = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
+        if row is None:
+            raise KeyError("change item not found")
+        conn.execute("UPDATE change_item SET status=? WHERE id=?", (status, item_id))
+        if status == "adopted":
+            # Content application is deliberately a separate frontend write;
+            # this status write is intentionally not a cross-database transaction.
+            conn.execute(
+                "UPDATE change_item SET status='superseded' WHERE variant_group=? AND id<>? "
+                "AND status NOT IN ('adopted','rejected')",
+                (row["variant_group"], item_id),
+            )
+        conn.commit()
+        updated = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
+        assert updated is not None
+        return _row(updated)
+    finally:
+        conn.close()
+
+
+def update_payload(package: str | Path, item_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+    conn = _open(package)
+    try:
+        row = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
+        if row is None:
+            raise KeyError("change item not found")
+        conn.execute(
+            "UPDATE change_item SET payload_json=?, edited_by_author=1 WHERE id=?",
+            (_json(payload), item_id),
+        )
+        conn.commit()
+        updated = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
+        assert updated is not None
+        return _row(updated)
+    finally:
+        conn.close()
+
+
+def proposal_base(package: str | Path, kind: str, target: Mapping[str, Any]) -> dict[str, Any]:
+    """Capture the target's current state at proposal time, never at adoption."""
+    work = load_work(package)
+    if kind.startswith("text."):
+        chapter_id = str(target["chapter_id"])
+        chapter = next((item for item in work.get("chapters", []) if item.get("id") == chapter_id), None)
+        if chapter is None:
+            return {"exists": False, "chapter_id": chapter_id}
+        return {"exists": True, "chapter_id": chapter_id, "text": chapter.get("text", "")}
+    if kind == "card.description":
+        card_kind = str(target["kind"])
+        key = "concepts" if card_kind == "concept" else "relations"
+        card = next((item for item in work.get(key, []) if item.get("id") == target.get("id")), None)
+        return {"exists": card is not None, "kind": card_kind, "id": target.get("id"),
+                "description": card.get("description", "") if card else None}
+    if kind == "plan.node.body":
+        node = next((item for item in work.get("nodes", []) if item.get("id") == target.get("id")), None)
+        return {"exists": node is not None, "id": target.get("id"),
+                "body": node.get("body", "") if node else None}
+    return {"target": dict(target)}

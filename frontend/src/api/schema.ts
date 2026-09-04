@@ -200,6 +200,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/change-sets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Change Sets */
+        get: operations["get_change_sets_change_sets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/change-sets/{set_id}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Change Set Items */
+        get: operations["get_change_set_items_change_sets__set_id__items_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/change-items/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Change Item */
+        get: operations["get_change_item_change_items__item_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/change-items/{item_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Patch Change Item Status */
+        patch: operations["patch_change_item_status_change_items__item_id__status_patch"];
+        trace?: never;
+    };
+    "/change-items/{item_id}/payload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Patch Change Item Payload */
+        patch: operations["patch_change_item_payload_change_items__item_id__payload_patch"];
+        trace?: never;
+    };
     "/work": {
         parameters: {
             query?: never;
@@ -947,6 +1032,73 @@ export interface components {
             /** Deleted */
             deleted: string[];
             cleared: components["schemas"]["Cleared"];
+        };
+        /** ChangeItemView */
+        ChangeItemView: {
+            /** Id */
+            id: string;
+            /** Setid */
+            setId: string;
+            /** Position */
+            position: number;
+            /** Kind */
+            kind: string;
+            /** Target */
+            target: {
+                [key: string]: unknown;
+            };
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Rationale */
+            rationale: string;
+            /** Base */
+            base: {
+                [key: string]: unknown;
+            };
+            /** Variantgroup */
+            variantGroup: string;
+            /** Variantindex */
+            variantIndex: number;
+            /** Editedbyauthor */
+            editedByAuthor: boolean;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "adopted" | "rejected" | "superseded" | "stale";
+        };
+        /** ChangePayloadBody */
+        ChangePayloadBody: {
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+        };
+        /** ChangeSetView */
+        ChangeSetView: {
+            /** Id */
+            id: string;
+            /** Threadid */
+            threadId: string;
+            /** Roundid */
+            roundId: string;
+            /** Createdat */
+            createdAt: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "adopted" | "rejected" | "superseded" | "stale";
+        };
+        /** ChangeStatusBody */
+        ChangeStatusBody: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "adopted" | "rejected" | "superseded" | "stale";
         };
         /** Chapter */
         Chapter: {
@@ -1993,6 +2145,178 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HistoryRestoreResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_change_sets_change_sets_get: {
+        parameters: {
+            query?: {
+                threadId?: string | null;
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeSetView"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_change_set_items_change_sets__set_id__items_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                set_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeItemView"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_change_item_change_items__item_id__get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeItemView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_change_item_status_change_items__item_id__status_patch: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeStatusBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeItemView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_change_item_payload_change_items__item_id__payload_patch: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangePayloadBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeItemView"];
                 };
             };
             /** @description Validation Error */

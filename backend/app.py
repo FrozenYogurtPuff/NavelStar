@@ -85,6 +85,8 @@ from .plan_request_models import (
 )
 from .response_models import (
     CascadeDeletionResponse,
+    ChangeItemView,
+    ChangeSetView,
     ConceptDeleteImpact,
     DeleteImpact,
     DeletionResponse,
@@ -313,6 +315,14 @@ class AgentThread(ResponseModel):
     rounds: list[AgentRound]
 
 
+class ChangeStatusBody(StrictRequest):
+    status: Literal["pending", "adopted", "rejected", "superseded", "stale"]
+
+
+class ChangePayloadBody(StrictRequest):
+    payload: dict[str, Any]
+
+
 async def history_write_guard(request: Request) -> None:
     """Take the once-per-UTC-day session point before the first content write.
 
@@ -534,6 +544,44 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     )
     def post_history_restore(version_id: str, package: str | None = None) -> dict[str, Any]:
         return restore_version(str(selected_package(package)), version_id)
+
+    @app.get("/change-sets", response_model=None, responses={200: {"model": list[ChangeSetView]}})
+    def get_change_sets(threadId: str | None = None, package: str | None = None) -> list[dict[str, Any]]:
+        from .change_set import list_change_sets
+        return list_change_sets(str(selected_package(package)), threadId)
+
+    @app.get("/change-sets/{set_id}/items", response_model=None, responses={200: {"model": list[ChangeItemView]}})
+    def get_change_set_items(set_id: str, package: str | None = None) -> list[dict[str, Any]]:
+        from .change_set import list_items
+        return list_items(str(selected_package(package)), set_id)
+
+    @app.get("/change-items/{item_id}", response_model=None, responses={200: {"model": ChangeItemView}})
+    def get_change_item(item_id: str, package: str | None = None) -> dict[str, Any]:
+        from .change_set import get_item
+        item = get_item(str(selected_package(package)), item_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail="change item not found")
+        return item
+
+    @app.patch("/change-items/{item_id}/status", response_model=None, responses={200: {"model": ChangeItemView}})
+    def patch_change_item_status(
+        item_id: str, body: ChangeStatusBody, package: str | None = None
+    ) -> dict[str, Any]:
+        from .change_set import update_status
+        try:
+            return update_status(str(selected_package(package)), item_id, body.status)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="change item not found") from exc
+
+    @app.patch("/change-items/{item_id}/payload", response_model=None, responses={200: {"model": ChangeItemView}})
+    def patch_change_item_payload(
+        item_id: str, body: ChangePayloadBody, package: str | None = None
+    ) -> dict[str, Any]:
+        from .change_set import update_payload
+        try:
+            return update_payload(str(selected_package(package)), item_id, body.payload)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="change item not found") from exc
 
     @app.get("/work", response_model=None, responses={200: {"model": Work}})
     def get_work(
