@@ -151,13 +151,27 @@ export async function request(
   method: string,
   body?: unknown,
 ): Promise<Answered> {
-  let response: Response;
-  try {
-    response = await fetch(`${API_BASE}${path}`, {
+  return answeredOf(
+    await attempt(path, {
       method,
       headers: body === undefined ? undefined : { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
-    });
+    }),
+  );
+}
+
+/**
+ * 一次请求「有没有回话」，回话本身还没被读过。
+ *
+ * 拆出来是给 `GET /packages/export` 用的：它回的是 zip，不是 JSON，`answeredOf`
+ * 那一步会把整个包当成一个读不出来的 body 扔掉。而「没有任何东西应答 =
+ * `unreachable`」这条规矩两边都要，写两遍就是两份会各自漂的规矩。
+ */
+type Attempt = { ok: true; response: Response } | { ok: false; failure: WriteFailure };
+
+async function attempt(path: string, init: RequestInit): Promise<Attempt> {
+  try {
+    return { ok: true, response: await fetch(`${API_BASE}${path}`, init) };
   } catch (cause) {
     // No response at all: the local service is not running. Same ordinary
     // case the read path names, and it deserves the same words.
@@ -169,24 +183,32 @@ export async function request(
       },
     };
   }
+}
 
+/**
+ * 一个非 2xx 叫什么名字。**失败取名只有这一处**——`answeredOf` 与
+ * `exportPackage` 都从这里拿。
+ */
+async function failureOf(response: Response): Promise<WriteFailure> {
   const payload: unknown = await response.json().catch(() => null);
-  if (!response.ok) {
-    // 502/503/504 is nothing answering upstream — in development that is the
-    // dev proxy reporting a refused connection. The read path calls that
-    // `unreachable` and so does this one: the author needs to be told the
-    // service is not running, not handed an ECONNREFUSED.
-    const unreachable = response.status >= 502 && response.status <= 504;
-    return {
-      ok: false,
-      failure: {
-        kind: unreachable
-          ? "unreachable"
-          : (stringField(payload, "error") ?? `http_${response.status}`),
-        detail: stringField(payload, "detail") ?? response.statusText,
-      },
-    };
-  }
+  // 502/503/504 is nothing answering upstream — in development that is the
+  // dev proxy reporting a refused connection. The read path calls that
+  // `unreachable` and so does this one: the author needs to be told the
+  // service is not running, not handed an ECONNREFUSED.
+  const unreachable = response.status >= 502 && response.status <= 504;
+  return {
+    kind: unreachable
+      ? "unreachable"
+      : (stringField(payload, "error") ?? `http_${response.status}`),
+    detail: stringField(payload, "detail") ?? response.statusText,
+  };
+}
+
+/** 回话读成 JSON。成功体读不出来时 `payload` 是 `null`，由各自的 guard 去说。 */
+async function answeredOf(sent: Attempt): Promise<Answered> {
+  if (!sent.ok) return sent;
+  if (!sent.response.ok) return { ok: false, failure: await failureOf(sent.response) };
+  const payload: unknown = await sent.response.json().catch(() => null);
   return { ok: true, payload };
 }
 
@@ -599,6 +621,73 @@ export async function restoreHistoryVersion(
 ): Promise<Fetched<HistoryRestoreResponse>> {
   const answered = await request(`/history/${id(versionId)}/restore`, "POST");
   return checked(answered, isRestoreResponse, "还原");
+}
+
+// ---------------------------------------------------------------------------
+// 作品包：整包出去、整包进来
+// ---------------------------------------------------------------------------
+
+/**
+ * 这两条路由在后端都是 `response_model=None` 且没有声明 `responses=`，所以
+ * `schema.ts` 里它们的 200 是 `unknown`（见 `operations` 里那两条）——**没有生成的
+ * 类型可以借**，形状只能在这里自己认。这不是绕过契约：契约那边确实没说，`api:check`
+ * 也不会因为这里写了什么而变绿或变红。
+ */
+
+/** `POST /packages/import` 成功时后端回的全部内容（`import_package` 的返回值）。 */
+export type PackageImported = { imported: true };
+
+function isPackageImported(value: unknown): value is PackageImported {
+  return field(value, "imported") === true;
+}
+
+/** 取回来的那份 zip，连同它该叫什么名字。 */
+export type PackageArtifact = { blob: Blob; filename: string };
+
+/**
+ * 服务器自己起的名字读不出来时用它。
+ *
+ * 和 `app.py` 里 `FileResponse(..., filename="package.navelstar.zip")` 是同一个
+ * 字符串——两份，所以先读 `Content-Disposition`，只有读不到才落到这里。走
+ * `<a href>` 直接下载可以完全省掉这份重复（浏览器自己读那个头），代价是失败时作者
+ * 拿到的是一个装着错误 JSON 的 .zip；这一格宁可多这一个常量，也要能说出「没能导出：…」。
+ */
+const EXPORT_FALLBACK_FILENAME = "package.navelstar.zip";
+
+function filenameOf(response: Response): string {
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  const named = /filename="?([^";]+)"?/i.exec(disposition)?.[1]?.trim();
+  return named === undefined || named === "" ? EXPORT_FALLBACK_FILENAME : named;
+}
+
+/**
+ * 整包导出。**不走 `request()`**：回来的是 zip，不是 JSON。
+ *
+ * 失败时后端回的仍然是 `{"error","detail"}`（`app.py` 的 `PackageError` 处理器
+ * 一律 422），所以失败这一半和别的路由共用 `failureOf`。
+ */
+export async function exportPackage(): Promise<Fetched<PackageArtifact>> {
+  const sent = await attempt("/packages/export", { method: "GET" });
+  if (!sent.ok) return sent;
+  if (!sent.response.ok) return { ok: false, failure: await failureOf(sent.response) };
+  return {
+    ok: true,
+    value: { blob: await sent.response.blob(), filename: filenameOf(sent.response) },
+  };
+}
+
+/**
+ * 整包导入。**破坏性**：后端会把 `work.sqlite3` 连同可携带的那几个文件整个换掉。
+ *
+ * `payload` 直接就是作者选的那个 `File`：读成 `ArrayBuffer` 再发一遍，等于把整个
+ * 包在内存里多放一份，而 `fetch` 本来就能把它流出去。不带 `Content-Type` ——
+ * 后端读的是 `request.stream()` 的原始字节，认的不是头。
+ */
+export async function importPackage(payload: Blob): Promise<Fetched<PackageImported>> {
+  const answered = await answeredOf(
+    await attempt("/packages/import", { method: "POST", body: payload }),
+  );
+  return checked(answered, isPackageImported, "导入作品包");
 }
 
 // ---------------------------------------------------------------------------

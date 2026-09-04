@@ -26,6 +26,8 @@ import {
   timeTitle,
 } from "../model";
 import { HistoryPanel } from "../history/HistoryPanel";
+import { PackagePanel } from "../packages/PackagePanel";
+import { TRANSFER_TITLE } from "../packages/transfer";
 import { SettingsModal } from "../settings/SettingsModal";
 import {
   clearRestoreNotice,
@@ -193,6 +195,7 @@ function TopBar() {
   const session = useSession();
   const [menuOpen, setMenuOpen] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
+  const [transferOpen, setTransferOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   /**
@@ -209,7 +212,14 @@ function TopBar() {
   }, []);
 
   /**
-   * 还原成功之后，整个应用必须换掉手里那份状态。
+   * 磁盘上那部作品被**整个换掉**之后，应用必须换掉手里那份状态。**只有这一份。**
+   *
+   * 两个调用点：历史版本的「还原」，和作品包的「导入」。下面整段是还原那一路写出来
+   * 的（它先落地），但没有一句的理由依赖「还原」这个动作本身——它们说的都是「磁盘上
+   * 那份已经是另一份了，屏幕和写入链手里还攥着旧的」，导入之后一字不差地成立。所以
+   * 是一个函数两个调用点：按同一个道理走的两条路各写一份，早晚补了这处漏了那处。
+   *
+   * 唯一的差别是**关哪个面板**，所以那一句由调用点传进来。
    *
    * **判据不是 `revision`**——它还原后会倒退、之后还会重号，拿数字比大小会判反。
    * 真正的判据是「`restore` 成功返回了」，收到之后要重新 `GET /work`，并把
@@ -232,8 +242,11 @@ function TopBar() {
    *
    * ## 成功之后要做的两件事，缺一不可
    *
-   * 1. **把回执直接显示出来**——就是下面那条 `RestoreNotice`。
-   * 2. **把历史版本面板关掉**。`HistoryPanel.restore()` 在调到这里之前已经
+   * 1. **把回执直接显示出来**——就是下面那条 `RestoreNotice`。导入那一路借的是同一
+   *    条横幅，而且借得正当：横幅上那颗按钮通向的历史版本面板，正好是「导入前」那个
+   *    自动存档点所在的地方，也就是作者撤销这次导入的唯一去处。
+   * 2. **把面板关掉**（还原是历史版本面板，导入是作品包面板，两边都在显示同一句话）。
+   *    `HistoryPanel.restore()` 在调到这里之前已经
    *    `setNotice(message)` 了，面板自己也在显示同一句话；不重载之后面板不会再被
    *    带走，于是同一句「已经换回…」会同时挂在两个地方，早晚各漂各的。横幅上那颗
    *    「打开历史版本」存在的唯一理由，就是面板已经不在了、让作者一步回去撤销——
@@ -256,16 +269,24 @@ function TopBar() {
    * 的；整页重载那条路同样有这个窗口，只是短一些、而且那一路整棵树都要死掉。要不要
    * 把「作废在途」提到 `fetchWork()` 之前，得改 `reloadWork` 的形状，另议。
    */
-  const afterRestore = (_restored: unknown, message: string) => {
+  const afterWorkReplaced = (message: string, closePanel: () => void) => {
     void session.reloadWork().then((reloaded) => {
       if (!reloaded) {
         stashRestoreNotice(message);
         window.location.reload();
         return;
       }
-      setVersionsOpen(false);
+      closePanel();
       setRestoreNotice(message);
     });
+  };
+
+  const afterRestore = (_restored: unknown, message: string) => {
+    afterWorkReplaced(message, () => setVersionsOpen(false));
+  };
+
+  const afterImport = (message: string) => {
+    afterWorkReplaced(message, () => setTransferOpen(false));
   };
 
   const nav: { id: Surface; label: string; icon: string }[] = [
@@ -312,7 +333,7 @@ function TopBar() {
               <Glyph name="more" />
             </TinyButton>
             {menuOpen && (
-              <div className="absolute right-0 top-9 z-30 w-36 rounded-xl border border-[#d8cfc4] bg-white p-1.5 text-[#4d4742] shadow-xl">
+              <div className="absolute right-0 top-9 z-30 w-52 rounded-xl border border-[#d8cfc4] bg-white p-1.5 text-[#4d4742] shadow-xl">
                 {/* 作品级的唯一入口（design 6.1）。**不出现在世界观页面内**——
                     那里是设定卡与关系卡的版本轴，两者不同框。 */}
                 <button
@@ -324,6 +345,20 @@ function TopBar() {
                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"
                 >
                   <Glyph name="file" />历史版本…
+                </button>
+                {/* 摆在「历史版本…」**紧挨着**，同一组里：两颗按钮换掉的都是整部作品，
+                    而这一颗的撤销路正是上一颗那个面板。菜单本身就是那道距离——覆盖整部
+                    作品这种事不该在任何一个作者每天要点几十次的地方伸手就够得着，它躲在
+                    一个菜单、一个对话框、一次选文件、一次确认后面。 */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setTransferOpen(true);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"
+                >
+                  <Glyph name="export" />{TRANSFER_TITLE}…
                 </button>
                 <Rule className="my-1" />
                 <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="import" />导入 TXT</button>
@@ -351,6 +386,15 @@ function TopBar() {
           <HistoryPanel
             onClose={() => setVersionsOpen(false)}
             onRestored={afterRestore}
+          />,
+          document.body,
+        )}
+      {transferOpen &&
+        createPortal(
+          <PackagePanel
+            workTitle={session.planWork.title}
+            onClose={() => setTransferOpen(false)}
+            onImported={afterImport}
           />,
           document.body,
         )}
