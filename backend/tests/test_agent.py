@@ -387,22 +387,22 @@ def test_dispatch_invalid_description_target_is_visible_and_recorded(seeded: Pat
     assert list_items(seeded) == []
 
 
-def test_invalid_description_target_is_visible_and_recorded(seeded: Path) -> None:
+def test_downstream_append_type_error_is_not_labeled_invalid_target(seeded: Path, monkeypatch) -> None:
+    def boom(*_args, **_kwargs):
+        raise TypeError("Object of type set is not JSON serializable")
+
+    monkeypatch.setattr(agent_module, "propose_description_change", boom)
     deps = agent_module.AgentDeps(
         work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
         thread_id="invalid-target", round_id="invalid-target-round",
     )
-    result = agent_module.propose_description_change_tool(
-        cast(Any, SimpleNamespace(deps=deps)),
-        {"type": "concept", "id": "k1"}, "新描述", "因为",
-    )
-    assert result["error"] == "invalid_target"
-    assert "target.kind" in result["message"]
-    assert deps.tool_calls == [{
-        "name": "propose_description_change",
-        "arguments": {"target": {"type": "concept", "id": "k1"}, "new_description": "新描述", "rationale": "因为"},
-        "result": result,
-    }]
+    with pytest.raises(TypeError, match="not JSON serializable") as caught:
+        agent_module.propose_description_change_tool(
+            cast(Any, SimpleNamespace(deps=deps)),
+            {"kind": "concept", "id": "k1"}, "新描述", "因为",
+        )
+    assert "invalid_target" not in str(caught.value)
+    assert deps.tool_calls == []
     assert list_items(seeded) == []
 
 

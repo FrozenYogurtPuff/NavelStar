@@ -19,6 +19,7 @@ from .agent_tools import (
     read_setting_card,
     search_text,
 )
+from .change_set import InvalidTarget
 from .collab import load_history, save_round, validate_thread_focus
 from .settings import configured_model as _configured_model
 from .settings import reasoning_effort
@@ -144,7 +145,7 @@ def propose_description_change_tool(
             ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id,
             target, new_description, rationale,
         )
-    except (KeyError, TypeError, ValueError) as exc:
+    except InvalidTarget as exc:
         result = {"error": "invalid_target", "message": str(exc)}
     return ctx.deps.call("propose_description_change", args, result)
 

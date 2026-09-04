@@ -271,6 +271,10 @@ def update_payload(package: str | Path, item_id: str, payload: Mapping[str, Any]
         conn.close()
 
 
+class InvalidTarget(ValueError):
+    """Raised when a proposal target has an unsupported shape."""
+
+
 def proposal_base(package: str | Path, kind: str, target: Mapping[str, Any]) -> dict[str, Any]:
     """Capture the target's current state at proposal time, never at adoption."""
     work = load_work(package)
@@ -283,7 +287,7 @@ def proposal_base(package: str | Path, kind: str, target: Mapping[str, Any]) -> 
     if kind == "card.description":
         card_kind = target.get("kind")
         if card_kind not in {"concept", "relation"}:
-            raise ValueError("target.kind must be either concept or relation")
+            raise InvalidTarget("target.kind must be either concept or relation")
         key = "concepts" if card_kind == "concept" else "relations"
         card = next((item for item in work.get(key, []) if item.get("id") == target.get("id")), None)
         return {"exists": card is not None, "kind": card_kind, "id": target.get("id"),
