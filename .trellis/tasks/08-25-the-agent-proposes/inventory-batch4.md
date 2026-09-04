@@ -200,7 +200,7 @@
 
 本轮补记：`_normalize_tool_result` 已删除；N1/N2 的红均来自 B 的原样 `result` 比较，而不是无界的 `None` 豁免。
 
-本轮新发现（独立于丙 #3）：同一次工具调用的入参被记了两份、形状不同。SQLite 侧的 `tool_call.arguments_json` 来自 `backend/agent.py:77`、`:88` 的工具包装函数手搭字典；Python 默认可选形参使其中带上 `None` 键。重开投影侧来自 `backend/collab.py:107-116` 的消息流 `part.args`，保持模型字面输入，因此省略未提供的键。`backend/collab.py:158-183` 的 `load_history` 在消息解析失败时又从 `tool_call` 表重建 segments，于是同一个 API 的 `toolCalls[].args` 会因正常/降级路径分别呈现两种形状。此前把方向写反，是调度侧先写反、账本照抄，现已更正；这不是 DTO 补值，也不是有意的序列化层设计，而是两条记录路径各自手搭/投影造成的产品级 args 口径问题，不归丙 #3 背。
+本轮新发现（独立于丙 #3）：同一次工具调用的入参被记了两份、形状不同。**本条方向曾被调度侧写反、已更正。**SQLite 侧的 `tool_call.arguments_json` 来自 `backend/agent.py:77`、`:88` 的工具包装函数手搭字典；Python 默认可选形参使其中带上 `None` 键。重开投影侧来自 `backend/collab.py:107-116` 的消息流 `part.args`，保持模型字面输入，因此省略未提供的键。`backend/collab.py:158-183` 的 `load_history` 在消息解析失败时又从 `tool_call` 表重建 segments，于是同一个 API 的 `toolCalls[].args` 会因正常/降级路径分别呈现两种形状。此前把方向写反，是调度侧先写反、账本照抄，现已更正；这不是 DTO 补值，也不是有意的序列化层设计，而是两条记录路径各自手搭/投影造成的产品级 args 口径问题，不归丙 #3 背。
 
 ## 11. 丙 #7 的一半：还原之后的接线与回执（fe）
 
