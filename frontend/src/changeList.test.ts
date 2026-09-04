@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChangeItemView } from "./api/writes";
-import { assess, type WorkText } from "./changeList";
+import { applyAtOccurrence, assess, type WorkText } from "./changeList";
 
 /**
  * 判定层的测试。这一层是纯函数，所以这里喂的全是字面量——不造 `Work`、不挂组件、
@@ -156,5 +156,53 @@ describe("判定 · 找不到就说找不到", () => {
     );
 
     expect(verdict.outcome).toBe("missing");
+  });
+});
+
+describe("判定 · 不止一处就不猜", () => {
+  const twice = "第一段有锚点在这里，收尾。\n第二段又有锚点在这里，也收尾。";
+
+  it("calls it 不止一处 and lists every hit instead of taking the first", () => {
+    // 判据 3。「取第一处」是最省事也最危险的写法：两处一模一样，
+    // 判定层没有任何依据说作者指的是前一处。
+    const verdict = assess(
+      item({ base: { exists: true, chapter_id: "c1", text: twice } }),
+      work({ chapters: { c1: twice } }),
+    );
+
+    expect(verdict.outcome).toBe("ambiguous");
+    if (verdict.outcome !== "ambiguous") return;
+    expect(verdict.occurrences).toHaveLength(2);
+  });
+
+  it("gives each hit enough context to tell them apart", () => {
+    // 列位置不是列两个数字——作者要能一眼看出哪一处是他要的那一处。
+    const verdict = assess(
+      item({ base: { exists: true, chapter_id: "c1", text: twice } }),
+      work({ chapters: { c1: twice } }),
+    );
+
+    if (verdict.outcome !== "ambiguous") throw new Error("前一条已经守了这个");
+    const [first, second] = verdict.occurrences;
+    expect(first.start).toBe(twice.indexOf("锚点在这里"));
+    expect(second.start).toBe(twice.lastIndexOf("锚点在这里"));
+    expect(first.before).toContain("第一段有");
+    expect(second.before).toContain("第二段又有");
+    expect(first.before).not.toBe(second.before);
+  });
+
+  it("applies at the hit the author picked, not at the first one", () => {
+    // 「不猜」的另一半：作者挑了第二处，就得落在第二处。
+    const picked = applyAtOccurrence(
+      item({ base: { exists: true, chapter_id: "c1", text: twice } }),
+      work({ chapters: { c1: twice } }),
+      1,
+    );
+
+    expect(picked).toEqual({
+      to: "chapter",
+      chapterId: "c1",
+      text: "第一段有锚点在这里，收尾。\n第二段又有换成这一句，也收尾。",
+    });
   });
 });
