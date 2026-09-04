@@ -236,15 +236,54 @@ function PinnedThread({
    * 原文，发进这条脉络等于让 agent 照它读不到的东西作答。留着的那一份等作者切回
    * 那一章时才交出去——「拟好了却没发出去」正是这一节要修的毛病，不该在这里换个
    * 地方再犯一次。
+   *
+   * ---
+   *
+   * **为什么要推迟一拍：下面那个 `setTimeout(…, 0)` 是绕，不是修。**
+   *
+   * 病根在 `useAgUiRuntime` 那一侧：`StrictMode` 下挂载那一次的 effect 会跑 → 清理
+   * → 再跑一遍，而**第一遍 commit 里发出去的 `runtime.thread.append`，随那一遍一起
+   * 被丢掉了**——网络那一层 0 条。第二遍进来时上面那本账已经记上，直接 return，
+   * 再也没有人补发。上面两道守卫各自都没错，合起来正好把这件事漏干净。
+   *
+   * 这不是边角时序，是这个功能的**主路径**：`VariantAWrite.tsx` 的 `onAskAgain` 在
+   * 同一次更新里既写 `pendingAsk` 又切页签，而三格切走就卸掉——于是作者点「让 agent
+   * 按新原文重出」的那一下，这一格**总是带着 `pendingAsk` 挂载起来的**，正正好就是
+   * 被吞的那一种。每一次都丢，不是偶尔丢。也不能按「只是开发态」放过：`vite build`
+   * 出来的包确实不双跑，但仓库里没有第二种起法（`README.md` 只写了 `npm run dev`），
+   * 作者手上跑的就是这一份。
+   *
+   * 推迟到那一遍拆解**之后**再发，活着的就只剩第二遍排的那一个定时器。
+   *
+   * **记账必须跟 `send` 同一拍，写在定时器里面。** 只把 `send` 推迟、记账留在同步
+   * 那一段，结果比原来还糟：清理把定时器清掉了，账却已经记上，第二遍进来直接
+   * return，**一次都发不出去**。账和发送绑在一起，定时器被清掉时账也没记上，第二遍
+   * 才补得回来。
+   *
+   * 清理里的 `clearTimeout` 不是摆设：推迟换来的是一个「还没发出去的将来」，它必须
+   * 跟着组件一起没。作者点完重出立刻切走，这一格当场卸掉，那一发不该再飞出去落在
+   * 一个已经没人的界面上。守卫见 `CollabThread.test.tsx`「点完立刻切走，这一发就不
+   * 该再飞出去」。
+   *
+   * **哪天上游修好了，这一段怎么退回去。** 判据就是同一个文件里「挂载时 effect 跑
+   * 两遍（StrictMode）」那条的「出到线上恰好 1 条」：把定时器整个拆掉、`send` 与记账
+   * 放回同步那一段，那条**仍然是 1**，就说明 runtime 不再吞了，这一层可以退回同步版
+   * ——这两段注释也跟着删掉。今天这么拆是 0。
    */
   const sentAskId = useRef<number | null>(null);
   useEffect(() => {
     if (pendingAsk === null) return;
     if (pendingAsk.threadId !== threadId) return;
     if (sentAskId.current === pendingAsk.id) return;
-    sentAskId.current = pendingAsk.id;
-    send(pendingAsk.text);
-    onPendingAskSent?.();
+    const ask = pendingAsk;
+    const timer = setTimeout(() => {
+      // 记账和发送同一拍。见上面那段：分开写会一次都发不出去。
+      if (sentAskId.current === ask.id) return;
+      sentAskId.current = ask.id;
+      send(ask.text);
+      onPendingAskSent?.();
+    }, 0);
+    return () => clearTimeout(timer);
   }, [pendingAsk, threadId, send, onPendingAskSent]);
 
   const liveRounds = useMemo(

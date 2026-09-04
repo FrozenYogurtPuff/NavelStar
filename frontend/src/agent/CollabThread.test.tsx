@@ -342,9 +342,12 @@ describe("别处拟好的那句话进这条脉络", () => {
       进去两次，`sentContexts` 也就按发送顺序压了两笔，从此每一轮「展开本轮依据」拿
       到的都是**别人那一轮**的清单——错位一格，且屏幕上看不出来。
 
-      注意这里断言的不是「出到线上几次」：`StrictMode` 下挂载那一刻的
-      `runtime.thread.append` 会被 runtime 整个吞掉（两遍都吞），网络那一层看不出
-      分别。吞掉这件事本身是另一个问题，不在这一格里。
+      「出到线上恰好 1 条」这一条现在也断得住了，而且它断的是**另一件事**：
+      `StrictMode` 下第一遍 commit 里发出去的 `runtime.thread.append` 会随那一遍一起
+      被 runtime 丢掉，所以同步发等于一条都没发出去——这一格是这个功能唯一的入口
+      （切页签 = 重挂 = 带着 `pendingAsk` 进来），一条都没发就是「让 agent 按新原文
+      重出」永远到不了模型，且屏幕上看不出来。靠的是 `CollabThread.tsx` 里那一拍
+      推迟：发送推到那一遍拆解之后，活着的只剩第二遍排的那个定时器。
     */
     const calls = stubBackend();
     const onPendingAskSent = vi.fn();
@@ -360,9 +363,43 @@ describe("别处拟好的那句话进这条脉络", () => {
     expect(onPendingAskSent).toHaveBeenCalledTimes(1);
     // 前提：这一格确实在 `StrictMode` 里挂起来了，不是渲染成了空壳。
     expect(screen.getByText("第三章 · 雨夜")).toBeInTheDocument();
-    // 眼下是 0（被吞了）。写成「至多一轮」而不是 `toBe(0)`：哪天那个吞掉修好了，
-    // 这里该变成 1 而不是变红——这一条钉的是「不会走两轮」。
-    expect(chats(calls).length).toBeLessThanOrEqual(1);
+    // 恰好一条：不是两条（那是 `sentAskId` 那本账管的），也不是零条（零条曾经是
+    // 这里的实况——第一遍那次 append 被 runtime 吞了，而账已经记上，没人补发）。
+    expect(chats(calls)).toHaveLength(1);
+  });
+
+  it("点完立刻切走，这一发就不该再飞出去", async () => {
+    /*
+      推迟一拍换来的是一个「还没发出去的将来」，它必须跟着组件一起没。
+
+      作者点「让 agent 按新原文重出」的那一下正好就是切页签，而三格切走就卸掉——
+      所以「点完立刻切走」不是刁难，是同一个动作再快一点。清理里不 `clearTimeout`
+      的话，那一发照样飞出去，落在一个已经没人的界面上：`send` 头一件事就是
+      `onFlushWrites`，它会替一个不在了的组件去催写入链。
+    */
+    const calls = stubBackend();
+    const onPendingAskSent = vi.fn();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const warns = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const { unmount, onFlushWrites } = renderThread({
+      pendingAsk: { id: 1, threadId: THIS_THREAD, text: ASK_TEXT },
+      onPendingAskSent,
+    });
+    // 不等它落定。等了就成了另一条测试。
+    unmount();
+    await settle();
+    await settle();
+
+    expect(chats(calls)).toHaveLength(0);
+    expect(onFlushWrites).not.toHaveBeenCalled();
+    // 上层那份也没被当成「已经交出去了」——作者切回来时它还在。
+    expect(onPendingAskSent).not.toHaveBeenCalled();
+    // 也没有「在已卸载组件上 setState」那一类告警。
+    expect(errors).not.toHaveBeenCalled();
+    expect(warns).not.toHaveBeenCalled();
+    errors.mockRestore();
+    warns.mockRestore();
   });
 
   it("发出去就得通知上层清掉——不清，切走再切回来会照着再发一遍", async () => {
