@@ -466,10 +466,12 @@ function ToolLine({
 }) {
   const summary = toolSummary(tool.name, parseToolArgs(tool.args), lookupChapterName);
   return (
-    // `data-testid` 是留给守卫的把手。判据 6 要钉的是「认不出来时这一格里**只有**
-    // 工具名」，而「只有」得整块一起看：断言某个具体兜底词不存在，换个词就绕过去
-    // 了，测试还照样绿。整块文本相等则是任何一句兜底都会撞上。
-    <div className="mt-1.5" data-testid="round-tool">
+    // 这里**没有** `data-testid`，是故意的。守卫曾经靠一个 `round-tool` 把手圈出这
+    // 一块再比整块文本，而「圈到哪一层」由这个文件单方面说了算：把把手挪到只包着
+    // 工具名的那一层，兜底句就落在圈外，判据照样绿——守卫等于没守。现在钉的是
+    // 「这次调用总共让作者多读到了什么」（同一轮跑两遍比差），认元素只用屏幕上
+    // 读得到的字，加把手也没用。
+    <div className="mt-1.5">
       <div className="text-[12px] leading-5 text-[#75695f]">· 工具：{tool.name}</div>
       {summary !== null && (
         <div className="pl-3 text-[12px] leading-5 text-[#a0958a]">{summary}</div>

@@ -1,5 +1,5 @@
 import { StrictMode, useState, type ReactNode } from "react";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CollabThread, type PendingAsk } from "./CollabThread";
 import { MODEL_NOT_CONFIGURED_SENTENCE } from "./errors";
@@ -77,6 +77,19 @@ function readChapterEvents(): Record<string, unknown>[] {
     },
     { type: "TOOL_CALL_END", toolCallId: "tc1" },
     { type: "TOOL_CALL_RESULT", messageId: "tm1", toolCallId: "tc1", content: '{"found":true}' },
+  ];
+}
+
+/**
+ * 一次 `search_text`。和 `readChapterEvents` 同处一轮时，`toolCallId` 与
+ * `messageId` 都不能撞——撞了聚合器会把两次调用当成同一次。
+ */
+function searchTextEvents(): Record<string, unknown>[] {
+  return [
+    { type: "TOOL_CALL_START", toolCallId: "tc2", toolCallName: "search_text" },
+    { type: "TOOL_CALL_ARGS", toolCallId: "tc2", delta: '{"keyword":"转折"}' },
+    { type: "TOOL_CALL_END", toolCallId: "tc2" },
+    { type: "TOOL_CALL_RESULT", messageId: "tm2", toolCallId: "tc2", content: '{"hits":0}' },
   ];
 }
 
@@ -404,14 +417,63 @@ describe("别处拟好的那句话进这条脉络", () => {
 describe("回合卡按发生顺序摊开这一轮", () => {
   async function runOneRound(middle: Record<string, unknown>[]) {
     stubBackend({ chat: roundStream(middle) });
-    renderThread();
+    const view = renderThread();
     await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
     await send("测试，调用所有工具");
     await waitFor(() => expect(screen.getByText("我看了第三章……")).toBeInTheDocument());
+    return view;
   }
 
   function thinkingToggles(): HTMLElement[] {
     return screen.queryAllByRole("button", { name: /思考/ });
+  }
+
+  /**
+   * 按标题上写着的**段数**认出一块思考。
+   *
+   * 不用 `thinkingToggles()[i]`：下标问的是「第几块」，而「第几块」正是渲染顺序
+   * 说了算的东西——源码把两块对调，下标指向的就换了一块，断言却一声不吭。段数是
+   * 作者在屏幕上读得到的字，对调之后它还认得出原来那一块。
+   * 所以同一轮里两块思考要给不同的段数，否则它们在屏幕上根本无从分辨。
+   */
+  function thinkingBlock(segments: number): HTMLElement {
+    return screen.getByRole("button", { name: new RegExp(`思考 \\(${segments} 段\\)`) });
+  }
+
+  /**
+   * `after` 相对 `before` 多出来的那一段文字：两头没变的部分剪掉，剩下的就是差。
+   *
+   * 反着再调一次（`textDelta(after, before)`）拿到的是**少掉**的那一段。两条一起
+   * 断，才算「恰好多出这一句，别处一个字没动」。
+   */
+  function textDelta(before: string, after: string): string {
+    let head = 0;
+    while (head < before.length && head < after.length && before[head] === after[head]) {
+      head += 1;
+    }
+    let tail = 0;
+    while (
+      tail < before.length - head &&
+      tail < after.length - head &&
+      before[before.length - 1 - tail] === after[after.length - 1 - tail]
+    ) {
+      tail += 1;
+    }
+    return after.slice(head, after.length - tail);
+  }
+
+  /**
+   * 这一轮在屏幕上的全部文字，**减去**「展开本轮依据 · 工具 N」那一句。
+   *
+   * 减掉它是因为它自己带着这一轮的**工具条数**：两遍渲染一遍 0 条、一遍 1 条，
+   * 这句话会跟着从「工具 0」变成「工具 1」，差就成了两处，而两处差说不清「多出
+   * 来的那一句到底是什么」。它按作者看得见的名字找出来（一个写着「展开本轮依据」
+   * 的按钮），不是按结构找。
+   */
+  async function roundText(middle: Record<string, unknown>[]): Promise<string> {
+    const { container } = await runOneRound(middle);
+    const detail = screen.getByRole("button", { name: /展开本轮依据/ });
+    return (container.textContent ?? "").replace(detail.textContent ?? "", "");
   }
 
   /**
@@ -455,29 +517,40 @@ describe("回合卡按发生顺序摊开这一轮", () => {
       ...answerEvents(),
     ]);
 
-    const toggles = thinkingToggles();
-    expect(toggles).toHaveLength(2);
-    expect(within(toggles[0]).getByText("思考 (2 段)")).toBeInTheDocument();
-    expect(within(toggles[1]).getByText("思考 (1 段)")).toBeInTheDocument();
+    expect(thinkingToggles()).toHaveLength(2);
+    // 并起来的那两段在前、隔着工具的那一段在后。两块各按自己标题上的段数认出来，
+    // 不按下标：下标只会说「第一块是 2 段」，而源码把两块对调之后，「第一块」
+    // 指的已经是另一块了，这条断言却还是绿的。
+    expect(
+      domOrder([
+        ["并起来的那两段", thinkingBlock(2)],
+        ["隔着工具的那一段", thinkingBlock(1)],
+      ]),
+    ).toEqual(["并起来的那两段", "隔着工具的那一段"]);
   });
 
   it("判据 3 · 思考默认折叠，点开才看得到正文", async () => {
     const { fireEvent } = await import("@testing-library/react");
+    // 两块思考给不同的段数，下面那一次点击才认得出点的是哪一块——同为「(1 段)」
+    // 时屏幕上没有任何东西能把它们分开，只剩下标可用，而下标钉不住任何东西。
     await runOneRound([
       ...reasoningEvents("rm1", "先看看第三章写到哪了"),
+      ...reasoningEvents("rm2", "顺便看看段落数"),
       ...readChapterEvents(),
-      ...reasoningEvents("rm2", "看完了，这一章缺一个转折"),
+      ...reasoningEvents("rm3", "看完了，这一章缺一个转折"),
       ...answerEvents(),
     ]);
 
     // 折叠不是嫌它占地方：思考是 agent 的过程稿，摊开会把作者真正要读的那句话
     // 挤下去。但也不能藏得没有痕迹——所以标题里带段数，正文默认不在文档里。
     expect(screen.queryByText("先看看第三章写到哪了")).not.toBeInTheDocument();
+    expect(screen.queryByText("顺便看看段落数")).not.toBeInTheDocument();
     expect(screen.queryByText("看完了，这一章缺一个转折")).not.toBeInTheDocument();
 
-    fireEvent.click(thinkingToggles()[0]);
+    fireEvent.click(thinkingBlock(2));
     expect(screen.getByText("先看看第三章写到哪了")).toBeInTheDocument();
-    // 点开的是第一块，第二块照旧折叠——每块各管各的。
+    expect(screen.getByText("顺便看看段落数")).toBeInTheDocument();
+    // 点开的是「2 段」那块，另一块照旧折叠——每块各管各的。
     expect(screen.queryByText("看完了，这一章缺一个转折")).not.toBeInTheDocument();
   });
 
@@ -494,43 +567,72 @@ describe("回合卡按发生顺序摊开这一轮", () => {
 
   it("未登记的工具只显示名字，不编一句后半句", async () => {
     // 编一句通用话比留空更糟——它看起来像知道。
-    await runOneRound([
+    //
+    // 钉法是**同一轮跑两遍**：一遍中间什么都不发生，一遍中间是那次未登记的调用；
+    // 两次屏幕上的文字之**差**必须恰好是一句 `· 工具：some_new_tool`。断的是
+    // 「这次调用一共让作者多读到了什么」，所以兜底句写在源码的哪一行、用的哪个
+    // 词都无所谓——多出来一个字就撞。
+    //
+    // 以前断的是「`round-tool` 这一格的整块文本等于工具名」。那是靠一个
+    // `data-testid` 圈出格子，而圈到哪一层由源码单方面说了算：把 testid 挪到只包
+    // 着工具名的那一层，兜底句落在圈外，判据照样绿。**元素怎么找出来这件事本身
+    // 能被源码改掉，就等于没守。**
+    const call = [
       { type: "TOOL_CALL_START", toolCallId: "tc9", toolCallName: "some_new_tool" },
       { type: "TOOL_CALL_ARGS", toolCallId: "tc9", delta: '{"whatever":1}' },
       { type: "TOOL_CALL_END", toolCallId: "tc9" },
       { type: "TOOL_CALL_RESULT", messageId: "tm9", toolCallId: "tc9", content: "{}" },
-      ...answerEvents(),
-    ]);
+    ];
 
+    const without = await roundText([...answerEvents()]);
+    // 两棵树不能同时挂在 document 上，否则 `screen` 分不清取到的是哪一遍的。
+    cleanup();
+    const withCall = await roundText([...call, ...answerEvents()]);
+
+    expect(textDelta(without, withCall)).toBe("· 工具：some_new_tool");
+    // 反向：一个字也没少。少掉的那一侧不看，就漏掉了「把别处的话删了来抵账」。
+    expect(textDelta(withCall, without)).toBe("");
     expect(screen.getByText("· 工具：some_new_tool")).toBeInTheDocument();
     expect(screen.getByText("我看了第三章……")).toBeInTheDocument();
-    // 钉的是「这一格里**只有**工具名」，不是「没有某个兜底词」。断言某个具体文案
-    // 不存在，实现者换一个词就绕过去了；整块文本相等则是任何一句兜底都会撞上。
-    expect(screen.getByTestId("round-tool").textContent).toBe("· 工具：some_new_tool");
   });
 
   it("三种段一律按发生序落在 DOM 里", async () => {
     // 顺序本身就是这一轮要给作者看的那条信息：先想了什么才去调工具、调完才写的
-    // 这一句。所以用**一条**断言把三种段串起来——一条覆盖三种段的原序守卫，比
+    // 这一句。所以用**一条**断言把六个段串起来——一条覆盖三种段的原序守卫，比
     // 三条各管一段好：thinking 的块数守卫只在重排恰好动了 thinking 时才咬，
     // 单把 tool 和 text 对调它一声不吭。
+    //
+    // 这一轮**有两次工具调用、两块思考**，而且两两可分辨：工具靠各自的名字，
+    // 思考靠标题上的段数（2 段 / 1 段）。以前一轮里只有一次工具调用、一块思考，
+    // 于是「工具」只能靠 `data-testid` 取、「思考」只能靠下标取——把两次工具调用
+    // 的相对顺序对调，全量测试一条都不红，因为**没有哪一轮同时有两次调用**。
+    //
+    // 六个元素全部用作者屏幕上读得到的字认出来：认元素的办法要是能被源码单方面
+    // 改掉（testid 圈到哪一层、下标指第几块），这条断言就是在自己钉自己。
     await runOneRound([
       { type: "TEXT_MESSAGE_START", messageId: "am0", role: "assistant" },
       { type: "TEXT_MESSAGE_CONTENT", messageId: "am0", delta: "我先翻一下第三章。" },
       { type: "TEXT_MESSAGE_END", messageId: "am0" },
       ...reasoningEvents("rm1", "先看看第三章写到哪了"),
+      ...reasoningEvents("rm2", "顺便想想要不要搜一下"),
       ...readChapterEvents(),
       ...answerEvents(),
+      ...searchTextEvents(),
+      ...reasoningEvents("rm3", "搜完了，转折点在这儿"),
     ]);
+    // `runOneRound` 等到的是中间那句正文，它后面还有两段没落地。
+    await waitFor(() => expect(screen.getByText("· 工具：search_text")).toBeInTheDocument());
 
     expect(
       domOrder([
         ["正文一", screen.getByText("我先翻一下第三章。")],
-        ["思考", thinkingToggles()[0]],
-        ["工具", screen.getByTestId("round-tool")],
+        ["思考一", thinkingBlock(2)],
+        ["工具一", screen.getByText("· 工具：read_chapter")],
         ["正文二", screen.getByText("我看了第三章……")],
+        ["工具二", screen.getByText("· 工具：search_text")],
+        ["思考二", thinkingBlock(1)],
       ]),
-    ).toEqual(["正文一", "思考", "工具", "正文二"]);
+    ).toEqual(["正文一", "思考一", "工具一", "正文二", "工具二", "思考二"]);
   });
 });
 
