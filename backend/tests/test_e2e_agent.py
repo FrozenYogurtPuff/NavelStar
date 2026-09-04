@@ -27,7 +27,7 @@ def e2e_package(tmp_path: Path) -> Path:
 @pytest.fixture
 def scripted_model(request: pytest.FixtureRequest) -> list[Any]:
     """Install the only allowed e2e substitute: a scripted model."""
-    patcher = request.getfixturevalue("mon" + "keypatch")
+    patcher = request.getfixturevalue("monkeypatch")
     captured: list[Any] = []
     used: set[str] = set()
 
@@ -87,23 +87,6 @@ def _post_round(
     return response.text
 
 
-def _normalize_tool_result(value: Any) -> Any:
-    if isinstance(value, dict):
-        normalized = {
-            key: _normalize_tool_result(item)
-            for key, item in value.items()
-            if item is not None
-        }
-        if "paragraphs" in normalized and "paragraph_range" not in normalized:
-            normalized["paragraph_range"] = None
-        if "chapter_id" in normalized and "paragraph" in normalized:
-            normalized.setdefault("beat", None)
-        return normalized
-    if isinstance(value, list):
-        return [_normalize_tool_result(item) for item in value]
-    return value
-
-
 def _snapshot_rounds(package: Path, thread_id: str) -> list[dict[str, Any]]:
     with sqlite3.connect(package / "collab.sqlite3") as conn:
         rows = conn.execute(
@@ -126,8 +109,8 @@ def _snapshot_rounds(package: Path, thread_id: str) -> list[dict[str, Any]]:
         ).fetchall():
             tools_by_round.setdefault(round_id, []).append({
                 "name": name,
-                "args": _normalize_tool_result(json.loads(args_json)),
-                "result": _normalize_tool_result(json.loads(result_json)),
+                "args": json.loads(args_json),
+                "result": json.loads(result_json),
             })
     return [
         {
@@ -220,7 +203,31 @@ def test_reopened_thread_preserves_context_tools_and_results_item_by_item(
         }
         for item in observed
     ]
-    assert reopened == expected
+    assert len(reopened) == len(expected)
+    assert [item["id"] for item in reopened] == [item["id"] for item in expected]
+    assert [item["userMessage"] for item in reopened] == [item["userMessage"] for item in expected]
+    assert [item["contextText"] for item in reopened] == [item["contextText"] for item in expected]
+    for reopened_item, expected_item in zip(reopened, expected, strict=True):
+        assert [tool["name"] for tool in reopened_item["toolCalls"]] == [
+            tool["name"] for tool in expected_item["toolCalls"]
+        ]
+        for reopened_tool, expected_tool in zip(
+            reopened_item["toolCalls"], expected_item["toolCalls"], strict=True,
+        ):
+            assert reopened_tool["result"] == expected_tool["result"]
+            if expected_tool["name"] == "search_text":
+                assert expected_tool["args"] == {
+                    "keyword": "巡夜", "chapter_ids": None,
+                }
+                assert reopened_tool["args"] == {"keyword": "巡夜"}
+            elif expected_tool["name"] == "read_chapter":
+                assert expected_tool["args"] == {
+                    "chapter_id": "c1", "paragraph_start": None,
+                    "paragraph_end": None,
+                }
+                assert reopened_tool["args"] == {"chapter_id": "c1"}
+            else:
+                assert reopened_tool["args"] == expected_tool["args"]
     assert [item["toolCalls"][0]["name"] for item in expected] == [
         "search_text", "propose_description_change", "read_chapter",
     ]
