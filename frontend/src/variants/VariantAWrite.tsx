@@ -30,7 +30,10 @@ import {
 } from "../PlainTextManuscript";
 import { CARET_OPEN, Chevron, Glyph, Kicker, Rule, Tag, TinyButton } from "../ui";
 import { CollabThread } from "../agent/CollabThread";
-import { chapterFocus, liveNowTimeId } from "../agent/focus";
+import { ChangeListPanel } from "../agent/ChangeListPanel";
+import { chapterFocus, liveNowTimeId, threadIdForFocus } from "../agent/focus";
+import { cardDescriptionKey } from "../changeList";
+import type { ChangeApply, WorkText } from "../changeList";
 
 function StructureTree({
   dimmed = false,
@@ -781,7 +784,7 @@ function MarginPanel({
   dimmed?: boolean;
 }) {
   const session = useSession();
-  const [tab, setTab] = useState<"context" | "thread">("context");
+  const [tab, setTab] = useState<"context" | "thread" | "changes">("context");
   const list = useContextList(selection);
   const included = list.sections.reduce(
     (sum, section) =>
@@ -834,12 +837,26 @@ function MarginPanel({
         >
           协作脉络
         </button>
+        <button
+          type="button"
+          onClick={() => setTab("changes")}
+          className={`flex-1 border-b-2 pb-2.5 text-[13px] ${tab === "changes" ? "border-[#b87819] font-medium text-[#8b5716]" : "border-transparent text-[#9d9389]"}`}
+        >
+          变更清单
+        </button>
       </div>
+      {/*
+        三格都是**切走就卸掉**，不是藏起来。清单那一格靠的正是这件事：它不轮询、
+        也没有谁在 agent 提完之后推给它（裁决 Q3），所以「切回这一格」必须是一次重挂，
+        重挂才会重新去拉一遍。改成 `hidden` 留着不卸，作者切回来看到的就是上次那份。
+      */}
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
         {tab === "context" ? (
           <ContextPanel list={list} />
-        ) : (
+        ) : tab === "thread" ? (
           <CollabTab selection={selection} list={list} />
+        ) : (
+          <ChangeListTab onAskAgain={() => setTab("thread")} />
         )}
       </div>
     </aside>
@@ -923,6 +940,131 @@ function CollabTab({
         session.flushCardWrites();
         session.flushMaterialWrites();
       }}
+    />
+  );
+}
+
+/**
+ * 「变更清单」那一格接进面板的地方。
+ *
+ * 和 `CollabTab` 一样，这里只做 `MarginPanel` 才知道的那几件事——判定在
+ * `changeList.ts`，措辞在 `ChangeListPanel.tsx`，两处都不在这里重来一遍：
+ *
+ * - **焦点是章**，用的是 `CollabTab` 那一个 `chapterFocus`。所以清单和对话钉在
+ *   同一根脉络上，作者不必去想「我现在看的这份清单是哪根脉络的」。
+ * - **章的正文取屏幕上那一份**（`drafts[id] ?? chapter.text`）。作者刚敲进去还没
+ *   落盘的那几个字也算「当前」；拿落盘的那份去比，会把他自己刚写的东西判成
+ *   「没变过」，然后照旧提议原样盖回去。
+ * - **卡片那张表放的是「初始」描述**，因为提议改的就是初始描述
+ *   （`change_set.py` 的 `card.description` 不带时间点）。作者停在某一刻时屏幕上
+ *   那份可能是 `snapshots` 里的另一份——这个落差单独交给 `timePoint`，由面板去说，
+ *   **不在这里把两者混成一张表**（裁决 Q5：不在前端擦这个影子）。
+ */
+function ChangeListTab({
+  onAskAgain,
+}: {
+  /**
+   * 「让 agent 按新原文重出」。
+   *
+   * **这一波它只把作者带到「协作脉络」那一格，话没有替他发出去。** 发消息的口子是
+   * `runtime.thread.append`，它在 `CollabThread.tsx` 里边，而那个文件不在本波的只准动
+   * 清单上（裁决 Q3 也写着「不动 `CollabThread.tsx`」）。所以拟好的那句话在这里被
+   * 丢掉了——作者到了对话那一格会看见它没有出现，这是缺口，不是「接好了」。
+   * 记在 `wave-3-fe-report.md` 里。
+   */
+  onAskAgain: () => void;
+}) {
+  const session = useSession();
+  const { chapter } = useChapter();
+  const focus = chapterFocus(chapter?.id ?? null);
+  const threadId = focus === null ? null : threadIdForFocus(focus);
+  const planWork = session.planWork;
+  const drafts = session.drafts;
+
+  const work = useMemo<WorkText>(() => {
+    const chapters: Record<string, string> = {};
+    planWork.chapters.forEach((item) => {
+      chapters[item.id] = drafts[item.id] ?? item.text;
+    });
+    const nodeBodies: Record<string, string> = {};
+    planWork.nodes.forEach((node) => {
+      nodeBodies[node.id] = node.body;
+    });
+    const cardDescriptions: Record<string, string> = {};
+    planWork.concepts.forEach((card) => {
+      cardDescriptions[cardDescriptionKey("concept", card.id)] = card.description;
+    });
+    planWork.relations.forEach((card) => {
+      cardDescriptions[cardDescriptionKey("relation", card.id)] = card.description;
+    });
+    return { chapters, nodeBodies, cardDescriptions };
+  }, [planWork, drafts]);
+
+  // 和 `CollabTab` 同一道校验：服务端不校验这个 id，一个已删的时间点不会报错，只会
+  // 让下面那句落差提醒指着一个不存在的时刻。
+  const nowTimeId = useMemo(
+    () => liveNowTimeId(planWork.timeNodes, session.nowTimeId),
+    [planWork.timeNodes, session.nowTimeId],
+  );
+
+  const timePoint = useMemo(() => {
+    if (nowTimeId === null) return null;
+    const cardOverrides: Record<string, string> = {};
+    planWork.concepts.forEach((card) => {
+      const own = card.snapshots[nowTimeId];
+      if (own !== undefined) cardOverrides[cardDescriptionKey("concept", card.id)] = own;
+    });
+    planWork.relations.forEach((card) => {
+      const own = card.snapshots[nowTimeId];
+      if (own !== undefined) cardOverrides[cardDescriptionKey("relation", card.id)] = own;
+    });
+    // 只收**这一刻自己那一份**：`snapshots` 里没有这个键就是「这一刻沿用初始的」，
+    // 沿用的时候屏幕上和初始是同一份，没有落差可说。
+    return { name: timeTitle(planWork, nowTimeId), cardOverrides };
+  }, [planWork, nowTimeId]);
+
+  if (threadId === null) {
+    // 和 `CollabThread` 那一格同一句话、同一个长相：两格钉的是同一个焦点，焦点没有
+    // 的时候说两种话，作者会以为其中一格出了别的毛病。
+    return (
+      <div className="rounded-xl border border-[#e1d8ce] bg-[#f7f4ef] px-3 py-2.5">
+        <p className="text-[13px] font-medium text-[#3f4844]">还没有落在哪一章上</p>
+        <p className="mt-1 text-[12px] leading-5 text-[#81766d]">
+          把光标放进正文，这一格才知道要看哪一根脉络的提议。
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <ChangeListPanel
+      threadId={threadId}
+      work={work}
+      timePoint={timePoint}
+      applyToWork={(apply: ChangeApply) => {
+        // 三条路都走 `session.*`，一条都不许绕过它直接调 `writes.ts`（规格 §6.7）：
+        // 绕过去写的那一笔不进乐观链，屏幕上的字和链手上的已确认值就分了叉。
+        if (apply.to === "chapter") {
+          session.setDraftText(apply.chapterId, apply.text);
+          return;
+        }
+        if (apply.to === "node") {
+          session.updateNode(apply.nodeId, { body: apply.body });
+          return;
+        }
+        // `timeId` 传 `null` = 写**初始**那一份。提议改的就是它，见上面 `timePoint`
+        // 那一段：这里不许改成「写作者现在停着的那一刻」——那是替 agent 决定它没说过
+        // 的事，而落差已经在面板上说出来了。
+        session.writeCardText(apply.cardKind, apply.id, null, apply.description);
+      }}
+      flushWork={() => {
+        // `flushCardWrites` 和 `flushMaterialWrites` 是同一个 `queue.flush`
+        // （`session.tsx:2465` 与 `:2920`）——写入链只有一条，选定一个就够（裁决 Q8）。
+        // 上面三条路分别压在章正文、计划树、卡片三个槽里，一次 flush 全发。
+        session.flushCardWrites();
+      }}
+      saveStatus={session.saveStatus}
+      onAskAgain={onAskAgain}
     />
   );
 }
