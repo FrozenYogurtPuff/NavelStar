@@ -493,7 +493,7 @@ def test_matching_focus_header_is_used_for_the_existing_thread(seeded: Path, mon
                user_message="q", context_text="", messages=[], tool_calls=[])
     monkeypatch.setattr(agent_module, "configured_model", lambda: TestModel())
     response = TestClient(create_app(seeded)).post(
-        "/agent/chat",
+        "/agent/chat?focus=%7B%22id%22%3A%22c2%22%7D",
         headers={"x-agent-thread-id": "header-focus", "x-agent-focus": json.dumps({"id": "c1"})},
         content=json.dumps({"threadId": "header-focus", "runId": "header-focus-run",
                            "messages": [{"id": "header-focus-msg", "role": "user", "content": "q2"}],
@@ -505,7 +505,7 @@ def test_matching_focus_header_is_used_for_the_existing_thread(seeded: Path, mon
 def test_now_time_header_reaches_a_real_read_tool(seeded: Path, monkeypatch) -> None:
     monkeypatch.setattr(agent_module, "configured_model", lambda: TestModel(call_tools=["search_text"]))
     response = TestClient(create_app(seeded)).post(
-        "/agent/chat",
+        "/agent/chat?nowTimeId=t2",
         headers={"x-agent-thread-id": "header-now", "x-agent-focus": "{}",
                  "x-agent-now-time-id": "t1"},
         content=json.dumps({"threadId": "header-now", "runId": "header-now-run",
