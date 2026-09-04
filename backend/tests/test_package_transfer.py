@@ -4,6 +4,7 @@ import sqlite3
 import zipfile
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
@@ -89,3 +90,90 @@ def test_export_does_not_use_file_copy_for_sqlite_assets() -> None:
     assert "shutil.copy" not in text
     assert "shutil.copy2" not in text
     assert "VACUUM INTO" in text
+
+
+def _export_bytes(package: Path) -> bytes:
+    with TestClient(create_app(package)) as client:
+        response = client.get("/packages/export")
+    assert response.status_code == 200
+    return response.content
+
+
+def test_import_records_before_import_before_validating_and_replaces_assets(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.navelstar"
+    target = tmp_path / "target.navelstar"
+    seed_package(source)
+    seed_package(target)
+    with sqlite3.connect(source / "work.sqlite3") as connection:
+        connection.execute("CREATE TABLE import_probe (value TEXT NOT NULL)")
+        connection.execute("INSERT INTO import_probe(value) VALUES ('from-source')")
+        connection.commit()
+    (source / "derived").mkdir(exist_ok=True)
+    (source / "derived" / "stale.json").write_text("stale", encoding="utf-8")
+    payload = _export_bytes(source)
+    events: list[str] = []
+
+    def before_import_hook(package: str | Path) -> dict[str, str]:
+        events.append("before")
+        assert Path(package) == target
+        assert (target / "work.sqlite3").is_file()
+        events.append("observed")
+        return {"id": "before-import"}
+
+    from backend.package_transfer import import_package
+
+    result = import_package(target, payload, before_import_hook=before_import_hook)
+    assert result == {"imported": True}
+    assert events == ["before", "observed"]
+    assert not (target / "derived").exists()
+    with sqlite3.connect(target / "work.sqlite3") as connection:
+        assert connection.execute("SELECT value FROM import_probe").fetchone() == ("from-source",)
+
+
+def test_import_calls_before_import_even_for_invalid_zip(tmp_path: Path) -> None:
+    package = tmp_path / "target.navelstar"
+    seed_package(package)
+    events: list[str] = []
+
+    from backend.package_transfer import import_package
+
+    def before_import_hook(_: str | Path) -> dict[str, str]:
+        events.append("before")
+        return {}
+
+    with pytest.raises(Exception, match="不是合法 zip"):
+        import_package(package, b"not-a-zip", before_import_hook=before_import_hook)
+    assert events == ["before"]
+
+
+def test_import_rejects_zip_without_work_database_without_replacing_target(tmp_path: Path) -> None:
+    package = tmp_path / "target.navelstar"
+    seed_package(package)
+    original = (package / "work.sqlite3").read_bytes()
+    artifact = tmp_path / "missing-work.zip"
+    with zipfile.ZipFile(artifact, "w") as archive:
+        archive.writestr("history/manual.sqlite3", b"history")
+
+    from backend.package_transfer import import_package
+
+    with pytest.raises(Exception, match="缺少 work.sqlite3"):
+        import_package(package, artifact.read_bytes())
+    assert (package / "work.sqlite3").read_bytes() == original
+
+
+def test_import_rejects_zip_path_traversal_without_writing_outside_package(tmp_path: Path) -> None:
+    package = tmp_path / "target.navelstar"
+    seed_package(package)
+    outside = tmp_path / "escaped.txt"
+    artifact = tmp_path / "traversal.zip"
+    with zipfile.ZipFile(artifact, "w") as archive:
+        archive.writestr("../escaped.txt", "must not escape")
+        archive.writestr("work.sqlite3", (package / "work.sqlite3").read_bytes())
+
+    from backend.package_transfer import import_package
+
+    with pytest.raises(Exception, match="导入产物包含非法路径"):
+        import_package(package, artifact.read_bytes())
+    assert not outside.exists()

@@ -250,6 +250,7 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("get", "/history/{version_id}/restore-impact"),
         ("get", "/settings/model"),
         ("get", "/packages/export"),
+        ("post", "/packages/import"),
         ("put", "/settings/provider"),
         ("put", "/settings/provider/active"),
         ("delete", "/settings/provider/profiles/{profile_id}"),

@@ -442,6 +442,13 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             background=BackgroundTask(artifact.unlink, missing_ok=True),
         )
 
+    @app.post("/packages/import", response_model=None)
+    async def import_current_package(request: Request, package: str | None = None) -> dict[str, Any]:
+        from .package_transfer import import_package
+
+        payload = b"".join([chunk async for chunk in request.stream()])
+        return import_package(str(selected_package(package)), payload)
+
     @app.get("/settings/model", response_model=None, responses={200: {"model": ModelSettingsResponse}})
     def get_model_settings(package: str | None = None) -> dict[str, Any]:
         from .settings import model_view
