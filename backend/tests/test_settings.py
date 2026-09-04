@@ -388,16 +388,19 @@ def test_keyless_profile_can_fetch_models_without_key(monkeypatch, tmp_path: Pat
     package = tmp_path / "book.navelstar"; seed_package(package)
     client = TestClient(create_app(package))
     client.put("/settings/provider", json={"profileId": "ollama", "baseUrl": "http://ollama/v1", "apiKey": "secret", "enabledModels": [], "keyless": True})
-    seen: dict[str, object] = {}
+    seen: dict[str, object] = {"count": 0}
     class Models:
-        async def list(self): return SimpleNamespace(data=[SimpleNamespace(id="local")])
+        async def list(self):
+            seen["count"] += 1
+            return SimpleNamespace(data=[SimpleNamespace(id="local")])
     def factory(**kwargs):
         seen.update(kwargs)
         return type("Client", (), {"models": Models()})()
     monkeypatch.setattr(openai, "AsyncOpenAI", factory)
-    response = client.post("/settings/provider/models", json={"profileId": "ollama", "baseUrl": "http://ollama/v1"})
+    response = client.post("/settings/provider/models", json={"profileId": "ollama", "baseUrl": "http://new-ollama/v1"})
     assert response.json() == {"models": ["local"]}
     assert seen["api_key"] == "-"
+    assert seen["count"] == 1
 
 
 def test_keyless_profile_model_fetch_never_uses_environment_key(monkeypatch, tmp_path: Path) -> None:
@@ -416,7 +419,7 @@ def test_keyless_profile_model_fetch_never_uses_environment_key(monkeypatch, tmp
         seen.update(kwargs)
         return type("Client", (), {"models": Models()})()
     monkeypatch.setattr(openai, "AsyncOpenAI", factory)
-    assert client.post("/settings/provider/models", json={"profileId": "ollama", "baseUrl": "http://ollama/v1"}).json() == {"models": []}
+    assert client.post("/settings/provider/models", json={"profileId": "ollama", "baseUrl": "http://new-ollama/v1"}).json() == {"models": []}
     assert seen["api_key"] == "-"
     assert all("leaked" not in repr(value) for value in seen.values())
     assert "Authorization" not in repr(seen)
