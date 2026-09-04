@@ -36,9 +36,13 @@ function stub(items: ChangeItemView[], sets?: ChangeSetView[]): Sent[] {
           headers: { "Content-Type": "application/json" },
         });
       if (url.includes("/change-items/")) {
+        // 真的记下来：条目的状态是**服务端的事实**，重读回来必须能看见它变了，
+        // 否则「记上了没有」这件事在测试里根本无从分辨。
         const target = items.find((entry) => url.includes(entry.id));
-        const status = JSON.parse(String(init?.body ?? "{}"))["status"];
-        return json({ ...target, status });
+        if (target !== undefined) {
+          target.status = JSON.parse(String(init?.body ?? "{}"))["status"];
+        }
+        return json(target);
       }
       if (url.includes("/items")) return json(items.filter((entry) => url.includes(entry.setId)));
       if (url.includes("/change-sets")) return json(list);
@@ -76,10 +80,15 @@ type Harness = {
   asked: string[];
 };
 
-/** 挂一次面板。写作品的那三个口子由外面给，面板只说写什么（规格 §6.7）。 */
+/**
+ * 挂一次面板。写作品的那三个口子由外面给，面板只说写什么（规格 §6.7）。
+ *
+ * `setSaveStatus` 就是替写入链走那几档：面板没有单笔完成 promise 可等，它读的是
+ * 链的那一档，所以测试也从那一档喂。
+ */
 function mount(chapters: Record<string, string>, saveStatus: WriteStatus = "idle") {
   const seen: Harness = { applied: [], flushes: 0, asked: [] };
-  const view = render(
+  const panel = (status: WriteStatus) => (
     <ChangeListPanel
       threadId="t1"
       work={work({ chapters })}
@@ -87,11 +96,16 @@ function mount(chapters: Record<string, string>, saveStatus: WriteStatus = "idle
       flushWork={() => {
         seen.flushes += 1;
       }}
-      saveStatus={saveStatus}
+      saveStatus={status}
       onAskAgain={(text) => seen.asked.push(text)}
-    />,
+    />
   );
-  return { ...view, seen };
+  const view = render(panel(saveStatus));
+  return {
+    ...view,
+    seen,
+    setSaveStatus: (status: WriteStatus) => view.rerender(panel(status)),
+  };
 }
 
 afterEach(() => {
@@ -176,6 +190,63 @@ describe("面板 · 已变的那一档留着三条出路", () => {
     expect(seen.asked[0]).toContain("开头改过甲乙丙结尾。");
     expect(seen.applied).toHaveLength(0);
     expect(sent.every((one) => one.method === "GET")).toBe(true);
+  });
+});
+
+describe("面板 · 清单不许撒谎", () => {
+  /** 锚点那一段一个字没变 → 一致，屏幕上是「应用」。 */
+  const ready = () =>
+    stub([
+      item({
+        base: { exists: true, chapter_id: "c1", text: "开头甲乙丙结尾。" },
+        target: { chapter_id: "c1", anchor: "甲乙丙" },
+        payload: { text: "丁戊己" },
+      }),
+    ]);
+
+  const patches = (sent: Sent[]) => sent.filter((one) => one.method === "PATCH");
+
+  /** 让链走完一档、并把异步的尾巴放干净。 */
+  const settle = async () => {
+    await new Promise((done) => setTimeout(done, 0));
+  };
+
+  it("marks an item adopted only after the write has actually landed", async () => {
+    const sent = ready();
+    const { seen, setSaveStatus } = mount({ c1: "开头甲乙丙结尾。" });
+
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    expect(seen.applied).toEqual([
+      { to: "chapter", chapterId: "c1", text: "开头丁戊己结尾。" },
+    ]);
+    expect(seen.flushes).toBe(1);
+    // 写还在半空中，这时候记 adopted 就是替它打包票。
+    expect(patches(sent)).toHaveLength(0);
+
+    setSaveStatus("saving");
+    setSaveStatus("saved");
+
+    expect(await screen.findByText("已采纳")).toBeTruthy();
+    expect(patches(sent).map((one) => one.body)).toEqual(['{"status":"adopted"}']);
+  });
+
+  it("leaves the item pending when the write did not land", async () => {
+    // 判据 5。`adopted ⟹ 真落盘` 这个方向必须永远成立：清单说「已采纳」而作品里
+    // 没有那句话，作者就再也没有理由信这张清单了。反过来保守是可以的——顶多让他
+    // 再点一次。
+    const sent = ready();
+    const { seen, setSaveStatus } = mount({ c1: "开头甲乙丙结尾。" });
+
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    setSaveStatus("saving");
+    setSaveStatus("error");
+    await settle();
+
+    expect(seen.applied).toHaveLength(1); // 作品那一笔照发
+    expect(patches(sent)).toHaveLength(0); // 状态一个字都没记
+    expect(screen.queryByText("已采纳")).toBeNull();
+    // 仍是 pending：出路还在，作者可以再点一次。
+    expect(screen.getByRole("button", { name: "应用" })).toBeTruthy();
   });
 });
 

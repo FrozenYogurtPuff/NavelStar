@@ -6,6 +6,7 @@ import {
   setChangeItemStatus,
   type ChangeItemView,
   type ChangeSetView,
+  type ChangeStatus,
 } from "../api/writes";
 import {
   applyAtOccurrence,
@@ -142,6 +143,20 @@ function Occurrence({
 const BUTTON =
   "rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:opacity-40";
 
+/**
+ * 已经收了口的那几档。
+ *
+ * 收口之后就不再算判定了：`assess` 回答的是「现在应用它会怎样」，对一条已经采纳过
+ * 的条目问这个只会得到胡话——正文早被这一条自己改过，锚点自然找不到了，屏幕上就会
+ * 出现「已采纳」底下写着「目标已经找不到」。
+ */
+const SETTLED: Record<Exclude<ChangeStatus, "pending">, string> = {
+  adopted: "已采纳",
+  rejected: "已放弃",
+  superseded: "已被同组另一条顶掉",
+  stale: "已过期",
+};
+
 /** 作者对一条条目能做的事。执行归面板顶上那一层，这里只是把按钮摆出来。 */
 type ItemActions = {
   adopt: (item: ChangeItemView, apply: ChangeApply) => void;
@@ -167,6 +182,17 @@ function Item({
   work: WorkText;
   actions: ItemActions;
 }) {
+  if (item.status !== "pending") {
+    return (
+      <li className="rounded-xl border border-[#e8e1d9] bg-[#f4f1ea] px-4 py-3">
+        <p className="text-[13px] font-medium text-[#81766d]">{SETTLED[item.status]}</p>
+        {item.rationale !== "" && (
+          <p className="mt-1 text-[12px] leading-5 text-[#8f867d]">{item.rationale}</p>
+        )}
+      </li>
+    );
+  }
+
   const verdict = assess(item, work);
   const anchor =
     typeof (item.target as Record<string, unknown>)["anchor"] === "string"
