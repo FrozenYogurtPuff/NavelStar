@@ -183,4 +183,4 @@
 
 其中，`f36a0ed` 改写的是既有 M1/M2 守卫：它把原先依赖 testid/下标的断言改成按屏幕文字识别元素，并不是新增 `it(...)` 测试。
 
-本单补记：判据 3 点名的 `test_invalid_description_target_is_visible_and_recorded` 已被删除，并由更强的 `test_dispatch_invalid_description_target_is_visible_and_recorded` 替换；后者一路断到 `collab.sqlite3` 的 `tool_call.result_json`，替换没有造成覆盖损失，但这是对判据本身的修改，不能默默吸收。判据 6 要求 `287+`，调度侧在游离工作树 `f2f6ae4` 上实跑 `python3 -m pytest backend -q` 得到 `287 passed`，已达标。此前把门槛写成 `288+` 是调度侧误述，现已更正。
+本单补记：判据 3 点名的 `test_invalid_description_target_is_visible_and_recorded` 已被删除，并由更强的 `test_dispatch_invalid_description_target_is_visible_and_recorded` 替换；后者一路断到 `collab.sqlite3` 的 `tool_call.result_json`，替换没有造成覆盖损失，但这是对判据本身的修改，不能默默吸收。判据 6 要求 `287+`，调度侧在游离工作树 `f2f6ae4` 上实跑 `python3 -m pytest backend -q` 得到 `287 passed`，已达标。此前把门槛写成 `288+` 是调度侧误述，现已更正；本单再次确认该数字事实无误。
