@@ -75,22 +75,70 @@ def _decode_messages(messages_json: str) -> list[Any]:
         ) from exc
 
 
-def _assistant_text(messages_json: str) -> tuple[str, bool]:
+def _project_response(messages_json: str) -> tuple[list[dict[str, Any]], bool]:
+    """Project stored model messages into one ordered, UI-safe segment stream."""
     try:
         messages = _decode_messages(messages_json)
     except InvalidCollaborationHistoryError:
-        return "", True
-    parts: list[str] = []
+        return [], True
+
+    segments: list[dict[str, Any]] = []
+    tool_returns: dict[str, Any] = {}
     for message in messages:
-        if message.__class__.__name__ != "ModelResponse":
-            continue
         for part in getattr(message, "parts", []):
-            if part.__class__.__name__ != "TextPart":
-                continue
-            content = getattr(part, "content", None)
-            if isinstance(content, str):
-                parts.append(content)
-    return "".join(parts), False
+            part_kind = getattr(part, "part_kind", None)
+            if part_kind == "tool-return":
+                call_id = getattr(part, "tool_call_id", None)
+                if isinstance(call_id, str):
+                    tool_returns[call_id] = getattr(part, "content", None)
+
+    for message in messages:
+        for part in getattr(message, "parts", []):
+            part_kind = getattr(part, "part_kind", None)
+            if part_kind == "thinking":
+                content = getattr(part, "content", None)
+                if isinstance(content, str):
+                    segments.append({"kind": "thinking", "text": content})
+            elif part_kind == "text":
+                content = getattr(part, "content", None)
+                if isinstance(content, str):
+                    segments.append({"kind": "text", "text": content})
+            elif part_kind == "tool-call":
+                call_id = getattr(part, "tool_call_id", None)
+                args: dict[str, Any] | None = getattr(part, "args", None)
+                if isinstance(args, str):
+                    try:
+                        decoded = json.loads(args)
+                    except (TypeError, ValueError):
+                        decoded = None
+                    args = decoded if isinstance(decoded, dict) else None
+                elif not isinstance(args, dict):
+                    args = None
+                segments.append({
+                    "kind": "tool",
+                    "name": getattr(part, "tool_name", ""),
+                    "args": args,
+                    "result": tool_returns.get(call_id) if isinstance(call_id, str) else None,
+                    "callId": call_id if isinstance(call_id, str) else None,
+                })
+    return segments, False
+
+
+def _segments_projections(segments: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], str]:
+    tools: list[dict[str, Any]] = []
+    text_parts: list[str] = []
+    for segment in segments:
+        if segment.get("kind") == "text":
+            text = segment.get("text")
+            if isinstance(text, str):
+                text_parts.append(text)
+        elif segment.get("kind") == "tool":
+            tools.append({
+                "name": segment.get("name", ""),
+                "args": segment.get("args"),
+                "result": segment.get("result"),
+            })
+    return tools, "".join(text_parts)
 
 
 def load_thread(package: str | Path, thread_id: str) -> dict[str, Any] | None:
@@ -119,19 +167,27 @@ def load_thread(package: str | Path, thread_id: str) -> dict[str, Any] | None:
                     "SELECT tool_name, arguments_json, result_json FROM tool_call "
                     "WHERE round_id=? ORDER BY id", (row["id"],)
                 ).fetchall()
-                tools: list[dict[str, Any]] = []
+                table_tools: list[dict[str, Any]] = []
                 for tool in tool_rows:
-                    tools.append({
+                    table_tools.append({
                         "name": tool["tool_name"],
                         "args": json.loads(tool["arguments_json"]),
                         "result": json.loads(tool["result_json"]),
                     })
-                assistant_text, assistant_text_unavailable = _assistant_text(row["messages_json"])
+                segments, assistant_text_unavailable = _project_response(row["messages_json"])
+                if assistant_text_unavailable:
+                    segments = [
+                        {"kind": "tool", "name": tool["name"], "args": tool["args"],
+                         "result": tool["result"], "callId": None}
+                        for tool in table_tools
+                    ]
+                tools, assistant_text = _segments_projections(segments)
                 result.append({
                     "id": row["id"],
                     "createdAt": row["created_at"],
                     "userMessage": row["user_message"],
                     "contextText": context["context_text"] if context is not None else "",
+                    "segments": segments,
                     "toolCalls": tools,
                     "assistantText": assistant_text,
                     "assistantTextUnavailable": assistant_text_unavailable,

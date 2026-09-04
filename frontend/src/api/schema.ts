@@ -772,12 +772,34 @@ export interface components {
             userMessage: string;
             /** Contexttext */
             contextText: string;
+            /** Segments */
+            segments: components["schemas"]["AgentSegment"][];
             /** Toolcalls */
             toolCalls: components["schemas"]["AgentToolCall"][];
             /** Assistanttext */
             assistantText: string;
             /** Assistanttextunavailable */
             assistantTextUnavailable: boolean;
+        };
+        /** AgentSegment */
+        AgentSegment: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "thinking" | "tool" | "text";
+            /** Text */
+            text?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Args */
+            args?: {
+                [key: string]: unknown;
+            } | null;
+            /** Result */
+            result?: unknown;
+            /** Callid */
+            callId?: string | null;
         };
         /** AgentSettingsBody */
         AgentSettingsBody: {
@@ -804,7 +826,7 @@ export interface components {
             /** Args */
             args: {
                 [key: string]: unknown;
-            };
+            } | null;
             /** Result */
             result: unknown;
         };
