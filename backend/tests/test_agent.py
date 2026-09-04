@@ -488,6 +488,41 @@ def test_focus_mismatch_is_rejected_before_stream_and_does_not_poison_thread(see
         assert conn.execute("SELECT count(*) FROM round WHERE thread_id='t'").fetchone()[0] == 1
 
 
+def test_matching_focus_header_is_used_for_the_existing_thread(seeded: Path, monkeypatch) -> None:
+    save_round(seeded, thread_id="header-focus", round_id="first", focus={"id": "c1"},
+               user_message="q", context_text="", messages=[], tool_calls=[])
+    monkeypatch.setattr(agent_module, "configured_model", lambda: TestModel())
+    response = TestClient(create_app(seeded)).post(
+        "/agent/chat",
+        headers={"x-agent-thread-id": "header-focus", "x-agent-focus": json.dumps({"id": "c1"})},
+        content=json.dumps({"threadId": "header-focus", "runId": "header-focus-run",
+                           "messages": [{"id": "header-focus-msg", "role": "user", "content": "q2"}],
+                           "tools": [], "context": [], "forwardedProps": {}}).encode(),
+    )
+    assert response.status_code == 200, response.text
+
+
+def test_now_time_header_reaches_a_real_read_tool(seeded: Path, monkeypatch) -> None:
+    monkeypatch.setattr(agent_module, "configured_model", lambda: TestModel(call_tools=["search_text"]))
+    response = TestClient(create_app(seeded)).post(
+        "/agent/chat",
+        headers={"x-agent-thread-id": "header-now", "x-agent-focus": "{}",
+                 "x-agent-now-time-id": "t1"},
+        content=json.dumps({"threadId": "header-now", "runId": "header-now-run",
+                           "messages": [{"id": "header-now-msg", "role": "user", "content": "找夜"}],
+                           "tools": [], "context": [], "forwardedProps": {}}).encode(),
+    )
+    assert response.status_code == 200, response.text
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        row = conn.execute(
+            "SELECT result_json FROM tool_call WHERE round_id != '' ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+    assert row is not None
+    result = json.loads(row[0])
+    assert result["now_time_id"] == "t1"
+    assert result["now_time_title"] == "入司夜"
+
+
 def test_server_history_is_loaded_in_chronological_order_and_sent_to_model(
     seeded: Path, monkeypatch,
 ) -> None:
