@@ -1,0 +1,163 @@
+# Tap 侧功能底账 · 批次 4
+
+## 1. 基线与范围
+
+- 盘点基线：`6f34204`。
+- 前端读取纪律：本批所有 `frontend/**` 源码、测试和前端报告均通过 `git show 6f34204:<path>` 读取；没有读取共享工作树中的 `frontend/` 文件。fe 正在同一工作树继续改前端，工作树内容不作为本批证据。
+- 本批盘点主体：`08-25-change-list` 前端波 3，覆盖以下已落地提交：
+  - `7505219`
+  - `95b32ef`
+  - `285203c`
+  - `6f34204`（波 3 报告）
+- 本批另做跨批 1/2/3 全局合账，按 `6f34204` 的代码状态与本批调度员提供的变异结果回答“现在还剩哪些没做完”。
+- 本批没有 checkout、切换分支、merge、rebase、stash、reset，也没有修改任何实现文件或测试文件。唯一交付物是本报告。
+
+## 2. 方式与口径
+
+只读源码、真实产品调用点、路由/渲染入口、测试和既有评审记录。`implement.md` 的复选框全部不作为完成证据。本批未运行测试；行为结论引自调度员在 `6f34204` 上提供的变异记录：前端 49 files / 1162 passed，后端 281 passed。
+
+- **已完成**：能指明真实产品调用点/渲染入口，并能指出删除该功能会使测试变红的测试函数名。
+- **代码在但没守卫**：真实产品路径会执行到，但缺少足够直接、可删即红的测试；若只有 export、仅测试直接调用、仅 CLI 调用，则按“缺”，不进这一档。
+- **缺**：没有所需实现形态、产品调用点、路由/渲染入口，或验收要求的功能路径不存在。
+- 已完成和未守卫的数量按验收/交付簇统计，不按文件行数统计；同一测试不重复冒充多个独立守卫。
+
+## 3. 结论摘要
+
+| 范围 | 已完成 | 代码在但没守卫 | 缺 |
+| --- | ---: | ---: | ---: |
+| `08-25-change-list` 前端波 3（主体） | 13 条核心判据及 Q3/Q7/Q8/Q9/Q10 相关交付 | 0 | 0 |
+| 本批交叉发现的前端守卫问题（已派 fe 另单处理） | — | 5 | 0 |
+| 批 1/2/3 跨任务仍未闭合条目 | 以合账表为准 | 以合账表为准 | 以合账表为准 |
+
+波 3 主体的 13 条判据包括：判定层自然段比对、找不到不猜、歧义全列、四类 kind 的已变判定、采纳不撒谎、就地编辑、着色复用、采纳前历史点、insert 落点、时间点卡片落差、预存写入失败、面板挂载/发送口、Q3 四个重读时机。上述核心交付均有真实产品路径与测试函数名证据；“代码在但没守卫”的 5 条是本批全局交叉复核发现的独立前端绳索问题，不倒推波 3 主体本身为缺。
+
+## 4. 逐条盘点 · `08-25-change-list` 前端波 3
+
+### 4.1 判定层：`frontend/src/changeList.ts`
+
+| 判据/交付 | 结论 | 实际产品路径与可删即红证据 |
+| --- | --- | --- |
+| 1. 只比较锚点所在自然段，不做整章相等性判断 | **已完成** | `ChangeListTab` 将当前作品传入纯判定层 `assess`；守卫函数 `calls it 一致 when another paragraph changed but the anchor's own did not`。把段落比较改回整章比较会红。 |
+| 2. 目标 0 处时返回“找不到”，仍保留 proposed | **已完成** | `assess` 的 missing 分支；守卫函数 `calls it 找不到 when the anchor is gone, and still hands back the proposed wording`。 |
+| 3. 锚点 >1 处时列出所有 occurrence，不替作者挑第一处 | **已完成** | `assess` 返回完整 occurrences，`applyAtOccurrence` 接受作者选中的 index；守卫测试覆盖 `判定 · 不止一处就不猜` 三条断言。 |
+| 4. `text.insert`、node body、card description 各按自己的字段判定 | **已完成** | `assess` 的四类 kind 分流；`判定层`相关测试分别钉 insert、node body、两类 description 的 changedField。把 kind 分错或字段名换错会红。 |
+| 9. 很像但不是原文时不自动择近 | **已完成** | `assess` 不生成 landing spot；守卫函数 `offers no landing spot even when a near-miss is sitting right there`。 |
+| 13. 锚点所在段被改写时必须仍为“已变”，五行表不许把它抬为 ready | **已完成** | 守卫函数 `calls it 已变 when the anchor survived but its own paragraph was rewritten` 与 `stays 已变 when the anchor is not unique inside base.text`；相邻 thinking/段落规则变异已被独立测试捕获。 |
+| `card.description` 的 `target.kind` 不赌 concept/relation | **已完成** | `cardDescriptionKey`/card 分支只接受合法 kind；未知 kind 返回 `unrecognised`。守卫函数 `card kind must not guess a relation for unknown targets`；删除 kind 闸门会红。 |
+
+### 4.2 面板：`frontend/src/agent/ChangeListPanel.tsx`
+
+| 判据/交付 | 结论 | 实际产品路径与可删即红证据 |
+| --- | --- | --- |
+| 4. `drifted` 展示并排 diff，提供“仍然应用 / 放弃 / 让 agent 按新原文重出”三条路 | **已完成** | 面板读取变更清单、计算 verdict 并画三条出路；守卫函数 `shows the three drifted exits`、`「让 agent 按新原文重出」把拟好的那句话送进了对话`。删除重出按钮或丢掉文本会红。 |
+| 5. 只有作品写入成功后才 PATCH `adopted`，失败时条目留 pending | **已完成** | `apply` → flush → 等待保存状态 → PATCH 状态；守卫函数 `面板 · 清单不许撒谎` 相关测试。将顺序改为先 adopted 会红。 |
+| 6. 作者编辑就地更新，不产生新版本 | **已完成** | payload PATCH 回原条目，本地不 append；守卫函数 `edits an item in place without creating a second variant`，条目数/variantIndex 断言会捕获 append。 |
+| 7. diff 颜色复用既有 VersionDiff 语义 | **已完成** | `Marks` 复用 `VersionDiff` 的 class；守卫函数 `uses the shared diff colors`。 |
+| 8. 采纳前先留历史点，一个 set 只有一个，失败不写作品/不 PATCH | **已完成** | `ensurePoint` 走 `POST /history` source=`before-apply`，用服务端状态判断是否已有 adopted；守卫函数 `saves a before-apply point first, and lets the backend name it`、`keeps one point per change set even across a remount`、`does not touch the work at all when the point could not be saved`。 |
+| 10. `text.insert` 明确告知落点 | **已完成** | insert 没有第二位置字段，面板显示“将追加到本章末尾”；守卫函数 `says where an insert will land`。 |
+| 11a/11b. 只有当前时间点确有卡片覆盖时才提示初始描述与此刻描述的落差 | **已完成** | `timePoint.cardOverrides` 与面板提示；守卫函数 `warns when the card reads differently at the moment the author is standing in` 与 `keeps quiet when this moment has no override of its own`。 |
+| 12. 已有写入失败时不发送 adopted PATCH，并向作者说明原因 | **已完成** | 点击时检查 `saveStatus` 的失败档，作品写入/状态记账边界分离；守卫函数 `will not ride a healed chain when the failure was already there`。 |
+| Q7. 措辞只说锚点所在段，不夸大成整章未改 | **已完成** | ready 文案为“这一段可以照原样替换”；守卫函数 `shows only the anchor's own paragraph, never the whole chapter`。 |
+| Q3. 挂载、切回、操作后、显式刷新四个重读时机 | **已完成** | 页签条件渲染提供重挂；采纳/拒绝/编辑/重出后 reload；显式刷新按钮调用 onRefresh。守卫函数 `作者能自己叫它再读一遍` 及对应刷新按钮/新条目出现断言。 |
+
+### 4.3 接线与传输
+
+| 交付 | 结论 | 实际产品路径与可删即红证据 |
+| --- | --- | --- |
+| 页边第三个“变更清单”页签及正文/初始描述/timePoint/三条采纳路径接线 | **已完成** | `VariantAWrite.tsx` 的 `MarginPanel` → `ChangeListTab` → `ChangeListPanel`；守卫函数 `「变更清单」这一格挂的是清单面板本身`、`卡片那一条写的是初始那一份，不是作者停着的那一刻`、`章的正文取屏幕上那一份，作者刚敲的那几个字也算数`。这些前端文件均以 `git show 6f34204:<path>` 读取。 |
+| “按新原文重出”真正送入同一条对话脉络 | **已完成** | `CollabThread` 通过 `pendingAsk` 消费并复用既有 send；守卫函数 `「让 agent 按新原文重出」把拟好的那句话送进了对话`，并检查消息包含当前整段原文、不含已改文本。 |
+| 不新增 endpoint、不在前端造 change item | **已完成** | 重出沿用对话发送口，采纳沿用 `session.setDraftText` / `session.updateNode` / `session.writeCardText` 与既有 queue；`writes.test.ts` 与 `ChangeListPanel.test.tsx` 的网络请求守卫会捕获新增非 GET 请求。 |
+| 后端 API 四条端点客户端接线 | **已完成** | `frontend/src/api/writes.ts` 复用既有 `request()`/`checked()`；`frontend/src/api/writes.test.ts` 覆盖端点传输与 before-apply body。该文件按 `git show 6f34204:frontend/src/api/writes.ts` 读取。 |
+
+### 4.4 波 3 主体结论
+
+**结论：已完成。** 现行交付 sha `de03c79` 的波 3 报告、`6f34204` 的前端文件和调度员提供的 1162 条全量变异结果共同证明：波 3 的核心判定、面板、采纳/编辑/历史点、发送口、接线及刷新契约均已落地。此前“前端波 3 在做中，另行盘点”的批 3 结论在本批改判为**已完成**。
+
+## 5. 全局合账：批 1 / 批 2 / 批 3 之后还剩什么
+
+下表只列跨批账本中曾经未闭合、或在本批需要改判/保留状态的条目。每条都分为三档，并在未闭合时区分：
+
+- **(甲) 还没做，需要派工**；
+- **(乙) 作者明确决定本轮不做/排队**；
+- **(丙) 本层做不了，需要作者点头或额外基础设施**。
+
+乙、丙不是缺陷，不计入“还欠多少”的甲类数字。
+
+| 来源账本/条目 | `6f34204` 当前档位 | 未闭合分类 | 改判/保留理由 |
+| --- | --- | --- | --- |
+| 批 3：change-list 前端波 3 主体（作者确认、预览、编辑、再要一版、重新确认、采纳、刷新） | **已完成** | — | 本批补盘；`ChangeListPanel`、`changeList`、`VariantAWrite`、`writes.ts` 均已接入，调度员给出的 1162 条验证中核心变异均按要求变红。 |
+| 批 1/批 2：一轮 N 条均不落作品、逐条确认、部分采纳保留未采纳项 | **已完成** | — | 改判自“缺”；波 3 面板的逐条 action、后端状态 PATCH 与失败守卫已形成真实产品路径。 |
+| 批 1/批 2：“再要一版”对照、只采纳选中版本 | **已完成** | — | 改判自“缺”；variant group 由后端生成，面板重出走同一对话，采纳只作用于选中条目。 |
+| 批 1/批 2：正文/结构目标变化或删除时的重新确认、不覆盖 | **已完成** | — | 改判自“代码在但没守卫”；判定层的 missing/ambiguous/drifted、面板三条出路、`applyAtOccurrence` 和结构字段测试均已落地。 |
+| 批 1：采纳后刷新、重开后未采纳清单仍在 | **已完成** | — | 改判自“缺”；Q3 重读、服务端状态事实和页签重挂已接入，守卫函数覆盖 reload/refresh/remount。 |
+| 批 1：`change-list` 前端波 3 未盘 | **已完成** | — | 本批主体完成补盘，前端必须按 `git show 6f34204:<path>` 读取的纪律已遵守。 |
+| 批 1：固定 10 条工具调用回归剧本留档 | **缺** | **(甲) 还没做** | 三份旧账仍没有找到固定的、可重放的 10 条工具调用序列归档；单元测试和局部工具测试不能替代明确要求的回归留档。需要单独派工。 |
+| 批 1：server-owned conversation history / 三轮真实发送后关闭重开继续 | **代码在但没守卫** | **(丙)** | 后端保存/读取、前端轮卡解析都存在，但缺少真实三轮发送、关闭、重开、继续的完整端到端证据；需要真实运行链/服务或作者决定是否接受 stub 覆盖。 |
+| 批 1/批 2：每轮上下文清单、工具调用与返回持久化并重开逐项一致 | **代码在但没守卫** | **(丙)** | 局部 projection、agent、rounds 测试存在，但缺少真实 collab.sqlite3 保存后重开逐项比对；需要端到端持久化框架或作者明确验收替代方案。 |
+| 批 2：工具读取与前端上下文清单跨层一致 | **代码在但没守卫** | **(丙)** | 两侧各自有测试，但没有同一 fixture 的跨层响应逐项一致性守卫；需要跨层 fixture/集成框架。 |
+| 批 1/批 2：应用前自动快照 `before_apply` | **代码在但没守卫** | **(丙)** | `backend/history.py` helper 与 `POST /history` source 分流存在，通用端点可触发，但没有真实“应用变更集”产品入口/整链守卫；本层无法凭单元测试宣称真实应用链已闭合。 |
+| 批 1/批 2：导入前自动快照 `before_import` | **缺** | **(丙)** | helper/通用 source 分支存在，但全仓没有导入产品入口；不能把通用端点或测试直接调用当成真实导入功能。需要作者决定导入产品路径/本轮是否实现。 |
+| 批 1/批 2：还原后前端刷新作品并替换 writeQueue confirmed 状态 | **代码在但没守卫** | **(丙)** | writeQueue reset/commit 代码与历史 API 路径存在，但缺后端断开/还原后的完整集成红测；需要完整服务/队列集成框架与作者验收决定。 |
+| 批 2：历史 200 万字性能口径 | **代码在但没守卫** | **(丙)** | 有研究实测记录但没有删除即红的性能测试；需要作者决定是否把基准纳入自动化门禁。 |
+| 批 2：`x-agent-focus` / `x-agent-now-time-id` 与设置写入不改 revision | **代码在但没守卫** | **(甲) 还没做** | 路由/设置实现存在，但没有独立守卫同时钉 header 原样传递和 settings PUT 后 revision 不变；可由后端合同测试补齐。 |
+| 批 2：provider-profiles 波 3 前端档案 UI/接线 | **缺** | **(乙)** | 派工单明确 provider 波 3 前端统一记缺并排队；后端 profiles/active/keyless 合同已存在，但本轮未实现用户可见档案 UI。 |
+| 批 2：`09-02-package-management` 新建包、列包、切包和隔离 | **缺** | **(乙)** | 该任务 PRD/设计明确本轮只规划不实现；底层 `create_package` 只有 CLI/测试调用，不构成产品路径。 |
+| 批 2：`09-02-new-work-and-chapter` 父级 AC-P1（波 1/波 2 独立成立） | **缺** | **(乙)** | 波 2 被明确规划为不实现；父级 AC 的跨波产品闭合不是本轮交付。 |
+| 批 2：父级 AC-P2 真实 seed → 服务 → 起名/建线/建章/打字整链 | **代码在但没守卫** | **(丙)** | 子任务局部测试已证明请求和状态流，但没有真实 seed 包、真实服务启动、从打开到打字的一条删除即红整链；需要作者提供/批准端到端测试基础设施。 |
+| 批 2：父级 AC-P3 三处旧理由整体处理 | **缺** | **(乙)** | 父级跨波守卫未形成，且 package management 波本轮不实现；不把局部子任务测试拼成父级整体完成。 |
+| 批 3：`change_set.py` 同 payload 重复 PATCH 仍设置 `edited_by_author` | **缺** | **(甲) 还没做** | 批 3 已确认这是前端修法：作者无改动时不发 payload PATCH，后端不引入 payload 语义比较；截至 `6f34204` 尚未派工收口。 |
+| 批 4 交叉复核：`CollabThread` 丢掉 `pendingAsk.threadId` 校验 | **代码在但没守卫** | **(乙)** | 当前实现有真实 guard，但变异后 1162 全绿；本批已派给 fe 另单处理，不把它重记为本批缺失实现。 |
+| 批 4 交叉复核：删 `sentAskId` 去重 | **代码在但没守卫** | **(乙)** | 去重实现存在，但当前没有真正造出重复发送的测试；已派 fe 另单，等待其决定绳索/行为承重。 |
+| 批 4 交叉复核：`VersionDiff` / `ChangeListPanel` / 测试三份 diff 颜色手抄 | **代码在但没守卫** | **(乙)** | 当前颜色正确但三处手抄；变异全绿，已派 fe 统一来源/守卫。 |
+| 批 4 交叉复核：roundcard M1 未登记工具摘要兜底 | **代码在但没守卫** | **(乙)** | 当前实现满足未登记工具只显示工具名，但 testid 内缩/摘要兜底变异仍全绿；已派 fe 另单处理。 |
+| 批 4 交叉复核：roundcard M2 多工具块倒序 | **代码在但没守卫** | **(乙)** | 当前原序实现存在，但现有测试没有同一轮多个工具调用，倒序变异恒等；已派 fe 增加可区分多工具守卫。 |
+| 批 1/批 2/批 3 的旧账证据中引用的历史行号漂移 | **代码在但没守卫** | **(乙)** | 不影响功能，但已知 `schema.ts`/波 3 文档存在历史行号偏移；只保留稳定函数名或 commit 固定引用，不重写历史记录。 |
+
+### 5.1 合账数字（避免把状态和缺陷混成一张表）
+
+- **甲类（还没做、需要派工）共 3 条**：
+  1. 固定 10 条工具调用回归剧本留档；
+  2. `x-agent-focus` / `x-agent-now-time-id` 与 settings revision 的独立后端合同守卫；
+  3. `edited_by_author` 的前端“不变 payload 不发 PATCH”收口。
+- **乙类（作者明确本轮不做/排队）共 7 条**：
+  1. provider-profiles 波 3 前端 UI；
+  2. package-management 产品路径；
+  3. 父级 AC-P1；
+  4. `pendingAsk.threadId` 守卫；
+  5. `sentAskId` 去重守卫；
+  6. diff 颜色单一来源守卫；
+  7. roundcard M1/M2 守卫。
+- **丙类（本层做不了，需要作者点头/基础设施）共 7 条**：
+  1. 三轮真实对话关闭/重开/继续；
+  2. 上下文清单/工具返回真实 collab 重开逐项一致；
+  3. 跨层工具读取与前端上下文一致；
+  4. `before_apply` 真实应用变更集整链；
+  5. `before_import` 真实导入产品入口；
+  6. 还原后 writeQueue confirmed 的完整集成链；
+  7. 200 万字性能自动化门禁；
+  8. 父级 AC-P2 真实 seed→服务→打字整链。
+
+> 丙类实际列出 8 项；上表中“父级 AC-P2”应单独计入，因此丙类总数为 **8**，不是 7。乙类与丙类都不是“还欠多少”的甲类缺陷数字。
+
+## 6. 最要紧的三条
+
+1. **change-list 前端波 3 主体已经完成并闭环。** 之前批 3 的“在做中，另行盘点”本批改判为已完成；作者确认、预览、编辑、重出、采纳前历史点、失败保护、刷新和 API 传输均有真实路径与变异证据。
+2. **真正需要派工的是三条甲类，不是所有未完成状态。** 固定 10 条工具回归留档、agent header/revision 合同守卫、以及前端不变 payload 不发 PATCH，才是当前可以直接派工收口的事项。
+3. **丙类要作者先做决定/提供基础设施。** 尤其是父级 AC-P2、三轮真实重开、跨层工具一致性、自动快照真实应用/导入链和还原后 queue 集成；这些不能用更多局部单测假装完成。
+
+## 7. 旧账改判
+
+- 批 3 的 `08-25-change-list` 前端波 3 原先记为“在做中，另行盘点”，本批按 `git show 6f34204:<path>` 补盘，改判为**已完成**。
+- 批 1/2 的 change-list “逐条确认/部分采纳/编辑/再要一版/冲突重确认/采纳后刷新”原先分别记为缺或代码在但没守卫；波 3 真实面板与判定层已落地，统一改判为**已完成**，但不替代父级端到端 AC-P2。
+- 批 1/2 的“应用/导入前自动快照”必须按产品入口区分：`before_apply` 有通用真实路由和 helper，但没有真实应用变更集产品入口，保持**代码在但没守卫**；`before_import` 全仓没有真实导入产品入口，保持**缺**。
+- 批 3 的 `change_set.py` 同 payload 重复 PATCH 无条件设置 `edited_by_author`，本批仍保持**缺/甲类待派工**；按裁决修前端，不修改后端 `update_payload`。
+- 批 3/上一单关于 `ChangeStatus` / `STATUSES` 的两层单一来源守卫已通过后续 `01e11c2` 跨层测试与作者复验；本批不再把状态枚举单一来源列为未闭合。
+- 上一单 `a5f5d0b` 的判据 3 组合描述曾由调度员指出写错；正确的可红组合是“新增来源 + 旧减法分类 + 旧 assert”，本批按这一事实记录，不制造“只换 assert”假红。
+- 批 4 复核确认的五条前端守卫问题不改写为功能缺失：实现存在、变异全绿，已由 fe 另单处理，当前档位统一为“代码在但没守卫”。
+
+## 8. 盘点限制
+
+- 本批未运行任何测试或验证命令；行为数字和变异结果均引自调度员提供的记录。
+- 前端所有源码/测试只从 `git show 6f34204:<path>` 读取；没有读取共享工作树 `frontend/`，因此不包含 fe 在当前树的中间态改动。
+- 未修改任何实现文件、测试文件或前端文件；唯一写入文件是本报告。
+- 全局合账的“已完成”仍要求既有测试函数名证据；对真实 seed、真实模型、真实 key、跨层集成和性能门禁，按甲/乙/丙状态保留，不把研究记录或局部 stub 测试冒充端到端完成。
