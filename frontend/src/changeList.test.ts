@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { ChangeItemView } from "./api/writes";
-import { applyAtOccurrence, assess, type WorkText } from "./changeList";
+import {
+  applyAtOccurrence,
+  assess,
+  proposedText,
+  withProposedText,
+  type WorkText,
+} from "./changeList";
 
 /**
  * 判定层的测试。这一层是纯函数，所以这里喂的全是字面量——不造 `Work`、不挂组件、
@@ -302,5 +308,29 @@ describe("判定 · 另外三种 kind 的「已变」", () => {
     );
 
     expect(verdict).toEqual({ outcome: "unrecognised", kind: "card.description" });
+  });
+});
+
+describe("判定 · 改写读写的是判定读的那个键", () => {
+  it("keeps each kind's own payload key on the way out and back", () => {
+    // 四条判定各读各的键（`text` / `description`）。改写要是写去了另一个键，存回
+    // 后端的就是一份判定读不到的 payload——那一条从此变成「我暂时不认识」，而且
+    // 屏幕上一切照常，没有任何东西会报错。
+    const node = item({ kind: "plan.node.body", payload: { description: "原话。" } });
+    expect(proposedText(node.kind, node.payload as Record<string, unknown>)).toBe("原话。");
+    expect(withProposedText(node.kind, node.payload as Record<string, unknown>, "改后。"))
+      .toEqual({ description: "改后。" });
+
+    const chapter = item({ payload: { text: "原话。", hint: "别删我" } });
+    // payload 里这一层不认识的字段原样带走：重拼一个新对象等于替后端把它们删了。
+    expect(withProposedText(chapter.kind, chapter.payload as Record<string, unknown>, "改后。"))
+      .toEqual({ text: "改后。", hint: "别删我" });
+  });
+
+  it("writes nothing at all for a kind it does not know", () => {
+    // 不知道该写哪个键就不写。猜一个 `text` 出来，就是往一条结构类工具的 payload
+    // 里塞一个它没有的字段。
+    expect(withProposedText("plan.node.move", { from: 1 }, "改后。")).toBeNull();
+    expect(proposedText("plan.node.move", { from: 1 })).toBeNull();
   });
 });

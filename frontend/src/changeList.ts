@@ -332,6 +332,54 @@ export function assess(item: ChangeItemView, work: WorkText): ChangeVerdict {
 }
 
 /**
+ * 提议文本存在 `payload` 的哪个键下。
+ *
+ * 四条判定各读各的键：`text.replace` / `text.insert` 读 `text`（`:155`、`:215`），
+ * `plan.node.body` / `card.description` 读 `description`（`:244`、`:285`）。改写要装
+ * 回**同一个键**，所以这张表和那四行必须一起改——写错键，存回后端的是一份判定读不到
+ * 的 payload，这一条从此就成了「我暂时不认识」。
+ */
+const PROPOSED_KEY: Record<string, string> = {
+  "text.replace": "text",
+  "text.insert": "text",
+  "plan.node.body": "description",
+  "card.description": "description",
+};
+
+/**
+ * agent 提的**原话**——payload 里那一段，不是判定算出来的 `proposed`。
+ *
+ * 两者差得很远：`assessTextReplace` 的 `proposed` 是「换完之后整段长什么样」，
+ * 而 payload 里存的只是要顶上去的那一小截。作者改写要从原话开始改，改完也只能写回
+ * 原话那个位置——拿整段去当 payload，下次判定会把整段当成要替换进去的内容。
+ */
+export function proposedText(
+  kind: string,
+  payload: Record<string, unknown>,
+): string | null {
+  const key = PROPOSED_KEY[kind];
+  if (key === undefined) return null;
+  return str(payload, key);
+}
+
+/**
+ * 作者就地改写之后的那份 `payload`。
+ *
+ * **只替换提议文本那一个键**，其余字段原样带走：payload 里可能还有这一层不认识的
+ * 东西，重拼一个新对象等于替后端把它们删了。认不出的 `kind` 返回 `null`——不知道
+ * 该写哪个键就不写，别猜一个。
+ */
+export function withProposedText(
+  kind: string,
+  payload: Record<string, unknown>,
+  text: string,
+): Record<string, unknown> | null {
+  const key = PROPOSED_KEY[kind];
+  if (key === undefined) return null;
+  return { ...payload, [key]: text };
+}
+
+/**
  * 「目标不止一处」时作者挑了第 n 处。
  *
  * 落点由**作者**给，不是算出来的——这条路存在的全部意义就是不替他猜。

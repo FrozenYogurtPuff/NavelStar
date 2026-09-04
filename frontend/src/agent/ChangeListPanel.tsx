@@ -3,6 +3,7 @@ import type { WriteStatus } from "../api/writeQueue";
 import {
   listChangeItems,
   listChangeSets,
+  setChangeItemPayload,
   setChangeItemStatus,
   type ChangeItemView,
   type ChangeSetView,
@@ -11,6 +12,8 @@ import {
 import {
   applyAtOccurrence,
   assess,
+  proposedText,
+  withProposedText,
   type ChangeApply,
   type ChangeVerdict,
   type WorkText,
@@ -157,6 +160,25 @@ const SETTLED: Record<Exclude<ChangeStatus, "pending">, string> = {
   stale: "已过期",
 };
 
+/**
+ * 就地改写一条提议。
+ *
+ * **改写不产生新版本**：一条 `PATCH …/payload` 改的就是这一条，条目数不变、
+ * `variantIndex` 不变，后端只把 `editedByAuthor` 立起来。本地再 append 一条「作者版」
+ * 是另一回事——那会让同一个 `variantGroup` 里凭空多出一版，而「再要一版」只能由
+ * agent 再调一次写工具（后端合同写死了）。
+ */
+type ItemEdit = {
+  /** 正在改的那一条。`null` = 没有人在改。同时只许改一条。 */
+  itemId: string | null;
+  /** 改成什么。受控值，父层持有——`Item` 在非 pending 那一档提前返回，挂不住 hook。 */
+  text: string;
+  begin: (item: ChangeItemView, text: string) => void;
+  change: (text: string) => void;
+  cancel: () => void;
+  save: (item: ChangeItemView) => void;
+};
+
 /** 作者对一条条目能做的事。执行归面板顶上那一层，这里只是把按钮摆出来。 */
 type ItemActions = {
   adopt: (item: ChangeItemView, apply: ChangeApply) => void;
@@ -166,6 +188,7 @@ type ItemActions = {
   busyId: string | null;
   /** 写进作品了、状态却没记上的那几条。见 `STRANDED`。 */
   stranded: readonly string[];
+  edit: ItemEdit;
 };
 
 /**
@@ -215,95 +238,148 @@ function Item({
       ? ((item.target as Record<string, unknown>)["anchor"] as string)
       : "";
   const busy = actions.busyId !== null;
+  const editing = actions.edit.itemId === item.id;
 
   return (
     <li className="rounded-xl border border-[#e8e1d9] bg-[#faf7f1] px-4 py-3">
-      <p className="text-[13px] font-medium text-[#3f4844]">{headline(verdict)}</p>
+      <p className="text-[13px] font-medium text-[#3f4844]">
+        {headline(verdict)}
+        {item.editedByAuthor && (
+          // 改过的那一条要留个记号：屏幕上这句话已经不是 agent 原样提的了。
+          <span className="ml-2 rounded bg-[#ece5da] px-1.5 py-0.5 text-[11px] font-normal text-[#81766d]">
+            作者已改
+          </span>
+        )}
+      </p>
       {item.rationale !== "" && (
         <p className="mt-1 text-[12px] leading-5 text-[#81766d]">{item.rationale}</p>
       )}
 
-      <div className="mt-2">
-        {(verdict.outcome === "ready" || verdict.outcome === "drifted") && (
-          <Marks before={verdict.current} after={verdict.proposed} />
-        )}
-        {verdict.outcome === "missing" && (
-          <p className="font-serif text-[15px] leading-7 text-[#5a5149]">
-            {verdict.proposed}
-          </p>
-        )}
-        {verdict.outcome === "ambiguous" && (
-          <ul className="space-y-1.5">
-            {verdict.occurrences.map((occurrence) => (
-              <li key={occurrence.index}>
-                <Occurrence
-                  before={occurrence.before}
-                  hit={anchor}
-                  after={occurrence.after}
-                />
+      {editing ? (
+        <div className="mt-2">
+          <textarea
+            aria-label="改写这一条提议"
+            className="w-full rounded-lg border border-[#d8cfc4] bg-white px-2 py-1.5 font-serif text-[15px] leading-7 text-[#5a5149]"
+            rows={3}
+            value={actions.edit.text}
+            onChange={(event) => actions.edit.change(event.target.value)}
+          />
+          <div className="mt-1.5 flex gap-2">
+            <button
+              type="button"
+              className={BUTTON}
+              onClick={() => actions.edit.save(item)}
+            >
+              存下改动
+            </button>
+            <button type="button" className={BUTTON} onClick={actions.edit.cancel}>
+              取消
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="mt-2">
+            {(verdict.outcome === "ready" || verdict.outcome === "drifted") && (
+              <Marks before={verdict.current} after={verdict.proposed} />
+            )}
+            {verdict.outcome === "missing" && (
+              <p className="font-serif text-[15px] leading-7 text-[#5a5149]">
+                {verdict.proposed}
+              </p>
+            )}
+            {verdict.outcome === "ambiguous" && (
+              <ul className="space-y-1.5">
+                {verdict.occurrences.map((occurrence) => (
+                  <li key={occurrence.index}>
+                    <Occurrence
+                      before={occurrence.before}
+                      hit={anchor}
+                      after={occurrence.after}
+                    />
+                    <button
+                      type="button"
+                      className={`${BUTTON} mt-1`}
+                      disabled={busy}
+                      onClick={() => {
+                        // 落点是作者指的这一处，不是算出来的——这条路存在的全部意义
+                        // 就是不替他猜。
+                        const apply = applyAtOccurrence(item, work, occurrence.index);
+                        if (apply !== null) actions.adopt(item, apply);
+                      }}
+                    >
+                      就用这一处
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {actions.stranded.includes(item.id) && (
+            <p className="mt-2 text-[12px] leading-5 text-[#9c4c4c]">{STRANDED}</p>
+          )}
+
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            {verdict.outcome === "ready" && (
+              <>
                 <button
                   type="button"
-                  className={`${BUTTON} mt-1`}
+                  className={BUTTON}
                   disabled={busy}
-                  onClick={() => {
-                    // 落点是作者指的这一处，不是算出来的——这条路存在的全部意义
-                    // 就是不替他猜。
-                    const apply = applyAtOccurrence(item, work, occurrence.index);
-                    if (apply !== null) actions.adopt(item, apply);
-                  }}
+                  onClick={() => actions.adopt(item, verdict.apply)}
                 >
-                  就用这一处
+                  应用
                 </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-
-      {actions.stranded.includes(item.id) && (
-        <p className="mt-2 text-[12px] leading-5 text-[#9c4c4c]">{STRANDED}</p>
+                <button
+                  type="button"
+                  className={BUTTON}
+                  disabled={busy}
+                  onClick={() =>
+                    // 从 agent 的**原话**开始改，不是从判定算出来的整段。两者不是
+                    // 一回事：`proposed` 是换完之后整段的样子。
+                    actions.edit.begin(
+                      item,
+                      proposedText(item.kind, item.payload as Record<string, unknown>) ??
+                        "",
+                    )
+                  }
+                >
+                  改一改
+                </button>
+              </>
+            )}
+            {verdict.outcome === "drifted" && (
+              <>
+                <button
+                  type="button"
+                  className={BUTTON}
+                  disabled={busy}
+                  onClick={() => actions.adopt(item, verdict.apply)}
+                >
+                  仍然应用
+                </button>
+                <button
+                  type="button"
+                  className={BUTTON}
+                  disabled={busy}
+                  onClick={() => actions.askAgain(askAgainMessage(verdict.current))}
+                >
+                  让 agent 按新原文重出
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              className={BUTTON}
+              disabled={busy}
+              onClick={() => actions.discard(item)}
+            >
+              放弃
+            </button>
+          </div>
+        </>
       )}
-
-      <div className="mt-2.5 flex flex-wrap gap-2">
-        {verdict.outcome === "ready" && (
-          <button
-            type="button"
-            className={BUTTON}
-            disabled={busy}
-            onClick={() => actions.adopt(item, verdict.apply)}
-          >
-            应用
-          </button>
-        )}
-        {verdict.outcome === "drifted" && (
-          <>
-            <button
-              type="button"
-              className={BUTTON}
-              disabled={busy}
-              onClick={() => actions.adopt(item, verdict.apply)}
-            >
-              仍然应用
-            </button>
-            <button
-              type="button"
-              className={BUTTON}
-              disabled={busy}
-              onClick={() => actions.askAgain(askAgainMessage(verdict.current))}
-            >
-              让 agent 按新原文重出
-            </button>
-          </>
-        )}
-        <button
-          type="button"
-          className={BUTTON}
-          disabled={busy}
-          onClick={() => actions.discard(item)}
-        >
-          放弃
-        </button>
-      </div>
     </li>
   );
 }
@@ -349,6 +425,7 @@ export function ChangeListPanel({
   const [failure, setFailure] = useState<string | null>(null);
   const [awaiting, setAwaiting] = useState<Awaiting | null>(null);
   const [stranded, setStranded] = useState<string[]>([]);
+  const [editing, setEditing] = useState<{ itemId: string; text: string } | null>(null);
 
   const load = useCallback(async () => {
     const listed = await listChangeSets(threadId);
@@ -373,6 +450,7 @@ export function ChangeListPanel({
     setFailure(null);
     setAwaiting(null);
     setStranded([]);
+    setEditing(null);
     void (async () => {
       const result = await load();
       if (!live) return;
@@ -451,12 +529,56 @@ export function ChangeListPanel({
     })();
   };
 
+  /**
+   * 就地改写。一条 `PATCH …/payload`，**回来的那一条就地换掉本地这一条**。
+   *
+   * 这里不像采纳那样重读整份清单：改 payload 不牵动同组其它条目（采纳会把它们顶成
+   * `superseded`，那才必须重读）。而条目数、`variantIndex` 由后端那一条回音说了算——
+   * 本地不许再 append 一条「作者版」，那等于凭空多出一个版本。
+   */
+  const edit: ItemEdit = {
+    itemId: editing === null ? null : editing.itemId,
+    text: editing === null ? "" : editing.text,
+    begin: (item, text) => setEditing({ itemId: item.id, text }),
+    change: (text) =>
+      setEditing((prev) => (prev === null ? prev : { itemId: prev.itemId, text })),
+    cancel: () => setEditing(null),
+    save: (item) => {
+      if (editing === null || editing.itemId !== item.id) return;
+      const payload = withProposedText(
+        item.kind,
+        item.payload as Record<string, unknown>,
+        editing.text,
+      );
+      // 认不出的 `kind` 本来就没有「改一改」这条路；真走到这里也不猜键名。
+      if (payload === null) return;
+      setEditing(null);
+      void (async () => {
+        const patched = await setChangeItemPayload(item.id, payload);
+        if (!patched.ok) {
+          setFailure(patched.failure.detail);
+          return;
+        }
+        const fresh = patched.value;
+        setItemsBySet((prev) => {
+          const current = prev[item.setId];
+          if (current === undefined) return prev;
+          return {
+            ...prev,
+            [item.setId]: current.map((one) => (one.id === fresh.id ? fresh : one)),
+          };
+        });
+      })();
+    },
+  };
+
   const actions: ItemActions = {
     adopt,
     discard,
     askAgain: onAskAgain,
     busyId: awaiting === null ? null : awaiting.itemId,
     stranded,
+    edit,
   };
 
   if (failure !== null) {

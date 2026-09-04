@@ -39,8 +39,14 @@ function stub(items: ChangeItemView[], sets?: ChangeSetView[]): Sent[] {
         // 真的记下来：条目的状态是**服务端的事实**，重读回来必须能看见它变了，
         // 否则「记上了没有」这件事在测试里根本无从分辨。
         const target = items.find((entry) => url.includes(entry.id));
-        if (target !== undefined) {
-          target.status = JSON.parse(String(init?.body ?? "{}"))["status"];
+        const patch = JSON.parse(String(init?.body ?? "{}"));
+        if (target !== undefined && url.endsWith("/payload")) {
+          // 后端就地改这一条（`change_set.py` 的 payload PATCH）：不新建条目、
+          // 不动 `variantIndex`，只把「作者动过手」立起来。
+          target.payload = patch["payload"];
+          target.editedByAuthor = true;
+        } else if (target !== undefined) {
+          target.status = patch["status"];
         }
         return json(target);
       }
@@ -274,6 +280,44 @@ describe("面板 · 清单不许撒谎", () => {
     expect(
       screen.getByText("这一条已经写进作品了，但清单状态没记上；再点一次采纳会撞上「原文已变」。"),
     ).toBeTruthy();
+  });
+});
+
+describe("面板 · 改一改不产生新版本", () => {
+  it("edits the item in place instead of minting another variant", async () => {
+    // 判据 6。同一个 `variantGroup` 里凭空多出一版，作者就得在两条几乎一样的提议
+    // 之间挑；而「再要一版」只能由 agent 再调一次写工具（后端合同写死了）。
+    // 所以改写只有一条出路：`PATCH …/payload` 就地改这一条。
+    const sent = stub([
+      item({
+        base: { exists: true, chapter_id: "c1", text: "开头甲乙丙结尾。" },
+        target: { chapter_id: "c1", anchor: "甲乙丙" },
+        payload: { text: "丁戊己" },
+      }),
+    ]);
+    mount({ c1: "开头甲乙丙结尾。" });
+
+    fireEvent.click(await screen.findByRole("button", { name: "改一改" }));
+    const box = screen.getByLabelText("改写这一条提议") as HTMLTextAreaElement;
+    expect(box.value).toBe("丁戊己"); // 从 agent 提的那一版接着改，不是从空白开始
+    fireEvent.change(box, { target: { value: "庚辛壬" } });
+    fireEvent.click(screen.getByRole("button", { name: "存下改动" }));
+
+    expect(await screen.findByText("作者已改")).toBeTruthy();
+
+    // 网络上只多了这一条：没有任何「再造一版」的请求。
+    const wrote = sent.filter((one) => one.method !== "GET");
+    expect(wrote).toHaveLength(1);
+    expect(wrote[0].method).toBe("PATCH");
+    expect(wrote[0].url.endsWith("/change-items/i1/payload")).toBe(true);
+    expect(wrote[0].body).toBe('{"payload":{"text":"庚辛壬"}}');
+    // 条目数不变。`variantIndex` 是后端的事，前端要做的是**不去要一个新版本**——
+    // 本地再 append 一条，这一行立刻变成 2。
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
+
+    // 屏幕上是改后那一句，agent 原样提的那一句已经不在了。
+    expect(screen.getByText("庚辛壬")).toBeTruthy();
+    expect(screen.queryByText("丁戊己")).toBeNull();
   });
 });
 
