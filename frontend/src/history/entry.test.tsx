@@ -142,18 +142,28 @@ describe("还原之后的回执", () => {
 });
 
 /**
- * 从点下「还原」到回执落进 `sessionStorage` 的整条路。
+ * 从点下「还原」到作者眼前的整条路。
  *
- * 上面那组是从回执**已经存好**开始的，它证明不了存这一步真的发生了——把
- * `reloadAfterRestore` 里的 `stashRestoreNotice` 删掉，上面那几条照样全绿（试过）。
- * 这一条把两半接起来：面板把回执交给调用点、调用点在重载之前把它存下。
+ * 上面那组是从回执**已经存好**开始的，它证明不了「存下来」这一步真的发生过——把
+ * 兜底路里的 `stashRestoreNotice` 删掉，上面那几条照样全绿（试过）。这一组把两半
+ * 接起来。
+ *
+ * **2026-09-04 之后接的是新的那一半**：还原成功不再整页重载，调用点走
+ * `session.reloadWork()` 把包和写入链手里的已确认状态一起换掉，当场把横幅显示出来、
+ * 把面板关掉。所以这里 `location.reload` 那一路断的是**没有**被调用——不断它，
+ * 「换成 `reloadWork()` 了」和「照旧整页重载」在这条测试眼里长得一模一样。
+ *
+ * 读不回来那条兜底路仍然是整页重载，它自己一条。
  */
-describe("还原之后回执确实被存下（端到端）", () => {
-  afterEach(() => {
-    window.sessionStorage.clear();
-  });
+describe("还原之后：包换掉、回执到作者眼前（端到端）", () => {
+  /** 还原出来的那个包。名字换掉，好让「真的重读了一次」有一处看得见的落点。 */
+  const RESTORED = { ...work, revision: work.revision + 50, title: "还原出来的巡夜录" };
 
-  it("点完还原，重载之前回执已经在 sessionStorage 里", async () => {
+  /**
+   * `onWork` 决定 `GET /api/work`（也就是 `reloadWork()` 那一次读）回什么：成功那条
+   * 给新包，兜底那条给一个读不回来的响应。
+   */
+  function stubRestoreFlow(onWork: () => Response) {
     const reload = vi.fn();
     vi.stubGlobal("location", { ...window.location, reload });
     vi.stubGlobal(
@@ -161,6 +171,7 @@ describe("还原之后回执确实被存下（端到端）", () => {
       vi.fn(async (input: unknown, init?: RequestInit) => {
         const url = String(input);
         const method = (init?.method ?? "GET").toUpperCase();
+        if (method === "GET" && url === "/api/work") return onWork();
         if (method === "GET" && url.endsWith("/history")) {
           return json(200, [
             {
@@ -172,6 +183,7 @@ describe("还原之后回执确实被存下（端到端）", () => {
             },
           ]);
         }
+        // `/restore-impact` 要排在 `/restore` 前面：后者是前者的子串。
         if (url.includes("/restore-impact")) {
           return json(200, {
             packageTitle: "巡夜司",
@@ -185,7 +197,11 @@ describe("还原之后回执确实被存下（端到端）", () => {
         throw new Error(`没有预料到的请求 ${method} ${url}`);
       }),
     );
+    return reload;
+  }
 
+  /** 从作品菜单一路点到「还原」按下去为止。两条测试走的是同一串动作。 */
+  async function restoreTheOnlyVersion() {
     openWorld();
     fireEvent.click(screen.getByRole("button", { name: "作品菜单" }));
     fireEvent.click(screen.getByRole("button", { name: /历史版本/ }));
@@ -195,9 +211,47 @@ describe("还原之后回执确实被存下（端到端）", () => {
     const go = await within(confirm).findByRole("button", { name: "还原" });
     await waitFor(() => expect(go).toBeEnabled());
     fireEvent.click(go);
+  }
+
+  afterEach(() => {
+    window.sessionStorage.clear();
+  });
+
+  it("包换掉、横幅当场出现、面板关掉，整页一次都不重载", async () => {
+    const reload = stubRestoreFlow(() => json(200, RESTORED));
+    await restoreTheOnlyVersion();
+
+    // ① 包真的换掉了。顶栏那个名字来自新读回来的那一份——不调 `reloadWork()` 而只
+    //    把横幅摆出来的话，屏幕上仍然是还原前那个世界，这一句就等不到。
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "给作品起名" })).toHaveTextContent(
+        "还原出来的巡夜录",
+      ),
+    );
+
+    // ② 回执当场就在作者眼前，而且**只有一处**：`getByRole` 找到两个就抛。面板自己
+    //    也在显示同一句话，所以这一句同时守着下面那半——同一句话一个显示点。
+    expect(screen.getByRole("status")).toHaveTextContent("可以再撤销回去");
+
+    // ③ 面板关掉了。横幅上那颗「打开历史版本」存在的唯一理由就是它已经不在了。
+    expect(screen.queryByRole("dialog", { name: "历史版本" })).not.toBeInTheDocument();
+
+    // ④ 上面三条成立的前提：**没有重载**。真重载了，jsdom 里什么都不会发生，这一屏
+    //    照样绿——而在真浏览器里作者失去的是整棵树和他没进包的一切。
+    expect(reload).not.toHaveBeenCalled();
+    // 没走 sessionStorage 那条中转：话是直接说的。
+    expect(window.sessionStorage.getItem(RESTORE_NOTICE_KEY)).toBeNull();
+  });
+
+  it("读不回来就走兜底：回执先存下，然后整页重载", async () => {
+    // 磁盘已经还原完了，但这一次 `GET /work` 没读回来——`reloadWork()` 回 `false`，
+    // 包没换、`resetConfirmed()` 没跑，屏幕和链手里都还停在还原前那个世界。此刻进程
+    // 重来一次是唯一确定正确的路。
+    const reload = stubRestoreFlow(() => json(503, { detail: "后端没应答" }));
+    await restoreTheOnlyVersion();
 
     await waitFor(() => expect(reload).toHaveBeenCalled());
-    // 重载会把面板连同它自己的提示带走，所以回执必须已经在这里了。
+    // 重载会把面板连同它自己那句提示一起带走，所以回执必须在重载之前已经在这里了。
     const stashed = window.sessionStorage.getItem(RESTORE_NOTICE_KEY);
     expect(stashed).not.toBeNull();
     expect(stashed ?? "").toContain("可以再撤销回去");

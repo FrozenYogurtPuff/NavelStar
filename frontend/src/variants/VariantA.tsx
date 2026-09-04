@@ -144,56 +144,24 @@ function NowStrip() {
 }
 
 /**
- * 还原成功之后，整个应用必须换掉手里那份状态。
+ * 还原成功那条回执。**纯显示**——话从哪儿来、什么时候消失，都由 `TopBar` 决定。
  *
- * **为什么是整页重载。** 判据不是 `revision`——它还原后会倒退、之后还会重号，拿数字
- * 比大小会判反。真正的判据是「`restore` 成功返回了」，收到之后要重新 `GET /work`，
- * 并把 `writeQueue` 的**已确认状态整体换掉**（design 5.4 第 5 步 / 交接第 2 条）。
- * 而 `frontend/src/api/writeQueue.ts` 今天没有这个入口：只有槽级的 `slot.commit()`，
- * 没有队列级的「作废在途 + 整体换掉」；触发重读的 `LoadedSessionProvider` 也没有把
- * `reloadWork()` 暴露到 `Session` 上。那两个文件属于 `wire-the-writes` 那棵树，
- * 按写入规格第 6.6 条不在这一格里私自扩——已 `ask`，协调端定为本波先这样接。
+ * 它有两个来源：当场还原成功的那一句，以及兜底重载之后从 `sessionStorage` 里读回来
+ * 的那一句。**同一句话只能有一个显示点**——state 留在这里的话，兜底那一路要在挂载
+ * 时自己读一次、成功那一路又要由外面塞进来，两条路各写各的，早晚各漂各的。
  *
- * **它凭什么是对的。** 进程重来一次，`useWriteQueue` 那条链连同已确认状态、`epoch`、
- * 合并器里待发的那些、`keepFailed`、错误横条全部一起没了，新链从新读到的 `work` 起步
- * ——正是这条不变量要的效果。**这不是图省事，是今天唯一能把这件事做对的接法。**
- * 少了它，链手里还攥着还原前的已确认状态，下一次写入失败回滚就会把还原前的内容写回去。
- *
- * **什么时候换掉、谁来给。** `resetConfirmed()`（epoch+1 / 清合并器 / 清 keepFailed /
- * 收横条）与 `Session.reloadWork()` 由 **`wire-the-writes` 波 4**（时间轴那一波）提供，
- * 已接单，不是「将来某天」。落地之后把下面这一行 `window.location.reload()` 换成
- * `session.reloadWork()`（内部：重新 `GET /work` → `queue.resetConfirmed()` →
- * 各槽 `commit` 新值），这个文件其余一行都不用动。
- *
- * 那一波正是把最后两个 ReservedSlot 翻成 live 的一波：**这个洞的爆炸半径正比于活槽
- * 数量**，今天漏掉的是三片，波 4 之后漏掉的是整部作品——所以它排在那里，不是遗留条目。
- *
- * **回执必须自己穿过这次重载。** 重载会把面板连同它刚 `setNotice` 的那句话一起带走——
- * 实测在 `reload()` 被调用的那一刻，那句话还没进 DOM。作者按下这一格里唯一一个破坏性
- * 动作，页面一闪，什么都没说；而「可以再撤销回去」**正是让他敢按下去的那句话**，
- * 兑现了却没人告诉他，等于没兑现。所以先把它写进 `sessionStorage`，重载之后由
- * `TopBar` 读出来显示一次（见 `RestoreNotice`）。
- *
- * 不能反过来「先把提示显示完再重载」：那会把还原后到重载前那段窗口重新打开，
- * 在途的写入会带着还原前的已确认状态落到新世界上。
+ * 带一颗「打开历史版本」：还原成功那一刻面板被关掉了（理由见 `TopBar` 里
+ * `afterRestore`），撤销就在那个面板里，别让作者自己想起来去哪儿找。
  */
-function reloadAfterRestore(_restored: unknown, message: string) {
-  stashRestoreNotice(message);
-  window.location.reload();
-}
-
-/**
- * 重载之后那条回执。**读是纯的、清在 effect 里**——应用跑在 `StrictMode` 下，
- * 初始挂载时两者都会跑两次，拆开之后跑几次都是同一个结果（见 `restoreNotice.ts`）。
- *
- * 带一颗「打开历史版本」：撤销就在那个面板里，别让作者自己想起来去哪儿找。
- */
-function RestoreNotice({ onOpen }: { onOpen: () => void }) {
-  const [message, setMessage] = useState(() => readRestoreNotice());
-  useEffect(() => {
-    clearRestoreNotice();
-  }, []);
-
+function RestoreNotice({
+  message,
+  onOpen,
+  onDismiss,
+}: {
+  message: string | null;
+  onOpen: () => void;
+  onDismiss: () => void;
+}) {
   if (message === null) return null;
   return (
     <div
@@ -212,7 +180,7 @@ function RestoreNotice({ onOpen }: { onOpen: () => void }) {
       <button
         type="button"
         aria-label="收起这条提示"
-        onClick={() => setMessage(null)}
+        onClick={onDismiss}
         className="shrink-0 rounded-lg px-2 py-1 text-[#a1968b] transition hover:bg-white"
       >
         <Glyph name="close" />
@@ -226,6 +194,80 @@ function TopBar() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+
+  /**
+   * 还原回执那句话。**初值仍然从 `sessionStorage` 里读**——那是兜底重载（见下面
+   * `afterRestore` 的失败分支）之后作者看到它的唯一来源。
+   *
+   * **读是纯的、清在 effect 里**：应用跑在 `StrictMode` 下，初始挂载时组件函数与
+   * effect 都会跑两次，拆开之后跑几次都是同一个结果（见 `restoreNotice.ts`）。
+   * 这条理由没有因为主路不再重载而失效——兜底路还在，它就还在。
+   */
+  const [restoreNotice, setRestoreNotice] = useState(() => readRestoreNotice());
+  useEffect(() => {
+    clearRestoreNotice();
+  }, []);
+
+  /**
+   * 还原成功之后，整个应用必须换掉手里那份状态。
+   *
+   * **判据不是 `revision`**——它还原后会倒退、之后还会重号，拿数字比大小会判反。
+   * 真正的判据是「`restore` 成功返回了」，收到之后要重新 `GET /work`，并把
+   * `writeQueue` 的**已确认状态整体换掉**（design 5.4 第 5 步 / 交接第 2 条）。
+   * 少了后半句，链手里还攥着还原前的已确认状态，下一次写入失败回滚就会把还原前的
+   * 内容原样写回屏幕——而作者刚按下的那一下叫「还原」。
+   *
+   * ## 为什么曾经是整页重载，现在为什么不必
+   *
+   * 这里原先是 `window.location.reload()`。当时那是**唯一**做得对的接法：
+   * `writeQueue` 只有槽级的 `slot.commit()`，没有队列级的「作废在途 + 整体换掉」，
+   * `Session` 上也没有 `reloadWork()`——而进程重来一次，那条链连同已确认状态、
+   * `epoch`、合并器里待发的那些、`keepFailed`、错误横条会全部一起没了，新链从新读到
+   * 的 `work` 起步，正是这条不变量要的效果。代价是整棵树、以及作者当下所有没进包的
+   * 界面状态（开着的面板、滚动位置、正在编的草稿）跟着一起没。
+   *
+   * 那两样东西现在有了（`queue.resetConfirmed()` 与 `session.reloadWork()`，
+   * `wire-the-writes` 波 4 落的），所以换成精确的那一条：只把包和已确认状态换掉，
+   * 页面留在原地。作者 2026-09-04 裁的就是这个。
+   *
+   * ## 成功之后要做的两件事，缺一不可
+   *
+   * 1. **把回执直接显示出来**——就是下面那条 `RestoreNotice`。
+   * 2. **把历史版本面板关掉**。`HistoryPanel.restore()` 在调到这里之前已经
+   *    `setNotice(message)` 了，面板自己也在显示同一句话；不重载之后面板不会再被
+   *    带走，于是同一句「已经换回…」会同时挂在两个地方，早晚各漂各的。横幅上那颗
+   *    「打开历史版本」存在的唯一理由，就是面板已经不在了、让作者一步回去撤销——
+   *    「关面板 + 显示横幅」本来就是原设计的那一对。
+   *
+   * ## 读不回来（`reloadWork()` 回 `false`）：原样走回整页重载
+   *
+   * `reloadWork` 读不回来就**什么都不动**：包没换、`resetConfirmed()` 没跑。可是磁盘
+   * 上已经还原完了，屏幕和链手里都还停在**还原前那个世界**，下一次写入失败回滚会把
+   * 旧世界写回新包。此刻进程重来一次是唯一确定正确的路，而回执要自己穿过那次重载
+   * （`stashRestoreNotice` → 挂载时读回来），因为重载会把面板连同它刚显示的那句话
+   * 一起带走。这条兜底路和它那套 `sessionStorage` 一个字都不能删。
+   *
+   * ## 一个已知代价，**记在这里，不在这一单里改**
+   *
+   * 从 `restore` POST 成功返回、到 `resetConfirmed()` 跑完之间隔着一个
+   * `await fetchWork()` 的真实窗口：这段时间里链手里仍是**还原前**的已确认状态，
+   * 期间落地的写入失败回滚，回滚到的是旧世界。这个顺序（读回来 → 换包 →
+   * `resetConfirmed` → 各槽 commit）是 `session.reloadWork()` 自带的，不是这里引入
+   * 的；整页重载那条路同样有这个窗口，只是短一些、而且那一路整棵树都要死掉。要不要
+   * 把「作废在途」提到 `fetchWork()` 之前，得改 `reloadWork` 的形状，另议。
+   */
+  const afterRestore = (_restored: unknown, message: string) => {
+    void session.reloadWork().then((reloaded) => {
+      if (!reloaded) {
+        stashRestoreNotice(message);
+        window.location.reload();
+        return;
+      }
+      setVersionsOpen(false);
+      setRestoreNotice(message);
+    });
+  };
+
   const nav: { id: Surface; label: string; icon: string }[] = [
     { id: "write", label: "创作", icon: "write" },
     { id: "plan", label: "故事计划", icon: "plan" },
@@ -299,12 +341,16 @@ function TopBar() {
         </div>
       </div>
       <NowStrip />
-      <RestoreNotice onOpen={() => setVersionsOpen(true)} />
+      <RestoreNotice
+        message={restoreNotice}
+        onOpen={() => setVersionsOpen(true)}
+        onDismiss={() => setRestoreNotice(null)}
+      />
       {versionsOpen &&
         createPortal(
           <HistoryPanel
             onClose={() => setVersionsOpen(false)}
-            onRestored={reloadAfterRestore}
+            onRestored={afterRestore}
           />,
           document.body,
         )}
