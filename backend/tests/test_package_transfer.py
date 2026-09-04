@@ -130,9 +130,10 @@ def test_import_records_before_import_before_validating_and_replaces_assets(
         events.append("before")
         assert Path(package) == target
         assert (target / "work.sqlite3").is_file()
-        with sqlite3.connect(target / "work.sqlite3") as connection:
-            with pytest.raises(sqlite3.OperationalError, match="no such table"):
-                connection.execute("SELECT value FROM import_probe").fetchone()
+        with sqlite3.connect(target / "work.sqlite3") as connection, pytest.raises(
+            sqlite3.OperationalError, match="no such table"
+        ):
+            connection.execute("SELECT value FROM import_probe").fetchone()
         events.append("observed")
         return {"id": "before-import"}
 
