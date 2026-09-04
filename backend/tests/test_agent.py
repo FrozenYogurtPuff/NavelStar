@@ -357,6 +357,34 @@ def test_registered_description_tool_explains_target_shapes(seeded: Path, monkey
     assert 'plan.node' in description and 'type' in description
 
 
+def test_dispatch_invalid_description_target_is_visible_and_recorded(seeded: Path, monkeypatch) -> None:
+    model = TestModel(call_tools=["propose_description_change"])
+
+    def invalid_args(_tool_def):
+        return {
+            "target": {"type": "concept", "id": "k1"},
+            "new_description": "新描述",
+            "rationale": "因为",
+        }
+
+    monkeypatch.setattr(model, "gen_tool_args", invalid_args)
+    monkeypatch.setattr(agent_module, "configured_model", lambda: model)
+    status, stream = run_agui_dispatch(seeded, "invalid-dispatch", "invalid-dispatch-run", "提议")
+    assert status == 200
+    assert "TOOL_CALL_RESULT" in stream and "RUN_FINISHED" in stream
+    assert "RUN_ERROR" not in stream
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        row = conn.execute(
+            "SELECT result_json FROM tool_call WHERE tool_name = 'propose_description_change'"
+        ).fetchone()
+        round_row = conn.execute(
+            "SELECT id FROM round WHERE thread_id = 'invalid-dispatch'"
+        ).fetchone()
+    assert row is not None
+    assert json.loads(row[0])["error"] == "invalid_target"
+    assert round_row is not None
+
+
 def test_invalid_description_target_is_visible_and_recorded(seeded: Path) -> None:
     deps = agent_module.AgentDeps(
         work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
