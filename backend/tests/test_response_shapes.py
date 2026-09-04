@@ -1,0 +1,91 @@
+"""The goods, checked against the contract the same app publishes.
+
+``test_contract.py`` reads ``/openapi.json`` and nothing else: it proves what
+the API *promises*. No test there ever looked at a response body, so
+``change_set.py`` was able to ship ``set_id`` / ``variant_group`` /
+``created_at`` under a contract that says ``setId`` / ``variantGroup`` /
+``createdAt`` — and every contract test stayed green while the browser's
+``isChangeItemView`` rejected every item.
+
+These guards call the routes for real and compare the body's key set with the
+properties of the very model the contract names for that route. The expected
+names are never written down here: they are read out of ``/openapi.json`` at
+run time, so adding a field to a response model without emitting it (or the
+other way round) turns this red without anyone remembering to edit a list.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.app import create_app
+from backend.change_set import append_item
+
+# (label, method, openapi path, how to call it with a seeded item in hand).
+# Every change-set route is `response_model=None`, so nothing renames these
+# bodies between the module and the browser.
+CHANGE_SET_CALLS: list[tuple[str, str, str, Callable[[TestClient, str], httpx.Response]]] = [
+    ("list-sets", "get", "/change-sets",
+     lambda client, item_id: client.get("/change-sets", params={"threadId": "t"})),
+    ("list-items", "get", "/change-sets/{set_id}/items",
+     lambda client, item_id: client.get("/change-sets/r/items")),
+    ("read-item", "get", "/change-items/{item_id}",
+     lambda client, item_id: client.get(f"/change-items/{item_id}")),
+    ("edit-payload", "patch", "/change-items/{item_id}/payload",
+     lambda client, item_id: client.patch(
+         f"/change-items/{item_id}/payload", json={"payload": {"text": "z"}})),
+    ("set-status", "patch", "/change-items/{item_id}/status",
+     lambda client, item_id: client.patch(
+         f"/change-items/{item_id}/status", json={"status": "rejected"})),
+]
+
+
+def _promised_keys(schema: dict[str, Any], method: str, path: str) -> set[str]:
+    """Property names of the model this route's 200 response points at.
+
+    Array responses name their model through ``items.$ref``; the pattern
+    mirrors the array branch in ``test_write_responses_describe_contract_shapes``.
+    """
+    response_schema = schema["paths"][path][method]["responses"]["200"]["content"][
+        "application/json"
+    ]["schema"]
+    reference = (
+        response_schema["items"]["$ref"]
+        if response_schema.get("type") == "array"
+        else response_schema["$ref"]
+    )
+    return set(schema["components"]["schemas"][reference.rsplit("/", 1)[-1]]["properties"])
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "call"),
+    [case[1:] for case in CHANGE_SET_CALLS],
+    ids=[case[0] for case in CHANGE_SET_CALLS],
+)
+def test_change_set_bodies_carry_the_keys_their_contract_model_promises(
+    seeded: Path, method: str, path: str,
+    call: Callable[[TestClient, str], httpx.Response],
+) -> None:
+    item = append_item(
+        seeded, thread_id="t", round_id="r", kind="text.replace",
+        target={"chapter_id": "c1", "anchor": "x"}, payload={"text": "y"},
+        rationale="why", base={"text": "x"},
+    )
+    client = TestClient(create_app(seeded))
+    schema = client.get("/openapi.json").json()
+
+    response = call(client, item["id"])
+    assert response.status_code == 200, (method, path, response.text)
+    body = response.json()
+    rows = body if isinstance(body, list) else [body]
+    # An empty list would let every assertion below pass without reading a
+    # single key, which is why the item above is seeded before the call.
+    assert rows, f"{method} {path} returned nothing to inspect"
+    promised = _promised_keys(schema, method, path)
+    for row in rows:
+        assert set(row) == promised, (method, path, sorted(set(row) ^ promised))

@@ -175,7 +175,7 @@ def test_adopting_variant_supersedes_only_pending_variants(seeded: Path) -> None
                          payload={"text": "two"}, rationale="r", base={"text": "base"})
     third = append_item(seeded, thread_id="t", round_id="r3", kind="text.replace", target=common,
                         payload={"text": "three"}, rationale="r", base={"text": "base"})
-    assert [item["variant_index"] for item in list_items(seeded)] == [1, 2, 3]
+    assert [item["variantIndex"] for item in list_items(seeded)] == [1, 2, 3]
     update_status(seeded, first["id"], "rejected")
     update_status(seeded, second["id"], "adopted")
     first_stored = get_item(seeded, first["id"])
@@ -191,13 +191,13 @@ def test_payload_edit_sets_author_flag_but_status_change_does_not(seeded: Path) 
                        target={"kind": "concept", "id": "k1"}, payload={"description": "x"},
                        rationale="r", base={"description": "old"})
     initial = get_item(seeded, item["id"])
-    assert initial is not None and initial["edited_by_author"] is False
+    assert initial is not None and initial["editedByAuthor"] is False
     update_status(seeded, item["id"], "rejected")
     after_status = get_item(seeded, item["id"])
-    assert after_status is not None and after_status["edited_by_author"] is False
+    assert after_status is not None and after_status["editedByAuthor"] is False
     update_payload(seeded, item["id"], {"description": "author"})
     edited = get_item(seeded, item["id"])
-    assert edited is not None and edited["edited_by_author"] is True
+    assert edited is not None and edited["editedByAuthor"] is True
     assert edited["payload"] == {"description": "author"}
 
 
@@ -210,9 +210,9 @@ def test_variant_group_crosses_change_sets_but_changes_with_target(seeded: Path)
     other = append_item(seeded, thread_id="t", round_id="r3", kind="text.replace",
                         target={"chapter_id": "c1", "anchor": "other"}, payload={"text": "x"},
                         rationale="r", base={})
-    assert first["variant_group"] == second["variant_group"]
-    assert [first["variant_index"], second["variant_index"]] == [1, 2]
-    assert other["variant_group"] != first["variant_group"]
+    assert first["variantGroup"] == second["variantGroup"]
+    assert [first["variantIndex"], second["variantIndex"]] == [1, 2]
+    assert other["variantGroup"] != first["variantGroup"]
 
 
 def test_change_set_routes_have_minimal_shapes(seeded: Path) -> None:

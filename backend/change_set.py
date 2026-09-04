@@ -114,12 +114,31 @@ def _open(package: str | Path) -> sqlite3.Connection:
     return conn
 
 
+def _camel(name: str) -> str:
+    head, *rest = name.split("_")
+    return head + "".join(part[:1].upper() + part[1:] for part in rest)
+
+
+def _camel_keys(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Spell the route contract's own names at this module's exits.
+
+    Every change-set route is ``response_model=None`` on purpose (see
+    ``test_write_routes_disable_response_filtering``), so FastAPI renames
+    nothing on the way out: whatever this module returns is what the browser
+    reads, and ``ChangeItemView``/``ChangeSetView`` promise camelCase.
+    Only the top level is camelised — ``target``/``payload``/``base`` are
+    opaque objects in the contract and their inner keys stay snake_case,
+    which the front end depends on (``target.chapter_id``).
+    """
+    return {_camel(key): value for key, value in row.items()}
+
+
 def _row(row: sqlite3.Row) -> dict[str, Any]:
     result = dict(row)
     for key in ("target_json", "payload_json", "base_json"):
         result[key.removesuffix("_json")] = json.loads(result.pop(key))
     result["edited_by_author"] = bool(result["edited_by_author"])
-    return result
+    return _camel_keys(result)
 
 
 def _group(thread_id: str, kind: str, target: Mapping[str, Any]) -> str:
@@ -200,7 +219,8 @@ def list_change_sets(package: str | Path, thread_id: str | None = None) -> list[
             query += " WHERE thread_id=?"
             args = (thread_id,)
         rows = conn.execute(query + " ORDER BY created_at, rowid", args).fetchall()
-        return [dict(row) for row in rows]
+        # This exit does not pass through `_row`; it needs its own camelising.
+        return [_camel_keys(dict(row)) for row in rows]
     finally:
         conn.close()
 
