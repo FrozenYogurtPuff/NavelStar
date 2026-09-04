@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { buildRounds, mergeRounds, parseStoredThread, type RoundMessage } from "./rounds";
+import {
+  buildRounds,
+  mergeRounds,
+  parseStoredThread,
+  type RoundMessage,
+  type RoundSegment,
+} from "./rounds";
 
 /**
  * `RoundMessagePart` 只声明 `type` —— 别的字段是靠类型守卫读出来的，真形状由
@@ -23,6 +29,10 @@ function assistant(
   status?: RoundMessage["status"],
 ): RoundMessage {
   return { role: "assistant", content: parts, status };
+}
+
+function reasoning(value: string): RoundMessage["content"][number] {
+  return part({ type: "reasoning", text: value });
 }
 
 function toolCall(
@@ -105,11 +115,95 @@ describe("分轮", () => {
   });
 
   it("认不出的片段不影响别的片段", () => {
+    // 原来这里拿 `{type:"reasoning"}` 当「认不出的片段」用。现在 reasoning 是认得
+    // 的了（判据 4），拿它当反例就等于反过来钉住「思考必须被丢掉」——正是这个任务
+    // 在修的那个失效。**改的是例子，不是断言**：守的还是「一个认不出的片段不能
+    // 拖垮同轮别的片段」，只是换成一个我们今天真的不认的 `type`（`source` 是
+    // assistant-ui 里确有、而这一层刻意整段跳过的一种）。
     const rounds = buildRounds([
       user("q"),
-      assistant([part({ type: "reasoning", text: "..." }), text("答")]),
+      assistant([
+        part({ type: "source", sourceType: "url", id: "s1", url: "https://example.com" }),
+        text("答"),
+      ]),
     ]);
     expect(rounds[0].answer).toBe("答");
+    expect(rounds[0].segments.map((segment) => segment.kind)).toEqual(["text"]);
+  });
+
+  it("assistant 消息里的 reasoning 片段产出思考段", () => {
+    // 判据 4。今天这一支是**静默**丢的：`type === "reasoning"` 谁都不认，思考一路
+    // 到了 message.content 里然后消失，一条报错都没有（prd §1.3）。
+    const rounds = buildRounds([
+      user("沈砚为什么要走？"),
+      assistant([reasoning("先看看设定卡上写了什么"), text("因为……")]),
+    ]);
+    expect(rounds[0].segments).toEqual([
+      { kind: "thinking", text: "先看看设定卡上写了什么" },
+      { kind: "text", text: "因为……" },
+    ]);
+    // 思考段不许混进回答里 —— 那是作者的过程，不是给读者的话。
+    expect(rounds[0].answer).toBe("因为……");
+  });
+
+  it("段按 content 的原序产出，不按种类归堆", () => {
+    // 「先想了什么才去调工具、调完又想了什么」——`tools` 和 `answer` 各自拍平成一
+    // 坨，丢掉的正好是这条信息。顺序这一侧不需要额外排序：RunAggregator 给的就是
+    // 发生序，原序产段就是发生序。
+    const rounds = buildRounds([
+      user("q"),
+      assistant([
+        reasoning("想一"),
+        toolCall("t1", "read_chapter", "{}", { found: true }),
+        reasoning("想二"),
+        text("答"),
+      ]),
+    ]);
+    expect(rounds[0].segments.map((segment) => segment.kind)).toEqual([
+      "thinking",
+      "tool",
+      "thinking",
+      "text",
+    ]);
+  });
+
+  it("一轮里两条 assistant 消息，两条的段都要在", () => {
+    // `buildRounds` 按 user 消息切轮，一轮里 assistant 消息可能不止一条。段流每条
+    // 只覆盖不追加的话，前面那条消息里的思考和工具全丢——而那正是「agent 先想了
+    // 什么」最常落的地方。
+    const rounds = buildRounds([
+      user("q"),
+      assistant([reasoning("第一条里的思考"), toolCall("t1", "read_chapter", "{}", {})]),
+      assistant([reasoning("第二条里的思考"), text("答")]),
+    ]);
+    expect(rounds).toHaveLength(1);
+    expect(rounds[0].segments.map((segment) => segment.kind)).toEqual([
+      "thinking",
+      "tool",
+      "thinking",
+      "text",
+    ]);
+    expect(rounds[0].segments[0]).toEqual({ kind: "thinking", text: "第一条里的思考" });
+    expect(rounds[0].segments[2]).toEqual({ kind: "thinking", text: "第二条里的思考" });
+    // 两个投影也得跟着跨消息，不能只剩最后一条消息里的那些。
+    expect(rounds[0].tools).toHaveLength(1);
+    expect(rounds[0].answer).toBe("答");
+  });
+
+  it("tools 与 answer 是段流的投影，不各算各的", () => {
+    const rounds = buildRounds([
+      user("q"),
+      assistant([text("前"), toolCall("t1", "search_text", "{}", { found: false }), text("后")]),
+    ]);
+    const round = rounds[0];
+    expect(round.answer).toBe("前后");
+    // 同一个对象，不是长得一样的两份 —— 「段里的工具」和「tools 里的工具」讲不出
+    // 两句话来。
+    const toolSegments = round.segments.filter(
+      (segment): segment is Extract<RoundSegment, { kind: "tool" }> => segment.kind === "tool",
+    );
+    expect(toolSegments).toHaveLength(1);
+    expect(round.tools[0]).toBe(toolSegments[0].tool);
   });
 
   it("空脉络就是零轮", () => {
@@ -233,6 +327,86 @@ describe("库里读回来的轮次", () => {
     expect(parsed.kind).toBe("ok");
     if (parsed.kind !== "ok") return;
     expect(parsed.rounds).toEqual([]);
+  });
+
+  it("后端给了 segments 就以它为准，顺序照原样", () => {
+    const parsed = parseStoredThread({
+      rounds: [
+        {
+          userMessage: "沈砚为什么要走？",
+          segments: [
+            { kind: "thinking", text: "先翻设定卡" },
+            { kind: "tool", name: "read_setting_card", args: { title_or_id: "沈砚" }, result: { found: true }, callId: "call_1" },
+            { kind: "thinking", text: "再想一层" },
+            { kind: "text", text: "因为……" },
+          ],
+          toolCalls: [{ name: "read_setting_card", args: {}, result: {} }],
+          assistantText: "因为……",
+        },
+      ],
+    });
+    expect(parsed.kind).toBe("ok");
+    if (parsed.kind !== "ok") return;
+    const round = parsed.rounds[0];
+    expect(round.segments.map((segment) => segment.kind)).toEqual([
+      "thinking",
+      "tool",
+      "thinking",
+      "text",
+    ]);
+    expect(round.segments[0]).toEqual({ kind: "thinking", text: "先翻设定卡" });
+    // 两个投影同样从段流来，不再各扫一遍。
+    expect(round.tools.map((tool) => tool.name)).toEqual(["read_setting_card"]);
+    expect(round.tools[0].args).toContain("沈砚");
+    expect(round.answer).toBe("因为……");
+  });
+
+  it("段里认不出的 kind 整段跳过，同轮别的段照旧", () => {
+    const parsed = parseStoredThread({
+      rounds: [
+        {
+          userMessage: "问",
+          segments: [
+            { kind: "画外音", text: "?" },
+            { kind: "thinking" },
+            { kind: "tool", args: {} },
+            { kind: "text", text: "答" },
+          ],
+        },
+      ],
+    });
+    if (parsed.kind !== "ok") return;
+    expect(parsed.rounds[0].segments).toEqual([{ kind: "text", text: "答" }]);
+  });
+
+  it("没有 segments 的那一份回落到今天的行为", () => {
+    // 不是为了旧包（`segments` 是后端读的时候算的，一升级旧包读出来照样有），是为
+    // 了前端先落地、后端还没并进来的那个窗口：界面那时必须还能画。
+    const parsed = parseStoredThread({
+      rounds: [
+        {
+          userMessage: "问",
+          toolCalls: [{ name: "search_text", args: { keyword: "沈砚" }, result: { found: false } }],
+          assistantText: "答",
+        },
+      ],
+    });
+    if (parsed.kind !== "ok") return;
+    const round = parsed.rounds[0];
+    expect(round.segments.map((segment) => segment.kind)).toEqual(["tool", "text"]);
+    expect(round.tools.map((tool) => tool.name)).toEqual(["search_text"]);
+    expect(round.answer).toBe("答");
+  });
+
+  it("segments 是空数组时不回落 —— 那是「什么都没发生」，不是「字段没给」", () => {
+    // 把后端明说的一句「没有」当成缺失去回落，等于前端自己拼另一句话出来。
+    const parsed = parseStoredThread({
+      rounds: [{ userMessage: "问", segments: [], toolCalls: [{ name: "search_text" }], assistantText: "答" }],
+    });
+    if (parsed.kind !== "ok") return;
+    expect(parsed.rounds[0].segments).toEqual([]);
+    expect(parsed.rounds[0].tools).toEqual([]);
+    expect(parsed.rounds[0].answer).toBe("");
   });
 
   it("缺字段的那一条也画得出来，不整批丢掉", () => {

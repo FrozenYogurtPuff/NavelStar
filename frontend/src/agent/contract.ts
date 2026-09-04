@@ -30,6 +30,32 @@ type TextLike = {
   readonly text: string;
 };
 
+/**
+ * `rounds.ts` 的 `isReasoningPart` 认的那两个字段。
+ *
+ * 这一条比上面两条更要紧。`@assistant-ui/react-ag-ui` 把 `REASONING_*` 事件转成
+ * `{type:"reasoning", text}` 是**它的**实现细节（`run-aggregator.js:487-489`）：
+ * 它哪天改个名，我们这边不会报错，只会**又开始静默地丢思考**——正是这个任务在
+ * 修的那个失效，一模一样地回来一次。钉住之后，那天是 `npm run typecheck` 红。
+ *
+ * `[…] extends [never]` 那一层不是绕远路，是这条守卫**唯一守得住的地方**：
+ * 上游把 `"reasoning"` 改名之后 `Extract` 出来是 `never`，而 `never extends
+ * ReasoningLike` 恒为 `true` —— 不先把 `never` 挡掉，这条断言在它该红的那一天
+ * 正好是绿的。
+ *
+ * 能证伪：把下面的 `"reasoning"` 改成 `"reasoning_"`，typecheck 必须红。
+ */
+type ReasoningLike = {
+  readonly type: "reasoning";
+  readonly text: string;
+};
+
+type ReasoningPart = Extract<ThreadMessage["content"][number], { type: "reasoning" }>;
+
+export type _ReasoningPartFits = Assert<
+  [ReasoningPart] extends [never] ? false : ReasoningPart extends ReasoningLike ? true : false
+>;
+
 export type _ToolCallPartFits = Assert<ToolCallMessagePart extends ToolCallLike ? true : false>;
 
 export type _TextPartFits = Assert<
@@ -59,6 +85,7 @@ type StoredThreadShape = {
     readonly contextText: string;
     readonly assistantText: string;
     readonly assistantTextUnavailable: boolean;
+    readonly segments: readonly Partial<StoredSegmentShape>[];
     readonly toolCalls: readonly {
       readonly name: string;
       readonly args: unknown;
@@ -67,6 +94,32 @@ type StoredThreadShape = {
   }[];
 };
 
+/** `parseStoredThread` 的 `storedSegment` 从每一段里挑的那几个键。 */
+type StoredSegmentShape = {
+  readonly kind: "thinking" | "tool" | "text";
+  readonly text: string | null;
+  readonly name: string | null;
+  readonly args: { readonly [key: string]: unknown } | null;
+  readonly result: unknown;
+};
+
 export type _StoredThreadFits = Assert<
   components["schemas"]["AgentThread"] extends StoredThreadShape ? true : false
+>;
+
+/**
+ * 段里那几个键单拎出来钉一次。这里有两处刻意的不对称，都是为了让它**咬得动**：
+ *
+ * 1. `StoredSegmentShape` 里的键写成**必填**。DTO 里 `text` / `name` / `args` /
+ *    `result` 全是可选的（不同 kind 填不同字段），而**可选的靶子是不设防的**：
+ *    照着 DTO 的可选性写，后端把 `name` 改名成 `toolName` 时源类型只是「少了一个
+ *    可选字段」，照样可赋值，断言在它该红的那天绿着（试过：exit 0），界面上则是
+ *    工具段全被 `storedSegment` 跳过。写成必填，改名就是「缺一个必填字段」，红。
+ * 2. 源那边套一层 `Required<…>`。上一条的代价是可选性本身也会被算成不匹配，
+ *    健康时也红；`Required` 只抹掉可选性，不抹掉键名——正好留下我们要查的那一半。
+ *
+ * 能证伪：把下面的 `name` 改成 `toolName`，typecheck 必须红。
+ */
+export type _StoredSegmentFits = Assert<
+  Required<components["schemas"]["AgentSegment"]> extends StoredSegmentShape ? true : false
 >;
