@@ -242,27 +242,17 @@ export function makeEmptyPackage(world: World, name: string): string {
  * `e2e-fixture-<uuid4>`。而变更清单面板是**按脉络取的**——
  * `listChangeSets(threadId)` → `GET /change-sets?threadId=…`，后端
  * `list_change_sets` 直接 `WHERE thread_id=?`。脉络对不上，那条提议在界面上根本
- * 不出现，「点应用」这一步就无从谈起。`backend/` 这一侧不归本单动，所以这里改的是
- * 调用方式，不是那个模块。
+ * 不出现，「点应用」这一步就无从谈起。所以这里选的是 import 而不是那个 CLI。
  */
 const PROPOSE_SCRIPT = `
 import json, sys
 
-# **这一行不是凑数的。** \`load_work\` 的各段是靠 import 副作用注册上去的：
-# \`backend/cards.py\` 末尾那句 \`aggregate_assembler.register(_load_cards)\` 只有在
-# \`backend.cards\` 被 import 过之后才跑，否则 \`storage.py\` 的
-# \`_load_unowned_sections\` 那份占位赢下来，\`concepts\` / \`relations\` 恒为空列表。
-#
-# 服务进程里这件事有人管——\`backend/app.py\` 顶上写着
-# \`from . import cards as _cards  # noqa: F401  (imported for registrations)\`。
-# 但 \`backend/e2e_fixture.py\` 这条路进来的**没有**，而它偏偏要 \`proposal_base\` 去
-# \`load_work\` 里找那张卡：找不到，基线就落成 \`{"exists": false}\`，提议一生下来就是
-# 死的，界面上只写「目标已经找不到」，连「应用」都不出现。
-#
-# 这不是打桩，也不是绕过产品：它就是 \`app.py\` 那一行的同一件事，补在同一个位置上。
-# 正解是 \`backend/e2e_fixture.py\` 自己把这一行写上（那个模块是 e2e 脚手架、不在产品
-# 路径上），但 \`backend/\` 不归本单动，所以先补在调用方。
-from backend import cards as _cards  # noqa: F401  （注册 concepts/relations 那一段）
+# 这里一度补过一句 \`from backend import cards as _cards\`：\`load_work\` 的
+# \`concepts\` / \`relations\` 靠 import 副作用注册，少了它 \`proposal_base\` 找不到那张
+# 卡，提议一生下来就是死的，界面上连「应用」都不出现。那是补在调用方的绕行。
+# 现在那一行回到了它该在的地方——\`backend/e2e_fixture.py\` 自己写上了 \`app.py\` 顶上
+# 的同一句，守卫在 \`backend/tests/test_e2e_fixture.py\`（干净子进程里跑，因为
+# \`sys.modules\` 是整个 pytest 进程共享的）。调用方不替产品模块补注册。
 from backend.e2e_fixture import create_change_set_fixture
 
 package, target, description, thread_id = sys.argv[1:5]

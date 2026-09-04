@@ -8,6 +8,13 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+# `backend.app` is the composition root and imports this for its registrations;
+# this module is a second entry point into the same product code and never goes
+# through `app.py`, so it owes the same import. Without it `cards.py` is never
+# imported, `aggregate_assembler` keeps `storage.py`'s placeholder loader, and
+# `load_work` reports zero concepts and zero relations — a card proposal here
+# would then be built against an empty world.
+from . import cards as _cards  # noqa: F401  (imported for registrations)
 from .agent_tools import propose_description_change
 
 

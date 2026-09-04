@@ -230,7 +230,7 @@ key 就在那个文件里**，那个文件在这台机器上是真的存在的�
 两处都是先在真服务上打出来的（真 uvicorn + 真包 + 真 HTTP），不是读代码读出来的。
 两处都补上之后，这条用例在游离树上 **4 passed / PW-EXIT=0**；只补一处，它还是红的。
 
-### 其一：变更清单在真服务上读不出来（**在 `backend/`，本单没修**）
+### 其一：变更清单在真服务上读不出来（**已修在源头**）
 
 界面上那一格显示的是「清单没读出来 / 变更清单列表的响应形状不对」。原因不在前端：
 
@@ -250,10 +250,17 @@ key 就在那个文件里**，那个文件在这台机器上是真的存在的�
 
 前端这一侧没有可改的地方：`isChangeSetView` 逐字段查的正是契约声明的那些键，
 给它加一层 snake 兜底等于让前端替后端的违约打掩护，而 `schema.ts` 里的类型仍然会
-说谎。**修在源头**——`backend/change_set.py` 的行序列化。那个文件不归这一单动
-（导入导出正在那边施工），所以这条用例先红着，红的位置就是要修的位置。
+说谎。**修在源头**——`backend/change_set.py` 的行序列化。
 
-### 其二：`e2e_fixture` 单独起进程时，`load_work` 看不见任何设定卡（**已在调用方补上**）
+**已修**：`change_set.py` 两个互不相干的出口（`_row()` 和 `list_change_sets()`，后者
+根本不走 `_row`）各自补上 `_camel_keys()`，只改顶层——`target` / `payload` / `base`
+在契约里是不透明对象，里面的 `chapter_id` 是前端依赖的，一个字没动。真正咬住这件事的
+是 `backend/tests/test_response_shapes.py`：对这五条路由打真 HTTP，把响应体的键集和
+`openapi.json` 里那条路由**指名的模型**的 `properties` 键集比。期望的键名一个都没手抄，
+是运行时从 `/openapi.json` 读出来的。契约测试只读 `openapi.json`、从没看过响应体——
+这就是一整套守卫在真实产品损坏上全绿的原因。
+
+### 其二：`e2e_fixture` 单独起进程时，`load_work` 看不见任何设定卡（**已修在源头**）
 
 `load_work` 的各段是**靠 import 副作用注册**的：`backend/cards.py` 末尾那句
 `aggregate_assembler.register(_load_cards)` 只有在 `backend.cards` 被 import 过之后才
@@ -278,7 +285,12 @@ key 就在那个文件里**，那个文件在这台机器上是真的存在的�
 create_app` 顺手把 `backend.cards` 带进来了——**这个洞只在「不经过 app 直接调 fixture」
 的进程里张开**，而浏览器 e2e 正是那种进程。
 
-正解是 `backend/e2e_fixture.py` 自己补上 `app.py` 那一行（那个模块本来就是 e2e 脚手架、
-不在产品路径上）。`backend/` 不归这一单动，所以补在调用方：`lib/world.ts` 的
-`PROPOSE_SCRIPT` 里先 `from backend import cards as _cards  # noqa: F401`。
-这**不是打桩也不是绕过产品**——它就是 `app.py` 那一行的同一件事，补在同一个位置上。
+**已修**：`backend/e2e_fixture.py` 自己补上了 `app.py` 那一行（那个模块本来就是 e2e
+脚手架、不在产品路径上），`lib/world.ts` 的 `PROPOSE_SCRIPT` 里那句调用方绕行随之删掉。
+
+守卫是 `backend/tests/test_e2e_fixture.py`，它**必须**起一个干净子进程：`sys.modules` 是
+整个 pytest 进程共享的，这套里十来个测试模块都 import `backend.app`，谁先跑谁就把
+`backend.cards` 塞进 `sys.modules` 给所有人用——同进程里断言这件事，无论
+`e2e_fixture.py` 里有没有那句 import 都是绿的。那个子进程只 import
+`backend.e2e_fixture`，并且在 `sys.meta_path` 头上插了一个见到 `backend.app` 就抛的
+finder，让「没 import app」是**做不到**而不是「但愿没有」。
