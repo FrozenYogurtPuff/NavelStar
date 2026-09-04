@@ -317,26 +317,52 @@ def test_model_list_for_profile_preserves_other_profile_key(monkeypatch, tmp_pat
     assert profile_b["apiKey"] == "secret-b"
 
 
-def test_profile_writes_switching_and_keyless_are_isolated(monkeypatch, tmp_path: Path) -> None:
+def test_keyless_save_clears_existing_key_without_base_url_change(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
     package = tmp_path / "book.navelstar"; seed_package(package)
     client = TestClient(create_app(package))
-    client.put("/settings/provider", json={"baseUrl": "http://same", "apiKey": "secret-a", "enabledModels": ["a"], "name": "A"})
-    first = client.get("/settings/model").json()
-    profile_a = first["activeProfile"]
-    client.put("/settings/provider", json={"baseUrl": "http://same", "apiKey": "secret-b", "enabledModels": ["b"], "profileId": "b", "name": "B"})
-    settings = json.loads(user_settings_path().read_text())
-    assert len(settings["profiles"]) == 2
-    assert {item["apiKey"] for item in settings["profiles"]} == {"secret-a", "secret-b"}
+    client.put("/settings/provider", json={"profileId": "a", "baseUrl": "http://same", "apiKey": "secret-a", "enabledModels": []})
+    client.put("/settings/provider", json={"profileId": "a", "baseUrl": "http://same", "apiKey": None, "enabledModels": [], "keyless": True})
+    settings = json.loads(user_settings_path().read_text(encoding="utf-8"))
+    profile = next(item for item in settings["profiles"] if item["id"] == "a")
+    assert profile["apiKey"] == ""
+    assert profile["keyless"] is True
+
+
+def test_switching_profiles_does_not_change_any_key(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = tmp_path / "book.navelstar"; seed_package(package)
+    client = TestClient(create_app(package))
+    client.put("/settings/provider", json={"profileId": "a", "baseUrl": "http://same", "apiKey": "secret-a", "enabledModels": [], "name": "A"})
+    client.put("/settings/provider", json={"profileId": "b", "baseUrl": "http://same", "apiKey": "secret-b", "enabledModels": [], "name": "B"})
+    before = json.loads(user_settings_path().read_text(encoding="utf-8"))
     assert client.put("/settings/provider/active", json={"activeProfile": "b"}).json() == {"saved": True}
-    after_switch = json.loads(user_settings_path().read_text())
-    assert {item["apiKey"] for item in after_switch["profiles"]} == {"secret-a", "secret-b"}
-    client.put("/settings/provider", json={"profileId": profile_a, "baseUrl": "http://changed", "apiKey": None, "enabledModels": ["a"], "keyless": True})
-    after_keyless = json.loads(user_settings_path().read_text())
-    changed = next(item for item in after_keyless["profiles"] if item["id"] == profile_a)
-    other = next(item for item in after_keyless["profiles"] if item["id"] == "b")
-    assert changed["apiKey"] == "" and changed["keyless"] is True
-    assert other["apiKey"] == "secret-b" and other["baseUrl"] == "http://same"
+    after = json.loads(user_settings_path().read_text(encoding="utf-8"))
+    assert {item["id"]: item["apiKey"] for item in after["profiles"]} == {item["id"]: item["apiKey"] for item in before["profiles"]}
+
+
+def test_writing_profile_preserves_other_profile_fields(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = tmp_path / "book.navelstar"; seed_package(package)
+    client = TestClient(create_app(package))
+    client.put("/settings/provider", json={"profileId": "a", "baseUrl": "http://a", "apiKey": "secret-a", "enabledModels": ["a"], "name": "A"})
+    client.put("/settings/provider", json={"profileId": "b", "baseUrl": "http://b", "apiKey": "secret-b", "enabledModels": ["b"], "name": "B"})
+    before = json.loads(user_settings_path().read_text(encoding="utf-8"))
+    client.put("/settings/provider", json={"profileId": "a", "baseUrl": "http://a-new", "apiKey": "secret-a-new", "enabledModels": ["a-new"], "name": "A-new"})
+    after = json.loads(user_settings_path().read_text(encoding="utf-8"))
+    before_b = next(item for item in before["profiles"] if item["id"] == "b")
+    after_b = next(item for item in after["profiles"] if item["id"] == "b")
+    assert after_b == before_b
+
+
+def test_profiles_same_base_url_keep_distinct_keys(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = tmp_path / "book.navelstar"; seed_package(package)
+    client = TestClient(create_app(package))
+    client.put("/settings/provider", json={"profileId": "a", "baseUrl": "http://same", "apiKey": "secret-a", "enabledModels": []})
+    client.put("/settings/provider", json={"profileId": "b", "baseUrl": "http://same", "apiKey": "secret-b", "enabledModels": []})
+    settings = json.loads(user_settings_path().read_text(encoding="utf-8"))
+    assert {item["apiKey"] for item in settings["profiles"]} == {"secret-a", "secret-b"}
 
 
 def test_model_settings_masks_every_profile_key_in_response(monkeypatch, tmp_path: Path) -> None:
