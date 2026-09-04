@@ -197,6 +197,7 @@ def model_view(package: str | Path) -> dict[str, Any]:
         "availableModels": available if provider.get("baseUrl") == active_profile.get("availableModelsBaseUrl") and isinstance(available, list) else [],
         "profiles": views,
         "activeProfile": user.get("activeProfile"),
+        "activeProfileFallback": bool(user.get("activeProfileFallback", False)),
     }
 
 

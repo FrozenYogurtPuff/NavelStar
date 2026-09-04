@@ -184,6 +184,7 @@ class ModelSettingsResponse(ResponseModel):
     config_path: str
     profiles: list[ProviderProfileView] = Field(default_factory=list)
     active_profile: str | None = None
+    active_profile_fallback: bool = False
 
 
 class SettingsSavedResponse(ResponseModel):
