@@ -13,14 +13,16 @@ import sqlite3
 import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, get_args
 
 from .storage import DERIVED_DIRNAME, NotFoundError, PackageError, package_db_path
 
+HistorySource = Literal["manual", "before-apply", "before-import", "before-restore", "session"]
 HISTORY_DIRNAME = "history"
 INDEX_FILENAME = "index.sqlite3"
-AUTOMATIC_SOURCES = {"before-apply", "before-import", "before-restore", "session"}
-SOURCES = AUTOMATIC_SOURCES | {"manual"}
+SOURCES = set(get_args(HistorySource))
+AUTOMATIC_SOURCES = SOURCES - {"manual"}
+SERVER_LABEL_SOURCES = AUTOMATIC_SOURCES - {"session"}
 _SESSION_LOCK = threading.Lock()
 _LOG = logging.getLogger(__name__)
 
@@ -39,21 +41,53 @@ def _history_dir(package: str | Path) -> Path:
     return root
 
 
+def _source_check_sql() -> str:
+    values = ",".join("'" + source.replace("'", "''") + "'" for source in sorted(SOURCES))
+    return f"CHECK(source IN ({values}))"
+
+
+def _create_version_table(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        f"""CREATE TABLE IF NOT EXISTS version (
+          id TEXT PRIMARY KEY, created_at TEXT NOT NULL, label TEXT NOT NULL,
+          package_title TEXT NOT NULL DEFAULT '',
+          source TEXT NOT NULL {_source_check_sql()}
+        )"""
+    )
+
+
+def _source_values_from_schema(sql: str | None) -> set[str]:
+    if sql is None or "CHECK(source IN (" not in sql:
+        return set()
+    fragment = sql.split("CHECK(source IN (", 1)[1].split(")", 1)[0]
+    return {value.strip().strip("'") for value in fragment.split(",")}
+
+
+def _migrate_source_check(conn: sqlite3.Connection) -> None:
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='version'"
+    ).fetchone()
+    if _source_values_from_schema(row[0] if row else None) == SOURCES:
+        return
+    conn.execute("ALTER TABLE version RENAME TO version_before_source_migration")
+    _create_version_table(conn)
+    conn.execute(
+        """INSERT INTO version(id, created_at, label, package_title, source)
+           SELECT id, created_at, label, package_title, source
+           FROM version_before_source_migration"""
+    )
+    conn.execute("DROP TABLE version_before_source_migration")
+
+
 def _index(package: str | Path) -> sqlite3.Connection:
     path = _history_dir(package) / INDEX_FILENAME
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
-    conn.execute(
-        """CREATE TABLE IF NOT EXISTS version (
-          id TEXT PRIMARY KEY, created_at TEXT NOT NULL, label TEXT NOT NULL,
-          package_title TEXT NOT NULL DEFAULT '',
-          source TEXT NOT NULL CHECK(source IN ('manual','before-apply',
-            'before-import','before-restore','session'))
-        )"""
-    )
+    _create_version_table(conn)
     columns = {row[1] for row in conn.execute("PRAGMA table_info(version)")}
     if "package_title" not in columns:
         conn.execute("ALTER TABLE version ADD COLUMN package_title TEXT NOT NULL DEFAULT ''")
+    _migrate_source_check(conn)
     conn.commit()
     return conn
 

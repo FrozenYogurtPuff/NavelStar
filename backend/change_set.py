@@ -25,15 +25,21 @@ def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
-def _ensure_schema(conn: sqlite3.Connection) -> None:
+def _status_check_sql() -> str:
+    values = ",".join("'" + status.replace("'", "''") + "'" for status in sorted(STATUSES))
+    return f"CHECK(status IN ({values}))"
+
+
+def _create_tables(conn: sqlite3.Connection) -> None:
+    check = _status_check_sql()
     conn.executescript(
-        """
+        f"""
         CREATE TABLE IF NOT EXISTS change_set (
           id TEXT PRIMARY KEY,
           thread_id TEXT NOT NULL,
           round_id TEXT NOT NULL,
           created_at TEXT NOT NULL,
-          status TEXT NOT NULL CHECK(status IN ('pending','adopted','rejected','superseded','stale'))
+          status TEXT NOT NULL {check}
         );
         CREATE TABLE IF NOT EXISTS change_item (
           id TEXT PRIMARY KEY,
@@ -47,13 +53,58 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
           variant_group TEXT NOT NULL,
           variant_index INTEGER NOT NULL,
           edited_by_author INTEGER NOT NULL DEFAULT 0 CHECK(edited_by_author IN (0,1)),
-          status TEXT NOT NULL CHECK(status IN ('pending','adopted','rejected','superseded','stale')),
+          status TEXT NOT NULL {check},
           UNIQUE(set_id, position)
         );
         CREATE INDEX IF NOT EXISTS ix_change_set_thread ON change_set(thread_id, created_at);
         CREATE INDEX IF NOT EXISTS ix_change_item_group ON change_item(variant_group, variant_index);
         """
     )
+
+
+def _table_status_values(conn: sqlite3.Connection, table: str) -> set[str]:
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)
+    ).fetchone()
+    sql = row[0] if row else None
+    marker = "CHECK(status IN ("
+    if sql is None or marker not in sql:
+        return set()
+    fragment = sql.split(marker, 1)[1].split(")", 1)[0]
+    return {value.strip().strip("'") for value in fragment.split(",")}
+
+
+def _migrate_status_checks(conn: sqlite3.Connection) -> None:
+    tables = ("change_set", "change_item")
+    if all(_table_status_values(conn, table) == STATUSES for table in tables):
+        return
+    conn.execute("PRAGMA foreign_keys=OFF")
+    conn.execute("DROP INDEX IF EXISTS ix_change_set_thread")
+    conn.execute("DROP INDEX IF EXISTS ix_change_item_group")
+    conn.execute("ALTER TABLE change_item RENAME TO change_item_before_status_migration")
+    conn.execute("ALTER TABLE change_set RENAME TO change_set_before_status_migration")
+    _create_tables(conn)
+    conn.execute(
+        """INSERT INTO change_set(id, thread_id, round_id, created_at, status)
+           SELECT id, thread_id, round_id, created_at, status
+           FROM change_set_before_status_migration"""
+    )
+    conn.execute(
+        """INSERT INTO change_item(
+             id, set_id, position, kind, target_json, payload_json, rationale,
+             base_json, variant_group, variant_index, edited_by_author, status
+           ) SELECT id, set_id, position, kind, target_json, payload_json, rationale,
+                    base_json, variant_group, variant_index, edited_by_author, status
+           FROM change_item_before_status_migration"""
+    )
+    conn.execute("DROP TABLE change_item_before_status_migration")
+    conn.execute("DROP TABLE change_set_before_status_migration")
+    conn.execute("PRAGMA foreign_keys=ON")
+
+
+def _ensure_schema(conn: sqlite3.Connection) -> None:
+    _create_tables(conn)
+    _migrate_status_checks(conn)
 
 
 def _open(package: str | Path) -> sqlite3.Connection:

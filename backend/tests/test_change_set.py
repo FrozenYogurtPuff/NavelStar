@@ -52,6 +52,53 @@ def test_change_status_source_has_no_second_status_literal_in_app() -> None:
     assert 'STATUSES: frozenset[str] = frozenset(get_args(ChangeStatus))' in source
 
 
+def test_old_change_tables_migrate_without_losing_rows(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = append_item(
+        seeded, thread_id="t", round_id="r", kind="text.replace",
+        target={"chapter_id": "c1", "anchor": "x"}, payload={"text": "y"},
+        rationale="why", base={"text": "x"},
+    )
+    conn = sqlite3.connect(seeded / "collab.sqlite3")
+    try:
+        conn.execute("PRAGMA foreign_keys=OFF")
+        conn.execute("ALTER TABLE change_item RENAME TO change_item_current")
+        conn.execute("ALTER TABLE change_set RENAME TO change_set_current")
+        conn.executescript("""
+          CREATE TABLE change_set (
+            id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, round_id TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            status TEXT NOT NULL CHECK(status IN ('pending','adopted','rejected','superseded','stale'))
+          );
+          CREATE TABLE change_item (
+            id TEXT PRIMARY KEY, set_id TEXT NOT NULL REFERENCES change_set(id) ON DELETE CASCADE,
+            position INTEGER NOT NULL, kind TEXT NOT NULL, target_json TEXT NOT NULL,
+            payload_json TEXT NOT NULL, rationale TEXT NOT NULL, base_json TEXT NOT NULL,
+            variant_group TEXT NOT NULL, variant_index INTEGER NOT NULL,
+            edited_by_author INTEGER NOT NULL DEFAULT 0 CHECK(edited_by_author IN (0,1)),
+            status TEXT NOT NULL CHECK(status IN ('pending','adopted','rejected','superseded','stale')),
+            UNIQUE(set_id, position)
+          );
+        """)
+        conn.execute("INSERT INTO change_set SELECT * FROM change_set_current")
+        conn.execute("INSERT INTO change_item SELECT * FROM change_item_current")
+        conn.execute("DROP TABLE change_item_current")
+        conn.execute("DROP TABLE change_set_current")
+        conn.commit()
+    finally:
+        conn.close()
+    monkeypatch.setattr(change_set_module, "STATUSES", set(STATUSES) | {"archived"})
+    migrated = get_item(seeded, first["id"])
+    assert migrated == first
+    with sqlite3.connect(seeded / "collab.sqlite3") as check:
+        sql_rows = check.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name IN ('change_set','change_item')"
+        ).fetchall()
+    assert len(sql_rows) == 2
+    assert all("pending" in row[0] and "archived" in row[0] for row in sql_rows)
+
+
 def test_proposal_tools_only_append_and_use_required_wording(seeded: Path) -> None:
     before_revision, before_work = _work_revision(seeded)
     text_result = propose_text_change(

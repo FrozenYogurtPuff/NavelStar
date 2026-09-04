@@ -40,6 +40,8 @@ from .cards import (
 from .change_set import ChangeStatus
 from .collab import InvalidCollaborationHistoryError, ThreadFocusConflictError, load_thread
 from .history import (
+    SERVER_LABEL_SOURCES,
+    HistorySource,
     InvalidSnapshotError,
     before_apply,
     before_import,
@@ -264,13 +266,13 @@ class CardExistencePatch(StrictRequest):
 
 class HistoryCreate(StrictRequest):
     label: str | None = Field(default=None, min_length=1)
-    source: Literal["manual", "before-apply", "before-import", "before-restore", "session"] = "manual"
+    source: HistorySource = "manual"
 
     @model_validator(mode="after")
     def validate_label_source(self) -> HistoryCreate:
-        if self.source not in {"before-apply", "before-import", "before-restore"} and self.label is None:
+        if self.source not in SERVER_LABEL_SOURCES and self.label is None:
             raise ValueError("manual and session history snapshots require a non-empty label")
-        if self.source in {"before-apply", "before-import", "before-restore"} and self.label is not None:
+        if self.source in SERVER_LABEL_SOURCES and self.label is not None:
             # These labels have one source of truth in history.py; accepting a client label
             # would create a second wording source that can silently diverge.
             raise ValueError("automatic history snapshot labels are server-owned")
@@ -282,7 +284,7 @@ class HistoryVersion(ResponseModel):
     created_at: str
     label: str
     package_title: str
-    source: Literal["manual", "before-apply", "before-import", "before-restore", "session"]
+    source: HistorySource
 
 
 class HistoryRestoreImpact(ResponseModel):

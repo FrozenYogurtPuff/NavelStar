@@ -91,3 +91,7 @@
 - 未运行测试（派工单要求只读盘点）。
 - 未修改任何实现文件、测试文件或 `frontend/` 文件。
 - 本次唯一预期交付文件是本报告本身。
+
+## 本单补记：历史来源与 change-set 状态 CHECK
+
+本单将历史来源与 change-set 状态的运行时清单收编为唯一类型来源，并保留数据库 CHECK 作为绕过应用层时的最后边界；老 `history/index.sqlite3`、`change_set`、`change_item` 通过幂等 SQLite 重建迁移，逐字段搬迁真实旧行。`test_old_history_index_migrates_without_losing_real_rows` 与 `test_old_change_tables_migrate_without_losing_rows` 覆盖旧形态保行和新 CHECK。四条判据的变异结果分别为：遗漏动态 CHECK 红、删除迁移红、删除旧行搬迁红；history 与 change-set 各共同新增一个来源/状态时全绿。该条目原先属于“代码在但没守卫”（来源/状态 CHECK 烤进旧包且无老包迁移守卫），本单已处理为已完成。甲裁决是 CHECK 保留，理由是数据库层对绕过 Python 入口仍有独立边界价值；乙裁决是重建表并在事务中逐字段搬迁老行，理由是 SQLite 不能原地修改 CHECK 且作者历史/清单记录不得丢失。

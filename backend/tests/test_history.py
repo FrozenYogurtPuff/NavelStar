@@ -1,15 +1,20 @@
 from __future__ import annotations
 
+import importlib
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import get_args, get_type_hints
 from unittest.mock import patch
 
+import pytest
 from fastapi.testclient import TestClient
 from pytest import mark
 
-from backend.app import create_app
+from backend.app import HistoryCreate, HistoryVersion, create_app
 from backend.history import (
+    AUTOMATIC_SOURCES,
+    SOURCES,
     InvalidSnapshotError,
     create_version,
     ensure_session_snapshot,
@@ -18,6 +23,56 @@ from backend.history import (
     restore_version,
 )
 from backend.storage import connect, create_package
+
+
+def test_history_source_models_share_one_runtime_type() -> None:
+    create_source = get_type_hints(HistoryCreate)["source"]
+    version_source = get_type_hints(HistoryVersion)["source"]
+    assert frozenset(get_args(create_source)) == SOURCES
+    assert frozenset(get_args(version_source)) == SOURCES
+    assert AUTOMATIC_SOURCES == SOURCES - {"manual"}
+
+
+def test_history_source_check_is_derived_from_runtime_sources() -> None:
+    history = importlib.import_module("backend.history")
+    assert history.__file__ is not None
+    source = Path(history.__file__).read_text()
+    assert "_source_check_sql" in source
+    assert "_create_version_table" in source
+
+
+def test_old_history_index_migrates_without_losing_real_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = package(tmp_path)
+    first = create_version(path, label="第一条")
+    second = create_version(path, label="第二条", source="session")
+    index = path / "history" / "index.sqlite3"
+    history = importlib.import_module("backend.history")
+    old_sources = set(history.SOURCES)
+    with sqlite3.connect(index) as conn:
+        conn.execute("ALTER TABLE version RENAME TO version_current")
+        conn.execute("""CREATE TABLE version (
+          id TEXT PRIMARY KEY, created_at TEXT NOT NULL, label TEXT NOT NULL,
+          package_title TEXT NOT NULL DEFAULT '',
+          source TEXT NOT NULL CHECK(source IN ('manual','before-apply',
+            'before-import','before-restore','session'))
+        )""")
+        conn.execute("""INSERT INTO version(id, created_at, label, package_title, source)
+          SELECT id, created_at, label, package_title, source FROM version_current""")
+        conn.execute("DROP TABLE version_current")
+        conn.commit()
+    monkeypatch.setattr(history, "SOURCES", old_sources | {"before-merge"})
+    rows = {row["id"]: row for row in list_versions(path)}
+    assert rows[first["id"]] == first
+    assert rows[second["id"]] == second
+    with sqlite3.connect(index) as conn:
+        sql = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='version'"
+        ).fetchone()[0]
+    assert "CHECK(source IN (" in sql
+    assert set(get_args(history.HistorySource)) == old_sources
+    assert "before-merge" in sql
 
 
 def package(tmp_path: Path) -> Path:
