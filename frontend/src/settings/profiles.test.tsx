@@ -391,6 +391,41 @@ describe("判据 4：勾上「无需 key」，那一格锁上，屏幕上不出�
     expect(keyInput()).not.toBeDisabled();
   });
 
+  it("勾一下也给「已保存。」，和按「保存」按钮同一句", async () => {
+    /*
+      **代价可以接受，静悄悄不行**（作者 2026-09-04 裁决）。
+
+      勾一下走的是 `save()`，等于把这张表**整个**保存一次——屏幕上那些还没保存的
+      Base URL / 启用模型草稿会跟着一起落盘。行为按裁决保持现状，但作者必须**看见
+      这是一次保存**：不然他会以为自己只是勾了个框，而磁盘上刚多了一份他没打算存的
+      草稿。
+
+      提示复用「保存」按钮那一条，不另造一套——两句「存好了」会各自漂，而漂了之后
+      没有人会发现。这一条就是钉住「同一句」：它取的是按钮那一路也取的那个
+      `role="status"`。
+
+      证伪：让这条路不出提示（比如勾选那一路绕开 `setNotice({kind:"saved"})`，
+      或者 `save()` 只在按钮点进来时才报），这一条必须红。
+    */
+    const { state } = statefulBackend();
+    renderBoth();
+
+    await waitFor(() => expect(screen.getByLabelText("Base URL")).toHaveValue("http://127.0.0.1:11434/v1"));
+    // 先确认这句话不是本来就挂在那儿的——不然这一条对「根本没提示」也是绿的。
+    expect(screen.queryByText("已保存。")).toBeNull();
+
+    fireEvent.click(screen.getByLabelText(KEY_NOT_NEEDED));
+
+    // ① 作者看得见的那一句，而且落在那个常驻的回执槽里（和按钮那一路同一个）。
+    const saved = await screen.findByText("已保存。");
+    expect(saved).toBe(within(screen.getByRole("status")).getByText("已保存。"));
+    // ② 而且它说的是真的：磁盘上那一档真的翻过去了。一句「已保存。」配着一次没落盘
+    //    的保存，比不出提示更糟。
+    await waitFor(() =>
+      expect(state.profiles.find((one) => one.id === "profile-a")?.keyless).toBe(true),
+    );
+  });
+
   it("勾上之后那一档磁盘上的 key 被清掉，界面跟着说没配过", async () => {
     // 合同 §7：`keyless:true` 无条件清空。作者会以为「只是这次不发」，
     // 所以那一格的提示里写着保存时会清掉——这里确认它说的是真的。
