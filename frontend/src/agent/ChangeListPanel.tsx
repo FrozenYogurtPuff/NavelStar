@@ -606,9 +606,24 @@ export function ChangeListPanel({
    *
    * **「这个 set 是不是第一次」用服务端的事实判，不是组件里的一个布尔。**
    * 裁决 3 首选的办法（查 `GET /history`）不可实现——历史记录里没有 setId，`label`
-   * 又由后端写死，隔壁那本书的点长得一模一样。所以改判：**这个 set 的条目里已经
-   * 有 `adopted` 或 `superseded` 的，就说明点已经打过了。**（`superseded` 只可能是
-   * 同组某一条被 `adopted` 连带出来的，后端合同写死了这条。）
+   * 又由后端写死，隔壁那本书的点长得一模一样。所以凭据取自条目状态：**这个 set 的
+   * 条目里已经有 `adopted` 的，就说明点已经打过了。**
+   *
+   * **只认 `adopted`，不认 `superseded`。** 原先两个都认，那是错的：
+   * `change_set.py` 的 `_group` 按 `{thread_id, kind, target}` 算 group，**不含
+   * set_id / round_id**（docstring 自己写着 cross-change-set），而变更集是按轮建的。
+   * 「让 agent 按新原文重出」再提一版，必然落进同一个 group、另一个 set；采纳其中
+   * 一轮那条，`update_status` 会把另一轮 set 里的同组条目连带置成 `superseded`
+   * ——**而那个 set 从来没有打过点**。认它就是：作者的正文被改了，他要回去的那一刻
+   * 不存在。
+   *
+   * 去掉它不会漏掉同集的情形：采纳一条，后端先把**这一条自己**置成 `adopted`，
+   * 置 `superseded` 的只是同组**别的**条目。所以凡是在这个 set 里真的发生过采纳，
+   * 这个 set 里就一定留着一条 `adopted`。`superseded` 认得到而 `adopted` 认不到的，
+   * 只有跨集那一份——恰恰是错的那一份。
+   *
+   * `rejected` 也不算（放弃一条不碰作品，也就不会有点）；同理 `stale`。这里不能
+   * 简化成 `!== "pending"`。
    *
    * 重挂之后为什么还对：它读的是**服务端回来的条目状态**（面板重挂会重新
    * `GET /change-sets/{id}/items`），不是本次挂载的记忆。第一次采纳留下的那条
@@ -624,9 +639,7 @@ export function ChangeListPanel({
   const ensurePoint = async (item: ChangeItemView): Promise<boolean> => {
     const already =
       pointed.current.has(item.setId) ||
-      (itemsBySet[item.setId] ?? []).some(
-        (one) => one.status === "adopted" || one.status === "superseded",
-      );
+      (itemsBySet[item.setId] ?? []).some((one) => one.status === "adopted");
     if (already) return true;
     // body 是 `{ source: "before-apply" }`——不带 label，文案归后端。
     const saved = await createHistoryVersion(null, "before-apply");

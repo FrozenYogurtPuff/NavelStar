@@ -413,6 +413,55 @@ describe("面板 · 动手之前先留一个回得去的点", () => {
       ),
     ).toBeTruthy();
   });
+
+  it("still points in a set whose only settled item was superseded from another set", async () => {
+    // 「已打过点」的凭据只能是**本 set 内由采纳留下的**那一份。`superseded` 不是：
+    // `change_set.py` 的 `_group` 按 `{thread_id, kind, target}` 算，**不含 set_id**
+    // （docstring 自己写着 cross-change-set），而变更集是按轮建的。所以「让 agent 按
+    // 新原文重出」必然造出同 group、不同 set 的条目；采纳第一轮那条，会把第二轮
+    // set 里的同组条目连带置成 `superseded`——那个 set 从来没有打过点。
+    //
+    // 这条钉的就是那个后果：作者的正文被改了，而他要回去的那一刻不存在。
+    const sent = stub(
+      [
+        item({ id: "a", setId: "s1", variantGroup: "g1", status: "adopted" }),
+        item({ id: "b", setId: "s2", variantGroup: "g1", status: "superseded" }),
+        item({
+          id: "c",
+          setId: "s2",
+          position: 1,
+          variantGroup: "g2",
+          target: { chapter_id: "c1", anchor: "庚辛壬" },
+          payload: { text: "癸子丑" },
+          base: { exists: true, chapter_id: "c1", text: "开头甲乙丙中间庚辛壬结尾。" },
+        }),
+      ],
+      [
+        { id: "s1", threadId: "t1", roundId: "r1", createdAt: "2026-09-04T00:00:00Z", status: "pending" },
+        { id: "s2", threadId: "t1", roundId: "r2", createdAt: "2026-09-04T00:01:00Z", status: "pending" },
+      ],
+    );
+    const { seen } = mount(chapter);
+
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    await waitFor(() => expect(seen.applied).toHaveLength(1));
+    expect(points(sent)).toHaveLength(1);
+  });
+
+  it("still points after a discard — rejecting an item writes nothing, so nothing was pointed", async () => {
+    // `rejected` 不算「已打过点」：否决一条不碰作品，也就不会有点。这一条把那个
+    // 选择钉住——「简化成 `!== \"pending\"`」是下一个人非常自然会做的一次重构，
+    // 做完就是：先放弃第一条、再应用第二条 → 第一次真正的写入前面没有点。
+    const sent = pair();
+    const { seen } = mount(chapter);
+
+    fireEvent.click((await screen.findAllByRole("button", { name: "放弃" }))[0]);
+    expect(await screen.findByText("已放弃")).toBeTruthy();
+
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    await waitFor(() => expect(seen.applied).toHaveLength(1));
+    expect(points(sent)).toHaveLength(1);
+  });
 });
 
 describe("面板 · 落点和落差都得说出来", () => {
@@ -430,6 +479,25 @@ describe("面板 · 落点和落差都得说出来", () => {
     mount({ c1: "开头。" });
 
     expect(await screen.findByText("将追加到本章末尾")).toBeTruthy();
+  });
+
+  it("does not promise a landing spot for an insert whose chapter is gone", async () => {
+    // 落点那句话只在**真能落**的两档说（`ready` / `drifted`）。`assessTextInsert`
+    // 还会回 `missing` 和 `unrecognised`：章不在了，或者 `chapter_id`/`text` 根本读
+    // 不出来。那两档也照说，面板就会在「目标已经找不到」底下紧接着说「将追加到本章
+    // 末尾」——两句话互相打架，作者只会信其中一句，而信哪一句都不对。
+    stub([
+      item({
+        kind: "text.insert",
+        target: { chapter_id: "c9" },
+        payload: { text: "补一段结语。" },
+        base: { exists: false, chapter_id: "c9" },
+      }),
+    ]);
+    mount({ c1: "开头。" });
+
+    expect(await screen.findByText("目标已经找不到")).toBeTruthy();
+    expect(screen.queryByText("将追加到本章末尾")).toBeNull();
   });
 
   const card = () =>
