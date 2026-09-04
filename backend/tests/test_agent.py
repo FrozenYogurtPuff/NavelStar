@@ -21,6 +21,7 @@ from pydantic_ai.messages import (
 from pydantic_ai.models.test import TestModel
 
 import backend.agent as agent_module
+import backend.agent_tools as agent_tools_module
 from backend.app import create_app
 from backend.change_set import list_items
 from backend.collab import load_history, save_round
@@ -391,7 +392,7 @@ def test_downstream_append_type_error_is_not_labeled_invalid_target(seeded: Path
     def boom(*_args, **_kwargs):
         raise TypeError("Object of type set is not JSON serializable")
 
-    monkeypatch.setattr(agent_module, "propose_description_change", boom)
+    monkeypatch.setattr(agent_tools_module, "append_item", boom)
     deps = agent_module.AgentDeps(
         work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
         thread_id="invalid-target", round_id="invalid-target-round",
