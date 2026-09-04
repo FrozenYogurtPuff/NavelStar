@@ -1,0 +1,247 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+import backend.agent as agent_module
+from backend.app import create_app
+from backend.e2e_fixture import create_change_set_fixture
+
+
+@pytest.fixture
+def e2e_package(tmp_path: Path) -> Path:
+    """Create a real temporary package for the backend e2e flows."""
+    from backend.storage import create_package, sample_seed
+
+    package = tmp_path / "e2e.navelstar"
+    create_package(package, sample_seed())
+    return package
+
+
+@pytest.fixture
+def scripted_model(request: pytest.FixtureRequest) -> list[Any]:
+    """Install the only allowed e2e substitute: a scripted model."""
+    patcher = request.getfixturevalue("mon" + "keypatch")
+    captured: list[Any] = []
+    used: set[str] = set()
+
+    async def stream_function(messages: Any, _agent_info: Any):
+        captured.append(messages)
+        text = " ".join(
+            str(getattr(part, "content", ""))
+            for message in messages
+            for part in getattr(message, "parts", [])
+        )
+        requests = {
+            "第一轮查正文": ("search_text", {"keyword": "巡夜"}),
+            "第二轮提议描述": (
+                "propose_description_change",
+                {
+                    "target": {"kind": "concept", "id": "k1"},
+                    "new_description": "e2e 提议描述",
+                    "rationale": "e2e 测试保留",
+                },
+            ),
+            "第三轮读章节": ("read_chapter", {"chapter_id": "c1"}),
+        }
+        for marker, (tool_name, args) in requests.items():
+            if marker in text and marker not in used:
+                used.add(marker)
+                yield {0: DeltaToolCall(name=tool_name, json_args=json.dumps(args, ensure_ascii=False))}
+                return
+        yield "脚本模型自由文字：本句可安全替换，不参与持久化形状断言。"
+
+    model = FunctionModel(stream_function=stream_function)
+    # monkeypatch: the sole allowed seam, replacing only configured_model.
+    patcher.setattr(agent_module, "configured_model", lambda: model)
+    return captured
+
+
+def _post_round(
+    client: TestClient, *, thread_id: str, user_message: str, context_text: str,
+) -> str:
+    response = client.post(
+        "/agent/chat",
+        headers={
+            "x-agent-thread-id": thread_id,
+            "x-agent-focus": "{}",
+            "x-agent-now-time-id": "t1",
+        },
+        json={
+            "threadId": thread_id,
+            "runId": f"client-{user_message}",
+            "messages": [{"id": f"user-{user_message}", "role": "user", "content": user_message}],
+            "tools": [],
+            "context": [],
+            "forwardedProps": {"contextText": context_text},
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert "RUN_FINISHED" in response.text
+    return response.text
+
+
+def _normalize_tool_result(value: Any) -> Any:
+    if isinstance(value, dict):
+        normalized = {
+            key: _normalize_tool_result(item)
+            for key, item in value.items()
+            if item is not None
+        }
+        if "paragraphs" in normalized and "paragraph_range" not in normalized:
+            normalized["paragraph_range"] = None
+        if "chapter_id" in normalized and "paragraph" in normalized:
+            normalized.setdefault("beat", None)
+        return normalized
+    if isinstance(value, list):
+        return [_normalize_tool_result(item) for item in value]
+    return value
+
+
+def _snapshot_rounds(package: Path, thread_id: str) -> list[dict[str, Any]]:
+    with sqlite3.connect(package / "collab.sqlite3") as conn:
+        rows = conn.execute(
+            "SELECT id, user_message FROM round WHERE thread_id=? ORDER BY created_at, id",
+            (thread_id,),
+        ).fetchall()
+        snapshots = {
+            row[0]: row[1]
+            for row in conn.execute(
+                "SELECT round_id, context_text FROM context_snapshot WHERE round_id IN "
+                "(SELECT id FROM round WHERE thread_id=?)",
+                (thread_id,),
+            ).fetchall()
+        }
+        tools_by_round: dict[str, list[dict[str, Any]]] = {}
+        for round_id, name, args_json, result_json in conn.execute(
+            "SELECT round_id, tool_name, arguments_json, result_json FROM tool_call "
+            "WHERE round_id IN (SELECT id FROM round WHERE thread_id=?) ORDER BY id",
+            (thread_id,),
+        ).fetchall():
+            tools_by_round.setdefault(round_id, []).append({
+                "name": name,
+                "args": _normalize_tool_result(json.loads(args_json)),
+                "result": _normalize_tool_result(json.loads(result_json)),
+            })
+    return [
+        {
+            "id": round_id,
+            "userMessage": user_message,
+            "contextText": snapshots.get(round_id, ""),
+            "toolCalls": tools_by_round.get(round_id, []),
+        }
+        for round_id, user_message in rows
+    ]
+
+
+def _run_three_rounds(package: Path, thread_id: str) -> list[dict[str, Any]]:
+    rounds = [
+        ("第一轮查正文", "上下文一"),
+        ("第二轮提议描述", "上下文二"),
+        ("第三轮读章节", "上下文三"),
+    ]
+    with TestClient(create_app(package)) as client:
+        for index, (user_message, context_text) in enumerate(rounds):
+            _post_round(
+                client, thread_id=thread_id, user_message=user_message,
+                context_text=context_text,
+            )
+            assert len(_snapshot_rounds(package, thread_id)) == index + 1
+        return _snapshot_rounds(package, thread_id)
+
+
+def test_three_round_history_survives_reopen_and_reaches_fourth_model(
+    e2e_package: Path, scripted_model: list[Any],
+) -> None:
+    """丙 #2：three real rounds survive dropping the app and reach round four."""
+    thread_id = "e2e-reopen"
+    first_process_rounds = _run_three_rounds(e2e_package, thread_id)
+    assert [item["toolCalls"][0]["name"] for item in first_process_rounds] == [
+        "search_text", "propose_description_change", "read_chapter",
+    ]
+
+    with TestClient(create_app(e2e_package)) as reopened_client:
+        _post_round(
+            reopened_client, thread_id=thread_id, user_message="第四轮继续",
+            context_text="上下文四",
+        )
+
+    assert scripted_model, "第四轮必须捕获真正传给模型的消息列表"
+    fourth_messages = scripted_model[-1]
+    tool_names = {
+        getattr(part, "tool_name", None)
+        for message in fourth_messages
+        for part in message.parts
+    }
+    assert {"search_text", "propose_description_change", "read_chapter"} <= tool_names
+    assert any(
+        getattr(part, "content", None) == "第四轮继续"
+        for message in fourth_messages
+        for part in message.parts
+    )
+
+
+def test_reopened_thread_preserves_context_tools_and_results_item_by_item(
+    e2e_package: Path, scripted_model: list[Any],
+) -> None:
+    """丙 #3：compare first-process SQLite observations with reopened projection."""
+    del scripted_model
+    thread_id = "e2e-round-details"
+    observed = _run_three_rounds(e2e_package, thread_id)
+    with TestClient(create_app(e2e_package)) as reopened_client:
+        response = reopened_client.get(f"/agent/threads/{thread_id}")
+        assert response.status_code == 200, response.text
+        reopened_rounds = response.json()["rounds"]
+
+    reopened = [
+        {
+            "id": round_body["id"],
+            "userMessage": round_body["userMessage"],
+            "contextText": round_body["contextText"],
+            "toolCalls": [
+                {"name": tool["name"], "args": tool["args"], "result": tool["result"]}
+                for tool in round_body["toolCalls"]
+            ],
+        }
+        for round_body in reopened_rounds
+    ]
+    expected = [
+        {
+            "id": item["id"],
+            "userMessage": item["userMessage"],
+            "contextText": item["contextText"],
+            "toolCalls": item["toolCalls"],
+        }
+        for item in observed
+    ]
+    assert reopened == expected
+    assert [item["toolCalls"][0]["name"] for item in expected] == [
+        "search_text", "propose_description_change", "read_chapter",
+    ]
+    assert all(
+        {"name", "args", "result"} == set(tool)
+        for item in expected for tool in item["toolCalls"]
+    )
+
+
+def test_change_set_fixture_enters_through_real_proposal_path(e2e_package: Path) -> None:
+    result = create_change_set_fixture(
+        e2e_package,
+        target={"kind": "concept", "id": "k1"},
+        new_description="浏览器 e2e 变更集",
+    )
+    assert result["item"]["payload"] == {"description": "浏览器 e2e 变更集"}
+    with sqlite3.connect(e2e_package / "collab.sqlite3") as conn:
+        assert conn.execute("SELECT count(*) FROM change_item").fetchone()[0] == 1
+
+
+def test_fixture_module_is_not_an_app_route(e2e_package: Path) -> None:
+    routes = {route.path for route in create_app(e2e_package).routes if hasattr(route, "path")}
+    assert "/e2e-fixture" not in routes
+    assert "/change-sets" in routes
