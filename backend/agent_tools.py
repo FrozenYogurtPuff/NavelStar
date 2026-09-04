@@ -11,19 +11,106 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from .change_set import append_item, proposal_base
-from .projection import project
+from .projection import _time_nodes, point_ranks, project, standing_at
+
+
+def _time_shape(work: Mapping[str, Any], time_id: str | None) -> dict[str, Any]:
+    if time_id is None:
+        return {"id": "origin", "title": "初始", "order": 0}
+    nodes = [node for node in _time_nodes(work) if node.get("kind") == "point"]
+    ranks = point_ranks(work)
+    node = next((node for node in nodes if node.get("id") == time_id), None)
+    if node is None:
+        return {"id": time_id, "title": "⚠ 查不到这个时刻", "order": None}
+    return {"id": time_id, "title": str(node.get("title", "")), "order": ranks[time_id] + 1}
 
 
 def _now(work: Mapping[str, Any], now_time_id: str | None) -> dict[str, Any]:
-    if now_time_id is None:
-        title = "初始"
-    else:
-        title = next(
-            (str(node.get("title", "未知时点")) for node in _items(work, "timeNodes")
-             if node.get("id") == now_time_id and node.get("kind") == "point"),
-            "未知时点",
-        )
-    return {"now_time_id": now_time_id, "now_time_title": title, "此刻": title}
+    return {"now": _time_shape(work, now_time_id)}
+
+
+def _time_id(value: Mapping[str, Any], *keys: str) -> str | None:
+    for key in keys:
+        if key in value:
+            raw = value[key]
+            return None if raw is None else str(raw)
+    return None
+
+
+def _time_count(work: Mapping[str, Any], time_id: str | None) -> dict[str, int]:
+    cards_appear = cards_end = versions = 0
+    for kind in ("concepts", "relations"):
+        for card in _items(work, kind):
+            if _time_id(card, "existsFrom", "exists_from") == time_id and time_id is not None:
+                cards_appear += 1
+            if _time_id(card, "existsUntil", "exists_until") == time_id and time_id is not None:
+                cards_end += 1
+            snapshots = card.get("snapshots", {}) or {}
+            versions += sum(1 for snapshot_id in snapshots if snapshot_id == time_id)
+    plan_nodes = sum(
+        1 for node in _items(work, "nodes")
+        if _time_id(node, "timePointId", "time_point_id") == time_id and time_id is not None
+    )
+    chapters = sum(
+        1 for chapter in _items(work, "chapters")
+        if _time_id(chapter, "timePointId", "time_point_id") == time_id and time_id is not None
+    )
+    return {
+        "cards_appear": cards_appear,
+        "cards_end": cards_end,
+        "versions": versions,
+        "plan_nodes": plan_nodes,
+        "chapters": chapters,
+    }
+
+
+def _card_title(work: Mapping[str, Any], kind: str, card: Mapping[str, Any]) -> str:
+    if kind == "concept":
+        return str(card.get("title", ""))
+    concepts = {item.get("id"): item.get("title", "") for item in _items(work, "concepts")}
+    marker = "→" if card.get("directed") else "—"
+    return f"{concepts.get(card.get('aId'), '已失效的概念')} {marker}{card.get('type', '')}{marker} {concepts.get(card.get('bId'), '已失效的概念')}"
+
+
+def read_timeline(
+    work: Mapping[str, Any], at: str | None = None, now_time_id: str | None = None,
+) -> dict[str, Any]:
+    """列出故事时间轴，或返回某一时刻的卡片、计划节点和章节详情。"""
+    nodes = _time_nodes(work)
+    if at is not None:
+        at_id = None if at == "origin" else at
+        if at != "origin" and _time_shape(work, at_id)["order"] is None:
+            return {**_now(work, now_time_id), "found": False, "message": "查不到：时间轴时刻", "at": _time_shape(work, at_id)}
+        cards: list[dict[str, Any]] = []
+        for kind in ("concepts", "relations"):
+            card_kind = kind[:-1]
+            for card in _items(work, kind):
+                if standing_at(work, card, at_id) == "active":
+                    cards.append({"id": card["id"], "kind": card_kind, "title": _card_title(work, card_kind, card)})
+        plan_nodes = [
+            {"id": node["id"], "title": node.get("title", "")}
+            for node in _items(work, "nodes")
+            if _time_id(node, "timePointId", "time_point_id") == at_id
+        ]
+        chapters = [
+            {"id": chapter["id"], "title": chapter.get("title", "")}
+            for chapter in _items(work, "chapters")
+            if _time_id(chapter, "timePointId", "time_point_id") == at_id
+        ]
+        return {
+            **_now(work, now_time_id), "found": True, "at": _time_shape(work, at_id),
+            "cards": cards, "plan_nodes": plan_nodes, "chapters": chapters,
+        }
+    entries: list[dict[str, Any]] = []
+    for node in nodes:
+        node_id = str(node["id"])
+        shape = _time_shape(work, node_id if node.get("kind") == "point" else None)
+        entries.append({
+            "id": node_id, "kind": node.get("kind"), "title": node.get("title", ""),
+            "parent_id": node.get("parentId", node.get("parent_id")),
+            "time": shape, "counts": _time_count(work, node_id),
+        })
+    return {**_now(work, now_time_id), "found": True, "timeline": entries}
 
 
 def _not_found(message: str, work: Mapping[str, Any], now_time_id: str | None) -> dict[str, Any]:

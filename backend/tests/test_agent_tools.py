@@ -9,6 +9,7 @@ from backend.agent_tools import (
     read_material,
     read_plan_node,
     read_setting_card,
+    read_timeline,
     search_text,
 )
 from backend.storage import load_work
@@ -51,7 +52,12 @@ def test_every_return_shape_has_current_time_and_safe_missing_or_ambiguous_resul
     }
     assert len(results) >= 11
     result = results[shape]
-    assert "此刻" in result and "now_time_id" in result and "now_time_title" in result
+    expected_now = (
+        {"id": "t3", "title": "⚠ 查不到这个时刻", "order": None}
+        if shape == "setting_ambiguous"
+        else {"id": "t3", "title": "青绫抵司", "order": 4}
+    )
+    assert result["now"] == expected_now
     assert result["found"] is expected_found
     if expected_found is False:
         assert "查不到" in result.get("message", "") or result.get("ambiguous") is True
@@ -94,8 +100,7 @@ def test_search_text_returns_hit_and_current_time(seeded) -> None:
     work = load_work(seeded)
     result = search_text(work, "青绫", "t3")
     assert result["found"] is True
-    assert result["now_time_id"] == "t3"
-    assert result["now_time_title"] == "青绫抵司"
+    assert result["now"] == {"id": "t3", "title": "青绫抵司", "order": 4}
     assert result["hits"]
     assert "snapshots" not in result
 
@@ -104,16 +109,14 @@ def test_search_text_explicitly_reports_missing() -> None:
     result = search_text({"chapters": []}, "不存在", "t1")
     assert result["found"] is False
     assert "查不到" in result["message"]
-    assert result["now_time_id"] == "t1"
-    assert result["now_time_title"] == "未知时点"
+    assert result["now"] == {"id": "t1", "title": "⚠ 查不到这个时刻", "order": None}
 
 
 def test_read_chapter_supports_frontend_paragraph_ranges_and_missing() -> None:
     work = {"chapters": [{"id": "c", "title": "章", "text": "\n\n第一段\n\n第二段"}]}
     result = read_chapter(work, "c", "t2", (0, 1))
     assert result["paragraphs"] == ["第一段"]
-    assert result["now_time_id"] == "t2"
-    assert result["now_time_title"] == "未知时点"
+    assert result["now"] == {"id": "t2", "title": "⚠ 查不到这个时刻", "order": None}
     assert result["total"] == 2
     assert read_chapter(work, "c", "t2", (-1, 1))["found"] is False
     assert read_chapter(work, "c", "t2", (1, 0))["found"] is False
@@ -133,7 +136,7 @@ def test_setting_card_projects_and_hides_not_yet_text(seeded) -> None:
     result = read_setting_card(work, "k5", "t1")
     assert result["state"] == "not-yet"
     assert result["message"] == "此刻尚未出现"
-    assert result["now_time_title"] == "入司夜"
+    assert result["now"] == {"id": "t1", "title": "入司夜", "order": 2}
     assert "text" not in result
     relation = read_setting_card(work, "沈砚 →怀疑→ 程录事", "t5")
     assert relation["found"] is True
@@ -150,7 +153,7 @@ def test_plan_node_is_marked_as_future_arrangement(seeded) -> None:
     work = load_work(seeded)
     result = read_plan_node(work, "n1", "t1")
     assert result["message"] == "尚未在正文中发生的安排"
-    assert result["now_time_title"] == "入司夜"
+    assert result["now"] == {"id": "t1", "title": "入司夜", "order": 2}
     assert read_plan_node(work, "青绫", "t1")["found"] is False
     ambiguous = read_plan_node(
         {"nodes": [{"id": "n-a", "title": "同名"}, {"id": "n-b", "title": "同名"}]}, "同名", "t1",
@@ -160,7 +163,7 @@ def test_plan_node_is_marked_as_future_arrangement(seeded) -> None:
     assert all(candidate["message"] == "尚未在正文中发生的安排"
                for candidate in ambiguous["candidates"])
     assert "有多条同名" in ambiguous["message"]
-    assert read_plan_node(work, "n1", None)["now_time_title"] == "初始"
+    assert read_plan_node(work, "n1", None)["now"] == {"id": "origin", "title": "初始", "order": 0}
     assert read_plan_node(work, "missing", "t1")["found"] is False
 
 
@@ -187,6 +190,7 @@ def test_setting_card_uses_projected_snapshot_and_reports_all_states(seeded) -> 
     assert active["state"] == "active"
     assert active["text"] == "第三章覆盖列，必须返回这一份"
     assert active["as_of"] == "t3"
+    assert active["now"] == {"id": "t3", "title": "青绫抵司", "order": 4}
 
     future = read_setting_card(work, "k5", "t1")
     assert future["state"] == "not-yet"
@@ -208,7 +212,7 @@ def test_setting_card_ended_does_not_leak_text(seeded) -> None:
     result = read_setting_card(work, "k1", "t3")
     assert result["state"] == "ended"
     assert "text" not in result
-    assert result["now_time_title"] == "青绫抵司"
+    assert result["now"] == {"id": "t3", "title": "青绫抵司", "order": 4}
 
 
 def test_material_returns_body_use_when_and_missing(seeded) -> None:
@@ -216,7 +220,7 @@ def test_material_returns_body_use_when_and_missing(seeded) -> None:
     result = read_material(work, "m1", "t1")
     assert result["found"] is True
     assert result["use_when"]
-    assert result["now_time_title"] == "入司夜"
+    assert result["now"] == {"id": "t1", "title": "入司夜", "order": 2}
     assert read_material(work, "missing", "t1")["found"] is False
     ambiguous = read_material(
         {"materials": [{"id": "a", "title": "同名", "useWhen": "甲"},
@@ -228,3 +232,39 @@ def test_material_returns_body_use_when_and_missing(seeded) -> None:
         {"id": "a", "title": "同名", "use_when": "甲"},
         {"id": "b", "title": "同名", "use_when": "乙"},
     ]
+
+
+def test_read_timeline_exposes_preorder_counts_details_and_time_shapes() -> None:
+    work = {
+        "timeNodes": [
+            {"id": "t2", "parentId": "folder", "position": 1, "kind": "point", "title": "第二刻"},
+            {"id": "folder", "parentId": None, "position": 0, "kind": "folder", "title": "卷一"},
+            {"id": "t1", "parentId": "folder", "position": 0, "kind": "point", "title": "第一刻"},
+            {"id": "t3", "parentId": None, "position": 1, "kind": "point", "title": "第三刻"},
+        ],
+        "concepts": [{"id": "k", "title": "概念", "existsFrom": "t1", "snapshots": {"t2": "第二版"}}],
+        "relations": [],
+        "nodes": [{"id": "n", "title": "计划", "timePointId": "t2"}],
+        "chapters": [{"id": "c", "title": "章节", "timePointId": "t1"}],
+    }
+
+    timeline = read_timeline(work, now_time_id=None)
+    assert timeline["now"] == {"id": "origin", "title": "初始", "order": 0}
+    assert [entry["id"] for entry in timeline["timeline"]] == ["folder", "t1", "t2", "t3"]
+    assert timeline["timeline"][0]["time"] == {"id": "origin", "title": "初始", "order": 0}
+    assert timeline["timeline"][1]["time"] == {"id": "t1", "title": "第一刻", "order": 1}
+    assert timeline["timeline"][1]["counts"] == {
+        "cards_appear": 1, "cards_end": 0, "versions": 0, "plan_nodes": 0, "chapters": 1,
+    }
+    assert timeline["timeline"][2]["counts"]["versions"] == 1
+    assert timeline["timeline"][2]["parent_id"] == "folder"
+
+    details = read_timeline(work, at="t1", now_time_id="t1")
+    assert details["found"] is True
+    assert details["at"] == {"id": "t1", "title": "第一刻", "order": 1}
+    assert details["cards"] == [{"id": "k", "kind": "concept", "title": "概念"}]
+    assert details["plan_nodes"] == []
+    assert details["chapters"] == [{"id": "c", "title": "章节"}]
+    assert read_timeline(work, at="gone", now_time_id="t1")["at"] == {
+        "id": "gone", "title": "⚠ 查不到这个时刻", "order": None,
+    }

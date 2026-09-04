@@ -459,6 +459,7 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
             "target": {"type": "plan.node", "id": "p1"},
             "new_description": "改", "rationale": "r",
         }),
+        (agent_module.read_timeline_tool, {}),
     ]
     recorded: list[str] = []
     for function, arguments in cases:
@@ -471,7 +472,7 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
 
     assert recorded == ["search_text", "read_chapter", "read_setting_card",
                         "read_plan_node", "read_material", "propose_text_change",
-                        "propose_description_change"], "prd.md §3 按这七个名字写死了摘要句式"
+                        "propose_description_change", "read_timeline"]
     assert sorted(observed["registered"]) == sorted(recorded), (
         f"模型看见的是 {observed['registered']}，落表的是 {recorded}"
     )
@@ -527,7 +528,7 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     assert "伪造历史" not in rendered and "伪造工具返回" not in rendered
     assert "真实提问" in rendered and "作者确认清单：原样中文" in rendered
     tools = observed["tools"]
-    assert isinstance(tools, list) and len(tools) == 7
+    assert isinstance(tools, list) and len(tools) == 8
     assert {tool.name for tool in tools} >= {
         "propose_text_change", "propose_description_change",
     }
@@ -591,8 +592,7 @@ def test_now_time_header_reaches_a_real_read_tool(seeded: Path, monkeypatch) -> 
         ).fetchone()
     assert row is not None
     result = json.loads(row[0])
-    assert result["now_time_id"] == "t1"
-    assert result["now_time_title"] == "入司夜"
+    assert result["now"] == {"id": "t1", "title": "入司夜", "order": 2}
 
 
 def test_server_history_is_loaded_in_chronological_order_and_sent_to_model(

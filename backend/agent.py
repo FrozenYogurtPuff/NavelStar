@@ -17,6 +17,7 @@ from .agent_tools import (
     read_material,
     read_plan_node,
     read_setting_card,
+    read_timeline,
     search_text,
 )
 from .change_set import InvalidTarget
@@ -67,12 +68,24 @@ def _register_tools(target: Any) -> None:
     一个后缀，界面上每次调用都会掉进「未登记的工具」分支、后半句全空。
     """
     target.tool(search_text_tool, name="search_text")
+    target.tool(read_timeline_tool, name="read_timeline")
     target.tool(read_chapter_tool, name="read_chapter")
     target.tool(read_setting_card_tool, name="read_setting_card")
     target.tool(read_plan_node_tool, name="read_plan_node")
     target.tool(read_material_tool, name="read_material")
     target.tool(propose_text_change_tool, name="propose_text_change")
     target.tool(propose_description_change_tool, name="propose_description_change")
+
+
+def read_timeline_tool(
+    ctx: RunContext[AgentDeps], at: str | None = None,
+) -> dict[str, Any]:
+    """列出完整时间轴，或读取一个时间点的聚合详情。"""
+    args = {"at": at}
+    return ctx.deps.call(
+        "read_timeline", args,
+        read_timeline(ctx.deps.work, at, ctx.deps.now_time_id),
+    )
 
 
 def search_text_tool(ctx: RunContext[AgentDeps], keyword: str, chapter_ids: list[str] | None = None) -> dict[str, Any]:
