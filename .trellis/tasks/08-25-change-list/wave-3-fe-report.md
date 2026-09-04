@@ -575,3 +575,177 @@ build       ✓ built
 
 每一格提交前都单跑过该格的测试文件并做过证伪，逐格的数字写在各自的提交信息里
 （`git log 700e58f..de03c79` 可逐条查）。
+
+---
+---
+
+# 补一波 · 挂上了但没有守卫，外加 `ensurePoint` 的两个洞
+
+派工单：`brief-fe-mount-and-point-holes.md`，基线 **`de03c79`**（也就是上面那份报告的
+交付 sha）。三格三个 commit。
+
+> 先更正一句：那张单子 §七 说「`wave-3-fe-report.md` 不存在」。它在
+> `.trellis/tasks/08-25-change-list/wave-3-fe-report.md`，`f6d8372` 提交的，就是上面
+> 那一整份。本节是接在它后面的续写，不是重写。
+
+## 三个 commit
+
+| commit | 这一格 |
+| --- | --- |
+| `7505219` | `test(change-list): 给「变更清单」那一格的接线补上守卫`（判据 1 / 2 / 3） |
+| `95b32ef` | `feat(change-list): 「按新原文重出」真的把那句话送进脉络`（判据 4） |
+| `285203c` | `fix(change-list): 打点的凭据只认本 set 里的 adopted`（判据 5 / 6 / 7） |
+
+## 一、挂载那 145 行 · 三条守卫（`7505219`）
+
+`VariantAWrite.test.tsx` 这一单准动了（原来的裁决 A 把它挡在外面，那正是上面「缺口 2」
+的成因）。三条变异各对应一条守卫，都在 `frontend/src/variants/VariantAWrite.test.tsx`：
+
+| 变异 | 守卫（测试函数名） | 结果 |
+| --- | --- | --- |
+| `writeCardText(..., nowTimeId, ...)` | `卡片那一条写的是初始那一份，不是作者停着的那一刻` | **红** |
+| `chapters[id] = item.text` | `章的正文取屏幕上那一份，作者刚敲的那几个字也算数` | **红** |
+| 「变更清单」整格渲染成 `null` | `「变更清单」这一格挂的是清单面板本身` | **红** |
+
+**更正上面「缺口 2」的判断。** 我在 `f6d8372` 里说这一层钉不住、只能手工走——错了。
+钉得住：`VariantAWrite.test.tsx` 里本来就有一套挂 `MarginPanel` 的现成脚手架（stub 掉
+fetch 之后整棵会话都能渲染），第三格的三条判断都能从屏幕上问出来，不必拖进半个 session。
+当时的结论是从「这个文件不在允许清单里」倒推出来的，不是从结构上验过的——
+**「不许改」和「钉不住」是两件事，我把它们说成了一件。**
+
+整格摘掉那一条（判据 3）红得最响：同一次变异让 4 条一起红（三条守卫加上后面那条发送口
+的守卫），因为面板不在了，什么都问不出来。
+
+## 二、`onAskAgain` 接上发送口（`95b32ef`）· 裁决 Q3 收窄后的形状
+
+w7:p1 把裁决 Q3 收窄了：**为了接上发送口准动 `CollabThread.tsx`；主动推送仍然不做。**
+两条不许仍在：不新增端点、不前端造条目；`runtime` 不许提到 `CollabThread.tsx` 外面。
+
+先说那个缺口的真身，它比「没接」更难看：`ChangeListPanelProps.onAskAgain` 是
+`(text: string) => void`，`ChangeListTab` 挂的是 `() => void`。**少参数是合法子类型**，
+所以拟好的那句话是被静默丢掉的，`tsc` 一个字都不会说。修的第一步就是把
+`ChangeListTab` 的这个 prop 拓宽成 `(text, threadId) => void`。
+
+形状（三层，各自的理由都写在源码注释里）：
+
+- `CollabThread.tsx` 导出 `PendingAsk = { id, threadId, text }`，`PinnedThread` 收
+  `pendingAsk` / `onPendingAskSent` 两个可选 prop，用一个 `useEffect` 消费它。
+  - 走的是**同一个 `send`**，不是第二个 `runtime.thread.append` 调用点——清单原文、
+    待写入 flush、失败清除都在 `send` 里，另开一个口子就会漏掉这三件事。
+  - 记账按 `id` 不按文本：`send` 的身份每次 render 都变（`onFlushWrites` 是内联的），
+    effect 会反复重跑，需要一本账；而按文本去重会把「同一处再点一次重出」当成重复
+    ——作者要的恰恰是再来一版。
+  - `threadId` 对不上时**留着不发**，不是丢掉。那句话里带着「现在是：<那一段原文>」，
+    发进另一章的脉络就是答非所问；而丢掉就是把这一节要修的 bug 又犯一遍。
+- `VariantAWrite.tsx` 的 `MarginPanel` 持有 `pendingAsk`。**它非在这一层不可**：
+  「切走就卸掉」是上面那份报告自己立的前提（三格是 `a ? … : b ? … : c`），
+  拟好那句话的 `ChangeListTab` 在切走的那一刻就卸了，状态放在它里面等于放进卸载里。
+- `CollabTab` 只是把这两个 prop 往下透。
+
+守卫：`VariantAWrite.test.tsx` 的
+`「让 agent 按新原文重出」把拟好的那句话送进了对话`——从 `/agent/chat` 请求体里把
+user 消息捞出来，断言它含**当前那一整段原文**、含改前的字、不含改后的字。
+（`stubChangeList` 为此补了两条 agent 路由；`probeModel()` 那次无 body 的 POST 要回 400，
+否则输入框是禁用的。）
+
+## 三、`ensurePoint` 跨集的 `superseded` · 修法裁决（`285203c`）
+
+**裁决：去掉 `superseded`，只认 `adopted`；凭据仍旧取自服务端回来的条目状态。**
+
+理由分三段：
+
+1. **为什么 `superseded` 是错的。** `backend/change_set.py` 的 `_group` 按
+   `{thread_id, kind, target}` 算 group，里面**没有 set_id、没有 round_id**，docstring
+   自己写着这是 cross-change-set；而变更集是**按轮**建的。所以第二节那条路（让 agent
+   按新原文再提一版）必然造出同一个 group、不同的 set。采纳其中一轮那条时，
+   `update_status` 那条 `UPDATE … WHERE variant_group=? AND id<>?` **不带 set 过滤**，
+   会把另一轮 set 里的同组条目连带置成 `superseded`——而那个 set 从来没有打过点。
+2. **为什么去掉它不会漏。** 采纳一条时后端先把**这一条自己**置成 `adopted`，置
+   `superseded` 的只是同组**别的**条目。所以凡是在某个 set 里真的发生过采纳，那个 set
+   里就一定留着一条 `adopted`。`superseded` 认得到而 `adopted` 认不到的情形，只有跨集
+   那一份——恰恰是错的那一份。**它加不进任何正确的判断，只加错的。**
+3. **为什么不退回成纯 ref。** ref 跟着重挂回到 `false`，同一个 set 就又多一个点；
+   `keeps one point per change set even across a remount` 钉的就是这条，也是裁决 3
+   明禁的。所以凭据留在服务端事实那一侧，只是把认的范围收到「本 set 内由采纳留下的
+   那一份」。
+
+顺带写进注释的一句：`rejected`（放弃不碰作品）和 `stale` 同样不算，**这里不能简化成
+`!== "pending"`**。
+
+## 四、`VariantAWrite.tsx` 那句陈旧依据 · 竞态我判成仍然成立
+
+原注释说「写入队列的 `onStatus` 也没有接出来（`session.tsx` 那边挂的是
+`ignoreWriteStatus`）」。事实核过了：**`ignoreWriteStatus` 全仓不存在**，只剩这行注释和
+`08-25-agent-conversation-tools/research/fe-w2-evidence.md` 在转述它。真实接线是
+`session.tsx` 把 `setSaveStatus` 挂在 `onStatus` 上，会话对外暴露 `saveStatus`
+——「变更清单」那一格用的就是它。这句依据改掉了。
+
+**结论没跟着改：竞态仍然成立。** 判断的理由换了一条：
+
+- `saveStatus` 是**整条链的档位**，不是这一笔的完成信号。链只有一条、所有槽共用，
+  `saved` 的含义是「链空了且当下没挂着失败」——可能是别人那一笔落的。
+- 这一刻本来就没有待写入时，档位早已停在 `saved`/`idle`，等它等于没等。
+- `ChangeListPanel` 那边敢用它，靠的是「**先见 `saving`、再见落定**」这套两拍判断
+  （见 `adopt` 和它下面那个 effect，以及 `STRANDED` 那段注释），而那需要跨几次 render
+  去看档位跳变。`onFlushWrites` 是在 `send` 里**同步**调的，没有那个余地；就算硬做，
+  也会让这一次发送去等一笔**不相干**的写入。
+
+所以修法照旧：等 `flush()` 返回 Promise，把这个回调改成 async，并把 `CollabThread` 的
+`onFlushWrites` 类型放宽成 `() => void | Promise<void>`。这段计划原样留在注释里。
+
+`fe-w2-evidence.md` 里那句转述**没有改**：它是波 2 当时的证据记录，改它等于改历史。
+记一笔在这里。
+
+## 五、八条判据的实际结果
+
+| # | 变异 | 要求 | 实际 | 咬住它的 |
+| --- | --- | --- | --- | --- |
+| 1 | card 分支 `null` → `nowTimeId` | 必红 | **红** 59/1 | `卡片那一条写的是初始那一份，不是作者停着的那一刻` |
+| 2 | `drafts[id] ?? item.text` → `item.text` | 必红 | **红** 59/1 | `章的正文取屏幕上那一份，作者刚敲的那几个字也算数` |
+| 3 | 「变更清单」整格 → `null` | 必红或说明 | **红** 56/4（钉得住，见第一节） | `「变更清单」这一格挂的是清单面板本身` 等 4 条 |
+| 4a | `send(pendingAsk.text)` → `send("")` | 必红 | **红** 59/1 | `「让 agent 按新原文重出」把拟好的那句话送进了对话` |
+| 4b | 删掉 `send(...)` 这一行（回到今天的行为） | 必红 | **红** 59/1 | 同上 |
+| 5 | 单子里那段可粘复现 | 先红后绿 | 修前 **红** 21/1（`expected [] to have a length of 1`），修后 **绿** 22/0 | `still points in a set whose only settled item was superseded from another set` |
+| 6 | `already` 里加 `\|\| one.status === "rejected"` | 必红 | **红** 21/1 | `still points after a discard — rejecting an item writes nothing, so nothing was pointed` |
+| 7 | 去掉插入落点那道 `outcome` 闸门 | 必红 | **红** 21/1 | `does not promise a landing spot for an insert whose chapter is gone` |
+| 8 | **反向**：`ChangeApply` 加第四种写入目标 | 必须全绿 | **全绿** 304 files / 1162 passed / 0 failed，`tsc --noEmit` 干净 | —— |
+
+判据 8 加的是 `{ to: "nodeTime"; nodeId; timePointId }`：类型（`changeList.ts` 的
+`ChangeApply`）、判定（`assess` 的分流加一个 `assessNodeTime`）、`applyToWork`
+（`VariantAWrite.tsx` 里多一条 `session.updateNode(..., { timePointId })`）三处一起改对，
+**一条测试都没红**——守卫钉的是「这几处不许分叉」，不是写死的那张清单。验完用 `cp` 还原。
+
+所有证伪都改文件后用 `cp` 备份还原，`diff -q` 逐次核过。
+
+## 六、验证
+
+```text
+npm run verify   exit 0
+api:check        src/api/schema.ts matches the backend's OpenAPI document.
+typecheck        （tsc --noEmit，无输出）
+test:run         Test Files  49 passed (49)
+                 Tests       1162 passed (1162)
+build            ✓ built
+```
+
+1155 → 1162：**净加 7 条，一条都没变松**（`7505219` +3、`95b32ef` +1、`285203c` +3）。
+
+## 七、上面「已知缺口」那三条的现状
+
+- **缺口 1**（「让 agent 按新原文重出」没把话发出去）—— **已关**，见本节第二节。
+  当时选的第三条路（只切格不发）是在裁决 Q3 下能做的最好一版，裁决收窄之后就不必了。
+- **缺口 2**（挂载本身没有守卫）—— **已关**，见本节第一节。同时更正当时那句
+  「钉不住」的判断：钉得住，当时是把「不许改」当成了「钉不住」。
+- **缺口 3**（裁决 §九 引的行号偏一行）—— 不变，只是一条记账。
+
+## 八、这一波同样没做的事
+
+- `backend/**` 一个文件都没动（be 的未提交改动在树上，没碰、没 `checkout`）。
+- 没手改 `frontend/src/api/schema.ts`，没跑 `api:generate`。
+- 提交一律逐路径 `git add`；没有 `-A` / `.` / `commit -a`。
+- 没有 `merge` / `rebase` / `switch` / `checkout <branch>` / `stash` / `reset --hard`；没合 `main`。
+- 没起开发服务器；全部走 vitest。
+- 没动 `toolSummary.ts`（Q10）；没在前端擦时间点那个影子（Q5）；没加跨库事务或本地
+  补偿状态（Q9）；`VariantAWrite.tsx` 里裁决 Q6 点名的那段过时注释仍然没改
+  （「延后不是取消」，本波只改了 §六 点名的**另一段**）。
+- `runtime` 没有被提到 `CollabThread.tsx` 外面；没新增端点；前端没有自己造条目。
