@@ -352,9 +352,8 @@ def test_registered_description_tool_explains_target_shapes(seeded: Path, monkey
     ).FunctionModel(stream_function=stream_function))
     run_agui_dispatch(seeded, "description-doc", "run-description-doc", "问")
     description = observed["description"]
-    assert 'target' in description and 'kind' in description
-    assert 'concept' in description and 'relation' in description
-    assert 'plan.node' in description and 'type' in description
+    assert '{"kind": "concept"|"relation", "id": …}' in description
+    assert '{"type": "plan.node", "id": …}' in description
 
 
 def test_dispatch_invalid_description_target_is_visible_and_recorded(seeded: Path, monkeypatch) -> None:
