@@ -84,6 +84,59 @@ def test_projected_segments_keep_thinking_tool_and_text_order(seeded: Path) -> N
     ]
 
 
+def test_assistant_text_and_tool_calls_are_derived_from_the_same_segment_stream(seeded: Path) -> None:
+    """判据 9 · `assistantText` 与 `toolCalls` 不会和有序流各说各话。
+
+    这一轮是特意构造成「派生」与「各算各的」必然分叉的形状：
+
+    - 文本分在工具调用两侧的两条 `ModelResponse` 里 —— 只取最后一条回复的文本、
+      或按消息分组重排的实现，拼出来不是 `先说一句再说一句`，红。
+    - `tool_call` 表里多一条 `messages_json` 里没有的记录 —— 把 `toolCalls`
+      改回读表（波 1 之前的做法），表里 3 条、流里 2 条，红。
+
+    断言写成「响应体自己的恒等式」而不是只抄一遍期望值：`assistantText` 必须等于
+    响应里全部 text 段的拼接，`toolCalls` 必须等于响应里全部 tool 段的投影 ——
+    这样后端哪天又变回两处分别计算，不管算出什么值都对不上。
+    """
+    save_round(
+        seeded, thread_id="derived", round_id="derived-round", focus={},
+        user_message="问题", context_text="", messages=[
+            ModelResponse(parts=[TextPart(content="先说一句"), ToolCallPart(
+                tool_name="search_text", args={"keyword": "词"}, tool_call_id="call-1")]),
+            ModelRequest(parts=[ToolReturnPart(
+                tool_name="search_text", content={"found": True}, tool_call_id="call-1")]),
+            ModelResponse(parts=[ToolCallPart(
+                tool_name="read_chapter", args={"chapter_id": "c1"}, tool_call_id="call-2")]),
+            ModelRequest(parts=[ToolReturnPart(
+                tool_name="read_chapter", content={"paragraphs": []}, tool_call_id="call-2")]),
+            ModelResponse(parts=[TextPart(content="再说一句")]),
+        ],
+        tool_calls=[
+            {"name": "search_text", "arguments": {"keyword": "词"}, "result": {"found": True}},
+            {"name": "read_chapter", "arguments": {"chapter_id": "c1"}, "result": {"paragraphs": []}},
+            {"name": "stale_tool", "arguments": {}, "result": {}},
+        ],
+    )
+    round_body = TestClient(create_app(seeded)).get(
+        "/agent/threads/derived", params={"package": str(seeded)}
+    ).json()["rounds"][0]
+    segments = round_body["segments"]
+    assert [segment["kind"] for segment in segments] == ["text", "tool", "tool", "text"]
+
+    assert round_body["assistantText"] == "".join(
+        segment["text"] for segment in segments if segment["kind"] == "text"
+    )
+    assert round_body["assistantText"] == "先说一句再说一句"
+
+    assert round_body["toolCalls"] == [
+        {"name": segment["name"], "args": segment["args"], "result": segment["result"]}
+        for segment in segments if segment["kind"] == "tool"
+    ]
+    assert [tool["name"] for tool in round_body["toolCalls"]] == ["search_text", "read_chapter"], (
+        "工具来自有序流，不是 tool_call 表；表里那条 stale_tool 不该出现"
+    )
+
+
 def test_corrupt_messages_keep_round_and_mark_answer_unavailable(seeded: Path) -> None:
     save_round(seeded, thread_id="bad-answer", round_id="bad-round", focus={},
                user_message="问题", context_text="", messages=[],

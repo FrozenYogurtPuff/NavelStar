@@ -6,6 +6,7 @@ manuscript" is worth nothing on its own; these tests are how the rule is held.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import sqlite3
@@ -13,6 +14,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic_ai.messages import ModelResponse, TextPart, ThinkingPart
 from pydantic_ai.models.test import TestModel
 
 import backend.agent as agent_module
@@ -195,6 +197,74 @@ def test_corrupt_agent_thread_read_has_safe_error(seeded: Path) -> None:
     assert body["rounds"][0]["assistantTextUnavailable"] is True
     assert secret not in response.text
     assert "input_value" not in response.text
+
+
+def test_thread_read_with_thinking_and_tool_segments_carries_no_key(seeded: Path, monkeypatch, caplog) -> None:
+    """判据 10 · 新投影带不出 key —— 要覆盖新增的思考段与工具段，不只是旧字段。
+
+    key 配成一个可搜索的哨兵串，用打桩服务商真跑一轮：工具段与文本段由生产的
+    dispatch 写路径落进 `messages_json`。思考段另补一轮 —— 打桩模型不产出可见的
+    思考文本（09-02 任务的 L1 缺口，由一次性真模型探针单独闭合），所以这一支按
+    `save_round` 的同一形状落盘，`ThinkingPart` 与真实运行时存的是同一个类型。
+
+    先钉两件事再断言，否则这条测的是「没有的东西找不到」：哨兵确实写进了应用要读的
+    那份配置；响应里确实有 thinking 段和 tool 段。
+
+    证伪：在 `collab.load_thread` 的投影里塞一个带 key 的字段，这条必须红。
+    """
+    from backend.collab import save_round
+    from backend.settings import user_settings_path, write_provider
+
+    sentinel = "sk-sentinel-9Q2X-must-not-surface"
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(seeded / "user-config"))
+    write_provider("http://stub.local/v1", sentinel, ["demo"])
+    assert sentinel in user_settings_path().read_text(encoding="utf-8"), "哨兵没进配置，这条测不出东西"
+
+    monkeypatch.setattr(agent_module, "configured_model", lambda: TestModel(call_tools=["search_text_tool"]))
+    body = json.dumps({
+        "threadId": "leak-thread", "runId": "leak-run",
+        "messages": [{"id": "m", "role": "user", "content": "查正文"}],
+        "tools": [], "context": [], "forwardedProps": {"contextText": "焦点：第三章"},
+    }, ensure_ascii=False).encode()
+    receive_count = 0
+
+    async def receive() -> dict[str, object]:
+        # 与 test_agent.py 的 dispatch 测试同因：请求体之后必须挂着，
+        # 伪造的 http.disconnect 会被 AG-UI 当成客户端取消，流会被截断。
+        nonlocal receive_count
+        receive_count += 1
+        if receive_count == 1:
+            return {"type": "http.request", "body": body, "more_body": False}
+        await asyncio.sleep(3600)
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def run() -> None:
+        from starlette.requests import Request
+        request = Request({"type": "http", "method": "POST", "path": "/agent/chat",
+                           "headers": [], "query_string": b""}, receive)
+        response = await agent_module.dispatch(request, str(seeded), thread_id="leak-thread",
+                                               now_time_id=None, focus={})
+        async for _chunk in response.body_iterator:
+            pass
+
+    caplog.set_level(logging.DEBUG)
+    asyncio.run(run())
+
+    save_round(
+        seeded, thread_id="leak-thread", round_id="leak-thinking-round", focus={},
+        user_message="再想想", context_text="",
+        messages=[ModelResponse(parts=[ThinkingPart(content="内心独白"), TextPart(content="回答正文")])],
+        tool_calls=[],
+    )
+
+    response = TestClient(create_app(seeded)).get(
+        "/agent/threads/leak-thread", params={"package": str(seeded)}
+    )
+    assert response.status_code == 200
+    kinds = {segment["kind"] for round_body in response.json()["rounds"] for segment in round_body["segments"]}
+    assert {"thinking", "tool", "text"} <= kinds, f"响应里没有要覆盖的段，断言是空的：{kinds}"
+    assert sentinel not in response.text
+    assert sentinel not in caplog.text
 
 
 def test_no_module_logs_a_body_and_no_remote_sink_exists() -> None:
