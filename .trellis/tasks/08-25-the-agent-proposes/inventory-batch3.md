@@ -98,3 +98,7 @@
 ## 后续修补：来源分流与 change_set 父表保行
 
 本单复验发现并处理两处独立问题：第一，新增 `HistorySource` 若未同步显式服务端分流，会在 `POST /history` 的旧 `assert` 路径 500；现改为正向 `SERVER_LABEL_SOURCES` 与明确 422 fallback。第二，change-set 迁移若漏搬 `change_set` 父表，子 item 仍可能因迁移期间关闭外键而存活为孤儿，面板的 `list_change_sets` 会返回空，故补上父表逐字段保行断言。前者此前为“代码在但没守卫”的来源分流缺口，后者为“迁移会丢数据”缺口，本单均处理。
+
+## 后续补强：来源可用性与双表迁移守卫
+
+本单再次发现，`SERVER_LABEL_SOURCES` 的显式分类与未知来源 422 fallback 是两道独立闸门；仅保留其中一道时，新增来源可能对带/不带 label 都返回 422，虽然不再 5xx，却没有任何可用请求。新增 `test_every_runtime_source_can_actually_create_a_version`，不引用分类表，要求每个运行时来源至少一种 body 真正返回 2xx。另在 `test_old_change_tables_migrate_without_losing_rows` 中比较迁移前后的完整 `change_set` 父行与 `change_item` 子行；父表搬迁删除变异由 `assert migrated_sets == before_set` 变红，子表搬迁删除仍由 `assert migrated == first` 变红。该条目原为“守卫只挡住两道闸门里的一道”与“迁移会丢数据”，本单均处理。

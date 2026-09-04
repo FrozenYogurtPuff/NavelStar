@@ -95,6 +95,19 @@ def test_history_endpoint_accepts_every_runtime_source_without_5xx(tmp_path: Pat
             )
 
 
+def test_every_runtime_source_can_actually_create_a_version(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    client = TestClient(create_app(path))
+    for source in sorted(SOURCES):
+        codes = {}
+        for tag, body in (
+            ("no-label", {"source": source}),
+            ("with-label", {"source": source, "label": f"{source} label"}),
+        ):
+            codes[tag] = client.post("/history", json=body).status_code
+        assert any(200 <= code < 300 for code in codes.values()), (source, codes)
+
+
 def test_history_endpoint_routes_before_apply_to_server_helper(tmp_path: Path) -> None:
     path = package(tmp_path)
     with patch("backend.app.before_apply", return_value={
