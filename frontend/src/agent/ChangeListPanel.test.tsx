@@ -248,6 +248,33 @@ describe("面板 · 清单不许撒谎", () => {
     // 仍是 pending：出路还在，作者可以再点一次。
     expect(screen.getByRole("button", { name: "应用" })).toBeTruthy();
   });
+
+  it("will not ride a healed chain when the failure was already there", async () => {
+    // 判据 12。按下去那一刻链上就挂着一次没收场的失败：这一笔的结果不可知。
+    // 而 `writeQueue.handleSuccess` 会在下一笔成功时把 `failed` 清掉、接着报
+    // `saved`——骑着那一档记 `adopted`，等于拿别人的成功给这一笔担保。
+    // 所以这是**点击那一刻**的闸，不是等出来的结果。
+    const sent = ready();
+    const { seen, setSaveStatus } = mount({ c1: "开头甲乙丙结尾。" }, "error");
+
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    expect(seen.applied).toHaveLength(1); // 作品那一笔照发
+    expect(seen.flushes).toBe(1);
+
+    // 链自愈了：别人的写入成功，`failed` 被清掉，整条链报 `saved`。
+    setSaveStatus("saving");
+    setSaveStatus("saved");
+    await settle();
+
+    expect(patches(sent)).toHaveLength(0);
+    expect(screen.queryByText("已采纳")).toBeNull();
+    expect(screen.getByRole("button", { name: "应用" })).toBeTruthy();
+    // 也不许闷声不响：内容进去了、状态没记上，这件事得说给作者听
+    //（`design.md §4.4` 的安全退化）。
+    expect(
+      screen.getByText("这一条已经写进作品了，但清单状态没记上；再点一次采纳会撞上「原文已变」。"),
+    ).toBeTruthy();
+  });
 });
 
 describe("面板 · 把判定说出来", () => {

@@ -164,7 +164,23 @@ type ItemActions = {
   askAgain: (text: string) => void;
   /** 正在等结果的那一条。等着的时候不许再点第二下。 */
   busyId: string | null;
+  /** 写进作品了、状态却没记上的那几条。见 `STRANDED`。 */
+  stranded: readonly string[];
 };
+
+/**
+ * 作品写进去了、清单状态没记上——这句话必须说出来（裁决 Q9，`design.md §4.4` 的
+ * 安全退化落到界面上）。
+ *
+ * 两个库，一条写入链。链上挂着一次没收场的失败时，这一条的作品写入照发，但
+ * 「它到底落没落盘」已经不可知了，`adopted` 就不能记——记了就是撒谎。
+ * 而只字不提也不行：作者会以为这一条根本没动过。
+ *
+ * **不加跨库事务，不加本地补偿状态。**（§4.4 原文：「否则以后一定有人来加一个
+ * 跨库事务」。）作者按提示再点一次，那才是真正把两边对齐的路。
+ */
+const STRANDED =
+  "这一条已经写进作品了，但清单状态没记上；再点一次采纳会撞上「原文已变」。";
 
 /**
  * 一条条目在屏幕上的样子。判定已经算好，这里只是把它说出来、把出路摆出来。
@@ -243,6 +259,10 @@ function Item({
           </ul>
         )}
       </div>
+
+      {actions.stranded.includes(item.id) && (
+        <p className="mt-2 text-[12px] leading-5 text-[#9c4c4c]">{STRANDED}</p>
+      )}
 
       <div className="mt-2.5 flex flex-wrap gap-2">
         {verdict.outcome === "ready" && (
@@ -328,6 +348,7 @@ export function ChangeListPanel({
   const [itemsBySet, setItemsBySet] = useState<Record<string, ChangeItemView[]>>({});
   const [failure, setFailure] = useState<string | null>(null);
   const [awaiting, setAwaiting] = useState<Awaiting | null>(null);
+  const [stranded, setStranded] = useState<string[]>([]);
 
   const load = useCallback(async () => {
     const listed = await listChangeSets(threadId);
@@ -351,6 +372,7 @@ export function ChangeListPanel({
     setItemsBySet({});
     setFailure(null);
     setAwaiting(null);
+    setStranded([]);
     void (async () => {
       const result = await load();
       if (!live) return;
@@ -384,10 +406,19 @@ export function ChangeListPanel({
    *
    * 写入链是乐观的、没有单笔完成信号，所以这里不 `await` 一个不存在的 promise，
    * 而是等 `saveStatus` 落定（下面那个 effect）。
+   *
+   * 按下去那一刻链上就已经是 `error` 的，走的是另一条路：作品那一笔照发，但状态
+   * 不记。**不能等它「自愈」**——`writeQueue` 的 `handleSuccess` 会在下一笔成功时
+   * 把 `failed` 清掉、接着报 `saved`，骑着那一档记 `adopted` 等于拿别人的成功给
+   * 这一笔担保。见 `STRANDED`。
    */
   const adopt = (item: ChangeItemView, apply: ChangeApply) => {
     applyToWork(apply);
     flushWork();
+    if (saveStatus === "error") {
+      setStranded((prev) => (prev.includes(item.id) ? prev : [...prev, item.id]));
+      return;
+    }
     setAwaiting({ itemId: item.id, started: false });
   };
 
@@ -425,6 +456,7 @@ export function ChangeListPanel({
     discard,
     askAgain: onAskAgain,
     busyId: awaiting === null ? null : awaiting.itemId,
+    stranded,
   };
 
   if (failure !== null) {
