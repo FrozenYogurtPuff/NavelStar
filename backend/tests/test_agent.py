@@ -4,6 +4,8 @@ import asyncio
 import json
 import sqlite3
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -22,13 +24,21 @@ import backend.agent as agent_module
 from backend.app import create_app
 from backend.collab import load_history, save_round
 
+from .conftest import run_agui_dispatch
+
 
 def test_get_agent_thread_projects_rounds_without_changing_context_text(seeded: Path) -> None:
     context = "清单第一行\n特殊字符：{} []\n最后一行"
     save_round(
         seeded, thread_id="read-thread", round_id="read-round", focus={"id": "c1"},
         user_message="问题", context_text=context,
-        messages=[ModelResponse(parts=[ThinkingPart(content="内心独白"), TextPart(content="回答正文")])],
+        messages=[
+            ModelResponse(parts=[ThinkingPart(content="内心独白"), ToolCallPart(
+                tool_name="search_text", args={"keyword": "词"}, tool_call_id="call-1")]),
+            ModelRequest(parts=[ToolReturnPart(
+                tool_name="search_text", content={"found": True}, tool_call_id="call-1")]),
+            ModelResponse(parts=[TextPart(content="回答正文")]),
+        ],
         tool_calls=[{"name": "search_text", "arguments": {"keyword": "词"}, "result": {"found": True}}],
     )
     response = TestClient(create_app(seeded)).get(
@@ -46,9 +56,9 @@ def test_get_agent_thread_projects_rounds_without_changing_context_text(seeded: 
     assert body["rounds"][0]["contextText"] == context
     assert body["rounds"][0]["segments"] == [
         {"kind": "thinking", "text": "内心独白"},
-        {"kind": "text", "text": "回答正文"},
         {"kind": "tool", "name": "search_text", "args": {"keyword": "词"},
-         "result": {"found": True}, "callId": None},
+         "result": {"found": True}, "callId": "call-1"},
+        {"kind": "text", "text": "回答正文"},
     ]
     assert body["rounds"][0]["toolCalls"] == [{"name": "search_text", "args": {"keyword": "词"}, "result": {"found": True}}]
     assert body["rounds"][0]["assistantText"] == "回答正文"
@@ -137,6 +147,33 @@ def test_assistant_text_and_tool_calls_are_derived_from_the_same_segment_stream(
     )
 
 
+def test_readable_messages_never_take_tools_from_the_table(seeded: Path) -> None:
+    """`design.md` §3：`tool_call` 表只在 `messages_json` 读不出来时兜底。
+
+    这一轮 `messages_json` 读得出来、里面就是没有工具部件，表里却有一条 —— 拿表去补
+    是在编顺序：表里没有它在流中的位置，只能追加到末尾，界面上就成了「先说话后调工具」。
+    宁可这一轮不显示工具，也不显示一个假的位置。
+
+    证伪：把 `collab.load_thread` 里那个「流里没有工具段就补表里的」分支加回来，这条必须红。
+    """
+    save_round(
+        seeded, thread_id="no-fake-order", round_id="no-fake-order-round", focus={},
+        user_message="问题", context_text="",
+        messages=[ModelResponse(parts=[TextPart(content="只有一句话")])],
+        tool_calls=[{"name": "search_text", "arguments": {"keyword": "词"}, "result": {"found": True}}],
+    )
+    round_body = TestClient(create_app(seeded)).get(
+        "/agent/threads/no-fake-order", params={"package": str(seeded)}
+    ).json()["rounds"][0]
+    assert round_body["assistantTextUnavailable"] is False, "这一轮的 messages_json 是读得出来的"
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        assert conn.execute(
+            "SELECT count(*) FROM tool_call WHERE round_id='no-fake-order-round'"
+        ).fetchone()[0] == 1, "表里确实有一条，否则这条测的是「没有的东西找不到」"
+    assert round_body["segments"] == [{"kind": "text", "text": "只有一句话"}]
+    assert round_body["toolCalls"] == []
+
+
 def test_corrupt_messages_keep_round_and_mark_answer_unavailable(seeded: Path) -> None:
     save_round(seeded, thread_id="bad-answer", round_id="bad-round", focus={},
                user_message="问题", context_text="", messages=[],
@@ -202,41 +239,11 @@ def test_agent_chat_reports_unconfigured_model_without_500(seeded: Path, monkeyp
 
 
 def test_agui_dispatch_streams_tool_events_and_persists_tool_call(seeded: Path, monkeypatch) -> None:
-    """Keep the receive callable alive after the body; disconnect truncates the stream.
-
-    A fake ``http.disconnect`` is interpreted as a cancelled client by AG-UI and
-    yields only RUN_STARTED, so the second receive deliberately waits instead.
-    """
-    monkeypatch.setattr(agent_module, "configured_model", lambda: TestModel(call_tools=["search_text_tool"]))
-    body = json.dumps({
-        "threadId": "thread-e2e", "runId": "run-e2e",
-        "messages": [{"id": "msg", "role": "user", "content": "查正文"}],
-        "tools": [], "context": [], "forwardedProps": {"contextText": "【本轮上下文】焦点：第三章"},
-    }, ensure_ascii=False).encode()
-    receive_count = 0
-
-    async def receive() -> dict[str, object]:
-        nonlocal receive_count
-        receive_count += 1
-        if receive_count == 1:
-            return {"type": "http.request", "body": body, "more_body": False}
-        await asyncio.sleep(3600)
-        return {"type": "http.request", "body": b"", "more_body": False}
-
-    async def run() -> tuple[int, bytes]:
-        from starlette.requests import Request
-        request = Request({"type": "http", "method": "POST", "path": "/agent/chat",
-                           "headers": [], "query_string": b""}, receive)
-        response = await agent_module.dispatch(request, str(seeded), thread_id="thread-e2e",
-                                               now_time_id="t1", focus={})
-        chunks: list[str] = []
-        async for chunk in response.body_iterator:
-            chunks.append(chunk.decode() if isinstance(chunk, bytes) else chunk)
-        return response.status_code, "".join(chunks).encode()
-
-    status, stream = asyncio.run(run())
+    monkeypatch.setattr(agent_module, "configured_model", lambda: TestModel(call_tools=["search_text"]))
+    status, stream = run_agui_dispatch(seeded, "thread-e2e", "run-e2e", "查正文",
+                                       context_text="【本轮上下文】焦点：第三章")
     assert status == 200
-    assert {name for name in ("RUN_STARTED", "TOOL_CALL_RESULT", "RUN_FINISHED") if name in stream.decode()} == {
+    assert {name for name in ("RUN_STARTED", "TOOL_CALL_RESULT", "RUN_FINISHED") if name in stream} == {
         "RUN_STARTED", "TOOL_CALL_RESULT", "RUN_FINISHED"
     }
     with sqlite3.connect(seeded / "collab.sqlite3") as conn:
@@ -245,6 +252,78 @@ def test_agui_dispatch_streams_tool_events_and_persists_tool_call(seeded: Path, 
         row = conn.execute("SELECT user_message FROM round ORDER BY created_at DESC LIMIT 1").fetchone()
         assert row is not None and row[0] == "查正文"
         assert conn.execute("SELECT context_text FROM context_snapshot ORDER BY id DESC LIMIT 1").fetchone()[0] == "【本轮上下文】焦点：第三章"
+
+
+def test_tool_name_is_one_set_across_table_stream_and_summary_table(seeded: Path, monkeypatch) -> None:
+    """工具名只有一套：`tool_call` 表、有序流、`prd.md` §3 的摘要句式表。
+
+    这三处对不上不会报错，只会安静地降级 —— 界面上每一次调用都掉进「未登记的工具」
+    分支，后半句全空。所以这里跑一整轮生产 dispatch，把落表的名字和流里的名字直接
+    对起来比，再钉死它们就是 §3 那张表里的名字。
+
+    证伪：把 `agent._register_tools` 的 `name=` 去掉（吃 pydantic-ai 拿函数名当工具名
+    的默认值），注册名变回 `search_text_tool`，这条必须红。
+    """
+    monkeypatch.setattr(agent_module, "configured_model", lambda: TestModel(call_tools=["search_text"]))
+    status, _stream = run_agui_dispatch(seeded, "names", "run-names", "查正文")
+    assert status == 200
+
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        table_names = [row[0] for row in conn.execute("SELECT tool_name FROM tool_call ORDER BY id")]
+    assert table_names == ["search_text"], "落表的名字来自 AgentDeps.call"
+
+    thread = TestClient(create_app(seeded)).get(
+        "/agent/threads/names", params={"package": str(seeded)}
+    )
+    assert thread.status_code == 200, f"这一轮没落盘，先看 dispatch 为什么没跑通：{thread.text[:200]}"
+    stream_names = [segment["name"] for round_body in thread.json()["rounds"]
+                    for segment in round_body["segments"] if segment["kind"] == "tool"]
+
+    assert stream_names == table_names, (
+        f"表里是 {table_names}，有序流里是 {stream_names}；"
+        "流里的名字来自 messages_json 的 ToolCallPart.tool_name，即注册名"
+    )
+
+
+def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, monkeypatch) -> None:
+    """五个工具全都要对得上，不只是被 dispatch 测试跑到的那一个。
+
+    左边是模型看见的注册名（`ToolCallPart.tool_name` 就是它），从生产 agent 真发一轮
+    取；右边是包装函数写进 `tool_call` 表的名字，逐个真调一次取。两边都不抄常量。
+
+    证伪：任一个 `target.tool(fn, name=...)` 去掉 `name=`（吃函数名默认值），这条必须红。
+    """
+    from backend.storage import load_work
+
+    observed: dict[str, list[str]] = {}
+
+    async def stream_function(_messages, agent_info):
+        observed["registered"] = [tool.name for tool in agent_info.function_tools]
+        yield "回答"
+
+    monkeypatch.setattr(agent_module, "configured_model", lambda: __import__(
+        "pydantic_ai.models.function", fromlist=["FunctionModel"]
+    ).FunctionModel(stream_function=stream_function))
+    run_agui_dispatch(seeded, "names-all", "run-names-all", "问")
+
+    cases: list[tuple[Any, dict[str, Any]]] = [
+        (agent_module.search_text_tool, {"keyword": "夜"}),
+        (agent_module.read_chapter_tool, {"chapter_id": "c1"}),
+        (agent_module.read_setting_card_tool, {"title_or_id": "s1"}),
+        (agent_module.read_plan_node_tool, {"id_or_keyword": "p1"}),
+        (agent_module.read_material_tool, {"id_or_keyword": "m1"}),
+    ]
+    recorded: list[str] = []
+    for function, arguments in cases:
+        deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id=None, focus={})
+        function(SimpleNamespace(deps=deps), **arguments)
+        recorded.extend(call["name"] for call in deps.tool_calls)
+
+    assert recorded == ["search_text", "read_chapter", "read_setting_card",
+                        "read_plan_node", "read_material"], "prd.md §3 按这五个名字写死了摘要句式"
+    assert sorted(observed["registered"]) == sorted(recorded), (
+        f"模型看见的是 {observed['registered']}，落表的是 {recorded}"
+    )
 
 
 def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: Path, monkeypatch) -> None:
@@ -350,31 +429,7 @@ def test_server_history_is_loaded_in_chronological_order_and_sent_to_model(
         "pydantic_ai.models.function", fromlist=["FunctionModel"]
     ).FunctionModel(stream_function=stream_function)
     monkeypatch.setattr(agent_module, "configured_model", lambda: function_model)
-    body = json.dumps({
-        "threadId": "history", "runId": "r3",
-        "messages": [{"id": "u3", "role": "user", "content": "第三问"}],
-        "tools": [], "context": [], "forwardedProps": {},
-    }).encode()
-    sent = False
-
-    async def receive():
-        nonlocal sent
-        if not sent:
-            sent = True
-            return {"type": "http.request", "body": body, "more_body": False}
-        await asyncio.sleep(3600)
-        return {"type": "http.request", "body": b"", "more_body": False}
-
-    async def run():
-        from starlette.requests import Request
-        request = Request({"type": "http", "method": "POST", "path": "/agent/chat",
-                           "headers": [], "query_string": b""}, receive)
-        response = await agent_module.dispatch(request, str(seeded), thread_id="history",
-                                               now_time_id="t1", focus={})
-        async for _ in response.body_iterator:
-            pass
-
-    asyncio.run(run())
+    run_agui_dispatch(seeded, "history", "r3", "第三问")
     rendered = repr(observed["messages"])
     assert rendered.index("第一问") < rendered.index("第一答")
     assert rendered.index("第一答") < rendered.index("第二问")

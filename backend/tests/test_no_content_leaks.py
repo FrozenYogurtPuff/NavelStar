@@ -6,7 +6,6 @@ manuscript" is worth nothing on its own; these tests are how the rule is held.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import sqlite3
@@ -25,6 +24,8 @@ from backend.storage import (
     sample_seed,
     seed_package,
 )
+
+from .conftest import run_agui_dispatch
 
 BACKEND = Path(__file__).resolve().parents[1]
 
@@ -220,35 +221,9 @@ def test_thread_read_with_thinking_and_tool_segments_carries_no_key(seeded: Path
     write_provider("http://stub.local/v1", sentinel, ["demo"])
     assert sentinel in user_settings_path().read_text(encoding="utf-8"), "哨兵没进配置，这条测不出东西"
 
-    monkeypatch.setattr(agent_module, "configured_model", lambda: TestModel(call_tools=["search_text_tool"]))
-    body = json.dumps({
-        "threadId": "leak-thread", "runId": "leak-run",
-        "messages": [{"id": "m", "role": "user", "content": "查正文"}],
-        "tools": [], "context": [], "forwardedProps": {"contextText": "焦点：第三章"},
-    }, ensure_ascii=False).encode()
-    receive_count = 0
-
-    async def receive() -> dict[str, object]:
-        # 与 test_agent.py 的 dispatch 测试同因：请求体之后必须挂着，
-        # 伪造的 http.disconnect 会被 AG-UI 当成客户端取消，流会被截断。
-        nonlocal receive_count
-        receive_count += 1
-        if receive_count == 1:
-            return {"type": "http.request", "body": body, "more_body": False}
-        await asyncio.sleep(3600)
-        return {"type": "http.request", "body": b"", "more_body": False}
-
-    async def run() -> None:
-        from starlette.requests import Request
-        request = Request({"type": "http", "method": "POST", "path": "/agent/chat",
-                           "headers": [], "query_string": b""}, receive)
-        response = await agent_module.dispatch(request, str(seeded), thread_id="leak-thread",
-                                               now_time_id=None, focus={})
-        async for _chunk in response.body_iterator:
-            pass
-
+    monkeypatch.setattr(agent_module, "configured_model", lambda: TestModel(call_tools=["search_text"]))
     caplog.set_level(logging.DEBUG)
-    asyncio.run(run())
+    run_agui_dispatch(seeded, "leak-thread", "leak-run", "查正文", context_text="焦点：第三章")
 
     save_round(
         seeded, thread_id="leak-thread", round_id="leak-thinking-round", focus={},

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import json
 import re
 from pathlib import Path
 
@@ -22,6 +24,45 @@ def seeded(tmp_path: Path) -> Path:
 @pytest.fixture
 def seed() -> dict:
     return sample_seed()
+
+
+def run_agui_dispatch(package: Path, thread_id: str, run_id: str, user_message: str,
+                      context_text: str = "", focus: dict | None = None) -> tuple[int, str]:
+    """Drive one AG-UI round through the production dispatch path and return the stream.
+
+    Keep the receive callable alive after the body; disconnect truncates the stream.
+    A fake ``http.disconnect`` is interpreted as a cancelled client by AG-UI and
+    yields only RUN_STARTED, so the second receive deliberately waits instead.
+    """
+    import backend.agent as agent_module
+
+    body = json.dumps({
+        "threadId": thread_id, "runId": run_id,
+        "messages": [{"id": "msg", "role": "user", "content": user_message}],
+        "tools": [], "context": [], "forwardedProps": {"contextText": context_text},
+    }, ensure_ascii=False).encode()
+    receive_count = 0
+
+    async def receive() -> dict[str, object]:
+        nonlocal receive_count
+        receive_count += 1
+        if receive_count == 1:
+            return {"type": "http.request", "body": body, "more_body": False}
+        await asyncio.sleep(3600)
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def run() -> tuple[int, str]:
+        from starlette.requests import Request
+        request = Request({"type": "http", "method": "POST", "path": "/agent/chat",
+                           "headers": [], "query_string": b""}, receive)
+        response = await agent_module.dispatch(request, str(package), thread_id=thread_id,
+                                               now_time_id="t1", focus=focus if focus is not None else {})
+        chunks: list[str] = []
+        async for chunk in response.body_iterator:
+            chunks.append(chunk.decode() if isinstance(chunk, bytes) else chunk)
+        return response.status_code, "".join(chunks)
+
+    return asyncio.run(run())
 
 
 def work_keys_from_types_ts() -> set[str]:

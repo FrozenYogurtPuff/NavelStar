@@ -181,14 +181,6 @@ def load_thread(package: str | Path, thread_id: str) -> dict[str, Any] | None:
                          "result": tool["result"], "callId": None}
                         for tool in table_tools
                     ]
-                elif not any(segment.get("kind") == "tool" for segment in segments):
-                    # Older rounds may have persisted tool rows without the
-                    # corresponding tool parts in messages_json.
-                    segments.extend(
-                        {"kind": "tool", "name": tool["name"], "args": tool["args"],
-                         "result": tool["result"], "callId": None}
-                        for tool in table_tools
-                    )
                 tools, assistant_text = _segments_projections(segments)
                 result.append({
                     "id": row["id"],

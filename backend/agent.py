@@ -46,11 +46,18 @@ def _get_agent() -> Any:
 
 
 def _register_tools(target: Any) -> None:
-    target.tool(search_text_tool)
-    target.tool(read_chapter_tool)
-    target.tool(read_setting_card_tool)
-    target.tool(read_plan_node_tool)
-    target.tool(read_material_tool)
+    """工具名显式写出来，不吃 pydantic-ai 拿函数名当工具名的默认值。
+
+    这一套名字有三个读者，必须是同一套：`AgentDeps.call` 写进 `tool_call` 表的名字、
+    `messages_json` 里 `ToolCallPart.tool_name`（回合卡的有序流从这里取）、以及
+    `prd.md` §3 按名字写死的摘要句式表。默认值是函数名 `*_tool`，与前两者一比就差
+    一个后缀，界面上每次调用都会掉进「未登记的工具」分支、后半句全空。
+    """
+    target.tool(search_text_tool, name="search_text")
+    target.tool(read_chapter_tool, name="read_chapter")
+    target.tool(read_setting_card_tool, name="read_setting_card")
+    target.tool(read_plan_node_tool, name="read_plan_node")
+    target.tool(read_material_tool, name="read_material")
 
 
 def search_text_tool(ctx: RunContext[AgentDeps], keyword: str, chapter_ids: list[str] | None = None) -> dict[str, Any]:
