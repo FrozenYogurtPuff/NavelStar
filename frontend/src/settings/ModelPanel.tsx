@@ -1,11 +1,20 @@
 import { useEffect, useRef, useState } from "react";
-import { fetchProviderModels, saveProvider, type ModelSettings } from "../api/settings";
+import {
+  deleteProviderProfile,
+  fetchProviderModels,
+  saveProvider,
+  switchProviderProfile,
+  type ModelSettings,
+} from "../api/settings";
 import { Glyph } from "../ui";
 import {
+  ACTIVE_PROFILE_FALLBACK_NOTE,
   activeProfileOf,
   apiKeyForProvider,
+  KEY_NOT_NEEDED,
   keyPlaceholder,
   modelPool,
+  newProfile,
   OTHER_PROVIDER_KEY_NOTE,
   SAVED_NOTICE_MS,
   showsOtherProviderKeyNote,
@@ -70,6 +79,16 @@ export function ModelPanel() {
   const [fetching, setFetching] = useState<Fetching>({ state: "idle" });
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
+  /*
+    切档 / 新建 / 删除这三条路失败时那一句。
+
+    **和保存那个槽分开。** 保存成功那句几秒后自己撤掉，共用一个槽的话，一次失败的
+    删除会被上一次保存留下的定时器顺手清掉——报错消失之后作者看到的是一块空白，
+    而那一档还在。这里一个定时器都没有。
+  */
+  const [profileFailure, setProfileFailure] = useState<string | null>(null);
+  /** 三条路都会发写请求。同一时间只许有一条在路上，否则两次删除会互相盖掉结果。 */
+  const [switching, setSwitching] = useState(false);
 
   /*
     每读回来一份新的，草稿就跟着它重来一遍。
@@ -144,12 +163,106 @@ export function ModelPanel() {
     setFetching({ state: "failed", reason: result.reason });
   };
 
-  const save = async () => {
-    if (saving) return;
+  /*
+    切到另一档。
+
+    **只发 id，不发任何一档的内容**（合同 §4）。切换成功之后重新读**共用的那一份**
+    ——右下角那个「这本书用哪个模型」订阅的就是它，新那一档的启用池在这一句之后立刻
+    出现在下拉里，不刷新页面。这里没有第二条通往选择器的路：不许在选择器那边补轮询、
+    补定时器、补 `focus` 重读，也不许拿 `key` 把它整个重挂一遍。
+
+    失败那一句来自 `PROFILE_SWITCH_FAILED`——这条路后端只回 `{saved:false}`，没有
+    `reason`（合同 §4 对 §5 的不对称）。
+  */
+  const switchTo = async (profileId: string) => {
+    if (switching || profileId === load?.activeProfile) return;
+    setSwitching(true);
+    setProfileFailure(null);
+    const result = await switchProviderProfile(profileId);
+    if (result.ok) {
+      await reloadModelSettings();
+    } else {
+      setProfileFailure(result.reason);
+    }
+    setSwitching(false);
+  };
+
+  /*
+    新建一档。
+
+    后端没有单独的「创建」路由：**拿一个还不存在的 `profileId` 去 PUT 就是新建**
+    （合同 §3）。id 和名字都在这一侧先算好，两者都要和现有的错开——两档同名时作者
+    只能靠位置认，而按位置认正是这一版要拔掉的东西。
+
+    建完还要再切一次：PUT 只写那一档，**不动 active 指针**。少这一步，作者点了
+    「新建档案」之后屏幕上多出一行，而他编辑的还是原来那一档。
+  */
+  const create = async () => {
+    if (switching || load === null) return;
+    setSwitching(true);
+    setProfileFailure(null);
+    const draft = newProfile(load.profiles);
+    const result = await saveProvider({
+      profileId: draft.id,
+      name: draft.name,
+      baseUrl: "",
+      // 新的一档从没有 key 开始。**不是 `null`**：`null` 的意思是「不动磁盘上那一份」，
+      // 而这一档磁盘上还什么都没有。
+      apiKey: "",
+      enabledModels: [],
+      keyless: false,
+    });
+    if (result.ok) {
+      const switched = await switchProviderProfile(draft.id);
+      if (!switched.ok) setProfileFailure(switched.reason);
+      await reloadModelSettings();
+    } else {
+      setProfileFailure(result.failure.detail);
+    }
+    setSwitching(false);
+  };
+
+  /*
+    删掉一档。
+
+    删的是当前那一档时，新的 active 是**后端挑的**（合同 §5：移到剩下的第一个），
+    这一侧不再自己挑一次——两处各挑一次，迟早挑出两个不一样的答案。所以这里只是
+    重新读一遍。
+
+    「至少要留一个档案」那条规则**不在这一侧复制**：按钮不按剩几档去禁用，失败时把
+    后端那句话原样显示。复制一份，规则改了这边不知道，作者看到的是两个不一致的说法。
+  */
+  const remove = async (profileId: string) => {
+    if (switching) return;
+    setSwitching(true);
+    setProfileFailure(null);
+    const result = await deleteProviderProfile(profileId);
+    if (result.ok) {
+      await reloadModelSettings();
+    } else {
+      setProfileFailure(result.reason);
+    }
+    setSwitching(false);
+  };
+
+  /*
+    `keylessNow` 是这一次要写下去的那一位；不给就沿用**后端说的**那一位。
+
+    「无需 key」的勾选框走的就是这条路：勾一下等于保存一次。**这一侧不留一份「我以为
+    的 keyless」**——勾上去之后屏幕上那个勾来自重新读回来的 `profiles[].keyless`，
+    没写成功就不会变。做成本地状态的话，一次失败的保存会留下一个勾着的框和一档仍然
+    需要 key 的档案。
+  */
+  const save = async (keylessNow: boolean = keyless) => {
+    if (saving || switching) return;
     setSaving(true);
     stopDismissal();
     setNotice(null);
+    setProfileFailure(null);
     const result = await saveProvider({
+      // 写**当前这一档**，按 id。缺省的话后端也写当前那一档，但那是它那一侧的默认；
+      // 这一侧手里已经有稳定 id 了，就别把「改哪一档」这件事交给一个默认值。
+      profileId: active?.id ?? null,
       baseUrl,
       // 同一条规则。存下来的那把 key 是和地址绑在一起的：地址换了还留着它，
       // 之后**每一次**对话都会拿着上一个服务商的密钥去连新的那个。
@@ -160,7 +273,7 @@ export function ModelPanel() {
         处理，一档本来「无需 key」的档案会在作者只是改了个模型勾选之后被悄悄翻回
         「需要 key」——而界面上什么都不会变（合同 §3）。
       */
-      keyless,
+      keyless: keylessNow,
     });
     if (result.ok) {
       setNotice({ kind: "saved" });
@@ -189,6 +302,80 @@ export function ModelPanel() {
         </p>
       )}
 
+      {/*
+        档案列表。**老响应里没有 `profiles` 时整段不出现**（解析成 `[]`）：与其画一个
+        空列表和一个「新建档案」按钮，让作者去点一个这台后端还不认识的路由，不如什么
+        都不说。界面可以少说，不能错说。
+      */}
+      {load !== null && load.profiles.length > 0 && (
+        <div>
+          <div className="mb-2 flex items-center justify-between gap-3">
+            <span className="text-[13px] font-medium text-[#3f3934]">服务商档案</span>
+            <button
+              type="button"
+              onClick={() => void create()}
+              disabled={switching}
+              className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#b5aca2]"
+            >
+              <Glyph name="plus" />
+              新建档案
+            </button>
+          </div>
+
+          {profileFailure !== null && (
+            /* 一个定时器都没有：这一句留着，直到作者再动一次。 */
+            <p role="status" className="mb-2 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[13px] leading-5 text-[#9a5a00]">
+              {profileFailure}
+            </p>
+          )}
+
+          <ul aria-label="服务商档案" className="space-y-1">
+            {load.profiles.map((profile) => (
+              <li key={profile.id} className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-[#f5f1eb]">
+                <label className="flex min-w-0 flex-1 items-center gap-2 text-[13px] text-[#3f3934]">
+                  <input
+                    type="radio"
+                    /*
+                      **一组单选，不是一排「切换」按钮。** 「当前用的是哪一档」是一个
+                      单选的事实，作者一眼要能看出来；一排长得一样的按钮只能靠位置认。
+                      切档不带草稿：换的是一整档配置，下面那些框跟着新的一档重来。
+                    */
+                    name="provider-profile"
+                    checked={profile.id === load.activeProfile}
+                    onChange={() => void switchTo(profile.id)}
+                    disabled={switching}
+                  />
+                  <span className="truncate">{profile.name}</span>
+                  {/*
+                    §6.2：后端说它是回退挑的，就在**那一行旁边**说出来。挂在面板顶上
+                    的一句话作者读不出是哪一档，而这件事的全部内容就是「哪一档」。
+                  */}
+                  {profile.id === load.activeProfile && load.activeProfileFallback && (
+                    <span role="status" className="shrink-0 text-[12px] leading-4 text-[#9a5a00]">
+                      {ACTIVE_PROFILE_FALLBACK_NOTE}
+                    </span>
+                  )}
+                </label>
+                <button
+                  type="button"
+                  onClick={() => void remove(profile.id)}
+                  disabled={switching}
+                  /*
+                    名字进按钮的可及名。**不许做成一排都叫「删除」**：那样测试只能
+                    `getAllByRole(...)[i]` 去点，而「第 i 个是哪一档」这件事源码单方面
+                    就能改掉——守卫等于没守。作者用读屏时听到的也是同一句话。
+                  */
+                  aria-label={`删掉档案「${profile.name}」`}
+                  className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-2 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#b5aca2]"
+                >
+                  删除
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <Field label="Base URL">
         <input
           value={baseUrl}
@@ -214,10 +401,33 @@ export function ModelPanel() {
             圆点是**纯展示层**，个数写死，和真 key 的长度无关（`keyPlaceholder`）。
           */
           placeholder={keyPlaceholder(load?.apiKey.configured ?? false, keyless)}
+          /*
+            勾了「无需 key」就填不进去。**不是把框藏起来**：藏掉之后作者看不出这一档
+            为什么不用填，取消勾选时那一格又凭空冒出来。留在原地、锁上、并在
+            placeholder 里说清楚保存时会发生什么。
+          */
+          disabled={keyless}
           aria-label="API key"
           autoComplete="off"
-          className="w-full rounded-lg border border-[#d8cfc4] bg-white px-3 py-2 text-[13px] text-[#3f3934] outline-none placeholder:text-[#b5aca2]"
+          className="w-full rounded-lg border border-[#d8cfc4] bg-white px-3 py-2 text-[13px] text-[#3f3934] outline-none placeholder:text-[#b5aca2] disabled:bg-[#f2ede6] disabled:text-[#a1968b]"
         />
+        {/*
+          「无需 key」就落在 key 这一栏旁边——它说的是这一格的事，隔一屏放着作者不会
+          把两件事连起来。
+
+          **`checked` 来自后端返回的 `profiles[].keyless`，不是本地状态**：勾一下等于
+          保存一次，没写成功这个勾就不会动。留一份本地的话，一次失败的保存会留下一个
+          勾着的框和一档仍然需要 key 的档案，而两者长得一模一样。
+        */}
+        <label className="mt-2 flex items-center gap-2 text-[13px] text-[#5c554e]">
+          <input
+            type="checkbox"
+            checked={keyless}
+            disabled={saving || switching || active === null}
+            onChange={(event) => void save(event.target.checked)}
+          />
+          {KEY_NOT_NEEDED}
+        </label>
         {/*
           常驻，不是 toast：作者可能先改地址、去别处翻一遍新 key、几分钟后才回来。
           一句只出现两秒的提示在他回来时什么都不剩，而输入框里那串圆点还挂着——
