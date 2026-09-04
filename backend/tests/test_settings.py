@@ -399,6 +399,37 @@ def test_keyless_profile_can_fetch_models_without_key(monkeypatch, tmp_path: Pat
     assert seen["api_key"] == "-"
 
 
+def test_keyless_profile_model_fetch_never_uses_environment_key(monkeypatch, tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    import openai
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("OPENAI_API_KEY", "leaked")
+    package = tmp_path / "book.navelstar"; seed_package(package)
+    client = TestClient(create_app(package))
+    client.put("/settings/provider", json={"profileId": "ollama", "baseUrl": "http://ollama/v1", "apiKey": "secret", "enabledModels": [], "keyless": True})
+    seen: dict[str, object] = {}
+    class Models:
+        async def list(self): return SimpleNamespace(data=[])
+    def factory(**kwargs):
+        seen.update(kwargs)
+        return type("Client", (), {"models": Models()})()
+    monkeypatch.setattr(openai, "AsyncOpenAI", factory)
+    assert client.post("/settings/provider/models", json={"profileId": "ollama", "baseUrl": "http://ollama/v1"}).json() == {"models": []}
+    assert seen["api_key"] == "-"
+    assert all("leaked" not in repr(value) for value in seen.values())
+
+
+def test_keyless_profile_survives_app_restart(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = tmp_path / "book.navelstar"; seed_package(package)
+    client = TestClient(create_app(package))
+    client.put("/settings/provider", json={"profileId": "ollama", "baseUrl": "http://ollama/v1", "apiKey": "secret", "enabledModels": [], "keyless": True})
+    restarted = TestClient(create_app(package))
+    profiles = {item["id"]: item for item in restarted.get("/settings/model").json()["profiles"]}
+    assert profiles["ollama"]["keyless"] is True
+
+
 def test_models_request_uses_saved_key_when_omitted(monkeypatch, tmp_path: Path) -> None:
     from types import SimpleNamespace
 
@@ -554,6 +585,20 @@ def test_normalize_does_not_write_legacy_file_or_add_fields_to_disk(tmp_path: Pa
     normalized = normalize_user_settings(json.loads(path.read_text(encoding="utf-8")))
     assert normalized["profiles"][0]["keyless"] is False
     assert path.read_text(encoding="utf-8") == original
+
+
+def test_model_view_reports_active_profile_fallback(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = tmp_path / "book.navelstar"; seed_package(package)
+    config = tmp_path / "config"; config.mkdir()
+    (config / "settings.json").write_text(json.dumps({
+        "version": 2,
+        "activeProfile": "missing",
+        "profiles": [{"id": "first", "name": "First", "baseUrl": "http://first", "apiKey": "", "enabledModels": []}],
+    }), encoding="utf-8")
+    body = TestClient(create_app(package)).get("/settings/model").json()
+    assert body["activeProfile"] == "first"
+    assert body["activeProfileFallback"] is True
 
 
 @pytest.mark.parametrize(
