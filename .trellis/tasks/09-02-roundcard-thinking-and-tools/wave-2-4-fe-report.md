@@ -243,6 +243,9 @@ SSE 流里喂的是 `{"chapter_id":"c3","paragraph_start":5,"paragraph_end":105}
 
 ### 判据 6 · 未登记的工具不编话
 
+> **这一条的「绿」在 r1 评审里被推翻了**（守卫不咬，不是实现错）。原文保留在下面，
+> 更正与补法见文末〈r1 评审发现与补法（2026-09-04）〉。
+
 **处置：绿（`9888e9f`）。** `CollabThread.test.tsx:326-337`：喂一个
 `name: "some_new_tool"` 的调用，卡片渲染出 `· 工具：some_new_tool`，不渲染任何后半句，
 不抛异常（同一轮的回答仍然画得出来）。函数级证伪见 `wave-3-report.md` 判据 6。
@@ -401,3 +404,102 @@ npm run build
 
 `.trellis/tasks/09-01-provider-profiles` 波 3 前端与 change-list 前端均**未开工**，
 等评审结论与派工。
+
+## r1 评审发现与补法（2026-09-04）
+
+评审报告 `wave-5-fe-review.md`（`01ad0ea`，基线锁 `9888e9f`）判两条必须改。两条都
+**不是实现错**，是**守卫不咬**：我上面把它们记成绿，是因为我拿「有一条关于它的
+断言」当成了「有一条守得住它的断言」。上面的原文一个字不动，更正写在这里。
+
+### 判据 6 · 上面那个「绿」不成立
+
+**上面的证据缺什么。** 我给的证据是「渲染出 `· 工具：some_new_tool`，不渲染任何
+后半句」，但测试里只有两条断言：工具名在、回答在。**「不渲染后半句」从头到尾没有
+被断言过。** 测试的名字（「不编一句后半句」）承诺了一个它不提供的守卫——这比没有
+这条测试更糟，因为读的人会以为这里守着。函数级那条（`toolSummary.test.ts` 的
+「returns null」）顶不了：洞在**渲染**这一层，`ToolLine` 完全可以拿到 `null` 再自己
+编一句。
+
+**评审的实测。** w7:p1 与 be 各自把 `ToolLine` 的条件渲染换成无条件的
+`summary ?? "…"`，`CollabThread.test.tsx` **20 passed**，全量 **1109 passed**，一处
+不红。
+
+**补法。** `CollabThread.tsx:406` 的工具行外壳加 `data-testid="round-tool"`，
+测试改成钉**整块文本相等**，而不是钉某个具体兜底词不存在——后者换个词就绕过去了：
+
+```ts
+expect(screen.getByTestId("round-tool").textContent).toBe("· 工具：some_new_tool");
+```
+
+**新证伪。** 把 `CollabThread.tsx:408-410` 换成无条件渲染
+`{summary ?? "已完成一次工具调用"}`，`CollabThread.test.tsx:354` 变红：
+
+```text
+AssertionError: expected '· 工具：some_new_tool已完成一次工具调用' to be '· 工具：some_new_tool'
+❯ src/agent/CollabThread.test.tsx:354:58
+```
+
+同一次变异下其余 20 条全绿——判据 5 那条工具摘要测试认得出 `read_chapter`，走不到
+兜底分支，所以它本来也守不住这件事。已用 `cp` 备份/还原，无残留。
+
+### 顺序 · tool 与 text 的相对次序原来没有守卫
+
+**上面的证据缺什么。** 我把「按 kind 排序 segments」那条证伪当成了顺序守卫的证据。
+它确实变红，但**红的原因是排序顺手把 thinking 也挪了**，咬住它的是判据 2/2-bis 的
+块数断言（`:272` / `:289` / `:311`）。thinking 一个不动、只把相邻的 tool 和 text
+对调，全量 **1109 passed**，一处不红。顺序是这一轮要给作者看的那条信息本身，不是
+视觉细节，不能靠「排序总会碰到 thinking」这种巧合来守。
+
+**补法。** 新增 `CollabThread.test.tsx:357-379`「三种段一律按发生序落在 DOM 里」：
+喂 `text → thinking → tool → text`，用 `compareDocumentPosition` 把四个节点按 DOM
+先后重排，比标签序。**一条覆盖三种段**，而不是三条各管一段。不用整页 `textContent`
+的子串索引：同一字符串在正文摘要和展开区里可能各有一份，挑中哪一份说不准。
+
+**新证伪。** 在 `groupSegments` 返回前把相邻的 tool/text 对调、thinking 一个不动，
+`CollabThread.test.tsx:378` 变红：
+
+```text
+AssertionError: expected [ '正文一', '思考', '正文二', '工具' ] to deeply equal [ '正文一', '思考', '工具', '正文二' ]
+❯ src/agent/CollabThread.test.tsx:378:7
+```
+
+同一次变异下判据 2 / 2-bis / 3 那三条**全绿**——正是「块数守卫顶不了顺序守卫」的
+现场证据。已用 `cp` 备份/还原，无残留。
+
+### 两条建议项
+
+- **S1 · remount 那句注释是错的，而且有两份。** `CollabThread.tsx:82` 的 `key` 只有
+  `threadId`，`lookupChapterName` 不在任何 `useMemo`/`useEffect` 的依赖数组里，只是
+  一路传到 `ToolLine` 被调用——换个函数身份既不换 runtime 也不重跑 effect。
+  `useCallback` 留着，但两处注释（`CollabThread.tsx:51-66` 的 prop 文档、
+  `VariantAWrite.tsx:887-890`）都改成真实理由：图的是身份稳定，为的是哪天下游加
+  `memo`、或者有人把它写进依赖数组的那一天。prop 文档那份更要紧——它是写给后来的
+  调用方看的指令，错的理由会被照着执行。
+- **S2 · `design.md` §4.4 按 Q1(b) 留痕更新。** 原文写的是 thinking「每块一个，不
+  合并」，实现走的是相邻合并。这是 w7:p1 的裁决造成的漂移，不是实现跑偏。按
+  「被推翻的方案要留一句」办：删线保留原文 + 写明 2026-09-04 改的、为什么改（相邻
+  短段本来就是一次想，被流式切开是实现细节，拆成两块等于把 delta 分片画给作者看）。
+
+### 返工验证
+
+改动在本文件所在的这次提交里，含 `CollabThread.tsx` / `CollabThread.test.tsx` /
+`VariantAWrite.tsx` / `design.md` / 本文件。返工后在干净树上跑全量
+`cd frontend && npm run verify`，`exit 0`：
+
+```text
+npm run api:check
+src/api/schema.ts matches the backend's OpenAPI document.
+
+npm run typecheck
+通过
+
+npm run test:run
+Test Files  47 passed (47)
+     Tests  1110 passed (1110)
+
+npm run build
+✓ built in 1.61s
+```
+
+1109 → 1110，多的一条就是上面那条顺序守卫；判据 6 是在原有那条测试上补断言，不
+增加条数。`backend/**` 未触碰，`schema.ts` 未手改、`api:generate` 未跑。

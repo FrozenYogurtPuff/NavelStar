@@ -51,9 +51,13 @@ export type CollabThreadProps = {
   /**
    * 工具摘要里的 `{章节名}` —— 拿 `chapter_id` 到**已加载的作品树**里换。
    *
-   * 由外面传进来而不是在这一层查：这一格不该知道作品树长什么样。传进来的函数
-   * 要**稳定**（`useCallback`/`useMemo` 包一层）：`CollabThread` 靠 `key` 换
-   * runtime，每次渲染造个新函数只会多一次无谓重挂。
+   * 由外面传进来而不是在这一层查：这一格不该知道作品树长什么样。
+   *
+   * 传进来的函数**建议**用 `useCallback` 包一层，但理由**不是**「不包就会重挂」：
+   * `PinnedThread` 的 `key` 只有 `threadId`（`:82`），runtime 那个 memo 也只依赖
+   * `threadId`；这个回调不在任何依赖数组里，只是一路传到 `ToolLine` 被调用。换个
+   * 函数身份既不换 runtime 也不重跑 effect。包一层图的是**身份稳定**——哪天下游
+   * 加了 `memo`、或者有人把它写进某个依赖数组，稳定身份是那时候不出事的前提。
    *
    * **代价（`design.md` §4.3）：显示的是「现在」的章节名。** 作者改过章名之后
    * 回看历史轮次，看到的是新名字，不是当时的名字。这是有意的——另一条路要把章名
@@ -396,7 +400,10 @@ function ToolLine({
 }) {
   const summary = toolSummary(tool.name, parseToolArgs(tool.args), lookupChapterName);
   return (
-    <div className="mt-1.5">
+    // `data-testid` 是留给守卫的把手。判据 6 要钉的是「认不出来时这一格里**只有**
+    // 工具名」，而「只有」得整块一起看：断言某个具体兜底词不存在，换个词就绕过去
+    // 了，测试还照样绿。整块文本相等则是任何一句兜底都会撞上。
+    <div className="mt-1.5" data-testid="round-tool">
       <div className="text-[12px] leading-5 text-[#75695f]">· 工具：{tool.name}</div>
       {summary !== null && (
         <div className="pl-3 text-[12px] leading-5 text-[#a0958a]">{summary}</div>

@@ -884,8 +884,10 @@ function CollabTab({
   // 章节名——作者改过章名之后回看历史轮次看到的是新名字（`design.md` §4.3 记着
   // 这么做的代价，别当成 bug 去「修」）。
   //
-  // `useCallback` 不是可有可无的：`CollabThread` 靠 `key` 换 runtime，每次渲染
-  // 递一个新函数进去等于让下面白重挂一遍。
+  // `useCallback` 包一层图的是身份稳定，**不是**因为不包会让 `CollabThread` 重挂：
+  // 那边的 runtime 和 `key` 都只看 `threadId`，这个回调不在任何依赖数组里，换个
+  // 身份既不换 runtime 也不重跑 effect。哪天下游加了 `memo`、或者有人把它写进某个
+  // 依赖数组，稳定身份才是那时候不出事的前提。
   const chapters = session.planWork.chapters;
   const lookupChapterName = useCallback(
     (chapterId: string) => chapters.find((item) => item.id === chapterId)?.title ?? null,

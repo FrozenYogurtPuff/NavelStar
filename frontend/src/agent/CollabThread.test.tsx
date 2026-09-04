@@ -259,6 +259,21 @@ describe("回合卡按发生顺序摊开这一轮", () => {
     return screen.queryAllByRole("button", { name: /思考/ });
   }
 
+  /**
+   * 把这几个节点**按它们在 DOM 里的先后**重排，返回标签序。
+   *
+   * 用 `compareDocumentPosition` 而不是在整页 `textContent` 里比子串位置：同一个
+   * 字符串在正文摘要和展开区里可能各有一份，子串索引挑中哪一份说不准，测试就不
+   * 是在钉顺序了。传进来的顺序不影响结果——结果是从 DOM 里读出来的。
+   */
+  function domOrder(labelled: readonly (readonly [string, HTMLElement])[]): string[] {
+    return [...labelled]
+      .sort(([, a], [, b]) =>
+        (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 ? -1 : 1,
+      )
+      .map(([label]) => label);
+  }
+
   it("判据 2 · 想 → 调工具 → 再想，是两块思考不是一块", async () => {
     // 合并成一块就把「调工具之前想的」和「调完之后想的」抹成了一件事——而作者要
     // 看的恰恰是这两者的分别。
@@ -334,6 +349,33 @@ describe("回合卡按发生顺序摊开这一轮", () => {
 
     expect(screen.getByText("· 工具：some_new_tool")).toBeInTheDocument();
     expect(screen.getByText("我看了第三章……")).toBeInTheDocument();
+    // 钉的是「这一格里**只有**工具名」，不是「没有某个兜底词」。断言某个具体文案
+    // 不存在，实现者换一个词就绕过去了；整块文本相等则是任何一句兜底都会撞上。
+    expect(screen.getByTestId("round-tool").textContent).toBe("· 工具：some_new_tool");
+  });
+
+  it("三种段一律按发生序落在 DOM 里", async () => {
+    // 顺序本身就是这一轮要给作者看的那条信息：先想了什么才去调工具、调完才写的
+    // 这一句。所以用**一条**断言把三种段串起来——一条覆盖三种段的原序守卫，比
+    // 三条各管一段好：thinking 的块数守卫只在重排恰好动了 thinking 时才咬，
+    // 单把 tool 和 text 对调它一声不吭。
+    await runOneRound([
+      { type: "TEXT_MESSAGE_START", messageId: "am0", role: "assistant" },
+      { type: "TEXT_MESSAGE_CONTENT", messageId: "am0", delta: "我先翻一下第三章。" },
+      { type: "TEXT_MESSAGE_END", messageId: "am0" },
+      ...reasoningEvents("rm1", "先看看第三章写到哪了"),
+      ...readChapterEvents(),
+      ...answerEvents(),
+    ]);
+
+    expect(
+      domOrder([
+        ["正文一", screen.getByText("我先翻一下第三章。")],
+        ["思考", thinkingToggles()[0]],
+        ["工具", screen.getByTestId("round-tool")],
+        ["正文二", screen.getByText("我看了第三章……")],
+      ]),
+    ).toEqual(["正文一", "思考", "工具", "正文二"]);
   });
 });
 
