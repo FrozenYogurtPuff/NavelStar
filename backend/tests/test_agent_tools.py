@@ -178,6 +178,28 @@ def test_setting_card_reports_ambiguous_title_and_deleted_endpoint_label() -> No
     assert deleted_endpoint["title"] == "已失效的概念 →关联→ 同名"
 
 
+def test_setting_card_uses_projected_snapshot_and_reports_all_states(seeded) -> None:
+    work = load_work(seeded)
+    card = next(item for item in work["concepts"] if item["id"] == "k1")
+    card["description"] = "初始列，不能出现在此刻读取结果"
+    card["snapshots"] = {"t3": "第三章覆盖列，必须返回这一份"}
+    active = read_setting_card(work, "k1", "t3")
+    assert active["state"] == "active"
+    assert active["text"] == "第三章覆盖列，必须返回这一份"
+    assert active["as_of"] == "t3"
+
+    future = read_setting_card(work, "k5", "t1")
+    assert future["state"] == "not-yet"
+    assert future["message"] == "此刻尚未出现"
+    assert "text" not in future
+
+    card["existsUntil"] = "t1"
+    ended = read_setting_card(work, "k1", "t3")
+    assert ended["state"] == "ended"
+    assert ended["message"] == "此刻已经结束"
+    assert "text" not in ended
+
+
 def test_setting_card_ended_does_not_leak_text(seeded) -> None:
     work = load_work(seeded)
     card = next(item for item in work["concepts"] if item["id"] == "k1")
