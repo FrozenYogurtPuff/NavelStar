@@ -165,14 +165,16 @@
 
 ## 9. 批次 4 之后的收口
 
-以下条目均已由 fe 另单收口；本节使用测试函数名，不回写第 8 节绑定 `6f34204` 的快照行：
+以下条目均已由 fe 另单收口；本节中的前端测试名由调度侧核验并提供，写入前必须可用 `grep -rF` 证实；本节使用稳定的测试名和文件路径，不回写第 8 节绑定 `6f34204` 的快照行：
 
-| 条目 | 收口 commit | 测试函数名 |
+| 条目 | 收口 commit | 测试名（文件路径） |
 | --- | --- | --- |
-| `pendingAsk.threadId` 校验 | `846889a` | `sends an ask only for the pending thread` |
-| `sentAskId` 去重 | `846889a` | `does not send the same pending ask twice` |
-| diff 颜色单一来源 | `ef92e32` | `uses the shared diff colors` |
-| roundcard M1 未登记工具摘要 | `f36a0ed` | `hides unregistered tool summaries` |
-| roundcard M2 多工具块顺序 | `f36a0ed` | `preserves interleaved tool and text order` |
-| `edited_by_author` 不变 payload 不发 PATCH | `8fd6a7d` | `does not patch an unchanged edited payload` |
-| 错误 proposal target 的真实 dispatch 可见且留痕 | `e69bc17` + `381379c` + `e551853` | `test_dispatch_invalid_description_target_is_visible_and_recorded` |
+| `pendingAsk.threadId` 校验 | `846889a` | `拟给另一章的那句话，这一格一个字都不发`（`frontend/src/agent/CollabThread.test.tsx`） |
+| `sentAskId` 去重 | `846889a` | `挂载时 effect 跑两遍（StrictMode），这句话也只进得去一次`（`frontend/src/agent/CollabThread.test.tsx`） |
+| diff 颜色单一来源 | `ef92e32` | `和版本对照长成同一个样子——两边的「加了」「删了」类名相等`（`frontend/src/agent/ChangeListPanel.test.tsx`） |
+| roundcard M1 未登记工具摘要 | `f36a0ed` | `未登记的工具只显示名字，不编一句后半句`（`frontend/src/agent/CollabThread.test.tsx`） |
+| roundcard M2 多工具块顺序 | `f36a0ed` | `三种段一律按发生序落在 DOM 里`（`frontend/src/agent/CollabThread.test.tsx`） |
+| `edited_by_author` 不变 payload 不发 PATCH | `8fd6a7d` | `sends nothing when the author saves without changing a word` 和 `keeps an already-earned mark and still sends nothing on a no-op save`（`frontend/src/agent/ChangeListPanel.test.tsx`） |
+| 错误 proposal target 的真实 dispatch 可见且留痕 | `e69bc17` + `381379c` + `e551853` | `test_dispatch_invalid_description_target_is_visible_and_recorded`（`backend/tests/test_agent.py`） |
+
+其中，`f36a0ed` 改写的是既有 M1/M2 守卫：它把原先依赖 testid/下标的断言改成按屏幕文字识别元素，并不是新增 `it(...)` 测试。
