@@ -117,6 +117,11 @@ key 就在那个文件里**，那个文件在这台机器上是真的存在的�
 3. **硬等时间不是等。** 除 `restore.spec.ts` 里那一处（就地写了为什么），其余一律
    等可观察状态。顶栏那颗保存点是先等「保存中」再等「已保存」——`idle` 和 `saved`
    在顶栏是同一个词，只等后者会问到一个上一秒就成立的绿。
+   **但这一招不是到处能用。** `apply-change-set.spec.ts` 铺场那几步用不了它：那几步
+   之前都先 `toBeVisible` 等了一下界面，等回来的时候「保存中」那一档早翻过去了（实测
+   取样 44 次，44 次全是「已保存」）。那条用例改成 `expect.poll` 问磁盘——它问的仍然
+   是一个真条件，成立就往下走，只是把「可观察状态」从屏幕换成了库里那一行；而那一步
+   本来要的也正是「库里已经是这个样子」。
 4. **认元素只认作者看得见的文字。** 没有 `nth(0)`，不按 DOM 顺序取。
 
 ## 收尾断言落在磁盘上
@@ -135,6 +140,7 @@ key 就在那个文件里**，那个文件在这台机器上是真的存在的�
 | `write-chain.spec.ts` | 丙 #9 / 父级 AC-P2：空包 → 起名 → 建线 → 建章 → 打字，四样都进库 |
 | `restore.spec.ts` | 丙 #7：存一份 → 再改 → 还原 → 屏幕和库里都停在还原出来的那一段 |
 | `safety.spec.ts` | 安全线本身 |
+| `apply-change-set.spec.ts` | 丙 #5：真的建一张设定卡 → 真的提一条改描述的议 → 点「应用」→ `history/` 里那个快照**里的卡还是旧描述**。**当前在本分支上是红的**，红在 `backend/change_set.py` 的行序列化上（不归本单动），见「撞出来的两处」 |
 
 ## 还原之后写入链手里那份已确认状态：组件层守得住，浏览器层看不见
 
@@ -175,3 +181,104 @@ key 就在那个文件里**，那个文件在这台机器上是真的存在的�
 这个文件其余一行都不用动」是错的。**那句话已经跟着这一笔删掉了**，实际要动的是横幅
 的 state 提到 `TopBar`、成功之后关面板、以及保留兜底路——记在这里，免得下一个人以为
 它当初就是对的。）
+
+## `apply-change-set.spec.ts`：变更集从哪来，卡从哪来
+
+「应用」这三个字只有在屏幕上真有一条提议时才出现，而 `/change-sets` **只有 GET**，
+没有任何 POST 路由能造一条出来——正常情况下它只能由真模型跑出来。这套里不许起模型：
+要 key、要网络、要钱，而且它每次说的话都不一样，那样的「初始状态」没法拿来当断言的
+参照物。
+
+### 变更集：走 `backend/e2e_fixture.py`，**这不算打桩**
+
+`lib/world.ts` 的 `proposeDescriptionChange()` 起一个 python，import
+`backend/e2e_fixture.py` 的 `create_change_set_fixture`。那个模块自己的 docstring 立
+了一条纪律：**必须调 agent 用的同一个提议函数（`propose_description_change`），不许
+自己拼 `collab.sqlite3` 的行或 SQL**。所以这里造出来的提议，和真模型提出来的那一条
+**走的是同一条代码路径**——包括 `proposal_base` 在提议时刻抓下来的那份基准。
+
+对着上面「四件不许做的事」逐条过：没有拦网络（这条提议是真的写进包里的，界面照样得
+自己发 `GET /change-sets` 去取）、没有替换任何模块、没有 skip、没有按 DOM 顺序取元素。
+它造的是一个**真的初始状态**，和 `python3 -m backend.seed` 造一个空包是同一类事。
+
+**没用它的 CLI。** `python3 -m backend.e2e_fixture <包> <target> <新描述>` 的 `main()`
+没有 `--thread-id`，`thread_id` 会落成一个随机的 `e2e-fixture-<uuid4>`。而变更清单那
+一格是**按脉络取的**——`listChangeSets(threadId)` → `GET /change-sets?threadId=…`，
+后端 `list_change_sets` 直接 `WHERE thread_id=?`；面板的焦点是章，
+`threadIdForFocus(chapterFocus(id))` 拼出来的是 `chapter:<encodeURIComponent(id)>`。
+脉络对不上，那条提议在界面上根本不出现。所以这里改的是**调用方式**（`python3 -c`
+直接调那个函数，把 `thread_id` 递进去），不是那个模块——`backend/` 不归这一单动。
+
+### 那张设定卡：在界面上真的建一张，不换带样本的 seed
+
+两条路都行得通，挑了走界面，两个理由：
+
+1. **`startWorld()` 的空包是共用的。** 换成 `--sample` 就得给这一条用例开一个岔，而
+   「空包」这件事是 `write-chain.spec.ts`（父级 AC-P2「从起名开始」）压着的——一个已
+   经有书名有章的包会让「起名」变成「改名」。为一条用例去松另一条用例的地基，不划算。
+2. **「旧描述」得有确切所指。** 这条链最后一句问的是「快照里那张卡的描述**还是不是
+   改之前那一句**」。那一句由用例自己敲进界面，它就是这条断言的参照物；换成样本包
+   自带的一句，参照物就落在别人手里，样本改一个字这条断言的含义就跟着变。
+
+代价是多走三步界面（世界观 → ＋ 新建设定 → 填标题和描述）。这三步本来也是作者的真实
+路径，红了也是有意义的红。
+
+## 这条用例撞出来的两处：整链根本不通
+
+**写它之前预期的是「分层都有、整链没人咬」。实测不是——整链根本不通，而且断在两处。**
+
+两处都是先在真服务上打出来的（真 uvicorn + 真包 + 真 HTTP），不是读代码读出来的。
+两处都补上之后，这条用例在游离树上 **4 passed / PW-EXIT=0**；只补一处，它还是红的。
+
+### 其一：变更清单在真服务上读不出来（**在 `backend/`，本单没修**）
+
+界面上那一格显示的是「清单没读出来 / 变更清单列表的响应形状不对」。原因不在前端：
+
+| 路由 | 真服务实际回的键 | 生成的契约（`src/api/schema.ts`）声明的键 |
+| --- | --- | --- |
+| `GET /change-sets` | `thread_id` `round_id` `created_at` | `threadId` `roundId` `createdAt` |
+| `GET /change-sets/<id>/items` | `set_id` `variant_group` `variant_index` `edited_by_author` | `setId` `variantGroup` `variantIndex` `editedByAuthor` |
+| `GET /change-items/<id>` | 同上 | 同上 |
+| `POST /history`（对照） | `createdAt` `packageTitle` | 一致，所以 `restore.spec.ts` 是绿的 |
+
+`backend/response_models.py` 的 `ResponseModel` 带一个 camelCase 的 `alias_generator`，
+契约因此声明的是 camelCase；但那几条路由都是 `response_model=None`（只在
+`responses={200: ...}` 里挂模型作文档），FastAPI 于是不做序列化，直接把
+`backend/change_set.py` 里 `dict(row)` 出来的 snake_case 发出去。同一个包里
+`POST /history` 是 camelCase，因为 `backend/history.py` 自己就按 camelCase 出——
+**这套的惯例是「模块出 camelCase，模型只负责写进文档」，`change_set.py` 是那个例外。**
+
+前端这一侧没有可改的地方：`isChangeSetView` 逐字段查的正是契约声明的那些键，
+给它加一层 snake 兜底等于让前端替后端的违约打掩护，而 `schema.ts` 里的类型仍然会
+说谎。**修在源头**——`backend/change_set.py` 的行序列化。那个文件不归这一单动
+（导入导出正在那边施工），所以这条用例先红着，红的位置就是要修的位置。
+
+### 其二：`e2e_fixture` 单独起进程时，`load_work` 看不见任何设定卡（**已在调用方补上**）
+
+`load_work` 的各段是**靠 import 副作用注册**的：`backend/cards.py` 末尾那句
+`aggregate_assembler.register(_load_cards)` 只有在 `backend.cards` 被 import 过之后才
+跑；没跑，`backend/storage.py` 的 `_load_unowned_sections` 那份占位就赢下来，
+`concepts` / `relations` **恒为空列表**。
+
+服务进程里这件事有人管：`backend/app.py` 顶上写着
+`from . import cards as _cards  # noqa: F401  (imported for registrations)`。
+但 `backend/e2e_fixture.py` 这条路进来的**没有**。于是 `proposal_base` 去
+`load_work` 里找那张卡永远找不到，基线落成 `{"exists": false}`——提议一生下来就是死的，
+面板照 `changeList.ts` 的 `missing` 那一档显示「目标已经找不到」，连「应用」都不出现。
+
+实测（真服务上 `GET /change-sets/<id>/items`）：
+
+```
+"base": {"description": null, "exists": false, "id": "01M1…", "kind": "concept"}
+```
+
+而同一时刻磁盘上那张卡是在的，`id` 一模一样。
+
+`backend/tests/test_e2e_agent.py` 碰不到这个坑，因为它第 13 行 `from backend.app import
+create_app` 顺手把 `backend.cards` 带进来了——**这个洞只在「不经过 app 直接调 fixture」
+的进程里张开**，而浏览器 e2e 正是那种进程。
+
+正解是 `backend/e2e_fixture.py` 自己补上 `app.py` 那一行（那个模块本来就是 e2e 脚手架、
+不在产品路径上）。`backend/` 不归这一单动，所以补在调用方：`lib/world.ts` 的
+`PROPOSE_SCRIPT` 里先 `from backend import cards as _cards  # noqa: F401`。
+这**不是打桩也不是绕过产品**——它就是 `app.py` 那一行的同一件事，补在同一个位置上。

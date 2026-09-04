@@ -228,3 +228,83 @@ export function makeEmptyPackage(world: World, name: string): string {
   });
   return packagePath;
 }
+
+/**
+ * 这一段 python 只做一件事：**照产品路径提一条描述修改的议**。
+ *
+ * 它 import 的是 `backend/e2e_fixture.py`（`create_change_set_fixture`），而那个
+ * 函数自己的 docstring 立了一条纪律：**必须调 agent 用的同一个提议函数，不许自己
+ * 拼 `collab.sqlite3` 的行或 SQL**。所以这里造出来的变更集，和真模型提出来的那一条
+ * 走的是同一条代码路径。
+ *
+ * **为什么不用它的 CLI**（`python3 -m backend.e2e_fixture <包> <target> <新描述>`）：
+ * 那个 `main()` 没有 `--thread-id`，`thread_id` 会落成一个随机的
+ * `e2e-fixture-<uuid4>`。而变更清单面板是**按脉络取的**——
+ * `listChangeSets(threadId)` → `GET /change-sets?threadId=…`，后端
+ * `list_change_sets` 直接 `WHERE thread_id=?`。脉络对不上，那条提议在界面上根本
+ * 不出现，「点应用」这一步就无从谈起。`backend/` 这一侧不归本单动，所以这里改的是
+ * 调用方式，不是那个模块。
+ */
+const PROPOSE_SCRIPT = `
+import json, sys
+
+# **这一行不是凑数的。** \`load_work\` 的各段是靠 import 副作用注册上去的：
+# \`backend/cards.py\` 末尾那句 \`aggregate_assembler.register(_load_cards)\` 只有在
+# \`backend.cards\` 被 import 过之后才跑，否则 \`storage.py\` 的
+# \`_load_unowned_sections\` 那份占位赢下来，\`concepts\` / \`relations\` 恒为空列表。
+#
+# 服务进程里这件事有人管——\`backend/app.py\` 顶上写着
+# \`from . import cards as _cards  # noqa: F401  (imported for registrations)\`。
+# 但 \`backend/e2e_fixture.py\` 这条路进来的**没有**，而它偏偏要 \`proposal_base\` 去
+# \`load_work\` 里找那张卡：找不到，基线就落成 \`{"exists": false}\`，提议一生下来就是
+# 死的，界面上只写「目标已经找不到」，连「应用」都不出现。
+#
+# 这不是打桩，也不是绕过产品：它就是 \`app.py\` 那一行的同一件事，补在同一个位置上。
+# 正解是 \`backend/e2e_fixture.py\` 自己把这一行写上（那个模块是 e2e 脚手架、不在产品
+# 路径上），但 \`backend/\` 不归本单动，所以先补在调用方。
+from backend import cards as _cards  # noqa: F401  （注册 concepts/relations 那一段）
+from backend.e2e_fixture import create_change_set_fixture
+
+package, target, description, thread_id = sys.argv[1:5]
+print(json.dumps(create_change_set_fixture(
+    package, target=json.loads(target), new_description=description,
+    thread_id=thread_id,
+), ensure_ascii=False))
+`;
+
+/**
+ * 在这一套世界的包里造一条真的「改描述」提议，落在指定脉络上。
+ *
+ * **这不是打桩。** 没有拦网络、没有替换任何模块、没有 skip：它是在造一个**真的
+ * 初始状态**，和 `python3 -m backend.seed` 造一个空包是同一类事。差别只在于这一条
+ * 状态平时由模型跑出来，而这一套里不许起模型（要 key、要网络、要钱，而且它每次
+ * 说的话都不一样）。
+ *
+ * `threadId` 要和界面上那一格算出来的那一条对上：面板的焦点是章，
+ * `threadIdForFocus(chapterFocus(id))` 拼出来的是 `chapter:<encodeURIComponent(id)>`。
+ */
+export function proposeDescriptionChange(
+  world: World,
+  options: {
+    readonly target: Record<string, string>;
+    readonly newDescription: string;
+    readonly threadId: string;
+  },
+): void {
+  execFileSync(
+    resolvePython(),
+    [
+      "-c",
+      PROPOSE_SCRIPT,
+      world.packagePath,
+      JSON.stringify(options.target),
+      options.newDescription,
+      options.threadId,
+    ],
+    {
+      cwd: REPO_ROOT,
+      env: childEnv(world.configHome, path.join(world.dir, "xdg")),
+      stdio: "pipe",
+    },
+  );
+}

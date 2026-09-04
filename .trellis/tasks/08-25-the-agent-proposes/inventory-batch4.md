@@ -128,7 +128,7 @@
 - **丙类（本层做不了，需要作者点头/基础设施）共 9 条**：
   1. 固定 10 条真实工具调用回归剧本留档；
   4. 跨层工具读取与前端上下文一致；
-  5. `before_apply` 真实应用变更集整链；
+  5. `before_apply` 真实应用变更集整链；**仍留在丙类**——浏览器 e2e 已写好并证明能咬住（§13），但它在本分支上是红的，红在 `backend/change_set.py` 的行序列化上，那一处不归 fe 动；
   6. `before_import` 真实导入产品入口；
   7. 还原后 writeQueue confirmed 的完整集成链；
   8. 200 万字性能自动化门禁；
@@ -335,3 +335,95 @@
 
 **别过度宣称**：这一单闭的是「链不再永久断、并且作者看得见」，**不是**「写入链的
 错误处理已经完备」。
+
+## 13. 丙 #5：`before_apply` 整链的浏览器 e2e（fe）
+
+**结论先说：这一条没有闭合，仍在丙类。** 派单原本要求「改判为已完成、丙类 9 → 8」，
+但照单执行会是过度宣称——**整链在本分支上根本不通**，用例写好了、也证明了它咬得住，
+可它现在是红的，而红的那一处不归 fe 动。
+
+### 13.1 做成了什么
+
+新用例 `frontend/e2e/apply-change-set.spec.ts`，一条 test：
+
+- `在浏览器里点「应用」，磁盘上多出的那个点存的是应用之前的样子`
+  （`grep -rF` 全仓：源码 1 处，在 `frontend/e2e/apply-change-set.spec.ts`；另两处是
+  playwright 的报告产物，不入库）
+
+它走的是一条完整的链：空包 → 界面上起名、建线、建章 → **界面上真的建一张设定卡** →
+照产品提议路径（`backend/e2e_fixture.py` 的 `create_change_set_fixture` →
+`propose_description_change`）造一条针对它的变更集 → 界面上打开「变更清单」→ 点「应用」
+→ 去磁盘上看。收尾是**三件分开的事**：
+
+1. `history/index.sqlite3` 的 `version` 表里恰好一行 `source='before-apply'`；
+2. `history/<version_id>.sqlite3` 这个**文件**真的在磁盘上（索引行和快照文件是
+   `create_version` 里两次独立的写，只查账等于相信一条记账说自己有货）；
+3. **打开那个快照，里面那张卡的描述还是改之前那一句**——这一句才是「存的是应用
+   **之前**那个点」的唯一证据。
+
+分层的守卫本来就有：组件层 `saves a before-apply point first, and lets the backend name it`
+（`grep -rF` 全仓源码 1 处，在 `frontend/src/agent/ChangeListPanel.test.tsx`），后端
+`test_history_endpoint_routes_before_apply_to_server_helper`（全仓源码 1 处，在
+`backend/tests/test_history.py`）。中间那一段此前没有任何东西咬着，现在有了。
+
+### 13.2 为什么不改判为已完成：整链断在两处，都在 `backend/`
+
+两处都是在真服务上（真 uvicorn + 真包 + 真 HTTP）打出来的，不是读代码推出来的。
+
+**其一 · `backend/change_set.py` 的行序列化没走 camelCase（未修，归 be）。**
+`GET /change-sets` 真回的是 `thread_id` / `round_id` / `created_at`，
+`GET /change-sets/<id>/items` 真回的是 `set_id` / `variant_group` / `variant_index` /
+`edited_by_author`；而生成的契约 `frontend/src/api/schema.ts` 声明的是 camelCase。
+那几条路由都是 `response_model=None`（模型只挂在 `responses={200: ...}` 里作文档），
+FastAPI 因此不序列化，`dict(row)` 的 snake_case 原样发出去。同一个包里
+`POST /history` 是 camelCase 的，因为 `backend/history.py` 自己就按 camelCase 出——
+**这套的惯例是「模块出 camelCase，模型只负责写进文档」，`change_set.py` 是那个例外。**
+后果是面板永远显示「清单没读出来 / 变更清单列表的响应形状不对」，作者在真服务上
+**一条提议也看不到**，「应用」这三个字压根不出现。前端这一侧没有可改的地方：加一层
+snake 兜底等于替违约打掩护，而 `schema.ts` 里的类型仍然会说谎。
+
+**其二 · `backend/e2e_fixture.py` 缺 `backend.cards` 的注册 import（已在调用方补上）。**
+`load_work` 的各段靠 import 副作用注册；`backend/cards.py` 那句
+`aggregate_assembler.register(_load_cards)` 没跑，`storage.py` 的
+`_load_unowned_sections` 就赢下来，`concepts` / `relations` 恒为空列表。`backend/app.py`
+顶上有 `from . import cards as _cards  # noqa: F401  (imported for registrations)`，
+`e2e_fixture.py` 没有。于是 `proposal_base` 找不到那张卡，基线落成
+`{"exists": false}`，提议一生下来就是死的，面板显示「目标已经找不到」。
+`backend/tests/test_e2e_agent.py` 碰不到这个坑，因为它 `from backend.app import create_app`
+顺手把 `cards` 带进来了——**这个洞只在「不经过 app 直接调 fixture」的进程里张开**。
+正解是那个模块自己补上那一行（它是 e2e 脚手架、不在产品路径上）；`backend/` 不归
+本单动，所以补在调用方 `frontend/e2e/lib/world.ts` 的 `PROPOSE_SCRIPT` 里。
+
+### 13.3 判据实测（游离树 detach 到 `6da47e9`，`backend/` 变异打完即还原、未提交）
+
+把「其一」按同样的惯例补上（`_row` / `list_change_sets` 出 camelCase，11 行），
+整链就通了，用例转绿。在那个状态下逐条打：
+
+| 判据 | 变异 | 实测 |
+| --- | --- | --- |
+| 1 | `return before_apply(pkg)` → `create_version(pkg, label="x", source="manual")` | **红**，`索引里没有恰好一行 before-apply` |
+| 2 | 删掉「应用」之前那次 `POST /history` | **红**，同上那一行 |
+| 3 | `{source:"before-apply"}` → `{source:"before-restore"}` | **红**，同上那一行 |
+| 4 | `before_apply` 只写索引、不落快照（拿掉 `VACUUM INTO`） | **红**，`history/<id>.sqlite3 不在磁盘上`——索引那一行还在、断言二照样过，是**文件**那一句红的 |
+| 5 | **正主 · 顺序**：把打点挪到「变更已经写进 `work.sqlite3` 之后」 | **红**，`expect(inSnapshot?.description).toBe(before)`：快照里是新描述。断言一、二、三**全过**，只有这一句说了真话 |
+| 6 | 反向 · 等价改写（前端提常量 + 反转早退；后端快照路径先落局部变量） | **4 passed 全绿**，`PW-EXIT=0` |
+
+判据 5 是 §三.1 点名的那一条：「存了一个点」和「存的是应用之前那个点」是两件事，
+只咬「多了一行 `before-apply`」的用例在这个变异下是**绿的**。
+
+### 13.4 分支上的实测数字
+
+- `npm run e2e`：**3 passed / 1 failed，`PW-EXIT=1`**，`skipped` 0 处。红的就是这条新用例，
+  停在「界面上找不到『应用』这个按钮」——**红在产品上，红的位置就是要修的位置**。
+  游离树上把 `change_set.py` 补好之后是 **4 passed / `PW-EXIT=0`**。
+- `npm run verify`：**exit 1，卡在 `api:check`**（`src/api/schema.ts is out of date`）。
+  这一条与本单无关：be 未提交的 `backend/app.py` 新加了 `POST /packages/import`，
+  而 `schema.ts` 归 be 管、本单不许手改也不许跑 `api:generate`。
+  证据：同样这批前端文件放到后端干净的 `6da47e9` 游离树上，
+  `npm run verify` **exit 0 / 50 files / 1219 passed**；分支上单跑其余三段
+  （`typecheck` + `test:run` + `build`）也是 **exit 0 / 50 files / 1219 passed**。
+  这一单不新增 vitest 用例，1219 与基线持平是预期的。
+
+**别过度宣称**：这一单交的是「一条能咬住整链的浏览器用例，并且逐条证明了它咬得住」，
+**不是**「应用之前真的打了一个可以回去的点」——那句话要等 `backend/change_set.py`
+修好、这条用例在分支上转绿之后才成立。到那一天再来改判丙 #5。
