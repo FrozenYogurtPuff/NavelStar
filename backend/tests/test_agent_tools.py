@@ -239,8 +239,9 @@ def test_read_timeline_exposes_preorder_counts_details_and_time_shapes() -> None
         "timeNodes": [
             {"id": "t2", "parentId": "folder", "position": 1, "kind": "point", "title": "第二刻"},
             {"id": "folder", "parentId": None, "position": 0, "kind": "folder", "title": "卷一"},
+            {"id": "folder-2", "parentId": None, "position": 1, "kind": "folder", "title": "卷二"},
             {"id": "t1", "parentId": "folder", "position": 0, "kind": "point", "title": "第一刻"},
-            {"id": "t3", "parentId": None, "position": 1, "kind": "point", "title": "第三刻"},
+            {"id": "t3", "parentId": None, "position": 2, "kind": "point", "title": "第三刻"},
         ],
         "concepts": [{"id": "k", "title": "概念", "existsFrom": "t1", "snapshots": {"t2": "第二版"}}],
         "relations": [],
@@ -250,8 +251,9 @@ def test_read_timeline_exposes_preorder_counts_details_and_time_shapes() -> None
 
     timeline = read_timeline(work, now_time_id=None)
     assert timeline["now"] == {"id": "origin", "title": "初始", "order": 0}
-    assert [entry["id"] for entry in timeline["timeline"]] == ["folder", "t1", "t2", "t3"]
-    assert timeline["timeline"][0]["time"] == {"id": "origin", "title": "初始", "order": 0}
+    assert [entry["id"] for entry in timeline["timeline"]] == ["folder", "t1", "t2", "folder-2", "t3"]
+    assert timeline["timeline"][0]["time"] is None
+    assert timeline["timeline"][3]["time"] is None
     assert timeline["timeline"][1]["time"] == {"id": "t1", "title": "第一刻", "order": 1}
     assert timeline["timeline"][1]["counts"] == {
         "cards_appear": 1, "cards_end": 0, "versions": 0, "plan_nodes": 0, "chapters": 1,

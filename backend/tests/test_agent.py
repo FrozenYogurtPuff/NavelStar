@@ -474,7 +474,7 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
                         "read_plan_node", "read_material", "propose_text_change",
                         "propose_description_change", "read_timeline"]
     assert sorted(observed["registered"]) == sorted(recorded), (
-        f"模型看见的是 {observed['registered']}，落表的是 {recorded}"
+        f"模型看见的是 {observed['registered']}，落表的是 {recorded}；prd.md §3 按这八个名字写死了摘要句式"
     )
 
 

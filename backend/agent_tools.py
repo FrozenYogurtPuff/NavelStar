@@ -104,7 +104,7 @@ def read_timeline(
     entries: list[dict[str, Any]] = []
     for node in nodes:
         node_id = str(node["id"])
-        shape = _time_shape(work, node_id if node.get("kind") == "point" else None)
+        shape = _time_shape(work, node_id) if node.get("kind") == "point" else None
         entries.append({
             "id": node_id, "kind": node.get("kind"), "title": node.get("title", ""),
             "parent_id": node.get("parentId", node.get("parent_id")),
