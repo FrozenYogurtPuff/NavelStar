@@ -12,6 +12,7 @@ import {
 import {
   applyAtOccurrence,
   assess,
+  cardDescriptionKey,
   proposedText,
   withProposedText,
   type ChangeApply,
@@ -40,6 +41,15 @@ export type ChangeListPanelProps = {
    * 和 `CollabThread` 的 `lookupChapterName` 同一条理由：这一格不该知道作品树长什么样。
    */
   work: WorkText;
+  /**
+   * 作者现在停在哪一刻，以及那一刻各张卡另有的那份描述
+   * （`Concept.snapshots[时间点id]`，键用 `cardDescriptionKey` 拼，和 `work.cardDescriptions`
+   * 同一套）。没停在任何时间点就是 `null`。
+   *
+   * 这份东西**不进判定层**：判定层不知道作者停在哪一刻，也不该知道（裁决 Q5）。
+   * 它只用来在采纳前把「改的是初始描述、你看的是这一刻的描述」这个落差说出来。
+   */
+  timePoint: { name: string; cardOverrides: Record<string, string> } | null;
   /**
    * 把一条改动写进作品。**只说写什么，不说怎么写**——怎么写是 `session.*` 的事
    * （`setDraftText` / `updateNode` / `writeCardText`），组件不许绕过它直接调
@@ -206,6 +216,37 @@ const STRANDED =
   "这一条已经写进作品了，但清单状态没记上；再点一次采纳会撞上「原文已变」。";
 
 /**
+ * 这一条改的是哪一张卡。认不出就是 `null`。
+ *
+ * 这道门与 `changeList.ts:286-287` 问的不是同一件事——那里问「该不该判」，这里问
+ * 「去哪张卡上查这一刻的覆盖」。查错了卡就是把别人的落差安到这一条头上。
+ */
+function cardKeyOf(item: ChangeItemView): string | null {
+  if (item.kind !== "card.description") return null;
+  const target = item.target as Record<string, unknown>;
+  const kind = target["kind"];
+  const id = target["id"];
+  if (kind !== "concept" && kind !== "relation") return null;
+  if (typeof id !== "string" || id === "") return null;
+  return cardDescriptionKey(kind, id);
+}
+
+/**
+ * 「改的是初始描述，你看的是这一刻的描述」——采纳前必须把这个落差说出来（裁决 Q5）。
+ *
+ * 卡的描述有两份：`concept.description` / `relation.description` 是**初始**那一列
+ * （`backend/storage.py:135`、`:145`），`card_snapshot` 是**逐时间点的覆盖**（`:150-156`）。
+ * 提议改的、`proposal_base` 存的、这一条写下去的，全都是初始那一列。作者停在一个
+ * 有覆盖的时间点上时，采纳完屏幕上那句话不会变——不说，他会以为这一条根本没生效。
+ *
+ * **当且仅当这一刻真有覆盖时才说。** 无条件挂着就成了一句谁都不看的常驻噪音，
+ * 真正有落差的那一次也就跟着被略过了。
+ */
+function gapNote(name: string): string {
+  return `这条改的是卡片的初始描述；你现在停在「${name}」，那一刻这张卡另有一份描述，屏幕上不会立刻变。`;
+}
+
+/**
  * 一条条目在屏幕上的样子。判定已经算好，这里只是把它说出来、把出路摆出来。
  *
  * 「已变」那一档摆的是**三条**（父设计 §4.3）：仍然应用 / 放弃 / 让 agent 按新原文
@@ -215,10 +256,12 @@ const STRANDED =
 function Item({
   item,
   work,
+  timePoint,
   actions,
 }: {
   item: ChangeItemView;
   work: WorkText;
+  timePoint: ChangeListPanelProps["timePoint"];
   actions: ItemActions;
 }) {
   if (item.status !== "pending") {
@@ -239,6 +282,13 @@ function Item({
       : "";
   const busy = actions.busyId !== null;
   const editing = actions.edit.itemId === item.id;
+  const cardKey = cardKeyOf(item);
+  const gap =
+    timePoint !== null &&
+    cardKey !== null &&
+    timePoint.cardOverrides[cardKey] !== undefined
+      ? timePoint.name
+      : null;
 
   return (
     <li className="rounded-xl border border-[#e8e1d9] bg-[#faf7f1] px-4 py-3">
@@ -279,6 +329,17 @@ function Item({
         </div>
       ) : (
         <>
+          {item.kind === "text.insert" &&
+            (verdict.outcome === "ready" || verdict.outcome === "drifted") && (
+              // 落点是本章末尾——`target` 里根本没有第二个位置字段。不写出来，作者
+              // 只看见一段新文字，不知道它会落在哪儿。
+              <p className="mt-2 text-[12px] leading-5 text-[#81766d]">将追加到本章末尾</p>
+            )}
+
+          {gap !== null && (
+            <p className="mt-2 text-[12px] leading-5 text-[#9c4c4c]">{gapNote(gap)}</p>
+          )}
+
           <div className="mt-2">
             {(verdict.outcome === "ready" || verdict.outcome === "drifted") && (
               <Marks before={verdict.current} after={verdict.proposed} />
@@ -392,10 +453,12 @@ function Item({
 function SetRows({
   items,
   work,
+  timePoint,
   actions,
 }: {
   items: ChangeItemView[];
   work: WorkText;
+  timePoint: ChangeListPanelProps["timePoint"];
   actions: ItemActions;
 }) {
   return (
@@ -403,7 +466,13 @@ function SetRows({
       {[...items]
         .sort((left, right) => left.position - right.position)
         .map((item) => (
-          <Item key={item.id} item={item} work={work} actions={actions} />
+          <Item
+            key={item.id}
+            item={item}
+            work={work}
+            timePoint={timePoint}
+            actions={actions}
+          />
         ))}
     </ul>
   );
@@ -415,6 +484,7 @@ type Awaiting = { itemId: string; started: boolean };
 export function ChangeListPanel({
   threadId,
   work,
+  timePoint,
   applyToWork,
   flushWork,
   saveStatus,
@@ -607,6 +677,7 @@ export function ChangeListPanel({
           key={set.id}
           items={itemsBySet[set.id] ?? []}
           work={work}
+          timePoint={timePoint}
           actions={actions}
         />
       ))}

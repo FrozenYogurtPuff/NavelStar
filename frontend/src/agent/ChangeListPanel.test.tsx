@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WriteStatus } from "../api/writeQueue";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import type { ChangeApply, WorkText } from "../changeList";
-import { ChangeListPanel } from "./ChangeListPanel";
+import { ChangeListPanel, type ChangeListPanelProps } from "./ChangeListPanel";
 
 /**
  * 面板那一半。判定本身在 `changeList.test.ts` 里测，这里问的是**说出来的对不对**、
@@ -92,12 +92,20 @@ type Harness = {
  * `setSaveStatus` 就是替写入链走那几档：面板没有单笔完成 promise 可等，它读的是
  * 链的那一档，所以测试也从那一档喂。
  */
-function mount(chapters: Record<string, string>, saveStatus: WriteStatus = "idle") {
+function mount(
+  chapters: Record<string, string>,
+  saveStatus: WriteStatus = "idle",
+  options: {
+    work?: Partial<WorkText>;
+    timePoint?: ChangeListPanelProps["timePoint"];
+  } = {},
+) {
   const seen: Harness = { applied: [], flushes: 0, asked: [] };
   const panel = (status: WriteStatus) => (
     <ChangeListPanel
       threadId="t1"
-      work={work({ chapters })}
+      work={work({ chapters, ...options.work })}
+      timePoint={options.timePoint ?? null}
       applyToWork={(apply) => seen.applied.push(apply)}
       flushWork={() => {
         seen.flushes += 1;
@@ -280,6 +288,71 @@ describe("面板 · 清单不许撒谎", () => {
     expect(
       screen.getByText("这一条已经写进作品了，但清单状态没记上；再点一次采纳会撞上「原文已变」。"),
     ).toBeTruthy();
+  });
+});
+
+describe("面板 · 落点和落差都得说出来", () => {
+  it("says where an insert will land", async () => {
+    // 判据 10。`text.insert` 没有锚，`target` 里也没有第二个位置字段——落点是本章
+    // 末尾这件事，只有面板能告诉作者。不说，他看见的就是一段不知道会掉在哪儿的字。
+    stub([
+      item({
+        kind: "text.insert",
+        target: { chapter_id: "c1" },
+        payload: { text: "补一段结语。" },
+        base: { exists: true, chapter_id: "c1", text: "开头。" },
+      }),
+    ]);
+    mount({ c1: "开头。" });
+
+    expect(await screen.findByText("将追加到本章末尾")).toBeTruthy();
+  });
+
+  const card = () =>
+    stub([
+      item({
+        kind: "card.description",
+        target: { kind: "concept", id: "k1" },
+        payload: { description: "改后的描述。" },
+        base: { exists: true, kind: "concept", id: "k1", description: "初始描述。" },
+      }),
+    ]);
+
+  const NOTE =
+    "这条改的是卡片的初始描述；你现在停在「第三章之后」，那一刻这张卡另有一份描述，屏幕上不会立刻变。";
+
+  it("warns when the card reads differently at the moment the author is standing in", async () => {
+    // 判据 11a。改的是**初始**那一列（`storage.py:135`），作者看的是这一刻的覆盖
+    // （`card_snapshot`，`:150-156`）。采纳完屏幕上那句话一个字都不会变——不说，
+    // 他会以为这一条根本没生效，然后再改一遍。
+    card();
+    mount(
+      {},
+      "idle",
+      {
+        work: { cardDescriptions: { "concept:k1": "初始描述。" } },
+        timePoint: { name: "第三章之后", cardOverrides: { "concept:k1": "那一刻的描述。" } },
+      },
+    );
+
+    expect(await screen.findByText(NOTE)).toBeTruthy();
+  });
+
+  it("keeps quiet when this moment has no override of its own", async () => {
+    // 判据 11b。无条件挂着就成了一句谁都不看的常驻噪音——真正有落差的那一次也就
+    // 跟着被略过了。作者停在一个时间点上，但**这张卡**在那一刻没有覆盖。
+    card();
+    mount(
+      {},
+      "idle",
+      {
+        work: { cardDescriptions: { "concept:k1": "初始描述。" } },
+        timePoint: { name: "第三章之后", cardOverrides: { "concept:k9": "别人的覆盖。" } },
+      },
+    );
+
+    expect(await screen.findByText("这一段可以照原样替换")).toBeTruthy();
+    expect(screen.queryByText(NOTE)).toBeNull();
   });
 });
 
