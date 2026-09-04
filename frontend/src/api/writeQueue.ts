@@ -45,6 +45,24 @@ export type WriteDescription = {
  */
 export type FailureMode = "rollback" | "keep";
 
+/**
+ * 失败之后本地状态**实际**停在哪儿。
+ *
+ * 前两档就是调用点给的 `mode`。`"landed"` 是第三档，**调用点点不出来**：它只属于
+ * 「服务端已经点头、这一笔已经落库，界面这一步才抛出去」的那种收场。分出它来是因为
+ * 那时候回滚会让**屏幕比磁盘更旧**，而且那句话得换一句真的——详见 `submit`。
+ */
+export type LocalOutcome = FailureMode | "landed";
+
+/**
+ * 「程序自己抛的」这一档失败的 `kind`。
+ *
+ * **故意不复用任何一个后端 slug**（`not_found`、`write_busy`、`duplicate_id`… 都是
+ * 服务端 `error` 字段里的字）：这一次服务什么都没说，是我们自己的代码抛的。借一个
+ * 后端的名字，日后按 kind 分流的人就会把它当成服务端的答复去处理。
+ */
+export const LOCAL_THROW_KIND = "local_exception";
+
 export type WriteQueueHandlers = {
   /** 每次写入成功后服务端回的 revision。 */
   onRevision: (revision: number) => void;
@@ -202,16 +220,26 @@ function subjectOf({ scope, subject }: WriteDescription): string {
   return subject === undefined || subject === "" ? scope : `${scope}「${subject}」`;
 }
 
-/** 它现在什么状态——回滚说「已经还原」，keep 说「你写的字还在」。 */
+/**
+ * 它现在什么状态——回滚说「已经还原」，keep 说「你写的字还在」，`landed` 说
+ * 「已经进包里了」。
+ *
+ * **三档一句都不许互相借用。** 一句说错的提示比不提示更贵：`landed` 那一笔已经
+ * 落库了，照 keep 那句「还没存进包里」去说，作者会去重敲一遍已经在包里的字。
+ */
 function stateClauseOf(
   describe: WriteDescription,
-  mode: FailureMode,
+  outcome: LocalOutcome,
 ): string {
-  if (mode === "keep") {
-    // keep 的整句重点不是「失败了」，是「屏幕上这份还在」。
-    return `${subjectOf(describe)}还没存进包里——你写的字还在，没有丢。`;
-  }
   const what = subjectOf(describe);
+  if (outcome === "landed") {
+    // 服务端点过头了，抛在后面那一步。屏幕上的字和包里那一份是同一份。
+    return `${what}已经存进包里了，但界面这一步出错——屏幕上的字保留着，和包里那一份是一样的。`;
+  }
+  if (outcome === "keep") {
+    // keep 的整句重点不是「失败了」，是「屏幕上这份还在」。
+    return `${what}还没存进包里——你写的字还在，没有丢。`;
+  }
   switch (describe.action) {
     case "create":
       return `${what}没能建进包里，刚才的改动已经还原。`;
@@ -237,6 +265,33 @@ function stateClauseOf(
  */
 function serviceSaid(detail: string): string {
   return detail === "" ? "" : `服务说：${detail}`;
+}
+
+/**
+ * 同 `serviceSaid` 的口径，**但说话的人不是服务**：这一句是程序自己抛出来的。
+ *
+ * 借 `serviceSaid` 的措辞会把「服务拒绝了这次写入」和「我们的代码有 bug」混成一
+ * 件事，而这两件事作者能做的处置完全不同。
+ */
+function programSaid(detail: string): string {
+  return detail === "" ? "" : `程序说：${detail}`;
+}
+
+/**
+ * 抛出来的那一句。**原文不许丢**——只有它说得出当时程序在做什么，而这一档失败
+ * 恰恰是「请记下当时在做什么」。
+ *
+ * 不是 `Error` 的东西（有人 `throw "字符串"`）也要留下点什么；连 `String()` 都会
+ * 抛的（`Symbol`、去了原型的对象）就交白卷——**这个函数自己不许抛**，它跑在
+ * `catch` 里，从这里抛出去等于链又断一次。
+ */
+function threwMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  try {
+    return String(error);
+  } catch {
+    return "";
+  }
 }
 
 /**
@@ -266,6 +321,9 @@ function reasonOf(failure: WriteFailure): string {
       return `这个 id 在包里已经存在——这是程序的 bug，请记下当时在做什么。${serviceSaid(failure.detail)}`;
     case "write_busy":
       return `包正被别的写入占着，稍后再试。${serviceSaid(failure.detail)}`;
+    case LOCAL_THROW_KIND:
+      // 这次服务什么都没返回——落到 default 那句「服务返回了错误」是栽赃。
+      return `这一步是程序自己出错，不是服务拒绝的——这是程序的 bug，请记下当时在做什么。${programSaid(failure.detail)}`;
     default: {
       const status = /^http_(\d+)$/.exec(failure.kind)?.[1];
       return status === undefined
@@ -278,9 +336,9 @@ function reasonOf(failure: WriteFailure): string {
 export function failureSentence(
   describe: WriteDescription,
   failure: WriteFailure,
-  mode: FailureMode,
+  outcome: LocalOutcome,
 ): string {
-  return `${stateClauseOf(describe, mode)}原因：${reasonOf(failure)}`;
+  return `${stateClauseOf(describe, outcome)}原因：${reasonOf(failure)}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -392,19 +450,34 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
   const handleFailure = (
     failure: WriteFailure,
     describe: WriteDescription,
-    mode: FailureMode,
+    outcome: LocalOutcome,
     slot: SlotState<unknown> | null,
     keepPending?: () => void,
   ) => {
-    if (mode === "keep" && slot !== null) {
+    /**
+     * 本地状态留在原地的只有两种，理由**不是同一条**：
+     *
+     *  - `keep`：屏幕上那份是作者亲手打的字，回滚会把它抹掉；
+     *  - `landed`：这一笔已经落库了，回滚会让屏幕比磁盘更旧。
+     *
+     * 其余一律回滚。`landed` 而没有绑槽的那种（`queue.write`）只报错，没有可标的
+     * 槽也没有可重发的东西。
+     */
+    const keepsLocalState =
+      outcome === "landed" || (outcome === "keep" && slot !== null);
+    if (keepsLocalState) {
       // 本地状态不动、epoch 不变、合并器里那一项放回去等下次 flush 自动重发。
-      slot.keepFailed = true;
-      keepPending?.();
+      // `landed` 的那一笔也要标上：它的已确认值可能没能推进，照它回滚会把屏幕
+      // 退到比磁盘更旧的地方，所以这一槽得躲开别人触发的回滚。
+      if (slot !== null) {
+        slot.keepFailed = true;
+        keepPending?.();
+      }
     } else {
       rollBack();
     }
     failed = true;
-    handlersRef.current.onFailure(failureSentence(describe, failure, mode));
+    handlersRef.current.onFailure(failureSentence(describe, failure, outcome));
     status("error");
   };
 
@@ -430,21 +503,41 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
    * epoch 前后各查一次不是冗余：排队时 epoch 还是好的，等到轮到它时前面可能
    * 已经失败过；发出去之后、回来之前也可能有别的写入失败。
    *
-   * ## 已知形态（**只是记下来，本单不改**）
+   * ## 回调抛出去了怎么办（作者 2026-09-04 裁下来的两条）
    *
-   * 下面那个 `then` 只有 `try/finally`，**没有 `catch`**。`run()` 之外的任何一处
-   * 意外抛出——`confirm`、`handleSuccess`、`handleFailure`、以及它们调到的
-   * `restore` / 各槽的合并函数——都会让 `chain` **永久 rejected**：从那一刻起
-   * `chain.then(...)` 里的回调再也不会跑，后面每一笔写入都排在一个不会兑现的承诺
-   * 后面，一个请求都发不出去。`finally` 照常把 `outstanding` 减回去，所以顶栏这
-   * 一颗点还会走到「已保存」，而下一笔写入排进来之后就永远停在「保存中」——**屏幕
-   * 上没有任何一处会说「从现在起你的字不再进包了」**。
+   * **从前这里只有 `try/finally`、没有 `catch`。** `run()` 之外的任何一处意外抛出
+   * ——`confirm`、`handleSuccess`、`handleFailure`、以及它们调到的 `restore` / 各槽
+   * 的合并函数——都会让 `chain` **永久 rejected**：从那一刻起 `chain.then(...)` 里
+   * 的回调再也不会跑，后面每一笔写入都排在一个不会兑现的承诺后面，一个请求都发不
+   * 出去。`finally` 照常把 `outstanding` 减回去，所以顶栏那颗点还会走到「已保存」，
+   * 而下一笔写入排进来之后就永远停在「保存中」——**屏幕上没有任何一处会说「从现在
+   * 起你的字不再进包了」**。
    *
    * 2026-09-04 真出过一次：新建章之后第一次写正文，`session.tsx` 的 `confirm` 读
    * 一个不存在的已确认格子，从这里抛，作者接着敲的字全部丢失（e2e `restore.spec.ts`
-   * 撞出来的）。那一处的洞已经补上，但**这个形态本身还在**：链的错误处理语义要不
-   * 要改（`catch` 之后是回滚、还是整条链停下来并且如实告诉作者）是另一件事，得
-   * 作者定。在那之前，凡是跑在 `submit` 里的回调，抛出去的代价都是这一条。
+   * 撞出来的）。那一处的洞当时就补上了，但形态本身还在，所以呈报作者定。
+   *
+   * 裁下来的是两条：**并进现有失败路径、链继续走**；**抛在「PUT 已经点头之后」时
+   * 屏幕不跟着回退**。判据只有一个——`run()` 回来了、`result.ok` 为真、`epoch` 也
+   * 还匹配，就是下面那个 `landed`：
+   *
+   * | | 本地状态 | 顶栏 | 链 |
+   * | --- | --- | --- | --- |
+   * | **A · 点头之前抛** | 照 `mode` 走现成的失败路径 | 错误横条 | 继续走 |
+   * | **B · 点头之后抛** | **一个字都不动** | 错误横条 | 继续走 |
+   *
+   * **B 为什么不回滚。** 这一笔的 PUT 已经被服务端点过头，磁盘上已经是新的了。
+   * 回滚做的事是「把本地状态放回已确认值」，在这里等于让**屏幕比磁盘更旧**——作者
+   * 会照着屏幕再敲一遍已经在包里的字，而那是这条横条本来要防的事。
+   *
+   * **B 的已知代价（写下来，本单不改）。** 抛点在 `confirm` 里或它前后时，这一槽的
+   * 已确认值可能没能推进，而这一笔又被标成「等重发」（`keepFailed`），于是同一份
+   * 内容会再发一次。**重发是否幂等取决于各槽自己的 `send`**，这一单没有去统一它。
+   *
+   * **还剩一层没堵。** `catch` 自己调的 `handleFailure`（它会调到各槽的 `restore`，
+   * 以及 `onFailure` / `status` 这些 React setState）如果**再**抛，链照样会断。那是
+   * 比今天小得多的一块面，也不在这两条裁决里，所以**没有顺手加一层 `catch` 去吞
+   * 它**——吞了就又回到「异常被咽掉、屏幕什么都不说」那条路上。
    */
   const submit = (
     describe: WriteDescription,
@@ -458,6 +551,13 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
     outstanding += 1;
     status("saving");
     chain = chain.then(async () => {
+      /**
+       * 这一笔到底有没有发出去、并且被服务端点了头。`catch` 全靠它分 A / B。
+       *
+       * **它只在确定点头之后才翻成 true**：`run()` 自己抛、epoch 对不上、
+       * `result.ok` 为假，都还是 false。一处写，一处读，没有第二个说法。
+       */
+      let landed = false;
       try {
         if (at !== epoch) return;
         const result = await run();
@@ -468,7 +568,17 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
           handleFailure(result.failure, describe, mode, slot, keepPending);
           return;
         }
+        landed = true;
         handleSuccess(result.revision, slot, confirm);
+      } catch (error) {
+        // 并进同一条失败路径：本地状态照 A / B 处置，横条照常挂上，**链继续走**。
+        handleFailure(
+          { kind: LOCAL_THROW_KIND, detail: threwMessage(error) },
+          describe,
+          landed ? "landed" : mode,
+          slot,
+          keepPending,
+        );
       } finally {
         outstanding -= 1;
         // 链真的空了、而且没有挂着的失败，才敢说「已保存」——中间那些成功只是

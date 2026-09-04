@@ -2,6 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   failureSentence,
+  LOCAL_THROW_KIND,
   useWriteQueue,
   WRITE_DELAY,
   type WriteQueue,
@@ -332,6 +333,139 @@ describe("写入链 · keep 只给打字用", () => {
   });
 });
 
+/**
+ * 回调里抛出去的那一档（作者 2026-09-04 裁的两条，见 `writeQueue.ts` 里 `submit`
+ * 上面那段）。
+ *
+ * **这四条每一条都同时咬住「屏幕上说得出话」**：只断言「链没断」的守卫会把最坏的
+ * 形态判成绿的——异常被吞掉、链照跑，而作者永远不知道刚才那一笔出了事。「不炸」
+ * 不是「做对了」。
+ */
+describe("写入链 · 回调抛出去了", () => {
+  it("点头之前抛：照现成的失败路径回滚，横条说得出话", async () => {
+    const { queue, failures, status } = harness();
+    const { slot, local, restored } = slotOf(queue, ["磁盘上那份"]);
+
+    local.current = ["磁盘上那份", "还没落库的"];
+    slot.write({
+      // 服务端一个字都没说过——是 `send` 自己抛的。
+      send: async () => {
+        throw new Error("boom");
+      },
+      confirm: (held) => [...held, "不该出现"],
+      describe: { scope: "设定卡", action: "create" },
+    });
+    await settle();
+
+    // 没点头，照 mode 走今天那条现成的路：回滚。
+    expect(restored).toEqual([["磁盘上那份"]]);
+    expect(local.current).toEqual(["磁盘上那份"]);
+    // 顶栏真的挂上了横条，而不是只有链没断。
+    expect(failures.at(-1)).toContain("刚才的改动已经还原");
+    expect(failures.at(-1)).toContain("程序说：boom");
+    expect(status.at(-1)).toBe("error");
+  });
+
+  it("点头之前抛的 keep 那一档：字留着，等重发", async () => {
+    const { queue, failures, status } = harness();
+    const { slot, local, restored } = slotOf(queue, ["磁盘上那份"]);
+    const sent: string[] = [];
+    let explode = true;
+
+    local.current = ["作者刚敲的"];
+    slot.patch<{ text: string }>({
+      key: "chapter",
+      merge: () => ({ text: "作者刚敲的" }),
+      send: async (merged) => {
+        sent.push(merged.text);
+        if (explode) throw new Error("merge 函数炸了");
+        return ok(9);
+      },
+      confirm: (held, merged) => [...held, merged.text],
+      describe: { scope: "正文", subject: "第三章", action: "update" },
+      failureMode: "keep",
+    });
+    await act(async () => {
+      queue.flush();
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+    });
+
+    expect(local.current).toEqual(["作者刚敲的"]);
+    expect(restored).toEqual([]);
+    expect(failures.at(-1)).toContain("还没存进包里——你写的字还在");
+    expect(status.at(-1)).toBe("error");
+
+    // keep 的另一半：那一项还留在合并器里，retry() 把它重发一次。
+    explode = false;
+    await act(async () => {
+      queue.retry();
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+    });
+    expect(sent).toEqual(["作者刚敲的", "作者刚敲的"]);
+  });
+
+  it("点头之后抛：包里已经是新的了，屏幕上的字一个都不退", async () => {
+    const { queue, failures, status } = harness();
+    const { slot, local, restored } = slotOf(queue, ["磁盘上那份"]);
+
+    local.current = ["磁盘上那份", "作者刚敲的"];
+    slot.write({
+      // PUT 回来了、服务端点了头，抛在后面那一步。
+      send: async () => ok(7),
+      confirm: () => {
+        throw new Error("confirm 炸了");
+      },
+      describe: { scope: "正文", subject: "第三章", action: "update" },
+    });
+    await settle();
+
+    // 磁盘上已经是新的了。回滚会让屏幕比磁盘更旧，作者会照着屏幕重敲一遍已经
+    // 在包里的字——这一条断言的是 `restore` **没有**被叫过，不是「没炸」。
+    expect(restored).toEqual([]);
+    expect(local.current).toEqual(["磁盘上那份", "作者刚敲的"]);
+
+    // 那句话必须是真的：已经进包里了，不是「还没存进包里」。
+    expect(failures.at(-1)).toContain("已经存进包里了");
+    expect(failures.at(-1)).not.toContain("还没存进包里");
+    expect(failures.at(-1)).toContain("程序说：confirm 炸了");
+    expect(status.at(-1)).toBe("error");
+  });
+
+  it("抛过一次之后，下一笔写入照样发得出去", async () => {
+    // **证据是下一笔 `send` 真的被调用**，不是「chain 不是 rejected」——那是拿
+    // 实现证实现。从前这里没有 `catch`，一次抛出就让链永久 rejected，此后一个
+    // 请求都发不出去，而屏幕上没有任何一处会说出这件事。
+    const { queue, failures, revisions } = harness();
+    const { slot } = slotOf(queue, ["磁盘上那份"]);
+    const sent: string[] = [];
+
+    slot.write({
+      send: async () => {
+        sent.push("抛的那一笔");
+        throw new Error("boom");
+      },
+      confirm: (held) => held,
+      describe: { scope: "设定卡", action: "create" },
+    });
+    await settle();
+    // 先确认作者看见了——链继续走而作者不知道，是比断链更坏的形态。
+    expect(failures.at(-1)).toContain("这是程序的 bug");
+
+    slot.write({
+      send: async () => {
+        sent.push("后面那一笔");
+        return ok(2);
+      },
+      confirm: (held) => held,
+      describe: { scope: "设定卡", action: "create" },
+    });
+    await settle();
+
+    expect(sent).toEqual(["抛的那一笔", "后面那一笔"]);
+    expect(revisions).toEqual([2]);
+  });
+});
+
 describe("写入链 · 顶栏那三档", () => {
   it("goes saving then saved, and lands on error when a write fails", async () => {
     const { queue, status } = harness();
@@ -456,6 +590,41 @@ describe("写入链 · 失败那句话在一处组装", () => {
       ),
     ).toBe(
       "正文「第三章」还没存进包里——你写的字还在，没有丢。原因：连不上本机服务（后端没起来？）",
+    );
+  });
+
+  /**
+   * 情形 B 的那一句。**它不许借 keep 那一句**：keep 说的是「还没存进包里」，
+   * 而 B 里它已经存进去了。照 keep 那句说，作者会去重敲一遍已经在包里的字——
+   * 一句说错的提示比不提示更贵。
+   */
+  it("says it already landed when the throw came after the service said yes", () => {
+    expect(
+      failureSentence(
+        { scope: "正文", subject: "第三章", action: "update" },
+        { kind: LOCAL_THROW_KIND, detail: "confirm 炸了" },
+        "landed",
+      ),
+    ).toBe(
+      "正文「第三章」已经存进包里了，但界面这一步出错——屏幕上的字保留着，和包里那一份是一样的。原因：这一步是程序自己出错，不是服务拒绝的——这是程序的 bug，请记下当时在做什么。程序说：confirm 炸了",
+    );
+  });
+
+  /**
+   * 程序自己抛的那一档有自己的 `kind`，也有自己的一条 `reasonOf` 分支。落到
+   * `default` 那句「服务返回了错误」是栽赃：这一次服务什么都没说过。
+   */
+  it("does not blame the service for something the code threw itself", () => {
+    const reason = failureSentence(
+      card,
+      { kind: LOCAL_THROW_KIND, detail: "boom" },
+      "rollback",
+    ).split("原因：")[1];
+
+    expect(reason).not.toContain("服务返回了错误");
+    expect(reason).not.toContain("服务说：");
+    expect(reason).toBe(
+      "这一步是程序自己出错，不是服务拒绝的——这是程序的 bug，请记下当时在做什么。程序说：boom",
     );
   });
 
