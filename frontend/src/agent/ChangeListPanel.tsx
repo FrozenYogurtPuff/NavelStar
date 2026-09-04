@@ -158,6 +158,27 @@ const BUTTON =
   "rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:opacity-40";
 
 /**
+ * 显式的那一次重读（裁决 Q3 的第四个时机）。
+ *
+ * **为什么非得有它。** 这一格不轮询——定时刷新会在作者读到一半时把列表换掉，和
+ * `design.md §5.2` 拒绝「定时存快照」是同一条理由。也没有谁在 agent 刚提完之后推
+ * 给它（那要扩 `CollabThread.tsx`，另一个波次）。两条都没有，作者盯着这一格的时候
+ * agent 新提出来的东西就**没有任何一条路能出现在屏幕上**，除非他切走再切回来——
+ * 而「切走再切回来」不是一个作者会想到的动作，它只是恰好触发了重挂。
+ *
+ * 失败那一档里它同时就是「再读一次」：`reload` 读成了会把那句「清单没读出来」清掉。
+ */
+function RefreshRow({ onRefresh }: { onRefresh: () => void }) {
+  return (
+    <div className="flex justify-end pb-1">
+      <button type="button" className={BUTTON} onClick={onRefresh}>
+        刷新
+      </button>
+    </div>
+  );
+}
+
+/**
  * 已经收了口的那几档。
  *
  * 收口之后就不再算判定了：`assess` 回答的是「现在应用它会怎样」，对一条已经采纳过
@@ -716,34 +737,54 @@ export function ChangeListPanel({
   const actions: ItemActions = {
     adopt,
     discard,
-    askAgain: onAskAgain,
+    /**
+     * 裁决 Q3 把「再要一版之后」也列进了要重读的时机，所以这里跟一次 `reload`。
+     *
+     * **它几乎一定是空跑一趟，这一点要说明白**：重出的那一条是 agent 再调一次写工具
+     * 才会有的东西，一轮要等模型往返，这次重读发生在那之前。真正接得住它的是上面那个
+     * 显式的「刷新」。跟在这里是照裁决的时机表办，不是因为这一次读得到什么。
+     */
+    askAgain: (text) => {
+      onAskAgain(text);
+      void reload();
+    },
     busyId: awaiting === null ? null : awaiting.itemId,
     stranded,
     noPoint,
     edit,
   };
 
+  const refresh = <RefreshRow onRefresh={() => void reload()} />;
+
   if (failure !== null) {
     return (
-      <div className="rounded-xl border border-[#e1d8ce] bg-[#f7f4ef] px-3 py-2.5">
-        <p className="text-[13px] font-medium text-[#3f4844]">清单没读出来</p>
-        <p className="mt-1 text-[12px] leading-5 text-[#81766d]">{failure}</p>
+      <div>
+        {refresh}
+        <div className="rounded-xl border border-[#e1d8ce] bg-[#f7f4ef] px-3 py-2.5">
+          <p className="text-[13px] font-medium text-[#3f4844]">清单没读出来</p>
+          <p className="mt-1 text-[12px] leading-5 text-[#81766d]">{failure}</p>
+        </div>
       </div>
     );
   }
 
+  // 第一次还没读回来。这时候连「还没有提议」都不能说——那句话得等服务端确认过。
   if (sets === null) return null;
 
   if (sets.length === 0) {
     return (
-      <p className="px-1 py-2 text-[12px] leading-5 text-[#81766d]">
-        这根脉络上还没有提议。
-      </p>
+      <div>
+        {refresh}
+        <p className="px-1 py-2 text-[12px] leading-5 text-[#81766d]">
+          这根脉络上还没有提议。
+        </p>
+      </div>
     );
   }
 
   return (
     <div className="space-y-3">
+      {refresh}
       {sets.map((set) => (
         <SetRows
           key={set.id}

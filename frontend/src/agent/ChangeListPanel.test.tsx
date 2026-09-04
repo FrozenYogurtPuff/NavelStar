@@ -558,3 +558,41 @@ describe("面板 · 把判定说出来", () => {
     expect(rows[1].textContent).toContain("目标已经找不到"); // position 1，锚点没了
   });
 });
+
+describe("面板 · 作者能自己叫它再读一遍", () => {
+  it("re-reads on the author's own refresh — nothing else will bring a new proposal in", async () => {
+    // 裁决 Q3 的第四个时机。这一格**不轮询**（定时刷新会在作者读到一半时把列表换
+    // 掉），也没有谁在 agent 刚提完之后推给它（那要扩 `CollabThread.tsx`，另一个波
+    // 次）。两条都没有，作者盯着这一格的时候 agent 新提出来的那一条就没有任何一条路
+    // 能出现在屏幕上——除非他自己叫一声。
+    const items = [
+      item({
+        id: "i1",
+        position: 0,
+        target: { chapter_id: "c1", anchor: "甲乙丙" },
+        payload: { text: "丁戊己" },
+        base: { exists: true, chapter_id: "c1", text: "开头甲乙丙中间癸子丑结尾。" },
+      }),
+    ];
+    stub(items);
+    mount({ c1: "开头甲乙丙中间癸子丑结尾。" });
+
+    expect(await screen.findByText("丁戊己")).toBeTruthy();
+    expect(screen.queryByText("庚辛壬")).toBeNull();
+
+    // agent 又提了一条。屏幕上这份清单是上一次读回来的，它不会自己知道。
+    items.push(
+      item({
+        id: "i2",
+        position: 1,
+        target: { chapter_id: "c1", anchor: "癸子丑" },
+        payload: { text: "庚辛壬" },
+        base: { exists: true, chapter_id: "c1", text: "开头甲乙丙中间癸子丑结尾。" },
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+
+    expect(await screen.findByText("庚辛壬")).toBeTruthy();
+  });
+});
