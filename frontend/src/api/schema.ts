@@ -1235,7 +1235,7 @@ export interface components {
         /** HistoryCreate */
         HistoryCreate: {
             /** Label */
-            label: string;
+            label?: string | null;
             /**
              * Source
              * @default manual

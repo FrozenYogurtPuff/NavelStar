@@ -26,6 +26,55 @@ def package(tmp_path: Path) -> Path:
     return path
 
 
+def test_history_endpoint_routes_before_apply_to_server_helper(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    with patch("backend.app.before_apply", return_value={
+        "id": "before-apply-id", "createdAt": "now", "label": "应用变更前",
+        "packageTitle": "初稿", "source": "before-apply",
+    }) as before_apply:
+        response = TestClient(create_app(path)).post(
+            "/history", json={"source": "before-apply"}
+        )
+    assert response.status_code == 200
+    before_apply.assert_called_once_with(str(path))
+    assert response.json()["source"] == "before-apply"
+
+
+def test_history_endpoint_before_apply_uses_single_server_label_source(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    response = TestClient(create_app(path)).post(
+        "/history", json={"source": "before-apply"}
+    )
+    assert response.status_code == 200
+    assert response.json()["label"] == "应用变更前", "before-apply label must come from history.py"
+
+
+def test_manual_history_requires_non_empty_label(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    client = TestClient(create_app(path))
+    for body in ({"source": "manual"}, {"source": "manual", "label": ""}):
+        response = client.post("/history", json=body)
+        assert response.status_code == 422
+
+
+def test_automatic_history_sources_reject_client_labels(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    client = TestClient(create_app(path))
+    for source in ("before-apply", "before-import", "before-restore"):
+        response = client.post("/history", json={"source": source, "label": "自编"})
+        assert response.status_code == 422
+
+
+def test_history_endpoint_routes_before_restore_to_server_label(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    response = TestClient(create_app(path)).post(
+        "/history", json={"source": "before-restore"}
+    )
+    assert response.status_code == 200
+    assert response.json()["label"] == "还原前"
+    assert response.json()["source"] == "before-restore"
+
+
 def test_vacuum_snapshot_includes_uncheckpointed_wal_and_restore(tmp_path: Path) -> None:
     path = package(tmp_path)
     with connect(path) as conn:

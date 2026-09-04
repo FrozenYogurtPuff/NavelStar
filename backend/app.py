@@ -12,7 +12,7 @@ from typing import Annotated, Any, Literal
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from . import agent as _agent
 
@@ -40,6 +40,9 @@ from .cards import (
 from .collab import InvalidCollaborationHistoryError, ThreadFocusConflictError, load_thread
 from .history import (
     InvalidSnapshotError,
+    before_apply,
+    before_import,
+    before_restore,
     create_version,
     ensure_session_snapshot,
     list_versions,
@@ -259,8 +262,18 @@ class CardExistencePatch(StrictRequest):
 
 
 class HistoryCreate(StrictRequest):
-    label: str = Field(min_length=1)
+    label: str | None = Field(default=None, min_length=1)
     source: Literal["manual", "before-apply", "before-import", "before-restore", "session"] = "manual"
+
+    @model_validator(mode="after")
+    def validate_label_source(self) -> HistoryCreate:
+        if self.source == "manual" and self.label is None:
+            raise ValueError("manual history snapshots require a non-empty label")
+        if self.source in {"before-apply", "before-import", "before-restore"} and self.label is not None:
+            # These labels have one source of truth in history.py; accepting a client label
+            # would create a second wording source that can silently diverge.
+            raise ValueError("automatic history snapshot labels are server-owned")
+        return self
 
 
 class HistoryVersion(ResponseModel):
@@ -534,8 +547,16 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         return restore_impact(str(selected_package(package)), version_id)
 
     @app.post("/history", response_model=None, responses={200: {"model": HistoryVersion}})
-    def post_history(body: HistoryCreate, package: str | None = None) -> dict[str, str]:
-        return create_version(str(selected_package(package)), label=body.label, source=body.source)
+    def post_history(body: HistoryCreate, package: str | None = None) -> dict[str, Any]:
+        pkg = str(selected_package(package))
+        if body.source == "before-apply":
+            return before_apply(pkg)
+        if body.source == "before-import":
+            return before_import(pkg)
+        if body.source == "before-restore":
+            return before_restore(pkg)
+        assert body.label is not None
+        return create_version(pkg, label=body.label, source=body.source)
 
     @app.post(
         "/history/{version_id}/restore",
