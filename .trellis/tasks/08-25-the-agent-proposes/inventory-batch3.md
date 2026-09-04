@@ -56,7 +56,7 @@
 | --- | --- | --- |
 | `collab.sqlite3` 的 `change_set` / `change_item` schema | agent propose → `change_set.append_item`，以及 `/change-sets*` 路由 | `backend/change_set.py:28-54`；`backend/tests/test_change_set.py:106-116` 通过真实 `TestClient` 访问路由并读取条目，删除 schema/路由实现会红。 |
 | `base_json` 在暂存时捕获 | agent 的两个 propose wrapper → `append_item` | `backend/tests/test_change_set.py:45-55`，提议后修改 `work.sqlite3` 再读条目，删除暂存快照或改成采纳时计算会红。 |
-| 两个文本 propose 工具只追加、不改作品，且返回“已记入清单第 N 条” | `backend/agent.py` 注册名 → `backend/agent_tools.py` → `append_item` | `backend/tests/test_agent.py:300-401` 钉注册名/真实 deps 调用；`backend/tests/test_change_set.py:27-42` 钉 revision、作品内容、两条中文文案。删除只追加边界或改成“已修改”会红。`card.description` 的 `target.kind` 校验由本单补强，`backend/tests/test_change_set.py:73-102` 钉未知/缺失 kind 不得误查 relations、不得落清单。 |
+| 两个文本 propose 工具只追加、不改作品，且返回“已记入清单第 N 条” | `backend/agent.py` 注册名 → `backend/agent_tools.py` → `append_item` | `backend/tests/test_agent.py:300-401` 钉注册名/真实 deps 调用；`backend/tests/test_change_set.py:27-42` 钉 revision、作品内容、两条中文文案。删除只追加边界或改成“已修改”会红。`card.description` 的 `target.kind` 校验由本单补强，`test_card_description_rejects_unknown_kind_without_reading_relations` 与 `test_card_description_rejects_missing_kind_as_model_input_error` 钉未知/缺失 kind 不得误查 relations、不得落清单。 |
 | CRUD 与五态状态流 | `/change-items/*` PATCH/GET 与 `change_set.update_status` | `backend/tests/test_change_set.py:58-80`、`:106-116`，采纳/拒绝/查询及同组状态可删即红。 |
 | variant group 跨 change set 且按 target 分组 | agent 多轮 propose / `append_item` → `_group` | `backend/tests/test_change_set.py:58-76`、`:92-103`，删除 thread/kind/target 派生或改为 set_id 分组会红。 |
 | payload 作者编辑标记 | `/change-items/{id}/payload` → `update_payload` | `backend/tests/test_change_set.py:82-90`，payload 编辑变 True、状态改动保持 False；删除标记会红。 |
