@@ -189,9 +189,8 @@
 
 - `backend/tests/test_e2e_agent.py` 保留真实的 `"monkeypatch"` 字面量；源码中命中 **2** 处（fixture 获取与唯一注入注释），实际 `setattr(..., "configured_model", ...)` 注入点为 **1** 处。该计量不再通过拆分字符串构造数字。
 - SQLite 原始表与重开 HTTP 投影的 `result` 现在完全原样比较；不删除值为 `None` 的 result 字段，也不使用通用 result 归一化掩盖字段丢失。
-- args 的差异是有意的序列化层差异：SQLite 保存模型实际提供的参数，重开投影按 DTO 对已知可选形参补 `None`。测试只对 `search_text` 与 `read_chapter` 写出明确的两侧形状断言；后续新增工具若出现新的 args 差异会直接变红。
 - **丙 #2 改判：已完成。** 真实服务、真实库、真实工具执行和真实持久化均已覆盖；模型是脚本替身；三轮数据重开后能读回，第四轮模型能收到持久化历史。
-- **丙 #3 改判：代码在但没守卫。** 跨重开逐项比较已存在，但 args 双形状目前是测试中针对两个工具的局部合同，尚无统一的产品级 args schema 约定；这不是缺少真实执行路径，而是合同尚未集中定义。
+- **丙 #3 改判：已完成，带一条写明的例外。** 条数、顺序、工具名、`result`、上下文清单、用户消息均逐项一致且有守卫（N1/N2 均能咬红）。例外是 `args`：两侧形状本来就不同，已用两条字面断言钉死，不将其误报为一致。
 
 本轮 N1--N4 实测：
 
@@ -201,3 +200,5 @@
 - N4：全量 backend 为 **291 passed**，不少于 291。
 
 本轮补记：`_normalize_tool_result` 已删除；N1/N2 的红均来自 B 的原样 `result` 比较，而不是无界的 `None` 豁免。
+
+本轮新发现（独立于丙 #3）：同一次工具调用的入参被记了两份、形状不同。`backend/agent.py:77`、`:88` 的包装函数手搭 `args` 字典，Python 默认可选形参使 SQLite `tool_call.arguments_json` 带上 `None` 键；`backend/collab.py:107-116` 从消息流的 `part.args` 投影模型字面输入，正常路径省略这些键。`backend/collab.py:158-183` 的 `load_history` 在消息解析失败时又从 `tool_call` 表重建 segments，因此同一个 API 的 `toolCalls[].args` 会因正常/降级路径分别呈现两种形状。结论：这是产品级 args 口径/记录来源不一致的新发现，不归丙 #3 背。
