@@ -269,6 +269,29 @@ def switch_provider(profile_id: str) -> dict[str, Any]:
     return {"saved": True}
 
 
+def delete_provider(profile_id: str) -> dict[str, Any]:
+    """Drop one profile, keeping every other profile byte-for-byte.
+
+    The last profile is never deletable: every read path below assumes one
+    active profile exists, and an empty ``profiles`` list is the damaged shape
+    that ``normalize_user_settings`` refuses to touch.
+    """
+    existing = user_settings()
+    profiles = _profile_list(existing)
+    if not any(item.get("id") == profile_id for item in profiles):
+        return {"saved": False, "reason": "找不到这个档案"}
+    if len(profiles) <= 1:
+        return {"saved": False, "reason": "至少要留一个档案"}
+    remaining = [item for item in profiles if item.get("id") != profile_id]
+    active = existing.get("activeProfile")
+    # Deleting the current profile moves the pointer rather than leaving it
+    # dangling, so the caller learns the new active id from this response.
+    if active == profile_id:
+        active = remaining[0].get("id")
+    _write(user_settings_path(), {"version": 2, "activeProfile": active, "profiles": remaining})
+    return {"saved": True, "activeProfile": active}
+
+
 _EFFORT_UNSUPPORTED: set[tuple[str, str]] = set()
 
 

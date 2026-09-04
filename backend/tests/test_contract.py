@@ -217,6 +217,7 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("get", "/settings/model"): ("ModelSettingsResponse", {"baseUrl", "apiKey", "enabledModels", "model", "reasoningEffort", "availableModels", "configPath"}),
         ("put", "/settings/provider"): ("SettingsSavedResponse", {"saved"}),
         ("put", "/settings/provider/active"): ("SettingsSavedResponse", {"saved"}),
+        ("delete", "/settings/provider/profiles/{profile_id}"): ("ProfileDeletedResponse", {"saved"}),
         ("post", "/settings/provider/models"): ("ProviderModelsResponse", {"models"}),
         ("put", "/settings/agent"): ("SettingsSavedResponse", {"saved"}),
     }
@@ -235,6 +236,7 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("get", "/settings/model"),
         ("put", "/settings/provider"),
         ("put", "/settings/provider/active"),
+        ("delete", "/settings/provider/profiles/{profile_id}"),
         ("post", "/settings/provider/models"),
         ("put", "/settings/agent"),
     } == app_routes

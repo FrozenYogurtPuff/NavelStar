@@ -341,6 +341,91 @@ def test_switching_profiles_does_not_change_any_key(monkeypatch, tmp_path: Path)
     assert {item["id"]: item["apiKey"] for item in after["profiles"]} == {item["id"]: item["apiKey"] for item in before["profiles"]}
 
 
+def _seed_profiles(config: Path, profiles: list[dict], active: str) -> None:
+    config.mkdir(parents=True, exist_ok=True)
+    (config / "settings.json").write_text(
+        json.dumps({"version": 2, "activeProfile": active, "profiles": profiles}), encoding="utf-8"
+    )
+
+
+def _profile(pid: str, key: str) -> dict:
+    return {"id": pid, "name": pid.upper(), "baseUrl": f"http://{pid}/v1", "apiKey": key,
+            "enabledModels": [pid], "availableModels": [pid], "availableModelsBaseUrl": f"http://{pid}/v1",
+            "keyless": False}
+
+
+def test_deleting_a_profile_keeps_every_other_profile_intact(monkeypatch, tmp_path: Path) -> None:
+    config = tmp_path / "config"
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
+    _seed_profiles(config, [_profile("a", "secret-a"), _profile("b", "secret-b"), _profile("c", "secret-c")], "a")
+    package = tmp_path / "book.navelstar"; seed_package(package)
+    before = json.loads(user_settings_path().read_text(encoding="utf-8"))
+    client = TestClient(create_app(package))
+    response = client.delete("/settings/provider/profiles/b")
+    assert response.json() == {"saved": True, "activeProfile": "a"}
+    assert "secret-b" not in response.text
+    after = json.loads(user_settings_path().read_text(encoding="utf-8"))
+    kept = {item["id"]: item for item in after["profiles"]}
+    assert set(kept) == {"a", "c"}
+    assert kept["a"] == {item["id"]: item for item in before["profiles"]}["a"]
+    assert kept["c"] == {item["id"]: item for item in before["profiles"]}["c"]
+
+
+def test_deleted_profile_key_is_gone_from_disk(monkeypatch, tmp_path: Path) -> None:
+    config = tmp_path / "config"
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
+    _seed_profiles(config, [_profile("a", "secret-a"), _profile("b", "secret-b")], "a")
+    package = tmp_path / "book.navelstar"; seed_package(package)
+    assert TestClient(create_app(package)).delete("/settings/provider/profiles/b").json()["saved"] is True
+    assert "secret-b" not in user_settings_path().read_text(encoding="utf-8")
+
+
+def test_deleting_the_active_profile_moves_the_pointer(monkeypatch, tmp_path: Path) -> None:
+    config = tmp_path / "config"
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
+    _seed_profiles(config, [_profile("a", "secret-a"), _profile("b", "secret-b")], "a")
+    package = tmp_path / "book.navelstar"; seed_package(package)
+    client = TestClient(create_app(package))
+    assert client.delete("/settings/provider/profiles/a").json() == {"saved": True, "activeProfile": "b"}
+    view = client.get("/settings/model").json()
+    assert view["activeProfile"] == "b"
+    # A moved pointer is a real choice, not the read layer patching a dangling id.
+    assert view["activeProfileFallback"] is False
+
+
+def test_deleting_another_profile_leaves_the_active_one_selected(monkeypatch, tmp_path: Path) -> None:
+    config = tmp_path / "config"
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
+    _seed_profiles(config, [_profile("a", "secret-a"), _profile("b", "secret-b"), _profile("c", "secret-c")], "c")
+    package = tmp_path / "book.navelstar"; seed_package(package)
+    client = TestClient(create_app(package))
+    assert client.delete("/settings/provider/profiles/a").json() == {"saved": True, "activeProfile": "c"}
+    assert client.get("/settings/model").json()["activeProfile"] == "c"
+
+
+def test_last_profile_cannot_be_deleted(monkeypatch, tmp_path: Path) -> None:
+    config = tmp_path / "config"
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
+    _seed_profiles(config, [_profile("a", "secret-a")], "a")
+    package = tmp_path / "book.navelstar"; seed_package(package)
+    before = user_settings_path().read_text(encoding="utf-8")
+    client = TestClient(create_app(package))
+    assert client.delete("/settings/provider/profiles/a").json() == {"saved": False, "reason": "至少要留一个档案"}
+    assert user_settings_path().read_text(encoding="utf-8") == before
+    assert [item["id"] for item in client.get("/settings/model").json()["profiles"]] == ["a"]
+
+
+def test_deleting_an_unknown_profile_changes_nothing(monkeypatch, tmp_path: Path) -> None:
+    config = tmp_path / "config"
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
+    _seed_profiles(config, [_profile("a", "secret-a"), _profile("b", "secret-b")], "a")
+    package = tmp_path / "book.navelstar"; seed_package(package)
+    before = user_settings_path().read_text(encoding="utf-8")
+    client = TestClient(create_app(package))
+    assert client.delete("/settings/provider/profiles/nope").json() == {"saved": False, "reason": "找不到这个档案"}
+    assert user_settings_path().read_text(encoding="utf-8") == before
+
+
 def test_writing_profile_preserves_other_profile_fields(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
     package = tmp_path / "book.navelstar"; seed_package(package)

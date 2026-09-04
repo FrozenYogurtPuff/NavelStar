@@ -89,6 +89,7 @@ from .response_models import (
     DeleteImpact,
     DeletionResponse,
     ModelSettingsResponse,
+    ProfileDeletedResponse,
     ProviderModelsResponse,
     ResponseModel,
     RevisionResponse,
@@ -391,6 +392,11 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     def put_active_provider(body: ActiveProfileBody) -> dict[str, Any]:
         from .settings import switch_provider
         return switch_provider(body.activeProfile)
+
+    @app.delete("/settings/provider/profiles/{profile_id}", response_model=None, responses={200: {"model": ProfileDeletedResponse}})
+    def delete_provider_profile(profile_id: str) -> dict[str, Any]:
+        from .settings import delete_provider
+        return delete_provider(profile_id)
 
     @app.post("/settings/provider/models", response_model=None, responses={200: {"model": ProviderModelsResponse}})
     async def post_provider_models(body: ProviderSettingsBody) -> dict[str, Any]:

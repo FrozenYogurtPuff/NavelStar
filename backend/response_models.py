@@ -191,6 +191,14 @@ class SettingsSavedResponse(ResponseModel):
     saved: bool
 
 
+class ProfileDeletedResponse(ResponseModel):
+    saved: bool
+    # Deleting the current profile moves the pointer; the caller reads the new
+    # active id here instead of re-fetching the whole settings view.
+    active_profile: str | None = None
+    reason: str | None = None
+
+
 class ProviderModelsResponse(ResponseModel):
     models: list[str] = Field(default_factory=list)
     error: str | None = None
