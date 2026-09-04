@@ -20,7 +20,7 @@ import {
   type ChangeVerdict,
   type WorkText,
 } from "../changeList";
-import { diffChars } from "../diff";
+import { diffChars, markClass } from "../diff";
 
 /**
  * 变更清单 —— agent 提议改什么，作者逐条决定。
@@ -111,23 +111,17 @@ function askAgainMessage(current: string): string {
 }
 
 /**
- * 逐字着色。三串 class 与 `VersionDiff.tsx:66-71` 是**同一套**，不另调一套颜色：
- * 同一个应用里「加了什么、删了什么」只该有一种长相，作者不必在两处各学一遍。
+ * 逐字着色。长相走 `diff.ts` 的 `markClass`——**和版本对照是同一处**，不是照它抄
+ * 一份：同一个应用里「加了什么、删了什么」只该有一种长相，作者不必在两处各学一
+ * 遍，改色的人也不必记得还有另一处。
+ *
+ * 外面这个 `<p>` 是这一格自己的：清单里是一小块，比版本对照那段正文小一号。
  */
 function Marks({ before, after }: { before: string; after: string }) {
   return (
     <p className="font-serif text-[15px] leading-7 text-[#5a5149]">
       {diffChars(before, after).map((part, index) => (
-        <span
-          key={index}
-          className={
-            part.kind === "added"
-              ? "rounded bg-[#dff0e2] text-[#2f6b41]"
-              : part.kind === "removed"
-                ? "rounded bg-[#f6e0e0] text-[#9c4c4c] line-through"
-                : ""
-          }
-        >
+        <span key={index} className={markClass(part.kind)}>
           {part.text}
         </span>
       ))}
@@ -156,6 +150,19 @@ function Occurrence({
 
 const BUTTON =
   "rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:opacity-40";
+
+/**
+ * 一条卡底下那句「这里有事要交代」的长相。三处用它：落差、`STRANDED`、`NO_POINT`。
+ *
+ * 和它并排的还有一句中性的小字（「将追加到本章末尾」，`text-[#81766d]`）——那是
+ * 交代去向，不是提醒。分成两种颜色就是为了让作者一眼看出哪一句需要他做点什么。
+ *
+ * **红是红，但不是 `markClass("removed")` 那个红。** 那一个是「删掉的字」这一小段
+ * 的底色＋前景＋删除线，配的是 `#f6e0e0` 的底；这三处是正常底色上的 12px 提示句，
+ * 没有底色也没有删除线，只是**前景色恰好同一串十六进制**。哪天为了在 `#f6e0e0`
+ * 上看得清而把删除色调深，这三句不该跟着走。两个语义，各留各的一份。
+ */
+const WARN_NOTE = "mt-2 text-[12px] leading-5 text-[#9c4c4c]";
 
 /**
  * 显式的那一次重读（裁决 Q3 的第四个时机）。
@@ -376,7 +383,7 @@ function Item({
             )}
 
           {gap !== null && (
-            <p className="mt-2 text-[12px] leading-5 text-[#9c4c4c]">{gapNote(gap)}</p>
+            <p className={WARN_NOTE}>{gapNote(gap)}</p>
           )}
 
           <div className="mt-2">
@@ -417,11 +424,11 @@ function Item({
           </div>
 
           {actions.stranded.includes(item.id) && (
-            <p className="mt-2 text-[12px] leading-5 text-[#9c4c4c]">{STRANDED}</p>
+            <p className={WARN_NOTE}>{STRANDED}</p>
           )}
 
           {actions.noPoint.includes(item.id) && (
-            <p className="mt-2 text-[12px] leading-5 text-[#9c4c4c]">{NO_POINT}</p>
+            <p className={WARN_NOTE}>{NO_POINT}</p>
           )}
 
           <div className="mt-2.5 flex flex-wrap gap-2">

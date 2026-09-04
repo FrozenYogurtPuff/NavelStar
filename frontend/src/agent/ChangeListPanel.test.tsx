@@ -1,8 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WriteStatus } from "../api/writeQueue";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import type { ChangeApply, WorkText } from "../changeList";
+import { emptyWork } from "../fixture";
+import { VersionDiff } from "../variants/VersionDiff";
 import { ChangeListPanel, type ChangeListPanelProps } from "./ChangeListPanel";
 
 /**
@@ -147,10 +149,29 @@ afterEach(() => {
 });
 
 describe("面板 · 着色复用现成那一套", () => {
-  it("paints added and removed with VersionDiff's own three classes", async () => {
-    // 判据 7。同一个应用里「加了什么、删了什么」只该有一种长相——另调一套颜色，
-    // 作者就得在两处各学一遍，而且没有任何东西会提醒改色的人还有另一处。
-    //
+  /**
+   * 判据 7。同一个应用里「加了什么、删了什么」只该有一种长相——另调一套颜色，
+   * 作者就得在两处各学一遍，而且没有任何东西会提醒改色的人还有另一处。
+   *
+   * 断的是**两处一致**，不是「等于某个写死的串」：把颜色抄进测试里，就等于把
+   * 三份手抄变成四份，改色的人照样可以只改一侧而全绿——他只要顺手把测试里那份
+   * 也改了，两侧分叉依然没人拦。所以同一份内容在这里渲染两遍，一遍走版本对照、
+   * 一遍走面板，让两边的 mark 出现在同一条断言的两侧。
+   */
+  const BEFORE = "开头改过甲乙丙结尾。";
+  const AFTER = "开头改过丁戊己结尾。";
+
+  /** 版本对照那一侧要有个时间点才画得出来；它没有更早的一版，比的就是 `description`。 */
+  const POINT = {
+    id: "p1",
+    parentId: null,
+    position: 0,
+    kind: "point" as const,
+    title: "某一刻",
+    description: "",
+  };
+
+  it("和版本对照长成同一个样子——两边的「加了」「删了」类名相等", async () => {
     // 锚点与提议一个字都不重合，逐字 diff 才会把它们各归成一整串——
     // 否则 LCS 会在中间挑出共用的字，断言就成了在测 diff 的分块而不是颜色。
     stub([
@@ -160,11 +181,30 @@ describe("面板 · 着色复用现成那一套", () => {
         base: { exists: true, chapter_id: "c1", text: "开头甲乙丙结尾。" },
       }),
     ]);
-    mount({ c1: "开头改过甲乙丙结尾。" });
+    mount({ c1: BEFORE });
 
-    const removed = await screen.findByText("甲乙丙");
-    expect(removed.className).toBe("rounded bg-[#f6e0e0] text-[#9c4c4c] line-through");
-    expect(screen.getByText("丁戊己").className).toBe("rounded bg-[#dff0e2] text-[#2f6b41]");
+    // 先把面板这一侧取到手：下面那次 render 会往 document 上再挂一棵树，
+    // 同样的两串字就各有两个了，`screen` 从那一刻起分不清是谁的。
+    const panelRemoved = await screen.findByText("甲乙丙");
+    const panelAdded = screen.getByText("丁戊己");
+
+    const diff = render(
+      <VersionDiff
+        currentWork={{ ...emptyWork, timeNodes: [POINT] }}
+        card={{ description: BEFORE, snapshots: { p1: AFTER }, existsFrom: null, existsUntil: null }}
+        viewingId="p1"
+      />,
+    );
+    const diffRemoved = within(diff.container).getByText("甲乙丙");
+    const diffAdded = within(diff.container).getByText("丁戊己");
+
+    expect(panelRemoved.className).toBe(diffRemoved.className);
+    expect(panelAdded.className).toBe(diffAdded.className);
+
+    // 上面两条只说「两边一样」。这两条挡的是「两边一起变成空」和「加删同色」——
+    // 都能让上面全绿，而屏幕上什么也看不出来。
+    expect(panelAdded.className).not.toBe("");
+    expect(panelRemoved.className).not.toBe(panelAdded.className);
   });
 });
 

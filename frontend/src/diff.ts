@@ -69,3 +69,30 @@ export function diffChars(before: string, after: string): DiffPart[] {
 
   return parts;
 }
+
+/**
+ * 一段 diff 在屏幕上的长相。**这是全仓唯一一处写着这两串颜色的地方。**
+ *
+ * 「加了什么、删了什么」在同一个应用里只该有一种长相：作者在版本对照里学会的那
+ * 两种底色，到了变更清单里必须还是那两种，否则他得在两处各学一遍，而且没有任何
+ * 东西会提醒改色的人还有另一处。这件事以前是靠三份手抄维持的
+ * （`VersionDiff.tsx` 一份、`ChangeListPanel.tsx` 一份、测试里又一份），只改其中
+ * 一份全量测试一条都不红。
+ *
+ * 放在 `diff.ts` 而不是 `ui.tsx`：`kind` 这个联合就定义在上面几行。哪天多出第四
+ * 种 kind，这个 `switch` 会当场逼着人回答「它长什么样」，而不是让它悄悄落成
+ * `same` 的空串。
+ *
+ * 只管**一小段**自己的长相，不管外面那个 `<p>`：版本对照是 16px/leading-8 的正
+ * 文，清单那边是 15px/leading-7 的一小块，字号本来就该各是各的。
+ */
+export function markClass(kind: DiffPart["kind"]): string {
+  switch (kind) {
+    case "added":
+      return "rounded bg-[#dff0e2] text-[#2f6b41]";
+    case "removed":
+      return "rounded bg-[#f6e0e0] text-[#9c4c4c] line-through";
+    case "same":
+      return "";
+  }
+}
