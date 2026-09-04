@@ -558,7 +558,8 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             return before_import(pkg)
         if body.source == "before-restore":
             return before_restore(pkg)
-        assert body.label is not None
+        if body.label is None:
+            raise HTTPException(status_code=422, detail="history label is required for this source")
         return create_version(pkg, label=body.label, source=body.source)
 
     @app.post(

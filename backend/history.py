@@ -22,7 +22,7 @@ HISTORY_DIRNAME = "history"
 INDEX_FILENAME = "index.sqlite3"
 SOURCES = set(get_args(HistorySource))
 AUTOMATIC_SOURCES = SOURCES - {"manual"}
-SERVER_LABEL_SOURCES = AUTOMATIC_SOURCES - {"session"}
+SERVER_LABEL_SOURCES = {"before-apply", "before-import", "before-restore"}
 _SESSION_LOCK = threading.Lock()
 _LOG = logging.getLogger(__name__)
 

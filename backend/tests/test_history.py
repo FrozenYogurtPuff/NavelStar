@@ -81,6 +81,20 @@ def package(tmp_path: Path) -> Path:
     return path
 
 
+def test_history_endpoint_accepts_every_runtime_source_without_5xx(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    client = TestClient(create_app(path))
+    for source in sorted(SOURCES):
+        for with_label in (False, True):
+            payload = {"source": source}
+            if with_label:
+                payload["label"] = f"{source} label"
+            response = client.post("/history", json=payload)
+            assert response.status_code < 500, (
+                source, with_label, response.status_code, response.text
+            )
+
+
 def test_history_endpoint_routes_before_apply_to_server_helper(tmp_path: Path) -> None:
     path = package(tmp_path)
     with patch("backend.app.before_apply", return_value={

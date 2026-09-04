@@ -95,3 +95,6 @@
 ## 本单补记：历史来源与 change-set 状态 CHECK
 
 本单将历史来源与 change-set 状态的运行时清单收编为唯一类型来源，并保留数据库 CHECK 作为绕过应用层时的最后边界；老 `history/index.sqlite3`、`change_set`、`change_item` 通过幂等 SQLite 重建迁移，逐字段搬迁真实旧行。`test_old_history_index_migrates_without_losing_real_rows` 与 `test_old_change_tables_migrate_without_losing_rows` 覆盖旧形态保行和新 CHECK。四条判据的变异结果分别为：遗漏动态 CHECK 红、删除迁移红、删除旧行搬迁红；history 与 change-set 各共同新增一个来源/状态时全绿。该条目原先属于“代码在但没守卫”（来源/状态 CHECK 烤进旧包且无老包迁移守卫），本单已处理为已完成。甲裁决是 CHECK 保留，理由是数据库层对绕过 Python 入口仍有独立边界价值；乙裁决是重建表并在事务中逐字段搬迁老行，理由是 SQLite 不能原地修改 CHECK 且作者历史/清单记录不得丢失。
+## 后续修补：来源分流与 change_set 父表保行
+
+本单复验发现并处理两处独立问题：第一，新增 `HistorySource` 若未同步显式服务端分流，会在 `POST /history` 的旧 `assert` 路径 500；现改为正向 `SERVER_LABEL_SOURCES` 与明确 422 fallback。第二，change-set 迁移若漏搬 `change_set` 父表，子 item 仍可能因迁移期间关闭外键而存活为孤儿，面板的 `list_change_sets` 会返回空，故补上父表逐字段保行断言。前者此前为“代码在但没守卫”的来源分流缺口，后者为“迁移会丢数据”缺口，本单均处理。

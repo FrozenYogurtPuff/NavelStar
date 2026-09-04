@@ -16,6 +16,7 @@ from backend.change_set import (
     ChangeStatus,
     append_item,
     get_item,
+    list_change_sets,
     list_items,
     update_payload,
     update_status,
@@ -60,6 +61,8 @@ def test_old_change_tables_migrate_without_losing_rows(
         target={"chapter_id": "c1", "anchor": "x"}, payload={"text": "y"},
         rationale="why", base={"text": "x"},
     )
+    before_set = list_change_sets(seeded, None)
+    assert len(before_set) == 1
     conn = sqlite3.connect(seeded / "collab.sqlite3")
     try:
         conn.execute("PRAGMA foreign_keys=OFF")
@@ -89,6 +92,8 @@ def test_old_change_tables_migrate_without_losing_rows(
     finally:
         conn.close()
     monkeypatch.setattr(change_set_module, "STATUSES", set(STATUSES) | {"archived"})
+    migrated_sets = list_change_sets(seeded, None)
+    assert migrated_sets == before_set
     migrated = get_item(seeded, first["id"])
     assert migrated == first
     with sqlite3.connect(seeded / "collab.sqlite3") as check:
