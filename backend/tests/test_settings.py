@@ -425,6 +425,36 @@ def test_keyless_profile_model_fetch_never_uses_environment_key(monkeypatch, tmp
     assert "Authorization" not in repr(seen)
 
 
+def test_keyless_profile_never_sends_stored_key_from_disk(monkeypatch, tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    import openai
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = tmp_path / "book.navelstar"; seed_package(package)
+    config = tmp_path / "config"; config.mkdir()
+    (config / "settings.json").write_text(json.dumps({
+        "version": 2,
+        "activeProfile": "ollama",
+        "profiles": [{
+            "id": "ollama", "name": "Ollama", "baseUrl": "http://ollama/v1",
+            "apiKey": "sk-stored", "keyless": True, "enabledModels": [],
+        }],
+    }), encoding="utf-8")
+    seen: dict[str, object] = {}
+    class Models:
+        async def list(self): return SimpleNamespace(data=[])
+    def factory(**kwargs):
+        seen.update(kwargs)
+        return type("Client", (), {"models": Models()})()
+    monkeypatch.setattr(openai, "AsyncOpenAI", factory)
+    response = TestClient(create_app(package)).post(
+        "/settings/provider/models", json={"profileId": "ollama", "baseUrl": "http://ollama/v1"},
+    )
+    assert response.json() == {"models": []}
+    assert seen["api_key"] == "-"
+    assert "sk-stored" not in repr(seen)
+
+
 def test_keyless_profile_survives_app_restart(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
     package = tmp_path / "book.navelstar"; seed_package(package)
