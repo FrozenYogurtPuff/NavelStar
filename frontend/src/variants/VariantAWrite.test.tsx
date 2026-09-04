@@ -1,7 +1,16 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { SessionProvider } from "../session";
+import { SessionProvider, useSession, type Session } from "../session";
 import { work } from "../fixture";
+import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import type { Chapter, PlanNode, Work } from "../types";
 import { VariantA } from "./VariantA";
 
@@ -996,5 +1005,231 @@ describe("非空包里的〔＋新建章〕", () => {
     // 卷外那一组的末尾：断简 0、残页 1，新的一章排 2。当前章是断简，所以这个
     // 数字同时把「接在当前章后面」那条规则排除掉了。
     expect(sent[0].body.position).toBe(2);
+  });
+});
+
+/**
+ * 「变更清单」那一格的**接线**。
+ *
+ * `ChangeListPanel.test.tsx` 问的是面板自己的行为，props 是喂进去的；喂错了它一个
+ * 字都测不出来。这一格接线上有三件事错了不会报错、只会安静地写错东西：
+ *
+ *  1. 卡片那一条写成「作者现在停着的那一刻」，而提议改的是**初始**描述；
+ *  2. 章的正文取落盘那一份，把作者刚敲进去还没保存的字判成「没变过」；
+ *  3. 整格根本没挂上，作者切过去看见一片空白。
+ *
+ * 三条各自对应下面一条。`stubChangeList` 自己接管 fetch —— `test-setup.ts` 的默认桩
+ * 一遇到 GET 就抛，而这一格开口就是两条 GET。
+ */
+
+type ChangeCall = { url: string; method: string; body: Record<string, unknown> | null };
+
+function stubChangeList(
+  items: ChangeItemView[],
+  sets?: ChangeSetView[],
+): ChangeCall[] {
+  const calls: ChangeCall[] = [];
+  const list: ChangeSetView[] = sets ?? [
+    {
+      id: "s1",
+      threadId: "chapter:c3",
+      roundId: "r1",
+      createdAt: "2026-09-04T00:00:00Z",
+      status: "pending",
+    },
+  ];
+  // 写入的回音每次换一个 revision，和 `test-setup.ts` 那份默认桩同一个理由。
+  let revision = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      const raw =
+        init?.body === undefined || init.body === null ? null : String(init.body);
+      calls.push({ url, method, body: raw === null ? null : JSON.parse(raw) });
+      const json = (value: unknown) =>
+        new Response(JSON.stringify(value), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      if (url.includes("/history")) {
+        // 文案归后端（`history.py` 的 `before-apply` 那一档自己写 label）。
+        return json({
+          id: "h1",
+          createdAt: "2026-09-04T00:00:00Z",
+          label: "应用变更前",
+          packageTitle: "巡夜录",
+          source: "before-apply",
+        });
+      }
+      if (url.includes("/change-items/")) {
+        const target = items.find((entry) => url.includes(entry.id));
+        if (target !== undefined && raw !== null) {
+          target.status = JSON.parse(raw)["status"];
+        }
+        return json(target ?? {});
+      }
+      // `/change-sets/{id}/items` 两个子串都占，先判细的那一条。
+      if (url.includes("/items")) {
+        return json(items.filter((entry) => url.includes(entry.setId)));
+      }
+      if (url.includes("/change-sets")) return json(list);
+      revision += 1;
+      return json({ revision });
+    }),
+  );
+  return calls;
+}
+
+/** 创作页 + 一个能读到 `Session` 的探针，光标停在第三章。 */
+function openWriteWithSession(): () => Session {
+  let captured: Session | null = null;
+  function Probe() {
+    captured = useSession();
+    return null;
+  }
+  render(
+    <SessionProvider work={work} initialSurface="write">
+      <VariantA />
+      <Probe />
+    </SessionProvider>,
+  );
+  goToChapter("青绫纸");
+  return () => {
+    if (captured === null) throw new Error("session missing");
+    return captured;
+  };
+}
+
+function openChangesTab() {
+  fireEvent.click(screen.getByRole("button", { name: "变更清单" }));
+}
+
+/**
+ * 种子里的那一份。**不给兜底值**：fixture 改了就当场抛，别让断言悄悄比一个空串。
+ */
+function seedChapterText(chapterId: string): string {
+  const found = work.chapters.find((item) => item.id === chapterId);
+  if (found === undefined) throw new Error(`fixture broken: 没有这一章 ${chapterId}`);
+  return found.text;
+}
+
+function seedConcept(cardId: string) {
+  const found = work.concepts.find((card) => card.id === cardId);
+  if (found === undefined) throw new Error(`fixture broken: 没有这张卡 ${cardId}`);
+  return found;
+}
+
+function changeItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return {
+    id: "i1",
+    setId: "s1",
+    position: 0,
+    kind: "text.replace",
+    target: { chapter_id: "c3", anchor: "浆色也对不上" },
+    payload: { text: "浆色也仿不出" },
+    rationale: "",
+    base: { exists: true, chapter_id: "c3", text: seedChapterText("c3") },
+    variantGroup: "g1",
+    variantIndex: 1,
+    editedByAuthor: false,
+    status: "pending",
+    ...overrides,
+  };
+}
+
+describe("变更清单接进 MarginPanel", () => {
+  /**
+   * 判据 1。采纳一条卡片描述提议，写的必须是**初始**那一份（`timePointId: null`）。
+   *
+   * 改成「作者现在停着的那一刻」在屏幕上看不出来：那一刻本来就另有一份描述，写进去
+   * 之后作者眼前那句话变了，看着像成功了——变的却是快照，agent 提议改的初始描述一个字
+   * 没动，而落差提示还挂在那里说着相反的话。
+   */
+  it("卡片那一条写的是初始那一份，不是作者停着的那一刻", async () => {
+    const k3 = seedConcept("k3");
+    const proposed = "北衙内库用纸，浆色难仿。纸背另有一道暗记。";
+    const calls = stubChangeList([
+      changeItem({
+        kind: "card.description",
+        target: { kind: "concept", id: "k3" },
+        payload: { description: proposed },
+        base: { exists: true, kind: "concept", id: "k3", description: k3.description },
+      }),
+    ]);
+    openWrite();
+    openChangesTab();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "应用" })).toBeInTheDocument(),
+    );
+
+    // 前提，得先立住：此刻是第三章那个「青绫抵司」（t3），而 k3 在那一刻**另有**
+    // 一份快照。没有这两条，「写此刻」和「写初始」发出去的是同一条请求，这一条
+    // 判据就永远绿。落差提示的出现同时证明面板那一侧确实拿到了一个活的时刻。
+    expect(k3.snapshots["t3"]).toBeDefined();
+    expect(screen.getByText(/你现在停在「青绫抵司」/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "应用" }));
+    await waitFor(() =>
+      expect(calls.some((call) => call.url.includes("/cards/concept/k3/"))).toBe(true),
+    );
+
+    const wrote = calls.filter((call) => call.url.includes("/cards/concept/k3/"));
+    expect(wrote).toHaveLength(1);
+    // 路由和 body 的形状归 `api/writes.test.ts` 钉；这里只问一件事——写的是哪一份。
+    expect(wrote[0].url.endsWith("/cards/concept/k3/text")).toBe(true);
+    expect(wrote[0].method).toBe("PUT");
+    expect(wrote[0].body).toEqual({ timePointId: null, text: proposed });
+  });
+
+  /**
+   * 判据 2。判定拿去比的那份章正文必须是**屏幕上**那一份（`drafts[id] ?? text`）。
+   *
+   * 退回落盘那份不会报错，只会把作者刚敲进去的改动判成「没变过」，然后一句
+   * 「这一段可以照原样替换」把它盖回去——正是「原文已变」这一档要拦住的那件事。
+   */
+  it("章的正文取屏幕上那一份，作者刚敲的那几个字也算数", async () => {
+    const anchor = "浆色也对不上";
+    stubChangeList([changeItem({ target: { chapter_id: "c3", anchor } })]);
+    const session = openWriteWithSession();
+
+    // 作者把锚点那几个字改掉了，还没落盘；落盘的那份里锚点仍然在。
+    const drafted = seedChapterText("c3").replace(anchor, "颜色也对不上");
+    expect(drafted).not.toBe(seedChapterText("c3"));
+    expect(drafted.includes(anchor)).toBe(false);
+    act(() => session().setDraftText("c3", drafted));
+
+    openChangesTab();
+    await waitFor(() =>
+      expect(screen.getByText("目标已经找不到")).toBeInTheDocument(),
+    );
+    expect(screen.queryByText("这一段可以照原样替换")).toBeNull();
+    expect(screen.queryByRole("button", { name: "应用" })).toBeNull();
+  });
+
+  /**
+   * 判据 3。这一格挂的是清单面板本身。
+   *
+   * 两个断言各挡一半：那两条 GET 只有面板挂上了才会出去（整格渲染成 `null` 时一发
+   * 都没有），而「还没有提议」那句话与「刷新」那颗按钮只有面板会画——换句话说，
+   * 既不能把面板换成一段自己写的空状态，也不能只挂一个不读数据的壳。
+   */
+  it("「变更清单」这一格挂的是清单面板本身", async () => {
+    const calls = stubChangeList([], []);
+    openWrite();
+    openChangesTab();
+
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (call) =>
+            call.method === "GET" &&
+            decodeURIComponent(call.url).includes("/change-sets?threadId=chapter:c3"),
+        ),
+      ).toBe(true),
+    );
+    expect(await screen.findByText("这根脉络上还没有提议。")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "刷新" })).toBeInTheDocument();
   });
 });
