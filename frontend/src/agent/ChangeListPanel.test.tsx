@@ -15,7 +15,11 @@ import { ChangeListPanel, type ChangeListPanelProps } from "./ChangeListPanel";
 
 type Sent = { url: string; method: string; body: string | null };
 
-function stub(items: ChangeItemView[], sets?: ChangeSetView[]): Sent[] {
+function stub(
+  items: ChangeItemView[],
+  sets?: ChangeSetView[],
+  options: { historyFails?: boolean } = {},
+): Sent[] {
   const sent: Sent[] = [];
   const list: ChangeSetView[] = sets ?? [
     { id: "s1", threadId: "t1", roundId: "r1", createdAt: "2026-09-04T00:00:00Z", status: "pending" },
@@ -35,6 +39,22 @@ function stub(items: ChangeItemView[], sets?: ChangeSetView[]): Sent[] {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
+      if (url.includes("/history")) {
+        if (options.historyFails === true) {
+          return new Response(
+            JSON.stringify({ error: "internal", detail: "历史库写不进去" }),
+            { status: 500, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        // 文案归后端：`before-apply` 那一档它自己写 label（`history.py:322`）。
+        return json({
+          id: "h1",
+          createdAt: "2026-09-04T00:00:00Z",
+          label: "应用变更前",
+          packageTitle: "某本书",
+          source: "before-apply",
+        });
+      }
       if (url.includes("/change-items/")) {
         // 真的记下来：条目的状态是**服务端的事实**，重读回来必须能看见它变了，
         // 否则「记上了没有」这件事在测试里根本无从分辨。
@@ -230,9 +250,12 @@ describe("面板 · 清单不许撒谎", () => {
     const { seen, setSaveStatus } = mount({ c1: "开头甲乙丙结尾。" });
 
     fireEvent.click(await screen.findByRole("button", { name: "应用" }));
-    expect(seen.applied).toEqual([
-      { to: "chapter", chapterId: "c1", text: "开头丁戊己结尾。" },
-    ]);
+    // 采纳先老实等历史点那一条答复回来（规格 §6.4），所以这里不是同步的。
+    await waitFor(() =>
+      expect(seen.applied).toEqual([
+        { to: "chapter", chapterId: "c1", text: "开头丁戊己结尾。" },
+      ]),
+    );
     expect(seen.flushes).toBe(1);
     // 写还在半空中，这时候记 adopted 就是替它打包票。
     expect(patches(sent)).toHaveLength(0);
@@ -252,6 +275,7 @@ describe("面板 · 清单不许撒谎", () => {
     const { seen, setSaveStatus } = mount({ c1: "开头甲乙丙结尾。" });
 
     fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    await waitFor(() => expect(seen.applied).toHaveLength(1));
     setSaveStatus("saving");
     setSaveStatus("error");
     await settle();
@@ -272,7 +296,7 @@ describe("面板 · 清单不许撒谎", () => {
     const { seen, setSaveStatus } = mount({ c1: "开头甲乙丙结尾。" }, "error");
 
     fireEvent.click(await screen.findByRole("button", { name: "应用" }));
-    expect(seen.applied).toHaveLength(1); // 作品那一笔照发
+    await waitFor(() => expect(seen.applied).toHaveLength(1)); // 作品那一笔照发
     expect(seen.flushes).toBe(1);
 
     // 链自愈了：别人的写入成功，`failed` 被清掉，整条链报 `saved`。
@@ -287,6 +311,106 @@ describe("面板 · 清单不许撒谎", () => {
     //（`design.md §4.4` 的安全退化）。
     expect(
       screen.getByText("这一条已经写进作品了，但清单状态没记上；再点一次采纳会撞上「原文已变」。"),
+    ).toBeTruthy();
+  });
+});
+
+describe("面板 · 动手之前先留一个回得去的点", () => {
+  /** 同一个 set 里两条都能应用的条目，锚点各在一处、互不重合。 */
+  const pair = (options?: { historyFails?: boolean }) =>
+    stub(
+      [
+        item({
+          id: "i1",
+          position: 0,
+          target: { chapter_id: "c1", anchor: "甲乙丙" },
+          payload: { text: "丁戊己" },
+          base: { exists: true, chapter_id: "c1", text: "开头甲乙丙中间庚辛壬结尾。" },
+        }),
+        item({
+          id: "i2",
+          position: 1,
+          variantGroup: "g2",
+          target: { chapter_id: "c1", anchor: "庚辛壬" },
+          payload: { text: "癸子丑" },
+          base: { exists: true, chapter_id: "c1", text: "开头甲乙丙中间庚辛壬结尾。" },
+        }),
+      ],
+      undefined,
+      options ?? {},
+    );
+
+  const chapter = { c1: "开头甲乙丙中间庚辛壬结尾。" };
+  const points = (sent: Sent[]) =>
+    sent.filter((one) => one.method === "POST" && one.url.includes("/history"));
+
+  it("saves a before-apply point first, and lets the backend name it", async () => {
+    // 判据 8a。`08-25-history-versions/prd.md:17` 四个自动事件的第一条就是
+    // 「应用变更集之前」，后端 `before_apply()` 从波 1 起就没人调过。
+    const sent = pair();
+    const { seen, setSaveStatus } = mount(chapter);
+
+    fireEvent.click((await screen.findAllByRole("button", { name: "应用" }))[0]);
+    await waitFor(() => expect(points(sent)).toHaveLength(1));
+
+    const body = JSON.parse(String(points(sent)[0].body));
+    expect(body).toEqual({ source: "before-apply" });
+    // 多带一个 label 就是把文案的第二个来源又造回来了（后端也会 422）。
+    expect("label" in body).toBe(false);
+
+    // 而且是**先**存点再动手：点没存下来就写进去，那扇门等于关着还说它开着。
+    // （「存不下就不动手」那一半在下面第三条里，这里钉的是顺序。）
+    await waitFor(() => expect(seen.applied).toHaveLength(1));
+    setSaveStatus("saving");
+    setSaveStatus("saved");
+    expect(await screen.findByText("已采纳")).toBeTruthy();
+    expect(sent.findIndex((one) => one.url.includes("/history"))).toBeLessThan(
+      sent.findIndex((one) => one.url.includes("/change-items/")),
+    );
+  });
+
+  it("keeps one point per change set even across a remount", async () => {
+    // 判据 8b。原文是「应用变更**集**之前」：逐条打点会让作者确认十条就多出十个
+    // 几乎同时刻的点，正是 §5.2 那张表把「每次写入」判成不存的理由。
+    //
+    // 中间**特意重挂一次**：判据靠的必须是服务端回来的条目状态，不是组件里的一个
+    // 布尔——布尔会跟着重挂回到 false，同一个 set 就又多一个点。
+    const sent = pair();
+    const first = mount(chapter);
+
+    fireEvent.click((await screen.findAllByRole("button", { name: "应用" }))[0]);
+    await waitFor(() => expect(points(sent)).toHaveLength(1));
+    first.setSaveStatus("saving");
+    first.setSaveStatus("saved");
+    expect(await screen.findByText("已采纳")).toBeTruthy();
+    first.unmount();
+
+    const second = mount(chapter);
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    await waitFor(() => expect(second.seen.applied).toHaveLength(1));
+
+    expect(points(sent)).toHaveLength(1);
+  });
+
+  it("does not touch the work at all when the point could not be saved", async () => {
+    // 判据 8c。历史点是为「回得去」而存在的；存不下还照样动手，就是把作者唯一
+    // 想回到的那一刻抹掉。所以到此为止：不写入、不 PATCH、条目留 pending。
+    const sent = pair({ historyFails: true });
+    const { seen } = mount(chapter);
+
+    fireEvent.click((await screen.findAllByRole("button", { name: "应用" }))[0]);
+    await waitFor(() => expect(points(sent)).toHaveLength(1));
+
+    expect(seen.applied).toHaveLength(0);
+    expect(seen.flushes).toBe(0);
+    expect(sent.filter((one) => one.method === "PATCH")).toHaveLength(0);
+    expect(screen.queryByText("已采纳")).toBeNull();
+    expect(screen.getAllByRole("button", { name: "应用" })).toHaveLength(2);
+    // 而且要**点名是历史点**：含混成一句「保存失败」，作者会去看正文有没有变。
+    expect(
+      screen.getByText(
+        "采纳前要先存一个「应用变更前」的历史点，这一步没成功，所以这一条没有写进作品、也没有记成已采纳。可以再点一次。",
+      ),
     ).toBeTruthy();
   });
 });

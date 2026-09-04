@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { WriteStatus } from "../api/writeQueue";
 import {
+  createHistoryVersion,
   listChangeItems,
   listChangeSets,
   setChangeItemPayload,
@@ -198,6 +199,8 @@ type ItemActions = {
   busyId: string | null;
   /** 写进作品了、状态却没记上的那几条。见 `STRANDED`。 */
   stranded: readonly string[];
+  /** 因为历史点没存下来而**根本没动手**的那几条。见 `NO_POINT`。 */
+  noPoint: readonly string[];
   edit: ItemEdit;
 };
 
@@ -214,6 +217,21 @@ type ItemActions = {
  */
 const STRANDED =
   "这一条已经写进作品了，但清单状态没记上；再点一次采纳会撞上「原文已变」。";
+
+/**
+ * 历史点没存下来 —— 这一条**一个字都没动**（§六之二 裁决 2）。
+ *
+ * 历史点是为「回得去」而存在的（`08-25-history-versions/prd.md:17` 那四个自动
+ * 事件的第一条就是「应用变更集之前」）。存不下还照样动手，等于把那扇门关上了
+ * 还告诉作者门开着。
+ *
+ * 措辞里**点名是历史点**，不含混成一句「保存失败」：这两件事的下一步不一样——
+ * 写入失败要看横条、可能自己重发；历史点失败是这一条压根没开始。
+ * 这一句不归 §4.1 管：§4.1 管的是写入链的失败措辞（`WriteErrorNotice` 那一句），
+ * 而历史点不进写入链，横条上根本不会有它。
+ */
+const NO_POINT =
+  "采纳前要先存一个「应用变更前」的历史点，这一步没成功，所以这一条没有写进作品、也没有记成已采纳。可以再点一次。";
 
 /**
  * 这一条改的是哪一张卡。认不出就是 `null`。
@@ -381,6 +399,10 @@ function Item({
             <p className="mt-2 text-[12px] leading-5 text-[#9c4c4c]">{STRANDED}</p>
           )}
 
+          {actions.noPoint.includes(item.id) && (
+            <p className="mt-2 text-[12px] leading-5 text-[#9c4c4c]">{NO_POINT}</p>
+          )}
+
           <div className="mt-2.5 flex flex-wrap gap-2">
             {verdict.outcome === "ready" && (
               <>
@@ -495,7 +517,10 @@ export function ChangeListPanel({
   const [failure, setFailure] = useState<string | null>(null);
   const [awaiting, setAwaiting] = useState<Awaiting | null>(null);
   const [stranded, setStranded] = useState<string[]>([]);
+  const [noPoint, setNoPoint] = useState<string[]>([]);
   const [editing, setEditing] = useState<{ itemId: string; text: string } | null>(null);
+  /** 本次挂载里已经打过点的那几个 set。见 `ensurePoint` 第二段。 */
+  const pointed = useRef<Set<string>>(new Set());
 
   const load = useCallback(async () => {
     const listed = await listChangeSets(threadId);
@@ -520,7 +545,9 @@ export function ChangeListPanel({
     setFailure(null);
     setAwaiting(null);
     setStranded([]);
+    setNoPoint([]);
     setEditing(null);
+    pointed.current = new Set();
     void (async () => {
       const result = await load();
       if (!live) return;
@@ -550,6 +577,47 @@ export function ChangeListPanel({
   };
 
   /**
+   * 采纳之前先打一个「应用变更前」的历史点。**一个变更集只打一个，不是一条一个。**
+   *
+   * 原文是「应用变更**集**之前」（`08-25-history-versions/prd.md:17`）。逐条打点
+   * 会让作者确认十条就多出十个几乎同时刻的点，正是父 `design.md §5.2` 那张表把
+   * 「每次写入」判成不存的理由（「列表被淹没」）。
+   *
+   * **「这个 set 是不是第一次」用服务端的事实判，不是组件里的一个布尔。**
+   * 裁决 3 首选的办法（查 `GET /history`）不可实现——历史记录里没有 setId，`label`
+   * 又由后端写死，隔壁那本书的点长得一模一样。所以改判：**这个 set 的条目里已经
+   * 有 `adopted` 或 `superseded` 的，就说明点已经打过了。**（`superseded` 只可能是
+   * 同组某一条被 `adopted` 连带出来的，后端合同写死了这条。）
+   *
+   * 重挂之后为什么还对：它读的是**服务端回来的条目状态**（面板重挂会重新
+   * `GET /change-sets/{id}/items`），不是本次挂载的记忆。第一次采纳留下的那条
+   * `adopted` 还在，第二次采纳照样判出「打过了」。`pointed` 那一层只是**再少发
+   * 几次**，去掉它结果仍然正确——裁决 3 禁的是「只靠一个布尔」。
+   *
+   * 已知的洞：凡是采纳没走到 `adopted`（写入失败、或写入成功但 status PATCH 失败），
+   * 条目都停在 `pending`；那时重挂一次再采纳会**再打一个点**。方向是安全的一侧
+   * （宁可多存一份也不能没有），本波不补。
+   *
+   * `false` = 到此为止：不写入、不发 PATCH，条目留 `pending`（裁决 2）。
+   */
+  const ensurePoint = async (item: ChangeItemView): Promise<boolean> => {
+    const already =
+      pointed.current.has(item.setId) ||
+      (itemsBySet[item.setId] ?? []).some(
+        (one) => one.status === "adopted" || one.status === "superseded",
+      );
+    if (already) return true;
+    // body 是 `{ source: "before-apply" }`——不带 label，文案归后端。
+    const saved = await createHistoryVersion(null, "before-apply");
+    if (!saved.ok) {
+      setNoPoint((prev) => (prev.includes(item.id) ? prev : [...prev, item.id]));
+      return false;
+    }
+    pointed.current.add(item.setId);
+    return true;
+  };
+
+  /**
    * 采纳。**先写作品，落盘了才记 `adopted`**——清单不许撒谎。
    *
    * 写入链是乐观的、没有单笔完成信号，所以这里不 `await` 一个不存在的 promise，
@@ -561,13 +629,16 @@ export function ChangeListPanel({
    * 这一笔担保。见 `STRANDED`。
    */
   const adopt = (item: ChangeItemView, apply: ChangeApply) => {
-    applyToWork(apply);
-    flushWork();
-    if (saveStatus === "error") {
-      setStranded((prev) => (prev.includes(item.id) ? prev : [...prev, item.id]));
-      return;
-    }
-    setAwaiting({ itemId: item.id, started: false });
+    void (async () => {
+      if (!(await ensurePoint(item))) return;
+      applyToWork(apply);
+      flushWork();
+      if (saveStatus === "error") {
+        setStranded((prev) => (prev.includes(item.id) ? prev : [...prev, item.id]));
+        return;
+      }
+      setAwaiting({ itemId: item.id, started: false });
+    })();
   };
 
   useEffect(() => {
@@ -648,6 +719,7 @@ export function ChangeListPanel({
     askAgain: onAskAgain,
     busyId: awaiting === null ? null : awaiting.itemId,
     stranded,
+    noPoint,
     edit,
   };
 

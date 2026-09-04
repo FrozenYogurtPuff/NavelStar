@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createBeat,
   createConcept,
+  createHistoryVersion,
   createPlanNode,
   createRelation,
   createTextRef,
@@ -606,6 +607,38 @@ describe("时间轴 · 删除还要拿回被清空的那一份账", () => {
     const result = await deletePlanNode("n1");
 
     expect(result).toEqual({ ok: true, revision: 54, deleted: ["n1"] });
+  });
+});
+
+describe("历史点 · 名字归谁起", () => {
+  const version = {
+    id: "h1",
+    createdAt: "2026-09-04T00:00:00Z",
+    label: "应用变更前",
+    packageTitle: "某本书",
+    source: "before-apply",
+  };
+
+  it("sends the author's own label with source manual", async () => {
+    const spy = capture(200, { ...version, label: "手起的名字", source: "manual" });
+    await createHistoryVersion("手起的名字");
+
+    expect(sent(spy)).toEqual({
+      url: "/api/history",
+      method: "POST",
+      body: { label: "手起的名字", source: "manual" },
+      contentType: "application/json",
+    });
+  });
+
+  it("omits the label key entirely for an automatic before-apply point", async () => {
+    // 后端对 `before-*` 拒收 label：文案由它单点决定。前端补一个「应用变更前」
+    // 上去，同一句话就有了第二个来源，而且这次请求会直接 422。
+    const spy = capture(200, version);
+    await createHistoryVersion(null, "before-apply");
+
+    expect(sent(spy).body).toEqual({ source: "before-apply" });
+    expect("label" in sent(spy).body).toBe(false);
   });
 });
 

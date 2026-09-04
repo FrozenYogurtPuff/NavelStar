@@ -555,11 +555,23 @@ export async function listHistoryVersions(): Promise<Fetched<HistoryVersion[]>> 
   );
 }
 
-/** 存一份。`label` 是作者起的名字，后端拒收空名。 */
+/**
+ * 存一份。`label` 是作者起的名字，后端拒收空名。
+ *
+ * `label === null` 表示**这次不带名字**——body 里连 `label` 这个键都不出现。
+ * 三个 `before-*` 来源走的是后端自己那套文案（`backend/history.py:321` 的
+ * `before_apply()` 一系），客户端带了 label 会被拒；这里也**不许自己编一个**，
+ * 编了同一句话就有了两个来源，以后统一文案只改一处，两条路径就分叉，
+ * 而没有任何测试会红。
+ *
+ * 是扩这一个函数而不是另开一个 `createAutoHistoryVersion`（规格 §6.6）：
+ * 两者发的是同一条 `POST /history`，fork 出去就是两份会各自漂的传输层。
+ */
 export async function createHistoryVersion(
-  label: string,
+  label: string | null,
+  source: HistoryCreateBody["source"] = "manual",
 ): Promise<Fetched<HistoryVersion>> {
-  const body: HistoryCreateBody = { label, source: "manual" };
+  const body: HistoryCreateBody = label === null ? { source } : { label, source };
   const answered = await request("/history", "POST", body);
   return checked(answered, isHistoryVersion, "存一份历史版本");
 }
