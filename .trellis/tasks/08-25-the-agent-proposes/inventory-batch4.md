@@ -100,7 +100,7 @@
 | 批 1：server-owned conversation history / 三轮真实发送后关闭重开继续 | **已完成** | — | 本批 §10 改判；真实三轮、关闭、重开、继续的后端链已由 `91d39fc` / `f98bbd4` 收口，并由 e2e 守卫覆盖。 |
 | 批 1/批 2：每轮上下文清单、工具调用与返回持久化并重开逐项一致 | **已完成** | — | 本批 §10 改判；SQLite 当场记录与重开投影逐项核对，`result` 原样比较，args 例外按 §10 的两条字面断言钉死；方向更正见 `25ce922` / `f07f86d`。 |
 | 批 2：工具读取与前端上下文清单跨层一致 | **代码在但没守卫** | **(丙)** | 两侧各自有测试，但没有同一 fixture 的跨层响应逐项一致性守卫；需要跨层 fixture/集成框架。 |
-| 批 1/批 2：应用前自动快照 `before_apply` | **代码在但没守卫** | **(丙)** | `backend/history.py` helper 与 `POST /history` source 分流存在，通用端点可触发，但没有真实“应用变更集”产品入口/整链守卫；本层无法凭单元测试宣称真实应用链已闭合。 |
+| 批 1/批 2：应用前自动快照 `before_apply` | **代码在但没守卫** | **(丙)** | 记账当时：`backend/history.py` helper 与 `POST /history` source 分流存在，通用端点可触发，但没有真实“应用变更集”产品入口/整链守卫；本层无法凭单元测试宣称真实应用链已闭合。**此后**：整链守卫已经有了（`frontend/e2e/apply-change-set.spec.ts`，§13），并在 `a78d9f1` 上转绿（§13.4 B）；档位没有由 fe 自己翻，改判见 §5.1 第 5 条。 |
 | 批 1/批 2：导入前自动快照 `before_import` | **缺** | **(丙)** | helper/通用 source 分支存在，但全仓没有导入产品入口；不能把通用端点或测试直接调用当成真实导入功能。需要作者决定导入产品路径/本轮是否实现。 |
 | 批 1/批 2：还原后前端刷新作品并替换 writeQueue confirmed 状态 | **代码在但没守卫** | **(丙)** | writeQueue reset/commit 代码与历史 API 路径存在，但缺后端断开/还原后的完整集成红测；需要完整服务/队列集成框架与作者验收决定。 |
 | 批 2：历史 200 万字性能口径 | **代码在但没守卫** | **(丙)** | 有研究实测记录但没有删除即红的性能测试；需要作者决定是否把基准纳入自动化门禁。 |
@@ -128,7 +128,7 @@
 - **丙类（本层做不了，需要作者点头/基础设施）共 9 条**：
   1. 固定 10 条真实工具调用回归剧本留档；
   4. 跨层工具读取与前端上下文一致；
-  5. `before_apply` 真实应用变更集整链；**仍留在丙类**——浏览器 e2e 已写好并证明能咬住（§13），但它在本分支上是红的，红在 `backend/change_set.py` 的行序列化上，那一处不归 fe 动；
+  5. `before_apply` 真实应用变更集整链；**档位暂留丙类，但拦路的理由已经没有了**——浏览器 e2e 已写好并证明能咬住（§13），当初它在分支上是红的、红在 `backend/change_set.py` 的行序列化上；那一处连同 `e2e_fixture.py` 的注册 import 都已修在源头（`79cfd24` / `a78d9f1`），用例在 `a78d9f1` 上转绿（§13.4 B）。改判为已完成、丙类 9 → 8 这一步没有由 fe 自己动，等调度/作者点头；
   6. `before_import` 真实导入产品入口；
   7. 还原后 writeQueue confirmed 的完整集成链；
   8. 200 万字性能自动化门禁；
@@ -338,9 +338,12 @@
 
 ## 13. 丙 #5：`before_apply` 整链的浏览器 e2e（fe）
 
-**结论先说：这一条没有闭合，仍在丙类。** 派单原本要求「改判为已完成、丙类 9 → 8」，
-但照单执行会是过度宣称——**整链在本分支上根本不通**，用例写好了、也证明了它咬得住，
-可它现在是红的，而红的那一处不归 fe 动。
+**结论先说：写下本节时这一条没有闭合，仍在丙类；那两处此后修好了，链通了。**
+派单原本要求「改判为已完成、丙类 9 → 8」，当时照单执行会是过度宣称——**整链在本分支上
+根本不通**，用例写好了、也证明了它咬得住，可它是红的，而红的那两处都在 `backend/`。
+两处后来都修在了源头（`79cfd24` / `a78d9f1`，见 §13.2），这条用例在 `a78d9f1` 上是
+**4 passed / `PW-EXIT=0`**（§13.4 B）。**改判本身没有由 fe 自己动**：丙 #5 的档位和
+§5.1 的丙类数字仍按原样留着，等调度/作者点头再翻。
 
 ### 13.1 做成了什么
 
@@ -366,23 +369,56 @@
 `test_history_endpoint_routes_before_apply_to_server_helper`（全仓源码 1 处，在
 `backend/tests/test_history.py`）。中间那一段此前没有任何东西咬着，现在有了。
 
-### 13.2 为什么不改判为已完成：整链断在两处，都在 `backend/`
+### 13.2 断的那两处：是什么、怎么修的、以后靠什么咬住
+
+（这一节原名「为什么不改判为已完成：整链断在两处，都在 `backend/`」。两处此后都修在了
+源头，性质跟着变：不再是「为什么不算完成」，而是「断的是什么、怎么修的、以后靠什么
+咬住」。断裂的事实原样留着——它是这一节最值钱的部分。**本节及 §13.2.1 / §13.2.2 里的
+行号一律绑定 `a78d9f1`，不是本账基线 `6f34204`（§8）**，两套别混着数；跨节引用请认测试
+函数名。）
 
 两处都是在真服务上（真 uvicorn + 真包 + 真 HTTP）打出来的，不是读代码推出来的。
 
-**其一 · `backend/change_set.py` 的行序列化没走 camelCase（未修，归 be）。**
-`GET /change-sets` 真回的是 `thread_id` / `round_id` / `created_at`，
-`GET /change-sets/<id>/items` 真回的是 `set_id` / `variant_group` / `variant_index` /
-`edited_by_author`；而生成的契约 `frontend/src/api/schema.ts` 声明的是 camelCase。
-那几条路由都是 `response_model=None`（模型只挂在 `responses={200: ...}` 里作文档），
-FastAPI 因此不序列化，`dict(row)` 的 snake_case 原样发出去。同一个包里
+**其一 · `backend/change_set.py` 的行序列化没走 camelCase（已修在源头，`79cfd24`）。**
+
+范围先纠正一处：本节初稿只点了 `GET /change-sets` 和 `GET /change-sets/<id>/items`
+两条，**真实是五条，一条不落全在违约**：
+
+| 路由 | 生产它的出口 | 前端调用点 |
+| --- | --- | --- |
+| `GET /change-sets` | `list_change_sets`（自己 `SELECT *`，从不过 `_row`） | `listChangeSets`（`frontend/src/api/writes.ts:910`） |
+| `GET /change-sets/{id}/items` | `_row` | `listChangeItems`（同文件 `:923`） |
+| `GET /change-items/{id}` | `_row` | **没有**——故意留空，理由记在 `writes.ts:53` |
+| `PATCH /change-items/{id}/payload` | `_row` | `setChangeItemPayload`（`:961`，回来过 `isChangeItemView`） |
+| `PATCH /change-items/{id}/status` | `_row` | `setChangeItemStatus`（`:944`，回来过 `isChangeItemView`） |
+
+**这个「五」是打出来的，不是数代码数出来的**：五条路由各发一次真 HTTP，看回来的键是
+什么。修好之后五条全是 `200`、`snake=NONE`（调度侧在游离树 `$MV` detach 到 `79cfd24`
+独立重打），`target` 里仍是 `['anchor', 'chapter_id']`、`base` 里仍是 `['text']`，
+**顶层翻了、里层没被误伤**。至于「修之前五条真的一条不落全在违约」，证据是 §13.2.2 那
+两个变异——把修补按出口撤回原状，`_row` 撤回红 4 条、`list_change_sets` 撤回红第 5 条，
+红的那一句正是「响应体键集 ≠ 模型 properties 键集」。
+那两条 PATCH 尤其要紧——**作者点「应用」走的就是 PATCH**，回来的响应体照样要过
+`isChangeItemView`（`frontend/src/api/writes.ts:892`），里面有一个 snake 键就整条判掉。
+
+机制没有变：那几条路由都是 `response_model=None`（模型只挂在 `responses={200: ...}`
+里作文档），FastAPI 因此不序列化，`dict(row)` 的 snake_case 原样发出去。同一个包里
 `POST /history` 是 camelCase 的，因为 `backend/history.py` 自己就按 camelCase 出——
 **这套的惯例是「模块出 camelCase，模型只负责写进文档」，`change_set.py` 是那个例外。**
 后果是面板永远显示「清单没读出来 / 变更清单列表的响应形状不对」，作者在真服务上
-**一条提议也看不到**，「应用」这三个字压根不出现。前端这一侧没有可改的地方：加一层
-snake 兜底等于替违约打掩护，而 `schema.ts` 里的类型仍然会说谎。
+**一条提议也看不到**，「应用」这三个字压根不出现。
 
-**其二 · `backend/e2e_fixture.py` 缺 `backend.cards` 的注册 import（已在调用方补上）。**
+修法（`79cfd24`）：camel 化补在**两个出口**上，因为这个模块的出口本来就是两个互不相干的
+——`_row` 供上表前四条，`list_change_sets` 供第五条、它自己 `SELECT *` 从不经过 `_row`。
+**只 camel 顶层**：`target` / `payload` / `base` 在合同里是不透明对象，里面的
+`chapter_id` 正是前端在用的，不能跟着翻。这两笔没有改动生成的合同——`npm run api:check`
+说 `schema.ts` matches：**合同一直是对的，错的一直是货。**
+
+前端这一侧没有可改的地方——这句判断保留：加一层 snake 兜底等于替违约打掩护，而
+`schema.ts` 里的类型仍然会说谎。但**真正的正主不是那十几行修复，是守卫的洞**：这套里
+一整排契约测试全绿，坏的产品照样发到了作者手上。那件事写在 §13.2.1。
+
+**其二 · `backend/e2e_fixture.py` 缺 `backend.cards` 的注册 import（已修在源头，`a78d9f1`）。**
 `load_work` 的各段靠 import 副作用注册；`backend/cards.py` 那句
 `aggregate_assembler.register(_load_cards)` 没跑，`storage.py` 的
 `_load_unowned_sections` 就赢下来，`concepts` / `relations` 恒为空列表。`backend/app.py`
@@ -391,8 +427,72 @@ snake 兜底等于替违约打掩护，而 `schema.ts` 里的类型仍然会说�
 `{"exists": false}`，提议一生下来就是死的，面板显示「目标已经找不到」。
 `backend/tests/test_e2e_agent.py` 碰不到这个坑，因为它 `from backend.app import create_app`
 顺手把 `cards` 带进来了——**这个洞只在「不经过 app 直接调 fixture」的进程里张开**。
-正解是那个模块自己补上那一行（它是 e2e 脚手架、不在产品路径上）；`backend/` 不归
-本单动，所以补在调用方 `frontend/e2e/lib/world.ts` 的 `PROPOSE_SCRIPT` 里。
+
+本节初稿的末一句是「`backend/` 不归本单动，所以补在调用方 `frontend/e2e/lib/world.ts` 的
+`PROPOSE_SCRIPT` 里」。**那句作废了**：调用方那条绕行连同它的注释一起删掉，那一行回到了
+`backend/e2e_fixture.py` 自己头上（和 `app.py` 顶上一模一样的一句）。下游那句为什么非删
+不可——它只把 e2e 这一条通路擦绿了，产品模块的洞原样留着：**任何别的「不经过 `app.py`
+直接 import `e2e_fixture`」的进程照样踩**，而下一个踩到的人不会想到去 e2e 脚手架里找
+原因。按「泄漏修源头，别在下游擦」，`world.ts` 里现在只留一段说明那一行去哪了。
+
+#### 13.2.1 守卫为什么全瞎
+
+> **它查的是合同，不是货。**
+
+- `backend/tests/test_contract.py` 的 `test_write_responses_describe_contract_shapes`
+  （`:162`；期望表 `:164-238`，逐条比对 `:261-278`）只读 `GET /openapi.json`（`:163`），
+  拿 `schema["components"]["schemas"][model_name]["properties"]` 比键集。change-set
+  那五行（`:167-179`）写的**本来就是 camelCase**，而且从头到尾全绿——它证明的是这套 API
+  **承诺**了什么，不是它**发**了什么。
+- 一处口径要说准，免得记成「这个文件从来不看响应体」：`test_top_level_shape_tracks_types_ts`
+  （`:35-37`）和 `test_every_row_carries_every_field`（`:40-76`）确实打真 `GET /work`
+  并逐行比键集。**「查货」这个动作这套里本来就有，只是全仓只有 `/work` 一条路由享受**；
+  写侧所有路由、包括 change-set 这五条，此前只被「查合同」那一条覆盖着。所以问题不是
+  「这套没有查货的测试」，是**有没有守卫在看货，得一条路由一条路由地问，不能按文件问**。
+- `backend/tests/test_change_set.py` 的 `test_change_set_routes_have_minimal_shapes`
+  （`:218-228`）确实打真 HTTP，五条也全打到了，但只断言了 `["id"]`（`:224` / `:225`）
+  和 `["status"]`（`:228`）——**恰好是两套命名里拼法完全相同的那两个字段**。
+
+所以「合同是 camelCase、货是 snake_case」这个组合，可以在**一整套绿灯下**发到作者手上。
+这是本账反复写的那条的又一例：**守卫存在 ≠ 守卫守得住。**
+
+#### 13.2.2 现在靠什么咬住
+
+`backend/tests/test_response_shapes.py`（`79cfd24` 新建，五条参数化）——五条路由各打一次
+真 HTTP，把**响应体的键集**和 **`/openapi.json` 里那条路由指名的那个模型的 `properties`
+键集**比等号。期望的键名一个都没手抄，是运行时从文档里读出来的，所以模型加一个字段而
+模块没跟上，守卫自己会红，不指望谁记得来改清单。打之前先造一条真条目：**空数组会让下面
+每一句断言静默通过**（`test_contract.py:41-44` 的 docstring 早写过这个坑），所以有一句
+`assert rows, f"{method} {path} returned nothing to inspect"` 挡在前面。
+
+`backend/tests/test_e2e_fixture.py`（`a78d9f1` 新建）——干净子进程里只 import
+`backend.e2e_fixture`，并在 `sys.meta_path` 头上插一个见到 `backend.app` 就抛的 finder，
+把「没 import app」从但愿变成做不到。必须换进程：`sys.modules` 是整个 pytest 进程共享的，
+这套里十几个模块都 import `backend.app`，同进程里的断言无论 `e2e_fixture.py` 写成什么样
+都是绿的。
+
+变异复核由调度侧在游离树 `$MV` 独立重打（detach 到 `79cfd24` / `a78d9f1`，`git status`
+干净）：
+
+| 变异 | 结果 |
+| --- | --- |
+| `_row` 去掉 `_camel_keys` | **4 红**：`list-items` / `read-item` / `edit-payload` / `set-status` |
+| `list_change_sets` 回到 `[dict(row) …]` | **1 红**：`list-sets`，**且只有它** |
+| 在 `ChangeItemView` 上加一个模块不吐的字段 | **4 红**（`list-sets` 正确保持绿——它是另一个模型） |
+| 让 `list-sets` 真回空数组 | **红**：`returned nothing to inspect` |
+
+第二行是这两笔里最值钱的地方：`list_change_sets` 那个出口**此前完全没有任何守卫**，现在
+它有且只有一条属于自己的。四加一等于五，**每条路由都由真正生产它的那个出口守着**，没有
+重叠也没有漏。第三行说明「以后模型加字段守卫自己红」这个口径是兑现了的。
+
+| 变异 | 结果 |
+| --- | --- |
+| 删掉 `e2e_fixture.py` 那句 import，单独跑这条守卫 | **1 failed** |
+| 同一个变异，全套一起跑（十几个模块都 import `backend.app`） | **1 failed, 304 passed** |
+
+第二行才是要点：**全套一起跑还是红的**，`sys.modules` 污染没能把它变绿。
+
+修好之后的后端基线：`299 passed` → **`305 passed`**，全绿。
 
 ### 13.3 判据实测（游离树 detach 到 `6da47e9`，`backend/` 变异打完即还原、未提交）
 
@@ -411,7 +511,9 @@ snake 兜底等于替违约打掩护，而 `schema.ts` 里的类型仍然会说�
 判据 5 是 §三.1 点名的那一条：「存了一个点」和「存的是应用之前那个点」是两件事，
 只咬「多了一行 `before-apply`」的用例在这个变异下是**绿的**。
 
-### 13.4 分支上的实测数字
+### 13.4 分支上的实测数字（两个时间点，别混着读）
+
+**A · 写下本节时（`backend/` 那两处都还在）：**
 
 - `npm run e2e`：**3 passed / 1 failed，`PW-EXIT=1`**，`skipped` 0 处。红的就是这条新用例，
   停在「界面上找不到『应用』这个按钮」——**红在产品上，红的位置就是要修的位置**。
@@ -424,6 +526,20 @@ snake 兜底等于替违约打掩护，而 `schema.ts` 里的类型仍然会说�
   （`typecheck` + `test:run` + `build`）也是 **exit 0 / 50 files / 1219 passed**。
   这一单不新增 vitest 用例，1219 与基线持平是预期的。
 
-**别过度宣称**：这一单交的是「一条能咬住整链的浏览器用例，并且逐条证明了它咬得住」，
-**不是**「应用之前真的打了一个可以回去的点」——那句话要等 `backend/change_set.py`
-修好、这条用例在分支上转绿之后才成立。到那一天再来改判丙 #5。
+**B · 两处都修好之后（`a78d9f1`）：**
+
+- `npm run e2e`：**4 passed / `PW-EXIT=0`**，`skipped` 0 处——这条新用例在分支上转绿了。
+  跑之前后按 §e2e 纪律核过真设置文件 `~/.config/navelstar/settings.json` 的指纹（md5 /
+  mtime / size 三项全等），`NAVELSTAR_CONFIG_HOME` 指的是临时目录。
+- `npm run verify`：**exit 0 / `schema.ts matches` / 50 files / 1219 passed / build 1.48s**。
+  A 里那条 `api:check` 红是 be 当时未提交的 `POST /packages/import` 造成的，那一笔此后
+  已进分支，红因随之消失；**不是本节这两笔修掉的**。
+- 后端 `pytest`：**305 passed**（修前 `299 passed`）。
+- 口径：以上两条前端数字由 fe 在游离树上按 `a78d9f1` 的树内容跑（`git status` 干净），
+  为的是把结果和共享工作树里 be 未提交的改动隔开；§13.2.2 的变异数字由调度侧在另一棵
+  游离树 `$MV` 独立重打。
+
+**别过度宣称**：这一单当初交的是「一条能咬住整链的浏览器用例，并且逐条证明了它咬得住」；
+「应用之前真的打了一个可以回去的点」这句话，在 `backend/` 那两处修好、用例在分支上转绿
+之后（B）才成立，现在成立了。**但丙 #5 的改判没有由 fe 自己动**——档位和 §5.1 的丙类
+数字仍按原样留着，等调度/作者点头再翻。
