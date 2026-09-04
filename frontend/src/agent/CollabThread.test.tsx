@@ -1,8 +1,9 @@
+import { StrictMode, useState, type ReactNode } from "react";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { CollabThread } from "./CollabThread";
+import { CollabThread, type PendingAsk } from "./CollabThread";
 import { MODEL_NOT_CONFIGURED_SENTENCE } from "./errors";
-import type { AgentFocus } from "./focus";
+import { threadIdForFocus, type AgentFocus } from "./focus";
 
 const FOCUS: AgentFocus = { kind: "chapter", id: "c1" };
 const HISTORY_SENTENCE = "协作历史无法读取；请保留作品包并联系支持人员";
@@ -148,18 +149,27 @@ function lookupChapterName(chapterId: string): string | null {
   return chapterId === "c3" ? "第三章 · 雨夜" : null;
 }
 
-function renderThread(overrides: Partial<Parameters<typeof CollabThread>[0]> = {}) {
+/**
+ * `wrap` 只有「挂载时 effect 跑几遍」那一条用得上（`StrictMode`）。默认原样渲染，
+ * 所以对其余每一条来说这个参数不存在。
+ */
+function renderThread(
+  overrides: Partial<Parameters<typeof CollabThread>[0]> = {},
+  wrap: (node: ReactNode) => ReactNode = (node) => node,
+) {
   const onFlushWrites = vi.fn();
   const result = render(
-    <CollabThread
-      focus={FOCUS}
-      focusLabel="第三章 · 雨夜"
-      contextText={"【正在参考】\n- 设定卡 · 沈砚"}
-      nowTimeId="t3"
-      lookupChapterName={lookupChapterName}
-      onFlushWrites={onFlushWrites}
-      {...overrides}
-    />,
+    wrap(
+      <CollabThread
+        focus={FOCUS}
+        focusLabel="第三章 · 雨夜"
+        contextText={"【正在参考】\n- 设定卡 · 沈砚"}
+        nowTimeId="t3"
+        lookupChapterName={lookupChapterName}
+        onFlushWrites={onFlushWrites}
+        {...overrides}
+      />,
+    ),
   );
   return { ...result, onFlushWrites };
 }
@@ -243,6 +253,151 @@ describe("一轮对话", () => {
     expect(screen.getByText("read_setting_card")).toBeInTheDocument();
     // 两处：回答里一处，工具返回里一处。工具返回没画出来的话这里是 1。
     expect(screen.getAllByText(/少年剑客/)).toHaveLength(2);
+  });
+});
+
+describe("别处拟好的那句话进这条脉络", () => {
+  /** 「让 agent 按新原文重出」拟的就是这个形状：带着**某一章**现在的原文。 */
+  const ASK_TEXT = "这一段现在是：外面仿得再像，浆色也对不上。照它重出一版。";
+  const THIS_THREAD = threadIdForFocus(FOCUS);
+  const OTHER_THREAD = threadIdForFocus({ kind: "chapter", id: "c9" });
+
+  /**
+   * 真出到线上的那几次。
+   *
+   * 空请求体的那一发是探测（`probeModel`），不是一轮对话——按 `body` 分，不按
+   * 次数分：探测发几次是另一件事的自由，混进来这里的计数就说不准了。
+   */
+  function chats(calls: Call[]): Call[] {
+    return calls.filter(
+      (call) => call.url.includes("/agent/chat") && (call.init?.body ?? null) !== null,
+    );
+  }
+
+  /** 让挂载时那几件异步的事（探测、读历史、runtime 订阅）都落定。 */
+  async function settle() {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+
+  it("拟给这条脉络的那句话，进来就出到线上，一次", async () => {
+    // 这一条是下面两条的前提：同样的形状在**对得上**的时候确实会发，所以下面那两条
+    // 断言的「没发」「只发了一次」不是因为这条路本来就走不通。
+    const calls = stubBackend();
+    const onPendingAskSent = vi.fn();
+    renderThread({ pendingAsk: { id: 1, threadId: THIS_THREAD, text: ASK_TEXT }, onPendingAskSent });
+
+    await waitFor(() => expect(chats(calls)).toHaveLength(1));
+    await settle();
+    expect(chats(calls)).toHaveLength(1);
+    expect(onPendingAskSent).toHaveBeenCalledTimes(1);
+    // 作者看得见它进来了——不是背地里发掉的。
+    expect(screen.getByText(ASK_TEXT)).toBeInTheDocument();
+  });
+
+  it("拟给另一章的那句话，这一格一个字都不发", async () => {
+    /*
+      这句话里带着「这一段现在是：<那一章的原文>」。发进这条脉络就是让 agent 照它
+      读不到的东西作答——而两边都不会报错：屏幕上多出一轮，回答看着也像回答。
+
+      留着不发不是丢掉：作者切回那一章时，那一格重挂，对得上了才交出去。
+    */
+    const calls = stubBackend();
+    const onPendingAskSent = vi.fn();
+    renderThread({ pendingAsk: { id: 1, threadId: OTHER_THREAD, text: ASK_TEXT }, onPendingAskSent });
+
+    await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
+    await settle();
+
+    expect(chats(calls)).toHaveLength(0);
+    // 也没有假装「已经交出去了」——上层还留着它，切回那一章才发。
+    expect(onPendingAskSent).not.toHaveBeenCalled();
+    expect(screen.queryByText(ASK_TEXT)).not.toBeInTheDocument();
+  });
+
+  it("挂载时 effect 跑两遍（StrictMode），这句话也只进得去一次", async () => {
+    /*
+      **这是 `sentAskId` 那本账唯一真咬得住的那一处。** 平时去重靠的是上层那次清空
+      （下一条钉的就是它）：effect 里 `send` 之后同步调 `onPendingAskSent`，下一次
+      render 手上的 `pendingAsk` 已经是 `null`。但 `main.tsx` 把整个 App 包在
+      `StrictMode` 里，开发态下**挂载那一次**的 effect 会跑 → 清理 → 再跑一遍，两遍
+      拿到的是同一份 `pendingAsk`（上层那次清空是 setState，还没轮到重渲染）。这一拍
+      上层救不了场。
+
+      断言落在 `onFlushWrites` 上，因为 `send` 没有返回值，而它是 `send` 的第一句：
+      进去两次，`sentContexts` 也就按发送顺序压了两笔，从此每一轮「展开本轮依据」拿
+      到的都是**别人那一轮**的清单——错位一格，且屏幕上看不出来。
+
+      注意这里断言的不是「出到线上几次」：`StrictMode` 下挂载那一刻的
+      `runtime.thread.append` 会被 runtime 整个吞掉（两遍都吞），网络那一层看不出
+      分别。吞掉这件事本身是另一个问题，不在这一格里。
+    */
+    const calls = stubBackend();
+    const onPendingAskSent = vi.fn();
+    const { onFlushWrites } = renderThread(
+      { pendingAsk: { id: 1, threadId: THIS_THREAD, text: ASK_TEXT }, onPendingAskSent },
+      (node) => <StrictMode>{node}</StrictMode>,
+    );
+
+    await settle();
+    await settle();
+
+    expect(onFlushWrites).toHaveBeenCalledTimes(1);
+    expect(onPendingAskSent).toHaveBeenCalledTimes(1);
+    // 前提：这一格确实在 `StrictMode` 里挂起来了，不是渲染成了空壳。
+    expect(screen.getByText("第三章 · 雨夜")).toBeInTheDocument();
+    // 眼下是 0（被吞了）。写成「至多一轮」而不是 `toBe(0)`：哪天那个吞掉修好了，
+    // 这里该变成 1 而不是变红——这一条钉的是「不会走两轮」。
+    expect(chats(calls).length).toBeLessThanOrEqual(1);
+  });
+
+  it("发出去就得通知上层清掉——不清，切走再切回来会照着再发一遍", async () => {
+    /*
+      重挂会把 `sentAskId` 那本账一起清零（ref 跟着组件走），所以「只发一次」在跨挂载
+      这件事上全靠上层把 `pendingAsk` 清掉。这里的 harness 就是 `MarginPanel` 的接法：
+      话存在两格之上的那一层，`onPendingAskSent` 一到就清。
+    */
+    const { fireEvent } = await import("@testing-library/react");
+    const calls = stubBackend();
+
+    function Harness() {
+      const [pending, setPending] = useState<PendingAsk | null>({
+        id: 1,
+        threadId: THIS_THREAD,
+        text: ASK_TEXT,
+      });
+      const [mounting, setMounting] = useState(0);
+      return (
+        <>
+          <button type="button" onClick={() => setMounting((value) => value + 1)}>
+            切走再切回来
+          </button>
+          <CollabThread
+            key={mounting}
+            focus={FOCUS}
+            focusLabel="第三章 · 雨夜"
+            contextText={"【正在参考】\n- 设定卡 · 沈砚"}
+            nowTimeId="t3"
+            lookupChapterName={lookupChapterName}
+            onFlushWrites={() => {}}
+            pendingAsk={pending}
+            onPendingAskSent={() => setPending(null)}
+          />
+        </>
+      );
+    }
+
+    render(<Harness />);
+    await waitFor(() => expect(chats(calls)).toHaveLength(1));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "切走再切回来" }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await settle();
+
+    expect(chats(calls)).toHaveLength(1);
   });
 });
 
