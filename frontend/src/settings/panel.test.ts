@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
+import type { ProviderProfile } from "../api/settings";
 import {
+  ACTIVE_PROFILE_FALLBACK_NOTE,
+  activeProfileOf,
   apiKeyForProvider,
   apiKeyForSave,
   baseUrlChanged,
@@ -8,9 +11,13 @@ import {
   EFFORT_UNSPECIFIED,
   KEY_CONFIGURED_PLACEHOLDER,
   KEY_EMPTY_PLACEHOLDER,
+  KEY_NOT_NEEDED,
+  KEY_NOT_NEEDED_PLACEHOLDER,
   keyPlaceholder,
   keyStatusLabel,
   modelPool,
+  newProfile,
+  NEW_PROFILE_NAME,
   showsOtherProviderKeyNote,
   SETTINGS_CATEGORIES,
   storageNote,
@@ -39,15 +46,26 @@ describe("apiKey 的三态", () => {
 
 describe("key 的状态说明只用遮蔽串", () => {
   it("没配就说没配", () => {
-    expect(keyStatusLabel({ configured: false, hint: null })).toBe("未配置");
+    expect(keyStatusLabel({ configured: false, hint: null }, false)).toBe("未配置");
   });
 
   it("配了但短到没有末四位时，只说配了", () => {
-    expect(keyStatusLabel({ configured: true, hint: null })).toBe("已配置");
+    expect(keyStatusLabel({ configured: true, hint: null }, false)).toBe("已配置");
   });
 
   it("有末四位就带上——那是服务端给的遮蔽串，不是 key", () => {
-    expect(keyStatusLabel({ configured: true, hint: "…f4a2" })).toBe("已配置 · …f4a2");
+    expect(keyStatusLabel({ configured: true, hint: "…f4a2" }, false)).toBe("已配置 · …f4a2");
+  });
+
+  it("**「无需」压过「已配置」**：磁盘上还留着的那把不算数", () => {
+    /*
+      keyless 的档案磁盘上可能还躺着一把旧 key（作者自己写进配置文件的），后端读
+      模型列表时不会发它（合同 §7）。这里要是照着 `configured` 说「已配置 · …f4a2」，
+      作者就会以为那把 key 还在被用——他会拿这条去解释一次连不上，而真正的原因在
+      别处。
+    */
+    expect(keyStatusLabel({ configured: true, hint: "…f4a2" }, true)).toBe(KEY_NOT_NEEDED);
+    expect(keyStatusLabel({ configured: false, hint: null }, true)).toBe(KEY_NOT_NEEDED);
   });
 });
 
@@ -59,9 +77,9 @@ describe("A2 已配置时输入框里那串圆点", () => {
     写成代码的地方，「这一版不显示」不等于「不要了」。
   */
 
-  it("只看「配过没有」这一个布尔", () => {
-    expect(keyPlaceholder(true)).toBe(KEY_CONFIGURED_PLACEHOLDER);
-    expect(keyPlaceholder(false)).toBe(KEY_EMPTY_PLACEHOLDER);
+  it("只看「配过没有」和「需不需要」这两个布尔", () => {
+    expect(keyPlaceholder(true, false)).toBe(KEY_CONFIGURED_PLACEHOLDER);
+    expect(keyPlaceholder(false, false)).toBe(KEY_EMPTY_PLACEHOLDER);
   });
 
   it("个数写死，和真 key 的长度无关", () => {
@@ -69,12 +87,36 @@ describe("A2 已配置时输入框里那串圆点", () => {
       长度本身也是信息。照着长度画圆点，屏幕上就多了一条关于那把 key 的事实，
       而前端连它有多长都不该知道——服务端回来的只有 `{configured, hint}`。
 
-      入参只有一个布尔这件事本身就是这条约束的实现：`keyPlaceholder` 拿不到长度，
-      所以它画不出长度。谁想让圆点跟着长度走，得先改签名，改签名就得先经过这里。
+      入参只有布尔这件事本身就是这条约束的实现：`keyPlaceholder` 拿不到长度，所以
+      它画不出长度。谁想让圆点跟着长度走，得先改签名，改签名就得先经过这里。
+
+      **原案在这一行断的是 `toHaveLength(1)`——只收一个布尔。** 波 3 给 key 加了
+      第三态「无需」，而这一格是作者唯一看得见的那一格（另一个 `keyStatusLabel`
+      至今没有任何界面代码渲染），三态只能落在这里，签名于是成了两个布尔。
+
+      **改的是那个数字，守的还是同一件事**：入参里没有任何一样东西能带进 key 的
+      内容或长度。多一个布尔泄漏不了什么——布尔只有两个取值。真正要拦的是「入参里
+      出现 `MaskedApiKey`、或一个字符串型的 key」，而那种改法得先从这一行踩过去。
     */
     expect(KEY_CONFIGURED_PLACEHOLDER).toMatch(/^•+$/);
     expect(KEY_CONFIGURED_PLACEHOLDER).toHaveLength(6);
-    expect(keyPlaceholder).toHaveLength(1);
+    expect(keyPlaceholder).toHaveLength(2);
+
+    /*
+      光数入参个数有两个洞：签名写着两个、函数体里读 `arguments[2]`，`length` 照样
+      是 2；写成 `hint: string | null = null` 也一样——**带默认值的形参不计入
+      `Function.length`**。所以再问一遍同一件事，这次问的是行为——**多塞几样像 key
+      的东西进去，画出来的必须一个字都不变**。这一格显示什么，只由那两个布尔决定。
+
+      这一条不和隔壁那几条等值断言重复：它们各自钉的是「这一种入参该画什么」，
+      拦不住一个从第三个位置偷偷读东西的实现（它们只用两个实参调用）。
+    */
+    const sneak = keyPlaceholder as unknown as (...args: unknown[]) => string;
+    const KEY_SHAPED = ["sk-live-abcdef1234", { configured: true, hint: "…f4a2" }, 18];
+    expect(sneak(true, false, ...KEY_SHAPED)).toBe(keyPlaceholder(true, false));
+    expect(sneak(false, false, ...KEY_SHAPED)).toBe(keyPlaceholder(false, false));
+    expect(sneak(true, true, ...KEY_SHAPED)).toBe(keyPlaceholder(true, true));
+    expect(sneak(false, true, ...KEY_SHAPED)).toBe(keyPlaceholder(false, true));
   });
 
   it("圆点串里没有 hint 的任何一部分", () => {
@@ -86,7 +128,25 @@ describe("A2 已配置时输入框里那串圆点", () => {
   it("没配过就还是那句空态提示，不是圆点", () => {
     // 一个已经画上圆点的空框会让作者以为里面有东西，他不会去填——然后每一次对话
     // 都因为没有 key 而失败。
-    expect(keyPlaceholder(false)).not.toContain("•");
+    expect(keyPlaceholder(false, false)).not.toContain("•");
+  });
+
+  it("**勾了「无需」之后那一格里一个圆点都没有**", () => {
+    /*
+      这一格此刻是 `disabled` 的，作者填不进东西。再画上一串圆点，屏幕上就同时说着
+      「这儿有一把 key」和「这儿不需要 key」，而他能做的只有猜。`configured` 为真
+      时也一样——磁盘上那把旧的不算数。
+    */
+    expect(keyPlaceholder(true, true)).toBe(KEY_NOT_NEEDED_PLACEHOLDER);
+    expect(keyPlaceholder(false, true)).toBe(KEY_NOT_NEEDED_PLACEHOLDER);
+    expect(KEY_NOT_NEEDED_PLACEHOLDER).not.toContain("•");
+  });
+
+  it("「无需」这几个字只有一份，三处用的是同一个常量", () => {
+    // 勾选框的标签、状态说明、这一格的空态提示说的是同一件事。写三遍就会有一天
+    // 只改到其中两遍，而它们挨在一起，作者一眼就看见两种说法。
+    expect(KEY_NOT_NEEDED_PLACEHOLDER).toContain(KEY_NOT_NEEDED);
+    expect(keyStatusLabel({ configured: true, hint: "…f4a2" }, true)).toContain(KEY_NOT_NEEDED);
   });
 });
 
@@ -207,5 +267,79 @@ describe("换了 Base URL 之后，已存的那把 key 属于上一个服务商"
     expect(showsOtherProviderKeyNote({ touched: true, value: "x" }, B, A, true)).toBe(false);
     // 地址没换。
     expect(showsOtherProviderKeyNote(UNTOUCHED_KEY, A, A, true)).toBe(false);
+  });
+});
+
+function profile(id: string, name: string): ProviderProfile {
+  return {
+    id,
+    name,
+    apiKey: { configured: false, hint: null },
+    baseUrl: "https://api.example.com/v1",
+    enabledModels: [],
+    availableModels: [],
+    keyless: false,
+  };
+}
+
+describe("当前是哪一档", () => {
+  const two = [profile("profile-1", "OpenAI"), profile("profile-7", "本地")];
+
+  it("按 id 认，不按位置", () => {
+    // 同一个 baseUrl 下的两个账号必须能共存，下标和 name 都不是身份。
+    expect(activeProfileOf(two, "profile-7")?.name).toBe("本地");
+  });
+
+  it("**指针指向一个不存在的档案时，返回 null——不偷偷退到第一档**", () => {
+    /*
+      后端已经替我们退过一次了，退的时候会把 `activeProfileFallback` 置成 true 告诉
+      我们（合同 §1）。这一侧再默默退第二次，「指针指错了」就再也没有任何一处显得
+      出来：界面安安静静画着第一档，而作者选的是另一档。
+    */
+    expect(activeProfileOf(two, "profile-没了")).toBeNull();
+    expect(activeProfileOf(two, null)).toBeNull();
+    expect(activeProfileOf([], "profile-1")).toBeNull();
+  });
+});
+
+describe("那一档已经不在了的时候，界面得说出来", () => {
+  it("是一句话，不是弹窗，而且说的是「换过了」这件事", () => {
+    // 界面可以少说，不能错说：不说的话作者看到的是「当前档案 = 第一档」，和他记得
+    // 的选择对不上，他会以为是自己记错了。
+    expect(ACTIVE_PROFILE_FALLBACK_NOTE).not.toBe("");
+    expect(ACTIVE_PROFILE_FALLBACK_NOTE.split("。").filter((part) => part !== "")).toHaveLength(1);
+  });
+});
+
+describe("新建一档时的 id 和名字", () => {
+  it("id 和位置无关，取没被占用的最小那个", () => {
+    expect(newProfile([]).id).toBe("profile-1");
+    expect(newProfile([profile("profile-1", "A")]).id).toBe("profile-2");
+  });
+
+  it("**空出来的号补得回去，不会撞上还在的那些**", () => {
+    // 删掉中间一档之后再新建：拿现有档案数当序号会正正好撞上最后那一个，然后这次
+    // 「新建」会变成一次静默的覆盖——那一档的 key 连同一切被写掉。
+    const held = [profile("profile-1", "A"), profile("profile-3", "C")];
+    expect(newProfile(held).id).toBe("profile-2");
+    expect(held.map((item) => item.id)).not.toContain(newProfile(held).id);
+  });
+
+  it("同一份输入永远同一个输出", () => {
+    // 纯函数，不掷骰子。id 一旦写进磁盘就再也不动，随机与否对作者没有任何区别，
+    // 而可预测让这一条守得住。
+    const held = [profile("profile-1", "A")];
+    expect(newProfile(held)).toEqual(newProfile(held));
+  });
+
+  it("**名字也去重**——两行长得一样，作者就只能靠位置认了", () => {
+    expect(newProfile([]).name).toBe(NEW_PROFILE_NAME);
+    expect(newProfile([profile("profile-1", NEW_PROFILE_NAME)]).name).toBe(`${NEW_PROFILE_NAME} 2`);
+    expect(
+      newProfile([
+        profile("profile-1", NEW_PROFILE_NAME),
+        profile("profile-2", `${NEW_PROFILE_NAME} 2`),
+      ]).name,
+    ).toBe(`${NEW_PROFILE_NAME} 3`);
   });
 });

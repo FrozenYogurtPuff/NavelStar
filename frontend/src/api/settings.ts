@@ -29,6 +29,31 @@ export type ReasoningEffort = "low" | "medium" | "high";
 
 export const REASONING_EFFORTS: readonly ReasoningEffort[] = ["low", "medium", "high"];
 
+/**
+ * 一档服务商配置。**身份是 `id`，不是下标、不是 `name`、也不是 `baseUrl`**：
+ * 同一个 `baseUrl` 下的两个账号必须能共存，而作者随时会改名。切换、保存、删除
+ * 三条路发出去的都是这个 `id`（后端合同 §2 / §8.2）。
+ */
+export type ProviderProfile = {
+  id: string;
+  /** 作者看到的档案名。改名不改变身份，也不改变 key 归谁。 */
+  name: string;
+  baseUrl: string;
+  /** 这一档自己的 key 状态。**永远不是明文**，和顶层那一份是同一种东西。 */
+  apiKey: MaskedApiKey;
+  enabledModels: string[];
+  availableModels: string[];
+  /**
+   * 落盘的「这个服务商不需要 key」。
+   *
+   * **不是一次渲染的临时勾选**，也**不是 `apiKey: null` 的同义词**——后者的意思是
+   * 「作者没碰那个输入框，保持磁盘上那一份」。两件事混成一件，作者勾了「无需」却
+   * 发一个 `apiKey: null` 出去，磁盘上那把旧 key 会原封不动地留着继续被发出去
+   * （后端合同 §8.1）。
+   */
+  keyless: boolean;
+};
+
 export type ModelSettings = {
   baseUrl: string;
   apiKey: MaskedApiKey;
@@ -50,6 +75,25 @@ export type ModelSettings = {
    * 前端读不到进程 env，照着猜出来的那一条迟早和真的那一条分家。
    */
   configPath: string | null;
+  /**
+   * 所有服务商档案，每一档的 key 都已遮蔽。
+   *
+   * 顶层那几个字段（`baseUrl` / `apiKey` / `enabledModels` / `availableModels`）是
+   * **当前这一档的投影**，后端为了不让已有的 `AgentPicker` 一起改而留着的。两份说的
+   * 是同一件事，别拿一份去覆盖另一份。
+   */
+  profiles: ProviderProfile[];
+  /** 当前档案的**稳定 ID**，不是下标。一档都没有时是 `null`。 */
+  activeProfile: string | null;
+  /**
+   * 磁盘上钉的那一档已经不在了，后端替作者退到了 `profiles[0]`。
+   *
+   * 界面照着渲染而不说出来，作者看到的是「当前档案 = 第一档」，和他记得的对不上，
+   * 他会以为是自己记错了。**界面可以少说，不能错说。**
+   *
+   * 老后端不回这个键 → 当成 `false`，不报错也不乱说。
+   */
+  activeProfileFallback: boolean;
 };
 
 export type SettingsLoad =
@@ -60,10 +104,25 @@ export type SettingsSave = { ok: true } | { ok: false; failure: WriteFailure };
 
 /** `PUT /settings/provider` 与 `POST /settings/provider/models` 共用的请求体。 */
 export type ProviderBody = {
+  /**
+   * 写哪一档。有值且那个 ID 还不存在 = **新建**那一档；缺省/`null` = 写当前那一档，
+   * 不新建（后端合同 §3）。**不许拿数组下标当它用**：删掉一档之后下标全部左移，
+   * 作者以为在改 B，实际改的是 C，而 C 的 key 就这么被覆盖掉了。
+   */
+  profileId?: string | null;
+  /** 有值时更新档案名；新建时没给就用后端的默认名。 */
+  name?: string | null;
   baseUrl: string;
   /** 三态。`null` = 不动已存的那一份。 */
   apiKey: string | null;
   enabledModels: string[];
+  /**
+   * **必填，不是可选。**「无需 key」和 `apiKey: null` 是两件事，而它们在界面上长得
+   * 一模一样（作者都没碰那个输入框）。写成可选，两条调用路里迟早有一条忘了带它，
+   * 于是一档「无需 key」的档案会在下一次保存时悄悄变回「需要 key」——而屏幕上
+   * 那个勾还在。
+   */
+  keyless: boolean;
 };
 
 export type ProviderModels =
@@ -115,6 +174,65 @@ function isMaskedKey(value: unknown): value is { configured: boolean; hint?: str
 }
 
 /**
+ * 「可以是布尔、也可以没有」的字段。
+ *
+ * 只用在 `keyless` 和 `activeProfileFallback` 这两个**后端加上去的**布尔上：老一点
+ * 的后端不回它们，那时的答案是 `false`，不是「响应畸形」。两者的 `false` 都恰好是
+ * 保守的那一侧——「需要 key」和「没有发生过回退」，猜错了也不会替作者说出一句更强
+ * 的话。
+ */
+function isNullableBoolean(value: unknown): value is boolean | null | undefined {
+  return value === undefined || value === null || typeof value === "boolean";
+}
+
+/**
+ * 一档服务商配置。**畸形就整份拒绝**，不挑能认的字段凑一档出来。
+ *
+ * 凑出来的那一档是这样的：`id` 认不出来就当空串，作者点它一下，切换请求发的是一个
+ * 不存在的 ID，后端如实回 `{"saved": false}`，界面上那一档看着还在。而真正在磁盘上
+ * 的那一档，作者再也点不到。
+ */
+function parseProfile(value: unknown): ProviderProfile | null {
+  const held = record(value);
+  if (held === null) return null;
+  // 空 ID 和没有 ID 一样不能用：它是切换 / 保存 / 删除三条路唯一的凭据。
+  if (typeof held.id !== "string" || held.id === "") return null;
+  if (typeof held.name !== "string") return null;
+  if (typeof held.baseUrl !== "string") return null;
+  if (!isMaskedKey(held.apiKey)) return null;
+  if (!isStringArray(held.enabledModels)) return null;
+  if (!isStringArray(held.availableModels)) return null;
+  if (!isNullableBoolean(held.keyless)) return null;
+  return {
+    id: held.id,
+    name: held.name,
+    baseUrl: held.baseUrl,
+    apiKey: { configured: held.apiKey.configured, hint: nullable(held.apiKey.hint) },
+    enabledModels: held.enabledModels,
+    availableModels: held.availableModels,
+    keyless: held.keyless === true,
+  };
+}
+
+/**
+ * 档案列表。**缺席是合法的**（老后端没有这一段）；**在但畸形就拒绝整份设置**。
+ *
+ * 这两条不能合成一条「认不出来就当空列表」：空列表在界面上是「你一档都没有」，
+ * 而作者磁盘上那几档连同 key 都还在。他会照着重建一遍，然后保存——把真的那份盖掉。
+ */
+function parseProfiles(value: unknown): ProviderProfile[] | null {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) return null;
+  const profiles: ProviderProfile[] = [];
+  for (const item of value) {
+    const profile = parseProfile(item);
+    if (profile === null) return null;
+    profiles.push(profile);
+  }
+  return profiles;
+}
+
+/**
  * 形状不对就**具名拒绝**，不是尽力凑一份出来。
  *
  * 这里曾经是「一次浅校验」：`baseUrl` 是字符串就放行，剩下的字段各自尽力——
@@ -137,6 +255,10 @@ function parseModelSettings(payload: unknown): ModelSettings | null {
   if (!isNullableString(held.model)) return null;
   if (!isNullableString(held.reasoningEffort)) return null;
   if (!isNullableString(held.configPath)) return null;
+  if (!isNullableString(held.activeProfile)) return null;
+  if (!isNullableBoolean(held.activeProfileFallback)) return null;
+  const profiles = parseProfiles(held.profiles);
+  if (profiles === null) return null;
   return {
     baseUrl: held.baseUrl,
     apiKey: { configured: held.apiKey.configured, hint: nullable(held.apiKey.hint) },
@@ -146,6 +268,9 @@ function parseModelSettings(payload: unknown): ModelSettings | null {
     reasoningEffort: nullable(held.reasoningEffort),
     // 后端还没有这个键时是 `undefined` → `null`，面板据此退到不写路径那句话。
     configPath: nullable(held.configPath),
+    profiles,
+    activeProfile: nullable(held.activeProfile),
+    activeProfileFallback: held.activeProfileFallback === true,
   };
 }
 
@@ -170,6 +295,53 @@ function saved(answered: Awaited<ReturnType<typeof request>>): SettingsSave {
 
 export async function saveProvider(body: ProviderBody): Promise<SettingsSave> {
   return saved(await request("/settings/provider", "PUT", body));
+}
+
+/**
+ * 切换 / 删除失败时给作者看的那一句。
+ *
+ * **两条路的失败形状不一样，这是后端合同里的一处不对称**（§4 对 §5）：删除失败带
+ * `reason`（「至少要留一个档案」「找不到这个档案」），切换失败**只有** `{saved: false}`。
+ * 所以切换这一边前端必须自己有一句话——写一个假设两边形状相同的错误处理，作者会
+ * 在切换失败时看到一句 `undefined`，或者干脆什么都看不到。
+ *
+ * 删除那一边仍然优先用服务端那句：四种人话已经在后端分好了，这一侧不再编一套。
+ */
+export const PROFILE_SWITCH_FAILED = "没能切换到这个档案——它可能刚被删掉了。";
+export const PROFILE_DELETE_FAILED = "没能删掉这个档案。";
+
+/** 切换只写 active 指针，不动任何一档的内容。 */
+export type ProfileSwitch = { ok: true } | { ok: false; reason: string };
+
+export async function switchProviderProfile(profileId: string): Promise<ProfileSwitch> {
+  const answered = await request("/settings/provider/active", "PUT", {
+    activeProfile: profileId,
+  });
+  if (!answered.ok) return { ok: false, reason: answered.failure.detail };
+  return record(answered.payload)?.saved === true
+    ? { ok: true }
+    : { ok: false, reason: PROFILE_SWITCH_FAILED };
+}
+
+/**
+ * 删掉一档。成功时**带回新的当前档案 ID**——删的是当前那一档时，指针会移到剩下的
+ * 第一个（后端合同 §5）。这一步不是前端挑的，别自己再挑一次。
+ */
+export type ProfileDelete =
+  | { ok: true; activeProfile: string | null }
+  | { ok: false; reason: string };
+
+export async function deleteProviderProfile(profileId: string): Promise<ProfileDelete> {
+  const answered = await request(
+    `/settings/provider/profiles/${encodeURIComponent(profileId)}`,
+    "DELETE",
+  );
+  if (!answered.ok) return { ok: false, reason: answered.failure.detail };
+  const held = record(answered.payload);
+  if (held?.saved !== true) {
+    return { ok: false, reason: stringOrNull(held?.reason) ?? PROFILE_DELETE_FAILED };
+  }
+  return { ok: true, activeProfile: stringOrNull(held.activeProfile) };
 }
 
 /**

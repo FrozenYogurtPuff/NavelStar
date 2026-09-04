@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { fetchProviderModels, saveProvider, type ModelSettings } from "../api/settings";
 import { Glyph } from "../ui";
 import {
+  activeProfileOf,
   apiKeyForProvider,
   keyPlaceholder,
   modelPool,
@@ -49,6 +50,16 @@ export function ModelPanel() {
   const snapshot = useModelSettings();
   const load = snapshot.state === "ready" ? snapshot.settings : null;
   const loadFailure = snapshot.state === "failed" ? snapshot.detail : null;
+
+  /*
+    当前是哪一档。**按 id 找，找不到就是 null**——不在这一侧偷偷退到第一档，后端
+    已经退过一次并且用 `activeProfileFallback` 说了（合同 §1）。
+
+    `keyless` 只从这里取。它是**落盘的档案属性**，不是一次渲染的临时勾选：切走再切
+    回来、关掉重开，读回来的还是它。所以这一侧从头到尾没有一份「我以为的 keyless」。
+  */
+  const active = load === null ? null : activeProfileOf(load.profiles, load.activeProfile);
+  const keyless = active?.keyless ?? false;
 
   const [baseUrl, setBaseUrl] = useState("");
   const [keyEdit, setKeyEdit] = useState<KeyEdit>(UNTOUCHED_KEY);
@@ -121,6 +132,9 @@ export function ModelPanel() {
       // 换了地址、又没重填 key，这里发的是 `""`：别拿上一个服务商的密钥去连这一个。
       apiKey: apiKeyForProvider(keyEdit, baseUrl, load?.baseUrl ?? null),
       enabledModels: enabled,
+      // **不是从 `apiKey` 推出来的。** `apiKey: null` 的意思是「没碰那个框」，
+      // 「无需 key」是另一件事，只能由这一位单独说（合同 §8.1）。
+      keyless,
     });
     if (result.ok) {
       setFetched(result.models);
@@ -141,6 +155,12 @@ export function ModelPanel() {
       // 之后**每一次**对话都会拿着上一个服务商的密钥去连新的那个。
       apiKey: apiKeyForProvider(keyEdit, baseUrl, load?.baseUrl ?? null),
       enabledModels: enabled,
+      /*
+        **每一次保存都要把这一位原样带上。** 缺省或漏发一次，后端就会按 `false`
+        处理，一档本来「无需 key」的档案会在作者只是改了个模型勾选之后被悄悄翻回
+        「需要 key」——而界面上什么都不会变（合同 §3）。
+      */
+      keyless,
     });
     if (result.ok) {
       setNotice({ kind: "saved" });
@@ -193,7 +213,7 @@ export function ModelPanel() {
             「有没有配过」从这里看：配过就是一串圆点，没配过还是那句空态提示。
             圆点是**纯展示层**，个数写死，和真 key 的长度无关（`keyPlaceholder`）。
           */
-          placeholder={keyPlaceholder(load?.apiKey.configured ?? false)}
+          placeholder={keyPlaceholder(load?.apiKey.configured ?? false, keyless)}
           aria-label="API key"
           autoComplete="off"
           className="w-full rounded-lg border border-[#d8cfc4] bg-white px-3 py-2 text-[13px] text-[#3f3934] outline-none placeholder:text-[#b5aca2]"

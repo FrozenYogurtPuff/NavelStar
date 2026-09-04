@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { fetchModelSettings, fetchProviderModels } from "./settings";
+import {
+  deleteProviderProfile,
+  fetchModelSettings,
+  fetchProviderModels,
+  PROFILE_SWITCH_FAILED,
+  switchProviderProfile,
+} from "./settings";
 
 /**
  * 边界上的具名拒绝。
@@ -55,6 +61,9 @@ const PROVIDER_BODY = {
   baseUrl: "https://api.example.com/v1",
   apiKey: null,
   enabledModels: [],
+  // 必填，不是可缺省的：`apiKey: null` 只说「作者没碰那个框」，「无需 key」是另一
+  // 件事，漏掉这一位就等于替作者答了「需要」（合同 §8.1）。
+  keyless: false,
 };
 
 describe("畸形的模型设置响应被具名拒绝", () => {
@@ -201,6 +210,184 @@ describe("**可缺省的字段缺席不是畸形** —— 这一条防的是收�
       model: null,
       reasoningEffort: null,
       configPath: null,
+      /*
+        **这一份响应里根本没有档案那三个字段**——它是波 3 之前的形状，一台还没升级
+        后端的机器就会这么回。三条各自都得有个说法，而且都不许是「报错」：
+
+        - `profiles: []`：没有档案这件事本身是合法的读数，不是畸形。
+        - `activeProfile: null`：不知道钉在哪一档，就说不知道，别编一个 id。
+        - `activeProfileFallback: false`：**字段缺席一律当假。** 当真的话，一台老
+          后端上每一次读设置都会挂出那句「原来钉着的那一档已经不在了」——界面可以
+          少说，不能错说。
+      */
+      profiles: [],
+      activeProfile: null,
+      activeProfileFallback: false,
     });
+  });
+});
+
+const A_PROFILE = {
+  id: "profile-1",
+  name: "OpenAI",
+  baseUrl: "https://api.openai.com/v1",
+  apiKey: { configured: true, hint: "…1234" },
+  enabledModels: ["gpt-4o"],
+  availableModels: ["gpt-4o", "gpt-4.1"],
+  keyless: false,
+};
+
+describe("档案列表：畸形就拒整份，缺席不算畸形", () => {
+  it("一份好的档案列表原样解析出来，`keyless` 跟着落地", async () => {
+    stubModelResponse({ ...WELL_FORMED, profiles: [A_PROFILE], activeProfile: "profile-1" });
+
+    const result = await fetchModelSettings();
+
+    expect(result.ok === true && result.settings.profiles).toEqual([A_PROFILE]);
+    expect(result.ok === true && result.settings.activeProfile).toBe("profile-1");
+  });
+
+  it("**一档坏了就拒绝整份设置**，不是交出剩下那几档", async () => {
+    /*
+      挑能认的凑一份出来的话：坏掉的那一档在界面上消失了，而它在磁盘上还在，key
+      也还在。作者看到「少了一档」，会照着重建一遍再保存——把真的那档盖掉。
+    */
+    stubModelResponse({
+      ...WELL_FORMED,
+      profiles: [A_PROFILE, { ...A_PROFILE, id: "profile-2", enabledModels: "gpt-4o" }],
+    });
+
+    const result = await fetchModelSettings();
+
+    expect(result.ok).toBe(false);
+    expect(result.ok === false && result.failure.kind).toBe("invalid_response");
+  });
+
+  it("**没有 id 的一档也是坏的**——id 是切换/保存/删除唯一的凭据", async () => {
+    // 空 id 混过去的话，作者点它一下发出的是一个不存在的 ID，后端如实回
+    // `{"saved": false}`，而界面上那一档看着还在，真正在磁盘上的那档他再也点不到。
+    stubModelResponse({ ...WELL_FORMED, profiles: [{ ...A_PROFILE, id: "" }] });
+
+    const result = await fetchModelSettings();
+
+    expect(result.ok).toBe(false);
+  });
+
+  it("`profiles` 整段缺席 → 空列表，不是畸形", async () => {
+    // 波 3 之前的后端就这么回。
+    stubModelResponse(WELL_FORMED);
+
+    const result = await fetchModelSettings();
+
+    expect(result.ok).toBe(true);
+    expect(result.ok === true && result.settings.profiles).toEqual([]);
+  });
+
+  it("`keyless` 缺席 → `false`，不是畸形", async () => {
+    // 保守的那一侧：猜「需要 key」不会替作者说出一句更强的话。
+    const { keyless: _dropped, ...withoutKeyless } = A_PROFILE;
+    stubModelResponse({ ...WELL_FORMED, profiles: [withoutKeyless] });
+
+    const result = await fetchModelSettings();
+
+    expect(result.ok === true && result.settings.profiles[0].keyless).toBe(false);
+  });
+
+  it("`activeProfileFallback` 只有**恰好是 `true`** 才当真", async () => {
+    /*
+      这一位一旦为真，界面上就会多一句「原来钉着的那一档已经不在了」。把
+      `"false"`、`1`、`{}` 这类东西当成真，作者会在什么都没发生的时候读到那句话——
+      界面可以少说，不能错说。而 `"false"` 这种非布尔本身就是畸形，整份拒绝。
+    */
+    stubModelResponse({ ...WELL_FORMED, activeProfileFallback: true });
+    expect((await fetchModelSettings()).ok === true).toBe(true);
+    const yes = await fetchModelSettings();
+    expect(yes.ok === true && yes.settings.activeProfileFallback).toBe(true);
+
+    stubModelResponse({ ...WELL_FORMED, activeProfileFallback: "false" });
+    expect((await fetchModelSettings()).ok).toBe(false);
+  });
+});
+
+/** 只答那一条写路径，别的一律抛。回的 payload 由测试给。 */
+function stubWrite(expectUrl: string, expectMethod: string, payload: unknown) {
+  const seen: { url: string; method: string; body: string | null }[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      seen.push({ url, method, body: init?.body === undefined ? null : String(init.body) });
+      if (url.endsWith(expectUrl) && method === expectMethod) {
+        return new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      throw new Error(`没有预料到的请求：${method} ${url}`);
+    }),
+  );
+  return seen;
+}
+
+describe("切换档案", () => {
+  it("发的是 ID，不是下标、不是那一档的任何内容", async () => {
+    // 尤其不是那一档的遮蔽 hint：把它当 key 再 PUT 一次，那串 `…1234` 就成了
+    // 磁盘上真正的 key（合同 §8.2）。
+    const seen = stubWrite("/settings/provider/active", "PUT", { saved: true });
+
+    expect(await switchProviderProfile("profile-7")).toEqual({ ok: true });
+    expect(JSON.parse(seen[0].body ?? "null")).toEqual({ activeProfile: "profile-7" });
+  });
+
+  it("**`saved: false` 时前端自己有一句话**——这条路的失败不带 `reason`", async () => {
+    /*
+      后端合同 §4 对 §5 有一处不对称：删除失败带 `reason`，切换失败只有
+      `{"saved": false}`。写一个假设两边形状相同的错误处理，作者在切换失败时会看到
+      一句 `undefined`，或者干脆什么都看不到。
+    */
+    stubWrite("/settings/provider/active", "PUT", { saved: false });
+
+    expect(await switchProviderProfile("profile-没了")).toEqual({
+      ok: false,
+      reason: PROFILE_SWITCH_FAILED,
+    });
+  });
+});
+
+describe("删除档案", () => {
+  it("成功时带回新的当前档案 ID——删的是当前那档时指针会移动", async () => {
+    // 这一步不是前端挑的（合同 §5）。自己再挑一次，两边就会分家。
+    stubWrite("/settings/provider/profiles/profile-1", "DELETE", {
+      saved: true,
+      activeProfile: "profile-2",
+    });
+
+    expect(await deleteProviderProfile("profile-1")).toEqual({
+      ok: true,
+      activeProfile: "profile-2",
+    });
+  });
+
+  it("**服务端那句 `reason` 原样往上带**，这一侧不再编一套", async () => {
+    // 「至少要留一个档案」「找不到这个档案」——四种人话已经在后端分好了。
+    stubWrite("/settings/provider/profiles/profile-1", "DELETE", {
+      saved: false,
+      reason: "至少要留一个档案",
+    });
+
+    expect(await deleteProviderProfile("profile-1")).toEqual({
+      ok: false,
+      reason: "至少要留一个档案",
+    });
+  });
+
+  it("ID 进 URL 时转义，不是直接拼进去", async () => {
+    // 一个带 `/` 或 `#` 的 id 直接拼进路径，会打到另一条路由上去。
+    const seen = stubWrite("/settings/provider/profiles/a%2Fb", "DELETE", { saved: true });
+
+    await deleteProviderProfile("a/b");
+
+    expect(seen[0].url).toContain("/settings/provider/profiles/a%2Fb");
   });
 });

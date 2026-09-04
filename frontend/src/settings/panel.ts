@@ -1,4 +1,4 @@
-import type { MaskedApiKey, ReasoningEffort } from "../api/settings";
+import type { MaskedApiKey, ProviderProfile, ReasoningEffort } from "../api/settings";
 
 /**
  * 设置面板的判断，一条 React 都不含。
@@ -101,13 +101,33 @@ export function showsOtherProviderKeyNote(
 }
 
 /**
+ * 「这一档不需要 key」这件事，作者在屏幕上看到的那几个字。
+ *
+ * **只有这一份。** 勾选框的标签、key 那一栏的状态说明、输入框里的空态提示，三处
+ * 说的是同一件事，写三遍就会有一天只改到其中两遍——而它们挨在一起，作者一眼就看见
+ * 两种说法。
+ *
+ * 它对应的是后端那个**落盘的** `keyless`，不是一次渲染的临时勾选（合同 §2）。
+ */
+export const KEY_NOT_NEEDED = "无需 key";
+
+/**
  * key 的状态说明。**只用遮蔽串，永远不碰明文**——前端根本没有拿到明文的路。
  *
  * **这一版界面上不显示它**（作者说「不需要在这里显示」，换成了输入框里的圆点占位，
  * 见 `keyPlaceholder`）。留着的理由和后端那个 `hint` 字段一样：它是前端这一侧唯一
  * 把「回显只能是遮蔽串」这条契约写成代码的地方，「这一版不显示」不等于「不要了」。
+ *
+ * 「无需」排在最前面，**先于 `configured`**：一档 keyless 的档案磁盘上可能还留着
+ * 一把旧 key（作者手工写进配置文件的），后端读模型列表时不会发它，这里也不该把它
+ * 说成「已配置」——说了，作者就会以为那把 key 还在被用。
+ *
+ * **注意这个函数今天一个像素都渲染不到屏幕上**（全仓引用只有 `panel.test.ts`）。
+ * 「无需」这一态真正落在作者眼前的地方是 `keyPlaceholder` 和那个勾选框——只往这里
+ * 加一个分支是**静默的空改**：测试能绿，界面一个字不变。
  */
-export function keyStatusLabel(key: MaskedApiKey): string {
+export function keyStatusLabel(key: MaskedApiKey, keyless: boolean): string {
+  if (keyless) return KEY_NOT_NEEDED;
   if (!key.configured) return "未配置";
   return key.hint === null ? "已配置" : `已配置 · ${key.hint}`;
 }
@@ -129,10 +149,30 @@ export const KEY_CONFIGURED_PLACEHOLDER = "••••••";
 export const KEY_EMPTY_PLACEHOLDER = "留空则不改动已存的那一份";
 
 /**
- * key 输入框的 placeholder。**只看「配过没有」这一个布尔**——它拿不到、也不该拿到
- * 真 key 的任何一部分。
+ * 勾了「无需 key」之后那一格里写什么。
+ *
+ * **绝不能是圆点。** 那一格此刻是 `disabled` 的，作者填不进东西；再画上一串圆点，
+ * 屏幕上就同时说着「这儿有一把 key」和「这儿不需要 key」，而他能做的只有猜。
+ * 后半句是这次勾选**真正会发生的事**（合同 §7：`keyless:true` 无条件把磁盘上那一份
+ * 写成空串）——不说，作者会以为只是「这次不发」，取消勾选就能拿回来。
  */
-export function keyPlaceholder(configured: boolean): string {
+export const KEY_NOT_NEEDED_PLACEHOLDER = `${KEY_NOT_NEEDED}——保存时会清掉已存的那一份`;
+
+/**
+ * key 输入框的 placeholder。**只看两个布尔**——它拿不到、也不该拿到真 key 的任何
+ * 一部分。
+ *
+ * `keyless` 排在前面：一档 keyless 的档案磁盘上可能还留着一把旧 key（作者手工写进
+ * 配置文件的），后端读模型列表时不会发它——这一格也就不该画出「已配置」那串圆点。
+ *
+ * **为什么是扩这一个函数，而不是另写一个三态的。** 上一版还有个 `keyStatusLabel`
+ * 也在讲同一件事，但它一个像素都渲染不到屏幕上；再添第三个「讲 key 状态」的函数，
+ * 下一个人改文案时改中哪一个全凭运气。作者看得见的那一格只有这里，所以三态必须
+ * 全落在这里。代价是 `panel.test.ts` 那条 arity 守卫要跟着重写——重写的口径写在
+ * 那条测试里。
+ */
+export function keyPlaceholder(configured: boolean, keyless: boolean): string {
+  if (keyless) return KEY_NOT_NEEDED_PLACEHOLDER;
   return configured ? KEY_CONFIGURED_PLACEHOLDER : KEY_EMPTY_PLACEHOLDER;
 }
 
@@ -224,4 +264,66 @@ export function storageNote(configPath: string | null): string {
     `Base URL、API key、启用哪些模型跟这台机器走，明文存在${where}；` +
     `这本书选中的模型与 thinking effort 跟这本书走，存在作品包里，换台机器打开还是它。`
   );
+}
+
+/**
+ * 当前是哪一档。**按 id 找，找不到就是 `null`。**
+ *
+ * 特意**不**退到 `profiles[0]`：后端已经替我们退过一次了，而且退的时候会把
+ * `activeProfileFallback` 置成 `true` 告诉我们（合同 §1）。这一侧再默默退第二次，
+ * 「指针指向一个不存在的档案」就再也没有任何一处会显出来——界面会安安静静地画着
+ * 第一档，而作者选的是别的那一档。
+ *
+ * 用 id 而不是下标：同一个 baseUrl 下的两个账号必须能共存，下标和 name 都不是身份
+ * （合同 §2）。
+ */
+export function activeProfileOf(
+  profiles: readonly ProviderProfile[],
+  activeProfile: string | null,
+): ProviderProfile | null {
+  if (activeProfile === null) return null;
+  return profiles.find((profile) => profile.id === activeProfile) ?? null;
+}
+
+/**
+ * `activeProfileFallback` 为真时，当前档案那一行旁边挂着的那一句。
+ *
+ * 后端读到的 active id 在 `profiles` 里不存在，于是它自己挑了第一档
+ * （合同 §1）。照着渲染而不说，作者看到的是「当前档案 = 第一档」，和他记得的选择
+ * 对不上，他会以为是自己记错了。
+ *
+ * 一句话，常驻在那一行旁边，**不做成弹窗**：这不是一个需要他当场处理的事故，是一条
+ * 「你看到的为什么和你记得的不一样」的解释，他随时回头看都该还在。
+ */
+export const ACTIVE_PROFILE_FALLBACK_NOTE = "原来钉着的那一档已经不在了，现在用的是这一档。";
+
+/** 新建档案时那个默认名字。后端缺省也是这四个字（合同 §3）。 */
+export const NEW_PROFILE_NAME = "新档案";
+
+/** 新建时前端自己拟的那一档。id 是身份，name 是作者看的那几个字，两者一起定。 */
+export type DraftProfile = { id: string; name: string };
+
+/**
+ * 新建一档时用哪个 id、叫什么名字。
+ *
+ * **id 由前端拟、且和位置无关。** 后端的 `PUT /settings/provider` 见到一个不存在的
+ * `profileId` 就当新建（合同 §3），所以这里必须先有一个不会撞上现有档案的 id。取
+ * 「没被占用的最小那个 `profile-N`」而不是 `crypto.randomUUID()`：一来它是纯函数，
+ * 同一份输入永远同一个输出，守卫能直接断言；二来 id 一旦写进磁盘就再也不动，随机
+ * 与否对作者没有任何区别。
+ *
+ * **名字也去重，而且这件事是有分量的**：两档同名时，界面上那两行长得一模一样，
+ * 作者点「删除」只能靠位置去认——而「按位置认」正是这一版要连根拔掉的东西。名字唯一
+ * 之后，那一行才认得出、也才守得住。
+ */
+export function newProfile(profiles: readonly ProviderProfile[]): DraftProfile {
+  const ids = new Set(profiles.map((profile) => profile.id));
+  let n = 1;
+  while (ids.has(`profile-${n}`)) n += 1;
+
+  const names = new Set(profiles.map((profile) => profile.name));
+  if (!names.has(NEW_PROFILE_NAME)) return { id: `profile-${n}`, name: NEW_PROFILE_NAME };
+  let m = 2;
+  while (names.has(`${NEW_PROFILE_NAME} ${m}`)) m += 1;
+  return { id: `profile-${n}`, name: `${NEW_PROFILE_NAME} ${m}` };
 }
