@@ -11,8 +11,9 @@ from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import Field, model_validator
+from starlette.background import BackgroundTask
 
 from . import agent as _agent
 
@@ -61,6 +62,7 @@ from .materials import (
     update_material,
     update_work_title,
 )
+from .package_transfer import export_package
 from .plan import (
     DuplicatePlanIdError,
     PlanConstraintError,
@@ -428,6 +430,16 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     async def package_handler(_: Any, exc: PackageError) -> JSONResponse:
         return JSONResponse(
             status_code=422, content={"error": "invalid_package", "detail": str(exc)}
+        )
+
+    @app.get("/packages/export", response_model=None)
+    def export_current_package(package: str | None = None) -> FileResponse:
+        artifact = export_package(selected_package(package))
+        return FileResponse(
+            artifact,
+            media_type="application/zip",
+            filename="package.navelstar.zip",
+            background=BackgroundTask(artifact.unlink, missing_ok=True),
         )
 
     @app.get("/settings/model", response_model=None, responses={200: {"model": ModelSettingsResponse}})

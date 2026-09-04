@@ -249,6 +249,7 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("get", "/concepts/{concept_id}/delete-impact"),
         ("get", "/history/{version_id}/restore-impact"),
         ("get", "/settings/model"),
+        ("get", "/packages/export"),
         ("put", "/settings/provider"),
         ("put", "/settings/provider/active"),
         ("delete", "/settings/provider/profiles/{profile_id}"),
