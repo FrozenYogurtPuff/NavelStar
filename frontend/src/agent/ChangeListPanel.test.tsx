@@ -1,12 +1,13 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { WriteStatus } from "../api/writeQueue";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
-import type { WorkText } from "../changeList";
+import type { ChangeApply, WorkText } from "../changeList";
 import { ChangeListPanel } from "./ChangeListPanel";
 
 /**
- * 面板那一半。判定本身在 `changeList.test.ts` 里测，这里问的是**说出来的对不对**：
- * 措辞、着色、以及作者按下去之后真的发生了什么。
+ * 面板那一半。判定本身在 `changeList.test.ts` 里测，这里问的是**说出来的对不对**、
+ * **按下去之后真的发生了什么**：措辞、着色、三条出路、以及采纳的那条不变量。
  *
  * 两处不许在这里重测：判定的分支（那是纯函数的事），以及请求发的是哪一条
  * （`api/writes.test.ts` 已经钉死了 URL 和 body 的形状）。
@@ -23,9 +24,10 @@ function stub(items: ChangeItemView[], sets?: ChangeSetView[]): Sent[] {
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input instanceof Request ? input.url : input);
+      const method = init?.method ?? "GET";
       sent.push({
         url,
-        method: init?.method ?? "GET",
+        method,
         body: init?.body === undefined || init.body === null ? null : String(init.body),
       });
       const json = (value: unknown) =>
@@ -33,7 +35,12 @@ function stub(items: ChangeItemView[], sets?: ChangeSetView[]): Sent[] {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
-      if (url.includes("/items")) return json(items.filter((item) => url.includes(item.setId)));
+      if (url.includes("/change-items/")) {
+        const target = items.find((entry) => url.includes(entry.id));
+        const status = JSON.parse(String(init?.body ?? "{}"))["status"];
+        return json({ ...target, status });
+      }
+      if (url.includes("/items")) return json(items.filter((entry) => url.includes(entry.setId)));
       if (url.includes("/change-sets")) return json(list);
       return json({});
     }),
@@ -63,6 +70,30 @@ function work(overrides: Partial<WorkText> = {}): WorkText {
   return { chapters: {}, nodeBodies: {}, cardDescriptions: {}, ...overrides };
 }
 
+type Harness = {
+  applied: ChangeApply[];
+  flushes: number;
+  asked: string[];
+};
+
+/** 挂一次面板。写作品的那三个口子由外面给，面板只说写什么（规格 §6.7）。 */
+function mount(chapters: Record<string, string>, saveStatus: WriteStatus = "idle") {
+  const seen: Harness = { applied: [], flushes: 0, asked: [] };
+  const view = render(
+    <ChangeListPanel
+      threadId="t1"
+      work={work({ chapters })}
+      applyToWork={(apply) => seen.applied.push(apply)}
+      flushWork={() => {
+        seen.flushes += 1;
+      }}
+      saveStatus={saveStatus}
+      onAskAgain={(text) => seen.asked.push(text)}
+    />,
+  );
+  return { ...view, seen };
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
@@ -71,6 +102,7 @@ describe("面板 · 着色复用现成那一套", () => {
   it("paints added and removed with VersionDiff's own three classes", async () => {
     // 判据 7。同一个应用里「加了什么、删了什么」只该有一种长相——另调一套颜色，
     // 作者就得在两处各学一遍，而且没有任何东西会提醒改色的人还有另一处。
+    //
     // 锚点与提议一个字都不重合，逐字 diff 才会把它们各归成一整串——
     // 否则 LCS 会在中间挑出共用的字，断言就成了在测 diff 的分块而不是颜色。
     stub([
@@ -80,9 +112,7 @@ describe("面板 · 着色复用现成那一套", () => {
         base: { exists: true, chapter_id: "c1", text: "开头甲乙丙结尾。" },
       }),
     ]);
-    render(
-      <ChangeListPanel threadId="t1" work={work({ chapters: { c1: "开头改过甲乙丙结尾。" } })} />,
-    );
+    mount({ c1: "开头改过甲乙丙结尾。" });
 
     const removed = await screen.findByText("甲乙丙");
     expect(removed.className).toBe("rounded bg-[#f6e0e0] text-[#9c4c4c] line-through");
@@ -100,12 +130,9 @@ describe("面板 · 措辞只说到这一段", () => {
         base: { exists: true, chapter_id: "c1", text: "第一段。\n第二段有锚点在这里，收尾。" },
       }),
     ]);
-    const { container } = render(
-      <ChangeListPanel
-        threadId="t1"
-        work={work({ chapters: { c1: "第一段，作者又添了半句。\n第二段有锚点在这里，收尾。" } })}
-      />,
-    );
+    const { container } = mount({
+      c1: "第一段，作者又添了半句。\n第二段有锚点在这里，收尾。",
+    });
 
     expect(await screen.findByText("这一段可以照原样替换")).toBeTruthy();
     expect(container.textContent).not.toContain("本章");
@@ -113,23 +140,58 @@ describe("面板 · 措辞只说到这一段", () => {
   });
 });
 
+describe("面板 · 已变的那一档留着三条出路", () => {
+  /** 同章别处被改过、锚点那一段也变了 → drifted。 */
+  const drifted = () =>
+    stub([
+      item({
+        base: { exists: true, chapter_id: "c1", text: "开头甲乙丙结尾。" },
+        target: { chapter_id: "c1", anchor: "甲乙丙" },
+        payload: { text: "丁戊己" },
+      }),
+    ]);
+
+  it("offers all three ways out, not just apply-or-lose-it", async () => {
+    // 判据 4。少掉「让 agent 按新原文重出」，作者就只剩「照旧原文硬写进去」和
+    // 「白丢一条提议」两条——那正是这一档要避免的二选一。
+    drifted();
+    mount({ c1: "开头改过甲乙丙结尾。" });
+
+    expect(await screen.findByText("原文已变")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "仍然应用" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "放弃" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "让 agent 按新原文重出" })).toBeTruthy();
+  });
+
+  it("asks again by talking, and carries the new wording along", async () => {
+    // 「重出」不新增端点、不自己造条目——再要一版只能由 agent 再调一次写工具。
+    // 所以这条路走完，网络上不该多出任何一次写。
+    const sent = drifted();
+    const { seen } = mount({ c1: "开头改过甲乙丙结尾。" });
+
+    fireEvent.click(await screen.findByRole("button", { name: "让 agent 按新原文重出" }));
+
+    expect(seen.asked).toHaveLength(1);
+    // 带上现在的那一段：不给新原文，agent 多半会照旧原文再提一遍一模一样的东西。
+    expect(seen.asked[0]).toContain("开头改过甲乙丙结尾。");
+    expect(seen.applied).toHaveLength(0);
+    expect(sent.every((one) => one.method === "GET")).toBe(true);
+  });
+});
+
 describe("面板 · 把判定说出来", () => {
   it("lists every hit with its own context when the anchor is not unique", async () => {
     const twice = "第一段有锚点在这里，收尾。\n第二段又有锚点在这里，也收尾。";
     stub([item({ base: { exists: true, chapter_id: "c1", text: twice } })]);
-    render(<ChangeListPanel threadId="t1" work={work({ chapters: { c1: twice } })} />);
+    mount({ c1: twice });
 
     expect(await screen.findByText("目标不止一处")).toBeTruthy();
     expect(screen.getAllByText("锚点在这里")).toHaveLength(2);
   });
 
   it("hands back the proposed wording when the target is gone", async () => {
-    stub([
-      item({ base: { exists: true, chapter_id: "c1", text: "从前有锚点在这里。" } }),
-    ]);
-    render(
-      <ChangeListPanel threadId="t1" work={work({ chapters: { c1: "整段删掉了。" } })} />,
-    );
+    stub([item({ base: { exists: true, chapter_id: "c1", text: "从前有锚点在这里。" } })]);
+    mount({ c1: "整段删掉了。" });
 
     expect(await screen.findByText("目标已经找不到")).toBeTruthy();
     // 提议内容照给，作者自行安放——面板不替他指一个落点。
@@ -138,7 +200,7 @@ describe("面板 · 把判定说出来", () => {
 
   it("says so plainly instead of guessing at a kind it does not know", async () => {
     stub([item({ kind: "plan.node.move", target: { id: "n1" }, payload: {} })]);
-    render(<ChangeListPanel threadId="t1" work={work()} />);
+    mount({});
 
     expect(await screen.findByText("这一条我暂时不认识")).toBeTruthy();
   });
@@ -149,12 +211,7 @@ describe("面板 · 把判定说出来", () => {
       item({ id: "i2", position: 1, target: { chapter_id: "c1", anchor: "第二处" } }),
       item({ id: "i1", position: 0, target: { chapter_id: "c1", anchor: "第一处" } }),
     ]);
-    render(
-      <ChangeListPanel
-        threadId="t1"
-        work={work({ chapters: { c1: "只留第一处。" } })}
-      />,
-    );
+    mount({ c1: "只留第一处。" });
 
     await waitFor(() => expect(screen.getAllByRole("listitem").length).toBeGreaterThan(1));
     const rows = screen.getAllByRole("listitem");

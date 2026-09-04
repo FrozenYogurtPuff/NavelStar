@@ -1,11 +1,19 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import type { WriteStatus } from "../api/writeQueue";
 import {
   listChangeItems,
   listChangeSets,
+  setChangeItemStatus,
   type ChangeItemView,
   type ChangeSetView,
 } from "../api/writes";
-import { assess, type ChangeVerdict, type WorkText } from "../changeList";
+import {
+  applyAtOccurrence,
+  assess,
+  type ChangeApply,
+  type ChangeVerdict,
+  type WorkText,
+} from "../changeList";
 import { diffChars } from "../diff";
 
 /**
@@ -16,7 +24,9 @@ import { diffChars } from "../diff";
  * 再算一遍：两份判定就是两个会各自漂的判定。
  *
  * 数据从两条 GET 来（`listChangeSets` / `listChangeItems`），不进写入链——
- * 清单写的是 `collab.sqlite3`，不是作品。
+ * 清单写的是 `collab.sqlite3`，不是作品。条目状态那条 PATCH 同理（规格 §6.1）。
+ * 规格 §6.7 禁的是**组件直接写作品**，那条路必须走 session；清单这一侧本来就没有
+ * 乐观链可走，走链等于凭空造出一次「保存中」，而作者的正文一个字都没动。
  */
 export type ChangeListPanelProps = {
   /** 当前钉住的那根脉络。换一根就是另一份清单。 */
@@ -26,6 +36,29 @@ export type ChangeListPanelProps = {
    * 和 `CollabThread` 的 `lookupChapterName` 同一条理由：这一格不该知道作品树长什么样。
    */
   work: WorkText;
+  /**
+   * 把一条改动写进作品。**只说写什么，不说怎么写**——怎么写是 `session.*` 的事
+   * （`setDraftText` / `updateNode` / `writeCardText`），组件不许绕过它直接调
+   * `writes.ts`（规格 §6.7）。
+   */
+  applyToWork: (apply: ChangeApply) => void;
+  /**
+   * 让上面那一笔立刻发出去。`flushCardWrites` 与 `flushMaterialWrites` 是同一个
+   * `queue.flush`，选定一个就够（裁决 Q8）。
+   */
+  flushWork: () => void;
+  /**
+   * 写入链现在这一档。`saved` 蕴含刚才那一笔真落了盘（`writeQueue.ts:442` 同步
+   * 置 `saving`，`:464` 要求链空且没挂着失败才敢说 `saved`），所以采纳能拿它当
+   * 「写成了」的凭据——**这个方向是单向的：`adopted ⟹ 真落盘`，只会保守，不会撒谎。**
+   */
+  saveStatus: WriteStatus;
+  /**
+   * 往当前这根脉络里说一句话。「让 agent 按新原文重出」走的就是这条路：
+   * **不新增端点、不自己造条目**——再要一版只能由 agent 再调一次写工具
+   * （后端合同写死了）。
+   */
+  onAskAgain: (text: string) => void;
 };
 
 /**
@@ -50,6 +83,16 @@ function headline(verdict: ChangeVerdict): string {
     case "unrecognised":
       return "这一条我暂时不认识";
   }
+}
+
+/**
+ * 「让 agent 按新原文重出」发出去的那句话。
+ *
+ * 带上现在的那一段：agent 手上那份 `base` 已经旧了，只说一句「重提」，它多半会
+ * 照着旧原文再提一遍一模一样的东西，作者就得在同一处再拒一次。
+ */
+function askAgainMessage(current: string): string {
+  return `这一段我已经改过了，你那条提议按的是旧原文。现在是：\n\n${current}\n\n请照现在这一段重新提一次。`;
 }
 
 /**
@@ -96,13 +139,40 @@ function Occurrence({
   );
 }
 
-/** 一条条目在屏幕上的样子。判定已经算好，这里只是把它说出来。 */
-function Item({ item, work }: { item: ChangeItemView; work: WorkText }) {
+const BUTTON =
+  "rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:opacity-40";
+
+/** 作者对一条条目能做的事。执行归面板顶上那一层，这里只是把按钮摆出来。 */
+type ItemActions = {
+  adopt: (item: ChangeItemView, apply: ChangeApply) => void;
+  discard: (item: ChangeItemView) => void;
+  askAgain: (text: string) => void;
+  /** 正在等结果的那一条。等着的时候不许再点第二下。 */
+  busyId: string | null;
+};
+
+/**
+ * 一条条目在屏幕上的样子。判定已经算好，这里只是把它说出来、把出路摆出来。
+ *
+ * 「已变」那一档摆的是**三条**（父设计 §4.3）：仍然应用 / 放弃 / 让 agent 按新原文
+ * 重出。少一条就是替作者砍掉一个选项——尤其是第三条，没有它作者只能在「照旧原文
+ * 硬写进去」和「白丢一条提议」之间二选一。
+ */
+function Item({
+  item,
+  work,
+  actions,
+}: {
+  item: ChangeItemView;
+  work: WorkText;
+  actions: ItemActions;
+}) {
   const verdict = assess(item, work);
   const anchor =
     typeof (item.target as Record<string, unknown>)["anchor"] === "string"
       ? ((item.target as Record<string, unknown>)["anchor"] as string)
       : "";
+  const busy = actions.busyId !== null;
 
   return (
     <li className="rounded-xl border border-[#e8e1d9] bg-[#faf7f1] px-4 py-3">
@@ -129,10 +199,64 @@ function Item({ item, work }: { item: ChangeItemView; work: WorkText }) {
                   hit={anchor}
                   after={occurrence.after}
                 />
+                <button
+                  type="button"
+                  className={`${BUTTON} mt-1`}
+                  disabled={busy}
+                  onClick={() => {
+                    // 落点是作者指的这一处，不是算出来的——这条路存在的全部意义
+                    // 就是不替他猜。
+                    const apply = applyAtOccurrence(item, work, occurrence.index);
+                    if (apply !== null) actions.adopt(item, apply);
+                  }}
+                >
+                  就用这一处
+                </button>
               </li>
             ))}
           </ul>
         )}
+      </div>
+
+      <div className="mt-2.5 flex flex-wrap gap-2">
+        {verdict.outcome === "ready" && (
+          <button
+            type="button"
+            className={BUTTON}
+            disabled={busy}
+            onClick={() => actions.adopt(item, verdict.apply)}
+          >
+            应用
+          </button>
+        )}
+        {verdict.outcome === "drifted" && (
+          <>
+            <button
+              type="button"
+              className={BUTTON}
+              disabled={busy}
+              onClick={() => actions.adopt(item, verdict.apply)}
+            >
+              仍然应用
+            </button>
+            <button
+              type="button"
+              className={BUTTON}
+              disabled={busy}
+              onClick={() => actions.askAgain(askAgainMessage(verdict.current))}
+            >
+              让 agent 按新原文重出
+            </button>
+          </>
+        )}
+        <button
+          type="button"
+          className={BUTTON}
+          disabled={busy}
+          onClick={() => actions.discard(item)}
+        >
+          放弃
+        </button>
       </div>
     </li>
   );
@@ -143,22 +267,56 @@ function Item({ item, work }: { item: ChangeItemView; work: WorkText }) {
  *
  * 条目按 `position` 排：agent 提的顺序就是作者该读的顺序，后端不保证返回顺序。
  */
-function SetRows({ items, work }: { items: ChangeItemView[]; work: WorkText }) {
+function SetRows({
+  items,
+  work,
+  actions,
+}: {
+  items: ChangeItemView[];
+  work: WorkText;
+  actions: ItemActions;
+}) {
   return (
     <ul className="space-y-2">
       {[...items]
         .sort((left, right) => left.position - right.position)
         .map((item) => (
-          <Item key={item.id} item={item} work={work} />
+          <Item key={item.id} item={item} work={work} actions={actions} />
         ))}
     </ul>
   );
 }
 
-export function ChangeListPanel({ threadId, work }: ChangeListPanelProps) {
+/** 正在等一次写入落地的那一条。`started` = 这一笔已经进链了。 */
+type Awaiting = { itemId: string; started: boolean };
+
+export function ChangeListPanel({
+  threadId,
+  work,
+  applyToWork,
+  flushWork,
+  saveStatus,
+  onAskAgain,
+}: ChangeListPanelProps) {
   const [sets, setSets] = useState<ChangeSetView[] | null>(null);
   const [itemsBySet, setItemsBySet] = useState<Record<string, ChangeItemView[]>>({});
   const [failure, setFailure] = useState<string | null>(null);
+  const [awaiting, setAwaiting] = useState<Awaiting | null>(null);
+
+  const load = useCallback(async () => {
+    const listed = await listChangeSets(threadId);
+    if (!listed.ok) return { ok: false as const, detail: listed.failure.detail };
+    const loaded = await Promise.all(
+      listed.value.map(async (set) => [set.id, await listChangeItems(set.id)] as const),
+    );
+    const next: Record<string, ChangeItemView[]> = {};
+    let detail: string | null = null;
+    for (const [setId, items] of loaded) {
+      if (items.ok) next[setId] = items.value;
+      else detail = items.failure.detail;
+    }
+    return { ok: true as const, sets: listed.value, items: next, detail };
+  }, [threadId]);
 
   useEffect(() => {
     // 换脉络就是换一份清单：旧的那次读回来时不许再写进 state。
@@ -166,29 +324,82 @@ export function ChangeListPanel({ threadId, work }: ChangeListPanelProps) {
     setSets(null);
     setItemsBySet({});
     setFailure(null);
+    setAwaiting(null);
     void (async () => {
-      const listed = await listChangeSets(threadId);
+      const result = await load();
       if (!live) return;
-      if (!listed.ok) {
-        setFailure(listed.failure.detail);
+      if (!result.ok) {
+        setFailure(result.detail);
         return;
       }
-      setSets(listed.value);
-      const loaded = await Promise.all(
-        listed.value.map(async (set) => [set.id, await listChangeItems(set.id)] as const),
-      );
-      if (!live) return;
-      const next: Record<string, ChangeItemView[]> = {};
-      for (const [setId, items] of loaded) {
-        if (items.ok) next[setId] = items.value;
-        else setFailure(items.failure.detail);
-      }
-      setItemsBySet(next);
+      setSets(result.sets);
+      setItemsBySet(result.items);
+      setFailure(result.detail);
     })();
     return () => {
       live = false;
     };
-  }, [threadId]);
+  }, [load]);
+
+  /** 重读。后端会连带把同组其它条目改成 `superseded`，一次 PATCH 的回音不是全部真相。 */
+  const reload = async () => {
+    const result = await load();
+    if (!result.ok) {
+      setFailure(result.detail);
+      return;
+    }
+    setSets(result.sets);
+    setItemsBySet(result.items);
+    setFailure(result.detail);
+  };
+
+  /**
+   * 采纳。**先写作品，落盘了才记 `adopted`**——清单不许撒谎。
+   *
+   * 写入链是乐观的、没有单笔完成信号，所以这里不 `await` 一个不存在的 promise，
+   * 而是等 `saveStatus` 落定（下面那个 effect）。
+   */
+  const adopt = (item: ChangeItemView, apply: ChangeApply) => {
+    applyToWork(apply);
+    flushWork();
+    setAwaiting({ itemId: item.id, started: false });
+  };
+
+  useEffect(() => {
+    if (awaiting === null) return;
+    if (saveStatus === "saving") {
+      // 这一笔进链了。在此之前看到的 `saved` 是上一次写入留下的，不算数。
+      if (!awaiting.started) setAwaiting({ ...awaiting, started: true });
+      return;
+    }
+    if (!awaiting.started) return;
+    setAwaiting(null);
+    if (saveStatus !== "saved") {
+      // 写失败：不发 PATCH，条目留在 `pending`。横条已经把原因说清楚了，
+      // 这里不再拼第二句（规格 §4.1：措辞只在一处组装）。
+      return;
+    }
+    void (async () => {
+      const patched = await setChangeItemStatus(awaiting.itemId, "adopted");
+      if (!patched.ok) setFailure(patched.failure.detail);
+      await reload();
+    })();
+  }, [awaiting, saveStatus]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const discard = (item: ChangeItemView) => {
+    void (async () => {
+      const patched = await setChangeItemStatus(item.id, "rejected");
+      if (!patched.ok) setFailure(patched.failure.detail);
+      await reload();
+    })();
+  };
+
+  const actions: ItemActions = {
+    adopt,
+    discard,
+    askAgain: onAskAgain,
+    busyId: awaiting === null ? null : awaiting.itemId,
+  };
 
   if (failure !== null) {
     return (
@@ -212,7 +423,12 @@ export function ChangeListPanel({ threadId, work }: ChangeListPanelProps) {
   return (
     <div className="space-y-3">
       {sets.map((set) => (
-        <SetRows key={set.id} items={itemsBySet[set.id] ?? []} work={work} />
+        <SetRows
+          key={set.id}
+          items={itemsBySet[set.id] ?? []}
+          work={work}
+          actions={actions}
+        />
       ))}
     </div>
   );
