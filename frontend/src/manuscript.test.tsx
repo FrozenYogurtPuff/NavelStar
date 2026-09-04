@@ -425,6 +425,63 @@ describe("正文 · 打的字进得了包", () => {
     ]);
     expect(calls[0].body).toEqual({ text: longer });
   });
+
+  /**
+   * **这一章是这一场会话里新建出来的，包里本来没有。**
+   *
+   * 正文那一槽的已确认值是载入时从 `work.chapters` 铺出来的，`createChapter` 只
+   * 写卷章那一槽、不给正文这一槽留位置。于是新建章的第一次正文写入回来时，
+   * `confirm` 手上那一格是 `undefined`——读它的 `.text` / `.ranges` 就地抛。
+   *
+   * 抛在哪很要命：它抛在写入链 `submit` 的 `then` 里，而那里只有 `try/finally`。
+   * 链自此永久 rejected，**后面每一笔写入都排在一个不会兑现的承诺后面**——作者
+   * 接着敲的每一个字，请求一个都不再发出去，顶栏停在「保存中」不动。第一轮的字
+   * 进了包，第二轮开始的全部丢失，而屏幕上什么都看不出来。
+   *
+   * ## 这一条为什么这么断言
+   *
+   * **只断言「没抛异常」是守不住的。** 把 `submit` 那里补一个吞掉异常的 `catch`，
+   * 「不抛」当场成立，可 `confirm` 照旧抛、照旧一格都没推进——那是这个 bug 最坏
+   * 的形态：链活着、请求发着，而写入链手里那份「包里现在是什么」永远停在建章
+   * 之前。所以这里问两件**只有真修好了才同时成立**的事：
+   *
+   * 1. 第二轮**真的发出了 PUT**，而且带的是第二轮的字（链没死）；
+   * 2. `revision` 走到了服务端给的最新那一号（`confirm` 真的跑完了——它在
+   *    `handleSuccess` 里排在 `onRevision` 前面，抛在那儿这一号就永远不来）。
+   *
+   * 只有第 1 条，吞异常那种改法是绿的；只有第 2 条，链死掉那种改法……也是红的，
+   * 但红得说不清是哪一头断的。两条一起，两种形态各被一条钉住。
+   */
+  it("新建的章连打两轮字，第二轮照样发得出去，也照样被认下来", async () => {
+    const calls = stubPackage();
+    const session = open();
+
+    let created = "";
+    act(() => {
+      created = session().createChapter("新的一章");
+    });
+    await waitFor(() => expect(of(calls, "/api/chapters")).toHaveLength(1));
+
+    const textOfChapter = () => of(calls, `/api/chapters/${created}/text`);
+
+    // ① 第一轮。这一轮在坏掉的代码里也是发得出去的——字进了包，然后 confirm 抛。
+    const first = "他推开门，海风把桌上的纸吹得翻了个身。";
+    act(() => session().setDraftText(created, first));
+    await waitFor(() => expect(textOfChapter()).toHaveLength(1));
+    expect(textOfChapter()[0].body).toEqual({ text: first });
+
+    // ② 第二轮。链要是在第一轮死了，这一句永远等不到。
+    const second = `${first}后来他把门关上了，风就停在窗外。`;
+    act(() => session().setDraftText(created, second));
+    await waitFor(() => expect(textOfChapter()).toHaveLength(2));
+    expect(textOfChapter()[1].body).toEqual({ text: second });
+
+    // ③ 三笔全被认下来了：建章 1、第一轮 2、第二轮 3——假包每点一次头就 +1。
+    // `confirm` 抛在 `onRevision` 之前，所以这一号是「那一格真的推进了」的回执。
+    await waitFor(() => expect(session().planWork.revision).toBe(3));
+    expect(session().writeError).toBeNull();
+    expect(session().saveStatus).toBe("saved");
+  });
 });
 
 describe("节拍范围 · 拖动是一次写入，不是一帧一次", () => {

@@ -429,6 +429,22 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
    *
    * epoch 前后各查一次不是冗余：排队时 epoch 还是好的，等到轮到它时前面可能
    * 已经失败过；发出去之后、回来之前也可能有别的写入失败。
+   *
+   * ## 已知形态（**只是记下来，本单不改**）
+   *
+   * 下面那个 `then` 只有 `try/finally`，**没有 `catch`**。`run()` 之外的任何一处
+   * 意外抛出——`confirm`、`handleSuccess`、`handleFailure`、以及它们调到的
+   * `restore` / 各槽的合并函数——都会让 `chain` **永久 rejected**：从那一刻起
+   * `chain.then(...)` 里的回调再也不会跑，后面每一笔写入都排在一个不会兑现的承诺
+   * 后面，一个请求都发不出去。`finally` 照常把 `outstanding` 减回去，所以顶栏这
+   * 一颗点还会走到「已保存」，而下一笔写入排进来之后就永远停在「保存中」——**屏幕
+   * 上没有任何一处会说「从现在起你的字不再进包了」**。
+   *
+   * 2026-09-04 真出过一次：新建章之后第一次写正文，`session.tsx` 的 `confirm` 读
+   * 一个不存在的已确认格子，从这里抛，作者接着敲的字全部丢失（e2e `restore.spec.ts`
+   * 撞出来的）。那一处的洞已经补上，但**这个形态本身还在**：链的错误处理语义要不
+   * 要改（`catch` 之后是回滚、还是整条链停下来并且如实告诉作者）是另一件事，得
+   * 作者定。在那之前，凡是跑在 `submit` 里的回调，抛出去的代价都是这一条。
    */
   const submit = (
     describe: WriteDescription,

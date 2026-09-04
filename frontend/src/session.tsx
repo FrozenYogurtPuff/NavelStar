@@ -2245,14 +2245,27 @@ function SessionState({
        * 纯拖范围时正文没发，已确认的正文就不该跟着动。
        */
       confirm: (held, merged) => {
+        /**
+         * **这一格可能压根不存在。** 已确认值是载入时从 `work.chapters` 铺出来
+         * 的，而 `createChapter` 只写卷章那一槽——这一场会话里新建的章在这里没有
+         * 位置。同文件的 `sameManuscript` 早就容忍了 `held === undefined`（「载入
+         * 之后新出现的章」），这里补的是同一个口径漏掉的那一格，不是另立一套语义。
+         *
+         * 缺省值要和「一章刚建出来」对得上：`createChapter` 给的正是 `text: ""`、
+         * 没有节拍。读它的 `.text` 会就地抛，而这个 `confirm` 跑在写入链
+         * `submit` 的 `then` 里、那里只有 `try/finally`——一抛，整条链永久
+         * rejected，作者后面敲的每一个字都排在一个不会兑现的承诺后面，请求再也
+         * 发不出去，顶栏却停在「保存中」。守卫见 `manuscript.test.tsx`
+         * 「新建的章连打两轮字」。
+         */
         const previous = held[targetChapterId];
         return {
           ...held,
           [targetChapterId]: {
-            text: merged.textChanged ? merged.text : previous.text,
+            text: merged.textChanged ? merged.text : (previous?.text ?? ""),
             ranges:
               Object.keys(merged.ranges).length === 0
-                ? previous.ranges
+                ? (previous?.ranges ?? {})
                 : merged.ranges,
           },
         };
