@@ -110,6 +110,17 @@ def test_import_records_before_import_before_validating_and_replaces_assets(
         connection.execute("CREATE TABLE import_probe (value TEXT NOT NULL)")
         connection.execute("INSERT INTO import_probe(value) VALUES ('from-source')")
         connection.commit()
+    with sqlite3.connect(source / "collab.sqlite3") as connection:
+        connection.execute("CREATE TABLE import_collab_probe (value TEXT NOT NULL)")
+        connection.execute("INSERT INTO import_collab_probe(value) VALUES ('from-source')")
+        connection.commit()
+    history = source / "history"
+    history.mkdir(exist_ok=True)
+    for filename in ("index.sqlite3", "manual.sqlite3"):
+        with sqlite3.connect(history / filename) as connection:
+            connection.execute("CREATE TABLE import_history_probe (value TEXT NOT NULL)")
+            connection.execute("INSERT INTO import_history_probe(value) VALUES ('from-source')")
+            connection.commit()
     (source / "derived").mkdir(exist_ok=True)
     (source / "derived" / "stale.json").write_text("stale", encoding="utf-8")
     payload = _export_bytes(source)
@@ -119,6 +130,9 @@ def test_import_records_before_import_before_validating_and_replaces_assets(
         events.append("before")
         assert Path(package) == target
         assert (target / "work.sqlite3").is_file()
+        with sqlite3.connect(target / "work.sqlite3") as connection:
+            with pytest.raises(sqlite3.OperationalError, match="no such table"):
+                connection.execute("SELECT value FROM import_probe").fetchone()
         events.append("observed")
         return {"id": "before-import"}
 
@@ -130,6 +144,11 @@ def test_import_records_before_import_before_validating_and_replaces_assets(
     assert not (target / "derived").exists()
     with sqlite3.connect(target / "work.sqlite3") as connection:
         assert connection.execute("SELECT value FROM import_probe").fetchone() == ("from-source",)
+    with sqlite3.connect(target / "collab.sqlite3") as connection:
+        assert connection.execute("SELECT value FROM import_collab_probe").fetchone() == ("from-source",)
+    for filename in ("index.sqlite3", "manual.sqlite3"):
+        with sqlite3.connect(target / "history" / filename) as connection:
+            assert connection.execute("SELECT value FROM import_history_probe").fetchone() == ("from-source",)
 
 
 def test_import_calls_before_import_even_for_invalid_zip(tmp_path: Path) -> None:
