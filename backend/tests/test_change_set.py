@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 import backend.change_set as change_set_module
 from backend.agent_tools import propose_description_change, propose_text_change
-from backend.app import create_app
+from backend.app import ChangeStatusBody, create_app
 from backend.change_set import (
     STATUSES,
     ChangeStatus,
@@ -33,11 +33,19 @@ def test_change_statuses_are_derived_from_one_literal_source() -> None:
     assert isinstance(STATUSES, frozenset)
 
 
-def test_change_status_strings_are_not_redeclared_as_a_second_handwritten_set() -> None:
+def test_route_status_model_uses_the_same_runtime_status_values() -> None:
+    schema = ChangeStatusBody.model_json_schema()
+    route_values = frozenset(schema["properties"]["status"]["enum"])
+    assert route_values == STATUSES
+
+
+def test_change_status_source_has_no_second_status_literal_in_app() -> None:
+    app_source = Path(ChangeStatusBody.__module__.replace(".", "/") + ".py")
+    literal = 'Literal["pending", "adopted", "rejected", "superseded", "stale"]'
+    assert literal not in app_source.read_text()
     source = Path(change_set_module.__file__).read_text()
+    assert "ChangeStatus = Literal[" in source
     assert 'STATUSES: frozenset[str] = frozenset(get_args(ChangeStatus))' in source
-    assert 'STATUSES = {"pending", "adopted", "rejected", "superseded", "stale"}' not in source
-    assert source.count('Literal["pending", "adopted", "rejected", "superseded", "stale"]') == 1
 
 
 def test_proposal_tools_only_append_and_use_required_wording(seeded: Path) -> None:
