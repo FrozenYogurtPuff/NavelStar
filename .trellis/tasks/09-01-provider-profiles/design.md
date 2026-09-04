@@ -164,6 +164,22 @@ saved_key = provider.get("apiKey", "") if api_key is None and same_base else (ap
   的逻辑要改成读对应档案。**第 392 行那条 `apiKey is None and not same_base` 的拦截
   见 §7。**
 
+- **删除档案**也是一个新动作（作者 2026-09-04 裁定补进波 2）。
+  `DELETE /settings/provider/profiles/{profileId}`，不带请求体。
+  路径上多一层 `profiles/` 是为了不和 `/settings/provider/active`、
+  `/settings/provider/models` 这两条字面路径撞——否则 `DELETE /settings/provider/active`
+  会被路由成「删掉 id 叫 active 的档案」。
+  语义三条：
+  1. **删掉的是哪一个，别的档案一字节不动**（和 §4、§5 同一条隔离不变量），
+     被删那一份的 key 从磁盘上真的消失。
+  2. **删的是当前档案 → 指针挪到剩下的第一个**，并在响应里把新的 `activeProfile`
+     说出来（前端不必再拉一次 `/settings/model`）。这是一次真的选择，不是 §3.3
+     那个回落——所以删完 `activeProfileFallback` 必须仍是 `false`。
+  3. **最后一个档案删不掉**，回 `{"saved": false, "reason": "至少要留一个档案"}`。
+     下游每条读路径都假设「有且恰好有一个当前档案」，而 `profiles: []` 正是
+     `normalize_user_settings` 认定为损坏、原样退回的那个形状。
+     找不到这个 id 同样回 `{"saved": false, ...}`，且磁盘一字节不动。
+
 `schema.ts` 由 `npm run api:generate` 生成，**不许手改**（`api:check` 会红）。
 
 ## 7. keyless：作者已裁定并进本任务（2026-09-02）

@@ -164,6 +164,16 @@ class MaskedApiKey(ResponseModel):
     hint: str | None = None
 
 
+class ProviderProfileView(ResponseModel):
+    id: str
+    name: str
+    base_url: str
+    api_key: MaskedApiKey
+    enabled_models: list[str]
+    available_models: list[str]
+    keyless: bool
+
+
 class ModelSettingsResponse(ResponseModel):
     base_url: str
     api_key: MaskedApiKey
@@ -172,10 +182,21 @@ class ModelSettingsResponse(ResponseModel):
     reasoning_effort: str | None
     available_models: list[str]
     config_path: str
+    profiles: list[ProviderProfileView] = Field(default_factory=list)
+    active_profile: str | None = None
+    active_profile_fallback: bool = False
 
 
 class SettingsSavedResponse(ResponseModel):
     saved: bool
+
+
+class ProfileDeletedResponse(ResponseModel):
+    saved: bool
+    # Deleting the current profile moves the pointer; the caller reads the new
+    # active id here instead of re-fetching the whole settings view.
+    active_profile: str | None = None
+    reason: str | None = None
 
 
 class ProviderModelsResponse(ResponseModel):

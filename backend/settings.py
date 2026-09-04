@@ -148,67 +148,148 @@ def masked_key(key: Any) -> dict[str, Any]:
     return {"configured": bool(text), "hint": f"…{text[-4:]}" if len(text) >= 5 else None}
 
 
+def _profile_list(user: dict[str, Any]) -> list[dict[str, Any]]:
+    profiles = user.get("profiles")
+    if isinstance(profiles, list) and all(isinstance(item, dict) for item in profiles):
+        return [item for item in profiles if isinstance(item, dict)]
+    return []
+
+
+def _active_profile(user: dict[str, Any]) -> dict[str, Any]:
+    profiles = _profile_list(user)
+    active = user.get("activeProfile")
+    return next((item for item in profiles if item.get("id") == active), profiles[0] if profiles else {})
+
+
 def model_view(package: str | Path) -> dict[str, Any]:
     user = user_settings()
-    profiles = user.get("profiles")
-    profile: dict[str, Any] = {}
-    if isinstance(profiles, list):
-        active = user.get("activeProfile")
-        for item in profiles:
-            if isinstance(item, dict) and item.get("id") == active:
-                profile = item
-                break
+    profiles = _profile_list(user)
+    active_profile = _active_profile(user)
     raw_provider = user.get("provider")
-    provider: dict[str, Any] = raw_provider if isinstance(raw_provider, dict) else profile
+    provider: dict[str, Any] = raw_provider if isinstance(raw_provider, dict) else active_profile
     raw_agent = package_settings(package).get("agent")
     agent: dict[str, Any] = raw_agent if isinstance(raw_agent, dict) else {}
+    views = [
+        {
+            "id": item.get("id", ""),
+            "name": item.get("name", ""),
+            "baseUrl": item.get("baseUrl", ""),
+            "apiKey": masked_key(item.get("apiKey")),
+            "enabledModels": item.get("enabledModels", []) if isinstance(item.get("enabledModels", []), list) else [],
+            "availableModels": item.get("availableModels", [])
+            if item.get("baseUrl") == item.get("availableModelsBaseUrl")
+            and isinstance(item.get("availableModels", []), list) else [],
+            "keyless": bool(item.get("keyless", False)),
+        }
+        for item in profiles
+    ]
+    # Keep the current projection during the backend-only wave; the profile
+    # collection is the new source consumed by the next frontend wave.
+    enabled = active_profile.get("enabledModels", user.get("enabledModels", []))
+    available = active_profile.get("availableModels", user.get("availableModels", []))
     return {
         "baseUrl": provider.get("baseUrl", ""),
         "apiKey": masked_key(provider.get("apiKey")),
-        "enabledModels": profile.get("enabledModels", user.get("enabledModels", []))
-        if isinstance(profile.get("enabledModels", user.get("enabledModels", [])), list)
-        else [],
+        "enabledModels": enabled if isinstance(enabled, list) else [],
         "model": agent.get("model"),
         "reasoningEffort": agent.get("reasoningEffort"),
         "configPath": str(user_settings_path()),
-        "availableModels": (
-            profile.get("availableModels", user.get("availableModels", []))
-            if provider.get("baseUrl") == profile.get("availableModelsBaseUrl", user.get("availableModelsBaseUrl"))
-            and isinstance(profile.get("availableModels", user.get("availableModels", [])), list)
-            else []
-        ),
+        "availableModels": available if provider.get("baseUrl") == active_profile.get("availableModelsBaseUrl") and isinstance(available, list) else [],
+        "profiles": views,
+        "activeProfile": user.get("activeProfile"),
+        "activeProfileFallback": bool(user.get("activeProfileFallback", False)),
     }
 
 
-def save_available_models(models: list[str], base_url: str) -> None:
-    existing = user_settings()
-    raw_provider = existing.get("provider")
-    provider: dict[str, Any] = raw_provider if isinstance(raw_provider, dict) else {}
-    enabled = existing.get("enabledModels", [])
-    _write(user_settings_path(), {
-        "version": 1, "provider": provider,
-        "enabledModels": enabled if isinstance(enabled, list) else [],
-        "availableModels": models,
-        "availableModelsBaseUrl": base_url,
-    })
+def _canonical_settings(existing: dict[str, Any], profiles: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "version": 2,
+        "activeProfile": existing.get("activeProfile") or profiles[0].get("id"),
+        "profiles": profiles,
+    }
 
 
-def write_provider(base_url: str, api_key: str | None, enabled_models: list[str]) -> dict[str, Any]:
+def _settings_for_write() -> tuple[dict[str, Any], list[dict[str, Any]]]:
     existing = user_settings()
+    profiles = _profile_list(existing)
+    if profiles:
+        return existing, profiles
+    # Compatibility for a fresh/legacy v1 file whose read projection has no
+    # profiles (normalization normally creates this profile already).
     raw_provider = existing.get("provider")
     provider: dict[str, Any] = raw_provider if isinstance(raw_provider, dict) else {}
-    old_base = provider.get("baseUrl")
+    profile_id = uuid.uuid4().hex
+    profile = {
+        "id": profile_id, "name": "默认", "baseUrl": provider.get("baseUrl", ""),
+        "apiKey": provider.get("apiKey", ""),
+        "enabledModels": existing.get("enabledModels", []) if isinstance(existing.get("enabledModels", []), list) else [],
+        "availableModels": existing.get("availableModels", []) if isinstance(existing.get("availableModels", []), list) else [],
+        "availableModelsBaseUrl": existing.get("availableModelsBaseUrl"), "keyless": False,
+    }
+    return {"version": 2, "activeProfile": profile_id}, [profile]
+
+
+def save_available_models(models: list[str], base_url: str, profile_id: str | None = None) -> None:
+    existing, profiles = _settings_for_write()
+    target = next((item for item in profiles if item.get("id") == profile_id), None) if profile_id else _active_profile(existing)
+    if target is None:
+        target = profiles[0]
+    target["availableModels"] = list(models)
+    target["availableModelsBaseUrl"] = base_url
+    _write(user_settings_path(), _canonical_settings(existing, profiles))
+
+
+def write_provider(base_url: str, api_key: str | None, enabled_models: list[str], profile_id: str | None = None,
+                   name: str | None = None, keyless: bool = False) -> dict[str, Any]:
+    existing, profiles = _settings_for_write()
+    target = next((item for item in profiles if item.get("id") == profile_id), None) if profile_id else _active_profile(existing)
+    if target is None and profile_id:
+        target = {"id": profile_id, "name": name or "新档案", "apiKey": "", "enabledModels": [], "availableModels": [], "keyless": False}
+        profiles.append(target)
+    if target is None:
+        target = profiles[0]
+    old_base = target.get("baseUrl")
     same_base = isinstance(old_base, str) and old_base.rstrip("/") == base_url.rstrip("/")
-    saved_key = provider.get("apiKey", "") if api_key is None and same_base else (api_key or "")
-    available = existing.get("availableModels", [])
-    _write(user_settings_path(), {
-        "version": 1,
-        "provider": {"baseUrl": base_url, "apiKey": saved_key},
-        "enabledModels": enabled_models,
-        "availableModels": available if isinstance(available, list) else [],
-        "availableModelsBaseUrl": existing.get("availableModelsBaseUrl"),
-    })
+    saved_key = target.get("apiKey", "") if api_key is None and same_base else (api_key or "")
+    if keyless:
+        saved_key = ""
+    target.update({"baseUrl": base_url, "enabledModels": list(enabled_models), "apiKey": saved_key, "keyless": keyless})
+    if name is not None:
+        target["name"] = name
+    _write(user_settings_path(), _canonical_settings(existing, profiles))
     return {"saved": True}
+
+
+def switch_provider(profile_id: str) -> dict[str, Any]:
+    existing = user_settings()
+    profiles = _profile_list(existing)
+    if not any(item.get("id") == profile_id for item in profiles):
+        return {"saved": False}
+    _write(user_settings_path(), {"version": 2, "activeProfile": profile_id, "profiles": profiles})
+    return {"saved": True}
+
+
+def delete_provider(profile_id: str) -> dict[str, Any]:
+    """Drop one profile, keeping every other profile byte-for-byte.
+
+    The last profile is never deletable: every read path below assumes one
+    active profile exists, and an empty ``profiles`` list is the damaged shape
+    that ``normalize_user_settings`` refuses to touch.
+    """
+    existing = user_settings()
+    profiles = _profile_list(existing)
+    if not any(item.get("id") == profile_id for item in profiles):
+        return {"saved": False, "reason": "找不到这个档案"}
+    if len(profiles) <= 1:
+        return {"saved": False, "reason": "至少要留一个档案"}
+    remaining = [item for item in profiles if item.get("id") != profile_id]
+    active = existing.get("activeProfile")
+    # Deleting the current profile moves the pointer rather than leaving it
+    # dangling, so the caller learns the new active id from this response.
+    if active == profile_id:
+        active = remaining[0].get("id")
+    _write(user_settings_path(), {"version": 2, "activeProfile": active, "profiles": remaining})
+    return {"saved": True, "activeProfile": active}
 
 
 _EFFORT_UNSUPPORTED: set[tuple[str, str]] = set()
