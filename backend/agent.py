@@ -132,15 +132,21 @@ def propose_text_change_tool(
 def propose_description_change_tool(
     ctx: RunContext[AgentDeps], target: dict[str, Any], new_description: str, rationale: str,
 ) -> dict[str, Any]:
-    """提议设定卡或计划节点描述改动；只写入变更清单，不修改作品。"""
+    """提议设定卡或计划节点描述改动；只写入变更清单，不修改作品。
+
+    ``target`` 是设定卡 ``{"kind": "concept"|"relation", "id": …}``，
+    或计划节点 ``{"type": "plan.node", "id": …}``。目标形状错误会作为
+    可见的工具结果返回并记入本轮，而不是让整轮在工具调用前失败。
+    """
     args = {"target": target, "new_description": new_description, "rationale": rationale}
-    return ctx.deps.call(
-        "propose_description_change", args,
-        propose_description_change(
+    try:
+        result = propose_description_change(
             ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id,
             target, new_description, rationale,
-        ),
-    )
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        result = {"error": "invalid_target", "message": str(exc)}
+    return ctx.deps.call("propose_description_change", args, result)
 
 
 def configured_model() -> Any | None:

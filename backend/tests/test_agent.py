@@ -22,7 +22,9 @@ from pydantic_ai.models.test import TestModel
 
 import backend.agent as agent_module
 from backend.app import create_app
+from backend.change_set import list_items
 from backend.collab import load_history, save_round
+from backend.storage import load_work
 
 from .conftest import run_agui_dispatch
 
@@ -333,6 +335,45 @@ def test_dispatch_injects_its_real_round_id_into_propose_tools(seeded: Path, mon
         ).fetchone()
     assert row is not None
     assert row[0] == captured["round_id"], "落库条目必须属于 dispatch 注入的这一轮"
+
+
+def test_registered_description_tool_explains_target_shapes(seeded: Path, monkeypatch) -> None:
+    observed: dict[str, str] = {}
+
+    async def stream_function(_messages, agent_info):
+        observed["description"] = next(
+            tool.description for tool in agent_info.function_tools
+            if tool.name == "propose_description_change"
+        )
+        yield "回答"
+
+    monkeypatch.setattr(agent_module, "configured_model", lambda: __import__(
+        "pydantic_ai.models.function", fromlist=["FunctionModel"]
+    ).FunctionModel(stream_function=stream_function))
+    run_agui_dispatch(seeded, "description-doc", "run-description-doc", "问")
+    description = observed["description"]
+    assert 'target' in description and 'kind' in description
+    assert 'concept' in description and 'relation' in description
+    assert 'plan.node' in description and 'type' in description
+
+
+def test_invalid_description_target_is_visible_and_recorded(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+        thread_id="invalid-target", round_id="invalid-target-round",
+    )
+    result = agent_module.propose_description_change_tool(
+        cast(Any, SimpleNamespace(deps=deps)),
+        {"type": "concept", "id": "k1"}, "新描述", "因为",
+    )
+    assert result["error"] == "invalid_target"
+    assert "target.kind" in result["message"]
+    assert deps.tool_calls == [{
+        "name": "propose_description_change",
+        "arguments": {"target": {"type": "concept", "id": "k1"}, "new_description": "新描述", "rationale": "因为"},
+        "result": result,
+    }]
+    assert list_items(seeded) == []
 
 
 def test_registered_propose_tool_does_not_change_work(seeded: Path) -> None:
