@@ -135,3 +135,32 @@ key 就在那个文件里**，那个文件在这台机器上是真的存在的�
 | `write-chain.spec.ts` | 丙 #9 / 父级 AC-P2：空包 → 起名 → 建线 → 建章 → 打字，四样都进库 |
 | `restore.spec.ts` | 丙 #7：存一份 → 再改 → 还原 → 屏幕和库里都停在还原出来的那一段 |
 | `safety.spec.ts` | 安全线本身 |
+
+## 有一格这一套量不出来：还原之后写入链手里那份已确认状态
+
+派单给 `restore.spec.ts` 的两条变异判据是：
+
+- **判据 3**：拆掉 `session.reloadWork()` 里的 `queue.resetConfirmed()`；
+- **判据 4**：拆掉紧跟在它后面的逐槽 `commit`（`chapterTextSlot.commit(...)` 那一段）。
+
+两处**都拆了**，三条用例仍然**全绿**。这不是用例写松了，是那段代码今天不会执行：
+
+`session.reloadWork()` 在**产品代码里零调用者**（全仓 `grep -rn reloadWork`，排除
+`node_modules` / `dist` / `.trellis` 共 14 处命中：`session.tsx` 的类型、实现、导出，
+`VariantA.tsx` 与 `HistoryPanel.tsx` 里各几句注释，以及 `timeline.test.tsx` 的两句注释
+加**三处调用**——调用它的只有测试）。还原真正走的是 `VariantA.tsx` 的
+`reloadAfterRestore`：`window.location.reload()`。整页重来一次，`useWriteQueue` 那条链
+连同已确认状态、`epoch`、合并器、`keepFailed` 全部一起没了——**所以那两行拆不拆，浏览器
+里都看不出差别**。同理，`timeline.test.tsx` 里守 `reloadWork` 的那三条，守的是一段今天
+不会执行的代码。
+
+接不接线不在这一层判，也不在这里替作者预判。只把测量到的两件事记下来：
+
+1. **上面这一格量不出来**，`restore.spec.ts` 今天守住的是「还原之后，压在防抖里的旧内容
+   没有把新包盖回去」——那一条是真的红过（它就是撞出丢字 bug 的那一条），和已确认状态那
+   一格是两件事。
+2. `VariantA.tsx` 那段注释里「把 `window.location.reload()` 换成 `session.reloadWork()`，
+   **这个文件其余一行都不用动**」这一句，**今天不成立**：`RestoreNotice` 在 `useState`
+   的初始化里读 `readRestoreNotice()`，不重载就没有第二次初始挂载，那句「已经换回…可以
+   再撤销回去」的回执不会出现；`versionsOpen` 也是组件本地状态，今天是靠重载关掉的。
+   已呈报，等作者定。
