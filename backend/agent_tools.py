@@ -241,7 +241,12 @@ def propose_description_change(
     package: str, thread_id: str, round_id: str, target: Mapping[str, Any],
     new_description: str, rationale: str,
 ) -> dict[str, Any]:
-    """Append a card or plan description proposal without changing work."""
+    """Append a card or plan description proposal without changing work.
+
+    The plan-node/card split remains based on ``type`` for the public tool
+    contract; card targets are validated by ``proposal_base`` before either
+    concept or relation data is read.
+    """
     kind = "plan.node.body" if target.get("type") == "plan.node" else "card.description"
     clean_target = dict(target)
     item = append_item(

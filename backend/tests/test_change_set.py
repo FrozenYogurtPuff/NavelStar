@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import importlib
 import sqlite3
 from pathlib import Path
 from typing import get_args
 
+import pytest
 from fastapi.testclient import TestClient
 
 import backend.change_set as change_set_module
@@ -40,7 +42,9 @@ def test_route_status_model_uses_the_same_runtime_status_values() -> None:
 
 
 def test_change_status_source_has_no_second_status_literal_in_app() -> None:
-    app_source = Path(ChangeStatusBody.__module__.replace(".", "/") + ".py")
+    app_module = importlib.import_module(ChangeStatusBody.__module__)
+    assert app_module.__file__ is not None
+    app_source = Path(app_module.__file__)
     literal = 'Literal["pending", "adopted", "rejected", "superseded", "stale"]'
     assert literal not in app_source.read_text()
     source = Path(change_set_module.__file__).read_text()
@@ -64,6 +68,38 @@ def test_proposal_tools_only_append_and_use_required_wording(seeded: Path) -> No
     assert "已修改" not in text_result["message"]
     assert "已记入清单第 2 条" in description_result["message"]
     assert len(list_items(seeded, "round-1")) == 2
+
+
+def test_card_description_rejects_unknown_kind_without_reading_relations(seeded: Path) -> None:
+    with sqlite3.connect(seeded / "work.sqlite3") as conn:
+        conn.execute("UPDATE concept SET description=? WHERE id='k1'", ("概念描述",))
+        conn.execute("UPDATE relation SET description=? WHERE id='k1'", ("关系描述",))
+        conn.commit()
+    try:
+        propose_description_change(
+            str(seeded), "t", "r", {"type": "concept", "kind": "材料卡", "id": "k1"},
+            "新描述", "because",
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        error = str(exc)
+        assert "target.kind" in error and "concept" in error and "relation" in error
+        assert "概念描述" not in error and "关系描述" not in error
+    else:
+        pytest.fail("unknown target.kind must be rejected")
+    assert list_items(seeded) == []
+
+
+def test_card_description_rejects_missing_kind_as_model_input_error(seeded: Path) -> None:
+    try:
+        propose_description_change(
+            str(seeded), "t", "r", {"type": "concept", "id": "k1"},
+            "新描述", "because",
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        error = str(exc)
+        assert "target.kind" in error and "concept" in error and "relation" in error
+    else:
+        pytest.fail("missing target.kind must be rejected")
 
 
 def test_base_json_is_captured_before_target_changes(seeded: Path) -> None:

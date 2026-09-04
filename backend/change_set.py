@@ -230,7 +230,9 @@ def proposal_base(package: str | Path, kind: str, target: Mapping[str, Any]) -> 
             return {"exists": False, "chapter_id": chapter_id}
         return {"exists": True, "chapter_id": chapter_id, "text": chapter.get("text", "")}
     if kind == "card.description":
-        card_kind = str(target["kind"])
+        card_kind = target.get("kind")
+        if card_kind not in {"concept", "relation"}:
+            raise ValueError("target.kind must be either concept or relation")
         key = "concepts" if card_kind == "concept" else "relations"
         card = next((item for item in work.get(key, []) if item.get("id") == target.get("id")), None)
         return {"exists": card is not None, "kind": card_kind, "id": target.get("id"),
