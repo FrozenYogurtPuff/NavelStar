@@ -43,6 +43,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/provider/active": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Active Provider */
+        put: operations["put_active_provider_settings_provider_active_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/provider/profiles/{profile_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Provider Profile */
+        delete: operations["delete_provider_profile_settings_provider_profiles__profile_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings/provider/models": {
         parameters: {
             query?: never;
@@ -723,6 +757,11 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** ActiveProfileBody */
+        ActiveProfileBody: {
+            /** Activeprofile */
+            activeProfile: string;
+        };
         /** AgentRound */
         AgentRound: {
             /** Id */
@@ -1132,6 +1171,15 @@ export interface components {
             availableModels: string[];
             /** Configpath */
             configPath: string;
+            /** Profiles */
+            profiles?: components["schemas"]["ProviderProfileView"][];
+            /** Activeprofile */
+            activeProfile?: string | null;
+            /**
+             * Activeprofilefallback
+             * @default false
+             */
+            activeProfileFallback: boolean;
         };
         /** NarrativePoint */
         "NarrativePoint-Input": {
@@ -1202,6 +1250,15 @@ export interface components {
             /** Timepointid */
             timePointId?: string | null;
         };
+        /** ProfileDeletedResponse */
+        ProfileDeletedResponse: {
+            /** Saved */
+            saved: boolean;
+            /** Activeprofile */
+            activeProfile?: string | null;
+            /** Reason */
+            reason?: string | null;
+        };
         /** ProviderModelsResponse */
         ProviderModelsResponse: {
             /** Models */
@@ -1211,6 +1268,22 @@ export interface components {
             /** Reason */
             reason?: string | null;
         };
+        /** ProviderProfileView */
+        ProviderProfileView: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Baseurl */
+            baseUrl: string;
+            apiKey: components["schemas"]["MaskedApiKey"];
+            /** Enabledmodels */
+            enabledModels: string[];
+            /** Availablemodels */
+            availableModels: string[];
+            /** Keyless */
+            keyless: boolean;
+        };
         /** ProviderSettingsBody */
         ProviderSettingsBody: {
             /** Baseurl */
@@ -1219,6 +1292,15 @@ export interface components {
             apiKey?: string | null;
             /** Enabledmodels */
             enabledModels?: string[];
+            /** Profileid */
+            profileId?: string | null;
+            /** Name */
+            name?: string | null;
+            /**
+             * Keyless
+             * @default false
+             */
+            keyless: boolean;
         };
         /** Relation */
         Relation: {
@@ -1560,6 +1642,70 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SettingsSavedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_active_provider_settings_provider_active_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ActiveProfileBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsSavedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_provider_profile_settings_provider_profiles__profile_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileDeletedResponse"];
                 };
             };
             /** @description Validation Error */
