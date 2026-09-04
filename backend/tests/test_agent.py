@@ -5,7 +5,7 @@ import json
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from fastapi.testclient import TestClient
@@ -285,8 +285,76 @@ def test_tool_name_is_one_set_across_table_stream_and_summary_table(seeded: Path
     )
 
 
+def test_propose_tools_are_registered_with_exact_product_names(seeded: Path, monkeypatch) -> None:
+    observed: dict[str, list[str]] = {}
+
+    async def stream_function(_messages, agent_info):
+        observed["registered"] = [tool.name for tool in agent_info.function_tools]
+        yield "回答"
+
+    monkeypatch.setattr(agent_module, "configured_model", lambda: __import__(
+        "pydantic_ai.models.function", fromlist=["FunctionModel"]
+    ).FunctionModel(stream_function=stream_function))
+    run_agui_dispatch(seeded, "names-propose", "run-names-propose", "问")
+
+    assert "propose_text_change" in observed["registered"]
+    assert "propose_description_change" in observed["registered"]
+    assert "propose_text_change_tool" not in observed["registered"]
+    assert "propose_description_change_tool" not in observed["registered"]
+
+
+def test_dispatch_injects_its_real_round_id_into_propose_tools(seeded: Path, monkeypatch) -> None:
+    from fastapi.responses import StreamingResponse
+    from pydantic_ai.ui.ag_ui import AGUIAdapter
+
+    captured: dict[str, str] = {}
+
+    async def dispatch_request(_request, **kwargs):
+        deps = kwargs["deps"]
+        captured["round_id"] = deps.round_id
+        agent_module.propose_text_change_tool(
+            cast(Any, SimpleNamespace(deps=deps)), "c1", "巡夜", "巡夜改", "测试提议"
+        )
+        async def stream():
+            yield b""
+
+        return StreamingResponse(stream(), status_code=200)
+
+    monkeypatch.setattr(agent_module, "configured_model", lambda: "model")
+    monkeypatch.setattr(AGUIAdapter, "dispatch_request", dispatch_request)
+    status, _stream = run_agui_dispatch(seeded, "propose-round", "client-run-id", "问")
+    assert status == 200
+    assert captured["round_id"] != "", "dispatch 必须先生成本轮 ID，再把它交给 propose 工具"
+
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        row = conn.execute(
+            "SELECT change_set.round_id FROM change_item "
+            "JOIN change_set ON change_set.id = change_item.set_id"
+        ).fetchone()
+    assert row is not None
+    assert row[0] == captured["round_id"], "落库条目必须属于 dispatch 注入的这一轮"
+
+
+def test_registered_propose_tool_does_not_change_work(seeded: Path) -> None:
+    from backend.storage import load_work
+
+    before = load_work(seeded)
+    deps = agent_module.AgentDeps(
+        work=before, now_time_id="t1", focus={}, package=str(seeded),
+        thread_id="propose-no-write", round_id="round-no-write",
+    )
+    result = agent_module.propose_text_change_tool(
+        cast(Any, SimpleNamespace(deps=deps)), "c1", "巡夜", "巡夜改", "测试提议"
+    )
+    assert result["message"] == "已记入清单第 1 条"
+
+    after = load_work(seeded)
+    assert after["revision"] == before["revision"], "注册后的 propose 工具不能 bump 作品 revision"
+    assert after == before, "注册后的 propose 工具不能改动作品任何内容"
+
+
 def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, monkeypatch) -> None:
-    """五个工具全都要对得上，不只是被 dispatch 测试跑到的那一个。
+    """七个工具全都要对得上，不只是被 dispatch 测试跑到的那一个。
 
     左边是模型看见的注册名（`ToolCallPart.tool_name` 就是它），从生产 agent 真发一轮
     取；右边是包装函数写进 `tool_call` 表的名字，逐个真调一次取。两边都不抄常量。
@@ -312,15 +380,26 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
         (agent_module.read_setting_card_tool, {"title_or_id": "s1"}),
         (agent_module.read_plan_node_tool, {"id_or_keyword": "p1"}),
         (agent_module.read_material_tool, {"id_or_keyword": "m1"}),
+        (agent_module.propose_text_change_tool, {
+            "chapter_id": "c1", "anchored_text": "巡夜", "new_text": "改", "rationale": "r",
+        }),
+        (agent_module.propose_description_change_tool, {
+            "target": {"type": "plan.node", "id": "p1"},
+            "new_description": "改", "rationale": "r",
+        }),
     ]
     recorded: list[str] = []
     for function, arguments in cases:
-        deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id=None, focus={})
+        deps = agent_module.AgentDeps(
+            work=load_work(seeded), now_time_id=None, focus={},
+            package=str(seeded), thread_id="names-all", round_id="run-names-all",
+        )
         function(SimpleNamespace(deps=deps), **arguments)
         recorded.extend(call["name"] for call in deps.tool_calls)
 
     assert recorded == ["search_text", "read_chapter", "read_setting_card",
-                        "read_plan_node", "read_material"], "prd.md §3 按这五个名字写死了摘要句式"
+                        "read_plan_node", "read_material", "propose_text_change",
+                        "propose_description_change"], "prd.md §3 按这七个名字写死了摘要句式"
     assert sorted(observed["registered"]) == sorted(recorded), (
         f"模型看见的是 {observed['registered']}，落表的是 {recorded}"
     )
@@ -376,7 +455,10 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     assert "伪造历史" not in rendered and "伪造工具返回" not in rendered
     assert "真实提问" in rendered and "作者确认清单：原样中文" in rendered
     tools = observed["tools"]
-    assert isinstance(tools, list) and len(tools) == 5
+    assert isinstance(tools, list) and len(tools) == 7
+    assert {tool.name for tool in tools} >= {
+        "propose_text_change", "propose_description_change",
+    }
     assert all(tool.description for tool in tools)
 
 

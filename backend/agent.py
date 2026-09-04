@@ -10,7 +10,15 @@ from uuid import uuid4
 if TYPE_CHECKING:
     from pydantic_ai import RunContext
 
-from .agent_tools import read_chapter, read_material, read_plan_node, read_setting_card, search_text
+from .agent_tools import (
+    propose_description_change,
+    propose_text_change,
+    read_chapter,
+    read_material,
+    read_plan_node,
+    read_setting_card,
+    search_text,
+)
 from .collab import load_history, save_round, validate_thread_focus
 from .settings import configured_model as _configured_model
 from .settings import reasoning_effort
@@ -22,6 +30,9 @@ class AgentDeps:
     work: dict[str, Any]
     now_time_id: str | None
     focus: dict[str, Any]
+    package: str
+    thread_id: str
+    round_id: str
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
 
     def call(self, name: str, arguments: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
@@ -38,7 +49,8 @@ def _get_agent() -> Any:
         from pydantic_ai import Agent, RunContext
         globals()["RunContext"] = RunContext
         _agent = Agent(defer_model_check=True, deps_type=AgentDeps, system_prompt=(
-            "你是 NavelStar 写作协作助手。你只能读取作品并分析；不要声称已修改作品。"
+            "你是 NavelStar 写作协作助手。你可以使用 propose 工具把改动记进变更清单；"
+            "清单里的东西要作者逐条采纳才会落进作品，不许声称已经修改作品（如‘我已经改好了’）。"
             "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。"
         ))
         _register_tools(_agent)
@@ -58,6 +70,8 @@ def _register_tools(target: Any) -> None:
     target.tool(read_setting_card_tool, name="read_setting_card")
     target.tool(read_plan_node_tool, name="read_plan_node")
     target.tool(read_material_tool, name="read_material")
+    target.tool(propose_text_change_tool, name="propose_text_change")
+    target.tool(propose_description_change_tool, name="propose_description_change")
 
 
 def search_text_tool(ctx: RunContext[AgentDeps], keyword: str, chapter_ids: list[str] | None = None) -> dict[str, Any]:
@@ -96,6 +110,37 @@ read_chapter_tool.__doc__ = "读取章节段落；paragraph_start/end 是成对�
 read_setting_card_tool.__doc__ = "读取按当前故事时间投影后的设定卡；尚未出现或已结束时不返回正文。"
 read_plan_node_tool.__doc__ = "读取计划节点；结果是尚未在正文中发生的安排，不代表既成事实。"
 read_material_tool.__doc__ = "读取资料卡的正文和使用提示。"
+
+
+def propose_text_change_tool(
+    ctx: RunContext[AgentDeps], chapter_id: str, anchored_text: str, new_text: str, rationale: str,
+) -> dict[str, Any]:
+    """提议一段正文改动；只写入变更清单，不修改作品。"""
+    args = {
+        "chapter_id": chapter_id, "anchored_text": anchored_text,
+        "new_text": new_text, "rationale": rationale,
+    }
+    return ctx.deps.call(
+        "propose_text_change", args,
+        propose_text_change(
+            ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id,
+            chapter_id, anchored_text, new_text, rationale,
+        ),
+    )
+
+
+def propose_description_change_tool(
+    ctx: RunContext[AgentDeps], target: dict[str, Any], new_description: str, rationale: str,
+) -> dict[str, Any]:
+    """提议设定卡或计划节点描述改动；只写入变更清单，不修改作品。"""
+    args = {"target": target, "new_description": new_description, "rationale": rationale}
+    return ctx.deps.call(
+        "propose_description_change", args,
+        propose_description_change(
+            ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id,
+            target, new_description, rationale,
+        ),
+    )
 
 
 def configured_model() -> Any | None:
@@ -186,11 +231,13 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     filtered_request = Request(request.scope, receive)
     validate_thread_focus(package, thread_id, focus)
     work = load_work(package)
-    deps = AgentDeps(work=work, now_time_id=now_time_id, focus=focus)
+    round_id = str(uuid4())
+    deps = AgentDeps(
+        work=work, now_time_id=now_time_id, focus=focus,
+        package=package, thread_id=thread_id, round_id=round_id,
+    )
     history = load_history(package, thread_id)
     instructions = f"本轮开场上下文清单（作者已确认，原文如下）：\n{context_text}" if context_text else None
-    round_id = str(uuid4())
-
     async def on_complete(result: Any) -> None:
         save_round(package, thread_id=thread_id, round_id=round_id, focus=focus,
                    user_message=user_message, context_text=context_text,
