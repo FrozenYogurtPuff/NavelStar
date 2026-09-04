@@ -374,14 +374,17 @@ def test_dispatch_invalid_description_target_is_visible_and_recorded(seeded: Pat
     assert "RUN_ERROR" not in stream
     with sqlite3.connect(seeded / "collab.sqlite3") as conn:
         row = conn.execute(
-            "SELECT result_json FROM tool_call WHERE tool_name = 'propose_description_change'"
+            "SELECT arguments_json, result_json FROM tool_call "
+            "WHERE tool_name = 'propose_description_change'"
         ).fetchone()
         round_row = conn.execute(
             "SELECT id FROM round WHERE thread_id = 'invalid-dispatch'"
         ).fetchone()
     assert row is not None
-    assert json.loads(row[0])["error"] == "invalid_target"
+    assert json.loads(row[0])["target"] == {"type": "concept", "id": "k1"}
+    assert json.loads(row[1])["error"] == "invalid_target"
     assert round_row is not None
+    assert list_items(seeded) == []
 
 
 def test_invalid_description_target_is_visible_and_recorded(seeded: Path) -> None:
