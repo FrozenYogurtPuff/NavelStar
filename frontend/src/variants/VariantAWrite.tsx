@@ -29,7 +29,7 @@ import {
   type ManuscriptSelection,
 } from "../PlainTextManuscript";
 import { CARET_OPEN, Chevron, Glyph, Kicker, Rule, Tag, TinyButton } from "../ui";
-import { CollabThread } from "../agent/CollabThread";
+import { CollabThread, type PendingAsk } from "../agent/CollabThread";
 import { ChangeListPanel } from "../agent/ChangeListPanel";
 import { chapterFocus, liveNowTimeId, threadIdForFocus } from "../agent/focus";
 import { cardDescriptionKey } from "../changeList";
@@ -785,6 +785,18 @@ function MarginPanel({
 }) {
   const session = useSession();
   const [tab, setTab] = useState<"context" | "thread" | "changes">("context");
+  /**
+   * 「让 agent 按新原文重出」拟好、还没送进对话的那句话。
+   *
+   * **它非在这一层不可。** 下面那三格是切走就卸掉，拟话的 `ChangeListTab` 在切到
+   * 「协作脉络」的那一刻就没了；话存在它自己里，等于拟完就丢。放在两格之上，切换
+   * 才带得过去——「切走就卸掉」是这一格自己立的前提，不能让这句话丢在卸载里。
+   *
+   * 序号只增不减：同一处再点一次重出，作者要的就是再来一版，所以两次「要」得是两个
+   * 不同的身份，哪怕拟出来的字一模一样。
+   */
+  const [pendingAsk, setPendingAsk] = useState<PendingAsk | null>(null);
+  const askSeq = useRef(0);
   const list = useContextList(selection);
   const included = list.sections.reduce(
     (sum, section) =>
@@ -854,9 +866,20 @@ function MarginPanel({
         {tab === "context" ? (
           <ContextPanel list={list} />
         ) : tab === "thread" ? (
-          <CollabTab selection={selection} list={list} />
+          <CollabTab
+            selection={selection}
+            list={list}
+            pendingAsk={pendingAsk}
+            onPendingAskSent={() => setPendingAsk(null)}
+          />
         ) : (
-          <ChangeListTab onAskAgain={() => setTab("thread")} />
+          <ChangeListTab
+            onAskAgain={(text, threadId) => {
+              askSeq.current += 1;
+              setPendingAsk({ id: askSeq.current, threadId, text });
+              setTab("thread");
+            }}
+          />
         )}
       </div>
     </aside>
@@ -879,9 +902,14 @@ function MarginPanel({
 function CollabTab({
   selection,
   list,
+  pendingAsk,
+  onPendingAskSent,
 }: {
   selection: ManuscriptSelection | null;
   list: ContextList;
+  /** 「变更清单」那一格拟好、等着送进这条脉络的一句话。见 `MarginPanel` 里那一段。 */
+  pendingAsk: PendingAsk | null;
+  onPendingAskSent: () => void;
 }) {
   const session = useSession();
   const { chapter } = useChapter();
@@ -940,6 +968,8 @@ function CollabTab({
         session.flushCardWrites();
         session.flushMaterialWrites();
       }}
+      pendingAsk={pendingAsk}
+      onPendingAskSent={onPendingAskSent}
     />
   );
 }
@@ -964,15 +994,19 @@ function ChangeListTab({
   onAskAgain,
 }: {
   /**
-   * 「让 agent 按新原文重出」。
+   * 「让 agent 按新原文重出」：把拟好的那句话交上去，并带上它是对着哪根脉络拟的。
    *
-   * **这一波它只把作者带到「协作脉络」那一格，话没有替他发出去。** 发消息的口子是
-   * `runtime.thread.append`，它在 `CollabThread.tsx` 里边，而那个文件不在本波的只准动
-   * 清单上（裁决 Q3 也写着「不动 `CollabThread.tsx`」）。所以拟好的那句话在这里被
-   * 丢掉了——作者到了对话那一格会看见它没有出现，这是缺口，不是「接好了」。
-   * 记在 `wave-3-fe-report.md` 里。
+   * **两个实参都是承重的。** 上一版这里写的是 `() => void`，面板那边给的却是
+   * `(text: string) => void`——多出来的那个实参被静默丢掉，作者切到对话那一格只会
+   * 看见什么都没发生，而 TypeScript 一个字都不会说（少收几个参数是合法的子类型）。
+   * `threadId` 一起交上去是因为这句话里带着「现在是：<那一段原文>」，它只对这一根
+   * 脉络成立；上面那一层拿它挡住「拟完之后焦点换了」的那一种。
+   *
+   * 这一格不自己发：发消息的口子是 `runtime.thread.append`，它是 per-thread 的，
+   * 只在 `CollabThread.tsx` 里边（裁决 Q3 收窄后仍然只准接上发送口，不许把 runtime
+   * 提出来）。所以这里只交出「要说的话」，谁去说、什么时候说不在这里决定。
    */
-  onAskAgain: () => void;
+  onAskAgain: (text: string, threadId: string) => void;
 }) {
   const session = useSession();
   const { chapter } = useChapter();
@@ -1064,7 +1098,7 @@ function ChangeListTab({
         session.flushCardWrites();
       }}
       saveStatus={session.saveStatus}
-      onAskAgain={onAskAgain}
+      onAskAgain={(text) => onAskAgain(text, threadId)}
     />
   );
 }

@@ -39,6 +39,16 @@ import {
  *   而不给入口，作者得自己想起顶栏作品菜单里有一项叫「项目设置」。
  */
 
+/**
+ * 别处拟好、等着送进这条脉络的一句话。眼下只有「让 agent 按新原文重出」会拟。
+ *
+ * - `threadId`：这句话是**对着哪根脉络**拟的。它里面带着「现在是：<那一段原文>」，
+ *   发进另一章的脉络就是答非所问，所以对不上的时候这一格不收（见 `PinnedThread`）。
+ * - `id`：一次「要」的身份。消费只认它，**不认文本**——同一处再点一次重出，作者要
+ *   的就是再来一版，按文本去重会把第二次当成重复。
+ */
+export type PendingAsk = { id: number; threadId: string; text: string };
+
 export type CollabThreadProps = {
   /** `null` 表示还没有落在任何一章上——没有焦点就没有脉络。 */
   focus: AgentFocus | null;
@@ -70,6 +80,20 @@ export type CollabThreadProps = {
    * 旧状态——而作者看到的是新的，两边对不上却没有任何一处会报错。
    */
   onFlushWrites: () => void;
+  /**
+   * 页边那一格拟好、等着送出去的一句话；`null` / 不传表示没有。
+   *
+   * **为什么由外面拿着。** 拟这句话的是「变更清单」那一格，而页边三格是**切走就
+   * 卸掉**——它在切到这一格的那一刻就没了。存在它自己里等于拟完就丢：上一波正是
+   * 这样，而且 TypeScript 一个字都不会说（那边的回调签名是 `() => void`，多出来的
+   * 实参被静默丢弃）。所以它得放在两格之上的那一层，切换才带得过去。
+   */
+  pendingAsk?: PendingAsk | null;
+  /**
+   * 上面那句话已经进了这条脉络。收到就把它清掉——不清的话，下一次重挂（换焦点、
+   * 切走再切回来）会照着还在的那一份再发一遍。
+   */
+  onPendingAskSent?: () => void;
 };
 
 export function CollabThread(props: CollabThreadProps) {
@@ -93,6 +117,8 @@ function PinnedThread({
   nowTimeId,
   lookupChapterName,
   onFlushWrites,
+  pendingAsk = null,
+  onPendingAskSent,
   threadId,
 }: CollabThreadProps & { focus: AgentFocus; threadId: string }) {
   const [failure, setFailure] = useState<ChatFailure | null>(null);
@@ -180,6 +206,33 @@ function PinnedThread({
     },
     [onFlushWrites, runtime],
   );
+
+  /**
+   * 别处拟好的那句话，进这条脉络。
+   *
+   * 走的是**同一个 `send`**，不是 `runtime.thread.append` 的第二个调用点：清单原文
+   * 要按发送顺序记一笔、待写入要先发、上一次的失败要清掉。这三件里漏掉任何一件，
+   * 这一轮在「展开本轮依据」里就少一块或者带着别人的清单，而屏幕上看不出来。
+   *
+   * **只发一次，按 `id` 记账。** `send` 的身份每次 render 都在换（上游那个
+   * `onFlushWrites` 是内联的），所以这个 effect 会反复跑；没有这本账，一句话会被
+   * 发很多遍。清空由上面那一层做（`onPendingAskSent`），这里的 ref 只保证「上层还
+   * 没来得及清」的那几拍里不重发。
+   *
+   * 脉络对不上就**留着不发**：这句话里带着「现在是：<那一段原文>」，那是另一章的
+   * 原文，发进这条脉络等于让 agent 照它读不到的东西作答。留着的那一份等作者切回
+   * 那一章时才交出去——「拟好了却没发出去」正是这一节要修的毛病，不该在这里换个
+   * 地方再犯一次。
+   */
+  const sentAskId = useRef<number | null>(null);
+  useEffect(() => {
+    if (pendingAsk === null) return;
+    if (pendingAsk.threadId !== threadId) return;
+    if (sentAskId.current === pendingAsk.id) return;
+    sentAskId.current = pendingAsk.id;
+    send(pendingAsk.text);
+    onPendingAskSent?.();
+  }, [pendingAsk, threadId, send, onPendingAskSent]);
 
   const liveRounds = useMemo(
     () => buildRounds(messages, sentContexts.current),

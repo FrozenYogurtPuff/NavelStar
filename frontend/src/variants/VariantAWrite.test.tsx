@@ -1045,6 +1045,7 @@ function stubChangeList(
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input instanceof Request ? input.url : input);
       const method = (init?.method ?? "GET").toUpperCase();
+      const headers = (init?.headers ?? {}) as Record<string, string>;
       const raw =
         init?.body === undefined || init.body === null ? null : String(init.body);
       calls.push({ url, method, body: raw === null ? null : JSON.parse(raw) });
@@ -1053,6 +1054,26 @@ function stubChangeList(
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
+      // 对话那两条：形状照 `agent/margin-panel.test.tsx` 那份桩，理由也一样——
+      // 空体的那次 POST 是 `probeModel` 的探测，回 400 它才判成「配了模型」，
+      // 否则整格对话会停用，连输入框都不画。
+      if (url.includes("/agent/threads/")) return json({ rounds: [] });
+      if (url.includes("/agent/chat")) {
+        if (raw === null) {
+          return new Response(
+            JSON.stringify({ detail: "request body must be non-empty JSON" }),
+            { status: 400, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        const events = [
+          { type: "RUN_STARTED", threadId: headers["x-agent-thread-id"], runId: "r1" },
+          { type: "RUN_FINISHED", threadId: headers["x-agent-thread-id"], runId: "r1" },
+        ];
+        return new Response(
+          events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""),
+          { status: 200, headers: { "Content-Type": "text/event-stream" } },
+        );
+      }
       if (url.includes("/history")) {
         // 文案归后端（`history.py` 的 `before-apply` 那一档自己写 label）。
         return json({
@@ -1119,6 +1140,22 @@ function seedConcept(cardId: string) {
   const found = work.concepts.find((card) => card.id === cardId);
   if (found === undefined) throw new Error(`fixture broken: 没有这张卡 ${cardId}`);
   return found;
+}
+
+/**
+ * 锚点所在的**那一段**。判定按自然段比（`changeList.ts` 那张表），重出那句话里
+ * 带的也是这一段，所以断言拿的必须是同一个单位。
+ *
+ * 不是恰好一段就当场抛：fixture 改动之后「包含」这种断言最容易变成恒真。
+ */
+function paragraphWith(chapterId: string, anchor: string): string {
+  const hits = seedChapterText(chapterId)
+    .split("\n")
+    .filter((line) => line.includes(anchor));
+  if (hits.length !== 1) {
+    throw new Error(`fixture broken: 「${anchor}」在 ${chapterId} 里不是恰好一段`);
+  }
+  return hits[0];
 }
 
 function changeItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
@@ -1231,5 +1268,64 @@ describe("变更清单接进 MarginPanel", () => {
     );
     expect(await screen.findByText("这根脉络上还没有提议。")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "刷新" })).toBeInTheDocument();
+  });
+
+  /**
+   * 判据 4。「让 agent 按新原文重出」拟好的那句话必须真的进了这条脉络。
+   *
+   * 这一条钉的是**送出去了没有**，不是「切过去了没有」。上一版切是切过去了，话在
+   * 交接处被静默丢掉——两者在屏幕上长得一模一样，只有出到线上的那一次请求分得开。
+   * 所以断言落在 `POST /agent/chat` 的请求体里，而且要求那一段现在的原文**逐字**
+   * 在里面：发一句空话、发一句「请重提」、或者干脆不发，三种都会红。
+   *
+   * 「现在这一段」是重出的全部意义（`ChangeListPanel.tsx` 的 `askAgainMessage`）：
+   * agent 手上那份 `base` 已经旧了，只说「重提」它会照旧原文再提一遍一样的东西。
+   */
+  it("「让 agent 按新原文重出」把拟好的那句话送进了对话", async () => {
+    const anchor = "浆色也对不上";
+    const drifted = "外面仿得再像";
+    const current = paragraphWith("c3", anchor);
+    // 「原文已变」这一档：锚点还在（不是 missing），但那一段和 agent 提议时看到的
+    // 那一份不一样了。改的是同一段里的**别处**，锚点原样留着。
+    const was = seedChapterText("c3").replace(drifted, "外面仿得再真");
+    expect(was).not.toBe(seedChapterText("c3"));
+    expect(was.split(anchor)).toHaveLength(2);
+    const calls = stubChangeList([
+      changeItem({ base: { exists: true, chapter_id: "c3", text: was } }),
+    ]);
+    openWrite();
+    openChangesTab();
+
+    const reask = await screen.findByRole("button", { name: "让 agent 按新原文重出" });
+    // 前提：这一条确实落在「原文已变」那一档，三条出路是那一档才有的。
+    expect(screen.getByText("原文已变")).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(reask);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    // 作者被带到了对话那一格——话要出现在他看得见的地方，不是背地里发掉。
+    await waitFor(() =>
+      expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument(),
+    );
+
+    const chats = calls.filter(
+      (call) => call.url.includes("/agent/chat") && call.body !== null,
+    );
+    expect(chats).toHaveLength(1);
+    const messages = (chats[0].body as { messages?: unknown }).messages;
+    if (!Array.isArray(messages)) throw new Error("请求体里没有 messages");
+    const said = messages
+      .filter((one): one is { role: string; content: string } => {
+        const entry = one as { role?: unknown; content?: unknown };
+        return entry.role === "user" && typeof entry.content === "string";
+      })
+      .map((one) => one.content)
+      .join("\n");
+    expect(said).toContain(current);
+    // 送出去的是**现在**这一段，不是 agent 手上那份旧的。
+    expect(said).toContain(drifted);
+    expect(said).not.toContain("外面仿得再真");
   });
 });
