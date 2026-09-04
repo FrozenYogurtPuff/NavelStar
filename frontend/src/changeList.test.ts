@@ -119,3 +119,42 @@ describe("判定 · 段落规则真的会咬", () => {
     expect(verdict.outcome).toBe("drifted");
   });
 });
+
+describe("判定 · 找不到就说找不到", () => {
+  it("calls it 找不到 when the anchor is gone, and still hands back the proposed wording", () => {
+    // 判据 2。锚点整段被作者删了。判定只说「找不到」，提议内容照给——
+    // 作者可以自己挑地方放，判定层不替他挑。
+    const verdict = assess(
+      item({ base: { exists: true, chapter_id: "c1", text: "从前有锚点在这里。" } }),
+      work({ chapters: { c1: "作者把那一句整段删了。" } }),
+    );
+
+    expect(verdict).toEqual({ outcome: "missing", proposed: "换成这一句" });
+  });
+
+  it("offers no landing spot even when a near-miss is sitting right there", () => {
+    // 判据 9（不自动择近）。正文里留着一段**很像**的：只差一个字。
+    // 「找最相近的一处」加回去，落点就成了猜出来的，new_text 会写进一个
+    // 谁都没确认过的位置——那是错地方，不是多问一句。
+    const verdict = assess(
+      item({ base: { exists: true, chapter_id: "c1", text: "第一段。\n第二段有锚点在这里，收尾。" } }),
+      work({ chapters: { c1: "第一段。\n第二段有锚点在那里，收尾。" } }),
+    );
+
+    expect(verdict.outcome).toBe("missing");
+    // 没有 apply 就没有落点。择近的实现要么把 outcome 抬成 drifted、要么在这里
+    // 挂一个 apply 上来，两条路都在这一行断掉。
+    expect("apply" in verdict).toBe(false);
+  });
+
+  it("calls it 找不到 when the chapter did not exist at proposal time", () => {
+    // 五行表第一行。`base.exists === false` 说明提议那一刻这一章就不在，
+    // 现在正文里凑巧有同名章、也凑巧有这个锚点，也不作数。
+    const verdict = assess(
+      item({ base: { exists: false, chapter_id: "c1" } }),
+      work({ chapters: { c1: "第二段有锚点在这里，收尾。" } }),
+    );
+
+    expect(verdict.outcome).toBe("missing");
+  });
+});
