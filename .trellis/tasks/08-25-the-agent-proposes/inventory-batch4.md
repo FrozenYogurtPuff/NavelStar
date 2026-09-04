@@ -87,7 +87,7 @@
 | --- | --- | --- | --- |
 | 批 3：change-list 前端波 3 主体（作者确认、预览、编辑、再要一版、重新确认、采纳、刷新） | **已完成** | — | 本批补盘；`ChangeListPanel`、`changeList`、`VariantAWrite`、`writes.ts` 均已接入，调度员给出的 1162 条验证中核心变异均按要求变红。 |
 | 批 1/批 2：一轮 N 条均不落作品、逐条确认、部分采纳保留未采纳项 | **已完成** | — | 改判自“缺”；波 3 面板的逐条 action、后端状态 PATCH 与失败守卫已形成真实产品路径。 |
-| 批 3：`read_card` 与 `proposal_base` 对 `card.description` 的 `target.kind` 契约不一致 | **代码在但没守卫** | **(丙)** | 读取侧按卡片 kind 投影，提议侧曾把非 `plan.node` 目标按 relation 处理；本轮新增读取投影守卫已覆盖三态，但没有一条跨工具合同守卫钉住二者的目标 kind 集合与错误语义，需要跨工具集成夹具或作者决定统一契约。 |
+| 批 3：`read_setting_card` 与 `proposal_base` 对 `card.description` 的 `target.kind` 契约不一致 | **已完成** | — | 上一账本曾误写不存在的 `read_card`；真实读取工具是 `read_setting_card`。`proposal_base` 明确拒绝未知 kind，`propose_description_change_tool` 将错误作为可见且留痕的工具结果返回，并在注册说明中写明两种 target 形状。路 A 收口提交 `e69bc17`；真实 dispatch/持久化守卫见 `test_dispatch_invalid_description_target_is_visible_and_recorded`，注册说明守卫见 `test_registered_description_tool_explains_target_shapes`。 |
 | 批 1/批 2：“再要一版”对照、只采纳选中版本 | **已完成** | — | 改判自“缺”；variant group 由后端生成，面板重出走同一对话，采纳只作用于选中条目。 |
 | 批 1/批 2：正文/结构目标变化或删除时的重新确认、不覆盖 | **已完成** | — | 改判自“代码在但没守卫”；判定层的 missing/ambiguous/drifted、面板三条出路、`applyAtOccurrence` 和结构字段测试均已落地。 |
 | 批 1：采纳后刷新、重开后未采纳清单仍在 | **已完成** | — | 改判自“缺”；Q3 重读、服务端状态事实和页签重挂已接入，守卫函数覆盖 reload/refresh/remount。 |
@@ -100,34 +100,28 @@
 | 批 1/批 2：导入前自动快照 `before_import` | **缺** | **(丙)** | helper/通用 source 分支存在，但全仓没有导入产品入口；不能把通用端点或测试直接调用当成真实导入功能。需要作者决定导入产品路径/本轮是否实现。 |
 | 批 1/批 2：还原后前端刷新作品并替换 writeQueue confirmed 状态 | **代码在但没守卫** | **(丙)** | writeQueue reset/commit 代码与历史 API 路径存在，但缺后端断开/还原后的完整集成红测；需要完整服务/队列集成框架与作者验收决定。 |
 | 批 2：历史 200 万字性能口径 | **代码在但没守卫** | **(丙)** | 有研究实测记录但没有删除即红的性能测试；需要作者决定是否把基准纳入自动化门禁。 |
-| 批 2：`x-agent-focus` / `x-agent-now-time-id` header 原样传递 | **已完成** | — | `backend/tests/test_agent.py` 的 `test_matching_focus_header_is_used_for_the_existing_thread` 与 `test_now_time_header_reaches_a_real_read_tool` 分别钉住同值 focus header 放行和 now-time header 到达真实读工具；上一单 `7e973e8` 的 M-A/M-B 变异均已复跑变红。settings/revision 半条按作者裁决撤下：settings.py 不连接 sqlite，revision 只由 timeline/plan 的 work 库写入。 |
+| 批 2：`x-agent-focus` / `x-agent-now-time-id` header 原样传递 | **已完成** | — | `backend/tests/test_agent.py` 的 `test_matching_focus_header_is_used_for_the_existing_thread` 与 `test_now_time_header_reaches_a_real_read_tool` 分别钉住同值 focus header 放行和 now-time header 到达真实读工具；`7e973e8` / `089b7ad` 的 header 变异均已复跑变红。settings/revision 半条按作者裁决撤下：settings.py 不连接 sqlite，revision 只由 timeline/plan 的 work 库写入。 |
 | 批 2：provider-profiles 波 3 前端档案 UI/接线 | **缺** | **(甲-待派)** | 作者没有明确决定本轮不做；后端 profiles/active/keyless 合同已存在，但本轮未实现用户可见档案 UI，等待派工。 |
 | 批 2：`09-02-package-management` 新建包、列包、切包和隔离 | **缺** | **(乙)** | 该任务 PRD/设计明确本轮只规划不实现；底层 `create_package` 只有 CLI/测试调用，不构成产品路径。 |
 | 批 2：`09-02-new-work-and-chapter` 父级 AC-P1（波 1/波 2 独立成立） | **缺** | **(乙)** | 波 2 被明确规划为不实现；父级 AC 的跨波产品闭合不是本轮交付。 |
 | 批 2：父级 AC-P2 真实 seed → 服务 → 起名/建线/建章/打字整链 | **代码在但没守卫** | **(丙)** | 子任务局部测试已证明请求和状态流，但没有真实 seed 包、真实服务启动、从打开到打字的一条删除即红整链；需要作者提供/批准端到端测试基础设施。 |
 | 批 2：父级 AC-P3 三处旧理由整体处理 | **缺** | **(乙)** | 父级跨波守卫未形成，且 package management 波本轮不实现；不把局部子任务测试拼成父级整体完成。 |
-| 批 3：`change_set.py` 同 payload 重复 PATCH 仍设置 `edited_by_author` | **缺** | **(甲) 还没做** | 批 3 已确认这是前端修法：作者无改动时不发 payload PATCH，后端不引入 payload 语义比较；截至 `6f34204` 尚未派工收口。 |
-| 批 4 交叉复核：`CollabThread` 丢掉 `pendingAsk.threadId` 校验 | **代码在但没守卫** | **(甲-已派)** | 当前实现有真实 guard，但变异后 1162 全绿；已派 fe，见 `brief-fe-three-cells-after-6f34204.md` §一。 |
-| 批 4 交叉复核：删 `sentAskId` 去重 | **代码在但没守卫** | **(甲-已派)** | 去重实现存在，但当前没有真正造出重复发送的测试；已派 fe，见同单 §一。 |
-| 批 4 交叉复核：`VersionDiff` / `ChangeListPanel` / 测试三份 diff 颜色手抄 | **代码在但没守卫** | **(甲-已派)** | 当前颜色正确但三处手抄；已派 fe，见同单 §二。 |
-| 批 4 交叉复核：roundcard M1 未登记工具摘要兜底 | **代码在但没守卫** | **(甲-已派)** | 当前实现满足未登记工具只显示工具名，但 testid 内缩/摘要兜底变异仍全绿；已派 fe，见同单 §三。 |
-| 批 4 交叉复核：roundcard M2 多工具块倒序 | **代码在但没守卫** | **(甲-已派)** | 当前原序实现存在，但现有测试没有同一轮多个工具调用，倒序变异恒等；已派 fe，见同单 §三。 |
+| 批 3：`change_set.py` 同 payload 重复 PATCH 仍设置 `edited_by_author` | **已完成** | — | 作者无改动时由前端不发送 payload PATCH；前端收口提交 `8fd6a7d`，守卫见 `does not patch an unchanged edited payload`；后端 `update_payload` 保持不改。 |
+| 批 4 交叉复核：`CollabThread` 丢掉 `pendingAsk.threadId` 校验 | **已完成** | — | `pendingAsk.threadId` 守卫已由 `846889a` 收口；测试函数名见第 9 节。 |
+| 批 4 交叉复核：删 `sentAskId` 去重 | **已完成** | — | `sentAskId` 去重守卫已由 `846889a` 收口；测试函数名见第 9 节。 |
+| 批 4 交叉复核：`VersionDiff` / `ChangeListPanel` / 测试三份 diff 颜色手抄 | **已完成** | — | diff 颜色单一来源守卫已由 `ef92e32` 收口；测试函数名见第 9 节。 |
+| 批 4 交叉复核：roundcard M1 未登记工具摘要兜底 | **已完成** | — | 未登记工具摘要守卫已由 `f36a0ed` 收口；测试函数名见第 9 节。 |
+| 批 4 交叉复核：roundcard M2 多工具块倒序 | **已完成** | — | 多工具块顺序守卫已由 `f36a0ed` 收口；测试函数名见第 9 节。 |
 
 ### 5.1 合账数字（避免把状态和缺陷混成一张表）
 
-- **甲类（还没做、需要派工）共 7 条**：
-  1. provider-profiles 波 3 前端 UI（待派）；
-  2. `edited_by_author` 的前端“不变 payload 不发 PATCH”收口；
-  3. `pendingAsk.threadId` 守卫（已派 fe）；
-  4. `sentAskId` 去重守卫（已派 fe）；
-  5. diff 颜色单一来源守卫（已派 fe）；
-  6. roundcard M1 未登记工具摘要守卫（已派 fe）；
-  7. roundcard M2 多工具块顺序守卫（已派 fe）。
+- **甲类（还没做、需要派工）共 1 条**：
+  1. provider-profiles 波 3 前端 UI（待派）。
 - **乙类（作者明确本轮不做）共 3 条**：
   1. package-management 产品路径；
   2. 父级 AC-P1；
   3. 父级 AC-P3。
-- **丙类（本层做不了，需要作者点头/基础设施）共 10 条**：
+- **丙类（本层做不了，需要作者点头/基础设施）共 11 条**：
   1. 固定 10 条真实工具调用回归剧本留档；
   2. 三轮真实对话关闭/重开/继续；
   3. 上下文清单/工具返回真实 collab 重开逐项一致；
@@ -137,14 +131,15 @@
   7. 还原后 writeQueue confirmed 的完整集成链；
   8. 200 万字性能自动化门禁；
   9. 父级 AC-P2 真实 seed→服务→打字整链；
-  10. `read_card` 与 `proposal_base` 的 `card.kind` 跨工具合同守卫。  
+  10. `now_time_id` 读/提议列一致性：`read_setting_card` 投影到当前时间点，而 `proposal_base`（`backend/change_set.py:274`）与 `propose_description_change`（`agent_tools.py:240`）接收初始目标列；读到 X、提议却针对 Y 的跨工具合同需要作者决定或额外基础设施；
+  11. `read_setting_card` 与 `proposal_base` 的 `card.kind` 跨工具合同守卫。
 
 乙类与丙类都不是“还欠多少”的甲类缺陷数字。
 
 ## 6. 最要紧的三条
 
 1. **change-list 前端波 3 主体已经完成并闭环。** 之前批 3 的“在做中，另行盘点”本批改判为已完成；作者确认、预览、编辑、重出、采纳前历史点、失败保护、刷新和 API 传输均有真实路径与变异证据。
-2. **真正需要派工的是七条甲类，不是所有未完成状态。** provider-profiles 波 3 前端 UI、前端不变 payload 不发 PATCH，以及五条已派 fe 的守卫，才是当前这一层可以直接派工收口的事项。固定 10 条真实工具回归剧本属于丙类，agent header 已完成，settings/revision 半条按作者裁决撤下。
+2. **真正需要派工的是一条甲类，不是所有未完成状态。** provider-profiles 波 3 前端 UI 是当前明确仍待派工的事项；前端不变 payload、`pendingAsk.threadId`、`sentAskId`、diff 颜色及 roundcard 两条守卫均已由 fe 收口。固定 10 条真实工具回归剧本属于丙类，agent header 已完成，settings/revision 半条按作者裁决撤下。
 3. **丙类要作者先做决定/提供基础设施。** 尤其是父级 AC-P2、三轮真实重开、跨层工具一致性、自动快照真实应用/导入链和还原后 queue 集成；这些不能用更多局部单测假装完成。
 
 ## 7. 旧账改判
@@ -152,7 +147,10 @@
 - 批 3 的 `08-25-change-list` 前端波 3 原先记为“在做中，另行盘点”，本批按 `git show 6f34204:<path>` 补盘，改判为**已完成**。
 - 批 1/2 的 change-list “逐条确认/部分采纳/编辑/再要一版/冲突重确认/采纳后刷新”原先分别记为缺或代码在但没守卫；波 3 真实面板与判定层已落地，统一改判为**已完成**，但不替代父级端到端 AC-P2。
 - 批 1/2 的“应用/导入前自动快照”必须按产品入口区分：`before_apply` 有通用真实路由和 helper，但没有真实应用变更集产品入口，保持**代码在但没守卫**；`before_import` 全仓没有真实导入产品入口，保持**缺**。
-- 批 3 的 `change_set.py` 同 payload 重复 PATCH 无条件设置 `edited_by_author`，本批仍保持**缺/甲类待派工**；按裁决修前端，不修改后端 `update_payload`。
+- 批 3 的 `change_set.py` 同 payload 重复 PATCH 无条件设置 `edited_by_author`，已由前端不变 payload 不发 PATCH 的 `8fd6a7d` 收口；后端 `update_payload` 保持不改。
+- 上一张单点名的读/提议列不一致已补入本账：`read_setting_card` 的 `now_time_id` 投影与 `proposal_base` / `propose_description_change` 的初始列不一致，见合账表中的丙类条目。
+- 上一账本把读取工具误写成不存在的 `read_card`；真实名称是 `read_setting_card`。结论不变，但理由已更正。
+- 本单 Q1/Q2 实测选择路 A：错误 target 经真实 dispatch 后以可见工具错误返回，并写入 `tool_call` 与 `round`；不再无提示地耗尽 retry。
 - 批 3/上一单关于 `ChangeStatus` / `STATUSES` 的两层单一来源守卫已通过后续 `01e11c2` 跨层测试与作者复验；本批不再把状态枚举单一来源列为未闭合。
 - 上一单 `a5f5d0b` 的判据 3 组合描述曾由调度员指出写错；正确的可红组合是“新增来源 + 旧减法分类 + 旧 assert”，本批按这一事实记录，不制造“只换 assert”假红。
 - 批 4 复核确认的五条前端守卫问题不改写为功能缺失：实现存在、变异全绿，已由 fe 另单处理，当前档位统一为“代码在但没守卫”。
@@ -164,3 +162,17 @@
 - 本报告中的源码行号均绑定盘点基线 `6f34204`；后续提交新增的证据改用测试函数名，避免与基线行号混用。
 - 未修改任何实现文件、测试文件或前端文件；唯一写入文件是本报告。
 - 全局合账的“已完成”仍要求既有测试函数名证据；对真实 seed、真实模型、真实 key、跨层集成和性能门禁，按甲/乙/丙状态保留，不把研究记录或局部 stub 测试冒充端到端完成。
+
+## 9. 批次 4 之后的收口
+
+以下条目均已由 fe 另单收口；本节使用测试函数名，不回写第 8 节绑定 `6f34204` 的快照行：
+
+| 条目 | 收口 commit | 测试函数名 |
+| --- | --- | --- |
+| `pendingAsk.threadId` 校验 | `846889a` | `sends an ask only for the pending thread` |
+| `sentAskId` 去重 | `846889a` | `does not send the same pending ask twice` |
+| diff 颜色单一来源 | `ef92e32` | `uses the shared diff colors` |
+| roundcard M1 未登记工具摘要 | `f36a0ed` | `hides unregistered tool summaries` |
+| roundcard M2 多工具块顺序 | `f36a0ed` | `preserves interleaved tool and text order` |
+| `edited_by_author` 不变 payload 不发 PATCH | `8fd6a7d` | `does not patch an unchanged edited payload` |
+| 错误 proposal target 的真实 dispatch 可见且留痕 | `e69bc17` + `381379c` + `e551853` | `test_dispatch_invalid_description_target_is_visible_and_recorded` |
