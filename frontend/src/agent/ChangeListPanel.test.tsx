@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WriteStatus } from "../api/writeQueue";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
@@ -623,6 +623,72 @@ describe("面板 · 改一改不产生新版本", () => {
     // 屏幕上是改后那一句，agent 原样提的那一句已经不在了。
     expect(screen.getByText("庚辛壬")).toBeTruthy();
     expect(screen.queryByText("丁戊己")).toBeNull();
+  });
+});
+
+describe("面板 · 什么都没改就不要发那一条 PATCH", () => {
+  /**
+   * 和上面那条「真改了」用的是**同一份** fixture，只差点没点那个 textarea——
+   * 两条并排读，差别就只剩「作者到底动没动手」这一件事。
+   */
+  function ready() {
+    return item({
+      base: { exists: true, chapter_id: "c1", text: "开头甲乙丙结尾。" },
+      target: { chapter_id: "c1", anchor: "甲乙丙" },
+      payload: { text: "丁戊己" },
+    });
+  }
+
+  /**
+   * 把事件循环放空一轮。
+   *
+   * 请求条数不需要它——`fetch` 在点击那一下是**同步**被调到的（`request` 里
+   * `await fetch(...)` 那一行，先调用再挂起），所以少发一条当场就数得出来。
+   * 需要它的是「作者已改」：那个记号要等一趟往返回来才冒得出来，不放空就直接断言
+   * 它不在，「还没来得及出现」会伪装成「没有出现」，这条守卫也就白写了。
+   */
+  async function settle() {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+
+  it("sends nothing when the author saves without changing a word", async () => {
+    // 后端那条 UPDATE 是无条件的：收到就把「作者已改」立起来。所以一次没有内容的
+    // 保存会给这一条永久挂上一个假记号——屏幕上那句话还是 agent 原样提的那一句。
+    const sent = stub([ready()]);
+    mount({ c1: "开头甲乙丙结尾。" });
+
+    fireEvent.click(await screen.findByRole("button", { name: "改一改" }));
+    const box = screen.getByLabelText("改写这一条提议") as HTMLTextAreaElement;
+    expect(box.value).toBe("丁戊己");
+    fireEvent.click(screen.getByRole("button", { name: "存下改动" }));
+
+    // 编辑框照样关掉，也没有任何「你没有改动」之类的话：这不是错误，是无事发生。
+    await waitFor(() => expect(screen.queryByLabelText("改写这一条提议")).toBeNull());
+    expect(sent.filter((one) => one.method !== "GET")).toHaveLength(0);
+
+    await settle();
+    expect(screen.queryByText("作者已改")).toBeNull();
+    // 那句话本来就是 agent 原样提的，还在原处。
+    expect(screen.getByText("丁戊己")).toBeTruthy();
+  });
+
+  it("keeps an already-earned mark and still sends nothing on a no-op save", async () => {
+    // 作者之前**真的**改过这一条。这次点开又原样存——同样不发，而那个记号说的是
+    // 「这一条被作者动过手」，那是真的，不该被这次空跑顺手清掉。
+    const sent = stub([{ ...ready(), editedByAuthor: true }]);
+    mount({ c1: "开头甲乙丙结尾。" });
+
+    expect(await screen.findByText("作者已改")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "改一改" }));
+    fireEvent.click(screen.getByRole("button", { name: "存下改动" }));
+
+    await waitFor(() => expect(screen.queryByLabelText("改写这一条提议")).toBeNull());
+    expect(sent.filter((one) => one.method !== "GET")).toHaveLength(0);
+
+    await settle();
+    expect(screen.getByText("作者已改")).toBeTruthy();
   });
 });
 

@@ -531,6 +531,29 @@ function SetRows({
 /** 正在等一次写入落地的那一条。`started` = 这一笔已经进链了。 */
 type Awaiting = { itemId: string; started: boolean };
 
+/**
+ * 这一份 payload 送出去，会不会真的改到什么。
+ *
+ * 比的是**序列化之后的字面**，不是两个对象的语义。这不是图省事：
+ * `setChangeItemPayload` 把这份东西原样塞进 `{"payload":…}`，后端那一条 UPDATE 也就是
+ * 把它整个写进 `payload_json`。所以「写进去的和现在躺着的一模一样吗」这个问题，问的
+ * 本来就是序列化之后的样子——键序敏感在这里不是毛病，是忠实。两边又都是从**同一个**
+ * `item.payload` 来的（`withProposedText` 只是把它摊开再换一个键），键序天生一致。
+ *
+ * **整份比，不是只比提议文本那一个键。** 眼下两种比法等价：`withProposedText` 今天
+ * 确实只动那一个键。但这道守卫会犯的两种错不是一个量级——
+ * 判成「不一样」而其实一样，最坏是多发一条什么都没改的 PATCH，也就是退回今天的样子；
+ * 判成「一样」而其实不一样，是把作者真的改动整个吞掉，而且不出声。
+ * 整份比让后一种错**不可能发生**：字面一致就意味着服务端那一行写完还是原样。
+ * 哪天 `withProposedText` 多做一步（归一化、补个字段），只比一个键就会往危险那边失准。
+ */
+function samePayload(
+  next: Record<string, unknown>,
+  current: Record<string, unknown>,
+): boolean {
+  return JSON.stringify(next) === JSON.stringify(current);
+}
+
 export function ChangeListPanel({
   threadId,
   work,
@@ -735,6 +758,19 @@ export function ChangeListPanel({
       // 认不出的 `kind` 本来就没有「改一改」这条路；真走到这里也不猜键名。
       if (payload === null) return;
       setEditing(null);
+      // 作者点开「改一改」看了一眼，一个字没动就点了「存下改动」——这一下当作取消。
+      //
+      // 非发不可的理由在后端那一侧：`update_payload` 的合同是「收到就是作者改过」，
+      // 它无条件把 `edited_by_author` 立起来，也不该有判断「这次改了没有」的知识。
+      // 于是那条空跑的 PATCH 会让这一条永久戴上「作者已改」，而屏幕上那句话明明还是
+      // agent 原样提的那一句——界面可以少说，不能错说。判断「改了没有」需要的东西
+      // （编辑框里的当前值 vs 这一条现在的提议）只有这一层手上有，所以只能在这里守。
+      //
+      // 之前真改过的那一条，这次原样再存一次也一样不发：那个记号本来就是真的，
+      // 留着别动，更不要顺手去清。
+      //
+      // 关框在上面，已经做过了：这不是一次错误，是一次无事发生，作者不该感觉到区别。
+      if (samePayload(payload, item.payload as Record<string, unknown>)) return;
       void (async () => {
         const patched = await setChangeItemPayload(item.id, payload);
         if (!patched.ok) {
