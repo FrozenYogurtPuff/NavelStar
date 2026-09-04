@@ -60,6 +60,29 @@ def test_export_rejects_missing_work_database(tmp_path: Path) -> None:
     assert response.json()["error"] == "package_not_found"
 
 
+def test_export_preserves_uncheckpointed_history_index_wal_row(tmp_path: Path) -> None:
+    package = tmp_path / "sample.navelstar"
+    seed_package(package)
+    index = package / "history" / "index.sqlite3"
+    index.parent.mkdir(exist_ok=True)
+    writer = _create_wal_only_row(index)
+    try:
+        with TestClient(create_app(package)) as client:
+            response = client.get("/packages/export")
+    finally:
+        writer.close()
+
+    assert response.status_code == 200
+    archive_path = tmp_path / "export.zip"
+    archive_path.write_bytes(response.content)
+    with zipfile.ZipFile(archive_path) as archive:
+        exported_index = tmp_path / "exported-index.sqlite3"
+        exported_index.write_bytes(archive.read("history/index.sqlite3"))
+
+    with sqlite3.connect(exported_index) as connection:
+        assert connection.execute("SELECT value FROM export_probe").fetchone() == ("wal-only",)
+
+
 def test_export_does_not_use_file_copy_for_sqlite_assets() -> None:
     source = Path(__file__).resolve().parents[1] / "package_transfer.py"
     text = source.read_text(encoding="utf-8")

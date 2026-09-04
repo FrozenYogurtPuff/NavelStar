@@ -43,6 +43,8 @@ def export_package(package: str | Path) -> Path:
             history_dir = root / "history"
             if history_dir.is_dir():
                 for source in history_dir.glob("*.sqlite3"):
+                    if source.name == "index.sqlite3":
+                        continue
                     destination = staging / "history" / source.name
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     destination.write_bytes(source.read_bytes())
