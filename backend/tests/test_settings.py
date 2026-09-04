@@ -362,7 +362,8 @@ def test_profiles_same_base_url_keep_distinct_keys(monkeypatch, tmp_path: Path) 
     client.put("/settings/provider", json={"profileId": "a", "baseUrl": "http://same", "apiKey": "secret-a", "enabledModels": []})
     client.put("/settings/provider", json={"profileId": "b", "baseUrl": "http://same", "apiKey": "secret-b", "enabledModels": []})
     settings = json.loads(user_settings_path().read_text(encoding="utf-8"))
-    assert {item["apiKey"] for item in settings["profiles"]} == {"secret-a", "secret-b"}
+    keys = {item["id"]: item["apiKey"] for item in settings["profiles"]}
+    assert {keys["a"], keys["b"]} == {"secret-a", "secret-b"}
 
 
 def test_model_settings_masks_every_profile_key_in_response(monkeypatch, tmp_path: Path) -> None:
@@ -418,6 +419,7 @@ def test_keyless_profile_model_fetch_never_uses_environment_key(monkeypatch, tmp
     assert client.post("/settings/provider/models", json={"profileId": "ollama", "baseUrl": "http://ollama/v1"}).json() == {"models": []}
     assert seen["api_key"] == "-"
     assert all("leaked" not in repr(value) for value in seen.values())
+    assert "Authorization" not in repr(seen)
 
 
 def test_keyless_profile_survives_app_restart(monkeypatch, tmp_path: Path) -> None:
