@@ -6,7 +6,15 @@ import { AgentPicker } from "../settings/AgentPicker";
 import { SettingsModal } from "../settings/SettingsModal";
 import type { ChatFailure } from "./errors";
 import { threadIdForFocus, type AgentFocus } from "./focus";
-import { buildRounds, mergeRounds, type Round, type StoredThread } from "./rounds";
+import {
+  buildRounds,
+  mergeRounds,
+  type Round,
+  type RoundSegment,
+  type StoredThread,
+  type ToolTrace,
+} from "./rounds";
+import { toolSummary, type LookupChapterName } from "./toolSummary";
 import {
   AGENT_CHAT_URL,
   loadStoredThread,
@@ -41,6 +49,19 @@ export type CollabThreadProps = {
   /** 已经确认还活着的时间点 id；「初始」是 `null`。 */
   nowTimeId: string | null;
   /**
+   * 工具摘要里的 `{章节名}` —— 拿 `chapter_id` 到**已加载的作品树**里换。
+   *
+   * 由外面传进来而不是在这一层查：这一格不该知道作品树长什么样。传进来的函数
+   * 要**稳定**（`useCallback`/`useMemo` 包一层）：`CollabThread` 靠 `key` 换
+   * runtime，每次渲染造个新函数只会多一次无谓重挂。
+   *
+   * **代价（`design.md` §4.3）：显示的是「现在」的章节名。** 作者改过章名之后
+   * 回看历史轮次，看到的是新名字，不是当时的名字。这是有意的——另一条路要把章名
+   * 快照进 `tool_call` 表，那要动写路径，而且同一次调用在库里会有两个可能冲突的
+   * 名字来源。哪天觉得不对，改的是这里，不用去猜。
+   */
+  lookupChapterName: LookupChapterName;
+  /**
    * 发起一轮之前把等在防抖里的写入立刻发出去。不先发，工具读到的是还没落盘的
    * 旧状态——而作者看到的是新的，两边对不上却没有任何一处会报错。
    */
@@ -66,6 +87,7 @@ function PinnedThread({
   focusLabel,
   contextText,
   nowTimeId,
+  lookupChapterName,
   onFlushWrites,
   threadId,
 }: CollabThreadProps & { focus: AgentFocus; threadId: string }) {
@@ -190,7 +212,7 @@ function PinnedThread({
           )}
         <div className="space-y-3">
           {rounds.map((round) => (
-            <RoundCard key={round.id} round={round} />
+            <RoundCard key={round.id} round={round} lookupChapterName={lookupChapterName} />
           ))}
         </div>
         {failure !== null && failure.disablesChat === false && (
@@ -281,7 +303,123 @@ function FailureNote({ failure }: { failure: ChatFailure }) {
   );
 }
 
-function RoundCard({ round }: { round: Round }) {
+/**
+ * 卡片正文里的一块。段流是**逐段**的，这里只把**相邻**的思考段并成一块。
+ *
+ * 为什么并、并到哪为止：作者要看的是「先想了什么才去调工具、调完又想了什么」。
+ * 全轮思考拍平成一坨会把这条信息抹掉；反过来，模型连着吐出来的三小段思考本来
+ * 就是一次想，拆成三个 toggle 只是三次同样的点击。所以边界画在「中间隔没隔着
+ * 一件别的事」上——夹了 tool 或 text 就断开，另起一块（PRD §2 那张图里同时有
+ * `思考 (2 段)` 和 `思考 (1 段)`，画的正是这件事）。
+ */
+type RoundBlock =
+  | { kind: "thinking"; texts: string[] }
+  | { kind: "tool"; tool: ToolTrace }
+  | { kind: "text"; text: string };
+
+function groupSegments(segments: readonly RoundSegment[]): RoundBlock[] {
+  const blocks: RoundBlock[] = [];
+  for (const segment of segments) {
+    if (segment.kind === "thinking") {
+      const last = blocks[blocks.length - 1];
+      // 只看**紧挨着的**上一块：中间隔了别的，`last` 就不是 thinking，自然另起。
+      if (last !== undefined && last.kind === "thinking") {
+        last.texts.push(segment.text);
+        continue;
+      }
+      blocks.push({ kind: "thinking", texts: [segment.text] });
+      continue;
+    }
+    blocks.push(segment.kind === "tool" ? { kind: "tool", tool: segment.tool } : segment);
+  }
+  return blocks;
+}
+
+/**
+ * 一块思考。**默认折叠**（判据 3）。
+ *
+ * 折叠不是嫌它占地方：思考是 agent 的过程稿，摊开在回答上面会把作者真正要读的
+ * 那句话挤下去。但它也不能藏得没有痕迹——标题里带段数，作者一眼知道这里有多少
+ * 东西可看。
+ */
+function ThinkingBlock({ texts, blockId }: { texts: readonly string[]; blockId: string }) {
+  const [open, setOpen] = useState(false);
+  const title = `思考 (${texts.length} 段)`;
+  return (
+    <div className="mt-2">
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        aria-controls={blockId}
+        className="flex items-center gap-1.5 text-[12px] text-[#8b5716]"
+      >
+        <span aria-hidden="true">{open ? "▾" : "▸"}</span>
+        <span>{title}</span>
+        <span className="text-[#a0958a] underline underline-offset-2">
+          {open ? "收起" : "展开"}
+        </span>
+      </button>
+      {open && (
+        <div id={blockId} className="mt-1 space-y-1 border-l-2 border-[#ece5dc] pl-2">
+          {texts.map((text, index) => (
+            <p
+              key={index}
+              className="whitespace-pre-wrap text-[12px] leading-5 text-[#a0958a]"
+            >
+              {text}
+            </p>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 一次工具调用，在卡片正文里的样子：`· 工具：{name}` + 摘要句。
+ *
+ * 摘要认不出来时**只显示工具名**，后半句整行不出现（判据 6）——编一句通用话比
+ * 留空更糟，它看起来像知道。`toolSummary` 要的是解析之后的 args，而
+ * `ToolTrace.args` 存的是原样 JSON 文本，所以在这里解一次；解不开就当没有参数，
+ * 摘要那一侧自己会走 `null`。
+ *
+ * 原始 args/result 的 `<pre>` 不在这里——它还在下面「展开本轮依据」里原地不动
+ * （那是 C-U1，本任务不做）。
+ */
+function ToolLine({
+  tool,
+  lookupChapterName,
+}: {
+  tool: ToolTrace;
+  lookupChapterName: LookupChapterName;
+}) {
+  const summary = toolSummary(tool.name, parseToolArgs(tool.args), lookupChapterName);
+  return (
+    <div className="mt-1.5">
+      <div className="text-[12px] leading-5 text-[#75695f]">· 工具：{tool.name}</div>
+      {summary !== null && (
+        <div className="pl-3 text-[12px] leading-5 text-[#a0958a]">{summary}</div>
+      )}
+    </div>
+  );
+}
+
+function parseToolArgs(args: string): unknown {
+  try {
+    return JSON.parse(args);
+  } catch {
+    return null;
+  }
+}
+
+function RoundCard({
+  round,
+  lookupChapterName,
+}: {
+  round: Round;
+  lookupChapterName: LookupChapterName;
+}) {
   const [open, setOpen] = useState(false);
   const detailId = `round-detail-${round.id}`;
   return (
@@ -303,15 +441,34 @@ function RoundCard({ round }: { round: Round }) {
         但这一版读不出来」意思完全相反。这一轮的清单与工具调用照常能展开，所以
         整轮仍然是有价值的，只是回答正文缺了一块。
       */}
-      {round.answerUnavailable ? (
+      {round.answerUnavailable && (
         <p className="rounded-lg bg-[#f7f4ef] px-2 py-1.5 text-[13px] leading-5 text-[#8b5716]">
           这一轮的回答读不出来 —— 记录是更新的版本写下的。本轮的上下文清单与工具
           调用仍在下面。
         </p>
-      ) : (
-        <p className="whitespace-pre-wrap text-[13px] leading-5 text-[#756b63]">
-          {round.answer}
-        </p>
+      )}
+      {/*
+        **按 `segments` 原序**渲染，不在这里排序。`RunAggregator` 已经按事件到达
+        序排好片段，原序就是发生序；再按时间戳或别的键重排一遍，只会把已经对的
+        顺序弄乱。位置本身就是唯一的，所以 `key` 用下标。
+      */}
+      {groupSegments(round.segments).map((block, index) =>
+        block.kind === "thinking" ? (
+          <ThinkingBlock
+            key={index}
+            texts={block.texts}
+            blockId={`round-thinking-${round.id}-${index}`}
+          />
+        ) : block.kind === "tool" ? (
+          <ToolLine key={index} tool={block.tool} lookupChapterName={lookupChapterName} />
+        ) : (
+          <p
+            key={index}
+            className="mt-1 whitespace-pre-wrap text-[13px] leading-5 text-[#756b63]"
+          >
+            {block.text}
+          </p>
+        ),
       )}
       <button
         type="button"

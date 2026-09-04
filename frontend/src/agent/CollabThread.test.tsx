@@ -50,6 +50,53 @@ function oneRoundStream(threadId: string): Response {
   ]);
 }
 
+/**
+ * 一段思考。`showThinking` 在 `useAgUiRuntime` 里默认 `true`
+ * （`node_modules/@assistant-ui/react-ag-ui/dist/useAgUiRuntime.js:23`），
+ * `CollabThread` 没关它，所以这些事件真的会落进 `message.content`。
+ */
+function reasoningEvents(id: string, text: string): Record<string, unknown>[] {
+  return [
+    // `role` 是 `ReasoningMessageStartEventSchema` 的必填字面量
+    // （`node_modules/@ag-ui/core/dist/index.js:572-575`），漏了这条流会被 zod 拒掉。
+    { type: "REASONING_MESSAGE_START", messageId: id, role: "reasoning" },
+    { type: "REASONING_MESSAGE_CONTENT", messageId: id, delta: text },
+    { type: "REASONING_MESSAGE_END", messageId: id },
+  ];
+}
+
+/** 一次 `read_chapter`：存的是 0 起半开 `[5, 105)`，句子里该是 `第 6–105 段`。 */
+function readChapterEvents(): Record<string, unknown>[] {
+  return [
+    { type: "TOOL_CALL_START", toolCallId: "tc1", toolCallName: "read_chapter" },
+    {
+      type: "TOOL_CALL_ARGS",
+      toolCallId: "tc1",
+      delta: '{"chapter_id":"c3","paragraph_start":5,"paragraph_end":105}',
+    },
+    { type: "TOOL_CALL_END", toolCallId: "tc1" },
+    { type: "TOOL_CALL_RESULT", messageId: "tm1", toolCallId: "tc1", content: '{"found":true}' },
+  ];
+}
+
+function answerEvents(): Record<string, unknown>[] {
+  return [
+    { type: "TEXT_MESSAGE_START", messageId: "am1", role: "assistant" },
+    { type: "TEXT_MESSAGE_CONTENT", messageId: "am1", delta: "我看了第三章……" },
+    { type: "TEXT_MESSAGE_END", messageId: "am1" },
+  ];
+}
+
+/** 事件到达序**就是**发生序：中间这一段原样排进流里，不在别处重排。 */
+function roundStream(middle: Record<string, unknown>[]): (threadId: string) => Response {
+  return (threadId) =>
+    sse([
+      { type: "RUN_STARTED", threadId, runId: "r1" },
+      ...middle,
+      { type: "RUN_FINISHED", threadId, runId: "r1" },
+    ]);
+}
+
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -96,6 +143,11 @@ function stubBackend(options: BackendOptions = {}): Call[] {
   return calls;
 }
 
+/** 作品树里查得到的那一章。查不到的 id 走 `null`，摘要那边会原样显示 id。 */
+function lookupChapterName(chapterId: string): string | null {
+  return chapterId === "c3" ? "第三章 · 雨夜" : null;
+}
+
 function renderThread(overrides: Partial<Parameters<typeof CollabThread>[0]> = {}) {
   const onFlushWrites = vi.fn();
   const result = render(
@@ -104,6 +156,7 @@ function renderThread(overrides: Partial<Parameters<typeof CollabThread>[0]> = {
       focusLabel="第三章 · 雨夜"
       contextText={"【正在参考】\n- 设定卡 · 沈砚"}
       nowTimeId="t3"
+      lookupChapterName={lookupChapterName}
       onFlushWrites={onFlushWrites}
       {...overrides}
     />,
@@ -175,14 +228,112 @@ describe("一轮对话", () => {
 
     // 收起时不该已经看得到——否则「可展开」这件事本身没有被测到。
     expect(screen.queryByText("read_setting_card")).not.toBeInTheDocument();
+    // 原始 args/result 同样收起时不可见。摘要句进正文之后，这一条是「原始返回还
+    // 留在展开区里」的守卫——C-U1（把 `<pre>` 挪到「看原始返回」后面）本任务不做，
+    // 真去做的那天这里要跟着改，而不是悄悄失效。
+    expect(screen.queryByText(/"title_or_id"/)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /展开本轮依据/ }));
 
     expect(screen.getByText("本轮上下文清单")).toBeInTheDocument();
-    expect(screen.getByText(/设定卡 · 沈砚/)).toBeInTheDocument();
+    // 原来是 `/设定卡 · 沈砚/`。工具摘要句（`读取设定卡 · 沈砚`）进正文之后这个
+    // 正则同时命中两处，`getByText` 直接报「找到多个」。钉的还是同一件事——展开
+    // 后看得到本轮清单**原文**——只是说清楚要的是清单里那一项，不是摘要句。
+    expect(screen.getByText(/【正在参考】.*设定卡 · 沈砚/)).toBeInTheDocument();
     expect(screen.getByText("read_setting_card")).toBeInTheDocument();
     // 两处：回答里一处，工具返回里一处。工具返回没画出来的话这里是 1。
     expect(screen.getAllByText(/少年剑客/)).toHaveLength(2);
+  });
+});
+
+describe("回合卡按发生顺序摊开这一轮", () => {
+  async function runOneRound(middle: Record<string, unknown>[]) {
+    stubBackend({ chat: roundStream(middle) });
+    renderThread();
+    await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
+    await send("测试，调用所有工具");
+    await waitFor(() => expect(screen.getByText("我看了第三章……")).toBeInTheDocument());
+  }
+
+  function thinkingToggles(): HTMLElement[] {
+    return screen.queryAllByRole("button", { name: /思考/ });
+  }
+
+  it("判据 2 · 想 → 调工具 → 再想，是两块思考不是一块", async () => {
+    // 合并成一块就把「调工具之前想的」和「调完之后想的」抹成了一件事——而作者要
+    // 看的恰恰是这两者的分别。
+    await runOneRound([
+      ...reasoningEvents("rm1", "先看看第三章写到哪了"),
+      ...readChapterEvents(),
+      ...reasoningEvents("rm2", "看完了，这一章缺一个转折"),
+      ...answerEvents(),
+    ]);
+
+    expect(thinkingToggles()).toHaveLength(2);
+    expect(screen.getAllByText("思考 (1 段)")).toHaveLength(2);
+  });
+
+  it("判据 2-bis · 相邻的思考并成一块，被工具隔开的另起一块", async () => {
+    // 「(N 段)」这个说法只有在相邻段并块时才有意义。模型连着吐的两小段本来就是
+    // 一次想，拆成两个 toggle 只是两次同样的点击；隔着一次工具调用的那一段则是
+    // 另一件事，并进去就等于说它们是同时想的。
+    await runOneRound([
+      ...reasoningEvents("rm1", "先看看第三章写到哪了"),
+      ...reasoningEvents("rm2", "顺便看看段落数"),
+      ...readChapterEvents(),
+      ...reasoningEvents("rm3", "看完了，这一章缺一个转折"),
+      ...answerEvents(),
+    ]);
+
+    const toggles = thinkingToggles();
+    expect(toggles).toHaveLength(2);
+    expect(within(toggles[0]).getByText("思考 (2 段)")).toBeInTheDocument();
+    expect(within(toggles[1]).getByText("思考 (1 段)")).toBeInTheDocument();
+  });
+
+  it("判据 3 · 思考默认折叠，点开才看得到正文", async () => {
+    const { fireEvent } = await import("@testing-library/react");
+    await runOneRound([
+      ...reasoningEvents("rm1", "先看看第三章写到哪了"),
+      ...readChapterEvents(),
+      ...reasoningEvents("rm2", "看完了，这一章缺一个转折"),
+      ...answerEvents(),
+    ]);
+
+    // 折叠不是嫌它占地方：思考是 agent 的过程稿，摊开会把作者真正要读的那句话
+    // 挤下去。但也不能藏得没有痕迹——所以标题里带段数，正文默认不在文档里。
+    expect(screen.queryByText("先看看第三章写到哪了")).not.toBeInTheDocument();
+    expect(screen.queryByText("看完了，这一章缺一个转折")).not.toBeInTheDocument();
+
+    fireEvent.click(thinkingToggles()[0]);
+    expect(screen.getByText("先看看第三章写到哪了")).toBeInTheDocument();
+    // 点开的是第一块，第二块照旧折叠——每块各管各的。
+    expect(screen.queryByText("看完了，这一章缺一个转折")).not.toBeInTheDocument();
+  });
+
+  it("工具段出摘要句，不是把 args 的 JSON 摊在脸上", async () => {
+    // 摘要来自既有的 `toolSummary`（波 3），这一条钉的是**接线**：卡片确实把
+    // 解析后的 args 递了进去，而且 0 起半开 → 1 起闭区间那一次换算真的发生了。
+    await runOneRound([...readChapterEvents(), ...answerEvents()]);
+
+    expect(screen.getByText("· 工具：read_chapter")).toBeInTheDocument();
+    expect(screen.getByText("读取 第三章 · 雨夜 第 6–105 段")).toBeInTheDocument();
+    // 收起时正文里没有原始参数。展开区里那份 `<pre>` 原地不动（C-U1 不做）。
+    expect(screen.queryByText(/paragraph_start/)).not.toBeInTheDocument();
+  });
+
+  it("未登记的工具只显示名字，不编一句后半句", async () => {
+    // 编一句通用话比留空更糟——它看起来像知道。
+    await runOneRound([
+      { type: "TOOL_CALL_START", toolCallId: "tc9", toolCallName: "some_new_tool" },
+      { type: "TOOL_CALL_ARGS", toolCallId: "tc9", delta: '{"whatever":1}' },
+      { type: "TOOL_CALL_END", toolCallId: "tc9" },
+      { type: "TOOL_CALL_RESULT", messageId: "tm9", toolCallId: "tc9", content: "{}" },
+      ...answerEvents(),
+    ]);
+
+    expect(screen.getByText("· 工具：some_new_tool")).toBeInTheDocument();
+    expect(screen.getByText("我看了第三章……")).toBeInTheDocument();
   });
 });
 

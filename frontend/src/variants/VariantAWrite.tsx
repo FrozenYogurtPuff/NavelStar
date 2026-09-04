@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { manuscriptCharacterCount } from "../manuscript";
 import {
   nodeById,
@@ -880,6 +880,17 @@ function CollabTab({
       ? undefined
       : session.planWork.chapters.find((item) => item.id === focus.id);
   const focusLabel = pinned?.title ?? "（未落在任何一章）";
+  // 工具摘要里的 `{章节名}`。查的是**已加载的作品树**，所以显示的是「现在」的
+  // 章节名——作者改过章名之后回看历史轮次看到的是新名字（`design.md` §4.3 记着
+  // 这么做的代价，别当成 bug 去「修」）。
+  //
+  // `useCallback` 不是可有可无的：`CollabThread` 靠 `key` 换 runtime，每次渲染
+  // 递一个新函数进去等于让下面白重挂一遍。
+  const chapters = session.planWork.chapters;
+  const lookupChapterName = useCallback(
+    (chapterId: string) => chapters.find((item) => item.id === chapterId)?.title ?? null,
+    [chapters],
+  );
 
   return (
     <CollabThread
@@ -887,6 +898,7 @@ function CollabTab({
       focusLabel={focusLabel}
       contextText={renderContextList(list)}
       nowTimeId={nowTimeId}
+      lookupChapterName={lookupChapterName}
       onFlushWrites={() => {
         // 两处待写入各有各的防抖：卡片正文压在写入队列里，资料压在自己的待发
         // 表里。工具读的是作品包，两边都得先发。
