@@ -50,6 +50,7 @@ import type { components, operations } from "./schema";
  *
  * | Route | Why it is not wired |
  * | --- | --- |
+ * | `GET /change-items/{id}` | 两条 PATCH 都回整条 `ChangeItemView`，采纳和编辑之后不必再单查一次。变更清单波 3 接了另外 4 条，独独留下这一条 —— 同一条规矩：没有调用点的客户端函数是没人测的函数 |
  * | `PUT /materials/order` | No surface reorders 资料 |
  * | `PUT /plan-nodes/{id}/text-refs/order` | Removing one 对应正文 leaves the others' `position` alone (`session.tsx` `removeTextRef` filters, it does not renumber), and nothing drags them. There is no order to send |
  *
@@ -835,4 +836,125 @@ export function dissolveTimeNode(nodeId: string): Promise<WriteResult> {
  */
 export function deleteTimeNode(nodeId: string): Promise<CascadeResult> {
   return sendDeletion(`/time-nodes/${id(nodeId)}`, true);
+}
+
+// ---------------------------------------------------------------------------
+// 变更清单
+// ---------------------------------------------------------------------------
+
+export type ChangeSetView = components["schemas"]["ChangeSetView"];
+export type ChangeItemView = components["schemas"]["ChangeItemView"];
+export type ChangeStatus = ChangeItemView["status"];
+export type ChangeStatusBody = components["schemas"]["ChangeStatusBody"];
+export type ChangePayloadBody = components["schemas"]["ChangePayloadBody"];
+
+const CHANGE_STATUSES: readonly ChangeStatus[] = [
+  "pending",
+  "adopted",
+  "rejected",
+  "superseded",
+  "stale",
+];
+
+function isObject(value: unknown): boolean {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isChangeSetView(value: unknown): value is ChangeSetView {
+  return (
+    typeof field(value, "id") === "string" &&
+    typeof field(value, "threadId") === "string" &&
+    typeof field(value, "roundId") === "string" &&
+    typeof field(value, "createdAt") === "string" &&
+    CHANGE_STATUSES.includes(field(value, "status") as ChangeStatus)
+  );
+}
+
+/**
+ * 逐字段查，`target` / `payload` / `base` 只查到「是个对象」为止。
+ *
+ * 里面装什么由 `kind` 决定，四种 kind 的键名互不相同（`plan.node.body` 的 payload
+ * 键是 `description`，base 键是 `body`）。这一层认下去就等于把判定逻辑抄一份到传输层；
+ * 那件事归 `changeList.ts` 的纯函数，它对着不认识的形状会走「这一条我暂时不认识」。
+ */
+function isChangeItemView(value: unknown): value is ChangeItemView {
+  return (
+    typeof field(value, "id") === "string" &&
+    typeof field(value, "setId") === "string" &&
+    typeof field(value, "position") === "number" &&
+    typeof field(value, "kind") === "string" &&
+    isObject(field(value, "target")) &&
+    isObject(field(value, "payload")) &&
+    typeof field(value, "rationale") === "string" &&
+    isObject(field(value, "base")) &&
+    typeof field(value, "variantGroup") === "string" &&
+    typeof field(value, "variantIndex") === "number" &&
+    typeof field(value, "editedByAuthor") === "boolean" &&
+    CHANGE_STATUSES.includes(field(value, "status") as ChangeStatus)
+  );
+}
+
+/** 一个 thread 提过的所有清单。`threadId` 是必给的——面板永远只看当前这一根线。 */
+export async function listChangeSets(
+  threadId: string,
+): Promise<Fetched<ChangeSetView[]>> {
+  const answered = await request(`/change-sets?threadId=${id(threadId)}`, "GET");
+  return checked(
+    answered,
+    (value): value is ChangeSetView[] =>
+      Array.isArray(value) && value.every(isChangeSetView),
+    "变更清单列表",
+  );
+}
+
+/** 一个清单里的条目。 */
+export async function listChangeItems(
+  setId: string,
+): Promise<Fetched<ChangeItemView[]>> {
+  const answered = await request(`/change-sets/${id(setId)}/items`, "GET");
+  return checked(
+    answered,
+    (value): value is ChangeItemView[] =>
+      Array.isArray(value) && value.every(isChangeItemView),
+    "变更清单条目",
+  );
+}
+
+/**
+ * 记下作者对这一条的处置。
+ *
+ * **这一条不进写入链。** 它写的是 `collab.sqlite3`，不是作品；走链等于凭空造出一次
+ * 「保存中」，而作者的正文一个字都没动（写入通路规格 §6.1 的同一条理由）。
+ *
+ * 后端会连带把同组其它还能收口的条目改成 `superseded`，所以回来的这一条不是全部
+ * 真相——采纳之后要重新拉一次条目，别拿它就地补一个本地状态。
+ */
+export async function setChangeItemStatus(
+  itemId: string,
+  status: ChangeStatus,
+): Promise<Fetched<ChangeItemView>> {
+  const body: ChangeStatusBody = { status };
+  const answered = await request(
+    `/change-items/${id(itemId)}/status`,
+    "PATCH",
+    body,
+  );
+  return checked(answered, isChangeItemView, "变更条目状态");
+}
+
+/**
+ * 作者就地改了提议内容。**只改这一条**，不产生新条目、不动 `variantIndex`——
+ * 「再要一版」只能由 agent 再调一次写工具（后端合同写死了）。
+ */
+export async function setChangeItemPayload(
+  itemId: string,
+  payload: Record<string, unknown>,
+): Promise<Fetched<ChangeItemView>> {
+  const body: ChangePayloadBody = { payload };
+  const answered = await request(
+    `/change-items/${id(itemId)}/payload`,
+    "PATCH",
+    body,
+  );
+  return checked(answered, isChangeItemView, "变更条目内容");
 }

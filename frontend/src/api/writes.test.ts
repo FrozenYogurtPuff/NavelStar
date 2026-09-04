@@ -13,6 +13,8 @@ import {
   deleteTextRef,
   deleteTimeNode,
   dissolveTimeNode,
+  listChangeItems,
+  listChangeSets,
   patchBeat,
   patchCardExistence,
   patchConcept,
@@ -24,6 +26,8 @@ import {
   relocateTimeNode,
   reorderPlanNodes,
   saveChapterText,
+  setChangeItemPayload,
+  setChangeItemStatus,
 } from "./writes";
 
 /**
@@ -602,5 +606,102 @@ describe("时间轴 · 删除还要拿回被清空的那一份账", () => {
     const result = await deletePlanNode("n1");
 
     expect(result).toEqual({ ok: true, revision: 54, deleted: ["n1"] });
+  });
+});
+
+describe("变更清单 · 发出去的是哪一个请求", () => {
+  /** 后端合同里 `ChangeItemView` 的完整字段，测试里改哪个字段就覆盖哪个。 */
+  function changeItem(overrides: Record<string, unknown> = {}) {
+    return {
+      id: "i1",
+      setId: "s1",
+      position: 1,
+      kind: "text.replace",
+      target: { chapter_id: "c1", anchor: "锚" },
+      payload: { text: "新的一段" },
+      rationale: "因为",
+      base: { exists: true, chapter_id: "c1", text: "整章" },
+      variantGroup: "g1",
+      variantIndex: 1,
+      editedByAuthor: false,
+      status: "pending",
+      ...overrides,
+    };
+  }
+
+  it("lists a thread's change sets, with the thread id in the query", async () => {
+    const spy = capture(200, [
+      {
+        id: "s1",
+        threadId: "t1",
+        roundId: "r1",
+        createdAt: "2026-09-04T00:00:00Z",
+        status: "pending",
+      },
+    ]);
+    const result = await listChangeSets("t1");
+
+    expect(sent(spy)).toEqual({
+      url: "/api/change-sets?threadId=t1",
+      method: "GET",
+      body: undefined,
+      contentType: undefined,
+    });
+    expect(result).toMatchObject({ ok: true });
+  });
+
+  it("lists one set's items at the set's own route", async () => {
+    const spy = capture(200, [changeItem()]);
+    const result = await listChangeItems("s 1");
+
+    expect(sent(spy).url).toBe("/api/change-sets/s%201/items");
+    expect(sent(spy).method).toBe("GET");
+    expect(result).toEqual({ ok: true, value: [changeItem()] });
+  });
+
+  it("patches a status with only the status key", async () => {
+    const spy = capture(200, changeItem({ status: "adopted" }));
+    await setChangeItemStatus("i1", "adopted");
+
+    expect(sent(spy)).toEqual({
+      url: "/api/change-items/i1/status",
+      method: "PATCH",
+      body: { status: "adopted" },
+      contentType: "application/json",
+    });
+  });
+
+  it("patches a payload with only the payload key", async () => {
+    const spy = capture(200, changeItem({ editedByAuthor: true }));
+    await setChangeItemPayload("i1", { text: "作者改过的" });
+
+    expect(sent(spy)).toEqual({
+      url: "/api/change-items/i1/payload",
+      method: "PATCH",
+      body: { payload: { text: "作者改过的" } },
+      contentType: "application/json",
+    });
+  });
+
+  it("refuses a 200 whose item is missing a field the panel reads", async () => {
+    // 形状不对当成成功往下传，面板就会拿一份自己没看懂的东西去渲染。
+    const { base: _base, ...withoutBase } = changeItem();
+    capture(200, [withoutBase]);
+    const result = await listChangeItems("s1");
+
+    expect(result).toMatchObject({
+      ok: false,
+      failure: { kind: "invalid_response" },
+    });
+  });
+
+  it("carries the backend's 404 through when the item is gone", async () => {
+    capture(404, { error: "not_found", detail: "条目不存在" });
+    const result = await setChangeItemStatus("gone", "adopted");
+
+    expect(result).toEqual({
+      ok: false,
+      failure: { kind: "not_found", detail: "条目不存在" },
+    });
   });
 });
