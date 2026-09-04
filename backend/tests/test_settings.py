@@ -339,6 +339,20 @@ def test_profile_writes_switching_and_keyless_are_isolated(monkeypatch, tmp_path
     assert other["apiKey"] == "secret-b" and other["baseUrl"] == "http://same"
 
 
+def test_model_settings_masks_every_profile_key_in_response(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = tmp_path / "book.navelstar"; seed_package(package)
+    client = TestClient(create_app(package))
+    client.put("/settings/provider", json={"profileId": "a", "name": "A", "baseUrl": "http://a", "apiKey": "secret-a-key", "enabledModels": []})
+    client.put("/settings/provider", json={"profileId": "b", "name": "B", "baseUrl": "http://b", "apiKey": "secret-b-key", "enabledModels": []})
+    response = client.get("/settings/model")
+    assert "secret-a-key" not in response.text
+    assert "secret-b-key" not in response.text
+    profiles = {item["id"]: item for item in response.json()["profiles"]}
+    assert profiles["a"]["apiKey"] == {"configured": True, "hint": "…-key"}
+    assert profiles["b"]["apiKey"] == {"configured": True, "hint": "…-key"}
+
+
 def test_keyless_profile_can_fetch_models_without_key(monkeypatch, tmp_path: Path) -> None:
     from types import SimpleNamespace
 
