@@ -296,6 +296,27 @@ def test_provider_models_persist_and_retain(monkeypatch, tmp_path: Path) -> None
     assert client.get("/settings/model").json()["availableModels"] == ["a", "b"]
 
 
+def test_model_list_for_profile_preserves_other_profile_key(monkeypatch, tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    import openai
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = tmp_path / "book.navelstar"; seed_package(package)
+    client = TestClient(create_app(package))
+    client.put("/settings/provider", json={"profileId": "a", "name": "A", "baseUrl": "http://same", "apiKey": "secret-a", "enabledModels": []})
+    client.put("/settings/provider", json={"profileId": "b", "name": "B", "baseUrl": "http://same", "apiKey": "secret-b", "enabledModels": []})
+
+    class Models:
+        async def list(self): return SimpleNamespace(data=[SimpleNamespace(id="a-model")])
+    monkeypatch.setattr(openai, "AsyncOpenAI", lambda **kwargs: type("Client", (), {"models": Models()})())
+
+    response = client.post("/settings/provider/models", json={"profileId": "a", "baseUrl": "http://same"})
+    assert response.json() == {"models": ["a-model"]}
+    settings = json.loads(user_settings_path().read_text(encoding="utf-8"))
+    profile_b = next(item for item in settings["profiles"] if item["id"] == "b")
+    assert profile_b["apiKey"] == "secret-b"
+
+
 def test_profile_writes_switching_and_keyless_are_isolated(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
     package = tmp_path / "book.navelstar"; seed_package(package)
