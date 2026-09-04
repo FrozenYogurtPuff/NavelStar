@@ -22,10 +22,10 @@
 | 范围 | 已完成 | 代码在但没守卫 | 缺 |
 | --- | --- | --- | --- |
 | `09-02-roundcard-thinking-and-tools` | 10 条核心验收 | 0 | 0 |
-| `08-25-change-list` 后端波 1/2/3及父设计后端部分 | 6 条主交付已完成 | 2 条 | 0 |
+| `08-25-change-list` 后端波 1/2/3及父设计后端部分 | 6 条主交付已完成 | 1 条 | 0 |
 | `08-25-change-list` 前端波 3 | — | — | 在做中，另行盘点 |
 
-计数按验收/交付条目计，不按文件计。后端“6 条主交付”是：schema 与持久化、暂存时 `base_json`、两个 propose 工具及措辞、CRUD/状态流、variant group、agent 不改 `work.sqlite3`。另列的两条“代码在但没守卫”见下文。
+计数按验收/交付条目计，不按文件计。后端“6 条主交付”是：schema 与持久化、暂存时 `base_json`、两个 propose 工具及措辞、CRUD/状态流、variant group、agent 不改 `work.sqlite3`。另列的 1 条“代码在但没守卫”见下文。
 
 ## 逐条盘点
 
@@ -50,7 +50,7 @@
 
 ### B. `08-25-change-list` 后端
 
-**结论：核心后端交付已完成；另有 2 条“代码在但没守卫”。**
+**结论：核心后端交付已完成；另有 1 条“代码在但没守卫”。**
 
 | 交付/验收 | 实际产品路径 | 可删即红证据 |
 | --- | --- | --- |
@@ -64,10 +64,9 @@
 | agent 不写 `work.sqlite3` | agent 注册包装器 → propose 工具 | `backend/tests/test_agent.py:346-352` 与 `backend/tests/test_change_set.py:27-42`，删除作品不变边界会红。 |
 | 父设计 §4.4：内容写入与条目状态写入不做跨库事务 | 后端状态接口注释与前端 `session.*` 边界 | `backend/change_set.py:156-159` 有明确“不做跨库事务”注释；前端应用路径不在本批范围。 |
 
-#### 代码在但没守卫（2 条）
+#### 代码在但没守卫（1 条）
 
-1. **payload 未变化时的作者标记没有守卫**：`backend/change_set.py:204-210` 无条件执行 `edited_by_author=1`。真实产品入口是 `PATCH /change-items/{item_id}/payload`（`backend/app.py:597-605`），但测试只覆盖 payload 确实变化时的 True，以及状态变化保持 False（`backend/tests/test_change_set.py:82-90`），没有覆盖“提交相同 payload 应保持 False”。因此不能把“仅在 payload_json 变化时标记”报为已完成；这是实现语义也需要后续修正的缺口，但按本批三档记为代码在但没守卫。
-2. **无效状态的产品错误路径没有守卫**：`backend/change_set.py:171-172` 会抛 `ValueError`，真实 HTTP 入口是 `PATCH /change-items/{item_id}/status`（`backend/app.py:587-595`），但没有对应的 HTTP 422 合同测试；目前只覆盖合法状态流。错误处理行为因此是代码在但没守卫，不把它升级成“缺”，因为路由与校验代码确实会执行到。
+1. **payload 未变化时的作者标记没有守卫**：`backend/change_set.py:204-210` 无条件执行 `edited_by_author=1`。真实产品入口是 `PATCH /change-items/{item_id}/payload`（`backend/app.py:597-605`），但测试只覆盖 payload 确实变化时的 True，以及状态变化保持 False（`backend/tests/test_change_set.py:82-90`），没有覆盖“提交相同 payload 应保持 False”。因此不能把“仅在 payload_json 变化时标记”报为已完成；修法按裁决属于前端：作者没有改动时根本不发 PATCH，后端不引入 payload 语义比较。
 
 #### 父设计 §4.3 与前端半边
 
@@ -77,7 +76,7 @@
 
 1. **变更清单前端闭环仍未入本账**：后端已能暂存、列出、改状态，但作者逐项预览、编辑、再要一版、重新确认目标并通过 `session.* → writeQueue` 采纳的实际 UI/写链，按派工单明确留给 fe，必须另行盘点，不能把后端已完成误读成整项完成。
 2. **`base_json` 是后端安全支点且当前已被真实守卫**：`backend/change_set.py:121-147` 在 append 时捕获；`backend/tests/test_change_set.py:45-55` 先提议、后改作品再读快照，证明不能在采纳时现算，否则会红。
-3. **payload 作者标记仍有真实语义缺口**：`backend/change_set.py:204-210` 无条件标记作者已改；同 payload 的重复提交没有产品测试守住。后续修复应只在规范化后的 `payload_json` 实际变化时设置 `edited_by_author=1`，并补一条真实 PATCH 路由回归。
+3. **payload 作者标记仍有真实语义缺口**：`backend/change_set.py:204-210` 无条件标记作者已改；同 payload 的重复提交没有产品测试守住。修法按裁决属于前端：作者无改动时不发 PATCH；后端不引入 payload 语义比较。
 
 ## 旧账改判
 

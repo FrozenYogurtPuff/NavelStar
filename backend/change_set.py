@@ -7,13 +7,14 @@ import sqlite3
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, get_args
 from uuid import uuid4
 
 from .collab import _connect
 from .storage import load_work
 
-STATUSES = {"pending", "adopted", "rejected", "superseded", "stale"}
+ChangeStatus = Literal["pending", "adopted", "rejected", "superseded", "stale"]
+STATUSES: frozenset[str] = frozenset(get_args(ChangeStatus))
 
 
 def _now() -> str:

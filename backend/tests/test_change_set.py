@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
+from typing import get_args
 
 from fastapi.testclient import TestClient
 
+import backend.change_set as change_set_module
 from backend.agent_tools import propose_description_change, propose_text_change
 from backend.app import create_app
 from backend.change_set import (
+    STATUSES,
+    ChangeStatus,
     append_item,
     get_item,
     list_items,
@@ -22,6 +26,18 @@ def _work_revision(package: Path) -> tuple[int, dict]:
     with sqlite3.connect(package / "work.sqlite3") as conn:
         revision = int(conn.execute("SELECT revision FROM work WHERE id=1").fetchone()[0])
     return revision, work
+
+
+def test_change_statuses_are_derived_from_one_literal_source() -> None:
+    assert STATUSES == frozenset(get_args(ChangeStatus))
+    assert isinstance(STATUSES, frozenset)
+
+
+def test_change_status_strings_are_not_redeclared_as_a_second_handwritten_set() -> None:
+    source = Path(change_set_module.__file__).read_text()
+    assert 'STATUSES: frozenset[str] = frozenset(get_args(ChangeStatus))' in source
+    assert 'STATUSES = {"pending", "adopted", "rejected", "superseded", "stale"}' not in source
+    assert source.count('Literal["pending", "adopted", "rejected", "superseded", "stale"]') == 1
 
 
 def test_proposal_tools_only_append_and_use_required_wording(seeded: Path) -> None:

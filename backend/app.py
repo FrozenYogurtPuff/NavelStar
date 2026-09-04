@@ -37,6 +37,7 @@ from .cards import (
     update_relation,
     write_card_text,
 )
+from .change_set import ChangeStatus
 from .collab import InvalidCollaborationHistoryError, ThreadFocusConflictError, load_thread
 from .history import (
     InvalidSnapshotError,
@@ -329,7 +330,7 @@ class AgentThread(ResponseModel):
 
 
 class ChangeStatusBody(StrictRequest):
-    status: Literal["pending", "adopted", "rejected", "superseded", "stale"]
+    status: ChangeStatus
 
 
 class ChangePayloadBody(StrictRequest):
