@@ -206,3 +206,101 @@ describe("判定 · 不止一处就不猜", () => {
     });
   });
 });
+
+describe("判定 · 另外三种 kind 的「已变」", () => {
+  // 判据 4 的判定层那半。`text.replace` 那一路判据 13 已经守了；这里守其余三种。
+  // 它们没有锚，比的就是 base 里那一个字段的整体——不会误伤，改过就是改过。
+
+  const insert = {
+    kind: "text.insert",
+    target: { chapter_id: "c1", anchor: "" },
+    payload: { text: "追加这一句。" },
+  } as const;
+
+  it("appends at the chapter's end when the chapter is untouched", () => {
+    // 顺带守住分流：insert 的锚是空串，掉进计数分支会被判成「认不出」或「不止一处」。
+    const verdict = assess(
+      item({ ...insert, base: { exists: true, chapter_id: "c1", text: "原本的一章。" } }),
+      work({ chapters: { c1: "原本的一章。" } }),
+    );
+
+    expect(verdict).toEqual({
+      outcome: "ready",
+      current: "原本的一章。",
+      proposed: "原本的一章。追加这一句。",
+      apply: { to: "chapter", chapterId: "c1", text: "原本的一章。追加这一句。" },
+    });
+  });
+
+  it("calls the insert 已变 once the author has rewritten the chapter", () => {
+    // 没有锚就没有「别处」，整章就是它的语境；语境变了，追加进去的东西就该让作者看一眼。
+    const verdict = assess(
+      item({ ...insert, base: { exists: true, chapter_id: "c1", text: "原本的一章。" } }),
+      work({ chapters: { c1: "作者重写过的一章。" } }),
+    );
+
+    expect(verdict).toMatchObject({
+      outcome: "drifted",
+      current: "作者重写过的一章。",
+      proposed: "作者重写过的一章。追加这一句。",
+      apply: { to: "chapter", chapterId: "c1", text: "作者重写过的一章。追加这一句。" },
+    });
+  });
+
+  it("names 正文 as the field that moved on a plan node", () => {
+    // payload 的键是 `description`，base 的键是 `body`——读串了这条就红。
+    const verdict = assess(
+      item({
+        kind: "plan.node.body",
+        target: { id: "n1", type: "plan.node" },
+        payload: { description: "改后的正文。" },
+        base: { exists: true, id: "n1", body: "提议那一刻的正文。" },
+      }),
+      work({ nodeBodies: { n1: "作者后来改过的正文。" } }),
+    );
+
+    expect(verdict).toEqual({
+      outcome: "drifted",
+      current: "作者后来改过的正文。",
+      proposed: "改后的正文。",
+      changedField: "正文",
+      apply: { to: "node", nodeId: "n1", body: "改后的正文。" },
+    });
+  });
+
+  it("names 描述 as the field that moved on a card", () => {
+    const verdict = assess(
+      item({
+        kind: "card.description",
+        target: { kind: "concept", id: "k1" },
+        payload: { description: "改后的描述。" },
+        base: { exists: true, kind: "concept", id: "k1", description: "提议那一刻的描述。" },
+      }),
+      work({ cardDescriptions: { "concept:k1": "作者后来改过的描述。" } }),
+    );
+
+    expect(verdict).toEqual({
+      outcome: "drifted",
+      current: "作者后来改过的描述。",
+      proposed: "改后的描述。",
+      changedField: "描述",
+      apply: { to: "card", cardKind: "concept", id: "k1", description: "改后的描述。" },
+    });
+  });
+
+  it("refuses to guess when target.kind is neither concept nor relation", () => {
+    // 后端 `proposal_base` 只判 `== "concept"`，其余一律当 relation。前端不跟着赌：
+    // 赌错了就是把改动写到另一张表上去。
+    const verdict = assess(
+      item({
+        kind: "card.description",
+        target: { kind: "setting", id: "k1" },
+        payload: { description: "改后的描述。" },
+        base: { exists: true, kind: "setting", id: "k1", description: "旧的。" },
+      }),
+      work({ cardDescriptions: { "setting:k1": "旧的。" } }),
+    );
+
+    expect(verdict).toEqual({ outcome: "unrecognised", kind: "card.description" });
+  });
+});
