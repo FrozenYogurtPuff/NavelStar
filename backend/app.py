@@ -267,8 +267,8 @@ class HistoryCreate(StrictRequest):
 
     @model_validator(mode="after")
     def validate_label_source(self) -> HistoryCreate:
-        if self.source == "manual" and self.label is None:
-            raise ValueError("manual history snapshots require a non-empty label")
+        if self.source not in {"before-apply", "before-import", "before-restore"} and self.label is None:
+            raise ValueError("manual and session history snapshots require a non-empty label")
         if self.source in {"before-apply", "before-import", "before-restore"} and self.label is not None:
             # These labels have one source of truth in history.py; accepting a client label
             # would create a second wording source that can silently diverge.

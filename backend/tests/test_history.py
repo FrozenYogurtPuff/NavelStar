@@ -40,6 +40,14 @@ def test_history_endpoint_routes_before_apply_to_server_helper(tmp_path: Path) -
     assert response.json()["source"] == "before-apply"
 
 
+def test_session_history_requires_non_empty_label_and_returns_422(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    client = TestClient(create_app(path))
+    for body in ({"source": "session"}, {"source": "session", "label": ""}):
+        response = client.post("/history", json=body)
+        assert response.status_code == 422
+
+
 def test_history_endpoint_before_apply_uses_single_server_label_source(tmp_path: Path) -> None:
     path = package(tmp_path)
     response = TestClient(create_app(path)).post(
