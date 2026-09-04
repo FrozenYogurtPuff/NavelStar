@@ -16,6 +16,10 @@
 
 只读源码、真实产品调用点、路由/渲染入口、测试和既有评审记录。`implement.md` 的复选框全部不作为完成证据。本批未运行测试；行为结论引自调度员在 `6f34204` 上提供的变异记录：前端 49 files / 1162 passed，后端 281 passed。
 
+### 本账的测试引用口径
+
+账里出现的任何测试名，写入前必须用 `grep -rF '<名字>' -c` 得到非 0；前端测试名由调度侧核验并提供，且须连同文件路径写明。一个不存在的函数名会让 grep 得到 0，不能作为完成证据。
+
 - **已完成**：能指明真实产品调用点/渲染入口，并能指出删除该功能会使测试变红的测试函数名。
 - **代码在但没守卫**：真实产品路径会执行到，但缺少足够直接、可删即红的测试；若只有 export、仅测试直接调用、仅 CLI 调用，则按“缺”，不进这一档。
 - **缺**：没有所需实现形态、产品调用点、路由/渲染入口，或验收要求的功能路径不存在。
@@ -43,22 +47,22 @@
 | 4. `text.insert`、node body、card description 各按自己的字段判定 | **已完成** | `assess` 的四类 kind 分流；`判定层`相关测试分别钉 insert、node body、两类 description 的 changedField。把 kind 分错或字段名换错会红。 |
 | 9. 很像但不是原文时不自动择近 | **已完成** | `assess` 不生成 landing spot；守卫函数 `offers no landing spot even when a near-miss is sitting right there`。 |
 | 13. 锚点所在段被改写时必须仍为“已变”，五行表不许把它抬为 ready | **已完成** | 守卫函数 `calls it 已变 when the anchor survived but its own paragraph was rewritten` 与 `stays 已变 when the anchor is not unique inside base.text`；相邻 thinking/段落规则变异已被独立测试捕获。 |
-| `card.description` 的 `target.kind` 不赌 concept/relation | **已完成** | `cardDescriptionKey`/card 分支只接受合法 kind；未知 kind 返回 `unrecognised`。守卫函数 `card kind must not guess a relation for unknown targets`；删除 kind 闸门会红。 |
+| `card.description` 的 `target.kind` 不赌 concept/relation | **已完成** | `cardDescriptionKey`/card 分支只接受合法 kind；未知 kind 返回 `unrecognised`。守卫函数 `refuses to guess when target.kind is neither concept nor relation`（`frontend/src/changeList.test.ts`）；删除 kind 闸门会红。 |
 
 ### 4.2 面板：`frontend/src/agent/ChangeListPanel.tsx`
 
 | 判据/交付 | 结论 | 实际产品路径与可删即红证据 |
 | --- | --- | --- |
-| 4. `drifted` 展示并排 diff，提供“仍然应用 / 放弃 / 让 agent 按新原文重出”三条路 | **已完成** | 面板读取变更清单、计算 verdict 并画三条出路；守卫函数 `shows the three drifted exits`、`「让 agent 按新原文重出」把拟好的那句话送进了对话`。删除重出按钮或丢掉文本会红。 |
+| 4. `drifted` 展示并排 diff，提供“仍然应用 / 放弃 / 让 agent 按新原文重出”三条路 | **已完成** | 面板读取变更清单、计算 verdict 并画三条出路；守卫函数 `offers all three ways out, not just apply-or-lose-it`（`frontend/src/agent/ChangeListPanel.test.tsx`）、`「让 agent 按新原文重出」把拟好的那句话送进了对话`（`frontend/src/variants/VariantAWrite.test.tsx:1284`）。删除重出按钮或丢掉文本会红。 |
 | 5. 只有作品写入成功后才 PATCH `adopted`，失败时条目留 pending | **已完成** | `apply` → flush → 等待保存状态 → PATCH 状态；守卫函数 `面板 · 清单不许撒谎` 相关测试。将顺序改为先 adopted 会红。 |
-| 6. 作者编辑就地更新，不产生新版本 | **已完成** | payload PATCH 回原条目，本地不 append；守卫函数 `edits an item in place without creating a second variant`，条目数/variantIndex 断言会捕获 append。 |
-| 7. diff 颜色复用既有 VersionDiff 语义 | **已完成** | `Marks` 复用 `VersionDiff` 的 class；守卫函数 `uses the shared diff colors`。 |
+| 6. 作者编辑就地更新，不产生新版本 | **已完成** | payload PATCH 回原条目，本地不 append；守卫函数 `edits the item in place instead of minting another variant`（`frontend/src/agent/ChangeListPanel.test.tsx`），条目数/variantIndex 断言会捕获 append。 |
+| 7. diff 颜色复用既有 VersionDiff 语义 | **已完成** | `Marks` 复用 `VersionDiff` 的 class；守卫相关测试 `和版本对照长成同一个样子——两边的「加了」「删了」类名相等`（`frontend/src/agent/ChangeListPanel.test.tsx`）。 |
 | 8. 采纳前先留历史点，一个 set 只有一个，失败不写作品/不 PATCH | **已完成** | `ensurePoint` 走 `POST /history` source=`before-apply`，用服务端状态判断是否已有 adopted；守卫函数 `saves a before-apply point first, and lets the backend name it`、`keeps one point per change set even across a remount`、`does not touch the work at all when the point could not be saved`。 |
 | 10. `text.insert` 明确告知落点 | **已完成** | insert 没有第二位置字段，面板显示“将追加到本章末尾”；守卫函数 `says where an insert will land`。 |
 | 11a/11b. 只有当前时间点确有卡片覆盖时才提示初始描述与此刻描述的落差 | **已完成** | `timePoint.cardOverrides` 与面板提示；守卫函数 `warns when the card reads differently at the moment the author is standing in` 与 `keeps quiet when this moment has no override of its own`。 |
 | 12. 已有写入失败时不发送 adopted PATCH，并向作者说明原因 | **已完成** | 点击时检查 `saveStatus` 的失败档，作品写入/状态记账边界分离；守卫函数 `will not ride a healed chain when the failure was already there`。 |
 | Q7. 措辞只说锚点所在段，不夸大成整章未改 | **已完成** | ready 文案为“这一段可以照原样替换”；守卫函数 `shows only the anchor's own paragraph, never the whole chapter`。 |
-| Q3. 挂载、切回、操作后、显式刷新四个重读时机 | **已完成** | 页签条件渲染提供重挂；采纳/拒绝/编辑/重出后 reload；显式刷新按钮调用 onRefresh。守卫函数 `作者能自己叫它再读一遍` 及对应刷新按钮/新条目出现断言。 |
+| Q3. 挂载、切回、操作后、显式刷新四个重读时机 | **已完成** | 页签条件渲染提供重挂；采纳/拒绝/编辑/重出后 reload；显式刷新按钮调用 onRefresh。守卫块 `面板 · 作者能自己叫它再读一遍` 及对应刷新按钮/新条目出现断言。 |
 
 ### 4.3 接线与传输
 
@@ -106,7 +110,7 @@
 | 批 2：`09-02-new-work-and-chapter` 父级 AC-P1（波 1/波 2 独立成立） | **缺** | **(乙)** | 波 2 被明确规划为不实现；父级 AC 的跨波产品闭合不是本轮交付。 |
 | 批 2：父级 AC-P2 真实 seed → 服务 → 起名/建线/建章/打字整链 | **代码在但没守卫** | **(丙)** | 子任务局部测试已证明请求和状态流，但没有真实 seed 包、真实服务启动、从打开到打字的一条删除即红整链；需要作者提供/批准端到端测试基础设施。 |
 | 批 2：父级 AC-P3 三处旧理由整体处理 | **缺** | **(乙)** | 父级跨波守卫未形成，且 package management 波本轮不实现；不把局部子任务测试拼成父级整体完成。 |
-| 批 3：`change_set.py` 同 payload 重复 PATCH 仍设置 `edited_by_author` | **已完成** | — | 作者无改动时由前端不发送 payload PATCH；前端收口提交 `8fd6a7d`，守卫见 `does not patch an unchanged edited payload`；后端 `update_payload` 保持不改。 |
+| 批 3：`change_set.py` 同 payload 重复 PATCH 仍设置 `edited_by_author` | **已完成** | — | 作者无改动时由前端不发送 payload PATCH；前端收口提交 `8fd6a7d`，守卫见 `sends nothing when the author saves without changing a word` 和 `keeps an already-earned mark and still sends nothing on a no-op save`（均在 `frontend/src/agent/ChangeListPanel.test.tsx`）；后端 `update_payload` 保持不改。 |
 | 批 4 交叉复核：`CollabThread` 丢掉 `pendingAsk.threadId` 校验 | **已完成** | — | `pendingAsk.threadId` 守卫已由 `846889a` 收口；测试函数名见第 9 节。 |
 | 批 4 交叉复核：删 `sentAskId` 去重 | **已完成** | — | `sentAskId` 去重守卫已由 `846889a` 收口；测试函数名见第 9 节。 |
 | 批 4 交叉复核：`VersionDiff` / `ChangeListPanel` / 测试三份 diff 颜色手抄 | **已完成** | — | diff 颜色单一来源守卫已由 `ef92e32` 收口；测试函数名见第 9 节。 |
@@ -178,3 +182,5 @@
 | 错误 proposal target 的真实 dispatch 可见且留痕 | `e69bc17` + `381379c` + `e551853` | `test_dispatch_invalid_description_target_is_visible_and_recorded`（`backend/tests/test_agent.py`） |
 
 其中，`f36a0ed` 改写的是既有 M1/M2 守卫：它把原先依赖 testid/下标的断言改成按屏幕文字识别元素，并不是新增 `it(...)` 测试。
+
+本单补记：判据 3 点名的 `test_invalid_description_target_is_visible_and_recorded` 已被删除，并由更强的 `test_dispatch_invalid_description_target_is_visible_and_recorded` 替换；后者一路断到 `collab.sqlite3` 的 `tool_call.result_json`，替换没有造成覆盖损失，但这是对判据本身的修改，不能默默吸收。判据 6 要求 `288+`，而实际全量为 `287 passed`；“全绿”不等于满足“不许变少”，该数字门槛应明确记为未达到。
