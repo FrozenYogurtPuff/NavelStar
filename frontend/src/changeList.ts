@@ -299,8 +299,16 @@ function assessNodeBody(
  * 擦这个影子。
  *
  * `target.kind`（`"concept"` / `"relation"`）与 `item.kind`（`"card.description"`）
- * 同名不同义，读的时候当心。后端 `proposal_base` 只判 `== "concept"`，其余一律当
- * relation；前端不跟它一样赌，认不出就走「我暂时不认识」。
+ * 同名不同义，读的时候当心。这一层只认这两个值，认不出就走「我暂时不认识」。
+ *
+ * **拦这一道的理由是信任边界，不是「后端会赌」**：`proposal_base`
+ * （`backend/change_set.py` 的 `proposal_base`，现在在 `:324-326`）先
+ * `if card_kind not in {"concept", "relation"}: raise InvalidTarget`，再
+ * `key = "concepts" if card_kind == "concept" else "relations"`——那道 `raise`
+ * 把「其余」全挡在外面了，能走到 `else` 的**只可能**是 `"relation"`。所以后端并没有
+ * 把未知值当 relation 猜。前端仍然自己拦一道，是因为 `target` 是从另一个进程递过来的
+ * 数据，这一层不该拿「对面此刻的校验」当自己的前置条件——那份校验哪天松了，
+ * 松的地方不会来通知这里。
  */
 function assessCardDescription(
   target: Record<string, unknown>,
