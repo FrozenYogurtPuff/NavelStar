@@ -942,3 +942,44 @@ contracts/structural-change-cases.json
 读码之后**它比原估计更大**：不止是界面，判定层与合并层各要长出一族。
 但**不比原估计更险**——五种的 `merge` 都是纯粹的字段合并，没有下标、没有锚点、
 没有 UTF-16 与码点的口径差，是这套里最好测的一部分。真正难的仍然只有面板那一块。
+
+### 8.8 `WorkText` 要长出「结构那一头的现值」，否则判定层只能自己去猜
+
+`WorkText` 今天是一份**纯正文投影**：`chapters`、`nodeBodies`、`cardTextAt`，
+三样都回字符串。结构族的 `assess` 要做的事它一样都给不了：
+
+- 判漂移要**逐字段比 `base` 与现值**（8.3），得先拿得到现值；
+- `FieldView.value` 要把 `t7` 渲染成时刻标题（8.3），得查得到那条记录；
+- `locate` 要认出「这一条改的是哪条记录、那条现在什么样」。
+
+所以 `WorkText` 加两个口子，**照 `cardTextAt` 的老规矩：是函数、不是铺平的表**：
+
+```ts
+export type TimePointNow = {
+  id: string; title: string; description: string;
+  parentId: string | null;
+  /** 同一层里排在它前面的那个兄弟；它是头一个就是 `null`。 */
+  afterId: string | null;
+};
+export type CardExistenceNow = { existsFrom: string | null; existsUntil: string | null };
+
+export type WorkText = {
+  chapters; nodeBodies; cardTextAt;                       // 三样一个字不改
+  timePoint: (id: string) => TimePointNow | undefined;
+  cardExistence: (kind: CardKind, id: string) => CardExistenceNow | undefined;
+};
+```
+
+两条硬规矩：
+
+1. **`afterId` 由接线层算，判定层不许自己算。** 模型里存的是 `position`（数字），
+   工具面上说的是 `after_id`（§七）——这中间的换算只准有一处，放在 `model.ts` 里
+   `versionAt` 旁边导出。后端有它自己的一份（和 `version_at` 一样，两份是认了的），
+   **判定层再写第三份就是三处各错一遍**，和 `cardTextAt` 那条注释同一个理由。
+2. **作者停在哪一刻仍然不进判定层**（裁决 Q5 原样有效）。这两个口子给的是
+   「这条记录现在是什么样」，不是「作者现在站在哪」。
+
+`time.point.add` 是这里唯一的例外形状：它要改的那条记录**还不存在**。
+它的 `assess` 查的是**落点**——`parent_id` 与 `after_id` 指的两条记录还在不在。
+在，就是 `ready`，`before` 一侧所有 `FieldView.value` 都是 `null`（面板照「新增」摆）；
+不在，就是 `missing`。**不许为了凑对称去造一条空记录**。
