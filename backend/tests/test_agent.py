@@ -478,6 +478,30 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
     )
 
 
+def test_agent_tool_parameter_contract_comes_from_model_schema(seeded: Path, monkeypatch) -> None:
+    contract = json.loads((Path(__file__).parents[2] / "contracts" / "agent-tools.json").read_text())
+    agent_module._agent = None
+    registered = agent_module._get_agent()._function_toolset.tools
+    observed = {
+        name: list(tool.function_schema.json_schema.get("properties", {}).keys())
+        for name, tool in registered.items()
+    }
+    assert observed == contract, f"模型 schema 是 {observed}，合同文件是 {contract}"
+
+
+def test_agent_tool_parameter_contract_catches_m4b_args_drift(seeded: Path) -> None:
+    contract = json.loads((Path(__file__).parents[2] / "contracts" / "agent-tools.json").read_text())
+    cases = {"read_plan_node": (agent_module.read_plan_node_tool, {"title_or_id": "p1"}),
+             "read_material": (agent_module.read_material_tool, {"title_or_id": "m1"})}
+    for name, (function, arguments) in cases.items():
+        deps = agent_module.AgentDeps(
+            work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+            thread_id="schema-contract", round_id="schema-contract",
+        )
+        function(SimpleNamespace(deps=deps), **arguments)  # type: ignore[arg-type]
+        assert list(deps.tool_calls[-1]["arguments"]) == contract[name]
+
+
 def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: Path, monkeypatch) -> None:
     observed: dict[str, object] = {}
 

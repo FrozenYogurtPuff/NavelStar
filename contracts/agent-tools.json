@@ -1,0 +1,34 @@
+{
+  "search_text": [
+    "keyword",
+    "chapter_ids"
+  ],
+  "read_timeline": [
+    "at"
+  ],
+  "read_chapter": [
+    "chapter_id",
+    "paragraph_start",
+    "paragraph_end"
+  ],
+  "read_setting_card": [
+    "title_or_id"
+  ],
+  "read_plan_node": [
+    "title_or_id"
+  ],
+  "read_material": [
+    "title_or_id"
+  ],
+  "propose_text_change": [
+    "chapter_id",
+    "anchored_text",
+    "new_text",
+    "rationale"
+  ],
+  "propose_description_change": [
+    "target",
+    "new_description",
+    "rationale"
+  ]
+}
