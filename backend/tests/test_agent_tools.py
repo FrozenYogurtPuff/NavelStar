@@ -572,3 +572,52 @@ def test_read_timeline_exposes_preorder_counts_details_and_time_shapes() -> None
     assert read_timeline(work, at="gone", now_time_id="t1")["at"] == {
         "id": "gone", "title": "⚠ 查不到这个时刻", "order": None,
     }
+
+
+@pytest.fixture
+def multi_moment_changes() -> dict[str, object]:
+    return {
+        "timeNodes": [
+            {"id": f"t{i}", "kind": "point", "title": f"时刻{i}", "position": i}
+            for i in range(1, 4)
+        ],
+        "concepts": [
+            {"id": "跨刻存在", "existsFrom": "t1", "existsUntil": "t3"},
+            {"id": "同刻生灭", "existsFrom": "t2", "existsUntil": "t2"},
+            {"id": "同刻灭且改版", "existsUntil": "t2", "snapshots": {"t2": "新版"}},
+            {"id": "同刻三变", "existsFrom": "t3", "existsUntil": "t3", "snapshots": {"t3": "新版"}},
+        ],
+        "relations": [],
+        "chapters": [{"id": f"c{i}", "timePointId": f"t{i}"} for i in range(1, 4)],
+        "nodes": [{"id": f"n{i}", "timePointId": f"t{i}"} for i in range(1, 4)],
+    }
+
+
+def test_timeline_changes_are_not_standing_state(multi_moment_changes: dict[str, object]) -> None:
+    entries = {entry["id"]: entry for entry in read_timeline(multi_moment_changes)["timeline"]}
+    t2_changes = entries["t2"]["items"]["card_changes"]
+    # 总览说这一刻的变化，钻取说这一刻的在场状态；这两个口径不能统一。
+    assert len([item for item in t2_changes if item["id"] == "跨刻存在"]) == 0
+    assert "跨刻存在" in {item["id"] for item in read_timeline(multi_moment_changes, "t2")["cards"]}
+    expected = [
+        ("t1", "跨刻存在", ["出现"]),
+        ("t3", "跨刻存在", ["消失"]),
+        ("t2", "同刻生灭", ["出现", "消失"]),
+        ("t2", "同刻灭且改版", ["消失", "改版"]),
+        ("t3", "同刻三变", ["出现", "消失", "改版"]),
+    ]
+    for time_id, card_id, changes in expected:
+        actual = [item["change"] for item in entries[time_id]["items"]["card_changes"] if item["id"] == card_id]
+        assert actual == changes, (time_id, card_id, actual, changes)
+        assert len(actual) == len(changes)
+
+
+def test_timeline_untruncated_counts_match_items_each_moment(multi_moment_changes: dict[str, object]) -> None:
+    entries = read_timeline(multi_moment_changes)["timeline"]
+    assert [entry["id"] for entry in entries] == ["t1", "t2", "t3"]
+    for entry in entries:
+        counts, items = entry["counts"], entry["items"]
+        assert "items_note" not in entry
+        assert counts["cards_appear"] + counts["cards_end"] + counts["versions"] == len(items["card_changes"]), entry["id"]
+        assert counts["chapters"] == len(items["chapters"])
+        assert counts["plan_nodes"] == len(items["plan_nodes"])
