@@ -130,6 +130,39 @@ function spliceAt(text: string, start: number, length: number, insert: string): 
 }
 
 /**
+ * 一条 `text.replace` 落到某一份正文上的结果。三岔就是命中数：0 / 1 / ≥2。
+ *
+ * `hits: "one"` 时 `text` 是**换完之后的整章**，不是那一段——切段是判定层为了
+ * 给作者看才做的事，落地本身不关心段落。
+ */
+export type TextReplaceLanding =
+  | { hits: "one"; hit: Occurrence; text: string }
+  | { hits: "none" }
+  | { hits: "many"; occurrences: Occurrence[] };
+
+/**
+ * **「一条 replace 怎么落地」全仓只有这一份实现。**
+ *
+ * 抽出来是因为它有两个调用方：判定层的 `assessTextReplace`（把三岔翻成
+ * `missing` / `ambiguous` / `ready|drifted`），和叠加视图那一层（把三岔翻成
+ * 「叠上去」/「记一条 skip」）。两边共用同一份，是为了不在这个文件里养出第二份
+ * ——夹具只钉得住被调用的那一份，另一份会安静地漂到和它不一样。
+ *
+ * `anchor` 为空串**到不了这里**，理由同 `countOccurrences` 上面那段：空串的命中数
+ * 是退化的。两个调用方都要在这之前把空锚点截掉。
+ *
+ * 这里**不做任何取舍**：0 处不去邻域里找相近的，≥2 处不取第一处。落点只有唯一
+ * 一处精确匹配时才存在；其余两种情形把事实原样交出去，由调用方决定怎么说。
+ */
+function landTextReplace(current: string, anchor: string, proposed: string): TextReplaceLanding {
+  const hits = countOccurrences(current, anchor);
+  if (hits.length === 0) return { hits: "none" };
+  if (hits.length > 1) return { hits: "many", occurrences: hits };
+  const hit = hits[0];
+  return { hits: "one", hit, text: spliceAt(current, hit.start, anchor.length, proposed) };
+}
+
+/**
  * `text.replace` —— 第 0 条裁决 (C) 的那张表**只在这里**。
  *
  * | 情形 | verdict |
@@ -160,23 +193,18 @@ function assessTextReplace(
   const current = work.chapters[chapterId];
   if (!exists(base) || current === undefined) return { outcome: "missing", proposed };
 
-  const hits = countOccurrences(current, anchor);
-  if (hits.length === 0) return { outcome: "missing", proposed };
-  if (hits.length > 1) return { outcome: "ambiguous", occurrences: hits, proposed };
+  // 三岔在 `landTextReplace` 里，这里只把它翻成作者看得懂的三种情形。
+  const landing = landTextReplace(current, anchor, proposed);
+  if (landing.hits === "none") return { outcome: "missing", proposed };
+  if (landing.hits === "many") {
+    return { outcome: "ambiguous", occurrences: landing.occurrences, proposed };
+  }
 
-  const hit = hits[0];
+  const { hit, text: replaced } = landing;
   const end = hit.start + anchor.length;
   const nowParagraph = paragraphAround(current, hit.start, end);
-  const afterParagraph = paragraphAround(
-    spliceAt(current, hit.start, anchor.length, proposed),
-    hit.start,
-    hit.start + proposed.length,
-  );
-  const apply: ChangeApply = {
-    to: "chapter",
-    chapterId,
-    text: spliceAt(current, hit.start, anchor.length, proposed),
-  };
+  const afterParagraph = paragraphAround(replaced, hit.start, hit.start + proposed.length);
+  const apply: ChangeApply = { to: "chapter", chapterId, text: replaced };
 
   const wasText = str(base, "text");
   const wasHits = wasText === null ? [] : countOccurrences(wasText, anchor);
