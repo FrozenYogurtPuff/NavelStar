@@ -6,11 +6,13 @@ aggregate in a later wave.
 """
 from __future__ import annotations
 
+import copy
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from .change_set import append_item, proposal_base
+from .change_set import append_item, list_pending_thread_items, proposal_base
+from .change_transform import TransformSkip, transform
 from .projection import _time_nodes, point_ranks, project, standing_at, version_at
 
 
@@ -130,15 +132,75 @@ def _items(work: Mapping[str, Any], key: str) -> list[Mapping[str, Any]]:
     return list(work.get(key, []))
 
 
+def _merged_work(
+    work: Mapping[str, Any], package: str | None, thread_id: str | None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    result = copy.deepcopy(dict(work))
+    view: dict[str, Any] = {"merged": False, "applied": [], "skipped": []}
+    if package is None or thread_id is None:
+        return result, view
+    items = list_pending_thread_items(package, thread_id)
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for item in items:
+        groups.setdefault(str(item["variantGroup"]), []).append(item)
+    usable = [item for item in items if len(groups[str(item["variantGroup"])]) == 1]
+    for item in items:
+        group = groups[str(item["variantGroup"])]
+        if len(group) > 1:
+            view["skipped"].append({"item_id": item["id"], "position": item["position"],
+                                    "kind": item["kind"], "reason": "variants",
+                                    "detail": f"这一处有 {len(group)} 个候选，没法替作者选"})
+    for item in usable:
+        target = item["target"]
+        current: str | None = None
+        kind = item["kind"]
+        supported = {"text.replace", "text.insert", "plan.node.body", "card.description"}
+        if kind not in supported:
+            outcome: str | TransformSkip = TransformSkip("unrecognised")
+        elif kind.startswith("text."):
+            chapter = next((c for c in result.get("chapters", []) if c.get("id") == target.get("chapter_id")), None)
+            if chapter is not None:
+                current = str(chapter.get("text", ""))
+        elif kind == "plan.node.body":
+            node = next((n for n in result.get("nodes", []) if n.get("id") == target.get("id", target.get("node_id"))), None)
+            if node is not None:
+                current = str(node.get("body", ""))
+        elif kind == "card.description":
+            key = "concepts" if target.get("kind") == "concept" else "relations"
+            card = next((c for c in result.get(key, []) if c.get("id") == target.get("id")), None)
+            if card is not None:
+                current = str(card.get("description", ""))
+        if kind in supported:
+            outcome = TransformSkip("missing") if current is None else transform(
+                kind, target, item["payload"], current,
+            )
+        if isinstance(outcome, TransformSkip):
+            view["skipped"].append({"item_id": item["id"], "position": item["position"],
+                                    "kind": kind, "reason": outcome.reason,
+                                    "detail": f"无法把这条提议叠到当前内容上：{outcome.reason}"})
+            continue
+        if kind.startswith("text.") and chapter is not None:
+            chapter["text"] = outcome
+        elif kind == "plan.node.body" and node is not None:
+            node["body"] = outcome
+        elif kind == "card.description" and card is not None:
+            card["description"] = outcome
+        view["applied"].append({"item_id": item["id"], "position": item["position"],
+                                "kind": kind, "summary": f"已叠加第 {item['position'] + 1} 条提议"})
+    view["merged"] = bool(items)
+    return result, view
+
+
 MAX_SEARCH_HITS = 100
 MAX_CHAPTER_PARAGRAPHS = 100
 
 
 def search_text(
     work: Mapping[str, Any], keyword: str, now_time_id: str | None, chapter_ids: Sequence[str] | None = None,
-    limit: int = MAX_SEARCH_HITS,
+    limit: int = MAX_SEARCH_HITS, package: str | None = None, thread_id: str | None = None,
 ) -> dict[str, Any]:
     """Find keyword-containing paragraphs, optionally limited to chapters."""
+    work, view = _merged_work(work, package, thread_id)
     allowed = set(chapter_ids) if chapter_ids is not None else None
     hits: list[dict[str, Any]] = []
     for chapter in _items(work, "chapters"):
@@ -160,10 +222,12 @@ def search_text(
         if len(hits) > max(0, limit):
             break
     if not hits:
-        return _not_found(f"正文关键词「{keyword}」", work, now_time_id)
+        result = _not_found(f"正文关键词「{keyword}」", work, now_time_id)
+        result["view"] = view
+        return result
     truncated = len(hits) > limit
     return {**_now(work, now_time_id), "found": True, "keyword": keyword,
-            "hits": hits[:max(0, limit)], "truncated": truncated}
+            "hits": hits[:max(0, limit)], "truncated": truncated, "view": view}
 
 
 def _paragraphs(text: str) -> list[str]:
@@ -192,12 +256,15 @@ def _beat_shape(beat: Mapping[str, Any]) -> dict[str, Any]:
 
 def read_chapter(
     work: Mapping[str, Any], chapter_id: str, now_time_id: str | None,
-    paragraph_range: tuple[int, int] | None = None,
+    paragraph_range: tuple[int, int] | None = None, package: str | None = None, thread_id: str | None = None,
 ) -> dict[str, Any]:
     """Read a chapter, optionally returning a half-open paragraph range."""
+    work, view = _merged_work(work, package, thread_id)
     chapter = next((item for item in _items(work, "chapters") if item.get("id") == chapter_id), None)
     if chapter is None:
-        return _not_found(f"章节「{chapter_id}」", work, now_time_id)
+        result = _not_found(f"章节「{chapter_id}」", work, now_time_id)
+        result["view"] = view
+        return result
     paragraphs = _paragraphs(str(chapter.get("text", "")))
     if paragraph_range is None:
         truncated = len(paragraphs) > MAX_CHAPTER_PARAGRAPHS
@@ -217,7 +284,7 @@ def read_chapter(
         "chapter_title": chapter.get("title", ""),
         "time": _time_shape_from(work, chapter, "timePointId", "time_point_id"),
         "paragraph_range": range_value, "total": len(paragraphs), "paragraphs": selected,
-        "beats": [_beat_shape(beat) for beat in chapter.get("beats", [])], "truncated": truncated,
+        "beats": [_beat_shape(beat) for beat in chapter.get("beats", [])], "truncated": truncated, "view": view,
     }
 
 
@@ -227,18 +294,23 @@ def _cards(work: Mapping[str, Any]) -> list[tuple[str, Mapping[str, Any]]]:
 
 def _ambiguous(
     label: str, candidates: list[dict[str, Any]], work: Mapping[str, Any], now_time_id: str | None,
+    view: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    return {
+    result: dict[str, Any] = {
         **_now(work, now_time_id),
         "found": False,
         "ambiguous": True,
         "message": f"有多条同名：{label}，请改用 id",
         "candidates": candidates,
     }
+    if view is not None:
+        result["view"] = view
+    return result
 
 
 def read_setting_card(
     work: Mapping[str, Any], title_or_id: str, now_time_id: str | None,
+    package: str | None = None, thread_id: str | None = None,
 ) -> dict[str, Any]:
     """Read one concept or relation as projected at the requested story time."""
     def label(kind: str, card: Mapping[str, Any]) -> str:
@@ -248,6 +320,7 @@ def read_setting_card(
         marker = "→" if card.get("directed") else "—"
         return f"{concepts.get(card.get('aId'), '已失效的概念')} {marker}{card.get('type', '')}{marker} {concepts.get(card.get('bId'), '已失效的概念')}"
 
+    work, view = _merged_work(work, package, thread_id)
     cards = _cards(work)
     matches = [(kind, card) for kind, card in cards if card.get("id") == title_or_id]
     if not matches:
@@ -258,9 +331,12 @@ def read_setting_card(
             [{"id": card["id"], "kind": kind, "title": label(kind, card)} for kind, card in matches],
             work,
             now_time_id,
+            view,
         )
     if not matches:
-        return _not_found(f"设定卡「{title_or_id}」", work, now_time_id)
+        missing_result = _not_found(f"设定卡「{title_or_id}」", work, now_time_id)
+        missing_result["view"] = view
+        return missing_result
     match = matches[0]
     kind, card = match
     projected = project(work, card, now_time_id)
@@ -298,13 +374,16 @@ def read_setting_card(
             if card.get("id") in (relation.get("aId", relation.get("a_id")), relation.get("bId", relation.get("b_id"))):
                 related.append({"id": relation.get("id"), "title": _card_title(work, "relation", relation)})
         result["relations"] = related
+    result["view"] = view
     return result
 
 
 def read_plan_node(
     work: Mapping[str, Any], title_or_id: str, now_time_id: str | None,
+    package: str | None = None, thread_id: str | None = None,
 ) -> dict[str, Any]:
     """Read a plan node by exact id or exact title as a future arrangement."""
+    work, view = _merged_work(work, package, thread_id)
     nodes = _items(work, "nodes")
     matches = [item for item in nodes if item.get("id") == title_or_id]
     if not matches:
@@ -317,9 +396,12 @@ def read_plan_node(
               "message": "尚未在正文中发生的安排"} for item in matches],
             work,
             now_time_id,
+            view,
         )
     if not matches:
-        return _not_found(f"计划节点「{title_or_id}」", work, now_time_id)
+        result = _not_found(f"计划节点「{title_or_id}」", work, now_time_id)
+        result["view"] = view
+        return result
     node = matches[0]
     lines = {item.get("id"): item for item in _items(work, "lines")}
     parents = {item.get("id"): item for item in nodes}
@@ -331,7 +413,7 @@ def read_plan_node(
             "body": node.get("body", ""), "time_point_id": _time_shape_from(work, node, "timePointId", "time_point_id"),
             "story_line": lines.get(node.get("lineId", node.get("line_id"))),
             "parent": parents.get(parent_id) if parent_id is not None else None,
-            "text_refs": refs, "message": "尚未在正文中发生的安排"}
+            "text_refs": refs, "message": "尚未在正文中发生的安排", "view": view}
 
 
 def read_material(

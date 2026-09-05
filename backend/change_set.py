@@ -225,6 +225,21 @@ def list_change_sets(package: str | Path, thread_id: str | None = None) -> list[
         conn.close()
 
 
+def list_pending_thread_items(package: str | Path, thread_id: str) -> list[dict[str, Any]]:
+    """Return pending proposals in creation order for the merged read view."""
+    conn = _open(package)
+    try:
+        rows = conn.execute(
+            "SELECT i.* FROM change_item i JOIN change_set s ON s.id=i.set_id "
+            "WHERE s.thread_id=? AND s.status='pending' AND i.status='pending' "
+            "ORDER BY s.created_at, s.rowid, i.position",
+            (thread_id,),
+        ).fetchall()
+        return [_row(row) for row in rows]
+    finally:
+        conn.close()
+
+
 def list_items(package: str | Path, set_id: str | None = None) -> list[dict[str, Any]]:
     conn = _open(package)
     try:

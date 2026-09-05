@@ -1,0 +1,201 @@
+{
+  "$comment": [
+    "「把一条提议叠到一处内容上」的唯一规格。前后端各有一份实现，两边都读这个文件。",
+    "",
+    "契约：transform(kind, target, payload, current) -> string | skip",
+    "  current  是那一处的当前内容（章正文 / 节点正文 / 卡片描述），一个纯字符串。",
+    "           由哪一处、怎么查到，是调用方的事，不在这张表里。",
+    "  expected 是字符串 → 叠完之后那一处的完整内容。",
+    "  expected 是 {\"skip\": ...} → 叠不上，且理由必须等于给出的那个值。",
+    "           理由是载荷，不是装饰：合并视图要把它写进出身里给 AI 看（设计 §3.5.7.4）。",
+    "",
+    "只比对**结果文本**，不比对任何下标。JS 按 UTF-16 码元切片、Python 按码点切片，",
+    "同一个锚点算出的 start 在有 emoji 时不相等，但各自用各自的单位切出来的结果是一样的。",
+    "拿下标做断言会在星形平面字符上假红。",
+    "",
+    "这张表不管漂移判定（ready / drifted）——那要读 base，且要读作者没落盘的键入，",
+    "只在前端存在（设计 §3.5.7.1）。这里一条 base 都不出现。"
+  ],
+  "cases": [
+    {
+      "id": "replace/single-hit",
+      "why": "最普通的一条：唯一命中，原地换掉。",
+      "kind": "text.replace",
+      "target": { "chapter_id": "c1", "anchor": "他推开门" },
+      "payload": { "text": "他撞开门" },
+      "current": "夜里下着雪。他推开门，风灌了进来。",
+      "expected": "夜里下着雪。他撞开门，风灌了进来。"
+    },
+    {
+      "id": "replace/counting-is-non-overlapping",
+      "why": "钉住计数口径。`aaa` 里找 `aa`：不重叠算 1 处（叠得上），重叠算 2 处（叠不上）。Python 里写 `from = start + 1` 就会掉进重叠口径，这条会当场红。",
+      "kind": "text.replace",
+      "target": { "chapter_id": "c1", "anchor": "aa" },
+      "payload": { "text": "B" },
+      "current": "aaa",
+      "expected": "Ba"
+    },
+    {
+      "id": "replace/two-hits-is-not-applied",
+      "why": "命中两处就不叠。合并视图里没有作者可问，绝不许取第一处——那是父设计 §4.3 禁的猜位置。",
+      "kind": "text.replace",
+      "target": { "chapter_id": "c1", "anchor": "风灌了进来" },
+      "payload": { "text": "雪灌了进来" },
+      "current": "他推开门，风灌了进来。他又关上门。他再推开，风灌了进来。",
+      "expected": { "skip": "ambiguous" }
+    },
+    {
+      "id": "replace/anchor-gone",
+      "why": "锚点找不到就说找不到，不择近。这里 `他拉开门` 就在旁边，也不许当成命中。",
+      "kind": "text.replace",
+      "target": { "chapter_id": "c1", "anchor": "他推开门" },
+      "payload": { "text": "他撞开门" },
+      "current": "夜里下着雪。他拉开门，风灌了进来。",
+      "expected": { "skip": "missing" }
+    },
+    {
+      "id": "replace/at-the-very-start",
+      "why": "落点在 0 位。切片写成 `slice(1, start)` 这类差一错，这条红。",
+      "kind": "text.replace",
+      "target": { "chapter_id": "c1", "anchor": "夜里" },
+      "payload": { "text": "清晨" },
+      "current": "夜里下着雪。",
+      "expected": "清晨下着雪。"
+    },
+    {
+      "id": "replace/at-the-very-end",
+      "why": "落点贴着末尾，后半截是空串。",
+      "kind": "text.replace",
+      "target": { "chapter_id": "c1", "anchor": "下着雪。" },
+      "payload": { "text": "放晴了。" },
+      "current": "夜里下着雪。",
+      "expected": "夜里放晴了。"
+    },
+    {
+      "id": "replace/anchor-spans-a-newline",
+      "why": "锚点跨段。换行是普通字符，变换这一层不切段（切段只在前端的漂移判定里）。",
+      "kind": "text.replace",
+      "target": { "chapter_id": "c1", "anchor": "第一段。\n第二段。" },
+      "payload": { "text": "合成一段。" },
+      "current": "开头。\n第一段。\n第二段。\n结尾。",
+      "expected": "开头。\n合成一段。\n结尾。"
+    },
+    {
+      "id": "replace/whole-chapter-as-anchor",
+      "why": "锚点就是整章，换完剩提议那一段。",
+      "kind": "text.replace",
+      "target": { "chapter_id": "c1", "anchor": "夜里下着雪。" },
+      "payload": { "text": "清晨放晴了。" },
+      "current": "夜里下着雪。",
+      "expected": "清晨放晴了。"
+    },
+    {
+      "id": "replace/empty-proposed-is-a-deletion",
+      "why": "提议文本为空串是合法的——那是「删掉这一句」。不许把它当成缺字段而拒绝。",
+      "kind": "text.replace",
+      "target": { "chapter_id": "c1", "anchor": "，风灌了进来" },
+      "payload": { "text": "" },
+      "current": "他推开门，风灌了进来。",
+      "expected": "他推开门。"
+    },
+    {
+      "id": "replace/empty-anchor-is-not-a-replace",
+      "why": "空锚点的「出现次数」是退化的（每个位置都命中）。前端在分流那层就截住了（changeList.ts:95-100），后端也必须截住，不能掉进计数分支。",
+      "kind": "text.replace",
+      "target": { "chapter_id": "c1", "anchor": "" },
+      "payload": { "text": "X" },
+      "current": "夜里下着雪。",
+      "expected": { "skip": "unrecognised" }
+    },
+    {
+      "id": "replace/missing-payload-key",
+      "why": "payload 里没有 `text`。认不出就不写，别猜一个键。",
+      "kind": "text.replace",
+      "target": { "chapter_id": "c1", "anchor": "夜里" },
+      "payload": { "description": "清晨" },
+      "current": "夜里下着雪。",
+      "expected": { "skip": "unrecognised" }
+    },
+    {
+      "id": "insert/appends-with-no-separator",
+      "why": "追加就是 `current + text`，一个换行都不许替作者加。想要空行，AI 自己在 payload 里带。",
+      "kind": "text.insert",
+      "target": { "chapter_id": "c1" },
+      "payload": { "text": "他没有回头。" },
+      "current": "夜里下着雪。",
+      "expected": "夜里下着雪。他没有回头。"
+    },
+    {
+      "id": "insert/into-an-empty-chapter",
+      "why": "空章追加。",
+      "kind": "text.insert",
+      "target": { "chapter_id": "c1" },
+      "payload": { "text": "第一句。" },
+      "current": "",
+      "expected": "第一句。"
+    },
+    {
+      "id": "insert/ignores-any-anchor",
+      "why": "insert 不看锚点、不计数。target 里就算混进一个 anchor 也当没看见——它的落点永远是本章末尾，这是唯一不需要猜的落点。",
+      "kind": "text.insert",
+      "target": { "chapter_id": "c1", "anchor": "根本不存在的锚" },
+      "payload": { "text": "尾巴。" },
+      "current": "正文。",
+      "expected": "正文。尾巴。"
+    },
+    {
+      "id": "node-body/whole-field-replacement",
+      "why": "计划节点正文是整字段替换，不锚定。payload 的键是 `description`（不是 `text`）——读串了这条红。",
+      "kind": "plan.node.body",
+      "target": { "node_id": "n1" },
+      "payload": { "description": "改写后的节点正文。" },
+      "current": "原来的节点正文。",
+      "expected": "改写后的节点正文。"
+    },
+    {
+      "id": "node-body/empty-is-allowed",
+      "why": "清空节点正文是合法提议。",
+      "kind": "plan.node.body",
+      "target": { "node_id": "n1" },
+      "payload": { "description": "" },
+      "current": "原来的节点正文。",
+      "expected": ""
+    },
+    {
+      "id": "card-description/concept",
+      "why": "概念卡描述，整字段替换。",
+      "kind": "card.description",
+      "target": { "kind": "concept", "id": "k1" },
+      "payload": { "description": "改写后的描述。" },
+      "current": "原来的描述。",
+      "expected": "改写后的描述。"
+    },
+    {
+      "id": "card-description/relation",
+      "why": "关系卡走同一条路。两种卡不该有两套变换。",
+      "kind": "card.description",
+      "target": { "kind": "relation", "id": "r1" },
+      "payload": { "description": "改写后的描述。" },
+      "current": "原来的描述。",
+      "expected": "改写后的描述。"
+    },
+    {
+      "id": "card-description/unknown-card-kind",
+      "why": "`kind` 既不是 concept 也不是 relation 就不猜（前端 changeList.test.ts:297 已有同名判据）。",
+      "kind": "card.description",
+      "target": { "kind": "faction", "id": "f1" },
+      "payload": { "description": "改写后的描述。" },
+      "current": "原来的描述。",
+      "expected": { "skip": "unrecognised" }
+    },
+    {
+      "id": "unknown-kind/is-never-guessed-as-text",
+      "why": "没见过的 kind 一律 unrecognised。不 throw（一条认不出不该让整个视图白屏），也不默默当正文处理（波 4 的结构类工具是延后不是取消，猜成正文会写错东西）。",
+      "kind": "time.point.rename",
+      "target": { "time_id": "t1" },
+      "payload": { "title": "初雪那夜" },
+      "current": "旧标题",
+      "expected": { "skip": "unrecognised" }
+    }
+  ]
+}

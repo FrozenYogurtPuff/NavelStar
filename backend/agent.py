@@ -90,7 +90,7 @@ def read_timeline_tool(
 
 def search_text_tool(ctx: RunContext[AgentDeps], keyword: str, chapter_ids: list[str] | None = None) -> dict[str, Any]:
     args = {"keyword": keyword, "chapter_ids": chapter_ids}
-    return ctx.deps.call("search_text", args, search_text(ctx.deps.work, keyword, ctx.deps.now_time_id, chapter_ids))
+    return ctx.deps.call("search_text", args, search_text(ctx.deps.work, keyword, ctx.deps.now_time_id, chapter_ids, package=ctx.deps.package, thread_id=ctx.deps.thread_id))
 
 
 def read_chapter_tool(ctx: RunContext[AgentDeps], chapter_id: str, paragraph_start: int | None = None, paragraph_end: int | None = None) -> dict[str, Any]:
@@ -101,17 +101,17 @@ def read_chapter_tool(ctx: RunContext[AgentDeps], chapter_id: str, paragraph_sta
         end = paragraph_end if paragraph_end is not None else start + 100
         paragraph_range = (start, end)
     args = {"chapter_id": chapter_id, "paragraph_start": paragraph_start, "paragraph_end": paragraph_end}
-    return ctx.deps.call("read_chapter", args, read_chapter(ctx.deps.work, chapter_id, ctx.deps.now_time_id, paragraph_range))
+    return ctx.deps.call("read_chapter", args, read_chapter(ctx.deps.work, chapter_id, ctx.deps.now_time_id, paragraph_range, package=ctx.deps.package, thread_id=ctx.deps.thread_id))
 
 
 def read_setting_card_tool(ctx: RunContext[AgentDeps], title_or_id: str) -> dict[str, Any]:
     args = {"title_or_id": title_or_id}
-    return ctx.deps.call("read_setting_card", args, read_setting_card(ctx.deps.work, title_or_id, ctx.deps.now_time_id))
+    return ctx.deps.call("read_setting_card", args, read_setting_card(ctx.deps.work, title_or_id, ctx.deps.now_time_id, package=ctx.deps.package, thread_id=ctx.deps.thread_id))
 
 
 def read_plan_node_tool(ctx: RunContext[AgentDeps], title_or_id: str) -> dict[str, Any]:
     args = {"title_or_id": title_or_id}
-    return ctx.deps.call("read_plan_node", args, read_plan_node(ctx.deps.work, title_or_id, ctx.deps.now_time_id))
+    return ctx.deps.call("read_plan_node", args, read_plan_node(ctx.deps.work, title_or_id, ctx.deps.now_time_id, package=ctx.deps.package, thread_id=ctx.deps.thread_id))
 
 
 def read_material_tool(ctx: RunContext[AgentDeps], title_or_id: str) -> dict[str, Any]:

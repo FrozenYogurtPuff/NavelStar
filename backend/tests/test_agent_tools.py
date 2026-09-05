@@ -25,6 +25,107 @@ def _assert_no_snapshots(value: object) -> None:
             _assert_no_snapshots(item)
 
 
+def test_merged_read_view_applies_pending_proposals_in_created_order_and_does_not_write_work(seeded) -> None:
+    from backend.change_set import append_item
+
+    before = (seeded / "work.sqlite3").read_bytes()
+    append_item(seeded, thread_id="merged", round_id="round-z", kind="text.replace",
+                target={"chapter_id": "c1", "anchor": "那个晚上"}, payload={"text": "那个寒夜"},
+                rationale="a", base={})
+    append_item(seeded, thread_id="merged", round_id="round-a", kind="text.replace",
+                target={"chapter_id": "c1", "anchor": "那个寒夜"}, payload={"text": "那个暴雪夜"},
+                rationale="b", base={})
+    result = read_chapter(load_work(seeded), "c1", None, package=str(seeded), thread_id="merged")
+    assert "那个暴雪夜" in result["paragraphs"][0]
+    assert [item["position"] for item in result["view"]["applied"]] == [0, 0]
+    assert result["view"]["merged"] is True
+    assert (seeded / "work.sqlite3").read_bytes() == before
+
+
+def test_merged_read_view_skips_variants_and_preserves_failure_reasons(seeded) -> None:
+    from backend.change_set import append_item
+
+    append_item(seeded, thread_id="merged", round_id="r1", kind="text.replace",
+                target={"chapter_id": "c1", "anchor": "沈砚"}, payload={"text": "甲"},
+                rationale="a", base={})
+    append_item(seeded, thread_id="merged", round_id="r2", kind="text.replace",
+                target={"chapter_id": "c1", "anchor": "沈砚"}, payload={"text": "乙"},
+                rationale="b", base={})
+    result = read_chapter(load_work(seeded), "c1", None, package=str(seeded), thread_id="merged")
+    assert result["view"]["applied"] == []
+    assert result["view"]["skipped"][0]["reason"] == "variants"
+
+
+def test_search_text_reads_merged_text_and_reports_view(seeded) -> None:
+    from backend.change_set import append_item
+
+    append_item(seeded, thread_id="search", round_id="r1", kind="text.replace",
+                target={"chapter_id": "c1", "anchor": "沈砚"}, payload={"text": "夜巡使"},
+                rationale="a", base={})
+    result = search_text(load_work(seeded), "夜巡使", None, package=str(seeded), thread_id="search")
+    assert result["found"] is True
+    assert result["view"]["merged"] is True
+
+
+def test_merged_view_only_applies_pending_items(seeded) -> None:
+    from backend.change_set import append_item, update_status
+
+    adopted = append_item(seeded, thread_id="states", round_id="adopted", kind="text.insert",
+                          target={"chapter_id": "c1"}, payload={"text": "采用"},
+                          rationale="a", base={})
+    rejected = append_item(seeded, thread_id="states", round_id="rejected", kind="text.replace",
+                           target={"chapter_id": "c1", "anchor": "沈砚"}, payload={"text": "拒绝"},
+                           rationale="b", base={})
+    update_status(seeded, adopted["id"], "adopted")
+    update_status(seeded, rejected["id"], "rejected")
+    work = load_work(seeded)
+    chapter = next(item for item in work["chapters"] if item["id"] == "c1")
+    chapter["text"] += "采用"  # adopted 已经落进 T；误合会出现两遍。
+    result = read_chapter(work, "c1", None, package=str(seeded), thread_id="states")
+    text = "".join(result["paragraphs"])
+    assert text.count("采用") == 1
+    assert "拒绝" not in text
+    assert result["view"] == {"merged": False, "applied": [], "skipped": []}
+
+
+def test_merged_view_preserves_transform_skip_reasons(seeded) -> None:
+    from backend.change_set import append_item
+
+    append_item(seeded, thread_id="skip", round_id="missing", kind="text.replace",
+                target={"chapter_id": "c1", "anchor": "不存在"}, payload={"text": "X"},
+                rationale="a", base={})
+    append_item(seeded, thread_id="skip", round_id="ambiguous", kind="text.replace",
+                target={"chapter_id": "c3", "anchor": "沈砚"}, payload={"text": "X"},
+                rationale="b", base={})
+    append_item(seeded, thread_id="skip", round_id="unknown", kind="time.point.rename",
+                target={"time_id": "t1"}, payload={"title": "X"}, rationale="c", base={})
+    result = read_chapter(load_work(seeded), "c1", None, package=str(seeded), thread_id="skip")
+    assert [item["reason"] for item in result["view"]["skipped"]] == [
+        "missing", "ambiguous", "unrecognised",
+    ]
+    assert all(item["detail"] for item in result["view"]["skipped"])
+
+
+def test_merged_view_has_false_provenance_when_thread_has_no_pending(seeded) -> None:
+    result = read_chapter(load_work(seeded), "c1", None, package=str(seeded), thread_id="empty")
+    assert "view" in result
+    assert result["view"]["merged"] is False
+    assert result["view"]["applied"] == [] and result["view"]["skipped"] == []
+
+
+def test_merged_view_keeps_each_variant_visible_as_skipped(seeded) -> None:
+    from backend.change_set import append_item
+
+    for round_id, text in (("v1", "甲"), ("v2", "乙")):
+        append_item(seeded, thread_id="variants", round_id=round_id, kind="text.replace",
+                    target={"chapter_id": "c1", "anchor": "沈砚"}, payload={"text": text},
+                    rationale=text, base={})
+    result = read_chapter(load_work(seeded), "c1", None, package=str(seeded), thread_id="variants")
+    skipped = result["view"]["skipped"]
+    assert len(skipped) == 2
+    assert {item["reason"] for item in skipped} == {"variants"}
+
+
 @pytest.mark.parametrize("shape, expected_found", [
     ("search_hit", True), ("chapter_hit", True), ("setting_hit", True),
     ("plan_hit", True), ("material_hit", True), ("search_missing", False),
