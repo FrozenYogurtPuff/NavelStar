@@ -178,6 +178,16 @@ function lookupTimePointTitle(timePointId: string): string | null {
 }
 
 /**
+ * 作品树里反查得到的那张关系卡。`kind` 是**查到的东西实际是什么**——这个夹具只
+ * 认识 `k9` 一个 id，别的一律 `null`，摘要那边会退回 AI 报的词、原样显示 id。
+ */
+function lookupCardLabel(
+  id: string,
+): { kind: "concept" | "relation" | "plan.node"; label: string } | null {
+  return id === "k9" ? { kind: "relation", label: "沈砚 →怀疑→ 程录事" } : null;
+}
+
+/**
  * `wrap` 只有「挂载时 effect 跑几遍」那一条用得上（`StrictMode`）。默认原样渲染，
  * 所以对其余每一条来说这个参数不存在。
  */
@@ -195,6 +205,7 @@ function renderThread(
         nowTimeId="t3"
         lookupChapterName={lookupChapterName}
         lookupTimePointTitle={lookupTimePointTitle}
+        lookupCardLabel={lookupCardLabel}
         onFlushWrites={onFlushWrites}
         {...overrides}
       />,
@@ -447,6 +458,7 @@ describe("别处拟好的那句话进这条脉络", () => {
             nowTimeId="t3"
             lookupChapterName={lookupChapterName}
             lookupTimePointTitle={lookupTimePointTitle}
+            lookupCardLabel={lookupCardLabel}
             onFlushWrites={() => {}}
             pendingAsk={pending}
             onPendingAskSent={() => setPending(null)}

@@ -12,7 +12,7 @@
  * 纯函数、不进组件、不依赖 React。`{章节名}` 也不在这里查——由调用方传
  * `lookupChapterName` 进来（`design.md` §4.3 记着这么做的代价：章节改名后回看
  * 历史轮次显示的是**现在**的名字）。`{时刻标题}` 同理，走 `lookupTimePointTitle`，
- * 代价是同一条。
+ * `{概念标题}` / `{关系标签}` / `{节点标题}` 走 `lookupCardLabel`，代价都是同一条。
  *
  * `args` 是**解析之后**的东西：`ToolTrace.args`（`rounds.ts:34`）存的是原样
  * JSON 文本，调用方 `JSON.parse` 之后再递进来。解不开、或解出来不是 dict，
@@ -26,7 +26,22 @@ export type LookupChapterName = (chapterId: string) => string | null;
 export type LookupTimePointTitle = (timePointId: string) => string | null;
 
 /**
- * 两个查表都是**必填**参数，没有缺省值。
+ * 拿一个卡片 / 计划节点 id 到已加载的作品树里反查。查不到给 `null`。
+ *
+ * `kind` 是**查到的东西实际是什么**，不是调用方猜的。提议里 AI 自己报的那个
+ * `target.kind` 会错，而且后端已经不再信它（波 B：卡的 `concept`/`relation` 改成
+ * 由 id 反查——id 已经唯一确定了这张卡，让 AI 再报一遍只是白送一个错误来源）。
+ * 这一侧跟着它走：**查得到就以查到的为准，查不到才退回 AI 报的那个词。**
+ *
+ * 撞名（同一个 id 既是概念又是关系）在这里不报错、也不「不敢替你选」：那是后端
+ * 提议路径上的事。这里只是印一行字，为了印一行字把整句话吞掉是赔本的。
+ */
+export type LookupCardLabel = (
+  id: string,
+) => { kind: "concept" | "relation" | "plan.node"; label: string } | null;
+
+/**
+ * 三个查表都是**必填**参数，没有缺省值。
  *
  * 给缺省值（`() => null` 之类）会让「上面某一层忘了接线」这件事悄无声息：句子照样
  * 出得来，只是从此永远印 id。少一个参数编译不过，比印了半年 id 才被发现便宜。
@@ -36,6 +51,7 @@ export function toolSummary(
   args: unknown,
   lookupChapterName: LookupChapterName,
   lookupTimePointTitle: LookupTimePointTitle,
+  lookupCardLabel: LookupCardLabel,
 ): string | null {
   if (!isDict(args)) return null;
 
@@ -52,6 +68,10 @@ export function toolSummary(
       return echoSummary(args, "title_or_id", "读取资料卡 · ");
     case "read_timeline":
       return readTimelineSummary(args, lookupTimePointTitle);
+    case "propose_text_change":
+      return proposeTextChangeSummary(args, lookupChapterName);
+    case "propose_description_change":
+      return proposeDescriptionChangeSummary(args, lookupTimePointTitle, lookupCardLabel);
     default:
       // 未登记的工具。**这一支永远只返回 null**——见文件头。
       return null;
@@ -141,6 +161,108 @@ function readTimelineSummary(args: Dict, lookupTimePointTitle: LookupTimePointTi
 function timePointTitle(timePointId: string, lookupTimePointTitle: LookupTimePointTitle): string {
   const looked = lookupTimePointTitle(timePointId);
   return looked === null || looked === "" ? timePointId : looked;
+}
+
+/**
+ * 提议那两个工具的句子说的是**这一笔提在哪儿**（定位），不是**它提成什么**（内容）。
+ *
+ * 内容那一侧由变更清单那一格完整显示。作者一轮里会连着看见好几笔提议
+ * （`Merged(T, A1, …, An)` 就是这么一回事），把新正文、把理由塞进摘要行，三笔提议
+ * 就是三行长文，一行也读不下去。这条界线在 `toolSummary.test.ts` 的
+ * `PARAM_NOT_IN_SENTENCE` 上写死：那四个参数**故意**不进句子。
+ */
+function proposeTextChangeSummary(
+  args: Dict,
+  lookupChapterName: LookupChapterName,
+): string | null {
+  const chapterId = requiredString(args, "chapter_id");
+  if (chapterId === null) return null;
+  // 印锚点而不是只印章节名：只印章节名的话，同一章的三笔提议在屏幕上是三行一模
+  // 一样的字。锚点是「这一笔提在哪儿」的唯一线索。
+  const anchor = requiredString(args, "anchored_text");
+  if (anchor === null) return null;
+  return `提议改 ${chapterName(chapterId, lookupChapterName)} · 「${clipAnchor(anchor)}」`;
+}
+
+/** 锚点最多印几个字。 */
+const ANCHOR_LIMIT = 12;
+
+/**
+ * 截断到 `ANCHOR_LIMIT` 个字，末尾补一个 `…`（U+2026，**一个字符**，不是三个点）。
+ *
+ * **按 `Array.from(s).length` 数，不按 `s.length`。** 中文在 UTF-16 里多数是一个
+ * code unit，但表情和一部分生僻字是两个——按 `.length` 截会把一个字劈成两半，
+ * 屏幕上出现半个乱码方块。
+ *
+ * 换行、制表符先压成一个空格再截：这一行是单行布局，塞进一个真换行会把整块排版
+ * 撞坏。连续空白压成一个，理由同上。
+ */
+function clipAnchor(anchor: string): string {
+  const flat = anchor.replace(/\s+/g, " ");
+  const chars = Array.from(flat);
+  return chars.length <= ANCHOR_LIMIT ? flat : `${chars.slice(0, ANCHOR_LIMIT).join("")}…`;
+}
+
+/**
+ * 前缀（设定卡 / 计划节点）由**反查到的是什么**决定，不由 AI 报的 `kind` 决定——
+ * 见 `LookupCardLabel`。反查落空才退回 AI 报的那个词；两边都说不上来就只留工具名。
+ */
+function proposeDescriptionChangeSummary(
+  args: Dict,
+  lookupTimePointTitle: LookupTimePointTitle,
+  lookupCardLabel: LookupCardLabel,
+): string | null {
+  const target = args["target"];
+  if (!isDict(target)) return null;
+  const id = requiredString(target, "id");
+  if (id === null) return null;
+
+  // `label` 是空串按「查不到」算：空串就是留空，和 `chapterName` 同一条规矩。
+  const looked = lookupCardLabel(id);
+  const found = looked !== null && looked.label !== "" ? looked : null;
+  const kind = found?.kind ?? claimedKind(target);
+  if (kind === null) return null;
+  // 查不到就**原样显示 id**，不写「未知卡片」——「未知」是一句比 id 信息量更少的
+  // 话，而 id 至少还能被搜索。同 `chapterName` / `timePointTitle`。
+  const label = found?.label ?? id;
+
+  // 计划节点那一支**不说时刻**：后端 `propose_description_change` 只在卡片那一支
+  // 读 `at`（`clean_target["at"]` 就写在那个 if 里），计划节点的描述不随时间分版。
+  // 印一句「在「雨夜之后」」等于替它说了一件不会发生的事。
+  if (kind === "plan.node") return `提议改计划节点描述 · ${label}`;
+
+  const when = proposalTimePoint(args, lookupTimePointTitle);
+  if (when === null) return null;
+  return `提议改设定卡描述 · ${label} · 在「${when}」`;
+}
+
+/**
+ * AI 自己报的那个词。**只在反查落空时才轮到它**，而且只够挑一个前缀：
+ * `concept`/`relation` 都归「设定卡」，`plan.node` 归「计划节点」，别的一律认不得。
+ */
+function claimedKind(target: Dict): "concept" | "relation" | "plan.node" | null {
+  if (target["type"] === "plan.node") return "plan.node";
+  const kind = target["kind"];
+  return kind === "concept" || kind === "relation" ? kind : null;
+}
+
+/**
+ * `at` 是「改哪一刻的这张卡」。**缺省和 `"origin"` 是同一件事，都是「初始」**——
+ * 规矩不是这里新发明的，抄的是后端那一行：`agent_tools.py` 的
+ * `propose_description_change` 里 `at_id = None if at in (None, "origin") else at`。
+ *
+ * 这一点和 `read_timeline` **不一样**：那边缺省是「列出整条时间轴」，是另一句话。
+ * 同一个参数名在两个工具上语义不同，别把那边的分支照搬过来。
+ *
+ * 在场但不是字符串、或是空串：和别处同一条规矩——说不出后半句就只显示工具名。
+ */
+function proposalTimePoint(args: Dict, lookupTimePointTitle: LookupTimePointTitle): string | null {
+  const at = args["at"];
+  if (at === null || at === undefined) return "初始";
+  const timePointId = requiredString(args, "at");
+  if (timePointId === null) return null;
+  if (timePointId === ORIGIN_TIME_POINT_ID) return "初始";
+  return timePointTitle(timePointId, lookupTimePointTitle);
 }
 
 function echoSummary(args: Dict, key: string, prefix: string): string | null {

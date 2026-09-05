@@ -124,7 +124,7 @@ DeepSeek 实际回的字段名是 `reasoning_content`。结论存档在 `impleme
 
 ## 3 · 每个工具的摘要句式（`· 工具：xxx` 的后半句）
 
-**不许把 args 原样 JSON 打到界面上。** 六个工具逐个写死句式：
+**不许把 args 原样 JSON 打到界面上。** 八个工具逐个写死句式：
 
 （下表里的 `agent.py` 不带行号是**故意的**：原先写的 `agent.py:56-84` 和下面
 `read_chapter` 那张表的 `agent.py:61-67`，在后端加了 `read_timeline` 之后一起指错了
@@ -139,6 +139,8 @@ DeepSeek 实际回的字段名是 `reasoning_content`。结论存档在 `impleme
 | `read_plan_node` | `{title_or_id}` | `读取计划节点 · {title_or_id}` |
 | `read_material` | `{title_or_id}` | `读取资料卡 · {title_or_id}` |
 | `read_timeline` | `{at}` | 见下 |
+| `propose_text_change` | `{chapter_id, anchored_text, new_text, rationale}` | `提议改 {章节名} · 「{anchored_text}」`；见下 |
+| `propose_description_change` | `{target, new_description, rationale, at}` | 见下 |
 | 未登记的工具名 | — | **只写工具名，后半句留空**；不许编 |
 
 `read_chapter` 的四种情况（`agent.py` 里 `read_chapter_tool` 的区间语义是半开
@@ -177,6 +179,49 @@ DeepSeek 实际回的字段名是 `reasoning_content`。结论存档在 `impleme
 `{时刻标题}` 和 `{章节名}` 同一套规矩：由前端拿时刻 id 到已加载的时间轴里换，
 **换不到就原样显示 id**，不留空、不写「未知时刻」；代价同样是 `design.md` §4.3 那一条
 （时刻改名后回看历史轮次，显示的是现在的名字）。
+
+### 3.1 · 两个 `propose_*`：摘要行说的是「提在哪儿」，不是「提成什么」
+
+**摘要行是定位，不是内容。** `new_text` / `new_description` / `rationale` 一律**不进**
+这一行：那三样由变更清单那一层完整显示，而且它们常常是整段话——塞进摘要就是把一行
+撑成一段。反过来，`chapter_id`、`anchored_text`、`target`、`at` 都是定位，**都得在
+句子里说话**。
+
+之所以印锚点而不是只印章节名：模型一轮里常常在同一章提三笔，只印章节名的话作者看到
+的是三行一模一样的字，分不出哪一行提的是哪一处。
+
+`propose_text_change` 的后半句是 `提议改 {章节名} · 「{anchored_text}」`：
+
+| 存下来的 args | 后半句 |
+| --- | --- |
+| `chapter_id` + 非空 `anchored_text` | `提议改 {章节名} · 「{anchored_text}」` |
+| `anchored_text` 超过 12 个字 | 截到前 12 个字，末尾补一个 `…`（U+2026，**一个字符**，不是三个点） |
+| `chapter_id` 或 `anchored_text` 缺 / 不是字符串 / 空串 | **只写工具名，后半句留空** |
+
+截断按**字**数（`Array.from(s).length`）不按 UTF-16 长度，否则表情和生僻字会被劈成
+半个码位，印出来是一个方框。锚点里的换行和制表符先各换成一个空格、连续空白压成一个，
+再截断——单行布局里塞进真换行会撞坏排版。`{章节名}` 和 `read_chapter` 同一套规矩
+（换不到就原样显示 id）。
+
+`propose_description_change` 的前缀由**反查到的是什么**决定，不由 AI 在 `target.kind`
+里报的词决定（后端在波 B 之后也不再信它）：
+
+| `target.id` 在作品树里查到的 | 后半句 |
+| --- | --- |
+| 概念卡 | `提议改设定卡描述 · {概念标题} · 在「{时刻标题}」` |
+| 关系卡 | `提议改设定卡描述 · {关系标签} · 在「{时刻标题}」` |
+| 计划节点 | `提议改计划节点描述 · {节点标题}` |
+| 查不到，但 AI 报的 kind 认得（`concept` / `relation` / `plan.node`） | 同上，`{标题}` 位置原样显示 id |
+| `target` 不是 dict、或没有非空字符串 `id`；或查不到且报的词也不认得 | **只写工具名，后半句留空** |
+
+`{关系标签}` 用的是关系卡在别处已经在用的那一套（`relationLabel`），不另写一份，
+否则两处会各自漂。
+
+`at` 说的是「改哪一刻的这张卡」，缺省或 `"origin"` 都是「初始」——这一点和
+`read_timeline` **不同**：那边缺省是「整条时间轴」，这边缺省是「初始」，因为后端
+（`agent_tools.py` 里 `at_id = None if at in (None, "origin") else at`）就是这么归的。
+`at` 在场但不是字符串、或是空串 → 只写工具名。**计划节点那一支不印时刻**，因为后端
+只在卡片描述那一支读 `at`，计划节点根本不读它——印出来就是在说一件不会发生的事。
 
 ## 4 · 验收判据
 

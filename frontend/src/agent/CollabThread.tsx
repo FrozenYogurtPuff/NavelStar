@@ -16,6 +16,7 @@ import {
 } from "./rounds";
 import {
   toolSummary,
+  type LookupCardLabel,
   type LookupChapterName,
   type LookupTimePointTitle,
 } from "./toolSummary";
@@ -91,6 +92,14 @@ export type CollabThreadProps = {
    */
   lookupTimePointTitle: LookupTimePointTitle;
   /**
+   * 工具摘要里那张卡 / 那个节点叫什么 —— 拿 id 到**已加载的作品树**里反查。
+   *
+   * 上面那两条关于 `useCallback`、关于「显示的是现在的名字」的话，一字不差地也管
+   * 这一条，**没有缺省值**的理由也是同一条。它多担一件事：`kind` 是查到的东西
+   * 实际是什么，不是 AI 在 `target.kind` 里报的那个词（见 `LookupCardLabel`）。
+   */
+  lookupCardLabel: LookupCardLabel;
+  /**
    * 发起一轮之前把等在防抖里的写入立刻发出去。不先发，工具读到的是还没落盘的
    * 旧状态——而作者看到的是新的，两边对不上却没有任何一处会报错。
    */
@@ -132,6 +141,7 @@ function PinnedThread({
   nowTimeId,
   lookupChapterName,
   lookupTimePointTitle,
+  lookupCardLabel,
   onFlushWrites,
   pendingAsk = null,
   onPendingAskSent,
@@ -342,6 +352,7 @@ function PinnedThread({
               round={round}
               lookupChapterName={lookupChapterName}
               lookupTimePointTitle={lookupTimePointTitle}
+              lookupCardLabel={lookupCardLabel}
             />
           ))}
         </div>
@@ -521,16 +532,19 @@ function ToolLine({
   tool,
   lookupChapterName,
   lookupTimePointTitle,
+  lookupCardLabel,
 }: {
   tool: ToolTrace;
   lookupChapterName: LookupChapterName;
   lookupTimePointTitle: LookupTimePointTitle;
+  lookupCardLabel: LookupCardLabel;
 }) {
   const summary = toolSummary(
     tool.name,
     parseToolArgs(tool.args),
     lookupChapterName,
     lookupTimePointTitle,
+    lookupCardLabel,
   );
   return (
     // 这里**没有** `data-testid`，是故意的。守卫曾经靠一个 `round-tool` 把手圈出这
@@ -559,10 +573,12 @@ function RoundCard({
   round,
   lookupChapterName,
   lookupTimePointTitle,
+  lookupCardLabel,
 }: {
   round: Round;
   lookupChapterName: LookupChapterName;
   lookupTimePointTitle: LookupTimePointTitle;
+  lookupCardLabel: LookupCardLabel;
 }) {
   const [open, setOpen] = useState(false);
   const detailId = `round-detail-${round.id}`;
@@ -609,6 +625,7 @@ function RoundCard({
             tool={block.tool}
             lookupChapterName={lookupChapterName}
             lookupTimePointTitle={lookupTimePointTitle}
+            lookupCardLabel={lookupCardLabel}
           />
         ) : (
           <p

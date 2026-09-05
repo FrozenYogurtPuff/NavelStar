@@ -5,6 +5,7 @@ import {
   nodeLabel,
   planNodeNumberLabel,
   project,
+  relationLabel,
   tensedCardById,
   tensedCards,
   timeTitle,
@@ -30,6 +31,7 @@ import {
 } from "../PlainTextManuscript";
 import { CARET_OPEN, Chevron, Glyph, Kicker, Rule, Tag, TinyButton } from "../ui";
 import { CollabThread, type PendingAsk } from "../agent/CollabThread";
+import type { LookupCardLabel } from "../agent/toolSummary";
 import { ChangeListPanel } from "../agent/ChangeListPanel";
 import { chapterFocus, liveNowTimeId, threadIdForFocus } from "../agent/focus";
 import { cardDescriptionKey } from "../changeList";
@@ -949,6 +951,33 @@ function CollabTab({
     (timePointId: string) => timeNodes.find((item) => item.id === timePointId)?.title ?? null,
     [timeNodes],
   );
+  // 提议改描述那一行里的「哪张卡 / 哪个节点」。上面那几段话——查已加载的树、显示的
+  // 是「现在」的名字、`useCallback` 图的是身份稳定——一字不差地也管这一个。
+  //
+  // **按 id 反查，由查到的东西自报是什么**：AI 在 `target.kind` 里报的那个词会错，
+  // 后端波 B 之后也不再信它（改成由 id 反查）。前缀「设定卡 / 计划节点」跟着这里
+  // 返回的 `kind` 走，不跟着 AI 报的走。
+  //
+  // 概念 → 关系 → 节点，第一个命中就返回。撞名不报错、也不「不敢替你选」：那是
+  // 后端提议路径上的事（那边撞名会拒绝这一笔），这里只是印一行字，为了印一行字
+  // 把整句话吞掉是赔本的。两处规矩不一样是故意的。
+  const planWork = session.planWork;
+  const lookupCardLabel = useCallback<LookupCardLabel>(
+    (id) => {
+      const concept = planWork.concepts.find((item) => item.id === id);
+      if (concept !== undefined) return { kind: "concept", label: concept.title };
+      const relation = planWork.relations.find((item) => item.id === id);
+      // 「沈砚 →怀疑→ 程录事」那个形状，用现成的 `relationLabel`——关系卡没有标题，
+      // 在别处（卡片列表、变更清单）作者看见的就是这一串，这里再造一套写法只会让
+      // 同一张卡在两个地方叫两个名字。
+      if (relation !== undefined)
+        return { kind: "relation", label: relationLabel(planWork, relation) };
+      const node = planWork.nodes.find((item) => item.id === id);
+      if (node !== undefined) return { kind: "plan.node", label: node.title };
+      return null;
+    },
+    [planWork],
+  );
 
   return (
     <CollabThread
@@ -958,6 +987,7 @@ function CollabTab({
       nowTimeId={nowTimeId}
       lookupChapterName={lookupChapterName}
       lookupTimePointTitle={lookupTimePointTitle}
+      lookupCardLabel={lookupCardLabel}
       onFlushWrites={() => {
         // 两处待写入各有各的防抖：卡片正文压在写入队列里，资料压在自己的待发
         // 表里。工具读的是作品包，两边都得先发。
