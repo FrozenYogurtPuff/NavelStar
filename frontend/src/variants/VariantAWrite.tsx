@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { manuscriptCharacterCount } from "../manuscript";
 import {
+  afterIdOf,
   nodeById,
   nodeLabel,
   planNodeNumberLabel,
   project,
   relationLabel,
   tensedCardById,
+  positionAfter,
   tensedCards,
   timeTitle,
   versionAt,
@@ -1087,7 +1089,30 @@ function ChangeListTab({
       if (card === undefined) return undefined;
       return at === null ? card.description : versionAt(planWork, card, at).text;
     };
-    return { chapters, nodeBodies, cardTextAt };
+    // 结构族那一头的现值（§8.8）。两处都**不按 kind 挑**：文件夹也是一条时刻，
+    // 一条提议指着文件夹时该说「这一条改的是文件夹」，而不是说「这条时刻不存在」。
+    const timePointNow: WorkText["timePoint"] = (id) => {
+      const node = planWork.timeNodes.find((item) => item.id === id);
+      if (node === undefined) return undefined;
+      return {
+        id: node.id,
+        title: node.title,
+        description: node.description,
+        parentId: node.parentId,
+        // **`afterId` 的换算只有 `model.ts` 里那一处**（`afterIdOf`）。判定层拿到的是
+        // 已经换好的 id，不自己从 `position` 算——后端有它自己的一份，两份是认了的，
+        // 第三份就是三处各错一遍。
+        afterId: afterIdOf(planWork.timeNodes, node.id),
+      };
+    };
+    const cardExistence: WorkText["cardExistence"] = (kind, id) => {
+      const card = (kind === "concept" ? planWork.concepts : planWork.relations).find(
+        (item) => item.id === id,
+      );
+      if (card === undefined) return undefined;
+      return { existsFrom: card.existsFrom, existsUntil: card.existsUntil };
+    };
+    return { chapters, nodeBodies, cardTextAt, timePoint: timePointNow, cardExistence };
   }, [planWork, drafts]);
 
   // 和 `CollabTab` 同一道校验：服务端不校验这个 id，一个已删的时间点不会报错，只会
@@ -1159,7 +1184,44 @@ function ChangeListTab({
         // 哪一刻是他自己在读稿，agent 没说过要往那儿写——照他站的地方写，就是替 agent
         // 决定它没说过的事，而且会**悄悄**写到另一份描述上。两者对不上时的落差已经在
         // 面板上说出来了，作者看得见，由他决定采不采纳。
-        session.writeCardText(apply.cardKind, apply.id, apply.at, apply.description);
+        if (apply.to === "card") {
+          session.writeCardText(apply.cardKind, apply.id, apply.at, apply.description);
+          return;
+        }
+
+        // 结构族那五条，走的还是 `session.*`——理由和上面三条一模一样。
+        // **`afterId` → 槽号的换算只有 `model.ts` 的 `positionAfter` 一处**：
+        // `session.insertTimeNode` / `relocateTimeNode` 收的是位置数字，判定层与面板
+        // 全程只认「排在谁后面」，换算在这一层做一次。
+        if (apply.to === "timePointEdit") {
+          session.updateTimeNode(apply.id, apply.patch);
+          return;
+        }
+        if (apply.to === "timePointRemove") {
+          session.deleteTimeNode(apply.id);
+          return;
+        }
+        if (apply.to === "cardExistence") {
+          session.setCardExistence(apply.cardKind, apply.id, apply.patch);
+          return;
+        }
+        if (apply.to === "timePointMove") {
+          const slot = positionAfter(planWork.timeNodes, apply.parentId, apply.afterId);
+          // 落点在判定的那一刻还在，采纳的这一刻没了。**不猜一个位置**——什么都不做，
+          // 这一条留在清单上，作者下次看到的是它对着新树重新判出来的那个样子。
+          if (slot === null) return;
+          session.relocateTimeNode(apply.id, apply.parentId, slot);
+          return;
+        }
+        const slot = positionAfter(planWork.timeNodes, apply.parentId, apply.afterId);
+        if (slot === null) return;
+        // 新建再补内容：`insertTimeNode` 同步给回新 id（`session.tsx`），所以标题和
+        // 描述能立刻写上去，不用等一轮往返。
+        const created = session.insertTimeNode("point", apply.parentId, slot);
+        session.updateTimeNode(created, {
+          title: apply.title,
+          description: apply.description,
+        });
       }}
       flushWork={() => {
         // `flushCardWrites` 和 `flushMaterialWrites` 是同一个 `queue.flush`

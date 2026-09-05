@@ -50,7 +50,39 @@ export type WorkText = {
    * 三处各写一遍就是三处各错一遍。
    */
   cardTextAt: (kind: CardKind, id: string, at: string | null) => string | undefined;
+  /**
+   * 「时间轴上这一条现在是什么样」。查不到就回 `undefined`（设计文档 §8.8）。
+   *
+   * **不按 `kind` 挑掉文件夹。** `parentId` 指的永远是一个文件夹（只有文件夹能有
+   * 孩子），挑掉之后「上级」那一行就永远显示不出名字，屏幕上只剩一个作者不认识的
+   * id。这一层要的是「这条记录现在什么样」，不是「它能不能当对应时间」。
+   *
+   * **`afterId` 这一层不许自己算**：接线层用 `model.ts` 的 `afterIdOf` 填它，那是
+   * 全仓唯一一份「同一层里前一个兄弟」的实现。理由和 `cardTextAt` 上面那段一字不差。
+   */
+  timePoint: (id: string) => TimePointNow | undefined;
+  /** 「这张卡的在场区间现在是什么」。查不到就回 `undefined`。 */
+  cardExistence: (kind: CardKind, id: string) => CardExistenceNow | undefined;
 };
+
+/** 时间轴上一条现在的样子。 */
+export type TimePointNow = {
+  id: string;
+  title: string;
+  description: string;
+  /** 它挂在谁底下；`null` 是顶层。 */
+  parentId: string | null;
+  /** 同一层里排在它前面的那个兄弟；`null` 是「排在这一层的最前」。见 `afterIdOf`。 */
+  afterId: string | null;
+};
+
+/**
+ * 一张卡的在场区间现在的样子。两端都是时刻 id。
+ *
+ * **`null` 是真值，不是「没查到」**：`existsFrom: null` 是「从头就在」，
+ * `existsUntil: null` 是「一直在」。查不到那张卡是 `cardExistence` 回 `undefined`。
+ */
+export type CardExistenceNow = { existsFrom: string | null; existsUntil: string | null };
 
 /** 锚点在当前正文里的一处命中，`before` / `after` 是给作者认位置的上下文。 */
 export type Occurrence = {
@@ -69,32 +101,106 @@ export type ChangeApply =
    * （那一刻还没有自己的版本就在那一刻立一份新的）。它跟着 agent 提议时说的
    * `base.at` 走，**不跟着「作者现在停在哪一刻」走**。
    */
-  | { to: "card"; cardKind: CardKind; id: string; at: string | null; description: string };
+  | { to: "card"; cardKind: CardKind; id: string; at: string | null; description: string }
+  /**
+   * 结构族的五条。**这里存的是 `afterId`，不是 `position`**：判定层没有兄弟顺序，
+   * 也不许有（`model.ts` 的 `afterIdOf` / `positionAfter` 那一段）。换成槽号是接线层
+   * 采纳那一刻的事——那时候它手里才有当前的 `timeNodes`。
+   */
+  | {
+      to: "timePointAdd";
+      parentId: string | null;
+      afterId: string | null;
+      title: string;
+      description: string;
+    }
+  /** `patch` 直接就是 `session.updateTimeNode` 的第二个实参：没给的键不写。 */
+  | { to: "timePointEdit"; id: string; patch: { title?: string; description?: string } }
+  | { to: "timePointMove"; id: string; parentId: string | null; afterId: string | null }
+  | { to: "timePointRemove"; id: string }
+  /** 同上，`patch` 就是 `session.setCardExistence` 的第三个实参。`null` 是「这一头不设限」。 */
+  | {
+      to: "cardExistence";
+      cardKind: CardKind;
+      id: string;
+      patch: { existsFrom?: string | null; existsUntil?: string | null };
+    };
 
 export type CardKind = "concept" | "relation";
 
 /**
+ * 结构族一行字段在某一侧的样子。
+ *
+ * **`value` 是给人看的值**，不是库里那个值：时刻 id 在这里已经翻成了时刻标题，
+ * 作者不认识 `t7`。`value` 为 `null` 是「这一侧没有」（还不存在／没有上级／不设限），
+ * 由面板决定那句话怎么说。
+ */
+export type FieldView = { label: string; value: string | null };
+
+/** 一组字段行。键是设计文档 §7.1 那张表里的字段名，别自创。 */
+export type Fields = Record<string, FieldView>;
+
+/** 文本族的「前→后」：给作者看的那一小块，不是整章。 */
+export type TextDetail = { of: "text"; current: string; proposed: string };
+
+/** 结构族的「前→后」：几行字段。**只摆真的变了的那几行。** */
+export type StructuralDetail = { of: "structural"; before: Fields; after: Fields };
+
+/**
+ * 一条提议给作者看的那块东西。
+ *
+ * 分两族是因为**没有一种共同的形状能同时说清两件事**：文本族是两段字，结构族是几
+ * 个字段各自的前后。把结构改动先渲染成一句话再拿去 diff（设计文档 §8.1 那条最坏的
+ * 路）会让「把 t3 挪到 t5 后面」和「把 t3 改名成 t5」在屏幕上长得几乎一样。
+ */
+export type ChangeDetail = TextDetail | StructuralDetail;
+
+/**
+ * 「目标找不到」时还能给作者看的东西。
+ *
+ * 文本族给的是**提议原文**——作者可以自己挑地方放。结构族没有这种东西可给：一条
+ * 「把 t7 改名」的提议，在 t7 已经不在之后，剩下的只有「它本来想改成什么样」。所以
+ * 这一档也是分族的，**不给结构族编一句话**。
+ */
+export type MissingDetail =
+  | { of: "text"; proposed: string }
+  | { of: "structural"; after: Fields };
+
+/**
  * 父设计 §4.3 的四种情形，加一条「我暂时不认识」。
  *
- * `current` / `proposed` 是**给作者看的那一小块**，不是整章：`text.replace` 给的是
- * 锚点所在那一段的现在与之后，面板拿它做并排 diff。措辞和 diff 都只说到这一段，
- * 不许出现「本章未改动」这类章级断言——`ready` 从来不是对整章的担保。
+ * `detail` 是**给作者看的那一小块**，不是整章：`text.replace` 给的是锚点所在那一段
+ * 的现在与之后，面板拿它做并排 diff。措辞和 diff 都只说到这一段，不许出现「本章
+ * 未改动」这类章级断言——`ready` 从来不是对整章的担保。
+ *
+ * **`ambiguous` 没有 `detail`。** 它只从 `text.replace` 的重复计数里来（结构族一条
+ * 都不产生它），而那一档摆的根本不是「前→后」，是**让作者指哪一处**——一次决定，
+ * 不是一段 diff。给它凑一个 `detail` 就是把两件不同的事塞进一个形状。
  */
 export type ChangeVerdict =
-  | { outcome: "ready"; current: string; proposed: string; apply: ChangeApply }
-  /** 目标已经找不到：把提议内容原样给出来，作者自行安放。**不自动找相近的。** */
-  | { outcome: "missing"; proposed: string }
+  | { outcome: "ready"; detail: ChangeDetail; apply: ChangeApply }
+  /** 目标已经找不到：把还说得出的东西给出来，作者自行安放。**不自动找相近的。** */
+  | { outcome: "missing"; detail: MissingDetail }
   /** 目标不止一处：列出各处让作者挑。**不猜。** */
   | { outcome: "ambiguous"; occurrences: Occurrence[]; proposed: string }
-  /** 原文已变 / 已经变过：并排 diff，三条路。`changedField` 是描述类「变的是哪一项」。 */
+  /** 原文已变 / 已经变过：并排 diff，三条路。`changedField` 是「变的是哪一项」。 */
   | {
       outcome: "drifted";
-      current: string;
-      proposed: string;
+      detail: ChangeDetail;
       changedField: string | null;
       apply: ChangeApply;
     }
   | { outcome: "unrecognised"; kind: string };
+
+/** 文本族的 `ready` / `drifted` 都要这一块，包一层省得四处各拼各的。 */
+function textDetail(current: string, proposed: string): TextDetail {
+  return { of: "text", current, proposed };
+}
+
+/** 文本族的 `missing`。 */
+function textMissing(proposed: string): ChangeVerdict {
+  return { outcome: "missing", detail: { of: "text", proposed } };
+}
 
 /** 命中处前后各留这么多字当上下文。 */
 const CONTEXT = 20;
@@ -208,11 +314,11 @@ function assessTextReplace(
   }
 
   const current = work.chapters[chapterId];
-  if (!exists(base) || current === undefined) return { outcome: "missing", proposed };
+  if (!exists(base) || current === undefined) return textMissing(proposed);
 
   // 三岔在 `landTextReplace` 里，这里只把它翻成作者看得懂的三种情形。
   const landing = landTextReplace(current, anchor, proposed);
-  if (landing.hits === "none") return { outcome: "missing", proposed };
+  if (landing.hits === "none") return textMissing(proposed);
   if (landing.hits === "many") {
     return { outcome: "ambiguous", occurrences: landing.occurrences, proposed };
   }
@@ -231,12 +337,11 @@ function assessTextReplace(
     : null;
 
   if (wasParagraph === nowParagraph) {
-    return { outcome: "ready", current: nowParagraph, proposed: afterParagraph, apply };
+    return { outcome: "ready", detail: textDetail(nowParagraph, afterParagraph), apply };
   }
   return {
     outcome: "drifted",
-    current: nowParagraph,
-    proposed: afterParagraph,
+    detail: textDetail(nowParagraph, afterParagraph),
     changedField: null,
     apply,
   };
@@ -263,16 +368,15 @@ function assessTextInsert(
   }
 
   const current = work.chapters[chapterId];
-  if (!exists(base) || current === undefined) return { outcome: "missing", proposed };
+  if (!exists(base) || current === undefined) return textMissing(proposed);
 
   const apply: ChangeApply = { to: "chapter", chapterId, text: current + proposed };
   if (str(base, "text") === current) {
-    return { outcome: "ready", current, proposed: current + proposed, apply };
+    return { outcome: "ready", detail: textDetail(current, current + proposed), apply };
   }
   return {
     outcome: "drifted",
-    current,
-    proposed: current + proposed,
+    detail: textDetail(current, current + proposed),
     changedField: null,
     apply,
   };
@@ -292,13 +396,18 @@ function assessNodeBody(
   }
 
   const current = work.nodeBodies[nodeId];
-  if (!exists(base) || current === undefined) return { outcome: "missing", proposed };
+  if (!exists(base) || current === undefined) return textMissing(proposed);
 
   const apply: ChangeApply = { to: "node", nodeId, body: proposed };
   if (str(base, "body") === current) {
-    return { outcome: "ready", current, proposed, apply };
+    return { outcome: "ready", detail: textDetail(current, proposed), apply };
   }
-  return { outcome: "drifted", current, proposed, changedField: "正文", apply };
+  return {
+    outcome: "drifted",
+    detail: textDetail(current, proposed),
+    changedField: "正文",
+    apply,
+  };
 }
 
 /**
@@ -353,13 +462,18 @@ function assessCardDescription(
   // 没有这个键 = `null` = 改的是初始那一份。
   const at = str(base, "at");
   const current = work.cardTextAt(cardKind, cardId, at);
-  if (!exists(base) || current === undefined) return { outcome: "missing", proposed };
+  if (!exists(base) || current === undefined) return textMissing(proposed);
 
   const apply: ChangeApply = { to: "card", cardKind, id: cardId, at, description: proposed };
   if (str(base, "description") === current) {
-    return { outcome: "ready", current, proposed, apply };
+    return { outcome: "ready", detail: textDetail(current, proposed), apply };
   }
-  return { outcome: "drifted", current, proposed, changedField: "描述", apply };
+  return {
+    outcome: "drifted",
+    detail: textDetail(current, proposed),
+    changedField: "描述",
+    apply,
+  };
 }
 
 /**
@@ -373,11 +487,570 @@ export function cardDescriptionKey(kind: CardKind, id: string): string {
 }
 
 /* ==========================================================================
+ * 结构族：改的不是一段字，是一条记录
+ * ========================================================================== */
+
+/**
+ * 时间轴那五种提议改的是**一条记录的几个字段**，不是一段正文（设计文档 §8.1 / §8.2）。
+ *
+ * 这一族和文本族共用的只有「一条提议现在是什么情形」这个问题本身，答案的形状不共用：
+ * 把「把 t3 挪到 t5 后面」先渲染成一句话再拿去 diff，屏幕上它和「把 t3 改名成 t5」
+ * 长得几乎一样——两件毫不相干的事看起来是同一件，那是最坏的一条路。
+ *
+ * 字段名一律照设计文档 §7.1 那张表（`title` / `parent_id` / `exists_from` / …），
+ * 和 `base` 里的键**同名**：`merge` 的两个实参因此是同一种东西，前后端共读的那份夹具
+ * `contracts/structural-change-cases.json` 才写得出来。
+ */
+
+/** 字段名 → 给作者看的标签。**键照 §7.1 那张表，别自创。** */
+const FIELD_LABELS = new Map<string, string>([
+  ["title", "标题"],
+  ["description", "描述"],
+  ["parent_id", "上级"],
+  ["after_id", "排在谁后面"],
+  ["exists_from", "起于"],
+  ["exists_until", "止于"],
+  ["removed", "整条"],
+]);
+
+/** 值里存的是**时刻 id** 的那几个字段。渲染时要翻成时刻标题——作者不认识 `t7`。 */
+const TIME_ID_FIELDS = new Set(["parent_id", "after_id", "exists_from", "exists_until"]);
+
+function labelOf(key: string): string {
+  return FIELD_LABELS.get(key) ?? key;
+}
+
+/**
+ * 一个字段的值渲染成给人看的样子。
+ *
+ * **时刻 id 翻成时刻标题。** 翻不出来（那条时刻已经不在了）就把 id 原样摆出来，
+ * **不回 `null`**：`null` 在这一层是「这一头没有」（顶层 / 排在最前 / 不设限），
+ * 拿它当「查不到」用，屏幕上那两件事就分不开了。
+ */
+function renderValue(key: string, value: unknown, work: WorkText): string | null {
+  if (typeof value !== "string") return null;
+  if (!TIME_ID_FIELDS.has(key)) return value;
+  return work.timePoint(value)?.title ?? value;
+}
+
+/**
+ * 一条（或几条叠起来的）结构提议摆给作者看的那几行。
+ *
+ * `overlay` 只含**真的要写下去**的字段，所以这里出来的每一行都是真的变了的
+ * （§3.3「只摆真的变了的字段」）。比的是记录里的**原值**，不是渲染出来的标题：
+ * 两个文件夹重名的时候，比标题会把一次真的移动判成「没变」。
+ *
+ * `removed` 是 §8.4 规则 3 的前半句：**一条删除吞掉同一处前面的一切**，只剩
+ * 「整条 → 删除」这一行。不然屏幕上会同时出现「标题：甲 → 乙」和「整条：删除」，
+ * 那是在说一件自相矛盾的事。
+ */
+function facesOf(
+  base: Record<string, unknown>,
+  overlay: Record<string, unknown>,
+  work: WorkText,
+): StructuralDetail {
+  if (overlay["removed"] === true) {
+    const label = labelOf("removed");
+    return {
+      of: "structural",
+      before: { removed: { label, value: renderValue("title", base["title"], work) } },
+      after: { removed: { label, value: "删除" } },
+    };
+  }
+  const before: Fields = {};
+  const after: Fields = {};
+  for (const [key, value] of Object.entries(overlay)) {
+    const was = base[key] ?? null;
+    if (was === value) continue;
+    const label = labelOf(key);
+    before[key] = { label, value: renderValue(key, was, work) };
+    after[key] = { label, value: renderValue(key, value, work) };
+  }
+  return { of: "structural", before, after };
+}
+
+/**
+ * `merged` 相对 `before` 真的改了的那几个字段。
+ *
+ * 折叠层的「逐字段后来居上」（§8.4 规则 2）就是把这些覆盖层依次叠起来：
+ * `{ ...changed, ...overlay }`。之所以一句话就说完，靠的是 `merge` 那一族是**纯覆盖**
+ * ——除了原样带走 `before`，每个实现只往上盖它自己那几个字段。
+ */
+function overlayOf(
+  before: Record<string, unknown>,
+  merged: Record<string, unknown>,
+): Record<string, unknown> {
+  const overlay: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(merged)) {
+    if (before[key] !== value) overlay[key] = value;
+  }
+  return overlay;
+}
+
+/** 一条时刻现在的样子，键照 §7.1 那张表——和 `base` 同名，`merge` 才叠得上去。 */
+function timePointRecord(now: TimePointNow): Record<string, unknown> {
+  return {
+    title: now.title,
+    description: now.description,
+    parent_id: now.parentId,
+    after_id: now.afterId,
+  };
+}
+
+/**
+ * 一个「时刻 id 或者 null」的字段。
+ *
+ * 回 `undefined` 是「这个键的值既不是 id 也不是 null」——那是形状不对，不是「没有」。
+ * 三种情形必须分得开：`"t3"`（指着一条时刻）、`null`（顶层 / 排在最前 / 不设限）、
+ * 键根本不在（这一条没提这个字段）。
+ */
+function idOrNull(source: Record<string, unknown>, key: string): string | null | undefined {
+  const value = source[key];
+  if (value === null) return null;
+  return typeof value === "string" ? value : undefined;
+}
+
+/**
+ * 在场区间的一头指到的时刻还在不在。
+ *
+ * 三种情形只有一种要查：没给这一头（`undefined`）是「这一条没提它」，`null` 是
+ * 「不设限」——两种都永远成立；只有指名道姓的那一种要看那条时刻是否还在树上。
+ */
+function endpointExists(end: string | null | undefined, work: WorkText): boolean {
+  return end === undefined || end === null || work.timePoint(end) !== undefined;
+}
+
+/**
+ * 「插到这个位置」这个落点还在不在。`time.point.add` 与 `time.point.move` 共用这一个。
+ *
+ * `parentId` 为 `null` 是顶层，`afterId` 为 `null` 是排在这一层的最前——两种都是真值，
+ * 永远成立。指名道姓的那两种要查：文件夹得还在，而且 `after_id` 那条得**真的在那一层**
+ * ——它在别的层里，「排在它后面」根本不是这一层的一个位置。这两种也正是 `model.ts` 的
+ * `positionAfter` 算不出槽号的情形。
+ */
+function landingExists(
+  parentId: string | null,
+  afterId: string | null,
+  work: WorkText,
+): boolean {
+  if (parentId !== null && work.timePoint(parentId) === undefined) return false;
+  if (afterId === null) return true;
+  const after = work.timePoint(afterId);
+  return after !== undefined && after.parentId === parentId;
+}
+
+/**
+ * 合并的结果：叠好的那份记录，或者「这一条落不下去」。
+ *
+ * 包一层是为了和记录本身分得开：`merged` 是一份任意键的 `Record`，一条真的带
+ * `skip` 字段的记录不该被读成一次跳过。
+ */
+export type MergeSkipReason = "unrecognised" | "removed";
+export type MergeResult = { merged: Record<string, unknown> } | { skip: MergeSkipReason };
+
+/**
+ * 五个 `merge` 都是**纯覆盖**：原样带走 `before`，只往上盖自己那几个字段。
+ *
+ * 这条性质就是 §8.4 规则 2「逐字段后来居上」能一句话说完的原因——折叠层把这些覆盖层
+ * 依次叠起来即可，不需要谁记得「上一笔改的是哪几个字段」。任何一个实现开始读 `before`
+ * 的值来决定写什么，这条性质就没了。
+ *
+ * 它们都拿不到 `work`：和文本族的 `land` 同一条界线（`contracts/structural-change-cases.json`
+ * 是两侧共读的正文，后端那一份也只有这三样）。所以「落点还在不在」「有没有漂」这类要
+ * 看当前作品的判断一律不在这一层，在 `assess` 里。
+ */
+function mergeTimePointRename(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  before: Record<string, unknown>,
+): MergeResult {
+  const title = str(payload, "title");
+  const description = str(payload, "description");
+  // 两个字段都没给：这一条什么也没说，不是「改成空的」。
+  if (title === null && description === null) return { skip: "unrecognised" };
+  // 空标题不是一次改名（和 `time.point.add` 同一条口径）：树上一条没有标题的时刻
+  // 作者根本认不出来。**`description` 为空是真的一件事**——那是「把描述清掉」。
+  if (title === "") return { skip: "unrecognised" };
+  const merged = { ...before };
+  if (title !== null) merged["title"] = title;
+  if (description !== null) merged["description"] = description;
+  return { merged };
+}
+
+function mergeTimePointMove(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  before: Record<string, unknown>,
+): MergeResult {
+  const parentId = idOrNull(payload, "parent_id");
+  const afterId = idOrNull(payload, "after_id");
+  // 两个都得给：只说挪到哪个文件夹底下、不说排在哪儿，落点是猜的。
+  if (parentId === undefined || afterId === undefined) return { skip: "unrecognised" };
+  return { merged: { ...before, parent_id: parentId, after_id: afterId } };
+}
+
+/**
+ * 删除写成一个字段 `removed: true`，而不是回一份空记录。
+ *
+ * 这样它才叠得进同一条覆盖链：后面还有别的改动时，「前面已经删过了」是记录上读得到的
+ * 一件事（见 `mergeChange` 里那道闸），而不是要折叠层另记一份状态。
+ */
+function mergeTimePointRemove(
+  _target: Record<string, unknown>,
+  _payload: Record<string, unknown>,
+  before: Record<string, unknown>,
+): MergeResult {
+  return { merged: { ...before, removed: true } };
+}
+
+function mergeCardExistence(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  before: Record<string, unknown>,
+): MergeResult {
+  // `null` 是真值（「从头就在」/「一直在」），所以「给了这个键」要用 `in` 判，不拿值判。
+  const hasFrom = "exists_from" in payload;
+  const hasUntil = "exists_until" in payload;
+  const from = idOrNull(payload, "exists_from");
+  const until = idOrNull(payload, "exists_until");
+  if (!hasFrom && !hasUntil) return { skip: "unrecognised" };
+  if ((hasFrom && from === undefined) || (hasUntil && until === undefined)) {
+    return { skip: "unrecognised" };
+  }
+  const merged = { ...before };
+  if (hasFrom) merged["exists_from"] = from ?? null;
+  if (hasUntil) merged["exists_until"] = until ?? null;
+  return { merged };
+}
+
+/**
+ * `time.point.add` 是唯一从 `target` 里读位置的：它的 `target` 指的是**一个位置**，
+ * 不是一条已经存在的记录（§7.1）。
+ *
+ * 描述**只在给了的时候才写**：没给就一行都不出，而不是写一个空字符串——「没提这件事」
+ * 和「把描述改成空」在屏幕上是两回事。
+ */
+function mergeTimePointAdd(
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  before: Record<string, unknown>,
+): MergeResult {
+  const title = str(payload, "title");
+  const parentId = idOrNull(target, "parent_id");
+  const afterId = idOrNull(target, "after_id");
+  if (title === null || title === "" || parentId === undefined || afterId === undefined) {
+    return { skip: "unrecognised" };
+  }
+  const merged: Record<string, unknown> = {
+    ...before,
+    title,
+    parent_id: parentId,
+    after_id: afterId,
+  };
+  const description = str(payload, "description");
+  if (description !== null) merged["description"] = description;
+  return { merged };
+}
+
+/**
+ * 结构族「目标已经找不到」这一档。
+ *
+ * 给的是**这一条本来想改成什么样**——把 `merge` 叠到一份空记录上，得到的就是它要写的
+ * 那几个字段。**不为那条已经不在的记录造一份空的现值**（§8.8 末段）：它不在了，
+ * 「它现在是什么样」就没有答案，编一个出来是在屏幕上摆一条不存在的记录。
+ */
+function structuralMissing(
+  kind: string,
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const outcome = mergeChange(kind, target, payload, {});
+  if ("skip" in outcome) return { outcome: "unrecognised", kind };
+  return {
+    outcome: "missing",
+    detail: { of: "structural", after: facesOf({}, outcome.merged, work).after },
+  };
+}
+
+/**
+ * 结构族「记录还在」这一档的收尾：把提议叠到现值上，两边逐字段摆出来。
+ *
+ * `drift` 是**每一条自己**算出来的那句话（比哪几个字段只有它知道），`null` 是没漂。
+ * 叠出「后」的那一步走的是 `mergeChange`，和折叠层、和后端读的是同一份夹具——
+ * 判定和合并因此不可能各算各的。
+ */
+function structuralVerdict(
+  kind: string,
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  current: Record<string, unknown>,
+  work: WorkText,
+  drift: string | null,
+  apply: ChangeApply,
+): ChangeVerdict {
+  const outcome = mergeChange(kind, target, payload, current);
+  if ("skip" in outcome) return { outcome: "unrecognised", kind };
+  const detail = facesOf(current, overlayOf(current, outcome.merged), work);
+  if (drift === null) return { outcome: "ready", detail, apply };
+  return { outcome: "drifted", detail, changedField: drift, apply };
+}
+
+/**
+ * `time.point.rename` —— 改一条时刻的标题 / 描述。`payload` 与 `base` 的键同名。
+ *
+ * **漂移只比这一条要写的那几个字段**（§8.3）：作者自己改了描述，不该让一条只改标题
+ * 的提议喊冲突——和文本族「比你要覆盖的那一段」是同一条口径。
+ */
+function assessTimePointRename(
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const id = str(target, "id");
+  const title = str(payload, "title");
+  const description = str(payload, "description");
+  if (id === null || id === "" || (title === null && description === null) || title === "") {
+    return { outcome: "unrecognised", kind: "time.point.rename" };
+  }
+
+  const now = work.timePoint(id);
+  if (!exists(base) || now === undefined) {
+    return structuralMissing("time.point.rename", target, payload, work);
+  }
+
+  const patch: { title?: string; description?: string } = {};
+  if (title !== null) patch.title = title;
+  if (description !== null) patch.description = description;
+
+  const drift =
+    title !== null && str(base, "title") !== now.title
+      ? labelOf("title")
+      : description !== null && str(base, "description") !== now.description
+        ? labelOf("description")
+        : null;
+
+  return structuralVerdict(
+    "time.point.rename",
+    target,
+    payload,
+    timePointRecord(now),
+    work,
+    drift,
+    { to: "timePointEdit", id, patch },
+  );
+}
+
+/**
+ * `time.point.move` —— 把一条时刻挪到别处。
+ *
+ * `payload` 的两个字段**都得给**：只说挪到哪个文件夹底下、不说排在哪儿，落点就是猜的。
+ */
+function assessTimePointMove(
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const id = str(target, "id");
+  const parentId = idOrNull(payload, "parent_id");
+  const afterId = idOrNull(payload, "after_id");
+  if (id === null || id === "" || parentId === undefined || afterId === undefined) {
+    return { outcome: "unrecognised", kind: "time.point.move" };
+  }
+
+  const now = work.timePoint(id);
+  if (!exists(base) || now === undefined || !landingExists(parentId, afterId, work)) {
+    return structuralMissing("time.point.move", target, payload, work);
+  }
+
+  // 漂移是**逐字段比 `base` 与现值**，一个字段一句。删掉任意一句，那半边就不咬了。
+  const drift =
+    str(base, "parent_id") !== now.parentId
+      ? labelOf("parent_id")
+      : str(base, "after_id") !== now.afterId
+        ? labelOf("after_id")
+        : null;
+
+  return structuralVerdict(
+    "time.point.move",
+    target,
+    payload,
+    timePointRecord(now),
+    work,
+    drift,
+    { to: "timePointMove", id, parentId, afterId },
+  );
+}
+
+/**
+ * `time.point.remove` —— 删掉一条时刻。`payload` 是空的：要说的话全在 kind 里。
+ *
+ * 漂移比的是标题：这条提议提出之后作者给它改过名，那多半已经不是 agent 当时说的那一条
+ * 了，删之前该让他看一眼。**这一单面板上不出现任何影响面数字**（那是 C-2b）。
+ */
+function assessTimePointRemove(
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const id = str(target, "id");
+  if (id === null || id === "") {
+    return { outcome: "unrecognised", kind: "time.point.remove" };
+  }
+
+  const now = work.timePoint(id);
+  if (!exists(base) || now === undefined) {
+    return structuralMissing("time.point.remove", target, payload, work);
+  }
+
+  const drift = str(base, "title") !== now.title ? labelOf("title") : null;
+
+  return structuralVerdict(
+    "time.point.remove",
+    target,
+    payload,
+    timePointRecord(now),
+    work,
+    drift,
+    { to: "timePointRemove", id },
+  );
+}
+
+/**
+ * `card.existence` —— 改一张卡的在场区间。
+ *
+ * **认哪张卡只看 `base`，不看 `target`**，理由与 `assessCardDescription` 那一段一字
+ * 不差（`base.kind` 是后端按 id 反查出来的真身，`target.kind` 是 AI 自报的）。所以
+ * 这里的签名也拿不到 `target`。
+ *
+ * `null` 是真值：`exists_from: null` 是「从头就在」，`exists_until: null` 是「一直在」。
+ * 所以「给了这个键」和「这个键的值是 `null`」必须分得开——用 `in` 判，不拿值判。
+ */
+function assessCardExistence(
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const cardKind = str(base, "kind");
+  const cardId = str(base, "id");
+  const hasFrom = "exists_from" in payload;
+  const hasUntil = "exists_until" in payload;
+  const from = idOrNull(payload, "exists_from");
+  const until = idOrNull(payload, "exists_until");
+  if (
+    (cardKind !== "concept" && cardKind !== "relation") ||
+    cardId === null ||
+    cardId === "" ||
+    (!hasFrom && !hasUntil) ||
+    (hasFrom && from === undefined) ||
+    (hasUntil && until === undefined)
+  ) {
+    return { outcome: "unrecognised", kind: "card.existence" };
+  }
+
+  // 区间的两头指的是时刻。指到一条已经不在的时刻上，这一条就无处可落。
+  const now = work.cardExistence(cardKind, cardId);
+  const landed = endpointExists(from, work) && endpointExists(until, work);
+  if (!exists(base) || now === undefined || !landed) {
+    return structuralMissing("card.existence", {}, payload, work);
+  }
+
+  const patch: { existsFrom?: string | null; existsUntil?: string | null } = {};
+  if (hasFrom) patch.existsFrom = from ?? null;
+  if (hasUntil) patch.existsUntil = until ?? null;
+
+  const drift =
+    hasFrom && (idOrNull(base, "exists_from") ?? null) !== now.existsFrom
+      ? labelOf("exists_from")
+      : hasUntil && (idOrNull(base, "exists_until") ?? null) !== now.existsUntil
+        ? labelOf("exists_until")
+        : null;
+
+  return structuralVerdict(
+    "card.existence",
+    // `merge` 那一支也不读 `target`；递一个空的进去，这一层就连「顺手读回 AI 自报的
+    // 那个 kind」这条路都没有。
+    {},
+    payload,
+    { exists_from: now.existsFrom, exists_until: now.existsUntil },
+    work,
+    drift,
+    { to: "cardExistence", cardKind, id: cardId, patch },
+  );
+}
+
+/**
+ * `time.point.add` —— 在某个位置插一条新时刻。
+ *
+ * §7.1 里唯一一条 `target` 指的是**一个位置**、不是一个实体的。所以它的判据就是
+ * **落点还在不在**：在 → `ready`（「前」那一侧每一行都是空的，因为它本来就还不存在），
+ * 不在 → `missing`。
+ *
+ * **不为了凑对称造一条空记录**（§8.8 末段）：现值那一侧递进去的是 `{}`，不是一条编出来
+ * 的「新时刻现在的样子」。
+ *
+ * 它也没有漂移可言：`base.siblings` 记的是提议那会儿那一层有谁，**这一层不读它**——
+ * 「旁边多了一条时刻」不是「作者动过你要改的那样东西」，拿它判漂移，作者每加一条时刻
+ * 就会让一批还没采纳的提议集体喊冲突。
+ */
+function assessTimePointAdd(
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const title = str(payload, "title");
+  const parentId = idOrNull(target, "parent_id");
+  const afterId = idOrNull(target, "after_id");
+  if (title === null || title === "" || parentId === undefined || afterId === undefined) {
+    return { outcome: "unrecognised", kind: "time.point.add" };
+  }
+
+  if (!landingExists(parentId, afterId, work)) {
+    return structuralMissing("time.point.add", target, payload, work);
+  }
+
+  return structuralVerdict("time.point.add", target, payload, {}, work, null, {
+    to: "timePointAdd",
+    parentId,
+    afterId,
+    title,
+    description: str(payload, "description") ?? "",
+  });
+}
+
+/* ==========================================================================
  * 注册表：「这条提议是哪一类」全仓只在这一处分岔
  * ========================================================================== */
 
-/** `locate` 的回答：这一条落在作品的哪一格上、那一格现在是什么。`FoldWhere` 见下。 */
-type ChangeSpot = { key: string; where: FoldWhere; current: string };
+/**
+ * `locate` 的回答：这一条落在作品的哪一格上、那一格现在是什么。`FoldWhere` 见下。
+ *
+ * 两族各有各的「那一格现在是什么」：文本族是**一段字**，结构族是**一条记录**。
+ * `key` 两族同义——同一个 `key` 的若干条会被折叠层合成面板上的一处。
+ */
+export type TextSpot = { of: "text"; key: string; where: FoldWhere; current: string };
+
+/**
+ * `group` 定的是这一处**肯不肯和别人合**（§8.4 规则 4）。
+ *
+ * `"shared"`：同一个 `key` 的都归一处——同一条时刻的改名与挪动在面板上是一处。
+ * `"own"`：`time.point.add` 用的那一档，折叠层会把条目 id 缀进键里，于是它永远自成一处。
+ * 两条 `add` 是两条**不同的新时刻**，把它们叠在一起会合出一条谁也没提议过的记录。
+ */
+export type StructuralSpot = {
+  of: "structural";
+  key: string;
+  group: "shared" | "own";
+  where: FoldWhere;
+  /** 那条记录的现值，键照 §7.1 那张表——和 `base`、和 `merge` 的两个实参同名。 */
+  record: Record<string, unknown>;
+};
+
+type ChangeSpot = TextSpot | StructuralSpot;
 
 /**
  * 一个 change kind 在这一层要提供的三件事。
@@ -389,8 +1062,13 @@ type ChangeSpot = { key: string; where: FoldWhere; current: string };
  * 但**没有任何东西保证三处认得的是同一批**：漏掉一处，那一种 kind 会在清单里判得
  * 好好的、在合并视图里安静地消失。收成一张表之后，「加一种 kind」是加一行，
  * 「这一种少写了一件事」是编译错误。
+ *
+ * `shape` 是族别（§8.2），也是这条编译期保证在两族之下继续成立的办法：
+ * 一行写了 `shape: "text"` 就必须给 `land`、且**不许**给 `merge`，反之亦然。
+ * 把某一行的 `shape` 改掉而不改它那两格，是编译错误，不是运行期悄悄少做一件事。
  */
-type ChangeKindSpec = {
+type TextKindSpec = {
+  shape: "text";
   /** 判定层：这一条对着作者当前的作品是什么情形。 */
   assess: (
     target: Record<string, unknown>,
@@ -417,8 +1095,41 @@ type ChangeKindSpec = {
     target: Record<string, unknown>,
     base: Record<string, unknown>,
     work: WorkText,
-  ) => ChangeSpot | null;
+  ) => TextSpot | null;
 };
+
+/**
+ * 结构族那一行的三格。第二格是 `merge` 而不是 `land`：改的是一条记录的几个字段，
+ * 不是一段字里的一截（§8.1 那三堵墙）。
+ */
+type StructuralKindSpec = {
+  shape: "structural";
+  assess: (
+    target: Record<string, unknown>,
+    payload: Record<string, unknown>,
+    base: Record<string, unknown>,
+    work: WorkText,
+  ) => ChangeVerdict;
+  /**
+   * 单步叠加：把 `payload` 叠到**这一份记录**上。
+   *
+   * 和文本族的 `land` 同一条界线——**拿不到 `work`，也拿不到 `base`**。正文是
+   * `contracts/structural-change-cases.json`，后端 `structural_change.py` 读的是同一份，
+   * 那边也只有这三样。
+   */
+  merge: (
+    target: Record<string, unknown>,
+    payload: Record<string, unknown>,
+    before: Record<string, unknown>,
+  ) => MergeResult;
+  locate: (
+    target: Record<string, unknown>,
+    base: Record<string, unknown>,
+    work: WorkText,
+  ) => StructuralSpot | null;
+};
+
+type ChangeKindSpec = TextKindSpec | StructuralKindSpec;
 
 /**
  * **全仓唯一一处「这条提议是哪一类」的分岔。**
@@ -439,19 +1150,20 @@ type ChangeKindSpec = {
 const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
   [
     "text.replace",
-    { assess: assessTextReplace, land: landTextReplaceStep, locate: locateChapter },
+    { shape: "text", assess: assessTextReplace, land: landTextReplaceStep, locate: locateChapter },
   ],
   [
     "text.insert",
-    { assess: assessTextInsert, land: landTextInsertStep, locate: locateChapter },
+    { shape: "text", assess: assessTextInsert, land: landTextInsertStep, locate: locateChapter },
   ],
   [
     "plan.node.body",
-    { assess: assessNodeBody, land: landNodeBodyStep, locate: locateNodeBody },
+    { shape: "text", assess: assessNodeBody, land: landNodeBodyStep, locate: locateNodeBody },
   ],
   [
     "card.description",
     {
+      shape: "text",
       // 这两处 `target` 不传进去是**故意的**：认哪张卡、改哪一刻，全部只看 `base`
       // （理由见 `assessCardDescription` 和 `locateCardDescription`）。签名上就拿不到，
       // 才不会有人顺手把 AI 自报的那个 `kind` 读回去。`land` 那一支相反——见上面。
@@ -460,7 +1172,95 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
       locate: (_target, base, work) => locateCardDescription(base, work),
     },
   ],
+  [
+    "time.point.rename",
+    {
+      shape: "structural",
+      assess: assessTimePointRename,
+      merge: mergeTimePointRename,
+      locate: locateTimePoint,
+    },
+  ],
+  [
+    "time.point.move",
+    {
+      shape: "structural",
+      assess: assessTimePointMove,
+      merge: mergeTimePointMove,
+      locate: locateTimePoint,
+    },
+  ],
+  [
+    "time.point.remove",
+    {
+      shape: "structural",
+      assess: assessTimePointRemove,
+      merge: mergeTimePointRemove,
+      locate: locateTimePoint,
+    },
+  ],
+  [
+    "card.existence",
+    {
+      shape: "structural",
+      // 和 `card.description` 那一行同一个道理：认哪张卡只看 `base`，签名上就拿不到
+      // AI 自报的 `target.kind`。
+      assess: (_target, payload, base, work) => assessCardExistence(payload, base, work),
+      merge: mergeCardExistence,
+      locate: (_target, base, work) => locateCardExistence(base, work),
+    },
+  ],
+  [
+    "time.point.add",
+    {
+      shape: "structural",
+      assess: assessTimePointAdd,
+      merge: mergeTimePointAdd,
+      locate: locateTimePointAdd,
+    },
+  ],
 ]);
+
+/**
+ * 一个 kind 是哪一族，表说了算。折叠层拿它分岔，**因此那一层也不认识任何 kind 的名字**。
+ * 表里没有 → `undefined`，那是「我暂时不认识」，不是某一族的缺省。
+ */
+export function shapeOf(kind: string): ChangeKindSpec["shape"] | undefined {
+  return CHANGE_KINDS.get(kind)?.shape;
+}
+
+/**
+ * 表里现在有哪些 kind、各是哪一族。
+ *
+ * 导出它是为了让「两张表对不上」这件事有人核：`PROPOSED_KEY` 与
+ * `contracts/structural-change-cases.json` 都是**按 kind 逐行**和这张表配对的，
+ * 而 kind 的名字只写在这张表的键上。测试拿它逐行核，不再自己抄一份名单。
+ */
+export function changeKinds(): { kind: string; shape: ChangeKindSpec["shape"] }[] {
+  return [...CHANGE_KINDS].map(([kind, spec]) => ({ kind, shape: spec.shape }));
+}
+
+/**
+ * 结构族的合并入口，对应文本族的 `transform`。`contracts/structural-change-cases.json`
+ * 钉的就是这个函数的行为，后端 `structural_change.py` 读同一份。
+ *
+ * 表里没有、或者那一行是文本族 → `unrecognised`。**文本族的 kind 走到这里也是
+ * `unrecognised`**，反过来也一样（见 `landChange`）：两族的机器不互相兜底，
+ * 一条提议只可能被它自己那一族处理。
+ */
+export function mergeChange(
+  kind: string,
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  before: Record<string, unknown>,
+): MergeResult {
+  const spec = CHANGE_KINDS.get(kind);
+  if (spec === undefined || spec.shape !== "structural") return { skip: "unrecognised" };
+  // §8.4 规则 3：这一组前面已经有一条删除，排在它后面的一律落不下去。
+  // 少了这一句，屏幕上就会合出「删了它，然后给它改名」这种自相矛盾的结果。
+  if (before["removed"] === true) return { skip: "removed" };
+  return spec.merge(target, payload, before);
+}
 
 /**
  * 唯一的导出入口。分流查的是 `CHANGE_KINDS`，**这个函数体里不出现任何 kind 的名字**。
@@ -486,10 +1286,19 @@ export function assess(item: ChangeItemView, work: WorkText): ChangeVerdict {
 /**
  * 提议文本存在 `payload` 的哪个键下。
  *
- * 四条判定各读各的键：`text.replace` / `text.insert` 读 `text`（`:155`、`:215`），
- * `plan.node.body` / `card.description` 读 `description`（`:244`、`:285`）。改写要装
+ * 四条判定各读各的键：`text.replace` / `text.insert` 读 `text`，
+ * `plan.node.body` / `card.description` 读 `description`。改写要装
  * 回**同一个键**，所以这张表和那四行必须一起改——写错键，存回后端的是一份判定读不到
  * 的 payload，这一条从此就成了「我暂时不认识」。
+ *
+ * **结构族不进这张表，这是想清楚之后的决定，不是漏了。** 这张表假设一条提议的
+ * payload 里有且只有一个「新样子」字段，作者改写就是改那一个字符串；结构族的 payload
+ * 是几个字段一起说的一件事（`time.point.move` 的 `parent_id` + `after_id`），没有
+ * 「那一个字符串」可以给作者改。给它硬编一个键，`withProposedText` 会把一条移动提议
+ * 写成半条。所以 `proposedText` 对结构 kind 返回 `null`，面板据此不摆「改一改」那条路。
+ *
+ * 「表少了一行」和「表多了一行」都不许默默存在：`changeKinds()` 把两族的名字都摊出来，
+ * 测试逐行核对——文本族每一行必须在这张表里，结构族每一行必须不在。
  */
 const PROPOSED_KEY: Record<string, string> = {
   "text.replace": "text",
@@ -721,6 +1530,12 @@ function landCardDescriptionStep(
 /**
  * 单步叠加的驱动：查 `CHANGE_KINDS`，把活交给那一行的 `land`。
  * **这个函数体里不出现任何 kind 的名字。** 表里没有的一律 `unrecognised`——不 throw。
+ *
+ * **结构族的 kind 走到这里也是 `unrecognised`**（和 `mergeChange` 拒收文本族对称）：
+ * 「把一条时刻的移动叠进一段正文」没有意义，这一层能给的只有「我不办这件事」。
+ * `contracts/change-transform-cases.json` 里 `unknown-kind/is-never-guessed-as-text`
+ * 那条用例仍然绿，而且理由比从前更强了：它当初是「表里没有这个名字」，现在是
+ * **「表里有它，但它不归这一层管」**。
  */
 function landChange(
   kind: string,
@@ -729,7 +1544,9 @@ function landChange(
   current: string,
 ): ChangeLanding {
   const spec = CHANGE_KINDS.get(kind);
-  if (spec === undefined) return { landed: false, reason: "unrecognised" };
+  if (spec === undefined || spec.shape !== "text") {
+    return { landed: false, reason: "unrecognised" };
+  }
   return spec.land(target, payload, current);
 }
 
@@ -754,7 +1571,12 @@ export type FoldWhere =
   | { to: "chapter"; chapterId: string }
   | { to: "node"; nodeId: string }
   /** `at` 见 `ChangeApply`：同一张卡的两个时刻是**两处**，不是一处。 */
-  | { to: "card"; cardKind: CardKind; id: string; at: string | null };
+  | { to: "card"; cardKind: CardKind; id: string; at: string | null }
+  /** 一条时刻本身。改名与挪动落在**同一格**上——那是同一条记录（§8.4 规则 1）。 */
+  | { to: "timePoint"; id: string }
+  | { to: "cardExistence"; cardKind: CardKind; id: string }
+  /** 新时刻落在一个**位置**上，不是一条记录；两条 `add` 永远是两格（§8.4 规则 4）。 */
+  | { to: "timePointAdd"; parentId: string | null; afterId: string | null };
 
 /**
  * 这一处里的一步。
@@ -762,18 +1584,43 @@ export type FoldWhere =
  * `before` 是**上一步叠完之后的中间态**，不是作者当前作品里的原文（§4.4）。
  * A2 是接着 A1 改出来的那一句提的；展开里如果给 A2 显示原始的 T，那一屏就是在
  * 说谎——作者会以为 A2 是对着他现在看得见的字提的。
+ *
+ * 结构族同理，只是「中间态」是一条记录的中间态：同一条时刻先改名再挪动，
+ * 第二步的「前」是改名之后的那份记录。两族各带自己的 `of`，读的人不用回头看是哪一格。
  */
-export type FoldStep = { itemId: string; before: string; after: string };
+export type TextFoldStep = { of: "text"; itemId: string; before: string; after: string };
+export type StructuralFoldStep = {
+  of: "structural";
+  itemId: string;
+  before: Fields;
+  after: Fields;
+};
+export type FoldStep = TextFoldStep | StructuralFoldStep;
 
 /** 一处：合起来的「前→后」，加上它是由哪几步、按什么顺序叠出来的。 */
-export type FoldSpot = {
+export type TextFoldSpot = {
+  of: "text";
   where: FoldWhere;
   before: string;
   after: string;
-  steps: FoldStep[];
+  steps: TextFoldStep[];
 };
+export type StructuralFoldSpot = {
+  of: "structural";
+  where: FoldWhere;
+  before: Fields;
+  after: Fields;
+  steps: StructuralFoldStep[];
+};
+export type FoldSpot = TextFoldSpot | StructuralFoldSpot;
 
-export type FoldSkipReason = "variants" | "drifted" | TransformSkipReason;
+/**
+ * `"removed"` 是结构族独有的一种没叠进去：**这一组前面有一条删除**（§8.4 规则 3）。
+ *
+ * 它加在这里而不是加进 `TransformSkipReason`：那三个名字与后端 `change_transform.py`
+ * 同名同义，是两侧共读的正文里的词，这一单不动它们。
+ */
+export type FoldSkipReason = "variants" | "drifted" | TransformSkipReason | MergeSkipReason;
 
 /** 没能叠进去的一条，和一句说得出口的理由。**没叠进去不等于作者不能采纳它。** */
 export type FoldSkip = { itemId: string; reason: FoldSkipReason; detail: string };
@@ -796,14 +1643,32 @@ type Region = {
 };
 
 /** 内部用：`order` 是提议顺序，合并两处时靠它把步骤排回作者提的那个次序。 */
-type OrderedStep = FoldStep & { order: number };
+type OrderedStep = TextFoldStep & { order: number };
 
-type Container = {
+type TextContainer = {
+  of: "text";
   where: FoldWhere;
   origin: string;
   text: string;
   regions: Region[];
 };
+
+/**
+ * 结构族的容器。`origin` 是这条记录**当前**的样子，`changed` 是已经叠上去的覆盖层。
+ *
+ * 「逐字段后来居上」在这里就是一句 `{ ...changed, ...overlay }`（§8.4 规则 2）：
+ * 后一笔改到的字段盖掉前一笔，没改到的原样留着。文本族那边靠区间，这边靠字段名——
+ * 两种「同一处」的判据不同是因为两种东西不同，不是两套写法。
+ */
+type StructuralContainer = {
+  of: "structural";
+  where: FoldWhere;
+  origin: Record<string, unknown>;
+  changed: Record<string, unknown>;
+  steps: StructuralFoldStep[];
+};
+
+type Container = TextContainer | StructuralContainer;
 
 /**
  * 「这一条要改哪一格」这一族：一个 kind 一个，回答的是作品里哪一格、那一格现在是什么。
@@ -817,12 +1682,12 @@ function locateChapter(
   target: Record<string, unknown>,
   _base: Record<string, unknown>,
   work: WorkText,
-): ChangeSpot | null {
+): TextSpot | null {
   const chapterId = str(target, "chapter_id");
   if (chapterId === null) return null;
   const current = work.chapters[chapterId];
   if (current === undefined) return null;
-  return { key: `chapter:${chapterId}`, where: { to: "chapter", chapterId }, current };
+  return { of: "text", key: `chapter:${chapterId}`, where: { to: "chapter", chapterId }, current };
 }
 
 /**
@@ -833,12 +1698,12 @@ function locateNodeBody(
   target: Record<string, unknown>,
   _base: Record<string, unknown>,
   work: WorkText,
-): ChangeSpot | null {
+): TextSpot | null {
   const nodeId = str(target, "id") ?? str(target, "node_id");
   if (nodeId === null) return null;
   const current = work.nodeBodies[nodeId];
   if (current === undefined) return null;
-  return { key: `node:${nodeId}`, where: { to: "node", nodeId }, current };
+  return { of: "text", key: `node:${nodeId}`, where: { to: "node", nodeId }, current };
 }
 
 /**
@@ -852,7 +1717,7 @@ function locateNodeBody(
 function locateCardDescription(
   base: Record<string, unknown>,
   work: WorkText,
-): ChangeSpot | null {
+): TextSpot | null {
   const cardKind = str(base, "kind");
   if (cardKind !== "concept" && cardKind !== "relation") return null;
   const id = str(base, "id");
@@ -864,7 +1729,81 @@ function locateCardDescription(
   // 的描述」会并成同一处，面板上显示成一个「前→后」——那是两处互不相干的改动，
   // 并起来是在说谎。`@` 后面接空串就是初始那一份。
   const key = `card:${cardDescriptionKey(cardKind, id)}@${at ?? ""}`;
-  return { key, where: { to: "card", cardKind, id, at }, current };
+  return { of: "text", key, where: { to: "card", cardKind, id, at }, current };
+}
+
+/**
+ * 三种时刻改动**共用这一个**：改名、挪动、删除落的是同一条记录，所以是同一格
+ * （§8.4 规则 1）。分组键里只有记录的 id，**没有 kind**——把 kind 缀进去，
+ * 同一条时刻的改名与挪动就会在面板上裂成两处，作者看到的是「这条时刻有两件事」，
+ * 而实际上只有一条时刻被动了。
+ *
+ * 它读 `target.id` 而不是 `base`：§7.1 那张表里，时刻三种的 `base` 记的是**它当时
+ * 长什么样**（`title`/`parent_id`/…），根本没有 id 这一格。这和 `card.description`
+ * 读 `base` 不冲突——那一层要防的是 AI 自报的 `kind` 认错卡的种类，而一条时刻 id
+ * 就是一条时刻 id，没有第二种解读。
+ */
+function locateTimePoint(
+  target: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): StructuralSpot | null {
+  const id = str(target, "id");
+  if (id === null || id === "") return null;
+  const now = work.timePoint(id);
+  if (now === undefined) return null;
+  return {
+    of: "structural",
+    key: `time:${id}`,
+    group: "shared",
+    where: { to: "timePoint", id },
+    record: timePointRecord(now),
+  };
+}
+
+/** 在场区间：认哪张卡只看 `base`，与 `locateCardDescription` 同一条理由。 */
+function locateCardExistence(
+  base: Record<string, unknown>,
+  work: WorkText,
+): StructuralSpot | null {
+  const cardKind = str(base, "kind");
+  if (cardKind !== "concept" && cardKind !== "relation") return null;
+  const id = str(base, "id");
+  if (id === null) return null;
+  const now = work.cardExistence(cardKind, id);
+  if (now === undefined) return null;
+  return {
+    of: "structural",
+    key: `exists:${cardDescriptionKey(cardKind, id)}`,
+    group: "shared",
+    where: { to: "cardExistence", cardKind, id },
+    record: { exists_from: now.existsFrom, exists_until: now.existsUntil },
+  };
+}
+
+/**
+ * 新时刻落在一个**位置**上。`group: "own"` 是 §8.4 规则 4：两条 `add` 就算落点一样
+ * 也是**两条不同的新时刻**，叠在一起会合出一条谁也没提议过的记录（甲的标题配乙的描述）。
+ *
+ * `record` 是空的，这是有意的（§8.8 末段）：它还不存在，「它现在是什么样」没有答案。
+ * 于是面板上「前」那一侧每一行都是空的——不是编一条空记录出来凑对称。
+ */
+function locateTimePointAdd(
+  target: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): StructuralSpot | null {
+  const parentId = idOrNull(target, "parent_id");
+  const afterId = idOrNull(target, "after_id");
+  if (parentId === undefined || afterId === undefined) return null;
+  if (!landingExists(parentId, afterId, work)) return null;
+  return {
+    of: "structural",
+    key: `add:${parentId ?? ""}@${afterId ?? ""}`,
+    group: "own",
+    where: { to: "timePointAdd", parentId, afterId },
+    record: {},
+  };
 }
 
 /**
@@ -909,7 +1848,7 @@ function toOrigin(regions: Region[], pos: number): number {
  * **重叠或相邻**。相邻也算，是因为 A2 常常是紧接着 A1 改出来的那句话往下写的，
  * 中间一个作者原来的字都没有；把它算成第二处，屏幕上就会出现两行讲同一句话。
  */
-function stackOn(container: Container, landing: Landed, itemId: string, order: number): void {
+function stackOn(container: TextContainer, landing: Landed, itemId: string, order: number): void {
   const { start, removed, inserted } = landing;
   const delta = inserted - removed;
   const until = start + removed;
@@ -942,6 +1881,7 @@ function stackOn(container: Container, landing: Landed, itemId: string, order: n
   }
 
   steps.push({
+    of: "text",
     itemId,
     order,
     before: container.text.slice(lo, hi),
@@ -952,6 +1892,14 @@ function stackOn(container: Container, landing: Landed, itemId: string, order: n
 
   container.text = landing.text;
   container.regions = kept;
+}
+
+/** 结构族那两种没叠进去，各有一句说得出口的话。 */
+function mergeSkipDetail(reason: MergeSkipReason): string {
+  if (reason === "removed") {
+    return "这一组前面有一条删除，排在它后面的改动落不下去";
+  }
+  return "这一条的形状我暂时不认识";
 }
 
 function skipDetail(landing: Exclude<ChangeLanding, Landed>): string {
@@ -984,8 +1932,11 @@ function skipDetail(landing: Exclude<ChangeLanding, Landed>): string {
  * 作者当前的作品当然找不到——那正是 §4.7 要在面板上解释清楚的情形，不是叠不上去。
  */
 export function foldChanges(items: ChangeItemView[], work: WorkText): Fold {
-  const containers = new Map<string, Container>();
-  const appeared: string[] = [];
+  // 两族各一张容器表：一格要么装一段字、要么装一条记录，没有第三种。`appeared` 存的是
+  // 容器本身而不是键，于是「第一次出现的先摆」这件事在两族之间也是一个顺序。
+  const textContainers = new Map<string, TextContainer>();
+  const structuralContainers = new Map<string, StructuralContainer>();
+  const appeared: Container[] = [];
   const skipped: FoldSkip[] = [];
   let order = 0;
 
@@ -1020,14 +1971,28 @@ export function foldChanges(items: ChangeItemView[], work: WorkText): Fold {
       continue;
     }
 
-    // 形状先判、容器后找：「这条提议认不认得」由 `kind`/`target`/`payload` 说了算，
-    // 跟那一章在不在作品里没关系。后端 `_merged_work` 是反过来的（先找容器，找不到
-    // 就报 `missing`），差别只在一种 `propose_*` 发不出来的畸形 target 上，且两边都是
-    // 不叠——回执里记了这一处。
-    const shape = landChange(item.kind, target, payload, "");
-    if (!shape.landed && shape.reason === "unrecognised") {
-      skipped.push({ itemId: item.id, reason: "unrecognised", detail: skipDetail(shape) });
+    // 分族：查的是表里那一行的 `shape`，**这里不出现任何 kind 的名字**。
+    // 表里没有 → 「我暂时不认识」，和从前 `landChange` 走到底的那一条同一句话。
+    const family = shapeOf(item.kind);
+    if (family === undefined) {
+      skipped.push({
+        itemId: item.id,
+        reason: "unrecognised",
+        detail: skipDetail({ landed: false, reason: "unrecognised" }),
+      });
       continue;
+    }
+
+    if (family === "text") {
+      // 形状先判、容器后找：「这条提议认不认得」由 `kind`/`target`/`payload` 说了算，
+      // 跟那一章在不在作品里没关系。后端 `_merged_work` 是反过来的（先找容器，找不到
+      // 就报 `missing`），差别只在一种 `propose_*` 发不出来的畸形 target 上，且两边都是
+      // 不叠——回执里记了这一处。
+      const shape = landChange(item.kind, target, payload, "");
+      if (!shape.landed && shape.reason === "unrecognised") {
+        skipped.push({ itemId: item.id, reason: "unrecognised", detail: skipDetail(shape) });
+        continue;
+      }
     }
 
     const spot = locate(item.kind, target, base, work);
@@ -1040,36 +2005,98 @@ export function foldChanges(items: ChangeItemView[], work: WorkText): Fold {
       continue;
     }
 
-    let container = containers.get(spot.key);
-    if (container === undefined) {
-      container = { where: spot.where, origin: spot.current, text: spot.current, regions: [] };
-      containers.set(spot.key, container);
-      appeared.push(spot.key);
-    }
+    if (spot.of === "text") {
+      let container = textContainers.get(spot.key);
+      if (container === undefined) {
+        container = {
+          of: "text",
+          where: spot.where,
+          origin: spot.current,
+          text: spot.current,
+          regions: [],
+        };
+        textContainers.set(spot.key, container);
+        appeared.push(container);
+      }
 
-    const landing = landChange(item.kind, target, payload, container.text);
-    if (!landing.landed) {
-      skipped.push({ itemId: item.id, reason: landing.reason, detail: skipDetail(landing) });
+      const landing = landChange(item.kind, target, payload, container.text);
+      if (!landing.landed) {
+        skipped.push({ itemId: item.id, reason: landing.reason, detail: skipDetail(landing) });
+        continue;
+      }
+      stackOn(container, landing, item.id, order);
+      order += 1;
       continue;
     }
-    stackOn(container, landing, item.id, order);
+
+    // §8.4 规则 4：`group: "own"` 的那一档把条目 id 缀进键里，于是它永不与任何东西同组。
+    const key = spot.group === "own" ? `${spot.key}#${item.id}` : spot.key;
+    let container = structuralContainers.get(key);
+    if (container === undefined) {
+      container = {
+        of: "structural",
+        where: spot.where,
+        origin: spot.record,
+        changed: {},
+        steps: [],
+      };
+      structuralContainers.set(key, container);
+      appeared.push(container);
+    }
+
+    // 「前」是**这一格叠到目前为止的样子**，不是作者作品里的原值——和文本族的
+    // `container.text` 是同一件事，只是这边按字段叠。
+    const before = { ...container.origin, ...container.changed };
+    const outcome = mergeChange(item.kind, target, payload, before);
+    if ("skip" in outcome) {
+      skipped.push({
+        itemId: item.id,
+        reason: outcome.skip,
+        detail: mergeSkipDetail(outcome.skip),
+      });
+      continue;
+    }
+
+    const overlay = overlayOf(before, outcome.merged);
+    const faces = facesOf(before, overlay, work);
+    container.steps.push({
+      of: "structural",
+      itemId: item.id,
+      before: faces.before,
+      after: faces.after,
+    });
+    container.changed = { ...container.changed, ...overlay };
     order += 1;
   }
 
   const spots: FoldSpot[] = [];
-  for (const key of appeared) {
-    const container = containers.get(key);
-    if (container === undefined) continue;
-    for (const region of container.regions) {
-      spots.push({
-        where: container.where,
-        before: container.origin.slice(region.originStart, region.originEnd),
-        after: container.text.slice(region.start, region.end),
-        steps: [...region.steps]
-          .sort((left, right) => left.order - right.order)
-          .map(({ itemId, before, after }) => ({ itemId, before, after })),
-      });
+  for (const container of appeared) {
+    if (container.of === "text") {
+      for (const region of container.regions) {
+        spots.push({
+          of: "text",
+          where: container.where,
+          before: container.origin.slice(region.originStart, region.originEnd),
+          after: container.text.slice(region.start, region.end),
+          steps: [...region.steps]
+            .sort((left, right) => left.order - right.order)
+            .map(({ itemId, before, after }) => ({ of: "text" as const, itemId, before, after })),
+        });
+      }
+      continue;
     }
+    // 一条都没叠进去的容器不出现在面板上：它是「locate 认得这一格、但那一条落不下去」
+    // 留下的空壳，摆出来会是一处没有任何变化的「前→后」。文本族天然如此（`regions`
+    // 是空的），这一句是把结构族对齐到同一条。
+    if (container.steps.length === 0) continue;
+    const faces = facesOf(container.origin, container.changed, work);
+    spots.push({
+      of: "structural",
+      where: container.where,
+      before: faces.before,
+      after: faces.after,
+      steps: container.steps,
+    });
   }
   return { spots, skipped };
 }

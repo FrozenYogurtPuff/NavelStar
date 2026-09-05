@@ -3,16 +3,21 @@ import type { ChangeItemView } from "./api/writes";
 import {
   applyAtOccurrence,
   assess,
+  changeKinds,
   foldChanges,
+  mergeChange,
   proposedText,
   transform,
   withProposedText,
+  type TimePointNow,
   type WorkText,
 } from "./changeList";
 // 合同正文，不是 fixture：仓库根的 `contracts/` 下那一份，后端读的是同一个文件。
 // `?raw` 而非 JSON import——tsconfig 没开 resolveJsonModule，而 vite/client 已经把
 // `*?raw` 声明成 string，不必为了读一份用例表去动编译配置（`model.test.ts` 同法）。
 import transformRaw from "../../contracts/change-transform-cases.json?raw";
+// 结构族那一张：`merge(kind, target, payload, before)` 的唯一规格，后端读同一份。
+import structuralRaw from "../../contracts/structural-change-cases.json?raw";
 
 /**
  * 判定层的测试。这一层是纯函数，所以这里喂的全是字面量——不造 `Work`、不挂组件、
@@ -39,7 +44,14 @@ function item(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
 }
 
 function work(overrides: Partial<WorkText> = {}): WorkText {
-  return { chapters: {}, nodeBodies: {}, cardTextAt: () => undefined, ...overrides };
+  return {
+    chapters: {},
+    nodeBodies: {},
+    cardTextAt: () => undefined,
+    timePoint: () => undefined,
+    cardExistence: () => undefined,
+    ...overrides,
+  };
 }
 
 /**
@@ -98,8 +110,11 @@ describe("判定 · 不许整章比对", () => {
 
     expect(verdict).toMatchObject({
       outcome: "ready",
-      current: "第二段有锚点在这里，收尾。",
-      proposed: "第二段有换成这一句，收尾。",
+      detail: {
+        of: "text",
+        current: "第二段有锚点在这里，收尾。",
+        proposed: "第二段有换成这一句，收尾。",
+      },
     });
   });
 });
@@ -120,8 +135,11 @@ describe("判定 · 段落规则真的会咬", () => {
     expect(verdict).toMatchObject({
       outcome: "drifted",
       // 并排 diff 要有两边；`apply` 还得在，§4.3 的「仍然应用」那条路要靠它。
-      current: "第二段改写过了，锚点在这里，另换一个收尾。",
-      proposed: "第二段改写过了，换成这一句，另换一个收尾。",
+      detail: {
+        of: "text",
+        current: "第二段改写过了，锚点在这里，另换一个收尾。",
+        proposed: "第二段改写过了，换成这一句，另换一个收尾。",
+      },
       apply: { to: "chapter", chapterId: "c1" },
     });
   });
@@ -151,7 +169,10 @@ describe("判定 · 找不到就说找不到", () => {
       work({ chapters: { c1: "作者把那一句整段删了。" } }),
     );
 
-    expect(verdict).toEqual({ outcome: "missing", proposed: "换成这一句" });
+    expect(verdict).toEqual({
+      outcome: "missing",
+      detail: { of: "text", proposed: "换成这一句" },
+    });
   });
 
   it("offers no landing spot even when a near-miss is sitting right there", () => {
@@ -248,8 +269,11 @@ describe("判定 · 另外三种 kind 的「已变」", () => {
 
     expect(verdict).toEqual({
       outcome: "ready",
-      current: "原本的一章。",
-      proposed: "原本的一章。追加这一句。",
+      detail: {
+        of: "text",
+        current: "原本的一章。",
+        proposed: "原本的一章。追加这一句。",
+      },
       apply: { to: "chapter", chapterId: "c1", text: "原本的一章。追加这一句。" },
     });
   });
@@ -263,8 +287,11 @@ describe("判定 · 另外三种 kind 的「已变」", () => {
 
     expect(verdict).toMatchObject({
       outcome: "drifted",
-      current: "作者重写过的一章。",
-      proposed: "作者重写过的一章。追加这一句。",
+      detail: {
+        of: "text",
+        current: "作者重写过的一章。",
+        proposed: "作者重写过的一章。追加这一句。",
+      },
       apply: { to: "chapter", chapterId: "c1", text: "作者重写过的一章。追加这一句。" },
     });
   });
@@ -283,8 +310,11 @@ describe("判定 · 另外三种 kind 的「已变」", () => {
 
     expect(verdict).toEqual({
       outcome: "drifted",
-      current: "作者后来改过的正文。",
-      proposed: "改后的正文。",
+      detail: {
+        of: "text",
+        current: "作者后来改过的正文。",
+        proposed: "改后的正文。",
+      },
       changedField: "正文",
       apply: { to: "node", nodeId: "n1", body: "改后的正文。" },
     });
@@ -303,8 +333,11 @@ describe("判定 · 另外三种 kind 的「已变」", () => {
 
     expect(verdict).toEqual({
       outcome: "drifted",
-      current: "作者后来改过的描述。",
-      proposed: "改后的描述。",
+      detail: {
+        of: "text",
+        current: "作者后来改过的描述。",
+        proposed: "改后的描述。",
+      },
       changedField: "描述",
       apply: { to: "card", cardKind: "concept", id: "k1", at: null, description: "改后的描述。" },
     });
@@ -345,8 +378,11 @@ describe("判定 · 另外三种 kind 的「已变」", () => {
 
     expect(verdict).toEqual({
       outcome: "ready",
-      current: "提议那一刻的描述。",
-      proposed: "改后的描述。",
+      detail: {
+        of: "text",
+        current: "提议那一刻的描述。",
+        proposed: "改后的描述。",
+      },
       apply: { to: "card", cardKind: "relation", id: "rel1", at: null, description: "改后的描述。" },
     });
   });
@@ -378,8 +414,11 @@ describe("判定 · 另外三种 kind 的「已变」", () => {
 
     expect(verdict).toEqual({
       outcome: "ready",
-      current: "t3 那一刻的描述。",
-      proposed: "改后的描述。",
+      detail: {
+        of: "text",
+        current: "t3 那一刻的描述。",
+        proposed: "改后的描述。",
+      },
       // 采纳要落回**同一刻**：比的是 t3 那份，写的也必须是 t3 那份。
       apply: { to: "card", cardKind: "concept", id: "k1", at: "t3", description: "改后的描述。" },
     });
@@ -704,8 +743,8 @@ describe("叠加 · 展开里每一条的「前」是上一步的中间态", () 
     );
 
     expect(fold.spots[0].steps).toEqual([
-      { itemId: "a1", before: "甲乙丙", after: "丁戊己" },
-      { itemId: "a2", before: "丁戊己", after: "庚辛壬" },
+      { of: "text", itemId: "a1", before: "甲乙丙", after: "丁戊己" },
+      { of: "text", itemId: "a2", before: "丁戊己", after: "庚辛壬" },
     ]);
   });
 
@@ -806,8 +845,10 @@ describe("叠加 · 叠不上就说出来，不猜也不炸", () => {
 
   it("says unrecognised for a kind it has never seen, and does not throw", () => {
     // 一条认不出不该让整屏白掉，也不许默默当正文处理。
+    // `time.point.merge`（把两条时刻并成一条）是**还没有的**一种：波 C 加完五种结构
+    // kind 之后，这里必须换一个真的不在表里的名字，否则这条守卫就自己失效了。
     const fold = foldChanges(
-      [item({ id: "x1", kind: "time.point.rename", target: { time_id: "t1" }, payload: { title: "初雪那夜" } })],
+      [item({ id: "x1", kind: "time.point.merge", target: { time_id: "t1" }, payload: { into: "t2" } })],
       work({ chapters: { c1: CHAPTER } }),
     );
 
@@ -903,8 +944,11 @@ describe("注册表 · 三个入口认的是同一张表", () => {
     // 判据 R1 的第一条。表里没有这一行时，这里会变成「我暂时不认识」。
     expect(assess(cardItem(), CARD_WORK())).toEqual({
       outcome: "ready",
-      current: "原来的描述。",
-      proposed: "改后的描述。",
+      detail: {
+        of: "text",
+        current: "原来的描述。",
+        proposed: "改后的描述。",
+      },
       apply: {
         to: "card",
         cardKind: "concept",
@@ -947,8 +991,11 @@ describe("注册表 · 三个入口认的是同一张表", () => {
     // 判据 R2 的第一条。
     expect(assess(nodeItem(), NODE_WORK())).toEqual({
       outcome: "ready",
-      current: "原来的正文。",
-      proposed: "新正文。",
+      detail: {
+        of: "text",
+        current: "原来的正文。",
+        proposed: "新正文。",
+      },
       apply: { to: "node", nodeId: "n1", body: "新正文。" },
     });
   });
@@ -972,24 +1019,29 @@ describe("注册表 · 三个入口认的是同一张表", () => {
   });
 
   it("says 我暂时不认识 at all three doors for a kind the table has never heard of", () => {
-    // 判据 R3。`time.point.rename` 是波 C 要加的五种之一，现在还不在表里。查不到时
+    // 判据 R3。`time.point.merge`（把两条时刻并成一条）是表里**没有**的一种——
+    // 波 C 之前这里写的是 `time.point.rename`，那五种进表以后它就成了熟人，
+    // 这条守卫会自己失效，所以换成一个真的不在表里的名字。查不到时
     // **三个入口都得把这件事说出口**，一个都不许 throw：一条认不出的条目让整块面板
     // 白屏，作者连别的几条都看不见了。
     const stranger = item({
       id: "x1",
-      kind: "time.point.rename",
+      kind: "time.point.merge",
       target: { time_id: "t1" },
-      payload: { title: "初雪那夜" },
+      payload: { into: "t2" },
       base: { exists: true, id: "t1", title: "那一夜" },
     });
 
     expect(assess(stranger, work({ chapters: { c1: CHAPTER } }))).toEqual({
       outcome: "unrecognised",
-      kind: "time.point.rename",
+      kind: "time.point.merge",
     });
-    expect(transform("time.point.rename", { time_id: "t1" }, { title: "初雪那夜" }, "那一夜")).toEqual(
-      { skip: "unrecognised" },
-    );
+    expect(transform("time.point.merge", { time_id: "t1" }, { into: "t2" }, "那一夜")).toEqual({
+      skip: "unrecognised",
+    });
+    expect(mergeChange("time.point.merge", { time_id: "t1" }, { into: "t2" }, {})).toEqual({
+      skip: "unrecognised",
+    });
 
     const fold = foldChanges([stranger], work({ chapters: { c1: CHAPTER } }));
     expect(fold.spots).toEqual([]);
@@ -1054,6 +1106,573 @@ describe("注册表 · 三个入口认的是同一张表", () => {
         outcome: "unrecognised",
         kind,
       });
+    }
+  });
+});
+
+/* ==========================================================================
+ * 结构族：改的不是一段字，是一条记录
+ * ========================================================================== */
+
+/**
+ * 一小棵时间轴。`p1` 是个文件夹，`t1`/`t2` 在顶层顺排，`t3` 挂在 `p1` 底下。
+ *
+ * 缺省回 `undefined`（= 这条时刻查不到），理由与 `cardsAt` 一字不差：一个「安全」的
+ * 兜底值会让「这条时刻还在不在」永远成立，`missing` 那一支就再也测不出来了。
+ */
+function timeline(points: TimePointNow[]): WorkText["timePoint"] {
+  const table = new Map(points.map((one) => [one.id, one]));
+  return (id) => table.get(id);
+}
+
+function point(one: Partial<TimePointNow> & { id: string; title: string }): TimePointNow {
+  return { description: "", parentId: null, afterId: null, ...one };
+}
+
+const POINTS = [
+  point({ id: "p1", title: "第一章" }),
+  point({ id: "t1", title: "那一夜" }),
+  point({ id: "t2", title: "第二天", afterId: "t1" }),
+  point({ id: "t3", title: "第三刻", parentId: "p1", description: "他们分开了。" }),
+];
+
+/** 时间轴 + 一张在场区间从头到尾都没设限的概念卡。 */
+function timeWork(overrides: Partial<WorkText> = {}): WorkText {
+  return work({
+    timePoint: timeline(POINTS),
+    cardExistence: (kind, id) =>
+      kind === "concept" && id === "k1" ? { existsFrom: null, existsUntil: null } : undefined,
+    ...overrides,
+  });
+}
+
+/** 一条改 `t1` 标题的提议，`base` 默认对齐现值，好让 `assess` 说 `ready`。 */
+function renameItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "r1",
+    variantGroup: "g-r1",
+    kind: "time.point.rename",
+    target: { id: "t1" },
+    payload: { title: "初雪那夜" },
+    base: { exists: true, title: "那一夜", description: "" },
+    ...overrides,
+  });
+}
+
+/** 一条把 `t1` 挪进 `p1`、排在 `t3` 后面的提议。 */
+function moveItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "m1",
+    variantGroup: "g-m1",
+    kind: "time.point.move",
+    target: { id: "t1" },
+    payload: { parent_id: "p1", after_id: "t3" },
+    base: { exists: true, parent_id: null, after_id: null },
+    ...overrides,
+  });
+}
+
+function removeItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "d1",
+    variantGroup: "g-d1",
+    kind: "time.point.remove",
+    target: { id: "t1" },
+    payload: {},
+    base: { exists: true, title: "那一夜" },
+    ...overrides,
+  });
+}
+
+function existenceItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "e1",
+    variantGroup: "g-e1",
+    kind: "card.existence",
+    target: { kind: "concept", id: "k1" },
+    payload: { exists_from: "t2" },
+    base: { exists: true, kind: "concept", id: "k1", exists_from: null, exists_until: null },
+    ...overrides,
+  });
+}
+
+function addItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "n1",
+    variantGroup: "g-n1",
+    kind: "time.point.add",
+    target: { parent_id: "p1", after_id: "t3" },
+    payload: { title: "初雪那夜" },
+    base: { siblings: [{ id: "t3", title: "第三刻" }] },
+    ...overrides,
+  });
+}
+
+/** 结构族那一支的 `spot`。narrow 不过就直接炸——测试要的是那一族，不是「随便哪一处」。 */
+function structuralSpot(fold: ReturnType<typeof foldChanges>, index = 0) {
+  const spot = fold.spots[index];
+  if (spot === undefined || spot.of !== "structural") {
+    throw new Error(`第 ${index} 处不是结构族：${JSON.stringify(spot)}`);
+  }
+  return spot;
+}
+
+/** 结构族那一支的 `detail`（`ready` / `drifted` 共用）。 */
+function structuralDetail(verdict: ReturnType<typeof assess>) {
+  if (verdict.outcome !== "ready" && verdict.outcome !== "drifted") {
+    throw new Error(`不是 ready/drifted：${JSON.stringify(verdict)}`);
+  }
+  if (verdict.detail.of !== "structural") throw new Error("不是结构族的 detail");
+  return verdict.detail;
+}
+
+describe("结构族 · 判定摆的是字段，不是一句话", () => {
+  it("shows only the fields this proposal actually changes", () => {
+    // §3.3「只摆真的变了的字段」。一条只改标题的提议，屏幕上就该只有「标题」一行。
+    // 把整条记录摊出来（描述、上级、排在谁后面全列上、值还都一样），作者要在四行里
+    // 找出唯一变了的那一行——那不是「看得见」，那是把找差异的活推给了他。
+    const detail = structuralDetail(assess(renameItem(), timeWork()));
+
+    expect(Object.keys(detail.after)).toEqual(["title"]);
+    expect(detail.before).toEqual({ title: { label: "标题", value: "那一夜" } });
+    expect(detail.after).toEqual({ title: { label: "标题", value: "初雪那夜" } });
+  });
+
+  it("renders a 时刻 id as the 时刻 title, because the author does not know t3", () => {
+    // §3.3「`value` 是给人看的值」。一次移动的两个字段存的都是时刻 id。屏幕上摆
+    // `t3` 等于没说——作者从来没见过这些 id，他见过的是「第三刻」。
+    const detail = structuralDetail(assess(moveItem(), timeWork()));
+
+    expect(detail.after).toEqual({
+      parent_id: { label: "上级", value: "第一章" },
+      after_id: { label: "排在谁后面", value: "第三刻" },
+    });
+    // 顶层 / 排在最前那一头没有标题可渲染，摆 `null` 而不是编一个「无」出来：
+    // 那句话该由面板去说，判定层不替它挑措辞。
+    expect(detail.before).toEqual({
+      parent_id: { label: "上级", value: null },
+      after_id: { label: "排在谁后面", value: null },
+    });
+  });
+
+  it("shows a removal as one 整条 row, not as a record full of blanks", () => {
+    const detail = structuralDetail(assess(removeItem(), timeWork()));
+
+    expect(detail.before).toEqual({ removed: { label: "整条", value: "那一夜" } });
+    expect(detail.after).toEqual({ removed: { label: "整条", value: "删除" } });
+  });
+
+  it("hands 采纳 a session call, never a direct writes.ts route", () => {
+    // 规格 §6.7：一条都不许绕过 `session.*`。判定层这边能守的是**形状**——
+    // `apply` 里存的是 `afterId`，不是槽号：判定层没有兄弟顺序，也不许有。
+    const verdict = assess(moveItem(), timeWork());
+    if (verdict.outcome !== "ready") throw new Error("应当是 ready");
+
+    expect(verdict.apply).toEqual({
+      to: "timePointMove",
+      id: "t1",
+      parentId: "p1",
+      afterId: "t3",
+    });
+  });
+});
+
+describe("结构族 · 漂移是逐字段比 base 与现值", () => {
+  it("calls a move 已变 when the author already moved that 时刻 somewhere else", () => {
+    // 判据 6。提议那会儿 `t1` 在顶层（`base.parent_id === null`），现在作者自己把它
+    // 挪进了 `p1`。删掉 assess 里比 `parentId` 的那一句，这条就绿了——而屏幕上会
+    // 冒出一次「上级：第一章 → 第一章」的空改动，作者不会知道他动过这条时刻。
+    const moved = timeWork({
+      timePoint: timeline([...POINTS.filter((one) => one.id !== "t1"), point({ id: "t1", title: "那一夜", parentId: "p1", afterId: "t3" })]),
+    });
+    const verdict = assess(moveItem({ payload: { parent_id: null, after_id: "t2" } }), moved);
+
+    expect(verdict.outcome).toBe("drifted");
+    if (verdict.outcome !== "drifted") return;
+    expect(verdict.changedField).toBe("上级");
+  });
+
+  it("calls a move 已变 when only its place among its siblings moved", () => {
+    // 同一条判据的另一半：上级没变、只是排序变了。两句比较各守各的一半，
+    // 删掉任意一句都得有人红。
+    const reordered = timeWork({
+      timePoint: timeline([...POINTS.filter((one) => one.id !== "t1"), point({ id: "t1", title: "那一夜", afterId: "t2" })]),
+    });
+    const verdict = assess(moveItem({ base: { exists: true, parent_id: null, after_id: null } }), reordered);
+
+    expect(verdict.outcome).toBe("drifted");
+    if (verdict.outcome !== "drifted") return;
+    expect(verdict.changedField).toBe("排在谁后面");
+  });
+
+  it("does not cry drift over a field this proposal never touches", () => {
+    // 和文本族「比你要覆盖的那一段」同一条口径：一条只改标题的提议，作者自己改了
+    // 描述不算漂。整条记录比一遍的实现会在这里把一条本来能直接采纳的提议判成冲突。
+    const edited = timeWork({
+      timePoint: timeline([...POINTS.filter((one) => one.id !== "t1"), point({ id: "t1", title: "那一夜", description: "作者后来补的一段。" })]),
+    });
+
+    expect(assess(renameItem(), edited).outcome).toBe("ready");
+  });
+
+  it("never calls an add 已变 just because a sibling appeared next to it", () => {
+    // `base.siblings` 记的是提议那会儿那一层有谁，判定层**不读它**。拿它判漂移，
+    // 作者每加一条时刻就会让一批还没采纳的提议集体喊冲突。
+    expect(assess(addItem(), timeWork()).outcome).toBe("ready");
+  });
+});
+
+describe("结构族 · add 落在一个位置上，不造空记录", () => {
+  it("says 找不到 when the 时刻 it would sit after is gone", () => {
+    // 判据 8。落点里点名的那条时刻已经不在了——「插到它后面」就不再是一个位置。
+    // 删掉落点检查，这一条会一路走到 ready，采纳时算不出槽号，作者点下去什么也不发生。
+    const verdict = assess(addItem({ target: { parent_id: "p1", after_id: "t404" } }), timeWork());
+
+    expect(verdict.outcome).toBe("missing");
+  });
+
+  it("says 找不到 when the 时刻 it would sit after is on another layer", () => {
+    // `t2` 在顶层，落点却说「挂在 p1 底下、排在 t2 后面」。两句话凑不成一个位置——
+    // 只查「那条时刻还在不在」的实现会在这里绿，然后把新时刻插到一个谁也没指过的地方。
+    const verdict = assess(addItem({ target: { parent_id: "p1", after_id: "t2" } }), timeWork());
+
+    expect(verdict.outcome).toBe("missing");
+  });
+
+  it("offers no 前 side at all for a 找不到 add, instead of an invented blank record", () => {
+    // §8.8 末段：**不许为了凑对称造一条空记录**。它还不存在，「它现在是什么样」
+    // 就没有答案；摆一行空的出来，屏幕上是一条不存在的记录。
+    const verdict = assess(addItem({ target: { parent_id: "p1", after_id: "t404" } }), timeWork());
+    if (verdict.outcome !== "missing") throw new Error("前一条已经守了这个");
+    if (verdict.detail.of !== "structural") throw new Error("应当是结构族的 missing");
+
+    expect("before" in verdict.detail).toBe(false);
+    expect(verdict.detail.after).toEqual({
+      title: { label: "标题", value: "初雪那夜" },
+      parent_id: { label: "上级", value: "第一章" },
+      after_id: { label: "排在谁后面", value: "t404" },
+    });
+  });
+
+  it("puts every 前 row at null when the landing spot is still there", () => {
+    // §3.4：落点还在 → `ready`，`before` 一侧所有 `value` 是 `null`。
+    const detail = structuralDetail(assess(addItem(), timeWork()));
+
+    expect(Object.values(detail.before).map((one) => one.value)).toEqual([null, null, null]);
+    expect(detail.after.title).toEqual({ label: "标题", value: "初雪那夜" });
+  });
+});
+
+describe("结构族 · 一条时刻上的几笔是一处", () => {
+  it("shows a rename and a move of the same 时刻 as one place on the panel", () => {
+    // 判据 3（§8.4 规则 1）。分组键是**族别 + 被改记录的 id**，不是 kind 本身。
+    // 换成 `item.kind`，同一条时刻的改名与挪动会在面板上裂成两处，作者看到的是
+    // 「这条时刻有两件事」，而实际上只有一条时刻被动了一次。
+    const fold = foldChanges([renameItem(), moveItem()], timeWork());
+
+    expect(fold.skipped).toEqual([]);
+    expect(fold.spots).toHaveLength(1);
+    const spot = structuralSpot(fold);
+    expect(spot.where).toEqual({ to: "timePoint", id: "t1" });
+    expect(spot.steps.map((step) => step.itemId)).toEqual(["r1", "m1"]);
+    expect(Object.keys(spot.after).sort()).toEqual(["after_id", "parent_id", "title"]);
+  });
+
+  it("lets the later of two title changes win, and still shows both steps", () => {
+    // 判据 5（§8.4 规则 2）。A1、A2 都改标题 → 面板上一处、一个「前→后」、展开两步。
+    // 改成「先到为准」，`after` 会停在 A1 那个标题上，这一行当场红。
+    const fold = foldChanges(
+      [
+        renameItem({ id: "a1", variantGroup: "g-a1", payload: { title: "第一次改" } }),
+        renameItem({ id: "a2", variantGroup: "g-a2", payload: { title: "第二次改" } }),
+      ],
+      timeWork(),
+    );
+
+    expect(fold.skipped).toEqual([]);
+    expect(fold.spots).toHaveLength(1);
+    const spot = structuralSpot(fold);
+    expect(spot.before).toEqual({ title: { label: "标题", value: "那一夜" } });
+    expect(spot.after).toEqual({ title: { label: "标题", value: "第二次改" } });
+    expect(spot.steps).toHaveLength(2);
+  });
+
+  it("feeds each structural step the record the step before it produced", () => {
+    // 展开里第二步的「前」是**第一步叠完之后**的那份记录，不是作者现在看得见的原值。
+    // 给它显示原值就是在说谎——作者会以为第二笔是对着屏幕上的字提的。
+    const fold = foldChanges(
+      [
+        renameItem({ id: "a1", variantGroup: "g-a1", payload: { title: "第一次改" } }),
+        renameItem({ id: "a2", variantGroup: "g-a2", payload: { title: "第二次改" } }),
+      ],
+      timeWork(),
+    );
+    const spot = structuralSpot(fold);
+
+    expect(spot.steps[0].before).toEqual({ title: { label: "标题", value: "那一夜" } });
+    expect(spot.steps[1].before).toEqual({ title: { label: "标题", value: "第一次改" } });
+    expect(spot.steps[1].after).toEqual({ title: { label: "标题", value: "第二次改" } });
+  });
+
+  it("never merges 删了它、然后给它改名 into one place", () => {
+    // 判据 4（§8.4 规则 3）。去掉那道闸，屏幕上会同时出现「整条 → 删除」和
+    // 「标题：那一夜 → 初雪那夜」——那是在说一件自相矛盾的事。
+    const fold = foldChanges(
+      [removeItem(), renameItem()],
+      timeWork(),
+    );
+
+    expect(fold.spots).toHaveLength(1);
+    const spot = structuralSpot(fold);
+    expect(Object.keys(spot.after)).toEqual(["removed"]);
+    expect(spot.after.removed.value).toBe("删除");
+    // 落不下去的那一条要说得出「这一组前面有一条删除」，不是含糊的「认不出」。
+    expect(fold.skipped).toEqual([
+      {
+        itemId: "r1",
+        reason: "removed",
+        detail: "这一组前面有一条删除，排在它后面的改动落不下去",
+      },
+    ]);
+  });
+
+  it("swallows everything proposed before it into the one removal row", () => {
+    // 规则 3 的前半句：删除**吞掉同组里排在它之前的一切**。改名先提、删除后提，
+    // 合起来仍然只有「整条 → 删除」一行——「改了名的那条被删了」也是同一条时刻。
+    const fold = foldChanges([renameItem(), removeItem()], timeWork());
+
+    expect(fold.skipped).toEqual([]);
+    const spot = structuralSpot(fold);
+    expect(Object.keys(spot.after)).toEqual(["removed"]);
+    expect(spot.before).toEqual({ removed: { label: "整条", value: "那一夜" } });
+  });
+
+  it("keeps two 新时刻 apart even when they land in the very same spot", () => {
+    // §8.4 规则 4。两条 `add` 是**两条不同的新时刻**，落点一样也不是同一处：
+    // 叠在一起会合出一条谁也没提议过的记录（甲的标题配乙的描述）。
+    const fold = foldChanges(
+      [
+        addItem({ id: "n1", variantGroup: "g-n1", payload: { title: "甲" } }),
+        addItem({ id: "n2", variantGroup: "g-n2", payload: { title: "乙" } }),
+      ],
+      timeWork(),
+    );
+
+    expect(fold.skipped).toEqual([]);
+    expect(fold.spots).toHaveLength(2);
+    expect(structuralSpot(fold, 0).after.title.value).toBe("甲");
+    expect(structuralSpot(fold, 1).after.title.value).toBe("乙");
+  });
+
+  it("keeps a 时刻 and a card's 在场区间 in two different places", () => {
+    // 分组键的另一半：**被改记录的 id**。一条时刻和一张卡不是同一条记录，
+    // 键只按族别分组的实现会把它们并成一处。
+    const fold = foldChanges([renameItem(), existenceItem()], timeWork());
+
+    expect(fold.spots).toHaveLength(2);
+    expect(structuralSpot(fold, 0).where).toEqual({ to: "timePoint", id: "t1" });
+    expect(structuralSpot(fold, 1).where).toEqual({
+      to: "cardExistence",
+      cardKind: "concept",
+      id: "k1",
+    });
+  });
+
+  it("leaves a 已变 structural proposal out of the merged view, like the text ones", () => {
+    // §4.5：漂移的那几条不进合并视图，原样回给作者走那三条路。
+    const moved = timeWork({
+      timePoint: timeline([...POINTS.filter((one) => one.id !== "t1"), point({ id: "t1", title: "作者改过的名字" })]),
+    });
+    const fold = foldChanges([renameItem()], moved);
+
+    expect(fold.spots).toEqual([]);
+    expect(fold.skipped.map((skip) => skip.reason)).toEqual(["drifted"]);
+  });
+});
+
+describe("结构族 · 表接住了这一族的每一行", () => {
+  it("takes card.existence through the table at the 判定 door", () => {
+    // 判据 2 的第一条。表里没有这一行时，这里会变成「我暂时不认识」。
+    expect(assess(existenceItem(), timeWork())).toEqual({
+      outcome: "ready",
+      detail: {
+        of: "structural",
+        before: { exists_from: { label: "起于", value: null } },
+        after: { exists_from: { label: "起于", value: "第二天" } },
+      },
+      apply: {
+        to: "cardExistence",
+        cardKind: "concept",
+        id: "k1",
+        patch: { existsFrom: "t2" },
+      },
+    });
+  });
+
+  it("takes card.existence through the table at the 合并 door", () => {
+    // 判据 2 的第二条。
+    expect(
+      mergeChange(
+        "card.existence",
+        {},
+        { exists_from: "t2" },
+        { exists_from: null, exists_until: null },
+      ),
+    ).toEqual({ merged: { exists_from: "t2", exists_until: null } });
+  });
+
+  it("takes card.existence through the table at the 折叠 door", () => {
+    // 判据 2 的第三条。
+    const fold = foldChanges([existenceItem()], timeWork());
+
+    expect(fold.skipped).toEqual([]);
+    expect(fold.spots).toHaveLength(1);
+    const spot = structuralSpot(fold);
+    expect(spot.where).toEqual({ to: "cardExistence", cardKind: "concept", id: "k1" });
+    expect(spot.after).toEqual({ exists_from: { label: "起于", value: "第二天" } });
+  });
+
+  it("reads which card it is from base, never from the AI's own target", () => {
+    // 和 `card.description` 一字不差的理由：`base.kind` 是后端按 id 反查出来的真身，
+    // `target.kind` 是 AI 自报的。target 里写着 relation 也不作数。
+    const verdict = assess(existenceItem({ target: { kind: "relation", id: "别的卡" } }), timeWork());
+    if (verdict.outcome !== "ready") throw new Error("应当是 ready");
+
+    expect(verdict.apply).toMatchObject({ to: "cardExistence", cardKind: "concept", id: "k1" });
+  });
+
+  it("has every structural row report its own key when it turns a proposal down", () => {
+    // 和四种旧 kind 那一条同形：表的键是这一层唯一写着 kind 名字的地方，
+    // 每一支判定说「我暂时不认识」时还得自报是哪一种。
+    for (const kind of [
+      "time.point.rename",
+      "time.point.move",
+      "time.point.remove",
+      "card.existence",
+      "time.point.add",
+    ]) {
+      expect(assess(item({ kind, target: {}, payload: {}, base: {} }), timeWork())).toEqual({
+        outcome: "unrecognised",
+        kind,
+      });
+    }
+  });
+
+  it("keeps the two families' machines from covering for each other", () => {
+    // 正文那一族的 kind 走到 `mergeChange` 是 unrecognised，反方向（`transform`）也一样。
+    // 两族的机器互相兜底，一条提议就会被错的那一族处理，理由对得上、路径全错。
+    expect(mergeChange("text.replace", { chapter_id: "c1" }, { text: "甲" }, {})).toEqual({
+      skip: "unrecognised",
+    });
+    expect(transform("time.point.rename", { id: "t1" }, { title: "甲" }, "那一夜")).toEqual({
+      skip: "unrecognised",
+    });
+  });
+});
+
+describe("结构族 · 改写那张表和注册表对得上", () => {
+  it("lists every 正文族 kind in PROPOSED_KEY and no 结构族 one", () => {
+    // §3.8。两张表按 kind 逐行配对，而 kind 的名字只写在注册表的键上。
+    // 「表少了一行」（正文族的新 kind 改写不回去）和「表多了一行」（结构族被硬塞进
+    // 一个「新样子」字段，`withProposedText` 会把一条移动提议写成半条）都在这里红。
+    const payload = { text: "甲", description: "甲", title: "甲" };
+    for (const { kind, shape } of changeKinds()) {
+      expect([kind, proposedText(kind, payload) !== null]).toEqual([kind, shape === "text"]);
+    }
+  });
+
+  it("hands 结构族 no rewrite route at all", () => {
+    // `withProposedText` 也得一起闭嘴：给它硬编一个键，作者一改写，存回后端的是
+    // 半条移动提议。
+    expect(withProposedText("time.point.move", { parent_id: "p1", after_id: "t3" }, "甲")).toBeNull();
+  });
+});
+
+/* ==========================================================================
+ * 结构合并：合同用例逐条跑
+ * ========================================================================== */
+
+type StructuralCase = {
+  id: string;
+  why: string;
+  kind: string;
+  target: Record<string, unknown>;
+  payload: Record<string, unknown>;
+  before: Record<string, unknown>;
+  expected: { merged: Record<string, unknown> } | { skip: string };
+};
+
+type StructuralContract = { $comment: string[]; cases: StructuralCase[] };
+
+const structuralContract = JSON.parse(structuralRaw) as StructuralContract;
+
+/**
+ * 同 `DECIDING`：用例表里**编码了一条决定**的那几条，点名而不是只数条数——
+ * 只数条数的守卫挡不住「删一条再补一条无关的」。
+ */
+const STRUCTURAL_DECIDING = [
+  "rename/empty-description-is-a-clearing",
+  "rename/empty-title-is-not-a-rename",
+  "rename/keeps-unknown-keys",
+  "move/to-the-top-level",
+  "move/to-the-front-of-its-layer",
+  "move/without-after-id",
+  "removed/rename-after-a-remove-does-not-land",
+  "existence/null-until-means-still-there",
+  "add/reads-the-position-from-target",
+  "add/empty-title-is-not-an-add",
+  "unknown-kind/is-never-guessed-as-structural",
+  "text-kind/does-not-fall-through-to-structural",
+];
+
+describe("结构合并 · 合同用例表", () => {
+  it("still carries every structural case the two sides agreed on", () => {
+    // 判据 7。用例表被清空之后，下面那组 it.each 会**一起消失**，而「一条测试都没有」
+    // 和「测试全过」在报告里长得一模一样——这一条就是那个区别。
+    // 下界钉在实际条数上，所以删掉**任意一条**也红，不是只有清空才红。
+    expect(structuralContract.cases.length).toBeGreaterThan(0);
+    expect(structuralContract.cases.length).toBeGreaterThanOrEqual(28);
+
+    const ids = structuralContract.cases.map((one) => one.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const id of STRUCTURAL_DECIDING) expect(ids).toContain(id);
+
+    // 五种结构 kind 各要有人跑到；两种 skip 理由各要有人跑到。
+    for (const kind of [
+      "time.point.rename",
+      "time.point.move",
+      "time.point.remove",
+      "card.existence",
+      "time.point.add",
+    ]) {
+      expect(structuralContract.cases.some((one) => one.kind === kind)).toBe(true);
+    }
+    for (const reason of ["unrecognised", "removed"]) {
+      expect(
+        structuralContract.cases.some(
+          (one) => "skip" in one.expected && one.expected.skip === reason,
+        ),
+      ).toBe(true);
+    }
+  });
+
+  it("covers every 结构族 row in the registry", () => {
+    // 「加一种 kind 是加一行」的另一半：加了行、没给用例，这里红。
+    const kinds = new Set(structuralContract.cases.map((one) => one.kind));
+    for (const { kind, shape } of changeKinds()) {
+      if (shape === "structural") expect([kind, kinds.has(kind)]).toEqual([kind, true]);
+    }
+  });
+
+  it.each(structuralContract.cases)("merge · $id", (entry) => {
+    const got = mergeChange(entry.kind, entry.target, entry.payload, entry.before);
+    if ("merged" in entry.expected) {
+      // 比的是叠完之后那条记录的**完整**样子，不是「改到的那几个键」：
+      // `before` 里没提到的键被弄丢了，只比补丁的断言看不出来。
+      expect(got).toEqual({ merged: entry.expected.merged });
+    } else {
+      // 理由是载荷不是装饰：合并视图要把它写成一句给作者看的话。
+      expect(got).toEqual({ skip: entry.expected.skip });
     }
   });
 });

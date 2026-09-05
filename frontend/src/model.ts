@@ -1463,6 +1463,61 @@ export function previousPointId(work: Work, timePointId: string): string | null 
   return points[rank - 1].id;
 }
 
+/**
+ * `after_id` ⇄ `position` —— 「放在谁后面」和「排第几」的换算，**全仓只有这一对**。
+ *
+ * 树上两种说法各有各的地方，不能只留一种：
+ *
+ * - 编辑口（`insertTimeNodeAt` / `moveTimeNode` / 服务端 `timeline.py`）收的是
+ *   **`position` 数字**——它要的是一个槽，兄弟组有三个就有四个槽。
+ * - agent 的结构类提议（设计文档 §7.1）说的是 **`after_id`**——一个 id 挪不动、
+ *   也不会因为别人插了一条就指错地方，而数字会。
+ *
+ * 所以中间必须有一次换算。**换算只准有这一份。** 判定层（`changeList.ts`）不许自己
+ * 再算一遍：接线层填 `WorkText.timePoint().afterId` 时调 `afterIdOf`，采纳时调
+ * `positionAfter`。理由和 `cardTextAt` 那段注释一字不差——后端有它自己的一份，
+ * 两份是认了的，第三份就是三处各错一遍。
+ *
+ * **和 `previousPointId` 不是一回事，别互相替代**：那个问的是「故事顺序里的上一刻」
+ * （`timeOrder` 拉平之后跨层的前一个），这个问的是「同一个父底下紧挨着它的那一条」。
+ * 跨层的上一刻塞进 `relocateTimeNode` 会把节点挪到别人家里去。
+ */
+
+/** 同一层里紧挨在它前面的那个兄弟；`null` 是「它就排在这一层的最前」。 */
+export function afterIdOf(
+  nodes: readonly TimeNode[],
+  id: string,
+): string | null {
+  const node = nodes.find((item) => item.id === id);
+  // 问一条不在树上的节点「前面是谁」，能说的也只有「没有」。
+  if (node === undefined) return null;
+  const siblings = timeSiblings(nodes, node.parentId);
+  const index = siblings.findIndex((item) => item.id === id);
+  return index <= 0 ? null : siblings[index - 1].id;
+}
+
+/**
+ * `afterIdOf` 的反向：要落在 `parentId` 底下、`afterId` 之后，那是第几个槽。
+ *
+ * `afterId` 为 `null` 是「排在最前」，也就是 0 号槽。`afterId` 指的那一条**不在这
+ * 一组兄弟里**时回 `null`——不夹到两端凑一个数出来：那会把「放在某条已经不在了的
+ * 记录后面」悄悄变成「放在最前」，作者点的是一件事，落地的是另一件。
+ *
+ * 槽号是对着**当前**这份 `nodes` 算的，同父级重排时被挪的那一条**仍然在组里**——
+ * `moveTimeNode` 收的正是这个口径（它自己减那个 1）。
+ */
+export function positionAfter(
+  nodes: readonly TimeNode[],
+  parentId: string | null,
+  afterId: string | null,
+): number | null {
+  if (afterId === null) return 0;
+  const index = timeSiblings(nodes, parentId).findIndex(
+    (item) => item.id === afterId,
+  );
+  return index === -1 ? null : index + 1;
+}
+
 export type CardChange = {
   id: string;
   label: string;

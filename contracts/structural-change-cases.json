@@ -1,0 +1,555 @@
+{
+  "$comment": [
+    "「把一条结构类提议叠到一条记录上」的唯一规格。前后端各有一份实现，两边都读这个文件。",
+    "",
+    "契约：merge(kind, target, payload, before) -> {\"merged\": record} | {\"skip\": reason}",
+    "  before   是那条记录叠到目前为止的样子，键照设计文档 §7.1 那张表（`title` /",
+    "           `description` / `parent_id` / `after_id` / `exists_from` / `exists_until`）。",
+    "           它和 `base` 同名同义——由哪一条、怎么查到，是调用方的事，不在这张表里。",
+    "  expected 两支各带自己的键：`{\"merged\": {…}}` 是叠完之后那条记录的**完整**样子",
+    "           （不是补丁）；`{\"skip\": …}` 是叠不上，且理由必须等于给出的那个值。",
+    "           包一层是因为记录本身可以有任意键（见 `rename/keeps-unknown-keys`）：一条真的",
+    "           带 `skip` 字段的记录，不该被读成一次跳过。理由是载荷不是装饰——合并视图要把",
+    "           它写成一句给作者看的话。",
+    "",
+    "这一族是**纯覆盖**：原样带走 `before`，只往上盖自己那几个字段。所以「逐字段后来居上」",
+    "（设计 §8.4 规则 2）在调用方那边是一句 `{...changed, ...overlay}`，不需要谁记得",
+    "「上一笔改的是哪几个字段」。`before` 里有这一层不认识的键，也必须原样留着。",
+    "",
+    "`removed: true` 是删除写下的那个字段，不是一份空记录：删除得叠得进同一条覆盖链，",
+    "「这一组前面已经删过了」才是记录上读得到的一件事。这张表里 `removed/*` 那几条钉的",
+    "就是设计 §8.4 规则 3——**排在一条删除后面的一律落不下去**，不许合出「删了它，",
+    "然后给它改名」这种自相矛盾的结果。",
+    "",
+    "这张表不管漂移判定（ready / drifted），也不管落点还在不在——那两件都要看作者",
+    "**当前**的作品，`merge` 拿不到它（和 `change-transform-cases.json` 的 transform 同一条",
+    "界线）。这里一条 base、一条现值都不出现。",
+    "",
+    "`contracts/change-transform-cases.json` 是正文那一张，管的是「叠到一段字上」。",
+    "两张表互不覆盖：一个 kind 只属于其中一族，另一族的机器对它一律 unrecognised。"
+  ],
+  "cases": [
+    {
+      "id": "rename/title-only",
+      "why": "最普通的一条：只改标题，描述原样留着。带走 `before` 里没提到的键，是「纯覆盖」这条性质的全部内容。",
+      "kind": "time.point.rename",
+      "target": {
+        "id": "t1"
+      },
+      "payload": {
+        "title": "初雪那夜"
+      },
+      "before": {
+        "title": "那一夜",
+        "description": "他们第一次见面。"
+      },
+      "expected": {
+        "merged": {
+          "title": "初雪那夜",
+          "description": "他们第一次见面。"
+        }
+      }
+    },
+    {
+      "id": "rename/description-only",
+      "why": "只改描述。标题一个字都不许动——写成「重拼一份新记录」的实现会在这里把标题弄丢。",
+      "kind": "time.point.rename",
+      "target": {
+        "id": "t1"
+      },
+      "payload": {
+        "description": "他们第一次见面，雪下得很大。"
+      },
+      "before": {
+        "title": "那一夜",
+        "description": "他们第一次见面。"
+      },
+      "expected": {
+        "merged": {
+          "title": "那一夜",
+          "description": "他们第一次见面，雪下得很大。"
+        }
+      }
+    },
+    {
+      "id": "rename/empty-description-is-a-clearing",
+      "why": "描述改成空串是**真的一件事**：把描述清掉。拿真值判断（`if (description)`）的实现会在这里把它当成「没给」，于是这一条什么也不做。",
+      "kind": "time.point.rename",
+      "target": {
+        "id": "t1"
+      },
+      "payload": {
+        "description": ""
+      },
+      "before": {
+        "title": "那一夜",
+        "description": "他们第一次见面。"
+      },
+      "expected": {
+        "merged": {
+          "title": "那一夜",
+          "description": ""
+        }
+      }
+    },
+    {
+      "id": "rename/empty-title-is-not-a-rename",
+      "why": "空标题不是改名。树上一条没有标题的时刻作者根本认不出来——和 `add/empty-title-is-not-an-add` 同一条口径。注意它和上一条的差别：描述可以清空，标题不行。",
+      "kind": "time.point.rename",
+      "target": {
+        "id": "t1"
+      },
+      "payload": {
+        "title": ""
+      },
+      "before": {
+        "title": "那一夜"
+      },
+      "expected": {
+        "skip": "unrecognised"
+      }
+    },
+    {
+      "id": "rename/says-nothing",
+      "why": "两个字段一个都没给：这一条什么也没说，不是「改成空的」。默认写一个空串进去，屏幕上会出现一次没人提过的改动。",
+      "kind": "time.point.rename",
+      "target": {
+        "id": "t1"
+      },
+      "payload": {},
+      "before": {
+        "title": "那一夜"
+      },
+      "expected": {
+        "skip": "unrecognised"
+      }
+    },
+    {
+      "id": "rename/keeps-unknown-keys",
+      "why": "`before` 里有这一层不认识的键，也得原样带走。重拼一个新对象等于替另一侧把它删了——两侧共读这张表，谁先长出新字段谁就会被这条挡住。",
+      "kind": "time.point.rename",
+      "target": {
+        "id": "t1"
+      },
+      "payload": {
+        "title": "初雪那夜"
+      },
+      "before": {
+        "title": "那一夜",
+        "colour": "蓝"
+      },
+      "expected": {
+        "merged": {
+          "title": "初雪那夜",
+          "colour": "蓝"
+        }
+      }
+    },
+    {
+      "id": "move/into-a-folder-after-a-sibling",
+      "why": "最普通的一次移动：两个字段一起说一件事。",
+      "kind": "time.point.move",
+      "target": {
+        "id": "t3"
+      },
+      "payload": {
+        "parent_id": "p1",
+        "after_id": "t2"
+      },
+      "before": {
+        "title": "那一夜",
+        "parent_id": null,
+        "after_id": "t9"
+      },
+      "expected": {
+        "merged": {
+          "title": "那一夜",
+          "parent_id": "p1",
+          "after_id": "t2"
+        }
+      }
+    },
+    {
+      "id": "move/to-the-top-level",
+      "why": "`parent_id: null` 是**顶层**，是真值，不是「没给」。拿真值判断的实现会把这次移动整条丢掉。",
+      "kind": "time.point.move",
+      "target": {
+        "id": "t3"
+      },
+      "payload": {
+        "parent_id": null,
+        "after_id": "t2"
+      },
+      "before": {
+        "parent_id": "p1",
+        "after_id": null
+      },
+      "expected": {
+        "merged": {
+          "parent_id": null,
+          "after_id": "t2"
+        }
+      }
+    },
+    {
+      "id": "move/to-the-front-of-its-layer",
+      "why": "`after_id: null` 是**排在这一层最前**，同样是真值。两个 null 各有各的意思，别混成一个「空」。",
+      "kind": "time.point.move",
+      "target": {
+        "id": "t3"
+      },
+      "payload": {
+        "parent_id": "p1",
+        "after_id": null
+      },
+      "before": {
+        "parent_id": "p1",
+        "after_id": "t2"
+      },
+      "expected": {
+        "merged": {
+          "parent_id": "p1",
+          "after_id": null
+        }
+      }
+    },
+    {
+      "id": "move/without-after-id",
+      "why": "只说挪到哪个文件夹底下、不说排在哪儿，落点就是猜的。缺一个键就整条不叠——补一个默认的「排最后」出来，是替作者决定了顺序。",
+      "kind": "time.point.move",
+      "target": {
+        "id": "t3"
+      },
+      "payload": {
+        "parent_id": "p1"
+      },
+      "before": {
+        "parent_id": null,
+        "after_id": null
+      },
+      "expected": {
+        "skip": "unrecognised"
+      }
+    },
+    {
+      "id": "move/without-parent-id",
+      "why": "反方向的同一条：只说排在谁后面、不说在哪一层。两个键都得给。",
+      "kind": "time.point.move",
+      "target": {
+        "id": "t3"
+      },
+      "payload": {
+        "after_id": "t2"
+      },
+      "before": {
+        "parent_id": null,
+        "after_id": null
+      },
+      "expected": {
+        "skip": "unrecognised"
+      }
+    },
+    {
+      "id": "move/non-id-value",
+      "why": "值既不是 id 也不是 null（这里是个数字）——那是形状不对，不是「没有」。悄悄转成字符串，写下去的是一个谁都查不到的 parent。",
+      "kind": "time.point.move",
+      "target": {
+        "id": "t3"
+      },
+      "payload": {
+        "parent_id": 7,
+        "after_id": null
+      },
+      "before": {
+        "parent_id": null,
+        "after_id": null
+      },
+      "expected": {
+        "skip": "unrecognised"
+      }
+    },
+    {
+      "id": "remove/writes-a-field-not-an-empty-record",
+      "why": "删除写成 `removed: true`，其余字段原样留着。回一份空记录的实现，会让「前面已经删过了」这件事在下一条叠进来时无处可读。",
+      "kind": "time.point.remove",
+      "target": {
+        "id": "t1"
+      },
+      "payload": {},
+      "before": {
+        "title": "那一夜",
+        "parent_id": null
+      },
+      "expected": {
+        "merged": {
+          "title": "那一夜",
+          "parent_id": null,
+          "removed": true
+        }
+      }
+    },
+    {
+      "id": "removed/rename-after-a-remove-does-not-land",
+      "why": "设计 §8.4 规则 3 的正题：**删了它，然后给它改名**——这种自相矛盾的结果不许出现在屏幕上。理由必须是 `removed`，不是 `unrecognised`：面板要说得出「这一组前面有一条删除」。",
+      "kind": "time.point.rename",
+      "target": {
+        "id": "t1"
+      },
+      "payload": {
+        "title": "初雪那夜"
+      },
+      "before": {
+        "title": "那一夜",
+        "removed": true
+      },
+      "expected": {
+        "skip": "removed"
+      }
+    },
+    {
+      "id": "removed/move-after-a-remove-does-not-land",
+      "why": "这道闸在**入口**上，不在某一个 kind 的实现里：换一种 kind 也一样落不下去。",
+      "kind": "time.point.move",
+      "target": {
+        "id": "t1"
+      },
+      "payload": {
+        "parent_id": null,
+        "after_id": null
+      },
+      "before": {
+        "title": "那一夜",
+        "removed": true
+      },
+      "expected": {
+        "skip": "removed"
+      }
+    },
+    {
+      "id": "removed/second-remove-does-not-land",
+      "why": "删两次也只是删了一次。第二条落 `removed`，屏幕上仍然只有「整条 → 删除」一行。",
+      "kind": "time.point.remove",
+      "target": {
+        "id": "t1"
+      },
+      "payload": {},
+      "before": {
+        "title": "那一夜",
+        "removed": true
+      },
+      "expected": {
+        "skip": "removed"
+      }
+    },
+    {
+      "id": "existence/sets-the-start",
+      "why": "只改起点，终点原样留着。",
+      "kind": "card.existence",
+      "target": {},
+      "payload": {
+        "exists_from": "t3"
+      },
+      "before": {
+        "exists_from": null,
+        "exists_until": "t9"
+      },
+      "expected": {
+        "merged": {
+          "exists_from": "t3",
+          "exists_until": "t9"
+        }
+      }
+    },
+    {
+      "id": "existence/null-until-means-still-there",
+      "why": "`exists_until: null` 是「一直在」，是真值。拿真值判断会把「取消掉止于哪一刻」整条丢掉——那是作者点了「它其实一直都在」之后什么也没发生。",
+      "kind": "card.existence",
+      "target": {},
+      "payload": {
+        "exists_until": null
+      },
+      "before": {
+        "exists_from": "t3",
+        "exists_until": "t9"
+      },
+      "expected": {
+        "merged": {
+          "exists_from": "t3",
+          "exists_until": null
+        }
+      }
+    },
+    {
+      "id": "existence/sets-both-ends",
+      "why": "两头一起说的一件事。",
+      "kind": "card.existence",
+      "target": {},
+      "payload": {
+        "exists_from": "t3",
+        "exists_until": "t7"
+      },
+      "before": {
+        "exists_from": null,
+        "exists_until": null
+      },
+      "expected": {
+        "merged": {
+          "exists_from": "t3",
+          "exists_until": "t7"
+        }
+      }
+    },
+    {
+      "id": "existence/says-nothing",
+      "why": "两头一个都没给：这一条什么也没说。",
+      "kind": "card.existence",
+      "target": {},
+      "payload": {},
+      "before": {
+        "exists_from": null,
+        "exists_until": null
+      },
+      "expected": {
+        "skip": "unrecognised"
+      }
+    },
+    {
+      "id": "existence/non-id-value",
+      "why": "区间的一头既不是时刻 id 也不是 null——形状不对，不叠。",
+      "kind": "card.existence",
+      "target": {},
+      "payload": {
+        "exists_from": 3
+      },
+      "before": {
+        "exists_from": null,
+        "exists_until": null
+      },
+      "expected": {
+        "skip": "unrecognised"
+      }
+    },
+    {
+      "id": "add/reads-the-position-from-target",
+      "why": "五种里唯一一条从 `target` 读位置的：它的 target 指的是**一个位置**，不是一条已经存在的记录（设计 §7.1）。`before` 是空的——它还不存在。",
+      "kind": "time.point.add",
+      "target": {
+        "parent_id": "p1",
+        "after_id": "t2"
+      },
+      "payload": {
+        "title": "初雪那夜"
+      },
+      "before": {},
+      "expected": {
+        "merged": {
+          "title": "初雪那夜",
+          "parent_id": "p1",
+          "after_id": "t2"
+        }
+      }
+    },
+    {
+      "id": "add/description-only-when-given",
+      "why": "给了描述才写这一行。没给就一行都不出，而不是写一个空字符串——「没提这件事」和「把描述改成空」在屏幕上是两回事。",
+      "kind": "time.point.add",
+      "target": {
+        "parent_id": null,
+        "after_id": null
+      },
+      "payload": {
+        "title": "初雪那夜",
+        "description": "他们第一次见面。"
+      },
+      "before": {},
+      "expected": {
+        "merged": {
+          "title": "初雪那夜",
+          "parent_id": null,
+          "after_id": null,
+          "description": "他们第一次见面。"
+        }
+      }
+    },
+    {
+      "id": "add/without-a-title",
+      "why": "没有标题的新时刻，作者在树上认不出它是哪一条。",
+      "kind": "time.point.add",
+      "target": {
+        "parent_id": null,
+        "after_id": null
+      },
+      "payload": {},
+      "before": {},
+      "expected": {
+        "skip": "unrecognised"
+      }
+    },
+    {
+      "id": "add/empty-title-is-not-an-add",
+      "why": "空串标题和没给一样不成立。这一条和 `add/without-a-title` 分开写，是因为「键不在」和「键在但是空的」在实现里是两条路。",
+      "kind": "time.point.add",
+      "target": {
+        "parent_id": null,
+        "after_id": null
+      },
+      "payload": {
+        "title": ""
+      },
+      "before": {},
+      "expected": {
+        "skip": "unrecognised"
+      }
+    },
+    {
+      "id": "add/without-a-landing-spot",
+      "why": "target 里没有 `after_id`：位置只说了一半。这里不查那条时刻在不在（那要看当前作品，这一层拿不到），只查这条提议自己说没说全。",
+      "kind": "time.point.add",
+      "target": {
+        "parent_id": "p1"
+      },
+      "payload": {
+        "title": "初雪那夜"
+      },
+      "before": {},
+      "expected": {
+        "skip": "unrecognised"
+      }
+    },
+    {
+      "id": "unknown-kind/is-never-guessed-as-structural",
+      "why": "没见过的 kind 一律 unrecognised。不 throw（一条认不出不该让整个视图白屏），也不默默挑一族当缺省。`time.point.merge` 是**还没有的**一种。",
+      "kind": "time.point.merge",
+      "target": {
+        "id": "t1"
+      },
+      "payload": {
+        "into": "t2"
+      },
+      "before": {
+        "title": "那一夜"
+      },
+      "expected": {
+        "skip": "unrecognised"
+      }
+    },
+    {
+      "id": "text-kind/does-not-fall-through-to-structural",
+      "why": "两族的机器**不互相兜底**。正文那一族的 kind 走到这里也是 unrecognised——反方向同样（见 `change-transform-cases.json` 的 `unknown-kind/*`）。少了这一条，一条 `text.replace` 会被结构机器读成「payload 里没有我认识的字段」，理由对得上、路径全错。",
+      "kind": "text.replace",
+      "target": {
+        "chapter_id": "c1",
+        "anchor": "他推开门"
+      },
+      "payload": {
+        "text": "他撞开门"
+      },
+      "before": {
+        "title": "那一夜"
+      },
+      "expected": {
+        "skip": "unrecognised"
+      }
+    }
+  ]
+}

@@ -100,7 +100,14 @@ function item(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
 }
 
 function work(overrides: Partial<WorkText> = {}): WorkText {
-  return { chapters: {}, nodeBodies: {}, cardTextAt: () => undefined, ...overrides };
+  return {
+    chapters: {},
+    nodeBodies: {},
+    cardTextAt: () => undefined,
+    timePoint: () => undefined,
+    cardExistence: () => undefined,
+    ...overrides,
+  };
 }
 
 /** 同 `changeList.test.ts`：卡片文本按 `${kind}:${id}@${at ?? ""}` 喂，`@` 后空着的是初始那份。 */

@@ -18,7 +18,9 @@ import {
   proposedText,
   withProposedText,
   type ChangeApply,
+  type ChangeDetail,
   type ChangeVerdict,
+  type Fields,
   type FoldSpot,
   type FoldStep,
   type WorkText,
@@ -101,7 +103,9 @@ export type ChangeListPanelProps = {
 function headline(verdict: ChangeVerdict): string {
   switch (verdict.outcome) {
     case "ready":
-      return "这一段可以照原样替换";
+      // 结构族改的不是「一段」，是一条记录的几个字段——照文本族那句说出去，作者
+      // 会去正文里找那一段。两句都只说到它真的做的那件事。
+      return verdict.detail.of === "text" ? "这一段可以照原样替换" : "这一条可以照原样应用";
     case "missing":
       return "目标已经找不到";
     case "ambiguous":
@@ -158,6 +162,73 @@ function Marks({ before, after }: { before: string; after: string }) {
       ))}
     </p>
   );
+}
+
+/** 值那一头是「没有」：顶层、排在最前、不设限——三种都不是空字符串，得说出来。 */
+const NO_VALUE = "（无）";
+
+/**
+ * 结构族的「前→后」：**逐字段一行**。
+ *
+ * 不走 `Marks`。把「把甲挪到乙后面」渲染成一句话再逐字着色，屏幕上它和「把甲改名成
+ * 乙」几乎一样（设计文档 §8.1）——两件毫不相干的事看起来是同一件，那是最坏的一条路。
+ *
+ * `before` 为 `null` 是「目标已经找不到」那一档：那条记录不在了，「它现在是什么样」
+ * 没有答案，只摆这一条**本来想改成什么样**，不编一份空的现值出来凑对称。
+ */
+function FieldRows({ before, after }: { before: Fields | null; after: Fields }) {
+  return (
+    <dl className="space-y-1">
+      {Object.entries(after).map(([key, field]) => (
+        <div key={key} className="flex flex-wrap items-baseline gap-x-2 text-[14px] leading-7">
+          <dt className="text-[12px] text-[#8b8177]">{field.label}</dt>
+          <dd className="font-serif text-[#5a5149]">
+            {before !== null && (
+              <>
+                <span className="text-[#a79b8d] line-through">
+                  {before[key]?.value ?? NO_VALUE}
+                </span>
+                <span className="mx-1.5 text-[#a79b8d]">→</span>
+              </>
+            )}
+            {field.value ?? NO_VALUE}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/**
+ * 一处改动的「前→后」，两族各按自己的样子摆。
+ *
+ * 判别式是 `of`，和判定层、折叠层用的是同一个——面板不靠 `item.kind` 猜这是哪一族。
+ */
+type FacesView =
+  | { of: "text"; before: string; after: string }
+  | { of: "structural"; before: Fields; after: Fields };
+
+function Faces({ view }: { view: FacesView }) {
+  if (view.of === "text") return <Marks before={view.before} after={view.after} />;
+  return <FieldRows before={view.before} after={view.after} />;
+}
+
+/** `ready` / `drifted` 带的那份 detail 摆出来的样子。 */
+function facesFromDetail(detail: ChangeDetail): FacesView {
+  return detail.of === "text"
+    ? { of: "text", before: detail.current, after: detail.proposed }
+    : detail;
+}
+
+/**
+ * 结构族「让 agent 按新原文重出」发出去的那句话。
+ *
+ * 和 `askAgainMessage` 同一个道理——只说一句「重提」，agent 会照它手上那份旧 `base`
+ * 再提一模一样的东西。只是这一族要带的不是一段正文，是那几个字段现在的值。
+ */
+function askAgainFields(before: Fields): string {
+  const lines = Object.values(before).map((field) => `${field.label}：${field.value ?? NO_VALUE}`);
+  return `这一条我已经改过了，你那条提议按的是旧的。现在是：\n\n${lines.join("\n")}\n\n请照现在的样子重新提一次。`;
 }
 
 /** 一处命中的上下文。作者要能一眼认出哪一处是他要的那一处，所以前后都留着。 */
@@ -430,6 +501,8 @@ function Item({
   const busy = actions.busyId !== null;
   const editing = actions.edit.itemId === item.id;
   const gap = cardGapNote(cardSpotOf(item), timePoint);
+  /** agent 的原话。`null` 是「这一族没有一个可以就地改的字符串」——见下面那个按钮。 */
+  const rewrite = proposedText(item.kind, item.payload as Record<string, unknown>);
 
   return (
     <li className="rounded-xl border border-[#e8e1d9] bg-[#faf7f1] px-4 py-3">
@@ -491,17 +564,20 @@ function Item({
              * 是一次决定。显示可以合并，决定不合并（§4.6）。
              */}
             {place !== undefined && verdict.outcome !== "ambiguous" ? (
-              <Marks before={place.step.before} after={place.step.after} />
+              <Faces view={place.step} />
             ) : (
               <>
                 {(verdict.outcome === "ready" || verdict.outcome === "drifted") && (
-                  <Marks before={verdict.current} after={verdict.proposed} />
+                  <Faces view={facesFromDetail(verdict.detail)} />
                 )}
-                {verdict.outcome === "missing" && (
-                  <p className="font-serif text-[15px] leading-7 text-[#5a5149]">
-                    {verdict.proposed}
-                  </p>
-                )}
+                {verdict.outcome === "missing" &&
+                  (verdict.detail.of === "text" ? (
+                    <p className="font-serif text-[15px] leading-7 text-[#5a5149]">
+                      {verdict.detail.proposed}
+                    </p>
+                  ) : (
+                    <FieldRows before={null} after={verdict.detail.after} />
+                  ))}
               </>
             )}
             {verdict.outcome === "ambiguous" && (
@@ -551,22 +627,25 @@ function Item({
                 >
                   应用
                 </button>
-                <button
-                  type="button"
-                  className={BUTTON}
-                  disabled={busy}
-                  onClick={() =>
-                    // 从 agent 的**原话**开始改，不是从判定算出来的整段。两者不是
-                    // 一回事：`proposed` 是换完之后整段的样子。
-                    actions.edit.begin(
-                      item,
-                      proposedText(item.kind, item.payload as Record<string, unknown>) ??
-                        "",
-                    )
-                  }
-                >
-                  改一改
-                </button>
+                {/*
+                  * 从 agent 的**原话**开始改，不是从判定算出来的整段。两者不是
+                  * 一回事：`proposed` 是换完之后整段的样子。
+                  *
+                  * 拿不到原话就**不摆这条路**：结构族的 payload 是几个字段一起说的
+                  * 一件事，没有「那一个字符串」可以给作者改（见 `changeList.ts` 的
+                  * `PROPOSED_KEY`）。摆一个开出来是空的编辑框，作者存下去写回的会是
+                  * 半条提议。
+                  */}
+                {rewrite !== null && (
+                  <button
+                    type="button"
+                    className={BUTTON}
+                    disabled={busy}
+                    onClick={() => actions.edit.begin(item, rewrite)}
+                  >
+                    改一改
+                  </button>
+                )}
               </>
             )}
             {verdict.outcome === "drifted" && (
@@ -583,7 +662,13 @@ function Item({
                   type="button"
                   className={BUTTON}
                   disabled={busy}
-                  onClick={() => actions.askAgain(askAgainMessage(verdict.current))}
+                  onClick={() =>
+                    actions.askAgain(
+                      verdict.detail.of === "text"
+                        ? askAgainMessage(verdict.detail.current)
+                        : askAgainFields(verdict.detail.before),
+                    )
+                  }
                 >
                   让 agent 按新原文重出
                 </button>
@@ -726,7 +811,7 @@ function MergedRow({
       )}
 
       <div className="mt-2">
-        <Marks before={row.spot.before} after={row.spot.after} />
+        <Faces view={row.spot} />
       </div>
 
       <button
