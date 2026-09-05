@@ -840,3 +840,105 @@ propose_card_existence(id, exists_from=None, exists_until=None, rationale)
 写侧工具不参与「找东西」那条链，不会重演。**这条要在下一次 10 条剧本回归里核**：
 写侧工具的误调用次数（提议了作者没要的东西）必须是 0——不是 0 就回来重议。
 
+
+---
+
+## 八 · 波 C-2 的第二块契约：**结构类提议不是正文提议，别硬塞进正文机器**
+
+§七 定的是「五种新 kind 的 `target`/`payload`/`base` 长什么样」。
+派工前把下游读了一遍，发现 §七 还不够——**判定层与合并层今天是一台正文机器**，
+五种新 kind 一个字符串都没有。这一节把这件事定死，免得两侧各自硬塞。
+
+### 8.1 读码读出来的三堵墙
+
+1. **`change_transform.py` 的签名是 `transform(kind, target, payload, current: str) -> str | Skip`。**
+   `current` 是「那一处的当前内容」，一个纯字符串。挪一个时刻没有 `current: str`。
+   `contracts/change-transform-cases.json` 每一条都有 `"current"` 与 `"expected"` 两个字符串。
+2. **`foldChanges` 整个建在 `container.text: string` 与 `region` 下标切片上**
+   （`changeList.ts` 的 `stackOn` / `container.origin.slice(...)`）。
+   结构改动没有下标可切。
+3. **`ChangeVerdict` 的 `ready`/`drifted` 带的是 `current`/`proposed` 两个字符串**，
+   面板拿它做并排 diff。「t3 从『初雪那夜』挪到 t7 之后」不是两段可 diff 的正文。
+
+**把结构改动渲染成一句话再去 diff 那句话**，是最省事也最坏的一条路：
+diff 出来的是措辞的差别，不是事实的差别；措辞一改，全部条目一起「变了」。
+**不走这条。**
+
+### 8.2 定案：`ChangeKindSpec` 分成两族，`shape` 是判别式
+
+C-1 刚把三处分岔收成一张表，这一节**不推翻它**，是给表里的行加一个族别：
+
+```ts
+type ChangeKindSpec =
+  | { shape: "text";       assess; land; locate }        // 四种旧 kind，一个字不改
+  | { shape: "structural"; assess; merge; locate }       // 五种新 kind
+```
+
+- **「加一种 kind 是加一行、少写一件事是编译错误」这条不许退化。** 判别联合正好保住它：
+  写了 `shape: "structural"` 却给 `land`，是编译错误。
+- **四种旧 kind 的三格一个字不动**，R1–R5 那五条守卫原样继续有效。
+
+`structural` 那一族的三件事：
+
+| 槽 | 签名 | 干什么 |
+| --- | --- | --- |
+| `assess` | `(target, payload, base, work) => ChangeVerdict` | 与正文族同一个返回类型，但走 `ready`/`drifted` 的**结构分支**（见 8.3） |
+| `merge` | `(before: Record, payload: Record) => Record` | **纯函数**，把一笔提议叠到一条记录上。合并视图与影响面都用它 |
+| `locate` | `(target, base, work) => StructuralSpot \| null` | 认出这一条要改哪条记录、那条记录现在是什么样 |
+
+### 8.3 `ChangeVerdict` 加一个结构分支，不改老的两个字符串
+
+```ts
+| { outcome: "ready";    detail: { of: "text"; current: string; proposed: string } | StructuralDetail; apply: ChangeApply }
+```
+
+`StructuralDetail = { of: "structural"; before: Record<string, FieldView>; after: Record<string, FieldView> }`，
+`FieldView = { label: string; value: string | null }`——**`label` 是给人看的字段名，
+`value` 是给人看的值**（时刻 id 要渲染成时刻标题，作者不认识 `t7`）。
+面板照字段逐行摆「前→后」，只摆真的变了的字段。
+
+**漂移判定因此变得比正文更硬**：正文靠字符串比对，结构靠**逐字段比 `base` 与现值**。
+「作者已经自己把 t3 挪走了」是 `base.parent_id != 现值` 一条断言，不是猜。
+
+### 8.4 结构类的合并：**按目标分组、逐字段后来居上**，`remove` 吞掉它之前的一切
+
+正文的合并是「叠在同一段文字上」；结构的合并是「叠在同一条记录上」。规则四条：
+
+1. **分组键 = `kind` 的族 + 被改的那条记录的 id。**
+   `time.point.rename` 与 `time.point.move` 改的是同一条时刻记录，**归同一组**——
+   作者看到的是「t3：标题从 A 变 B，位置从 X 变 Y」一处，不是两处。
+2. **逐字段后来居上。** A1 改标题、A2 又改标题 → 面板一处，一个「前→后」；
+   展开能看到这是两笔合出来的，**复用 `f56e09e` 已经做好的那个展开层**（`steps`）。
+3. **`time.point.remove` 吞掉同组里排在它之前的一切**，并让排在它之后的同组提议
+   落进 `skipped`（理由 `"removed"`，措辞要说明白「这一组前面有一条删除」）。
+   不许出现「删了它，然后给它改名」这种自相矛盾的合并结果。
+4. **`time.point.add` 永不与任何东西同组**：它的分组键含 `item.id`。
+   两次在同一处插入是两个时刻，不是一个改了两次。
+
+### 8.5 契约文件：**再开一张，不改老的那张**
+
+`contracts/change-transform-cases.json` 是正文契约，**一个字不动**（它现在被两边读，
+动它等于把 C-1 刚验过的守卫一起动了）。新开：
+
+```
+contracts/structural-change-cases.json
+  契约：merge(kind, target, payload, before: Record) -> Record | {"skip": reason}
+```
+
+同一份被 `backend/structural_change.py` 与前端 `changeList.ts` 各读一次，
+**判据是「删掉任一条用例，两边各有一个测试变红」**——这正是 B′ 那张夹具立下的规矩。
+
+### 8.6 `_merged_work` 必须认这五种，不能让它们掉进 `unrecognised`
+
+`agent_tools.py:_merged_work` 里那个 `supported` 集合今天是四种。
+**五种新 kind 要进去。** 理由不是对称好看：§3.5 定的是 AI「边改边看」，
+它提议把 t3 挪走之后再 `read_timeline`，看到的必须是挪过之后的轴。
+掉进 `unrecognised` 就等于告诉 AI「你刚才那一笔不算数」，
+它会当成失败再提一次——这正是 §6.2 量到的那种重复调用。
+
+### 8.7 这一节改变了波 C-2 的工期估计，如实说
+
+§5.4 原来写的是「波 C 的采纳界面是整块新前端，这一轮工期最大的不确定项」。
+读码之后**它比原估计更大**：不止是界面，判定层与合并层各要长出一族。
+但**不比原估计更险**——五种的 `merge` 都是纯粹的字段合并，没有下标、没有锚点、
+没有 UTF-16 与码点的口径差，是这套里最好测的一部分。真正难的仍然只有面板那一块。
