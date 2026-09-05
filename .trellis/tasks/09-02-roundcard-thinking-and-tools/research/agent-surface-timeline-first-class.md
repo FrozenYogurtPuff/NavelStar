@@ -803,10 +803,22 @@ B 是纯后端，晚做不堵任何人；B′ 的夹具不落地，**fe 那一�
 
 - **后端半**：五种 kind 的 `propose_*` 入口与 `proposal_base` 分支（走 C-1 那个共享
   `resolve_target`，**不许再长出第二个查表**）+ `card.existence` 的影响面端点 +
-  往 `contracts/change-transform-cases.json` 补五种的用例。
+  ~~往 `contracts/change-transform-cases.json` 补五种的用例~~
+  → **改为 `backend/structural_change.py` 读 `contracts/structural-change-cases.json`**。
+  正文那张夹具**一个字不动**（§8.5）：它现在被两侧共读，动它等于把 C-1 刚验过的
+  五条守卫一起动了。结构类是另一张契约、另一台机器。
 - **前端半**：五条注册表条目（C-1 把位置腾好了）+ 采纳面板的两种影响面渲染。
 
-**顺序**：后端半先落（夹具随它进仓），前端半紧跟——和 B′ 一样的理由。
+~~**顺序**：后端半先落（夹具随它进仓），前端半紧跟——和 B′ 一样的理由。~~
+→ **改为前端半先落，并且由前端写那张新夹具**。理由不是设计变了，是**排程**：
+写这一节的时候 fe 空着、be 还在 C-1 上。夹具是两侧的缝，谁先动谁写，
+后到的那一侧照它对齐——B′ 立的规矩是「夹具只有一份、两侧共读」，
+没规定必须由后端先写。**前端半再拆两步**：
+- **C-2a（纯层，不依赖后端）**：`ChangeKindSpec` 的判别联合、`ChangeVerdict` 的结构分支、
+  五条结构行的 `assess`/`merge`/`locate`、结构折叠、`WorkText` 的两个新口子、
+  以及 `contracts/structural-change-cases.json`。
+- **C-2b（要后端）**：采纳面板、`ChangeApply` 的新变体与 `applyToWork` 的路由、
+  两种影响面渲染（`card.existence` 那一种等 be 的新端点）。
 
 ### 7.4 这五种在 AI 那一侧长成五个窄工具，不是一个通用入口（作者裁）
 
