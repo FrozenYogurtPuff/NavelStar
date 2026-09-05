@@ -136,8 +136,8 @@ DeepSeek 实际回的字段名是 `reasoning_content`。结论存档在 `impleme
 | `search_text` | `{keyword, chapter_ids}` | `chapter_ids` 空 → `搜索「{keyword}」`；非空 → `在 {n} 章里搜索「{keyword}」` |
 | `read_chapter` | `{chapter_id, paragraph_start, paragraph_end}` | 见下 |
 | `read_setting_card` | `{title_or_id}` | `读取设定卡 · {title_or_id}` |
-| `read_plan_node` | `{id_or_keyword}` | `读取计划节点 · {id_or_keyword}` |
-| `read_material` | `{id_or_keyword}` | `读取资料卡 · {id_or_keyword}` |
+| `read_plan_node` | `{title_or_id}` | `读取计划节点 · {title_or_id}` |
+| `read_material` | `{title_or_id}` | `读取资料卡 · {title_or_id}` |
 | `read_timeline` | `{at}` | 见下 |
 | 未登记的工具名 | — | **只写工具名，后半句留空**；不许编 |
 

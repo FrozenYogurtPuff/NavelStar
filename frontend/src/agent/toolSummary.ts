@@ -47,9 +47,9 @@ export function toolSummary(
     case "read_setting_card":
       return echoSummary(args, "title_or_id", "读取设定卡 · ");
     case "read_plan_node":
-      return echoSummary(args, "id_or_keyword", "读取计划节点 · ");
+      return echoSummary(args, "title_or_id", "读取计划节点 · ");
     case "read_material":
-      return echoSummary(args, "id_or_keyword", "读取资料卡 · ");
+      return echoSummary(args, "title_or_id", "读取资料卡 · ");
     case "read_timeline":
       return readTimelineSummary(args, lookupTimePointTitle);
     default:

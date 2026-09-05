@@ -181,12 +181,22 @@ describe("工具摘要 · 判据 5 · 摘要不是 JSON", () => {
   });
 
   it("其余四个工具也各自出句子，不出 JSON", () => {
+    // 下面这些键名是**后端发过来的形状**（`agent.py` 里各 `*_tool` 的
+    // `args = {…}`），不是这里随手起的名字。已经错过一次：后端把
+    // `read_plan_node` / `read_material` 的参数名从 `id_or_keyword` 改成
+    // `title_or_id`，这里的夹具照旧喂旧名，于是这条测试一路绿着——而作者屏幕上
+    // 那两个工具的后半句已经空了。
+    //
+    // 夹具喂什么就断言什么，钉不住的正是「两侧对不对得上」。这一层真正的守卫
+    // 得走一份**后端生成**的合同（`contracts/agent-tools.json`，形状比照
+    // `contracts/projection-golden.json` 那份两侧同读的），不能是前端自己抄的
+    // 第二份副本——抄一份就是把这个假绿原地再造一次。
     const cases: ReadonlyArray<readonly [string, Record<string, unknown>, string]> = [
       ["search_text", { keyword: "灯塔", chapter_ids: null }, "搜索「灯塔」"],
       ["search_text", { keyword: "灯塔", chapter_ids: ["c1", "c2", "c3"] }, "在 3 章里搜索「灯塔」"],
       ["read_setting_card", { title_or_id: "沈砚" }, "读取设定卡 · 沈砚"],
-      ["read_plan_node", { id_or_keyword: "第三幕转折" }, "读取计划节点 · 第三幕转折"],
-      ["read_material", { id_or_keyword: "灯塔史料" }, "读取资料卡 · 灯塔史料"],
+      ["read_plan_node", { title_or_id: "第三幕转折" }, "读取计划节点 · 第三幕转折"],
+      ["read_material", { title_or_id: "灯塔史料" }, "读取资料卡 · 灯塔史料"],
     ];
     for (const [name, args, expected] of cases) {
       const summary = toolSummary(name, args, lookup, timeLookup);
@@ -208,8 +218,8 @@ describe("工具摘要 · 判据 5 · 摘要不是 JSON", () => {
   it("句式里要填的字段缺了就只留工具名 —— 后半句空着和编一句话一样是假装知道", () => {
     expect(toolSummary("search_text", { chapter_ids: ["c1"] }, lookup, timeLookup)).toBeNull();
     expect(toolSummary("read_setting_card", {}, lookup, timeLookup)).toBeNull();
-    expect(toolSummary("read_plan_node", { id_or_keyword: 7 }, lookup, timeLookup)).toBeNull();
-    expect(toolSummary("read_material", { id_or_keyword: "" }, lookup, timeLookup)).toBeNull();
+    expect(toolSummary("read_plan_node", { title_or_id: 7 }, lookup, timeLookup)).toBeNull();
+    expect(toolSummary("read_material", { title_or_id: "" }, lookup, timeLookup)).toBeNull();
   });
 });
 
