@@ -139,11 +139,10 @@ def read_timeline(
         result: dict[str, Any] = {**_now(work, now_time_id), "found": True,
                                   "at": _time_shape(work, at_id)}
         for name, values in lists.items():
-            result[name] = values[:CATALOG_LIMIT]
-            result[f"{name}_total"] = len(values)
-            result[f"{name}_note"] = f"共 {len(values)} 项" + (
-                f"，仅显示前 {CATALOG_LIMIT} 项，已截断" if len(values) > CATALOG_LIMIT else ""
-            )
+            selected, total, _, _ = _bounded(values)
+            result[name] = selected
+            result[f"{name}_total"] = total
+            result[f"{name}_note"] = _bounded_note(total, len(selected))
         return result
     entries: list[dict[str, Any]] = []
     for node in nodes:
@@ -391,6 +390,18 @@ def _beat_shape(beat: Mapping[str, Any]) -> dict[str, Any]:
             "color": beat.get("color"), "tail_following": beat.get("tailFollowing", beat.get("tail_following", False))}
 
 
+def _bounded(values: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int, int, bool]:
+    total = len(values)
+    selected = values[:CATALOG_LIMIT]
+    return selected, total, len(selected), total > CATALOG_LIMIT
+
+
+def _bounded_note(total: int, selected: int) -> str:
+    if total > selected:
+        return f"共 {total} 项，仅显示前 {CATALOG_LIMIT} 项，已截断"
+    return f"共 {total} 项，全部列出"
+
+
 def read_chapter(
     work: Mapping[str, Any], chapter_id: str, now_time_id: str | None,
     paragraph_range: tuple[int, int] | None = None, package: str | None = None, thread_id: str | None = None,
@@ -403,6 +414,13 @@ def read_chapter(
                             ("chapters",), chapter_id)
         result["view"] = view
         return result
+    referenced: dict[str, dict[str, Any]] = {}
+    for node in _items(work, "nodes"):
+        for ref in node.get("textRefs", node.get("text_refs", [])):
+            for endpoint in (ref.get("from"), ref.get("to"), ref.get("from_"), ref.get("to_")):
+                if isinstance(endpoint, Mapping) and endpoint.get("chapterId", endpoint.get("chapter_id")) == chapter_id:
+                    referenced[str(node.get("id"))] = {"id": node.get("id"), "title": node.get("title", "")}
+    referenced_list, referenced_total, _, _ = _bounded(list(referenced.values()))
     paragraphs = _paragraphs(str(chapter.get("text", "")))
     if paragraph_range is None:
         truncated = len(paragraphs) > MAX_CHAPTER_PARAGRAPHS
@@ -427,7 +445,10 @@ def read_chapter(
         "chapter_title": chapter.get("title", ""),
         "time": _time_shape_from(work, chapter, "timePointId", "time_point_id"),
         "paragraph_range": range_value, "total": len(paragraphs), "paragraphs": selected,
-        "beats": [_beat_shape(beat) for beat in chapter.get("beats", [])], "truncated": truncated, "view": view,
+        "beats": [_beat_shape(beat) for beat in chapter.get("beats", [])], "truncated": truncated,
+        "referenced_by_plan_nodes": referenced_list,
+        "referenced_by_plan_nodes_total": referenced_total,
+        "referenced_by_plan_nodes_note": _bounded_note(referenced_total, len(referenced_list)), "view": view,
     }
 
 
@@ -517,7 +538,10 @@ def read_setting_card(
         for relation in _items(work, "relations"):
             if card.get("id") in (relation.get("aId", relation.get("a_id")), relation.get("bId", relation.get("b_id"))):
                 related.append({"id": relation.get("id"), "title": _card_title(work, "relation", relation)})
+        related, total, _, _ = _bounded(related)
         result["relations"] = related
+        result["relations_total"] = total
+        result["relations_note"] = _bounded_note(total, len(related))
     result["view"] = view
     return result
 
@@ -554,10 +578,20 @@ def read_plan_node(
     for ref in node.get("textRefs", node.get("text_refs", [])):
         refs.append({**ref, "time_point": _time_shape_from(work, ref, "timePointId", "time_point_id")})
     parent_id = node.get("parentId", node.get("parent_id"))
+    children = sorted(
+        (item for item in nodes if item.get("parentId", item.get("parent_id")) == node["id"]),
+        key=lambda item: item.get("position", 0),
+    )
+    child_entries, children_total, _, _ = _bounded([
+        {"id": item.get("id"), "title": item.get("title", "")} for item in children
+    ])
     return {**_now(work, now_time_id), "found": True, "id": node["id"], "title": node.get("title", ""),
             "body": node.get("body", ""), "time_point_id": _time_shape_from(work, node, "timePointId", "time_point_id"),
             "story_line": lines.get(node.get("lineId", node.get("line_id"))),
-            "parent": parents.get(parent_id) if parent_id is not None else None,
+            "parent": ({"id": parents[parent_id].get("id"), "title": parents[parent_id].get("title", "")}
+                       if parent_id is not None else None),
+            "children": child_entries, "children_total": children_total,
+            "children_note": _bounded_note(children_total, len(child_entries)),
             "text_refs": refs, "message": "尚未在正文中发生的安排", "view": view}
 
 

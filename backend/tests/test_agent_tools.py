@@ -303,7 +303,7 @@ def test_timeline_drilldown_has_bounded_lists_totals_and_notes() -> None:
     assert result["cards_note"] == "共 120 项，仅显示前 20 项，已截断"
     assert len(result["chapters"]) == 20 and result["chapters_total"] == 75
     assert len(result["plan_nodes"]) == 3 and result["plan_nodes_total"] == 3
-    assert result["plan_nodes_note"] == "共 3 项"
+    assert result["plan_nodes_note"] == "共 3 项，全部列出"
 
 
 def test_limits_apply_to_explicit_ranges_and_empty_half_open_range_is_valid() -> None:
@@ -621,3 +621,78 @@ def test_timeline_untruncated_counts_match_items_each_moment(multi_moment_change
         assert counts["cards_appear"] + counts["cards_end"] + counts["versions"] == len(items["card_changes"]), entry["id"]
         assert counts["chapters"] == len(items["chapters"])
         assert counts["plan_nodes"] == len(items["plan_nodes"])
+
+
+@pytest.fixture
+def neighbour_work() -> dict[str, object]:
+    return {
+        "nodes": [
+            {"id": "n1", "title": "父", "body": "不能泄露的父正文", "position": 0},
+            {"id": "n2", "title": "子二", "parentId": "n1", "position": 2,
+             "textRefs": [{"from_": {"chapter_id": "c1"}, "to": {"chapter_id": "c2"}},
+                          {"from_": {"chapter_id": "c2"}}]},
+            {"id": "n9", "title": "子一", "parentId": "n1", "position": 1},
+            {"id": "n7", "title": "孙", "parentId": "n2", "position": 0},
+        ],
+        "chapters": [{"id": "c1", "title": "章一", "text": "正文"},
+                     {"id": "c2", "title": "章二", "text": "正文"}],
+        "concepts": [{"id": "k1", "title": "人一"}, {"id": "k2", "title": "人二"}],
+        "relations": [{"id": "r1", "aId": "k1", "bId": "k2", "type": "认识"}],
+    }
+
+
+def test_plan_neighbours_are_direct_ordered_and_slim(neighbour_work: dict[str, object]) -> None:
+    root = read_plan_node(neighbour_work, "n1", None)
+    assert [child["id"] for child in root["children"]] == ["n9", "n2"]
+    assert "n7" not in {child["id"] for child in root["children"]}
+    assert root["children_total"] == 2
+    assert root["children_note"] == "共 2 项，全部列出"
+    assert root["parent"] is None
+    child = read_plan_node(neighbour_work, "n2", None)
+    assert set(child["parent"]) == {"id", "title"}
+    assert child["parent"] == {"id": "n1", "title": "父"}
+    assert child["children"] == [{"id": "n7", "title": "孙"}]
+
+
+def test_chapter_neighbours_follow_both_endpoints_once(neighbour_work: dict[str, object]) -> None:
+    # c1 只在 from_，c2 同时在 to 和另一条 ref 中，同一计划节点仍只列一次。
+    for chapter_id in ("c1", "c2"):
+        result = read_chapter(neighbour_work, chapter_id, None)
+        assert result["referenced_by_plan_nodes"] == [{"id": "n2", "title": "子二"}]
+        assert result["referenced_by_plan_nodes_total"] == 1
+        assert result["referenced_by_plan_nodes_note"] == "共 1 项，全部列出"
+    only_to = dict(neighbour_work, nodes=[{
+        "id": "n2", "title": "子二", "textRefs": [
+            {"from_": {"chapter_id": "c1"}, "to": {"chapter_id": "c2"}},
+        ],
+    }])
+    assert read_chapter(only_to, "c2", None)["referenced_by_plan_nodes_total"] == 1
+
+
+def test_concept_neighbours_report_all_relations(neighbour_work: dict[str, object]) -> None:
+    result = read_setting_card(neighbour_work, "k1", None)
+    assert [item["id"] for item in result["relations"]] == ["r1"]
+    assert result["relations_total"] == 1
+    assert result["relations_note"] == "共 1 项，全部列出"
+
+
+@pytest.mark.parametrize("surface", ["children", "referenced_by_plan_nodes", "relations"])
+def test_each_neighbour_list_is_bounded(surface: str) -> None:
+    work: dict[str, object] = {
+        "nodes": [{"id": "root", "title": "父"}] + [
+            {"id": f"n{i}", "parentId": "root", "position": i,
+             "textRefs": [{"to": {"chapter_id": "c1"}}]} for i in range(21)
+        ],
+        "chapters": [{"id": "c1", "text": "正文"}],
+        "concepts": [{"id": "k1", "title": "人"}],
+        "relations": [{"id": f"r{i}", "aId": "k1", "bId": "k1", "type": "关联"} for i in range(21)],
+    }
+    if surface == "children":
+        result = read_plan_node(work, "root", None)
+    elif surface == "referenced_by_plan_nodes":
+        result = read_chapter(work, "c1", None)
+    else:
+        result = read_setting_card(work, "k1", None)
+    assert len(result[surface]) == 20
+    assert result[f"{surface}_total"] == 21
+    assert result[f"{surface}_note"] == "共 21 项，仅显示前 20 项，已截断"
