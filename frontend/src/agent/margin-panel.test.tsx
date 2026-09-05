@@ -1,23 +1,31 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import type { ChangeItemView } from "../api/writes";
 import { work } from "../fixture";
 import { relationLabel } from "../model";
 import { SessionProvider } from "../session";
 import { VariantA } from "../variants/VariantA";
 
 /**
- * 页边协作那一格接得对不对 —— 只有从 `VariantAWrite` 这一头进来才问得出的七件事。
+ * 页边协作那一格接得对不对 —— 只有从 `VariantAWrite` 这一头进来才问得出的十件事。
  *
  * `CollabThread.test.tsx` 问的是这一格自己的行为，props 是喂进去的。喂错了它测
  * 不出来：焦点标签写死成别的章、清单换成另一份、此刻传成一个已经删掉的 id ——
  * 三种都不会报错，只会让 agent 安静地读错东西。所以接线本身要单独有一条。
  *
- * 后四件是**四个查表回调**（`lookupTimePointTitle` / `lookupCardLabel` 的三支 /
+ * 中间四件是**四个查表回调**（`lookupTimePointTitle` / `lookupCardLabel` 的三支 /
  * `lookupChapterName`）。它们同一个病：这一头忘了接、或者接了个 `() => null`，
  * `CollabThread.test.tsx` 和 `toolSummary.test.ts` 一条都不会红——那两边的查表
  * 都是夹具，只认得几个编出来的 id。屏幕上的后果是一行**看着很正常、但指不到
  * 东西**的字。实测过：把 `lookupCardLabel` 的三支挨个删掉、把 `lookupChapterName`
  * 改成恒为 `null`，全量 1329 条一条不红。
+ *
+ * 最后三件是同一个病的第二发作处：「这一条改的是**哪一刻**那一份描述」。判定在
+ * `changeList.ts` 里是纯函数，`changeList.test.ts` 喂的是字面量 `cardTextAt` 和
+ * 字面量 `base`——`ChangeListTab` 把 `cardTextAt` 接成 `() => undefined`、把
+ * 「取那一刻在场的那一份」写成「永远取初始那一份」、或者把 `apply.at` 丢掉改写
+ * 初始那一份，那边一条都不会红。三件事都只在这一头看得见：查表接的是真的
+ * `session.planWork`，采纳落的是真的 `session.writeCardText`。
  */
 
 type Sent = { headers: Record<string, string>; body: string };
@@ -332,5 +340,178 @@ describe("页边协作接进 MarginPanel", () => {
       expect(screen.getByText(`提议改 ${chapter.title} · 「墨点」`)).toBeInTheDocument(),
     );
     expect(screen.queryByText(/提议改 c2/)).not.toBeInTheDocument();
+  });
+
+  /*
+   * 下面三条钉「变更清单」那一格的接线：**卡的描述有好几份，这一条动的是哪一份。**
+   *
+   * `changeList.test.ts` 里 `cardTextAt` 是个查表函数、`base` 是字面量，所以接线
+   * 那一头断成什么样它都绿。这三条从 `VariantAWrite` 进来，查的是真的
+   * `session.planWork`，采纳落的是真的 `session.writeCardText`。
+   */
+
+  type Wire = { url: string; method: string; body: string | null };
+
+  /**
+   * 「变更清单」那一格要的四条：列变更集、列条目、采纳前打历史点、记条目状态。
+   *
+   * 其余照 `stubBackend` 的形状回，但**每一条都记进 `wire`**——卡片正文那条
+   * `PUT /cards/{kind}/{id}/text` 就在里头，采纳到底落到哪一刻只有它说了算。
+   */
+  function stubChangeList(items: ChangeItemView[]): Wire[] {
+    const wire: Wire[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input instanceof Request ? input.url : input);
+        const method = init?.method ?? "GET";
+        const body =
+          init?.body === undefined || init.body === null ? null : String(init.body);
+        wire.push({ url, method, body });
+        const json = (value: unknown) =>
+          new Response(JSON.stringify(value), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        if (url.includes("/agent/threads/")) return json({ rounds: [] });
+        if (url.includes("/history")) {
+          // 文案归后端（`history.py:322` 的 `before-apply` 那一档）。
+          return json({
+            id: "h1",
+            createdAt: "2026-09-05T00:00:00Z",
+            label: "应用变更前",
+            packageTitle: "某本书",
+            source: "before-apply",
+          });
+        }
+        if (url.includes("/change-items/")) {
+          const target = items.find((entry) => url.includes(entry.id));
+          if (target !== undefined) {
+            target.status = JSON.parse(body ?? "{}")["status"];
+          }
+          return json(target);
+        }
+        if (url.includes("/items")) return json(items);
+        if (url.includes("/change-sets")) {
+          // 筛脉络是服务端的事，这里把问的那一根原样回回去——写死一根的话，换章
+          // 之后这份清单就成了别人的。
+          const asked = new URL(url, "http://x").searchParams.get("threadId") ?? "";
+          return json([
+            {
+              id: "s1",
+              threadId: asked,
+              roundId: "r1",
+              createdAt: "2026-09-05T00:00:00Z",
+              status: "pending",
+            },
+          ]);
+        }
+        return json({ revision: 1 });
+      }),
+    );
+    return wire;
+  }
+
+  /**
+   * 卡 `k1` 的两份描述。**夹具坏了直接抛**：这三条全部压在「初始那份和 t3 那份
+   * 不是同一段字」上，两份一样的话它们会一起变成永远成立。
+   */
+  function k1Texts(): { origin: string; atT3: string } {
+    const card = work.concepts.find((item) => item.id === "k1");
+    if (card === undefined) throw new Error("fixture broken: 作品里没有概念卡 k1");
+    const atT3 = card.snapshots["t3"];
+    if (atT3 === undefined) throw new Error("fixture broken: k1 在 t3 没有自己的一份描述");
+    if (atT3 === card.description) {
+      throw new Error("fixture broken: k1 的初始描述和 t3 那份一模一样，这三条测不出东西");
+    }
+    return { origin: card.description, atT3 };
+  }
+
+  const PROPOSED = "巡夜司夜官。已认出青绫纸来自北衙内库，决定越界。";
+
+  /** 一条改 `k1` 描述的提议。`base` 由调用方给——`description` 和 `at` 是承重的两个。 */
+  function cardItem(base: Record<string, unknown>): ChangeItemView {
+    return {
+      id: "i1",
+      setId: "s1",
+      position: 0,
+      kind: "card.description",
+      target: { kind: "concept", id: "k1" },
+      payload: { description: PROPOSED },
+      rationale: "第三章末尾他已经拿定主意了。",
+      base: { exists: true, kind: "concept", id: "k1", ...base },
+      variantGroup: "g1",
+      variantIndex: 1,
+      editedByAuthor: false,
+      status: "pending",
+    };
+  }
+
+  /**
+   * 挂起来，站到 `chapter` 那一章，切到「变更清单」。
+   *
+   * 先经第三章是照上面那条换章测试的走法（一上来展开的是第一章，它的节拍里也有
+   * 「名册」两个字，直接找会撞上两个按钮）。
+   */
+  function openChangeList(chapter: string, base: Record<string, unknown>): Wire[] {
+    const wire = stubChangeList([cardItem(base)]);
+    openWrite();
+    goToChapter("青绫纸");
+    if (chapter !== "青绫纸") goToChapter(chapter);
+    fireEvent.click(screen.getByRole("button", { name: "变更清单" }));
+    return wire;
+  }
+
+  it("采纳落到 agent 说的那一刻 —— 写出去的是 t3，不是初始、也不是作者站着的那一刻", async () => {
+    // 判据 B3。作者站在第二章（`t2`），提议说的是 `t3`：这两个数**必须不一样**，
+    // 否则「跟着 agent 走」和「跟着作者站的地方走」在屏幕上看不出分别。
+    //
+    // 断的不是 `apply.at` 这个字段等于 `"t3"`（那只是把判定层的结论照抄一遍），
+    // 是 `session.writeCardText` 的**第三个实参**——它再往外一跳就是这条 `PUT`
+    // 的 `timePointId`（`session.tsx` 的 `writeCardText` → `putCardText`）。丢了
+    // 这个参数，作品上被改的就是另一份描述，而屏幕上一切正常。
+    const { atT3 } = k1Texts();
+    const wire = openChangeList("名册", { description: atT3, at: "t3" });
+
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+
+    await waitFor(() =>
+      expect(
+        wire.some((one) => one.method === "PUT" && one.url.includes("/cards/concept/k1/text")),
+      ).toBe(true),
+    );
+    const put = wire.find(
+      (one) => one.method === "PUT" && one.url.includes("/cards/concept/k1/text"),
+    );
+    if (put === undefined || put.body === null) throw new Error("卡片正文那条 PUT 没发出去");
+    const sent = JSON.parse(put.body);
+    expect(sent.timePointId).toBe("t3");
+    expect(sent.text).toBe(PROPOSED);
+  });
+
+  it("卡片这一头真的查得到 —— 查表断了就成了「目标已经找不到」", async () => {
+    // 判据 B4。`ChangeListTab` 把 `cardTextAt` 接成 `() => undefined`（或者干脆
+    // 忘了接），判定就一路掉进 `missing`：作者看见的是「目标已经找不到」，而那张
+    // 卡好端端地在作品里。`changeList.test.ts` 喂的是自己写的查表，它一条不红。
+    const { origin } = k1Texts();
+    openChangeList("青绫纸", { description: origin, at: null });
+
+    expect(await screen.findByText("这一段可以照原样替换")).toBeInTheDocument();
+    expect(screen.queryByText("目标已经找不到")).not.toBeInTheDocument();
+  });
+
+  it("比的是那一刻在场的那一份 —— 不是永远拿初始那一份去比", async () => {
+    // 判据 B5。提议是照 `t3` 那一份提的（`base.description` 就是那一份）。接线那
+    // 一头把 `at === null ? 初始 : versionAt(…)` 写成永远取 `card.description`，
+    // 判定就会拿初始那份去比，比出一段其实没人改过的落差——屏幕上从「可以照原样
+    // 替换」变成「已经变过 · 描述」，作者会以为自己改过这张卡。
+    //
+    // 这一条和上一条的分别全在夹具：上一条 `at` 是 `null`（初始那份，两种接法
+    // 答案一样），这一条 `at` 是 `t3`。
+    const { atT3 } = k1Texts();
+    openChangeList("青绫纸", { description: atT3, at: "t3" });
+
+    expect(await screen.findByText("这一段可以照原样替换")).toBeInTheDocument();
+    expect(screen.queryByText("已经变过 · 描述")).not.toBeInTheDocument();
   });
 });

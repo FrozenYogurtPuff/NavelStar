@@ -9,6 +9,7 @@ import {
   tensedCardById,
   tensedCards,
   timeTitle,
+  versionAt,
 } from "../model";
 import { applyContextOverrides, useChapter, useSession } from "../session";
 import { NewStoryLineField, WorkTitleField } from "./Onboarding";
@@ -32,7 +33,7 @@ import {
 import { CARET_OPEN, Chevron, Glyph, Kicker, Rule, Tag, TinyButton } from "../ui";
 import { CollabThread, type PendingAsk } from "../agent/CollabThread";
 import type { LookupCardLabel } from "../agent/toolSummary";
-import { ChangeListPanel } from "../agent/ChangeListPanel";
+import { ChangeListPanel, type ChangeListPanelProps } from "../agent/ChangeListPanel";
 import { chapterFocus, liveNowTimeId, threadIdForFocus } from "../agent/focus";
 import { cardDescriptionKey } from "../changeList";
 import type { ChangeApply, WorkText } from "../changeList";
@@ -1036,10 +1037,14 @@ function CollabTab({
  * - **章的正文取屏幕上那一份**（`drafts[id] ?? chapter.text`）。作者刚敲进去还没
  *   落盘的那几个字也算「当前」；拿落盘的那份去比，会把他自己刚写的东西判成
  *   「没变过」，然后照旧提议原样盖回去。
- * - **卡片那张表放的是「初始」描述**，因为提议改的就是初始描述
- *   （`change_set.py` 的 `card.description` 不带时间点）。作者停在某一刻时屏幕上
- *   那份可能是 `snapshots` 里的另一份——这个落差单独交给 `timePoint`，由面板去说，
- *   **不在这里把两者混成一张表**（裁决 Q5：不在前端擦这个影子）。
+ * - **卡片那一头给的是 `cardTextAt`，一个函数，不是一张表**：`card.description`
+ *   现在带时间点了（后端波 B），提议改的可能是初始那份、也可能是某一刻的那份。
+ *   卡 × 时刻是个乘积，铺不平；而且铺平之后每次时间轴变动都要整张重建。
+ *   「某一刻在场的那份」用现成的 `versionAt` 算——**不在这里再写一遍**，后端
+ *   `projection.py` 的 `version_at` 和它是同一套算法，三处各写一遍就是三处各错一遍。
+ * - **作者停在哪一刻仍然不进判定层**（裁决 Q5）：`at` 是 agent 说的，`nowTimeId`
+ *   是作者站的，两者对不上是一个要说出口的落差，由 `timePoint` 交给面板去说，
+ *   **不在这里把两者混成一份**。
  */
 function ChangeListTab({
   onAskAgain,
@@ -1075,14 +1080,14 @@ function ChangeListTab({
     planWork.nodes.forEach((node) => {
       nodeBodies[node.id] = node.body;
     });
-    const cardDescriptions: Record<string, string> = {};
-    planWork.concepts.forEach((card) => {
-      cardDescriptions[cardDescriptionKey("concept", card.id)] = card.description;
-    });
-    planWork.relations.forEach((card) => {
-      cardDescriptions[cardDescriptionKey("relation", card.id)] = card.description;
-    });
-    return { chapters, nodeBodies, cardDescriptions };
+    const cardTextAt: WorkText["cardTextAt"] = (kind, id, at) => {
+      const card = (kind === "concept" ? planWork.concepts : planWork.relations).find(
+        (item) => item.id === id,
+      );
+      if (card === undefined) return undefined;
+      return at === null ? card.description : versionAt(planWork, card, at).text;
+    };
+    return { chapters, nodeBodies, cardTextAt };
   }, [planWork, drafts]);
 
   // 和 `CollabTab` 同一道校验：服务端不校验这个 id，一个已删的时间点不会报错，只会
@@ -1092,20 +1097,29 @@ function ChangeListTab({
     [planWork.timeNodes, session.nowTimeId],
   );
 
-  const timePoint = useMemo(() => {
-    if (nowTimeId === null) return null;
+  const timePoint = useMemo<ChangeListPanelProps["timePoint"]>(() => {
     const cardOverrides: Record<string, string> = {};
-    planWork.concepts.forEach((card) => {
-      const own = card.snapshots[nowTimeId];
-      if (own !== undefined) cardOverrides[cardDescriptionKey("concept", card.id)] = own;
-    });
-    planWork.relations.forEach((card) => {
-      const own = card.snapshots[nowTimeId];
-      if (own !== undefined) cardOverrides[cardDescriptionKey("relation", card.id)] = own;
-    });
-    // 只收**这一刻自己那一份**：`snapshots` 里没有这个键就是「这一刻沿用初始的」，
-    // 沿用的时候屏幕上和初始是同一份，没有落差可说。
-    return { name: timeTitle(planWork, nowTimeId), cardOverrides };
+    if (nowTimeId !== null) {
+      planWork.concepts.forEach((card) => {
+        const own = card.snapshots[nowTimeId];
+        if (own !== undefined) cardOverrides[cardDescriptionKey("concept", card.id)] = own;
+      });
+      planWork.relations.forEach((card) => {
+        const own = card.snapshots[nowTimeId];
+        if (own !== undefined) cardOverrides[cardDescriptionKey("relation", card.id)] = own;
+      });
+    }
+    return {
+      // 只收**这一刻自己那一份**：`snapshots` 里没有这个键就是「这一刻沿用初始的」，
+      // 沿用的时候屏幕上和初始是同一份，没有落差可说。
+      cardOverrides,
+      now: nowTimeId === null ? null : { id: nowTimeId, title: timeTitle(planWork, nowTimeId) },
+      // 和上面的 `lookupTimePointTitle` 同一个查法、同一条理由：查不到就回 `null`，
+      // **不回 id 本身**。回 id 的话面板上会出现一行看着正常、但指不到东西的字。
+      titleOf: (timeId) =>
+        planWork.timeNodes.find((item) => item.id === timeId && item.kind === "point")?.title ??
+        null,
+    };
   }, [planWork, nowTimeId]);
 
   if (threadId === null) {
@@ -1137,10 +1151,15 @@ function ChangeListTab({
           session.updateNode(apply.nodeId, { body: apply.body });
           return;
         }
-        // `timeId` 传 `null` = 写**初始**那一份。提议改的就是它，见上面 `timePoint`
-        // 那一段：这里不许改成「写作者现在停着的那一刻」——那是替 agent 决定它没说过
-        // 的事，而落差已经在面板上说出来了。
-        session.writeCardText(apply.cardKind, apply.id, null, apply.description);
+        // 落点跟着 **agent 说的那一刻**走：`apply.at` 是 `null` 就写初始那一份，
+        // 否则写那一刻自己的那一份（`session.tsx` 的 `writeCardText` 第三个参数）。
+        //
+        // **仍然不许改成「写作者现在停着的那一刻」。** 那条道理一个字没变，而且现在
+        // 更要紧：`at` 落地之后这一行看着像是可以顺手接上 `nowTimeId` 了，但作者站在
+        // 哪一刻是他自己在读稿，agent 没说过要往那儿写——照他站的地方写，就是替 agent
+        // 决定它没说过的事，而且会**悄悄**写到另一份描述上。两者对不上时的落差已经在
+        // 面板上说出来了，作者看得见，由他决定采不采纳。
+        session.writeCardText(apply.cardKind, apply.id, apply.at, apply.description);
       }}
       flushWork={() => {
         // `flushCardWrites` 和 `flushMaterialWrites` 是同一个 `queue.flush`

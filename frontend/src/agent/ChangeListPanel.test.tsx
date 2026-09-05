@@ -100,8 +100,20 @@ function item(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
 }
 
 function work(overrides: Partial<WorkText> = {}): WorkText {
-  return { chapters: {}, nodeBodies: {}, cardDescriptions: {}, ...overrides };
+  return { chapters: {}, nodeBodies: {}, cardTextAt: () => undefined, ...overrides };
 }
+
+/** 同 `changeList.test.ts`：卡片文本按 `${kind}:${id}@${at ?? ""}` 喂，`@` 后空着的是初始那份。 */
+function cardsAt(table: Record<string, string>): WorkText["cardTextAt"] {
+  return (kind, id, at) => table[`${kind}:${id}@${at ?? ""}`];
+}
+
+/** 作者没停在任何时刻、时间轴上也没有别的东西可查——绝大多数测试的情形。 */
+const NO_TIME: ChangeListPanelProps["timePoint"] = {
+  now: null,
+  cardOverrides: {},
+  titleOf: () => null,
+};
 
 type Harness = {
   applied: ChangeApply[];
@@ -128,7 +140,7 @@ function mount(
     <ChangeListPanel
       threadId="t1"
       work={work({ chapters, ...options.work })}
-      timePoint={options.timePoint ?? null}
+      timePoint={options.timePoint ?? NO_TIME}
       applyToWork={(apply) => seen.applied.push(apply)}
       flushWork={() => {
         seen.flushes += 1;
@@ -541,15 +553,40 @@ describe("面板 · 落点和落差都得说出来", () => {
     expect(screen.queryByText("将追加到本章末尾")).toBeNull();
   });
 
-  const card = () =>
+  /**
+   * 一条改 `k1` 描述的提议。`at` 由每个测试自己说：不给就是改**初始**那一份，
+   * 给了就是改那一刻自己的那一份（波 B 起 `base` 里多出来的那个字段）。
+   *
+   * `description` 也跟着 `at` 走——`base.description` 是「提议成形时那一刻的那一份」，
+   * 喂成另一刻的文本，判定就成了 `drifted`，说的已经不是这个测试问的事了。
+   */
+  const card = (base: Record<string, unknown> = {}) =>
     stub([
       item({
         kind: "card.description",
         target: { kind: "concept", id: "k1" },
         payload: { description: "改后的描述。" },
-        base: { exists: true, kind: "concept", id: "k1", description: "初始描述。" },
+        base: { exists: true, kind: "concept", id: "k1", description: "初始描述。", ...base },
       }),
     ]);
+
+  /** 卡在各刻的那几份。`@` 后空着的是初始那份。 */
+  const CARD_TEXT = cardsAt({
+    "concept:k1@": "初始描述。",
+    "concept:k1@t3": "第三章那一刻的描述。",
+  });
+
+  /** 时间轴上认得的两刻。`t3` 是作者常停的那一刻，`t9` 是别的一刻。 */
+  const TITLES: Record<string, string> = { t3: "第三章之后", t9: "第九章之后" };
+
+  function standingAt(
+    now: { id: string; title: string } | null,
+    cardOverrides: Record<string, string> = {},
+  ): ChangeListPanelProps["timePoint"] {
+    return { now, cardOverrides, titleOf: (timeId) => TITLES[timeId] ?? null };
+  }
+
+  const T3 = { id: "t3", title: "第三章之后" };
 
   const NOTE =
     "这条改的是卡片的初始描述；你现在停在「第三章之后」，那一刻这张卡另有一份描述，屏幕上不会立刻变。";
@@ -559,14 +596,10 @@ describe("面板 · 落点和落差都得说出来", () => {
     // （`card_snapshot`，`:150-156`）。采纳完屏幕上那句话一个字都不会变——不说，
     // 他会以为这一条根本没生效，然后再改一遍。
     card();
-    mount(
-      {},
-      "idle",
-      {
-        work: { cardDescriptions: { "concept:k1": "初始描述。" } },
-        timePoint: { name: "第三章之后", cardOverrides: { "concept:k1": "那一刻的描述。" } },
-      },
-    );
+    mount({}, "idle", {
+      work: { cardTextAt: CARD_TEXT },
+      timePoint: standingAt(T3, { "concept:k1": "那一刻的描述。" }),
+    });
 
     expect(await screen.findByText(NOTE)).toBeTruthy();
   });
@@ -575,17 +608,63 @@ describe("面板 · 落点和落差都得说出来", () => {
     // 判据 11b。无条件挂着就成了一句谁都不看的常驻噪音——真正有落差的那一次也就
     // 跟着被略过了。作者停在一个时间点上，但**这张卡**在那一刻没有覆盖。
     card();
-    mount(
-      {},
-      "idle",
-      {
-        work: { cardDescriptions: { "concept:k1": "初始描述。" } },
-        timePoint: { name: "第三章之后", cardOverrides: { "concept:k9": "别人的覆盖。" } },
-      },
-    );
+    mount({}, "idle", {
+      work: { cardTextAt: CARD_TEXT },
+      timePoint: standingAt(T3, { "concept:k9": "别人的覆盖。" }),
+    });
 
     expect(await screen.findByText("这一段可以照原样替换")).toBeTruthy();
     expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
+  it("says nothing at all when the proposal writes to the very moment being viewed", async () => {
+    // 判据 B8。这一条往 `t3` 写，作者也正停在 `t3`——**采纳完屏幕上当场就变**，
+    // 没有任何落差可说。这时候还照出「改的是初始描述」那句，说的是一件根本没
+    // 发生的事：作者会去找一份并不存在的差异，然后开始不信这句提醒。
+    card({ at: "t3", description: "第三章那一刻的描述。" });
+    mount({}, "idle", {
+      work: { cardTextAt: CARD_TEXT },
+      timePoint: standingAt(T3, { "concept:k1": "第三章那一刻的描述。" }),
+    });
+
+    expect(await screen.findByText("这一段可以照原样替换")).toBeTruthy();
+    expect(screen.queryByText(NOTE)).toBeNull();
+    // 连另一句也不许出：这一档的正确答案是**一句都没有**，不是换一句说。
+    expect(screen.queryByText(/屏幕上不会立刻变/)).toBeNull();
+  });
+
+  it("names both moments when the proposal writes to a different one than the author is viewing", async () => {
+    // 写的是 `t9`，看的是 `t3`——两份互不相干的描述。只说「屏幕不会变」不够：
+    // 作者得知道改的到底是哪一刻，否则他没法判断这一条该不该采纳。
+    card({ at: "t9", description: "初始描述。" });
+    mount({}, "idle", {
+      work: { cardTextAt: cardsAt({ "concept:k1@t9": "初始描述。" }) },
+      timePoint: standingAt(T3),
+    });
+
+    expect(
+      await screen.findByText(
+        "这条改的是「第九章之后」那一刻的描述；你现在看的是「第三章之后」那一刻的描述，屏幕上不会立刻变。",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("does not print a bare id for a moment that is no longer on the timeline", async () => {
+    // 那一刻已经被删了，`titleOf` 回 `null`。把 id 印出去就是一行看着正常、
+    // 却指不到任何东西的字（`t7-gone` 对作者什么也不是）——同 `lookupTimePointTitle`
+    // 那道守卫的理由。说清楚它没了，作者才知道该怎么办。
+    card({ at: "t7-gone", description: "初始描述。" });
+    mount({}, "idle", {
+      work: { cardTextAt: cardsAt({ "concept:k1@t7-gone": "初始描述。" }) },
+      timePoint: standingAt(null),
+    });
+
+    expect(
+      await screen.findByText(
+        "这条改的是一个已经不在时间轴上的时刻的描述；你现在看的是初始描述，屏幕上不会立刻变。",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/t7-gone/)).toBeNull();
   });
 });
 
@@ -979,7 +1058,7 @@ describe("面板 · 同一处只占一行", () => {
       <ChangeListPanel
         threadId="t1"
         work={work({ chapters: text })}
-        timePoint={null}
+        timePoint={NO_TIME}
         applyToWork={(apply) => {
           seen.applied.push(apply);
           if (apply.to === "chapter") {

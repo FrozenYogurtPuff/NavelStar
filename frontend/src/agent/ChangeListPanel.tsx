@@ -47,14 +47,25 @@ export type ChangeListPanelProps = {
    */
   work: WorkText;
   /**
-   * 作者现在停在哪一刻，以及那一刻各张卡另有的那份描述
-   * （`Concept.snapshots[时间点id]`，键用 `cardDescriptionKey` 拼，和 `work.cardDescriptions`
-   * 同一套）。没停在任何时间点就是 `null`。
+   * 时间轴那一头：作者现在停在哪一刻、那一刻各张卡另有哪份描述、以及任一时刻叫什么。
    *
    * 这份东西**不进判定层**：判定层不知道作者停在哪一刻，也不该知道（裁决 Q5）。
-   * 它只用来在采纳前把「改的是初始描述、你看的是这一刻的描述」这个落差说出来。
+   * 它只用来在采纳前把落差说出来——**「这一条往哪一刻写」（`base.at`，判定层的事）
+   * 和「作者现在看的是哪一刻」（这里，面板的事）是两件事**，说落差就是把这两件事
+   * 摆在一起看。
    */
-  timePoint: { name: string; cardOverrides: Record<string, string> } | null;
+  timePoint: {
+    /** 作者现在停着的那一刻。没停在任何时刻（屏幕上是初始那份）就是 `null`。 */
+    now: { id: string; title: string } | null;
+    /**
+     * 「现在这一刻」各张卡另有的那份描述（`Concept.snapshots[时间点id]`），
+     * 键用 `cardDescriptionKey` 拼。只收这一刻**自己那一份**：没有这个键就是
+     * 「这一刻沿用初始的」，沿用的时候屏幕上和初始是同一份，没有落差可说。
+     */
+    cardOverrides: Record<string, string>;
+    /** 任一时刻叫什么。查不到（比如已经删掉了）回 `null`，**不回 id 本身**。 */
+    titleOf: (timeId: string) => string | null;
+  };
   /**
    * 把一条改动写进作品。**只说写什么，不说怎么写**——怎么写是 `session.*` 的事
    * （`setDraftText` / `updateNode` / `writeCardText`），组件不许绕过它直接调
@@ -293,29 +304,62 @@ const NO_POINT =
  * 这道门与 `changeList.ts:286-287` 问的不是同一件事——那里问「该不该判」，这里问
  * 「去哪张卡上查这一刻的覆盖」。查错了卡就是把别人的落差安到这一条头上。
  */
-function cardKeyOf(item: ChangeItemView): string | null {
+function cardSpotOf(item: ChangeItemView): { key: string; at: string | null } | null {
   if (item.kind !== "card.description") return null;
-  const target = item.target as Record<string, unknown>;
-  const kind = target["kind"];
-  const id = target["id"];
+  // **只看 `base`，不看 `target`。** 同 `changeList.ts` 的 `assessCardDescription`：
+  // `base.kind` 是后端按 id 反查出来的真身，`target.kind` 是 AI 自报的；`at` 只有
+  // `base` 里有。两处读不同的地方，屏幕上这句提醒说的就不是判定层算的那一条。
+  const base = item.base as Record<string, unknown>;
+  const kind = base["kind"];
+  const id = base["id"];
+  const at = base["at"];
   if (kind !== "concept" && kind !== "relation") return null;
   if (typeof id !== "string" || id === "") return null;
-  return cardDescriptionKey(kind, id);
+  return { key: cardDescriptionKey(kind, id), at: typeof at === "string" ? at : null };
 }
 
 /**
- * 「改的是初始描述，你看的是这一刻的描述」——采纳前必须把这个落差说出来（裁决 Q5）。
+ * 采纳前必须把「写的那一刻」和「你看的那一刻」的落差说出来（裁决 Q5）。
  *
- * 卡的描述有两份：`concept.description` / `relation.description` 是**初始**那一列
+ * 卡的描述有好几份：`concept.description` / `relation.description` 是**初始**那一列
  * （`backend/storage.py:135`、`:145`），`card_snapshot` 是**逐时间点的覆盖**（`:150-156`）。
- * 提议改的、`proposal_base` 存的、这一条写下去的，全都是初始那一列。作者停在一个
- * 有覆盖的时间点上时，采纳完屏幕上那句话不会变——不说，他会以为这一条根本没生效。
+ * 提议往哪一份写由 `base.at` 说了算；屏幕上现在显示的是哪一份，由作者停在哪一刻
+ * 说了算。这两个对不上，采纳完屏幕上那句话不会变——不说，他会以为这一条根本没生效，
+ * 然后再改一遍。
  *
- * **当且仅当这一刻真有覆盖时才说。** 无条件挂着就成了一句谁都不看的常驻噪音，
- * 真正有落差的那一次也就跟着被略过了。
+ * 三种情形分三句话，**当且仅当真有落差时才说**。无条件挂着就成了一句谁都不看的
+ * 常驻噪音，真正有落差的那一次也就跟着被略过了：
+ *
+ * - `at` 是 `null`（改初始那份）：只在**这张卡**在作者这一刻另有覆盖时说。这是波 B
+ *   之前唯一存在的那一种，措辞一个字未改。
+ * - `at` 就是作者停着的那一刻：**没有落差，一句话都不说。**
+ * - `at` 是另一刻：改的和看的是两份不同的描述，两边各叫什么都得说出来。
  */
-function gapNote(name: string): string {
-  return `这条改的是卡片的初始描述；你现在停在「${name}」，那一刻这张卡另有一份描述，屏幕上不会立刻变。`;
+function gapAtOrigin(nowTitle: string): string {
+  return `这条改的是卡片的初始描述；你现在停在「${nowTitle}」，那一刻这张卡另有一份描述，屏幕上不会立刻变。`;
+}
+
+function gapAtOtherMoment(atTitle: string | null, now: { title: string } | null): string {
+  // 时刻查不到 = 它已经从时间轴上删掉了。**不印那个 id**——印出来是一行看着正常、
+  // 但指不到东西的字；说清楚它没了，作者才知道该怎么办。
+  const written = atTitle === null ? "一个已经不在时间轴上的时刻" : `「${atTitle}」那一刻`;
+  const viewing = now === null ? "初始描述" : `「${now.title}」那一刻的描述`;
+  return `这条改的是${written}的描述；你现在看的是${viewing}，屏幕上不会立刻变。`;
+}
+
+/** 这一条要不要挂那句落差提醒，挂哪一句。不是卡片、或者没落差，就是 `null`。 */
+function cardGapNote(
+  spot: { key: string; at: string | null } | null,
+  timePoint: ChangeListPanelProps["timePoint"],
+): string | null {
+  if (spot === null) return null;
+  if (spot.at === null) {
+    if (timePoint.now === null) return null;
+    if (timePoint.cardOverrides[spot.key] === undefined) return null;
+    return gapAtOrigin(timePoint.now.title);
+  }
+  if (spot.at === timePoint.now?.id) return null;
+  return gapAtOtherMoment(timePoint.titleOf(spot.at), timePoint.now);
 }
 
 /**
@@ -385,13 +429,7 @@ function Item({
       : "";
   const busy = actions.busyId !== null;
   const editing = actions.edit.itemId === item.id;
-  const cardKey = cardKeyOf(item);
-  const gap =
-    timePoint !== null &&
-    cardKey !== null &&
-    timePoint.cardOverrides[cardKey] !== undefined
-      ? timePoint.name
-      : null;
+  const gap = cardGapNote(cardSpotOf(item), timePoint);
 
   return (
     <li className="rounded-xl border border-[#e8e1d9] bg-[#faf7f1] px-4 py-3">
@@ -440,7 +478,7 @@ function Item({
             )}
 
           {gap !== null && (
-            <p className={WARN_NOTE}>{gapNote(gap)}</p>
+            <p className={WARN_NOTE}>{gap}</p>
           )}
 
           <div className="mt-2">

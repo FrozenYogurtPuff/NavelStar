@@ -36,8 +36,20 @@ export type WorkText = {
   chapters: Record<string, string>;
   /** nodeId → 节点正文 */
   nodeBodies: Record<string, string>;
-  /** `${"concept"|"relation"}:${id}` → 卡片的**初始**描述 */
-  cardDescriptions: Record<string, string>;
+  /**
+   * 「这张卡在 `at` 那一刻在场的那一份描述」。`at` 为 `null` 问的是初始那份。
+   * 这张卡查不到就回 `undefined`。
+   *
+   * **为什么是一个函数，不是把键扩成 `concept:k1@t3` 的一张平表**：卡 × 时刻是个
+   * 乘积，接线层没法预先把它铺平，铺了也要在每次时间轴变动时整张重建。更要紧的是
+   * 一个字段一个含义——`cardTextAt(kind, id, null)` 和 `cardTextAt(kind, id, "t3")`
+   * 是同一个问题的两次提问，不该是两条代码路径。
+   *
+   * 接线层用 `model.ts` 的 `versionAt` 实现它。**这一层不许自己再写一遍「往前找
+   * 最近一张在场的快照」**：后端 `projection.py` 的 `version_at` 和它是同一套算法，
+   * 三处各写一遍就是三处各错一遍。
+   */
+  cardTextAt: (kind: CardKind, id: string, at: string | null) => string | undefined;
 };
 
 /** 锚点在当前正文里的一处命中，`before` / `after` 是给作者认位置的上下文。 */
@@ -52,7 +64,12 @@ export type Occurrence = {
 export type ChangeApply =
   | { to: "chapter"; chapterId: string; text: string }
   | { to: "node"; nodeId: string; body: string }
-  | { to: "card"; cardKind: CardKind; id: string; description: string };
+  /**
+   * `at` 是**这一笔往哪一刻写**：`null` 写初始那一份，否则写那一刻自己的那一份
+   * （那一刻还没有自己的版本就在那一刻立一份新的）。它跟着 agent 提议时说的
+   * `base.at` 走，**不跟着「作者现在停在哪一刻」走**。
+   */
+  | { to: "card"; cardKind: CardKind; id: string; at: string | null; description: string };
 
 export type CardKind = "concept" | "relation";
 
@@ -285,39 +302,44 @@ function assessNodeBody(
 }
 
 /**
- * `card.description` —— 写的是卡片的**初始**描述那一栏。
+ * `card.description` —— 写的是卡片在某一刻的那份描述。
  *
- * `proposal_base` 读的就是 `card["description"]`（`backend/change_set.py:231-236`），
- * 比较对象和写入对象必须是同一个，否则这张表整个失效。作者若正停在某个时间点上、
- * 而这张卡在那一刻另有一份快照，采纳之后屏幕上那一段不会立刻变——**那个落差由面板
- * 说出来**（它要知道作者停在哪一刻，这一层不知道）。
+ * ## 认哪张卡：只信 `base`，不信 `target`
  *
- * **已知缺口，本波不修**：`read_setting_card` 返回的是投影到当前时刻之后的文本
- * （`backend/agent_tools.py:169` 的 `projected["text"]`），而 `propose_description_change`
- * 提议改的是初始描述。**agent 读到的和它提议改的不是同一份。** 修法是给
- * `propose_description_change` 加 `time_point_id`，属后端，不在本波——前端不在这里
- * 擦这个影子。
+ * `kind` 和 `id` 都从 `item.base` 取，**不从 `target` 取**。规矩和摘要那一头
+ * （`VariantAWrite` 的 `lookupCardLabel`）是同一条：**按 id 反查，由查到的东西自报
+ * 是什么**。`base.kind` 就是后端拿 `id` 在概念卡和关系卡里反查出来的那个真身
+ * （`backend/change_set.py` 的 `proposal_base`），`target.kind` 是 AI 自己报的。
  *
- * `target.kind`（`"concept"` / `"relation"`）与 `item.kind`（`"card.description"`）
- * 同名不同义，读的时候当心。这一层只认这两个值，认不出就走「我暂时不认识」。
+ * 信错一边的后果具体到屏幕上：AI 把一张关系卡报成 `kind: "concept"`，这一层拿
+ * `concept:rel1` 去查表查不到，一条**后端也认了的正常提议**就成了「我暂时不认识」。
  *
- * **拦这一道的理由是信任边界，不是「后端会赌」**：`proposal_base`
- * （`backend/change_set.py` 的 `proposal_base`，现在在 `:324-326`）先
- * `if card_kind not in {"concept", "relation"}: raise InvalidTarget`，再
- * `key = "concepts" if card_kind == "concept" else "relations"`——那道 `raise`
- * 把「其余」全挡在外面了，能走到 `else` 的**只可能**是 `"relation"`。所以后端并没有
- * 把未知值当 relation 猜。前端仍然自己拦一道，是因为 `target` 是从另一个进程递过来的
- * 数据，这一层不该拿「对面此刻的校验」当自己的前置条件——那份校验哪天松了，
- * 松的地方不会来通知这里。
+ * `base` 里没有可用的 `kind`（不是 `"concept"` 也不是 `"relation"`）时仍然走
+ * 「我暂时不认识」。**拦这一道的理由是信任边界，不是「后端会赌」**：后端那侧
+ * `supplied_kind != actual_kind` 会直接 `raise InvalidTarget`，本来就不会放行。
+ * 前端仍然自己拦一道，是因为 `base` 是从另一个进程递过来、而且**在库里存过一段
+ * 时间**的数据——那份校验哪天松了、或者这条条目是校验立起来之前存下的，都不会来
+ * 通知这里。
+ *
+ * ## 改哪一刻：`base.at`
+ *
+ * `at` 为 `null` 是初始那份，否则是那一刻在场的那份（`base.description` 存的也正是
+ * 那一份）。**比较对象和写入对象必须是同一份**，所以 `cardTextAt` 问的那一刻、
+ * `apply.at` 写的那一刻，都是这同一个 `at`。
+ *
+ * 作者此刻停在哪一刻，这一层**不知道也不该知道**（裁决 Q5）。`at` 和作者当前时刻
+ * 对不上时屏幕上那一段不会立刻变——**那个落差由面板说出来**。
+ *
+ * `base.kind`（`"concept"` / `"relation"`）与 `item.kind`（`"card.description"`）
+ * 同名不同义，读的时候当心。
  */
 function assessCardDescription(
-  target: Record<string, unknown>,
   payload: Record<string, unknown>,
   base: Record<string, unknown>,
   work: WorkText,
 ): ChangeVerdict {
-  const cardKind = str(target, "kind");
-  const cardId = str(target, "id");
+  const cardKind = str(base, "kind");
+  const cardId = str(base, "id");
   const proposed = str(payload, "description");
   if (
     (cardKind !== "concept" && cardKind !== "relation") ||
@@ -328,17 +350,24 @@ function assessCardDescription(
     return { outcome: "unrecognised", kind: "card.description" };
   }
 
-  const current = work.cardDescriptions[cardDescriptionKey(cardKind, cardId)];
+  // 没有这个键 = `null` = 改的是初始那一份。
+  const at = str(base, "at");
+  const current = work.cardTextAt(cardKind, cardId, at);
   if (!exists(base) || current === undefined) return { outcome: "missing", proposed };
 
-  const apply: ChangeApply = { to: "card", cardKind, id: cardId, description: proposed };
+  const apply: ChangeApply = { to: "card", cardKind, id: cardId, at, description: proposed };
   if (str(base, "description") === current) {
     return { outcome: "ready", current, proposed, apply };
   }
   return { outcome: "drifted", current, proposed, changedField: "描述", apply };
 }
 
-/** `cardDescriptions` 的键。面板拼这张表时用同一个函数，两边不各拼各的。 */
+/**
+ * 「哪张卡」的键。折叠那一层和面板的 `cardOverrides` 用同一个函数，两边不各拼各的。
+ *
+ * **它不含 `at`。** 折叠的键要区分时刻，在这个串后面再接一段（见 `locate`）；
+ * `cardOverrides` 问的永远是「作者现在停着的那一刻」，时刻是整张表共用的，不进键。
+ */
 export function cardDescriptionKey(kind: CardKind, id: string): string {
   return `${kind}:${id}`;
 }
@@ -361,7 +390,8 @@ export function assess(item: ChangeItemView, work: WorkText): ChangeVerdict {
     case "plan.node.body":
       return assessNodeBody(target, payload, base, work);
     case "card.description":
-      return assessCardDescription(target, payload, base, work);
+      // `target` 不传进去是**故意的**：这一支认哪张卡、改哪一刻，全部只看 `base`。
+      return assessCardDescription(payload, base, work);
     default:
       return { outcome: "unrecognised", kind: item.kind };
   }
@@ -580,7 +610,8 @@ export function transform(
 export type FoldWhere =
   | { to: "chapter"; chapterId: string }
   | { to: "node"; nodeId: string }
-  | { to: "card"; cardKind: CardKind; id: string };
+  /** `at` 见 `ChangeApply`：同一张卡的两个时刻是**两处**，不是一处。 */
+  | { to: "card"; cardKind: CardKind; id: string; at: string | null };
 
 /**
  * 这一处里的一步。
@@ -639,10 +670,15 @@ type Container = {
  *
  * `plan.node.body` 两个键都认：夹具写 `node_id`，产线上 `propose_*` 发的是 `id`。
  * 后端那侧是 `target.get("id", target.get("node_id"))`，认的也是两个。
+ *
+ * `card.description` 认哪张卡只看 `base`，理由与 `assessCardDescription` 那一段
+ * **一字不差**：`base.kind` 是后端按 id 反查出来的真身，`target.kind` 是 AI 自报的。
+ * 两层各信各的，同一条提议会在清单里判成正常、在折叠里判成找不到。
  */
 function locate(
   kind: string,
   target: Record<string, unknown>,
+  base: Record<string, unknown>,
   work: WorkText,
 ): { key: string; where: FoldWhere; current: string } | null {
   if (kind === "text.replace" || kind === "text.insert") {
@@ -660,14 +696,18 @@ function locate(
     return { key: `node:${nodeId}`, where: { to: "node", nodeId }, current };
   }
   if (kind === "card.description") {
-    const cardKind = str(target, "kind");
+    const cardKind = str(base, "kind");
     if (cardKind !== "concept" && cardKind !== "relation") return null;
-    const id = str(target, "id");
+    const id = str(base, "id");
     if (id === null) return null;
-    const key = cardDescriptionKey(cardKind, id);
-    const current = work.cardDescriptions[key];
+    const at = str(base, "at");
+    const current = work.cardTextAt(cardKind, id, at);
     if (current === undefined) return null;
-    return { key: `card:${key}`, where: { to: "card", cardKind, id }, current };
+    // **`at` 必须进键。** 不进键的话「A1 改 k1 的初始描述」和「A2 改 k1 在 t3 那一刻
+    // 的描述」会并成同一处，面板上显示成一个「前→后」——那是两处互不相干的改动，
+    // 并起来是在说谎。`@` 后面接空串就是初始那一份。
+    const key = `card:${cardDescriptionKey(cardKind, id)}@${at ?? ""}`;
+    return { key, where: { to: "card", cardKind, id, at }, current };
   }
   return null;
 }
@@ -788,6 +828,7 @@ export function foldChanges(items: ChangeItemView[], work: WorkText): Fold {
   for (const item of pending) {
     const target = item.target as Record<string, unknown>;
     const payload = item.payload as Record<string, unknown>;
+    const base = item.base as Record<string, unknown>;
 
     const siblings = candidates.get(String(item.variantGroup)) ?? 1;
     if (siblings > 1) {
@@ -818,7 +859,7 @@ export function foldChanges(items: ChangeItemView[], work: WorkText): Fold {
       continue;
     }
 
-    const spot = locate(item.kind, target, work);
+    const spot = locate(item.kind, target, base, work);
     if (spot === null) {
       skipped.push({
         itemId: item.id,

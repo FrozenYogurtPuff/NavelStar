@@ -39,7 +39,17 @@ function item(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
 }
 
 function work(overrides: Partial<WorkText> = {}): WorkText {
-  return { chapters: {}, nodeBodies: {}, cardDescriptions: {}, ...overrides };
+  return { chapters: {}, nodeBodies: {}, cardTextAt: () => undefined, ...overrides };
+}
+
+/**
+ * 卡片文本按 `${kind}:${id}@${at ?? ""}` 喂：`@` 后面空着的是初始那份。
+ *
+ * 缺省回 `undefined`（= 这张卡查不到），**不给兜底串**：一个「安全」的默认值会让
+ * 「这张卡在不在」这件事永远成立，`missing` 那一支就再也测不出来了。
+ */
+function cardsAt(table: Record<string, string>): WorkText["cardTextAt"] {
+  return (kind, id, at) => table[`${kind}:${id}@${at ?? ""}`];
 }
 
 describe("判定 · 不许整章比对", () => {
@@ -288,7 +298,7 @@ describe("判定 · 另外三种 kind 的「已变」", () => {
         payload: { description: "改后的描述。" },
         base: { exists: true, kind: "concept", id: "k1", description: "提议那一刻的描述。" },
       }),
-      work({ cardDescriptions: { "concept:k1": "作者后来改过的描述。" } }),
+      work({ cardTextAt: cardsAt({ "concept:k1@": "作者后来改过的描述。" }) }),
     );
 
     expect(verdict).toEqual({
@@ -296,11 +306,11 @@ describe("判定 · 另外三种 kind 的「已变」", () => {
       current: "作者后来改过的描述。",
       proposed: "改后的描述。",
       changedField: "描述",
-      apply: { to: "card", cardKind: "concept", id: "k1", description: "改后的描述。" },
+      apply: { to: "card", cardKind: "concept", id: "k1", at: null, description: "改后的描述。" },
     });
   });
 
-  it("refuses to guess when target.kind is neither concept nor relation", () => {
+  it("refuses to guess when base.kind is neither concept nor relation", () => {
     // 后端 `proposal_base` 只判 `== "concept"`，其余一律当 relation。前端不跟着赌：
     // 赌错了就是把改动写到另一张表上去。
     const verdict = assess(
@@ -310,10 +320,69 @@ describe("判定 · 另外三种 kind 的「已变」", () => {
         payload: { description: "改后的描述。" },
         base: { exists: true, kind: "setting", id: "k1", description: "旧的。" },
       }),
-      work({ cardDescriptions: { "setting:k1": "旧的。" } }),
+      work({ cardTextAt: cardsAt({ "setting:k1@": "旧的。" }) }),
     );
 
     expect(verdict).toEqual({ outcome: "unrecognised", kind: "card.description" });
+  });
+
+  it("takes 哪张卡 from base, not from the kind the agent reported", () => {
+    // 判据 B1。AI 把一张**关系卡**报成了 `kind: "concept"`；后端按 id 反查出真身是
+    // relation，写进 `base.kind`。判定层信 `target` 的话，就拿 `concept:rel1` 去查表
+    // ——查不到，于是一条**后端也认了的正常提议**在面板上成了「我暂时不认识」。
+    //
+    // 断的是它**被正常判定**（这里是 `ready`），不是「不等于 unrecognised」：后者
+    // 在 `missing` 上也成立，而 `missing` 同样是错的。
+    const verdict = assess(
+      item({
+        kind: "card.description",
+        target: { kind: "concept", id: "rel1" },
+        payload: { description: "改后的描述。" },
+        base: { exists: true, kind: "relation", id: "rel1", description: "提议那一刻的描述。" },
+      }),
+      work({ cardTextAt: cardsAt({ "relation:rel1@": "提议那一刻的描述。" }) }),
+    );
+
+    expect(verdict).toEqual({
+      outcome: "ready",
+      current: "提议那一刻的描述。",
+      proposed: "改后的描述。",
+      apply: { to: "card", cardKind: "relation", id: "rel1", at: null, description: "改后的描述。" },
+    });
+  });
+
+  it("compares against the version standing at base.at, not the 初始 one", () => {
+    // 判据 B2 · 全单命门。这张卡的初始描述和 t3 那份**文字不一样**：`at` 一旦被当成
+    // 恒 `null`，比的就是初始那份，`base.description` 对不上，一条原样可用的提议会
+    // 被判成「原文已变」，作者要去处理一次根本没发生的冲突。
+    const verdict = assess(
+      item({
+        kind: "card.description",
+        target: { kind: "concept", id: "k1", at: "t3" },
+        payload: { description: "改后的描述。" },
+        base: {
+          exists: true,
+          kind: "concept",
+          id: "k1",
+          at: "t3",
+          description: "t3 那一刻的描述。",
+        },
+      }),
+      work({
+        cardTextAt: cardsAt({
+          "concept:k1@": "初始的描述，和 t3 那份不一样。",
+          "concept:k1@t3": "t3 那一刻的描述。",
+        }),
+      }),
+    );
+
+    expect(verdict).toEqual({
+      outcome: "ready",
+      current: "t3 那一刻的描述。",
+      proposed: "改后的描述。",
+      // 采纳要落回**同一刻**：比的是 t3 那份，写的也必须是 t3 那份。
+      apply: { to: "card", cardKind: "concept", id: "k1", at: "t3", description: "改后的描述。" },
+    });
   });
 });
 
@@ -539,6 +608,88 @@ describe("叠加 · 「同一处」是叠出来的，不是另算的", () => {
     expect(fold.spots[0].before).toBe("原来的正文。");
     expect(fold.spots[0].after).toBe("第二版正文。");
     expect(fold.spots[0].steps.map((step) => step.itemId)).toEqual(["n-a", "n-b"]);
+  });
+
+  it("keeps a card's 初始 description and one moment's own as two separate spots", () => {
+    // 判据 B6。同一张卡上的两条提议：一条改初始那份，一条改 t3 那份。它们改的是
+    // **两份互不相干的文字**，折叠的键不带 `at` 就会把它们并成一处，面板上显示成
+    // 一个「前→后」——那不是合并，那是在说谎：作者会以为采纳一次就都算数了。
+    const fold = foldChanges(
+      [
+        item({
+          id: "c-origin",
+          position: 0,
+          kind: "card.description",
+          target: { kind: "concept", id: "k1" },
+          payload: { description: "改后的初始描述。" },
+          base: { exists: true, kind: "concept", id: "k1", description: "初始描述。" },
+        }),
+        item({
+          id: "c-t3",
+          position: 1,
+          variantGroup: "g2",
+          kind: "card.description",
+          target: { kind: "concept", id: "k1", at: "t3" },
+          payload: { description: "改后的 t3 描述。" },
+          base: {
+            exists: true,
+            kind: "concept",
+            id: "k1",
+            at: "t3",
+            description: "t3 那一刻的描述。",
+          },
+        }),
+      ],
+      work({
+        cardTextAt: cardsAt({
+          "concept:k1@": "初始描述。",
+          "concept:k1@t3": "t3 那一刻的描述。",
+        }),
+      }),
+    );
+
+    expect(fold.spots).toHaveLength(2);
+    expect(fold.spots.map((spot) => spot.where)).toEqual([
+      { to: "card", cardKind: "concept", id: "k1", at: null },
+      { to: "card", cardKind: "concept", id: "k1", at: "t3" },
+    ]);
+    // 各说各的那一份：并成一处的话，这两行里必有一行的「前」是另一刻的文字。
+    expect(fold.spots.map((spot) => spot.before)).toEqual(["初始描述。", "t3 那一刻的描述。"]);
+    expect(fold.spots.map((spot) => spot.after)).toEqual([
+      "改后的初始描述。",
+      "改后的 t3 描述。",
+    ]);
+    expect(fold.spots.map((spot) => spot.steps.map((step) => step.itemId))).toEqual([
+      ["c-origin"],
+      ["c-t3"],
+    ]);
+  });
+
+  it("locates a card by base.kind, not by the kind the agent reported", () => {
+    // 判据 B7。和 B1 同一个病，只是在折叠这一层：`locate` 信 `target.kind` 的话，
+    // 这一条会被算成「要改的那一处在当前作品里找不到」而进 `skipped`——一条正常的
+    // 提议就这么从合并视图里消失了，而且理由说的是一件没发生的事。
+    const fold = foldChanges(
+      [
+        item({
+          id: "c-rel",
+          kind: "card.description",
+          target: { kind: "concept", id: "rel1" },
+          payload: { description: "改后的描述。" },
+          base: { exists: true, kind: "relation", id: "rel1", description: "原来的描述。" },
+        }),
+      ],
+      work({ cardTextAt: cardsAt({ "relation:rel1@": "原来的描述。" }) }),
+    );
+
+    expect(fold.skipped).toEqual([]);
+    expect(fold.spots).toHaveLength(1);
+    expect(fold.spots[0].where).toEqual({
+      to: "card",
+      cardKind: "relation",
+      id: "rel1",
+      at: null,
+    });
   });
 });
 
