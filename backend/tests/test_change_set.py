@@ -173,6 +173,31 @@ def test_card_description_resolves_kind_from_id_and_rejects_mismatch_or_collisio
         propose_description_change(str(seeded), "t", "mismatch", {"kind": "relation", "id": "k5"}, "x", "r")
 
 
+@pytest.mark.parametrize(
+    ("snapshots", "at", "expected"),
+    [
+        ({"t3": "三时描述"}, "t3", "三时描述"),
+        ({"t2": "二时描述", "t4": "四时描述"}, "t3", "二时描述"),
+        ({"t2": "二时描述", "t4": "四时描述"}, None, "初始描述"),
+    ],
+)
+def test_proposal_base_card_description_uses_description_at_target_time(
+    seeded: Path, snapshots: dict[str, str], at: str | None, expected: str,
+) -> None:
+    from backend.change_set import proposal_base
+
+    with sqlite3.connect(seeded / "work.sqlite3") as conn:
+        conn.execute("UPDATE concept SET description=? WHERE id='k1'", ("初始描述",))
+        conn.execute("DELETE FROM card_snapshot WHERE card_id='k1' AND card_kind='concept'")
+        conn.executemany(
+            "INSERT INTO card_snapshot(card_id, card_kind, time_point_id, text) VALUES (?, ?, ?, ?)",
+            [("k1", "concept", time_id, text) for time_id, text in snapshots.items()],
+        )
+    base = proposal_base(seeded, "card.description", {"kind": "concept", "id": "k1", "at": at})
+    assert base["description"] == expected
+    assert base["at"] == at
+
+
 def test_card_description_does_not_add_at_to_plan_target(seeded: Path) -> None:
     result = propose_description_change(str(seeded), "t", "plan", {"type": "plan.node", "id": "n1"}, "x", "r", at="t3")
     assert "at" not in result["item"]["target"]

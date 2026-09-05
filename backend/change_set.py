@@ -11,6 +11,7 @@ from typing import Any, Literal, get_args
 from uuid import uuid4
 
 from .collab import _connect
+from .projection import version_at
 from .storage import load_work
 
 ChangeStatus = Literal["pending", "adopted", "rejected", "superseded", "stale"]
@@ -337,8 +338,11 @@ def proposal_base(package: str | Path, kind: str, target: Mapping[str, Any]) -> 
             )
         card = concept if concept is not None else relation
         assert card is not None
+        at = target.get("at")
+        description = (card.get("description", "") if at is None
+                       else version_at(work, card, str(at))["text"])
         return {"exists": True, "kind": actual_kind, "id": card_id,
-                "description": card.get("description", ""), "at": target.get("at")}
+                "description": description, "at": at}
     if kind == "plan.node.body":
         node = next((item for item in work.get("nodes", []) if item.get("id") == target.get("id")), None)
         return {"exists": node is not None, "id": target.get("id"),
