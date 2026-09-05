@@ -238,32 +238,41 @@ def _merged_work(
         target = item["target"]
         current: str | None = None
         outcome: str | TransformSkip | None = None
+        skip_detail: str | None = None
         kind = item["kind"]
         supported = {"text.replace", "text.insert", "plan.node.body", "card.description"}
         if kind not in supported:
             outcome = TransformSkip("unrecognised")
+            skip_detail = f"这条提议的 kind（{kind}）我不认识"
         elif kind.startswith("text."):
             chapter = next((c for c in result.get("chapters", []) if c.get("id") == target.get("chapter_id")), None)
             if chapter is not None:
                 current = str(chapter.get("text", ""))
+            else:
+                skip_detail = f"这一条要改的章节（{target.get('chapter_id')}）在当前作品里找不到"
         elif kind == "plan.node.body":
             node = next((n for n in result.get("nodes", []) if n.get("id") == target.get("id", target.get("node_id"))), None)
             if node is not None:
                 current = str(node.get("body", ""))
+            else:
+                skip_detail = f"这一条要改的计划节点（{target.get('id', target.get('node_id'))}）在当前作品里找不到"
         elif kind == "card.description":
             card_id = target.get("id")
             concept = next((c for c in result.get("concepts", []) if c.get("id") == card_id), None)
             relation = next((c for c in result.get("relations", []) if c.get("id") == card_id), None)
             if concept is not None and relation is not None:
                 outcome = TransformSkip("ambiguous")
+                skip_detail = "这个 id 在概念卡和关系卡里都存在，不敢替你选"
                 card = None
             elif concept is None and relation is None:
                 outcome = TransformSkip("missing")
+                skip_detail = "已知的卡片里查不到这个 id"
                 card = None
             else:
                 actual_kind = "concept" if concept is not None else "relation"
                 if target.get("kind") != actual_kind:
                     outcome = TransformSkip("unrecognised")
+                    skip_detail = f"target.kind 与 id 不一致：id 对应 {card_id}，但你传的是 {target.get('kind')}"
                     card = None
                 else:
                     card = concept if concept is not None else relation
@@ -276,7 +285,7 @@ def _merged_work(
         if isinstance(outcome, TransformSkip):
             view["skipped"].append({"item_id": item["id"], "position": item["position"],
                                     "kind": kind, "reason": outcome.reason,
-                                    "detail": _skip_detail(outcome.reason, target)})
+                                    "detail": skip_detail or _skip_detail(kind, outcome.reason, target, item["payload"], current)})
             continue
         if kind.startswith("text.") and chapter is not None:
             chapter["text"] = outcome
@@ -290,16 +299,21 @@ def _merged_work(
     return result, view
 
 
-def _skip_detail(reason: str, target: Mapping[str, Any]) -> str:
-    if reason == "missing":
-        return "已知的卡片里查不到这个 id"
-    if reason == "ambiguous":
-        return "这个 id 在概念卡和关系卡里都存在，不敢替你选"
-    if reason == "unrecognised":
-        return (
-            f"target.kind 与 id 不一致：id 对应 {target.get('id')}，"
-            f"但你传的是 {target.get('kind')}"
-        )
+def _skip_detail(kind: str, reason: str, target: Mapping[str, Any],
+                 payload: Mapping[str, Any], current: str | None) -> str:
+    if kind.startswith("text."):
+        if kind == "text.replace" and not isinstance(target.get("anchor"), str):
+            return "这一条没说要改哪一句（anchor 是空的）"
+        if kind == "text.replace" and not isinstance(payload.get("text"), str):
+            return "这一条的 anchor 或 text 不是文本，形状不认识"
+        if kind == "text.insert" and not isinstance(payload.get("text"), str):
+            return "这一条的 text 或 chapter_id 不是文本，形状不认识"
+        if reason == "ambiguous":
+            return "这一句在当前内容里不止一处，不敢替你挑"
+        if reason == "missing":
+            return "要改的那一句，叠到这里的时候已经找不到了"
+    if kind == "plan.node.body" and reason == "unrecognised":
+        return "这一条的 payload 里没有 description，形状不认识"
     return f"无法把这条提议叠到当前内容上：{reason}"
 
 
