@@ -126,6 +126,7 @@ describe("断网启动：除本机后端外零外发请求", () => {
         contextText="【正在参考】"
         nowTimeId={null}
         lookupChapterName={() => null}
+        lookupTimePointTitle={() => null}
         onFlushWrites={() => {}}
       />,
     );

@@ -124,18 +124,25 @@ DeepSeek 实际回的字段名是 `reasoning_content`。结论存档在 `impleme
 
 ## 3 · 每个工具的摘要句式（`· 工具：xxx` 的后半句）
 
-**不许把 args 原样 JSON 打到界面上。** 五个工具逐个写死句式：
+**不许把 args 原样 JSON 打到界面上。** 六个工具逐个写死句式：
 
-| 工具 | args 形状（`agent.py:56-84`） | 后半句 |
+（下表里的 `agent.py` 不带行号是**故意的**：原先写的 `agent.py:56-84` 和下面
+`read_chapter` 那张表的 `agent.py:61-67`，在后端加了 `read_timeline` 之后一起指错了
+地方——两处在同一笔提交里同时腐烂。工具函数按 `@target.tool` 的名字去文件里搜，比行号
+活得久。）
+
+| 工具 | args 形状（`agent.py`） | 后半句 |
 | --- | --- | --- |
 | `search_text` | `{keyword, chapter_ids}` | `chapter_ids` 空 → `搜索「{keyword}」`；非空 → `在 {n} 章里搜索「{keyword}」` |
 | `read_chapter` | `{chapter_id, paragraph_start, paragraph_end}` | 见下 |
 | `read_setting_card` | `{title_or_id}` | `读取设定卡 · {title_or_id}` |
 | `read_plan_node` | `{id_or_keyword}` | `读取计划节点 · {id_or_keyword}` |
 | `read_material` | `{id_or_keyword}` | `读取资料卡 · {id_or_keyword}` |
+| `read_timeline` | `{at}` | 见下 |
 | 未登记的工具名 | — | **只写工具名，后半句留空**；不许编 |
 
-`read_chapter` 的四种情况（`agent.py:61-67` 的区间语义是半开 `[start, end)`）：
+`read_chapter` 的四种情况（`agent.py` 里 `read_chapter_tool` 的区间语义是半开
+`[start, end)`）：
 
 | 存下来的 args | 实际读了 | 后半句 |
 | --- | --- | --- |
@@ -151,6 +158,25 @@ DeepSeek 实际回的字段名是 `reasoning_content`。结论存档在 `impleme
 `{章节名}` 由前端拿 `chapter_id` 到已加载的作品树里换。**换不到就原样显示 id**，
 不留空、不写「未知章节」。代价写在 `design.md` §4.3：章节改名后回看历史轮次，
 显示的是**现在**的名字，不是当时的名字。
+
+`read_timeline` 的四种情况（`agent.py` 里 `read_timeline_tool` 的 `at` 是可选的
+`str | None`，缺省就是「列出整条时间轴」）：
+
+| 存下来的 args | 实际读了 | 后半句 |
+| --- | --- | --- |
+| 没有 `at`（缺 / `null` / `undefined`） | 整条时间轴 | `读取时间轴` |
+| `at: "origin"` | 起点那个虚拟时刻 | `读取时刻 · 初始` |
+| `at: "<时刻 id>"` | 那一个时刻的聚合详情 | `读取时刻 · {时刻标题}` |
+| `at` 在场但不是字符串、或是空串 | — | **只写工具名，后半句留空** |
+
+`"origin"` 是后端定死的一个小写记号（`agent_tools.py` 里 `origin_point` 出的那条
+`{"id": "origin", "title": "初始"}`），真实时刻 id 是大写 Crockford base32 的 ULID
+（`ids.ts` 的字母表里没有小写字母），所以这一支**按字母表就撞不上**真 id，不是靠运气。
+界面上写「初始」而不是「origin」，因为作者在时间轴上看见的就是「初始」两个字。
+
+`{时刻标题}` 和 `{章节名}` 同一套规矩：由前端拿时刻 id 到已加载的时间轴里换，
+**换不到就原样显示 id**，不留空、不写「未知时刻」；代价同样是 `design.md` §4.3 那一条
+（时刻改名后回看历史轮次，显示的是现在的名字）。
 
 ## 4 · 验收判据
 

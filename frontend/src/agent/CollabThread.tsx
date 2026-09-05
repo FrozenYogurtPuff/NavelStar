@@ -14,7 +14,11 @@ import {
   type StoredThread,
   type ToolTrace,
 } from "./rounds";
-import { toolSummary, type LookupChapterName } from "./toolSummary";
+import {
+  toolSummary,
+  type LookupChapterName,
+  type LookupTimePointTitle,
+} from "./toolSummary";
 import {
   AGENT_CHAT_URL,
   loadStoredThread,
@@ -76,6 +80,17 @@ export type CollabThreadProps = {
    */
   lookupChapterName: LookupChapterName;
   /**
+   * 工具摘要里的 `{时刻标题}` —— 拿时刻 id 到**已加载的时间轴**里换。
+   *
+   * 上面那条关于 `useCallback`、关于「显示的是现在的名字」的话，一字不差地也管
+   * 这一条：同一个形状、同一个理由、同一笔代价（`design.md` §4.3）。
+   *
+   * **没有缺省值是故意的。** 中间层给一个 `() => null` 就能让上一层「忘了接线」
+   * 这件事悄无声息——时间轴摘要照样出得来，只是从此永远印 id，而印出来的 ULID
+   * 看着就像一个正常的、只是有点难读的东西。
+   */
+  lookupTimePointTitle: LookupTimePointTitle;
+  /**
    * 发起一轮之前把等在防抖里的写入立刻发出去。不先发，工具读到的是还没落盘的
    * 旧状态——而作者看到的是新的，两边对不上却没有任何一处会报错。
    */
@@ -116,6 +131,7 @@ function PinnedThread({
   contextText,
   nowTimeId,
   lookupChapterName,
+  lookupTimePointTitle,
   onFlushWrites,
   pendingAsk = null,
   onPendingAskSent,
@@ -321,7 +337,12 @@ function PinnedThread({
           )}
         <div className="space-y-3">
           {rounds.map((round) => (
-            <RoundCard key={round.id} round={round} lookupChapterName={lookupChapterName} />
+            <RoundCard
+              key={round.id}
+              round={round}
+              lookupChapterName={lookupChapterName}
+              lookupTimePointTitle={lookupTimePointTitle}
+            />
           ))}
         </div>
         {failure !== null && failure.disablesChat === false && (
@@ -499,11 +520,18 @@ function ThinkingBlock({ texts, blockId }: { texts: readonly string[]; blockId: 
 function ToolLine({
   tool,
   lookupChapterName,
+  lookupTimePointTitle,
 }: {
   tool: ToolTrace;
   lookupChapterName: LookupChapterName;
+  lookupTimePointTitle: LookupTimePointTitle;
 }) {
-  const summary = toolSummary(tool.name, parseToolArgs(tool.args), lookupChapterName);
+  const summary = toolSummary(
+    tool.name,
+    parseToolArgs(tool.args),
+    lookupChapterName,
+    lookupTimePointTitle,
+  );
   return (
     // 这里**没有** `data-testid`，是故意的。守卫曾经靠一个 `round-tool` 把手圈出这
     // 一块再比整块文本，而「圈到哪一层」由这个文件单方面说了算：把把手挪到只包着
@@ -530,9 +558,11 @@ function parseToolArgs(args: string): unknown {
 function RoundCard({
   round,
   lookupChapterName,
+  lookupTimePointTitle,
 }: {
   round: Round;
   lookupChapterName: LookupChapterName;
+  lookupTimePointTitle: LookupTimePointTitle;
 }) {
   const [open, setOpen] = useState(false);
   const detailId = `round-detail-${round.id}`;
@@ -574,7 +604,12 @@ function RoundCard({
             blockId={`round-thinking-${round.id}-${index}`}
           />
         ) : block.kind === "tool" ? (
-          <ToolLine key={index} tool={block.tool} lookupChapterName={lookupChapterName} />
+          <ToolLine
+            key={index}
+            tool={block.tool}
+            lookupChapterName={lookupChapterName}
+            lookupTimePointTitle={lookupTimePointTitle}
+          />
         ) : (
           <p
             key={index}

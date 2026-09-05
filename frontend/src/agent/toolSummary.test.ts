@@ -5,6 +5,11 @@ import { toolSummary } from "./toolSummary";
 const lookup = (chapterId: string): string | null => (chapterId === "c1" ? "第三章" : null);
 /** 一棵还没加载出来的作品树：什么都换不到。 */
 const noLookup = (): string | null => null;
+/** 换得到的那条时间轴：只有 `t1` 一个时刻。 */
+const timeLookup = (timePointId: string): string | null =>
+  timePointId === "t1" ? "雨夜之后" : null;
+/** 一条还没加载出来的时间轴：什么都换不到。 */
+const noTimeLookup = (): string | null => null;
 
 describe("工具摘要 · read_chapter 的区间换算", () => {
   // 存的是 0 起半开 `[start, end)`，显示是 1 起闭区间。这四条对应 `prd.md` §3
@@ -16,6 +21,7 @@ describe("工具摘要 · read_chapter 的区间换算", () => {
         "read_chapter",
         { chapter_id: "c1", paragraph_start: null, paragraph_end: null },
         lookup,
+        timeLookup,
       ),
     ).toBe("读取 第三章");
   });
@@ -26,6 +32,7 @@ describe("工具摘要 · read_chapter 的区间换算", () => {
         "read_chapter",
         { chapter_id: "c1", paragraph_start: 5, paragraph_end: 105 },
         lookup,
+        timeLookup,
       ),
     ).toBe("读取 第三章 第 6–105 段");
   });
@@ -36,6 +43,7 @@ describe("工具摘要 · read_chapter 的区间换算", () => {
         "read_chapter",
         { chapter_id: "c1", paragraph_start: 5, paragraph_end: null },
         lookup,
+        timeLookup,
       ),
     ).toBe("读取 第三章 第 6 段起");
   });
@@ -46,6 +54,7 @@ describe("工具摘要 · read_chapter 的区间换算", () => {
         "read_chapter",
         { chapter_id: "c1", paragraph_start: null, paragraph_end: 12 },
         lookup,
+        timeLookup,
       ),
     ).toBe("读取 第三章 前 12 段");
   });
@@ -58,6 +67,7 @@ describe("工具摘要 · read_chapter 的区间换算", () => {
       "read_chapter",
       { chapter_id: "c1", paragraph_start: 5, paragraph_end: 105 },
       lookup,
+      timeLookup,
     );
     const matched = /第 (\d+)–(\d+) 段/.exec(summary ?? "");
     expect(matched).not.toBeNull();
@@ -70,13 +80,13 @@ describe("工具摘要 · read_chapter 的区间换算", () => {
 
   it("段号解不出来时只留工具名 —— 印一个不存在的 `第 0 段` 比不印更糟", () => {
     expect(
-      toolSummary("read_chapter", { chapter_id: "c1", paragraph_start: "5" }, lookup),
+      toolSummary("read_chapter", { chapter_id: "c1", paragraph_start: "5" }, lookup, timeLookup),
     ).toBeNull();
     expect(
-      toolSummary("read_chapter", { chapter_id: "c1", paragraph_start: -1 }, lookup),
+      toolSummary("read_chapter", { chapter_id: "c1", paragraph_start: -1 }, lookup, timeLookup),
     ).toBeNull();
     expect(
-      toolSummary("read_chapter", { chapter_id: "c1", paragraph_end: 1.5 }, lookup),
+      toolSummary("read_chapter", { chapter_id: "c1", paragraph_end: 1.5 }, lookup, timeLookup),
     ).toBeNull();
   });
 
@@ -86,17 +96,70 @@ describe("工具摘要 · read_chapter 的区间换算", () => {
         "read_chapter",
         { chapter_id: "01J8ZC", paragraph_start: 5, paragraph_end: 105 },
         noLookup,
+        timeLookup,
       ),
     ).toBe("读取 01J8ZC 第 6–105 段");
     // 换成空串也算换不到：空串就是留空。
-    expect(
-      toolSummary("read_chapter", { chapter_id: "01J8ZC" }, () => ""),
-    ).toBe("读取 01J8ZC");
+    expect(toolSummary("read_chapter", { chapter_id: "01J8ZC" }, () => "", timeLookup)).toBe(
+      "读取 01J8ZC",
+    );
   });
 
   it("章节 id 缺了就只留工具名", () => {
-    expect(toolSummary("read_chapter", { paragraph_start: 5 }, lookup)).toBeNull();
-    expect(toolSummary("read_chapter", { chapter_id: "" }, lookup)).toBeNull();
+    expect(toolSummary("read_chapter", { paragraph_start: 5 }, lookup, timeLookup)).toBeNull();
+    expect(toolSummary("read_chapter", { chapter_id: "" }, lookup, timeLookup)).toBeNull();
+  });
+});
+
+describe("工具摘要 · read_timeline 的四种 args", () => {
+  // 对应 `prd.md` §3 里 `read_timeline` 那张表的四行，一行一条。
+
+  it("没有 at —— 列的是整条时间轴，句子里不出现某一个时刻", () => {
+    // 后端 `read_timeline_tool` 的 `at` 是可选的，缺省就是「列出整条时间轴」。
+    // 这三种形状说的是同一件事：args 里根本没这个键、显式 `null`、显式 `undefined`。
+    for (const args of [{}, { at: null }, { at: undefined }]) {
+      expect(toolSummary("read_timeline", args, lookup, timeLookup)).toBe("读取时间轴");
+    }
+  });
+
+  it("at 是 origin —— 说「初始」，不把三个英文字母印到作者眼前", () => {
+    const summary = toolSummary("read_timeline", { at: "origin" }, lookup, timeLookup);
+    expect(summary).toBe("读取时刻 · 初始");
+    // 「初始」是作者在时间轴上看见的那两个字；`origin` 是后端的记号，不是文案。
+    expect(summary).not.toContain("origin");
+  });
+
+  it("at 是一个时刻 id —— 换成标题", () => {
+    expect(toolSummary("read_timeline", { at: "t1" }, lookup, timeLookup)).toBe(
+      "读取时刻 · 雨夜之后",
+    );
+  });
+
+  it("时刻标题换不到就原样显示 id —— 不留空、不写「未知时刻」", () => {
+    expect(toolSummary("read_timeline", { at: "01J8ZC" }, lookup, noTimeLookup)).toBe(
+      "读取时刻 · 01J8ZC",
+    );
+    // 换成空串也算换不到：空串就是留空。
+    expect(toolSummary("read_timeline", { at: "01J8ZC" }, lookup, () => "")).toBe(
+      "读取时刻 · 01J8ZC",
+    );
+  });
+
+  it("at 在场但不是字符串、或是空串 —— 只留工具名，不退回「读取时间轴」", () => {
+    // **这一条不能写成 `.not.toBe("读取时刻 · …")`。** 「没有 at」和「at 坏了」在
+    // 屏幕上必须是两句不同的话：退回「读取时间轴」等于告诉作者 agent 读了整条轴，
+    // 而它其实是去读某一个时刻、args 没存住。
+    for (const at of [7, true, [], {}, ""]) {
+      expect(toolSummary("read_timeline", { at }, lookup, timeLookup)).toBeNull();
+    }
+  });
+
+  it("真实时刻 id 撞不上 origin —— 靠的是字母表，不是运气", () => {
+    // ULID 的字母表是 Crockford base32（`ids.ts`），全大写。大写的 ORIGIN 是一个
+    // 合法形状的 id，它必须走查表那一支，不能被那个小写记号顺手认掉。
+    expect(toolSummary("read_timeline", { at: "ORIGIN" }, lookup, timeLookup)).toBe(
+      "读取时刻 · ORIGIN",
+    );
   });
 });
 
@@ -106,6 +169,7 @@ describe("工具摘要 · 判据 5 · 摘要不是 JSON", () => {
       "read_chapter",
       { chapter_id: "c1", paragraph_start: 5, paragraph_end: 105 },
       lookup,
+      timeLookup,
     );
     // 「不出现 args 的字段名」排在前面：摘要函数改回 `JSON.stringify(args)` 时，
     // 红的那一行说的就是判据 5 那句话本身，而不是顺带被字符串比对绊倒。
@@ -125,27 +189,27 @@ describe("工具摘要 · 判据 5 · 摘要不是 JSON", () => {
       ["read_material", { id_or_keyword: "灯塔史料" }, "读取资料卡 · 灯塔史料"],
     ];
     for (const [name, args, expected] of cases) {
-      const summary = toolSummary(name, args, lookup);
+      const summary = toolSummary(name, args, lookup, timeLookup);
       expect(summary).toBe(expected);
       for (const key of Object.keys(args)) expect(summary).not.toContain(key);
     }
   });
 
   it("search_text 的 chapter_ids 空与非空是两句话", () => {
-    expect(toolSummary("search_text", { keyword: "灯塔" }, lookup)).toBe("搜索「灯塔」");
-    expect(toolSummary("search_text", { keyword: "灯塔", chapter_ids: [] }, lookup)).toBe(
-      "搜索「灯塔」",
-    );
-    expect(toolSummary("search_text", { keyword: "灯塔", chapter_ids: ["c1"] }, lookup)).toBe(
-      "在 1 章里搜索「灯塔」",
-    );
+    expect(toolSummary("search_text", { keyword: "灯塔" }, lookup, timeLookup)).toBe("搜索「灯塔」");
+    expect(
+      toolSummary("search_text", { keyword: "灯塔", chapter_ids: [] }, lookup, timeLookup),
+    ).toBe("搜索「灯塔」");
+    expect(
+      toolSummary("search_text", { keyword: "灯塔", chapter_ids: ["c1"] }, lookup, timeLookup),
+    ).toBe("在 1 章里搜索「灯塔」");
   });
 
   it("句式里要填的字段缺了就只留工具名 —— 后半句空着和编一句话一样是假装知道", () => {
-    expect(toolSummary("search_text", { chapter_ids: ["c1"] }, lookup)).toBeNull();
-    expect(toolSummary("read_setting_card", {}, lookup)).toBeNull();
-    expect(toolSummary("read_plan_node", { id_or_keyword: 7 }, lookup)).toBeNull();
-    expect(toolSummary("read_material", { id_or_keyword: "" }, lookup)).toBeNull();
+    expect(toolSummary("search_text", { chapter_ids: ["c1"] }, lookup, timeLookup)).toBeNull();
+    expect(toolSummary("read_setting_card", {}, lookup, timeLookup)).toBeNull();
+    expect(toolSummary("read_plan_node", { id_or_keyword: 7 }, lookup, timeLookup)).toBeNull();
+    expect(toolSummary("read_material", { id_or_keyword: "" }, lookup, timeLookup)).toBeNull();
   });
 });
 
@@ -153,27 +217,30 @@ describe("工具摘要 · 判据 6 · 未登记的工具不编话", () => {
   it("未登记的工具名返回 null，不抛异常", () => {
     // 给未登记那一支加任何一句兜底文案（「调用了工具」之类），这一条就红。
     // 留空是诚实的「我不认识这个工具」，兜底是假装认识。
-    expect(() => toolSummary("some_new_tool", { anything: 1 }, lookup)).not.toThrow();
-    expect(toolSummary("some_new_tool", { anything: 1 }, lookup)).toBeNull();
-    expect(toolSummary("some_new_tool", {}, lookup)).toBeNull();
-    expect(toolSummary("", {}, lookup)).toBeNull();
+    expect(() => toolSummary("some_new_tool", { anything: 1 }, lookup, timeLookup)).not.toThrow();
+    expect(toolSummary("some_new_tool", { anything: 1 }, lookup, timeLookup)).toBeNull();
+    expect(toolSummary("some_new_tool", {}, lookup, timeLookup)).toBeNull();
+    expect(toolSummary("", {}, lookup, timeLookup)).toBeNull();
   });
 
   it("args 不是 dict 也不编话", () => {
     for (const args of [null, undefined, "read_chapter", 7, true, ["c1"], []]) {
-      expect(toolSummary("read_chapter", args, lookup)).toBeNull();
-      expect(toolSummary("search_text", args, lookup)).toBeNull();
-      expect(toolSummary("some_new_tool", args, lookup)).toBeNull();
+      expect(toolSummary("read_chapter", args, lookup, timeLookup)).toBeNull();
+      expect(toolSummary("search_text", args, lookup, timeLookup)).toBeNull();
+      expect(toolSummary("read_timeline", args, lookup, timeLookup)).toBeNull();
+      expect(toolSummary("some_new_tool", args, lookup, timeLookup)).toBeNull();
     }
   });
 
-  it("认不出来时连章节名都不去查 —— 没有半句话要填", () => {
+  it("认不出来时连章节名、时刻标题都不去查 —— 没有半句话要填", () => {
     let looked = 0;
-    const counting = (chapterId: string): string | null => {
+    const counting = (id: string): string | null => {
       looked += 1;
-      return chapterId;
+      return id;
     };
-    expect(toolSummary("some_new_tool", { chapter_id: "c1" }, counting)).toBeNull();
+    expect(toolSummary("some_new_tool", { chapter_id: "c1", at: "t1" }, counting, counting)).toBe(
+      null,
+    );
     expect(looked).toBe(0);
   });
 });

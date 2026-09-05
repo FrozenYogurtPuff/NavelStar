@@ -938,6 +938,17 @@ function CollabTab({
     (chapterId: string) => chapters.find((item) => item.id === chapterId)?.title ?? null,
     [chapters],
   );
+  // 工具摘要里的 `{时刻标题}`。上面那三段话——查已加载的树、显示的是「现在」的
+  // 名字、`useCallback` 图的是身份稳定——一字不差地也管这一个。
+  //
+  // 「初始」那个时刻不在 `timeNodes` 里（它是后端 `origin_point` 出的一个虚拟
+  // 时刻），所以这里查不到它；`toolSummary` 在调这个函数**之前**就把 `"origin"`
+  // 认掉了，轮不到这儿。
+  const timeNodes = session.planWork.timeNodes;
+  const lookupTimePointTitle = useCallback(
+    (timePointId: string) => timeNodes.find((item) => item.id === timePointId)?.title ?? null,
+    [timeNodes],
+  );
 
   return (
     <CollabThread
@@ -946,6 +957,7 @@ function CollabTab({
       contextText={renderContextList(list)}
       nowTimeId={nowTimeId}
       lookupChapterName={lookupChapterName}
+      lookupTimePointTitle={lookupTimePointTitle}
       onFlushWrites={() => {
         // 两处待写入各有各的防抖：卡片正文压在写入队列里，资料压在自己的待发
         // 表里。工具读的是作品包，两边都得先发。

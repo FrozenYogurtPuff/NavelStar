@@ -93,6 +93,16 @@ function searchTextEvents(): Record<string, unknown>[] {
   ];
 }
 
+/** 一次 `read_timeline`，读的是 `t3` 那个时刻——句子里该是它的**标题**。 */
+function readTimelineEvents(): Record<string, unknown>[] {
+  return [
+    { type: "TOOL_CALL_START", toolCallId: "tc3", toolCallName: "read_timeline" },
+    { type: "TOOL_CALL_ARGS", toolCallId: "tc3", delta: '{"at":"t3"}' },
+    { type: "TOOL_CALL_END", toolCallId: "tc3" },
+    { type: "TOOL_CALL_RESULT", messageId: "tm3", toolCallId: "tc3", content: '{"found":true}' },
+  ];
+}
+
 function answerEvents(): Record<string, unknown>[] {
   return [
     { type: "TEXT_MESSAGE_START", messageId: "am1", role: "assistant" },
@@ -162,6 +172,11 @@ function lookupChapterName(chapterId: string): string | null {
   return chapterId === "c3" ? "第三章 · 雨夜" : null;
 }
 
+/** 时间轴上查得到的那个时刻。同一个形状、同一条规矩：查不到走 `null`。 */
+function lookupTimePointTitle(timePointId: string): string | null {
+  return timePointId === "t3" ? "青绫抵司" : null;
+}
+
 /**
  * `wrap` 只有「挂载时 effect 跑几遍」那一条用得上（`StrictMode`）。默认原样渲染，
  * 所以对其余每一条来说这个参数不存在。
@@ -179,6 +194,7 @@ function renderThread(
         contextText={"【正在参考】\n- 设定卡 · 沈砚"}
         nowTimeId="t3"
         lookupChapterName={lookupChapterName}
+        lookupTimePointTitle={lookupTimePointTitle}
         onFlushWrites={onFlushWrites}
         {...overrides}
       />,
@@ -430,6 +446,7 @@ describe("别处拟好的那句话进这条脉络", () => {
             contextText={"【正在参考】\n- 设定卡 · 沈砚"}
             nowTimeId="t3"
             lookupChapterName={lookupChapterName}
+            lookupTimePointTitle={lookupTimePointTitle}
             onFlushWrites={() => {}}
             pendingAsk={pending}
             onPendingAskSent={() => setPending(null)}
@@ -600,6 +617,21 @@ describe("回合卡按发生顺序摊开这一轮", () => {
     expect(screen.getByText("读取 第三章 · 雨夜 第 6–105 段")).toBeInTheDocument();
     // 收起时正文里没有原始参数。展开区里那份 `<pre>` 原地不动（C-U1 不做）。
     expect(screen.queryByText(/paragraph_start/)).not.toBeInTheDocument();
+  });
+
+  it("时刻摘要出的是标题，一路传到卡上的是那张查表", async () => {
+    // **这一条钉的是接线，不是「渲染出了某个字符串」。** `lookupTimePointTitle`
+    // 要穿过 `CollabThread` → `RoundCard` → `ToolLine` 三层；中间任何一层少传一
+    // 个、或者顺手给个 `() => null` 糊过去，屏幕上照样会有一句
+    // 「读取时刻 · t3」——它看着完全正常，只是那个 id 永远不会再变成标题。
+    // 所以断言问的是**标题在不在**，而且反过来钉一遍 id 不许出现在这句话里。
+    await runOneRound([...readTimelineEvents(), ...answerEvents()]);
+
+    expect(screen.getByText("· 工具：read_timeline")).toBeInTheDocument();
+    expect(screen.getByText("读取时刻 · 青绫抵司")).toBeInTheDocument();
+    expect(screen.queryByText(/读取时刻 · t3/)).not.toBeInTheDocument();
+    // 收起时正文里没有原始参数。
+    expect(screen.queryByText(/"at"/)).not.toBeInTheDocument();
   });
 
   it("未登记的工具只显示名字，不编一句后半句", async () => {

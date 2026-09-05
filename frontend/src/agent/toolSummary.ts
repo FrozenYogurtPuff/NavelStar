@@ -11,7 +11,8 @@
  *
  * 纯函数、不进组件、不依赖 React。`{章节名}` 也不在这里查——由调用方传
  * `lookupChapterName` 进来（`design.md` §4.3 记着这么做的代价：章节改名后回看
- * 历史轮次显示的是**现在**的名字）。
+ * 历史轮次显示的是**现在**的名字）。`{时刻标题}` 同理，走 `lookupTimePointTitle`，
+ * 代价是同一条。
  *
  * `args` 是**解析之后**的东西：`ToolTrace.args`（`rounds.ts:34`）存的是原样
  * JSON 文本，调用方 `JSON.parse` 之后再递进来。解不开、或解出来不是 dict，
@@ -21,10 +22,20 @@
 /** 拿 `chapter_id` 到已加载的作品树里换章节名；换不到给 `null`。 */
 export type LookupChapterName = (chapterId: string) => string | null;
 
+/** 拿时刻 id 到已加载的时间轴里换标题；换不到给 `null`。 */
+export type LookupTimePointTitle = (timePointId: string) => string | null;
+
+/**
+ * 两个查表都是**必填**参数，没有缺省值。
+ *
+ * 给缺省值（`() => null` 之类）会让「上面某一层忘了接线」这件事悄无声息：句子照样
+ * 出得来，只是从此永远印 id。少一个参数编译不过，比印了半年 id 才被发现便宜。
+ */
 export function toolSummary(
   name: string,
   args: unknown,
   lookupChapterName: LookupChapterName,
+  lookupTimePointTitle: LookupTimePointTitle,
 ): string | null {
   if (!isDict(args)) return null;
 
@@ -39,6 +50,8 @@ export function toolSummary(
       return echoSummary(args, "id_or_keyword", "读取计划节点 · ");
     case "read_material":
       return echoSummary(args, "id_or_keyword", "读取资料卡 · ");
+    case "read_timeline":
+      return readTimelineSummary(args, lookupTimePointTitle);
     default:
       // 未登记的工具。**这一支永远只返回 null**——见文件头。
       return null;
@@ -57,7 +70,8 @@ function searchTextSummary(args: Dict): string | null {
 }
 
 /**
- * 存的是 **0 起半开** `[start, end)`（`agent.py:61-67`），显示是 **1 起闭区间**。
+ * 存的是 **0 起半开** `[start, end)`（`agent.py` 里的 `read_chapter_tool`），显示是
+ * **1 起闭区间**。
  *
  * 换算只在这里做一次（`design.md` §5）：两处换算迟早差一，而差一在这里不是
  * 显示瑕疵——`第 5–105 段` 和 `第 6–105 段` 说的是**两组不同的段落**，印错就是
@@ -93,6 +107,40 @@ function readChapterSummary(args: Dict, lookupChapterName: LookupChapterName): s
 function chapterName(chapterId: string, lookupChapterName: LookupChapterName): string {
   const looked = lookupChapterName(chapterId);
   return looked === null || looked === "" ? chapterId : looked;
+}
+
+/**
+ * 后端起点那个虚拟时刻的 id（`agent_tools.py` 里 `origin_point` 出的
+ * `{"id": "origin", "title": "初始"}`）。
+ *
+ * **和真实时刻 id 撞不上，靠的是字母表不是运气**：真 id 是 ULID，字母表在
+ * `ids.ts` —— Crockford base32，全大写，一个小写字母都没有。
+ */
+const ORIGIN_TIME_POINT_ID = "origin";
+
+/**
+ * `at` 缺省就是「列出整条时间轴」（`agent.py` 里 `read_timeline_tool` 的
+ * `at: str | None = None`），所以没有 `at` 不是残缺的 args，是另一件事。
+ *
+ * 起点那一支写「初始」不写「origin」：作者在时间轴上看见的就是「初始」两个字，
+ * 界面上冒出三个英文字母只会让他去猜那是什么。
+ */
+function readTimelineSummary(args: Dict, lookupTimePointTitle: LookupTimePointTitle): string | null {
+  const at = args["at"];
+  if (at === null || at === undefined) return "读取时间轴";
+
+  // 在场、但不是字符串或是空串：和别处同一条规矩——说不出后半句就只显示工具名。
+  const timePointId = requiredString(args, "at");
+  if (timePointId === null) return null;
+
+  if (timePointId === ORIGIN_TIME_POINT_ID) return "读取时刻 · 初始";
+  return `读取时刻 · ${timePointTitle(timePointId, lookupTimePointTitle)}`;
+}
+
+/** 和 `chapterName` 同一条规矩、同一个理由：换不到就原样显示 id，空串算换不到。 */
+function timePointTitle(timePointId: string, lookupTimePointTitle: LookupTimePointTitle): string {
+  const looked = lookupTimePointTitle(timePointId);
+  return looked === null || looked === "" ? timePointId : looked;
 }
 
 function echoSummary(args: Dict, key: string, prefix: string): string | null {

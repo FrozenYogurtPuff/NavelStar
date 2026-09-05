@@ -14,7 +14,8 @@ import { VariantA } from "../variants/VariantA";
 
 type Sent = { headers: Record<string, string>; body: string };
 
-function stubBackend(): Sent[] {
+/** `middle` 原样排进 `RUN_STARTED` 和 `RUN_FINISHED` 之间；默认一轮里什么都不发生。 */
+function stubBackend(middle: Record<string, unknown>[] = []): Sent[] {
   const sent: Sent[] = [];
   vi.stubGlobal(
     "fetch",
@@ -37,6 +38,7 @@ function stubBackend(): Sent[] {
         sent.push({ headers, body: String(init.body) });
         const events = [
           { type: "RUN_STARTED", threadId: headers["x-agent-thread-id"], runId: "r1" },
+          ...middle,
           { type: "RUN_FINISHED", threadId: headers["x-agent-thread-id"], runId: "r1" },
         ];
         return new Response(
@@ -154,6 +156,35 @@ describe("页边协作接进 MarginPanel", () => {
     // 送出去的必须是个**时点**。文件夹的 id 在后端等同「初始」，模型会按初始
     // 作答而作者以为钉在某个时刻上，两边都不报错。
     expect(node?.kind).toBe("point");
+  });
+
+  it("时刻标题从这一头就接上了 —— 摘要里是标题，不是那个 id", async () => {
+    // `CollabThread.test.tsx` 那条钉的是这一格自己那三层，查表是**喂**进去的：
+    // 这一头忘了接、或者接了个 `() => null`，那边一条都不会红，而屏幕上只会
+    // 从「读取时刻 · 青绫抵司」悄悄变成「读取时刻 · t3」——一个看着很正常的 id。
+    // 所以这条从 `VariantAWrite` 进来，查的是真的 `session.planWork.timeNodes`。
+    const point = work.timeNodes.find((item) => item.id === "t3");
+    if (point === undefined) throw new Error("fixture broken: 时间轴上没有 t3");
+
+    stubBackend([
+      { type: "TOOL_CALL_START", toolCallId: "tc1", toolCallName: "read_timeline" },
+      { type: "TOOL_CALL_ARGS", toolCallId: "tc1", delta: '{"at":"t3"}' },
+      { type: "TOOL_CALL_END", toolCallId: "tc1" },
+      { type: "TOOL_CALL_RESULT", messageId: "tm1", toolCallId: "tc1", content: '{"found":true}' },
+      { type: "TEXT_MESSAGE_START", messageId: "am1", role: "assistant" },
+      { type: "TEXT_MESSAGE_CONTENT", messageId: "am1", delta: "那一刻青绫抵司。" },
+      { type: "TEXT_MESSAGE_END", messageId: "am1" },
+    ]);
+    openWrite();
+    goToChapter("青绫纸");
+    openThreadTab();
+    await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
+    await ask("那个时刻发生了什么？");
+
+    await waitFor(() =>
+      expect(screen.getByText(`读取时刻 · ${point.title}`)).toBeInTheDocument(),
+    );
+    expect(screen.queryByText(/读取时刻 · t3/)).not.toBeInTheDocument();
   });
 
   it("焦点头是那个稳定写法，脉络 id 从焦点算出来", async () => {
