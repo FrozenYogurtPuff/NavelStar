@@ -236,7 +236,48 @@ def test_read_timeline_entries_include_bounded_items_without_replacing_counts() 
     assert entry["counts"]["chapters"] == 150
     assert len(entry["items"]["chapters"]) == 20
     assert entry["items"]["chapters"][0] == {"id": "c0", "title": "章0"}
-    assert len(entry["items"]["cards"]) == 20
+    assert len(entry["items"]["card_changes"]) == 20
+
+
+def test_timeline_card_changes_are_typed_and_split_when_same_moment() -> None:
+    work = {
+        "timeNodes": [{"id": "t1", "kind": "point", "title": "一刻"}],
+        "chapters": [], "nodes": [],
+        "concepts": [
+            {"id": "appear", "title": "出现", "existsFrom": "t1", "description": ""},
+            {"id": "end", "title": "消失", "existsUntil": "t1", "description": ""},
+            {"id": "edit", "title": "改版", "snapshots": {"t1": "新"}, "description": ""},
+            {"id": "both", "title": "两者", "existsFrom": "t1", "snapshots": {"t1": "新"}, "description": ""},
+        ],
+        "relations": [],
+    }
+    changes = read_timeline(work)["timeline"][0]["items"]["card_changes"]
+    assert {item["change"] for item in changes} == {"出现", "消失", "改版"}
+    assert sum(item["id"] == "both" for item in changes) == 2
+
+
+def test_timeline_overview_reports_truncation_only_when_needed() -> None:
+    work = {"timeNodes": [{"id": "t1", "kind": "point", "title": "一刻"}],
+            "chapters": [{"id": f"c{i}", "title": f"章{i}", "timePointId": "t1"} for i in range(25)],
+            "nodes": [], "concepts": [], "relations": []}
+    entry = read_timeline(work)["timeline"][0]
+    assert entry["items_note"] == "chapters 共 25 项，仅显示前 20 项，已截断"
+    small = dict(work, chapters=work["chapters"][:2])
+    assert "items_note" not in read_timeline(small)["timeline"][0]
+
+
+def test_timeline_drilldown_has_bounded_lists_totals_and_notes() -> None:
+    work = {"timeNodes": [{"id": "t1", "kind": "point", "title": "一刻"}],
+            "chapters": [{"id": f"c{i}", "title": f"章{i}", "timePointId": "t1"} for i in range(75)],
+            "nodes": [{"id": f"n{i}", "title": f"节点{i}", "timePointId": "t1"} for i in range(3)],
+            "concepts": [{"id": f"k{i}", "title": f"卡{i}", "existsFrom": "t1", "description": ""} for i in range(120)],
+            "relations": []}
+    result = read_timeline(work, "t1")
+    assert len(result["cards"]) == 20 and result["cards_total"] == 120
+    assert result["cards_note"] == "共 120 项，仅显示前 20 项，已截断"
+    assert len(result["chapters"]) == 20 and result["chapters_total"] == 75
+    assert len(result["plan_nodes"]) == 3 and result["plan_nodes_total"] == 3
+    assert result["plan_nodes_note"] == "共 3 项"
 
 
 def test_limits_apply_to_explicit_ranges_and_empty_half_open_range_is_valid() -> None:

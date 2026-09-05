@@ -72,20 +72,24 @@ def _time_items(work: Mapping[str, Any], time_id: str | None) -> dict[str, list[
         "chapters": [{"id": item.get("id"), "title": item.get("title", "")}
                      for item in _items(work, "chapters")
                      if _time_id(item, "timePointId", "time_point_id") == time_id],
-        "cards": [],
+        "card_changes": [],
         "plan_nodes": [{"id": item.get("id"), "title": item.get("title", "")}
                        for item in _items(work, "nodes")
                        if _time_id(item, "timePointId", "time_point_id") == time_id],
     }
     for kind in ("concepts", "relations"):
         card_kind = kind[:-1]
-        groups["cards"].extend(
-            {"id": card.get("id"), "kind": card_kind, "title": _card_title(work, card_kind, card)}
-            for card in _items(work, kind)
-            if _time_id(card, "existsFrom", "exists_from") == time_id
-            or _time_id(card, "existsUntil", "exists_until") == time_id
-            or time_id in (card.get("snapshots", {}) or {})
-        )
+        for card in _items(work, kind):
+            title = _card_title(work, card_kind, card)
+            if _time_id(card, "existsFrom", "exists_from") == time_id:
+                groups["card_changes"].append({"id": card.get("id"), "kind": card_kind,
+                                                "title": title, "change": "出现"})
+            if _time_id(card, "existsUntil", "exists_until") == time_id:
+                groups["card_changes"].append({"id": card.get("id"), "kind": card_kind,
+                                                "title": title, "change": "消失"})
+            if time_id in (card.get("snapshots", {}) or {}):
+                groups["card_changes"].append({"id": card.get("id"), "kind": card_kind,
+                                                "title": title, "change": "改版"})
     return {key: values[:CATALOG_LIMIT] for key, values in groups.items()}
 
 
@@ -131,20 +135,33 @@ def read_timeline(
             for chapter in _items(work, "chapters")
             if _time_id(chapter, "timePointId", "time_point_id") == at_id
         ]
-        return {
-            **_now(work, now_time_id), "found": True, "at": _time_shape(work, at_id),
-            "cards": cards, "plan_nodes": plan_nodes, "chapters": chapters,
-        }
+        lists = {"cards": cards, "plan_nodes": plan_nodes, "chapters": chapters}
+        result: dict[str, Any] = {**_now(work, now_time_id), "found": True,
+                                  "at": _time_shape(work, at_id)}
+        for name, values in lists.items():
+            result[name] = values[:CATALOG_LIMIT]
+            result[f"{name}_total"] = len(values)
+            result[f"{name}_note"] = f"共 {len(values)} 项" + (
+                f"，仅显示前 {CATALOG_LIMIT} 项，已截断" if len(values) > CATALOG_LIMIT else ""
+            )
+        return result
     entries: list[dict[str, Any]] = []
     for node in nodes:
         node_id = str(node["id"])
         shape = _time_shape(work, node_id) if node.get("kind") == "point" else None
-        entries.append({
+        items = _time_items(work, node_id)
+        entry: dict[str, Any] = {
             "id": node_id, "kind": node.get("kind"), "title": node.get("title", ""),
             "parent_id": node.get("parentId", node.get("parent_id")),
-            "time": shape, "counts": _time_count(work, node_id),
-            "items": _time_items(work, node_id),
-        })
+            "time": shape, "counts": _time_count(work, node_id), "items": items,
+        }
+        truncated = [name for name, values in items.items() if len(values) >= CATALOG_LIMIT]
+        if truncated:
+            entry["items_note"] = "；".join(
+                f"{name} 共 {entry['counts'].get(name, len(values))} 项，仅显示前 {CATALOG_LIMIT} 项，已截断"
+                for name, values in items.items() if len(values) >= CATALOG_LIMIT
+            )
+        entries.append(entry)
     return {**_now(work, now_time_id), "found": True, "timeline": entries}
 
 
