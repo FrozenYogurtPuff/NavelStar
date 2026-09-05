@@ -445,3 +445,419 @@ export function applyAtOccurrence(
     text: spliceAt(current, hit.start, anchor.length, proposed),
   };
 }
+
+/* ==========================================================================
+ * 叠加视图（波 B′ §4.1 / §4.2）
+ * ========================================================================== */
+
+/**
+ * **合并的是显示，不是决定。**
+ *
+ * 下面这一节算的是「几条提议连着叠上去，那一处最后长什么样」。它算出来的东西
+ * **只喂给面板显示**：作者按下采纳，写进作品的仍然是 `assess(item, work)` 算出来的
+ * `apply`——对着作者**当前**的作品算，一条一条来。
+ *
+ * 为什么要把这句写死在这里：假如采纳 A2 时写进去的是叠加后的那段文本，那么作者只
+ * 点了 A2，A1 的改动会跟着一起进作品——一处他没点过头的改动，悄悄落了地。这一节
+ * 因此**不导出任何 `ChangeApply`**，也不碰 `assess`/`applyAtOccurrence` 的任何返回值：
+ * 想从叠加结果里拿到「写什么」这条路，在类型上就走不通。
+ */
+
+/** 一条提议叠不上去的三种说法，和后端 `change_transform.py` 的 `TransformSkip` 同名同义。 */
+export type TransformSkipReason = "missing" | "ambiguous" | "unrecognised";
+
+/** 单步叠加的结果：叠上去的新正文，或者一条说得出口的 skip。 */
+export type TransformResult = string | { skip: TransformSkipReason };
+
+/**
+ * 一条提议落到某份内容上的**落点**，比 `TransformResult` 多说了「改在哪一段区间」。
+ *
+ * `start` / `removed` 是落到**旧**内容上的区间 `[start, start + removed)`，
+ * `inserted` 是它在**新**内容里换成了多长。叠加视图靠这三个数把「同一处」算出来
+ * （§4.2），而 `transform` 只要那份新正文，所以它是这一个函数的两个出口。
+ */
+type ChangeLanding =
+  | { landed: true; text: string; start: number; removed: number; inserted: number }
+  | { landed: false; reason: "missing" | "unrecognised" }
+  | { landed: false; reason: "ambiguous"; hits: number };
+
+type Landed = Extract<ChangeLanding, { landed: true }>;
+
+/**
+ * **单步叠加全仓只有这一份实现**，形状规则也只写在这里。
+ *
+ * 它是 `backend/change_transform.py` 的 `transform` 的这一侧，规格正文是
+ * `contracts/change-transform-cases.json`——那份用例表在 `changeList.test.ts` 里
+ * **逐条**跑过来，所以两边漂了会红在用例上，不是靠人肉对读。
+ *
+ * 几处容易写反的：
+ *
+ * - `text.replace` **不校验 `chapter_id`**（后端那侧也不校验：`transform` 根本不读它）。
+ *   「改哪一章」是调用方的事，这里只管「这一句怎么换」。
+ * - `text.insert` **要**校验 `chapter_id`，因为它没有锚点，除了章号没别的东西说得清落点。
+ * - `plan.node.body` **不读任何 id**。夹具写的是 `node_id`，产线上是 `id`，两边都不该
+ *   在这里被判死——解析是哪个节点是调用方的事（见 `locate`）。
+ * - 空锚点是 `unrecognised`，不是「找不到」：空串的出现次数是退化的，它根本不是一条
+ *   说得清落点的 replace。
+ */
+function landChange(
+  kind: string,
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  current: string,
+): ChangeLanding {
+  if (kind === "text.replace") {
+    const anchor = str(target, "anchor");
+    const proposed = str(payload, "text");
+    if (anchor === null || proposed === null || anchor === "") {
+      return { landed: false, reason: "unrecognised" };
+    }
+    const landing = landTextReplace(current, anchor, proposed);
+    if (landing.hits === "none") return { landed: false, reason: "missing" };
+    if (landing.hits === "many") {
+      return { landed: false, reason: "ambiguous", hits: landing.occurrences.length };
+    }
+    return {
+      landed: true,
+      text: landing.text,
+      start: landing.hit.start,
+      removed: anchor.length,
+      inserted: proposed.length,
+    };
+  }
+  if (kind === "text.insert") {
+    const proposed = str(payload, "text");
+    if (proposed === null || str(target, "chapter_id") === null) {
+      return { landed: false, reason: "unrecognised" };
+    }
+    return {
+      landed: true,
+      text: current + proposed,
+      start: current.length,
+      removed: 0,
+      inserted: proposed.length,
+    };
+  }
+  if (kind === "plan.node.body" || kind === "card.description") {
+    const proposed = str(payload, "description");
+    if (proposed === null) return { landed: false, reason: "unrecognised" };
+    if (kind === "card.description") {
+      const cardKind = str(target, "kind");
+      if (cardKind !== "concept" && cardKind !== "relation") {
+        return { landed: false, reason: "unrecognised" };
+      }
+    }
+    // 整份覆盖：区间就是整份内容，于是「后一条盖掉前一条」不需要任何特判——
+    // 两条整份覆盖必然区间重叠，§4.2 那套叠加规则自己会把它们并成一处。
+    return {
+      landed: true,
+      text: proposed,
+      start: 0,
+      removed: current.length,
+      inserted: proposed.length,
+    };
+  }
+  return { landed: false, reason: "unrecognised" };
+}
+
+/**
+ * 把一条提议叠到一份内容上，得到新内容——或者一条 skip。
+ *
+ * 规格正文是 `contracts/change-transform-cases.json`，和后端读的是同一个文件。
+ * **`skip` 不是异常，是要说出口的事实**：这里一条都不 throw，也一处都不「取第一处」。
+ */
+export function transform(
+  kind: string,
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  current: string,
+): TransformResult {
+  const landing = landChange(kind, target, payload, current);
+  return landing.landed ? landing.text : { skip: landing.reason };
+}
+
+/** 一处叠加落在作品的哪一格上。 */
+export type FoldWhere =
+  | { to: "chapter"; chapterId: string }
+  | { to: "node"; nodeId: string }
+  | { to: "card"; cardKind: CardKind; id: string };
+
+/**
+ * 这一处里的一步。
+ *
+ * `before` 是**上一步叠完之后的中间态**，不是作者当前作品里的原文（§4.4）。
+ * A2 是接着 A1 改出来的那一句提的；展开里如果给 A2 显示原始的 T，那一屏就是在
+ * 说谎——作者会以为 A2 是对着他现在看得见的字提的。
+ */
+export type FoldStep = { itemId: string; before: string; after: string };
+
+/** 一处：合起来的「前→后」，加上它是由哪几步、按什么顺序叠出来的。 */
+export type FoldSpot = {
+  where: FoldWhere;
+  before: string;
+  after: string;
+  steps: FoldStep[];
+};
+
+export type FoldSkipReason = "variants" | "drifted" | TransformSkipReason;
+
+/** 没能叠进去的一条，和一句说得出口的理由。**没叠进去不等于作者不能采纳它。** */
+export type FoldSkip = { itemId: string; reason: FoldSkipReason; detail: string };
+
+export type Fold = { spots: FoldSpot[]; skipped: FoldSkip[] };
+
+/**
+ * 叠加过程中的一处，在**当前叠加态**和**原文**里各占的区间。
+ *
+ * 两套下标都要留着：`start`/`end` 是下一条提议落进来时用来判「是不是同一处」的，
+ * `originStart`/`originEnd` 是最后回原文取那句「前」用的。只留一套就得在两边之间
+ * 反复换算，换算错了就是「前」显示错行。
+ */
+type Region = {
+  originStart: number;
+  originEnd: number;
+  start: number;
+  end: number;
+  steps: OrderedStep[];
+};
+
+/** 内部用：`order` 是提议顺序，合并两处时靠它把步骤排回作者提的那个次序。 */
+type OrderedStep = FoldStep & { order: number };
+
+type Container = {
+  where: FoldWhere;
+  origin: string;
+  text: string;
+  regions: Region[];
+};
+
+/**
+ * 这一条提议要改的是作品里哪一格，以及那一格现在是什么内容。
+ *
+ * 解析 id 的活全在这里，`landChange` 一个 id 都不读——两边合起来正好是后端
+ * `_merged_work` 的分工（它也是先把 chapter/node/card 找出来，再问 `transform`）。
+ *
+ * `plan.node.body` 两个键都认：夹具写 `node_id`，产线上 `propose_*` 发的是 `id`。
+ * 后端那侧是 `target.get("id", target.get("node_id"))`，认的也是两个。
+ */
+function locate(
+  kind: string,
+  target: Record<string, unknown>,
+  work: WorkText,
+): { key: string; where: FoldWhere; current: string } | null {
+  if (kind === "text.replace" || kind === "text.insert") {
+    const chapterId = str(target, "chapter_id");
+    if (chapterId === null) return null;
+    const current = work.chapters[chapterId];
+    if (current === undefined) return null;
+    return { key: `chapter:${chapterId}`, where: { to: "chapter", chapterId }, current };
+  }
+  if (kind === "plan.node.body") {
+    const nodeId = str(target, "id") ?? str(target, "node_id");
+    if (nodeId === null) return null;
+    const current = work.nodeBodies[nodeId];
+    if (current === undefined) return null;
+    return { key: `node:${nodeId}`, where: { to: "node", nodeId }, current };
+  }
+  if (kind === "card.description") {
+    const cardKind = str(target, "kind");
+    if (cardKind !== "concept" && cardKind !== "relation") return null;
+    const id = str(target, "id");
+    if (id === null) return null;
+    const key = cardDescriptionKey(cardKind, id);
+    const current = work.cardDescriptions[key];
+    if (current === undefined) return null;
+    return { key: `card:${key}`, where: { to: "card", cardKind, id }, current };
+  }
+  return null;
+}
+
+/**
+ * 当前叠加态里的一个位置，回到原文是第几个字。
+ *
+ * 只对**落在所有区间之外（或正好贴着区间边界）**的位置有意义。落在某个区间**里面**
+ * 的位置回不到原文——那个位置上的字是前面某一条提议写出来的，原文里根本没有它。
+ * 这不是漏洞：真出现这种位置时，那个区间必然会跟这次改动并成同一处，于是取的是
+ * 那个区间自己记着的 `originStart`/`originEnd`，压根不会问到这个函数。
+ */
+function toOrigin(regions: Region[], pos: number): number {
+  let grown = 0;
+  for (const region of regions) {
+    if (region.end <= pos) {
+      grown += region.end - region.start - (region.originEnd - region.originStart);
+    }
+  }
+  return pos - grown;
+}
+
+/**
+ * 把一步叠进容器，顺带回答 §4.2 的「是不是同一处」。
+ *
+ * **「同一处」是叠加的副产品，不是另算的一件事**：不比相似度、不设距离阈值、
+ * 不看 `variantGroup`。判据只有一条——这一步改的区间，和已经在那儿的某一处
+ * **重叠或相邻**。相邻也算，是因为 A2 常常是紧接着 A1 改出来的那句话往下写的，
+ * 中间一个作者原来的字都没有；把它算成第二处，屏幕上就会出现两行讲同一句话。
+ */
+function stackOn(container: Container, landing: Landed, itemId: string, order: number): void {
+  const { start, removed, inserted } = landing;
+  const delta = inserted - removed;
+  const until = start + removed;
+
+  // 这两句必须在动 `regions` 之前算完：`toOrigin` 读的是**这一次改动之前**的区间表。
+  let lo = start;
+  let hi = until;
+  let originLo = toOrigin(container.regions, start);
+  let originHi = toOrigin(container.regions, until);
+
+  const kept: Region[] = [];
+  const steps: OrderedStep[] = [];
+  for (const region of container.regions) {
+    if (start <= region.end && region.start <= until) {
+      if (region.start < lo) {
+        lo = region.start;
+        originLo = region.originStart;
+      }
+      if (region.end > hi) {
+        hi = region.end;
+        originHi = region.originEnd;
+      }
+      steps.push(...region.steps);
+      continue;
+    }
+    // 没并进来的：排在这次改动后面的整体挪 `delta`，排在前面的不受影响。
+    kept.push(
+      region.start > until ? { ...region, start: region.start + delta, end: region.end + delta } : region,
+    );
+  }
+
+  steps.push({
+    itemId,
+    order,
+    before: container.text.slice(lo, hi),
+    after: landing.text.slice(lo, hi + delta),
+  });
+  kept.push({ originStart: originLo, originEnd: originHi, start: lo, end: hi + delta, steps });
+  kept.sort((left, right) => left.start - right.start);
+
+  container.text = landing.text;
+  container.regions = kept;
+}
+
+function skipDetail(landing: Exclude<ChangeLanding, Landed>): string {
+  if (landing.reason === "ambiguous") {
+    return `这一句在当前内容里有 ${landing.hits} 处一样的，不替作者挑`;
+  }
+  if (landing.reason === "missing") {
+    return "要改的那一句，叠到这里的时候已经找不到了";
+  }
+  return "这一条的形状我暂时不认识";
+}
+
+/**
+ * 把一串提议按**作者看到的顺序**叠起来，算出「屏幕上有几处、每一处前后长什么样」。
+ *
+ * 输出回答三个问题（§4.1）：每一处的前和后；这一处由哪几条按什么顺序叠成，每一条
+ * 自己的前→后；哪些条没叠进去、为什么。
+ *
+ * 不叠的四种，全都**只影响显示，不影响作者能不能采纳**（§4.5 / §4.6）：
+ *
+ * - 非 `pending`：已经 `adopted` 的那几条**已经在 `work` 里**了，再叠一遍是把同一处
+ *   改动算两次；其余三种状态是作者已经处理完的，面板上本来就只剩一行结论。
+ * - 同一个 `variantGroup` 里有 ≥2 条待定：那是 agent 给的**候选**，替作者选哪个都是
+ *   越权。整组都不叠，一条一条摆回去让作者挑。
+ * - `assess` 说 `drifted`：作者自己动过这一段。真分叉要原样回给作者，
+ *   漂移那三条路一条都不许被合并视图吃掉。
+ * - 叠不上去（找不到 / 不止一处 / 不认识）：说出理由，不猜、不 throw。
+ *
+ * 注意 `assess` 说 `missing` 的那些条**照叠**：A2 的锚点是 A1 改出来的那句话，对着
+ * 作者当前的作品当然找不到——那正是 §4.7 要在面板上解释清楚的情形，不是叠不上去。
+ */
+export function foldChanges(items: ChangeItemView[], work: WorkText): Fold {
+  const containers = new Map<string, Container>();
+  const appeared: string[] = [];
+  const skipped: FoldSkip[] = [];
+  let order = 0;
+
+  const pending = items.filter((item) => item.status === "pending");
+  const candidates = new Map<string, number>();
+  for (const item of pending) {
+    const group = String(item.variantGroup);
+    candidates.set(group, (candidates.get(group) ?? 0) + 1);
+  }
+
+  for (const item of pending) {
+    const target = item.target as Record<string, unknown>;
+    const payload = item.payload as Record<string, unknown>;
+
+    const siblings = candidates.get(String(item.variantGroup)) ?? 1;
+    if (siblings > 1) {
+      skipped.push({
+        itemId: item.id,
+        reason: "variants",
+        detail: `这一处有 ${siblings} 个候选，没法替作者选`,
+      });
+      continue;
+    }
+
+    if (assess(item, work).outcome === "drifted") {
+      skipped.push({
+        itemId: item.id,
+        reason: "drifted",
+        detail: "这一段原文已经变过，怎么合要作者自己看一眼",
+      });
+      continue;
+    }
+
+    // 形状先判、容器后找：「这条提议认不认得」由 `kind`/`target`/`payload` 说了算，
+    // 跟那一章在不在作品里没关系。后端 `_merged_work` 是反过来的（先找容器，找不到
+    // 就报 `missing`），差别只在一种 `propose_*` 发不出来的畸形 target 上，且两边都是
+    // 不叠——回执里记了这一处。
+    const shape = landChange(item.kind, target, payload, "");
+    if (!shape.landed && shape.reason === "unrecognised") {
+      skipped.push({ itemId: item.id, reason: "unrecognised", detail: skipDetail(shape) });
+      continue;
+    }
+
+    const spot = locate(item.kind, target, work);
+    if (spot === null) {
+      skipped.push({
+        itemId: item.id,
+        reason: "missing",
+        detail: "这一条要改的那一处，在当前作品里找不到",
+      });
+      continue;
+    }
+
+    let container = containers.get(spot.key);
+    if (container === undefined) {
+      container = { where: spot.where, origin: spot.current, text: spot.current, regions: [] };
+      containers.set(spot.key, container);
+      appeared.push(spot.key);
+    }
+
+    const landing = landChange(item.kind, target, payload, container.text);
+    if (!landing.landed) {
+      skipped.push({ itemId: item.id, reason: landing.reason, detail: skipDetail(landing) });
+      continue;
+    }
+    stackOn(container, landing, item.id, order);
+    order += 1;
+  }
+
+  const spots: FoldSpot[] = [];
+  for (const key of appeared) {
+    const container = containers.get(key);
+    if (container === undefined) continue;
+    for (const region of container.regions) {
+      spots.push({
+        where: container.where,
+        before: container.origin.slice(region.originStart, region.originEnd),
+        after: container.text.slice(region.start, region.end),
+        steps: [...region.steps]
+          .sort((left, right) => left.order - right.order)
+          .map(({ itemId, before, after }) => ({ itemId, before, after })),
+      });
+    }
+  }
+  return { spots, skipped };
+}

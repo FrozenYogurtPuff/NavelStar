@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WriteStatus } from "../api/writeQueue";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
@@ -730,6 +731,383 @@ describe("面板 · 把判定说出来", () => {
     const rows = screen.getAllByRole("listitem");
     expect(rows[0].textContent).toContain("原文已变"); // position 0，锚点还在
     expect(rows[1].textContent).toContain("目标已经找不到"); // position 1，锚点没了
+  });
+});
+
+describe("面板 · 同一处只占一行", () => {
+  /** 作者当前的作品。 */
+  const CHAPTER = "开头甲乙丙结尾。";
+
+  /**
+   * 同一段被连着改两刀：A1 把「甲乙丙」换成「丁戊己」，A2 接着把「丁戊己」换成
+   * 「庚辛壬」。
+   *
+   * 两条的 `base.text` 都是**提议时**那一版（`change_set.proposal_base` 的
+   * docstring 写着 "at proposal time, never at adoption"），所以 A2 的 base 里根本
+   * 没有「丁戊己」——这不是造出来的巧合，是同一轮里后一条必然的样子。
+   */
+  const chain = () =>
+    stub([
+      item({
+        id: "a1",
+        position: 0,
+        variantGroup: "g1",
+        target: { chapter_id: "c1", anchor: "甲乙丙" },
+        payload: { text: "丁戊己" },
+        rationale: "先换掉这一句",
+        base: { exists: true, chapter_id: "c1", text: CHAPTER },
+      }),
+      item({
+        id: "a2",
+        position: 1,
+        variantGroup: "g2",
+        target: { chapter_id: "c1", anchor: "丁戊己" },
+        payload: { text: "庚辛壬" },
+        rationale: "再润一次",
+        base: { exists: true, chapter_id: "c1", text: CHAPTER },
+      }),
+    ]);
+
+  it("folds two edits to the same spot into one row with one 前→后", async () => {
+    // §4.3。作者眼里那是**一处**被改了，不是两条各改各的——摊成两行，他得自己
+    // 在脑子里把它们叠起来才知道这一段最后长什么样。
+    chain();
+    mount({ c1: CHAPTER });
+
+    expect(await screen.findByText("这一处被连着改了 2 次")).toBeTruthy();
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
+
+    // 一个「前→后」：从作者现在那一句，到两刀都落完之后那一句。
+    expect(screen.getByText("甲乙丙")).toBeTruthy();
+    expect(screen.getByText("庚辛壬")).toBeTruthy();
+    // 中间那一版不该出现在这一行上：它既不是作者现在有的，也不是他将会得到的。
+    expect(screen.queryByText("丁戊己")).toBeNull();
+  });
+
+  it("leaves two separate spots as two rows", async () => {
+    // 反面。「同一处」是叠出来的副产品，不是「同一章」「长得像」——两处互不相干的
+    // 改动合成一行，作者就会以为中间那一段也被动过。
+    stub([
+      item({
+        id: "b1",
+        position: 0,
+        target: { chapter_id: "c1", anchor: "甲乙丙" },
+        payload: { text: "丁戊己" },
+        base: { exists: true, chapter_id: "c1", text: "开头甲乙丙中间庚辛壬结尾。" },
+      }),
+      item({
+        id: "b2",
+        position: 1,
+        variantGroup: "g2",
+        target: { chapter_id: "c1", anchor: "庚辛壬" },
+        payload: { text: "癸子丑" },
+        base: { exists: true, chapter_id: "c1", text: "开头甲乙丙中间庚辛壬结尾。" },
+      }),
+    ]);
+    mount({ c1: "开头甲乙丙中间庚辛壬结尾。" });
+
+    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
+    expect(screen.queryByText(/这一处被连着改了/)).toBeNull();
+    expect(screen.getAllByRole("button", { name: "应用" })).toHaveLength(2);
+  });
+
+  it("starts collapsed — the merged row is the screen the author asked for", async () => {
+    // 默认展开等于把刚合起来的两条又炸回两行，合并也就白做了。
+    chain();
+    mount({ c1: CHAPTER });
+
+    expect(await screen.findByRole("button", { name: "展开这 2 次单独修改" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "应用" })).toBeNull();
+    expect(screen.queryByText("先换掉这一句")).toBeNull();
+  });
+
+  it("feeds each expanded step the state the step before it left behind", async () => {
+    // §4.4。展开里第二条的「前」是**上一步之后的中间态**（「丁戊己」），不是作者
+    // 当前作品里的那一句。喂错了它就只剩一片「全是新增」——等于什么都没说。
+    chain();
+    mount({ c1: CHAPTER });
+
+    fireEvent.click(await screen.findByRole("button", { name: "展开这 2 次单独修改" }));
+
+    const rows = screen.getAllByRole("listitem");
+    expect(rows).toHaveLength(3); // 合并那一行 + 里面两条
+
+    expect(within(rows[1]).getByText("甲乙丙")).toBeTruthy();
+    expect(within(rows[1]).getByText("丁戊己")).toBeTruthy();
+    // 这一条就是判据：判定说「目标已经找不到」，那一档本来只给提议内容
+    //（「庚辛壬」），「丁戊己」只可能来自上一步的中间态。
+    expect(within(rows[2]).getByText("丁戊己")).toBeTruthy();
+    expect(within(rows[2]).getByText("庚辛壬")).toBeTruthy();
+  });
+
+  it("says the later step is waiting its turn instead of calling it lost", async () => {
+    // §4.7 的措辞。A2 的锚点是 A1 写出来的那句话，`assess` 照实回答 `missing`——
+    // 但照 `headline` 那句「目标已经找不到」说出去，作者会以为这条提议烂了。
+    chain();
+    mount({ c1: CHAPTER });
+
+    fireEvent.click(await screen.findByRole("button", { name: "展开这 2 次单独修改" }));
+    const rows = screen.getAllByRole("listitem");
+
+    expect(
+      within(rows[2]).getByText(
+        "这一条是接着上面那一条改出来的：它要改的那句话，要等上面那一条先被采纳才会出现。",
+      ),
+    ).toBeTruthy();
+    expect(within(rows[2]).queryByText("目标已经找不到")).toBeNull();
+    // 第一条没有接在谁后面，它照旧说自己那一句。
+    expect(within(rows[1]).getByText("这一段可以照原样替换")).toBeTruthy();
+  });
+
+  it("keeps every decision at the same grain it had before", async () => {
+    // §4.6。合并的是显示，不是决定：展开里每一条还是那一条，出路一个不多一个不少。
+    // 合并那一行自己不摆任何采纳按钮——那会造出一个「一次点掉两条」的新粒度。
+    chain();
+    mount({ c1: CHAPTER });
+
+    fireEvent.click(await screen.findByRole("button", { name: "展开这 2 次单独修改" }));
+    const rows = screen.getAllByRole("listitem");
+
+    expect(within(rows[1]).getByRole("button", { name: "应用" })).toBeTruthy();
+    expect(within(rows[1]).getByRole("button", { name: "改一改" })).toBeTruthy();
+    expect(within(rows[1]).getByRole("button", { name: "放弃" })).toBeTruthy();
+    expect(within(rows[2]).getByRole("button", { name: "放弃" })).toBeTruthy();
+    // 两条都还在，各自的理由也都还在。
+    expect(screen.getByText("先换掉这一句")).toBeTruthy();
+    expect(screen.getByText("再润一次")).toBeTruthy();
+  });
+
+  it("adopting the first step writes only the first step", async () => {
+    // **判据 7 —— 这一整轮的命门。** 采纳走的是 `assess(item, work).apply`，对着作者
+    // 当前的作品算；合并出来的那份文本没有任何一条路能通到写入。
+    // 从叠加结果里取「写什么」，这里写进去的就会是「开头庚辛壬结尾。」——作者只点了
+    // 第一条，第二条的改动却被静默地一起写了下去。
+    chain();
+    const { seen } = mount({ c1: CHAPTER });
+
+    fireEvent.click(await screen.findByRole("button", { name: "展开这 2 次单独修改" }));
+    fireEvent.click(screen.getByRole("button", { name: "应用" }));
+
+    await waitFor(() =>
+      expect(seen.applied).toEqual([
+        { to: "chapter", chapterId: "c1", text: "开头丁戊己结尾。" },
+      ]),
+    );
+    expect(JSON.stringify(seen.applied)).not.toContain("庚辛壬");
+  });
+
+  /**
+   * 同一处被连着改两刀，**而且后一刀单独也落得下去**：A1 把「甲乙」换成「丁戊」，
+   * A2 把紧挨着的「丙」换成「己」。两条的区间相邻，面板上因此是一处；但「丙」在
+   * 作者当前的作品里本来就有，所以 A2 自己那一档是 `ready`——作者可以只点它。
+   *
+   * 上面 `chain()` 那个夹具里的 A2 是 `missing`，单独根本按不下去，「只采纳 A2」
+   * 就无从谈起。判据 7 要的是这一屏。
+   */
+  const abutting = () =>
+    stub([
+      item({
+        id: "d1",
+        position: 0,
+        variantGroup: "g1",
+        target: { chapter_id: "c1", anchor: "甲乙" },
+        payload: { text: "丁戊" },
+        rationale: "先换掉前面这两个字",
+        base: { exists: true, chapter_id: "c1", text: CHAPTER },
+      }),
+      item({
+        id: "d2",
+        position: 1,
+        variantGroup: "g2",
+        target: { chapter_id: "c1", anchor: "丙" },
+        payload: { text: "己" },
+        rationale: "顺手把后面这个字也换了",
+        base: { exists: true, chapter_id: "c1", text: CHAPTER },
+      }),
+    ]);
+
+  it("adopting only the second step writes the second step and nothing else", async () => {
+    // **判据 7 —— 「合并的是显示，不是决定」被打破时的那一屏。**
+    // `assess` 一旦改成对着合并视图算，A2 的 `apply` 就是从中间态「开头丁戊丙结尾。」
+    // 上算出来的，写进作品的会是「开头丁戊己结尾。」：作者只点了 A2，A1 的改动跟着
+    // 静默落了地。这一档不会自己红——作品当场看起来好好的，只有作者第二天发现里面
+    // 多了一段他没采纳过的话。所以这条断言得盯着**写进去的那串字**。
+    abutting();
+    const { seen } = mount({ c1: CHAPTER });
+
+    fireEvent.click(await screen.findByRole("button", { name: "展开这 2 次单独修改" }));
+    const rows = screen.getAllByRole("listitem");
+
+    // 作者在 A2 这一条上按下的那个「把它写进作品」的按钮。判定对着作者的作品算时
+    // 它是「应用」；改成对着合并视图算，同一个动作会挪到「仍然应用」那一档
+    //（合并视图里这一段已经不是 `base.text` 那一版了，判定于是说「已变」）。
+    // 两档都认，变异才没法靠换一句措辞从这条断言底下溜走。
+    const adopt =
+      within(rows[2]).queryByRole("button", { name: "应用" }) ??
+      within(rows[2]).getByRole("button", { name: "仍然应用" });
+    fireEvent.click(adopt);
+
+    await waitFor(() =>
+      expect(seen.applied).toEqual([
+        { to: "chapter", chapterId: "c1", text: "开头甲乙己结尾。" },
+      ]),
+    );
+    expect(JSON.stringify(seen.applied)).not.toContain("丁戊");
+  });
+
+  /**
+   * 挂一次面板，而且**把写下去的东西真的写回作品**。
+   *
+   * 上面那个 `mount` 的 `applyToWork` 只记一笔就完事，作者的作品从头到尾一个字没
+   * 变——而 §4.7 那条链存在的全部理由就是「第二条的判定要对着第一条写完之后的作品
+   * 算」。用那个 helper 去测这条链，等于先把要测的东西抹掉了。
+   *
+   * 写入链那两档仍然由测试自己扳（和 `mount` 同一套理由）：面板认的是那一档的跳变，
+   * 一步跨过去它就永远等不到。
+   */
+  function Live({
+    chapters,
+    seen,
+    saveStatus,
+  }: {
+    chapters: Record<string, string>;
+    seen: Harness;
+    saveStatus: WriteStatus;
+  }) {
+    const [text, setText] = useState(chapters);
+    return (
+      <ChangeListPanel
+        threadId="t1"
+        work={work({ chapters: text })}
+        timePoint={null}
+        applyToWork={(apply) => {
+          seen.applied.push(apply);
+          if (apply.to === "chapter") {
+            setText((prev) => ({ ...prev, [apply.chapterId]: apply.text }));
+          }
+        }}
+        flushWork={() => {
+          seen.flushes += 1;
+        }}
+        saveStatus={saveStatus}
+        onAskAgain={(said) => seen.asked.push(said)}
+      />
+    );
+  }
+
+  function mountLive(chapters: Record<string, string>) {
+    const seen: Harness = { applied: [], flushes: 0, asked: [] };
+    const view = render(<Live chapters={chapters} seen={seen} saveStatus="idle" />);
+    return {
+      ...view,
+      seen,
+      setSaveStatus: (status: WriteStatus) =>
+        view.rerender(<Live chapters={chapters} seen={seen} saveStatus={status} />),
+    };
+  }
+
+  /** 走完一步：链在等写入落地，测试替写入链扳那两档。 */
+  const landed = async (live: ReturnType<typeof mountLive>) => {
+    live.setSaveStatus("saving");
+    live.setSaveStatus("saved");
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 0));
+    });
+  };
+
+  it("adopts the whole chain one item at a time, through the very same path", async () => {
+    // §4.7。「一起采纳」按提议顺序逐条走**现有**的采纳通路，不新造一条批量写入的路
+    //（写作品只能走 `session.*`，规格 §6.7）。
+    const sent = chain();
+    const live = mountLive({ c1: CHAPTER });
+
+    fireEvent.click(await screen.findByRole("button", { name: "展开这 2 次单独修改" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "连同它依赖的那几条一起采纳" }),
+    );
+
+    await waitFor(() => expect(live.seen.applied).toHaveLength(1));
+    await landed(live);
+    await waitFor(() => expect(live.seen.applied).toHaveLength(2));
+    await landed(live);
+
+    // 两笔，按提议顺序，**第二笔是在第一笔的结果上算出来的**——它的判定用的是
+    // 「开头丁戊己结尾。」，不是作者点下去那一刻的「开头甲乙丙结尾。」。
+    expect(live.seen.applied).toEqual([
+      { to: "chapter", chapterId: "c1", text: "开头丁戊己结尾。" },
+      { to: "chapter", chapterId: "c1", text: "开头庚辛壬结尾。" },
+    ]);
+    // 状态各记各的，走的是同一条 PATCH，没有任何「一次记两条」的端点。
+    expect(
+      sent
+        .filter((one) => one.method === "PATCH")
+        .map((one) => `${one.url.split("/change-items/")[1]} ${one.body}`),
+    ).toEqual(['a1/status {"status":"adopted"}', 'a2/status {"status":"adopted"}']);
+    // 一个变更集只打一个点——「一起采纳」不是十条就十个点。
+    expect(
+      sent.filter((one) => one.method === "POST" && one.url.includes("/history")),
+    ).toHaveLength(1);
+  });
+
+  it("stops the chain where it broke instead of pushing on", async () => {
+    // 中途一条不成就停下。硬走下去，第二条会落在一份「第一条没写成」的作品上——
+    // 那正是它的锚点不存在的地方，结果不是写错就是白丢一条。
+    const sent = chain();
+    const live = mountLive({ c1: CHAPTER });
+
+    fireEvent.click(await screen.findByRole("button", { name: "展开这 2 次单独修改" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "连同它依赖的那几条一起采纳" }),
+    );
+
+    await waitFor(() => expect(live.seen.applied).toHaveLength(1));
+    live.setSaveStatus("saving");
+    live.setSaveStatus("error");
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 0));
+    });
+
+    expect(live.seen.applied).toHaveLength(1); // 第二条根本没动手
+    expect(sent.filter((one) => one.method === "PATCH")).toHaveLength(0);
+  });
+
+  it("does not start the chain at all when the before-apply point could not be saved", async () => {
+    // 第一条就没走成。历史点是为「回得去」而存在的，存不下还照样往下走，等于把那扇
+    // 门关上了还告诉作者门开着——一次点两条只会把它关得更死。
+    stub(
+      [
+        item({
+          id: "a1",
+          position: 0,
+          variantGroup: "g1",
+          target: { chapter_id: "c1", anchor: "甲乙丙" },
+          payload: { text: "丁戊己" },
+          base: { exists: true, chapter_id: "c1", text: CHAPTER },
+        }),
+        item({
+          id: "a2",
+          position: 1,
+          variantGroup: "g2",
+          target: { chapter_id: "c1", anchor: "丁戊己" },
+          payload: { text: "庚辛壬" },
+          base: { exists: true, chapter_id: "c1", text: CHAPTER },
+        }),
+      ],
+      undefined,
+      { historyFails: true },
+    );
+    const live = mountLive({ c1: CHAPTER });
+
+    fireEvent.click(await screen.findByRole("button", { name: "展开这 2 次单独修改" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "连同它依赖的那几条一起采纳" }),
+    );
+
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 0));
+    });
+    expect(live.seen.applied).toHaveLength(0);
+    expect(live.seen.flushes).toBe(0);
   });
 });
 

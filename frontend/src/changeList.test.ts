@@ -3,10 +3,16 @@ import type { ChangeItemView } from "./api/writes";
 import {
   applyAtOccurrence,
   assess,
+  foldChanges,
   proposedText,
+  transform,
   withProposedText,
   type WorkText,
 } from "./changeList";
+// 合同正文，不是 fixture：仓库根的 `contracts/` 下那一份，后端读的是同一个文件。
+// `?raw` 而非 JSON import——tsconfig 没开 resolveJsonModule，而 vite/client 已经把
+// `*?raw` 声明成 string，不必为了读一份用例表去动编译配置（`model.test.ts` 同法）。
+import transformRaw from "../../contracts/change-transform-cases.json?raw";
 
 /**
  * 判定层的测试。这一层是纯函数，所以这里喂的全是字面量——不造 `Work`、不挂组件、
@@ -332,5 +338,370 @@ describe("判定 · 改写读写的是判定读的那个键", () => {
     // 里塞一个它没有的字段。
     expect(withProposedText("plan.node.move", { from: 1 }, "改后。")).toBeNull();
     expect(proposedText("plan.node.move", { from: 1 })).toBeNull();
+  });
+});
+
+/* ==========================================================================
+ * 单步变换：合同用例逐条跑
+ * ========================================================================== */
+
+type TransformCase = {
+  id: string;
+  why: string;
+  kind: string;
+  target: Record<string, unknown>;
+  payload: Record<string, unknown>;
+  current: string;
+  expected: string | { skip: string };
+};
+
+type TransformContract = { $comment: string[]; cases: TransformCase[] };
+
+const contract = JSON.parse(transformRaw) as TransformContract;
+
+/**
+ * 用例表里**编码了一条决定**的那几条。少了任何一条，被放弃的都是一个具体的决定，
+ * 不只是「少测一点」。写成点名而不是只数条数，是为了让「删一条再补一条无关的」
+ * 也红——只数条数的守卫挡不住这种换法。
+ */
+const DECIDING = [
+  "replace/counting-is-non-overlapping",
+  "replace/two-hits-is-not-applied",
+  "replace/anchor-gone",
+  "replace/empty-proposed-is-a-deletion",
+  "replace/empty-anchor-is-not-a-replace",
+  "replace/missing-payload-key",
+  "card-description/unknown-card-kind",
+  "unknown-kind/is-never-guessed-as-text",
+];
+
+describe("变换 · 合同用例表", () => {
+  it("still carries every case the two sides agreed on", () => {
+    // 判据 8。用例表被清空之后，下面那组 it.each 会**一起消失**，而「一条测试都没有」
+    // 和「测试全过」在报告里长得一模一样——这一条就是那个区别。
+    // 下界钉在实际条数上，所以删掉一条也红，不是只有清空才红。
+    expect(contract.cases.length).toBeGreaterThan(0);
+    expect(contract.cases.length).toBeGreaterThanOrEqual(20);
+
+    const ids = contract.cases.map((one) => one.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const id of DECIDING) expect(ids).toContain(id);
+
+    // 四种认识的 kind 各要有人跑到；三种 skip 理由各要有人跑到。
+    for (const kind of ["text.replace", "text.insert", "plan.node.body", "card.description"]) {
+      expect(contract.cases.some((one) => one.kind === kind)).toBe(true);
+    }
+    for (const reason of ["missing", "ambiguous", "unrecognised"]) {
+      expect(
+        contract.cases.some(
+          (one) => typeof one.expected !== "string" && one.expected.skip === reason,
+        ),
+      ).toBe(true);
+    }
+  });
+
+  it.each(contract.cases)("transform · $id", (entry) => {
+    const got = transform(entry.kind, entry.target, entry.payload, entry.current);
+    if (typeof entry.expected === "string") {
+      // 只比对**结果文本**，不比对任何下标（合同的 `$comment` 写死了这一条：
+      // JS 按 UTF-16 码元切、Python 按码点切，星形平面字符上下标不相等）。
+      expect(got).toBe(entry.expected);
+    } else {
+      // 理由是载荷不是装饰：合并视图要把它写进出身里。所以比的是整个对象，
+      // 不是「反正没叠上」。
+      expect(got).toEqual({ skip: entry.expected.skip });
+    }
+  });
+});
+
+/* ==========================================================================
+ * 叠加视图
+ * ========================================================================== */
+
+const CHAPTER = "开头甲乙丙结尾。";
+
+/** 一条落在 `c1` 上的 replace，`base` 默认对齐 `current`，好让 `assess` 说 `ready`。 */
+function replace(
+  id: string,
+  position: number,
+  anchor: string,
+  text: string,
+  base = CHAPTER,
+): ChangeItemView {
+  return item({
+    id,
+    position,
+    variantGroup: `g-${id}`,
+    target: { chapter_id: "c1", anchor },
+    payload: { text },
+    base: { exists: true, chapter_id: "c1", text: base },
+  });
+}
+
+describe("叠加 · 「同一处」是叠出来的，不是另算的", () => {
+  it("folds A2 into A1 when A2 rewrites the very words A1 wrote", () => {
+    // 作者的原话就是这一条的验收口径：同一段被 A1、A2 连着改，面板上是**一处**，
+    // 一个「前→后」。这里没有任何相似度、距离阈值或 variantGroup 参与判断——
+    // A2 的锚点落在 A1 写出来的字里，仅此而已。
+    const fold = foldChanges(
+      [replace("a1", 0, "甲乙丙", "丁戊己"), replace("a2", 1, "丁戊己", "庚辛壬")],
+      work({ chapters: { c1: CHAPTER } }),
+    );
+
+    expect(fold.skipped).toEqual([]);
+    expect(fold.spots).toHaveLength(1);
+    expect(fold.spots[0].where).toEqual({ to: "chapter", chapterId: "c1" });
+    expect(fold.spots[0].before).toBe("甲乙丙");
+    expect(fold.spots[0].after).toBe("庚辛壬");
+  });
+
+  it("keeps two spots when the two edits do not touch each other", () => {
+    // 反面：两条改的是同一章里隔开的两处，就该是两行，不许因为「同一章」并成一处。
+    const fold = foldChanges(
+      [replace("a1", 0, "开头", "序"), replace("a2", 1, "结尾", "终")],
+      work({ chapters: { c1: CHAPTER } }),
+    );
+
+    expect(fold.spots).toHaveLength(2);
+    expect(fold.spots.map((spot) => [spot.before, spot.after])).toEqual([
+      ["开头", "序"],
+      ["结尾", "终"],
+    ]);
+  });
+
+  it("widens the one spot when A2 reaches past what A1 wrote", () => {
+    // A2 的锚点一半是 A1 的产物、一半是原文。「前」要回到**原文**上取整段
+    // `甲乙丙结尾`，不是 A1 之后的中间态——面板上那一行说的是「这一处原来是什么」。
+    const fold = foldChanges(
+      [replace("a1", 0, "甲乙丙", "丁戊己"), replace("a2", 1, "丁戊己结尾", "了结")],
+      work({ chapters: { c1: CHAPTER } }),
+    );
+
+    expect(fold.spots).toHaveLength(1);
+    expect(fold.spots[0].before).toBe("甲乙丙结尾");
+    expect(fold.spots[0].after).toBe("了结");
+  });
+
+  it("treats an edit that only abuts the previous one as the same spot", () => {
+    // 相邻也算同一处：A2 紧接着 A1 写出来的那句话往下改，中间一个作者原来的字都没有。
+    // 把它算成第二处，屏幕上就会出现两行讲同一句话。
+    const fold = foldChanges(
+      [replace("a1", 0, "甲乙丙", "丁"), replace("a2", 1, "结尾", "收梢")],
+      work({ chapters: { c1: CHAPTER } }),
+    );
+
+    expect(fold.spots).toHaveLength(1);
+    expect(fold.spots[0].before).toBe("甲乙丙结尾");
+    expect(fold.spots[0].after).toBe("丁收梢");
+  });
+
+  it("shifts an untouched spot that sits after one that grew", () => {
+    // 前一处把正文撑长了，后一处在当前叠加态里的下标已经不是原来的了。算错了不会
+    // 报错，只会让第二行的「前」少一个字或多一个字——这条钉住那个偏移。
+    const fold = foldChanges(
+      [replace("a1", 0, "开头", "很长很长的序"), replace("a2", 1, "结尾", "终")],
+      work({ chapters: { c1: CHAPTER } }),
+    );
+
+    expect(fold.spots).toHaveLength(2);
+    expect(fold.spots[1].before).toBe("结尾");
+    expect(fold.spots[1].after).toBe("终");
+  });
+
+  it("folds two whole-field rewrites of the same node with no special case", () => {
+    // 整字段替换的区间永远是 `[0, 长度)`，两条必然重叠，于是「后一条盖掉前一条」
+    // 是叠加规则自己的结论，不是一个 if。
+    const fold = foldChanges(
+      [
+        item({
+          id: "n-a",
+          position: 0,
+          kind: "plan.node.body",
+          target: { id: "n1", type: "plan.node" },
+          payload: { description: "第一版正文。" },
+          base: { exists: true, id: "n1", body: "原来的正文。" },
+        }),
+        item({
+          id: "n-b",
+          position: 1,
+          variantGroup: "g2",
+          kind: "plan.node.body",
+          target: { id: "n1", type: "plan.node" },
+          payload: { description: "第二版正文。" },
+          base: { exists: true, id: "n1", body: "原来的正文。" },
+        }),
+      ],
+      work({ nodeBodies: { n1: "原来的正文。" } }),
+    );
+
+    expect(fold.spots).toHaveLength(1);
+    expect(fold.spots[0].where).toEqual({ to: "node", nodeId: "n1" });
+    expect(fold.spots[0].before).toBe("原来的正文。");
+    expect(fold.spots[0].after).toBe("第二版正文。");
+    expect(fold.spots[0].steps.map((step) => step.itemId)).toEqual(["n-a", "n-b"]);
+  });
+});
+
+describe("叠加 · 展开里每一条的「前」是上一步的中间态", () => {
+  it("feeds each step the text the step before it produced", () => {
+    // §4.4，也是作者点名要的那一屏的正确性条件：展开里 A2 的「前」必须是
+    // `丁戊己`（A1 之后的中间态）。显示成 `甲乙丙`（作者当前看得见的原文）就是在
+    // 说谎——那会让作者以为 A2 是对着他现在屏幕上的字提的。
+    const fold = foldChanges(
+      [replace("a1", 0, "甲乙丙", "丁戊己"), replace("a2", 1, "丁戊己", "庚辛壬")],
+      work({ chapters: { c1: CHAPTER } }),
+    );
+
+    expect(fold.spots[0].steps).toEqual([
+      { itemId: "a1", before: "甲乙丙", after: "丁戊己" },
+      { itemId: "a2", before: "丁戊己", after: "庚辛壬" },
+    ]);
+  });
+
+  it("keeps the steps in the order the author was given them", () => {
+    // 后提的那条改的是靠前的位置：区间按下标排，步骤按提议顺序排。两者混用，
+    // 展开里的「前→后」就接不上链。
+    //
+    // 两条的 id 特意和提议顺序反着排（`z-first` 先提、`a-second` 后提）：叠加顺序
+    // 但凡改成按 `item.id` 排，`a-second` 就会先叠，而它的锚点是 `z-first` 写出来的
+    // 那句话——这一条于是必红。id 顺着排的夹具看不出这个差别。
+    const fold = foldChanges(
+      [
+        replace("z-first", 0, "结尾", "终", "开头结尾"),
+        replace("a-second", 1, "开头终", "序终", "开头结尾"),
+      ],
+      work({ chapters: { c1: "开头结尾" } }),
+    );
+
+    expect(fold.spots).toHaveLength(1);
+    expect(fold.spots[0].steps.map((step) => step.itemId)).toEqual(["z-first", "a-second"]);
+    expect(fold.spots[0].steps[1].before).toBe("开头终");
+  });
+});
+
+describe("叠加 · 真分叉原样回给作者", () => {
+  it("stacks nothing from a variant group that still has more than one candidate", () => {
+    // §4.5。同一处的两个候选是 agent 摆出来让作者挑的，替他选哪个都是越权。
+    // 整组都不叠——不是叠第一个。
+    const fold = foldChanges(
+      [
+        item({
+          id: "v1",
+          position: 0,
+          variantGroup: "gv",
+          variantIndex: 1,
+          target: { chapter_id: "c1", anchor: "甲乙丙" },
+          payload: { text: "丁戊己" },
+          base: { exists: true, chapter_id: "c1", text: CHAPTER },
+        }),
+        item({
+          id: "v2",
+          position: 1,
+          variantGroup: "gv",
+          variantIndex: 2,
+          target: { chapter_id: "c1", anchor: "甲乙丙" },
+          payload: { text: "庚辛壬" },
+          base: { exists: true, chapter_id: "c1", text: CHAPTER },
+        }),
+      ],
+      work({ chapters: { c1: CHAPTER } }),
+    );
+
+    expect(fold.spots).toEqual([]);
+    expect(fold.skipped.map((skip) => [skip.itemId, skip.reason])).toEqual([
+      ["v1", "variants"],
+      ["v2", "variants"],
+    ]);
+    expect(fold.skipped[0].detail).toContain("2 个候选");
+  });
+
+  it("stacks nothing from an item the author has already drifted away from", () => {
+    // 漂移是真分叉：作者自己动过这一段。合并视图不许替他决定怎么合，
+    // 那三条路（仍然应用 / 放弃 / 让 agent 重出）要原样留在那一条上。
+    const fold = foldChanges(
+      [replace("a1", 0, "甲乙丙", "丁戊己", "开头甲乙丙收尾。")],
+      work({ chapters: { c1: CHAPTER } }),
+    );
+
+    expect(fold.spots).toEqual([]);
+    expect(fold.skipped).toHaveLength(1);
+    expect(fold.skipped[0].reason).toBe("drifted");
+  });
+});
+
+describe("叠加 · 叠不上就说出来，不猜也不炸", () => {
+  it("says how many hits there were instead of taking the first", () => {
+    // §4.1.3：**绝对不许「取第一处」**。这里没有作者可问，所以只能把事实说出口。
+    const fold = foldChanges(
+      [replace("a1", 0, "甲", "乙")],
+      work({ chapters: { c1: "甲和甲。" } }),
+    );
+
+    expect(fold.spots).toEqual([]);
+    expect(fold.skipped[0].reason).toBe("ambiguous");
+    expect(fold.skipped[0].detail).toContain("有 2 处");
+  });
+
+  it("says missing when the anchor is nowhere in the stacked text", () => {
+    const fold = foldChanges(
+      [replace("a1", 0, "根本没有这句", "换成这句")],
+      work({ chapters: { c1: CHAPTER } }),
+    );
+
+    expect(fold.skipped).toEqual([
+      { itemId: "a1", reason: "missing", detail: "要改的那一句，叠到这里的时候已经找不到了" },
+    ]);
+  });
+
+  it("says unrecognised for a kind it has never seen, and does not throw", () => {
+    // 一条认不出不该让整屏白掉，也不许默默当正文处理。
+    const fold = foldChanges(
+      [item({ id: "x1", kind: "time.point.rename", target: { time_id: "t1" }, payload: { title: "初雪那夜" } })],
+      work({ chapters: { c1: CHAPTER } }),
+    );
+
+    expect(fold.spots).toEqual([]);
+    expect(fold.skipped.map((skip) => skip.reason)).toEqual(["unrecognised"]);
+  });
+
+  it("says missing when the chapter itself is not in the work", () => {
+    const fold = foldChanges([replace("a1", 0, "甲乙丙", "丁戊己")], work());
+
+    expect(fold.skipped.map((skip) => skip.reason)).toEqual(["missing"]);
+  });
+});
+
+describe("叠加 · 合并的是显示，不是决定", () => {
+  it("leaves every item's own verdict exactly where it was", () => {
+    // 判据 7 在这一层的一半：叠加**不碰** `work`，也不改任何一条的判定。
+    // 采纳写进作品的永远是 `assess(item, work).apply`，对着作者当前的作品算。
+    // （另一半在面板测里：采纳 A2 之后写进作品的文本里不该有 A1 的改动。）
+    const a1 = replace("a1", 0, "甲乙丙", "丁戊己");
+    const a2 = replace("a2", 1, "丁戊己", "庚辛壬");
+    const current = work({ chapters: { c1: CHAPTER } });
+    const before = assess(a2, current);
+
+    foldChanges([a1, a2], current);
+
+    expect(current.chapters).toEqual({ c1: CHAPTER });
+    expect(assess(a2, current)).toEqual(before);
+    // A2 单独看仍然是「目标已经找不到」——它的锚点是 A1 的产物。叠加视图把它显示
+    // 成一处，但一个字都没有替作者写进作品。
+    expect(before.outcome).toBe("missing");
+  });
+
+  it("ignores items the author has already settled", () => {
+    // 已经采纳的那条**已经在 `work` 里**了，再叠一遍就是把同一处改动算两次。
+    const fold = foldChanges(
+      [
+        replace("done", 0, "开头", "序"),
+        replace("a2", 1, "甲乙丙", "丁戊己"),
+      ].map((one, index) => (index === 0 ? { ...one, status: "adopted" as const } : one)),
+      work({ chapters: { c1: CHAPTER } }),
+    );
+
+    expect(fold.spots).toHaveLength(1);
+    expect(fold.spots[0].steps.map((step) => step.itemId)).toEqual(["a2"]);
+    expect(fold.skipped).toEqual([]);
   });
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { WriteStatus } from "../api/writeQueue";
 import {
   createHistoryVersion,
@@ -14,13 +14,17 @@ import {
   applyAtOccurrence,
   assess,
   cardDescriptionKey,
+  foldChanges,
   proposedText,
   withProposedText,
   type ChangeApply,
   type ChangeVerdict,
+  type FoldSpot,
+  type FoldStep,
   type WorkText,
 } from "../changeList";
 import { diffChars, markClass } from "../diff";
+import { Chevron } from "../ui";
 
 /**
  * 变更清单 —— agent 提议改什么，作者逐条决定。
@@ -98,6 +102,22 @@ function headline(verdict: ChangeVerdict): string {
     case "unrecognised":
       return "这一条我暂时不认识";
   }
+}
+
+/**
+ * 合并那一处里，接在别人后面的那一条该说的话（§4.7）。**措辞同样只在这里组装。**
+ *
+ * 这一条的 `assess` 一定是 `missing`：它要改的那句话是**上一条写出来的**，作者
+ * 当前的作品里还没有。照 `headline` 那句「目标已经找不到」说出去，作者会以为这条
+ * 提议烂了——它其实好好的，只是还没轮到它。
+ *
+ * **判定本身一个字都没改**：`assess` 照样回答 `missing`，采纳照样对着作者当前的
+ * 作品算。这里换的只是说给作者听的那一句。
+ */
+function stackedHeadline(index: number): string {
+  return index === 1
+    ? "这一条是接着上面那一条改出来的：它要改的那句话，要等上面那一条先被采纳才会出现。"
+    : `这一条是接着上面那 ${index} 条改出来的：它要改的那句话，要等前面那几条先被采纳才会出现。`;
 }
 
 /**
@@ -221,6 +241,12 @@ type ItemEdit = {
 /** 作者对一条条目能做的事。执行归面板顶上那一层，这里只是把按钮摆出来。 */
 type ItemActions = {
   adopt: (item: ChangeItemView, apply: ChangeApply) => void;
+  /**
+   * 按提议顺序逐条走**同一条**采纳通路，中途一条不成就停下（§4.7）。
+   *
+   * 不是一次批量写入：写作品只能走 `session.*`（规格 §6.7），而且逐条走才停得下来。
+   */
+  adoptTogether: (itemIds: readonly string[]) => void;
   discard: (item: ChangeItemView) => void;
   askAgain: (text: string) => void;
   /** 正在等结果的那一条。等着的时候不许再点第二下。 */
@@ -293,22 +319,43 @@ function gapNote(name: string): string {
 }
 
 /**
+ * 这一条在合并那一处里是第几步。只有在展开里才有。
+ *
+ * **它只影响这一条怎么被说出来，不影响这一条算什么。** 判定仍然是
+ * `assess(item, work)`，采纳仍然写 `verdict.apply`——合并的是显示，不是决定。
+ */
+type ItemPlace = {
+  /** 第几步，0 起。 */
+  index: number;
+  /** 这一步自己的「前→后」。`before` 是**上一步之后的中间态**（§4.4）。 */
+  step: FoldStep;
+  /** 轮到这一条之前得先采纳的那几条，按提议顺序。 */
+  needs: readonly string[];
+};
+
+/**
  * 一条条目在屏幕上的样子。判定已经算好，这里只是把它说出来、把出路摆出来。
  *
  * 「已变」那一档摆的是**三条**（父设计 §4.3）：仍然应用 / 放弃 / 让 agent 按新原文
  * 重出。少一条就是替作者砍掉一个选项——尤其是第三条，没有它作者只能在「照旧原文
  * 硬写进去」和「白丢一条提议」之间二选一。
+ *
+ * 合并那一处展开之后，里面每一条走的还是这一个组件、这一套按钮（§4.6：**决定的
+ * 粒度一条都不变**）。`place` 只多给它两样东西：这一步自己的「前→后」，和「它接在
+ * 谁后面」——前者让展开里的 diff 说的是这一步真正做的事，后者让 §4.7 那句话说得出口。
  */
 function Item({
   item,
   work,
   timePoint,
   actions,
+  place,
 }: {
   item: ChangeItemView;
   work: WorkText;
   timePoint: ChangeListPanelProps["timePoint"];
   actions: ItemActions;
+  place?: ItemPlace;
 }) {
   if (item.status !== "pending") {
     return (
@@ -321,7 +368,17 @@ function Item({
     );
   }
 
+  // **判定永远对着作者当前的作品算**，展开里那几条也一样（§二 命门）。`place` 从头到尾
+  // 没有参与这一句，也没有参与下面任何一个 `actions.adopt(item, verdict.apply)`。
   const verdict = assess(item, work);
+  /**
+   * 「它还没轮到」——只在合并那一处的展开里、只对**接在别人后面**的那几条说，
+   * 而且只在判定确实是 `missing` 的时候说（§4.7）。
+   *
+   * 判定不是 `missing` 就照 `headline` 说：那说明这一条自己也站得住（比如作者刚好
+   * 把上一条已经手写进去了），这时候还说「等前面那条」就是错的。
+   */
+  const stacked = place !== undefined && place.index > 0 && verdict.outcome === "missing";
   const anchor =
     typeof (item.target as Record<string, unknown>)["anchor"] === "string"
       ? ((item.target as Record<string, unknown>)["anchor"] as string)
@@ -339,7 +396,7 @@ function Item({
   return (
     <li className="rounded-xl border border-[#e8e1d9] bg-[#faf7f1] px-4 py-3">
       <p className="text-[13px] font-medium text-[#3f4844]">
-        {headline(verdict)}
+        {stacked ? stackedHeadline(place.index) : headline(verdict)}
         {item.editedByAuthor && (
           // 改过的那一条要留个记号：屏幕上这句话已经不是 agent 原样提的了。
           <span className="ml-2 rounded bg-[#ece5da] px-1.5 py-0.5 text-[11px] font-normal text-[#81766d]">
@@ -387,13 +444,27 @@ function Item({
           )}
 
           <div className="mt-2">
-            {(verdict.outcome === "ready" || verdict.outcome === "drifted") && (
-              <Marks before={verdict.current} after={verdict.proposed} />
-            )}
-            {verdict.outcome === "missing" && (
-              <p className="font-serif text-[15px] leading-7 text-[#5a5149]">
-                {verdict.proposed}
-              </p>
+            {/*
+             * 展开里这一条的「前→后」来自叠加的那一步（§4.4）：`before` 是**上一步之后
+             * 的中间态**，不是作者当前的作品。这一条要改的那句话本来就是上一条写出来的，
+             * 拿作者当前的作品去比只会得到一片「全是新增」，等于什么都没说。
+             *
+             * `ambiguous` 那一档不走这条路：那一档摆的不是 diff，是**让作者指哪一处**，
+             * 是一次决定。显示可以合并，决定不合并（§4.6）。
+             */}
+            {place !== undefined && verdict.outcome !== "ambiguous" ? (
+              <Marks before={place.step.before} after={place.step.after} />
+            ) : (
+              <>
+                {(verdict.outcome === "ready" || verdict.outcome === "drifted") && (
+                  <Marks before={verdict.current} after={verdict.proposed} />
+                )}
+                {verdict.outcome === "missing" && (
+                  <p className="font-serif text-[15px] leading-7 text-[#5a5149]">
+                    {verdict.proposed}
+                  </p>
+                )}
+              </>
             )}
             {verdict.outcome === "ambiguous" && (
               <ul className="space-y-1.5">
@@ -480,6 +551,19 @@ function Item({
                 </button>
               </>
             )}
+            {stacked && (
+              // §4.7。这不是一次批量写入：`adoptTogether` 按提议顺序逐条走**同一条**
+              // 采纳通路，中途一条不成就停下。作者当然也可以自己先采纳上一条，然后
+              // 这一条就变成 `ready` 了——这个按钮只是把那几下并成一下。
+              <button
+                type="button"
+                className={BUTTON}
+                disabled={busy}
+                onClick={() => actions.adoptTogether([...place.needs, item.id])}
+              >
+                连同它依赖的那几条一起采纳
+              </button>
+            )}
             <button
               type="button"
               className={BUTTON}
@@ -495,35 +579,197 @@ function Item({
   );
 }
 
+/** 合并那一处里的一条：条目自己、它那一步的「前→后」、以及排在它前面的那几条。 */
+type MergedPart = {
+  item: ChangeItemView;
+  step: FoldStep;
+  /** 轮到它之前得先采纳的那几条，按提议顺序。第一条是空的。 */
+  needs: readonly string[];
+};
+
+/** 屏幕上那一行「同一处」。`spot` 是叠加算出来的整段「前→后」。 */
+type MergedRowData = {
+  spot: FoldSpot;
+  parts: MergedPart[];
+  /** 这几条来自几次提议。>1 时要说出来。 */
+  sets: number;
+};
+
+/** 这一份清单叠出来的全部「同一处」。 */
+type Merged = {
+  /** 按**这一处第一条**的 id 索引：那就是这一行该出现的位置。 */
+  rows: Map<string, MergedRowData>;
+  /** 已经并进某一行里去、不再单独出现的那几条（不含每一行的第一条）。 */
+  folded: Set<string>;
+};
+
+const NOTHING_MERGED: Merged = { rows: new Map(), folded: new Set() };
+
+/**
+ * 把清单叠成「同一处」（§4.1 / §4.2）。
+ *
+ * **只管显示。** 这里没有任何一条路能通到 `ChangeApply`：`foldChanges` 回的
+ * `FoldSpot` 里只有文本，采纳照旧走 `assess(item, work).apply`。想拿叠加的结果去写
+ * 作品，类型上就走不通——那正是「合并的是显示，不是决定」（§二）在代码里的样子。
+ *
+ * 只有**两条以上**才成一行。一条也叠得出一个 `spot`，但那就是它自己，摊成合并行
+ * 只会多一层「展开」挡在作者和这一条之间。
+ */
+function foldRows(items: ChangeItemView[], work: WorkText): Merged {
+  const spots = foldChanges(items, work).spots;
+  const byId = new Map(items.map((one) => [one.id, one]));
+  const rows = new Map<string, MergedRowData>();
+  const folded = new Set<string>();
+
+  for (const spot of spots) {
+    if (spot.steps.length < 2) continue;
+    const parts: MergedPart[] = [];
+    const needs: string[] = [];
+    for (const step of spot.steps) {
+      const one = byId.get(step.itemId);
+      // 叠加只认它收到的那几条，所以这一支不该发生；真发生了也不猜——整处不合并，
+      // 每一条各自还是一行，作者一条都不会少看。
+      if (one === undefined) {
+        parts.length = 0;
+        break;
+      }
+      parts.push({ item: one, step, needs: [...needs] });
+      needs.push(step.itemId);
+    }
+    if (parts.length < 2) continue;
+    const head = parts[0].item.id;
+    rows.set(head, {
+      spot,
+      parts,
+      sets: new Set(parts.map((part) => part.item.setId)).size,
+    });
+    for (const part of parts) if (part.item.id !== head) folded.add(part.item.id);
+  }
+
+  return { rows, folded };
+}
+
+/**
+ * 同一处被连着改了好几次 —— 面板上就是**一行**，一个「前→后」（§4.3）。
+ *
+ * 展开里是那几次单独修改，每一次自己的「前→后」（§4.4），每一次仍然是一条能单独
+ * 决定的条目（§4.6）。
+ *
+ * **默认收起。** 合并那一行**就是**作者要的那块屏幕：他要看的是「这一处最后长什么
+ * 样」，不是「它是由哪几笔拼出来的」。默认展开等于把刚合起来的 N 条又炸回 N 行，
+ * 合并也就白做了。`VersionDiff` 默认展开是另一回事——它收起来之后**什么都不剩**，
+ * 那个按钮底下就是它存在的全部理由；这一行收起来之后手里还有整段「前→后」。
+ */
+function MergedRow({
+  row,
+  work,
+  timePoint,
+  actions,
+}: {
+  row: MergedRowData;
+  work: WorkText;
+  timePoint: ChangeListPanelProps["timePoint"];
+  actions: ItemActions;
+}) {
+  const [open, setOpen] = useState(false);
+  const count = row.parts.length;
+
+  return (
+    <li className="rounded-xl border border-[#e8e1d9] bg-[#faf7f1] px-4 py-3">
+      <p className="text-[13px] font-medium text-[#3f4844]">
+        这一处被连着改了 {count} 次
+      </p>
+      {row.sets > 1 && (
+        // 跨轮的合并要说一声：作者手上那份清单是按轮读的，不说他会以为这一行里
+        // 的每一条都是这一轮提的。
+        <p className="mt-1 text-[12px] leading-5 text-[#81766d]">
+          跨了 {row.sets} 次提议
+        </p>
+      )}
+
+      <div className="mt-2">
+        <Marks before={row.spot.before} after={row.spot.after} />
+      </div>
+
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        className="mt-2 flex items-center gap-2 text-[12px] text-[#8b8177] transition hover:text-[#5a5149]"
+      >
+        <Chevron open={open} className="text-[#a79b8d]" />
+        {open ? `收起这 ${count} 次单独修改` : `展开这 ${count} 次单独修改`}
+      </button>
+
+      {open && (
+        <ul className="mt-2 space-y-2">
+          {row.parts.map((part, index) => (
+            <Item
+              key={part.item.id}
+              item={part.item}
+              work={work}
+              timePoint={timePoint}
+              actions={actions}
+              place={{ index, step: part.step, needs: part.needs }}
+            />
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
 /**
  * 一次提议里的全部条目。
  *
  * 条目按 `position` 排：agent 提的顺序就是作者该读的顺序，后端不保证返回顺序。
+ *
+ * 合并那几行由 `merged` 说了算，这一层只负责把它摆在**该摆的位置上**：一处合并
+ * 挂在它第一条的位置上，后面那几条不再单独出现。挂在第一条那里而不是最后一条，
+ * 是为了让这份清单读起来仍然是 agent 提的那个顺序——作者第一次遇到这一处的地方，
+ * 就是这一处该出现的地方。
  */
 function SetRows({
   items,
   work,
   timePoint,
   actions,
+  merged,
 }: {
   items: ChangeItemView[];
   work: WorkText;
   timePoint: ChangeListPanelProps["timePoint"];
   actions: ItemActions;
+  merged: Merged;
 }) {
   return (
     <ul className="space-y-2">
       {[...items]
         .sort((left, right) => left.position - right.position)
-        .map((item) => (
-          <Item
-            key={item.id}
-            item={item}
-            work={work}
-            timePoint={timePoint}
-            actions={actions}
-          />
-        ))}
+        .map((item) => {
+          const row = merged.rows.get(item.id);
+          if (row !== undefined) {
+            return (
+              <MergedRow
+                key={item.id}
+                row={row}
+                work={work}
+                timePoint={timePoint}
+                actions={actions}
+              />
+            );
+          }
+          // 已经并进上面某一行里去了。
+          if (merged.folded.has(item.id)) return null;
+          return (
+            <Item
+              key={item.id}
+              item={item}
+              work={work}
+              timePoint={timePoint}
+              actions={actions}
+            />
+          );
+        })}
     </ul>
   );
 }
@@ -572,6 +818,29 @@ export function ChangeListPanel({
   const [editing, setEditing] = useState<{ itemId: string; text: string } | null>(null);
   /** 本次挂载里已经打过点的那几个 set。见 `ensurePoint` 第二段。 */
   const pointed = useRef<Set<string>>(new Set());
+  /**
+   * 「一起采纳」那条链正等着的那一条走完了没有（§4.7）。`null` = 没有人在等。
+   *
+   * 采纳本来就没有单笔完成 promise 可等（写入链是乐观的），所以这里补一个：`adopt`
+   * 走到任何一个终点都叫一次 `finish`，等着的那一步才知道该往下走还是就此停下。
+   */
+  const landed = useRef<((ok: boolean) => void) | null>(null);
+  const finish = (ok: boolean) => {
+    const resolve = landed.current;
+    landed.current = null;
+    if (resolve !== null) resolve(ok);
+  };
+  /**
+   * 渲染时抄一份最新的。链是一条跨了好几次往返的异步流程，闭包里那份 `work` 在它
+   * 走到第二条的时候早就旧了——而**第二条的判定必须对着第一条写完之后的作品算**，
+   * 那正是这一整条链存在的理由。
+   *
+   * 靠得住的原因：`finish` 发生在两次网络往返之后（状态 PATCH + 重读），而
+   * `applyToWork` 在那之前就同步调掉了。上层把作品改完、重渲染，这个 ref 也就跟着
+   * 换新了。`itemsBySet` 那一份可能还差一次重读——不要紧，链只拿它认**下一条**，
+   * 而下一条本来就还是 `pending`。
+   */
+  const latest = useRef({ work, itemsBySet, adopt: (_i: ChangeItemView, _a: ChangeApply) => {} });
 
   const load = useCallback(async () => {
     const listed = await listChangeSets(threadId);
@@ -694,11 +963,16 @@ export function ChangeListPanel({
    */
   const adopt = (item: ChangeItemView, apply: ChangeApply) => {
     void (async () => {
-      if (!(await ensurePoint(item))) return;
+      // 三个终点各叫一次 `finish`：链要么接着走，要么当场停下，不许挂在半空。
+      if (!(await ensurePoint(item))) {
+        finish(false);
+        return;
+      }
       applyToWork(apply);
       flushWork();
       if (saveStatus === "error") {
         setStranded((prev) => (prev.includes(item.id) ? prev : [...prev, item.id]));
+        finish(false);
         return;
       }
       setAwaiting({ itemId: item.id, started: false });
@@ -717,12 +991,16 @@ export function ChangeListPanel({
     if (saveStatus !== "saved") {
       // 写失败：不发 PATCH，条目留在 `pending`。横条已经把原因说清楚了，
       // 这里不再拼第二句（规格 §4.1：措辞只在一处组装）。
+      finish(false);
       return;
     }
     void (async () => {
       const patched = await setChangeItemStatus(awaiting.itemId, "adopted");
       if (!patched.ok) setFailure(patched.failure.detail);
       await reload();
+      // 状态没记上也算没走成：作品是改了，可这一条还挂在 `pending`，链再往下走
+      // 只会把这一处越描越花。停在这里，作者手上的东西是可解释的。
+      finish(patched.ok);
     })();
   }, [awaiting, saveStatus]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -790,8 +1068,68 @@ export function ChangeListPanel({
     },
   };
 
+  useEffect(() => {
+    latest.current = { work, itemsBySet, adopt };
+  });
+
+  /**
+   * 全部条目，按作者该读的顺序：先按变更集，集内按 `position`。
+   *
+   * 叠加要的就是这个顺序——「同一处」是一条条叠出来的副产品，顺序换了，中间态也就
+   * 跟着换了（§4.2）。
+   */
+  const ordered = useMemo(
+    () =>
+      (sets ?? []).flatMap((set) =>
+        [...(itemsBySet[set.id] ?? [])].sort((left, right) => left.position - right.position),
+      ),
+    [sets, itemsBySet],
+  );
+
+  const merged = useMemo(
+    () => (ordered.length === 0 ? NOTHING_MERGED : foldRows(ordered, work)),
+    [ordered, work],
+  );
+
+  /**
+   * 「连同它依赖的那几条一起采纳」（§4.7）。
+   *
+   * 按提议顺序逐条走**同一条**采纳通路（`adopt`），中途一条不成就停下。不是一次
+   * 批量写入：写作品只能走 `session.*`（规格 §6.7），而且只有逐条走才停得下来。
+   *
+   * **每一条的判定都是现算的**，用的是那一刻作者作品的样子——不是叠加算出来的那份
+   * 中间态。叠加只负责告诉作者「这几条是一串的」，写下去的是什么由 `assess` 说了算
+   * （§二）。
+   *
+   * `drifted` 也照走，这一条要说清楚：采纳了 A1 之后，A2 **必然**读成 `drifted`
+   * ——A2 的 `base.text` 是 A1 之前那一版，锚点在那一版里根本不存在，`assess` 的
+   * 「可比」那一步过不去，就落到 `drifted`。这里要是只认 `ready`，这条链的结果永远
+   * 是「采纳了 A1，然后停下」：比不做还糟，作者点了一个说「一起采纳」的按钮，得到
+   * 的是半截。真正的分叉（同一处有多个候选、原文被作者改过）在叠加那一层就已经被
+   * 挡在外面了（`foldChanges` 跳过 `variants` 和 `drifted`），压根进不了这条链。
+   */
+  const adoptTogether = (itemIds: readonly string[]) => {
+    void (async () => {
+      for (const itemId of itemIds) {
+        const one = Object.values(latest.current.itemsBySet)
+          .flat()
+          .find((entry) => entry.id === itemId);
+        // 认不出、或者已经不是 pending（作者自己刚点过、或者被顶掉了）：停。
+        if (one === undefined || one.status !== "pending") return;
+        const verdict = assess(one, latest.current.work);
+        if (verdict.outcome !== "ready" && verdict.outcome !== "drifted") return;
+        const ok = await new Promise<boolean>((resolve) => {
+          landed.current = resolve;
+          latest.current.adopt(one, verdict.apply);
+        });
+        if (!ok) return;
+      }
+    })();
+  };
+
   const actions: ItemActions = {
     adopt,
+    adoptTogether,
     discard,
     /**
      * 裁决 Q3 把「再要一版之后」也列进了要重读的时机，所以这里跟一次 `reload`。
@@ -848,6 +1186,7 @@ export function ChangeListPanel({
           work={work}
           timePoint={timePoint}
           actions={actions}
+          merged={merged}
         />
       ))}
     </div>
