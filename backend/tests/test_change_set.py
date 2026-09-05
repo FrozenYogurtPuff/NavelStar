@@ -201,7 +201,36 @@ def test_card_description_merge_rechecks_kind_by_id_and_reports_three_reasons(se
 
     mismatch = run({"kind": "relation", "id": "k5"})
     assert mismatch["reason"] == "unrecognised"
-    assert mismatch["detail"] == "target.kind 与 id 不一致：id 对应 k5，但你传的是 relation"
+    assert mismatch["detail"] == "target.kind 与 id 不一致：k5 是概念卡，但你传的是 relation"
+
+
+def test_all_skip_details_are_pinned_by_kind_and_reason(seeded: Path) -> None:
+    from backend.agent_tools import _merged_work
+    cases = [
+        ("unknown.thing", {"id": "x"}, {}, "unrecognised", "这条提议的 kind（unknown.thing）我不认识"),
+        ("text.replace", {"chapter_id": "no-such", "anchor": "x"}, {"text": "y"}, "missing", "这一条要改的章节（no-such）在当前作品里找不到"),
+        ("text.replace", {"chapter_id": "c1", "anchor": ""}, {"text": "y"}, "unrecognised", "这一条没说要改哪一句（anchor 是空的）"),
+        ("text.replace", {"chapter_id": "c1", "anchor": 7}, {"text": "y"}, "unrecognised", "这一条的 anchor 或 text 不是文本，形状不认识"),
+        ("text.replace", {"chapter_id": "c1", "anchor": "x"}, {"text": 7}, "unrecognised", "这一条的 anchor 或 text 不是文本，形状不认识"),
+        ("text.replace", {"chapter_id": "c1", "anchor": "missing"}, {"text": "y"}, "missing", "要改的那一句，叠到这里的时候已经找不到了"),
+        ("text.replace", {"chapter_id": "c1", "anchor": "甲"}, {"text": "y"}, "ambiguous", "这一句在当前内容里不止一处，不敢替你挑"),
+        ("text.insert", {"chapter_id": "c1"}, {"text": 7}, "unrecognised", "这一条的 text 或 chapter_id 不是文本，形状不认识"),
+        ("text.insert", {"chapter_id": 7}, {"text": "y"}, "missing", "这一条要改的章节（7）在当前作品里找不到"),
+        ("plan.node.body", {"id": "no-node"}, {"description": "x"}, "missing", "这一条要改的计划节点（no-node）在当前作品里找不到"),
+        ("plan.node.body", {"id": "n1"}, {}, "unrecognised", "这一条的 payload 里没有 description，形状不认识"),
+        ("card.description", {"kind": "concept", "id": "k1"}, {}, "unrecognised", "这一条的 payload 里没有 description，形状不认识"),
+    ]
+    for index, (kind, target, payload, reason, detail) in enumerate(cases):
+        assert isinstance(target, dict) and isinstance(payload, dict)
+        thread = f"detail-{index}"
+        append_item(package=seeded, thread_id=thread, round_id=thread, kind=kind,
+                    target=target, payload=payload, rationale="r", base={})
+        work = load_work(seeded)
+        if kind == "text.replace":
+            work["chapters"] = [{"id": "c1", "text": "甲甲"}]
+        _merged, view = _merged_work(work, str(seeded), thread)
+        item = view["skipped"][-1]
+        assert (item["kind"], item["reason"], item["detail"]) == (kind, reason, detail)
 
 
 def test_card_description_collision_never_modifies_either_card(seeded: Path) -> None:

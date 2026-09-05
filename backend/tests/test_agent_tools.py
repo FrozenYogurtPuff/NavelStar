@@ -266,6 +266,32 @@ def test_timeline_overview_reports_truncation_only_when_needed() -> None:
     assert "items_note" not in read_timeline(small)["timeline"][0]
 
 
+def test_timeline_catalog_boundaries_and_change_totals_are_exact() -> None:
+    def work_with(count: int) -> dict[str, object]:
+        result: dict[str, object] = {"timeNodes": [{"id": "t1", "kind": "point", "title": "时刻"}],
+                                     "chapters": [{"id": f"c{i}", "title": f"章{i}", "timePointId": "t1"} for i in range(count)],
+                                     "nodes": [], "concepts": [], "relations": []}
+        return result
+    for count in (19, 20, 21):
+        work = work_with(count)
+        overview = read_timeline(work)["timeline"][0]
+        drill = read_timeline(work, "t1")
+        assert len(overview["items"]["chapters"]) == min(count, 20)
+        assert ("items_note" in overview) is (count > 20)
+        assert drill["chapters_total"] == count
+        assert ("已截断" in drill["chapters_note"]) is (count > 20)
+    cards: list[dict[str, object]] = [{"id": f"a{i}", "title": f"a{i}", "existsFrom": "t1"} for i in range(10)]
+    cards += [{"id": f"b{i}", "title": f"b{i}", "existsUntil": "t1"} for i in range(7)]
+    cards += [{"id": f"c{i}", "title": f"c{i}", "snapshots": {"t1": "新版"}} for i in range(8)]  # type: ignore[list-item]
+    work = work_with(0)
+    work["concepts"] = cards  # type: ignore[assignment]
+    entry = read_timeline(work)["timeline"][0]
+    assert entry["counts"]["cards_appear"] == 10
+    assert entry["counts"]["cards_end"] == 7
+    assert entry["counts"]["versions"] == 8
+    assert entry["items_note"] == "card_changes 共 25 项，仅显示前 20 项，已截断"
+
+
 def test_timeline_drilldown_has_bounded_lists_totals_and_notes() -> None:
     work = {"timeNodes": [{"id": "t1", "kind": "point", "title": "一刻"}],
             "chapters": [{"id": f"c{i}", "title": f"章{i}", "timePointId": "t1"} for i in range(75)],

@@ -279,7 +279,8 @@ def _merged_work(
                 actual_kind = "concept" if concept is not None else "relation"
                 if target.get("kind") != actual_kind:
                     outcome = TransformSkip("unrecognised")
-                    skip_detail = f"target.kind 与 id 不一致：id 对应 {card_id}，但你传的是 {target.get('kind')}"
+                    label = "概念卡" if actual_kind == "concept" else "关系卡"
+                    skip_detail = f"target.kind 与 id 不一致：{card_id} 是{label}，但你传的是 {target.get('kind')}"
                     card = None
                 else:
                     card = concept if concept is not None else relation
