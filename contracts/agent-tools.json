@@ -29,6 +29,7 @@
   "propose_description_change": [
     "target",
     "new_description",
-    "rationale"
+    "rationale",
+    "at"
   ]
 }

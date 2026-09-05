@@ -320,13 +320,23 @@ def proposal_base(package: str | Path, kind: str, target: Mapping[str, Any]) -> 
             return {"exists": False, "chapter_id": chapter_id}
         return {"exists": True, "chapter_id": chapter_id, "text": chapter.get("text", "")}
     if kind == "card.description":
-        card_kind = target.get("kind")
-        if card_kind not in {"concept", "relation"}:
-            raise InvalidTarget("target.kind must be either concept or relation")
-        key = "concepts" if card_kind == "concept" else "relations"
-        card = next((item for item in work.get(key, []) if item.get("id") == target.get("id")), None)
-        return {"exists": card is not None, "kind": card_kind, "id": target.get("id"),
-                "description": card.get("description", "") if card else None}
+        card_id = target.get("id")
+        concept = next((item for item in work.get("concepts", []) if item.get("id") == card_id), None)
+        relation = next((item for item in work.get("relations", []) if item.get("id") == card_id), None)
+        if concept is None and relation is None:
+            raise InvalidTarget("已知的卡片里查不到这个 id")
+        if concept is not None and relation is not None:
+            raise InvalidTarget("这个 id 在概念卡和关系卡里都存在，不敢替你选")
+        actual_kind = "concept" if concept is not None else "relation"
+        supplied_kind = target.get("kind")
+        if supplied_kind is not None and supplied_kind != actual_kind:
+            raise InvalidTarget(
+                f"target.kind 与 id 不一致：id 是 {actual_kind}，但你传的是 {supplied_kind}；target.kind 必须是 concept 或 relation"
+            )
+        card = concept if concept is not None else relation
+        assert card is not None
+        return {"exists": True, "kind": actual_kind, "id": card_id,
+                "description": card.get("description", ""), "at": target.get("at")}
     if kind == "plan.node.body":
         node = next((item for item in work.get("nodes", []) if item.get("id") == target.get("id")), None)
         return {"exists": node is not None, "id": target.get("id"),

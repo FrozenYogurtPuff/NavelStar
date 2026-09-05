@@ -145,6 +145,7 @@ def propose_text_change_tool(
 
 def propose_description_change_tool(
     ctx: RunContext[AgentDeps], target: dict[str, Any], new_description: str, rationale: str,
+    at: str | None = None,
 ) -> dict[str, Any]:
     """提议设定卡或计划节点描述改动；只写入变更清单，不修改作品。
 
@@ -153,10 +154,12 @@ def propose_description_change_tool(
     可见的工具结果返回并记入本轮，而不是让整轮在工具调用前失败。
     """
     args = {"target": target, "new_description": new_description, "rationale": rationale}
+    if at is not None:
+        args["at"] = at
     try:
         result = propose_description_change(
             ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id,
-            target, new_description, rationale,
+            target, new_description, rationale, at,
         )
     except InvalidTarget as exc:
         result = {"error": "invalid_target", "message": str(exc)}

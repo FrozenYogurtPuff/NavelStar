@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+import json
 import sqlite3
 from pathlib import Path
 from typing import get_args
@@ -120,6 +121,71 @@ def test_proposal_tools_only_append_and_use_required_wording(seeded: Path) -> No
     assert "已修改" not in text_result["message"]
     assert "已记入清单第 2 条" in description_result["message"]
     assert len(list_items(seeded, "round-1")) == 2
+
+
+def test_card_description_at_is_stored_in_target_and_reports_range(seeded: Path) -> None:
+    result = propose_description_change(
+        str(seeded), "t", "r", {"kind": "concept", "id": "k1"},
+        "时点描述", "because", at="t3",
+    )
+    stored = get_item(seeded, result["item"]["id"])
+    assert stored is not None
+    assert stored["target"]["at"] == "t3"
+    assert "at" not in stored["payload"]
+    item = result["item"]
+    assert item is not None
+    assert item["effective_range"]["from"]["id"] == "t3"
+    assert item["covers"] == ["t3", "t4", "t5"]
+
+
+def test_card_description_at_origin_is_explicit_initial_and_default_stays_initial(seeded: Path) -> None:
+    explicit = propose_description_change(
+        str(seeded), "t", "origin", {"kind": "concept", "id": "k1"},
+        "初始明确", "because", at="origin",
+    )
+    default = propose_description_change(
+        str(seeded), "t", "default", {"kind": "concept", "id": "k1"},
+        "初始默认", "because",
+    )
+    assert get_item(seeded, explicit["item"]["id"])["target"]["at"] is None
+    assert get_item(seeded, default["item"]["id"])["target"]["at"] is None
+
+
+def test_card_description_rejects_unknown_at(seeded: Path) -> None:
+    with pytest.raises(ValueError, match="查不到要写入的时刻"):
+        propose_description_change(str(seeded), "t", "r", {"kind": "concept", "id": "k1"},
+                                  "x", "because", at="missing-time")
+
+
+def test_card_description_resolves_kind_from_id_and_rejects_mismatch_or_collision(seeded: Path) -> None:
+    with pytest.raises(ValueError, match="已知的卡片里查不到这个 id"):
+        propose_description_change(str(seeded), "t", "missing", {"kind": "concept", "id": "missing"}, "x", "r")
+    with sqlite3.connect(seeded / "work.sqlite3") as conn:
+        conn.execute("INSERT INTO relation(id, a_id, b_id, type, directed, description) VALUES (?, ?, ?, ?, ?, ?)",
+                     ("k1", "k1", "k5", "撞名", 1, "x"))
+        conn.commit()
+    with pytest.raises(ValueError, match="不敢替你选"):
+        propose_description_change(str(seeded), "t", "collision", {"kind": "concept", "id": "k1"}, "x", "r")
+    with pytest.raises(ValueError, match="不一致"):
+        propose_description_change(str(seeded), "t", "mismatch", {"kind": "relation", "id": "k5"}, "x", "r")
+
+
+def test_card_description_does_not_add_at_to_plan_target(seeded: Path) -> None:
+    result = propose_description_change(str(seeded), "t", "plan", {"type": "plan.node", "id": "n1"}, "x", "r", at="t3")
+    assert "at" not in result["item"]["target"]
+
+
+def test_card_description_rechecks_kind_when_merging_pending_view(seeded: Path) -> None:
+    item = append_item(package=seeded, thread_id="merge-kind", round_id="round", kind="card.description",
+                       target={"kind": "concept", "id": "k1"}, payload={"description": "合并"},
+                       rationale="r", base={})
+    from backend.agent_tools import _merged_work
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        conn.execute("UPDATE change_item SET target_json=? WHERE id=?", (json.dumps({"kind": "relation", "id": "k1"}), item["id"]))
+        conn.commit()
+    merged, view = _merged_work(load_work(seeded), str(seeded), "merge-kind")
+    assert merged["concepts"][0]["description"] == load_work(seeded)["concepts"][0]["description"]
+    assert view["skipped"][0]["reason"] == "missing"
 
 
 def test_card_description_rejects_unknown_kind_without_reading_relations(seeded: Path) -> None:

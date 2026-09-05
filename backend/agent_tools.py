@@ -11,9 +11,10 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from .change_set import append_item, list_pending_thread_items, proposal_base
+from .change_set import InvalidTarget, append_item, list_pending_thread_items, proposal_base
 from .change_transform import TransformSkip, transform
-from .projection import _time_nodes, point_ranks, project, standing_at, version_at
+from .projection import _time_nodes, point_rank, point_ranks, project, standing_at, version_at
+from .storage import load_work
 
 
 def _time_shape(work: Mapping[str, Any], time_id: str | None) -> dict[str, Any]:
@@ -232,10 +233,24 @@ def _merged_work(
             if node is not None:
                 current = str(node.get("body", ""))
         elif kind == "card.description":
-            key = "concepts" if target.get("kind") == "concept" else "relations"
-            card = next((c for c in result.get(key, []) if c.get("id") == target.get("id")), None)
-            if card is not None:
-                current = str(card.get("description", ""))
+            card_id = target.get("id")
+            concept = next((c for c in result.get("concepts", []) if c.get("id") == card_id), None)
+            relation = next((c for c in result.get("relations", []) if c.get("id") == card_id), None)
+            if concept is not None and relation is not None:
+                outcome = TransformSkip("ambiguous")
+                card = None
+            elif concept is None and relation is None:
+                outcome = TransformSkip("missing")
+                card = None
+            else:
+                actual_kind = "concept" if concept is not None else "relation"
+                if target.get("kind") != actual_kind:
+                    outcome = TransformSkip("unrecognised")
+                    card = None
+                else:
+                    card = concept if concept is not None else relation
+                    assert card is not None
+                    current = str(card.get("description", ""))
         if kind in supported:
             outcome = TransformSkip("missing") if current is None else transform(
                 kind, target, item["payload"], current,
@@ -533,7 +548,7 @@ def propose_text_change(
 
 def propose_description_change(
     package: str, thread_id: str, round_id: str, target: Mapping[str, Any],
-    new_description: str, rationale: str,
+    new_description: str, rationale: str, at: str | None = None,
 ) -> dict[str, Any]:
     """Append a card or plan description proposal without changing work.
 
@@ -543,11 +558,51 @@ def propose_description_change(
     """
     kind = "plan.node.body" if target.get("type") == "plan.node" else "card.description"
     clean_target = dict(target)
+    if kind == "card.description":
+        work = load_work(package)
+        card_id = clean_target.get("id")
+        concept = next((item for item in work.get("concepts", []) if item.get("id") == card_id), None)
+        relation = next((item for item in work.get("relations", []) if item.get("id") == card_id), None)
+        if concept is None and relation is None:
+            raise InvalidTarget("已知的卡片里查不到这个 id")
+        if concept is not None and relation is not None:
+            raise InvalidTarget("这个 id 在概念卡和关系卡里都存在，不敢替你选")
+        actual_kind = "concept" if concept is not None else "relation"
+        supplied_kind = clean_target.get("kind")
+        if supplied_kind is None:
+            raise InvalidTarget("target.kind must be either concept or relation")
+        if supplied_kind != actual_kind:
+            raise InvalidTarget(
+                f"target.kind 与 id 不一致：id 是 {actual_kind}，但你传的是 {supplied_kind}；target.kind 必须是 concept 或 relation"
+            )
+        clean_target["kind"] = actual_kind
+        at_id = None if at in (None, "origin") else at
+        if at not in (None, "origin") and not any(
+            item.get("id") == at and item.get("kind") == "point"
+            for item in work.get("timeNodes", [])
+        ):
+            raise InvalidTarget(f"查不到要写入的时刻：{at}")
+        clean_target["at"] = at_id
     item = append_item(
         package, thread_id=thread_id, round_id=round_id, kind=kind, target=clean_target,
         payload={"description": new_description}, rationale=rationale,
         base=proposal_base(package, kind, clean_target),
     )
+    if kind == "card.description":
+        work = load_work(package)
+        card_id = clean_target["id"]
+        card = next(item for key in ("concepts", "relations") for item in work.get(key, [])
+                    if item.get("id") == card_id)
+        ranks = point_ranks(work)
+        start_rank = -1 if clean_target["at"] is None else ranks[clean_target["at"]]
+        later = sorted(snapshot_id for snapshot_id in (card.get("snapshots", {}) or {})
+                       if snapshot_id in ranks and ranks[snapshot_id] > start_rank)
+        until = later[0] if later else None
+        item["effective_range"] = {"from": _time_shape(work, clean_target["at"]),
+                                    "until": _time_shape(work, until) if until else None}
+        item["covers"] = [str(node["id"]) for node in _time_nodes(work)
+                           if node.get("kind") == "point" and point_rank(work, str(node["id"])) >= start_rank
+                           and (until is None or point_rank(work, str(node["id"])) < ranks.get(until, float("inf")))]
     return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
 
 
