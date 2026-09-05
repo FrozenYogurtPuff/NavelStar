@@ -227,8 +227,7 @@ def test_reopened_thread_preserves_context_tools_and_results_item_by_item(
                 }
                 assert reopened_tool["args"] == {"chapter_id": "c1"}
             else:
-                expected_args = dict(expected_tool["args"])
-                assert reopened_tool["args"] == expected_args
+                assert reopened_tool["args"] == expected_tool["args"]
     assert [item["toolCalls"][0]["name"] for item in expected] == [
         "search_text", "propose_description_change", "read_chapter",
     ]

@@ -147,8 +147,11 @@ def test_card_description_at_origin_is_explicit_initial_and_default_stays_initia
         str(seeded), "t", "default", {"kind": "concept", "id": "k1"},
         "初始默认", "because",
     )
-    assert get_item(seeded, explicit["item"]["id"])["target"]["at"] is None
-    assert get_item(seeded, default["item"]["id"])["target"]["at"] is None
+    explicit_item = get_item(seeded, explicit["item"]["id"])
+    default_item = get_item(seeded, default["item"]["id"])
+    assert explicit_item is not None and default_item is not None
+    assert explicit_item["target"]["at"] is None
+    assert default_item["target"]["at"] is None
 
 
 def test_card_description_rejects_unknown_at(seeded: Path) -> None:
@@ -175,6 +178,49 @@ def test_card_description_does_not_add_at_to_plan_target(seeded: Path) -> None:
     assert "at" not in result["item"]["target"]
 
 
+def test_card_description_merge_rechecks_kind_by_id_and_reports_three_reasons(seeded: Path) -> None:
+    from backend.agent_tools import _merged_work
+
+    def run(target: dict[str, object]) -> dict[str, object]:
+        append_item(package=seeded, thread_id="reasons", round_id=str(target), kind="card.description",
+                    target=target, payload={"description": "合并"}, rationale="r", base={})
+        _merged, view = _merged_work(load_work(seeded), str(seeded), "reasons")
+        return view["skipped"][-1]
+
+    missing = run({"kind": "concept", "id": "does-not-exist"})
+    assert missing["reason"] == "missing"
+    assert missing["detail"] == "已知的卡片里查不到这个 id"
+
+    with sqlite3.connect(seeded / "work.sqlite3") as conn:
+        conn.execute("INSERT INTO relation(id, a_id, b_id, type, directed, description) VALUES (?, ?, ?, ?, ?, ?)",
+                     ("k1", "k1", "k5", "撞名", 1, "x"))
+        conn.commit()
+    ambiguous = run({"kind": "concept", "id": "k1"})
+    assert ambiguous["reason"] == "ambiguous"
+    assert ambiguous["detail"] == "这个 id 在概念卡和关系卡里都存在，不敢替你选"
+
+    mismatch = run({"kind": "relation", "id": "k5"})
+    assert mismatch["reason"] == "unrecognised"
+    assert mismatch["detail"] == "target.kind 与 id 不一致：id 对应 k5，但你传的是 relation"
+
+
+def test_card_description_collision_never_modifies_either_card(seeded: Path) -> None:
+    from backend.agent_tools import _merged_work
+
+    with sqlite3.connect(seeded / "work.sqlite3") as conn:
+        conn.execute("INSERT INTO relation(id, a_id, b_id, type, directed, description) VALUES (?, ?, ?, ?, ?, ?)",
+                     ("k1", "k1", "k5", "撞名", 1, "关系原文"))
+        conn.commit()
+    before = load_work(seeded)
+    append_item(package=seeded, thread_id="collision", round_id="r", kind="card.description",
+                target={"kind": "concept", "id": "k1"}, payload={"description": "不应写入"},
+                rationale="r", base={})
+    merged, view = _merged_work(before, str(seeded), "collision")
+    assert merged["concepts"][0]["description"] == before["concepts"][0]["description"]
+    assert next(item for item in merged["relations"] if item["id"] == "k1")["description"] == "关系原文"
+    assert view["skipped"][0]["reason"] == "ambiguous"
+
+
 def test_card_description_rechecks_kind_when_merging_pending_view(seeded: Path) -> None:
     item = append_item(package=seeded, thread_id="merge-kind", round_id="round", kind="card.description",
                        target={"kind": "concept", "id": "k1"}, payload={"description": "合并"},
@@ -185,7 +231,7 @@ def test_card_description_rechecks_kind_when_merging_pending_view(seeded: Path) 
         conn.commit()
     merged, view = _merged_work(load_work(seeded), str(seeded), "merge-kind")
     assert merged["concepts"][0]["description"] == load_work(seeded)["concepts"][0]["description"]
-    assert view["skipped"][0]["reason"] == "missing"
+    assert view["skipped"][0]["reason"] == "unrecognised"
 
 
 def test_card_description_rejects_unknown_kind_without_reading_relations(seeded: Path) -> None:

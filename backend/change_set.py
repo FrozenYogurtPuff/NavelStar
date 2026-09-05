@@ -329,7 +329,9 @@ def proposal_base(package: str | Path, kind: str, target: Mapping[str, Any]) -> 
             raise InvalidTarget("这个 id 在概念卡和关系卡里都存在，不敢替你选")
         actual_kind = "concept" if concept is not None else "relation"
         supplied_kind = target.get("kind")
-        if supplied_kind is not None and supplied_kind != actual_kind:
+        if supplied_kind is None:
+            raise InvalidTarget("target.kind must be either concept or relation")
+        if supplied_kind != actual_kind:
             raise InvalidTarget(
                 f"target.kind 与 id 不一致：id 是 {actual_kind}，但你传的是 {supplied_kind}；target.kind 必须是 concept 或 relation"
             )

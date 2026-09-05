@@ -220,10 +220,11 @@ def _merged_work(
     for item in usable:
         target = item["target"]
         current: str | None = None
+        outcome: str | TransformSkip | None = None
         kind = item["kind"]
         supported = {"text.replace", "text.insert", "plan.node.body", "card.description"}
         if kind not in supported:
-            outcome: str | TransformSkip = TransformSkip("unrecognised")
+            outcome = TransformSkip("unrecognised")
         elif kind.startswith("text."):
             chapter = next((c for c in result.get("chapters", []) if c.get("id") == target.get("chapter_id")), None)
             if chapter is not None:
@@ -251,14 +252,14 @@ def _merged_work(
                     card = concept if concept is not None else relation
                     assert card is not None
                     current = str(card.get("description", ""))
-        if kind in supported:
+        if kind in supported and outcome is None:
             outcome = TransformSkip("missing") if current is None else transform(
                 kind, target, item["payload"], current,
             )
         if isinstance(outcome, TransformSkip):
             view["skipped"].append({"item_id": item["id"], "position": item["position"],
                                     "kind": kind, "reason": outcome.reason,
-                                    "detail": f"无法把这条提议叠到当前内容上：{outcome.reason}"})
+                                    "detail": _skip_detail(outcome.reason, target)})
             continue
         if kind.startswith("text.") and chapter is not None:
             chapter["text"] = outcome
@@ -270,6 +271,19 @@ def _merged_work(
                                 "kind": kind, "summary": f"已叠加第 {item['position'] + 1} 条提议"})
     view["merged"] = bool(items)
     return result, view
+
+
+def _skip_detail(reason: str, target: Mapping[str, Any]) -> str:
+    if reason == "missing":
+        return "已知的卡片里查不到这个 id"
+    if reason == "ambiguous":
+        return "这个 id 在概念卡和关系卡里都存在，不敢替你选"
+    if reason == "unrecognised":
+        return (
+            f"target.kind 与 id 不一致：id 对应 {target.get('id')}，"
+            f"但你传的是 {target.get('kind')}"
+        )
+    return f"无法把这条提议叠到当前内容上：{reason}"
 
 
 MAX_SEARCH_HITS = 100
