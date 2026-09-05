@@ -174,17 +174,46 @@ def test_not_found_catalogs_are_substring_first_and_report_truncation() -> None:
         "materials": [{"id": f"m{i}", "title": f"资料{i}"} for i in range(30)],
     }
     chapter = read_chapter(work, "目标", None)
-    assert chapter["candidates_total"] == 50 and "已截断" not in chapter["candidates_note"]
+    assert chapter["candidates_total"] == 50
+    assert chapter["candidates_note"] == "共 50 项，其中 1 项与「目标」相关"
+    assert chapter["candidates_matched"] == 1
     assert {item["id"] for item in chapter["candidates"]} == {"c37"}
     truncated = read_chapter(work, "不存在", None)
-    assert "已截断" in truncated["candidates_note"]
+    assert truncated["candidates_note"] == "共 50 项，仅显示前 20 项，已截断"
+    assert "candidates_matched" not in truncated
     cards = read_setting_card(work, "完全没有", None)
     assert cards["candidates_total"] == 39
+    assert "candidates_matched" not in cards
     assert {item["kind"] for item in cards["candidates"]} == {"concept", "relation"}
     plan = read_plan_node(work, "目标", None)
     assert plan["candidates_total"] == 30 and len(plan["candidates"]) == 20
     material = read_material(work, "不存在", None)
     assert material["candidates_total"] == 30 and "已截断" in material["candidates_note"]
+
+
+def test_catalog_note_distinguishes_all_four_selection_cases() -> None:
+    work = {
+        "chapters": [{"id": f"c{i}", "title": "目标章" if i < 3 else f"章{i}"} for i in range(50)],
+    }
+    matched = read_chapter(work, "目标", None)
+    assert matched["candidates_note"] == "共 50 项，其中 3 项与「目标」相关"
+    assert matched["candidates_matched"] == 3
+
+    fallback = read_chapter(work, "不存在", None)
+    assert fallback["candidates_note"] == "共 50 项，仅显示前 20 项，已截断"
+    assert "candidates_matched" not in fallback
+
+    many_matches = read_chapter(
+        {"chapters": [{"id": f"c{i}", "title": "目标章"} for i in range(25)]}, "目标", None,
+    )
+    assert many_matches["candidates_note"] == "共 25 项，其中 25 项与「目标」相关，仅显示前 20 项，已截断"
+    assert many_matches["candidates_matched"] == 25
+
+    small_fallback = read_chapter(
+        {"chapters": [{"id": "c1", "title": "第一章"}]}, "不存在", None,
+    )
+    assert small_fallback["candidates_note"] == "共 1 项"
+    assert "candidates_matched" not in small_fallback
 
 
 def test_paragraph_range_missing_reports_actual_count_not_chapter_catalog() -> None:

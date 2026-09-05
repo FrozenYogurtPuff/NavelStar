@@ -160,7 +160,7 @@ def _catalog_entry(kind: str, item: Mapping[str, Any], work: Mapping[str, Any]) 
 
 def _catalog(
     work: Mapping[str, Any], kinds: Sequence[str], query: str,
-) -> tuple[list[dict[str, Any]], int, bool]:
+) -> tuple[list[dict[str, Any]], int, int, bool]:
     all_items: list[dict[str, Any]] = []
     for kind in kinds:
         key = {"concept": "concepts", "relation": "relations"}.get(kind, kind)
@@ -168,11 +168,15 @@ def _catalog(
     matches = [item for item in all_items
                if query and (query in str(item.get("id", "")) or query in str(item.get("title", "")))]
     selected = matches or all_items
-    return selected[:CATALOG_LIMIT], len(all_items), len(selected) > CATALOG_LIMIT
+    return selected[:CATALOG_LIMIT], len(all_items), len(matches), len(selected) > CATALOG_LIMIT
 
 
-def _catalog_note(total: int, truncated: bool) -> str:
-    return f"共 {total} 项" + (f"，仅显示前 {CATALOG_LIMIT} 项，已截断" if truncated else "")
+def _catalog_note(total: int, query: str, matched: int, truncated: bool) -> str:
+    if matched:
+        note = f"共 {total} 项，其中 {matched} 项与「{query}」相关"
+    else:
+        note = f"共 {total} 项"
+    return note + (f"，仅显示前 {CATALOG_LIMIT} 项，已截断" if truncated else "")
 
 
 def _not_found(
@@ -181,10 +185,12 @@ def _not_found(
 ) -> dict[str, Any]:
     result = {**_now(work, now_time_id), "found": False, "message": f"查不到：{message}"}
     if catalog_kinds:
-        candidates, total, truncated = _catalog(work, catalog_kinds, query)
+        candidates, total, matched, truncated = _catalog(work, catalog_kinds, query)
         result["candidates"] = candidates
         result["candidates_total"] = total
-        result["candidates_note"] = _catalog_note(total, truncated)
+        result["candidates_note"] = _catalog_note(total, query, matched, truncated)
+        if matched:
+            result["candidates_matched"] = matched
     return result
 
 
