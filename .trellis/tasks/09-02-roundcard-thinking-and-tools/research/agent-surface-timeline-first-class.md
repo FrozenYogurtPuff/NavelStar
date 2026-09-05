@@ -807,3 +807,36 @@ B 是纯后端，晚做不堵任何人；B′ 的夹具不落地，**fe 那一�
 - **前端半**：五条注册表条目（C-1 把位置腾好了）+ 采纳面板的两种影响面渲染。
 
 **顺序**：后端半先落（夹具随它进仓），前端半紧跟——和 B′ 一样的理由。
+
+### 7.4 这五种在 AI 那一侧长成五个窄工具，不是一个通用入口（作者裁）
+
+统一形状是**存储层与判定层**的事（`kind`/`target`/`payload`/`base`/`rationale`，
+fe 的注册表、be 的 `resolve_target` 都按它走）。**工具面不必也长成一个函数**——
+这两层的目标不同：内层要少一个分岔，外层要让模型一眼看懂必填什么。
+
+作者裁：**五个窄工具，签名各自诚实。工具总数 8 → 13。**
+
+```
+propose_time_point_add(parent_id, after_id, title, description=None, rationale)
+propose_time_point_move(id, parent_id, after_id, rationale)
+propose_time_point_rename(id, title=None, description=None, rationale)
+propose_time_point_remove(id, rationale)
+propose_card_existence(id, exists_from=None, exists_until=None, rationale)
+```
+
+**为什么不是一个 `propose_change(kind, target: dict, payload: dict)`：**
+那样九种 kind 的键名只能写在 docstring 字符串里，模型得自己猜——
+这正是 §一 缺陷 5「参数名在说谎」的同一个形状，而波 A 刚刚把它测掉
+（§6.1：基线里 `read_material({"id_or_keyword": ...})` 猜错重试，改名之后一次命中）。
+在一个刚修好的洞旁边原地再挖一个，不划算。
+
+**为什么不是折中的 `propose_time_point_change(action=...)`：**
+四个动作的必填项根本不同（`add` 要 `title` 不要 `id`，`move` 要 `parent_id`/`after_id`，
+`remove` 两样都不要）。塞进一个签名，每个参数都只能写成 `None` 默认值——
+签名于是不再说明「这个动作要什么」，等于换个地方说谎。
+
+**代价，说在前面**：工具从 8 涨到 13。§6.2 量到过「工具面变大、调用次数反而涨」，
+但那一次的因是**没有目录**（模型拿 `read_timeline` 当目录翻），不是工具多。
+写侧工具不参与「找东西」那条链，不会重演。**这条要在下一次 10 条剧本回归里核**：
+写侧工具的误调用次数（提议了作者没要的东西）必须是 0——不是 0 就回来重议。
+
