@@ -131,13 +131,14 @@ def test_empty_chapter_has_no_fake_paragraph_but_whitespace_is_addressable() -> 
     assert whitespace["paragraphs"] == ["\n"]
 
 
-def test_setting_card_projects_and_hides_not_yet_text(seeded) -> None:
+def test_setting_card_projects_and_exposes_not_yet_context(seeded) -> None:
     work = load_work(seeded)
     result = read_setting_card(work, "k5", "t1")
     assert result["state"] == "not-yet"
-    assert result["message"] == "此刻尚未出现"
+    assert "此刻尚未出现" in result["message"]
     assert result["now"] == {"id": "t1", "title": "入司夜", "order": 2}
-    assert "text" not in result
+    assert result["text"] == "北衙录事。名册第三十七行的墨点出自他手。"
+    assert result["exists_from"] == {"id": "t3", "title": "青绫抵司", "order": 4}
     relation = read_setting_card(work, "沈砚 →怀疑→ 程录事", "t5")
     assert relation["found"] is True
     assert relation["title"] == "沈砚 →怀疑→ 程录事"
@@ -189,30 +190,89 @@ def test_setting_card_uses_projected_snapshot_and_reports_all_states(seeded) -> 
     active = read_setting_card(work, "k1", "t3")
     assert active["state"] == "active"
     assert active["text"] == "第三章覆盖列，必须返回这一份"
-    assert active["as_of"] == "t3"
+    assert active["written_at"] == {"id": "t3", "title": "青绫抵司", "order": 4}
     assert active["now"] == {"id": "t3", "title": "青绫抵司", "order": 4}
 
     future = read_setting_card(work, "k5", "t1")
     assert future["state"] == "not-yet"
-    assert future["message"] == "此刻尚未出现"
-    assert "text" not in future
+    assert "此刻尚未出现" in future["message"]
+    assert future["text"] == "北衙录事。名册第三十七行的墨点出自他手。"
 
     card["existsUntil"] = "t1"
     ended = read_setting_card(work, "k1", "t3")
     assert ended["state"] == "ended"
     assert ended["message"] == "此刻已经结束"
-    assert "text" not in ended
+    assert ended["text"] == "初始列，不能出现在此刻读取结果"
 
 
-def test_setting_card_ended_does_not_leak_text(seeded) -> None:
+def test_setting_card_ended_keeps_full_temporal_context(seeded) -> None:
     work = load_work(seeded)
     card = next(item for item in work["concepts"] if item["id"] == "k1")
     card["existsUntil"] = "t1"
     card["snapshots"] = {"t1": "不应泄露"}
     result = read_setting_card(work, "k1", "t3")
     assert result["state"] == "ended"
-    assert "text" not in result
+    assert result["text"] == "不应泄露"
     assert result["now"] == {"id": "t3", "title": "青绫抵司", "order": 4}
+
+
+def test_read_side_returns_first_class_temporal_context(seeded) -> None:
+    work = load_work(seeded)
+    card = read_setting_card(work, "k1", "t5")
+    assert card["exists_from"] == {"id": "origin", "title": "初始", "order": 0}
+    assert card["written_at"] == {"id": "t3", "title": "青绫抵司", "order": 4}
+    assert [version["at"]["id"] for version in card["versions"]] == ["origin", "t3"]
+    assert card["versions"][1]["at"]["title"] == "青绫抵司"
+
+    relation = read_setting_card(work, "rel1", "t3")
+    assert relation["aId"] == "k1" and relation["bId"] == "k5"
+    assert relation["a_title"] == "沈砚" and relation["b_title"] == "程录事"
+    concept = read_setting_card(work, "k1", "t3")
+    assert {item["id"] for item in concept["relations"]} == {"rel1", "rel2"}
+
+    node = read_plan_node(work, "n5", "t3")
+    assert node["time_point_id"] == {"id": "t0", "title": "三年前", "order": 1}
+    assert node["story_line"]["id"] == "l2"
+    assert node["parent"] is None
+    assert node["text_refs"][0]["time_point"] == {"id": "t0", "title": "三年前", "order": 1}
+
+    chapter = read_chapter(work, "c1", "t3")
+    assert chapter["time"] == {"id": "t1", "title": "入司夜", "order": 2}
+    assert chapter["beats"][0]["id"] == "b1"
+    hit = search_text(work, "青绫", "t3")["hits"][0]
+    assert hit["time"] == {"id": "t3", "title": "青绫抵司", "order": 4}
+
+    material = read_material(work, "m1", "t3")
+    assert material["time_behavior"] == "不随时间变化"
+
+
+def test_read_setting_card_keeps_full_context_when_not_yet_or_ended(seeded) -> None:
+    work = load_work(seeded)
+    future = read_setting_card(work, "k5", "t1")
+    assert future["text"] == "北衙录事。名册第三十七行的墨点出自他手。"
+    assert future["versions"]
+    assert future["message"] == "此刻尚未出现；它在 青绫抵司 出现"
+    card = next(item for item in work["concepts"] if item["id"] == "k1")
+    card["existsUntil"] = "t1"
+    ended = read_setting_card(work, "k1", "t3")
+    assert ended["state"] == "ended" and ended["text"]
+    assert ended["versions"]
+
+
+def test_read_setting_card_reports_orphan_time_without_changing_projection_state() -> None:
+    work = {"concepts": [{"id": "k", "title": "孤儿", "description": "内容",
+                           "existsFrom": "deleted-time", "snapshots": {}}],
+            "relations": [], "timeNodes": []}
+    result = read_setting_card(work, "k", "origin")
+    assert result["state"] == "active"
+    assert result["exists_from"] == {"id": "deleted-time", "title": "⚠ 查不到这个时刻", "order": None}
+    assert result["exists_from"] != {"id": "origin", "title": "初始", "order": 0}
+
+
+def test_read_tools_use_honest_title_or_id_parameters(seeded) -> None:
+    work = load_work(seeded)
+    assert read_plan_node(work, "名册", "t1")["found"] is False
+    assert read_material(work, "巡夜", "t1")["found"] is False
 
 
 def test_material_returns_body_use_when_and_missing(seeded) -> None:

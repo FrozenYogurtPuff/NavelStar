@@ -450,8 +450,8 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
         (agent_module.search_text_tool, {"keyword": "夜"}),
         (agent_module.read_chapter_tool, {"chapter_id": "c1"}),
         (agent_module.read_setting_card_tool, {"title_or_id": "s1"}),
-        (agent_module.read_plan_node_tool, {"id_or_keyword": "p1"}),
-        (agent_module.read_material_tool, {"id_or_keyword": "m1"}),
+        (agent_module.read_plan_node_tool, {"title_or_id": "p1"}),
+        (agent_module.read_material_tool, {"title_or_id": "m1"}),
         (agent_module.propose_text_change_tool, {
             "chapter_id": "c1", "anchored_text": "巡夜", "new_text": "改", "rationale": "r",
         }),

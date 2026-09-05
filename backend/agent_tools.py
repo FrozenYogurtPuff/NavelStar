@@ -11,7 +11,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from .change_set import append_item, proposal_base
-from .projection import _time_nodes, point_ranks, project, standing_at
+from .projection import _time_nodes, point_ranks, project, standing_at, version_at
 
 
 def _time_shape(work: Mapping[str, Any], time_id: str | None) -> dict[str, Any]:
@@ -62,6 +62,15 @@ def _time_count(work: Mapping[str, Any], time_id: str | None) -> dict[str, int]:
         "plan_nodes": plan_nodes,
         "chapters": chapters,
     }
+
+
+def _time_shape_from(work: Mapping[str, Any], value: Mapping[str, Any], *keys: str) -> dict[str, Any]:
+    return _time_shape(work, _time_id(value, *keys))
+
+
+def _excerpt(value: Any, limit: int = 240) -> tuple[str, bool]:
+    text = str(value)
+    return text[:limit], len(text) > limit
 
 
 def _card_title(work: Mapping[str, Any], kind: str, card: Mapping[str, Any]) -> str:
@@ -142,6 +151,7 @@ def search_text(
                 hits.append({
                     "chapter_id": chapter_id,
                     "chapter_title": chapter.get("title", ""),
+                    "time": _time_shape_from(work, chapter, "timePointId", "time_point_id"),
                     "beat": _beat_for_paragraph(chapter, paragraph),
                     "paragraph": paragraph,
                 })
@@ -164,15 +174,20 @@ def _paragraphs(text: str) -> list[str]:
     return [part for part in re.split(r"\n(?:[\t ]*\n)+", text) if part]
 
 
-def _beat_for_paragraph(chapter: Mapping[str, Any], paragraph: str) -> str | None:
+def _beat_for_paragraph(chapter: Mapping[str, Any], paragraph: str) -> dict[str, Any] | None:
     text = str(chapter.get("text", ""))
     start = text.find(paragraph)
     end = start + len(paragraph)
     for beat in chapter.get("beats", []):
         rng = beat.get("range")
         if rng and start < rng.get("end", 0) and end > rng.get("start", 0):
-            return str(beat.get("title", beat.get("id")))
+            return {"id": beat.get("id"), "title": beat.get("title", "")}
     return None
+
+
+def _beat_shape(beat: Mapping[str, Any]) -> dict[str, Any]:
+    return {"id": beat.get("id"), "title": beat.get("title", ""), "range": beat.get("range"),
+            "color": beat.get("color"), "tail_following": beat.get("tailFollowing", beat.get("tail_following", False))}
 
 
 def read_chapter(
@@ -199,8 +214,10 @@ def read_chapter(
         range_value = {"start": start, "end": start + len(selected)}
     return {
         **_now(work, now_time_id), "found": True, "chapter_id": chapter_id,
-        "chapter_title": chapter.get("title", ""), "paragraph_range": range_value,
-        "total": len(paragraphs), "paragraphs": selected, "truncated": truncated,
+        "chapter_title": chapter.get("title", ""),
+        "time": _time_shape_from(work, chapter, "timePointId", "time_point_id"),
+        "paragraph_range": range_value, "total": len(paragraphs), "paragraphs": selected,
+        "beats": [_beat_shape(beat) for beat in chapter.get("beats", [])], "truncated": truncated,
     }
 
 
@@ -247,66 +264,98 @@ def read_setting_card(
     match = matches[0]
     kind, card = match
     projected = project(work, card, now_time_id)
+    written = version_at(work, card, now_time_id)
     title = card.get("title", card.get("type", ""))
     if kind == "relation":
         title = label(kind, card)
+    exists_from = _time_shape_from(work, card, "existsFrom", "exists_from")
+    exists_until = _time_shape_from(work, card, "existsUntil", "exists_until")
+    initial_excerpt, initial_truncated = _excerpt(card.get("description", ""))
+    versions: list[dict[str, Any]] = [{"at": _time_shape(work, None), "excerpt": initial_excerpt,
+                                        "excerpt_truncated": initial_truncated}]
+    for snapshot_id, snapshot in (card.get("snapshots", {}) or {}).items():
+        excerpt, truncated = _excerpt(snapshot)
+        versions.append({"at": _time_shape(work, str(snapshot_id)), "excerpt": excerpt,
+                         "excerpt_truncated": truncated})
     result: dict[str, Any] = {**_now(work, now_time_id), "found": True, "id": card["id"], "kind": kind,
-                               "title": title, "state": projected["state"]}
-    if projected["state"] == "active":
-        result.update({"text": projected["text"], "as_of": projected["as_of"]})
-    elif projected["state"] == "not-yet":
-        result["message"] = "此刻尚未出现"
-    else:
+                               "title": title, "state": projected["state"],
+                               "exists_from": exists_from, "exists_until": exists_until,
+                               "written_at": _time_shape(work, written["as_of"]),
+                               "text": written["text"], "versions": versions}
+    if projected["state"] == "not-yet":
+        result["message"] = f"此刻尚未出现；它在 {exists_from['title']} 出现"
+    elif projected["state"] == "ended":
         result["message"] = "此刻已经结束"
+    if kind == "relation":
+        result["aId"] = card.get("aId", card.get("a_id"))
+        result["bId"] = card.get("bId", card.get("b_id"))
+        concepts = {item.get("id"): item.get("title", "") for item in _items(work, "concepts")}
+        result["a_title"] = concepts.get(result["aId"], "已失效的概念")
+        result["b_title"] = concepts.get(result["bId"], "已失效的概念")
+    else:
+        related = []
+        for relation in _items(work, "relations"):
+            if card.get("id") in (relation.get("aId", relation.get("a_id")), relation.get("bId", relation.get("b_id"))):
+                related.append({"id": relation.get("id"), "title": _card_title(work, "relation", relation)})
+        result["relations"] = related
     return result
 
 
 def read_plan_node(
-    work: Mapping[str, Any], id_or_keyword: str, now_time_id: str | None,
+    work: Mapping[str, Any], title_or_id: str, now_time_id: str | None,
 ) -> dict[str, Any]:
     """Read a plan node by exact id or exact title as a future arrangement."""
     nodes = _items(work, "nodes")
-    matches = [item for item in nodes if item.get("id") == id_or_keyword]
+    matches = [item for item in nodes if item.get("id") == title_or_id]
     if not matches:
-        matches = [item for item in nodes if item.get("title") == id_or_keyword]
+        matches = [item for item in nodes if item.get("title") == title_or_id]
     if len(matches) > 1:
         return _ambiguous(
-            f"计划节点「{id_or_keyword}」",
+            f"计划节点「{title_or_id}」",
             [{"id": item["id"], "title": item.get("title", ""),
-              "time_point_id": item.get("timePointId", item.get("time_point_id")),
+              "time_point_id": _time_shape_from(work, item, "timePointId", "time_point_id"),
               "message": "尚未在正文中发生的安排"} for item in matches],
             work,
             now_time_id,
         )
     if not matches:
-        return _not_found(f"计划节点「{id_or_keyword}」", work, now_time_id)
+        return _not_found(f"计划节点「{title_or_id}」", work, now_time_id)
     node = matches[0]
+    lines = {item.get("id"): item for item in _items(work, "lines")}
+    parents = {item.get("id"): item for item in nodes}
+    refs = []
+    for ref in node.get("textRefs", node.get("text_refs", [])):
+        refs.append({**ref, "time_point": _time_shape_from(work, ref, "timePointId", "time_point_id")})
+    parent_id = node.get("parentId", node.get("parent_id"))
     return {**_now(work, now_time_id), "found": True, "id": node["id"], "title": node.get("title", ""),
-            "body": node.get("body", ""), "time_point_id": node.get("timePointId", node.get("time_point_id")),
-            "message": "尚未在正文中发生的安排"}
+            "body": node.get("body", ""), "time_point_id": _time_shape_from(work, node, "timePointId", "time_point_id"),
+            "story_line": lines.get(node.get("lineId", node.get("line_id"))),
+            "parent": parents.get(parent_id) if parent_id is not None else None,
+            "text_refs": refs, "message": "尚未在正文中发生的安排"}
 
 
 def read_material(
-    work: Mapping[str, Any], id_or_keyword: str, now_time_id: str | None,
+    work: Mapping[str, Any], title_or_id: str, now_time_id: str | None,
 ) -> dict[str, Any]:
     """Read a reference material card by exact id or exact title."""
     materials = _items(work, "materials")
-    matches = [item for item in materials if item.get("id") == id_or_keyword]
+    matches = [item for item in materials if item.get("id") == title_or_id]
     if not matches:
-        matches = [item for item in materials if item.get("title") == id_or_keyword]
+        matches = [item for item in materials if item.get("title") == title_or_id]
     if len(matches) > 1:
         return _ambiguous(
-            f"资料卡「{id_or_keyword}」",
+            f"资料卡「{title_or_id}」",
             [{"id": item["id"], "title": item.get("title", ""),
               "use_when": item.get("useWhen", item.get("use_when", ""))} for item in matches],
             work,
             now_time_id,
         )
     if not matches:
-        return _not_found(f"资料卡「{id_or_keyword}」", work, now_time_id)
+        return _not_found(f"资料卡「{title_or_id}」", work, now_time_id)
     material = matches[0]
     return {**_now(work, now_time_id), "found": True, "id": material["id"], "title": material.get("title", ""),
-            "body": material.get("body", ""), "use_when": material.get("useWhen", material.get("use_when", ""))}
+            "body": material.get("body", ""), "use_when": material.get("useWhen", material.get("use_when", "")),
+            "time_behavior": "不随时间变化"}
 
 
 def propose_text_change(

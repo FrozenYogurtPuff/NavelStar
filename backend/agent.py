@@ -109,21 +109,21 @@ def read_setting_card_tool(ctx: RunContext[AgentDeps], title_or_id: str) -> dict
     return ctx.deps.call("read_setting_card", args, read_setting_card(ctx.deps.work, title_or_id, ctx.deps.now_time_id))
 
 
-def read_plan_node_tool(ctx: RunContext[AgentDeps], id_or_keyword: str) -> dict[str, Any]:
-    args = {"id_or_keyword": id_or_keyword}
-    return ctx.deps.call("read_plan_node", args, read_plan_node(ctx.deps.work, id_or_keyword, ctx.deps.now_time_id))
+def read_plan_node_tool(ctx: RunContext[AgentDeps], title_or_id: str) -> dict[str, Any]:
+    args = {"title_or_id": title_or_id}
+    return ctx.deps.call("read_plan_node", args, read_plan_node(ctx.deps.work, title_or_id, ctx.deps.now_time_id))
 
 
-def read_material_tool(ctx: RunContext[AgentDeps], id_or_keyword: str) -> dict[str, Any]:
-    args = {"id_or_keyword": id_or_keyword}
-    return ctx.deps.call("read_material", args, read_material(ctx.deps.work, id_or_keyword, ctx.deps.now_time_id))
+def read_material_tool(ctx: RunContext[AgentDeps], title_or_id: str) -> dict[str, Any]:
+    args = {"title_or_id": title_or_id}
+    return ctx.deps.call("read_material", args, read_material(ctx.deps.work, title_or_id, ctx.deps.now_time_id))
 
 
 search_text_tool.__doc__ = "搜索正文中的关键词；返回当前故事时间、命中段落和是否截断。"
 read_chapter_tool.__doc__ = "读取章节段落；paragraph_start/end 是成对的半开区间 [start,end)，单次最多返回 100 段。"
-read_setting_card_tool.__doc__ = "读取按当前故事时间投影后的设定卡；尚未出现或已结束时不返回正文。"
+read_setting_card_tool.__doc__ = "读取按当前故事时间投影后的设定卡；返回存在区间、当前文字版本和全部版本。"
 read_plan_node_tool.__doc__ = "读取计划节点；结果是尚未在正文中发生的安排，不代表既成事实。"
-read_material_tool.__doc__ = "读取资料卡的正文和使用提示。"
+read_material_tool.__doc__ = "读取资料卡的正文和使用提示；资料卡不随时间变化。"
 
 
 def propose_text_change_tool(
