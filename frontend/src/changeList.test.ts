@@ -856,3 +856,204 @@ describe("叠加 · 合并的是显示，不是决定", () => {
     expect(fold.skipped).toEqual([]);
   });
 });
+
+/* ==========================================================================
+ * 注册表
+ * ========================================================================== */
+
+/**
+ * 波 C 会往这一层再加五种 kind。加之前先把「按 kind 分岔」这件事收成一张表，
+ * 于是这一组测试问的不是「某一种 kind 算得对不对」——那些上面各章已经问过了——
+ * 而是**三个入口认的是不是同一张表**。
+ *
+ * 判法只有一个：把表里某一整行拿掉，三个入口必须**同时**说「我暂时不认识」。
+ * 只红一处或两处，说明还有入口在走自己那套分岔，那正是这一单要消掉的东西。
+ */
+
+/** 一条形状完整的 `card.description`，`base` 与作品对齐，好让判定说 `ready`。 */
+function cardItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "c1",
+    kind: "card.description",
+    target: { kind: "concept", id: "k1" },
+    payload: { description: "改后的描述。" },
+    base: { exists: true, kind: "concept", id: "k1", description: "原来的描述。" },
+    ...overrides,
+  });
+}
+
+const CARD_WORK = () => work({ cardTextAt: cardsAt({ "concept:k1@": "原来的描述。" }) });
+
+/** 一条形状完整的 `plan.node.body`。 */
+function nodeItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "n1",
+    kind: "plan.node.body",
+    target: { id: "n1", type: "plan.node" },
+    payload: { description: "新正文。" },
+    base: { exists: true, id: "n1", body: "原来的正文。" },
+    ...overrides,
+  });
+}
+
+const NODE_WORK = () => work({ nodeBodies: { n1: "原来的正文。" } });
+
+describe("注册表 · 三个入口认的是同一张表", () => {
+  it("takes card.description through the table at the 判定 door", () => {
+    // 判据 R1 的第一条。表里没有这一行时，这里会变成「我暂时不认识」。
+    expect(assess(cardItem(), CARD_WORK())).toEqual({
+      outcome: "ready",
+      current: "原来的描述。",
+      proposed: "改后的描述。",
+      apply: {
+        to: "card",
+        cardKind: "concept",
+        id: "k1",
+        at: null,
+        description: "改后的描述。",
+      },
+    });
+  });
+
+  it("takes card.description through the table at the 变换 door", () => {
+    // 判据 R1 的第二条。同一行被拿掉，这里给的是 `{ skip: "unrecognised" }`。
+    expect(
+      transform(
+        "card.description",
+        { kind: "concept", id: "k1" },
+        { description: "改后的描述。" },
+        "原来的描述。",
+      ),
+    ).toBe("改后的描述。");
+  });
+
+  it("takes card.description through the table at the 折叠 door", () => {
+    // 判据 R1 的第三条。同一行被拿掉，这一条会从合并视图里整个消失，进 `skipped`。
+    const fold = foldChanges([cardItem()], CARD_WORK());
+
+    expect(fold.skipped).toEqual([]);
+    expect(fold.spots).toHaveLength(1);
+    expect(fold.spots[0].where).toEqual({
+      to: "card",
+      cardKind: "concept",
+      id: "k1",
+      at: null,
+    });
+    expect(fold.spots[0].before).toBe("原来的描述。");
+    expect(fold.spots[0].after).toBe("改后的描述。");
+  });
+
+  it("takes plan.node.body through the table at the 判定 door", () => {
+    // 判据 R2 的第一条。
+    expect(assess(nodeItem(), NODE_WORK())).toEqual({
+      outcome: "ready",
+      current: "原来的正文。",
+      proposed: "新正文。",
+      apply: { to: "node", nodeId: "n1", body: "新正文。" },
+    });
+  });
+
+  it("takes plan.node.body through the table at the 变换 door", () => {
+    // 判据 R2 的第二条。`node_id` 这个键是夹具那一侧的写法，两个键都得认。
+    expect(
+      transform("plan.node.body", { node_id: "n1" }, { description: "新正文。" }, "原来的正文。"),
+    ).toBe("新正文。");
+  });
+
+  it("takes plan.node.body through the table at the 折叠 door", () => {
+    // 判据 R2 的第三条。
+    const fold = foldChanges([nodeItem()], NODE_WORK());
+
+    expect(fold.skipped).toEqual([]);
+    expect(fold.spots).toHaveLength(1);
+    expect(fold.spots[0].where).toEqual({ to: "node", nodeId: "n1" });
+    expect(fold.spots[0].before).toBe("原来的正文。");
+    expect(fold.spots[0].after).toBe("新正文。");
+  });
+
+  it("says 我暂时不认识 at all three doors for a kind the table has never heard of", () => {
+    // 判据 R3。`time.point.rename` 是波 C 要加的五种之一，现在还不在表里。查不到时
+    // **三个入口都得把这件事说出口**，一个都不许 throw：一条认不出的条目让整块面板
+    // 白屏，作者连别的几条都看不见了。
+    const stranger = item({
+      id: "x1",
+      kind: "time.point.rename",
+      target: { time_id: "t1" },
+      payload: { title: "初雪那夜" },
+      base: { exists: true, id: "t1", title: "那一夜" },
+    });
+
+    expect(assess(stranger, work({ chapters: { c1: CHAPTER } }))).toEqual({
+      outcome: "unrecognised",
+      kind: "time.point.rename",
+    });
+    expect(transform("time.point.rename", { time_id: "t1" }, { title: "初雪那夜" }, "那一夜")).toEqual(
+      { skip: "unrecognised" },
+    );
+
+    const fold = foldChanges([stranger], work({ chapters: { c1: CHAPTER } }));
+    expect(fold.spots).toEqual([]);
+    expect(fold.skipped).toEqual([
+      { itemId: "x1", reason: "unrecognised", detail: "这一条的形状我暂时不认识" },
+    ]);
+  });
+
+  it("does not mistake a kind named after an Object prototype member for a known one", () => {
+    // `kind` 是后端递过来的串，畸形的一条也得当数据看。这条钉的是**表用 `Map` 不用
+    // 对象字面量**：写成 `{ "text.replace": … }` 的话，`kind: "constructor"` 会在原型
+    // 链上查到东西，于是它不再是「我暂时不认识」，而是读 `.assess` 时的一次崩溃。
+    const forged = item({
+      id: "x2",
+      kind: "constructor",
+      target: { chapter_id: "c1" },
+      payload: { text: "补一句。" },
+    });
+
+    expect(assess(forged, work({ chapters: { c1: CHAPTER } }))).toEqual({
+      outcome: "unrecognised",
+      kind: "constructor",
+    });
+    expect(transform("toString", { chapter_id: "c1" }, { text: "补一句。" }, CHAPTER)).toEqual({
+      skip: "unrecognised",
+    });
+    expect(foldChanges([forged], work({ chapters: { c1: CHAPTER } })).skipped).toEqual([
+      { itemId: "x2", reason: "unrecognised", detail: "这一条的形状我暂时不认识" },
+    ]);
+  });
+
+  it("keeps text.insert on its own row instead of matching the text. prefix", () => {
+    // 判据 R5。两条文本类 kind 的 `locate` 是同一段逻辑，但**它们是两行**。合成一条
+    // 「以 `text.` 开头的都算章内改动」之后，insert 会掉进 replace 那一支：它没有锚，
+    // 于是一条本来好好的追加会变成「我暂时不认识」。
+    const insert = item({
+      id: "t-ins",
+      kind: "text.insert",
+      target: { chapter_id: "c1" },
+      payload: { text: "补一句。" },
+      base: { exists: true, chapter_id: "c1", text: CHAPTER },
+    });
+
+    expect(assess(insert, work({ chapters: { c1: CHAPTER } })).outcome).toBe("ready");
+    expect(transform("text.insert", { chapter_id: "c1" }, { text: "补一句。" }, CHAPTER)).toBe(
+      `${CHAPTER}补一句。`,
+    );
+
+    const fold = foldChanges([insert], work({ chapters: { c1: CHAPTER } }));
+    expect(fold.skipped).toEqual([]);
+    expect(fold.spots).toHaveLength(1);
+    expect(fold.spots[0].where).toEqual({ to: "chapter", chapterId: "c1" });
+    expect(fold.spots[0].after).toBe("补一句。");
+  });
+
+  it("has every row report its own key when it turns a proposal down", () => {
+    // 表的键是这一层唯一写着 kind 名字的地方，但每一支判定在说「我暂时不认识」时
+    // 还得自报是哪一种。这一条钉住那两处不许错开——错开了，面板上会出现一条说自己
+    // 是另一种 kind 的条目，而三个入口谁都不会红。
+    for (const kind of ["text.replace", "text.insert", "plan.node.body", "card.description"]) {
+      expect(assess(item({ kind, target: {}, payload: {}, base: {} }), work())).toEqual({
+        outcome: "unrecognised",
+        kind,
+      });
+    }
+  });
+});

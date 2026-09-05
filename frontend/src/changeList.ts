@@ -111,9 +111,9 @@ function exists(base: Record<string, unknown>): boolean {
 /**
  * 锚点在正文里的全部命中处。
  *
- * **`needle` 为空串的情形到不了这里**：`text.insert` 在 `assess` 的分流那一层就被
- * 截走了，空串的「出现次数」是退化的（每个位置都算命中），让它掉进计数分支等于
- * 把所有 insert 判成「不止一处」。以后谁想把 insert 挪进来，先看这一段。
+ * **`needle` 为空串的情形到不了这里**：`text.insert` 在 `CHANGE_KINDS` 里自成一行，
+ * 走的不是这条路；空串的「出现次数」是退化的（每个位置都算命中），让它掉进计数分支
+ * 等于把所有 insert 判成「不止一处」。以后谁想把 insert 并进 replace 那行，先看这一段。
  */
 export function countOccurrences(haystack: string, needle: string): Occurrence[] {
   const found: Occurrence[] = [];
@@ -372,29 +372,115 @@ export function cardDescriptionKey(kind: CardKind, id: string): string {
   return `${kind}:${id}`;
 }
 
+/* ==========================================================================
+ * 注册表：「这条提议是哪一类」全仓只在这一处分岔
+ * ========================================================================== */
+
+/** `locate` 的回答：这一条落在作品的哪一格上、那一格现在是什么。`FoldWhere` 见下。 */
+type ChangeSpot = { key: string; where: FoldWhere; current: string };
+
 /**
- * 唯一的导出入口。分流在这一层完成——**`text.insert` 在计数之前就被截走**。
+ * 一个 change kind 在这一层要提供的三件事。
  *
- * 没见过的 `kind` 走 `unrecognised`：不 `throw`（一条认不出的条目不该让整个面板白屏），
- * 也不默默当文本处理（波 4 的结构类工具是延后不是取消，把它们猜成正文改动会写错东西）。
+ * 三个入口（`assess` / `transform` / `foldChanges`）各问其中一件，而**没有一个入口
+ * 自己认识 kind 的名字**——名字只出现在下面那张表的键上，一个 kind 一行。
+ *
+ * 从前这三件事是三处各自分岔（一个 `switch` 加两串 `if`）。四种的时候还看得过来，
+ * 但**没有任何东西保证三处认得的是同一批**：漏掉一处，那一种 kind 会在清单里判得
+ * 好好的、在合并视图里安静地消失。收成一张表之后，「加一种 kind」是加一行，
+ * 「这一种少写了一件事」是编译错误。
+ */
+type ChangeKindSpec = {
+  /** 判定层：这一条对着作者当前的作品是什么情形。 */
+  assess: (
+    target: Record<string, unknown>,
+    payload: Record<string, unknown>,
+    base: Record<string, unknown>,
+    work: WorkText,
+  ) => ChangeVerdict;
+  /**
+   * 单步叠加：把 `payload` 叠到**这一份内容**上。
+   *
+   * **它拿不到 `work`，也拿不到 `base`，这是故意的。** 规格正文是
+   * `contracts/change-transform-cases.json`，后端 `change_transform.py` 读的是同一
+   * 份，那边的 `transform` 拿的也只有这三样。所以 `card.description` 这一支在这一层
+   * 读 `target.kind`、而 `assess` 与 `locate` 读 `base.kind`，**不是不一致，是分层**：
+   * 这一层根本没有 `base` 可读。
+   */
+  land: (
+    target: Record<string, unknown>,
+    payload: Record<string, unknown>,
+    current: string,
+  ) => ChangeLanding;
+  /** 这一条要改作品里哪一格、那一格现在是什么。解析 id 的活全在这一件里。 */
+  locate: (
+    target: Record<string, unknown>,
+    base: Record<string, unknown>,
+    work: WorkText,
+  ) => ChangeSpot | null;
+};
+
+/**
+ * **全仓唯一一处「这条提议是哪一类」的分岔。**
+ *
+ * 一个 kind 一行，行里三件事；三族实现分别定义在这一节上面（`assess*`）和下面的
+ * 叠加视图那一节（`land*Step` / `locate*`）。它们分属两层、各自留在自己那一节里，
+ * 这张表是它们唯一的会合处。
+ *
+ * `text.replace` 与 `text.insert` 的 `locate` 是同一段逻辑，两行各自指向同一个函数
+ * ——**不许为了省一行把它们并成一条前缀匹配**。「以 `text.` 开头的都算章内改动」这种
+ * 写法，会让一个还没实现的 `text.move` 在没人碰过这张表的情况下被悄悄当成 replace
+ * 处理。表里有的才算数，表里没有的一律「我暂时不认识」。
+ *
+ * 用 `Map` 而不是对象字面量，是因为键来自后端递过来的 `item.kind`：对象上一条
+ * `kind` 叫 `"constructor"` 或 `"toString"` 的畸形条目会查到 `Object.prototype` 上的
+ * 东西，于是它不再是「我暂时不认识」，而是一次读属性时的崩溃——整个面板白屏。
+ */
+const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
+  [
+    "text.replace",
+    { assess: assessTextReplace, land: landTextReplaceStep, locate: locateChapter },
+  ],
+  [
+    "text.insert",
+    { assess: assessTextInsert, land: landTextInsertStep, locate: locateChapter },
+  ],
+  [
+    "plan.node.body",
+    { assess: assessNodeBody, land: landNodeBodyStep, locate: locateNodeBody },
+  ],
+  [
+    "card.description",
+    {
+      // 这两处 `target` 不传进去是**故意的**：认哪张卡、改哪一刻，全部只看 `base`
+      // （理由见 `assessCardDescription` 和 `locateCardDescription`）。签名上就拿不到，
+      // 才不会有人顺手把 AI 自报的那个 `kind` 读回去。`land` 那一支相反——见上面。
+      assess: (_target, payload, base, work) => assessCardDescription(payload, base, work),
+      land: landCardDescriptionStep,
+      locate: (_target, base, work) => locateCardDescription(base, work),
+    },
+  ],
+]);
+
+/**
+ * 唯一的导出入口。分流查的是 `CHANGE_KINDS`，**这个函数体里不出现任何 kind 的名字**。
+ *
+ * `text.insert` 在表里**自成一行**，所以它仍然是在计数之前就被截走的：它根本没有锚，
+ * 掉进 `text.replace` 那一行去数出现次数，只会得出一个退化的答案。
+ *
+ * 表里没有的 `kind` 走 `unrecognised`：不 `throw`（一条认不出的条目不该让整个面板白屏），
+ * 也不默默当文本处理（波 4 的结构类工具是延后不是取消，把它们猜成正文改动会写错东西；
+ * 波 C 那五种在进表之前也是同一条道理）。
  */
 export function assess(item: ChangeItemView, work: WorkText): ChangeVerdict {
-  const target = item.target as Record<string, unknown>;
-  const payload = item.payload as Record<string, unknown>;
-  const base = item.base as Record<string, unknown>;
-  switch (item.kind) {
-    case "text.replace":
-      return assessTextReplace(target, payload, base, work);
-    case "text.insert":
-      return assessTextInsert(target, payload, base, work);
-    case "plan.node.body":
-      return assessNodeBody(target, payload, base, work);
-    case "card.description":
-      // `target` 不传进去是**故意的**：这一支认哪张卡、改哪一刻，全部只看 `base`。
-      return assessCardDescription(payload, base, work);
-    default:
-      return { outcome: "unrecognised", kind: item.kind };
-  }
+  const spec = CHANGE_KINDS.get(item.kind);
+  if (spec === undefined) return { outcome: "unrecognised", kind: item.kind };
+  return spec.assess(
+    item.target as Record<string, unknown>,
+    item.payload as Record<string, unknown>,
+    item.base as Record<string, unknown>,
+    work,
+  );
 }
 
 /**
@@ -514,21 +600,127 @@ type ChangeLanding =
 type Landed = Extract<ChangeLanding, { landed: true }>;
 
 /**
- * **单步叠加全仓只有这一份实现**，形状规则也只写在这里。
+ * 单步叠加这一族的形状规则**只写在这几个函数里**，一个 kind 一个。
  *
- * 它是 `backend/change_transform.py` 的 `transform` 的这一侧，规格正文是
+ * 它们是 `backend/change_transform.py` 的 `transform` 的这一侧，规格正文是
  * `contracts/change-transform-cases.json`——那份用例表在 `changeList.test.ts` 里
  * **逐条**跑过来，所以两边漂了会红在用例上，不是靠人肉对读。
  *
- * 几处容易写反的：
+ * 这一族拿到的只有 `target` / `payload` / `current`：**没有 `work`，也没有 `base`**，
+ * 因为后端那侧的 `transform` 拿到的也只有这三样。谁在这里读 `base`，谁就把这条前后端
+ * 共读的规格改成了只有前端能满足的东西。
+ */
+
+/**
+ * `text.replace` **不校验 `chapter_id`**（后端那侧也不校验：`transform` 根本不读它）。
+ * 「改哪一章」是调用方的事，这里只管「这一句怎么换」。
  *
- * - `text.replace` **不校验 `chapter_id`**（后端那侧也不校验：`transform` 根本不读它）。
- *   「改哪一章」是调用方的事，这里只管「这一句怎么换」。
- * - `text.insert` **要**校验 `chapter_id`，因为它没有锚点，除了章号没别的东西说得清落点。
- * - `plan.node.body` **不读任何 id**。夹具写的是 `node_id`，产线上是 `id`，两边都不该
- *   在这里被判死——解析是哪个节点是调用方的事（见 `locate`）。
- * - 空锚点是 `unrecognised`，不是「找不到」：空串的出现次数是退化的，它根本不是一条
- *   说得清落点的 replace。
+ * 空锚点是 `unrecognised`，不是「找不到」：空串的出现次数是退化的，它根本不是一条
+ * 说得清落点的 replace。
+ */
+function landTextReplaceStep(
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  current: string,
+): ChangeLanding {
+  const anchor = str(target, "anchor");
+  const proposed = str(payload, "text");
+  if (anchor === null || proposed === null || anchor === "") {
+    return { landed: false, reason: "unrecognised" };
+  }
+  const landing = landTextReplace(current, anchor, proposed);
+  if (landing.hits === "none") return { landed: false, reason: "missing" };
+  if (landing.hits === "many") {
+    return { landed: false, reason: "ambiguous", hits: landing.occurrences.length };
+  }
+  return {
+    landed: true,
+    text: landing.text,
+    start: landing.hit.start,
+    removed: anchor.length,
+    inserted: proposed.length,
+  };
+}
+
+/**
+ * `text.insert` **要**校验 `chapter_id`，因为它没有锚点，除了章号没别的东西说得清落点。
+ * 这一条和上面那条的差别不是「顺手多校验一样」，是这一条没有锚可依。
+ */
+function landTextInsertStep(
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  current: string,
+): ChangeLanding {
+  const proposed = str(payload, "text");
+  if (proposed === null || str(target, "chapter_id") === null) {
+    return { landed: false, reason: "unrecognised" };
+  }
+  return {
+    landed: true,
+    text: current + proposed,
+    start: current.length,
+    removed: 0,
+    inserted: proposed.length,
+  };
+}
+
+/**
+ * 整份覆盖：区间就是整份内容，于是「后一条盖掉前一条」不需要任何特判——
+ * 两条整份覆盖必然区间重叠，§4.2 那套叠加规则自己会把它们并成一处。
+ */
+function landWholeField(proposed: string, current: string): Landed {
+  return {
+    landed: true,
+    text: proposed,
+    start: 0,
+    removed: current.length,
+    inserted: proposed.length,
+  };
+}
+
+/**
+ * `plan.node.body` **不读任何 id**。夹具写的是 `node_id`，产线上是 `id`，两边都不该
+ * 在这里被判死——解析是哪个节点是 `locateNodeBody` 的事。
+ */
+function landNodeBodyStep(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  current: string,
+): ChangeLanding {
+  const proposed = str(payload, "description");
+  if (proposed === null) return { landed: false, reason: "unrecognised" };
+  return landWholeField(proposed, current);
+}
+
+/**
+ * **这一层读 `target.kind` 是对的，不许改成读 `base.kind`。**
+ *
+ * 这一族根本拿不到 `base`（理由见上），而 `contracts/change-transform-cases.json` 里
+ * `card-description/*` 的用例正是拿 `target: {"kind": "concept", "id": "k1"}` 这种形状喂
+ * 进来的，另有一条 `card-description/unknown-card-kind` 专钉「`kind` 既不是 concept 也
+ * 不是 relation 就 `unrecognised`」。那份夹具后端也在读，改这一支等于单方面改规格。
+ *
+ * 它和 `assessCardDescription` / `locateCardDescription` 读 `base.kind` **不是不一致**：
+ * 那两层能拿到 `base`——后端按 id 反查出来的真身——所以那两层信 `base`；这一层只有 AI
+ * 自报的 `target`，就按前后端说好的形状校验 `target`。两层各信各的，是分层。
+ */
+function landCardDescriptionStep(
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  current: string,
+): ChangeLanding {
+  const proposed = str(payload, "description");
+  if (proposed === null) return { landed: false, reason: "unrecognised" };
+  const cardKind = str(target, "kind");
+  if (cardKind !== "concept" && cardKind !== "relation") {
+    return { landed: false, reason: "unrecognised" };
+  }
+  return landWholeField(proposed, current);
+}
+
+/**
+ * 单步叠加的驱动：查 `CHANGE_KINDS`，把活交给那一行的 `land`。
+ * **这个函数体里不出现任何 kind 的名字。** 表里没有的一律 `unrecognised`——不 throw。
  */
 function landChange(
   kind: string,
@@ -536,58 +728,9 @@ function landChange(
   payload: Record<string, unknown>,
   current: string,
 ): ChangeLanding {
-  if (kind === "text.replace") {
-    const anchor = str(target, "anchor");
-    const proposed = str(payload, "text");
-    if (anchor === null || proposed === null || anchor === "") {
-      return { landed: false, reason: "unrecognised" };
-    }
-    const landing = landTextReplace(current, anchor, proposed);
-    if (landing.hits === "none") return { landed: false, reason: "missing" };
-    if (landing.hits === "many") {
-      return { landed: false, reason: "ambiguous", hits: landing.occurrences.length };
-    }
-    return {
-      landed: true,
-      text: landing.text,
-      start: landing.hit.start,
-      removed: anchor.length,
-      inserted: proposed.length,
-    };
-  }
-  if (kind === "text.insert") {
-    const proposed = str(payload, "text");
-    if (proposed === null || str(target, "chapter_id") === null) {
-      return { landed: false, reason: "unrecognised" };
-    }
-    return {
-      landed: true,
-      text: current + proposed,
-      start: current.length,
-      removed: 0,
-      inserted: proposed.length,
-    };
-  }
-  if (kind === "plan.node.body" || kind === "card.description") {
-    const proposed = str(payload, "description");
-    if (proposed === null) return { landed: false, reason: "unrecognised" };
-    if (kind === "card.description") {
-      const cardKind = str(target, "kind");
-      if (cardKind !== "concept" && cardKind !== "relation") {
-        return { landed: false, reason: "unrecognised" };
-      }
-    }
-    // 整份覆盖：区间就是整份内容，于是「后一条盖掉前一条」不需要任何特判——
-    // 两条整份覆盖必然区间重叠，§4.2 那套叠加规则自己会把它们并成一处。
-    return {
-      landed: true,
-      text: proposed,
-      start: 0,
-      removed: current.length,
-      inserted: proposed.length,
-    };
-  }
-  return { landed: false, reason: "unrecognised" };
+  const spec = CHANGE_KINDS.get(kind);
+  if (spec === undefined) return { landed: false, reason: "unrecognised" };
+  return spec.land(target, payload, current);
 }
 
 /**
@@ -663,53 +806,81 @@ type Container = {
 };
 
 /**
- * 这一条提议要改的是作品里哪一格，以及那一格现在是什么内容。
+ * 「这一条要改哪一格」这一族：一个 kind 一个，回答的是作品里哪一格、那一格现在是什么。
  *
- * 解析 id 的活全在这里，`landChange` 一个 id 都不读——两边合起来正好是后端
+ * 解析 id 的活全在这一族里，`land*Step` 那一族一个 id 都不读——两边合起来正好是后端
  * `_merged_work` 的分工（它也是先把 chapter/node/card 找出来，再问 `transform`）。
- *
+ */
+
+/** 章内改动：`text.replace` 与 `text.insert` **共用这一个**，落点都是一整章。 */
+function locateChapter(
+  target: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): ChangeSpot | null {
+  const chapterId = str(target, "chapter_id");
+  if (chapterId === null) return null;
+  const current = work.chapters[chapterId];
+  if (current === undefined) return null;
+  return { key: `chapter:${chapterId}`, where: { to: "chapter", chapterId }, current };
+}
+
+/**
  * `plan.node.body` 两个键都认：夹具写 `node_id`，产线上 `propose_*` 发的是 `id`。
- * 后端那侧是 `target.get("id", target.get("node_id"))`，认的也是两个。
- *
- * `card.description` 认哪张卡只看 `base`，理由与 `assessCardDescription` 那一段
+ * 后端那侧是 `target.get("id", target.get("node_id"))`，认的也是两个。**别删任何一个。**
+ */
+function locateNodeBody(
+  target: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): ChangeSpot | null {
+  const nodeId = str(target, "id") ?? str(target, "node_id");
+  if (nodeId === null) return null;
+  const current = work.nodeBodies[nodeId];
+  if (current === undefined) return null;
+  return { key: `node:${nodeId}`, where: { to: "node", nodeId }, current };
+}
+
+/**
+ * `card.description` 认哪张卡**只看 `base`**，理由与 `assessCardDescription` 那一段
  * **一字不差**：`base.kind` 是后端按 id 反查出来的真身，`target.kind` 是 AI 自报的。
- * 两层各信各的，同一条提议会在清单里判成正常、在折叠里判成找不到。
+ * 所以签名里根本没有 `target`——拿不到，就不会有人顺手读回去。
+ *
+ * 两层各信各的：这一层与 `landCardDescriptionStep` 读的不是同一个字段，是设计不是不
+ * 一致（那一层没有 `base` 可读）。同一条提议会在清单里判成正常、在折叠里判成找不到。
+ */
+function locateCardDescription(
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeSpot | null {
+  const cardKind = str(base, "kind");
+  if (cardKind !== "concept" && cardKind !== "relation") return null;
+  const id = str(base, "id");
+  if (id === null) return null;
+  const at = str(base, "at");
+  const current = work.cardTextAt(cardKind, id, at);
+  if (current === undefined) return null;
+  // **`at` 必须进键。** 不进键的话「A1 改 k1 的初始描述」和「A2 改 k1 在 t3 那一刻
+  // 的描述」会并成同一处，面板上显示成一个「前→后」——那是两处互不相干的改动，
+  // 并起来是在说谎。`@` 后面接空串就是初始那一份。
+  const key = `card:${cardDescriptionKey(cardKind, id)}@${at ?? ""}`;
+  return { key, where: { to: "card", cardKind, id, at }, current };
+}
+
+/**
+ * 找格子的驱动：查 `CHANGE_KINDS`，把活交给那一行的 `locate`。
+ * **这个函数体里不出现任何 kind 的名字。** 表里没有的一律 `null`——折叠层会把它记成
+ * 一条 skip，不是抛异常。
  */
 function locate(
   kind: string,
   target: Record<string, unknown>,
   base: Record<string, unknown>,
   work: WorkText,
-): { key: string; where: FoldWhere; current: string } | null {
-  if (kind === "text.replace" || kind === "text.insert") {
-    const chapterId = str(target, "chapter_id");
-    if (chapterId === null) return null;
-    const current = work.chapters[chapterId];
-    if (current === undefined) return null;
-    return { key: `chapter:${chapterId}`, where: { to: "chapter", chapterId }, current };
-  }
-  if (kind === "plan.node.body") {
-    const nodeId = str(target, "id") ?? str(target, "node_id");
-    if (nodeId === null) return null;
-    const current = work.nodeBodies[nodeId];
-    if (current === undefined) return null;
-    return { key: `node:${nodeId}`, where: { to: "node", nodeId }, current };
-  }
-  if (kind === "card.description") {
-    const cardKind = str(base, "kind");
-    if (cardKind !== "concept" && cardKind !== "relation") return null;
-    const id = str(base, "id");
-    if (id === null) return null;
-    const at = str(base, "at");
-    const current = work.cardTextAt(cardKind, id, at);
-    if (current === undefined) return null;
-    // **`at` 必须进键。** 不进键的话「A1 改 k1 的初始描述」和「A2 改 k1 在 t3 那一刻
-    // 的描述」会并成同一处，面板上显示成一个「前→后」——那是两处互不相干的改动，
-    // 并起来是在说谎。`@` 后面接空串就是初始那一份。
-    const key = `card:${cardDescriptionKey(cardKind, id)}@${at ?? ""}`;
-    return { key, where: { to: "card", cardKind, id, at }, current };
-  }
-  return null;
+): ChangeSpot | null {
+  const spec = CHANGE_KINDS.get(kind);
+  if (spec === undefined) return null;
+  return spec.locate(target, base, work);
 }
 
 /**
