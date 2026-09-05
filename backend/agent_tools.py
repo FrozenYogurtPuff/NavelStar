@@ -66,6 +66,28 @@ def _time_count(work: Mapping[str, Any], time_id: str | None) -> dict[str, int]:
     }
 
 
+def _time_items(work: Mapping[str, Any], time_id: str | None) -> dict[str, list[dict[str, Any]]]:
+    groups = {
+        "chapters": [{"id": item.get("id"), "title": item.get("title", "")}
+                     for item in _items(work, "chapters")
+                     if _time_id(item, "timePointId", "time_point_id") == time_id],
+        "cards": [],
+        "plan_nodes": [{"id": item.get("id"), "title": item.get("title", "")}
+                       for item in _items(work, "nodes")
+                       if _time_id(item, "timePointId", "time_point_id") == time_id],
+    }
+    for kind in ("concepts", "relations"):
+        card_kind = kind[:-1]
+        groups["cards"].extend(
+            {"id": card.get("id"), "kind": card_kind, "title": _card_title(work, card_kind, card)}
+            for card in _items(work, kind)
+            if _time_id(card, "existsFrom", "exists_from") == time_id
+            or _time_id(card, "existsUntil", "exists_until") == time_id
+            or time_id in (card.get("snapshots", {}) or {})
+        )
+    return {key: values[:CATALOG_LIMIT] for key, values in groups.items()}
+
+
 def _time_shape_from(work: Mapping[str, Any], value: Mapping[str, Any], *keys: str) -> dict[str, Any]:
     return _time_shape(work, _time_id(value, *keys))
 
@@ -120,12 +142,50 @@ def read_timeline(
             "id": node_id, "kind": node.get("kind"), "title": node.get("title", ""),
             "parent_id": node.get("parentId", node.get("parent_id")),
             "time": shape, "counts": _time_count(work, node_id),
+            "items": _time_items(work, node_id),
         })
     return {**_now(work, now_time_id), "found": True, "timeline": entries}
 
 
-def _not_found(message: str, work: Mapping[str, Any], now_time_id: str | None) -> dict[str, Any]:
-    return {**_now(work, now_time_id), "found": False, "message": f"查不到：{message}"}
+# Keep catalogs compact enough for an agent context while reporting exact totals.
+CATALOG_LIMIT = 20
+
+
+def _catalog_entry(kind: str, item: Mapping[str, Any], work: Mapping[str, Any]) -> dict[str, Any]:
+    if kind in {"concept", "relation"}:
+        title = _card_title(work, kind, item) if kind == "relation" else item.get("title", "")
+        return {"id": item.get("id"), "kind": kind, "title": title}
+    return {"id": item.get("id"), "title": item.get("title", "")}
+
+
+def _catalog(
+    work: Mapping[str, Any], kinds: Sequence[str], query: str,
+) -> tuple[list[dict[str, Any]], int, bool]:
+    all_items: list[dict[str, Any]] = []
+    for kind in kinds:
+        key = {"concept": "concepts", "relation": "relations"}.get(kind, kind)
+        all_items.extend(_catalog_entry(kind, item, work) for item in _items(work, key))
+    matches = [item for item in all_items
+               if query and (query in str(item.get("id", "")) or query in str(item.get("title", "")))]
+    selected = matches or all_items
+    return selected[:CATALOG_LIMIT], len(all_items), len(selected) > CATALOG_LIMIT
+
+
+def _catalog_note(total: int, truncated: bool) -> str:
+    return f"共 {total} 项" + (f"，仅显示前 {CATALOG_LIMIT} 项，已截断" if truncated else "")
+
+
+def _not_found(
+    message: str, work: Mapping[str, Any], now_time_id: str | None,
+    catalog_kinds: Sequence[str] = (), query: str = "",
+) -> dict[str, Any]:
+    result = {**_now(work, now_time_id), "found": False, "message": f"查不到：{message}"}
+    if catalog_kinds:
+        candidates, total, truncated = _catalog(work, catalog_kinds, query)
+        result["candidates"] = candidates
+        result["candidates_total"] = total
+        result["candidates_note"] = _catalog_note(total, truncated)
+    return result
 
 
 def _items(work: Mapping[str, Any], key: str) -> list[Mapping[str, Any]]:
@@ -222,7 +282,8 @@ def search_text(
         if len(hits) > max(0, limit):
             break
     if not hits:
-        result = _not_found(f"正文关键词「{keyword}」", work, now_time_id)
+        result = _not_found(f"正文关键词「{keyword}」", work, now_time_id,
+                            ("chapters",), keyword)
         result["view"] = view
         return result
     truncated = len(hits) > limit
@@ -262,7 +323,8 @@ def read_chapter(
     work, view = _merged_work(work, package, thread_id)
     chapter = next((item for item in _items(work, "chapters") if item.get("id") == chapter_id), None)
     if chapter is None:
-        result = _not_found(f"章节「{chapter_id}」", work, now_time_id)
+        result = _not_found(f"章节「{chapter_id}」", work, now_time_id,
+                            ("chapters",), chapter_id)
         result["view"] = view
         return result
     paragraphs = _paragraphs(str(chapter.get("text", "")))
@@ -273,7 +335,12 @@ def read_chapter(
     else:
         start, requested_end = paragraph_range
         if start < 0 or requested_end < start or start > len(paragraphs):
-            return _not_found(f"章节「{chapter_id}」的段落区间", work, now_time_id)
+            actual = len(paragraphs)
+            return {
+                **_not_found(f"章节「{chapter_id}」的段落区间", work, now_time_id),
+                "paragraphs_total": actual,
+                "paragraphs_note": f"这一章实际有 {actual} 段，合法范围是 0..{actual}",
+            }
         end = min(requested_end, len(paragraphs))
         selected = paragraphs[start:end]
         truncated = len(selected) > MAX_CHAPTER_PARAGRAPHS
@@ -334,7 +401,8 @@ def read_setting_card(
             view,
         )
     if not matches:
-        missing_result = _not_found(f"设定卡「{title_or_id}」", work, now_time_id)
+        missing_result = _not_found(f"设定卡「{title_or_id}」", work, now_time_id,
+                                    ("concept", "relation"), title_or_id)
         missing_result["view"] = view
         return missing_result
     match = matches[0]
@@ -399,7 +467,8 @@ def read_plan_node(
             view,
         )
     if not matches:
-        result = _not_found(f"计划节点「{title_or_id}」", work, now_time_id)
+        result = _not_found(f"计划节点「{title_or_id}」", work, now_time_id,
+                            ("nodes",), title_or_id)
         result["view"] = view
         return result
     node = matches[0]
@@ -433,7 +502,8 @@ def read_material(
             now_time_id,
         )
     if not matches:
-        return _not_found(f"资料卡「{title_or_id}」", work, now_time_id)
+        return _not_found(f"资料卡「{title_or_id}」", work, now_time_id,
+                          ("materials",), title_or_id)
     material = matches[0]
     return {**_now(work, now_time_id), "found": True, "id": material["id"], "title": material.get("title", ""),
             "body": material.get("body", ""), "use_when": material.get("useWhen", material.get("use_when", "")),

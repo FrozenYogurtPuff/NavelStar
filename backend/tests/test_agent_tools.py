@@ -165,6 +165,51 @@ def test_every_return_shape_has_current_time_and_safe_missing_or_ambiguous_resul
     _assert_no_snapshots(result)
 
 
+def test_not_found_catalogs_are_substring_first_and_report_truncation() -> None:
+    work = {
+        "chapters": [{"id": f"c{i}", "title": "目标章" if i == 37 else f"章{i}"} for i in range(50)],
+        "concepts": [{"id": f"k{i}", "title": f"概念{i}"} for i in range(10)],
+        "relations": [{"id": f"r{i}", "aId": f"k{i}", "bId": f"k{i+1}", "type": "关联"} for i in range(29)],
+        "nodes": [{"id": f"n{i}", "title": f"节点{i}"} for i in range(30)],
+        "materials": [{"id": f"m{i}", "title": f"资料{i}"} for i in range(30)],
+    }
+    chapter = read_chapter(work, "目标", None)
+    assert chapter["candidates_total"] == 50 and "已截断" not in chapter["candidates_note"]
+    assert {item["id"] for item in chapter["candidates"]} == {"c37"}
+    truncated = read_chapter(work, "不存在", None)
+    assert "已截断" in truncated["candidates_note"]
+    cards = read_setting_card(work, "完全没有", None)
+    assert cards["candidates_total"] == 39
+    assert {item["kind"] for item in cards["candidates"]} == {"concept", "relation"}
+    plan = read_plan_node(work, "目标", None)
+    assert plan["candidates_total"] == 30 and len(plan["candidates"]) == 20
+    material = read_material(work, "不存在", None)
+    assert material["candidates_total"] == 30 and "已截断" in material["candidates_note"]
+
+
+def test_paragraph_range_missing_reports_actual_count_not_chapter_catalog() -> None:
+    work = {"chapters": [{"id": "c", "title": "章", "text": "\n\n".join(f"段{i}" for i in range(3))}]}
+    result = read_chapter(work, "c", None, (9, 10))
+    assert result["found"] is False
+    assert result["paragraphs_total"] == 3
+    assert "实际有 3 段" in result["paragraphs_note"]
+    assert "candidates" not in result
+
+
+def test_read_timeline_entries_include_bounded_items_without_replacing_counts() -> None:
+    work = {
+        "timeNodes": [{"id": "t1", "kind": "point", "title": "时刻"}],
+        "chapters": [{"id": f"c{i}", "title": f"章{i}", "timePointId": "t1"} for i in range(150)],
+        "concepts": [{"id": f"k{i}", "title": f"概念{i}", "existsFrom": "t1"} for i in range(150)],
+        "relations": [], "nodes": [],
+    }
+    entry = read_timeline(work)["timeline"][0]
+    assert entry["counts"]["chapters"] == 150
+    assert len(entry["items"]["chapters"]) == 20
+    assert entry["items"]["chapters"][0] == {"id": "c0", "title": "章0"}
+    assert len(entry["items"]["cards"]) == 20
+
+
 def test_limits_apply_to_explicit_ranges_and_empty_half_open_range_is_valid() -> None:
     paragraphs = [f"段落{i}" for i in range(500)]
     work = {"chapters": [{"id": "long", "title": "长章", "text": "\n\n".join(paragraphs)}]}
