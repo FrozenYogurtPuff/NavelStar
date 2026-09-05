@@ -155,11 +155,18 @@ def read_timeline(
             "parent_id": node.get("parentId", node.get("parent_id")),
             "time": shape, "counts": _time_count(work, node_id), "items": items,
         }
-        truncated = [name for name, values in items.items() if len(values) >= CATALOG_LIMIT]
+        counts = entry["counts"]
+        item_totals = {
+            "chapters": counts["chapters"],
+            "plan_nodes": counts["plan_nodes"],
+            "card_changes": counts["cards_appear"] + counts["cards_end"] + counts["versions"],
+        }
+        truncated = [name for name, values in items.items()
+                     if item_totals[name] > CATALOG_LIMIT]
         if truncated:
             entry["items_note"] = "；".join(
-                f"{name} 共 {entry['counts'].get(name, len(values))} 项，仅显示前 {CATALOG_LIMIT} 项，已截断"
-                for name, values in items.items() if len(values) >= CATALOG_LIMIT
+                f"{name} 共 {item_totals[name]} 项，仅显示前 {CATALOG_LIMIT} 项，已截断"
+                for name in truncated
             )
         entries.append(entry)
     return {**_now(work, now_time_id), "found": True, "timeline": entries}
@@ -303,6 +310,8 @@ def _skip_detail(kind: str, reason: str, target: Mapping[str, Any],
                  payload: Mapping[str, Any], current: str | None) -> str:
     if kind.startswith("text."):
         if kind == "text.replace" and not isinstance(target.get("anchor"), str):
+            return "这一条的 anchor 或 text 不是文本，形状不认识"
+        if kind == "text.replace" and target.get("anchor") == "":
             return "这一条没说要改哪一句（anchor 是空的）"
         if kind == "text.replace" and not isinstance(payload.get("text"), str):
             return "这一条的 anchor 或 text 不是文本，形状不认识"
@@ -312,7 +321,7 @@ def _skip_detail(kind: str, reason: str, target: Mapping[str, Any],
             return "这一句在当前内容里不止一处，不敢替你挑"
         if reason == "missing":
             return "要改的那一句，叠到这里的时候已经找不到了"
-    if kind == "plan.node.body" and reason == "unrecognised":
+    if kind in {"plan.node.body", "card.description"} and reason == "unrecognised":
         return "这一条的 payload 里没有 description，形状不认识"
     return f"无法把这条提议叠到当前内容上：{reason}"
 
