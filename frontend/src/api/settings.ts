@@ -310,6 +310,16 @@ export async function saveProvider(body: ProviderBody): Promise<SettingsSave> {
 export const PROFILE_SWITCH_FAILED = "没能切换到这个档案——它可能刚被删掉了。";
 export const PROFILE_DELETE_FAILED = "没能删掉这个档案。";
 
+/**
+ * 改名失败时那两句。**和上面两条一样，是「后端在这一条路上给不给人话」决定的**：
+ *
+ * - 空白名后端回 400 `detail: "档案名称不能为空"`——那是一句人话，原样转给作者。
+ * - id 不存在后端回 404 `detail: "profile not found"`——那不是给人看的字，换成
+ *   这一侧的说法。
+ */
+export const PROFILE_RENAME_FAILED = "没能给这个档案改名。";
+export const PROFILE_RENAME_MISSING = "这个档案已经不在了——它可能刚在别处被删掉。";
+
 /** 切换只写 active 指针，不动任何一档的内容。 */
 export type ProfileSwitch = { ok: true } | { ok: false; reason: string };
 
@@ -342,6 +352,36 @@ export async function deleteProviderProfile(profileId: string): Promise<ProfileD
     return { ok: false, reason: stringOrNull(held?.reason) ?? PROFILE_DELETE_FAILED };
   }
   return { ok: true, activeProfile: stringOrNull(held.activeProfile) };
+}
+
+/** 改名只写 `name`，和切换一样不动那一档的任何内容。 */
+export type ProfileRename = { ok: true } | { ok: false; reason: string };
+
+/**
+ * 给一档改名。**走 `PATCH`，不走 `PUT /settings/provider`。**
+ *
+ * 那条 PUT 是**一次整写**：`baseUrl` / `apiKey` / `enabledModels` / `keyless` 全在
+ * 请求体里，只改个名字也得把其余四样原封不动地发一遍。发漏一样就是把作者的配置改
+ * 坏——最险的是 key：后端只有在 `apiKey is None` **且** baseUrl 没变时才留下磁盘上
+ * 那一把（`settings.py` 的 `same_base` 那一段），所以「顺手发个空串」或者「顺手发
+ * 一个从别处读来的 baseUrl」，作者的密钥就没了，而屏幕上只会显示改名成功。
+ *
+ * 后端这条路只碰 `name`（`settings.py rename_provider`），前端这一侧因此也只发
+ * `name`。**改名不是保存的一种**，别把两条路合并回去。
+ */
+export async function renameProviderProfile(
+  profileId: string,
+  name: string,
+): Promise<ProfileRename> {
+  const path = `/settings/provider/profiles/${encodeURIComponent(profileId)}`;
+  const answered = await request(path, "PATCH", { name });
+  if (!answered.ok) {
+    const missing = answered.failure.kind === "http_404";
+    return { ok: false, reason: missing ? PROFILE_RENAME_MISSING : answered.failure.detail };
+  }
+  return record(answered.payload)?.saved === true
+    ? { ok: true }
+    : { ok: false, reason: PROFILE_RENAME_FAILED };
 }
 
 /**

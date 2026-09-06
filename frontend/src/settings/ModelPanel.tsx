@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   deleteProviderProfile,
   fetchProviderModels,
+  renameProviderProfile,
   saveProvider,
   switchProviderProfile,
   type ModelSettings,
@@ -11,6 +12,7 @@ import {
   ACTIVE_PROFILE_FALLBACK_NOTE,
   activeProfileOf,
   apiKeyForProvider,
+  BLANK_PROFILE_NAME,
   KEY_NOT_NEEDED,
   keyPlaceholder,
   modelPool,
@@ -89,6 +91,17 @@ export function ModelPanel() {
   const [profileFailure, setProfileFailure] = useState<string | null>(null);
   /** 三条路都会发写请求。同一时间只许有一条在路上，否则两次删除会互相盖掉结果。 */
   const [switching, setSwitching] = useState(false);
+
+  /*
+    正在改名的是哪一档，以及作者这一次敲进去的那几个字。
+
+    **只存 id，不存那一档。** 屏幕上那个名字的真身在共用的那一份设置里，这里存的
+    只是「还没提交的输入」。把整档抄一份下来，改完之后列表上那几个字就来自这一侧
+    的副本而不是后端——同一份来源一旦分家，作者迟早会看到一个只在这个面板里改过名
+    的档案（D-2b 那个 bug 就是这么来的）。
+  */
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [draftName, setDraftName] = useState("");
 
   /*
     每读回来一份新的，草稿就跟着它重来一遍。
@@ -246,6 +259,50 @@ export function ModelPanel() {
   };
 
   /*
+    开始给一档改名。**这一步一个请求都不发**，也不碰当前是哪一档：作者点的是那一行
+    的「改名」，不是那一行的单选钮。
+  */
+  const startRename = (profileId: string, current: string) => {
+    if (switching) return;
+    setProfileFailure(null);
+    setRenaming(profileId);
+    setDraftName(current);
+  };
+
+  /*
+    把新名字写下去。
+
+    **走 `renameProviderProfile`（PATCH），不走 `save()`。** 那条是整写，只改名字也
+    得把 key、地址、启用池一起发一遍——理由写在 `api/settings.ts` 那个函数上面。
+
+    **不切档。** 改的是那一行的几个字，不是「作者现在用哪一档」：给另一档改个名就把
+    当前档案换掉，作者下一次保存写进去的是另一档的配置。
+
+    写成之后重新读**共用的那一份**。列表里那个名字、以及任何别处读这个名字的地方，
+    都在这一句之后跟着变，不用刷新页面；这一侧没有第二份名字可以更新。
+  */
+  const commitRename = async (profileId: string) => {
+    if (switching) return;
+    const name = draftName.trim();
+    if (name === "") {
+      // 前端这一道。后端的 400 是兜底，不是第一道——见 `BLANK_PROFILE_NAME`。
+      setProfileFailure(BLANK_PROFILE_NAME);
+      return;
+    }
+    setSwitching(true);
+    setProfileFailure(null);
+    const result = await renameProviderProfile(profileId, name);
+    if (result.ok) {
+      setRenaming(null);
+      await reloadModelSettings();
+    } else {
+      // 失败就留在编辑态：作者敲的那几个字还在框里，改一下就能再试一次。
+      setProfileFailure(result.reason);
+    }
+    setSwitching(false);
+  };
+
+  /*
     `keylessNow` 是这一次要写下去的那一位；不给就沿用**后端说的**那一位。
 
     「无需 key」的勾选框走的就是这条路：勾一下等于保存一次。**这一侧不留一份「我以为
@@ -331,45 +388,99 @@ export function ModelPanel() {
 
           <ul aria-label="服务商档案" className="space-y-1">
             {load.profiles.map((profile) => (
-              <li key={profile.id} className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-[#f5f1eb]">
-                <label className="flex min-w-0 flex-1 items-center gap-2 text-[13px] text-[#3f3934]">
-                  <input
-                    type="radio"
-                    /*
-                      **一组单选，不是一排「切换」按钮。** 「当前用的是哪一档」是一个
-                      单选的事实，作者一眼要能看出来；一排长得一样的按钮只能靠位置认。
-                      切档不带草稿：换的是一整档配置，下面那些框跟着新的一档重来。
-                    */
-                    name="provider-profile"
-                    checked={profile.id === load.activeProfile}
-                    onChange={() => void switchTo(profile.id)}
-                    disabled={switching}
-                  />
-                  <span className="truncate">{profile.name}</span>
-                  {/*
-                    §6.2：后端说它是回退挑的，就在**那一行旁边**说出来。挂在面板顶上
-                    的一句话作者读不出是哪一档，而这件事的全部内容就是「哪一档」。
-                  */}
-                  {profile.id === load.activeProfile && load.activeProfileFallback && (
-                    <span role="status" className="shrink-0 text-[12px] leading-4 text-[#9a5a00]">
-                      {ACTIVE_PROFILE_FALLBACK_NOTE}
-                    </span>
+              <li key={profile.id} className="rounded-lg px-2 py-1.5 hover:bg-[#f5f1eb]">
+                <div className="flex items-center gap-2">
+                  <label className="flex min-w-0 flex-1 items-center gap-2 text-[13px] text-[#3f3934]">
+                    <input
+                      type="radio"
+                      /*
+                        **一组单选，不是一排「切换」按钮。** 「当前用的是哪一档」是一个
+                        单选的事实，作者一眼要能看出来；一排长得一样的按钮只能靠位置认。
+                        切档不带草稿：换的是一整档配置，下面那些框跟着新的一档重来。
+                      */
+                      name="provider-profile"
+                      checked={profile.id === load.activeProfile}
+                      onChange={() => void switchTo(profile.id)}
+                      disabled={switching}
+                    />
+                    <span className="truncate">{profile.name}</span>
+                    {/*
+                      §6.2：后端说它是回退挑的，就在**那一行旁边**说出来。挂在面板顶上
+                      的一句话作者读不出是哪一档，而这件事的全部内容就是「哪一档」。
+                    */}
+                    {profile.id === load.activeProfile && load.activeProfileFallback && (
+                      <span role="status" className="shrink-0 text-[12px] leading-4 text-[#9a5a00]">
+                        {ACTIVE_PROFILE_FALLBACK_NOTE}
+                      </span>
+                    )}
+                  </label>
+                  {renaming !== profile.id && (
+                    <button
+                      type="button"
+                      onClick={() => startRename(profile.id, profile.name)}
+                      disabled={switching}
+                      /* 和「删除」同一条规矩：名字进可及名，不做成一排都叫「改名」。 */
+                      aria-label={`给档案「${profile.name}」改名`}
+                      className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-2 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#b5aca2]"
+                    >
+                      改名
+                    </button>
                   )}
-                </label>
-                <button
-                  type="button"
-                  onClick={() => void remove(profile.id)}
-                  disabled={switching}
-                  /*
-                    名字进按钮的可及名。**不许做成一排都叫「删除」**：那样测试只能
-                    `getAllByRole(...)[i]` 去点，而「第 i 个是哪一档」这件事源码单方面
-                    就能改掉——守卫等于没守。作者用读屏时听到的也是同一句话。
-                  */
-                  aria-label={`删掉档案「${profile.name}」`}
-                  className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-2 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#b5aca2]"
-                >
-                  删除
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => void remove(profile.id)}
+                    disabled={switching}
+                    /*
+                      名字进按钮的可及名。**不许做成一排都叫「删除」**：那样测试只能
+                      `getAllByRole(...)[i]` 去点，而「第 i 个是哪一档」这件事源码单方面
+                      就能改掉——守卫等于没守。作者用读屏时听到的也是同一句话。
+                    */
+                    aria-label={`删掉档案「${profile.name}」`}
+                    className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-2 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#b5aca2]"
+                  >
+                    删除
+                  </button>
+                </div>
+
+                {/*
+                  改名的框长在那一行**下面**，不是顶掉那一行。
+
+                  顶掉的话，改当前这一档的名字时那个单选钮会在编辑期间消失——屏幕上
+                  一时之间没有任何一档是选中的，而「现在用的是哪一档」恰恰是这个列表
+                  存在的理由。名字在上、框在下，两件事同时看得见。
+                */}
+                {renaming === profile.id && (
+                  <form
+                    className="mt-1.5 flex items-center gap-2"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void commitRename(profile.id);
+                    }}
+                  >
+                    <input
+                      value={draftName}
+                      onChange={(event) => setDraftName(event.target.value)}
+                      aria-label={`档案「${profile.name}」的新名字`}
+                      className="min-w-0 flex-1 rounded-lg border border-[#d8cfc4] bg-white px-2 py-1 text-[13px] text-[#3f3934] outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={switching}
+                      aria-label={`保存档案「${profile.name}」的新名字`}
+                      className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-2 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#b5aca2]"
+                    >
+                      保存
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRenaming(null)}
+                      aria-label={`放弃给档案「${profile.name}」改名`}
+                      className="shrink-0 rounded-lg px-2 py-1 text-[12px] text-[#8a8078] transition hover:text-[#5c554e]"
+                    >
+                      取消
+                    </button>
+                  </form>
+                )}
               </li>
             ))}
           </ul>

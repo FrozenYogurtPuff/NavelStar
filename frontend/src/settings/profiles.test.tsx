@@ -1,8 +1,9 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { PROFILE_RENAME_MISSING } from "../api/settings";
 import { AgentPicker } from "./AgentPicker";
 import { ModelPanel } from "./ModelPanel";
-import { ACTIVE_PROFILE_FALLBACK_NOTE, KEY_NOT_NEEDED } from "./panel";
+import { ACTIVE_PROFILE_FALLBACK_NOTE, BLANK_PROFILE_NAME, KEY_NOT_NEEDED } from "./panel";
 
 /**
  * provider 档案：切档、新建、删除，以及「无需 key」。
@@ -42,6 +43,14 @@ type Stored = {
 function json(body: unknown): Response {
   return new Response(JSON.stringify(body), {
     status: 200,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+/** 后端的 `HTTPException` 就长这样：一个状态码加一个 `detail`。 */
+function failed(status: number, detail: string): Response {
+  return new Response(JSON.stringify({ detail }), {
+    status,
     headers: { "Content-Type": "application/json" },
   });
 }
@@ -127,6 +136,24 @@ function statefulBackend(initial?: Partial<Stored>) {
         return json({ saved: true });
       }
 
+      /*
+        改名。**照后端 `settings.py rename_provider` 抄**：只写 `name`，那一档的
+        `baseUrl` / `apiKey` / `enabledModels` / `keyless` 一个字节都不碰。
+
+        桩子这一半也必须是真的：写成「改名顺手把整档重设一遍」的话，判据 1 那几条
+        逐字段断言测的就是桩子的脾气，而不是前端发了什么。
+      */
+      if (url.includes("/settings/provider/profiles/") && method === "PATCH") {
+        const id = decodeURIComponent(url.split("/settings/provider/profiles/")[1]);
+        const target = state.profiles.find((item) => item.id === id);
+        if (target === undefined) return failed(404, "profile not found");
+        const name = typeof body.name === "string" ? body.name : "";
+        // 后端那道兜底：空白名 400（`settings.py` 的 `if not name.strip()`）。
+        if (name.trim() === "") return failed(400, "档案名称不能为空");
+        target.name = name;
+        return json({ saved: true });
+      }
+
       if (url.includes("/settings/provider/profiles/") && method === "DELETE") {
         const id = decodeURIComponent(url.split("/settings/provider/profiles/")[1]);
         const at = state.profiles.findIndex((item) => item.id === id);
@@ -204,6 +231,24 @@ const options = () =>
 /** 按**名字**认那一档的单选钮。名字是作者屏幕上那几个字，不是数组下标。 */
 const profileRadio = (name: string | RegExp) => screen.getByRole("radio", { name });
 const keyInput = () => screen.getByLabelText("API key");
+
+/*
+  改名那三个控件，一样按名字认。**改名的入口和框都带着那一档的名字**，理由和「删除」
+  那一条一样：一排都叫「改名」的话，测试只能按位置去点，而改错一档的名字，作者在
+  列表里就再也认不出哪一档是哪一档了。
+*/
+const RENAMED = "OpenAI 备用号";
+const renameButton = (name: string) => screen.getByRole("button", { name: `给档案「${name}」改名` });
+const nameInput = (name: string) => screen.getByLabelText(`档案「${name}」的新名字`);
+const commitRename = (name: string) =>
+  screen.getByRole("button", { name: `保存档案「${name}」的新名字` });
+
+/** 那一档在**后端**上现在是什么样。判据 1 要逐字段看的就是它。 */
+function storedB(state: Stored) {
+  const found = state.profiles.find((item) => item.id === "profile-b");
+  if (found === undefined) throw new Error("profile-b 不在后端上了");
+  return found;
+}
 
 describe("判据 1：切换档案，选择器的选项跟着变，不刷新页面", () => {
   it("切到另一档 → 下拉里换成那一档的启用池", async () => {
@@ -513,6 +558,180 @@ describe("删掉一档", () => {
 
     expect(await screen.findByText("至少要留一个档案")).toBeInTheDocument();
     expect(profileRadio(OLLAMA)).toBeInTheDocument();
+  });
+});
+
+describe("给一档改名", () => {
+  it("改完名，那一档其余的字段逐个还是原来那样", async () => {
+    /*
+      **判据 1。** 改名走 `PATCH /settings/provider/profiles/{id}`，它只写 `name`。
+
+      证伪：把实现改成图省事走 `PUT /settings/provider`（那条是整写：地址、key、
+      启用池、keyless 四样全在请求体里），这一条必须红——最先红的是下面那句
+      `expect(after.baseUrl)`。红在哪里就是作者会丢掉什么：地址被清空、那把已经配好
+      的 key 跟着一起没了（后端只在 `apiKey is None` 且地址没变时才留下磁盘上那把）。
+    */
+    const { state } = statefulBackend();
+    renderBoth();
+
+    await waitFor(() => expect(profileRadio(OPENAI)).toBeInTheDocument());
+
+    fireEvent.click(renameButton(OPENAI));
+    fireEvent.change(nameInput(OPENAI), { target: { value: RENAMED } });
+    fireEvent.click(commitRename(OPENAI));
+
+    await waitFor(() => expect(screen.getByRole("radio", { name: RENAMED })).toBeInTheDocument());
+
+    const after = storedB(state);
+    expect(after.name).toBe(RENAMED);
+    expect(after.baseUrl).toBe("https://api.openai.com/v1");
+    expect(after.apiKey).toEqual({ configured: true, hint: "…1234" });
+    expect(after.enabledModels).toEqual(["qwen2.5-32b-instruct"]);
+    expect(after.availableModels).toEqual(["qwen2.5-32b-instruct"]);
+    expect(after.keyless).toBe(false);
+  });
+
+  it("整条路上只发一次 PATCH，请求体里只有名字", async () => {
+    /*
+      上面那条看的是**结果**，这一条看的是**发出去的东西**。两条都要：一个整写实现
+      要是恰好把每个字段都原样发了一遍，上面那条会绿——而它离改坏作者的配置只差一次
+      漏发。这里直接钉住「只有 name 这一个键」。
+    */
+    const { sent } = statefulBackend();
+    renderBoth();
+
+    await waitFor(() => expect(profileRadio(OPENAI)).toBeInTheDocument());
+    const before = sent.length;
+
+    fireEvent.click(renameButton(OPENAI));
+    fireEvent.change(nameInput(OPENAI), { target: { value: RENAMED } });
+    fireEvent.click(commitRename(OPENAI));
+
+    await waitFor(() => expect(screen.getByRole("radio", { name: RENAMED })).toBeInTheDocument());
+
+    expect(sent.slice(before)).toEqual([
+      {
+        method: "PATCH",
+        url: expect.stringContaining("/settings/provider/profiles/profile-b"),
+        body: { name: RENAMED },
+      },
+    ]);
+  });
+
+  it("改完不刷新页面，列表里那个名字当场就变了", async () => {
+    /*
+      **判据 3。** 新名字是从**共用的那一份**读回来的，不是这一侧留的副本：把
+      `commitRename` 里那句 `await reloadModelSettings()` 拿掉，这一条必须红——
+      屏幕上会一直是旧名字，直到作者整页刷新。那正是 D-2b 报上来的那个病。
+    */
+    statefulBackend();
+    renderBoth();
+
+    await waitFor(() => expect(profileRadio(OPENAI)).toBeInTheDocument());
+    const list = screen.getByRole("list", { name: "服务商档案" });
+
+    fireEvent.click(renameButton(OPENAI));
+    fireEvent.change(nameInput(OPENAI), { target: { value: RENAMED } });
+    fireEvent.click(commitRename(OPENAI));
+
+    await waitFor(() => expect(screen.getByRole("radio", { name: RENAMED })).toBeInTheDocument());
+    expect(screen.queryByRole("radio", { name: OPENAI })).toBeNull();
+    // 还是同一个 `<ul>`：中间没有整页刷新，也没有谁拿 `key` 把这一块重挂一遍。
+    expect(screen.getByRole("list", { name: "服务商档案" })).toBe(list);
+  });
+
+  it("改的是名字，不是「现在用哪一档」", async () => {
+    /*
+      给**另一档**改名，当前那一档不许动：改名顺手切档的话，作者下一次按「保存」
+      写进去的是另一档的地址和 key。
+    */
+    const { state, sent } = statefulBackend();
+    renderBoth();
+
+    await waitFor(() => expect(profileRadio(OLLAMA)).toBeChecked());
+
+    fireEvent.click(renameButton(OPENAI));
+    fireEvent.change(nameInput(OPENAI), { target: { value: RENAMED } });
+    fireEvent.click(commitRename(OPENAI));
+
+    await waitFor(() => expect(screen.getByRole("radio", { name: RENAMED })).toBeInTheDocument());
+
+    expect(profileRadio(OLLAMA)).toBeChecked();
+    expect(screen.getByRole("radio", { name: RENAMED })).not.toBeChecked();
+    expect(state.activeProfile).toBe("profile-a");
+    expect(sent.some((one) => one.url.endsWith("/settings/provider/active"))).toBe(false);
+  });
+
+  it("空白名在前端就被挡回去，一个请求都不发", async () => {
+    /*
+      **判据 2。** 后端那道 400 是兜底，不是第一道：让它飞一圈再弹回来，中间那一拍
+      屏幕上那一行就已经没有名字了。
+
+      证伪：把 `commitRename` 里 `if (name === "")` 那道闸门关掉，这一条必须红——
+      最先红的是紧跟在点击后面那句 `expect(sent.length).toBe(before)`（请求是在点击
+      那一拍里同步发出去的，发了就已经记在 `sent` 里）。
+
+      **这一侧只有这一道闸门**：不给「保存」按钮再加一个 `disabled={空名}`。两道
+      等价的闸门拆掉一道另一道还挡着，这条变异就会假绿。
+    */
+    const { state, sent } = statefulBackend();
+    renderBoth();
+
+    await waitFor(() => expect(profileRadio(OPENAI)).toBeInTheDocument());
+
+    fireEvent.click(renameButton(OPENAI));
+    fireEvent.change(nameInput(OPENAI), { target: { value: "   " } });
+    const before = sent.length;
+    fireEvent.click(commitRename(OPENAI));
+
+    expect(sent.length).toBe(before);
+    expect(screen.getByText(BLANK_PROFILE_NAME)).toBeInTheDocument();
+    expect(storedB(state).name).toBe(OPENAI);
+
+    // 反向·防假红：挡的是空名，不是所有名字。改一下就存得进去。
+    fireEvent.change(nameInput(OPENAI), { target: { value: RENAMED } });
+    fireEvent.click(commitRename(OPENAI));
+
+    await waitFor(() => expect(screen.getByRole("radio", { name: RENAMED })).toBeInTheDocument());
+    expect(storedB(state).name).toBe(RENAMED);
+  });
+
+  it("后端说这一档已经不在了，说的是人话，那一行不变", async () => {
+    /*
+      404 的 `detail` 是 `profile not found`，那不是给作者看的字。这一侧换成自己那
+      一句；空白名那条 400 的 `detail` 是人话，则原样转（后端已经分好了，前端不再
+      编第二套说法）。
+    */
+    const { state } = statefulBackend();
+    renderBoth();
+
+    await waitFor(() => expect(profileRadio(OPENAI)).toBeInTheDocument());
+
+    fireEvent.click(renameButton(OPENAI));
+    fireEvent.change(nameInput(OPENAI), { target: { value: RENAMED } });
+    // 另一个窗口刚把这一档删掉了；这一侧还没重新读过，屏幕上那一行还在。
+    state.profiles = state.profiles.filter((item) => item.id !== "profile-b");
+    fireEvent.click(commitRename(OPENAI));
+
+    expect(await screen.findByText(PROFILE_RENAME_MISSING)).toBeInTheDocument();
+    expect(screen.queryByText(/profile not found/)).toBeNull();
+    expect(profileRadio(OPENAI)).toBeInTheDocument();
+  });
+
+  it("按「取消」什么都没发生", async () => {
+    const { state, sent } = statefulBackend();
+    renderBoth();
+
+    await waitFor(() => expect(profileRadio(OPENAI)).toBeInTheDocument());
+
+    fireEvent.click(renameButton(OPENAI));
+    fireEvent.change(nameInput(OPENAI), { target: { value: RENAMED } });
+    const before = sent.length;
+    fireEvent.click(screen.getByRole("button", { name: `放弃给档案「${OPENAI}」改名` }));
+
+    expect(sent.length).toBe(before);
+    expect(screen.queryByLabelText(`档案「${OPENAI}」的新名字`)).toBeNull();
+    expect(storedB(state).name).toBe(OPENAI);
   });
 });
 
