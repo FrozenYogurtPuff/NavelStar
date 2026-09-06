@@ -357,6 +357,18 @@ def test_registered_description_tool_explains_target_shapes(seeded: Path, monkey
     assert '按 id 反查' in description
 
 
+def test_focus_mismatch_uses_collaboration_wording(seeded: Path, monkeypatch) -> None:
+    save_round(seeded, thread_id="focus-wording", round_id="first", focus={"id": "c1"},
+               user_message="q", context_text="", messages=[], tool_calls=[])
+    monkeypatch.setattr(agent_module, "configured_model", lambda: "unused")
+    response = TestClient(create_app(seeded)).post(
+        "/agent/chat", headers={"x-agent-thread-id": "focus-wording",
+        "x-agent-focus": json.dumps({"id": "c2"})},
+        content=json.dumps({"messages": [{"role": "user", "content": "q2"}]}).encode())
+    assert response.status_code == 409
+    assert response.json()["detail"] == "这条协作已钉在另一个焦点上"
+
+
 def test_dispatch_invalid_description_target_is_visible_and_recorded(seeded: Path, monkeypatch) -> None:
     model = TestModel(call_tools=["propose_description_change"])
 

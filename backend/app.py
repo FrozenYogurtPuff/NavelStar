@@ -556,7 +556,7 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             return await _agent.dispatch(request, str(selected), thread_id=thread_id,
                                          now_time_id=now_time_id, focus=focus)
         except ThreadFocusConflictError as exc:
-            raise HTTPException(status_code=409, detail="这条协作脉络已钉在另一个焦点上") from exc
+            raise HTTPException(status_code=409, detail="这条协作已钉在另一个焦点上") from exc
         except InvalidCollaborationHistoryError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
