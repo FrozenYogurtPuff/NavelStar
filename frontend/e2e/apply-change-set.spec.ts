@@ -128,9 +128,17 @@ test("在浏览器里点「应用」，磁盘上多出的那个点存的是应�
     threadId: `chapter:${encodeURIComponent(chapter.id)}`,
   });
 
-  // ⑤ 回到创作，打开「变更清单」，点作者看得见的那三个字。
+  // ⑤ 回到创作。侧边栏的三格页签换成折叠段落之后，「变更清单」默认就是摊开的，
+  //    那个标题条是 toggle 而不是选中——照旧点它一下等于把这一格收起来。这里改成
+  //    先确认它本来就摊着，再收一次、摊一次：这一格靠重挂才会重新去拉（裁决 Q3），
+  //    走完这一趟才算真的确认「重新摊开」把清单又拉了回来。
   await page.getByRole("button", { name: "创作" }).click();
-  await page.getByRole("button", { name: "变更清单" }).click();
+  const changeList = page.getByRole("button", { name: "变更清单" });
+  await expect(changeList).toHaveAttribute("aria-expanded", "true");
+  await changeList.click();
+  await expect(changeList).toHaveAttribute("aria-expanded", "false");
+  await changeList.click();
+  await expect(changeList).toHaveAttribute("aria-expanded", "true");
   const apply = page.getByRole("button", { name: "应用", exact: true });
   await expect(apply).toBeVisible();
   await apply.click();
