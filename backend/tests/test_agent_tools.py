@@ -24,6 +24,29 @@ def test_card_existence_proposal_does_not_cache_impact_counts(seeded) -> None:
     assert "count" not in item
 
 
+def test_read_chapter_accepts_exact_title_and_resolves_id(seeded) -> None:
+    result = read_chapter(load_work(seeded), "第一章 入司", None)
+    assert result["found"] is True
+    assert result["chapter_id"] == "c1"
+
+
+def test_read_chapter_duplicate_title_is_ambiguous_with_ids(seeded) -> None:
+    work = load_work(seeded)
+    work["chapters"].append({"id": "duplicate", "title": "第一章 入司", "text": ""})
+    result = read_chapter(work, "第一章 入司", None)
+    assert result["ambiguous"] is True
+    assert {item["id"] for item in result["candidates"]} == {"c1", "duplicate"}
+
+
+def test_read_chapter_prefers_id_over_title(seeded) -> None:
+    work = load_work(seeded)
+    work["chapters"].append({"id": "第一章 入司", "title": "别的章", "text": "别的内容"})
+    result = read_chapter(work, "第一章 入司", None)
+    assert result["found"] is True
+    assert result["chapter_id"] == "第一章 入司"
+    assert result["chapter_title"] == "别的章"
+
+
 def _assert_no_snapshots(value: object) -> None:
     if isinstance(value, dict):
         assert "snapshots" not in value

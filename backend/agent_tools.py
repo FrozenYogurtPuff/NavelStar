@@ -19,9 +19,10 @@ from .change_set import (
     resolve_target,
 )
 from .change_transform import TransformSkip, transform
-from .structural_change import merge as merge_structural
+from .context_list import build_context_list
 from .projection import _time_nodes, point_rank, point_ranks, project, standing_at, version_at
 from .storage import load_work
+from .structural_change import merge as merge_structural
 
 
 def _time_shape(work: Mapping[str, Any], time_id: str | None) -> dict[str, Any]:
@@ -446,19 +447,30 @@ def read_chapter(
     work: Mapping[str, Any], chapter_id: str, now_time_id: str | None,
     paragraph_range: tuple[int, int] | None = None, package: str | None = None, thread_id: str | None = None,
 ) -> dict[str, Any]:
-    """Read a chapter, optionally returning a half-open paragraph range."""
+    """Read a chapter by id, or by exact title when no id is available."""
     work, view = _merged_work(work, package, thread_id)
-    chapter = next((item for item in _items(work, "chapters") if item.get("id") == chapter_id), None)
+    chapters = _items(work, "chapters")
+    chapter = next((item for item in chapters if item.get("id") == chapter_id), None)
+    if chapter is None:
+        matches = [item for item in chapters if item.get("title") == chapter_id]
+        if len(matches) > 1:
+            return _ambiguous(
+                f"章节「{chapter_id}」",
+                [{"id": item.get("id"), "title": item.get("title", "")} for item in matches],
+                work, now_time_id, view,
+            )
+        chapter = matches[0] if matches else None
     if chapter is None:
         result = _not_found(f"章节「{chapter_id}」", work, now_time_id,
                             ("chapters",), chapter_id)
         result["view"] = view
         return result
+    resolved_chapter_id = str(chapter.get("id"))
     referenced: dict[str, dict[str, Any]] = {}
     for node in _items(work, "nodes"):
         for ref in node.get("textRefs", node.get("text_refs", [])):
             for endpoint in (ref.get("from"), ref.get("to"), ref.get("from_"), ref.get("to_")):
-                if isinstance(endpoint, Mapping) and endpoint.get("chapterId", endpoint.get("chapter_id")) == chapter_id:
+                if isinstance(endpoint, Mapping) and endpoint.get("chapterId", endpoint.get("chapter_id")) == resolved_chapter_id:
                     referenced[str(node.get("id"))] = {"id": node.get("id"), "title": node.get("title", "")}
     referenced_list, referenced_total, _, _ = _bounded(list(referenced.values()))
     paragraphs = _paragraphs(str(chapter.get("text", "")))
@@ -481,7 +493,7 @@ def read_chapter(
         selected = selected[:MAX_CHAPTER_PARAGRAPHS]
         range_value = {"start": start, "end": start + len(selected)}
     return {
-        **_now(work, now_time_id), "found": True, "chapter_id": chapter_id,
+        **_now(work, now_time_id), "found": True, "chapter_id": resolved_chapter_id,
         "chapter_title": chapter.get("title", ""),
         "time": _time_shape_from(work, chapter, "timePointId", "time_point_id"),
         "paragraph_range": range_value, "total": len(paragraphs), "paragraphs": selected,
@@ -510,6 +522,40 @@ def _ambiguous(
     if view is not None:
         result["view"] = view
     return result
+
+
+def read_context_list(
+    work: Mapping[str, Any], chapter_id: str, beat_id: str | None = None,
+    selection: str | None = None, at: str | None = None,
+) -> dict[str, Any]:
+    """按焦点和此刻重算本轮上下文清单；word budget 与 cap 由宿主控制。"""
+    focus = {"at": {"chapterId": chapter_id, "beatId": beat_id}}
+    if selection is not None:
+        focus["selection"] = selection
+    return build_context_list(work, focus, at)
+
+
+def read_card_versions(
+    work: Mapping[str, Any], title_or_id: str, at_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    """读取一张设定卡在指定时刻的多版本及其三态投影。"""
+    matches = [(kind, card) for kind, card in _cards(work) if card.get("id") == title_or_id]
+    if not matches:
+        matches = [(kind, card) for kind, card in _cards(work) if card.get("title") == title_or_id]
+    if len(matches) != 1:
+        return {"found": False, "message": f"设定卡「{title_or_id}」不存在或不唯一"}
+    kind, card = matches[0]
+    snapshots = card.get("snapshots", {}) or {}
+    ids = at_ids if at_ids is not None else list(snapshots)
+    nodes = {n.get("id"): n for n in _time_nodes(work) if n.get("kind") == "point"}
+    versions = []
+    for time_id in ids:
+        if time_id not in nodes:
+            continue
+        versions.append({"at": _time_shape(work, time_id), "projection": project(work, card, time_id)})
+    if at_ids is None:
+        versions.insert(0, {"at": _time_shape(work, None), "projection": project(work, card, None)})
+    return {"found": True, "kind": kind, "id": card.get("id"), "title": card.get("title", ""), "versions": versions}
 
 
 def read_setting_card(
