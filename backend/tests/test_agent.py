@@ -520,18 +520,38 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
 def test_every_registered_tool_has_a_model_visible_docstring() -> None:
     class Registry:
         def __init__(self) -> None:
-            self.functions: list[Any] = []
+            self.functions: list[tuple[str, Any]] = []
 
         def tool(self, function: Any, *, name: str) -> None:
-            self.functions.append(function)
+            self.functions.append((name, function))
 
     registry = Registry()
     agent_module._register_tools(registry)
     assert registry.functions
-    for function in registry.functions:
+    for name, function in registry.functions:
         tree = ast.parse(inspect.getsource(function))
         function_node = next(node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)))
-        assert ast.get_docstring(function_node), f"工具 {function.__name__} 没有模型可见说明书"
+        assert ast.get_docstring(function_node), f"工具 {name} 没有模型可见说明书"
+
+
+def test_every_registered_tool_has_a_distinct_description() -> None:
+    class Registry:
+        def __init__(self) -> None:
+            self.descriptions: list[tuple[str, str]] = []
+
+        def tool(self, function: Any, *, name: str) -> None:
+            self.descriptions.append((name, inspect.getdoc(function) or ""))
+
+    registry = Registry()
+    agent_module._register_tools(registry)
+    descriptions = registry.descriptions
+    assert len(descriptions) == len({description for _, description in descriptions}), (
+        "重复工具说明：" + ", ".join(
+            f"{left}={right}" for index, (left, description) in enumerate(descriptions)
+            for right, other in descriptions[index + 1:]
+            if description == other
+        )
+    )
 
 
 def test_agent_tool_parameter_contract_comes_from_model_schema(seeded: Path, monkeypatch) -> None:
@@ -556,6 +576,68 @@ def test_agent_tool_parameter_contract_catches_m4b_args_drift(seeded: Path) -> N
         )
         function(SimpleNamespace(deps=deps), **arguments)  # type: ignore[arg-type]
         assert list(deps.tool_calls[-1]["arguments"]) == contract[name]
+
+
+async def _capture_dispatch_messages(
+    package: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    context_text: str,
+    focus: dict[str, str],
+) -> str:
+    observed: dict[str, object] = {}
+
+    async def stream_function(messages, _agent_info):
+        observed["messages"] = messages
+        yield "回答"
+
+    monkeypatch.setattr(agent_module, "configured_model", lambda: __import__(
+        "pydantic_ai.models.function", fromlist=["FunctionModel"]
+    ).FunctionModel(stream_function=stream_function))
+    body = json.dumps({
+        "threadId": "focus-thread", "runId": "focus-run",
+        "messages": [{"id": "real-u", "role": "user", "content": "真实提问"}],
+        "tools": [], "context": [], "forwardedProps": {"contextText": context_text},
+    }, ensure_ascii=False).encode()
+    received = False
+
+    async def receive():
+        nonlocal received
+        if not received:
+            received = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        await asyncio.sleep(3600)
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    from starlette.requests import Request
+    request = Request({"type": "http", "method": "POST", "path": "/agent/chat",
+                       "headers": [], "query_string": b""}, receive)
+    response = await agent_module.dispatch(
+        request, str(package), thread_id="focus-thread", now_time_id="t1", focus=focus,
+    )
+    async for _ in response.body_iterator:
+        pass
+    return repr(observed["messages"])
+
+
+def test_dispatch_instructions_include_focus_kind_and_id_with_context(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rendered = asyncio.run(_capture_dispatch_messages(
+        seeded, monkeypatch, context_text="作者确认清单", focus={"kind": "chapter", "id": "c1"},
+    ))
+    assert "chapter" in rendered
+    assert "c1" in rendered
+
+
+def test_dispatch_instructions_include_focus_kind_and_id_without_context(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rendered = asyncio.run(_capture_dispatch_messages(
+        seeded, monkeypatch, context_text="", focus={"kind": "chapter", "id": "c1"},
+    ))
+    assert "chapter" in rendered
+    assert "c1" in rendered
 
 
 def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: Path, monkeypatch) -> None:
