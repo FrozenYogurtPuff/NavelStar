@@ -33,12 +33,13 @@ def _fake(texts, model, profile):
     return [[1.0, 0.0] if "match" in text else [0.0, 1.0] for text in texts]
 
 
-def test_floor_and_unknown_model_calibration(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config")); package = _package(tmp_path); _configure(tmp_path, package)
+def test_unknown_model_calibration_warning_is_retained_with_hits(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config")); package = _package(tmp_path); _configure(tmp_path, package, model="un-calibrated-model")
     asyncio.run(rebuild_index(package, _fake))
     result = asyncio.run(semantic_search(package, "match", 50, _fake))
-    assert result["available"] is True and result["calibrated"] is True
+    assert result["available"] is True and result["calibrated"] is False
     assert result["hits"]
+    assert result["reason"] == "这个 Embedding 模型我没校准过，下面是最接近的几段，可能都不相关"
 
 
 def test_semantic_route_provider_failure_returns_200(tmp_path: Path, monkeypatch) -> None:

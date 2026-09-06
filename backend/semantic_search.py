@@ -95,6 +95,9 @@ async def semantic_search(
             key = (hit["kind"], hit["id"], hit["field"])
             if key not in best or score > best[key][1]: best[key] = (hit, score)
         hits = [x[0] for x in sorted(best.values(), key=lambda x: (-x[1], x[0]["kind"], x[0]["id"], x[0]["field"] ))]
-        base.update(available=True, reason=None, truncated=len(hits)>limit, hits=hits[:limit]); return base
+        base.update(available=True, truncated=len(hits)>limit, hits=hits[:limit])
+        if floor is not None:
+            base["reason"] = None
+        return base
     except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:  # provider failures are local to semantic search
         base["reason"] = str(exc); return base
