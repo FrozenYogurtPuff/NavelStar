@@ -76,6 +76,45 @@ function overrideWith(title: string) {
   fireEvent.click(within(dialog).getByRole("button", { name: `选择 ${title}` }));
 }
 
+/**
+ * 创作页侧边栏三段自上而下的次序：协作 → 变更清单 → 正在参考。
+ *
+ * **这是个决定，不是巧合。** 上下两头是作者定的（原话：「协作放在上面，正在参考放在
+ * 下面」）；中间那格是调度端定的，理由是三段连起来读成一句话——说了什么 → 提出了什么
+ * → 依据是什么。作者要改中间那格，是 `VariantAWrite.tsx` 里 `sections` 数组挪一项
+ * 的事；这一条在这里，是为了让那一挪成为一次**明写出来的改动**，而不是谁顺手调了个
+ * 顺序、1478 条照样全绿。
+ *
+ * 认段落靠 `section > button[aria-expanded]` 这条直属链：侧边栏里带开合状态的按钮
+ * 不止标题条一种（「协作」那一段身体里的 `CollabThread` 自己也有），所以不能只按
+ * `aria-expanded` 泛筛。次序读的是文档序，也就是作者从上往下看见的那个顺序。
+ *
+ * 世界观页与故事计划页两屏不在作者这句话的范围内，各自的段落次序另说，这一条只管
+ * 创作页。
+ */
+describe("创作页侧边栏 · 段落次序", () => {
+  it("自上而下是协作、变更清单、正在参考", () => {
+    openWrite();
+
+    const sidebar = screen.getByRole("complementary", { name: "统一侧边栏" });
+    const headers = Array.from(
+      sidebar.querySelectorAll<HTMLElement>(
+        ":scope > div > section > button[aria-expanded]",
+      ),
+    );
+
+    // 标题条的可访问名是标题 + 提示 + 角标连起来的一整串，所以按标题**那一个节点**
+    // 取字。取不到就当场抛：哪一段被改了名要在这里炸出来，不许退化成「随便比个还在
+    // 的字」。
+    const titles = headers.map(
+      (header) =>
+        within(header).getByText(/^(协作|变更清单|正在参考)$/).textContent,
+    );
+
+    expect(titles).toEqual(["协作", "变更清单", "正在参考"]);
+  });
+});
+
 describe("current story time badge", () => {
   it("names the time for the chapter the author is in", () => {
     openWrite();
