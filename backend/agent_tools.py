@@ -524,6 +524,26 @@ def _ambiguous(
     return result
 
 
+def _tool_context_list_shape(result: dict[str, Any]) -> dict[str, Any]:
+    """Expose only identifiers that the registered read tools can consume."""
+    normalized = copy.deepcopy(result)
+    tool_id_keys = {
+        "card": "cardId",
+        "chapter": "chapterId",
+        "material": "materialId",
+        "plan": "nodeId",
+    }
+    for section in normalized.get("sections", []):
+        for entry in section.get("entries", []):
+            detail = entry.get("detail", {})
+            tool_id_key = tool_id_keys.get(detail.get("kind"))
+            if tool_id_key is None:
+                entry.pop("id", None)
+            else:
+                entry["id"] = detail[tool_id_key]
+    return normalized
+
+
 def read_context_list(
     work: Mapping[str, Any], chapter_id: str, beat_id: str | None = None,
     selection: str | None = None, at: str | None = None,
@@ -532,7 +552,7 @@ def read_context_list(
     focus = {"at": {"chapterId": chapter_id, "beatId": beat_id}}
     if selection is not None:
         focus["selection"] = selection
-    return build_context_list(work, focus, at)
+    return _tool_context_list_shape(build_context_list(work, focus, at))
 
 
 def read_card_versions(

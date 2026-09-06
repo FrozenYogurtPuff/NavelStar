@@ -3,7 +3,14 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from backend.agent_tools import read_card_versions, read_context_list
+from backend.agent_tools import (
+    read_card_versions,
+    read_chapter,
+    read_context_list,
+    read_material,
+    read_plan_node,
+    read_setting_card,
+)
 from backend.context_list import build_context_list
 
 ROOT = Path(__file__).parents[2]
@@ -31,7 +38,49 @@ def test_context_list_tool_flattens_focus_arguments() -> None:
         case["focus"].get("selection"),
         case["now"],
     )
-    assert actual == case["expect"]
+    expected = build_context_list(GOLDEN["work"], case["focus"], case["now"])
+
+    def without_entry_ids(result: dict) -> dict:
+        result = json.loads(json.dumps(result))
+        for section in result["sections"]:
+            for entry in section["entries"]:
+                entry.pop("id", None)
+        return result
+
+    assert without_entry_ids(actual) == without_entry_ids(expected)
+
+
+def test_context_list_tool_ids_are_consumable_by_read_tools() -> None:
+    checked = 0
+    for case in GOLDEN["cases"]:
+        result = read_context_list(
+            GOLDEN["work"],
+            case["focus"]["at"]["chapterId"],
+            case["focus"]["at"]["beatId"],
+            case["focus"].get("selection"),
+            case["now"],
+        )
+        for section in result["sections"]:
+            for entry in section["entries"]:
+                detail = entry.get("detail", {})
+                kind = detail.get("kind")
+                if kind == "card":
+                    observed = read_setting_card(GOLDEN["work"], entry["id"], case["now"])
+                    assert observed["found"] is True, (case["id"], entry)
+                elif kind == "plan":
+                    observed = read_plan_node(GOLDEN["work"], entry["id"], case["now"])
+                    assert observed["found"] is True, (case["id"], entry)
+                elif kind == "material":
+                    observed = read_material(GOLDEN["work"], entry["id"], case["now"])
+                    assert observed["found"] is True, (case["id"], entry)
+                elif kind == "chapter":
+                    observed = read_chapter(GOLDEN["work"], entry["id"], case["now"])
+                    assert observed["found"] is True, (case["id"], entry)
+                else:
+                    assert "id" not in entry, (case["id"], entry)
+                    continue
+                checked += 1
+    assert checked > 0
 
 
 def test_read_card_versions_defaults_to_changed_moments() -> None:
