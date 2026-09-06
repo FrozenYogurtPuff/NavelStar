@@ -8,10 +8,11 @@ import logging
 import sqlite3
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import Field, model_validator
 from starlette.background import BackgroundTask
 
@@ -55,6 +56,7 @@ from .history import (
     restore_version,
 )
 from .manuscript import DuplicateIdError, create_chapter
+from .manuscript_export import export_manuscript_text
 from .materials import (
     MaterialConstraintError,
     create_material,
@@ -446,6 +448,19 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         return JSONResponse(
             status_code=422, content={"error": "invalid_package", "detail": str(exc)}
         )
+
+    @app.get("/export/manuscript", response_model=None)
+    def export_current_manuscript(package: str | None = None) -> Response:
+        selected = selected_package(package)
+        work = load_work(selected)
+        content = export_manuscript_text(work)
+        filename = f"{work['title']}.txt"
+        ascii_filename = "manuscript.txt"
+        disposition = (
+            f'attachment; filename="{ascii_filename}"; '
+            f"filename*=UTF-8''{quote(filename)}"
+        )
+        return Response(content=content, media_type="text/plain", headers={"Content-Disposition": disposition})
 
     @app.get("/packages/export", response_model=None)
     def export_current_package(package: str | None = None) -> FileResponse:
