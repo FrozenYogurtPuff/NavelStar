@@ -355,7 +355,7 @@ def test_agent_threads_list_includes_empty_sorted_and_truncated(seeded: Path) ->
     assert [item["threadId"] for item in result] == ["C", "A", "B"]
     item_a = next(item for item in result if item["threadId"] == "A")
     assert item_a["roundCount"] == 2
-    assert item_a["firstMessage"] == "最早消息" + "x" * 195
+    assert item_a["firstMessage"] == "最早消息" + "x" * 196
     assert len(item_a["firstMessage"]) == 200
     assert next(item for item in result if item["threadId"] == "C")["firstMessage"] is None
 
