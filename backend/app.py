@@ -111,6 +111,8 @@ from .response_models import (
     RevisionResponse,
     SearchResults,
     SettingsSavedResponse,
+    TxtImportResponse,
+    TxtPreviewResponse,
     Work,
 )
 from .search import DEFAULT_SEARCH_LIMIT, MAX_SEARCH_RESULTS, search_work
@@ -133,6 +135,7 @@ from .timeline import (
     time_node_impact,
     update_time_node,
 )
+from .txt_import import import_manuscript, split_manuscript
 
 
 class TextBody(StrictRequest):
@@ -236,6 +239,11 @@ class AgentSettingsBody(StrictRequest):
 
 class EmbeddingSettingsBody(StrictRequest):
     model: str | None = None
+
+
+class ManuscriptImportBody(StrictRequest):
+    text: str
+    overrides: dict[int, Literal["volume", "chapter", "prose"]] = Field(default_factory=dict)
 
 
 class WorkPatch(StrictRequest):
@@ -496,6 +504,16 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
 
         payload = b"".join([chunk async for chunk in request.stream()])
         return import_package(str(selected_package(package)), payload)
+
+    @app.post("/import/manuscript/preview", response_model=None, responses={200: {"model": TxtPreviewResponse}})
+    def preview_manuscript(body: ManuscriptImportBody) -> dict[str, Any]:
+        return split_manuscript(body.text, body.overrides)
+
+    @app.post("/import/manuscript", response_model=None, responses={200: {"model": TxtImportResponse}})
+    def import_manuscript_route(body: ManuscriptImportBody, package: str | None = None) -> dict[str, Any]:
+        target = str(selected_package(package))
+        before_import(target)
+        return import_manuscript(target, body.text, body.overrides)
 
     @app.get("/settings/model", response_model=None, responses={200: {"model": ModelSettingsResponse}})
     def get_model_settings(package: str | None = None) -> dict[str, Any]:

@@ -1,0 +1,1638 @@
+{
+  "cases": {
+    "A": {
+      "text": "第一卷 青绫\n第一章 入司\n他在卯时三刻推开司门。\n第二章 点卯\n老鸦坐在门房里。\n第二卷 长街\n第三章 夜奔\n那一夜他跑了很久。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "第一卷 青绫"
+        },
+        {
+          "line": 2,
+          "raw": "第一章 入司"
+        },
+        {
+          "line": 3,
+          "raw": "他在卯时三刻推开司门。"
+        },
+        {
+          "line": 4,
+          "raw": "第二章 点卯"
+        },
+        {
+          "line": 5,
+          "raw": "老鸦坐在门房里。"
+        },
+        {
+          "line": 6,
+          "raw": "第二卷 长街"
+        },
+        {
+          "line": 7,
+          "raw": "第三章 夜奔"
+        },
+        {
+          "line": 8,
+          "raw": "那一夜他跑了很久。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "volume"
+        },
+        {
+          "line": 2,
+          "kind": "chapter"
+        },
+        {
+          "line": 3,
+          "kind": "prose"
+        },
+        {
+          "line": 4,
+          "kind": "chapter"
+        },
+        {
+          "line": 5,
+          "kind": "prose"
+        },
+        {
+          "line": 6,
+          "kind": "volume"
+        },
+        {
+          "line": 7,
+          "kind": "chapter"
+        },
+        {
+          "line": 8,
+          "kind": "prose"
+        }
+      ]
+    },
+    "B": {
+      "text": "第一章入司\n正文内容很短。\n第二章点卯\n正文内容继续。\n第三章夜奔\n正文内容收尾。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "第一章入司"
+        },
+        {
+          "line": 2,
+          "raw": "正文内容很短。"
+        },
+        {
+          "line": 3,
+          "raw": "第二章点卯"
+        },
+        {
+          "line": 4,
+          "raw": "正文内容继续。"
+        },
+        {
+          "line": 5,
+          "raw": "第三章夜奔"
+        },
+        {
+          "line": 6,
+          "raw": "正文内容收尾。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "chapter"
+        },
+        {
+          "line": 2,
+          "kind": "prose"
+        },
+        {
+          "line": 3,
+          "kind": "chapter"
+        },
+        {
+          "line": 4,
+          "kind": "prose"
+        },
+        {
+          "line": 5,
+          "kind": "chapter"
+        },
+        {
+          "line": 6,
+          "kind": "prose"
+        }
+      ]
+    },
+    "C": {
+      "text": "楔子\n楔子正文。\n第一章 入司\n第一章正文。\n第二章 点卯\n第二章正文。\n番外一 老鸦的旧事\n番外正文。\n尾声\n尾声正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "楔子"
+        },
+        {
+          "line": 2,
+          "raw": "楔子正文。"
+        },
+        {
+          "line": 3,
+          "raw": "第一章 入司"
+        },
+        {
+          "line": 4,
+          "raw": "第一章正文。"
+        },
+        {
+          "line": 5,
+          "raw": "第二章 点卯"
+        },
+        {
+          "line": 6,
+          "raw": "第二章正文。"
+        },
+        {
+          "line": 7,
+          "raw": "番外一 老鸦的旧事"
+        },
+        {
+          "line": 8,
+          "raw": "番外正文。"
+        },
+        {
+          "line": 9,
+          "raw": "尾声"
+        },
+        {
+          "line": 10,
+          "raw": "尾声正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "prose"
+        },
+        {
+          "line": 2,
+          "kind": "prose"
+        },
+        {
+          "line": 3,
+          "kind": "chapter"
+        },
+        {
+          "line": 4,
+          "kind": "prose"
+        },
+        {
+          "line": 5,
+          "kind": "chapter"
+        },
+        {
+          "line": 6,
+          "kind": "prose"
+        },
+        {
+          "line": 7,
+          "kind": "chapter"
+        },
+        {
+          "line": 8,
+          "kind": "prose"
+        },
+        {
+          "line": 9,
+          "kind": "prose"
+        },
+        {
+          "line": 10,
+          "kind": "prose"
+        }
+      ]
+    },
+    "D": {
+      "text": "卷一 青绫\n第一章 入司\n正文。\n卷二 长街\n第一章 夜奔\n正文。\n第二章 归司\n正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "卷一 青绫"
+        },
+        {
+          "line": 2,
+          "raw": "第一章 入司"
+        },
+        {
+          "line": 3,
+          "raw": "正文。"
+        },
+        {
+          "line": 4,
+          "raw": "卷二 长街"
+        },
+        {
+          "line": 5,
+          "raw": "第一章 夜奔"
+        },
+        {
+          "line": 6,
+          "raw": "正文。"
+        },
+        {
+          "line": 7,
+          "raw": "第二章 归司"
+        },
+        {
+          "line": 8,
+          "raw": "正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "volume"
+        },
+        {
+          "line": 2,
+          "kind": "chapter"
+        },
+        {
+          "line": 3,
+          "kind": "prose"
+        },
+        {
+          "line": 4,
+          "kind": "volume"
+        },
+        {
+          "line": 5,
+          "kind": "prose"
+        },
+        {
+          "line": 6,
+          "kind": "prose"
+        },
+        {
+          "line": 7,
+          "kind": "chapter"
+        },
+        {
+          "line": 8,
+          "kind": "prose"
+        }
+      ]
+    },
+    "E": {
+      "text": "第一章 入司\n第一集团军开进长街，尘土漫天。\n第二天，沈砚起得很早。\n第三个人影从长街尽头走来。\n第二章 点卯\n第一章的内容他反复读了很多遍\n第三章 夜奔\n正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "第一章 入司"
+        },
+        {
+          "line": 2,
+          "raw": "第一集团军开进长街，尘土漫天。"
+        },
+        {
+          "line": 3,
+          "raw": "第二天，沈砚起得很早。"
+        },
+        {
+          "line": 4,
+          "raw": "第三个人影从长街尽头走来。"
+        },
+        {
+          "line": 5,
+          "raw": "第二章 点卯"
+        },
+        {
+          "line": 6,
+          "raw": "第一章的内容他反复读了很多遍"
+        },
+        {
+          "line": 7,
+          "raw": "第三章 夜奔"
+        },
+        {
+          "line": 8,
+          "raw": "正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "chapter"
+        },
+        {
+          "line": 2,
+          "kind": "prose"
+        },
+        {
+          "line": 3,
+          "kind": "prose"
+        },
+        {
+          "line": 4,
+          "kind": "prose"
+        },
+        {
+          "line": 5,
+          "kind": "chapter"
+        },
+        {
+          "line": 6,
+          "kind": "prose"
+        },
+        {
+          "line": 7,
+          "kind": "chapter"
+        },
+        {
+          "line": 8,
+          "kind": "prose"
+        }
+      ]
+    },
+    "F": {
+      "text": "第一章 入司：卯时三刻\n正文。\n第二章 点卯（上）\n正文。\n第三章 点卯（下）\n正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "第一章 入司：卯时三刻"
+        },
+        {
+          "line": 2,
+          "raw": "正文。"
+        },
+        {
+          "line": 3,
+          "raw": "第二章 点卯（上）"
+        },
+        {
+          "line": 4,
+          "raw": "正文。"
+        },
+        {
+          "line": 5,
+          "raw": "第三章 点卯（下）"
+        },
+        {
+          "line": 6,
+          "raw": "正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "chapter"
+        },
+        {
+          "line": 2,
+          "kind": "prose"
+        },
+        {
+          "line": 3,
+          "kind": "chapter"
+        },
+        {
+          "line": 4,
+          "kind": "prose"
+        },
+        {
+          "line": 5,
+          "kind": "chapter"
+        },
+        {
+          "line": 6,
+          "kind": "prose"
+        }
+      ]
+    },
+    "G": {
+      "text": "正文 第1章 入司\n正文。\n===========\n正文 第２章 点卯\n正文。\n第3章 夜奔\n正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "正文 第1章 入司"
+        },
+        {
+          "line": 2,
+          "raw": "正文。"
+        },
+        {
+          "line": 3,
+          "raw": "==========="
+        },
+        {
+          "line": 4,
+          "raw": "正文 第２章 点卯"
+        },
+        {
+          "line": 5,
+          "raw": "正文。"
+        },
+        {
+          "line": 6,
+          "raw": "第3章 夜奔"
+        },
+        {
+          "line": 7,
+          "raw": "正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "chapter"
+        },
+        {
+          "line": 2,
+          "kind": "prose"
+        },
+        {
+          "line": 3,
+          "kind": "prose"
+        },
+        {
+          "line": 4,
+          "kind": "chapter"
+        },
+        {
+          "line": 5,
+          "kind": "prose"
+        },
+        {
+          "line": 6,
+          "kind": "chapter"
+        },
+        {
+          "line": 7,
+          "kind": "prose"
+        }
+      ]
+    },
+    "H": {
+      "text": "第九十九回 旧事\n正文。\n第一百章 夜奔\n正文。\n第一百二十三章 归司\n正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "第九十九回 旧事"
+        },
+        {
+          "line": 2,
+          "raw": "正文。"
+        },
+        {
+          "line": 3,
+          "raw": "第一百章 夜奔"
+        },
+        {
+          "line": 4,
+          "raw": "正文。"
+        },
+        {
+          "line": 5,
+          "raw": "第一百二十三章 归司"
+        },
+        {
+          "line": 6,
+          "raw": "正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "chapter"
+        },
+        {
+          "line": 2,
+          "kind": "prose"
+        },
+        {
+          "line": 3,
+          "kind": "chapter"
+        },
+        {
+          "line": 4,
+          "kind": "prose"
+        },
+        {
+          "line": 5,
+          "kind": "chapter"
+        },
+        {
+          "line": 6,
+          "kind": "prose"
+        }
+      ]
+    },
+    "I": {
+      "text": "第一话 老鸦\n正文。\n第二话 沈砚\n正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "第一话 老鸦"
+        },
+        {
+          "line": 2,
+          "raw": "正文。"
+        },
+        {
+          "line": 3,
+          "raw": "第二话 沈砚"
+        },
+        {
+          "line": 4,
+          "raw": "正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "chapter"
+        },
+        {
+          "line": 2,
+          "kind": "prose"
+        },
+        {
+          "line": 3,
+          "kind": "chapter"
+        },
+        {
+          "line": 4,
+          "kind": "prose"
+        }
+      ]
+    },
+    "J": {
+      "text": "第一卷 青绫\n第一章 入司\n正文。\n第二章 点卯\n正文。\n第二卷 长街\n第一章 夜奔\n正文。\n第二章 归司\n正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "第一卷 青绫"
+        },
+        {
+          "line": 2,
+          "raw": "第一章 入司"
+        },
+        {
+          "line": 3,
+          "raw": "正文。"
+        },
+        {
+          "line": 4,
+          "raw": "第二章 点卯"
+        },
+        {
+          "line": 5,
+          "raw": "正文。"
+        },
+        {
+          "line": 6,
+          "raw": "第二卷 长街"
+        },
+        {
+          "line": 7,
+          "raw": "第一章 夜奔"
+        },
+        {
+          "line": 8,
+          "raw": "正文。"
+        },
+        {
+          "line": 9,
+          "raw": "第二章 归司"
+        },
+        {
+          "line": 10,
+          "raw": "正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "volume"
+        },
+        {
+          "line": 2,
+          "kind": "chapter"
+        },
+        {
+          "line": 3,
+          "kind": "prose"
+        },
+        {
+          "line": 4,
+          "kind": "chapter"
+        },
+        {
+          "line": 5,
+          "kind": "prose"
+        },
+        {
+          "line": 6,
+          "kind": "volume"
+        },
+        {
+          "line": 7,
+          "kind": "chapter"
+        },
+        {
+          "line": 8,
+          "kind": "prose"
+        },
+        {
+          "line": 9,
+          "kind": "chapter"
+        },
+        {
+          "line": 10,
+          "kind": "prose"
+        }
+      ]
+    },
+    "K": {
+      "text": "第一部 青绫\n第一章 入司\n正文。\n第二部 长街\n第二章 夜奔\n正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "第一部 青绫"
+        },
+        {
+          "line": 2,
+          "raw": "第一章 入司"
+        },
+        {
+          "line": 3,
+          "raw": "正文。"
+        },
+        {
+          "line": 4,
+          "raw": "第二部 长街"
+        },
+        {
+          "line": 5,
+          "raw": "第二章 夜奔"
+        },
+        {
+          "line": 6,
+          "raw": "正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "volume"
+        },
+        {
+          "line": 2,
+          "kind": "chapter"
+        },
+        {
+          "line": 3,
+          "kind": "prose"
+        },
+        {
+          "line": 4,
+          "kind": "volume"
+        },
+        {
+          "line": 5,
+          "kind": "chapter"
+        },
+        {
+          "line": 6,
+          "kind": "prose"
+        }
+      ]
+    },
+    "L": {
+      "text": "三行正文。\n还有一行正文。\n最后一行正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "三行正文。"
+        },
+        {
+          "line": 2,
+          "raw": "还有一行正文。"
+        },
+        {
+          "line": 3,
+          "raw": "最后一行正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "prose"
+        },
+        {
+          "line": 2,
+          "kind": "prose"
+        },
+        {
+          "line": 3,
+          "kind": "prose"
+        }
+      ]
+    },
+    "M": {
+      "text": "巡夜录\n作者：某某\n第一章 入司\n正文。\n第二章 点卯\n正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "巡夜录"
+        },
+        {
+          "line": 2,
+          "raw": "作者：某某"
+        },
+        {
+          "line": 3,
+          "raw": "第一章 入司"
+        },
+        {
+          "line": 4,
+          "raw": "正文。"
+        },
+        {
+          "line": 5,
+          "raw": "第二章 点卯"
+        },
+        {
+          "line": 6,
+          "raw": "正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "prose"
+        },
+        {
+          "line": 2,
+          "kind": "prose"
+        },
+        {
+          "line": 3,
+          "kind": "chapter"
+        },
+        {
+          "line": 4,
+          "kind": "prose"
+        },
+        {
+          "line": 5,
+          "kind": "chapter"
+        },
+        {
+          "line": 6,
+          "kind": "prose"
+        }
+      ]
+    },
+    "N": {
+      "text": "★ 第一章 入司 ★\n正文。\n【第二章 点卯】\n正文。\n========第三章 夜奔=========\n正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "★ 第一章 入司 ★"
+        },
+        {
+          "line": 2,
+          "raw": "正文。"
+        },
+        {
+          "line": 3,
+          "raw": "【第二章 点卯】"
+        },
+        {
+          "line": 4,
+          "raw": "正文。"
+        },
+        {
+          "line": 5,
+          "raw": "========第三章 夜奔========="
+        },
+        {
+          "line": 6,
+          "raw": "正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "chapter"
+        },
+        {
+          "line": 2,
+          "kind": "prose"
+        },
+        {
+          "line": 3,
+          "kind": "chapter"
+        },
+        {
+          "line": 4,
+          "kind": "prose"
+        },
+        {
+          "line": 5,
+          "kind": "chapter"
+        },
+        {
+          "line": 6,
+          "kind": "prose"
+        }
+      ]
+    },
+    "O": {
+      "text": "第一章 入司\n正文。\n第三章他没看完\n第二章 点卯\n正文。\n第三章 夜奔\n正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "第一章 入司"
+        },
+        {
+          "line": 2,
+          "raw": "正文。"
+        },
+        {
+          "line": 3,
+          "raw": "第三章他没看完"
+        },
+        {
+          "line": 4,
+          "raw": "第二章 点卯"
+        },
+        {
+          "line": 5,
+          "raw": "正文。"
+        },
+        {
+          "line": 6,
+          "raw": "第三章 夜奔"
+        },
+        {
+          "line": 7,
+          "raw": "正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "chapter"
+        },
+        {
+          "line": 2,
+          "kind": "prose"
+        },
+        {
+          "line": 3,
+          "kind": "prose"
+        },
+        {
+          "line": 4,
+          "kind": "chapter"
+        },
+        {
+          "line": 5,
+          "kind": "prose"
+        },
+        {
+          "line": 6,
+          "kind": "chapter"
+        },
+        {
+          "line": 7,
+          "kind": "prose"
+        }
+      ]
+    },
+    "P": {
+      "text": "第一章 入司\n第一集团军开进长街\n第二章 点卯\n第三部影片他看了两遍\n第三章 夜奔\n正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "第一章 入司"
+        },
+        {
+          "line": 2,
+          "raw": "第一集团军开进长街"
+        },
+        {
+          "line": 3,
+          "raw": "第二章 点卯"
+        },
+        {
+          "line": 4,
+          "raw": "第三部影片他看了两遍"
+        },
+        {
+          "line": 5,
+          "raw": "第三章 夜奔"
+        },
+        {
+          "line": 6,
+          "raw": "正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "chapter"
+        },
+        {
+          "line": 2,
+          "kind": "prose"
+        },
+        {
+          "line": 3,
+          "kind": "chapter"
+        },
+        {
+          "line": 4,
+          "kind": "prose"
+        },
+        {
+          "line": 5,
+          "kind": "chapter"
+        },
+        {
+          "line": 6,
+          "kind": "prose"
+        }
+      ]
+    },
+    "Q": {
+      "text": "1. 入司\n正文。\n2. 点卯\n正文。\n3. 夜奔\n正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "1. 入司"
+        },
+        {
+          "line": 2,
+          "raw": "正文。"
+        },
+        {
+          "line": 3,
+          "raw": "2. 点卯"
+        },
+        {
+          "line": 4,
+          "raw": "正文。"
+        },
+        {
+          "line": 5,
+          "raw": "3. 夜奔"
+        },
+        {
+          "line": 6,
+          "raw": "正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "chapter"
+        },
+        {
+          "line": 2,
+          "kind": "prose"
+        },
+        {
+          "line": 3,
+          "kind": "chapter"
+        },
+        {
+          "line": 4,
+          "kind": "prose"
+        },
+        {
+          "line": 5,
+          "kind": "chapter"
+        },
+        {
+          "line": 6,
+          "kind": "prose"
+        }
+      ]
+    },
+    "R": {
+      "text": "第一章 入司\n2026年他回到司里。\n第二章 点卯\n2027年他又走了。\n第三章 夜奔\n2028年司门塌了。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "第一章 入司"
+        },
+        {
+          "line": 2,
+          "raw": "2026年他回到司里。"
+        },
+        {
+          "line": 3,
+          "raw": "第二章 点卯"
+        },
+        {
+          "line": 4,
+          "raw": "2027年他又走了。"
+        },
+        {
+          "line": 5,
+          "raw": "第三章 夜奔"
+        },
+        {
+          "line": 6,
+          "raw": "2028年司门塌了。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "chapter"
+        },
+        {
+          "line": 2,
+          "kind": "prose"
+        },
+        {
+          "line": 3,
+          "kind": "chapter"
+        },
+        {
+          "line": 4,
+          "kind": "prose"
+        },
+        {
+          "line": 5,
+          "kind": "chapter"
+        },
+        {
+          "line": 6,
+          "kind": "prose"
+        }
+      ]
+    },
+    "S": {
+      "text": "第一节 那口井\n正文。\n第二节课他没去上\n第二节 那盏灯\n正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "第一节 那口井"
+        },
+        {
+          "line": 2,
+          "raw": "正文。"
+        },
+        {
+          "line": 3,
+          "raw": "第二节课他没去上"
+        },
+        {
+          "line": 4,
+          "raw": "第二节 那盏灯"
+        },
+        {
+          "line": 5,
+          "raw": "正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "chapter"
+        },
+        {
+          "line": 2,
+          "kind": "prose"
+        },
+        {
+          "line": 3,
+          "kind": "prose"
+        },
+        {
+          "line": 4,
+          "kind": "chapter"
+        },
+        {
+          "line": 5,
+          "kind": "prose"
+        }
+      ]
+    },
+    "T": {
+      "text": "第一话老鸦\n正文。\n第二话沈砚\n正文。\n第三话长街\n正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "第一话老鸦"
+        },
+        {
+          "line": 2,
+          "raw": "正文。"
+        },
+        {
+          "line": 3,
+          "raw": "第二话沈砚"
+        },
+        {
+          "line": 4,
+          "raw": "正文。"
+        },
+        {
+          "line": 5,
+          "raw": "第三话长街"
+        },
+        {
+          "line": 6,
+          "raw": "正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "chapter"
+        },
+        {
+          "line": 2,
+          "kind": "prose"
+        },
+        {
+          "line": 3,
+          "kind": "chapter"
+        },
+        {
+          "line": 4,
+          "kind": "prose"
+        },
+        {
+          "line": 5,
+          "kind": "chapter"
+        },
+        {
+          "line": 6,
+          "kind": "prose"
+        }
+      ]
+    },
+    "U": {
+      "text": "序章\n正文。\n第一章 入司\n序言不搭后语。\n第二章 点卯\n正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "序章"
+        },
+        {
+          "line": 2,
+          "raw": "正文。"
+        },
+        {
+          "line": 3,
+          "raw": "第一章 入司"
+        },
+        {
+          "line": 4,
+          "raw": "序言不搭后语。"
+        },
+        {
+          "line": 5,
+          "raw": "第二章 点卯"
+        },
+        {
+          "line": 6,
+          "raw": "正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "prose"
+        },
+        {
+          "line": 2,
+          "kind": "prose"
+        },
+        {
+          "line": 3,
+          "kind": "chapter"
+        },
+        {
+          "line": 4,
+          "kind": "prose"
+        },
+        {
+          "line": 5,
+          "kind": "chapter"
+        },
+        {
+          "line": 6,
+          "kind": "prose"
+        }
+      ]
+    },
+    "V": {
+      "text": "第一章 入司\n正文。\n第二章 点卯\n正文。\n第一章 夜奔\n正文。\n第二章 归司\n正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "第一章 入司"
+        },
+        {
+          "line": 2,
+          "raw": "正文。"
+        },
+        {
+          "line": 3,
+          "raw": "第二章 点卯"
+        },
+        {
+          "line": 4,
+          "raw": "正文。"
+        },
+        {
+          "line": 5,
+          "raw": "第一章 夜奔"
+        },
+        {
+          "line": 6,
+          "raw": "正文。"
+        },
+        {
+          "line": 7,
+          "raw": "第二章 归司"
+        },
+        {
+          "line": 8,
+          "raw": "正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "chapter"
+        },
+        {
+          "line": 2,
+          "kind": "prose"
+        },
+        {
+          "line": 3,
+          "kind": "chapter"
+        },
+        {
+          "line": 4,
+          "kind": "prose"
+        },
+        {
+          "line": 5,
+          "kind": "chapter"
+        },
+        {
+          "line": 6,
+          "kind": "prose"
+        },
+        {
+          "line": 7,
+          "kind": "chapter"
+        },
+        {
+          "line": 8,
+          "kind": "prose"
+        }
+      ]
+    },
+    "W": {
+      "text": "第一章入司\n正文。\n第二章点卯\n正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "第一章入司"
+        },
+        {
+          "line": 2,
+          "raw": "正文。"
+        },
+        {
+          "line": 3,
+          "raw": "第二章点卯"
+        },
+        {
+          "line": 4,
+          "raw": "正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "prose"
+        },
+        {
+          "line": 2,
+          "kind": "prose"
+        },
+        {
+          "line": 3,
+          "kind": "prose"
+        },
+        {
+          "line": 4,
+          "kind": "prose"
+        }
+      ]
+    },
+    "X": {
+      "text": "第一卷 入司\n正文。\n第二卷 点卯\n正文。\n第三卷 夜奔\n正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "第一卷 入司"
+        },
+        {
+          "line": 2,
+          "raw": "正文。"
+        },
+        {
+          "line": 3,
+          "raw": "第二卷 点卯"
+        },
+        {
+          "line": 4,
+          "raw": "正文。"
+        },
+        {
+          "line": 5,
+          "raw": "第三卷 夜奔"
+        },
+        {
+          "line": 6,
+          "raw": "正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "chapter"
+        },
+        {
+          "line": 2,
+          "kind": "prose"
+        },
+        {
+          "line": 3,
+          "kind": "chapter"
+        },
+        {
+          "line": 4,
+          "kind": "prose"
+        },
+        {
+          "line": 5,
+          "kind": "chapter"
+        },
+        {
+          "line": 6,
+          "kind": "prose"
+        }
+      ]
+    },
+    "Y": {
+      "text": "第一章 《青绫》\n正文。\n第二章 「点卯」\n正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "第一章 《青绫》"
+        },
+        {
+          "line": 2,
+          "raw": "正文。"
+        },
+        {
+          "line": 3,
+          "raw": "第二章 「点卯」"
+        },
+        {
+          "line": 4,
+          "raw": "正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "chapter"
+        },
+        {
+          "line": 2,
+          "kind": "prose"
+        },
+        {
+          "line": 3,
+          "kind": "chapter"
+        },
+        {
+          "line": 4,
+          "kind": "prose"
+        }
+      ]
+    },
+    "Z": {
+      "text": "第一卷 青绫\n第一章 入司\n正文。\n第二卷 长街\n第一卷 青绫\n第三卷 归司\n第二章 夜奔\n正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "第一卷 青绫"
+        },
+        {
+          "line": 2,
+          "raw": "第一章 入司"
+        },
+        {
+          "line": 3,
+          "raw": "正文。"
+        },
+        {
+          "line": 4,
+          "raw": "第二卷 长街"
+        },
+        {
+          "line": 5,
+          "raw": "第一卷 青绫"
+        },
+        {
+          "line": 6,
+          "raw": "第三卷 归司"
+        },
+        {
+          "line": 7,
+          "raw": "第二章 夜奔"
+        },
+        {
+          "line": 8,
+          "raw": "正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "volume"
+        },
+        {
+          "line": 2,
+          "kind": "chapter"
+        },
+        {
+          "line": 3,
+          "kind": "prose"
+        },
+        {
+          "line": 4,
+          "kind": "volume"
+        },
+        {
+          "line": 5,
+          "kind": "prose"
+        },
+        {
+          "line": 6,
+          "kind": "volume"
+        },
+        {
+          "line": 7,
+          "kind": "chapter"
+        },
+        {
+          "line": 8,
+          "kind": "prose"
+        }
+      ]
+    },
+    "AA": {
+      "text": "第一章　入司\n正文。\n第一章\t入司\n正文。\n第一章 入司(1)\n正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "第一章　入司"
+        },
+        {
+          "line": 2,
+          "raw": "正文。"
+        },
+        {
+          "line": 3,
+          "raw": "第一章\t入司"
+        },
+        {
+          "line": 4,
+          "raw": "正文。"
+        },
+        {
+          "line": 5,
+          "raw": "第一章 入司(1)"
+        },
+        {
+          "line": 6,
+          "raw": "正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "chapter"
+        },
+        {
+          "line": 2,
+          "kind": "prose"
+        },
+        {
+          "line": 3,
+          "kind": "chapter"
+        },
+        {
+          "line": 4,
+          "kind": "prose"
+        },
+        {
+          "line": 5,
+          "kind": "chapter"
+        },
+        {
+          "line": 6,
+          "kind": "prose"
+        }
+      ]
+    },
+    "AB": {
+      "text": "序：那一夜\n正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "序：那一夜"
+        },
+        {
+          "line": 2,
+          "raw": "正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "prose"
+        },
+        {
+          "line": 2,
+          "kind": "prose"
+        }
+      ]
+    },
+    "AC": {
+      "text": "入司\n正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "入司"
+        },
+        {
+          "line": 2,
+          "raw": "正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "prose"
+        },
+        {
+          "line": 2,
+          "kind": "prose"
+        }
+      ]
+    },
+    "AD": {
+      "text": "第一章 程序员老鸦在长街尽头的司门前站了很久很久也没有动一下呀呀呀\n正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "第一章 程序员老鸦在长街尽头的司门前站了很久很久也没有动一下"
+        },
+        {
+          "line": 2,
+          "raw": "正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "prose"
+        },
+        {
+          "line": 2,
+          "kind": "prose"
+        }
+      ]
+    }
+  }
+}

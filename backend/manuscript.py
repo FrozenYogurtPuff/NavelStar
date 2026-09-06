@@ -73,6 +73,33 @@ def _validate_no_overlap(
             raise PackageError("beat ranges must not overlap")
 
 
+def _create_volume_conn(conn: sqlite3.Connection, data: dict[str, Any]) -> None:
+    volume_id = _validate_id(str(data["id"]))
+    _insert_at(
+        conn, "volume", "1=1", (), volume_id, int(data["position"]),
+        "INSERT INTO volume(id,position,title,outline) VALUES(?,?,?,?)",
+        (volume_id, int(data["position"]), str(data["title"]), ""),
+    )
+
+
+def _create_chapter_conn(conn: sqlite3.Connection, data: dict[str, Any]) -> None:
+    chapter_id = _validate_id(str(data["id"]))
+    volume_id = data.get("volumeId")
+    volume_id = None if volume_id is None else str(volume_id)
+    if volume_id is not None and conn.execute("SELECT id FROM volume WHERE id = ?", (volume_id,)).fetchone() is None:
+        raise NotFoundError("no such volume")
+    _insert_at(
+        conn, "chapter", "volume_id IS ?", (volume_id,), chapter_id, int(data["position"]),
+        "INSERT INTO chapter(id, volume_id, position, title) VALUES(?,?,?,?)",
+        (chapter_id, volume_id, int(data["position"]), str(data["title"])),
+    )
+
+
+def _save_chapter_text_conn(conn: sqlite3.Connection, chapter_id: str, text: str) -> None:
+    _chapter(conn, chapter_id)
+    conn.execute("UPDATE chapter SET text = ?, version = version + 1 WHERE id = ?", (text, chapter_id))
+
+
 def create_chapter(package_path: str, data: dict[str, Any]) -> dict[str, int]:
     """Create a chapter in a volume or in the volume-less chapter group."""
     chapter_id = _validate_id(str(data["id"]))
@@ -84,16 +111,7 @@ def create_chapter(package_path: str, data: dict[str, Any]) -> dict[str, int]:
             "SELECT id FROM volume WHERE id = ?", (volume_id,)
         ).fetchone() is None:
             raise NotFoundError("no such volume")
-        _insert_at(
-            conn,
-            "chapter",
-            "volume_id IS ?",
-            (volume_id,),
-            chapter_id,
-            position,
-            "INSERT INTO chapter(id, volume_id, position, title) VALUES(?,?,?,?)",
-            (chapter_id, volume_id, position, str(data["title"])),
-        )
+        _create_chapter_conn(conn, {**data, "id": chapter_id, "volumeId": volume_id, "position": position})
         revision = _bump(conn)
     return {"revision": revision}
 

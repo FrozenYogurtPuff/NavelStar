@@ -236,6 +236,8 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("patch", "/cards/{kind}/{card_id}/existence"): ("RevisionResponse", {"revision"}),
         ("get", "/cards/{kind}/{card_id}/existence-impact"): ("CardExistenceImpact", {"snapshotsOutsideRange"}),
         ("get", "/search"): ("SearchResults", {"query", "truncated", "hits"}),
+        ("post", "/import/manuscript/preview"): ("TxtPreviewResponse", {"volumes", "chapters", "rejected"}),
+        ("post", "/import/manuscript"): ("TxtImportResponse", {"revision", "volumes", "chapters"}),
         ("post", "/search/index/rebuild"): ("IndexRebuildResponse", {"chunks", "model", "profileId", "indexedRevision"}),
         ("get", "/search/index"): ("IndexStatus", {"built", "model", "profileId", "indexedRevision", "currentRevision", "chunks", "stale", "mismatch", "reason"}),
         ("get", "/settings/model"): ("ModelSettingsResponse", {"baseUrl", "apiKey", "enabledModels", "model", "embeddingModel", "reasoningEffort", "availableModels", "configPath"}),

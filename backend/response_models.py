@@ -246,6 +246,18 @@ class IndexRebuildResponse(ResponseModel):
     indexed_revision: int
 
 
+class TxtPreviewResponse(ResponseModel):
+    volumes: list[dict[str, object]]
+    chapters: list[dict[str, object]]
+    rejected: list[dict[str, object]]
+
+
+class TxtImportResponse(ResponseModel):
+    revision: int
+    volumes: int
+    chapters: int
+
+
 class IndexStatus(ResponseModel):
     built: bool
     model: str | None

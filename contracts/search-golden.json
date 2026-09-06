@@ -23,6 +23,42 @@
         "timePointId": null,
         "beats": [],
         "text": "前文铺垫。星火照亮长街，后来星火又照亮城门。"
+      },
+      {
+        "id": "c2",
+        "volumeId": "v1",
+        "position": 1,
+        "title": "长段星火",
+        "outline": "",
+        "wordCount": 0,
+        "version": 0,
+        "timePointId": null,
+        "beats": [],
+        "text": "长段开始甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲星火乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙。"
+      },
+      {
+        "id": "c3",
+        "volumeId": "v1",
+        "position": 2,
+        "title": "双次星火",
+        "outline": "",
+        "wordCount": 0,
+        "version": 0,
+        "timePointId": null,
+        "beats": [],
+        "text": "首次窗口丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙星火丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁中间戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊星火己己己己己己己己己己己己己己己己己己己己己己己己己己己己己己己己己己己。"
+      },
+      {
+        "id": "c4",
+        "volumeId": "v1",
+        "position": 3,
+        "title": "开头星火",
+        "outline": "",
+        "wordCount": 0,
+        "version": 0,
+        "timePointId": null,
+        "beats": [],
+        "text": "星火开头庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚。"
       }
     ],
     "timeNodes": [
@@ -147,6 +183,66 @@
         "timePointId": null,
         "count": 1,
         "excerpt": "章纲安排星火归来"
+      },
+      {
+        "kind": "chapter",
+        "id": "c2",
+        "title": "长段星火",
+        "path": "星火卷 / 长段星火",
+        "field": "title",
+        "timePointId": null,
+        "count": 1,
+        "excerpt": "长段星火"
+      },
+      {
+        "kind": "chapter",
+        "id": "c2",
+        "title": "长段星火",
+        "path": "星火卷 / 长段星火",
+        "field": "text",
+        "timePointId": null,
+        "count": 1,
+        "excerpt": "…甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲星火乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙…"
+      },
+      {
+        "kind": "chapter",
+        "id": "c3",
+        "title": "双次星火",
+        "path": "星火卷 / 双次星火",
+        "field": "title",
+        "timePointId": null,
+        "count": 1,
+        "excerpt": "双次星火"
+      },
+      {
+        "kind": "chapter",
+        "id": "c3",
+        "title": "双次星火",
+        "path": "星火卷 / 双次星火",
+        "field": "text",
+        "timePointId": null,
+        "count": 2,
+        "excerpt": "…丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙星火丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁…"
+      },
+      {
+        "kind": "chapter",
+        "id": "c4",
+        "title": "开头星火",
+        "path": "星火卷 / 开头星火",
+        "field": "title",
+        "timePointId": null,
+        "count": 1,
+        "excerpt": "开头星火"
+      },
+      {
+        "kind": "chapter",
+        "id": "c4",
+        "title": "开头星火",
+        "path": "星火卷 / 开头星火",
+        "field": "text",
+        "timePointId": null,
+        "count": 1,
+        "excerpt": "星火开头庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚…"
       },
       {
         "kind": "volume",

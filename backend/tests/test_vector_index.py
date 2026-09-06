@@ -4,14 +4,14 @@ import asyncio
 import json
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
 from backend.storage import create_package, load_work
-from backend.vector_index import _chunks, index_status, rebuild_index
+from backend.vector_index import _chunks, embed_texts, index_status, rebuild_index
 
 SEED: dict[str, Any] = {
     "title": "向量书",
@@ -160,3 +160,87 @@ def test_embedding_settings_and_status_routes(tmp_path: Path, monkeypatch) -> No
     assert saved.status_code == 200
     assert view.json()["embeddingModel"] == "embed-model"
     assert status.json()["built"] is False
+
+
+def test_embedder_output_order_is_index_order(monkeypatch) -> None:
+    class Item:
+        def __init__(self, index, embedding): self.index, self.embedding = index, embedding
+    class Result:
+        data: ClassVar[list[Item]] = [Item(1, [2.0]), Item(0, [1.0])]
+    class Embeddings:
+        async def create(self, **kwargs): return Result()
+    class Client:
+        embeddings: ClassVar[Embeddings] = Embeddings()
+        async def close(self): pass
+    monkeypatch.setattr("backend.vector_index.AsyncOpenAI", lambda **kwargs: Client())
+    assert asyncio.run(embed_texts(["a", "b"], "m", {"baseUrl": "x", "apiKey": "k"})) == [[1.0], [2.0]]
+
+
+def test_rebuild_successfully_replaces_existing_index(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = _package(tmp_path); _configure(tmp_path, package)
+    asyncio.run(rebuild_index(package, _fake_embedder))
+    with sqlite3.connect(package / "work.sqlite3") as conn:
+        conn.execute("UPDATE work SET revision=1"); conn.commit()
+    asyncio.run(rebuild_index(package, _fake_embedder))
+    assert index_status(package)["stale"] is False
+
+
+def test_rebuild_rejects_short_vector_batch_without_index(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = _package(tmp_path); _configure(tmp_path, package)
+    async def short(texts, model, profile): return [[0.0] * 8 for _ in texts][:-1]
+    with pytest.raises(ValueError, match="vector count"): asyncio.run(rebuild_index(package, short))
+    assert not (package / "derived" / "index.sqlite3").exists()
+
+
+def test_stale_is_true_when_revision_moves_backward(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = _package(tmp_path); _configure(tmp_path, package)
+    asyncio.run(rebuild_index(package, _fake_embedder))
+    with sqlite3.connect(package / "work.sqlite3") as conn:
+        conn.execute("UPDATE work SET revision=1"); conn.commit()
+    assert index_status(package)["stale"] is True
+
+
+def test_profile_change_is_mismatch_even_same_model(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = _package(tmp_path); _configure(tmp_path, package)
+    asyncio.run(rebuild_index(package, _fake_embedder))
+    config = tmp_path / "config" / "settings.json"
+    data = json.loads(config.read_text()); data["activeProfile"] = "p2"; data["profiles"].append({**data["profiles"][0], "id":"p2"})
+    config.write_text(json.dumps(data))
+    status = index_status(package)
+    assert status["mismatch"] is True and status["stale"] is False
+
+
+def test_disabled_embedding_model_rejects_before_embedder(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = _package(tmp_path); _configure(tmp_path, package, "not-enabled")
+    called = False
+    async def fake(*args):
+        nonlocal called; called = True; return []
+    with pytest.raises(Exception, match="not-enabled"): asyncio.run(rebuild_index(package, fake))
+    assert called is False
+
+
+def test_mid_write_failure_removes_temp_and_preserves_old_index(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = _package(tmp_path); _configure(tmp_path, package)
+    asyncio.run(rebuild_index(package, _fake_embedder))
+    target = package / "derived" / "index.sqlite3"; before = target.read_bytes()
+    from backend import vector_index
+    original = vector_index._write_index
+    def fail(path, *args):
+        original(path, args[0][:1], args[1][:1], args[2], args[3], args[4])
+        raise RuntimeError("mid-write")
+    monkeypatch.setattr(vector_index, "_write_index", fail)
+    with pytest.raises(RuntimeError, match="mid-write"): asyncio.run(rebuild_index(package, _fake_embedder))
+    assert target.read_bytes() == before
+    assert not list((package / "derived").glob("*.tmp"))
+
+
+def test_empty_fields_are_not_indexed(tmp_path: Path) -> None:
+    seed = {**SEED, "volumes": [SEED["volumes"][0], {"id":"v2", "position":1, "title":"", "outline":""}]}
+    assert all(c["text"] for c in _chunks(seed))
+    assert not any(c["object_id"] == "v2" for c in _chunks(seed))

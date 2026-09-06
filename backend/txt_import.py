@@ -1,0 +1,173 @@
+"""Pure TXT manuscript splitting shared by preview and import."""
+from __future__ import annotations
+
+import re
+from collections import Counter
+from pathlib import Path
+from secrets import token_bytes
+from time import time
+from typing import Any
+
+from .plan import _bump, _write_package
+
+_DECOR = "【】〖〗〔〕★☆◆◇■□●○※＊*=＝-－_~〓|｜"
+_PUNCT = set("。，、；！？…;!? ") - {" "}
+_UNITS_CHAPTER = "章回节话"
+_UNITS_VOLUME = "卷部集篇"
+_SPECIAL = "楔子|序章|序幕|引子|尾声|终章|后记|番外|外传|序言|前言|序"
+_NUM = r"[0-9０-９零〇一二两三四五六七八九十百千万]+"
+
+
+def _number(value: str) -> int | None:
+    value = value.translate(str.maketrans("０１２３４５６７８９", "0123456789"))
+    if value.isdigit():
+        return int(value)
+    digits = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+    units = {"十": 10, "百": 100, "千": 1000, "万": 10000}
+    total = section = number = 0
+    for char in value:
+        if char in digits:
+            number = digits[char]
+        elif char in units:
+            unit = units[char]
+            if unit == 10000:
+                section = (section + number) * unit; total += section; section = number = 0
+            else:
+                section += (number or 1) * unit; number = 0
+        else:
+            return None
+    return total + section + number
+
+
+def _normal_line(raw: str) -> str:
+    line = raw.strip().replace("　", " ")
+    line = line.strip(_DECOR + " \t")
+    if line.startswith("正文"):
+        line = line[2:].strip().strip(_DECOR + " \t")
+    return line
+
+
+def _candidate(raw: str, line_no: int) -> dict[str, Any] | None:
+    line = _normal_line(raw)
+    if not line or (set(line) <= set("=-*—_~＝－·．.") and len(line) >= 3):
+        return None
+    if len(line) > 30 or any(c in line for c in "。，、；！？…;!?"):
+        return None
+    patterns = [
+        ("chapter", rf"^第\s*({_NUM})\s*[{_UNITS_CHAPTER}](.*)$"),
+        ("volume", rf"^第\s*({_NUM})\s*[{_UNITS_VOLUME}](.*)$"),
+        ("volume", rf"^[{_UNITS_VOLUME}]\s*({_NUM})(.*)$"),
+        ("special", rf"^({_SPECIAL})\s*({_NUM})?(.*)$"),
+        ("chapter", rf"^({_NUM})(.*)$"),
+    ]
+    for kind, pattern in patterns:
+        match = re.match(pattern, line)
+        if not match:
+            continue
+        number_text = match.group(1) if kind != "special" else (match.group(2) or "")
+        number = _number(number_text) if number_text else None
+        rest = match.group(2) if kind != "special" else match.group(3)
+        if kind == "special" and match.group(1) in {"序言", "前言", "序"}:
+            strong = False
+        elif kind == "chapter" and not number or kind == "chapter" and pattern.endswith("(.*)$") and line[:1].isdigit() and not re.match(rf"^({_NUM})[.．、·\-—－_ \t]", line):
+            continue
+        else:
+            strong = not rest or rest[0].isspace() or rest[0] in ":：.．、·-—－_（(【[「『《〈\"'"
+        if kind == "special" and not number and not rest.strip():
+            strong = False
+        title = rest.strip(" \t:：.．、·-—－_（）()【】[]「」『』《》〈〉\"") or line
+        shape = f"{kind}:{line[:1]}:{'nosep' if not strong else 'sep'}"
+        return {"line": line_no, "raw": raw, "text": line, "kind": "chapter" if kind == "special" else kind, "number": number, "title": title, "strong": strong, "shape": shape}
+    return None
+
+
+def _body(lines: list[str]) -> str:
+    out: list[str] = []
+    for raw in lines:
+        value = raw.lstrip(" \t　").rstrip()
+        if value or (out and out[-1] != ""):
+            out.append(value)
+    while out and not out[0]: out.pop(0)
+    while out and not out[-1]: out.pop()
+    return "\n".join(out)
+
+
+def split_manuscript(text: str, overrides: dict[int, str] | None = None, filename: str = "未命名.txt") -> dict[str, Any]:
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    lines = normalized.split("\n")
+    overrides = overrides or {}
+    candidates = [_candidate(raw, i + 1) for i, raw in enumerate(lines)]
+    weak = Counter(c["shape"] for c in candidates if c and not c["strong"])
+    accepted: list[dict[str, Any]] = []
+    rejected: list[dict[str, Any]] = []
+    for c in candidates:
+        if not c: continue
+        forced = overrides.get(c["line"])
+        if forced in {"volume", "chapter"}:
+            c = {**c, "kind": forced, "accepted": True}; accepted.append(c); continue
+        if forced == "prose":
+            rejected.append({**c, "accepted": False, "reason": "作者指定为正文"}); continue
+        if not c["strong"] and weak[c["shape"]] < 3:
+            rejected.append({**c, "accepted": False, "reason": f"这种写法全书只出现 {weak[c['shape']]} 次，不像本书的章节写法"}); continue
+        accepted.append({**c, "accepted": True})
+    # reject a quoted chapter number only when a later candidate reconnects upward
+    for i, c in enumerate(accepted):
+        if c["number"] is None: continue
+        prev = next((x for x in reversed(accepted[:i]) if x["kind"] == c["kind"] and x["number"] is not None), None)
+        nxt = next((x for x in accepted[i + 1:] if x["kind"] == c["kind"] and x["number"] is not None), None)
+        if prev and nxt and c["number"] <= prev["number"] < nxt["number"]:
+            c["accepted"] = False; c["reason"] = "编号回退后又接回原序列，视为正文引用"; rejected.append(c)
+    accepted = [c for c in accepted if c.get("accepted")]
+    if not accepted:
+        stem = filename.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+        return {"volumes": [], "chapters": [{"title": stem, "text": _body(lines), "firstLine": _body(lines).split("\n", 1)[0] if _body(lines) else "", "wordCount": len(_body(lines))}], "rejected": rejected}
+    if not any(c["kind"] == "chapter" for c in accepted):
+        accepted = [{**c, "kind": "chapter"} for c in accepted]
+    first = accepted[0]["line"]
+    if first > 1:
+        head = _body(lines[: first - 1])
+        if head:
+            rejected.append({"line": 1, "raw": lines[0], "accepted": False, "reason": "第一个标题之前的内容，默认不导入；认它做标题就会作为第一章带进来"})
+    volumes: list[dict[str, Any]] = []; chapters: list[dict[str, Any]] = []; current_volume: dict[str, Any] | None = None
+    for index, c in enumerate(accepted):
+        if c["kind"] == "volume":
+            current_volume = {"title": c["title"], "line": c["line"], "chapters": []}; volumes.append(current_volume); continue
+        next_line = accepted[index + 1]["line"] if index + 1 < len(accepted) else len(lines) + 1
+        body = _body(lines[c["line"]: next_line - 1])
+        chapter = {"title": c["title"], "line": c["line"], "text": body, "firstLine": body.split("\n", 1)[0] if body else "", "wordCount": len(body), "volumeIndex": len(volumes) - 1 if current_volume else None}
+        chapters.append(chapter)
+        if current_volume: current_volume["chapters"].append(chapter)
+    return {"volumes": volumes, "chapters": chapters, "rejected": rejected}
+
+def import_manuscript(package: str | Path, text: str, overrides: dict[int, str] | None = None) -> dict[str, Any]:
+    """Append a split manuscript in one SQLite transaction."""
+    def new_ulid() -> str:
+        alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+        value = (int(time() * 1000) << 80) | int.from_bytes(token_bytes(10), "big")
+        return "".join(alphabet[(value >> shift) & 31] for shift in range(125, -1, -5))
+
+    tree = split_manuscript(text, overrides)
+    with _write_package(package) as conn:
+        volumes = conn.execute("SELECT id FROM volume ORDER BY position").fetchall()
+        chapters = [tuple(row) for row in conn.execute("SELECT id, volume_id FROM chapter ORDER BY position").fetchall()]
+        volume_ids: list[str] = []
+        for index, volume in enumerate(tree["volumes"]):
+            volume_id = new_ulid()
+            from .manuscript import _create_volume_conn
+            _create_volume_conn(conn, {"id": volume_id, "position": len(volumes) + index, "title": volume["title"]})
+            volume_ids.append(volume_id)
+        for chapter in tree["chapters"]:
+            chapter_id = new_ulid()
+            volume_index = chapter.get("volumeIndex")
+            volume_id = volume_ids[volume_index] if volume_index is not None else None
+            siblings = [row for row in chapters if row[1] == volume_id]
+            position = len(siblings)
+            from .manuscript import _create_chapter_conn, _save_chapter_text_conn
+            _create_chapter_conn(conn, {"id": chapter_id, "volumeId": volume_id, "position": position, "title": chapter["title"]})
+            _save_chapter_text_conn(conn, chapter_id, chapter["text"])
+            chapters.append((chapter_id, volume_id))
+        revision = _bump(conn)
+    return {"revision": revision, "volumes": len(tree["volumes"]), "chapters": len(tree["chapters"])}
+
+
+__all__ = ["import_manuscript", "split_manuscript"]
