@@ -35,6 +35,8 @@ import { saveBlob } from "../packages/download";
 import { PackagePanel } from "../packages/PackagePanel";
 import { TRANSFER_TITLE } from "../packages/transfer";
 import { SettingsModal } from "../settings/SettingsModal";
+import { TxtImportPanel } from "../TxtImportPanel";
+import { TXT_IMPORT_ACTION } from "../txtImport";
 import {
   clearRestoreNotice,
   readRestoreNotice,
@@ -360,6 +362,7 @@ function TopBar() {
   const nowLivesInSidebar = nowBelongsInSidebar(session.surface, session.planPane);
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
+  const [txtOpen, setTxtOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   /**
@@ -477,6 +480,51 @@ function TopBar() {
     afterWorkReplaced(message, () => setTransferOpen(false));
   };
 
+  /**
+   * TXT 导完之后要跳到**新进来的第一章**，而「哪一章是新的」这件事只有把导入前后两
+   * 份章列表摆在一起才答得出来。
+   *
+   * ## 为什么要存一份旧的，而不是等回调里读新的
+   *
+   * `session.reloadWork()` 回的是 `Promise<boolean>`，**不带新的 work 回来**；而
+   * `afterWorkReplaced` 那个 `.then` 里的 `session` 是这一次渲染闭包里的旧的一份，
+   * 读它拿到的还是导入前的章。所以只能反过来：导入成功的**那一刻**（此时还没
+   * `reloadWork`，屏幕上就是导入前那份）把章的 id 抄一份下来，等新的 work 到了，在
+   * effect 里拿新列表去比。
+   *
+   * 用 id 的集合去比，不是「取第 N 章之后的那些」：后端是追加，但「追加」是它那边的
+   * 实现，前端拿下标去认新章等于把那件事复述一遍，哪天顺序变了这里会静悄悄跳错章。
+   *
+   * ## 什么时候放弃
+   *
+   * `work` 的对象身份换过了（也就是 `reloadWork` 落了地）却一条新章都没找到，就把这
+   * 份待办清掉、不跳。留着它的话，作者过一阵自己新建一章会莫名其妙被弹到那一章去——
+   * 原地不动是这里唯一安全的失败方式。
+   */
+  const [chaptersBeforeTxt, setChaptersBeforeTxt] = useState<
+    { ids: string[]; work: Work } | null
+  >(null);
+
+  const afterTxtImport = (message: string) => {
+    setChaptersBeforeTxt({
+      ids: session.planWork.chapters.map((chapter) => chapter.id),
+      work: session.planWork,
+    });
+    afterWorkReplaced(message, () => setTxtOpen(false));
+  };
+
+  useEffect(() => {
+    if (chaptersBeforeTxt === null) return;
+    // 还是导入前那一份，`reloadWork` 没落地：接着等。
+    if (chaptersBeforeTxt.work === session.planWork) return;
+    setChaptersBeforeTxt(null);
+    const fresh = session.planWork.chapters.find(
+      (chapter) => !chaptersBeforeTxt.ids.includes(chapter.id),
+    );
+    if (fresh === undefined) return;
+    session.openWritingAt({ chapterId: fresh.id, beatId: null });
+  }, [chaptersBeforeTxt, session]);
+
   const nav: { id: Surface; label: string; icon: string }[] = [
     { id: "write", label: "创作", icon: "write" },
     { id: "plan", label: "故事计划", icon: "plan" },
@@ -549,7 +597,19 @@ function TopBar() {
                   <Glyph name="export" />{TRANSFER_TITLE}…
                 </button>
                 <Rule className="my-1" />
-                <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="import" />导入 TXT</button>
+                {/* 和上面那颗「作品包」隔着一条分隔线：作品包是**覆盖**，这一颗是
+                    **追加**。同一个菜单里两件相反的事，摆在一组里迟早有人按错。
+                    措辞、判断、失败怎么说都在 `txtImport.ts`。 */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setTxtOpen(true);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"
+                >
+                  <Glyph name="import" />{TXT_IMPORT_ACTION}
+                </button>
                 {/* 整书是**交出去给人读的那一份** `.txt`：只有作品名、卷名、章名
                     和正文。它和上面那颗「作品包」不是一件事，所以两颗都在——把
                     `.zip` 当成「导出整书」，作者会把一个别人打不开的文件发出去；把
@@ -603,6 +663,15 @@ function TopBar() {
             workTitle={session.planWork.title}
             onClose={() => setTransferOpen(false)}
             onImported={afterImport}
+          />,
+          document.body,
+        )}
+      {txtOpen &&
+        createPortal(
+          <TxtImportPanel
+            existingChapters={session.planWork.chapters.length}
+            onClose={() => setTxtOpen(false)}
+            onImported={afterTxtImport}
           />,
           document.body,
         )}

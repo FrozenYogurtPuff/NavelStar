@@ -1285,3 +1285,164 @@ export async function searchWork(query: string): Promise<Fetched<SearchResults>>
   const answered = await request(`/search?q=${id(query)}`, "GET");
   return checked(answered, isSearchResults, "全书搜索");
 }
+
+// ---------------------------------------------------------------------------
+// TXT 导入：预览与落库发的是**同一个对象**
+// ---------------------------------------------------------------------------
+
+/**
+ * 作者对某一行的裁定。行号是键，值是这一行算什么。
+ *
+ * 键写成 `string` 不是将就：JSON 对象的键**只有字符串**，后端那边是
+ * `dict[int, Literal[...]]`，pydantic 在宽松模式（`StrictRequest` 只设了
+ * `extra="forbid"`）下把 `"5"` 收成 `5`。写成 `Record<number, …>` 会让这一层看着
+ * 像发的是数字，而线上从来不是——我拿真后端量过这一条。
+ */
+export type LineVerdict = "volume" | "chapter" | "prose";
+
+/**
+ * **这一单最要紧的那条不变式的落点。**
+ *
+ * 预览和导入收的是同一个类型、发的是同一个对象：后端切分是纯函数、不存会话态，
+ * 所以每次改判定都是把**原文连同全部 overrides 整个重发一次**。前端这一层因此
+ * 一个字都不缓存、也没有「上次预览的结果」可以打补丁——两条路一旦各自拼 body，
+ * 作者在预览里看见的就不再是他将要得到的东西，而这件事**在界面上看不出来**。
+ */
+export type ManuscriptDraft = {
+  text: string;
+  overrides: Record<string, LineVerdict>;
+};
+
+/**
+ * 预览回来的一章。
+ *
+ * **手写，不从 `schema.ts` 借。** 后端 `TxtPreviewResponse` 三个字段都是
+ * `list[dict[str, object]]`，生成出来的类型里一个条目字段都没有——重新生成
+ * `schema.ts` 也变不出来。所以形状由这一层自己声明，并由下面那几个守卫真的去问。
+ *
+ * `line` 与 `volumeIndex` 是**可选的**：整份稿子一个标题都没认出来时，后端把全文
+ * 当成一章、拿文件名做标题（`txt_import.py` 那条 `if not accepted:`），那一章既没
+ * 有行号也没有卷。要求它们存在，那条真实分支会被判成「形状不对」。
+ */
+export type PreviewChapter = {
+  title: string;
+  text: string;
+  firstLine: string;
+  wordCount: number;
+  line?: number;
+  volumeIndex?: number | null;
+};
+
+export type PreviewVolume = {
+  title: string;
+  line: number;
+  chapters: PreviewChapter[];
+};
+
+/**
+ * 被否掉的一行，连同**那句人话理由**。
+ *
+ * 除了 `line` / `text` / `reason`，别的一概不要求：头部那条伪条目
+ * （「第一个标题之前的内容，默认不导入…」）是后端另外拼的，`kind`、`number`、
+ * `title`、`strong`、`shape` 一个都没有。多问一个字段，那一条就整份被判成
+ * 「形状不对」——而它恰好是作者最需要看见的一条。
+ */
+export type RejectedLine = {
+  line: number;
+  text: string;
+  reason: string;
+  kind?: LineVerdict;
+  raw?: string;
+};
+
+export type ManuscriptPreview = {
+  volumes: PreviewVolume[];
+  chapters: PreviewChapter[];
+  rejected: RejectedLine[];
+};
+
+/** 落库回来的那三个数。`volumes` / `chapters` 是**这一次进来了多少**，不是总数。 */
+export type ManuscriptImported = {
+  revision: number;
+  volumes: number;
+  chapters: number;
+};
+
+function isPreviewChapter(value: unknown): value is PreviewChapter {
+  return (
+    typeof field(value, "title") === "string" &&
+    typeof field(value, "text") === "string" &&
+    typeof field(value, "firstLine") === "string" &&
+    typeof field(value, "wordCount") === "number"
+  );
+}
+
+function isPreviewVolume(value: unknown): value is PreviewVolume {
+  const chapters = field(value, "chapters");
+  return (
+    typeof field(value, "title") === "string" &&
+    typeof field(value, "line") === "number" &&
+    Array.isArray(chapters) &&
+    chapters.every(isPreviewChapter)
+  );
+}
+
+function isRejectedLine(value: unknown): value is RejectedLine {
+  return (
+    typeof field(value, "line") === "number" &&
+    typeof field(value, "text") === "string" &&
+    typeof field(value, "reason") === "string"
+  );
+}
+
+function isManuscriptPreview(value: unknown): value is ManuscriptPreview {
+  const volumes = field(value, "volumes");
+  const chapters = field(value, "chapters");
+  const rejected = field(value, "rejected");
+  return (
+    Array.isArray(volumes) &&
+    volumes.every(isPreviewVolume) &&
+    Array.isArray(chapters) &&
+    chapters.every(isPreviewChapter) &&
+    Array.isArray(rejected) &&
+    rejected.every(isRejectedLine)
+  );
+}
+
+function isManuscriptImported(value: unknown): value is ManuscriptImported {
+  return (
+    typeof field(value, "revision") === "number" &&
+    typeof field(value, "volumes") === "number" &&
+    typeof field(value, "chapters") === "number"
+  );
+}
+
+/**
+ * 切一遍看看。**只读**——后端这条路由就是 `split_manuscript(body.text,
+ * body.overrides)` 一句，一个字节都不落盘。
+ */
+export async function previewManuscript(
+  draft: ManuscriptDraft,
+): Promise<Fetched<ManuscriptPreview>> {
+  const answered = await request("/import/manuscript/preview", "POST", draft);
+  return checked(answered, isManuscriptPreview, "TXT 预览");
+}
+
+/**
+ * 真的接进去。**追加**，不是覆盖：后端 `import_manuscript` 把卷章接在现有内容
+ * 后面，落库前无条件建一个「导入前」的还原点（`before_import`）。
+ *
+ * `draft` 与上面那次预览是**同一个对象**，不是照着它重拼的一份。
+ *
+ * **不经过 `session.*`。** 「组件不许直接调 `writes.ts`」（规格 §6.7）管的是写入
+ * 链里那些**改作品的乐观写**——它们要有唯一的已确认状态和回滚。这条路和
+ * `importPackage()` 是同一类：后端在一个事务里改完盘，前端手上那份状态整份作废，
+ * 调用点接的是 `session.reloadWork()`，没有乐观值、也没有可回滚的中间态。硬塞进
+ * 写入链，反而要为它造一个根本没有的乐观形态。
+ */
+export async function importManuscript(
+  draft: ManuscriptDraft,
+): Promise<Fetched<ManuscriptImported>> {
+  const answered = await request("/import/manuscript", "POST", draft);
+  return checked(answered, isManuscriptImported, "TXT 导入");
+}

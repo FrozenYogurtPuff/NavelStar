@@ -1,0 +1,433 @@
+import { useEffect, useState } from "react";
+import { importManuscript, previewManuscript } from "./api/writes";
+import type {
+  Fetched,
+  LineVerdict,
+  ManuscriptDraft,
+  ManuscriptPreview,
+  RejectedLine,
+} from "./api/writes";
+import { Glyph, Rule } from "./ui";
+import {
+  chapterGloss,
+  decodeManuscript,
+  demoteLabel,
+  DEMOTE_TO_PROSE,
+  hasMissedLines,
+  ignoredPromotions,
+  importActionLabel,
+  previewRows,
+  previewTally,
+  promoteLabel,
+  PROMOTE_CHAPTER,
+  PROMOTE_VOLUME,
+  TXT_CHOOSE_EXPLANATION,
+  TXT_CHOOSE_LABEL,
+  TXT_IMPORT_ACTION,
+  TXT_IMPORT_SAFETY_NET,
+  TXT_OVERRIDE_IGNORED,
+  TXT_REJECTED_EXPLANATION,
+  TXT_REJECTED_TITLE,
+  TXT_TREE_TITLE,
+  TXT_UNREADABLE_ENCODING,
+  txtImportOutcomeMessage,
+  txtPreviewFailureMessage,
+  withVerdict,
+  type TreeRow,
+} from "./txtImport";
+
+/**
+ * 「导入 TXT」那个三段式的面板：**选文件 → 看预览改判定 → 确认导入**。
+ *
+ * **判断不在这里。** 字节怎么解成中文、总账那句怎么说、按钮叫什么、失败说哪一句，
+ * 全在 `txtImport.ts`，那边一条 React 都不含（同 `PackagePanel` / `transfer.ts`
+ * 的分法，同一个理由：界面点得动、判断验不动）。
+ *
+ * ## 这一层手里**没有**「上次预览的结果」
+ *
+ * 后端切分是纯函数、不存会话态。所以作者每改一次判定，这里做的事是把
+ * **原文连同全部 `overrides` 整个重发一次**，再拿回包整份重画——不在前端缓存一份
+ * 树然后局部打补丁。切分 5 ms，本机回环传几 MB 是白菜价，而打补丁那条路上「预览
+ * 里看见的」和「导进去的」会在某一份真稿子上第一次分家，那时候作者已经把书导完了。
+ *
+ * 落点是那个 `draft`：**同一个对象**先交给 `previewManuscript()`，确认时原样交给
+ * `importManuscript()`。两处各自拼一份 body 的写法，界面上看不出任何区别。
+ *
+ * ## 选完文件必过预览，一步都不能省
+ *
+ * 发预览的只有下面那个 effect，触发它的只有 `draft` 变了。「自动导入」在这个形状
+ * 里根本没有落脚点：导入是作者按下确认那一下，`draft` 已经预览过了。
+ */
+
+function readBytes(file: File): Promise<ArrayBuffer | null> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () =>
+      resolve(reader.result instanceof ArrayBuffer ? reader.result : null);
+    reader.onerror = () => resolve(null);
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+function Missed({
+  rows,
+  overrides,
+  ignored,
+  onVerdict,
+}: {
+  rows: RejectedLine[];
+  overrides: ManuscriptDraft["overrides"];
+  ignored: number[];
+  onVerdict: (line: number, verdict: LineVerdict | null) => void;
+}) {
+  return (
+    <ul aria-label={TXT_REJECTED_TITLE} className="space-y-2">
+      {rows.map((row) => {
+        const verdict = overrides[String(row.line)];
+        return (
+          <li
+            key={row.line}
+            className="rounded-lg border border-[#e1d8ce] bg-[#fffdf9] px-3 py-2"
+          >
+            <div className="flex items-baseline gap-2">
+              <span className="shrink-0 text-[12px] tabular-nums text-[#a1968b]">
+                第 {row.line} 行
+              </span>
+              <span className="min-w-0 flex-1 truncate text-[13px] text-[#3f3934]">
+                {row.text}
+              </span>
+            </div>
+            {/* **那句人话理由。** 作者要看懂我们为什么没认它，才知道该不该点下面
+                那两颗按钮——没有这一行，「提为章」就成了一颗凭感觉按的按钮。 */}
+            <p className="mt-1 text-[12px] leading-5 text-[#8d8277]">{row.reason}</p>
+            {ignored.includes(row.line) && (
+              <p className="mt-1 rounded bg-[#fdf1e6] px-2 py-1 text-[12px] leading-5 text-[#9a5a00]">
+                {TXT_OVERRIDE_IGNORED}
+              </p>
+            )}
+            <div className="mt-2 flex gap-2">
+              <button
+                type="button"
+                aria-label={promoteLabel(row, "chapter")}
+                aria-pressed={verdict === "chapter"}
+                onClick={() =>
+                  onVerdict(row.line, verdict === "chapter" ? null : "chapter")
+                }
+                className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] aria-pressed:border-[#172c2a] aria-pressed:bg-[#172c2a] aria-pressed:text-[#f6e7b0]"
+              >
+                {PROMOTE_CHAPTER}
+              </button>
+              <button
+                type="button"
+                aria-label={promoteLabel(row, "volume")}
+                aria-pressed={verdict === "volume"}
+                onClick={() =>
+                  onVerdict(row.line, verdict === "volume" ? null : "volume")
+                }
+                className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] aria-pressed:border-[#172c2a] aria-pressed:bg-[#172c2a] aria-pressed:text-[#f6e7b0]"
+              >
+                {PROMOTE_VOLUME}
+              </button>
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function Tree({
+  rows,
+  onDemote,
+}: {
+  rows: TreeRow[];
+  onDemote: (line: number) => void;
+}) {
+  return (
+    <ul aria-label={TXT_TREE_TITLE} className="space-y-1">
+      {rows.map((row, index) => (
+        <li
+          key={`${row.level}:${row.line ?? index}`}
+          className={`flex items-baseline gap-2 rounded-lg px-2 py-1.5 ${
+            row.level === "volume" ? "bg-[#f0ece6]" : "pl-5"
+          }`}
+        >
+          <span className="min-w-0 flex-1">
+            <span
+              className={
+                row.level === "volume"
+                  ? "font-serif text-[14px] font-semibold text-[#273331]"
+                  : "text-[13px] text-[#3f3934]"
+              }
+            >
+              {row.title}
+            </span>
+            {row.level === "chapter" && (
+              <span className="ml-2 text-[12px] text-[#a1968b]">
+                {chapterGloss(row)}
+              </span>
+            )}
+          </span>
+          {/* 没有行号的那一章降不了：`overrides` 的键就是行号。见 `TreeRow`。 */}
+          {row.line !== undefined && (
+            <button
+              type="button"
+              aria-label={demoteLabel(row.line, row.title)}
+              onClick={() => onDemote(row.line as number)}
+              className="shrink-0 rounded-lg px-2 py-0.5 text-[12px] text-[#8d8277] transition hover:bg-white hover:text-[#5c554e]"
+            >
+              {DEMOTE_TO_PROSE}
+            </button>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Preview({
+  preview,
+  overrides,
+  onVerdict,
+}: {
+  preview: ManuscriptPreview;
+  overrides: ManuscriptDraft["overrides"];
+  onVerdict: (line: number, verdict: LineVerdict | null) => void;
+}) {
+  const missed = hasMissedLines(preview);
+  const ignored = ignoredPromotions(preview, overrides);
+  return (
+    <>
+      {/* 总账。K 不为 0 时换一种底色——这是作者能发现「漏切了」的唯一一处。 */}
+      <p
+        role="status"
+        className={`rounded-lg px-3 py-2 text-[13px] leading-6 ${
+          missed ? "bg-[#fdf1e6] text-[#9a5a00]" : "bg-[#f0ece6] text-[#5c554e]"
+        }`}
+      >
+        {previewTally(preview)}
+      </p>
+      <div className="mt-4 grid gap-5 md:grid-cols-2">
+        <div>
+          <div className="mb-2 text-[12px] font-semibold tracking-wide text-[#8d8277]">
+            {TXT_TREE_TITLE}
+          </div>
+          <Tree
+            rows={previewRows(preview)}
+            onDemote={(line) => onVerdict(line, "prose")}
+          />
+        </div>
+        <div>
+          <div className="mb-2 text-[12px] font-semibold tracking-wide text-[#8d8277]">
+            {TXT_REJECTED_TITLE}
+          </div>
+          {preview.rejected.length === 0 ? (
+            <p className="text-[12px] leading-5 text-[#a1968b]">
+              没有拿不准的行。
+            </p>
+          ) : (
+            <>
+              <p className="mb-2 text-[12px] leading-5 text-[#8d8277]">
+                {TXT_REJECTED_EXPLANATION}
+              </p>
+              <Missed
+                rows={preview.rejected}
+                overrides={overrides}
+                ignored={ignored}
+                onVerdict={onVerdict}
+              />
+            </>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
+
+export function TxtImportPanel({
+  existingChapters,
+  onClose,
+  onImported,
+}: {
+  /** 作品里现在有多少章。只用来把「这是追加」说清楚。 */
+  existingChapters: number;
+  onClose: () => void;
+  /**
+   * 导入成功之后。**调用点必须把整个应用的状态换掉**——磁盘上已经多了几卷几章，
+   * 屏幕和写入链手里却还是导入前那份，理由与作品包导入那条路一字不差，见
+   * `VariantA` 里 `afterWorkReplaced` 那段注释。
+   *
+   * `message` 是已经组装好的那句回执（含「可以再撤销回去」）。
+   */
+  onImported: (message: string) => void;
+}) {
+  const [fileName, setFileName] = useState<string | null>(null);
+  const [draft, setDraft] = useState<ManuscriptDraft | null>(null);
+  const [found, setFound] = useState<Fetched<ManuscriptPreview> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [importing, setImporting] = useState(false);
+  /** 解不出编码、或者导入失败。预览自己的失败走 `found`。 */
+  const [notice, setNotice] = useState<string | null>(null);
+
+  /**
+   * **发预览的只有这一处。** 触发它的只有 `draft` 变了——第一次选完文件，以及此后
+   * 每一次改判定。`live` 是老规矩：作者连点两下时，先回来的那一份不许盖掉后发的。
+   */
+  useEffect(() => {
+    if (draft === null) return;
+    let live = true;
+    setBusy(true);
+    void previewManuscript(draft).then((result) => {
+      if (!live) return;
+      setFound(result);
+      setBusy(false);
+    });
+    return () => {
+      live = false;
+    };
+  }, [draft]);
+
+  const choose = async (file: File | null) => {
+    if (file === null) return;
+    const bytes = await readBytes(file);
+    const text = bytes === null ? null : decodeManuscript(bytes);
+    if (text === null) {
+      // 认不出来就到此为止：不发请求，也不把上一份稿子留在屏幕上冒充这一份。
+      setNotice(TXT_UNREADABLE_ENCODING);
+      setFileName(null);
+      setDraft(null);
+      setFound(null);
+      return;
+    }
+    setNotice(null);
+    setFileName(file.name);
+    setFound(null);
+    setDraft({ text, overrides: {} });
+  };
+
+  const verdict = (line: number, next: LineVerdict | null) => {
+    if (draft === null) return;
+    // 原文一个字不动，只换 overrides，然后整份重发。
+    setDraft({ text: draft.text, overrides: withVerdict(draft.overrides, line, next) });
+  };
+
+  const runImport = async () => {
+    if (draft === null || importing) return;
+    setImporting(true);
+    // **同一个对象**，不是照着它重拼的一份。见文件头那段。
+    const result = await importManuscript(draft);
+    const message = txtImportOutcomeMessage(result);
+    setImporting(false);
+    if (!result.ok) {
+      setNotice(message);
+      return;
+    }
+    onImported(message);
+  };
+
+  const preview = found !== null && found.ok ? found.value : null;
+
+  return (
+    <div
+      className="fixed inset-0 z-40 grid place-items-center bg-[#172c2a]/35 p-6 backdrop-blur-[2px]"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={TXT_IMPORT_ACTION}
+        className="relative flex max-h-full w-[720px] max-w-full flex-col overflow-hidden rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] shadow-2xl"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="flex shrink-0 items-center justify-between border-b border-[#e1d8ce] px-6 py-4">
+          <div className="font-serif text-[17px] font-semibold text-[#273331]">
+            {TXT_IMPORT_ACTION}
+          </div>
+          <button
+            type="button"
+            aria-label={`关闭${TXT_IMPORT_ACTION}`}
+            onClick={onClose}
+            className="rounded-lg px-2 py-1 text-[#8d8277] transition hover:bg-[#f5f1eb]"
+          >
+            <Glyph name="close" />
+          </button>
+        </div>
+
+        <div className="shrink-0 px-6 py-5">
+          <p className="text-[13px] leading-6 text-[#6b6058]">
+            {TXT_CHOOSE_EXPLANATION}
+          </p>
+          <input
+            type="file"
+            accept=".txt,text/plain"
+            aria-label={TXT_CHOOSE_LABEL}
+            onChange={(event) => void choose(event.target.files?.[0] ?? null)}
+            className="mt-3 block w-full text-[13px] text-[#5c554e] file:mr-3 file:rounded-lg file:border file:border-[#d8cfc4] file:bg-white file:px-3 file:py-1.5 file:text-[13px] file:text-[#5c554e]"
+          />
+          {fileName !== null && (
+            <div className="mt-2 truncate text-[12px] text-[#a1968b]">{fileName}</div>
+          )}
+        </div>
+
+        {draft !== null && (
+          <>
+            <Rule />
+            <div className="min-h-0 flex-1 overflow-auto px-6 py-5">
+              {busy && found === null && (
+                <p className="text-[13px] text-[#8d8277]">正在切分…</p>
+              )}
+              {found !== null && !found.ok && (
+                <p role="status" className="text-[13px] leading-6 text-[#a66060]">
+                  {txtPreviewFailureMessage(found.failure)}
+                </p>
+              )}
+              {preview !== null && (
+                <Preview
+                  preview={preview}
+                  overrides={draft.overrides}
+                  onVerdict={verdict}
+                />
+              )}
+            </div>
+            <Rule />
+            <div className="shrink-0 px-6 py-5">
+              <p className="text-[12px] leading-5 text-[#8d8277]">
+                {TXT_IMPORT_SAFETY_NET}
+              </p>
+              <div className="mt-3 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  disabled={preview === null || busy || importing}
+                  onClick={() => void runImport()}
+                  className="rounded-lg bg-[#7c2d12] px-4 py-2 text-[13px] text-[#fdf1e6] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
+                >
+                  {importing
+                    ? "正在导入…"
+                    : preview === null
+                      ? "正在切分…"
+                      : importActionLabel(preview, existingChapters)}
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+
+        {notice !== null && (
+          <p
+            role="status"
+            className="mx-6 mb-5 shrink-0 rounded-lg bg-[#f0ece6] px-3 py-2 text-[13px] leading-6 text-[#5c554e]"
+          >
+            {notice}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
