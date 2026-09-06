@@ -25,7 +25,13 @@ import {
   timePointsOf,
   timeTitle,
 } from "../model";
+import { exportManuscriptText } from "../api/writes";
 import { HistoryPanel } from "../history/HistoryPanel";
+import {
+  MANUSCRIPT_EXPORT_ACTION,
+  manuscriptExportMessage,
+} from "../manuscriptExport";
+import { saveBlob } from "../packages/download";
 import { PackagePanel } from "../packages/PackagePanel";
 import { TRANSFER_TITLE } from "../packages/transfer";
 import { SettingsModal } from "../settings/SettingsModal";
@@ -229,6 +235,44 @@ function RestoreNotice({
 }
 
 /**
+ * 「导出整书」那条回执。**纯显示**，和上面那条一样。
+ *
+ * 不并进 `RestoreNotice`：那一条身上挂着「打开历史版本」，因为还原之后撤销的入口
+ * 在那个面板里。导出整书没有可撤销的东西——它一个字都没改——所以那颗按钮在这里
+ * 没有去处。给它加一个 `action?:` 参数把两条合成一条，等于让一个组件说两件事，而
+ * 分辨它此刻在说哪一件的办法是去看调用点传没传那个参数。
+ *
+ * 成功和失败共用这一条：作者要读的是那句话本身（存下去的文件叫什么 / 为什么没存
+ * 成），两种结果都只有一句话要说，分两个组件只是把同一句话画两遍。
+ */
+function ManuscriptExportNotice({
+  message,
+  onDismiss,
+}: {
+  message: string | null;
+  onDismiss: () => void;
+}) {
+  if (message === null) return null;
+  return (
+    <div
+      role="status"
+      className="flex shrink-0 items-center gap-3 border-t border-[#e6dcc8] bg-[#f6f0e4] px-6 py-2.5 text-[13px] text-[#6b5a33]"
+    >
+      <Glyph name="export" className="text-[14px] text-[#8a7433]" />
+      <span className="min-w-0 flex-1">{message}</span>
+      <button
+        type="button"
+        aria-label={`收起${MANUSCRIPT_EXPORT_ACTION}的提示`}
+        onClick={onDismiss}
+        className="shrink-0 rounded-lg px-2 py-1 text-[#a1968b] transition hover:bg-white"
+      >
+        <Glyph name="close" />
+      </button>
+    </div>
+  );
+}
+
+/**
  * 此刻，竖过来 —— 标注 5 要的那个「单独的侧边栏」的芯子。
  *
  * 和横栏是同一份内容、同一个 `useNowDrifts`，区别只在横栏把漂移挤在一行里滚，
@@ -330,6 +374,30 @@ function TopBar() {
   useEffect(() => {
     clearRestoreNotice();
   }, []);
+
+  /**
+   * 「导出整书」的回执。不进 `sessionStorage`——那一路是给「页面会重载一次」准备的，
+   * 导出不重载任何东西。
+   */
+  const [manuscriptNotice, setManuscriptNotice] = useState<string | null>(null);
+
+  /**
+   * 整书导出。**直接调 `writes.ts`，不经过 `session.*`**——和
+   * `PackagePanel` 里的 `exportPackage()` 是同一条路，理由也是同一条：「组件不许直
+   * 接调 `writes.ts`」管的是**改作品的那些函数**（唯一调用者必须是 `session` 上的
+   * 变更函数，否则写入链就不再是唯一那一条了）。这条路只读，取回来的字节直接交给
+   * 浏览器，一个字节都不进应用状态，也没有 revision 要对。
+   *
+   * **没有 busy 闸。** 按下去菜单就收了，作者要再按一次得重新点开菜单——那时候他要
+   * 的就是再导一份。加一道闸的结果是第二次点击悄悄没反应，而按钮那时已经不在屏幕上
+   * 了，没有地方能把「正在导」这件事说给他听。
+   */
+  const runManuscriptExport = async () => {
+    const result = await exportManuscriptText();
+    // 取回来了才交给浏览器；失败那一路什么都不存，只说话。同 `PackagePanel`。
+    if (result.ok) saveBlob(result.value.blob, result.value.filename);
+    setManuscriptNotice(manuscriptExportMessage(result));
+  };
 
   /**
    * 磁盘上那部作品被**整个换掉**之后，应用必须换掉手里那份状态。**只有这一份。**
@@ -482,7 +550,21 @@ function TopBar() {
                 </button>
                 <Rule className="my-1" />
                 <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="import" />导入 TXT</button>
-                <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="export" />导出整书</button>
+                {/* 整书是**交出去给人读的那一份** `.txt`：只有作品名、卷名、章名
+                    和正文。它和上面那颗「作品包」不是一件事，所以两颗都在——把
+                    `.zip` 当成「导出整书」，作者会把一个别人打不开的文件发出去；把
+                    `.txt` 当成备份，卡、计划、历史就全丢了。措辞见
+                    `manuscriptExport.ts` 开头那段。 */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    void runManuscriptExport();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"
+                >
+                  <Glyph name="export" />{MANUSCRIPT_EXPORT_ACTION}
+                </button>
                 <Rule className="my-1" />
                 {/* **开框时不收菜单。** 收了这一项就跟着卸载，关框时焦点没有能还回去的
                     地方（`SettingsModal` 那道 `isConnected` 会拦下来，焦点掉回 `<body>`，
@@ -502,6 +584,10 @@ function TopBar() {
         message={restoreNotice}
         onOpen={() => setVersionsOpen(true)}
         onDismiss={() => setRestoreNotice(null)}
+      />
+      <ManuscriptExportNotice
+        message={manuscriptNotice}
+        onDismiss={() => setManuscriptNotice(null)}
       />
       {versionsOpen &&
         createPortal(

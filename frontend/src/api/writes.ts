@@ -750,6 +750,75 @@ export async function importPackage(payload: Blob): Promise<Fetched<PackageImpor
 }
 
 // ---------------------------------------------------------------------------
+// 整书导出：一份纯文本，不是 JSON
+// ---------------------------------------------------------------------------
+
+/**
+ * `GET /export/manuscript` 回来的东西。**`text/plain`，不是 JSON**——所以这一格
+ * 里没有一个 `is…()` 守卫，也不该有：`checked()` 那套问的是「这个 JSON 的形状对
+ * 不对」，而这条路上根本没有 JSON 可问。硬套一个只会得到一句「形状不对」的假话。
+ */
+export type ManuscriptArtifact = { blob: Blob; filename: string };
+
+/**
+ * 后端没说名字时用它。
+ *
+ * 和 `app.py` 里 `ascii_filename = "manuscript.txt"` 是同一个字符串——**故意的**。
+ * 那条路由的 `Content-Disposition` 里摆了两个名字：ASCII 那半永远是这个常量（给
+ * 读不懂 RFC 5987 的老浏览器兜底），`filename*` 那半才是作品名。所以「取不到名字」
+ * 和「取到的是 manuscript.txt」在作者眼里是同一件事，两条路落在同一个字符串上不是
+ * 巧合。
+ */
+const MANUSCRIPT_FALLBACK_FILENAME = "manuscript.txt";
+
+/**
+ * 从 `Content-Disposition` 的 **`filename*=UTF-8''…`** 那一半取名。
+ *
+ * 不复用上面那个 `filenameOf`：它读的是 ASCII 的 `filename="…"`，而这条路由的
+ * ASCII 那半**按设计**就是 `manuscript.txt`，读它等于永远读不到作品名。
+ *
+ * 也**不拿前端手上的 `work.title` 去拼**。和 `fetchRestoreImpact` 那句「确认框里那
+ * 本书的名字**只能**来自这里」是同一条规矩：屏幕上那个书名和后端刚刚渲染进这份字节
+ * 里的那个书名是两份，作者改完名还没落盘、或者 `?package=` 指着另一个包的时候，拼出
+ * 来的文件名会指着一部并不是这份字节的作品。名字只能来自送这份字节过来的那次回话。
+ *
+ * `decodeURIComponent` 会对半截的百分号抛（后端那边是 `quote()` 出来的，正常不会，
+ * 但这份字节能不能存下来不该取决于一个头解得开解不开）——抛了就当没取到。
+ */
+function utf8FilenameOf(response: Response): string {
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1]?.trim();
+  if (encoded === undefined || encoded === "") return MANUSCRIPT_FALLBACK_FILENAME;
+  try {
+    const named = decodeURIComponent(encoded);
+    return named === "" ? MANUSCRIPT_FALLBACK_FILENAME : named;
+  } catch {
+    return MANUSCRIPT_FALLBACK_FILENAME;
+  }
+}
+
+/**
+ * 整书导出。**不走 `request()`**：回来的是 `text/plain`，不是 JSON。
+ *
+ * 和 `exportPackage` 同一个形状，同一个理由——那两句「没有任何东西应答叫
+ * unreachable」「非 2xx 怎么取名」两边都要，所以共用 `attempt` 与 `failureOf`。
+ * 失败时后端回的仍然是 `{"error","detail"}`（`package_not_found` 404 /
+ * `unsupported_schema` 409），那一半是 JSON，读得出来。
+ */
+export async function exportManuscriptText(): Promise<Fetched<ManuscriptArtifact>> {
+  const sent = await attempt("/export/manuscript", { method: "GET" });
+  if (!sent.ok) return sent;
+  if (!sent.response.ok) return { ok: false, failure: await failureOf(sent.response) };
+  return {
+    ok: true,
+    value: {
+      blob: await sent.response.blob(),
+      filename: utf8FilenameOf(sent.response),
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
 // 作品与卷章
 // ---------------------------------------------------------------------------
 
