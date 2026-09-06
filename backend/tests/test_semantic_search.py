@@ -15,7 +15,10 @@ from backend.vector_index import rebuild_index
 
 
 def _work() -> dict[str, Any]:
-    return {"title": "书", "revision": 0, "volumes": [], "chapters": [{"id": "c1", "title": "章", "text": "match正文", "outline": "", "volumeId": None, "position": 0}], "nodes": [], "lines": [], "concepts": [], "relations": [], "materials": [], "timePoints": []}
+    return {"title": "书", "revision": 0, "volumes": [], "chapters": [
+        {"id": "c1", "title": "相关章", "text": "match正文", "outline": "", "volumeId": None, "position": 0},
+        {"id": "c2", "title": "无关章", "text": "无关正文", "outline": "", "volumeId": None, "position": 1},
+    ], "nodes": [], "lines": [], "concepts": [], "relations": [], "materials": [], "timePoints": []}
 
 
 def _package(tmp_path: Path) -> Path:
@@ -31,6 +34,15 @@ def _configure(tmp_path: Path, package: Path, model: str = "qwen3-embedding:0.6b
 
 def _fake(texts, model, profile):
     return [[1.0, 0.0] if "match" in text else [0.0, 1.0] for text in texts]
+
+
+def test_calibrated_model_applies_floor_and_marks_result(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config")); package = _package(tmp_path); _configure(tmp_path, package)
+    asyncio.run(rebuild_index(package, _fake))
+    result = asyncio.run(semantic_search(package, "match", 50, _fake))
+    assert result["available"] is True
+    assert result["calibrated"] is True
+    assert [hit["id"] for hit in result["hits"]] == ["c1"]
 
 
 def test_unknown_model_calibration_warning_is_retained_with_hits(tmp_path: Path, monkeypatch) -> None:
@@ -59,6 +71,20 @@ def test_missing_index_reason_is_reused(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config")); package = _package(tmp_path); _configure(tmp_path, package)
     result = asyncio.run(semantic_search(package, "x", 50, _fake))
     assert result["available"] is False and result["reason"] == "尚未建立索引"
+
+
+def test_calibrated_model_empty_result_has_explicit_reason(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = tmp_path / "book.navelstar"
+    work = _work(); work["chapters"] = [work["chapters"][1]]
+    create_package(package, work)
+    _configure(tmp_path, package)
+    asyncio.run(rebuild_index(package, _fake))
+    result = asyncio.run(semantic_search(package, "match", 50, _fake))
+    assert result["available"] is True
+    assert result["calibrated"] is True
+    assert result["hits"] == []
+    assert result["reason"] == "没有和这句话意思相近的内容"
 
 
 def test_query_uses_built_model_and_drops_deleted_object(tmp_path: Path, monkeypatch) -> None:
