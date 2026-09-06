@@ -159,6 +159,8 @@ def test_openapi_schema_is_exportable(seeded: Path) -> None:
     assert "/work" in schema["paths"]
 
 
+# This checks only declared OpenAPI shapes, not runtime response keys; 368ae4e
+# demonstrated that declaration and implementation can drift independently.
 def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
     schema = TestClient(create_app(seeded)).get("/openapi.json").json()
     expected = {
@@ -230,7 +232,7 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("put", "/cards/{kind}/{card_id}/text"): ("RevisionResponse", {"revision"}),
         ("delete", "/cards/{kind}/{card_id}/snapshots/{time_point_id}"): ("RevisionResponse", {"revision"}),
         ("patch", "/cards/{kind}/{card_id}/existence"): ("RevisionResponse", {"revision"}),
-            ("get", "/cards/{kind}/{card_id}/existence-impact"): ("CardExistenceImpact", {"snapshotsOutsideRange"}),
+        ("get", "/cards/{kind}/{card_id}/existence-impact"): ("CardExistenceImpact", {"snapshotsOutsideRange"}),
         ("get", "/settings/model"): ("ModelSettingsResponse", {"baseUrl", "apiKey", "enabledModels", "model", "reasoningEffort", "availableModels", "configPath"}),
         ("put", "/settings/provider"): ("SettingsSavedResponse", {"saved"}),
         ("patch", "/settings/provider/profiles/{profile_id}"): ("SettingsSavedResponse", {"saved"}),

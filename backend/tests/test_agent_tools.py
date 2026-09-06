@@ -5,6 +5,7 @@ import pytest
 # Importing the card module registers its aggregate loader, as the application does.
 from backend import cards as _cards  # noqa: F401
 from backend.agent_tools import (
+    propose_card_existence,
     read_chapter,
     read_material,
     read_plan_node,
@@ -13,6 +14,14 @@ from backend.agent_tools import (
     search_text,
 )
 from backend.storage import load_work
+
+
+def test_card_existence_proposal_does_not_cache_impact_counts(seeded) -> None:
+    item = propose_card_existence(str(seeded), "thread", "round", "k1", "t2", None, "r")["item"]
+    assert "snapshots_outside_range" not in item
+    assert "snapshotsOutsideRange" not in item
+    assert "impact" not in item
+    assert "count" not in item
 
 
 def _assert_no_snapshots(value: object) -> None:
