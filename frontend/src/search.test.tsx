@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Shell } from "./App";
-import type { SearchHit, SearchResults } from "./api/writes";
+import type { SearchHit, SearchHitKind, SearchResults } from "./api/writes";
 import { work } from "./fixture";
 import {
   SEARCH_IDLE_HINT,
@@ -323,15 +323,42 @@ describe("全书搜索 · 点一条去哪里", () => {
     expect(session.setMaterialId).toHaveBeenCalledWith("m2");
   });
 
-  it("眼前这份作品里已经没有的那一条，一样东西都不动", () => {
+  /**
+   * 六种 kind 各一条，指向这份作品里一个都对不上的 id。
+   *
+   * **这一格要铺满六种，不能只挑一种问。** 后端搜的是它手上那个包，前端画的是
+   * `planWork`，作者刚删掉一章、那一笔还压在写入链里的那几百毫秒，后端仍然会把它搜
+   * 出来——`holds` 就是挡这一下的。可这道守卫是个 `switch`，六支各挡各的：只用
+   * `planNode` 问一遍，`holds` 整个拆掉都不会有测试红，因为 `planNode` 那一支在
+   * `jumpToHit` 里自己还有第二道（`nodeById` 查不到就 `return false`），承重的从来
+   * 是那一道。剩下五支底下什么都没有，`holds` 一旦失灵就会拿一个已经不存在的 id 去
+   * 调 `openWritingAt` 并且**回 `true`**：面板关掉、作者被送到一个不存在的章上，而
+   * `SEARCH_STRANDED_NOTICE` 一个字都不会说。
+   *
+   * 断言是把 `session` 上每一条路都数一遍，而不是挑两条：挑哪两条，就等于赌 `holds`
+   * 失灵之后走的是哪一支。
+   */
+  const GONE: [SearchHitKind, string][] = [
+    ["chapter", "c-已经删掉了"],
+    ["volume", "v-已经删掉了"],
+    ["planNode", "n-已经删掉了"],
+    ["concept", "k-已经删掉了"],
+    ["relation", "rel-已经删掉了"],
+    ["material", "m-已经删掉了"],
+  ];
+
+  it.each(GONE)("%s：眼前这份作品里已经没有的那一条，一样东西都不动", (kind, id) => {
     const session = roads();
+    // 前提先自己核一遍：这条 id 在 fixture 里真的一个都对不上。对得上的话下面那句
+    // `toBe(false)` 就成了一条问错问题的绿测试。
+    expect(JSON.stringify(work)).not.toContain(id);
 
-    // 后端搜的是它手上那个包，前端画的是 `planWork`。作者刚删掉一个节点、那一笔还
-    // 压在写入链里的那几百毫秒，后端仍然会把它搜出来。
-    expect(jumpToHit(session, hitOf({ kind: "planNode", id: "n-已经删掉了" }))).toBe(false);
+    expect(jumpToHit(session, hitOf({ kind, id }))).toBe(false);
 
-    expect(session.setSurface).not.toHaveBeenCalled();
-    expect(session.setNodeId).not.toHaveBeenCalled();
+    for (const [road, fn] of Object.entries(session)) {
+      if (!vi.isMockFunction(fn)) continue;
+      expect(fn, `session.${road} 不该被碰`).not.toHaveBeenCalled();
+    }
   });
 });
 
