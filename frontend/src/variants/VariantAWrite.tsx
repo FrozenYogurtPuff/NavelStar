@@ -2225,15 +2225,6 @@ function HistorySheet() {
   );
 }
 
-/**
- * 正在正文上看的那一条提议。
- *
- * 存 `text`（整章改完之后的样子）而不是存那条 `ChangeApply`：清单会重读，重读之后
- * 那一条对象就换了一份新的，而作者眼前这份预览不该跟着抖。`chapterId` 留着，是为了
- * 认出「作者换到别的章去了」——换了就没得看了，见下面那个 effect。
- */
-type ChapterPreview = { itemId: string; chapterId: string; text: string };
-
 export function WriteSurface() {
   const session = useSession();
   const { chapter, text, derived, time } = useChapter();
@@ -2241,23 +2232,13 @@ export function WriteSurface() {
   const [resetSelectionToken, setResetSelectionToken] = useState(0);
   const [submitted, setSubmitted] = useState(false);
   const [initialBeatId, setInitialBeatId] = useState<string | null>(null);
-  const [preview, setPreview] = useState<ChapterPreview | null>(null);
-
   /**
-   * 换章就熄掉。
-   *
-   * 点开一条别的章的提议会先跳过去，那一下是**先跳章、后置预览**，两件事在同一个
-   * 事件里做完，这个 effect 看到的是已经对上的一对。真正会走到这里的是另一种：
-   * 作者自己从结构树里点走了。那时候预览挂的是另一章的正文，留着就是把 A 章的
-   * diff 摆在 B 章的标题底下。
-   *
-   * 必须挂在 `chapter === null` 那道早退**之前**：hook 的调用顺序不许随渲染变。
+   * 正在正文上看的那一条提议。**这一层只是读它，不存它**——状态在 session 上
+   * （`ChangePreviewTarget`）：清单三个页面都挂得住，从计划页点开的那一条要落在这块
+   * 正文上；顺带的好处是切去别的页面再回来，预览还在。「换章就熄掉」也跟着挪去了
+   * session：这一屏一切走就卸掉，effect 跟着卸掉，作者在别的页面上换章就没人管了。
    */
-  useEffect(() => {
-    if (preview === null) return;
-    if (chapter !== null && preview.chapterId === chapter.id) return;
-    setPreview(null);
-  }, [preview, chapter]);
+  const preview = session.changePreview;
 
   /**
    * A package with no chapters has nothing to type into: the column below is
@@ -2323,38 +2304,19 @@ export function WriteSurface() {
   /**
    * 点一条清单条目 → 它改完的样子加载到正文上。
    *
-   * **这三步的顺序不许换：**
-   *
-   * 1. `flushCardWrites()`：作者刚敲的那几个字还压在 300 毫秒的防抖里
-   *    （`session.tsx` 的 `writeManuscript`）。屏幕上不会丢——`setDraftText` 是同步
-   *    改内存的——但那一笔还没发出去，而下一步可能就要离开这一章了。离开一章是一次
-   *    提交，不是「等计时器想起来」。同章的那条路也照发：作者接下来要盯着预览看，
-   *    没有理由让最后一句话在计时器里多待一会儿。
-   * 2. 不在当前章就先跳过去。三行照抄 `CollabTab` 的 `onGoToChapter`：换章要连带
-   *    把段落和节拍清掉，不然新章的正文配着旧章的光标位置。（`session.setChapterId`
-   *    自己也会 flush 一次，那是它的事；第 1 步管的是不换章的那一条路。）
-   * 3. 最后才置预览状态：前两步都可能触发重渲染，预览得压在最上面。
-   *
-   * 再点一次同一条就是退出——亮着的那一行本身就是最顺手的那个开关。
+   * **这一层只是转接**：先 flush、再跳章、最后置状态这个次序，连同「再点一次同一条
+   * 就是退出」，都在 `session.toggleChangePreview` 里（那几步的理由写在它头上）。挪
+   * 过去是因为这条路现在三个页面都走得通，次序留在创作页里，别的页面就只能再抄一遍。
    */
   const previewActions: ChangePreview = {
     itemId: previewing ? preview.itemId : null,
-    toggle: (itemId, apply) => {
-      // 这一句摊开写（而不是复用上面那个 `previewing`）：闭包里对别名条件的收窄
-      // 不是每个版本都吃，摊开的这一份任何时候都收得住。
-      if (preview !== null && preview.chapterId === chapter.id && preview.itemId === itemId) {
-        setPreview(null);
-        return;
-      }
-      session.flushCardWrites();
-      if (apply.chapterId !== chapter.id) {
-        session.setChapterId(apply.chapterId);
-        session.setParagraph(null);
-        session.setBeatId(null);
-      }
-      setPreview({ itemId, chapterId: apply.chapterId, text: apply.text });
-    },
-    clear: () => setPreview(null),
+    toggle: (itemId, apply) =>
+      session.toggleChangePreview({
+        itemId,
+        chapterId: apply.chapterId,
+        text: apply.text,
+      }),
+    clear: session.clearChangePreview,
   };
 
   const replaceSelection = () => {
@@ -2446,7 +2408,7 @@ export function WriteSurface() {
                 <span>还没有采纳，你的稿子一个字都没动；带颜色的是它要增删的地方。</span>
                 <button
                   type="button"
-                  onClick={() => setPreview(null)}
+                  onClick={session.clearChangePreview}
                   className="ml-auto text-[#9a5a00]"
                 >
                   退出预览

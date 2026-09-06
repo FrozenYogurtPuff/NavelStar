@@ -118,6 +118,30 @@ export type WritingTarget = NarrativePoint & {
   requestId: number;
 };
 
+/**
+ * 正在正文上看的那一条提议 —— 「点开变更清单里的一条，在正文上看它改完的样子」。
+ *
+ * **它在 session 上，不在创作页里。** 清单三格页签拆开之后三个页面都挂得住，而作者
+ * 从计划页点开的那一条，要落在创作页的正文上；两边各存一份就是两份迟早长歪的状态。
+ * 顺带的好处是它现在跨得过一次换页：切去世界观再回来，预览还在。
+ *
+ * 存 `text`（整章改完之后的样子）而不是存那条 `ChangeApply`：清单每次重挂都会重读
+ * （裁决 Q3），重读回来那一条对象就换了一份新的，而作者眼前这份预览不该跟着抖。
+ * `chapterId` 留着，是为了认出「作者换到别的章去了」——换了就没得看了。
+ *
+ * `requestId` 照 `WritingTarget` 的形状：每按一下算一次新的请求，同一条按两次是两个
+ * 身份。**它今天还没有承重的消费者**——`WritingTarget` 那一个承重是因为
+ * `PlainTextManuscript` 要照它滚一次屏（`handledWritingTargetRef`），而预览这条路上
+ * 换章、切页都在 `toggleChangePreview` 里命令式做完了，创作页那边没有对应的一次性
+ * 动作。留着是为了跨页面落点这条路和 `openWritingAt` 说同一种话。
+ */
+export type ChangePreviewTarget = {
+  itemId: string;
+  chapterId: string;
+  text: string;
+  requestId: number;
+};
+
 /** A stretch of narrative. `from` equal to `to` is a single point. */
 export type NarrativeSpan = {
   from: NarrativePoint;

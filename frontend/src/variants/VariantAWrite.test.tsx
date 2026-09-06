@@ -315,6 +315,20 @@ function goToChapter(shortTitle: string) {
   );
 }
 
+/**
+ * 顶栏那三颗页签。按**作者看得见的那个词**认，不按 session 上的 `surface`。
+ *
+ * 限定在顶栏里：侧边栏和各页面里同名的按钮不止一颗（世界观页自己就有一颗
+ * 「世界观」），泛筛会撞上。`banner` 也不止一个（各页面自己还有一条），取头一个
+ * ——顶栏在文档序上排在所有页面内容之前，和 `goToChapter` 取第一个
+ * `complementary` 是同一个办法。
+ */
+function goToSurface(label: "创作" | "故事计划" | "世界观") {
+  fireEvent.click(
+    within(screen.getAllByRole("banner")[0]).getByRole("button", { name: label }),
+  );
+}
+
 function preview(): string {
   if (screen.queryByLabelText("实际送出内容") === null)
     fireEvent.click(screen.getByRole("button", { name: "预览实际上下文清单" }));
@@ -1561,6 +1575,200 @@ describe("变更清单 · 点一条就在正文上看", () => {
     await settleWrites();
 
     expect(textPuts(calls)).toEqual([typed]);
+  });
+});
+
+/**
+ * 第二阶段：**「点了哪一条」这件事从创作页搬到了 session 上。**
+ *
+ * 第一阶段那一格问的是「铺到正文上了没有」，状态还压在 `WriteSurface` 自己的
+ * `useState` 里——那样的话它跟创作页同生共死：作者切去世界观看一眼再回来，预览没了；
+ * 而清单往后三个页面都要挂得住（to-fe-22 裁决甲），从计划页点开的那一条，正文在创作
+ * 页上，作者得被带过去。两件事都要求这份选择比创作页活得久。
+ *
+ * 下面六条各钉一件事，**互相之间不重叠**：
+ *
+ *  1. 换一次页面回来，预览还在，清单上那一行也还亮着（`itemId` 真的跨过去了）；
+ *  2. 收起「变更清单」这一格再摊开，预览还在（面板重挂 ≠ 作者放弃了预览）；
+ *  3. 作者自己换到别的章，那一份预览作废（「换章就熄掉」跟着状态一起挪上来了）；
+ *  4. 从别的页面点开一条，作者落在创作页上，预览就在正文上（「跨页面落点」）；
+ *  5. 正改到一半的那一条，换一次页面就不跟着走；
+ *  6. 每挂一次就重读一次清单（裁决 Q3 那条故意行为，第二阶段不许顺手换掉）。
+ *
+ * 第 5、6 两条是第 1 条的**配重**：把三个页面都常驻着（`display:none` 换掉
+ * `&&`）也能让预览「跨过去」，但那是把裁决 Q3 拆了，而且会把作者半途的编辑原样摆到
+ * 另一屏上。这两条一起把那条路堵死。
+ *
+ * 「跨页面落点」在这一轮里只有导航和这份共享的选择，**计划页、世界观页上不另画一块
+ * 逐字着色的正文**——那是第二块 diff 界面，作者没要过。
+ */
+describe("变更清单 · 这一条选择比创作页活得久", () => {
+  const anchor = "浆色也对不上";
+
+  /** 屏幕上那一条的抬头，也就是能按下去、也能读出「亮没亮」的那个目标。 */
+  const row = () => screen.getByRole("button", { name: "这一段可以照原样替换" });
+
+  /** 「变更清单」那一格的标题条。名字是标题 + 提示连起来的一整串，只能按开头认。 */
+  const listHeader = () => screen.getByRole("button", { name: /^变更清单/ });
+
+  /**
+   * 去拉清单**列表**的那几趟。`/change-sets/{id}/items` 这条也带同一个子串，所以按
+   * `?threadId=` 挑，而且钉死是第三章那一根脉络——`openWrite()` 开在第一章、再走到
+   * 第三章，第一章那一趟不算数。
+   */
+  const listGets = (calls: ChangeCall[]) =>
+    calls.filter(
+      (call) =>
+        call.method === "GET" &&
+        decodeURIComponent(call.url).includes("/change-sets?threadId=chapter:c3"),
+    );
+
+  it("切去世界观再回来，预览还在，清单上那一行也还亮着", async () => {
+    stubChangeList([changeItem()]);
+    openWrite();
+
+    fireEvent.click(await screen.findByRole("button", { name: "这一段可以照原样替换" }));
+    await screen.findByLabelText("正文预览");
+
+    // 走开的时候正文那一整块是**卸掉**的，不是藏起来——预览跟着不在。这一句同时
+    // 立住了下面「回来还在」问的是重建，不是它一直挂在那儿。
+    goToSurface("世界观");
+    expect(screen.queryByLabelText("正文预览")).toBeNull();
+
+    goToSurface("创作");
+    /*
+     * 先等清单重挂重读走完，再问「还在不在」。
+     *
+     * 面板里那个熄灯 effect（`preview.itemId` 在 `itemsBySet` 里找不着就 `clear()`）
+     * 挂在读回来的那一份上；重挂的一瞬间它手上是空的。不等过这一格，这一条会在
+     * 预览刚被熄掉之前抢答，问出来的就不是同一件事了。
+     *
+     * 等的这一句自己也是判据：`aria-pressed` 为真要求 `preview.itemId` 逐字等于这
+     * 一条的 id——跨过去的是**那一条选择**，不只是一段文本。
+     */
+    await waitFor(() => expect(row()).toHaveAttribute("aria-pressed", "true"));
+    expect(screen.getByLabelText("正文预览")).toBeInTheDocument();
+    expect(screen.queryByLabelText("章节正文")).toBeNull();
+  });
+
+  it("把「变更清单」这一格收起来再摊开，预览也还在", async () => {
+    /*
+     * 收起是**卸掉**（裁决 Q3），所以这一条和上一条撞的是同一层：面板重挂之后手上
+     * 那份清单是空的。区别在于这一次创作页一直站着——它证明「熄灯」那一层得分清
+     * 「还没读回来」和「读回来了但它不在了」，光把状态搬到 session 上并不够。
+     *
+     * 作者这一下点的是**另一格**的标题条，跟他正在看的那份预览毫无关系。
+     */
+    stubChangeList([changeItem()]);
+    openWrite();
+
+    fireEvent.click(await screen.findByRole("button", { name: "这一段可以照原样替换" }));
+    await screen.findByLabelText("正文预览");
+
+    fireEvent.click(listHeader());
+    expect(screen.queryByRole("button", { name: "这一段可以照原样替换" })).toBeNull();
+    fireEvent.click(listHeader());
+
+    await waitFor(() => expect(row()).toHaveAttribute("aria-pressed", "true"));
+    expect(screen.getByLabelText("正文预览")).toBeInTheDocument();
+  });
+
+  it("作者自己换到别的章，那一份预览就作废了，换回来也不会自己又亮起来", async () => {
+    /*
+     * 「换章就熄掉」这一条**跟着状态一起挪到了 session 上**。留在创作页里的话，作者在
+     * 别的页面上换章就没人管了——那一屏一切走，effect 跟着卸掉。
+     *
+     * **点这一下之前先把「变更清单」收起来**，让开面板那一道闸。面板自己也会熄灯
+     * （换了章就是换了一根脉络，重读回来那一条不在新清单里），两道闸都在的时候，这
+     * 一条问的就变成了「新那一章的清单里有没有它」，而不是「换章」这件事本身。收起
+     * 之后面板是卸掉的（裁决 Q3），只剩 session 那一条路。
+     *
+     * 断言落在**换回来**那一格上：走开的那一格屏幕上本来就看不出区别（正文那一层
+     * 拿 `preview.chapterId === chapter.id` 挡着，不是同一章就不铺）。留着不熄，作者
+     * 绕一圈回来会看见一份自己早就点掉了的预览凭空又亮起来。
+     */
+    stubChangeList([changeItem()]);
+    openWrite();
+
+    fireEvent.click(await screen.findByRole("button", { name: "这一段可以照原样替换" }));
+    await screen.findByLabelText("正文预览");
+
+    fireEvent.click(listHeader());
+    expect(screen.queryByRole("button", { name: "这一段可以照原样替换" })).toBeNull();
+
+    goToChapter("入司");
+    expect(screen.queryByLabelText("正文预览")).toBeNull();
+
+    goToChapter("青绫纸");
+    expect(screen.queryByLabelText("正文预览")).toBeNull();
+    expect(screen.getByLabelText("章节正文")).toBeInTheDocument();
+  });
+
+  it("从别的页面点开一条，作者被带到创作页，预览就在正文上", async () => {
+    /*
+     * 「跨页面落点」。清单眼下还只挂在创作页上（三个页面都挂是下一笔），所以这一条
+     * 直接按 session 上那条路走——它就是三个页面共用的那一条，谁挂上清单都从这里过。
+     *
+     * 铺出来的是不是「整章改完的样子」由第一阶段那一条钉着；这一条只问**作者落在
+     * 哪儿**：不带过去的话，他点完一条，眼前的计划页一点动静都没有。
+     */
+    const after = seedChapterText("c3").replace(anchor, "浆色也仿不出");
+    expect(after).not.toBe(seedChapterText("c3"));
+    stubChangeList([changeItem()]);
+    const session = openWriteWithSession();
+    await screen.findByRole("button", { name: "这一段可以照原样替换" });
+
+    goToSurface("故事计划");
+    expect(screen.queryByLabelText("章节正文")).toBeNull();
+    expect(screen.queryByLabelText("正文预览")).toBeNull();
+
+    act(() =>
+      session().toggleChangePreview({ itemId: "i1", chapterId: "c3", text: after }),
+    );
+
+    await waitFor(() =>
+      expect(screen.getByLabelText("正文预览")).toBeInTheDocument(),
+    );
+    expect(session().surface).toBe("write");
+    expect(screen.queryByLabelText("章节正文")).toBeNull();
+  });
+
+  it("正改到一半的那一条，换一次页面就不跟着走", async () => {
+    /*
+     * 跨过去的只有「点了哪一条」。`editing`（还有 `awaiting`）是**作者在这一格里做到
+     * 一半的事**，跟着这一格重挂清掉才对：把它一并搬上去，作者切一次页面，一个开着
+     * 的改写框就摆到另一屏上，而那一屏上没有任何东西接得住它。
+     */
+    stubChangeList([changeItem()]);
+    openWrite();
+
+    fireEvent.click(await screen.findByRole("button", { name: "改一改" }));
+    const box = screen.getByLabelText("改写这一条提议");
+    fireEvent.change(box, { target: { value: "浆色也学不来" } });
+    expect(screen.getByLabelText("改写这一条提议")).toHaveValue("浆色也学不来");
+
+    goToSurface("世界观");
+    goToSurface("创作");
+
+    await screen.findByRole("button", { name: "改一改" });
+    expect(screen.queryByLabelText("改写这一条提议")).toBeNull();
+  });
+
+  it("每挂一次就重读一次清单", async () => {
+    /*
+     * 裁决 Q3：这一格靠重挂才会重新去拉。第二阶段最省事的走法是把三个页面都常驻着
+     * ——预览「跨过去」了，重读也没了，作者从别处回来看见的是走开之前那一份旧清单。
+     * 这一条就站在那条路上。
+     */
+    const calls = stubChangeList([changeItem()]);
+    openWrite();
+    await screen.findByRole("button", { name: "这一段可以照原样替换" });
+    expect(listGets(calls)).toHaveLength(1);
+
+    goToSurface("世界观");
+    goToSurface("创作");
+
+    await waitFor(() => expect(listGets(calls)).toHaveLength(2));
   });
 });
 

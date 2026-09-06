@@ -85,6 +85,7 @@ import type {
   Beat,
   BeatRangeUpdate,
   BeatTextRange,
+  ChangePreviewTarget,
   Chapter,
   Concept,
   ContextAddition,
@@ -118,6 +119,14 @@ export type Session = {
   chapterId: string | null;
   beatId: string | null;
   writingTarget: WritingTarget | null;
+  /**
+   * 正在正文上看的那一条提议，`null` = 没有人在预览。见 `ChangePreviewTarget`。
+   *
+   * **只有「选中的是哪一条」上到这一层。** 整份清单、`editing`、`awaiting` 都还留在
+   * `ChangeListPanel` 自己里：那些是「作者正在这一格里做到一半的事」，跟着那一格
+   * 重挂清掉才对，跨页面带过去只会把一次半途的编辑摆到另一屏上去（裁决 Q3）。
+   */
+  changePreview: ChangePreviewTarget | null;
   paragraph: number | null;
   planPane: PlanPane;
   /**
@@ -179,6 +188,15 @@ export type Session = {
   setBeatId: (id: string | null) => void;
   openWritingAt: (point: NarrativePoint) => void;
   clearWritingTarget: () => void;
+  /**
+   * 点变更清单里的一条：没亮就亮起来，已经亮着的再点一下就是退出。
+   *
+   * 从哪一页点都是这一条路——不在当前那一章就先跳过去，不在创作页就把作者带过去
+   * （「跨页面落点」），照 `openWritingAt` 那个次序做完再置状态。
+   */
+  toggleChangePreview: (target: Omit<ChangePreviewTarget, "requestId">) => void;
+  /** 熄掉。采纳走到终点、这一条从清单上消失，都走它。 */
+  clearChangePreview: () => void;
   setParagraph: (index: number | null) => void;
   setPlanPane: (pane: PlanPane) => void;
   setLineId: (id: string) => void;
@@ -701,6 +719,8 @@ function SessionState({
   const [beatId, setBeatId] = useState<string | null>(null);
   const [writingTarget, setWritingTarget] = useState<WritingTarget | null>(null);
   const writingTargetSequenceRef = useRef(0);
+  const [changePreview, setChangePreview] = useState<ChangePreviewTarget | null>(null);
+  const changePreviewSequenceRef = useRef(0);
   const [paragraph, setParagraph] = useState<number | null>(1);
   const [planPane, setPlanPane] = useState<PlanPane>("tree");
   const [lineId, setLineId] = useState<string | null>(initial.lineId);
@@ -2299,6 +2319,31 @@ function SessionState({
   };
 
   /**
+   * 预览换章就熄掉。
+   *
+   * 点开一条别的章的提议会先跳过去，那一下是**先跳章、后置预览**，两件事在同一个
+   * 事件里做完，这个 effect 看到的是已经对上的一对。真正会走到这里的是另一种：
+   * 作者自己从结构树里点走了。那时候预览挂的是另一章的正文，留着就是把 A 章的
+   * diff 摆在 B 章的标题底下。
+   *
+   * **这一条从创作页挪到了这里**，因为预览已经不归创作页存了：它跨得过一次换页，
+   * 而创作页一切走就卸掉，effect 跟着卸掉，作者在别的页面上换章就没人管了。
+   *
+   * 「当前这一章」按解析得到的那一章算，不是光比 `chapterId`：正在预览的那一章被
+   * 删掉时 `chapterId` 可能还指着它，而屏幕上已经没有那一章了。
+   */
+  useEffect(() => {
+    if (changePreview === null) return;
+    if (
+      changePreview.chapterId === chapterId &&
+      work.chapters.some((item) => item.id === chapterId)
+    ) {
+      return;
+    }
+    setChangePreview(null);
+  }, [changePreview, chapterId, work.chapters]);
+
+  /**
    * **离开一个字段就是一次提交**（规格 2.4 的第一种时刻）。
    *
    * 这一条装在 `document` 上，不是装在某个输入框上，理由有两条：
@@ -2812,6 +2857,7 @@ function SessionState({
       chapterId,
       beatId,
       writingTarget,
+      changePreview,
       paragraph,
       planPane,
       lineId,
@@ -2850,6 +2896,48 @@ function SessionState({
         setSurface("write");
       },
       clearWritingTarget: () => setWritingTarget(null),
+      /**
+       * 点变更清单里的一条 → 它改完的样子加载到正文上。
+       *
+       * **这几步的顺序不许换：**
+       *
+       * 1. 已经亮着的那一条再点一下就是退出——亮着的那一行本身就是最顺手的开关。
+       * 2. `queue.flush()`：作者刚敲的那几个字还压在 300 毫秒的防抖里
+       *    （`writeManuscript`）。屏幕上不会丢——`setDraftText` 是同步改内存的——但
+       *    那一笔还没发出去，而下一步可能就要离开这一章了。离开一章是一次提交，不是
+       *    「等计时器想起来」。同章那条路也照发：作者接下来要盯着预览看，没有理由让
+       *    最后一句话在计时器里多待一会儿。
+       * 3. 不在当前章就先跳过去。换章要连带把段落和节拍清掉，不然新章的正文配着旧章
+       *    的光标位置。（`goToChapter` 自己也会 flush 一次，那是它的事；第 2 步管的是
+       *    不换章的那一条路。）**同章不清**：`beatId` 一个字不动，退出预览之后节拍
+       *    模式原样回来，作者的选择不该被另一个功能顺手清掉。
+       * 4. 最后才置预览状态：前几步都可能触发重渲染，预览得压在最上面。
+       * 5. 切到创作页。**这一句就是「跨页面落点」**：清单三个页面都挂得住，从计划页
+       *    或世界观页点开的那一条，正文在创作页上，作者得被带过去。已经在创作页上
+       *    这一句是空操作。
+       */
+      toggleChangePreview: (target) => {
+        if (
+          changePreview !== null &&
+          changePreview.itemId === target.itemId &&
+          changePreview.chapterId === target.chapterId
+        ) {
+          setChangePreview(null);
+          return;
+        }
+        queue.flush();
+        if (target.chapterId !== chapterId) {
+          goToChapter(target.chapterId);
+          setBeatId(null);
+          setParagraph(null);
+        }
+        setChangePreview({
+          ...target,
+          requestId: ++changePreviewSequenceRef.current,
+        });
+        setSurface("write");
+      },
+      clearChangePreview: () => setChangePreview(null),
       setParagraph,
       setPlanPane,
       setLineId,
@@ -3205,6 +3293,7 @@ function SessionState({
       chapterId,
       beatId,
       writingTarget,
+      changePreview,
       paragraph,
       planPane,
       lineId,

@@ -1401,17 +1401,25 @@ export function ChangeListPanel({
    * 的是上面那个重挂 effect。少了这一层，正文上会留着一份**已经不存在的提议**改出来
    * 的样子，而侧边栏里再没有任何一行能让作者把它关掉。
    *
-   * 只认 `itemsBySet`：`preview` 是上面那一层每次渲染新造的对象，进依赖表就是每渲染
-   * 一次跑一次。
+   * **「还没读回来」不算「它不在了」。** 重挂的头一格里 `itemsBySet` 是空的，那是因为
+   * 还没去看，不是因为那一条没了；不分清这两件事，作者只要收一下这一格的标题条、或者
+   * 切去别的页面看一眼，正文上那份预览就自己灭了——而他点的是另一个东西。选中的那一条
+   * 现在存在 session 上（`ChangePreviewTarget`），比这一格活得久，这个岔口才露出来。
+   * 拿 `sets` 当「这一次挂载已经读回来过」的凭据：它和 `itemsBySet` 是同一次提交里一起
+   * 写下的（`load` 之后那三句），空清单也会把它从 `null` 变成 `[]`。
+   *
+   * 只认 `sets`/`itemsBySet`：`preview` 是上面那一层每次渲染新造的对象，进依赖表就是
+   * 每渲染一次跑一次。
    */
   useEffect(() => {
     const itemId = preview.itemId;
     if (itemId === null) return;
+    if (sets === null) return;
     const still = Object.values(itemsBySet).some((items) =>
       items.some((one) => one.id === itemId),
     );
     if (!still) preview.clear();
-  }, [itemsBySet, preview.itemId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sets, itemsBySet, preview.itemId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /**
    * 全部条目，按作者该读的顺序：先按变更集，集内按 `position`。
