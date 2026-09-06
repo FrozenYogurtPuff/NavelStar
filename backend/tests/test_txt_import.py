@@ -12,9 +12,10 @@ CASES = json.loads((ROOT / "contracts/txt-split-cases.json").read_text(encoding=
 
 
 def test_all_split_cases_match_line_classification_contract():
-    assert len(CASES) == 30
+    assert len(CASES) == 32
     for name, case in CASES.items():
-        result = split_manuscript(case["text"], filename=f"{name}.txt")
+        overrides = {int(line): kind for line, kind in case.get("overrides", {}).items()}
+        result = split_manuscript(case["text"], overrides, filename=f"{name}.txt")
         accepted = {}
         for v in result["volumes"]:
             if "line" in v:
@@ -43,6 +44,25 @@ def test_only_volumes_fall_back_to_chapters():
 def test_overrides_are_last_word():
     r = split_manuscript(CASES["W"]["text"], {1: "chapter", 3: "chapter"})
     assert [x["title"] for x in r["chapters"]] == ["入司", "点卯"]
+
+
+def test_override_skips_number_rollback_rejection():
+    text = "第一章 入司\n内容一\n第五章 点卯\n内容二\n第三章 旧事\n内容三\n第六章 夜奔\n内容四"
+    result = split_manuscript(text, {5: "chapter"})
+    assert [chapter["title"] for chapter in result["chapters"]] == ["入司", "点卯", "旧事", "夜奔"]
+
+
+def test_override_promotes_unrecognised_header_and_removes_head_rejection():
+    result = split_manuscript("巡夜录\n作者：某某\n第一章 入司\n正文", {1: "chapter"})
+    assert result["chapters"][0]["title"] == "巡夜录"
+    assert 1 not in [item["line"] for item in result["rejected"]]
+
+
+def test_override_prose_still_rejects_line():
+    text = "第一章 入司\n内容一\n第五章 点卯\n内容二\n第三章 旧事\n内容三\n第六章 夜奔\n内容四"
+    result = split_manuscript(text, {5: "prose"})
+    rejected = next(item for item in result["rejected"] if item["line"] == 5)
+    assert rejected["reason"] == "作者指定为正文"
 
 
 def test_long_pseudo_heading_is_rejected():

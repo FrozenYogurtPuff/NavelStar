@@ -95,6 +95,16 @@ def split_manuscript(text: str, overrides: dict[int, str] | None = None, filenam
     lines = normalized.split("\n")
     overrides = overrides or {}
     candidates = [_candidate(raw, i + 1) for i, raw in enumerate(lines)]
+    for index, forced in overrides.items():
+        if forced not in {"volume", "chapter"} or not 1 <= index <= len(lines) or candidates[index - 1] is not None:
+            continue
+        line = _normal_line(lines[index - 1])
+        if line:
+            candidates[index - 1] = {
+                "line": index, "raw": lines[index - 1], "text": line,
+                "kind": forced, "number": None, "title": line,
+                "strong": True, "shape": f"{forced}:override",
+            }
     weak = Counter(c["shape"] for c in candidates if c and not c["strong"])
     accepted: list[dict[str, Any]] = []
     rejected: list[dict[str, Any]] = []
@@ -120,6 +130,8 @@ def split_manuscript(text: str, overrides: dict[int, str] | None = None, filenam
             return scope is None or volume_of(j) == scope
         prev = next((accepted[j] for j in range(i - 1, -1, -1) if accepted[j]["kind"] == c["kind"] and accepted[j]["number"] is not None and same(j)), None)
         nxt = next((accepted[j] for j in range(i + 1, len(accepted)) if accepted[j]["kind"] == c["kind"] and accepted[j]["number"] is not None and same(j)), None)
+        if c["line"] in overrides and overrides[c["line"]] in {"volume", "chapter"}:
+            continue
         if prev and nxt and c["number"] <= prev["number"] < nxt["number"]:
             c["accepted"] = False; c["reason"] = "编号回退后又接回原序列，视为正文引用"; rejected.append(c)
     accepted = [c for c in accepted if c.get("accepted")]
