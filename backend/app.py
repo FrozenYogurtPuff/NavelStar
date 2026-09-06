@@ -219,7 +219,7 @@ class ProviderSettingsBody(StrictRequest):
     baseUrl: str
     apiKey: str | None = None
     enabledModels: list[str] = Field(default_factory=list)
-    profileId: str | None = None
+    profileId: str
     name: str | None = None
     keyless: bool = False
 
@@ -228,8 +228,8 @@ class ProviderProfileRenameBody(StrictRequest):
     name: str
 
 
-class ActiveProfileBody(StrictRequest):
-    activeProfile: str
+class ProviderEnabledBody(StrictRequest):
+    enabled: bool
 
 
 class AgentSettingsBody(StrictRequest):
@@ -525,6 +525,14 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         from .settings import write_provider
         return write_provider(body.baseUrl, body.apiKey, body.enabledModels, body.profileId, body.name, body.keyless)
 
+    @app.put("/settings/provider/profiles/{profile_id}/enabled", response_model=None, responses={200: {"model": SettingsSavedResponse}})
+    def set_provider_enabled(profile_id: str, body: ProviderEnabledBody) -> dict[str, Any]:
+        from .settings import set_profile_enabled
+        try:
+            return set_profile_enabled(profile_id, body.enabled)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="profile not found") from exc
+
     @app.patch("/settings/provider/profiles/{profile_id}", response_model=None, responses={200: {"model": SettingsSavedResponse}})
     def rename_provider_profile(profile_id: str, body: ProviderProfileRenameBody) -> dict[str, Any]:
         from .settings import rename_provider
@@ -534,11 +542,6 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail="profile not found") from exc
-
-    @app.put("/settings/provider/active", response_model=None, responses={200: {"model": SettingsSavedResponse}})
-    def put_active_provider(body: ActiveProfileBody) -> dict[str, Any]:
-        from .settings import switch_provider
-        return switch_provider(body.activeProfile)
 
     @app.delete("/settings/provider/profiles/{profile_id}", response_model=None, responses={200: {"model": ProfileDeletedResponse}})
     def delete_provider_profile(profile_id: str) -> dict[str, Any]:
@@ -555,11 +558,10 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             target = None
             if isinstance(profiles, list):
                 target = next((item for item in profiles if isinstance(item, dict) and item.get("id") == body.profileId), None)
-                if target is None and body.profileId is None:
-                    active = saved.get("activeProfile")
-                    target = next((item for item in profiles if isinstance(item, dict) and item.get("id") == active), None)
-            saved_provider = target if isinstance(target, dict) else saved.get("provider")
-            saved_base = saved_provider.get("baseUrl") if isinstance(saved_provider, dict) else None
+            if not isinstance(target, dict):
+                return {"models": [], "error": "model_list_failed", "reason": "找不到这个服务商档案"}
+            saved_provider = target
+            saved_base = saved_provider.get("baseUrl")
             saved_key = saved_provider.get("apiKey") if isinstance(saved_provider, dict) else None
             keyless = bool(saved_provider.get("keyless", False)) if isinstance(saved_provider, dict) else False
             same_base = isinstance(saved_base, str) and saved_base.rstrip("/") == body.baseUrl.rstrip("/")

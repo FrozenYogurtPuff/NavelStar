@@ -126,7 +126,7 @@ def test_provider_key_not_in_failed_dispatch_response_or_logs(seeded: Path, monk
     from backend.settings import write_provider
     secret = "sk-test-secret-key"
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(seeded / "user-config"))
-    write_provider("http://invalid.local/v1", secret, ["demo"])
+    write_provider("http://invalid.local/v1", secret, ["demo"], "default")
     monkeypatch.setattr(agent_module, "configured_model", lambda: (_ for _ in ()).throw(RuntimeError(secret)))
     caplog.set_level(logging.DEBUG)
     response = TestClient(create_app(seeded), raise_server_exceptions=False).post(
@@ -218,7 +218,7 @@ def test_thread_read_with_thinking_and_tool_segments_carries_no_key(seeded: Path
 
     sentinel = "sk-sentinel-9Q2X-must-not-surface"
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(seeded / "user-config"))
-    write_provider("http://stub.local/v1", sentinel, ["demo"])
+    write_provider("http://stub.local/v1", sentinel, ["demo"], "default")
     assert sentinel in user_settings_path().read_text(encoding="utf-8"), "哨兵没进配置，这条测不出东西"
 
     monkeypatch.setattr(agent_module, "configured_model", lambda: TestModel(call_tools=["search_text"]))

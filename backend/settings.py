@@ -56,12 +56,18 @@ def normalize_user_settings(value: dict[str, Any]) -> dict[str, Any]:
     version = value.get("version", 1)
     if version == 1:
         raw_provider = value.get("provider")
+        if raw_provider is None and "profiles" not in value:
+            # A missing settings file (or an empty JSON object) is an empty
+            # profile collection, not an implicit legacy provider.  Keeping it
+            # empty is what makes the no-active-profile contract observable.
+            return value
         if raw_provider is not None and not isinstance(raw_provider, dict):
             return value
         provider = raw_provider if isinstance(raw_provider, dict) else {}
-        # UUID5 makes the migration deterministic while remaining independent
-        # of the profile name and base URL as identity semantics.
-        profile_id = uuid.uuid5(uuid.NAMESPACE_URL, json.dumps(value, sort_keys=True, ensure_ascii=False)).hex
+        # The singleton legacy provider had no persisted profile id.  Give it
+        # the stable migration id used by the explicit profileId API rather
+        # than manufacturing an active-profile pointer or a random identity.
+        profile_id = "default"
         profile = {
             "id": profile_id,
             "name": "默认",
@@ -76,7 +82,7 @@ def normalize_user_settings(value: dict[str, Any]) -> dict[str, Any]:
             "availableModelsBaseUrl": value.get("availableModelsBaseUrl"),
             "keyless": False,
         }
-        return {"version": 2, "activeProfile": profile_id, "profiles": [profile]}
+        return normalize_user_settings({"version": 2, "activeProfile": profile_id, "profiles": [profile]})
     if version == 2:
         profiles = value.get("profiles")
         if not isinstance(profiles, list) or not profiles or not all(isinstance(item, dict) for item in profiles):
@@ -85,42 +91,19 @@ def normalize_user_settings(value: dict[str, Any]) -> dict[str, Any]:
         for item in profiles:
             profile = dict(item)
             profile.setdefault("keyless", False)
+            profile.setdefault("enabled", True)
             normalized_profiles.append(profile)
         result = dict(value)
+        result["version"] = 3
+        result.pop("activeProfile", None)
+        result.pop("activeProfileFallback", None)
         result["profiles"] = normalized_profiles
-        active = result.get("activeProfile")
-        ids = {item.get("id") for item in normalized_profiles}
-        if active not in ids:
-            # Keep the data usable, while retaining the original shape and
-            # making the fallback explicit for callers that inspect it.
-            result["activeProfile"] = normalized_profiles[0].get("id")
-            result["activeProfileFallback"] = True
         return result
     return value
 
 
 def user_settings() -> dict[str, Any]:
-    normalized = normalize_user_settings(_read(user_settings_path()))
-    # Keep the legacy top-level projection for the pre-profile model-list route
-    # (wave 1 intentionally does not change app.py), while all settings logic
-    # below consumes the normalized profile representation.
-    profiles = normalized.get("profiles")
-    active = normalized.get("activeProfile")
-    if isinstance(profiles, list):
-        profile = next(
-            (item for item in profiles if isinstance(item, dict) and item.get("id") == active),
-            None,
-        )
-        if isinstance(profile, dict):
-            normalized = dict(normalized)
-            normalized["provider"] = {
-                "baseUrl": profile.get("baseUrl", ""),
-                "apiKey": profile.get("apiKey", ""),
-            }
-            normalized["enabledModels"] = profile.get("enabledModels", [])
-            normalized["availableModels"] = profile.get("availableModels", [])
-            normalized["availableModelsBaseUrl"] = profile.get("availableModelsBaseUrl")
-    return normalized
+    return normalize_user_settings(_read(user_settings_path()))
 
 
 def package_settings(package: str | Path | None = None) -> dict[str, Any]:
@@ -157,16 +140,87 @@ def _profile_list(user: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _active_profile(user: dict[str, Any]) -> dict[str, Any]:
     profiles = _profile_list(user)
-    active = user.get("activeProfile")
-    return next((item for item in profiles if item.get("id") == active), profiles[0] if profiles else {})
+    return profiles[0] if profiles else {}
+
+
+def _find_model(value: Any, profiles: list[dict[str, Any]]) -> tuple[dict[str, Any], str] | None:
+    """Resolve one model without ever treating an unknown qualified value as bare."""
+    if not isinstance(value, str) or not value:
+        return None
+    profile_id, separator, model = value.partition(":")
+    if separator:
+        # A qualified model is an explicit reference.  Partition exactly once
+        # so model names containing ':' remain intact, and never silently fall
+        # back to another profile when the referenced id is gone.
+        profile = next((p for p in profiles if str(p.get("id")) == profile_id), None)
+        if profile is None or not model:
+            return None
+        return profile, model
+    matches = [(p, value) for p in profiles
+               if p.get("enabled", True) and value in p.get("enabledModels", [])]
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        names = "、".join(str(p.get("name", p.get("id", ""))) for p, _ in matches)
+        raise ModelUnavailableError(f"模型“{value}”在多个服务商档案中可用：{names}，请重新选择")
+    return None
+
+
+def _qualified(value: Any, profiles: list[dict[str, Any]]) -> str | None:
+    if value is None:
+        return None
+    found = _find_model(value, profiles)
+    if found is None:
+        raise ModelUnavailableError("这本书指定的模型本机没有，去设置里选")
+    profile, model = found
+    return f"{profile.get('id')}:{model}"
+
+
+def resolve_model(value: Any, profiles: list[dict[str, Any]]) -> tuple[dict[str, Any], str] | None:
+    """Public internal resolver shared by settings and derived search layers."""
+    return _find_model(value, profiles)
+
+
+def _view_model(value: Any, profiles: list[dict[str, Any]]) -> str | None:
+    """Return a canonical value when resolvable, retaining unavailable values."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return _qualified(value, profiles)
+    except ModelUnavailableError:
+        return value
+
+
+def _model_status(value: Any, profiles: list[dict[str, Any]]) -> dict[str, Any]:
+    if not isinstance(value, str) or not value:
+        return {"usable": False, "reason": "这本书还没有选择模型"}
+    head, sep, tail = value.partition(":")
+    profile = next((p for p in profiles if sep and str(p.get("id")) == head), None)
+    model = tail if profile is not None else value
+    if profile is not None:
+        name = str(profile.get("name", head))
+        if not profile.get("enabled", True):
+            return {"usable": False, "reason": f"模型“{model}”所在的档案“{name}”已停用"}
+        if model not in profile.get("enabledModels", []):
+            return {"usable": False, "reason": f"模型“{model}”在档案“{name}”中未启用"}
+        return {"usable": True, "reason": None}
+    matches = [p for p in profiles if p.get("enabled", True) and model in p.get("enabledModels", [])]
+    if len(matches) == 1:
+        return {"usable": True, "reason": None}
+    if len(matches) > 1:
+        names = "、".join(str(p.get("name", p.get("id", ""))) for p in matches)
+        return {"usable": False, "reason": f"模型“{model}”在多个档案中可用：{names}，请重新选择"}
+    known = next((p for p in profiles if model in p.get("availableModels", []) or model in p.get("enabledModels", [])), None)
+    if known is not None:
+        return {"usable": False, "reason": f"模型“{model}”在档案“{known.get('name', '')}”中未启用"}
+    return {"usable": False, "reason": f"模型“{model}”所在的档案已删除"}
 
 
 def model_view(package: str | Path) -> dict[str, Any]:
     user = user_settings()
     profiles = _profile_list(user)
     active_profile = _active_profile(user)
-    raw_provider = user.get("provider")
-    provider: dict[str, Any] = raw_provider if isinstance(raw_provider, dict) else active_profile
+    provider: dict[str, Any] = active_profile
     raw_agent = package_settings(package).get("agent")
     agent: dict[str, Any] = raw_agent if isinstance(raw_agent, dict) else {}
     views = [
@@ -180,38 +234,36 @@ def model_view(package: str | Path) -> dict[str, Any]:
             if item.get("baseUrl") == item.get("availableModelsBaseUrl")
             and isinstance(item.get("availableModels", []), list) else [],
             "keyless": bool(item.get("keyless", False)),
+            "enabled": bool(item.get("enabled", True)),
         }
         for item in profiles
     ]
     # Keep the current projection during the backend-only wave; the profile
     # collection is the new source consumed by the next frontend wave.
-    enabled = active_profile.get("enabledModels", user.get("enabledModels", []))
-    available = active_profile.get("availableModels", user.get("availableModels", []))
+    enabled = active_profile.get("enabledModels", [])
+    available = active_profile.get("availableModels", [])
+    flat_models = [{"qualified": f"{p.get('id')}:{model}", "profileId": str(p.get('id')), "providerName": str(p.get('name', '')), "model": str(model)} for p in profiles if p.get('enabled', True) for model in p.get('enabledModels', [])]
     return {
+        "models": flat_models,
         "baseUrl": provider.get("baseUrl", ""),
         "apiKey": masked_key(provider.get("apiKey")),
         "enabledModels": enabled if isinstance(enabled, list) else [],
-        "model": agent.get("model"),
+        "model": _view_model(agent.get("model"), profiles),
         "embeddingModel": (
-            package_settings(package).get("embedding", {}).get("model")
-            if isinstance(package_settings(package).get("embedding"), dict)
-            else None
+            _view_model(package_settings(package).get("embedding", {}).get("model"), profiles)
+            if isinstance(package_settings(package).get("embedding"), dict) else None
         ),
         "reasoningEffort": agent.get("reasoningEffort"),
         "configPath": str(user_settings_path()),
-        "availableModels": available if provider.get("baseUrl") == active_profile.get("availableModelsBaseUrl") and isinstance(available, list) else [],
+        "availableModels": available if isinstance(available, list) else [],
         "profiles": views,
-        "activeProfile": user.get("activeProfile"),
-        "activeProfileFallback": bool(user.get("activeProfileFallback", False)),
+        "modelStatus": _model_status(agent.get("model"), profiles),
+        "embeddingModelStatus": _model_status(package_settings(package).get("embedding", {}).get("model") if isinstance(package_settings(package).get("embedding"), dict) else None, profiles),
     }
 
 
 def _canonical_settings(existing: dict[str, Any], profiles: list[dict[str, Any]]) -> dict[str, Any]:
-    return {
-        "version": 2,
-        "activeProfile": existing.get("activeProfile") or profiles[0].get("id"),
-        "profiles": profiles,
-    }
+    return {"version": 3, "profiles": profiles}
 
 
 def _settings_for_write() -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -219,6 +271,10 @@ def _settings_for_write() -> tuple[dict[str, Any], list[dict[str, Any]]]:
     profiles = _profile_list(existing)
     if profiles:
         return existing, profiles
+    # A fresh write starts with no implicit active profile. The required
+    # provider id identifies the profile that write_provider creates.
+    if "provider" not in existing:
+        return existing, []
     # Compatibility for a fresh/legacy v1 file whose read projection has no
     # profiles (normalization normally creates this profile already).
     raw_provider = existing.get("provider")
@@ -226,19 +282,20 @@ def _settings_for_write() -> tuple[dict[str, Any], list[dict[str, Any]]]:
     profile_id = uuid.uuid4().hex
     profile = {
         "id": profile_id, "name": "默认", "baseUrl": provider.get("baseUrl", ""),
+        "enabled": True,
         "apiKey": provider.get("apiKey", ""),
         "enabledModels": existing.get("enabledModels", []) if isinstance(existing.get("enabledModels", []), list) else [],
         "availableModels": existing.get("availableModels", []) if isinstance(existing.get("availableModels", []), list) else [],
         "availableModelsBaseUrl": existing.get("availableModelsBaseUrl"), "keyless": False,
     }
-    return {"version": 2, "activeProfile": profile_id}, [profile]
+    return {"version": 3}, [profile]
 
 
-def save_available_models(models: list[str], base_url: str, profile_id: str | None = None) -> None:
+def save_available_models(models: list[str], base_url: str, profile_id: str) -> None:
     existing, profiles = _settings_for_write()
-    target = next((item for item in profiles if item.get("id") == profile_id), None) if profile_id else _active_profile(existing)
+    target = next((item for item in profiles if item.get("id") == profile_id), None)
     if target is None:
-        target = profiles[0]
+        raise ValueError("provider profile not found")
     target["availableModels"] = list(models)
     target["availableModelsBaseUrl"] = base_url
     _write(user_settings_path(), _canonical_settings(existing, profiles))
@@ -249,7 +306,8 @@ def write_provider(base_url: str, api_key: str | None, enabled_models: list[str]
     existing, profiles = _settings_for_write()
     target = next((item for item in profiles if item.get("id") == profile_id), None) if profile_id else _active_profile(existing)
     if target is None and profile_id:
-        target = {"id": profile_id, "name": name or "新档案", "apiKey": "", "enabledModels": [], "availableModels": [], "keyless": False}
+        # write_provider: missing id means create; save_available_models treats it as caller error.
+        target = {"id": profile_id, "name": name or "新档案", "apiKey": "", "enabled": True, "enabledModels": [], "availableModels": [], "keyless": False}
         profiles.append(target)
     if target is None:
         target = profiles[0]
@@ -277,20 +335,21 @@ def rename_provider(profile_id: str, name: str) -> dict[str, Any]:
     return {"saved": True}
 
 
-def switch_provider(profile_id: str) -> dict[str, Any]:
-    existing = user_settings()
-    profiles = _profile_list(existing)
-    if not any(item.get("id") == profile_id for item in profiles):
-        return {"saved": False}
-    _write(user_settings_path(), {"version": 2, "activeProfile": profile_id, "profiles": profiles})
+def set_profile_enabled(profile_id: str, enabled: bool) -> dict[str, Any]:
+    existing, profiles = _settings_for_write()
+    target = next((item for item in profiles if item.get("id") == profile_id), None)
+    if target is None:
+        raise FileNotFoundError(profile_id)
+    target["enabled"] = enabled
+    _write(user_settings_path(), _canonical_settings(existing, profiles))
     return {"saved": True}
 
 
 def delete_provider(profile_id: str) -> dict[str, Any]:
     """Drop one profile, keeping every other profile byte-for-byte.
 
-    The last profile is never deletable: every read path below assumes one
-    active profile exists, and an empty ``profiles`` list is the damaged shape
+    The last profile is never deletable because this UI does not yet support
+    an empty provider-profile collection.
     that ``normalize_user_settings`` refuses to touch.
     """
     existing = user_settings()
@@ -300,13 +359,8 @@ def delete_provider(profile_id: str) -> dict[str, Any]:
     if len(profiles) <= 1:
         return {"saved": False, "reason": "至少要留一个档案"}
     remaining = [item for item in profiles if item.get("id") != profile_id]
-    active = existing.get("activeProfile")
-    # Deleting the current profile moves the pointer rather than leaving it
-    # dangling, so the caller learns the new active id from this response.
-    if active == profile_id:
-        active = remaining[0].get("id")
-    _write(user_settings_path(), {"version": 2, "activeProfile": active, "profiles": remaining})
-    return {"saved": True, "activeProfile": active}
+    _write(user_settings_path(), _canonical_settings(existing, remaining))
+    return {"saved": True}
 
 
 _EFFORT_UNSUPPORTED: set[tuple[str, str]] = set()
@@ -338,14 +392,20 @@ class EffortRetryModel(OpenAIChatModel):
 
 def write_agent(package: str | Path, model: str | None, reasoning_effort: str | None) -> dict[str, Any]:
     existing = package_settings(package)
-    existing.update({"version": 1, "agent": {"model": model, "reasoningEffort": reasoning_effort}})
+    profiles = _profile_list(user_settings())
+    existing.update({"version": 1, "agent": {"model": _qualified(model, profiles), "reasoningEffort": reasoning_effort}})
     _write(package_settings_path(package), existing)
     return {"saved": True}
 
 
-def write_embedding(package: str | Path, model: str | None) -> dict[str, Any]:
+def write_embedding(package: str | Path, model: str | None, legacy_model: str | None = None) -> dict[str, Any]:
     existing = package_settings(package)
-    existing.update({"version": 1, "embedding": {"model": model}})
+    profiles = _profile_list(user_settings())
+    # The route accepts only ``model``.  The optional third argument keeps old
+    # internal callers readable while they migrate to qualified model values.
+    if legacy_model is not None:
+        model = f"{model}:{legacy_model}"
+    existing.update({"version": 1, "embedding": {"model": _qualified(model, profiles)}})
     _write(package_settings_path(package), existing)
     return {"saved": True}
 
@@ -366,21 +426,18 @@ def configured_model(package: str | Path | None = None) -> OpenAIChatModel | Non
     raw_agent = selected.get("agent")
     agent: dict[str, Any] = raw_agent if isinstance(raw_agent, dict) else {}
     model = agent.get("model")
-    user = user_settings()
-    profiles = user.get("profiles")
-    active = user.get("activeProfile")
-    provider: dict[str, Any] = {}
-    if isinstance(profiles, list):
-        provider = next((item for item in profiles if isinstance(item, dict) and item.get("id") == active), {})
-    raw_provider = user.get("provider")
-    if not provider and isinstance(raw_provider, dict):
-        provider = raw_provider
-    base_url = provider.get("baseUrl")
-    enabled = provider.get("enabledModels", user.get("enabledModels"))
-    if not isinstance(base_url, str) or not base_url or not isinstance(model, str) or not model:
-        return None
-    if not isinstance(enabled, list) or model not in enabled:
+    profiles = _profile_list(user_settings())
+    found = _find_model(model, profiles)
+    if found is None:
+        if not isinstance(model, str) or not model: return None
         raise ModelUnavailableError("这本书指定的模型本机没有，去设置里选")
+    provider, model_name = found
+    if not provider.get("enabled", True):
+        raise ModelUnavailableError(f"模型“{model_name}”所在的档案“{provider.get('name', '')}”已停用")
+    base_url = provider.get("baseUrl")
+    if not isinstance(base_url, str) or not base_url:
+        return None
+    model = model_name
     key = provider.get("apiKey")
     safe_key = safe_api_key(key)
     client = AsyncOpenAI(base_url=base_url, api_key=safe_key, timeout=10.0, max_retries=0)

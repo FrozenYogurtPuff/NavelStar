@@ -68,7 +68,7 @@ def test_e2e_fixture_registers_cards_without_the_composition_root(seeded: Path) 
     environment = {**os.environ, "PYTHONPATH": str(REPO_ROOT)}
     finished = subprocess.run(
         [sys.executable, "-c", CHILD, str(seeded)],
-        cwd=REPO_ROOT, env=environment, capture_output=True, text=True,
+        cwd=REPO_ROOT, env=environment, capture_output=True, text=True, check=False,
     )
     assert finished.returncode == 0, finished.stderr
     loaded = json.loads(finished.stdout)

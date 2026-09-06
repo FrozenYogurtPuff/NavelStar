@@ -223,6 +223,19 @@ class ProviderProfileView(ResponseModel):
     enabled_models: list[str]
     available_models: list[str]
     keyless: bool
+    enabled: bool
+
+
+class ModelStatus(ResponseModel):
+    usable: bool
+    reason: str | None
+
+
+class ModelOption(ResponseModel):
+    qualified: str
+    provider_id: str
+    provider_name: str
+    model: str
 
 
 class ModelSettingsResponse(ResponseModel):
@@ -235,8 +248,9 @@ class ModelSettingsResponse(ResponseModel):
     available_models: list[str]
     config_path: str
     profiles: list[ProviderProfileView] = Field(default_factory=list)
-    active_profile: str | None = None
-    active_profile_fallback: bool = False
+    models: list[ModelOption] = Field(default_factory=list)
+    model_status: ModelStatus
+    embedding_model_status: ModelStatus
 
 
 class IndexRebuildResponse(ResponseModel):
@@ -276,9 +290,6 @@ class SettingsSavedResponse(ResponseModel):
 
 class ProfileDeletedResponse(ResponseModel):
     saved: bool
-    # Deleting the current profile moves the pointer; the caller reads the new
-    # active id here instead of re-fetching the whole settings view.
-    active_profile: str | None = None
     reason: str | None = None
 
 

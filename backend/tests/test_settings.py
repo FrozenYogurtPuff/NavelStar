@@ -28,15 +28,15 @@ def test_settings_use_override_home_and_mask_key(tmp_path: Path, monkeypatch) ->
     package = tmp_path / "book.navelstar"
     seed_package(package)
     client = TestClient(create_app(package))
-    response = client.put("/settings/provider", json={"baseUrl": "http://localhost:9999/v1", "apiKey": "secret-key-1234", "enabledModels": ["demo"]})
+    response = client.put("/settings/provider", json={"profileId": "default", "baseUrl": "http://localhost:9999/v1", "apiKey": "secret-key-1234", "enabledModels": ["demo"]})
     assert response.status_code == 200
     assert "secret-key-1234" not in response.text
     assert user_settings_path() == config / "settings.json"
     assert (config / "settings.json").stat().st_mode & 0o777 == 0o600
     client.put("/settings/agent", json={"model": "demo", "reasoningEffort": "medium"})
     body = client.get("/settings/model").json()
-    assert body["apiKey"] == {"configured": True, "hint": "…1234"}
-    assert body["model"] == "demo"
+    assert body["profiles"][0]["apiKey"] == {"configured": True, "hint": "…1234"}
+    assert body["model"] == "default:demo"
     assert body["configPath"] == str(user_settings_path())
     assert "secret-key-1234" not in response.text
 
@@ -46,7 +46,7 @@ def test_provider_profile_rename_only_changes_name(tmp_path: Path, monkeypatch) 
     package = tmp_path / "book.navelstar"
     seed_package(package)
     client = TestClient(create_app(package))
-    client.put("/settings/provider", json={"baseUrl": "http://one", "apiKey": "secret", "enabledModels": ["a"], "name": "旧"})
+    client.put("/settings/provider", json={"profileId": "default", "baseUrl": "http://one", "apiKey": "secret", "enabledModels": ["a"], "name": "旧"})
     before = json.loads(user_settings_path().read_text())
     profile_id = before["profiles"][0]["id"]
     assert client.patch(f"/settings/provider/profiles/{profile_id}", json={"name": "新"}).status_code == 200
@@ -64,7 +64,7 @@ def test_api_key_never_enters_package_tree(tmp_path: Path, monkeypatch) -> None:
     seed_package(package)
     secret = "secret-key-1234"
     client = TestClient(create_app(package))
-    client.put("/settings/provider", json={"baseUrl": "http://localhost/v1", "apiKey": secret, "enabledModels": []})
+    client.put("/settings/provider", json={"profileId": "default", "baseUrl": "http://localhost/v1", "apiKey": secret, "enabledModels": []})
     client.put("/settings/agent", json={"model": None, "reasoningEffort": None})
     client.put("/chapters/c4/text", json={"text": "正文守卫测试内容"})
     client.post("/history", json={"label": "守卫测试"})
@@ -77,7 +77,7 @@ def test_empty_key_never_reads_environment(tmp_path: Path, monkeypatch) -> None:
     package = tmp_path / "book.navelstar"
     seed_package(package)
     config = tmp_path / "config"; config.mkdir()
-    (config / "settings.json").write_text(json.dumps({"provider": {"baseUrl": "http://localhost/v1", "apiKey": ""}, "enabledModels": ["demo"]}), encoding="utf-8")
+    (config / "settings.json").write_text(json.dumps({"provider": {"profileId": "default", "baseUrl": "http://localhost/v1", "apiKey": ""}, "enabledModels": ["demo"]}), encoding="utf-8")
     (package / "settings.json").write_text(json.dumps({"agent": {"model": "demo"}}), encoding="utf-8")
     model = configured_model(package); assert model is not None and model.provider is not None
     assert model.provider.client.api_key == "-"
@@ -106,10 +106,10 @@ def test_provider_key_round_trip_semantics(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
     package = tmp_path / "book.navelstar"; seed_package(package)
     client = TestClient(create_app(package))
-    client.put("/settings/provider", json={"baseUrl": "http://one", "apiKey": "keep-me", "enabledModels": []})
-    client.put("/settings/provider", json={"baseUrl": "http://two", "enabledModels": ["m"]})
+    client.put("/settings/provider", json={"profileId": "default", "baseUrl": "http://one", "apiKey": "keep-me", "enabledModels": []})
+    client.put("/settings/provider", json={"profileId": "default", "baseUrl": "http://two", "enabledModels": ["m"]})
     assert client.get("/settings/model").json()["apiKey"] == {"configured": False, "hint": None}
-    client.put("/settings/provider", json={"baseUrl": "http://two", "apiKey": "", "enabledModels": ["m"]})
+    client.put("/settings/provider", json={"profileId": "default", "baseUrl": "http://two", "apiKey": "", "enabledModels": ["m"]})
     assert client.get("/settings/model").json()["apiKey"]["configured"] is False
 
 
@@ -264,11 +264,12 @@ def test_provider_model_list_failure_reasons(tmp_path: Path, monkeypatch, failur
     import openai
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
     package = tmp_path / "book.navelstar"; seed_package(package)
+    TestClient(create_app(package)).put("/settings/provider", json={"profileId": "default", "baseUrl": "http://fake/v1", "apiKey": "test-key", "enabledModels": []})
     class Models:
         async def list(self): raise failure
     class FakeClient: models = Models()
     monkeypatch.setattr(openai, "AsyncOpenAI", lambda **kwargs: FakeClient())
-    response = TestClient(create_app(package)).post("/settings/provider/models", json={"baseUrl": "http://fake/v1", "apiKey": "test-key"})
+    response = TestClient(create_app(package)).post("/settings/provider/models", json={"profileId": "default", "baseUrl": "http://fake/v1", "apiKey": "test-key"})
     assert response.status_code == 200
     assert response.json() == {"models": [], "error": "model_list_failed", "reason": expected}
 
@@ -279,11 +280,12 @@ def test_provider_model_list_rejects_non_list_data(tmp_path: Path, monkeypatch) 
     import openai
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
     package = tmp_path / "book.navelstar"; seed_package(package)
+    TestClient(create_app(package)).put("/settings/provider", json={"profileId": "default", "baseUrl": "http://fake/v1", "apiKey": "test-key", "enabledModels": []})
     class Models:
         async def list(self): return SimpleNamespace(data=None)
     class FakeClient: models = Models()
     monkeypatch.setattr(openai, "AsyncOpenAI", lambda **kwargs: FakeClient())
-    response = TestClient(create_app(package)).post("/settings/provider/models", json={"baseUrl": "http://fake/v1", "apiKey": "test-key"})
+    response = TestClient(create_app(package)).post("/settings/provider/models", json={"profileId": "default", "baseUrl": "http://fake/v1", "apiKey": "test-key"})
     assert response.status_code == 200
     assert response.json() == {"models": [], "error": "model_list_failed", "reason": "服务商返回的不是模型列表"}
 
@@ -305,11 +307,11 @@ def test_provider_models_persist_and_retain(monkeypatch, tmp_path: Path) -> None
     class Client: models = Models()
     monkeypatch.setattr(openai, "AsyncOpenAI", lambda **kwargs: Client())
     client = TestClient(create_app(package))
-    client.put("/settings/provider", json={"baseUrl": "http://one/v1", "enabledModels": ["a"]})
-    assert client.post("/settings/provider/models", json={"baseUrl": "http://one/v1"}).json()["models"] == ["a", "b"]
+    client.put("/settings/provider", json={"profileId": "default", "baseUrl": "http://one/v1", "enabledModels": ["a"]})
+    assert client.post("/settings/provider/models", json={"profileId": "default", "baseUrl": "http://one/v1"}).json()["models"] == ["a", "b"]
     body = client.get("/settings/model").json()
     assert body["availableModels"] == ["a", "b"] and body["availableModels"] != body["enabledModels"]
-    client.put("/settings/provider", json={"baseUrl": "http://one/v1", "enabledModels": []})
+    client.put("/settings/provider", json={"profileId": "default", "baseUrl": "http://one/v1", "enabledModels": []})
     assert client.get("/settings/model").json()["availableModels"] == ["a", "b"]
 
 
@@ -353,7 +355,7 @@ def test_switching_profiles_does_not_change_any_key(monkeypatch, tmp_path: Path)
     client.put("/settings/provider", json={"profileId": "a", "baseUrl": "http://same", "apiKey": "secret-a", "enabledModels": [], "name": "A"})
     client.put("/settings/provider", json={"profileId": "b", "baseUrl": "http://same", "apiKey": "secret-b", "enabledModels": [], "name": "B"})
     before = json.loads(user_settings_path().read_text(encoding="utf-8"))
-    assert client.put("/settings/provider/active", json={"activeProfile": "b"}).json() == {"saved": True}
+    assert client.put("/settings/provider/profiles/b/enabled", json={"enabled": True}).json() == {"saved": True}
     after = json.loads(user_settings_path().read_text(encoding="utf-8"))
     assert {item["id"]: item["apiKey"] for item in after["profiles"]} == {item["id"]: item["apiKey"] for item in before["profiles"]}
 
@@ -379,13 +381,18 @@ def test_deleting_a_profile_keeps_every_other_profile_intact(monkeypatch, tmp_pa
     before = json.loads(user_settings_path().read_text(encoding="utf-8"))
     client = TestClient(create_app(package))
     response = client.delete("/settings/provider/profiles/b")
-    assert response.json() == {"saved": True, "activeProfile": "a"}
+    assert response.json() == {"saved": True}
     assert "secret-b" not in response.text
     after = json.loads(user_settings_path().read_text(encoding="utf-8"))
     kept = {item["id"]: item for item in after["profiles"]}
     assert set(kept) == {"a", "c"}
-    assert kept["a"] == {item["id"]: item for item in before["profiles"]}["a"]
-    assert kept["c"] == {item["id"]: item for item in before["profiles"]}["c"]
+    # v3 migration adds the explicit enabled flag while preserving every
+    # profile value that existed before the write.
+    before_by_id = {item["id"]: item for item in before["profiles"]}
+    for profile_id in ("a", "c"):
+        for key, value in before_by_id[profile_id].items():
+            assert kept[profile_id][key] == value
+        assert kept[profile_id]["enabled"] is True
 
 
 def test_deleted_profile_key_is_gone_from_disk(monkeypatch, tmp_path: Path) -> None:
@@ -403,21 +410,19 @@ def test_deleting_the_active_profile_moves_the_pointer(monkeypatch, tmp_path: Pa
     _seed_profiles(config, [_profile("a", "secret-a"), _profile("b", "secret-b")], "a")
     package = tmp_path / "book.navelstar"; seed_package(package)
     client = TestClient(create_app(package))
-    assert client.delete("/settings/provider/profiles/a").json() == {"saved": True, "activeProfile": "b"}
+    assert client.delete("/settings/provider/profiles/a").json() == {"saved": True}
     view = client.get("/settings/model").json()
-    assert view["activeProfile"] == "b"
-    # A moved pointer is a real choice, not the read layer patching a dangling id.
-    assert view["activeProfileFallback"] is False
+    assert [p["id"] for p in view["profiles"]] == ["b"]
 
 
-def test_deleting_another_profile_leaves_the_active_one_selected(monkeypatch, tmp_path: Path) -> None:
+def test_deleting_another_profile_preserves_file_order_without_active_profile(monkeypatch, tmp_path: Path) -> None:
     config = tmp_path / "config"
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
     _seed_profiles(config, [_profile("a", "secret-a"), _profile("b", "secret-b"), _profile("c", "secret-c")], "c")
     package = tmp_path / "book.navelstar"; seed_package(package)
     client = TestClient(create_app(package))
-    assert client.delete("/settings/provider/profiles/a").json() == {"saved": True, "activeProfile": "c"}
-    assert client.get("/settings/model").json()["activeProfile"] == "c"
+    assert client.delete("/settings/provider/profiles/a").json() == {"saved": True}
+    assert [p["id"] for p in client.get("/settings/model").json()["profiles"]] == ["b", "c"]
 
 
 def test_last_profile_cannot_be_deleted(monkeypatch, tmp_path: Path) -> None:
@@ -574,13 +579,13 @@ def test_models_request_uses_saved_key_when_omitted(monkeypatch, tmp_path: Path)
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
     package = tmp_path / "book.navelstar"; seed_package(package)
     client = TestClient(create_app(package))
-    client.put("/settings/provider", json={"baseUrl": "http://fake/v1", "apiKey": "saved-secret", "enabledModels": []})
+    client.put("/settings/provider", json={"profileId": "default", "baseUrl": "http://fake/v1", "apiKey": "saved-secret", "enabledModels": []})
     seen = {}
     class Models:
         async def list(self): return SimpleNamespace(data=[])
     def factory(**kwargs): seen.update(kwargs); return type("Client", (), {"models": Models()})()
     monkeypatch.setattr(openai, "AsyncOpenAI", factory)
-    assert client.post("/settings/provider/models", json={"baseUrl": "http://fake/v1"}).json() == {"models": []}
+    assert client.post("/settings/provider/models", json={"profileId": "default", "baseUrl": "http://fake/v1"}).json() == {"models": []}
     assert seen["api_key"] == "saved-secret"
 
 
@@ -588,8 +593,8 @@ def test_switching_base_url_without_key_clears_old_key(monkeypatch, tmp_path: Pa
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
     package = tmp_path / "book.navelstar"; seed_package(package)
     client = TestClient(create_app(package))
-    client.put("/settings/provider", json={"baseUrl": "https://a.example/v1", "apiKey": "sk-A-PROVIDER-SECRET", "enabledModels": []})
-    client.put("/settings/provider", json={"baseUrl": "https://b.example/v1", "apiKey": None, "enabledModels": []})
+    client.put("/settings/provider", json={"profileId": "default", "baseUrl": "https://a.example/v1", "apiKey": "sk-A-PROVIDER-SECRET", "enabledModels": []})
+    client.put("/settings/provider", json={"profileId": "default", "baseUrl": "https://b.example/v1", "apiKey": None, "enabledModels": []})
     assert client.get("/settings/model").json()["apiKey"] == {"configured": False, "hint": None}
 
 
@@ -628,7 +633,7 @@ def test_non_string_saved_key_uses_safe_placeholder_on_wire(
     }), encoding="utf-8")
     try:
         response = TestClient(create_app(package)).post(
-            "/settings/provider/models", json={"baseUrl": base_url},
+            "/settings/provider/models", json={"profileId": "default", "baseUrl": base_url},
         )
         assert response.json() == {"models": []}
         assert seen == ["Bearer -"]
@@ -643,14 +648,14 @@ def test_models_after_switch_without_key_never_send_old_key(monkeypatch, tmp_pat
     package = tmp_path / "book.navelstar"; seed_package(package)
     client = TestClient(create_app(package))
     old_key = "sk-A-PROVIDER-SECRET"
-    client.put("/settings/provider", json={"baseUrl": "https://a.example/v1", "apiKey": old_key, "enabledModels": []})
-    client.put("/settings/provider", json={"baseUrl": "https://b.example/v1", "apiKey": None, "enabledModels": []})
+    client.put("/settings/provider", json={"profileId": "default", "baseUrl": "https://a.example/v1", "apiKey": old_key, "enabledModels": []})
+    client.put("/settings/provider", json={"profileId": "default", "baseUrl": "https://b.example/v1", "apiKey": None, "enabledModels": []})
     seen: dict[str, object] = {}
     class Models:
         async def list(self): return type("R", (), {"data": []})()
     def factory(**kwargs): seen.update(kwargs); return type("C", (), {"models": Models()})()
     monkeypatch.setattr(openai, "AsyncOpenAI", factory)
-    response = client.post("/settings/provider/models", json={"baseUrl": "https://b.example/v1"})
+    response = client.post("/settings/provider/models", json={"profileId": "default", "baseUrl": "https://b.example/v1"})
     assert response.json() == {"models": []}
     assert seen["api_key"] == "-"
     assert seen["api_key"] != old_key
@@ -662,13 +667,13 @@ def test_models_on_new_base_url_do_not_use_old_key(monkeypatch, tmp_path: Path) 
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
     package = tmp_path / "book.navelstar"; seed_package(package)
     client = TestClient(create_app(package))
-    client.put("/settings/provider", json={"baseUrl": "https://a.example/v1", "apiKey": "sk-A-PROVIDER-SECRET", "enabledModels": []})
+    client.put("/settings/provider", json={"profileId": "default", "baseUrl": "https://a.example/v1", "apiKey": "sk-A-PROVIDER-SECRET", "enabledModels": []})
     seen = {"count": 0, "key": None}
     class Models:
         async def list(self): seen["count"] += 1; return type("R", (), {"data": []})()
     def factory(**kwargs): seen["key"] = kwargs["api_key"]; return type("C", (), {"models": Models()})()
     monkeypatch.setattr(openai, "AsyncOpenAI", factory)
-    response = client.post("/settings/provider/models", json={"baseUrl": "https://b.example/v1"})
+    response = client.post("/settings/provider/models", json={"profileId": "default", "baseUrl": "https://b.example/v1"})
     assert response.json() == {"models": [], "error": "model_list_failed", "reason": "这个地址还没有密钥，请先填写"}
     assert seen["count"] == 0 and seen["key"] is None
 
@@ -677,8 +682,8 @@ def test_trailing_slash_base_url_keeps_key(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
     package = tmp_path / "book.navelstar"; seed_package(package)
     client = TestClient(create_app(package))
-    client.put("/settings/provider", json={"baseUrl": "https://x.example/v1", "apiKey": "sk-X-SECRET", "enabledModels": []})
-    client.put("/settings/provider", json={"baseUrl": "https://x.example/v1/", "apiKey": None, "enabledModels": []})
+    client.put("/settings/provider", json={"profileId": "default", "baseUrl": "https://x.example/v1", "apiKey": "sk-X-SECRET", "enabledModels": []})
+    client.put("/settings/provider", json={"profileId": "default", "baseUrl": "https://x.example/v1/", "apiKey": None, "enabledModels": []})
     assert client.get("/settings/model").json()["apiKey"]["configured"] is True
 
 
@@ -693,7 +698,7 @@ def test_normalize_legacy_provider_settings_preserves_provider_data_and_is_idemp
         "availableModelsBaseUrl": "https://api.example/v1",
     }
     normalized = normalize_user_settings(legacy)
-    assert normalized["version"] == 2
+    assert normalized["version"] == 3
     profile = normalized["profiles"][0]
     old_provider = legacy["provider"]
     assert isinstance(profile, dict) and isinstance(old_provider, dict)
@@ -734,8 +739,8 @@ def test_model_view_reports_active_profile_fallback(monkeypatch, tmp_path: Path)
         "profiles": [{"id": "first", "name": "First", "baseUrl": "http://first", "apiKey": "", "enabledModels": []}],
     }), encoding="utf-8")
     body = TestClient(create_app(package)).get("/settings/model").json()
-    assert body["activeProfile"] == "first"
-    assert body["activeProfileFallback"] is True
+    assert "activeProfile" not in body
+    assert "activeProfileFallback" not in body
 
 
 @pytest.mark.parametrize(
@@ -754,8 +759,8 @@ def test_normalize_damaged_profile_shapes_are_not_silently_empty(damaged: dict[s
         assert normalized == damaged
     else:
         assert normalized["profiles"][0]["id"] == "real"
-        assert normalized["activeProfile"] == "real"
-        assert normalized["activeProfileFallback"] is True
+        assert "activeProfile" not in normalized
+        assert "activeProfileFallback" not in normalized
 
 
 def test_normalize_v2_keyless_defaults_and_preserves_true() -> None:
