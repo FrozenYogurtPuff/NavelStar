@@ -38,6 +38,7 @@ import { useSession } from "../session";
 import type { Concept, Material, NarrativePoint, NarrativeSpan, PlanNode, PlanPane, Relation, SettingView, Surface, Work } from "../types";
 import { Caret, Chevron, Glyph, Kicker, Rule, Tag, TinyButton } from "../ui";
 import { ChronologySurface } from "./ChronologyWorkbench";
+import { ExistenceHost } from "./ExistenceHost";
 import { NewStoryLineField, WorkTitleField } from "./Onboarding";
 import { PickerHost, usePicker } from "./PickerHost";
 import { RelationSection } from "./RelationSection";
@@ -1887,8 +1888,13 @@ export function VariantA() {
   return (
     // The pickers belong to the workbench rather than the app shell: anything
     // that renders a surface needs them, including tests.
+    //
+    // 登场区间那道门包在里面：它要挡的两个落点（卡片上那颗按钮、变更清单里的
+    // 「采纳」）都在 workbench 里，而其中一个就是从 picker 的 `onPick` 回来的。
     <PickerHost>
-      <Workbench />
+      <ExistenceHost>
+        <Workbench />
+      </ExistenceHost>
     </PickerHost>
   );
 }

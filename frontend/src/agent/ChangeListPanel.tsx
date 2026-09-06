@@ -72,8 +72,12 @@ export type ChangeListPanelProps = {
    * 把一条改动写进作品。**只说写什么，不说怎么写**——怎么写是 `session.*` 的事
    * （`setDraftText` / `updateNode` / `writeCardText`），组件不许绕过它直接调
    * `writes.ts`（规格 §6.7）。
+   *
+   * 回 `false` = **这一笔没有写进去**，采纳到此为止。目前只有一种情形会回它：
+   * 收窄登场区间那道门上作者按了取消（`ExistenceHost`）。回 `true` 不代表已经
+   * 落盘——落没落盘看的还是 `saveStatus`，见 `adopt`。
    */
-  applyToWork: (apply: ChangeApply) => void;
+  applyToWork: (apply: ChangeApply) => Promise<boolean>;
   /**
    * 让上面那一笔立刻发出去。`flushCardWrites` 与 `flushMaterialWrites` 是同一个
    * `queue.flush`，选定一个就够（裁决 Q8）。
@@ -959,8 +963,9 @@ export function ChangeListPanel({
    * 那正是这一整条链存在的理由。
    *
    * 靠得住的原因：`finish` 发生在两次网络往返之后（状态 PATCH + 重读），而
-   * `applyToWork` 在那之前就同步调掉了。上层把作品改完、重渲染，这个 ref 也就跟着
-   * 换新了。`itemsBySet` 那一份可能还差一次重读——不要紧，链只拿它认**下一条**，
+   * `applyToWork` 在那之前就已经 resolve 了（它现在会 `await` 一道门，但 resolve
+   * 的那一刻作品要么已经改完、要么作者取消了整条链）。上层把作品改完、重渲染，
+   * 这个 ref 也就跟着换新了。`itemsBySet` 那一份可能还差一次重读——不要紧，链只拿它认**下一条**，
    * 而下一条本来就还是 `pending`。
    */
   const latest = useRef({ work, itemsBySet, adopt: (_i: ChangeItemView, _a: ChangeApply) => {} });
@@ -1056,6 +1061,12 @@ export function ChangeListPanel({
    * 条目都停在 `pending`；那时重挂一次再采纳会**再打一个点**。方向是安全的一侧
    * （宁可多存一份也不能没有），本波不补。
    *
+   * **登场区间那道门把这个洞开大了一点，明说在这里。** 点是在 `applyToWork` 之前
+   * 打的，而那道门是在 `applyToWork` 里面才问作者的——作者在门上按取消，作品一个
+   * 字没动，历史里却已经多了一个 `before-apply` 点。倒过来（先问后打点）要把门的
+   * 判定提到这一层来，那就成了两处各写一遍收窄区间的后果，正是这一单要消灭的东西。
+   * 方向仍在安全的一侧：多一份存档，不是少一份。
+   *
    * `false` = 到此为止：不写入、不发 PATCH，条目留 `pending`（裁决 2）。
    */
   const ensurePoint = async (item: ChangeItemView): Promise<boolean> => {
@@ -1091,7 +1102,13 @@ export function ChangeListPanel({
         finish(false);
         return;
       }
-      applyToWork(apply);
+      // 写进作品这一步现在可能要问作者一句（收窄登场区间那道门）。作者按取消，
+      // 作品一个字没动，采纳就该当场停下：不 flush、不记 `adopted`、条目留
+      // `pending`。**点已经打过了**——见 `ensurePoint` 抬头里那个说明白的洞。
+      if (!(await applyToWork(apply))) {
+        finish(false);
+        return;
+      }
       flushWork();
       if (saveStatus === "error") {
         setStranded((prev) => (prev.includes(item.id) ? prev : [...prev, item.id]));

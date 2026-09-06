@@ -148,7 +148,10 @@ function mount(
       threadId="t1"
       work={work({ chapters, ...options.work })}
       timePoint={options.timePoint ?? NO_TIME}
-      applyToWork={(apply) => seen.applied.push(apply)}
+      applyToWork={async (apply) => {
+        seen.applied.push(apply);
+        return true;
+      }}
       flushWork={() => {
         seen.flushes += 1;
       }}
@@ -1066,11 +1069,12 @@ describe("面板 · 同一处只占一行", () => {
         threadId="t1"
         work={work({ chapters: text })}
         timePoint={NO_TIME}
-        applyToWork={(apply) => {
+        applyToWork={async (apply) => {
           seen.applied.push(apply);
           if (apply.to === "chapter") {
             setText((prev) => ({ ...prev, [apply.chapterId]: apply.text }));
           }
+          return true;
         }}
         flushWork={() => {
           seen.flushes += 1;

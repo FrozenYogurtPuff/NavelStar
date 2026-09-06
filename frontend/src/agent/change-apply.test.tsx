@@ -89,6 +89,10 @@ function stubChangeList(items: ChangeItemView[]): Wire[] {
           headers: { "Content-Type": "application/json" },
         });
       if (url.includes("/agent/threads/")) return json({ rounds: [] });
+      // 收窄登场区间那道门在 PATCH 之前先问一次（`ExistenceHost`）。回 0 = 没有
+      // 版本会落到区间外 = 不弹框直接写，这几条测试问的还是「哪条路由发出去了」。
+      // 那道门自己的行为（弹框、取消、算不出来）在 `card-existence-gate.test.tsx`。
+      if (url.includes("/existence-impact")) return json({ snapshotsOutsideRange: 0 });
       if (url.includes("/history")) {
         return json({
           id: "h1",

@@ -16,6 +16,7 @@ import {
 } from "../model";
 import { applyContextOverrides, useChapter, useSession } from "../session";
 import { NewStoryLineField, WorkTitleField } from "./Onboarding";
+import { useExistenceGate } from "./ExistenceHost";
 import { usePicker } from "./PickerHost";
 import { TreePicker } from "./TreePicker";
 import { buildContextList, renderContextList } from "../contextList";
@@ -942,6 +943,7 @@ function CollabTab({
   onPendingAskSent: () => void;
 }) {
   const session = useSession();
+  const existenceGate = useExistenceGate();
   const { chapter } = useChapter();
   const focus = chapterFocus(chapter?.id ?? null);
   /**
@@ -1159,6 +1161,7 @@ function ChangeListTab({
   onAskAgain: (text: string, threadId: string) => void;
 }) {
   const session = useSession();
+  const existenceGate = useExistenceGate();
   const { chapter } = useChapter();
   const focus = chapterFocus(chapter?.id ?? null);
   const threadId = focus === null ? null : threadIdForFocus(focus);
@@ -1299,16 +1302,20 @@ function ChangeListTab({
       threadId={threadId}
       work={work}
       timePoint={timePoint}
-      applyToWork={(apply: ChangeApply) => {
+      applyToWork={async (apply: ChangeApply) => {
         // 三条路都走 `session.*`，一条都不许绕过它直接调 `writes.ts`（规格 §6.7）：
         // 绕过去写的那一笔不进乐观链，屏幕上的字和链手上的已确认值就分了叉。
+        //
+        // 回的是 `Promise<boolean>`：只有 `cardExistence` 那一支真的会等——它要
+        // 先问一句「改完之后有几份版本落在登场区间外」，作者可能在那道门上按取消。
+        // 其余各支立刻 `true`，没有等待可言。
         if (apply.to === "chapter") {
           session.setDraftText(apply.chapterId, apply.text);
-          return;
+          return true;
         }
         if (apply.to === "node") {
           session.updateNode(apply.nodeId, { body: apply.body });
-          return;
+          return true;
         }
         // 落点跟着 **agent 说的那一刻**走：`apply.at` 是 `null` 就写初始那一份，
         // 否则写那一刻自己的那一份（`session.tsx` 的 `writeCardText` 第三个参数）。
@@ -1320,7 +1327,7 @@ function ChangeListTab({
         // 面板上说出来了，作者看得见，由他决定采不采纳。
         if (apply.to === "card") {
           session.writeCardText(apply.cardKind, apply.id, apply.at, apply.description);
-          return;
+          return true;
         }
 
         // 结构族那五条，走的还是 `session.*`——理由和上面三条一模一样。
@@ -1329,15 +1336,24 @@ function ChangeListTab({
         // 全程只认「排在谁后面」，换算在这一层做一次。
         if (apply.to === "timePointEdit") {
           session.updateTimeNode(apply.id, apply.patch);
-          return;
+          return true;
         }
         if (apply.to === "timePointRemove") {
           session.deleteTimeNode(apply.id);
-          return;
+          return true;
         }
+        // 落点二：从变更清单采纳 agent 提的那一笔。**和作者自己去点卡片上那颗
+        // 「登场时间」是同一道门**（`ExistenceHost`）——两条路的后果一模一样，
+        // 不该只有一条路上有话说。
+        //
+        // `apply.patch` 可能只带一头（`changeList.ts` 的 `cardExistence`），另一
+        // 头由门里的 `resolveExistenceRange` 从当前卡上补；那不是可有可无的补全，
+        // 见 `cardExistence.ts` 里为什么。
+        //
+        // 作者在门上按取消 → 回 `false` → 采纳链当场停下（`ChangeListPanel` 的
+        // `adopt`）。
         if (apply.to === "cardExistence") {
-          session.setCardExistence(apply.cardKind, apply.id, apply.patch);
-          return;
+          return await existenceGate(apply.cardKind, apply.id, apply.patch);
         }
         if (apply.to === "timePointMove") {
           // 「落点还在不在」不在这一层判——见 `slotFor` 的注释：那道门在判定那一层，
@@ -1347,7 +1363,7 @@ function ChangeListTab({
             apply.parentId,
             slotFor(apply.parentId, apply.afterId),
           );
-          return;
+          return true;
         }
         // 新建再补内容：`insertTimeNode` 同步给回新 id（`session.tsx`），所以标题和
         // 描述能立刻写上去，不用等一轮往返。
@@ -1360,6 +1376,7 @@ function ChangeListTab({
           title: apply.title,
           description: apply.description,
         });
+        return true;
       }}
       flushWork={() => {
         // `flushCardWrites` 和 `flushMaterialWrites` 是同一个 `queue.flush`

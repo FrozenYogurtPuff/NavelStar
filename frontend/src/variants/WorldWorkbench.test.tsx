@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { SessionProvider } from "../session";
 import { work } from "../fixture";
@@ -136,7 +136,7 @@ describe("world page: the version rail", () => {
     expect(stops()).toContain("查看 南市火后");
   });
 
-  it("greys the moments the card is not on stage for", () => {
+  it("greys the moments the card is not on stage for", async () => {
     openWorld();
     fireEvent.click(screen.getByLabelText("登场时间"));
     fireEvent.click(
@@ -145,9 +145,12 @@ describe("world page: the version rail", () => {
       }),
     );
 
+    // 选完不再当场落笔：收窄登场区间要先问一句后端「改完之后有几份版本落在区间
+    // 外」（`ExistenceHost`）。默认桩回 0，所以不弹框、直接写下去——但那要多走一
+    // 个微任务。这里等的是那一趟，问的还是同一件事：变灰的是哪几刻。
     const dim = (name: RegExp) =>
       within(rail()).getByRole("button", { name }).className.includes("opacity-45");
-    expect(dim(/^查看 名册被点/)).toBe(true);
+    await waitFor(() => expect(dim(/^查看 名册被点/)).toBe(true));
     expect(dim(/^查看 结案前夜/)).toBe(false);
   });
 });
@@ -251,7 +254,7 @@ describe("world page: existence range", () => {
     ).toHaveTextContent("晚于全部时刻");
   });
 
-  it("shuts the box when the card is not on stage yet", () => {
+  it("shuts the box when the card is not on stage yet", async () => {
     openWorld();
     fireEvent.click(screen.getByLabelText("登场时间"));
     fireEvent.click(
@@ -260,9 +263,12 @@ describe("world page: existence range", () => {
       }),
     );
 
+    // 同上：预检那一趟往返之后才落笔。
     // 正在看的是青绫抵司，而它现在要到南市火后才登场——没有话可读。
+    await waitFor(() =>
+      expect(screen.getByText("此刻这个设定尚未登场")).toBeInTheDocument(),
+    );
     expect(screen.queryByLabelText("描述")).toBeNull();
-    expect(screen.getByText("此刻这个设定尚未登场")).toBeInTheDocument();
     expect(screen.getByText(/登场时间是「南市火后」/)).toBeInTheDocument();
   });
 });

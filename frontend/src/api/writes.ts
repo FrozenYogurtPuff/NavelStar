@@ -624,6 +624,65 @@ export async function restoreHistoryVersion(
 }
 
 // ---------------------------------------------------------------------------
+// 登场区间的预检
+// ---------------------------------------------------------------------------
+
+export type CardExistenceImpact = components["schemas"]["CardExistenceImpact"];
+
+function isCardExistenceImpact(value: unknown): value is CardExistenceImpact {
+  return typeof field(value, "snapshotsOutsideRange") === "number";
+}
+
+/**
+ * 收窄登场区间之前，问一句「改完之后会有几份版本落在区间外」。
+ *
+ * **这个数不许在前端自己算。** `PATCH /cards/{kind}/{id}/existence` 成功只回
+ * `{revision}`，回包里没有这个数；前端算出来的数服务端永远不会纠正，算错了没有
+ * 任何一条路径会发现。所以它必须是一次真的往返：先 `await` 拿数，再决定弹不弹
+ * 确认，最后才 PATCH。
+ *
+ * ---
+ *
+ * **两个参数不是 patch 语义，和 PATCH 那条路正相反。**
+ *
+ * `backend/cards.py` 的 `existence_impact` 里是
+ * `proposed["existsFrom"] = exists_from` / `proposed["existsUntil"] = exists_until`
+ * ——**无条件覆盖**。漏传一个参数不是「那一头保持原样」，而是「把那一头设成不设
+ * 限」。而 `PATCH .../existence` 走的是 `model_dump(exclude_unset=True)`，是真
+ * patch：没提到的键原样不动。同一对字段，两条路由语义相反。
+ *
+ * 所以这个函数收的是一对**已经定好的完整区间**（`ExistenceRange`），不是 patch。
+ * 「改的那一头用新值、另一头从当前卡上取」这件事发生在 `resolveExistenceRange`
+ * 里，只有那一处；这里只负责把定好的一对编码上线。
+ *
+ * `null` 的编码方式是**不出现这个参数**——实测过，不是猜的：
+ *
+ * ```
+ * 两个都不传              -> 200 {"snapshotsOutsideRange":0}
+ * from=t2&until=t3       -> 200 {"snapshotsOutsideRange":1}
+ * from=t2（until 不传）   -> 200 {"snapshotsOutsideRange":1}   ← until 被当成不设限
+ * until 传空串            -> 422 constraint_violated: card time reference must name a time point
+ * ```
+ *
+ * 空串和不传在后端是两回事，别拿 `String(value)` 图省事。
+ */
+export async function fetchCardExistenceImpact(
+  kind: CardKindPath,
+  cardId: string,
+  range: { existsFrom: string | null; existsUntil: string | null },
+): Promise<Fetched<CardExistenceImpact>> {
+  const query = new URLSearchParams();
+  if (range.existsFrom !== null) query.set("exists_from", range.existsFrom);
+  if (range.existsUntil !== null) query.set("exists_until", range.existsUntil);
+  const suffix = query.toString();
+  const answered = await request(
+    `/cards/${kind}/${id(cardId)}/existence-impact${suffix === "" ? "" : `?${suffix}`}`,
+    "GET",
+  );
+  return checked(answered, isCardExistenceImpact, "登场区间预检");
+}
+
+// ---------------------------------------------------------------------------
 // 作品包：整包出去、整包进来
 // ---------------------------------------------------------------------------
 

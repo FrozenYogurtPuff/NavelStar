@@ -192,6 +192,20 @@ function defaultWrites(input: RequestInfo | URL, init?: RequestInit): Response {
   const method = (init?.method ?? "GET").toUpperCase();
 
   if (method === "GET") {
+    /**
+     * **唯一一条例外：登场区间的预检。**
+     *
+     * 收窄登场区间那道门（`variants/ExistenceHost.tsx`）在 PATCH 之前先发一次
+     * GET，所以「点一下登场时间」这个纯界面动作现在会读一次。那批点击型测试一个
+     * 都没桩 fetch，照旧抛的话它们全都会走进「这次没能算出来」那个确认框，写入
+     * 一笔都发不出去——红的原因和它们问的事情毫无关系。
+     *
+     * 回 `0` 是**这个默认桩的选择**，不是那条路由的什么规律：0 那一支不弹框、直接
+     * 写下去，正好还原成这道门加进来之前的样子。**要问那个确认框的测试必须自己
+     * `vi.stubGlobal("fetch", …)` 回一个非 0 的数**（或者回一个错），照
+     * `card-existence-gate.test.tsx` 抄——在这里改这个 0 会把那些测试一起改掉。
+     */
+    if (url.includes("/existence-impact")) return json({ snapshotsOutsideRange: 0 });
     // 读走的是另一条路（`api/client.ts` + `WorkGate.tsx`）。一个没桩 fetch 却
     // 发起了读的测试，多半是无意的——说出来，别悄悄给它一个空作品。
     throw new Error(
