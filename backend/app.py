@@ -33,6 +33,7 @@ from .cards import (
     create_relation,
     delete_card,
     delete_card_snapshot,
+    card_existence_impact,
     set_card_existence,
     update_concept,
     update_relation,
@@ -96,6 +97,7 @@ from .response_models import (
     ChangeItemView,
     ChangeSetView,
     ConceptDeleteImpact,
+    CardExistenceImpact,
     DeleteImpact,
     DeletionResponse,
     ModelSettingsResponse,
@@ -704,6 +706,10 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     @app.delete("/cards/{kind}/{card_id}/snapshots/{time_point_id}", response_model=None, responses={200: {"model": RevisionResponse}})
     def remove_card_snapshot(kind: CardKind, card_id: str, time_point_id: str, package: str | None = None) -> dict[str, int]:
         return delete_card_snapshot(str(selected_package(package)), kind, card_id, time_point_id)
+
+    @app.get("/cards/{kind}/{card_id}/existence-impact", response_model=None, responses={200: {"model": CardExistenceImpact}})
+    def get_card_existence_impact(kind: CardKind, card_id: str, exists_from: str | None = None, exists_until: str | None = None, package: str | None = None) -> dict[str, int]:
+        return card_existence_impact(str(selected_package(package)), kind, card_id, exists_from, exists_until)
 
     @app.patch("/cards/{kind}/{card_id}/existence", response_model=None, responses={200: {"model": RevisionResponse}})
     def patch_card_existence(kind: CardKind, card_id: str, body: CardExistencePatch, package: str | None = None) -> dict[str, int]:

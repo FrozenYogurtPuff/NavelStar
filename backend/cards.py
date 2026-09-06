@@ -268,6 +268,24 @@ def set_card_existence(
     return {"revision": revision}
 
 
+def card_existence_impact(package_path: str | Path, kind: CardKind, card_id: str, exists_from: str | None, exists_until: str | None) -> dict[str, int]:
+    with open_package(package_path) as conn:
+        _require_card(conn, kind, card_id)
+        rows = conn.execute("SELECT time_point_id FROM card_snapshot WHERE card_id=? AND card_kind=?", (card_id, kind)).fetchall()
+        count = 0
+        for row in rows:
+            tid = row["time_point_id"]
+            rank = _time_rank(conn, tid)
+            if (exists_from is not None and rank < _time_rank(conn, exists_from)) or (exists_until is not None and rank > _time_rank(conn, exists_until)):
+                count += 1
+    return {"snapshots_outside_range": count}
+
+
+def _time_rank(conn: sqlite3.Connection, time_id: str) -> float:
+    row = conn.execute("SELECT position FROM time_node WHERE id=?", (time_id,)).fetchone()
+    return float(row[0]) if row else float("-inf")
+
+
 def concept_delete_impact(package_path: str | Path, concept_id: str) -> dict[str, int]:
     with open_package(package_path) as conn:
         _require_card(conn, "concept", concept_id)

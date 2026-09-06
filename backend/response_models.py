@@ -267,6 +267,10 @@ class ConceptDeleteImpact(ResponseModel):
     relations: int
 
 
+class CardExistenceImpact(ResponseModel):
+    snapshots_outside_range: int = Field(description="Number of card snapshots that would become inactive outside the proposed existence range.")
+
+
 class Work(ResponseModel):
     title: str
     package_name: str

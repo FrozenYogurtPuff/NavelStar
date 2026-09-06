@@ -476,6 +476,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/cards/{kind}/{card_id}/existence-impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Card Existence Impact */
+        get: operations["get_card_existence_impact_cards__kind___card_id__existence_impact_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/cards/{kind}/{card_id}/existence": {
         parameters: {
             query?: never;
@@ -1079,6 +1096,14 @@ export interface components {
             label: string;
             /** Text */
             text: string;
+        };
+        /** CardExistenceImpact */
+        CardExistenceImpact: {
+            /**
+             * Snapshotsoutsiderange
+             * @description Number of card snapshots that would become inactive outside the proposed existence range.
+             */
+            snapshotsOutsideRange: number;
         };
         /** CardExistencePatch */
         CardExistencePatch: {
@@ -2902,6 +2927,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_card_existence_impact_cards__kind___card_id__existence_impact_get: {
+        parameters: {
+            query?: {
+                exists_from?: string | null;
+                exists_until?: string | null;
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                kind: "concept" | "relation";
+                card_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardExistenceImpact"];
                 };
             };
             /** @description Validation Error */
