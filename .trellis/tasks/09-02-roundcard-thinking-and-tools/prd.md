@@ -124,7 +124,7 @@ DeepSeek 实际回的字段名是 `reasoning_content`。结论存档在 `impleme
 
 ## 3 · 每个工具的摘要句式（`· 工具：xxx` 的后半句）
 
-**不许把 args 原样 JSON 打到界面上。** 十个工具逐个写死句式：
+**不许把 args 原样 JSON 打到界面上。** 十五个工具逐个写死句式：
 
 （下表里的 `agent.py` 不带行号是**故意的**：原先写的 `agent.py:56-84` 和下面
 `read_chapter` 那张表的 `agent.py:61-67`，在后端加了 `read_timeline` 之后一起指错了
@@ -143,6 +143,11 @@ DeepSeek 实际回的字段名是 `reasoning_content`。结论存档在 `impleme
 | `read_context_list` | `{chapter_id, beat_id, selection, at}` | 见下 |
 | `propose_text_change` | `{chapter_id, anchored_text, new_text, rationale}` | `提议改 {章节名} · 「{anchored_text}」`；见下 |
 | `propose_description_change` | `{target, new_description, rationale, at}` | 见下 |
+| `propose_time_point_add` | `{parent_id, after_id, title, description, rationale}` | 见下 |
+| `propose_time_point_move` | `{id, parent_id, after_id, rationale}` | 见下 |
+| `propose_time_point_rename` | `{id, title, description, rationale}` | `提议改时刻 · {时刻标题}`；见下 |
+| `propose_time_point_remove` | `{id, rationale}` | `提议删时刻 · {时刻标题}`；见下 |
+| `propose_card_existence` | `{id, exists_from, exists_until, rationale}` | `提议改卡片在场区间 · {卡片标签}`；见下 |
 | 未登记的工具名 | — | **只写工具名，后半句留空**；不许编 |
 
 `read_chapter` 的四种情况（`agent.py` 里 `read_chapter_tool` 的区间语义是半开
@@ -281,6 +286,62 @@ DeepSeek 实际回的字段名是 `reasoning_content`。结论存档在 `impleme
 （`agent_tools.py` 里 `at_id = None if at in (None, "origin") else at`）就是这么归的。
 `at` 在场但不是字符串、或是空串 → 只写工具名。**计划节点那一支不印时刻**，因为后端
 只在卡片描述那一支读 `at`，计划节点根本不读它——印出来就是在说一件不会发生的事。
+
+### 结构族那五个提议工具
+
+界线还是上面那条：句子说的是**这一笔提在哪儿**（定位），不是**它提成什么**（内容）。
+这一族比 `propose_text_change` 更需要定位——作者一轮里可能连着看见「加时刻」「挪时刻」
+「改时刻」三笔，句子里只有工具名的话，面板上就是三行一模一样的字。五个工具都有
+`rationale`，五个都**不进**句子（同上面「摘要行是定位，不是内容」那条）。
+
+`{时刻标题}` 在这一族里一律走同一条规矩，三个时刻槽（`id` / `parent_id` / `after_id`）
+不分彼此：`"origin"` → `初始`；别的拿 id 到已加载的时间轴里换，**换不到就原样显示 id**
+（同 `read_timeline` / `read_chapter`，代价同样是 `design.md` §4.3）。
+
+`propose_time_point_add` = `提议加时刻 · {title} · {挂在哪儿} · {排在哪儿}`。新的这一刻
+**还没有 id**，所以主语只能是 `title`：缺 / 不是字符串 / 空串 → 只写工具名。
+
+| 槽 | 缺 / `null` | 非空字符串 | 在场但不是字符串、或是空串 |
+| --- | --- | --- | --- |
+| `parent_id` | `在顶层` | `在「{时刻标题}」下` | **只写工具名** |
+| `after_id` | `排在最前` | `排在「{时刻标题}」之后` | **只写工具名** |
+
+```
+提议加时刻 · 雨夜之后 · 在「青绫抵司」下 · 排在「初始」之后
+```
+
+**缺省那一支和 `read_context_list` 的三个可缺省槽不是一回事，别照搬。** 那边缺省是
+「没有这一节」，整节不出现；这边缺省是**另一件事**——挂在顶层、排在最前，两句话都有据
+可依（后端就是这么归的），有话可说。而「在场却说不出话」两边同一条：那是 args 没存住，
+替它编一句「在顶层」，说的是一件不会发生的事。
+
+`propose_time_point_move` = `提议挪时刻 · {时刻标题} · {挪到哪儿} · {排在哪儿}`。主语是
+`id` 换来的**旧标题**——这个工具压根没有 `title` 参数；`id` 缺 / 不是字符串 / 空串 →
+只写工具名。两个可缺省槽和 `add` 同形，只有 `parent_id` 那两句改用「到」而不是「在」，
+因为这一笔说的是**往哪儿去**：
+
+| 槽 | 缺 / `null` | 非空字符串 | 在场但不是字符串、或是空串 |
+| --- | --- | --- | --- |
+| `parent_id` | `到顶层` | `到「{时刻标题}」下` | **只写工具名** |
+| `after_id` | `排在最前` | `排在「{时刻标题}」之后` | **只写工具名** |
+
+`propose_time_point_rename` / `propose_time_point_remove` 只说**动的是哪一刻**：
+`提议改时刻 · {时刻标题}` / `提议删时刻 · {时刻标题}`，标题都由 `id` 换来，`id` 缺 /
+不是字符串 / 空串 → 只写工具名。
+
+**改名那一支印的是旧名字，这是故意的。** 提议还没落地，作者眼前的时间轴上还是旧名字；
+摘要行要是已经在说新名字，他找不到那一刻在哪儿。`title` 和 `description` 在这里都是
+内容，归变更清单——这和 `propose_time_point_add` 的 `title` **相反**，而那一条的理由是
+「那时还没有 id，标题是它唯一的身份」，改名这边 id 把定位说完了。
+
+`propose_card_existence` = `提议改卡片在场区间 · {卡片标签}`。`{卡片标签}` 按 `id` 反查，
+走的是 `propose_description_change` 那同一个查表（概念卡用标题、关系卡用 `relationLabel`），
+**查不到、或查到的标签是空串，就原样显示 id**。这里没有 `propose_description_change` 那种「反查落空就退回 AI 报的
+kind」的分支：那个工具靠 `target.kind` 挑前缀，这个工具按 id 寻址，前缀只有一个。
+
+`exists_from` / `exists_until` **不进**这一行：那是新值本身，是内容，而且是两个时刻 id，
+印出来就是一行 id。**这两个和 `propose_description_change` 的 `at` 不一样，别照搬**——
+那个 `at` 说的是「在改哪一刻的版本」，是定位；这两个是这一笔要改成的东西。
 
 ## 4 · 验收判据
 

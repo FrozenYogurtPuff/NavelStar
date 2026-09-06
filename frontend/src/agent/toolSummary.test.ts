@@ -1253,17 +1253,16 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
   const contract = JSON.parse(agentToolsRaw) as Record<string, readonly string[]>;
 
   /**
-   * prd §3 那张句式表上、**并且已经在合同里**的那八个工具。文案的家是那张表，
-   * 这里只是引用它。
+   * prd §3 那张句式表上的每一个工具。文案的家是那张表，这里只是引用它。
    *
-   * **那张表现在是十行，这个数组停在八个，是这一轮有意为之。** 新加的
-   * `read_card_versions` / `read_context_list` 两行，句子先写好了，合同那一侧
-   * （13 → 15 个键）后端正在同一棵树上加。这个数组是整个 describe 里唯一一处
-   * **代码 → 合同**方向的遍历：名字现在就加进来，红的会是「它在表上却不在合同
-   * 里」——红在后端还没提交，不是红在前端写错了。
+   * 这个数组是整个 describe 里**唯一一处「代码 → 合同」方向的遍历**，另外两条
+   * （「甲」「乙」）走的都是反方向。反方向答不了这个问题：后端把某个工具删了、
+   * 或者改了名，遍历合同的两条只会少转一圈，一声不吭地全绿；只有这个方向会红，
+   * 报的是「它在 prd 表上，却不在合同里」。
    *
-   * 合同落地那天：把这两个名字挪进来，同时删掉下面那条
-   * `WAITING_FOR_THE_CONTRACT`。
+   * **数组里不写个数、标题里也不写**：上一版写着「八个」，而合同从 13 长到 15
+   * 的那天这两处都得跟着改——一个只在别处变动时才腐烂的数字，是白放的绊子。
+   * 要问的是「表上每一条合同里都有」，不是「一共几条」。
    */
   const IN_THE_PRD_TABLE = [
     "search_text",
@@ -1272,8 +1271,15 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     "read_plan_node",
     "read_material",
     "read_timeline",
+    "read_card_versions",
+    "read_context_list",
     "propose_text_change",
     "propose_description_change",
+    "propose_time_point_add",
+    "propose_time_point_move",
+    "propose_time_point_rename",
+    "propose_time_point_remove",
+    "propose_card_existence",
   ] as const;
 
   /**
@@ -1407,7 +1413,7 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
   const summaryOf = (name: string, args: Record<string, unknown>): string | null =>
     toolSummary(name, args, lookup, timeLookup, cardLookup, beatLookup);
 
-  it("合同得盖住 prd §3 那张表上已落地的八个工具 —— 空合同会让下面两条静静地全绿", () => {
+  it("合同得盖住 prd §3 那张表上的每一个工具 —— 空合同会让下面两条静静地全绿", () => {
     // 下面两条都在遍历合同。合同要是空的、或者少了某个工具，它们一条都不会红，
     // 只会一声不吭地跳过去。先把这件事拦住。
     for (const name of IN_THE_PRD_TABLE) {
@@ -1415,35 +1421,6 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     }
     for (const [name, params] of Object.entries(contract)) {
       expect(Array.isArray(params) && params.length > 0, `${name} 在合同里没有参数名单`).toBe(true);
-    }
-  });
-
-  /**
-   * 句子已经写好、合同还没到的那两个工具，连同**和后端当面冻死的参数名单**。
-   *
-   * 它们进不了 `IN_THE_PRD_TABLE`（见上），而「甲」「乙」遍历的都是合同——合同里
-   * 还没有这两个键，那两条这一轮**一个字都碰不到它们**。这条守卫补的就是这段空
-   * 窗：至少钉住「代码里有这两个 case，拿冻死的那份参数名喂它，出得来句子」。
-   *
-   * 名单硬写在这里而不是从合同读，正是因为合同还没有。所以它比「乙」弱一档：
-   * 后端真发过来的参数名要是和这份不一样，这条照样绿，红的会是合同落地之后的
-   * 「甲」「乙」——那是对的，**合同是真话，这份只是这一轮的替身**。
-   *
-   * 合同落地那天，把这两个名字挪进 `IN_THE_PRD_TABLE`，然后把这个常量和下面这
-   * 条测试一起删掉。这里**不写**「它们已经进合同了就红」那种提醒：那样写的话，
-   * 后端提交的那一刻我这套就会因为别人的提交变红。
-   */
-  const WAITING_FOR_THE_CONTRACT: Record<string, readonly string[]> = {
-    read_card_versions: ["title_or_id", "at_ids"],
-    read_context_list: ["chapter_id", "beat_id", "selection", "at"],
-  };
-
-  it("句子走在合同前面的那两个工具 —— 拿冻死的参数名喂，它们已经说得出话", () => {
-    for (const [name, params] of Object.entries(WAITING_FOR_THE_CONTRACT)) {
-      expect(
-        summaryOf(name, argsFrom(params, 0)),
-        `${name} 说不出后半句：要么这个 case 还没写，要么它读的参数名和与后端冻死的那份对不上。`,
-      ).not.toBeNull();
     }
   });
 
