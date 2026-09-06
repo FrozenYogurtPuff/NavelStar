@@ -98,7 +98,7 @@ describe("侧边栏原型 · 三个都还在", () => {
     open("/");
     expect(screen.queryByLabelText("统一侧边栏")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^正在参考/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "协作脉络" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "协作" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "变更清单" })).toBeInTheDocument();
   });
 
@@ -110,7 +110,7 @@ describe("侧边栏原型 · 三个都还在", () => {
       // 三个原型共用同一份内容，只在「怎么摆」上分叉。轨道抽屉里同一个段名会
       // 出现两次（轨道上一次、摊开的那段抬头一次），所以数的是有没有，不是几个。
       expect(within(aside).getAllByText("正在参考").length).toBeGreaterThan(0);
-      expect(within(aside).getAllByText("协作脉络").length).toBeGreaterThan(0);
+      expect(within(aside).getAllByText("协作").length).toBeGreaterThan(0);
       // tab 废掉了，所以页边协作那三格的切换按钮不该还在。
       expect(screen.queryByRole("button", { name: "变更清单" })).toBeNull();
     },
@@ -130,9 +130,9 @@ describe("侧边栏原型 · 三个都还在", () => {
     const aside = sidebar();
     expect(within(aside).getByText("打开完整脉络")).toBeInTheDocument();
 
-    // 「协作脉络」那一段的标题条。段里那个「打开完整脉络」按钮名字里没有
-    // 「协作脉络」，所以这个取法只会取到标题条。
-    fireEvent.click(within(aside).getByRole("button", { name: /协作脉络/ }));
+    // 「协作」那一段的标题条。段里那个「打开完整脉络」按钮名字里没有「协作」，
+    // 所以这个取法只会取到标题条。
+    fireEvent.click(within(aside).getByRole("button", { name: /协作/ }));
 
     // 收起 = 身体不渲染。折不起来的话这一句是红的，而那正是原型二。
     expect(within(aside).queryByText("打开完整脉络")).toBeNull();
@@ -141,10 +141,10 @@ describe("侧边栏原型 · 三个都还在", () => {
   it("原型二 · 连续脉络：一段也收不起来，段标题根本不是按钮", () => {
     open("/?proto=b");
     const aside = sidebar();
-    expect(within(aside).getAllByText("协作脉络").length).toBeGreaterThan(0);
+    expect(within(aside).getAllByText("协作").length).toBeGreaterThan(0);
     // 「能收起就等于承认它们各自独立，那正是 tab 的毛病」——所以这里连开关都
     // 不给。给回去了，这一句红。
-    expect(within(aside).queryByRole("button", { name: /协作脉络/ })).toBeNull();
+    expect(within(aside).queryByRole("button", { name: /协作/ })).toBeNull();
     expect(within(aside).getByText("打开完整脉络")).toBeInTheDocument();
   });
 
@@ -152,7 +152,7 @@ describe("侧边栏原型 · 三个都还在", () => {
     open("/?proto=c");
     const aside = sidebar();
     // 轨道上每段一个按钮，名字就是段名。第一段默认摊开，所以脉络那一段还没有。
-    const rail = within(aside).getByRole("button", { name: "协作脉络" });
+    const rail = within(aside).getByRole("button", { name: "协作" });
     expect(within(aside).queryByText("打开完整脉络")).toBeNull();
 
     fireEvent.click(rail);

@@ -129,7 +129,7 @@ export function classifyChatFailure(status: number | null, body: unknown): ChatF
   if (status === 409) {
     return {
       kind: "focus_conflict",
-      message: detailOf(body) ?? "这条协作脉络已钉在另一个焦点上。",
+      message: detailOf(body) ?? "这条协作已钉在另一个焦点上。",
       remedy: "回到原来的焦点接着说，或在这个焦点上开一条新的脉络。",
       disablesChat: false,
     };

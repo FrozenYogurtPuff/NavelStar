@@ -809,7 +809,7 @@ function MarginPanel({
    * 「让 agent 按新原文重出」拟好、还没送进对话的那句话。
    *
    * **它非在这一层不可。** 下面那三格是切走就卸掉，拟话的 `ChangeListTab` 在切到
-   * 「协作脉络」的那一刻就没了；话存在它自己里，等于拟完就丢。放在两格之上，切换
+   * 「协作」的那一刻就没了；话存在它自己里，等于拟完就丢。放在两格之上，切换
    * 才带得过去——「切走就卸掉」是这一格自己立的前提，不能让这句话丢在卸载里。
    *
    * 序号只增不减：同一处再点一次重出，作者要的就是再来一版，所以两次「要」得是两个
@@ -867,7 +867,7 @@ function MarginPanel({
           onClick={() => setTab("thread")}
           className={`flex-1 border-b-2 pb-2.5 text-[13px] ${tab === "thread" ? "border-[#b87819] font-medium text-[#8b5716]" : "border-transparent text-[#9d9389]"}`}
         >
-          协作脉络
+          协作
         </button>
         <button
           type="button"
@@ -906,7 +906,7 @@ function MarginPanel({
   );
 }
 
-/** 协作脉络的那一列卡片。tab 里和侧边栏里是同一份，所以只写一次。 */
+/** 「协作」那一格的那一列卡片。tab 里和侧边栏里是同一份，所以只写一次。 */
 function ThreadList() {
   const session = useSession();
   return (
@@ -947,7 +947,7 @@ function focusNote(selection: ManuscriptSelection | null): string {
 /**
  * 创作页的统一侧边栏 —— 标注 1 与标注 2 的落点。
  *
- * tab 拆掉了：`正在参考` 和 `协作脉络` 变成同一条竖列上的两段，先后顺序就是
+ * tab 拆掉了：`正在参考` 和 `协作` 变成同一条竖列上的两段，先后顺序就是
  * 作者给的那条语义链 —— 参考的材料在上游，脉络在下游。`当前故事时间` 从正文
  * 抬头收进这里的抬头位(标注 2)，于是「本轮按哪个时刻协作」和「本轮实际会参考
  * 什么」终于在同一栏里。
@@ -1004,7 +1004,7 @@ function WriteSidebar({
         },
         {
           id: "write-thread",
-          title: "协作脉络",
+          title: "协作",
           badge: session.planWork.thread.length,
           hint: "上面这些材料，就是下面这条脉络的上下文。",
           body: <ThreadList />,
@@ -1015,7 +1015,7 @@ function WriteSidebar({
 }
 
 /**
- * 「协作脉络」那一格接进真对话的地方。
+ * 「协作」那一格接进真对话的地方。
  *
  * 这里只做三件 MarginPanel 才知道的事，剩下的都在 `src/agent/`：
  *

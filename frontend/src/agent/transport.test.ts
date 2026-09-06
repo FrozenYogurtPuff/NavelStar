@@ -161,7 +161,7 @@ describe("失败在 fetch 这一层就被认出来", () => {
     const seen: ChatFailure[] = [];
     const wrapped = makeChatFetch(
       (failure) => seen.push(failure),
-      async () => jsonResponse(409, { detail: "这条协作脉络已钉在另一个焦点上" }),
+      async () => jsonResponse(409, { detail: "这条协作已钉在另一个焦点上" }),
     );
     const response = await wrapped(AGENT_CHAT_URL, {});
     expect(response.status).toBe(409);

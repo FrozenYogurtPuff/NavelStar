@@ -86,7 +86,7 @@ function goToChapter(shortTitle: string) {
 }
 
 function openThreadTab() {
-  fireEvent.click(screen.getByRole("button", { name: "协作脉络" }));
+  fireEvent.click(screen.getByRole("button", { name: "协作" }));
 }
 
 /** 「正在参考」那一格给作者看的那一段原文。 */
