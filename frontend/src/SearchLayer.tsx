@@ -1,0 +1,228 @@
+import { useEffect, useState } from "react";
+import type { Fetched, SearchHit, SearchResults } from "./api/writes";
+import { searchWork } from "./api/writes";
+import {
+  SEARCH_IDLE_HINT,
+  SEARCH_STRANDED_NOTICE,
+  SEARCH_TRUNCATED_NOTICE,
+  hitActionLabel,
+  hitFieldLabel,
+  hitKey,
+  hitKindLabel,
+  hitMomentTitle,
+  jumpToHit,
+  searchFailureMessage,
+  searchNothingFoundMessage,
+} from "./search";
+import { useSession } from "./session";
+import { Glyph } from "./ui";
+
+/**
+ * 全书搜索那一层。创作页左栏「搜索全书」按下去之后盖在整屏上的那一格。
+ *
+ * 在此之前这里画的是三条写死的结果，不管作者搜什么都一样——那读起来不像「还没做」，
+ * 像「做坏了」。现在它接的是 `GET /search`。
+ *
+ * **收起就是卸掉。** `SearchLayer` 只判断开没开，状态和那次请求都在
+ * `SearchPanel` 里；关掉这一层，它整个卸载，词、结果、那句「点不过去」一起没了，
+ * 下次打开是一次干净的重读。写成「一直挂着、只是 `return null`」的话，作者上一次
+ * 搜的词和上一次的结果会在下一次打开时先闪一下，而那份结果那时早就可能过期了。
+ */
+export function SearchLayer() {
+  const session = useSession();
+  if (!session.searchOpen) return null;
+  return <SearchPanel />;
+}
+
+function SearchPanel() {
+  const session = useSession();
+  const [query, setQuery] = useState("");
+  /** `null` = 第一次请求还没回来。回来之后成败两态都在这一格里。 */
+  const [found, setFound] = useState<Fetched<SearchResults> | null>(null);
+  const [stranded, setStranded] = useState(false);
+
+  /**
+   * 敲一个字发一次。
+   *
+   * **没有防抖。** 后端那一头是本机的一次全量扫描（`search_work` 走的是已经载进
+   * 内存的那份聚合），加一层防抖就是加一份要单独推敲的计时状态，而它挡掉的是本机
+   * 环回上几毫秒的往返。
+   *
+   * **`live` 这一闸不是可选的。** 没有它，两次请求回来的先后一乱，作者会看着一份
+   * 属于上一个词的结果——而那份结果里的每一条都点得动，点下去把他送到一个和他眼前
+   * 这个词无关的地方去。这是这一段里唯一真正承重的一行。
+   *
+   * 空词也照发（见 `searchWork` 的注释）：该显示初始态还是「没找到」，判据是回包里
+   * 那个 `query`，不是输入框里现在有什么。
+   */
+  useEffect(() => {
+    let live = true;
+    void searchWork(query).then((result) => {
+      if (!live) return;
+      setFound(result);
+      // 换了一个词，上一条「点不过去」就不再说谁了。
+      setStranded(false);
+    });
+    return () => {
+      live = false;
+    };
+  }, [query]);
+
+  const openHit = (hit: SearchHit) => {
+    if (jumpToHit(session, hit)) {
+      session.setSearchOpen(false);
+      return;
+    }
+    setStranded(true);
+  };
+
+  return (
+    <div
+      className="absolute inset-0 z-40 grid place-items-start bg-[#172c2a]/35 pt-24 backdrop-blur-[2px]"
+      onClick={() => session.setSearchOpen(false)}
+    >
+      <div
+        className="mx-auto flex max-h-[70vh] w-[560px] flex-col overflow-hidden rounded-2xl border border-white/40 bg-[#fffdf9] shadow-2xl"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="flex shrink-0 items-center gap-3 border-b border-[#e1d8ce] px-5 py-4">
+          <span className="text-xl text-[#a1968b]">⌕</span>
+          <input
+            autoFocus
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="搜正文、计划、设定、资料"
+            className="min-w-0 flex-1 bg-transparent text-[16px] text-[#3f3934] outline-none"
+          />
+          <span className="rounded-md bg-[#f0ece6] px-2 py-1 text-[12px] text-[#9e9388]">
+            Esc
+          </span>
+        </div>
+        <SearchBody found={found} onOpen={openHit} />
+        {/* 「点不过去」和「没全列」都摆在滚动区外面：一句在列表里面的话，作者滚
+            到别处就看不见了，而这两句说的都是整次搜索的事。 */}
+        {stranded && (
+          <p
+            role="status"
+            className="shrink-0 border-t border-[#eadfc9] bg-[#faf4e6] px-5 py-2.5 text-[12px] text-[#8a6f33]"
+          >
+            {SEARCH_STRANDED_NOTICE}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function SearchBody({
+  found,
+  onOpen,
+}: {
+  found: Fetched<SearchResults> | null;
+  onOpen: (hit: SearchHit) => void;
+}) {
+  if (found === null) return <Quiet>{SEARCH_IDLE_HINT}</Quiet>;
+  if (!found.ok)
+    return (
+      <p
+        role="status"
+        className="px-6 py-8 text-center text-[13px] leading-5 text-[#96504f]"
+      >
+        {searchFailureMessage(found.failure)}
+      </p>
+    );
+
+  const results = found.value;
+  // 空词的回包和「搜了、没有」在数据上一模一样，分得开它们的只有这个 `query`。
+  // 用它而不是用输入框里当下的字：这一屏描述的是**这一份回包**。
+  if (results.query.trim() === "") return <Quiet>{SEARCH_IDLE_HINT}</Quiet>;
+  if (results.hits.length === 0)
+    return <Quiet>{searchNothingFoundMessage(results.query)}</Quiet>;
+
+  return (
+    <>
+      <ul
+        aria-label="搜索结果"
+        className="min-h-0 flex-1 overflow-y-auto px-2 py-2"
+      >
+        {/* `hits` 照后端给的次序画。**这里没有 `sort`，也不许有**——见 `search.ts`
+            顶上那一段。 */}
+        {results.hits.map((hit) => (
+          <li key={hitKey(hit)}>
+            <HitRow hit={hit} onOpen={onOpen} />
+          </li>
+        ))}
+      </ul>
+      {results.truncated && (
+        <p
+          role="status"
+          className="shrink-0 border-t border-[#e1d8ce] bg-[#f6f2ea] px-5 py-2.5 text-[12px] text-[#8d8277]"
+        >
+          {SEARCH_TRUNCATED_NOTICE}
+        </p>
+      )}
+    </>
+  );
+}
+
+function Quiet({ children }: { children: string }) {
+  return (
+    <p className="mx-auto max-w-[400px] px-6 py-8 text-center text-[13px] leading-5 text-[#a1968b]">
+      {children}
+    </p>
+  );
+}
+
+function HitRow({
+  hit,
+  onOpen,
+}: {
+  hit: SearchHit;
+  onOpen: (hit: SearchHit) => void;
+}) {
+  const session = useSession();
+  const moment = hitMomentTitle(session.planWork, hit);
+  return (
+    <button
+      type="button"
+      aria-label={hitActionLabel(session.planWork, hit)}
+      onClick={() => onOpen(hit)}
+      className="group flex w-full flex-col gap-1 rounded-xl px-4 py-2.5 text-left hover:bg-[#f5f1eb]"
+    >
+      <span className="flex items-center gap-2 text-[13px]">
+        <span className="shrink-0 rounded-md bg-[#ece7e0] px-1.5 py-0.5 text-[11px] text-[#8d8278]">
+          {hitKindLabel(hit.kind)}
+        </span>
+        <span className="min-w-0 truncate font-medium text-[#4d4540]">
+          {hit.title}
+        </span>
+        <span className="shrink-0 text-[11px] text-[#a2978d]">
+          {hitFieldLabel(hit.kind, hit.field)}
+        </span>
+        {moment !== null && (
+          <span className="shrink-0 text-[11px] text-[#a2978d]">
+            ◷ {moment}
+          </span>
+        )}
+        {/* 只有一处的时候不说「1 处」——那是噪音，作者要的是「哪一条里多」。 */}
+        {hit.count > 1 && (
+          <span className="ml-auto shrink-0 text-[11px] text-[#b2a79c]">
+            {hit.count} 处
+          </span>
+        )}
+        <Glyph
+          name="arrow"
+          className="shrink-0 text-[#bdb1a5] opacity-0 group-hover:opacity-100"
+        />
+      </span>
+      {hit.path !== "" && (
+        <span className="truncate text-[11px] text-[#b2a79c]">{hit.path}</span>
+      )}
+      {/* `excerpt` 原样画：那两个 `…` 是后端截出来的标记，前端不再截一次，也不
+          `line-clamp`——夹一层看不见的截断，作者就分不清省略号是谁加的。 */}
+      <span className="whitespace-pre-wrap break-words text-[12px] leading-5 text-[#8b8177]">
+        {hit.excerpt}
+      </span>
+    </button>
+  );
+}

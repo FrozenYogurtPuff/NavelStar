@@ -1,0 +1,432 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Shell } from "./App";
+import type { SearchHit, SearchResults } from "./api/writes";
+import { work } from "./fixture";
+import {
+  SEARCH_IDLE_HINT,
+  SEARCH_STRANDED_NOTICE,
+  SEARCH_TRUNCATED_NOTICE,
+  hitActionLabel,
+  hitFieldLabel,
+  jumpToHit,
+  searchFailureMessage,
+} from "./search";
+import { SessionProvider } from "./session";
+
+/**
+ * 全书搜索从创作页左栏那颗按钮点到底的验收。
+ *
+ * 这一格里问的不是「结果画出来了没有」，而是四件在真机上会骗到作者的事——
+ *
+ *  1. **顺序**。`hits` 已经由后端排好（域序 + 字段序 + 故事时间序），前端再排一次
+ *     就有了第二个顺序，而作者会把它当成相关度。这一格里那条 `toEqual([…])` 就是
+ *     「没重排」本身；
+ *  2. **`truncated`**。后端只回前 `limit` 条，剩下的连数都没数。这句话不出现，作者
+ *     会把眼前这一屏当成全部，据此断定某个词全书只出现过这些次；
+ *  3. **空词不是「没找到」**。刚打开搜索框、一个字还没敲就被告知找不到，是句假话。
+ *     后端对空 `q` 回的是空 `hits` 且不报错，前端不拦、也不改口；
+ *  4. **点一条真的把作者带过去了**。六种 kind 各有落点，落不了的那一条要说出来，
+ *     而不是点了没反应。
+ */
+
+/** 后端渲染好的 `excerpt`：两头的 `…` 是它截出来的标记，前端原样画。 */
+const CHAPTER_EXCERPT =
+  "…雨停之后他才把那张纸摊开。青绫纸的浆色偏青灰，潮后更显，市面仿纸偏白…";
+const CONCEPT_EXCERPT = "…已认出青绫纸来自北衙内库，仍未拆信。开始考虑是否越界…";
+const MATERIAL_EXCERPT = "青绫纸多用于内库档册与密笺。浆色偏青灰，潮后更显。…";
+
+/**
+ * 一次搜索的三条命中，**照后端会给的次序**：章 → 设定 → 资料。
+ *
+ * 三条的 `count` 是 1 / 5 / 2 ——**故意不是降序**。前端要是自作主张按「出现次数多的
+ * 在前」重排一次，这三条就会变成设定 → 资料 → 章，和后端给的次序两样。顺序那条守卫
+ * 咬的就是这个差。
+ */
+const HITS: SearchHit[] = [
+  {
+    kind: "chapter",
+    id: "c3",
+    title: "第三章 青绫纸",
+    path: "卷一 · 青绫 / 第三章 青绫纸",
+    field: "text",
+    timePointId: null,
+    count: 1,
+    excerpt: CHAPTER_EXCERPT,
+  },
+  {
+    kind: "concept",
+    id: "k1",
+    title: "沈砚",
+    path: "",
+    field: "snapshot",
+    // t3 = 「青绫抵司」。命中落在那一刻的快照上，那半句在标签里是承重的：同一张卡
+    // 的多份快照会连着出现，不说是哪一刻就分不开。
+    timePointId: "t3",
+    count: 5,
+    excerpt: CONCEPT_EXCERPT,
+  },
+  {
+    kind: "material",
+    id: "m2",
+    title: "青绫与笺纸笔记",
+    path: "",
+    field: "body",
+    timePointId: null,
+    count: 2,
+    excerpt: MATERIAL_EXCERPT,
+  },
+];
+
+/** 上面那三条读出来各是什么。顺序就是 `HITS` 的顺序。 */
+const HIT_LABELS = [
+  "打开章「第三章 青绫纸」的正文",
+  "打开设定「沈砚」在「青绫抵司」那一刻的说明",
+  "打开资料「青绫与笺纸笔记」的正文",
+];
+
+const found = (query: string, hits: SearchHit[], truncated = false): SearchResults => ({
+  query,
+  truncated,
+  hits,
+});
+
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+
+/**
+ * 桩掉 `GET /search`，并把**发出去的那几个 URL 原样记下来**——「空词也照发」这一条
+ * 只有在这里问得到：前端要是自己把空 `q` 拦下来，`calls` 里就没有那一次。
+ *
+ * 别的请求（挂载时那几次读）一律抛出去：`attempt()` 会把它认成「连不上本机服务」，
+ * 界面照样渲染得出来。同 `manuscriptExport.test.tsx` 那处的写法。
+ */
+function stubSearch(reply: (query: string) => Response = (q) => json(200, found(q, HITS))) {
+  const calls: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (method === "GET" && url.startsWith("/api/search?")) {
+        calls.push(url);
+        return reply(new URL(url, "http://localhost").searchParams.get("q") ?? "");
+      }
+      throw new Error(`没有预料到的请求 ${method} ${url}`);
+    }),
+  );
+  return { calls };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+/** 创作页左栏那颗「搜索全书」按下去。 */
+function openSearch() {
+  render(
+    <SessionProvider work={work} initialSurface="write">
+      <Shell />
+    </SessionProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /搜索全书/ }));
+}
+
+function typeQuery(query: string) {
+  fireEvent.change(screen.getByPlaceholderText("搜正文、计划、设定、资料"), {
+    target: { value: query },
+  });
+}
+
+const hitLabels = (list: HTMLElement) =>
+  within(list)
+    .getAllByRole("button")
+    .map((button) => button.getAttribute("aria-label"));
+
+describe("全书搜索 · 从左栏点开搜到底", () => {
+  it("打的是 GET /api/search?q=…，画出来的顺序照抄后端给的次序", async () => {
+    const { calls } = stubSearch();
+
+    openSearch();
+    typeQuery("青绫");
+
+    const list = await screen.findByRole("list", { name: "搜索结果" });
+    expect(calls).toContain("/api/search?q=%E9%9D%92%E7%BB%AB");
+    // 后端给的次序是章 → 设定 → 资料。前端一个 `sort` 都不许有——包括看起来最像
+    // 好意的那个「出现次数多的排前面」。
+    expect(HITS.map((hit) => hit.count)).toEqual([1, 5, 2]);
+    expect(hitLabels(list)).toEqual(HIT_LABELS);
+  });
+
+  it("truncated 为真就说出来——不许静默截断", async () => {
+    stubSearch((q) => json(200, found(q, HITS, true)));
+
+    openSearch();
+    typeQuery("青绫");
+
+    expect(await screen.findByText(SEARCH_TRUNCATED_NOTICE)).toBeInTheDocument();
+  });
+
+  it("没截断的时候不说那句话，否则作者每搜一次都以为漏了", async () => {
+    stubSearch((q) => json(200, found(q, HITS, false)));
+
+    openSearch();
+    typeQuery("青绫");
+
+    await screen.findByRole("list", { name: "搜索结果" });
+    expect(screen.queryByText(SEARCH_TRUNCATED_NOTICE)).not.toBeInTheDocument();
+  });
+
+  it("空词照样发给后端，屏幕上是初始态，不是「没找到」", async () => {
+    const { calls } = stubSearch((q) => json(200, found(q, [])));
+
+    openSearch();
+
+    expect(await screen.findByText(SEARCH_IDLE_HINT)).toBeInTheDocument();
+    // 前端不拦：那一次请求真的发出去了。后端对空 `q` 回空 `hits` 且不报错，拦下来
+    // 就是前端自己多长了一条规矩，而它和后端那条随时会分家。
+    await waitFor(() => expect(calls).toContain("/api/search?q="));
+    expect(screen.queryByText(/没有找到/)).not.toBeInTheDocument();
+  });
+
+  it("有词、真没有，才说「没有找到「…」」", async () => {
+    stubSearch((q) => json(200, found(q, [])));
+
+    openSearch();
+    typeQuery("北衙");
+
+    expect(await screen.findByText("没有找到「北衙」。")).toBeInTheDocument();
+  });
+
+  it("excerpt 原样画，那两个 … 是后端的截断标记，前端不再截一次", async () => {
+    stubSearch();
+
+    openSearch();
+    typeQuery("青绫");
+
+    // 整句在，两头的 `…` 也在。前端自己再截一次（或者 `line-clamp` 一下），作者看见
+    // 的省略号就有两个来源，而短的那个会把后端本来给足了的上下文吃掉。
+    expect(await screen.findByText(CHAPTER_EXCERPT)).toBeInTheDocument();
+    expect(CHAPTER_EXCERPT.length).toBeGreaterThan(20);
+  });
+
+  it("后端不答的时候说的是「连不上」，不是「没找到」", async () => {
+    stubSearch(() => {
+      throw new Error("Failed to fetch");
+    });
+
+    openSearch();
+    typeQuery("青绫");
+
+    // 一个搜不成的搜索显示成「没找到」，作者会以为全书里真的没有这个词。
+    expect(
+      await screen.findByText("没能搜：连不上本机服务（后端没起来？）。"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/没有找到/)).not.toBeInTheDocument();
+  });
+});
+
+describe("全书搜索 · 点一条去哪里", () => {
+  /**
+   * `jumpToHit` 要动的那几样东西，全是 `vi.fn()`。收窄成 `SearchRoads` 之后这个替身
+   * 不必假造整个 `Session`，也就不需要 `as unknown as Session` 把类型检查关掉。
+   */
+  const roads = () => ({
+    planWork: work,
+    openWritingAt: vi.fn(),
+    openOutlineAt: vi.fn(),
+    setSurface: vi.fn(),
+    setPlanPane: vi.fn(),
+    setLineId: vi.fn(),
+    setPlanFocus: vi.fn(),
+    setNodeId: vi.fn(),
+    setWorldPane: vi.fn(),
+    setSettingView: vi.fn(),
+    setConceptId: vi.fn(),
+    setRelationId: vi.fn(),
+    setMaterialId: vi.fn(),
+    setWorldTimeId: vi.fn(),
+  });
+
+  it("章：落到那一章的正文，落点是 id 不是标题", () => {
+    const session = roads();
+
+    expect(jumpToHit(session, hitOf({ kind: "chapter", id: "c3", title: "第三章 青绫纸" }))).toBe(
+      true,
+    );
+
+    // `chapterId` 是 `hit.id`。拿 `hit.title` 去当 id，屏幕上什么都不会变。
+    expect(session.openWritingAt).toHaveBeenCalledWith({ chapterId: "c3", beatId: null });
+  });
+
+  it("卷：走「卷与章」那条既有的路，不另开一条", () => {
+    const session = roads();
+
+    expect(jumpToHit(session, hitOf({ kind: "volume", id: "v1" }))).toBe(true);
+
+    expect(session.openOutlineAt).toHaveBeenCalledWith({ scope: "volume", id: "v1" });
+  });
+
+  it("计划节点：选中它，并且把它所在的线和上一层一起摆对", () => {
+    const session = roads();
+
+    expect(jumpToHit(session, hitOf({ kind: "planNode", id: "n2" }))).toBe(true);
+
+    expect(session.setSurface).toHaveBeenCalledWith("plan");
+    expect(session.setPlanPane).toHaveBeenCalledWith("tree");
+    // n2 在主线 l1 上，父节点是 n1。只 `setNodeId` 不摆这两样，作者到的是一棵没展开
+    // 到那一层的树。
+    expect(session.setLineId).toHaveBeenCalledWith("l1");
+    expect(session.setPlanFocus).toHaveBeenCalledWith("n1");
+    expect(session.setNodeId).toHaveBeenCalledWith("n2");
+  });
+
+  it("设定：开那张卡，并且把时间拨到命中所在的那一刻", () => {
+    const session = roads();
+
+    expect(
+      jumpToHit(session, hitOf({ kind: "concept", id: "k1", field: "snapshot", timePointId: "t3" })),
+    ).toBe(true);
+
+    expect(session.setSurface).toHaveBeenCalledWith("world");
+    expect(session.setWorldPane).toHaveBeenCalledWith("setting");
+    expect(session.setSettingView).toHaveBeenCalledWith("concept");
+    expect(session.setConceptId).toHaveBeenCalledWith("k1");
+    // 命中的那段字只在 t3 那一版里。不拨过去，作者点开卡看见的是此刻那一版，上面
+    // 根本没有他刚搜到的那句话。
+    expect(session.setWorldTimeId).toHaveBeenCalledWith("t3");
+  });
+
+  it("关系：同一条路，命中不在快照上就把时间拨回此刻", () => {
+    const session = roads();
+
+    expect(
+      jumpToHit(session, hitOf({ kind: "relation", id: "rel1", field: "description" })),
+    ).toBe(true);
+
+    expect(session.setSettingView).toHaveBeenCalledWith("relation");
+    expect(session.setRelationId).toHaveBeenCalledWith("rel1");
+    expect(session.setWorldTimeId).toHaveBeenCalledWith(null);
+  });
+
+  it("资料：开世界观页的资料那一格", () => {
+    const session = roads();
+
+    expect(jumpToHit(session, hitOf({ kind: "material", id: "m2", field: "body" }))).toBe(true);
+
+    expect(session.setSurface).toHaveBeenCalledWith("world");
+    expect(session.setWorldPane).toHaveBeenCalledWith("material");
+    expect(session.setMaterialId).toHaveBeenCalledWith("m2");
+  });
+
+  it("眼前这份作品里已经没有的那一条，一样东西都不动", () => {
+    const session = roads();
+
+    // 后端搜的是它手上那个包，前端画的是 `planWork`。作者刚删掉一个节点、那一笔还
+    // 压在写入链里的那几百毫秒，后端仍然会把它搜出来。
+    expect(jumpToHit(session, hitOf({ kind: "planNode", id: "n-已经删掉了" }))).toBe(false);
+
+    expect(session.setSurface).not.toHaveBeenCalled();
+    expect(session.setNodeId).not.toHaveBeenCalled();
+  });
+});
+
+describe("全书搜索 · 点下去真的到了那一格", () => {
+  it("点一条卷，面板收起来，人就在「卷与章」那一卷的框里", async () => {
+    stubSearch((q) =>
+      json(200, found(q, [hitOf({ kind: "volume", id: "v1", title: "卷一 · 青绫", field: "outline" })])),
+    );
+
+    openSearch();
+    typeQuery("青绫");
+
+    const list = await screen.findByRole("list", { name: "搜索结果" });
+    fireEvent.click(within(list).getByRole("button", { name: "打开卷「卷一 · 青绫」的卷纲" }));
+
+    // 到的是故事计划页的「卷与章」那一格，光标就在那一卷的卷纲框里。
+    expect(screen.getByText(/卷纲与章纲写在这里/)).toBeInTheDocument();
+    expect(document.activeElement).toBe(
+      screen.getByRole("textbox", { name: "卷纲 · 卷一 · 青绫" }),
+    );
+    // 面板收起来了——而且是卸掉，不是藏起来。
+    expect(screen.queryByPlaceholderText("搜正文、计划、设定、资料")).not.toBeInTheDocument();
+  });
+
+  it("点一条跳不过去的，面板不关，而且明说这一条点了没反应", async () => {
+    stubSearch((q) =>
+      json(
+        200,
+        found(q, [
+          hitOf({ kind: "planNode", id: "n-已经删掉了", title: "刚刚删掉的那一节", field: "body" }),
+        ]),
+      ),
+    );
+
+    openSearch();
+    typeQuery("青绫");
+
+    const list = await screen.findByRole("list", { name: "搜索结果" });
+    fireEvent.click(
+      within(list).getByRole("button", { name: "打开计划节点「刚刚删掉的那一节」的正文" }),
+    );
+
+    // 关掉面板再让作者对着一个没有任何变化的页面猜刚才那一下算不算数，比多说一句话
+    // 糟得多。
+    expect(screen.getByText(SEARCH_STRANDED_NOTICE)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("搜正文、计划、设定、资料")).toBeInTheDocument();
+  });
+});
+
+describe("全书搜索 · 那几句话怎么说", () => {
+  it("认不出来的字段照抄后端那个英文名，不编、也不含糊成「其他」", () => {
+    // 后端哪天多搜一个字段，作者至少看得见它叫什么，而不是看见几行长得一模一样的
+    // 结果。
+    expect(hitFieldLabel("chapter", "text")).toBe("正文");
+    expect(hitFieldLabel("chapter", "footnote")).toBe("footnote");
+  });
+
+  it("那一刻已经被删掉时说「在某一刻」，不把 id 摆到作者眼前", () => {
+    const label = hitActionLabel(
+      work,
+      hitOf({ kind: "concept", id: "k1", title: "沈砚", field: "snapshot", timePointId: "t-没有了" }),
+    );
+
+    expect(label).toBe("打开设定「沈砚」在某一刻的说明");
+    expect(label).not.toContain("t-没有了");
+  });
+
+  it("形状读不懂的回包必须说话，不许静悄悄显示成「没找到」", () => {
+    // `checked()` 造的这句 detail 自带句号，而外面那一层也要句号——两处都写就成了
+    // 「……形状不对。。」。
+    const said = searchFailureMessage({
+      kind: "invalid_response",
+      detail: "全书搜索的响应形状不对。",
+    });
+
+    expect(said).toBe("没能搜：全书搜索的响应形状不对。");
+    expect(said).not.toContain("。。");
+  });
+
+  it("没见过的错也带上状态码——那是作者唯一能拿去问的东西", () => {
+    expect(searchFailureMessage({ kind: "http_500", detail: "Internal Server Error" })).toBe(
+      "没能搜：服务返回了 500：Internal Server Error。",
+    );
+  });
+});
+
+/** 造一条命中。放在文件末尾，因为上面两格都要用。 */
+function hitOf(patch: Partial<SearchHit> & Pick<SearchHit, "kind" | "id">): SearchHit {
+  return {
+    title: "某一条",
+    path: "",
+    field: "title",
+    timePointId: null,
+    count: 1,
+    excerpt: "…",
+    ...patch,
+  };
+}

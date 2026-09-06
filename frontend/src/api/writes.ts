@@ -1215,3 +1215,73 @@ export async function setChangeItemPayload(
   );
   return checked(answered, isChangeItemView, "变更条目内容");
 }
+
+// ---------------------------------------------------------------------------
+// 全书搜索
+// ---------------------------------------------------------------------------
+
+export type SearchHit = components["schemas"]["SearchHit"];
+export type SearchResults = components["schemas"]["SearchResults"];
+export type SearchHitKind = SearchHit["kind"];
+
+/**
+ * 六种命中。**顺序照 `backend/search.py` 的 `SEARCH_FIELDS`**——那份字典的遍历顺序
+ * 就是 `hits` 的域序，抄成同一个次序，下一个人读这两处时不必再去对一遍。
+ */
+const SEARCH_HIT_KINDS: readonly SearchHitKind[] = [
+  "chapter",
+  "volume",
+  "planNode",
+  "concept",
+  "relation",
+  "material",
+];
+
+/**
+ * `kind` 认到枚举为止，`field` 只认「是个字符串」。
+ *
+ * 两者的判据不一样是故意的：`kind` 决定点下去走哪一条路（`search.ts` 的
+ * `jumpToHit` 对它穷举），认不出来的 kind 一路传下去会变成一个点了没反应的按钮；
+ * 而 `field` 只是屏幕上那一枚小标签，后端哪天多搜一个字段，这里认不认得都不该让
+ * 整次搜索变成一句「响应形状不对」——`hitFieldLabel` 对不认识的字段名如实照抄。
+ */
+function isSearchHit(value: unknown): value is SearchHit {
+  const timePointId = field(value, "timePointId");
+  return (
+    SEARCH_HIT_KINDS.includes(field(value, "kind") as SearchHitKind) &&
+    typeof field(value, "id") === "string" &&
+    typeof field(value, "title") === "string" &&
+    typeof field(value, "path") === "string" &&
+    typeof field(value, "field") === "string" &&
+    (timePointId === null || typeof timePointId === "string") &&
+    typeof field(value, "count") === "number" &&
+    typeof field(value, "excerpt") === "string"
+  );
+}
+
+function isSearchResults(value: unknown): value is SearchResults {
+  const hits = field(value, "hits");
+  return (
+    typeof field(value, "query") === "string" &&
+    typeof field(value, "truncated") === "boolean" &&
+    Array.isArray(hits) &&
+    hits.every(isSearchHit)
+  );
+}
+
+/**
+ * 全书搜索。**`hits` 的顺序是后端定的**（域序 + 字段序 + 故事时间序），这一层原样
+ * 传上去，界面那一层也不许再排——见 `search.ts` 顶上那段。
+ *
+ * **不带 `limit`。** 那个数（`DEFAULT_SEARCH_LIMIT = 50`）归后端，前端带一个就是
+ * 第二份会各自漂的默认值；而「这一次是不是被切掉了尾巴」不用前端算，回包里的
+ * `truncated` 就是答案。整条路上前端对条数唯一要做的事，是把 `truncated` 说出来。
+ *
+ * **空 `q` 不拦。** 后端对空词回 `{query, truncated: false, hits: []}`，不报错——
+ * 前端再加一道「空词不发」的闸，就是把「后端说没有」和「前端没问」两件事混成一个
+ * 状态，而界面要靠回包里那个 `query` 才分得清该显示初始态还是「没找到」。
+ */
+export async function searchWork(query: string): Promise<Fetched<SearchResults>> {
+  const answered = await request(`/search?q=${id(query)}`, "GET");
+  return checked(answered, isSearchResults, "全书搜索");
+}
