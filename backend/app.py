@@ -110,6 +110,7 @@ from .response_models import (
     ResponseModel,
     RevisionResponse,
     SearchResults,
+    SemanticSearchResults,
     SettingsSavedResponse,
     TxtImportResponse,
     TxtPreviewResponse,
@@ -474,6 +475,11 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         package: str | None = None,
     ) -> dict[str, Any]:
         return search_work(load_work(selected_package(package)), q, limit)
+
+    @app.get("/search/semantic", response_model=None, responses={200: {"model": SemanticSearchResults}})
+    async def search_semantic(q: str = "", limit: Annotated[int, Query(ge=1, le=MAX_SEARCH_RESULTS)] = DEFAULT_SEARCH_LIMIT, package: str | None = None) -> dict[str, Any]:
+        from .semantic_search import semantic_search
+        return await semantic_search(str(selected_package(package)), q, limit)
 
     @app.get("/export/manuscript", response_model=None)
     def export_current_manuscript(package: str | None = None) -> Response:

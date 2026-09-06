@@ -31,8 +31,7 @@ def _configure(tmp_path: Path, package: Path, model: str | None = "embed-model")
     config = tmp_path / "config"
     config.mkdir(exist_ok=True)
     (config / "settings.json").write_text(json.dumps({
-        "version": 2, "activeProfile": "p1",
-        "profiles": [{"id": "p1", "name": "本地", "baseUrl": "http://fake/v1", "apiKey": "x", "enabledModels": ["embed-model"]}],
+        "version": 2, "profiles": [{"id": "p1", "name": "本地", "baseUrl": "http://fake/v1", "apiKey": "x", "enabledModels": ["embed-model"]}],
     }), encoding="utf-8")
     (package / "settings.json").write_text(json.dumps({"version": 1, "agent": {}, "embedding": {"model": model}}), encoding="utf-8")
 
@@ -158,7 +157,7 @@ def test_embedding_settings_and_status_routes(tmp_path: Path, monkeypatch) -> No
         view = client.get("/settings/model")
         status = client.get("/search/index")
     assert saved.status_code == 200
-    assert view.json()["embeddingModel"] == "embed-model"
+    assert view.json()["embeddingModel"] == "p1:embed-model"
     assert status.json()["built"] is False
 
 
@@ -212,8 +211,9 @@ def test_profile_change_is_mismatch_even_same_model(tmp_path: Path, monkeypatch)
     package = _package(tmp_path); _configure(tmp_path, package)
     asyncio.run(rebuild_index(package, _fake_embedder))
     config = tmp_path / "config" / "settings.json"
-    data = json.loads(config.read_text()); data["activeProfile"] = "p2"; data["profiles"].append({**data["profiles"][0], "id":"p2"})
+    data = json.loads(config.read_text()); data["profiles"].append({**data["profiles"][0], "id":"p2"})
     config.write_text(json.dumps(data))
+    (package / "settings.json").write_text(json.dumps({"version": 1, "embedding": {"model": "p2:embed-model"}}), encoding="utf-8")
     status = index_status(package)
     assert status["mismatch"] is True and status["stale"] is False
 

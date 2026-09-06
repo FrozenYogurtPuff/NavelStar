@@ -1,6 +1,7 @@
 """Rebuildable semantic-search index stored outside the authoritative database."""
 from __future__ import annotations
 
+import inspect
 import sqlite3
 import tempfile
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -13,10 +14,11 @@ from openai import AsyncOpenAI
 from .agent_tools import _paragraphs
 from .projection import point_ranks
 from .search import SEARCH_FIELDS
-from .settings import package_settings, safe_api_key, user_settings
+from .settings import package_settings, resolve_model, safe_api_key, user_settings
 from .storage import DERIVED_DIRNAME, load_work
 
 INDEX_FILENAME = "index.sqlite3"
+EMBED_BATCH = 50
 Embedder = Callable[[Sequence[str], str, Mapping[str, Any]], Awaitable[list[list[float]]]]
 
 
@@ -35,12 +37,15 @@ async def embed_texts(
     client = AsyncOpenAI(
         base_url=str(profile.get("baseUrl", "")),
         api_key=safe_api_key(profile.get("apiKey")),
-        timeout=10.0,
+        timeout=60.0,
         max_retries=0,
     )
     try:
-        result = await client.embeddings.create(model=model, input=list(texts))
-        return [list(item.embedding) for item in sorted(result.data, key=lambda item: item.index)]
+        vectors: list[list[float]] = []
+        for start in range(0, len(texts), EMBED_BATCH):
+            result = await client.embeddings.create(model=model, input=list(texts[start : start + EMBED_BATCH]))
+            vectors.extend(list(item.embedding) for item in sorted(result.data, key=lambda item: item.index))
+        return vectors
     finally:
         await client.close()
 
@@ -53,15 +58,8 @@ def _index_path(package: str | Path) -> Path:
 
 
 def _profile() -> dict[str, Any]:
-    saved = user_settings()
-    profiles = saved.get("profiles")
-    active = saved.get("activeProfile")
-    if isinstance(profiles, list):
-        item = next((p for p in profiles if isinstance(p, dict) and p.get("id") == active), None)
-        if isinstance(item, dict):
-            return item
-    provider = saved.get("provider")
-    return provider if isinstance(provider, dict) else {}
+    profiles = user_settings().get("profiles")
+    return profiles[0] if isinstance(profiles, list) and profiles else {}
 
 
 def _chunks(work: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -136,21 +134,47 @@ def _write_index(path: Path, chunks: Sequence[Mapping[str, Any]], vectors: Seque
         conn.close()
 
 
-async def rebuild_index(package: str | Path, embedder: Embedder = embed_texts) -> dict[str, Any]:
+def _embedding_profile(package: str | Path) -> dict[str, Any]:
+    settings = package_settings(package).get("embedding")
+    configured = settings if isinstance(settings, dict) else {}
+    value = configured.get("model")
+    rows = [p for p in user_settings().get("profiles", []) if isinstance(p, dict)]
+    found = resolve_model(value, rows)
+    return found[0] if found else {}
+
+
+def _embedding_model(package: str | Path) -> tuple[str | None, dict[str, Any]]:
+    settings = package_settings(package).get("embedding")
+    configured = settings if isinstance(settings, dict) else {}
+    value = configured.get("model")
+    rows = [p for p in user_settings().get("profiles", []) if isinstance(p, dict)]
+    found = resolve_model(value, rows)
+    if found:
+        return found[1], found[0]
+    if isinstance(value, str) and value:
+        _, separator, model = value.partition(":")
+        return (model if separator else value), {}
+    return None, {}
+
+
+async def rebuild_index(package: str | Path, embedder: Embedder = embed_texts):
     work = load_work(package)
-    settings = package_settings(package)
-    embedding = settings.get("embedding")
-    model = embedding.get("model") if isinstance(embedding, dict) else None
+    model, profile = _embedding_model(package)
     if not isinstance(model, str) or not model:
         raise EmbeddingNotConfiguredError("未配置 Embedding 模型")
-    profile = _profile()
+    if not profile or not profile.get("enabled", True):
+        raise ValueError(f"embedding model profile is not available: {model}")
     enabled = profile.get("enabledModels", [])
     if not isinstance(enabled, list) or model not in enabled:
         raise ValueError(f"embedding model is not enabled: {model}")
     profile_id = str(profile.get("id", ""))
     chunks = _chunks(work)
     texts = [str(chunk["text"]) for chunk in chunks]
-    vectors = await embedder(texts, model, profile) if texts else []
+    if texts:
+        result = embedder(texts, model, profile)
+        vectors = await result if inspect.isawaitable(result) else result
+    else:
+        vectors = []
     if len(vectors) != len(chunks):
         raise ValueError("embedding provider returned an unexpected vector count")
     target = _index_path(package)
@@ -168,10 +192,7 @@ async def rebuild_index(package: str | Path, embedder: Embedder = embed_texts) -
 def index_status(package: str | Path) -> dict[str, Any]:
     work = load_work(package)
     current_revision = int(work["revision"])
-    settings = package_settings(package)
-    embedding = settings.get("embedding")
-    model = embedding.get("model") if isinstance(embedding, dict) else None
-    profile = _profile()
+    model, profile = _embedding_model(package)
     profile_id = str(profile.get("id", ""))
     path = _index_path(package)
     result: dict[str, Any] = {
@@ -201,8 +222,11 @@ def index_status(package: str | Path) -> dict[str, Any]:
     built_profile, built_model, indexed_revision = meta
     result.update({"built": True, "model": built_model, "profileId": built_profile, "indexedRevision": indexed_revision, "chunks": int(chunks)})
     result["stale"] = int(indexed_revision) != current_revision
-    result["mismatch"] = built_model != model or built_profile != profile_id
-    if result["mismatch"]:
+    missing_profile = not profile
+    result["mismatch"] = built_model != model or built_profile != profile_id or missing_profile
+    if missing_profile:
+        result["reason"] = "向量索引用的那个服务商档案已经不在了"
+    elif result["mismatch"]:
         result["reason"] = "索引配置与当前 Embedding 配置不一致"
     elif result["stale"]:
         result["reason"] = "作品已变更，需要重建索引"

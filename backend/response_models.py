@@ -272,6 +272,26 @@ class TxtImportResponse(ResponseModel):
     chapters: int
 
 
+class SemanticSearchHit(ResponseModel):
+    kind: str
+    id: str
+    title: str
+    path: str
+    field: str
+    time_point_id: str | None
+    score: float
+    excerpt: str
+
+
+class SemanticSearchResults(ResponseModel):
+    query: str
+    available: bool
+    calibrated: bool
+    reason: str | None
+    truncated: bool
+    hits: list[SemanticSearchHit]
+
+
 class IndexStatus(ResponseModel):
     built: bool
     model: str | None
