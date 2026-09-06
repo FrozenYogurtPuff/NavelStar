@@ -816,8 +816,15 @@ describe("上下文清单 · 送出", () => {
     openWrite();
     const text = preview();
     // 卡名也会出现在别的卡的描述里（沈砚那一版就提到青绫纸），所以按行首对齐。
+    // 行首现在是这张卡的域内 id，先把 `<id> · ` 削掉再对齐——问的还是同一个顺序。
     const block = text.slice(text.indexOf("【设定与关系】"));
-    const cards = "\n" + block.split("\n").slice(1).join("\n");
+    const cards =
+      "\n" +
+      block
+        .split("\n")
+        .slice(1)
+        .map((line) => line.replace(/^[^\s·]+ · /, ""))
+        .join("\n");
     const listed = titlesIn("关联设定与关系").filter(
       (title) => !title.includes("→"),
     );

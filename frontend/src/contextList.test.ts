@@ -126,7 +126,7 @@ describe("③ 关联正文", () => {
       beatTitle: "未拆的信",
     });
     expect(renderContextList(list)).toContain(
-      "第三章 青绫纸（当前章，选区在「未拆的信」）",
+      "第三章 青绫纸（当前章，选区在 b5「未拆的信」）",
     );
   });
 
@@ -370,6 +370,113 @@ describe("送出文本", () => {
     expect(sent.indexOf("【以下已经不再成立")).toBeGreaterThan(
       sent.indexOf("【设定与关系】"),
     );
+  });
+});
+
+/**
+ * 送出的清单里，每一条都带着工具吃得下的那个 id。
+ *
+ * 没有 id 的时候模型只能拿名字去调 `read_chapter`，回来是 `found:false`——同一份
+ * 回包里却写着 `candidates_matched:1`。所以这一组问的不是「有没有提到 id」，而是
+ * 「**那一行的开头是不是那个 id**」：`text:c1` 也含有 `c1`，含有不算数。
+ */
+describe("送出文本 · 每条都带上域内 id", () => {
+  const WITH_SELECTION = "他把那张纸举到灯下。";
+
+  it("每一章的首行都从它自己的章 id 起头", () => {
+    const sent = renderContextList(buildContextList(work, { at: AT_C3_B5 }, "t3"));
+    expect(sent).toContain("c3 · 第三章 青绫纸（当前章");
+    expect(sent).toContain("c2 · 第二章 名册");
+    expect(sent).toContain("c1 · 第一章 入司");
+  });
+
+  it("当前章那一格里，节拍连 id 一起说", () => {
+    const sent = renderContextList(buildContextList(work, { at: AT_C3_B5 }, "t3"));
+    expect(sent).toContain("c3 · 第三章 青绫纸（当前章，选区在 b5「未拆的信」）");
+  });
+
+  it("只有一版的卡，id 在名字前面", () => {
+    const sent = renderContextList(buildContextList(work, { at: AT_C1 }, "t1"));
+    expect(sent).toContain("k1 · 沈砚 —— 巡夜司夜官。三年前曾在北衙抄档，对外从不提起。");
+  });
+
+  it("多版的卡，id 在标题那一行，不在每一版上", () => {
+    const sent = renderContextList(buildContextList(work, { at: AT_C3_B5 }, "t3"));
+    expect(sent).toContain("k3 · 青绫纸\n  先前（初始）—— 北衙内库用纸，浆色难仿。");
+  });
+
+  it("资料和计划节点也各带各的 id", () => {
+    const sent = renderContextList(
+      buildContextList(work, { at: AT_C3_B5, selection: WITH_SELECTION }, "t3"),
+    );
+    expect(sent).toContain("n5 · 北衙旧案 · 1 北衙抄档旧事");
+    expect(sent).toContain("m1 · 唐代巡夜职掌摘录 —— 夜漏尽，街使巡行。");
+    expect(sent).toContain("m2 · 青绫与笺纸笔记 —— 青绫纸多用于内库档册与密笺。");
+  });
+
+  /**
+   * 选区自己没有 id，可是「在选区后面接着写」正是最需要落到 id 上的一句。两个 id
+   * 都要出现：章 id 早就在下一行的章名里露过脸了，只报章 id 等于什么也没多说，而
+   * `read_context_list` 要的恰恰是那个节拍 id。
+   */
+  it("选区那一格上面，把焦点的两个 id 都说出来", () => {
+    const sent = renderContextList(
+      buildContextList(work, { at: AT_C3_B5, selection: WITH_SELECTION }, "t3"),
+    );
+    expect(sent).toContain(
+      "【正在写的位置】\n章 c3 · 节拍 b5\n第三章 青绫纸 ·「未拆的信」这一节拍",
+    );
+    expect(sent).toContain("节拍 b5");
+  });
+
+  it("焦点没落在节拍上时，只说章 id，不编一个节拍出来", () => {
+    const sent = renderContextList(
+      buildContextList(work, { at: AT_C8, selection: WITH_SELECTION }, "t5"),
+    );
+    expect(sent).toContain("【正在写的位置】\n章 c8\n第八章 认纸\n选区：");
+    expect(sent).toContain("c8 · 第八章 认纸（当前章）");
+    expect(sent).not.toContain("节拍");
+  });
+
+  /**
+   * 节拍 id 走的是 `list.focus`，不是 `EntryDetail`——所以「有节拍名、却没有节拍
+   * id」这个组合，光靠 `buildContextList` 是拼不出来的（名字本来就是由 id 查出来
+   * 的）。这里手改 `focus` 把它拼出来，问的是那条兜底还在不在：**名字要留下，id
+   * 不许编。** 顺带也是 `renderContextList` 只认 `list` 的一个证据。
+   */
+  it("焦点丢了节拍 id 而节拍名还在时，名字留下，id 不补", () => {
+    const list = buildContextList(
+      work,
+      { at: AT_C3_B5, selection: WITH_SELECTION },
+      "t3",
+    );
+    list.focus = { chapterId: "c3", beatId: null };
+
+    const sent = renderContextList(list);
+    expect(sent).toContain("c3 · 第三章 青绫纸（当前章，选区在「未拆的信」）");
+    expect(sent).toContain("【正在写的位置】\n章 c3\n第三章 青绫纸 ·「未拆的信」这一节拍");
+    expect(sent).not.toContain("b5");
+  });
+
+  /**
+   * 用的是 `detail.*Id`，不是 `entry.id`。
+   *
+   * `entry.id` 是清单自己的复合键（`text:c1`、`card:k3`），**没有一个工具吃得下
+   * 它**：拿它顶上去，人眼看着完全正常，每一次调用都会失败。所以这一条把每一行钉
+   * 在行首，再把四个前缀全禁掉——只写「含有 `c1`」是拦不住 `text:c1` 的。
+   */
+  it("带的是工具吃得下的 id，不是清单自己的复合键", () => {
+    const sent = renderContextList(
+      buildContextList(work, { at: AT_C3_B5, selection: WITH_SELECTION }, "t3"),
+    );
+    expect(sent).toContain("\nc1 · 第一章 入司");
+    expect(sent).toContain("\nk3 · 青绫纸\n");
+    expect(sent).toContain("\nm1 · 唐代巡夜职掌摘录");
+    expect(sent).toContain("\nn5 · 北衙旧案");
+    expect(sent).not.toContain("text:");
+    expect(sent).not.toContain("card:");
+    expect(sent).not.toContain("material:");
+    expect(sent).not.toContain("plan:");
   });
 });
 

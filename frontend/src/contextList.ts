@@ -789,6 +789,13 @@ const endedHeading =
  *
  * Pure in `list` alone — no `work` — so the panel can render exactly what it is
  * about to send after applying its overrides.
+ *
+ * Every line carries the id the tools eat, because the model has nothing else to
+ * go on: without it, `read_chapter` gets called by chapter *name* and comes back
+ * `found:false`, and every `propose_*` write tool takes an id and nothing but an
+ * id. The author sees the ids too — this is the same string the 「正在参考」 panel
+ * shows, and that identity is the whole point of the function being pure in
+ * `list`.
  */
 export function renderContextList(list: ContextList): string {
   const blocks = list.sections.flatMap((section) => {
@@ -797,10 +804,17 @@ export function renderContextList(list: ContextList): string {
     );
     if (entries.length === 0) return [];
     if (section.id !== "setting") {
-      return [`${sendHeading[section.id]}\n${joinBlocks(entries.map(renderEntry))}`];
+      return [
+        `${sendHeading[section.id]}\n${joinBlocks(
+          entries.map((entry) => renderEntry(entry, list.focus)),
+        )}`,
+      ];
     }
     return settingGroups(entries).map(
-      ([heading, group]) => `${heading}\n${joinBlocks(group.map(renderEntry))}`,
+      ([heading, group]) =>
+        `${heading}\n${joinBlocks(
+          group.map((entry) => renderEntry(entry, list.focus)),
+        )}`,
     );
   });
   return blocks.join("\n\n");
@@ -834,45 +848,83 @@ function joinBlocks(blocks: string[]): string {
   }, "");
 }
 
-function renderEntry(entry: ContextEntry): string {
+/**
+ * The two ids the focus is made of, said once, above the selection block.
+ *
+ * The selection is the one entry with no id of its own, and it is also the one
+ * the model needs most: 「在选区后面接着写」 has to become a chapter id and a beat
+ * id before any tool can act on it. Labelled rather than a bare `c3 · b5` pair
+ * because real ids are ULIDs (`ids.ts`) — an unlabelled pair does not say which
+ * half is the chapter and which the beat.
+ */
+function focusIds(focus: NarrativePoint): string {
+  return focus.beatId === null
+    ? `章 ${focus.chapterId}`
+    : `章 ${focus.chapterId} · 节拍 ${focus.beatId}`;
+}
+
+/**
+ * One entry, as the model reads it.
+ *
+ * The first line of every block starts with the id the tools eat, then ` · `,
+ * then the sentence that was already there. That id is **`detail.*Id`, never
+ * `entry.id`**: `entry.id` is the list's own compound key (`text:c1`, `card:k3`)
+ * and no tool accepts it — printing it would look right and read right and fail
+ * on every call.
+ *
+ * `focus` is passed in rather than defaulted, deliberately: the beat id lives on
+ * `ContextList.focus`, and a default would let a caller that forgot to wire it
+ * through print a list with the beat id silently missing.
+ */
+function renderEntry(entry: ContextEntry, focus: NarrativePoint): string {
   const lines: string[] = [];
   const detail = entry.detail;
 
   switch (detail.kind) {
     case "selection":
+      lines.push(focusIds(focus));
       lines.push(detail.where);
       if (detail.text.trim()) lines.push(`选区：${detail.text}`);
       break;
     case "plan":
-      lines.push(entry.sendTitle);
+      lines.push(`${detail.nodeId} · ${entry.sendTitle}`);
       if (detail.body.trim()) lines.push(detail.body);
       break;
     case "chapter": {
+      // The beat id comes from `focus`, not from `detail`: `EntryDetail` is the
+      // shape the golden contract captures whole, and a new field there moves
+      // all eleven cases.
       const mark = detail.current
         ? detail.beatTitle
-          ? `（当前章，选区在「${detail.beatTitle}」）`
+          ? focus.beatId
+            ? `（当前章，选区在 ${focus.beatId}「${detail.beatTitle}」）`
+            : `（当前章，选区在「${detail.beatTitle}」）`
           : "（当前章）"
         : "";
-      lines.push(`${entry.sendTitle}${mark}`);
+      lines.push(`${detail.chapterId} · ${entry.sendTitle}${mark}`);
       if (detail.text.trim()) lines.push(detail.text);
       break;
     }
     case "card": {
       const labelled = detail.versions.some((version) => version.order !== "");
       if (!labelled) {
-        lines.push(`${entry.sendTitle} —— ${detail.versions[0]?.text ?? ""}`);
+        lines.push(
+          `${detail.cardId} · ${entry.sendTitle} —— ${detail.versions[0]?.text ?? ""}`,
+        );
         break;
       }
-      lines.push(entry.sendTitle);
+      lines.push(`${detail.cardId} · ${entry.sendTitle}`);
       detail.versions.forEach((version) =>
         lines.push(`  ${version.order}（${version.name}）—— ${version.text}`),
       );
       break;
     }
     case "material":
-      lines.push(`${entry.sendTitle} —— ${detail.body}`);
+      lines.push(`${detail.materialId} · ${entry.sendTitle} —— ${detail.body}`);
       break;
     case "outline":
+      // No id: an outline is a view of the plan tree, not a thing any tool takes
+      // by id. It prints nothing at all, and that is unchanged.
       break;
   }
 
