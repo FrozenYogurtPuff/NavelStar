@@ -420,8 +420,16 @@ describe("面板 · 点这一条就在正文上看", () => {
     items.length = 0;
     fireEvent.click(screen.getByRole("button", { name: "刷新" }));
 
+    // 「行没了」和「灯熄了」不是同一次提交里的事：熄灯是面板里那个 effect
+    // （`preview.itemId` 从 `itemsBySet` 里找不着就 `clear()`），它要等清单那次
+    // `setItemsBySet` 提交完、effect 冲刷时才跑，跑起来又是上一层的一次 setState，
+    // `seen.lit` 还要再渲染一次才变。上一句在「listitem 已经是 0」那一刻就满足了，
+    // 这一句要是同步断言，满负载时正好落在中间那一格上，读到的就是还没熄的 'i1'。
+    //
+    // 改成等，断的还是同一件事：亮着的那一条从清单上消失了就必须熄掉，只是允许它
+    // 熄在下一次提交里，而不是硬要求跟 DOM 清空同一格——那一格作者根本看不见。
     await waitFor(() => expect(screen.queryAllByRole("listitem")).toHaveLength(0));
-    expect(seen.lit).toBeNull();
+    await waitFor(() => expect(seen.lit).toBeNull());
   });
 });
 
