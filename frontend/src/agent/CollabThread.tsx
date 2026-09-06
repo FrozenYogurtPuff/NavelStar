@@ -128,6 +128,18 @@ export type CollabThreadProps = {
    * 切走再切回来）会照着还在的那一份再发一遍。
    */
   onPendingAskSent?: () => void;
+  /**
+   * 「刚才这一轮里发生了一件可能生出新东西的事」。不传表示没人在听。
+   *
+   * 时机有两个，都是**真的可能刚有新条目落库**的那一刻：某次工具调用有了返回
+   * （agent 提变更走的就是工具），以及一轮跑完。中间那些纯文本增量不报——一轮里
+   * 几十条 delta，每条都喊一声，收话那头就成了轮询。
+   *
+   * **这一头不知道谁在听，也不该知道。** 它只说发生了什么；听的那一格自己决定要
+   * 不要去重读（`session.collabActivity`）。变更清单三个页面都挂、这一格只在创作页
+   * 上，两格之间没有一直活着的共同父组件——所以线从这里往上抛，不是横着拉一根。
+   */
+  onCollabActivity?: () => void;
 };
 
 export function CollabThread(props: CollabThreadProps) {
@@ -156,6 +168,7 @@ function PinnedThread({
   onFlushWrites,
   pendingAsk = null,
   onPendingAskSent,
+  onCollabActivity,
   threadId,
 }: CollabThreadProps & { focus: AgentFocus; threadId: string }) {
   const [failure, setFailure] = useState<ChatFailure | null>(null);
@@ -366,6 +379,32 @@ function PinnedThread({
   );
   const storedRounds: readonly Round[] = stored?.kind === "ok" ? stored.rounds : [];
   const rounds = mergeRounds(storedRounds, liveRounds);
+
+  /**
+   * 往上抛「刚发生了一件事」。见 `onCollabActivity`。
+   *
+   * 认的是**活的那几轮**：库里读回来的是历史，重挂一次就报一次「刚发生了什么」是
+   * 假话。两个数各自说一件事——
+   *
+   * - `settled`：已经有返回的工具调用次数。只增不减（`buildRounds` 一路往上摞），
+   *   所以「有没有涨」就是「刚才有没有一次工具回来了」。数**次数**而不是「有没有」：
+   *   一轮里连着三次工具调用，是三个不同的时机。
+   * - `running` 从真变假：这一轮跑完了。
+   *
+   * `seen` 的初值就是挂载那一刻的这两个数，所以**重挂本身不报**——换脉络、把这一格
+   * 收起来再打开，都不该让旁边那一格无端重读一遍（它自己重挂时会读）。
+   */
+  const seenActivity = useRef<{ settled: number; running: boolean } | null>(null);
+  useEffect(() => {
+    const settled = liveRounds.reduce(
+      (count, round) => count + round.tools.filter((tool) => tool.result !== null).length,
+      0,
+    );
+    const seen = seenActivity.current;
+    seenActivity.current = { settled, running };
+    if (seen === null) return;
+    if (settled > seen.settled || (seen.running && !running)) onCollabActivity?.();
+  }, [liveRounds, running, onCollabActivity]);
 
   const disabling = failure?.disablesChat === true ? failure : null;
   // 探测的两种「模型的事」都停这一格：没配（`not_configured`）和配了但这本书那个

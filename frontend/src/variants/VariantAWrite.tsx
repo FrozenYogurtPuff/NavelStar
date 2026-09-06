@@ -1199,6 +1199,20 @@ function CollabTab({
           }}
           pendingAsk={pendingAsk}
           onPendingAskSent={onPendingAskSent}
+          /*
+           * 「刚才这一轮里发生了一件可能生出新条目的事」——这一头接住，随手往
+           * 会话上记一笔，「变更清单」那一格看着那个数自己重读。
+           *
+           * **为什么不是一根横线。** 这一格和「变更清单」那一格是 `UnifiedSidebar`
+           * 的两段，收起哪一段就把它整个卸掉（裁决 Q3）；而清单三个页面都挂、协作
+           * 只在创作页上。两头随时可能有一头不在，横着拉一根线接不住。会话是它们
+           * 唯一同时看得见的那一层——`changePreview` 和 `pendingAsk` 走的也是这条路。
+           *
+           * **不许让面板自己去摸 runtime**：runtime 关在 `CollabThread` 里边，裁决
+           * Q3 收窄的时候定死那条口子只准接发送口。所以线从那一头抛上来到这里，
+           * 再从会话上落下去，不是把 runtime 提出来给两家用。
+           */
+          onCollabActivity={session.noteCollabActivity}
         />
       )}
     </div>
@@ -1495,6 +1509,15 @@ function ChangeListTab() {
        */
       onAskAgain={(text) => session.askAgainAt({ threadId, text })}
       preview={preview}
+      /*
+       * 热刷新那根线的下半截。协作那一侧每发生一件「可能生出新条目」的事，
+       * `noteCollabActivity` 就把这个数加一；面板只认「涨了」，涨一次重读一遍。
+       *
+       * **这一格没有定时器，一颗刷新按钮也没有。** `ChangeListPanel` 里那句
+       * 「定时刷新会在作者读到一半时把列表换掉」的理由没有变；变的是现在有真
+       * 时刻可以听——不必每三秒赌一次。
+       */
+      activity={session.collabActivity}
     />
   );
 }

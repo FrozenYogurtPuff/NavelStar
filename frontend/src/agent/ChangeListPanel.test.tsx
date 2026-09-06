@@ -76,6 +76,22 @@ function stub(
           target.editedByAuthor = true;
         } else if (target !== undefined) {
           target.status = patch["status"];
+          if (patch["status"] === "adopted") {
+            // 后端采纳那一支就是这么做的（`change_set.py` 的那条 UPDATE）：同组里其余
+            // 还没收口的条目当场被顶成 `superseded`。少了这一句，「预览着 A、采纳了同组
+            // 的 B」在测试里根本发生不了——而那是作者迟早会撞见的一种收口，前端这边一次
+            // 点击都没落在 A 身上。
+            for (const other of items) {
+              if (
+                other.variantGroup === target.variantGroup &&
+                other.id !== target.id &&
+                other.status !== "adopted" &&
+                other.status !== "rejected"
+              ) {
+                other.status = "superseded";
+              }
+            }
+          }
         }
         return json(target);
       }
@@ -178,7 +194,7 @@ function mount(
 ) {
   const seen: Harness = { applied: [], flushes: 0, asked: [], previewed: [], lit: null };
   // 预览是有状态的，得住在一个组件里：`rerender` 换档的时候亮着的那一条要留着。
-  const Panel = ({ status }: { status: WriteStatus }) => {
+  const Panel = ({ status, activity }: { status: WriteStatus; activity: number }) => {
     const preview = usePreviewStub(seen);
     return (
       <ChangeListPanel
@@ -195,14 +211,33 @@ function mount(
         saveStatus={status}
         onAskAgain={(text) => seen.asked.push(text)}
         preview={preview}
+        activity={activity}
       />
     );
   };
-  const view = render(<Panel status={saveStatus} />);
+  // 两个都得记着：换档的时候不能把活动计数摔回 0，涨计数的时候也不能把档位摔回 idle。
+  let status = saveStatus;
+  let activity = 0;
+  const draw = () => view.rerender(<Panel status={status} activity={activity} />);
+  const view = render(<Panel status={status} activity={activity} />);
   return {
     ...view,
     seen,
-    setSaveStatus: (status: WriteStatus) => view.rerender(<Panel status={status} />),
+    setSaveStatus: (next: WriteStatus) => {
+      status = next;
+      draw();
+    },
+    /**
+     * 协作那一侧刚发生了一件「可能生出新条目」的事。
+     *
+     * **屏幕上没有任何东西对应这一下**——它不是一颗按钮，作者点不到它。测试只能从
+     * props 这一头扳，所以这里扳的是 props。这一格证明的是「给了信号我会重读」；
+     * 「线真的接上了」得去 `VariantAWrite.test.tsx` 那一层问，那边两格都真挂着。
+     */
+    bumpActivity: () => {
+      activity += 1;
+      draw();
+    },
   };
 }
 
@@ -411,14 +446,16 @@ describe("面板 · 点这一条就在正文上看", () => {
       }),
     ];
     stub(items);
-    const { seen } = mount({ c1: "开头甲乙丙结尾。" });
+    const { seen, bumpActivity } = mount({ c1: "开头甲乙丙结尾。" });
 
     await waitFor(() => expect(head()).toHaveAttribute("aria-pressed", "false"));
     fireEvent.click(head());
     expect(seen.lit).toBe("i1");
 
+    // 重读这一下从前是作者自己点「刷新」点出来的。那颗按钮没了（39-B），重读现在
+    // 由协作那一侧的活动计数带出来——作者一个字都不用点。断的还是同一件事。
     items.length = 0;
-    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+    bumpActivity();
 
     // 「行没了」和「灯熄了」不是同一次提交里的事：熄灯是面板里那个 effect
     // （`preview.itemId` 从 `itemsBySet` 里找不着就 `clear()`），它要等清单那次
@@ -429,6 +466,125 @@ describe("面板 · 点这一条就在正文上看", () => {
     // 改成等，断的还是同一件事：亮着的那一条从清单上消失了就必须熄掉，只是允许它
     // 熄在下一次提交里，而不是硬要求跟 DOM 清空同一格——那一格作者根本看不见。
     await waitFor(() => expect(screen.queryAllByRole("listitem")).toHaveLength(0));
+    await waitFor(() => expect(seen.lit).toBeNull());
+  });
+
+  /**
+   * 同一处的两个候选。`variantGroup` 相同 ⇒ `foldChanges` 一条都不叠（同组有多个
+   * 候选时它不替作者选，`changeList.ts` 里那条 `siblings > 1`），所以屏幕上确实是
+   * **两行**，行内那几颗按钮各管各的。
+   */
+  const twoVariants = () => {
+    const items = [
+      item({
+        id: "i1",
+        position: 0,
+        variantIndex: 1,
+        base: { exists: true, chapter_id: "c1", text: "开头甲乙丙结尾。" },
+        target: { chapter_id: "c1", anchor: "甲乙丙" },
+        payload: { text: "丁戊己" },
+      }),
+      item({
+        id: "i2",
+        position: 1,
+        variantIndex: 2,
+        base: { exists: true, chapter_id: "c1", text: "开头甲乙丙结尾。" },
+        target: { chapter_id: "c1", anchor: "甲乙丙" },
+        payload: { text: "庚辛壬" },
+      }),
+    ];
+    stub(items);
+    // 回的是这一份本体：服务端那边发生了什么，测试就地改它。
+    return items;
+  };
+
+  /** 屏幕上第 `index` 行里的那颗按钮。行是点击目标，行内按钮不冒泡。 */
+  const inRow = (index: number, name: string) =>
+    within(screen.getAllByRole("listitem")[index]).getByRole("button", { name });
+
+  it("blows the preview out when the author gives that very row up", async () => {
+    // 作者报的就是这一条：「变更清单条目点击放弃后，diff 预览不会自动退出」。
+    // 放弃**不让条目消失**——它原地退成「已放弃」（`SETTLED` 那张表），所以
+    // 「从清单上消失了才熄」这条判断永远够不着它，而 `discard` 又不经过 `finish`。
+    // 正文上于是留着一份作者刚刚亲手扔掉的稿子，侧边栏里再没有一行能关掉它。
+    twoVariants();
+    const { seen } = mount({ c1: "开头甲乙丙结尾。" });
+
+    const heads = await screen.findAllByRole("button", { name: "这一段可以照原样替换" });
+    fireEvent.click(heads[0]);
+    expect(seen.lit).toBe("i1");
+
+    fireEvent.click(inRow(0, "放弃"));
+
+    // 「已放弃」上了屏，说明那次 PATCH + 重读已经走完；这时候才谈得上灯该不该熄。
+    expect(await screen.findByText("已放弃")).toBeTruthy();
+    await waitFor(() => expect(seen.lit).toBeNull());
+  });
+
+  it("leaves the lit row alone when a different row is given up", async () => {
+    // 熄的只该是**被放弃的那一条**。作者预览着 X、顺手把 Y 扔了，X 那份不该跟着灭——
+    // 一次「全熄了算了」能让上面那条守卫全绿，这条挡的就是那种修法。
+    twoVariants();
+    const { seen } = mount({ c1: "开头甲乙丙结尾。" });
+
+    const heads = await screen.findAllByRole("button", { name: "这一段可以照原样替换" });
+    fireEvent.click(heads[0]);
+    expect(seen.lit).toBe("i1");
+
+    fireEvent.click(inRow(1, "放弃"));
+    expect(await screen.findByText("已放弃")).toBeTruthy();
+
+    // 熄灯住在 effect 里，可能落在下一次提交上。多冲刷一次再断言，免得这条
+    // 「没熄」是靠早看了一格换来的。
+    await act(async () => {});
+    expect(seen.lit).toBe("i1");
+  });
+
+  it("blows the preview out when a re-read brings the lit row back settled", async () => {
+    // 收了口的条目**继续挂在清单上**（`SETTLED` 那张表），而收口这件事不一定是本机
+    // 做的：同组另一条被采纳会把它顶成 `superseded`，过期会把它变成 `stale`——两种
+    // 都可能是重读回来那一刻才第一次看见。
+    //
+    // 这条路上**没有 `finish`**（重读是被另一条的「放弃」带出来的），所以它问的确实
+    // 是那道 effect 本身：亮着的那一条只要不再是 `pending`，就必须熄掉。下面那条
+    // 「采纳同组的另一条」说的是作者眼里的同一件事，但它顺带经过 `finish`，那一头
+    // 也会熄一次灯——两道闸门，单拆一道不算数。
+    const items = twoVariants();
+    const { seen } = mount({ c1: "开头甲乙丙结尾。" });
+
+    const heads = await screen.findAllByRole("button", { name: "这一段可以照原样替换" });
+    fireEvent.click(heads[0]);
+    expect(seen.lit).toBe("i1");
+
+    // 服务端那边 X 已经被顶掉了；作者这一侧还什么都不知道。
+    items[0].status = "superseded";
+    fireEvent.click(inRow(1, "放弃"));
+
+    expect(await screen.findByText("已被同组另一条顶掉")).toBeTruthy();
+    await waitFor(() => expect(seen.lit).toBeNull());
+  });
+
+  it("blows the preview out when the sibling variant gets adopted instead", async () => {
+    // 作者眼里的那一幕：同一处两个候选，他预览着 A、采纳了 B。A 是被**后端**顶掉的，
+    // 前端这边一次点击都没落在 A 身上。
+    //
+    // **这条今天有两道闸门**：上面那道 effect，以及 `adopt` 走到终点时 `finish` 里
+    // 那次无条件 `preview.clear()`。所以单把 effect 拆掉它照样绿——真正咬住
+    // 「不是 `pending` 就得熄」的是上面那一条。这条留着，因为它是作者报的那个场景
+    // 端到端的样子。
+    twoVariants();
+    const { seen, setSaveStatus } = mount({ c1: "开头甲乙丙结尾。" });
+
+    const heads = await screen.findAllByRole("button", { name: "这一段可以照原样替换" });
+    fireEvent.click(heads[0]);
+    expect(seen.lit).toBe("i1");
+
+    fireEvent.click(inRow(1, "应用"));
+    await waitFor(() => expect(seen.applied).toHaveLength(1));
+    setSaveStatus("saving");
+    setSaveStatus("saved");
+
+    expect(await screen.findByText("已被同组另一条顶掉")).toBeTruthy();
     await waitFor(() => expect(seen.lit).toBeNull());
   });
 });
@@ -1286,6 +1442,9 @@ describe("面板 · 同一处只占一行", () => {
         saveStatus={saveStatus}
         onAskAgain={(said) => seen.asked.push(said)}
         preview={preview}
+        // 这一条链问的是「第二条对着第一条写完之后的作品算」，跟热刷新无关：
+        // 这个数从头到尾不动，重读只会由链自己那几次 `reload` 带出来。
+        activity={0}
       />
     );
   }
@@ -1406,12 +1565,16 @@ describe("面板 · 同一处只占一行", () => {
   });
 });
 
-describe("面板 · 作者能自己叫它再读一遍", () => {
-  it("re-reads on the author's own refresh — nothing else will bring a new proposal in", async () => {
-    // 裁决 Q3 的第四个时机。这一格**不轮询**（定时刷新会在作者读到一半时把列表换
-    // 掉），也没有谁在 agent 刚提完之后推给它（那要扩 `CollabThread.tsx`，另一个波
-    // 次）。两条都没有，作者盯着这一格的时候 agent 新提出来的那一条就没有任何一条路
-    // 能出现在屏幕上——除非他自己叫一声。
+describe("面板 · 协作那边一有动静，它自己再读一遍", () => {
+  it("re-reads when the collab side reports activity — the author touches nothing", async () => {
+    // 作者原话：「变更清单应该是热刷新的，不要刷新按钮」。
+    //
+    // 这一格仍然**不轮询**——定时刷新会在作者读到一半时把列表换掉，那条理由一个字
+    // 没变。换掉的是触发的时机：`activity` 只在协作那一侧真的可能刚生出新条目的时候
+    // 涨（某次工具调用有了返回、一轮结束）。agent 不动，这一格一次都不重读。
+    //
+    // 这里喂的是 props，所以它证明的是「给了信号我会重读」。**「线真的接上了」不在
+    // 这一层**：`VariantAWrite.test.tsx` 那边两格都真挂着，问的是同一件事的另一半。
     const items = [
       item({
         id: "i1",
@@ -1422,7 +1585,7 @@ describe("面板 · 作者能自己叫它再读一遍", () => {
       }),
     ];
     stub(items);
-    mount({ c1: "开头甲乙丙中间癸子丑结尾。" });
+    const { bumpActivity } = mount({ c1: "开头甲乙丙中间癸子丑结尾。" });
 
     await waitFor(() => expect(rowText()).toContain("丁戊己"));
     expect(screen.queryByText("庚辛壬")).toBeNull();
@@ -1438,10 +1601,84 @@ describe("面板 · 作者能自己叫它再读一遍", () => {
       }),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+    // 协作那一侧报了一件事。**作者一颗按钮都没点。**
+    bumpActivity();
 
     await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
     expect(rowText(1)).toContain("庚辛壬");
+  });
+
+  it("keeps no refresh button anywhere on the normal screen", async () => {
+    // 作者要的是「不要刷新按钮」，不是「把刷新按钮换个名字」。所以断的不是某一颗
+    // 按钮不在，是**这两个字整块屏幕上一个都没有**——换成「重新读取」「再读一遍」
+    // 之类的同义词照样得从这条断言底下过。
+    stub([
+      item({
+        base: { exists: true, chapter_id: "c1", text: "开头甲乙丙结尾。" },
+        target: { chapter_id: "c1", anchor: "甲乙丙" },
+        payload: { text: "丁戊己" },
+      }),
+    ]);
+    const { container } = mount({ c1: "开头甲乙丙结尾。" });
+
+    await waitFor(() => expect(rowText()).toContain("丁戊己"));
+    expect(container.textContent ?? "").not.toContain("刷新");
+    expect(container.textContent ?? "").not.toContain("再读一次");
+  });
+
+  it("hands the author a re-read when the list never came back", async () => {
+    // 唯一还留着一颗按钮的那一档。清单读不出来的时候 `activity` 帮不上忙：agent
+    // 那边可能根本没在跑，屏幕上除了一句「清单没读出来」什么都没有，作者手上就
+    // **一条路都没有**，只能整页刷新。
+    //
+    // 这不是把刷新按钮挪了个地方——上一条断言了正常态一颗都没有。
+    let failing = true;
+    const items = [
+      item({
+        base: { exists: true, chapter_id: "c1", text: "开头甲乙丙结尾。" },
+        target: { chapter_id: "c1", anchor: "甲乙丙" },
+        payload: { text: "丁戊己" },
+      }),
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input instanceof Request ? input.url : input);
+        const json = (value: unknown) =>
+          new Response(JSON.stringify(value), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        if (url.includes("/change-sets") && failing) {
+          return new Response(JSON.stringify({ error: "internal", detail: "清单库读不动" }), {
+            status: 500,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (url.includes("/items")) return json(items);
+        if (url.includes("/change-sets")) {
+          return json([
+            {
+              id: "s1",
+              threadId: "t1",
+              roundId: "r1",
+              createdAt: "2026-09-04T00:00:00Z",
+              status: "pending",
+            },
+          ]);
+        }
+        return json({});
+      }),
+    );
+    mount({ c1: "开头甲乙丙结尾。" });
+
+    expect(await screen.findByText("清单没读出来")).toBeTruthy();
+
+    failing = false;
+    fireEvent.click(screen.getByRole("button", { name: "再读一次" }));
+
+    await waitFor(() => expect(rowText()).toContain("丁戊己"));
+    expect(screen.queryByText("清单没读出来")).toBeNull();
   });
 });
 

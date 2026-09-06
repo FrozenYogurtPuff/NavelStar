@@ -122,6 +122,18 @@ export type ChangeListPanelProps = {
   onAskAgain: (text: string) => void;
   /** 「点开这一条，在正文上看」那条路。见 `ChangePreview`。 */
   preview: ChangePreview;
+  /**
+   * 协作那一侧的活动计数（`session.collabActivity`）。**这个数一涨就重读一遍清单。**
+   *
+   * 作者原话：「变更清单应该是热刷新的，不要刷新按钮」。热刷新走的是事件，不是定时
+   * ——定时刷新会在作者读到一半时把列表换掉，那条理由没有变（见下面 `reload` 的抬头
+   * 和 §5.2 拒绝「定时存快照」）。`collabActivity` 报的是「agent 那边刚有一次工具回来
+   * 了 / 刚跑完一轮」，也就是**真的可能刚生出新条目**的那几刻。
+   *
+   * 只认「涨了」，不认具体的值：挂载那一刻的数当成「已经见过」，于是重挂不重读
+   * （重挂那条路自己会读一遍）。
+   */
+  activity: number;
 };
 
 /**
@@ -375,21 +387,23 @@ function stopRow(run: () => void) {
 const WARN_NOTE = "mt-2 text-[12px] leading-5 text-[#9c4c4c]";
 
 /**
- * 显式的那一次重读（裁决 Q3 的第四个时机）。
+ * 读不出来那一档里的「再读一次」。
  *
- * **为什么非得有它。** 这一格不轮询——定时刷新会在作者读到一半时把列表换掉，和
- * `design.md §5.2` 拒绝「定时存快照」是同一条理由。也没有谁在 agent 刚提完之后推
- * 给它（那要扩 `CollabThread.tsx`，另一个波次）。两条都没有，作者盯着这一格的时候
- * agent 新提出来的东西就**没有任何一条路能出现在屏幕上**，除非他切走再切回来——
- * 而「切走再切回来」不是一个作者会想到的动作，它只是恰好触发了重挂。
+ * **正常态一颗按钮都没有。** 作者原话：「变更清单应该是热刷新的，不要刷新按钮」。
+ * 从前那颗常驻的「刷新」是在补一个洞——那时候没有谁在 agent 刚提完之后推给这一格
+ * （见 `activity` 那条 prop），作者盯着这一格时新条目没有任何一条路能上屏。洞现在
+ * 由 `activity` 补上了，按钮跟着走。
  *
- * 失败那一档里它同时就是「再读一次」：`reload` 读成了会把那句「清单没读出来」清掉。
+ * **失败那一档留下来**，因为它在那里问的是另一件事：清单一次都没读回来的时候，屏幕
+ * 上除了一句「清单没读出来」什么都没有，`activity` 也帮不上忙——agent 那边可能根本
+ * 没在跑。少了这一条，作者手上一条路都没有，只能整页刷新。`reload` 读成了会把那句
+ * 提示清掉。
  */
-function RefreshRow({ onRefresh }: { onRefresh: () => void }) {
+function RetryRow({ onRetry }: { onRetry: () => void }) {
   return (
-    <div className="flex justify-end pb-1">
-      <button type="button" className={BUTTON} onClick={onRefresh}>
-        刷新
+    <div className="mt-2">
+      <button type="button" className={BUTTON} onClick={onRetry}>
+        再读一次
       </button>
     </div>
   );
@@ -1111,6 +1125,7 @@ export function ChangeListPanel({
   saveStatus,
   onAskAgain,
   preview,
+  activity,
 }: ChangeListPanelProps) {
   const [sets, setSets] = useState<ChangeSetView[] | null>(null);
   const [itemsBySet, setItemsBySet] = useState<Record<string, ChangeItemView[]>>({});
@@ -1204,6 +1219,27 @@ export function ChangeListPanel({
     setItemsBySet(result.items);
     setFailure(result.detail);
   };
+
+  /**
+   * 热刷新：协作那一侧一有动静就重读一遍（见 `activity`）。
+   *
+   * **不是 `setInterval`。** 定时刷新会在作者读到一半时把列表换掉——那条理由和
+   * `design.md §5.2` 拒绝「定时存快照」是同一条，一个字都没变。这里换的是**事件**：
+   * `activity` 只在「某次工具调用有了返回」「一轮结束」这两刻涨，也就是真的可能刚有
+   * 新条目落库的时候。agent 不动，这一格就一次都不重读。
+   *
+   * `seen` 的初值是挂载那一刻的 `activity`，所以重挂本身不重读——上面那个 effect
+   * 已经读过一遍了，再读一遍是白发两轮请求。
+   *
+   * 依赖里只有 `activity`：`reload` 每次 render 都是新的函数，列进来等于每渲染一次
+   * 重读一次。
+   */
+  const seenActivity = useRef(activity);
+  useEffect(() => {
+    if (activity === seenActivity.current) return;
+    seenActivity.current = activity;
+    void reload();
+  }, [activity]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /**
    * 采纳之前先打一个「应用变更前」的历史点。**一个变更集只打一个，不是一条一个。**
@@ -1394,11 +1430,22 @@ export function ChangeListPanel({
   });
 
   /**
-   * 亮着的那一条从清单上消失了 —— 熄掉（放弃、被同组顶掉、换了一根脉络、重读之后
-   * 它不在了）。
+   * 预览只能亮在**还是 `pending` 的那一条**上。不在清单上了要熄，还在清单上但已经
+   * 收了口（放弃 / 被同组顶掉 / 过期 / 采纳）也要熄。
+   *
+   * **为什么不是「消失了才熄」。** 收了口的条目**不会**从清单上消失——`SETTLED`
+   * 那张表（上面）就是凭据：`rejected` 显示「已放弃」、`superseded` 显示「已被同组
+   * 另一条顶掉」，都继续挂着。所以「消失了才熄」永远够不着它们：作者点了「放弃」，
+   * 那一条原地变成「已放弃」，而正文上那份 diff 还亮着，侧边栏里再没有一行能关掉它。
+   * 一次盖住四种收口，比只在 `discard` 里补一次熄灯少一处也全一处；`superseded` 那
+   * 条尤其够不着——作者预览着 A、采纳了同组的 B，A 是被后端顶掉的，前端这边一次点击
+   * 都没发生。
+   *
+   * 「只熄那一条」是天然的：这道 effect 认的是 `preview.itemId`，别人怎么动都碰不到
+   * 作者正亮着的那一份。
    *
    * 这几条路没有一条经过 `finish`：`discard` 走的是自己那条 PATCH + 重读，换脉络走
-   * 的是上面那个重挂 effect。少了这一层，正文上会留着一份**已经不存在的提议**改出来
+   * 的是上面那个重挂 effect。少了这一层，正文上会留着一份**已经不作数的提议**改出来
    * 的样子，而侧边栏里再没有任何一行能让作者把它关掉。
    *
    * **「还没读回来」不算「它不在了」。** 重挂的头一格里 `itemsBySet` 是空的，那是因为
@@ -1415,10 +1462,10 @@ export function ChangeListPanel({
     const itemId = preview.itemId;
     if (itemId === null) return;
     if (sets === null) return;
-    const still = Object.values(itemsBySet).some((items) =>
-      items.some((one) => one.id === itemId),
-    );
-    if (!still) preview.clear();
+    const lit = Object.values(itemsBySet)
+      .flat()
+      .find((one) => one.id === itemId);
+    if (lit === undefined || lit.status !== "pending") preview.clear();
   }, [sets, itemsBySet, preview.itemId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /**
@@ -1484,8 +1531,9 @@ export function ChangeListPanel({
      * 裁决 Q3 把「再要一版之后」也列进了要重读的时机，所以这里跟一次 `reload`。
      *
      * **它几乎一定是空跑一趟，这一点要说明白**：重出的那一条是 agent 再调一次写工具
-     * 才会有的东西，一轮要等模型往返，这次重读发生在那之前。真正接得住它的是上面那个
-     * 显式的「刷新」。跟在这里是照裁决的时机表办，不是因为这一次读得到什么。
+     * 才会有的东西，一轮要等模型往返，这次重读发生在那之前。真正接得住它的是 `activity`
+     * ——那条工具调用一有返回，热刷新就把新条目带上来。跟在这里是照裁决的时机表办，
+     * 不是因为这一次读得到什么。
      */
     askAgain: (text) => {
       onAskAgain(text);
@@ -1498,16 +1546,12 @@ export function ChangeListPanel({
     preview,
   };
 
-  const refresh = <RefreshRow onRefresh={() => void reload()} />;
-
   if (failure !== null) {
     return (
-      <div>
-        {refresh}
-        <div className="rounded-xl border border-[#e1d8ce] bg-[#f7f4ef] px-3 py-2.5">
-          <p className="text-[13px] font-medium text-[#3f4844]">清单没读出来</p>
-          <p className="mt-1 text-[12px] leading-5 text-[#81766d]">{failure}</p>
-        </div>
+      <div className="rounded-xl border border-[#e1d8ce] bg-[#f7f4ef] px-3 py-2.5">
+        <p className="text-[13px] font-medium text-[#3f4844]">清单没读出来</p>
+        <p className="mt-1 text-[12px] leading-5 text-[#81766d]">{failure}</p>
+        <RetryRow onRetry={() => void reload()} />
       </div>
     );
   }
@@ -1517,18 +1561,14 @@ export function ChangeListPanel({
 
   if (sets.length === 0) {
     return (
-      <div>
-        {refresh}
-        <p className="px-1 py-2 text-[12px] leading-5 text-[#81766d]">
-          这根脉络上还没有提议。
-        </p>
-      </div>
+      <p className="px-1 py-2 text-[12px] leading-5 text-[#81766d]">
+        这根脉络上还没有提议。
+      </p>
     );
   }
 
   return (
     <div className="space-y-3">
-      {refresh}
       {sets.map((set) => (
         <SetRows
           key={set.id}

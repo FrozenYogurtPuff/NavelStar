@@ -144,6 +144,20 @@ export type Session = {
    * 「在正文上看」和「让 agent 重出」——落点都只在创作页上。两条都从这一层过。
    */
   pendingAsk: PendingAskTarget | null;
+  /**
+   * 协作那一侧「刚可能生出新东西」的计数，只增不减。变更清单看着它重读。
+   *
+   * **为什么是 session 上的一个数，而不是两格之间一根直线。** 协作和变更清单是
+   * `UnifiedSidebar` 里两段并排的小节，收起哪一段就把它整个卸掉（裁决 Q3），而变更
+   * 清单三个页面都挂、协作只在创作页上——两格之间没有一个共同的父组件能一直活着替
+   * 它们牵线。这和 `changePreview` / `pendingAsk` 是同一个理由，走的也是同一层。
+   *
+   * **单调计数，不是布尔也不是时间戳。** 收话那一头拿它和自己上次见到的那个数比，
+   * 差多少都只重读一次；重挂时把当下这个数当成「已经见过」，于是重挂本身不触发重读
+   * （重挂那条路自己会读一遍）。布尔要有人负责清掉，时间戳在同一毫秒里连着两次就丢
+   * 一次。
+   */
+  collabActivity: number;
   paragraph: number | null;
   planPane: PlanPane;
   /**
@@ -238,6 +252,13 @@ export type Session = {
   askAgainAt: (target: Omit<PendingAskTarget, "requestId">) => void;
   /** 发出去了。收话那一头发完同步调它，跟 `clearWritingTarget` 同一个意思。 */
   clearPendingAsk: () => void;
+  /**
+   * 协作那一侧刚发生了一件「可能生出新条目」的事（某次工具调用有了返回、一轮结束）。
+   *
+   * 报的是**发生了一件事**，不是「去重读清单」——喊话的那一头不知道有谁在听，也不该
+   * 知道。谁在听、听到了做什么，是听的那一头自己的事。
+   */
+  noteCollabActivity: () => void;
   setParagraph: (index: number | null) => void;
   setPlanPane: (pane: PlanPane) => void;
   setLineId: (id: string) => void;
@@ -775,6 +796,7 @@ function SessionState({
   const changePreviewSequenceRef = useRef(0);
   const [pendingAsk, setPendingAsk] = useState<PendingAskTarget | null>(null);
   const pendingAskSequenceRef = useRef(0);
+  const [collabActivity, setCollabActivity] = useState(0);
   const [paragraph, setParagraph] = useState<number | null>(1);
   const [planPane, setPlanPane] = useState<PlanPane>("tree");
   const [lineId, setLineId] = useState<string | null>(initial.lineId);
@@ -3019,6 +3041,7 @@ function SessionState({
       writingTarget,
       changePreview,
       pendingAsk,
+      collabActivity,
       paragraph,
       planPane,
       lineId,
@@ -3137,6 +3160,7 @@ function SessionState({
         setSurface("write");
       },
       clearPendingAsk: () => setPendingAsk(null),
+      noteCollabActivity: () => setCollabActivity((seen) => seen + 1),
       setParagraph,
       setPlanPane,
       setLineId,
@@ -3494,6 +3518,7 @@ function SessionState({
       writingTarget,
       changePreview,
       pendingAsk,
+      collabActivity,
       paragraph,
       planPane,
       lineId,

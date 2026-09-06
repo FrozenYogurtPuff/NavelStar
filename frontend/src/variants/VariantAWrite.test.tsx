@@ -1138,6 +1138,14 @@ type ChangeCall = { url: string; method: string; body: Record<string, unknown> |
 function stubChangeList(
   items: ChangeItemView[],
   sets?: ChangeSetView[],
+  /**
+   * 一轮对话跑起来的时候，服务端那边顺手做点什么。
+   *
+   * `onChat` 是「这一轮里 agent 真的往库里放了一条提议」——测试直接改 `items` 那个
+   * 本体，下一次 GET 就读得到它。`chatEvents` 换掉默认那两个空事件，用来造出「某次
+   * 工具调用有了返回」这一刻。
+   */
+  hooks: { onChat?: () => void; chatEvents?: (threadId: string) => unknown[] } = {},
 ): ChangeCall[] {
   const calls: ChangeCall[] = [];
   const list: ChangeSetView[] = sets ?? [
@@ -1176,9 +1184,11 @@ function stubChangeList(
             { status: 400, headers: { "Content-Type": "application/json" } },
           );
         }
-        const events = [
-          { type: "RUN_STARTED", threadId: headers["x-agent-thread-id"], runId: "r1" },
-          { type: "RUN_FINISHED", threadId: headers["x-agent-thread-id"], runId: "r1" },
+        hooks.onChat?.();
+        const threadId = headers["x-agent-thread-id"];
+        const events = hooks.chatEvents?.(threadId) ?? [
+          { type: "RUN_STARTED", threadId, runId: "r1" },
+          { type: "RUN_FINISHED", threadId, runId: "r1" },
         ];
         return new Response(
           events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""),
@@ -1387,8 +1397,13 @@ describe("变更清单接进 MarginPanel", () => {
    * 判据 3。这一格挂的是清单面板本身。
    *
    * 两个断言各挡一半：那两条 GET 只有面板挂上了才会出去（整格渲染成 `null` 时一发
-   * 都没有），而「还没有提议」那句话与「刷新」那颗按钮只有面板会画——换句话说，
-   * 既不能把面板换成一段自己写的空状态，也不能只挂一个不读数据的壳。
+   * 都没有），而「这根脉络上还没有提议。」那一句只有面板会画——换句话说，既不能把
+   * 面板换成一段自己写的空状态，也不能只挂一个不读数据的壳。
+   *
+   * 第三条断言是 39-B 自己那条判据：**正常态整块屏幕上没有「刷新」两个字。**
+   * 从前这里断的是那颗「刷新」按钮在（那时候它是面板挂上了的凭据之一），作者的话是
+   * 「变更清单应该是热刷新的，不要刷新按钮」，所以它翻了个面——问的还是同一格，只是
+   * 现在问的是它**不该**长出什么来。
    */
   it("「变更清单」这一格挂的是清单面板本身", async () => {
     const calls = stubChangeList([], []);
@@ -1404,7 +1419,89 @@ describe("变更清单接进 MarginPanel", () => {
       ).toBe(true),
     );
     expect(await screen.findByText("这根脉络上还没有提议。")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "刷新" })).toBeInTheDocument();
+    expect(document.body.textContent ?? "").not.toContain("刷新");
+  });
+
+  /**
+   * 39-B 的**接线**。作者原话：「变更清单应该是热刷新的，不要刷新按钮」。
+   *
+   * **这一条只能写在这一层。** `ChangeListPanel.test.tsx` 那边喂的是 `activity`
+   * 这个 prop，它证明的是「给了信号我会重读」——线一根都没接上它照样绿。两格真的
+   * 同时挂着、信号真的从协作那一头走到清单那一头，只有这里问得出来。
+   *
+   * 线是三截：`CollabThread` 在「某次工具调用有了返回」和「一轮结束」时往上抛
+   * （`onCollabActivity`），`VariantAWrite` 接住记在会话上（`noteCollabActivity`），
+   * 清单那一格看着 `session.collabActivity` 重读。中间任何一截断了这条都会红。
+   *
+   * **走的是会话，不是两格之间一根横线**：两格是 `UnifiedSidebar` 的两段，收起哪
+   * 一段就把它整个卸掉（裁决 Q3），而清单三个页面都挂、协作只在创作页上。也**不许
+   * 让面板自己去摸 runtime**——runtime 关在 `CollabThread` 里边，那条口子只准接
+   * 发送口。
+   *
+   * 「作者一次都不点」是判据的字面：他发完那句话之后手就离开了。屏幕上此刻也确实
+   * 没有第二颗按钮可点——上一条断言了正常态一个「刷新」都没有。
+   */
+  it("agent 这一轮里提出来的新条目自己出现在清单上，作者一次都没点", async () => {
+    const items: ChangeItemView[] = [];
+    const sets: ChangeSetView[] = [];
+    stubChangeList(items, sets, {
+      // 这一轮里 agent 调了 `propose_text_change`，服务端那边就多了一个变更集和它
+      // 里面那一条。屏幕上这份清单是发话之前读回来的，它不会自己知道。
+      onChat: () => {
+        sets.push({
+          id: "s1",
+          threadId: "chapter:c3",
+          roundId: "r1",
+          createdAt: "2026-09-04T00:00:00Z",
+          status: "pending",
+        });
+        items.push(
+          changeItem({
+            id: "i-hot",
+            payload: { text: "浆色也对不上，纸背还有一道暗记" },
+            rationale: "",
+          }),
+        );
+      },
+      chatEvents: (threadId) => [
+        { type: "RUN_STARTED", threadId, runId: "r1" },
+        { type: "TOOL_CALL_START", toolCallId: "tc1", toolCallName: "propose_text_change" },
+        {
+          type: "TOOL_CALL_ARGS",
+          toolCallId: "tc1",
+          delta: '{"chapter_id":"c3","anchor":"浆色也对不上"}',
+        },
+        { type: "TOOL_CALL_END", toolCallId: "tc1" },
+        { type: "TOOL_CALL_RESULT", messageId: "tm1", toolCallId: "tc1", content: '{"ok":true}' },
+        { type: "TEXT_MESSAGE_START", messageId: "m1", role: "assistant" },
+        { type: "TEXT_MESSAGE_CONTENT", messageId: "m1", delta: "提了一条。" },
+        { type: "TEXT_MESSAGE_END", messageId: "m1" },
+        { type: "RUN_FINISHED", threadId, runId: "r1" },
+      ],
+    });
+    openWrite();
+
+    // 起点：清单上确实什么都没有，而且它已经读过一遍了（这句话得等服务端确认过才画）。
+    expect(await screen.findByText("这根脉络上还没有提议。")).toBeInTheDocument();
+
+    await waitFor(() =>
+      expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument(),
+    );
+    fireEvent.change(screen.getByLabelText("对这一章说点什么"), {
+      target: { value: "这一段的浆色再想想。" },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "发送" }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    // 到这里为止作者做过的事只有「说了一句话」。下面这一条是清单自己长出来的。
+    //
+    // 断的是**提议的正文真的上了屏**，不是「列表里多了一行」——`getAllByRole
+    // ("listitem")` 这一页上还有章节列表和上下文清单，数行数那种断言线掐断了照样绿。
+    // 「纸背还有一道暗记」只在这一条提议的 payload 里，别处一个字都没有。
+    await waitFor(() => expect(document.body.textContent ?? "").toContain("纸背还有一道暗记"));
+    expect(screen.queryByText("这根脉络上还没有提议。")).toBeNull();
   });
 
   /**
