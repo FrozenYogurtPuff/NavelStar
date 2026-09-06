@@ -22,12 +22,18 @@
 
 - `backend/projection.py`：时间轴先序摊平 + `pointRank`、`project()` / `versionAt()`、**存在区间收窄导致的版本失效**。
 - 共享黄金用例 `contracts/projection-golden.json`，Python 与 TS 两侧各自断言。
-- **不搬** `buildContextList()` 与 `currentStoryTime()`（理由见父 design 2.4）。
+- ~~**不搬** `buildContextList()` 与 `currentStoryTime()`（理由见父 design 2.4）。~~
+  **2026-09-06 作者推翻：`buildContextList()` 要搬。** 原话是对批 4 那两个工具的裁决「两个都建」。
+  调度员当时的建议是只建便宜的那个、明说不搬 `buildContextList()`，作者不采纳。
+  搬的代价照实记：`frontend/src/contextList.ts` 881 行，外加 9 个后端没有对应物的 model 辅助函数。
+  防漂移用本仓库既有的黄金合同做法（`contracts/projection-golden.json` 那一路，已有三处先例），
+  黄金值只能来自前端实现或手写，不许从新写的 Python 反推。`currentStoryTime()` 不在这次推翻范围内，仍然不搬。
 
 ### 工具面
 
 - 批 1（本 child 必交）：`搜正文` / `读一章` / `读设定卡` / `读计划节点` / `读资料卡`。
-- 批 4（**延后到作者 review 之后**，2026-08-25 拍板）：`重算本轮上下文清单` / `按若干时间点取一张卡的多版本`。延后不是取消。
+- 批 4（2026-08-25 延后到作者 review 之后 → **2026-09-06 作者裁决「两个都建」，解冻**）：
+  `重算本轮上下文清单(焦点, 此刻)` / `按若干时间点取一张卡的多版本`。两个都要，见上面「投影下沉」那条推翻。
 - 批 2、批 3 的写工具属于 [`08-25-change-list`](../08-25-change-list/prd.md)。
 - 三条硬约定：每个读工具的返回都带「此刻是哪个时间点」；查不到就说查不到、不猜；写工具的返回措辞是「已记入清单第 N 条」。
 - 发起一轮之前先 `flush()` 待写入，否则工具读到的是还没落盘的旧状态。
@@ -43,7 +49,8 @@
 - [ ] 把闭区间改成开区间：`backend/tests/test_projection.py` 与 `frontend/src/model.test.ts` **各红一条**。
 - [ ] 未配置模型：对话面停用并说明；写作、历史版本、导入导出全部可用。
 - [ ] 断网启动应用：除本机后端外**没有任何外发请求**。
-- [ ] 批 1 之后跑一次回归剧本（10 条固定提问），记录每条的工具调用序列并留档。（批 4 的验收随它一起延后。）
+- [x] 批 1 之后跑一次回归剧本（10 条固定提问），记录每条的工具调用序列并留档。（批 4 的验收随它一起延后。）
+      2026-09-06 在 `f5b7df7` 上跑完，留档见 `09-02.../research/regression-10-thirteen-tools.md`。
 - [ ] `npm run verify` / `backend/` 四步全绿。
 
 ## Out of Scope
