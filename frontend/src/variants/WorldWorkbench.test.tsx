@@ -598,10 +598,26 @@ describe("此刻: one clock, and each page's own viewing time", () => {
   const goTo = (surface: string) =>
     fireEvent.click(screen.getByRole("button", { name: surface }));
 
-  it("names the moment the manuscript is at, read-only, in the top bar", () => {
+  /**
+   * 世界观页上「此刻」的那一块。
+   *
+   * 标注 5 把世界观页与故事计划页的此刻从顶栏那条横栏收进了统一侧边栏的抬头
+   * （`SidebarHeader kicker="此刻"` 里的 `NowSidebarBlock`）。横栏本身没有撤：
+   * 创作页、以及故事计划页的时间轴那一格，走的仍旧是它。
+   *
+   * 所以这一组问的还是同一件事——此刻是哪一刻、这一页有没有拨到别处、拨走了怎么
+   * 回来——只是照它现在摆的地方去问。抬头是**按「此刻」这两个字找**到的：那一块
+   * 要是没了，这里当场抛，不会退化成「随便找个还在的元素」。
+   */
+  const nowBlock = () =>
+    within(screen.getByRole("complementary", { name: "统一侧边栏" })).getByText(
+      "此刻",
+    ).parentElement!;
+
+  it("names the moment the manuscript is at, read-only, in the sidebar", () => {
     openWorld();
-    // 光标在第三章,此刻是青绫抵司。顶栏说出来,世界观页默认就停在那里。
-    expect(nowStrip()).toHaveTextContent(/此刻\s*青绫抵司/);
+    // 光标在第三章,此刻是青绫抵司。侧边栏抬头说出来,世界观页默认就停在那里。
+    expect(within(nowBlock()).getByText("青绫抵司")).toBeInTheDocument();
     expect(viewing()).toBe("青绫抵司");
   });
 
@@ -612,7 +628,7 @@ describe("此刻: one clock, and each page's own viewing time", () => {
     fireEvent.click(screen.getByRole("button", { name: /^·\s*2\s*名册/ }));
     goTo("世界观");
 
-    expect(nowStrip()).toHaveTextContent(/此刻\s*名册被点/);
+    expect(within(nowBlock()).getByText("名册被点")).toBeInTheDocument();
     expect(viewing()).toBe("名册被点");
   });
 
@@ -626,11 +642,22 @@ describe("此刻: one clock, and each page's own viewing time", () => {
    * 按钮不在那一层里，就是「把按钮拿掉，文字一个像素都不会动」的可断言写法。
    */
   it("centres the strip on the whole bar, not on the strip plus its button", () => {
-    openWorld();
-    view("结案前夜");
+    // 站到还有横栏的那一页上问。标注 5 收走的是世界观页与故事计划页的此刻，
+    // 时间轴那一格排除在外，横栏在那里原样还在——这一条问的正是**横栏的摆法**，
+    // 不是「此刻这件事摆在哪儿」，所以它跟着横栏走，而不是改口去问侧边栏。
+    openWrite();
+    fireEvent.click(screen.getByRole("button", { name: /^·\s*3\s*青绫纸/ }));
+    goTo("故事计划");
+    fireEvent.click(screen.getByRole("button", { name: "时间轴" }));
+    fireEvent.click(
+      within(screen.getByLabelText("筛选时间点").closest("aside")!).getByRole(
+        "button",
+        { name: /结案前夜/ },
+      ),
+    );
 
     const strip = nowStrip();
-    const back = within(strip).getByLabelText("世界观页回到此刻");
+    const back = within(strip).getByLabelText("时间轴页回到此刻");
     const centred = within(strip).getByText(/正在查看/).closest("div");
 
     // 居中的是这一整段话，此刻与漂移警告在同一层里。
@@ -641,17 +668,18 @@ describe("此刻: one clock, and each page's own viewing time", () => {
     expect(strip.lastElementChild?.contains(back)).toBe(true);
   });
 
-  it("says so in the top bar once the world page is dialed away", () => {
+  it("says so in the sidebar once the world page is dialed away", () => {
     openWorld();
     view("结案前夜");
 
-    expect(nowStrip()).toHaveTextContent("世界观页正在查看「结案前夜」");
+    expect(nowBlock()).toHaveTextContent("世界观页正在查看「结案前夜」");
     // 拨动的是查看时间,此刻本身没有跟着走——它没有反向写入的口子。
-    expect(nowStrip()).toHaveTextContent(/此刻\s*青绫抵司/);
+    expect(within(nowBlock()).getByText("青绫抵司")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByLabelText("世界观页回到此刻"));
+    // 竖过来那一份，那颗按钮念的是「回到当前时刻」（横栏上是「回到此刻」）。
+    fireEvent.click(screen.getByLabelText("世界观页回到当前时刻"));
     expect(viewing()).toBe("青绫抵司");
-    expect(screen.queryByLabelText("世界观页回到此刻")).toBeNull();
+    expect(screen.queryByLabelText(/^世界观页回到/)).toBeNull();
   });
 
   it("leaves the write page where the caret put it", () => {

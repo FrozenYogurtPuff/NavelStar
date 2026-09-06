@@ -25,7 +25,33 @@ const json = (status: number, body: unknown) =>
     headers: { "Content-Type": "application/json" },
   });
 
-/** 一次卡住不回的写入，好让「保存中」是可观察的，而不是一闪而过。 */
+/**
+ * 真的**往包里写**的那一笔。
+ *
+ * 侧边栏从三格页签改成折叠段落之后，三段一进来就都是摊开的，创作页一挂载「协作」
+ * 和「变更清单」就各自去拉自己那份东西：`GET /api/settings/model`、这条脉络的
+ * 历史、`GET /api/change-sets`，外加 `transport.ts` 里那次不落库的空体 `POST
+ * /api/agent/chat` 探测。那几笔跟这个文件问的事是两回事——这里问的自始至终是
+ * 「作者的字有没有落进包里、那颗点在这段时间里说什么」。
+ *
+ * 所以口径写明：非 GET，且不是对话那条通道。资料、设定卡、章正文……每一种真写入
+ * 一条都不会被它滤掉。（与 `manuscript.test.tsx` 的 `written` 是同一条口径。）
+ */
+const isPackageWrite = (input: RequestInfo | URL, init?: RequestInit) => {
+  const url = String(input instanceof Request ? input.url : input);
+  const method = (init?.method ?? "GET").toUpperCase();
+  return method !== "GET" && !url.startsWith("/api/agent/");
+};
+
+/**
+ * 一次卡住不回的写入，好让「保存中」是可观察的，而不是一闪而过。
+ *
+ * **只卡写入那一笔。** 原来这里所有请求共用同一个 `Response`；侧边栏那几笔读一
+ * 挂载就发出去，`release` 一放它们先把那个 body 读掉，轮到真正那一笔写入去
+ * `.json()` 时 body 已经用过了，写入当场判失败——那颗点停在「未保存」，这一条
+ * 后半句问的「落库之后它说什么」根本没被问到。侧边栏的读在这里各自当场拿到自己的
+ * 回应，卡住的只有写入那条链。
+ */
 function heldService() {
   let release: (response: Response) => void = () => {};
   const answered = new Promise<Response>((resolve) => {
@@ -33,7 +59,11 @@ function heldService() {
   });
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => answered),
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      isPackageWrite(input, init)
+        ? answered
+        : json(500, { error: "not_this_test", detail: "侧边栏那几笔不归这里问" }),
+    ),
   );
   return { release };
 }
@@ -169,7 +199,10 @@ describe("顶栏那颗点 · 三档", () => {
  */
 describe("顶栏那颗点 · 防抖窗口里也得说实话", () => {
   it("says 保存中 the moment the keystroke lands, before any request goes out", async () => {
-    const fetchMock = vi.fn(async () => json(200, { revision: 9 }));
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        json(200, { revision: 9 }),
+    );
     vi.stubGlobal("fetch", fetchMock);
     const session = mount();
     const [first] = session().planWork.materials;
@@ -183,10 +216,16 @@ describe("顶栏那颗点 · 防抖窗口里也得说实话", () => {
     // **微任务要先排干净再问这句话。** `send` 走的是 promise 链，同步断言会在
     // 请求真的发出去之前就跑完——那样的话，防抖被整个拆掉这条也照样绿，而它名字
     // 里那半句 "before any request goes out" 正是它该管的事（评审记录在案）。
+    //
+    // 数的是**往包里写**的那些（`isPackageWrite`）：折叠段落一挂载就摊开，侧边栏
+    // 自己那几笔读和一次空体探测跟这一句里的 "request" 不是一回事——那半句的主语
+    // 是刚敲进去的这一笔资料补丁。防抖被拆掉，它当场就发出去，这条照样红。
     await act(async () => {
       for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
     });
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(
+      fetchMock.mock.calls.filter(([input, init]) => isPackageWrite(input, init)),
+    ).toEqual([]);
     // 但屏幕上这句话，磁盘上没有。
     expect(dot()).toContain("保存中");
 

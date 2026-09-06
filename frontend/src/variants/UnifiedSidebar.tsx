@@ -1,0 +1,154 @@
+import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
+
+/**
+ * 侧边栏里的一段。
+ *
+ * 每段只声明标题、角标和身体，摆法由下面这一个壳统一给。它原来是三个原型的
+ * 共用面，作者在三个里选定了「折叠段落」之后，共用面留着的理由变了但没变弱：
+ * 写作 / 世界观 / 故事计划三屏各给各的段落，摆法只有这一份。
+ */
+export type SidebarSection = {
+  id: string;
+  title: string;
+  /** 角标：数目、状态词。这一段收起来时它是唯一还看得见的东西。 */
+  badge?: ReactNode;
+  /** 标题下面那行小字，说这一段是什么。 */
+  hint?: string;
+  body: ReactNode;
+};
+
+/**
+ * 「把这一段摊开」的一次外部指令。
+ *
+ * **它是承重的，不是装饰。** 收起来的那一段是**卸掉**的（见下面 `open &&`），
+ * 于是「变更清单」那一格点「让 agent 按新原文重出」时，如果「协作」正收着，
+ * 拟好的那句话就没有任何一个挂载着的 `CollabThread` 收得下——话会被静默丢掉，
+ * 而屏幕上什么都不会发生。原来那一版是三格页签，切过去必然重挂，这条路是白送
+ * 的；换成折叠段落之后它得自己走出来。
+ *
+ * 用 `token` 而不是布尔：作者随后自己把这一段收起来，不应该被同一次指令再摊开
+ * 一次。`token` 只在真的又发生了一次「请摊开」时才变。
+ */
+export type SidebarReveal = { id: string; token: number };
+
+const FRAME =
+  "flex min-h-0 shrink-0 flex-col border-l border-[#d8cfc4] bg-[#f7f4ef] transition";
+
+function Badge({ children }: { children: ReactNode }) {
+  return (
+    <span className="shrink-0 rounded-full bg-[#ece5db] px-2 py-0.5 text-[12px] tabular-nums text-[#8d8277]">
+      {children}
+    </span>
+  );
+}
+
+/**
+ * 折叠段落 —— 作者在三个原型里选定的那一个。
+ *
+ * 每段一个标题条，各自收起或摊开，可以同时摊开多段。它比 tab 强的地方就是这一件：
+ * 两段能同时在眼前。默认全部摊开，所以作者一进来看见的是整栏，收起是他自己的
+ * 动作，不是这里替他做的决定。
+ *
+ * **收起是卸掉，不是藏起来。** 「变更清单」那一格靠的正是这件事：它不轮询，也没有
+ * 谁在 agent 提完之后推给它（裁决 Q3），所以「重新摊开」必须是一次重挂，重挂才会
+ * 重新去拉一遍。改成 `hidden` 留着不卸，作者摊开看到的就是上次那一份。
+ */
+export function UnifiedSidebar({
+  header,
+  sections,
+  reveal,
+  dimmed = false,
+}: {
+  header?: ReactNode;
+  sections: readonly SidebarSection[];
+  reveal?: SidebarReveal;
+  dimmed?: boolean;
+}) {
+  const [shut, setShut] = useState<ReadonlySet<string>>(new Set());
+  const toggle = (id: string) =>
+    setShut((held) => {
+      const next = new Set(held);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  // 收着的那一段被点名摊开。同一个 `token` 只认一次（`StrictMode` 下 effect 会
+  // 跑两遍，这本账也管那一遍）；已经摊开着就原样返回，不白挨一次重渲染。
+  const answered = useRef<number | null>(null);
+  const revealId = reveal?.id;
+  const revealToken = reveal?.token;
+  useEffect(() => {
+    if (revealId === undefined || revealToken === undefined) return;
+    if (answered.current === revealToken) return;
+    answered.current = revealToken;
+    setShut((held) => {
+      if (!held.has(revealId)) return held;
+      const next = new Set(held);
+      next.delete(revealId);
+      return next;
+    });
+  }, [revealId, revealToken]);
+
+  if (sections.length === 0) return null;
+  const dim = dimmed ? "pointer-events-none opacity-30" : "";
+
+  return (
+    <aside className={`${FRAME} w-[316px] ${dim}`} aria-label="统一侧边栏">
+      {header}
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {sections.map((section) => {
+          const open = !shut.has(section.id);
+          return (
+            <section key={section.id} className="border-b border-[#e6ded4]">
+              <button
+                type="button"
+                aria-expanded={open}
+                onClick={() => toggle(section.id)}
+                className="flex w-full items-center gap-2 px-4 py-3 text-left transition hover:bg-white/60"
+              >
+                <span
+                  aria-hidden="true"
+                  className={`text-[11px] text-[#a79b8d] transition-transform ${open ? "rotate-90" : ""}`}
+                >
+                  ▶
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[13px] font-medium text-[#4a4139]">
+                    {section.title}
+                  </span>
+                  {section.hint !== undefined && (
+                    <span className="mt-0.5 block text-[12px] leading-4 text-[#a1968b]">
+                      {section.hint}
+                    </span>
+                  )}
+                </span>
+                {section.badge !== undefined && <Badge>{section.badge}</Badge>}
+              </button>
+              {open && <div className="px-4 pb-4">{section.body}</div>}
+            </section>
+          );
+        })}
+      </div>
+    </aside>
+  );
+}
+
+/** 侧边栏顶上那块常驻的抬头：此刻，或者当前故事时间。三屏共用。 */
+export function SidebarHeader({
+  kicker,
+  children,
+}: {
+  kicker: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="shrink-0 border-b border-[#ded6cd] px-4 pb-3 pt-4">
+      <div className="text-[11px] font-medium uppercase tracking-[0.14em] text-[#a0958a]">
+        {kicker}
+      </div>
+      <div className="mt-2">{children}</div>
+    </div>
+  );
+}

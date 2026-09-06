@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { SessionProvider, useSession } from "./session";
-import { ProtoProvider, ProtoSwitch } from "./prototypes/proto";
 import { VariantA } from "./variants/VariantA";
 
 function SearchLayer() {
@@ -49,19 +48,14 @@ function Shell() {
     <div className="relative h-full overflow-hidden">
       <VariantA />
       <SearchLayer />
-      <ProtoSwitch />
     </div>
   );
 }
 
-// ProtoProvider 只在这里挂。组件测试直接渲染 VariantA / 各 workbench，拿不到
-// provider，useProto() 会落到默认的 "none"，于是既有断言测的仍是现状那条路径。
 export function App() {
   return (
-    <ProtoProvider>
-      <SessionProvider>
-        <Shell />
-      </SessionProvider>
-    </ProtoProvider>
+    <SessionProvider>
+      <Shell />
+    </SessionProvider>
   );
 }

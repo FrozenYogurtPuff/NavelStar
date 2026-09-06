@@ -44,12 +44,11 @@ import { RelationSection } from "./RelationSection";
 import { TensedEditor } from "./TensedEditor";
 import { TimelineSurface } from "./TimelineWorkbench";
 import { WriteSurface } from "./VariantAWrite";
-import { useProto } from "../prototypes/proto";
 import {
   SidebarHeader,
   UnifiedSidebar,
   type SidebarSection,
-} from "../prototypes/UnifiedSidebar";
+} from "./UnifiedSidebar";
 
 export const variantName = "工作台";
 
@@ -311,9 +310,8 @@ function SidebarRowButton({
 
 function TopBar() {
   const session = useSession();
-  const proto = useProto();
   const [menuOpen, setMenuOpen] = useState(false);
-  const nowLivesInSidebar = proto !== "none" && nowBelongsInSidebar(session.surface, session.planPane);
+  const nowLivesInSidebar = nowBelongsInSidebar(session.surface, session.planPane);
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -596,24 +594,6 @@ function SaveDot() {
 
 function WriteWorkbench() {
   return <WriteSurface />;
-}
-
-function PlanHeader() {
-  const session = useSession();
-  return (
-    <div className="flex shrink-0 items-end justify-between border-b border-[#d8cfc4] bg-[#fbfaf7] px-7 pb-4 pt-5">
-      <div>
-        <Kicker className="text-[#a0958a]">还没有写进正文的安排</Kicker>
-        <h1 className="mt-2 font-serif text-[28px] font-semibold tracking-tight text-[#2d3733]">故事计划</h1>
-        <p className="mt-1 text-[13px] text-[#958a80]">用线和节点安排将要发生的事；时间轴只记录故事世界里的先后。</p>
-      </div>
-      <div className="flex items-center gap-1 rounded-xl bg-[#eee9e2] p-1">
-        <button type="button" onClick={() => session.setPlanPane("tree")} className={`rounded-lg px-3 py-2 text-[13px] transition ${session.planPane === "tree" ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "text-[#756b62] hover:bg-white/75"}`}>节点树</button>
-        <button type="button" onClick={() => session.setPlanPane("chronology")} className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-[13px] transition ${session.planPane === "chronology" ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "text-[#756b62] hover:bg-white/75"}`}>时序图</button>
-        <button type="button" onClick={() => session.setPlanPane("timeline")} className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-[13px] transition ${session.planPane === "timeline" ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "text-[#756b62] hover:bg-white/75"}`}><Glyph name="clock" />时间轴</button>
-      </div>
-    </div>
-  );
 }
 
 function outlineTimeLabel(currentWork: Work, node: PlanNode): string {
@@ -1056,7 +1036,6 @@ const PLAN_PANES: { id: PlanPane; label: string; icon?: string }[] = [
 
 function PlanWorkbench() {
   const session = useSession();
-  const proto = useProto();
   const currentWork = session.planWork;
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragSlot, setDragSlot] = useState<number | null>(null);
@@ -1147,7 +1126,7 @@ function PlanWorkbench() {
   return (
     <>
       <div className="flex min-h-0 flex-1 overflow-hidden">
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#f7f3ee]">{proto === "none" && <PlanHeader />}{session.planPane === "timeline" ? <TimelineSurface /> : session.planPane === "chronology" ? <ChronologySurface /> : <><div className="grid min-h-0 flex-1 grid-cols-[272px_minmax(420px,1fr)_348px] overflow-x-auto">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#f7f3ee]">{session.planPane === "timeline" ? <TimelineSurface /> : session.planPane === "chronology" ? <ChronologySurface /> : <><div className="grid min-h-0 flex-1 grid-cols-[272px_minmax(420px,1fr)_348px] overflow-x-auto">
       <aside className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 py-5"><div className="mb-4 flex flex-wrap items-center gap-2"><Kicker className="mr-1 text-[#a0958a]">线</Kicker>{currentWork.lines.map((line) => <button key={line.id} type="button" onClick={() => { session.setLineId(line.id); session.setPlanFocus(null); session.setNodeId(rootNodesOf(currentWork, line.id)[0]?.id ?? null); }} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition ${activeLineId === line.id ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]"}`}><span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: line.color }} />{line.title}</button>)}</div>
       {/* 建线的常驻入口（AC3）。同一个控件也摆在空包的结构树里，见 `Onboarding.tsx`。 */}
       <NewStoryLineField className="mb-4" />
@@ -1160,39 +1139,36 @@ function PlanWorkbench() {
       <NodeChain currentWork={currentWork} nodes={currentNodes} selectedId={session.nodeId} onSelect={selectNode} onDrill={drill} onDelete={confirmDelete} onInsert={insert} draggingId={draggingId} dragSlot={dragSlot} onDragSlot={setDragSlot} onDrop={handleDrop} onDragStart={(node) => { setDraggingId(node.id); setDragSlot(null); }} onDragEnd={() => { setDraggingId(null); setDragSlot(null); setDragPreview(null); }} /></section></main>
       <div className="min-h-0 overflow-y-auto bg-[#f3eee8] px-5 py-5">{selectedNode ? <PlanDetails currentWork={currentWork} node={selectedNode} onDelete={confirmDelete} /> : <div className="rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 p-6 text-[13px] text-[#a0958a]">先在线上添加一个节点。</div>}</div>
       </div></>}</div>
-      {proto !== "none" && (
-        <UnifiedSidebar
-          proto={proto}
-          header={
-            /* 标注 5：时间轴 pane 撤出了范围，所以那一支不给抬头。 */
-            nowBelongsInSidebar("plan", session.planPane) ? (
-              <SidebarHeader kicker="此刻">
-                <NowSidebarBlock />
-              </SidebarHeader>
-            ) : undefined
-          }
-          sections={[
-            {
-              id: "plan-pane",
-              title: "视图",
-              hint: "原来在页顶那条横栏右边的三个按钮。",
-              body: (
-                <div className="space-y-1.5">
-                  {PLAN_PANES.map((pane) => (
-                    <SidebarRowButton
-                      key={pane.id}
-                      label={pane.label}
-                      icon={pane.icon}
-                      active={session.planPane === pane.id}
-                      onClick={() => session.setPlanPane(pane.id)}
-                    />
-                  ))}
-                </div>
-              ),
-            },
-          ]}
-        />
-      )}
+      <UnifiedSidebar
+        header={
+          /* 标注 5：时间轴 pane 撤出了范围，所以那一支不给抬头。 */
+          nowBelongsInSidebar("plan", session.planPane) ? (
+            <SidebarHeader kicker="此刻">
+              <NowSidebarBlock />
+            </SidebarHeader>
+          ) : undefined
+        }
+        sections={[
+          {
+            id: "plan-pane",
+            title: "视图",
+            hint: "原来在页顶那条横栏右边的三个按钮。",
+            body: (
+              <div className="space-y-1.5">
+                {PLAN_PANES.map((pane) => (
+                  <SidebarRowButton
+                    key={pane.id}
+                    label={pane.label}
+                    icon={pane.icon}
+                    active={session.planPane === pane.id}
+                    onClick={() => session.setPlanPane(pane.id)}
+                  />
+                ))}
+              </div>
+            ),
+          },
+        ]}
+      />
       </div>
       {dragPreview && dragNode && createPortal(
         <div
@@ -1237,7 +1213,6 @@ function ConceptCard({
   concept: Concept;
 }) {
   const session = useSession();
-  const proto = useProto();
 
   return (
     <>
@@ -1273,15 +1248,8 @@ function ConceptCard({
         }
       />
 
-      {/* 标注 6：关系区搬进侧边栏。开着原型时这里不再画，否则同一份关系会在
-          卡片和侧边栏里各出现一次。 */}
-      {proto === "none" && (
-        <RelationSection
-          currentWork={currentWork}
-          concept={concept}
-          viewingId={session.worldTimeId}
-        />
-      )}
+      {/* 标注 6：关系区搬进侧边栏，卡片这里不再画 —— 否则同一份关系会在卡片和
+          侧边栏里各出现一次。 */}
     </>
   );
 }
@@ -1792,7 +1760,6 @@ function MaterialCard({ material }: { material: Material }) {
 
 function WorldWorkbench() {
   const session = useSession();
-  const proto = useProto();
   const openPicker = usePicker();
   const currentWork = session.planWork;
   const [query, setQuery] = useState("");
@@ -1899,25 +1866,19 @@ function WorldWorkbench() {
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">
       <div className="flex min-w-0 flex-1 flex-col overflow-y-auto bg-[#f7f3ee]">
-        {/* 标注 4：这条横栏整条删掉 —— 说明文字不要，两个操作按钮改到侧边栏。
-            「世界之内 · 世界之外」是这条栏上的静态 Kicker，不是切换器；真正
-            的 设定/资料 切换在左边列表顶上，没有动。 */}
-        {proto === "none" && (
-          <div className="flex items-end justify-between border-b border-[#d8cfc4] bg-[#fbfaf7] px-8 pb-4 pt-7"><div><Kicker className="text-[#a0958a]">世界之内 · 世界之外</Kicker><h1 className="mt-2 font-serif text-[30px] font-semibold text-[#2d3733]">世界观</h1><p className="mt-1 text-[13px] text-[#958a80]">设定是故事世界里成立的概念；资料是作者保留的外部材料。</p></div><div className="flex shrink-0 items-center gap-2">{session.worldPane === "setting" ? <><button type="button" onClick={removeOpenCard} className="rounded-lg bg-[#a66060] px-3 py-2 text-[13px] text-white transition hover:bg-[#8f5252]">删除条目</button><button type="button" onClick={() => { session.setWorldPane("setting"); session.setConceptId(session.insertConcept()); }} className="rounded-lg bg-[#172c2a] px-3 py-2 text-[13px] text-[#f6e7b0]">＋ 新建设定</button></> : <>{material !== undefined && <button type="button" onClick={removeOpenMaterial} className="rounded-lg bg-[#a66060] px-3 py-2 text-[13px] text-white transition hover:bg-[#8f5252]">删除资料</button>}<button type="button" onClick={() => session.setMaterialId(session.insertMaterial())} className="rounded-lg bg-[#172c2a] px-3 py-2 text-[13px] text-[#f6e7b0]">＋ 新建资料</button></>}</div></div>
-        )}
+        {/* 标注 4：原来这里有一条横栏（「世界之内 · 世界之外」+ 说明文字 +
+            删除/新建两个按钮），整条删掉：说明文字不要，两个操作按钮改到侧边栏。
+            真正的 设定/资料 切换在左边列表顶上，没有动。 */}
         <div className="grid flex-1 grid-cols-[340px_minmax(0,1fr)] gap-0"><aside className="border-r border-[#d8cfc4] p-6"><div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2"><Glyph name="search" className="text-[#a0958a]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索设定与资料" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none" /><span className="text-[12px] text-[#b2a79c]">⌘ K</span></div><div className="mt-7 flex items-center justify-between"><div className="flex gap-1 rounded-lg bg-[#ece7e0] p-1"><button type="button" onClick={() => session.setWorldPane("setting")} className={`rounded-md px-3 py-1.5 text-[13px] ${session.worldPane === "setting" ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278]"}`}>设定 <span className="ml-1 text-[12px]">{settingCount}</span></button><button type="button" onClick={() => session.setWorldPane("material")} className={`rounded-md px-3 py-1.5 text-[13px] ${session.worldPane === "material" ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278]"}`}>资料 <span className="ml-1 text-[12px]">{materialMatches.length}</span></button></div><TinyButton className="h-7 w-7 rounded-lg p-0 text-[#927044]"><Glyph name="filter" /></TinyButton></div>{session.worldPane === "setting" && <div className="mt-3 flex gap-1 rounded-lg bg-[#f2eee8] p-1">{SETTING_VIEWS.map((view) => <button key={view.id} type="button" onClick={() => session.setSettingView(view.id)} className={`flex-1 rounded-md px-2 py-1 text-[12px] transition ${session.settingView === view.id ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278] hover:text-[#5a5149]"}`}>{view.label}</button>)}</div>}<div className="mt-5 space-y-1">{session.worldPane === "setting" ? <SettingList currentWork={currentWork} query={query} /> : materialMatches.map((item) => <button type="button" key={item.id} onClick={() => session.setMaterialId(item.id)} className={`group flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left ${item.id === material?.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 rounded-full bg-[#c59a62]" /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]">{item.title}</span><span className="mt-1 block line-clamp-1 text-[12px] text-[#a2978d]">{item.useWhen}</span></span><Glyph name="arrow" className="text-[#bdb1a5] opacity-0 group-hover:opacity-100" /></button>)}</div></aside><section className="bg-[#fffdf9] px-12 py-9"><div className="mx-auto max-w-[760px]">{session.worldPane === "setting" ? (session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <ConceptCard currentWork={currentWork} concept={concept} />) : <>{material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} />}</>}</div></section></div>
       </div>
-      {proto !== "none" && (
-        <UnifiedSidebar
-          proto={proto}
-          header={
-            <SidebarHeader kicker="此刻">
-              <NowSidebarBlock />
-            </SidebarHeader>
-          }
-          sections={worldSections}
-        />
-      )}
+      <UnifiedSidebar
+        header={
+          <SidebarHeader kicker="此刻">
+            <NowSidebarBlock />
+          </SidebarHeader>
+        }
+        sections={worldSections}
+      />
     </div>
   );
 }

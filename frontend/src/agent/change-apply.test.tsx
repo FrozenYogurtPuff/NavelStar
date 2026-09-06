@@ -131,7 +131,12 @@ function goToChapter(shortTitle: string) {
   fireEvent.click(within(structure).getByRole("button", { name: new RegExp(shortTitle) }));
 }
 
-/** 挂起来，站到第三章，切到「变更清单」。 */
+/**
+ * 挂起来，站到第三章。「变更清单」那一段一进来就是摊开的。
+ *
+ * 原来这里最后还点一下「变更清单」把那一格切出来。侧边栏改成折叠段落之后段落默认
+ * 全摊开，那一下变成**收起**，会把要看的清单卸掉。
+ */
 function openChangeList(items: ChangeItemView[]): Wire[] {
   const wire = stubChangeList(items);
   render(
@@ -140,7 +145,6 @@ function openChangeList(items: ChangeItemView[]): Wire[] {
     </SessionProvider>,
   );
   goToChapter("青绫纸");
-  fireEvent.click(screen.getByRole("button", { name: "变更清单" }));
   return wire;
 }
 

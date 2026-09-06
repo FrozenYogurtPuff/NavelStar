@@ -33,15 +33,18 @@ import {
   type ManuscriptBeatBand,
   type ManuscriptSelection,
 } from "../PlainTextManuscript";
-import { CARET_OPEN, Chevron, Glyph, Kicker, Rule, Tag, TinyButton } from "../ui";
+import { CARET_OPEN, Chevron, Glyph, Kicker, Tag, TinyButton } from "../ui";
 import { CollabThread, type PendingAsk } from "../agent/CollabThread";
 import type { LookupCardLabel } from "../agent/toolSummary";
 import { ChangeListPanel, type ChangeListPanelProps } from "../agent/ChangeListPanel";
 import { chapterFocus, liveNowTimeId, threadIdForFocus } from "../agent/focus";
 import { cardDescriptionKey } from "../changeList";
 import type { ChangeApply, WorkText } from "../changeList";
-import { useProto, type Proto } from "../prototypes/proto";
-import { SidebarHeader, UnifiedSidebar } from "../prototypes/UnifiedSidebar";
+import {
+  SidebarHeader,
+  UnifiedSidebar,
+  type SidebarReveal,
+} from "./UnifiedSidebar";
 
 function StructureTree({
   dimmed = false,
@@ -785,156 +788,6 @@ function SelectionPrompt({
   );
 }
 
-/**
- * 正在参考 — the 上下文清单, five sections, in the order they are sent.
- *
- * The list itself is not held here. `buildContextList` recomputes it from the
- * caret and 此刻 on every render, and only the entries the author actually
- * touched are laid over it (`applyContextOverrides`). That sparseness is the
- * whole point: write forward, and a card whose moment has come lights up on its
- * own, while the one entry the author pinned or re-versioned stays put.
- */
-function MarginPanel({
-  selection,
-  time,
-  dimmed = false,
-}: {
-  selection: ManuscriptSelection | null;
-  time: StoryTime;
-  dimmed?: boolean;
-}) {
-  const session = useSession();
-  const [tab, setTab] = useState<"context" | "thread" | "changes">("context");
-  /**
-   * 「让 agent 按新原文重出」拟好、还没送进对话的那句话。
-   *
-   * **它非在这一层不可。** 下面那三格是切走就卸掉，拟话的 `ChangeListTab` 在切到
-   * 「协作」的那一刻就没了；话存在它自己里，等于拟完就丢。放在两格之上，切换
-   * 才带得过去——「切走就卸掉」是这一格自己立的前提，不能让这句话丢在卸载里。
-   *
-   * 序号只增不减：同一处再点一次重出，作者要的就是再来一版，所以两次「要」得是两个
-   * 不同的身份，哪怕拟出来的字一模一样。
-   */
-  const [pendingAsk, setPendingAsk] = useState<PendingAsk | null>(null);
-  const askSeq = useRef(0);
-  const list = useContextList(selection);
-  const included = list.sections.reduce(
-    (sum, section) =>
-      sum +
-      section.entries.filter((entry) => entry.included && entry.available)
-        .length,
-    0,
-  );
-
-  return (
-    <aside
-      className={`flex min-h-0 w-[316px] shrink-0 flex-col border-l border-[#d8cfc4] bg-[#f7f4ef] transition ${
-        dimmed ? "pointer-events-none opacity-30" : ""
-      }`}
-    >
-      <div className="border-b border-[#ded6cd] px-5 pb-4 pt-5">
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <Kicker className="text-[#a0958a]">页边协作</Kicker>
-            <div className="mt-1 text-[14px] font-medium text-[#3f4844]">
-              {selection === null
-                ? "等待正文焦点"
-                : selection.from === selection.to
-                  ? "当前插入位置"
-                  : "当前选区已锁定"}
-            </div>
-          </div>
-          <Tag tone="green">{time.title}</Tag>
-        </div>
-        <p className="mt-3 text-[13px] leading-5 text-[#81766d]">
-          {selection === null
-            ? "这里显示当前故事时间和本轮实际会参考的作品材料。"
-            : selection.from === selection.to
-              ? "点击光标旁的 ✦ 可以从当前位置生成并插入正文。"
-              : "协作输入会浮在选中段落下方；关闭后可用选区右下角的 ✦ 再次打开。"}
-        </p>
-      </div>
-      <div className="flex border-b border-[#ded6cd] px-4 pt-2">
-        <button
-          type="button"
-          onClick={() => setTab("context")}
-          className={`flex-1 border-b-2 pb-2.5 text-[13px] ${tab === "context" ? "border-[#b87819] font-medium text-[#8b5716]" : "border-transparent text-[#9d9389]"}`}
-        >
-          正在参考 · {included}
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab("thread")}
-          className={`flex-1 border-b-2 pb-2.5 text-[13px] ${tab === "thread" ? "border-[#b87819] font-medium text-[#8b5716]" : "border-transparent text-[#9d9389]"}`}
-        >
-          协作
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab("changes")}
-          className={`flex-1 border-b-2 pb-2.5 text-[13px] ${tab === "changes" ? "border-[#b87819] font-medium text-[#8b5716]" : "border-transparent text-[#9d9389]"}`}
-        >
-          变更清单
-        </button>
-      </div>
-      {/*
-        三格都是**切走就卸掉**，不是藏起来。清单那一格靠的正是这件事：它不轮询、
-        也没有谁在 agent 提完之后推给它（裁决 Q3），所以「切回这一格」必须是一次重挂，
-        重挂才会重新去拉一遍。改成 `hidden` 留着不卸，作者切回来看到的就是上次那份。
-      */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-        {tab === "context" ? (
-          <ContextPanel list={list} />
-        ) : tab === "thread" ? (
-          <CollabTab
-            selection={selection}
-            list={list}
-            pendingAsk={pendingAsk}
-            onPendingAskSent={() => setPendingAsk(null)}
-          />
-        ) : (
-          <ChangeListTab
-            onAskAgain={(text, threadId) => {
-              askSeq.current += 1;
-              setPendingAsk({ id: askSeq.current, threadId, text });
-              setTab("thread");
-            }}
-          />
-        )}
-      </div>
-    </aside>
-  );
-}
-
-/** 「协作」那一格的那一列卡片。tab 里和侧边栏里是同一份，所以只写一次。 */
-function ThreadList() {
-  const session = useSession();
-  return (
-    <div className="space-y-3">
-      {session.planWork.thread.map((entry) => (
-        <div
-          key={entry.id}
-          className="rounded-xl border border-[#e1d8ce] bg-white p-3"
-        >
-          <div className="mb-1 flex items-center gap-2 text-[12px] text-[#a0958a]">
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${entry.role === "author" ? "bg-[#b87819]" : "bg-[#a7beb5]"}`}
-            />
-            {entry.role === "author" ? "作者" : "协作"} · {entry.kind}
-          </div>
-          <p className="text-[13px] leading-5 text-[#756b63]">{entry.text}</p>
-        </div>
-      ))}
-      <button
-        type="button"
-        className="w-full rounded-lg border border-[#d8cfc4] bg-white py-2.5 text-[13px] text-[#75695f]"
-      >
-        打开完整脉络
-      </button>
-    </div>
-  );
-}
-
 /** 侧边栏顶上那句「现在光标在哪」。原本是页边协作抬头下面那段小字。 */
 function focusNote(selection: ManuscriptSelection | null): string {
   if (selection === null)
@@ -947,19 +800,21 @@ function focusNote(selection: ManuscriptSelection | null): string {
 /**
  * 创作页的统一侧边栏 —— 标注 1 与标注 2 的落点。
  *
- * tab 拆掉了：`正在参考` 和 `协作` 变成同一条竖列上的两段，先后顺序就是
- * 作者给的那条语义链 —— 参考的材料在上游，脉络在下游。`当前故事时间` 从正文
- * 抬头收进这里的抬头位(标注 2)，于是「本轮按哪个时刻协作」和「本轮实际会参考
- * 什么」终于在同一栏里。
+ * 三格页签拆掉了：`协作`、`变更清单`、`正在参考` 是同一条竖列上的三段，可以同时
+ * 摊开。两端是作者定的（协作在最上、正在参考在最下），中间那一段按同一条语义链往
+ * 下读：说了什么 → 提出了什么 → 依据是什么。`当前故事时间` 从正文抬头收进这里的
+ * 抬头位（标注 2），于是「本轮按哪个时刻协作」和「本轮实际会参考什么」在同一栏里。
+ *
+ * 「正在参考」那一段的清单不存在这一层。`buildContextList` 每次渲染都按光标和「此刻」
+ * 重算，只有作者真动过的条目盖在上面（`applyContextOverrides`）。那份稀疏就是全部的
+ * 意思：往前写，时候到了的卡片自己亮起来，而作者钉住或换过版本的那一条留在原地。
  */
 function WriteSidebar({
-  proto,
   selection,
   time,
   derived,
   dimmed,
 }: {
-  proto: Exclude<Proto, "none">;
   selection: ManuscriptSelection | null;
   time: StoryTime;
   derived: StoryTime;
@@ -974,11 +829,32 @@ function WriteSidebar({
         .length,
     0,
   );
+  /**
+   * 「让 agent 按新原文重出」拟好、还没送进对话的那句话。
+   *
+   * **它非在这一层不可。** 收起来的那一段是卸掉的：拟话的「变更清单」和收话的
+   * 「协作」谁都可能正收着，话存在任一段自己里，等于收起来就丢。放在三段之上，
+   * 收放才带得过去。
+   *
+   * 序号只增不减：同一处再点一次重出，作者要的就是再来一版，所以两次「要」得是两个
+   * 不同的身份，哪怕拟出来的字一模一样。
+   */
+  const [pendingAsk, setPendingAsk] = useState<PendingAsk | null>(null);
+  const askSeq = useRef(0);
+  /**
+   * 拟完话之后点名把「协作」摊开。
+   *
+   * 上一版这里写的是 `setTab("thread")`：切过去必然重挂，`CollabThread` 一定收得下
+   * 那句话，这条路是页签白送的。折叠段落里「协作」可能正收着，收着就是没挂载，那句话
+   * 会被静默丢掉而屏幕上什么都不发生——所以这条指令是承重的，见 `SidebarReveal`。
+   * 复用 `askSeq` 当 token：一次拟话对应一次摊开，作者随后自己收起来不会被再摊开。
+   */
+  const [reveal, setReveal] = useState<SidebarReveal | undefined>(undefined);
 
   return (
     <UnifiedSidebar
-      proto={proto}
       dimmed={dimmed}
+      reveal={reveal}
       header={
         <SidebarHeader kicker="页边协作">
           <CurrentStoryTimePicker time={time} derived={derived} />
@@ -996,18 +872,43 @@ function WriteSidebar({
       }
       sections={[
         {
+          id: "write-thread",
+          title: "协作",
+          badge: session.planWork.thread.length,
+          // 原来这里写的是「上面这些材料，就是下面这条脉络的上下文」——协作挪到最上面
+          // 之后那句话字面就错了，方向反了。这一句说的是同一件事的新方位。另外它刻意
+          // 不写出「正在参考」四个字：段落标题条是个按钮，标题+提示+角标连起来就是它的
+          // 可访问名，提示里引另一段的标题，那一段的名字就会同时命中两个按钮。
+          hint: "最下面那一段材料，就是这条脉络的上下文。",
+          body: (
+            <CollabTab
+              selection={selection}
+              list={list}
+              pendingAsk={pendingAsk}
+              onPendingAskSent={() => setPendingAsk(null)}
+            />
+          ),
+        },
+        {
+          id: "write-changes",
+          title: "变更清单",
+          hint: "这条脉络里 agent 提出来、等作者点头的那些改动。",
+          body: (
+            <ChangeListTab
+              onAskAgain={(text, threadId) => {
+                askSeq.current += 1;
+                setPendingAsk({ id: askSeq.current, threadId, text });
+                setReveal({ id: "write-thread", token: askSeq.current });
+              }}
+            />
+          ),
+        },
+        {
           id: "write-context",
           title: "正在参考",
           badge: included,
           hint: "本轮实际会发出去的材料：计划、设定与关系。",
           body: <ContextPanel list={list} />,
-        },
-        {
-          id: "write-thread",
-          title: "协作",
-          badge: session.planWork.thread.length,
-          hint: "上面这些材料，就是下面这条脉络的上下文。",
-          body: <ThreadList />,
         },
       ]}
     />
@@ -2209,7 +2110,6 @@ function HistorySheet() {
 
 export function WriteSurface() {
   const session = useSession();
-  const proto = useProto();
   const { chapter, text, derived, time } = useChapter();
   const [selection, setSelection] = useState<ManuscriptSelection | null>(null);
   const [resetSelectionToken, setResetSelectionToken] = useState(0);
@@ -2328,9 +2228,6 @@ export function WriteSurface() {
             </div>
             <div className="flex flex-col items-end gap-2">
               {/* 标注 2：当前故事时间收进侧边栏的页边协作，正文抬头这里不再有。 */}
-              {proto === "none" && (
-                <CurrentStoryTimePicker time={time} derived={derived} />
-              )}
               <div className="flex items-center gap-3 text-[13px] text-[#897d72]">
                 <span className="flex items-center gap-1.5">
                   <span className="h-2 w-2 rounded-full bg-emerald-500" />
@@ -2443,21 +2340,12 @@ export function WriteSurface() {
           )}
         />
       </main>
-      {proto === "none" ? (
-        <MarginPanel
-          selection={selection}
-          time={time}
-          dimmed={beatModeActive}
-        />
-      ) : (
-        <WriteSidebar
-          proto={proto}
-          selection={selection}
-          time={time}
-          derived={derived}
-          dimmed={beatModeActive}
-        />
-      )}
+      <WriteSidebar
+        selection={selection}
+        time={time}
+        derived={derived}
+        dimmed={beatModeActive}
+      />
       {beatModeActive && !initialBeatSelection && selectedBeat !== null && (
         <button
           type="button"

@@ -721,6 +721,23 @@ describe("node tree: which plan node is this passage", () => {
 // --- 顶栏「此刻」只跟当前页 --------------------------------------------------
 
 const nowStrip = () => screen.getByRole("group", { name: "此刻" });
+
+/**
+ * 世界观页与故事计划页上「此刻」的那一块。
+ *
+ * 标注 5 把这两页的此刻从顶栏那条横栏收进了统一侧边栏的抬头
+ * （`SidebarHeader kicker="此刻"` 里的 `NowSidebarBlock`）。横栏本身没有撤：创作
+ * 页、以及故事计划页的时间轴那一格仍旧用它。所以下面这一组问的还是同一件事——
+ * 「当前这一页有没有拨到别处、只说它一页的事、拨走了怎么回来」——只是同一件事现在
+ * 有两副摆法，测试跟着摆法走。
+ *
+ * 竖过来那一份，回去的那颗按钮念的是「回到当前时刻」；横栏上念的是「回到此刻」。
+ */
+const nowBlock = () =>
+  within(screen.getByRole("complementary", { name: "统一侧边栏" })).getByText(
+    "此刻",
+  ).parentElement!;
+
 const goTo = (surface: string) =>
   fireEvent.click(screen.getByRole("button", { name: surface }));
 
@@ -759,10 +776,11 @@ describe("此刻 strip: only the page in front of the author", () => {
     dialBothPagesAway();
 
     // 两页都拨走了，但世界观页上只说世界观页的事，也只给它那一颗按钮。
-    expect(nowStrip()).toHaveTextContent("世界观页正在查看「名册被点」");
-    expect(nowStrip()).not.toHaveTextContent("时间轴页正在查看");
-    expect(screen.getByLabelText("世界观页回到此刻")).toBeInTheDocument();
-    expect(screen.queryByLabelText("时间轴页回到此刻")).toBeNull();
+    expect(nowBlock()).toHaveTextContent("世界观页正在查看「名册被点」");
+    expect(nowBlock()).not.toHaveTextContent("时间轴页正在查看");
+    expect(screen.getByLabelText("世界观页回到当前时刻")).toBeInTheDocument();
+    // 两副摆法各有各的说法，所以这里问的是「时间轴页那颗按钮一个都没有」。
+    expect(screen.queryByLabelText(/^时间轴页回到/)).toBeNull();
 
     goTo("故事计划");
     fireEvent.click(screen.getByRole("button", { name: "时间轴" }));
@@ -771,7 +789,7 @@ describe("此刻 strip: only the page in front of the author", () => {
     expect(nowStrip()).toHaveTextContent("时间轴页正在查看「结案前夜」");
     expect(nowStrip()).not.toHaveTextContent("世界观页正在查看");
     expect(screen.getByLabelText("时间轴页回到此刻")).toBeInTheDocument();
-    expect(screen.queryByLabelText("世界观页回到此刻")).toBeNull();
+    expect(screen.queryByLabelText(/^世界观页回到/)).toBeNull();
   });
 
   it("says nothing on the write page, 此刻 itself aside", () => {
@@ -780,7 +798,8 @@ describe("此刻 strip: only the page in front of the author", () => {
 
     // 创作页没有自己的查看时间，别页拨到哪儿它都做不了什么。
     expect(screen.queryByText(/正在查看/)).toBeNull();
-    expect(screen.queryByLabelText(/回到此刻/)).toBeNull();
+    // 「一条回去的路都没给」——两副摆法各有各的念法，两种都得问到。
+    expect(screen.queryByLabelText(/回到(此刻|当前时刻)/)).toBeNull();
     // 左边那句只读的「此刻 X」不受影响。
     expect(nowStrip()).toHaveTextContent(/此刻\s*青绫抵司/);
   });
@@ -793,12 +812,12 @@ describe("此刻 strip: only the page in front of the author", () => {
     // 树和时序图都不按查看时间读，替它们报一句「正在查看别处」是在说
     // 一件屏幕上不成立的事。
     expect(screen.queryByText(/正在查看/)).toBeNull();
-    expect(screen.queryByLabelText(/回到此刻/)).toBeNull();
-    expect(nowStrip()).toHaveTextContent(/此刻\s*青绫抵司/);
+    expect(screen.queryByLabelText(/回到(此刻|当前时刻)/)).toBeNull();
+    expect(within(nowBlock()).getByText("青绫抵司")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "时序图" }));
     expect(screen.queryByText(/正在查看/)).toBeNull();
-    expect(screen.queryByLabelText(/回到此刻/)).toBeNull();
+    expect(screen.queryByLabelText(/回到(此刻|当前时刻)/)).toBeNull();
   });
 });
 

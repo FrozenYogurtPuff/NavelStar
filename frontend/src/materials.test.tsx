@@ -61,9 +61,15 @@ const body = () => screen.getByLabelText("资料正文") as HTMLTextAreaElement;
 const title = () => screen.getByLabelText("资料标题") as HTMLInputElement;
 const useWhen = () => screen.getByLabelText("何时参考") as HTMLInputElement;
 
-/** The 资料 list in the sidebar, by card name. */
+/**
+ * The 资料 list in the left-hand pane, by card name.
+ *
+ * 世界页上现在有两个 landmark：左边这份列表，和右边那条统一侧边栏（它有自己的
+ * `aria-label`）。不加限定的 `getByRole("complementary")` 会同时撞上两个，所以这里
+ * 明说要的是**左边那一份**。
+ */
 const listed = () =>
-  within(screen.getByRole("complementary"))
+  within(screen.getAllByRole("complementary")[0])
     .getAllByRole("button")
     .map((button) => button.textContent ?? "");
 

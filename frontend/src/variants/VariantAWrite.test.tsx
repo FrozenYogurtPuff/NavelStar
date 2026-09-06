@@ -1123,8 +1123,13 @@ function openWriteWithSession(): () => Session {
   };
 }
 
-function openChangesTab() {
-  fireEvent.click(screen.getByRole("button", { name: "变更清单" }));
+/**
+ * 「协作」那一段的标题条。
+ *
+ * 名字是标题 + 提示 + 角标连起来的一整串，所以只能按开头认。
+ */
+function threadHeader() {
+  return screen.getByRole("button", { name: /^协作/ });
 }
 
 /**
@@ -1196,7 +1201,6 @@ describe("变更清单接进 MarginPanel", () => {
       }),
     ]);
     openWrite();
-    openChangesTab();
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "应用" })).toBeInTheDocument(),
     );
@@ -1237,7 +1241,6 @@ describe("变更清单接进 MarginPanel", () => {
     expect(drafted.includes(anchor)).toBe(false);
     act(() => session().setDraftText("c3", drafted));
 
-    openChangesTab();
     await waitFor(() =>
       expect(screen.getByText("目标已经找不到")).toBeInTheDocument(),
     );
@@ -1255,7 +1258,6 @@ describe("变更清单接进 MarginPanel", () => {
   it("「变更清单」这一格挂的是清单面板本身", async () => {
     const calls = stubChangeList([], []);
     openWrite();
-    openChangesTab();
 
     await waitFor(() =>
       expect(
@@ -1280,6 +1282,11 @@ describe("变更清单接进 MarginPanel", () => {
    *
    * 「现在这一段」是重出的全部意义（`ChangeListPanel.tsx` 的 `askAgainMessage`）：
    * agent 手上那份 `base` 已经旧了，只说「重提」它会照旧原文再提一遍一样的东西。
+   *
+   * **点重出之前先把「协作」收起来。** 上一版靠的是三格页签：切过去必然重挂，
+   * `CollabThread` 一定收得下那句话。折叠段落默认全摊开，不收起的话「话有没有被
+   * 丢掉」这件事就问不出来了——`SidebarReveal` 那条路整条拆掉，这一条照样绿。收起来
+   * 之后那一段是**卸掉**的，只有摊开指令真的到位，话才发得出去。
    */
   it("「让 agent 按新原文重出」把拟好的那句话送进了对话", async () => {
     const anchor = "浆色也对不上";
@@ -1294,18 +1301,22 @@ describe("变更清单接进 MarginPanel", () => {
       changeItem({ base: { exists: true, chapter_id: "c3", text: was } }),
     ]);
     openWrite();
-    openChangesTab();
 
     const reask = await screen.findByRole("button", { name: "让 agent 按新原文重出" });
     // 前提：这一条确实落在「原文已变」那一档，三条出路是那一档才有的。
     expect(screen.getByText("原文已变")).toBeInTheDocument();
+
+    // 收起「协作」，把这一条要问的那件事重新立起来（见上面的说明）。
+    fireEvent.click(threadHeader());
+    expect(screen.queryByLabelText("对这一章说点什么")).toBeNull();
 
     await act(async () => {
       fireEvent.click(reask);
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
-    // 作者被带到了对话那一格——话要出现在他看得见的地方，不是背地里发掉。
+    // 作者被带到了对话那一段——收着的那一段自己摊开了，话出现在他看得见的地方，
+    // 不是背地里发掉。
     await waitFor(() =>
       expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument(),
     );

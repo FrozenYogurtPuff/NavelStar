@@ -85,13 +85,13 @@ function goToChapter(shortTitle: string) {
   fireEvent.click(within(structure).getByRole("button", { name: new RegExp(shortTitle) }));
 }
 
-function openThreadTab() {
-  fireEvent.click(screen.getByRole("button", { name: "协作" }));
-}
-
-/** 「正在参考」那一格给作者看的那一段原文。 */
+/**
+ * 「正在参考」那一段给作者看的那一段原文。
+ *
+ * 三格页签换成折叠段落之后，这里原本先点一下「正在参考」的那一下没有了：段落默认
+ * 全部摊开，那一下现在是**收起**，反而把要读的东西卸掉。
+ */
 function previewedContextList(): string {
-  fireEvent.click(screen.getByRole("button", { name: /正在参考/ }));
   if (screen.queryByLabelText("实际送出内容") === null) {
     fireEvent.click(screen.getByRole("button", { name: "预览实际上下文清单" }));
   }
@@ -125,7 +125,6 @@ async function askWithTool(toolCallName: string, args: Record<string, unknown>) 
   ]);
   openWrite();
   goToChapter("青绫纸");
-  openThreadTab();
   await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
   await ask("这一处改一下。");
 }
@@ -138,14 +137,14 @@ describe("页边协作接进 MarginPanel", () => {
     const sent = stubBackend();
     openWrite();
     goToChapter("青绫纸");
-    openThreadTab();
     await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
     const firstLabel = screen.getByText(/本条脉络钉在/).textContent;
     await ask("一");
 
-    fireEvent.click(screen.getByRole("button", { name: /正在参考/ }));
+    // 这里原来先切到「正在参考」再切回来，为的是逼「协作」那一格重挂一次。折叠段落
+    // 里换章不需要这一下：`threadId` 是 prop，换章就变，`CollabThread` 自己那条
+    // `[threadId]` 的 effect 会重跑。
     goToChapter("名册");
-    openThreadTab();
     await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
     await ask("二");
 
@@ -166,7 +165,6 @@ describe("页边协作接进 MarginPanel", () => {
     goToChapter("青绫纸");
     const preview = previewedContextList();
 
-    openThreadTab();
     await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
     await ask("这一章还缺什么？");
 
@@ -186,7 +184,6 @@ describe("页边协作接进 MarginPanel", () => {
       .replace("当前故事时间：", "")
       .trim();
 
-    openThreadTab();
     await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
     await ask("q");
 
@@ -217,7 +214,6 @@ describe("页边协作接进 MarginPanel", () => {
     ]);
     openWrite();
     goToChapter("青绫纸");
-    openThreadTab();
     await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
     await ask("那个时刻发生了什么？");
 
@@ -231,7 +227,6 @@ describe("页边协作接进 MarginPanel", () => {
     const sent = stubBackend();
     openWrite();
     goToChapter("青绫纸");
-    openThreadTab();
     await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
     await ask("q");
 
@@ -448,17 +443,19 @@ describe("页边协作接进 MarginPanel", () => {
   }
 
   /**
-   * 挂起来，站到 `chapter` 那一章，切到「变更清单」。
+   * 挂起来，站到 `chapter` 那一章。「变更清单」那一段一进来就是摊开的。
    *
    * 先经第三章是照上面那条换章测试的走法（一上来展开的是第一章，它的节拍里也有
    * 「名册」两个字，直接找会撞上两个按钮）。
+   *
+   * 原来这里最后还点一下「变更清单」把那一格切出来。折叠段落里那一下是**收起**，
+   * 会把要看的清单卸掉。
    */
   function openChangeList(chapter: string, base: Record<string, unknown>): Wire[] {
     const wire = stubChangeList([cardItem(base)]);
     openWrite();
     goToChapter("青绫纸");
     if (chapter !== "青绫纸") goToChapter(chapter);
-    fireEvent.click(screen.getByRole("button", { name: "变更清单" }));
     return wire;
   }
 

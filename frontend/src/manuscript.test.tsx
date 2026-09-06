@@ -167,6 +167,24 @@ const of = (calls: Call[], suffix: string) =>
   calls.filter((call) => call.url.endsWith(suffix));
 
 /**
+ * 真的**往包里写**的那些请求。
+ *
+ * 侧边栏从三格页签改成折叠段落之后，三段一进来就都是摊开的，于是创作页一挂载
+ * 「协作」和「变更清单」就各自去拉自己那份东西：`GET /api/settings/model`、这条
+ * 脉络的历史、`GET /api/change-sets`，外加 `probeModel` 那次空体 `POST
+ * /api/agent/chat`（`transport.ts`：一次不落库的探测）。
+ *
+ * 那些跟这一节要问的事是两回事——这一节问的自始至终是「作者敲的字有没有落进包里、
+ * 什么时候落」，注释里写的也一直是「一个**写**请求都没有」。所以这里把口径写明：
+ * 非 GET，且不是对话那条通道。章正文、节拍范围、新建节拍三种写入一条都不会被它
+ * 滤掉——真发了一次，这些断言照样红。
+ */
+const written = (calls: Call[]) =>
+  calls.filter(
+    (call) => call.method !== "GET" && !call.url.startsWith("/api/agent/"),
+  );
+
+/**
  * 把最后一个节拍缩短，让它后面留一段没人认领的正文。
  *
  * 新建的节拍落在「上一个节拍的结尾」到「正文末尾」那一段上；上一个正跑到章末时
@@ -244,14 +262,14 @@ describe("正文 · 从真正的编辑器打进去", () => {
     fireEvent.input(editor);
 
     await waitFor(() =>
-      expect(urls(calls)).toEqual([
+      expect(urls(written(calls))).toEqual([
         "/api/chapters/c3/text",
         "/api/chapters/c3/beat-ranges",
       ]),
     );
-    expect(calls[0].body).toEqual({ text: typed });
+    expect(written(calls)[0].body).toEqual({ text: typed });
     // 末尾跟随的那个节拍一路长到了新正文的末尾，而且是在正文之后才发出去的。
-    const sent = calls[1].body?.ranges as RangeUpdate[];
+    const sent = written(calls)[1].body?.ranges as RangeUpdate[];
     expect(sent.at(-1)?.range?.end).toBe(typed.length);
   });
 
@@ -281,17 +299,17 @@ describe("正文 · 从真正的编辑器打进去", () => {
       editor.textContent = typed;
       fireEvent.input(editor);
       // 还压在防抖里。
-      expect(calls).toHaveLength(0);
+      expect(written(calls)).toHaveLength(0);
 
       fireEvent.blur(editor);
       // 一格时间都不推进，只把微任务放完。
       for (let round = 0; round < 8; round += 1) await act(async () => {});
 
-      expect(urls(calls)).toEqual([
+      expect(urls(written(calls))).toEqual([
         "/api/chapters/c3/text",
         "/api/chapters/c3/beat-ranges",
       ]);
-      expect(calls[0].body).toEqual({ text: typed });
+      expect(written(calls)[0].body).toEqual({ text: typed });
     } finally {
       vi.useRealTimers();
     }
@@ -332,7 +350,7 @@ describe("正文 · 从真正的编辑器打进去", () => {
       // ① 范围没被那串候选字重算。
       expect(JSON.stringify(session().beatsByChapter["c3"])).toBe(before);
       // ② 一个写请求都没有：半成品没有落进包里。
-      expect(calls).toEqual([]);
+      expect(written(calls)).toEqual([]);
       // 草稿本身也没被污染——顶栏据此判断「有没有没存的东西」。
       expect(session().drafts["c3"]).toBeUndefined();
 
@@ -344,11 +362,11 @@ describe("正文 · 从真正的编辑器打进去", () => {
         await vi.advanceTimersByTimeAsync(400);
       });
 
-      expect(urls(calls)).toEqual([
+      expect(urls(written(calls))).toEqual([
         "/api/chapters/c3/text",
         "/api/chapters/c3/beat-ranges",
       ]);
-      expect(calls[0].body).toEqual({ text: committed });
+      expect(written(calls)[0].body).toEqual({ text: committed });
       expect(session().drafts["c3"]).toBe(committed);
     } finally {
       vi.useRealTimers();
