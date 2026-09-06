@@ -338,6 +338,28 @@ def test_dispatch_injects_its_real_round_id_into_propose_tools(seeded: Path, mon
     assert row[0] == captured["round_id"], "落库条目必须属于 dispatch 注入的这一轮"
 
 
+def test_agent_threads_list_includes_empty_sorted_and_truncated(seeded: Path) -> None:
+    from backend.collab import _connect
+    with _connect(seeded) as conn:
+        conn.executemany("INSERT INTO thread VALUES (?, ?, ?, ?)", [
+            ("A", json.dumps({"id": "c1"}), "2024-01-01", "2024-01-03"),
+            ("B", json.dumps({"id": "c2"}), "2024-01-02", "2024-01-02"),
+            ("C", json.dumps({"id": "c3"}), "2024-01-04", "2024-01-04"),
+        ])
+        conn.executemany("INSERT INTO round VALUES (?, ?, ?, ?, ?, ?)", [
+            ("a1", "A", "2024-01-01", "最早消息" + "x" * 250, "[]", "{}"),
+            ("a2", "A", "2024-01-03", "最新消息", "[]", "{}"),
+            ("b1", "B", "2024-01-02", "B消息", "[]", "{}"),
+        ])
+    result = TestClient(create_app(seeded)).get("/agent/threads").json()
+    assert [item["threadId"] for item in result] == ["C", "A", "B"]
+    item_a = next(item for item in result if item["threadId"] == "A")
+    assert item_a["roundCount"] == 2
+    assert item_a["firstMessage"] == "最早消息" + "x" * 195
+    assert len(item_a["firstMessage"]) == 200
+    assert next(item for item in result if item["threadId"] == "C")["firstMessage"] is None
+
+
 def test_registered_description_tool_explains_target_shapes(seeded: Path, monkeypatch) -> None:
     observed: dict[str, str] = {}
 
