@@ -25,6 +25,7 @@ from fastapi.testclient import TestClient
 
 from backend.app import create_app
 from backend.change_set import append_item
+from backend.storage import load_work
 
 # (label, method, openapi path, how to call it with a seeded item in hand).
 # Every change-set route is `response_model=None`, so nothing renames these
@@ -43,6 +44,18 @@ CHANGE_SET_CALLS: list[tuple[str, str, str, Callable[[TestClient, str], httpx.Re
      lambda client, item_id: client.patch(
          f"/change-items/{item_id}/status", json={"status": "rejected"})),
 ]
+
+
+def test_card_impact_runtime_shape(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    schema = client.get("/openapi.json").json()
+    response = client.get("/cards/concept/k1/existence-impact")
+    assert response.status_code == 200
+    row = response.json()
+    promised = _promised_keys(schema, "get", "/cards/{kind}/{card_id}/existence-impact")
+    assert set(row) <= promised
+    required = set(schema["components"]["schemas"]["CardExistenceImpact"].get("required", []))
+    assert required <= set(row)
 
 
 def _promised_keys(schema: dict[str, Any], method: str, path: str) -> set[str]:

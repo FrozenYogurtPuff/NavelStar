@@ -7,7 +7,69 @@ from pathlib import Path
 
 import pytest
 
-from backend.storage import sample_seed, seed_package
+from backend.storage import SECTION_LOADERS, sample_seed, seed_package
+
+
+@pytest.fixture(autouse=True)
+def runtime_response_shape_guard(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Audit every JSON 200 response against the app's published OpenAPI model."""
+    from backend.aggregate import aggregate_assembler
+    from starlette.testclient import TestClient
+
+    original = TestClient.request
+    schemas: dict[str, tuple[set[str], set[str]]] = {}
+    doc: dict[str, object] = {}
+    resolving = False
+
+    def request(self, method: str, url: str, *args: object, **kwargs: object):
+        nonlocal resolving
+        response = original(self, method, url, *args, **kwargs)
+        if resolving or response.status_code != 200 or response.headers.get("content-type", "").split(";", 1)[0] != "application/json":
+            return response
+        path = url.split("?", 1)[0]
+        if path == "/openapi.json":
+            return response
+        if not schemas:
+            resolving = True
+            try:
+                doc = original(self, "GET", "/openapi.json").json()
+                for route, methods in doc.get("paths", {}).items():
+                    for verb, operation in methods.items():
+                        if verb not in {"get", "post", "put", "patch", "delete"}:
+                            continue
+                        body = operation.get("responses", {}).get("200", {}).get("content", {}).get("application/json", {}).get("schema", {})
+                        ref = body.get("$ref") or body.get("items", {}).get("$ref")
+                        if ref:
+                            name = ref.rsplit("/", 1)[-1]
+                            model = doc["components"]["schemas"][name]
+                            schemas[f"{verb} {route}"] = (set(model.get("properties", {})), set(model.get("required", [])))
+            finally:
+                resolving = False
+        key = f"{method.lower()} {path}"
+        promised = schemas.get(key)
+        if promised is None:
+            from fastapi.routing import APIRoute
+            for route in self.app.routes:
+                if isinstance(route, APIRoute) and method.upper() in route.methods and route.path_regex.fullmatch(path):
+                    key = f"{method.lower()} {route.path_format}"
+                    promised = schemas.get(key)
+                    break
+        assert promised is not None, (method, path, "no OpenAPI route matched")
+        if promised is None:
+            return response
+        # The aggregate extension-point test intentionally changes the app's loaders.
+        if len(aggregate_assembler.loaders) > len(SECTION_LOADERS):
+            return response
+        rows = response.json()
+        rows = rows if isinstance(rows, list) else [rows]
+        for row in rows:
+            if isinstance(row, dict):
+                props, required = promised
+                assert set(row) <= props, (key, "undeclared", sorted(set(row) - props))
+                assert required <= set(row), (key, "missing", sorted(required - set(row)))
+        return response
+
+    monkeypatch.setattr(TestClient, "request", request)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TYPES_TS = REPO_ROOT / "frontend" / "src" / "types.ts"
