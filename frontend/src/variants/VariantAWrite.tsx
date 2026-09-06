@@ -38,7 +38,12 @@ import { CARET_OPEN, Chevron, Glyph, Kicker, Tag, TinyButton } from "../ui";
 import { CollabThread, type PendingAsk } from "../agent/CollabThread";
 import { CollabHistory } from "../agent/CollabHistory";
 import type { LookupCardLabel } from "../agent/toolSummary";
-import { ChangeListPanel, type ChangeListPanelProps } from "../agent/ChangeListPanel";
+import {
+  ChangeListPanel,
+  type ChangeListPanelProps,
+  type ChangePreview,
+} from "../agent/ChangeListPanel";
+import { PreviewManuscript } from "./PreviewManuscript";
 import { chapterFocus, liveNowTimeId, threadIdForFocus } from "../agent/focus";
 import { cardDescriptionKey } from "../changeList";
 import type { ChangeApply, WorkText } from "../changeList";
@@ -816,11 +821,14 @@ function WriteSidebar({
   time,
   derived,
   dimmed,
+  preview,
 }: {
   selection: ManuscriptSelection | null;
   time: StoryTime;
   derived: StoryTime;
   dimmed: boolean;
+  /** 「点开这一条，在正文上看」那条路。这一层只是过路，见 `ChangeListTab`。 */
+  preview: ChangePreview;
 }) {
   const session = useSession();
   const list = useContextList(selection);
@@ -897,6 +905,7 @@ function WriteSidebar({
           hint: "这条脉络里 agent 提出来、等作者点头的那些改动。",
           body: (
             <ChangeListTab
+              preview={preview}
               onAskAgain={(text, threadId) => {
                 askSeq.current += 1;
                 setPendingAsk({ id: askSeq.current, threadId, text });
@@ -1157,6 +1166,7 @@ function CollabTab({
  */
 function ChangeListTab({
   onAskAgain,
+  preview,
 }: {
   /**
    * 「让 agent 按新原文重出」：把拟好的那句话交上去，并带上它是对着哪根脉络拟的。
@@ -1172,6 +1182,14 @@ function ChangeListTab({
    * 提出来）。所以这里只交出「要说的话」，谁去说、什么时候说不在这里决定。
    */
   onAskAgain: (text: string, threadId: string) => void;
+  /**
+   * 「点开这一条，在正文上看」那条路，原样递给面板。
+   *
+   * **这一格不持有它。** 正文那块屏幕归 `WriteSurface`，预览是把它整块换掉；
+   * 状态放在这一格里，正文那边根本够不着。递的是 `ChangeApply` 那一支本身，不是
+   * 算好的 diff——「拿什么和什么比」得由手上有当前正文的那一层决定。
+   */
+  preview: ChangePreview;
 }) {
   const session = useSession();
   const existenceGate = useExistenceGate();
@@ -1399,6 +1417,7 @@ function ChangeListTab({
       }}
       saveStatus={session.saveStatus}
       onAskAgain={(text) => onAskAgain(text, threadId)}
+      preview={preview}
     />
   );
 }
@@ -2206,6 +2225,15 @@ function HistorySheet() {
   );
 }
 
+/**
+ * 正在正文上看的那一条提议。
+ *
+ * 存 `text`（整章改完之后的样子）而不是存那条 `ChangeApply`：清单会重读，重读之后
+ * 那一条对象就换了一份新的，而作者眼前这份预览不该跟着抖。`chapterId` 留着，是为了
+ * 认出「作者换到别的章去了」——换了就没得看了，见下面那个 effect。
+ */
+type ChapterPreview = { itemId: string; chapterId: string; text: string };
+
 export function WriteSurface() {
   const session = useSession();
   const { chapter, text, derived, time } = useChapter();
@@ -2213,6 +2241,23 @@ export function WriteSurface() {
   const [resetSelectionToken, setResetSelectionToken] = useState(0);
   const [submitted, setSubmitted] = useState(false);
   const [initialBeatId, setInitialBeatId] = useState<string | null>(null);
+  const [preview, setPreview] = useState<ChapterPreview | null>(null);
+
+  /**
+   * 换章就熄掉。
+   *
+   * 点开一条别的章的提议会先跳过去，那一下是**先跳章、后置预览**，两件事在同一个
+   * 事件里做完，这个 effect 看到的是已经对上的一对。真正会走到这里的是另一种：
+   * 作者自己从结构树里点走了。那时候预览挂的是另一章的正文，留着就是把 A 章的
+   * diff 摆在 B 章的标题底下。
+   *
+   * 必须挂在 `chapter === null` 那道早退**之前**：hook 的调用顺序不许随渲染变。
+   */
+  useEffect(() => {
+    if (preview === null) return;
+    if (chapter !== null && preview.chapterId === chapter.id) return;
+    setPreview(null);
+  }, [preview, chapter]);
 
   /**
    * A package with no chapters has nothing to type into: the column below is
@@ -2258,9 +2303,59 @@ export function WriteSurface() {
       active: beat.id === session.beatId,
     }),
   );
-  const beatModeActive = selectedBeat !== null;
+  const previewing = preview !== null && preview.chapterId === chapter.id;
+  /**
+   * 预览的时候节拍模式让位。
+   *
+   * 节拍模式给抬头挂的是 `pointer-events-none`，而「退出预览」那个按钮就在抬头里
+   * ——两个一起亮着，作者退不出去。屏幕中间那两个浮标（「正在调整…」）也会压在
+   * 预览上面。侧边栏在节拍模式下同样是 `pointer-events-none`（`UnifiedSidebar` 的
+   * `dimmed`），所以点不出「先开节拍、再点一条」这个次序；能撞上的是反过来那个：
+   * 先预览，再从结构树里点一个节拍——结构树只被 dim，没有被禁用。
+   *
+   * **只是让位，不是关掉**：`session.beatId` 一个字没动，退出预览之后节拍模式原样
+   * 回来。作者的选择不该被另一个功能顺手清掉。
+   */
+  const beatModeActive = selectedBeat !== null && !previewing;
   const initialBeatSelection =
-    selectedBeat !== null && initialBeatId === selectedBeat.id;
+    !previewing && selectedBeat !== null && initialBeatId === selectedBeat.id;
+
+  /**
+   * 点一条清单条目 → 它改完的样子加载到正文上。
+   *
+   * **这三步的顺序不许换：**
+   *
+   * 1. `flushCardWrites()`：作者刚敲的那几个字还压在 300 毫秒的防抖里
+   *    （`session.tsx` 的 `writeManuscript`）。屏幕上不会丢——`setDraftText` 是同步
+   *    改内存的——但那一笔还没发出去，而下一步可能就要离开这一章了。离开一章是一次
+   *    提交，不是「等计时器想起来」。同章的那条路也照发：作者接下来要盯着预览看，
+   *    没有理由让最后一句话在计时器里多待一会儿。
+   * 2. 不在当前章就先跳过去。三行照抄 `CollabTab` 的 `onGoToChapter`：换章要连带
+   *    把段落和节拍清掉，不然新章的正文配着旧章的光标位置。（`session.setChapterId`
+   *    自己也会 flush 一次，那是它的事；第 1 步管的是不换章的那一条路。）
+   * 3. 最后才置预览状态：前两步都可能触发重渲染，预览得压在最上面。
+   *
+   * 再点一次同一条就是退出——亮着的那一行本身就是最顺手的那个开关。
+   */
+  const previewActions: ChangePreview = {
+    itemId: previewing ? preview.itemId : null,
+    toggle: (itemId, apply) => {
+      // 这一句摊开写（而不是复用上面那个 `previewing`）：闭包里对别名条件的收窄
+      // 不是每个版本都吃，摊开的这一份任何时候都收得住。
+      if (preview !== null && preview.chapterId === chapter.id && preview.itemId === itemId) {
+        setPreview(null);
+        return;
+      }
+      session.flushCardWrites();
+      if (apply.chapterId !== chapter.id) {
+        session.setChapterId(apply.chapterId);
+        session.setParagraph(null);
+        session.setBeatId(null);
+      }
+      setPreview({ itemId, chapterId: apply.chapterId, text: apply.text });
+    },
+    clear: () => setPreview(null),
+  };
 
   const replaceSelection = () => {
     if (selection === null) return;
@@ -2342,7 +2437,22 @@ export function WriteSurface() {
             </div>
           </div>
           <div className="mt-4 flex items-center gap-2 rounded-lg bg-[#faf7f1] px-3 py-2 text-[12px] text-[#9a8c7e]">
-            {selectedBeat === null ? (
+            {previewing ? (
+              // 预览占的是同一条格子，不是再挤一条出来：这一条说的一直是「正文
+              // 现在是什么状态」，而「你看的不是你的稿子」正是最该说的那一种。
+              <>
+                <Glyph name="write" className="text-[#b87819]" />
+                <strong className="font-medium text-[#69543a]">这是提议改完之后的样子</strong>
+                <span>还没有采纳，你的稿子一个字都没动；带颜色的是它要增删的地方。</span>
+                <button
+                  type="button"
+                  onClick={() => setPreview(null)}
+                  className="ml-auto text-[#9a5a00]"
+                >
+                  退出预览
+                </button>
+              </>
+            ) : selectedBeat === null ? (
               <>
                 <Glyph name="write" className="text-[#b87819]" />
                 选中文本会自动打开协作卡；单击正文任意位置，会在光标旁显示可再次唤起的 ✦。
@@ -2375,74 +2485,81 @@ export function WriteSurface() {
             )}
           </div>
         </header>
-        <PlainTextManuscript
-          chapterKey={chapter.id}
-          chapterTitle={chapter.title}
-          text={text}
-          resetSelectionToken={resetSelectionToken}
-          beatBands={beatBands}
-          initialBeatSelection={initialBeatSelection}
-          writingTarget={
-            session.writingTarget?.chapterId === chapter.id
-              ? session.writingTarget
-              : null
-          }
-          onWritingTargetHandled={session.clearWritingTarget}
-          onTextChange={(next) => session.setDraftText(chapter.id, next)}
-          onBeatRangesDraft={(updates) => session.setBeatRanges(updates)}
-          onBeatRangesCommit={(updates, reason, activeBeatId) => {
-            session.setBeatRanges(updates);
-            const lastBeat = chapter.beats.at(-1);
-            if (
-              reason !== "start" &&
-              lastBeat !== undefined &&
-              activeBeatId === lastBeat.id
-            ) {
-              session.setBeatTailFollowing(lastBeat.id, false);
+        {previewing ? (
+          // 整块换掉，不是盖一层——理由写在 `PreviewManuscript` 抬头里（输入法、
+          // 节拍色带、以及「增」的那些字根本不在当前正文里）。
+          <PreviewManuscript before={text} after={preview.text} />
+        ) : (
+          <PlainTextManuscript
+            chapterKey={chapter.id}
+            chapterTitle={chapter.title}
+            text={text}
+            resetSelectionToken={resetSelectionToken}
+            beatBands={beatBands}
+            initialBeatSelection={initialBeatSelection}
+            writingTarget={
+              session.writingTarget?.chapterId === chapter.id
+                ? session.writingTarget
+                : null
             }
-          }}
-          onBeatRangeRemove={(beatId) => {
-            session.setBeatRanges([{ beatId, range: null }]);
-            session.setBeatTailFollowing(beatId, false);
-            session.setBeatId(null);
-            setInitialBeatId(null);
-          }}
-          onBeatAtCaret={(beatId) => {
-            session.setBeatId(beatId);
-            setInitialBeatId(null);
-          }}
-          onBeatModeExit={() => {
-            session.setBeatId(null);
-            setInitialBeatId(null);
-          }}
-          onInitialBeatSelectionComplete={() => setInitialBeatId(null)}
-          onInitialBeatSelectionCancel={() => {
-            session.setBeatId(null);
-            setInitialBeatId(null);
-          }}
-          onSelectionChange={(next) => {
-            setSelection(next);
-            setSubmitted(false);
-            if (next !== null) {
-              session.setParagraph(next.paragraphIndex);
-            }
-          }}
-          renderSelectionPanel={(next, clearSelection) => (
-            <SelectionPrompt
-              selection={next}
-              clearSelection={clearSelection}
-              submitted={submitted}
-              onSubmit={() => setSubmitted(true)}
-              onAccept={replaceSelection}
-            />
-          )}
-        />
+            onWritingTargetHandled={session.clearWritingTarget}
+            onTextChange={(next) => session.setDraftText(chapter.id, next)}
+            onBeatRangesDraft={(updates) => session.setBeatRanges(updates)}
+            onBeatRangesCommit={(updates, reason, activeBeatId) => {
+              session.setBeatRanges(updates);
+              const lastBeat = chapter.beats.at(-1);
+              if (
+                reason !== "start" &&
+                lastBeat !== undefined &&
+                activeBeatId === lastBeat.id
+              ) {
+                session.setBeatTailFollowing(lastBeat.id, false);
+              }
+            }}
+            onBeatRangeRemove={(beatId) => {
+              session.setBeatRanges([{ beatId, range: null }]);
+              session.setBeatTailFollowing(beatId, false);
+              session.setBeatId(null);
+              setInitialBeatId(null);
+            }}
+            onBeatAtCaret={(beatId) => {
+              session.setBeatId(beatId);
+              setInitialBeatId(null);
+            }}
+            onBeatModeExit={() => {
+              session.setBeatId(null);
+              setInitialBeatId(null);
+            }}
+            onInitialBeatSelectionComplete={() => setInitialBeatId(null)}
+            onInitialBeatSelectionCancel={() => {
+              session.setBeatId(null);
+              setInitialBeatId(null);
+            }}
+            onSelectionChange={(next) => {
+              setSelection(next);
+              setSubmitted(false);
+              if (next !== null) {
+                session.setParagraph(next.paragraphIndex);
+              }
+            }}
+            renderSelectionPanel={(next, clearSelection) => (
+              <SelectionPrompt
+                selection={next}
+                clearSelection={clearSelection}
+                submitted={submitted}
+                onSubmit={() => setSubmitted(true)}
+                onAccept={replaceSelection}
+              />
+            )}
+          />
+        )}
       </main>
       <WriteSidebar
         selection={selection}
         time={time}
         derived={derived}
         dimmed={beatModeActive}
+        preview={previewActions}
       />
       {beatModeActive && !initialBeatSelection && selectedBeat !== null && (
         <button

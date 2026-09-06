@@ -4,9 +4,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WriteStatus } from "../api/writeQueue";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import type { ChangeApply, WorkText } from "../changeList";
+import { markClass } from "../diff";
 import { emptyWork } from "../fixture";
 import { VersionDiff } from "../variants/VersionDiff";
-import { ChangeListPanel, type ChangeListPanelProps } from "./ChangeListPanel";
+import {
+  ChangeListPanel,
+  type ChangeListPanelProps,
+  type ChangePreview,
+  type ChapterApply,
+} from "./ChangeListPanel";
 
 /**
  * 面板那一半。判定本身在 `changeList.test.ts` 里测，这里问的是**说出来的对不对**、
@@ -126,7 +132,35 @@ type Harness = {
   applied: ChangeApply[];
   flushes: number;
   asked: string[];
+  /** 面板每递上来一次「点了这一条」就记一笔，含它交出去的那份整章文本。 */
+  previewed: { itemId: string; apply: ChapterApply }[];
+  /**
+   * 此刻亮着的是哪一条。
+   *
+   * `aria-pressed` 问不到「熄掉」的那两条路：采纳之后那一行退成「已采纳」，重读之后
+   * 那一行干脆不在了——两种情形下那颗按钮都没了，只剩这一份能作证。
+   */
+  lit: string | null;
 };
+
+/**
+ * 预览那一头真正的主是 `WriteSurface`（正文得跟着换），面板只把「点了哪一条」
+ * 递上去。这里的替身**真的会亮会灭**：换成一个只记一笔、`itemId` 永远是 `null`
+ * 的假货，「点行内按钮不该点亮这一条」那条守卫就永远绿——它断的正是亮没亮。
+ */
+function usePreviewStub(seen: Harness): ChangePreview {
+  const [itemId, setItemId] = useState<string | null>(null);
+  // 渲染时抄一份。`seen` 不是 React 状态，重复渲染抄的是同一个值。
+  seen.lit = itemId;
+  return {
+    itemId,
+    toggle: (id, apply) => {
+      seen.previewed.push({ itemId: id, apply });
+      setItemId((was) => (was === id ? null : id));
+    },
+    clear: () => setItemId(null),
+  };
+}
 
 /**
  * 挂一次面板。写作品的那三个口子由外面给，面板只说写什么（规格 §6.7）。
@@ -142,29 +176,46 @@ function mount(
     timePoint?: ChangeListPanelProps["timePoint"];
   } = {},
 ) {
-  const seen: Harness = { applied: [], flushes: 0, asked: [] };
-  const panel = (status: WriteStatus) => (
-    <ChangeListPanel
-      threadId="t1"
-      work={work({ chapters, ...options.work })}
-      timePoint={options.timePoint ?? NO_TIME}
-      applyToWork={async (apply) => {
-        seen.applied.push(apply);
-        return true;
-      }}
-      flushWork={() => {
-        seen.flushes += 1;
-      }}
-      saveStatus={status}
-      onAskAgain={(text) => seen.asked.push(text)}
-    />
-  );
-  const view = render(panel(saveStatus));
+  const seen: Harness = { applied: [], flushes: 0, asked: [], previewed: [], lit: null };
+  // 预览是有状态的，得住在一个组件里：`rerender` 换档的时候亮着的那一条要留着。
+  const Panel = ({ status }: { status: WriteStatus }) => {
+    const preview = usePreviewStub(seen);
+    return (
+      <ChangeListPanel
+        threadId="t1"
+        work={work({ chapters, ...options.work })}
+        timePoint={options.timePoint ?? NO_TIME}
+        applyToWork={async (apply) => {
+          seen.applied.push(apply);
+          return true;
+        }}
+        flushWork={() => {
+          seen.flushes += 1;
+        }}
+        saveStatus={status}
+        onAskAgain={(text) => seen.asked.push(text)}
+        preview={preview}
+      />
+    );
+  };
+  const view = render(<Panel status={saveStatus} />);
   return {
     ...view,
     seen,
-    setSaveStatus: (status: WriteStatus) => view.rerender(panel(status)),
+    setSaveStatus: (status: WriteStatus) => view.rerender(<Panel status={status} />),
   };
+}
+
+/**
+ * 一整行清单上屏幕写着的字。
+ *
+ * 能加载到正文上的那几族不再逐字上色（那份 diff 现在在正文上），侧边栏只留一行
+ * 摘要——摘要把「增的那一串」引在一句话里，`getByText("庚辛壬")` 那种「整个文本
+ * 节点等于这一串」的取法就取不到了。问的还是同一件事：**这一行说的是谁的提议**，
+ * 只是得对着整行的文字问。
+ */
+function rowText(index = 0): string {
+  return screen.getAllByRole("listitem")[index].textContent ?? "";
 }
 
 afterEach(() => {
@@ -180,6 +231,11 @@ describe("面板 · 着色复用现成那一套", () => {
    * 三份手抄变成四份，改色的人照样可以只改一侧而全绿——他只要顺手把测试里那份
    * 也改了，两侧分叉依然没人拦。所以同一份内容在这里渲染两遍，一遍走版本对照、
    * 一遍走面板，让两边的 mark 出现在同一条断言的两侧。
+   *
+   * 用的是**大纲正文**那一条（`plan.node.body`），不是章节里的一条。章节那一族现在
+   * 能加载到正文上，侧边栏那一格因此退成了一行摘要，逐字的颜色搬到了正文——那一侧
+   * 的同一个问题由 `PreviewManuscript.test.tsx` 接着问。面板这边还逐字上色的就剩下
+   * 「正文上看不到的那些」，这条守卫跟着挪到它们身上。
    */
   const BEFORE = "开头改过甲乙丙结尾。";
   const AFTER = "开头改过丁戊己结尾。";
@@ -199,12 +255,13 @@ describe("面板 · 着色复用现成那一套", () => {
     // 否则 LCS 会在中间挑出共用的字，断言就成了在测 diff 的分块而不是颜色。
     stub([
       item({
-        target: { chapter_id: "c1", anchor: "甲乙丙" },
-        payload: { text: "丁戊己" },
-        base: { exists: true, chapter_id: "c1", text: "开头甲乙丙结尾。" },
+        kind: "plan.node.body",
+        target: { id: "n1" },
+        payload: { description: AFTER },
+        base: { exists: true, body: BEFORE },
       }),
     ]);
-    mount({ c1: BEFORE });
+    mount({}, "idle", { work: { nodeBodies: { n1: BEFORE } } });
 
     // 先把面板这一侧取到手：下面那次 render 会往 document 上再挂一棵树，
     // 同样的两串字就各有两个了，`screen` 从那一刻起分不清是谁的。
@@ -228,6 +285,143 @@ describe("面板 · 着色复用现成那一套", () => {
     // 都能让上面全绿，而屏幕上什么也看不出来。
     expect(panelAdded.className).not.toBe("");
     expect(panelRemoved.className).not.toBe(panelAdded.className);
+  });
+});
+
+describe("面板 · 点这一条就在正文上看", () => {
+  /** 锚点那一段一个字没变 → `ready`，`apply` 是**整章改完**的那一份。 */
+  const onChapter = () =>
+    stub([
+      item({
+        base: { exists: true, chapter_id: "c1", text: "开头甲乙丙结尾。" },
+        target: { chapter_id: "c1", anchor: "甲乙丙" },
+        payload: { text: "丁戊己" },
+      }),
+    ]);
+
+  /** 屏幕上那一条的抬头，也就是能按下去的那个点击目标。 */
+  const head = () => screen.getByRole("button", { name: "这一段可以照原样替换" });
+
+  it("hands the whole chapter up when the row is clicked — twice to turn it back off", async () => {
+    // 作者的原话：「点击预览时，可以**加载到**正文和相关页面上，不仅仅停留在
+    // 侧边栏」。面板这一侧要做的只有一件事：把「点了哪一条、拿哪一份去铺」递上去。
+    // 正文归 `WriteSurface` 换——面板一条都不许绕过 `session.*` 自己去写作品。
+    onChapter();
+    const { seen } = mount({ c1: "开头甲乙丙结尾。" });
+
+    await waitFor(() => expect(head()).toHaveAttribute("aria-pressed", "false"));
+    fireEvent.click(head());
+
+    // 递上去的是**整章改完之后**那一份，不是这一段：正文铺的是整章。
+    expect(seen.previewed).toEqual([
+      { itemId: "i1", apply: { to: "chapter", chapterId: "c1", text: "开头丁戊己结尾。" } },
+    ]);
+    expect(head()).toHaveAttribute("aria-pressed", "true");
+    // 只是看看。作品一个字都没写进去。
+    expect(seen.applied).toHaveLength(0);
+
+    // 亮着的那一条上再点一次，面板照样递上去——「这是退出」由上面那一头认，
+    // 面板不许自己把第二下吞掉。
+    fireEvent.click(head());
+    expect(seen.previewed).toHaveLength(2);
+    expect(seen.previewed[1].itemId).toBe("i1");
+    expect(head()).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("does not light the row up when a button inside it is clicked", async () => {
+    // 整行是点击目标，行里那几个按钮是另一码事。行里的按钮不 `stopPropagation`，
+    // 作者按「放弃」的同一下会把这一条铺到正文上——铺的还是他刚扔掉的那一条。
+    const sent = onChapter();
+    const { seen } = mount({ c1: "开头甲乙丙结尾。" });
+
+    fireEvent.click(await screen.findByRole("button", { name: "放弃" }));
+
+    expect(seen.previewed).toEqual([]);
+    // 而这一下**确实按下去了**。少了这条，上面那句只是在说「什么也没发生」——
+    // 把按钮整个删掉它也是绿的。
+    await waitFor(() =>
+      expect(sent.filter((one) => one.method === "PATCH").map((one) => one.body)).toEqual([
+        '{"status":"rejected"}',
+      ]),
+    );
+  });
+
+  it("leaves only a one-line summary in the sidebar, never the per-character diff", async () => {
+    // 作者的原话：「侧边栏实际 diff 的部分仅显示修改的基本摘要」。逐字那一份现在
+    // 在正文上；两处都摆着，作者会以为它们说的是两件不同的事。
+    onChapter();
+    mount({ c1: "开头甲乙丙结尾。" });
+
+    await waitFor(() => expect(rowText()).toContain("删 3 字 · 增 3 字 · 「丁戊己」"));
+
+    const row = screen.getAllByRole("listitem")[0];
+    const coloured = [...row.querySelectorAll("span")].filter(
+      (one) => one.className === markClass("added") || one.className === markClass("removed"),
+    );
+    expect(coloured).toEqual([]);
+  });
+
+  it("says so out loud when the two ends are the same, instead of leaving the line blank", async () => {
+    // 提议和原文一模一样也是能发生的（agent 重出一版、作者自己先改成了那样）。
+    // 摘要那一行这时算出来是「删 0 字、增 0 字」——两格都省掉就剩一行空白，作者
+    // 看到的是「这一条什么也没说」，而不是「这一条没有实际改动」。
+    stub([
+      item({
+        base: { exists: true, chapter_id: "c1", text: "开头甲乙丙结尾。" },
+        target: { chapter_id: "c1", anchor: "甲乙丙" },
+        payload: { text: "甲乙丙" },
+      }),
+    ]);
+    mount({ c1: "开头甲乙丙结尾。" });
+
+    await waitFor(() => expect(rowText()).toContain("没有实际改动"));
+  });
+
+  it("blows the preview out once adoption reaches a terminal", async () => {
+    // 采纳成了，那份「改完之后的样子」就是正文本身——再铺一份逐字着色，等于拿它
+    // 和它自己比，满屏绿字说的全是已经发生过的事。没成更糟：正文上留着一份**没有
+    // 发生**的稿子。而这一行这时已经退成「已采纳」，行内那颗开关跟着没了，作者
+    // 除了头顶那个「退出预览」再没有别的路。
+    onChapter();
+    const { seen, setSaveStatus } = mount({ c1: "开头甲乙丙结尾。" });
+
+    await waitFor(() => expect(head()).toHaveAttribute("aria-pressed", "false"));
+    fireEvent.click(head());
+    expect(seen.lit).toBe("i1");
+
+    fireEvent.click(screen.getByRole("button", { name: "应用" }));
+    await waitFor(() => expect(seen.applied).toHaveLength(1));
+    setSaveStatus("saving");
+    setSaveStatus("saved");
+    expect(await screen.findByText("已采纳")).toBeTruthy();
+
+    await waitFor(() => expect(seen.lit).toBeNull());
+  });
+
+  it("blows the preview out when the row it lit is gone from the list", async () => {
+    // 重读回来它不在了（agent 撤了这一版、换了一根脉络、同组被别的变体顶掉）。
+    // 这条路不经过 `finish`，也不经过行上那颗开关——那一行本身已经没了。少了这一层，
+    // 正文上会留着一份**已经不存在的提议**改出来的样子，侧边栏里再没有任何一行能
+    // 让作者把它关掉。
+    const items = [
+      item({
+        base: { exists: true, chapter_id: "c1", text: "开头甲乙丙结尾。" },
+        target: { chapter_id: "c1", anchor: "甲乙丙" },
+        payload: { text: "丁戊己" },
+      }),
+    ];
+    stub(items);
+    const { seen } = mount({ c1: "开头甲乙丙结尾。" });
+
+    await waitFor(() => expect(head()).toHaveAttribute("aria-pressed", "false"));
+    fireEvent.click(head());
+    expect(seen.lit).toBe("i1");
+
+    items.length = 0;
+    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+
+    await waitFor(() => expect(screen.queryAllByRole("listitem")).toHaveLength(0));
+    expect(seen.lit).toBeNull();
   });
 });
 
@@ -710,9 +904,10 @@ describe("面板 · 改一改不产生新版本", () => {
     // 本地再 append 一条，这一行立刻变成 2。
     expect(screen.getAllByRole("listitem")).toHaveLength(1);
 
-    // 屏幕上是改后那一句，agent 原样提的那一句已经不在了。
-    expect(screen.getByText("庚辛壬")).toBeTruthy();
-    expect(screen.queryByText("丁戊己")).toBeNull();
+    // 屏幕上是改后那一句，agent 原样提的那一句已经不在了。摘要引的是「增」的那一
+    // 串，所以这里对着整行的字问（见 `rowText`）。
+    expect(rowText()).toContain("庚辛壬");
+    expect(rowText()).not.toContain("丁戊己");
   });
 });
 
@@ -761,7 +956,7 @@ describe("面板 · 什么都没改就不要发那一条 PATCH", () => {
     await settle();
     expect(screen.queryByText("作者已改")).toBeNull();
     // 那句话本来就是 agent 原样提的，还在原处。
-    expect(screen.getByText("丁戊己")).toBeTruthy();
+    expect(rowText()).toContain("丁戊己");
   });
 
   it("keeps an already-earned mark and still sends nothing on a no-op save", async () => {
@@ -1064,6 +1259,7 @@ describe("面板 · 同一处只占一行", () => {
     saveStatus: WriteStatus;
   }) {
     const [text, setText] = useState(chapters);
+    const preview = usePreviewStub(seen);
     return (
       <ChangeListPanel
         threadId="t1"
@@ -1081,12 +1277,13 @@ describe("面板 · 同一处只占一行", () => {
         }}
         saveStatus={saveStatus}
         onAskAgain={(said) => seen.asked.push(said)}
+        preview={preview}
       />
     );
   }
 
   function mountLive(chapters: Record<string, string>) {
-    const seen: Harness = { applied: [], flushes: 0, asked: [] };
+    const seen: Harness = { applied: [], flushes: 0, asked: [], previewed: [], lit: null };
     const view = render(<Live chapters={chapters} seen={seen} saveStatus="idle" />);
     return {
       ...view,
@@ -1219,7 +1416,7 @@ describe("面板 · 作者能自己叫它再读一遍", () => {
     stub(items);
     mount({ c1: "开头甲乙丙中间癸子丑结尾。" });
 
-    expect(await screen.findByText("丁戊己")).toBeTruthy();
+    await waitFor(() => expect(rowText()).toContain("丁戊己"));
     expect(screen.queryByText("庚辛壬")).toBeNull();
 
     // agent 又提了一条。屏幕上这份清单是上一次读回来的，它不会自己知道。
@@ -1235,7 +1432,8 @@ describe("面板 · 作者能自己叫它再读一遍", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "刷新" }));
 
-    expect(await screen.findByText("庚辛壬")).toBeTruthy();
+    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
+    expect(rowText(1)).toContain("庚辛壬");
   });
 });
 

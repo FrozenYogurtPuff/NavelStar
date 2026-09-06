@@ -10,6 +10,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionProvider, useSession, type Session } from "../session";
 import { work } from "../fixture";
+import { markClass } from "../diff";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import type { Chapter, PlanNode, Work } from "../types";
 import { VariantA } from "./VariantA";
@@ -1437,6 +1438,129 @@ describe("变更清单接进 MarginPanel", () => {
       .map((one) => one.content)
       .join("\n");
     expect(said).toContain(current);
+  });
+});
+
+/**
+ * 作者的原话：「变更清单的条目点击预览时，可以**加载到**正文和相关页面上，不仅仅
+ * 停留在侧边栏。」这一格问的就是「加载到正文」这一半——面板自己那一半在
+ * `ChangeListPanel.test.tsx`（它只把「点了哪一条」递上去），正文换不换是这里的事。
+ *
+ * 「相关页面」是第二阶段，不在这里。
+ */
+describe("变更清单 · 点一条就在正文上看", () => {
+  /** 这一条落在作者眼前这一章（c3），锚点原样还在 → `ready`。 */
+  const anchor = "浆色也对不上";
+
+  /** 屏幕上那一条的抬头，也就是能按下去的那个点击目标。 */
+  const row = () => screen.getByRole("button", { name: "这一段可以照原样替换" });
+
+  /** 这一章的正文真的发出去过几趟、发的是什么。 */
+  const textPuts = (calls: ChangeCall[]) =>
+    calls
+      .filter(
+        (call) => call.method === "PUT" && call.url.includes("/chapters/c3/text"),
+      )
+      .map((call) => (call.body as { text?: unknown }).text);
+
+  it("点一条就把整章改完的样子铺到正文上，作者的稿子一个字没写", async () => {
+    const before = seedChapterText("c3");
+    const after = before.replace(anchor, "浆色也仿不出");
+    // 前提，得先立住：这条提议真的会改动这一章，而且只改一处。
+    expect(after).not.toBe(before);
+    expect(before.split(anchor)).toHaveLength(2);
+
+    const calls = stubChangeList([changeItem()]);
+    openWrite();
+
+    await screen.findByRole("button", { name: "这一段可以照原样替换" });
+    expect(screen.getByLabelText("章节正文").textContent).toContain(anchor);
+
+    fireEvent.click(row());
+
+    const body = await screen.findByLabelText("正文预览");
+    const spans = [...body.querySelectorAll("span")];
+    /*
+     * 两头一起问，才问得出「铺的是整章改完的样子」：
+     *
+     *  - 把「删了」那些遮掉，读出来必须**逐字**等于这条提议落定之后的整章；
+     *  - 把「加了」那些遮掉，读出来必须逐字等于作者手上原来的整章。
+     *
+     * 只铺被改的那一段（作者会以为提议要把整章删到只剩一段）、把提议算错、
+     * 或者把颜色打在别的字上，三种都过不去。断言不碰 diff 的分块方式——LCS 怎么
+     * 切「对不上」和「仿不出」是它自己的事，那件事在 `diff.test.ts`。
+     */
+    const readingPast = (hidden: "added" | "removed") =>
+      spans
+        .filter((one) => one.className !== markClass(hidden))
+        .map((one) => one.textContent ?? "")
+        .join("");
+    expect(readingPast("removed")).toBe(after);
+    expect(readingPast("added")).toBe(before);
+
+    // 上面两条都能在**一处颜色都没有**（整章一个 `same` 块）的时候成立——只有
+    // `before === after` 才会那样，而前提已经排除了。这两条把它钉死：改动处确实
+    // 上了色，而且用的是全仓那一套（`markClass` 只在 `diff.ts` 写着一份）。
+    expect(spans.some((one) => one.className === markClass("added"))).toBe(true);
+    expect(spans.some((one) => one.className === markClass("removed"))).toBe(true);
+
+    // **是替换，不是又开一个面板。** 可编辑的那块正文这时不在了——留着它，作者会
+    // 对着一份带颜色的稿子打字，而那些字没有任何地方接得住。
+    expect(screen.queryByLabelText("章节正文")).toBeNull();
+
+    // 只是看看。作品一个字都没写回去。
+    expect(textPuts(calls)).toEqual([]);
+  });
+
+  it("退出预览，两条路都回得到作者自己的稿子", async () => {
+    // 亮着的那一条上再点一下、和头顶那颗「退出预览」，是同一件事的两个入口。
+    // 少哪一个作者都可能卡在一份不是自己写的稿子前面。
+    stubChangeList([changeItem()]);
+    openWrite();
+
+    await screen.findByRole("button", { name: "这一段可以照原样替换" });
+
+    fireEvent.click(row());
+    await screen.findByLabelText("正文预览");
+    fireEvent.click(screen.getByRole("button", { name: "退出预览" }));
+    await waitFor(() =>
+      expect(screen.getByLabelText("章节正文")).toBeInTheDocument(),
+    );
+    expect(screen.queryByLabelText("正文预览")).toBeNull();
+
+    fireEvent.click(row());
+    await screen.findByLabelText("正文预览");
+    fireEvent.click(row());
+    await waitFor(() =>
+      expect(screen.getByLabelText("章节正文")).toBeInTheDocument(),
+    );
+    expect(screen.queryByLabelText("正文预览")).toBeNull();
+  });
+
+  it("点条目之前先把作者刚敲的那几个字发出去", async () => {
+    /*
+     * 点一条会把正文那块整个换掉。作者刚敲进去的字**不会**因此丢——`setDraftText`
+     * 是同步落进 `draftsRef` 的，卸掉组件不影响它。压在半空的是**发出去的那一趟**：
+     * `writeManuscript` 把这一批交给 `chapterTextSlot` 的合并器，静止 300 毫秒才走。
+     * 拿掉 `toggle` 里那句 `session.flushCardWrites()`，最后那几个字就留在防抖计时器
+     * 里没发出去。
+     *
+     * 所以这一条**不推进任何计时器**：点完立刻数线上有什么。等一等再数，防抖自己
+     * 也会到点，那句话拿掉照样绿。
+     */
+    const calls = stubChangeList([changeItem()]);
+    const session = openWriteWithSession();
+
+    await screen.findByRole("button", { name: "这一段可以照原样替换" });
+
+    const typed = `${seedChapterText("c3")}\n他把灯芯又挑了一次。`;
+    act(() => session().setDraftText("c3", typed));
+    expect(textPuts(calls)).toEqual([]);
+
+    fireEvent.click(row());
+    await settleWrites();
+
+    expect(textPuts(calls)).toEqual([typed]);
   });
 });
 

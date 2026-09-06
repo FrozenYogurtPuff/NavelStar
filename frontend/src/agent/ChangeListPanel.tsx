@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { MouseEvent as ReactMouseEvent } from "react";
 import type { WriteStatus } from "../api/writeQueue";
 import {
   createHistoryVersion,
@@ -40,6 +41,30 @@ import { Chevron } from "../ui";
  * 规格 §6.7 禁的是**组件直接写作品**，那条路必须走 session；清单这一侧本来就没有
  * 乐观链可走，走链等于凭空造出一次「保存中」，而作者的正文一个字都没动。
  */
+/**
+ * 能加载到正文上的那一支：一整章改完之后的样子。
+ *
+ * 从 `ChangeApply` 里挑出来，不是另写一个同形的类型——挑出来的那个跟着源头走，
+ * 源头哪天多一个字段，这里编译期就跟上；同形抄一份只会安静地漂开。
+ */
+export type ChapterApply = Extract<ChangeApply, { to: "chapter" }>;
+
+/**
+ * 「点开这一条，在正文上看」这条路。
+ *
+ * 面板**不持有**预览状态：正文那块屏幕归 `WriteSurface`，预览是把它整块换掉，
+ * 状态就得在那一层。面板往上递的是 `ChangeApply` 本身，不是算好的 diff——
+ * 「拿什么和什么比」由那一层说了算（它手上才有屏幕上当前那份正文）。
+ */
+export type ChangePreview = {
+  /** 现在亮着的那一条。`null` = 没有人在预览。 */
+  itemId: string | null;
+  /** 点一条：没亮就亮起来，已经亮着的再点一下就是退出。 */
+  toggle: (itemId: string, apply: ChapterApply) => void;
+  /** 熄掉。采纳走到终点、这一条从清单上消失，都走它。 */
+  clear: () => void;
+};
+
 export type ChangeListPanelProps = {
   /** 当前钉住的那根脉络。换一根就是另一份清单。 */
   threadId: string;
@@ -95,6 +120,8 @@ export type ChangeListPanelProps = {
    * （后端合同写死了）。
    */
   onAskAgain: (text: string) => void;
+  /** 「点开这一条，在正文上看」那条路。见 `ChangePreview`。 */
+  preview: ChangePreview;
 };
 
 /**
@@ -165,6 +192,66 @@ function Marks({ before, after }: { before: string; after: string }) {
         </span>
       ))}
     </p>
+  );
+}
+
+/** 摘要里那句原话最多留几个字。再长就挤掉前面的字数，一行看不完。 */
+const SUMMARY_HEAD = 12;
+
+/**
+ * 摘要里那一小段原话。
+ *
+ * 换行先折成一个空格：这一句要占**一行**，原文里的段落分隔搬进来只会把侧边栏那一格
+ * 撑成两截。真正的分段留在正文预览里，那边才有地方摆。
+ *
+ * 数长度、切长度都走 `[...text]` 而不是 `.length`：`.length` 数的是 UTF-16 码元，
+ * 一个不在基本平面里的字（生僻字、emoji）会被算成两个，切的时候还可能切在一半上，
+ * 屏幕上就是一个乱码方块。
+ */
+function quoted(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  const chars = [...flat];
+  return chars.length > SUMMARY_HEAD
+    ? `「${chars.slice(0, SUMMARY_HEAD).join("")}…」`
+    : `「${flat}」`;
+}
+
+/**
+ * 这一处改了多少字、往哪个方向改 —— 一句话。
+ *
+ * 侧边栏那一格从「整段逐字着色」退成这一句，是因为逐字 diff 现在有地方看了（点开
+ * 这一条，它加载到正文上）。同一份 diff 在两处各摆一遍，作者读的还是侧边栏那份小字，
+ * 正文那块就白换了。
+ *
+ * 哪一边是零就不摆那一格：「删 0 字」是一句正确但没有信息的话，摆出来只会让真正
+ * 有意义的那个数字更难被看见。两边都是零要说「没有实际改动」——**不能空着**：
+ * 空白在屏幕上和「还没算出来」长得一模一样。
+ */
+function changeSummary(before: string, after: string): string {
+  const parts = diffChars(before, after);
+  let removed = 0;
+  let added = 0;
+  for (const part of parts) {
+    if (part.kind === "removed") removed += [...part.text].length;
+    if (part.kind === "added") added += [...part.text].length;
+  }
+  if (removed === 0 && added === 0) return "没有实际改动";
+
+  const cells: string[] = [];
+  if (removed > 0) cells.push(`删 ${removed} 字`);
+  if (added > 0) cells.push(`增 ${added} 字`);
+  // 先取「增」的那一段：作者最想先看见的是改成了什么。纯删除那一条没有「增」，
+  // 那就摆被删掉的那一段——总得让他认出这是哪一处。
+  const sample =
+    parts.find((part) => part.kind === "added") ?? parts.find((part) => part.kind === "removed");
+  if (sample !== undefined) cells.push(quoted(sample.text));
+  return cells.join(" · ");
+}
+
+/** 摘要那一行。整句由 `changeSummary` 组装，这里只负责摆。 */
+function Summary({ before, after }: { before: string; after: string }) {
+  return (
+    <p className="text-[13px] leading-6 text-[#5a5149]">{changeSummary(before, after)}</p>
   );
 }
 
@@ -258,6 +345,23 @@ const BUTTON =
   "rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:opacity-40";
 
 /**
+ * 卡片里的按钮点下去，**不要连带把整条卡片也点了**。
+ *
+ * 整条卡片现在是「在正文上看这一条」的点击区。按钮压在这块区域上，不拦住冒泡就是
+ * 一下点出两件事：作者点「放弃」，这一条同时被放弃**和**加载到正文上——而它下一秒
+ * 就从清单上消失了。
+ *
+ * 逐个按钮拦，不在外面套一个容器一起拦：按钮之间的空隙、按钮那一行的空白处，
+ * 点下去仍然该是「看这一条」。套容器会把那些空隙一起变成死区。
+ */
+function stopRow(run: () => void) {
+  return (event: ReactMouseEvent) => {
+    event.stopPropagation();
+    run();
+  };
+}
+
+/**
  * 一条卡底下那句「这里有事要交代」的长相。三处用它：落差、`STRANDED`、`NO_POINT`。
  *
  * 和它并排的还有一句中性的小字（「将追加到本章末尾」，`text-[#81766d]`）——那是
@@ -342,6 +446,8 @@ type ItemActions = {
   /** 因为历史点没存下来而**根本没动手**的那几条。见 `NO_POINT`。 */
   noPoint: readonly string[];
   edit: ItemEdit;
+  /** 「在正文上看这一条」。挂在这里，`Item` 就不必比别人多收一个 prop。 */
+  preview: ChangePreview;
 };
 
 /**
@@ -507,18 +613,63 @@ function Item({
   const gap = cardGapNote(cardSpotOf(item), timePoint);
   /** agent 的原话。`null` 是「这一族没有一个可以就地改的字符串」——见下面那个按钮。 */
   const rewrite = proposedText(item.kind, item.payload as Record<string, unknown>);
+  /**
+   * 这一条能不能加载到正文上，能的话拿哪一份去加载。
+   *
+   * 先过一道局部变量再判 `to`：`verdict.apply` 在 `ready | drifted` 这个联合上
+   * 收窄不下来（两支各有各的 `apply`），编译器不肯把 `verdict.apply.to === "chapter"`
+   * 的结果记在 `verdict` 上。
+   *
+   * `place !== undefined` 那一档不给：展开里每一条摆的是**这一步自己**的中间态，
+   * 而 `apply.text` 是整章改完的样子。点开它，正文上会出现一份跳过了前面几步的
+   * 结果，和这一条上面写着的「前→后」对不上。
+   */
+  const apply =
+    verdict.outcome === "ready" || verdict.outcome === "drifted" ? verdict.apply : null;
+  const onScreen = place === undefined && apply !== null && apply.to === "chapter" ? apply : null;
+  const previewing = onScreen !== null && actions.preview.itemId === item.id;
+
+  /**
+   * 抬头那一句。能预览的时候它就是那个可聚焦的点击目标。
+   *
+   * **它自己不挂 `onClick`。** 点击（鼠标点，或者键盘 Enter/空格之后浏览器补发的
+   * 那一下）会冒泡到 `<li>`，`<li>` 上那个处理器就够了；这里再挂一个，一次点击会
+   * 触发两遍——亮起来又立刻熄掉。
+   *
+   * 也不给 `<li>` 加 `role="button"`：那一条里本来就装着好几个真按钮，嵌在按钮里的
+   * 按钮是无效结构。这是仓里 `ContextRow` 已经走通的那条路——外面是普通容器，
+   * 里面挑一处真 `<button>` 当入口。
+   */
+  const title = (
+    <>
+      {stacked ? stackedHeadline(place.index) : headline(verdict)}
+      {item.editedByAuthor && (
+        // 改过的那一条要留个记号：屏幕上这句话已经不是 agent 原样提的了。
+        <span className="ml-2 rounded bg-[#ece5da] px-1.5 py-0.5 text-[11px] font-normal text-[#81766d]">
+          作者已改
+        </span>
+      )}
+    </>
+  );
 
   return (
-    <li className="rounded-xl border border-[#e8e1d9] bg-[#faf7f1] px-4 py-3">
-      <p className="text-[13px] font-medium text-[#3f4844]">
-        {stacked ? stackedHeadline(place.index) : headline(verdict)}
-        {item.editedByAuthor && (
-          // 改过的那一条要留个记号：屏幕上这句话已经不是 agent 原样提的了。
-          <span className="ml-2 rounded bg-[#ece5da] px-1.5 py-0.5 text-[11px] font-normal text-[#81766d]">
-            作者已改
-          </span>
-        )}
-      </p>
+    <li
+      className={`rounded-xl border px-4 py-3 ${
+        previewing ? "border-[#d8b775] bg-[#fdf7ec]" : "border-[#e8e1d9] bg-[#faf7f1]"
+      }`}
+      onClick={onScreen === null ? undefined : () => actions.preview.toggle(item.id, onScreen)}
+    >
+      {onScreen === null ? (
+        <p className="text-[13px] font-medium text-[#3f4844]">{title}</p>
+      ) : (
+        <button
+          type="button"
+          aria-pressed={previewing}
+          className="w-full text-left text-[13px] font-medium text-[#3f4844]"
+        >
+          {title}
+        </button>
+      )}
       {item.rationale !== "" && (
         <p className="mt-1 text-[12px] leading-5 text-[#81766d]">{item.rationale}</p>
       )}
@@ -530,17 +681,20 @@ function Item({
             className="w-full rounded-lg border border-[#d8cfc4] bg-white px-2 py-1.5 font-serif text-[15px] leading-7 text-[#5a5149]"
             rows={3}
             value={actions.edit.text}
+            // 在框里点一下是去放光标的，不是去点这一条。不拦住，作者每挪一次光标
+            // 正文就翻一次预览。
+            onClick={(event) => event.stopPropagation()}
             onChange={(event) => actions.edit.change(event.target.value)}
           />
           <div className="mt-1.5 flex gap-2">
             <button
               type="button"
               className={BUTTON}
-              onClick={() => actions.edit.save(item)}
+              onClick={stopRow(() => actions.edit.save(item))}
             >
               存下改动
             </button>
-            <button type="button" className={BUTTON} onClick={actions.edit.cancel}>
+            <button type="button" className={BUTTON} onClick={stopRow(actions.edit.cancel)}>
               取消
             </button>
           </div>
@@ -571,9 +725,23 @@ function Item({
               <Faces view={place.step} />
             ) : (
               <>
-                {(verdict.outcome === "ready" || verdict.outcome === "drifted") && (
-                  <Faces view={facesFromDetail(verdict.detail)} />
-                )}
+                {(verdict.outcome === "ready" || verdict.outcome === "drifted") &&
+                  /*
+                   * 逐字 diff 有地方看了，这里就只留一句摘要（§六）。
+                   *
+                   * **只在能预览的那一档退成摘要**：`onScreen` 不为 `null` 才意味着
+                   * 点开它正文上真的会出现那份 diff。够不到正文的那几支（结构族、
+                   * 计划节点、卡片描述）照旧摆整段着色——它们的「相关页面」是第二阶段
+                   * 的事，现在把 diff 收走，作者就没有任何地方看得见改了什么了。
+                   *
+                   * 摘要的两个数是拿**这一段**的 `current`/`proposed` 算的，不是拿
+                   * `apply.text` 那份整章。整章比出来会把作者自己写的别处一起算进去。
+                   */
+                  (onScreen !== null && verdict.detail.of === "text" ? (
+                    <Summary before={verdict.detail.current} after={verdict.detail.proposed} />
+                  ) : (
+                    <Faces view={facesFromDetail(verdict.detail)} />
+                  ))}
                 {verdict.outcome === "missing" &&
                   (verdict.detail.of === "text" ? (
                     <p className="font-serif text-[15px] leading-7 text-[#5a5149]">
@@ -597,12 +765,12 @@ function Item({
                       type="button"
                       className={`${BUTTON} mt-1`}
                       disabled={busy}
-                      onClick={() => {
+                      onClick={stopRow(() => {
                         // 落点是作者指的这一处，不是算出来的——这条路存在的全部意义
                         // 就是不替他猜。
-                        const apply = applyAtOccurrence(item, work, occurrence.index);
-                        if (apply !== null) actions.adopt(item, apply);
-                      }}
+                        const picked = applyAtOccurrence(item, work, occurrence.index);
+                        if (picked !== null) actions.adopt(item, picked);
+                      })}
                     >
                       就用这一处
                     </button>
@@ -627,7 +795,7 @@ function Item({
                   type="button"
                   className={BUTTON}
                   disabled={busy}
-                  onClick={() => actions.adopt(item, verdict.apply)}
+                  onClick={stopRow(() => actions.adopt(item, verdict.apply))}
                 >
                   应用
                 </button>
@@ -645,7 +813,7 @@ function Item({
                     type="button"
                     className={BUTTON}
                     disabled={busy}
-                    onClick={() => actions.edit.begin(item, rewrite)}
+                    onClick={stopRow(() => actions.edit.begin(item, rewrite))}
                   >
                     改一改
                   </button>
@@ -658,7 +826,7 @@ function Item({
                   type="button"
                   className={BUTTON}
                   disabled={busy}
-                  onClick={() => actions.adopt(item, verdict.apply)}
+                  onClick={stopRow(() => actions.adopt(item, verdict.apply))}
                 >
                   仍然应用
                 </button>
@@ -666,13 +834,13 @@ function Item({
                   type="button"
                   className={BUTTON}
                   disabled={busy}
-                  onClick={() =>
+                  onClick={stopRow(() =>
                     actions.askAgain(
                       verdict.detail.of === "text"
                         ? askAgainMessage(verdict.detail.current)
                         : askAgainFields(verdict.detail.before),
-                    )
-                  }
+                    ),
+                  )}
                 >
                   让 agent 按新原文重出
                 </button>
@@ -686,7 +854,7 @@ function Item({
                 type="button"
                 className={BUTTON}
                 disabled={busy}
-                onClick={() => actions.adoptTogether([...place.needs, item.id])}
+                onClick={stopRow(() => actions.adoptTogether([...place.needs, item.id]))}
               >
                 连同它依赖的那几条一起采纳
               </button>
@@ -695,7 +863,7 @@ function Item({
               type="button"
               className={BUTTON}
               disabled={busy}
-              onClick={() => actions.discard(item)}
+              onClick={stopRow(() => actions.discard(item))}
             >
               放弃
             </button>
@@ -815,6 +983,13 @@ function MergedRow({
       )}
 
       <div className="mt-2">
+        {/*
+         * 这一行**不退成摘要**。摘要之所以够用，是因为逐字那一份搬到了正文上；
+         * 合并这一行没有那个去处——它没有 `apply`（`foldRows` 的注释：叠加只管
+         * 显示，通不到 `ChangeApply`），点不开预览，展开里摆的又是一步一步的
+         * 中间态，不是这一整段的「前→后」。把它换成一句「删 3 字 · 增 3 字」，
+         * 作者就再没有任何地方能看到这一处最后长什么样了。
+         */}
         <Faces view={row.spot} />
       </div>
 
@@ -935,6 +1110,7 @@ export function ChangeListPanel({
   flushWork,
   saveStatus,
   onAskAgain,
+  preview,
 }: ChangeListPanelProps) {
   const [sets, setSets] = useState<ChangeSetView[] | null>(null);
   const [itemsBySet, setItemsBySet] = useState<Record<string, ChangeItemView[]>>({});
@@ -953,6 +1129,11 @@ export function ChangeListPanel({
    */
   const landed = useRef<((ok: boolean) => void) | null>(null);
   const finish = (ok: boolean) => {
+    // 采纳走到任何一个终点，预览都该熄掉——成了，那份「改完之后的样子」已经是正文
+    // 本身，再摆一份逐字着色就是拿它和它自己比；没成，屏幕上留着一份**没有发生**的
+    // 正文，那比什么都不显示更糟。挂在 `finish` 上是因为它恰好就是「所有终点」的
+    // 那一个汇合处（三条早退 + 写入落定之后那一次）。
+    preview.clear();
     const resolve = landed.current;
     landed.current = null;
     if (resolve !== null) resolve(ok);
@@ -1213,6 +1394,26 @@ export function ChangeListPanel({
   });
 
   /**
+   * 亮着的那一条从清单上消失了 —— 熄掉（放弃、被同组顶掉、换了一根脉络、重读之后
+   * 它不在了）。
+   *
+   * 这几条路没有一条经过 `finish`：`discard` 走的是自己那条 PATCH + 重读，换脉络走
+   * 的是上面那个重挂 effect。少了这一层，正文上会留着一份**已经不存在的提议**改出来
+   * 的样子，而侧边栏里再没有任何一行能让作者把它关掉。
+   *
+   * 只认 `itemsBySet`：`preview` 是上面那一层每次渲染新造的对象，进依赖表就是每渲染
+   * 一次跑一次。
+   */
+  useEffect(() => {
+    const itemId = preview.itemId;
+    if (itemId === null) return;
+    const still = Object.values(itemsBySet).some((items) =>
+      items.some((one) => one.id === itemId),
+    );
+    if (!still) preview.clear();
+  }, [itemsBySet, preview.itemId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /**
    * 全部条目，按作者该读的顺序：先按变更集，集内按 `position`。
    *
    * 叠加要的就是这个顺序——「同一处」是一条条叠出来的副产品，顺序换了，中间态也就
@@ -1286,6 +1487,7 @@ export function ChangeListPanel({
     stranded,
     noPoint,
     edit,
+    preview,
   };
 
   const refresh = <RefreshRow onRefresh={() => void reload()} />;
