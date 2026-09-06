@@ -123,3 +123,28 @@ export type _StoredThreadFits = Assert<
 export type _StoredSegmentFits = Assert<
   Required<components["schemas"]["AgentSegment"]> extends StoredSegmentShape ? true : false
 >;
+
+/**
+ * `GET /agent/threads`（协作历史那份目录）的一行。
+ *
+ * 和上面同一个毛病：`parseThreadList` 也是按键名从 `unknown` 里挑的，后端把
+ * `firstMessage` 改成 `first_message`，界面上的表现是**每一行的首句都空着**，
+ * 一条报错都没有；`roundCount` 改名则是每一行都写「0 轮」。钉在这里，那天是
+ * `npm run typecheck` 红。
+ *
+ * `focus` 在 DTO 里是自由字典，钉不出 `kind`/`id` 来——那两个只能在
+ * `parseThreadList` 里运行时认，守卫在 `collab-history.test.tsx` 那一侧。
+ *
+ * 能证伪：把下面的 `firstMessage` 改成 `first_message`，typecheck 必须红。
+ */
+type ThreadSummaryShape = {
+  readonly threadId: string;
+  readonly focus: { readonly [key: string]: unknown };
+  readonly updatedAt: string;
+  readonly roundCount: number;
+  readonly firstMessage: string | null;
+};
+
+export type _ThreadSummaryFits = Assert<
+  components["schemas"]["AgentThreadSummary"] extends ThreadSummaryShape ? true : false
+>;

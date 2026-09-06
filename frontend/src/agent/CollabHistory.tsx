@@ -1,0 +1,289 @@
+import { useEffect, useMemo, useState } from "react";
+import { clockLabel } from "../history/versions";
+import { Notice, RoundCard } from "./CollabThread";
+import type { Round, StoredThread } from "./rounds";
+import {
+  loadStoredThread,
+  loadThreadList,
+  type ThreadList,
+  type ThreadSummary,
+} from "./transport";
+import type {
+  LookupCardLabel,
+  LookupChapterName,
+  LookupTimePointTitle,
+} from "./toolSummary";
+
+/**
+ * 协作历史 —— 整本书的协作脉络在一处摊开。
+ *
+ * 作者原话：「这个历史是整个作品内部全局可见的，所有章节的协作脉络都能看到，
+ * 类似 Chatbot 的历史记录。」裁决是**两件事**：点开一条，就在协作这一格**原地
+ * 只读**摊开；想接着说，另有一个明确动作把作者**切到那一章**去，切过去才是可写
+ * 的活脉络。
+ *
+ * ---
+ *
+ * **为什么只读是另一个组件，而不是给 `CollabThread` 加一个 `readOnly`。**
+ *
+ * 开关式的只读，安全靠的是「每一处会写的地方都记得看这个开关」。`CollabThread`
+ * 里会写的不止输入框那一个：它挂着 `useAgUiRuntime` 的 runtime、开着
+ * `probeModel`、还收 `pendingAsk`——那一条根本不经过输入框，是别处拟好直接
+ * `send` 的。一个 `readOnly` 要同时挡住这四处，漏掉任何一处都是「界面上看不见输
+ * 入框，但这条历史照样被写了一轮进去」，而且只在别人加第五处的那一天才发作。
+ *
+ * 这里换成**结构上就没有发送这回事**：这个文件不 import `Composer`，不建
+ * runtime，不 probe，不认 `pendingAsk`。要让它能发送，得先在这里写出发送来——
+ * 那是一次显眼的改动，不是一次漏看。复用的只有 `RoundCard`：一轮长什么样，历史
+ * 里和活脉络里本来就该是同一张卡。
+ *
+ * 守卫见 `collab-history.test.tsx`「只读那一片里没有任何可提交的输入」。
+ */
+
+export type CollabHistoryProps = {
+  /**
+   * 眼下那条活脉络的 id。目录里的同一条会被标成「当前」，点它是收起历史回到活
+   * 的那一格，**不**走只读——同一条脉络当场有两份摊在眼前，作者分不清哪份是真的。
+   *
+   * 这一条是调度端定的，不是作者说的。
+   */
+  currentThreadId: string | null;
+  lookupChapterName: LookupChapterName;
+  lookupTimePointTitle: LookupTimePointTitle;
+  lookupCardLabel: LookupCardLabel;
+  /** 切到那一章去接着说。调用方负责走现有的换章路径，并收起这一片。 */
+  onGoToChapter: (chapterId: string) => void;
+  /** 点「当前」那一条：收起历史，回到活的那一格。 */
+  onBackToLive: () => void;
+};
+
+/** 一条脉络在目录里怎么称呼，以及能不能切过去。 */
+type RowIdentity = {
+  /** 作者看得见的那个名字。**任何情况下都不是空的**。 */
+  title: string;
+  /** 能切过去时是章 id；不能切时是 `null`。 */
+  switchTo: string | null;
+  /** 切不过去的原因。能切时是 `null`。 */
+  blocked: string | null;
+};
+
+/**
+ * 这条脉络钉在哪一章、还在不在。
+ *
+ * **章被删掉的那条脉络照样列出来**，写明「已删除的章」。悄悄滤掉的话，作者只会
+ * 看见自己谈过的一段对话凭空少了一条，而少的那条恰恰是他最可能来找的——他记得
+ * 谈过，只是那一章后来删了。
+ */
+function identify(entry: ThreadSummary, lookupChapterName: LookupChapterName): RowIdentity {
+  if (entry.chapterId === null) {
+    return {
+      title: "认不出钉在哪",
+      switchTo: null,
+      blocked: "这条脉络钉的不是某一章，没有可以切过去的地方。",
+    };
+  }
+  const name = lookupChapterName(entry.chapterId);
+  if (name === null) {
+    return {
+      title: "已删除的章",
+      switchTo: null,
+      blocked: "这一章已经不在作品里了，没有可以切过去的地方。记录还在，能读不能接着说。",
+    };
+  }
+  return { title: name, switchTo: entry.chapterId, blocked: null };
+}
+
+/** 没有过任何一句话时，首句那一格写什么。别拿 `!` 把 `null` 断言掉。 */
+const NO_FIRST_MESSAGE = "还没有说过话";
+
+export function CollabHistory({
+  currentThreadId,
+  lookupChapterName,
+  lookupTimePointTitle,
+  lookupCardLabel,
+  onGoToChapter,
+  onBackToLive,
+}: CollabHistoryProps) {
+  const [list, setList] = useState<ThreadList | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  // `now` 取一次就定住：`clockLabel` 读的那个「今天」在一次浏览里不该自己变。
+  const now = useMemo(() => new Date(), []);
+
+  useEffect(() => {
+    let alive = true;
+    void loadThreadList().then((result) => {
+      if (alive) setList(result);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  if (list === null) {
+    return <p className="text-[12px] leading-5 text-[#a0958a]">正在读协作历史…</p>;
+  }
+  if (list.kind === "unsupported") {
+    // 「读不回来」不能画成「一条都没有」：作者看到的会是「我以前的对话全没了」。
+    return (
+      <Notice title="协作历史没能读回来">
+        记录还在作品包里。重开这一页再试一次。
+      </Notice>
+    );
+  }
+  if (list.threads.length === 0) {
+    return (
+      <p className="text-[12px] leading-5 text-[#a0958a]">
+        这本书还没有过协作脉络。在下面写下想问的，第一条就从这一章开始。
+      </p>
+    );
+  }
+
+  return (
+    <div className="space-y-2">
+      {list.threads.map((entry) => {
+        const identity = identify(entry, lookupChapterName);
+        const current = currentThreadId !== null && entry.threadId === currentThreadId;
+        const open = openId === entry.threadId;
+        return (
+          <div
+            key={entry.threadId}
+            className="rounded-xl border border-[#e1d8ce] bg-white"
+          >
+            <button
+              type="button"
+              // 「当前」那一条不摊开只读，直接把作者送回活的那一格，所以它身上
+              // 没有开合状态可言。
+              aria-expanded={current ? undefined : open}
+              onClick={() => {
+                if (current) {
+                  onBackToLive();
+                  return;
+                }
+                setOpenId(open ? null : entry.threadId);
+              }}
+              className="w-full px-3 py-2.5 text-left transition hover:bg-[#faf7f2]"
+            >
+              <span className="flex items-center gap-2">
+                <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-[#3f4844]">
+                  {identity.title}
+                </span>
+                {current && (
+                  <span className="shrink-0 rounded-full bg-[#efe9e0] px-2 py-0.5 text-[11px] text-[#75695f]">
+                    当前
+                  </span>
+                )}
+              </span>
+              <span className="mt-1 block truncate text-[12px] leading-5 text-[#81766d]">
+                {entry.firstMessage ?? NO_FIRST_MESSAGE}
+              </span>
+              <span className="mt-0.5 block text-[11px] text-[#a0958a]">
+                {entry.roundCount} 轮 · {clockLabel(entry.updatedAt, now)}
+              </span>
+            </button>
+            {open && !current && (
+              <ReadOnlyThread
+                threadId={entry.threadId}
+                identity={identity}
+                lookupChapterName={lookupChapterName}
+                lookupTimePointTitle={lookupTimePointTitle}
+                lookupCardLabel={lookupCardLabel}
+                onGoToChapter={onGoToChapter}
+              />
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * 摊开的那一条，**只读**。
+ *
+ * 自己去读 `GET /agent/threads/{id}`，走的是活脉络那条一模一样的路
+ * （`loadStoredThread` → `parseStoredThread`）——历史与活脉络对同一份记录的理解
+ * 必须是同一套，另写一份解析只是等着两边慢慢分岔。
+ *
+ * 这里没有 runtime、没有 probe、没有 `Composer`。见文件抬头。
+ */
+function ReadOnlyThread({
+  threadId,
+  identity,
+  lookupChapterName,
+  lookupTimePointTitle,
+  lookupCardLabel,
+  onGoToChapter,
+}: {
+  threadId: string;
+  identity: RowIdentity;
+  lookupChapterName: LookupChapterName;
+  lookupTimePointTitle: LookupTimePointTitle;
+  lookupCardLabel: LookupCardLabel;
+  onGoToChapter: (chapterId: string) => void;
+}) {
+  const [stored, setStored] = useState<StoredThread | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    void loadStoredThread(threadId).then((result) => {
+      if (alive) setStored(result);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [threadId]);
+
+  const rounds: readonly Round[] = stored?.kind === "ok" ? stored.rounds : [];
+  const switchTo = identity.switchTo;
+
+  return (
+    <section
+      aria-label="只读的协作脉络"
+      className="space-y-3 border-t border-[#efe9e0] px-3 py-3"
+    >
+      {stored === null && (
+        <p className="text-[12px] leading-5 text-[#a0958a]">正在读这条脉络…</p>
+      )}
+      {stored?.kind === "unreadable" && (
+        <Notice title="协作记录读不动">{stored.message}</Notice>
+      )}
+      {stored?.kind === "unsupported" && (
+        <Notice title="这条脉络没能读回来">
+          记录还在作品包里。收起来再点开一次。
+        </Notice>
+      )}
+      {(stored?.kind === "absent" || (stored?.kind === "ok" && rounds.length === 0)) && (
+        <p className="text-[12px] leading-5 text-[#a0958a]">这条脉络还没有说过话。</p>
+      )}
+      {rounds.map((round) => (
+        <RoundCard
+          key={round.id}
+          round={round}
+          lookupChapterName={lookupChapterName}
+          lookupTimePointTitle={lookupTimePointTitle}
+          lookupCardLabel={lookupCardLabel}
+        />
+      ))}
+      {switchTo === null ? (
+        <>
+          <button
+            type="button"
+            disabled
+            className="rounded-lg border border-[#e5ded5] bg-[#f7f4ef] px-3 py-1.5 text-[12px] text-[#b3aaa1]"
+          >
+            切换到该章继续对话
+          </button>
+          <p className="text-[12px] leading-5 text-[#a0958a]">{identity.blocked}</p>
+        </>
+      ) : (
+        <button
+          type="button"
+          onClick={() => onGoToChapter(switchTo)}
+          className="rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+        >
+          切换到该章继续对话
+        </button>
+      )}
+    </section>
+  );
+}

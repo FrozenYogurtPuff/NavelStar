@@ -606,7 +606,12 @@ function parseToolArgs(args: string): unknown {
   }
 }
 
-function RoundCard({
+/**
+ * 一轮的卡片。**只读视图也用这一张**（`CollabHistory.tsx`）——历史里的一轮和活
+ * 脉络里的一轮是同一件东西，两处各画一遍迟早会长歪。它不认识 runtime，也不知道
+ * 自己在哪儿，所以搬过去不需要任何开关。
+ */
+export function RoundCard({
   round,
   lookupChapterName,
   lookupTimePointTitle,
@@ -758,7 +763,8 @@ function Composer({ onSend, running }: { onSend: (text: string) => void; running
   );
 }
 
-function Notice({ title, children }: { title: string; children: ReactNode }) {
+/** 一句话的告示框。只读视图也用它，省得同一个盒子拼两遍。 */
+export function Notice({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="rounded-xl border border-[#e1d8ce] bg-[#f7f4ef] px-3 py-2.5">
       <p className="text-[13px] font-medium text-[#3f4844]">{title}</p>

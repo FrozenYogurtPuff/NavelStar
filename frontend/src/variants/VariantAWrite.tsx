@@ -35,6 +35,7 @@ import {
 } from "../PlainTextManuscript";
 import { CARET_OPEN, Chevron, Glyph, Kicker, Tag, TinyButton } from "../ui";
 import { CollabThread, type PendingAsk } from "../agent/CollabThread";
+import { CollabHistory } from "../agent/CollabHistory";
 import type { LookupCardLabel } from "../agent/toolSummary";
 import { ChangeListPanel, type ChangeListPanelProps } from "../agent/ChangeListPanel";
 import { chapterFocus, liveNowTimeId, threadIdForFocus } from "../agent/focus";
@@ -943,6 +944,29 @@ function CollabTab({
   const session = useSession();
   const { chapter } = useChapter();
   const focus = chapterFocus(chapter?.id ?? null);
+  /**
+   * 摊开历史时，活的那一格是**卸掉**的，不是藏起来。
+   *
+   * 两条脉络同时挂在这一格里，作者眼前就有两份对话；更要紧的是「藏起来的
+   * `Composer`」在语义上仍然是一个能提交的输入框——只读那一片旁边杵着一个还活着
+   * 的发送口，只是没画出来。摊开历史 = 这一格现在给的是历史，就该只有历史。
+   *
+   * 代价说清：这一下会丢掉本次打开之后、还没落库的那几轮（正在跑的那一轮也
+   * 断）。已经落库的轮次收起历史后照样从 `collab.sqlite3` 读回来。
+   */
+  const [historyOpen, setHistoryOpen] = useState(false);
+  /**
+   * 「变更清单」拟好一句话送过来时，历史必须让位。
+   *
+   * 这是 `SidebarReveal` 那个洞的同一形状：那一句是发给活脉络的，而摊开历史时活
+   * 脉络已经卸掉了——`pendingAsk` 会落在一个不存在的组件上，静悄悄地没了。
+   * 「协作」那一段被摊开摆到眼前，里面却是历史，作者点的那一下等于白点。
+   *
+   * 守卫见 `VariantAWrite.test.tsx`「摊开着协作历史时点重出，那句话照样送进活脉络」。
+   */
+  useEffect(() => {
+    if (pendingAsk !== null) setHistoryOpen(false);
+  }, [pendingAsk]);
   const nowTimeId = useMemo(
     () => liveNowTimeId(session.planWork.timeNodes, session.nowTimeId),
     [session.planWork.timeNodes, session.nowTimeId],
@@ -1007,48 +1031,92 @@ function CollabTab({
   );
 
   return (
-    <CollabThread
-      focus={focus}
-      focusLabel={focusLabel}
-      contextText={renderContextList(list)}
-      nowTimeId={nowTimeId}
-      lookupChapterName={lookupChapterName}
-      lookupTimePointTitle={lookupTimePointTitle}
-      lookupCardLabel={lookupCardLabel}
-      onFlushWrites={() => {
-        // 两处待写入各有各的防抖：卡片正文压在写入队列里，资料压在自己的待发
-        // 表里。工具读的是作品包，两边都得先发。
-        //
-        // **只能发，不能等。** 这两个函数都不返回 Promise（两个都通到
-        // `queue.flush()`，签名就是 `() => void`），所以这一侧拿不到「这一笔
-        // 落盘了」这个信号。
-        //
-        // 写入队列的 `onStatus` **是接出来的**——`session.tsx` 挂的是
-        // `setSaveStatus`，会话对外也暴露 `saveStatus`（「变更清单」那一格用的
-        // 就是它）。但它是**整条链的档位**，不是这一笔的完成信号：一条链、所有
-        // 槽共用，`saved` 说的是「链空了且当下没挂着失败」，可能是别人那一笔落
-        // 的；这一刻本来就没有待写入时，档位早就停在 `saved`/`idle`，等它等于
-        // 没等。`ChangeListPanel` 那边要靠「先见 `saving` 再见落定」才敢用它，
-        // 而那需要跨几次 render 去看档位跳变——这个回调是在 `send` 里同步调的，
-        // 没有那个余地。改掉的只是这一句依据，下面这个判断照旧：
-        //
-        // **这里有一个竞态，不是没有**：flush 发出去的 PUT 与下面这一轮
-        // 协作请求是两条并行的路，服务端先处理哪一条没有保证。极端情况下工具
-        // 会读到没落盘的旧状态，而「工具读到的世界与作者屏幕上的世界必须是同
-        // 一个」是 design 的要求。本轮判为可接受（写入链串行、防抖窗口几百毫
-        // 秒，而一轮协作要等模型往返，量级差很远），但它是被接受的风险，
-        // **不是已经解决的问题**。
-        //
-        // 将来 `flush()` 返回 Promise 之后要改的就是这一处：把这个回调改成
-        // async、`await` 这两句，并把 `CollabThread` 的 `onFlushWrites`
-        // 类型从 `() => void` 改成 `() => void | Promise<void>`，在 `send`
-        // 里 await 它之后再 `runtime.thread.append(text)`。
-        session.flushCardWrites();
-        session.flushMaterialWrites();
-      }}
-      pendingAsk={pendingAsk}
-      onPendingAskSent={onPendingAskSent}
-    />
+    <div className="flex min-h-0 flex-col gap-3">
+      <div>
+        <button
+          type="button"
+          aria-expanded={historyOpen}
+          onClick={() => setHistoryOpen((was) => !was)}
+          className="flex items-center gap-1.5 text-[12px] text-[#75695f] transition hover:text-[#3f4844]"
+        >
+          <span aria-hidden="true">{historyOpen ? "▾" : "▸"}</span>
+          {/*
+            单子上写的就是这两个字。**不要念成「协作历史」**：段落标题条的可访问
+            名是「协作 + 提示 + 角标」连起来的一整串，测试里认那一条靠的是
+            `/^协作/`（`VariantAWrite.test.tsx` 的 `threadHeader`），多一颗以
+            「协作」开头的按钮会让那个选择器当场撞名。
+          */}
+          历史
+        </button>
+      </div>
+      {historyOpen ? (
+        <CollabHistory
+          currentThreadId={focus === null ? null : threadIdForFocus(focus)}
+          lookupChapterName={lookupChapterName}
+          lookupTimePointTitle={lookupTimePointTitle}
+          lookupCardLabel={lookupCardLabel}
+          onGoToChapter={(chapterId) => {
+            // **走的是作者自己换章那条路**，不是另开一条「打开这条 thread 并允许
+            // 发送」。结构树里那颗章按钮做的就是这三件事（`setChapterId` 通到
+            // `goToChapter`：先 flush 写入队列再换章），这里一字不差地照做——切过
+            // 去之后 `CollabThread` 拿到的焦点，和作者手动把光标放进那一章拿到的
+            // 是同一个。
+            //
+            // 少的那一件是结构树按钮里的 `onBeatModeClear`：它是创作页根组件里的
+            // 局部复位（`setInitialBeatId(null)`），这一层够不着，而它管的是「从
+            // 节拍模式进来的那次初始定位」，和换章后焦点是哪一章无关。
+            session.setChapterId(chapterId);
+            session.setParagraph(null);
+            session.setBeatId(null);
+            setHistoryOpen(false);
+          }}
+          onBackToLive={() => setHistoryOpen(false)}
+        />
+      ) : (
+        <CollabThread
+          focus={focus}
+          focusLabel={focusLabel}
+          contextText={renderContextList(list)}
+          nowTimeId={nowTimeId}
+          lookupChapterName={lookupChapterName}
+          lookupTimePointTitle={lookupTimePointTitle}
+          lookupCardLabel={lookupCardLabel}
+          onFlushWrites={() => {
+            // 两处待写入各有各的防抖：卡片正文压在写入队列里，资料压在自己的待发
+            // 表里。工具读的是作品包，两边都得先发。
+            //
+            // **只能发，不能等。** 这两个函数都不返回 Promise（两个都通到
+            // `queue.flush()`，签名就是 `() => void`），所以这一侧拿不到「这一笔
+            // 落盘了」这个信号。
+            //
+            // 写入队列的 `onStatus` **是接出来的**——`session.tsx` 挂的是
+            // `setSaveStatus`，会话对外也暴露 `saveStatus`（「变更清单」那一格用的
+            // 就是它）。但它是**整条链的档位**，不是这一笔的完成信号：一条链、所有
+            // 槽共用，`saved` 说的是「链空了且当下没挂着失败」，可能是别人那一笔落
+            // 的；这一刻本来就没有待写入时，档位早就停在 `saved`/`idle`，等它等于
+            // 没等。`ChangeListPanel` 那边要靠「先见 `saving` 再见落定」才敢用它，
+            // 而那需要跨几次 render 去看档位跳变——这个回调是在 `send` 里同步调的，
+            // 没有那个余地。改掉的只是这一句依据，下面这个判断照旧：
+            //
+            // **这里有一个竞态，不是没有**：flush 发出去的 PUT 与下面这一轮
+            // 协作请求是两条并行的路，服务端先处理哪一条没有保证。极端情况下工具
+            // 会读到没落盘的旧状态，而「工具读到的世界与作者屏幕上的世界必须是同
+            // 一个」是 design 的要求。本轮判为可接受（写入链串行、防抖窗口几百毫
+            // 秒，而一轮协作要等模型往返，量级差很远），但它是被接受的风险，
+            // **不是已经解决的问题**。
+            //
+            // 将来 `flush()` 返回 Promise 之后要改的就是这一处：把这个回调改成
+            // async、`await` 这两句，并把 `CollabThread` 的 `onFlushWrites`
+            // 类型从 `() => void` 改成 `() => void | Promise<void>`，在 `send`
+            // 里 await 它之后再 `runtime.thread.append(text)`。
+            session.flushCardWrites();
+            session.flushMaterialWrites();
+          }}
+          pendingAsk={pendingAsk}
+          onPendingAskSent={onPendingAskSent}
+        />
+      )}
+    </div>
   );
 }
 

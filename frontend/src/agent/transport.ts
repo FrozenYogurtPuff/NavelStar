@@ -214,3 +214,86 @@ export async function loadStoredThread(
   const body = await response.json().catch(() => null);
   return parseStoredThread(body);
 }
+
+export const AGENT_THREADS_URL = `${API_BASE}/agent/threads`;
+
+/** 目录里的一条脉络。`chapterId` 是从服务端那个自由形状的 `focus` 里认出来的。 */
+export type ThreadSummary = {
+  threadId: string;
+  /** 认不出是哪一章就是 `null`——**不是**丢掉这一条，见 `parseThreadList`。 */
+  chapterId: string | null;
+  updatedAt: string;
+  roundCount: number;
+  /** 服务端截到 200 字；没有过任何一句话时是 `null`。 */
+  firstMessage: string | null;
+};
+
+export type ThreadList =
+  | { kind: "ok"; threads: ThreadSummary[] }
+  | { kind: "unsupported" };
+
+function readString(row: Record<string, unknown>, key: string): string | null {
+  const value = row[key];
+  return typeof value === "string" ? value : null;
+}
+
+/**
+ * 把 `GET /agent/threads` 的回包认成目录。
+ *
+ * `focus` 在生成出来的类型里是一个自由字典（`{[key: string]: unknown}`），所以
+ * 「这条脉络是哪一章」只能在运行时认。认不出来的照样留在目录里、`chapterId` 记
+ * 成 `null`：一条脉络在界面上消失，比它显示成「不知道是哪一章」更难被发现。
+ */
+export function parseThreadList(body: unknown): ThreadSummary[] {
+  if (!Array.isArray(body)) return [];
+  const threads: ThreadSummary[] = [];
+  for (const item of body) {
+    if (typeof item !== "object" || item === null) continue;
+    const row = item as Record<string, unknown>;
+    const threadId = readString(row, "threadId");
+    if (threadId === null) continue;
+    const focus = row.focus;
+    const focusRow =
+      typeof focus === "object" && focus !== null
+        ? (focus as Record<string, unknown>)
+        : {};
+    const chapterId =
+      focusRow.kind === "chapter" && typeof focusRow.id === "string"
+        ? focusRow.id
+        : null;
+    threads.push({
+      threadId,
+      chapterId,
+      updatedAt: readString(row, "updatedAt") ?? "",
+      roundCount:
+        typeof row.roundCount === "number" && Number.isFinite(row.roundCount)
+          ? row.roundCount
+          : 0,
+      firstMessage: readString(row, "firstMessage"),
+    });
+  }
+  return threads;
+}
+
+/**
+ * 把整个作品包里的协作脉络目录读回来（服务端按 `updatedAt` 倒序给）。
+ *
+ * 只有两种结果：读到了，或者这一版读不了。`unsupported` 不能画成「一条都没
+ * 有」——那会让作者以为自己以前的对话全没了。
+ */
+export async function loadThreadList(
+  baseFetch: typeof fetch = fetch,
+): Promise<ThreadList> {
+  let response: Response;
+  try {
+    response = await baseFetch(AGENT_THREADS_URL, {
+      headers: { Accept: "application/json" },
+    });
+  } catch {
+    return { kind: "unsupported" };
+  }
+  if (!response.ok) return { kind: "unsupported" };
+  const body = await response.json().catch(() => null);
+  if (body === null) return { kind: "unsupported" };
+  return { kind: "ok", threads: parseThreadList(body) };
+}

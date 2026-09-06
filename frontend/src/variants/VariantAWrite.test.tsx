@@ -1378,6 +1378,59 @@ describe("变更清单接进 MarginPanel", () => {
     expect(said).toContain(drifted);
     expect(said).not.toContain("外面仿得再真");
   });
+
+  /**
+   * 判据 4 的第二个发作处：**摊开着协作历史的时候**点重出。
+   *
+   * 协作历史一摊开，活的那一格就被卸掉（藏起来的 `Composer` 还是个能提交的输入
+   * 框，所以只读那一片旁边不留它）。这跟「协作那一段收起来了」是同一个洞的另一
+   * 面：`SidebarReveal` 把那一段摊到眼前了，里面却是历史——话依旧没有去处，静悄
+   * 悄地没了，而屏幕上作者刚好被带到了「协作」那一段，看着像成功了。
+   *
+   * 判据和上一条同一条：出到线上的那一次 `POST /agent/chat` 里要有现在这一段原
+   * 文。把 `CollabTab` 里那个「`pendingAsk` 一来就收起历史」的 effect 删掉，这一
+   * 条必须红。
+   */
+  it("摊开着协作历史时点重出，那句话照样送进了活脉络", async () => {
+    const anchor = "浆色也对不上";
+    const current = paragraphWith("c3", anchor);
+    const was = seedChapterText("c3").replace("外面仿得再像", "外面仿得再真");
+    const calls = stubChangeList([
+      changeItem({ base: { exists: true, chapter_id: "c3", text: was } }),
+    ]);
+    openWrite();
+
+    const reask = await screen.findByRole("button", { name: "让 agent 按新原文重出" });
+
+    // 摊开协作历史：活的那一格没了，连输入框都不在。
+    fireEvent.click(screen.getByRole("button", { name: "历史" }));
+    expect(screen.queryByLabelText("对这一章说点什么")).toBeNull();
+
+    await act(async () => {
+      fireEvent.click(reask);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    // 历史让开了，作者面对的是活的那一格。
+    await waitFor(() =>
+      expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument(),
+    );
+
+    const chats = calls.filter(
+      (call) => call.url.includes("/agent/chat") && call.body !== null,
+    );
+    expect(chats).toHaveLength(1);
+    const messages = (chats[0].body as { messages?: unknown }).messages;
+    if (!Array.isArray(messages)) throw new Error("请求体里没有 messages");
+    const said = messages
+      .filter((one): one is { role: string; content: string } => {
+        const entry = one as { role?: unknown; content?: unknown };
+        return entry.role === "user" && typeof entry.content === "string";
+      })
+      .map((one) => one.content)
+      .join("\n");
+    expect(said).toContain(current);
+  });
 });
 
 describe("结构树 · 章编号", () => {
