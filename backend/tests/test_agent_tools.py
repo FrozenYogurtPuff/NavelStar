@@ -392,6 +392,12 @@ def test_setting_card_projects_and_exposes_not_yet_context(seeded) -> None:
     assert read_setting_card(work, "no-card", "t1")["found"] is False
 
 
+def test_read_plan_node_returns_none_for_missing_parent() -> None:
+    work = {"nodes": [{"id": "n1", "title": "孤儿", "body": "", "parentId": "gone"}], "lines": []}
+    result = read_plan_node(work, "n1", None)
+    assert result["parent"] is None
+
+
 def test_plan_node_is_marked_as_future_arrangement(seeded) -> None:
     work = load_work(seeded)
     result = read_plan_node(work, "n1", "t1")

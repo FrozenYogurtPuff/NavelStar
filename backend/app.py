@@ -213,6 +213,10 @@ class ProviderSettingsBody(StrictRequest):
     keyless: bool = False
 
 
+class ProviderProfileRenameBody(StrictRequest):
+    name: str
+
+
 class ActiveProfileBody(StrictRequest):
     activeProfile: str
 
@@ -331,6 +335,15 @@ class AgentThread(ResponseModel):
     thread_id: str
     focus: dict[str, Any]
     rounds: list[AgentRound]
+
+
+class AgentThreadSummary(ResponseModel):
+    threadId: str
+    focus: dict[str, Any]
+    createdAt: str
+    updatedAt: str
+    roundCount: int
+    firstMessage: str | None
 
 
 class ChangeStatusBody(StrictRequest):
@@ -459,6 +472,16 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         from .settings import write_provider
         return write_provider(body.baseUrl, body.apiKey, body.enabledModels, body.profileId, body.name, body.keyless)
 
+    @app.patch("/settings/provider/profiles/{profile_id}", response_model=None, responses={200: {"model": SettingsSavedResponse}})
+    def rename_provider_profile(profile_id: str, body: ProviderProfileRenameBody) -> dict[str, Any]:
+        from .settings import rename_provider
+        try:
+            return rename_provider(profile_id, body.name)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="profile not found") from exc
+
     @app.put("/settings/provider/active", response_model=None, responses={200: {"model": SettingsSavedResponse}})
     def put_active_provider(body: ActiveProfileBody) -> dict[str, Any]:
         from .settings import switch_provider
@@ -536,6 +559,13 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             raise HTTPException(status_code=409, detail="这条协作脉络已钉在另一个焦点上") from exc
         except InvalidCollaborationHistoryError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.get("/agent/threads", response_model=None, responses={200: {"model": list[AgentThreadSummary]}})
+    def list_agent_threads(package: str | None = None) -> list[dict[str, Any]]:
+        from .collab import list_thread_summaries
+        selected = selected_package(package)
+        package_db_path(selected)
+        return list_thread_summaries(str(selected))
 
     @app.get(
         "/agent/threads/{thread_id}", response_model=None,

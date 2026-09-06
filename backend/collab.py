@@ -141,6 +141,23 @@ def _segments_projections(segments: list[dict[str, Any]]) -> tuple[list[dict[str
     return tools, "".join(text_parts)
 
 
+def list_thread_summaries(package: str | Path) -> list[dict[str, Any]]:
+    with _connect(package) as conn:
+        rows = conn.execute("""
+            SELECT t.id, t.focus_json, t.created_at, t.updated_at,
+                   COUNT(r.id) AS round_count,
+                   (SELECT user_message FROM round r2 WHERE r2.thread_id=t.id
+                    ORDER BY r2.created_at, r2.rowid LIMIT 1) AS first_message
+            FROM thread t LEFT JOIN round r ON r.thread_id=t.id
+            GROUP BY t.id ORDER BY t.updated_at DESC, t.rowid DESC
+        """).fetchall()
+    return [{"threadId": row["id"], "focus": json.loads(row["focus_json"]),
+             "createdAt": row["created_at"], "updatedAt": row["updated_at"],
+             "roundCount": row["round_count"],
+             "firstMessage": row["first_message"][:200] if row["first_message"] is not None else None}
+            for row in rows]
+
+
 def load_thread(package: str | Path, thread_id: str) -> dict[str, Any] | None:
     """Return the UI projection of one collaboration thread."""
     with _connect(package) as conn:

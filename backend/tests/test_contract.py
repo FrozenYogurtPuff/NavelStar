@@ -164,6 +164,7 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
     expected = {
         ("post", "/agent/chat"): ("Response", set()),
         ("get", "/agent/threads/{thread_id}"): ("AgentThread", {"threadId", "focus", "rounds"}),
+        ("get", "/agent/threads"): ("AgentThreadSummary", {"threadId", "focus", "createdAt", "updatedAt", "roundCount", "firstMessage"}),
         ("get", "/change-sets"): ("ChangeSetView", {"id", "threadId", "roundId", "createdAt", "status"}),
         ("get", "/change-sets/{set_id}/items"): (
             "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status"}
@@ -231,6 +232,7 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("patch", "/cards/{kind}/{card_id}/existence"): ("RevisionResponse", {"revision"}),
         ("get", "/settings/model"): ("ModelSettingsResponse", {"baseUrl", "apiKey", "enabledModels", "model", "reasoningEffort", "availableModels", "configPath"}),
         ("put", "/settings/provider"): ("SettingsSavedResponse", {"saved"}),
+        ("patch", "/settings/provider/profiles/{profile_id}"): ("SettingsSavedResponse", {"saved"}),
         ("put", "/settings/provider/active"): ("SettingsSavedResponse", {"saved"}),
         ("delete", "/settings/provider/profiles/{profile_id}"): ("ProfileDeletedResponse", {"saved"}),
         ("post", "/settings/provider/models"): ("ProviderModelsResponse", {"models"}),
@@ -266,7 +268,7 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         if method == "post" and path == "/agent/chat":
             assert response_schema == {}
             continue
-        if method == "get" and path in {"/history", "/change-sets", "/change-sets/{set_id}/items"}:
+        if method == "get" and path in {"/history", "/change-sets", "/change-sets/{set_id}/items", "/agent/threads"}:
             assert response_schema["type"] == "array"
             assert response_schema["items"]["$ref"] == f"#/components/schemas/{model_name}"
         else:

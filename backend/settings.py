@@ -260,6 +260,18 @@ def write_provider(base_url: str, api_key: str | None, enabled_models: list[str]
     return {"saved": True}
 
 
+def rename_provider(profile_id: str, name: str) -> dict[str, Any]:
+    if not name.strip():
+        raise ValueError("档案名称不能为空")
+    existing, profiles = _settings_for_write()
+    target = next((item for item in profiles if item.get("id") == profile_id), None)
+    if target is None:
+        raise FileNotFoundError(profile_id)
+    target["name"] = name
+    _write(user_settings_path(), _canonical_settings(existing, profiles))
+    return {"saved": True}
+
+
 def switch_provider(profile_id: str) -> dict[str, Any]:
     existing = user_settings()
     profiles = _profile_list(existing)

@@ -155,6 +155,15 @@ class ThreadEntry(ResponseModel):
     text: str
 
 
+class AgentThreadSummary(ResponseModel):
+    threadId: str
+    focus: dict[str, object]
+    createdAt: str
+    updatedAt: str
+    roundCount: int
+    firstMessage: str | None
+
+
 class RevisionResponse(ResponseModel):
     revision: int
 

@@ -41,6 +41,23 @@ def test_settings_use_override_home_and_mask_key(tmp_path: Path, monkeypatch) ->
     assert "secret-key-1234" not in response.text
 
 
+def test_provider_profile_rename_only_changes_name(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = tmp_path / "book.navelstar"
+    seed_package(package)
+    client = TestClient(create_app(package))
+    client.put("/settings/provider", json={"baseUrl": "http://one", "apiKey": "secret", "enabledModels": ["a"], "name": "旧"})
+    before = json.loads(user_settings_path().read_text())
+    profile_id = before["profiles"][0]["id"]
+    assert client.patch(f"/settings/provider/profiles/{profile_id}", json={"name": "新"}).status_code == 200
+    after = json.loads(user_settings_path().read_text())
+    assert after["profiles"][0]["name"] == "新"
+    for key in ("baseUrl", "apiKey", "enabledModels", "keyless"):
+        assert after["profiles"][0][key] == before["profiles"][0][key]
+    assert client.patch(f"/settings/provider/profiles/{profile_id}", json={"name": "  "}).status_code == 400
+    assert client.patch("/settings/provider/profiles/missing", json={"name": "x"}).status_code == 404
+
+
 def test_api_key_never_enters_package_tree(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
     package = tmp_path / "book.navelstar"
