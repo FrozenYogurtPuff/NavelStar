@@ -4,6 +4,7 @@ import { AssistantRuntimeProvider, type ThreadMessage } from "@assistant-ui/reac
 import { useAgUiRuntime } from "@assistant-ui/react-ag-ui";
 import { AgentPicker } from "../settings/AgentPicker";
 import { SettingsModal } from "../settings/SettingsModal";
+import { useModelSettings } from "../settings/store";
 import type { ChatFailure } from "./errors";
 import { threadIdForFocus, type AgentFocus } from "./focus";
 import {
@@ -193,11 +194,18 @@ function PinnedThread({
       ),
   });
 
+  /**
+   * 模型设置那一份的订阅。**这一格自己不读它**——`AgentPicker` 就在下面，
+   * 早就把它读回来了，store 认得这件事（`asked` / `inFlight`），所以订阅是白拿的。
+   *
+   * 要它只为一件事：作者在设置里配好模型之后，`ModelPanel` 会
+   * `reloadModelSettings()`，`emit` 出一份新的快照——这一格因此知道「刚才那个探测
+   * 结果可能已经过期了」。见下面那个 effect。
+   */
+  const modelSettings = useModelSettings();
+
   useEffect(() => {
     let alive = true;
-    void probeModel().then((result) => {
-      if (alive) setProbe(result);
-    });
     void loadStoredThread(threadId).then((result) => {
       if (alive) setStored(result);
     });
@@ -205,6 +213,35 @@ function PinnedThread({
       alive = false;
     };
   }, [threadId]);
+
+  /**
+   * 探一次「这本书现在能不能说话」。
+   *
+   * **依赖里那个 `modelSettings` 是这条 bug 的修复本身。** 从前这里和上面那条读历史
+   * 的 effect 合在一起、只依赖 `[threadId]`：一条脉络只探一次。作者在设置里配好模型
+   * 之后没有任何东西让它重探，于是 `probe.kind` 一直停在 `not_configured`，
+   * `disabledMessage` 一直非空，「对话暂时停用」就一直挂在那儿——他配好了，界面还在
+   * 说他没配，只有整页刷新才对得上。作者报的就是这件事。
+   *
+   * 修在**共同来源**上，和 `settings/hotRefresh.test.tsx` 治「勾上的模型不出现在选择
+   * 器里」是同一条路：`settings/store.ts` 那一份变了，读它的人全都知道。**这里没有第
+   * 二套通知机制**——没有轮询、没有定时器、没有 focus 重读、没有从设置面板往回穿的
+   * 回调。那些修的都不是这个漏：漏是「探测结果和它依据的那份设置之间没有通道」，补
+   * 刷新只是把两者不一致的时间窗缩短。
+   *
+   * 挂载那一拍会探两次（`loading` 一次，store 答上来之后再一次）。留着不优化：省掉它
+   * 得让这一格等 `/settings/model` 回来才敢探，那就把「停用提示多快出现」押在一条跟
+   * 它无关的读上了，而 `probeModel` 是一次不落库的探测（见 `PROBE_THREAD_ID`）。
+   */
+  useEffect(() => {
+    let alive = true;
+    void probeModel().then((result) => {
+      if (alive) setProbe(result);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [threadId, modelSettings]);
 
   const [messages, setMessages] = useState<readonly ThreadMessage[]>([]);
   const [running, setRunning] = useState(false);
