@@ -189,6 +189,22 @@
       "expected": { "skip": "unrecognised" }
     },
     {
+      "id": "cross-family/a-structural-kind-is-not-text",
+      "why": "结构族的 kind 落到正文这台机器上，也是 unrecognised。这条和上面那条不是一件事：上面钉的是「压根没见过」，这条钉的是「另一族见过、这一族没有」。两张表互不覆盖（见 structural-change-cases.json 的表头），所以这条边界要有人守——上一条原先借 time.point.rename 时顺手盖住了它，换成假 kind 之后就露出来了，补上。",
+      "kind": "time.point.move",
+      "target": {
+        "id": "t1"
+      },
+      "payload": {
+        "parent_id": null,
+        "after_id": "t2"
+      },
+      "current": "旧标题",
+      "expected": {
+        "skip": "unrecognised"
+      }
+    },
+    {
       "id": "unknown-kind/is-never-guessed-as-text",
       "why": "没见过的 kind 一律 unrecognised。不 throw（一条认不出不该让整个视图白屏），也不默默当正文处理（猜成正文会写错东西）。这里原先借用的是 time.point.rename——它在波 C-2 里成了真 kind，再借就测不出「没见过」这件事了，所以换成一个两边都不会注册的假 kind。",
       "kind": "not.a.registered.kind",
