@@ -10,9 +10,9 @@ from pathlib import Path
 from typing import Any, Literal, get_args
 from uuid import uuid4
 
+from . import cards as _cards  # noqa: F401  # register card aggregate loader
 from .collab import _connect
 from .projection import version_at
-from . import cards as _cards  # register card aggregate loader
 from .storage import load_work
 
 ChangeStatus = Literal["pending", "adopted", "rejected", "superseded", "stale"]

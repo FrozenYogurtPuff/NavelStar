@@ -11,7 +11,13 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from .change_set import InvalidTarget, append_item, list_pending_thread_items, proposal_base, resolve_target
+from .change_set import (
+    InvalidTarget,
+    append_item,
+    list_pending_thread_items,
+    proposal_base,
+    resolve_target,
+)
 from .change_transform import TransformSkip, transform
 from .projection import _time_nodes, point_rank, point_ranks, project, standing_at, version_at
 from .storage import load_work
