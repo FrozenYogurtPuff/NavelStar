@@ -1234,3 +1234,238 @@ describe("面板 · 作者能自己叫它再读一遍", () => {
     expect(await screen.findByText("庚辛壬")).toBeTruthy();
   });
 });
+
+describe("面板 · 结构族摆出来的样子", () => {
+  /**
+   * 判定层摆对了字段、面板渲染错——在这一族之前，全绿。`FieldRows` / `Faces` /
+   * `askAgainFields` 只有 `typecheck` 兜着，而类型对「摆了几行」「行里印的是 `t7`
+   * 还是「入司夜」」一个字都不说。
+   *
+   * 所以这里断言的是**屏幕上真的出现了那几个字段的「前→后」**，不是快照：快照会把
+   * 「印了 id」和「印了标题」一并录成对的，改坏了也只是要人重录一遍。
+   */
+
+  type Moment = {
+    title: string;
+    description?: string;
+    parentId?: string | null;
+    afterId?: string | null;
+  };
+
+  /** 时间轴按 id 喂。`parentId` / `afterId` 不写就是顶层 / 排在最前。 */
+  function timeline(table: Record<string, Moment>): WorkText["timePoint"] {
+    return (id) => {
+      const row = table[id];
+      if (row === undefined) return undefined;
+      return {
+        id,
+        title: row.title,
+        description: row.description ?? "",
+        parentId: row.parentId ?? null,
+        afterId: row.afterId ?? null,
+      };
+    };
+  }
+
+  /**
+   * 一棵够用的时间轴：两层、每层都有兄弟，`sf4` 是还空着的卷二。
+   *
+   * **标题里一个 id 的字样都没有**——「屏幕上有没有裸 id」这个问题才问得出口。
+   */
+  const MOMENTS: Record<string, Moment> = {
+    sf2: { title: "卷一 · 青绫" },
+    t1: { title: "入司夜", description: "入司那一夜的旧描述", parentId: "sf2" },
+    t2: { title: "名册被点", parentId: "sf2", afterId: "t1" },
+    sf3: { title: "青绫案发", parentId: "sf2", afterId: "t2" },
+    t3: { title: "青绫抵司", parentId: "sf3" },
+    t4: { title: "南市火后", parentId: "sf3", afterId: "t3" },
+    sf4: { title: "卷二 · 未名" },
+  };
+
+  const WORK: Partial<WorkText> = { timePoint: timeline(MOMENTS) };
+
+  /** 那一条条目自己那一块的文字。「屏幕上没有裸 id」要问它，问整页会把页头也算进去。 */
+  function itemBlock(label: string): string {
+    const block = screen.getByText(label).closest("li");
+    expect(block).not.toBeNull();
+    return block?.textContent ?? "";
+  }
+
+  it("改名只摆真的变了的那一行——只改标题，就不出现「描述」「上级」「排在谁后面」", async () => {
+    // §8.3。多摆一行就是在告诉作者「这一条也会动它」；描述那一行尤其要命——
+    // 屏幕上会写着「描述：旧 → 旧」，看起来像这一条会把描述再写一遍。
+    stub([
+      item({
+        kind: "time.point.rename",
+        target: { id: "t1" },
+        payload: { title: "初雪那夜" },
+        base: { exists: true, id: "t1", title: "入司夜", description: "入司那一夜的旧描述" },
+      }),
+    ]);
+    mount({}, "idle", { work: WORK });
+
+    expect(await screen.findByText("标题")).toBeTruthy();
+    expect(screen.getByText("入司夜")).toBeTruthy();
+    expect(screen.getByText("初雪那夜")).toBeTruthy();
+
+    expect(screen.queryByText("描述")).toBeNull();
+    expect(screen.queryByText("上级")).toBeNull();
+    expect(screen.queryByText("排在谁后面")).toBeNull();
+    expect(screen.queryByText("入司那一夜的旧描述")).toBeNull();
+
+    // 结构族没有「那一个字符串」可以就地改（`PROPOSED_KEY`），所以不摆「改一改」——
+    // 摆出来开的会是个空编辑框，存下去写回的是半条提议。
+    expect(screen.getByRole("button", { name: "应用" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "改一改" })).toBeNull();
+  });
+
+  it("挪一条时刻：两行都摆出来，而且印的是时刻标题、不是 id", async () => {
+    // 作者不认识 `t2`。这一条咬的不只是「标题出现了」，还有**一个裸 id 都没有**。
+    stub([
+      item({
+        kind: "time.point.move",
+        target: { id: "t3" },
+        payload: { parent_id: "sf2", after_id: "t2" },
+        base: { exists: true, id: "t3", parent_id: "sf3", after_id: null },
+      }),
+    ]);
+    mount({}, "idle", { work: WORK });
+
+    expect(await screen.findByText("上级")).toBeTruthy();
+    expect(screen.getByText("青绫案发")).toBeTruthy(); // 前：sf3
+    expect(screen.getByText("卷一 · 青绫")).toBeTruthy(); // 后：sf2
+    expect(screen.getByText("排在谁后面")).toBeTruthy();
+    expect(screen.getByText("（无）")).toBeTruthy(); // 前：本来排在最前
+    expect(screen.getByText("名册被点")).toBeTruthy(); // 后：t2
+
+    const block = itemBlock("上级");
+    expect(block).not.toContain("sf2");
+    expect(block).not.toContain("sf3");
+    expect(block).not.toContain("t2");
+  });
+
+  it("删一条时刻：只剩「整条 → 删除」，标题那一行被它吞掉", async () => {
+    // §8.4 规则 3 的前半句。同时摆「标题：甲 → 乙」和「整条：删除」是在说一件
+    // 自相矛盾的事。
+    stub([
+      item({
+        kind: "time.point.remove",
+        target: { id: "t4" },
+        payload: {},
+        base: { exists: true, id: "t4", title: "南市火后" },
+      }),
+    ]);
+    mount({}, "idle", { work: WORK });
+
+    expect(await screen.findByText("整条")).toBeTruthy();
+    expect(screen.getByText("南市火后")).toBeTruthy();
+    expect(screen.getByText("删除")).toBeTruthy();
+    expect(screen.queryByText("标题")).toBeNull();
+  });
+
+  it("卡片的在场区间：只动了「起于」，「止于」那一行就不出现", async () => {
+    stub([
+      item({
+        kind: "card.existence",
+        target: { kind: "concept", id: "k1" },
+        payload: { exists_from: "t3" },
+        base: { exists: true, kind: "concept", id: "k1", exists_from: null, exists_until: null },
+      }),
+    ]);
+    mount({}, "idle", {
+      work: { ...WORK, cardExistence: () => ({ existsFrom: null, existsUntil: null }) },
+    });
+
+    expect(await screen.findByText("起于")).toBeTruthy();
+    expect(screen.getByText("（无）")).toBeTruthy(); // 前：从头就在
+    expect(screen.getByText("青绫抵司")).toBeTruthy(); // 后：t3 翻成标题
+    expect(screen.queryByText("止于")).toBeNull();
+    expect(itemBlock("起于")).not.toContain("t3");
+  });
+
+  it("新增一条时刻：「前」那一侧摆的是「（无）」，不是一排空字符串", async () => {
+    // `time.point.add` 的「前」整条都是 `null`——它本来就还不存在。渲染成空字符串，
+    // 作者看见的是三行右半边悬空的字，左边什么都没有。
+    stub([
+      item({
+        kind: "time.point.add",
+        target: { parent_id: "sf4", after_id: null },
+        payload: { title: "卷二第一刻", description: "卷二从这里起头。" },
+        base: {},
+      }),
+    ]);
+    mount({}, "idle", { work: WORK });
+
+    expect(await screen.findByText("卷二第一刻")).toBeTruthy();
+    expect(screen.getByText("卷二 · 未名")).toBeTruthy();
+    expect(screen.getByText("卷二从这里起头。")).toBeTruthy();
+    expect(screen.getAllByText("（无）")).toHaveLength(3);
+
+    // `after_id` 本来是 `null`、现在还是 `null`：没变的字段一行都不出（§8.3）。
+    expect(screen.queryByText("排在谁后面")).toBeNull();
+  });
+
+  it("目标已经找不到：只摆「本来想改成什么样」，没有「前」那一侧、也没有「应用」", async () => {
+    // §8.8 末段：那条记录不在了，「它现在是什么样」就没有答案。编一份空的现值出来
+    // 凑对称，等于在屏幕上摆一条不存在的记录。
+    stub([
+      item({
+        kind: "time.point.rename",
+        target: { id: "t404" },
+        payload: { title: "改不到的新名" },
+        base: { exists: true, id: "t404", title: "曾经有过" },
+      }),
+    ]);
+    mount({}, "idle", { work: WORK });
+
+    expect(await screen.findByText("目标已经找不到")).toBeTruthy();
+    expect(screen.getByText("标题")).toBeTruthy();
+    expect(screen.getByText("改不到的新名")).toBeTruthy();
+
+    expect(screen.queryByText("→")).toBeNull();
+    expect(screen.queryByText("曾经有过")).toBeNull();
+    expect(screen.queryByRole("button", { name: "应用" })).toBeNull();
+    expect(screen.getByRole("button", { name: "放弃" })).toBeTruthy();
+  });
+
+  it("落点已经不在了：翻不出标题就把 id 原样摆着，不摆成「（无）」", async () => {
+    // 「查不到」和「这一头没有」是两件事。后者才是「（无）」；把前者也印成「（无）」,
+    // 屏幕上「落在顶层」和「落在一个已经没了的文件夹底下」就分不开了。
+    stub([
+      item({
+        kind: "time.point.add",
+        target: { parent_id: "sf404", after_id: null },
+        payload: { title: "孤悬一刻" },
+        base: {},
+      }),
+    ]);
+    mount({}, "idle", { work: WORK });
+
+    expect(await screen.findByText("目标已经找不到")).toBeTruthy();
+    expect(screen.getByText("孤悬一刻")).toBeTruthy();
+    expect(screen.getByText("sf404")).toBeTruthy();
+    expect(screen.queryByText("（无）")).toBeNull();
+    expect(screen.queryByRole("button", { name: "应用" })).toBeNull();
+  });
+
+  it("已经变过：让 agent 重出的那句话摆的是这几行字段现在的样子", async () => {
+    // 结构族走的是逐字段那一句，不是正文族那一句。递错分支，agent 收到的会是一段
+    // 空原文——而它长得完全像一句正常的话，屏幕上看不出来。
+    stub([
+      item({
+        kind: "time.point.rename",
+        target: { id: "t2" },
+        payload: { title: "点名那一夜" },
+        base: { exists: true, id: "t2", title: "被点名前" },
+      }),
+    ]);
+    const { seen } = mount({}, "idle", { work: WORK });
+
+    expect(await screen.findByText("已经变过 · 标题")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "让 agent 按新原文重出" }));
+
+    expect(seen.asked).toEqual([
+      "这一条我已经改过了，你那条提议按的是旧的。现在是：\n\n标题：名册被点\n\n请照现在的样子重新提一次。",
+    ]);
+  });
+});

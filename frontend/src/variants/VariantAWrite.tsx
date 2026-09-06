@@ -1147,6 +1147,48 @@ function ChangeListTab({
     };
   }, [planWork, nowTimeId]);
 
+  /**
+   * 「排在谁后面」换算成槽号。`time.point.add` 与 `time.point.move` 共用这一处
+   * ——**换算本身只有 `model.ts` 的 `positionAfter` 一份**，这里是它在采纳这条路
+   * 上的唯一调用点。
+   *
+   * **落点已经不在了怎么办：两条路里选了 (b)「这一条压根就不该是 `ready`」**，
+   * 而不是 (a)「作者按下采纳的那一刻看见一句话」。理由是这两处问的其实是同一个
+   * 谓词，而 (b) 那一头的门已经在了：
+   *
+   * - 判定那一层是 `changeList.ts` 的 `landingExists`：`parent_id` 那条还在，且
+   *   `after_id` 那条**真的在那一层**。`assessTimePointAdd` 与 `assessTimePointMove`
+   *   都拿它当门，过不去就判 `missing`，屏幕上是「目标已经找不到」，**采纳按钮
+   *   根本不亮**。
+   * - 这一层是 `positionAfter`：`after_id` 不在 `parent_id` 那组兄弟里就回 `null`。
+   *
+   * 两处读的还是**同一次渲染的同一棵 `planWork`**（上面那个 `work` 是它 `useMemo`
+   * 出来的，这个闭包也是它），所以「判成 `ready`」蕴含「算得出槽号」。选 (b) 是
+   * 因为 (a) 要到采纳的那一刻才说话，而作者早在按钮亮起之前就该被告知；更要紧的
+   * 是 (a) 会留着一条「按钮亮着、按下去没反应」的路，(b) 把那条路堵死。
+   *
+   * 那为什么还留这一句：`positionAfter` 的返回类型是 `number | null`，得收。
+   * **收的方式不是静默 `return`**——那正是「作者点了采纳，什么都没发生」：屏幕上
+   * 一个字不变，他只会以为自己没点中。这里抛。走到这一句就说明上面那条不变量断
+   * 了；断了的不变量要喊出来，不许闷声吞掉，也不许夹一个位置出来凑。`adoptTogether`
+   * 那一串会因此停在这一条上——方向是对的一侧：不变量既然断了，后面几条更不该照着
+   * 一棵已经读错了的树接着写。
+   *
+   * 咬住这条不变量的是 `agent/change-apply.test.tsx` 里那条
+   * 「判定说 ready，这一层就一定算得出槽号」：把 `landingExists` 那道门从
+   * `assessTimePointAdd` 里删掉，它就红。
+   */
+  const slotFor = (parentId: string | null, afterId: string | null): number => {
+    const slot = positionAfter(planWork.timeNodes, parentId, afterId);
+    if (slot === null) {
+      throw new Error(
+        `落点已经不在了（上级 ${parentId ?? "顶层"}、排在 ${afterId ?? "最前"} 后面）：` +
+          "判定那一层的 landingExists 本该先把这一条判成「目标已经找不到」。",
+      );
+    }
+    return slot;
+  };
+
   if (threadId === null) {
     // 和 `CollabThread` 那一格同一句话、同一个长相：两格钉的是同一个焦点，焦点没有
     // 的时候说两种话，作者会以为其中一格出了别的毛病。
@@ -1206,18 +1248,22 @@ function ChangeListTab({
           return;
         }
         if (apply.to === "timePointMove") {
-          const slot = positionAfter(planWork.timeNodes, apply.parentId, apply.afterId);
-          // 落点在判定的那一刻还在，采纳的这一刻没了。**不猜一个位置**——什么都不做，
-          // 这一条留在清单上，作者下次看到的是它对着新树重新判出来的那个样子。
-          if (slot === null) return;
-          session.relocateTimeNode(apply.id, apply.parentId, slot);
+          // 「落点还在不在」不在这一层判——见 `slotFor` 的注释：那道门在判定那一层，
+          // 这一层要么算得出槽号，要么不变量已经断了。
+          session.relocateTimeNode(
+            apply.id,
+            apply.parentId,
+            slotFor(apply.parentId, apply.afterId),
+          );
           return;
         }
-        const slot = positionAfter(planWork.timeNodes, apply.parentId, apply.afterId);
-        if (slot === null) return;
         // 新建再补内容：`insertTimeNode` 同步给回新 id（`session.tsx`），所以标题和
         // 描述能立刻写上去，不用等一轮往返。
-        const created = session.insertTimeNode("point", apply.parentId, slot);
+        const created = session.insertTimeNode(
+          "point",
+          apply.parentId,
+          slotFor(apply.parentId, apply.afterId),
+        );
         session.updateTimeNode(created, {
           title: apply.title,
           description: apply.description,
