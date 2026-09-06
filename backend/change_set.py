@@ -349,6 +349,24 @@ def proposal_base(package: str | Path, kind: str, target: Mapping[str, Any]) -> 
                        else version_at(work, card, str(at))["text"])
         return {"exists": True, "kind": actual_kind, "id": target.get("id"),
                 "description": description, "at": at}
+    if kind == "time.point.rename":
+        node = next((n for n in work.get("timeNodes", []) if n.get("id") == target.get("id")), None)
+        return {"exists": node is not None, "title": node.get("title") if node else None, "description": node.get("description") if node else None}
+    if kind == "time.point.move":
+        node = next((n for n in work.get("timeNodes", []) if n.get("id") == target.get("id")), None)
+        after = next((n for n in work.get("timeNodes", []) if n.get("id") == target.get("after_id")), None) if target.get("after_id") else None
+        return {"exists": node is not None, "parent_id": node.get("parentId") if node else None, "after_id": after.get("id") if after else None}
+    if kind == "time.point.remove":
+        node = next((n for n in work.get("timeNodes", []) if n.get("id") == target.get("id")), None)
+        return {"exists": node is not None, "title": node.get("title") if node else None}
+    if kind == "card.existence":
+        actual_kind, card = resolve_target(work, target.get("id"))
+        if actual_kind == "plan.node": raise InvalidTarget("card existence target must be a card")
+        return {"exists": True, "kind": actual_kind, "id": target.get("id"), "exists_from": card.get("existsFrom"), "exists_until": card.get("existsUntil")}
+    if kind == "time.point.add":
+        siblings = [n for n in work.get("timeNodes", []) if n.get("parentId") == target.get("parent_id")]
+        siblings.sort(key=lambda n: n.get("position", 0))
+        return {"siblings": [{"id": n.get("id"), "title": n.get("title", "")} for n in siblings]}
     if kind == "plan.node.body":
         actual_kind, node = resolve_target(work, target.get("id"))
         if actual_kind != "plan.node":

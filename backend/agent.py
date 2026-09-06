@@ -75,6 +75,8 @@ def _register_tools(target: Any) -> None:
     target.tool(read_material_tool, name="read_material")
     target.tool(propose_text_change_tool, name="propose_text_change")
     target.tool(propose_description_change_tool, name="propose_description_change")
+    for tool, name in ((propose_time_point_add_tool, "propose_time_point_add"), (propose_time_point_move_tool, "propose_time_point_move"), (propose_time_point_rename_tool, "propose_time_point_rename"), (propose_time_point_remove_tool, "propose_time_point_remove"), (propose_card_existence_tool, "propose_card_existence")):
+        target.tool(tool, name=name)
 
 
 def read_timeline_tool(
@@ -164,6 +166,36 @@ def propose_description_change_tool(
     except InvalidTarget as exc:
         result = {"error": "invalid_target", "message": str(exc)}
     return ctx.deps.call("propose_description_change", args, result)
+
+
+def propose_time_point_add_tool(ctx: RunContext[AgentDeps], parent_id: str | None, after_id: str | None, title: str, description: str | None = None, rationale: str = "") -> dict[str, Any]:
+    """提议新增时刻；parent_id 缺省为顶层，after_id 缺省为最前，只写入变更清单，不修改作品。"""
+    from .agent_tools import propose_time_point_add
+    return ctx.deps.call("propose_time_point_add", locals(), propose_time_point_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, parent_id, after_id, title, description, rationale))
+
+
+def propose_time_point_move_tool(ctx: RunContext[AgentDeps], id: str, parent_id: str | None, after_id: str | None, rationale: str) -> dict[str, Any]:
+    """提议移动时刻到指定父级和兄弟位置，只写入变更清单，不修改作品。"""
+    from .agent_tools import propose_time_point_move
+    return ctx.deps.call("propose_time_point_move", locals(), propose_time_point_move(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, parent_id, after_id, rationale))
+
+
+def propose_time_point_rename_tool(ctx: RunContext[AgentDeps], id: str, title: str | None = None, description: str | None = None, rationale: str = "") -> dict[str, Any]:
+    """提议修改时刻标题或描述，只写入变更清单，不修改作品。"""
+    from .agent_tools import propose_time_point_rename
+    return ctx.deps.call("propose_time_point_rename", locals(), propose_time_point_rename(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, title, description, rationale))
+
+
+def propose_time_point_remove_tool(ctx: RunContext[AgentDeps], id: str, rationale: str) -> dict[str, Any]:
+    """提议删除时刻，只写入变更清单，不修改作品。"""
+    from .agent_tools import propose_time_point_remove
+    return ctx.deps.call("propose_time_point_remove", locals(), propose_time_point_remove(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, rationale))
+
+
+def propose_card_existence_tool(ctx: RunContext[AgentDeps], id: str, exists_from: str | None = None, exists_until: str | None = None, rationale: str = "") -> dict[str, Any]:
+    """提议设置卡片存在时间范围，只写入变更清单，不修改作品。"""
+    from .agent_tools import propose_card_existence
+    return ctx.deps.call("propose_card_existence", locals(), propose_card_existence(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, exists_from, exists_until, rationale))
 
 
 def configured_model() -> Any | None:

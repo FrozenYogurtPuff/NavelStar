@@ -72,6 +72,16 @@ export function toolSummary(
       return proposeTextChangeSummary(args, lookupChapterName);
     case "propose_description_change":
       return proposeDescriptionChangeSummary(args, lookupTimePointTitle, lookupCardLabel);
+    case "propose_time_point_add":
+      return proposeTimePointAddSummary(args, lookupTimePointTitle);
+    case "propose_time_point_move":
+      return proposeTimePointMoveSummary(args, lookupTimePointTitle);
+    case "propose_time_point_rename":
+      return echoTimePointSummary(args, lookupTimePointTitle, "提议改时刻 · ");
+    case "propose_time_point_remove":
+      return echoTimePointSummary(args, lookupTimePointTitle, "提议删时刻 · ");
+    case "propose_card_existence":
+      return proposeCardExistenceSummary(args, lookupCardLabel);
     default:
       // 未登记的工具。**这一支永远只返回 null**——见文件头。
       return null;
@@ -263,6 +273,126 @@ function proposalTimePoint(args: Dict, lookupTimePointTitle: LookupTimePointTitl
   if (timePointId === null) return null;
   if (timePointId === ORIGIN_TIME_POINT_ID) return "初始";
   return timePointTitle(timePointId, lookupTimePointTitle);
+}
+
+/**
+ * 结构族那五个提议工具的句子，走的还是那条同一界线：说的是**这一笔提在哪儿**
+ * （定位），不是**它提成什么**（内容）。
+ *
+ * 这一族比 `propose_text_change` 更需要定位：作者一轮里可能连着看见「加时刻」
+ * 「挪时刻」「改时刻」三笔，句子里要是只有工具名，面板上就是三行一模一样的字——
+ * 那正是当初把两个 `propose_*` 从 `NO_SENTENCE_ON_PURPOSE` 上拿掉的理由。
+ *
+ * 新描述、理由、`exists_from` / `exists_until` 都是内容，不进这一行；它们由变更
+ * 清单那一格完整显示。这条界线由 `toolSummary.test.ts` 的 `PARAM_NOT_IN_SENTENCE`
+ * 钉住。
+ */
+
+/**
+ * 一个时刻 id 在句子里印成什么。
+ *
+ * `"origin"` 印「初始」——作者在时间轴上看见的就是那两个字，界面上冒出三个英文
+ * 字母只会让他去猜那是什么（同 `readTimelineSummary` / `proposalTimePoint`）。
+ * 别的走查表，换不到就**原样显示 id**（同 `chapterName` / `timePointTitle`）。
+ *
+ * 时刻 id 可能落在 `id`、`parent_id`、`after_id` 三个槽的任何一个上，三个槽的
+ * 规矩是同一条，所以只写这一份。
+ */
+function timePointLabel(timePointId: string, lookupTimePointTitle: LookupTimePointTitle): string {
+  if (timePointId === ORIGIN_TIME_POINT_ID) return "初始";
+  return timePointTitle(timePointId, lookupTimePointTitle);
+}
+
+/**
+ * `parent_id` / `after_id` 这两个**可缺省**的槽共用的形状：
+ *
+ * - 缺省或 `null` —— 那不是残缺的 args，是另一件事（挂在顶层 / 排在最前），
+ *   出 `whenAbsent` 那句话。同 `read_timeline` 的 `at`。
+ * - 是个非空字符串 —— 换标题，出 `whenPresent` 那句话。
+ * - 在场、但不是字符串或是空串 —— 返回 `null`，整句话跟着退回工具名。和别处
+ *   同一条规矩：退回「在顶层」等于替它说了一件不会发生的事——那一笔其实是提在
+ *   某个父时刻下、args 没存住。
+ *
+ * 两句话都非空，所以 `null` 只可能是最后那一种，不会和前两种混起来。
+ */
+function placementClause(
+  args: Dict,
+  key: string,
+  lookupTimePointTitle: LookupTimePointTitle,
+  whenAbsent: string,
+  whenPresent: (title: string) => string,
+): string | null {
+  const raw = args[key];
+  if (raw === null || raw === undefined) return whenAbsent;
+  const timePointId = requiredString(args, key);
+  if (timePointId === null) return null;
+  return whenPresent(timePointLabel(timePointId, lookupTimePointTitle));
+}
+
+/**
+ * 新加的那一刻还没有 id，所以定位靠的是 `title` 加上它挂在哪儿——`title` 缺了
+ * 这一句就没有主语，整句退回工具名。
+ */
+function proposeTimePointAddSummary(
+  args: Dict,
+  lookupTimePointTitle: LookupTimePointTitle,
+): string | null {
+  const title = requiredString(args, "title");
+  if (title === null) return null;
+  const under = placementClause(args, "parent_id", lookupTimePointTitle, "在顶层", (t) => `在「${t}」下`);
+  if (under === null) return null;
+  const after = placementClause(args, "after_id", lookupTimePointTitle, "排在最前", (t) => `排在「${t}」之后`);
+  if (after === null) return null;
+  return `提议加时刻 · ${title} · ${under} · ${after}`;
+}
+
+/**
+ * 挪的是已经存在的一刻，所以主语是**旧标题**（`id` 换来的），不是 `title`——这个
+ * 工具压根没有 `title` 参数。目的地那两句用「到」不用「在」：这一笔说的是往哪儿去。
+ */
+function proposeTimePointMoveSummary(
+  args: Dict,
+  lookupTimePointTitle: LookupTimePointTitle,
+): string | null {
+  const timePointId = requiredString(args, "id");
+  if (timePointId === null) return null;
+  const under = placementClause(args, "parent_id", lookupTimePointTitle, "到顶层", (t) => `到「${t}」下`);
+  if (under === null) return null;
+  const after = placementClause(args, "after_id", lookupTimePointTitle, "排在最前", (t) => `排在「${t}」之后`);
+  if (after === null) return null;
+  return `提议挪时刻 · ${timePointLabel(timePointId, lookupTimePointTitle)} · ${under} · ${after}`;
+}
+
+/**
+ * 改名和删除都只说**动的是哪一刻**：改成什么名字（`title` / `description`）是内容。
+ *
+ * 尤其是改名——印**新**名字会让面板和时间轴对不上：作者眼前的时间轴上还是旧名字
+ * （提议还没落地），摘要行却已经在说新的了，他找不到那一刻在哪儿。
+ */
+function echoTimePointSummary(
+  args: Dict,
+  lookupTimePointTitle: LookupTimePointTitle,
+  prefix: string,
+): string | null {
+  const timePointId = requiredString(args, "id");
+  if (timePointId === null) return null;
+  return `${prefix}${timePointLabel(timePointId, lookupTimePointTitle)}`;
+}
+
+/**
+ * 卡片在场区间。**按 id 反查，不按 kind 分支**——这个工具是按 id 寻址的，
+ * `LookupCardLabel` 那条规矩（查得到以查到的为准）在这里没有第二种情况可分。
+ *
+ * 区间本身（`exists_from` / `exists_until`）不进这一行：那是内容，而且是两个时刻
+ * id，印出来就是一行 id。变更清单那一格会把它完整显示。
+ */
+function proposeCardExistenceSummary(args: Dict, lookupCardLabel: LookupCardLabel): string | null {
+  const id = requiredString(args, "id");
+  if (id === null) return null;
+  // `label` 是空串按「查不到」算，同 `proposeDescriptionChangeSummary`：空串就是留空。
+  const looked = lookupCardLabel(id);
+  const label = looked !== null && looked.label !== "" ? looked.label : id;
+  return `提议改卡片在场区间 · ${label}`;
 }
 
 function echoSummary(args: Dict, key: string, prefix: string): string | null {

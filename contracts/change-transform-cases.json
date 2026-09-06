@@ -205,6 +205,15 @@
       }
     },
     {
+      "id": "cross-family/registered-structural-kind-is-not-text",
+      "why": "time.point.rename 现在已被结构族注册，但正文变换机仍不能把另一族的 kind 当成正文处理；这条专门守住两族边界。",
+      "kind": "time.point.rename",
+      "target": { "id": "t1" },
+      "payload": { "title": "新标题" },
+      "current": "旧正文",
+      "expected": { "skip": "unrecognised" }
+    },
+    {
       "id": "unknown-kind/is-never-guessed-as-text",
       "why": "没见过的 kind 一律 unrecognised。不 throw（一条认不出不该让整个视图白屏），也不默默当正文处理（猜成正文会写错东西）。这里原先借用的是 time.point.rename——它在波 C-2 里成了真 kind，再借就测不出「没见过」这件事了，所以换成一个两边都不会注册的假 kind。",
       "kind": "not.a.registered.kind",

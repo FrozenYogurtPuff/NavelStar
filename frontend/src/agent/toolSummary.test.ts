@@ -15,6 +15,18 @@ const timeLookup = (timePointId: string): string | null =>
 /** 一条还没加载出来的时间轴：什么都换不到。 */
 const noTimeLookup = (): string | null => null;
 /**
+ * 一条认得两个时刻的时间轴：`t1` 和 `t2`。
+ *
+ * 结构族那两句（加 / 挪）里「挂在谁下面」和「排在谁后面」是**两截不同的话**，
+ * 两截喂同一个标题的话，句子读起来是「在「雨夜之后」下 · 排在「雨夜之后」之后」，
+ * 断言照样过，可真红的时候那条报文没法读。
+ */
+const twoTimeLookup = (timePointId: string): string | null => {
+  if (timePointId === "t1") return "雨夜之后";
+  if (timePointId === "t2") return "灯塔熄灭";
+  return null;
+};
+/**
  * 反查得到的那棵作品树：一张概念卡 `k1`、一张关系卡 `r1`、一个计划节点 `n1`。
  *
  * **`n1` 是计划节点**这件事下面要用两次：一次是它自己那句话，一次是判据 7——
@@ -472,6 +484,286 @@ describe("工具摘要 · propose_description_change 的前缀由反查决定", 
   });
 });
 
+/**
+ * 结构族那五个提议工具。
+ *
+ * **这五个 describe 是直接用例，不能靠本文件最后那一节带出来。** 那一节遍历的是
+ * `contracts/agent-tools.json`，那份合同由后端生成——这五个工具落进合同之前，
+ * 「甲」「乙」根本看不见它们，只写在那边等于零覆盖。落进去之后那两条会接着咬，
+ * 但「句子长什么样」始终是这五个 describe 的事（同 `propose_text_change` 那一族）。
+ *
+ * 句子说的是**这一笔提在哪儿**（定位），不是**它提成什么**（内容）：新标题、新描述、
+ * 理由、在场区间的两端都不进这一行。这一族比正文提议更需要定位——作者一轮里可能
+ * 连着看见「加时刻」「挪时刻」「改时刻」三笔，后半句全空的话面板上就是三行一模
+ * 一样的字。那正是当初把两个 `propose_*` 从 `NO_SENTENCE_ON_PURPOSE` 上拿掉的理由，
+ * 所以这五个也一个都不许进那张表。
+ */
+describe("工具摘要 · propose_time_point_add 印的是「加在哪儿」", () => {
+  const propose = (extra: Record<string, unknown> = {}): string | null =>
+    toolSummary(
+      "propose_time_point_add",
+      { title: "新的一刻", description: "他终于回到灯塔", rationale: "前后对不上", ...extra },
+      lookup,
+      twoTimeLookup,
+      cardLookup,
+    );
+
+  it("新标题 + 挂在谁下面 + 排在谁后面 —— 一轮里三笔「加时刻」靠这两截才分得开", () => {
+    expect(propose({ parent_id: "t1", after_id: "t2" })).toBe(
+      "提议加时刻 · 新的一刻 · 在「雨夜之后」下 · 排在「灯塔熄灭」之后",
+    );
+  });
+
+  it("时刻标题换不到就原样显示 id —— 和 read_chapter / read_timeline 同一条规矩", () => {
+    // 「未知时刻」是一句比 id 信息量更少的话，而 id 至少还能被搜索。
+    expect(propose({ parent_id: "01J8ZC", after_id: "01J8ZD" })).toBe(
+      "提议加时刻 · 新的一刻 · 在「01J8ZC」下 · 排在「01J8ZD」之后",
+    );
+  });
+
+  it("parent_id 缺省或 null —— 那是「挂在顶层」，不是残缺的 args", () => {
+    expect(propose({ after_id: "t2" })).toBe("提议加时刻 · 新的一刻 · 在顶层 · 排在「灯塔熄灭」之后");
+    expect(propose({ parent_id: null, after_id: "t2" })).toBe(
+      "提议加时刻 · 新的一刻 · 在顶层 · 排在「灯塔熄灭」之后",
+    );
+  });
+
+  it("after_id 缺省或 null —— 那是「排在最前」，不是残缺的 args", () => {
+    expect(propose({ parent_id: "t1" })).toBe("提议加时刻 · 新的一刻 · 在「雨夜之后」下 · 排在最前");
+    expect(propose({ parent_id: "t1", after_id: null })).toBe(
+      "提议加时刻 · 新的一刻 · 在「雨夜之后」下 · 排在最前",
+    );
+    // 两个都缺省：顶层最前，一句话里两截缺省互不干扰。
+    expect(propose()).toBe("提议加时刻 · 新的一刻 · 在顶层 · 排在最前");
+  });
+
+  it("origin 落在 parent_id 上是「初始」，不是三个英文字母", () => {
+    expect(propose({ parent_id: "origin", after_id: "origin" })).toBe(
+      "提议加时刻 · 新的一刻 · 在「初始」下 · 排在「初始」之后",
+    );
+  });
+
+  it("title 缺了、不是字符串、是空串 —— 只留工具名", () => {
+    // 新加的那一刻还没有 id，`title` 就是这句话的主语；主语没了印「提议加时刻 · 」
+    // 和编一句话一样是假装知道。
+    for (const title of [undefined, null, "", 7, ["新的一刻"], {}]) {
+      expect(
+        toolSummary(
+          "propose_time_point_add",
+          { title, parent_id: "t1", after_id: "t2", rationale: "y" },
+          lookup,
+          twoTimeLookup,
+          cardLookup,
+        ),
+      ).toBeNull();
+    }
+  });
+
+  it("parent_id / after_id 在场但不成形 —— 只留工具名，不退回「顶层」「最前」", () => {
+    // 退回「在顶层」等于替它说了一件不会发生的事：这一笔其实是提在某个父时刻下、
+    // args 没存住。同 propose_description_change 的 at 那一条。
+    for (const bad of [7, true, [], {}, ""]) {
+      expect(propose({ parent_id: bad, after_id: "t2" })).toBeNull();
+      expect(propose({ parent_id: "t1", after_id: bad })).toBeNull();
+    }
+  });
+
+  it("提的**内容**不进这一行 —— 新描述和理由都不出现", () => {
+    const summary = propose({ parent_id: "t1", after_id: "t2" });
+    expect(summary).not.toContain("他终于回到灯塔");
+    expect(summary).not.toContain("前后对不上");
+  });
+});
+
+describe("工具摘要 · propose_time_point_move 印的是「从哪儿挪到哪儿」", () => {
+  const propose = (extra: Record<string, unknown> = {}): string | null =>
+    toolSummary(
+      "propose_time_point_move",
+      { id: "t1", rationale: "顺序反了", ...extra },
+      lookup,
+      twoTimeLookup,
+      cardLookup,
+    );
+
+  it("挪的是已经存在的一刻 —— 主语是它的**旧标题**", () => {
+    // 这个工具压根没有 `title` 参数：它不改名，只改位置。
+    expect(propose({ parent_id: "t2", after_id: "origin" })).toBe(
+      "提议挪时刻 · 雨夜之后 · 到「灯塔熄灭」下 · 排在「初始」之后",
+    );
+  });
+
+  it("三个槽的标题换不到都原样显示 id", () => {
+    expect(propose({ id: "01J8ZC", parent_id: "01J8ZD", after_id: "01J8ZE" })).toBe(
+      "提议挪时刻 · 01J8ZC · 到「01J8ZD」下 · 排在「01J8ZE」之后",
+    );
+  });
+
+  it("parent_id / after_id 缺省 —— 挪到顶层、排在最前", () => {
+    expect(propose()).toBe("提议挪时刻 · 雨夜之后 · 到顶层 · 排在最前");
+    expect(propose({ parent_id: null, after_id: null })).toBe(
+      "提议挪时刻 · 雨夜之后 · 到顶层 · 排在最前",
+    );
+    expect(propose({ after_id: "t2" })).toBe("提议挪时刻 · 雨夜之后 · 到顶层 · 排在「灯塔熄灭」之后");
+    expect(propose({ parent_id: "t2" })).toBe("提议挪时刻 · 雨夜之后 · 到「灯塔熄灭」下 · 排在最前");
+  });
+
+  it("id 缺了、不是字符串、是空串 —— 只留工具名", () => {
+    for (const id of [undefined, null, "", 7, ["t1"], {}]) {
+      expect(propose({ id })).toBeNull();
+    }
+  });
+
+  it("parent_id / after_id 在场但不成形 —— 只留工具名", () => {
+    for (const bad of [7, true, [], {}, ""]) {
+      expect(propose({ parent_id: bad })).toBeNull();
+      expect(propose({ after_id: bad })).toBeNull();
+    }
+  });
+
+  it("真实时刻 id 撞不上 origin —— 靠的是字母表，不是运气", () => {
+    // ULID 的字母表是 Crockford base32（`ids.ts`），全大写。大写的 ORIGIN 是一个
+    // 合法形状的 id，它必须走查表那一支。
+    expect(propose({ id: "ORIGIN", parent_id: "ORIGIN" })).toBe(
+      "提议挪时刻 · ORIGIN · 到「ORIGIN」下 · 排在最前",
+    );
+  });
+
+  it("提的**理由**不进这一行", () => {
+    expect(propose({ parent_id: "t2" })).not.toContain("顺序反了");
+  });
+});
+
+describe("工具摘要 · propose_time_point_rename 印的是「改哪一刻」", () => {
+  const propose = (extra: Record<string, unknown> = {}): string | null =>
+    toolSummary(
+      "propose_time_point_rename",
+      { id: "t1", title: "灯塔重燃之夜", description: "他终于回到灯塔", rationale: "名字太含糊", ...extra },
+      lookup,
+      timeLookup,
+      cardLookup,
+    );
+
+  it("印的是**旧**标题 —— 新名字进不了这一行", () => {
+    // 印新名字会让面板和时间轴对不上：提议还没落地，作者眼前的时间轴上还是旧名字，
+    // 摘要行却已经在说新的，他找不到那一刻在哪儿。
+    const summary = propose();
+    expect(summary).toBe("提议改时刻 · 雨夜之后");
+    expect(summary).not.toContain("灯塔重燃之夜");
+    expect(summary).not.toContain("他终于回到灯塔");
+    expect(summary).not.toContain("名字太含糊");
+  });
+
+  it("旧标题换不到就原样显示 id", () => {
+    expect(propose({ id: "01J8ZC" })).toBe("提议改时刻 · 01J8ZC");
+  });
+
+  it("origin 是「初始」", () => {
+    expect(propose({ id: "origin" })).toBe("提议改时刻 · 初始");
+  });
+
+  it("id 缺了、不是字符串、是空串 —— 只留工具名", () => {
+    for (const id of [undefined, null, "", 7, ["t1"], {}]) {
+      expect(propose({ id })).toBeNull();
+    }
+  });
+});
+
+describe("工具摘要 · propose_time_point_remove 印的是「删哪一刻」", () => {
+  const propose = (extra: Record<string, unknown> = {}): string | null =>
+    toolSummary(
+      "propose_time_point_remove",
+      { id: "t1", rationale: "这一刻是多余的", ...extra },
+      lookup,
+      timeLookup,
+      cardLookup,
+    );
+
+  it("印被删那一刻的标题 —— 删和改是两句不同的话", () => {
+    const summary = propose();
+    expect(summary).toBe("提议删时刻 · 雨夜之后");
+    // 「删」和「改」共用一条实现，前缀要是串了，作者看见的是一笔性质完全不同的提议。
+    expect(summary).not.toContain("提议改时刻");
+    expect(summary).not.toContain("这一刻是多余的");
+  });
+
+  it("标题换不到就原样显示 id", () => {
+    expect(propose({ id: "01J8ZC" })).toBe("提议删时刻 · 01J8ZC");
+  });
+
+  it("origin 是「初始」", () => {
+    expect(propose({ id: "origin" })).toBe("提议删时刻 · 初始");
+  });
+
+  it("id 缺了、不是字符串、是空串 —— 只留工具名", () => {
+    for (const id of [undefined, null, "", 7, ["t1"], {}]) {
+      expect(propose({ id })).toBeNull();
+    }
+  });
+});
+
+describe("工具摘要 · propose_card_existence 印的是「改哪张卡的在场区间」", () => {
+  const propose = (extra: Record<string, unknown> = {}): string | null =>
+    toolSummary(
+      "propose_card_existence",
+      { id: "k1", exists_from: "t1", exists_until: "t2", rationale: "他第三章才出场", ...extra },
+      lookup,
+      timeLookup,
+      cardLookup,
+    );
+
+  it("卡名由 id 反查而来 —— 概念卡", () => {
+    expect(propose()).toBe("提议改卡片在场区间 · 沈砚");
+  });
+
+  it("关系卡印的是「沈砚 →怀疑→ 程录事」那个形状", () => {
+    // 关系卡没有标题，这一串由反查那一侧给过来——摘要这一层不认识 `Work`，
+    // 也就不可能在这里重写一份、让同一张卡在两处叫两个名字。
+    expect(propose({ id: "r1" })).toBe("提议改卡片在场区间 · 沈砚 →怀疑→ 程录事");
+  });
+
+  it("**不按 kind 分支** —— 这个工具是按 id 寻址的，一句话管所有卡", () => {
+    // 反查回来的是个计划节点也照样是这一句：分支只会凭空多出一个说法，而后端那一侧
+    // 根本没有第二种在场区间。
+    expect(propose({ id: "n1" })).toBe("提议改卡片在场区间 · 第三幕转折");
+  });
+
+  it("反查不到就原样显示 id，不写「未知卡片」", () => {
+    expect(propose({ id: "01J8ZC" })).toBe("提议改卡片在场区间 · 01J8ZC");
+    expect(
+      toolSummary(
+        "propose_card_existence",
+        { id: "k1", exists_from: "t1", rationale: "y" },
+        lookup,
+        timeLookup,
+        noCardLookup,
+      ),
+    ).toBe("提议改卡片在场区间 · k1");
+    // 反查回来的 label 是空串也按「查不到」算：空串就是留空。
+    expect(
+      toolSummary(
+        "propose_card_existence",
+        { id: "k1", exists_from: "t1", rationale: "y" },
+        lookup,
+        timeLookup,
+        () => ({ kind: "concept", label: "" }),
+      ),
+    ).toBe("提议改卡片在场区间 · k1");
+  });
+
+  it("id 缺了、不是字符串、是空串 —— 只留工具名", () => {
+    for (const id of [undefined, null, "", 7, ["k1"], {}]) {
+      expect(propose({ id })).toBeNull();
+    }
+  });
+
+  it("区间的两端不进这一行 —— 那是内容，而且印出来就是两行 id", () => {
+    const summary = propose();
+    expect(summary).not.toContain("t1");
+    expect(summary).not.toContain("t2");
+    expect(summary).not.toContain("他第三章才出场");
+  });
+});
+
 describe("工具摘要 · 判据 6 · 未登记的工具不编话", () => {
   it("未登记的工具名返回 null，不抛异常", () => {
     // 给未登记那一支加任何一句兜底文案（「调用了工具」之类），这一条就红。
@@ -574,6 +866,37 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
       new_description: "同 propose_text_change 的 new_text：新描述是内容，不是定位。",
       rationale: "同上。",
     },
+    propose_time_point_add: {
+      description:
+        "同 propose_text_change 的 new_text：新时刻的描述是内容，不是定位。" +
+        "标题留在句子里、描述不留，是因为标题短、而且它是这个新时刻**唯一的身份**" +
+        "（它还没有 id），描述则和别处的长文一样归变更清单。",
+      rationale: "理由是内容，不是定位。和另外四个结构工具同一条。",
+    },
+    propose_time_point_move: {
+      rationale:
+        "同上。挪动这一笔的定位是「哪个时刻、挪到谁下面、排在谁后面」，理由不参与定位。",
+    },
+    propose_time_point_rename: {
+      title:
+        "**和 propose_time_point_add 的 title 相反，这一条是故意的。** 改名这一笔的" +
+        "定位由 id 单独说完了（一个时刻就是一处，没有更细的落点）；「改成什么名字」" +
+        "是内容，和 propose_description_change 的 new_description 同一类。" +
+        "add 那边的 title 之所以进句子，是因为那时还没有 id，标题是它唯一的身份。",
+      description: "同 title：改成什么描述是内容。而且描述往往是整段话。",
+      rationale: "同上。",
+    },
+    propose_time_point_remove: {
+      rationale: "同上。删除这一笔的定位就是 id 本身。",
+    },
+    propose_card_existence: {
+      exists_from:
+        "在场区间**改成什么**是内容，由变更清单显示；摘要行只说这一笔落在哪张卡上。" +
+        "这里和 propose_description_change 的 `at` 不一样，别照搬：那个 `at` 是" +
+        "「在改哪一刻的版本」，是定位；这两个是新值本身。",
+      exists_until: "同 exists_from，是同一条规则的另一头。",
+      rationale: "同上。",
+    },
   };
 
   /**
@@ -593,6 +916,17 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     paragraph_start: [3, 4],
     paragraph_end: [9, 10],
     at: ["t1", "t2"],
+    // 结构族那五个工具的槽。**三个时刻槽故意给三组互不相同的值**：给同一组的话，
+    // `propose_time_point_move` 的完整句子会是「提议挪时刻 · 雨夜之后 · 到「雨夜
+    // 之后」下 · 排在「雨夜之后」之后」——两道探针照样咬得住（拿掉和换值都仍然
+    // 让句子变），可真红的时候那条报文没法读。
+    //
+    // 上面那棵夹具时间轴只认得 `t1`，`t2` / `t3` 一律原样显示 id——**那正是「换不到
+    // 就原样显示 id」这条规矩本身**，不是夹具缺了东西，别去补。
+    id: ["t1", "t2"],
+    parent_id: ["t2", "t3"],
+    after_id: ["t3", "t1"],
+    title: ["新的一刻", "另起一刻"],
     // 缺省那个 `"—"` 不是 dict，`propose_description_change` 拿到它就说不出话——
     // 而那会红在「乙」上，报成「合同里有、前端说不出话」。那是夹具的毛病，不是
     // 代码的。喂两条**在上面那棵夹具作品树里反查得到**的 target，而且两条的标签

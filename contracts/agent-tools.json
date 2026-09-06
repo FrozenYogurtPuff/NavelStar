@@ -31,5 +31,34 @@
     "new_description",
     "rationale",
     "at"
+  ],
+  "propose_time_point_add": [
+    "parent_id",
+    "after_id",
+    "title",
+    "description",
+    "rationale"
+  ],
+  "propose_time_point_move": [
+    "id",
+    "parent_id",
+    "after_id",
+    "rationale"
+  ],
+  "propose_time_point_rename": [
+    "id",
+    "title",
+    "description",
+    "rationale"
+  ],
+  "propose_time_point_remove": [
+    "id",
+    "rationale"
+  ],
+  "propose_card_existence": [
+    "id",
+    "exists_from",
+    "exists_until",
+    "rationale"
   ]
 }

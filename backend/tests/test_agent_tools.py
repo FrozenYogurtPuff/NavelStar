@@ -97,7 +97,7 @@ def test_merged_view_preserves_transform_skip_reasons(seeded) -> None:
     append_item(seeded, thread_id="skip", round_id="ambiguous", kind="text.replace",
                 target={"chapter_id": "c3", "anchor": "沈砚"}, payload={"text": "X"},
                 rationale="b", base={})
-    append_item(seeded, thread_id="skip", round_id="unknown", kind="time.point.rename",
+    append_item(seeded, thread_id="skip", round_id="unknown", kind="not.a.registered.kind",
                 target={"time_id": "t1"}, payload={"title": "X"}, rationale="c", base={})
     result = read_chapter(load_work(seeded), "c1", None, package=str(seeded), thread_id="skip")
     assert [item["reason"] for item in result["view"]["skipped"]] == [

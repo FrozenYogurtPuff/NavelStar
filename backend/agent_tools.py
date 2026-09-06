@@ -19,6 +19,7 @@ from .change_set import (
     resolve_target,
 )
 from .change_transform import TransformSkip, transform
+from .structural_change import merge as merge_structural
 from .projection import _time_nodes, point_rank, point_ranks, project, standing_at, version_at
 from .storage import load_work
 
@@ -228,6 +229,29 @@ def _items(work: Mapping[str, Any], key: str) -> list[Mapping[str, Any]]:
     return list(work.get(key, []))
 
 
+def _merge_structural_into_work(work: dict[str, Any], item: Mapping[str, Any]) -> dict[str, Any] | TransformSkip:
+    kind = str(item["kind"])
+    target = item["target"]
+    payload = item["payload"]
+    if kind == "time.point.add":
+        if "after_id" not in target or not isinstance(payload.get("title"), str) or not payload.get("title"):
+            return TransformSkip("unrecognised")
+        node = {"id": payload.get("id", item["id"]), "title": payload["title"], "description": payload.get("description", ""), "parentId": target.get("parent_id"), "position": 0}
+        work.setdefault("timeNodes", []).append(node)
+        return work
+    if kind in {"time.point.rename", "time.point.move", "time.point.remove"}:
+        node = next((n for n in work.get("timeNodes", []) if n.get("id") == target.get("id")), None)
+        if node is None or node.get("removed") is True: return TransformSkip("missing")
+        before = {"title": node.get("title", ""), "description": node.get("description", ""), "parent_id": node.get("parentId"), "after_id": None}
+        merged = merge_structural(kind, target, payload, before)
+        if "skip" in merged: return TransformSkip(str(merged["skip"]))
+        if kind == "time.point.rename": node.update({k: v for k, v in merged.items() if k in {"title", "description"}})
+        elif kind == "time.point.move": node.update({"parentId": merged.get("parent_id"), "after_id": merged.get("after_id")})
+        else: node["removed"] = True
+        return work
+    return work
+
+
 def _merged_work(
     work: Mapping[str, Any], package: str | None, thread_id: str | None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -252,7 +276,7 @@ def _merged_work(
         outcome: str | TransformSkip | None = None
         skip_detail: str | None = None
         kind = item["kind"]
-        supported = {"text.replace", "text.insert", "plan.node.body", "card.description"}
+        supported = {"text.replace", "text.insert", "plan.node.body", "card.description", "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence"}
         if kind not in supported:
             outcome = TransformSkip("unrecognised")
             skip_detail = f"这条提议的 kind（{kind}）我不认识"
@@ -291,6 +315,13 @@ def _merged_work(
                     card = concept if concept is not None else relation
                     assert card is not None
                     current = str(card.get("description", ""))
+        if kind in {"time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence"}:
+            structural = _merge_structural_into_work(result, item)
+            if isinstance(structural, TransformSkip):
+                outcome = structural
+            else:
+                result = structural
+                outcome = "__structural_applied__"
         if kind in supported and outcome is None:
             outcome = TransformSkip("missing") if current is None else transform(
                 kind, target, item["payload"], current,
@@ -299,6 +330,9 @@ def _merged_work(
             view["skipped"].append({"item_id": item["id"], "position": item["position"],
                                     "kind": kind, "reason": outcome.reason,
                                     "detail": skip_detail or _skip_detail(kind, outcome.reason, target, item["payload"], current)})
+            continue
+        if outcome == "__structural_applied__":
+            view["applied"].append({"item_id": item["id"], "position": item["position"], "kind": kind, "summary": f"已叠加第 {item['position'] + 1} 条提议"})
             continue
         if kind.startswith("text.") and chapter is not None:
             chapter["text"] = outcome
@@ -639,6 +673,34 @@ def propose_text_change(
         base=proposal_base(package, kind, {"chapter_id": chapter_id}),
     )
     return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
+def _append_structural(package: str, thread_id: str, round_id: str, kind: str, target: dict[str, Any], payload: dict[str, Any], rationale: str) -> dict[str, Any]:
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind=kind, target=target, payload=payload, rationale=rationale, base=proposal_base(package, kind, target))
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
+def propose_time_point_add(package: str, thread_id: str, round_id: str, parent_id: str | None, after_id: str | None, title: str, description: str | None, rationale: str) -> dict[str, Any]:
+    from ulid import ULID
+    return _append_structural(package, thread_id, round_id, "time.point.add", {"parent_id": parent_id, "after_id": after_id}, {"id": str(ULID()), "title": title, "description": description or ""}, rationale)
+
+
+def propose_time_point_move(package: str, thread_id: str, round_id: str, id: str, parent_id: str | None, after_id: str | None, rationale: str) -> dict[str, Any]:
+    return _append_structural(package, thread_id, round_id, "time.point.move", {"id": id}, {"parent_id": parent_id, "after_id": after_id}, rationale)
+
+
+def propose_time_point_rename(package: str, thread_id: str, round_id: str, id: str, title: str | None, description: str | None, rationale: str) -> dict[str, Any]:
+    if title is None and description is None: raise InvalidTarget("这一次调用什么都没改，是不是漏填了")
+    return _append_structural(package, thread_id, round_id, "time.point.rename", {"id": id}, {k: v for k, v in (("title", title), ("description", description)) if v is not None}, rationale)
+
+
+def propose_time_point_remove(package: str, thread_id: str, round_id: str, id: str, rationale: str) -> dict[str, Any]:
+    return _append_structural(package, thread_id, round_id, "time.point.remove", {"id": id}, {}, rationale)
+
+
+def propose_card_existence(package: str, thread_id: str, round_id: str, id: str, exists_from: str | None, exists_until: str | None, rationale: str) -> dict[str, Any]:
+    if exists_from is None and exists_until is None: raise InvalidTarget("这一次调用什么都没改，是不是漏填了")
+    return _append_structural(package, thread_id, round_id, "card.existence", {"id": id}, {k: v for k, v in (("exists_from", exists_from), ("exists_until", exists_until)) if v is not None}, rationale)
 
 
 def propose_description_change(
