@@ -77,23 +77,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/settings/provider/active": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Put Active Provider */
-        put: operations["put_active_provider_settings_provider_active_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/settings/provider/profiles/{profile_id}": {
         parameters: {
             query?: never;
@@ -106,6 +89,24 @@ export interface paths {
         post?: never;
         /** Delete Provider Profile */
         delete: operations["delete_provider_profile_settings_provider_profiles__profile_id__delete"];
+        options?: never;
+        head?: never;
+        /** Rename Provider Profile */
+        patch: operations["rename_provider_profile_settings_provider_profiles__profile_id__patch"];
+        trace?: never;
+    };
+    "/settings/provider/active": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Active Provider */
+        put: operations["put_active_provider_settings_provider_active_put"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -159,6 +160,23 @@ export interface paths {
          * @description Dispatch an AG-UI request using server-owned conversation history.
          */
         post: operations["post_agent_chat_agent_chat_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Agent Threads */
+        get: operations["list_agent_threads_agent_threads_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -938,6 +956,23 @@ export interface components {
             /** Rounds */
             rounds: components["schemas"]["AgentRound"][];
         };
+        /** AgentThreadSummary */
+        AgentThreadSummary: {
+            /** Threadid */
+            threadId: string;
+            /** Focus */
+            focus: {
+                [key: string]: unknown;
+            };
+            /** Createdat */
+            createdAt: string;
+            /** Updatedat */
+            updatedAt: string;
+            /** Roundcount */
+            roundCount: number;
+            /** Firstmessage */
+            firstMessage: string | null;
+        };
         /** AgentToolCall */
         AgentToolCall: {
             /** Name */
@@ -1476,6 +1511,11 @@ export interface components {
             /** Reason */
             reason?: string | null;
         };
+        /** ProviderProfileRenameBody */
+        ProviderProfileRenameBody: {
+            /** Name */
+            name: string;
+        };
         /** ProviderProfileView */
         ProviderProfileView: {
             /** Id */
@@ -1925,16 +1965,49 @@ export interface operations {
             };
         };
     };
-    put_active_provider_settings_provider_active_put: {
+    delete_provider_profile_settings_provider_profiles__profile_id__delete: {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileDeletedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_provider_profile_settings_provider_profiles__profile_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ActiveProfileBody"];
+                "application/json": components["schemas"]["ProviderProfileRenameBody"];
             };
         };
         responses: {
@@ -1958,16 +2031,18 @@ export interface operations {
             };
         };
     };
-    delete_provider_profile_settings_provider_profiles__profile_id__delete: {
+    put_active_provider_settings_provider_active_put: {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                profile_id: string;
-            };
+            path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ActiveProfileBody"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -1975,7 +2050,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProfileDeletedResponse"];
+                    "application/json": components["schemas"]["SettingsSavedResponse"];
                 };
             };
             /** @description Validation Error */
@@ -2075,6 +2150,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_agent_threads_agent_threads_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentThreadSummary"][];
                 };
             };
             /** @description Validation Error */
