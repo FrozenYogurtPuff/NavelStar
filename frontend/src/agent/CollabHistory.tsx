@@ -9,6 +9,7 @@ import {
   type ThreadSummary,
 } from "./transport";
 import type {
+  LookupBeatTitle,
   LookupCardLabel,
   LookupChapterName,
   LookupTimePointTitle,
@@ -51,6 +52,7 @@ export type CollabHistoryProps = {
   lookupChapterName: LookupChapterName;
   lookupTimePointTitle: LookupTimePointTitle;
   lookupCardLabel: LookupCardLabel;
+  lookupBeatTitle: LookupBeatTitle;
   /** 切到那一章去接着说。调用方负责走现有的换章路径，并收起这一片。 */
   onGoToChapter: (chapterId: string) => void;
   /** 点「当前」那一条：收起历史，回到活的那一格。 */
@@ -101,6 +103,7 @@ export function CollabHistory({
   lookupChapterName,
   lookupTimePointTitle,
   lookupCardLabel,
+  lookupBeatTitle,
   onGoToChapter,
   onBackToLive,
 }: CollabHistoryProps) {
@@ -133,7 +136,7 @@ export function CollabHistory({
   if (list.threads.length === 0) {
     return (
       <p className="text-[12px] leading-5 text-[#a0958a]">
-        这本书还没有过协作脉络。在下面写下想问的，第一条就从这一章开始。
+        这本书还没有过协作记录。在下面写下想问的，第一条就从这一章开始。
       </p>
     );
   }
@@ -187,6 +190,7 @@ export function CollabHistory({
                 lookupChapterName={lookupChapterName}
                 lookupTimePointTitle={lookupTimePointTitle}
                 lookupCardLabel={lookupCardLabel}
+                lookupBeatTitle={lookupBeatTitle}
                 onGoToChapter={onGoToChapter}
               />
             )}
@@ -212,6 +216,7 @@ function ReadOnlyThread({
   lookupChapterName,
   lookupTimePointTitle,
   lookupCardLabel,
+  lookupBeatTitle,
   onGoToChapter,
 }: {
   threadId: string;
@@ -219,6 +224,7 @@ function ReadOnlyThread({
   lookupChapterName: LookupChapterName;
   lookupTimePointTitle: LookupTimePointTitle;
   lookupCardLabel: LookupCardLabel;
+  lookupBeatTitle: LookupBeatTitle;
   onGoToChapter: (chapterId: string) => void;
 }) {
   const [stored, setStored] = useState<StoredThread | null>(null);
@@ -238,7 +244,7 @@ function ReadOnlyThread({
 
   return (
     <section
-      aria-label="只读的协作脉络"
+      aria-label="只读的协作记录"
       className="space-y-3 border-t border-[#efe9e0] px-3 py-3"
     >
       {stored === null && (
@@ -262,6 +268,7 @@ function ReadOnlyThread({
           lookupChapterName={lookupChapterName}
           lookupTimePointTitle={lookupTimePointTitle}
           lookupCardLabel={lookupCardLabel}
+          lookupBeatTitle={lookupBeatTitle}
         />
       ))}
       {switchTo === null ? (

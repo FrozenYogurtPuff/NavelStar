@@ -151,6 +151,7 @@ function renderBoth() {
         lookupChapterName={() => null}
         lookupTimePointTitle={() => null}
         lookupCardLabel={() => null}
+        lookupBeatTitle={() => null}
         onFlushWrites={() => {}}
       />
     </div>,

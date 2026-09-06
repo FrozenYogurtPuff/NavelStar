@@ -993,6 +993,17 @@ function CollabTab({
     (chapterId: string) => chapters.find((item) => item.id === chapterId)?.title ?? null,
     [chapters],
   );
+  // 工具摘要里的 `{节拍标题}`。上面那三段话——查已加载的树、显示的是「现在」的
+  // 名字、`useCallback` 图的是身份稳定——一字不差地也管这一个。
+  //
+  // 节拍挂在章上，所以要摊平了找：`read_context_list` 的焦点在合同里是一对
+  // `chapter_id` / `beat_id`，摘要那一侧只拿得到光秃秃一个 `beat_id`，不知道它是
+  // 哪一章的。全书节拍 id 本来就唯一（`ids.ts`），摊平找不会撞。
+  const lookupBeatTitle = useCallback(
+    (beatId: string) =>
+      chapters.flatMap((item) => item.beats).find((beat) => beat.id === beatId)?.title ?? null,
+    [chapters],
+  );
   // 工具摘要里的 `{时刻标题}`。上面那三段话——查已加载的树、显示的是「现在」的
   // 名字、`useCallback` 图的是身份稳定——一字不差地也管这一个。
   //
@@ -1057,6 +1068,7 @@ function CollabTab({
           lookupChapterName={lookupChapterName}
           lookupTimePointTitle={lookupTimePointTitle}
           lookupCardLabel={lookupCardLabel}
+          lookupBeatTitle={lookupBeatTitle}
           onGoToChapter={(chapterId) => {
             // **走的是作者自己换章那条路**，不是另开一条「打开这条 thread 并允许
             // 发送」。结构树里那颗章按钮做的就是这三件事（`setChapterId` 通到
@@ -1083,6 +1095,7 @@ function CollabTab({
           lookupChapterName={lookupChapterName}
           lookupTimePointTitle={lookupTimePointTitle}
           lookupCardLabel={lookupCardLabel}
+          lookupBeatTitle={lookupBeatTitle}
           onFlushWrites={() => {
             // 两处待写入各有各的防抖：卡片正文压在写入队列里，资料压在自己的待发
             // 表里。工具读的是作品包，两边都得先发。

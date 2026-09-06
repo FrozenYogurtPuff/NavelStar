@@ -22,6 +22,15 @@
 /** 拿 `chapter_id` 到已加载的作品树里换章节名；换不到给 `null`。 */
 export type LookupChapterName = (chapterId: string) => string | null;
 
+/**
+ * 拿 `beat_id` 到已加载的作品树里换节拍标题；换不到给 `null`。
+ *
+ * 节拍是章的下一级（`types.ts` 的 `Beat`）。`read_context_list` 的焦点在合同里是
+ * **摊平的一对** `chapter_id` / `beat_id`（`NarrativePoint`，`beatId: null` 就是
+ * 章级焦点），所以这一个总是和 `lookupChapterName` 一起用。
+ */
+export type LookupBeatTitle = (beatId: string) => string | null;
+
 /** 拿时刻 id 到已加载的时间轴里换标题；换不到给 `null`。 */
 export type LookupTimePointTitle = (timePointId: string) => string | null;
 
@@ -41,10 +50,15 @@ export type LookupCardLabel = (
 ) => { kind: "concept" | "relation" | "plan.node"; label: string } | null;
 
 /**
- * 三个查表都是**必填**参数，没有缺省值。
+ * 四个查表都是**必填**参数，没有缺省值。
  *
  * 给缺省值（`() => null` 之类）会让「上面某一层忘了接线」这件事悄无声息：句子照样
  * 出得来，只是从此永远印 id。少一个参数编译不过，比印了半年 id 才被发现便宜。
+ *
+ * `lookupBeatTitle` 排在**最后**，不挨着 `lookupChapterName`——虽然那两个语义上是
+ * 一对。理由是类型：四个里有三个的类型一模一样（`(id: string) => string | null`），
+ * 插在中间的话，调用处顺序传反了**编译器一声不吭**，句子照样出得来，只是章名和
+ * 节拍名对调。加在末尾，原来那五个参数一个都不动，没有传反的余地。
  */
 export function toolSummary(
   name: string,
@@ -52,6 +66,7 @@ export function toolSummary(
   lookupChapterName: LookupChapterName,
   lookupTimePointTitle: LookupTimePointTitle,
   lookupCardLabel: LookupCardLabel,
+  lookupBeatTitle: LookupBeatTitle,
 ): string | null {
   if (!isDict(args)) return null;
 
@@ -68,6 +83,15 @@ export function toolSummary(
       return echoSummary(args, "title_or_id", "读取资料卡 · ");
     case "read_timeline":
       return readTimelineSummary(args, lookupTimePointTitle);
+    case "read_card_versions":
+      return readCardVersionsSummary(args);
+    case "read_context_list":
+      return readContextListSummary(
+        args,
+        lookupChapterName,
+        lookupBeatTitle,
+        lookupTimePointTitle,
+      );
     case "propose_text_change":
       return proposeTextChangeSummary(args, lookupChapterName);
     case "propose_description_change":
@@ -171,6 +195,114 @@ function readTimelineSummary(args: Dict, lookupTimePointTitle: LookupTimePointTi
 function timePointTitle(timePointId: string, lookupTimePointTitle: LookupTimePointTitle): string {
   const looked = lookupTimePointTitle(timePointId);
   return looked === null || looked === "" ? timePointId : looked;
+}
+
+/** 同上，第三份：换不到就原样显示 id，空串算换不到。 */
+function beatTitle(beatId: string, lookupBeatTitle: LookupBeatTitle): string {
+  const looked = lookupBeatTitle(beatId);
+  return looked === null || looked === "" ? beatId : looked;
+}
+
+/**
+ * 按若干时间点取一张卡的多版本。
+ *
+ * `at_ids` 缺省不是残缺的 args，是另一件事：不给就是「这张卡自己真的变过的那几
+ * 刻」，不是「全部时刻」。空数组折进同一支，抄的是 `searchTextSummary` 的
+ * `chapter_ids`——两种写法后端读回来是同一批版本，界面上说成两句话，作者会以为
+ * 发生了两件事。
+ *
+ * 印的是**个数**，不是把时刻标题逐个列出来：一轮里 `at_ids` 常常有五六个，逐个印
+ * 会把一行撑成一段（同 `PARAM_NOT_IN_SENTENCE` 那条界线）。个数本身就是定位——
+ * 它说的是「这一次翻了几刻」。
+ *
+ * 前缀写「设定卡版本」而不是「卡版本」：分版本的只有概念卡和关系卡，界面上这两样
+ * 一直合称「设定卡」（同 `proposeDescriptionChangeSummary` 的前缀）。
+ */
+function readCardVersionsSummary(args: Dict): string | null {
+  const titleOrId = requiredString(args, "title_or_id");
+  if (titleOrId === null) return null;
+  const head = `读取设定卡版本 · ${titleOrId}`;
+
+  const atIds = args["at_ids"];
+  if (atIds === null || atIds === undefined) return `${head} · 变过的每一刻`;
+  if (!Array.isArray(atIds)) return null;
+  if (atIds.length === 0) return `${head} · 变过的每一刻`;
+  return `${head} · ${atIds.length} 个时刻`;
+}
+
+/**
+ * `read_context_list` 的三个可缺省槽共用的形状。**和 `placementClause` 的差别只在
+ * 缺省那一支**，别把那边的照搬过来：
+ *
+ * - 缺省或 `null` —— 返回**空字符串**，这一节整个不出现。那边缺省是「另一件事」
+ *   （挂在顶层 / 排在最前），有话可说；这边缺省是「没有这一节」——焦点就是整章、
+ *   没有选中字、没有指定此刻。硬编一句「整章」是替 args 说话。
+ * - 是个非空字符串 —— 出 `clause` 那一节。
+ * - 在场、但不是字符串或是空串 —— 返回 `null`，整句话跟着退回工具名。同别处。
+ *
+ * 空串和 `null` 都是假值，所以调用处每一处都写成 `=== null` / `!== ""`，
+ * 不写 `if (clause)`——那会把「这一节不出」和「说不出话」混成一件事。
+ */
+function optionalClause(
+  args: Dict,
+  key: string,
+  clause: (value: string) => string,
+): string | null {
+  const raw = args[key];
+  if (raw === null || raw === undefined) return "";
+  const value = requiredString(args, key);
+  if (value === null) return null;
+  return clause(value);
+}
+
+/**
+ * 重算本轮上下文清单(焦点, 此刻)。四个参数全是定位，四个都在句子里说话。
+ *
+ * 焦点在合同里是**摊平的一对** `chapter_id` / `beat_id`（`types.ts` 的
+ * `NarrativePoint`）。章是必填——没有章这句话没有主语；另外三个各自可缺省，缺了
+ * 那一节整个不出现，见 `optionalClause`。
+ *
+ * 「「{节拍标题}」这一节拍」这个措辞不是这里新发明的，抄的是 `contextList.ts` 里
+ * `selectionSection` 那一处：同一件东西在两处各写一遍，迟早长歪。
+ *
+ * **`at` 缺省这一支和 `proposalTimePoint` 不一样，别照搬。** 那边缺省归「初始」，
+ * 是因为后端那一行明写着 `at_id = None if at in (None, "origin") else at`；这个
+ * 工具的后端还没写，缺省归到哪一刻这一侧**不知道**。不知道就不说：印一句
+ * 「在「初始」」而后端其实按最新时刻算，那就是编一句看起来像知道的话（文件头
+ * 那条）。`"origin"` 在场是另一回事——那是后端定死的记号，走 `timePointLabel`。
+ */
+function readContextListSummary(
+  args: Dict,
+  lookupChapterName: LookupChapterName,
+  lookupBeatTitle: LookupBeatTitle,
+  lookupTimePointTitle: LookupTimePointTitle,
+): string | null {
+  const chapterId = requiredString(args, "chapter_id");
+  if (chapterId === null) return null;
+  const parts = [chapterName(chapterId, lookupChapterName)];
+
+  const beat = optionalClause(
+    args,
+    "beat_id",
+    (id) => `「${beatTitle(id, lookupBeatTitle)}」这一节拍`,
+  );
+  if (beat === null) return null;
+  if (beat !== "") parts.push(beat);
+
+  // 选区和 `anchored_text` 同一套：压掉空白、截到 12 个字。选中的往往是整段。
+  const selection = optionalClause(args, "selection", (text) => `「${clipAnchor(text)}」`);
+  if (selection === null) return null;
+  if (selection !== "") parts.push(selection);
+
+  const at = optionalClause(
+    args,
+    "at",
+    (id) => `在「${timePointLabel(id, lookupTimePointTitle)}」`,
+  );
+  if (at === null) return null;
+  if (at !== "") parts.push(at);
+
+  return `重算上下文清单 · ${parts.join(" · ")}`;
 }
 
 /**

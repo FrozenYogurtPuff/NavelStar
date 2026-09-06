@@ -67,7 +67,8 @@ const STORED: Record<string, { question: string; answer: string }> = {
   "chapter:zzz": { question: "这一章后来被删掉了。", answer: "那时候还在的时候说的。" },
 };
 
-function stubBackend(): Sent[] {
+/** `threads` 只有那条改名守卫会传（它要的是「一条都没有」那一态）。 */
+function stubBackend(threads: ReturnType<typeof summaries> = summaries()): Sent[] {
   const sent: Sent[] = [];
   vi.stubGlobal(
     "fetch",
@@ -77,7 +78,7 @@ function stubBackend(): Sent[] {
       sent.push({ url, headers, body: init?.body === undefined ? null : String(init.body) });
       // 目录：`/agent/threads` 后面**没有**那一道斜杠。
       if (url.endsWith("/agent/threads")) {
-        return new Response(JSON.stringify(summaries()), {
+        return new Response(JSON.stringify(threads), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
@@ -163,7 +164,7 @@ function row(pattern: RegExp) {
 
 /** 摊开的那一片只读区。它是唯一一个叫这个名字的 region。 */
 function readOnly() {
-  return within(sidebar()).getByRole("region", { name: "只读的协作脉络" });
+  return within(sidebar()).getByRole("region", { name: "只读的协作记录" });
 }
 
 /** 「发送」真的走得通那一条通道上的请求（探测那一发没有 body，不算）。 */
@@ -217,7 +218,7 @@ describe("协作历史", () => {
     expect(current).toHaveAccessibleName(expect.stringContaining("当前"));
     // 当前那条不摊开只读——同一条脉络当场两份，作者分不清哪份是真的。
     fireEvent.click(current);
-    expect(within(sidebar()).queryByRole("region", { name: "只读的协作脉络" })).toBeNull();
+    expect(within(sidebar()).queryByRole("region", { name: "只读的协作记录" })).toBeNull();
     await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
   });
 
@@ -273,7 +274,7 @@ describe("协作历史", () => {
     fireEvent.click(within(readOnly()).getByRole("button", { name: "切换到该章继续对话" }));
 
     // 切过去之后历史收起来，作者面对的是活的那一格。
-    expect(within(sidebar()).queryByRole("region", { name: "只读的协作脉络" })).toBeNull();
+    expect(within(sidebar()).queryByRole("region", { name: "只读的协作记录" })).toBeNull();
     await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
 
     // §5 的判据：真发一轮出去，服务端收到的焦点必须就是那条历史的焦点。
@@ -283,5 +284,24 @@ describe("协作历史", () => {
     expect(runs).toHaveLength(1);
     expect(runs[0].headers["x-agent-thread-id"]).toBe("chapter:c1");
     expect(JSON.parse(runs[0].headers["x-agent-focus"])).toEqual({ id: "c1", kind: "chapter" });
+  });
+
+  it("一条都没有时那句退路文案说的是「协作记录」，不是改名前的「协作脉络」", async () => {
+    // **这条守的是界面上的字，不是仓里的字。** 全仓 grep 「协作脉络」会把注释、
+    // prd 和归档记录一起扫进去——那些是记录，改名不该动它们（`CollabHistory.tsx`
+    // 抬头引的就是作者说这句话时的原词）。所以判据落在**渲染出来的那一片**上：
+    // 注释和文档结构上就进不了 `textContent`，不需要另写一套「怎么把注释排除掉」。
+    //
+    // 管的范围到此为止：协作那一格渲染出来的文字。只读那一片的**可访问名**不在
+    // `textContent` 里，它由上面 `readOnly()` 那三处 `getByRole` 咬着——改回旧名，
+    // 那三条当场找不到这个 region。两处合起来才是这次改名的全部用户可见面。
+    stubBackend([]);
+    openWrite();
+    fireEvent.click(within(sidebar()).getByRole("button", { name: "历史" }));
+
+    await waitFor(() =>
+      expect(within(sidebar()).getByText(/这本书还没有过协作记录/)).toBeInTheDocument(),
+    );
+    expect(sidebar().textContent ?? "").not.toContain("协作脉络");
   });
 });
