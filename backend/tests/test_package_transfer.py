@@ -99,6 +99,19 @@ def _export_bytes(package: Path) -> bytes:
     return response.content
 
 
+def test_http_import_round_trip_drives_untyped_json_route(tmp_path: Path) -> None:
+    source = tmp_path / "source.navelstar"
+    target = tmp_path / "target.navelstar"
+    seed_package(source)
+    seed_package(target)
+    payload = _export_bytes(source)
+    with TestClient(create_app(target)) as client:
+        response = client.post("/packages/import", content=payload, headers={"content-type": "application/zip"})
+    assert response.status_code == 200
+    assert response.json() == {"imported": True}
+    assert client.get("/work").status_code == 200
+
+
 def test_import_records_before_import_before_validating_and_replaces_assets(
     tmp_path: Path,
 ) -> None:

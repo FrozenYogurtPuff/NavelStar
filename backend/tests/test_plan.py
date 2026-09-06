@@ -319,3 +319,34 @@ def test_http_contract_and_duplicate_id_409(seeded: Path) -> None:
     duplicate = client.post("/plan-nodes", json=body)
     assert duplicate.status_code == 409
     assert duplicate.json()["error"] == "duplicate_id"
+
+
+def test_uncovered_story_line_routes_round_trip(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    created = client.post("/story-lines", json={"id": "01ARZ3NDEKTSV4RRFFQ69G5FAR", "position": 2, "title": "新线", "color": "#123456"})
+    assert created.status_code == 200
+    assert any(line["id"] == "01ARZ3NDEKTSV4RRFFQ69G5FAR" for line in load_work(seeded)["lines"])
+    ordered = client.put("/story-lines/order", json={"lineIds": ["l2", "l1", "01ARZ3NDEKTSV4RRFFQ69G5FAR"]})
+    assert ordered.status_code == 200
+    deleted = client.delete("/story-lines/01ARZ3NDEKTSV4RRFFQ69G5FAR")
+    assert deleted.status_code == 200
+    assert "01ARZ3NDEKTSV4RRFFQ69G5FAR" not in {line["id"] for line in load_work(seeded)["lines"]}
+
+
+def test_uncovered_plan_node_and_text_ref_routes_round_trip(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    roots = [node["id"] for node in load_work(seeded)["nodes"] if node["lineId"] == "l1" and node["parentId"] is None]
+    assert client.put("/story-lines/l1/node-order", json={"parentId": None, "nodeIds": roots}).status_code == 200
+    node_id = "01ARZ3NDEKTSV4RRFFQ69G5FAP"
+    assert client.post("/plan-nodes", json={
+        "id": node_id, "lineId": "l1", "parentId": None, "position": len(roots), "title": "覆盖节点",
+    }).status_code == 200
+    ref_id = "01ARZ3NDEKTSV4RRFFQ69G5FAQ"
+    created = client.post(f"/plan-nodes/{node_id}/text-refs", json={
+        "id": ref_id, "position": 0, "from": {"chapterId": "c1"}, "to": {"chapterId": "c1"},
+    })
+    assert created.status_code == 200
+    assert client.put(f"/plan-nodes/{node_id}/text-refs/order", json={"textRefIds": [ref_id]}).status_code == 200
+    assert client.delete(f"/text-refs/{ref_id}").status_code == 200
+    assert client.delete(f"/plan-nodes/{node_id}").status_code == 200
+    assert node_id not in {node["id"] for node in load_work(seeded)["nodes"]}

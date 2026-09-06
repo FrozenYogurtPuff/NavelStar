@@ -25,6 +25,19 @@ from backend.history import (
 from backend.storage import connect, create_package
 
 
+def test_uncovered_history_routes_round_trip(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    client = TestClient(create_app(path))
+    created = client.post("/history", json={"source": "manual", "label": "覆盖历史"})
+    assert created.status_code == 200
+    listed = client.get("/history")
+    assert listed.status_code == 200
+    version_id = next(item["id"] for item in listed.json() if item["label"] == "覆盖历史")
+    restored = client.post(f"/history/{version_id}/restore")
+    assert restored.status_code == 200
+    assert restored.json()["beforeRestoreId"]
+
+
 def test_history_source_models_share_one_runtime_type() -> None:
     create_source = get_type_hints(HistoryCreate)["source"]
     version_source = get_type_hints(HistoryVersion)["source"]

@@ -10,6 +10,19 @@ import pytest
 from backend.storage import sample_seed, seed_package
 
 RUNTIME_RESPONSE_SHAPE_CHECKS = 0
+RUNTIME_AUDITED_ROUTES: set[str] = set()
+RUNTIME_TYPED_ROUTES: set[str] = set()
+
+
+def _is_full_backend_test_run(config: pytest.Config) -> tuple[bool, str]:
+    args = list(config.args)
+    if len(args) != 1:
+        return False, "命令包含多个路径或筛选参数"
+    candidate = Path(args[0]).resolve()
+    expected = (Path(__file__).parent).resolve()
+    if candidate != expected:
+        return False, f"目标不是 {expected} 目录"
+    return True, ""
 
 
 @pytest.fixture(autouse=True)
@@ -47,6 +60,7 @@ def runtime_response_shape_guard(monkeypatch: pytest.MonkeyPatch) -> None:
                             name = ref.rsplit("/", 1)[-1]
                             model = doc["components"]["schemas"][name]
                             schemas[f"{verb} {route}"] = (set(model.get("properties", {})), set(model.get("required", [])))
+                RUNTIME_TYPED_ROUTES.update(schemas)
             finally:
                 resolving = False
         key = f"{method.lower()} {path}"
@@ -75,6 +89,7 @@ def runtime_response_shape_guard(monkeypatch: pytest.MonkeyPatch) -> None:
             return response
         rows = response.json()
         rows = rows if isinstance(rows, list) else [rows]
+        RUNTIME_AUDITED_ROUTES.add(key)
         for row in rows:
             if isinstance(row, dict):
                 RUNTIME_RESPONSE_SHAPE_CHECKS += 1
@@ -86,6 +101,26 @@ def runtime_response_shape_guard(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(TestClient, "request", request)
     yield
     print(f"runtime response shape checks: {RUNTIME_RESPONSE_SHAPE_CHECKS}")
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    enabled, _ = _is_full_backend_test_run(session.config)
+    if not enabled or not RUNTIME_TYPED_ROUTES:
+        return
+    missing = sorted(RUNTIME_TYPED_ROUTES - RUNTIME_AUDITED_ROUTES)
+    if missing:
+        session.exitstatus = 1
+        terminalreporter = session.config.pluginmanager.get_plugin("terminalreporter")
+        if terminalreporter is not None:
+            terminalreporter.write_sep("!", "运行时响应覆盖闸失败")
+            for route in missing:
+                terminalreporter.write_line(f"未审计：{route}")
+
+
+def pytest_terminal_summary(terminalreporter: object, exitstatus: int, config: pytest.Config) -> None:
+    enabled, reason = _is_full_backend_test_run(config)
+    if not enabled:
+        terminalreporter.write_line(f"覆盖闸未启用：这次不是全量运行（{reason}）")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TYPES_TS = REPO_ROOT / "frontend" / "src" / "types.ts"

@@ -150,6 +150,18 @@ def test_delete_impact_and_cleared_ids_are_accurate(seeded: Path) -> None:
     }
 
 
+def test_uncovered_time_node_routes_round_trip(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    patched = client.patch("/time-nodes/t2", json={"title": "改过的点", "description": "保留描述"})
+    assert patched.status_code == 200
+    assert next(node for node in load_work(seeded)["timeNodes"] if node["id"] == "t2")["title"] == "改过的点"
+    moved = client.put("/time-nodes/t2/location", json={"parentId": "sf3", "orderedSiblingIds": ["t3", "t4", "t5", "t2"]})
+    assert moved.status_code == 200
+    dissolved = client.post("/time-nodes/sf3/dissolve")
+    assert dissolved.status_code == 200
+    assert "sf3" not in {node["id"] for node in load_work(seeded)["timeNodes"]}
+
+
 def test_http_contract_and_duplicate_id(seeded: Path) -> None:
     client = TestClient(create_app(seeded))
     payload = {
