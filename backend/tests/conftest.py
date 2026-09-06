@@ -7,22 +7,26 @@ from pathlib import Path
 
 import pytest
 
-from backend.storage import SECTION_LOADERS, sample_seed, seed_package
+from backend.storage import sample_seed, seed_package
+
+RUNTIME_RESPONSE_SHAPE_CHECKS = 0
 
 
 @pytest.fixture(autouse=True)
 def runtime_response_shape_guard(monkeypatch: pytest.MonkeyPatch) -> None:
     """Audit every JSON 200 response against the app's published OpenAPI model."""
-    from backend.aggregate import aggregate_assembler
     from starlette.testclient import TestClient
+
+    from backend.aggregate import aggregate_assembler
 
     original = TestClient.request
     schemas: dict[str, tuple[set[str], set[str]]] = {}
-    doc: dict[str, object] = {}
     resolving = False
+    loader_snapshot = list(aggregate_assembler.loaders)
 
     def request(self, method: str, url: str, *args: object, **kwargs: object):
-        nonlocal resolving
+        nonlocal resolving, loader_snapshot
+        global RUNTIME_RESPONSE_SHAPE_CHECKS
         response = original(self, method, url, *args, **kwargs)
         if resolving or response.status_code != 200 or response.headers.get("content-type", "").split(";", 1)[0] != "application/json":
             return response
@@ -54,22 +58,34 @@ def runtime_response_shape_guard(monkeypatch: pytest.MonkeyPatch) -> None:
                     key = f"{method.lower()} {route.path_format}"
                     promised = schemas.get(key)
                     break
-        assert promised is not None, (method, path, "no OpenAPI route matched")
         if promised is None:
+            from fastapi.routing import APIRoute
+            matched = any(
+                isinstance(route, APIRoute)
+                and method.upper() in route.methods
+                and route.path_regex.fullmatch(path)
+                for route in self.app.routes
+            )
+            if not matched:
+                raise AssertionError((method, path, "没有任何路由匹配"))
             return response
-        # The aggregate extension-point test intentionally changes the app's loaders.
-        if len(aggregate_assembler.loaders) > len(SECTION_LOADERS):
+        # The extension-point test adds a loader to this app instance; its /work
+        # response is intentionally outside the published Work model.
+        if aggregate_assembler.loaders != loader_snapshot:
             return response
         rows = response.json()
         rows = rows if isinstance(rows, list) else [rows]
         for row in rows:
             if isinstance(row, dict):
+                RUNTIME_RESPONSE_SHAPE_CHECKS += 1
                 props, required = promised
                 assert set(row) <= props, (key, "undeclared", sorted(set(row) - props))
                 assert required <= set(row), (key, "missing", sorted(required - set(row)))
         return response
 
     monkeypatch.setattr(TestClient, "request", request)
+    yield
+    print(f"runtime response shape checks: {RUNTIME_RESPONSE_SHAPE_CHECKS}")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TYPES_TS = REPO_ROOT / "frontend" / "src" / "types.ts"
