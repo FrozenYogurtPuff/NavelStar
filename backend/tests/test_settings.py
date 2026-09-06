@@ -770,3 +770,62 @@ def test_normalize_v2_keyless_defaults_and_preserves_true() -> None:
     assert defaulted["profiles"][0]["keyless"] is False
     keyless = normalize_user_settings({"version": 2, "activeProfile": "a", "profiles": [{"id": "a", "keyless": True}]})
     assert keyless["profiles"][0]["keyless"] is True
+
+
+@pytest.mark.parametrize("route", ["/settings/agent", "/settings/embedding"])
+def test_model_write_returns_human_error_when_model_is_not_available(
+    tmp_path: Path, monkeypatch, route: str,
+) -> None:
+    config = tmp_path / "config"
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
+    config.mkdir()
+    (config / "settings.json").write_text(json.dumps({
+        "version": 3,
+        "profiles": [{
+            "id": "a", "name": "档案甲", "baseUrl": "http://a/v1",
+            "apiKey": "", "enabled": True, "enabledModels": ["known-model"],
+        }],
+    }), encoding="utf-8")
+    package = tmp_path / "book.navelstar"
+    seed_package(package)
+
+    body = {"model": "不存在的模型"}
+    if route == "/settings/agent":
+        body["reasoningEffort"] = None
+    response = TestClient(create_app(package), raise_server_exceptions=False).put(route, json=body)
+
+    assert response.status_code < 500
+    assert response.status_code == 422
+    assert response.json() == {
+        "error": "model_unavailable",
+        "detail": "这本书指定的模型本机没有，去设置里选",
+    }
+
+
+@pytest.mark.parametrize("route", ["/settings/agent", "/settings/embedding"])
+def test_model_write_returns_both_profile_names_for_ambiguous_bare_model(
+    tmp_path: Path, monkeypatch, route: str,
+) -> None:
+    config = tmp_path / "config"
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
+    config.mkdir()
+    (config / "settings.json").write_text(json.dumps({
+        "version": 3,
+        "profiles": [
+            {"id": "a", "name": "档案甲", "baseUrl": "http://a/v1", "apiKey": "", "enabled": True, "enabledModels": ["shared-model"]},
+            {"id": "b", "name": "档案乙", "baseUrl": "http://b/v1", "apiKey": "", "enabled": True, "enabledModels": ["shared-model"]},
+        ],
+    }), encoding="utf-8")
+    package = tmp_path / "book.navelstar"
+    seed_package(package)
+
+    body = {"model": "shared-model"}
+    if route == "/settings/agent":
+        body["reasoningEffort"] = None
+    response = TestClient(create_app(package), raise_server_exceptions=False).put(route, json=body)
+
+    assert 400 <= response.status_code < 500
+    assert response.json()["error"] == "model_unavailable"
+    detail = response.json()["detail"]
+    assert "档案甲" in detail
+    assert "档案乙" in detail

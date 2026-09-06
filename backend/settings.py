@@ -238,8 +238,9 @@ def model_view(package: str | Path) -> dict[str, Any]:
         }
         for item in profiles
     ]
-    # Keep the current projection during the backend-only wave; the profile
-    # collection is the new source consumed by the next frontend wave.
+    # 兼容尚未迁移的前端：顶层 baseUrl/apiKey/enabledModels/availableModels
+    # 只投影 _active_profile（即 profiles[0]），不是所有启用档案的并集。
+    # 前端改用 models[] 后，应将这些顶层字段与 _active_profile 一并删除。
     enabled = active_profile.get("enabledModels", [])
     available = active_profile.get("availableModels", [])
     flat_models = [{"qualified": f"{p.get('id')}:{model}", "profileId": str(p.get('id')), "providerName": str(p.get('name', '')), "model": str(model)} for p in profiles if p.get('enabled', True) for model in p.get('enabledModels', [])]

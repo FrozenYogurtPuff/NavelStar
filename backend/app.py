@@ -117,6 +117,7 @@ from .response_models import (
     Work,
 )
 from .search import DEFAULT_SEARCH_LIMIT, MAX_SEARCH_RESULTS, search_work
+from .settings import ModelUnavailableError
 from .storage import (
     FutureSchemaError,
     NotFoundError,
@@ -450,6 +451,12 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     async def constraint_handler(_: Any, exc: PackageError) -> JSONResponse:
         return JSONResponse(
             status_code=422, content={"error": "constraint_violated", "detail": str(exc)}
+        )
+
+    @app.exception_handler(ModelUnavailableError)
+    async def model_unavailable_handler(_: Any, exc: ModelUnavailableError) -> JSONResponse:
+        return JSONResponse(
+            status_code=422, content={"error": "model_unavailable", "detail": str(exc)}
         )
 
     @app.exception_handler(WriteBusyError)
