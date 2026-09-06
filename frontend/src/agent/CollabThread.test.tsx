@@ -508,9 +508,34 @@ describe("回合卡按发生顺序摊开这一轮", () => {
    * 说了算的东西——源码把两块对调，下标指向的就换了一块，断言却一声不吭。段数是
    * 作者在屏幕上读得到的字，对调之后它还认得出原来那一块。
    * 所以同一轮里两块思考要给不同的段数，否则它们在屏幕上根本无从分辨。
+   *
+   * 1 段那一块标题上**没有段数后缀**（39-C-3），所以要找的字就是「思考」两个字
+   * 本身。两者靠**精确**文字分开：`getByText("思考")` 不会命中「思考 (2 段)」，
+   * 所以「1 段」和「≥2 段」在屏幕上仍然是可分辨的两样东西。
    */
   function thinkingBlock(segments: number): HTMLElement {
-    return screen.getByRole("button", { name: new RegExp(`思考 \\(${segments} 段\\)`) });
+    const label = segments === 1 ? "思考" : `思考 (${segments} 段)`;
+    const hit = thinkingToggles().filter(
+      (button) => within(button).queryByText(label) !== null,
+    );
+    expect(hit).toHaveLength(1);
+    return hit[0];
+  }
+
+  /** 一块工具，按标题上点名的**工具名**认出来。 */
+  function toolBlock(...names: readonly string[]): HTMLElement {
+    return screen.getByRole("button", { name: new RegExp(`^工具 · ${names.join("、")}`) });
+  }
+
+  /** 把这一轮里所有工具块点开。折叠是默认态，摘要句要点开才在屏幕上。 */
+  async function openToolBlocks() {
+    const { fireEvent } = await import("@testing-library/react");
+    for (const toggle of screen.queryAllByRole("button", { name: /^工具 · / })) {
+      // 只点还关着的那些。无条件点的话，凡是用了这个助手的都跟着守起「默认折叠」，
+      // 而它们各自问的是别的事（摘要句是什么、查表接没接上）。默认折叠归判据 C-2
+      // 那一条守，那一条自己不走这个助手。
+      if (toggle.getAttribute("aria-expanded") === "false") fireEvent.click(toggle);
+    }
   }
 
   /**
@@ -542,9 +567,14 @@ describe("回合卡按发生顺序摊开这一轮", () => {
    * 这句话会跟着从「工具 0」变成「工具 1」，差就成了两处，而两处差说不清「多出
    * 来的那一句到底是什么」。它按作者看得见的名字找出来（一个写着「展开本轮依据」
    * 的按钮），不是按结构找。
+   *
+   * 工具块**先点开**再量：判据 6 问的是「摘要认不出来时后半句在不在」，而那半句
+   * 现在住在展开区里（39-C-2）。不点开就等于在量一块空盒子，两遍都没有摘要句，
+   * 兜底句写成什么样它都绿。
    */
   async function roundText(middle: Record<string, unknown>[]): Promise<string> {
     const { container } = await runOneRound(middle);
+    await openToolBlocks();
     const detail = screen.getByRole("button", { name: /展开本轮依据/ });
     return (container.textContent ?? "").replace(detail.textContent ?? "", "");
   }
@@ -575,7 +605,25 @@ describe("回合卡按发生顺序摊开这一轮", () => {
     ]);
 
     expect(thinkingToggles()).toHaveLength(2);
-    expect(screen.getAllByText("思考 (1 段)")).toHaveLength(2);
+    // 两块各自只有一段，所以标题上都只写「思考」两个字（39-C-3）。
+    expect(screen.getAllByText("思考")).toHaveLength(2);
+  });
+
+  it("判据 C-3 · 只有一段的那块不写「(1 段)」，两段的那块照旧写着「2 段」", async () => {
+    // 作者：「思考部分取消 (1段)，因为我看都是 1 段，没必要写上」。段数本来是给
+    // 他「一眼知道这里有多少东西可看」的，2 段以上这条理由仍然成立；1 段时它是
+    // 句废话——「(1 段)」告诉不了他任何他不知道的事。
+    await runOneRound([
+      ...reasoningEvents("rm1", "先看看第三章写到哪了"),
+      ...reasoningEvents("rm2", "顺便看看段落数"),
+      ...readChapterEvents(),
+      ...reasoningEvents("rm3", "看完了，这一章缺一个转折"),
+      ...answerEvents(),
+    ]);
+
+    expect(thinkingBlock(2).textContent ?? "").toContain("2 段");
+    // 一段那一块的标题上**一个「段」字都不许有**。
+    expect(thinkingBlock(1).textContent ?? "").not.toContain("段");
   });
 
   it("判据 2-bis · 相邻的思考并成一块，被工具隔开的另起一块", async () => {
@@ -627,14 +675,53 @@ describe("回合卡按发生顺序摊开这一轮", () => {
     expect(screen.queryByText("看完了，这一章缺一个转折")).not.toBeInTheDocument();
   });
 
+  it("判据 C-2 · 工具块默认折叠：标题说得出调了什么，摘要句要点开才有", async () => {
+    const { fireEvent } = await import("@testing-library/react");
+    // 折叠的理由和思考那边是同一条：工具调用是 agent 的过程，摊开在回答上面会把
+    // 作者真正要读的那句话挤下去。但**折叠不是把痕迹藏掉**——标题里带着工具名，
+    // 折叠着也说得出 agent 去干了什么。只写一个「工具」就等于藏掉了。
+    await runOneRound([...readChapterEvents(), ...answerEvents()]);
+
+    expect(screen.getByText("工具 · read_chapter")).toBeInTheDocument();
+    expect(screen.queryByText("· 工具：read_chapter")).not.toBeInTheDocument();
+    expect(screen.queryByText("读取 第三章 · 雨夜 第 6–105 段")).not.toBeInTheDocument();
+
+    fireEvent.click(toolBlock("read_chapter"));
+    expect(screen.getByText("读取 第三章 · 雨夜 第 6–105 段")).toBeInTheDocument();
+  });
+
+  it("判据 C-2-bis · 相邻的两次调用并成一块，被正文隔开的另起一块", async () => {
+    // 断开规则照抄思考那条：中间夹了别的（正文 / 思考）就断开另起。连着调的两次
+    // 是一次「去查」；隔着一句正文的那次是另一件事，并进去等于说它们同时发生。
+    await runOneRound([
+      ...readChapterEvents(),
+      ...searchTextEvents(),
+      ...answerEvents(),
+      ...readTimelineEvents(),
+    ]);
+    await waitFor(() => expect(screen.getByText("工具 · read_timeline")).toBeInTheDocument());
+
+    // 前两次并成一块（一个标题点了两个名），第三次自己一块。
+    expect(screen.getByText("工具 · read_chapter、search_text")).toBeInTheDocument();
+    expect(screen.queryByText("工具 · read_chapter")).not.toBeInTheDocument();
+    expect(
+      domOrder([
+        ["并起来的那两次", toolBlock("read_chapter", "search_text")],
+        ["正文", screen.getByText("我看了第三章……")],
+        ["隔着正文的那一次", toolBlock("read_timeline")],
+      ]),
+    ).toEqual(["并起来的那两次", "正文", "隔着正文的那一次"]);
+  });
+
   it("工具段出摘要句，不是把 args 的 JSON 摊在脸上", async () => {
     // 摘要来自既有的 `toolSummary`（波 3），这一条钉的是**接线**：卡片确实把
     // 解析后的 args 递了进去，而且 0 起半开 → 1 起闭区间那一次换算真的发生了。
     await runOneRound([...readChapterEvents(), ...answerEvents()]);
+    await openToolBlocks();
 
     expect(screen.getByText("· 工具：read_chapter")).toBeInTheDocument();
     expect(screen.getByText("读取 第三章 · 雨夜 第 6–105 段")).toBeInTheDocument();
-    // 收起时正文里没有原始参数。展开区里那份 `<pre>` 原地不动（C-U1 不做）。
+    // 「本轮依据」收起时正文里没有原始参数。那份 `<pre>` 原地不动（C-U1 不做）。
     expect(screen.queryByText(/paragraph_start/)).not.toBeInTheDocument();
   });
 
@@ -645,6 +732,7 @@ describe("回合卡按发生顺序摊开这一轮", () => {
     // 「读取时刻 · t3」——它看着完全正常，只是那个 id 永远不会再变成标题。
     // 所以断言问的是**标题在不在**，而且反过来钉一遍 id 不许出现在这句话里。
     await runOneRound([...readTimelineEvents(), ...answerEvents()]);
+    await openToolBlocks();
 
     expect(screen.getByText("· 工具：read_timeline")).toBeInTheDocument();
     expect(screen.getByText("读取时刻 · 青绫抵司")).toBeInTheDocument();
@@ -677,7 +765,9 @@ describe("回合卡按发生顺序摊开这一轮", () => {
     cleanup();
     const withCall = await roundText([...call, ...answerEvents()]);
 
-    expect(textDelta(without, withCall)).toBe("· 工具：some_new_tool");
+    // 多出来的正好是**一整块工具**：折叠头（三角 + 标题 + 收起）加展开区里那
+    // 一行工具名。**没有第二行**——兜底句一旦被编出来，它就会挂在这串后面。
+    expect(textDelta(without, withCall)).toBe("▾工具 · some_new_tool收起· 工具：some_new_tool");
     // 反向：一个字也没少。少掉的那一侧不看，就漏掉了「把别处的话删了来抵账」。
     expect(textDelta(withCall, without)).toBe("");
     expect(screen.getByText("· 工具：some_new_tool")).toBeInTheDocument();
@@ -709,18 +799,108 @@ describe("回合卡按发生顺序摊开这一轮", () => {
       ...reasoningEvents("rm3", "搜完了，转折点在这儿"),
     ]);
     // `runOneRound` 等到的是中间那句正文，它后面还有两段没落地。
-    await waitFor(() => expect(screen.getByText("· 工具：search_text")).toBeInTheDocument());
+    // 两次工具调用被中间那句正文隔开，所以是**两块**，各自的标题上点着自己的名字。
+    await waitFor(() => expect(screen.getByText("工具 · search_text")).toBeInTheDocument());
 
     expect(
       domOrder([
         ["正文一", screen.getByText("我先翻一下第三章。")],
         ["思考一", thinkingBlock(2)],
-        ["工具一", screen.getByText("· 工具：read_chapter")],
+        ["工具一", screen.getByText("工具 · read_chapter")],
         ["正文二", screen.getByText("我看了第三章……")],
-        ["工具二", screen.getByText("· 工具：search_text")],
+        ["工具二", screen.getByText("工具 · search_text")],
         ["思考二", thinkingBlock(1)],
       ]),
     ).toEqual(["正文一", "思考一", "工具一", "正文二", "工具二", "思考二"]);
+  });
+
+  it("判据 C-1 · agent 那一侧的字过 markdown，作者自己那句原样照旧", async () => {
+    // **接线守卫。** `markdown.test.tsx` 证明的是渲染器本身认得这几种写法；这一
+    // 条证明的是回合卡真的把 agent 的字递了进去，而作者的问句**没有**递进去。
+    //
+    // 两侧用同一串标记，所以「哪一侧过了渲染器」是可分辨的：agent 那边星号被吃
+    // 掉、字进了 `<strong>`；作者那边星号原样留着。少了后半条断言，把作者的问句
+    // 也一并渲染掉这件事就没有任何东西挡着——而那是他打进去的字，不是我们的输出。
+    stubBackend({
+      chat: roundStream([
+        { type: "TEXT_MESSAGE_START", messageId: "am1", role: "assistant" },
+        {
+          type: "TEXT_MESSAGE_CONTENT",
+          messageId: "am1",
+          delta: "改的是 **浆色** 那一句。",
+        },
+        { type: "TEXT_MESSAGE_END", messageId: "am1" },
+      ]),
+    });
+    renderThread();
+    await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
+    await send("帮我看看 **浆色** 那一句。");
+
+    await waitFor(() => expect(screen.getByText("浆色")).toBeInTheDocument());
+    expect(screen.getByText("浆色").tagName).toBe("STRONG");
+    // 作者打进去什么，回看的时候就该看到什么。
+    expect(screen.getByText("帮我看看 **浆色** 那一句。")).toBeInTheDocument();
+  });
+
+  it("判据 C-1-bis · 思考正文也过 markdown", async () => {
+    const { fireEvent } = await import("@testing-library/react");
+    // 同一段字在回答里渲染、在思考里不渲染，就等于换个位置换个长相。
+    await runOneRound([
+      ...reasoningEvents("rm1", "先确认 `read_chapter` 拿到了哪一段"),
+      ...answerEvents(),
+    ]);
+
+    fireEvent.click(thinkingBlock(1));
+    expect(screen.getByText("read_chapter").tagName).toBe("CODE");
+  });
+});
+
+describe("判据 D · 单轮卡片可收起", () => {
+  /** 一轮：作者问一句，agent 答一句。 */
+  async function oneRound() {
+    stubBackend();
+    const view = renderThread();
+    await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
+    await send("沈砚是谁？");
+    await waitFor(() => expect(screen.getByText("沈砚是少年剑客。")).toBeInTheDocument());
+    return view;
+  }
+
+  it("默认是展开的——收起是作者主动做的动作，不是初始态", async () => {
+    // 一进来就收着的话，作者得先把每一轮点开才知道自己在看什么。
+    await oneRound();
+    expect(screen.getByRole("button", { name: "收起这一轮" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+  });
+
+  it("收起之后回答正文不在屏幕上，作者那句话还在；再展开回答就回来", async () => {
+    const { fireEvent } = await import("@testing-library/react");
+    await oneRound();
+
+    fireEvent.click(screen.getByRole("button", { name: "收起这一轮" }));
+    expect(screen.queryByText("沈砚是少年剑客。")).not.toBeInTheDocument();
+    // **收起不许收成一条认不出来的空条**：作者收起一堆卡是为了找某一轮，找的凭据
+    // 就是他自己当时问了什么。截成一行可以，没了不行。
+    expect(screen.getByText("沈砚是谁？")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "展开这一轮" }));
+    expect(screen.getByText("沈砚是少年剑客。")).toBeInTheDocument();
+  });
+
+  it("和「展开本轮依据」是两件事，各管各的", async () => {
+    const { fireEvent } = await import("@testing-library/react");
+    // 合成一颗就等于说「想收起这一轮」和「想看这一轮的依据」是同一个念头。
+    await oneRound();
+
+    fireEvent.click(screen.getByRole("button", { name: /展开本轮依据/ }));
+    expect(screen.getByText("本轮上下文清单")).toBeInTheDocument();
+    // 依据展开着，整轮照样收得起来——收起来之后依据跟着一起走。
+    fireEvent.click(screen.getByRole("button", { name: "收起这一轮" }));
+    expect(screen.queryByText("本轮上下文清单")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /展开本轮依据/ })).not.toBeInTheDocument();
+    expect(screen.getByText("沈砚是谁？")).toBeInTheDocument();
   });
 });
 

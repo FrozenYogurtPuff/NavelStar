@@ -7,6 +7,7 @@ import { SettingsModal } from "../settings/SettingsModal";
 import { useModelSettings } from "../settings/store";
 import type { ChatFailure } from "./errors";
 import { threadIdForFocus, type AgentFocus } from "./focus";
+import { Markdown } from "./markdown";
 import {
   buildRounds,
   mergeRounds,
@@ -532,25 +533,30 @@ function FailureNote({ failure }: { failure: ChatFailure }) {
 }
 
 /**
- * 卡片正文里的一块。段流是**逐段**的，这里只把**相邻**的思考段并成一块。
+ * 卡片正文里的一块。段流是**逐段**的，这里把**相邻**的同类段并成一块。
  *
  * 为什么并、并到哪为止：作者要看的是「先想了什么才去调工具、调完又想了什么」。
  * 全轮思考拍平成一坨会把这条信息抹掉；反过来，模型连着吐出来的三小段思考本来
  * 就是一次想，拆成三个 toggle 只是三次同样的点击。所以边界画在「中间隔没隔着
  * 一件别的事」上——夹了 tool 或 text 就断开，另起一块（PRD §2 那张图里同时有
  * `思考 (2 段)` 和 `思考 (1 段)`，画的正是这件事）。
+ *
+ * **工具段照同一条规矩并**（作者：「协作对话中工具参考思考，也可以折叠」）。规矩
+ * 是抄的，不是另立的：连着调的几次工具是一次「去查」，隔着一句正文的那次是另一
+ * 件事，并进去就等于说它们是同时发生的。发生序不许被打乱——`segments` 是按事件
+ * 到达序排好的，这里只并相邻，不重排。
  */
 type RoundBlock =
   | { kind: "thinking"; texts: string[] }
-  | { kind: "tool"; tool: ToolTrace }
+  | { kind: "tools"; tools: ToolTrace[] }
   | { kind: "text"; text: string };
 
 function groupSegments(segments: readonly RoundSegment[]): RoundBlock[] {
   const blocks: RoundBlock[] = [];
   for (const segment of segments) {
+    // 只看**紧挨着的**上一块：中间隔了别的，`last` 就不是同一类，自然另起。
+    const last = blocks[blocks.length - 1];
     if (segment.kind === "thinking") {
-      const last = blocks[blocks.length - 1];
-      // 只看**紧挨着的**上一块：中间隔了别的，`last` 就不是 thinking，自然另起。
       if (last !== undefined && last.kind === "thinking") {
         last.texts.push(segment.text);
         continue;
@@ -558,7 +564,15 @@ function groupSegments(segments: readonly RoundSegment[]): RoundBlock[] {
       blocks.push({ kind: "thinking", texts: [segment.text] });
       continue;
     }
-    blocks.push(segment.kind === "tool" ? { kind: "tool", tool: segment.tool } : segment);
+    if (segment.kind === "tool") {
+      if (last !== undefined && last.kind === "tools") {
+        last.tools.push(segment.tool);
+        continue;
+      }
+      blocks.push({ kind: "tools", tools: [segment.tool] });
+      continue;
+    }
+    blocks.push(segment);
   }
   return blocks;
 }
@@ -569,10 +583,14 @@ function groupSegments(segments: readonly RoundSegment[]): RoundBlock[] {
  * 折叠不是嫌它占地方：思考是 agent 的过程稿，摊开在回答上面会把作者真正要读的
  * 那句话挤下去。但它也不能藏得没有痕迹——标题里带段数，作者一眼知道这里有多少
  * 东西可看。
+ *
+ * **只有一段时不写段数**。作者：「思考部分取消 (1段)，因为我看都是 1 段，没必要
+ * 写上」。上面那条「一眼知道有多少东西可看」的理由在 2 段以上仍然成立，所以 ≥2
+ * 段照旧写着；1 段时它确实是句废话——「(1 段)」告诉不了作者任何他不知道的事。
  */
 function ThinkingBlock({ texts, blockId }: { texts: readonly string[]; blockId: string }) {
   const [open, setOpen] = useState(false);
-  const title = `思考 (${texts.length} 段)`;
+  const title = texts.length === 1 ? "思考" : `思考 (${texts.length} 段)`;
   return (
     <div className="mt-2">
       <button
@@ -591,12 +609,11 @@ function ThinkingBlock({ texts, blockId }: { texts: readonly string[]; blockId: 
       {open && (
         <div id={blockId} className="mt-1 space-y-1 border-l-2 border-[#ece5dc] pl-2">
           {texts.map((text, index) => (
-            <p
-              key={index}
-              className="whitespace-pre-wrap text-[12px] leading-5 text-[#a0958a]"
-            >
-              {text}
-            </p>
+            // 思考正文也走 markdown：模型在思考里列点、打粗体和在回答里一样多，
+            // 那边渲染这边不渲染，同一段文字换个位置就换了个长相。
+            <div key={index} className="text-[12px] leading-5 text-[#a0958a]">
+              <Markdown text={text} />
+            </div>
           ))}
         </div>
       )}
@@ -605,7 +622,7 @@ function ThinkingBlock({ texts, blockId }: { texts: readonly string[]; blockId: 
 }
 
 /**
- * 一次工具调用，在卡片正文里的样子：`· 工具：{name}` + 摘要句。
+ * 一次工具调用，**在 `ToolBlock` 展开之后**的样子：`· 工具：{name}` + 摘要句。
  *
  * 摘要认不出来时**只显示工具名**，后半句整行不出现（判据 6）——编一句通用话比
  * 留空更糟，它看起来像知道。`toolSummary` 要的是解析之后的 args，而
@@ -659,6 +676,81 @@ function parseToolArgs(args: string): unknown {
   }
 }
 
+/** 标题里最多点名几个工具。再多就说个数——一行放不下的名字等于没写。 */
+const NAMED_IN_TITLE = 3;
+
+/**
+ * 折叠着的时候标题上写什么。
+ *
+ * **折叠不是把痕迹藏掉**：标题必须还说得出 agent 干了什么，所以带的是**工具名**，
+ * 不是一个光秃秃的「工具」。名字太多时截断，但会把总次数补上——「等 5 次」告诉
+ * 作者还有几次没点到名，「…」不会。
+ */
+function toolBlockTitle(tools: readonly ToolTrace[]): string {
+  const names = tools.map((tool) => tool.name);
+  if (names.length <= NAMED_IN_TITLE) return `工具 · ${names.join("、")}`;
+  return `工具 · ${names.slice(0, NAMED_IN_TITLE).join("、")} 等 ${names.length} 次`;
+}
+
+/**
+ * 一块（相邻的若干次）工具调用。**默认折叠**，和 `ThinkingBlock` 一个长相、一个
+ * 路数——作者：「协作对话中工具参考思考，也可以折叠」。
+ *
+ * 折叠的理由和思考那边是同一条：工具调用是 agent 的过程，摊开在回答上面会把作者
+ * 真正要读的那句话挤下去。摘要句（`ToolLine` 的后半行）落在展开区里；标题上留着
+ * 工具名，所以「它去查了什么」折叠着也读得到。
+ *
+ * 这里同样**没有** `data-testid`，理由见 `ToolLine`。
+ */
+function ToolBlock({
+  tools,
+  blockId,
+  lookupChapterName,
+  lookupTimePointTitle,
+  lookupCardLabel,
+  lookupBeatTitle,
+}: {
+  tools: readonly ToolTrace[];
+  blockId: string;
+  lookupChapterName: LookupChapterName;
+  lookupTimePointTitle: LookupTimePointTitle;
+  lookupCardLabel: LookupCardLabel;
+  lookupBeatTitle: LookupBeatTitle;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="mt-2">
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        aria-controls={blockId}
+        className="flex items-center gap-1.5 text-left text-[12px] text-[#8b5716]"
+      >
+        <span aria-hidden="true">{open ? "▾" : "▸"}</span>
+        <span>{toolBlockTitle(tools)}</span>
+        <span className="text-[#a0958a] underline underline-offset-2">
+          {open ? "收起" : "展开"}
+        </span>
+      </button>
+      {open && (
+        <div id={blockId} className="mt-1 border-l-2 border-[#ece5dc] pl-2">
+          {tools.map((tool) => (
+            <ToolLine
+              key={tool.id}
+              tool={tool}
+              lookupChapterName={lookupChapterName}
+              lookupTimePointTitle={lookupTimePointTitle}
+              lookupCardLabel={lookupCardLabel}
+              lookupBeatTitle={lookupBeatTitle}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * 一轮的卡片。**只读视图也用这一张**（`CollabHistory.tsx`）——历史里的一轮和活
  * 脉络里的一轮是同一件东西，两处各画一遍迟早会长歪。它不认识 runtime，也不知道
@@ -678,109 +770,146 @@ export function RoundCard({
   lookupBeatTitle: LookupBeatTitle;
 }) {
   const [open, setOpen] = useState(false);
+  /*
+    39-D：**整张卡也能收起，默认展开**。收起是作者主动做的动作，不是初始态——
+    一进来就收着的话，他得先把每一轮点开才知道自己在看什么。
+
+    和下面「展开本轮依据」是**两件事，各管各的**：那一颗管的是这一轮的凭据
+    （上下文清单、原始 args/result），这一颗管的是这一轮本身在不在屏幕上。合成
+    一颗就等于说「想收起这一轮」和「想看这一轮的依据」是同一个念头。
+  */
+  const [showRound, setShowRound] = useState(true);
   const detailId = `round-detail-${round.id}`;
+  const bodyId = `round-body-${round.id}`;
   return (
     <div className="rounded-xl border border-[#e1d8ce] bg-white p-3">
       <div className="mb-1 flex items-center gap-2 text-[12px] text-[#a0958a]">
         <span className="h-1.5 w-1.5 rounded-full bg-[#b87819]" />
         作者
+        <button
+          type="button"
+          onClick={() => setShowRound(!showRound)}
+          aria-expanded={showRound}
+          aria-controls={bodyId}
+          aria-label={showRound ? "收起这一轮" : "展开这一轮"}
+          className="ml-auto -my-1 -mr-1 px-1 py-1 text-[12px] leading-none text-[#a0958a]"
+        >
+          <span aria-hidden="true">{showRound ? "▾" : "▸"}</span>
+        </button>
       </div>
-      <p className="whitespace-pre-wrap text-[13px] leading-5 text-[#3f4844]">
+      {/*
+        收起之后**不许收成一条认不出来的空条**：作者收起一堆卡是为了找某一轮，
+        找的凭据就是他自己当时问了什么。所以问句永远留着，只是截成一行。
+
+        问句本身**不过 markdown**——他打进去什么，回看的时候就该看到什么。那是
+        他的输入，不是我们的输出。
+      */}
+      <p
+        className={
+          showRound
+            ? "whitespace-pre-wrap text-[13px] leading-5 text-[#3f4844]"
+            : "truncate text-[13px] leading-5 text-[#3f4844]"
+        }
+      >
         {round.question}
       </p>
-      <div className="mt-3 mb-1 flex items-center gap-2 text-[12px] text-[#a0958a]">
-        <span className="h-1.5 w-1.5 rounded-full bg-[#a7beb5]" />
-        协作{round.running && " · 正在读作品…"}
-      </div>
-      {/*
-        读不出来的那一轮**必须明说**。服务端此时给的回答是空串，直接画出来就是
-        一片空白——而空白在作者眼里等于「agent 那一轮什么都没说」，与「他说了，
-        但这一版读不出来」意思完全相反。这一轮的清单与工具调用照常能展开，所以
-        整轮仍然是有价值的，只是回答正文缺了一块。
-      */}
-      {round.answerUnavailable && (
-        <p className="rounded-lg bg-[#f7f4ef] px-2 py-1.5 text-[13px] leading-5 text-[#8b5716]">
-          这一轮的回答读不出来 —— 记录是更新的版本写下的。本轮的上下文清单与工具
-          调用仍在下面。
-        </p>
-      )}
-      {/*
-        **按 `segments` 原序**渲染，不在这里排序。`RunAggregator` 已经按事件到达
-        序排好片段，原序就是发生序；再按时间戳或别的键重排一遍，只会把已经对的
-        顺序弄乱。位置本身就是唯一的，所以 `key` 用下标。
-      */}
-      {groupSegments(round.segments).map((block, index) =>
-        block.kind === "thinking" ? (
-          <ThinkingBlock
-            key={index}
-            texts={block.texts}
-            blockId={`round-thinking-${round.id}-${index}`}
-          />
-        ) : block.kind === "tool" ? (
-          <ToolLine
-            key={index}
-            tool={block.tool}
-            lookupChapterName={lookupChapterName}
-            lookupTimePointTitle={lookupTimePointTitle}
-            lookupCardLabel={lookupCardLabel}
-            lookupBeatTitle={lookupBeatTitle}
-          />
-        ) : (
-          <p
-            key={index}
-            className="mt-1 whitespace-pre-wrap text-[13px] leading-5 text-[#756b63]"
+      {!showRound ? null : (
+        <div id={bodyId}>
+          <div className="mt-3 mb-1 flex items-center gap-2 text-[12px] text-[#a0958a]">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#a7beb5]" />
+            协作{round.running && " · 正在读作品…"}
+          </div>
+          {/*
+            读不出来的那一轮**必须明说**。服务端此时给的回答是空串，直接画出来就是
+            一片空白——而空白在作者眼里等于「agent 那一轮什么都没说」，与「他说了，
+            但这一版读不出来」意思完全相反。这一轮的清单与工具调用照常能展开，所以
+            整轮仍然是有价值的，只是回答正文缺了一块。
+          */}
+          {round.answerUnavailable && (
+            <p className="rounded-lg bg-[#f7f4ef] px-2 py-1.5 text-[13px] leading-5 text-[#8b5716]">
+              这一轮的回答读不出来 —— 记录是更新的版本写下的。本轮的上下文清单与工具
+              调用仍在下面。
+            </p>
+          )}
+          {/*
+            **按 `segments` 原序**渲染，不在这里排序。`RunAggregator` 已经按事件到达
+            序排好片段，原序就是发生序；再按时间戳或别的键重排一遍，只会把已经对的
+            顺序弄乱。位置本身就是唯一的，所以 `key` 用下标。
+          */}
+          {groupSegments(round.segments).map((block, index) =>
+            block.kind === "thinking" ? (
+              <ThinkingBlock
+                key={index}
+                texts={block.texts}
+                blockId={`round-thinking-${round.id}-${index}`}
+              />
+            ) : block.kind === "tools" ? (
+              <ToolBlock
+                key={index}
+                tools={block.tools}
+                blockId={`round-tools-${round.id}-${index}`}
+                lookupChapterName={lookupChapterName}
+                lookupTimePointTitle={lookupTimePointTitle}
+                lookupCardLabel={lookupCardLabel}
+                lookupBeatTitle={lookupBeatTitle}
+              />
+            ) : (
+              // agent 那一侧的字过 markdown（作者：「协作对话记录中应支持渲染
+              // markdown」）。字号颜色留在这一层，`Markdown` 只管粗细边框间距。
+              <div key={index} className="mt-1 text-[13px] leading-5 text-[#756b63]">
+                <Markdown text={block.text} />
+              </div>
+            ),
+          )}
+          <button
+            type="button"
+            onClick={() => setOpen(!open)}
+            aria-expanded={open}
+            aria-controls={detailId}
+            className="mt-2 text-[12px] text-[#8b5716] underline underline-offset-2"
           >
-            {block.text}
-          </p>
-        ),
-      )}
-      <button
-        type="button"
-        onClick={() => setOpen(!open)}
-        aria-expanded={open}
-        aria-controls={detailId}
-        className="mt-2 text-[12px] text-[#8b5716] underline underline-offset-2"
-      >
-        {open ? "收起本轮依据" : `展开本轮依据 · 工具 ${round.tools.length}`}
-      </button>
-      {open && (
-        <div id={detailId} className="mt-2 space-y-2 border-t border-[#ece5dc] pt-2">
-          <section>
-            <h4 className="text-[12px] font-medium text-[#75695f]">本轮上下文清单</h4>
-            {round.contextText === null ? (
-              <p className="mt-1 text-[12px] leading-5 text-[#a0958a]">
-                这一轮的清单不在手上。
-              </p>
-            ) : (
-              <pre className="mt-1 whitespace-pre-wrap break-words text-[12px] leading-5 text-[#81766d]">
-                {round.contextText}
-              </pre>
-            )}
-          </section>
-          <section>
-            <h4 className="text-[12px] font-medium text-[#75695f]">
-              agent 调过的工具 · {round.tools.length}
-            </h4>
-            {round.tools.length === 0 ? (
-              <p className="mt-1 text-[12px] leading-5 text-[#a0958a]">
-                这一轮没有调用工具。
-              </p>
-            ) : (
-              <ul className="mt-1 space-y-1.5">
-                {round.tools.map((tool) => (
-                  <li key={tool.id} className="rounded-lg bg-[#f7f4ef] p-2">
-                    <div className="text-[12px] font-medium text-[#3f4844]">{tool.name}</div>
-                    <pre className="mt-0.5 whitespace-pre-wrap break-words text-[11px] leading-4 text-[#a0958a]">
-                      {tool.args}
-                    </pre>
-                    <pre className="mt-1 whitespace-pre-wrap break-words text-[11px] leading-4 text-[#81766d]">
-                      {tool.result ?? "（还没有返回）"}
-                    </pre>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+            {open ? "收起本轮依据" : `展开本轮依据 · 工具 ${round.tools.length}`}
+          </button>
+          {open && (
+            <div id={detailId} className="mt-2 space-y-2 border-t border-[#ece5dc] pt-2">
+              <section>
+                <h4 className="text-[12px] font-medium text-[#75695f]">本轮上下文清单</h4>
+                {round.contextText === null ? (
+                  <p className="mt-1 text-[12px] leading-5 text-[#a0958a]">
+                    这一轮的清单不在手上。
+                  </p>
+                ) : (
+                  <pre className="mt-1 whitespace-pre-wrap break-words text-[12px] leading-5 text-[#81766d]">
+                    {round.contextText}
+                  </pre>
+                )}
+              </section>
+              <section>
+                <h4 className="text-[12px] font-medium text-[#75695f]">
+                  agent 调过的工具 · {round.tools.length}
+                </h4>
+                {round.tools.length === 0 ? (
+                  <p className="mt-1 text-[12px] leading-5 text-[#a0958a]">
+                    这一轮没有调用工具。
+                  </p>
+                ) : (
+                  <ul className="mt-1 space-y-1.5">
+                    {round.tools.map((tool) => (
+                      <li key={tool.id} className="rounded-lg bg-[#f7f4ef] p-2">
+                        <div className="text-[12px] font-medium text-[#3f4844]">{tool.name}</div>
+                        <pre className="mt-0.5 whitespace-pre-wrap break-words text-[11px] leading-4 text-[#a0958a]">
+                          {tool.args}
+                        </pre>
+                        <pre className="mt-1 whitespace-pre-wrap break-words text-[11px] leading-4 text-[#81766d]">
+                          {tool.result ?? "（还没有返回）"}
+                        </pre>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            </div>
+          )}
         </div>
       )}
     </div>

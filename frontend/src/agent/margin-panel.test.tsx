@@ -113,6 +113,25 @@ async function ask(text: string) {
 }
 
 /**
+ * 把屏幕上的工具块挨个点开。
+ *
+ * 工具块默认是折叠的，折叠时标题只说得出**调了什么**（`工具 · read_timeline`），
+ * 摘要那一行要展开才在屏幕上。下面几条问的还是原来那件事——「这四个查表分别接上
+ * 了没有」——只是读摘要之前先得把块打开。
+ */
+async function openToolBlocks() {
+  await waitFor(() =>
+    expect(screen.getAllByRole("button", { name: /^工具 · / }).length).toBeGreaterThan(0),
+  );
+  for (const toggle of screen.getAllByRole("button", { name: /^工具 · / })) {
+    // 只点还关着的那些。无条件点的话「默认折叠」就被这五条一起守着了，而它们问的
+    // 不是那件事——那是 `CollabThread.test.tsx` 里判据 C-2 的活。这一句让默认哪天
+    // 换了，红的还是该红的那一条。
+    if (toggle.getAttribute("aria-expanded") === "false") fireEvent.click(toggle);
+  }
+}
+
+/**
  * 一轮里只发生一次工具调用，跑完把摘要那一行留在屏幕上。
  *
  * 事件形状照抄上面「时刻标题从这一头就接上了」那一条：`TOOL_CALL_ARGS` 的
@@ -133,6 +152,7 @@ async function askWithTool(toolCallName: string, args: Record<string, unknown>) 
   goToChapter("青绫纸");
   await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
   await ask("这一处改一下。");
+  await openToolBlocks();
 }
 
 describe("页边协作接进 MarginPanel", () => {
@@ -222,6 +242,7 @@ describe("页边协作接进 MarginPanel", () => {
     goToChapter("青绫纸");
     await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
     await ask("那个时刻发生了什么？");
+    await openToolBlocks();
 
     await waitFor(() =>
       expect(screen.getByText(`读取时刻 · ${point.title}`)).toBeInTheDocument(),
