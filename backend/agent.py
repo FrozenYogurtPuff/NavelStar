@@ -13,7 +13,9 @@ if TYPE_CHECKING:
 from .agent_tools import (
     propose_description_change,
     propose_text_change,
+    read_card_versions,
     read_chapter,
+    read_context_list,
     read_material,
     read_plan_node,
     read_setting_card,
@@ -73,6 +75,8 @@ def _register_tools(target: Any) -> None:
     target.tool(read_setting_card_tool, name="read_setting_card")
     target.tool(read_plan_node_tool, name="read_plan_node")
     target.tool(read_material_tool, name="read_material")
+    target.tool(read_card_versions_tool, name="read_card_versions")
+    target.tool(read_context_list_tool, name="read_context_list")
     target.tool(propose_text_change_tool, name="propose_text_change")
     target.tool(propose_description_change_tool, name="propose_description_change")
     for tool, name in ((propose_time_point_add_tool, "propose_time_point_add"), (propose_time_point_move_tool, "propose_time_point_move"), (propose_time_point_rename_tool, "propose_time_point_rename"), (propose_time_point_remove_tool, "propose_time_point_remove"), (propose_card_existence_tool, "propose_card_existence")):
@@ -111,6 +115,18 @@ def read_setting_card_tool(ctx: RunContext[AgentDeps], title_or_id: str) -> dict
     return ctx.deps.call("read_setting_card", args, read_setting_card(ctx.deps.work, title_or_id, ctx.deps.now_time_id, package=ctx.deps.package, thread_id=ctx.deps.thread_id))
 
 
+def read_card_versions_tool(ctx: RunContext[AgentDeps], title_or_id: str, at_ids: list[str] | None = None) -> dict[str, Any]:
+    """按优先给出的 id（其次才是标题）读取一张卡在若干时刻的多版本。"""
+    args = {"title_or_id": title_or_id, "at_ids": at_ids}
+    return ctx.deps.call("read_card_versions", args, read_card_versions(ctx.deps.work, title_or_id, at_ids))
+
+
+def read_context_list_tool(ctx: RunContext[AgentDeps], chapter_id: str, beat_id: str | None = None, selection: str | None = None, at: str | None = None) -> dict[str, Any]:
+    """按优先给出的焦点 id 重算上下文清单；没有 id 时才用标题。"""
+    args = {"chapter_id": chapter_id, "beat_id": beat_id, "selection": selection, "at": at}
+    return ctx.deps.call("read_context_list", args, read_context_list(ctx.deps.work, chapter_id, beat_id, selection, at))
+
+
 def read_plan_node_tool(ctx: RunContext[AgentDeps], title_or_id: str) -> dict[str, Any]:
     args = {"title_or_id": title_or_id}
     return ctx.deps.call("read_plan_node", args, read_plan_node(ctx.deps.work, title_or_id, ctx.deps.now_time_id, package=ctx.deps.package, thread_id=ctx.deps.thread_id))
@@ -122,10 +138,12 @@ def read_material_tool(ctx: RunContext[AgentDeps], title_or_id: str) -> dict[str
 
 
 search_text_tool.__doc__ = "搜索正文中的关键词；返回当前故事时间、命中段落和是否截断。"
-read_chapter_tool.__doc__ = "读取章节段落；paragraph_start/end 是成对的半开区间 [start,end)，单次最多返回 100 段。"
-read_setting_card_tool.__doc__ = "读取按当前故事时间投影后的设定卡；返回存在区间、当前文字版本和全部版本。"
-read_plan_node_tool.__doc__ = "读取计划节点；结果是尚未在正文中发生的安排，不代表既成事实。"
-read_material_tool.__doc__ = "读取资料卡的正文和使用提示；资料卡不随时间变化。"
+read_chapter_tool.__doc__ = "优先使用开场清单中的章节 id 读取章节；没有 id 时才用精确章名，重名会要求改用 id。paragraph_start/end 是半开区间。"
+read_setting_card_tool.__doc__ = "优先使用 id 读取按当前故事时间投影后的设定卡；没有 id 时才用精确标题，重名会要求改用 id。"
+read_card_versions_tool.__doc__ = "优先使用 id 读取一张卡在若干时刻的多版本；没有 id 时才用精确标题，重名会要求改用 id。"
+read_context_list_tool.__doc__ = "优先使用开场清单里的章节和节拍 id 重算上下文清单；没有 id 时才用标题。"
+read_plan_node_tool.__doc__ = "优先使用 id 读取计划节点；没有 id 时才用精确标题，重名会要求改用 id。结果是不代表既成事实的安排。"
+read_material_tool.__doc__ = "优先使用 id 读取资料卡；没有 id 时才用精确标题，重名会要求改用 id。资料卡不随时间变化。"
 
 
 def propose_text_change_tool(
@@ -292,7 +310,8 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         package=package, thread_id=thread_id, round_id=round_id,
     )
     history = load_history(package, thread_id)
-    instructions = f"本轮开场上下文清单（作者已确认，原文如下）：\n{context_text}" if context_text else None
+    focus_line = f"当前焦点是{focus.get('kind', '未知类型')}，id 为 {focus.get('id', focus.get('chapterId', '未知'))}。"
+    instructions = "\n".join(filter(None, [focus_line, f"本轮开场上下文清单（作者已确认，原文如下）：\n{context_text}" if context_text else None]))
     async def on_complete(result: Any) -> None:
         save_round(package, thread_id=thread_id, round_id=round_id, focus=focus,
                    user_message=user_message, context_text=context_text,

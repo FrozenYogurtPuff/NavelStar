@@ -20,6 +20,16 @@
   "read_material": [
     "title_or_id"
   ],
+  "read_card_versions": [
+    "title_or_id",
+    "at_ids"
+  ],
+  "read_context_list": [
+    "chapter_id",
+    "beat_id",
+    "selection",
+    "at"
+  ],
   "propose_text_change": [
     "chapter_id",
     "anchored_text",

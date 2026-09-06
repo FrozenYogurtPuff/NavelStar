@@ -486,6 +486,8 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
         (agent_module.read_setting_card_tool, {"title_or_id": "s1"}),
         (agent_module.read_plan_node_tool, {"title_or_id": "p1"}),
         (agent_module.read_material_tool, {"title_or_id": "m1"}),
+        (agent_module.read_card_versions_tool, {"title_or_id": "s1"}),
+        (agent_module.read_context_list_tool, {"chapter_id": "c1"}),
         (agent_module.propose_text_change_tool, {
             "chapter_id": "c1", "anchored_text": "巡夜", "new_text": "改", "rationale": "r",
         }),
@@ -505,8 +507,8 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
         recorded.extend(call["name"] for call in deps.tool_calls)
 
     assert recorded == ["search_text", "read_chapter", "read_setting_card",
-                        "read_plan_node", "read_material", "propose_text_change",
-                        "propose_description_change", "read_timeline"]
+                        "read_plan_node", "read_material", "read_card_versions",
+                        "read_context_list", "propose_text_change", "propose_description_change", "read_timeline"]
     recorded.extend(["propose_time_point_add", "propose_time_point_move", "propose_time_point_rename", "propose_time_point_remove", "propose_card_existence"])
     assert sorted(observed["registered"]) == sorted(recorded), (
         f"模型看见的是 {observed['registered']}，落表的是 {recorded}；prd.md §3 按这十三个名字写死了摘要句式"
@@ -587,7 +589,7 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     assert "伪造历史" not in rendered and "伪造工具返回" not in rendered
     assert "真实提问" in rendered and "作者确认清单：原样中文" in rendered
     tools = observed["tools"]
-    assert isinstance(tools, list) and len(tools) == 13
+    assert isinstance(tools, list) and len(tools) == 15
     assert {tool.name for tool in tools} >= {
         "propose_text_change", "propose_description_change",
     }

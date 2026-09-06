@@ -553,8 +553,6 @@ def read_card_versions(
         if time_id not in nodes:
             continue
         versions.append({"at": _time_shape(work, time_id), "projection": project(work, card, time_id)})
-    if at_ids is None:
-        versions.insert(0, {"at": _time_shape(work, None), "projection": project(work, card, None)})
     return {"found": True, "kind": kind, "id": card.get("id"), "title": card.get("title", ""), "versions": versions}
 
 
