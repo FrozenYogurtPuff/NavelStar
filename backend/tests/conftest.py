@@ -12,16 +12,30 @@ from backend.storage import sample_seed, seed_package
 RUNTIME_RESPONSE_SHAPE_CHECKS = 0
 RUNTIME_AUDITED_ROUTES: set[str] = set()
 RUNTIME_TYPED_ROUTES: set[str] = set()
+CURRENT_SESSION: pytest.Session | None = None
 
 
-def _is_full_backend_test_run(config: pytest.Config) -> tuple[bool, str]:
-    args = list(config.args)
+def pytest_sessionstart(session: pytest.Session) -> None:
+    global CURRENT_SESSION
+    CURRENT_SESSION = session
+
+
+def _coverage_gate_state(session: pytest.Session) -> tuple[bool, str]:
+    terminalreporter = session.config.pluginmanager.get_plugin("terminalreporter")
+    if terminalreporter is None:
+        return False, "没有 terminalreporter，无法确认本轮是否全量运行"
+
+    args = list(session.config.args)
     if len(args) != 1:
-        return False, "命令包含多个路径或筛选参数"
+        return False, "目标不是 backend/tests 目录（命令包含多个路径或筛选参数）"
     candidate = Path(args[0]).resolve()
-    expected = (Path(__file__).parent).resolve()
+    expected = Path(__file__).parent.resolve()
     if candidate != expected:
         return False, f"目标不是 {expected} 目录"
+
+    deselected = len(terminalreporter.stats.get("deselected", []))
+    if deselected:
+        return False, f"有 {deselected} 条测试被筛掉了"
     return True, ""
 
 
@@ -104,7 +118,7 @@ def runtime_response_shape_guard(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
-    enabled, _ = _is_full_backend_test_run(session.config)
+    enabled, _ = _coverage_gate_state(session)
     if not enabled or not RUNTIME_TYPED_ROUTES:
         return
     missing = sorted(RUNTIME_TYPED_ROUTES - RUNTIME_AUDITED_ROUTES)
@@ -118,7 +132,12 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
 
 
 def pytest_terminal_summary(terminalreporter: object, exitstatus: int, config: pytest.Config) -> None:
-    enabled, reason = _is_full_backend_test_run(config)
+    # Reuse the exact same decision as pytest_sessionfinish.  The reporter's
+    # deselected stats are the result-level proof that this was not filtered.
+    if CURRENT_SESSION is None:
+        terminalreporter.write_line("覆盖闸未启用：这次不是全量运行（没有 pytest session）")
+        return
+    enabled, reason = _coverage_gate_state(CURRENT_SESSION)
     if not enabled:
         terminalreporter.write_line(f"覆盖闸未启用：这次不是全量运行（{reason}）")
 
