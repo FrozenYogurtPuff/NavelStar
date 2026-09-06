@@ -35,7 +35,7 @@ import {
   stashRestoreNotice,
 } from "../history/restoreNotice";
 import { useSession } from "../session";
-import type { Concept, Material, NarrativePoint, NarrativeSpan, PlanNode, Relation, SettingView, Surface, Work } from "../types";
+import type { Concept, Material, NarrativePoint, NarrativeSpan, PlanNode, PlanPane, Relation, SettingView, Surface, Work } from "../types";
 import { Caret, Chevron, Glyph, Kicker, Rule, Tag, TinyButton } from "../ui";
 import { ChronologySurface } from "./ChronologyWorkbench";
 import { NewStoryLineField, WorkTitleField } from "./Onboarding";
@@ -44,6 +44,12 @@ import { RelationSection } from "./RelationSection";
 import { TensedEditor } from "./TensedEditor";
 import { TimelineSurface } from "./TimelineWorkbench";
 import { WriteSurface } from "./VariantAWrite";
+import { useProto } from "../prototypes/proto";
+import {
+  SidebarHeader,
+  UnifiedSidebar,
+  type SidebarSection,
+} from "../prototypes/UnifiedSidebar";
 
 export const variantName = "工作台";
 
@@ -51,22 +57,35 @@ export const variantName = "工作台";
 type NowDrift = { page: string; title: string; back: () => void };
 
 /**
- * 此刻 — the moment the manuscript is at, derived from the caret and shown
- * here read-only. Nothing anywhere writes it back: what moves is each page's
- * own viewing time, and when the page in front of the author has been dialed
- * off 此刻 this strip is where they find that out, and the way back.
+ * 标注 5 的范围，写成一个判断。
  *
- * 只说**当前这一页**。另一页拨到了哪里，是站到那一页上才需要知道的事——顶栏
- * 替它喊一声，作者手边并没有可做的动作，而那颗「回到此刻」拨的又是看不见的
- * 那一页，按下去屏幕上什么都不会变。所以 `drift` 是单值而不是数组：「并排两
- * 个按钮」这件事由类型堵死，不靠约定。
+ * 作者确认「时间观」是「世界观」的笔误后，这条只管 世界观 与 故事计划 两页。
+ * 时间轴是故事计划下面的一个 pane 而不是第四个 surface，所以「时间轴页不在
+ * 范围内」在这里只能写成对 pane 的排除 —— 少了这一句，撤出去的那一页会跟着
+ * 一起改。创作页由标注 2 管，也不走这条。
  */
-function NowStrip() {
+function nowBelongsInSidebar(surface: Surface, planPane: PlanPane): boolean {
+  if (surface === "world") return true;
+  if (surface === "plan") return planPane !== "timeline";
+  return false;
+}
+
+/**
+ * 哪些页面此刻正看着别的时刻。
+ *
+ * 横栏和侧边栏两种形态都要问这件事，而它们必须给出同一个答案 —— 一个说漂了、
+ * 一个说没漂，作者没有第三处可以去查。所以判断只写一遍。
+ */
+function useNowDrifts(): NowDrift[] {
   const session = useSession();
   const selectedMoment = session.timeNodeId
     ? timeNodeById(session.planWork, session.timeNodeId)
     : undefined;
 
+  // 只报**当前这一页**看着的别处。合并说明：`useNowDrifts` 这个壳子来自
+  // newsideui（横栏和侧边栏要共用同一个答案），里面的判断沿用我们这边——
+  // 「哪些页面在漂」在我们这一侧已经收窄成「作者正看着的那一页在不在漂」，
+  // 所以这里返回的至多一条。两种形态问的仍旧是同一个函数。
   const drift: NowDrift | null =
     session.surface === "world"
       ? session.worldTimeId === session.nowTimeId
@@ -92,6 +111,23 @@ function NowStrip() {
             back: () => session.setTimeNodeId(session.nowTimeId),
           }
         : null;
+  return drift === null ? [] : [drift];
+}
+
+/**
+ * 此刻 — the moment the manuscript is at, derived from the caret and shown
+ * here read-only. Nothing anywhere writes it back: what moves is each page's
+ * own viewing time, and when the page in front of the author has been dialed
+ * off 此刻 this strip is where they find that out, and the way back.
+ *
+ * 只说**当前这一页**。另一页拨到了哪里，是站到那一页上才需要知道的事——顶栏
+ * 替它喊一声，作者手边并没有可做的动作，而那颗「回到此刻」拨的又是看不见的
+ * 那一页，按下去屏幕上什么都不会变。所以这条横栏只认第一条：`useNowDrifts`
+ * 至多给出一条，「并排两个按钮」这件事由那个函数堵死。
+ */
+function NowStrip() {
+  const session = useSession();
+  const drift = useNowDrifts()[0] ?? null;
 
   return (
     <div
@@ -191,9 +227,93 @@ function RestoreNotice({
   );
 }
 
+/**
+ * 此刻，竖过来 —— 标注 5 要的那个「单独的侧边栏」的芯子。
+ *
+ * 和横栏是同一份内容、同一个 `useNowDrifts`，区别只在横栏把漂移挤在一行里滚，
+ * 这里一条一占一行。世界观与故事计划两页走这个；创作页与时间轴页不在这条标注
+ * 的范围内，仍旧用顶上的横栏。
+ */
+function NowSidebarBlock() {
+  const session = useSession();
+  const drifts = useNowDrifts();
+
+  return (
+    <div>
+      <div className="flex items-center gap-2 text-[14px]">
+        <Glyph name="clock" className="text-[15px] text-[#a0958a]" />
+        <span className="font-medium text-[#4a4139]">
+          {timeTitle(session.planWork, session.nowTimeId)}
+        </span>
+      </div>
+      {drifts.length === 0 ? (
+        <p className="mt-2 text-[12px] leading-4 text-[#a1968b]">
+          各页都停在此刻。
+        </p>
+      ) : (
+        <div className="mt-2 space-y-1.5">
+          {drifts.map((drift) => (
+            <div
+              key={drift.page}
+              className="rounded-xl border border-[#ecd8bd] bg-[#fff8e8] p-2.5"
+            >
+              <div className="text-[12px] leading-4 text-[#9a5a00]">
+                ⚠ {drift.page}正在查看「{drift.title}」
+              </div>
+              <button
+                type="button"
+                aria-label={`${drift.page}回到当前时刻`}
+                onClick={drift.back}
+                className="mt-1.5 w-full rounded-lg bg-white px-2 py-1.5 text-[12px] text-[#9a5a00] ring-1 ring-[#e4ddd5] transition hover:ring-[#d7c4a8]"
+              >
+                ⟳ 回到当前时刻
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 侧边栏里那种占满一行的按钮。计划页的视图切换和世界观页的增删都用它。 */
+function SidebarRowButton({
+  label,
+  active = false,
+  tone = "plain",
+  icon,
+  onClick,
+}: {
+  label: string;
+  active?: boolean;
+  tone?: "plain" | "primary" | "danger";
+  icon?: string;
+  onClick: () => void;
+}) {
+  const skin = active
+    ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm"
+    : tone === "primary"
+      ? "bg-[#172c2a] text-[#f6e7b0]"
+      : tone === "danger"
+        ? "bg-white text-[#a66060] ring-1 ring-[#e6cccc] hover:ring-[#d7a8a8]"
+        : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]";
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] transition ${skin}`}
+    >
+      {icon !== undefined && <Glyph name={icon} className="text-[15px]" />}
+      {label}
+    </button>
+  );
+}
+
 function TopBar() {
   const session = useSession();
+  const proto = useProto();
   const [menuOpen, setMenuOpen] = useState(false);
+  const nowLivesInSidebar = proto !== "none" && nowBelongsInSidebar(session.surface, session.planPane);
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -375,7 +495,9 @@ function TopBar() {
           </div>
         </div>
       </div>
-      <NowStrip />
+      {/* 标注 5 只收走 世界观 与 故事计划 两页的此刻；创作页(标注 2 走的是
+          当前故事时间)和时间轴页不在范围内，横栏原样留着。 */}
+      {!nowLivesInSidebar && <NowStrip />}
       <RestoreNotice
         message={restoreNotice}
         onOpen={() => setVersionsOpen(true)}
@@ -926,8 +1048,15 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
   );
 }
 
+const PLAN_PANES: { id: PlanPane; label: string; icon?: string }[] = [
+  { id: "tree", label: "节点树" },
+  { id: "chronology", label: "时序图" },
+  { id: "timeline", label: "时间轴", icon: "clock" },
+];
+
 function PlanWorkbench() {
   const session = useSession();
+  const proto = useProto();
   const currentWork = session.planWork;
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragSlot, setDragSlot] = useState<number | null>(null);
@@ -1017,7 +1146,8 @@ function PlanWorkbench() {
 
   return (
     <>
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#f7f3ee]"><PlanHeader />{session.planPane === "timeline" ? <TimelineSurface /> : session.planPane === "chronology" ? <ChronologySurface /> : <><div className="grid min-h-0 flex-1 grid-cols-[272px_minmax(420px,1fr)_348px] overflow-x-auto">
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#f7f3ee]">{proto === "none" && <PlanHeader />}{session.planPane === "timeline" ? <TimelineSurface /> : session.planPane === "chronology" ? <ChronologySurface /> : <><div className="grid min-h-0 flex-1 grid-cols-[272px_minmax(420px,1fr)_348px] overflow-x-auto">
       <aside className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 py-5"><div className="mb-4 flex flex-wrap items-center gap-2"><Kicker className="mr-1 text-[#a0958a]">线</Kicker>{currentWork.lines.map((line) => <button key={line.id} type="button" onClick={() => { session.setLineId(line.id); session.setPlanFocus(null); session.setNodeId(rootNodesOf(currentWork, line.id)[0]?.id ?? null); }} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition ${activeLineId === line.id ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]"}`}><span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: line.color }} />{line.title}</button>)}</div>
       {/* 建线的常驻入口（AC3）。同一个控件也摆在空包的结构树里，见 `Onboarding.tsx`。 */}
       <NewStoryLineField className="mb-4" />
@@ -1030,6 +1160,40 @@ function PlanWorkbench() {
       <NodeChain currentWork={currentWork} nodes={currentNodes} selectedId={session.nodeId} onSelect={selectNode} onDrill={drill} onDelete={confirmDelete} onInsert={insert} draggingId={draggingId} dragSlot={dragSlot} onDragSlot={setDragSlot} onDrop={handleDrop} onDragStart={(node) => { setDraggingId(node.id); setDragSlot(null); }} onDragEnd={() => { setDraggingId(null); setDragSlot(null); setDragPreview(null); }} /></section></main>
       <div className="min-h-0 overflow-y-auto bg-[#f3eee8] px-5 py-5">{selectedNode ? <PlanDetails currentWork={currentWork} node={selectedNode} onDelete={confirmDelete} /> : <div className="rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 p-6 text-[13px] text-[#a0958a]">先在线上添加一个节点。</div>}</div>
       </div></>}</div>
+      {proto !== "none" && (
+        <UnifiedSidebar
+          proto={proto}
+          header={
+            /* 标注 5：时间轴 pane 撤出了范围，所以那一支不给抬头。 */
+            nowBelongsInSidebar("plan", session.planPane) ? (
+              <SidebarHeader kicker="此刻">
+                <NowSidebarBlock />
+              </SidebarHeader>
+            ) : undefined
+          }
+          sections={[
+            {
+              id: "plan-pane",
+              title: "视图",
+              hint: "原来在页顶那条横栏右边的三个按钮。",
+              body: (
+                <div className="space-y-1.5">
+                  {PLAN_PANES.map((pane) => (
+                    <SidebarRowButton
+                      key={pane.id}
+                      label={pane.label}
+                      icon={pane.icon}
+                      active={session.planPane === pane.id}
+                      onClick={() => session.setPlanPane(pane.id)}
+                    />
+                  ))}
+                </div>
+              ),
+            },
+          ]}
+        />
+      )}
+      </div>
       {dragPreview && dragNode && createPortal(
         <div
           aria-hidden="true"
@@ -1073,6 +1237,7 @@ function ConceptCard({
   concept: Concept;
 }) {
   const session = useSession();
+  const proto = useProto();
 
   return (
     <>
@@ -1108,11 +1273,15 @@ function ConceptCard({
         }
       />
 
-      <RelationSection
-        currentWork={currentWork}
-        concept={concept}
-        viewingId={session.worldTimeId}
-      />
+      {/* 标注 6：关系区搬进侧边栏。开着原型时这里不再画，否则同一份关系会在
+          卡片和侧边栏里各出现一次。 */}
+      {proto === "none" && (
+        <RelationSection
+          currentWork={currentWork}
+          concept={concept}
+          viewingId={session.worldTimeId}
+        />
+      )}
     </>
   );
 }
@@ -1623,6 +1792,7 @@ function MaterialCard({ material }: { material: Material }) {
 
 function WorldWorkbench() {
   const session = useSession();
+  const proto = useProto();
   const openPicker = usePicker();
   const currentWork = session.planWork;
   const [query, setQuery] = useState("");
@@ -1657,7 +1827,99 @@ function WorldWorkbench() {
       session.deleteMaterial(material.id);
   };
 
-  return <div className="min-h-0 flex-1 overflow-y-auto bg-[#f7f3ee]"><div className="flex items-end justify-between border-b border-[#d8cfc4] bg-[#fbfaf7] px-8 pb-4 pt-7"><div><Kicker className="text-[#a0958a]">世界之内 · 世界之外</Kicker><h1 className="mt-2 font-serif text-[30px] font-semibold text-[#2d3733]">世界观</h1><p className="mt-1 text-[13px] text-[#958a80]">设定是故事世界里成立的概念；资料是作者保留的外部材料。</p></div><div className="flex shrink-0 items-center gap-2">{session.worldPane === "setting" ? <><button type="button" onClick={removeOpenCard} className="rounded-lg bg-[#a66060] px-3 py-2 text-[13px] text-white transition hover:bg-[#8f5252]">删除条目</button><button type="button" onClick={() => { session.setWorldPane("setting"); session.setConceptId(session.insertConcept()); }} className="rounded-lg bg-[#172c2a] px-3 py-2 text-[13px] text-[#f6e7b0]">＋ 新建设定</button></> : <>{material !== undefined && <button type="button" onClick={removeOpenMaterial} className="rounded-lg bg-[#a66060] px-3 py-2 text-[13px] text-white transition hover:bg-[#8f5252]">删除资料</button>}<button type="button" onClick={() => session.setMaterialId(session.insertMaterial())} className="rounded-lg bg-[#172c2a] px-3 py-2 text-[13px] text-[#f6e7b0]">＋ 新建资料</button></>}</div></div><div className="grid grid-cols-[340px_minmax(0,1fr)] gap-0"><aside className="border-r border-[#d8cfc4] p-6"><div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2"><Glyph name="search" className="text-[#a0958a]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索设定与资料" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none" /><span className="text-[12px] text-[#b2a79c]">⌘ K</span></div><div className="mt-7 flex items-center justify-between"><div className="flex gap-1 rounded-lg bg-[#ece7e0] p-1"><button type="button" onClick={() => session.setWorldPane("setting")} className={`rounded-md px-3 py-1.5 text-[13px] ${session.worldPane === "setting" ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278]"}`}>设定 <span className="ml-1 text-[12px]">{settingCount}</span></button><button type="button" onClick={() => session.setWorldPane("material")} className={`rounded-md px-3 py-1.5 text-[13px] ${session.worldPane === "material" ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278]"}`}>资料 <span className="ml-1 text-[12px]">{materialMatches.length}</span></button></div><TinyButton className="h-7 w-7 rounded-lg p-0 text-[#927044]"><Glyph name="filter" /></TinyButton></div>{session.worldPane === "setting" && <div className="mt-3 flex gap-1 rounded-lg bg-[#f2eee8] p-1">{SETTING_VIEWS.map((view) => <button key={view.id} type="button" onClick={() => session.setSettingView(view.id)} className={`flex-1 rounded-md px-2 py-1 text-[12px] transition ${session.settingView === view.id ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278] hover:text-[#5a5149]"}`}>{view.label}</button>)}</div>}<div className="mt-5 space-y-1">{session.worldPane === "setting" ? <SettingList currentWork={currentWork} query={query} /> : materialMatches.map((item) => <button type="button" key={item.id} onClick={() => session.setMaterialId(item.id)} className={`group flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left ${item.id === material?.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 rounded-full bg-[#c59a62]" /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]">{item.title}</span><span className="mt-1 block line-clamp-1 text-[12px] text-[#a2978d]">{item.useWhen}</span></span><Glyph name="arrow" className="text-[#bdb1a5] opacity-0 group-hover:opacity-100" /></button>)}</div></aside><section className="min-h-[calc(100vh-155px)] bg-[#fffdf9] px-12 py-9"><div className="mx-auto max-w-[760px]">{session.worldPane === "setting" ? (session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <ConceptCard currentWork={currentWork} concept={concept} />) : <>{material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} />}</>}</div></section></div></div>;
+  // 右边那一栏正开着一张概念卡时，关系区才有主语。这个判断必须和下面决定画
+  // `ConceptCard` 的那个三元一致 —— 不一致就会出现「侧边栏在讲某张卡的关系，
+  // 而那张卡并不在屏幕上」。
+  const showingConcept =
+    session.worldPane === "setting" &&
+    !(session.settingView === "relation" && relation !== undefined) &&
+    concept !== undefined;
+
+  const worldSections: SidebarSection[] = [
+    {
+      id: "world-actions",
+      title: "条目",
+      hint:
+        session.worldPane === "setting"
+          ? "原来在页顶横栏右边的增删。删除针对右边正开着的那一条。"
+          : "原来在页顶横栏右边的增删。删除针对右边正开着的那一份资料。",
+      body:
+        session.worldPane === "setting" ? (
+          <div className="space-y-1.5">
+            <SidebarRowButton
+              label="＋ 新建设定"
+              tone="primary"
+              onClick={() => {
+                session.setWorldPane("setting");
+                session.setConceptId(session.insertConcept());
+              }}
+            />
+            <SidebarRowButton
+              label="删除条目"
+              tone="danger"
+              onClick={removeOpenCard}
+            />
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            <SidebarRowButton
+              label="＋ 新建资料"
+              tone="primary"
+              onClick={() => session.setMaterialId(session.insertMaterial())}
+            />
+            {material !== undefined && (
+              <SidebarRowButton
+                label="删除资料"
+                tone="danger"
+                onClick={removeOpenMaterial}
+              />
+            )}
+          </div>
+        ),
+    },
+  ];
+
+  // 标注 6：关系区从概念卡里搬到这里。没有概念卡时整段不出现 —— 一个空的
+  // 「关系 0」会让作者以为这张卡没有关系，而实际上根本没有「这张卡」。
+  if (showingConcept && concept !== undefined) {
+    worldSections.push({
+      id: "world-relations",
+      title: "关系",
+      badge: relationsOf(currentWork, concept.id).length,
+      body: (
+        <RelationSection
+          currentWork={currentWork}
+          concept={concept}
+          viewingId={session.worldTimeId}
+        />
+      ),
+    });
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto bg-[#f7f3ee]">
+        {/* 标注 4：这条横栏整条删掉 —— 说明文字不要，两个操作按钮改到侧边栏。
+            「世界之内 · 世界之外」是这条栏上的静态 Kicker，不是切换器；真正
+            的 设定/资料 切换在左边列表顶上，没有动。 */}
+        {proto === "none" && (
+          <div className="flex items-end justify-between border-b border-[#d8cfc4] bg-[#fbfaf7] px-8 pb-4 pt-7"><div><Kicker className="text-[#a0958a]">世界之内 · 世界之外</Kicker><h1 className="mt-2 font-serif text-[30px] font-semibold text-[#2d3733]">世界观</h1><p className="mt-1 text-[13px] text-[#958a80]">设定是故事世界里成立的概念；资料是作者保留的外部材料。</p></div><div className="flex shrink-0 items-center gap-2">{session.worldPane === "setting" ? <><button type="button" onClick={removeOpenCard} className="rounded-lg bg-[#a66060] px-3 py-2 text-[13px] text-white transition hover:bg-[#8f5252]">删除条目</button><button type="button" onClick={() => { session.setWorldPane("setting"); session.setConceptId(session.insertConcept()); }} className="rounded-lg bg-[#172c2a] px-3 py-2 text-[13px] text-[#f6e7b0]">＋ 新建设定</button></> : <>{material !== undefined && <button type="button" onClick={removeOpenMaterial} className="rounded-lg bg-[#a66060] px-3 py-2 text-[13px] text-white transition hover:bg-[#8f5252]">删除资料</button>}<button type="button" onClick={() => session.setMaterialId(session.insertMaterial())} className="rounded-lg bg-[#172c2a] px-3 py-2 text-[13px] text-[#f6e7b0]">＋ 新建资料</button></>}</div></div>
+        )}
+        <div className="grid flex-1 grid-cols-[340px_minmax(0,1fr)] gap-0"><aside className="border-r border-[#d8cfc4] p-6"><div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2"><Glyph name="search" className="text-[#a0958a]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索设定与资料" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none" /><span className="text-[12px] text-[#b2a79c]">⌘ K</span></div><div className="mt-7 flex items-center justify-between"><div className="flex gap-1 rounded-lg bg-[#ece7e0] p-1"><button type="button" onClick={() => session.setWorldPane("setting")} className={`rounded-md px-3 py-1.5 text-[13px] ${session.worldPane === "setting" ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278]"}`}>设定 <span className="ml-1 text-[12px]">{settingCount}</span></button><button type="button" onClick={() => session.setWorldPane("material")} className={`rounded-md px-3 py-1.5 text-[13px] ${session.worldPane === "material" ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278]"}`}>资料 <span className="ml-1 text-[12px]">{materialMatches.length}</span></button></div><TinyButton className="h-7 w-7 rounded-lg p-0 text-[#927044]"><Glyph name="filter" /></TinyButton></div>{session.worldPane === "setting" && <div className="mt-3 flex gap-1 rounded-lg bg-[#f2eee8] p-1">{SETTING_VIEWS.map((view) => <button key={view.id} type="button" onClick={() => session.setSettingView(view.id)} className={`flex-1 rounded-md px-2 py-1 text-[12px] transition ${session.settingView === view.id ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278] hover:text-[#5a5149]"}`}>{view.label}</button>)}</div>}<div className="mt-5 space-y-1">{session.worldPane === "setting" ? <SettingList currentWork={currentWork} query={query} /> : materialMatches.map((item) => <button type="button" key={item.id} onClick={() => session.setMaterialId(item.id)} className={`group flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left ${item.id === material?.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 rounded-full bg-[#c59a62]" /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]">{item.title}</span><span className="mt-1 block line-clamp-1 text-[12px] text-[#a2978d]">{item.useWhen}</span></span><Glyph name="arrow" className="text-[#bdb1a5] opacity-0 group-hover:opacity-100" /></button>)}</div></aside><section className="bg-[#fffdf9] px-12 py-9"><div className="mx-auto max-w-[760px]">{session.worldPane === "setting" ? (session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <ConceptCard currentWork={currentWork} concept={concept} />) : <>{material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} />}</>}</div></section></div>
+      </div>
+      {proto !== "none" && (
+        <UnifiedSidebar
+          proto={proto}
+          header={
+            <SidebarHeader kicker="此刻">
+              <NowSidebarBlock />
+            </SidebarHeader>
+          }
+          sections={worldSections}
+        />
+      )}
+    </div>
+  );
 }
 
 export function VariantA() {

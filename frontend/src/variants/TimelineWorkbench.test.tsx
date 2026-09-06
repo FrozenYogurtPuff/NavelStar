@@ -491,8 +491,9 @@ describe("timeline dragging", () => {
     // 徽章仍应报出同一个名字——页面顺序与解析结果是同一份数据。
     fireEvent.click(screen.getByRole("button", { name: "创作" }));
     // 作品打开时停在第一章，而这一节拍在第三章——先走过去。
-    // 「·」开头的那一个才是结构树里的章行；页边面板也提到这一章。
-    fireEvent.click(screen.getByRole("button", { name: /^·\s*青绫纸/ }));
+    // 「·」开头的那一个才是结构树里的章行；页边面板也提到这一章。章名前面
+    // 还有一个单独的章编号。
+    fireEvent.click(screen.getByRole("button", { name: /^·\s*3\s*青绫纸/ }));
     fireEvent.click(
       screen.getByRole("button", { name: /节拍「未拆的信」字数/ }),
     );

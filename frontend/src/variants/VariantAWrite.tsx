@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { manuscriptCharacterCount } from "../manuscript";
 import {
   afterIdOf,
+  chapterHeading,
   nodeById,
   nodeLabel,
   planNodeNumberLabel,
@@ -39,6 +40,8 @@ import { ChangeListPanel, type ChangeListPanelProps } from "../agent/ChangeListP
 import { chapterFocus, liveNowTimeId, threadIdForFocus } from "../agent/focus";
 import { cardDescriptionKey } from "../changeList";
 import type { ChangeApply, WorkText } from "../changeList";
+import { useProto, type Proto } from "../prototypes/proto";
+import { SidebarHeader, UnifiedSidebar } from "../prototypes/UnifiedSidebar";
 
 function StructureTree({
   dimmed = false,
@@ -227,6 +230,18 @@ function StructureTree({
                     >
                       {item.id === currentChapterId ? CARET_OPEN : "·"}
                     </span>
+                    {/* 编号与章名是两个 part，所以两个 span：编号走
+                        等宽数字 + 字距，章名走正文字号。同一个 <span> 里
+                        换不了字形。 */}
+                    <span
+                      className={`shrink-0 text-[12px] font-semibold tabular-nums tracking-[0.08em] ${
+                        item.id === currentChapterId
+                          ? "text-[#8d7f6d]"
+                          : "text-[#b3a89c]"
+                      }`}
+                    >
+                      {chapterHeading(session.planWork, item.id).number}
+                    </span>
                     <span
                       className={`min-w-0 flex-1 truncate text-[14px] ${
                         item.id === currentChapterId
@@ -234,7 +249,7 @@ function StructureTree({
                           : "text-[#645b53]"
                       }`}
                     >
-                      {item.title.replace(/^第.+章\s/, "")}
+                      {chapterHeading(session.planWork, item.id).name}
                     </span>
                     <span className="text-[12px] text-[#aaa095]">
                       {item.wordCount || "—"}
@@ -888,6 +903,114 @@ function MarginPanel({
         )}
       </div>
     </aside>
+  );
+}
+
+/** 协作脉络的那一列卡片。tab 里和侧边栏里是同一份，所以只写一次。 */
+function ThreadList() {
+  const session = useSession();
+  return (
+    <div className="space-y-3">
+      {session.planWork.thread.map((entry) => (
+        <div
+          key={entry.id}
+          className="rounded-xl border border-[#e1d8ce] bg-white p-3"
+        >
+          <div className="mb-1 flex items-center gap-2 text-[12px] text-[#a0958a]">
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${entry.role === "author" ? "bg-[#b87819]" : "bg-[#a7beb5]"}`}
+            />
+            {entry.role === "author" ? "作者" : "协作"} · {entry.kind}
+          </div>
+          <p className="text-[13px] leading-5 text-[#756b63]">{entry.text}</p>
+        </div>
+      ))}
+      <button
+        type="button"
+        className="w-full rounded-lg border border-[#d8cfc4] bg-white py-2.5 text-[13px] text-[#75695f]"
+      >
+        打开完整脉络
+      </button>
+    </div>
+  );
+}
+
+/** 侧边栏顶上那句「现在光标在哪」。原本是页边协作抬头下面那段小字。 */
+function focusNote(selection: ManuscriptSelection | null): string {
+  if (selection === null)
+    return "这里显示当前故事时间和本轮实际会参考的作品材料。";
+  return selection.from === selection.to
+    ? "点击光标旁的 ✦ 可以从当前位置生成并插入正文。"
+    : "协作输入会浮在选中段落下方；关闭后可用选区右下角的 ✦ 再次打开。";
+}
+
+/**
+ * 创作页的统一侧边栏 —— 标注 1 与标注 2 的落点。
+ *
+ * tab 拆掉了：`正在参考` 和 `协作脉络` 变成同一条竖列上的两段，先后顺序就是
+ * 作者给的那条语义链 —— 参考的材料在上游，脉络在下游。`当前故事时间` 从正文
+ * 抬头收进这里的抬头位(标注 2)，于是「本轮按哪个时刻协作」和「本轮实际会参考
+ * 什么」终于在同一栏里。
+ */
+function WriteSidebar({
+  proto,
+  selection,
+  time,
+  derived,
+  dimmed,
+}: {
+  proto: Exclude<Proto, "none">;
+  selection: ManuscriptSelection | null;
+  time: StoryTime;
+  derived: StoryTime;
+  dimmed: boolean;
+}) {
+  const session = useSession();
+  const list = useContextList(selection);
+  const included = list.sections.reduce(
+    (sum, section) =>
+      sum +
+      section.entries.filter((entry) => entry.included && entry.available)
+        .length,
+    0,
+  );
+
+  return (
+    <UnifiedSidebar
+      proto={proto}
+      dimmed={dimmed}
+      header={
+        <SidebarHeader kicker="页边协作">
+          <CurrentStoryTimePicker time={time} derived={derived} />
+          <div className="mt-2 text-[13px] font-medium text-[#3f4844]">
+            {selection === null
+              ? "等待正文焦点"
+              : selection.from === selection.to
+                ? "当前插入位置"
+                : "当前选区已锁定"}
+          </div>
+          <p className="mt-1 text-[12px] leading-4 text-[#a1968b]">
+            {focusNote(selection)}
+          </p>
+        </SidebarHeader>
+      }
+      sections={[
+        {
+          id: "write-context",
+          title: "正在参考",
+          badge: included,
+          hint: "本轮实际会发出去的材料：计划、设定与关系。",
+          body: <ContextPanel list={list} />,
+        },
+        {
+          id: "write-thread",
+          title: "协作脉络",
+          badge: session.planWork.thread.length,
+          hint: "上面这些材料，就是下面这条脉络的上下文。",
+          body: <ThreadList />,
+        },
+      ]}
+    />
   );
 }
 
@@ -2086,6 +2209,7 @@ function HistorySheet() {
 
 export function WriteSurface() {
   const session = useSession();
+  const proto = useProto();
   const { chapter, text, derived, time } = useChapter();
   const [selection, setSelection] = useState<ManuscriptSelection | null>(null);
   const [resetSelectionToken, setResetSelectionToken] = useState(0);
@@ -2203,7 +2327,10 @@ export function WriteSurface() {
               </div>
             </div>
             <div className="flex flex-col items-end gap-2">
-              <CurrentStoryTimePicker time={time} derived={derived} />
+              {/* 标注 2：当前故事时间收进侧边栏的页边协作，正文抬头这里不再有。 */}
+              {proto === "none" && (
+                <CurrentStoryTimePicker time={time} derived={derived} />
+              )}
               <div className="flex items-center gap-3 text-[13px] text-[#897d72]">
                 <span className="flex items-center gap-1.5">
                   <span className="h-2 w-2 rounded-full bg-emerald-500" />
@@ -2316,11 +2443,21 @@ export function WriteSurface() {
           )}
         />
       </main>
-      <MarginPanel
-        selection={selection}
-        time={time}
-        dimmed={beatModeActive}
-      />
+      {proto === "none" ? (
+        <MarginPanel
+          selection={selection}
+          time={time}
+          dimmed={beatModeActive}
+        />
+      ) : (
+        <WriteSidebar
+          proto={proto}
+          selection={selection}
+          time={time}
+          derived={derived}
+          dimmed={beatModeActive}
+        />
+      )}
       {beatModeActive && !initialBeatSelection && selectedBeat !== null && (
         <button
           type="button"

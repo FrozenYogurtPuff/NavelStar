@@ -1,0 +1,92 @@
+{
+  "capturedAt": "2026-09-04",
+  "source": "agentation_get_all_pending @ http://localhost:4747",
+  "note": "逐字留档,作者已标完,共 7 条。人读版见同目录 agentation-标注-侧边栏合并.md。",
+  "count": 7,
+  "annotations": [
+    {
+      "id": "mtlp99az-6pquto",
+      "comment": "这个页边协作和协作脉络能不能合并起来？现在页边协作是查看所有的上下文，对应的计划、设定关系等。这些最终的计划是用于协作脉络的上下文。这二者能不能拆掉tab页，拼在一个侧边栏中？可以接受上下是两个section能够toggle的情况，但不认为是最优解，你可以同时做出三个这样的新原型，不需要实现功能，只做UI，我们稍后看看哪个更好。",
+      "element": "<VariantA> <PickerHost> <Workbench> <WriteWorkbench> <WriteSurface> <MarginPanel> flex min",
+      "elementPath": ".relative > .flex > .relative > .flex",
+      "url": "http://localhost:5173/",
+      "intent": null,
+      "severity": null,
+      "timestamp": 1788450509911,
+      "nearbyText": "",
+      "reactComponents": "<VariantA> <PickerHost> <Workbench> <WriteWorkbench> <WriteSurface> <MarginPanel>"
+    },
+    {
+      "id": "mtlp9l3j-amipup",
+      "comment": "这个部分也合并到侧边栏的页边协作里。",
+      "element": "<VariantA> <PickerHost> <Workbench> <WriteWorkbench> <WriteSurface> <CurrentStoryTimePicker> button [当前故事时间：入司夜]",
+      "elementPath": ".flex > .relative > .flex > .flex",
+      "url": "http://localhost:5173/",
+      "intent": null,
+      "severity": null,
+      "timestamp": 1788450525194,
+      "nearbyText": "◷入司夜",
+      "reactComponents": "<VariantA> <PickerHost> <Workbench> <WriteWorkbench> <WriteSurface> <CurrentStoryTimePicker>"
+    },
+    {
+      "id": "mtlpa2en-2ac8g6",
+      "comment": "章名前面最好还是有个章编号，如果写第二章 名册感觉冗余，写个2 名册也可以。注意章编号的字体样式要稍微不同，能看出和章名部分是两个part。",
+      "element": "<VariantA> <PickerHost> <Workbench> <WriteWorkbench> <WriteSurface> <StructureTree> button \"·名册13\"",
+      "elementPath": ".min-h-0 > .mb-5 > div > .group",
+      "url": "http://localhost:5173/",
+      "intent": null,
+      "severity": null,
+      "timestamp": 1788450547627,
+      "nearbyText": "·名册13",
+      "reactComponents": "<VariantA> <PickerHost> <Workbench> <WriteWorkbench> <WriteSurface> <StructureTree>"
+    },
+    {
+      "id": "mtlpwros-9owyfz",
+      "comment": "这个栏有点太宽了，介绍也没有必要。可以考虑把右边的三个按钮改到其他地方，然后删掉这个栏。",
+      "element": "<Shell> <VariantA> <PickerHost> <Workbench> <PlanWorkbench> <PlanHeader> flex shrink",
+      "elementPath": ".relative > .flex > .flex > .flex",
+      "url": "http://localhost:5173/",
+      "intent": null,
+      "severity": null,
+      "timestamp": 1788451606816,
+      "nearbyText": "还没有写进正文的安排故事计划用线和节点安排将要发生的事；时间轴只记录故事世界里的先后。节点树时序图◷时间轴",
+      "reactComponents": "<Shell> <VariantA> <PickerHost> <Workbench> <PlanWorkbench> <PlanHeader>"
+    },
+    {
+      "id": "mtlpx84j-235sj9",
+      "comment": "同样，这个栏也可以删掉。",
+      "element": "<SessionState> <Shell> <VariantA> <PickerHost> <Workbench> <WorldWorkbench> flex items",
+      "elementPath": ".relative > .flex > .min-h-0 > .flex",
+      "url": "http://localhost:5173/",
+      "intent": null,
+      "severity": null,
+      "timestamp": 1788451628127,
+      "nearbyText": "世界之内 · 世界之外世界观设定是故事世界里成立的概念；资料是作者保留的外部材料。删除条目＋ 新建设定",
+      "reactComponents": "<SessionState> <Shell> <VariantA> <PickerHost> <Workbench> <WorldWorkbench>"
+    },
+    {
+      "id": "mtlpxtlo-54by4n",
+      "comment": "上面这个栏可以做到单独的侧边栏for时间观和故事计划。",
+      "element": "<Shell> <VariantA> <PickerHost> <Workbench> <TopBar> <NowStrip> div [此刻]",
+      "elementPath": ".relative > .flex > .shrink-0 > .flex",
+      "url": "http://localhost:5173/",
+      "intent": null,
+      "severity": null,
+      "timestamp": 1788451655961,
+      "nearbyText": "[before: \"▥巡夜录本机项目 · 巡夜录.navelstar✎创作⌘故事计划◌世界观已保存·\"] ◷此刻入司夜⚠ 时间轴页正在查看「名册被点」⟳ 回到当前时刻",
+      "reactComponents": "<Shell> <VariantA> <PickerHost> <Workbench> <TopBar> <NowStrip>"
+    },
+    {
+      "id": "mtlpy1g0-ciwwlr",
+      "comment": "这部分移动到侧边栏。",
+      "element": "<VariantA> <PickerHost> <Workbench> <WorldWorkbench> <ConceptCard> <RelationSection> container",
+      "elementPath": ".grid > .min-h-[calc(100vh-155px)] > .mx-auto > .mt-8",
+      "url": "http://localhost:5173/",
+      "intent": null,
+      "severity": null,
+      "timestamp": 1788451666126,
+      "nearbyText": "[before: \"沿用 初始 版本更新当前版本\"] 关系0＋ 新建关系还没有关系连着这张卡。",
+      "reactComponents": "<VariantA> <PickerHost> <Workbench> <WorldWorkbench> <ConceptCard> <RelationSection>"
+    }
+  ]
+}

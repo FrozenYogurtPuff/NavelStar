@@ -184,8 +184,9 @@ describe("空包开工引导", () => {
     // 先取那一行——这条判据说的就是「侧栏里找得到它」，所以桶没了要红在这里，
     // 不是红在桶的标题上。结构树里那一行是以游标开头的那个（同
     // `VariantA.test.tsx` 的取法）；正文区里也有一个名字带章名的按钮，那是
-    // 「添加说明文本」，不是树上的行。
-    const row = screen.getByRole("button", { name: /^[▼·]\s*新的一章/ });
+    // 「添加说明文本」，不是树上的行。游标和章名之间还夹着章编号（`chapterHeading`
+    // 那一段），所以中间留出一个数字的位置——起头那个游标才是认这一行的凭据。
+    const row = screen.getByRole("button", { name: /^[▼·]\s*\d*\s*新的一章/ });
     // 点得到，且点完落回的还是这一章。
     fireEvent.click(row);
     expect(session().chapterId).toBe(created);
