@@ -173,7 +173,7 @@
       "expectedLines": [
         {
           "line": 1,
-          "kind": "prose"
+          "kind": "chapter"
         },
         {
           "line": 2,
@@ -205,7 +205,7 @@
         },
         {
           "line": 9,
-          "kind": "prose"
+          "kind": "chapter"
         },
         {
           "line": 10,
@@ -268,7 +268,7 @@
         },
         {
           "line": 5,
-          "kind": "prose"
+          "kind": "chapter"
         },
         {
           "line": 6,
@@ -1211,7 +1211,7 @@
       "expectedLines": [
         {
           "line": 1,
-          "kind": "prose"
+          "kind": "chapter"
         },
         {
           "line": 2,

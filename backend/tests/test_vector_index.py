@@ -199,7 +199,11 @@ def test_stale_is_true_when_revision_moves_backward(tmp_path: Path, monkeypatch)
     package = _package(tmp_path); _configure(tmp_path, package)
     asyncio.run(rebuild_index(package, _fake_embedder))
     with sqlite3.connect(package / "work.sqlite3") as conn:
-        conn.execute("UPDATE work SET revision=1"); conn.commit()
+        conn.execute("UPDATE work SET revision=5"); conn.commit()
+    asyncio.run(rebuild_index(package, _fake_embedder))
+    assert index_status(package)["indexedRevision"] == 5
+    with sqlite3.connect(package / "work.sqlite3") as conn:
+        conn.execute("UPDATE work SET revision=2"); conn.commit()
     assert index_status(package)["stale"] is True
 
 

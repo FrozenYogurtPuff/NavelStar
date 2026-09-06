@@ -51,7 +51,7 @@ def _candidate(raw: str, line_no: int) -> dict[str, Any] | None:
     line = _normal_line(raw)
     if not line or (set(line) <= set("=-*—_~＝－·．.") and len(line) >= 3):
         return None
-    if len(line) > 30 or any(c in line for c in "。，、；！？…;!?"):
+    if len(line) > 30 or any(c in line for c in _PUNCT):
         return None
     patterns = [
         ("chapter", rf"^第\s*({_NUM})\s*[{_UNITS_CHAPTER}](.*)$"),
@@ -73,8 +73,6 @@ def _candidate(raw: str, line_no: int) -> dict[str, Any] | None:
             continue
         else:
             strong = not rest or rest[0].isspace() or rest[0] in ":：.．、·-—－_（(【[「『《〈\"'"
-        if kind == "special" and not number and not rest.strip():
-            strong = False
         title = rest.strip(" \t:：.．、·-—－_（）()【】[]「」『』《》〈〉\"") or line
         shape = f"{kind}:{line[:1]}:{'nosep' if not strong else 'sep'}"
         return {"line": line_no, "raw": raw, "text": line, "kind": "chapter" if kind == "special" else kind, "number": number, "title": title, "strong": strong, "shape": shape}
@@ -113,8 +111,15 @@ def split_manuscript(text: str, overrides: dict[int, str] | None = None, filenam
     # reject a quoted chapter number only when a later candidate reconnects upward
     for i, c in enumerate(accepted):
         if c["number"] is None: continue
-        prev = next((x for x in reversed(accepted[:i]) if x["kind"] == c["kind"] and x["number"] is not None), None)
-        nxt = next((x for x in accepted[i + 1:] if x["kind"] == c["kind"] and x["number"] is not None), None)
+        def volume_of(j: int) -> int:
+            return sum(1 for y in accepted[:j] if y["kind"] == "volume")
+
+        here = volume_of(i) if c["kind"] == "chapter" else None
+
+        def same(j: int, scope: int | None = here) -> bool:
+            return scope is None or volume_of(j) == scope
+        prev = next((accepted[j] for j in range(i - 1, -1, -1) if accepted[j]["kind"] == c["kind"] and accepted[j]["number"] is not None and same(j)), None)
+        nxt = next((accepted[j] for j in range(i + 1, len(accepted)) if accepted[j]["kind"] == c["kind"] and accepted[j]["number"] is not None and same(j)), None)
         if prev and nxt and c["number"] <= prev["number"] < nxt["number"]:
             c["accepted"] = False; c["reason"] = "编号回退后又接回原序列，视为正文引用"; rejected.append(c)
     accepted = [c for c in accepted if c.get("accepted")]
@@ -127,7 +132,7 @@ def split_manuscript(text: str, overrides: dict[int, str] | None = None, filenam
     if first > 1:
         head = _body(lines[: first - 1])
         if head:
-            rejected.append({"line": 1, "raw": lines[0], "accepted": False, "reason": "第一个标题之前的内容，默认不导入；认它做标题就会作为第一章带进来"})
+            rejected.append({"line": 1, "raw": lines[0], "text": head.split("\n", 1)[0], "accepted": False, "reason": "第一个标题之前的内容，默认不导入；认它做标题就会作为第一章带进来"})
     volumes: list[dict[str, Any]] = []; chapters: list[dict[str, Any]] = []; current_volume: dict[str, Any] | None = None
     for index, c in enumerate(accepted):
         if c["kind"] == "volume":
