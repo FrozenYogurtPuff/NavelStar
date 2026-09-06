@@ -28,12 +28,12 @@ from .app_requests import StrictRequest
 from .cards import (
     CardConstraintError,
     CardKind,
+    card_existence_impact,
     concept_delete_impact,
     create_concept,
     create_relation,
     delete_card,
     delete_card_snapshot,
-    card_existence_impact,
     set_card_existence,
     update_concept,
     update_relation,
@@ -93,11 +93,11 @@ from .plan_request_models import (
     TextRefPatch,
 )
 from .response_models import (
+    CardExistenceImpact,
     CascadeDeletionResponse,
     ChangeItemView,
     ChangeSetView,
     ConceptDeleteImpact,
-    CardExistenceImpact,
     DeleteImpact,
     DeletionResponse,
     ModelSettingsResponse,
@@ -744,6 +744,18 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         chapter_id: str, body: TextBody, package: str | None = None
     ) -> dict[str, Any]:
         return _manuscript.save_chapter_text(str(selected_package(package)), chapter_id, body.text)
+
+    @app.put("/volumes/{volume_id}/outline", response_model=None, responses={200: {"model": RevisionResponse}})
+    def put_volume_outline(
+        volume_id: str, body: TextBody, package: str | None = None
+    ) -> dict[str, Any]:
+        return _manuscript.save_outline(str(selected_package(package)), "volume", volume_id, body.text)
+
+    @app.put("/chapters/{chapter_id}/outline", response_model=None, responses={200: {"model": RevisionResponse}})
+    def put_chapter_outline(
+        chapter_id: str, body: TextBody, package: str | None = None
+    ) -> dict[str, Any]:
+        return _manuscript.save_outline(str(selected_package(package)), "chapter", chapter_id, body.text)
 
     @app.post("/chapters/{chapter_id}/beats", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_beat(chapter_id: str, body: BeatBody, package: str | None = None) -> dict[str, Any]:

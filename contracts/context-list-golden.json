@@ -8,12 +8,14 @@
    {
     "id": "v1",
     "position": 0,
-    "title": "卷一 · 青绫"
+    "title": "卷一 · 青绫",
+    "outline": "青绫卷的主线推进与收束。"
    },
    {
     "id": "v2",
     "position": 1,
-    "title": "卷二 · 未名"
+    "title": "卷二 · 未名",
+    "outline": ""
    }
   ],
   "chapters": [
@@ -46,7 +48,8 @@
       "tailFollowing": true
      }
     ],
-    "text": "沈砚入司的那个晚上没有月亮。"
+    "text": "沈砚入司的那个晚上没有月亮。",
+    "outline": "沈砚在青绫案中确认关键线索。"
    },
    {
     "id": "c2",
@@ -69,7 +72,8 @@
       "tailFollowing": true
      }
     ],
-    "text": "名册上第三十七行被墨点过。"
+    "text": "名册上第三十七行被墨点过。",
+    "outline": ""
    },
    {
     "id": "c3",
@@ -114,7 +118,8 @@
       "tailFollowing": true
      }
     ],
-    "text": "雨落到第三更才停。沈砚站在巡夜司廊下，手里那封未拆的信已经被潮气浸透一角。\n\n信是用旧年的青绫纸封的。这种纸只在北衙内库里有，外面仿得再像，浆色也对不上。他本不该认得，可三年前他在北衙抄档时摸过同样的一批。\n\n「大人。」值夜的伍长把灯笼又举高了一寸，「南市方向有火光。按旧例，该报火班，不该报我们。」\n\n「报。」沈砚把信收进袖里，「先报火班，再报我。」\n\n伍长应声下去。廊下只剩雨后的滴水和远处隐约的铜铃声。沈砚没有立刻回值房。他在想那张纸——以及纸背后那个人为什么此刻才肯让他看见。\n\n巡夜司不查文官私信。这是北衙与南衙心照不宣的界限。越过这条线，不是立功，是把脖子伸进别人的刀把里。\n\n可火光已经亮了。"
+    "text": "雨落到第三更才停。沈砚站在巡夜司廊下，手里那封未拆的信已经被潮气浸透一角。\n\n信是用旧年的青绫纸封的。这种纸只在北衙内库里有，外面仿得再像，浆色也对不上。他本不该认得，可三年前他在北衙抄档时摸过同样的一批。\n\n「大人。」值夜的伍长把灯笼又举高了一寸，「南市方向有火光。按旧例，该报火班，不该报我们。」\n\n「报。」沈砚把信收进袖里，「先报火班，再报我。」\n\n伍长应声下去。廊下只剩雨后的滴水和远处隐约的铜铃声。沈砚没有立刻回值房。他在想那张纸——以及纸背后那个人为什么此刻才肯让他看见。\n\n巡夜司不查文官私信。这是北衙与南衙心照不宣的界限。越过这条线，不是立功，是把脖子伸进别人的刀把里。\n\n可火光已经亮了。",
+    "outline": ""
    },
    {
     "id": "c4",
@@ -125,7 +130,8 @@
     "version": 0,
     "timePointId": null,
     "beats": [],
-    "text": ""
+    "text": "",
+    "outline": ""
    },
    {
     "id": "c5",
@@ -136,7 +142,8 @@
     "version": 0,
     "timePointId": null,
     "beats": [],
-    "text": ""
+    "text": "",
+    "outline": ""
    },
    {
     "id": "c6",
@@ -147,7 +154,8 @@
     "version": 0,
     "timePointId": null,
     "beats": [],
-    "text": ""
+    "text": "",
+    "outline": ""
    },
    {
     "id": "c7",
@@ -158,7 +166,8 @@
     "version": 0,
     "timePointId": null,
     "beats": [],
-    "text": ""
+    "text": "",
+    "outline": ""
    },
    {
     "id": "c8",
@@ -169,7 +178,8 @@
     "version": 0,
     "timePointId": null,
     "beats": [],
-    "text": ""
+    "text": "",
+    "outline": ""
    }
   ],
   "timeNodes": [
@@ -696,35 +706,39 @@
         }
        },
        {
-        "id": "plan:outline:volume",
+        "id": "plan:outline:volume:v1",
         "section": "plan",
         "title": "卷纲 · 卷一 · 青绫",
         "sendTitle": "卷纲 · 卷一 · 青绫",
-        "badge": "—— 尚未支持 ——",
-        "included": false,
-        "available": false,
+        "badge": "12 字",
+        "included": true,
+        "available": true,
         "pinned": false,
         "note": "",
-        "reason": "等 08-21-volume-chapter-outline",
+        "reason": "当前章所属卷",
         "detail": {
          "kind": "outline",
-         "scope": "volume"
+         "scope": "volume",
+         "volumeId": "v1",
+         "body": "青绫卷的主线推进与收束。"
         }
        },
        {
-        "id": "plan:outline:chapter",
+        "id": "plan:outline:chapter:c1",
         "section": "plan",
         "title": "章纲 · 第一章 入司",
         "sendTitle": "章纲 · 第一章 入司",
-        "badge": "—— 尚未支持 ——",
-        "included": false,
-        "available": false,
+        "badge": "14 字",
+        "included": true,
+        "available": true,
         "pinned": false,
         "note": "",
-        "reason": "等 08-21-volume-chapter-outline",
+        "reason": "当前章",
         "detail": {
          "kind": "outline",
-         "scope": "chapter"
+         "scope": "chapter",
+         "chapterId": "c1",
+         "body": "沈砚在青绫案中确认关键线索。"
         }
        }
       ]
@@ -1032,35 +1046,39 @@
         }
        },
        {
-        "id": "plan:outline:volume",
+        "id": "plan:outline:volume:v1",
         "section": "plan",
         "title": "卷纲 · 卷一 · 青绫",
         "sendTitle": "卷纲 · 卷一 · 青绫",
-        "badge": "—— 尚未支持 ——",
-        "included": false,
-        "available": false,
+        "badge": "12 字",
+        "included": true,
+        "available": true,
         "pinned": false,
         "note": "",
-        "reason": "等 08-21-volume-chapter-outline",
+        "reason": "当前章所属卷",
         "detail": {
          "kind": "outline",
-         "scope": "volume"
+         "scope": "volume",
+         "volumeId": "v1",
+         "body": "青绫卷的主线推进与收束。"
         }
        },
        {
-        "id": "plan:outline:chapter",
+        "id": "plan:outline:chapter:c1",
         "section": "plan",
         "title": "章纲 · 第一章 入司",
         "sendTitle": "章纲 · 第一章 入司",
-        "badge": "—— 尚未支持 ——",
-        "included": false,
-        "available": false,
+        "badge": "14 字",
+        "included": true,
+        "available": true,
         "pinned": false,
         "note": "",
-        "reason": "等 08-21-volume-chapter-outline",
+        "reason": "当前章",
         "detail": {
          "kind": "outline",
-         "scope": "chapter"
+         "scope": "chapter",
+         "chapterId": "c1",
+         "body": "沈砚在青绫案中确认关键线索。"
         }
        }
       ]
@@ -1419,35 +1437,39 @@
         }
        },
        {
-        "id": "plan:outline:volume",
+        "id": "plan:outline:volume:v1",
         "section": "plan",
         "title": "卷纲 · 卷一 · 青绫",
         "sendTitle": "卷纲 · 卷一 · 青绫",
-        "badge": "—— 尚未支持 ——",
-        "included": false,
-        "available": false,
+        "badge": "12 字",
+        "included": true,
+        "available": true,
         "pinned": false,
         "note": "",
-        "reason": "等 08-21-volume-chapter-outline",
+        "reason": "当前章所属卷",
         "detail": {
          "kind": "outline",
-         "scope": "volume"
+         "scope": "volume",
+         "volumeId": "v1",
+         "body": "青绫卷的主线推进与收束。"
         }
        },
        {
-        "id": "plan:outline:chapter",
+        "id": "plan:outline:chapter:c3",
         "section": "plan",
         "title": "章纲 · 第三章 青绫纸",
         "sendTitle": "章纲 · 第三章 青绫纸",
-        "badge": "—— 尚未支持 ——",
+        "badge": "还没写",
         "included": false,
-        "available": false,
+        "available": true,
         "pinned": false,
         "note": "",
-        "reason": "等 08-21-volume-chapter-outline",
+        "reason": "当前章",
         "detail": {
          "kind": "outline",
-         "scope": "chapter"
+         "scope": "chapter",
+         "chapterId": "c3",
+         "body": ""
         }
        }
       ]
@@ -1849,35 +1871,39 @@
         }
        },
        {
-        "id": "plan:outline:volume",
+        "id": "plan:outline:volume:v1",
         "section": "plan",
         "title": "卷纲 · 卷一 · 青绫",
         "sendTitle": "卷纲 · 卷一 · 青绫",
-        "badge": "—— 尚未支持 ——",
-        "included": false,
-        "available": false,
+        "badge": "12 字",
+        "included": true,
+        "available": true,
         "pinned": false,
         "note": "",
-        "reason": "等 08-21-volume-chapter-outline",
+        "reason": "当前章所属卷",
         "detail": {
          "kind": "outline",
-         "scope": "volume"
+         "scope": "volume",
+         "volumeId": "v1",
+         "body": "青绫卷的主线推进与收束。"
         }
        },
        {
-        "id": "plan:outline:chapter",
+        "id": "plan:outline:chapter:c2",
         "section": "plan",
         "title": "章纲 · 第二章 名册",
         "sendTitle": "章纲 · 第二章 名册",
-        "badge": "—— 尚未支持 ——",
+        "badge": "还没写",
         "included": false,
-        "available": false,
+        "available": true,
         "pinned": false,
         "note": "",
-        "reason": "等 08-21-volume-chapter-outline",
+        "reason": "当前章",
         "detail": {
          "kind": "outline",
-         "scope": "chapter"
+         "scope": "chapter",
+         "chapterId": "c2",
+         "body": ""
         }
        }
       ]
@@ -2205,35 +2231,39 @@
         }
        },
        {
-        "id": "plan:outline:volume",
+        "id": "plan:outline:volume:v1",
         "section": "plan",
         "title": "卷纲 · 卷一 · 青绫",
         "sendTitle": "卷纲 · 卷一 · 青绫",
-        "badge": "—— 尚未支持 ——",
-        "included": false,
-        "available": false,
+        "badge": "12 字",
+        "included": true,
+        "available": true,
         "pinned": false,
         "note": "",
-        "reason": "等 08-21-volume-chapter-outline",
+        "reason": "当前章所属卷",
         "detail": {
          "kind": "outline",
-         "scope": "volume"
+         "scope": "volume",
+         "volumeId": "v1",
+         "body": "青绫卷的主线推进与收束。"
         }
        },
        {
-        "id": "plan:outline:chapter",
+        "id": "plan:outline:chapter:c6",
         "section": "plan",
         "title": "章纲 · 第六章 对质",
         "sendTitle": "章纲 · 第六章 对质",
-        "badge": "—— 尚未支持 ——",
+        "badge": "还没写",
         "included": false,
-        "available": false,
+        "available": true,
         "pinned": false,
         "note": "",
-        "reason": "等 08-21-volume-chapter-outline",
+        "reason": "当前章",
         "detail": {
          "kind": "outline",
-         "scope": "chapter"
+         "scope": "chapter",
+         "chapterId": "c6",
+         "body": ""
         }
        }
       ]
@@ -2601,35 +2631,39 @@
         }
        },
        {
-        "id": "plan:outline:volume",
+        "id": "plan:outline:volume:v2",
         "section": "plan",
         "title": "卷纲 · 卷二 · 未名",
         "sendTitle": "卷纲 · 卷二 · 未名",
-        "badge": "—— 尚未支持 ——",
+        "badge": "还没写",
         "included": false,
-        "available": false,
+        "available": true,
         "pinned": false,
         "note": "",
-        "reason": "等 08-21-volume-chapter-outline",
+        "reason": "当前章所属卷",
         "detail": {
          "kind": "outline",
-         "scope": "volume"
+         "scope": "volume",
+         "volumeId": "v2",
+         "body": ""
         }
        },
        {
-        "id": "plan:outline:chapter",
+        "id": "plan:outline:chapter:c8",
         "section": "plan",
         "title": "章纲 · 第八章 认纸",
         "sendTitle": "章纲 · 第八章 认纸",
-        "badge": "—— 尚未支持 ——",
+        "badge": "还没写",
         "included": false,
-        "available": false,
+        "available": true,
         "pinned": false,
         "note": "",
-        "reason": "等 08-21-volume-chapter-outline",
+        "reason": "当前章",
         "detail": {
          "kind": "outline",
-         "scope": "chapter"
+         "scope": "chapter",
+         "chapterId": "c8",
+         "body": ""
         }
        }
       ]
@@ -2969,35 +3003,39 @@
         }
        },
        {
-        "id": "plan:outline:volume",
+        "id": "plan:outline:volume:v1",
         "section": "plan",
         "title": "卷纲 · 卷一 · 青绫",
         "sendTitle": "卷纲 · 卷一 · 青绫",
-        "badge": "—— 尚未支持 ——",
-        "included": false,
-        "available": false,
+        "badge": "12 字",
+        "included": true,
+        "available": true,
         "pinned": false,
         "note": "",
-        "reason": "等 08-21-volume-chapter-outline",
+        "reason": "当前章所属卷",
         "detail": {
          "kind": "outline",
-         "scope": "volume"
+         "scope": "volume",
+         "volumeId": "v1",
+         "body": "青绫卷的主线推进与收束。"
         }
        },
        {
-        "id": "plan:outline:chapter",
+        "id": "plan:outline:chapter:c3",
         "section": "plan",
         "title": "章纲 · 第三章 青绫纸",
         "sendTitle": "章纲 · 第三章 青绫纸",
-        "badge": "—— 尚未支持 ——",
+        "badge": "还没写",
         "included": false,
-        "available": false,
+        "available": true,
         "pinned": false,
         "note": "",
-        "reason": "等 08-21-volume-chapter-outline",
+        "reason": "当前章",
         "detail": {
          "kind": "outline",
-         "scope": "chapter"
+         "scope": "chapter",
+         "chapterId": "c3",
+         "body": ""
         }
        }
       ]
@@ -3365,35 +3403,39 @@
         }
        },
        {
-        "id": "plan:outline:volume",
+        "id": "plan:outline:volume:v1",
         "section": "plan",
         "title": "卷纲 · 卷一 · 青绫",
         "sendTitle": "卷纲 · 卷一 · 青绫",
-        "badge": "—— 尚未支持 ——",
-        "included": false,
-        "available": false,
+        "badge": "12 字",
+        "included": true,
+        "available": true,
         "pinned": false,
         "note": "",
-        "reason": "等 08-21-volume-chapter-outline",
+        "reason": "当前章所属卷",
         "detail": {
          "kind": "outline",
-         "scope": "volume"
+         "scope": "volume",
+         "volumeId": "v1",
+         "body": "青绫卷的主线推进与收束。"
         }
        },
        {
-        "id": "plan:outline:chapter",
+        "id": "plan:outline:chapter:c3",
         "section": "plan",
         "title": "章纲 · 第三章 青绫纸",
         "sendTitle": "章纲 · 第三章 青绫纸",
-        "badge": "—— 尚未支持 ——",
+        "badge": "还没写",
         "included": false,
-        "available": false,
+        "available": true,
         "pinned": false,
         "note": "",
-        "reason": "等 08-21-volume-chapter-outline",
+        "reason": "当前章",
         "detail": {
          "kind": "outline",
-         "scope": "chapter"
+         "scope": "chapter",
+         "chapterId": "c3",
+         "body": ""
         }
        }
       ]
@@ -3670,35 +3712,39 @@
       "more": 0,
       "entries": [
        {
-        "id": "plan:outline:volume",
+        "id": "plan:outline:volume:v1",
         "section": "plan",
         "title": "卷纲 · 卷一 · 青绫",
         "sendTitle": "卷纲 · 卷一 · 青绫",
-        "badge": "—— 尚未支持 ——",
-        "included": false,
-        "available": false,
+        "badge": "12 字",
+        "included": true,
+        "available": true,
         "pinned": false,
         "note": "",
-        "reason": "等 08-21-volume-chapter-outline",
+        "reason": "当前章所属卷",
         "detail": {
          "kind": "outline",
-         "scope": "volume"
+         "scope": "volume",
+         "volumeId": "v1",
+         "body": "青绫卷的主线推进与收束。"
         }
        },
        {
-        "id": "plan:outline:chapter",
+        "id": "plan:outline:chapter:c1",
         "section": "plan",
         "title": "章纲 · 第一章 入司",
         "sendTitle": "章纲 · 第一章 入司",
-        "badge": "—— 尚未支持 ——",
-        "included": false,
-        "available": false,
+        "badge": "14 字",
+        "included": true,
+        "available": true,
         "pinned": false,
         "note": "",
-        "reason": "等 08-21-volume-chapter-outline",
+        "reason": "当前章",
         "detail": {
          "kind": "outline",
-         "scope": "chapter"
+         "scope": "chapter",
+         "chapterId": "c1",
+         "body": "沈砚在青绫案中确认关键线索。"
         }
        }
       ]
@@ -3959,35 +4005,39 @@
       "more": 0,
       "entries": [
        {
-        "id": "plan:outline:volume",
+        "id": "plan:outline:volume:v1",
         "section": "plan",
         "title": "卷纲 · 卷一 · 青绫",
         "sendTitle": "卷纲 · 卷一 · 青绫",
-        "badge": "—— 尚未支持 ——",
-        "included": false,
-        "available": false,
+        "badge": "12 字",
+        "included": true,
+        "available": true,
         "pinned": false,
         "note": "",
-        "reason": "等 08-21-volume-chapter-outline",
+        "reason": "当前章所属卷",
         "detail": {
          "kind": "outline",
-         "scope": "volume"
+         "scope": "volume",
+         "volumeId": "v1",
+         "body": "青绫卷的主线推进与收束。"
         }
        },
        {
-        "id": "plan:outline:chapter",
+        "id": "plan:outline:chapter:c1",
         "section": "plan",
         "title": "章纲 · 第一章 入司",
         "sendTitle": "章纲 · 第一章 入司",
-        "badge": "—— 尚未支持 ——",
-        "included": false,
-        "available": false,
+        "badge": "14 字",
+        "included": true,
+        "available": true,
         "pinned": false,
         "note": "",
-        "reason": "等 08-21-volume-chapter-outline",
+        "reason": "当前章",
         "detail": {
          "kind": "outline",
-         "scope": "chapter"
+         "scope": "chapter",
+         "chapterId": "c1",
+         "body": "沈砚在青绫案中确认关键线索。"
         }
        }
       ]
@@ -4332,35 +4382,39 @@
       "more": 0,
       "entries": [
        {
-        "id": "plan:outline:volume",
+        "id": "plan:outline:volume:v1",
         "section": "plan",
         "title": "卷纲 · 卷一 · 青绫",
         "sendTitle": "卷纲 · 卷一 · 青绫",
-        "badge": "—— 尚未支持 ——",
-        "included": false,
-        "available": false,
+        "badge": "12 字",
+        "included": true,
+        "available": true,
         "pinned": false,
         "note": "",
-        "reason": "等 08-21-volume-chapter-outline",
+        "reason": "当前章所属卷",
         "detail": {
          "kind": "outline",
-         "scope": "volume"
+         "scope": "volume",
+         "volumeId": "v1",
+         "body": "青绫卷的主线推进与收束。"
         }
        },
        {
-        "id": "plan:outline:chapter",
+        "id": "plan:outline:chapter:c5",
         "section": "plan",
         "title": "章纲 · 第五章 火班",
         "sendTitle": "章纲 · 第五章 火班",
-        "badge": "—— 尚未支持 ——",
+        "badge": "还没写",
         "included": false,
-        "available": false,
+        "available": true,
         "pinned": false,
         "note": "",
-        "reason": "等 08-21-volume-chapter-outline",
+        "reason": "当前章",
         "detail": {
          "kind": "outline",
-         "scope": "chapter"
+         "scope": "chapter",
+         "chapterId": "c5",
+         "body": ""
         }
        }
       ]

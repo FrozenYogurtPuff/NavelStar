@@ -36,6 +36,7 @@ class Volume(ResponseModel):
     id: str
     position: int
     title: str
+    outline: str
 
 
 class Chapter(ResponseModel):
@@ -43,6 +44,7 @@ class Chapter(ResponseModel):
     volume_id: str | None
     position: int
     title: str
+    outline: str
     word_count: int
     version: int
     time_point_id: str | None

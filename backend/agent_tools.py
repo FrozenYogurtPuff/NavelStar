@@ -533,6 +533,8 @@ def _tool_context_list_shape(result: dict[str, Any]) -> dict[str, Any]:
         "material": "materialId",
         "plan": "nodeId",
     }
+    # Outline owners have ids, but read_chapter returns正文而不是纲目；保留它会
+    # 诱导模型把纲目 owner id 当成可读取的正文 id，因此 outline 必须没有 entry id。
     for section in normalized.get("sections", []):
         for entry in section.get("entries", []):
             detail = entry.get("detail", {})

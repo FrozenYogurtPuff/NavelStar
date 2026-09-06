@@ -36,6 +36,13 @@ def _chapter(conn: sqlite3.Connection, chapter_id: str) -> sqlite3.Row:
     return row
 
 
+def _volume(conn: sqlite3.Connection, volume_id: str) -> sqlite3.Row:
+    row = conn.execute("SELECT id FROM volume WHERE id = ?", (volume_id,)).fetchone()
+    if row is None:
+        raise NotFoundError("no such volume")
+    return row
+
+
 def _validate_range(value: dict[str, int] | None, text_length: int) -> None:
     if value is None:
         return
@@ -89,6 +96,23 @@ def create_chapter(package_path: str, data: dict[str, Any]) -> dict[str, int]:
         )
         revision = _bump(conn)
     return {"revision": revision}
+
+
+def save_outline(package_path: str, owner: str, owner_id: str, outline: str) -> dict[str, int]:
+    """Save non-temporal volume or chapter intent without changing text versions."""
+    with open_package(package_path) as conn:
+        if owner == "volume":
+            _volume(conn, owner_id)
+            table = "volume"
+        elif owner == "chapter":
+            _chapter(conn, owner_id)
+            table = "chapter"
+        else:
+            raise PackageError("invalid outline owner")
+        with conn:
+            conn.execute(f"UPDATE {table} SET outline = ? WHERE id = ?", (outline, owner_id))
+            revision = _bump_revision(conn)
+        return {"revision": revision}
 
 
 def save_chapter_text(package_path: str, chapter_id: str, text: str) -> dict[str, Any]:

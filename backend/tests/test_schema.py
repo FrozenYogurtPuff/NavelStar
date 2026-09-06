@@ -72,6 +72,10 @@ def test_an_older_package_migrates_forward(tmp_path: Path) -> None:
         "schema_version INTEGER NOT NULL)"
     )
     conn.execute("INSERT INTO work VALUES(1, '旧包', 0)")
+    conn.execute("CREATE TABLE volume (id TEXT PRIMARY KEY, position INTEGER NOT NULL, title TEXT NOT NULL, UNIQUE(position))")
+    conn.execute("CREATE TABLE chapter (id TEXT PRIMARY KEY, volume_id TEXT, position INTEGER NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', time_point_id TEXT, version INTEGER NOT NULL DEFAULT 0)")
+    conn.execute("INSERT INTO volume VALUES('old-v', 0, '旧卷')")
+    conn.execute("INSERT INTO chapter(id, volume_id, position, title) VALUES('old-c', 'old-v', 0, '旧章')")
     conn.commit()
     conn.close()
 
@@ -85,7 +89,14 @@ def test_an_older_package_migrates_forward(tmp_path: Path) -> None:
         applied = {
             row["version"] for row in migrated.execute("SELECT version FROM schema_migration")
         }
+        volume_columns = {row["name"] for row in migrated.execute("PRAGMA table_info(volume)")}
+        chapter_columns = {row["name"] for row in migrated.execute("PRAGMA table_info(chapter)")}
     assert applied == set(range(1, CURRENT_SCHEMA_VERSION + 1))
+    assert {"id", "position", "title", "outline"} <= volume_columns
+    assert "outline" in chapter_columns
+    migrated_work = load_work(package)
+    assert migrated_work["volumes"] == [{"id": "old-v", "position": 0, "title": "旧卷", "outline": ""}]
+    assert migrated_work["chapters"][0]["id"] == "old-c"
 
 
 def test_a_newer_package_is_refused_with_a_reason(seeded: Path) -> None:

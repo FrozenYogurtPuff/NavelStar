@@ -33,6 +33,26 @@ def _beats(package: Path, chapter_id: str) -> list[dict]:
     return _chapter(package, chapter_id)["beats"]
 
 
+def test_outline_writes_persist_without_changing_chapter_version(seeded: Path) -> None:
+    client = _client(seeded)
+    before = _chapter(seeded, "c1")
+    volume = client.put("/volumes/v1/outline", json={"text": "卷一总纲"})
+    chapter = client.put("/chapters/c1/outline", json={"text": "本章纲目"})
+    assert volume.status_code == chapter.status_code == 200
+    assert volume.json() == {"revision": 1}
+    assert chapter.json() == {"revision": 2}
+    after = _chapter(seeded, "c1")
+    assert after["outline"] == "本章纲目"
+    assert after["version"] == before["version"]
+    assert next(v for v in load_work(seeded)["volumes"] if v["id"] == "v1")["outline"] == "卷一总纲"
+
+
+def test_outline_writes_reject_missing_owner(seeded: Path) -> None:
+    client = _client(seeded)
+    assert client.put("/volumes/missing/outline", json={"text": "x"}).json()["error"] == "not_found"
+    assert client.put("/chapters/missing/outline", json={"text": "x"}).json()["error"] == "not_found"
+
+
 def test_create_chapter_persists_bumps_revision_and_is_documented(seeded: Path) -> None:
     client = _client(seeded)
     response = client.post(

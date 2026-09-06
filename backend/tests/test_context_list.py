@@ -80,7 +80,26 @@ def test_context_list_tool_ids_are_consumable_by_read_tools() -> None:
                     assert "id" not in entry, (case["id"], entry)
                     continue
                 checked += 1
-    assert checked > 0
+    # 58 cards + 22 materials + 27 chapters + 11 plan nodes across the 11 golden cases.
+    # If this changes, the golden contract changed and someone must notice.
+    assert checked == 118
+
+
+def test_outline_entries_are_available_and_carry_content() -> None:
+    case = GOLDEN["cases"][0]
+    result = read_context_list(
+        GOLDEN["work"], case["focus"]["at"]["chapterId"],
+        case["focus"]["at"]["beatId"], case["focus"].get("selection"), case["now"]
+    )
+    outlines = [
+        entry for section in result["sections"] for entry in section["entries"]
+        if entry.get("detail", {}).get("kind") == "outline"
+    ]
+    assert len(outlines) == 2
+    assert all(entry["available"] is True for entry in outlines)
+    assert {entry["detail"]["scope"] for entry in outlines} == {"volume", "chapter"}
+    assert all("尚未支持" not in entry["badge"] for entry in outlines)
+    assert all("id" not in entry for entry in outlines)
 
 
 def test_read_card_versions_defaults_to_changed_moments() -> None:

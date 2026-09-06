@@ -19,7 +19,7 @@ EXTRA_OVER_TYPES_TS = {"revision"}
 
 CHAPTER_FIELDS = {
     "id", "volumeId", "position", "title", "wordCount", "version",
-    "timePointId", "beats", "text",
+    "timePointId", "beats", "text", "outline",
 }
 BEAT_FIELDS = {"id", "position", "title", "range", "color", "tailFollowing"}
 TIME_NODE_FIELDS = {"id", "parentId", "position", "kind", "title", "description"}
@@ -27,7 +27,7 @@ PLAN_NODE_FIELDS = {
     "id", "lineId", "parentId", "position", "title", "body", "textRefs", "timePointId",
 }
 TEXT_REF_FIELDS = {"id", "position", "from", "to", "timePointId"}
-VOLUME_FIELDS = {"id", "position", "title"}
+VOLUME_FIELDS = {"id", "position", "title", "outline"}
 LINE_FIELDS = {"id", "position", "title", "color"}
 MATERIAL_FIELDS = {"id", "position", "title", "useWhen", "body"}
 
@@ -186,6 +186,8 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ),
         ("post", "/chapters"): ("RevisionResponse", {"revision"}),
         ("put", "/chapters/{chapter_id}/text"): ("RevisionResponse", {"revision"}),
+        ("put", "/volumes/{volume_id}/outline"): ("RevisionResponse", {"revision"}),
+        ("put", "/chapters/{chapter_id}/outline"): ("RevisionResponse", {"revision"}),
         ("post", "/chapters/{chapter_id}/beats"): ("RevisionResponse", {"revision"}),
         ("patch", "/beats/{beat_id}"): ("RevisionResponse", {"revision"}),
         ("delete", "/beats/{beat_id}"): ("DeletionResponse", {"revision", "deleted"}),

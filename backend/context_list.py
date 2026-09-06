@@ -146,8 +146,11 @@ def build_context_list(work: Mapping[str, Any], focus: Mapping[str, Any], now_id
         label=_node_label(work,n); pe.append({'id':f'plan:{n["id"]}','section':'plan','title':label,'sendTitle':label,'badge':'','included':True,'available':True,'pinned':False,'note':'','reason':'当前计划节点' if n['id'] in ids else '上级安排','detail':{'kind':'plan','nodeId':n['id'],'body':n.get('body','')}})
     if ch:
         v=next((x for x in _items(work,'volumes') if x['id']==ch.get('volumeId')),None)
-        if v:pe.append({'id':'plan:outline:volume','section':'plan','title':f'卷纲 · {v["title"]}','sendTitle':f'卷纲 · {v["title"]}','badge':'—— 尚未支持 ——','included':False,'available':False,'pinned':False,'note':'','reason':'等 08-21-volume-chapter-outline','detail':{'kind':'outline','scope':'volume'}})
-        pe.append({'id':'plan:outline:chapter','section':'plan','title':f'章纲 · {ch["title"]}','sendTitle':f'章纲 · {ch["title"]}','badge':'—— 尚未支持 ——','included':False,'available':False,'pinned':False,'note':'','reason':'等 08-21-volume-chapter-outline','detail':{'kind':'outline','scope':'chapter'}})
+        if v:
+            outline = v.get('outline', '')
+            pe.append({'id':f'plan:outline:volume:{v["id"]}','section':'plan','title':f'卷纲 · {v["title"]}','sendTitle':f'卷纲 · {v["title"]}','badge':f'{len(outline)} 字' if outline else '还没写','included':bool(outline),'available':True,'pinned':False,'note':'','reason':'当前章所属卷','detail':{'kind':'outline','scope':'volume','volumeId':v['id'],'body':outline}})
+        outline = ch.get('outline', '')
+        pe.append({'id':f'plan:outline:chapter:{ch["id"]}','section':'plan','title':f'章纲 · {ch["title"]}','sendTitle':f'章纲 · {ch["title"]}','badge':f'{len(outline)} 字' if outline else '还没写','included':bool(outline),'available':True,'pinned':False,'note':'','reason':'当前章','detail':{'kind':'outline','scope':'chapter','chapterId':ch['id'],'body':outline}})
     sections=[{'id':'selection','title':'当前选区','hint':'','more':0,'entries':[{'id':'selection','section':'selection','title':where,'sendTitle':where,'badge':'','included':True,'available':True,'pinned':False,'note':'','reason':'光标所在','detail':{'kind':'selection','where':where,'text':sel}}]},{'id':'plan','title':'计划','hint':f'{len(pe)} 项','more':0,'entries':pe}]
     te=[]
     def ce(c,inc,current,reason):

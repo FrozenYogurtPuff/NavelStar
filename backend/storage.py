@@ -15,7 +15,7 @@ from typing import Any
 
 from .aggregate import aggregate_assembler
 
-CURRENT_SCHEMA_VERSION = 2
+CURRENT_SCHEMA_VERSION = 3
 PACKAGE_SUFFIX = ".navelstar"
 DB_FILENAME = "work.sqlite3"
 DERIVED_DIRNAME = "derived"
@@ -125,6 +125,19 @@ def _migration_1(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migration_3(conn: sqlite3.Connection) -> None:
+    volume_columns = {row[1] for row in conn.execute("PRAGMA table_info(volume)")}
+    if "outline" not in volume_columns:
+        conn.execute("ALTER TABLE volume ADD COLUMN outline TEXT NOT NULL DEFAULT ''")
+    chapter_columns = {row[1] for row in conn.execute("PRAGMA table_info(chapter)")}
+    if "outline" not in chapter_columns:
+        conn.execute("ALTER TABLE chapter ADD COLUMN outline TEXT NOT NULL DEFAULT ''")
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_migration(version, applied_at) "
+        "VALUES (3, strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+    )
+
+
 def _migration_2(conn: sqlite3.Connection) -> None:
     conn.executescript(
         """
@@ -166,7 +179,7 @@ def _migration_2(conn: sqlite3.Connection) -> None:
     )
 
 
-MIGRATIONS: dict[int, Migration] = {1: _migration_1, 2: _migration_2}
+MIGRATIONS: dict[int, Migration] = {1: _migration_1, 2: _migration_2, 3: _migration_3}
 
 
 def _package_root(package_path: str | Path) -> Path:
@@ -326,13 +339,13 @@ def _insert_seed(conn: sqlite3.Connection, seed: dict[str, Any]) -> None:
     )
     for i, item in enumerate(seed.get("volumes", [])):
         conn.execute(
-            "INSERT INTO volume VALUES(?,?,?)",
-            (item["id"], item.get("position", i), item["title"]),
+            "INSERT INTO volume(id,position,title,outline) VALUES(?,?,?,?)",
+            (item["id"], item.get("position", i), item["title"], item.get("outline", "")),
         )
     for i, item in enumerate(seed.get("chapters", [])):
         conn.execute(
-            "INSERT INTO chapter(id,volume_id,position,title,text,time_point_id) "
-            "VALUES(?,?,?,?,?,?)",
+            "INSERT INTO chapter(id,volume_id,position,title,text,time_point_id,outline) "
+            "VALUES(?,?,?,?,?,?,?)",
             (
                 item["id"],
                 item.get("volumeId"),
@@ -340,6 +353,7 @@ def _insert_seed(conn: sqlite3.Connection, seed: dict[str, Any]) -> None:
                 item["title"],
                 item.get("text", ""),
                 item.get("timePointId"),
+                item.get("outline", ""),
             ),
         )
         for j, beat in enumerate(item.get("beats", [])):
@@ -539,7 +553,7 @@ def _load_meta(conn: sqlite3.Connection) -> dict[str, Any]:
 def _load_volumes(conn: sqlite3.Connection) -> dict[str, Any]:
     return {
         "volumes": [
-            {"id": v["id"], "position": v["position"], "title": v["title"]}
+            {"id": v["id"], "position": v["position"], "title": v["title"], "outline": v["outline"]}
             for v in _rows(conn, "volume")
         ]
     }
@@ -577,6 +591,7 @@ def _load_chapters(conn: sqlite3.Connection) -> dict[str, Any]:
                 "volumeId": c["volume_id"],
                 "position": c["position"],
                 "title": c["title"],
+                "outline": c["outline"],
                 # Derived from `text`, never stored (design 1.3).
                 "wordCount": len(c["text"]),
                 "version": c["version"],
