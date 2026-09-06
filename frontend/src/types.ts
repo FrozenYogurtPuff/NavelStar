@@ -173,6 +173,29 @@ export type ChangePreviewTarget = {
   requestId: number;
 };
 
+/**
+ * 「让 agent 按新原文重出」拟好、还没送进对话的那句话。
+ *
+ * **它在 session 上，不在创作页的侧边栏里**，理由和 `ChangePreviewTarget` 是同一条：
+ * 变更清单三个页面都挂，而说话的口子只有创作页那一段「协作」里有一个
+ * （`runtime.thread.append` 是 per-thread 的，只在 `CollabThread.tsx` 里边）。作者在
+ * 计划页点的那一下，那句话得跨过一次换页才有人收得下。
+ *
+ * `threadId` 一起带着，是因为这句话里嵌着「现在是：<那一段原文>」，它只对这一根脉络
+ * 成立；半路换了章，收话那一头认出对不上就留着不发。
+ *
+ * `requestId` 在这里**承两处重**（这一点和 `ChangePreviewTarget` 不同，那一个今天还
+ * 没有承重的消费者）：它是 `SidebarReveal` 的 token——收着的那一段要被摊开一次，而
+ * 作者随后自己收起来不该被同一次指令再摊开；它也是 `CollabThread` 那本「这一号发过
+ * 没有」的账（`PendingAsk.id`）。同一处再点一次重出，作者要的就是再来一版，所以两次
+ * 得是两个身份，哪怕拟出来的字一模一样。
+ */
+export type PendingAskTarget = {
+  threadId: string;
+  text: string;
+  requestId: number;
+};
+
 /** A stretch of narrative. `from` equal to `to` is a single point. */
 export type NarrativeSpan = {
   from: NarrativePoint;

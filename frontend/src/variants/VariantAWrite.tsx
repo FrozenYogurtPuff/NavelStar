@@ -52,6 +52,7 @@ import {
   SidebarHeader,
   UnifiedSidebar,
   type SidebarReveal,
+  type SidebarSection,
 } from "./UnifiedSidebar";
 
 /**
@@ -876,14 +877,11 @@ function WriteSidebar({
   time,
   derived,
   dimmed,
-  preview,
 }: {
   selection: ManuscriptSelection | null;
   time: StoryTime;
   derived: StoryTime;
   dimmed: boolean;
-  /** 「点开这一条，在正文上看」那条路。这一层只是过路，见 `ChangeListTab`。 */
-  preview: ChangePreview;
 }) {
   const session = useSession();
   const list = useContextList(selection);
@@ -897,24 +895,46 @@ function WriteSidebar({
   /**
    * 「让 agent 按新原文重出」拟好、还没送进对话的那句话。
    *
-   * **它非在这一层不可。** 收起来的那一段是卸掉的：拟话的「变更清单」和收话的
-   * 「协作」谁都可能正收着，话存在任一段自己里，等于收起来就丢。放在三段之上，
-   * 收放才带得过去。
+   * **它不在这一层了。** 上一版它是这里的 `useState`，理由是收起来的那一段是卸掉
+   * 的——拟话的「变更清单」和收话的「协作」谁都可能正收着，话存在任一段自己里等于
+   * 收起来就丢。那条理由现在还在，只是不够了：清单三个页面都挂（裁决甲），作者可以
+   * 在计划页点那一下，而这一整栏那时根本没挂载。所以它上到了 session
+   * （`PendingAskTarget`），这一层只剩两件事——把「协作」摊开、把话递下去。
    *
-   * 序号只增不减：同一处再点一次重出，作者要的就是再来一版，所以两次「要」得是两个
-   * 不同的身份，哪怕拟出来的字一模一样。
+   * **递下去那一份必须 memo 住。** `CollabThread` 收话那个 effect 的清理里有一句
+   * `clearTimeout`（推迟一拍是为了躲开 StrictMode 那次丢弃，理由写在它头上）。每渲染
+   * 一次现拼一个新对象，那个 effect 就跟着重跑一遍：上一拍排的定时器被清掉、重排，
+   * 渲染够密的时候那句话一次也发不出去。`session.pendingAsk` 自己是 state，身份稳，
+   * 换成什么形状递下去才是这一层的事。
+   *
+   * **这一条今天没有守卫咬着，别当它被测过。** 把这个 memo 拆成每渲染现拼一个，跑
+   * 全量仍然全绿——jsdom 里从「排下那一拍」到「发出去」之间挤不进足够密的重渲染，
+   * 单独一次重渲染只会把它推迟一拍，不会丢。留着是因为它便宜且理由在真机上成立。
    */
-  const [pendingAsk, setPendingAsk] = useState<PendingAsk | null>(null);
-  const askSeq = useRef(0);
+  const pending = session.pendingAsk;
+  const pendingAsk = useMemo<PendingAsk | null>(
+    () =>
+      pending === null
+        ? null
+        : { id: pending.requestId, threadId: pending.threadId, text: pending.text },
+    [pending],
+  );
   /**
    * 拟完话之后点名把「协作」摊开。
    *
    * 上一版这里写的是 `setTab("thread")`：切过去必然重挂，`CollabThread` 一定收得下
    * 那句话，这条路是页签白送的。折叠段落里「协作」可能正收着，收着就是没挂载，那句话
    * 会被静默丢掉而屏幕上什么都不发生——所以这条指令是承重的，见 `SidebarReveal`。
-   * 复用 `askSeq` 当 token：一次拟话对应一次摊开，作者随后自己收起来不会被再摊开。
+   *
+   * **它现在是算出来的，不是又一份 state**：一次拟话就是一个 `requestId`，拿它当
+   * token 正好——作者随后自己把这一段收起来不会被再摊开一次（`UnifiedSidebar` 那本
+   * `answered` 账只认一次同一号），而话发出去之后 `pendingAsk` 归 `null`，这里也就
+   * 不再点名。
    */
-  const [reveal, setReveal] = useState<SidebarReveal | undefined>(undefined);
+  const reveal: SidebarReveal | undefined =
+    pending === null
+      ? undefined
+      : { id: "write-thread", token: pending.requestId };
 
   return (
     <UnifiedSidebar
@@ -950,25 +970,11 @@ function WriteSidebar({
               selection={selection}
               list={list}
               pendingAsk={pendingAsk}
-              onPendingAskSent={() => setPendingAsk(null)}
+              onPendingAskSent={session.clearPendingAsk}
             />
           ),
         },
-        {
-          id: "write-changes",
-          title: "变更清单",
-          hint: "这条脉络里 agent 提出来、等作者点头的那些改动。",
-          body: (
-            <ChangeListTab
-              preview={preview}
-              onAskAgain={(text, threadId) => {
-                askSeq.current += 1;
-                setPendingAsk({ id: askSeq.current, threadId, text });
-                setReveal({ id: "write-thread", token: askSeq.current });
-              }}
-            />
-          ),
-        },
+        changeListSection(),
         {
           id: "write-context",
           title: "正在参考",
@@ -1219,33 +1225,7 @@ function CollabTab({
  *   是作者站的，两者对不上是一个要说出口的落差，由 `timePoint` 交给面板去说，
  *   **不在这里把两者混成一份**。
  */
-function ChangeListTab({
-  onAskAgain,
-  preview,
-}: {
-  /**
-   * 「让 agent 按新原文重出」：把拟好的那句话交上去，并带上它是对着哪根脉络拟的。
-   *
-   * **两个实参都是承重的。** 上一版这里写的是 `() => void`，面板那边给的却是
-   * `(text: string) => void`——多出来的那个实参被静默丢掉，作者切到对话那一格只会
-   * 看见什么都没发生，而 TypeScript 一个字都不会说（少收几个参数是合法的子类型）。
-   * `threadId` 一起交上去是因为这句话里带着「现在是：<那一段原文>」，它只对这一根
-   * 脉络成立；上面那一层拿它挡住「拟完之后焦点换了」的那一种。
-   *
-   * 这一格不自己发：发消息的口子是 `runtime.thread.append`，它是 per-thread 的，
-   * 只在 `CollabThread.tsx` 里边（裁决 Q3 收窄后仍然只准接上发送口，不许把 runtime
-   * 提出来）。所以这里只交出「要说的话」，谁去说、什么时候说不在这里决定。
-   */
-  onAskAgain: (text: string, threadId: string) => void;
-  /**
-   * 「点开这一条，在正文上看」那条路，原样递给面板。
-   *
-   * **这一格不持有它。** 正文那块屏幕归 `WriteSurface`，预览是把它整块换掉；
-   * 状态放在这一格里，正文那边根本够不着。递的是 `ChangeApply` 那一支本身，不是
-   * 算好的 diff——「拿什么和什么比」得由手上有当前正文的那一层决定。
-   */
-  preview: ChangePreview;
-}) {
+function ChangeListTab() {
   const session = useSession();
   const existenceGate = useExistenceGate();
   const { chapter } = useChapter();
@@ -1253,6 +1233,34 @@ function ChangeListTab({
   const threadId = focus === null ? null : threadIdForFocus(focus);
   const planWork = session.planWork;
   const drafts = session.drafts;
+
+  /**
+   * 「点开这一条，在正文上看」那条路。
+   *
+   * **上一版这是一个 prop**，由 `WriteSurface` 算好递进来——那时候这一格只挂在创作
+   * 页上，而创作页手上正好有正文。三个页面都挂之后那条线断了：计划页、世界观页上
+   * 没有一块正文可言，谁也算不出这三样来。所以改成在这里从 session 上取——`itemId`
+   * 本来就存在那儿（`ChangePreviewTarget`），两个动作也本来就是 session 上那两条。
+   *
+   * **那道换章的闸留着。** `itemId` 只在预览挂的确实是眼前这一章时才交出去：清单是
+   * 按脉络（也就是按章）拉的，别的章那一条的 id 拿到这一份清单里对不上任何一行，
+   * 交出去只会让面板去找一条它没有的条目。session 上那个「预览换章就熄掉」的 effect
+   * 会把这种状态清掉，但它是 effect——真正落定之前有一帧两者是对不上的，那一帧也不
+   * 该把别的章的选择摆到这一份清单上。
+   */
+  const previewing =
+    session.changePreview !== null &&
+    session.changePreview.chapterId === chapter?.id;
+  const preview: ChangePreview = {
+    itemId: previewing ? session.changePreview?.itemId ?? null : null,
+    toggle: (itemId, apply) =>
+      session.toggleChangePreview({
+        itemId,
+        chapterId: apply.chapterId,
+        text: apply.text,
+      }),
+    clear: session.clearChangePreview,
+  };
 
   const work = useMemo<WorkText>(() => {
     const chapters: Record<string, string> = {};
@@ -1471,10 +1479,52 @@ function ChangeListTab({
         session.flushCardWrites();
       }}
       saveStatus={session.saveStatus}
-      onAskAgain={(text) => onAskAgain(text, threadId)}
+      /*
+       * 「让 agent 按新原文重出」。
+       *
+       * **两个实参都是承重的。** 面板给的是 `(text: string) => void`，这一格接的时候
+       * 要把「对着哪根脉络拟的」补上：这句话里嵌着「现在是：<那一段原文>」，只对这一
+       * 根脉络成立，收话那一头拿 `threadId` 挡住「拟完之后焦点换了」的那一种。上一版
+       * 有一阵这里写成 `() => void`，多出来的那个实参被静默丢掉，屏幕上什么都不发生，
+       * 而 TypeScript 一个字都不会说（少收几个参数是合法的子类型）。
+       *
+       * 这一格不自己发：发消息的口子是 `runtime.thread.append`，per-thread，只在
+       * `CollabThread.tsx` 里边（裁决 Q3 收窄后仍然只准接上发送口，不许把 runtime
+       * 提出来）。所以这里只交出「要说的话」，谁去说、什么时候说不在这里决定——
+       * `session.askAgainAt` 负责把作者带到有那个口子的页面上去。
+       */
+      onAskAgain={(text) => session.askAgainAt({ threadId, text })}
       preview={preview}
     />
   );
+}
+
+/**
+ * 「变更清单」那一段 —— 三个页面共用的**同一行**。
+ *
+ * 作者的裁决原话是「清单三个页面都在」：同一行在三个页面上要是同一行。所以它在这里
+ * 只有一份，创作页、故事计划页、世界观页各自把它排进自己那一栏。写作页里留一份、别
+ * 的页面再抄一份的话，两份迟早长歪。
+ *
+ * **这一段自己不收任何 props。** 清单要的东西全从 `useSession()` / `useChapter()` 上
+ * 取（焦点是章，跟着光标走，跟「现在在哪一页」无关），于是「挂在哪一页」这件事对它
+ * 来说根本不存在——这正是它能被摆到三处的原因。原来那两个 prop 各自去了该去的地方：
+ * `preview` 从 session 上取，`onAskAgain` 走 `session.askAgainAt`。
+ *
+ * **给的是一个函数，不是一个现成的常量。** 段落对象里坐着一个 React 元素；三个页面
+ * 各取一份，谁也不共用同一个对象。（今天同一时刻只挂得起一个页面——`Workbench` 那个
+ * 三元——所以共用其实也不会出事，但那是那个三元的偶然，不该由这里去依赖。）
+ *
+ * 段落 id 不带页面前缀，理由同上：三处是同一行。`UnifiedSidebar` 的开合账是按页面
+ * 各记各的（那一栏随页面卸掉），所以 id 只要在一栏之内唯一。
+ */
+export function changeListSection(): SidebarSection {
+  return {
+    id: "changes",
+    title: "变更清单",
+    hint: "这条脉络里 agent 提出来、等作者点头的那些改动。",
+    body: <ChangeListTab />,
+  };
 }
 
 /**
@@ -2421,24 +2471,6 @@ export function WriteSurface() {
   const initialBeatSelection =
     !previewing && selectedBeat !== null && initialBeatId === selectedBeat.id;
 
-  /**
-   * 点一条清单条目 → 它改完的样子加载到正文上。
-   *
-   * **这一层只是转接**：先 flush、再跳章、最后置状态这个次序，连同「再点一次同一条
-   * 就是退出」，都在 `session.toggleChangePreview` 里（那几步的理由写在它头上）。挪
-   * 过去是因为这条路现在三个页面都走得通，次序留在创作页里，别的页面就只能再抄一遍。
-   */
-  const previewActions: ChangePreview = {
-    itemId: previewing ? preview.itemId : null,
-    toggle: (itemId, apply) =>
-      session.toggleChangePreview({
-        itemId,
-        chapterId: apply.chapterId,
-        text: apply.text,
-      }),
-    clear: session.clearChangePreview,
-  };
-
   const replaceSelection = () => {
     if (selection === null) return;
     const candidate = session.planWork.candidates.find(
@@ -2641,7 +2673,6 @@ export function WriteSurface() {
         time={time}
         derived={derived}
         dimmed={beatModeActive}
-        preview={previewActions}
       />
       {beatModeActive && !initialBeatSelection && selectedBeat !== null && (
         <button

@@ -96,6 +96,7 @@ import type {
   NarrativePoint,
   NarrativeSpan,
   OutlineTarget,
+  PendingAskTarget,
   PlanNode,
   PlanPane,
   Relation,
@@ -135,6 +136,14 @@ export type Session = {
    * 重挂清掉才对，跨页面带过去只会把一次半途的编辑摆到另一屏上去（裁决 Q3）。
    */
   changePreview: ChangePreviewTarget | null;
+  /**
+   * 「让 agent 按新原文重出」拟好、还没送进对话的那句话，`null` = 没有人在等着说。
+   * 见 `PendingAskTarget`——那里写了它为什么非上到这一层不可。
+   *
+   * **和 `changePreview` 是一对。** 变更清单三个页面都挂，而这一格的两个出口——
+   * 「在正文上看」和「让 agent 重出」——落点都只在创作页上。两条都从这一层过。
+   */
+  pendingAsk: PendingAskTarget | null;
   paragraph: number | null;
   planPane: PlanPane;
   /**
@@ -219,6 +228,16 @@ export type Session = {
   toggleChangePreview: (target: Omit<ChangePreviewTarget, "requestId">) => void;
   /** 熄掉。采纳走到终点、这一条从清单上消失，都走它。 */
   clearChangePreview: () => void;
+  /**
+   * 点变更清单里的「让 agent 按新原文重出」：拟好的那句话交上来，作者被带到创作页
+   * 的「协作」那一段，话在那里发出去。
+   *
+   * 从哪一页点都是这一条路——同 `toggleChangePreview`，清单三个页面都挂，落点却只
+   * 有创作页上那一个。
+   */
+  askAgainAt: (target: Omit<PendingAskTarget, "requestId">) => void;
+  /** 发出去了。收话那一头发完同步调它，跟 `clearWritingTarget` 同一个意思。 */
+  clearPendingAsk: () => void;
   setParagraph: (index: number | null) => void;
   setPlanPane: (pane: PlanPane) => void;
   setLineId: (id: string) => void;
@@ -754,6 +773,8 @@ function SessionState({
   const outlineTargetSequenceRef = useRef(0);
   const [changePreview, setChangePreview] = useState<ChangePreviewTarget | null>(null);
   const changePreviewSequenceRef = useRef(0);
+  const [pendingAsk, setPendingAsk] = useState<PendingAskTarget | null>(null);
+  const pendingAskSequenceRef = useRef(0);
   const [paragraph, setParagraph] = useState<number | null>(1);
   const [planPane, setPlanPane] = useState<PlanPane>("tree");
   const [lineId, setLineId] = useState<string | null>(initial.lineId);
@@ -2997,6 +3018,7 @@ function SessionState({
       beatId,
       writingTarget,
       changePreview,
+      pendingAsk,
       paragraph,
       planPane,
       lineId,
@@ -3093,6 +3115,28 @@ function SessionState({
         setSurface("write");
       },
       clearChangePreview: () => setChangePreview(null),
+      /**
+       * 「让 agent 按新原文重出」拟好的那句话，交到创作页的「协作」那一段去。
+       *
+       * **这条路和 `toggleChangePreview` 是一对。** 清单三个页面都挂，而这一格的两个
+       * 出口落点都只在创作页上：一个是正文，一个是对话。所以换页这一句在这里，不在
+       * 页面那一侧——留在创作页里，别的页面就只能各抄一遍。
+       *
+       * 次序照 `openWritingAt`：先置一次性的请求，最后换页。收话的那一段是随创作页
+       * 新挂上来的，`pendingAsk` 那时已经在，它挂上来就收得到。
+       *
+       * **这一层不判「话该不该发」**：脉络对不对得上由收话那一头认（`CollabThread`
+       * 比 `pendingAsk.threadId` 和自己的 `threadId`），对不上就留着不发，等作者切回
+       * 那一章。这里只负责把话和它是对着哪根脉络拟的一起交过去。
+       */
+      askAgainAt: (target) => {
+        setPendingAsk({
+          ...target,
+          requestId: ++pendingAskSequenceRef.current,
+        });
+        setSurface("write");
+      },
+      clearPendingAsk: () => setPendingAsk(null),
       setParagraph,
       setPlanPane,
       setLineId,
@@ -3449,6 +3493,7 @@ function SessionState({
       beatId,
       writingTarget,
       changePreview,
+      pendingAsk,
       paragraph,
       planPane,
       lineId,

@@ -1214,6 +1214,30 @@ function stubChangeList(
   return calls;
 }
 
+/**
+ * 出到线上那一次对话请求里，作者这一头说出去的话。
+ *
+ * **两处都不兜底**：不是恰好一次请求、请求体里没有 `messages`，都当场抛。「一句话都
+ * 没发出去」和「发了一句空话」在一条 `toContain` 上长得一样，得在这里就分开。
+ */
+function saidInChat(calls: ChangeCall[]): string {
+  const chats = calls.filter(
+    (call) => call.url.includes("/agent/chat") && call.body !== null,
+  );
+  if (chats.length !== 1) {
+    throw new Error(`带请求体的 /agent/chat 不是恰好一次，是 ${chats.length} 次`);
+  }
+  const messages = (chats[0].body as { messages?: unknown }).messages;
+  if (!Array.isArray(messages)) throw new Error("请求体里没有 messages");
+  return messages
+    .filter((one): one is { role: string; content: string } => {
+      const entry = one as { role?: unknown; content?: unknown };
+      return entry.role === "user" && typeof entry.content === "string";
+    })
+    .map((one) => one.content)
+    .join("\n");
+}
+
 /** 创作页 + 一个能读到 `Session` 的探针，光标停在第三章。 */
 function openWriteWithSession(): () => Session {
   let captured: Session | null = null;
@@ -1432,19 +1456,8 @@ describe("变更清单接进 MarginPanel", () => {
       expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument(),
     );
 
-    const chats = calls.filter(
-      (call) => call.url.includes("/agent/chat") && call.body !== null,
-    );
-    expect(chats).toHaveLength(1);
-    const messages = (chats[0].body as { messages?: unknown }).messages;
-    if (!Array.isArray(messages)) throw new Error("请求体里没有 messages");
-    const said = messages
-      .filter((one): one is { role: string; content: string } => {
-        const entry = one as { role?: unknown; content?: unknown };
-        return entry.role === "user" && typeof entry.content === "string";
-      })
-      .map((one) => one.content)
-      .join("\n");
+    // 「恰好一次」和「说了什么」一起挪进了 `saidInChat`，两处判据一字未减。
+    const said = saidInChat(calls);
     expect(said).toContain(current);
     // 送出去的是**现在**这一段，不是 agent 手上那份旧的。
     expect(said).toContain(drifted);
@@ -1488,19 +1501,8 @@ describe("变更清单接进 MarginPanel", () => {
       expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument(),
     );
 
-    const chats = calls.filter(
-      (call) => call.url.includes("/agent/chat") && call.body !== null,
-    );
-    expect(chats).toHaveLength(1);
-    const messages = (chats[0].body as { messages?: unknown }).messages;
-    if (!Array.isArray(messages)) throw new Error("请求体里没有 messages");
-    const said = messages
-      .filter((one): one is { role: string; content: string } => {
-        const entry = one as { role?: unknown; content?: unknown };
-        return entry.role === "user" && typeof entry.content === "string";
-      })
-      .map((one) => one.content)
-      .join("\n");
+    // 「恰好一次」和「说了什么」一起挪进了 `saidInChat`，两处判据一字未减。
+    const said = saidInChat(calls);
     expect(said).toContain(current);
   });
 });
@@ -1653,8 +1655,6 @@ describe("变更清单 · 点一条就在正文上看", () => {
  * 逐字着色的正文**——那是第二块 diff 界面，作者没要过。
  */
 describe("变更清单 · 这一条选择比创作页活得久", () => {
-  const anchor = "浆色也对不上";
-
   /** 屏幕上那一条的抬头，也就是能按下去、也能读出「亮没亮」的那个目标。 */
   const row = () => screen.getByRole("button", { name: "这一段可以照原样替换" });
 
@@ -1756,14 +1756,12 @@ describe("变更清单 · 这一条选择比创作页活得久", () => {
 
   it("从别的页面点开一条，作者被带到创作页，预览就在正文上", async () => {
     /*
-     * 「跨页面落点」。清单眼下还只挂在创作页上（三个页面都挂是下一笔），所以这一条
-     * 直接按 session 上那条路走——它就是三个页面共用的那一条，谁挂上清单都从这里过。
+     * 「跨页面落点」。清单现在三个页面都挂（裁决甲），所以这一下是**在计划页上真按
+     * 那一条**，不再是绕开界面去推 session。
      *
      * 铺出来的是不是「整章改完的样子」由第一阶段那一条钉着；这一条只问**作者落在
      * 哪儿**：不带过去的话，他点完一条，眼前的计划页一点动静都没有。
      */
-    const after = seedChapterText("c3").replace(anchor, "浆色也仿不出");
-    expect(after).not.toBe(seedChapterText("c3"));
     stubChangeList([changeItem()]);
     const session = openWriteWithSession();
     await screen.findByRole("button", { name: "这一段可以照原样替换" });
@@ -1772,9 +1770,8 @@ describe("变更清单 · 这一条选择比创作页活得久", () => {
     expect(screen.queryByLabelText("章节正文")).toBeNull();
     expect(screen.queryByLabelText("正文预览")).toBeNull();
 
-    act(() =>
-      session().toggleChangePreview({ itemId: "i1", chapterId: "c3", text: after }),
-    );
+    // 计划页上那一份清单是自己重挂重读出来的，等它读回来再按。
+    fireEvent.click(await screen.findByRole("button", { name: "这一段可以照原样替换" }));
 
     await waitFor(() =>
       expect(screen.getByLabelText("正文预览")).toBeInTheDocument(),
@@ -1798,6 +1795,14 @@ describe("变更清单 · 这一条选择比创作页活得久", () => {
     expect(screen.getByLabelText("改写这一条提议")).toHaveValue("浆色也学不来");
 
     goToSurface("世界观");
+    /*
+     * 世界观页上挂着的是**同一行**（裁决甲），所以这一句现在问得出口了：改到一半的
+     * 那个框有没有原样摆到另一屏上。等那一行读回来再问——先出现、再确认框不在，
+     * 否则「还没读回来」也能让这一句绿。
+     */
+    await screen.findByRole("button", { name: "改一改" });
+    expect(screen.queryByLabelText("改写这一条提议")).toBeNull();
+
     goToSurface("创作");
 
     await screen.findByRole("button", { name: "改一改" });
@@ -1816,9 +1821,133 @@ describe("变更清单 · 这一条选择比创作页活得久", () => {
     expect(listGets(calls)).toHaveLength(1);
 
     goToSurface("世界观");
+    /*
+     * 世界观页上现在也挂着**同一份**清单（裁决甲），所以走开这一步不再是「什么都没
+     * 发生」——那一页挂上来的那一份自己也要读一次。跟着光标走的是同一根脉络，所以
+     * 它读的也是 `chapter:c3` 那一趟，`listGets` 数得上。
+     */
+    await waitFor(() => expect(listGets(calls)).toHaveLength(2));
+
     goToSurface("创作");
 
-    await waitFor(() => expect(listGets(calls)).toHaveLength(2));
+    await waitFor(() => expect(listGets(calls)).toHaveLength(3));
+  });
+});
+
+/**
+ * 裁决甲：「清单三个页面都在」。
+ *
+ * 上一组问的是「跨过去的是什么」，这一组问的是**在不在**：三个页面各自的侧边栏上都
+ * 摆着这一格，而且是同一行（同一根脉络、同一条提议），不是三份各画各的。
+ *
+ * 第二条是这一单真正的分量所在。清单三个页面都挂，可这一格的两个出口——「在正文上
+ * 看」和「让 agent 重出」——落点都只在创作页上：一个是正文，一个是那一段对话。作者
+ * 在计划页上按下重出，那句话得跨过一次换页才有人收得下。切过去了但话被丢掉，跟话送
+ * 到了，在屏幕上长得一模一样，只有出到线上的那一次请求分得开。
+ */
+describe("变更清单 · 三个页面都挂", () => {
+  /**
+   * 那一栏里各段的标题，自上而下。
+   *
+   * 认的是标题**那一个节点**（同 `创作页侧边栏 · 段落次序`）：整条可访问名是标题 +
+   * 提示 + 角标连起来的一长串，松筛比出来的顺序不作数。取不到就当场抛，不退化成
+   * 「随便比个还在的字」。
+   */
+  const sectionTitles = (names: RegExp) =>
+    Array.from(
+      screen
+        .getByRole("complementary", { name: "统一侧边栏" })
+        .querySelectorAll<HTMLElement>(
+          ":scope > div > section > button[aria-expanded]",
+        ),
+    ).map((header) => within(header).getByText(names).textContent);
+
+  it("三个页面的侧边栏上都有这一格，摆的是同一行", async () => {
+    stubChangeList([changeItem()]);
+    openWrite();
+    await screen.findByRole("button", { name: "这一段可以照原样替换" });
+    expect(sectionTitles(/^(协作|变更清单|正在参考)$/)).toEqual([
+      "协作",
+      "变更清单",
+      "正在参考",
+    ]);
+
+    /*
+     * 两句一组，缺一不可：标题那一句问「这一格在不在」，那一行提议问「挂上来的是不
+     * 是真的清单」。只有前一句的话，挂一个不读数据的空壳照样绿。
+     *
+     * 那一行**跟着光标所在的那一章走**，和这一页在看哪一格无关——所以计划页、世界观
+     * 页上出现的是第三章那一条，跟创作页上那一条逐字同一句。
+     */
+    goToSurface("故事计划");
+    expect(sectionTitles(/^(视图|变更清单)$/)).toEqual(["视图", "变更清单"]);
+    expect(
+      await screen.findByRole("button", { name: "这一段可以照原样替换" }),
+    ).toBeInTheDocument();
+
+    goToSurface("世界观");
+    expect(sectionTitles(/^(条目|关系|变更清单)$/)).toEqual([
+      "条目",
+      "关系",
+      "变更清单",
+    ]);
+    expect(
+      await screen.findByRole("button", { name: "这一段可以照原样替换" }),
+    ).toBeInTheDocument();
+  });
+
+  it("在计划页上点「让 agent 按新原文重出」，那句话跨过一次换页进了对话", async () => {
+    /*
+     * 「原文已变」那一档的搭法照 `变更清单接进 MarginPanel` 判据 4：锚点还在（不是
+     * missing），但那一段里别处已经和 agent 提议时看到的那份不一样了，三条出路才会
+     * 出现。
+     */
+    const anchor = "浆色也对不上";
+    const drifted = "外面仿得再像";
+    const current = paragraphWith("c3", anchor);
+    const was = seedChapterText("c3").replace(drifted, "外面仿得再真");
+    expect(was).not.toBe(seedChapterText("c3"));
+    expect(was.split(anchor)).toHaveLength(2);
+    const calls = stubChangeList([
+      changeItem({ base: { exists: true, chapter_id: "c3", text: was } }),
+    ]);
+    const session = openWriteWithSession();
+    await screen.findByRole("button", { name: "让 agent 按新原文重出" });
+
+    goToSurface("故事计划");
+    /*
+     * 前提，得先立住：这一页上根本没有「协作」那一段——说话的口子只在创作页上，
+     * `runtime.thread.append` 是 per-thread 的，只在 `CollabThread` 里边。这两句
+     * 立不住的话，下面那一次请求可能是这一页自己发的，问的就不是「跨页面」了。
+     */
+    expect(screen.queryByRole("button", { name: /^协作/ })).toBeNull();
+    expect(screen.queryByLabelText("对这一章说点什么")).toBeNull();
+
+    const reask = await screen.findByRole("button", {
+      name: "让 agent 按新原文重出",
+    });
+    expect(screen.getByText("原文已变")).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(reask);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    // 作者被带到了创作页的那一段对话上：话出现在他看得见的地方，不是背地里发掉。
+    await waitFor(() =>
+      expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument(),
+    );
+    expect(session().surface).toBe("write");
+
+    /*
+     * 断言落在请求体里：发一句空话、发一句「请重提」、或者干脆不发，三种都会红。
+     * 送出去的还必须是**现在**这一段，不是 agent 手上那份旧的——只说「重提」它会照
+     * 旧原文再提一遍一样的东西。
+     */
+    const said = saidInChat(calls);
+    expect(said).toContain(current);
+    expect(said).toContain(drifted);
+    expect(said).not.toContain("外面仿得再真");
   });
 });
 

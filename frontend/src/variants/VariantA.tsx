@@ -45,7 +45,7 @@ import { RelationSection } from "./RelationSection";
 import { TensedEditor } from "./TensedEditor";
 import { TimelineSurface } from "./TimelineWorkbench";
 import { VolumesSurface } from "./VolumesWorkbench";
-import { WriteSurface } from "./VariantAWrite";
+import { WriteSurface, changeListSection } from "./VariantAWrite";
 import {
   SidebarHeader,
   UnifiedSidebar,
@@ -1172,6 +1172,13 @@ function PlanWorkbench() {
               </div>
             ),
           },
+          /*
+           * 裁决甲：「清单三个页面都在」。同一行，同一份，见 `changeListSection`。
+           *
+           * 排在「视图」后面：那一段是这一页自己的操作（作者要先决定看哪一格），
+           * 清单跟着光标所在的那一章走，和这一页看的是哪一格无关。
+           */
+          changeListSection(),
         ]}
       />
       </div>
@@ -1867,6 +1874,10 @@ function WorldWorkbench() {
       ),
     });
   }
+
+  // 裁决甲：「清单三个页面都在」。同一行，同一份，见 `changeListSection`。排在最后
+  // ——上面两段说的都是右边那张卡，清单说的是正文那一头的事。
+  worldSections.push(changeListSection());
 
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">

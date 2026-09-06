@@ -186,7 +186,24 @@ describe("资料 · editing reaches the package", () => {
     fireEvent.click(screen.getByRole("button", { name: "删除资料" }));
 
     expect(title().value).toBe(kept);
-    expect(calls).toHaveLength(0);
+
+    /*
+     * 删是**异步**出去的（上一条要 `waitFor` 才等得到那次 DELETE），所以问「有没有
+     * 出去」之前得先让写入链走一拍。原来那一句 `expect(calls).toHaveLength(0)` 紧贴
+     * 着点击写，其实从来没问到网络这一头——它绿是因为世界观页当时一个字也不往外发。
+     */
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    /*
+     * 这一页的侧边栏上现在也挂着「变更清单」（裁决甲：清单三个页面都在），它一挂上来
+     * 就去读一次 `GET /change-sets`——那一趟跟这一条问的事没有关系，所以判据收窄到
+     * 「拒绝之后一个写请求都没出去，也没有人碰过 `/materials`」。真删了的话那是
+     * `DELETE /api/materials/m1`，两句都会红。
+     */
+    expect(calls.filter((call) => call.method !== "GET")).toHaveLength(0);
+    expect(calls.filter((call) => call.url.includes("/materials"))).toHaveLength(0);
   });
 });
 
