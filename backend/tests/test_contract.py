@@ -235,6 +235,7 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("delete", "/cards/{kind}/{card_id}/snapshots/{time_point_id}"): ("RevisionResponse", {"revision"}),
         ("patch", "/cards/{kind}/{card_id}/existence"): ("RevisionResponse", {"revision"}),
         ("get", "/cards/{kind}/{card_id}/existence-impact"): ("CardExistenceImpact", {"snapshotsOutsideRange"}),
+        ("get", "/search"): ("SearchResults", {"query", "truncated", "hits"}),
         ("get", "/settings/model"): ("ModelSettingsResponse", {"baseUrl", "apiKey", "enabledModels", "model", "reasoningEffort", "availableModels", "configPath"}),
         ("put", "/settings/provider"): ("SettingsSavedResponse", {"saved"}),
         ("patch", "/settings/provider/profiles/{profile_id}"): ("SettingsSavedResponse", {"saved"}),

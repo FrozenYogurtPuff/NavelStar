@@ -52,6 +52,23 @@ class Chapter(ResponseModel):
     text: str
 
 
+class SearchHit(ResponseModel):
+    kind: Literal["chapter", "volume", "planNode", "concept", "relation", "material"]
+    id: str
+    title: str
+    path: str
+    field: str
+    time_point_id: str | None
+    count: int
+    excerpt: str
+
+
+class SearchResults(ResponseModel):
+    query: str
+    truncated: bool
+    hits: list[SearchHit]
+
+
 class TimeNode(ResponseModel):
     id: str
     parent_id: str | None

@@ -107,9 +107,11 @@ from .response_models import (
     ProviderModelsResponse,
     ResponseModel,
     RevisionResponse,
+    SearchResults,
     SettingsSavedResponse,
     Work,
 )
+from .search import DEFAULT_SEARCH_LIMIT, MAX_SEARCH_RESULTS, search_work
 from .storage import (
     FutureSchemaError,
     NotFoundError,
@@ -448,6 +450,16 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         return JSONResponse(
             status_code=422, content={"error": "invalid_package", "detail": str(exc)}
         )
+
+    @app.get(
+        "/search", response_model=None, responses={200: {"model": SearchResults}}
+    )
+    def search_current_work(
+        q: str = "",
+        limit: Annotated[int, Query(ge=1, le=MAX_SEARCH_RESULTS)] = DEFAULT_SEARCH_LIMIT,
+        package: str | None = None,
+    ) -> dict[str, Any]:
+        return search_work(load_work(selected_package(package)), q, limit)
 
     @app.get("/export/manuscript", response_model=None)
     def export_current_manuscript(package: str | None = None) -> Response:
