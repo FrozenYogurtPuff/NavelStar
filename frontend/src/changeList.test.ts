@@ -1488,6 +1488,22 @@ describe("结构族 · 一条时刻上的几笔是一处", () => {
     expect(fold.spots).toEqual([]);
     expect(fold.skipped.map((skip) => skip.reason)).toEqual(["drifted"]);
   });
+
+  it("keeps a structural container with nothing stacked into it off the panel", () => {
+    // 容器是在 `locate` 认下这一格之后、`mergeChange` 之前就建好的，所以「认得这一格、
+    // 但那一条落不下去」会留下一个 `steps` 为空的壳。壳摆上面板就是一处两边一模一样、
+    // 展开里一步都没有的「前→后」——作者会以为自己漏看了什么。
+    //
+    // 空标题的改名走的正是这条路：`locate` 找得到 `t1`，`mergeTimePointRename` 却因为
+    // 「改成空标题不算改名」而 skip。上面那条漂移用例盖不住这里——漂移在建容器之前就
+    // `continue` 了，根本走不到这一步。
+    const fold = foldChanges([renameItem({ payload: { title: "" } })], timeWork());
+
+    expect(fold.skipped).toEqual([
+      { itemId: "r1", reason: "unrecognised", detail: "这一条的形状我暂时不认识" },
+    ]);
+    expect(fold.spots).toEqual([]);
+  });
 });
 
 describe("结构族 · 表接住了这一族的每一行", () => {
@@ -1505,6 +1521,36 @@ describe("结构族 · 表接住了这一族的每一行", () => {
         cardKind: "concept",
         id: "k1",
         patch: { existsFrom: "t2" },
+      },
+    });
+  });
+
+  it("reads exists_from: null at the 判定 door as 「从头就在」, not as 「没提这一头」", () => {
+    // 这一层和 `merge` 那一层各有一份 `hasFrom`，两份都写着同一条规则：`null` 是真值，
+    // 「给没给这个键」要用 `in` 判。合同表只喂 `merge`，所以判定这一份得自己有人守——
+    // 改成拿值判（`payload[k] != null`），这一条会变成「我暂时不认识」，作者点了
+    // 「它其实从头就在」之后屏幕上什么也不会发生，而合同表整张还是绿的。
+    const fromT2 = timeWork({
+      cardExistence: (kind, id) =>
+        kind === "concept" && id === "k1" ? { existsFrom: "t2", existsUntil: null } : undefined,
+    });
+    const proposal = existenceItem({
+      payload: { exists_from: null },
+      base: { exists: true, kind: "concept", id: "k1", exists_from: "t2", exists_until: null },
+    });
+
+    expect(assess(proposal, fromT2)).toEqual({
+      outcome: "ready",
+      detail: {
+        of: "structural",
+        before: { exists_from: { label: "起于", value: "第二天" } },
+        after: { exists_from: { label: "起于", value: null } },
+      },
+      apply: {
+        to: "cardExistence",
+        cardKind: "concept",
+        id: "k1",
+        patch: { existsFrom: null },
       },
     });
   });

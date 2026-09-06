@@ -380,6 +380,25 @@
       }
     },
     {
+      "id": "existence/null-from-means-there-all-along",
+      "why": "上一条的另一头。同一条规则要两头都钉住：只钉 `exists_until` 的话，把「给了这个键」写成拿值判（`payload[k] != null`）只在 `exists_from` 这一头出错，整张表还是绿的——那时作者点「它从头就在」会什么也不发生。",
+      "kind": "card.existence",
+      "target": {},
+      "payload": {
+        "exists_from": null
+      },
+      "before": {
+        "exists_from": "t3",
+        "exists_until": "t9"
+      },
+      "expected": {
+        "merged": {
+          "exists_from": null,
+          "exists_until": "t9"
+        }
+      }
+    },
+    {
       "id": "existence/sets-both-ends",
       "why": "两头一起说的一件事。",
       "kind": "card.existence",
