@@ -353,8 +353,8 @@ def test_registered_description_tool_explains_target_shapes(seeded: Path, monkey
     ).FunctionModel(stream_function=stream_function))
     run_agui_dispatch(seeded, "description-doc", "run-description-doc", "问")
     description = observed["description"]
-    assert '{"kind": "concept"|"relation", "id": …}' in description
-    assert '{"type": "plan.node", "id": …}' in description
+    assert '{"id": …}' in description
+    assert '按 id 反查' in description
 
 
 def test_dispatch_invalid_description_target_is_visible_and_recorded(seeded: Path, monkeypatch) -> None:
@@ -383,9 +383,9 @@ def test_dispatch_invalid_description_target_is_visible_and_recorded(seeded: Pat
         ).fetchone()
     assert row is not None
     assert json.loads(row[0])["target"] == {"type": "concept", "id": "k1"}
-    assert json.loads(row[1])["error"] == "invalid_target"
+    assert "error" not in json.loads(row[1])
     assert round_row is not None
-    assert list_items(seeded) == []
+    assert len(list_items(seeded)) == 1
 
 
 def test_downstream_append_type_error_is_not_labeled_invalid_target(seeded: Path, monkeypatch) -> None:

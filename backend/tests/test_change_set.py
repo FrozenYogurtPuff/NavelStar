@@ -161,7 +161,7 @@ def test_card_description_rejects_unknown_at(seeded: Path) -> None:
 
 
 def test_card_description_resolves_kind_from_id_and_rejects_mismatch_or_collision(seeded: Path) -> None:
-    with pytest.raises(ValueError, match="已知的卡片里查不到这个 id"):
+    with pytest.raises(ValueError, match="已知的设定卡和计划节点里都查不到这个 id"):
         propose_description_change(str(seeded), "t", "missing", {"kind": "concept", "id": "missing"}, "x", "r")
     with sqlite3.connect(seeded / "work.sqlite3") as conn:
         conn.execute("INSERT INTO relation(id, a_id, b_id, type, directed, description) VALUES (?, ?, ?, ?, ?, ?)",
@@ -300,24 +300,26 @@ def test_card_description_rejects_unknown_kind_without_reading_relations(seeded:
         )
     except (KeyError, TypeError, ValueError) as exc:
         error = str(exc)
-        assert "target.kind" in error and "concept" in error and "relation" in error
+        assert "target.kind" in error and "concept" in error and "材料卡" in error
         assert "概念描述" not in error and "关系描述" not in error
     else:
         pytest.fail("unknown target.kind must be rejected")
     assert list_items(seeded) == []
 
 
-def test_card_description_rejects_missing_kind_as_model_input_error(seeded: Path) -> None:
-    try:
-        propose_description_change(
-            str(seeded), "t", "r", {"type": "concept", "id": "k1"},
-            "新描述", "because",
-        )
-    except (KeyError, TypeError, ValueError) as exc:
-        error = str(exc)
-        assert "target.kind" in error and "concept" in error and "relation" in error
-    else:
-        pytest.fail("missing target.kind must be rejected")
+def test_id_only_targets_resolve_card_and_plan_node(seeded: Path) -> None:
+    card = propose_description_change(str(seeded), "t", "r1", {"id": "k1"}, "新描述", "r")
+    plan = propose_description_change(str(seeded), "t", "r2", {"id": "n1"}, "新正文", "r")
+    assert card["item"]["kind"] == "card.description"
+    assert card["item"]["target"]["kind"] == "concept"
+    assert plan["item"]["kind"] == "plan.node.body"
+
+
+def test_card_description_allows_missing_kind(seeded: Path) -> None:
+    result = propose_description_change(
+        str(seeded), "t", "r", {"id": "k1"}, "新描述", "because",
+    )
+    assert result["item"]["target"]["kind"] == "concept"
 
 
 def test_base_json_is_captured_before_target_changes(seeded: Path) -> None:

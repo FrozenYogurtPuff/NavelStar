@@ -11,7 +11,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from .change_set import InvalidTarget, append_item, list_pending_thread_items, proposal_base
+from .change_set import InvalidTarget, append_item, list_pending_thread_items, proposal_base, resolve_target
 from .change_transform import TransformSkip, transform
 from .projection import _time_nodes, point_rank, point_ranks, project, standing_at, version_at
 from .storage import load_work
@@ -589,7 +589,7 @@ def read_plan_node(
             "body": node.get("body", ""), "time_point_id": _time_shape_from(work, node, "timePointId", "time_point_id"),
             "story_line": lines.get(node.get("lineId", node.get("line_id"))),
             "parent": ({"id": parents[parent_id].get("id"), "title": parents[parent_id].get("title", "")}
-                       if parent_id is not None else None),
+                       if parent_id is not None and parent_id in parents else None),
             "children": child_entries, "children_total": children_total,
             "children_note": _bounded_note(children_total, len(child_entries)),
             "text_refs": refs, "message": "尚未在正文中发生的安排", "view": view}
@@ -641,29 +641,20 @@ def propose_description_change(
 ) -> dict[str, Any]:
     """Append a card or plan description proposal without changing work.
 
-    The plan-node/card split remains based on ``type`` for the public tool
-    contract; card targets are validated by ``proposal_base`` before either
-    concept or relation data is read.
+    The plan-node/card split is resolved from the target id; optional kind/type
+    fields are only consistency checks.
     """
-    kind = "plan.node.body" if target.get("type") == "plan.node" else "card.description"
+    work = load_work(package)
+    actual_kind, _ = resolve_target(work, target.get("id"))
     clean_target = dict(target)
+    supplied = clean_target.get("kind") if actual_kind != "plan.node" else clean_target.get("type")
+    expected = actual_kind if actual_kind != "plan.node" else "plan.node"
+    if supplied is not None and supplied != expected:
+        raise InvalidTarget(f"target.kind 与 id 不一致：id 是 {actual_kind}，但你传的是 {supplied}")
+    kind = "plan.node.body" if actual_kind == "plan.node" else "card.description"
+    if actual_kind == "plan.node":
+        clean_target["type"] = "plan.node"
     if kind == "card.description":
-        work = load_work(package)
-        card_id = clean_target.get("id")
-        concept = next((item for item in work.get("concepts", []) if item.get("id") == card_id), None)
-        relation = next((item for item in work.get("relations", []) if item.get("id") == card_id), None)
-        if concept is None and relation is None:
-            raise InvalidTarget("已知的卡片里查不到这个 id")
-        if concept is not None and relation is not None:
-            raise InvalidTarget("这个 id 在概念卡和关系卡里都存在，不敢替你选")
-        actual_kind = "concept" if concept is not None else "relation"
-        supplied_kind = clean_target.get("kind")
-        if supplied_kind is None:
-            raise InvalidTarget("target.kind must be either concept or relation")
-        if supplied_kind != actual_kind:
-            raise InvalidTarget(
-                f"target.kind 与 id 不一致：id 是 {actual_kind}，但你传的是 {supplied_kind}；target.kind 必须是 concept 或 relation"
-            )
         clean_target["kind"] = actual_kind
         at_id = None if at in (None, "origin") else at
         if at not in (None, "origin") and not any(

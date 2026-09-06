@@ -12,9 +12,24 @@ from uuid import uuid4
 
 from .collab import _connect
 from .projection import version_at
+from . import cards as _cards  # register card aggregate loader
 from .storage import load_work
 
 ChangeStatus = Literal["pending", "adopted", "rejected", "superseded", "stale"]
+
+
+def resolve_target(work: Mapping[str, Any], card_id: Any) -> tuple[str, dict[str, Any]]:
+    matches: list[tuple[str, dict[str, Any]]] = []
+    for family, key in (("concept", "concepts"), ("relation", "relations"), ("plan.node", "nodes")):
+        item = next((item for item in work.get(key, []) if item.get("id") == card_id), None)
+        if item is not None:
+            matches.append((family, item))
+    if not matches:
+        raise InvalidTarget("已知的设定卡和计划节点里都查不到这个 id")
+    if len(matches) > 1:
+        names = {"concept": "概念卡", "relation": "关系卡", "plan.node": "计划节点"}
+        raise InvalidTarget(f"这个 id 在{'、'.join(names[k] for k, _ in matches)}里都存在，不敢替你选")
+    return matches[0]
 STATUSES: frozenset[str] = frozenset(get_args(ChangeStatus))
 
 
@@ -321,30 +336,25 @@ def proposal_base(package: str | Path, kind: str, target: Mapping[str, Any]) -> 
             return {"exists": False, "chapter_id": chapter_id}
         return {"exists": True, "chapter_id": chapter_id, "text": chapter.get("text", "")}
     if kind == "card.description":
-        card_id = target.get("id")
-        concept = next((item for item in work.get("concepts", []) if item.get("id") == card_id), None)
-        relation = next((item for item in work.get("relations", []) if item.get("id") == card_id), None)
-        if concept is None and relation is None:
-            raise InvalidTarget("已知的卡片里查不到这个 id")
-        if concept is not None and relation is not None:
-            raise InvalidTarget("这个 id 在概念卡和关系卡里都存在，不敢替你选")
-        actual_kind = "concept" if concept is not None else "relation"
+        actual_kind, card = resolve_target(work, target.get("id"))
+        if actual_kind == "plan.node":
+            raise InvalidTarget("这个 id 是计划节点，不能作为设定卡描述目标")
         supplied_kind = target.get("kind")
-        if supplied_kind is None:
-            raise InvalidTarget("target.kind must be either concept or relation")
-        if supplied_kind != actual_kind:
+        if supplied_kind is not None and supplied_kind != actual_kind:
             raise InvalidTarget(
                 f"target.kind 与 id 不一致：id 是 {actual_kind}，但你传的是 {supplied_kind}；target.kind 必须是 concept 或 relation"
             )
-        card = concept if concept is not None else relation
-        assert card is not None
         at = target.get("at")
         description = (card.get("description", "") if at is None
                        else version_at(work, card, str(at))["text"])
-        return {"exists": True, "kind": actual_kind, "id": card_id,
+        return {"exists": True, "kind": actual_kind, "id": target.get("id"),
                 "description": description, "at": at}
     if kind == "plan.node.body":
-        node = next((item for item in work.get("nodes", []) if item.get("id") == target.get("id")), None)
-        return {"exists": node is not None, "id": target.get("id"),
-                "body": node.get("body", "") if node else None}
+        actual_kind, node = resolve_target(work, target.get("id"))
+        if actual_kind != "plan.node":
+            raise InvalidTarget(f"target.type 与 id 不一致：id 是 {actual_kind}，但你传的是 plan.node")
+        supplied_type = target.get("type")
+        if supplied_type is not None and supplied_type != "plan.node":
+            raise InvalidTarget(f"target.type 与 id 不一致：id 是 plan.node，但你传的是 {supplied_type}")
+        return {"exists": True, "id": target.get("id"), "body": node.get("body", "")}
     return {"target": dict(target)}

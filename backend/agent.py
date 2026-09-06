@@ -149,8 +149,8 @@ def propose_description_change_tool(
 ) -> dict[str, Any]:
     """提议设定卡或计划节点描述改动；只写入变更清单，不修改作品。
 
-    ``target`` 是设定卡 ``{"kind": "concept"|"relation", "id": …}``，
-    或计划节点 ``{"type": "plan.node", "id": …}``。目标形状错误会作为
+    ``target`` 只需包含 ``{"id": …}``；设定卡或计划节点由后端按 id 反查。
+    可选的 ``kind`` / ``type`` 仅用于一致性自查。目标形状错误会作为
     可见的工具结果返回并记入本轮，而不是让整轮在工具调用前失败。
     """
     args = {"target": target, "new_description": new_description, "rationale": rationale}
