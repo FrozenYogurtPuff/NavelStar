@@ -236,13 +236,16 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("patch", "/cards/{kind}/{card_id}/existence"): ("RevisionResponse", {"revision"}),
         ("get", "/cards/{kind}/{card_id}/existence-impact"): ("CardExistenceImpact", {"snapshotsOutsideRange"}),
         ("get", "/search"): ("SearchResults", {"query", "truncated", "hits"}),
-        ("get", "/settings/model"): ("ModelSettingsResponse", {"baseUrl", "apiKey", "enabledModels", "model", "reasoningEffort", "availableModels", "configPath"}),
+        ("post", "/search/index/rebuild"): ("IndexRebuildResponse", {"chunks", "model", "profileId", "indexedRevision"}),
+        ("get", "/search/index"): ("IndexStatus", {"built", "model", "profileId", "indexedRevision", "currentRevision", "chunks", "stale", "mismatch", "reason"}),
+        ("get", "/settings/model"): ("ModelSettingsResponse", {"baseUrl", "apiKey", "enabledModels", "model", "embeddingModel", "reasoningEffort", "availableModels", "configPath"}),
         ("put", "/settings/provider"): ("SettingsSavedResponse", {"saved"}),
         ("patch", "/settings/provider/profiles/{profile_id}"): ("SettingsSavedResponse", {"saved"}),
         ("put", "/settings/provider/active"): ("SettingsSavedResponse", {"saved"}),
         ("delete", "/settings/provider/profiles/{profile_id}"): ("ProfileDeletedResponse", {"saved"}),
         ("post", "/settings/provider/models"): ("ProviderModelsResponse", {"models"}),
         ("put", "/settings/agent"): ("SettingsSavedResponse", {"saved"}),
+        ("put", "/settings/embedding"): ("SettingsSavedResponse", {"saved"}),
     }
     app_routes = {
         (method.lower(), route.path)

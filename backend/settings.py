@@ -192,6 +192,11 @@ def model_view(package: str | Path) -> dict[str, Any]:
         "apiKey": masked_key(provider.get("apiKey")),
         "enabledModels": enabled if isinstance(enabled, list) else [],
         "model": agent.get("model"),
+        "embeddingModel": (
+            package_settings(package).get("embedding", {}).get("model")
+            if isinstance(package_settings(package).get("embedding"), dict)
+            else None
+        ),
         "reasoningEffort": agent.get("reasoningEffort"),
         "configPath": str(user_settings_path()),
         "availableModels": available if provider.get("baseUrl") == active_profile.get("availableModelsBaseUrl") and isinstance(available, list) else [],
@@ -332,7 +337,16 @@ class EffortRetryModel(OpenAIChatModel):
 
 
 def write_agent(package: str | Path, model: str | None, reasoning_effort: str | None) -> dict[str, Any]:
-    _write(package_settings_path(package), {"version": 1, "agent": {"model": model, "reasoningEffort": reasoning_effort}})
+    existing = package_settings(package)
+    existing.update({"version": 1, "agent": {"model": model, "reasoningEffort": reasoning_effort}})
+    _write(package_settings_path(package), existing)
+    return {"saved": True}
+
+
+def write_embedding(package: str | Path, model: str | None) -> dict[str, Any]:
+    existing = package_settings(package)
+    existing.update({"version": 1, "embedding": {"model": model}})
+    _write(package_settings_path(package), existing)
     return {"saved": True}
 
 

@@ -230,12 +230,32 @@ class ModelSettingsResponse(ResponseModel):
     api_key: MaskedApiKey
     enabled_models: list[str]
     model: str | None
+    embedding_model: str | None
     reasoning_effort: str | None
     available_models: list[str]
     config_path: str
     profiles: list[ProviderProfileView] = Field(default_factory=list)
     active_profile: str | None = None
     active_profile_fallback: bool = False
+
+
+class IndexRebuildResponse(ResponseModel):
+    chunks: int
+    model: str
+    profile_id: str
+    indexed_revision: int
+
+
+class IndexStatus(ResponseModel):
+    built: bool
+    model: str | None
+    profile_id: str | None
+    indexed_revision: int | None
+    current_revision: int
+    chunks: int
+    stale: bool
+    mismatch: bool
+    reason: str | None
 
 
 class SettingsSavedResponse(ResponseModel):

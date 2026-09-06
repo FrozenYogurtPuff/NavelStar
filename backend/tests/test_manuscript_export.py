@@ -20,6 +20,7 @@ SEED: dict[str, Any] = {
         {"id": "c1", "volumeId": "v1", "position": 0, "title": "第一卷第一章", "text": "甲正文", "outline": "章纲甲"},
         {"id": "c4", "volumeId": None, "position": 0, "title": "无卷章", "text": "丙正文", "outline": "不导出"},
         {"id": "c3", "volumeId": "v2", "position": 0, "title": "第二卷空章", "text": "", "outline": "空章纲"},
+        {"id": "c5", "volumeId": "v2", "position": 1, "title": "换行章", "text": "甲\r\n乙\r丙", "outline": "换行纲"},
     ],
     "timeNodes": [],
     "lines": [],
@@ -44,6 +45,12 @@ EXPECTED = """干净之书
 第二卷
 
 第二卷空章
+
+换行章
+
+甲
+乙
+丙
 
 无卷章
 

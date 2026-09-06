@@ -102,6 +102,8 @@ from .response_models import (
     ConceptDeleteImpact,
     DeleteImpact,
     DeletionResponse,
+    IndexRebuildResponse,
+    IndexStatus,
     ModelSettingsResponse,
     ProfileDeletedResponse,
     ProviderModelsResponse,
@@ -230,6 +232,10 @@ class ActiveProfileBody(StrictRequest):
 class AgentSettingsBody(StrictRequest):
     model: str | None = None
     reasoningEffort: Literal["none", "low", "medium", "high"] | None = None
+
+
+class EmbeddingSettingsBody(StrictRequest):
+    model: str | None = None
 
 
 class WorkPatch(StrictRequest):
@@ -565,6 +571,27 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     def put_agent_settings(body: AgentSettingsBody, package: str | None = None) -> dict[str, Any]:
         from .settings import write_agent
         return write_agent(str(selected_package(package)), body.model, body.reasoningEffort)
+
+    @app.put("/settings/embedding", response_model=None, responses={200: {"model": SettingsSavedResponse}})
+    def put_embedding_settings(body: EmbeddingSettingsBody, package: str | None = None) -> dict[str, Any]:
+        from .settings import write_embedding
+        return write_embedding(str(selected_package(package)), body.model)
+
+    @app.post("/search/index/rebuild", response_model=None, responses={200: {"model": IndexRebuildResponse}})
+    async def rebuild_search_index(package: str | None = None) -> dict[str, Any]:
+        from .vector_index import rebuild_index
+        try:
+            return await rebuild_index(str(selected_package(package)))
+        except Exception as exc:  # provider errors must retain their source text
+            from .vector_index import EmbeddingNotConfiguredError
+            if isinstance(exc, EmbeddingNotConfiguredError):
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @app.get("/search/index", response_model=None, responses={200: {"model": IndexStatus}})
+    def get_search_index_status(package: str | None = None) -> dict[str, Any]:
+        from .vector_index import index_status
+        return index_status(str(selected_package(package)))
 
     @app.post("/agent/chat", response_model=None)
     async def post_agent_chat(request: Request, package: str | None = None) -> Any:

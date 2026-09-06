@@ -8,6 +8,14 @@ from .projection import point_ranks
 
 MAX_SEARCH_RESULTS = 200
 DEFAULT_SEARCH_LIMIT = 50
+SEARCH_FIELDS = {
+    "chapter": ("title", "text", "outline"),
+    "volume": ("title", "outline"),
+    "planNode": ("title", "body"),
+    "concept": ("title", "description", "snapshot"),
+    "relation": ("description", "snapshot"),
+    "material": ("title", "useWhen", "body"),
+}
 
 
 def _excerpt(text: str, start: int, end: int) -> str:
@@ -68,7 +76,7 @@ def search_work(
     for chapter in work.get("chapters", []):
         volume = volumes.get(str(chapter.get("volumeId")))
         path = f"{volume['title']} / {chapter['title']}" if volume else ""
-        for field in ("title", "text", "outline"):
+        for field in SEARCH_FIELDS["chapter"]:
             add(
                 "chapter",
                 chapter,
@@ -79,7 +87,7 @@ def search_work(
             )
 
     for volume in work.get("volumes", []):
-        for field in ("title", "outline"):
+        for field in SEARCH_FIELDS["volume"]:
             add(
                 "volume",
                 volume,
@@ -113,7 +121,7 @@ def search_work(
 
     for node in work.get("nodes", []):
         title = str(node.get("title", ""))
-        for field in ("title", "body"):
+        for field in SEARCH_FIELDS["planNode"]:
             add(
                 "planNode",
                 node,
@@ -127,7 +135,7 @@ def search_work(
     ranks = point_ranks(work)
     for concept in work.get("concepts", []):
         title = str(concept.get("title", ""))
-        for field in ("title", "description"):
+        for field in SEARCH_FIELDS["concept"][:2]:
             add("concept", concept, title, "", field, str(concept.get(field, "")))
         snapshots = concept.get("snapshots", {})
         for time_id in sorted(
@@ -174,7 +182,7 @@ def search_work(
 
     for material in work.get("materials", []):
         title = str(material.get("title", ""))
-        for field in ("title", "useWhen", "body"):
+        for field in SEARCH_FIELDS["material"]:
             add(
                 "material",
                 material,
