@@ -95,11 +95,13 @@ def read_timeline_tool(
 
 
 def search_text_tool(ctx: RunContext[AgentDeps], keyword: str, chapter_ids: list[str] | None = None) -> dict[str, Any]:
+    """搜索正文中的关键词；每条命中都带章节 id，拿到 id 后后续调用一律使用 id。"""
     args = {"keyword": keyword, "chapter_ids": chapter_ids}
     return ctx.deps.call("search_text", args, search_text(ctx.deps.work, keyword, ctx.deps.now_time_id, chapter_ids, package=ctx.deps.package, thread_id=ctx.deps.thread_id))
 
 
 def read_chapter_tool(ctx: RunContext[AgentDeps], chapter_id: str, paragraph_start: int | None = None, paragraph_end: int | None = None) -> dict[str, Any]:
+    """优先给 id；id 就写在开场清单每一条前面那一段；给不出 id 时才用标题，标题重名会被打回来。"""
     if paragraph_start is None and paragraph_end is None:
         paragraph_range = None
     else:
@@ -111,39 +113,34 @@ def read_chapter_tool(ctx: RunContext[AgentDeps], chapter_id: str, paragraph_sta
 
 
 def read_setting_card_tool(ctx: RunContext[AgentDeps], title_or_id: str) -> dict[str, Any]:
+    """优先给 id；id 就写在开场清单每一条前面那一段；给不出 id 时才用标题，标题重名会被打回来。"""
     args = {"title_or_id": title_or_id}
     return ctx.deps.call("read_setting_card", args, read_setting_card(ctx.deps.work, title_or_id, ctx.deps.now_time_id, package=ctx.deps.package, thread_id=ctx.deps.thread_id))
 
 
 def read_card_versions_tool(ctx: RunContext[AgentDeps], title_or_id: str, at_ids: list[str] | None = None) -> dict[str, Any]:
-    """按优先给出的 id（其次才是标题）读取一张卡在若干时刻的多版本。"""
+    """优先给 id；id 就写在开场清单每一条前面那一段；给不出 id 时才用标题，标题重名会被打回来；读取一张卡在若干时刻的多版本。"""
     args = {"title_or_id": title_or_id, "at_ids": at_ids}
     return ctx.deps.call("read_card_versions", args, read_card_versions(ctx.deps.work, title_or_id, at_ids))
 
 
 def read_context_list_tool(ctx: RunContext[AgentDeps], chapter_id: str, beat_id: str | None = None, selection: str | None = None, at: str | None = None) -> dict[str, Any]:
-    """按优先给出的焦点 id 重算上下文清单；没有 id 时才用标题。"""
+    """优先给 id；id 就写在开场清单每一条前面那一段；给不出 id 时才用标题，标题重名会被打回来；按焦点 id 重算上下文清单。"""
     args = {"chapter_id": chapter_id, "beat_id": beat_id, "selection": selection, "at": at}
     return ctx.deps.call("read_context_list", args, read_context_list(ctx.deps.work, chapter_id, beat_id, selection, at))
 
 
 def read_plan_node_tool(ctx: RunContext[AgentDeps], title_or_id: str) -> dict[str, Any]:
+    """优先给 id；id 就写在开场清单每一条前面那一段；给不出 id 时才用标题，标题重名会被打回来。结果是不代表既成事实的安排。"""
     args = {"title_or_id": title_or_id}
     return ctx.deps.call("read_plan_node", args, read_plan_node(ctx.deps.work, title_or_id, ctx.deps.now_time_id, package=ctx.deps.package, thread_id=ctx.deps.thread_id))
 
 
 def read_material_tool(ctx: RunContext[AgentDeps], title_or_id: str) -> dict[str, Any]:
+    """优先给 id；id 就写在开场清单每一条前面那一段；给不出 id 时才用标题，标题重名会被打回来。资料卡不随时间变化。"""
     args = {"title_or_id": title_or_id}
     return ctx.deps.call("read_material", args, read_material(ctx.deps.work, title_or_id, ctx.deps.now_time_id))
 
-
-search_text_tool.__doc__ = "搜索正文中的关键词；返回当前故事时间、命中段落和是否截断。"
-read_chapter_tool.__doc__ = "优先使用开场清单中的章节 id 读取章节；没有 id 时才用精确章名，重名会要求改用 id。paragraph_start/end 是半开区间。"
-read_setting_card_tool.__doc__ = "优先使用 id 读取按当前故事时间投影后的设定卡；没有 id 时才用精确标题，重名会要求改用 id。"
-read_card_versions_tool.__doc__ = "优先使用 id 读取一张卡在若干时刻的多版本；没有 id 时才用精确标题，重名会要求改用 id。"
-read_context_list_tool.__doc__ = "优先使用开场清单里的章节和节拍 id 重算上下文清单；没有 id 时才用标题。"
-read_plan_node_tool.__doc__ = "优先使用 id 读取计划节点；没有 id 时才用精确标题，重名会要求改用 id。结果是不代表既成事实的安排。"
-read_material_tool.__doc__ = "优先使用 id 读取资料卡；没有 id 时才用精确标题，重名会要求改用 id。资料卡不随时间变化。"
 
 
 def propose_text_change_tool(

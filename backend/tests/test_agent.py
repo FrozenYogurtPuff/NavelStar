@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import ast
 import asyncio
+import inspect
 import json
 import sqlite3
 from pathlib import Path
@@ -513,6 +515,23 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
     assert sorted(observed["registered"]) == sorted(recorded), (
         f"模型看见的是 {observed['registered']}，落表的是 {recorded}；prd.md §3 按这十三个名字写死了摘要句式"
     )
+
+
+def test_every_registered_tool_has_a_model_visible_docstring() -> None:
+    class Registry:
+        def __init__(self) -> None:
+            self.functions: list[Any] = []
+
+        def tool(self, function: Any, *, name: str) -> None:
+            self.functions.append(function)
+
+    registry = Registry()
+    agent_module._register_tools(registry)
+    assert registry.functions
+    for function in registry.functions:
+        tree = ast.parse(inspect.getsource(function))
+        function_node = next(node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)))
+        assert ast.get_docstring(function_node), f"工具 {function.__name__} 没有模型可见说明书"
 
 
 def test_agent_tool_parameter_contract_comes_from_model_schema(seeded: Path, monkeypatch) -> None:
