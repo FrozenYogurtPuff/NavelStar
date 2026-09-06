@@ -6,7 +6,11 @@ export type WorldPane = "setting" | "material";
  * 设定, rather than becoming a `WorldPane` of its own.
  */
 export type SettingView = "concept" | "relation" | "now";
-export type PlanPane = "tree" | "chronology" | "timeline";
+/**
+ * 「卷与章」是第四格，不是节点树里的一层。节点树那一格的轴是「线 + 计划节点」，
+ * 卷与章是另一根轴（成品的装订顺序），两根轴挤进一格就没有一个确定的落点可以跳。
+ */
+export type PlanPane = "tree" | "chronology" | "timeline" | "volumes";
 
 /**
  * One node of the story timeline, which is a folder tree.
@@ -97,6 +101,16 @@ export type Chapter = {
    */
   version: number;
   timePointId: string | null;
+  /**
+   * 章纲 —— 作者对这一章的安排，不是这一章的正文。
+   *
+   * **空串就是「还没写」。** 不写成 `string | null`：那会把「没写」和「写了空的」
+   * 分成两件事，而它们是同一件。后端那一列是 `outline TEXT NOT NULL DEFAULT ''`。
+   *
+   * 写它的路 `PUT /chapters/{id}/outline` **故意不碰 `version`**（`version` 是正文的
+   * 版本），所以本地写完纲目也不许把 `version` 加一。
+   */
+  outline: string;
   beats: Beat[];
   text: string;
 };
@@ -105,6 +119,8 @@ export type Volume = {
   id: string;
   position: number;
   title: string;
+  /** 卷纲。空串就是「还没写」，同 `Chapter.outline`。 */
+  outline: string;
 };
 
 /** A position in narrative order. `beatId: null` means whole-chapter granularity. */
@@ -115,6 +131,21 @@ export type NarrativePoint = {
 
 /** A one-shot navigation request from plan references into the manuscript. */
 export type WritingTarget = NarrativePoint & {
+  requestId: number;
+};
+
+/**
+ * 一次性的「去故事计划里改这一卷 / 这一章的纲目」——创作页那棵卷与章树右侧的箭头按下去
+ * 之后，计划页的「卷与章」那一格照它滚一次屏、把光标放进那一行的编辑框。
+ *
+ * `requestId` 在这里是**承重**的，形状照 `WritingTarget`：同一行连按两次是两次请求，
+ * 消费者拿 `handled...Ref` 记住吃过哪一号，吃过就不再动。少了它，作者在那一格里手动
+ * 滚到别处、或者点进另一行，任何一次重渲染都会把他拽回原来那一行——那一次跳转是一个
+ * 动作，不是一份长期状态。
+ */
+export type OutlineTarget = {
+  scope: "volume" | "chapter";
+  id: string;
   requestId: number;
 };
 

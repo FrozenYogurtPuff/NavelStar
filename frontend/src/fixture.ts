@@ -23,16 +23,17 @@ import type {
  */
 type SeedBeat = { id: string; title: string; start: number; end: number };
 
+/** `outline` 省略即空串——「还没写」，多数章确实还没写，不必逐条写一行 `outline: ""`。 */
 type SeedChapter = Omit<
   Chapter,
-  "position" | "version" | "wordCount" | "beats"
-> & { beats: SeedBeat[] };
+  "position" | "version" | "wordCount" | "beats" | "outline"
+> & { beats: SeedBeat[]; outline?: string };
 
 type SeedWork = Omit<
   Work,
   "revision" | "volumes" | "chapters" | "lines" | "nodes" | "materials"
 > & {
-  volumes: Omit<Volume, "position">[];
+  volumes: (Omit<Volume, "position" | "outline"> & { outline?: string })[];
   chapters: SeedChapter[];
   lines: Omit<StoryLine, "position">[];
   nodes: (Omit<PlanNode, "textRefs"> & {
@@ -60,7 +61,12 @@ const seed: SeedWork = {
   title: "巡夜录",
   packageName: "巡夜录.navelstar",
   volumes: [
-    { id: "v1", title: "卷一 · 青绫" },
+    {
+      id: "v1",
+      title: "卷一 · 青绫",
+      // 两行：创作页那棵树只取第一行做小字预览，一行的卷纲验不出「只取第一行」。
+      outline: "青绫纸这条线从入司铺到认纸，收在南衙认账。\n沈砚从查案的人变成被查的人。",
+    },
     { id: "v2", title: "卷二 · 未名" },
   ],
   chapters: [
@@ -69,6 +75,7 @@ const seed: SeedWork = {
       volumeId: "v1",
       title: "第一章 入司",
       timePointId: "t1",
+      outline: "沈砚入巡夜司，第一次摸到青绫纸。",
       beats: [
         { id: "b1", title: "夜试", start: 0, end: 40 },
         { id: "b2", title: "名册", start: 40, end: 80 },
@@ -518,11 +525,16 @@ function normalize(source: SeedWork): Work {
   return {
     ...source,
     revision: 0,
-    volumes: source.volumes.map((volume, position) => ({ ...volume, position })),
+    volumes: source.volumes.map((volume, position) => ({
+      ...volume,
+      position,
+      outline: volume.outline ?? "",
+    })),
     chapters: source.chapters.map((chapter) => ({
       ...chapter,
       position: chapterPosition.get(chapter.id) ?? 0,
       version: 0,
+      outline: chapter.outline ?? "",
       // Derived, exactly as the server derives it.
       wordCount: chapter.text.length,
       beats: placeBeats(chapter.text, chapter.beats),

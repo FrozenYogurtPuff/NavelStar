@@ -44,6 +44,7 @@ import { PickerHost, usePicker } from "./PickerHost";
 import { RelationSection } from "./RelationSection";
 import { TensedEditor } from "./TensedEditor";
 import { TimelineSurface } from "./TimelineWorkbench";
+import { VolumesSurface } from "./VolumesWorkbench";
 import { WriteSurface } from "./VariantAWrite";
 import {
   SidebarHeader,
@@ -1031,6 +1032,7 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
 
 const PLAN_PANES: { id: PlanPane; label: string; icon?: string }[] = [
   { id: "tree", label: "节点树" },
+  { id: "volumes", label: "卷与章" },
   { id: "chronology", label: "时序图" },
   { id: "timeline", label: "时间轴", icon: "clock" },
 ];
@@ -1127,7 +1129,7 @@ function PlanWorkbench() {
   return (
     <>
       <div className="flex min-h-0 flex-1 overflow-hidden">
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#f7f3ee]">{session.planPane === "timeline" ? <TimelineSurface /> : session.planPane === "chronology" ? <ChronologySurface /> : <><div className="grid min-h-0 flex-1 grid-cols-[272px_minmax(420px,1fr)_348px] overflow-x-auto">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#f7f3ee]">{session.planPane === "timeline" ? <TimelineSurface /> : session.planPane === "chronology" ? <ChronologySurface /> : session.planPane === "volumes" ? <VolumesSurface /> : <><div className="grid min-h-0 flex-1 grid-cols-[272px_minmax(420px,1fr)_348px] overflow-x-auto">
       <aside className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 py-5"><div className="mb-4 flex flex-wrap items-center gap-2"><Kicker className="mr-1 text-[#a0958a]">线</Kicker>{currentWork.lines.map((line) => <button key={line.id} type="button" onClick={() => { session.setLineId(line.id); session.setPlanFocus(null); session.setNodeId(rootNodesOf(currentWork, line.id)[0]?.id ?? null); }} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition ${activeLineId === line.id ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]"}`}><span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: line.color }} />{line.title}</button>)}</div>
       {/* 建线的常驻入口（AC3）。同一个控件也摆在空包的结构树里，见 `Onboarding.tsx`。 */}
       <NewStoryLineField className="mb-4" />
@@ -1153,7 +1155,9 @@ function PlanWorkbench() {
           {
             id: "plan-pane",
             title: "视图",
-            hint: "原来在页顶那条横栏右边的三个按钮。",
+            // 前三个原来确实在横栏上；「卷与章」是后加的，没在那条横栏上待过，
+            // 所以这句话分开说，不把它算进那三个里去。
+            hint: "原来在页顶那条横栏右边的三个按钮，加上后来的「卷与章」。",
             body: (
               <div className="space-y-1.5">
                 {PLAN_PANES.map((pane) => (

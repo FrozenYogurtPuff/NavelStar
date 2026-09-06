@@ -306,7 +306,10 @@ async function adoptExistence(impact: Impact): Promise<Wire[]> {
     </SessionProvider>,
   );
   const structure = screen.getAllByRole("complementary")[0];
-  fireEvent.click(within(structure).getByRole("button", { name: /青绫纸/ }));
+  // 认章名那一个节点：整行的可访问名里还有纲目预览和右边那颗箭头，都认得这三个字。
+  const row = within(structure).getByText("青绫纸").closest("button");
+  if (row === null) throw new Error("章名「青绫纸」不在一颗按钮里");
+  fireEvent.click(row);
   fireEvent.click(await screen.findByRole("button", { name: "应用" }));
   return wire;
 }

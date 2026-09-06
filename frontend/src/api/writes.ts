@@ -816,6 +816,34 @@ export function saveChapterText(
   return send(`/chapters/${id(chapterId)}/text`, "PUT", body);
 }
 
+export type VolumeOutlineBody =
+  Body<"put_volume_outline_volumes__volume_id__outline_put">;
+export type ChapterOutlineBody =
+  Body<"put_chapter_outline_chapters__chapter_id__outline_put">;
+
+/**
+ * 卷纲 / 章纲，整段每次。
+ *
+ * **章纲这一条故意不推 `chapter.version`**（后端 `save_outline` 只 `UPDATE …
+ * SET outline = ?` 加一次 `_bump_revision`，对照 `save_chapter_text` 的
+ * `SET text = ?, version = version + 1`）：`version` 是正文的版本，纲目是另一件
+ * 事，让它跟着涨会把「正文变过几次」这句话变成假的。所以本地写完也不许把
+ * `version` 加一。
+ */
+export function saveVolumeOutline(
+  volumeId: string,
+  body: VolumeOutlineBody,
+): Promise<WriteResult> {
+  return send(`/volumes/${id(volumeId)}/outline`, "PUT", body);
+}
+
+export function saveChapterOutline(
+  chapterId: string,
+  body: ChapterOutlineBody,
+): Promise<WriteResult> {
+  return send(`/chapters/${id(chapterId)}/outline`, "PUT", body);
+}
+
 export function createBeat(
   chapterId: string,
   body: BeatCreateBody,

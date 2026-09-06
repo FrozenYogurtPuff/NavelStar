@@ -80,9 +80,15 @@ function openWrite() {
   );
 }
 
+/**
+ * 章那一行。认的是章名**那一个节点**：松筛整行的可访问名会连纲目预览（一段纲目里
+ * 可以出现别的章的名字）和右边那颗「去故事计划改…的章纲」的箭头一起捞到。
+ */
 function goToChapter(shortTitle: string) {
   const structure = screen.getAllByRole("complementary")[0];
-  fireEvent.click(within(structure).getByRole("button", { name: new RegExp(shortTitle) }));
+  const row = within(structure).getByText(shortTitle).closest("button");
+  if (row === null) throw new Error(`章名「${shortTitle}」不在一颗按钮里`);
+  fireEvent.click(row);
 }
 
 /**

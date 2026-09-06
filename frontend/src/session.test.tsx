@@ -756,3 +756,80 @@ describe("SessionProvider · 卡片的写入真的发出去了", () => {
     expect(session().planWork.relations).toHaveLength(work.relations.length);
   });
 });
+
+// ---------------------------------------------------------------------------
+// 纲目的写入
+// ---------------------------------------------------------------------------
+
+/**
+ * 卷纲 / 章纲交出去的那一半。
+ *
+ * 这一节钉的不只是「发到哪个端点」，还有一条**不许发生的事**：写一段章纲不许把
+ * 本地 `chapter.version` 加一。`version` 是正文的版本，后端的 `save_outline`
+ * 故意不碰那一列；本地自己推一格，包里和屏幕上从此各说各话，而且没有任何一处会
+ * 报错——下一次正文写入拿着一个凭空多出来的版本号出门。
+ */
+describe("SessionProvider · 纲目的写入", () => {
+  const chapterOf = (session: () => Session, id: string) => {
+    const found = session().planWork.chapters.find((item) => item.id === id);
+    if (found === undefined) throw new Error(`包里没有 ${id} 这一章`);
+    return found;
+  };
+
+  it("puts 章纲 at its own route and does not bump the chapter's version", async () => {
+    const spy = recorder();
+    const session = liveHeld(work);
+    const before = chapterOf(session, "c1").version;
+
+    act(() => session().setOutlineText("chapter", "c1", "改过的章纲"));
+    // 合并器要么等 300 毫秒静止、要么等失焦。这里用失焦那一半，测的才是一次
+    // 确定发生过的写入，不是一个定时器。
+    act(() => session().flushOutlineWrites());
+    await settleWrites();
+
+    const put = traffic(spy).find((call) => call.url.endsWith("/outline"));
+    expect(put?.method).toBe("PUT");
+    expect(put?.url).toBe("/api/chapters/c1/outline");
+    expect(put?.body).toEqual({ text: "改过的章纲" });
+
+    // 字进了本地，版本号一格没动。
+    expect(chapterOf(session, "c1").outline).toBe("改过的章纲");
+    expect(chapterOf(session, "c1").version).toBe(before);
+    // 也没有借正文那一槽的路把纲目捎出去。
+    expect(traffic(spy).some((call) => call.url === "/api/chapters/c1/text")).toBe(
+      false,
+    );
+  });
+
+  it("puts 卷纲 at the volume's own route", async () => {
+    const spy = recorder();
+    const session = liveHeld(work);
+
+    act(() => session().setOutlineText("volume", "v2", "卷二要收在南衙认账。"));
+    act(() => session().flushOutlineWrites());
+    await settleWrites();
+
+    const put = traffic(spy).find((call) => call.url.endsWith("/outline"));
+    expect(put?.method).toBe("PUT");
+    expect(put?.url).toBe("/api/volumes/v2/outline");
+    expect(put?.body).toEqual({ text: "卷二要收在南衙认账。" });
+    expect(
+      session().planWork.volumes.find((item) => item.id === "v2")?.outline,
+    ).toBe("卷二要收在南衙认账。");
+  });
+
+  it("merges consecutive edits on one outline into a single PUT", async () => {
+    // 打字是连续的，一次落库不该是一个字一趟。同一段上的连续编辑合成一次。
+    const spy = recorder();
+    const session = liveHeld(work);
+
+    act(() => session().setOutlineText("chapter", "c1", "第一版"));
+    act(() => session().setOutlineText("chapter", "c1", "第二版"));
+    act(() => session().flushOutlineWrites());
+    await settleWrites();
+
+    const puts = traffic(spy).filter((call) => call.url.endsWith("/outline"));
+    expect(puts).toHaveLength(1);
+    expect(puts[0].body).toEqual({ text: "第二版" });
+  });
+});

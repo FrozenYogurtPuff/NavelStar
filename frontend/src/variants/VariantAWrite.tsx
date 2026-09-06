@@ -13,6 +13,7 @@ import {
   tensedCards,
   timeTitle,
   versionAt,
+  volumeBuckets,
 } from "../model";
 import { applyContextOverrides, useChapter, useSession } from "../session";
 import { NewStoryLineField, WorkTitleField } from "./Onboarding";
@@ -52,6 +53,56 @@ import {
   UnifiedSidebar,
   type SidebarReveal,
 } from "./UnifiedSidebar";
+
+/**
+ * 卷与章树上那一行小字：这一卷 / 这一章的纲目，**只取第一行**。
+ *
+ * 这里是预览，不是摘要——一整段卷纲塞进 232px 的侧栏，这棵树就不再是一棵树了。
+ * 第二行往下去故事计划的「卷与章」那一格看，右边那个箭头就是去那里的路。
+ *
+ * 纲目是空的（或者第一行本来就没有字）就**整行不画**，不画「还没写」占位：这棵树
+ * 是作者一天里看得最多的一片，在一部还没写完的书上，每一行底下重复一遍他本来就
+ * 知道的事，那不是提示，那是噪音。行高也跟着少一行，行数才对得上有几条纲目。
+ */
+function OutlinePreview({ outline }: { outline: string }) {
+  const first = outline.split("\n")[0];
+  if (first.trim() === "") return null;
+  return (
+    <span className="block truncate text-[12px] leading-4 text-[#a79b8d]">
+      {first}
+    </span>
+  );
+}
+
+/**
+ * 「去故事计划里改这一段纲目」——作者的原话是「点击右侧的箭头可以跳转到故事计划
+ * 对应的卷与章的地方编辑」。
+ *
+ * **写没写过都在。** 只给有纲目的那几行画箭头，等于让作者先猜哪一行点得动，而还
+ * 没写的那几行正是最需要这条路的。样子沿用节点详情里「跳转到第 N 处对应正文」那
+ * 个方块箭头——同一件事在应用里只有一种画法。
+ */
+function OutlineJump({
+  scope,
+  targetId,
+  title,
+}: {
+  scope: "volume" | "chapter";
+  targetId: string;
+  title: string;
+}) {
+  const session = useSession();
+  return (
+    <button
+      type="button"
+      aria-label={`去故事计划改「${title}」的${scope === "volume" ? "卷纲" : "章纲"}`}
+      onClick={() => session.openOutlineAt({ scope, id: targetId })}
+      className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-[#b3a89c] transition hover:bg-white hover:text-[#9a5a00]"
+    >
+      <Glyph name="arrow" />
+    </button>
+  );
+}
 
 function StructureTree({
   dimmed = false,
@@ -107,34 +158,11 @@ function StructureTree({
   };
 
   /**
-   * 按卷分组，末尾多一个「未分卷」桶（岔路 B-甲）。
-   *
-   * 第一章落在 `volumeId: null`——空包里一个卷都没有，为了建第一章先逼作者建一个
-   * 卷，是在开工的门槛上再加一层。而这棵树以前只画 `volumes.map`，认领不到卷的章
-   * **一章都不显示**：建出来了，屏幕上没有。
-   *
-   * 判定和顺序照 `pickers.ts` 的 `chapterPickerRows`——`volumeId` 是 null，**或者**
-   * 指着一个这个包里没有的卷，都算不认领；这类章排在所有卷之后。同一条规则不写两
-   * 份。桶是空的就不画那个标题。
+   * 按卷分组，末尾多一个「未分卷」桶（岔路 B-甲）。规则本身连同它的来由都搬进了
+   * `model.ts` 的 `volumeBuckets`——计划页的「卷与章」那一格问的是同一件事，两边
+   * 各写一份，迟早有一边先学会「未分卷也有卷纲」。
    */
-  const knownVolumeIds = new Set(
-    session.planWork.volumes.map((volume) => volume.id),
-  );
-  const orphanChapters = session.planWork.chapters.filter(
-    (item) => item.volumeId === null || !knownVolumeIds.has(item.volumeId),
-  );
-  const buckets: { key: string; title: string; chapters: Chapter[] }[] = [
-    ...session.planWork.volumes.map((volume) => ({
-      key: volume.id,
-      title: volume.title,
-      chapters: session.planWork.chapters.filter(
-        (item) => item.volumeId === volume.id,
-      ),
-    })),
-    ...(orphanChapters.length === 0
-      ? []
-      : [{ key: "未分卷", title: "未分卷", chapters: orphanChapters }]),
-  ];
+  const buckets = volumeBuckets(session.planWork);
 
   return (
     <aside className="flex min-h-0 w-[232px] shrink-0 flex-col border-r border-[#d8cfc4] bg-[#f4f0ea] transition">
@@ -206,24 +234,32 @@ function StructureTree({
         {buckets.map((bucket) => (
           <div key={bucket.key} className="mb-5">
             <div
-              className={`flex items-center gap-2 px-2 pb-2 text-[13px] font-semibold text-[#766b60] transition ${
-                dimmed ? "opacity-35" : ""
+              className={`flex items-center gap-2 px-2 pb-2 transition ${
+                dimmed ? "pointer-events-none opacity-35" : ""
               }`}
             >
-              <span className="h-1.5 w-1.5 rounded-full bg-[#d79a35]" />
-              {bucket.title}
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#d79a35]" />
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate text-[13px] font-semibold text-[#766b60]">
+                  {bucket.title}
+                </span>
+                <OutlinePreview outline={bucket.volume?.outline ?? ""} />
+              </span>
+              {/* 「未分卷」是一个虚构的分组、不是一个卷：它没有大纲，也就没有
+                  「去改它的大纲」这个地方可以跳。这里判的是 `bucket.volume`，
+                  不是标题里那三个字——真的卷也可以叫「未分卷」。 */}
+              {bucket.volume !== null && (
+                <OutlineJump
+                  scope="volume"
+                  targetId={bucket.volume.id}
+                  title={bucket.volume.title}
+                />
+              )}
             </div>
             {bucket.chapters.map((item) => (
                 <div key={item.id}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      session.setChapterId(item.id);
-                      session.setParagraph(null);
-                      session.setBeatId(null);
-                      onBeatModeClear?.();
-                    }}
-                    className={`group mb-1 flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left transition ${
+                  <div
+                    className={`mb-1 flex items-center gap-1 rounded-lg pr-1 transition ${
                       dimmed ? "pointer-events-none opacity-35" : ""
                     } ${
                       item.id === currentChapterId
@@ -231,40 +267,59 @@ function StructureTree({
                         : "hover:bg-white/60"
                     }`}
                   >
-                    <span
-                      className={`text-[13px] ${
-                        item.id === currentChapterId
-                          ? "text-[#b87819]"
-                          : "text-[#a79b8d]"
-                      }`}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        session.setChapterId(item.id);
+                        session.setParagraph(null);
+                        session.setBeatId(null);
+                        onBeatModeClear?.();
+                      }}
+                      className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-2 text-left"
                     >
-                      {item.id === currentChapterId ? CARET_OPEN : "·"}
-                    </span>
-                    {/* 编号与章名是两个 part，所以两个 span：编号走
-                        等宽数字 + 字距，章名走正文字号。同一个 <span> 里
-                        换不了字形。 */}
-                    <span
-                      className={`shrink-0 text-[12px] font-semibold tabular-nums tracking-[0.08em] ${
-                        item.id === currentChapterId
-                          ? "text-[#8d7f6d]"
-                          : "text-[#b3a89c]"
-                      }`}
-                    >
-                      {chapterHeading(session.planWork, item.id).number}
-                    </span>
-                    <span
-                      className={`min-w-0 flex-1 truncate text-[14px] ${
-                        item.id === currentChapterId
-                          ? "font-semibold text-[#2c3734]"
-                          : "text-[#645b53]"
-                      }`}
-                    >
-                      {chapterHeading(session.planWork, item.id).name}
-                    </span>
-                    <span className="text-[12px] text-[#aaa095]">
-                      {item.wordCount || "—"}
-                    </span>
-                  </button>
+                      <span
+                        className={`text-[13px] ${
+                          item.id === currentChapterId
+                            ? "text-[#b87819]"
+                            : "text-[#a79b8d]"
+                        }`}
+                      >
+                        {item.id === currentChapterId ? CARET_OPEN : "·"}
+                      </span>
+                      {/* 编号与章名是两个 part，所以两个 span：编号走
+                          等宽数字 + 字距，章名走正文字号。同一个 <span> 里
+                          换不了字形。 */}
+                      <span
+                        className={`shrink-0 text-[12px] font-semibold tabular-nums tracking-[0.08em] ${
+                          item.id === currentChapterId
+                            ? "text-[#8d7f6d]"
+                            : "text-[#b3a89c]"
+                        }`}
+                      >
+                        {chapterHeading(session.planWork, item.id).number}
+                      </span>
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span
+                          className={`truncate text-[14px] ${
+                            item.id === currentChapterId
+                              ? "font-semibold text-[#2c3734]"
+                              : "text-[#645b53]"
+                          }`}
+                        >
+                          {chapterHeading(session.planWork, item.id).name}
+                        </span>
+                        <OutlinePreview outline={item.outline} />
+                      </span>
+                      <span className="text-[12px] text-[#aaa095]">
+                        {item.wordCount || "—"}
+                      </span>
+                    </button>
+                    <OutlineJump
+                      scope="chapter"
+                      targetId={item.id}
+                      title={item.title}
+                    />
+                  </div>
                   {chapter !== null && item.id === chapter.id && (
                     <div className="mb-2 ml-5 border-l border-[#d8cfc4] pl-2">
                       {chapter.beats.map((beat, beatIndex) => {
@@ -1531,13 +1586,20 @@ function noteAction(entry: ContextEntry): string {
   return entry.note.trim() === "" ? "添加说明文本" : "编辑说明文本";
 }
 
+/**
+ * 哪几个 ＋添加… 自己搭树，交给 `AddPicker`。
+ *
+ * `outline` 不是清单上的一个区——卷纲章纲和计划节点同住「计划」那一段。它在这里
+ * 是一把选择器的名字，不是一个 `ContextSection["id"]`；两者同名会让人以为清单上
+ * 该有第五段。
+ */
+type AddSection = "plan" | "outline" | "setting" | "material";
+
 function ContextPanel({ list }: { list: ContextList }) {
   const session = useSession();
   const [preview, setPreview] = useState(false);
   const [noting, setNoting] = useState<string | null>(null);
-  const [adding, setAdding] = useState<"plan" | "setting" | "material" | null>(
-    null,
-  );
+  const [adding, setAdding] = useState<AddSection | null>(null);
 
   const touched =
     Object.keys(session.contextOverrides).length +
@@ -1607,7 +1669,7 @@ function ContextSectionBlock({
   section: ContextSection;
   noting: string | null;
   setNoting: (id: string | null) => void;
-  onAdd: (section: "plan" | "setting" | "material") => void;
+  onAdd: (section: AddSection) => void;
 }) {
   const session = useSession();
   const openPicker = usePicker();
@@ -1654,10 +1716,7 @@ function ContextSectionBlock({
           {section.id === "plan" && (
             <>
               <AddButton label="＋ 添加计划节点" onClick={() => onAdd("plan")} />
-              {/* 卷纲 / 章纲 have no fields yet (08-21-volume-chapter-outline).
-                  Shown disabled rather than hidden: a button that is missing
-                  reads as a feature that was never planned. */}
-              <AddButton label="＋ 添加大纲" disabled hint="等卷纲章纲落地" />
+              <AddButton label="＋ 添加大纲" onClick={() => onAdd("outline")} />
             </>
           )}
           {section.id === "text" && (
@@ -1693,33 +1752,21 @@ function ContextSectionBlock({
   );
 }
 
-function AddButton({
-  label,
-  onClick,
-  disabled = false,
-  hint,
-}: {
-  label: string;
-  onClick?: () => void;
-  disabled?: boolean;
-  hint?: string;
-}) {
+/**
+ * 清单每一区底下那一颗「＋ 添加…」。
+ *
+ * 原来它还带着 `disabled` / `hint` 两个口，用来把「＋ 添加大纲」画成一颗按不动的、
+ * 后面缀着「—— 尚未支持 ——」的灰按钮。卷纲章纲落地之后没有第二个这样的口子了，
+ * 那两个口跟着删掉——留着一条没有调用方的失效路径，下一个人得先证明它不会被走到。
+ */
+function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
     <TinyButton
       onClick={onClick}
-      disabled={disabled}
-      title={hint}
       aria-label={label}
-      className={
-        disabled
-          ? "cursor-default text-[#bfb5a8]"
-          : "text-[#8b5716] hover:bg-[#f6ead6]"
-      }
+      className="text-[#8b5716] hover:bg-[#f6ead6]"
     >
       {label}
-      {disabled && hint !== undefined && (
-        <span className="text-[11px] text-[#c3b9ac]">—— 尚未支持 ——</span>
-      )}
     </TinyButton>
   );
 }
@@ -1957,25 +2004,40 @@ function ContextRow({
  * A chapter shows only where the selection fell, never its text: the whole
  * chapter is what is being sent, and pouring it into a 316px column would bury
  * every other section under it. The 字数 badge is what the author judges it by.
+ *
+ * 纲目跟计划节点一样给正文的头两行：它本来就短，而作者勾它的时候要认的正是「这一
+ * 卷写的是哪一段」——只给标题的话，卷纲和章纲在清单上看着一模一样。
  */
 function RowExcerpt({ entry }: { entry: ContextEntry }) {
   const detail = entry.detail;
   const text =
     detail.kind === "plan"
       ? detail.body
-      : detail.kind === "chapter"
-        ? detail.current && detail.beatTitle !== null
-          ? `选区在「${detail.beatTitle}」这一节拍`
-          : ""
-        : detail.kind === "material"
-          ? detail.body
-          : "";
+      : detail.kind === "outline"
+        ? detail.body
+        : detail.kind === "chapter"
+          ? detail.current && detail.beatTitle !== null
+            ? `选区在「${detail.beatTitle}」这一节拍`
+            : ""
+          : detail.kind === "material"
+            ? detail.body
+            : "";
   if (text.trim() === "") return null;
   return (
     <p className="mt-1 line-clamp-2 text-[12px] leading-4 text-[#958a80]">
       {text}
     </p>
   );
+}
+
+/**
+ * 选择器右边那一行小字：这一卷 / 这一章的纲目写了多少。
+ *
+ * 措辞跟 `buildOutlineEntry` 给那一行的 badge 一致（`N 字` / 「还没写」）——选的时候
+ * 看见的那句话，加进清单之后还是同一句，作者不用在两套说法之间对账。
+ */
+function outlineHint(outline: string) {
+  return outline.length > 0 ? `${outline.length} 字` : "还没写";
 }
 
 /**
@@ -1990,7 +2052,7 @@ function AddPicker({
   onClose,
   onNote,
 }: {
-  section: "plan" | "setting" | "material";
+  section: AddSection;
   onClose: () => void;
   onNote: (id: string | null) => void;
 }) {
@@ -2037,6 +2099,64 @@ function AddPicker({
         selectedId={null}
         onPick={(id) => {
           session.addContextEntry({ id: `plan:${id}`, section: "plan" });
+          onClose();
+        }}
+        onClose={onClose}
+      />
+    );
+  }
+
+  if (section === "outline") {
+    /**
+     * 卷与章两种都能选，所以卷这一行 `selectable: true`——它和别的选择器里那些
+     * 只用来分组的卷不是一回事：一个卷身上有卷纲，卷纲是作者真要送进上下文的东
+     * 西。`expandable` 照旧，卷底下还挂着它的章。
+     *
+     * 「未分卷」那一桶在这里连标题都不画：它不是一个卷，选不了，而一个既选不了
+     * 又不用展开就能看见底下几行的分组标题，只是一行占位。
+     */
+    const rows: PickerRow[] = [];
+    volumeBuckets(work).forEach((bucket) => {
+      const volume = bucket.volume;
+      if (volume !== null) {
+        rows.push({
+          id: `volume:${volume.id}`,
+          label: volume.title,
+          depth: 0,
+          selectable: true,
+          hint: outlineHint(volume.outline),
+          expandable: bucket.chapters.length > 0,
+        });
+      }
+      bucket.chapters.forEach((chapter) =>
+        rows.push({
+          id: `chapter:${chapter.id}`,
+          label: chapter.title,
+          depth: volume === null ? 0 : 1,
+          selectable: true,
+          hint: outlineHint(chapter.outline),
+          expandable: false,
+        }),
+      );
+    });
+    return (
+      <TreePicker
+        title="添加卷纲与章纲"
+        placeholder="搜索卷或章…"
+        rows={rows}
+        unavailable={{
+          ids: new Set(
+            rows
+              .filter((row) => listed.has(`plan:outline:${row.id}`))
+              .map((row) => row.id),
+          ),
+          reason: ADDED_REASON,
+        }}
+        selectedId={null}
+        onPick={(id) => {
+          // `id` 已经是 `volume:v1` / `chapter:c1`，接上前缀正好是
+          // `buildOutlineEntry` 给那一行的 id，也正好是 `manualEntry` 认的形状。
+          session.addContextEntry({ id: `plan:outline:${id}`, section: "plan" });
           onClose();
         }}
         onClose={onClose}

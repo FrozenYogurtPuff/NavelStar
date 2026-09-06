@@ -218,15 +218,25 @@ function openWriteSurface(): () => Session {
       <Probe />
     </SessionProvider>,
   );
-  fireEvent.click(
-    within(screen.getAllByRole("complementary")[0]).getByRole("button", {
-      name: /青绫纸/,
-    }),
-  );
+  goToChapter3();
   return () => {
     if (captured === null) throw new Error("session missing");
     return captured;
   };
+}
+
+/**
+ * 树里那一行「第三章 青绫纸」。
+ *
+ * 认的是章名**那一个节点**：整行的可访问名里还有纲目预览（第一章的章纲就写着「青
+ * 绫纸」）和右边那颗「去故事计划改…的章纲」的箭头。限定在左边那棵树里：同一章也可
+ * 能正躺在右边的「关联正文」里。
+ */
+function goToChapter3() {
+  const structure = screen.getAllByRole("complementary")[0];
+  const row = within(structure).getByText("青绫纸").closest("button");
+  if (row === null) throw new Error("章名「青绫纸」不在一颗按钮里");
+  fireEvent.click(row);
 }
 
 const editorBox = () => screen.getByRole("textbox", { name: "章节正文" });
@@ -250,11 +260,7 @@ describe("正文 · 从真正的编辑器打进去", () => {
         <VariantA />
       </SessionProvider>,
     );
-    fireEvent.click(
-      within(screen.getAllByRole("complementary")[0]).getByRole("button", {
-        name: /青绫纸/,
-      }),
-    );
+    goToChapter3();
 
     const editor = screen.getByRole("textbox", { name: "章节正文" });
     const typed = `${chapter3.text}\n\n落款那一行还没写。`;
@@ -289,11 +295,7 @@ describe("正文 · 从真正的编辑器打进去", () => {
           <VariantA />
         </SessionProvider>,
       );
-      fireEvent.click(
-        within(screen.getAllByRole("complementary")[0]).getByRole("button", {
-          name: /青绫纸/,
-        }),
-      );
+      goToChapter3();
       const editor = screen.getByRole("textbox", { name: "章节正文" });
       const typed = `${chapter3.text}\n\n写完就走的一句。`;
       editor.textContent = typed;

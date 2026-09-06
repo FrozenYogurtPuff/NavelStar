@@ -189,7 +189,7 @@ describe("chronologyAxis · chapter mode", () => {
 describe("chronologyAxis · edges", () => {
   it("gives an empty volume a column with no marks rather than dropping it", () => {
     const bare = scoped({
-      volumes: [...work.volumes, { id: "v3", position: 2, title: "卷三 · 空" }],
+      volumes: [...work.volumes, { id: "v3", position: 2, title: "卷三 · 空", outline: "" }],
     });
     const axis = chronologyAxis(bare, "chapter", {
       expanded: defaultChapterExpansion(bare),

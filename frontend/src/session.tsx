@@ -40,6 +40,8 @@ import {
   relocateTimeNode as relocateTimeNodeWrite,
   reorderPlanNodes,
   saveChapterText,
+  saveChapterOutline,
+  saveVolumeOutline,
   type BeatPatchBody,
   type ClearedRefs,
   type BeatRangesBody,
@@ -75,7 +77,7 @@ import {
   type StoryTime,
 } from "./model";
 import { defaultMoments } from "./pickers";
-import { buildCardEntry } from "./contextList";
+import { buildCardEntry, buildOutlineEntry } from "./contextList";
 import type {
   ContextEntry,
   ContextList,
@@ -93,6 +95,7 @@ import type {
   Material,
   NarrativePoint,
   NarrativeSpan,
+  OutlineTarget,
   PlanNode,
   PlanPane,
   Relation,
@@ -119,6 +122,11 @@ export type Session = {
   chapterId: string | null;
   beatId: string | null;
   writingTarget: WritingTarget | null;
+  /**
+   * 一次性的「去计划页改这一卷 / 这一章的纲目」，`null` = 没有人在请求。
+   * 见 `types.ts` 的 `OutlineTarget`——那里写了 `requestId` 在这条路上为什么承重。
+   */
+  outlineTarget: OutlineTarget | null;
   /**
    * 正在正文上看的那一条提议，`null` = 没有人在预览。见 `ChangePreviewTarget`。
    *
@@ -188,6 +196,20 @@ export type Session = {
   setBeatId: (id: string | null) => void;
   openWritingAt: (point: NarrativePoint) => void;
   clearWritingTarget: () => void;
+  /**
+   * 创作页那棵卷与章树右侧的箭头：把作者带到故事计划的「卷与章」那一格，滚到这一行，
+   * 光标落进它的编辑框。编辑只有那一处，这里只负责把人送过去。
+   */
+  openOutlineAt: (target: Omit<OutlineTarget, "requestId">) => void;
+  /** 跳到了、滚过了。消费者吃掉这一号之后调它，跟 `clearWritingTarget` 同一个意思。 */
+  clearOutlineTarget: () => void;
+  /** 改一段卷纲 / 章纲。空串就是「还没写」。 */
+  setOutlineText: (scope: "volume" | "chapter", id: string, text: string) => void;
+  /**
+   * 纲目那一栏失焦即提交，理由同 `flushMaterialWrites` / `flushCardWrites`：离开
+   * 一个框是一次落库，不是一句「等定时器」的许诺。第三个名字，同一条链。
+   */
+  flushOutlineWrites: () => void;
   /**
    * 点变更清单里的一条：没亮就亮起来，已经亮着的再点一下就是退出。
    *
@@ -507,6 +529,15 @@ type ConfirmedManuscript = {
   ranges: Record<string, BeatTextRange | null>;
 };
 
+/**
+ * 「作者改过的那几段卷纲章纲」，按 id。缺席就是没改过、以包里那份为准；空串是改成
+ * 空的，与「没改过」是两件事，所以判在不在用的是 `in`，不是真假值。
+ */
+type OutlineDrafts = {
+  volumes: Record<string, string>;
+  chapters: Record<string, string>;
+};
+
 function sameRange(a: BeatTextRange | null, b: BeatTextRange | null): boolean {
   if (a === null || b === null) return a === b;
   return a.start === b.start && a.end === b.end;
@@ -719,6 +750,8 @@ function SessionState({
   const [beatId, setBeatId] = useState<string | null>(null);
   const [writingTarget, setWritingTarget] = useState<WritingTarget | null>(null);
   const writingTargetSequenceRef = useRef(0);
+  const [outlineTarget, setOutlineTarget] = useState<OutlineTarget | null>(null);
+  const outlineTargetSequenceRef = useRef(0);
   const [changePreview, setChangePreview] = useState<ChangePreviewTarget | null>(null);
   const changePreviewSequenceRef = useRef(0);
   const [paragraph, setParagraph] = useState<number | null>(1);
@@ -805,6 +838,24 @@ function SessionState({
     Record<string, string | null>
   >({});
   const chapterTimePointsRef = useRef(chapterTimePoints);
+  /**
+   * 卷纲与章纲，**只存作者改过的那些**——缺席的落回载入时的值，写法同上面的
+   * `chapterTimePoints`。卷与章合在一个对象里，是因为它们是同一片：一次纲目写失败
+   * 要放回的就是这两张表，顶栏那条横幅上它们也是同一个 `scope`（「卷章纲目」）。
+   *
+   * **章纲没有进 `chapters` 那份表。** 那份表整份走 `chapters` 槽的 `restore`，
+   * 而那一槽只管结构（新建一章）；把纲目混进去，一次建章失败的回滚就会把作者刚打
+   * 的纲目一并抹回载入那一刻——它自己的注释早写着「哪天有谁开始就地改这份章表，
+   * 这一槽就得收窄」，这里选的是另一条路：不去改那份表。
+   *
+   * **也没有进 `chapterTexts` 那一槽。** 那一槽的已确认值是「正文 + 整组节拍范围」，
+   * 回滚时要照它重排正文 job；掺一段纲目进去，重排会去动不相干的东西。
+   */
+  const [outlines, setOutlines] = useState<OutlineDrafts>({
+    volumes: {},
+    chapters: {},
+  });
+  const outlinesRef = useRef(outlines);
   const [planFocusId, setPlanFocusId] = useState<string | null>(null);
   // The timeline page's own viewing time. Which row is selected *is* that
   // viewing time — a page holding both would be showing two moments at once —
@@ -839,6 +890,7 @@ function SessionState({
   beatsByChapterRef.current = beatsByChapter;
   materialsRef.current = materials;
   chapterTimePointsRef.current = chapterTimePoints;
+  outlinesRef.current = outlines;
 
   const setBeats = (targetChapterId: string, next: Beat[]) => {
     beatsByChapterRef.current = {
@@ -881,6 +933,13 @@ function SessionState({
       concepts,
       relations,
       materials,
+      volumes: work.volumes.map((volume) => ({
+        ...volume,
+        outline:
+          volume.id in outlines.volumes
+            ? outlines.volumes[volume.id]
+            : volume.outline,
+      })),
       chapters: chapters.map((chapter) => ({
         ...chapter,
         beats: beatsByChapter[chapter.id] ?? chapter.beats,
@@ -888,9 +947,14 @@ function SessionState({
           chapter.id in chapterTimePoints
             ? chapterTimePoints[chapter.id]
             : chapter.timePointId,
+        outline:
+          chapter.id in outlines.chapters
+            ? outlines.chapters[chapter.id]
+            : chapter.outline,
       })),
     }),
     [
+      work,
       nodes,
       workTitle,
       storyLines,
@@ -902,6 +966,7 @@ function SessionState({
       revision,
       chapterTimePoints,
       beatsByChapter,
+      outlines,
     ],
   );
 
@@ -1508,6 +1573,7 @@ function SessionState({
     workTitle: Slot<string>;
     storyLines: Slot<StoryLine[]>;
     chapters: Slot<Chapter[]>;
+    outlines: Slot<OutlineDrafts>;
   } | null>(null);
   if (reservedSlotsRef.current === null) {
     reservedSlotsRef.current = {
@@ -1686,6 +1752,24 @@ function SessionState({
         restore: (confirmed) => setChapters(confirmed.map(copyChapter)),
         initial: work.chapters.map(copyChapter),
       }),
+      /**
+       * 卷章纲目，自成一槽。见 `outlines` 的声明——它既不能借 `chapters`（那一槽
+       * 只管结构），也不能借 `chapterTexts`（那一槽的已确认值要拿去重排正文 job）。
+       *
+       * `initial` 是两张空表：这一层是「作者改过的那些」的覆盖层，什么都没改过时
+       * 它本来就是空的，落回去的就是载入时那份包里的字。
+       */
+      outlines: queue.register<OutlineDrafts>({
+        read: () => outlinesRef.current,
+        restore: (confirmed) => {
+          outlinesRef.current = {
+            volumes: { ...confirmed.volumes },
+            chapters: { ...confirmed.chapters },
+          };
+          setOutlines(outlinesRef.current);
+        },
+        initial: { volumes: {}, chapters: {} },
+      }),
     };
   }
   const chapterTextSlot = reservedSlotsRef.current.chapterTexts;
@@ -1697,6 +1781,16 @@ function SessionState({
   const workTitleSlot = reservedSlotsRef.current.workTitle;
   const storyLineSlot = reservedSlotsRef.current.storyLines;
   const chapterSlot = reservedSlotsRef.current.chapters;
+  const outlineSlot = reservedSlotsRef.current.outlines;
+
+  /** 失败横条里这一段纲目叫什么。 */
+  const outlineLabel = (scope: "volume" | "chapter", id: string): string => {
+    const found =
+      scope === "volume"
+        ? work.volumes.find((item) => item.id === id)
+        : chaptersRef.current.find((item) => item.id === id);
+    return found?.title ?? id;
+  };
 
   /** 失败横条里这个节点叫什么。 */
   const nodeLabel = (id: string): string =>
@@ -1860,6 +1954,8 @@ function SessionState({
       wordCount: 0,
       version: 0,
       timePointId: null,
+      // 空串就是「还没写」章纲（`types.ts` 的 `Chapter.outline`），新建的一章当然还没写。
+      outline: "",
       beats: [],
       text: "",
     };
@@ -2051,6 +2147,49 @@ function SessionState({
        * 对象的属性，不是那份「本地状态本身就是劳动」的东西——规格 5.1 的名单上只
        * 有 `setDraftText` 与 `setBeatRanges` 两处，计划树一处都没有。
        */
+    });
+  };
+
+  /**
+   * 改一段卷纲 / 章纲。
+   *
+   * 走合并器，和 `updateNode` 一样：纲目是打字，同一段上的连续编辑合成一次 PUT，
+   * 静止 300 毫秒或失焦时发出去，所以顶栏那句「未保存 / 重试保存」照样管得着它。
+   *
+   * **写完不许推 `chapter.version`。** 后端的 `save_outline` 故意不碰那一列
+   * （`writes.ts` 的 `saveChapterOutline` 写着为什么），本地跟着推就成了本地和包里
+   * 各说各话。这里根本不去动 `chapters` 那份表，所以推不着——这是设计，不是巧合。
+   *
+   * **不传 `failureMode`。** 理由同 `updateNode`：规格 5.1 的名单上只有
+   * `setDraftText` 与 `setBeatRanges` 两处。
+   */
+  const setOutlineText = (
+    scope: "volume" | "chapter",
+    targetId: string,
+    text: string,
+  ) => {
+    const slotKey = scope === "volume" ? "volumes" : "chapters";
+    outlinesRef.current = {
+      ...outlinesRef.current,
+      [slotKey]: { ...outlinesRef.current[slotKey], [targetId]: text },
+    };
+    setOutlines(outlinesRef.current);
+    outlineSlot.patch<string>({
+      key: `${scope}:${targetId}`,
+      merge: () => text,
+      send: (merged) =>
+        scope === "volume"
+          ? saveVolumeOutline(targetId, { text: merged })
+          : saveChapterOutline(targetId, { text: merged }),
+      confirm: (held, merged) => ({
+        ...held,
+        [slotKey]: { ...held[slotKey], [targetId]: merged },
+      }),
+      describe: {
+        scope: "卷章纲目",
+        subject: outlineLabel(scope, targetId),
+        action: "update",
+      },
     });
   };
 
@@ -2878,6 +3017,7 @@ function SessionState({
       searchOpen,
       compose,
       drafts,
+      outlineTarget,
       planWork,
       nowTimeId,
       planFocusId,
@@ -2896,6 +3036,21 @@ function SessionState({
         setSurface("write");
       },
       clearWritingTarget: () => setWritingTarget(null),
+      /**
+       * 顺序照 `openWritingAt`：先把落地的那一格摆好，再置一次性的请求，最后换页。
+       * 那一格是新挂上来的，`outlineTarget` 已经在，它挂上来就能吃掉这一号。
+       */
+      openOutlineAt: (target) => {
+        setPlanPane("volumes");
+        setOutlineTarget({
+          ...target,
+          requestId: ++outlineTargetSequenceRef.current,
+        });
+        setSurface("plan");
+      },
+      clearOutlineTarget: () => setOutlineTarget(null),
+      setOutlineText,
+      flushOutlineWrites: queue.flush,
       /**
        * 点变更清单里的一条 → 它改完的样子加载到正文上。
        *
@@ -3525,6 +3680,22 @@ function manualEntry(
       });
     }
     case "plan": {
+      /**
+       * 「计划」这一段里坐着两种东西：计划节点，和卷纲 / 章纲。所以先认前缀。
+       *
+       * 不认的话 `plan:outline:chapter:c1` 会被切成 target `outline:chapter:c1`
+       * 拿去 `nodeById` 查，查不着返回 null，**整条被静静丢掉**——作者按了「＋ 添加
+       * 大纲」、选了一章、清单上什么也没多出来，而且哪里都不报错。
+       */
+      const outline = /^outline:(volume|chapter):(.+)$/.exec(target);
+      if (outline !== null) {
+        return buildOutlineEntry(
+          work,
+          outline[1] as "volume" | "chapter",
+          outline[2],
+          { included, note, pinned: true, reason: "手动加入" },
+        );
+      }
       const node = nodeById(work, target);
       if (node === undefined) return null;
       const label = `${planNodeNumberLabel(work, node.id)} ${node.title}`.trim();

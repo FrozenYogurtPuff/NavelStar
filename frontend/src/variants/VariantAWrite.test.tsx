@@ -307,12 +307,20 @@ const badgeOf = (title: string) =>
  * The chapter list on the left is the only way the caret changes chapters.
  * Scoped to that pane: the same chapter can also be sitting in the right-hand
  * 关联正文 list, and an unscoped name match would find both.
+ *
+ * 认的是章名**那一个节点**，不是整行连起来的那一长串可访问名。卷纲章纲落地之后，
+ * 松筛整行会捞到三样东西：行本身、行里那一行纲目预览（一段纲目里完全可以出现别的
+ * 章的名字——样例书第一章的章纲就写着「青绫纸」）、以及右边那颗「去故事计划改…的
+ * 章纲」的箭头。按节点取字则是精确比：只有章名那一格恰好等于这个短名。
+ *
+ * 同 `创作页侧边栏 · 段落次序` 里那一处的办法：取不到就当场抛，不退化成「随便点一
+ * 个还在的按钮」。
  */
 function goToChapter(shortTitle: string) {
   const structure = screen.getAllByRole("complementary")[0];
-  fireEvent.click(
-    within(structure).getByRole("button", { name: new RegExp(shortTitle) }),
-  );
+  const row = within(structure).getByText(shortTitle).closest("button");
+  if (row === null) throw new Error(`章名「${shortTitle}」不在一颗按钮里`);
+  fireEvent.click(row);
 }
 
 /**
@@ -412,14 +420,37 @@ describe("上下文清单 · 自动带出", () => {
     expect(within(relation).getByText(/^此刻（结案前夜）：/)).toBeInTheDocument();
   });
 
-  it("shows 卷纲 and 章纲 as unavailable rather than hiding them", () => {
+  /**
+   * 这一条以前问的是「那两行摆出来了没有，是不是标成不可用」——纲目还没有落地的
+   * 时候，它们是一行灰的、勾不动的、后面缀着「—— 尚未支持 ——」的占位。落地之后
+   * 问的还是同一件事（那两行在不在清单里、作者能不能用），只是答案从「摆着但按不
+   * 动」变成「摆着且能勾」，所以三处断言跟着换到新形态上：占位那句没有了，勾选框
+   * 不再 disabled，「＋ 添加大纲」也不再 disabled。
+   *
+   * 角标读的是 fixture 自己那段字的长度，不是抄一个数字进来：`buildOutlineEntry`
+   * 用 `outline.length` 算角标，写死数字只会在改 fixture 那天变成一条要人回来对
+   * 账的谜题。
+   */
+  it("shows 卷纲 and 章纲 as writable, with 字数 / 还没写 on the badge", () => {
     openWrite();
-    const outline = row("章纲 · 第三章 青绫纸");
-    expect(within(outline).getByText("—— 尚未支持 ——")).toBeInTheDocument();
-    expect(within(outline).getByRole("checkbox")).toBeDisabled();
+
+    // 样例书的卷一写了纲目，第三章还没写——两种状态各要一行。
+    const volume = row("卷纲 · 卷一 · 青绫");
+    expect(
+      within(volume).getByText(`${work.volumes[0].outline.length} 字`),
+    ).toBeInTheDocument();
+    expect(within(volume).getByRole("checkbox")).not.toBeDisabled();
+    expect(within(volume).getByRole("checkbox")).toBeChecked();
+
+    const chapter = row("章纲 · 第三章 青绫纸");
+    expect(within(chapter).getByText("还没写")).toBeInTheDocument();
+    // 空的纲目仍然勾得动，只是默认不占预算。
+    expect(within(chapter).getByRole("checkbox")).not.toBeDisabled();
+    expect(within(chapter).getByRole("checkbox")).not.toBeChecked();
+
     expect(
       screen.getByRole("button", { name: "＋ 添加大纲" }),
-    ).toBeDisabled();
+    ).not.toBeDisabled();
   });
 });
 
@@ -867,10 +898,28 @@ describe("上下文清单 · 送出", () => {
     expect(preview()).not.toContain("南衙下属，掌夜巡与火盗");
   });
 
-  it("never sends 卷纲 or 章纲, ticked or not", () => {
+  /**
+   * 这一条以前钉的是「纲目一个字都不出去」——那时候它还没有落地，摆在清单上只是
+   * 一行按不动的占位，勾不勾都不该影响送出去的字。落地之后钉的是同一个位置上的
+   * 新答案：纲目**会**出去，而且要出在【安排】那一块里、不许混进【正文】——纲目
+   * 是还没写进正文的计划，模型把它当成已发生的正文续下去，就是写重。
+   *
+   * 「勾不勾都一样」也换成了「跟着勾选走」：这一行现在是作者能开能关的，关掉之后
+   * 送出去的字里就不该再有它。
+   */
+  it("sends 卷纲 in the 安排 block, never inside 正文, and drops it when unticked", () => {
     openWrite();
-    expect(preview()).not.toContain("章纲");
-    expect(preview()).not.toContain("卷纲");
+    const text = preview();
+    const body = work.volumes[0].outline.split("\n")[0];
+
+    expect(text).toContain("卷纲 · 卷一 · 青绫");
+    expect(text).toContain(body);
+    // 位置断言，不是「在不在」：纲目那一段要落在【正文】开始之前。
+    expect(text.indexOf(body)).toBeGreaterThan(0);
+    expect(text.indexOf(body)).toBeLessThan(text.indexOf("【正文】"));
+
+    fireEvent.click(screen.getByLabelText("选中 卷纲 · 卷一 · 青绫"));
+    expect(preview()).not.toContain(body);
   });
 });
 
@@ -1018,6 +1067,7 @@ const looseChapter = (id: string, position: number, title: string): Chapter => (
   wordCount: 0,
   version: 0,
   timePointId: null,
+  outline: "",
   beats: [],
   text: "",
 });
@@ -1773,18 +1823,27 @@ describe("变更清单 · 这一条选择比创作页活得久", () => {
 });
 
 describe("结构树 · 章编号", () => {
-  /** 一章行里，`·` / 编号 / 章名 / 字数 四段各占一个 span。 */
-  function chapterSpans(shortTitle: string) {
+  /**
+   * 一章行里的编号那一段和章名那一段。
+   *
+   * 章名认的是**那一个文本节点**再爬回按钮，理由同 `goToChapter`：行里现在还挂着
+   * 一行纲目预览，而一段纲目里完全可以提到别的章的名字，整行的可访问名不再唯一。
+   *
+   * 编号仍按位置取（`·` 之后那一段）。这不是退让：编号要是被并进章名那一段，这里
+   * 取到的就是包着章名的那个外层 span，`textContent` 立刻不等于「3」，下面那条照
+   * 样红。
+   */
+  function chapterParts(shortTitle: string) {
     const structure = screen.getAllByRole("complementary")[0];
-    const row = within(structure).getByRole("button", {
-      name: new RegExp(shortTitle),
-    });
-    return Array.from(row.querySelectorAll("span"));
+    const name = within(structure).getByText(shortTitle);
+    const row = name.closest("button");
+    if (row === null) throw new Error(`章名「${shortTitle}」不在一颗按钮里`);
+    return { number: Array.from(row.querySelectorAll("span"))[1], name };
   }
 
   it("章名前面给出编号，且编号与章名是两个 part", () => {
     openWrite();
-    const [, number, name] = chapterSpans("青绫纸");
+    const { number, name } = chapterParts("青绫纸");
 
     expect(number.textContent).toBe("3");
     expect(name.textContent).toBe("青绫纸");
@@ -1797,7 +1856,7 @@ describe("结构树 · 章编号", () => {
   it("用的是作者自己写的那个序数，不是把它扔掉再数一遍", () => {
     openWrite();
     // fixture 里这一章的标题是「第二章 名册」。作者写「二」，就显示 2。
-    const [, number, name] = chapterSpans("名册");
+    const { number, name } = chapterParts("名册");
 
     expect(number.textContent).toBe("2");
     // 编号既然单独成段，章名里就不该再留一份「第二章」。

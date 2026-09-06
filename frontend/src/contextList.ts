@@ -79,8 +79,13 @@ export type CardVersion = {
 export type EntryDetail =
   | { kind: "selection"; where: string; text: string }
   | { kind: "plan"; nodeId: string; body: string }
-  /** 卷纲 / 章纲 — the fields do not exist yet (`08-21-volume-chapter-outline`). */
-  | { kind: "outline"; scope: "volume" | "chapter" }
+  /**
+   * 卷纲 / 章纲。两支各带各的 id，而不是一支带一个 `scope` 加一个通用 `id`：
+   * 一个卷 id 和一个章 id 在别处不通用，合成一支就得靠读 `scope` 才知道手里那串
+   * 是什么，每个消费者都要重做一次这个判断。分开之后 `detail.volumeId` 只可能是卷。
+   */
+  | { kind: "outline"; scope: "volume"; volumeId: string; body: string }
+  | { kind: "outline"; scope: "chapter"; chapterId: string; body: string }
   | {
       kind: "chapter";
       chapterId: string;
@@ -109,10 +114,16 @@ export type ContextEntry = {
   title: string;
   /** What the sent text calls it — prose, where 「A →怀疑→ B」 is shorthand. */
   sendTitle: string;
-  /** 「◷ 青绫抵司」, 「1200 字」, 「—— 尚未支持 ——」. */
+  /** 「◷ 青绫抵司」, 「1200 字」, 「还没写」. */
   badge: string;
   included: boolean;
-  /** False for things there is no field for yet; never sent, whatever the tick. */
+  /**
+   * 勾不勾得动。False 的一条无论勾没勾都不发。
+   *
+   * 今天没有一条是 false —— 最后一处是卷纲章纲的占位行，字段落地之后它们成了真的一行。
+   * 字段留着不是为了对称：一条「有这一行、但现在给不出内容」的路随时会再出现，而它与
+   * `included`（作者的取舍）不是一回事，合成一个就分不清「作者不要」和「给不了」。
+   */
   available: boolean;
   /** 📌 — added by hand, fixed in place. Never true on an automatic entry. */
   pinned: boolean;
@@ -535,8 +546,12 @@ function planSection(
   const volume = chapter
     ? work.volumes.find((item) => item.id === chapter.volumeId)
     : undefined;
-  if (volume) entries.push(outlinePlaceholder("volume", `卷纲 · ${volume.title}`));
-  if (chapter) entries.push(outlinePlaceholder("chapter", `章纲 · ${chapter.title}`));
+  const volumeOutline =
+    volume && buildOutlineEntry(work, "volume", volume.id, { reason: "当前章所属卷" });
+  if (volumeOutline) entries.push(volumeOutline);
+  const chapterOutline =
+    chapter && buildOutlineEntry(work, "chapter", chapter.id, { reason: "当前章" });
+  if (chapterOutline) entries.push(chapterOutline);
 
   return {
     id: "plan",
@@ -547,23 +562,53 @@ function planSection(
   };
 }
 
-/** A row for a field that does not exist yet, so its absence is visible. */
-function outlinePlaceholder(
+/**
+ * 一条卷纲 / 章纲。自动摆上去的那两条和作者手动加进来的那些走的是这一个构造器 ——
+ * 手动加的和自动来的必须是同一行，两处各搭一遍迟早长成两行。
+ *
+ * id 里带上那个卷 / 章的 id（`plan:outline:chapter:c1`，不是 `plan:outline:chapter`），
+ * 因为它不只是「当前章那一条」：「＋ 添加大纲」要能把**别的**卷、别的章的纲目也加进来，
+ * 而手动加入这件事整个是靠 id 认目标的。固定 id 会让第二条把第一条顶掉。
+ *
+ * `available` 恒为真、`included` 看写没写：一条空的纲目仍然是勾得动的（那一行本来就是
+ * 去写它的入口），只是默认不占预算——发一段空的给模型是纯浪费。
+ *
+ * 卷 / 章找不到时返回 null，跟 `manualEntry` 里别的几支一样：作者删掉一个卷之后，
+ * 那条手动加入的记录还留着，重建时应当悄悄落空，而不是造一行指向不存在的东西。
+ */
+export function buildOutlineEntry(
+  work: Work,
   scope: "volume" | "chapter",
-  title: string,
-): ContextEntry {
+  targetId: string,
+  overrides: {
+    included?: boolean;
+    note?: string;
+    pinned?: boolean;
+    reason?: string;
+  } = {},
+): ContextEntry | null {
+  const found =
+    scope === "volume"
+      ? work.volumes.find((item) => item.id === targetId)
+      : work.chapters.find((item) => item.id === targetId);
+  if (found === undefined) return null;
+  const body = found.outline;
+  const title = `${scope === "volume" ? "卷纲" : "章纲"} · ${found.title}`;
   return {
-    id: `plan:outline:${scope}`,
+    id: `plan:outline:${scope}:${targetId}`,
     section: "plan",
     title,
     sendTitle: title,
-    badge: "—— 尚未支持 ——",
-    included: false,
-    available: false,
-    pinned: false,
-    note: "",
-    reason: "等 08-21-volume-chapter-outline",
-    detail: { kind: "outline", scope },
+    badge: body.length > 0 ? `${body.length} 字` : "还没写",
+    included: overrides.included ?? body.length > 0,
+    available: true,
+    pinned: overrides.pinned ?? false,
+    note: overrides.note ?? "",
+    reason: overrides.reason ?? "手动加入",
+    detail:
+      scope === "volume"
+        ? { kind: "outline", scope, volumeId: targetId, body }
+        : { kind: "outline", scope, chapterId: targetId, body },
   };
 }
 
@@ -923,8 +968,12 @@ function renderEntry(entry: ContextEntry, focus: NarrativePoint): string {
       lines.push(`${detail.materialId} · ${entry.sendTitle} —— ${detail.body}`);
       break;
     case "outline":
-      // No id: an outline is a view of the plan tree, not a thing any tool takes
-      // by id. It prints nothing at all, and that is unchanged.
+      // 带 id：作者的原话是「清单原文带上 id，另外所有工具调用的时候，指定的内容
+      // 能是 id 就是 id」。纲目现在是一个卷 / 一个章身上的字段，指得着，就报 id。
+      lines.push(
+        `${detail.scope === "volume" ? detail.volumeId : detail.chapterId} · ` +
+          `${entry.sendTitle} —— ${detail.body}`,
+      );
       break;
   }
 

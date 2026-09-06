@@ -27,6 +27,27 @@ function allEntries(list: ContextList): ContextEntry[] {
   return list.sections.flatMap((section) => section.entries);
 }
 
+/** 计划那一段里的卷纲 / 章纲两行，按它们送出去的顺序。 */
+function outlineRows(list: ContextList): ContextEntry[] {
+  return sectionOf(list, "plan").entries.filter(
+    (entry) => entry.detail.kind === "outline",
+  );
+}
+
+const volumeOutline = (id: string) =>
+  work.volumes.find((volume) => volume.id === id)!.outline;
+const chapterOutline = (id: string) =>
+  work.chapters.find((chapter) => chapter.id === id)!.outline;
+
+/** 送出去的正文里，一个小标题底下到下一个小标题之前的那一段。 */
+function blockOf(sent: string, heading: string): string {
+  const at = sent.indexOf(heading);
+  expect(at).toBeGreaterThanOrEqual(0);
+  const rest = sent.slice(at + heading.length);
+  const next = rest.search(/\n【/);
+  return heading + (next === -1 ? rest : rest.slice(0, next));
+}
+
 describe("buildContextList · 五个区", () => {
   it("gives the five sections in the order they are sent", () => {
     const list = buildContextList(work, { at: AT_C8 }, "t5");
@@ -96,17 +117,61 @@ describe("② 计划", () => {
     ).toBe(false);
   });
 
-  it("leaves 卷纲 and 章纲 as placeholders that are never sent", () => {
-    const list = buildContextList(work, { at: AT_C8 }, "t5");
-    const outline = sectionOf(list, "plan").entries.filter(
-      (entry) => entry.detail.kind === "outline",
-    );
+  it("gives 卷纲 and 章纲 a row each, and the id carries which 卷 / 章 it is", () => {
+    const list = buildContextList(work, { at: AT_C1 }, "t1");
+    const outline = outlineRows(list);
+    // 不是固定的 `plan:outline:chapter`：「＋ 添加大纲」要能加**别的**卷、别的章的
+    // 纲目，而手动加入整个是靠 id 认目标的，固定 id 会让第二条把第一条顶掉。
     expect(outline.map((entry) => entry.id)).toEqual([
-      "plan:outline:volume",
-      "plan:outline:chapter",
+      "plan:outline:volume:v1",
+      "plan:outline:chapter:c1",
     ]);
-    expect(outline.every((entry) => !entry.available)).toBe(true);
-    expect(renderContextList(list)).not.toContain("章纲");
+    expect(outline.map((entry) => entry.detail)).toEqual([
+      { kind: "outline", scope: "volume", volumeId: "v1", body: volumeOutline("v1") },
+      { kind: "outline", scope: "chapter", chapterId: "c1", body: chapterOutline("c1") },
+    ]);
+  });
+
+  it("keeps an unwritten 纲目 on the list, tickable, but out of the budget", () => {
+    // 卷二与第八章都还没写纲目。摆着是因为那一行就是去写它的入口；默认不勾，是因为
+    // 发一段空的给模型是纯浪费。「勾不动」和「默认不发」不是一回事。
+    const empty = outlineRows(buildContextList(work, { at: AT_C8 }, "t5"));
+    expect(
+      empty.map((entry) => [entry.id, entry.badge, entry.included, entry.available]),
+    ).toEqual([
+      ["plan:outline:volume:v2", "还没写", false, true],
+      ["plan:outline:chapter:c8", "还没写", false, true],
+    ]);
+
+    const written = outlineRows(buildContextList(work, { at: AT_C1 }, "t1"));
+    expect(
+      written.map((entry) => [entry.badge, entry.included, entry.available]),
+    ).toEqual([
+      [`${volumeOutline("v1").length} 字`, true, true],
+      [`${chapterOutline("c1").length} 字`, true, true],
+    ]);
+  });
+
+  /**
+   * 08-21 的验收：纲目必须以「安排」的身份到模型手上，不是「已发生的正文」。
+   *
+   * 落在「这一段的安排」那一段、标题写着卷纲 / 章纲，就是那个标记；这条钉的是它
+   * **没有**同时漏进「正文」那一段——一旦漏了，模型会把作者的安排当成已经写完的字
+   * 接着往下写。
+   */
+  it("sends 纲目 as 安排, never inside 【正文】", () => {
+    const list = buildContextList(work, { at: AT_C1 }, "t1");
+    const sent = renderContextList(list);
+    const body = chapterOutline("c1");
+    // 空的纲目根本不发，那样这条测试是白绿的。
+    expect(body).not.toBe("");
+
+    const plan = blockOf(sent, "【这一段的安排");
+    const text = blockOf(sent, "【正文】");
+    expect(plan).toContain(`c1 · 章纲 · 第一章 入司 —— ${body}`);
+    expect(plan).toContain(`v1 · 卷纲 · 卷一 · 青绫 —— ${volumeOutline("v1")}`);
+    expect(text).not.toContain(body);
+    expect(text).not.toContain(volumeOutline("v1"));
   });
 });
 
@@ -327,13 +392,12 @@ describe("送出文本", () => {
     });
   });
 
-  it("leaves out anything unticked or not yet supported", () => {
+  it("leaves out anything unticked", () => {
     const list = buildContextList(work, { at: AT_C3_B5 }, "t3", {
       wordBudget: 310,
     });
     const sent = renderContextList(list);
     expect(sent).not.toContain("第二章 名册");
-    expect(sent).not.toContain("尚未支持");
   });
 
   it("keeps a card that has not appeared yet out of the standing facts", () => {

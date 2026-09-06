@@ -10,6 +10,7 @@ import type {
   Tensed,
   TextRef,
   TimeNode,
+  Volume,
   Work,
   WorldPane,
 } from "./types";
@@ -1222,6 +1223,54 @@ export function planNodeAtCaret(
 
 export function chapterTitle(work: Work, id: string): string {
   return work.chapters.find((chapter) => chapter.id === id)?.title ?? "已失效的章";
+}
+
+/**
+ * 一组章，和认领它们的那个卷。
+ *
+ * `volume` 是 null 的那一桶就是「未分卷」——**它是一个虚构的分组，不是一个卷**。
+ * 它没有 id、没有卷纲，也没有一个「去改这一卷的卷纲」的地方可以跳。把它写成一个
+ * `title` 是 "未分卷" 的假卷，调用方就得靠比字符串来认它，而作者完全可以把一个真
+ * 的卷取名叫「未分卷」。所以这件事写在类型上，不写在标题上。
+ */
+export type VolumeBucket = {
+  /** `null` 就是「未分卷」那一桶。 */
+  volume: Volume | null;
+  /** React key。真卷用卷 id；「未分卷」只有一桶，用一个固定串。 */
+  key: string;
+  title: string;
+  chapters: Chapter[];
+};
+
+/**
+ * 按卷分组，末尾多一个「未分卷」桶（岔路 B-甲）。
+ *
+ * 第一章落在 `volumeId: null`——空包里一个卷都没有，为了建第一章先逼作者建一个
+ * 卷，是在开工的门槛上再加一层。而只画 `volumes.map` 的树，认领不到卷的章**一章
+ * 都不显示**：建出来了，屏幕上没有。
+ *
+ * 判定和顺序照 `buildNarrativeOrder`——`volumeId` 是 null，**或者**指着一个这个包里
+ * 没有的卷，都算不认领；这类章排在所有卷之后。桶是空的就不出现。
+ *
+ * 创作页那棵卷与章树和计划页的「卷与章」那一格都问这件事，而它们必须给出同一个
+ * 答案：两边各写一份，迟早有一边先学会「未分卷也有卷纲」。
+ */
+export function volumeBuckets(work: Work): VolumeBucket[] {
+  const known = new Set(work.volumes.map((volume) => volume.id));
+  const orphans = work.chapters.filter(
+    (chapter) => chapter.volumeId === null || !known.has(chapter.volumeId),
+  );
+  return [
+    ...work.volumes.map((volume) => ({
+      volume,
+      key: volume.id,
+      title: volume.title,
+      chapters: work.chapters.filter((chapter) => chapter.volumeId === volume.id),
+    })),
+    ...(orphans.length === 0
+      ? []
+      : [{ volume: null, key: "未分卷", title: "未分卷", chapters: orphans }]),
+  ];
 }
 
 const CN_DIGITS: Record<string, number> = {

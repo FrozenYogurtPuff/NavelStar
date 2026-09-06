@@ -72,6 +72,7 @@ function chapter(overrides: Partial<Chapter> & { id: string }): Chapter {
     wordCount: 0,
     version: 0,
     timePointId: null,
+    outline: "",
     beats: [],
     text: "",
     ...overrides,
@@ -90,7 +91,7 @@ function beat(overrides: Partial<Beat> & { id: string }): Beat {
 }
 
 function volume(id: string, position = 0): Volume {
-  return { id, position, title: `卷 ${id}` };
+  return { id, position, title: `卷 ${id}`, outline: "" };
 }
 
 function ref(
