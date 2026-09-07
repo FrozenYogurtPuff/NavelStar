@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+import shutil
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -260,6 +261,17 @@ def test_restore_preserves_collab_and_history_and_clears_derived(tmp_path: Path)
         assert conn.execute("SELECT count(*) FROM events").fetchone()[0] == 1
     assert not (path / "derived" / "cache").exists()
     assert len(list_versions(path)) == 2
+
+
+def test_history_survives_removing_derived_directory(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    first = create_version(path, label="删除 derived 前")
+    shutil.rmtree(path / "derived")
+
+    assert first["id"] in {row["id"] for row in list_versions(path)}
+    second = create_version(path, label="删除 derived 后")
+    restore_version(path, second["id"])
+    assert second["id"] in {row["id"] for row in list_versions(path)}
 
 
 def test_unwritable_history_does_not_block_work_write(tmp_path: Path) -> None:
