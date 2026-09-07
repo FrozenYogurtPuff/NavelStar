@@ -148,6 +148,11 @@ DeepSeek 实际回的字段名是 `reasoning_content`。结论存档在 `impleme
 | `propose_time_point_rename` | `{id, title, description, rationale}` | `提议改时刻 · {时刻标题}`；见下 |
 | `propose_time_point_remove` | `{id, rationale}` | `提议删时刻 · {时刻标题}`；见下 |
 | `propose_card_existence` | `{id, exists_from, exists_until, rationale}` | `提议改卡片在场区间 · {卡片标签}`；见下 |
+| `propose_plan_node_add` | `{line_id, parent_id, after_id, title, body, rationale}` | `提议建计划节点 · {标题}` |
+| `propose_plan_node_remove` | `{id, rationale}` | `提议删计划节点 · {标题}（带 N 个子节点）` |
+| `propose_plan_node_move` | `{id, after_id, rationale}` | `提议移计划节点 · {标题}` |
+| `propose_relation_add` | `{a_id, b_id, type, description, rationale, directed}` | `提议建关系 · {甲} ↔ {乙}` |
+| `propose_relation_remove` | `{id, rationale}` | `提议删关系 · {甲} ↔ {乙}` |
 | 未登记的工具名 | — | **只写工具名，后半句留空**；不许编 |
 
 `read_chapter` 的四种情况（`agent.py` 里 `read_chapter_tool` 的区间语义是半开

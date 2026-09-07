@@ -10,7 +10,15 @@ import pytest
 from fastapi.testclient import TestClient
 
 import backend.change_set as change_set_module
-from backend.agent_tools import propose_description_change, propose_text_change
+from backend.agent_tools import (
+    propose_description_change,
+    propose_plan_node_add,
+    propose_plan_node_move,
+    propose_plan_node_remove,
+    propose_relation_add,
+    propose_relation_remove,
+    propose_text_change,
+)
 from backend.app import ChangeStatusBody, create_app
 from backend.change_set import (
     STATUSES,
@@ -196,6 +204,75 @@ def test_proposal_base_card_description_uses_description_at_target_time(
     base = proposal_base(seeded, "card.description", {"kind": "concept", "id": "k1", "at": at})
     assert base["description"] == expected
     assert base["at"] == at
+
+
+def test_structural_add_remove_move_proposals_capture_base_and_merge(seeded: Path) -> None:
+    from backend.agent_tools import _merged_work
+    from backend.change_set import proposal_base
+
+    added = propose_plan_node_add(str(seeded), "struct", "r1", "l1", None, "n1", "新节点", "初稿", "r")
+    new_id = added["item"]["payload"]["id"]
+    append_item(
+        seeded, thread_id="struct", round_id="r2", kind="plan.node.body",
+        target={"id": new_id, "type": "plan.node"}, payload={"description": "后来补写"},
+        rationale="r", base={"exists": False},
+    )
+    propose_plan_node_move(str(seeded), "move", "move-round", "n6", "n1", "r")
+    propose_plan_node_remove(str(seeded), "remove", "remove-round", "n1", "r")
+    relation = propose_relation_add(str(seeded), "relation", "relation-round", "k1", "k5", "师徒", "旧日师徒", "r", True)
+    relation_id = relation["item"]["payload"]["id"]
+    propose_relation_remove(str(seeded), "relation-remove", "relation-remove-round", "rel1", "r")
+
+    merged, view = _merged_work(load_work(seeded), str(seeded), "struct")
+    created = next(node for node in merged["nodes"] if node["id"] == new_id)
+    assert created["body"] == "后来补写"
+    assert len(view["applied"]) == 2
+
+    removed, _ = _merged_work(load_work(seeded), str(seeded), "remove")
+    assert next(node for node in removed["nodes"] if node["id"] == "n1")["removed"] is True
+    assert next(node for node in removed["nodes"] if node["id"] == "n7")["removed"] is True
+
+    moved, _ = _merged_work(load_work(seeded), str(seeded), "move")
+    siblings = sorted((node for node in moved["nodes"] if node.get("lineId") == "l1" and node.get("parentId") is None), key=lambda node: node["position"])
+    assert [node["id"] for node in siblings][:3] == ["n1", "n6", "n3"]
+
+    relation_merged, _ = _merged_work(load_work(seeded), str(seeded), "relation")
+    created_relation = next(item for item in relation_merged["relations"] if item["id"] == relation_id)
+    assert created_relation["type"] == "师徒" and created_relation["directed"] is True
+    relation_removed, _ = _merged_work(load_work(seeded), str(seeded), "relation-remove")
+    assert next(item for item in relation_removed["relations"] if item["id"] == "rel1")["removed"] is True
+
+    remove_base = proposal_base(seeded, "plan.node.remove", {"id": "n1"})
+    assert remove_base["descendants"] == [
+        {"id": "n2", "title": "名册第三十七行"},
+        {"id": "n7", "title": "墨点是谁点的"},
+    ]
+    assert remove_base["text_ref_count"] == 3
+
+
+def test_structural_merge_view_recognises_all_new_kinds(seeded: Path) -> None:
+    from backend.agent_tools import _merged_work
+
+    for kind, target, payload in [
+        ("plan.node.add", {"line_id": "l1", "parent_id": None, "after_id": None}, {"id": "01ARZ3NDEKTSV4RRFFQ69G5FAV", "title": "新", "body": ""}),
+        ("plan.node.remove", {"id": "n1"}, {}),
+        ("plan.node.move", {"id": "n6", "after_id": "wrong-target-value"}, {"after_id": "n1"}),
+        ("relation.add", {"a_id": "k1", "b_id": "k5"}, {"id": "01ARZ3NDEKTSV4RRFFQ69G5FAW", "type": "师徒", "description": "", "directed": False}),
+        ("relation.remove", {"id": "rel1"}, {}),
+    ]:
+        thread = f"recognise-{kind}"
+        append_item(seeded, thread_id=thread, round_id=f"round-{kind}", kind=kind,
+                    target=target, payload=payload, rationale="r", base={})
+        _merged, view = _merged_work(load_work(seeded), str(seeded), thread)
+        assert view["applied"], (kind, view)
+
+
+def test_relation_add_rejects_non_concept_and_same_endpoint_at_proposal_time(seeded: Path) -> None:
+    with pytest.raises(change_set_module.InvalidTarget, match="概念卡"):
+        propose_relation_add(str(seeded), "bad", "r", "r1", "k1", "师徒", "", "r")
+    with pytest.raises(change_set_module.InvalidTarget, match="不能是同一张"):
+        propose_relation_add(str(seeded), "same", "r", "k1", "k1", "师徒", "", "r")
+    assert list_items(seeded) == []
 
 
 def test_card_description_does_not_add_at_to_plan_target(seeded: Path) -> None:

@@ -70,5 +70,34 @@
     "exists_from",
     "exists_until",
     "rationale"
+  ],
+  "propose_plan_node_add": [
+    "line_id",
+    "parent_id",
+    "after_id",
+    "title",
+    "body",
+    "rationale"
+  ],
+  "propose_plan_node_remove": [
+    "id",
+    "rationale"
+  ],
+  "propose_plan_node_move": [
+    "id",
+    "after_id",
+    "rationale"
+  ],
+  "propose_relation_add": [
+    "a_id",
+    "b_id",
+    "type",
+    "description",
+    "rationale",
+    "directed"
+  ],
+  "propose_relation_remove": [
+    "id",
+    "rationale"
   ]
 }

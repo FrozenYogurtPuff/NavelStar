@@ -569,6 +569,195 @@
       "expected": {
         "skip": "unrecognised"
       }
+    },
+    {
+      "id": "plan-node/add-keeps-id-and-position",
+      "why": "计划节点新增必须保留提议 payload 的 id，并读取落点字段。",
+      "kind": "plan.node.add",
+      "target": {
+        "line_id": "l1",
+        "parent_id": null,
+        "after_id": "n1"
+      },
+      "payload": {
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "title": "新节点",
+        "body": "正文"
+      },
+      "before": {},
+      "expected": {
+        "merged": {
+          "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+          "line_id": "l1",
+          "parent_id": null,
+          "after_id": "n1",
+          "title": "新节点",
+          "body": "正文"
+        }
+      }
+    },
+    {
+      "id": "plan-node/add-requires-title",
+      "why": "没有标题的计划节点不能落地。",
+      "kind": "plan.node.add",
+      "target": {
+        "line_id": "l1",
+        "parent_id": null,
+        "after_id": null
+      },
+      "payload": {
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "title": "",
+        "body": "正文"
+      },
+      "before": {},
+      "expected": {
+        "skip": "unrecognised"
+      }
+    },
+    {
+      "id": "plan-node/remove-marks-the-node",
+      "why": "删除提议写下 removed 标记，供删除后的覆盖链识别。",
+      "kind": "plan.node.remove",
+      "target": {
+        "id": "n1"
+      },
+      "payload": {},
+      "before": {
+        "title": "节点"
+      },
+      "expected": {
+        "merged": {
+          "title": "节点",
+          "removed": true
+        }
+      }
+    },
+    {
+      "id": "plan-node/remove-requires-id",
+      "why": "删除没有目标 id 就无法安全合并。",
+      "kind": "plan.node.remove",
+      "target": {},
+      "payload": {},
+      "before": {
+        "title": "节点"
+      },
+      "expected": {
+        "skip": "unrecognised"
+      }
+    },
+    {
+      "id": "plan-node/move-keeps-after-id",
+      "why": "同级移动只改变 after_id，不引入 parent_id。",
+      "kind": "plan.node.move",
+      "target": {
+        "id": "n1",
+        "after_id": "wrong-target-value"
+      },
+      "payload": {
+        "after_id": "n2"
+      },
+      "before": {
+        "title": "节点",
+        "after_id": null
+      },
+      "expected": {
+        "merged": {
+          "title": "节点",
+          "after_id": "n2"
+        }
+      }
+    },
+    {
+      "id": "plan-node/move-requires-after-id",
+      "why": "缺少 after_id 不能猜顺序。",
+      "kind": "plan.node.move",
+      "target": {
+        "id": "n1"
+      },
+      "payload": {},
+      "before": {
+        "title": "节点"
+      },
+      "expected": {
+        "skip": "unrecognised"
+      }
+    },
+    {
+      "id": "relation/add-keeps-type-and-endpoints",
+      "why": "关系新增必须保留两端、type、方向和描述。",
+      "kind": "relation.add",
+      "target": {
+        "a_id": "k1",
+        "b_id": "k2"
+      },
+      "payload": {
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "type": "师徒",
+        "directed": true,
+        "description": "关系"
+      },
+      "before": {},
+      "expected": {
+        "merged": {
+          "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+          "a_id": "k1",
+          "b_id": "k2",
+          "type": "师徒",
+          "directed": true,
+          "description": "关系"
+        }
+      }
+    },
+    {
+      "id": "relation/add-rejects-same-endpoint",
+      "why": "关系两端不能是同一张卡。",
+      "kind": "relation.add",
+      "target": {
+        "a_id": "k1",
+        "b_id": "k1"
+      },
+      "payload": {
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "type": "师徒",
+        "directed": false,
+        "description": "关系"
+      },
+      "before": {},
+      "expected": {
+        "skip": "unrecognised"
+      }
+    },
+    {
+      "id": "relation/remove-marks-removed",
+      "why": "关系删除沿用 removed 标记。",
+      "kind": "relation.remove",
+      "target": {
+        "id": "r1"
+      },
+      "payload": {},
+      "before": {
+        "type": "师徒"
+      },
+      "expected": {
+        "merged": {
+          "type": "师徒",
+          "removed": true
+        }
+      }
+    },
+    {
+      "id": "relation/remove-requires-id",
+      "why": "删除没有关系 id 就不能合并。",
+      "kind": "relation.remove",
+      "target": {},
+      "payload": {},
+      "before": {
+        "type": "师徒"
+      },
+      "expected": {
+        "skip": "unrecognised"
+      }
     }
   ]
 }

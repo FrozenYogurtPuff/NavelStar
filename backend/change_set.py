@@ -375,4 +375,44 @@ def proposal_base(package: str | Path, kind: str, target: Mapping[str, Any]) -> 
         if supplied_type is not None and supplied_type != "plan.node":
             raise InvalidTarget(f"target.type 与 id 不一致：id 是 plan.node，但你传的是 {supplied_type}")
         return {"exists": True, "id": target.get("id"), "body": node.get("body", "")}
+    if kind == "plan.node.add":
+        siblings = [n for n in work.get("nodes", []) if n.get("lineId") == target.get("line_id") and n.get("parentId") == target.get("parent_id")]
+        siblings.sort(key=lambda n: n.get("position", 0))
+        return {"siblings": [{"id": n.get("id"), "title": n.get("title", "")} for n in siblings]}
+    if kind == "plan.node.remove":
+        node = next((n for n in work.get("nodes", []) if n.get("id") == target.get("id")), None)
+        if node is None:
+            return {"exists": False, "id": target.get("id"), "title": None, "descendants": [], "text_ref_count": 0}
+        descendants: list[dict[str, Any]] = []
+        pending = [str(node.get("id"))]
+        while pending:
+            parent = pending.pop(0)
+            children = sorted((n for n in work.get("nodes", []) if n.get("parentId") == parent), key=lambda n: (n.get("position", 0), str(n.get("id"))))
+            for child in children:
+                descendants.append({"id": child.get("id"), "title": child.get("title", "")})
+                pending.append(str(child.get("id")))
+        doomed = {str(node.get("id")), *(str(item["id"]) for item in descendants)}
+        ref_count = sum(1 for item in work.get("nodes", []) if str(item.get("id")) in doomed for _ in item.get("textRefs", []))
+        return {"exists": True, "id": node.get("id"), "title": node.get("title", ""), "descendants": descendants, "text_ref_count": ref_count}
+    if kind == "plan.node.move":
+        node = next((n for n in work.get("nodes", []) if n.get("id") == target.get("id")), None)
+        if node is None:
+            return {"exists": False, "parent_id": None, "after_id": None}
+        siblings = [n for n in work.get("nodes", []) if n.get("lineId") == node.get("lineId") and n.get("parentId") == node.get("parentId")]
+        siblings.sort(key=lambda n: n.get("position", 0))
+        prior = next((n for n in siblings[:siblings.index(node)] if n.get("id") == target.get("after_id")), None) if node in siblings else None
+        return {"exists": True, "parent_id": node.get("parentId"), "after_id": prior.get("id") if prior else None}
+    if kind == "relation.add":
+        a_id, b_id = target.get("a_id"), target.get("b_id")
+        concepts = {str(item.get("id")): item for item in work.get("concepts", [])}
+        if a_id not in concepts or b_id not in concepts:
+            raise InvalidTarget("关系两端必须是已存在的概念卡 id")
+        if a_id == b_id:
+            raise InvalidTarget("关系两端不能是同一张概念卡")
+        return {"a_id": a_id, "a_title": concepts[a_id].get("title", ""), "b_id": b_id, "b_title": concepts[b_id].get("title", "")}
+    if kind == "relation.remove":
+        relation = next((r for r in work.get("relations", []) if r.get("id") == target.get("id")), None)
+        if relation is None:
+            return {"exists": False, "id": target.get("id")}
+        return {"exists": True, "id": relation.get("id"), "a_id": relation.get("aId"), "b_id": relation.get("bId"), "type": relation.get("type", ""), "description": relation.get("description", "")}
     return {"target": dict(target)}

@@ -9,7 +9,7 @@ def merge(kind: str, target: Mapping[str, Any], payload: Mapping[str, Any], befo
     result = dict(before)
     if result.get("removed") is True:
         return {"skip": "removed"}
-    if kind not in {"time.point.rename", "time.point.move", "time.point.remove", "time.point.add", "card.existence"}:
+    if kind not in {"time.point.rename", "time.point.move", "time.point.remove", "time.point.add", "card.existence", "plan.node.add", "plan.node.remove", "plan.node.move", "relation.add", "relation.remove"}:
         return {"skip": "unrecognised"}
     if kind == "time.point.rename":
         if not payload or any(k not in {"title", "description"} or not isinstance(v, str) for k, v in payload.items()) or ("title" in payload and payload["title"] == ""):
@@ -35,4 +35,28 @@ def merge(kind: str, target: Mapping[str, Any], payload: Mapping[str, Any], befo
         if "description" in payload:
             if not isinstance(payload["description"], str): return {"skip": "unrecognised"}
             result["description"] = payload["description"]
+    elif kind == "plan.node.add":
+        if not isinstance(payload.get("id"), str) or not isinstance(payload.get("title"), str) or not payload.get("title"):
+            return {"skip": "unrecognised"}
+        if not isinstance(target.get("line_id"), str) or (target.get("parent_id") is not None and not isinstance(target.get("parent_id"), str)):
+            return {"skip": "unrecognised"}
+        result.update({"id": payload["id"], "line_id": target["line_id"], "parent_id": target.get("parent_id"), "after_id": target.get("after_id"), "title": payload["title"], "body": payload.get("body", "")})
+    elif kind == "plan.node.remove":
+        if not isinstance(target.get("id"), str):
+            return {"skip": "unrecognised"}
+        result["removed"] = True
+    elif kind == "plan.node.move":
+        if "after_id" not in payload or not isinstance(payload.get("after_id"), (str, type(None))):
+            return {"skip": "unrecognised"}
+        result["after_id"] = payload.get("after_id")
+    elif kind == "relation.add":
+        if not all(isinstance(payload.get(key), str) for key in ("id", "type", "description")) or not payload["type"]:
+            return {"skip": "unrecognised"}
+        if not all(isinstance(target.get(key), str) for key in ("a_id", "b_id")) or target["a_id"] == target["b_id"]:
+            return {"skip": "unrecognised"}
+        result.update({"id": payload["id"], "a_id": target["a_id"], "b_id": target["b_id"], "type": payload["type"], "directed": bool(payload.get("directed", False)), "description": payload["description"]})
+    elif kind == "relation.remove":
+        if not isinstance(target.get("id"), str):
+            return {"skip": "unrecognised"}
+        result["removed"] = True
     return result

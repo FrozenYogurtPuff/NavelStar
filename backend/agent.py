@@ -12,6 +12,11 @@ if TYPE_CHECKING:
 
 from .agent_tools import (
     propose_description_change,
+    propose_plan_node_add,
+    propose_plan_node_move,
+    propose_plan_node_remove,
+    propose_relation_add,
+    propose_relation_remove,
     propose_text_change,
     read_card_versions,
     read_chapter,
@@ -79,7 +84,7 @@ def _register_tools(target: Any) -> None:
     target.tool(read_context_list_tool, name="read_context_list")
     target.tool(propose_text_change_tool, name="propose_text_change")
     target.tool(propose_description_change_tool, name="propose_description_change")
-    for tool, name in ((propose_time_point_add_tool, "propose_time_point_add"), (propose_time_point_move_tool, "propose_time_point_move"), (propose_time_point_rename_tool, "propose_time_point_rename"), (propose_time_point_remove_tool, "propose_time_point_remove"), (propose_card_existence_tool, "propose_card_existence")):
+    for tool, name in ((propose_time_point_add_tool, "propose_time_point_add"), (propose_time_point_move_tool, "propose_time_point_move"), (propose_time_point_rename_tool, "propose_time_point_rename"), (propose_time_point_remove_tool, "propose_time_point_remove"), (propose_card_existence_tool, "propose_card_existence"), (propose_plan_node_add_tool, "propose_plan_node_add"), (propose_plan_node_remove_tool, "propose_plan_node_remove"), (propose_plan_node_move_tool, "propose_plan_node_move"), (propose_relation_add_tool, "propose_relation_add"), (propose_relation_remove_tool, "propose_relation_remove")):
         target.tool(tool, name=name)
 
 
@@ -211,6 +216,35 @@ def propose_card_existence_tool(ctx: RunContext[AgentDeps], id: str, exists_from
     """提议设置卡片存在时间范围，只写入变更清单，不修改作品。"""
     from .agent_tools import propose_card_existence
     return ctx.deps.call("propose_card_existence", locals(), propose_card_existence(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, exists_from, exists_until, rationale))
+
+
+def propose_plan_node_add_tool(ctx: RunContext[AgentDeps], line_id: str, parent_id: str | None, after_id: str | None, title: str, body: str, rationale: str) -> dict[str, Any]:
+    """提议新增计划节点；只写入变更清单，不修改作品。"""
+    return ctx.deps.call("propose_plan_node_add", locals(), propose_plan_node_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, line_id, parent_id, after_id, title, body, rationale))
+
+
+def propose_plan_node_remove_tool(ctx: RunContext[AgentDeps], id: str, rationale: str) -> dict[str, Any]:
+    """提议删除计划节点及其整棵子树；只写入变更清单，不修改作品。"""
+    return ctx.deps.call("propose_plan_node_remove", locals(), propose_plan_node_remove(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, rationale))
+
+
+def propose_plan_node_move_tool(ctx: RunContext[AgentDeps], id: str, after_id: str | None, rationale: str) -> dict[str, Any]:
+    """提议在同一父节点下移动计划节点；不改变父节点或故事线。"""
+    return ctx.deps.call("propose_plan_node_move", locals(), propose_plan_node_move(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, after_id, rationale))
+
+
+def propose_relation_add_tool(ctx: RunContext[AgentDeps], a_id: str, b_id: str, type: str, description: str, rationale: str, directed: bool = False) -> dict[str, Any]:
+    """提议新增关系卡；两端必须是不同的概念卡 id。"""
+    try:
+        result = propose_relation_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, a_id, b_id, type, description, rationale, directed)
+    except InvalidTarget as exc:
+        result = {"error": "invalid_target", "message": str(exc)}
+    return ctx.deps.call("propose_relation_add", locals(), result)
+
+
+def propose_relation_remove_tool(ctx: RunContext[AgentDeps], id: str, rationale: str) -> dict[str, Any]:
+    """提议删除关系卡；只写入变更清单，不修改作品。"""
+    return ctx.deps.call("propose_relation_remove", locals(), propose_relation_remove(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, rationale))
 
 
 def configured_model() -> Any | None:

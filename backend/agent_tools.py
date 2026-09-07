@@ -9,6 +9,8 @@ from __future__ import annotations
 import copy
 import re
 from collections.abc import Mapping, Sequence
+from secrets import token_bytes
+from time import time
 from typing import Any
 
 from .change_set import (
@@ -23,6 +25,12 @@ from .context_list import build_context_list
 from .projection import _time_nodes, point_rank, point_ranks, project, standing_at, version_at
 from .storage import load_work
 from .structural_change import merge as merge_structural
+
+
+def _new_ulid() -> str:
+    alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+    value = (int(time() * 1000) << 80) | int.from_bytes(token_bytes(10), "big")
+    return "".join(alphabet[(value >> shift) & 31] for shift in range(125, -1, -5))
 
 
 def _time_shape(work: Mapping[str, Any], time_id: str | None) -> dict[str, Any]:
@@ -250,6 +258,49 @@ def _merge_structural_into_work(work: dict[str, Any], item: Mapping[str, Any]) -
         elif kind == "time.point.move": node.update({"parentId": merged.get("parent_id"), "after_id": merged.get("after_id")})
         else: node["removed"] = True
         return work
+    if kind == "plan.node.add":
+        if not isinstance(payload.get("id"), str) or not isinstance(payload.get("title"), str) or not payload["title"]:
+            return TransformSkip("unrecognised")
+        siblings = [n for n in work.get("nodes", []) if n.get("lineId") == target.get("line_id") and n.get("parentId") == target.get("parent_id")]
+        position = next((n.get("position", 0) + 1 for n in siblings if n.get("id") == target.get("after_id")), 0)
+        for node in siblings:
+            if node.get("position", 0) >= position:
+                node["position"] = node.get("position", 0) + 1
+        work.setdefault("nodes", []).append({"id": payload["id"], "lineId": target.get("line_id"), "parentId": target.get("parent_id"), "position": position, "title": payload["title"], "body": payload.get("body", ""), "textRefs": [], "timePointId": None})
+        return work
+    if kind == "plan.node.remove":
+        root = next((n for n in work.get("nodes", []) if n.get("id") == target.get("id")), None)
+        if root is None: return TransformSkip("missing")
+        doomed = {str(root.get("id"))}; changed = True
+        while changed:
+            changed = False
+            for node in work.get("nodes", []):
+                if str(node.get("parentId")) in doomed and str(node.get("id")) not in doomed:
+                    doomed.add(str(node.get("id"))); changed = True
+        for node in work.get("nodes", []):
+            if str(node.get("id")) in doomed: node["removed"] = True
+        return work
+    if kind == "plan.node.move":
+        node = next((n for n in work.get("nodes", []) if n.get("id") == target.get("id")), None)
+        if node is None or node.get("removed") is True: return TransformSkip("missing")
+        siblings = sorted((n for n in work.get("nodes", []) if n.get("lineId") == node.get("lineId") and n.get("parentId") == node.get("parentId") and n.get("removed") is not True), key=lambda n: n.get("position", 0))
+        if node not in siblings: return TransformSkip("missing")
+        siblings.remove(node)
+        after = next((n for n in siblings if n.get("id") == payload.get("after_id")), None)
+        index = siblings.index(after) + 1 if after else 0
+        siblings.insert(index, node)
+        for position, sibling in enumerate(siblings): sibling["position"] = position
+        return work
+    if kind == "relation.add":
+        if not isinstance(payload.get("id"), str) or not isinstance(payload.get("type"), str) or not payload["type"]:
+            return TransformSkip("unrecognised")
+        work.setdefault("relations", []).append({"id": payload["id"], "aId": target.get("a_id"), "bId": target.get("b_id"), "type": payload["type"], "directed": bool(payload.get("directed", False)), "description": payload.get("description", ""), "snapshots": {}, "existsFrom": None, "existsUntil": None})
+        return work
+    if kind == "relation.remove":
+        relation = next((r for r in work.get("relations", []) if r.get("id") == target.get("id")), None)
+        if relation is None: return TransformSkip("missing")
+        relation["removed"] = True
+        return work
     return work
 
 
@@ -277,7 +328,7 @@ def _merged_work(
         outcome: str | TransformSkip | None = None
         skip_detail: str | None = None
         kind = item["kind"]
-        supported = {"text.replace", "text.insert", "plan.node.body", "card.description", "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence"}
+        supported = {"text.replace", "text.insert", "plan.node.body", "card.description", "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "plan.node.add", "plan.node.remove", "plan.node.move", "relation.add", "relation.remove"}
         if kind not in supported:
             outcome = TransformSkip("unrecognised")
             skip_detail = f"这条提议的 kind（{kind}）我不认识"
@@ -316,7 +367,7 @@ def _merged_work(
                     card = concept if concept is not None else relation
                     assert card is not None
                     current = str(card.get("description", ""))
-        if kind in {"time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence"}:
+        if kind in supported and kind in {"time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "plan.node.add", "plan.node.remove", "plan.node.move", "relation.add", "relation.remove"}:
             structural = _merge_structural_into_work(result, item)
             if isinstance(structural, TransformSkip):
                 outcome = structural
@@ -747,8 +798,7 @@ def _append_structural(package: str, thread_id: str, round_id: str, kind: str, t
 
 
 def propose_time_point_add(package: str, thread_id: str, round_id: str, parent_id: str | None, after_id: str | None, title: str, description: str | None, rationale: str) -> dict[str, Any]:
-    from ulid import ULID
-    return _append_structural(package, thread_id, round_id, "time.point.add", {"parent_id": parent_id, "after_id": after_id}, {"id": str(ULID()), "title": title, "description": description or ""}, rationale)
+    return _append_structural(package, thread_id, round_id, "time.point.add", {"parent_id": parent_id, "after_id": after_id}, {"id": _new_ulid(), "title": title, "description": description or ""}, rationale)
 
 
 def propose_time_point_move(package: str, thread_id: str, round_id: str, id: str, parent_id: str | None, after_id: str | None, rationale: str) -> dict[str, Any]:
@@ -767,6 +817,26 @@ def propose_time_point_remove(package: str, thread_id: str, round_id: str, id: s
 def propose_card_existence(package: str, thread_id: str, round_id: str, id: str, exists_from: str | None, exists_until: str | None, rationale: str) -> dict[str, Any]:
     if exists_from is None and exists_until is None: raise InvalidTarget("这一次调用什么都没改，是不是漏填了")
     return _append_structural(package, thread_id, round_id, "card.existence", {"id": id}, {k: v for k, v in (("exists_from", exists_from), ("exists_until", exists_until)) if v is not None}, rationale)
+
+
+def propose_plan_node_add(package: str, thread_id: str, round_id: str, line_id: str, parent_id: str | None, after_id: str | None, title: str, body: str, rationale: str) -> dict[str, Any]:
+    return _append_structural(package, thread_id, round_id, "plan.node.add", {"line_id": line_id, "parent_id": parent_id, "after_id": after_id}, {"id": _new_ulid(), "title": title, "body": body}, rationale)
+
+
+def propose_plan_node_remove(package: str, thread_id: str, round_id: str, id: str, rationale: str) -> dict[str, Any]:
+    return _append_structural(package, thread_id, round_id, "plan.node.remove", {"id": id}, {}, rationale)
+
+
+def propose_plan_node_move(package: str, thread_id: str, round_id: str, id: str, after_id: str | None, rationale: str) -> dict[str, Any]:
+    return _append_structural(package, thread_id, round_id, "plan.node.move", {"id": id, "after_id": after_id}, {"after_id": after_id}, rationale)
+
+
+def propose_relation_add(package: str, thread_id: str, round_id: str, a_id: str, b_id: str, type: str, description: str, rationale: str, directed: bool = False) -> dict[str, Any]:
+    return _append_structural(package, thread_id, round_id, "relation.add", {"a_id": a_id, "b_id": b_id}, {"id": _new_ulid(), "type": type, "directed": directed, "description": description}, rationale)
+
+
+def propose_relation_remove(package: str, thread_id: str, round_id: str, id: str, rationale: str) -> dict[str, Any]:
+    return _append_structural(package, thread_id, round_id, "relation.remove", {"id": id}, {}, rationale)
 
 
 def propose_description_change(
