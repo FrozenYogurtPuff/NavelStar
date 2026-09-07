@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import re
 import sqlite3
 import zipfile
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
-from backend.storage import seed_package
+from backend.history import create_version, list_versions
+from backend.storage import PackageError, seed_package
 
 
 def _create_wal_only_row(database: Path) -> sqlite3.Connection:
@@ -87,8 +90,9 @@ def test_export_preserves_uncheckpointed_history_index_wal_row(tmp_path: Path) -
 def test_export_does_not_use_file_copy_for_sqlite_assets() -> None:
     source = Path(__file__).resolve().parents[1] / "package_transfer.py"
     text = source.read_text(encoding="utf-8")
-    assert "shutil.copy" not in text
-    assert "shutil.copy2" not in text
+    assert "_replace_portable_files" not in text
+    assert "os.replace(source" not in text
+    assert "shutil.move" in text
     assert "VACUUM INTO" in text
 
 
@@ -110,6 +114,230 @@ def test_http_import_round_trip_drives_untyped_json_route(tmp_path: Path) -> Non
     assert response.status_code == 200
     assert response.json() == {"imported": True}
     assert client.get("/work").status_code == 200
+
+
+def _history_ids(package: Path) -> set[str]:
+    return {row["id"] for row in list_versions(package)}
+
+
+def _backup_history_rows(backup: Path) -> list[dict[str, str]]:
+    with sqlite3.connect(backup / "history" / "index.sqlite3") as connection:
+        return [
+            {
+                "id": row[0],
+                "source": row[1],
+            }
+            for row in connection.execute("SELECT id, source FROM version")
+        ]
+
+
+def _backup_dirs(parent: Path, package_name: str) -> list[Path]:
+    return sorted(parent.glob(f"{package_name}_backup-*"))
+
+
+def test_http_import_keeps_old_package_history_in_backup_and_uses_new_history(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.navelstar"
+    target = tmp_path / "target.navelstar"
+    seed_package(source)
+    seed_package(target)
+    with sqlite3.connect(source / "work.sqlite3") as connection:
+        connection.execute("UPDATE work SET title = '导入的新书' WHERE id = 1")
+        connection.commit()
+    with sqlite3.connect(target / "work.sqlite3") as connection:
+        connection.execute("UPDATE work SET title = '作者的旧书' WHERE id = 1")
+        connection.commit()
+    create_version(source, label="新包历史")
+    old_versions = {
+        create_version(target, label="旧包历史一")["id"],
+        create_version(target, label="旧包历史二")["id"],
+    }
+    payload = _export_bytes(source)
+    source_history_ids = _history_ids(source)
+
+    with TestClient(create_app(target)) as client:
+        response = client.post(
+            "/packages/import",
+            content=payload,
+            headers={"content-type": "application/zip"},
+        )
+    assert response.status_code == 200
+    assert response.json() == {"imported": True}
+
+    assert _history_ids(target) == source_history_ids
+    backups = _backup_dirs(tmp_path, target.name)
+    assert len(backups) == 1
+    backup = backups[0]
+    assert re.fullmatch(
+        r"target\.navelstar_backup-\d{8}-\d{6}(-\d+)?", backup.name
+    )
+    assert backup.suffix != ".navelstar"
+    with sqlite3.connect(target / "work.sqlite3") as connection:
+        assert connection.execute("SELECT title FROM work WHERE id=1").fetchone()[0] == "导入的新书"
+    with sqlite3.connect(backup / "work.sqlite3") as connection:
+        assert connection.execute("SELECT title FROM work WHERE id=1").fetchone()[0] == "作者的旧书"
+    backup_rows = _backup_history_rows(backup)
+    assert len(backup_rows) == 4
+    assert old_versions <= {row["id"] for row in backup_rows}
+    assert sum(row["source"] == "manual" for row in backup_rows) == 2
+    assert sum(row["source"] == "session" for row in backup_rows) == 1
+    before_rows = [row for row in backup_rows if row["source"] == "before-import"]
+    assert len(before_rows) == 1
+    assert (backup / "history" / f"{before_rows[0]['id']}.sqlite3").is_file()
+
+
+def test_import_does_not_overwrite_previous_backup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "source.navelstar"
+    target = tmp_path / "target.navelstar"
+    seed_package(source)
+    seed_package(target)
+    create_version(source, label="新包历史")
+    create_version(target, label="旧包历史")
+    payload = _export_bytes(source)
+
+    from backend import package_transfer
+    from backend.package_transfer import import_package
+
+    class FixedDatetime:
+        @classmethod
+        def now(cls) -> datetime:
+            return datetime(2026, 9, 7, 15, 30, 12, tzinfo=UTC)
+
+    monkeypatch.setattr(package_transfer, "datetime", FixedDatetime)
+    import_package(target, payload)
+    backups = _backup_dirs(tmp_path, target.name)
+    assert len(backups) == 1
+    first_backup_work = (backups[0] / "work.sqlite3").read_bytes()
+    import_package(target, payload)
+    backups = _backup_dirs(tmp_path, target.name)
+    assert len(backups) == 2
+    stamp = datetime(2026, 9, 7, 15, 30, 12, tzinfo=UTC).astimezone().strftime(
+        "%Y%m%d-%H%M%S"
+    )
+    assert {backup.name for backup in backups} == {
+        f"target.navelstar_backup-{stamp}",
+        f"target.navelstar_backup-{stamp}-2",
+    }
+    assert (backups[0] / "work.sqlite3").read_bytes() == first_backup_work
+    assert all(backup.suffix != ".navelstar" for backup in backups)
+    assert all(
+        re.fullmatch(r"target\.navelstar_backup-\d{8}-\d{6}(-\d+)?", backup.name)
+        for backup in backups
+    )
+
+
+def test_import_rolls_back_when_installing_imported_assets_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "source.navelstar"
+    target = tmp_path / "target.navelstar"
+    seed_package(source)
+    seed_package(target)
+    with sqlite3.connect(target / "work.sqlite3") as connection:
+        connection.execute("UPDATE work SET title = '旧包' WHERE id = 1")
+        connection.commit()
+    (target / "settings.json").write_bytes(b"old-settings")
+    (target / "derived" / "old-cache").write_text("old", encoding="utf-8")
+    payload = _export_bytes(source)
+
+    from backend import package_transfer
+    from backend.package_transfer import import_package
+
+    original_move = package_transfer.shutil.move
+    calls = 0
+
+    def fail_on_second_move(source_path: str, destination_path: str) -> str:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise OSError("simulated install failure")
+        return original_move(source_path, destination_path)
+
+    monkeypatch.setattr(package_transfer.shutil, "move", fail_on_second_move)
+    with pytest.raises(PackageError, match="导入产物覆盖失败"):
+        import_package(target, payload)
+
+    with sqlite3.connect(target / "work.sqlite3") as connection:
+        assert connection.execute("SELECT title FROM work WHERE id=1").fetchone()[0] == "旧包"
+    assert (target / "settings.json").read_bytes() == b"old-settings"
+    assert (target / "derived" / "old-cache").read_text(encoding="utf-8") == "old"
+    assert len(_backup_dirs(tmp_path, target.name)) == 0
+
+
+def test_import_preserves_settings_and_keeps_derived_only_in_backup(tmp_path: Path) -> None:
+    source = tmp_path / "source.navelstar"
+    target = tmp_path / "target.navelstar"
+    seed_package(source)
+    seed_package(target)
+    settings = '{"version":1,"agent":{"model":"x:y","reasoningEffort":null}}'
+    (target / "settings.json").write_bytes(settings.encode())
+    (target / "derived").mkdir(exist_ok=True)
+    (target / "derived" / "old-cache").write_text("old", encoding="utf-8")
+    payload = _export_bytes(source)
+
+    from backend.package_transfer import import_package
+
+    import_package(target, payload)
+    assert (target / "settings.json").read_bytes() == settings.encode()
+    backup = _backup_dirs(tmp_path, target.name)[0]
+    assert (backup / "settings.json").read_bytes() == settings.encode()
+    assert not (target / "derived" / "old-cache").exists()
+    assert (backup / "derived" / "old-cache").read_text(encoding="utf-8") == "old"
+
+
+@pytest.mark.parametrize(
+    ("artifact_name", "artifact_builder"),
+    [
+        ("not-a-zip", lambda package, path: path.write_bytes(b"not-a-zip")),
+        (
+            "missing-work.zip",
+            lambda package, path: _write_zip(path, {"history/manual.sqlite3": b"history"}),
+        ),
+        (
+            "traversal.zip",
+            lambda package, path: _write_zip(
+                path,
+                {"../escaped.txt": b"must not escape", "work.sqlite3": (package / "work.sqlite3").read_bytes()},
+            ),
+        ),
+    ],
+)
+
+def test_invalid_import_does_not_move_package_or_create_backup(
+    tmp_path: Path, artifact_name: str, artifact_builder,
+) -> None:
+    package = tmp_path / "target.navelstar"
+    seed_package(package)
+    original_title = sqlite3.connect(package / "work.sqlite3").execute(
+        "SELECT title FROM work WHERE id=1"
+    ).fetchone()[0]
+    original_history = _history_ids(package)
+    with sqlite3.connect(package / "work.sqlite3") as connection:
+        original_chapters = connection.execute("SELECT count(*) FROM chapter").fetchone()[0]
+    artifact = tmp_path / artifact_name
+    artifact_builder(package, artifact)
+
+    from backend.package_transfer import import_package
+
+    with pytest.raises(PackageError):
+        import_package(package, artifact.read_bytes())
+    assert package.is_dir()
+    with sqlite3.connect(package / "work.sqlite3") as connection:
+        assert connection.execute("SELECT title FROM work WHERE id=1").fetchone()[0] == original_title
+        assert connection.execute("SELECT count(*) FROM chapter").fetchone()[0] == original_chapters
+    assert len(_backup_dirs(tmp_path, package.name)) == 0
+    rows = list_versions(package)
+    assert _history_ids(package) == original_history | {row["id"] for row in rows if row["source"] == "before-import"}
+    assert sum(row["source"] == "before-import" for row in rows) == 1
+
+
+def _write_zip(path: Path, entries: dict[str, bytes]) -> None:
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, content in entries.items():
+            archive.writestr(name, content)
 
 
 def test_import_records_before_import_before_validating_and_replaces_assets(
@@ -176,7 +404,7 @@ def test_import_calls_before_import_even_for_invalid_zip(tmp_path: Path) -> None
         events.append("before")
         return {}
 
-    with pytest.raises(Exception, match="不是合法 zip"):
+    with pytest.raises(PackageError, match="不是合法 zip"):
         import_package(package, b"not-a-zip", before_import_hook=before_import_hook)
     assert events == ["before"]
 
@@ -191,7 +419,7 @@ def test_import_rejects_zip_without_work_database_without_replacing_target(tmp_p
 
     from backend.package_transfer import import_package
 
-    with pytest.raises(Exception, match="缺少 work.sqlite3"):
+    with pytest.raises(PackageError, match="缺少 work.sqlite3"):
         import_package(package, artifact.read_bytes())
     assert (package / "work.sqlite3").read_bytes() == original
 
@@ -207,6 +435,6 @@ def test_import_rejects_zip_path_traversal_without_writing_outside_package(tmp_p
 
     from backend.package_transfer import import_package
 
-    with pytest.raises(Exception, match="导入产物包含非法路径"):
+    with pytest.raises(PackageError, match="导入产物包含非法路径"):
         import_package(package, artifact.read_bytes())
     assert not outside.exists()

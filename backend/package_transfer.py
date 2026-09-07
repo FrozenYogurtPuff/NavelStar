@@ -1,4 +1,10 @@
-"""Export and import helpers for complete ``.navelstar`` packages."""
+"""Export and import helpers for complete ``.navelstar`` packages.
+
+Import validates the staged archive before moving the old package aside as a
+filesystem backup. The validated portable assets become the new live package;
+the old package's settings file is copied forward, while history and derived
+files remain with the backup or are rebuilt respectively.
+"""
 
 from __future__ import annotations
 
@@ -8,6 +14,7 @@ import sqlite3
 import tempfile
 import zipfile
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from shutil import copyfileobj
 from typing import Any
@@ -120,38 +127,14 @@ def _portable_import_files(contents: Path) -> dict[str, Path]:
     return files
 
 
-def _replace_portable_files(root: Path, incoming: dict[str, Path]) -> None:
-    existing: dict[str, bytes] = {}
-    desired = set(incoming)
-    for relative in set(_SQLITE_ASSETS) | {
-        path.relative_to(root).as_posix()
-        for path in (root / "history").glob("*.sqlite3")
-    }:
-        candidate = root / relative
-        if candidate.is_file():
-            existing[relative] = candidate.read_bytes()
-
-    changed: list[str] = []
-    try:
-        for relative, source in incoming.items():
-            destination = root / relative
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            os.replace(source, destination)
-            changed.append(relative)
-            for suffix in ("-wal", "-shm"):
-                sidecar = Path(f"{destination}{suffix}")
-                sidecar.unlink(missing_ok=True)
-
-        for relative in set(existing) - desired:
-            (root / relative).unlink(missing_ok=True)
-    except OSError as exc:
-        for relative in changed:
-            (root / relative).unlink(missing_ok=True)
-        for relative, data in existing.items():
-            destination = root / relative
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_bytes(data)
-        raise PackageError("导入产物覆盖失败") from exc
+def _backup_path(root: Path) -> Path:
+    stamp = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S")
+    candidate = root.with_name(f"{root.name}_backup-{stamp}")
+    suffix = 2
+    while candidate.exists():
+        candidate = root.with_name(f"{root.name}_backup-{stamp}-{suffix}")
+        suffix += 1
+    return candidate
 
 
 def import_package(
@@ -160,9 +143,16 @@ def import_package(
     *,
     before_import_hook: Callable[[str | Path], dict[str, Any]] = before_import,
 ) -> dict[str, Any]:
-    """Record ``before_import`` first, then validate and replace portable assets."""
+    """Save the old package, then replace it with the validated imported package.
+
+    The before-import snapshot is created before staging validation so it travels
+    with the old package into its filesystem backup. The live package is rebuilt
+    from portable assets only; settings are the one package-local file copied
+    forward, while derived data remains solely in the backup.
+    """
     root = package_db_path(package).parent
     before_import_hook(package)
+    backup: Path | None = None
     try:
         with tempfile.TemporaryDirectory(prefix="navelstar-import-") as staging_name:
             staging = Path(staging_name)
@@ -171,10 +161,26 @@ def import_package(
             contents = staging / "contents"
             _extract_zip_safely(artifact, contents)
             _validate_import_staging(contents)
-            _replace_portable_files(root, _portable_import_files(contents))
-            derived = root / "derived"
-            if derived.is_dir():
-                shutil.rmtree(derived)
+            incoming = _portable_import_files(contents)
+            backup = _backup_path(root)
+            os.rename(root, backup)
+            try:
+                root.mkdir()
+                for relative, source in incoming.items():
+                    destination = root / relative
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    # The staging directory may be on another filesystem; move
+                    # falls back to copy-and-remove where os.replace would fail.
+                    shutil.move(str(source), str(destination))
+                old_settings = backup / "settings.json"
+                if old_settings.is_file():
+                    shutil.copy2(old_settings, root / "settings.json")
+            except BaseException:
+                if root.exists():
+                    shutil.rmtree(root)
+                os.rename(backup, root)
+                backup = None
+                raise
             return {"imported": True}
     except PackageError:
         raise
