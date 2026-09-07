@@ -27,38 +27,60 @@ const exported = (filename: string): Fetched<PackageArtifact> => ({
 
 const imported: Fetched<PackageImported> = { ok: true, value: { imported: true } };
 
-describe("导入前那句安全网", () => {
+/** 旧包那条自动存档点在历史版本列表里显示成的那个名字——现在它不在列表里了。 */
+const beforeImportRow = versionTitle({
+  id: "v1",
+  createdAt: "2026-09-05T02:00:00Z",
+  label: "",
+  packageTitle: "巡夜录",
+  source: "before-import",
+});
+
+describe("导入之前那句「旧的那部去哪儿了」", () => {
   /**
    * **这一条是这个文件里最要紧的一条。**
    *
-   * 作者读到「历史版本里那条『导入前』」之后，真的会去列表里找那一行。那一行的字
-   * 是 `versions.ts` 出的，这句话的字是 `transfer.ts` 出的——如果两边各写各的，改
-   * 掉其中一处，界面上就出现了一句指着不存在的东西的话，而且**两边单独看都是对的**。
-   * 所以这里不写死「导入前」三个字，而是问 `versionTitle` 要。
+   * 它守的是一句**曾经骗过人的话**。旧版这里写的是「导入之前会自动存一个可以回去的
+   * 点：历史版本里那条『导入前』」——作者读完真的会去列表里找那一行，而按作者这次的
+   * 裁决，那一行跟着旧包整个进了备份目录，列表里一条都不剩。
+   *
+   * 所以这一条同时问正反两面：新句子说没说清备份在文件夹里的哪儿（正），以及旧那句
+   * 有没有被谁悄悄挪回来（反）。**反的那半是这一条真正的价值**：正的那半只要有人重
+   * 写句子就会跟着改，反的那半是唯一一道拦着旧承诺回来的闸。
+   *
+   * 反面认的是「「导入前」」那个带角括号的名字，而且从 `versionTitle` 问来、不写死：
+   * 理由和旧版一样——两边各写各的，改了一处，屏幕上就出现一句指着不存在的东西的话，
+   * 而两边单独看都是对的。
    */
-  it("认的那个名字，就是历史版本列表里真的会显示的那一个", () => {
-    const shownInTheList = versionTitle({
-      id: "v1",
-      createdAt: "2026-09-05T02:00:00Z",
-      label: "",
-      packageTitle: "巡夜录",
-      source: "before-import",
-    });
+  it("说的是备份留在文件夹里，不是历史版本里那条「导入前」", () => {
+    expect(IMPORT_SAFETY_NET).toContain("备份");
+    expect(IMPORT_SAFETY_NET).toContain("同一个文件夹");
+    // 「_backup」这几个字是作者去文件夹里认那个目录的唯一凭据，得写出来给他看。
+    // 这里**故意写死**，不去问 `transfer.ts` 那个常量要：这一行钉的是它和后端
+    // `_backup_path` 对不对得上，而后端那个名字前端 import 不到。
+    expect(IMPORT_SAFETY_NET).toContain("_backup");
 
-    expect(IMPORT_SAFETY_NET).toContain(shownInTheList);
-    // 而且要说清楚去哪儿找它。
-    expect(IMPORT_SAFETY_NET).toContain(HISTORY_TITLE);
+    expect(IMPORT_SAFETY_NET).not.toContain(`「${beforeImportRow}」`);
+    expect(IMPORT_SAFETY_NET).not.toContain("可以回去的点");
   });
 
-  it("说的是导入之前就会存下来，不是导入之后", () => {
+  it("说清导入之后历史版本列表里就全是新包的了", () => {
+    expect(IMPORT_SAFETY_NET).toContain(HISTORY_TITLE);
+    expect(IMPORT_SAFETY_NET).toContain("导入之后");
+    expect(IMPORT_SAFETY_NET).toContain("新包");
+  });
+
+  it("说的是导入之前就留下备份，不是导入之后", () => {
     expect(IMPORT_SAFETY_NET).toContain("导入之前");
   });
 });
 
 describe("覆盖警告", () => {
-  it("说明白了会覆盖现在这部作品", () => {
+  it("说明白了会覆盖现在这部作品，历史版本也一起换", () => {
     expect(IMPORT_OVERWRITE_WARNING).toContain("覆盖");
     expect(IMPORT_OVERWRITE_WARNING).toContain("现在这部作品");
+    // 作者这次裁决的核心就在这半句：换掉的不只是正文和卡片，还有他自己攒的还原点。
+    expect(IMPORT_OVERWRITE_WARNING).toContain(HISTORY_TITLE);
   });
 });
 
@@ -118,10 +140,18 @@ describe("exportOutcomeMessage", () => {
 });
 
 describe("importOutcomeMessage", () => {
-  it("成功时告诉作者去哪儿撤销", () => {
+  /**
+   * 这一句是作者**已经按下去之后**才看到的，说错了他没有第二次机会——旧那句「可以
+   * 再撤销回去」是在他动完手之后骗他：那条路从这一刻起就不在应用里了。
+   */
+  it("成功时告诉作者旧的那部去哪儿找", () => {
     const message = importOutcomeMessage(imported);
-    expect(message).toContain(HISTORY_TITLE);
-    expect(message).toContain("可以再撤销回去");
+    expect(message).toContain("备份");
+    expect(message).toContain("同一个文件夹");
+    expect(message).toContain("_backup");
+
+    expect(message).not.toContain("可以再撤销回去");
+    expect(message).not.toContain(`「${beforeImportRow}」`);
   });
 
   /**
@@ -155,8 +185,9 @@ describe("importOutcomeMessage", () => {
   });
 
   /**
-   * 失败那句**不许**出现「作品一个字都没动」：`_replace_portable_files` 换到一半
-   * 出错时只是尽力把旧字节写回去，尽力不是保证，而这一层分不出是哪一种失败。
+   * 失败那句**不许**出现「作品一个字都没动」：后端把旧包整个目录改名挪走、再把新包
+   * 铺到原路径上，中途出错才回头把备份改名改回去——**而改回去这一步自己也是一次改
+   * 名，它自己也可能失败**，这一层分不出是哪一种失败。机制换了，规矩没换。
    */
   it("失败时不承诺作品没被动过", () => {
     const message = importOutcomeMessage(

@@ -322,8 +322,12 @@ describe("导入成功之后：屏幕上得是新包那一份", () => {
     expect(screen.queryByText(work.title)).not.toBeInTheDocument();
     expect(screen.queryByDisplayValue(work.concepts[0].title)).not.toBeInTheDocument();
 
-    // ④ 回执当场在作者眼前，而且只有一处（`getByRole` 找到两个就抛）。
-    expect(screen.getByRole("status")).toHaveTextContent("可以再撤销回去");
+    // ④ 回执当场在作者眼前，而且只有一处（`getByRole` 找到两个就抛）。认的是导入
+    //    成功那句里的字：旧的那部整个留成了一份备份。**这里不再认「可以再撤销回
+    //    去」**——那条路已经不在应用里了，句子钉在 `transfer.test.ts`。
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveTextContent("已经导入这个作品包");
+    expect(notice).toHaveTextContent("备份");
     // ⑤ 面板关掉了：同一句话不该同时挂在两个地方。
     expect(screen.queryByRole("dialog", { name: TRANSFER_TITLE })).not.toBeInTheDocument();
     // ⑥ 上面五条成立的前提：**没有重载**。真重载了，jsdom 里什么都不会发生，这一屏
@@ -332,7 +336,13 @@ describe("导入成功之后：屏幕上得是新包那一份", () => {
     expect(window.sessionStorage.getItem(RESTORE_NOTICE_KEY)).toBeNull();
   });
 
-  it("回执里那条撤销路是通的：一步就能打开历史版本", async () => {
+  /**
+   * 这一条问的是**那颗按钮通不通**，不是「撤销路通不通」。作者裁决之后，导入成功
+   * 之后的历史版本列表里全是新包的那一份，旧包连同它那条「导入前」整个进了同一层
+   * 的备份目录——横幅上这颗按钮通向的仍然是一个真实的、作者会想去的地方，但它已经
+   * 不是撤销这次导入的入口了。**回执里没有撤销路可通，所以名字里也不许再有。**
+   */
+  it("回执里那颗「打开历史版本」是通的：一步就能打开面板", async () => {
     stubTransfer();
     const panel = await openTransferPanel();
     const confirm = await reachTheConfirmation(panel);
@@ -341,7 +351,8 @@ describe("导入成功之后：屏幕上得是新包那一份", () => {
     const notice = await screen.findByRole("status");
     fireEvent.click(within(notice).getByRole("button", { name: "打开历史版本" }));
 
-    // 「导入前」那条自动存档点就在这个面板里，那是撤销这次导入的唯一去处。
+    // 打开的是面板本身。里面装着谁的历史（现在是新包的）由 `history` 那边管，这
+    // 一条只管这颗按钮没有指空。
     await waitFor(() =>
       expect(screen.getByRole("dialog", { name: "历史版本" })).toBeInTheDocument(),
     );
@@ -358,7 +369,9 @@ describe("导入成功之后：屏幕上得是新包那一份", () => {
     await waitFor(() => expect(reload).toHaveBeenCalled());
     const stashed = window.sessionStorage.getItem(RESTORE_NOTICE_KEY);
     expect(stashed).not.toBeNull();
-    expect(stashed ?? "").toContain("可以再撤销回去");
+    // 存下去的得是**导入成功那一句**，不是随便一句什么话——重载之后作者只剩它了。
+    expect(stashed ?? "").toContain("已经导入这个作品包");
+    expect(stashed ?? "").toContain("备份");
   });
 });
 
