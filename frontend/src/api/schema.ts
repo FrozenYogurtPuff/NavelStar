@@ -26,6 +26,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/search/semantic": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search Semantic */
+        get: operations["search_semantic_search_semantic_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/export/manuscript": {
         parameters: {
             query?: never;
@@ -77,6 +94,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/import/manuscript/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Manuscript */
+        post: operations["preview_manuscript_import_manuscript_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/import/manuscript": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import Manuscript Route */
+        post: operations["import_manuscript_route_import_manuscript_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings/model": {
         parameters: {
             query?: never;
@@ -111,6 +162,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/provider/profiles/{profile_id}/enabled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Provider Enabled */
+        put: operations["set_provider_enabled_settings_provider_profiles__profile_id__enabled_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings/provider/profiles/{profile_id}": {
         parameters: {
             query?: never;
@@ -127,23 +195,6 @@ export interface paths {
         head?: never;
         /** Rename Provider Profile */
         patch: operations["rename_provider_profile_settings_provider_profiles__profile_id__patch"];
-        trace?: never;
-    };
-    "/settings/provider/active": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Put Active Provider */
-        put: operations["put_active_provider_settings_provider_active_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
         trace?: never;
     };
     "/settings/provider/models": {
@@ -664,6 +715,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/chapters/{chapter_id}/delete-impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Chapter Delete Impact */
+        get: operations["get_chapter_delete_impact_chapters__chapter_id__delete_impact_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chapters/{chapter_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove Chapter */
+        delete: operations["remove_chapter_chapters__chapter_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/chapters/{chapter_id}/text": {
         parameters: {
             query?: never;
@@ -1030,11 +1115,6 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** ActiveProfileBody */
-        ActiveProfileBody: {
-            /** Activeprofile */
-            activeProfile: string;
-        };
         /** AgentRound */
         AgentRound: {
             /** Id */
@@ -1336,6 +1416,21 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** ChapterCascadeDeletionResponse */
+        ChapterCascadeDeletionResponse: {
+            /** Revision */
+            revision: number;
+            /** Deleted */
+            deleted: string[];
+            cleared: components["schemas"]["ChapterCleared"];
+        };
+        /** ChapterCleared */
+        ChapterCleared: {
+            /** Textrefs */
+            textRefs: string[];
+            /** Beats */
+            beats: string[];
+        };
         /** ChapterCreate */
         ChapterCreate: {
             /** Id */
@@ -1346,6 +1441,17 @@ export interface components {
             position: number;
             /** Title */
             title: string;
+        };
+        /** ChapterDeleteImpact */
+        ChapterDeleteImpact: {
+            /** Textrefs */
+            textRefs: number;
+            /** Plannodes */
+            planNodes: number;
+            /** Beats */
+            beats: number;
+            /** Threads */
+            threads: number;
         };
         /** Cleared */
         Cleared: {
@@ -1501,6 +1607,10 @@ export interface components {
         IndexRebuildResponse: {
             /** Chunks */
             chunks: number;
+            /** Reused */
+            reused: number;
+            /** Embedded */
+            embedded: number;
             /** Model */
             model: string;
             /** Profileid */
@@ -1528,6 +1638,15 @@ export interface components {
             mismatch: boolean;
             /** Reason */
             reason: string | null;
+        };
+        /** ManuscriptImportBody */
+        ManuscriptImportBody: {
+            /** Text */
+            text: string;
+            /** Overrides */
+            overrides?: {
+                [key: string]: "volume" | "chapter" | "prose";
+            };
         };
         /** MaskedApiKey */
         MaskedApiKey: {
@@ -1582,32 +1701,40 @@ export interface components {
             /** Body */
             body?: string | null;
         };
+        /** ModelOption */
+        ModelOption: {
+            /** Qualified */
+            qualified: string;
+            /** Providerid */
+            providerId: string;
+            /** Providername */
+            providerName: string;
+            /** Model */
+            model: string;
+        };
         /** ModelSettingsResponse */
         ModelSettingsResponse: {
-            /** Baseurl */
-            baseUrl: string;
-            apiKey: components["schemas"]["MaskedApiKey"];
-            /** Enabledmodels */
-            enabledModels: string[];
             /** Model */
             model: string | null;
             /** Embeddingmodel */
             embeddingModel: string | null;
             /** Reasoningeffort */
             reasoningEffort: string | null;
-            /** Availablemodels */
-            availableModels: string[];
             /** Configpath */
             configPath: string;
             /** Profiles */
             profiles?: components["schemas"]["ProviderProfileView"][];
-            /** Activeprofile */
-            activeProfile?: string | null;
-            /**
-             * Activeprofilefallback
-             * @default false
-             */
-            activeProfileFallback: boolean;
+            /** Models */
+            models?: components["schemas"]["ModelOption"][];
+            modelStatus: components["schemas"]["ModelStatus"];
+            embeddingModelStatus: components["schemas"]["ModelStatus"];
+        };
+        /** ModelStatus */
+        ModelStatus: {
+            /** Usable */
+            usable: boolean;
+            /** Reason */
+            reason: string | null;
         };
         /** NarrativePoint */
         "NarrativePoint-Input": {
@@ -1682,10 +1809,13 @@ export interface components {
         ProfileDeletedResponse: {
             /** Saved */
             saved: boolean;
-            /** Activeprofile */
-            activeProfile?: string | null;
             /** Reason */
             reason?: string | null;
+        };
+        /** ProviderEnabledBody */
+        ProviderEnabledBody: {
+            /** Enabled */
+            enabled: boolean;
         };
         /** ProviderModelsResponse */
         ProviderModelsResponse: {
@@ -1716,6 +1846,8 @@ export interface components {
             availableModels: string[];
             /** Keyless */
             keyless: boolean;
+            /** Enabled */
+            enabled: boolean;
         };
         /** ProviderSettingsBody */
         ProviderSettingsBody: {
@@ -1726,7 +1858,7 @@ export interface components {
             /** Enabledmodels */
             enabledModels?: string[];
             /** Profileid */
-            profileId?: string | null;
+            profileId: string;
             /** Name */
             name?: string | null;
             /**
@@ -1838,6 +1970,42 @@ export interface components {
             truncated: boolean;
             /** Hits */
             hits: components["schemas"]["SearchHit"][];
+        };
+        /** SemanticSearchHit */
+        SemanticSearchHit: {
+            /** Kind */
+            kind: string;
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Path */
+            path: string;
+            /** Field */
+            field: string;
+            /** Timepointid */
+            timePointId: string | null;
+            /** Score */
+            score: number;
+            /** Excerpt */
+            excerpt: string;
+        };
+        /** SemanticSearchResults */
+        SemanticSearchResults: {
+            /** Query */
+            query: string;
+            /** Available */
+            available: boolean;
+            /** Calibrated */
+            calibrated: boolean;
+            /** Stale */
+            stale: boolean;
+            /** Reason */
+            reason: string | null;
+            /** Truncated */
+            truncated: boolean;
+            /** Hits */
+            hits: components["schemas"]["SemanticSearchHit"][];
         };
         /** SettingsSavedResponse */
         SettingsSavedResponse: {
@@ -1984,6 +2152,30 @@ export interface components {
             /** Description */
             description?: string | null;
         };
+        /** TxtImportResponse */
+        TxtImportResponse: {
+            /** Revision */
+            revision: number;
+            /** Volumes */
+            volumes: number;
+            /** Chapters */
+            chapters: number;
+        };
+        /** TxtPreviewResponse */
+        TxtPreviewResponse: {
+            /** Volumes */
+            volumes: {
+                [key: string]: unknown;
+            }[];
+            /** Chapters */
+            chapters: {
+                [key: string]: unknown;
+            }[];
+            /** Rejected */
+            rejected: {
+                [key: string]: unknown;
+            }[];
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -2090,6 +2282,39 @@ export interface operations {
             };
         };
     };
+    search_semantic_search_semantic_get: {
+        parameters: {
+            query?: {
+                q?: string;
+                limit?: number;
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SemanticSearchResults"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     export_current_manuscript_export_manuscript_get: {
         parameters: {
             query?: {
@@ -2183,6 +2408,74 @@ export interface operations {
             };
         };
     };
+    preview_manuscript_import_manuscript_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManuscriptImportBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TxtPreviewResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_manuscript_route_import_manuscript_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManuscriptImportBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TxtImportResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_model_settings_settings_model_get: {
         parameters: {
             query?: {
@@ -2224,6 +2517,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ProviderSettingsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsSavedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_provider_enabled_settings_provider_profiles__profile_id__enabled_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderEnabledBody"];
             };
         };
         responses: {
@@ -2290,39 +2618,6 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ProviderProfileRenameBody"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SettingsSavedResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    put_active_provider_settings_provider_active_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ActiveProfileBody"];
             };
         };
         responses: {
@@ -3530,6 +3825,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_chapter_delete_impact_chapters__chapter_id__delete_impact_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                chapter_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChapterDeleteImpact"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_chapter_chapters__chapter_id__delete: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                chapter_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChapterCascadeDeletionResponse"];
                 };
             };
             /** @description Validation Error */
