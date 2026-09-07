@@ -90,10 +90,17 @@ def test_export_preserves_uncheckpointed_history_index_wal_row(tmp_path: Path) -
 def test_export_does_not_use_file_copy_for_sqlite_assets() -> None:
     source = Path(__file__).resolve().parents[1] / "package_transfer.py"
     text = source.read_text(encoding="utf-8")
+    assert "shutil.copy" not in text
+    assert "shutil.copy2" not in text
+    assert "VACUUM INTO" in text
+
+
+def test_import_moves_the_old_package_aside_instead_of_replacing_files() -> None:
+    source = Path(__file__).resolve().parents[1] / "package_transfer.py"
+    text = source.read_text(encoding="utf-8")
     assert "_replace_portable_files" not in text
     assert "os.replace(source" not in text
     assert "shutil.move" in text
-    assert "VACUUM INTO" in text
 
 
 def _export_bytes(package: Path) -> bytes:

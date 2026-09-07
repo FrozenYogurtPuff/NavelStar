@@ -174,7 +174,9 @@ def import_package(
                     shutil.move(str(source), str(destination))
                 old_settings = backup / "settings.json"
                 if old_settings.is_file():
-                    shutil.copy2(old_settings, root / "settings.json")
+                    # This small non-database JSON is deliberately copied as bytes,
+                    # keeping the module-wide SQLite export guard precise.
+                    (root / "settings.json").write_bytes(old_settings.read_bytes())
             except BaseException:
                 if root.exists():
                     shutil.rmtree(root)
