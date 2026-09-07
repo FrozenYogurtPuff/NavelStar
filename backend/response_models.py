@@ -251,6 +251,8 @@ class ModelSettingsResponse(ResponseModel):
 
 class IndexRebuildResponse(ResponseModel):
     chunks: int
+    reused: int
+    embedded: int
     model: str
     profile_id: str
     indexed_revision: int

@@ -60,7 +60,7 @@ def test_rebuild_writes_derived_index_and_status(tmp_path: Path, monkeypatch) ->
     package = _package(tmp_path)
     _configure(tmp_path, package)
     result = asyncio.run(rebuild_index(package, _fake_embedder))
-    assert result == {"chunks": 7, "model": "embed-model", "profileId": "p1", "indexedRevision": 0}
+    assert result == {"chunks": 7, "reused": 0, "embedded": 7, "model": "embed-model", "profileId": "p1", "indexedRevision": 0}
     index = package / "derived" / "index.sqlite3"
     assert index.is_file()
     assert (package / "work.sqlite3").stat().st_size != 0
@@ -88,6 +88,76 @@ def test_status_keeps_stale_and_mismatch_independent(tmp_path: Path, monkeypatch
     status = index_status(package)
     assert status["stale"] is True
     assert status["mismatch"] is False
+
+
+def test_incremental_rebuild_reuses_unchanged_chunks_and_reembeds_changed_text(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = _package(tmp_path); _configure(tmp_path, package)
+    calls: list[list[str]] = []
+
+    async def recording(texts, model, profile):
+        calls.append(list(texts))
+        return await _fake_embedder(texts, model, profile)
+
+    first = asyncio.run(rebuild_index(package, recording))
+    with sqlite3.connect(package / "work.sqlite3") as conn:
+        conn.execute("UPDATE chapter SET text = ? WHERE id = ?", ("甲段\n同段\n\n修改后的乙段\n\n丙段", "c1"))
+        conn.execute("UPDATE work SET revision = 1")
+        conn.commit()
+    second = asyncio.run(rebuild_index(package, recording))
+    assert first["reused"] == 0 and first["embedded"] == first["chunks"]
+    assert second["reused"] == 6 and second["embedded"] == 1
+    assert second["reused"] + second["embedded"] == second["chunks"]
+    assert sum(len(batch) for batch in calls) == 8
+
+
+def test_incremental_rebuild_does_not_reuse_when_model_or_profile_changes(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = _package(tmp_path); _configure(tmp_path, package)
+    asyncio.run(rebuild_index(package, _fake_embedder))
+    config = tmp_path / "config" / "settings.json"
+    data = json.loads(config.read_text())
+    data["profiles"][0]["enabledModels"].append("other-model")
+    config.write_text(json.dumps(data), encoding="utf-8")
+    (package / "settings.json").write_text(
+        json.dumps({"version": 1, "agent": {}, "embedding": {"model": "other-model"}}),
+        encoding="utf-8",
+    )
+    embedded: list[str] = []
+
+    async def recording(texts, model, profile):
+        embedded.extend(texts)
+        return [[float((sum(map(ord, text)) + i) % 97) for i in range(8)] for text in texts]
+
+    result = asyncio.run(rebuild_index(package, recording))
+    assert result["reused"] == 0
+    assert result["embedded"] == result["chunks"]
+    assert len(embedded) == result["chunks"]
+
+
+def test_incremental_rebuild_does_not_reuse_changed_text_vector(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = _package(tmp_path); _configure(tmp_path, package)
+    embedded: list[str] = []
+
+    async def recording(texts, model, profile):
+        embedded.extend(texts)
+        return await _fake_embedder(texts, model, profile)
+
+    asyncio.run(rebuild_index(package, recording))
+    embedded.clear()
+    index = package / "derived" / "index.sqlite3"
+    changed_key = ("chapter", "c1", "text", None, "修改后的乙段")
+    with sqlite3.connect(package / "work.sqlite3") as conn:
+        conn.execute("UPDATE chapter SET text = ? WHERE id = ?", ("甲段\n同段\n\n修改后的乙段\n\n丙段", "c1")); conn.execute("UPDATE work SET revision = 1"); conn.commit()
+    asyncio.run(rebuild_index(package, recording))
+    assert embedded == ["修改后的乙段"]
+    with sqlite3.connect(index) as conn:
+        row = conn.execute("SELECT kind,object_id,field,time_point_id,text,vector FROM chunk WHERE text = ?", ("修改后的乙段",)).fetchone()
+    assert row is not None
+    assert row[:5] == changed_key
+    vector = asyncio.run(_fake_embedder(["修改后的乙段"], "embed-model", {"id": "p1"}))[0]
+    assert row[5] == __import__("array").array("f", vector).tobytes()
 
 
 def test_unconfigured_status_is_explicit(tmp_path: Path, monkeypatch) -> None:
@@ -122,6 +192,10 @@ def test_failed_rebuild_preserves_previous_index(tmp_path: Path, monkeypatch) ->
     asyncio.run(rebuild_index(package, _fake_embedder))
     index = package / "derived" / "index.sqlite3"
     before = index.read_bytes()
+    with sqlite3.connect(package / "work.sqlite3") as conn:
+        conn.execute("UPDATE chapter SET text = ? WHERE id = ?", ("发生变化的正文", "c1"))
+        conn.execute("UPDATE work SET revision = 1")
+        conn.commit()
 
     async def fail(*args):
         raise RuntimeError("provider timeout: original")
@@ -139,13 +213,13 @@ def test_rebuild_route_uses_injected_index_builder(tmp_path: Path, monkeypatch) 
 
     async def fake_rebuild(path):
         assert path == str(package)
-        return {"chunks": 6, "model": "embed-model", "profileId": "p1", "indexedRevision": 0}
+        return {"chunks": 6, "reused": 0, "embedded": 6, "model": "embed-model", "profileId": "p1", "indexedRevision": 0}
 
     monkeypatch.setattr(vector_index, "rebuild_index", fake_rebuild)
     with TestClient(create_app(package)) as client:
         response = client.post("/search/index/rebuild")
     assert response.status_code == 200
-    assert response.json() == {"chunks": 6, "model": "embed-model", "profileId": "p1", "indexedRevision": 0}
+    assert response.json() == {"chunks": 6, "reused": 0, "embedded": 6, "model": "embed-model", "profileId": "p1", "indexedRevision": 0}
 
 
 def test_embedding_settings_and_status_routes(tmp_path: Path, monkeypatch) -> None:

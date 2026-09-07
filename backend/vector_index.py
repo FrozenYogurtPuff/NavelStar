@@ -57,11 +57,6 @@ def _index_path(package: str | Path) -> Path:
     return derived / INDEX_FILENAME
 
 
-def _profile() -> dict[str, Any]:
-    profiles = user_settings().get("profiles")
-    return profiles[0] if isinstance(profiles, list) and profiles else {}
-
-
 def _chunks(work: Mapping[str, Any]) -> list[dict[str, Any]]:
     chunks: list[dict[str, Any]] = []
     ranks = point_ranks(work)
@@ -169,15 +164,45 @@ async def rebuild_index(package: str | Path, embedder: Embedder = embed_texts):
         raise ValueError(f"embedding model is not enabled: {model}")
     profile_id = str(profile.get("id", ""))
     chunks = _chunks(work)
-    texts = [str(chunk["text"]) for chunk in chunks]
+    target = _index_path(package)
+    reusable: dict[tuple[str, str, str, str | None, str], list[bytes]] = {}
+    if target.is_file():
+        try:
+            with sqlite3.connect(target) as old_conn:
+                meta = old_conn.execute("SELECT built_with_profile,built_with_model FROM index_meta").fetchone()
+                if meta == (profile_id, model):
+                    for row in old_conn.execute("SELECT kind,object_id,field,time_point_id,text,vector FROM chunk"):
+                        key = (*row[:4], row[4])
+                        reusable.setdefault(key, []).append(row[5])
+        except sqlite3.Error:
+            reusable = {}
+    vectors: list[Sequence[float]] = []
+    to_embed: list[dict[str, Any]] = []
+    reused_vectors: dict[int, bytes] = {}
+    for index, chunk in enumerate(chunks):
+        key = (chunk["kind"], chunk["object_id"], chunk["field"], chunk["time_point_id"], chunk["text"])
+        old = reusable.get(key)
+        if old:
+            reused_vectors[index] = old.pop(0)
+        else:
+            to_embed.append(chunk)
+    texts = [str(chunk["text"]) for chunk in to_embed]
     if texts:
         result = embedder(texts, model, profile)
-        vectors = await result if inspect.isawaitable(result) else result
+        embedded_vectors = await result if inspect.isawaitable(result) else result
     else:
-        vectors = []
-    if len(vectors) != len(chunks):
+        embedded_vectors = []
+    if len(embedded_vectors) != len(to_embed):
         raise ValueError("embedding provider returned an unexpected vector count")
-    target = _index_path(package)
+    embedded_iter = iter(embedded_vectors)
+    for index in range(len(chunks)):
+        vectors.append(next(embedded_iter) if index not in reused_vectors else [])
+    if reused_vectors:
+        import array
+        for index, value in reused_vectors.items():
+            decoded = array.array("f"); decoded.frombytes(value); vectors[index] = decoded
+    embedded_count = len(to_embed)
+    reused_count = len(reused_vectors)
     with tempfile.NamedTemporaryFile(dir=target.parent, prefix="index.", suffix=".tmp", delete=False) as temp:
         temp_path = Path(temp.name)
     try:
@@ -186,7 +211,7 @@ async def rebuild_index(package: str | Path, embedder: Embedder = embed_texts):
     except BaseException:
         temp_path.unlink(missing_ok=True)
         raise
-    return {"chunks": len(chunks), "model": model, "profileId": profile_id, "indexedRevision": int(work["revision"])}
+    return {"chunks": len(chunks), "reused": reused_count, "embedded": embedded_count, "model": model, "profileId": profile_id, "indexedRevision": int(work["revision"])}
 
 
 def index_status(package: str | Path) -> dict[str, Any]:
