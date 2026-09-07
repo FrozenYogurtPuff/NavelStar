@@ -8,9 +8,19 @@ import { useModelSettings } from "./store";
  *
  * 五件这里必须做对的事：
  *
- * - **列的是 `enabledModels`，不是 `availableModels`。** 后者是上一次从服务商拉
- *   回来的全部（可能上百个，也可能包含这本书根本用不了的），作者在设置里勾选过
- *   的那些才是他愿意在这本书上用的。列错一个，选中之后下一轮直接 503。
+ * - **列的是 `models`，也就是后端摊平的那张表；不是任何一档的 `availableModels`。**
+ *   `availableModels` 是上一次从服务商拉回来的全部（可能上百个，也可能包含这本书根本
+ *   用不了的），而 `models` 是**所有已启用档案**的 `enabledModels` 的并集——作者在设置
+ *   里勾选过、并且那一档现在还算数的那些，才是他愿意在这本书上用的。列错一个，选中
+ *   之后下一轮直接 503。
+ *
+ *   顺序也是后端定的（档案顺序 × 那一档的启用池顺序），**这一侧不排序、不分组、不去重**：
+ *   排一次就有了第二个顺序，而作者记的是他在设置面板里看见的那个。
+ * - **发出去的是 `qualified`，屏幕上写的是 `providerName · model`。** 两个字段后端都分
+ *   好了送到这里，**不许在这儿切那个字符串**：模型名自己就带冒号（作者本机的
+ *   `qwen3-embedding:0.6b`），`split(":")` 取出来的「模型名」是 `qwen3-embedding`，
+ *   屏幕上从此少半截。拿 `providerName` 拼一个 id 出来也不行——档案随时会改名，而改名
+ *   会让**每一本书里选的模型**一起失效。
  * - **那份启用池来自 `store.ts` 那一份共用的设置，不是自己 fetch 一遍。** 这里原
  *   本是 `useEffect(…, [])`：只在挂载时读一次，之后再不读第二次。作者在设置面板
  *   里勾上一个新模型并保存，这个下拉里没有它，得整页刷新才认——那是作者报的 bug。
@@ -19,9 +29,15 @@ import { useModelSettings } from "./store";
  *   只发 effort 会把模型一起清成 `null`。
  * - **「不指定」发 `null`，不发 `"none"`。** 后端两者都收，但含义不同：`null` 是
  *   「别传 reasoning_effort」，`"none"` 是「传一个叫 none 的档位」。
- * - **落库的模型不在启用池里时，不替作者换一个。** 那种「顺手挑一个能用的」会让
+ * - **落库的模型现在用不了时，不替作者换一个。** 那种「顺手挑一个能用的」会让
  *   这本书在作者毫不知情的情况下换掉模型，而他下一次打开只会发现风格变了却找不到
- *   原因。照实列出来并标明本机没启用，换不换由他决定。
+ *   原因。照实列出来、把**后端那句话**贴在那一项上，换不换由他决定。
+ *
+ *   那句话**原样来自 `modelStatus.reason`，一个字不许在这儿写**。用不了有四种原因，
+ *   而只有后端分得清是哪一种：那一档停用了 / 那一档删掉了 / 模型在那一档里没勾 /
+ *   裸名在几个启用档案里都有、得重新选一次。四句话不一样，而且都点名是哪一档——
+ *   前端写死一句「模型不可用」，作者就得自己去猜是哪一条，而屏幕上还同时并存着两套
+ *   说法，哪一套对没有任何测试问得出来。
  */
 
 type Saving = { state: "idle" } | { state: "saving" } | { state: "failed"; detail: string };
@@ -49,9 +65,19 @@ export function AgentPicker() {
 
   const model = pending === null ? settings.model : pending.model;
   const effort = pending === null ? effortChoice(settings.reasoningEffort) : pending.reasoningEffort;
-  // 落库的那个不在启用池里也要出现在列表里——否则下拉会显示成空白，作者看不出
-  // 这本书当前钉在哪个模型上，一碰下拉就等于换掉了它。
-  const orphan = model !== null && !settings.enabledModels.includes(model) ? model : null;
+  /*
+    落库的那个不在 `models` 里也要出现在列表里——否则下拉会显示成空白，作者看不出
+    这本书当前钉在哪个模型上，一碰下拉就等于换掉了它。
+
+    比的是 `qualified`，**不是拿模型名去各档里翻一遍**：同一个模型名可以在两档里都有，
+    翻出来的「在」回答的是别的问题。
+
+    标签是**后端那一句**。`reason` 万一是空的（后端说用不了却没给理由），退到把存着的
+    那个字符串原样显示——那仍然是数据，不是这一侧编的一句话。
+  */
+  const orphan =
+    model !== null && !settings.models.some((one) => one.qualified === model) ? model : null;
+  const orphanLabel = settings.modelStatus.reason ?? orphan;
 
   const commit = async (next: Choice) => {
     // 先把界面切过去：这两个下拉是作者的直接操作，等一次往返再动会像是没点上。
@@ -91,14 +117,17 @@ export function AgentPicker() {
           className="max-w-[180px] rounded-lg border border-[#d8cfc4] bg-white px-2 py-1 text-[12px] text-[#3f3934]"
         >
           <option value="">未指定模型</option>
-          {settings.enabledModels.map((name) => (
-            <option key={name} value={name}>
-              {name}
+          {settings.models.map((one) => (
+            /*
+              `value` 是 `qualified`（发出去的就是它），屏幕上是两个后端分好的字段
+              拼出来的。**这两件事别换位置**：拿看得见的那几个字发出去，作者一给档案
+              改名，每一本书里选的模型就都指不着了。
+            */
+            <option key={one.qualified} value={one.qualified}>
+              {one.providerName} · {one.model}
             </option>
           ))}
-          {orphan !== null && (
-            <option value={orphan}>{orphan}（本机未启用）</option>
-          )}
+          {orphan !== null && <option value={orphan}>{orphanLabel}</option>}
         </select>
       </label>
       <label className="flex items-center gap-1.5">

@@ -17,14 +17,34 @@ import { focusables } from "./focusTrap";
  * 而不是模拟一串真实按键。顺序本身在 `focusTrap.test.ts` 里钉。
  */
 
+/** 一个档案，加上后端摊平出来的那张 `models` 表。这个文件问的是焦点，不是模型。 */
 const STORED = {
-  baseUrl: "https://api.example.com/v1",
-  apiKey: { configured: true, hint: "…cdef" },
-  enabledModels: ["gpt-4o-mini"],
-  availableModels: ["gpt-4o-mini", "gpt-4o"],
-  model: "gpt-4o-mini",
+  models: [
+    {
+      qualified: "profile-1:gpt-4o-mini",
+      profileId: "profile-1",
+      providerName: "OpenAI 正式",
+      model: "gpt-4o-mini",
+    },
+  ],
+  model: "profile-1:gpt-4o-mini",
+  modelStatus: { usable: true, reason: null },
+  embeddingModel: null,
+  embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
   reasoningEffort: "medium",
   configPath: "/Users/an/.config/navelstar/settings.json",
+  profiles: [
+    {
+      id: "profile-1",
+      name: "OpenAI 正式",
+      baseUrl: "https://api.example.com/v1",
+      apiKey: { configured: true, hint: "…cdef" },
+      enabledModels: ["gpt-4o-mini"],
+      availableModels: ["gpt-4o-mini", "gpt-4o"],
+      keyless: false,
+      enabled: true,
+    },
+  ],
 };
 
 function stubBackend(): void {

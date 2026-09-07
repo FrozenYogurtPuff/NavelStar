@@ -4,19 +4,18 @@ import {
   fetchProviderModels,
   renameProviderProfile,
   saveProvider,
-  switchProviderProfile,
+  setProviderProfileEnabled,
   type ModelSettings,
 } from "../api/settings";
 import { Glyph } from "../ui";
 import {
-  ACTIVE_PROFILE_FALLBACK_NOTE,
-  activeProfileOf,
   apiKeyForProvider,
   BLANK_PROFILE_NAME,
   KEY_NOT_NEEDED,
   keyPlaceholder,
   modelPool,
   newProfile,
+  NO_PROFILES_YET,
   OTHER_PROVIDER_KEY_NOTE,
   SAVED_NOTICE_MS,
   showsOtherProviderKeyNote,
@@ -63,14 +62,28 @@ export function ModelPanel() {
   const loadFailure = snapshot.state === "failed" ? snapshot.detail : null;
 
   /*
-    当前是哪一档。**按 id 找，找不到就是 null**——不在这一侧偷偷退到第一档，后端
-    已经退过一次并且用 `activeProfileFallback` 说了（合同 §1）。
+    **我现在编辑的是哪一档。纯前端状态：不发任何请求，不落盘，刷新页面可以丢。**
 
-    `keyless` 只从这里取。它是**落盘的档案属性**，不是一次渲染的临时勾选：切走再切
-    回来、关掉重开，读回来的还是它。所以这一侧从头到尾没有一份「我以为的 keyless」。
+    这不是从前那个 active 指针换了个名字——那个指针连同「当前那一档」这个概念一起
+    没了（档案改成各自启用，多档同时算数）。下面那些框（Base URL、key、勾选的模型）
+    总得作用在某一档上，这个状态回答的就只有这一句。
+
+    `null` 时退到 `profiles[0]`，**这一条要看清楚是什么**：不是「后端说第一档是当前
+    那一档」的假投影，是「作者还没点过任何一行，先给他一行编着」。那一行在屏幕上是
+    选中的、可点的，他点一下就换——和一个看着有值、值却是错的顶层字段完全是两件事。
   */
-  const active = load === null ? null : activeProfileOf(load.profiles, load.activeProfile);
-  const keyless = active?.keyless ?? false;
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const editing =
+    load === null
+      ? null
+      : (load.profiles.find((profile) => profile.id === editingId) ?? load.profiles[0] ?? null);
+
+  /*
+    `keyless` 只从编辑中那一档取。它是**落盘的档案属性**，不是一次渲染的临时勾选：
+    换走再换回来、关掉重开，读回来的还是它。所以这一侧从头到尾没有一份「我以为的
+    keyless」。
+  */
+  const keyless = editing?.keyless ?? false;
 
   const [baseUrl, setBaseUrl] = useState("");
   const [keyEdit, setKeyEdit] = useState<KeyEdit>(UNTOUCHED_KEY);
@@ -89,7 +102,7 @@ export function ModelPanel() {
     而那一档还在。这里一个定时器都没有。
   */
   const [profileFailure, setProfileFailure] = useState<string | null>(null);
-  /** 三条路都会发写请求。同一时间只许有一条在路上，否则两次删除会互相盖掉结果。 */
+  /** 这几条路都会发写请求。同一时间只许有一条在路上，否则两次删除会互相盖掉结果。 */
   const [switching, setSwitching] = useState(false);
 
   /*
@@ -104,21 +117,40 @@ export function ModelPanel() {
   const [draftName, setDraftName] = useState("");
 
   /*
-    每读回来一份新的，草稿就跟着它重来一遍。
+    每读回来一份新的、或者作者换去编辑另一档，草稿就跟着重来一遍。
 
     盯的是**对象身份**而不是内容：内容一样也得重来，因为「刚保存完」这一下 key 输
     入框必须回到「没碰过」——服务端本来就不回明文，这一侧也不留一份自己刚拿到的假
     装能显示。按内容比，作者敲的那把 key 末四位恰好和已存的一样时就不会重置，明文
     会留在框里。
+
+    **换档也要重来一遍。** 少这一句，作者点到另一档，框里还挂着上一档的 Base URL 和
+    勾选，他按保存就把 A 的配置写进了 B。
   */
-  const seeded = useRef<ModelSettings | null>(null);
+  const seeded = useRef<{ load: ModelSettings; profileId: string } | null>(null);
   useEffect(() => {
-    if (load === null || seeded.current === load) return;
-    seeded.current = load;
-    setBaseUrl(load.baseUrl);
-    setEnabled(load.enabledModels);
+    if (load === null || editing === null) return;
+    if (seeded.current?.load === load && seeded.current.profileId === editing.id) return;
+    const changedProfile = seeded.current !== null && seeded.current.profileId !== editing.id;
+    seeded.current = { load, profileId: editing.id };
+    setBaseUrl(editing.baseUrl);
+    setEnabled(editing.enabledModels);
     setKeyEdit(UNTOUCHED_KEY);
-  }, [load]);
+    /*
+      **只在换档时清，读回一份新设置时不清。** 拉回来的那张列表是**那一档的**——它是
+      拿那一档的地址和 key 探出来的，后端也是按档存的。留着它，作者换到 B 之后看见的
+      还是 A 的模型名，勾几个保存下去，B 的启用池里就有了它根本没有的模型。
+
+      保存之后重新读那一下不能清：作者刚拉完、勾完、按了保存，列表在这一下消失等于
+      让他再拉一次。
+    */
+    if (changedProfile) {
+      setFetched(null);
+      setAdded([]);
+      setManual("");
+      setFetching({ state: "idle" });
+    }
+  }, [load, editing]);
 
   /*
     「已保存。」的定时器。只有它有；失败那句一个定时器都不许沾。
@@ -139,7 +171,9 @@ export function ModelPanel() {
     refreshModelSettings();
   }, []);
 
-  const pool = modelPool(fetched ?? load?.availableModels ?? [], enabled, added);
+  // 候选来自**编辑中那一档**的 `availableModels`。顶层那一份没有了，也不该有：
+  // 它当年是从「当前那一档」投影出来的，多档同时启用之后那个投影根本没有对应物。
+  const pool = modelPool(fetched ?? editing?.availableModels ?? [], enabled, added);
 
   const toggle = (name: string) => {
     setEnabled((current) =>
@@ -157,12 +191,22 @@ export function ModelPanel() {
   };
 
   const pull = async () => {
+    if (editing === null) return;
     setFetching({ state: "loading" });
     setNotice(null);
     const result = await fetchProviderModels({
+      /*
+        **探哪一档，写明白。** 这条 POST 和保存共用一个请求体，后端会把探回来的列表
+        存进 `profileId` 那一档。缺省的那条回退（「当前那一档」）已经没有了，缺了直接
+        422；而在它还在的时候，漏发这一位的后果是最难查的一种——**探回来的模型列表被
+        存进了另一个档案**，屏幕上一切正常。
+      */
+      profileId: editing.id,
       baseUrl,
       // 换了地址、又没重填 key，这里发的是 `""`：别拿上一个服务商的密钥去连这一个。
-      apiKey: apiKeyForProvider(keyEdit, baseUrl, load?.baseUrl ?? null),
+      // 「存着的地址」是**编辑中那一档的**——拿 `profiles[0]` 或任何别档的地址来比，
+      // 作者改的是 B 的地址，比出来「没变」，于是 A 的 key 被原样发去连 B 家。
+      apiKey: apiKeyForProvider(keyEdit, baseUrl, editing.baseUrl),
       enabledModels: enabled,
       // **不是从 `apiKey` 推出来的。** `apiKey: null` 的意思是「没碰那个框」，
       // 「无需 key」是另一件事，只能由这一位单独说（合同 §8.1）。
@@ -177,21 +221,28 @@ export function ModelPanel() {
   };
 
   /*
-    切到另一档。
+    启用 / 停用一档。**这才是这个列表里唯一发请求的动作。**
 
-    **只发 id，不发任何一档的内容**（合同 §4）。切换成功之后重新读**共用的那一份**
-    ——右下角那个「这本书用哪个模型」订阅的就是它，新那一档的启用池在这一句之后立刻
-    出现在下拉里，不刷新页面。这里没有第二条通往选择器的路：不许在选择器那边补轮询、
-    补定时器、补 `focus` 重读，也不许拿 `key` 把它整个重挂一遍。
+    和「我现在编辑的是哪一档」是两件完全不同的事，界面上也是两个控件：点那一行 =
+    我在编辑它（纯前端，一个请求都不发）；扳那个开关 = 它算不算数（发这条 PUT）。
+    接到同一个处理函数上，作者只是想看看 B 里配了什么，B 就被启用了——或者更糟，
+    他点回 A 的时候把 B 停用了。
 
-    失败那一句来自 `PROFILE_SWITCH_FAILED`——这条路后端只回 `{saved:false}`，没有
-    `reason`（合同 §4 对 §5 的不对称）。
+    **只发 `{enabled}`，不发这一档的任何内容**：停用不是删除的温和版，`baseUrl`、
+    key、勾上的模型必须一字不差地留着（合同 §4）。这条路上尤其不许顺手清一次
+    `enabledModels`——那会把作者只是「先停一会儿」的一档清成空的，而启用回来时他看到
+    的是一档什么都没勾的配置。
+
+    成功之后重新读**共用的那一份**：右下角那个「这本书用哪个模型」订阅的就是它，
+    `models[]` 会跟着这一档的启用状态涨落，不刷新页面。这里没有第二条通往选择器的
+    路：不许在选择器那边补轮询、补定时器、补 `focus` 重读，也不许拿 `key` 把它整个
+    重挂一遍。
   */
-  const switchTo = async (profileId: string) => {
-    if (switching || profileId === load?.activeProfile) return;
+  const toggleEnabled = async (profileId: string, next: boolean) => {
+    if (switching) return;
     setSwitching(true);
     setProfileFailure(null);
-    const result = await switchProviderProfile(profileId);
+    const result = await setProviderProfileEnabled(profileId, next);
     if (result.ok) {
       await reloadModelSettings();
     } else {
@@ -207,8 +258,14 @@ export function ModelPanel() {
     （合同 §3）。id 和名字都在这一侧先算好，两者都要和现有的错开——两档同名时作者
     只能靠位置认，而按位置认正是这一版要拔掉的东西。
 
-    建完还要再切一次：PUT 只写那一档，**不动 active 指针**。少这一步，作者点了
-    「新建档案」之后屏幕上多出一行，而他编辑的还是原来那一档。
+    建完把编辑焦点挪过去：**那一步是纯前端的**（`setEditingId`），不再是从前那次
+    「再切一次」——active 指针没有了，也没有第二个请求。少这一句，作者点了「新建档案」
+    之后屏幕上多出一行，而他编辑的还是原来那一档，接着他填的地址和 key 全写进了旧的
+    那一档。
+
+    **新建那一档默认是启用的**：后端 `normalize_user_settings()` 给新档案的 `enabled`
+    就是 `True`。这一侧不补一次 `PUT .../enabled`——补了就是两处各说一次「新档案算不算
+    数」，改了一处另一处不知道。
   */
   const create = async () => {
     if (switching || load === null) return;
@@ -226,8 +283,7 @@ export function ModelPanel() {
       keyless: false,
     });
     if (result.ok) {
-      const switched = await switchProviderProfile(draft.id);
-      if (!switched.ok) setProfileFailure(switched.reason);
+      setEditingId(draft.id);
       await reloadModelSettings();
     } else {
       setProfileFailure(result.failure.detail);
@@ -238,9 +294,10 @@ export function ModelPanel() {
   /*
     删掉一档。
 
-    删的是当前那一档时，新的 active 是**后端挑的**（合同 §5：移到剩下的第一个），
-    这一侧不再自己挑一次——两处各挑一次，迟早挑出两个不一样的答案。所以这里只是
-    重新读一遍。
+    删的是正在编辑的那一档时，`editingId` 指向一个不在了的 id，`editing` 自己就退到
+    `profiles[0]`——**这里不补一句 `setEditingId(...)`**。补了就是在两个地方各挑一次
+    「接下来编辑谁」，迟早挑出两个不一样的答案；而那个退化本来就是「作者还没点过任何
+    一行」的同一条路。
 
     「至少要留一个档案」那条规则**不在这一侧复制**：按钮不按剩几档去禁用，失败时把
     后端那句话原样显示。复制一份，规则改了这边不知道，作者看到的是两个不一致的说法。
@@ -311,19 +368,23 @@ export function ModelPanel() {
     需要 key 的档案。
   */
   const save = async (keylessNow: boolean = keyless) => {
-    if (saving || switching) return;
+    if (saving || switching || editing === null) return;
     setSaving(true);
     stopDismissal();
     setNotice(null);
     setProfileFailure(null);
     const result = await saveProvider({
-      // 写**当前这一档**，按 id。缺省的话后端也写当前那一档，但那是它那一侧的默认；
-      // 这一侧手里已经有稳定 id 了，就别把「改哪一档」这件事交给一个默认值。
-      profileId: active?.id ?? null,
+      // 写**正在编辑的那一档**，按 id。这一位是必填的：后端那条「缺省就写当前那一档」
+      // 的回退连同 active 指针一起没了，缺了直接 422。
+      profileId: editing.id,
       baseUrl,
       // 同一条规则。存下来的那把 key 是和地址绑在一起的：地址换了还留着它，
       // 之后**每一次**对话都会拿着上一个服务商的密钥去连新的那个。
-      apiKey: apiKeyForProvider(keyEdit, baseUrl, load?.baseUrl ?? null),
+      //
+      // 「存着的地址」必须是**这一档的**。换成 `profiles[0].baseUrl`，作者编辑第二档、
+      // 把地址改成另一家，比出来「和第一档一样，没变」，于是这一档已存的那把 key 被
+      // 当成没换服务商原样留着——下一次对话就拿着它去连新的那一家。
+      apiKey: apiKeyForProvider(keyEdit, baseUrl, editing.baseUrl),
       enabledModels: enabled,
       /*
         **每一次保存都要把这一位原样带上。** 缺省或漏发一次，后端就会按 `false`
@@ -360,11 +421,15 @@ export function ModelPanel() {
       )}
 
       {/*
-        档案列表。**老响应里没有 `profiles` 时整段不出现**（解析成 `[]`）：与其画一个
-        空列表和一个「新建档案」按钮，让作者去点一个这台后端还不认识的路由，不如什么
-        都不说。界面可以少说，不能错说。
+        档案列表。**读到设置就出现，哪怕一档都没有。**
+
+        这里原来是「`profiles` 为空就整段不画」，理由是老后端不认识那几条路由，画出来
+        等于让作者去点一个会 404 的按钮。这一版必须改：`_profile_list()` 在**全新安装**
+        上就返回 `[]`（配置文件还不存在），而 `profileId` 现在是必填的——整段不画的话，
+        作者手里既没有「新建档案」可点，「保存」也永远发不出去，一个刚装好的作品打开
+        设置面板是条死路。所以空的时候画一句话加那颗按钮，而不是什么都不说。
       */}
-      {load !== null && load.profiles.length > 0 && (
+      {load !== null && (
         <div>
           <div className="mb-2 flex items-center justify-between gap-3">
             <span className="text-[13px] font-medium text-[#3f3934]">服务商档案</span>
@@ -386,33 +451,50 @@ export function ModelPanel() {
             </p>
           )}
 
+          {load.profiles.length === 0 && (
+            <p className="text-[13px] leading-5 text-[#a1968b]">{NO_PROFILES_YET}</p>
+          )}
+
           <ul aria-label="服务商档案" className="space-y-1">
             {load.profiles.map((profile) => (
               <li key={profile.id} className="rounded-lg px-2 py-1.5 hover:bg-[#f5f1eb]">
                 <div className="flex items-center gap-2">
+                  {/*
+                    **这一行上有两个控件，管的是两件事，谁也别接谁的处理函数。**
+
+                    开关 = 这一档算不算数（发 `PUT .../enabled`）。
+                    单选 = 我现在编辑的是哪一档（**一个请求都不发**）。
+
+                    合成一个的诱惑很大——「点一行就用它」看着更顺手。但那样作者想看一眼
+                    B 里配了什么，B 就被启用了；他再点回 A，B 又被停用。多档同时启用是
+                    这一版的全部意义，而「看一眼」不该有副作用。
+                  */}
+                  <input
+                    type="checkbox"
+                    checked={profile.enabled}
+                    onChange={(event) => void toggleEnabled(profile.id, event.target.checked)}
+                    disabled={switching}
+                    /* 和「改名」「删除」同一条规矩：名字进可及名，不做成一排都叫「启用」。 */
+                    aria-label={`启用档案「${profile.name}」`}
+                    className="shrink-0"
+                  />
                   <label className="flex min-w-0 flex-1 items-center gap-2 text-[13px] text-[#3f3934]">
                     <input
                       type="radio"
                       /*
-                        **一组单选，不是一排「切换」按钮。** 「当前用的是哪一档」是一个
-                        单选的事实，作者一眼要能看出来；一排长得一样的按钮只能靠位置认。
-                        切档不带草稿：换的是一整档配置，下面那些框跟着新的一档重来。
+                        **一组单选，不是一排「编辑」按钮。** 「我现在编辑的是哪一档」是
+                        一个单选的事实，作者一眼要能看出来；一排长得一样的按钮只能靠位置
+                        认。换一行不带草稿：下面那些框跟着新的一档重来（见上面 `seeded`）。
+
+                        **`disabled` 里没有 `switching`**：这一下不发请求，也就不会和在
+                        路上的那一条撞车。锁上反而是错的——一次失败的停用会把整个列表冻
+                        住，作者连换去看看别档都不行。
                       */
                       name="provider-profile"
-                      checked={profile.id === load.activeProfile}
-                      onChange={() => void switchTo(profile.id)}
-                      disabled={switching}
+                      checked={profile.id === editing?.id}
+                      onChange={() => setEditingId(profile.id)}
                     />
                     <span className="truncate">{profile.name}</span>
-                    {/*
-                      §6.2：后端说它是回退挑的，就在**那一行旁边**说出来。挂在面板顶上
-                      的一句话作者读不出是哪一档，而这件事的全部内容就是「哪一档」。
-                    */}
-                    {profile.id === load.activeProfile && load.activeProfileFallback && (
-                      <span role="status" className="shrink-0 text-[12px] leading-4 text-[#9a5a00]">
-                        {ACTIVE_PROFILE_FALLBACK_NOTE}
-                      </span>
-                    )}
                   </label>
                   {renaming !== profile.id && (
                     <button
@@ -511,7 +593,7 @@ export function ModelPanel() {
             「有没有配过」从这里看：配过就是一串圆点，没配过还是那句空态提示。
             圆点是**纯展示层**，个数写死，和真 key 的长度无关（`keyPlaceholder`）。
           */
-          placeholder={keyPlaceholder(load?.apiKey.configured ?? false, keyless)}
+          placeholder={keyPlaceholder(editing?.apiKey.configured ?? false, keyless)}
           /*
             勾了「无需 key」就填不进去。**不是把框藏起来**：藏掉之后作者看不出这一档
             为什么不用填，取消勾选时那一格又凭空冒出来。留在原地、锁上、并在
@@ -549,7 +631,7 @@ export function ModelPanel() {
           <input
             type="checkbox"
             checked={keyless}
-            disabled={saving || switching || active === null}
+            disabled={saving || switching || editing === null}
             onChange={(event) => void save(event.target.checked)}
           />
           {KEY_NOT_NEEDED}
@@ -562,8 +644,10 @@ export function ModelPanel() {
         {showsOtherProviderKeyNote(
           keyEdit,
           baseUrl,
-          load?.baseUrl ?? null,
-          load?.apiKey.configured ?? false,
+          // 比的是**编辑中那一档**存着的地址。拿 `profiles[0]` 去比，作者在第二档上换了
+          // 服务商，这句话不出现，而保存时那把 key 照样被清掉——他事后才发现。
+          editing?.baseUrl ?? null,
+          editing?.apiKey.configured ?? false,
         ) && (
           <p role="status" className="mt-2 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[13px] leading-5 text-[#9a5a00]">
             {OTHER_PROVIDER_KEY_NOTE}
@@ -577,7 +661,8 @@ export function ModelPanel() {
           <button
             type="button"
             onClick={() => void pull()}
-            disabled={fetching.state === "loading"}
+            /* 没有一档可探时按不动：这条 POST 的 `profileId` 是必填的，发出去只会 422。 */
+            disabled={fetching.state === "loading" || editing === null}
             className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#b5aca2]"
           >
             {fetching.state === "loading" ? "正在获取…" : "获取模型列表"}
@@ -653,7 +738,8 @@ export function ModelPanel() {
         <button
           type="button"
           onClick={() => void save()}
-          disabled={saving}
+          /* 同上：写哪一档是必填的。一档都没有时先去「新建档案」，那句话就在上面。 */
+          disabled={saving || editing === null}
           className="shrink-0 rounded-lg bg-[#172c2a] px-4 py-2 text-[13px] text-[#f6e7b0] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
         >
           保存

@@ -19,14 +19,41 @@ function json(status: number, body: unknown): Response {
 const AVAILABLE = ["gpt-4o", "gpt-4o-mini", "o3", "o4-mini", "gpt-4.1"];
 const ENABLED = ["gpt-4o-mini", "o3"];
 
+const PROFILE_ID = "profile-1";
+const PROVIDER = "OpenAI 正式";
+
+/** 限定名：发出去的就是这个。**这一侧永不去切它**——模型名自己也可以带冒号。 */
+const Q = (model: string) => `${PROFILE_ID}:${model}`;
+/** 屏幕上那几个字：后端已经把两个字段分好送来了。 */
+const SHOWN = (model: string) => `${PROVIDER} · ${model}`;
+
 const STORED = {
-  baseUrl: "https://api.example.com/v1",
-  apiKey: { configured: true, hint: "…cdef" },
-  enabledModels: ENABLED,
-  availableModels: AVAILABLE,
-  model: "gpt-4o-mini",
+  // 后端摊平的那张表：所有**已启用档案**的启用池，顺序由后端定。
+  models: ENABLED.map((model) => ({
+    qualified: Q(model),
+    profileId: PROFILE_ID,
+    providerName: PROVIDER,
+    model,
+  })),
+  model: Q("gpt-4o-mini"),
+  modelStatus: { usable: true, reason: null as string | null },
+  embeddingModel: null as string | null,
+  embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
   reasoningEffort: "medium",
   configPath: "/Users/an/.config/navelstar/settings.json",
+  profiles: [
+    {
+      id: PROFILE_ID,
+      name: PROVIDER,
+      baseUrl: "https://api.example.com/v1",
+      apiKey: { configured: true, hint: "…cdef" },
+      enabledModels: ENABLED,
+      // 上一次从服务商拉回来的全部。**这个下拉一个字都不许读它。**
+      availableModels: AVAILABLE,
+      keyless: false,
+      enabled: true,
+    },
+  ],
 };
 
 function stubBackend(overrides: Partial<typeof STORED> = {}, agent?: () => Response): Call[] {
@@ -60,9 +87,16 @@ async function renderPicker(overrides: Partial<typeof STORED> = {}, agent?: () =
   return calls;
 }
 
+/** 每一项**发出去的那个值**。 */
 function modelOptions(): string[] {
   const select = screen.getByLabelText("这本书用哪个模型") as HTMLSelectElement;
   return [...select.options].map((option) => option.value);
+}
+
+/** 每一项**屏幕上那几个字**。和上面那份分开看：两者不是同一件事。 */
+function modelLabels(): string[] {
+  const select = screen.getByLabelText("这本书用哪个模型") as HTMLSelectElement;
+  return [...select.options].map((option) => option.textContent ?? "");
 }
 
 describe("选择器列的是启用池", () => {
@@ -74,21 +108,61 @@ describe("选择器列的是启用池", () => {
     */
     await renderPicker();
 
-    expect(modelOptions()).toEqual(["", ...ENABLED]);
+    expect(modelOptions()).toEqual(["", ...ENABLED.map(Q)]);
+    // 逐项整串比，不是子串比：`gpt-4o` 是 `gpt-4o-mini` 的前缀，子串比会永远红。
     for (const name of AVAILABLE.filter((name) => !ENABLED.includes(name))) {
-      expect(modelOptions()).not.toContain(name);
+      expect(modelOptions()).not.toContain(Q(name));
+      expect(modelLabels()).not.toContain(SHOWN(name));
     }
   });
 
-  it("落库的模型不在启用池里时，照实列出来并标明——不替作者换一个", async () => {
-    // 「顺手挑一个能用的」会让这本书在作者毫不知情的情况下换掉模型，而他下一次打开
-    // 只会发现风格变了却找不到原因。
-    const calls = await renderPicker({ model: "local-llama" });
+  it("**发出去的是限定名，屏幕上写的是「档案名 · 模型名」**", async () => {
+    /*
+      两件事分开：`value` 是身份（档案改名了它也不变），标签是作者看的那几个字。
+      拿标签当身份发出去，作者一给档案改名，每一本书里选的模型就都指不着了；拿限定名
+      当标签画出来，屏幕上就是一串 `profile-1:` 前缀。
 
-    expect(screen.getByLabelText("这本书用哪个模型")).toHaveValue("local-llama");
-    expect(screen.getByText("local-llama（本机未启用）")).toBeInTheDocument();
+      **两个字段后端都送来了，这一侧不切那个字符串**：模型名自己就可以带冒号
+      （作者本机的 `qwen3-embedding:0.6b`），切一次屏幕上就少半截。
+    */
+    await renderPicker();
+
+    expect(modelLabels()).toEqual(["未指定模型", ...ENABLED.map(SHOWN)]);
+    expect(modelLabels().join("\n")).not.toContain(PROFILE_ID);
+    expect(modelOptions()).toEqual(["", ...ENABLED.map(Q)]);
+  });
+
+  it("落库的模型现在用不了时，标的是**后端那句话**——不替作者换一个", async () => {
+    /*
+      「顺手挑一个能用的」会让这本书在作者毫不知情的情况下换掉模型，而他下一次打开
+      只会发现风格变了却找不到原因。
+
+      那句话原样来自 `modelStatus.reason`：用不了有四种原因（那一档停用了 / 那一档
+      删掉了 / 模型在那一档里没勾 / 裸名在几个启用档案里都有），只有后端分得清是哪
+      一种，而且四句都点名是哪一档。改成前端写死一句「模型不可用」，这一条必须红。
+    */
+    const REASON = `模型“gpt-4o-mini”所在的档案“${PROVIDER}”已停用`;
+    const calls = await renderPicker({
+      models: [],
+      modelStatus: { usable: false, reason: REASON },
+    });
+
+    expect(screen.getByLabelText("这本书用哪个模型")).toHaveValue(Q("gpt-4o-mini"));
+    expect(screen.getByText(REASON)).toBeInTheDocument();
+    expect(screen.queryByText("模型不可用")).toBeNull();
     // 光是画出来，一个字都没往回写。
     expect(calls.filter((call) => call.url.endsWith("/settings/agent"))).toHaveLength(0);
+  });
+
+  it("后端说用不了却没给理由时，退到把存着的那个字符串原样显示", async () => {
+    // 仍然是数据，不是这一侧编的一句话。下拉显示成空白是最坏的那一种：作者看不出
+    // 这本书钉在哪个模型上，一碰下拉就等于换掉了它。
+    await renderPicker({
+      models: [],
+      modelStatus: { usable: false, reason: null },
+    });
+
+    expect(screen.getByText(Q("gpt-4o-mini"))).toBeInTheDocument();
   });
 });
 
@@ -129,7 +203,7 @@ describe("effort", () => {
   it.each([
     ["选了中档", { reasoningEffort: "medium" }],
     ["落库是 none", { reasoningEffort: "none" }],
-    ["用的是普通模型", { model: "gpt-4o" }],
+    ["选的是启用池里的另一个", { model: Q("o3") }],
     ["两个都还没选", { model: null, reasoningEffort: null }],
   ])("那句「只有推理模型认」的说明常驻：%s", async (_name, stored) => {
     await renderPicker(stored as Partial<typeof STORED>);
@@ -146,17 +220,17 @@ describe("一次 PUT 里两个字段都在", () => {
     fireEvent.change(screen.getByLabelText("思考深度"), { target: { value: "high" } });
 
     await waitFor(() =>
-      expect(lastAgentBody(calls)).toEqual({ model: "gpt-4o-mini", reasoningEffort: "high" }),
+      expect(lastAgentBody(calls)).toEqual({ model: Q("gpt-4o-mini"), reasoningEffort: "high" }),
     );
   });
 
   it("只换模型也会把当前 effort 一起发出去", async () => {
     const calls = await renderPicker();
 
-    fireEvent.change(screen.getByLabelText("这本书用哪个模型"), { target: { value: "o3" } });
+    fireEvent.change(screen.getByLabelText("这本书用哪个模型"), { target: { value: Q("o3") } });
 
     await waitFor(() =>
-      expect(lastAgentBody(calls)).toEqual({ model: "o3", reasoningEffort: "medium" }),
+      expect(lastAgentBody(calls)).toEqual({ model: Q("o3"), reasoningEffort: "medium" }),
     );
   });
 });
@@ -170,7 +244,7 @@ describe("换模型不动作品", () => {
     */
     const calls = await renderPicker();
 
-    fireEvent.change(screen.getByLabelText("这本书用哪个模型"), { target: { value: "o3" } });
+    fireEvent.change(screen.getByLabelText("这本书用哪个模型"), { target: { value: Q("o3") } });
     await waitFor(() => expect(lastAgentBody(calls)).not.toBeNull());
 
     expect(calls.map((call) => call.url).filter((url) => /\/work(\?|$)/.test(url))).toEqual([]);
@@ -181,9 +255,9 @@ describe("没存进去", () => {
   it("界面退回原来那个模型，别让作者以为已经换了", async () => {
     await renderPicker({}, () => json(500, { error: "boom", detail: "写不进去" }));
 
-    fireEvent.change(screen.getByLabelText("这本书用哪个模型"), { target: { value: "o3" } });
+    fireEvent.change(screen.getByLabelText("这本书用哪个模型"), { target: { value: Q("o3") } });
 
     await waitFor(() => expect(screen.getByText(/没能换/)).toBeInTheDocument());
-    expect(screen.getByLabelText("这本书用哪个模型")).toHaveValue("gpt-4o-mini");
+    expect(screen.getByLabelText("这本书用哪个模型")).toHaveValue(Q("gpt-4o-mini"));
   });
 });

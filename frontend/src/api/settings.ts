@@ -31,7 +31,7 @@ export const REASONING_EFFORTS: readonly ReasoningEffort[] = ["low", "medium", "
 
 /**
  * 一档服务商配置。**身份是 `id`，不是下标、不是 `name`、也不是 `baseUrl`**：
- * 同一个 `baseUrl` 下的两个账号必须能共存，而作者随时会改名。切换、保存、删除
+ * 同一个 `baseUrl` 下的两个账号必须能共存，而作者随时会改名。启用、保存、删除
  * 三条路发出去的都是这个 `id`（后端合同 §2 / §8.2）。
  */
 export type ProviderProfile = {
@@ -39,10 +39,18 @@ export type ProviderProfile = {
   /** 作者看到的档案名。改名不改变身份，也不改变 key 归谁。 */
   name: string;
   baseUrl: string;
-  /** 这一档自己的 key 状态。**永远不是明文**，和顶层那一份是同一种东西。 */
+  /** 这一档自己的 key 状态。**永远不是明文**。 */
   apiKey: MaskedApiKey;
   enabledModels: string[];
   availableModels: string[];
+  /**
+   * 这一档现在算不算数。**档案不再独占**：多档可以同时启用，`models[]` 是所有启用
+   * 档案的模型的并集。
+   *
+   * **停用不等于删除，也不清空这一档的任何东西**：`baseUrl`、key、勾选的模型原样
+   * 留着，启用回来还是那一份。这一位只回答「现在算不算数」。
+   */
+  enabled: boolean;
   /**
    * 落盘的「这个服务商不需要 key」。
    *
@@ -54,15 +62,56 @@ export type ProviderProfile = {
   keyless: boolean;
 };
 
+/**
+ * 一个可以选的模型。**显示用名字、传输用 id**，这条是硬的。
+ *
+ * 作者要过档案重命名：`providerName` 随时会变，拿它拼出来的字符串一改名就全失效，
+ * 而失效的是**每一本书里选的模型**。所以发出去的永远是 `qualified`。
+ *
+ * **不许在前端切这个字符串。** 模型名自己就带冒号（作者本机的 `qwen3-embedding:0.6b`），
+ * `split(":")` 取出来的「模型名」是 `qwen3-embedding`，屏幕上从此少半截。要档案名就
+ * 读 `providerName`，要模型名就读 `model`——两个字段后端都分好了给到这里。
+ */
+export type QualifiedModel = {
+  /** `<档案id>:<模型名>`。存进书里、发给后端的都是它。 */
+  qualified: string;
+  profileId: string;
+  /** 档案名，作者看得见的那个。**是显示用的，不是身份。** */
+  providerName: string;
+  /** 模型名本身，可能含 `:`。 */
+  model: string;
+};
+
+/**
+ * 「这个模型现在能不能用」，以及**后端那一句话**。
+ *
+ * 用不了有四种原因，而只有后端分得清是哪一种：档案停用了 / 档案删掉了 / 模型在那一档
+ * 里没勾 / 裸名歧义（两个启用档案都有这个名字）。四句话不一样，而且都点名是哪一档。
+ * **`reason` 原样显示，一个字不许改写，也不许在前端另写一句「模型不可用」**——两套说法
+ * 一旦并存，哪一套对没有任何测试问得出来（和 `hits` 的顺序是后端的同一条规矩）。
+ */
+export type ModelStatus = {
+  usable: boolean;
+  /** 用不了的那一句中文；能用时是 `null`。 */
+  reason: string | null;
+};
+
 export type ModelSettings = {
-  baseUrl: string;
-  apiKey: MaskedApiKey;
-  /** 本机启用池：设置里勾选启用的那些。右下选择器列的就是它（design 8.7 / Q2）。 */
-  enabledModels: string[];
-  /** 上一次从服务商拉回来的全部模型。**不是**选择器的数据源。 */
-  availableModels: string[];
-  /** 这本书选中的模型；跟书走。 */
+  /**
+   * 所有**已启用**档案的模型，摊平成一张表。**这是模型下拉唯一的数据源。**
+   *
+   * 顺序是后端定的（档案顺序 × 那一档的启用池顺序），**前端不许重排**：排一次就有了
+   * 第二个顺序，而作者记的是他在设置里看见的那个。
+   */
+  models: QualifiedModel[];
+  /** 这本书选中的模型，**限定名**；跟书走。用不了的时候后端也照实回原值，不回 `null`。 */
   model: string | null;
+  /** 这本书选的那个模型现在能不能用，以及为什么不能。 */
+  modelStatus: ModelStatus;
+  /** 这本书用哪个模型做嵌入，**限定名**；跟包走（`PUT /settings/embedding?package=`）。 */
+  embeddingModel: string | null;
+  /** 嵌入模型那一边的同一件事。 */
+  embeddingModelStatus: ModelStatus;
   /** 这本书的 effort；跟书走。落库的可能是界面不出的档位，见 `effortChoice()`。 */
   reasoningEffort: string | null;
   /**
@@ -76,24 +125,14 @@ export type ModelSettings = {
    */
   configPath: string | null;
   /**
-   * 所有服务商档案，每一档的 key 都已遮蔽。
+   * 所有服务商档案，每一档的 key 都已遮蔽。停用的也在里面——它要能被启用回来。
    *
-   * 顶层那几个字段（`baseUrl` / `apiKey` / `enabledModels` / `availableModels`）是
-   * **当前这一档的投影**，后端为了不让已有的 `AgentPicker` 一起改而留着的。两份说的
-   * 是同一件事，别拿一份去覆盖另一份。
+   * **没有「当前那一档」了。** 顶层曾经有一组从 active 档案投影出来的
+   * `baseUrl` / `apiKey` / `enabledModels` / `availableModels`，这一版连同 active 指针
+   * 一起删了：多档可以同时启用，那几个字段的语义已经死了。面板里「我现在编辑的是
+   * 哪一档」是纯前端状态，不在这份数据里，也不该在。
    */
   profiles: ProviderProfile[];
-  /** 当前档案的**稳定 ID**，不是下标。一档都没有时是 `null`。 */
-  activeProfile: string | null;
-  /**
-   * 磁盘上钉的那一档已经不在了，后端替作者退到了 `profiles[0]`。
-   *
-   * 界面照着渲染而不说出来，作者看到的是「当前档案 = 第一档」，和他记得的对不上，
-   * 他会以为是自己记错了。**界面可以少说，不能错说。**
-   *
-   * 老后端不回这个键 → 当成 `false`，不报错也不乱说。
-   */
-  activeProfileFallback: boolean;
 };
 
 export type SettingsLoad =
@@ -105,11 +144,16 @@ export type SettingsSave = { ok: true } | { ok: false; failure: WriteFailure };
 /** `PUT /settings/provider` 与 `POST /settings/provider/models` 共用的请求体。 */
 export type ProviderBody = {
   /**
-   * 写哪一档。有值且那个 ID 还不存在 = **新建**那一档；缺省/`null` = 写当前那一档，
-   * 不新建（后端合同 §3）。**不许拿数组下标当它用**：删掉一档之后下标全部左移，
-   * 作者以为在改 B，实际改的是 C，而 C 的 key 就这么被覆盖掉了。
+   * 写哪一档。**必填**：那个 ID 还不存在时 = **新建**那一档（后端合同 §3）。
+   *
+   * 曾经可以缺省，后端会回退到「当前那一档」——那个回退连同 active 指针一起没了，
+   * 缺了现在直接 422。这是故意的：回退的后果是最难查的一种，**探测回来的模型列表
+   * 被存进了另一个档案**，而屏幕上一切正常。
+   *
+   * **不许拿数组下标当它用**：删掉一档之后下标全部左移，作者以为在改 B，实际改的是
+   * C，而 C 的 key 就这么被覆盖掉了。
    */
-  profileId?: string | null;
+  profileId: string;
   /** 有值时更新档案名；新建时没给就用后端的默认名。 */
   name?: string | null;
   baseUrl: string;
@@ -176,13 +220,68 @@ function isMaskedKey(value: unknown): value is { configured: boolean; hint?: str
 /**
  * 「可以是布尔、也可以没有」的字段。
  *
- * 只用在 `keyless` 和 `activeProfileFallback` 这两个**后端加上去的**布尔上：老一点
- * 的后端不回它们，那时的答案是 `false`，不是「响应畸形」。两者的 `false` 都恰好是
- * 保守的那一侧——「需要 key」和「没有发生过回退」，猜错了也不会替作者说出一句更强
- * 的话。
+ * 只用在 `keyless` 这一个**后端后加上去的**布尔上：老一点的后端不回它，那时的答案是
+ * `false`，不是「响应畸形」。而 `false` 恰好是保守的那一侧——「需要 key」，猜错了也
+ * 不会替作者说出一句更强的话。
+ *
+ * **`enabled` 不走这一条。** 它没有保守的那一侧：猜 `true` 是把作者停用掉的档案说成
+ * 在用，猜 `false` 是把他正在用的几档说成全停了。两个方向都是错说，所以缺了就拒绝。
  */
 function isNullableBoolean(value: unknown): value is boolean | null | undefined {
   return value === undefined || value === null || typeof value === "boolean";
+}
+
+/**
+ * `{usable: boolean, reason: string | null}`。**畸形就拒绝整份设置。**
+ *
+ * 不给它一个默认值：`usable: true` 会把一个用不了的模型画成正常的，`usable: false`
+ * 配一个空 `reason` 又逼着界面自己编一句——而「不许编那一句」正是这个字段存在的理由。
+ */
+function parseStatus(value: unknown): ModelStatus | null {
+  const held = record(value);
+  if (held === null) return null;
+  if (typeof held.usable !== "boolean") return null;
+  if (!isNullableString(held.reason)) return null;
+  return { usable: held.usable, reason: nullable(held.reason) };
+}
+
+/**
+ * 扁平表里的一条。**四个字段都得在**，一个都不能凑：`qualified` 少了就没法发，
+ * `providerName` / `model` 少了界面就只剩下 `qualified` 可显示，而那正是「显示用名字」
+ * 要避开的那个字符串。
+ */
+function parseQualifiedModel(value: unknown): QualifiedModel | null {
+  const held = record(value);
+  if (held === null) return null;
+  if (typeof held.qualified !== "string" || held.qualified === "") return null;
+  if (typeof held.profileId !== "string") return null;
+  if (typeof held.providerName !== "string") return null;
+  if (typeof held.model !== "string") return null;
+  return {
+    qualified: held.qualified,
+    profileId: held.profileId,
+    providerName: held.providerName,
+    model: held.model,
+  };
+}
+
+/**
+ * 扁平表。**缺席也是畸形**，和 `profiles` 那一条不一样。
+ *
+ * `profiles` 缺席可以当空列表，因为老后端本来就没有那一段。这张表不行：它是模型下拉
+ * 唯一的数据源，认不出来就当空列表的话，界面会照着说一句「还没有可用的模型，先在上面
+ * 启用一个档案并勾上模型」——那是一句**关于作者的配置的假话**，而他磁盘上那几档连同
+ * 勾好的模型都还在。宁可具名拒绝。
+ */
+function parseModels(value: unknown): QualifiedModel[] | null {
+  if (!Array.isArray(value)) return null;
+  const models: QualifiedModel[] = [];
+  for (const item of value) {
+    const one = parseQualifiedModel(item);
+    if (one === null) return null;
+    models.push(one);
+  }
+  return models;
 }
 
 /**
@@ -203,6 +302,8 @@ function parseProfile(value: unknown): ProviderProfile | null {
   if (!isStringArray(held.enabledModels)) return null;
   if (!isStringArray(held.availableModels)) return null;
   if (!isNullableBoolean(held.keyless)) return null;
+  // `enabled` 没有保守的默认值，见 `isNullableBoolean` 上面那一段。
+  if (typeof held.enabled !== "boolean") return null;
   return {
     id: held.id,
     name: held.name,
@@ -211,6 +312,7 @@ function parseProfile(value: unknown): ProviderProfile | null {
     enabledModels: held.enabledModels,
     availableModels: held.availableModels,
     keyless: held.keyless === true,
+    enabled: held.enabled,
   };
 }
 
@@ -248,29 +350,28 @@ function parseProfiles(value: unknown): ProviderProfile[] | null {
 function parseModelSettings(payload: unknown): ModelSettings | null {
   const held = record(payload);
   if (held === null) return null;
-  if (typeof held.baseUrl !== "string") return null;
-  if (!isMaskedKey(held.apiKey)) return null;
-  if (!isStringArray(held.enabledModels)) return null;
-  if (!isStringArray(held.availableModels)) return null;
   if (!isNullableString(held.model)) return null;
+  if (!isNullableString(held.embeddingModel)) return null;
   if (!isNullableString(held.reasoningEffort)) return null;
   if (!isNullableString(held.configPath)) return null;
-  if (!isNullableString(held.activeProfile)) return null;
-  if (!isNullableBoolean(held.activeProfileFallback)) return null;
+  const models = parseModels(held.models);
+  if (models === null) return null;
+  const modelStatus = parseStatus(held.modelStatus);
+  if (modelStatus === null) return null;
+  const embeddingModelStatus = parseStatus(held.embeddingModelStatus);
+  if (embeddingModelStatus === null) return null;
   const profiles = parseProfiles(held.profiles);
   if (profiles === null) return null;
   return {
-    baseUrl: held.baseUrl,
-    apiKey: { configured: held.apiKey.configured, hint: nullable(held.apiKey.hint) },
-    enabledModels: held.enabledModels,
-    availableModels: held.availableModels,
+    models,
     model: nullable(held.model),
+    modelStatus,
+    embeddingModel: nullable(held.embeddingModel),
+    embeddingModelStatus,
     reasoningEffort: nullable(held.reasoningEffort),
     // 后端还没有这个键时是 `undefined` → `null`，面板据此退到不写路径那句话。
     configPath: nullable(held.configPath),
     profiles,
-    activeProfile: nullable(held.activeProfile),
-    activeProfileFallback: held.activeProfileFallback === true,
   };
 }
 
@@ -298,16 +399,18 @@ export async function saveProvider(body: ProviderBody): Promise<SettingsSave> {
 }
 
 /**
- * 切换 / 删除失败时给作者看的那一句。
+ * 启用 / 删除失败时给作者看的那一句。
  *
  * **两条路的失败形状不一样，这是后端合同里的一处不对称**（§4 对 §5）：删除失败带
- * `reason`（「至少要留一个档案」「找不到这个档案」），切换失败**只有** `{saved: false}`。
- * 所以切换这一边前端必须自己有一句话——写一个假设两边形状相同的错误处理，作者会
- * 在切换失败时看到一句 `undefined`，或者干脆什么都看不到。
+ * `reason`（「至少要留一个档案」「找不到这个档案」），启用/停用失败要么是 404
+ * `detail: "profile not found"`（不是给人看的字），要么只有 `{saved: false}`。所以
+ * 这一边前端必须自己有话——写一个假设两边形状相同的错误处理，作者会在失败时看到
+ * 一句 `undefined`，或者干脆什么都看不到。
  *
  * 删除那一边仍然优先用服务端那句：四种人话已经在后端分好了，这一侧不再编一套。
  */
-export const PROFILE_SWITCH_FAILED = "没能切换到这个档案——它可能刚被删掉了。";
+export const PROFILE_ENABLE_FAILED = "没能改这个档案的启用状态。";
+export const PROFILE_ENABLE_MISSING = "这个档案已经不在了——它可能刚在别处被删掉。";
 export const PROFILE_DELETE_FAILED = "没能删掉这个档案。";
 
 /**
@@ -320,26 +423,38 @@ export const PROFILE_DELETE_FAILED = "没能删掉这个档案。";
 export const PROFILE_RENAME_FAILED = "没能给这个档案改名。";
 export const PROFILE_RENAME_MISSING = "这个档案已经不在了——它可能刚在别处被删掉。";
 
-/** 切换只写 active 指针，不动任何一档的内容。 */
-export type ProfileSwitch = { ok: true } | { ok: false; reason: string };
+/** 启用/停用只写那一位，不动那一档的任何内容。 */
+export type ProfileEnable = { ok: true } | { ok: false; reason: string };
 
-export async function switchProviderProfile(profileId: string): Promise<ProfileSwitch> {
-  const answered = await request("/settings/provider/active", "PUT", {
-    activeProfile: profileId,
-  });
-  if (!answered.ok) return { ok: false, reason: answered.failure.detail };
+/**
+ * 启用或停用一档。**只发 `{enabled}`，不发这一档的任何内容。**
+ *
+ * 停用不是删除的温和版：`baseUrl`、key、勾选的模型必须一字不差地留着，启用回来还是
+ * 那一份。所以这条路**不许顺手捎一次 `PUT /settings/provider`**——那是整写，一次
+ * 「停用」就会把作者屏幕上还没保存的草稿落盘，或者把那一档的启用池清成空的。
+ */
+export async function setProviderProfileEnabled(
+  profileId: string,
+  enabled: boolean,
+): Promise<ProfileEnable> {
+  const path = `/settings/provider/profiles/${encodeURIComponent(profileId)}/enabled`;
+  const answered = await request(path, "PUT", { enabled });
+  if (!answered.ok) {
+    const missing = answered.failure.kind === "http_404";
+    return { ok: false, reason: missing ? PROFILE_ENABLE_MISSING : answered.failure.detail };
+  }
   return record(answered.payload)?.saved === true
     ? { ok: true }
-    : { ok: false, reason: PROFILE_SWITCH_FAILED };
+    : { ok: false, reason: PROFILE_ENABLE_FAILED };
 }
 
 /**
- * 删掉一档。成功时**带回新的当前档案 ID**——删的是当前那一档时，指针会移到剩下的
- * 第一个（后端合同 §5）。这一步不是前端挑的，别自己再挑一次。
+ * 删掉一档。
+ *
+ * 成功时**什么都不带回来**：没有 active 指针要移了。失败那一句优先用后端的
+ * （「至少要留一个档案」「找不到这个档案」），那两条规则不在这一侧复制一份。
  */
-export type ProfileDelete =
-  | { ok: true; activeProfile: string | null }
-  | { ok: false; reason: string };
+export type ProfileDelete = { ok: true } | { ok: false; reason: string };
 
 export async function deleteProviderProfile(profileId: string): Promise<ProfileDelete> {
   const answered = await request(
@@ -348,10 +463,9 @@ export async function deleteProviderProfile(profileId: string): Promise<ProfileD
   );
   if (!answered.ok) return { ok: false, reason: answered.failure.detail };
   const held = record(answered.payload);
-  if (held?.saved !== true) {
-    return { ok: false, reason: stringOrNull(held?.reason) ?? PROFILE_DELETE_FAILED };
-  }
-  return { ok: true, activeProfile: stringOrNull(held.activeProfile) };
+  return held?.saved === true
+    ? { ok: true }
+    : { ok: false, reason: stringOrNull(held?.reason) ?? PROFILE_DELETE_FAILED };
 }
 
 /** 改名只写 `name`，和切换一样不动那一档的任何内容。 */

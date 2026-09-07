@@ -27,15 +27,50 @@ function json(status: number, body: unknown): Response {
   });
 }
 
-const STORED = {
+/**
+ * 这个文件里只有一档。它测的是**那一档里面**的事——key 的三态、圆点、地址换没换、
+ * 提示的去留——档案之间的事在 `profiles.test.tsx` 里，别在这儿重测一遍。
+ */
+const PROFILE = {
+  id: "profile-1",
+  name: "默认档案",
   baseUrl: "https://api.example.com/v1",
-  apiKey: { configured: true, hint: "…cdef" },
+  // `hint` 显式写宽：没配过 key 的时候它是 `null`，推断出来的 `string` 会把
+  // 「没配过」那一条挡在类型检查上。
+  apiKey: { configured: true, hint: "…cdef" as string | null },
   enabledModels: ["gpt-4o-mini"],
   availableModels: ["gpt-4o-mini", "gpt-4o"],
-  model: "gpt-4o-mini",
-  reasoningEffort: "medium",
-  configPath: CONFIG_PATH,
+  keyless: false,
+  enabled: true,
 };
+
+/**
+ * `GET /settings/model` 的整份读数，形状照实物核对过的后端抄。
+ *
+ * **顶层再没有 `baseUrl` / `apiKey` / `enabledModels` / `availableModels` 了**：
+ * 那四样是波 2 之前从「当前那一档」投影出来的，现在只活在 `profiles[]` 里。
+ * `models` 是后端摊平的那张表（限定名 + 显示用的两个字段）。
+ */
+function stored(profile: Partial<typeof PROFILE> = {}) {
+  const one = { ...PROFILE, ...profile };
+  return {
+    models: one.enabledModels.map((model) => ({
+      qualified: `${one.id}:${model}`,
+      profileId: one.id,
+      providerName: one.name,
+      model,
+    })),
+    model: `${one.id}:gpt-4o-mini`,
+    modelStatus: { usable: true, reason: null },
+    embeddingModel: null,
+    embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
+    reasoningEffort: "medium",
+    configPath: CONFIG_PATH,
+    profiles: [one],
+  };
+}
+
+const STORED = stored();
 
 function stubBackend(options: BackendOptions = {}): Call[] {
   const calls: Call[] = [];
@@ -90,7 +125,7 @@ function keyLeakedOutsideItsOwnInput(secret: string): boolean {
 
 async function renderPanel() {
   render(<ModelPanel />);
-  await waitFor(() => expect(screen.getByLabelText("Base URL")).toHaveValue(STORED.baseUrl));
+  await waitFor(() => expect(screen.getByLabelText("Base URL")).toHaveValue(PROFILE.baseUrl));
 }
 
 describe("key 绝不回填进输入框", () => {
@@ -356,7 +391,7 @@ describe("A2 圆点是形状，不是内容", () => {
     // 这一份的 hint 比 `STORED` 的长得多。照长度画圆点的实现，两处会画出不一样
     // 的长度，而这一条和上面那条 `已配置：圆点挂在 placeholder 上` 只能同时绿。
     stubBackend({
-      model: () => json(200, { ...STORED, apiKey: { configured: true, hint: "…0123456789abcdef" } }),
+      model: () => json(200, stored({ apiKey: { configured: true, hint: "…0123456789abcdef" } })),
     });
     await renderPanel();
 
@@ -372,7 +407,7 @@ describe("A2 圆点是形状，不是内容", () => {
     // 一个已经画上圆点的空框会让作者以为里面有东西，他不会去填——然后每一次对话
     // 都因为没有 key 而失败，而设置面板看起来完全正常。
     stubBackend({
-      model: () => json(200, { ...STORED, apiKey: { configured: false, hint: null } }),
+      model: () => json(200, stored({ apiKey: { configured: false, hint: null } })),
     });
     await renderPanel();
 
@@ -409,8 +444,15 @@ describe("A3 没有「看一眼已存的 key」这个开关", () => {
     for (const name of [/显示/, /查看/, /眼睛/, /明文/, /show/i, /reveal/i]) {
       expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
     }
-    // 面板上一个 `<button>` 都不该多出来：获取模型列表、添加、保存，就这三个。
+    /*
+      面板上一个 `<button>` 都不该多出来。这份清单里现在多了档案那一段的三颗——
+      新建、以及那一行上的改名和删除（这份读数里只有一档）。**开关和单选钮不在这
+      份清单里**：它们是 `checkbox` / `radio`，不是 `button`，这一条不该管到它们。
+    */
     expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "+新建档案",
+      "改名",
+      "删除",
       "获取模型列表",
       "+添加",
       "保存",
@@ -584,7 +626,7 @@ describe("换了 Base URL 就不再用已存的那把 key", () => {
     await renderPanel();
 
     typeBaseUrl(OTHER);
-    typeBaseUrl(STORED.baseUrl);
+    typeBaseUrl(PROFILE.baseUrl);
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
     // 改了一半又改回来不算换服务商。判成换了，作者会平白丢掉一把好好的 key。

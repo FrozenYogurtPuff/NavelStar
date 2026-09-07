@@ -12,14 +12,39 @@ const STALE_MODEL_SENTENCE = "未配置模型；请设置 NAVELSTAR_AGENT_MODEL 
 const UNAVAILABLE_SENTENCE = "这本书指定的模型本机没有，去设置里选";
 
 /** 右下那两个下拉要读的设置。这一格默认给一份配好的。 */
+/**
+ * `GET /settings/model` 那一份：一个服务商档案，加上后端摊平出来的那张
+ * `models` 表（`qualified` = 档案 id + `:` + 模型名）。这个文件不问模型怎么选，
+ * 只要它读得进去——形状不对的话 `parseModelSettings()` 会整份拒掉，右下那两个
+ * 下拉根本画不出来。
+ */
 const MODEL_SETTINGS = {
-  baseUrl: "https://api.example.com/v1",
-  apiKey: { configured: true, hint: "…cdef" },
-  enabledModels: ["gpt-4o-mini"],
-  availableModels: ["gpt-4o-mini", "gpt-4o"],
-  model: "gpt-4o-mini",
+  models: [
+    {
+      qualified: "profile-1:gpt-4o-mini",
+      profileId: "profile-1",
+      providerName: "OpenAI 正式",
+      model: "gpt-4o-mini",
+    },
+  ],
+  model: "profile-1:gpt-4o-mini",
+  modelStatus: { usable: true, reason: null },
+  embeddingModel: null,
+  embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
   reasoningEffort: "medium",
   configPath: "/Users/an/.config/navelstar/settings.json",
+  profiles: [
+    {
+      id: "profile-1",
+      name: "OpenAI 正式",
+      baseUrl: "https://api.example.com/v1",
+      apiKey: { configured: true, hint: "…cdef" },
+      enabledModels: ["gpt-4o-mini"],
+      availableModels: ["gpt-4o-mini", "gpt-4o"],
+      keyless: false,
+      enabled: true,
+    },
+  ],
 };
 
 type Call = { url: string; init: RequestInit | undefined };

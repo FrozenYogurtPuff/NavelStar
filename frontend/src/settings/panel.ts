@@ -266,36 +266,25 @@ export function storageNote(configPath: string | null): string {
   );
 }
 
-/**
- * 当前是哪一档。**按 id 找，找不到就是 `null`。**
- *
- * 特意**不**退到 `profiles[0]`：后端已经替我们退过一次了，而且退的时候会把
- * `activeProfileFallback` 置成 `true` 告诉我们（合同 §1）。这一侧再默默退第二次，
- * 「指针指向一个不存在的档案」就再也没有任何一处会显出来——界面会安安静静地画着
- * 第一档，而作者选的是别的那一档。
- *
- * 用 id 而不是下标：同一个 baseUrl 下的两个账号必须能共存，下标和 name 都不是身份
- * （合同 §2）。
- */
-export function activeProfileOf(
-  profiles: readonly ProviderProfile[],
-  activeProfile: string | null,
-): ProviderProfile | null {
-  if (activeProfile === null) return null;
-  return profiles.find((profile) => profile.id === activeProfile) ?? null;
-}
+/*
+  这里曾经有 `activeProfileOf()` 和一句「原来钉着的那一档已经不在了」。
+
+  两样一起删掉了：**「当前那一档」这个概念没有了。** 档案改成各自启用，多档可以同时
+  算数，后端连 active 指针带那次回退（以及 `activeProfileFallback`）一并撤了。面板里
+  剩下的那个「我现在编辑的是哪一档」是纯前端状态，不落盘、不发请求、刷新可以丢——它
+  不是这个指针换了个名字，别再照着它长回来一份。
+*/
 
 /**
- * `activeProfileFallback` 为真时，当前档案那一行旁边挂着的那一句。
+ * 一档都还没有时，档案那一段里的那句话。
  *
- * 后端读到的 active id 在 `profiles` 里不存在，于是它自己挑了第一档
- * （合同 §1）。照着渲染而不说，作者看到的是「当前档案 = 第一档」，和他记得的选择
- * 对不上，他会以为是自己记错了。
+ * **这一段不许因为空就整段不画。** 全新安装上后端的档案列表就是空的（用户级配置文件
+ * 还不存在），而 `profileId` 是必填的：整段不画，作者手里既没有「新建档案」可点，
+ * 「保存」也永远发不出去——一个刚装好的作品打开设置面板是条死路。
  *
- * 一句话，常驻在那一行旁边，**不做成弹窗**：这不是一个需要他当场处理的事故，是一条
- * 「你看到的为什么和你记得的不一样」的解释，他随时回头看都该还在。
+ * 话里说的是**接下来做什么**，不是「这里是空的」。空这件事作者自己看得见。
  */
-export const ACTIVE_PROFILE_FALLBACK_NOTE = "原来钉着的那一档已经不在了，现在用的是这一档。";
+export const NO_PROFILES_YET = "还没有服务商档案。新建一个，填上 Base URL 和 key，再勾几个模型。";
 
 /** 新建档案时那个默认名字。后端缺省也是这四个字（合同 §3）。 */
 export const NEW_PROFILE_NAME = "新档案";

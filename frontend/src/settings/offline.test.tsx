@@ -24,14 +24,30 @@ type Outbound = { channel: string; url: string };
 const PROVIDER_BASE = "https://api.example.com/v1";
 const PLAINTEXT = "sk-live-0123456789abcdef";
 
+/**
+ * 一档，还没配 key——这正是作者第一次打开设置时的样子，也是这条测试要走的那一遍：
+ * 填地址、填 key、拉模型、保存。
+ */
 const STORED = {
-  baseUrl: PROVIDER_BASE,
-  apiKey: { configured: false, hint: null },
-  enabledModels: [],
-  availableModels: [],
+  models: [],
   model: null,
+  modelStatus: { usable: false, reason: "这本书还没有选择模型" },
+  embeddingModel: null,
+  embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
   reasoningEffort: null,
   configPath: "/Users/an/.config/navelstar/settings.json",
+  profiles: [
+    {
+      id: "profile-1",
+      name: "默认档案",
+      baseUrl: PROVIDER_BASE,
+      apiKey: { configured: false, hint: null },
+      enabledModels: [],
+      availableModels: [],
+      keyless: false,
+      enabled: true,
+    },
+  ],
 };
 
 function json(status: number, body: unknown): Response {

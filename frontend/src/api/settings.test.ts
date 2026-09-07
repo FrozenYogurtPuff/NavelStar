@@ -3,8 +3,9 @@ import {
   deleteProviderProfile,
   fetchModelSettings,
   fetchProviderModels,
-  PROFILE_SWITCH_FAILED,
-  switchProviderProfile,
+  PROFILE_ENABLE_FAILED,
+  PROFILE_ENABLE_MISSING,
+  setProviderProfileEnabled,
 } from "./settings";
 
 /**
@@ -18,12 +19,27 @@ import {
  * 反过来那一条同样重要，见最后一个 describe：**可缺省的字段缺席不是畸形。**
  */
 
+/**
+ * 一份好的 `GET /settings/model`。
+ *
+ * **顶层已经没有 `baseUrl` / `apiKey` / `enabledModels` / `availableModels` 了**：
+ * 那四个字段当年是从「当前那一档」投影出来的，而 active 指针连同「当前那一档」这个
+ * 概念一起撤了（多档可以同时启用）。模型下拉的唯一数据源是 `models` 这张扁平表，
+ * 每一档自己的地址和 key 在 `profiles[]` 里。
+ */
 const WELL_FORMED = {
-  baseUrl: "https://api.example.com/v1",
-  apiKey: { configured: true, hint: "…cdef" },
-  enabledModels: ["gpt-4o-mini"],
-  availableModels: ["gpt-4o-mini", "gpt-4o"],
-  model: "gpt-4o-mini",
+  models: [
+    {
+      qualified: "profile-1:gpt-4o-mini",
+      profileId: "profile-1",
+      providerName: "OpenAI",
+      model: "gpt-4o-mini",
+    },
+  ],
+  model: "profile-1:gpt-4o-mini",
+  modelStatus: { usable: true, reason: null },
+  embeddingModel: null,
+  embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
   reasoningEffort: "medium",
   configPath: "/Users/an/.config/navelstar/settings.json",
 };
@@ -58,6 +74,8 @@ function stubModelListResponse(payload: unknown): void {
 }
 
 const PROVIDER_BODY = {
+  // 必填。后端那条「缺省就写当前那一档」的回退连同 active 指针一起没了，缺了 422。
+  profileId: "profile-1",
   baseUrl: "https://api.example.com/v1",
   apiKey: null,
   enabledModels: [],
@@ -69,9 +87,8 @@ const PROVIDER_BODY = {
 describe("畸形的模型设置响应被具名拒绝", () => {
   it("字段类型不对 —— 不许凑成一份「空设置」", async () => {
     stubModelResponse({
-      baseUrl: "https://api.example.com/v1",
-      enabledModels: {},
-      availableModels: 42,
+      models: {},
+      modelStatus: 42,
       model: 123,
       reasoningEffort: {},
     });
@@ -83,22 +100,36 @@ describe("畸形的模型设置响应被具名拒绝", () => {
     expect(result.ok === false && result.failure.kind).toBe("invalid_response");
   });
 
-  it("数组里混进了非字符串 —— 不许悄悄把它扔掉", async () => {
-    stubModelResponse({ ...WELL_FORMED, enabledModels: ["valid", 7] });
+  it("**`models` 整个缺席也是畸形**，不当空列表 —— 和 `profiles` 那一条不一样", async () => {
+    /*
+      `profiles` 缺席可以当 `[]`：老后端本来就没有那一段。这张表不行。认不出来就当
+      空列表的话，界面会照着说一句「还没有可用的模型，先启用一个档案并勾上模型」
+      ——那是一句**关于作者的配置的假话**，而他磁盘上那几档连同勾好的模型都还在。
+    */
+    const { models: _dropped, ...withoutModels } = WELL_FORMED;
+    stubModelResponse(withoutModels);
 
     const result = await fetchModelSettings();
 
-    // 从前这一份是 `ok: true` + `enabledModels: ["valid"]`：启用池比配置文件里
-    // 少一项，而没有任何地方说过它少了。
     expect(result.ok).toBe(false);
     expect(result.ok === false && result.failure.kind).toBe("invalid_response");
   });
 
-  it("`apiKey` 不是 `{configured, hint}` 的形状", async () => {
-    stubModelResponse({ ...WELL_FORMED, apiKey: { hint: "…cdef" } });
+  it("扁平表里混进了坏条目 —— 不许悄悄把它扔掉", async () => {
+    stubModelResponse({ ...WELL_FORMED, models: [...WELL_FORMED.models, { qualified: 7 }] });
+
+    const result = await fetchModelSettings();
+
+    // 挑能认的凑一张表出来的话：下拉里少一项，而作者在设置面板里明明勾着它。
+    expect(result.ok).toBe(false);
+    expect(result.ok === false && result.failure.kind).toBe("invalid_response");
+  });
+
+  it("`profiles[].apiKey` 不是 `{configured, hint}` 的形状", async () => {
+    stubModelResponse({ ...WELL_FORMED, profiles: [{ ...A_PROFILE, apiKey: { hint: "…cdef" } }] });
     expect((await fetchModelSettings()).ok).toBe(false);
 
-    stubModelResponse({ ...WELL_FORMED, apiKey: "已配置" });
+    stubModelResponse({ ...WELL_FORMED, profiles: [{ ...A_PROFILE, apiKey: "已配置" }] });
     const result = await fetchModelSettings();
 
     // 从前这两份都会显示成「未配置」——而配置文件里那把 key 好端端存着。作者
@@ -115,6 +146,58 @@ describe("畸形的模型设置响应被具名拒绝", () => {
    * 拆掉哪一道，红的就是哪一格。
    */
   const ONE_BAD_FIELD: readonly (readonly [string, Record<string, unknown>])[] = [
+    ["models 不是数组", { models: {} }],
+    ["models 里那一条不是对象", { models: [7] }],
+    ["models 里少了 qualified", { models: [{ profileId: "p", providerName: "n", model: "m" }] }],
+    [
+      "qualified 是空串",
+      { models: [{ qualified: "", profileId: "p", providerName: "n", model: "m" }] },
+    ],
+    [
+      "profileId 不是字符串",
+      { models: [{ qualified: "p:m", profileId: 7, providerName: "n", model: "m" }] },
+    ],
+    [
+      "providerName 不是字符串",
+      { models: [{ qualified: "p:m", profileId: "p", providerName: null, model: "m" }] },
+    ],
+    [
+      "条目里的 model 不是字符串",
+      { models: [{ qualified: "p:m", profileId: "p", providerName: "n", model: 7 }] },
+    ],
+    ["modelStatus 缺席", { modelStatus: undefined }],
+    ["modelStatus 不是对象", { modelStatus: "能用" }],
+    ["modelStatus.usable 不是布尔", { modelStatus: { usable: "yes", reason: null } }],
+    ["modelStatus.reason 不是字符串", { modelStatus: { usable: false, reason: 7 } }],
+    ["embeddingModelStatus 缺席", { embeddingModelStatus: undefined }],
+    ["embeddingModelStatus.usable 不是布尔", { embeddingModelStatus: { usable: 1, reason: null } }],
+    ["model 不是字符串", { model: 123 }],
+    ["embeddingModel 不是字符串", { embeddingModel: 123 }],
+    ["reasoningEffort 不是字符串", { reasoningEffort: {} }],
+    ["configPath 不是字符串", { configPath: 7 }],
+  ];
+
+  for (const [what, defect] of ONE_BAD_FIELD) {
+    it(`一次只坏一处也要拒：${what}`, async () => {
+      stubModelResponse({ ...WELL_FORMED, ...defect });
+
+      const result = await fetchModelSettings();
+
+      expect(result.ok).toBe(false);
+      expect(result.ok === false && result.failure.kind).toBe("invalid_response");
+    });
+  }
+
+  /**
+   * 档案那一层的同一张表。
+   *
+   * 这几道检查从前查的是**顶层**那四个字段（`baseUrl` / `apiKey` / `enabledModels` /
+   * `availableModels`）。字段搬进 `profiles[]` 之后，如果只把上面那张表删掉、不在这里
+   * 补一张，`parseProfile` 里那七八道检查就一道守卫都没有了——而 key 的形状恰恰是最
+   * 不能猜错的那一处。
+   */
+  const ONE_BAD_PROFILE_FIELD: readonly (readonly [string, Record<string, unknown>])[] = [
+    ["name 不是字符串", { name: 42 }],
     ["baseUrl 不是字符串", { baseUrl: 42 }],
     ["apiKey 少了 configured", { apiKey: { hint: "…cdef" } }],
     ["apiKey.configured 不是布尔", { apiKey: { configured: "yes", hint: null } }],
@@ -123,14 +206,13 @@ describe("畸形的模型设置响应被具名拒绝", () => {
     ["enabledModels 里混进数字", { enabledModels: ["valid", 7] }],
     ["availableModels 不是数组", { availableModels: 42 }],
     ["availableModels 里混进数字", { availableModels: [7] }],
-    ["model 不是字符串", { model: 123 }],
-    ["reasoningEffort 不是字符串", { reasoningEffort: {} }],
-    ["configPath 不是字符串", { configPath: 7 }],
+    ["keyless 不是布尔", { keyless: "no" }],
+    ["enabled 不是布尔", { enabled: "yes" }],
   ];
 
-  for (const [what, defect] of ONE_BAD_FIELD) {
-    it(`一次只坏一处也要拒：${what}`, async () => {
-      stubModelResponse({ ...WELL_FORMED, ...defect });
+  for (const [what, defect] of ONE_BAD_PROFILE_FIELD) {
+    it(`档案里一次只坏一处也要拒：${what}`, async () => {
+      stubModelResponse({ ...WELL_FORMED, profiles: [{ ...A_PROFILE, ...defect }] });
 
       const result = await fetchModelSettings();
 
@@ -183,17 +265,16 @@ describe("**可缺省的字段缺席不是畸形** —— 这一条防的是收�
     // 完全正常的设置上看到「响应不是模型设置的形状」——而后端一个字都没错。
     expect(result.ok).toBe(true);
     expect(result.ok === true && result.settings.configPath).toBeNull();
-    expect(result.ok === true && result.settings.baseUrl).toBe(WELL_FORMED.baseUrl);
-    expect(result.ok === true && result.settings.enabledModels).toEqual(["gpt-4o-mini"]);
+    expect(result.ok === true && result.settings.models).toEqual(WELL_FORMED.models);
   });
 
-  it("`model` / `reasoningEffort` / `hint` 收到 `null` 都是合法的", async () => {
+  it("`model` / `embeddingModel` / `reasoningEffort` 收到 `null` 都是合法的", async () => {
     stubModelResponse({
-      baseUrl: "",
-      apiKey: { configured: false, hint: null },
-      enabledModels: [],
-      availableModels: [],
+      models: [],
       model: null,
+      modelStatus: { usable: false, reason: "这本书还没有选择模型" },
+      embeddingModel: null,
+      embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
       reasoningEffort: null,
       configPath: null,
     });
@@ -203,26 +284,33 @@ describe("**可缺省的字段缺席不是畸形** —— 这一条防的是收�
     // 一本还没配过任何东西的新书就长这样。它必须能打开。
     expect(result.ok).toBe(true);
     expect(result.ok === true && result.settings).toEqual({
-      baseUrl: "",
-      apiKey: { configured: false, hint: null },
-      enabledModels: [],
-      availableModels: [],
+      models: [],
       model: null,
+      modelStatus: { usable: false, reason: "这本书还没有选择模型" },
+      embeddingModel: null,
+      embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
       reasoningEffort: null,
       configPath: null,
       /*
-        **这一份响应里根本没有档案那三个字段**——它是波 3 之前的形状，一台还没升级
-        后端的机器就会这么回。三条各自都得有个说法，而且都不许是「报错」：
-
-        - `profiles: []`：没有档案这件事本身是合法的读数，不是畸形。
-        - `activeProfile: null`：不知道钉在哪一档，就说不知道，别编一个 id。
-        - `activeProfileFallback: false`：**字段缺席一律当假。** 当真的话，一台老
-          后端上每一次读设置都会挂出那句「原来钉着的那一档已经不在了」——界面可以
-          少说，不能错说。
+        **这一份响应里根本没有 `profiles`**——一台还没升级后端的机器就会这么回，而
+        全新安装上后端也会如实回一个空列表（用户级配置文件还不存在）。两种情况都不是
+        畸形：没有档案这件事本身是合法的读数。
       */
       profiles: [],
-      activeProfile: null,
-      activeProfileFallback: false,
+    });
+  });
+
+  it("**`models` 为空 + `modelStatus.usable === false` 是合法读数**，不是畸形", async () => {
+    // 一档都没启用时后端就这么回。判成畸形，作者会在一份完全正常的设置上看到
+    // 「响应不是模型设置的形状」——而他只是把两档都停用了。
+    stubModelResponse({ ...WELL_FORMED, models: [], modelStatus: { usable: false, reason: null } });
+
+    const result = await fetchModelSettings();
+
+    expect(result.ok).toBe(true);
+    expect(result.ok === true && result.settings.modelStatus).toEqual({
+      usable: false,
+      reason: null,
     });
   });
 });
@@ -235,16 +323,32 @@ const A_PROFILE = {
   enabledModels: ["gpt-4o"],
   availableModels: ["gpt-4o", "gpt-4.1"],
   keyless: false,
+  enabled: true,
 };
 
 describe("档案列表：畸形就拒整份，缺席不算畸形", () => {
-  it("一份好的档案列表原样解析出来，`keyless` 跟着落地", async () => {
-    stubModelResponse({ ...WELL_FORMED, profiles: [A_PROFILE], activeProfile: "profile-1" });
+  it("一份好的档案列表原样解析出来，`keyless` 和 `enabled` 都跟着落地", async () => {
+    stubModelResponse({ ...WELL_FORMED, profiles: [A_PROFILE] });
 
     const result = await fetchModelSettings();
 
     expect(result.ok === true && result.settings.profiles).toEqual([A_PROFILE]);
-    expect(result.ok === true && result.settings.activeProfile).toBe("profile-1");
+  });
+
+  it("停用的那一档照样在列表里 —— 它要能被启用回来", async () => {
+    /*
+      **停用不是删除。** 把 `enabled: false` 的档案在这一层过滤掉，作者停用一档之后
+      那一行就从设置面板上消失了，而它连同 key 还在磁盘上——他再也没有地方把它点回来。
+    */
+    stubModelResponse({ ...WELL_FORMED, profiles: [{ ...A_PROFILE, enabled: false }] });
+
+    const result = await fetchModelSettings();
+
+    expect(result.ok === true && result.settings.profiles).toHaveLength(1);
+    expect(result.ok === true && result.settings.profiles[0].enabled).toBe(false);
+    // 停用不清空这一档的任何东西。
+    expect(result.ok === true && result.settings.profiles[0].enabledModels).toEqual(["gpt-4o"]);
+    expect(result.ok === true && result.settings.profiles[0].apiKey.configured).toBe(true);
   });
 
   it("**一档坏了就拒绝整份设置**，不是交出剩下那几档", async () => {
@@ -293,24 +397,27 @@ describe("档案列表：畸形就拒整份，缺席不算畸形", () => {
     expect(result.ok === true && result.settings.profiles[0].keyless).toBe(false);
   });
 
-  it("`activeProfileFallback` 只有**恰好是 `true`** 才当真", async () => {
+  it("**`enabled` 缺席就拒绝**——它没有保守的那一侧", async () => {
     /*
-      这一位一旦为真，界面上就会多一句「原来钉着的那一档已经不在了」。把
-      `"false"`、`1`、`{}` 这类东西当成真，作者会在什么都没发生的时候读到那句话——
-      界面可以少说，不能错说。而 `"false"` 这种非布尔本身就是畸形，整份拒绝。
-    */
-    stubModelResponse({ ...WELL_FORMED, activeProfileFallback: true });
-    expect((await fetchModelSettings()).ok === true).toBe(true);
-    const yes = await fetchModelSettings();
-    expect(yes.ok === true && yes.settings.activeProfileFallback).toBe(true);
+      和 `keyless` 恰好相反，所以这两条得挨着放。
 
-    stubModelResponse({ ...WELL_FORMED, activeProfileFallback: "false" });
-    expect((await fetchModelSettings()).ok).toBe(false);
+      `keyless` 猜 `false` 是「需要 key」，猜错了不会替作者说出一句更强的话。`enabled`
+      两个方向都是错说：猜 `true` 是把作者停用掉的档案说成在用（那一档的模型会出现在
+      下拉里，选中之后下一轮 503）；猜 `false` 是把他正在用的几档说成全停了（下拉直接
+      空掉）。所以缺了就具名拒绝，而不是挑一个默认值。
+    */
+    const { enabled: _dropped, ...withoutEnabled } = A_PROFILE;
+    stubModelResponse({ ...WELL_FORMED, profiles: [withoutEnabled] });
+
+    const result = await fetchModelSettings();
+
+    expect(result.ok).toBe(false);
+    expect(result.ok === false && result.failure.kind).toBe("invalid_response");
   });
 });
 
-/** 只答那一条写路径，别的一律抛。回的 payload 由测试给。 */
-function stubWrite(expectUrl: string, expectMethod: string, payload: unknown) {
+/** 只答那一条写路径，别的一律抛。回的 payload 和状态码由测试给。 */
+function stubWrite(expectUrl: string, expectMethod: string, payload: unknown, status = 200) {
   const seen: { url: string; method: string; body: string | null }[] = [];
   vi.stubGlobal(
     "fetch",
@@ -320,7 +427,7 @@ function stubWrite(expectUrl: string, expectMethod: string, payload: unknown) {
       seen.push({ url, method, body: init?.body === undefined ? null : String(init.body) });
       if (url.endsWith(expectUrl) && method === expectMethod) {
         return new Response(JSON.stringify(payload), {
-          status: 200,
+          status,
           headers: { "Content-Type": "application/json" },
         });
       }
@@ -330,43 +437,81 @@ function stubWrite(expectUrl: string, expectMethod: string, payload: unknown) {
   return seen;
 }
 
-describe("切换档案", () => {
-  it("发的是 ID，不是下标、不是那一档的任何内容", async () => {
-    // 尤其不是那一档的遮蔽 hint：把它当 key 再 PUT 一次，那串 `…1234` 就成了
-    // 磁盘上真正的 key（合同 §8.2）。
-    const seen = stubWrite("/settings/provider/active", "PUT", { saved: true });
+describe("启用 / 停用档案", () => {
+  it("**只发 `{enabled}`，不发这一档的任何内容**", async () => {
+    /*
+      尤其不是那一档的遮蔽 hint：把它当 key 再 PUT 一次，那串 `…1234` 就成了磁盘上
+      真正的 key（合同 §8.2）。
 
-    expect(await switchProviderProfile("profile-7")).toEqual({ ok: true });
-    expect(JSON.parse(seen[0].body ?? "null")).toEqual({ activeProfile: "profile-7" });
+      也尤其不是 `enabledModels`。停用不是删除的温和版——顺手清一次启用池，作者只是
+      「先停一会儿」的那一档，启用回来时就是一档什么都没勾的配置，而他不会知道是谁
+      清的。这条断言是**整个请求体**，多带一个字段就红在这里。
+    */
+    const seen = stubWrite("/settings/provider/profiles/profile-7/enabled", "PUT", {
+      saved: true,
+    });
+
+    expect(await setProviderProfileEnabled("profile-7", false)).toEqual({ ok: true });
+    expect(JSON.parse(seen[0].body ?? "null")).toEqual({ enabled: false });
+  });
+
+  it("启用回来发的是 `true`，路径上的还是那个 id", async () => {
+    const seen = stubWrite("/settings/provider/profiles/profile-7/enabled", "PUT", {
+      saved: true,
+    });
+
+    expect(await setProviderProfileEnabled("profile-7", true)).toEqual({ ok: true });
+    expect(JSON.parse(seen[0].body ?? "null")).toEqual({ enabled: true });
+    expect(seen[0].url).toContain("/settings/provider/profiles/profile-7/enabled");
+  });
+
+  it("**404 换成前端那句人话**——`profile not found` 不是给作者看的字", async () => {
+    // id 用 ASCII：这条问的是 404 那一支，转义那件事下面单有一条。
+    stubWrite(
+      "/settings/provider/profiles/profile-gone/enabled",
+      "PUT",
+      { detail: "profile not found" },
+      404,
+    );
+
+    expect(await setProviderProfileEnabled("profile-gone", true)).toEqual({
+      ok: false,
+      reason: PROFILE_ENABLE_MISSING,
+    });
   });
 
   it("**`saved: false` 时前端自己有一句话**——这条路的失败不带 `reason`", async () => {
     /*
-      后端合同 §4 对 §5 有一处不对称：删除失败带 `reason`，切换失败只有
-      `{"saved": false}`。写一个假设两边形状相同的错误处理，作者在切换失败时会看到
-      一句 `undefined`，或者干脆什么都看不到。
+      后端合同 §4 对 §5 有一处不对称：删除失败带 `reason`，这条要么是 404 的
+      `profile not found`（不是人话），要么只有 `{"saved": false}`。写一个假设两边
+      形状相同的错误处理，作者会看到一句 `undefined`，或者干脆什么都看不到。
     */
-    stubWrite("/settings/provider/active", "PUT", { saved: false });
+    stubWrite("/settings/provider/profiles/profile-1/enabled", "PUT", { saved: false });
 
-    expect(await switchProviderProfile("profile-没了")).toEqual({
+    expect(await setProviderProfileEnabled("profile-1", false)).toEqual({
       ok: false,
-      reason: PROFILE_SWITCH_FAILED,
+      reason: PROFILE_ENABLE_FAILED,
     });
+  });
+
+  it("ID 进 URL 时转义，不是直接拼进去", async () => {
+    const seen = stubWrite("/settings/provider/profiles/a%2Fb/enabled", "PUT", { saved: true });
+
+    await setProviderProfileEnabled("a/b", true);
+
+    expect(seen[0].url).toContain("/settings/provider/profiles/a%2Fb/enabled");
   });
 });
 
 describe("删除档案", () => {
-  it("成功时带回新的当前档案 ID——删的是当前那档时指针会移动", async () => {
-    // 这一步不是前端挑的（合同 §5）。自己再挑一次，两边就会分家。
-    stubWrite("/settings/provider/profiles/profile-1", "DELETE", {
-      saved: true,
-      activeProfile: "profile-2",
-    });
+  it("成功时**什么都不带回来**——没有 active 指针要移了", async () => {
+    /*
+      这条路从前会回一个 `activeProfile`，前端跟着把「当前那一档」挪过去。指针没了，
+      多回来的那个字段也没了：这里只确认成功，接下来重新读一遍设置就行。
+    */
+    stubWrite("/settings/provider/profiles/profile-1", "DELETE", { saved: true });
 
-    expect(await deleteProviderProfile("profile-1")).toEqual({
-      ok: true,
-      activeProfile: "profile-2",
-    });
+    expect(await deleteProviderProfile("profile-1")).toEqual({ ok: true });
   });
 
   it("**服务端那句 `reason` 原样往上带**，这一侧不再编一套", async () => {

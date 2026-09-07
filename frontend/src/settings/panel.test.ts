@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ProviderProfile } from "../api/settings";
 import {
-  ACTIVE_PROFILE_FALLBACK_NOTE,
-  activeProfileOf,
   apiKeyForProvider,
   apiKeyForSave,
   baseUrlChanged,
@@ -18,6 +16,7 @@ import {
   modelPool,
   newProfile,
   NEW_PROFILE_NAME,
+  NO_PROFILES_YET,
   showsOtherProviderKeyNote,
   SETTINGS_CATEGORIES,
   storageNote,
@@ -279,35 +278,24 @@ function profile(id: string, name: string): ProviderProfile {
     enabledModels: [],
     availableModels: [],
     keyless: false,
+    enabled: true,
   };
 }
 
-describe("当前是哪一档", () => {
-  const two = [profile("profile-1", "OpenAI"), profile("profile-7", "本地")];
+describe("一个档案都还没有的时候", () => {
+  /*
+    `_profile_list()` 在全新安装上返回 `[]`（配置文件还没写过）。这一句是那一刻
+    屏幕上唯一的东西，所以它必须说**下一步做什么**，不能只说「没有」——一个空白
+    面板在作者眼里是坏了，不是「等你来配」。
 
-  it("按 id 认，不按位置", () => {
-    // 同一个 baseUrl 下的两个账号必须能共存，下标和 name 都不是身份。
-    expect(activeProfileOf(two, "profile-7")?.name).toBe("本地");
-  });
-
-  it("**指针指向一个不存在的档案时，返回 null——不偷偷退到第一档**", () => {
-    /*
-      后端已经替我们退过一次了，退的时候会把 `activeProfileFallback` 置成 true 告诉
-      我们（合同 §1）。这一侧再默默退第二次，「指针指错了」就再也没有任何一处显得
-      出来：界面安安静静画着第一档，而作者选的是另一档。
-    */
-    expect(activeProfileOf(two, "profile-没了")).toBeNull();
-    expect(activeProfileOf(two, null)).toBeNull();
-    expect(activeProfileOf([], "profile-1")).toBeNull();
-  });
-});
-
-describe("那一档已经不在了的时候，界面得说出来", () => {
-  it("是一句话，不是弹窗，而且说的是「换过了」这件事", () => {
-    // 界面可以少说，不能错说：不说的话作者看到的是「当前档案 = 第一档」，和他记得
-    // 的选择对不上，他会以为是自己记错了。
-    expect(ACTIVE_PROFILE_FALLBACK_NOTE).not.toBe("");
-    expect(ACTIVE_PROFILE_FALLBACK_NOTE.split("。").filter((part) => part !== "")).toHaveLength(1);
+    整个流程的每一步都要点到：新建、地址、key、勾模型。少说一步，作者就会卡在
+    那一步上，而屏幕上没有任何别的提示能接住他。
+  */
+  it("空态那句话把四步都说全了", () => {
+    expect(NO_PROFILES_YET).toContain("新建");
+    expect(NO_PROFILES_YET).toContain("Base URL");
+    expect(NO_PROFILES_YET).toContain("key");
+    expect(NO_PROFILES_YET).toContain("模型");
   });
 });
 

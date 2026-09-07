@@ -35,6 +35,9 @@ const NEW_MODEL = "qwen2.5-32b-instruct";
 /** 后端 `agent.py` 现在还在说的那句。前端**不转发**它，见 `errors.ts`。 */
 const STALE_MODEL_SENTENCE = "未配置模型；请设置 NAVELSTAR_AGENT_MODEL 或 OPENAI_MODEL";
 
+const PROFILE_ID = "p1";
+const PROVIDER = "本机";
+
 type Stored = {
   baseUrl: string;
   keyConfigured: boolean;
@@ -74,28 +77,43 @@ function statefulBackend(initial?: Partial<Stored>) {
   const configured = () =>
     state.baseUrl !== "" && state.keyConfigured && state.enabledModels.length > 0;
 
-  const modelSettings = () => ({
-    baseUrl: state.baseUrl,
-    apiKey: { configured: state.keyConfigured, hint: state.keyConfigured ? "…cdef" : null },
-    enabledModels: state.enabledModels,
-    availableModels: [],
-    model: state.enabledModels[0] ?? null,
-    reasoningEffort: "medium",
-    configPath: "/Users/an/.config/navelstar/settings.json",
-    profiles: [
-      {
-        id: "p1",
-        name: "本机",
-        baseUrl: state.baseUrl,
-        apiKey: { configured: state.keyConfigured, hint: state.keyConfigured ? "…cdef" : null },
-        enabledModels: state.enabledModels,
-        availableModels: [],
-        keyless: false,
-      },
-    ],
-    activeProfile: "p1",
-    activeProfileFallback: false,
-  });
+  /**
+   * 一档就够——这个文件问的是「探测的答复变了之后对话面跟不跟」，档案之间的事在
+   * `settings/profiles.test.tsx` 里。`models` 是后端摊平的那张表（限定名 =
+   * `档案 id + ":" + 模型名`），`model` 存的也是限定名。
+   */
+  const modelSettings = () => {
+    const stored = state.enabledModels[0] ?? null;
+    return {
+      models: state.enabledModels.map((model) => ({
+        qualified: `${PROFILE_ID}:${model}`,
+        profileId: PROFILE_ID,
+        providerName: PROVIDER,
+        model,
+      })),
+      model: stored === null ? null : `${PROFILE_ID}:${stored}`,
+      modelStatus:
+        stored === null
+          ? { usable: false, reason: "这本书还没有选择模型" }
+          : { usable: true, reason: null },
+      embeddingModel: null,
+      embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
+      reasoningEffort: "medium",
+      configPath: "/Users/an/.config/navelstar/settings.json",
+      profiles: [
+        {
+          id: PROFILE_ID,
+          name: PROVIDER,
+          baseUrl: state.baseUrl,
+          apiKey: { configured: state.keyConfigured, hint: state.keyConfigured ? "…cdef" : null },
+          enabledModels: state.enabledModels,
+          availableModels: [],
+          keyless: false,
+          enabled: true,
+        },
+      ],
+    };
+  };
 
   vi.stubGlobal(
     "fetch",
@@ -107,6 +125,10 @@ function statefulBackend(initial?: Partial<Stored>) {
         : JSON.parse(String(init.body));
 
       if (url.includes("/settings/provider") && method === "PUT") {
+        // 写哪一档是必填的（后端 `ProviderSettingsBody` 现在要 `profileId`）。
+        if (body.profileId !== PROFILE_ID) {
+          return json(422, { detail: "profileId 是必填的" });
+        }
         state.baseUrl = body.baseUrl;
         state.enabledModels = body.enabledModels;
         // 三态：`null` = 没碰那个框，磁盘上那把留着；`""` = 清掉；非空 = 覆盖。
