@@ -389,6 +389,29 @@ describe("采纳 · 结构族五条路由各自落到哪条 session.* 上", () =
     const patched = await sentBody(wire, "PATCH", `/time-nodes/${String(newId)}`);
     expect(patched).toEqual({ title: "卷二第一刻", description: "卷二从这里起头。" });
   });
+
+  it("builds that 时刻 on the id the proposal already minted —— 不现铸一个", async () => {
+    // 判据 7 在线上的那一半。后端 `propose_time_point_add` 在 payload 里就铸好了新时刻
+    // 的 ULID，同一轮里后面那条「把刚才那一刻的描述改成…」指名道姓就是它。这一层另铸
+    // 一个，那条后续提议会落到一个不存在的时刻上——采纳链不报错，屏幕上只是少了一次
+    // 改动。所以判的是**发出去那一笔的 id**，不是「有一个 id」。
+    const minted = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    const wire = await adoptOne(
+      structuralItem({
+        kind: "time.point.add",
+        target: { parent_id: "sf4", after_id: null },
+        payload: { id: minted, title: "卷二第一刻" },
+        base: { exists: true, siblings: [] },
+      }),
+    );
+
+    const created = await sentBody(wire, "POST", "/time-nodes");
+    expect(created["id"]).toBe(minted);
+    // 标题那一笔也得落在同一个 id 上：两笔各走各的 id，作品里会多出一条叫「新时间点」
+    // 的空时刻，而这一条在屏幕上已经记成采纳了。
+    const patched = await sentBody(wire, "PATCH", `/time-nodes/${minted}`);
+    expect(patched).toEqual({ title: "卷二第一刻", description: "" });
+  });
 });
 
 describe("采纳 · 落点已经不在了的那一支", () => {

@@ -1586,11 +1586,16 @@ function ChangeListTab() {
         }
         // 新建再补内容：`insertTimeNode` 同步给回新 id（`session.tsx`），所以标题和
         // 描述能立刻写上去，不用等一轮往返。
+        //
+        // **id 递下去、不让它现铸**，同下面 `planNodeAdd` 那一段（理由写在那里）。
+        // 差别只有一处：时刻这条的 `apply.id` 可空，`null` 时 `insertTimeNode` 照旧
+        // 自己铸——所以往下写标题用的是 `created`，不是 `apply.id`。
         if (apply.to === "timePointAdd") {
           const created = session.insertTimeNode(
             "point",
             apply.parentId,
             slotFor(apply.parentId, apply.afterId),
+            apply.id,
           );
           session.updateTimeNode(created, {
             title: apply.title,

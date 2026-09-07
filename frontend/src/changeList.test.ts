@@ -1365,6 +1365,48 @@ describe("结构族 · add 落在一个位置上，不造空记录", () => {
     expect(Object.values(detail.before).map((one) => one.value)).toEqual([null, null, null]);
     expect(detail.after.title).toEqual({ label: "标题", value: "初雪那夜" });
   });
+
+  it("hands 采纳 the id the backend minted for this 时刻, too", () => {
+    // 判据 7 在判定层的那一半。后端 `propose_time_point_add` 在 payload 里就把新时刻的
+    // ULID 铸好了；这一层把它读出来递给采纳，采纳照着它建。丢掉这一格（`apply` 里不带
+    // `id`，或者读了不传），接线层会现铸一个另外的 id——同一轮里后面那条「把刚才那一刻
+    // 的描述改成…」就会落到一个不存在的时刻上，而且是安静地落空。
+    //
+    // 这一格**不进合并视图**：`mergeTimePointAdd` 叠出来的记录里没有 `id`（两侧共读的
+    // 那张表如此），所以屏幕上不会多出一行裸 ULID。它只走采纳那一条路。
+    const verdict = assess(
+      addItem({ payload: { id: "01ARZ3NDEKTSV4RRFFQ69G5FAV", title: "初雪那夜" } }),
+      timeWork(),
+    );
+    if (verdict.outcome !== "ready") throw new Error("应当是 ready");
+
+    expect(verdict.apply).toEqual({
+      to: "timePointAdd",
+      id: "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      parentId: "p1",
+      afterId: "t3",
+      title: "初雪那夜",
+      description: "",
+    });
+  });
+
+  it("still lands an add whose payload never minted an id —— 那一格给 null", () => {
+    // 和 `plan.node.add` 收得紧**故意不同**（理由写在 `ChangeApply.timePointAdd` 的
+    // `id` 上）：`contracts/structural-change-cases.json` 里五条 `add/*` 的 payload
+    // 一个 id 都没有，「没有 id」在那张表上仍然是一条成形的 `time.point.add`。这一侧
+    // 改成 `unrecognised`，作者屏幕上已经摆着的提议会凭空消失。
+    const none = assess(addItem(), timeWork());
+    if (none.outcome !== "ready") throw new Error("应当是 ready");
+    if (none.apply.to !== "timePointAdd") throw new Error("应当是 timePointAdd");
+    expect(none.apply.id).toBeNull();
+
+    // 空串按「没铸」算，走同一支：一个空 id 建不出时刻，但它同样不该把这一条判成
+    // 认不出来。写成 `id: ""` 传下去，`insertTimeNode` 那边 `?? ulid()` 接不住空串。
+    const blank = assess(addItem({ payload: { id: "", title: "初雪那夜" } }), timeWork());
+    if (blank.outcome !== "ready") throw new Error("应当是 ready");
+    if (blank.apply.to !== "timePointAdd") throw new Error("应当是 timePointAdd");
+    expect(blank.apply.id).toBeNull();
+  });
 });
 
 describe("结构族 · 一条时刻上的几笔是一处", () => {

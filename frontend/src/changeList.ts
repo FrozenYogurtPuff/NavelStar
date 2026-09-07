@@ -151,6 +151,21 @@ export type ChangeApply =
    */
   | {
       to: "timePointAdd";
+      /**
+       * 提议里就铸好的那个 ULID（后端 `propose_time_point_add` 的 payload），
+       * **没铸就是 `null`**——接线层拿到 `null` 才自己铸一个。给了就得照着它建，
+       * 理由和 `planNodeAdd` 那个 `id` 一字不差：同一轮里 agent 接着提「把刚才那一刻
+       * 的描述改成…」，指名道姓就是提议里的那个 id；这一层另铸一个，后面那条提议会
+       * 落到一个不存在的时刻上，而且是安静地落空。
+       *
+       * **它可空、`planNodeAdd.id` 必填，是故意的，不是漏了。** 两侧共读的
+       * `contracts/structural-change-cases.json` 里五条 `add/*` 的 payload 一个 `id`
+       * 都没有，叠出来的记录里也没有——「payload 里没有 id」在那张表上仍然是一条
+       * **成形**的 `time.point.add`。这一侧单方面把它判成 `unrecognised`，是和那张表
+       * 分家，代价是作者屏幕上已经摆着的提议凭空消失。`plan.node.add` 没有这个包袱：
+       * 它这一单才出生，从来没有过不带 id 的形状，所以那一边收得紧。
+       */
+      id: string | null;
       parentId: string | null;
       afterId: string | null;
       title: string;
@@ -1329,8 +1344,12 @@ function assessTimePointAdd(
     return structuralMissing("time.point.add", target, payload, work);
   }
 
+  // 空串按「没铸」算，和缺键走同一支：一个空 id 建不出时刻，但它同样不该把这一条
+  // 升级成 `unrecognised`——理由见 `ChangeApply.timePointAdd` 的 `id` 那一段。
+  const id = str(payload, "id");
   return structuralVerdict("time.point.add", target, payload, {}, work, null, {
     to: "timePointAdd",
+    id: id === null || id === "" ? null : id,
     parentId,
     afterId,
     title,

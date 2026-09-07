@@ -343,7 +343,17 @@ export type Session = {
    * 是写入，这一次失败的是读。
    */
   reloadWork: () => Promise<boolean>;
-  insertTimeNode: (kind: TimeNode["kind"], parentId: string | null, position: number) => string;
+  /**
+   * 末位那个 `id` 的理由与 `insertPlanNode` 一字不差。这一个多收一个 `null`：时刻
+   * 那条提议的 id 是可空的（`ChangeApply.timePointAdd`），`null` 就是「没铸，你自己
+   * 铸」——让接线层直接写 `apply.id`，不必在半路拐一个 `?? undefined`。
+   */
+  insertTimeNode: (
+    kind: TimeNode["kind"],
+    parentId: string | null,
+    position: number,
+    id?: string | null,
+  ) => string;
   updateTimeNode: (id: string, patch: Partial<Pick<TimeNode, "title" | "description">>) => void;
   relocateTimeNode: (id: string, targetParentId: string | null, targetPosition: number) => void;
   dissolveFolder: (id: string) => void;
@@ -1106,8 +1116,11 @@ function SessionState({
     kind: TimeNode["kind"],
     parentId: string | null,
     position: number,
+    givenId?: string | null,
   ) => {
-    const id = ulid();
+    // 给了就用给的那个，校验留给服务端——同 `insertPlanNode`：`timeline.py` 的写入
+    // 模型只收 ULID，形状不对是一次 422，会走队列自己的报错路，不在这里悄悄换一个。
+    const id = givenId ?? ulid();
     const nextNode: TimeNode = {
       id,
       parentId,
