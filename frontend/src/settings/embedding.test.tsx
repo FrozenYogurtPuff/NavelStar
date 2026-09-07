@@ -225,6 +225,86 @@ describe("嵌入模型列的是同一张表", () => {
     expect(screen.queryByLabelText("嵌入模型")).not.toBeInTheDocument();
   });
 
+  /*
+    落库的那个嵌入模型现在不在 `models` 里了——**作者手上就有这个形状**：他把建索引
+    用的 ollama 那一档停用或删掉，而这本书的 `embedding.model` 还钉在
+    `profile-ollama:qwen3-embedding:0.6b` 上。
+
+    下面两条守的是同一条不变量的两半，和 `AgentPicker.test.tsx` 里那两条是同一份
+    （`AgentPicker.tsx` 和 `EmbeddingSection.tsx` 的 orphan 那一支逐字一样）：
+    那一项**必须画出来**，而它的标签**必须是数据**——后端那句话，没有那句话就退到
+    把存着的限定名原样显示。两头都不成立时下拉显示成空白，作者看不出这本书钉在哪个
+    嵌入模型上，一碰下拉就把它换掉了，而且他不会知道。
+
+    和 `AgentPicker` 那两条有一处不一样：那边可以直接 `models: []`，这边不行——
+    `models` 为空时这一段渲染的是「去哪儿配」那句话，压根没有下拉。所以这里是把
+    ollama 那一条从表里拿掉、只留 DeepSeek 那一条，这也正是「那一档停用了」在后端
+    摊平之后的样子。
+  */
+  const ORPHANED = [
+    {
+      qualified: Q_CHAT,
+      profileId: CHAT_PROFILE.id,
+      providerName: CHAT_PROFILE.name,
+      model: CHAT_MODEL,
+    },
+  ];
+
+  it("落库的嵌入模型现在用不了时，下拉里标的是后端那句话——不替作者换一个", async () => {
+    /*
+      「顺手挑一个能用的」会让这本书在作者毫不知情的情况下换掉嵌入模型；已经建好的
+      索引是用旧模型的向量建的，换一个之后检索结果会变，而他找不到原因。
+
+      那句话原样来自 `embeddingModelStatus.reason`：用不了有好几种原因（那一档停用了
+      / 那一档删掉了 / 模型在那一档里没勾），只有后端分得清是哪一种，而且每一句都点名
+      是哪一档。判据：把标签换成裸限定名（`orphanLabel = orphan`）必须红，而且要红在
+      **那句话的内容**上，不是红在「有没有这一项」上。
+    */
+    const REASON = `模型“${EMBED_MODEL}”所在的档案“${EMBED_PROFILE.name}”已停用`;
+    const calls = await renderSection({
+      settings: [
+        {
+          models: ORPHANED,
+          embeddingModel: Q_EMBED,
+          embeddingModelStatus: { usable: false, reason: REASON },
+        },
+      ],
+    });
+
+    // 那一项真的画出来了：值是落库的那个限定名，选中的就是它。
+    expect(optionValues()).toContain(Q_EMBED);
+    expect(embeddingSelect()).toHaveValue(Q_EMBED);
+
+    // 屏幕上那几个字是后端那句话，不是退回来的裸限定名。
+    expect(optionLabels()).toContain(REASON);
+    expect(screen.getByText(REASON)).toBeInTheDocument();
+    expect(optionLabels()).not.toContain(Q_EMBED);
+
+    // 光是画出来，一个字都没往回写——没有替作者改这本书的嵌入模型。
+    expect(lastEmbeddingBody(calls)).toBeUndefined();
+  });
+
+  it("后端说用不了却没给理由时，退到把存着的那个字符串原样显示", async () => {
+    /*
+      仍然是数据，不是这一侧编的一句话。判据：把 `?? orphan` 这条退路删掉必须红——
+      没有它，标签是 `undefined`，那一项在屏幕上是**一片空白**，而空白正是这一整支
+      要防的那个结果。
+    */
+    await renderSection({
+      settings: [
+        {
+          models: ORPHANED,
+          embeddingModel: Q_EMBED,
+          embeddingModelStatus: { usable: false, reason: null },
+        },
+      ],
+    });
+
+    expect(optionValues()).toContain(Q_EMBED);
+    expect(optionLabels()).toContain(Q_EMBED);
+    expect(screen.getByText(Q_EMBED)).toBeInTheDocument();
+  });
+
   it("选中的那一档，地址就摆在旁边——作者要确认嵌入没走 DeepSeek", async () => {
     /*
       两个下拉长得一模一样、列的是同一张表，光看「档案名 · 模型名」看不出请求最后打
