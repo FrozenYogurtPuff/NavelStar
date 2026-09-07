@@ -376,10 +376,15 @@ describe("判据三 · 没认的那些行", () => {
   });
 
   it("按了却还是没被认，就说出来——不留一颗按下去毫无反应的按钮", async () => {
-    // 后端那边 `overrides` 只在 `_candidate()` 已经认出来的行上生效：头部那条伪条目
-    // 和「编号回退」那一支强提上去也是空转（拿 `split_manuscript` 在 1815b72 上逐字节
-    // 比过）。「预览和导入发同一份」这条不变式恰好让空转看得见——这一行带着 override，
-    // 却又回到了 `rejected` 里。
+    // 这一条当初对着两支量出来的空转写：那时头部伪条目和「编号回退」那一支强提上去
+    // 都不动树。**两支后来都补上了**——`7f706f2` 让「编号回退」先看 overrides，
+    // `d5f7451` 把头部伪条目从第 1 行改到第一条非空行上（override 的注入循环接的正是
+    // 非空行）。在 `eeb6a8a` 上拿 `split_manuscript` 重新比过三种输入，没有一处空转。
+    //
+    // 这一条因此不再是「复现线上那个空转」，而是一根绊线：桩子直接把「带着 override
+    // 却仍在 rejected 里」这一份读数摆上来，问的还是同一个问题——界面遇到这一份读数
+    // 时说不说得出口。所以后端那两支修没修，它照旧问得成立。详见 `txtImport.ts` 里
+    // `TXT_OVERRIDE_IGNORED` 上面那段。
     const { panel } = await reachThePreview({ onPreview: () => json(200, PREVIEW) });
 
     fireEvent.click(
