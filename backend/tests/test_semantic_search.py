@@ -123,6 +123,23 @@ def test_calibrated_model_empty_result_has_explicit_reason(tmp_path: Path, monke
     assert result["reason"] == "没有和这句话意思相近的内容"
 
 
+def test_calibrated_model_stale_empty_result_keeps_both_reasons(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = tmp_path / "book.navelstar"
+    work = _work(); work["chapters"] = [work["chapters"][1]]
+    create_package(package, work)
+    _configure(tmp_path, package)
+    asyncio.run(rebuild_index(package, _fake))
+    with sqlite3.connect(package / "work.sqlite3") as conn:
+        conn.execute("UPDATE work SET revision = 1"); conn.commit()
+    result = asyncio.run(semantic_search(package, "match", 50, _fake))
+    assert result["available"] is True
+    assert result["calibrated"] is True
+    assert result["stale"] is True
+    assert result["hits"] == []
+    assert result["reason"] == "没有和这句话意思相近的内容；索引建于这次改动之前，最近的改动没算进来"
+
+
 def test_query_uses_built_model_and_drops_deleted_object(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config")); package = _package(tmp_path); _configure(tmp_path, package)
     calls = []
