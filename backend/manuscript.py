@@ -1,11 +1,13 @@
 """Persistence use cases for chapter text and beats."""
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
+from pathlib import Path
 from typing import Any
 
-from .plan import _bump, _insert_at, _validate_id, _write_package
+from .plan import _bump, _insert_at, _ordered_ids, _set_order, _validate_id, _write_package
 from .storage import NotFoundError, PackageError, open_package
 
 _ULID = re.compile(r"^[0-9A-HJKMNP-TV-Z]{26}$")
@@ -98,6 +100,76 @@ def _create_chapter_conn(conn: sqlite3.Connection, data: dict[str, Any]) -> None
 def _save_chapter_text_conn(conn: sqlite3.Connection, chapter_id: str, text: str) -> None:
     _chapter(conn, chapter_id)
     conn.execute("UPDATE chapter SET text = ?, version = version + 1 WHERE id = ?", (text, chapter_id))
+
+
+def _chapter_thread_count(package_path: str, chapter_id: str) -> int:
+    collab_path = Path(package_path).expanduser().resolve() / "collab.sqlite3"
+    if not collab_path.is_file():
+        return 0
+    try:
+        with sqlite3.connect(collab_path) as conn:
+            rows = conn.execute("SELECT focus_json FROM thread").fetchall()
+    except sqlite3.Error:
+        return 0
+    count = 0
+    for (focus_json,) in rows:
+        try:
+            focus = json.loads(focus_json)
+        except (TypeError, json.JSONDecodeError):
+            continue
+        if isinstance(focus, dict) and focus.get("kind") == "chapter" and focus.get("id") == chapter_id:
+            count += 1
+    return count
+
+
+def chapter_delete_impact(package_path: str, chapter_id: str) -> dict[str, int]:
+    with open_package(package_path) as conn:
+        _chapter(conn, chapter_id)
+        text_refs = conn.execute(
+            "SELECT COUNT(*) FROM text_ref WHERE from_chapter_id = ? OR to_chapter_id = ?",
+            (chapter_id, chapter_id),
+        ).fetchone()[0]
+        plan_nodes = conn.execute(
+            "SELECT COUNT(DISTINCT node_id) FROM text_ref WHERE from_chapter_id = ? OR to_chapter_id = ?",
+            (chapter_id, chapter_id),
+        ).fetchone()[0]
+        beats = conn.execute(
+            "SELECT COUNT(*) FROM beat WHERE chapter_id = ?", (chapter_id,)
+        ).fetchone()[0]
+    return {
+        "textRefs": int(text_refs),
+        "planNodes": int(plan_nodes),
+        "beats": int(beats),
+        "threads": _chapter_thread_count(package_path, chapter_id),
+    }
+
+
+def delete_chapter(package_path: str, chapter_id: str) -> dict[str, Any]:
+    with _write_package(package_path) as conn:
+        chapter = conn.execute(
+            "SELECT id, volume_id FROM chapter WHERE id = ?", (chapter_id,)
+        ).fetchone()
+        if chapter is None:
+            raise NotFoundError("no such chapter")
+        refs = [
+            str(row[0])
+            for row in conn.execute(
+                "SELECT id FROM text_ref WHERE from_chapter_id = ? OR to_chapter_id = ? ORDER BY position, id",
+                (chapter_id, chapter_id),
+            )
+        ]
+        beats = [
+            str(row[0])
+            for row in conn.execute(
+                "SELECT id FROM beat WHERE chapter_id = ? ORDER BY position, id", (chapter_id,)
+            )
+        ]
+        conn.execute("DELETE FROM text_ref WHERE from_chapter_id = ? OR to_chapter_id = ?", (chapter_id, chapter_id))
+        conn.execute("DELETE FROM chapter WHERE id = ?", (chapter_id,))
+        siblings = _ordered_ids(conn, "chapter", "volume_id IS ?", (chapter["volume_id"],))
+        _set_order(conn, "chapter", "volume_id IS ?", (chapter["volume_id"],), siblings)
+        revision = _bump(conn)
+    return {"revision": revision, "deleted": [chapter_id], "cleared": {"textRefs": refs, "beats": beats}}
 
 
 def create_chapter(package_path: str, data: dict[str, Any]) -> dict[str, int]:

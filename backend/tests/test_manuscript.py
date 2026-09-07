@@ -1,3 +1,4 @@
+import sqlite3
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -51,6 +52,79 @@ def test_outline_writes_reject_missing_owner(seeded: Path) -> None:
     client = _client(seeded)
     assert client.put("/volumes/missing/outline", json={"text": "x"}).json()["error"] == "not_found"
     assert client.put("/chapters/missing/outline", json={"text": "x"}).json()["error"] == "not_found"
+
+
+def test_chapter_delete_impact_without_collab_database_reports_zero_threads(seeded: Path) -> None:
+    client = _client(seeded)
+    response = client.get("/chapters/c3/delete-impact")
+    assert response.status_code == 200
+    assert response.json() == {"textRefs": 3, "planNodes": 3, "beats": 3, "threads": 0}
+
+
+def test_delete_chapter_impact_and_cascade_preserve_crossing_refs_and_collab(seeded: Path) -> None:
+    with sqlite3.connect(seeded / "work.sqlite3") as conn:
+        conn.execute(
+            "INSERT INTO text_ref(id, node_id, position, from_chapter_id, to_chapter_id) "
+            "VALUES ('crossing', 'n8', 5, 'c2', 'c4')"
+        )
+        conn.execute(
+            "INSERT INTO text_ref(id, node_id, position, from_chapter_id, to_chapter_id) "
+            "VALUES ('duplicate-node', 'n8', 6, 'c3', 'c3')"
+        )
+        conn.commit()
+    collab = seeded / "collab.sqlite3"
+    with sqlite3.connect(collab) as conn:
+        conn.execute("CREATE TABLE thread (id TEXT PRIMARY KEY, focus_json TEXT)")
+        conn.execute("INSERT INTO thread VALUES (?, ?)", ("c3-thread-1", '{"kind":"chapter","id":"c3"}'))
+        conn.execute("INSERT INTO thread VALUES (?, ?)", ("c3-thread-2", '{"kind":"chapter","id":"c3"}'))
+        conn.execute("INSERT INTO thread VALUES (?, ?)", ("other-focus", '{"kind":"chapter","id":"c2"}'))
+        conn.execute("INSERT INTO thread VALUES (?, ?)", ("malformed", '{"kind":"chapter"}'))
+        conn.commit()
+
+    client = _client(seeded)
+    impact = client.get("/chapters/c3/delete-impact")
+    assert impact.status_code == 200
+    assert impact.json() == {"textRefs": 4, "planNodes": 3, "beats": 3, "threads": 2}
+
+    response = client.delete("/chapters/c3")
+    assert response.status_code == 200
+    assert response.json() == {
+        "revision": 1,
+        "deleted": ["c3"],
+        "cleared": {
+            "textRefs": ["ref-n3-1", "ref-n5-1", "ref-n8-3", "duplicate-node"],
+            "beats": ["b4", "b5", "b6"],
+        },
+    }
+    work = load_work(seeded)
+    assert "c3" not in {chapter["id"] for chapter in work["chapters"]}
+    assert [chapter["position"] for chapter in work["chapters"] if chapter["volumeId"] == "v1"] == [0, 1, 2, 3, 4]
+    remaining_refs = {
+        ref["id"] for node in work["nodes"] for ref in node["textRefs"]
+    }
+    assert {"duplicate-node", "ref-n3-1", "ref-n5-1", "ref-n8-3"}.isdisjoint(remaining_refs)
+    with sqlite3.connect(seeded / "work.sqlite3") as conn:
+        assert conn.execute("SELECT count(*) FROM beat WHERE chapter_id='c3'").fetchone()[0] == 0
+        assert conn.execute(
+            "SELECT count(*) FROM text_ref WHERE id IN ('duplicate-node', 'ref-n3-1', 'ref-n5-1', 'ref-n8-3')"
+        ).fetchone()[0] == 0
+        assert conn.execute("SELECT count(*) FROM text_ref WHERE id='crossing'").fetchone()[0] == 1
+    with sqlite3.connect(collab) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM thread").fetchone()[0] == 4
+        assert conn.execute("SELECT focus_json FROM thread WHERE id='c3-thread-1'").fetchone()[0] == '{"kind":"chapter","id":"c3"}'
+
+
+def test_delete_chapter_reorders_volume_less_siblings_and_rejects_missing(seeded: Path) -> None:
+    with sqlite3.connect(seeded / "work.sqlite3") as conn:
+        conn.execute("INSERT INTO chapter(id, volume_id, position, title) VALUES ('free-a', NULL, 0, 'A')")
+        conn.execute("INSERT INTO chapter(id, volume_id, position, title) VALUES ('free-b', NULL, 1, 'B')")
+        conn.execute("INSERT INTO chapter(id, volume_id, position, title) VALUES ('free-c', NULL, 2, 'C')")
+        conn.commit()
+    client = _client(seeded)
+    assert client.delete("/chapters/free-b").json()["revision"] == 1
+    with sqlite3.connect(seeded / "work.sqlite3") as conn:
+        assert conn.execute("SELECT position FROM chapter WHERE id='free-c'").fetchone()[0] == 1
+    assert client.delete("/chapters/missing").status_code == 404
 
 
 def test_create_chapter_persists_bumps_revision_and_is_documented(seeded: Path) -> None:

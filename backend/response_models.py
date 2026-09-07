@@ -336,6 +336,15 @@ class CascadeDeletionResponse(DeletionResponse):
     cleared: Cleared
 
 
+class ChapterCleared(ResponseModel):
+    text_refs: list[str]
+    beats: list[str]
+
+
+class ChapterCascadeDeletionResponse(DeletionResponse):
+    cleared: ChapterCleared
+
+
 class DeleteImpact(ResponseModel):
     time_nodes: int
     plan_nodes: int
@@ -346,6 +355,13 @@ class DeleteImpact(ResponseModel):
 
 class ConceptDeleteImpact(ResponseModel):
     relations: int
+
+
+class ChapterDeleteImpact(ResponseModel):
+    text_refs: int
+    plan_nodes: int
+    beats: int
+    threads: int
 
 
 class CardExistenceImpact(ResponseModel):

@@ -55,7 +55,7 @@ from .history import (
     restore_impact,
     restore_version,
 )
-from .manuscript import DuplicateIdError, create_chapter
+from .manuscript import DuplicateIdError, chapter_delete_impact, create_chapter, delete_chapter
 from .manuscript_export import export_manuscript_text
 from .materials import (
     MaterialConstraintError,
@@ -99,6 +99,8 @@ from .response_models import (
     CascadeDeletionResponse,
     ChangeItemView,
     ChangeSetView,
+    ChapterCascadeDeletionResponse,
+    ChapterDeleteImpact,
     ConceptDeleteImpact,
     DeleteImpact,
     DeletionResponse,
@@ -825,6 +827,14 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     @app.post("/chapters", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_chapter(body: ChapterCreate, package: str | None = None) -> dict[str, int]:
         return create_chapter(str(selected_package(package)), body.model_dump())
+
+    @app.get("/chapters/{chapter_id}/delete-impact", response_model=None, responses={200: {"model": ChapterDeleteImpact}})
+    def get_chapter_delete_impact(chapter_id: str, package: str | None = None) -> dict[str, int]:
+        return chapter_delete_impact(selected_package(package), chapter_id)
+
+    @app.delete("/chapters/{chapter_id}", response_model=None, responses={200: {"model": ChapterCascadeDeletionResponse}})
+    def remove_chapter(chapter_id: str, package: str | None = None) -> dict[str, Any]:
+        return delete_chapter(selected_package(package), chapter_id)
 
     @app.put("/chapters/{chapter_id}/text", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_chapter_text(

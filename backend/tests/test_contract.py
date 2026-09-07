@@ -185,6 +185,12 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
             "HistoryRestoreImpact", {"packageTitle", "createdAt", "integrityOk"}
         ),
         ("post", "/chapters"): ("RevisionResponse", {"revision"}),
+        ("get", "/chapters/{chapter_id}/delete-impact"): (
+            "ChapterDeleteImpact", {"textRefs", "planNodes", "beats", "threads"}
+        ),
+        ("delete", "/chapters/{chapter_id}"): (
+            "ChapterCascadeDeletionResponse", {"revision", "deleted", "cleared"}
+        ),
         ("put", "/chapters/{chapter_id}/text"): ("RevisionResponse", {"revision"}),
         ("put", "/volumes/{volume_id}/outline"): ("RevisionResponse", {"revision"}),
         ("put", "/chapters/{chapter_id}/outline"): ("RevisionResponse", {"revision"}),
@@ -262,6 +268,7 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
     }
     assert set(expected) | {
         ("get", "/work"),
+        ("get", "/chapters/{chapter_id}/delete-impact"),
         ("get", "/time-nodes/{node_id}/delete-impact"),
         ("get", "/concepts/{concept_id}/delete-impact"),
         ("get", "/history/{version_id}/restore-impact"),
