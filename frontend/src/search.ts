@@ -1,4 +1,4 @@
-import type { SearchHit, SearchHitKind, WriteFailure } from "./api/writes";
+import type { SearchHitKind, WriteFailure } from "./api/writes";
 import { nodeById, timeNodeById } from "./model";
 import type { Session } from "./session";
 import type { Work } from "./types";
@@ -21,6 +21,14 @@ import type { Work } from "./types";
  * 同一条规矩的另一头：`excerpt` 里的 `…` 是后端截出来的标记（`_excerpt` 前后各
  * 留 30 字），原样显示。前端再截一次，作者看见的省略号就有两个来源，而短的那一个
  * 会把后端本来给足了的上下文吃掉。
+ *
+ * ## 这一格里有两段，它们不是同一件事
+ *
+ * `GET /search` 按词找，回来的 `count` 是「出现了几次」；`GET /search/semantic` 按
+ * 意思找，回来的 `score` 是余弦距离。**两个数不可比**，所以这一格里两段各排各的、
+ * 各用各的角标，中间不做任何合并——合起来就得有一个排序键，而那个键两边都没有；
+ * 硬凑一个出来，作者读到的是一份他以为是相关度的假排名。上面那条「没有一个 `sort`」
+ * 因此在这一格里管的是两段，不是一段。
  */
 
 /**
@@ -105,6 +113,92 @@ function said(detail: string): string {
   return detail.replace(/。$/, "");
 }
 
+// ---------------------------------------------------------------------------
+// 按意思找的那一段
+// ---------------------------------------------------------------------------
+
+/**
+ * 语义那一段的标题。
+ *
+ * **这几个字是承重的，不是装饰。** 不写标题，下面那几条读起来像是关键词那一段没
+ * 找全时的补充，而它们根本不是一回事：上面那几条里每一条都真的含着作者敲的那个词，
+ * 下面这几条一个都不含。作者按同一套眼光去读，第一次看见「老鸦」搜出「北衙」就会
+ * 认定这一格坏了。
+ */
+export const SEMANTIC_HEADING = "意思相近的内容";
+
+/**
+ * 敲完字到真的打出去之间等多久。
+ *
+ * 关键词那条**没有**防抖，这条**必须有**，而两者的理由是同一条的两面：关键词那一次
+ * 是后端内存里的一次扫描，本机环回上几毫秒；这一条每发一次都要把作者敲的那句话送去
+ * 他自己那台 ollama 算一遍向量。敲一个字发一次，「青绫抵司」四个字就是四次模型调用，
+ * 前三次的结果他一眼都不会看到。
+ *
+ * 250 是挑的，不是随手写的：比一次自然停顿短（作者想改词的时候不会先看见一屏无关的
+ * 结果），比连打两个字的间隔长。
+ */
+export const SEMANTIC_DEBOUNCE_MS = 250;
+
+/**
+ * 语义那一段被切了尾巴时说的那一句。
+ *
+ * **不复用关键词那一句。** 那一句给的建议是「把词写得更长一些能少一些」——按词找的
+ * 时候这是真的，按意思找的时候是假的：这一条的条数由 `limit` 定，句子写得再长，回
+ * 来的还是分数最高的那几段。照抄过去就是拿一条对另一件事有效的建议去支使作者。
+ */
+export const SEMANTIC_TRUNCATED_NOTICE = "意思相近的还有更多，这里只列了分数最高的这些。";
+
+/**
+ * 后端说这一次没有结果、却连一句 `reason` 都没给时说的那一句。
+ *
+ * 真机上到不了：`available: false` 的每一条路后端都带着一句话回来，`hits` 为空的每
+ * 一条也是（`backend/semantic_search.py`）。留着它是因为 `reason` 在合同里可以是
+ * `null`，而这一支要是画成空白，作者读到的是「这本书里没有意思相近的东西」——那是
+ * 一句这一侧根本没有资格说的话。这句说的是实情：**没结果，而且不知道为什么。**
+ */
+export const SEMANTIC_SILENT_NOTICE = "语义检索这一次没有给出结果，后端也没有说为什么。";
+
+/**
+ * 一条语义命中的角标：那个分数。
+ *
+ * 关键词那一侧是「N 处」，这一侧是它。**两个数不可比**，所以它们从来不出现在同一个
+ * 列表里。留两位小数是因为作者要分的是 0.53 和 0.81 这种量级的差；再多几位是噪音，
+ * 取整之后 0.48 那道地板附近的东西全挤成一个数。
+ */
+export function semanticScoreLabel(score: number): string {
+  return `相近度 ${score.toFixed(2)}`;
+}
+
+/**
+ * 语义那一次没能回来时说的那一句。
+ *
+ * **和关键词那一句分开。** 两段是两次请求，能各自失败：ollama 没起来的时候按意思找
+ * 的这一半打不通，而按词找的那一半照常工作。共用一句「没能搜」，作者看到的是整格都
+ * 坏了——而他眼前明明还摆着一列关键词结果。
+ */
+export function semanticFailureMessage(failure: WriteFailure): string {
+  return `没能按意思找：${reasonOf(failure)}。`;
+}
+
+/**
+ * 关键词命中和语义命中**共有的那几格**。
+ *
+ * 两条路回来的东西只差一个角标（`count` / `score`），剩下的每一格——`kind`、`id`、
+ * `title`、`field`、`timePointId`、`path`、`excerpt`——是同一份东西，连含义都一样。
+ * 下面那几件事（这一行读出来是什么、它在列表里的身份、点下去去哪里）**因此只写一
+ * 份**：写两份，六种 kind 的落点就有了两套规矩，而它们会各自漂。
+ */
+export type ShownHit = {
+  kind: SearchHitKind;
+  id: string;
+  title: string;
+  field: string;
+  timePointId: string | null;
+  path: string;
+  excerpt: string;
+};
+
 /** 六种命中在作者眼里各叫什么。 */
 const KIND_LABELS: Record<SearchHitKind, string> = {
   chapter: "章",
@@ -148,7 +242,7 @@ export function hitFieldLabel(kind: SearchHitKind, field: string): string {
  * 时刻的标题只能从 `planWork` 里查——后端的 hit 上只有 `timePointId`。查不到就当
  * 没有名字（那一刻可能刚被删掉），别把 id 摆到作者眼前。
  */
-export function hitMomentTitle(work: Work, hit: SearchHit): string | null {
+export function hitMomentTitle(work: Work, hit: ShownHit): string | null {
   if (hit.timePointId === null) return null;
   return timeNodeById(work, hit.timePointId)?.title ?? null;
 }
@@ -159,7 +253,7 @@ export function hitMomentTitle(work: Work, hit: SearchHit): string | null {
  * 同一条卡的多份快照会连着出现（后端按故事时间序排），只靠「设定「沈砚」的说明」
  * 分不开，所以「在「某一刻」」这半句在这里是承重的，不是修饰。
  */
-export function hitActionLabel(work: Work, hit: SearchHit): string {
+export function hitActionLabel(work: Work, hit: ShownHit): string {
   const moment = hitMomentTitle(work, hit);
   const when =
     hit.timePointId === null
@@ -176,7 +270,7 @@ export function hitActionLabel(work: Work, hit: SearchHit): string {
  * 光有 `id` 不够：同一章的章名、正文、章纲是三条，同一张卡的多份快照也是好几条，
  * 它们的 `id` 完全一样。
  */
-export function hitKey(hit: SearchHit): string {
+export function hitKey(hit: ShownHit): string {
   return `${hit.kind}:${hit.id}:${hit.field}:${hit.timePointId ?? ""}`;
 }
 
@@ -206,7 +300,7 @@ export type SearchRoads = Pick<
 >;
 
 /** 这一条指的东西，在眼前这份作品里还在不在。 */
-function holds(work: Work, hit: SearchHit): boolean {
+function holds(work: Work, hit: ShownHit): boolean {
   switch (hit.kind) {
     case "chapter":
       return work.chapters.some((chapter) => chapter.id === hit.id);
@@ -247,7 +341,7 @@ function holds(work: Work, hit: SearchHit): boolean {
  * `false` 那一路见 `SEARCH_STRANDED_NOTICE`：后端搜的是它手上那个包，前端画的是
  * `planWork`，两者能差开一小会儿。
  */
-export function jumpToHit(session: SearchRoads, hit: SearchHit): boolean {
+export function jumpToHit(session: SearchRoads, hit: ShownHit): boolean {
   const work = session.planWork;
   if (!holds(work, hit)) return false;
   switch (hit.kind) {

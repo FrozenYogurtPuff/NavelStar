@@ -10,6 +10,7 @@ import {
   NO_MODELS_FOR_EMBEDDING,
   REBUILD_TAKES_MINUTES,
   rebuildLabel,
+  rebuildLedgerLine,
 } from "./panel";
 import { reloadModelSettings, useModelSettings } from "./store";
 
@@ -34,6 +35,9 @@ import { reloadModelSettings, useModelSettings } from "./store";
  *   是哪一档的哪个模型建的」——那是作者分得清 ollama 和 DeepSeek 的唯一线索。
  * - **`chunks` 和 `indexedRevision` 不许藏。** 建完之后作者要能确认这一次真的动了：
  *   段数和版本号是他手上仅有的两个凭据。
+ * - **建完那一次的 `reused` / `embedded` 也不许藏，而且不许让它自己消失。** 上一条
+ *   两个数说的是「索引现在什么样」，这两个说的是「刚才那几分钟里干了什么」——增量
+ *   重建有没有生效，只有它们回答得了，而作业一结束就再也问不到了。
  * - **不自动重建。** 这一段里没有任何一条路会自己发 `POST …/rebuild`：那是一次几分
  *   钟的作业，还要花作者自己的算力和额度。打开一次设置面板就悄悄跑一遍，他既没同意
  *   过也拦不住。
@@ -49,8 +53,17 @@ type IndexState =
 /**
  * 重建那一下。**「失败」这一支没有定时器**，和保存那句一样：一句会自己消失的报错，
  * 作者回头看到的是一块空白，他会把它读成「建好了」。
+ *
+ * **「建好了」这一支也没有定时器**，同一条理由再走一遍：那一句里的两个数是这次作业
+ * 唯一的凭据，后端不留第二份，`GET /search/index` 回来的 `chunks` 是两者之和、拆不
+ * 开。让它几秒后自己消失，等于作者去倒杯水回来就永远拿不到这两个数了。它待到下一次
+ * 重建把它换掉为止。
  */
-type Rebuilding = { state: "idle" } | { state: "running" } | { state: "failed"; detail: string };
+type Rebuilding =
+  | { state: "idle" }
+  | { state: "running" }
+  | { state: "done"; reused: number; embedded: number }
+  | { state: "failed"; detail: string };
 
 /** 换嵌入模型那一下。同上，失败那句留着。 */
 type Choosing = { state: "idle" } | { state: "saving" } | { state: "failed"; detail: string };
@@ -128,7 +141,11 @@ export function EmbeddingSection() {
     if (rebuilding.state === "running") return;
     setRebuilding({ state: "running" });
     const result = await rebuildSearchIndex();
-    setRebuilding(result.ok ? { state: "idle" } : { state: "failed", detail: result.failure.detail });
+    setRebuilding(
+      result.ok
+        ? { state: "done", reused: result.reused, embedded: result.embedded }
+        : { state: "failed", detail: result.failure.detail },
+    );
     await readStatus();
   };
 
@@ -273,6 +290,16 @@ export function EmbeddingSection() {
         </button>
         <span className="text-[12px] leading-5 text-[#a09585]">{REBUILD_TAKES_MINUTES}</span>
       </div>
+
+      {rebuilding.state === "done" && (
+        /*
+          建完那一次的流水。**它不会自己消失**，见 `Rebuilding` 的抬头。上面那块状态
+          是重新读回来的实况（几段、第几版），这一句说的是这一次作业本身，两者不重复。
+        */
+        <p role="status" className="mt-2 text-[13px] leading-5 text-[#5c554e]">
+          {rebuildLedgerLine(rebuilding.reused, rebuilding.embedded)}
+        </p>
+      )}
 
       {rebuilding.state === "failed" && (
         /* 409 / 502 后端都带一句中文回来，**原样**贴在这儿。不写死「重建失败」。 */

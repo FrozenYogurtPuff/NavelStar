@@ -1227,8 +1227,13 @@ export type SearchHitKind = SearchHit["kind"];
 /**
  * 六种命中。**顺序照 `backend/search.py` 的 `SEARCH_FIELDS`**——那份字典的遍历顺序
  * 就是 `hits` 的域序，抄成同一个次序，下一个人读这两处时不必再去对一遍。
+ *
+ * 导出给 `api/semanticSearch.ts`：语义那条路的合同把 `kind` 写成了一个**裸
+ * `string`**（没有枚举），可它回来的仍然只有这六种（`backend/semantic_search.py`
+ * 的 `_hit()` 认不出来的一律丢掉）。那一侧要照这份名单自己认一遍，而名单抄两份
+ * 就是两份会各自漂的知识。
  */
-const SEARCH_HIT_KINDS: readonly SearchHitKind[] = [
+export const SEARCH_HIT_KINDS: readonly SearchHitKind[] = [
   "chapter",
   "volume",
   "planNode",

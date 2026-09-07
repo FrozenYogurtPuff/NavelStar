@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { EmbeddingSection } from "./EmbeddingSection";
 import { indexStatus } from "./indexStatus.fixture";
@@ -119,6 +119,8 @@ function stubBackend(options: StubOptions = {}): Call[] {
           (() =>
             json(200, {
               chunks: 612,
+              reused: 0,
+              embedded: 612,
               model: EMBED_MODEL,
               profileId: EMBED_PROFILE.id,
               indexedRevision: 9,
@@ -556,7 +558,16 @@ describe("建索引这一下由作者按出来", () => {
     fireEvent.click(running);
     expect(calls.filter((call) => call.url.endsWith("/rebuild"))).toHaveLength(1);
 
-    release(json(200, { chunks: 612, model: EMBED_MODEL, profileId: EMBED_PROFILE.id, indexedRevision: 9 }));
+    release(
+      json(200, {
+        chunks: 612,
+        reused: 0,
+        embedded: 612,
+        model: EMBED_MODEL,
+        profileId: EMBED_PROFILE.id,
+        indexedRevision: 9,
+      }),
+    );
 
     expect(await screen.findByText("已建 612 段")).toBeInTheDocument();
     expect(screen.getByText("索引建在第 9 版")).toBeInTheDocument();
@@ -604,5 +615,138 @@ describe("建索引这一下由作者按出来", () => {
         "没能建立索引：嵌入服务返回 404：model 'qwen3-embedding:0.6b' not found",
       ),
     ).toBeInTheDocument();
+  });
+});
+
+describe("建完那一次的流水：复用了几段、新算了几段", () => {
+  /*
+    这一格问的是同一件事的三面：**那两个数在不在**、**0 是不是真的 0**、**那一句会
+    不会自己走掉**。
+
+    为什么要它。增量重建落地之后，作者按下那颗按钮，快的时候几秒就回来了——快到他
+    会怀疑这一次到底动了没有。上面那块状态回答不了：`GET /search/index` 回来的
+    `chunks` 是「现在一共几段」，复用的和新算的加在一起，拆不开。分得开这两者的只有
+    这一次作业自己回的 `reused` / `embedded`，而作业一结束，后端就不再留着它们了。
+  */
+
+  /** 建完那一次的回包。`reused` + `embedded` = `chunks`，照后端的口径。 */
+  const rebuilt = (reused: number, embedded: number) =>
+    json(200, {
+      chunks: reused + embedded,
+      reused,
+      embedded,
+      model: EMBED_MODEL,
+      profileId: EMBED_PROFILE.id,
+      indexedRevision: 9,
+    });
+
+  it("建完之后，复用了几段、新算了几段，两个数都摆出来", async () => {
+    /*
+      判据：成功那一支不显示这两个数必须红。
+
+      只说「建好了」等于什么都没说——那句话在整本书重算了一遍的时候也是真的。作者要
+      判断的恰恰是「刚才那几秒里是不是只算了我改的那一章」，而回答这件事需要两个数
+      同时在场：单看「新算 4 段」分不出「全书只有 4 段」和「16 段里只重算了 4 段」。
+    */
+    await renderSection({
+      status: [indexStatus({ chunks: 12 }), indexStatus({ chunks: 16, indexedRevision: 9, currentRevision: 9 })],
+      rebuild: () => rebuilt(12, 4),
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "重建索引" }));
+
+    expect(await screen.findByText("建好了：复用 12 段，新算 4 段。")).toBeInTheDocument();
+    // 上面那块状态照旧重读一次，两者说的不是同一件事：那一块是「索引现在什么样」，
+    // 这一句是「刚才那一次干了什么」。
+    expect(screen.getByText("已建 16 段")).toBeInTheDocument();
+  });
+
+  it("后端给的就是 0 的时候，屏幕上就说 0", async () => {
+    // 一次全新的索引，`reused` 本来就是 0。这一条和下一条是一对：它证明 0 是个会
+    // 真的发生的值，所以缺省成 0 才那么贵。
+    await renderSection({
+      status: [
+        indexStatus({ built: false, chunks: 0, indexedRevision: null, reason: "尚未建立索引" }),
+        indexStatus({ chunks: 612, indexedRevision: 9, currentRevision: 9 }),
+      ],
+      rebuild: () => rebuilt(0, 612),
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "建立索引" }));
+
+    expect(await screen.findByText("建好了：复用 0 段，新算 612 段。")).toBeInTheDocument();
+  });
+
+  it("后端没给这两个数，就说读不懂——不许拿 0 顶上去", async () => {
+    /*
+      判据：把 `reused` / `embedded` 缺省成 0 必须红，而且要红在**「后端没给」和
+      「后端给了 0」分不开**这一句上。
+
+      缺省成 0 之后，这一份缺了字段的回包会在屏幕上长成「建好了：复用 0 段，新算 0
+      段。」——一句语法通顺、语义全错的话：它同时宣布了「建好了」和「一段都没算」，
+      而真相是这一侧根本不知道后端干了什么。上一条已经证明「复用 0 段」是一句会在
+      真实情形下出现的话，所以作者没有任何办法分辨他看到的是哪一种。
+    */
+    await renderSection({
+      rebuild: () =>
+        json(200, {
+          chunks: 612,
+          model: EMBED_MODEL,
+          profileId: EMBED_PROFILE.id,
+          indexedRevision: 9,
+        }),
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "重建索引" }));
+
+    expect(
+      await screen.findByText(
+        "没能建立索引：POST /search/index/rebuild 的响应不是重建结果的形状。",
+      ),
+    ).toBeInTheDocument();
+    // 关键的一半：它没有伪装成一次成功的重建。
+    expect(screen.queryByText(/复用 0 段/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^建好了/)).not.toBeInTheDocument();
+  });
+
+  it("这一句不会自己消失，而且身上一个定时器都没有", async () => {
+    /*
+      判据：给它加一个 `setTimeout` 必须红。
+
+      和「没能保存：…」那一条同一个道理，理由还更硬一点：那两个数**后端不留第二
+      份**。作者按下按钮去倒杯水，回来看到一块空白——他既不知道刚才复用了多少，也
+      没有任何地方能再问一遍（`GET /search/index` 只回得出两者之和）。
+
+      断言的不是「它这一帧还在」，是**根本没人给它排过队**：只断言「还在」的话，把
+      它改成 30 秒后消失，这条照样绿，而 30 秒后的空白和 3 秒后的空白是同一件事。
+    */
+    await renderSection({
+      status: [indexStatus({ chunks: 12 }), indexStatus({ chunks: 16, indexedRevision: 9, currentRevision: 9 })],
+      rebuild: () => rebuilt(12, 4),
+    });
+    const button = await screen.findByRole("button", { name: "重建索引" });
+
+    /*
+      假定时器装在**按下去之前**。那个自我擦除的定时器是在这一次作业里排的：装晚一
+      步，它排在真的计时器上，`getTimerCount()` 一个都数不到，这条断言就成了一句永
+      远为真的话——先按后装的写法我试过，把 `setTimeout` 加回去它照样绿。
+
+      代价是这一格里不许出现 `findBy` / `waitFor`（RTL 那两个自己要用真计时器）。
+      不用它们也到得了：从按下去到那一句出现，中间全是 promise，没有一个定时器，
+      `act` 冲一遍就够。
+    */
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => {
+        fireEvent.click(button);
+      });
+      expect(screen.getByText("建好了：复用 12 段，新算 4 段。")).toBeInTheDocument();
+      expect(vi.getTimerCount()).toBe(0);
+
+      await act(async () => void vi.advanceTimersByTime(600_000));
+      expect(screen.getByText("建好了：复用 12 段，新算 4 段。")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

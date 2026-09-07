@@ -45,7 +45,17 @@ export type IndexStatusLoad =
   | { ok: true; status: SearchIndexStatus }
   | { ok: false; failure: WriteFailure };
 
-export type IndexRebuild = { ok: true } | { ok: false; failure: WriteFailure };
+/**
+ * 建完那一次的**流水**：这一次一共切了几段、其中几段是从旧索引里原样搬过来的
+ * （`reused`）、几段是真的送去模型算了一遍的（`embedded`）。
+ *
+ * 只留这两个数，`chunks` / `model` / `profileId` / `indexedRevision` 仍然不读——它们
+ * 是**状态**，状态以重新读一次 `GET /search/index` 为准，见 `rebuildSearchIndex` 的
+ * 抬头。这两个不是状态：它们只在这一次作业里存在，读完这一次就再也问不到了。
+ */
+export type IndexRebuild =
+  | { ok: true; reused: number; embedded: number }
+  | { ok: false; failure: WriteFailure };
 
 function record(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
@@ -119,6 +129,23 @@ export async function fetchIndexStatus(): Promise<IndexStatusLoad> {
 }
 
 /**
+ * 这两个数缺一个就**具名拒绝**，**不许缺省成 0**。
+ *
+ * 因为 0 在这两个数上是真会发生的一个值：一次全新的索引 `reused` 就是 0，一次什么都
+ * 没改的重建 `embedded` 就是 0。缺省成 0 之后，「后端没给这两个数」和「后端给了 0」
+ * 在屏幕上长得一模一样——作者看见「复用 0 段，新算 612 段」，会当成后端把整本书重算
+ * 了一遍（那是几分钟的事，他会照这句话去判断增量重建到底有没有生效），而真相可能是
+ * 后端根本没说。宁可给他一句「响应不是这个形状」，那句话至少是真的。
+ */
+function parseRebuildLedger(payload: unknown): { reused: number; embedded: number } | null {
+  const held = record(payload);
+  if (held === null) return null;
+  if (typeof held.reused !== "number") return null;
+  if (typeof held.embedded !== "number") return null;
+  return { reused: held.reused, embedded: held.embedded };
+}
+
+/**
  * 重建索引。**分钟级的一次作业**（作者本机 ollama、`qwen3-embedding:0.6b`、600 段
  * 中文实测 37.7 秒；一本一百万字的书要好几分钟）。
  *
@@ -126,11 +153,26 @@ export async function fetchIndexStatus(): Promise<IndexStatusLoad> {
  * 加一个的话，正常建到一半的索引会被界面判成失败，而后端那一边照样把它建完，于是
  * 作者面对的是一句「失败了」和一个其实建好了的索引。
  *
- * 成功回的是 `{chunks, model, profileId, indexedRevision}`，这一侧**不读它**：状态以
- * 重新读一次 `GET /search/index` 为准（磁盘上那一份才是真的）。失败时 409 = 还没配好、
- * 502 = 服务商那头出事，两条后端都带一句中文，`failure.detail` 就是那句话，**原样往上带**。
+ * 成功回的是 `{chunks, reused, embedded, model, profileId, indexedRevision}`，这一侧
+ * 只读中间那两个。另外四个**照旧不读**：状态以重新读一次 `GET /search/index` 为准
+ * （磁盘上那一份才是真的）。`reused` / `embedded` 是这一条规矩的例外，而且是唯一的
+ * 例外——它们说的不是「索引现在什么样」，是「刚才那几分钟里发生了什么」，作业一结束
+ * 就没有第二个地方能问到了；`GET /search/index` 回来的 `chunks` 是两者之和，拆不开。
+ *
+ * 失败时 409 = 还没配好、502 = 服务商那头出事，两条后端都带一句中文，`failure.detail`
+ * 就是那句话，**原样往上带**。
  */
 export async function rebuildSearchIndex(): Promise<IndexRebuild> {
   const answered = await request("/search/index/rebuild", "POST");
-  return answered.ok ? { ok: true } : answered;
+  if (!answered.ok) return answered;
+  const ledger = parseRebuildLedger(answered.payload);
+  return ledger === null
+    ? {
+        ok: false,
+        failure: {
+          kind: "invalid_response",
+          detail: "POST /search/index/rebuild 的响应不是重建结果的形状。",
+        },
+      }
+    : { ok: true, reused: ledger.reused, embedded: ledger.embedded };
 }
