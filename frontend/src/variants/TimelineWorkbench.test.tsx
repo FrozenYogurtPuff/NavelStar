@@ -128,7 +128,7 @@ describe("timeline page", () => {
     expect(screen.getByText("没有符合的时间点。")).toBeInTheDocument();
   });
 
-  it("creates an empty folder that can then be renamed", () => {
+  it("creates an empty folder that can then be renamed", async () => {
     openTimeline();
     fireEvent.click(screen.getByRole("button", { name: "新建文件夹" }));
 
@@ -136,6 +136,11 @@ describe("timeline page", () => {
     expect(title).toHaveValue("新文件夹");
     fireEvent.change(title, { target: { value: "卷三" } });
     expect(rowStates()).toContain("open:卷三");
+    // 改名走的是合并器（`session.updateTimeNode` 防抖 300ms）。断言完就收工的话，
+    // 那一笔 PATCH 会在这条测试**结束之后**才发出去，落到下一条测试新装的那个
+    // `fetch` 桩上——一条别人写的测试，忽然多出一次谁也没做过的写。等它走完一个
+    // 来回再收工，这一笔就落在自己家里。
+    await settled();
   });
 
   it("shows what is happening at a moment and what changes there", () => {
