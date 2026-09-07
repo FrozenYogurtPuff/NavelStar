@@ -2298,3 +2298,194 @@ describe("结构树 · 章编号", () => {
     expect(name.textContent).toBe("名册");
   });
 });
+
+// ---------------------------------------------------------------------------
+// 正文一侧的「这是第 N / M 处」
+// ---------------------------------------------------------------------------
+
+/**
+ * PRD 08-14 §150 的后半句：「作者在节点上看得到全部对应处及其序号；在正文一侧看得到
+ * 「这是第 N / M 处」。」前半句在故事计划页早就有了，这一段问的是正文这一侧。
+ *
+ * 全部用手捏的节点，不走 fixture：fixture 里绝大多数对应处的 `timePointId` 是 null，
+ * 而「计划」那一段的行只在 `currentStoryTime` 交出 `sourceNodeId` 时才出现（显式与
+ * 继承两档），所以样例书里只有 `n8` 一个节点会露面——一个节点问不出「三处里的第二
+ * 处」和「上级安排那一行」这两种形状。捏节点也顺带把 `fixture.ts` 留在原地：那份夹具
+ * 被 52 个测试文件共用。
+ *
+ * 同一章里的两处**共用一个时间点**（都是 `t3`），否则会另外触发「2 处冲突」，问的就
+ * 不是序号这件事了。
+ */
+function openWith(nodes: PlanNode[]) {
+  render(
+    <SessionProvider work={work} initialSurface="write" initialNodes={nodes}>
+      <VariantA />
+    </SessionProvider>,
+  );
+  goToChapter("青绫纸");
+}
+
+/** 光标落到本章的某个节拍上。整行都能点，认的是行里那颗字数按钮。 */
+function goToBeat(title: string) {
+  fireEvent.click(
+    screen.getByRole("button", { name: new RegExp(`^节拍「${title}」字数`) }),
+  );
+}
+
+/** 一处 `textRef`；`beatId` 给了就是节拍级，不给就是整章。 */
+function ref(
+  id: string,
+  position: number,
+  chapterId: string,
+  beatId: string | null,
+  timePointId: string,
+) {
+  return {
+    id,
+    position,
+    from: { chapterId, beatId },
+    to: { chapterId, beatId },
+    timePointId,
+  };
+}
+
+describe("上下文清单 · 计划行上的「第 N / M 处」", () => {
+  /**
+   * 三处：本章的一个节拍、本章整章、以及第六章。
+   *
+   * 「只有两处落在本章」是**故意**的：M 是这个节点全部对应处的条数，不是落在本章的
+   * 那几处的条数。把 M 换成「盖住本章的那几处」会读出 2，下面那条「第 2 / 3 处」就红。
+   */
+  const threePlaces: PlanNode[] = [
+    {
+      id: "p1",
+      lineId: "l1",
+      parentId: null,
+      position: 0,
+      title: "反复出现的一手",
+      body: "同一手伏笔要在三个地方各露一次。",
+      timePointId: null,
+      textRefs: [
+        ref("r1", 0, "c3", "b4", "t3"),
+        ref("r2", 1, "c3", null, "t3"),
+        ref("r3", 2, "c6", null, "t4"),
+      ],
+    },
+  ];
+
+  it("三处里的第二处，行上写着 第 2 / 3 处", () => {
+    openWith(threePlaces);
+
+    // 光标停在第三章整章上，盖住它的是第二处（r2）。第一处是章里的节拍，
+    // 第三处在第六章。
+    expect(
+      within(row("主线 · 1 反复出现的一手")).getByText("第 2 / 3 处"),
+    ).toBeInTheDocument();
+  });
+
+  it("光标落在本章某个节拍上时，那一行报的是节拍那一处的序号", () => {
+    openWith(threePlaces);
+    goToBeat("雨停");
+
+    // 同一个节点、同一章，只是光标从章挪到了章里的节拍：盖住这一点的换成了
+    // 第一处（r1，节拍级）。章级的点落在章自己那一格上，盖不住节拍的区间，
+    // 所以这两个答案本来就该不一样——把点里的 beatId 丢掉，这里会读回 2。
+    expect(
+      within(row("主线 · 1 反复出现的一手")).getByText("第 1 / 3 处"),
+    ).toBeInTheDocument();
+    expect(
+      within(row("主线 · 1 反复出现的一手")).queryByText("第 2 / 3 处"),
+    ).not.toBeInTheDocument();
+  });
+
+  /**
+   * 上面那条只落在第六章和第八章，本章一处都不落；下面那条落在第三章和第六章。
+   * 光标在第三章时，两条都会进「计划」那一段——下面那条是「当前计划节点」，上面
+   * 那条是它的「上级安排」。
+   *
+   * 上面那条**故意给了两处**而不是一处：只给一处的话，`total === 1` 那道门槛会
+   * 顺手把它也挡掉，「null 当成 0」这条变异就红不出来了——两道等价的闸门必须拆开
+   * 才算数。
+   */
+  const chained: PlanNode[] = [
+    {
+      id: "up",
+      lineId: "l1",
+      parentId: null,
+      position: 0,
+      title: "上面那条安排",
+      body: "它落在别的章。",
+      timePointId: null,
+      textRefs: [ref("u1", 0, "c6", null, "t4"), ref("u2", 1, "c8", null, "t5")],
+    },
+    {
+      id: "down",
+      lineId: "l1",
+      parentId: "up",
+      position: 0,
+      title: "下面那条安排",
+      body: "它落在第三章和第六章。",
+      timePointId: null,
+      textRefs: [ref("d1", 0, "c3", null, "t3"), ref("d2", 1, "c6", null, "t4")],
+    },
+  ];
+
+  it("上级安排那一行不带处号", () => {
+    openWith(chained);
+
+    // 下面那条真的落在这一章，报第一处；上面那条一处都不落在这一章，
+    // `refOrdinalAt` 交回 null——那不是「第 0 处」，是没有这一处可说。
+    expect(
+      within(row("主线 · 1.1 下面那条安排")).getByText("第 1 / 2 处"),
+    ).toBeInTheDocument();
+    expect(within(row("主线 · 1 上面那条安排")).queryByText(/处/)).toBeNull();
+  });
+
+  /**
+   * 只有一处对应的节点。标题和正文里一个「处」字都没有，行上其余的字
+   * （「✎添加说明文本」之类）也没有，所以整行搜「处」就是在搜这个序号。
+   */
+  const onePlace: PlanNode[] = [
+    {
+      id: "solo",
+      lineId: "l1",
+      parentId: null,
+      position: 0,
+      title: "只落在一个地方的安排",
+      body: "这一条只对应一段正文。",
+      timePointId: null,
+      textRefs: [ref("s1", 0, "c3", null, "t3")],
+    },
+  ];
+
+  it("只有一处对应的节点，那一行上不出现「处」字", () => {
+    openWith(onePlace);
+
+    // 「第 1 / 1 处」没有别的处可以拿来比，不回答任何问题，所以不印。
+    const solo = row("主线 · 1 只落在一个地方的安排");
+    expect(
+      within(solo).getByText("主线 · 1 只落在一个地方的安排"),
+    ).toBeInTheDocument();
+    expect(within(solo).queryByText(/处/)).toBeNull();
+  });
+
+  it("序号不进发给模型的那一份", () => {
+    openWith(threePlaces);
+
+    // 屏幕上有，送出的清单里没有：这个序号是给作者看的，不是给模型的。
+    expect(
+      within(row("主线 · 1 反复出现的一手")).getByText("第 2 / 3 处"),
+    ).toBeInTheDocument();
+    expect(preview()).toContain("反复出现的一手");
+    expect(preview()).not.toContain("第 2 / 3 处");
+  });
+
+  it("序号不进跳回计划页那颗按钮的名字", () => {
+    openWith(threePlaces);
+
+    // 按钮名字保持「去计划页查看 ${entry.title}」原样——序号是另起的一个元素。
+    expect(
+      screen.getByRole("button", { name: "去计划页查看 主线 · 1 反复出现的一手" }),
+    ).toBeInTheDocument();
+  });
+});

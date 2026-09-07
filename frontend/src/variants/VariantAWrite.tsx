@@ -10,6 +10,7 @@ import {
   planNodeNumberLabel,
   planPositionAfter,
   project,
+  refOrdinalAt,
   relationLabel,
   subtreeOf,
   tensedCardById,
@@ -32,7 +33,7 @@ import type {
 } from "../contextList";
 import { defaultMoments } from "../pickers";
 import type { PickerRow } from "../pickers";
-import type { Chapter, Work } from "../types";
+import type { Chapter, NarrativePoint, Work } from "../types";
 import type { StoryTime } from "../model";
 import {
   PlainTextManuscript,
@@ -1912,6 +1913,7 @@ function ContextPanel({ list }: { list: ContextList }) {
         <ContextSectionBlock
           key={section.id}
           section={section}
+          at={list.focus}
           noting={noting}
           setNoting={setNoting}
           onAdd={setAdding}
@@ -1943,11 +1945,21 @@ function ContextPanel({ list }: { list: ContextList }) {
 
 function ContextSectionBlock({
   section,
+  at,
   noting,
   setNoting,
   onAdd,
 }: {
   section: ContextSection;
+  /**
+   * 这一份清单是在哪一点上算出来的。**取 `list.focus`，不在行里另找一份。**
+   *
+   * `buildContextList` 把入参的 `at` 原样放回 `focus`（`contextList.ts`），所以它
+   * 就是「计划」那一段各行的来由本身。行里若改读 `useChapter()`，拿到的是
+   * `chapterOf` 兜底后的章——章 id 失效时它退回第一章，那时行上会印出一个和这份
+   * 清单无关的序号；而 `session.chapterId` 是 `string | null`，也不是一个落点。
+   */
+  at: NarrativePoint;
   noting: string | null;
   setNoting: (id: string | null) => void;
   onAdd: (section: AddSection) => void;
@@ -1974,6 +1986,7 @@ function ContextSectionBlock({
             <ContextRow
               key={entry.id}
               entry={entry}
+              at={at}
               noting={noting === entry.id}
               setNoting={setNoting}
             />
@@ -2070,16 +2083,53 @@ function SelectionCard({ section }: { section: ContextSection }) {
 
 function ContextRow({
   entry,
+  at,
   noting,
   setNoting,
 }: {
   entry: ContextEntry;
+  at: NarrativePoint;
   noting: boolean;
   setNoting: (id: string | null) => void;
 }) {
   const session = useSession();
   const openPicker = usePicker();
   const card = entry.detail.kind === "card" ? entry.detail : null;
+  /**
+   * 「第 N / M 处」——PRD 08-14 §150 的后半句：「在正文一侧看得到「这是第 N / M 处」」。
+   *
+   * 只对「计划」那一段的行算。算法就是 `model.ts` 的 `refOrdinalAt`，不在这里另写一
+   * 个「按章数一遍」的：M 是**这个节点全部对应处的条数**，不是落在本章的那几处的
+   * 条数，两者在一个三处、只有两处落在本章的节点上就分了叉。
+   *
+   * 三种不印：
+   *
+   * - 节点查不到——作者手动加进来的别处节点，它在这份 `planWork` 里没有对应处可数。
+   * - `refOrdinalAt` 交回 `null`——这一行是上级安排（`contextList.ts` 的
+   *   `reason: "上级安排"`），光标这一点没落在它自己的任何一处上。**不许当成 0 处照
+   *   印「第 0 / M 处」**，也不许退回去按章重算一个凑上：没有「这一处」就是没有。
+   * - `total === 1`——「第 1 / 1 处」没有别的处可以拿来比，不回答任何问题。
+   *   （与 08-15-outline-drilldown-view/design.md 里「单处对应不显示 N/M」一致。）
+   *
+   * 光标在节拍上和不在节拍上是两种答案：`spanCovers` 拿 `narrativeIndex` 比槽位，
+   * 章级的点落在章自己那一格上，盖不住章里某个节拍的区间——所以一个节拍级的对应处
+   * 只有光标落在那个节拍上才算「当前这一处」。`at` 因此整点带下来，`beatId` 不能丢。
+   *
+   * 算在 UI 里、算完就画：这个序号是给作者看的，不进 `entry.title` / `sendTitle`，
+   * 也不进发给模型的那一份——那一份由 `contracts/context-list-golden.json` 钉着。
+   */
+  const planNode =
+    entry.detail.kind === "plan"
+      ? nodeById(session.planWork, entry.detail.nodeId)
+      : undefined;
+  const ordinal =
+    planNode === undefined
+      ? null
+      : refOrdinalAt(session.planWork, planNode, at);
+  const placeLabel =
+    ordinal === null || ordinal.total === 1
+      ? ""
+      : `第 ${ordinal.index} / ${ordinal.total} 处`;
   const reVersioned =
     session.contextOverrides[entry.id]?.moments !== undefined;
   const changingNow = entry.reason === "此刻正在改变";
@@ -2205,6 +2255,11 @@ function ContextRow({
                   {entry.badge}
                 </button>
               ))}
+            {placeLabel !== "" && (
+              <span className="shrink-0 text-[12px] text-[#a0958a]">
+                {placeLabel}
+              </span>
+            )}
           </div>
 
           {changingNow && (
