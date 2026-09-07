@@ -102,15 +102,19 @@ def _save_chapter_text_conn(conn: sqlite3.Connection, chapter_id: str, text: str
     conn.execute("UPDATE chapter SET text = ?, version = version + 1 WHERE id = ?", (text, chapter_id))
 
 
-def _chapter_thread_count(package_path: str, chapter_id: str) -> int:
+def _chapter_thread_count(package_path: str | Path, chapter_id: str) -> int:
     collab_path = Path(package_path).expanduser().resolve() / "collab.sqlite3"
     if not collab_path.is_file():
         return 0
+    conn: sqlite3.Connection | None = None
     try:
-        with sqlite3.connect(collab_path) as conn:
-            rows = conn.execute("SELECT focus_json FROM thread").fetchall()
+        conn = sqlite3.connect(collab_path)
+        rows = conn.execute("SELECT focus_json FROM thread").fetchall()
     except sqlite3.Error:
         return 0
+    finally:
+        if conn is not None:
+            conn.close()
     count = 0
     for (focus_json,) in rows:
         try:
@@ -122,7 +126,7 @@ def _chapter_thread_count(package_path: str, chapter_id: str) -> int:
     return count
 
 
-def chapter_delete_impact(package_path: str, chapter_id: str) -> dict[str, int]:
+def chapter_delete_impact(package_path: str | Path, chapter_id: str) -> dict[str, int]:
     with open_package(package_path) as conn:
         _chapter(conn, chapter_id)
         text_refs = conn.execute(

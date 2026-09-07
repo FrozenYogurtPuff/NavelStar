@@ -65,6 +65,10 @@ def test_delete_chapter_impact_and_cascade_preserve_crossing_refs_and_collab(see
     with sqlite3.connect(seeded / "work.sqlite3") as conn:
         conn.execute(
             "INSERT INTO text_ref(id, node_id, position, from_chapter_id, to_chapter_id) "
+            "VALUES ('incoming', 'n8', 7, 'c2', 'c3')"
+        )
+        conn.execute(
+            "INSERT INTO text_ref(id, node_id, position, from_chapter_id, to_chapter_id) "
             "VALUES ('crossing', 'n8', 5, 'c2', 'c4')"
         )
         conn.execute(
@@ -84,7 +88,7 @@ def test_delete_chapter_impact_and_cascade_preserve_crossing_refs_and_collab(see
     client = _client(seeded)
     impact = client.get("/chapters/c3/delete-impact")
     assert impact.status_code == 200
-    assert impact.json() == {"textRefs": 4, "planNodes": 3, "beats": 3, "threads": 2}
+    assert impact.json() == {"textRefs": 5, "planNodes": 3, "beats": 3, "threads": 2}
 
     response = client.delete("/chapters/c3")
     assert response.status_code == 200
@@ -92,7 +96,7 @@ def test_delete_chapter_impact_and_cascade_preserve_crossing_refs_and_collab(see
         "revision": 1,
         "deleted": ["c3"],
         "cleared": {
-            "textRefs": ["ref-n3-1", "ref-n5-1", "ref-n8-3", "duplicate-node"],
+            "textRefs": ["ref-n3-1", "ref-n5-1", "ref-n8-3", "duplicate-node", "incoming"],
             "beats": ["b4", "b5", "b6"],
         },
     }
@@ -102,11 +106,11 @@ def test_delete_chapter_impact_and_cascade_preserve_crossing_refs_and_collab(see
     remaining_refs = {
         ref["id"] for node in work["nodes"] for ref in node["textRefs"]
     }
-    assert {"duplicate-node", "ref-n3-1", "ref-n5-1", "ref-n8-3"}.isdisjoint(remaining_refs)
+    assert {"duplicate-node", "ref-n3-1", "ref-n5-1", "ref-n8-3", "incoming"}.isdisjoint(remaining_refs)
     with sqlite3.connect(seeded / "work.sqlite3") as conn:
         assert conn.execute("SELECT count(*) FROM beat WHERE chapter_id='c3'").fetchone()[0] == 0
         assert conn.execute(
-            "SELECT count(*) FROM text_ref WHERE id IN ('duplicate-node', 'ref-n3-1', 'ref-n5-1', 'ref-n8-3')"
+            "SELECT count(*) FROM text_ref WHERE id IN ('duplicate-node', 'ref-n3-1', 'ref-n5-1', 'ref-n8-3', 'incoming')"
         ).fetchone()[0] == 0
         assert conn.execute("SELECT count(*) FROM text_ref WHERE id='crossing'").fetchone()[0] == 1
     with sqlite3.connect(collab) as conn:
