@@ -11,6 +11,7 @@ from typing import Any
 from .plan import _bump, _write_package
 
 _DECOR = "【】〖〗〔〕★☆◆◇■□●○※＊*=＝-－_~〓|｜"
+_INVISIBLE = "\ufeff\u200b\u200c\u200d\u2060"
 _PUNCT = set("。，、；！？…;!? ") - {" "}
 _UNITS_CHAPTER = "章回节话"
 _UNITS_VOLUME = "卷部集篇"
@@ -41,7 +42,7 @@ def _number(value: str) -> int | None:
 
 def _normal_line(raw: str) -> str:
     line = raw.strip().replace("　", " ")
-    line = line.strip(_DECOR + " \t")
+    line = line.strip(_DECOR + _INVISIBLE + " \t")
     if line.startswith("正文"):
         line = line[2:].strip().strip(_DECOR + " \t")
     return line
@@ -82,7 +83,7 @@ def _candidate(raw: str, line_no: int) -> dict[str, Any] | None:
 def _body(lines: list[str]) -> str:
     out: list[str] = []
     for raw in lines:
-        value = raw.lstrip(" \t　").rstrip()
+        value = raw.lstrip(" \t　" + _INVISIBLE).rstrip(" \t　" + _INVISIBLE)
         if value or (out and out[-1] != ""):
             out.append(value)
     while out and not out[0]: out.pop(0)
@@ -142,9 +143,10 @@ def split_manuscript(text: str, overrides: dict[int, str] | None = None, filenam
         accepted = [{**c, "kind": "chapter"} for c in accepted]
     first = accepted[0]["line"]
     if first > 1:
+        head_line = next((h for h in range(1, first) if _normal_line(lines[h - 1])), None)
         head = _body(lines[: first - 1])
-        if head:
-            rejected.append({"line": 1, "raw": lines[0], "text": head.split("\n", 1)[0], "accepted": False, "reason": "第一个标题之前的内容，默认不导入；认它做标题就会作为第一章带进来"})
+        if head and head_line is not None and not any(item["line"] == head_line for item in rejected):
+            rejected.append({"line": head_line, "raw": lines[head_line - 1], "text": _normal_line(lines[head_line - 1]), "accepted": False, "reason": "第一个标题之前的内容，默认不导入；认它做标题就会作为第一章带进来"})
     volumes: list[dict[str, Any]] = []; chapters: list[dict[str, Any]] = []; current_volume: dict[str, Any] | None = None
     for index, c in enumerate(accepted):
         if c["kind"] == "volume":

@@ -65,6 +65,35 @@ def test_override_prose_still_rejects_line():
     assert rejected["reason"] == "作者指定为正文"
 
 
+def test_head_rejection_line_can_be_promoted_after_leading_blank_lines():
+    text = "\n卷首闲话，作者在这里写了一段话。\n\n第一章 入司\n内容一\n第二章 点卯\n内容二\n第三章 夜巡\n内容三"
+    result = split_manuscript(text)
+    row = next(item for item in result["rejected"] if "第一个标题之前" in item["reason"])
+    again = split_manuscript(text, {row["line"]: "chapter"})
+    assert next(chapter["title"] for chapter in again["chapters"]) == "卷首闲话，作者在这里写了一段话。"
+
+
+def test_head_rejection_raw_matches_its_reported_line():
+    text = "\n卷首闲话，作者在这里写了一段话。\n\n第一章 入司\n内容"
+    result = split_manuscript(text)
+    row = next(item for item in result["rejected"] if "第一个标题之前" in item["reason"])
+    assert row["raw"] == text.split("\n")[row["line"] - 1]
+    assert row["raw"]
+
+
+def test_rejected_lines_are_unique():
+    text = "序言\n开篇一段话。\n\n第一章 入司\n内容一\n第二章 点卯\n内容二\n第三章 夜巡\n内容三"
+    lines = [item["line"] for item in split_manuscript(text)["rejected"]]
+    assert len(lines) == len(set(lines))
+
+
+def test_bom_before_first_chapter_is_ignored():
+    result = split_manuscript("\ufeff第一章 入司\n正文甲\n第二章 点卯\n正文乙\n第三章 夜巡\n正文丙")
+    titles = [chapter["title"] for chapter in result["chapters"]]
+    assert titles == ["入司", "点卯", "夜巡"]
+    assert all("\ufeff" not in title for title in titles)
+
+
 def test_long_pseudo_heading_is_rejected():
     r = split_manuscript(CASES["AD"]["text"])
     assert r["chapters"][0]["title"] == "未命名"
