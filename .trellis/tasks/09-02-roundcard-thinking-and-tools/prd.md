@@ -152,8 +152,19 @@ DeepSeek 实际回的字段名是 `reasoning_content`。结论存档在 `impleme
 | `propose_plan_node_remove` | `{id, rationale}` | `提议删计划节点 · {标题}（带 N 个子节点）` |
 | `propose_plan_node_move` | `{id, after_id, rationale}` | `提议移计划节点 · {标题}` |
 | `propose_relation_add` | `{a_id, b_id, type, description, rationale, directed}` | `提议建关系 · {甲} ↔ {乙}` |
-| `propose_relation_remove` | `{id, rationale}` | `提议删关系 · {甲} ↔ {乙}` |
+| `propose_relation_remove` | `{id, rationale}` | `提议删关系 · {关系现在的名字}`（`relationLabel`，形如 `沈砚 →怀疑→ 程录事`） |
 | 未登记的工具名 | — | **只写工具名，后半句留空**；不许编 |
+
+建关系与删关系那两行的写法**故意不同**。`propose_relation_add` 发生在关系还不存在的那一刻，
+手里只有两端的概念 id，只能报两端，所以是 `{甲} ↔ {乙}`；`propose_relation_remove` 指的是一张
+已经在册的卡，它在别处已经有名字了（`model.ts` 的 `relationLabel`），摘要行用那个名字——
+**同一张卡在两处不能叫两个名字**。为了让删的那一行也印成 `{甲} ↔ {乙}`，就得为它单开一个查两端
+的查表，换来一个信息更少、且和界面别处对不上的名字，不划算。
+
+`propose_plan_node_remove` 的 `N` 是**整棵子树的后代数、不含自己**，对齐后端
+`change_set.py` 里 `plan.node.remove` 的 `descendants`（BFS 铺开全部层级，不只直接子女）。
+`N` 为 0、或节点已不在树上查不到数时，**整块括号不印**——那半句存在的理由只有一个：
+警告这一删会连带整棵子树。
 
 `read_chapter` 的四种情况（`agent.py` 里 `read_chapter_tool` 的区间语义是半开
 `[start, end)`）：
