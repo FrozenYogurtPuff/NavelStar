@@ -103,6 +103,14 @@ def _save_chapter_text_conn(conn: sqlite3.Connection, chapter_id: str, text: str
 
 
 def _chapter_thread_count(package_path: str | Path, chapter_id: str) -> int:
+    """Count chapter-focused threads without creating the optional collab database.
+
+    This uses bare ``sqlite3.connect`` rather than ``collab._connect`` because the latter
+    creates the database and tables. Backend treats focus as an opaque dict; the
+    ``{"kind": "chapter", "id": ...}`` shape comes only from
+    ``frontend/src/agent/focus.ts``. That cross-language convention has no guard today,
+    so changing the frontend shape must update this reader too.
+    """
     collab_path = Path(package_path).expanduser().resolve() / "collab.sqlite3"
     if not collab_path.is_file():
         return 0

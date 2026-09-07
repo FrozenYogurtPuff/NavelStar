@@ -1,3 +1,4 @@
+import json
 import sqlite3
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -11,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from backend import manuscript
 from backend.app import create_app
+from backend.collab import save_round
 from backend.storage import load_work
 
 ULID_A = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
@@ -77,12 +79,30 @@ def test_delete_chapter_impact_and_cascade_preserve_crossing_refs_and_collab(see
         )
         conn.commit()
     collab = seeded / "collab.sqlite3"
+    save_round(
+        seeded,
+        thread_id="c3-thread-1",
+        round_id="c3-thread-1-round",
+        focus={"kind": "chapter", "id": "c3"},
+        user_message="问题",
+        context_text="",
+        messages=[],
+        tool_calls=[],
+    )
     with sqlite3.connect(collab) as conn:
-        conn.execute("CREATE TABLE thread (id TEXT PRIMARY KEY, focus_json TEXT)")
-        conn.execute("INSERT INTO thread VALUES (?, ?)", ("c3-thread-1", '{"kind":"chapter","id":"c3"}'))
-        conn.execute("INSERT INTO thread VALUES (?, ?)", ("c3-thread-2", '{"kind":"chapter","id":"c3"}'))
-        conn.execute("INSERT INTO thread VALUES (?, ?)", ("other-focus", '{"kind":"chapter","id":"c2"}'))
-        conn.execute("INSERT INTO thread VALUES (?, ?)", ("malformed", '{"kind":"chapter"}'))
+        conn.execute(
+            "INSERT INTO thread(id, focus_json, created_at, updated_at) VALUES (?, ?, ?, ?)",
+            ("c3-thread-2", '{"kind":"chapter","id":"c3"}', "now", "now"),
+        )
+        conn.execute(
+            "INSERT INTO thread(id, focus_json, created_at, updated_at) VALUES (?, ?, ?, ?)",
+            ("other-focus", '{"kind":"chapter","id":"c2"}', "now", "now"),
+        )
+        # This malformed focus is intentionally hand-written: the real write path cannot produce it.
+        conn.execute(
+            "INSERT INTO thread(id, focus_json, created_at, updated_at) VALUES (?, ?, ?, ?)",
+            ("malformed", '{"kind":"chapter"}', "now", "now"),
+        )
         conn.commit()
 
     client = _client(seeded)
@@ -115,7 +135,10 @@ def test_delete_chapter_impact_and_cascade_preserve_crossing_refs_and_collab(see
         assert conn.execute("SELECT count(*) FROM text_ref WHERE id='crossing'").fetchone()[0] == 1
     with sqlite3.connect(collab) as conn:
         assert conn.execute("SELECT COUNT(*) FROM thread").fetchone()[0] == 4
-        assert conn.execute("SELECT focus_json FROM thread WHERE id='c3-thread-1'").fetchone()[0] == '{"kind":"chapter","id":"c3"}'
+        focus_row = conn.execute(
+            "SELECT focus_json FROM thread WHERE id='c3-thread-1'"
+        ).fetchone()[0]
+        assert json.loads(focus_row) == {"kind": "chapter", "id": "c3"}
 
 
 def test_delete_chapter_reorders_volume_less_siblings_and_rejects_missing(seeded: Path) -> None:
