@@ -797,6 +797,68 @@ describe("判据 5：每一档比的是**它自己**存着的那个地址", () =
   });
 });
 
+describe("探模型列表：探的是**正在编辑的那一档**", () => {
+  /*
+    「保存」那条路上 `profileId` 是必填的，上面两条已经在咬。**探模型是同一条请求体
+    的另一半，而它一直没人守**：`POST /settings/provider/models` 的 `profileId` 决定
+    探回来的列表被存进哪一档，漏发这一位是最难查的一种错——屏幕上一切正常，作者在
+    B 上按了「获取模型列表」，模型进了 A。
+
+    两档各自摆一个「不探就不知道」的模型，于是「探回来的是哪一档的列表」这件事，
+    在作者屏幕上就是认得出来的，不用只靠请求体。
+  */
+  const A_ONLY = "gpt-4o";
+  const B_ONLY = "qwen2.5-72b-instruct";
+  const twoPools = () =>
+    statefulBackend({
+      profiles: [
+        { ...profileA(), availableModels: ["gpt-4o-mini", A_ONLY] },
+        { ...profileB(), availableModels: ["qwen2.5-32b-instruct", B_ONLY] },
+      ],
+    });
+
+  const poolBox = (name: string) => screen.queryByRole("checkbox", { name });
+  const pullButton = () => screen.getByRole("button", { name: "获取模型列表" });
+
+  it("**请求体里写明是哪一档**，探回来的池子是那一档的", async () => {
+    /*
+      证伪：把 `pull()` 里的 `profileId: editing.id` 去掉（或换成 `load.profiles[0].id`），
+      这一条必须红，且先红在发出去的请求体上——去掉那一位时桩子照后端 422，换成第一档
+      时探回来的是 A 的池子。
+    */
+    const { sent } = twoPools();
+    renderBoth();
+
+    await waitFor(() => expect(baseUrlInput()).toHaveValue("http://127.0.0.1:11434/v1"));
+    fireEvent.click(profileRadio(OPENAI));
+    await waitFor(() => expect(baseUrlInput()).toHaveValue("https://api.openai.com/v1"));
+
+    fireEvent.click(pullButton());
+
+    await waitFor(() => expect(poolBox(B_ONLY)).toBeInTheDocument());
+    const probes = sent.filter((one) => one.url.endsWith("/settings/provider/models"));
+    expect(probes).toHaveLength(1);
+    expect(probes[0].body).toMatchObject({ profileId: "profile-b" });
+    // A 的那个只在 A 的 `availableModels` 里——它出现就说明探的是另一档。
+    expect(poolBox(A_ONLY)).toBeNull();
+  });
+
+  it("反向·防假红：编辑焦点在第一档时，探的就是第一档", async () => {
+    // 挡的是「写死某一档」：上面那条对着「永远发 `profiles[1]`」也是绿的。
+    const { sent } = twoPools();
+    renderBoth();
+
+    await waitFor(() => expect(baseUrlInput()).toHaveValue("http://127.0.0.1:11434/v1"));
+    fireEvent.click(pullButton());
+
+    await waitFor(() => expect(poolBox(A_ONLY)).toBeInTheDocument());
+    expect(sent.filter((one) => one.url.endsWith("/settings/provider/models"))[0].body).toMatchObject(
+      { profileId: "profile-a" },
+    );
+    expect(poolBox(B_ONLY)).toBeNull();
+  });
+});
+
 describe("新建一档", () => {
   it("**新建就是一次 PUT**，落盘之后那一行才出现", async () => {
     /*
