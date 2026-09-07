@@ -135,6 +135,24 @@ type InitialBeatDrag = {
   originalSpans: Readonly<Record<string, { start: number; end: number } | null>>;
 };
 
+/**
+ * 一次性的「把这一段选中，并滚进视野」。
+ *
+ * 今天只有章内查找在驱它：作者按 ↑↓ 换一处命中，选中要真的落在正文上，不是另铺一层
+ * 高亮浮层——正文上已经有节拍色带在画了，两层会打架，而浏览器原生选区本来就是「当前
+ * 这一处」最准的画法。
+ *
+ * `requestId` 是**承重**的，形状照 `WritingTarget`（`types.ts`）：同一处连按两次是
+ * 两次请求，消费者拿 `handledRevealRef` 记住吃过哪一号。少了它，作者自己在正文里点
+ * 一下挪开光标之后，任何一次重渲染都会把选区拽回那一处——那是一个动作，不是一份长期
+ * 状态。
+ */
+export type ManuscriptReveal = {
+  start: number;
+  end: number;
+  requestId: number;
+};
+
 type PlainTextManuscriptProps = {
   chapterKey: string;
   chapterTitle: string;
@@ -157,6 +175,7 @@ type PlainTextManuscriptProps = {
   onInitialBeatSelectionCancel?: () => void;
   writingTarget?: WritingTarget | null;
   onWritingTargetHandled?: () => void;
+  reveal?: ManuscriptReveal | null;
   /** The card is intentionally rendered by the parent; this component only owns placement. */
   renderSelectionPanel: (
     selection: ManuscriptSelection,
@@ -279,6 +298,7 @@ export function PlainTextManuscript({
   onInitialBeatSelectionComplete,
   onInitialBeatSelectionCancel,
   writingTarget = null,
+  reveal = null,
   onWritingTargetHandled,
   renderSelectionPanel,
 }: PlainTextManuscriptProps) {
@@ -327,6 +347,7 @@ export function PlainTextManuscript({
   );
   const onWritingTargetHandledRef = useRef(onWritingTargetHandled);
   const handledWritingTargetRef = useRef<number | null>(null);
+  const handledRevealRef = useRef<number | null>(null);
   const focusRef = useRef<PositionedFocus | null>(null);
   const dragDraftRef = useRef<readonly BeatRangeUpdate[] | null>(null);
   /**
@@ -729,6 +750,51 @@ export function PlainTextManuscript({
     handledWritingTargetRef.current = writingTarget.requestId;
     onWritingTargetHandledRef.current?.();
   }, [beatBands, beatVisuals, chapterKey, writingTarget]);
+
+  /**
+   * 章内查找点名的那一处：选中它，需要的话滚到看得见。
+   *
+   * **不抢焦点。** 作者这时候手在查找框里，`editor.focus()` 会把他打的字截走。选区是
+   * 文档级的，不焦点也画得出来（浏览器画得淡一些，这是它的规矩，不是这里的 bug）。
+   *
+   * **只在看不见的时候滚。** 每按一次 ↑↓ 都硬滚一次，正文会在已经看得见的两处之间
+   * 来回弹。jsdom 里所有 rect 都是 0，于是这一段在测试里从不触发——滚屏这件事本来就
+   * 只有真浏览器量得准（同一个理由写在文件头上那段行距注释里）。
+   */
+  useEffect(() => {
+    if (reveal === null || handledRevealRef.current === reveal.requestId) {
+      return;
+    }
+    const editor = editorRef.current;
+    const scroll = scrollRef.current;
+    const nativeSelection = window.getSelection();
+    if (editor === null || scroll === null || nativeSelection === null) return;
+    handledRevealRef.current = reveal.requestId;
+
+    const rawText = normalizeEditorText(editor);
+    const from = clamp(Math.min(reveal.start, reveal.end), 0, rawText.length);
+    const to = clamp(Math.max(reveal.start, reveal.end), from, rawText.length);
+    const startPoint = domPointAtOffset(editor, from);
+    const endPoint = domPointAtOffset(editor, to);
+    const range = document.createRange();
+    try {
+      range.setStart(startPoint.node, startPoint.offset);
+      range.setEnd(endPoint.node, endPoint.offset);
+    } catch {
+      return;
+    }
+    nativeSelection.removeAllRanges();
+    nativeSelection.addRange(range);
+
+    const rect = range.getBoundingClientRect();
+    const scrollRect = scroll.getBoundingClientRect();
+    if (rect.height > 0 && (rect.top < scrollRect.top || rect.bottom > scrollRect.bottom)) {
+      scroll.scrollTop = Math.max(
+        0,
+        rect.top - scrollRect.top + scroll.scrollTop - 72,
+      );
+    }
+  }, [reveal]);
 
   useEffect(() => {
     const onResize = () => measureBeatVisuals();

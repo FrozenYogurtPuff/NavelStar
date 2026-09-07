@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FindReplaceBar } from "../FindReplaceBar";
 import { manuscriptCharacterCount } from "../manuscript";
 import {
   afterIdOf,
@@ -33,6 +34,7 @@ import type { StoryTime } from "../model";
 import {
   PlainTextManuscript,
   type ManuscriptBeatBand,
+  type ManuscriptReveal,
   type ManuscriptSelection,
 } from "../PlainTextManuscript";
 import { CARET_OPEN, Chevron, Glyph, Kicker, Tag, TinyButton } from "../ui";
@@ -111,11 +113,17 @@ function StructureTree({
   onBeatSelect,
   onBeatModeClear,
   onBeatTitleConfirm,
+  onFindInChapter,
 }: {
   dimmed?: boolean;
   onBeatSelect?: (beatId: string) => void;
   onBeatModeClear?: () => void;
   onBeatTitleConfirm?: (beatId: string) => void;
+  /**
+   * 打开章内查找。**没有打开任何一章时不给**——那颗按钮也就不画。点了没反应的按钮
+   * 比没有按钮贵：作者会以为是坏了，然后再点三次。
+   */
+  onFindInChapter?: () => void;
 }) {
   const session = useSession();
   const { chapter } = useChapter();
@@ -181,6 +189,19 @@ function StructureTree({
           <Glyph name="search" className="text-[18px]" />搜索全书
           <span className="ml-auto text-[12px] text-[#b4a99e]">⌘ K</span>
         </button>
+        {/* 紧挨着上面那一颗，因为在作者脑子里它们是一对：都是「我要找那句话」。
+            分开的是范围——上面那颗问整本书，这一颗只问眼前这一章，而且只有这一颗
+            能改。没有打开任何章时这一颗整个不画（`onFindInChapter` 不给）。 */}
+        {onFindInChapter !== undefined && chapter !== null && (
+          <button
+            type="button"
+            onClick={onFindInChapter}
+            className="mt-2 flex w-full items-center gap-2 rounded-lg bg-white px-3 py-2 text-left text-[13px] text-[#756b62] shadow-sm ring-1 ring-[#e3dbd2]"
+          >
+            <Glyph name="search" className="text-[18px]" />章内查找
+            <span className="ml-auto text-[12px] text-[#b4a99e]">⌘ F</span>
+          </button>
+        )}
       </div>
       <div
         className={`flex items-center justify-between px-4 pb-3 pt-4 transition ${
@@ -2465,6 +2486,71 @@ export function WriteSurface() {
    * session：这一屏一切走就卸掉，effect 跟着卸掉，作者在别的页面上换章就没人管了。
    */
   const preview = session.changePreview;
+  /** 章内查找那一条开着没有。**只有开着的时候屏幕上才有它**，关掉就整条不画。 */
+  const [finding, setFinding] = useState(false);
+  /**
+   * 让正文把哪一处选中并（必要时）滚进视野。形状照 `writingTarget` 那一套：带一个
+   * `requestId`，消费者记住自己吃过哪一号——不然连着两次跳到同一处（比如只有一处
+   * 命中时按两下「下一处」），第二次因为对象值相同而不会重新执行。
+   */
+  const [reveal, setReveal] = useState<ManuscriptReveal | null>(null);
+  const revealCountRef = useRef(0);
+  const writeColumnRef = useRef<HTMLElement>(null);
+
+  const showMatch = (match: { start: number; end: number }) => {
+    revealCountRef.current += 1;
+    setReveal({
+      start: match.start,
+      end: match.end,
+      requestId: revealCountRef.current,
+    });
+  };
+
+  /**
+   * 关掉章内查找。**一个字都不写回正文。**
+   *
+   * 这里没有「顺手把作者刚才改了一半的东西落一下盘」这种事：替换在按下去的那一刻
+   * 就已经交出去了，关掉只是把这一条从屏幕上收走。关闭动作再发一次正文，等于在
+   * 作者以为自己在放弃的时候替他做了一次写入。
+   */
+  const closeFind = () => {
+    setFinding(false);
+    setReveal(null);
+  };
+
+  /**
+   * ⌘F / Ctrl+F 打开，Esc 关掉——**只在作者的手在这一列里的时候**。焦点在右侧栏的
+   * 协作框里时，⌘F 该是浏览器的事，不该把正文这一条掀起来。
+   *
+   * `preventDefault` 是必须的：浏览器自带的查找条找的是整屏渲染出来的字（连侧栏和
+   * 节拍标题一起找），找到了也改不了，两条一起亮着只会让作者对着错的那条打字。
+   */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const column = writeColumnRef.current;
+      // 键盘事件的落点就是当前有焦点的那个元素——浏览器里两者是同一个，读事件的
+      // 落点比读 `document.activeElement` 少一层假设（也让这条路测得动）。
+      const focused =
+        event.target instanceof Node ? event.target : document.activeElement;
+      if (column === null || focused === null || !column.contains(focused)) {
+        return;
+      }
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        (event.key === "f" || event.key === "F")
+      ) {
+        event.preventDefault();
+        setFinding(true);
+        return;
+      }
+      if (event.key === "Escape" && finding) {
+        closeFind();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [finding]);
 
   /**
    * A package with no chapters has nothing to type into: the column below is
@@ -2546,6 +2632,7 @@ export function WriteSurface() {
     <div className="relative flex min-h-0 flex-1">
       <StructureTree
         dimmed={beatModeActive}
+        onFindInChapter={() => setFinding(true)}
         onBeatModeClear={() => setInitialBeatId(null)}
         onBeatTitleConfirm={() => {
           session.setBeatId(null);
@@ -2566,7 +2653,10 @@ export function WriteSurface() {
           );
         }}
       />
-      <main className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-[#fffdf9]">
+      <main
+        ref={writeColumnRef}
+        className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-[#fffdf9]"
+      >
         <header
           className={`shrink-0 border-b border-[#e4ddd5] px-10 pb-4 pt-6 transition ${
             beatModeActive ? "pointer-events-none opacity-35" : ""
@@ -2652,6 +2742,19 @@ export function WriteSurface() {
             )}
           </div>
         </header>
+        {finding && !previewing && (
+          // 抬头底下、正文上头，占一条自己的横格——**不浮在正文上**。预览的时候不
+          // 画：那一屏的正文是提议改完的样子，不是作者的稿子，在上面替换没有意义。
+          <FindReplaceBar
+            key={chapter.id}
+            text={text}
+            onTextChange={(next, edits) =>
+              session.setDraftText(chapter.id, next, edits)
+            }
+            onReveal={showMatch}
+            onClose={closeFind}
+          />
+        )}
         {previewing ? (
           // 整块换掉，不是盖一层——理由写在 `PreviewManuscript` 抬头里（输入法、
           // 节拍色带、以及「增」的那些字根本不在当前正文里）。
@@ -2670,6 +2773,7 @@ export function WriteSurface() {
                 : null
             }
             onWritingTargetHandled={session.clearWritingTarget}
+            reveal={reveal}
             onTextChange={(next) => session.setDraftText(chapter.id, next)}
             onBeatRangesDraft={(updates) => session.setBeatRanges(updates)}
             onBeatRangesCommit={(updates, reason, activeBeatId) => {
@@ -2709,15 +2813,20 @@ export function WriteSurface() {
                 session.setParagraph(next.paragraphIndex);
               }
             }}
-            renderSelectionPanel={(next, clearSelection) => (
-              <SelectionPrompt
-                selection={next}
-                clearSelection={clearSelection}
-                submitted={submitted}
-                onSubmit={() => setSubmitted(true)}
-                onAccept={replaceSelection}
-              />
-            )}
+            renderSelectionPanel={(next, clearSelection) =>
+              // 查找开着的时候不弹协作卡。正文那边「新选中一段就自动打开协作卡」是
+              // 平时想要的，但跳到下一处命中也是一次新选中——不挡的话，作者每按一次
+              // ↓ 就被弹一张卡，卡还盖在他要看的那一处上。关掉查找就照旧。
+              finding ? null : (
+                <SelectionPrompt
+                  selection={next}
+                  clearSelection={clearSelection}
+                  submitted={submitted}
+                  onSubmit={() => setSubmitted(true)}
+                  onAccept={replaceSelection}
+                />
+              )
+            }
           />
         )}
       </main>

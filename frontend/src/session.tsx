@@ -55,9 +55,11 @@ import {
 import { work as sampleWork } from "./fixture";
 import { ulid } from "./ids";
 import { WorkLoading, WorkUnavailable } from "./WorkGate";
+import type { TextEdit } from "./findReplace";
 import {
   defaultBeatColor,
   remapBeatRangesAfterTextChange,
+  shiftBeatRangesAcrossEdits,
 } from "./manuscript";
 import {
   chapterOf,
@@ -304,7 +306,19 @@ export type Session = {
   addTextRef: (nodeId: string, span: NarrativeSpan) => string;
   updateTextRef: (nodeId: string, refId: string, patch: Partial<Pick<TextRef, "from" | "to" | "timePointId">>) => void;
   removeTextRef: (nodeId: string, refId: string) => void;
-  setDraftText: (chapterId: string, text: string) => void;
+  /**
+   * 作者敲进去的那一章正文。
+   *
+   * `edits` 是**可选的第三样**：知道这次改动落在哪几处时就把它交上来（今天只有章内
+   * 查找的替换会），节拍范围按累计位移精确挪；不交就退回求公共前后缀那条路，也就是
+   * 「一次连续改动」——敲字确实是那样，散点替换不是。两条路的分工写在
+   * `manuscript.ts` 的 `shiftBeatRangesAcrossEdits` 抬头上。
+   */
+  setDraftText: (
+    chapterId: string,
+    text: string,
+    edits?: readonly TextEdit[],
+  ) => void;
   setBeatRanges: (updates: readonly BeatRangeUpdate[]) => void;
   addBeat: (chapterId: string, title: string) => string | null;
   renameBeat: (chapterId: string, beatId: string, title: string) => void;
@@ -3251,7 +3265,7 @@ function SessionState({
       setCardExistence,
       timeNodeId,
       setTimeNodeId,
-      setDraftText: (targetChapterId, text) => {
+      setDraftText: (targetChapterId, text, edits) => {
         const chapter = chaptersRef.current.find(
           (item) => item.id === targetChapterId,
         );
@@ -3265,12 +3279,20 @@ function SessionState({
         const beats = beatsByChapterRef.current[targetChapterId] ?? [];
         if (chapter !== undefined && beats.length > 0) {
           const current = rangesOf(beats);
-          const remapped = remapBeatRangesAfterTextChange(
-            previousText,
-            text,
-            beatOffsets(beats),
-            current,
-          );
+          const remapped =
+            edits === undefined
+              ? remapBeatRangesAfterTextChange(
+                  previousText,
+                  text,
+                  beatOffsets(beats),
+                  current,
+                )
+              : shiftBeatRangesAcrossEdits(
+                  text,
+                  edits,
+                  beatOffsets(beats),
+                  current,
+                );
           /** 一个节拍在这次重算之后的范围。`remapped` 里有就以它为准，哪怕是 `null`。 */
           const rangeAfterRemap = (beat: Beat): BeatTextRange | null =>
             beat.id in remapped

@@ -1,3 +1,5 @@
+import type { TextEdit } from "./findReplace";
+
 export type ManuscriptParagraphRange = {
   index: number;
   from: number;
@@ -173,6 +175,73 @@ export function remapBeatRangesAfterTextChange(
   });
   const aligned = alignBeatRangesToParagraphs(nextText, remappable);
 
+  return Object.fromEntries(
+    beats.map((beat) => [
+      beat.id,
+      currentRanges[beat.id] === null ? null : (aligned[beat.id] ?? null),
+    ]),
+  );
+}
+
+/**
+ * 一次**散点**改动之后的节拍范围。上面那一个的姊妹，用在已经知道「改了哪几处」的
+ * 时候——今天只有一处来路：章内查找的「替换」与「全部替换」。
+ *
+ * **为什么不能用上面那一个。** `remapBeatRangesAfterTextChange` 求的是公共前缀与
+ * 公共后缀，中间**当成一次连续改动**，落在里面的偏移一律塌到区间边界上。作者敲字
+ * 时这个模型是对的（改动本来就只有一处）；「全部替换」不是：第 1 段和第 40 段各换
+ * 一处，改动区间就横跨 1 到 40，**中间每一条节拍范围的起止都会被塌到两端**，再经
+ * `alignBeatRangesToParagraphs` 一吸附，一条本来只圈着第 20 段的范围会张开成 1 到
+ * 40 段。作者按一次「全部替换」，整章的节拍标记静默作废，屏幕上什么都不说。
+ *
+ * 这里不猜：每一处替换的位置和长度差都是现成的，一条范围端点的位移量就等于**所有
+ * 结束位置在它之前的替换**的长度差之和——精确，不是近似。
+ *
+ * **端点跨在某一处替换中间时的规矩：把整处替换算进这条范围里**（起点退到替换的开
+ * 头，终点推到替换的结尾）。这样两边都不会把一处替换切成两半分给两条范围，而不变
+ * 式「替换前后，每一条节拍范围圈住的正文在语义上还是同一段」也就守得住。它今天走
+ * 不到：查找框是一行输入，命中里不会有换行，所以一处命中整个落在一个段落里，而节
+ * 拍范围的端点都在段落边界上。规矩写在这里是为了它哪天走到时不用现编。
+ *
+ * 末尾照样过一遍 `alignBeatRangesToParagraphs`，和上面那一个一样：范围按整段吸附
+ * 是这个项目里节拍范围的形状，替换的正文里带了换行时也得还是这个形状。
+ */
+export function shiftBeatRangesAcrossEdits(
+  nextText: string,
+  edits: readonly TextEdit[],
+  beats: readonly OffsetRange[],
+  currentRanges: Readonly<
+    Record<string, { start: number; end: number } | null>
+  >,
+): Record<string, { start: number; end: number } | null> {
+  const shifted = (offset: number, association: -1 | 1) => {
+    let shift = 0;
+    for (const edit of edits) {
+      if (edit.end <= offset) {
+        shift += edit.text.length - (edit.end - edit.start);
+        continue;
+      }
+      if (edit.start >= offset) break;
+      return association < 0
+        ? edit.start + shift
+        : edit.start + shift + edit.text.length;
+    }
+    return offset + shift;
+  };
+
+  const moved = beats.flatMap((beat) => {
+    const current = currentRanges[beat.id];
+    if (current === null) return [];
+    const range = current ?? { start: beat.start, end: beat.end };
+    return [
+      {
+        id: beat.id,
+        start: shifted(range.start, -1),
+        end: shifted(range.end, 1),
+      },
+    ];
+  });
+  const aligned = alignBeatRangesToParagraphs(nextText, moved);
   return Object.fromEntries(
     beats.map((beat) => [
       beat.id,

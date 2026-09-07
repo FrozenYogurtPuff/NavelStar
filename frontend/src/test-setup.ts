@@ -24,6 +24,34 @@ import type { Tensed } from "./types";
  * `vi.unstubAllGlobals()` 之后下一个 `beforeEach` 再把它装回来。
  */
 
+/**
+ * jsdom 没有排版，`Range` 上量尺寸的那两个方法**根本不存在**——一调就是
+ * `TypeError: range.getClientRects is not a function`，而且它是在
+ * `selectionchange` 的回调里炸的（jsdom 用 `setTimeout` 发这个事件），落在测试
+ * 之外，成一条谁也接不住的未处理错误。
+ *
+ * 从前碰不到，是因为没有一条测试真的在正文里划出过一段 DOM 选区：那批测试问的是
+ * 界面上的字，选区是它们绕过去的东西。章内查找的「跳到下一处」是第一条**从代码里
+ * 主动落一个原生选区**的路（`PlainTextManuscript` 的 `reveal`），于是
+ * `syncSelection` 那一整段第一次真的跑了起来。
+ *
+ * 补回来的是**「量不出来」这个事实**，不是一组假的排版：一律回 0。读它的那几处
+ * 本来就是按 0 写的（「jsdom 里所有 rect 都是 0，于是这一段在测试里从不触发」），
+ * 所以补上之后，光标旁那些浮动物件的位置在测试里依旧不可断言——**该由真浏览器
+ * 回答的问题，这里照旧不回答**。
+ */
+type RangeGeometry = {
+  getClientRects: () => DOMRect[];
+  getBoundingClientRect: () => DOMRect;
+};
+const rangeGeometry = Range.prototype as unknown as Partial<RangeGeometry>;
+if (typeof rangeGeometry.getClientRects !== "function") {
+  rangeGeometry.getClientRects = () => [];
+}
+if (typeof rangeGeometry.getBoundingClientRect !== "function") {
+  rangeGeometry.getBoundingClientRect = () => new DOMRect(0, 0, 0, 0);
+}
+
 /** 每次写入都换一个新的 revision，好让「revision 有没有被推进」是可断言的。 */
 let revision = 0;
 
