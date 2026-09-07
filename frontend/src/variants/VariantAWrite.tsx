@@ -6,9 +6,12 @@ import {
   chapterHeading,
   nodeById,
   nodeLabel,
+  planAfterIdOf,
   planNodeNumberLabel,
+  planPositionAfter,
   project,
   relationLabel,
+  subtreeOf,
   tensedCardById,
   positionAfter,
   tensedCards,
@@ -40,7 +43,10 @@ import {
 import { CARET_OPEN, Chevron, Glyph, Kicker, Tag, TinyButton } from "../ui";
 import { CollabThread, type PendingAsk } from "../agent/CollabThread";
 import { CollabHistory } from "../agent/CollabHistory";
-import type { LookupCardLabel } from "../agent/toolSummary";
+import type {
+  LookupCardLabel,
+  LookupPlanNodeDescendantCount,
+} from "../agent/toolSummary";
 import {
   ChangeListPanel,
   type ChangeListPanelProps,
@@ -1135,6 +1141,25 @@ function CollabTab({
     },
     [planWork],
   );
+  // 「提议删计划节点 · {标题}（带 N 个子节点）」里那个 N。上面那几段话——查已加载的
+  // 树、看见的是**现在**的树形、`useCallback` 图的是身份稳定——一字不差地也管这个。
+  //
+  // **那个 `- 1` 不能省。** `subtreeOf` 是含自己的（`model.ts`），少减一次，一个叶子
+  // 会印成「带 1 个子节点」，而这半句存在的理由就是警告连带删除——它报的数一旦不对，
+  // 作者按「采纳」之前读到的最后一行字就是错的。口径对齐后端 `change_set.py` 里
+  // `plan.node.remove` 的 `descendants`：BFS 铺开全部层级，不只直接子女；`subtreeOf`
+  // 自己就是铺开全部层级的那一份。
+  //
+  // 节点不在树上给 `null`，不给 `0`：那两件事在摘要那一层的结果一样（都不印括号），
+  // 但把它们在这里合并掉，「树还没加载」和「真的是叶子」从此就分不开了。
+  const lookupPlanNodeDescendantCount = useCallback<LookupPlanNodeDescendantCount>(
+    (id) => {
+      const node = planWork.nodes.find((item) => item.id === id);
+      if (node === undefined) return null;
+      return subtreeOf(planWork, node).length - 1;
+    },
+    [planWork],
+  );
 
   return (
     <div className="flex min-h-0 flex-col gap-3">
@@ -1162,6 +1187,7 @@ function CollabTab({
           lookupTimePointTitle={lookupTimePointTitle}
           lookupCardLabel={lookupCardLabel}
           lookupBeatTitle={lookupBeatTitle}
+          lookupPlanNodeDescendantCount={lookupPlanNodeDescendantCount}
           onGoToChapter={(chapterId) => {
             // **走的是作者自己换章那条路**，不是另开一条「打开这条 thread 并允许
             // 发送」。结构树里那颗章按钮做的就是这三件事（`setChapterId` 通到
@@ -1189,6 +1215,7 @@ function CollabTab({
           lookupTimePointTitle={lookupTimePointTitle}
           lookupCardLabel={lookupCardLabel}
           lookupBeatTitle={lookupBeatTitle}
+          lookupPlanNodeDescendantCount={lookupPlanNodeDescendantCount}
           onFlushWrites={() => {
             // 两处待写入各有各的防抖：卡片正文压在写入队列里，资料压在自己的待发
             // 表里。工具读的是作品包，两边都得先发。
@@ -1338,7 +1365,42 @@ function ChangeListTab() {
       if (card === undefined) return undefined;
       return { existsFrom: card.existsFrom, existsUntil: card.existsUntil };
     };
-    return { chapters, nodeBodies, cardTextAt, timePoint: timePointNow, cardExistence };
+    // 计划树那一格。和上面时刻那一格是**两张表**：两边的 `parentId` / `afterId` 键名
+    // 一样，装的东西不一样，判定层靠 `CHANGE_KINDS` 里那一列分辨（见 `IdFamily`）。
+    const planNodeNow: WorkText["planNode"] = (id) => {
+      const node = planWork.nodes.find((item) => item.id === id);
+      if (node === undefined) return undefined;
+      return {
+        id: node.id,
+        lineId: node.lineId,
+        title: node.title,
+        body: node.body,
+        parentId: node.parentId,
+        // 换算同样只有 `model.ts` 那一份，这一族的入口是 `planAfterIdOf`。
+        afterId: planAfterIdOf(planWork.nodes, node.id),
+      };
+    };
+    const relationNow: WorkText["relation"] = (id) => {
+      const card = planWork.relations.find((item) => item.id === id);
+      if (card === undefined) return undefined;
+      return {
+        id: card.id,
+        aId: card.aId,
+        bId: card.bId,
+        type: card.type,
+        directed: card.directed,
+        description: card.description,
+      };
+    };
+    return {
+      chapters,
+      nodeBodies,
+      cardTextAt,
+      timePoint: timePointNow,
+      cardExistence,
+      planNode: planNodeNow,
+      relation: relationNow,
+    };
   }, [planWork, drafts]);
 
   // 和 `CollabTab` 同一道校验：服务端不校验这个 id，一个已删的时间点不会报错，只会
@@ -1410,6 +1472,32 @@ function ChangeListTab() {
       throw new Error(
         `落点已经不在了（上级 ${parentId ?? "顶层"}、排在 ${afterId ?? "最前"} 后面）：` +
           "判定那一层的 landingExists 本该先把这一条判成「目标已经找不到」。",
+      );
+    }
+    return slot;
+  };
+
+  /**
+   * 计划树那一族的同一件事，同一条不变量（见上面 `slotFor` 那一整段）。
+   *
+   * 分成两个函数而不是一个带 `lineId?` 的：一层由**脉络 + 上级**两件事说定，脉络那一格
+   * 不是可选的。写成可选的话，漏给一次不会有任何东西报错，只会把别根脉络的顶层算进
+   * 同一组，槽号于是指到另一根脉络里去。
+   *
+   * 把它判成「落不下去」的那道门是 `planLandingExists`（`changeList.ts`），**不是**
+   * 时间轴那个 `landingExists`。
+   */
+  const planSlotFor = (
+    lineId: string,
+    parentId: string | null,
+    afterId: string | null,
+  ): number => {
+    const slot = planPositionAfter(planWork.nodes, lineId, parentId, afterId);
+    if (slot === null) {
+      throw new Error(
+        `落点已经不在了（脉络 ${lineId}、上级 ${parentId ?? "顶层"}、` +
+          `排在 ${afterId ?? "最前"} 后面）：` +
+          "判定那一层的 planLandingExists 本该先把这一条判成「目标已经找不到」。",
       );
     }
     return slot;
@@ -1498,15 +1586,76 @@ function ChangeListTab() {
         }
         // 新建再补内容：`insertTimeNode` 同步给回新 id（`session.tsx`），所以标题和
         // 描述能立刻写上去，不用等一轮往返。
-        const created = session.insertTimeNode(
-          "point",
-          apply.parentId,
-          slotFor(apply.parentId, apply.afterId),
-        );
-        session.updateTimeNode(created, {
-          title: apply.title,
-          description: apply.description,
-        });
+        if (apply.to === "timePointAdd") {
+          const created = session.insertTimeNode(
+            "point",
+            apply.parentId,
+            slotFor(apply.parentId, apply.afterId),
+          );
+          session.updateTimeNode(created, {
+            title: apply.title,
+            description: apply.description,
+          });
+          return true;
+        }
+
+        // 计划树那三条。
+        //
+        // **id 是判定层递下来的那个**（`apply.id`），不让 `insertPlanNode` 现铸一个：
+        // 同一轮里 agent 常常接着提「把刚才那个节点的正文改成…」，那一条指名道姓就是
+        // 提议里铸好的那个 ULID。这一层另铸一个，第二条提议会落到一个不存在的节点上，
+        // 而且是安静地落空——采纳链不报错，屏幕上只是少了一次改动。
+        if (apply.to === "planNodeAdd") {
+          const created = session.insertPlanNode(
+            apply.lineId,
+            apply.parentId,
+            planSlotFor(apply.lineId, apply.parentId, apply.afterId),
+            apply.id,
+          );
+          session.updateNode(created, { title: apply.title, body: apply.body });
+          return true;
+        }
+        if (apply.to === "planNodeRemove") {
+          // **走 `deletePlanNode`，不自己发 DELETE。** 它先 `queue.flush()`：这棵子树上
+          // 可能还压着没发出去的标题 / 正文编辑，不先发就成了「先删后写」，那一笔回来
+          // 是 404——顺序不对，不是内容不对。
+          session.deletePlanNode(apply.id);
+          return true;
+        }
+        if (apply.to === "planNodeMove") {
+          // 这一族的移动不换爹，所以落点那一层就是这条节点自己现在的脉络与上级——
+          // 和判定层 `assessPlanNodeMove` 读的是同一处，不从 `target` 上读。
+          const node = planWork.nodes.find((item) => item.id === apply.id);
+          if (node === undefined) {
+            throw new Error(
+              `要挪的那条计划节点已经不在了（${apply.id}）：` +
+                "判定那一层本该先把这一条判成「目标已经找不到」。",
+            );
+          }
+          // `reorderPlanNode` 收的槽号是**对着挪动之前那份名单**算的，被挪的那一条仍然
+          // 在组里（`moveSiblingNode` 自己减那个 1）。`planPositionAfter` 给的正是这个
+          // 口径——改成先把它拿掉再算，一组三个就只剩三个槽，往后挪会少挪一格。
+          session.reorderPlanNode(
+            apply.id,
+            planSlotFor(node.lineId, node.parentId, apply.afterId),
+          );
+          return true;
+        }
+
+        // 关系那两条。
+        if (apply.to === "relationAdd") {
+          // id 的理由同 `planNodeAdd`。描述走 `writeCardText` 而不是 `updateRelation`：
+          // 关系卡的描述是**分时刻**的那一份（`session.tsx` 的写入分工），`at` 给 `null`
+          // 就是写初始那一份——一条刚建出来的关系还没有任何一刻的分叉。
+          const created = session.insertRelation(apply.aId, apply.bId, apply.id);
+          session.updateRelation(created, {
+            type: apply.type,
+            directed: apply.directed,
+          });
+          session.writeCardText("relation", created, null, apply.description);
+          return true;
+        }
+        session.deleteRelation(apply.id);
         return true;
       }}
       flushWork={() => {

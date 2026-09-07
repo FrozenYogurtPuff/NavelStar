@@ -71,6 +71,26 @@ function cascadeFor(rootId: string): Record<string, unknown> {
 }
 
 /**
+ * 删一条计划节点，服务端会回哪一份账：整棵子树的节点 id **加上**这些节点身上每一处
+ * 对应正文的 id（`backend/plan.py` 的 `delete_plan_node`）。`deletePlanNode` 拿它和
+ * 自己数出来的那一份逐条对，少一处多一处都是一次回滚。
+ */
+function planCascadeFor(rootId: string): string[] {
+  const doomed = new Set<string>();
+  const gather = (id: string) => {
+    doomed.add(id);
+    work.nodes.filter((node) => node.parentId === id).forEach((node) => gather(node.id));
+  };
+  gather(rootId);
+  return [
+    ...doomed,
+    ...work.nodes
+      .filter((node) => doomed.has(node.id))
+      .flatMap((node) => node.textRefs.map((ref) => ref.id)),
+  ];
+}
+
+/**
  * 「变更清单」那一格要的四条（照 `margin-panel.test.tsx` 的形状），外加**每一条请求
  * 都记进 `wire`**——五条结构路由发出去的那几笔就在里头。
  */
@@ -83,6 +103,12 @@ function stubChangeList(items: ChangeItemView[]): Wire[] {
       const method = init?.method ?? "GET";
       const body = init?.body === undefined || init.body === null ? null : String(init.body);
       wire.push({ url, method, body });
+      // **隔一轮再回话。** 真的服务端不会在发请求的那一个微任务里就把话说完，而
+      // `ChangeListPanel` 的收口正压在这个差上：它要先看见保存状态转到「保存中」，再
+      // 看见它回到「已保存」，才敢把这一条记成 `adopted`。桩要是同轮就回，React 把两次
+      // 状态并成一次渲染，面板只看得到「已保存」，于是**永远停在等**——采纳不收口、
+      // 面板一直 busy，下一条的「应用」点下去一声不响。
+      await new Promise((done) => setTimeout(done, 0));
       const json = (value: unknown) =>
         new Response(JSON.stringify(value), {
           status: 200,
@@ -121,6 +147,18 @@ function stubChangeList(items: ChangeItemView[]): Wire[] {
         ]);
       }
       if (method === "DELETE") {
+        // 三条删除路由**各回各的那一份账**。`deletePlanNode` 与 `deleteRelation` 也逐条
+        // 对账（`cascadeMismatch`），拿时刻那一份去回它们，对不上就是整笔回滚外加一条
+        // 和这几条测试无关的横条。
+        if (url.includes("/plan-nodes/")) {
+          const which = url.split("/plan-nodes/")[1] ?? "";
+          return json({ revision: 1, deleted: planCascadeFor(which) });
+        }
+        if (url.includes("/relations/")) {
+          // 关系没有级联，`deleted` 里就它自己一条——服务端也是这么回的。
+          const which = url.split("/relations/")[1] ?? "";
+          return json({ revision: 1, deleted: [which] });
+        }
         const which = url.split("/time-nodes/")[1] ?? "";
         return json(cascadeFor(which));
       }
@@ -139,6 +177,43 @@ function goToChapter(shortTitle: string) {
   const row = within(structure).getByText(shortTitle).closest("button");
   if (row === null) throw new Error(`章名「${shortTitle}」不在一颗按钮里`);
   fireEvent.click(row);
+}
+
+/**
+ * 清单里的某一条**自己那一行**。
+ *
+ * 一条采纳过的提议，它那一行上的按钮不会跟着消失（收口之后不再算判定，见
+ * `ChangeListPanel` 里那段注释）。所以两条摆在一起时，`getByRole("button", …)` 会一次
+ * 捞到两个——认行是靠那句「为什么这么改」，那是每一条自己的话。
+ */
+function rowOf(rationale: string): HTMLElement {
+  const row = screen.getByText(rationale).closest("li");
+  if (row === null) throw new Error(`「${rationale}」那一条不在一行里`);
+  return row;
+}
+
+/**
+ * 等这一条**真的收口**。
+ *
+ * 采纳是异步的：`ChangeListPanel` 的 `adopt` 把改动交给 `applyToWork` 之后只记下「在等
+ * 这一条」，要等保存状态先转到「保存中」、再回到「已保存」，才把它 PATCH 成 `adopted`
+ * 并把面板放开。中间面板是 busy 的——第二条的「应用」点下去**一声不响，什么都不发**。
+ *
+ * 所以链式那两条只能等在这一句上，不能等一个 `setTimeout(0)`：光是新节点的标题与正文
+ * 那一笔就压着 300ms 的防抖，`0` 那一下停在半途，看着像「第二条没接上」，其实是第一条
+ * 还没走完。
+ */
+async function adopted(wire: Wire[], itemId: string): Promise<void> {
+  await waitFor(
+    () =>
+      expect(
+        wire.some(
+          (one) => one.method === "PATCH" && one.url.includes(`/change-items/${itemId}`),
+        ),
+        `「${itemId}」那一条没有收口`,
+      ).toBe(true),
+    { timeout: 3000 },
+  );
 }
 
 /**
@@ -342,6 +417,8 @@ describe("采纳 · 落点已经不在了的那一支", () => {
     cardTextAt: () => undefined,
     timePoint: timePointNow,
     cardExistence: () => undefined,
+    planNode: () => undefined,
+    relation: () => undefined,
   };
 
   function addAt(parentId: string | null, afterId: string | null): ChangeItemView {
@@ -428,5 +505,245 @@ describe("采纳 · 落点已经不在了的那一支", () => {
       await new Promise((done) => setTimeout(done, 0));
     });
     expect(wire.some((one) => one.url.includes("/location"))).toBe(false);
+  });
+});
+
+/**
+ * 后端在提议那一刻就把新节点 / 新关系的 ULID 铸好了，`payload.id` 里带着的就是它。
+ * 这几条测试里的字面量正是「提议那一侧说的那个 id」——采纳之后作品里该出现的是**它**，
+ * 不是这一侧现铸的另一个。
+ */
+const MINTED_NODE = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+const MINTED_RELATION = "01ARZ3NDEKTSV4RRFFQ69G5FBW";
+
+describe("采纳 · 计划树与关系那五条路由各自落到哪条 session.* 上", () => {
+  it("hands a plan-node add to session.insertPlanNode —— POST 带的是提议铸好的那个 id", async () => {
+    // `l1` 顶层现在是 [n1, n3, n6]。「排在 `n1` 后面」是 1 号槽。
+    const wire = await adoptOne(
+      structuralItem({
+        kind: "plan.node.add",
+        target: { line_id: "l1", parent_id: null, after_id: "n1" },
+        payload: { id: MINTED_NODE, title: "北衙抄档旧事", body: "从名册第三十七行起头。" },
+        base: { exists: true, siblings: [{ id: "n1", title: "沈砚入巡夜司" }] },
+      }),
+    );
+
+    const created = await sentBody(wire, "POST", "/plan-nodes");
+    // **这一行就是判据。** `insertPlanNode` 自己铸一个，这里会是另一串 ULID。
+    expect(created["id"]).toBe(MINTED_NODE);
+    expect(created["lineId"]).toBe("l1");
+    expect(created["parentId"]).toBeNull();
+    // 槽号换算漏掉或用错一层，新节点会落在这一层的别处。
+    expect(created["position"]).toBe(1);
+
+    // 新建那一笔发出去的是 `insertPlanNode` 自己的默认名，提议的标题与正文靠**紧跟着
+    // 的那一笔 PATCH** 落到同一个 id 上——同 `time.point.add` 那一条。
+    expect(created["title"]).toBe("新节点");
+    const patched = await sentBody(wire, "PATCH", `/plan-nodes/${MINTED_NODE}`);
+    expect(patched).toEqual({ title: "北衙抄档旧事", body: "从名册第三十七行起头。" });
+  });
+
+  it("hands a plan-node removal to session.deletePlanNode —— DELETE 到那一条自己身上", async () => {
+    const wire = await adoptOne(
+      structuralItem({
+        kind: "plan.node.remove",
+        target: { id: "n6" },
+        payload: {},
+        base: { exists: true, id: "n6", title: "当众揭穿" },
+      }),
+    );
+
+    await waitFor(() =>
+      expect(
+        wire.some((one) => one.method === "DELETE" && one.url.includes("/plan-nodes/n6")),
+        "DELETE /plan-nodes/n6 没有发出去",
+      ).toBe(true),
+    );
+    // 删一条节点不是「把它的标题和正文清空」：那会在树上留下一条没有名字的节点。
+    expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/plan-nodes/n6"))).toBe(
+      false,
+    );
+    // 对账那一份对上了，所以没有回滚横条——这一条真的落下去了。
+    expect(screen.queryByText(/服务端删掉的是/)).toBeNull();
+  });
+
+  it("hands a plan-node move to session.reorderPlanNode —— 槽号是对着挪动之前那份名单算的", async () => {
+    // 判据 8。`l1` 顶层是 [n1, n3, n6]，提议把 `n1` 挪到 `n3` 后面。
+    //
+    // **挪动之前**那份名单里 `n3` 排第 1，所以是 2 号槽；`moveSiblingNode` 自己把被挪的
+    // 那一条减掉，落定就是 [n3, n1, n6]。改成先把 `n1` 拿掉再算，名单变成 [n3, n6]，
+    // `n3` 排第 0、算出来 1 号槽，再减一次 1 就成了 0 —— `n1` 一步没动，而屏幕上这一条
+    // 已经记成采纳了。
+    const wire = await adoptOne(
+      structuralItem({
+        kind: "plan.node.move",
+        target: { id: "n1" },
+        payload: { after_id: "n3" },
+        base: { exists: true, id: "n1", parent_id: null, after_id: null },
+      }),
+    );
+
+    const sent = await sentBody(wire, "PUT", "/story-lines/l1/node-order");
+    expect(sent["parentId"]).toBeNull();
+    expect(sent["nodeIds"]).toEqual(["n3", "n1", "n6"]);
+  });
+
+  it("hands a relation add to session.insertRelation, 然后类型与描述各走各的路由", async () => {
+    // `k1` 与 `k3` 之间现在没有关系（夹具里只有 k1→k5、k1→k2 两条）。
+    const wire = await adoptOne(
+      structuralItem({
+        kind: "relation.add",
+        target: { a_id: "k1", b_id: "k3" },
+        payload: {
+          id: MINTED_RELATION,
+          type: "凭证",
+          description: "青绫纸是沈砚手里唯一拿得出的东西。",
+          directed: true,
+        },
+        base: { exists: true, a_id: "k1", b_id: "k3" },
+      }),
+    );
+
+    const created = await sentBody(wire, "POST", "/relations");
+    expect(created["id"]).toBe(MINTED_RELATION);
+    expect(created["aId"]).toBe("k1");
+    expect(created["bId"]).toBe("k3");
+
+    // 类型与有向走 `updateRelation`。
+    const patched = await sentBody(wire, "PATCH", `/relations/${MINTED_RELATION}`);
+    expect(patched).toEqual({ type: "凭证", directed: true });
+    // 描述走的是**卡片正文**那条路：关系卡的描述是分时刻的那一份，`at` 给 `null` 就是
+    // 初始那一份。塞进上面那笔 PATCH 里会是一次 422（`extra="forbid"`）。
+    const text = await sentBody(wire, "PUT", `/cards/relation/${MINTED_RELATION}/text`);
+    expect(text).toEqual({
+      timePointId: null,
+      text: "青绫纸是沈砚手里唯一拿得出的东西。",
+    });
+  });
+
+  it("hands a relation removal to session.deleteRelation —— DELETE 到那张卡自己身上", async () => {
+    const wire = await adoptOne(
+      structuralItem({
+        kind: "relation.remove",
+        target: { id: "rel1" },
+        payload: {},
+        base: { exists: true, id: "rel1", type: "怀疑" },
+      }),
+    );
+
+    await waitFor(() =>
+      expect(
+        wire.some((one) => one.method === "DELETE" && one.url.includes("/relations/rel1")),
+        "DELETE /relations/rel1 没有发出去",
+      ).toBe(true),
+    );
+    expect(screen.queryByText(/服务端删掉的是/)).toBeNull();
+  });
+});
+
+describe("采纳 · 同一轮里后一条提议指名道姓的就是前一条建出来的那个 id", () => {
+  /**
+   * agent 一轮里常常先建一条、再接着改它：第二条提议里写的 id 是**提议那一刻铸好的
+   * 那个**。这一侧新建时另铸一个，第二条就落到一个不存在的东西上——而且是安静地落空：
+   * 判定层只会把它判成「目标已经找不到」，屏幕上少了一次改动，没有任何一处报错。
+   *
+   * 所以这两条测试都先证一次「在它之前，第二条确实还落不下去」——不然把新建那一步整个
+   * 删掉，第二条照样绿。
+   */
+
+  it("lets the next proposal land on the plan node this one just created", async () => {
+    const first = structuralItem({
+      id: "i1",
+      variantGroup: "g1",
+      kind: "plan.node.add",
+      target: { line_id: "l1", parent_id: null, after_id: "n1" },
+      payload: { id: MINTED_NODE, title: "北衙抄档旧事", body: "从名册第三十七行起头。" },
+      base: { exists: true, siblings: [] },
+      rationale: "先在主线上补出这一处。",
+    });
+    // 建完之后 `l1` 顶层是 [n1, 新的那条, n3, n6]，所以它现在「排在 n1 后面」。
+    const second = structuralItem({
+      id: "i2",
+      variantGroup: "g2",
+      kind: "plan.node.move",
+      target: { id: MINTED_NODE },
+      payload: { after_id: "n6" },
+      base: { exists: true, id: MINTED_NODE, parent_id: null, after_id: "n1" },
+      rationale: "再把刚补出来的那一处挪到这一层的末尾。",
+    });
+    const wire = openChangeList([first, second]);
+
+    // 建之前：那条节点还不存在，第二条落不下去，采纳按钮压根不亮。
+    await screen.findByText(first.rationale);
+    const later = rowOf(second.rationale);
+    expect(within(later).getByText("目标已经找不到")).toBeInTheDocument();
+    expect(within(later).queryByRole("button", { name: "应用" })).toBeNull();
+
+    fireEvent.click(within(rowOf(first.rationale)).getByRole("button", { name: "应用" }));
+    await adopted(wire, first.id);
+
+    // 建完之后：第二条自己就亮了。`insertPlanNode` 现铸一个 id 的话，这一句等不到——
+    // 那个 ULID 在树上找不到，第二条就一直停在「目标已经找不到」，按钮不会出现。
+    const next = await waitFor(() =>
+      within(rowOf(second.rationale)).getByRole("button", { name: "应用" }),
+    );
+    fireEvent.click(next);
+
+    const sent = await sentBody(wire, "PUT", "/story-lines/l1/node-order");
+    expect(sent["nodeIds"]).toEqual(["n1", "n3", "n6", MINTED_NODE]);
+  });
+
+  it("lets the next proposal land on the relation this one just created", async () => {
+    const first = structuralItem({
+      id: "i1",
+      variantGroup: "g1",
+      kind: "relation.add",
+      target: { a_id: "k1", b_id: "k3" },
+      payload: {
+        id: MINTED_RELATION,
+        type: "凭证",
+        description: "青绫纸是沈砚手里唯一拿得出的东西。",
+        directed: true,
+      },
+      base: { exists: true, a_id: "k1", b_id: "k3" },
+      rationale: "先把这两张卡之间那条关系立起来。",
+    });
+    // 刚建出来的关系两头都不设限，提议给它收一个「起于」。
+    const second = structuralItem({
+      id: "i2",
+      variantGroup: "g2",
+      kind: "card.existence",
+      target: { kind: "relation", id: MINTED_RELATION },
+      payload: { exists_from: "t3" },
+      base: {
+        exists: true,
+        kind: "relation",
+        id: MINTED_RELATION,
+        exists_from: null,
+        exists_until: null,
+      },
+      rationale: "再把刚立起来的那条关系收到那一刻之后。",
+    });
+    const wire = openChangeList([first, second]);
+
+    await screen.findByText(first.rationale);
+    const later = rowOf(second.rationale);
+    expect(within(later).getByText("目标已经找不到")).toBeInTheDocument();
+    expect(within(later).queryByRole("button", { name: "应用" })).toBeNull();
+
+    fireEvent.click(within(rowOf(first.rationale)).getByRole("button", { name: "应用" }));
+    await adopted(wire, first.id);
+
+    const next = await waitFor(() =>
+      within(rowOf(second.rationale)).getByRole("button", { name: "应用" }),
+    );
+    fireEvent.click(next);
+
+    const sent = await sentBody(
+      wire,
+      "PATCH",
+      `/cards/relation/${MINTED_RELATION}/existence`,
+    );
+    expect(sent).toEqual({ existsFrom: "t3" });
   });
 });

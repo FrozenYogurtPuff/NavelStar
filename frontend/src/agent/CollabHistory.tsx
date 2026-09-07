@@ -12,6 +12,7 @@ import type {
   LookupBeatTitle,
   LookupCardLabel,
   LookupChapterName,
+  LookupPlanNodeDescendantCount,
   LookupTimePointTitle,
 } from "./toolSummary";
 
@@ -53,6 +54,7 @@ export type CollabHistoryProps = {
   lookupTimePointTitle: LookupTimePointTitle;
   lookupCardLabel: LookupCardLabel;
   lookupBeatTitle: LookupBeatTitle;
+  lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount;
   /** 切到那一章去接着说。调用方负责走现有的换章路径，并收起这一片。 */
   onGoToChapter: (chapterId: string) => void;
   /** 点「当前」那一条：收起历史，回到活的那一格。 */
@@ -104,6 +106,7 @@ export function CollabHistory({
   lookupTimePointTitle,
   lookupCardLabel,
   lookupBeatTitle,
+  lookupPlanNodeDescendantCount,
   onGoToChapter,
   onBackToLive,
 }: CollabHistoryProps) {
@@ -191,6 +194,7 @@ export function CollabHistory({
                 lookupTimePointTitle={lookupTimePointTitle}
                 lookupCardLabel={lookupCardLabel}
                 lookupBeatTitle={lookupBeatTitle}
+                lookupPlanNodeDescendantCount={lookupPlanNodeDescendantCount}
                 onGoToChapter={onGoToChapter}
               />
             )}
@@ -217,6 +221,7 @@ function ReadOnlyThread({
   lookupTimePointTitle,
   lookupCardLabel,
   lookupBeatTitle,
+  lookupPlanNodeDescendantCount,
   onGoToChapter,
 }: {
   threadId: string;
@@ -225,6 +230,7 @@ function ReadOnlyThread({
   lookupTimePointTitle: LookupTimePointTitle;
   lookupCardLabel: LookupCardLabel;
   lookupBeatTitle: LookupBeatTitle;
+  lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount;
   onGoToChapter: (chapterId: string) => void;
 }) {
   const [stored, setStored] = useState<StoredThread | null>(null);
@@ -269,6 +275,7 @@ function ReadOnlyThread({
           lookupTimePointTitle={lookupTimePointTitle}
           lookupCardLabel={lookupCardLabel}
           lookupBeatTitle={lookupBeatTitle}
+          lookupPlanNodeDescendantCount={lookupPlanNodeDescendantCount}
         />
       ))}
       {switchTo === null ? (

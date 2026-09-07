@@ -21,6 +21,7 @@ import {
   type LookupBeatTitle,
   type LookupCardLabel,
   type LookupChapterName,
+  type LookupPlanNodeDescendantCount,
   type LookupTimePointTitle,
 } from "./toolSummary";
 import {
@@ -110,6 +111,7 @@ export type CollabThreadProps = {
    * `read_context_list` 一个工具读节拍，忘了接线的话，别的工具的摘要一句都不会变。
    */
   lookupBeatTitle: LookupBeatTitle;
+  lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount;
   /**
    * 发起一轮之前把等在防抖里的写入立刻发出去。不先发，工具读到的是还没落盘的
    * 旧状态——而作者看到的是新的，两边对不上却没有任何一处会报错。
@@ -166,6 +168,7 @@ function PinnedThread({
   lookupTimePointTitle,
   lookupCardLabel,
   lookupBeatTitle,
+  lookupPlanNodeDescendantCount,
   onFlushWrites,
   pendingAsk = null,
   onPendingAskSent,
@@ -441,6 +444,7 @@ function PinnedThread({
               lookupTimePointTitle={lookupTimePointTitle}
               lookupCardLabel={lookupCardLabel}
               lookupBeatTitle={lookupBeatTitle}
+              lookupPlanNodeDescendantCount={lookupPlanNodeDescendantCount}
             />
           ))}
         </div>
@@ -638,12 +642,14 @@ function ToolLine({
   lookupTimePointTitle,
   lookupCardLabel,
   lookupBeatTitle,
+  lookupPlanNodeDescendantCount,
 }: {
   tool: ToolTrace;
   lookupChapterName: LookupChapterName;
   lookupTimePointTitle: LookupTimePointTitle;
   lookupCardLabel: LookupCardLabel;
   lookupBeatTitle: LookupBeatTitle;
+  lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount;
 }) {
   const summary = toolSummary(
     tool.name,
@@ -652,6 +658,7 @@ function ToolLine({
     lookupTimePointTitle,
     lookupCardLabel,
     lookupBeatTitle,
+    lookupPlanNodeDescendantCount,
   );
   return (
     // 这里**没有** `data-testid`，是故意的。守卫曾经靠一个 `round-tool` 把手圈出这
@@ -709,6 +716,7 @@ function ToolBlock({
   lookupTimePointTitle,
   lookupCardLabel,
   lookupBeatTitle,
+  lookupPlanNodeDescendantCount,
 }: {
   tools: readonly ToolTrace[];
   blockId: string;
@@ -716,6 +724,7 @@ function ToolBlock({
   lookupTimePointTitle: LookupTimePointTitle;
   lookupCardLabel: LookupCardLabel;
   lookupBeatTitle: LookupBeatTitle;
+  lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -743,6 +752,7 @@ function ToolBlock({
               lookupTimePointTitle={lookupTimePointTitle}
               lookupCardLabel={lookupCardLabel}
               lookupBeatTitle={lookupBeatTitle}
+              lookupPlanNodeDescendantCount={lookupPlanNodeDescendantCount}
             />
           ))}
         </div>
@@ -762,12 +772,14 @@ export function RoundCard({
   lookupTimePointTitle,
   lookupCardLabel,
   lookupBeatTitle,
+  lookupPlanNodeDescendantCount,
 }: {
   round: Round;
   lookupChapterName: LookupChapterName;
   lookupTimePointTitle: LookupTimePointTitle;
   lookupCardLabel: LookupCardLabel;
   lookupBeatTitle: LookupBeatTitle;
+  lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount;
 }) {
   const [open, setOpen] = useState(false);
   /*
@@ -852,6 +864,7 @@ export function RoundCard({
                 lookupTimePointTitle={lookupTimePointTitle}
                 lookupCardLabel={lookupCardLabel}
                 lookupBeatTitle={lookupBeatTitle}
+                lookupPlanNodeDescendantCount={lookupPlanNodeDescendantCount}
               />
             ) : (
               // agent 那一侧的字过 markdown（作者：「协作对话记录中应支持渲染

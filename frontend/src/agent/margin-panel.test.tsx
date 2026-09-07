@@ -7,18 +7,25 @@ import { SessionProvider } from "../session";
 import { VariantA } from "../variants/VariantA";
 
 /**
- * 页边协作那一格接得对不对 —— 只有从 `VariantAWrite` 这一头进来才问得出的十件事。
+ * 页边协作那一格接得对不对 —— 只有从 `VariantAWrite` 这一头进来才问得出的十一件事。
  *
  * `CollabThread.test.tsx` 问的是这一格自己的行为，props 是喂进去的。喂错了它测
  * 不出来：焦点标签写死成别的章、清单换成另一份、此刻传成一个已经删掉的 id ——
  * 三种都不会报错，只会让 agent 安静地读错东西。所以接线本身要单独有一条。
  *
- * 中间四件是**四个查表回调**（`lookupTimePointTitle` / `lookupCardLabel` 的三支 /
- * `lookupChapterName`）。它们同一个病：这一头忘了接、或者接了个 `() => null`，
+ * 中间五件是**五个查表回调**（`lookupTimePointTitle` / `lookupCardLabel` 的三支 /
+ * `lookupChapterName` / `lookupPlanNodeDescendantCount`）。它们同一个病：这一头忘了
+ * 接、或者接了个 `() => null`，
  * `CollabThread.test.tsx` 和 `toolSummary.test.ts` 一条都不会红——那两边的查表
  * 都是夹具，只认得几个编出来的 id。屏幕上的后果是一行**看着很正常、但指不到
  * 东西**的字。实测过：把 `lookupCardLabel` 的三支挨个删掉、把 `lookupChapterName`
  * 改成恒为 `null`，全量 1329 条一条不红。
+ *
+ * 第五个查表（`lookupPlanNodeDescendantCount`）比另外四个多带一件事：**它不是接上
+ * 就完，还有一个口径。** `model.ts` 的 `subtreeOf` 是含自己的，接线那一侧写的是
+ * `subtreeOf(work, node).length - 1`——少减那一次，屏幕上每一个数都大一。
+ * `toolSummary.test.ts` 那边的查表是张写死的表（`n1 → 2`），减不减那一下在那边根本
+ * 看不见；只有这一头接的是真的 `session.planWork`。
  *
  * 最后三件是同一个病的第二发作处：「这一条改的是**哪一刻**那一份描述」。判定在
  * `changeList.ts` 里是纯函数，`changeList.test.ts` 喂的是字面量 `cardTextAt` 和
@@ -345,6 +352,54 @@ describe("页边协作接进 MarginPanel", () => {
     expect(
       screen.queryByText(new RegExp(`提议改设定卡描述 · ${node.title}`)),
     ).not.toBeInTheDocument();
+  });
+
+  it("「带 N 个子节点」里那个数是整棵子树的后代数 —— 不含自己", async () => {
+    // 这一条断的不是「接上了没有」，是**口径**。`subtreeOf` 含自己，接线那一侧的
+    // `- 1` 少减一次，这一行就印成「带 3 个子节点」——一个只差一的数，而它正是作者
+    // 按「采纳」之前读到的最后一句话：它说的是这一删会连带几个节点一起没。
+    const node = work.nodes.find((item) => item.id === "n1");
+    if (node === undefined) throw new Error("fixture broken: 计划树里没有 n1");
+    // 夹具里 n1 → n2 → n7 是三层。**数的是整棵子树铺开的全部层级，不是直接子女**
+    // （直接子女只有 n2 一个，写成「只数一层」这一条也会红），口径对齐后端
+    // `change_set.py` 里 `plan.node.remove` 的 `descendants`。
+    expect(work.nodes.filter((item) => item.parentId === "n1").map((item) => item.id)).toEqual([
+      "n2",
+    ]);
+    expect(work.nodes.filter((item) => item.parentId === "n2").map((item) => item.id)).toEqual([
+      "n7",
+    ]);
+
+    await askWithTool("propose_plan_node_remove", {
+      id: "n1",
+      rationale: "这一节和下一节说的是同一件事。",
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(`提议删计划节点 · ${node.title}（带 2 个子节点）`),
+      ).toBeInTheDocument(),
+    );
+    expect(screen.queryByText(/（带 3 个子节点）/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/（带 1 个子节点）/)).not.toBeInTheDocument();
+  });
+
+  it("叶子后面不缀括号 —— 没有连带可警告的时候那半句就该消失", async () => {
+    // 接线那一侧对叶子给的是 `0`（不是 `null`）：查得到、就是没有后代。这一条钉的是
+    // 「0 不印」这个决定真的走到了屏幕上——照印的话每一个叶子后面都挂着一句噪音。
+    const node = work.nodes.find((item) => item.id === "n6");
+    if (node === undefined) throw new Error("fixture broken: 计划树里没有 n6");
+    expect(work.nodes.filter((item) => item.parentId === "n6")).toEqual([]);
+
+    await askWithTool("propose_plan_node_remove", {
+      id: "n6",
+      rationale: "这一节还没写到，先撤。",
+    });
+
+    await waitFor(() =>
+      expect(screen.getByText(`提议删计划节点 · ${node.title}`)).toBeInTheDocument(),
+    );
+    expect(screen.queryByText(/带 0 个子节点/)).not.toBeInTheDocument();
   });
 
   it("章节名从这一头就接上了 —— 摘要里是「第二章 名册」，不是 c2", async () => {

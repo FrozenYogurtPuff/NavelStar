@@ -128,6 +128,8 @@ function work(overrides: Partial<WorkText> = {}): WorkText {
     cardTextAt: () => undefined,
     timePoint: () => undefined,
     cardExistence: () => undefined,
+    planNode: () => undefined,
+    relation: () => undefined,
     ...overrides,
   };
 }

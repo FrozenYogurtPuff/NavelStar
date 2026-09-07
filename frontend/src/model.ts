@@ -275,6 +275,23 @@ function sameSiblingGroup(
   return node.lineId === lineId && node.parentId === parentId;
 }
 
+/**
+ * 计划树上「同一层」的那一组，按 `position` 排好。
+ *
+ * 一层由**脉络 + 上级**两件事一起说定，比时间轴多一维——`timeSiblings` 只要一个
+ * `parentId`，这一个要两个。两根脉络的顶层 `parentId` 都是 `null`，只按上级取会把它们
+ * 当成同一层。
+ */
+function planSiblings(
+  nodes: readonly PlanNode[],
+  lineId: string,
+  parentId: string | null,
+): PlanNode[] {
+  return nodes
+    .filter((node) => sameSiblingGroup(node, lineId, parentId))
+    .sort((a, b) => a.position - b.position);
+}
+
 function withSiblingOrder(
   nodes: readonly PlanNode[],
   lineId: string,
@@ -362,9 +379,7 @@ export function moveSiblingNode(
 ): PlanNode[] {
   const node = nodes.find((item) => item.id === nodeId);
   if (!node) return [...nodes];
-  const siblings = nodes
-    .filter((item) => sameSiblingGroup(item, node.lineId, node.parentId))
-    .sort((a, b) => a.position - b.position);
+  const siblings = planSiblings(nodes, node.lineId, node.parentId);
   const from = siblings.findIndex((item) => item.id === nodeId);
   if (from < 0) return [...nodes];
   const without = siblings.filter((item) => item.id !== nodeId);
@@ -1571,26 +1586,63 @@ export function previousPointId(work: Work, timePointId: string): string | null 
 }
 
 /**
- * `after_id` ⇄ `position` —— 「放在谁后面」和「排第几」的换算，**全仓只有这一对**。
+ * `after_id` ⇄ `position` —— 「放在谁后面」和「排第几」的换算。
  *
  * 树上两种说法各有各的地方，不能只留一种：
  *
- * - 编辑口（`insertTimeNodeAt` / `moveTimeNode` / 服务端 `timeline.py`）收的是
- *   **`position` 数字**——它要的是一个槽，兄弟组有三个就有四个槽。
+ * - 编辑口（`insertTimeNodeAt` / `moveTimeNode` / `insertNodeAt` / `moveSiblingNode` /
+ *   服务端 `timeline.py`、`plan.py`）收的是 **`position` 数字**——它要的是一个槽，
+ *   兄弟组有三个就有四个槽。
  * - agent 的结构类提议（设计文档 §7.1）说的是 **`after_id`**——一个 id 挪不动、
  *   也不会因为别人插了一条就指错地方，而数字会。
  *
- * 所以中间必须有一次换算。**换算只准有这一份。** 判定层（`changeList.ts`）不许自己
- * 再算一遍：接线层填 `WorkText.timePoint().afterId` 时调 `afterIdOf`，采纳时调
- * `positionAfter`。理由和 `cardTextAt` 那段注释一字不差——后端有它自己的一份，
- * 两份是认了的，第三份就是三处各错一遍。
+ * 所以中间必须有一次换算。**算术只准有这一份**：下面 `afterIdInGroup` /
+ * `slotAfterInGroup` 那两个。两棵树的「同一层」不是同一件事（时间轴一维、计划树是
+ * 脉络加上级两维），所以**入口各一个**，各自负责把自己那一组兄弟取出来递进去；
+ * 抽出来的那一份只认「一串排好序的东西」，两棵树的差别到不了它跟前。
+ *
+ * **判定层（`changeList.ts`）一个都不许自己算。** 接线层填
+ * `WorkText.timePoint().afterId` / `WorkText.planNode().afterId` 时调 `afterIdOf` /
+ * `planAfterIdOf`，采纳时调 `positionAfter` / `planPositionAfter`。理由和 `cardTextAt`
+ * 那段注释一字不差——后端有它自己的一份，两份是认了的，第三份就是三处各错一遍。
  *
  * **和 `previousPointId` 不是一回事，别互相替代**：那个问的是「故事顺序里的上一刻」
  * （`timeOrder` 拉平之后跨层的前一个），这个问的是「同一个父底下紧挨着它的那一条」。
  * 跨层的上一刻塞进 `relocateTimeNode` 会把节点挪到别人家里去。
  */
 
-/** 同一层里紧挨在它前面的那个兄弟；`null` 是「它就排在这一层的最前」。 */
+/** 换算只认这个形状：一串**已经按显示顺序排好**的东西，各族自己去取。 */
+type OrderedSibling = { id: string };
+
+/** 同一组里紧挨在它前面的那个；`null` 是「它就排在最前」，不在组里也是 `null`。 */
+function afterIdInGroup(
+  siblings: readonly OrderedSibling[],
+  id: string,
+): string | null {
+  const index = siblings.findIndex((item) => item.id === id);
+  return index <= 0 ? null : siblings[index - 1].id;
+}
+
+/**
+ * 反过来：要落在 `afterId` 之后，那是第几个槽。
+ *
+ * `afterId` 为 `null` 是「排在最前」，也就是 0 号槽。`afterId` 指的那一条**不在这
+ * 一组里**时回 `null`——不夹到两端凑一个数出来：那会把「放在某条已经不在了的记录
+ * 后面」悄悄变成「放在最前」，作者点的是一件事，落地的是另一件。
+ *
+ * 槽号是对着**当前**这一组算的，同层重排时被挪的那一条**仍然在组里**——
+ * `moveTimeNode` 与 `moveSiblingNode` 收的正是这个口径（它们自己减那个 1）。
+ */
+function slotAfterInGroup(
+  siblings: readonly OrderedSibling[],
+  afterId: string | null,
+): number | null {
+  if (afterId === null) return 0;
+  const index = siblings.findIndex((item) => item.id === afterId);
+  return index === -1 ? null : index + 1;
+}
+
+/** 时刻族：同一层里紧挨在它前面的那条时刻。 */
 export function afterIdOf(
   nodes: readonly TimeNode[],
   id: string,
@@ -1598,31 +1650,41 @@ export function afterIdOf(
   const node = nodes.find((item) => item.id === id);
   // 问一条不在树上的节点「前面是谁」，能说的也只有「没有」。
   if (node === undefined) return null;
-  const siblings = timeSiblings(nodes, node.parentId);
-  const index = siblings.findIndex((item) => item.id === id);
-  return index <= 0 ? null : siblings[index - 1].id;
+  return afterIdInGroup(timeSiblings(nodes, node.parentId), id);
 }
 
-/**
- * `afterIdOf` 的反向：要落在 `parentId` 底下、`afterId` 之后，那是第几个槽。
- *
- * `afterId` 为 `null` 是「排在最前」，也就是 0 号槽。`afterId` 指的那一条**不在这
- * 一组兄弟里**时回 `null`——不夹到两端凑一个数出来：那会把「放在某条已经不在了的
- * 记录后面」悄悄变成「放在最前」，作者点的是一件事，落地的是另一件。
- *
- * 槽号是对着**当前**这份 `nodes` 算的，同父级重排时被挪的那一条**仍然在组里**——
- * `moveTimeNode` 收的正是这个口径（它自己减那个 1）。
- */
+/** 时刻族：要落在 `parentId` 底下、`afterId` 之后，那是第几个槽。 */
 export function positionAfter(
   nodes: readonly TimeNode[],
   parentId: string | null,
   afterId: string | null,
 ): number | null {
-  if (afterId === null) return 0;
-  const index = timeSiblings(nodes, parentId).findIndex(
-    (item) => item.id === afterId,
-  );
-  return index === -1 ? null : index + 1;
+  return slotAfterInGroup(timeSiblings(nodes, parentId), afterId);
+}
+
+/** 计划树族：同一层里紧挨在它前面的那条节点。「一层」见 `planSiblings`。 */
+export function planAfterIdOf(
+  nodes: readonly PlanNode[],
+  id: string,
+): string | null {
+  const node = nodes.find((item) => item.id === id);
+  if (node === undefined) return null;
+  return afterIdInGroup(planSiblings(nodes, node.lineId, node.parentId), id);
+}
+
+/**
+ * 计划树族：要落在 `lineId` / `parentId` 这一层里、`afterId` 之后，那是第几个槽。
+ *
+ * 脉络也要给：`parentId` 为 `null` 的那一层在每根脉络上各有一组，少了 `lineId`
+ * 就会把别根脉络的顶层算进来，槽号于是指到另一根脉络里去。
+ */
+export function planPositionAfter(
+  nodes: readonly PlanNode[],
+  lineId: string,
+  parentId: string | null,
+  afterId: string | null,
+): number | null {
+  return slotAfterInGroup(planSiblings(nodes, lineId, parentId), afterId);
 }
 
 export type CardChange = {

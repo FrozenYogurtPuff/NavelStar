@@ -9,6 +9,8 @@ import {
   proposedText,
   transform,
   withProposedText,
+  type PlanNodeNow,
+  type RelationNow,
   type TimePointNow,
   type WorkText,
 } from "./changeList";
@@ -50,6 +52,8 @@ function work(overrides: Partial<WorkText> = {}): WorkText {
     cardTextAt: () => undefined,
     timePoint: () => undefined,
     cardExistence: () => undefined,
+    planNode: () => undefined,
+    relation: () => undefined,
     ...overrides,
   };
 }
@@ -1590,13 +1594,7 @@ describe("结构族 · 表接住了这一族的每一行", () => {
   it("has every structural row report its own key when it turns a proposal down", () => {
     // 和四种旧 kind 那一条同形：表的键是这一层唯一写着 kind 名字的地方，
     // 每一支判定说「我暂时不认识」时还得自报是哪一种。
-    for (const kind of [
-      "time.point.rename",
-      "time.point.move",
-      "time.point.remove",
-      "card.existence",
-      "time.point.add",
-    ]) {
+    for (const kind of STRUCTURAL_KINDS) {
       expect(assess(item({ kind, target: {}, payload: {}, base: {} }), timeWork())).toEqual({
         outcome: "unrecognised",
         kind,
@@ -1635,6 +1633,646 @@ describe("结构族 · 改写那张表和注册表对得上", () => {
 });
 
 /* ==========================================================================
+ * 计划树族与关系族：同一台机器上的另外两族
+ * ========================================================================== */
+
+/**
+ * 一小棵计划树。`l1` 的顶层顺排 `n1`、`n2`、`n4`，`n3` 挂在 `n1` 底下；
+ * `n9` 在**另一根脉络** `l2` 的顶层——两根脉络的顶层 `parent_id` 都是 `null`，
+ * 「只比上级」的落点检查正是在它身上露馅。
+ */
+function planNodeAt(
+  one: Partial<PlanNodeNow> & { id: string; title: string },
+): PlanNodeNow {
+  return { lineId: "l1", body: "", parentId: null, afterId: null, ...one };
+}
+
+/** 缺省回 `undefined`（= 这条节点查不到），理由与 `timeline` / `cardsAt` 一字不差。 */
+function planTree(nodes: PlanNodeNow[]): WorkText["planNode"] {
+  const table = new Map(nodes.map((one) => [one.id, one]));
+  return (id) => table.get(id);
+}
+
+const NODES = [
+  planNodeAt({ id: "n1", title: "沈砚入巡夜司", body: "以夜试入职。" }),
+  planNodeAt({ id: "n2", title: "青绫私信", afterId: "n1" }),
+  planNodeAt({ id: "n4", title: "当众揭穿", afterId: "n2" }),
+  planNodeAt({ id: "n3", title: "名册第三十七行", parentId: "n1" }),
+  planNodeAt({ id: "n9", title: "北衙抄档旧事", lineId: "l2" }),
+];
+
+function relationAt(
+  one: Partial<RelationNow> & { id: string; type: string },
+): RelationNow {
+  return { aId: "k1", bId: "k5", directed: true, description: "", ...one };
+}
+
+function relationTable(cards: RelationNow[]): WorkText["relation"] {
+  const table = new Map(cards.map((one) => [one.id, one]));
+  return (id) => table.get(id);
+}
+
+const RELATIONS = [
+  relationAt({ id: "r1", type: "怀疑", description: "沈砚只见过墨点，还不知道有这个人。" }),
+];
+
+/**
+ * 时间轴 + 计划树 + 关系 + 三张概念卡。
+ *
+ * 概念卡是拿 `cardTextAt` 喂的：这一层没有专门的概念查表，`conceptExists` 问的就是
+ * 那一张（见它上面那段注释）。
+ */
+function treeWork(overrides: Partial<WorkText> = {}): WorkText {
+  return timeWork({
+    planNode: planTree(NODES),
+    relation: relationTable(RELATIONS),
+    cardTextAt: cardsAt({
+      "concept:k1@": "巡夜司夜官。",
+      "concept:k2@": "南衙下属，掌夜巡与火盗。",
+      "concept:k5@": "北衙录事。",
+    }),
+    ...overrides,
+  });
+}
+
+/** 后端在提议那一刻就铸好的那个 ULID。 */
+const MINTED = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+
+/** 往 `l1` 顶层、`n1` 后面插一条新节点。 */
+function planAddItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "pa1",
+    variantGroup: "g-pa1",
+    kind: "plan.node.add",
+    target: { line_id: "l1", parent_id: null, after_id: "n1" },
+    payload: { id: MINTED, title: "新节点", body: "正文" },
+    base: { siblings: [{ id: "n1", title: "沈砚入巡夜司" }] },
+    ...overrides,
+  });
+}
+
+function planRemoveItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "pr1",
+    variantGroup: "g-pr1",
+    kind: "plan.node.remove",
+    target: { id: "n2" },
+    payload: {},
+    base: { exists: true, id: "n2", title: "青绫私信", descendants: 0, text_ref_count: 1 },
+    ...overrides,
+  });
+}
+
+/**
+ * 把 `n4` 从 `n2` 后面挪到 `n1` 后面。
+ *
+ * `target.after_id` 是**故意写错**的那一格：这一族的「挪到哪儿」只在 `payload` 上，
+ * `target` 回答的是「挪哪一条」。合同用例 `plan-node/move-keeps-after-id` 同形。
+ */
+function planMoveItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "pm1",
+    variantGroup: "g-pm1",
+    kind: "plan.node.move",
+    target: { id: "n4", after_id: "写错的那一格" },
+    payload: { after_id: "n1" },
+    base: { exists: true, parent_id: null, after_id: "n2" },
+    ...overrides,
+  });
+}
+
+function relationAddItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "ra1",
+    variantGroup: "g-ra1",
+    kind: "relation.add",
+    target: { a_id: "k1", b_id: "k2" },
+    payload: { id: MINTED, type: "隶属", description: "沈砚受其旧例约束。", directed: true },
+    base: { a_id: "k1", a_title: "沈砚", b_id: "k2", b_title: "巡夜司" },
+    ...overrides,
+  });
+}
+
+function relationRemoveItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "rr1",
+    variantGroup: "g-rr1",
+    kind: "relation.remove",
+    target: { id: "r1" },
+    payload: {},
+    base: {
+      exists: true,
+      id: "r1",
+      a_id: "k1",
+      b_id: "k5",
+      type: "怀疑",
+      description: "沈砚只见过墨点，还不知道有这个人。",
+    },
+    ...overrides,
+  });
+}
+
+describe("计划树族 · id 翻成名字，翻哪一张表由这一族说了算", () => {
+  it("reads a plan node's after_id out of the plan tree, never out of the 时刻 table", () => {
+    // 判据 5。两族的键名是撞的：`after_id` 在时刻那三种里存的是时刻 id，在计划树这三
+    // 种里存的是计划节点 id。作品里恰好有一条 id 也叫 `n1` 的时刻——**「先查时刻、
+    // 查不到再查计划节点」**的写法会在这里把那一行渲染成时刻的标题：不报错、不留痕，
+    // 屏幕上那一行看着完全正常，而它说的是另一样东西。
+    const collided = treeWork({
+      timePoint: timeline([...POINTS, point({ id: "n1", title: "同名的那条时刻" })]),
+    });
+    const detail = structuralDetail(assess(planMoveItem(), collided));
+
+    expect(detail.after).toEqual({
+      after_id: { label: "排在谁后面", value: "沈砚入巡夜司" },
+    });
+    expect(detail.before).toEqual({
+      after_id: { label: "排在谁后面", value: "青绫私信" },
+    });
+  });
+
+  it("keeps the 时刻 family reading the 时刻 table when a plan node shares that id", () => {
+    // 同一条判据的另一半：撞号时时刻那一族要照旧读时刻表。只留上面一句的话，
+    // 把两张表整个调个个儿只红一处，另一族会安静地跟着错。
+    const collided = treeWork({
+      planNode: planTree([...NODES, planNodeAt({ id: "t3", title: "同名的那条计划节点" })]),
+    });
+    const detail = structuralDetail(assess(moveItem(), collided));
+
+    expect(detail.after).toEqual({
+      parent_id: { label: "上级", value: "第一章" },
+      after_id: { label: "排在谁后面", value: "第三刻" },
+    });
+  });
+
+  it("labels the plan family's own fields the way the author reads them", () => {
+    const detail = structuralDetail(assess(planAddItem(), treeWork()));
+
+    expect(detail.after).toEqual({
+      // `id` 这一行摆的是**原样的 ULID**：合同里这条记录带着 id，而这一层没有一个
+      // 「给人看的 id」可摆。屏幕上多一行乱码是认了的代价（见回执里那一条）。
+      id: { label: "id", value: MINTED },
+      // `line_id` 同样翻不了：`WorkText` 上没有脉络这张表。所以它不在 `PLAN_ID_FIELDS`
+      // 里——放进去只会让它去查计划节点表，查不到再原样摆出来，绕一圈还是这个值。
+      line_id: { label: "所属脉络", value: "l1" },
+      after_id: { label: "排在谁后面", value: "沈砚入巡夜司" },
+      title: { label: "标题", value: "新节点" },
+      body: { label: "正文", value: "正文" },
+    });
+    // `parent_id` 那一行不在：顶层的「前」「后」都是 `null`，没变的字段不摆。
+    expect("parent_id" in detail.after).toBe(false);
+  });
+
+  it("shows 有向 as 是 / 否 instead of leaving that row blank on both sides", () => {
+    // 布尔要单说一句：不说的话它掉进 `renderValue` 最后那个 `null`，于是「有向」那一行
+    // 两侧都是空的——一次真的改动在屏幕上长成了没有改动。
+    const yes = structuralDetail(assess(relationAddItem(), treeWork()));
+    expect(yes.after.directed).toEqual({ label: "有向", value: "是" });
+    expect(yes.after.type).toEqual({ label: "关系", value: "隶属" });
+    // 两端摆的是概念卡的 id：这一层没有概念卡的标题（`cardTextAt` 给的是描述，
+    // 不是标题），翻不了就原样摆——**不许**拿描述冒充名字。
+    expect(yes.after.a_id).toEqual({ label: "两端", value: "k1" });
+    expect(yes.after.b_id).toEqual({ label: "两端", value: "k2" });
+
+    const no = structuralDetail(
+      assess(
+        relationAddItem({ payload: { id: MINTED, type: "隶属", description: "d" } }),
+        treeWork(),
+      ),
+    );
+    expect(no.after.directed).toEqual({ label: "有向", value: "否" });
+  });
+});
+
+describe("计划树族与关系族 · 判定交出去的那一手", () => {
+  it("hands 采纳 the id the backend already minted, for both of the two adds", () => {
+    // 判据 6 在判定层的那一半：`apply` 里必须带着提议那会儿铸好的那个 id。丢了它，
+    // 同一轮里后面那条「把刚才那个节点的正文改成…」会落到一个不存在的节点上。
+    const added = assess(planAddItem(), treeWork());
+    if (added.outcome !== "ready") throw new Error("应当是 ready");
+    expect(added.apply).toEqual({
+      to: "planNodeAdd",
+      id: MINTED,
+      lineId: "l1",
+      parentId: null,
+      afterId: "n1",
+      title: "新节点",
+      body: "正文",
+    });
+
+    const related = assess(relationAddItem(), treeWork());
+    if (related.outcome !== "ready") throw new Error("应当是 ready");
+    expect(related.apply).toEqual({
+      to: "relationAdd",
+      id: MINTED,
+      aId: "k1",
+      bId: "k2",
+      type: "隶属",
+      directed: true,
+      description: "沈砚受其旧例约束。",
+    });
+  });
+
+  it("hands 采纳 只有 id 的那一手 for the other three", () => {
+    // 判定层没有兄弟顺序，也不许有：`apply` 里存的是 `afterId`，不是槽号。
+    const removed = assess(planRemoveItem(), treeWork());
+    if (removed.outcome !== "ready") throw new Error("应当是 ready");
+    expect(removed.apply).toEqual({ to: "planNodeRemove", id: "n2" });
+
+    const moved = assess(planMoveItem(), treeWork());
+    if (moved.outcome !== "ready") throw new Error("应当是 ready");
+    expect(moved.apply).toEqual({ to: "planNodeMove", id: "n4", afterId: "n1" });
+
+    const unrelated = assess(relationRemoveItem(), treeWork());
+    if (unrelated.outcome !== "ready") throw new Error("应当是 ready");
+    expect(unrelated.apply).toEqual({ to: "relationRemove", id: "r1" });
+  });
+
+  it("hands 采纳 an empty 正文 when the proposal never mentioned one", () => {
+    // `apply` 这一格是 `?? ""`，而 `merge` 那一格是**键在不在**——两处故意不同：
+    // `session.updateNode` 收的必须是一段字，一条节点的正文没有「不存在」这一态。
+    const verdict = assess(planAddItem({ payload: { id: MINTED, title: "新节点" } }), treeWork());
+    if (verdict.outcome !== "ready") throw new Error("应当是 ready");
+    expect(verdict.apply).toEqual({
+      to: "planNodeAdd",
+      id: MINTED,
+      lineId: "l1",
+      parentId: null,
+      afterId: "n1",
+      title: "新节点",
+      body: "",
+    });
+  });
+
+  it("does not recognise a 关系 that would connect a card to itself", () => {
+    expect(assess(relationAddItem({ target: { a_id: "k1", b_id: "k1" } }), treeWork())).toEqual({
+      outcome: "unrecognised",
+      kind: "relation.add",
+    });
+  });
+});
+
+describe("计划树族 · 落点是「脉络 + 上级」两件事", () => {
+  it("lands a new node on every layer that is really there", () => {
+    // 这一条同时钉住**不许复用时间轴那个 `landingExists`**：那一个查的是
+    // `work.timePoint`，拿它来查计划树的落点，一个好好的落点会被判成「目标已经找不到」，
+    // 采纳按钮压根不会亮。三种落法各一句：顶层排在某条后面、挂在某条底下、另一根脉络。
+    expect(assess(planAddItem(), treeWork()).outcome).toBe("ready");
+    expect(
+      assess(
+        planAddItem({ target: { line_id: "l1", parent_id: "n1", after_id: "n3" } }),
+        treeWork(),
+      ).outcome,
+    ).toBe("ready");
+    expect(
+      assess(
+        planAddItem({ target: { line_id: "l2", parent_id: null, after_id: null } }),
+        treeWork(),
+      ).outcome,
+    ).toBe("ready");
+  });
+
+  it("says 目标已经找不到 when the after_id sits on another 脉络", () => {
+    // 判据 4。`n9` 在 `l2` 的顶层，落点却说「`l1` 的顶层、排在 `n9` 后面」。两根脉络的
+    // 顶层 `parent_id` 都是 `null`，**只比上级**的实现在这里会绿——然后 `planPositionAfter`
+    // 算不出槽号，作者点下去屏幕上一个字都不变。
+    expect(
+      assess(
+        planAddItem({ target: { line_id: "l1", parent_id: null, after_id: "n9" } }),
+        treeWork(),
+      ).outcome,
+    ).toBe("missing");
+  });
+
+  it("says 目标已经找不到 when the after_id sits under another 上级", () => {
+    // 同一道门的另一半：`n3` 挂在 `n1` 底下，落点却说「顶层、排在 `n3` 后面」。
+    expect(
+      assess(
+        planAddItem({ target: { line_id: "l1", parent_id: null, after_id: "n3" } }),
+        treeWork(),
+      ).outcome,
+    ).toBe("missing");
+  });
+
+  it("says 目标已经找不到 when the 上级 itself is gone", () => {
+    expect(
+      assess(
+        planAddItem({ target: { line_id: "l1", parent_id: "n404", after_id: null } }),
+        treeWork(),
+      ).outcome,
+    ).toBe("missing");
+  });
+
+  it("offers no 前 side at all for a 找不到 add, instead of an invented blank record", () => {
+    // §8.8 末段，和时刻那一族一字不差的理由：它还不存在，「它现在是什么样」就没有答案。
+    const verdict = assess(
+      planAddItem({ target: { line_id: "l1", parent_id: null, after_id: "n404" } }),
+      treeWork(),
+    );
+    if (verdict.outcome !== "missing") throw new Error("上一条已经守了这个");
+    if (verdict.detail.of !== "structural") throw new Error("应当是结构族的 missing");
+
+    expect("before" in verdict.detail).toBe(false);
+    expect(verdict.detail.after.title).toEqual({ label: "标题", value: "新节点" });
+    // 落点已经不在，`after_id` 翻不出名字就原样摆——**不回 `null`**：`null` 在这一层
+    // 是「排在最前」，拿它当「查不到」用，两件事在屏幕上就分不开了。
+    expect(verdict.detail.after.after_id).toEqual({ label: "排在谁后面", value: "n404" });
+  });
+
+  it("says 目标已经找不到 when a move's after_id is not in that node's own layer", () => {
+    // 移动那一条读的是**这条节点自己现在的**脉络与上级（`target` 那一格不作数）：
+    // `n3` 在 `n1` 底下、`n4` 在顶层，「排在 `n3` 后面」不是 `n4` 那一层的一个位置。
+    expect(assess(planMoveItem({ payload: { after_id: "n3" } }), treeWork()).outcome).toBe(
+      "missing",
+    );
+  });
+
+  it("lets a move to the very front of its layer land", () => {
+    // `after_id: null` 是「排到这一层最前」，是一个真的要写的值，不是「没提这个字段」。
+    const verdict = assess(planMoveItem({ payload: { after_id: null } }), treeWork());
+
+    expect(verdict.outcome).toBe("ready");
+    if (verdict.outcome !== "ready") return;
+    expect(verdict.apply).toEqual({ to: "planNodeMove", id: "n4", afterId: null });
+  });
+
+  it("says 目标已经找不到 when one of a new 关系's two endpoints is gone", () => {
+    // 后端在提议那一刻拿两端的存在性当门（`InvalidTarget`），这里是同一道门在采纳那一刻
+    // 再问一遍：`k2` 是提议之后被作者删掉的，这一条就无处可落。
+    const gone = treeWork({ cardTextAt: cardsAt({ "concept:k1@": "巡夜司夜官。" }) });
+
+    expect(assess(relationAddItem(), gone).outcome).toBe("missing");
+  });
+});
+
+describe("计划树族与关系族 · 漂移逐字段比 base 与现值", () => {
+  it("calls a removal 已变 when the author renamed that node after the proposal", () => {
+    const renamed = treeWork({
+      planNode: planTree([
+        ...NODES.filter((one) => one.id !== "n2"),
+        planNodeAt({ id: "n2", title: "作者改过的名字", afterId: "n1" }),
+      ]),
+    });
+    const verdict = assess(planRemoveItem(), renamed);
+
+    expect(verdict.outcome).toBe("drifted");
+    if (verdict.outcome !== "drifted") return;
+    expect(verdict.changedField).toBe("标题");
+  });
+
+  it("calls a move 已变 when the author already moved that node into another 上级", () => {
+    const moved = treeWork({
+      planNode: planTree([
+        ...NODES.filter((one) => one.id !== "n4"),
+        planNodeAt({ id: "n4", title: "当众揭穿", parentId: "n1", afterId: "n3" }),
+      ]),
+    });
+    // 落点得对着**它现在那一层**给：`n3` 和 `n4` 现在都在 `n1` 底下，这一条是落得下去
+    // 的——不然先撞上「目标已经找不到」那道门，这一句就问不到漂移。
+    const verdict = assess(planMoveItem({ payload: { after_id: "n3" } }), moved);
+
+    expect(verdict.outcome).toBe("drifted");
+    if (verdict.outcome !== "drifted") return;
+    expect(verdict.changedField).toBe("上级");
+  });
+
+  it("calls a move 已变 when only its place among its siblings moved", () => {
+    // 两句比较各守各的一半，删掉任意一句都得有人红。
+    const reordered = treeWork({
+      planNode: planTree([
+        ...NODES.filter((one) => one.id !== "n4"),
+        planNodeAt({ id: "n4", title: "当众揭穿", afterId: "n1" }),
+      ]),
+    });
+    const verdict = assess(planMoveItem({ payload: { after_id: null } }), reordered);
+
+    expect(verdict.outcome).toBe("drifted");
+    if (verdict.outcome !== "drifted") return;
+    expect(verdict.changedField).toBe("排在谁后面");
+  });
+
+  it("never calls an add 已变 just because a sibling appeared next to it", () => {
+    // ⚠ `base.siblings` 记的是提议那会儿那一层有谁，**这一层一个字都不许读**。拿它判
+    // 漂移，作者每加一条计划节点就会让一批还没采纳的提议集体喊冲突。
+    const grown = treeWork({
+      planNode: planTree([...NODES, planNodeAt({ id: "n5", title: "后来加的", afterId: "n4" })]),
+    });
+
+    expect(assess(planAddItem(), grown).outcome).toBe("ready");
+  });
+
+  it("calls a 关系 removal 已变 when its 关系 itself changed", () => {
+    // 关系没有标题，`type` 是这条卡上唯一一个「改了之后这还是不是 agent 说的那一条」
+    // 会变的字段。
+    const retyped = treeWork({ relation: relationTable([relationAt({ id: "r1", type: "师徒" })]) });
+    const verdict = assess(relationRemoveItem(), retyped);
+
+    expect(verdict.outcome).toBe("drifted");
+    if (verdict.outcome !== "drifted") return;
+    expect(verdict.changedField).toBe("关系");
+  });
+
+  it("does not cry drift over a 关系's description", () => {
+    // `description` 改了不改变它是哪一条——和「比你要覆盖的那一段」同一条口径。
+    const rewritten = treeWork({
+      relation: relationTable([relationAt({ id: "r1", type: "怀疑", description: "作者后来补的。" })]),
+    });
+
+    expect(assess(relationRemoveItem(), rewritten).outcome).toBe("ready");
+  });
+});
+
+describe("折叠 · 这两族各自的「同一处」", () => {
+  it("shows a move and a removal of the same node as one place", () => {
+    // 判据 3 在折叠层的样子：分组键是**族别 + 被改记录的 id**，`plan.node.move` 与
+    // `plan.node.remove` 共用一个 `locate`。删除吞掉排在它前面的一切，屏幕上只剩
+    // 「整条 → 删除」——`merge` 改成把字段清空的话，这里会摊出一条没有名字的节点。
+    const fold = foldChanges(
+      [
+        planMoveItem(),
+        planRemoveItem({ target: { id: "n4" }, base: { exists: true, id: "n4", title: "当众揭穿" } }),
+      ],
+      treeWork(),
+    );
+
+    expect(fold.skipped).toEqual([]);
+    expect(fold.spots).toHaveLength(1);
+    const spot = structuralSpot(fold);
+    expect(spot.where).toEqual({ to: "planNode", id: "n4" });
+    expect(spot.steps.map((step) => step.itemId)).toEqual(["pm1", "pr1"]);
+    expect(Object.keys(spot.after)).toEqual(["removed"]);
+    expect(spot.before).toEqual({ removed: { label: "整条", value: "当众揭穿" } });
+  });
+
+  it("names a 关系 by its 关系, because a 关系 has no title", () => {
+    // `NAME_FIELD` 那张表：删除那一行的「前」摆的是这条记录**叫什么**，各族拿的字段
+    // 不同。关系那一族拿 `title` 的话，这一行永远是空的。
+    const fold = foldChanges([relationRemoveItem()], treeWork());
+
+    expect(fold.skipped).toEqual([]);
+    const spot = structuralSpot(fold);
+    expect(spot.where).toEqual({ to: "relation", id: "r1" });
+    expect(spot.before).toEqual({ removed: { label: "整条", value: "怀疑" } });
+    expect(spot.after).toEqual({ removed: { label: "整条", value: "删除" } });
+  });
+
+  it("keeps two 新节点 apart even when they land in the very same spot", () => {
+    // 判据 2 的前一半。两条 `add` 是**两条不同的新节点**，落点一样也不是同一处：
+    // `group: "shared"` 会把它们叠成一条谁也没提议过的记录（甲的标题配乙的正文）。
+    const fold = foldChanges(
+      [
+        planAddItem({
+          id: "pa1",
+          variantGroup: "g-pa1",
+          payload: { id: "01ARZ3NDEKTSV4RRFFQ69G5FA1", title: "甲", body: "甲的正文" },
+        }),
+        planAddItem({
+          id: "pa2",
+          variantGroup: "g-pa2",
+          payload: { id: "01ARZ3NDEKTSV4RRFFQ69G5FA2", title: "乙", body: "乙的正文" },
+        }),
+      ],
+      treeWork(),
+    );
+
+    expect(fold.skipped).toEqual([]);
+    expect(fold.spots).toHaveLength(2);
+    expect(structuralSpot(fold, 0).after.title.value).toBe("甲");
+    expect(structuralSpot(fold, 0).after.body.value).toBe("甲的正文");
+    expect(structuralSpot(fold, 1).after.title.value).toBe("乙");
+    expect(structuralSpot(fold, 1).where).toEqual({
+      to: "planNodeAdd",
+      lineId: "l1",
+      parentId: null,
+      afterId: "n1",
+    });
+  });
+
+  it("keeps two 新关系 apart even when they hang between the very same two cards", () => {
+    // 判据 2 的后一半：同两端之间提两条关系（「师徒」和「仇敌」）是两条。
+    const fold = foldChanges(
+      [
+        relationAddItem({
+          id: "ra1",
+          variantGroup: "g-ra1",
+          payload: { id: "01ARZ3NDEKTSV4RRFFQ69G5FA1", type: "师徒", description: "甲" },
+        }),
+        relationAddItem({
+          id: "ra2",
+          variantGroup: "g-ra2",
+          payload: { id: "01ARZ3NDEKTSV4RRFFQ69G5FA2", type: "仇敌", description: "乙" },
+        }),
+      ],
+      treeWork(),
+    );
+
+    expect(fold.skipped).toEqual([]);
+    expect(fold.spots).toHaveLength(2);
+    expect(structuralSpot(fold, 0).after.type.value).toBe("师徒");
+    expect(structuralSpot(fold, 1).after.type.value).toBe("仇敌");
+    expect(structuralSpot(fold, 1).where).toEqual({
+      to: "relationAdd",
+      aId: "k1",
+      bId: "k2",
+    });
+  });
+
+  it("keeps a 时刻 and a plan node that share an id in two different places", () => {
+    // 分组键上那个族别前缀（`time:` / `plan:`）就是这一条。去掉前缀，撞号的两条会被
+    // 折成一处：屏幕上一条时刻的改名和一条计划节点的删除长成同一件事。
+    const collided = treeWork({
+      timePoint: timeline([...POINTS, point({ id: "n2", title: "同名的那条时刻" })]),
+    });
+    const fold = foldChanges(
+      [
+        renameItem({
+          target: { id: "n2" },
+          base: { exists: true, title: "同名的那条时刻", description: "" },
+        }),
+        planRemoveItem(),
+      ],
+      collided,
+    );
+
+    expect(fold.skipped).toEqual([]);
+    expect(fold.spots).toHaveLength(2);
+    expect(structuralSpot(fold, 0).where).toEqual({ to: "timePoint", id: "n2" });
+    expect(structuralSpot(fold, 1).where).toEqual({ to: "planNode", id: "n2" });
+  });
+});
+
+describe("结构合并 · 计划树族只盖自己那几个字段", () => {
+  it("writes what the proposal says, not what the record already said", () => {
+    // 判据 1。`plan.node.add` 的 `merge` **不读 `before` 来决定写什么**——`before` 只
+    // 原样带走。折叠层永远喂给它一份空记录（两条 add 各自一处），所以这一格只有这里
+    // 有人守：写成 `title: str(before, "title") ?? title` 的实现在合同表上全绿。
+    expect(
+      mergeChange(
+        "plan.node.add",
+        { line_id: "l1", parent_id: null, after_id: "n1" },
+        { id: MINTED, title: "新节点", body: "正文" },
+        { title: "别人的标题", body: "别人的正文", note: "不认识的键也要原样留着" },
+      ),
+    ).toEqual({
+      merged: {
+        note: "不认识的键也要原样留着",
+        id: MINTED,
+        line_id: "l1",
+        parent_id: null,
+        after_id: "n1",
+        title: "新节点",
+        body: "正文",
+      },
+    });
+  });
+
+  it("keeps a body of null as null, because the backend keeps it too", () => {
+    // `body` 用**键在不在**判，不是 `?? ""`：后端是 `payload.get("body", "")`，缺这个
+    // 键才补空串。改回 `?? ""`，一条 `body: null` 会在这一侧变成空串、在后端留着
+    // `None`——两份合出来的记录从此不是同一份，而合同表里没有这一条。
+    expect(
+      mergeChange(
+        "plan.node.add",
+        { line_id: "l1", parent_id: null, after_id: null },
+        { id: MINTED, title: "新节点", body: null },
+        {},
+      ),
+    ).toEqual({
+      merged: {
+        id: MINTED,
+        line_id: "l1",
+        parent_id: null,
+        after_id: null,
+        title: "新节点",
+        body: null,
+      },
+    });
+  });
+
+  it("coerces 有向 the way the backend does, not with ===", () => {
+    // 后端是 `bool(payload.get("directed", False))`。写成 `=== true` 的话，一个
+    // `directed: 1` 会在这一侧收成 `false`、在后端收成 `True`——同一条提议两个答案。
+    expect(
+      mergeChange(
+        "relation.add",
+        { a_id: "k1", b_id: "k2" },
+        { id: MINTED, type: "师徒", description: "描述", directed: 1 },
+        {},
+      ),
+    ).toEqual({
+      merged: {
+        id: MINTED,
+        a_id: "k1",
+        b_id: "k2",
+        type: "师徒",
+        directed: true,
+        description: "描述",
+      },
+    });
+  });
+});
+
+/* ==========================================================================
  * 结构合并：合同用例逐条跑
  * ========================================================================== */
 
@@ -1669,6 +2307,32 @@ const STRUCTURAL_DECIDING = [
   "add/empty-title-is-not-an-add",
   "unknown-kind/is-never-guessed-as-structural",
   "text-kind/does-not-fall-through-to-structural",
+  // 计划树与关系那两族各自编码了一条决定：新记录的 id 由后端铸、位置从 `target` 上读；
+  // 移动读的是 `payload.after_id`（那一条的 `target.after_id` 是**故意写错**的）；
+  // 删除写的是一面旗不是把字段清空；一条自己连自己的关系不认。
+  "plan-node/add-keeps-id-and-position",
+  "plan-node/move-keeps-after-id",
+  "plan-node/remove-marks-the-node",
+  "relation/add-keeps-type-and-endpoints",
+  "relation/add-rejects-same-endpoint",
+  "relation/remove-marks-removed",
+];
+
+/**
+ * 结构族现在有几种。这张表在两处被用来「每一种都得有人跑到」，写死在各处的话，
+ * 加了一种 kind 只补一处，另一处会安静地少查一种。
+ */
+const STRUCTURAL_KINDS = [
+  "time.point.rename",
+  "time.point.move",
+  "time.point.remove",
+  "card.existence",
+  "time.point.add",
+  "plan.node.add",
+  "plan.node.remove",
+  "plan.node.move",
+  "relation.add",
+  "relation.remove",
 ];
 
 describe("结构合并 · 合同用例表", () => {
@@ -1677,20 +2341,14 @@ describe("结构合并 · 合同用例表", () => {
     // 和「测试全过」在报告里长得一模一样——这一条就是那个区别。
     // 下界钉在实际条数上，所以删掉**任意一条**也红，不是只有清空才红。
     expect(structuralContract.cases.length).toBeGreaterThan(0);
-    expect(structuralContract.cases.length).toBeGreaterThanOrEqual(28);
+    expect(structuralContract.cases.length).toBeGreaterThanOrEqual(39);
 
     const ids = structuralContract.cases.map((one) => one.id);
     expect(new Set(ids).size).toBe(ids.length);
     for (const id of STRUCTURAL_DECIDING) expect(ids).toContain(id);
 
-    // 五种结构 kind 各要有人跑到；两种 skip 理由各要有人跑到。
-    for (const kind of [
-      "time.point.rename",
-      "time.point.move",
-      "time.point.remove",
-      "card.existence",
-      "time.point.add",
-    ]) {
+    // 每一种结构 kind 各要有人跑到；两种 skip 理由各要有人跑到。
+    for (const kind of STRUCTURAL_KINDS) {
       expect(structuralContract.cases.some((one) => one.kind === kind)).toBe(true);
     }
     for (const reason of ["unrecognised", "removed"]) {

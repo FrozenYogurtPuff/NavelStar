@@ -298,7 +298,18 @@ export type Session = {
   setWorkTitle: (title: string) => void;
   createStoryLine: (title: string) => string;
   createChapter: (title: string) => string;
-  insertPlanNode: (lineId: string, parentId: string | null, position: number) => string;
+  /**
+   * 末位那个 `id` 是给**采纳 agent 提议**这一条路用的：提议在后端生成的那一刻就把
+   * 新节点的 ULID 铸好了，同一轮里后面几条提议（「把刚才那个节点的正文改成…」）
+   * 指名道姓就是它。这一侧另铸一个，第二条提议会落到一个不存在的节点上——而且是安静
+   * 地落空，没有任何一处会报错。不给就照旧自己铸一个，作者手点新建走的是这一支。
+   */
+  insertPlanNode: (
+    lineId: string,
+    parentId: string | null,
+    position: number,
+    id?: string,
+  ) => string;
   ensureChildAndDrill: (nodeId: string) => string;
   reorderPlanNode: (nodeId: string, targetSlot: number) => void;
   deletePlanNode: (nodeId: string) => void;
@@ -346,7 +357,8 @@ export type Session = {
   insertConcept: () => string;
   updateConcept: (id: string, patch: Partial<Pick<Concept, "title" | "type">>) => void;
   deleteConcept: (id: string) => void;
-  insertRelation: (aId: string, bId: string) => string;
+  /** 末位那个 `id` 的理由与 `insertPlanNode` 一字不差。 */
+  insertRelation: (aId: string, bId: string, id?: string) => string;
   updateRelation: (id: string, patch: Partial<Pick<Relation, "type" | "directed">>) => void;
   deleteRelation: (id: string) => void;
 
@@ -1448,8 +1460,8 @@ function SessionState({
     });
   };
 
-  const insertRelation = (aId: string, bId: string) => {
-    const id = ulid();
+  const insertRelation = (aId: string, bId: string, givenId?: string) => {
+    const id = givenId ?? ulid();
     const card: Relation = {
       ...blankTensed(),
       id,
@@ -1857,8 +1869,11 @@ function SessionState({
     targetLineId: string,
     parentId: string | null,
     position: number,
+    givenId?: string,
   ): string => {
-    const id = ulid();
+    // 给了就用给的那个（理由见契约上那一段）。校验留给服务端：`plan.py` 的写入模型
+    // 只收 ULID，形状不对是一次 422，会走队列自己的报错路，不在这里悄悄换一个。
+    const id = givenId ?? ulid();
     const nextNode: PlanNode = {
       id,
       lineId: targetLineId,

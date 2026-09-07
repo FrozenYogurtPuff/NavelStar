@@ -178,6 +178,7 @@ function renderBoth() {
         lookupTimePointTitle={() => null}
         lookupCardLabel={() => null}
         lookupBeatTitle={() => null}
+        lookupPlanNodeDescendantCount={() => null}
         onFlushWrites={() => {}}
       />
     </div>,

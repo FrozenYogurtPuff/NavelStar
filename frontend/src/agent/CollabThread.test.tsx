@@ -212,6 +212,11 @@ function lookupBeatTitle(beatId: string): string | null {
   return beatId === "b5" ? "未拆的信" : null;
 }
 
+/** 计划树里数得出后代数的那一个节点。查不到走 `null`，摘要那边整块括号不印。 */
+function lookupPlanNodeDescendantCount(id: string): number | null {
+  return id === "p7" ? 3 : null;
+}
+
 /**
  * 作品树里反查得到的那张关系卡。`kind` 是**查到的东西实际是什么**——这个夹具只
  * 认识 `k9` 一个 id，别的一律 `null`，摘要那边会退回 AI 报的词、原样显示 id。
@@ -242,6 +247,7 @@ function renderThread(
         lookupTimePointTitle={lookupTimePointTitle}
         lookupCardLabel={lookupCardLabel}
         lookupBeatTitle={lookupBeatTitle}
+        lookupPlanNodeDescendantCount={lookupPlanNodeDescendantCount}
         onFlushWrites={onFlushWrites}
         {...overrides}
       />,
@@ -496,6 +502,7 @@ describe("别处拟好的那句话进这条脉络", () => {
             lookupTimePointTitle={lookupTimePointTitle}
             lookupCardLabel={lookupCardLabel}
             lookupBeatTitle={lookupBeatTitle}
+            lookupPlanNodeDescendantCount={lookupPlanNodeDescendantCount}
             onFlushWrites={() => {}}
             pendingAsk={pending}
             onPendingAskSent={() => setPending(null)}

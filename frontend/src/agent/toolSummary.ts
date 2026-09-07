@@ -13,6 +13,7 @@
  * `lookupChapterName` 进来（`design.md` §4.3 记着这么做的代价：章节改名后回看
  * 历史轮次显示的是**现在**的名字）。`{时刻标题}` 同理，走 `lookupTimePointTitle`，
  * `{概念标题}` / `{关系标签}` / `{节点标题}` 走 `lookupCardLabel`，代价都是同一条。
+ * 「（带 N 个子节点）」里那个数走 `lookupPlanNodeDescendantCount`，同上。
  *
  * `args` 是**解析之后**的东西：`ToolTrace.args`（`rounds.ts:34`）存的是原样
  * JSON 文本，调用方 `JSON.parse` 之后再递进来。解不开、或解出来不是 dict，
@@ -50,7 +51,26 @@ export type LookupCardLabel = (
 ) => { kind: "concept" | "relation" | "plan.node"; label: string } | null;
 
 /**
- * 四个查表都是**必填**参数，没有缺省值。
+ * 拿计划节点 id 换**整棵子树的后代数、不含自己**；节点已经不在树上就给 `null`。
+ *
+ * 只有 `propose_plan_node_remove` 用得着它。那半句「（带 N 个子节点）」存在的理由
+ * 只有一个——警告这一删会连带整棵子树，而摘要行是作者点「采纳」之前看到的最后一行
+ * 字。所以口径要和后端一致：对齐 `change_set.py` 里 `plan.node.remove` 的
+ * `descendants`（BFS 铺开**全部层级**，不只直接子女）。接线那一侧用
+ * `subtreeOf(work, node).length - 1`——`model.ts` 的 `subtreeOf` 含自己。
+ *
+ * 回 `null` 是「查不到这个节点」，回 `0` 是「查得到，是个叶子」。两者句子里的结果
+ * 一样（都不印那块括号），但它们不是同一件事，所以不合并成一个 `0`：合并之后
+ * 「树没加载出来」和「真的没有子节点」在这一层就分不开了。
+ *
+ * **它排在参数表最末尾，但下面那条「同型参数别插在中间」的顾虑在它身上不成立**：
+ * 它回的是 `number | null`，和另外四个都不同型，传反了编译不过。排在最后只是因为
+ * 它是后来的——原来那五个参数一个都不动，调用处不会因为插队而错位。
+ */
+export type LookupPlanNodeDescendantCount = (id: string) => number | null;
+
+/**
+ * 五个查表都是**必填**参数，没有缺省值。
  *
  * 给缺省值（`() => null` 之类）会让「上面某一层忘了接线」这件事悄无声息：句子照样
  * 出得来，只是从此永远印 id。少一个参数编译不过，比印了半年 id 才被发现便宜。
@@ -59,6 +79,9 @@ export type LookupCardLabel = (
  * 一对。理由是类型：四个里有三个的类型一模一样（`(id: string) => string | null`），
  * 插在中间的话，调用处顺序传反了**编译器一声不吭**，句子照样出得来，只是章名和
  * 节拍名对调。加在末尾，原来那五个参数一个都不动，没有传反的余地。
+ *
+ * `lookupPlanNodeDescendantCount` 同样排在末尾，理由见它自己那一段——它和那三个
+ * 不同型，传反了编译不过，末尾这个位置只是为了不让已有的调用处错位。
  */
 export function toolSummary(
   name: string,
@@ -67,6 +90,7 @@ export function toolSummary(
   lookupTimePointTitle: LookupTimePointTitle,
   lookupCardLabel: LookupCardLabel,
   lookupBeatTitle: LookupBeatTitle,
+  lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount,
 ): string | null {
   if (!isDict(args)) return null;
 
@@ -106,6 +130,16 @@ export function toolSummary(
       return echoTimePointSummary(args, lookupTimePointTitle, "提议删时刻 · ");
     case "propose_card_existence":
       return proposeCardExistenceSummary(args, lookupCardLabel);
+    case "propose_plan_node_add":
+      return proposePlanNodeAddSummary(args);
+    case "propose_plan_node_remove":
+      return proposePlanNodeRemoveSummary(args, lookupCardLabel, lookupPlanNodeDescendantCount);
+    case "propose_plan_node_move":
+      return proposePlanNodeMoveSummary(args, lookupCardLabel);
+    case "propose_relation_add":
+      return proposeRelationAddSummary(args, lookupCardLabel);
+    case "propose_relation_remove":
+      return proposeRelationRemoveSummary(args, lookupCardLabel);
     default:
       // 未登记的工具。**这一支永远只返回 null**——见文件头。
       return null;
@@ -521,10 +555,109 @@ function echoTimePointSummary(
 function proposeCardExistenceSummary(args: Dict, lookupCardLabel: LookupCardLabel): string | null {
   const id = requiredString(args, "id");
   if (id === null) return null;
-  // `label` 是空串按「查不到」算，同 `proposeDescriptionChangeSummary`：空串就是留空。
+  return `提议改卡片在场区间 · ${cardLabel(id, lookupCardLabel)}`;
+}
+
+/**
+ * 一个卡片 / 计划节点 id 在句子里印成什么。第四份「换不到就原样显示 id」，规矩和
+ * `chapterName` / `timePointTitle` / `beatTitle` 一模一样，空串按「查不到」算——
+ * 空串就是留空。
+ *
+ * 这里**只取标签、不看 `kind`**：按 id 寻址的那几个工具（改在场区间、删计划节点、
+ * 移计划节点、删关系）句子里没有第二种情况可分。要分 `kind` 的只有
+ * `proposeDescriptionChangeSummary`（前缀跟着查到的东西走），所以那一处没有用这个。
+ */
+function cardLabel(id: string, lookupCardLabel: LookupCardLabel): string {
   const looked = lookupCardLabel(id);
-  const label = looked !== null && looked.label !== "" ? looked.label : id;
-  return `提议改卡片在场区间 · ${label}`;
+  return looked === null || looked.label === "" ? id : looked.label;
+}
+
+/**
+ * 新建的那个节点还没有 id，所以主语只能是 `title`——同 `propose_time_point_add`：
+ * 缺了它这句话没有主语，整句退回工具名。
+ *
+ * **落点那三个槽（`line_id` / `parent_id` / `after_id`）不进句子**，和时刻那一族
+ * 相反。这不是这里随手定的，是 prd §3 那张表定的，而那张表这么定有它的道理：时刻的
+ * 落点是「父 + 前一个」两截，计划树的落点是「脉络 + 上级 + 前一个」三截，而这一侧
+ * **没有脉络的查表**（`LookupCardLabel` 认概念、关系、计划节点，不认脉络）——三截
+ * 里有一截只印得出一串裸 id。三截全说是一行读不完的话，说两截又是半句实话。
+ *
+ * 落点由变更清单那一格完整显示（`changeList.ts` 的 `FIELD_LABELS` 里
+ * `line_id` / `parent_id` / `after_id` 三行）。这条界线由 `toolSummary.test.ts` 的
+ * `PARAM_NOT_IN_SENTENCE` 钉住。
+ */
+function proposePlanNodeAddSummary(args: Dict): string | null {
+  const title = requiredString(args, "title");
+  if (title === null) return null;
+  return `提议建计划节点 · ${title}`;
+}
+
+/**
+ * 删这一笔的主语是**节点现在的标题**（`id` 反查），后面跟一块警告：这一删会连带
+ * 整棵子树。
+ *
+ * 括号里那个 N 是**整棵子树的后代数、不含自己**，口径写在
+ * `LookupPlanNodeDescendantCount` 上，这里只负责印不印。
+ *
+ * **两种情况整块括号不印**：N 为 0（叶子——「带 0 个子节点」是噪音），以及查不到数
+ * （节点已经不在树上，没数可印）。这半句存在的理由只有警告连带删除，没有连带可警告
+ * 的时候它就该消失。`<= 0` 而不是 `=== 0`：接线那一侧要是把 `- 1` 减多了，宁可整块
+ * 不印，也不印一个「带 -1 个子节点」。
+ */
+function proposePlanNodeRemoveSummary(
+  args: Dict,
+  lookupCardLabel: LookupCardLabel,
+  lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount,
+): string | null {
+  const id = requiredString(args, "id");
+  if (id === null) return null;
+  const head = `提议删计划节点 · ${cardLabel(id, lookupCardLabel)}`;
+  const descendants = lookupPlanNodeDescendantCount(id);
+  if (descendants === null || descendants <= 0) return head;
+  return `${head}（带 ${descendants} 个子节点）`;
+}
+
+/**
+ * 挪的是已经在树上的一条，所以主语是**现在的标题**（`id` 反查），不是 `title`——
+ * 这个工具压根没有 `title` 参数。同 `propose_time_point_move`。
+ *
+ * `after_id` 不进句子，理由同 `proposePlanNodeAddSummary`：这一族的落点由 prd §3
+ * 那张表定成不印，落点归变更清单那一格。
+ */
+function proposePlanNodeMoveSummary(args: Dict, lookupCardLabel: LookupCardLabel): string | null {
+  const id = requiredString(args, "id");
+  if (id === null) return null;
+  return `提议移计划节点 · ${cardLabel(id, lookupCardLabel)}`;
+}
+
+/**
+ * 建关系那一刻**这张卡还不存在**，没有名字可用，所以句子报的是两端。
+ *
+ * 这和 `proposeRelationRemoveSummary` 印一整串 `relationLabel` 是**故意不同**的两件
+ * 事，别把两边统一（理由写在 prd §3 那张表底下）：删的那一张卡在别处已经有名字了，
+ * 同一张卡在两处不能叫两个名字；建的那一张还没有名字，在这里拼一个出来，等于赶在
+ * 提议落地之前先造了一个第二种说法。
+ *
+ * 关系是什么类型、有没有方向、描述写什么，都是**这张卡将会成为什么**——内容，归
+ * 变更清单那一格。
+ */
+function proposeRelationAddSummary(args: Dict, lookupCardLabel: LookupCardLabel): string | null {
+  const aId = requiredString(args, "a_id");
+  if (aId === null) return null;
+  const bId = requiredString(args, "b_id");
+  if (bId === null) return null;
+  return `提议建关系 · ${cardLabel(aId, lookupCardLabel)} ↔ ${cardLabel(bId, lookupCardLabel)}`;
+}
+
+/**
+ * 删的是一张已经在册的关系卡，它在别处已经有名字了（`model.ts` 的 `relationLabel`，
+ * 形如 `沈砚 →怀疑→ 程录事`），摘要行用的就是那个名字——同一张卡在两处不能叫两个
+ * 名字。反查不到就退回 id，同别处。
+ */
+function proposeRelationRemoveSummary(args: Dict, lookupCardLabel: LookupCardLabel): string | null {
+  const id = requiredString(args, "id");
+  if (id === null) return null;
+  return `提议删关系 · ${cardLabel(id, lookupCardLabel)}`;
 }
 
 function echoSummary(args: Dict, key: string, prefix: string): string | null {

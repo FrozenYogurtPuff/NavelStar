@@ -57,12 +57,27 @@ export type WorkText = {
    * 孩子），挑掉之后「上级」那一行就永远显示不出名字，屏幕上只剩一个作者不认识的
    * id。这一层要的是「这条记录现在什么样」，不是「它能不能当对应时间」。
    *
-   * **`afterId` 这一层不许自己算**：接线层用 `model.ts` 的 `afterIdOf` 填它，那是
-   * 全仓唯一一份「同一层里前一个兄弟」的实现。理由和 `cardTextAt` 上面那段一字不差。
+   * **`afterId` 这一层不许自己算**：接线层用 `model.ts` 的 `afterIdOf` 填它。
+   * 「同一层里前一个兄弟」那点算术全仓只有一份（`afterIdInGroup`），各族只负责把
+   * **自己那一组兄弟**喂进去；判定层一个都不许自己再算一遍。理由和 `cardTextAt`
+   * 上面那段一字不差。
    */
   timePoint: (id: string) => TimePointNow | undefined;
   /** 「这张卡的在场区间现在是什么」。查不到就回 `undefined`。 */
   cardExistence: (kind: CardKind, id: string) => CardExistenceNow | undefined;
+  /**
+   * 「计划树上这一条节点现在是什么样」。查不到就回 `undefined`。
+   *
+   * 和 `timePoint` 是**两张表，不是一张**：两边的 `parent_id` / `after_id` 键名一样，
+   * 存的东西不一样（见 `IdFamily`）。所以这一层没有、也不许有「先查时刻，查不到再查
+   * 计划节点」那条路——两族恰好撞上同一个 id 时，那种写法会把一个计划节点显示成一条
+   * 时刻的标题，而它安静、不报错、看着还挺像对的。
+   *
+   * `afterId` 同样不许这一层自己算，理由见上面 `timePoint` 那一段。
+   */
+  planNode: (id: string) => PlanNodeNow | undefined;
+  /** 「这条关系现在是什么样」。查不到就回 `undefined`。 */
+  relation: (id: string) => RelationNow | undefined;
 };
 
 /** 时间轴上一条现在的样子。 */
@@ -74,6 +89,33 @@ export type TimePointNow = {
   parentId: string | null;
   /** 同一层里排在它前面的那个兄弟；`null` 是「排在这一层的最前」。见 `afterIdOf`。 */
   afterId: string | null;
+};
+
+/**
+ * 计划树上一条节点现在的样子。
+ *
+ * `lineId` 不是可有可无的一格：计划树的「同一层」是**脉络 + 上级**两件事一起说的，
+ * 比时间轴多一维。少了它，一个指着别根脉络的 `after_id` 会被判成落得下去。
+ */
+export type PlanNodeNow = {
+  id: string;
+  lineId: string;
+  title: string;
+  body: string;
+  /** 它挂在谁底下；`null` 是这根脉络的顶层。 */
+  parentId: string | null;
+  /** 同一层里排在它前面的那个兄弟；`null` 是「排在这一层的最前」。见 `afterIdOf`。 */
+  afterId: string | null;
+};
+
+/** 一条关系现在的样子。**两端存的是概念卡的 id**，不是时刻、也不是计划节点。 */
+export type RelationNow = {
+  id: string;
+  aId: string;
+  bId: string;
+  type: string;
+  directed: boolean;
+  description: string;
 };
 
 /**
@@ -124,7 +166,39 @@ export type ChangeApply =
       cardKind: CardKind;
       id: string;
       patch: { existsFrom?: string | null; existsUntil?: string | null };
-    };
+    }
+  /**
+   * 计划树那三条。**这里存的同样是 `afterId`，不是 `position`**，理由和上面时刻那一段
+   * 一字不差；换成槽号是接线层采纳那一刻的事。
+   *
+   * `id` 是**提议里就铸好的那个 ULID**（后端 `propose_plan_node_add` 的 payload），
+   * 接线层照着它建，不另铸一个：同一轮里 agent 常常接着提「把刚才那个节点的正文改成
+   * …」，那一条指的就是这个 id。接线层换一个，第二条提议就落到一个不存在的节点上，
+   * 而且是安静地落空。
+   */
+  | {
+      to: "planNodeAdd";
+      id: string;
+      lineId: string;
+      parentId: string | null;
+      afterId: string | null;
+      title: string;
+      body: string;
+    }
+  | { to: "planNodeRemove"; id: string }
+  /** 同级挪动：`parentId` 不在里面——这一族的移动只改「排在谁后面」。 */
+  | { to: "planNodeMove"; id: string; afterId: string | null }
+  /** 关系新增。`id` 是提议里铸好的那个，理由和 `planNodeAdd` 一字不差。 */
+  | {
+      to: "relationAdd";
+      id: string;
+      aId: string;
+      bId: string;
+      type: string;
+      directed: boolean;
+      description: string;
+    }
+  | { to: "relationRemove"; id: string };
 
 export type CardKind = "concept" | "relation";
 
@@ -502,7 +576,7 @@ export function cardDescriptionKey(kind: CardKind, id: string): string {
  * `contracts/structural-change-cases.json` 才写得出来。
  */
 
-/** 字段名 → 给作者看的标签。**键照 §7.1 那张表，别自创。** */
+/** 字段名 → 给作者看的标签。**键照 §7.1 那张表和落地的合同用例，别自创。** */
 const FIELD_LABELS = new Map<string, string>([
   ["title", "标题"],
   ["description", "描述"],
@@ -511,10 +585,51 @@ const FIELD_LABELS = new Map<string, string>([
   ["exists_from", "起于"],
   ["exists_until", "止于"],
   ["removed", "整条"],
+  ["line_id", "所属脉络"],
+  ["body", "正文"],
+  // 关系那两端共用一个标签：屏幕上是「两端」两行，一行一头。它们**不是**同一个字段，
+  // 所以键仍然是两个——合成一行会让「把甲换成乙」和「把乙换成甲」长得一模一样。
+  ["a_id", "两端"],
+  ["b_id", "两端"],
+  ["type", "关系"],
+  ["directed", "有向"],
 ]);
 
-/** 值里存的是**时刻 id** 的那几个字段。渲染时要翻成时刻标题——作者不认识 `t7`。 */
+/**
+ * 结构族里那几个存 id 的字段，**各指着哪一族东西**。
+ *
+ * 键名在两族之间是撞的：`parent_id` / `after_id` 在时刻那几种里存的是时刻 id，在计划
+ * 树那三种里存的是计划节点 id。所以「这个 id 是什么」不能靠键名一个人回答，得由 kind
+ * 在 `CHANGE_KINDS` 里那一行说了算。
+ *
+ * **尤其不许写成「先查时刻，查不到再查计划节点」。** 两族恰好撞上同一个 id 时，那种
+ * 写法会把一个计划节点显示成一条时刻的标题：不报错、不留痕，屏幕上那一行看着完全正常，
+ * 而它说的是另一样东西。
+ *
+ * `"relation"` 这一族一个字段都不翻：它的 `a_id` / `b_id` 存的是**概念卡**的 id，
+ * 而这一层手上没有概念卡的名字（`cardTextAt` 给的是描述，不是标题）。翻不了就原样摆
+ * 出来，不拿另一族的表去凑一个像模像样的答案。
+ */
+type IdFamily = "time" | "plan" | "relation";
+
+/** 时刻那一族里存**时刻 id** 的字段。渲染时翻成时刻标题——作者不认识 `t7`。 */
 const TIME_ID_FIELDS = new Set(["parent_id", "after_id", "exists_from", "exists_until"]);
+
+/**
+ * 计划树那一族里存**计划节点 id** 的字段。
+ *
+ * `line_id` 不在里面：它存的是脉络 id，而这一层没有脉络的名字可查。原样摆出来，
+ * 不拿节点表去查一遍——那查不到，但「查不到就原样显示」会把这件事盖住。
+ */
+const PLAN_ID_FIELDS = new Set(["parent_id", "after_id"]);
+
+/** 一族记录拿哪个字段当「它叫什么」。删除那一行的「前」显示的就是它。 */
+const NAME_FIELD: Record<IdFamily, string> = {
+  time: "title",
+  plan: "title",
+  // 关系没有标题，`type` 是它记录里唯一一个人读得懂的字段。
+  relation: "type",
+};
 
 function labelOf(key: string): string {
   return FIELD_LABELS.get(key) ?? key;
@@ -523,14 +638,28 @@ function labelOf(key: string): string {
 /**
  * 一个字段的值渲染成给人看的样子。
  *
- * **时刻 id 翻成时刻标题。** 翻不出来（那条时刻已经不在了）就把 id 原样摆出来，
- * **不回 `null`**：`null` 在这一层是「这一头没有」（顶层 / 排在最前 / 不设限），
- * 拿它当「查不到」用，屏幕上那两件事就分不开了。
+ * **id 翻成名字，翻哪一张表由 `family` 说了算**（见 `IdFamily`）。翻不出来（那条已经
+ * 不在了）就把 id 原样摆出来，**不回 `null`**：`null` 在这一层是「这一头没有」（顶层 /
+ * 排在最前 / 不设限），拿它当「查不到」用，屏幕上那两件事就分不开了。
+ *
+ * 布尔要单说一句（`directed`）：不说的话它会掉进最后那个 `null`，于是「有向」那一行
+ * 两侧都是空的——一次真的改动在屏幕上长成了没有改动。
  */
-function renderValue(key: string, value: unknown, work: WorkText): string | null {
+function renderValue(
+  key: string,
+  value: unknown,
+  work: WorkText,
+  family: IdFamily,
+): string | null {
+  if (typeof value === "boolean") return value ? "是" : "否";
   if (typeof value !== "string") return null;
-  if (!TIME_ID_FIELDS.has(key)) return value;
-  return work.timePoint(value)?.title ?? value;
+  if (family === "time") {
+    return TIME_ID_FIELDS.has(key) ? work.timePoint(value)?.title ?? value : value;
+  }
+  if (family === "plan") {
+    return PLAN_ID_FIELDS.has(key) ? work.planNode(value)?.title ?? value : value;
+  }
+  return value;
 }
 
 /**
@@ -548,12 +677,15 @@ function facesOf(
   base: Record<string, unknown>,
   overlay: Record<string, unknown>,
   work: WorkText,
+  family: IdFamily,
 ): StructuralDetail {
   if (overlay["removed"] === true) {
     const label = labelOf("removed");
+    // 「前」那一格摆的是这条记录**叫什么**，各族拿的字段不同（`NAME_FIELD`）。
+    const name = NAME_FIELD[family];
     return {
       of: "structural",
-      before: { removed: { label, value: renderValue("title", base["title"], work) } },
+      before: { removed: { label, value: renderValue(name, base[name], work, family) } },
       after: { removed: { label, value: "删除" } },
     };
   }
@@ -563,8 +695,8 @@ function facesOf(
     const was = base[key] ?? null;
     if (was === value) continue;
     const label = labelOf(key);
-    before[key] = { label, value: renderValue(key, was, work) };
-    after[key] = { label, value: renderValue(key, value, work) };
+    before[key] = { label, value: renderValue(key, was, work, family) };
+    after[key] = { label, value: renderValue(key, value, work, family) };
   }
   return { of: "structural", before, after };
 }
@@ -594,6 +726,28 @@ function timePointRecord(now: TimePointNow): Record<string, unknown> {
     description: now.description,
     parent_id: now.parentId,
     after_id: now.afterId,
+  };
+}
+
+/** 一条计划节点现在的样子，键照合同用例里那几个——和 `base`、和 `merge` 的实参同名。 */
+function planNodeRecord(now: PlanNodeNow): Record<string, unknown> {
+  return {
+    line_id: now.lineId,
+    parent_id: now.parentId,
+    after_id: now.afterId,
+    title: now.title,
+    body: now.body,
+  };
+}
+
+/** 一条关系现在的样子，键同上。**没有 `title` 这一格**，关系不叫名字，叫 `type`。 */
+function relationRecord(now: RelationNow): Record<string, unknown> {
+  return {
+    a_id: now.aId,
+    b_id: now.bId,
+    type: now.type,
+    directed: now.directed,
+    description: now.description,
   };
 }
 
@@ -637,6 +791,40 @@ function landingExists(
   if (afterId === null) return true;
   const after = work.timePoint(afterId);
   return after !== undefined && after.parentId === parentId;
+}
+
+/**
+ * 计划树上「插到这个位置」这个落点还在不在。`plan.node.add` 与 `plan.node.move` 共用。
+ *
+ * **不许复用上面那个 `landingExists`。** 那一个查的是 `work.timePoint`，而且它心里的
+ * 「同一层」只有 `parentId` 一维；计划树的一层是**同一根脉络 + 同一个上级**两件事一起
+ * 说的。拿时间轴那一个来查，一个指着别根脉络（或者别的上级）里的 `after_id` 会被判成
+ * 落得下去，采纳时 `positionAfter` 算不出槽号——屏幕上是一次点了没反应。
+ *
+ * 三种情形和时间轴那一个同构：`parentId` 为 `null` 是这根脉络的顶层，`afterId` 为
+ * `null` 是排在这一层的最前，两种都是真值。
+ */
+function planLandingExists(
+  lineId: string,
+  parentId: string | null,
+  afterId: string | null,
+  work: WorkText,
+): boolean {
+  if (parentId !== null && work.planNode(parentId) === undefined) return false;
+  if (afterId === null) return true;
+  const after = work.planNode(afterId);
+  return after !== undefined && after.lineId === lineId && after.parentId === parentId;
+}
+
+/**
+ * 关系的一端指到的那张概念卡还在不在。
+ *
+ * 这一层没有专门的概念查表，`cardTextAt` 查不到就是那张卡不在树上——后端
+ * `change_set.py` 在提议那一刻也拿两端的存在性当门（`InvalidTarget`），这里是同一道门
+ * 在采纳那一刻再问一遍：卡是提议之后被作者删掉的，这一条就无处可落。
+ */
+function conceptExists(id: string, work: WorkText): boolean {
+  return work.cardTextAt("concept", id, null) !== undefined;
 }
 
 /**
@@ -753,6 +941,129 @@ function mergeTimePointAdd(
 }
 
 /**
+ * `directed` 收成布尔这一步，**只有这一份**：`merge` 要它写进记录，`assess` 要它填
+ * `ChangeApply`。两处各写一遍，哪天口径一动就会剩下一处没跟上，而屏幕上说「有向」、
+ * 采纳下去写成无向，中间不报任何错。
+ *
+ * 口径照后端 `structural_change.py` 的 `bool(payload.get("directed", False))`：缺省
+ * 是 `false`，给了什么都按真值收。**不写成 `=== true`**——那样一个 `directed: 1` 会
+ * 在这一侧收成 `false`、在后端收成 `True`，两边对同一条提议给出不同的答案。
+ */
+function directedOf(payload: Record<string, unknown>): boolean {
+  return Boolean(payload["directed"]);
+}
+
+/**
+ * `plan.node.add` —— 往计划树上插一条新节点。
+ *
+ * `id` 是**后端在提议那一刻就铸好的那个 ULID**，不是这一侧现造的：同一轮里 agent 常常
+ * 接着提「把刚才那个节点的正文改成…」，那一条指名道姓就是这个 id。
+ *
+ * `body` 用**键在不在**判，不是 `?? ""`（和 `mergeCardExistence` 同一条口径）：后端是
+ * `payload.get("body", "")`，缺这个键才补空串。写成 `?? ""` 的话，一条 `body: null`
+ * 会在这一侧变成空串、在后端留着 `None`，两份合出来的记录从此不是同一份。
+ */
+function mergePlanNodeAdd(
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  before: Record<string, unknown>,
+): MergeResult {
+  const id = str(payload, "id");
+  const title = str(payload, "title");
+  if (id === null || title === null || title === "") return { skip: "unrecognised" };
+  const lineId = str(target, "line_id");
+  const parentId = idOrNull(target, "parent_id");
+  if (lineId === null || parentId === undefined) return { skip: "unrecognised" };
+  return {
+    merged: {
+      ...before,
+      id,
+      line_id: lineId,
+      parent_id: parentId,
+      // 后端这一格是 `target.get("after_id")`，不校验；缺键与 `null` 都是「排在最前」。
+      after_id: target["after_id"] ?? null,
+      title,
+      body: "body" in payload ? payload["body"] : "",
+    },
+  };
+}
+
+/** `plan.node.remove` —— 删一条计划节点。写的是一面旗，**不是把字段清空**。 */
+function mergePlanNodeRemove(
+  target: Record<string, unknown>,
+  _payload: Record<string, unknown>,
+  before: Record<string, unknown>,
+): MergeResult {
+  if (str(target, "id") === null) return { skip: "unrecognised" };
+  return { merged: { ...before, removed: true } };
+}
+
+/**
+ * `plan.node.move` —— 同层挪动，只改「排在谁后面」。
+ *
+ * **读的是 `payload.after_id`，`target` 那一格一个字都不看。** 合同用例
+ * `plan-node/move-keeps-after-id` 就是照着这一点摆的：它的 `target.after_id` 是一个
+ * 故意写错的值。`target` 回答的是「挪哪一条」，`payload` 才是「挪到哪儿」；两格同名，
+ * 抄错一格不会有任何东西报错，只是那一条挪到了别的地方。签名上因此拿不到 `target`
+ * 的值——只留一个存在性检查在 `assess` 那一层。
+ *
+ * `after_id` 用**键在不在**判：`null` 是「排到这一层的最前」，是一个真的要写的值。
+ */
+function mergePlanNodeMove(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  before: Record<string, unknown>,
+): MergeResult {
+  if (!("after_id" in payload)) return { skip: "unrecognised" };
+  const afterId = payload["after_id"];
+  if (afterId !== null && typeof afterId !== "string") return { skip: "unrecognised" };
+  return { merged: { ...before, after_id: afterId } };
+}
+
+/**
+ * `relation.add` —— 新建一条关系。两端在 `target` 上（那是「挂在哪两张卡之间」），
+ * 关系本身的几格在 `payload` 上。
+ *
+ * 两端相同直接不认：一条自己连自己的关系在图上没有任何意义，后端也在同一处挡掉。
+ */
+function mergeRelationAdd(
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  before: Record<string, unknown>,
+): MergeResult {
+  const id = str(payload, "id");
+  const type = str(payload, "type");
+  const description = str(payload, "description");
+  if (id === null || type === null || type === "" || description === null) {
+    return { skip: "unrecognised" };
+  }
+  const aId = str(target, "a_id");
+  const bId = str(target, "b_id");
+  if (aId === null || bId === null || aId === bId) return { skip: "unrecognised" };
+  return {
+    merged: {
+      ...before,
+      id,
+      a_id: aId,
+      b_id: bId,
+      type,
+      directed: directedOf(payload),
+      description,
+    },
+  };
+}
+
+/** `relation.remove` —— 删一条关系。和 `plan.node.remove` 一样，写旗不清字段。 */
+function mergeRelationRemove(
+  target: Record<string, unknown>,
+  _payload: Record<string, unknown>,
+  before: Record<string, unknown>,
+): MergeResult {
+  if (str(target, "id") === null) return { skip: "unrecognised" };
+  return { merged: { ...before, removed: true } };
+}
+
+/**
  * 结构族「目标已经找不到」这一档。
  *
  * 给的是**这一条本来想改成什么样**——把 `merge` 叠到一份空记录上，得到的就是它要写的
@@ -765,11 +1076,15 @@ function structuralMissing(
   payload: Record<string, unknown>,
   work: WorkText,
 ): ChangeVerdict {
+  // 和下面 `structuralVerdict` 同一道门：`mergeChange` 对表里没有的 kind 已经是
+  // `skip`，所以 `family === null` 走到的是同一支，不多一种行为，只是把「哪一族」
+  // 从表里取出来递下去。
+  const family = structuralFamily(kind);
   const outcome = mergeChange(kind, target, payload, {});
-  if ("skip" in outcome) return { outcome: "unrecognised", kind };
+  if (family === null || "skip" in outcome) return { outcome: "unrecognised", kind };
   return {
     outcome: "missing",
-    detail: { of: "structural", after: facesOf({}, outcome.merged, work).after },
+    detail: { of: "structural", after: facesOf({}, outcome.merged, work, family).after },
   };
 }
 
@@ -789,9 +1104,10 @@ function structuralVerdict(
   drift: string | null,
   apply: ChangeApply,
 ): ChangeVerdict {
+  const family = structuralFamily(kind);
   const outcome = mergeChange(kind, target, payload, current);
-  if ("skip" in outcome) return { outcome: "unrecognised", kind };
-  const detail = facesOf(current, overlayOf(current, outcome.merged), work);
+  if (family === null || "skip" in outcome) return { outcome: "unrecognised", kind };
+  const detail = facesOf(current, overlayOf(current, outcome.merged), work, family);
   if (drift === null) return { outcome: "ready", detail, apply };
   return { outcome: "drifted", detail, changedField: drift, apply };
 }
@@ -1022,6 +1338,224 @@ function assessTimePointAdd(
   });
 }
 
+/**
+ * `plan.node.add` —— 往计划树的某个位置插一条新节点。
+ *
+ * 和 `time.point.add` 同构：`target` 指的是**一个位置**，判据就是落点还在不在。
+ * 落点走的是 `planLandingExists`，**不是** `landingExists`——理由见那个函数上面那段。
+ *
+ * 漂移同样没有：`base.siblings` 记的是提议那会儿那一层有谁，**这一层不读它**。
+ * 「旁边多了一条节点」不是「作者动过你要改的那样东西」，拿它判漂移，作者每加一条
+ * 计划节点就会让一批还没采纳的提议集体喊冲突。
+ *
+ * `body` 这一格在 `apply` 里是 `?? ""`，而 `merge` 里是键在不在——两处**故意不同**：
+ * `merge` 摆的是这条记录会长成什么样（要和后端逐字一致），`apply` 递给
+ * `session.updateNode` 的必须是一段字，一条节点的正文没有「不存在」这一态。
+ */
+function assessPlanNodeAdd(
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const id = str(payload, "id");
+  const title = str(payload, "title");
+  const lineId = str(target, "line_id");
+  const parentId = idOrNull(target, "parent_id");
+  const afterId = idOrNull(target, "after_id");
+  if (
+    id === null ||
+    id === "" ||
+    title === null ||
+    title === "" ||
+    lineId === null ||
+    lineId === "" ||
+    parentId === undefined ||
+    afterId === undefined
+  ) {
+    return { outcome: "unrecognised", kind: "plan.node.add" };
+  }
+
+  if (!planLandingExists(lineId, parentId, afterId, work)) {
+    return structuralMissing("plan.node.add", target, payload, work);
+  }
+
+  return structuralVerdict("plan.node.add", target, payload, {}, work, null, {
+    to: "planNodeAdd",
+    id,
+    lineId,
+    parentId,
+    afterId,
+    title,
+    body: str(payload, "body") ?? "",
+  });
+}
+
+/**
+ * `plan.node.remove` —— 删掉一条计划节点。`payload` 是空的：要说的话全在 kind 里。
+ *
+ * 漂移比标题，和 `time.point.remove` 一字不差的理由：提议提出之后作者给它改过名，
+ * 那多半已经不是 agent 当时说的那一条了，删之前该让他看一眼。
+ */
+function assessPlanNodeRemove(
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const id = str(target, "id");
+  if (id === null || id === "") {
+    return { outcome: "unrecognised", kind: "plan.node.remove" };
+  }
+
+  const now = work.planNode(id);
+  if (!exists(base) || now === undefined) {
+    return structuralMissing("plan.node.remove", target, payload, work);
+  }
+
+  const drift = str(base, "title") !== now.title ? labelOf("title") : null;
+
+  return structuralVerdict(
+    "plan.node.remove",
+    target,
+    payload,
+    planNodeRecord(now),
+    work,
+    drift,
+    { to: "planNodeRemove", id },
+  );
+}
+
+/**
+ * `plan.node.move` —— 同层挪动。
+ *
+ * 和时刻那一条不同：`payload` 里**只有 `after_id`**，没有 `parent_id`——这一族的移动
+ * 不换爹。所以落点那一层就是这条节点自己现在的脉络与上级，从 `work.planNode(id)` 上
+ * 读，不从 `target` 上读（`target` 那一格是 agent 自报的，而且合同用例里它是错的）。
+ */
+function assessPlanNodeMove(
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const id = str(target, "id");
+  const afterId = idOrNull(payload, "after_id");
+  if (id === null || id === "" || !("after_id" in payload) || afterId === undefined) {
+    return { outcome: "unrecognised", kind: "plan.node.move" };
+  }
+
+  const now = work.planNode(id);
+  if (
+    !exists(base) ||
+    now === undefined ||
+    !planLandingExists(now.lineId, now.parentId, afterId, work)
+  ) {
+    return structuralMissing("plan.node.move", target, payload, work);
+  }
+
+  // 逐字段比 `base` 与现值，一个字段一句。删掉任意一句，那半边就不咬了。
+  const drift =
+    str(base, "parent_id") !== now.parentId
+      ? labelOf("parent_id")
+      : str(base, "after_id") !== now.afterId
+        ? labelOf("after_id")
+        : null;
+
+  return structuralVerdict(
+    "plan.node.move",
+    target,
+    payload,
+    planNodeRecord(now),
+    work,
+    drift,
+    { to: "planNodeMove", id, afterId },
+  );
+}
+
+/**
+ * `relation.add` —— 在两张概念卡之间新建一条关系。
+ *
+ * `target` 指的是**两端**，不是一条记录，所以现值那一侧递进去的是 `{}`——它还不存在。
+ * 判据是两端还在不在：后端在提议那一刻拿两端的存在性当门（`InvalidTarget`），这里是
+ * 同一道门在采纳那一刻再问一遍，卡是提议之后被作者删掉的，这一条就无处可落。
+ *
+ * 没有漂移可言：一条还不存在的关系，作者没有办法「动过它」。
+ */
+function assessRelationAdd(
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const id = str(payload, "id");
+  const type = str(payload, "type");
+  const description = str(payload, "description");
+  const aId = str(target, "a_id");
+  const bId = str(target, "b_id");
+  if (
+    id === null ||
+    id === "" ||
+    type === null ||
+    type === "" ||
+    description === null ||
+    aId === null ||
+    bId === null ||
+    aId === bId
+  ) {
+    return { outcome: "unrecognised", kind: "relation.add" };
+  }
+
+  if (!conceptExists(aId, work) || !conceptExists(bId, work)) {
+    return structuralMissing("relation.add", target, payload, work);
+  }
+
+  return structuralVerdict("relation.add", target, payload, {}, work, null, {
+    to: "relationAdd",
+    id,
+    aId,
+    bId,
+    type,
+    directed: directedOf(payload),
+    description,
+  });
+}
+
+/**
+ * `relation.remove` —— 删掉一条关系。
+ *
+ * 漂移比的是 `type`：关系没有标题，`type` 是这条卡上唯一一个作者会去改、且改了之后
+ * 「这还是不是 agent 说的那一条」会变的字段（`description` 改了不改变它是哪一条）。
+ */
+function assessRelationRemove(
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const id = str(target, "id");
+  if (id === null || id === "") {
+    return { outcome: "unrecognised", kind: "relation.remove" };
+  }
+
+  const now = work.relation(id);
+  if (!exists(base) || now === undefined) {
+    return structuralMissing("relation.remove", target, payload, work);
+  }
+
+  const drift = str(base, "type") !== now.type ? labelOf("type") : null;
+
+  return structuralVerdict(
+    "relation.remove",
+    target,
+    payload,
+    relationRecord(now),
+    work,
+    drift,
+    { to: "relationRemove", id },
+  );
+}
+
 /* ==========================================================================
  * 注册表：「这条提议是哪一类」全仓只在这一处分岔
  * ========================================================================== */
@@ -1050,7 +1584,16 @@ export type StructuralSpot = {
   record: Record<string, unknown>;
 };
 
-type ChangeSpot = TextSpot | StructuralSpot;
+/**
+ * `locate` 出口上的结构族格子：比 `StructuralSpot` 多一格 `family`。
+ *
+ * 那一格**不是各个 `locate` 自己填的**，是驱动照 `CHANGE_KINDS` 那一行盖上去的
+ * （见 `locate`）。「这个 id 指着哪一族东西」的答案全仓只有表里那一列；让 `locate`
+ * 各自再抄一遍，就会有两份，而两份迟早不一样。
+ */
+type LocatedStructuralSpot = StructuralSpot & { family: IdFamily };
+
+type ChangeSpot = TextSpot | LocatedStructuralSpot;
 
 /**
  * 一个 change kind 在这一层要提供的三件事。
@@ -1104,6 +1647,15 @@ type TextKindSpec = {
  */
 type StructuralKindSpec = {
   shape: "structural";
+  /**
+   * 这一行的 id 字段指着哪一族东西（见 `IdFamily`）。
+   *
+   * 之所以摆在表里、而不是让渲染层看键名猜：`parent_id` / `after_id` 这两个键名在
+   * 时刻族和计划树族之间是**撞的**，键名一个人回答不了。表里一行一格，新加一种 kind
+   * 时 TypeScript 会逼着填——漏填不是「渲染得糙一点」，是把一族的 id 拿另一族的表去
+   * 翻译，然后安静地显示成另一样东西的名字。
+   */
+  family: IdFamily;
   assess: (
     target: Record<string, unknown>,
     payload: Record<string, unknown>,
@@ -1176,6 +1728,7 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
     "time.point.rename",
     {
       shape: "structural",
+      family: "time",
       assess: assessTimePointRename,
       merge: mergeTimePointRename,
       locate: locateTimePoint,
@@ -1185,6 +1738,7 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
     "time.point.move",
     {
       shape: "structural",
+      family: "time",
       assess: assessTimePointMove,
       merge: mergeTimePointMove,
       locate: locateTimePoint,
@@ -1194,6 +1748,7 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
     "time.point.remove",
     {
       shape: "structural",
+      family: "time",
       assess: assessTimePointRemove,
       merge: mergeTimePointRemove,
       locate: locateTimePoint,
@@ -1203,6 +1758,9 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
     "card.existence",
     {
       shape: "structural",
+      // 在场区间的两头存的是**时刻 id**（`exists_from` / `exists_until`），所以这一行
+      // 也归时刻族——「哪一族」说的是 id 指着什么，不是这条 kind 改的是哪种卡。
+      family: "time",
       // 和 `card.description` 那一行同一个道理：认哪张卡只看 `base`，签名上就拿不到
       // AI 自报的 `target.kind`。
       assess: (_target, payload, base, work) => assessCardExistence(payload, base, work),
@@ -1214,9 +1772,62 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
     "time.point.add",
     {
       shape: "structural",
+      family: "time",
       assess: assessTimePointAdd,
       merge: mergeTimePointAdd,
       locate: locateTimePointAdd,
+    },
+  ],
+  [
+    "plan.node.add",
+    {
+      shape: "structural",
+      family: "plan",
+      assess: assessPlanNodeAdd,
+      merge: mergePlanNodeAdd,
+      locate: locatePlanNodeAdd,
+    },
+  ],
+  [
+    "plan.node.remove",
+    {
+      shape: "structural",
+      family: "plan",
+      assess: assessPlanNodeRemove,
+      merge: mergePlanNodeRemove,
+      locate: locatePlanNode,
+    },
+  ],
+  [
+    "plan.node.move",
+    {
+      shape: "structural",
+      family: "plan",
+      assess: assessPlanNodeMove,
+      merge: mergePlanNodeMove,
+      // 和上面一行**共用同一个 `locate`**：删和移落在同一条记录上，那是同一格
+      // （§8.4 规则 1）。两行各自指向它，不合并成一条前缀匹配——理由见这张表上面那段。
+      locate: locatePlanNode,
+    },
+  ],
+  [
+    "relation.add",
+    {
+      shape: "structural",
+      family: "relation",
+      assess: assessRelationAdd,
+      merge: mergeRelationAdd,
+      locate: locateRelationAdd,
+    },
+  ],
+  [
+    "relation.remove",
+    {
+      shape: "structural",
+      family: "relation",
+      assess: assessRelationRemove,
+      merge: mergeRelationRemove,
+      locate: locateRelation,
     },
   ],
 ]);
@@ -1227,6 +1838,16 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
  */
 export function shapeOf(kind: string): ChangeKindSpec["shape"] | undefined {
   return CHANGE_KINDS.get(kind)?.shape;
+}
+
+/**
+ * 一个结构族 kind 的 id 字段指着哪一族东西，表说了算（见 `IdFamily`）。
+ * 表里没有、或者那一行不是结构族 → `null`。
+ */
+function structuralFamily(kind: string): IdFamily | null {
+  const spec = CHANGE_KINDS.get(kind);
+  if (spec === undefined || spec.shape !== "structural") return null;
+  return spec.family;
 }
 
 /**
@@ -1576,7 +2197,18 @@ export type FoldWhere =
   | { to: "timePoint"; id: string }
   | { to: "cardExistence"; cardKind: CardKind; id: string }
   /** 新时刻落在一个**位置**上，不是一条记录；两条 `add` 永远是两格（§8.4 规则 4）。 */
-  | { to: "timePointAdd"; parentId: string | null; afterId: string | null };
+  | { to: "timePointAdd"; parentId: string | null; afterId: string | null }
+  /** 计划树上一条节点本身。删与移落在**同一格**上——那是同一条记录（§8.4 规则 1）。 */
+  | { to: "planNode"; id: string }
+  /**
+   * 新节点落在一个**位置**上。这一格比时刻那一格多一个 `lineId`：计划树的「同一层」
+   * 是**脉络 + 上级**两件事一起说的，少了它，两根脉络顶层的两条新节点会合成一格。
+   */
+  | { to: "planNodeAdd"; lineId: string; parentId: string | null; afterId: string | null }
+  /** 一条关系本身。这一单里只有「删」落在这一格上。 */
+  | { to: "relation"; id: string }
+  /** 新关系落在**两端**上，不是一条记录。 */
+  | { to: "relationAdd"; aId: string; bId: string };
 
 /**
  * 这一处里的一步。
@@ -1663,6 +2295,8 @@ type TextContainer = {
 type StructuralContainer = {
   of: "structural";
   where: FoldWhere;
+  /** 这一格里的 id 该拿哪张表去翻名字（见 `IdFamily`）。从 `locate` 那一格抄下来。 */
+  family: IdFamily;
   origin: Record<string, unknown>;
   changed: Record<string, unknown>;
   steps: StructuralFoldStep[];
@@ -1807,6 +2441,97 @@ function locateTimePointAdd(
 }
 
 /**
+ * 计划树上一条节点：`plan.node.remove` 与 `plan.node.move` **共用这一个**。
+ * 和 `locateTimePoint` 同一条理由——`base` 里记的是「它当时长什么样」，没有 id 那一格。
+ */
+function locatePlanNode(
+  target: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): StructuralSpot | null {
+  const id = str(target, "id");
+  if (id === null || id === "") return null;
+  const now = work.planNode(id);
+  if (now === undefined) return null;
+  return {
+    of: "structural",
+    key: `plan:${id}`,
+    group: "shared",
+    where: { to: "planNode", id },
+    record: planNodeRecord(now),
+  };
+}
+
+/**
+ * 新计划节点落在一个**位置**上。`group: "own"` 与 `locateTimePointAdd` 同一条理由：
+ * 两条 `add` 就算落点一样也是两条不同的新节点，叠在一起会合出一条谁也没提议过的记录。
+ *
+ * 键里带 `lineId`：两根脉络的顶层（`parent_id` 都是 `null`）在别的写法里会撞成同一个
+ * 键，于是两条毫不相干的新节点被判成同一格。
+ */
+function locatePlanNodeAdd(
+  target: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): StructuralSpot | null {
+  const lineId = str(target, "line_id");
+  const parentId = idOrNull(target, "parent_id");
+  const afterId = idOrNull(target, "after_id");
+  if (lineId === null || lineId === "" || parentId === undefined || afterId === undefined) {
+    return null;
+  }
+  if (!planLandingExists(lineId, parentId, afterId, work)) return null;
+  return {
+    of: "structural",
+    key: `planAdd:${lineId}/${parentId ?? ""}@${afterId ?? ""}`,
+    group: "own",
+    where: { to: "planNodeAdd", lineId, parentId, afterId },
+    record: {},
+  };
+}
+
+/** 一条关系本身。这一单里只有 `relation.remove` 走这一个。 */
+function locateRelation(
+  target: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): StructuralSpot | null {
+  const id = str(target, "id");
+  if (id === null || id === "") return null;
+  const now = work.relation(id);
+  if (now === undefined) return null;
+  return {
+    of: "structural",
+    key: `rel:${id}`,
+    group: "shared",
+    where: { to: "relation", id },
+    record: relationRecord(now),
+  };
+}
+
+/**
+ * 新关系落在**两端**上。`group: "own"` 同上：同两端之间提两条关系（「师徒」和「仇敌」）
+ * 是两条，叠在一起会合出一条类型来自甲、描述来自乙的记录。
+ */
+function locateRelationAdd(
+  target: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): StructuralSpot | null {
+  const aId = str(target, "a_id");
+  const bId = str(target, "b_id");
+  if (aId === null || aId === "" || bId === null || bId === "" || aId === bId) return null;
+  if (!conceptExists(aId, work) || !conceptExists(bId, work)) return null;
+  return {
+    of: "structural",
+    key: `relAdd:${aId}~${bId}`,
+    group: "own",
+    where: { to: "relationAdd", aId, bId },
+    record: {},
+  };
+}
+
+/**
  * 找格子的驱动：查 `CHANGE_KINDS`，把活交给那一行的 `locate`。
  * **这个函数体里不出现任何 kind 的名字。** 表里没有的一律 `null`——折叠层会把它记成
  * 一条 skip，不是抛异常。
@@ -1819,7 +2544,10 @@ function locate(
 ): ChangeSpot | null {
   const spec = CHANGE_KINDS.get(kind);
   if (spec === undefined) return null;
-  return spec.locate(target, base, work);
+  if (spec.shape !== "structural") return spec.locate(target, base, work);
+  // `family` 在这一处盖上去，不由各个 `locate` 自己填——理由见 `LocatedStructuralSpot`。
+  const spot = spec.locate(target, base, work);
+  return spot === null ? null : { ...spot, family: spec.family };
 }
 
 /**
@@ -2036,6 +2764,7 @@ export function foldChanges(items: ChangeItemView[], work: WorkText): Fold {
       container = {
         of: "structural",
         where: spot.where,
+        family: spot.family,
         origin: spot.record,
         changed: {},
         steps: [],
@@ -2058,7 +2787,7 @@ export function foldChanges(items: ChangeItemView[], work: WorkText): Fold {
     }
 
     const overlay = overlayOf(before, outcome.merged);
-    const faces = facesOf(before, overlay, work);
+    const faces = facesOf(before, overlay, work, spot.family);
     container.steps.push({
       of: "structural",
       itemId: item.id,
@@ -2089,7 +2818,7 @@ export function foldChanges(items: ChangeItemView[], work: WorkText): Fold {
     // 留下的空壳，摆出来会是一处没有任何变化的「前→后」。文本族天然如此（`regions`
     // 是空的），这一句是把结构族对齐到同一条。
     if (container.steps.length === 0) continue;
-    const faces = facesOf(container.origin, container.changed, work);
+    const faces = facesOf(container.origin, container.changed, work, container.family);
     spots.push({
       of: "structural",
       where: container.where,

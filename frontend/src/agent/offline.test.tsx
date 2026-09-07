@@ -129,6 +129,7 @@ describe("断网启动：除本机后端外零外发请求", () => {
         lookupTimePointTitle={() => null}
         lookupCardLabel={() => null}
         lookupBeatTitle={() => null}
+        lookupPlanNodeDescendantCount={() => null}
         onFlushWrites={() => {}}
       />,
     );
