@@ -513,7 +513,7 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
                         "read_context_list", "propose_text_change", "propose_description_change", "read_timeline"]
     recorded.extend(["propose_time_point_add", "propose_time_point_move", "propose_time_point_rename", "propose_time_point_remove", "propose_card_existence", "propose_plan_node_add", "propose_plan_node_remove", "propose_plan_node_move", "propose_relation_add", "propose_relation_remove"])
     assert sorted(observed["registered"]) == sorted(recorded), (
-        f"模型看见的是 {observed['registered']}，落表的是 {recorded}；prd.md §3 按这十八个名字写死了摘要句式"
+        f"模型看见的是 {observed['registered']}，落表的是 {recorded}；prd.md §3 按这二十个名字写死了摘要句式"
     )
 
 

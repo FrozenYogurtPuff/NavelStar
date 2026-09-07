@@ -354,8 +354,13 @@ def proposal_base(package: str | Path, kind: str, target: Mapping[str, Any]) -> 
         return {"exists": node is not None, "title": node.get("title") if node else None, "description": node.get("description") if node else None}
     if kind == "time.point.move":
         node = next((n for n in work.get("timeNodes", []) if n.get("id") == target.get("id")), None)
-        after = next((n for n in work.get("timeNodes", []) if n.get("id") == target.get("after_id")), None) if target.get("after_id") else None
-        return {"exists": node is not None, "parent_id": node.get("parentId") if node else None, "after_id": after.get("id") if after else None}
+        if node is None:
+            return {"exists": False, "parent_id": None, "after_id": None}
+        siblings = [n for n in work.get("timeNodes", []) if n.get("parentId") == node.get("parentId")]
+        siblings.sort(key=lambda n: n.get("position", 0))
+        index = siblings.index(node)
+        after_id = siblings[index - 1].get("id") if index > 0 else None
+        return {"exists": True, "parent_id": node.get("parentId"), "after_id": after_id}
     if kind == "time.point.remove":
         node = next((n for n in work.get("timeNodes", []) if n.get("id") == target.get("id")), None)
         return {"exists": node is not None, "title": node.get("title") if node else None}
@@ -400,8 +405,9 @@ def proposal_base(package: str | Path, kind: str, target: Mapping[str, Any]) -> 
             return {"exists": False, "parent_id": None, "after_id": None}
         siblings = [n for n in work.get("nodes", []) if n.get("lineId") == node.get("lineId") and n.get("parentId") == node.get("parentId")]
         siblings.sort(key=lambda n: n.get("position", 0))
-        prior = next((n for n in siblings[:siblings.index(node)] if n.get("id") == target.get("after_id")), None) if node in siblings else None
-        return {"exists": True, "parent_id": node.get("parentId"), "after_id": prior.get("id") if prior else None}
+        index = siblings.index(node)
+        after_id = siblings[index - 1].get("id") if index > 0 else None
+        return {"exists": True, "parent_id": node.get("parentId"), "after_id": after_id}
     if kind == "relation.add":
         a_id, b_id = target.get("a_id"), target.get("b_id")
         concepts = {str(item.get("id")): item for item in work.get("concepts", [])}

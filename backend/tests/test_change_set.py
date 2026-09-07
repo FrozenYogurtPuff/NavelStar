@@ -250,6 +250,28 @@ def test_structural_add_remove_move_proposals_capture_base_and_merge(seeded: Pat
     assert remove_base["text_ref_count"] == 3
 
 
+def test_time_point_move_base_captures_current_previous_sibling(seeded: Path) -> None:
+    from backend.change_set import proposal_base
+
+    assert proposal_base(seeded, "time.point.move", {"id": "sf2"}) == {
+        "exists": True,
+        "parent_id": None,
+        "after_id": "sf1",
+    }
+    assert proposal_base(seeded, "time.point.move", {"id": "sf1"})["after_id"] is None
+
+
+def test_plan_node_move_base_captures_current_previous_sibling_in_same_line(seeded: Path) -> None:
+    from backend.change_set import proposal_base
+
+    assert proposal_base(seeded, "plan.node.move", {"id": "n6", "after_id": "n1"}) == {
+        "exists": True,
+        "parent_id": None,
+        "after_id": "n3",
+    }
+    assert proposal_base(seeded, "plan.node.move", {"id": "n1", "after_id": "n6"})["after_id"] is None
+
+
 def test_structural_merge_view_recognises_all_new_kinds(seeded: Path) -> None:
     from backend.agent_tools import _merged_work
 
