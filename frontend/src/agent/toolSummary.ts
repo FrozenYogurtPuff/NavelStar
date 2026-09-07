@@ -131,7 +131,7 @@ export function toolSummary(
     case "propose_card_existence":
       return proposeCardExistenceSummary(args, lookupCardLabel);
     case "propose_plan_node_add":
-      return proposePlanNodeAddSummary(args);
+      return proposePlanNodeAddSummary(args, lookupCardLabel);
     case "propose_plan_node_remove":
       return proposePlanNodeRemoveSummary(args, lookupCardLabel, lookupPlanNodeDescendantCount);
     case "propose_plan_node_move":
@@ -470,29 +470,40 @@ function timePointLabel(timePointId: string, lookupTimePointTitle: LookupTimePoi
 }
 
 /**
- * `parent_id` / `after_id` 这两个**可缺省**的槽共用的形状：
+ * `parent_id` / `after_id` 这两个**可缺省**的槽共用的形状。时刻那一族和计划节点
+ * 那一族共用这一份：四个分支是同一条规矩，抄成两份迟早各自漂。
  *
- * - 缺省或 `null` —— 那不是残缺的 args，是另一件事（挂在顶层 / 排在最前），
+ * - 缺省或 `null` —— 那不是残缺的 args，是另一件事（挂在最外面 / 排在最前），
  *   出 `whenAbsent` 那句话。同 `read_timeline` 的 `at`。
- * - 是个非空字符串 —— 换标题，出 `whenPresent` 那句话。
+ * - 是个非空字符串 —— 拿 `label` 换标题，出 `whenPresent` 那句话。
  * - 在场、但不是字符串或是空串 —— 返回 `null`，整句话跟着退回工具名。和别处
  *   同一条规矩：退回「在顶层」等于替它说了一件不会发生的事——那一笔其实是提在
  *   某个父时刻下、args 没存住。
  *
  * 两句话都非空，所以 `null` 只可能是最后那一种，不会和前两种混起来。
+ *
+ * **那两句话由调用方给，不在这里定，而且两族故意不一样。** 时刻缺省是「在顶层」
+ * 「到顶层」，计划节点缺省是「在最外层」：计划节点没有 `parent_id` 的时候它不在
+ * 整棵树的顶上，它挂在那条脉络下面的最外一层，「顶层」会让人以为它跑到脉络外面
+ * 去了。这是作者裁的措辞，别顺手统一。
+ *
+ * `label` 同样由调用方给（时刻传 `timePointLabel`，计划节点传 `cardLabel`）：这一层
+ * 认不出手里这个 id 属于哪一族，认得的话，两族撞上同一个 id 时它会拿另一族的表去
+ * 查——不报错、不留痕，屏幕上那一行看着完全正常，而它说的是另一样东西
+ * （同 `changeList.ts` 的 `IdFamily`）。
  */
 function placementClause(
   args: Dict,
   key: string,
-  lookupTimePointTitle: LookupTimePointTitle,
+  label: (id: string) => string,
   whenAbsent: string,
   whenPresent: (title: string) => string,
 ): string | null {
   const raw = args[key];
   if (raw === null || raw === undefined) return whenAbsent;
-  const timePointId = requiredString(args, key);
-  if (timePointId === null) return null;
-  return whenPresent(timePointLabel(timePointId, lookupTimePointTitle));
+  const id = requiredString(args, key);
+  if (id === null) return null;
+  return whenPresent(label(id));
 }
 
 /**
@@ -505,9 +516,10 @@ function proposeTimePointAddSummary(
 ): string | null {
   const title = requiredString(args, "title");
   if (title === null) return null;
-  const under = placementClause(args, "parent_id", lookupTimePointTitle, "在顶层", (t) => `在「${t}」下`);
+  const label = (id: string): string => timePointLabel(id, lookupTimePointTitle);
+  const under = placementClause(args, "parent_id", label, "在顶层", (t) => `在「${t}」下`);
   if (under === null) return null;
-  const after = placementClause(args, "after_id", lookupTimePointTitle, "排在最前", (t) => `排在「${t}」之后`);
+  const after = placementClause(args, "after_id", label, "排在最前", (t) => `排在「${t}」之后`);
   if (after === null) return null;
   return `提议加时刻 · ${title} · ${under} · ${after}`;
 }
@@ -522,11 +534,12 @@ function proposeTimePointMoveSummary(
 ): string | null {
   const timePointId = requiredString(args, "id");
   if (timePointId === null) return null;
-  const under = placementClause(args, "parent_id", lookupTimePointTitle, "到顶层", (t) => `到「${t}」下`);
+  const label = (id: string): string => timePointLabel(id, lookupTimePointTitle);
+  const under = placementClause(args, "parent_id", label, "到顶层", (t) => `到「${t}」下`);
   if (under === null) return null;
-  const after = placementClause(args, "after_id", lookupTimePointTitle, "排在最前", (t) => `排在「${t}」之后`);
+  const after = placementClause(args, "after_id", label, "排在最前", (t) => `排在「${t}」之后`);
   if (after === null) return null;
-  return `提议挪时刻 · ${timePointLabel(timePointId, lookupTimePointTitle)} · ${under} · ${after}`;
+  return `提议挪时刻 · ${label(timePointId)} · ${under} · ${after}`;
 }
 
 /**
@@ -576,20 +589,33 @@ function cardLabel(id: string, lookupCardLabel: LookupCardLabel): string {
  * 新建的那个节点还没有 id，所以主语只能是 `title`——同 `propose_time_point_add`：
  * 缺了它这句话没有主语，整句退回工具名。
  *
- * **落点那三个槽（`line_id` / `parent_id` / `after_id`）不进句子**，和时刻那一族
- * 相反。这不是这里随手定的，是 prd §3 那张表定的，而那张表这么定有它的道理：时刻的
- * 落点是「父 + 前一个」两截，计划树的落点是「脉络 + 上级 + 前一个」三截，而这一侧
- * **没有脉络的查表**（`LookupCardLabel` 认概念、关系、计划节点，不认脉络）——三截
- * 里有一截只印得出一串裸 id。三截全说是一行读不完的话，说两截又是半句实话。
+ * **落点三截里说两截**：`parent_id`（在「谁」下）和 `after_id`（排在「谁」之后）进
+ * 句子，`line_id`（在哪条线上）留在外面。
  *
- * 落点由变更清单那一格完整显示（`changeList.ts` 的 `FIELD_LABELS` 里
- * `line_id` / `parent_id` / `after_id` 三行）。这条界线由 `toolSummary.test.ts` 的
- * `PARAM_NOT_IN_SENTENCE` 钉住。
+ * 这一族原先三截全留在句子外，理由是「三截里有一截只印得出一串裸 id」——时刻的落点
+ * 是「父 + 前一个」两截，计划树的落点是「脉络 + 上级 + 前一个」三截，而这一侧**没有
+ * 脉络的查表**（`LookupCardLabel` 认概念、关系、计划节点，不认脉络；`changeList.ts`
+ * 的 `PLAN_ID_FIELDS` 那条注释写的是同一件事）。**那条理由本身没有过期，过期的是从它
+ * 推出的那个结论**：作者裁的是「查得到名字的那两截先说，剩下那一截宁可不说」——一行
+ * 字里夹一串 ULID 比少说一截更糟，而三截全不说会让一轮里三笔「建计划节点」除了标题
+ * 之外长得一模一样，作者分不出哪一笔落在哪儿。所以 `line_id` 仍然在句子外，另外两截
+ * 跟着时刻那一族的写法进来了。
+ *
+ * 落点仍然由变更清单那一格完整显示（`changeList.ts` 的 `FIELD_LABELS` 里
+ * `line_id` / `parent_id` / `after_id` 三行）：摘要行说半句，那一格说全。`line_id`
+ * 这条界线由 `toolSummary.test.ts` 的 `PARAM_NOT_IN_SENTENCE` 钉住。
  */
-function proposePlanNodeAddSummary(args: Dict): string | null {
+function proposePlanNodeAddSummary(args: Dict, lookupCardLabel: LookupCardLabel): string | null {
   const title = requiredString(args, "title");
   if (title === null) return null;
-  return `提议建计划节点 · ${title}`;
+  const label = (id: string): string => cardLabel(id, lookupCardLabel);
+  // 缺省那一句是「在最外层」，不是时刻那边的「在顶层」——**故意不同**，理由写在
+  // `placementClause` 上：没有 `parent_id` 的计划节点不在整棵树的顶上。
+  const under = placementClause(args, "parent_id", label, "在最外层", (t) => `在「${t}」下`);
+  if (under === null) return null;
+  const after = placementClause(args, "after_id", label, "排在最前", (t) => `排在「${t}」之后`);
+  if (after === null) return null;
+  return `提议建计划节点 · ${title} · ${under} · ${after}`;
 }
 
 /**
@@ -621,13 +647,24 @@ function proposePlanNodeRemoveSummary(
  * 挪的是已经在树上的一条，所以主语是**现在的标题**（`id` 反查），不是 `title`——
  * 这个工具压根没有 `title` 参数。同 `propose_time_point_move`。
  *
- * `after_id` 不进句子，理由同 `proposePlanNodeAddSummary`：这一族的落点由 prd §3
- * 那张表定成不印，落点归变更清单那一格。
+ * 后面只跟**一截**落点（`排在「谁」之后`）。没有「在「谁」下」那一截，不是为了和建
+ * 那一句省事，是这个工具的合同里压根没有 `parent_id`（`agent_tools.py` 的
+ * `propose_plan_node_move`，参数只有 `id` / `after_id` / `rationale`）：它只在同一层里
+ * 换位置。为了两句对称给它编一截出来，等于替一件不会发生的事说话——同
+ * `placementClause` 那条「不退回『在顶层』」。
+ *
+ * `after_id` 原先也留在句子外，靠的是「这一族的落点一律归变更清单」这个统一说法。
+ * 那个说法作者已经推翻了（理由见 `proposePlanNodeAddSummary`）：一轮里三笔「移计划
+ * 节点」不写落点，屏幕上就只剩三个节点名，看不出谁挪到了哪儿。落点仍然由变更清单
+ * 那一格完整显示，摘要行说的是半句。
  */
 function proposePlanNodeMoveSummary(args: Dict, lookupCardLabel: LookupCardLabel): string | null {
   const id = requiredString(args, "id");
   if (id === null) return null;
-  return `提议移计划节点 · ${cardLabel(id, lookupCardLabel)}`;
+  const label = (nodeId: string): string => cardLabel(nodeId, lookupCardLabel);
+  const after = placementClause(args, "after_id", label, "排在最前", (t) => `排在「${t}」之后`);
+  if (after === null) return null;
+  return `提议移计划节点 · ${label(id)} · ${after}`;
 }
 
 /**

@@ -1257,7 +1257,54 @@ describe("工具摘要 · propose_plan_node_add 印的是「建一个叫什么�
     );
 
   it("主语是 title —— 新节点这一刻还没有 id", () => {
-    expect(propose()).toBe("提议建计划节点 · 青绫辨伪");
+    expect(propose()).toBe(
+      "提议建计划节点 · 青绫辨伪 · 在「第三幕转折」下 · 排在「当众揭穿」之后",
+    );
+  });
+
+  it("上级、排在谁后面 —— 反查不到就原样显示 id，同 propose_time_point_add", () => {
+    expect(propose({ parent_id: "01J8ZC", after_id: "01J8ZD" })).toBe(
+      "提议建计划节点 · 青绫辨伪 · 在「01J8ZC」下 · 排在「01J8ZD」之后",
+    );
+  });
+
+  it("parent_id 缺省或 null —— 那是「在最外层」，不是残缺的 args", () => {
+    // **「在最外层」不是时刻那边的「在顶层」，故意不同。** 没有上级的计划节点不在
+    // 整棵树的顶上，它挂在那条脉络下面的最外一层；写「顶层」会让人以为它跑到脉络
+    // 外面去了。作者裁的就是这两个词。
+    expect(propose({ parent_id: undefined })).toBe(
+      "提议建计划节点 · 青绫辨伪 · 在最外层 · 排在「当众揭穿」之后",
+    );
+    expect(propose({ parent_id: null })).toBe(
+      "提议建计划节点 · 青绫辨伪 · 在最外层 · 排在「当众揭穿」之后",
+    );
+  });
+
+  it("after_id 缺省或 null —— 那是「排在最前」，不是残缺的 args", () => {
+    expect(propose({ after_id: undefined })).toBe(
+      "提议建计划节点 · 青绫辨伪 · 在「第三幕转折」下 · 排在最前",
+    );
+    expect(propose({ after_id: null })).toBe(
+      "提议建计划节点 · 青绫辨伪 · 在「第三幕转折」下 · 排在最前",
+    );
+    // 两个都缺省：最外层、最前，一句话里两截缺省互不干扰。
+    expect(propose({ parent_id: undefined, after_id: undefined })).toBe(
+      "提议建计划节点 · 青绫辨伪 · 在最外层 · 排在最前",
+    );
+  });
+
+  it("parent_id 在场但不成形 —— 只留工具名，不退回「在最外层」", () => {
+    // 退回「在最外层」等于替它说了一件不会发生的事：这一笔其实是提在某个上级下、
+    // args 没存住。同 propose_time_point_add 那一条。
+    for (const bad of [7, true, [], {}, ""]) {
+      expect(propose({ parent_id: bad })).toBeNull();
+    }
+  });
+
+  it("after_id 在场但不成形 —— 只留工具名，不退回「排在最前」", () => {
+    for (const bad of [7, true, [], {}, ""]) {
+      expect(propose({ after_id: bad })).toBeNull();
+    }
   });
 
   it("title 缺了、不是字符串、是空串 —— 只留工具名", () => {
@@ -1267,16 +1314,13 @@ describe("工具摘要 · propose_plan_node_add 印的是「建一个叫什么�
     }
   });
 
-  it("落点那三个槽一个都不进这一行 —— 和时刻那一族相反，是 prd §3 定的", () => {
-    // 时刻的落点是「父 + 前一个」两截，计划树的落点是「脉络 + 上级 + 前一个」三截，
-    // 而这一侧没有脉络的查表——三截里有一截只印得出一串裸 id。落点由变更清单那一格
-    // 完整显示。这条界线的理由写在 `PARAM_NOT_IN_SENTENCE` 上，这里钉的是它的结果。
-    const summary = propose();
-    expect(summary).not.toContain("l1");
-    expect(summary).not.toContain("n1");
-    expect(summary).not.toContain("n6");
-    expect(summary).not.toContain("第三幕转折");
-    expect(summary).not.toContain("当众揭穿");
+  it("落点三截里只有 line_id 不进这一行 —— 这一侧没有脉络的查表", () => {
+    // 上级和排在谁后面那两截查得到名字，所以它们进句子（作者裁的：三截全不说，
+    // 一轮里三笔「建计划节点」除了标题就长得一模一样，看不出谁落在哪儿）。
+    // `line_id` 存的是脉络 id，而这一侧没有脉络的查表（`LookupCardLabel` 认概念、
+    // 关系、计划节点，不认脉络），印出来只能是一串裸 id——一行字里夹一串 ULID 比
+    // 少说一截更糟。三截仍然由变更清单那一格完整显示。
+    expect(propose()).not.toContain("l1");
   });
 
   it("正文和理由也不进这一行 —— 那是内容", () => {
@@ -1360,11 +1404,31 @@ describe("工具摘要 · propose_plan_node_move 印的是「挪哪个节点」"
     );
 
   it("主语是节点现在的标题 —— 这个工具没有 title 参数", () => {
-    expect(propose()).toBe("提议移计划节点 · 第三幕转折");
+    expect(propose()).toBe("提议移计划节点 · 第三幕转折 · 排在「当众揭穿」之后");
   });
 
   it("标题反查不到就原样显示 id", () => {
-    expect(propose({ id: "01J8ZC" })).toBe("提议移计划节点 · 01J8ZC");
+    expect(propose({ id: "01J8ZC" })).toBe("提议移计划节点 · 01J8ZC · 排在「当众揭穿」之后");
+  });
+
+  it("没有「在「谁」下」那一截 —— 这个工具的合同里压根没有 parent_id", () => {
+    // 它只在同一层里换位置。为了和「建」那一句对称给它编一截出来，等于替一件不会
+    // 发生的事说话。就算 args 里混进一个 parent_id，句子也不许多长出一截。
+    expect(propose()).not.toContain("」下");
+    expect(propose({ parent_id: "n6" })).toBe(
+      "提议移计划节点 · 第三幕转折 · 排在「当众揭穿」之后",
+    );
+  });
+
+  it("after_id 缺省或 null —— 那是「排在最前」，不是残缺的 args", () => {
+    expect(propose({ after_id: undefined })).toBe("提议移计划节点 · 第三幕转折 · 排在最前");
+    expect(propose({ after_id: null })).toBe("提议移计划节点 · 第三幕转折 · 排在最前");
+  });
+
+  it("after_id 在场但不成形 —— 只留工具名，不退回「排在最前」", () => {
+    for (const bad of [7, true, [], {}, ""]) {
+      expect(propose({ after_id: bad })).toBeNull();
+    }
   });
 
   it("**不印后代数** —— 挪不连带删，那块括号是删那一句独有的", () => {
@@ -1373,11 +1437,15 @@ describe("工具摘要 · propose_plan_node_move 印的是「挪哪个节点」"
     expect(propose()).not.toContain("带 2 个子节点");
   });
 
-  it("after_id 不进这一行 —— 落点归变更清单，同 propose_plan_node_add", () => {
-    const summary = propose();
-    expect(summary).not.toContain("n6");
-    expect(summary).not.toContain("当众揭穿");
-    expect(summary).not.toContain("顺序反了");
+  it("after_id 进这一行 —— 换一个落点它就跟着变；理由仍然不进", () => {
+    // 这一条原先钉的是反过来的「after_id 不进这一行」，靠的是「这一族的落点一律归
+    // 变更清单」那个统一说法。作者把那个说法推翻了：不写落点，一轮里三笔「移计划
+    // 节点」屏幕上就只剩三个节点名，看不出谁挪到了哪儿。
+    //
+    // **被推翻的只有落点这一半。** `rationale` 是内容不是定位，仍然不进句子。
+    expect(propose()).toContain("排在「当众揭穿」之后");
+    expect(propose({ after_id: "n1" })).toContain("排在「第三幕转折」之后");
+    expect(propose()).not.toContain("顺序反了");
   });
 
   it("id 缺了、不是字符串、是空串 —— 只留工具名", () => {
@@ -1706,14 +1774,13 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     },
     propose_plan_node_add: {
       line_id:
-        "落点。**和时刻那一族相反，这一族的落点整个不进句子**，是 prd §3 那张表定的，" +
-        "而那张表这么定有它的道理：时刻的落点是「父 + 前一个」两截，计划树的落点是" +
-        "「脉络 + 上级 + 前一个」三截，可这一侧没有脉络的查表（`LookupCardLabel` 认概念、" +
-        "关系、计划节点，不认脉络）——三截里有一截只印得出一串裸 id。三截全说是一行读不完" +
-        "的话，说两截又是半句实话。落点由变更清单那一格完整显示" +
+        "落点三截里**唯一**留在句子外的一截——另外两截（parent_id / after_id）已经进句子了。" +
+        "原先三截整个不进句子，理由是「三截里有一截只印得出一串裸 id」：这一侧没有脉络的查表" +
+        "（`LookupCardLabel` 认概念、关系、计划节点，不认脉络）。**那条理由本身没过期，过期的" +
+        "是从它推出的「说两截是半句实话」**——作者裁的是查得到名字的那两截先说，剩下这一截宁可" +
+        "不说，因为一行字里夹一串 ULID 比少说一截更糟；而三截全不说，一轮里三笔「建计划节点」" +
+        "除了标题就长得一模一样。三截仍然由变更清单那一格完整显示" +
         "（`changeList.ts` 的 `FIELD_LABELS` 里 line_id / parent_id / after_id 三行）。",
-      parent_id: "同 line_id，是同一条规矩的第二截。",
-      after_id: "同 line_id，是同一条规矩的第三截。",
       body:
         "新节点的正文是内容，不是定位——同 propose_text_change 的 new_text，" +
         "而且它和新正文一样常常是整段话。标题留在句子里、正文不留，同 propose_time_point_add。",
@@ -1723,13 +1790,7 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
       rationale: "同上。删除这一笔的定位就是 id 本身。",
     },
     propose_plan_node_move: {
-      after_id:
-        "**这一格是整张表上最弱的一条，写清楚是为了它显眼。** propose_plan_node_add 那条" +
-        "「三截里有一截印不出来」的理由，在这一格上不成立：这个工具压根没有 line_id / " +
-        "parent_id，落点只有「排在谁后面」一截，而那一截是查得到标题的。它留在表外，靠的" +
-        "只是「这一族的落点一律归变更清单」这个统一说法——prd §3 那张表上 add 和 move 两行" +
-        "都没有落点。要改成印，改的是那张表，不是这里。",
-      rationale: "同上。挪动这一笔的定位是「哪个节点」。",
+      rationale: "同上。挪动这一笔的定位是「哪个节点、排在谁后面」。",
     },
     propose_relation_add: {
       type:

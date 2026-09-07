@@ -148,9 +148,9 @@ DeepSeek 实际回的字段名是 `reasoning_content`。结论存档在 `impleme
 | `propose_time_point_rename` | `{id, title, description, rationale}` | `提议改时刻 · {时刻标题}`；见下 |
 | `propose_time_point_remove` | `{id, rationale}` | `提议删时刻 · {时刻标题}`；见下 |
 | `propose_card_existence` | `{id, exists_from, exists_until, rationale}` | `提议改卡片在场区间 · {卡片标签}`；见下 |
-| `propose_plan_node_add` | `{line_id, parent_id, after_id, title, body, rationale}` | `提议建计划节点 · {标题}` |
+| `propose_plan_node_add` | `{line_id, parent_id, after_id, title, body, rationale}` | `提议建计划节点 · {标题} · {在「上级」下／在最外层} · {排在「谁」之后／排在最前}` |
 | `propose_plan_node_remove` | `{id, rationale}` | `提议删计划节点 · {标题}（带 N 个子节点）` |
-| `propose_plan_node_move` | `{id, after_id, rationale}` | `提议移计划节点 · {标题}` |
+| `propose_plan_node_move` | `{id, after_id, rationale}` | `提议移计划节点 · {标题} · {排在「谁」之后／排在最前}` |
 | `propose_relation_add` | `{a_id, b_id, type, description, rationale, directed}` | `提议建关系 · {甲} ↔ {乙}` |
 | `propose_relation_remove` | `{id, rationale}` | `提议删关系 · {关系现在的名字}`（`relationLabel`，形如 `沈砚 →怀疑→ 程录事`） |
 | 未登记的工具名 | — | **只写工具名，后半句留空**；不许编 |
@@ -165,6 +165,21 @@ DeepSeek 实际回的字段名是 `reasoning_content`。结论存档在 `impleme
 `change_set.py` 里 `plan.node.remove` 的 `descendants`（BFS 铺开全部层级，不只直接子女）。
 `N` 为 0、或节点已不在树上查不到数时，**整块括号不印**——那半句存在的理由只有一个：
 警告这一删会连带整棵子树。
+
+`propose_plan_node_add` 和 `propose_plan_node_move` 这两行**写出落在哪儿，和时刻那一族
+（`propose_time_point_add` / `propose_time_point_move`）写成同一个样子**。这是作者定的：
+不写落点，一轮里三笔「建计划节点」除了标题就长得一模一样，作者看不出哪一笔落在哪儿。
+缺省时那两句是**「在最外层」「排在最前」**，和时刻那边的「在顶层」「到顶层」**故意不同**，
+也是作者定的——没有上级的计划节点不在整棵树的顶上，它挂在那条脉络下面的最外一层，写
+「顶层」会让人以为它跑到脉络外面去了。
+
+**落点三截里只写两截：`line_id` 留在句子外。** `parent_id`（上级）和 `after_id`（排在谁
+后面）存的是计划节点 id，查得到标题；`line_id` 存的是脉络 id，而这一侧没有脉络的查表
+（`toolSummary.ts` 的 `LookupCardLabel` 认概念、关系、计划节点，不认脉络），印出来只会是
+一串裸 id——一行字里夹一串 ULID，比少说一截更糟。三截仍然由变更清单那一格完整显示。
+
+移那一行**没有「在「谁」下」那一截**，不是为了和建那一行对称少写了：`propose_plan_node_move`
+的参数里压根没有 `parent_id`，它只在同一层里换位置，编一截出来就是替一件不会发生的事说话。
 
 `read_chapter` 的四种情况（`agent.py` 里 `read_chapter_tool` 的区间语义是半开
 `[start, end)`）：
