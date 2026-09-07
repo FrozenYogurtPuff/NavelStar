@@ -192,6 +192,60 @@ def test_vacuum_snapshot_includes_uncheckpointed_wal_and_restore(tmp_path: Path)
         assert conn.execute("SELECT title FROM work WHERE id=1").fetchone()[0] == "WAL 内容"
 
 
+def test_restore_returns_all_five_content_categories_to_snapshot(tmp_path: Path) -> None:
+    path = tmp_path / "all-content.navelstar"
+    create_package(
+        path,
+        {
+            "title": "五类快照",
+            "chapters": [{"id": "c1", "position": 0, "title": "章", "text": "正文 A"}],
+            "timeNodes": [{"id": "t1", "position": 0, "kind": "point", "title": "时间 A"}],
+            "lines": [{"id": "l1", "position": 0, "title": "线", "color": "#000000"}],
+            "nodes": [{"id": "n1", "lineId": "l1", "position": 0, "title": "计划 A", "body": "计划正文 A"}],
+            "concepts": [{"id": "k1", "title": "设定", "type": "人物", "description": "设定 A"}],
+            "materials": [{"id": "m1", "position": 0, "title": "资料 A", "body": "资料正文 A"}],
+        },
+    )
+    version = create_version(path, label="五类快照")
+    with connect(path) as conn:
+        conn.execute("UPDATE chapter SET text='正文 B' WHERE id='c1'")
+        conn.execute("UPDATE plan_node SET title='计划 B' WHERE id='n1'")
+        conn.execute("UPDATE time_node SET title='时间 B' WHERE id='t1'")
+        conn.execute("UPDATE concept SET description='设定 B' WHERE id='k1'")
+        conn.execute("UPDATE material SET title='资料 B' WHERE id='m1'")
+        conn.commit()
+    restore_version(path, version["id"])
+    with connect(path) as conn:
+        assert conn.execute("SELECT text FROM chapter WHERE id='c1'").fetchone()[0] == "正文 A"
+        assert conn.execute("SELECT title FROM plan_node WHERE id='n1'").fetchone()[0] == "计划 A"
+        assert conn.execute("SELECT title FROM time_node WHERE id='t1'").fetchone()[0] == "时间 A"
+        assert conn.execute("SELECT description FROM concept WHERE id='k1'").fetchone()[0] == "设定 A"
+        assert conn.execute("SELECT title FROM material WHERE id='m1'").fetchone()[0] == "资料 A"
+
+
+def test_restore_can_be_undone_by_restoring_before_restore_version(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    with connect(path) as conn:
+        conn.execute("UPDATE chapter SET text='内容 A' WHERE id='c'")
+        conn.commit()
+    first = create_version(path, label="内容 A")
+    with connect(path) as conn:
+        conn.execute("UPDATE chapter SET text='内容 B' WHERE id='c'")
+        conn.commit()
+    restore_result = restore_version(path, first["id"])
+    before_restore_id = restore_result["beforeRestoreId"]
+    with connect(path) as conn:
+        assert conn.execute("SELECT text FROM chapter WHERE id='c'").fetchone()[0] == "内容 A"
+    versions_after_first_restore = list_versions(path)
+    assert {row["id"] for row in versions_after_first_restore} == {first["id"], before_restore_id}
+    restore_version(path, before_restore_id)
+    with connect(path) as conn:
+        assert conn.execute("SELECT text FROM chapter WHERE id='c'").fetchone()[0] == "内容 B"
+    versions_after_second_restore = list_versions(path)
+    assert len(versions_after_second_restore) == 3
+    assert {row["id"] for row in versions_after_second_restore} >= {first["id"], before_restore_id}
+
+
 def test_restore_preserves_collab_and_history_and_clears_derived(tmp_path: Path) -> None:
     path = package(tmp_path)
     collab = path / "collab.sqlite3"
