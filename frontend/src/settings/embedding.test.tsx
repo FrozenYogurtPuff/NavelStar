@@ -1,0 +1,528 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { EmbeddingSection } from "./EmbeddingSection";
+import { indexStatus } from "./indexStatus.fixture";
+import type { SearchIndexStatus } from "../api/searchIndex";
+import {
+  EMBEDDING_SCOPE_NOTE,
+  INDEX_MISMATCH_BADGE,
+  INDEX_STALE_BADGE,
+  NO_MODELS_FOR_EMBEDDING,
+} from "./panel";
+
+/*
+  「模型」面板最下面那一段：**嵌入模型 + 这本书的向量索引**。
+
+  这一整份测试问的是同一件事的两半：作者今晚能不能在界面上**把 ollama 那一档配成
+  嵌入模型、把索引建起来**；以及界面上那些数和那些话**到底是谁说的**。第二半是这
+  一段最容易悄悄坏掉的地方——`stale`、`mismatch`、六种 `reason` 全是后端按它自己的
+  口径下的结论，而 payload 里恰好又躺着 `indexedRevision` 和 `currentRevision` 两个
+  数，写一句 `!==` 就能「自己算出来」。算出来的那一份**不是同一个问题的答案**，而
+  且它和后端的说法会同时出现在屏幕上。所以下面有两条互为反面的守卫，专门盯这一件事。
+*/
+
+type Call = { url: string; init: RequestInit | undefined };
+
+function json(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+/*
+  作者的真实配置，照抄进桩里：**对话和嵌入落在两个档案上**。他的 key 在 DeepSeek，
+  而 DeepSeek 那把 key 打 `/v1/embeddings` 实测 404，嵌入只能走本机 ollama。这份桩
+  要是只有一档，「哪一档的哪个模型建的索引」「请求发往哪儿」这两条断言就问不出东西
+  来——一档的时候怎么写都对。
+*/
+const CHAT_PROFILE = {
+  id: "profile-deepseek",
+  name: "DeepSeek",
+  baseUrl: "https://api.deepseek.com/v1",
+  apiKey: { configured: true, hint: "…cdef" as string | null },
+  enabledModels: ["deepseek-chat"],
+  availableModels: ["deepseek-chat", "deepseek-reasoner"],
+  keyless: false,
+  enabled: true,
+};
+
+const EMBED_PROFILE = {
+  id: "profile-ollama",
+  name: "自建 Ollama",
+  baseUrl: "http://localhost:11434/v1",
+  apiKey: { configured: false, hint: null as string | null },
+  enabledModels: ["qwen3-embedding:0.6b"],
+  availableModels: ["qwen3-embedding:0.6b", "nomic-embed-text"],
+  keyless: true,
+  enabled: true,
+};
+
+const CHAT_MODEL = "deepseek-chat";
+/** 模型名自己就带一个冒号。限定名于是有**两个**——这一侧永不去切它。 */
+const EMBED_MODEL = "qwen3-embedding:0.6b";
+const Q_CHAT = `${CHAT_PROFILE.id}:${CHAT_MODEL}`;
+const Q_EMBED = `${EMBED_PROFILE.id}:${EMBED_MODEL}`;
+
+const STORED = {
+  // 后端摊平的那张表：**和「这本书用哪个模型」是同一张**，不是另外一份。
+  models: [
+    { qualified: Q_CHAT, profileId: CHAT_PROFILE.id, providerName: CHAT_PROFILE.name, model: CHAT_MODEL },
+    { qualified: Q_EMBED, profileId: EMBED_PROFILE.id, providerName: EMBED_PROFILE.name, model: EMBED_MODEL },
+  ],
+  model: Q_CHAT,
+  modelStatus: { usable: true, reason: null as string | null },
+  embeddingModel: null as string | null,
+  embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" as string | null },
+  reasoningEffort: "medium",
+  configPath: "/Users/an/.config/navelstar/settings.json",
+  profiles: [CHAT_PROFILE, EMBED_PROFILE],
+};
+
+type Settings = typeof STORED;
+
+/** 一串答复按次序发出去，发完了就一直重复最后那一份。 */
+function sequence<T>(list: readonly T[]): () => T {
+  let at = 0;
+  return () => {
+    const one = list[Math.min(at, list.length - 1)];
+    at += 1;
+    return one;
+  };
+}
+
+type StubOptions = {
+  /** 第 1、2、… 次 `GET /settings/model` 各自答什么。 */
+  settings?: readonly Partial<Settings>[];
+  /** 第 1、2、… 次 `GET /search/index` 各自答什么。 */
+  status?: readonly SearchIndexStatus[];
+  /** 状态那条路直接给一份响应（用来试「读不到」）。给了就盖过 `status`。 */
+  statusResponse?: () => Response;
+  embedding?: () => Response;
+  rebuild?: () => Response | Promise<Response>;
+};
+
+function stubBackend(options: StubOptions = {}): Call[] {
+  const calls: Call[] = [];
+  const nextSettings = sequence(options.settings ?? [{}]);
+  const nextStatus = sequence(options.status ?? [indexStatus()]);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      calls.push({ url, init });
+      // 重建那条比状态那条长，先认它——否则 `endsWith("/search/index")` 认不到它，
+      // 但 `startsWith` 那种写法会把它吞掉。
+      if (url.endsWith("/search/index/rebuild")) {
+        return (
+          options.rebuild ??
+          (() =>
+            json(200, {
+              chunks: 612,
+              model: EMBED_MODEL,
+              profileId: EMBED_PROFILE.id,
+              indexedRevision: 9,
+            }))
+        )();
+      }
+      if (url.endsWith("/search/index")) {
+        return options.statusResponse === undefined
+          ? json(200, nextStatus())
+          : options.statusResponse();
+      }
+      if (url.endsWith("/settings/embedding")) {
+        return (options.embedding ?? (() => json(200, { saved: true })))();
+      }
+      if (url.endsWith("/settings/model")) return json(200, { ...STORED, ...nextSettings() });
+      throw new Error(`没有预料到的请求：${url}`);
+    }),
+  );
+  return calls;
+}
+
+/** 挂上去，等设置那一份读回来（下拉出现即为读到）。 */
+async function renderSection(options: StubOptions = {}) {
+  const calls = stubBackend(options);
+  render(<EmbeddingSection />);
+  await screen.findByLabelText("嵌入模型");
+  return calls;
+}
+
+function embeddingSelect(): HTMLSelectElement {
+  return screen.getByLabelText("嵌入模型") as HTMLSelectElement;
+}
+
+/** 每一项**发出去的那个值**。 */
+function optionValues(): string[] {
+  return [...embeddingSelect().options].map((option) => option.value);
+}
+
+/** 每一项**屏幕上那几个字**。和上面那份分开看：两者不是同一件事。 */
+function optionLabels(): string[] {
+  return [...embeddingSelect().options].map((option) => option.textContent ?? "");
+}
+
+function methodsAndUrls(calls: Call[]): string[][] {
+  return calls.map((call) => [call.init?.method ?? "GET", call.url]);
+}
+
+/** 最后一次 `PUT /settings/embedding` 的请求体。`undefined` 表示压根没发过。 */
+function lastEmbeddingBody(calls: Call[]): { model: unknown } | undefined {
+  const puts = calls.filter((call) => call.url.endsWith("/settings/embedding"));
+  const last = puts[puts.length - 1];
+  return last === undefined ? undefined : JSON.parse(String(last.init?.body));
+}
+
+describe("作用域：这一段管的是这一本书", () => {
+  it("作用域那句话在作者做出选择之前就摆在那儿", async () => {
+    /*
+      上面那些服务商档案是整台机器共用的，下面这个嵌入模型只属于这一个作品包。这两
+      件事在同一块面板上前后脚出现，而**它们的作用域不一样**。不说，作者会以为配一
+      次就全部的书都配好了；等他换一本书打开语义搜索，看到的是「还没建索引」，而他
+      记得自己配过。
+
+      判据：把这句话删掉必须红。位置也是判据的一部分——它得在下拉**之前**，否则他是
+      选完才读到「这只对这一本书生效」的。
+    */
+    await renderSection();
+
+    const note = screen.getByText(EMBEDDING_SCOPE_NOTE);
+    const select = embeddingSelect();
+    expect(note.compareDocumentPosition(select) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
+describe("嵌入模型列的是同一张表", () => {
+  it("列的是后端摊平的那张表，两个字段照后端分好的显示，限定名一个字不切", async () => {
+    /*
+      和「这本书用哪个模型」共用 `load.models`：同一张表、同一套显示规则。自己再拼
+      一份显示名（比如把 `qualified` 拿去 `split(":")` 取后半截）在别的模型上看着没
+      事，落到作者真正要用的那一个上就少半截——他的嵌入模型正是
+      `qwen3-embedding:0.6b`，限定名里有**两个**冒号。
+    */
+    await renderSection();
+
+    expect(optionValues()).toEqual(["", Q_CHAT, Q_EMBED]);
+    expect(optionLabels()).toEqual([
+      "不用嵌入",
+      `${CHAT_PROFILE.name} · ${CHAT_MODEL}`,
+      `${EMBED_PROFILE.name} · ${EMBED_MODEL}`,
+    ]);
+  });
+
+  it("一个可用模型都没有时，说的是「去哪儿配」，不是给一个空下拉", async () => {
+    /*
+      判据：`models` 为空时那句话必须在；删掉必须红。
+
+      空下拉在作者眼里不是「还没配」，是「这里坏了」——他会点开、看到里面什么都没有、
+      再点开一次，然后去别的地方找开关。这一段的入口在**上面那半块面板**（启用一个
+      档案、勾上要用的模型），而那件事从这个下拉上一个字都看不出来。
+    */
+    stubBackend({ settings: [{ models: [] }] });
+    render(<EmbeddingSection />);
+
+    expect(await screen.findByText(NO_MODELS_FOR_EMBEDDING)).toBeInTheDocument();
+    expect(screen.queryByLabelText("嵌入模型")).not.toBeInTheDocument();
+  });
+
+  it("选中的那一档，地址就摆在旁边——作者要确认嵌入没走 DeepSeek", async () => {
+    /*
+      两个下拉长得一模一样、列的是同一张表，光看「档案名 · 模型名」看不出请求最后打
+      到哪儿去。而他今晚要确认的恰恰是这一件事：**嵌入打的是 `localhost:11434`，不是
+      DeepSeek**（那把 key 打 `/v1/embeddings` 实测 404）。
+    */
+    await renderSection({ settings: [{ embeddingModel: Q_EMBED }] });
+
+    expect(screen.getByText(`嵌入请求发往：${EMBED_PROFILE.baseUrl}`)).toBeInTheDocument();
+    // 对话那一档的地址不该因为它在同一张表上就跟着冒出来。
+    expect(document.body.textContent).not.toContain(CHAT_PROFILE.baseUrl);
+  });
+
+  it("选一个模型：发出去的是限定名，落库之后设置和索引状态都重读一次", async () => {
+    /*
+      写完要重读**两样**。只重读设置，屏幕上的索引状态还是旧模型建的那一份，而后端
+      此刻已经开始说「索引配置与当前 Embedding 配置不一致」了——那句话正是他接下来
+      该看见的。
+    */
+    const calls = await renderSection({
+      settings: [{}, { embeddingModel: Q_EMBED, embeddingModelStatus: { usable: true, reason: null } }],
+      status: [
+        indexStatus({ model: null, profileId: null, built: false, indexedRevision: null, chunks: 0 }),
+        indexStatus({ mismatch: true, reason: "索引配置与当前 Embedding 配置不一致" }),
+      ],
+    });
+
+    fireEvent.change(embeddingSelect(), { target: { value: Q_EMBED } });
+
+    await waitFor(() => expect(lastEmbeddingBody(calls)).toEqual({ model: Q_EMBED }));
+    await waitFor(() =>
+      expect(methodsAndUrls(calls)).toEqual([
+        ["GET", "/api/settings/model"],
+        ["GET", "/api/search/index"],
+        ["PUT", "/api/settings/embedding"],
+        ["GET", "/api/settings/model"],
+        ["GET", "/api/search/index"],
+      ]),
+    );
+    expect(await screen.findByText("索引配置与当前 Embedding 配置不一致")).toBeInTheDocument();
+  });
+
+  it("选「不用嵌入」发的是 null，不是空字符串", async () => {
+    /*
+      空字符串在后端那边是一个**模型名**，不是「不用」：`_embedding_model()` 拿它去
+      找档案，找不到，于是这本书从「关掉了语义搜索」变成「配了一个不存在的模型」。
+    */
+    const calls = await renderSection({ settings: [{ embeddingModel: Q_EMBED }] });
+
+    fireEvent.change(embeddingSelect(), { target: { value: "" } });
+
+    await waitFor(() => expect(lastEmbeddingBody(calls)).toEqual({ model: null }));
+  });
+
+  it("没存进去就把下拉退回去，并且把后端那句话原样贴出来", async () => {
+    /*
+      乐观切过去而写失败，屏幕上会一直显示他刚选的那一个，而磁盘上还是旧的。他下一
+      次建索引会用旧模型，然后想不通为什么。
+    */
+    const calls = await renderSection({
+      embedding: () => json(500, { detail: "配置文件写不进去：Read-only file system" }),
+    });
+
+    fireEvent.change(embeddingSelect(), { target: { value: Q_EMBED } });
+
+    expect(await screen.findByText("没能换嵌入模型：配置文件写不进去：Read-only file system")).toBeInTheDocument();
+    expect(embeddingSelect().value).toBe("");
+    // 失败之后不许接着往下走那两次重读。
+    expect(methodsAndUrls(calls)).toEqual([
+      ["GET", "/api/settings/model"],
+      ["GET", "/api/search/index"],
+      ["PUT", "/api/settings/embedding"],
+    ]);
+  });
+});
+
+describe("索引状态是后端说的那一份", () => {
+  it("`reason` 原样显示，一个字不改写", async () => {
+    /*
+      判据：把 `reason` 换成前端自己拼的一句必须红，且红在**那句话的内容**上。
+
+      用不了有六种原因（没配模型 / 还没建 / 索引损坏 / 那一档没了 / 配置对不上 /
+      作品变了），只有后端分得清是哪一种。下面这一句是其中最不像其它五句的那一条：
+      作者删掉了一个档案，而索引正是用它建的。前端要是改写成「索引不可用」之类的通
+      稿，作者永远不知道该去把哪个档案加回来。
+    */
+    const REASON = "向量索引用的那个服务商档案已经不在了";
+    await renderSection({ status: [indexStatus({ mismatch: true, reason: REASON })] });
+
+    expect(await screen.findByText(REASON)).toBeInTheDocument();
+  });
+
+  it("`model` 和 `profileId` 是两个字段，屏幕上看得出「哪一档的哪个模型建的」", async () => {
+    /*
+      拼成一个之后，作者认得的那个档案名（「自建 Ollama」）就变回了 `profile-ollama`，
+      而模型名自己带的冒号谁也拆不回来。他手上同时有两档、两个模型，这两行是他判断
+      「这份索引到底是不是 ollama 建的」的唯一线索。
+    */
+    await renderSection({
+      status: [indexStatus({ model: EMBED_MODEL, profileId: EMBED_PROFILE.id })],
+    });
+
+    expect(await screen.findByText(`建索引的档案：${EMBED_PROFILE.name}`)).toBeInTheDocument();
+    expect(screen.getByText(`建索引的模型：${EMBED_MODEL}`)).toBeInTheDocument();
+  });
+
+  it("段数和两个版本号都摆在明面上", async () => {
+    /*
+      判据：`chunks` 和 `indexedRevision` 不许藏。
+
+      建完之后作者要能确认这一次**真的动了**：段数和版本号是他手上仅有的两个凭据。
+      藏掉之后界面上只剩一句「已建立索引」，而那句话在重建失败之后也照样是真的。
+    */
+    await renderSection({
+      status: [indexStatus({ chunks: 612, indexedRevision: 7, currentRevision: 9, stale: true })],
+    });
+
+    expect(await screen.findByText("已建 612 段")).toBeInTheDocument();
+    expect(screen.getByText("索引建在第 7 版")).toBeInTheDocument();
+    expect(screen.getByText("作品现在是第 9 版")).toBeInTheDocument();
+  });
+
+  it("后端说不过期，两个版本号差着六版也不许说过期", async () => {
+    /*
+      **这一条和下一条是同一件事的两面。**
+
+      payload 里 `indexedRevision` 和 `currentRevision` 都在，写一句 `!==` 就能「自己
+      算出 `stale`」。那是错的，而且错得看不出来：多数时候两种算法答案一样，只有在
+      后端刚按自己的口径判过、而两个数还没对齐的那一瞬间才分岔——比如作者刚敲了一个
+      字、写入链还没落盘。
+
+      判据：把后端的 `stale` 写死成 `false` 而界面还说「已过期」，必须红。这一条读的
+      就是那个写死之后的形状：`stale: false`，版本号 3 对 9。
+    */
+    await renderSection({
+      status: [indexStatus({ stale: false, indexedRevision: 3, currentRevision: 9 })],
+    });
+
+    // 先等这一份状态真的画上去，否则下面那句「不在」是在空屏幕上问的。
+    expect(await screen.findByText("作品现在是第 9 版")).toBeInTheDocument();
+    expect(screen.queryByText(INDEX_STALE_BADGE)).not.toBeInTheDocument();
+  });
+
+  it("后端说过期，两个版本号一模一样也照说过期", async () => {
+    /*
+      反面那一半：自己算的那份在这儿会说「没过期」，而后端说过期。少了这一条，把
+      `stale` 换成 `indexed !== current` 只会红上面那一条的一半。
+    */
+    await renderSection({
+      status: [indexStatus({ stale: true, indexedRevision: 5, currentRevision: 5 })],
+    });
+
+    expect(await screen.findByText(INDEX_STALE_BADGE)).toBeInTheDocument();
+  });
+
+  it("过期和配置对不上是两件事，可以同时成立", async () => {
+    /*
+      后端只回**一句** `reason`，而 `stale` 和 `mismatch` 是两位互不相干的布尔。两件
+      事一起为真的时候（换过模型、又改过稿），那一句话只说得出其中一件——另一件全靠
+      这两枚小字。
+    */
+    await renderSection({
+      status: [
+        indexStatus({ stale: true, mismatch: true, reason: "索引配置与当前 Embedding 配置不一致" }),
+      ],
+    });
+
+    expect(await screen.findByText(INDEX_STALE_BADGE)).toBeInTheDocument();
+    expect(screen.getByText(INDEX_MISMATCH_BADGE)).toBeInTheDocument();
+  });
+
+  it("读不到状态就说读不到，不假装成「还没建索引」", async () => {
+    /*
+      后端没起来和「这本书还没建索引」在屏幕上必须分得开：前者按一百次「建立索引」
+      也没用，后者按一次就好了。
+    */
+    stubBackend({ statusResponse: () => json(503, { detail: "后端还没起来" }) });
+    render(<EmbeddingSection />);
+
+    expect(await screen.findByText("读不到索引状态：后端还没起来")).toBeInTheDocument();
+    expect(screen.queryByText("还没有索引")).not.toBeInTheDocument();
+  });
+});
+
+describe("建索引这一下由作者按出来", () => {
+  it("光是挂上去只读不写，一次重建都不发", async () => {
+    /*
+      判据：**不自动重建**。
+
+      那是一次几分钟的作业，烧的是作者自己的算力和额度。打开一次设置面板就悄悄跑一
+      遍，他既没同意过也拦不住——而这一段挂在「模型」面板底下，他为了改别的事也会打
+      开它。
+    */
+    const calls = await renderSection();
+    await screen.findByText("已建 12 段");
+
+    expect(methodsAndUrls(calls)).toEqual([
+      ["GET", "/api/settings/model"],
+      ["GET", "/api/search/index"],
+    ]);
+  });
+
+  /*
+    第一次是从无到有，之后每一次都是把整本书重算一遍。两件事花的时间一样，但作者按
+    下去之前心里的预期不一样——按钮上那两个字是他唯一的提示。两种读数得各渲染一次，
+    所以分成两条：模块级那份设置 store 一个测试里只读一遍，同一条里渲染两次的话，
+    第二次拿到的是第一次那份状态。
+  */
+  it("没建过时按钮说「建立索引」", async () => {
+    await renderSection({ status: [indexStatus({ built: false, chunks: 0, indexedRevision: null })] });
+
+    expect(await screen.findByRole("button", { name: "建立索引" })).toBeInTheDocument();
+  });
+
+  it("建过之后按钮说「重建索引」", async () => {
+    await renderSection({ status: [indexStatus({ built: true })] });
+
+    expect(await screen.findByRole("button", { name: "重建索引" })).toBeInTheDocument();
+  });
+
+  it("正在建的时候按钮按不动，建完重新问一次后端", async () => {
+    /*
+      两件事：
+
+      - **按钮在跑着的时候按不动。** 重建是几分钟的活，按钮不变样的话作者会以为没反
+        应而再按一次，后端于是同时算两遍同一本书。
+      - **建完重新读一次 `GET /search/index`。** 屏幕上那份状态永远是磁盘上那一份，
+        不是这一侧从「我刚按过按钮」推出来的：这一次到底建成了几段、落在第几版，只
+        有后端知道。
+    */
+    // 重建那一下停在半路，「正在建」那一态才有得看。
+    let release!: (value: Response) => void;
+    const held = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    const calls = await renderSection({
+      status: [
+        indexStatus({ built: false, chunks: 0, indexedRevision: null, currentRevision: 9, reason: "尚未建立索引" }),
+        indexStatus({ built: true, chunks: 612, indexedRevision: 9, currentRevision: 9 }),
+      ],
+      rebuild: () => held,
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "建立索引" }));
+
+    const running = await screen.findByRole("button", { name: "正在建立索引…" });
+    expect(running).toBeDisabled();
+    // 按不动就是真的按不动：这一下不该再发一次 POST。
+    fireEvent.click(running);
+    expect(calls.filter((call) => call.url.endsWith("/rebuild"))).toHaveLength(1);
+
+    release(json(200, { chunks: 612, model: EMBED_MODEL, profileId: EMBED_PROFILE.id, indexedRevision: 9 }));
+
+    expect(await screen.findByText("已建 612 段")).toBeInTheDocument();
+    expect(screen.getByText("索引建在第 9 版")).toBeInTheDocument();
+    expect(methodsAndUrls(calls)).toEqual([
+      ["GET", "/api/settings/model"],
+      ["GET", "/api/search/index"],
+      ["POST", "/api/search/index/rebuild"],
+      ["GET", "/api/search/index"],
+    ]);
+  });
+
+  it("409：还没配嵌入模型，后端那句中文原样贴出来", async () => {
+    /*
+      判据：把它改成写死的「重建失败」必须红。
+
+      「还没配嵌入模型」这条规则不在这一侧复制一份——按钮不按「配没配」去禁用。所以
+      作者按下去之后唯一能告诉他「差在哪儿」的，就是后端这一句。换成通稿，他会去重
+      装 ollama，而实际上他只差上面那个下拉没选。
+    */
+    await renderSection({
+      status: [indexStatus({ built: false, chunks: 0, indexedRevision: null, reason: "未配置 Embedding 模型" })],
+      rebuild: () => json(409, { detail: "未配置 Embedding 模型" }),
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "建立索引" }));
+
+    expect(await screen.findByText("没能建立索引：未配置 Embedding 模型")).toBeInTheDocument();
+  });
+
+  it("502：服务商那边的原话一个字不改地传上来", async () => {
+    /*
+      同上，另一半。502 是「打出去了但那边不干」——地址写错、ollama 没起来、模型名拼
+      错，三种都长这样，而**只有服务商回的那句原话分得开它们**。
+      `writes.ts` 把 502 的 `kind` 改成了 `unreachable`，但 `detail` 是原样留着的；
+      这一条守的就是那句 `detail` 有没有一路走到屏幕上。
+    */
+    await renderSection({
+      rebuild: () => json(502, { detail: "嵌入服务返回 404：model 'qwen3-embedding:0.6b' not found" }),
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "重建索引" }));
+
+    expect(
+      await screen.findByText(
+        "没能建立索引：嵌入服务返回 404：model 'qwen3-embedding:0.6b' not found",
+      ),
+    ).toBeInTheDocument();
+  });
+});

@@ -1,4 +1,4 @@
-import type { MaskedApiKey, ProviderProfile, ReasoningEffort } from "../api/settings";
+import type { MaskedApiKey, ProviderProfile, QualifiedModel, ReasoningEffort } from "../api/settings";
 
 /**
  * 设置面板的判断，一条 React 都不含。
@@ -329,4 +329,114 @@ export function newProfile(profiles: readonly ProviderProfile[]): DraftProfile {
   let m = 2;
   while (names.has(`${NEW_PROFILE_NAME} ${m}`)) m += 1;
   return { id: `profile-${n}`, name: `${NEW_PROFILE_NAME} ${m}` };
+}
+
+/*
+  ── 向量检索 ─────────────────────────────────────────────────────────────────
+
+  下面这一段是「嵌入模型 + 那个索引」的判断。和上面那些放在同一个文件里，理由一样：
+  「哪一档的地址」「空表时说什么」「索引是谁建的」都是能单独钉住的事实。
+*/
+
+/**
+ * 「向量检索」那一段开头那句话：**哪一半跟机器走、哪一半跟这本书走。**
+ *
+ * 这句话不是装饰。作者的两件事**必然**落在两个档案里——对话在 DeepSeek，嵌入在本机
+ * ollama（DeepSeek 那把 key 的 `/v1/embeddings` 实测 404）。而屏幕上这两处长得一模
+ * 一样：都是一个下拉，列的还是同一张表。没有这句话，他改完这里的选择，会以为对话
+ * 也跟着换了服务商；或者反过来，以为在别的书里也已经配好了。
+ *
+ * 两句话的分界是真的：服务商档案在用户级配置文件里（这台机器上每本书共用），嵌入
+ * 模型写在作品包里（`PUT /settings/embedding?package=`）。
+ *
+ * 措辞上**避开了 `storageNote` 那几个字**（「跟这台机器走」「用户级配置文件」）。
+ * 那一段是作者自己要求删掉的解释性文字，`ModelPanel.test.tsx` 里那条「整段都不在，
+ * 不是换了个说法」拿那几个字当绊线——这一句是另一件事（作用域），不该去踩它的线，
+ * 也不该反过来把那条线放松。
+ */
+export const EMBEDDING_SCOPE_NOTE =
+  "上面那些服务商档案是这台电脑上所有书共用的；下面选的嵌入模型只属于这一个作品包，换一本书要再选一次。";
+
+/**
+ * 一个模型都选不到时那句话。
+ *
+ * **不许只留一个空下拉框。** 空下拉在作者眼里是「这儿坏了」，不是「我还没配」——
+ * 而这两种情况下他该做的事完全不同。话里说的是接下来做什么，空这件事他自己看得见。
+ */
+export const NO_MODELS_FOR_EMBEDDING =
+  "还没有可用的模型。先在上面启用一个档案、勾上要用的模型，这里才选得到。";
+
+/**
+ * 重建要多久。**写实测的数，不写「可能较慢」。**
+ *
+ * 这颗按钮按下去之后几分钟里屏幕上没有别的动静，作者不知道该等还是该重来。一个量级
+ * 摆在那儿他才等得下去：作者本机 ollama + `qwen3-embedding:0.6b`，六百段中文实测
+ * 37.7 秒；一本一百万字的书是一千六百多段。
+ */
+export const REBUILD_TAKES_MINUTES =
+  "重建要把整本书重新算一遍：本机小模型六百段中文约半分钟，一本长篇要几分钟。";
+
+/**
+ * 索引状态那两枚小字。**它们和 `reason` 不是一回事，别合并。**
+ *
+ * 后端的 `reason` 只有**一句**，而 `stale`（作品变了）和 `mismatch`（换了模型或者
+ * 那一档没了）是两个各自独立的布尔，可以同时为真——那时作者只会读到其中一句，另一件
+ * 事在屏幕上没有任何痕迹。这两枚小字回答的是「哪几件事不对」，那一句回答的是「为什么」。
+ *
+ * 所以它们**只说状态，不解释**：解释是后端那一句的活，这一侧一个字都不写。
+ */
+export const INDEX_STALE_BADGE = "已过期";
+export const INDEX_MISMATCH_BADGE = "配置对不上";
+
+/**
+ * 重建那颗按钮上写什么。
+ *
+ * 「建立」和「重建」分开：一个还没有索引的作品上写「重建」，作者会以为已经有一份、
+ * 只是要刷新——他多半根本不会去按那颗按钮，而那正是他今晚要做的第一件事。
+ */
+export function rebuildLabel(built: boolean, running: boolean): string {
+  if (running) return "正在建立索引…";
+  return built ? "重建索引" : "建立索引";
+}
+
+/**
+ * 这个索引是**哪一档**建的——拿 `profileId` 去换作者看得见的那个名字。
+ *
+ * **`profileId` 和 `model` 是后端分好的两个字段，这一侧不许把它们拼成一个字符串。**
+ * 拼出来的 `profile-a:qwen3-embedding:0.6b` 有两处坏：一是屏幕上那几个字不再是作者
+ * 认得的档案名（他给档案起的名字叫「自建 Ollama」），二是模型名自己带冒号，拼进去
+ * 之后谁也拆不回来。而这两个字段正是作者分得清「这份索引是 ollama 建的还是 DeepSeek
+ * 建的」的唯一线索。
+ *
+ * 那一档已经不在了时退回 id 本身：**那仍然是数据**，不是这一侧编的一句话，而且后端
+ * 的 `reason` 那时正好在说「那个服务商档案已经不在了」。
+ */
+export function indexProfileName(
+  profileId: string | null,
+  profiles: readonly ProviderProfile[],
+): string | null {
+  if (profileId === null) return null;
+  return profiles.find((profile) => profile.id === profileId)?.name ?? profileId;
+}
+
+/**
+ * 选中的这个嵌入模型，请求会发到哪个地址。
+ *
+ * **这是作者今晚唯一能确认「嵌入没走 DeepSeek」的地方。** 两个下拉长得一样、列的是
+ * 同一张表，光看「档案名 · 模型名」他分不出请求最后打到哪儿去；把那一档的 `baseUrl`
+ * 摆出来，`http://127.0.0.1:11434/v1` 和 `https://api.deepseek.com` 一眼就是两回事。
+ *
+ * 走的是 `qualified → profileId → profiles`，**不拿 `providerName` 去 `profiles` 里
+ * 按名字找**：档案随时能改名，而且两档同名并不违法。
+ */
+export function embeddingEndpoint(
+  qualified: string | null,
+  models: readonly QualifiedModel[],
+  profiles: readonly ProviderProfile[],
+): string | null {
+  if (qualified === null) return null;
+  const chosen = models.find((one) => one.qualified === qualified);
+  if (chosen === undefined) return null;
+  const profile = profiles.find((one) => one.id === chosen.profileId);
+  return profile === undefined || profile.baseUrl === "" ? null : profile.baseUrl;
 }

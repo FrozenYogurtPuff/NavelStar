@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CollabThread, type PendingAsk } from "./CollabThread";
 import { MODEL_NOT_CONFIGURED_SENTENCE } from "./errors";
 import { threadIdForFocus, type AgentFocus } from "./focus";
+import { indexStatus } from "../settings/indexStatus.fixture";
 
 const FOCUS: AgentFocus = { kind: "chapter", id: "c1" };
 const HISTORY_SENTENCE = "协作历史无法读取；请保留作品包并联系支持人员";
@@ -171,6 +172,10 @@ function stubBackend(options: BackendOptions = {}): Call[] {
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input instanceof Request ? input.url : input);
       calls.push({ url, init });
+      // 「去设置里配」会把整个「模型」面板挂起来，那一段最下面要读一次索引状态。
+      // **这一条要在 `/settings/` 前面**：不然它会被那一条顺手接走，答一份模型设置
+      // 回去——而屏幕上就会多出一句「读不到索引状态」。
+      if (url.endsWith("/search/index")) return json(200, indexStatus());
       if (url.includes("/settings/")) {
         return (options.settings ?? (() => json(200, MODEL_SETTINGS)))();
       }

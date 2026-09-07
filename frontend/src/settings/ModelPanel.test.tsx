@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { indexStatus } from "./indexStatus.fixture";
 import { ModelPanel } from "./ModelPanel";
 import {
   KEY_CONFIGURED_PLACEHOLDER,
@@ -88,6 +89,8 @@ function stubBackend(options: BackendOptions = {}): Call[] {
       if (url.endsWith("/settings/model")) {
         return (options.model ?? (() => json(200, STORED)))();
       }
+      // 面板最下面那一段挂上去就读一次索引状态。这个文件问的不是索引，给一份正常的。
+      if (url.endsWith("/search/index")) return json(200, indexStatus());
       throw new Error(`没有预料到的请求：${url}`);
     }),
   );
@@ -446,9 +449,15 @@ describe("A3 没有「看一眼已存的 key」这个开关", () => {
     }
     /*
       面板上一个 `<button>` 都不该多出来。这份清单里现在多了档案那一段的三颗——
-      新建、以及那一行上的改名和删除（这份读数里只有一档）。**开关和单选钮不在这
-      份清单里**：它们是 `checkbox` / `radio`，不是 `button`，这一条不该管到它们。
+      新建、以及那一行上的改名和删除（这份读数里只有一档）——和最下面向量检索那一段
+      的一颗。**开关和单选钮不在这份清单里**：它们是 `checkbox` / `radio`，不是
+      `button`，这一条不该管到它们。
+
+      先等那一颗到位再点清单：它的字随索引状态变（没建是「建立索引」，建过是
+      「重建索引」），而 `renderPanel` 只等到 Base URL 有值就返回，那时索引状态
+      多半还在路上。不等，这一条会按微任务的先后随机红。
     */
+    await screen.findByRole("button", { name: "重建索引" });
     expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
       "+新建档案",
       "改名",
@@ -456,6 +465,7 @@ describe("A3 没有「看一眼已存的 key」这个开关", () => {
       "获取模型列表",
       "+添加",
       "保存",
+      "重建索引",
     ]);
   });
 });

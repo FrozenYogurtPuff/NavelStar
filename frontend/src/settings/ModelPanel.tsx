@@ -8,6 +8,7 @@ import {
   type ModelSettings,
 } from "../api/settings";
 import { Glyph } from "../ui";
+import { EmbeddingSection } from "./EmbeddingSection";
 import {
   apiKeyForProvider,
   BLANK_PROFILE_NAME,
@@ -745,6 +746,16 @@ export function ModelPanel() {
           保存
         </button>
       </div>
+
+      {/*
+        向量检索那一段，摆在最下面。**不另起一类**（`SETTINGS_CATEGORIES` 一个字没动）：
+        它列的是和上面「启用哪些模型」同一张表，而作者多半要把嵌入指到另一档去——分成
+        两类之后这两个选择再也不同框，「它们不是一回事」这件事就没地方看得见了。
+
+        它自己订阅 `store.ts` 那一份，也自己读索引状态：这一段和上面那半屏之间**没有
+        共享状态**，上面那些草稿（还没保存的 Base URL、勾选）一个字都不该影响到它。
+      */}
+      <EmbeddingSection />
     </div>
   );
 }

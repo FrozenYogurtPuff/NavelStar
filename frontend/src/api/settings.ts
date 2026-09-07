@@ -512,6 +512,24 @@ export async function saveAgent(body: {
 }
 
 /**
+ * 这本书用哪个模型做嵌入。**限定名，跟 `saveAgent` 的 `model` 同一种字符串。**
+ *
+ * 和对话模型是**两条独立的路**，这一点是这本书的作者亲自撞出来的：他的对话在
+ * DeepSeek，而 DeepSeek 那把 key 打 `/v1/embeddings` 实测 404——嵌入只能落在本机
+ * ollama 那一档。两件事共用一个选择就是让他二选一，而两个他都要。
+ *
+ * `?package=` **不传**，和 `/settings/model` 同一条规矩：后端有默认选中的包，多传
+ * 一个参数就是多一处能和它分家的地方。
+ *
+ * 请求体只有 `model` 一个键（`EmbeddingSettingsBody`），`null` 是「不用嵌入」，
+ * 后端会把它写成空——**不是「别动磁盘上那一份」**。这条路上没有 key，也就没有
+ * `apiKey: null` 那种「保持原样」的语义，别照着 `saveProvider` 长回来一份。
+ */
+export async function saveEmbeddingModel(model: string | null): Promise<SettingsSave> {
+  return saved(await request("/settings/embedding", "PUT", { model }));
+}
+
+/**
  * 向服务商拉模型列表。**会真的走网络、会慢、会失败**，所以它自己一条路，
  * 和「保存配置」的成功语义分开（design 8.6）。
  *

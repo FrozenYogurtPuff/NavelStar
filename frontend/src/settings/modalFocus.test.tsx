@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
 import { VariantA } from "../variants/VariantA";
+import { indexStatus } from "./indexStatus.fixture";
 import { SettingsModal } from "./SettingsModal";
 import { focusables } from "./focusTrap";
 
@@ -54,6 +55,13 @@ function stubBackend(): void {
       const url = String(input instanceof Request ? input.url : input);
       if (url.endsWith("/settings/model")) {
         return new Response(JSON.stringify(STORED), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      // 「模型」那一类最下面那一段挂上去就读一次索引状态。
+      if (url.endsWith("/search/index")) {
+        return new Response(JSON.stringify(indexStatus()), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });

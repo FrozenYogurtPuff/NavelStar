@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { describe, expect, it, vi } from "vitest";
 import { PROFILE_ENABLE_MISSING, PROFILE_RENAME_MISSING } from "../api/settings";
 import { AgentPicker } from "./AgentPicker";
+import { indexStatus } from "./indexStatus.fixture";
 import { ModelPanel } from "./ModelPanel";
 import { BLANK_PROFILE_NAME, KEY_NOT_NEEDED, NEW_PROFILE_NAME, NO_PROFILES_YET } from "./panel";
 
@@ -170,6 +171,13 @@ function statefulBackend(initial?: Partial<Stored>) {
       if (method !== "GET") sent.push({ method, url, body });
 
       if (url.endsWith("/settings/model")) return json(view());
+
+      /*
+        面板最下面那一段一挂上去就读一次索引状态。这个文件问的不是索引，所以给一份
+        「一切正常」的：`reason` 是 `null`，屏幕上就不会多出一句报错——`getByRole("status")`
+        那几条断言问的是保存回执那一个槽，多一个 role=status 它们就不知道该指谁了。
+      */
+      if (url.endsWith("/search/index")) return json(indexStatus());
 
       /*
         启用 / 停用。**只写那一位**：这一档的 `baseUrl`、`apiKey`、`enabledModels`、
@@ -1232,6 +1240,9 @@ describe("老形状的响应（顶层投影、没有 `models`）", () => {
             configPath: "/Users/an/.config/navelstar/settings.json",
           });
         }
+        // 设置读不出来和索引读不读得出来是两件事：这一条给一份正常的，好让下面那句
+        // 「读不到当前设置」只可能来自上面那份畸形的响应。
+        if (url.endsWith("/search/index")) return json(indexStatus());
         throw new Error(`没有预料到的请求：${url}`);
       }),
     );

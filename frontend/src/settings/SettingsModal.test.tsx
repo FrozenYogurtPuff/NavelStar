@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { indexStatus } from "./indexStatus.fixture";
 import { SettingsModal } from "./SettingsModal";
 import { SETTINGS_CATEGORIES } from "./panel";
 
@@ -40,6 +41,13 @@ function stubBackend(): void {
       const url = String(input instanceof Request ? input.url : input);
       if (url.endsWith("/settings/model")) {
         return new Response(JSON.stringify(STORED), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      // 「模型」那一类最下面那一段挂上去就读一次索引状态。
+      if (url.endsWith("/search/index")) {
+        return new Response(JSON.stringify(indexStatus()), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
@@ -117,9 +125,17 @@ describe("项目设置模态框", () => {
 
     await screen.findByLabelText("Base URL");
     const calls = (globalThis.fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls;
-    // 打开设置**不是**一次修改。真正的写只能由作者按「保存」发起。
+    /*
+      打开设置**不是**一次修改。真正的写只能由作者按「保存」发起。
+
+      清单里现在有两条读：模型面板那一份设置，和最下面向量检索那一段的索引状态。
+      两条都是 `GET`。这一条守的正是那一段最贵的一件事——**打开设置不许自动重建
+      索引**：真去自动跑一次，这儿会多出一条 `["POST", "/api/search/index/rebuild"]`
+      而红掉。
+    */
     expect(calls.map((call) => [(call[1] as RequestInit | undefined)?.method, String(call[0])])).toEqual([
       ["GET", "/api/settings/model"],
+      ["GET", "/api/search/index"],
     ]);
   });
 });

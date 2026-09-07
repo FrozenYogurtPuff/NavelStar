@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { AgentPicker } from "./AgentPicker";
+import { indexStatus } from "./indexStatus.fixture";
 import { ModelPanel } from "./ModelPanel";
 
 /**
@@ -138,6 +139,9 @@ function statefulBackend(initial?: Partial<Stored>) {
       if (url.endsWith("/settings/provider/models")) {
         return json({ models: state.availableModels });
       }
+      // 面板最下面那一段挂上去就读一次索引状态。这个文件问的是「保存后重新读设置」，
+      // 索引这条路只要不挡道就行，给一份正常的。
+      if (url.endsWith("/search/index")) return json(indexStatus());
       if (url.endsWith("/settings/provider") && method === "PUT") {
         // 写哪一档是必填的（`ProviderSettingsBody` 是 StrictRequest）。
         if (body.profileId !== PROFILE_ID) {
