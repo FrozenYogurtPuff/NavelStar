@@ -43,7 +43,7 @@ import {
   stashRestoreNotice,
 } from "../history/restoreNotice";
 import { useSession } from "../session";
-import type { Concept, Material, NarrativePoint, NarrativeSpan, PlanNode, PlanPane, Relation, SettingView, Surface, Work } from "../types";
+import type { Concept, Material, NarrativePoint, NarrativeSpan, PlanNode, PlanPane, Relation, SettingView, Surface, Work, WorldPane } from "../types";
 import { Caret, Chevron, Glyph, Kicker, Rule, Tag, TinyButton } from "../ui";
 import { ChronologySurface } from "./ChronologyWorkbench";
 import { ExistenceHost } from "./ExistenceHost";
@@ -53,8 +53,9 @@ import { RelationSection } from "./RelationSection";
 import { TensedEditor } from "./TensedEditor";
 import { TimelineSurface } from "./TimelineWorkbench";
 import { VolumesSurface } from "./VolumesWorkbench";
-import { WriteSurface, changeListSection } from "./VariantAWrite";
+import { ChangePreviewBanner, WriteSurface, changeListSection } from "./VariantAWrite";
 import {
+  SidebarBanner,
   SidebarHeader,
   UnifiedSidebar,
   type SidebarSection,
@@ -62,28 +63,16 @@ import {
 
 export const variantName = "工作台";
 
-/** 一页拨到了别的时间，以及回去的那条路。 */
-type NowDrift = { page: string; title: string; back: () => void };
+/** 当前这一页拨到了别的时间，以及回去的那条路。 */
+type NowDrift = { title: string; back: () => void };
 
 /**
- * 标注 5 的范围，写成一个判断。
+ * 当前这一页此刻正看着的别处。
  *
- * 作者确认「时间观」是「世界观」的笔误后，这条只管 世界观 与 故事计划 两页。
- * 时间轴是故事计划下面的一个 pane 而不是第四个 surface，所以「时间轴页不在
- * 范围内」在这里只能写成对 pane 的排除 —— 少了这一句，撤出去的那一页会跟着
- * 一起改。创作页由标注 2 管，也不走这条。
- */
-function nowBelongsInSidebar(surface: Surface, planPane: PlanPane): boolean {
-  if (surface === "world") return true;
-  if (surface === "plan") return planPane !== "timeline";
-  return false;
-}
-
-/**
- * 哪些页面此刻正看着别的时刻。
- *
- * 横栏和侧边栏两种形态都要问这件事，而它们必须给出同一个答案 —— 一个说漂了、
- * 一个说没漂，作者没有第三处可以去查。所以判断只写一遍。
+ * 只有侧边栏抬头一种形态在问它了——顶栏那条「此刻」横栏已经整条撤掉（作者
+ * 2026-09-07：「取消 创作 和 故事计划 页顶栏的 此刻 状态条」）。判断留在这个
+ * hook 里，是因为它同时管两页（世界观、故事计划-时间轴），而那两页各有各的
+ * 抬头：写两份，早晚一份说漂了另一份说没漂。
  */
 function useNowDrifts(): NowDrift[] {
   const session = useSession();
@@ -91,16 +80,17 @@ function useNowDrifts(): NowDrift[] {
     ? timeNodeById(session.planWork, session.timeNodeId)
     : undefined;
 
-  // 只报**当前这一页**看着的别处。合并说明：`useNowDrifts` 这个壳子来自
-  // newsideui（横栏和侧边栏要共用同一个答案），里面的判断沿用我们这边——
-  // 「哪些页面在漂」在我们这一侧已经收窄成「作者正看着的那一页在不在漂」，
-  // 所以这里返回的至多一条。两种形态问的仍旧是同一个函数。
+  // 只报**当前这一页**看着的别处：作者手边能做的动作只有这一页的，替别处喊
+  // 一声既没有可按的按钮，那颗按钮拨的又是看不见的那一页。所以至多一条。
+  //
+  // 页名不再进句子里（作者 2026-09-07 把那句话改成了「当前正在查看「…」时刻
+  // 版本」），`NowDrift` 也就不再带 `page`——只有当前这一页会说话，说出「哪一
+  // 页」是一句废话。
   const drift: NowDrift | null =
     session.surface === "world"
       ? session.worldTimeId === session.nowTimeId
         ? null
         : {
-            page: "世界观页",
             title: timeTitle(session.planWork, session.worldTimeId),
             back: () => session.setWorldTimeId(session.nowTimeId),
           }
@@ -115,79 +105,11 @@ function useNowDrifts(): NowDrift[] {
           selectedMoment?.kind === "point" &&
           selectedMoment.id !== session.nowTimeId
         ? {
-            page: "时间轴页",
             title: selectedMoment.title,
             back: () => session.setTimeNodeId(session.nowTimeId),
           }
         : null;
   return drift === null ? [] : [drift];
-}
-
-/**
- * 此刻 — the moment the manuscript is at, derived from the caret and shown
- * here read-only. Nothing anywhere writes it back: what moves is each page's
- * own viewing time, and when the page in front of the author has been dialed
- * off 此刻 this strip is where they find that out, and the way back.
- *
- * 只说**当前这一页**。另一页拨到了哪里，是站到那一页上才需要知道的事——顶栏
- * 替它喊一声，作者手边并没有可做的动作，而那颗「回到此刻」拨的又是看不见的
- * 那一页，按下去屏幕上什么都不会变。所以这条横栏只认第一条：`useNowDrifts`
- * 至多给出一条，「并排两个按钮」这件事由那个函数堵死。
- */
-function NowStrip() {
-  const session = useSession();
-  const drift = useNowDrifts()[0] ?? null;
-
-  return (
-    <div
-      role="group"
-      aria-label="此刻"
-      className="relative flex h-9 shrink-0 items-center border-t border-[#ece5db] px-6 text-[13px]"
-    >
-      {/*
-        「此刻 X ⚠ 某页正在查看「Y」」相对**整条栏**居中，所以它绝对定位，不和
-        右边那些按钮排在同一条流里。
-
-        把文字和按钮放进同一个 flex 行再 `justify-center` 是不行的：那样居中的是
-        「文字 + 按钮」这个整体，按钮有多宽，文字就偏左多少——而按钮的宽度取决于
-        当下有几页在漂移，于是同一句话会随着别处的状态左右挪动。绝对定位让这段
-        文字的位置只由它自己决定：**把按钮整个拿掉，它一个像素都不会动。**
-
-        不可点，所以 `pointer-events-none`——它盖在整条栏上，挡住右边的按钮就是
-        另一种「屏幕上能点的东西点了没反应」。
-      */}
-      <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-4 overflow-hidden px-6">
-        <span className="flex shrink-0 items-center gap-2 text-[#8d8277]">
-          <Glyph name="clock" className="text-[14px] text-[#a0958a]" />
-          此刻
-          <span className="font-medium text-[#4a4139]">
-            {timeTitle(session.planWork, session.nowTimeId)}
-          </span>
-        </span>
-        {drift && (
-          <span className="shrink-0 truncate text-[#9a5a00]">
-            ⚠ {drift.page}正在查看「{drift.title}」
-          </span>
-        )}
-      </div>
-      {/*
-        按钮靠右。`relative` 是为了排在上面那层绝对定位的兄弟之上——同为定位元素
-        时后来者在上，它才点得到。
-      */}
-      <div className="relative ml-auto flex shrink-0 items-center gap-1">
-        {drift && (
-          <button
-            type="button"
-            aria-label={`${drift.page}回到此刻`}
-            onClick={drift.back}
-            className="rounded-md px-2 py-0.5 text-[#9a5a00] transition hover:bg-white"
-          >
-            ⟳ 回到此刻
-          </button>
-        )}
-      </div>
-    </div>
-  );
 }
 
 /**
@@ -275,11 +197,11 @@ function ManuscriptExportNotice({
 }
 
 /**
- * 此刻，竖过来 —— 标注 5 要的那个「单独的侧边栏」的芯子。
+ * 此刻，摆在侧边栏抬头里 —— 现在是它唯一的形态。
  *
- * 和横栏是同一份内容、同一个 `useNowDrifts`，区别只在横栏把漂移挤在一行里滚，
- * 这里一条一占一行。世界观与故事计划两页走这个；创作页与时间轴页不在这条标注
- * 的范围内，仍旧用顶上的横栏。
+ * 世界观页与故事计划页都走这个（时间轴那一格也在内：顶栏横栏撤掉之后，「它继续
+ * 用横栏」这条排除没有了依据）。创作页没有自己的查看时间，那一栏抬头说的是当前
+ * 故事时间，不是这一块。
  */
 function NowSidebarBlock() {
   const session = useSession();
@@ -300,22 +222,13 @@ function NowSidebarBlock() {
       ) : (
         <div className="mt-2 space-y-1.5">
           {drifts.map((drift) => (
-            <div
-              key={drift.page}
-              className="rounded-xl border border-[#ecd8bd] bg-[#fff8e8] p-2.5"
-            >
-              <div className="text-[12px] leading-4 text-[#9a5a00]">
-                ⚠ {drift.page}正在查看「{drift.title}」
-              </div>
-              <button
-                type="button"
-                aria-label={`${drift.page}回到当前时刻`}
-                onClick={drift.back}
-                className="mt-1.5 w-full rounded-lg bg-white px-2 py-1.5 text-[12px] text-[#9a5a00] ring-1 ring-[#e4ddd5] transition hover:ring-[#d7c4a8]"
-              >
-                ⟳ 回到当前时刻
-              </button>
-            </div>
+            <SidebarBanner
+              key={drift.title}
+              message={<>⚠ 当前正在查看「{drift.title}」时刻版本</>}
+              actionLabel="⟳ 回到当前时刻"
+              actionAriaLabel="回到当前时刻"
+              onAction={drift.back}
+            />
           ))}
         </div>
       )}
@@ -323,7 +236,7 @@ function NowSidebarBlock() {
   );
 }
 
-/** 侧边栏里那种占满一行的按钮。计划页的视图切换和世界观页的增删都用它。 */
+/** 侧边栏里那种占满一行的按钮。世界观页的新建与删除用它。 */
 function SidebarRowButton({
   label,
   active = false,
@@ -356,10 +269,66 @@ function SidebarRowButton({
   );
 }
 
+/**
+ * 故事计划下面的四格版图。
+ *
+ * **名字是作者给的，id 一个字没动**（作者 2026-09-07：「故事线（原节点树改名）、
+ * 大纲（原卷与章）、时间轴、时序图」）。id 牵着会话状态、跳转（`search.ts` 的
+ * `openOutlineAt` 那一路）和一堆测试，改名只该改屏幕上那几个字。
+ *
+ * 顺序也是作者给的：时间轴排在时序图前面，和原来那一排不一样。
+ *
+ * 不带图标：原来在侧栏那一排竖着的行里，只有「时间轴」挂了一个钟——四格并排成一
+ * 行之后，一个有三个没有反而看着像它是另一类东西。
+ */
+const PLAN_PANES: { id: PlanPane; label: string }[] = [
+  { id: "tree", label: "故事线" },
+  { id: "volumes", label: "大纲" },
+  { id: "timeline", label: "时间轴" },
+  { id: "chronology", label: "时序图" },
+];
+
+/** 世界观下面的两格。同上：只改 label，`setting` / `material` 原样。 */
+const WORLD_PANES: { id: WorldPane; label: string }[] = [
+  { id: "setting", label: "设定卡" },
+  { id: "material", label: "参考资料" },
+];
+
+/**
+ * 顶栏那一排下面的二级项：当前这一页的版图。
+ *
+ * **只出现当前这一页的那一组。** 三页的二级项同框，作者按下去会跳页，而这一排
+ * 说的是「这一页里看哪一格」——两件事挤在一行，屏幕上就没有一个地方还说得清
+ * 「我现在在哪儿」。创作页没有版图，这一行整条不出现。
+ *
+ * **不带条数。** 原来那两颗设定/资料按钮上挂着数：设定那个是全书的，资料那个
+ * 是**跟着左边搜索框变的命中条数**。两个数并排摆到顶栏上，后者会被读成「全书
+ * 有这么多份资料」——一个在作者删掉搜索词之后就会变的数。宁可不带。
+ */
+function surfacePanes(
+  session: ReturnType<typeof useSession>,
+): { key: string; label: string; active: boolean; go: () => void }[] {
+  if (session.surface === "plan")
+    return PLAN_PANES.map((pane) => ({
+      key: pane.id,
+      label: pane.label,
+      active: session.planPane === pane.id,
+      go: () => session.setPlanPane(pane.id),
+    }));
+  if (session.surface === "world")
+    return WORLD_PANES.map((pane) => ({
+      key: pane.id,
+      label: pane.label,
+      active: session.worldPane === pane.id,
+      go: () => session.setWorldPane(pane.id),
+    }));
+  return [];
+}
+
 function TopBar() {
   const session = useSession();
   const [menuOpen, setMenuOpen] = useState(false);
-  const nowLivesInSidebar = nowBelongsInSidebar(session.surface, session.planPane);
+  const panes = surfacePanes(session);
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
   const [txtOpen, setTxtOpen] = useState(false);
@@ -637,9 +606,39 @@ function TopBar() {
           </div>
         </div>
       </div>
-      {/* 标注 5 只收走 世界观 与 故事计划 两页的此刻；创作页(标注 2 走的是
-          当前故事时间)和时间轴页不在范围内，横栏原样留着。 */}
-      {!nowLivesInSidebar && <NowStrip />}
+      {/*
+        二级项：当前这一页的版图。作者 2026-09-07 要求把侧栏那两处切换搬上顶栏
+        （计划页的「视图」那一段、世界观页左列顶上那两颗）。
+
+        **摆成常驻的一行，不是点开才有的下拉。** 作者说的是「点击故事计划时，能
+        有下方选项」，呈现由这边定：这四格是作者一天里要来回切几十次的东西，藏进
+        下拉等于给每一次切换加一次点击，而收起来那颗还得替他记着现在在哪一格。摊
+        在顶栏底下这一行，「有哪几格」和「现在在哪一格」同时是看得见的。
+
+        高度正好是撤掉的那条「此刻」横栏让出来的 `h-9`：整条顶栏的净高没有比原来
+        更高。创作页没有版图，这一行整条不出现，那一页反而比原来矮了一条。
+      */}
+      {panes.length > 0 && (
+        <div className="flex h-9 shrink-0 items-center justify-center border-t border-[#ece5db] px-6">
+          <nav aria-label="版图" className="flex h-full items-center gap-1">
+            {panes.map((pane) => (
+              <button
+                key={pane.key}
+                type="button"
+                aria-current={pane.active ? "page" : undefined}
+                onClick={pane.go}
+                className={`flex h-full items-center gap-1.5 border-b-2 px-3 text-[13px] transition ${
+                  pane.active
+                    ? "border-[#c59a62] font-medium text-[#172c2a]"
+                    : "border-transparent text-[#8d8277] hover:text-[#4a4139]"
+                }`}
+              >
+                {pane.label}
+              </button>
+            ))}
+          </nav>
+        </div>
+      )}
       <RestoreNotice
         message={restoreNotice}
         onOpen={() => setVersionsOpen(true)}
@@ -1185,13 +1184,6 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
   );
 }
 
-const PLAN_PANES: { id: PlanPane; label: string; icon?: string }[] = [
-  { id: "tree", label: "节点树" },
-  { id: "volumes", label: "卷与章" },
-  { id: "chronology", label: "时序图" },
-  { id: "timeline", label: "时间轴", icon: "clock" },
-];
-
 function PlanWorkbench() {
   const session = useSession();
   const currentWork = session.planWork;
@@ -1299,39 +1291,19 @@ function PlanWorkbench() {
       </div></>}</div>
       <UnifiedSidebar
         header={
-          /* 标注 5：时间轴 pane 撤出了范围，所以那一支不给抬头。 */
-          nowBelongsInSidebar("plan", session.planPane) ? (
-            <SidebarHeader kicker="此刻">
-              <NowSidebarBlock />
-            </SidebarHeader>
-          ) : undefined
+          /* 计划页四格都给抬头：时间轴那一格原来在顶栏说自己拨走了，作者
+             2026-09-07 要求它也搬进侧栏，于是这里不再分格。 */
+          <SidebarHeader kicker="此刻">
+            <ChangePreviewBanner />
+            <NowSidebarBlock />
+          </SidebarHeader>
         }
         sections={[
-          {
-            id: "plan-pane",
-            title: "视图",
-            // 前三个原来确实在横栏上；「卷与章」是后加的，没在那条横栏上待过，
-            // 所以这句话分开说，不把它算进那三个里去。
-            hint: "原来在页顶那条横栏右边的三个按钮，加上后来的「卷与章」。",
-            body: (
-              <div className="space-y-1.5">
-                {PLAN_PANES.map((pane) => (
-                  <SidebarRowButton
-                    key={pane.id}
-                    label={pane.label}
-                    icon={pane.icon}
-                    active={session.planPane === pane.id}
-                    onClick={() => session.setPlanPane(pane.id)}
-                  />
-                ))}
-              </div>
-            ),
-          },
           /*
            * 裁决甲：「清单三个页面都在」。同一行，同一份，见 `changeListSection`。
            *
-           * 排在「视图」后面：那一段是这一页自己的操作（作者要先决定看哪一格），
-           * 清单跟着光标所在的那一章走，和这一页看的是哪一格无关。
+           * 这里原来上面还有一段「视图」，四个版图按钮摆在侧栏里；作者
+           * 2026-09-07 把版图切换整合进顶栏，那一段整段撤掉了。
            */
           changeListSection(),
         ]}
@@ -1935,8 +1907,6 @@ function WorldWorkbench() {
   const concept: Concept | undefined = currentWork.concepts.find((item) => item.id === session.conceptId) ?? currentWork.concepts[0];
   const material: Material | undefined = currentWork.materials.find((item) => item.id === session.materialId) ?? currentWork.materials[0];
   const relation = currentWork.relations.find((item) => item.id === session.relationId);
-  const settingMatches = currentWork.concepts.filter((item) => `${item.title}${item.type}${item.description}`.includes(query));
-  const settingCount = settingMatches.length + currentWork.relations.length;
   const materialMatches = currentWork.materials.filter((item) => `${item.title}${item.body}${item.useWhen}`.includes(query));
 
   /**
@@ -2039,12 +2009,14 @@ function WorldWorkbench() {
       <div className="flex min-w-0 flex-1 flex-col overflow-y-auto bg-[#f7f3ee]">
         {/* 标注 4：原来这里有一条横栏（「世界之内 · 世界之外」+ 说明文字 +
             删除/新建两个按钮），整条删掉：说明文字不要，两个操作按钮改到侧边栏。
-            真正的 设定/资料 切换在左边列表顶上，没有动。 */}
-        <div className="grid flex-1 grid-cols-[340px_minmax(0,1fr)] gap-0"><aside className="border-r border-[#d8cfc4] p-6"><div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2"><Glyph name="search" className="text-[#a0958a]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索设定与资料" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none" /><span className="text-[12px] text-[#b2a79c]">⌘ K</span></div><div className="mt-7 flex items-center justify-between"><div className="flex gap-1 rounded-lg bg-[#ece7e0] p-1"><button type="button" onClick={() => session.setWorldPane("setting")} className={`rounded-md px-3 py-1.5 text-[13px] ${session.worldPane === "setting" ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278]"}`}>设定 <span className="ml-1 text-[12px]">{settingCount}</span></button><button type="button" onClick={() => session.setWorldPane("material")} className={`rounded-md px-3 py-1.5 text-[13px] ${session.worldPane === "material" ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278]"}`}>资料 <span className="ml-1 text-[12px]">{materialMatches.length}</span></button></div><TinyButton className="h-7 w-7 rounded-lg p-0 text-[#927044]"><Glyph name="filter" /></TinyButton></div>{session.worldPane === "setting" && <div className="mt-3 flex gap-1 rounded-lg bg-[#f2eee8] p-1">{SETTING_VIEWS.map((view) => <button key={view.id} type="button" onClick={() => session.setSettingView(view.id)} className={`flex-1 rounded-md px-2 py-1 text-[12px] transition ${session.settingView === view.id ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278] hover:text-[#5a5149]"}`}>{view.label}</button>)}</div>}<div className="mt-5 space-y-1">{session.worldPane === "setting" ? <SettingList currentWork={currentWork} query={query} /> : materialMatches.map((item) => <button type="button" key={item.id} onClick={() => session.setMaterialId(item.id)} className={`group flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left ${item.id === material?.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 rounded-full bg-[#c59a62]" /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]">{item.title}</span><span className="mt-1 block line-clamp-1 text-[12px] text-[#a2978d]">{item.useWhen}</span></span><Glyph name="arrow" className="text-[#bdb1a5] opacity-0 group-hover:opacity-100" /></button>)}</div></aside><section className="bg-[#fffdf9] px-12 py-9"><div className="mx-auto max-w-[760px]">{session.worldPane === "setting" ? (session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <ConceptCard currentWork={currentWork} concept={concept} />) : <>{material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} />}</>}</div></section></div>
+            设定/资料 切换后来（2026-09-07）也从左列顶上搬去了顶栏，这里剩下的
+            〔概念 / 关系 / 此刻〕是设定卡自己的三格，留在原地。 */}
+        <div className="grid flex-1 grid-cols-[340px_minmax(0,1fr)] gap-0"><aside className="border-r border-[#d8cfc4] p-6"><div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2"><Glyph name="search" className="text-[#a0958a]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索设定与资料" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none" /><span className="text-[12px] text-[#b2a79c]">⌘ K</span></div><div className="mt-7 flex items-center justify-end"><TinyButton className="h-7 w-7 rounded-lg p-0 text-[#927044]"><Glyph name="filter" /></TinyButton></div>{session.worldPane === "setting" && <div className="mt-3 flex gap-1 rounded-lg bg-[#f2eee8] p-1">{SETTING_VIEWS.map((view) => <button key={view.id} type="button" onClick={() => session.setSettingView(view.id)} className={`flex-1 rounded-md px-2 py-1 text-[12px] transition ${session.settingView === view.id ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278] hover:text-[#5a5149]"}`}>{view.label}</button>)}</div>}<div className="mt-5 space-y-1">{session.worldPane === "setting" ? <SettingList currentWork={currentWork} query={query} /> : materialMatches.map((item) => <button type="button" key={item.id} onClick={() => session.setMaterialId(item.id)} className={`group flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left ${item.id === material?.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 rounded-full bg-[#c59a62]" /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]">{item.title}</span><span className="mt-1 block line-clamp-1 text-[12px] text-[#a2978d]">{item.useWhen}</span></span><Glyph name="arrow" className="text-[#bdb1a5] opacity-0 group-hover:opacity-100" /></button>)}</div></aside><section className="bg-[#fffdf9] px-12 py-9"><div className="mx-auto max-w-[760px]">{session.worldPane === "setting" ? (session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <ConceptCard currentWork={currentWork} concept={concept} />) : <>{material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} />}</>}</div></section></div>
       </div>
       <UnifiedSidebar
         header={
           <SidebarHeader kicker="此刻">
+            <ChangePreviewBanner />
             <NowSidebarBlock />
           </SidebarHeader>
         }

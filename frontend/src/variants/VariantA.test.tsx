@@ -718,20 +718,106 @@ describe("node tree: which plan node is this passage", () => {
   });
 });
 
-// --- 顶栏「此刻」只跟当前页 --------------------------------------------------
+// --- 顶栏二级项：当前这一页的版图 --------------------------------------------
 
-const nowStrip = () => screen.getByRole("group", { name: "此刻" });
+/**
+ * 作者 2026-09-07：「点击故事计划时，能有下方选项：故事线（原节点树改名）、大纲
+ * （原卷与章）、时间轴、时序图，这个版图切换的功能整合到顶栏菜单中，删除侧栏的
+ * 视图切换。同样地，世界观下面也有选项：设定卡、参考资料，删除左侧栏的设定、
+ * 资料切换。」
+ *
+ * 这一组问三件事：名字与顺序是不是作者给的那一份、点下去**换的是屏幕上那一格**
+ * 而不只是按钮的高亮、以及三页的二级项不同框（创作页一条都不出）。
+ */
+describe("顶栏二级项 · 版图切换", () => {
+  /** 顶栏那一行二级项，自左至右。它有自己的 `aria-label`，不会撞上主导航那一排。 */
+  const topPanes = () =>
+    within(screen.getByRole("navigation", { name: "版图" }))
+      .getAllByRole("button")
+      .map((button) => button.textContent ?? "");
+
+  /** 世界观页左边那一列——设定/资料那两颗原来就钉在这里面。 */
+  const worldLeftColumn = () =>
+    screen.getByPlaceholderText("搜索设定与资料").closest("aside")!;
+
+  it("计划页上是作者定的四个名字和顺序，旧名字一个都不剩", () => {
+    openPlan();
+
+    // 时间轴排在时序图前面，和原来那一排不一样——顺序也是作者给的。
+    expect(topPanes()).toEqual(["故事线", "大纲", "时间轴", "时序图"]);
+    expect(screen.queryByRole("button", { name: "节点树" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "卷与章" })).toBeNull();
+  });
+
+  it("点「大纲」，换掉的是屏幕上那一格", () => {
+    openPlan();
+    // 认那一格里的内容，不认按钮的高亮：只问 `aria-current`，把 `onClick` 摘掉
+    // 照样绿——那时候作者点下去屏幕上什么都不会变。
+    expect(screen.queryByLabelText("卷纲 · 卷一 · 青绫")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "大纲" }));
+    expect(screen.getByLabelText("卷纲 · 卷一 · 青绫")).toBeInTheDocument();
+
+    // 改名要改到底：顶栏写「大纲」、进来这一格的抬头还写「卷与章」的话，作者看见的
+    // 是两个名字。（创作页那棵「卷与章」树不在这一页上，不会误伤。）
+    expect(screen.queryByText("卷与章")).toBeNull();
+  });
+
+  it("世界观页上是两颗，左列里那一对连同它们的条数一起没了", () => {
+    openPlan();
+    goTo("世界观");
+
+    expect(topPanes()).toEqual(["设定卡", "参考资料"]);
+
+    // 左列顶上原来摆着〔设定 N｜资料 N〕。搬上顶栏之后左列里一颗都不该剩——
+    // 分清左列和顶栏，问的是「左列里没有」，不是「整页上没有」。
+    expect(
+      within(worldLeftColumn()).queryByRole("button", { name: /^设定/ }),
+    ).toBeNull();
+    expect(
+      within(worldLeftColumn()).queryByRole("button", { name: /^资料/ }),
+    ).toBeNull();
+
+    // 设定卡自己那三格没有动，还在左列里。
+    for (const view of ["概念", "关系", "此刻"]) {
+      expect(
+        within(worldLeftColumn()).getByRole("button", { name: view }),
+      ).toBeInTheDocument();
+    }
+  });
+
+  it("点「参考资料」，换掉的是屏幕上那一格", () => {
+    openPlan();
+    goTo("世界观");
+    expect(screen.queryByLabelText("资料正文")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "参考资料" }));
+    expect(screen.getByLabelText("资料正文")).toBeInTheDocument();
+  });
+
+  it("创作页没有版图，那一行整条不出现", () => {
+    openPlan();
+    goTo("创作");
+
+    // 三页的二级项不同框：创作页上一条都不该有，别页那几颗也不该跟过来。
+    expect(screen.queryByRole("navigation", { name: "版图" })).toBeNull();
+    for (const label of ["故事线", "大纲", "时序图", "设定卡", "参考资料"]) {
+      expect(screen.queryByRole("button", { name: label })).toBeNull();
+    }
+  });
+});
+
+// --- 侧栏「此刻」只跟当前页 --------------------------------------------------
 
 /**
  * 世界观页与故事计划页上「此刻」的那一块。
  *
- * 标注 5 把这两页的此刻从顶栏那条横栏收进了统一侧边栏的抬头
- * （`SidebarHeader kicker="此刻"` 里的 `NowSidebarBlock`）。横栏本身没有撤：创作
- * 页、以及故事计划页的时间轴那一格仍旧用它。所以下面这一组问的还是同一件事——
- * 「当前这一页有没有拨到别处、只说它一页的事、拨走了怎么回来」——只是同一件事现在
- * 有两副摆法，测试跟着摆法走。
+ * 标注 5 先把这两页的此刻从顶栏那条横栏收进了统一侧边栏的抬头
+ * （`SidebarHeader kicker="此刻"` 里的 `NowSidebarBlock`）；作者 2026-09-07 又把
+ * 横栏整条撤掉，于是只剩这一副摆法。下面这一组问的还是同一件事——「当前这一页有
+ * 没有拨到别处、只说它一页的事、拨走了怎么回来」——只是照它现在摆的地方去问。
  *
- * 竖过来那一份，回去的那颗按钮念的是「回到当前时刻」；横栏上念的是「回到此刻」。
+ * 回去的那颗按钮念的是「回到当前时刻」。
  */
 const nowBlock = () =>
   within(screen.getByRole("complementary", { name: "统一侧边栏" })).getByText(
@@ -771,43 +857,46 @@ function dialBothPagesAway() {
   );
 }
 
-describe("此刻 strip: only the page in front of the author", () => {
+describe("此刻 in the sidebar: only the page in front of the author", () => {
   it("names one page's drift at a time, whichever page that is", () => {
     dialBothPagesAway();
 
-    // 两页都拨走了，但世界观页上只说世界观页的事，也只给它那一颗按钮。
-    expect(nowBlock()).toHaveTextContent("世界观页正在查看「名册被点」");
-    expect(nowBlock()).not.toHaveTextContent("时间轴页正在查看");
-    expect(screen.getByLabelText("世界观页回到当前时刻")).toBeInTheDocument();
-    // 两副摆法各有各的说法，所以这里问的是「时间轴页那颗按钮一个都没有」。
-    expect(screen.queryByLabelText(/^时间轴页回到/)).toBeNull();
+    // 两页都拨走了，但世界观页上只说世界观页看着的那一刻，而且只有一条。
+    expect(nowBlock()).toHaveTextContent("当前正在查看「名册被点」时刻版本");
+    expect(nowBlock()).not.toHaveTextContent("结案前夜");
+    expect(
+      within(nowBlock()).getAllByLabelText("回到当前时刻"),
+    ).toHaveLength(1);
 
     goTo("故事计划");
     fireEvent.click(screen.getByRole("button", { name: "时间轴" }));
 
-    // 换一页，换一条——另一页的漂移原样留着，只是不在这条栏上喊。
-    expect(nowStrip()).toHaveTextContent("时间轴页正在查看「结案前夜」");
-    expect(nowStrip()).not.toHaveTextContent("世界观页正在查看");
-    expect(screen.getByLabelText("时间轴页回到此刻")).toBeInTheDocument();
-    expect(screen.queryByLabelText(/^世界观页回到/)).toBeNull();
+    // 换一页，换一条——另一页的漂移原样留着，只是不在这条抬头上喊。
+    expect(nowBlock()).toHaveTextContent("当前正在查看「结案前夜」时刻版本");
+    expect(nowBlock()).not.toHaveTextContent("名册被点");
+    expect(
+      within(nowBlock()).getAllByLabelText("回到当前时刻"),
+    ).toHaveLength(1);
   });
 
-  it("says nothing on the write page, 此刻 itself aside", () => {
+  it("says nothing on the write page — it has no viewing time of its own", () => {
     dialBothPagesAway();
     goTo("创作");
 
     // 创作页没有自己的查看时间，别页拨到哪儿它都做不了什么。
     expect(screen.queryByText(/正在查看/)).toBeNull();
-    // 「一条回去的路都没给」——两副摆法各有各的念法，两种都得问到。
     expect(screen.queryByLabelText(/回到(此刻|当前时刻)/)).toBeNull();
-    // 左边那句只读的「此刻 X」不受影响。
-    expect(nowStrip()).toHaveTextContent(/此刻\s*青绫抵司/);
+    // 顶栏那条「此刻」横栏撤掉之后，创作页读的是它自己那一份：当前故事时间。
+    // 它跟着光标走，不跟另外两页的查看时间走。
+    expect(
+      screen.getByLabelText("当前故事时间：青绫抵司"),
+    ).toBeInTheDocument();
   });
 
   it("says nothing on the plan page's other panes either", () => {
     dialBothPagesAway();
     goTo("故事计划");
-    fireEvent.click(screen.getByRole("button", { name: "节点树" }));
+    fireEvent.click(screen.getByRole("button", { name: "故事线" }));
 
     // 树和时序图都不按查看时间读，替它们报一句「正在查看别处」是在说
     // 一件屏幕上不成立的事。

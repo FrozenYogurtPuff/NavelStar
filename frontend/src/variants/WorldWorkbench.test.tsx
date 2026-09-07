@@ -600,7 +600,6 @@ describe("world page: stepping between versions", () => {
 });
 
 describe("此刻: one clock, and each page's own viewing time", () => {
-  const nowStrip = () => screen.getByRole("group", { name: "此刻" });
   const goTo = (surface: string) =>
     fireEvent.click(screen.getByRole("button", { name: surface }));
 
@@ -608,8 +607,8 @@ describe("此刻: one clock, and each page's own viewing time", () => {
    * 世界观页上「此刻」的那一块。
    *
    * 标注 5 把世界观页与故事计划页的此刻从顶栏那条横栏收进了统一侧边栏的抬头
-   * （`SidebarHeader kicker="此刻"` 里的 `NowSidebarBlock`）。横栏本身没有撤：
-   * 创作页、以及故事计划页的时间轴那一格，走的仍旧是它。
+   * （`SidebarHeader kicker="此刻"` 里的 `NowSidebarBlock`）；作者 2026-09-07
+   * 又把横栏本身整条撤掉，创作页与时间轴那一格剩下的那条路也归到这里来了。
    *
    * 所以这一组问的还是同一件事——此刻是哪一刻、这一页有没有拨到别处、拨走了怎么
    * 回来——只是照它现在摆的地方去问。抬头是**按「此刻」这两个字找**到的：那一块
@@ -638,54 +637,17 @@ describe("此刻: one clock, and each page's own viewing time", () => {
     expect(viewing()).toBe("名册被点");
   });
 
-  /**
-   * 「此刻 X ⚠ 某页正在查看「Y」」要相对**整条栏**居中，不是相对「这段文字 + 那颗
-   * 按钮」居中。
-   *
-   * jsdom 量不了像素，所以这里钉的是**区分对错的那个结构**。做错的写法只有一种
-   * 形状：把文字和按钮排进同一条 flex 流再 `justify-center`——那样按钮必然是被居
-   * 中那一层的后代，它有多宽，文字就往左偏多少，而它的宽度取决于当下有几页在漂移。
-   * 按钮不在那一层里，就是「把按钮拿掉，文字一个像素都不会动」的可断言写法。
-   */
-  it("centres the strip on the whole bar, not on the strip plus its button", () => {
-    // 站到还有横栏的那一页上问。标注 5 收走的是世界观页与故事计划页的此刻，
-    // 时间轴那一格排除在外，横栏在那里原样还在——这一条问的正是**横栏的摆法**，
-    // 不是「此刻这件事摆在哪儿」，所以它跟着横栏走，而不是改口去问侧边栏。
-    openWrite();
-    fireEvent.click(screen.getByRole("button", { name: /^·\s*3\s*青绫纸/ }));
-    goTo("故事计划");
-    fireEvent.click(screen.getByRole("button", { name: "时间轴" }));
-    fireEvent.click(
-      within(screen.getByLabelText("筛选时间点").closest("aside")!).getByRole(
-        "button",
-        { name: /结案前夜/ },
-      ),
-    );
-
-    const strip = nowStrip();
-    const back = within(strip).getByLabelText("时间轴页回到此刻");
-    const centred = within(strip).getByText(/正在查看/).closest("div");
-
-    // 居中的是这一整段话，此刻与漂移警告在同一层里。
-    expect(centred).toHaveTextContent(/此刻\s*青绫抵司/);
-    // 而按钮不在这一层里——它的宽度进不来，也就推不动这段文字。
-    expect(centred?.contains(back)).toBe(false);
-    // 按钮还在栏上，在末尾那一格（右侧）。
-    expect(strip.lastElementChild?.contains(back)).toBe(true);
-  });
-
   it("says so in the sidebar once the world page is dialed away", () => {
     openWorld();
     view("结案前夜");
 
-    expect(nowBlock()).toHaveTextContent("世界观页正在查看「结案前夜」");
+    expect(nowBlock()).toHaveTextContent("当前正在查看「结案前夜」时刻版本");
     // 拨动的是查看时间,此刻本身没有跟着走——它没有反向写入的口子。
     expect(within(nowBlock()).getByText("青绫抵司")).toBeInTheDocument();
 
-    // 竖过来那一份，那颗按钮念的是「回到当前时刻」（横栏上是「回到此刻」）。
-    fireEvent.click(screen.getByLabelText("世界观页回到当前时刻"));
+    fireEvent.click(within(nowBlock()).getByLabelText("回到当前时刻"));
     expect(viewing()).toBe("青绫抵司");
-    expect(screen.queryByLabelText(/^世界观页回到/)).toBeNull();
+    expect(within(nowBlock()).queryByLabelText("回到当前时刻")).toBeNull();
   });
 
   it("leaves the write page where the caret put it", () => {

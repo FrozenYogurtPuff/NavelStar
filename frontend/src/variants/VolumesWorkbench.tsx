@@ -6,6 +6,10 @@ import { Kicker } from "../ui";
 /**
  * 故事计划的第四格：卷与章的纲目，作者在这里写。
  *
+ * **这一格叫「大纲」。** 作者 2026-09-07 给顶栏那排版图标签定名时写的是「大纲
+ * （原卷与章）」，所以抬头跟着改成同一个字——顶栏点进来写着「大纲」，进来这一格
+ * 的抬头还写「卷与章」，作者会当成两个地方。`PlanPane` 的 id 仍是 `volumes`。
+ *
  * **编辑只有这一处。** 创作页那棵卷与章树只给一行小字预览和一个跳过来的箭头——
  * 同一段字在两个地方都能改，作者就得先想清楚自己在哪一边，而两边的失败横条、
  * 两边的合并时机迟早会各说各的。
@@ -83,7 +87,7 @@ export function VolumesSurface() {
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-[#f8f5f0]">
       <div className="shrink-0 border-b border-[#e2d9cf] px-6 py-3">
-        <Kicker className="text-[#a0958a]">卷与章</Kicker>
+        <Kicker className="text-[#a0958a]">大纲</Kicker>
         <div className="mt-1 text-[13px] text-[#8b8177]">
           卷纲与章纲写在这里。创作页左边那棵树只给第一行的预览，改在这一格。
         </div>

@@ -54,7 +54,8 @@ function openMaterials(seed: Work = work) {
       <VariantA />
     </SessionProvider>,
   );
-  fireEvent.click(screen.getByRole("button", { name: /^资料/ }));
+  // 这一格的切换从左列顶上搬到了顶栏，名字也从「资料」改成了作者定的「参考资料」。
+  fireEvent.click(screen.getByRole("button", { name: "参考资料" }));
 }
 
 const body = () => screen.getByLabelText("资料正文") as HTMLTextAreaElement;

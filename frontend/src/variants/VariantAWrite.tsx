@@ -49,6 +49,7 @@ import { chapterFocus, liveNowTimeId, threadIdForFocus } from "../agent/focus";
 import { cardDescriptionKey } from "../changeList";
 import type { ChangeApply, WorkText } from "../changeList";
 import {
+  SidebarBanner,
   SidebarHeader,
   UnifiedSidebar,
   type SidebarReveal,
@@ -942,6 +943,7 @@ function WriteSidebar({
       reveal={reveal}
       header={
         <SidebarHeader kicker="页边协作">
+          <ChangePreviewBanner />
           <CurrentStoryTimePicker time={time} derived={derived} />
           <div className="mt-2 text-[13px] font-medium text-[#3f4844]">
             {selection === null
@@ -1548,6 +1550,37 @@ export function changeListSection(): SidebarSection {
     hint: "这条脉络里 agent 提出来、等作者点头的那些改动。",
     body: <ChangeListTab />,
   };
+}
+
+/**
+ * 「正在应用变更清单预览」——右侧栏抬头上那条横幅。
+ *
+ * 作者 2026-09-07：「现在应用变更清单预览，进入状态与退出提示都不醒目」。原来
+ * 进入预览这件事只在正文里说：逐字上色，外加抬头右端一颗小小的「退出预览」。上
+ * 了色的字本身就是他要读的东西，读着读着就忘了这一份不是自己的稿子；而那颗出口
+ * 贴在正文抬头右端，和「预览」两个字隔了半屏。所以改成和另外两条「不是常态」同
+ * 一副长相（`SidebarBanner`），摆在右侧栏抬头最上面——横幅在，就说明屏幕上这一份
+ * 是提议的样子，出口就在这句话底下。
+ *
+ * **三个页面都挂**（裁决甲：变更清单三页都在）。预览是会话级的一个开关，不是创作
+ * 页的局部状态：作者可以在清单上点开预览、再切去世界观查一条设定，那时候预览还
+ * 亮着，只做创作页等于让他在另外两页看不见自己开着什么。
+ *
+ * 出口只有 `session.clearChangePreview()` 这一个（`session.tsx`）。
+ */
+export function ChangePreviewBanner() {
+  const session = useSession();
+  if (session.changePreview === null) return null;
+  return (
+    <div className="mb-2">
+      <SidebarBanner
+        message={<>⚠ 正在应用变更清单预览</>}
+        actionLabel="退出预览"
+        actionAriaLabel="退出预览"
+        onAction={session.clearChangePreview}
+      />
+    </div>
+  );
 }
 
 /**
@@ -2481,11 +2514,10 @@ export function WriteSurface() {
   /**
    * 预览的时候节拍模式让位。
    *
-   * 节拍模式给抬头挂的是 `pointer-events-none`，而「退出预览」那个按钮就在抬头里
-   * ——两个一起亮着，作者退不出去。屏幕中间那两个浮标（「正在调整…」）也会压在
-   * 预览上面。侧边栏在节拍模式下同样是 `pointer-events-none`（`UnifiedSidebar` 的
-   * `dimmed`），所以点不出「先开节拍、再点一条」这个次序；能撞上的是反过来那个：
-   * 先预览，再从结构树里点一个节拍——结构树只被 dim，没有被禁用。
+   * 节拍模式把抬头和侧边栏一起挂上 `pointer-events-none`，而「退出预览」那颗按钮
+   * 两边都在过：原来在正文抬头里，现在在右侧栏抬头那条横幅里——两个一起亮着，作者
+   * 哪一边都点不到，退不出去。屏幕中间那两个浮标（「正在调整…」）也会压在预览上面。
+   * 能撞上的次序是：先预览，再从结构树里点一个节拍——结构树只被 dim，没有被禁用。
    *
    * **只是让位，不是关掉**：`session.beatId` 一个字没动，退出预览之后节拍模式原样
    * 回来。作者的选择不该被另一个功能顺手清掉。
@@ -2577,17 +2609,15 @@ export function WriteSurface() {
             {previewing ? (
               // 预览占的是同一条格子，不是再挤一条出来：这一条说的一直是「正文
               // 现在是什么状态」，而「你看的不是你的稿子」正是最该说的那一种。
+              //
+              // 出口原来也在这一行的右端。作者 2026-09-07 说进出都不醒目，出口
+              // 收进了右侧栏抬头那条横幅（`ChangePreviewBanner`）：一句话配一颗
+              // 整行按钮，比贴在这一行末尾的一颗小字醒目。两颗同名按钮隔着半屏
+              // 各说各的没有价值，所以这里只留下解释，不再留第二个出口。
               <>
                 <Glyph name="write" className="text-[#b87819]" />
                 <strong className="font-medium text-[#69543a]">这是提议改完之后的样子</strong>
                 <span>还没有采纳，你的稿子一个字都没动；带颜色的是它要增删的地方。</span>
-                <button
-                  type="button"
-                  onClick={session.clearChangePreview}
-                  className="ml-auto text-[#9a5a00]"
-                >
-                  退出预览
-                </button>
               </>
             ) : selectedBeat === null ? (
               <>

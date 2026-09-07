@@ -250,7 +250,7 @@ describe("timeline page", () => {
     expect(screen.queryByRole("button", { name: /青绫抵司/ })).toBeNull();
 
     // 计划页的对应时间选择里也不该再有它。
-    fireEvent.click(screen.getByRole("button", { name: "节点树" }));
+    fireEvent.click(screen.getByRole("button", { name: "故事线" }));
     fireEvent.click(screen.getByRole("button", { name: "对应时间" }));
     const picker = screen.getByRole("dialog");
     expect(
@@ -582,7 +582,10 @@ describe("creating a moment from where it is needed", () => {
 });
 
 describe("timeline page: its own viewing time, and the way back to 此刻", () => {
-  const nowStrip = () => screen.getByRole("group", { name: "此刻" });
+  // 「正在查看…」从顶栏那条横栏搬到了右侧栏抬头（作者 2026-09-07）。世界观页上
+  // 有两个 complementary，这里明说要的是那条统一侧边栏。
+  const sidebar = () =>
+    screen.getByRole("complementary", { name: "统一侧边栏" });
   const selectedTitle = () => screen.getByLabelText("时间点名称");
   const goToNow = () =>
     fireEvent.click(screen.getByRole("button", { name: "滚动到此刻" }));
@@ -593,18 +596,20 @@ describe("timeline page: its own viewing time, and the way back to 此刻", () =
     expect(selectedTitle()).toHaveValue("入司夜");
   });
 
-  it("says so in the top bar once dialed away, and goes back in one click", () => {
+  it("says so at the top of the sidebar once dialed away, and goes back in one click", () => {
     openTimeline();
     fireEvent.click(listRow(/结案前夜/));
     expect(selectedTitle()).toHaveValue("结案前夜");
 
-    expect(nowStrip()).toHaveTextContent("时间轴页正在查看「结案前夜」");
+    expect(sidebar()).toHaveTextContent("当前正在查看「结案前夜」时刻版本");
     // 拨的是查看时间，此刻没有跟着走。
-    expect(nowStrip()).toHaveTextContent(/此刻\s*入司夜/);
+    expect(within(sidebar()).getByText("入司夜")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByLabelText("时间轴页回到此刻"));
+    fireEvent.click(
+      within(sidebar()).getByLabelText("回到当前时刻"),
+    );
     expect(selectedTitle()).toHaveValue("入司夜");
-    expect(screen.queryByLabelText("时间轴页回到此刻")).toBeNull();
+    expect(screen.queryByLabelText("回到当前时刻")).toBeNull();
   });
 
   it("does not call a selected folder a viewing time", () => {
@@ -612,7 +617,7 @@ describe("timeline page: its own viewing time, and the way back to 此刻", () =
     // 文件夹是一段时间不是一个时刻，选中它没有「拨到别处」这回事。
     fireEvent.click(listRow(/青绫案发/));
     expect(screen.getByLabelText("文件夹名称")).toHaveValue("青绫案发");
-    expect(screen.queryByLabelText("时间轴页回到此刻")).toBeNull();
+    expect(screen.queryByLabelText("回到当前时刻")).toBeNull();
   });
 
   it("opens the folders 此刻 is folded inside", () => {

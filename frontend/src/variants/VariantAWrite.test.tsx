@@ -1676,8 +1676,8 @@ describe("变更清单 · 点一条就在正文上看", () => {
   });
 
   it("退出预览，两条路都回得到作者自己的稿子", async () => {
-    // 亮着的那一条上再点一下、和头顶那颗「退出预览」，是同一件事的两个入口。
-    // 少哪一个作者都可能卡在一份不是自己写的稿子前面。
+    // 亮着的那一条上再点一下、和右侧栏抬头那条横幅上的「退出预览」，是同一件事的
+    // 两个入口。少哪一个作者都可能卡在一份不是自己写的稿子前面。
     stubChangeList([changeItem()]);
     openWrite();
 
@@ -1977,7 +1977,8 @@ describe("变更清单 · 三个页面都挂", () => {
      * 页上出现的是第三章那一条，跟创作页上那一条逐字同一句。
      */
     goToSurface("故事计划");
-    expect(sectionTitles(/^(视图|变更清单)$/)).toEqual(["视图", "变更清单"]);
+    // 「视图」那一段随版图切换搬上顶栏一起撤了，计划页这一栏现在只剩这一格。
+    expect(sectionTitles(/^变更清单$/)).toEqual(["变更清单"]);
     expect(
       await screen.findByRole("button", { name: "这一段可以照原样替换" }),
     ).toBeInTheDocument();
@@ -2045,6 +2046,106 @@ describe("变更清单 · 三个页面都挂", () => {
     expect(said).toContain(current);
     expect(said).toContain(drifted);
     expect(said).not.toContain("外面仿得再真");
+  });
+});
+
+/**
+ * 作者的原话：「现在应用变更清单预览，进入状态与退出提示都不醒目，建议在 页边协作
+ * 顶栏 参考世界观页的 `⚠ 世界观页正在查看「名册被点」 ⟳ 回到当前时刻` 的样式显示：
+ * **正在应用变更清单预览　退出预览** 进行显示」
+ *
+ * 两句一组，缺一不可：一句问「横幅在不在抬头上」，一句问「按下去预览是不是真的
+ * 熄了」。只有前一句的话，画一条不接 `session.clearChangePreview()` 的横幅照样绿，
+ * 而作者会对着一份退不出去的稿子。
+ *
+ * 三个页面各问一次：预览是会话级的一个开关，作者可以开着它切去别页。
+ */
+describe("变更清单预览 · 进出都在右侧栏抬头上", () => {
+  /**
+   * 右侧栏最上面那一块抬头（`SidebarHeader`）。
+   *
+   * 判据钉的是「摆在抬头里」：底下那些段落收起来是**卸掉**的
+   * （`UnifiedSidebar` 的 `open &&`），出口混进去就会跟着一起消失。
+   */
+  const sidebarHeader = () =>
+    screen
+      .getByRole("complementary", { name: "统一侧边栏" })
+      .querySelector<HTMLElement>(":scope > div")!;
+
+  const exitPreview = () =>
+    fireEvent.click(
+      within(sidebarHeader()).getByRole("button", { name: "退出预览" }),
+    );
+
+  /** 开一份预览：清单上那一条点亮，正文换成带颜色的那一份。 */
+  async function previewOnWritePage() {
+    stubChangeList([changeItem()]);
+    openWrite();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "这一段可以照原样替换" }),
+    );
+    await screen.findByLabelText("正文预览");
+  }
+
+  it("创作页：横幅在抬头上，点它正文就回到作者自己那一份", async () => {
+    await previewOnWritePage();
+
+    expect(sidebarHeader()).toHaveTextContent("正在应用变更清单预览");
+
+    exitPreview();
+    await waitFor(() =>
+      expect(screen.getByLabelText("章节正文")).toBeInTheDocument(),
+    );
+    expect(sidebarHeader()).not.toHaveTextContent("正在应用变更清单预览");
+    expect(screen.queryByLabelText("正文预览")).toBeNull();
+  });
+
+  it("故事计划页：横幅跟过来，在这里也退得掉", async () => {
+    await previewOnWritePage();
+    goToSurface("故事计划");
+
+    expect(sidebarHeader()).toHaveTextContent("正在应用变更清单预览");
+
+    exitPreview();
+    expect(sidebarHeader()).not.toHaveTextContent("正在应用变更清单预览");
+
+    // 「真的熄了」只有回到创作页才看得见：那一页的正文是卸掉的，不是藏起来的。
+    goToSurface("创作");
+    await waitFor(() =>
+      expect(screen.getByLabelText("章节正文")).toBeInTheDocument(),
+    );
+    expect(screen.queryByLabelText("正文预览")).toBeNull();
+  });
+
+  it("世界观页：横幅跟过来，在这里也退得掉", async () => {
+    await previewOnWritePage();
+    goToSurface("世界观");
+
+    expect(sidebarHeader()).toHaveTextContent("正在应用变更清单预览");
+
+    exitPreview();
+    expect(sidebarHeader()).not.toHaveTextContent("正在应用变更清单预览");
+
+    goToSurface("创作");
+    await waitFor(() =>
+      expect(screen.getByLabelText("章节正文")).toBeInTheDocument(),
+    );
+    expect(screen.queryByLabelText("正文预览")).toBeNull();
+  });
+
+  it("「此刻」那块读数和横幅并存，预览排在上面", async () => {
+    await previewOnWritePage();
+    goToSurface("世界观");
+
+    // 两块谁也不许把谁顶掉：世界观页的抬头本来就常驻着此刻那一块。
+    const header = sidebarHeader();
+    expect(header).toHaveTextContent("正在应用变更清单预览");
+    expect(within(header).getByText("青绫抵司")).toBeInTheDocument();
+
+    // 次序：先横幅，后此刻。`compareDocumentPosition` 的 4 是「前者在后者之前」。
+    const banner = within(header).getByText(/正在应用变更清单预览/);
+    const now = within(header).getByText("青绫抵司");
+    expect(banner.compareDocumentPosition(now) & 4).toBeTruthy();
   });
 });
 

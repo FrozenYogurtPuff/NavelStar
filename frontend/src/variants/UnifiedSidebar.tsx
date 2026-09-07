@@ -135,6 +135,40 @@ export function UnifiedSidebar({
   );
 }
 
+/**
+ * 侧边栏抬头里那条米黄色的横幅：一句「现在看到的不是常态」，加一条回去的路。
+ *
+ * **一份长相，三处内容。** 世界观页拨到别的时刻、时间轴页拨到别的时刻、正文上
+ * 铺着一条提议的预览——三件事在作者眼里是同一类：屏幕上这一份不是他平常那一份，
+ * 而且随时可以退回去。长相各画各的，早晚会长成三个样子（`RoundCard` 那次已经
+ * 是这个理由），所以摆法只有这一份，各自只交出话和那颗按钮上写什么。
+ */
+export function SidebarBanner({
+  message,
+  actionLabel,
+  actionAriaLabel,
+  onAction,
+}: {
+  message: ReactNode;
+  actionLabel: string;
+  actionAriaLabel: string;
+  onAction: () => void;
+}) {
+  return (
+    <div className="rounded-xl border border-[#ecd8bd] bg-[#fff8e8] p-2.5">
+      <div className="text-[12px] leading-4 text-[#9a5a00]">{message}</div>
+      <button
+        type="button"
+        aria-label={actionAriaLabel}
+        onClick={onAction}
+        className="mt-1.5 w-full rounded-lg bg-white px-2 py-1.5 text-[12px] text-[#9a5a00] ring-1 ring-[#e4ddd5] transition hover:ring-[#d7c4a8]"
+      >
+        {actionLabel}
+      </button>
+    </div>
+  );
+}
+
 /** 侧边栏顶上那块常驻的抬头：此刻，或者当前故事时间。三屏共用。 */
 export function SidebarHeader({
   kicker,

@@ -172,9 +172,9 @@ describe("chronology chart", () => {
       </SessionProvider>,
     );
     fireEvent.click(screen.getByRole("button", { name: "时序图" }));
-    // 「当众揭穿」有对应时间，所以主 fixture 没有空列；改用节点树里
+    // 「当众揭穿」有对应时间，所以主 fixture 没有空列；改用故事线里
     // 新建的空节点来触发。
-    fireEvent.click(screen.getByRole("button", { name: "节点树" }));
+    fireEvent.click(screen.getByRole("button", { name: "故事线" }));
     fireEvent.click(
       screen.getByRole("button", { name: "在第 4 个位置插入节点" }),
     );
@@ -189,7 +189,7 @@ describe("chronology chart", () => {
     openChart();
     fireEvent.click(screen.getByRole("button", { name: "3 当众揭穿" }));
 
-    // 不用再手动切回节点树——点击本身就是过去。
+    // 不用再手动切回故事线——点击本身就是过去。
     expect(screen.getByLabelText("节点标题")).toHaveValue("当众揭穿");
   });
 
