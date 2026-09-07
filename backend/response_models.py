@@ -283,6 +283,7 @@ class SemanticSearchResults(ResponseModel):
     query: str
     available: bool
     calibrated: bool
+    stale: bool
     reason: str | None
     truncated: bool
     hits: list[SemanticSearchHit]

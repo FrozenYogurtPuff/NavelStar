@@ -60,9 +60,12 @@ async def semantic_search(
     if embedder is None:
         embedder = embed_texts
     status = index_status(package)
-    base = {"query": query, "available": False, "calibrated": False, "reason": status.get("reason"), "truncated": False, "hits": []}
-    if not status["built"] or status["mismatch"] or status["stale"]:
+    base: dict[str, Any] = {"query": query, "available": False, "calibrated": False, "stale": bool(status["stale"]), "reason": status.get("reason"), "truncated": False, "hits": []}
+    if not status["built"] or status["mismatch"]:
         return base
+    stale_reason = "索引建于这次改动之前，最近的改动没算进来"
+    if status["stale"]:
+        base["reason"] = stale_reason
     try:
         model, profile = _embedding_model(package)
         if not model or not profile:
@@ -84,7 +87,10 @@ async def semantic_search(
             scored = [(row, score) for row, score in scored if score >= floor]
         if not scored:
             base.update(hits=[])
-            if floor is not None: base["reason"] = "没有和这句话意思相近的内容"
+            if floor is not None:
+                base["reason"] = "没有和这句话意思相近的内容"
+            if status["stale"]:
+                base["reason"] = stale_reason
             return base
         best: dict[tuple[str,str,str], tuple[dict[str,Any],float]] = {}
         work = load_work(package)
@@ -96,7 +102,9 @@ async def semantic_search(
             if key not in best or score > best[key][1]: best[key] = (hit, score)
         hits = [x[0] for x in sorted(best.values(), key=lambda x: (-x[1], x[0]["kind"], x[0]["id"], x[0]["field"] ))]
         base.update(available=True, truncated=len(hits)>limit, hits=hits[:limit])
-        if floor is not None:
+        if status["stale"]:
+            base["reason"] = stale_reason
+        if floor is not None and not status["stale"]:
             base["reason"] = None
         return base
     except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:  # provider failures are local to semantic search

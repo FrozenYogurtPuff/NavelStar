@@ -42,6 +42,7 @@ def test_calibrated_model_applies_floor_and_marks_result(tmp_path: Path, monkeyp
     result = asyncio.run(semantic_search(package, "match", 50, _fake))
     assert result["available"] is True
     assert result["calibrated"] is True
+    assert result["stale"] is False
     assert [hit["id"] for hit in result["hits"]] == ["c1"]
 
 
@@ -67,10 +68,33 @@ async def _fail(*args):
     raise RuntimeError("provider unavailable")
 
 
+def test_stale_index_still_returns_hits_with_warning(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config")); package = _package(tmp_path); _configure(tmp_path, package)
+    asyncio.run(rebuild_index(package, _fake))
+    with sqlite3.connect(package / "work.sqlite3") as conn:
+        conn.execute("UPDATE work SET revision = 1"); conn.commit()
+    result = asyncio.run(semantic_search(package, "match", 50, _fake))
+    assert result["available"] is True
+    assert result["stale"] is True
+    assert result["hits"]
+    assert result["reason"] == "索引建于这次改动之前，最近的改动没算进来"
+
+
+def test_mismatched_index_still_returns_no_hits(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config")); package = _package(tmp_path); _configure(tmp_path, package)
+    asyncio.run(rebuild_index(package, _fake))
+    settings = package / "settings.json"
+    settings.write_text(settings.read_text().replace("qwen3-embedding:0.6b", "p2:qwen3-embedding:0.6b"), encoding="utf-8" )
+    result = asyncio.run(semantic_search(package, "match", 50, _fake))
+    assert result["available"] is False
+    assert result["stale"] is False
+    assert result["hits"] == []
+
+
 def test_missing_index_reason_is_reused(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config")); package = _package(tmp_path); _configure(tmp_path, package)
     result = asyncio.run(semantic_search(package, "x", 50, _fake))
-    assert result["available"] is False and result["reason"] == "尚未建立索引"
+    assert result["available"] is False and result["stale"] is False and result["reason"] == "尚未建立索引"
 
 
 def test_calibrated_model_empty_result_has_explicit_reason(tmp_path: Path, monkeypatch) -> None:
@@ -83,6 +107,7 @@ def test_calibrated_model_empty_result_has_explicit_reason(tmp_path: Path, monke
     result = asyncio.run(semantic_search(package, "match", 50, _fake))
     assert result["available"] is True
     assert result["calibrated"] is True
+    assert result["stale"] is False
     assert result["hits"] == []
     assert result["reason"] == "没有和这句话意思相近的内容"
 
