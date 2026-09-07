@@ -241,7 +241,7 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("post", "/import/manuscript"): ("TxtImportResponse", {"revision", "volumes", "chapters"}),
         ("post", "/search/index/rebuild"): ("IndexRebuildResponse", {"chunks", "model", "profileId", "indexedRevision"}),
         ("get", "/search/index"): ("IndexStatus", {"built", "model", "profileId", "indexedRevision", "currentRevision", "chunks", "stale", "mismatch", "reason"}),
-        ("get", "/settings/model"): ("ModelSettingsResponse", {"baseUrl", "apiKey", "enabledModels", "model", "embeddingModel", "reasoningEffort", "availableModels", "configPath", "profiles", "models", "modelStatus", "embeddingModelStatus"}),
+        ("get", "/settings/model"): ("ModelSettingsResponse", {"model", "embeddingModel", "reasoningEffort", "configPath", "profiles", "models", "modelStatus", "embeddingModelStatus"}),
         ("put", "/settings/provider"): ("SettingsSavedResponse", {"saved"}),
         ("put", "/settings/provider/profiles/{profile_id}/enabled"): ("SettingsSavedResponse", {"saved"}),
         ("patch", "/settings/provider/profiles/{profile_id}"): ("SettingsSavedResponse", {"saved"}),
@@ -250,6 +250,9 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("put", "/settings/agent"): ("SettingsSavedResponse", {"saved"}),
         ("put", "/settings/embedding"): ("SettingsSavedResponse", {"saved"}),
     }
+    settings_model_keys = set(TestClient(create_app(seeded)).get("/settings/model").json())
+    assert settings_model_keys == expected[("get", "/settings/model")][1]
+
     app_routes = {
         (method.lower(), route.path)
         for route in create_app(seeded).routes

@@ -138,11 +138,6 @@ def _profile_list(user: dict[str, Any]) -> list[dict[str, Any]]:
     return []
 
 
-def _active_profile(user: dict[str, Any]) -> dict[str, Any]:
-    profiles = _profile_list(user)
-    return profiles[0] if profiles else {}
-
-
 def _find_model(value: Any, profiles: list[dict[str, Any]]) -> tuple[dict[str, Any], str] | None:
     """Resolve one model without ever treating an unknown qualified value as bare."""
     if not isinstance(value, str) or not value:
@@ -219,8 +214,6 @@ def _model_status(value: Any, profiles: list[dict[str, Any]]) -> dict[str, Any]:
 def model_view(package: str | Path) -> dict[str, Any]:
     user = user_settings()
     profiles = _profile_list(user)
-    active_profile = _active_profile(user)
-    provider: dict[str, Any] = active_profile
     raw_agent = package_settings(package).get("agent")
     agent: dict[str, Any] = raw_agent if isinstance(raw_agent, dict) else {}
     views = [
@@ -238,17 +231,9 @@ def model_view(package: str | Path) -> dict[str, Any]:
         }
         for item in profiles
     ]
-    # 兼容尚未迁移的前端：顶层 baseUrl/apiKey/enabledModels/availableModels
-    # 只投影 _active_profile（即 profiles[0]），不是所有启用档案的并集。
-    # 前端改用 models[] 后，应将这些顶层字段与 _active_profile 一并删除。
-    enabled = active_profile.get("enabledModels", [])
-    available = active_profile.get("availableModels", [])
     flat_models = [{"qualified": f"{p.get('id')}:{model}", "profileId": str(p.get('id')), "providerName": str(p.get('name', '')), "model": str(model)} for p in profiles if p.get('enabled', True) for model in p.get('enabledModels', [])]
     return {
         "models": flat_models,
-        "baseUrl": provider.get("baseUrl", ""),
-        "apiKey": masked_key(provider.get("apiKey")),
-        "enabledModels": enabled if isinstance(enabled, list) else [],
         "model": _view_model(agent.get("model"), profiles),
         "embeddingModel": (
             _view_model(package_settings(package).get("embedding", {}).get("model"), profiles)
@@ -256,7 +241,6 @@ def model_view(package: str | Path) -> dict[str, Any]:
         ),
         "reasoningEffort": agent.get("reasoningEffort"),
         "configPath": str(user_settings_path()),
-        "availableModels": available if isinstance(available, list) else [],
         "profiles": views,
         "modelStatus": _model_status(agent.get("model"), profiles),
         "embeddingModelStatus": _model_status(package_settings(package).get("embedding", {}).get("model") if isinstance(package_settings(package).get("embedding"), dict) else None, profiles),
@@ -302,16 +286,14 @@ def save_available_models(models: list[str], base_url: str, profile_id: str) -> 
     _write(user_settings_path(), _canonical_settings(existing, profiles))
 
 
-def write_provider(base_url: str, api_key: str | None, enabled_models: list[str], profile_id: str | None = None,
+def write_provider(base_url: str, api_key: str | None, enabled_models: list[str], profile_id: str,
                    name: str | None = None, keyless: bool = False) -> dict[str, Any]:
     existing, profiles = _settings_for_write()
-    target = next((item for item in profiles if item.get("id") == profile_id), None) if profile_id else _active_profile(existing)
-    if target is None and profile_id:
+    target = next((item for item in profiles if item.get("id") == profile_id), None)
+    if target is None:
         # write_provider: missing id means create; save_available_models treats it as caller error.
         target = {"id": profile_id, "name": name or "新档案", "apiKey": "", "enabled": True, "enabledModels": [], "availableModels": [], "keyless": False}
         profiles.append(target)
-    if target is None:
-        target = profiles[0]
     old_base = target.get("baseUrl")
     same_base = isinstance(old_base, str) and old_base.rstrip("/") == base_url.rstrip("/")
     saved_key = target.get("apiKey", "") if api_key is None and same_base else (api_key or "")

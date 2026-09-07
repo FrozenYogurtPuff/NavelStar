@@ -108,9 +108,9 @@ def test_provider_key_round_trip_semantics(tmp_path: Path, monkeypatch) -> None:
     client = TestClient(create_app(package))
     client.put("/settings/provider", json={"profileId": "default", "baseUrl": "http://one", "apiKey": "keep-me", "enabledModels": []})
     client.put("/settings/provider", json={"profileId": "default", "baseUrl": "http://two", "enabledModels": ["m"]})
-    assert client.get("/settings/model").json()["apiKey"] == {"configured": False, "hint": None}
+    assert client.get("/settings/model").json()["profiles"][0]["apiKey"] == {"configured": False, "hint": None}
     client.put("/settings/provider", json={"profileId": "default", "baseUrl": "http://two", "apiKey": "", "enabledModels": ["m"]})
-    assert client.get("/settings/model").json()["apiKey"]["configured"] is False
+    assert client.get("/settings/model").json()["profiles"][0]["apiKey"]["configured"] is False
 
 
 def test_missing_and_malformed_settings_are_disabled(tmp_path: Path, monkeypatch) -> None:
@@ -309,10 +309,10 @@ def test_provider_models_persist_and_retain(monkeypatch, tmp_path: Path) -> None
     client = TestClient(create_app(package))
     client.put("/settings/provider", json={"profileId": "default", "baseUrl": "http://one/v1", "enabledModels": ["a"]})
     assert client.post("/settings/provider/models", json={"profileId": "default", "baseUrl": "http://one/v1"}).json()["models"] == ["a", "b"]
-    body = client.get("/settings/model").json()
+    body = client.get("/settings/model").json()["profiles"][0]
     assert body["availableModels"] == ["a", "b"] and body["availableModels"] != body["enabledModels"]
     client.put("/settings/provider", json={"profileId": "default", "baseUrl": "http://one/v1", "enabledModels": []})
-    assert client.get("/settings/model").json()["availableModels"] == ["a", "b"]
+    assert client.get("/settings/model").json()["profiles"][0]["availableModels"] == ["a", "b"]
 
 
 def test_model_list_for_profile_preserves_other_profile_key(monkeypatch, tmp_path: Path) -> None:
@@ -595,7 +595,7 @@ def test_switching_base_url_without_key_clears_old_key(monkeypatch, tmp_path: Pa
     client = TestClient(create_app(package))
     client.put("/settings/provider", json={"profileId": "default", "baseUrl": "https://a.example/v1", "apiKey": "sk-A-PROVIDER-SECRET", "enabledModels": []})
     client.put("/settings/provider", json={"profileId": "default", "baseUrl": "https://b.example/v1", "apiKey": None, "enabledModels": []})
-    assert client.get("/settings/model").json()["apiKey"] == {"configured": False, "hint": None}
+    assert client.get("/settings/model").json()["profiles"][0]["apiKey"] == {"configured": False, "hint": None}
 
 
 @pytest.mark.parametrize("saved_key", [12345, ["a", "b"], {"k": "v"}, True, None])
@@ -684,7 +684,7 @@ def test_trailing_slash_base_url_keeps_key(monkeypatch, tmp_path: Path) -> None:
     client = TestClient(create_app(package))
     client.put("/settings/provider", json={"profileId": "default", "baseUrl": "https://x.example/v1", "apiKey": "sk-X-SECRET", "enabledModels": []})
     client.put("/settings/provider", json={"profileId": "default", "baseUrl": "https://x.example/v1/", "apiKey": None, "enabledModels": []})
-    assert client.get("/settings/model").json()["apiKey"]["configured"] is True
+    assert client.get("/settings/model").json()["profiles"][0]["apiKey"]["configured"] is True
 
 
 def test_normalize_legacy_provider_settings_preserves_provider_data_and_is_idempotent() -> None:

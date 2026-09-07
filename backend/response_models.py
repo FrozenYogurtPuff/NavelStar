@@ -239,13 +239,9 @@ class ModelOption(ResponseModel):
 
 
 class ModelSettingsResponse(ResponseModel):
-    base_url: str
-    api_key: MaskedApiKey
-    enabled_models: list[str]
     model: str | None
     embedding_model: str | None
     reasoning_effort: str | None
-    available_models: list[str]
     config_path: str
     profiles: list[ProviderProfileView] = Field(default_factory=list)
     models: list[ModelOption] = Field(default_factory=list)
