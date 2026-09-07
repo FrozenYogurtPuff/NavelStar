@@ -259,6 +259,16 @@ def test_time_point_move_base_captures_current_previous_sibling(seeded: Path) ->
         "after_id": "sf1",
     }
     assert proposal_base(seeded, "time.point.move", {"id": "sf1"})["after_id"] is None
+    assert proposal_base(seeded, "time.point.move", {"id": "t5"}) == {
+        "exists": True,
+        "parent_id": "sf3",
+        "after_id": "t4",
+    }
+    assert proposal_base(seeded, "time.point.move", {"id": "t3"}) == {
+        "exists": True,
+        "parent_id": "sf3",
+        "after_id": None,
+    }
 
 
 def test_plan_node_move_base_captures_current_previous_sibling_in_same_line(seeded: Path) -> None:
@@ -270,6 +280,21 @@ def test_plan_node_move_base_captures_current_previous_sibling_in_same_line(seed
         "after_id": "n3",
     }
     assert proposal_base(seeded, "plan.node.move", {"id": "n1", "after_id": "n6"})["after_id"] is None
+    assert proposal_base(seeded, "plan.node.move", {"id": "n2"}) == {
+        "exists": True,
+        "parent_id": "n1",
+        "after_id": None,
+    }
+    assert proposal_base(seeded, "plan.node.move", {"id": "n4"}) == {
+        "exists": True,
+        "parent_id": "n3",
+        "after_id": None,
+    }
+    assert proposal_base(seeded, "plan.node.move", {"id": "n8"}) == {
+        "exists": True,
+        "parent_id": None,
+        "after_id": "n5",
+    }
 
 
 def test_structural_merge_view_recognises_all_new_kinds(seeded: Path) -> None:
