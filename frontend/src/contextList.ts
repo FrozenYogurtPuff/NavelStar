@@ -769,13 +769,19 @@ function materialSection(
   corpus: Corpus,
   cap: number,
 ): ContextSection {
+  // 同分时按 `position` 排，不按 `work.materials` 的数组下标。
+  //
+  // 今天两者同解——`storage.py` 的 `_rows` 就是按 `position` 出的，`materials.py`
+  // 建 / 删 / 重排都会把 `position` 压回稠密唯一的 0..n-1——所以这一改一个字节的输出
+  // 都不动（`contracts/context-list-golden.json` 照旧全绿）。改的是**写下来的规则**：
+  // 后端 `context_list.py` 的第二键一直是 `position`，这边写成下标，等于同一份清单
+  // 在两端各写了一条规则，哪天数组顺序和 `position` 分了家，两边就会给出不同的次序，
+  // 而合同是拿今天这份数据钉的，钉不住那一天。
   const ranked = work.materials
-    .map((material, index) => ({
-      material,
-      index,
-      score: materialScore(material, corpus),
-    }))
-    .sort((a, b) => b.score - a.score || a.index - b.index);
+    .map((material) => ({ material, score: materialScore(material, corpus) }))
+    .sort(
+      (a, b) => b.score - a.score || a.material.position - b.material.position,
+    );
 
   const entries: ContextEntry[] = ranked.slice(0, cap).map(({ material }) => ({
     id: `material:${material.id}`,

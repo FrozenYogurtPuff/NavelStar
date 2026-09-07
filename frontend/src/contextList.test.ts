@@ -324,6 +324,33 @@ describe("⑤ 关联资料", () => {
     expect(idsOf(list, "material")).toEqual(["material:m2"]);
     expect(sectionOf(list, "material").more).toBe(1);
   });
+
+  it("同分的资料按 position 排，不按 materials 数组的下标", () => {
+    // 两张卡的标题都不沾正在写的这一段，「什么时候用」也空着，双双 0 分——排序落到
+    // 第二键上。它们**确实同分**由这条用例自己证：数组顺序一个字没动，只把 position
+    // 对调，出来的次序就跟着翻了个个儿；分数要是不一样，第一键早把结果定死了，翻不动。
+    //
+    // 数组下标和 position 分家在真实包里不难出现：后端删一张、重排一次
+    // （`materials.py` 会把 position 压回稠密唯一的 0..n-1），下标就跟 position 对不
+    // 上了。两端商量好看的是 position——后端 `context_list.py` 的第二键就是它。
+    const mA = { id: "m8", title: "魏博进奏院杂录", useWhen: "", body: "甲的正文" };
+    const mB = { id: "m9", title: "河朔驿路里程记", useWhen: "", body: "乙的正文" };
+    /** 数组顺序固定成 [mB, mA]，只有 position 在动。 */
+    const arranged = (positionOfA: number): Work => ({
+      ...work,
+      materials: [
+        { ...mB, position: 1 - positionOfA },
+        { ...mA, position: positionOfA },
+      ],
+    });
+
+    expect(
+      idsOf(buildContextList(arranged(0), { at: AT_C8 }, "t5"), "material"),
+    ).toEqual(["material:m8", "material:m9"]);
+    expect(
+      idsOf(buildContextList(arranged(1), { at: AT_C8 }, "t5"), "material"),
+    ).toEqual(["material:m9", "material:m8"]);
+  });
 });
 
 describe("送出文本", () => {
