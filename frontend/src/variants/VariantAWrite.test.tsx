@@ -12,6 +12,7 @@ import { SessionProvider, useSession, type Session } from "../session";
 import { work } from "../fixture";
 import { markClass } from "../diff";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
+import type { ContextEntry } from "../contextList";
 import type { Chapter, PlanNode, Work } from "../types";
 import { VariantA } from "./VariantA";
 
@@ -26,6 +27,21 @@ import { VariantA } from "./VariantA";
  */
 const budget = vi.hoisted(() => ({ words: undefined as number | undefined }));
 
+/**
+ * 整段「关联资料」换成手捏的几条，直接喂给渲染层。
+ *
+ * 「`reason` 是空串、`detail.useWhen` 却有字」这个组合真实数据里出不来——两端都是
+ * 同一句 `material.useWhen ? \`用于…\` : ""` 算出来的，有 `useWhen` 就一定有
+ * `reason`。可那正是这一行要问的形状：印出来的到底是 `reason` 本身，还是有人就地拿
+ * `useWhen` 又拼了一遍。只有捏一条才问得出来，所以留这个口子。
+ *
+ * 是**换掉**不是追加：另外那两条真资料各自带着自己的「用于…」，留着的话「这一行整个
+ * 不出现」就没法验了。
+ */
+const handMade = vi.hoisted(() => ({
+  materials: null as ContextEntry[] | null,
+}));
+
 vi.mock("../contextList", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../contextList")>();
   return {
@@ -34,16 +50,25 @@ vi.mock("../contextList", async (importOriginal) => {
       ...args: Parameters<typeof actual.buildContextList>
     ): ReturnType<typeof actual.buildContextList> => {
       const [source, focus, nowId, options = {}] = args;
-      return actual.buildContextList(source, focus, nowId, {
+      const list = actual.buildContextList(source, focus, nowId, {
         ...options,
         ...(budget.words === undefined ? {} : { wordBudget: budget.words }),
       });
+      const swap = handMade.materials;
+      if (swap === null) return list;
+      return {
+        ...list,
+        sections: list.sections.map((section) =>
+          section.id === "material" ? { ...section, entries: swap } : section,
+        ),
+      };
     },
   };
 });
 
 afterEach(() => {
   budget.words = undefined;
+  handMade.materials = null;
 });
 
 /**
@@ -713,6 +738,89 @@ describe("上下文清单 · 已添加的不再给选", () => {
     expect(looks[0].className).toContain("cursor-not-allowed");
     expect(looks[0].className).toContain("opacity-45");
     expect(looks[0].ariaDisabled).toBe("true");
+  });
+});
+
+describe("上下文清单 · 资料条目为什么在这里", () => {
+  /** `reason` 空着、`useWhen` 有字的一条——真实数据里配不出来，见 `handMade`。 */
+  function bareReason(): ContextEntry {
+    return {
+      id: "material:m-bare",
+      section: "material",
+      title: "没写用场的一张资料",
+      sendTitle: "没写用场的一张资料",
+      badge: "",
+      included: true,
+      available: true,
+      pinned: false,
+      note: "",
+      reason: "",
+      detail: {
+        kind: "material",
+        materialId: "m-bare",
+        useWhen: "写纸色、封缄、辨伪",
+        body: "开元二十三年，尚书省下符……",
+      },
+    };
+  }
+
+  it("资料条目上写着它为什么在这里", () => {
+    openWrite();
+    expect(
+      within(row("青绫与笺纸笔记")).getByText("用于写纸色、封缄、辨伪"),
+    ).toBeInTheDocument();
+    expect(
+      within(row("唐代巡夜职掌摘录")).getByText("用于写值夜程序、报火旧例"),
+    ).toBeInTheDocument();
+  });
+
+  it("那句话照抄 reason，不拿 useWhen 现拼一遍", () => {
+    handMade.materials = [bareReason()];
+    openWrite();
+
+    // 这一条身上 `useWhen` 是有字的。现拼的话屏幕上会冒出这句话来。
+    expect(
+      within(row("没写用场的一张资料")).queryByText("用于写纸色、封缄、辨伪"),
+    ).toBeNull();
+  });
+
+  it("reason 是空串就整行不出现，不出一个光秃秃的「用于」", () => {
+    handMade.materials = [bareReason()];
+    openWrite();
+
+    // 空串照出是一个没有字的元素，只按文字找找不着，所以按形状找。
+    expect(within(row("没写用场的一张资料")).queryByRole("note")).toBeNull();
+  });
+
+  it("设定卡不吃这一行：「此刻正在改变」在行上只说一次", () => {
+    openWrite();
+    goToChapter("认纸");
+    const relation = row("沈砚 →怀疑→ 程录事");
+
+    // `reason` 一字段两用：设定卡那一支装的是状态词，不是来由。闸门要是只看
+    // 「`reason` 非空」，这句话会在同一行上被印第二遍。
+    expect(within(relation).getAllByText("此刻正在改变")).toHaveLength(1);
+    expect(within(relation).queryByRole("note")).toBeNull();
+  });
+
+  it("作者手工加进来的资料卡，行上显示的还是「用于…」", () => {
+    openWrite();
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加资料" }));
+    fireEvent.click(
+      within(screen.getByRole("dialog", { name: "添加资料" })).getByRole(
+        "button",
+        { name: "选择 唐代巡夜职掌摘录" },
+      ),
+    );
+
+    const added = row("唐代巡夜职掌摘录");
+    // 手工加进来的那一条顶掉了自动带出的那一条，屏幕上只剩这一行。
+    expect(within(added).getByLabelText("手动添加")).toBeInTheDocument();
+    expect(
+      within(added).getByText("用于写值夜程序、报火旧例"),
+    ).toBeInTheDocument();
+    // 「是我自己加的」由 📌 和 ✕ 说，不该占掉这一行。
+    expect(within(added).queryByText("手动加入")).toBeNull();
   });
 });
 

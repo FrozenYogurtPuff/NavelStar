@@ -2083,6 +2083,25 @@ function ContextRow({
   const reVersioned =
     session.contextOverrides[entry.id]?.moments !== undefined;
   const changingNow = entry.reason === "此刻正在改变";
+  /**
+   * 「用于写纸色、封缄、辨伪」——这一条为什么会被自动带进清单。**只有资料条目有。**
+   *
+   * 闸门认的是 `entry.section === "material"`，**不是「`reason` 非空」**。`reason`
+   * 一个字段两用：设定卡那一支装的是 `此刻正在改变` / `此刻成立` 这类状态词（上一行
+   * `changingNow` 读的就是它），只判非空会把状态词也当成来由再印一遍，而「此刻正在
+   * 改变」在同一行上已经有自己的位置了。把 `reason` 拆成两个字段是另一单的事，这里
+   * 先用 `section` 挡住。
+   *
+   * 取的是 `entry.reason` 本身，不从 `entry.detail.useWhen` 就地再拼一遍。那句话是
+   * 算好了跨端对齐的：`contextList.ts` 的 `materialSection` 与后端 `context_list.py`
+   * 出的是同一句，`contracts/context-list-golden.json` 把它钉死。在这里重拼等于开出
+   * 第二个说法——哪天两边的拼法分了叉，屏幕上照样看不出来。
+   *
+   * 先落成一个值再用，是为了让闸门和印出来的字读的是同一份：分成两处各读一次
+   * `entry.reason`，改了印的那一处、闸门还照旧拿原值判，这一行会静静地换掉内容而
+   * 没有任何一条断言够得着。
+   */
+  const whyHere = entry.section === "material" ? entry.reason : "";
 
   /** Which moment the 「◷ …」 label points at — the version actually in force. */
   const inForce = card?.versions.at(-1)?.asOf ?? null;
@@ -2190,6 +2209,23 @@ function ContextRow({
 
           {changingNow && (
             <div className="mt-1 text-[12px] text-[#9a5a00]">此刻正在改变</div>
+          )}
+
+          {/*
+           * 自成一行，排在正文摘要前面，也不并进 `RowExcerpt`：摘要说的是「这张卡里
+           * 写了什么」，这一行说的是「它为什么在这里」，两件事挤成一段，作者就分不出
+           * 哪半句是卡的内容。样式也是故意错开的（11px、另一种灰），不跟摘要一样。
+           *
+           * 空串整行不出现——「用于」后面没有东西的时候，这一行没有话可说。
+           *
+           * `role="note"` 不是为测试挂的把手：这一行是旁注，既不是标题也不是正文，读屏
+           * 的人也该听得出它是附带的一句。它顺带才是「空串不出行」唯一验得着的形状——
+           * 空串真印出来是一个没有字的元素，只按文字找是找不着的。
+           */}
+          {whyHere.trim() !== "" && (
+            <p role="note" className="mt-1 text-[11px] leading-4 text-[#a0958a]">
+              {whyHere}
+            </p>
           )}
 
           {card === null ? (

@@ -3858,6 +3858,22 @@ function manualEntry(
         title: material.title,
         sendTitle: material.title,
         badge: "",
+        /*
+         * 盖掉 `common` 的「手动加入」，换成跟自动带出来的那一半一字不差的同一句
+         * （`contextList.ts` 的 `materialSection`）。
+         *
+         * 资料行上那句小字回答的是「这张卡在这里派什么用场」。手工加进来的一张，用场
+         * 跟它被自动带出来时是同一个——`applyContextOverrides` 会把钉住的 id 从自动
+         * 那一半滤掉，所以同一张卡换成手工的之后，作者看见的应该还是那句话，而不是它
+         * 忽然改口说「手动加入」。
+         *
+         * 「这是我自己加的」屏幕上另有两处在说：行首的 📌，和行尾的 ✕ 移除
+         * （`VariantAWrite.tsx` 的 `ContextRow`），都由 `pinned` 带出来，不靠这个字段。
+         *
+         * **只动 material 这一支。** `setting` 有它自己那份三元式（`此刻正在改变` /
+         * `手动加入`），`plan` / `text` / 卷纲章纲那几支照旧吃 `common`。
+         */
+        reason: material.useWhen ? `用于${material.useWhen}` : "",
         detail: {
           kind: "material",
           materialId: material.id,
