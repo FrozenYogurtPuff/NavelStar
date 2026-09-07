@@ -55,6 +55,17 @@ def test_unknown_model_calibration_warning_is_retained_with_hits(tmp_path: Path,
     assert result["reason"] == "这个 Embedding 模型我没校准过，下面是最接近的几段，可能都不相关"
 
 
+def test_unknown_model_stale_index_retains_calibration_and_stale_warnings(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config")); package = _package(tmp_path); _configure(tmp_path, package, model="un-calibrated-model")
+    asyncio.run(rebuild_index(package, _fake))
+    with sqlite3.connect(package / "work.sqlite3") as conn:
+        conn.execute("UPDATE work SET revision = 1"); conn.commit()
+    result = asyncio.run(semantic_search(package, "zzz", 50, _fake))
+    assert result["available"] is True and result["calibrated"] is False
+    assert result["stale"] is True and result["hits"]
+    assert result["reason"] == "这个 Embedding 模型我没校准过，下面是最接近的几段，可能都不相关；索引建于这次改动之前，最近的改动没算进来"
+
+
 def test_semantic_route_provider_failure_returns_200(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config")); package = _package(tmp_path); _configure(tmp_path, package)
     asyncio.run(rebuild_index(package, _fake))

@@ -12,6 +12,20 @@ from .storage import load_work
 from .vector_index import _embedding_model, _index_path, embed_texts, index_status
 
 SEMANTIC_FLOOR: dict[str, float] = {"qwen3-embedding:0.6b": 0.48}
+_CALIBRATION_WARNING = "这个 Embedding 模型我没校准过，下面是最接近的几段，可能都不相关"
+_STALE_WARNING = "索引建于这次改动之前，最近的改动没算进来"
+_NO_MATCHES_WARNING = "没有和这句话意思相近的内容"
+
+
+def _reason(*, calibrated: bool, stale: bool, empty: bool) -> str | None:
+    parts: list[str] = []
+    if not calibrated:
+        parts.append(_CALIBRATION_WARNING)
+    elif empty:
+        parts.append(_NO_MATCHES_WARNING)
+    if stale:
+        parts.append(_STALE_WARNING)
+    return "；".join(parts) or None
 
 
 def _cosine(a: list[float], b: list[float]) -> float:
@@ -63,9 +77,6 @@ async def semantic_search(
     base: dict[str, Any] = {"query": query, "available": False, "calibrated": False, "stale": bool(status["stale"]), "reason": status.get("reason"), "truncated": False, "hits": []}
     if not status["built"] or status["mismatch"]:
         return base
-    stale_reason = "索引建于这次改动之前，最近的改动没算进来"
-    if status["stale"]:
-        base["reason"] = stale_reason
     try:
         model, profile = _embedding_model(package)
         if not model or not profile:
@@ -80,17 +91,13 @@ async def semantic_search(
             v = array.array("f"); v.frombytes(row[5]); scored.append((row, _cosine(q, list(v))))
         floor = SEMANTIC_FLOOR.get(model)
         if floor is None:
-            base.update(available=True, calibrated=False, reason="这个 Embedding 模型我没校准过，下面是最接近的几段，可能都不相关")
+            base.update(available=True, calibrated=False)
         else:
             base.update(available=True, calibrated=True)
         if floor is not None:
             scored = [(row, score) for row, score in scored if score >= floor]
         if not scored:
-            base.update(hits=[])
-            if floor is not None:
-                base["reason"] = "没有和这句话意思相近的内容"
-            if status["stale"]:
-                base["reason"] = stale_reason
+            base.update(hits=[], reason=_reason(calibrated=floor is not None, stale=bool(status["stale"]), empty=True))
             return base
         best: dict[tuple[str,str,str], tuple[dict[str,Any],float]] = {}
         work = load_work(package)
@@ -102,10 +109,7 @@ async def semantic_search(
             if key not in best or score > best[key][1]: best[key] = (hit, score)
         hits = [x[0] for x in sorted(best.values(), key=lambda x: (-x[1], x[0]["kind"], x[0]["id"], x[0]["field"] ))]
         base.update(available=True, truncated=len(hits)>limit, hits=hits[:limit])
-        if status["stale"]:
-            base["reason"] = stale_reason
-        if floor is not None and not status["stale"]:
-            base["reason"] = None
+        base["reason"] = _reason(calibrated=floor is not None, stale=bool(status["stale"]), empty=False)
         return base
     except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:  # provider failures are local to semantic search
         base["reason"] = str(exc); return base
