@@ -1,7 +1,52 @@
 import { useEffect, useRef } from "react";
+import type { ChapterDeleteImpact } from "../api/writes";
 import { volumeBuckets } from "../model";
 import { useSession } from "../session";
-import { Kicker } from "../ui";
+import { Kicker, TinyButton } from "../ui";
+
+/**
+ * 删这一章之前，先把代价摆到作者眼前。
+ *
+ * 版式照「删时间点」那一处（`TimelineWorkbench` 的 `confirmDeletePoint`）：标题、
+ * 空行、「会受影响：」、缩进两格的那几行数、空行、一句收尾。同一件事在两个地方长
+ * 成两个样子，作者第二次读的时候得重新认一遍。
+ *
+ * **数是 0 的那一行照样印。**「0 处对应正文会消失」是一句有用的话：它回答的正是
+ * 作者按下去之前心里的那个问题，答案是「这一项不用担心」。少印一行，作者得自己数
+ * 缺了哪一项才知道那一项是 0——而他多半不会去数。
+ *
+ * **最后那一句不许删。** 协作脉络本身不跟着删：`CollabHistory` 里那条脉络照样列
+ * 出来，写明「已删除的章」，记录还在、能读不能接着说。不说这一句，作者会以为自己
+ * 刚刚顺手删掉了一段谈过的话。
+ *
+ * `impact` 是 `null` 表示这一次没能算出来（预检读失败）。**不许当成 0 放行，也不
+ * 拦住不让删**——摆确认，在这一格里明说这次没算出来，让作者自己决定（同
+ * `ExistenceHost` 那道门的裁决）。当成 0 放行是把一次「不知道」画成了「没事」。
+ */
+function confirmDeleteChapter(
+  title: string,
+  impact: ChapterDeleteImpact | null,
+): boolean {
+  const affected =
+    impact === null
+      ? ["  这次没能算出来会带走多少东西。"]
+      : [
+          `  ${impact.textRefs} 处对应正文会消失`,
+          `  ${impact.planNodes} 条计划安排会少掉它们的对应处`,
+          `  ${impact.beats} 个节拍会跟着删掉`,
+          `  ${impact.threads} 条协作脉络会失去它钉着的这一章`,
+        ];
+  return window.confirm(
+    [
+      `删除「${title}」？`,
+      "",
+      "会受影响：",
+      ...affected,
+      "",
+      "这一章的正文会一起删掉。协作脉络本身不删，还能读。",
+    ].join("\n"),
+  );
+}
 
 /**
  * 故事计划的第四格：卷与章的纲目，作者在这里写。
@@ -147,6 +192,24 @@ export function VolumesSurface() {
                     <span className="shrink-0 text-[12px] text-[#aaa095]">
                       {chapter.wordCount || "—"}
                     </span>
+                    {/*
+                      删章的入口只有这一处，理由和「编辑只有这一处」是同一条：这一
+                      格就是一章的详情面板，而「删时间点」也是摆在选中那一个时刻的
+                      详情面板里。创作页那棵树放不下它——232px 的侧栏里那一行已经有
+                      一个跳转箭头，把「删章」摆在离它一个像素的地方，就是在制造误
+                      点。〔＋ 新建章〕仍然留在创作页，那是另一件事。
+                    */}
+                    <TinyButton
+                      aria-label={`删除「${chapter.title}」`}
+                      onClick={() => {
+                        void session.deleteChapter(chapter.id, (impact) =>
+                          confirmDeleteChapter(chapter.title, impact),
+                        );
+                      }}
+                      className="shrink-0 border border-[#e9caca] px-2 py-0.5 text-[12px] text-[#a66060]"
+                    >
+                      删除
+                    </TinyButton>
                   </div>
                   <textarea
                     ref={holdBox(`chapter:${chapter.id}`)}

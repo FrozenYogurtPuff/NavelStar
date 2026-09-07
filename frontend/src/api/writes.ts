@@ -46,6 +46,15 @@ import type { components, operations } from "./schema";
  * | `GET /time-nodes/{id}/delete-impact` | The four things it counts — plan nodes, 对应正文, chapters pinned to the moment, card snapshots — are all reachable in the client now that `cards-into-the-package` has landed, and `timePointUsage` already computes the same numbers. It computes them *synchronously*, which is what `window.confirm` needs and an awaited round trip cannot give; a bulk 「全部删除」 would also turn into N round trips. The server's own count is not left unchecked — it comes back as `cleared` on the DELETE and is reconciled against there, one step later than the confirm |
  * | `GET /concepts/{id}/delete-impact` | Same shape of reason: it feeds the 「连带失效 N 条关系」 confirm, on a surface this line must not touch (spec §7) |
  *
+ * The third `delete-impact` route, `GET /chapters/{id}/delete-impact`, is
+ * **not** in that table and is the time-node row read backwards: three of its
+ * four numbers are in this end's hands, but 协作脉络 is not — threads live in
+ * the collab store rather than in `work`, and the one surface that lists them
+ * (`CollabHistory.tsx`) only ever gets them through an async
+ * `loadThreadList()` — so 删章 has to await the server's count before it can
+ * put a number in front of the author, and `fetchChapterDeleteImpact` is
+ * wired in the same commit as `deleteChapter`.
+ *
  * Two more that belong in the same ledger, found by the same grep:
  *
  * | Route | Why it is not wired |
@@ -269,8 +278,21 @@ export type DeletionResult<Extra = unknown> =
  */
 export type ClearedRefs = components["schemas"]["Cleared"];
 
+/**
+ * 删一章清掉的那两组。**和上面那一组不是一回事**：时刻那一条清空的是别人身上的
+ * 一个字段（行还在，指向没了），章这一条列的是**跟着一起消失的行**——`text_ref`
+ * 被删掉，`beat` 靠 `ON DELETE CASCADE` 跟着走。同一个词 `cleared`，两本账，所以
+ * 是两个类型，不是一个类型加几个可选字段。
+ */
+export type ChapterClearedRefs = components["schemas"]["ChapterCleared"];
+
 /** A delete whose response also accounts for what it cleared. */
 export type CascadeResult = DeletionResult<{ cleared: ClearedRefs }>;
+
+/** 同上，账目是删章那两组。 */
+export type ChapterCascadeResult = DeletionResult<{
+  cleared: ChapterClearedRefs;
+}>;
 
 /**
  * Keyed off `ClearedRefs` rather than spelled out: a group the backend adds,
@@ -284,6 +306,11 @@ const CLEARED_GROUPS = [
   "cards",
 ] as const satisfies readonly (keyof ClearedRefs)[];
 
+const CHAPTER_CLEARED_GROUPS = [
+  "textRefs",
+  "beats",
+] as const satisfies readonly (keyof ChapterClearedRefs)[];
+
 function idList(value: unknown): string[] | null {
   return Array.isArray(value) &&
     value.every((entry): entry is string => typeof entry === "string")
@@ -291,29 +318,51 @@ function idList(value: unknown): string[] | null {
     : null;
 }
 
-function clearedOf(value: unknown): ClearedRefs | null {
+/**
+ * 一本「哪几组、每组哪些 id」的账，逐组验型。两条级联删除分的组不同，验的方法一
+ * 模一样——写两遍就是两份会各自漂的规矩。**少一组回 `null`，不是回空数组**：没送
+ * 来和送来一个空的是两回事，前者是两端对不上，后者是「这一组真的没有」。
+ */
+function groupsOf<K extends string>(
+  value: unknown,
+  groups: readonly K[],
+): Record<K, string[]> | null {
   if (typeof value !== "object" || value === null) return null;
-  const groups = value as Record<string, unknown>;
-  const cleared = {} as Record<(typeof CLEARED_GROUPS)[number], string[]>;
-  for (const group of CLEARED_GROUPS) {
-    const ids = idList(groups[group]);
+  const source = value as Record<string, unknown>;
+  const cleared = {} as Record<K, string[]>;
+  for (const group of groups) {
+    const ids = idList(source[group]);
     if (ids === null) return null;
     cleared[group] = ids;
   }
   return cleared;
 }
 
+// 这两个的返回类型写死成 `ClearedRefs` / `ChapterClearedRefs`，不写成 `groupsOf`
+// 自己推出来的那个：漏列一组红在这一行，而不是等到界面上少对一笔账。
+function clearedOf(value: unknown): ClearedRefs | null {
+  return groupsOf(value, CLEARED_GROUPS);
+}
+
+function chapterClearedOf(value: unknown): ChapterClearedRefs | null {
+  return groupsOf(value, CHAPTER_CLEARED_GROUPS);
+}
+
 /**
- * One deletion. `cascades` is the only thing that separates the timeline's
- * delete from every other one, so it is an argument rather than a second
- * function.
+ * One deletion. 回包里那本 `cleared` 该怎么验，是级联删除和其它删除唯一的分别，
+ * 所以它是一个参数——而且是**验的那个函数本身**，不是一个 `cascades: true` 开关：
+ * 时刻和章分的组不一样，开关只能挑中其中一种。「哪几组」留在调用点，「少了就是
+ * 没对上账」这句话仍然只写在下面这一处。
  */
 async function sendDeletion(path: string): Promise<DeletionResult>;
-async function sendDeletion(path: string, cascades: true): Promise<CascadeResult>;
-async function sendDeletion(
+async function sendDeletion<C>(
   path: string,
-  cascades?: true,
-): Promise<DeletionResult | CascadeResult> {
+  readCleared: (value: unknown) => C | null,
+): Promise<DeletionResult<{ cleared: C }>>;
+async function sendDeletion<C>(
+  path: string,
+  readCleared?: (value: unknown) => C | null,
+): Promise<DeletionResult | DeletionResult<{ cleared: C }>> {
   const answered = await request(path, "DELETE");
   if (!answered.ok) return answered;
 
@@ -322,7 +371,7 @@ async function sendDeletion(
   // agreement that was never checked. Which list went missing is worth saying —
   // it is the difference between a stale client and a half-built cascade — but
   // it is said from one place, because the wording is what an author reads.
-  const incomplete = (missing: string): DeletionResult & CascadeResult => ({
+  const incomplete = (missing: string): { ok: false; failure: WriteFailure } => ({
     ok: false,
     failure: { kind: "invalid_response", detail: `删除响应里没有${missing}。` },
   });
@@ -333,9 +382,9 @@ async function sendDeletion(
   const revision = revisionOf(answered.payload);
   const deleted = idList(payload?.deleted);
   if (revision === null || deleted === null) return incomplete(" revision 与 deleted");
-  if (!cascades) return { ok: true, revision, deleted };
+  if (readCleared === undefined) return { ok: true, revision, deleted };
 
-  const cleared = clearedOf(payload?.cleared);
+  const cleared = readCleared(payload?.cleared);
   if (cleared === null) return incomplete("级联清空的那份账 cleared");
   return { ok: true, revision, deleted, cleared };
 }
@@ -864,6 +913,60 @@ export function createChapter(body: ChapterCreateBody): Promise<WriteResult> {
   return send("/chapters", "POST", body);
 }
 
+export type ChapterDeleteImpact = components["schemas"]["ChapterDeleteImpact"];
+
+/**
+ * 四个数一个都不能少，所以列成一张按 `ChapterDeleteImpact` 的键钉死的表：后端加
+ * 一个数、改一个名、去掉一个，红在这一行的 `satisfies` 上，而不是让确认框上少一
+ * 行字——少的那一行作者根本不知道它本来该在。
+ */
+const CHAPTER_IMPACT_COUNTS = {
+  textRefs: true,
+  planNodes: true,
+  beats: true,
+  threads: true,
+} satisfies Record<keyof ChapterDeleteImpact, true>;
+
+function isChapterDeleteImpact(value: unknown): value is ChapterDeleteImpact {
+  return Object.keys(CHAPTER_IMPACT_COUNTS).every(
+    (key) => typeof field(value, key) === "number",
+  );
+}
+
+/**
+ * 删一章之前，问一句「会带走多少东西」。
+ *
+ * **这四个数里有一个前端算不出来。** `textRefs` / `planNodes` / `beats` 都在
+ * `work` 里，照 `timePointUsage` 的样子当场就能数；`threads`（协作脉络）不在——
+ * 脉络存在协作那一侧，`CollabHistory.tsx` 拿它靠的是一次异步的 `loadThreadList()`。
+ * 少的正是这一个数，而它恰恰是作者最需要先知道的那一个：删掉这一章，有几条谈过
+ * 的话会失去它钉着的地方。所以这一条和删时刻那一条相反，必须真的往返一次（台账
+ * 顶上 `GET /time-nodes/{id}/delete-impact` 那一行的反面）。
+ *
+ * 读不回来时**不许当成 0**：那是把一次「不知道」画成了「没事」。调用点照
+ * `ExistenceHost.tsx` 的做法，仍然摆确认，在框里明说这次没能算出来。
+ */
+export async function fetchChapterDeleteImpact(
+  chapterId: string,
+): Promise<Fetched<ChapterDeleteImpact>> {
+  const answered = await request(
+    `/chapters/${id(chapterId)}/delete-impact`,
+    "GET",
+  );
+  return checked(answered, isChapterDeleteImpact, "删章预检");
+}
+
+/**
+ * 删一章。回包里的 `deleted` 只有这一章自己（卷不动、别的章只是重新编号），
+ * `cleared` 是跟着一起没了的两组行：`text_ref` 被后端显式删掉，`beat` 靠
+ * `ON DELETE CASCADE` 跟着走。两组都要拿回来和这一端乐观清掉的那一份对账。
+ */
+export function deleteChapter(
+  chapterId: string,
+): Promise<ChapterCascadeResult> {
+  return sendDeletion(`/chapters/${id(chapterId)}`, chapterClearedOf);
+}
+
 // ---------------------------------------------------------------------------
 // 正文与节拍
 // ---------------------------------------------------------------------------
@@ -1092,7 +1195,7 @@ export function dissolveTimeNode(nodeId: string): Promise<WriteResult> {
  * lists are there to be compared against what it already did.
  */
 export function deleteTimeNode(nodeId: string): Promise<CascadeResult> {
-  return sendDeletion(`/time-nodes/${id(nodeId)}`, true);
+  return sendDeletion(`/time-nodes/${id(nodeId)}`, clearedOf);
 }
 
 // ---------------------------------------------------------------------------

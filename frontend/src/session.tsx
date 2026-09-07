@@ -18,6 +18,7 @@ import {
   createTextRef,
   createTimeNode,
   deleteCardSnapshot,
+  deleteChapter as deleteChapterWrite,
   deleteConcept as deleteConceptWrite,
   deleteMaterial as deleteMaterialWrite,
   deletePlanNode as deletePlanNodeWrite,
@@ -25,6 +26,7 @@ import {
   deleteTextRef as deleteTextRefWrite,
   deleteTimeNode as deleteTimeNodeWrite,
   dissolveTimeNode,
+  fetchChapterDeleteImpact,
   patchBeat as patchBeatWrite,
   createStoryLine as sendCreateStoryLine,
   patchCardExistence,
@@ -43,6 +45,8 @@ import {
   saveChapterOutline,
   saveVolumeOutline,
   type BeatPatchBody,
+  type ChapterClearedRefs,
+  type ChapterDeleteImpact,
   type ClearedRefs,
   type BeatRangesBody,
   type MaterialPatch,
@@ -298,6 +302,19 @@ export type Session = {
   setWorkTitle: (title: string) => void;
   createStoryLine: (title: string) => string;
   createChapter: (title: string) => string;
+  /**
+   * 删一章。四步，顺序不许换：先把等在防抖里的正文 / 章纲发出去，再 `await` 一次
+   * 预检拿那四个数，拿到才问作者，作者点头才发 `DELETE`。
+   *
+   * `ask` 由界面给——**确认框上那几句话是给作者读的，不该由 session 拟**。收到的
+   * 是预检那四个数，`null` 表示这一次没能算出来（读失败）：**不许当成 0**，照样
+   * 摆确认，在框里明说算不出来，让作者自己决定（同 `ExistenceHost` 那道门）。
+   * 回 `false` 就是取消——取消之后**一个 `DELETE` 都不许发**。
+   */
+  deleteChapter: (
+    chapterId: string,
+    ask: (impact: ChapterDeleteImpact | null) => boolean,
+  ) => Promise<void>;
   /**
    * 末位那个 `id` 是给**采纳 agent 提议**这一条路用的：提议在后端生成的那一刻就把
    * 新节点的 ULID 铸好了，同一轮里后面几条提议（「把刚才那个节点的正文改成…」）
@@ -559,6 +576,51 @@ function cascadeMismatch(
     if (sameIds(expectedCleared[group], gotCleared[group])) continue;
     differ.push(
       `${CLEARED_LABELS[group]}：服务端清空的是 ${idList(gotCleared[group])}，这边清空的是 ${idList(expectedCleared[group])}`,
+    );
+  }
+  return differ.length === 0 ? null : differ.join("；");
+}
+
+/**
+ * 删一章那张账上的两组，各自在作者嘴里叫什么。
+ *
+ * **和 `CLEARED_LABELS` 分开写，不是把那一张表拓宽。** 那一张记的是「行还在、身
+ * 上一个字段被清空了」——所以它的话都是「……会被清空」；这一张记的是**跟着一起
+ * 没了的行**：对应正文被删掉，节拍靠 `ON DELETE CASCADE` 跟着走。合成一张表，措
+ * 辞就得挑一个含糊到两边都不算错的说法，而横条上那句话正是作者判断「服务端多删
+ * 了」还是「这边少算了」的全部依据。
+ */
+const CHAPTER_CLEARED_LABELS = {
+  textRefs: "对应正文",
+  beats: "节拍",
+} as const satisfies Record<keyof ChapterClearedRefs, string>;
+
+/**
+ * 删一章之后，前端算的影响面与服务端真删掉的那一份对不对得上。
+ *
+ * 规矩同 `cascadeMismatch`：对得上回 `null`，对不上回一句说清**哪一组、两边各是
+ * 什么**的话，**两个方向都看**——服务端删得比这边多是一种，这边清得比服务端多是
+ * 另一种（包里那几行其实还在），少的那半同样是数据在撒谎，只是撒在磁盘上。
+ * **不一致就报错，不许改成「以服务端为准」**：那等于把一次对不上的账当成对上了。
+ */
+function chapterCascadeMismatch(
+  expectedDeleted: readonly string[],
+  expectedCleared: ChapterClearedRefs,
+  gotDeleted: readonly string[],
+  gotCleared: ChapterClearedRefs,
+): string | null {
+  const differ: string[] = [];
+  if (!sameIds(expectedDeleted, gotDeleted)) {
+    differ.push(
+      `删掉的章：服务端是 ${idList(gotDeleted)}，这边清掉的是 ${idList(expectedDeleted)}`,
+    );
+  }
+  for (const group of Object.keys(
+    CHAPTER_CLEARED_LABELS,
+  ) as (keyof ChapterClearedRefs)[]) {
+    if (sameIds(expectedCleared[group], gotCleared[group])) continue;
+    differ.push(
+      `${CHAPTER_CLEARED_LABELS[group]}：服务端删掉的是 ${idList(gotCleared[group])}，这边清掉的是 ${idList(expectedCleared[group])}`,
     );
   }
   return differ.length === 0 ? null : differ.join("；");
@@ -2076,6 +2138,148 @@ function SessionState({
     return id;
   };
 
+  /**
+   * 删一章，连它的正文、节拍与对应正文一起。
+   *
+   * **四步的顺序是这一段的全部要点：**
+   *
+   * 1. `queue.flush()`。这一章上可能还压着没发出去的正文或章纲编辑（章纲走的是
+   *    300 毫秒的防抖）。不先发就成了「先删后写」，那一笔回来是 404——顺序不对，
+   *    不是内容不对（规格 2.4，同 `deleteTimeNode` / `removeTextRef`）。这里用的是
+   *    **裸 `setChapterId`、不是 `goToChapter`**，就是为了让这一句 flush 成为唯一
+   *    的那一道闸门：`goToChapter` 自己也会 flush，两道等价闸门拆掉一道照样绿。
+   * 2. `await` 一次预检。四个数里 `threads`（协作脉络）前端算不出来——脉络不在
+   *    `work` 里（`fetchChapterDeleteImpact` 写着为什么），所以这一条和删时刻那一条
+   *    相反，必须真的往返一次。
+   * 3. 拿到数才问作者。读不回来传 `null` 下去，由界面明说这次没能算出来。
+   * 4. 作者点头才动手：乐观清掉、发 `DELETE`、拿回来的两组账对一次。
+   *
+   * 作者点「取消」时**这里一个字节都不写**——第 4 步整段不跑。
+   */
+  const deleteChapter = async (
+    targetChapterId: string,
+    ask: (impact: ChapterDeleteImpact | null) => boolean,
+  ): Promise<void> => {
+    const doomed = chaptersRef.current.find(
+      (chapter) => chapter.id === targetChapterId,
+    );
+    if (doomed === undefined) return;
+    queue.flush();
+
+    const load = await fetchChapterDeleteImpact(targetChapterId);
+    if (!ask(load.ok ? load.value : null)) return;
+
+    /**
+     * 对账用的两份账**都在清空之前算**，理由同 `deleteTimeNode`：清完再数，数出来
+     * 的永远是空的，那种对账不可能变红
+     * （`.trellis/spec/guides/can-this-check-fail.md`）。
+     *
+     * `deleted` 只有这一章自己：卷不动，同卷里活下来的那几章只是重新编号，没有被
+     * 删。`cleared` 是跟着一起没了的两组行——后端显式删掉指向这一章的 `text_ref`，
+     * `beat` 靠 `ON DELETE CASCADE` 跟着走。
+     */
+    const held = chaptersRef.current;
+    const doomedBeats =
+      beatsByChapterRef.current[targetChapterId] ?? doomed.beats;
+    const touchesChapter = (ref: TextRef): boolean =>
+      ref.from.chapterId === targetChapterId ||
+      ref.to.chapterId === targetChapterId;
+    const expectedDeleted = [targetChapterId];
+    const expectedCleared: ChapterClearedRefs = {
+      textRefs: nodesRef.current.flatMap((node) =>
+        node.textRefs.filter(touchesChapter).map((ref) => ref.id),
+      ),
+      beats: doomedBeats.map((beat) => beat.id),
+    };
+
+    /**
+     * `position` 是卷内序号、服务端上是 `UNIQUE`，删完之后后端会把这一卷活下来的
+     * 那几章重新编号（`_set_order`）。这一端不跟着编，下一次新建就会送一个包里已
+     * 经被占掉的位置，写入被拒的理由和作者刚做的事毫无关系——同资料那一片
+     * （`setMaterials` 的 `renumbered`）。**只编这一卷**：别的卷一个字没动。
+     */
+    const survivors = held.filter((chapter) => chapter.id !== targetChapterId);
+    let seat = 0;
+    const nextChapters = survivors.map((chapter) =>
+      chapter.volumeId === doomed.volumeId
+        ? { ...chapter, position: seat++ }
+        : chapter,
+    );
+    setChapters(nextChapters);
+
+    // 这一章的那一组节拍整条摘掉。**留着是有代价的**：`patchBeat` 按 beat id 翻遍
+    // 整张表，留下的那一组会让一次改标题落到已经不存在的节拍上，发出去是 404。
+    const { [targetChapterId]: _goneBeats, ...restBeats } =
+      beatsByChapterRef.current;
+    beatsByChapterRef.current = restBeats;
+    setBeatsByChapter(restBeats);
+
+    const nextNodes = nodesRef.current.map((node) => ({
+      ...node,
+      textRefs: node.textRefs.filter((ref) => !touchesChapter(ref)),
+    }));
+    setPlanNodes(nextNodes);
+
+    /**
+     * 正在读的正好是这一章时，`chapterId` 不许留在一个已经不存在的 id 上——同
+     * `TimelineWorkbench` 删完时刻走的 `setTimeNodeId(null)`。落到**接在它后面的
+     * 那一章**：作者删完一章，眼睛本来就在往下走；它是最后一章就退回前一章，一章
+     * 都不剩才是 `null`（空包本来就是这个值）。
+     *
+     * `beatId` 一起清掉，但只在它属于这一章时：那同样是一个指向已经不存在的东西
+     * 的指针，只是没有 `chapterId` 那么显眼。
+     */
+    if (chapterId === targetChapterId) {
+      const at = held.findIndex((chapter) => chapter.id === targetChapterId);
+      setChapterId((survivors[at] ?? survivors[at - 1])?.id ?? null);
+      if (beatId !== null && doomedBeats.some((beat) => beat.id === beatId)) {
+        setBeatId(null);
+      }
+    }
+
+    /**
+     * **一次写入动到三个槽**（卷章、节拍、计划节点），所以走 `queue.write` 而不是
+     * 某一槽自己的 `write`（规格 2.5）。失败时三个槽一起回滚。
+     *
+     * `chapterTimePoints` 与 `outlines` 那两层里这一章的那一条留着不动：前者的
+     * `read()` 按活着的章现算，后者是覆盖层，两处都没有哪一行会去读一个已经不在
+     * 章表里的 id。**这是一处零影响的残留，不是一处待补的清理**——顺手加一遍清除，
+     * 加的是一条谁也咬不动的代码。
+     */
+    queue.write({
+      send: async () => {
+        const answered = await deleteChapterWrite(targetChapterId);
+        if (!answered.ok) return answered;
+        const mismatch = chapterCascadeMismatch(
+          expectedDeleted,
+          expectedCleared,
+          answered.deleted,
+          answered.cleared,
+        );
+        if (mismatch !== null) {
+          return {
+            ok: false,
+            failure: { kind: "cascade_mismatch", detail: mismatch },
+          };
+        }
+        return { ok: true, revision: answered.revision };
+      },
+      confirm: () => {
+        chapterSlot.commit(nextChapters.map(copyChapter));
+        beatSlot.commit(
+          Object.fromEntries(
+            Object.entries(restBeats).map(([id, beats]) => [
+              id,
+              beats.map((beat) => ({ ...beat })),
+            ]),
+          ),
+        );
+        planSlot.commit(nextNodes.map(copyPlanNode));
+      },
+      describe: { scope: "卷章", subject: doomed.title, action: "delete" },
+    });
+  };
+
   const ensureChildAndDrill = (targetNodeId: string): string => {
     const target = nodesRef.current.find((node) => node.id === targetNodeId);
     if (!target) return "";
@@ -3260,6 +3464,7 @@ function SessionState({
       setWorkTitle,
       createStoryLine,
       createChapter,
+      deleteChapter,
       insertPlanNode,
       ensureChildAndDrill,
       reorderPlanNode,
