@@ -211,6 +211,106 @@ def test_corrupt_messages_fall_back_to_all_tool_rows(seeded: Path) -> None:
     assert round_body["assistantTextUnavailable"] is True
 
 
+def _save_text_proposal_round(
+    seeded: Path, *, thread_id: str, round_id: str
+) -> dict[str, Any]:
+    result = agent_tools_module.propose_text_change(
+        str(seeded), thread_id, round_id, "c1", "青绫", "替换文字", "测试理由"
+    )
+    save_round(
+        seeded,
+        thread_id=thread_id,
+        round_id=round_id,
+        focus={"kind": "chapter", "id": "c1"},
+        user_message="改一下",
+        context_text="",
+        messages=[
+            ModelResponse(parts=[ToolCallPart(
+                tool_name="propose_text_change",
+                args={"chapter_id": "c1"},
+                tool_call_id="proposal-call",
+            )]),
+            ModelRequest(parts=[ToolReturnPart(
+                tool_name="propose_text_change",
+                content=result,
+                tool_call_id="proposal-call",
+            )]),
+        ],
+        tool_calls=[{
+            "name": "propose_text_change",
+            "arguments": {"chapter_id": "c1"},
+            "result": result,
+        }],
+    )
+    return result
+
+
+def _thread_tool_result(client: TestClient, thread_id: str) -> dict[str, Any]:
+    thread = client.get(f"/agent/threads/{thread_id}").json()
+    tool_segments = [
+        segment
+        for round_item in thread["rounds"]
+        for segment in round_item["segments"]
+        if segment["kind"] == "tool"
+    ]
+    assert len(tool_segments) == 1
+    result = tool_segments[0]["result"]
+    assert isinstance(result, dict)
+    return result
+
+
+def _live_change_items(client: TestClient, thread_id: str) -> list[dict[str, Any]]:
+    change_sets = client.get("/change-sets", params={"threadId": thread_id}).json()
+    assert len(change_sets) == 1
+    return client.get(f"/change-sets/{change_sets[0]['id']}/items").json()
+
+
+def test_proposal_tool_result_joins_live_change_set_and_stays_pending_snapshot(
+    seeded: Path,
+) -> None:
+    """A tool result is a proposal-time snapshot, not a second live status store."""
+    thread_id = "proposal-live"
+    proposal = _save_text_proposal_round(
+        seeded, thread_id=thread_id, round_id="proposal-live-round"
+    )
+    client = TestClient(create_app(seeded))
+
+    tool_result = _thread_tool_result(client, thread_id)
+    item_id = tool_result["item"]["id"]
+    live_items = _live_change_items(client, thread_id)
+    assert item_id == proposal["item"]["id"]
+    assert item_id in {item["id"] for item in live_items}
+    assert tool_result["item"]["status"] == "pending"
+
+    adopted = client.patch(
+        f"/change-items/{item_id}/status", json={"status": "adopted"}
+    )
+    assert adopted.status_code == 200
+    assert _live_change_items(client, thread_id)[0]["status"] == "adopted"
+    assert _thread_tool_result(client, thread_id)["item"]["status"] == "pending"
+
+
+def test_corrupt_messages_proposal_tool_result_joins_live_change_set(
+    seeded: Path,
+) -> None:
+    thread_id = "proposal-fallback"
+    proposal = _save_text_proposal_round(
+        seeded, thread_id=thread_id, round_id="proposal-fallback-round"
+    )
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        conn.execute(
+            "UPDATE round SET messages_json=? WHERE id=?",
+            ("not-json", "proposal-fallback-round"),
+        )
+        conn.commit()
+
+    client = TestClient(create_app(seeded))
+    item_id = _thread_tool_result(client, thread_id)["item"]["id"]
+    live_items = _live_change_items(client, thread_id)
+    assert item_id == proposal["item"]["id"]
+    assert item_id in {item["id"] for item in live_items}
+
+
 def test_get_agent_thread_preserves_round_order(seeded: Path) -> None:
     for round_id, created_at in (("second", "2026-01-02T00:00:00+00:00"), ("first", "2026-01-01T00:00:00+00:00")):
         save_round(seeded, thread_id="ordered", round_id=round_id, focus={}, user_message=round_id,
