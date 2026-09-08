@@ -12,17 +12,95 @@ import type { MaskedApiKey, ProviderProfile, QualifiedModel, ReasoningEffort } f
 export const SETTINGS_TITLE = "项目设置";
 
 /** 左侧分类。**由数组驱动**：加一项是加数据，不是改结构（design 8.7）。 */
-export type SettingsCategoryId = "model";
+export type SettingsCategoryId = "model" | "works";
 
 export type SettingsCategory = { id: SettingsCategoryId; label: string };
 
 /**
- * 第一版只有一项。
+ * 「作品文件夹」这四个字，**只有这一份**。
+ *
+ * 左边那个分类按钮用它，`packages/library.ts` 那句「名单是空的」也用它——因为那
+ * 句话的全部作用就是把作者送到这一格来。两处各写一遍，改一次名字就有一处会留在
+ * 原地，而作者会照着一句指路的话去找一个不存在的分类。
+ */
+export const WORKS_CATEGORY_LABEL = "作品文件夹";
+
+/**
+ * 现在有两项。
  *
  * **不预置灰掉的「外观 / 导出」占位。** 一个点不开的分类在作者眼里不是「以后会
- * 有」，是「这里坏了」——空分类比没有分类更像 bug（design 8.7）。
+ * 有」，是「这里坏了」——空分类比没有分类更像 bug（design 8.7）。第二项不是占位：
+ * 它点得开，里面有一个真的输入框和一句「程序现在去这儿找」。
+ *
+ * 「模型」在前：`SettingsModal` 的 `initialCategory` 缺省是 `"model"`，停用态那句
+ * 「去设置里配」也落在它上面。
  */
-export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [{ id: "model", label: "模型" }];
+export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
+  { id: "model", label: "模型" },
+  { id: "works", label: WORKS_CATEGORY_LABEL },
+];
+
+// ---------------------------------------------------------------------------
+// 作品文件夹这一格的人话
+// ---------------------------------------------------------------------------
+
+/**
+ * 这一格存在的理由，写给作者看的那一版。
+ *
+ * 作者 2026-09-08 的裁决：「设置里我自己填个文件夹」。他的书在一个文件夹里，而
+ * 「切换作品」只认另一个，于是名单空了、连切回他正开着的那一部都是 404——**而屏幕
+ * 上没有一个字说程序去哪儿找过**。所以这一格的说明和下面那行 `effective` 是一件
+ * 事的两半：一句说「你可以改」，一行说「现在到底是哪儿」。
+ */
+export const WORKS_ROOT_EXPLANATION =
+  "程序去这个文件夹里找你的作品。改了之后，「切换作品」列出来的就是这儿的。";
+
+/** 输入框自己的名字。**不能跟左边那个分类按钮同名**，否则读屏和测试都分不开这两个。 */
+export const WORKS_ROOT_LABEL = "作品文件夹的路径";
+
+/** 那一行「程序现在去哪儿找」前面的四个字。 */
+export const WORKS_ROOT_EFFECTIVE_LABEL = "现在去这儿找";
+
+/**
+ * 输入框空着时里面那行灰字。
+ *
+ * 它要在作者打第一个字**之前**就把「空着 = 用默认位置」说清楚——不然清空输入框
+ * 这个动作看着像「什么都没填，那就别动」，而它真正的意思是「退回默认」。
+ */
+export const WORKS_ROOT_PLACEHOLDER = "留空就用默认位置";
+
+/** 和 placeholder 同一件事，说给已经填过东西、正打算清掉的人听。 */
+export const WORKS_ROOT_BLANK_NOTE = "清空这一栏，就退回默认位置。";
+
+/**
+ * 文件夹还不存在时那句。
+ *
+ * **只是说一声，不拦保存，也不问「要不要建」。** 作者这一轮的裁决后半句是硬的：
+ * 磁盘上一个文件都不动。他可能是先填好路径再去 Finder 里建那个文件夹，也可能是外
+ * 接盘还没插——这两种情况下弹一个「要不要建」都是在替他做决定。
+ */
+export const WORKS_ROOT_MISSING = "这个文件夹还不存在。";
+
+/**
+ * 被环境变量顶着时那句。
+ *
+ * 提环境变量的**名字**，不提它的值：值是一条绝对路径，而这一屏已经有 `effective`
+ * 在说真正生效的是哪儿了，再印一遍只是多一处会和真相分家的地方。
+ */
+export const WORKS_ROOT_ENV_NOTE =
+  "现在由环境变量 NAVELSTAR_WORKS_HOME 说了算，在这里改不生效。";
+
+/**
+ * 这一格是不是只能看不能改。
+ *
+ * **写成一个函数、收一个裸字符串**，和 `effortChoice` 同一条：`source` 从后端来，
+ * 哪天多一个来源（比如命令行参数赢过设置），这里只是「不是 env，所以能改」——而
+ * 把它收成三选一的联合类型，那一天整份响应会被判成畸形，作者的设置整格打不开，
+ * 而后端一个字都没错。
+ */
+export function worksRootLocked(source: string): boolean {
+  return source === "env";
+}
 
 /**
  * key 输入框的状态。

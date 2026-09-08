@@ -1,7 +1,7 @@
 import { request, type WriteFailure } from "./writes";
 
 /**
- * 四条 `/settings/*` 的读写。
+ * `/settings/*` 那几条的读写。
  *
  * 三件这一层负责钉死、上面任何一个界面都不该再决定一次的事：
  *
@@ -535,6 +535,112 @@ export async function saveAgent(body: {
  */
 export async function saveEmbeddingModel(model: string | null): Promise<SettingsSave> {
   return saved(await request("/settings/embedding", "PUT", { model }));
+}
+
+// ---------------------------------------------------------------------------
+// 作品文件夹（works root）
+// ---------------------------------------------------------------------------
+
+/**
+ * 程序去哪个文件夹里找书。
+ *
+ * 这一格是作者 2026-09-08 亲自裁的：「设置里我自己填个文件夹」。它堵的是一个已经
+ * 上线的洞——他的书在一个文件夹里，而「切换作品」只认另一个，于是名单是空的，连
+ * 「切回我现在开着的这一部」都是 404，屏幕上没有一个字说程序去哪儿找过。
+ *
+ * **这一轮不搬任何文件，不建任何文件夹**（同一条裁决的后半句）。填一个还不存在的
+ * 文件夹照样存得下去，只是 `exists` 回 `false`。
+ */
+export type WorksRoot = {
+  /**
+   * 作者填进去的**原文**，没填过是 `""`。
+   *
+   * 存原文而不是展开后的路径：他填 `~/书`，回读还得是 `~/书`。存展开后的那一份，
+   * 换一台机器（或者换个用户名）之后配置文件里躺着的就是一条别人的绝对路径，而他
+   * 记得自己填的是那个波浪号。
+   */
+  worksRoot: string;
+  /**
+   * 真正生效的那个绝对路径（`~` 已展开）。
+   *
+   * **一个字都不在前端拼**，理由和 `configPath` 那一条一模一样：`~` 怎么展开、环境
+   * 变量赢不赢，只有后端进程知道；照着猜出来的那一条迟早和真的那一条分家，而这一行
+   * 恰恰是作者用来确认「程序到底去哪儿找」的唯一一行。
+   */
+  effective: string;
+  /**
+   * 谁赢了：`"env"` / `"settings"` / `"default"`。
+   *
+   * **故意留成裸字符串**，和 `reasoningEffort` 同一条：认不认得这个值是界面的事，
+   * 由 `settings/panel.ts` 的 `worksRootLocked()` 单独回答。收成三选一的联合类型，
+   * 后端哪天多一个来源，这一侧会把整份响应判成畸形——而后端一个字都没错。
+   */
+  source: string;
+  /**
+   * 这个文件夹现在存在不存在。
+   *
+   * **缺了就拒绝，不给默认值**，和 `enabled` 同一条：猜 `true` 是把一个不存在的
+   * 文件夹说成好的（作者会以为名单空是别的原因），猜 `false` 是冤枉一个好文件夹
+   * （他会去改一个本来就对的设置）。两个方向都是错说。
+   */
+  exists: boolean;
+};
+
+export type WorksRootLoad =
+  | { ok: true; worksRoot: WorksRoot }
+  | { ok: false; failure: WriteFailure };
+
+const WORKS_ROOT_MALFORMED = "/settings/works-root 的响应不是作品文件夹的形状。";
+
+function parseWorksRoot(payload: unknown): WorksRoot | null {
+  const held = record(payload);
+  if (held === null) return null;
+  // **不过 `nullable()`**：`""` 在这一条上是一个真的状态（「没填过，用默认」），
+  // 归一成 `null` 就和「后端没回这个键」混成了一件事。
+  if (typeof held.worksRoot !== "string") return null;
+  if (typeof held.effective !== "string") return null;
+  if (typeof held.source !== "string") return null;
+  if (typeof held.exists !== "boolean") return null;
+  return {
+    worksRoot: held.worksRoot,
+    effective: held.effective,
+    source: held.source,
+    exists: held.exists,
+  };
+}
+
+/**
+ * 读和写回来的是**同一个东西**，所以只有这一处解析。
+ *
+ * **这条 PUT 不走 `saved()`。** 它答的是这份模型本身，不是 `{saved: true}`——过一次
+ * `saved()`，`payload.saved` 是 `undefined`，每一次保存都会被判成失败，而磁盘上其实
+ * 已经写进去了。作者看到的是一句「没能保存」加一个其实已经改掉的设置，他会再存一遍、
+ * 再看一次同样的话。这是这一格最容易出的那个 bug。
+ */
+function worksRootOf(answered: Awaited<ReturnType<typeof request>>): WorksRootLoad {
+  if (!answered.ok) return answered;
+  const parsed = parseWorksRoot(answered.payload);
+  return parsed === null
+    ? { ok: false, failure: { kind: "invalid_response", detail: WORKS_ROOT_MALFORMED } }
+    : { ok: true, worksRoot: parsed };
+}
+
+export async function fetchWorksRoot(): Promise<WorksRootLoad> {
+  return worksRootOf(await request("/settings/works-root", "GET"));
+}
+
+/**
+ * 写这一项。**空串是「把这个键删掉、退回默认」，不是「别动」。**
+ *
+ * 所以这个键**每一次都发**：写成 `worksRoot === "" ? {} : {worksRoot}`，或者拿
+ * `null` 去表示空，作者清空输入框再按保存，屏幕上会说「已保存」而磁盘上那条路径
+ * 一动不动——他下一次打开设置看到的还是它。
+ *
+ * 保存成功回来的那一份**要原样用到屏幕上**（`effective` / `source` / `exists`）：
+ * 展开 `~`、判断谁赢、看文件夹在不在，三件事都只有后端做得了。
+ */
+export async function saveWorksRoot(worksRoot: string): Promise<WorksRootLoad> {
+  return worksRootOf(await request("/settings/works-root", "PUT", { worksRoot }));
 }
 
 /**

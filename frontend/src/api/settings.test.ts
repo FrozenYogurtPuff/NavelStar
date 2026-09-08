@@ -3,8 +3,10 @@ import {
   deleteProviderProfile,
   fetchModelSettings,
   fetchProviderModels,
+  fetchWorksRoot,
   PROFILE_ENABLE_FAILED,
   PROFILE_ENABLE_MISSING,
+  saveWorksRoot,
   setProviderProfileEnabled,
 } from "./settings";
 
@@ -534,5 +536,125 @@ describe("删除档案", () => {
     await deleteProviderProfile("a/b");
 
     expect(seen[0].url).toContain("/settings/provider/profiles/a%2Fb");
+  });
+});
+
+describe("作品文件夹", () => {
+  /** 后端答的那一份。`worksRoot` 是**原文**，`effective` 是展开过的绝对路径。 */
+  const TILDE = {
+    worksRoot: "~/书",
+    effective: "/Users/x/书",
+    source: "settings",
+    exists: true,
+  };
+
+  it("读回来的四个字段原样往上带", async () => {
+    stubWrite("/settings/works-root", "GET", TILDE);
+
+    expect(await fetchWorksRoot()).toEqual({ ok: true, worksRoot: TILDE });
+  });
+
+  /**
+   * **判据 F9。** 这条 PUT **不经过 `saved()`**。
+   *
+   * 它答的是这份模型本身，响应里根本没有 `saved` 这个键。让它过一遍 `saved()`，
+   * `payload.saved` 是 `undefined`，**每一次保存都会被判成失败**——而磁盘上其实已经
+   * 写进去了。作者看到的是一句「没能保存」加一个其实已经改掉的设置，他会再存一遍、
+   * 再看一次同样的话。把 `saveWorksRoot` 改成 `saved(await request(...))`，这一条红。
+   */
+  it("**保存的响应就是那份模型本身**，不是 `{saved: true}`", async () => {
+    stubWrite("/settings/works-root", "PUT", TILDE);
+
+    expect(await saveWorksRoot("~/书")).toEqual({ ok: true, worksRoot: TILDE });
+  });
+
+  /**
+   * 反过来那一半：一份**只有** `saved: true` 的响应不算成功。
+   *
+   * 上面那条钉住「别去找 saved」，这一条钉住「找的是这四个字段」——两条一起才排掉
+   * 「随便回个 200 就算存上了」。
+   */
+  it("只回一个 `{saved: true}` 的，当成畸形拒绝掉", async () => {
+    stubWrite("/settings/works-root", "PUT", { saved: true });
+
+    const result = await saveWorksRoot("~/书");
+    expect(result.ok).toBe(false);
+  });
+
+  /**
+   * `worksRoot: ""` 是**一个真的状态**（没填过，用默认），不是「这个键缺席」。
+   *
+   * 这个文件里别处那个 `nullable()`（`undefined` / `""` 一律归成 `null`）**不许用在
+   * 这一条上**：归一之后「没填过」和「后端没回这个键」变成同一件事，而后者是畸形。
+   */
+  it("`worksRoot: \"\"` 原样留着，不归一成 null", async () => {
+    stubWrite("/settings/works-root", "GET", {
+      worksRoot: "",
+      effective: "/Users/x/NavelStar",
+      source: "default",
+      exists: false,
+    });
+
+    const result = await fetchWorksRoot();
+    expect(result.ok && result.worksRoot.worksRoot).toBe("");
+  });
+
+  /**
+   * 每一个字段缺席或者类型不对都拒绝，**不给保守的默认值**。
+   *
+   * `exists` 是这里面最容易被「顺手补一个 false」的那个：猜 `true` 是把一个不存在的
+   * 文件夹说成好的（作者会以为名单空是别的原因），猜 `false` 是冤枉一个好文件夹（他
+   * 会去改一个本来就对的设置）。两个方向都是错说，所以两个都不猜。
+   */
+  it.each([
+    ["worksRoot", { ...TILDE, worksRoot: undefined }],
+    ["effective", { ...TILDE, effective: undefined }],
+    ["source", { ...TILDE, source: undefined }],
+    ["exists", { ...TILDE, exists: undefined }],
+    ["exists 是字符串", { ...TILDE, exists: "true" }],
+  ])("缺了 %s 就具名拒绝", async (_name, payload) => {
+    stubWrite("/settings/works-root", "GET", payload);
+
+    expect(await fetchWorksRoot()).toEqual({
+      ok: false,
+      failure: {
+        kind: "invalid_response",
+        detail: "/settings/works-root 的响应不是作品文件夹的形状。",
+      },
+    });
+  });
+
+  /**
+   * **`worksRoot` 这个键每一次都发，空串也发。**
+   *
+   * 空串的意思是「把这一项删掉、退回默认」。写成「空的就不发这个键」，作者清空输入框
+   * 再按保存会看到「已保存」，而磁盘上那条路径一个字节都没变。
+   */
+  it("空串照发这个键，不是省略、不是 null", async () => {
+    const seen = stubWrite("/settings/works-root", "PUT", {
+      worksRoot: "",
+      effective: "/Users/x/NavelStar",
+      source: "default",
+      exists: true,
+    });
+
+    await saveWorksRoot("");
+
+    expect(seen[0].body).toBe(JSON.stringify({ worksRoot: "" }));
+  });
+
+  /** 相对路径那条 400 的 `detail` 原样往上带——那是要给作者看的那一句。 */
+  it("后端 400 的那句话原样带上来", async () => {
+    stubWrite(
+      "/settings/works-root",
+      "PUT",
+      { error: "invalid_works_root", detail: "作品文件夹要填一条绝对路径。" },
+      400,
+    );
+
+    expect(await saveWorksRoot("书")).toEqual({
+      ok: false,
+      failure: { kind: "invalid_works_root", detail: "作品文件夹要填一条绝对路径。" },
+    });
   });
 });

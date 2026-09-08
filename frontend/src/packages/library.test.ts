@@ -11,6 +11,7 @@ import {
   displayPackageName,
   PACKAGE_SUFFIX,
   packageNameProblem,
+  ROSTER_EMPTY,
   rosterFailureMessage,
   samePackage,
   switchConfirmPrompt,
@@ -18,6 +19,7 @@ import {
   switchFailureMessage,
   type SwitchGateInput,
 } from "./library";
+import { SETTINGS_TITLE, WORKS_CATEGORY_LABEL } from "../settings/panel";
 import { IMPORT_OVERWRITE_WARNING } from "./transfer";
 
 /**
@@ -376,5 +378,33 @@ describe("三条路由失败时怎么说", () => {
     expect(rosterFailureMessage(failed("package_not_found", ENGLISH))).not.toContain(
       "名单可能是旧的",
     );
+  });
+});
+
+describe("名单是空的那一句", () => {
+  /**
+   * **判据 F8。** 空名单必须带出**下一步**。
+   *
+   * 作者在自己机器上撞见的就是这一句，然后就没有了：他不知道程序去哪儿找过，也不知
+   * 道那件事在哪儿能改。这一条钉住那两个词，改回从前那句光秃秃的「这里一部作品都没
+   * 有列出来。」就红。
+   */
+  it("空名单那句要把作者送到「项目设置 › 作品文件夹」去", () => {
+    expect(ROSTER_EMPTY).toContain(SETTINGS_TITLE);
+    expect(ROSTER_EMPTY).toContain(WORKS_CATEGORY_LABEL);
+    // 屏幕上的字，不是常量名：这两个词必须是作者在设置面板里真能看见的那两个。
+    expect(SETTINGS_TITLE).toBe("项目设置");
+    expect(WORKS_CATEGORY_LABEL).toBe("作品文件夹");
+  });
+
+  /**
+   * **这一屏仍然不出现绝对路径。**
+   *
+   * 真正生效的那条路径只有后端算得出来（`~` 展开、环境变量谁赢），在这儿印一条猜出
+   * 来的比不印更坏——作者会照着一条错路径去找他的书。它就在那一格里等着。
+   */
+  it("这一句里不出现任何绝对路径", () => {
+    expect(ROSTER_EMPTY).not.toContain("/");
+    expect(ROSTER_EMPTY).not.toContain("~");
   });
 });

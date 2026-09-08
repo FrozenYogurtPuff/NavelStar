@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Glyph } from "../ui";
 import { focusables, trapTarget } from "./focusTrap";
 import { ModelPanel } from "./ModelPanel";
+import { WorksRootPanel } from "./WorksRootPanel";
 import {
   SETTINGS_CATEGORIES,
   SETTINGS_TITLE,
@@ -137,6 +138,11 @@ export function SettingsModal({ initialCategory = "model", onClose }: SettingsMo
 
           <div className="min-w-0 flex-1 overflow-y-auto px-6 py-5">
             {active === "model" && <ModelPanel />}
+            {/*
+              和上面一行同一个形状：**右边这一半由 `active` 选，左边那一列由
+              `SETTINGS_CATEGORIES` 生成。** 加一类是加一行，不是改结构（design 8.7）。
+            */}
+            {active === "works" && <WorksRootPanel />}
           </div>
         </div>
       </div>

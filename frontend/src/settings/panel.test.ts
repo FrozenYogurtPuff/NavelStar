@@ -21,6 +21,8 @@ import {
   SETTINGS_CATEGORIES,
   storageNote,
   UNTOUCHED_KEY,
+  WORKS_CATEGORY_LABEL,
+  worksRootLocked,
 } from "./panel";
 
 describe("apiKey 的三态", () => {
@@ -189,8 +191,15 @@ describe("thinking effort 的档位", () => {
 });
 
 describe("左侧分类", () => {
-  it("第一版只有「模型」一项", () => {
-    expect(SETTINGS_CATEGORIES.map((category) => category.id)).toEqual(["model"]);
+  /**
+   * **判据 F1。** 「模型」在前，「作品文件夹」在后。
+   *
+   * 顺序是被人依赖的：`SettingsModal` 的 `initialCategory` 缺省是 `"model"`，停用
+   * 态那句「去设置里配」也落在它上面。
+   */
+  it("两项：「模型」在前，「作品文件夹」在后", () => {
+    expect(SETTINGS_CATEGORIES.map((category) => category.id)).toEqual(["model", "works"]);
+    expect(SETTINGS_CATEGORIES[1].label).toBe(WORKS_CATEGORY_LABEL);
   });
 
   it("**没有**灰掉的占位分类", () => {
@@ -200,6 +209,27 @@ describe("左侧分类", () => {
       expect(Object.keys(category).sort()).toEqual(["id", "label"]);
       expect(category.label).not.toBe("");
     }
+  });
+});
+
+describe("谁说了算（worksRootLocked）", () => {
+  it("环境变量赢的时候，这一格只能看", () => {
+    expect(worksRootLocked("env")).toBe(true);
+  });
+
+  it("设置里填的和默认位置都是能改的", () => {
+    expect(worksRootLocked("settings")).toBe(false);
+    expect(worksRootLocked("default")).toBe(false);
+  });
+
+  /*
+    收的是**裸字符串**，不是三选一的联合类型。后端哪天多一个来源（命令行参数赢过
+    设置），这里只是「不是 env，所以能改」；收成联合类型，那一天整份响应会被判成
+    畸形，作者的这一格整个打不开，而后端一个字都没错。
+  */
+  it("认不出来的来源当成能改，不当成畸形", () => {
+    expect(worksRootLocked("cli")).toBe(false);
+    expect(worksRootLocked("")).toBe(false);
   });
 });
 
