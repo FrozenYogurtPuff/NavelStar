@@ -31,6 +31,36 @@ export type World = {
   readonly backendBase: string;
   /** 浏览器要打开的地址。 */
   readonly baseURL: string;
+  /**
+   * 把这一套世界的后端**真的停掉**，让 `/api` 那一端不在。
+   *
+   * **什么时候用它**：用例要问的是「一笔写入没存住之后会怎么样」。这一套不许拦网络
+   * （README 四件不许做的事第 1 条），所以「写不进去」不能靠替换请求造出来——只能让
+   * 那一端真的不在。停掉之后请求照旧走 vite 的反代，反代自己在 `vite.config.ts` 里
+   * 回 503 `backend_unreachable`（那是产品的配置，不是这一层写的），前端照
+   * `api/writes.ts` 把 502–504 翻成 `unreachable`，作者看到的是产品自己的那句「连不上
+   * 本机服务（后端没起来？）」。从头到尾没有一行测试代码站在请求路上。
+   *
+   * **停掉之后浏览器还活着**：页面是 vite 发的，vite 没停。作者照样打得了字，只是每
+   * 一笔写入都会失败——那正是这类用例要的那个状态。
+   *
+   * 停过一次再调是空操作，`dispose()` 里那一次也是。
+   */
+  stopBackend(): Promise<void>;
+  /**
+   * 把后端**原地起回来**：同一个端口、同一个包、同一份 env（`NAVELSTAR_CONFIG_HOME`
+   * 那条安全线原样带过去，重起的这一个也在临时目录里写设置）。
+   *
+   * **什么时候用它**：`stopBackend()` 之后，用例还要问「后端回来之后这件事怎么收场」
+   * ——还原点不点得动、那句失败的话收不收得起来、磁盘上最后躺着的是哪一份。
+   *
+   * 返回之前会一直等到它真的应答得了 `/work`，所以用例不必自己 sleep。等不到就抛，
+   * 不跳过。
+   *
+   * 它还活着的时候调会当场抛：同一个端口上再起一个，后起的那个绑不上，而
+   * `waitForHttp` 会去问那个**还没死的旧进程**，于是它「起回来了」——一条永远绿的路。
+   */
+  startBackend(): Promise<void>;
   dispose(): Promise<void>;
 };
 
@@ -149,23 +179,56 @@ export async function startWorld(): Promise<World> {
 
   const backendPort = await freePort();
   const backendBase = `http://127.0.0.1:${backendPort}`;
-  const backend = trace(
-    spawn(python, ["-m", "backend", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)], {
-      cwd: REPO_ROOT,
-      env,
-      detached: true,
-      stdio: ["ignore", "pipe", "pipe"],
-    }),
-  );
+  // 起后端这件事有两个调用点了（开场一次，`startBackend()` 每次一遍），所以那一串
+  // 参数只写一份：端口、包、env 里但凡有一样在重起的那一次悄悄换了，用例问的就不
+  // 再是同一个世界，而那种偏差不会红，只会让结论变得说不清。
+  const spawnBackend = () =>
+    trace(
+      spawn(python, ["-m", "backend", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)], {
+        cwd: REPO_ROOT,
+        env,
+        detached: true,
+        stdio: ["ignore", "pipe", "pipe"],
+      }),
+    );
+  let backend = spawnBackend();
+
+  const stopBackend = () => stop(backend);
+  const startBackend = async () => {
+    const { exitCode, signalCode } = backend.process;
+    if (exitCode === null && signalCode === null) {
+      throw new Error(
+        `后端还活着（端口 ${backendPort}）就调 startBackend()：先 stopBackend()。`,
+      );
+    }
+    backend = spawnBackend();
+    await waitForHttp(`${backendBase}/work`, backend, "后端（uvicorn · 起回来那一次）", 30_000);
+    // 安全线对**每一个**后端进程都成立，不是只对开场那一个。重起的这一个照样点得到
+    // 设置面板，照样会写那个文件。
+    await assertConfigHome(backendBase, path.join(configHome, "settings.json"));
+  };
 
   let vite: Child | null = null;
   const dispose = async () => {
     live.delete(world);
     if (vite !== null) await stop(vite);
+    // 用例可能已经自己停过一次了。`stop()` 开头那一句（`exitCode` / `signalCode`
+    // 有一个不是 null 就直接回）让这一次成为空操作——不报错，也没有第二个进程组
+    // 可留。要是用例停完又起回来了，这里杀的就是新那一个，`backend` 指的一直是当
+    // 下活着的那个。
     await stop(backend);
     fs.rmSync(dir, { recursive: true, force: true });
   };
-  const world: World = { dir, packagePath, configHome, backendBase, baseURL: "", dispose };
+  const world: World = {
+    dir,
+    packagePath,
+    configHome,
+    backendBase,
+    baseURL: "",
+    stopBackend,
+    startBackend,
+    dispose,
+  };
 
   try {
     await waitForHttp(`${backendBase}/work`, backend, "后端（uvicorn）", 30_000);
