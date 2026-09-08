@@ -567,7 +567,7 @@ fixture/集成框架」。**两句都已经不成立**：
   `build_context_list` 的结果发出去，中间隔着 `agent_tools.py:578`
   `_tool_context_list_shape`——它把 entry 的 id 换成「某个已注册读工具真能吃下的那个
   id」，吃不下的（纲目 owner）直接把 id 摘掉。这一层才是跨层合同的要害，而
-  `test_context_list.py:51` `test_context_list_tool_ids_are_consumable_by_read_tools`
+  `test_context_list.py:53` `test_context_list_tool_ids_are_consumable_by_read_tools`
   正是对着它写的：把 11 条用例全走一遍 `read_context_list`，**对每一个还带 id 的
   entry 真的去调对应的读工具**并断言 `found is True`，不带 id 的那一支断言
   `"id" not in entry`，最后再用 `checked == 118` 把条数钉死，防止守卫悄悄缩水。
