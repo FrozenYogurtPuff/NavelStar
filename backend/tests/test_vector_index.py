@@ -27,11 +27,26 @@ def _package(tmp_path: Path) -> Path:
     return package
 
 
-def _configure(tmp_path: Path, package: Path, model: str | None = "embed-model") -> None:
+def _configure(
+    tmp_path: Path,
+    package: Path,
+    model: str | None = "embed-model",
+    *,
+    enabled: bool = True,
+    enabled_models: list[str] | None = None,
+) -> None:
     config = tmp_path / "config"
     config.mkdir(exist_ok=True)
     (config / "settings.json").write_text(json.dumps({
-        "version": 2, "profiles": [{"id": "p1", "name": "本地", "baseUrl": "http://fake/v1", "apiKey": "x", "enabledModels": ["embed-model"]}],
+        "version": 2,
+        "profiles": [{
+            "id": "p1",
+            "name": "本地",
+            "baseUrl": "http://fake/v1",
+            "apiKey": "x",
+            "enabled": enabled,
+            "enabledModels": enabled_models if enabled_models is not None else ["embed-model"],
+        }],
     }), encoding="utf-8")
     (package / "settings.json").write_text(json.dumps({"version": 1, "agent": {}, "embedding": {"model": model}}), encoding="utf-8")
 
@@ -298,7 +313,40 @@ def test_disabled_embedding_model_rejects_before_embedder(tmp_path: Path, monkey
     called = False
     async def fake(*args):
         nonlocal called; called = True; return []
-    with pytest.raises(Exception, match="not-enabled"): asyncio.run(rebuild_index(package, fake))
+    with pytest.raises(Exception, match="embedding model profile is not available: not-enabled"):
+        asyncio.run(rebuild_index(package, fake))
+    assert called is False
+
+
+def test_embedding_model_not_enabled_rejects_before_embedder(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = _package(tmp_path)
+    _configure(tmp_path, package, "p1:not-enabled", enabled_models=["embed-model"])
+    called = False
+
+    async def fake(texts, *args):
+        nonlocal called
+        called = True
+        return [[0.0] * 8 for _ in texts]
+
+    with pytest.raises(Exception, match="embedding model is not enabled: not-enabled"):
+        asyncio.run(rebuild_index(package, fake))
+    assert called is False
+
+
+def test_disabled_embedding_profile_rejects_before_embedder(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = _package(tmp_path)
+    _configure(tmp_path, package, "p1:embed-model", enabled=False)
+    called = False
+
+    async def fake(*args):
+        nonlocal called
+        called = True
+        return []
+
+    with pytest.raises(Exception, match="embedding model profile is not available: embed-model"):
+        asyncio.run(rebuild_index(package, fake))
     assert called is False
 
 
