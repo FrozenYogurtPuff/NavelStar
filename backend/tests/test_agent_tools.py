@@ -6,6 +6,7 @@ import pytest
 from backend import cards as _cards  # noqa: F401
 from backend.agent_tools import (
     propose_card_existence,
+    propose_description_change,
     read_card_versions,
     read_chapter,
     read_context_list,
@@ -72,6 +73,18 @@ def test_temporal_tools_use_origin_when_now_has_no_current_moment(seeded) -> Non
     explicit_origin = propose_card_existence(str(seeded), "thread", "origin", "k1", "origin", None, "r", None)
     assert now_origin["item"]["payload"] == explicit_origin["item"]["payload"] == {"exists_from": None}
     assert len(list_items(seeded)) == before + 2
+
+
+def test_propose_description_change_resolves_now_for_direct_call(seeded) -> None:
+    result = propose_description_change(
+        str(seeded), "thread", "description-now", {"kind": "concept", "id": "k1"},
+        "此刻描述", "because", at="now", now_time_id="t3",
+    )
+    stored = result["item"]
+    assert stored["target"]["at"] == "t3"
+    assert stored["base"]["description"] == (
+        "巡夜司夜官。已认出青绫纸来自北衙内库，仍未拆信。开始考虑是否越界。"
+    )
 
 
 def test_propose_card_existence_resolves_and_rejects_temporal_aliases(seeded) -> None:
