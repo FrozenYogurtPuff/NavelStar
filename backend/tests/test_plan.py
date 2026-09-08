@@ -48,21 +48,41 @@ def test_three_level_subtree_delete_leaves_no_orphans(seeded: Path) -> None:
     assert positions == list(range(len(positions)))
 
 
-def test_story_line_delete_impact_counts_plan_nodes_and_handles_empty_and_missing(seeded: Path) -> None:
-    assert story_line_delete_impact(seeded, "l1") == {
-        "textRefs": 0, "planNodes": 6, "beats": 0, "threads": 0
-    }
-    assert story_line_delete_impact(seeded, "l2") == {
-        "textRefs": 0, "planNodes": 2, "beats": 0, "threads": 0
-    }
+@pytest.mark.parametrize("line_id", ["l1", "l2"])
+def test_story_line_delete_impact_matches_actual_cascade(seeded: Path, line_id: str) -> None:
+    with connect(seeded) as conn:
+        node_ids = {
+            str(row[0])
+            for row in conn.execute("SELECT id FROM plan_node WHERE line_id=?", (line_id,))
+        }
+        ref_ids = {
+            str(row[0])
+            for row in conn.execute(
+                "SELECT r.id FROM text_ref r JOIN plan_node n ON n.id=r.node_id "
+                "WHERE n.line_id=?", (line_id,)
+            )
+        }
+    impact = story_line_delete_impact(seeded, line_id)
+    deleted = set(delete_story_line(seeded, line_id)["deleted"])
+    assert impact["planNodes"] == len(deleted & node_ids) == len(node_ids)
+    assert impact["textRefs"] == len(deleted & ref_ids) == len(ref_ids)
+    assert impact["beats"] == impact["threads"] == 0
+
+
+def test_story_line_delete_impact_handles_empty_and_missing(seeded: Path) -> None:
     line_id = "01ARZ3NDEKTSV4RRFFQ69G5FAR"
-    create_story_line_data = {"id": line_id, "position": 2, "title": "空线", "color": "#123456"}
+    create_story_line_data = {
+        "id": line_id, "position": 2, "title": "空线", "color": "#123456"
+    }
     from backend.plan import create_story_line
+
     create_story_line(seeded, create_story_line_data)
-    assert story_line_delete_impact(seeded, line_id)["planNodes"] == 0
+    assert story_line_delete_impact(seeded, line_id) == {
+        "textRefs": 0, "planNodes": 0, "beats": 0, "threads": 0
+    }
 
     client = TestClient(create_app(seeded), raise_server_exceptions=False)
-    assert client.get("/story-lines/l1/delete-impact").json()["planNodes"] == 6
+    assert client.get(f"/story-lines/{line_id}/delete-impact").json()["planNodes"] == 0
     missing = client.get("/story-lines/nope/delete-impact")
     chapter_missing = client.get("/chapters/nope/delete-impact")
     assert missing.status_code == chapter_missing.status_code == 404
