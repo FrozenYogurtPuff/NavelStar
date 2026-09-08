@@ -392,7 +392,10 @@ function PinnedThread({
    *
    * - `settled`：已经有返回的工具调用次数。只增不减（`buildRounds` 一路往上摞），
    *   所以「有没有涨」就是「刚才有没有一次工具回来了」。数**次数**而不是「有没有」：
-   *   一轮里连着三次工具调用，是三个不同的时机。
+   *   一轮里连着三次工具调用，是三个不同的时机。71-FE 之后没回来的那一次根本不进
+   *   段流，所以这里的 `!== null` 已经筛不掉东西了；口径没变（没回来的一样不算），
+   *   变的是**失败**的那一次从此也不算——后端当场退回，世界没动过，旁边那一格没有
+   *   什么要重读的。
    * - `running` 从真变假：这一轮跑完了。
    *
    * `seen` 的初值就是挂载那一刻的这两个数，所以**重挂本身不报**——换脉络、把这一格
@@ -440,6 +443,7 @@ function PinnedThread({
             <RoundCard
               key={round.id}
               round={round}
+              nowTimeId={nowTimeId}
               lookupChapterName={lookupChapterName}
               lookupTimePointTitle={lookupTimePointTitle}
               lookupCardLabel={lookupCardLabel}
@@ -638,6 +642,7 @@ function ThinkingBlock({ texts, blockId }: { texts: readonly string[]; blockId: 
  */
 function ToolLine({
   tool,
+  nowTimeId,
   lookupChapterName,
   lookupTimePointTitle,
   lookupCardLabel,
@@ -645,6 +650,7 @@ function ToolLine({
   lookupPlanNodeDescendantCount,
 }: {
   tool: ToolTrace;
+  nowTimeId: string | null;
   lookupChapterName: LookupChapterName;
   lookupTimePointTitle: LookupTimePointTitle;
   lookupCardLabel: LookupCardLabel;
@@ -659,6 +665,7 @@ function ToolLine({
     lookupCardLabel,
     lookupBeatTitle,
     lookupPlanNodeDescendantCount,
+    nowTimeId,
   );
   return (
     // 这里**没有** `data-testid`，是故意的。守卫曾经靠一个 `round-tool` 把手圈出这
@@ -712,6 +719,7 @@ function toolBlockTitle(tools: readonly ToolTrace[]): string {
 function ToolBlock({
   tools,
   blockId,
+  nowTimeId,
   lookupChapterName,
   lookupTimePointTitle,
   lookupCardLabel,
@@ -720,6 +728,7 @@ function ToolBlock({
 }: {
   tools: readonly ToolTrace[];
   blockId: string;
+  nowTimeId: string | null;
   lookupChapterName: LookupChapterName;
   lookupTimePointTitle: LookupTimePointTitle;
   lookupCardLabel: LookupCardLabel;
@@ -748,6 +757,7 @@ function ToolBlock({
             <ToolLine
               key={tool.id}
               tool={tool}
+              nowTimeId={nowTimeId}
               lookupChapterName={lookupChapterName}
               lookupTimePointTitle={lookupTimePointTitle}
               lookupCardLabel={lookupCardLabel}
@@ -768,6 +778,7 @@ function ToolBlock({
  */
 export function RoundCard({
   round,
+  nowTimeId,
   lookupChapterName,
   lookupTimePointTitle,
   lookupCardLabel,
@@ -775,6 +786,14 @@ export function RoundCard({
   lookupPlanNodeDescendantCount,
 }: {
   round: Round;
+  /**
+   * 已经确认还活着的时间点 id；「初始」是 `null`。**摘要句要用它**：模型按后端说明书
+   * 写的 `at: "now"` 得换成这一刻，不然作者读到的是「读取时刻 · now」。
+   *
+   * 必填，没有缺省——理由和那五个查表一样（见 `toolSummary`）：给个 `null` 缺省，
+   * 忘了接线就再也不会被发现，只会安安静静落回「初始」。
+   */
+  nowTimeId: string | null;
   lookupChapterName: LookupChapterName;
   lookupTimePointTitle: LookupTimePointTitle;
   lookupCardLabel: LookupCardLabel;
@@ -860,6 +879,7 @@ export function RoundCard({
                 key={index}
                 tools={block.tools}
                 blockId={`round-tools-${round.id}-${index}`}
+                nowTimeId={nowTimeId}
                 lookupChapterName={lookupChapterName}
                 lookupTimePointTitle={lookupTimePointTitle}
                 lookupCardLabel={lookupCardLabel}
@@ -913,6 +933,14 @@ export function RoundCard({
                         <pre className="mt-0.5 whitespace-pre-wrap break-words text-[11px] leading-4 text-[#a0958a]">
                           {tool.args}
                         </pre>
+                        {/*
+                          `（还没有返回）` 现在**走不到**：71-FE 之后三条造段的路都
+                          不放「结果还没回来」的工具段进段流（见 `rounds.ts` 的
+                          `hiddenFromAuthor`），所以到这里的 `result` 一定是串字。
+                          留着是因为 `ToolTrace.result` 的类型仍旧允许 `null`——把
+                          兜底删掉，只是把这个类型上还成立的可能变成一个 `undefined`
+                          印在作者脸上。要拆得连类型一起拆，那是另一张单子。
+                        */}
                         <pre className="mt-1 whitespace-pre-wrap break-words text-[11px] leading-4 text-[#81766d]">
                           {tool.result ?? "（还没有返回）"}
                         </pre>

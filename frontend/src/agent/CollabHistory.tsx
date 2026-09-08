@@ -50,6 +50,16 @@ export type CollabHistoryProps = {
    * 这一条是调度端定的，不是作者说的。
    */
   currentThreadId: string | null;
+  /**
+   * 已经确认还活着的时间点 id；「初始」是 `null`。一路传到 `RoundCard`，摘要句拿它
+   * 把模型写的 `at: "now"` 换成一个作者读得懂的时刻（见 `toolSummary`）。
+   *
+   * **这里传的是「现在的此刻」，不是那一轮发生时的此刻**——库里存的是模型原样吐出
+   * 的 `"now"` 那串字，那一刻是什么没有人记下来。所以一条很旧的脉络里，这句话说的
+   * 是「今天的此刻」。已知的偏差，认了：另外两条路更差——原样印 `now` 是句天书，
+   * 一律当没有此刻则会把每一条历史都说成「初始」。
+   */
+  nowTimeId: string | null;
   lookupChapterName: LookupChapterName;
   lookupTimePointTitle: LookupTimePointTitle;
   lookupCardLabel: LookupCardLabel;
@@ -102,6 +112,7 @@ const NO_FIRST_MESSAGE = "还没有说过话";
 
 export function CollabHistory({
   currentThreadId,
+  nowTimeId,
   lookupChapterName,
   lookupTimePointTitle,
   lookupCardLabel,
@@ -190,6 +201,7 @@ export function CollabHistory({
               <ReadOnlyThread
                 threadId={entry.threadId}
                 identity={identity}
+                nowTimeId={nowTimeId}
                 lookupChapterName={lookupChapterName}
                 lookupTimePointTitle={lookupTimePointTitle}
                 lookupCardLabel={lookupCardLabel}
@@ -217,6 +229,7 @@ export function CollabHistory({
 function ReadOnlyThread({
   threadId,
   identity,
+  nowTimeId,
   lookupChapterName,
   lookupTimePointTitle,
   lookupCardLabel,
@@ -226,6 +239,7 @@ function ReadOnlyThread({
 }: {
   threadId: string;
   identity: RowIdentity;
+  nowTimeId: string | null;
   lookupChapterName: LookupChapterName;
   lookupTimePointTitle: LookupTimePointTitle;
   lookupCardLabel: LookupCardLabel;
@@ -271,6 +285,7 @@ function ReadOnlyThread({
         <RoundCard
           key={round.id}
           round={round}
+          nowTimeId={nowTimeId}
           lookupChapterName={lookupChapterName}
           lookupTimePointTitle={lookupTimePointTitle}
           lookupCardLabel={lookupCardLabel}

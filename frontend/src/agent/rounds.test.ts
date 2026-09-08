@@ -78,7 +78,12 @@ describe("分轮", () => {
     expect(rounds[0].tools.map((tool) => tool.name)).toEqual(names);
   });
 
-  it("工具返回是对象时展开成能读的文本，还没回来时是 null", () => {
+  it("工具返回是对象时展开成能读的文本；还没回来的那一次整段不在", () => {
+    // **后半句是 71-FE 换的形状，问的还是同一句话**：「一次还没回来的调用，作者
+    // 这一刻读到什么？」原来的答案是「读到一行，`result` 是 `null`（面板上印
+    // 『（还没有返回）』）」，现在的答案是「什么都读不到」——那一段整段不进段流
+    // （`hiddenFromAuthor`）。所以断言从「第二条的 result 是 null」换成「压根没
+    // 有第二条」，不是把断言删了。
     const rounds = buildRounds([
       user("q"),
       assistant([
@@ -86,8 +91,8 @@ describe("分轮", () => {
         toolCall("t2", "search_text", "{}"),
       ]),
     ]);
+    expect(rounds[0].tools.map((tool) => tool.name)).toEqual(["read_chapter"]);
     expect(rounds[0].tools[0].result).toContain("此刻");
-    expect(rounds[0].tools[1].result).toBeNull();
   });
 
   it("上下文清单按发送顺序配回每一轮", () => {
@@ -427,6 +432,152 @@ describe("库里的接在本次会话之前", () => {
     expect(mergeRounds(stored.rounds, live).map((round) => round.question)).toEqual([
       "旧",
       "新",
+    ]);
+  });
+});
+
+/**
+ * 失败的、还没回来的工具调用，一律不进段流（71-FE）。
+ *
+ * 三条造段的路（活的 `segmentsOf` / 后端给了 `segments` / 兜底的 `toolCalls`）**各有
+ * 各的测试**：它们是三个独立的入口，一条测试冒充三条的话，只要有一条路上漏了那句
+ * 判断，作者照样会在面板上读到一次被后端当场退回的提议。
+ */
+describe("失败与还没回来的工具调用不给作者看", () => {
+  /** 后端 `agent.py` 那两处退回长这样，抄下来当夹具，不是照文档手写的。 */
+  const rejected = { error: "invalid_target", message: "propose_description_change 缺少 at" };
+
+  it("判据 1 · 活的那条：带 error 的那一次整段不进段流", () => {
+    const rounds = buildRounds([
+      user("把沈砚的设定改一下"),
+      assistant([toolCall("t1", "propose_description_change", '{"target":{}}', rejected)]),
+    ]);
+    expect(rounds[0].tools).toEqual([]);
+    expect(rounds[0].segments).toEqual([]);
+  });
+
+  it("判据 2 · 后端给了 segments 那条：带 error 的那一段整段不进段流", () => {
+    const parsed = parseStoredThread({
+      rounds: [
+        {
+          userMessage: "把沈砚的设定改一下",
+          segments: [
+            { kind: "tool", name: "propose_description_change", args: {}, result: rejected },
+            { kind: "text", text: "我再提一次。" },
+          ],
+          assistantText: "我再提一次。",
+        },
+      ],
+    });
+    if (parsed.kind !== "ok") throw new Error("fixture broken");
+    expect(parsed.rounds[0].tools).toEqual([]);
+    // 同一轮里别的段照旧：丢的是这一段，不是这一轮。
+    expect(parsed.rounds[0].segments).toEqual([{ kind: "text", text: "我再提一次。" }]);
+  });
+
+  it("判据 3 · 兜底那条（toolCalls 拼出来的）：带 error 的那一次整段不进段流", () => {
+    const parsed = parseStoredThread({
+      rounds: [
+        {
+          userMessage: "把沈砚的设定改一下",
+          toolCalls: [
+            { name: "propose_description_change", args: {}, result: rejected },
+            { name: "read_timeline", args: {}, result: { found: true } },
+          ],
+          assistantText: "我再提一次。",
+        },
+      ],
+    });
+    if (parsed.kind !== "ok") throw new Error("fixture broken");
+    expect(parsed.rounds[0].tools.map((tool) => tool.name)).toEqual(["read_timeline"]);
+  });
+
+  it("判据 4 · `{\"found\": false}` 照样要印出来 —— 那是「查了，没有」，不是失败", () => {
+    // 口径**只认 `error` 这一条**。放宽成「有 error 或者 found 是 false」，作者就再也
+    // 看不见模型查过一件他以为没查的事——而那正是他要从这一行里读到的。
+    const live = buildRounds([
+      user("有没有提过灯塔"),
+      assistant([toolCall("t1", "search_text", "{}", { found: false, message: "查不到" })]),
+    ]);
+    expect(live[0].tools.map((tool) => tool.name)).toEqual(["search_text"]);
+
+    const parsed = parseStoredThread({
+      rounds: [
+        {
+          userMessage: "有没有提过灯塔",
+          segments: [{ kind: "tool", name: "search_text", args: {}, result: { found: false } }],
+        },
+      ],
+    });
+    if (parsed.kind !== "ok") throw new Error("fixture broken");
+    expect(parsed.rounds[0].tools.map((tool) => tool.name)).toEqual(["search_text"]);
+  });
+
+  it("判据 5 · 结果还没回来的那一次也不印 —— 等它回来了再说", () => {
+    // **这是写下来的决定，不是漏掉的分支**（见 `rounds.ts` 的 `hiddenFromAuthor`）：
+    // 没回来就还不知道它成没成功，先印出来等于「先印、失败了再撤」，而面板上撤不掉。
+    //
+    // 「还没回来」两条路上写法不同，两条都得认：活的那条是 `undefined`（聚合器只在
+    // 结果到了之后才写 `result`），存下来那条是 JSON `null`（后端配不上返回就落成
+    // `null`）。只认一个，另一条上的半截调用照样会漏到作者眼前。
+    const live = buildRounds([
+      user("q"),
+      assistant([toolCall("t1", "read_chapter", "{}")]),
+    ]);
+    expect(live[0].tools).toEqual([]);
+
+    const parsed = parseStoredThread({
+      rounds: [
+        {
+          userMessage: "q",
+          segments: [{ kind: "tool", name: "read_chapter", args: {}, result: null }],
+          toolCalls: [{ name: "read_chapter", args: {}, result: null }],
+        },
+      ],
+    });
+    if (parsed.kind !== "ok") throw new Error("fixture broken");
+    expect(parsed.rounds[0].tools).toEqual([]);
+  });
+
+  it("判据 6 · 一轮里有一次失败，同一轮别的照旧 —— 丢的是一段，不是一轮", () => {
+    // 「整轮的工具段全丢」也能让上面判据 1 那条绿，但它会把模型那一轮**真的查过**
+    // 的两件事一起抹掉，作者读到的是一个什么都没做过的 agent。
+    const rounds = buildRounds([
+      user("把沈砚的设定改一下"),
+      assistant([
+        toolCall("t1", "read_setting_card", "{}", { found: true }),
+        toolCall("t2", "propose_description_change", "{}", rejected),
+        toolCall("t3", "read_timeline", "{}", { found: true }),
+        text("我重提了一次。"),
+      ]),
+    ]);
+    expect(rounds[0].tools.map((tool) => tool.name)).toEqual([
+      "read_setting_card",
+      "read_timeline",
+    ]);
+    expect(rounds[0].segments.map((segment) => segment.kind)).toEqual([
+      "tool",
+      "tool",
+      "text",
+    ]);
+    expect(rounds[0].answer).toBe("我重提了一次。");
+  });
+
+  it("`error` 不是字符串、结果是数组或一串字 —— 都不算失败，照旧印", () => {
+    // 口径咬的是「有一个**值是字符串**的 `error` 键的**对象**」。放松成「有 error 这
+    // 个键」，一次返回了 `{"error": null}`（「这次没出错」）的正经调用就会被吞掉。
+    const rounds = buildRounds([
+      user("q"),
+      assistant([
+        toolCall("t1", "search_text", "{}", { error: null, found: true }),
+        toolCall("t2", "read_timeline", "{}", ["t1", "t2"]),
+        toolCall("t3", "read_chapter", "{}", "整段正文"),
+      ]),
+    ]);
+    expect(rounds[0].tools.map((tool) => tool.name)).toEqual([
+      "search_text",
+      "read_timeline",
+      "read_chapter",
     ]);
   });
 });

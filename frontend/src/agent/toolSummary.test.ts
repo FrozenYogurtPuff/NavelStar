@@ -73,6 +73,20 @@ const descendantLookup = (id: string): number | null => {
 /** 一棵还没加载出来的计划树：一个数都给不出。 */
 const noDescendantLookup = (): number | null => null;
 
+/**
+ * 「此刻」是哪一刻。`t1` —— 和 `timeLookup` / `twoTimeLookup` 换得出「雨夜之后」的
+ * 那个 id 是同一个，所以 `at: "now"` 认对了，屏幕上出的就是那四个字。
+ */
+const nowT1: string | null = "t1";
+/**
+ * **没有此刻。** 不是「懒得传」：时间轴上一个确认过的时刻都没有，就是这个状态，
+ * 后端 `resolve_at_alias` 在这一支上把 `now` 当 `origin`，这边照抄。
+ *
+ * 下面绝大多数用例传的是它——那些句子里根本没有 `now`，传谁都一样；传「没有此刻」
+ * 顺带钉住一件事：**认 `now` 这条规矩没有顺手动到别的值**。
+ */
+const noNow: string | null = null;
+
 describe("工具摘要 · read_chapter 的区间换算", () => {
   // 存的是 0 起半开 `[start, end)`，显示是 1 起闭区间。这四条对应 `prd.md` §3
   // 那张表的四行，一行一条。
@@ -87,6 +101,7 @@ describe("工具摘要 · read_chapter 的区间换算", () => {
         cardLookup,
         beatLookup,
         descendantLookup,
+        noNow,
       ),
     ).toBe("读取 第三章");
   });
@@ -101,6 +116,7 @@ describe("工具摘要 · read_chapter 的区间换算", () => {
         cardLookup,
         beatLookup,
         descendantLookup,
+        noNow,
       ),
     ).toBe("读取 第三章 第 6–105 段");
   });
@@ -115,6 +131,7 @@ describe("工具摘要 · read_chapter 的区间换算", () => {
         cardLookup,
         beatLookup,
         descendantLookup,
+        noNow,
       ),
     ).toBe("读取 第三章 第 6 段起");
   });
@@ -129,6 +146,7 @@ describe("工具摘要 · read_chapter 的区间换算", () => {
         cardLookup,
         beatLookup,
         descendantLookup,
+        noNow,
       ),
     ).toBe("读取 第三章 前 12 段");
   });
@@ -145,6 +163,7 @@ describe("工具摘要 · read_chapter 的区间换算", () => {
       cardLookup,
       beatLookup,
       descendantLookup,
+      noNow,
     );
     const matched = /第 (\d+)–(\d+) 段/.exec(summary ?? "");
     expect(matched).not.toBeNull();
@@ -165,6 +184,7 @@ describe("工具摘要 · read_chapter 的区间换算", () => {
         cardLookup,
         beatLookup,
         descendantLookup,
+        noNow,
       ),
     ).toBeNull();
     expect(
@@ -176,6 +196,7 @@ describe("工具摘要 · read_chapter 的区间换算", () => {
         cardLookup,
         beatLookup,
         descendantLookup,
+        noNow,
       ),
     ).toBeNull();
     expect(
@@ -187,6 +208,7 @@ describe("工具摘要 · read_chapter 的区间换算", () => {
         cardLookup,
         beatLookup,
         descendantLookup,
+        noNow,
       ),
     ).toBeNull();
   });
@@ -201,6 +223,7 @@ describe("工具摘要 · read_chapter 的区间换算", () => {
         cardLookup,
         beatLookup,
         descendantLookup,
+        noNow,
       ),
     ).toBe("读取 01J8ZC 第 6–105 段");
     // 换成空串也算换不到：空串就是留空。
@@ -213,6 +236,7 @@ describe("工具摘要 · read_chapter 的区间换算", () => {
         cardLookup,
         beatLookup,
         descendantLookup,
+        noNow,
       ),
     ).toBe("读取 01J8ZC");
   });
@@ -227,6 +251,7 @@ describe("工具摘要 · read_chapter 的区间换算", () => {
         cardLookup,
         beatLookup,
         descendantLookup,
+        noNow,
       ),
     ).toBeNull();
     expect(
@@ -238,6 +263,7 @@ describe("工具摘要 · read_chapter 的区间换算", () => {
         cardLookup,
         beatLookup,
         descendantLookup,
+        noNow,
       ),
     ).toBeNull();
   });
@@ -259,6 +285,7 @@ describe("工具摘要 · read_timeline 的四种 args", () => {
           cardLookup,
           beatLookup,
           descendantLookup,
+          noNow,
         ),
       ).toBe("读取时间轴");
     }
@@ -273,6 +300,7 @@ describe("工具摘要 · read_timeline 的四种 args", () => {
       cardLookup,
       beatLookup,
       descendantLookup,
+      noNow,
     );
     expect(summary).toBe("读取时刻 · 初始");
     // 「初始」是作者在时间轴上看见的那两个字；`origin` 是后端的记号，不是文案。
@@ -289,6 +317,7 @@ describe("工具摘要 · read_timeline 的四种 args", () => {
         cardLookup,
         beatLookup,
         descendantLookup,
+        noNow,
       ),
     ).toBe("读取时刻 · 雨夜之后");
   });
@@ -303,6 +332,7 @@ describe("工具摘要 · read_timeline 的四种 args", () => {
         cardLookup,
         beatLookup,
         descendantLookup,
+        noNow,
       ),
     ).toBe("读取时刻 · 01J8ZC");
     // 换成空串也算换不到：空串就是留空。
@@ -315,6 +345,7 @@ describe("工具摘要 · read_timeline 的四种 args", () => {
         cardLookup,
         beatLookup,
         descendantLookup,
+        noNow,
       ),
     ).toBe("读取时刻 · 01J8ZC");
   });
@@ -333,6 +364,7 @@ describe("工具摘要 · read_timeline 的四种 args", () => {
           cardLookup,
           beatLookup,
           descendantLookup,
+          noNow,
         ),
       ).toBeNull();
     }
@@ -350,6 +382,7 @@ describe("工具摘要 · read_timeline 的四种 args", () => {
         cardLookup,
         beatLookup,
         descendantLookup,
+        noNow,
       ),
     ).toBe("读取时刻 · ORIGIN");
   });
@@ -429,6 +462,7 @@ describe("工具摘要 · read_card_versions 说的是「哪张卡、看几刻�
       cardLookup,
       beatLookup,
       descendantLookup,
+      noNow,
     );
   }
 });
@@ -489,6 +523,7 @@ describe("工具摘要 · read_context_list 说的是「重算哪一处的清单
         cardLookup,
         () => "",
         descendantLookup,
+        noNow,
       ),
     ).toBe("重算上下文清单 · 第三章 · 「b9」这一节拍");
   });
@@ -569,6 +604,7 @@ describe("工具摘要 · read_context_list 说的是「重算哪一处的清单
       cardLookup,
       beatLookup,
       descendantLookup,
+      noNow,
     );
   }
 });
@@ -583,6 +619,7 @@ describe("工具摘要 · 判据 5 · 摘要不是 JSON", () => {
       cardLookup,
       beatLookup,
       descendantLookup,
+      noNow,
     );
     // 「不出现 args 的字段名」排在前面：摘要函数改回 `JSON.stringify(args)` 时，
     // 红的那一行说的就是判据 5 那句话本身，而不是顺带被字符串比对绊倒。
@@ -620,6 +657,7 @@ describe("工具摘要 · 判据 5 · 摘要不是 JSON", () => {
         cardLookup,
         beatLookup,
         descendantLookup,
+        noNow,
       );
       expect(summary).toBe(expected);
       for (const key of Object.keys(args)) expect(summary).not.toContain(key);
@@ -636,6 +674,7 @@ describe("工具摘要 · 判据 5 · 摘要不是 JSON", () => {
         cardLookup,
         beatLookup,
         descendantLookup,
+        noNow,
       ),
     ).toBe("搜索「灯塔」");
     expect(
@@ -647,6 +686,7 @@ describe("工具摘要 · 判据 5 · 摘要不是 JSON", () => {
         cardLookup,
         beatLookup,
         descendantLookup,
+        noNow,
       ),
     ).toBe("搜索「灯塔」");
     expect(
@@ -658,6 +698,7 @@ describe("工具摘要 · 判据 5 · 摘要不是 JSON", () => {
         cardLookup,
         beatLookup,
         descendantLookup,
+        noNow,
       ),
     ).toBe("在 1 章里搜索「灯塔」");
   });
@@ -672,6 +713,7 @@ describe("工具摘要 · 判据 5 · 摘要不是 JSON", () => {
         cardLookup,
         beatLookup,
         descendantLookup,
+        noNow,
       ),
     ).toBeNull();
     expect(
@@ -683,6 +725,7 @@ describe("工具摘要 · 判据 5 · 摘要不是 JSON", () => {
         cardLookup,
         beatLookup,
         descendantLookup,
+        noNow,
       ),
     ).toBeNull();
     expect(
@@ -694,6 +737,7 @@ describe("工具摘要 · 判据 5 · 摘要不是 JSON", () => {
         cardLookup,
         beatLookup,
         descendantLookup,
+        noNow,
       ),
     ).toBeNull();
     expect(
@@ -705,6 +749,7 @@ describe("工具摘要 · 判据 5 · 摘要不是 JSON", () => {
         cardLookup,
         beatLookup,
         descendantLookup,
+        noNow,
       ),
     ).toBeNull();
   });
@@ -725,6 +770,7 @@ describe("工具摘要 · propose_text_change 印的是「提在哪儿」", () =
       cardLookup,
       beatLookup,
       descendantLookup,
+      noNow,
     );
 
   it("章节名 + 锚点 —— 同一章的三笔提议靠锚点才分得开", () => {
@@ -748,6 +794,7 @@ describe("工具摘要 · propose_text_change 印的是「提在哪儿」", () =
         cardLookup,
         beatLookup,
         descendantLookup,
+        noNow,
       ),
     ).toBe("提议改 01J8ZC · 「灯塔灭了」");
   });
@@ -765,6 +812,7 @@ describe("工具摘要 · propose_text_change 印的是「提在哪儿」", () =
         cardLookup,
         beatLookup,
         descendantLookup,
+        noNow,
       ),
     ).toBeNull();
     expect(
@@ -776,6 +824,7 @@ describe("工具摘要 · propose_text_change 印的是「提在哪儿」", () =
         cardLookup,
         beatLookup,
         descendantLookup,
+        noNow,
       ),
     ).toBeNull();
   });
@@ -832,6 +881,7 @@ describe("工具摘要 · propose_description_change 的前缀由反查决定", 
       cardLookup,
       beatLookup,
       descendantLookup,
+      noNow,
     );
 
   it("概念卡 —— 印标题", () => {
@@ -875,6 +925,7 @@ describe("工具摘要 · propose_description_change 的前缀由反查决定", 
         noCardLookup,
         noBeatLookup,
         noDescendantLookup,
+        noNow,
       ),
     ).toBe("提议改设定卡描述 · 01J8ZC · 在「初始」");
     expect(
@@ -886,6 +937,7 @@ describe("工具摘要 · propose_description_change 的前缀由反查决定", 
         noCardLookup,
         noBeatLookup,
         noDescendantLookup,
+        noNow,
       ),
     ).toBe("提议改计划节点描述 · 01J8ZC");
     // 反查回来的 `label` 是空串也按「查不到」算：空串就是留空。
@@ -898,6 +950,7 @@ describe("工具摘要 · propose_description_change 的前缀由反查决定", 
         () => ({ kind: "relation", label: "" }),
         beatLookup,
         descendantLookup,
+        noNow,
       ),
     ).toBe("提议改设定卡描述 · r1 · 在「初始」");
   });
@@ -978,6 +1031,7 @@ describe("工具摘要 · propose_time_point_add 印的是「加在哪儿」", (
       cardLookup,
       beatLookup,
       descendantLookup,
+      noNow,
     );
 
   it("新标题 + 挂在谁下面 + 排在谁后面 —— 一轮里三笔「加时刻」靠这两截才分得开", () => {
@@ -1028,6 +1082,7 @@ describe("工具摘要 · propose_time_point_add 印的是「加在哪儿」", (
           cardLookup,
           beatLookup,
           descendantLookup,
+          noNow,
         ),
       ).toBeNull();
     }
@@ -1059,6 +1114,7 @@ describe("工具摘要 · propose_time_point_move 印的是「从哪儿挪到哪
       cardLookup,
       beatLookup,
       descendantLookup,
+      noNow,
     );
 
   it("挪的是已经存在的一刻 —— 主语是它的**旧标题**", () => {
@@ -1119,6 +1175,7 @@ describe("工具摘要 · propose_time_point_rename 印的是「改哪一刻」"
       cardLookup,
       beatLookup,
       descendantLookup,
+      noNow,
     );
 
   it("印的是**旧**标题 —— 新名字进不了这一行", () => {
@@ -1156,6 +1213,7 @@ describe("工具摘要 · propose_time_point_remove 印的是「删哪一刻」"
       cardLookup,
       beatLookup,
       descendantLookup,
+      noNow,
     );
 
   it("印被删那一刻的标题 —— 删和改是两句不同的话", () => {
@@ -1194,6 +1252,7 @@ describe("工具摘要 · propose_card_existence 印的是「改哪张卡的在�
       cardLookup,
       beatLookup,
       descendantLookup,
+      noNow,
     );
 
   it("卡名由 id 反查而来 —— 概念卡", () => {
@@ -1229,6 +1288,7 @@ describe("工具摘要 · propose_card_existence 印的是「改哪张卡的在�
         noCardLookup,
         noBeatLookup,
         noDescendantLookup,
+        noNow,
       ),
     ).toBe("提议改卡片在场区间 · k1 · 从「雨夜之后」起");
     // 反查回来的 label 是空串也按「查不到」算：空串就是留空。
@@ -1241,6 +1301,7 @@ describe("工具摘要 · propose_card_existence 印的是「改哪张卡的在�
         () => ({ kind: "concept", label: "" }),
         beatLookup,
         descendantLookup,
+        noNow,
       ),
     ).toBe("提议改卡片在场区间 · k1 · 从「雨夜之后」起");
   });
@@ -1354,6 +1415,7 @@ describe("工具摘要 · propose_plan_node_add 印的是「建一个叫什么�
       cardLookup,
       beatLookup,
       descendantLookup,
+      noNow,
     );
 
   it("主语是 title —— 新节点这一刻还没有 id", () => {
@@ -1440,6 +1502,7 @@ describe("工具摘要 · propose_plan_node_remove 印的是「删哪个节点�
       cardLookup,
       beatLookup,
       descendantLookup,
+      noNow,
     );
 
   it("标题由 id 反查，后面跟一块「带 N 个子节点」", () => {
@@ -1465,6 +1528,7 @@ describe("工具摘要 · propose_plan_node_remove 印的是「删哪个节点�
         cardLookup,
         beatLookup,
         noDescendantLookup,
+        noNow,
       ),
     ).toBe("提议删计划节点 · 第三幕转折");
   });
@@ -1480,6 +1544,7 @@ describe("工具摘要 · propose_plan_node_remove 印的是「删哪个节点�
         cardLookup,
         beatLookup,
         () => -1,
+        noNow,
       ),
     ).toBe("提议删计划节点 · 第三幕转折");
   });
@@ -1501,6 +1566,7 @@ describe("工具摘要 · propose_plan_node_move 印的是「挪哪个节点」"
       cardLookup,
       beatLookup,
       descendantLookup,
+      noNow,
     );
 
   it("主语是节点现在的标题 —— 这个工具没有 title 参数", () => {
@@ -1573,6 +1639,7 @@ describe("工具摘要 · propose_relation_add 报的是「哪两端」", () => 
       cardLookup,
       beatLookup,
       descendantLookup,
+      noNow,
     );
 
   it("报两端，不拼关系名 —— 建的这一刻那张卡还不存在", () => {
@@ -1613,6 +1680,7 @@ describe("工具摘要 · propose_relation_remove 印的是「删哪一张关系
       cardLookup,
       beatLookup,
       descendantLookup,
+      noNow,
     );
 
   it("印的是这张卡现在的名字 —— 同一张卡在两处不叫两个名字", () => {
@@ -1637,6 +1705,7 @@ describe("工具摘要 · propose_relation_remove 印的是「删哪一张关系
         noCardLookup,
         noBeatLookup,
         noDescendantLookup,
+        noNow,
       ),
     ).toBe("提议删关系 · r1");
   });
@@ -1660,6 +1729,7 @@ describe("工具摘要 · 判据 6 · 未登记的工具不编话", () => {
       cardLookup,
       beatLookup,
       descendantLookup,
+      noNow,
     )).not.toThrow();
     expect(
       toolSummary(
@@ -1670,6 +1740,7 @@ describe("工具摘要 · 判据 6 · 未登记的工具不编话", () => {
         cardLookup,
         beatLookup,
         descendantLookup,
+        noNow,
       ),
     ).toBeNull();
     expect(
@@ -1681,10 +1752,11 @@ describe("工具摘要 · 判据 6 · 未登记的工具不编话", () => {
         cardLookup,
         beatLookup,
         descendantLookup,
+        noNow,
       ),
     ).toBeNull();
     expect(
-      toolSummary("", {}, lookup, timeLookup, cardLookup, beatLookup, descendantLookup),
+      toolSummary("", {}, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow),
     ).toBeNull();
   });
 
@@ -1699,6 +1771,7 @@ describe("工具摘要 · 判据 6 · 未登记的工具不编话", () => {
           cardLookup,
           beatLookup,
           descendantLookup,
+          noNow,
         ),
       ).toBeNull();
       expect(
@@ -1710,6 +1783,7 @@ describe("工具摘要 · 判据 6 · 未登记的工具不编话", () => {
           cardLookup,
           beatLookup,
           descendantLookup,
+          noNow,
         ),
       ).toBeNull();
       expect(
@@ -1721,6 +1795,7 @@ describe("工具摘要 · 判据 6 · 未登记的工具不编话", () => {
           cardLookup,
           beatLookup,
           descendantLookup,
+          noNow,
         ),
       ).toBeNull();
       expect(
@@ -1732,6 +1807,7 @@ describe("工具摘要 · 判据 6 · 未登记的工具不编话", () => {
           cardLookup,
           beatLookup,
           descendantLookup,
+          noNow,
         ),
       ).toBeNull();
     }
@@ -1760,6 +1836,7 @@ describe("工具摘要 · 判据 6 · 未登记的工具不编话", () => {
         countingCard,
         counting,
         countingDescendants,
+        noNow,
       ),
     ).toBe(null);
     expect(looked).toBe(0);
@@ -2004,7 +2081,7 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     Object.fromEntries(params.map((param) => [param, sampleFor(param, which)]));
 
   const summaryOf = (name: string, args: Record<string, unknown>): string | null =>
-    toolSummary(name, args, lookup, timeLookup, cardLookup, beatLookup, descendantLookup);
+    toolSummary(name, args, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow);
 
   it("合同得盖住 prd §3 那张表上的每一个工具 —— 空合同会让下面两条静静地全绿", () => {
     // 下面两条都在遍历合同。合同要是空的、或者少了某个工具，它们一条都不会红，
@@ -2122,5 +2199,236 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
       Object.keys(NO_SENTENCE_ON_PURPOSE),
       `名单不再是空的了。先读上面那段：被豁免的工具的参数会一起逃出「甲」。`,
     ).toEqual([]);
+  });
+});
+
+/**
+ * `now` 不许原样印给作者（71-FE）。
+ *
+ * 模型按后端说明书写 `at: "now"` 是**完全合法**的（`agent_tools.py` 的
+ * `resolve_at_alias` 认它）。面板不认的话，`timePointTitle` 会落进「换不到就原样显示
+ * id」那条兜底，屏幕上出现「读取时刻 · now」——**那条兜底本身没错**（69-FE 专门钉过），
+ * 错的是 `now` 压根不该走到它跟前。
+ *
+ * 规矩和后端**同一条、同一个形状**：`"now"` → 此刻的时刻 id；没有此刻的时候
+ * `"now"` 等价于 `"origin"`；其它值原样不动。
+ */
+describe("工具摘要 · 「此刻」这个别名", () => {
+  describe("有此刻的时候，印的是那一刻的标题", () => {
+    it("read_timeline 的 at：`now` 印成此刻那一刻，句子里不许出现 `now`", () => {
+      const summary = toolSummary(
+        "read_timeline",
+        { at: "now" },
+        lookup,
+        timeLookup,
+        cardLookup,
+        beatLookup,
+        descendantLookup,
+        nowT1,
+      );
+      expect(summary).toBe("读取时刻 · 雨夜之后");
+      // 反着钉一遍：这个英文词不许漏到屏幕上，哪怕句子别处看着正常。
+      expect(summary).not.toContain("now");
+    });
+
+    it("read_context_list 的 at：同一条规矩，同一个词", () => {
+      const summary = toolSummary(
+        "read_context_list",
+        { chapter_id: "c1", at: "now" },
+        lookup,
+        timeLookup,
+        cardLookup,
+        beatLookup,
+        descendantLookup,
+        nowT1,
+      );
+      expect(summary).toBe("重算上下文清单 · 第三章 · 在「雨夜之后」");
+      expect(summary).not.toContain("now");
+    });
+
+    it("propose_description_change 的 at：同一条规矩，同一个词", () => {
+      const summary = toolSummary(
+        "propose_description_change",
+        { target: { kind: "concept", id: "k1" }, new_description: "x", rationale: "y", at: "now" },
+        lookup,
+        timeLookup,
+        cardLookup,
+        beatLookup,
+        descendantLookup,
+        nowT1,
+      );
+      expect(summary).toBe("提议改设定卡描述 · 沈砚 · 在「雨夜之后」");
+      expect(summary).not.toContain("now");
+    });
+
+    it("propose_card_existence 的两头：`now` 在哪一头都得认", () => {
+      // 两头**各喂各的值**：两头都喂 `now` 的话，句子读成「从「雨夜之后」起 · 到
+      // 「雨夜之后」为止」，只认对一头的实现照样绿。
+      const summary = toolSummary(
+        "propose_card_existence",
+        { id: "k1", exists_from: "now", exists_until: "t2", rationale: "y" },
+        lookup,
+        twoTimeLookup,
+        cardLookup,
+        beatLookup,
+        descendantLookup,
+        nowT1,
+      );
+      expect(summary).toBe("提议改卡片在场区间 · 沈砚 · 从「雨夜之后」起 · 到「灯塔熄灭」为止");
+      expect(summary).not.toContain("now");
+    });
+
+    it("另一头也认：`exists_until: \"now\"`", () => {
+      expect(
+        toolSummary(
+          "propose_card_existence",
+          { id: "k1", exists_from: "t2", exists_until: "now", rationale: "y" },
+          lookup,
+          twoTimeLookup,
+          cardLookup,
+          beatLookup,
+          descendantLookup,
+          nowT1,
+        ),
+      ).toBe("提议改卡片在场区间 · 沈砚 · 从「灯塔熄灭」起 · 到「雨夜之后」为止");
+    });
+  });
+
+  describe("没有此刻的时候，`now` 等价于 `origin`", () => {
+    // **这一支是后端 `resolve_at_alias` 的后一半，照抄**：`now if now_time_id is not
+    // None else "origin"`。前端另立一条（比如「说不出来就只印工具名」、或者原样把
+    // `now` 留下），作者读到的就和后端真正拿去改的那一刻不是一回事了。
+    //
+    // 这一支和上面那一支是**两个方向**，只做一个等于只对了一半：只认「有此刻」的
+    // 实现在新作品上（时间轴还是空的）会把 `now` 原样印出来。
+
+    it("read_timeline：落到「初始」，不是 `now`、也不是只剩工具名", () => {
+      const summary = toolSummary(
+        "read_timeline",
+        { at: "now" },
+        lookup,
+        timeLookup,
+        cardLookup,
+        beatLookup,
+        descendantLookup,
+        noNow,
+      );
+      expect(summary).toBe("读取时刻 · 初始");
+      expect(summary).not.toContain("now");
+    });
+
+    it("read_context_list / propose_description_change：一样落到「初始」", () => {
+      expect(
+        toolSummary(
+          "read_context_list",
+          { chapter_id: "c1", at: "now" },
+          lookup,
+          timeLookup,
+          cardLookup,
+          beatLookup,
+          descendantLookup,
+          noNow,
+        ),
+      ).toBe("重算上下文清单 · 第三章 · 在「初始」");
+      expect(
+        toolSummary(
+          "propose_description_change",
+          { target: { kind: "concept", id: "k1" }, new_description: "x", rationale: "y", at: "now" },
+          lookup,
+          timeLookup,
+          cardLookup,
+          beatLookup,
+          descendantLookup,
+          noNow,
+        ),
+      ).toBe("提议改设定卡描述 · 沈砚 · 在「初始」");
+    });
+
+    it("propose_card_existence：`now` 走的是 `origin` 那一支，印「打一开始就在」", () => {
+      expect(
+        toolSummary(
+          "propose_card_existence",
+          { id: "k1", exists_from: "now", rationale: "y" },
+          lookup,
+          timeLookup,
+          cardLookup,
+          beatLookup,
+          descendantLookup,
+          noNow,
+        ),
+      ).toBe("提议改卡片在场区间 · 沈砚 · 打一开始就在");
+    });
+  });
+
+  describe("`origin` / `forever` 一个字没变", () => {
+    // 认 `now` 是**在进这些分支之前**换掉一个值，不是在这些分支里各加一句 if。所以
+    // 顺手把 `origin` 也映射到此刻，是一种很容易写出来的写法——而它会把作者亲手选的
+    // 「打一开始就在」改成「从某一刻起」。这三条就是钉那件事。
+
+    it("read_timeline 的 `origin` 还是「初始」，哪怕此刻是 t1", () => {
+      expect(
+        toolSummary(
+          "read_timeline",
+          { at: "origin" },
+          lookup,
+          timeLookup,
+          cardLookup,
+          beatLookup,
+          descendantLookup,
+          nowT1,
+        ),
+      ).toBe("读取时刻 · 初始");
+    });
+
+    it("在场区间那两个哨兵都不受此刻影响", () => {
+      expect(
+        toolSummary(
+          "propose_card_existence",
+          { id: "k1", exists_from: "origin", exists_until: "forever", rationale: "y" },
+          lookup,
+          timeLookup,
+          cardLookup,
+          beatLookup,
+          descendantLookup,
+          nowT1,
+        ),
+      ).toBe("提议改卡片在场区间 · 沈砚 · 打一开始就在 · 一直到最后");
+    });
+
+    it("真时刻 id 原样不动 —— 只有 `now` 那一个词会被换", () => {
+      expect(
+        toolSummary(
+          "read_timeline",
+          { at: "t2" },
+          lookup,
+          twoTimeLookup,
+          cardLookup,
+          beatLookup,
+          descendantLookup,
+          nowT1,
+        ),
+      ).toBe("读取时刻 · 灯塔熄灭");
+    });
+  });
+
+  it("read_card_versions 的 at_ids **故意不认** `now`", () => {
+    // 「为什么不做」，写在这里免得下一个人照着「五个口子」的说法把它补上：
+    //
+    // **这个工具的摘要句只印个数（`· N 个时刻`），`at_ids` 里的值一个都不会印到屏幕
+    // 上，所以 `now` 从来走不到作者跟前——换了没有任何人看得见。** 后端在 `at_ids`
+    // 里是解析 `now` 的（`agent.py` 那一处），两边这处不对称是故意的：后端要拿那几个
+    // id 去查数据，面板只数了个数。
+    expect(
+      toolSummary(
+        "read_card_versions",
+        { title_or_id: "沈砚", at_ids: ["now", "t1"] },
+        lookup,
+        timeLookup,
+        cardLookup,
+        beatLookup,
+        descendantLookup,
+        nowT1,
+      ),
+    ).toBe("读取设定卡版本 · 沈砚 · 2 个时刻");
   });
 });

@@ -82,17 +82,27 @@ export type LookupPlanNodeDescendantCount = (id: string) => number | null;
  *
  * `lookupPlanNodeDescendantCount` 同样排在末尾，理由见它自己那一段——它和那三个
  * 不同型，传反了编译不过，末尾这个位置只是为了不让已有的调用处错位。
+ *
+ * `nowTimeId` 是第八个，也**必填**，理由和那五个查表是同一条：给个 `null` 缺省，
+ * 「上面某一层忘了接线」就再也不会被发现——`at: "now"` 会安安静静落回「初始」，
+ * 屏幕上那句话看着完全正常，只是它说的是**另一刻**。八个参数我也不喜欢；打包成
+ * 一个对象要改一百多条调用的形状，那笔账更贵，而且改的是测试不是产品代码。
  */
 export function toolSummary(
   name: string,
-  args: unknown,
+  rawArgs: unknown,
   lookupChapterName: LookupChapterName,
   lookupTimePointTitle: LookupTimePointTitle,
   lookupCardLabel: LookupCardLabel,
   lookupBeatTitle: LookupBeatTitle,
   lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount,
+  nowTimeId: string | null,
 ): string | null {
-  if (!isDict(args)) return null;
+  if (!isDict(rawArgs)) return null;
+
+  // `now` 在**进 switch 之前**就换成真的时刻 id：一条规矩，一个地方。下面每一支
+  // 看见的都已经是一个正经 id，`origin` / `forever` 那两支一行都不用改。
+  const args = resolveNowAlias(rawArgs, nowTimeId);
 
   switch (name) {
     case "search_text":
@@ -217,6 +227,54 @@ const ORIGIN_TIME_POINT_ID = "origin";
  * `unbound: "initial" | "forever"`），不是这里新造的。
  */
 const FOREVER_TIME_POINT_ID = "forever";
+
+/**
+ * 「此刻」那个别名。**它不是时刻 id，是一个词**，和 `origin` / `forever` 一样是后端
+ * 写在说明书上给 AI 用的：`agent_tools.py` 的 `resolve_at_alias` 认它。模型按说明书
+ * 写 `at: "now"` 完全合法，所以面板必须认识它。
+ *
+ * 不认识会怎样：`timePointTitle` 换不到标题就原样显示 id（那条兜底本身没错，是 69-FE
+ * 专门钉住的），于是作者屏幕上出现「读取时刻 · now」。错的不是那条兜底，是 `now`
+ * 压根不该走到它跟前。
+ */
+const NOW_TIME_POINT_ALIAS = "now";
+
+/**
+ * 参数里装着**一个时刻 id** 的那几个槽——只有这几个槽里的 `now` 要换。
+ *
+ * 按 `contracts/agent-tools.json` 数出来的：`at` 出现在 `read_timeline` /
+ * `read_context_list` / `propose_description_change`，`exists_from` / `exists_until`
+ * 出现在 `propose_card_existence`。**没有第六个口子。**
+ *
+ * `read_card_versions` 的 `at_ids` **故意不在这张表里**。不是漏了，也不是「这一族有
+ * 五个口子、补齐第五个」——它的摘要句只印个数（`${head} · ${atIds.length} 个时刻`），
+ * `at_ids` 里的值一个都不会印到屏幕上，所以 `now` 从来走不到作者跟前，换了没有任何
+ * 人看得见。**后端在 `at_ids` 里是解析 `now` 的**（`agent.py` 那一处），两边这处不
+ * 对称是故意的：后端要拿那几个 id 去查数据，面板只数了个数。
+ */
+const TIME_POINT_ARG_KEYS = ["at", "exists_from", "exists_until"];
+
+/**
+ * 把 `now` 换成此刻那一刻的 id。**照抄 `backend/agent_tools.py` 的
+ * `resolve_at_alias`，一个字不差**：`"now"` → 此刻的时刻 id；**没有此刻的时候
+ * `"now"` 等价于 `"origin"`**；其它值原样不动。
+ *
+ * 两边同一条规矩这件事本身是判据：后端拿 `now` 去改的是哪一刻，面板上就得说哪一刻。
+ * 面板自己另立一条（比如「没有此刻就说不出来」），作者读到的就和真正发生的事不是
+ * 一回事了。
+ *
+ * 不改原来那个对象，没有 `now` 的时候连复制都不做：`args` 是模型原样吐出来的那串
+ * JSON 解出来的，别处还要按原样读。
+ */
+function resolveNowAlias(args: Dict, nowTimeId: string | null): Dict {
+  let resolved: Dict | null = null;
+  for (const key of TIME_POINT_ARG_KEYS) {
+    if (args[key] !== NOW_TIME_POINT_ALIAS) continue;
+    resolved = resolved ?? { ...args };
+    resolved[key] = nowTimeId ?? ORIGIN_TIME_POINT_ID;
+  }
+  return resolved ?? args;
+}
 
 /**
  * `at` 缺省就是「列出整条时间轴」（`agent.py` 里 `read_timeline_tool` 的

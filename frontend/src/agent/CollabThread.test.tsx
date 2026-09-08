@@ -129,6 +129,47 @@ function readTimelineEvents(): Record<string, unknown>[] {
   ];
 }
 
+/**
+ * 一次 `read_timeline`，读的**是模型按后端说明书写的那个词** `now`，不是一个时刻 id。
+ * 屏幕上该出的是此刻（夹具里是 `t3`）那一刻的标题。
+ */
+function readTimelineNowEvents(): Record<string, unknown>[] {
+  return [
+    { type: "TOOL_CALL_START", toolCallId: "tc8", toolCallName: "read_timeline" },
+    { type: "TOOL_CALL_ARGS", toolCallId: "tc8", delta: '{"at":"now"}' },
+    { type: "TOOL_CALL_END", toolCallId: "tc8" },
+    { type: "TOOL_CALL_RESULT", messageId: "tm8", toolCallId: "tc8", content: '{"found":true}' },
+  ];
+}
+
+/**
+ * 一次**被后端当场退回**的提议：模型漏填了「改哪一刻」，`agent.py` 回
+ * `{"error": "invalid_target", ...}`，模型自己会重提一次。
+ *
+ * 这一段是照着后端那两处退回抄的形状，不是照文档手写的。
+ */
+function rejectedProposalEvents(): Record<string, unknown>[] {
+  return [
+    {
+      type: "TOOL_CALL_START",
+      toolCallId: "tc7",
+      toolCallName: "propose_description_change",
+    },
+    {
+      type: "TOOL_CALL_ARGS",
+      toolCallId: "tc7",
+      delta: '{"target":{"kind":"relation","id":"k9"},"new_description":"x","rationale":"y"}',
+    },
+    { type: "TOOL_CALL_END", toolCallId: "tc7" },
+    {
+      type: "TOOL_CALL_RESULT",
+      messageId: "tm7",
+      toolCallId: "tc7",
+      content: '{"error":"invalid_target","message":"请写明要改哪一刻"}',
+    },
+  ];
+}
+
 function answerEvents(): Record<string, unknown>[] {
   return [
     { type: "TEXT_MESSAGE_START", messageId: "am1", role: "assistant" },
@@ -776,6 +817,46 @@ describe("回合卡按发生顺序摊开这一轮", () => {
     expect(screen.queryByText(/读取时刻 · t3/)).not.toBeInTheDocument();
     // 收起时正文里没有原始参数。
     expect(screen.queryByText(/"at"/)).not.toBeInTheDocument();
+  });
+
+  it("模型写的 `now` 不许原样印给作者 —— 屏幕上是此刻那一刻的标题", async () => {
+    // **钉的是接线**，和上面那条同一个理由：`nowTimeId` 要穿过 `CollabThread` →
+    // `RoundCard` → `ToolBlock` → `ToolLine` 四层才到得了 `toolSummary`。中间任何一层
+    // 少传一个，屏幕上照样会有一句看着完全正常的话——只是它说的是**另一刻**（没有此刻
+    // 时 `now` 等价于 `origin`，于是每一次都印成「初始」）。所以断言问的是「青绫抵司
+    // 在不在」，再反过来钉一遍那个英文词不许出现。
+    await runOneRound([...readTimelineNowEvents(), ...answerEvents()]);
+    await openToolBlocks();
+
+    expect(screen.getByText("· 工具：read_timeline")).toBeInTheDocument();
+    expect(screen.getByText("读取时刻 · 青绫抵司")).toBeInTheDocument();
+    expect(screen.queryByText(/读取时刻 · now/)).not.toBeInTheDocument();
+    // 落回「初始」也是错的、而且是**看着最正常**的那一种错：接线断了就长这样。
+    expect(screen.queryByText("读取时刻 · 初始")).not.toBeInTheDocument();
+  });
+
+  it("被后端退回的那次调用，屏幕上一个字都没有", async () => {
+    // 作者原话：「失败的工具调用不应该汇报到前台，静默发回让AI重新提就好了。」
+    //
+    // 钉法照「未登记的工具」那条：**同一轮跑两遍比差**。一遍中间什么都不发生，一遍
+    // 中间是那次被退回的提议；两次屏幕上的文字之差必须是**空的**。断的是「这次失败
+    // 一共让作者多读到了什么」——答案得是「什么都没有」，所以它不挑剔那一行原来长
+    // 什么样、住在哪一层。
+    const without = await roundText([...answerEvents()]);
+    // 两棵树不能同时挂在 document 上，否则 `screen` 分不清取到的是哪一遍的。
+    cleanup();
+    const withCall = await roundText([...rejectedProposalEvents(), ...answerEvents()]);
+
+    expect(textDelta(without, withCall)).toBe("");
+    // 反向：一个字也没少。这一轮正文照旧在。
+    expect(textDelta(withCall, without)).toBe("");
+    expect(screen.getByText("我看了第三章……")).toBeInTheDocument();
+
+    // 再单点一句它**原来**会印出来的话。上面那条差已经覆盖了它，但真红的时候这一条
+    // 直接说得出坏在哪：那一笔提议根本没提成，而面板替它补了一句「在「初始」」——
+    // **它没提议过这件事。**
+    expect(screen.queryByText(/在「初始」/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/propose_description_change/)).not.toBeInTheDocument();
   });
 
   it("未登记的工具只显示名字，不编一句后半句", async () => {

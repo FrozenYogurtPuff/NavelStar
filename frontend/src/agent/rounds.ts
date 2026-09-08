@@ -137,6 +137,38 @@ function renderToolValue(value: unknown): string | null {
 }
 
 /**
+ * 这一次工具调用**不进段流**。三条造段的路共用这一条，不写三份。
+ *
+ * 两种情况不进：
+ *
+ * 1. **失败了**：结果是个对象（不是 `null`、不是数组），并且有一个值是字符串的
+ *    `error` 键。作者不该看见一次被后端当场退回的调用——模型漏填了「改哪一刻」，
+ *    后端退回、模型自己重提了一次，面板却照旧印着那条被退回的提议；而且因为 `at`
+ *    这个键根本不在参数里，摘要还会替它补一句「在「初始」」。**它没提议过这件
+ *    事。** 静默退回让模型自己重提就好。
+ *
+ *    口径**只认 `error` 这一条，不放宽**。`{"found": false}` 不算失败：那是「查
+ *    了，没有」，是一个正经答案，作者应该看得见模型查过。
+ *
+ * 2. **结果还没回来**：活的那条路上是 `undefined`（聚合器只在结果到了之后才写
+ *    `result`），存下来那条路上是 JSON `null`（后端投影里那次调用配不上一个返回，
+ *    就落成 `null`）——同一件事的两种写法，所以两个值一起收。
+ *
+ *    **这是一个写下来的决定，不是漏掉的分支。** 没回来就还不知道它成没成功，先印
+ *    出来等于「先印，失败了再撤」，而面板上撤不掉。两条代价，认了：一次**成功**的
+ *    调用，那一行比原来晚一拍才出现；一轮在工具结果回来之前就断了，那一行**永远
+ *    不会出现**。
+ *
+ * 收的是**原样的**结果值，不是 `renderToolValue` 之后的那串字：`null` 渲染出来是
+ * `"null"` 这个字符串，到那一步就分不出「没回来」和「返回了一个字面量 null」了。
+ */
+function hiddenFromAuthor(result: unknown): boolean {
+  if (result === undefined || result === null) return true;
+  if (typeof result !== "object" || Array.isArray(result)) return false;
+  return typeof (result as { error?: unknown }).error === "string";
+}
+
+/**
  * 一条消息的片段**按原序**产成段。
  *
  * 原来这里是 `textOf` / `toolsOf` 各扫一遍 `content`——两遍各自拍平，顺序在第一
@@ -149,6 +181,9 @@ function segmentsOf(message: RoundMessage): RoundSegment[] {
     if (isTextPart(part)) {
       segments.push({ kind: "text", text: part.text });
     } else if (isToolCallPart(part)) {
+      // 失败的、还没回来的，这一段整段不进段流（见 `hiddenFromAuthor`）。丢的只是
+      // 这一段：同一轮里别的工具段、别的正文照旧。
+      if (hiddenFromAuthor(part.result)) continue;
       segments.push({
         kind: "tool",
         tool: {
@@ -265,6 +300,7 @@ function storedToolTrace(value: unknown, index: number): ToolTrace | null {
   if (typeof value !== "object" || value === null) return null;
   const call = value as StoredToolCall;
   if (typeof call.name !== "string") return null;
+  if (hiddenFromAuthor(call.result)) return null;
   return {
     id: `stored-tool-${index}`,
     name: call.name,
@@ -302,6 +338,7 @@ function storedSegment(value: unknown, index: number): RoundSegment | null {
   }
   if (segment.kind === "tool") {
     if (typeof segment.name !== "string") return null;
+    if (hiddenFromAuthor(segment.result)) return null;
     return {
       kind: "tool",
       tool: {

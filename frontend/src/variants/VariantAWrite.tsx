@@ -1184,6 +1184,7 @@ function CollabTab({
       {historyOpen ? (
         <CollabHistory
           currentThreadId={focus === null ? null : threadIdForFocus(focus)}
+          nowTimeId={nowTimeId}
           lookupChapterName={lookupChapterName}
           lookupTimePointTitle={lookupTimePointTitle}
           lookupCardLabel={lookupCardLabel}
