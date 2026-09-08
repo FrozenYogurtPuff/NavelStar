@@ -137,6 +137,24 @@ export function Caret({
 }
 
 /**
+ * 折叠块头上那个 ▾ / ▸ 的字号。
+ *
+ * 作者 2026-09-09 对着 dev server 实测，原话是「▾ 太小」。它原来不带自己的字号，
+ * 跟着那一行 12px 的字走——同字号的一个三角比一个汉字轻得多，看起来就小一圈。
+ * 放大的只有这个记号：`leading-none` 让它不把行高撑开，固定宽度让 ▾ 换成 ▸ 的时候
+ * 后面的字不左右跳。
+ *
+ * **四处共用这一个常量，不是各写各的**：`ThinkingBlock`、`ToolBlock`、每一轮卡片
+ * 那颗收起键、创作页侧栏那颗「历史」。作者只看见了其中一处，但四处长得不一样比
+ * 「小」更糟；共用一个常量之后，下一个人想只改一处得先把它拆开。
+ *
+ * 和上面的 `Caret` 是两族，别合并：那一族是树行的折叠三角，早就搬去 SVG 了，理由
+ * 写在它自己头上。这一族还是字符。
+ */
+export const DISCLOSURE_MARK =
+  "inline-flex w-3.5 shrink-0 justify-center text-[15px] leading-none";
+
+/**
  * The other arrow family — a bar that opens, or a field that drops a list.
  * Stroked and symmetric, where `Caret` is filled and asymmetric; see the note
  * there for why the two stay apart, and why neither is typed as a character.
