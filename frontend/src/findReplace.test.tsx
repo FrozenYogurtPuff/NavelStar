@@ -114,11 +114,14 @@ const findField = () => screen.getByLabelText("查找");
 const replaceField = () => screen.getByLabelText("替换为");
 const button = (name: string) => screen.getByRole("button", { name });
 /**
- * 左栏那颗。用正则不是图省事：`Glyph` 把「⌕」画成一个可见字符（外面套了
- * `aria-hidden`，可访问名里没有它），可访问名里还跟着右端那个「⌘ F」——认整名会把
- * 一颗作者看得见的按钮认丢。
+ * 入口那颗。**它在正文上头那条编辑按钮条上，不在左栏**——作者 2026-09-09 实测把
+ * 左栏那颗「章内查找」裁掉了（原话：「因此可以删去左上角的章内查找搜索框。」），
+ * 查找搬去了离字更近的地方。功能没变，所以这一节其余每一条一个字都没动。
+ *
+ * 认的是按钮上那两个字。屏幕上另一个「查找」是这一条打开之后的输入框，两者角色
+ * 不同（button / textbox），`getByRole` 分得开。
  */
-const findEntry = () => screen.getByRole("button", { name: /章内查找/ });
+const findEntry = () => screen.getByRole("button", { name: "查找" });
 const typeInto = (field: HTMLElement, value: string) =>
   fireEvent.change(field, { target: { value } });
 
@@ -328,7 +331,12 @@ describe("章内查找 · 接到正文上", () => {
     expect(screen.getByText("第 1 / 共 3 处")).toBeTruthy();
   });
 
-  it("没有打开任何一章时，左栏那颗按钮整个不画", () => {
+  /**
+   * 一章都没有的时候，正文那一列整个换成一句话，按钮条跟着不画——查找、复制、粘贴、
+   * ✦ 这几颗要作用的那份正文根本不存在。这条问的还是原来那个问题（「点了没反应的
+   * 按钮比没有按钮贵」），只是那颗按钮换了地方，所以问的对象也跟着换。
+   */
+  it("没有打开任何一章时，正文上头那条按钮条整个不画", () => {
     stub();
     render(
       <SessionProvider work={emptyWork} initialSurface="write">
@@ -336,7 +344,8 @@ describe("章内查找 · 接到正文上", () => {
       </SessionProvider>,
     );
     expect(screen.getByText("这个作品还没有任何卷章")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /章内查找/ })).toBeNull();
+    expect(screen.queryByRole("toolbar", { name: "正文编辑" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "查找" })).toBeNull();
     // 全书那一颗照旧在：它不需要一章打开着。
     expect(screen.getByRole("button", { name: /搜索全书/ })).toBeTruthy();
   });

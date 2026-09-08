@@ -378,7 +378,14 @@ function TopBar() {
   const session = useSession();
   const [menuOpen, setMenuOpen] = useState(false);
   const panes = surfacePanes(session);
-  const [versionsOpen, setVersionsOpen] = useState(false);
+  /**
+   * 历史版本面板开着没有。**这一格在 session 上，不在这里**：作品菜单里那一项之外，
+   * 正文上头那条按钮条也有一颗「查看历史版本」，两处隔着整棵组件树。各存各的话，
+   * 屏幕上会有两个长得一样的面板，而「还原之后把面板关掉」那一路（`afterRestore`）
+   * 只关得掉自己那一个。理由与形状写在 `session.tsx` 的 `versionsOpen` 头上。
+   */
+  const versionsOpen = session.versionsOpen;
+  const setVersionsOpen = session.setVersionsOpen;
   const [transferOpen, setTransferOpen] = useState(false);
   const [txtOpen, setTxtOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
