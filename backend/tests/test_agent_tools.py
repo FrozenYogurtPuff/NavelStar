@@ -54,6 +54,24 @@ def test_card_existence_proposal_does_not_cache_impact_counts(seeded) -> None:
     assert "count" not in item
 
 
+def test_read_context_list_omitted_at_uses_current_projection_and_entries(seeded) -> None:
+    work = load_work(seeded)
+    omitted = read_context_list(work, "c6", now_time_id="t5")
+    explicit = read_context_list(work, "c6", at="t5", now_time_id="t5")
+
+    def entries(result: dict) -> set[tuple[str, str]]:
+        return {
+            (str(section.get("title")), str(entry.get("title")))
+            for section in result["sections"]
+            for entry in section["entries"]
+        }
+
+    assert omitted["now"] == {"id": "t5", "title": "结案前夜"}
+    assert entries(omitted) == entries(explicit)
+    assert ("关联设定与关系", "程录事") in entries(omitted)
+    assert ("关联设定与关系", "沈砚 →怀疑→ 程录事") in entries(omitted)
+
+
 def test_read_context_list_resolves_now_to_the_current_projection_and_rejects_unknown(seeded) -> None:
     work = load_work(seeded)
     context_now = read_context_list(work, "c1", at="now", now_time_id="t3")
