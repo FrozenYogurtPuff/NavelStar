@@ -119,6 +119,52 @@ describe("代次从哪儿来", () => {
     expect(carried(sent[0])).toBeUndefined();
   });
 
+  /**
+   * **读失败的那一次不算一次回话。**
+   *
+   * 记代次的位置卡在 `fetchWork` 成功那一路的最后，不在响应刚回来的时候。失败那几
+   * 条分支走完，屏幕上留着的还是**上一份 work**（`reloadWork()` 的规矩是「读不回来
+   * 就什么都不动」）——此刻跟着一个 503 把手上那个数清掉，等于让旧世界的下一笔写入
+   * 变成「没有代次」，也就是放行。守卫在最需要它的那一刻自己让开了。
+   */
+  it("`GET /work` 没读回来时，手上那个数一动不动", async () => {
+    stubFetch(() => json(200, work, { [PACKAGE_GENERATION_HEADER]: "7" }));
+    await fetchWork();
+
+    // 真的 503 是代理答的，它不会挂这个头——正是「响应回来就记」最容易踩到的那种。
+    stubFetch(() => json(503, { detail: "后端没应答" }));
+    const failed = await fetchWork();
+    expect(failed.ok).toBe(false);
+
+    const sent = stubFetch(() => json(200, { revision: 11 }));
+    await patch();
+
+    expect(carried(sent[0])).toBe("7");
+  });
+
+  /**
+   * **切没切成是后端说了算。** 没切成就还是原来那一部，原来那个数还是对的。
+   *
+   * 反过来做（失败就把手上那个数抹掉）看着像「保守」，其实是把守卫关掉：切换请求被
+   * 404 挡回来之后，作者手上这一部一个字节都没变，而接下来的每一笔写入都不带代次
+   * 了——后端那边「缺席 ⇒ 放行」。
+   */
+  it("切包没切成，手上那个数一动不动", async () => {
+    stubFetch(() => json(200, work, { [PACKAGE_GENERATION_HEADER]: "7" }));
+    await fetchWork();
+
+    stubFetch(() =>
+      json(404, { error: "package_not_found", detail: "no such package" }),
+    );
+    const failed = await selectPackage("盘上没有的那一部.navelstar");
+    expect(failed.ok).toBe(false);
+
+    const sent = stubFetch(() => json(200, { revision: 13 }));
+    await patch();
+
+    expect(carried(sent[0])).toBe("7");
+  });
+
   it("头上是「3x」这种取不出整数的，当这次回话没带代次", async () => {
     stubFetch(() => json(200, work, { [PACKAGE_GENERATION_HEADER]: "3x" }));
     await fetchWork();

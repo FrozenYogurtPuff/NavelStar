@@ -59,7 +59,7 @@ type Answers = {
   /** `GET /packages` 回什么。缺省两部。 */
   onList?: () => Response;
   /** `POST /packages` 回什么。缺省建成，回带后缀的名字。 */
-  onCreate?: () => Response;
+  onCreate?: () => Response | Promise<Response>;
   /** `POST /packages/select` 回什么。缺省成功，把请求体里那个名字原样回过去。 */
   onSelect?: (call: Call) => Response | Promise<Response>;
 };
@@ -94,7 +94,7 @@ function stubPackages(answers: Answers = {}) {
         return (answers.onList ?? (() => json(200, { packages: [CURRENT, OTHER] })))();
       }
       if (call.method === "POST" && path.endsWith("/packages")) {
-        return (answers.onCreate ?? (() => json(200, { name: "第三部.navelstar" })))();
+        return await (answers.onCreate ?? (() => json(200, { name: "第三部.navelstar" })))();
       }
       throw new Error(`没有预料到的请求 ${call.method} ${url}`);
     }),
@@ -333,6 +333,43 @@ describe("新建", () => {
     expect(selects(calls)[0].body).toEqual({ name: "第三部.navelstar" });
     // 「建好了」这句话由横幅说，因为世界这时候才换完。
     expect(onSwitched).toHaveBeenCalledWith(createdNotice("第三部.navelstar"));
+  });
+
+  /**
+   * 建的那一刻起，那颗「切换」就得按不动。
+   *
+   * `switchBusy` 是 `switching !== null || creating`，**`creating` 这一半不是顺手写
+   * 的**：建成之后紧接着自己切过去，从按下「新建」到世界换完是一段连着的时间。这段
+   * 时间里那颗「切换」要是活的，作者按下去就是第二条切换请求，落在第一条已经换掉的
+   * 世界上——而他自己看到的还是旧那一部的名单。
+   */
+  it("新建还在飞的时候，那颗「切换」也按不动", async () => {
+    let finish: (answer: Response) => void = () => {};
+    const calls = stubPackages({
+      onCreate: () =>
+        new Promise<Response>((resolve) => {
+          finish = resolve;
+        }),
+    });
+    openPanel();
+    await pick("第二部");
+
+    // 先证明它本来是活的——不然下面那句 `toBeDisabled` 可能一直都成立。
+    expect(screen.getByRole("button", { name: SWITCH_ACTION })).toBeEnabled();
+
+    fireEvent.change(screen.getByLabelText(CREATE_LABEL), {
+      target: { value: "第三部" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: CREATE_ACTION }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "正在新建…" })).toBeInTheDocument(),
+    );
+    expect(screen.getByRole("button", { name: SWITCH_ACTION })).toBeDisabled();
+
+    // 放它走完，别把一次没落地的状态更新留在测试结束之后。
+    finish(json(200, { name: "第三部.navelstar" }));
+    await waitFor(() => expect(selects(calls)).toHaveLength(1));
   });
 
   it("撞了重名说人话，不把后端那句英文搬上屏", async () => {
