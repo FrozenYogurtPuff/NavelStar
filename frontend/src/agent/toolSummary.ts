@@ -129,7 +129,7 @@ export function toolSummary(
     case "propose_time_point_remove":
       return echoTimePointSummary(args, lookupTimePointTitle, "提议删时刻 · ");
     case "propose_card_existence":
-      return proposeCardExistenceSummary(args, lookupCardLabel);
+      return proposeCardExistenceSummary(args, lookupCardLabel, lookupTimePointTitle);
     case "propose_plan_node_add":
       return proposePlanNodeAddSummary(args, lookupCardLabel);
     case "propose_plan_node_remove":
@@ -205,6 +205,18 @@ function chapterName(chapterId: string, lookupChapterName: LookupChapterName): s
  * `ids.ts` —— Crockford base32，全大写，一个小写字母都没有。
  */
 const ORIGIN_TIME_POINT_ID = "origin";
+
+/**
+ * 在场区间上界那一头的「没有边」。**它不是一个时刻 id**，是 69-BE 定给 AI 的一个
+ * 词：`exists_until: "forever"` = 一直到最后。下界那一头的词是 `"origin"`，和上面
+ * 那个常量是同一个字符串、同一个后端记号，所以直接复用它，不另起一个。
+ *
+ * 和真实时刻 id 撞不上，靠的是同一件事：真 id 是 ULID，全大写。
+ *
+ * 人手编辑那一路早就有这两个词（`variants/TensedEditor.tsx` 的
+ * `unbound: "initial" | "forever"`），不是这里新造的。
+ */
+const FOREVER_TIME_POINT_ID = "forever";
 
 /**
  * `at` 缺省就是「列出整条时间轴」（`agent.py` 里 `read_timeline_tool` 的
@@ -299,11 +311,21 @@ function optionalClause(
  * 「「{节拍标题}」这一节拍」这个措辞不是这里新发明的，抄的是 `contextList.ts` 里
  * `selectionSection` 那一处：同一件东西在两处各写一遍，迟早长歪。
  *
- * **`at` 缺省这一支和 `proposalTimePoint` 不一样，别照搬。** 那边缺省归「初始」，
- * 是因为后端那一行明写着 `at_id = None if at in (None, "origin") else at`；这个
- * 工具的后端还没写，缺省归到哪一刻这一侧**不知道**。不知道就不说：印一句
- * 「在「初始」」而后端其实按最新时刻算，那就是编一句看起来像知道的话（文件头
- * 那条）。`"origin"` 在场是另一回事——那是后端定死的记号，走 `timePointLabel`。
+ * **`at` 缺省这一支和 `proposalTimePoint` 不一样，别照搬。** 上一版给的两条理由
+ * 今天都不成立，逐条记在这里，免得下一个人照旧理由改回去：
+ *
+ * - 它说那边缺省归「初始」是抄的后端，引的是把缺省和 `"origin"` 一起归初始的
+ *   那一行。**那一行已经删了。** 今天 `agent_tools.py` 的
+ *   `propose_description_change` 是两件事：`at is None` 当场抛 `InvalidTarget`
+ *   （「请写明要改哪一刻……」），只有 `"origin"` 才归到初始
+ *   （`at_id = None if at == "origin" else at`）。
+ * - 它说这个工具的后端尚未落地。**`read_context_list` 早就落地了**，就在
+ *   `agent_tools.py` 里；它 `at` 缺省时传给 `build_context_list` 的是 `None`，
+ *   而在那一层 `None` 和 `"origin"` 是**同一件事**（都是初始）。
+ *
+ * **所以缺省这一支面板上到底印不印「初始」，正在等作者定。** 在他答复之前这里一行
+ * 行为都不动：缺省仍然整段不出现。`"origin"` 在场是另一回事——那是后端定死的记号，
+ * 走 `timePointLabel`。
  */
 function readContextListSummary(
   args: Dict,
@@ -423,9 +445,15 @@ function claimedKind(target: Dict): "concept" | "relation" | "plan.node" | null 
 }
 
 /**
- * `at` 是「改哪一刻的这张卡」。**缺省和 `"origin"` 是同一件事，都是「初始」**——
- * 规矩不是这里新发明的，抄的是后端那一行：`agent_tools.py` 的
- * `propose_description_change` 里 `at_id = None if at in (None, "origin") else at`。
+ * `at` 是「改哪一刻的这张卡」。今天这一侧**缺省和 `"origin"` 都印「初始」**。
+ *
+ * 上一版说这条规矩抄的是后端，引的是把缺省和 `"origin"` 一起归初始的那一行。
+ * **那一行已经删了。** 今天 `agent_tools.py` 的 `propose_description_change` 里，
+ * `at is None` 当场抛 `InvalidTarget`（「请写明要改哪一刻……」），只有 `"origin"`
+ * 才归到初始（`at_id = None if at == "origin" else at`）。所以缺省那一支现在是这
+ * 一侧**自己**的选择，后端那一行不再给它撑腰。
+ *
+ * **这一支印什么正在等作者定**——在他答复之前一行行为都不动，仍然印「初始」。
  *
  * 这一点和 `read_timeline` **不一样**：那边缺省是「列出整条时间轴」，是另一句话。
  * 同一个参数名在两个工具上语义不同，别把那边的分支照搬过来。
@@ -449,9 +477,11 @@ function proposalTimePoint(args: Dict, lookupTimePointTitle: LookupTimePointTitl
  * 「挪时刻」「改时刻」三笔，句子里要是只有工具名，面板上就是三行一模一样的字——
  * 那正是当初把两个 `propose_*` 从 `NO_SENTENCE_ON_PURPOSE` 上拿掉的理由。
  *
- * 新描述、理由、`exists_from` / `exists_until` 都是内容，不进这一行；它们由变更
- * 清单那一格完整显示。这条界线由 `toolSummary.test.ts` 的 `PARAM_NOT_IN_SENTENCE`
- * 钉住。
+ * 新描述和理由是内容，不进这一行；它们由变更清单那一格完整显示。这条界线由
+ * `toolSummary.test.ts` 的 `PARAM_NOT_IN_SENTENCE` 钉住。
+ *
+ * **`exists_from` / `exists_until` 原先也在这一句里，已经翻案，现在进句子了**——
+ * 为什么翻，写在 `proposeCardExistenceSummary` 头上。
  */
 
 /**
@@ -562,13 +592,61 @@ function echoTimePointSummary(
  * 卡片在场区间。**按 id 反查，不按 kind 分支**——这个工具是按 id 寻址的，
  * `LookupCardLabel` 那条规矩（查得到以查到的为准）在这里没有第二种情况可分。
  *
- * 区间本身（`exists_from` / `exists_until`）不进这一行：那是内容，而且是两个时刻
- * id，印出来就是一行 id。变更清单那一格会把它完整显示。
+ * **区间的两头进这一行。这是一次翻案，原来它们不进。** 原来的理由写着「那是两个
+ * 时刻 id，印出来就是一行 id」——那条理由已经不成立：这个文件里另外四处
+ * （`readTimelineSummary`、`readContextListSummary`、`proposalTimePoint`、
+ * `timePointLabel`）早就把时刻 id 经 `lookupTimePointTitle` 换成标题印出来了。
+ * 作者据此裁定这两头要说出来，选中的那一屏是：
+ *
+ *     提议改卡片在场区间 · 沈砚 · 打一开始就在 · 到「南市火后」为止
+ *     提议改卡片在场区间 · 老鸦 · 从「入司夜」起 · 一直到最后
+ *
+ * 同一次翻案还把 `toolSummary.test.ts` 里 `PARAM_NOT_IN_SENTENCE` 上那两条豁免
+ * 拿掉了（`rationale` 留着，它还是内容）。**拿掉也是一个决定**，理由就是上面这段。
+ *
+ * 四条规矩：
+ *
+ * 1. **「打一开始就在」不是「初始」，所以不复用 `timePointLabel`。**「初始」是时间轴
+ *    那一族的词（那边说的是「哪一刻」），这里说的是「有没有下界」，作者定的字面就是
+ *    「打一开始就在」。复用会把他选中的那一屏改掉。
+ * 2. 真时刻 id 走 `timePointTitle`，**换不到就原样显示 id**，同这个文件另外四处。
+ * 3. 那一头没说（`null` / 缺省）→ 那一段整个不出现；**两头都没说就退回短句**，不是
+ *    `null`——卡名那一半照样说得出话（同 `readTimelineSummary` 缺 `at` 退回「读取
+ *    时间轴」）。后端这一种会当场退回、不记账，线上大概率见不到；但这是个纯函数，
+ *    喂什么都得有个说法。
+ * 4. 在场但**不是字符串、或是空串** → 整句退回 `null`，同 `proposalTimePoint`。这一条
+ *    和上一条是两件事：`null` 是「没提这一头」，`7` / `[]` / `""` 是「说了句听不懂的」。
+ *
+ * **两个词用反了（`exists_from: "forever"`）这里故意不分支。** 69-BE 会在后端当场
+ * 退回并点名该用哪个词，这条调用根本不会被记下来，前端见不到。真漏过来了它会落进
+ * 规矩 2 印成「从「forever」起」——那是既有规矩的结果，不是缺口，别来「修」。
  */
-function proposeCardExistenceSummary(args: Dict, lookupCardLabel: LookupCardLabel): string | null {
+function proposeCardExistenceSummary(
+  args: Dict,
+  lookupCardLabel: LookupCardLabel,
+  lookupTimePointTitle: LookupTimePointTitle,
+): string | null {
   const id = requiredString(args, "id");
   if (id === null) return null;
-  return `提议改卡片在场区间 · ${cardLabel(id, lookupCardLabel)}`;
+
+  const from = optionalClause(args, "exists_from", (value) =>
+    value === ORIGIN_TIME_POINT_ID
+      ? "打一开始就在"
+      : `从「${timePointTitle(value, lookupTimePointTitle)}」起`,
+  );
+  if (from === null) return null;
+
+  const until = optionalClause(args, "exists_until", (value) =>
+    value === FOREVER_TIME_POINT_ID
+      ? "一直到最后"
+      : `到「${timePointTitle(value, lookupTimePointTitle)}」为止`,
+  );
+  if (until === null) return null;
+
+  const parts = [cardLabel(id, lookupCardLabel)];
+  if (from !== "") parts.push(from);
+  if (until !== "") parts.push(until);
+  return `提议改卡片在场区间 · ${parts.join(" · ")}`;
 }
 
 /**

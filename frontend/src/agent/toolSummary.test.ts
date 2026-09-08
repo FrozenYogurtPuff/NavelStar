@@ -513,9 +513,17 @@ describe("工具摘要 · read_context_list 说的是「重算哪一处的清单
   });
 
   it("没有 at —— 整段不出现，**不说「初始」**", () => {
-    // 这一条和 `propose_description_change` 的 `at` 不一样，别照搬。那边缺省是后端
-    // 写死的「改的是初始版本」，这边这个工具后端还没写，缺省是哪一刻**不知道**——
-    // 印「初始」就是编。哪天后端定了，这里改一行就能开。
+    // 这一条和 `propose_description_change` 的 `at` 不一样，别照搬。上一版给的两条
+    // 理由今天都不成立，逐条记在这里：
+    //
+    // - 那边缺省不是「后端写死的初始版本」——`agent_tools.py` 的
+    //   `propose_description_change` 里 `at is None` 当场抛 `InvalidTarget`。
+    // - 说这个工具的后端尚未落地也不对——`read_context_list` 早就落地了，它 `at` 缺省
+    //   时传给 `build_context_list` 的是 `None`，而在那一层 `None` 和 `"origin"` 是同
+    //   一件事（都是初始）。
+    //
+    // **所以缺省这一支面板上该不该印「初始」，正在等作者定。** 断言先按今天的行为
+    // 钉住：整段不出现。裁决下来再改这一条，别顺手改。
     const summarised = summary({ chapter_id: "c1", beat_id: "b5" });
     expect(summarised).toBe("重算上下文清单 · 第三章 · 「未拆的信」这一节拍");
     expect(summarised).not.toContain("初始");
@@ -907,7 +915,13 @@ describe("工具摘要 · propose_description_change 的前缀由反查决定", 
   });
 
   it("at 说的是「改哪一刻的这张卡」—— 缺省和 origin 都是「初始」", () => {
-    // 抄的是后端那一行：`at_id = None if at in (None, "origin") else at`。
+    // 上一版说这条抄的是后端，引的是把缺省和 `"origin"` 一起归初始的那一行。**那一行
+    // 已经删了。** 今天 `agent_tools.py` 的 `propose_description_change` 里，
+    // `at is None` 当场抛 `InvalidTarget`（「请写明要改哪一刻……」），只有 `"origin"`
+    // 才归到初始（`at_id = None if at == "origin" else at`）。缺省印「初始」现在是前端
+    // **自己**的选择，后端那一行不再给它撑腰。
+    //
+    // **这一支印什么正在等作者定**——断言先按今天的行为钉住，裁决下来再改。
     // **这一点和 `read_timeline` 不一样**：那边缺省是「整条时间轴」，是另一句话。
     expect(propose({ kind: "concept", id: "k1" })).toBe("提议改设定卡描述 · 沈砚 · 在「初始」");
     expect(propose({ kind: "concept", id: "k1" }, { at: null })).toBe(
@@ -1167,59 +1181,68 @@ describe("工具摘要 · propose_time_point_remove 印的是「删哪一刻」"
   });
 });
 
-describe("工具摘要 · propose_card_existence 印的是「改哪张卡的在场区间」", () => {
+describe("工具摘要 · propose_card_existence 印的是「改哪张卡的在场区间，从哪到哪」", () => {
+  // 夹具喂的是 `twoTimeLookup` 不是 `timeLookup`：区间有**两头**，两头都得各自读得出
+  // 话。只认得 `t1` 的那个夹具会让两截印出同一个标题——断言照样过，真红的时候那条
+  // 报文没法读（同文件头 `twoTimeLookup` 那段注释）。
   const propose = (extra: Record<string, unknown> = {}): string | null =>
     toolSummary(
       "propose_card_existence",
       { id: "k1", exists_from: "t1", exists_until: "t2", rationale: "他第三章才出场", ...extra },
       lookup,
-      timeLookup,
+      twoTimeLookup,
       cardLookup,
       beatLookup,
       descendantLookup,
     );
 
   it("卡名由 id 反查而来 —— 概念卡", () => {
-    expect(propose()).toBe("提议改卡片在场区间 · 沈砚");
+    expect(propose()).toBe("提议改卡片在场区间 · 沈砚 · 从「雨夜之后」起 · 到「灯塔熄灭」为止");
   });
 
   it("关系卡印的是「沈砚 →怀疑→ 程录事」那个形状", () => {
     // 关系卡没有标题，这一串由反查那一侧给过来——摘要这一层不认识 `Work`，
     // 也就不可能在这里重写一份、让同一张卡在两处叫两个名字。
-    expect(propose({ id: "r1" })).toBe("提议改卡片在场区间 · 沈砚 →怀疑→ 程录事");
+    expect(propose({ id: "r1" })).toBe(
+      "提议改卡片在场区间 · 沈砚 →怀疑→ 程录事 · 从「雨夜之后」起 · 到「灯塔熄灭」为止",
+    );
   });
 
   it("**不按 kind 分支** —— 这个工具是按 id 寻址的，一句话管所有卡", () => {
     // 反查回来的是个计划节点也照样是这一句：分支只会凭空多出一个说法，而后端那一侧
     // 根本没有第二种在场区间。
-    expect(propose({ id: "n1" })).toBe("提议改卡片在场区间 · 第三幕转折");
+    expect(propose({ id: "n1" })).toBe(
+      "提议改卡片在场区间 · 第三幕转折 · 从「雨夜之后」起 · 到「灯塔熄灭」为止",
+    );
   });
 
   it("反查不到就原样显示 id，不写「未知卡片」", () => {
-    expect(propose({ id: "01J8ZC" })).toBe("提议改卡片在场区间 · 01J8ZC");
+    expect(propose({ id: "01J8ZC" })).toBe(
+      "提议改卡片在场区间 · 01J8ZC · 从「雨夜之后」起 · 到「灯塔熄灭」为止",
+    );
     expect(
       toolSummary(
         "propose_card_existence",
         { id: "k1", exists_from: "t1", rationale: "y" },
         lookup,
-        timeLookup,
+        twoTimeLookup,
         noCardLookup,
         noBeatLookup,
         noDescendantLookup,
       ),
-    ).toBe("提议改卡片在场区间 · k1");
+    ).toBe("提议改卡片在场区间 · k1 · 从「雨夜之后」起");
     // 反查回来的 label 是空串也按「查不到」算：空串就是留空。
     expect(
       toolSummary(
         "propose_card_existence",
         { id: "k1", exists_from: "t1", rationale: "y" },
         lookup,
-        timeLookup,
+        twoTimeLookup,
         () => ({ kind: "concept", label: "" }),
         beatLookup,
         descendantLookup,
       ),
-    ).toBe("提议改卡片在场区间 · k1");
+    ).toBe("提议改卡片在场区间 · k1 · 从「雨夜之后」起");
   });
 
   it("id 缺了、不是字符串、是空串 —— 只留工具名", () => {
@@ -1228,8 +1251,85 @@ describe("工具摘要 · propose_card_existence 印的是「改哪张卡的在�
     }
   });
 
-  it("区间的两端不进这一行 —— 那是内容，而且印出来就是两行 id", () => {
+  it("下界是 origin —— 印「打一开始就在」，**不是「初始」**", () => {
+    // 「初始」是时间轴那一族的词，那边说的是「哪一刻」；这里说的是「有没有下界」。
+    // 作者选中的那一屏上写的就是「打一开始就在」，所以这里不复用 `timePointLabel`。
+    const summary = propose({ exists_from: "origin" });
+    expect(summary).toBe("提议改卡片在场区间 · 沈砚 · 打一开始就在 · 到「灯塔熄灭」为止");
+    expect(summary).not.toContain("初始");
+    expect(summary).not.toContain("origin");
+  });
+
+  it("上界是 forever —— 印「一直到最后」，不把那个英文词印到作者眼前", () => {
+    const summary = propose({ exists_until: "forever" });
+    expect(summary).toBe("提议改卡片在场区间 · 沈砚 · 从「雨夜之后」起 · 一直到最后");
+    expect(summary).not.toContain("forever");
+  });
+
+  it("两头都没有边 —— 「打一开始就在 · 一直到最后」", () => {
+    expect(propose({ exists_from: "origin", exists_until: "forever" })).toBe(
+      "提议改卡片在场区间 · 沈砚 · 打一开始就在 · 一直到最后",
+    );
+  });
+
+  it("时刻标题换不到就原样显示 id，不写「未知时刻」", () => {
+    // 同这个文件里另外四处：「未知」是一句比 id 信息量更少的话，而 id 至少还能搜。
+    const summary = propose({ exists_from: "01J8ZC", exists_until: "01J8ZD" });
+    expect(summary).toBe("提议改卡片在场区间 · 沈砚 · 从「01J8ZC」起 · 到「01J8ZD」为止");
+    expect(summary).not.toContain("未知");
+  });
+
+  it("两个词用反了也没有第二条路 —— 落进「换不到就原样显示 id」那一支", () => {
+    // AI 要是把两个词用反，69-BE 会在后端当场退回并点名该用哪个词，这条调用根本不会
+    // 被记下来，前端见不到。这里钉的是**真漏过来时的既有规矩**，不是给它开的分支：
+    // 别照着这一条去加「用反了」的特判。
+    expect(propose({ exists_from: "forever", exists_until: "origin" })).toBe(
+      "提议改卡片在场区间 · 沈砚 · 从「forever」起 · 到「origin」为止",
+    );
+  });
+
+  it("那一头没说 —— 那一段整个不出现，**不当成哨兵**", () => {
+    // `null` 是「这次没提这一头」，后端会把那一头原样不动。印「打一开始就在」就是
+    // 替它说了一件它没说的话。
+    expect(propose({ exists_from: null })).toBe("提议改卡片在场区间 · 沈砚 · 到「灯塔熄灭」为止");
+    expect(propose({ exists_from: undefined })).toBe(
+      "提议改卡片在场区间 · 沈砚 · 到「灯塔熄灭」为止",
+    );
+    expect(propose({ exists_until: null })).toBe("提议改卡片在场区间 · 沈砚 · 从「雨夜之后」起");
+    expect(propose({ exists_until: undefined })).toBe(
+      "提议改卡片在场区间 · 沈砚 · 从「雨夜之后」起",
+    );
+  });
+
+  it("两头都没说 —— 退回那句短的，**不是 null**", () => {
+    // 卡名那一半照样说得出话，同 `read_timeline` 缺 `at` 退回「读取时间轴」。
+    // 后端这一种会当场退回、不记账，线上大概率见不到；但这是个纯函数，喂什么都得
+    // 有个说法。
+    expect(propose({ exists_from: null, exists_until: null })).toBe("提议改卡片在场区间 · 沈砚");
+    expect(propose({ exists_from: undefined, exists_until: undefined })).toBe(
+      "提议改卡片在场区间 · 沈砚",
+    );
+  });
+
+  it("那一头在场但不是字符串、或是空串 —— 整句退回 null", () => {
+    // 和上一条是**两件事**：`null` 是「没提这一头」，`7` / `[]` / `""` 是「说了句听不
+    // 懂的」。听不懂就别猜着说，同 `proposalTimePoint`。
+    for (const bad of ["", 7, ["t1"], {}, true]) {
+      expect(propose({ exists_from: bad })).toBeNull();
+      expect(propose({ exists_until: bad })).toBeNull();
+    }
+  });
+
+  it("区间的两端**要**进这一行，印的是标题不是 id —— 这一条原来是反的", () => {
+    // 原来它断言「两端不进这一行」，理由是「那是内容，而且印出来就是两行 id」。
+    // 后半截已经不成立：这个文件里 `lookupTimePointTitle` 四处在把时刻 id 换成标题。
+    // 作者据此裁定两头要说出来，所以这一条整个反过来——不是删掉它。
+    //
+    // `rationale` 不进句子那一半没有翻案，留在这里继续咬。
     const summary = propose();
+    expect(summary).toContain("雨夜之后");
+    expect(summary).toContain("灯塔熄灭");
+    // 印的是标题，所以那两个 id 本身反而不该出现。
     expect(summary).not.toContain("t1");
     expect(summary).not.toContain("t2");
     expect(summary).not.toContain("他第三章才出场");
@@ -1807,12 +1907,15 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
       rationale: "同上。删除这一笔的定位就是 id 本身——那张卡现在的名字。",
     },
     propose_card_existence: {
-      exists_from:
-        "在场区间**改成什么**是内容，由变更清单显示；摘要行只说这一笔落在哪张卡上。" +
-        "这里和 propose_description_change 的 `at` 不一样，别照搬：那个 `at` 是" +
-        "「在改哪一刻的版本」，是定位；这两个是新值本身。",
-      exists_until: "同 exists_from，是同一条规则的另一头。",
-      rationale: "同上。",
+      // `exists_from` / `exists_until` 原先也在这张表上，理由是「在场区间改成什么是
+      // 内容，而且印出来就是两行 id」。**两条已经拿掉了**：后半截那条理由不成立——
+      // `toolSummary.ts` 里 `lookupTimePointTitle` 四处在把时刻 id 换成标题；作者据此
+      // 裁定这两头要说出来（全文在 `proposeCardExistenceSummary` 头上）。
+      //
+      // 这张表上写着「加进来是一个决定」。**反过来同样成立：拿掉也是一个决定**，所以
+      // 留这段话——不留痕的话，下一个人会照着旧理由把两条加回去，而「甲」从此不再管
+      // 这两个参数。
+      rationale: "理由是内容，不是定位。这一条没有翻案，它还在句子外。",
     },
   };
 
@@ -1844,6 +1947,20 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     parent_id: ["t2", "t3"],
     after_id: ["t3", "t1"],
     title: ["新的一刻", "另起一刻"],
+    // 在场区间那两头。**第一列走哨兵那一句、第二列走真时刻**——两句话形状完全不同
+    // （「打一开始就在」对「从「X」起」），第二道探针换过去句子一定跟着变。
+    //
+    // 两列都得**合法**：`"origin"` / `"forever"` 不是随手挑的字符串，它们是后端定给
+    // AI 的那两个词，原样进 args，句子里印成「打一开始就在」/「一直到最后」。
+    //
+    // **两个槽的任何一列都不和 `id` 那一列的同一列撞值**（`id` 是 `["t1", "t2"]`）：
+    // 撞上的话完整句子读成「提议改卡片在场区间 · t2 · … · 到「t2」为止」，两道探针
+    // 照样咬得住，可真红的时候那条报文没法读。同上面三个时刻槽、`b_id` 那两条理由。
+    //
+    // 换成缺省那两个 `["—", "＝"]` 也是绿的——它们会走「换不到就原样显示 id」印成
+    // 「从「—」起」，那是**拿两个假 id 当时刻用**，读起来不像话。所以这两条得写出来。
+    exists_from: ["origin", "t1"],
+    exists_until: ["forever", "t3"],
     // 缺省那个 `"—"` 不是 dict，`propose_description_change` 拿到它就说不出话——
     // 而那会红在「乙」上，报成「合同里有、前端说不出话」。那是夹具的毛病，不是
     // 代码的。喂两条**在上面那棵夹具作品树里反查得到**的 target，而且两条的标签
