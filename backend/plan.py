@@ -188,6 +188,15 @@ def reorder_story_lines(package: str | Path, line_ids: list[str]) -> dict[str, i
     return {"revision": revision}
 
 
+def story_line_delete_impact(package: str | Path, line_id: str) -> dict[str, int]:
+    with open_package(package) as conn:
+        _require(conn, "story_line", line_id, "story line")
+        plan_nodes = conn.execute(
+            "SELECT COUNT(*) FROM plan_node WHERE line_id = ?", (line_id,)
+        ).fetchone()[0]
+    return {"textRefs": 0, "planNodes": int(plan_nodes), "beats": 0, "threads": 0}
+
+
 def delete_story_line(package: str | Path, line_id: str) -> dict[str, Any]:
     with _write_package(package) as conn:
         _require(conn, "story_line", line_id, "story line")

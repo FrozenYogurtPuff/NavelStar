@@ -80,6 +80,7 @@ from .plan import (
     reorder_plan_nodes,
     reorder_story_lines,
     reorder_text_refs,
+    story_line_delete_impact,
     update_plan_node,
     update_story_line,
     update_text_ref,
@@ -1021,6 +1022,10 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         return update_story_line(
             selected_package(package), line_id, data.model_dump(exclude_unset=True)
         )
+
+    @app.get("/story-lines/{line_id}/delete-impact", response_model=None, responses={200: {"model": ChapterDeleteImpact}})
+    def get_story_line_delete_impact(line_id: str, package: str | None = None) -> dict[str, int]:
+        return story_line_delete_impact(selected_package(package), line_id)
 
     @app.delete("/story-lines/{line_id}", response_model=None, responses={200: {"model": DeletionResponse}})
     def remove_story_line(line_id: str, package: str | None = None) -> dict[str, Any]:

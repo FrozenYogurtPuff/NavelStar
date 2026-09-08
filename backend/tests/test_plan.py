@@ -15,6 +15,7 @@ from backend.plan import (
     delete_story_line,
     reorder_plan_nodes,
     reorder_text_refs,
+    story_line_delete_impact,
 )
 from backend.storage import PackageError, connect, load_work
 
@@ -45,6 +46,27 @@ def test_three_level_subtree_delete_leaves_no_orphans(seeded: Path) -> None:
         assert conn.execute("SELECT COUNT(*) FROM plan_node n LEFT JOIN plan_node p ON p.id=n.parent_id WHERE n.parent_id IS NOT NULL AND p.id IS NULL").fetchone()[0] == 0
         positions = [row[0] for row in conn.execute("SELECT position FROM plan_node WHERE line_id='l1' AND parent_id IS NULL ORDER BY position")]
     assert positions == list(range(len(positions)))
+
+
+def test_story_line_delete_impact_counts_plan_nodes_and_handles_empty_and_missing(seeded: Path) -> None:
+    assert story_line_delete_impact(seeded, "l1") == {
+        "textRefs": 0, "planNodes": 6, "beats": 0, "threads": 0
+    }
+    assert story_line_delete_impact(seeded, "l2") == {
+        "textRefs": 0, "planNodes": 2, "beats": 0, "threads": 0
+    }
+    line_id = "01ARZ3NDEKTSV4RRFFQ69G5FAR"
+    create_story_line_data = {"id": line_id, "position": 2, "title": "空线", "color": "#123456"}
+    from backend.plan import create_story_line
+    create_story_line(seeded, create_story_line_data)
+    assert story_line_delete_impact(seeded, line_id)["planNodes"] == 0
+
+    client = TestClient(create_app(seeded), raise_server_exceptions=False)
+    assert client.get("/story-lines/l1/delete-impact").json()["planNodes"] == 6
+    missing = client.get("/story-lines/nope/delete-impact")
+    chapter_missing = client.get("/chapters/nope/delete-impact")
+    assert missing.status_code == chapter_missing.status_code == 404
+    assert missing.json()["error"] == chapter_missing.json()["error"] == "not_found"
 
 
 def test_delete_story_line_reports_nodes_and_refs(seeded: Path) -> None:
