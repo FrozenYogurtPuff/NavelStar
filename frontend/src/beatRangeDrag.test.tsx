@@ -607,3 +607,44 @@ describe("节拍范围 · 调整模式下正文里的按下", () => {
     expect(labelA.style.top).toBe("6px");
   });
 });
+
+describe("节拍范围 · 选区模式下两侧的页边", () => {
+  /**
+   * 作者 2026-09-09 实测报的原话：「点击节拍进入选区模式后，出现的正文两侧 dim 部分
+   * 只覆盖了当前屏幕，滚动正文后，下方 dim 部分消失。应将 dim 部分覆盖全章正文两侧，
+   * 而不只是当前的视窗。」
+   *
+   * 那个「一屏」不是谁写死的高度，是 `absolute inset-y-0` 量错了盒子。`absolute` 量的
+   * 是**最近那个定位祖先的 padding box**；从前最近的是外面那个 `overflow-y-auto` 的
+   * 滚动容器，而滚动容器的 padding box 就是它露出来的那一屏，不是它肚子里那一长条正文。
+   *
+   * jsdom 没有排版，「撑到两屏、滚到底、两侧还是暗的」这句话在这里量不出来——那是在真
+   * 浏览器里量的。这条守的是能守的那一半，也正好是修法本身：两侧页边和正文必须挂在
+   * **同一层** `relative` 上，而那一层不能是滚动容器；那一层的高度就是全章正文的高度。
+   * 把这一层拆掉、两颗按钮退回去直接挂在滚动容器下面，这条必须红。
+   */
+  it("两侧页边和正文长在同一层上，不是挂在只有一屏高的滚动容器上", () => {
+    mount(TYPED_LINES, FOUR_BEATS, "B", false);
+    const left = screen.getByRole("button", {
+      name: "退出节拍范围调整（左页边）",
+    });
+    const right = screen.getByRole("button", {
+      name: "退出节拍范围调整（右页边）",
+    });
+    const editor = screen.getByRole("textbox", { name: "章节正文" });
+
+    const stretcher = left.parentElement;
+    if (stretcher === null) throw new Error("左页边没有父元素");
+    expect(right.parentElement).toBe(stretcher);
+    // 正文在同一层里——所以这一层有多高，全章正文就有多高。
+    expect(stretcher.contains(editor)).toBe(true);
+    // 这一层得是定位祖先本身，并且短章保底一屏。
+    expect(stretcher.className).toContain("relative");
+    expect(stretcher.className).toContain("min-h-full");
+    // 并且它不能就是那个滚动容器：滚动容器的 padding box 只有一屏。
+    expect(stretcher.className).not.toContain("overflow-y-auto");
+    // 页边自己照旧上下贴满这一层，不是量出来的一个死高度。
+    expect(left.className).toContain("inset-y-0");
+    expect(right.className).toContain("inset-y-0");
+  });
+});

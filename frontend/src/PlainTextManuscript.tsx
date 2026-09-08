@@ -176,6 +176,16 @@ type PlainTextManuscriptProps = {
   writingTarget?: WritingTarget | null;
   onWritingTargetHandled?: () => void;
   reveal?: ManuscriptReveal | null;
+  /**
+   * 「在当前位置打开协作卡」的一次性请求。形状照 `resetSelectionToken`：**变一次就
+   * 做一次**，不是一份「卡该开着」的状态——卡开着没开着仍然是这一层自己的事（作者
+   * 点一下正文就该关掉），外面只是偶尔来敲一下门。
+   *
+   * 今天只有正文上头那条按钮条的「AI 辅助 ✦」在敲：那颗按钮和正文里那个 ✦ 小标记
+   * 是同一件事，走的也就是同一句 `setPanelVisibility(true)`——**没有光标就没有卡**
+   * 这条规矩因此不用在两个地方各写一遍，`focus === null` 时这一句本来就什么都不画。
+   */
+  openPanelToken?: number;
   /** The card is intentionally rendered by the parent; this component only owns placement. */
   renderSelectionPanel: (
     selection: ManuscriptSelection,
@@ -299,6 +309,7 @@ export function PlainTextManuscript({
   onInitialBeatSelectionCancel,
   writingTarget = null,
   reveal = null,
+  openPanelToken = 0,
   onWritingTargetHandled,
   renderSelectionPanel,
 }: PlainTextManuscriptProps) {
@@ -332,6 +343,7 @@ export function PlainTextManuscript({
    */
   const caretMovedByInputRef = useRef(false);
   const previousResetTokenRef = useRef(resetSelectionToken);
+  const previousOpenPanelTokenRef = useRef(openPanelToken);
   const onTextChangeRef = useRef(onTextChange);
   const onSelectionChangeRef = useRef(onSelectionChange);
   const onBeatRangesDraftRef = useRef(onBeatRangesDraft);
@@ -807,6 +819,13 @@ export function PlainTextManuscript({
     previousResetTokenRef.current = resetSelectionToken;
     resetFocus();
   }, [resetFocus, resetSelectionToken]);
+
+  /** 外面敲门：把卡打开。跟正文里那个 ✦ 小标记按下去走的是同一句。 */
+  useEffect(() => {
+    if (previousOpenPanelTokenRef.current === openPanelToken) return;
+    previousOpenPanelTokenRef.current = openPanelToken;
+    setPanelVisibility(true);
+  }, [openPanelToken, setPanelVisibility]);
 
   useEffect(() => {
     const onDocumentSelectionChange = () => {
@@ -1442,89 +1461,113 @@ export function PlainTextManuscript({
         }
       }}
     >
-      {beatModeActive && (
-        <>
-          <button
-            type="button"
-            aria-label={
-              initialBeatSelection
-                ? "取消设置节拍初始范围（左页边）"
-                : "退出节拍范围调整（左页边）"
-            }
-            onClick={() =>
-              initialBeatSelection
-                ? onInitialBeatSelectionCancelRef.current?.()
-                : onBeatModeExitRef.current?.()
-            }
-            className="absolute inset-y-0 left-0 z-10 bg-[#172c2a]/18 transition"
-            style={{ width: "max(0px, calc(50% - 324px))" }}
-          />
-          <button
-            type="button"
-            aria-label={
-              initialBeatSelection
-                ? "取消设置节拍初始范围（右页边）"
-                : "退出节拍范围调整（右页边）"
-            }
-            onClick={() =>
-              initialBeatSelection
-                ? onInitialBeatSelectionCancelRef.current?.()
-                : onBeatModeExitRef.current?.()
-            }
-            className="absolute inset-y-0 right-0 z-10 bg-[#172c2a]/18 transition"
-            style={{ width: "max(0px, calc(50% - 324px))" }}
-          />
-        </>
-      )}
-      <div className="mx-auto min-h-full max-w-[760px] px-14 pb-52 pt-7">
-        <div
-          ref={editorRef}
-          contentEditable
-          suppressContentEditableWarning
-          role="textbox"
-          aria-label="章节正文"
-          aria-multiline="true"
-          spellCheck={false}
-          className="relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 font-serif text-[20px] leading-[2.15] tracking-[0.01em] text-[#302d2a] outline-none caret-[#9a5a00] empty:before:pointer-events-none empty:before:text-[#b8afa6] empty:before:content-['在这里开始写这一章……']"
-          onPointerDown={(event) => {
-            markCaretPlacedDeliberately();
-            lastEditorPointerRef.current = {
-              x: event.clientX,
-              y: event.clientY,
-              at: performance.now(),
-            };
-            beginInitialBeatSelection(event);
-          }}
-          onKeyDown={(event) => {
-            // 挑位置的键，不是写字的键。组合期间浏览器发的是 `Process`/229，
-            // 落不进这张表，所以选候选字不会把标记放出来。
-            if (CARET_PLACEMENT_KEYS.has(event.key)) {
+      {/*
+        撑到全章那么高的一层，两侧页边就挂在它上面。
+
+        这一层看着多余，其实是这两颗页边按钮唯一站得住的地方。它们是
+        `absolute inset-y-0`，而 `absolute` 量的是**最近那个定位祖先的 padding box**。
+        从前最近的那个是外面这个滚动容器——滚动容器的 padding box 就是它露在外面的
+        那一屏，不是它里面那一长条正文。于是两侧的暗色只有一屏高，而且跟着正文一起
+        往上卷：作者 2026-09-09 实测报的原话是「滚动正文后，下方 dim 部分消失」。
+        `h-full` 换不掉这个毛病，`100%` 量的是同一个盒子。
+
+        所以要有一层**真的和正文一样高**的东西给它们量。这一层里装着正文那一栏，
+        高度就是正文的高度；`min-h-full` 保底一屏，短章也不会缩成一小块。
+
+        `min-h-full` 是从下面那一栏搬上来的，不是新加的：百分比高度得有个确定高度的
+        父盒子才算得出来，搬上来之后下面那一栏的父盒子高度是 auto，写在那里也是个
+        不生效的类名。保底一屏这件事本身没变，换了一层做。
+
+        底下那些绝对定位的东西（节拍标签、色带、起止控制柄、✦、协作卡）**故意留在外面**：
+        它们只用 top/left 点定位，不拉伸，而这一层的左上角和滚动容器 padding box 的
+        左上角在 scrollTop=0 时是同一个点——它们那套 `rect.top - scrollRect.top +
+        scroll.scrollTop` 的坐标一个数都不用改。
+      */}
+      <div className="relative min-h-full">
+        {beatModeActive && (
+          <>
+            <button
+              type="button"
+              aria-label={
+                initialBeatSelection
+                  ? "取消设置节拍初始范围（左页边）"
+                  : "退出节拍范围调整（左页边）"
+              }
+              onClick={() =>
+                initialBeatSelection
+                  ? onInitialBeatSelectionCancelRef.current?.()
+                  : onBeatModeExitRef.current?.()
+              }
+              className="absolute inset-y-0 left-0 z-10 bg-[#172c2a]/18 transition"
+              style={{ width: "max(0px, calc(50% - 324px))" }}
+            />
+            <button
+              type="button"
+              aria-label={
+                initialBeatSelection
+                  ? "取消设置节拍初始范围（右页边）"
+                  : "退出节拍范围调整（右页边）"
+              }
+              onClick={() =>
+                initialBeatSelection
+                  ? onInitialBeatSelectionCancelRef.current?.()
+                  : onBeatModeExitRef.current?.()
+              }
+              className="absolute inset-y-0 right-0 z-10 bg-[#172c2a]/18 transition"
+              style={{ width: "max(0px, calc(50% - 324px))" }}
+            />
+          </>
+        )}
+        <div className="mx-auto max-w-[760px] px-14 pb-52 pt-7">
+          <div
+            ref={editorRef}
+            contentEditable
+            suppressContentEditableWarning
+            role="textbox"
+            aria-label="章节正文"
+            aria-multiline="true"
+            spellCheck={false}
+            className="relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 font-serif text-[20px] leading-[2.15] tracking-[0.01em] text-[#302d2a] outline-none caret-[#9a5a00] empty:before:pointer-events-none empty:before:text-[#b8afa6] empty:before:content-['在这里开始写这一章……']"
+            onPointerDown={(event) => {
               markCaretPlacedDeliberately();
-            }
-          }}
-          onCompositionStart={() => {
-            composingRef.current = true;
-            // 组合也是打字。这里必须显式写一笔：候选串期间没有 `input` 能走到
-            // 下面那条路（被 `composingRef` 挡掉了），光标却确实被输入推着走。
-            markCaretMovedByInput();
-          }}
-          onCompositionEnd={(event) => {
-            composingRef.current = false;
-            // 上屏的那一下由这里交出去，不等下一个 `input`：浏览器之间
-            // `compositionend` 与最后一个 `input` 谁先谁后并不一致，等它就有可能
-            // 等不到。两个都到了也无妨——文本一样，第二次是空操作。
-            commitEditorText(event.currentTarget);
-          }}
-          onInput={(event) => {
-            // 置位在组合守卫之前：组合期间的 `input` 在下一行就掉头了，
-            // 但它一样是打字。
-            markCaretMovedByInput();
-            if (composingRef.current) return;
-            commitEditorText(event.currentTarget);
-          }}
-          onMouseUp={syncSelection}
-          onKeyUp={syncSelection}
-        />
+              lastEditorPointerRef.current = {
+                x: event.clientX,
+                y: event.clientY,
+                at: performance.now(),
+              };
+              beginInitialBeatSelection(event);
+            }}
+            onKeyDown={(event) => {
+              // 挑位置的键，不是写字的键。组合期间浏览器发的是 `Process`/229，
+              // 落不进这张表，所以选候选字不会把标记放出来。
+              if (CARET_PLACEMENT_KEYS.has(event.key)) {
+                markCaretPlacedDeliberately();
+              }
+            }}
+            onCompositionStart={() => {
+              composingRef.current = true;
+              // 组合也是打字。这里必须显式写一笔：候选串期间没有 `input` 能走到
+              // 下面那条路（被 `composingRef` 挡掉了），光标却确实被输入推着走。
+              markCaretMovedByInput();
+            }}
+            onCompositionEnd={(event) => {
+              composingRef.current = false;
+              // 上屏的那一下由这里交出去，不等下一个 `input`：浏览器之间
+              // `compositionend` 与最后一个 `input` 谁先谁后并不一致，等它就有可能
+              // 等不到。两个都到了也无妨——文本一样，第二次是空操作。
+              commitEditorText(event.currentTarget);
+            }}
+            onInput={(event) => {
+              // 置位在组合守卫之前：组合期间的 `input` 在下一行就掉头了，
+              // 但它一样是打字。
+              markCaretMovedByInput();
+              if (composingRef.current) return;
+              commitEditorText(event.currentTarget);
+            }}
+            onMouseUp={syncSelection}
+            onKeyUp={syncSelection}
+          />
+        </div>
       </div>
 
       {!beatModeActive &&
