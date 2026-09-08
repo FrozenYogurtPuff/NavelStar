@@ -200,6 +200,13 @@ class PackageSelectionResponse(ResponseModel):
     generation: int
 
 
+class WorksRootResponse(ResponseModel):
+    works_root: str
+    effective: str
+    source: Literal["env", "settings", "default"]
+    exists: bool
+
+
 class ChangeSetView(ResponseModel):
     id: str
     thread_id: str

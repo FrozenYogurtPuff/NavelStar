@@ -121,9 +121,10 @@ from .response_models import (
     TxtImportResponse,
     TxtPreviewResponse,
     Work,
+    WorksRootResponse,
 )
 from .search import DEFAULT_SEARCH_LIMIT, MAX_SEARCH_RESULTS, search_work
-from .settings import ModelUnavailableError, works_root
+from .settings import ModelUnavailableError, save_works_root, works_root, works_root_setting
 from .storage import (
     PACKAGE_SUFFIX,
     FutureSchemaError,
@@ -154,6 +155,10 @@ class TextBody(StrictRequest):
 
 class PackageNameBody(StrictRequest):
     name: str
+
+
+class WorksRootBody(StrictRequest):
+    worksRoot: str
 
 
 class ChapterCreate(StrictRequest):
@@ -638,6 +643,16 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         target = str(selected_package(package))
         before_import(target)
         return import_manuscript(target, body.text, body.overrides)
+
+    @app.get("/settings/works-root", response_model=None, responses={200: {"model": WorksRootResponse}})
+    def get_works_root() -> dict[str, Any]:
+        return works_root_setting()
+
+    @app.put("/settings/works-root", response_model=None, responses={200: {"model": WorksRootResponse}})
+    def put_works_root(body: WorksRootBody) -> dict[str, Any]:
+        if body.worksRoot.strip() and not Path(body.worksRoot).expanduser().is_absolute():
+            raise HTTPException(status_code=400, detail="请填完整路径，比如 /Users/你/书 或 ~/书")
+        return save_works_root(body.worksRoot)
 
     @app.get("/settings/model", response_model=None, responses={200: {"model": ModelSettingsResponse}})
     def get_model_settings(package: str | None = None) -> dict[str, Any]:

@@ -21,7 +21,10 @@ from backend.storage import seed_package
 
 
 @pytest.fixture(autouse=True)
-def clear_effort_memory():
+def clear_effort_memory(tmp_path: Path, monkeypatch):
+    fake_home = tmp_path / "fake-home"
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: fake_home))
     from backend.settings import _EFFORT_UNSUPPORTED
     _EFFORT_UNSUPPORTED.clear()
     yield
@@ -52,9 +55,27 @@ def test_works_root_environment_precedes_settings_and_defaults_are_safe(tmp_path
     assert works_root() == settings_root
     (config / "settings.json").write_text(json.dumps({"version": 3}), encoding="utf-8")
     home = tmp_path / "fake-home"
+    monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
     assert works_root() == home / "NavelStar"
     assert not (home / "NavelStar").exists()
+
+
+def test_settings_for_write_provider_null_preserves_works_root(tmp_path: Path, monkeypatch) -> None:
+    config = tmp_path / "config"
+    works = tmp_path / "works"
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
+    monkeypatch.delenv("NAVELSTAR_WORKS_HOME", raising=False)
+    config.mkdir()
+    (config / "settings.json").write_text(
+        json.dumps({"provider": None, "worksRoot": str(works)}), encoding="utf-8"
+    )
+    from backend.settings import write_provider
+
+    write_provider("http://one", None, [], "second", name="第二")
+    saved = json.loads((config / "settings.json").read_text())
+    assert saved["worksRoot"] == str(works)
+    assert works_root() == works
 
 
 def test_settings_use_override_home_and_mask_key(tmp_path: Path, monkeypatch) -> None:

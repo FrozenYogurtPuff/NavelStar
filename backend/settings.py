@@ -45,6 +45,38 @@ def works_root() -> Path:
     return Path.home() / "NavelStar"
 
 
+def works_root_setting() -> dict[str, Any]:
+    """Describe the stored works root and the effective configured location."""
+    settings = user_settings()
+    stored = settings.get("worksRoot")
+    stored_text = stored if isinstance(stored, str) else ""
+    override = os.getenv("NAVELSTAR_WORKS_HOME")
+    if override and override.strip():
+        source = "env"
+    elif stored_text.strip():
+        source = "settings"
+    else:
+        source = "default"
+    effective = works_root().expanduser().resolve()
+    return {
+        "worksRoot": stored_text,
+        "effective": str(effective),
+        "source": source,
+        "exists": effective.is_dir(),
+    }
+
+
+def save_works_root(value: str) -> dict[str, Any]:
+    """Persist the author's original works-root text, or clear it when blank."""
+    existing = user_settings()
+    if value.strip():
+        existing["worksRoot"] = value
+    else:
+        existing.pop("worksRoot", None)
+    _write(user_settings_path(), _canonical_settings(existing, _profile_list(existing)))
+    return works_root_setting()
+
+
 def package_settings_path(package: str | Path) -> Path:
     return Path(package).expanduser() / "settings.json"
 
@@ -297,7 +329,7 @@ def _settings_for_write() -> tuple[dict[str, Any], list[dict[str, Any]]]:
         "availableModels": existing.get("availableModels", []) if isinstance(existing.get("availableModels", []), list) else [],
         "availableModelsBaseUrl": existing.get("availableModelsBaseUrl"), "keyless": False,
     }
-    return {"version": 3}, [profile]
+    return _canonical_settings(existing, []), [profile]
 
 
 def save_available_models(models: list[str], base_url: str, profile_id: str) -> None:

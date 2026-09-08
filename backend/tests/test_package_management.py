@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -9,6 +10,9 @@ from backend.storage import create_package, load_work, sample_seed
 
 
 def client_for(root: Path, monkeypatch) -> TestClient:
+    fake_home = root.parent / "fake-home"
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: fake_home))
     monkeypatch.setenv("NAVELSTAR_WORKS_HOME", str(root))
     return TestClient(create_app())
 
@@ -101,3 +105,76 @@ def test_generation_exempts_package_routes_but_not_settings(tmp_path: Path, monk
     assert client.post("/packages/select", json={"name": "one.navelstar"}, headers={"X-NavelStar-Package-Generation": "99"}).status_code == 200
     response = client.put("/settings/agent", json={"model": None, "reasoningEffort": None}, headers={"X-NavelStar-Package-Generation": "99"})
     assert response.status_code == 409
+
+
+def works_root_client(tmp_path: Path, monkeypatch) -> TestClient:
+    fake_home = tmp_path / "fake-home"
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: fake_home))
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.delenv("NAVELSTAR_WORKS_HOME", raising=False)
+    return TestClient(create_app())
+
+
+def test_works_root_routes_preserve_original_text_and_clear_without_mkdir(tmp_path: Path, monkeypatch) -> None:
+    fake_home = tmp_path / "fake-home"
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: fake_home))
+    client = works_root_client(tmp_path, monkeypatch)
+    initial = client.get("/settings/works-root")
+    assert initial.status_code == 200
+    assert initial.json() == {
+        "worksRoot": "",
+        "effective": str((fake_home / "NavelStar").resolve()),
+        "source": "default",
+        "exists": False,
+    }
+    raw = "~/书"
+    response = client.put("/settings/works-root", json={"worksRoot": raw})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["worksRoot"] == raw
+    assert body["effective"] == str(Path(raw).expanduser().resolve())
+    assert body["source"] == "settings"
+    assert body["exists"] is False
+    assert not Path(raw).expanduser().exists()
+    saved = json.loads((tmp_path / "config" / "settings.json").read_text())
+    assert saved["worksRoot"] == raw
+    cleared = client.put("/settings/works-root", json={"worksRoot": "  "})
+    assert cleared.status_code == 200
+    assert cleared.json()["source"] == "default"
+    assert "worksRoot" not in json.loads((tmp_path / "config" / "settings.json").read_text())
+
+
+def test_works_root_rejects_relative_path_without_side_effect(tmp_path: Path, monkeypatch) -> None:
+    client = works_root_client(tmp_path, monkeypatch)
+    response = client.put("/settings/works-root", json={"worksRoot": "书/我的"})
+    assert response.status_code == 400
+    assert not (tmp_path / "config" / "settings.json").exists()
+
+
+def test_works_root_env_overrides_saved_setting_and_put_still_persists(tmp_path: Path, monkeypatch) -> None:
+    env_root = tmp_path / "env-works"
+    settings_root = tmp_path / "settings-works"
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("NAVELSTAR_WORKS_HOME", str(env_root))
+    client = TestClient(create_app())
+    response = client.put("/settings/works-root", json={"worksRoot": str(settings_root)})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["worksRoot"] == str(settings_root)
+    assert body["effective"] == str(env_root.resolve())
+    assert body["source"] == "env"
+    assert body["exists"] is False
+    assert json.loads((tmp_path / "config" / "settings.json").read_text())["worksRoot"] == str(settings_root)
+
+
+def test_works_root_generation_header_is_not_exempt(tmp_path: Path, monkeypatch) -> None:
+    client = works_root_client(tmp_path, monkeypatch)
+    response = client.put(
+        "/settings/works-root",
+        json={"worksRoot": str(tmp_path / "works")},
+        headers={"X-NavelStar-Package-Generation": "99"},
+    )
+    assert response.status_code == 409
+    assert response.json()["error"] == "package_switched"
