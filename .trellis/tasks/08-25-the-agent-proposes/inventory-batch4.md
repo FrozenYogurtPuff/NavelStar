@@ -101,7 +101,7 @@
 | 批 1/批 2：每轮上下文清单、工具调用与返回持久化并重开逐项一致 | **已完成** | — | 本批 §10 改判；SQLite 当场记录与重开投影逐项核对，`result` 原样比较，args 例外按 §10 的两条字面断言钉死；方向更正见 `25ce922` / `f07f86d`。 |
 | 批 2：工具读取与前端上下文清单跨层一致 | **代码在但没守卫** | **(丙)** | 两侧各自有测试，但没有同一 fixture 的跨层响应逐项一致性守卫；需要跨层 fixture/集成框架。 |
 | 批 1/批 2：应用前自动快照 `before_apply` | **已完成** | — | 记账当时：`backend/history.py` helper 与 `POST /history` source 分流存在，通用端点可触发，但没有真实“应用变更集”产品入口/整链守卫；本层无法凭单元测试宣称真实应用链已闭合。**此后**：整链守卫已经有了（`frontend/e2e/apply-change-set.spec.ts`，§13），在 `a78d9f1` 上转绿（§13.4 B），调度侧又在 `de68c9a` 上独立重跑一次转绿；档位到此才翻，理由见 §5.1 丙 #5 结案行。 |
-| 批 1/批 2：导入前自动快照 `before_import` | **缺** | **(丙)** | helper/通用 source 分支存在，但全仓没有导入产品入口；不能把通用端点或测试直接调用当成真实导入功能。需要作者决定导入产品路径/本轮是否实现。 |
+| 批 1/批 2：导入前自动快照 `before_import` | **已完成** | — | 记账当时写的理由（「全仓没有导入产品入口」）**是错的，而且从 `da7260d` 起就错了**：`frontend/src/packages/PackagePanel.tsx` 一直在调 `importPackage()`、`frontend/src/api/writes.ts` 一直在发 `POST /packages/import`，面板由 `VariantA` 真的渲染出来。批 3（`900e989`）和批 4（`cd0e443`）都写于 2026-09-04，而入口是 2026-09-05 才落的——**两张账写下的那一天，这句话都还是真的**；它是第二天变假的，没有人在写的时候记错。**账本陈旧，不是账本记错**，和 provider-profiles 那条同一个形状。**真正缺的是守卫**：在 `3d48b7d` 之前，唯一走真路由的 `test_http_import_round_trip_drives_untyped_json_route` 只断言 `{"imported": True}`，另外两条钉次序的都注入 `before_import_hook` 假钩子——没有任何一条测试证明作者按下那颗按钮时真的存下了还原点。**现在有了**：`test_http_import_keeps_old_package_history_in_backup_and_uses_new_history` 走真 HTTP 路由、不注入钩子，断言备份包的历史索引里恰好一条 `source == "before-import"`，且它那份 `history/<id>.sqlite3` 真在磁盘上。 |
 | 批 1/批 2：还原后前端刷新作品并替换 writeQueue confirmed 状态 | **代码在但没守卫** | **(丙)** | writeQueue reset/commit 代码与历史 API 路径存在，但缺后端断开/还原后的完整集成红测；需要完整服务/队列集成框架与作者验收决定。 |
 | 批 2：历史 200 万字性能口径 | **代码在但没守卫** | **(丙)** | 有研究实测记录但没有删除即红的性能测试；需要作者决定是否把基准纳入自动化门禁。 |
 | 批 2：`x-agent-focus` / `x-agent-now-time-id` header 原样传递 | **已完成** | — | `backend/tests/test_agent.py` 的 `test_matching_focus_header_is_used_for_the_existing_thread` 与 `test_now_time_header_reaches_a_real_read_tool` 分别钉住同值 focus header 放行和 now-time header 到达真实读工具；`7e973e8` / `089b7ad` 的 header 变异均已复跑变红。settings/revision 半条按作者裁决撤下：settings.py 不连接 sqlite，revision 只由 timeline/plan 的 work 库写入。 |
@@ -125,14 +125,13 @@
   1. package-management 产品路径；
   2. 父级 AC-P1；
   3. 父级 AC-P3。
-- **丙类（本层做不了，需要作者点头/基础设施）共 6 条**：
+- **丙类（本层做不了，需要作者点头/基础设施）共 5 条**：
   1. 固定 10 条真实工具调用回归剧本留档；
   4. 跨层工具读取与前端上下文一致；
-  6. `before_import` 真实导入产品入口；
   7. 还原后 writeQueue confirmed 的完整集成链；
   10. `now_time_id` 读/提议列一致性：`read_setting_card` 投影到当前时间点，而 `proposal_base`（`backend/change_set.py:274`）与 `propose_description_change`（`agent_tools.py:240`）接收初始目标列；读到 X、提议却针对 Y 的跨工具合同需要作者决定或额外基础设施；
   11. `read_setting_card` 与 `proposal_base` 的 `card.kind` 跨工具合同守卫。
-  原第 2、第 3、第 5 条已改判为已完成，序号保留空位以免既有引用错位。
+  原第 2、第 3、第 5、第 6 条已改判为已完成，序号保留空位以免既有引用错位。
 
 性能门禁原 #8：**作者裁决废除，不是未完成**，不再列入台账。
 
@@ -148,13 +147,13 @@ fe 那句「丙类 9 → 8」是按**原始编号**写的；本表头在它写�
 
 1. **change-list 前端波 3 主体已经完成并闭环。** 之前批 3 的“在做中，另行盘点”本批改判为已完成；作者确认、预览、编辑、重出、采纳前历史点、失败保护、刷新和 API 传输均有真实路径与变异证据。
 2. **甲类归零，本轮没有待派的甲类。** 仍未闭合的全部是乙类（作者明确本轮不做）和丙类（需要作者点头或额外基础设施）。前端不变 payload、`pendingAsk.threadId`、`sentAskId`、diff 颜色及 roundcard 两条守卫均已由 fe 收口；provider-profiles 波 3 前端 UI 已由 `f2e1dfb` 落地，旧账陈旧而非记错。固定 10 条真实工具回归剧本属于丙类，agent header 已完成，settings/revision 半条按作者裁决撤下。
-3. **丙类要作者先做决定/提供基础设施。** 尤其是跨层工具一致性、导入前自动快照的真实导入链和还原后 queue 集成；这些不能用更多局部单测假装完成。
+3. **丙类要作者先做决定/提供基础设施。** 尤其是跨层工具一致性和还原后 queue 集成；这些不能用更多局部单测假装完成。（原先并列在这里的「导入前自动快照的真实导入链」已在 §7 改判为**已完成**：入口一直都在，缺的是守卫，`3d48b7d` 把守卫补上了。）
 
 ## 7. 旧账改判
 
 - 批 3 的 `08-25-change-list` 前端波 3 原先记为“在做中，另行盘点”，本批按 `git show 6f34204:<path>` 补盘，改判为**已完成**。
 - 批 1/2 的 change-list “逐条确认/部分采纳/编辑/再要一版/冲突重确认/采纳后刷新”原先分别记为缺或代码在但没守卫；波 3 真实面板与判定层已落地，统一改判为**已完成**，但不替代父级端到端 AC-P2。
-- 批 1/2 的“应用/导入前自动快照”必须按产品入口区分：`before_apply` 当时只有通用真实路由和 helper、没有真实应用变更集产品入口，记为**代码在但没守卫**；此后浏览器整链守卫落地并两次转绿，本批改判为**已完成**（见 §5.1 丙 #5 结案行）。`before_import` 全仓仍没有真实导入产品入口，保持**缺**。
+- 批 1/2 的“应用/导入前自动快照”必须按产品入口区分：`before_apply` 当时只有通用真实路由和 helper、没有真实应用变更集产品入口，记为**代码在但没守卫**；此后浏览器整链守卫落地并两次转绿，本批改判为**已完成**（见 §5.1 丙 #5 结案行）。`before_import` 这一条按同一把尺子重判：**入口一直都在**（`PackagePanel` → `POST /packages/import`，`da7260d` 起），旧账那句「全仓没有真实导入产品入口」在写下那天（2026-09-04）为真、第二天 `da7260d` 落地后变假，是陈旧记录不是记错；缺的从来是**真路由上的守卫**，`3d48b7d` 的 `test_http_import_keeps_old_package_history_in_backup_and_uses_new_history` 补上了，改判为**已完成**。附一条必须写明的语义变更：作者 2026-09-08 裁决「完全使用导入包的历史」，所以这个「导入前」的还原点**不再留在活着的那份历史列表里**，它跟着旧包一起进了同层的 `*_backup-<时间戳>` 目录。快照照存不误，能不能在界面上点到它是另一件事，那件事作者已经裁过了。
 - 批 3 的 `change_set.py` 同 payload 重复 PATCH 无条件设置 `edited_by_author`，已由前端不变 payload 不发 PATCH 的 `8fd6a7d` 收口；后端 `update_payload` 保持不改。
 - 上一张单点名的读/提议列不一致已补入本账：`read_setting_card` 的 `now_time_id` 投影与 `proposal_base` / `propose_description_change` 的初始列不一致，见合账表中的丙类条目。
 - 上一账本把读取工具误写成不存在的 `read_card`；真实名称是 `read_setting_card`。结论不变，但理由已更正。
