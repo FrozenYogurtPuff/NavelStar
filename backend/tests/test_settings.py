@@ -10,7 +10,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
-from backend.settings import ModelUnavailableError, configured_model, user_settings_path
+from backend.settings import (
+    ModelUnavailableError,
+    configured_model,
+    user_settings,
+    user_settings_path,
+    works_root,
+)
 from backend.storage import seed_package
 
 
@@ -20,6 +26,35 @@ def clear_effort_memory():
     _EFFORT_UNSUPPORTED.clear()
     yield
     _EFFORT_UNSUPPORTED.clear()
+
+
+def test_v1_settings_preserve_works_root(tmp_path: Path, monkeypatch) -> None:
+    config = tmp_path / "config"
+    config.mkdir()
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
+    monkeypatch.delenv("NAVELSTAR_WORKS_HOME", raising=False)
+    settings = {"provider": {"baseUrl": "http://localhost"}, "worksRoot": str(tmp_path / "works")}
+    (config / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+    assert user_settings()["worksRoot"] == settings["worksRoot"]
+    assert works_root() == tmp_path / "works"
+
+
+def test_works_root_environment_precedes_settings_and_defaults_are_safe(tmp_path: Path, monkeypatch) -> None:
+    config = tmp_path / "config"
+    config.mkdir()
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
+    settings_root = tmp_path / "settings-works"
+    (config / "settings.json").write_text(json.dumps({"version": 3, "worksRoot": str(settings_root)}), encoding="utf-8")
+    env_root = tmp_path / "env-works"
+    monkeypatch.setenv("NAVELSTAR_WORKS_HOME", str(env_root))
+    assert works_root() == env_root
+    monkeypatch.delenv("NAVELSTAR_WORKS_HOME")
+    assert works_root() == settings_root
+    (config / "settings.json").write_text(json.dumps({"version": 3}), encoding="utf-8")
+    home = tmp_path / "fake-home"
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
+    assert works_root() == home / "NavelStar"
+    assert not (home / "NavelStar").exists()
 
 
 def test_settings_use_override_home_and_mask_key(tmp_path: Path, monkeypatch) -> None:

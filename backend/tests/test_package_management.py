@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from backend.app import create_app
+from backend.storage import create_package, load_work, sample_seed
+
+
+def client_for(root: Path, monkeypatch) -> TestClient:
+    monkeypatch.setenv("NAVELSTAR_WORKS_HOME", str(root))
+    return TestClient(create_app())
+
+
+def test_create_package_validates_names_and_has_no_side_effect(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "works"
+    client = client_for(root, monkeypatch)
+    before = list(root.iterdir()) if root.exists() else []
+    for name in ["..", ".", "/", "\\", "../evil", "/etc/x", "", "  ", ".hidden", "book.navelstar"]:
+        response = client.post("/packages", json={"name": name})
+        assert response.status_code == 400, name
+    after = list(root.iterdir()) if root.exists() else []
+    assert after == before
+
+
+def test_create_and_list_packages_are_root_bounded(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "works"
+    client = client_for(root, monkeypatch)
+    assert client.get("/packages").json() == {"packages": []}
+    assert not root.exists()
+    assert client.post("/packages", json={"name": "巡夜录"}).json() == {"name": "巡夜录.navelstar"}
+    (root / "nested").mkdir()
+    (root / "nested" / "deep.navelstar").mkdir()
+    (root / "plain").mkdir()
+    (root / "x.navelstar").write_text("not a package")
+    assert client.get("/packages", params={"path": "/etc"}).json() == {"packages": ["巡夜录.navelstar"]}
+    assert client.post("/packages/select", json={"name": "巡夜录.navelstar"}).status_code == 200
+
+
+def test_duplicate_package_returns_existing_package_error_without_modifying_it(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "works"
+    client = client_for(root, monkeypatch)
+    assert client.post("/packages", json={"name": "巡夜录"}).status_code == 200
+    package = root / "巡夜录.navelstar"
+    before_title = load_work(package)["title"]
+    before_mtime = (package / "work.sqlite3").stat().st_mtime_ns
+    duplicate = client.post("/packages", json={"name": "巡夜录"})
+    assert duplicate.status_code == 422
+    assert duplicate.json()["error"] == "invalid_package"
+    assert load_work(package)["title"] == before_title
+    assert (package / "work.sqlite3").stat().st_mtime_ns == before_mtime
+
+
+def test_symlink_package_name_is_rejected(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "works"; outside = tmp_path / "outside"
+    root.mkdir(); outside.mkdir(); (root / "link.navelstar").symlink_to(outside, target_is_directory=True)
+    client = client_for(root, monkeypatch)
+    before = list(outside.iterdir())
+    assert client.post("/packages", json={"name": "link"}).status_code == 400
+    assert client.post("/packages/select", json={"name": "link.navelstar"}).status_code == 400
+    assert list(outside.iterdir()) == before
+
+
+def test_select_changes_default_and_does_not_create_missing(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "works"; root.mkdir()
+    first = root / "one.navelstar"; second = root / "two.navelstar"
+    create_package(first, {**sample_seed(), "title": "第一部"})
+    create_package(second, {**sample_seed(), "title": "第二部"})
+    client = client_for(root, monkeypatch)
+    assert client.post("/packages/select", json={"name": "two.navelstar"}).json() == {"name": "two.navelstar", "generation": 1}
+    assert client.get("/work").json()["title"] == "第二部"
+    before = sorted(p.name for p in root.iterdir())
+    assert client.post("/packages/select", json={"name": "missing.navelstar"}).status_code == 404
+    assert sorted(p.name for p in root.iterdir()) == before
+
+
+def test_generation_blocks_stale_writes_and_allows_current(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "works"; root.mkdir()
+    one = root / "one.navelstar"; two = root / "two.navelstar"
+    create_package(one, {**sample_seed(), "title": "第一部"})
+    create_package(two, {**sample_seed(), "title": "第二部"})
+    app = create_app(one); monkeypatch.setenv("NAVELSTAR_WORKS_HOME", str(root)); client = TestClient(app)
+    generation = int(client.get("/work").headers["X-NavelStar-Package-Generation"])
+    assert client.post("/packages/select", json={"name": "two.navelstar"}).headers["X-NavelStar-Package-Generation"] == "1"
+    before_one = load_work(one)["title"]; before_two = load_work(two)["title"]
+    stale = client.patch("/work", json={"title": "不应落盘"}, headers={"X-NavelStar-Package-Generation": str(generation)})
+    assert stale.status_code == 409 and stale.json()["error"] == "package_switched"
+    assert load_work(one)["title"] == before_one and load_work(two)["title"] == before_two
+    assert client.patch("/work", json={"title": "第二部已改"}, headers={"X-NavelStar-Package-Generation": "1"}).status_code == 200
+    assert load_work(two)["title"] == "第二部已改"
+    assert client.post("/packages/select", json={"name": "one.navelstar"}, headers={"X-NavelStar-Package-Generation": "0"}).status_code == 200
+    assert client.patch("/work", json={"title": "bad"}, headers={"X-NavelStar-Package-Generation": "not-int"}).status_code == 400
+
+
+def test_generation_exempts_package_routes_but_not_settings(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "works"; root.mkdir(); package = root / "one.navelstar"
+    create_package(package, sample_seed())
+    monkeypatch.setenv("NAVELSTAR_WORKS_HOME", str(root)); monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    client = TestClient(create_app(package))
+    assert client.post("/packages/select", json={"name": "one.navelstar"}, headers={"X-NavelStar-Package-Generation": "99"}).status_code == 200
+    response = client.put("/settings/agent", json={"model": None, "reasoningEffort": None}, headers={"X-NavelStar-Package-Generation": "99"})
+    assert response.status_code == 409

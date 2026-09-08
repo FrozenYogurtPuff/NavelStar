@@ -34,6 +34,17 @@ def user_settings_path() -> Path:
     return base / "navelstar" / "settings.json"
 
 
+def works_root() -> Path:
+    """Return the configured fixed root for user work packages."""
+    override = os.getenv("NAVELSTAR_WORKS_HOME")
+    if override:
+        return Path(override).expanduser()
+    configured = user_settings().get("worksRoot")
+    if isinstance(configured, str) and configured.strip():
+        return Path(configured).expanduser()
+    return Path.home() / "NavelStar"
+
+
 def package_settings_path(package: str | Path) -> Path:
     return Path(package).expanduser() / "settings.json"
 
@@ -82,7 +93,9 @@ def normalize_user_settings(value: dict[str, Any]) -> dict[str, Any]:
             "availableModelsBaseUrl": value.get("availableModelsBaseUrl"),
             "keyless": False,
         }
-        return normalize_user_settings({"version": 2, "activeProfile": profile_id, "profiles": [profile]})
+        migrated = dict(value)
+        migrated.update({"version": 2, "activeProfile": profile_id, "profiles": [profile]})
+        return normalize_user_settings(migrated)
     if version == 2:
         profiles = value.get("profiles")
         if not isinstance(profiles, list) or not profiles or not all(isinstance(item, dict) for item in profiles):

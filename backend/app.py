@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import sqlite3
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -107,6 +108,9 @@ from .response_models import (
     IndexRebuildResponse,
     IndexStatus,
     ModelSettingsResponse,
+    PackageListResponse,
+    PackageNameResponse,
+    PackageSelectionResponse,
     ProfileDeletedResponse,
     ProviderModelsResponse,
     ResponseModel,
@@ -119,12 +123,14 @@ from .response_models import (
     Work,
 )
 from .search import DEFAULT_SEARCH_LIMIT, MAX_SEARCH_RESULTS, search_work
-from .settings import ModelUnavailableError
+from .settings import ModelUnavailableError, works_root
 from .storage import (
+    PACKAGE_SUFFIX,
     FutureSchemaError,
     NotFoundError,
     PackageError,
     PackageNotFoundError,
+    create_package,
     load_work,
     package_db_path,
 )
@@ -144,6 +150,10 @@ from .txt_import import import_manuscript, split_manuscript
 
 class TextBody(StrictRequest):
     text: str
+
+
+class PackageNameBody(StrictRequest):
+    name: str
 
 
 class ChapterCreate(StrictRequest):
@@ -378,6 +388,54 @@ class ChangePayloadBody(StrictRequest):
     payload: dict[str, Any]
 
 
+class PackageGenerationConflict(Exception):
+    def __init__(self, status_code: int, error: str, detail: str) -> None:
+        self.status_code = status_code
+        self.error = error
+        self.detail = detail
+
+
+def validate_package_name(name: str, *, require_suffix: bool = False) -> str:
+    if not name.strip() or name in {".", ".."} or name.startswith("."):
+        raise HTTPException(status_code=400, detail="package name must be a visible name")
+    separators = {"/", "\\", os.sep}
+    if os.altsep:
+        separators.add(os.altsep)
+    if any(separator in name for separator in separators):
+        raise HTTPException(status_code=400, detail="package name must not contain a path separator")
+    if require_suffix and not name.endswith(PACKAGE_SUFFIX):
+        raise HTTPException(status_code=400, detail="package name must end in .navelstar")
+    if not require_suffix and PACKAGE_SUFFIX in name:
+        raise HTTPException(status_code=400, detail="后缀由程序加上，不用自己写")
+    return name
+
+
+async def package_generation_guard(request: Request) -> None:
+    """Reject stale frontend writes while leaving package-management requests free.
+
+    Missing headers intentionally pass through for curl, tests, and older clients;
+    the guard protects cooperating frontend tabs that send the generation header.
+    """
+    if request.method not in {"POST", "PUT", "PATCH", "DELETE"}:
+        return
+    if request.url.path.startswith("/packages"):
+        return
+    raw = request.headers.get("X-NavelStar-Package-Generation")
+    if raw is None:
+        return
+    try:
+        generation = int(raw)
+    except ValueError as exc:
+        raise PackageGenerationConflict(400, "invalid_request", "package generation must be an integer") from exc
+    expected = request.app.state.package_generation
+    if generation != expected:
+        raise PackageGenerationConflict(
+            409,
+            "package_switched",
+            "别的地方已经切换了作品，这一笔没有写下去，请刷新后再来。",
+        )
+
+
 async def history_write_guard(request: Request) -> None:
     """Take the once-per-UTC-day session point before the first content write.
 
@@ -399,8 +457,19 @@ async def history_write_guard(request: Request) -> None:
 
 
 def create_app(default_package: str | Path | None = None) -> FastAPI:
-    app = FastAPI(title="NavelStar Backend", version="0.1.0", dependencies=[Depends(history_write_guard)])
+    app = FastAPI(
+        title="NavelStar Backend",
+        version="0.1.0",
+        dependencies=[Depends(package_generation_guard), Depends(history_write_guard)],
+    )
     app.state.default_package = Path(default_package).expanduser() if default_package else None
+    app.state.package_generation = 0
+
+    @app.middleware("http")
+    async def add_package_generation_header(request: Request, call_next: Any) -> Response:
+        response = await call_next(request)
+        response.headers["X-NavelStar-Package-Generation"] = str(request.app.state.package_generation)
+        return response
 
     def selected_package(package: str | None) -> Path:
         selected = Path(package).expanduser() if package else app.state.default_package
@@ -475,6 +544,10 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             status_code=422, content={"error": "invalid_package", "detail": str(exc)}
         )
 
+    @app.exception_handler(PackageGenerationConflict)
+    async def package_generation_handler(_: Any, exc: PackageGenerationConflict) -> JSONResponse:
+        return JSONResponse(status_code=exc.status_code, content={"error": exc.error, "detail": exc.detail})
+
     @app.get(
         "/search", response_model=None, responses={200: {"model": SearchResults}}
     )
@@ -512,6 +585,42 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             filename="package.navelstar.zip",
             background=BackgroundTask(artifact.unlink, missing_ok=True),
         )
+
+    @app.post("/packages", response_model=None, responses={200: {"model": PackageNameResponse}})
+    def create_package_route(body: PackageNameBody) -> dict[str, str]:
+        name = validate_package_name(body.name)
+        root = works_root().expanduser().resolve()
+        candidate = (root / f"{name}{PACKAGE_SUFFIX}").resolve()
+        if candidate.parent != root:
+            raise HTTPException(status_code=400, detail="package name escapes works root")
+        root.mkdir(parents=True, exist_ok=True)
+        create_package(candidate)
+        return {"name": candidate.name}
+
+    @app.get("/packages", response_model=None, responses={200: {"model": PackageListResponse}})
+    def list_packages_route() -> dict[str, list[str]]:
+        root = works_root().expanduser()
+        if not root.is_dir():
+            return {"packages": []}
+        return {
+            "packages": sorted(
+                entry.name
+                for entry in root.iterdir()
+                if entry.is_dir() and entry.name.endswith(PACKAGE_SUFFIX)
+            )
+        }
+
+    @app.post("/packages/select", response_model=None, responses={200: {"model": PackageSelectionResponse}})
+    def select_package_route(body: PackageNameBody) -> dict[str, Any]:
+        name = validate_package_name(body.name, require_suffix=True)
+        root = works_root().expanduser().resolve()
+        candidate = (root / name).resolve()
+        if candidate.parent != root:
+            raise HTTPException(status_code=400, detail="package name escapes works root")
+        package_db_path(candidate)
+        app.state.default_package = candidate
+        app.state.package_generation += 1
+        return {"name": name, "generation": app.state.package_generation}
 
     @app.post("/packages/import", response_model=None)
     async def import_current_package(request: Request, package: str | None = None) -> dict[str, Any]:

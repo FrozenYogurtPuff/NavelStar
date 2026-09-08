@@ -255,6 +255,9 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("post", "/settings/provider/models"): ("ProviderModelsResponse", {"models"}),
         ("put", "/settings/agent"): ("SettingsSavedResponse", {"saved"}),
         ("put", "/settings/embedding"): ("SettingsSavedResponse", {"saved"}),
+        ("post", "/packages"): ("PackageNameResponse", {"name"}),
+        ("get", "/packages"): ("PackageListResponse", {"packages"}),
+        ("post", "/packages/select"): ("PackageSelectionResponse", {"name", "generation"}),
     }
     settings_model_keys = set(TestClient(create_app(seeded)).get("/settings/model").json())
     assert settings_model_keys == expected[("get", "/settings/model")][1]

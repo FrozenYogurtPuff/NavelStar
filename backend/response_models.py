@@ -187,6 +187,19 @@ class RevisionResponse(ResponseModel):
     revision: int
 
 
+class PackageNameResponse(ResponseModel):
+    name: str
+
+
+class PackageListResponse(ResponseModel):
+    packages: list[str]
+
+
+class PackageSelectionResponse(ResponseModel):
+    name: str
+    generation: int
+
+
 class ChangeSetView(ResponseModel):
     id: str
     thread_id: str
