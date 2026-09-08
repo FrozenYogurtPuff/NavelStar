@@ -163,6 +163,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/works-root": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Works Root */
+        get: operations["get_works_root_settings_works_root_get"];
+        /** Put Works Root */
+        put: operations["put_works_root_settings_works_root_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings/model": {
         parameters: {
             query?: never;
@@ -2297,6 +2315,25 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** WorksRootBody */
+        WorksRootBody: {
+            /** Worksroot */
+            worksRoot: string;
+        };
+        /** WorksRootResponse */
+        WorksRootResponse: {
+            /** Worksroot */
+            worksRoot: string;
+            /** Effective */
+            effective: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "env" | "settings" | "default";
+            /** Exists */
+            exists: boolean;
+        };
     };
     responses: never;
     parameters: never;
@@ -2606,6 +2643,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TxtImportResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_works_root_settings_works_root_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorksRootResponse"];
+                };
+            };
+        };
+    };
+    put_works_root_settings_works_root_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorksRootBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorksRootResponse"];
                 };
             };
             /** @description Validation Error */
