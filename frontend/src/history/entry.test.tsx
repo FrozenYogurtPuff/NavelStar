@@ -243,6 +243,29 @@ describe("还原之后：包换掉、回执到作者眼前（端到端）", () =
     expect(window.sessionStorage.getItem(RESTORE_NOTICE_KEY)).toBeNull();
   });
 
+  /**
+   * **当场那一屏上，还原的回执带着那颗「打开历史版本」。**
+   *
+   * 上面那条的 ③ 写的是「面板关掉了，横幅上那颗按钮存在的唯一理由就是它已经不在了」
+   * ——理由在注释里，断言里没有那颗按钮：它数的是面板**不在**，不是按钮在。
+   *
+   * 2026-09-08 之后这里变成了一处能悄悄坏掉的地方。作品包导入那一路换成了一条不带按
+   * 钮的横幅（`PackageImportNotice`），两条横幅的 `role="status"` 和那句话长得一模一
+   * 样；还原这一路要是被接到不带按钮的那条上去，上面每一条、连同重载那一屏的那条，全
+   * 都照样绿——那条走的是 `sessionStorage` 里一句裸字符串，压根不经过 `afterRestore`。
+   */
+  it("当场那条回执上那颗「打开历史版本」还在，点了就开面板", async () => {
+    stubRestoreFlow(() => json(200, RESTORED));
+    await restoreTheOnlyVersion();
+
+    const notice = await screen.findByRole("status");
+    expect(notice).toHaveTextContent("可以再撤销回去");
+    fireEvent.click(within(notice).getByRole("button", { name: "打开历史版本" }));
+    await waitFor(() => {
+      expect(screen.getByRole("dialog", { name: "历史版本" })).toBeInTheDocument();
+    });
+  });
+
   it("读不回来就走兜底：回执先存下，然后整页重载", async () => {
     // 磁盘已经还原完了，但这一次 `GET /work` 没读回来——`reloadWork()` 回 `false`，
     // 包没换、`resetConfirmed()` 没跑，屏幕和链手里都还停在还原前那个世界。此刻进程

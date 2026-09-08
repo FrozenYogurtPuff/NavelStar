@@ -22,6 +22,21 @@
  * 两个了：**这一格守的是「作品被整个换掉之后那句话怎么活过一次重载」**，还原和导入
  * 都属于这件事。
  *
+ * ## 存的不只是那句话，还有「这一路回不回得去」
+ *
+ * 三个调用点里，**两条路的回执该带一颗「打开历史版本」，一条不该**：还原和 TXT 导入
+ * 都在那个面板里留下了回头路（还原前的样子 / 那条「导入前」），作品包导入没有——旧的
+ * 那部整个改名挪成了同一层的备份目录，导入之后面板里全是新包的。刚导完就摆一颗通向
+ * 历史版本的按钮，会被读成「点这儿能反悔」（作者 2026-09-08 裁的就是这个）。
+ *
+ * 屏幕上分得清，是因为调用点自己知道；**穿过重载之后就不知道了**。所以存下去的是
+ * `WorkReplacedNotice` 整个，不是那句话本身：这一格守的既然是「作品被整个换掉之后那
+ * 句话怎么活过一次重载」，那么「重载之后那句话该长什么样」就得跟着一起活过来。
+ *
+ * **旧标签页存下的裸字符串照样认。** 理由和上面那条不改键名的一模一样：正在升级的那
+ * 一次里，旧标签页存的是旧形状、新代码读的是新形状，那句话就丢在中间。认不出形状时
+ * 当作还原那一路（按钮留着）——多一颗通向真实去处的按钮，比把一句回执整个吞掉便宜。
+ *
  * **不能靠「先把提示显示完再重载」来修**：那会把还原后到重载前这段窗口重新打开，
  * 而链手里还攥着还原前的已确认状态，在途的写入会落到新世界上——那正是整页重载要防的事。
  * 所以修法是反过来的：**让那句话穿过重载**。
@@ -39,6 +54,20 @@
  * **取决于 React 保留的是哪一次的结果**——那不是一个答案，那是一个偶然。
  * 拆成「读是纯的、清是幂等的」之后，跑几次都是同一个结果。
  */
+
+/**
+ * 一次「作品被整个换掉」之后要说的那句话，连同它该不该带那颗按钮。
+ *
+ * `undoInHistory` 问的不是「刚才是哪个动作」，而是**历史版本面板里有没有这次动作的回
+ * 头路**——按动作分的话，将来第四条路进来还得回这里加一个 `kind`；按「有没有去处」分，
+ * 新的调用点自己就答得出来。
+ */
+export type WorkReplacedNotice = {
+  /** 给作者看的那一句。 */
+  message: string;
+  /** 那颗「打开历史版本」按下去有没有东西等着他。 */
+  undoInHistory: boolean;
+};
 
 /** 带命名空间，免得和别人放在同一个 `sessionStorage` 里的键撞上。 */
 export const RESTORE_NOTICE_KEY = "navelstar.history.restore-notice";
@@ -58,25 +87,50 @@ function storeOf(store: Storage | null | undefined): Storage | null {
 
 /** 重载之前把话存下。存不下就算了——那只是少一句提示，不是错误。 */
 export function stashRestoreNotice(
-  message: string,
+  notice: WorkReplacedNotice,
   store?: Storage | null,
 ): void {
   const target = storeOf(store);
   if (target === null) return;
   try {
-    target.setItem(RESTORE_NOTICE_KEY, message);
+    target.setItem(RESTORE_NOTICE_KEY, JSON.stringify(notice));
   } catch {
     // 配额满、或写入被拦。没有值得升级的后果。
   }
 }
 
+/**
+ * 认两种形状：这一版存下去的那个对象，以及**升级前那一版存下去的裸字符串**。
+ *
+ * 认不出来的一律当作还原那一路。这不是偷懒的缺省值：裸字符串只可能来自升级前，而升
+ * 级前存进去的每一句都带着那颗按钮，照原样显示就是那一次的正确结果。
+ */
+function shapeOf(held: string): WorkReplacedNotice {
+  try {
+    const parsed: unknown = JSON.parse(held);
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      typeof (parsed as { message?: unknown }).message === "string"
+    ) {
+      const notice = parsed as { message: string; undoInHistory?: unknown };
+      return { message: notice.message, undoInHistory: notice.undoInHistory !== false };
+    }
+  } catch {
+    // 不是 JSON：那它本身就是旧标签页存下的那句话。
+  }
+  return { message: held, undoInHistory: true };
+}
+
 /** 纯读，不带副作用。空串当作没有——一条没有内容的回执不该占一整条横幅。 */
-export function readRestoreNotice(store?: Storage | null): string | null {
+export function readRestoreNotice(store?: Storage | null): WorkReplacedNotice | null {
   const target = storeOf(store);
   if (target === null) return null;
   try {
     const held = target.getItem(RESTORE_NOTICE_KEY);
-    return held === null || held === "" ? null : held;
+    if (held === null || held === "") return null;
+    const notice = shapeOf(held);
+    return notice.message === "" ? null : notice;
   } catch {
     return null;
   }

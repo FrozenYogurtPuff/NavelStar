@@ -444,10 +444,15 @@ describe("确认导入", () => {
     fireEvent.click(importButton(panel));
 
     await waitFor(() => expect(imports).toHaveLength(1));
+    const notice = await screen.findByRole("status");
+    expect(notice).toHaveTextContent(
+      "已经接进来 1 卷 2 章。导入前的样子存在历史版本里那条「导入前」，可以再撤销回去。",
+    );
+    // 「去哪儿撤销」是两半：那句话说了它在哪个面板里，横幅上那颗按钮一步把面板打开。
+    // 作品包导入那一路 2026-09-08 把这颗按钮拿掉了（导完之后那个面板里没有回头路），
+    // TXT 是追加、「导入前」那条存档点就在面板里，所以这一颗必须还在。
     expect(
-      await screen.findByText(
-        "已经接进来 1 卷 2 章。导入前的样子存在历史版本里那条「导入前」，可以再撤销回去。",
-      ),
+      within(notice).getByRole("button", { name: "打开历史版本" }),
     ).toBeInTheDocument();
   });
 

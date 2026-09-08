@@ -41,6 +41,7 @@ import {
   clearRestoreNotice,
   readRestoreNotice,
   stashRestoreNotice,
+  type WorkReplacedNotice,
 } from "../history/restoreNotice";
 import { useSession } from "../session";
 import type { Concept, Material, NarrativePoint, NarrativeSpan, PlanNode, PlanPane, Relation, SettingView, Surface, Work, WorldPane } from "../types";
@@ -119,8 +120,10 @@ function useNowDrifts(): NowDrift[] {
  * 的那一句。**同一句话只能有一个显示点**——state 留在这里的话，兜底那一路要在挂载
  * 时自己读一次、成功那一路又要由外面塞进来，两条路各写各的，早晚各漂各的。
  *
- * 带一颗「打开历史版本」：还原成功那一刻面板被关掉了（理由见 `TopBar` 里
- * `afterRestore`），撤销就在那个面板里，别让作者自己想起来去哪儿找。
+ * 带一颗「打开历史版本」：动作成功那一刻面板被关掉了（理由见 `TopBar` 里
+ * `afterRestore`），回头路就在那个面板里，别让作者自己想起来去哪儿找。**所以喂给它
+ * 的只能是面板里真有回头路的那几路**——还原（还原前的样子）和 TXT 导入（那条「导入
+ * 前」）。作品包导入没有，它走下面那条 `PackageImportNotice`。
  */
 function RestoreNotice({
   message,
@@ -159,12 +162,58 @@ function RestoreNotice({
 }
 
 /**
- * 「导出整书」那条回执。**纯显示**，和上面那条一样。
+ * 「导入作品包」成功那条回执。**纯显示**，和上面那条一样——只是**没有那颗按钮**。
+ *
+ * 作者 2026-09-08 裁掉的：刚导完就在回执上摆一颗通向历史版本的按钮，容易被读成「点
+ * 这儿能反悔」，而那正是同一轮里刚从 `IMPORT_SAFETY_NET` 那句话里拆掉的假话。导入之
+ * 后面板里全是新包的历史，旧的那部整个改名挪成了同一层的备份目录，屏幕上没有一颗按
+ * 钮通得到它——**留着它等于给一件做不到的事画一个入口**。
+ *
+ * **「收起」那颗 ✕ 留着。** 作者说的「没有按钮」说的是一个**去处**；一条赶不走的回
+ * 执比一条能收起的更烦人。这一句是调度员 2026-09-08 的判断，不是作者的原话。
+ *
+ * 没有改成给 `RestoreNotice` 加一个开关，理由见下面那一段，一个字都不用改：屏幕上有
+ * 没有那颗按钮，得是**看得见**的一件事。这里二选一那句 `if` 就摆在 `TopBar` 的
+ * `return` 里，两个名字都在场；换成一个带开关的组件，它就藏进了一个可传可不传的参数。
+ */
+function PackageImportNotice({
+  message,
+  onDismiss,
+}: {
+  message: string | null;
+  onDismiss: () => void;
+}) {
+  if (message === null) return null;
+  return (
+    <div
+      role="status"
+      className="flex shrink-0 items-center gap-3 border-t border-[#e6dcc8] bg-[#f6f0e4] px-6 py-2.5 text-[13px] text-[#6b5a33]"
+    >
+      <Glyph name="check" className="text-[14px] text-[#8a7433]" />
+      <span className="min-w-0 flex-1">{message}</span>
+      <button
+        type="button"
+        aria-label="收起这条提示"
+        onClick={onDismiss}
+        className="shrink-0 rounded-lg px-2 py-1 text-[#a1968b] transition hover:bg-white"
+      >
+        <Glyph name="close" />
+      </button>
+    </div>
+  );
+}
+
+/**
+ * 「导出整书」那条回执。**纯显示**，和上面那两条一样。
  *
  * 不并进 `RestoreNotice`：那一条身上挂着「打开历史版本」，因为还原之后撤销的入口
  * 在那个面板里。导出整书没有可撤销的东西——它一个字都没改——所以那颗按钮在这里
  * 没有去处。给它加一个 `action?:` 参数把两条合成一条，等于让一个组件说两件事，而
  * 分辨它此刻在说哪一件的办法是去看调用点传没传那个参数。
+ *
+ * 上面那条 `PackageImportNotice` 是同一句话的第二次落地：它和这一条形状一模一样（一
+ * 句话 + 一颗收起），仍然分开写，因为它们说的不是同一件事——收起那颗的 `aria-label`
+ * 各自点着自己那件事，合成一条之后就得从参数里现编。
  *
  * 成功和失败共用这一条：作者要读的是那句话本身（存下去的文件叫什么 / 为什么没存
  * 成），两种结果都只有一句话要说，分两个组件只是把同一句话画两遍。
@@ -342,10 +391,21 @@ function TopBar() {
    * effect 都会跑两次，拆开之后跑几次都是同一个结果（见 `restoreNotice.ts`）。
    * 这条理由没有因为主路不再重载而失效——兜底路还在，它就还在。
    */
-  const [restoreNotice, setRestoreNotice] = useState(() => readRestoreNotice());
+  const [workNotice, setWorkNotice] = useState<WorkReplacedNotice | null>(() =>
+    readRestoreNotice(),
+  );
   useEffect(() => {
     clearRestoreNotice();
   }, []);
+
+  /**
+   * 那句话交给哪一条横幅。**二选一**——同一句话只能有一个显示点，两条各说各的的话，
+   * 作者会同时看到两条一模一样的横幅，其中一条多一颗按钮。
+   */
+  const noticeWithUndo =
+    workNotice !== null && workNotice.undoInHistory ? workNotice.message : null;
+  const noticeWithoutUndo =
+    workNotice !== null && !workNotice.undoInHistory ? workNotice.message : null;
 
   /**
    * 「导出整书」的回执。不进 `sessionStorage`——那一路是给「页面会重载一次」准备的，
@@ -402,17 +462,21 @@ function TopBar() {
    *
    * ## 成功之后要做的两件事，缺一不可
    *
-   * 1. **把回执直接显示出来**——就是下面那条 `RestoreNotice`。导入那一路借的是同一
-   *    条横幅。**借的理由从 2026-09-08 起变了**：作者裁决导入之后完全使用导入包的历
-   *    史，旧包连同它那条「导入前」整个改名挪成同一层的备份目录，所以那颗按钮通向的
-   *    不再是撤销这次导入的去处，而是「你刚导进来的这部作品，它的历史在这儿」。横幅
-   *    照借——刚换过一整部作品，一步能看到新那份历史是有用的；但**别再拿「撤销入口」
-   *    当它的理由**，旧的那部要靠 `IMPORT_SAFETY_NET` 那句话去文件夹里找。
+   * 1. **把回执直接显示出来**——就是下面那两条横幅之一。**哪一条，看这次动作在历史
+   *    版本面板里有没有回头路**：还原（还原前的样子）和 TXT 导入（那条「导入前」）有，
+   *    走 `RestoreNotice`，带那颗「打开历史版本」；作品包导入没有，走
+   *    `PackageImportNotice`，只有那句话。旧包连同它那条「导入前」整个改名挪成了同一层
+   *    的备份目录，导入之后面板里全是新包的——**刚导完摆一颗通向历史版本的按钮，会被
+   *    读成「点这儿能反悔」**，而那正是同一轮里刚从 `IMPORT_SAFETY_NET` 拆掉的那句假话
+   *    （作者 2026-09-08 裁）。旧的那部靠那句话去文件夹里按名字找回来。
+   *
+   *    分路的判据写成「面板里有没有回头路」，不是「刚才是哪个动作」：按动作分的话，
+   *    第四条路进来还得回这里加一格；按去处分，新的调用点自己就答得出来。
    * 2. **把面板关掉**（还原是历史版本面板，导入是作品包面板，两边都在显示同一句话）。
    *    `HistoryPanel.restore()` 在调到这里之前已经
    *    `setNotice(message)` 了，面板自己也在显示同一句话；不重载之后面板不会再被
-   *    带走，于是同一句「已经换回…」会同时挂在两个地方，早晚各漂各的。横幅上那颗
-   *    「打开历史版本」存在的唯一理由，就是面板已经不在了、让作者一步回去撤销——
+   *    带走，于是同一句「已经换回…」会同时挂在两个地方，早晚各漂各的。还原那一路横幅
+   *    上那颗「打开历史版本」存在的唯一理由，就是面板已经不在了、让作者一步回去撤销——
    *    「关面板 + 显示横幅」本来就是原设计的那一对。
    *
    * ## 读不回来（`reloadWork()` 回 `false`）：原样走回整页重载
@@ -423,6 +487,10 @@ function TopBar() {
    * （`stashRestoreNotice` → 挂载时读回来），因为重载会把面板连同它刚显示的那句话
    * 一起带走。这条兜底路和它那套 `sessionStorage` 一个字都不能删。
    *
+   * **穿过去的是整条 `WorkReplacedNotice`，不只是那句话。** 上面第 1 条分路靠的是调用
+   * 点自己知道走的是哪一路；重载之后调用点早没了，只剩存下来的那点东西。少带一个字段，
+   * 导入的回执在这条路上会重新长出那颗按钮——而屏幕上作者看到的，正是这条路的产物。
+   *
    * ## 一个已知代价，**记在这里，不在这一单里改**
    *
    * 从 `restore` POST 成功返回、到 `resetConfirmed()` 跑完之间隔着一个
@@ -432,24 +500,33 @@ function TopBar() {
    * 的；整页重载那条路同样有这个窗口，只是短一些、而且那一路整棵树都要死掉。要不要
    * 把「作废在途」提到 `fetchWork()` 之前，得改 `reloadWork` 的形状，另议。
    */
-  const afterWorkReplaced = (message: string, closePanel: () => void) => {
+  const afterWorkReplaced = (
+    notice: WorkReplacedNotice,
+    closePanel: () => void,
+  ) => {
     void session.reloadWork().then((reloaded) => {
       if (!reloaded) {
-        stashRestoreNotice(message);
+        stashRestoreNotice(notice);
         window.location.reload();
         return;
       }
       closePanel();
-      setRestoreNotice(message);
+      setWorkNotice(notice);
     });
   };
 
   const afterRestore = (_restored: unknown, message: string) => {
-    afterWorkReplaced(message, () => setVersionsOpen(false));
+    // 撤销这次还原的那个存档点就在历史版本面板里。
+    afterWorkReplaced({ message, undoInHistory: true }, () =>
+      setVersionsOpen(false),
+    );
   };
 
   const afterImport = (message: string) => {
-    afterWorkReplaced(message, () => setTransferOpen(false));
+    // 旧的那部不在面板里，它在文件夹里、名字后面多一截「_backup」。
+    afterWorkReplaced({ message, undoInHistory: false }, () =>
+      setTransferOpen(false),
+    );
   };
 
   /**
@@ -482,7 +559,8 @@ function TopBar() {
       ids: session.planWork.chapters.map((chapter) => chapter.id),
       work: session.planWork,
     });
-    afterWorkReplaced(message, () => setTxtOpen(false));
+    // TXT 是追加，「导入前」那条自动存档点就在面板里（见 `TXT_IMPORT_SAFETY_NET`）。
+    afterWorkReplaced({ message, undoInHistory: true }, () => setTxtOpen(false));
   };
 
   useEffect(() => {
@@ -643,9 +721,13 @@ function TopBar() {
         </div>
       )}
       <RestoreNotice
-        message={restoreNotice}
+        message={noticeWithUndo}
         onOpen={() => setVersionsOpen(true)}
-        onDismiss={() => setRestoreNotice(null)}
+        onDismiss={() => setWorkNotice(null)}
+      />
+      <PackageImportNotice
+        message={noticeWithoutUndo}
+        onDismiss={() => setWorkNotice(null)}
       />
       <ManuscriptExportNotice
         message={manuscriptNotice}

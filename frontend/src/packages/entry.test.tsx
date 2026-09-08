@@ -1,4 +1,11 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { work } from "../fixture";
 import { RESTORE_NOTICE_KEY } from "../history/restoreNotice";
@@ -337,25 +344,32 @@ describe("导入成功之后：屏幕上得是新包那一份", () => {
   });
 
   /**
-   * 这一条问的是**那颗按钮通不通**，不是「撤销路通不通」。作者裁决之后，导入成功
-   * 之后的历史版本列表里全是新包的那一份，旧包连同它那条「导入前」整个进了同一层
-   * 的备份目录——横幅上这颗按钮通向的仍然是一个真实的、作者会想去的地方，但它已经
-   * 不是撤销这次导入的入口了。**回执里没有撤销路可通，所以名字里也不许再有。**
+   * **回执上没有通向别处的按钮。** 作者 2026-09-08 裁的。
+   *
+   * 导入成功那一刻，历史版本面板里已经全是新包的那一份；旧的那部整个改名挪成了同一层
+   * 的备份目录，屏幕上没有一颗按钮通得到它。此刻在回执上摆一颗「打开历史版本」，作者
+   * 会把它读成「点这儿能反悔」——而那正是同一轮里刚从 `IMPORT_SAFETY_NET` 那句话里拆
+   * 掉的假话。
+   *
+   * 「没有按钮」说的是**没有通向别处的去处**，不是「这条横幅撤不掉」：「收起」那颗 ✕
+   * 还在，一条赶不走的回执比一条能收起的更烦人（这一句是调度员的判断，不是作者原话）。
+   * 所以这里数的是按钮的**个数**——只剩收起那一颗；换个名字再挂一颗通向别处的，照红。
    */
-  it("回执里那颗「打开历史版本」是通的：一步就能打开面板", async () => {
+  it("回执上没有通向历史版本的按钮：旧的那部不在那儿", async () => {
     stubTransfer();
     const panel = await openTransferPanel();
     const confirm = await reachTheConfirmation(panel);
     fireEvent.click(within(confirm).getByRole("button", { name: "导入" }));
 
     const notice = await screen.findByRole("status");
-    fireEvent.click(within(notice).getByRole("button", { name: "打开历史版本" }));
-
-    // 打开的是面板本身。里面装着谁的历史（现在是新包的）由 `history` 那边管，这
-    // 一条只管这颗按钮没有指空。
-    await waitFor(() =>
-      expect(screen.getByRole("dialog", { name: "历史版本" })).toBeInTheDocument(),
-    );
+    expect(notice).toHaveTextContent("已经导入这个作品包");
+    expect(
+      within(notice).queryByRole("button", { name: "打开历史版本" }),
+    ).not.toBeInTheDocument();
+    expect(within(notice).getAllByRole("button")).toHaveLength(1);
+    expect(
+      within(notice).getByRole("button", { name: "收起这条提示" }),
+    ).toBeInTheDocument();
   });
 
   it("读不回来就走兜底：回执先存下，然后整页重载", async () => {
@@ -372,6 +386,37 @@ describe("导入成功之后：屏幕上得是新包那一份", () => {
     // 存下去的得是**导入成功那一句**，不是随便一句什么话——重载之后作者只剩它了。
     expect(stashed ?? "").toContain("已经导入这个作品包");
     expect(stashed ?? "").toContain("备份");
+  });
+
+  /**
+   * **兜底重载之后那一屏，也没有那颗按钮。**
+   *
+   * 上面那条走到「存下来了」为止，它对重载**之后**长什么样一个字都没说——而那一屏正
+   * 是作者在这条路上唯一看得见的东西。存下去的只有一句话的时候，重载之后没有任何人知
+   * 道这句话是还原说的还是导入说的，于是那颗按钮在这里重新长出来，上面每一条照样全绿。
+   *
+   * 所以这一条把两半接起来：真走一次兜底（`GET /work` 读不回来），让它自己把话存进
+   * `sessionStorage`，然后卸载重挂——那就是重载之后作者看到的第一屏。**不自己往
+   * `sessionStorage` 里塞东西**：塞进去的话，这条测的就是我塞的那个形状，而不是应用
+   * 真的存了什么。
+   */
+  it("兜底重载之后那句回执回来了，那颗按钮没有跟着回来", async () => {
+    const { reload } = stubTransfer({ onWork: () => json(503, { detail: "后端没应答" }) });
+    const panel = await openTransferPanel();
+    const confirm = await reachTheConfirmation(panel);
+    fireEvent.click(within(confirm).getByRole("button", { name: "导入" }));
+    await waitFor(() => expect(reload).toHaveBeenCalled());
+
+    // 重载：整棵树连同它手里那点 state 一起没了，`sessionStorage` 留下。
+    cleanup();
+    openWorld();
+
+    const notice = await screen.findByRole("status");
+    expect(notice).toHaveTextContent("已经导入这个作品包");
+    expect(
+      within(notice).queryByRole("button", { name: "打开历史版本" }),
+    ).not.toBeInTheDocument();
+    expect(within(notice).getAllByRole("button")).toHaveLength(1);
   });
 });
 
