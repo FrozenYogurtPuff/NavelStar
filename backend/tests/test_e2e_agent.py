@@ -46,6 +46,7 @@ def scripted_model(request: pytest.FixtureRequest) -> list[Any]:
                     "target": {"kind": "concept", "id": "k1"},
                     "new_description": "e2e 提议描述",
                     "rationale": "e2e 测试保留",
+                    "at": "origin",
                 },
             ),
             "第三轮读章节": ("read_chapter", {"chapter_id": "c1"}),

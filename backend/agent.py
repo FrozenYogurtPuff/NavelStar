@@ -25,6 +25,7 @@ from .agent_tools import (
     read_plan_node,
     read_setting_card,
     read_timeline,
+    resolve_at_alias,
     search_text,
 )
 from .change_set import InvalidTarget
@@ -172,16 +173,20 @@ def propose_description_change_tool(
     """提议设定卡或计划节点描述改动；只写入变更清单，不修改作品。
 
     ``target`` 只需包含 ``{"id": …}``；设定卡或计划节点由后端按 id 反查。
+    设定卡必须明确写 ``at``：``"now"`` 表示此刻（没有此刻时等价于
+    ``"origin"``），``"origin"`` 表示初始描述，或直接给时刻 id；计划节点
+    不使用时刻。记录到本轮的 ``at`` 是解析后的稳定时刻 id，不会记录字面 ``"now"``。
     可选的 ``kind`` / ``type`` 仅用于一致性自查。目标形状错误会作为
     可见的工具结果返回并记入本轮，而不是让整轮在工具调用前失败。
     """
+    at = resolve_at_alias(at, ctx.deps.now_time_id)
     args = {"target": target, "new_description": new_description, "rationale": rationale}
     if at is not None:
         args["at"] = at
     try:
         result = propose_description_change(
             ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id,
-            target, new_description, rationale, at,
+            target, new_description, rationale, at, ctx.deps.now_time_id,
         )
     except InvalidTarget as exc:
         result = {"error": "invalid_target", "message": str(exc)}

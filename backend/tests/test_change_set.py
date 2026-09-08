@@ -120,7 +120,7 @@ def test_proposal_tools_only_append_and_use_required_wording(seeded: Path) -> No
     )
     description_result = propose_description_change(
         str(seeded), "thread-1", "round-1", {"type": "concept", "kind": "concept", "id": "k1"},
-        "新描述", "理由",
+        "新描述", "理由", at="origin",
     )
     after_revision, after_work = _work_revision(seeded)
     assert after_revision == before_revision
@@ -146,20 +146,64 @@ def test_card_description_at_is_stored_in_target_and_reports_range(seeded: Path)
     assert item["covers"] == ["t3", "t4", "t5"]
 
 
-def test_card_description_at_origin_is_explicit_initial_and_default_stays_initial(seeded: Path) -> None:
+def test_card_description_requires_at_for_cards_but_not_plan_nodes(seeded: Path) -> None:
+    before = len(list_items(seeded))
+    with pytest.raises(change_set_module.InvalidTarget, match='请写明要改哪一刻'):
+        propose_description_change(
+            str(seeded), "t", "missing-at", {"kind": "concept", "id": "k1"},
+            "不应写入", "because",
+        )
+    assert len(list_items(seeded)) == before
+    plan = propose_description_change(
+        str(seeded), "t", "plan-no-at", {"type": "plan.node", "id": "n1"},
+        "计划正文", "because",
+    )
+    assert plan["item"]["kind"] == "plan.node.body"
+
+
+def test_card_description_at_origin_is_explicit_initial(seeded: Path) -> None:
     explicit = propose_description_change(
         str(seeded), "t", "origin", {"kind": "concept", "id": "k1"},
         "初始明确", "because", at="origin",
     )
-    default = propose_description_change(
-        str(seeded), "t", "default", {"kind": "concept", "id": "k1"},
-        "初始默认", "because",
-    )
     explicit_item = get_item(seeded, explicit["item"]["id"])
-    default_item = get_item(seeded, default["item"]["id"])
-    assert explicit_item is not None and default_item is not None
+    assert explicit_item is not None
     assert explicit_item["target"]["at"] is None
-    assert default_item["target"]["at"] is None
+
+
+def test_card_description_now_uses_current_projection_for_target_and_base(seeded: Path) -> None:
+    from backend.change_set import proposal_base
+
+    with sqlite3.connect(seeded / "work.sqlite3") as conn:
+        conn.execute("UPDATE concept SET description=? WHERE id='k1'", ("初始描述",))
+        conn.execute("DELETE FROM card_snapshot WHERE card_id='k1' AND card_kind='concept'")
+        conn.execute(
+            "INSERT INTO card_snapshot(card_id, card_kind, time_point_id, text) VALUES (?, ?, ?, ?)",
+            ("k1", "concept", "t3", "t3时刻描述"),
+        )
+        conn.commit()
+    result = propose_description_change(
+        str(seeded), "t", "now-t3", {"kind": "concept", "id": "k1"},
+        "新的 t3 描述", "because", at="now", now_time_id="t3",
+    )
+    stored = get_item(seeded, result["item"]["id"])
+    assert stored is not None
+    assert stored["target"]["at"] == "t3"
+    assert stored["base"]["description"] == "t3时刻描述"
+    assert stored["base"]["description"] != "初始描述"
+    assert proposal_base(seeded, "card.description", stored["target"])["description"] == "t3时刻描述"
+
+
+def test_card_description_now_without_current_time_targets_origin(seeded: Path) -> None:
+    result = propose_description_change(
+        str(seeded), "t", "now-origin", {"kind": "concept", "id": "k1"},
+        "新的初始描述", "because", at="now", now_time_id=None,
+    )
+    stored = get_item(seeded, result["item"]["id"])
+    assert stored is not None
+    assert stored["target"]["at"] is None
+    initial = next(card["description"] for card in load_work(seeded)["concepts"] if card["id"] == "k1")
+    assert stored["base"]["description"] == initial
 
 
 def test_card_description_rejects_unknown_at(seeded: Path) -> None:
@@ -420,7 +464,7 @@ def test_card_description_rejects_unknown_kind_without_reading_relations(seeded:
     try:
         propose_description_change(
             str(seeded), "t", "r", {"type": "concept", "kind": "材料卡", "id": "k1"},
-            "新描述", "because",
+            "新描述", "because", at="origin",
         )
     except (KeyError, TypeError, ValueError) as exc:
         error = str(exc)
@@ -432,7 +476,7 @@ def test_card_description_rejects_unknown_kind_without_reading_relations(seeded:
 
 
 def test_id_only_targets_resolve_card_and_plan_node(seeded: Path) -> None:
-    card = propose_description_change(str(seeded), "t", "r1", {"id": "k1"}, "新描述", "r")
+    card = propose_description_change(str(seeded), "t", "r1", {"id": "k1"}, "新描述", "r", at="origin")
     plan = propose_description_change(str(seeded), "t", "r2", {"id": "n1"}, "新正文", "r")
     assert card["item"]["kind"] == "card.description"
     assert card["item"]["target"]["kind"] == "concept"
@@ -441,7 +485,7 @@ def test_id_only_targets_resolve_card_and_plan_node(seeded: Path) -> None:
 
 def test_card_description_allows_missing_kind(seeded: Path) -> None:
     result = propose_description_change(
-        str(seeded), "t", "r", {"id": "k1"}, "新描述", "because",
+        str(seeded), "t", "r", {"id": "k1"}, "新描述", "because", at="origin",
     )
     assert result["item"]["target"]["kind"] == "concept"
 

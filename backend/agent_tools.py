@@ -33,6 +33,13 @@ def _new_ulid() -> str:
     return "".join(alphabet[(value >> shift) & 31] for shift in range(125, -1, -5))
 
 
+def resolve_at_alias(at: str | None, now_time_id: str | None) -> str | None:
+    """Resolve the proposal-time ``now`` alias without changing other values."""
+    if at == "now":
+        return now_time_id if now_time_id is not None else "origin"
+    return at
+
+
 def _time_shape(work: Mapping[str, Any], time_id: str | None) -> dict[str, Any]:
     if time_id is None:
         return {"id": "origin", "title": "初始", "order": 0}
@@ -842,6 +849,7 @@ def propose_relation_remove(package: str, thread_id: str, round_id: str, id: str
 def propose_description_change(
     package: str, thread_id: str, round_id: str, target: Mapping[str, Any],
     new_description: str, rationale: str, at: str | None = None,
+    now_time_id: str | None = None,
 ) -> dict[str, Any]:
     """Append a card or plan description proposal without changing work.
 
@@ -860,8 +868,13 @@ def propose_description_change(
         clean_target["type"] = "plan.node"
     if kind == "card.description":
         clean_target["kind"] = actual_kind
-        at_id = None if at in (None, "origin") else at
-        if at not in (None, "origin") and not any(
+        at = resolve_at_alias(at, now_time_id)
+        if at is None:
+            raise InvalidTarget(
+                '请写明要改哪一刻：写 "now" 改你此刻停着的那一刻，写 "origin" 改初始描述，或者直接给时刻 id'
+            )
+        at_id = None if at == "origin" else at
+        if at not in ("origin",) and not any(
             item.get("id") == at and item.get("kind") == "point"
             for item in work.get("timeNodes", [])
         ):

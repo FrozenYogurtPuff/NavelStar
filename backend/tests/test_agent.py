@@ -401,6 +401,7 @@ def test_dispatch_invalid_description_target_is_visible_and_recorded(seeded: Pat
             "target": {"type": "concept", "id": "k1"},
             "new_description": "新描述",
             "rationale": "因为",
+            "at": "origin",
         }
 
     monkeypatch.setattr(model, "gen_tool_args", invalid_args)
@@ -424,6 +425,37 @@ def test_dispatch_invalid_description_target_is_visible_and_recorded(seeded: Pat
     assert len(list_items(seeded)) == 1
 
 
+def test_description_wrapper_rejects_missing_card_at_without_appending(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded),
+        thread_id="wrapper-missing-at", round_id="wrapper-missing-at",
+    )
+    result = agent_module.propose_description_change_tool(
+        cast(Any, SimpleNamespace(deps=deps)),
+        {"kind": "concept", "id": "k1"}, "不应写入", "因为",
+    )
+    assert result["error"] == "invalid_target"
+    assert "请写明要改哪一刻" in result["message"]
+    assert len(deps.tool_calls) == 1
+    assert len(list_items(seeded)) == 0
+
+
+def test_description_wrapper_resolves_now_in_recorded_arguments(seeded: Path) -> None:
+    for now_time_id, expected_at in (("t3", "t3"), (None, "origin")):
+        deps = agent_module.AgentDeps(
+            work=load_work(seeded), now_time_id=now_time_id, focus={}, package=str(seeded),
+            thread_id=f"wrapper-now-{expected_at}", round_id=f"wrapper-now-{expected_at}",
+        )
+        result = agent_module.propose_description_change_tool(
+            cast(Any, SimpleNamespace(deps=deps)),
+            {"kind": "concept", "id": "k1"}, "包装描述", "因为", at="now",
+        )
+        expected_target_at = None if expected_at == "origin" else expected_at
+        assert result["item"]["target"]["at"] == expected_target_at
+        assert deps.tool_calls[-1]["arguments"]["at"] == expected_at
+        assert "now" not in deps.tool_calls[-1]["arguments"].values()
+
+
 def test_downstream_append_type_error_is_not_labeled_invalid_target(seeded: Path, monkeypatch) -> None:
     def boom(*_args, **_kwargs):
         raise TypeError("Object of type set is not JSON serializable")
@@ -436,7 +468,7 @@ def test_downstream_append_type_error_is_not_labeled_invalid_target(seeded: Path
     with pytest.raises(TypeError, match="not JSON serializable") as caught:
         agent_module.propose_description_change_tool(
             cast(Any, SimpleNamespace(deps=deps)),
-            {"kind": "concept", "id": "k1"}, "新描述", "因为",
+            {"kind": "concept", "id": "k1"}, "新描述", "因为", at="origin",
         )
     assert "invalid_target" not in str(caught.value)
     assert deps.tool_calls == []

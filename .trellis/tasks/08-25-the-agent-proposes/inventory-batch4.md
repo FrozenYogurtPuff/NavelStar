@@ -129,7 +129,7 @@
   1. 固定 10 条真实工具调用回归剧本留档；
   4. ~~跨层工具读取与前端上下文一致~~ → **已完成**，见 §14.1（同一 fixture 两侧逐条断言，接缝 `_tool_context_list_shape` 由 `test_context_list_tool_ids_are_consumable_by_read_tools` 钉住，两支变异各自咬红）；
   7. 还原后 writeQueue confirmed 的完整集成链；
-  10. `now_time_id` 读/提议列一致性：`read_setting_card` 投影到当前时间点，而 `proposal_base`（`backend/change_set.py:274`）与 `propose_description_change`（`agent_tools.py:240`）接收初始目标列；读到 X、提议却针对 Y。**作者 2026-09-08 已裁决**（「必须写明改哪一刻，可以有 `now` 这类语法糖」），正由 64-BE 落地，落地复核后销账；
+  10. `now_time_id` 读/提议列一致性：`read_setting_card` 投影到当前时间点，而 `proposal_base`（`backend/change_set.py:274`）与 `propose_description_change`（`agent_tools.py:240`）接收初始目标列；读到 X、提议却针对 Y。**作者 2026-09-08 已裁决**（「必须写明改哪一刻，可以有 `now` 这类语法糖」），已由 64-BE 落地并由后端测试守卫；
   11. ~~`read_setting_card` 与 `proposal_base` 的 `card.kind` 跨工具合同守卫~~ → **改归甲类**，见 §14.2（合同今天成立，缺的只是守卫；不需要作者点头也不需要基础设施），派工单 65-BE。
   原第 2、第 3、第 5、第 6 条已改判为已完成，序号保留空位以免既有引用错位。
 
@@ -155,7 +155,7 @@ fe 那句「丙类 9 → 8」是按**原始编号**写的；本表头在它写�
 - 批 1/2 的 change-list “逐条确认/部分采纳/编辑/再要一版/冲突重确认/采纳后刷新”原先分别记为缺或代码在但没守卫；波 3 真实面板与判定层已落地，统一改判为**已完成**，但不替代父级端到端 AC-P2。
 - 批 1/2 的“应用/导入前自动快照”必须按产品入口区分：`before_apply` 当时只有通用真实路由和 helper、没有真实应用变更集产品入口，记为**代码在但没守卫**；此后浏览器整链守卫落地并两次转绿，本批改判为**已完成**（见 §5.1 丙 #5 结案行）。`before_import` 这一条按同一把尺子重判：**入口一直都在**（`PackagePanel` → `POST /packages/import`，`da7260d` 起），旧账那句「全仓没有真实导入产品入口」在写下那天（2026-09-04）为真、第二天 `da7260d` 落地后变假，是陈旧记录不是记错；缺的从来是**真路由上的守卫**，`3d48b7d` 的 `test_http_import_keeps_old_package_history_in_backup_and_uses_new_history` 补上了，改判为**已完成**。附一条必须写明的语义变更：作者 2026-09-08 裁决「完全使用导入包的历史」，所以这个「导入前」的还原点**不再留在活着的那份历史列表里**，它跟着旧包一起进了同层的 `*_backup-<时间戳>` 目录。快照照存不误，能不能在界面上点到它是另一件事，那件事作者已经裁过了。
 - 批 3 的 `change_set.py` 同 payload 重复 PATCH 无条件设置 `edited_by_author`，已由前端不变 payload 不发 PATCH 的 `8fd6a7d` 收口；后端 `update_payload` 保持不改。
-- 上一张单点名的读/提议列不一致已补入本账：`read_setting_card` 的 `now_time_id` 投影与 `proposal_base` / `propose_description_change` 的初始列不一致，见合账表中的丙类条目。
+- 上一张单点名的读/提议列不一致已补入本账并由 64-BE 修复：`read_setting_card` 的 `now_time_id` 投影与 `proposal_base` / `propose_description_change` 的初始列不一致，见合账表中的丙类条目。
 - 上一账本把读取工具误写成不存在的 `read_card`；真实名称是 `read_setting_card`。结论不变，但理由已更正。
 - 本单 Q1/Q2 实测选择路 A：错误 target 经真实 dispatch 后以可见工具错误返回，并写入 `tool_call` 与 `round`；不再无提示地耗尽 retry。
 - 批 3/上一单关于 `ChangeStatus` / `STATUSES` 的两层单一来源守卫已通过后续 `01e11c2` 跨层测试与作者复验；本批不再把状态枚举单一来源列为未闭合。

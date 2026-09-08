@@ -134,7 +134,7 @@ PATCH /change-items/{item_id}/payload?package=<package-path>
 本波提供两个后端写工具函数：
 
 - `propose_text_change(package, thread_id, round_id, chapter_id, anchored_text, new_text, rationale)`：创建 `text.replace`（有锚点）或 `text.insert`（无锚点）提议，payload 为 `{ "text": new_text }`。
-- `propose_description_change(package, thread_id, round_id, target, new_description, rationale)`：按 target 创建 `plan.node.body` 或 `card.description` 提议。
+- `propose_description_change(package, thread_id, round_id, target, new_description, rationale, at)`：按 target 创建 `plan.node.body` 或 `card.description` 提议；卡片描述必须明确 `at`（`origin`、`now` 或时刻 id），计划节点不使用时刻。
 
 两个工具都返回：
 
