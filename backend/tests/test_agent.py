@@ -514,12 +514,61 @@ def test_existence_wrapper_accepts_now_and_origin_but_rejects_unknown_without_ap
         work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
         thread_id="bad-existence-unknown", round_id="bad-existence-unknown",
     )
-    with pytest.raises(ValueError, match="真实时刻"):
-        agent_module.propose_card_existence_tool(
-            cast(Any, SimpleNamespace(deps=unknown_deps)), "k1", exists_from="unknown", rationale="因为",
-        )
+    # 作者说「失败的工具调用不应该汇报到前台，静默发回让AI重新提就好了」；
+    # 错误结果仍记进本轮，但失败提议不能进入变更清单。
+    result = agent_module.propose_card_existence_tool(
+        cast(Any, SimpleNamespace(deps=unknown_deps)), "k1", exists_from="unknown", rationale="因为",
+    )
+    assert result["error"] == "invalid_target"
+    assert "真实时刻" in result["message"]
     assert len(list_items(seeded)) == before + 2
-    assert unknown_deps.tool_calls == []
+    assert len(unknown_deps.tool_calls) == 1
+    assert unknown_deps.tool_calls[0]["result"]["error"] == "invalid_target"
+
+
+def test_time_point_rename_wrapper_returns_invalid_target_without_appending(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+        thread_id="bad-rename", round_id="bad-rename",
+    )
+    before = len(list_items(seeded))
+    result = agent_module.propose_time_point_rename_tool(
+        cast(Any, SimpleNamespace(deps=deps)), "t1", rationale="漏填测试",
+    )
+    assert result == {
+        "error": "invalid_target",
+        "message": "这一次调用什么都没改，是不是漏填了",
+    }
+    assert len(list_items(seeded)) == before
+    assert len(deps.tool_calls) == 1
+    assert deps.tool_calls[0]["result"] == result
+
+
+def test_propose_wrappers_only_catch_invalid_target(monkeypatch, seeded: Path) -> None:
+    def value_error(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        raise ValueError("下游普通值错误")
+
+    monkeypatch.setattr(agent_tools_module, "propose_card_existence", value_error)
+    existence_deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded),
+        thread_id="value-existence", round_id="value-existence",
+    )
+    with pytest.raises(ValueError, match="下游普通值错误"):
+        agent_module.propose_card_existence_tool(
+            cast(Any, SimpleNamespace(deps=existence_deps)), "k1", exists_from="t3", rationale="因为",
+        )
+    assert existence_deps.tool_calls == []
+
+    monkeypatch.setattr(agent_tools_module, "propose_time_point_rename", value_error)
+    rename_deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+        thread_id="value-rename", round_id="value-rename",
+    )
+    with pytest.raises(ValueError, match="下游普通值错误"):
+        agent_module.propose_time_point_rename_tool(
+            cast(Any, SimpleNamespace(deps=rename_deps)), "t1", title="改标题", rationale="因为",
+        )
+    assert rename_deps.tool_calls == []
 
 
 def test_existence_wrapper_records_sentinel_literals_and_none_payloads(seeded: Path) -> None:
