@@ -1,3 +1,4 @@
+import { createElement, StrictMode, type ReactNode } from "react";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -31,9 +32,23 @@ type Harness = {
   status: WriteStatus[];
   failures: (string | null)[];
   revisions: number[];
+  /**
+   * 把这一格卸掉 / 重渲染一次。
+   *
+   * 这两样原来没交出来，是「卸载就把引线拆掉」那一节加的：那一节问的正是**这个
+   * hook 活着以外的那一刻**发生什么，够不着卸载就一句都问不出来。
+   */
+  unmount: () => void;
+  rerender: () => void;
 };
 
-function harness(): Harness {
+/**
+ * `wrap` 只有 `StrictMode` 那一条用得上，默认原样挂。手法照抄
+ * `agent/CollabThread.test.tsx` 里那条同名的先例。
+ *
+ * 这个文件是 `.ts` 不是 `.tsx`，所以包一层用 `createElement`，不写 JSX。
+ */
+function harness(wrap?: (node: ReactNode) => ReactNode): Harness {
   const status: WriteStatus[] = [];
   const failures: (string | null)[] = [];
   const revisions: number[] = [];
@@ -42,8 +57,20 @@ function harness(): Harness {
     onFailure: (message) => failures.push(message),
     onRevision: (revision) => revisions.push(revision),
   };
-  const { result } = renderHook(() => useWriteQueue(handlers));
-  return { queue: result.current, status, failures, revisions };
+  const { result, unmount, rerender } = renderHook(() => useWriteQueue(handlers), {
+    wrapper:
+      wrap === undefined
+        ? undefined
+        : ({ children }: { children: ReactNode }) => wrap(children),
+  });
+  return {
+    queue: result.current,
+    status,
+    failures,
+    revisions,
+    unmount,
+    rerender: () => rerender(),
+  };
 }
 
 /** 把链上排着的都推完。链是 promise 串起来的，不 await 就什么都没发生。 */
@@ -237,6 +264,151 @@ describe("写入链 · 合并器", () => {
       vi.advanceTimersByTime(WRITE_DELAY * 2);
     });
     expect(sent).toEqual(["还没停手"]);
+  });
+});
+
+/**
+ * 卸载之后那条链还会不会自己动。
+ *
+ * 病是实测出来的，不是推的：`variants/TimelineWorkbench.test.tsx` 里有一条演完
+ * 收场时，那笔改名还压在 300 毫秒的防抖里没发；测试拆掉组件，**定时器照样活着**，
+ * 到点它 `flushPending`，那个 `PATCH` 就落到了**下一条测试**的 fetch 桩上。作者那
+ * 边同一件事的样子是：关掉的那一屏还在往盘上写字。
+ *
+ * 修在源头（`writeQueue.ts` 的卸载 effect），不在下游测试里加 `afterEach` 清场——
+ * 那是把影子擦掉，不是把灯关掉。所以这一节的断言全落在**有没有发请求**上。
+ */
+describe("写入链 · 卸载就把引线拆掉", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  /** 排一笔进合并器：只进防抖，不发。 */
+  const queuePatch = (queue: WriteQueue, sent: string[], text: string) => {
+    const { slot } = slotOf(queue);
+    slot.patch<{ text: string }>({
+      key: "k1",
+      merge: () => ({ text }),
+      send: async (merged) => {
+        sent.push(merged.text);
+        return ok();
+      },
+      confirm: (held) => held,
+      describe: { scope: "时间轴", subject: text, action: "update" },
+    });
+  };
+
+  it("卸载之后，还压在防抖里的那一笔一个请求都不许发出去", async () => {
+    const { queue, status, unmount } = harness();
+    const sent: string[] = [];
+    queuePatch(queue, sent, "卷三");
+
+    // 前提：它**真的进了合并器**。顶栏这会儿已经在说「保存中」——不然下面那句
+    // 「没发出去」问的是一笔压根没排上队的写入，什么都证明不了。
+    expect(status.at(-1)).toBe("saving");
+    expect(sent).toEqual([]);
+
+    unmount();
+    await act(async () => {
+      vi.advanceTimersByTime(WRITE_DELAY * 2);
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+    });
+
+    expect(sent).toEqual([]);
+  });
+
+  /**
+   * 上面那一条**单靠 `pending.clear()` 就能绿**：合并器空了，定时器到点翻出来的是
+   * 一个空表。所以停定时器这半边得自己有一条守着，它守的是另一句话——「这一屏关掉
+   * 之后，机器上不许还留着一个到点要跑的回调」。
+   *
+   * 断的是环境里还剩几个定时器，不是链里那个 `timer` 变量：后者是私货，前者是这一
+   * 格卸载之后**留在世界上的东西**。用差值不用绝对值，是因为 React 自己也可能排
+   * 东西，那些不归这一条管。
+   */
+  it("卸载之后，这一格排的那个定时器不许还留在机器上", () => {
+    const { queue, unmount } = harness();
+    const sent: string[] = [];
+    const before = vi.getTimerCount();
+
+    queuePatch(queue, sent, "卷三");
+    expect(vi.getTimerCount()).toBeGreaterThan(before);
+
+    unmount();
+
+    expect(vi.getTimerCount()).toBe(before);
+  });
+
+  /**
+   * 清合并器那半边自己的守卫。
+   *
+   * 这条链的 `flush` 是交出去的（`WriteQueue.flush`，上层拿它做「别处点一下就把
+   * 没发完的送走」）。卸载之后手上还攥着这个对象的那个人再调一次，压在里面的旧
+   * 补丁不许被翻出来发掉。
+   */
+  it("卸载之后还有人拿着这条链去 flush，也不许把那一笔翻出来发掉", async () => {
+    const { queue, unmount } = harness();
+    const sent: string[] = [];
+    queuePatch(queue, sent, "卷三");
+
+    unmount();
+    await act(async () => {
+      queue.flush();
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+    });
+
+    expect(sent).toEqual([]);
+  });
+
+  /**
+   * 反过来的那一半：**别为了拆引线把还活着的链一起拆了。**
+   *
+   * `main.tsx` 把整个 App 包在 `StrictMode` 里，开发态下挂载那一次的 effect 会跑
+   * → 清理 → 再跑一遍。那次清理落在「刚挂上、什么都还没排队」的一拍上，按说无害，
+   * 但这一条不假定，它直接问：包在 `StrictMode` 里挂起来之后，一笔正常的补丁还发
+   * 不发得出去。手法照抄 `agent/CollabThread.test.tsx` 里那条同名的先例。
+   *
+   * **它抓不住「effect 写在早退后面」那件事**，别指望它：把 effect 挪到 `queueRef`
+   * 的条件早退之后跑一遍，这一条照样绿——React 19 挂载时那两遍渲染不走「更新」那
+   * 条路，钩子条数对不上在那一拍不报。钉住那件事的是下面「中间重渲染过……」那一条。
+   */
+  it("StrictMode 下挂载那一遍的清理，不许把还活着的这条链一起拆了", async () => {
+    const { queue } = harness((node) => createElement(StrictMode, null, node));
+    const sent: string[] = [];
+    queuePatch(queue, sent, "卷三");
+
+    await act(async () => {
+      vi.advanceTimersByTime(WRITE_DELAY);
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+    });
+
+    expect(sent).toEqual(["卷三"]);
+  });
+
+  /**
+   * 一条测试钉两件事，都是「别拆过头」的两种拆法。
+   *
+   * 一：**依赖数组是空的**。省掉那个 `[]`，清理就变成每次渲染都跑一遍——作者每敲
+   * 一个字触发的重渲染都会把他上一拍排进合并器的东西清掉，这条链从此一个字都发不
+   * 出去，而屏幕上看不出来。
+   *
+   * 二：**那个 effect 注册在 `queueRef` 的条件早退之前**。写到早退后面，第一次渲染
+   * 跑得到、往后每一次都跳过，这一条 `rerender()` 的时候 React 当场喊 "Rendered
+   * fewer hooks than expected"。这件事**只有这一条抓得住**：上面那条 `StrictMode`
+   * 实测是绿的（React 19 挂载那两遍不走「更新」那条路）。
+   */
+  it("中间重渲染过，压在合并器里的那一笔照样发得出去", async () => {
+    const { queue, rerender } = harness();
+    const sent: string[] = [];
+    queuePatch(queue, sent, "卷三");
+
+    rerender();
+
+    await act(async () => {
+      vi.advanceTimersByTime(WRITE_DELAY);
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+    });
+
+    expect(sent).toEqual(["卷三"]);
   });
 });
 

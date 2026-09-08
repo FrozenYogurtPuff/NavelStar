@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import type { WriteFailure, WriteResult } from "./writes";
 
 /**
@@ -387,6 +387,41 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
   const handlersRef = useRef(handlers);
   handlersRef.current = handlers;
 
+  /**
+   * 卸载时要拆的那根引线。真正的内容在文件末尾——那儿才够得着 `pending` 和
+   * `stopTimer`。这里先占好位置。
+   */
+  const disposeRef = useRef<() => void>(() => {});
+
+  /**
+   * **卸载 = 拆引线。**
+   *
+   * 没有这一格的时候，链上会漏出这么一手：作者敲完一句，那笔补丁压在 300 毫秒的
+   * 防抖里还没发；这一刻组件被卸掉（切页签、切作品、关掉那一屏），**定时器照样
+   * 活着**，到点它 `flushPending`，请求照发不误——发给一个已经没人看着的世界。
+   * 在测试里这一手表现为「上一条演完的改名落到了下一条的 fetch 桩上」，在作者
+   * 那儿表现为「关掉的那一屏还在往盘上写字」。
+   *
+   * 做的事和 `resetConfirmed` 的第二件是同一件（「压在防抖里的是旧世界的内容」），
+   * 只是触发它的不是换包，是这一格自己没了。
+   *
+   * **这个 effect 必须注册在下面那个早退之前。** `if (queueRef.current !== null)
+   * return queueRef.current` 是一个**条件早退**：钩子写在它后面，第一次渲染跑得
+   * 到、往后每一次都跳过，钩子顺序就变了（React 会喊 "Rendered fewer hooks than
+   * expected"）。实测过：挪到早退后面，`writeQueue.test.ts` 里「中间重渲染过……」
+   * 那一条当场报这句话。**`StrictMode` 那一条抓不住它**——React 19 挂载时那两遍
+   * 渲染不走「更新」那条路，钩子条数对不上在那一拍不报，所以钉住这件事的是重渲染
+   * 那一条，不是 `StrictMode` 那一条。
+   *
+   * **依赖数组是空的，不能省。** 省掉它，这个清理每次渲染都跑一遍，于是作者每敲
+   * 一个字触发的重渲染都会把他上一拍排进合并器的东西清掉——链从此一个字都发不
+   * 出去。
+   *
+   * 它**不**取消已经发出去、还在飞的那些请求：那要 `AbortController`，是另一件
+   * 事，而且那些请求本来就该落库——它们已经离开这台机器了。这一格只管还没出门的。
+   */
+  useEffect(() => () => disposeRef.current(), []);
+
   const queueRef = useRef<WriteQueue | null>(null);
   if (queueRef.current !== null) return queueRef.current;
 
@@ -719,6 +754,15 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
       status("idle");
     },
   };
+  // 上面那个 effect 的正文。`pending` 和 `stopTimer` 到这一行才都在手上。
+  // 两件事缺一不可，理由是它们守的不是同一个洞：清合并器守的是「有人拿着这个
+  // queue 在卸载之后又调了一次 `flush`」，停定时器守的是「这一屏关掉之后还在这台
+  // 机器上留着一个到点要跑的回调」。
+  disposeRef.current = () => {
+    pending.clear();
+    stopTimer();
+  };
+
   queueRef.current = queue;
   return queue;
 }
