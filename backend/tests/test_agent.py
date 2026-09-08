@@ -462,14 +462,19 @@ def test_temporal_wrappers_record_resolved_now_arguments(seeded: Path) -> None:
         thread_id="temporal-wrappers", round_id="temporal-wrappers",
     )
     ctx = cast(Any, SimpleNamespace(deps=deps))
+    agent_module.read_timeline_tool(ctx, at="now")
     agent_module.read_context_list_tool(ctx, "c1", at="now")
     agent_module.read_card_versions_tool(ctx, "k1", ["now"])
     existence = agent_module.propose_card_existence_tool(
         ctx, "k1", exists_from="now", rationale="因为",
     )
+    assert deps.tool_calls[-4]["arguments"]["at"] == "t3"
     assert deps.tool_calls[-3]["arguments"]["at"] == "t3"
     assert deps.tool_calls[-2]["arguments"]["at_ids"] == ["t3"]
     assert deps.tool_calls[-1]["arguments"]["exists_from"] == "t3"
+    assert "now" not in deps.tool_calls[-4]["arguments"].values()
+    assert "now" not in deps.tool_calls[-3]["arguments"].values()
+    assert "now" not in deps.tool_calls[-2]["arguments"].values()
     assert "now" not in deps.tool_calls[-1]["arguments"].values()
     assert existence["item"]["payload"]["exists_from"] == "t3"
 
@@ -482,21 +487,57 @@ def test_temporal_wrappers_record_resolved_now_arguments(seeded: Path) -> None:
     )
     assert no_now.tool_calls[-1]["arguments"]["exists_from"] == "t3"
 
+    origin_deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+        thread_id="temporal-wrappers-timeline-origin", round_id="temporal-wrappers-timeline-origin",
+    )
+    agent_module.read_timeline_tool(
+        cast(Any, SimpleNamespace(deps=origin_deps)), at="now",
+    )
+    assert origin_deps.tool_calls[-1]["arguments"]["at"] == "origin"
+    assert "now" not in origin_deps.tool_calls[-1]["arguments"].values()
 
-def test_existence_wrapper_rejects_unknown_or_origin_without_appending(seeded: Path) -> None:
+
+def test_existence_wrapper_accepts_now_and_origin_but_rejects_unknown_without_appending(seeded: Path) -> None:
     deps = agent_module.AgentDeps(
         work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
         thread_id="bad-existence", round_id="bad-existence",
     )
     ctx = cast(Any, SimpleNamespace(deps=deps))
     before = len(list_items(seeded))
-    for value in ("now", "origin", "unknown"):
-        with pytest.raises(ValueError, match="真实时刻"):
-            agent_module.propose_card_existence_tool(
-                ctx, "k1", exists_from=value, rationale="因为",
-            )
-    assert len(list_items(seeded)) == before
-    assert deps.tool_calls == []
+    agent_module.propose_card_existence_tool(ctx, "k1", exists_from="now", rationale="因为")
+    agent_module.propose_card_existence_tool(ctx, "k1", exists_from="origin", rationale="因为")
+    assert len(list_items(seeded)) == before + 2
+    assert deps.tool_calls[-2]["arguments"]["exists_from"] == "origin"
+    assert deps.tool_calls[-1]["arguments"]["exists_from"] == "origin"
+    unknown_deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+        thread_id="bad-existence-unknown", round_id="bad-existence-unknown",
+    )
+    with pytest.raises(ValueError, match="真实时刻"):
+        agent_module.propose_card_existence_tool(
+            cast(Any, SimpleNamespace(deps=unknown_deps)), "k1", exists_from="unknown", rationale="因为",
+        )
+    assert len(list_items(seeded)) == before + 2
+    assert unknown_deps.tool_calls == []
+
+
+def test_existence_wrapper_records_sentinel_literals_and_none_payloads(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded),
+        thread_id="sentinel-existence", round_id="sentinel-existence",
+    )
+    ctx = cast(Any, SimpleNamespace(deps=deps))
+    start = agent_module.propose_card_existence_tool(
+        ctx, "k1", exists_from="origin", rationale="因为",
+    )
+    end = agent_module.propose_card_existence_tool(
+        ctx, "k1", exists_until="forever", rationale="因为",
+    )
+    assert deps.tool_calls[-2]["arguments"]["exists_from"] == "origin"
+    assert deps.tool_calls[-1]["arguments"]["exists_until"] == "forever"
+    assert start["item"]["payload"] == {"exists_from": None}
+    assert end["item"]["payload"] == {"exists_until": None}
 
 
 def test_downstream_append_type_error_is_not_labeled_invalid_target(seeded: Path, monkeypatch) -> None:

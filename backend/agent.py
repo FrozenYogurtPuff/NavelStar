@@ -92,7 +92,8 @@ def _register_tools(target: Any) -> None:
 def read_timeline_tool(
     ctx: RunContext[AgentDeps], at: str | None = None,
 ) -> dict[str, Any]:
-    """列出完整时间轴，或读取一个时间点的聚合详情。"""
+    """列出完整时间轴，或读取一个时间点的聚合详情；\"now\" 表示此刻，没有此刻时等价于 \"origin\"。记录到本轮的 at 是解析后的稳定时刻 id，不会记录字面 \"now\"。"""
+    at = resolve_at_alias(at, ctx.deps.now_time_id)
     args = {"at": at}
     return ctx.deps.call(
         "read_timeline", args,
@@ -220,11 +221,17 @@ def propose_time_point_remove_tool(ctx: RunContext[AgentDeps], id: str, rational
 
 
 def propose_card_existence_tool(ctx: RunContext[AgentDeps], id: str, exists_from: str | None = None, exists_until: str | None = None, rationale: str = "") -> dict[str, Any]:
-    """提议设置卡片存在时间范围，只写入变更清单，不修改作品。"""
+    """提议设置卡片存在时间范围，只写入变更清单，不修改作品。
+
+    只想改一头就只填那一头，另一头留空表示这次不动它。起点写 "origin" 表示打一开始就在，终点写 "forever" 表示一直到最后；"now" 表示作者此刻停着的时刻，没有此刻时等价于 "origin"。也可以直接给真实时刻 id。两头都留空是错误；"forever" 只能用于终点，"origin" 只能用于起点。记录到本轮的参数保留 origin/forever 字面，但 now 会先解析为稳定时刻 id。
+    """
     from .agent_tools import propose_card_existence
-    exists_from = resolve_at_alias(exists_from, ctx.deps.now_time_id)
-    exists_until = resolve_at_alias(exists_until, ctx.deps.now_time_id)
-    return ctx.deps.call("propose_card_existence", locals(), propose_card_existence(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, exists_from, exists_until, rationale, ctx.deps.now_time_id))
+    raw_args = locals().copy()
+    resolved_from = resolve_at_alias(exists_from, ctx.deps.now_time_id)
+    resolved_until = resolve_at_alias(exists_until, ctx.deps.now_time_id)
+    raw_args["exists_from"] = resolved_from if exists_from == "now" else exists_from
+    raw_args["exists_until"] = resolved_until if exists_until == "now" else exists_until
+    return ctx.deps.call("propose_card_existence", raw_args, propose_card_existence(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, resolved_from, resolved_until, rationale, ctx.deps.now_time_id))
 
 
 def propose_plan_node_add_tool(ctx: RunContext[AgentDeps], line_id: str, parent_id: str | None, after_id: str | None, title: str, body: str, rationale: str) -> dict[str, Any]:

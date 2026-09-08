@@ -15,8 +15,10 @@ from backend.agent_tools import (
     read_timeline,
     search_text,
 )
+from backend.cards import set_card_existence
 from backend.change_set import list_items
 from backend.storage import load_work
+from backend.structural_change import merge
 
 
 def test_card_existence_proposal_does_not_cache_impact_counts(seeded) -> None:
@@ -66,11 +68,10 @@ def test_temporal_tools_use_origin_when_now_has_no_current_moment(seeded) -> Non
     assert read_card_versions(work, "k1", ["now"], None) == read_card_versions(work, "k1", ["origin"], None)
     assert read_card_versions(work, "k1", ["origin"], None)["versions"]
     before = len(list_items(seeded))
-    with pytest.raises(ValueError, match="真实时刻"):
-        propose_card_existence(str(seeded), "thread", "no-now", "k1", "now", None, "r", None)
-    with pytest.raises(ValueError, match="真实时刻"):
-        propose_card_existence(str(seeded), "thread", "origin", "k1", "origin", None, "r", None)
-    assert len(list_items(seeded)) == before
+    now_origin = propose_card_existence(str(seeded), "thread", "no-now", "k1", "now", None, "r", None)
+    explicit_origin = propose_card_existence(str(seeded), "thread", "origin", "k1", "origin", None, "r", None)
+    assert now_origin["item"]["payload"] == explicit_origin["item"]["payload"] == {"exists_from": None}
+    assert len(list_items(seeded)) == before + 2
 
 
 def test_propose_card_existence_resolves_and_rejects_temporal_aliases(seeded) -> None:
@@ -79,8 +80,42 @@ def test_propose_card_existence_resolves_and_rejects_temporal_aliases(seeded) ->
     assert resolved["item"]["payload"] == explicit["item"]["payload"] == {"exists_from": "t3"}
     with pytest.raises(ValueError, match="真实时刻"):
         propose_card_existence(str(seeded), "thread", "bad-existence", "k1", "unknown", None, "r", "t3")
-    with pytest.raises(ValueError, match="真实时刻"):
-        propose_card_existence(str(seeded), "thread", "origin-existence", "k1", "origin", None, "r", "t3")
+    origin = propose_card_existence(str(seeded), "thread", "origin-existence", "k1", "origin", None, "r", "t3")
+    assert origin["item"]["payload"] == {"exists_from": None}
+    forever = propose_card_existence(str(seeded), "thread", "forever-existence", "k1", None, "forever", "r", "t3")
+    assert forever["item"]["payload"] == {"exists_until": None}
+    with pytest.raises(ValueError, match="origin"):
+        propose_card_existence(str(seeded), "thread", "bad-forever", "k1", "forever", None, "r", "t3")
+    with pytest.raises(ValueError, match="forever"):
+        propose_card_existence(str(seeded), "thread", "bad-origin", "k1", None, "origin", "r", "t3")
+
+
+def test_card_existence_sentinels_preserve_explicit_none_keys_and_apply_to_card(seeded) -> None:
+    mixed = propose_card_existence(
+        str(seeded), "thread", "mixed-existence", "k1", "origin", "t4", "r", "t3",
+    )
+    payload = mixed["item"]["payload"]
+    assert payload == {"exists_from": None, "exists_until": "t4"}
+    merged = merge(
+        "card.existence", {"id": "k1", "exists_from": "t3", "exists_until": "t4"}, payload,
+        {"id": "k1", "exists_from": "t3", "exists_until": "t4"},
+    )
+    assert merged["exists_from"] is None
+    assert merged["exists_until"] == "t4"
+    set_card_existence(str(seeded), "concept", "k1", {"existsFrom": "t3"})
+    set_card_existence(str(seeded), "concept", "k1", {"existsFrom": None})
+    assert next(card for card in load_work(seeded)["concepts"] if card["id"] == "k1").get("existsFrom") is None
+
+
+def test_card_existence_rejects_empty_and_crossed_sentinels_without_appending(seeded) -> None:
+    before = len(list_items(seeded))
+    with pytest.raises(ValueError, match="origin"):
+        propose_card_existence(str(seeded), "thread", "bad-forever", "k1", "forever", None, "r", "t3")
+    with pytest.raises(ValueError, match="forever"):
+        propose_card_existence(str(seeded), "thread", "bad-origin", "k1", None, "origin", "r", "t3")
+    with pytest.raises(ValueError, match="什么都没改"):
+        propose_card_existence(str(seeded), "thread", "empty-existence", "k1", None, None, "r", "t3")
+    assert len(list_items(seeded)) == before
 
 
 def test_read_chapter_accepts_exact_title_and_resolves_id(seeded) -> None:
