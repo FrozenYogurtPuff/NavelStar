@@ -125,12 +125,12 @@
   1. package-management 产品路径；
   2. 父级 AC-P1；
   3. 父级 AC-P3。
-- **丙类（本层做不了，需要作者点头/基础设施）共 5 条**：
+- **丙类（本层做不了，需要作者点头/基础设施）共 3 条**（原 5 条，§14 改判掉两条）：
   1. 固定 10 条真实工具调用回归剧本留档；
-  4. 跨层工具读取与前端上下文一致；
+  4. ~~跨层工具读取与前端上下文一致~~ → **已完成**，见 §14.1（同一 fixture 两侧逐条断言，接缝 `_tool_context_list_shape` 由 `test_context_list_tool_ids_are_consumable_by_read_tools` 钉住，两支变异各自咬红）；
   7. 还原后 writeQueue confirmed 的完整集成链；
-  10. `now_time_id` 读/提议列一致性：`read_setting_card` 投影到当前时间点，而 `proposal_base`（`backend/change_set.py:274`）与 `propose_description_change`（`agent_tools.py:240`）接收初始目标列；读到 X、提议却针对 Y 的跨工具合同需要作者决定或额外基础设施；
-  11. `read_setting_card` 与 `proposal_base` 的 `card.kind` 跨工具合同守卫。
+  10. `now_time_id` 读/提议列一致性：`read_setting_card` 投影到当前时间点，而 `proposal_base`（`backend/change_set.py:274`）与 `propose_description_change`（`agent_tools.py:240`）接收初始目标列；读到 X、提议却针对 Y。**作者 2026-09-08 已裁决**（「必须写明改哪一刻，可以有 `now` 这类语法糖」），正由 64-BE 落地，落地复核后销账；
+  11. ~~`read_setting_card` 与 `proposal_base` 的 `card.kind` 跨工具合同守卫~~ → **改归甲类**，见 §14.2（合同今天成立，缺的只是守卫；不需要作者点头也不需要基础设施），派工单 65-BE。
   原第 2、第 3、第 5、第 6 条已改判为已完成，序号保留空位以免既有引用错位。
 
 性能门禁原 #8：**作者裁决废除，不是未完成**，不再列入台账。
