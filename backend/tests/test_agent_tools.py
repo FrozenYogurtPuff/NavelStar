@@ -17,9 +17,33 @@ from backend.agent_tools import (
     search_text,
 )
 from backend.cards import set_card_existence
-from backend.change_set import list_items
+from backend.change_set import list_items, proposal_base
 from backend.storage import load_work
 from backend.structural_change import merge
+
+
+def test_setting_card_kind_round_trips_into_description_proposal_base(seeded) -> None:
+    work = load_work(seeded)
+    checked = 0
+    not_found = 0
+    for collection in ("concepts", "relations", "nodes"):
+        for item in work.get(collection, []):
+            result = read_setting_card(work, item["id"], "t3")
+            if collection == "nodes":
+                assert result["found"] is False
+                assert "kind" not in result
+                not_found += 1
+                continue
+            assert result["found"] is True
+            read_kind = result["kind"]
+            base = proposal_base(
+                seeded, "card.description",
+                {"id": item["id"], "kind": read_kind, "at": "t3"},
+            )
+            assert base["kind"] == read_kind
+            checked += 1
+    assert checked == 7
+    assert not_found == 8
 
 
 def test_card_existence_proposal_does_not_cache_impact_counts(seeded) -> None:
