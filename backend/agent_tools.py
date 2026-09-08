@@ -949,12 +949,5 @@ def propose_description_change(
     return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
 
 
-# Chinese names mirror the product-facing tool names; English names remain
-# convenient for Python callers and the future agent registration layer.
-搜正文 = search_text
-提议改一段正文 = propose_text_change
-提议改一段描述 = propose_description_change
-读一章 = read_chapter
-读设定卡 = read_setting_card
-读计划节点 = read_plan_node
-读资料卡 = read_material
+# This module once carried a dead Chinese alias table; author-facing names now live only in
+# frontend/src/agent/toolNames.ts, while the model and contract use English tool names.
