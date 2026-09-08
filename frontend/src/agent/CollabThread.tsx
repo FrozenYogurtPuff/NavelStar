@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { AssistantRuntimeProvider, type ThreadMessage } from "@assistant-ui/react";
 import { useAgUiRuntime } from "@assistant-ui/react-ag-ui";
 import { AgentPicker } from "../settings/AgentPicker";
 import { SettingsModal } from "../settings/SettingsModal";
 import { useModelSettings } from "../settings/store";
+import { DISCLOSURE_MARK } from "../ui";
 import type { ChatFailure } from "./errors";
 import { threadIdForFocus, type AgentFocus } from "./focus";
 import { Markdown } from "./markdown";
@@ -16,6 +17,7 @@ import {
   type StoredThread,
   type ToolTrace,
 } from "./rounds";
+import { toolDisplayName } from "./toolNames";
 import {
   toolSummary,
   type LookupBeatTitle,
@@ -143,6 +145,23 @@ export type CollabThreadProps = {
    * 上，两格之间没有一直活着的共同父组件——所以线从这里往上抛，不是横着拉一根。
    */
   onCollabActivity?: () => void;
+  /**
+   * 一次 `propose_*` 调用记下的那一条，长什么样。不传 = 不画（历史那一格就不传）。
+   *
+   * 作者 2026-09-09 实测提的第 12 条：「当工具使用了 propose* 后，直接在下方渲染卡片
+   * 显示变更清单」。
+   *
+   * **为什么是一个回调，不是这一格自己去画。** 那张卡是「变更清单」那一格的
+   * `Item`——它要作品正文、要作者停在哪一刻、要采纳 / 放弃 / 重出那一整套动作，全是
+   * 这一格既不知道、也不该知道的东西。上面 `onCollabActivity` 那一段写着「这一头不
+   * 知道谁在听，也不该知道」，这一条是同一句话的另一半：这一头也不知道那张卡是什么，
+   * 只知道**这里该有一张、它的 id 是这个**。真正会画的是创作页（`VariantAWrite`），
+   * 它两格都在手上。
+   *
+   * 给的是 `proposedItemId`，不是嵌在工具返回里的那份 `item`：那一份是提议那一刻的
+   * 快照，`status` 永远停在 `"pending"`（见 `rounds.ts` 的 `proposedItemIdOf`）。
+   */
+  renderProposedItem?: (itemId: string) => ReactNode;
 };
 
 export function CollabThread(props: CollabThreadProps) {
@@ -173,6 +192,7 @@ function PinnedThread({
   pendingAsk = null,
   onPendingAskSent,
   onCollabActivity,
+  renderProposedItem,
   threadId,
 }: CollabThreadProps & { focus: AgentFocus; threadId: string }) {
   const [failure, setFailure] = useState<ChatFailure | null>(null);
@@ -187,9 +207,26 @@ function PinnedThread({
    * 在 render 里赋值，不在 effect 里：effect 排在绘制之后，作者改完此刻紧接着
    * 按发送（同一拍），effect 还没跑，送出去的就是上一刻。赋的是同一份 props
    * 算出来的值，重跑一次 render 结果一样。
+   *
+   * **必须改这个对象的字段，不许换一个新对象。** 下面那个 `agent` 是
+   * `useMemo(…, [threadId])`，构造时把 `params.current` 那一个对象**按引用**抄进了
+   * `NavelStarAgent.params`（`clone()` 也照抄同一份引用）。这里要是写成
+   * `params.current = { … }`，`params.current` 换了新的，agent 手里那一份还是首次
+   * 渲染那个——从此作者改此刻、改清单、勾掉一条设定，界面上全都跟着变，
+   * **真发出去的请求体却永远是挂载那一刻的那一份**。
+   *
+   * 这条错法之前在树上活了很久没被抓住，因为它错得极安静：`send` 里记进
+   * `sentContexts` 的是 `params.current`（新的、对的），所以「展开本轮依据 → 本轮
+   * 上下文清单」给作者看的是对的，只有真出到线上的那一份是旧的。要看见它，断言
+   * 就得落在 `POST /agent/chat` 的请求体上，不能落在界面上——
+   * `VariantAWrite.test.tsx` 的 `sentContextText()` 与 `margin-panel.test.tsx`
+   * 那条「一个字不差」就是干这个的。
    */
   const params = useRef<RunParams>({ threadId, focus, nowTimeId, contextText });
-  params.current = { threadId, focus, nowTimeId, contextText };
+  params.current.threadId = threadId;
+  params.current.focus = focus;
+  params.current.nowTimeId = nowTimeId;
+  params.current.contextText = contextText;
 
   const agent = useMemo(
     () =>
@@ -449,6 +486,7 @@ function PinnedThread({
               lookupCardLabel={lookupCardLabel}
               lookupBeatTitle={lookupBeatTitle}
               lookupPlanNodeDescendantCount={lookupPlanNodeDescendantCount}
+              renderProposedItem={renderProposedItem}
             />
           ))}
         </div>
@@ -608,9 +646,18 @@ function ThinkingBlock({ texts, blockId }: { texts: readonly string[]; blockId: 
         aria-controls={blockId}
         className="flex items-center gap-1.5 text-[12px] text-[#8b5716]"
       >
-        <span aria-hidden="true">{open ? "▾" : "▸"}</span>
+        <span aria-hidden="true" className={DISCLOSURE_MARK}>
+          {open ? "▾" : "▸"}
+        </span>
         <span>{title}</span>
-        <span className="text-[#a0958a] underline underline-offset-2">
+        {/*
+          `whitespace-nowrap shrink-0`：这两个字被前面那条标题挤成两行是作者
+          2026-09-09 实测报的（「『展开』两个字被挤成两行」）。它和标题同在一个
+          `flex items-center gap-1.5` 里，标题一长，flex 先压这一格——不压住就
+          换行，一个词竖着排。`ThinkingBlock` 和 `ToolBlock` 是同一段结构，两处
+          一起写死，别只治作者看见的那一处。
+        */}
+        <span className="shrink-0 whitespace-nowrap text-[#a0958a] underline underline-offset-2">
           {open ? "收起" : "展开"}
         </span>
       </button>
@@ -636,6 +683,10 @@ function ThinkingBlock({ texts, blockId }: { texts: readonly string[]; blockId: 
  * 留空更糟，它看起来像知道。`toolSummary` 要的是解析之后的 args，而
  * `ToolTrace.args` 存的是原样 JSON 文本，所以在这里解一次；解不开就当没有参数，
  * 摘要那一侧自己会走 `null`。
+ *
+ * 名字过一次 `toolDisplayName`（作者 2026-09-09 实测：「前端显示工具调用时应渲染对应
+ * 工具中文名」）。查表用的仍是**原始英文名**：`toolSummary` 认的是后端那套函数名，
+ * 把中文名喂给它，二十条摘要句会一起变成 `null`。屏幕上换字，派给底下的还是原名。
  *
  * 原始 args/result 的 `<pre>` 不在这里——它还在下面「展开本轮依据」里原地不动
  * （那是 C-U1，本任务不做）。
@@ -674,7 +725,7 @@ function ToolLine({
     // 「这次调用总共让作者多读到了什么」（同一轮跑两遍比差），认元素只用屏幕上
     // 读得到的字，加把手也没用。
     <div className="mt-1.5">
-      <div className="text-[12px] leading-5 text-[#75695f]">· 工具：{tool.name}</div>
+      <div className="text-[12px] leading-5 text-[#75695f]">· 工具：{toolDisplayName(tool.name)}</div>
       {summary !== null && (
         <div className="pl-3 text-[12px] leading-5 text-[#a0958a]">{summary}</div>
       )}
@@ -699,9 +750,13 @@ const NAMED_IN_TITLE = 3;
  * **折叠不是把痕迹藏掉**：标题必须还说得出 agent 干了什么，所以带的是**工具名**，
  * 不是一个光秃秃的「工具」。名字太多时截断，但会把总次数补上——「等 5 次」告诉
  * 作者还有几次没点到名，「…」不会。
+ *
+ * 名字同样过 `toolDisplayName`，而且**这一处比展开行更要紧**：这一块默认是折叠的
+ * （下面那个 `useState(false)`），所以作者不点开的话，一轮里关于工具的字他就只看得
+ * 见这一行。中文名只补在展开行上，等于这件事只对点开过的人成立。
  */
 function toolBlockTitle(tools: readonly ToolTrace[]): string {
-  const names = tools.map((tool) => tool.name);
+  const names = tools.map((tool) => toolDisplayName(tool.name));
   if (names.length <= NAMED_IN_TITLE) return `工具 · ${names.join("、")}`;
   return `工具 · ${names.slice(0, NAMED_IN_TITLE).join("、")} 等 ${names.length} 次`;
 }
@@ -745,9 +800,18 @@ function ToolBlock({
         aria-controls={blockId}
         className="flex items-center gap-1.5 text-left text-[12px] text-[#8b5716]"
       >
-        <span aria-hidden="true">{open ? "▾" : "▸"}</span>
+        <span aria-hidden="true" className={DISCLOSURE_MARK}>
+          {open ? "▾" : "▸"}
+        </span>
         <span>{toolBlockTitle(tools)}</span>
-        <span className="text-[#a0958a] underline underline-offset-2">
+        {/*
+          `whitespace-nowrap shrink-0`：这两个字被前面那条标题挤成两行是作者
+          2026-09-09 实测报的（「『展开』两个字被挤成两行」）。它和标题同在一个
+          `flex items-center gap-1.5` 里，标题一长，flex 先压这一格——不压住就
+          换行，一个词竖着排。`ThinkingBlock` 和 `ToolBlock` 是同一段结构，两处
+          一起写死，别只治作者看见的那一处。
+        */}
+        <span className="shrink-0 whitespace-nowrap text-[#a0958a] underline underline-offset-2">
           {open ? "收起" : "展开"}
         </span>
       </button>
@@ -784,6 +848,7 @@ export function RoundCard({
   lookupCardLabel,
   lookupBeatTitle,
   lookupPlanNodeDescendantCount,
+  renderProposedItem,
 }: {
   round: Round;
   /**
@@ -799,6 +864,8 @@ export function RoundCard({
   lookupCardLabel: LookupCardLabel;
   lookupBeatTitle: LookupBeatTitle;
   lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount;
+  /** 见 `CollabThreadProps.renderProposedItem`。不传 = 不画那张卡（历史那一格就不传）。 */
+  renderProposedItem?: (itemId: string) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   /*
@@ -825,7 +892,9 @@ export function RoundCard({
           aria-label={showRound ? "收起这一轮" : "展开这一轮"}
           className="ml-auto -my-1 -mr-1 px-1 py-1 text-[12px] leading-none text-[#a0958a]"
         >
-          <span aria-hidden="true">{showRound ? "▾" : "▸"}</span>
+          <span aria-hidden="true" className={DISCLOSURE_MARK}>
+            {showRound ? "▾" : "▸"}
+          </span>
         </button>
       </div>
       {/*
@@ -875,17 +944,40 @@ export function RoundCard({
                 blockId={`round-thinking-${round.id}-${index}`}
               />
             ) : block.kind === "tools" ? (
-              <ToolBlock
-                key={index}
-                tools={block.tools}
-                blockId={`round-tools-${round.id}-${index}`}
-                nowTimeId={nowTimeId}
-                lookupChapterName={lookupChapterName}
-                lookupTimePointTitle={lookupTimePointTitle}
-                lookupCardLabel={lookupCardLabel}
-                lookupBeatTitle={lookupBeatTitle}
-                lookupPlanNodeDescendantCount={lookupPlanNodeDescendantCount}
-              />
+              <Fragment key={index}>
+                <ToolBlock
+                  tools={block.tools}
+                  blockId={`round-tools-${round.id}-${index}`}
+                  nowTimeId={nowTimeId}
+                  lookupChapterName={lookupChapterName}
+                  lookupTimePointTitle={lookupTimePointTitle}
+                  lookupCardLabel={lookupCardLabel}
+                  lookupBeatTitle={lookupBeatTitle}
+                  lookupPlanNodeDescendantCount={lookupPlanNodeDescendantCount}
+                />
+                {/*
+                  作者原话（2026-09-09 实测第 12 条）：「当工具使用了 propose* 后，
+                  **直接在下方渲染卡片**显示变更清单」。所以卡片挂在**块这一层**，
+                  在 `ToolBlock` 外面——`ToolBlock` 默认是折叠的（它自己那句
+                  `useState(false)`），画进去的话作者不点开就看不见，而他要的正是
+                  不点开就看得见。
+
+                  一块里提了几次就画几张：`block.tools` 是同一段连着的工具调用，
+                  两次 `propose_*` 是两条清单条目，合成一张卡就少说了一条。
+
+                  真正画的人是创作页（`VariantAWrite`），见 `renderProposedItem` 的
+                  说明——那张卡是「变更清单」那一格的，要正文、要作者停在哪一刻、
+                  要采纳 / 放弃那一整套动作，这一格既不知道也不该知道。
+                */}
+                {renderProposedItem !== undefined &&
+                  block.tools.map((tool) =>
+                    tool.proposedItemId === null ? null : (
+                      <div key={tool.id} className="mt-2">
+                        {renderProposedItem(tool.proposedItemId)}
+                      </div>
+                    ),
+                  )}
+              </Fragment>
             ) : (
               // agent 那一侧的字过 markdown（作者：「协作对话记录中应支持渲染
               // markdown」）。字号颜色留在这一层，`Markdown` 只管粗细边框间距。
@@ -929,7 +1021,31 @@ export function RoundCard({
                   <ul className="mt-1 space-y-1.5">
                     {round.tools.map((tool) => (
                       <li key={tool.id} className="rounded-lg bg-[#f7f4ef] p-2">
-                        <div className="text-[12px] font-medium text-[#3f4844]">{tool.name}</div>
+                        {/*
+                          C1 的第三个渲染口，规矩和上面两处**不一样**：中文名打头，
+                          **英文原名跟在后面**，两个都留。
+
+                          上面折叠标题（`toolBlockTitle`）和展开行（`ToolLine`）是给
+                          人读的，那里认不出才退回英文。这一块是**凭据**——它底下那
+                          两个 `<pre>` 印的是原样的 args / result，那份 JSON 里出现的
+                          是后端的英文函数名，不会出现「读取章节」四个字。把英文整个
+                          换掉，作者就没有任何东西能把这一行和它底下那坨原文对上。
+
+                          不用 `·` 分隔：`·` 在这一族已经是「中文名 · 具体对象」的意思
+                          （作者原话那个「读取计划节点 · 南市放火」），在这里再用一次
+                          是两个含义打架。所以英文走一个淡色小字，靠字号和颜色分层，
+                          不靠标点。
+
+                          认不出的名字 `toolDisplayName` 原样退回英文，于是这一行会变成
+                          同一个词印两遍。留着——这一块要的是「原名一定在」，重复一次
+                          难看，缺一次就对不上账。
+                        */}
+                        <div className="text-[12px] font-medium text-[#3f4844]">
+                          {toolDisplayName(tool.name)}{" "}
+                          <span className="text-[11px] font-normal text-[#a0958a]">
+                            {tool.name}
+                          </span>
+                        </div>
                         <pre className="mt-0.5 whitespace-pre-wrap break-words text-[11px] leading-4 text-[#a0958a]">
                           {tool.args}
                         </pre>

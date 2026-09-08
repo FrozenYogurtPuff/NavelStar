@@ -34,6 +34,21 @@ export type ToolTrace = {
   readonly args: string;
   /** 工具返回；`null` 表示这一次还没回来。 */
   readonly result: string | null;
+  /**
+   * 这一次调用往变更清单里记下的那一条的 id；`null` = 它没往清单里记东西。
+   *
+   * 作者 2026-09-09 实测提的第 12 条：「当工具使用了 propose* 后，直接在下方渲染
+   * 卡片显示变更清单」。要渲染那张卡，先得知道**是哪一条**——而 `result` 到这里
+   * 已经是 `renderToolValue` 之后的串字，`{"item": {"id": …}}` 那层结构在那一步
+   * 就没了。所以 id 在**造段的时候**从原样的返回值上取一次，存在段上。
+   *
+   * **只取 id，别的字段一个都不看。** 嵌在工具返回里的那份 `item` 是提议那一刻的
+   * 快照——`backend/change_set.py` 的 `append_item` 里 `status` 写死是 `"pending"`
+   * ——采纳、放弃、被顶掉之后它一个字都不会变。卡片要按这个 id 去**活的**清单
+   * （`listChangeSets` / `listChangeItems`）上取，照快照画就是画一张永远停在
+   * 「待定」的卡。
+   */
+  readonly proposedItemId: string | null;
 };
 
 /**
@@ -169,6 +184,39 @@ function hiddenFromAuthor(result: unknown): boolean {
 }
 
 /**
+ * 这一次调用往变更清单里记下了哪一条。**三条造段的路共用这一条，不写三份**——
+ * 和上面 `hiddenFromAuthor` 同一个理由：少一处的症状是本次会话里卡片在，重开
+ * 作品之后同一轮的卡片没了，而那时候没有任何一处会报错。
+ *
+ * 收的是**原样的**返回值，不是 `renderToolValue` 之后那串字。**不许把那串字
+ * `JSON.parse` 回去**：那是把刚扔掉的结构再猜一遍，而且 `renderToolValue` 对
+ * `typeof value === "string"` 是原样返回的，parse 会在那一支上炸。
+ *
+ * ## 认的是返回的形状，不是工具的名字
+ *
+ * 十二个 `propose_*` 的返回都是 `{"message": "已记入清单第 N 条", "item": {…}}`
+ * ——后端那边只有三处这么返回（`agent_tools.py` 的 `propose_text_change`、
+ * `propose_description_change`、`_append_structural`），十二个工具全从这三处出去，
+ * `item` 就是 `change_set.py` 的 `append_item` 回的整条 `change_item` 行。
+ *
+ * 按形状认而不是按名字认，是为了**不在这一侧再抄一份工具名单**。抄一份短名单，
+ * 后端哪天加第十三个提议工具，这里不会红、不会报错，只是那一次调用底下再也不长
+ * 卡片了。「返回里带没带一条落库的条目」是这件事本身的证据，工具叫什么名字只是
+ * 它的一个相关物。
+ *
+ * 失败的调用轮不到这里：`hiddenFromAuthor` 已经把带 `error` 的整段挡在段流外面。
+ */
+function proposedItemIdOf(result: unknown): string | null {
+  if (typeof result !== "object" || result === null || Array.isArray(result)) return null;
+  const item = (result as { item?: unknown }).item;
+  if (typeof item !== "object" || item === null || Array.isArray(item)) return null;
+  const id = (item as { id?: unknown }).id;
+  // 空串不算 id：拿它去清单上找，找不到，屏幕上就出现一句「这一条已经不在清单上」
+  // ——而真相是这次返回压根没给 id。两件事不该长成一个样。
+  return typeof id === "string" && id !== "" ? id : null;
+}
+
+/**
  * 一条消息的片段**按原序**产成段。
  *
  * 原来这里是 `textOf` / `toolsOf` 各扫一遍 `content`——两遍各自拍平，顺序在第一
@@ -191,6 +239,7 @@ function segmentsOf(message: RoundMessage): RoundSegment[] {
           name: part.toolName,
           args: typeof part.argsText === "string" ? part.argsText : "",
           result: renderToolValue(part.result),
+          proposedItemId: proposedItemIdOf(part.result),
         },
       });
     } else if (isReasoningPart(part)) {
@@ -306,6 +355,7 @@ function storedToolTrace(value: unknown, index: number): ToolTrace | null {
     name: call.name,
     args: renderToolValue(call.args) ?? "",
     result: renderToolValue(call.result),
+    proposedItemId: proposedItemIdOf(call.result),
   };
 }
 
@@ -346,6 +396,7 @@ function storedSegment(value: unknown, index: number): RoundSegment | null {
         name: segment.name,
         args: renderToolValue(segment.args) ?? "",
         result: renderToolValue(segment.result),
+        proposedItemId: proposedItemIdOf(segment.result),
       },
     };
   }

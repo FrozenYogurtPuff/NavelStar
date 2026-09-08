@@ -141,6 +141,36 @@ describe("创作页侧边栏 · 段落次序", () => {
   });
 });
 
+describe("结构树 · 章字数跟着手上的草稿走", () => {
+  /**
+   * 作者 2026-09-09 对着 dev server 实测报的：打字的时候左栏那一章的字数不动。
+   *
+   * 原因是那一行读的是 `item.wordCount`——服务端算完存在作品树上的那个数，一次编辑
+   * 到落库之间它一直是旧的。它底下节拍那一行从来都是现算的，所以同一栏里一行活一行死。
+   *
+   * 这一条同时钉两件事，因为它们是同一个改动的两半：**数的是手上那份草稿**（打完字
+   * 当场变），**用的是节拍那一行同一把尺**（不计空白）。只钉前一半的话，把它改成
+   * 「现算但连空白一起数」照样绿，而那就又是两个口径了。
+   */
+  it("往正文里打字，左栏那一章的字数当场跟着动", () => {
+    const chapter = work.chapters.find((item) => item.title.includes("青绫纸"));
+    if (chapter === undefined) throw new Error("样例书里没有第三章");
+
+    openWrite();
+    // 打字之前就已经是「不含空白的字数」，不是服务端那个 `text.length`。
+    expect(chapterWordCount("青绫纸")).toBe(
+      chapter.text.replace(/\s/g, "").length,
+    );
+
+    const editor = screen.getByRole("textbox", { name: "章节正文" });
+    const typed = `${chapter.text}\n\n落款那一行还没写。`;
+    editor.textContent = typed;
+    fireEvent.input(editor);
+
+    expect(chapterWordCount("青绫纸")).toBe(typed.replace(/\s/g, "").length);
+  });
+});
+
 describe("current story time badge", () => {
   it("names the time for the chapter the author is in", () => {
     openWrite();
@@ -349,6 +379,27 @@ function goToChapter(shortTitle: string) {
 }
 
 /**
+ * 结构树里某一章那一行上报的字数。
+ *
+ * 取的是那一行**最后一格**：抬头依次是记号、编号、章名（连着纲目预览），字数排在
+ * 最后。不按 class 取——class 是样式，改配色就红；也不按「一串数字」取——编号那一格
+ * 在没有「第 N 章」前缀的章上也会是数字，两格会撞。
+ */
+function chapterWordCount(shortTitle: string): number {
+  const structure = screen.getAllByRole("complementary")[0];
+  const row = within(structure).getByText(shortTitle).closest("button");
+  if (row === null) throw new Error(`章名「${shortTitle}」不在一颗按钮里`);
+  const cell = row.lastElementChild;
+  if (cell === null) throw new Error(`章「${shortTitle}」那一行是空的`);
+  const shown = cell.textContent ?? "";
+  if (shown === "—") return 0;
+  const count = Number(shown);
+  if (!Number.isInteger(count))
+    throw new Error(`章「${shortTitle}」行末那一格不是个数：「${shown}」`);
+  return count;
+}
+
+/**
  * 顶栏那三颗页签。按**作者看得见的那个词**认，不按 session 上的 `surface`。
  *
  * 限定在顶栏里：侧边栏和各页面里同名的按钮不止一颗（世界观页自己就有一颗
@@ -362,10 +413,53 @@ function goToSurface(label: "创作" | "故事计划" | "世界观") {
   );
 }
 
-function preview(): string {
-  if (screen.queryByLabelText("实际送出内容") === null)
-    fireEvent.click(screen.getByRole("button", { name: "预览实际上下文清单" }));
-  return screen.getByLabelText("实际送出内容").textContent ?? "";
+/**
+ * 这一屏此刻会送出去的那份清单原文。
+ *
+ * 原来这里读的是「预览实际上下文清单」那颗按钮摊开的 `<pre aria-label="实际送出
+ * 内容">`。作者 2026-09-09 实测之后点名把那颗按钮删了，那扇窗户就没有了。
+ *
+ * **问的问题一个字没变，观察点挪到了它一直在替身的那件事上**：真的出到线上的那一次
+ * `POST /agent/chat`，请求体里的 `forwardedProps.contextText`。这比原来那扇窗户还硬
+ * 一点——预览是面板照着 `list` 再渲染一遍，请求体是 agent **真的收到的字**；面板预
+ * 览得对、送出去的却是另一份，原来那个写法看不出来，这个写法当场红。
+ * （同一个断言口径在 `agent/margin-panel.test.tsx` 里有先例。）
+ *
+ * 每叫一次就真发一句话，取**最后**那一次——「改之前 / 改之后各看一眼」的那几条
+ * 因此照旧写得出来。
+ */
+async function sentContextText(calls: ChangeCall[]): Promise<string> {
+  await waitFor(() =>
+    expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument(),
+  );
+  fireEvent.change(screen.getByLabelText("对这一章说点什么"), {
+    target: { value: "这一章还缺什么？" },
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  const chat = calls.filter(
+    (call) => call.url.includes("/agent/chat") && call.body !== null,
+  );
+  const last = chat.at(-1);
+  if (last === undefined) throw new Error("一次带请求体的 /agent/chat 都没发出去");
+  const forwarded = (last.body as { forwardedProps?: { contextText?: unknown } })
+    .forwardedProps;
+  if (typeof forwarded?.contextText !== "string")
+    throw new Error("这次请求体里没有 forwardedProps.contextText");
+  return forwarded.contextText;
+}
+
+/**
+ * 上面那条要的两样：一份接管了 fetch 的桩（`test-setup.ts` 的默认桩一遇到 GET 就
+ * 抛，而协作那一格开口就是 GET），外加它记下来的调用表。清单本身留空——这几条问的
+ * 是上下文清单，不是变更清单。
+ */
+function openWriteWithAgent(): ChangeCall[] {
+  const calls = stubChangeList([]);
+  openWrite();
+  return calls;
 }
 
 /** Titles of the rows in one section, in the order the panel lists them. */
@@ -448,9 +542,11 @@ describe("上下文清单 · 自动带出", () => {
   /**
    * 这一条以前问的是「那两行摆出来了没有，是不是标成不可用」——纲目还没有落地的
    * 时候，它们是一行灰的、勾不动的、后面缀着「—— 尚未支持 ——」的占位。落地之后
-   * 问的还是同一件事（那两行在不在清单里、作者能不能用），只是答案从「摆着但按不
-   * 动」变成「摆着且能勾」，所以三处断言跟着换到新形态上：占位那句没有了，勾选框
-   * 不再 disabled，「＋ 添加大纲」也不再 disabled。
+   * 问的还是同一件事（那两行在不在清单里、作者能不能用），只是答案换了形态：占位
+   * 那句没有了，「＋ 添加大纲」不再 disabled。
+   *
+   * **写了纲目的那一行和没写的那一行答案不一样**，所以两行都要在场。写了的（卷一）
+   * 勾得动、而且默认就勾上；没写的（第三章）摆在清单里、角标写「还没写」，但勾不动。
    *
    * 角标读的是 fixture 自己那段字的长度，不是抄一个数字进来：`buildOutlineEntry`
    * 用 `outline.length` 算角标，写死数字只会在改 fixture 那天变成一条要人回来对
@@ -469,8 +565,19 @@ describe("上下文清单 · 自动带出", () => {
 
     const chapter = row("章纲 · 第三章 青绫纸");
     expect(within(chapter).getByText("还没写")).toBeInTheDocument();
-    // 空的纲目仍然勾得动，只是默认不占预算。
-    expect(within(chapter).getByRole("checkbox")).not.toBeDisabled();
+    // 空的纲目**勾不动**。作者 2026-09-09 实测第 17 条的原话：「正在参考中的卷纲章纲
+    // 等如果没写，disabled 状态不能被取消。现在没写点击就能直接 enabled。」——勾上一
+    // 段空字送给模型，等于告诉它「这一章的纲目就是空的」，那是句假话；而屏幕上那一行
+    // 又确实该在，作者要看见「这里还没写」。所以是摆着、写明还没写、按不动，三件事一
+    // 起成立。
+    //
+    // 这一行以前写的是 `not.toBeDisabled()`，注释是「空的纲目仍然勾得动，只是默认不
+    // 占预算」。那是旧行为，不是这条测试问错了问题——`contextList.ts` 的
+    // `buildOutlineEntry` 现在算的是 `available: body.length > 0`。判据翻面，问的还是
+    // 同一件事。
+    expect(within(chapter).getByRole("checkbox")).toBeDisabled();
+    // 勾不动之外还要没勾上：`included` 同样跟着 `body.length > 0`。一个勾着却按不动
+    // 的框，是把空纲目锁在了清单里，比勾得动更糟。
     expect(within(chapter).getByRole("checkbox")).not.toBeChecked();
 
     expect(
@@ -537,14 +644,14 @@ describe("上下文清单 · 手动添加", () => {
     expect(within(row("程录事")).getByLabelText("手动添加")).toBeInTheDocument();
   });
 
-  it("takes a hand-added card at a moment it was never active at", () => {
-    openWrite();
+  it("takes a hand-added card at a moment it was never active at", async () => {
+    const calls = openWriteWithAgent();
     goToChapter("入司");
     const moments = addCard("程录事");
     fireEvent.click(within(moments).getByRole("button", { name: "确定" }));
 
     // 此刻尚未出场的卡不与既成事实混排，送出时自带一句说明这一点的抬头。
-    expect(preview()).toContain("【以下尚未在正文中发生");
+    expect(await sentContextText(calls)).toContain("【以下尚未在正文中发生");
   });
 
   it("removes a hand-added entry with ✕", () => {
@@ -557,10 +664,10 @@ describe("上下文清单 · 手动添加", () => {
     expect(screen.queryByRole("group", { name: "程录事" })).not.toBeInTheDocument();
   });
 
-  it("adds a chapter through the shared chapter picker", () => {
+  it("adds a chapter through the shared chapter picker", async () => {
     // 第一章 has to be outside the budget for there to be anything to add back.
     budget.words = 310;
-    openWrite();
+    const calls = openWriteWithAgent();
     goToChapter("认纸");
     expect(titlesIn("关联正文")).not.toContain("第一章 入司");
 
@@ -569,7 +676,7 @@ describe("上下文清单 · 手动添加", () => {
     fireEvent.click(within(picker).getByRole("button", { name: "选择 第一章 入司" }));
 
     expect(titlesIn("关联正文").at(-1)).toBe("第一章 入司");
-    expect(preview()).toContain("沈砚入司的那个晚上没有月亮。");
+    expect(await sentContextText(calls)).toContain("沈砚入司的那个晚上没有月亮。");
   });
 
   it("adds a plan node and a 资料 by hand", () => {
@@ -589,14 +696,14 @@ describe("上下文清单 · 手动添加", () => {
     expect(titlesIn("关联资料").at(-1)).toBe("唐代巡夜职掌摘录");
   });
 
-  it("carries the author's own line into the sent text", () => {
-    openWrite();
+  it("carries the author's own line into the sent text", async () => {
+    const calls = openWriteWithAgent();
     fireEvent.click(screen.getByRole("button", { name: "为 北衙 添加说明文本" }));
     fireEvent.change(screen.getByLabelText("北衙 的说明"), {
       target: { value: "只提一句界限，不要展开。" },
     });
 
-    expect(preview()).toContain("作者说明：只提一句界限，不要展开。");
+    expect(await sentContextText(calls)).toContain("作者说明：只提一句界限，不要展开。");
   });
 });
 
@@ -898,14 +1005,14 @@ describe("上下文清单 · 稀疏覆盖", () => {
     ).toBeInTheDocument();
   });
 
-  it("keeps a tick the same way", () => {
-    openWrite();
+  it("keeps a tick the same way", async () => {
+    const calls = openWriteWithAgent();
     fireEvent.click(screen.getByLabelText("选中 北衙"));
     expect(screen.getByLabelText("选中 北衙")).not.toBeChecked();
 
     goToChapter("入司");
     expect(screen.getByLabelText("选中 北衙")).not.toBeChecked();
-    expect(preview()).not.toContain("文官档案所在");
+    expect(await sentContextText(calls)).not.toContain("文官档案所在");
   });
 
   it("puts one entry's version back with ⟲", () => {
@@ -951,9 +1058,9 @@ describe("上下文清单 · 稀疏覆盖", () => {
 });
 
 describe("上下文清单 · 送出", () => {
-  it("sends the sections in the order the panel lists them", () => {
-    openWrite();
-    const text = preview();
+  it("sends the sections in the order the panel lists them", async () => {
+    const calls = openWriteWithAgent();
+    const text = await sentContextText(calls);
     const order = [
       "【正在写的位置】",
       "【这一段的安排",
@@ -966,9 +1073,9 @@ describe("上下文清单 · 送出", () => {
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
-  it("sends the cards in the order the panel lists them", () => {
-    openWrite();
-    const text = preview();
+  it("sends the cards in the order the panel lists them", async () => {
+    const calls = openWriteWithAgent();
+    const text = await sentContextText(calls);
     // 卡名也会出现在别的卡的描述里（沈砚那一版就提到青绫纸），所以按行首对齐。
     // 行首现在是这张卡的域内 id，先把 `<id> · ` 削掉再对齐——问的还是同一个顺序。
     const block = text.slice(text.indexOf("【设定与关系】"));
@@ -987,10 +1094,10 @@ describe("上下文清单 · 送出", () => {
     expect([...sent].sort((a, b) => a - b)).toEqual(sent);
   });
 
-  it("names no time point on a single-version card, and both on a pair", () => {
-    openWrite();
+  it("names no time point on a single-version card, and both on a pair", async () => {
+    const calls = openWriteWithAgent();
     goToChapter("认纸");
-    const text = preview();
+    const text = await sentContextText(calls);
 
     expect(text).toContain("沈砚 —— 巡夜司夜官。已认出青绫纸来自北衙内库");
     expect(text).toContain("先前（青绫抵司）—— ");
@@ -998,12 +1105,12 @@ describe("上下文清单 · 送出", () => {
     expect(text).not.toContain("（截至：");
   });
 
-  it("leaves out anything unticked", () => {
-    openWrite();
-    expect(preview()).toContain("南衙下属，掌夜巡与火盗");
+  it("leaves out anything unticked", async () => {
+    const calls = openWriteWithAgent();
+    expect(await sentContextText(calls)).toContain("南衙下属，掌夜巡与火盗");
 
     fireEvent.click(screen.getByLabelText("选中 巡夜司"));
-    expect(preview()).not.toContain("南衙下属，掌夜巡与火盗");
+    expect(await sentContextText(calls)).not.toContain("南衙下属，掌夜巡与火盗");
   });
 
   /**
@@ -1015,9 +1122,9 @@ describe("上下文清单 · 送出", () => {
    * 「勾不勾都一样」也换成了「跟着勾选走」：这一行现在是作者能开能关的，关掉之后
    * 送出去的字里就不该再有它。
    */
-  it("sends 卷纲 in the 安排 block, never inside 正文, and drops it when unticked", () => {
-    openWrite();
-    const text = preview();
+  it("sends 卷纲 in the 安排 block, never inside 正文, and drops it when unticked", async () => {
+    const calls = openWriteWithAgent();
+    const text = await sentContextText(calls);
     const body = work.volumes[0].outline.split("\n")[0];
 
     expect(text).toContain("卷纲 · 卷一 · 青绫");
@@ -1027,7 +1134,7 @@ describe("上下文清单 · 送出", () => {
     expect(text.indexOf(body)).toBeLessThan(text.indexOf("【正文】"));
 
     fireEvent.click(screen.getByLabelText("选中 卷纲 · 卷一 · 青绫"));
-    expect(preview()).not.toContain(body);
+    expect(await sentContextText(calls)).not.toContain(body);
   });
 });
 
@@ -1610,6 +1717,78 @@ describe("变更清单接进 MarginPanel", () => {
     // 「纸背还有一道暗记」只在这一条提议的 payload 里，别处一个字都没有。
     await waitFor(() => expect(document.body.textContent ?? "").toContain("纸背还有一道暗记"));
     expect(screen.queryByText("这根脉络上还没有提议。")).toBeNull();
+  });
+
+  /**
+   * 作者实测第 12 条的**接线**：「当工具使用了 propose* 后，直接在下方渲染卡片显示
+   * 变更清单」。
+   *
+   * **这一条只能写在这一层。** `CollabThread.test.tsx` 喂的是一个只印 id 的替身，
+   * 它证明「这次调用记下的 id 递出来了」；`ChangeListPanel.test.tsx` 喂的是
+   * `onlyItemId` 这个 prop，它证明「给了 id 我会只画那一条」。两格都绿，而
+   * `renderProposedItem={...}` 那一行被删掉的话，屏幕上只是**没有卡片**——没有任何
+   * 东西会红。两格真的接上，只有这里问得出来。
+   *
+   * 顺带把判据 C2-1 走完整一条链：活的清单上这一条是 `adopted`，而工具返回里嵌的
+   * 那份快照写着 `pending`（后端 `change_set.py` 的 `append_item` 写死的）。卡上必须
+   * 是「已采纳」。照快照画的卡在这条链上看着一切正常——它只是永远停在待定。
+   *
+   * **先把「变更清单」那一格收起来**（收起是卸掉，裁决 Q3）：不收的话侧栏那一格
+   * 自己也会画出「已采纳」，这条断言就分不清字是从哪儿来的了。
+   */
+  it("propose_* 之后，那一次调用下面直接长出这一条的卡片", async () => {
+    const adopted = changeItem({
+      id: "i-card",
+      status: "adopted",
+      rationale: "浆色对不上，纸背还有一道暗记",
+    });
+    stubChangeList([adopted], undefined, {
+      chatEvents: (threadId) => [
+        { type: "RUN_STARTED", threadId, runId: "r1" },
+        { type: "TOOL_CALL_START", toolCallId: "tc1", toolCallName: "propose_text_change" },
+        {
+          type: "TOOL_CALL_ARGS",
+          toolCallId: "tc1",
+          delta: '{"chapter_id":"c3","anchor":"浆色也对不上"}',
+        },
+        { type: "TOOL_CALL_END", toolCallId: "tc1" },
+        {
+          type: "TOOL_CALL_RESULT",
+          messageId: "tm1",
+          toolCallId: "tc1",
+          // 后端 `agent_tools.py` 那三处返回的形状：`{message, item}`，`item` 是
+          // `append_item` 回的整条——**`status` 在这里永远是 `pending`**。
+          content: JSON.stringify({
+            message: "已记入清单第 1 条",
+            item: { id: "i-card", setId: "s1", position: 0, status: "pending" },
+          }),
+        },
+        { type: "TEXT_MESSAGE_START", messageId: "m1", role: "assistant" },
+        { type: "TEXT_MESSAGE_CONTENT", messageId: "m1", delta: "提了一条。" },
+        { type: "TEXT_MESSAGE_END", messageId: "m1" },
+        { type: "RUN_FINISHED", threadId, runId: "r1" },
+      ],
+    });
+    openWrite();
+
+    // 侧栏那一格收起来，屏幕上就只剩协作这一头会说这几个字。
+    fireEvent.click(await screen.findByRole("button", { name: /^变更清单/ }));
+    await waitFor(() =>
+      expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument(),
+    );
+    expect(document.body.textContent ?? "").not.toContain("纸背还有一道暗记");
+
+    fireEvent.change(screen.getByLabelText("对这一章说点什么"), {
+      target: { value: "这一段的浆色再想想。" },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "发送" }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    // 作者**一下都没点**——工具块默认是折叠的，卡片挂在它外面，所以不点也看得见。
+    await waitFor(() => expect(document.body.textContent ?? "").toContain("纸背还有一道暗记"));
+    expect(screen.getByText("已采纳")).toBeInTheDocument();
   });
 
   /**
@@ -2469,15 +2648,17 @@ describe("上下文清单 · 计划行上的「第 N / M 处」", () => {
     expect(within(solo).queryByText(/处/)).toBeNull();
   });
 
-  it("序号不进发给模型的那一份", () => {
+  it("序号不进发给模型的那一份", async () => {
+    const calls = stubChangeList([]);
     openWith(threePlaces);
 
     // 屏幕上有，送出的清单里没有：这个序号是给作者看的，不是给模型的。
     expect(
       within(row("主线 · 1 反复出现的一手")).getByText("第 2 / 3 处"),
     ).toBeInTheDocument();
-    expect(preview()).toContain("反复出现的一手");
-    expect(preview()).not.toContain("第 2 / 3 处");
+    const text = await sentContextText(calls);
+    expect(text).toContain("反复出现的一手");
+    expect(text).not.toContain("第 2 / 3 处");
   });
 
   it("序号不进跳回计划页那颗按钮的名字", () => {

@@ -373,7 +373,14 @@ describe("一轮对话", () => {
     // 正则同时命中两处，`getByText` 直接报「找到多个」。钉的还是同一件事——展开
     // 后看得到本轮清单**原文**——只是说清楚要的是清单里那一项，不是摘要句。
     expect(screen.getByText(/【正在参考】.*设定卡 · 沈砚/)).toBeInTheDocument();
+    // C1 的第三个渲染口和上面两处规矩不同：**中文名在前，英文原名跟在后面，两个都在**。
+    // 这一块是凭据——它底下那两个 `<pre>` 印的是原样 args / result，里面出现的词就是
+    // `read_setting_card`。只留中文，作者没法把这一行和底下那坨原文对上；只留英文，
+    // 就是作者实测第 11 条要改掉的那件事。所以连顺序一起钉住。
     expect(screen.getByText("read_setting_card")).toBeInTheDocument();
+    expect(
+      screen.getByText("read_setting_card").parentElement?.textContent?.trim(),
+    ).toBe("读取设定卡 read_setting_card");
     // 两处：回答里一处，工具返回里一处。工具返回没画出来的话这里是 1。
     expect(screen.getAllByText(/少年剑客/)).toHaveLength(2);
   });
@@ -600,7 +607,12 @@ describe("回合卡按发生顺序摊开这一轮", () => {
     return hit[0];
   }
 
-  /** 一块工具，按标题上点名的**工具名**认出来。 */
+  /**
+   * 一块工具，按标题上点名的**工具名**认出来。
+   *
+   * 传进来的是屏幕上那个名字，也就是**中文名**（`toolNames.ts`）——认元素只认作者
+   * 读得到的字。表里没有的工具在屏幕上仍是原样英文名，那时这里传英文名。
+   */
   function toolBlock(...names: readonly string[]): HTMLElement {
     return screen.getByRole("button", { name: new RegExp(`^工具 · ${names.join("、")}`) });
   }
@@ -760,11 +772,11 @@ describe("回合卡按发生顺序摊开这一轮", () => {
     // 折叠着也说得出 agent 去干了什么。只写一个「工具」就等于藏掉了。
     await runOneRound([...readChapterEvents(), ...answerEvents()]);
 
-    expect(screen.getByText("工具 · read_chapter")).toBeInTheDocument();
-    expect(screen.queryByText("· 工具：read_chapter")).not.toBeInTheDocument();
+    expect(screen.getByText("工具 · 读取章节")).toBeInTheDocument();
+    expect(screen.queryByText("· 工具：读取章节")).not.toBeInTheDocument();
     expect(screen.queryByText("读取 第三章 · 雨夜 第 6–105 段")).not.toBeInTheDocument();
 
-    fireEvent.click(toolBlock("read_chapter"));
+    fireEvent.click(toolBlock("读取章节"));
     expect(screen.getByText("读取 第三章 · 雨夜 第 6–105 段")).toBeInTheDocument();
   });
 
@@ -777,16 +789,16 @@ describe("回合卡按发生顺序摊开这一轮", () => {
       ...answerEvents(),
       ...readTimelineEvents(),
     ]);
-    await waitFor(() => expect(screen.getByText("工具 · read_timeline")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("工具 · 读取时刻")).toBeInTheDocument());
 
     // 前两次并成一块（一个标题点了两个名），第三次自己一块。
-    expect(screen.getByText("工具 · read_chapter、search_text")).toBeInTheDocument();
-    expect(screen.queryByText("工具 · read_chapter")).not.toBeInTheDocument();
+    expect(screen.getByText("工具 · 读取章节、搜索正文")).toBeInTheDocument();
+    expect(screen.queryByText("工具 · 读取章节")).not.toBeInTheDocument();
     expect(
       domOrder([
-        ["并起来的那两次", toolBlock("read_chapter", "search_text")],
+        ["并起来的那两次", toolBlock("读取章节", "搜索正文")],
         ["正文", screen.getByText("我看了第三章……")],
-        ["隔着正文的那一次", toolBlock("read_timeline")],
+        ["隔着正文的那一次", toolBlock("读取时刻")],
       ]),
     ).toEqual(["并起来的那两次", "正文", "隔着正文的那一次"]);
   });
@@ -797,7 +809,7 @@ describe("回合卡按发生顺序摊开这一轮", () => {
     await runOneRound([...readChapterEvents(), ...answerEvents()]);
     await openToolBlocks();
 
-    expect(screen.getByText("· 工具：read_chapter")).toBeInTheDocument();
+    expect(screen.getByText("· 工具：读取章节")).toBeInTheDocument();
     expect(screen.getByText("读取 第三章 · 雨夜 第 6–105 段")).toBeInTheDocument();
     // 「本轮依据」收起时正文里没有原始参数。那份 `<pre>` 原地不动（C-U1 不做）。
     expect(screen.queryByText(/paragraph_start/)).not.toBeInTheDocument();
@@ -812,7 +824,7 @@ describe("回合卡按发生顺序摊开这一轮", () => {
     await runOneRound([...readTimelineEvents(), ...answerEvents()]);
     await openToolBlocks();
 
-    expect(screen.getByText("· 工具：read_timeline")).toBeInTheDocument();
+    expect(screen.getByText("· 工具：读取时刻")).toBeInTheDocument();
     expect(screen.getByText("读取时刻 · 青绫抵司")).toBeInTheDocument();
     expect(screen.queryByText(/读取时刻 · t3/)).not.toBeInTheDocument();
     // 收起时正文里没有原始参数。
@@ -828,7 +840,7 @@ describe("回合卡按发生顺序摊开这一轮", () => {
     await runOneRound([...readTimelineNowEvents(), ...answerEvents()]);
     await openToolBlocks();
 
-    expect(screen.getByText("· 工具：read_timeline")).toBeInTheDocument();
+    expect(screen.getByText("· 工具：读取时刻")).toBeInTheDocument();
     expect(screen.getByText("读取时刻 · 青绫抵司")).toBeInTheDocument();
     expect(screen.queryByText(/读取时刻 · now/)).not.toBeInTheDocument();
     // 落回「初始」也是错的、而且是**看着最正常**的那一种错：接线断了就长这样。
@@ -856,11 +868,45 @@ describe("回合卡按发生顺序摊开这一轮", () => {
     // 直接说得出坏在哪：那一笔提议根本没提成，而面板替它补了一句「在「初始」」——
     // **它没提议过这件事。**
     expect(screen.queryByText(/在「初始」/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/propose_description_change/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/提议改描述/)).not.toBeInTheDocument();
+  });
+
+  /**
+   * 作者 2026-09-09 实测原话：「前端显示工具调用时应渲染对应工具中文名，并且更人性化
+   * 显示：如 调用工具 读取计划任务  读取计划节点 · 南市放火」。他看见的是
+   * `read_plan_node` 这种后端函数名——那是给模型看的接口名。
+   *
+   * **两个渲染口各断一条，喂的是同一次调用。** 折叠标题（`toolBlockTitle`）和展开行
+   * （`ToolLine`）是两处各自拼字的地方，只改一处的话另一处照旧是英文；而**折叠是默认
+   * 态**，所以只改展开行的那种漏法，恰好漏的是作者不点开就看得见的那一行。
+   *
+   * 名字齐不齐（二十个工具一个不落）由 `toolNames.test.ts` 拿合同去数，这一条只管
+   * 「屏幕上这两处确实换过字了」。
+   */
+  it("工具名两处都写中文：折叠标题一处，展开行一处", async () => {
+    const { fireEvent } = await import("@testing-library/react");
+    await runOneRound([...readChapterEvents(), ...answerEvents()]);
+
+    // 一、折叠着的时候（默认态）标题上是中文。
+    expect(screen.getByText("工具 · 读取章节")).toBeInTheDocument();
+
+    fireEvent.click(toolBlock("读取章节"));
+
+    // 二、展开之后那一行也是中文。
+    expect(screen.getByText("· 工具：读取章节")).toBeInTheDocument();
+    // 摘要句照旧出得来——中文名是**另外查的一张表**，`toolSummary` 认的仍是原始
+    // 英文名。把中文名喂给它，这二十条摘要句会一起变成 `null`，而屏幕上只是安静地
+    // 少半行，两处名字看着都对。
+    expect(screen.getByText("读取 第三章 · 雨夜 第 6–105 段")).toBeInTheDocument();
+
+    // 三、英文名一个字都不在屏幕上。少了这一条，「中文名加在英文名旁边」也能过前两条。
+    expect(screen.queryByText(/read_chapter/)).not.toBeInTheDocument();
   });
 
   it("未登记的工具只显示名字，不编一句后半句", async () => {
-    // 编一句通用话比留空更糟——它看起来像知道。
+    // 编一句通用话比留空更糟——它看起来像知道。**中文名那张表同一条规矩**：表里
+    // 没有的工具原样退回英文名，不编一个像模像样的中文名。下面那句差里两处名字
+    // （标题一处、展开行一处）都是原样英文，钉的就是这条退路两个渲染口都走得通。
     //
     // 钉法是**同一轮跑两遍**：一遍中间什么都不发生，一遍中间是那次未登记的调用；
     // 两次屏幕上的文字之**差**必须恰好是一句 `· 工具：some_new_tool`。断的是
@@ -918,15 +964,15 @@ describe("回合卡按发生顺序摊开这一轮", () => {
     ]);
     // `runOneRound` 等到的是中间那句正文，它后面还有两段没落地。
     // 两次工具调用被中间那句正文隔开，所以是**两块**，各自的标题上点着自己的名字。
-    await waitFor(() => expect(screen.getByText("工具 · search_text")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("工具 · 搜索正文")).toBeInTheDocument());
 
     expect(
       domOrder([
         ["正文一", screen.getByText("我先翻一下第三章。")],
         ["思考一", thinkingBlock(2)],
-        ["工具一", screen.getByText("工具 · read_chapter")],
+        ["工具一", screen.getByText("工具 · 读取章节")],
         ["正文二", screen.getByText("我看了第三章……")],
-        ["工具二", screen.getByText("工具 · search_text")],
+        ["工具二", screen.getByText("工具 · 搜索正文")],
         ["思考二", thinkingBlock(1)],
       ]),
     ).toEqual(["正文一", "思考一", "工具一", "正文二", "工具二", "思考二"]);
@@ -1191,5 +1237,194 @@ describe("重开之后", () => {
     stubBackend({ stored: () => json(404, { detail: "Not Found" }) });
     renderThread();
     await waitFor(() => expect(screen.getByText(/这条脉络还没有说过话/)).toBeInTheDocument());
+  });
+});
+
+/**
+ * 作者实测第 12 条：「当工具使用了 propose* 后，直接在下方渲染卡片显示变更清单」。
+ *
+ * 这一格问的是**这一头**：一次提议调用之后，那张卡有没有被叫出来、叫的是哪一条。
+ * 卡片长什么样不在这里问——它是「变更清单」那一格的 `Item`，由创作页把两格接上
+ * （`VariantAWrite` 的 `renderProposedItem`），说的话在 `ChangeListPanel.test.tsx`。
+ *
+ * 替身故意只印 id：这一格**该**知道的就只有一个 id。替身要是自己会画状态，
+ * 「卡片是不是照着工具返回里那份快照画的」这个真正的错法就被替身盖住了。
+ */
+describe("提议之后，下面那张卡", () => {
+  const CARD = (itemId: string) => <p>清单卡 · {itemId}</p>;
+
+  /** 一次成功的 `propose_text_change`：后端回 `{message, item}`，`item` 是整条。 */
+  const PROPOSED = JSON.stringify({
+    message: "已记入清单第 1 条",
+    item: {
+      id: "item-9",
+      setId: "set-1",
+      position: 0,
+      kind: "text.replace",
+      target: { chapter_id: "c3", anchor: "雨停了" },
+      payload: { text: "雨没有停" },
+      rationale: "上一段刚说雨大",
+      base: { text: "雨停了" },
+      // 嵌在返回里的这一份**永远**是 `pending`（后端 `change_set.py` 的
+      // `append_item` 写死的）。卡片照它画就会永远停在「待定」，所以这一层只准
+      // 把 id 递上去——下面那条 `Object.keys` 的守卫在 `rounds.test.ts`。
+      status: "pending",
+    },
+  });
+
+  function proposalEvents(
+    toolCallId: string,
+    messageId: string,
+    content: string,
+  ): Record<string, unknown>[] {
+    return [
+      { type: "TOOL_CALL_START", toolCallId, toolCallName: "propose_text_change" },
+      {
+        type: "TOOL_CALL_ARGS",
+        toolCallId,
+        delta: '{"chapter_id":"c3","anchor":"雨停了","text":"雨没有停"}',
+      },
+      { type: "TOOL_CALL_END", toolCallId },
+      { type: "TOOL_CALL_RESULT", messageId, toolCallId, content },
+    ];
+  }
+
+  /**
+   * 判据 C2-1（这一头）· 活路径：这一轮刚提的那一笔，卡片当场在。
+   *
+   * **不点任何东西**就要看得见。`ToolBlock` 默认折叠（它自己那句 `useState(false)`），
+   * 卡片要是画在它里边，作者不点开就一张也看不到——而作者要的正是「直接在下方」。
+   */
+  it("刚提的这一笔，不点任何东西就看得见那张卡", async () => {
+    stubBackend({ chat: roundStream([...proposalEvents("tc9", "tm9", PROPOSED), ...answerEvents()]) });
+    renderThread({ renderProposedItem: CARD });
+    await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
+    await send("把这一段改一改");
+
+    await waitFor(() => expect(screen.getByText(/清单卡 · item-9/)).toBeInTheDocument());
+    // 折叠着的那一行照旧只有工具名——卡片是**另加**的一块，不是把折叠拆开。
+    expect(screen.getByText("工具 · 提议改正文")).toBeInTheDocument();
+  });
+
+  /**
+   * 判据 C2-2 · 读回来的那条路（`toolCalls` 兜出来的段流）：卡片同样在。
+   *
+   * 这一条是 `MUT_C2` 的靶子。少了 `storedToolTrace` 那一处，症状是**本次会话里
+   * 卡片在、重开作品之后同一轮的卡片没了**——而屏幕上不会有任何报错。
+   */
+  it("重开作品之后，同一轮的卡片还在（toolCalls 兜出来的那条路）", async () => {
+    stubBackend({
+      stored: () =>
+        json(200, {
+          rounds: [
+            {
+              id: "r-old",
+              userMessage: "上一次问的",
+              contextText: "上一次的清单",
+              toolCalls: [
+                {
+                  name: "propose_text_change",
+                  args: { chapter_id: "c3" },
+                  result: JSON.parse(PROPOSED),
+                },
+              ],
+              assistantText: "上一次的回答",
+            },
+          ],
+        }),
+    });
+    renderThread({ renderProposedItem: CARD });
+
+    await waitFor(() => expect(screen.getByText("上一次问的")).toBeInTheDocument());
+    expect(screen.getByText(/清单卡 · item-9/)).toBeInTheDocument();
+  });
+
+  /** 判据 C2-2 · 另一条读回来的路：后端已经给了 `segments` 的那一份。 */
+  it("重开作品之后，同一轮的卡片还在（后端给了 segments 的那条路）", async () => {
+    stubBackend({
+      stored: () =>
+        json(200, {
+          rounds: [
+            {
+              id: "r-old",
+              userMessage: "上一次问的",
+              contextText: "上一次的清单",
+              segments: [
+                {
+                  kind: "tool",
+                  name: "propose_text_change",
+                  args: { chapter_id: "c3" },
+                  result: JSON.parse(PROPOSED),
+                },
+                { kind: "text", text: "上一次的回答" },
+              ],
+            },
+          ],
+        }),
+    });
+    renderThread({ renderProposedItem: CARD });
+
+    await waitFor(() => expect(screen.getByText("上一次问的")).toBeInTheDocument());
+    expect(screen.getByText(/清单卡 · item-9/)).toBeInTheDocument();
+  });
+
+  /**
+   * 没往清单里记东西的调用**不许**长出一张卡。
+   *
+   * 钉法照「被后端退回的那次调用」那条：同一轮跑两遍比差。要是判成了「凡是工具
+   * 调用都画一张」，读一次设定卡也会在下面挂张卡——那张卡指的是一条根本不存在的
+   * 条目，面板只会说「这一条已经不在清单上了」，而作者压根没提过任何东西。
+   */
+  it("读一次东西不会长出卡片", async () => {
+    stubBackend({ chat: roundStream([...readChapterEvents(), ...answerEvents()]) });
+    renderThread({ renderProposedItem: CARD });
+    await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
+    await send("看看第三章");
+
+    await waitFor(() => expect(screen.getByText("我看了第三章……")).toBeInTheDocument());
+    expect(screen.queryByText(/清单卡/)).not.toBeInTheDocument();
+  });
+
+  /**
+   * 一块里提了两笔就画两张。
+   *
+   * `block.tools` 是同一段连着的工具调用；合成一张卡等于把第二条提议吞掉，而屏幕上
+   * 看不出少了什么——第一张卡看着完全正常。
+   */
+  it("一轮里提了两笔，两张卡各说各的", async () => {
+    const second = JSON.stringify({
+      message: "已记入清单第 2 条",
+      item: { id: "item-10", status: "pending" },
+    });
+    stubBackend({
+      chat: roundStream([
+        ...proposalEvents("tc9", "tm9", PROPOSED),
+        ...proposalEvents("tc10", "tm10", second),
+        ...answerEvents(),
+      ]),
+    });
+    renderThread({ renderProposedItem: CARD });
+    await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
+    await send("再提一笔");
+
+    await waitFor(() => expect(screen.getByText(/清单卡 · item-9/)).toBeInTheDocument());
+    expect(screen.getByText(/清单卡 · item-10/)).toBeInTheDocument();
+  });
+
+  /**
+   * 不给这个回调也得照常画完整一轮 —— 历史那一格（`CollabHistory`）就是不给的。
+   *
+   * 那一格根本没有「采纳 / 放弃」可言（它读的是别的作品包里存下来的记录），
+   * 硬把卡挂上去等于给一颗按不动的按钮。
+   */
+  it("不给回调时这一轮照常画完，只是没有卡", async () => {
+    stubBackend({ chat: roundStream([...proposalEvents("tc9", "tm9", PROPOSED), ...answerEvents()]) });
+    renderThread();
+    await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
+    await send("把这一段改一改");
+
+    await waitFor(() => expect(screen.getByText("我看了第三章……")).toBeInTheDocument());
+    expect(screen.getByText("工具 · 提议改正文")).toBeInTheDocument();
+    expect(screen.queryByText(/清单卡/)).not.toBeInTheDocument();
   });
 });

@@ -134,6 +134,28 @@ export type ChangeListPanelProps = {
    * （重挂那条路自己会读一遍）。
    */
   activity: number;
+  /**
+   * 只画这一条。不传 = 画整份清单（「变更清单」那一格的老样子，一个字没变）。
+   *
+   * 作者 2026-09-09 实测提的第 12 条：「当工具使用了 propose* 后，直接在下方渲染卡片
+   * 显示变更清单」。页边协作里那张卡走的就是这条口子——**卡片本身还是同一个
+   * `Item`**，同一套判定、同一套按钮、同一条预览路。另画一套 diff 的话，同一条提议
+   * 在两个地方会长成两个样，而作者没有任何办法知道该信哪一个。
+   *
+   * **读的还是整份清单，只是画一条。** 不按 id 去单独取一条：单取要么加一个后端
+   * 端点，要么在这一层再写一套「这一条属于哪个 set」的推断，而清单本来就是按脉络
+   * 读的、两个 GET 的事。代价说清：一轮里提了三笔，页边就有三份这样的面板，各读
+   * 各的两个 GET。本波认了——它们读的是同一份东西，读回来内容一致，多的是请求数
+   * 不是不一致的风险。
+   *
+   * 「一个变更集只打一个历史点」那道门（`ensurePoint`）在多份面板之间仍然成立：
+   * 它的凭据是**服务端回来的条目状态**（这个 set 里有没有 `adopted`），`pointed`
+   * 那个 ref 只是再少发几次。已知那个洞（采纳没走到 `adopted` 就重挂）宽了一点点，
+   * 方向仍在安全的一侧（多存一份，不是少存一份）。
+   *
+   * 一条读不回来 / 找不到的时候**要说出来**，见下面那两句话。
+   */
+  onlyItemId?: string;
 };
 
 /**
@@ -1126,6 +1148,7 @@ export function ChangeListPanel({
   onAskAgain,
   preview,
   activity,
+  onlyItemId,
 }: ChangeListPanelProps) {
   const [sets, setSets] = useState<ChangeSetView[] | null>(null);
   const [itemsBySet, setItemsBySet] = useState<Record<string, ChangeItemView[]>>({});
@@ -1553,6 +1576,47 @@ export function ChangeListPanel({
         <p className="mt-1 text-[12px] leading-5 text-[#81766d]">{failure}</p>
         <RetryRow onRetry={() => void reload()} />
       </div>
+    );
+  }
+
+  /*
+    「只画这一条」那一路（`onlyItemId`）。三种下场各说各的话，**一种都不许长成
+    「什么都没有」**：作者刚看见模型提了一笔，卡片位置空着，他会以为提议丢了。
+
+    - 还没读回来：说在读。这时候还不知道这一条在不在，说「不在了」是撒谎。
+    - 读回来了、清单上没有这一条：说它不在了。真实的来路至少有一条——条目被撤掉
+      了（`discard` 走的是 DELETE，条目是真没了）。
+    - 找到了：就是同一个 `Item`，同一套判定、同一套按钮。
+
+    读失败那一档不在这里：它走上面 `failure` 那一支，屏幕上是「清单没读出来」加一个
+    重试——那句话对这一路一样成立，而且它比「不在了」更准确。
+
+    **合并显示（`merged`）在这一路上不参与。** 合并回答的是「这几条改的是同一处，
+    连着看才读得懂」，那是整份清单才有的语境；这里回答的是「刚才那一次调用提了哪
+    一条」。把一处合并整个搬到一次调用底下，作者会看见几条他这一次并没有提的东西。
+  */
+  if (onlyItemId !== undefined) {
+    if (sets === null) {
+      return (
+        <p className="px-1 py-2 text-[12px] leading-5 text-[#81766d]">
+          这一条正在从变更清单里读出来…
+        </p>
+      );
+    }
+    const one = Object.values(itemsBySet)
+      .flat()
+      .find((entry) => entry.id === onlyItemId);
+    if (one === undefined) {
+      return (
+        <p className="px-1 py-2 text-[12px] leading-5 text-[#81766d]">
+          这一条提议已经不在变更清单上了。
+        </p>
+      );
+    }
+    return (
+      <ul className="space-y-2">
+        <Item item={one} work={work} timePoint={timePoint} actions={actions} />
+      </ul>
     );
   }
 

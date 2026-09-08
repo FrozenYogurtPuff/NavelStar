@@ -581,3 +581,119 @@ describe("失败与还没回来的工具调用不给作者看", () => {
     ]);
   });
 });
+
+/**
+ * `propose_*` 记下的那一条的 id，三条造段的路上都要取得到（C2）。
+ *
+ * 为什么三条各有各的测试：它们是三个独立的入口。少一处的症状**不是**报错，是
+ * 「本次会话里卡片在，重开作品之后同一轮的卡片没了」——一个只有重开一次才看得见、
+ * 而且看见了也说不清是不是自己记错了的洞。
+ */
+describe("提议记下的那一条的 id", () => {
+  /**
+   * 后端 `agent_tools.py` 那三处返回长这样，`item` 是 `change_set.py` 的
+   * `append_item` 回的整条行。抄下来当夹具，不是照文档手写的。
+   */
+  const proposed = {
+    message: "已记入清单第 1 条",
+    item: {
+      id: "9f1c0e6a-3f0b-4a1e-9d3b-6d2e0a5c7b41",
+      setId: "set-1",
+      position: 0,
+      kind: "text.replace",
+      target: { chapter_id: "ch1", anchor: "雨停了" },
+      payload: { text: "雨还没停" },
+      rationale: "上一段刚说雨大",
+      base: { text: "雨停了" },
+      status: "pending",
+    },
+  };
+
+  it("判据 · 活的那条：取得到 id", () => {
+    const rounds = buildRounds([
+      user("把这一段改一下"),
+      assistant([toolCall("t1", "propose_text_change", "{}", proposed)]),
+    ]);
+    expect(rounds[0].tools[0].proposedItemId).toBe(proposed.item.id);
+  });
+
+  it("判据 · 后端给了 segments 那条：取得到同一个 id", () => {
+    const parsed = parseStoredThread({
+      rounds: [
+        {
+          userMessage: "把这一段改一下",
+          segments: [
+            { kind: "tool", name: "propose_text_change", args: {}, result: proposed },
+          ],
+        },
+      ],
+    });
+    if (parsed.kind !== "ok") throw new Error("fixture broken");
+    expect(parsed.rounds[0].tools[0].proposedItemId).toBe(proposed.item.id);
+  });
+
+  it("判据 · 兜底那条（toolCalls 拼出来的）：取得到同一个 id", () => {
+    const parsed = parseStoredThread({
+      rounds: [
+        {
+          userMessage: "把这一段改一下",
+          toolCalls: [{ name: "propose_text_change", args: {}, result: proposed }],
+        },
+      ],
+    });
+    if (parsed.kind !== "ok") throw new Error("fixture broken");
+    expect(parsed.rounds[0].tools[0].proposedItemId).toBe(proposed.item.id);
+  });
+
+  it("没往清单里记东西的调用是 null，不是空串", () => {
+    // `null` 和 `""` 在 `if (id)` 那种写法下一样，但界面上不一样：空串会被当成一个
+    // 真的 id 拿去清单上找，找不到，然后印出「这一条已经不在清单上了」——而它从来
+    // 没有在过。
+    const rounds = buildRounds([
+      user("查一下"),
+      assistant([
+        toolCall("t1", "read_chapter", "{}", { found: true, text: "雨停了" }),
+        toolCall("t2", "search_text", "{}", "一整段串字"),
+        toolCall("t3", "read_timeline", "{}", ["a", "b"]),
+        toolCall("t4", "read_material", "{}", { item: { id: "" } }),
+        toolCall("t5", "read_setting_card", "{}", { item: "不是对象" }),
+        toolCall("t6", "read_plan_node", "{}", { item: { id: 7 } }),
+      ]),
+    ]);
+    expect(rounds[0].tools.map((tool) => tool.proposedItemId)).toEqual([
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+    ]);
+  });
+
+  it("认的是返回的形状，不是工具名 —— 后端加第十三个提议工具也不必回来改这里", () => {
+    // 这一条钉的是「别在前端再抄一份 `propose_*` 名单」。抄了名单，后端加一个新的
+    // 提议工具，这里不会红、不会报错，只是那一次调用底下从此不长卡片。
+    const rounds = buildRounds([
+      user("提一笔"),
+      assistant([toolCall("t1", "propose_something_new_in_the_future", "{}", proposed)]),
+    ]);
+    expect(rounds[0].tools[0].proposedItemId).toBe(proposed.item.id);
+  });
+
+  it("只取 id，别的字段一概不看 —— 嵌进来那份是提议那一刻的快照", () => {
+    // `append_item` 里 `status` 写死是 `"pending"`，采纳、放弃、被顶掉之后这一份
+    // 一个字都不会变。卡片按 id 去**活的**清单上取；这一层只负责把 id 带过去。
+    const rounds = buildRounds([
+      user("提一笔"),
+      assistant([toolCall("t1", "propose_text_change", "{}", proposed)]),
+    ]);
+    const tool = rounds[0].tools[0];
+    expect(Object.keys(tool).sort()).toEqual([
+      "args",
+      "id",
+      "name",
+      "proposedItemId",
+      "result",
+    ]);
+  });
+});

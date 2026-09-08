@@ -192,6 +192,8 @@ function mount(
   options: {
     work?: Partial<WorkText>;
     timePoint?: ChangeListPanelProps["timePoint"];
+    /** 只画清单上这一条（页边协作里 `propose_*` 下面那张卡走的就是这一支）。 */
+    onlyItemId?: string;
   } = {},
 ) {
   const seen: Harness = { applied: [], flushes: 0, asked: [], previewed: [], lit: null };
@@ -201,6 +203,7 @@ function mount(
     return (
       <ChangeListPanel
         threadId="t1"
+        onlyItemId={options.onlyItemId}
         work={work({ chapters, ...options.work })}
         timePoint={options.timePoint ?? NO_TIME}
         applyToWork={async (apply) => {
@@ -1916,5 +1919,120 @@ describe("面板 · 结构族摆出来的样子", () => {
     expect(seen.asked).toEqual([
       "这一条我已经改过了，你那条提议按的是旧的。现在是：\n\n标题：名册被点\n\n请照现在的样子重新提一次。",
     ]);
+  });
+});
+
+/**
+ * 只画一条的那一支。
+ *
+ * 页边协作里，一次 `propose_*` 调用下面那张卡就是这一支画的（作者实测第 12 条：
+ * 「当工具使用了 propose* 后，直接在下方渲染卡片显示变更清单」）。**卡片本身是
+ * 同一个 `Item`**——另画一套 diff 的话，同一条提议在页边和侧栏里会长成两个样。
+ *
+ * 「哪一次调用记下了哪一条」在 `CollabThread.test.tsx` 那一格问；这里问的是**这一条
+ * 说的话对不对**，以及那两种「找不到」有没有各自的话。
+ */
+describe("面板 · 只画一条（页边协作里那张卡）", () => {
+  /** 一条落得下去的正文提议——「应用」那颗按钮要在，得让判定算得出 `ready`。 */
+  const READY = item({
+    id: "i7",
+    base: { exists: true, chapter_id: "c1", text: "开头甲乙丙结尾。" },
+    target: { chapter_id: "c1", anchor: "甲乙丙" },
+    payload: { text: "丁戊己" },
+  });
+
+  /**
+   * 判据 C2-1。活的清单上这一条已经收了口，卡上就得是收口那一侧的说法。
+   *
+   * **这一条钉的是「按 id 去活的清单上取」这件事本身。** 嵌在工具返回里的那份
+   * `item` 是提议那一刻的快照，后端 `change_set.py` 的 `append_item` 里 `status`
+   * 写死是 `"pending"`——照它画的卡永远停在「待定」，而屏幕上看不出任何异样：
+   * 作者点了「采纳」，正文真的换了，卡片却还摆着两颗按钮等他再点一次。
+   */
+  it("活的清单上已采纳的那一条，卡上说的是「已采纳」", async () => {
+    stub([item({ id: "i7", status: "adopted", rationale: "上一段刚说雨大" })]);
+    mount({ c1: "雨停了" }, "idle", { onlyItemId: "i7" });
+
+    expect(await screen.findByText("已采纳")).toBeTruthy();
+    expect(screen.getByText("上一段刚说雨大")).toBeTruthy();
+    // 「待定」那一侧的东西一样都不许在：收了口的条目没有可按的动作。
+    expect(screen.queryByRole("button", { name: "应用" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "放弃" })).toBeNull();
+  });
+
+  /**
+   * 还没收口的那一条照旧是整套动作——这一支不是「只读」，是「只这一条」。
+   *
+   * 作者原话里的另半句：「清单条目点击预览时要加载到正文和相关页面上，侧栏只显示
+   * 修改的基本摘要」。页边这张卡走的是**同一个 `Item`**，所以预览、应用、改一改、
+   * 放弃全在——把它退化成一张只能看的卡，等于让同一条提议在两个地方能做的事不一样。
+   */
+  it("还没收口的那一条，应用 / 放弃照旧在", async () => {
+    stub([READY]);
+    mount({ c1: "开头甲乙丙结尾。" }, "idle", { onlyItemId: "i7" });
+
+    expect(await screen.findByRole("button", { name: "应用" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "放弃" })).toBeTruthy();
+  });
+
+  /** 清单上有三条，这一支只画点名的那一条。 */
+  it("同一份清单里只画点名的那一条", async () => {
+    stub([
+      item({ id: "i1", rationale: "第一条的理由" }),
+      item({ id: "i2", rationale: "第二条的理由" }),
+      item({ id: "i3", rationale: "第三条的理由" }),
+    ]);
+    mount({ c1: "锚点在这里" }, "idle", { onlyItemId: "i2" });
+
+    expect(await screen.findByText("第二条的理由")).toBeTruthy();
+    expect(screen.queryByText("第一条的理由")).toBeNull();
+    expect(screen.queryByText("第三条的理由")).toBeNull();
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
+  });
+
+  /**
+   * 判据 C2-3。id 在活的清单里找不到——屏幕上得有一句**说得出来的话**。
+   *
+   * 三种下场里最坏的是「什么都没有」：作者刚看见模型提了一笔，卡片位置空着，他会
+   * 以为提议丢了。第二坏的是画一张停在旧样子的卡。所以这里既钉那句话在，也钉它
+   * 和「还没读回来」那句**不是同一句**——两者的下一步动作完全不同：一个是等，
+   * 一个是别等了。
+   */
+  it("这一条已经不在清单上了 —— 有一句说得出来的话", async () => {
+    stub([item({ id: "i1" })]);
+    const view = mount({ c1: "锚点在这里" }, "idle", { onlyItemId: "不存在的那一条" });
+
+    expect(await screen.findByText("这一条提议已经不在变更清单上了。")).toBeTruthy();
+    // 一张卡都没有：既不是别人那一条，也不是一张停在旧样子的。
+    expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+    // 「什么都没有」是最坏的那一种下场，这里直接钉住它不许发生。
+    expect(view.container.textContent).not.toBe("");
+  });
+
+  /**
+   * 判据 C2-3 的另一半：还没读回来的时候说的是**另一句**。
+   *
+   * 这一格不 `await`：读回来之前那一帧正是要问的东西。等它读完了再问，就永远
+   * 问不到这两句话到底是不是同一句。
+   */
+  it("还没读回来的时候说的是另一句", async () => {
+    stub([READY]);
+    const view = mount({ c1: "开头甲乙丙结尾。" }, "idle", { onlyItemId: "i7" });
+
+    expect(screen.getByText("这一条正在从变更清单里读出来…")).toBeTruthy();
+    expect(screen.queryByText("这一条提议已经不在变更清单上了。")).toBeNull();
+    // 读回来之后这句话就该让位给那张卡。
+    expect(await screen.findByRole("button", { name: "应用" })).toBeTruthy();
+    expect(screen.queryByText("这一条正在从变更清单里读出来…")).toBeNull();
+    expect(view.container.textContent).not.toBe("");
+  });
+
+  /** 不点名的时候整格照旧 —— 新加的这一支不许把原来那条路截了。 */
+  it("不点名就还是整格清单", async () => {
+    stub([item({ id: "i1", rationale: "第一条的理由" }), item({ id: "i2", rationale: "第二条的理由" })]);
+    mount({ c1: "锚点在这里" });
+
+    expect(await screen.findByText("第一条的理由")).toBeTruthy();
+    expect(screen.getByText("第二条的理由")).toBeTruthy();
   });
 });

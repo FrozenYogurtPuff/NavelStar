@@ -99,16 +99,42 @@ function goToChapter(shortTitle: string) {
 }
 
 /**
- * 「正在参考」那一段给作者看的那一段原文。
+ * 这一轮送出去的那一段清单原文，**从屏幕上读**。
  *
- * 三格页签换成折叠段落之后，这里原本先点一下「正在参考」的那一下没有了：段落默认
- * 全部摊开，那一下现在是**收起**，反而把要读的东西卸掉。
+ * 原来读的是「预览实际上下文清单」那颗按钮摊开的 `<pre aria-label="实际送出内容">`。
+ * 作者 2026-09-09 实测之后点名把那颗按钮删了（他的话：这一屏上「现在如果发会是什么」
+ * 没人看），那扇窗户就没有了。剩下的这一扇更晚也更硬：**一轮发完之后**，「展开本轮
+ * 依据 → 本轮上下文清单」摆的是那一轮真的送出去的那一份（`round.contextText`）。
+ *
+ * 认的是标题那一个节点再回到它的 `<section>`：同一块「本轮依据」里还并排着「agent
+ * 调过的工具」，泛筛 `pre` 会两段一起捞到。
  */
-function previewedContextList(): string {
-  if (screen.queryByLabelText("实际送出内容") === null) {
-    fireEvent.click(screen.getByRole("button", { name: "预览实际上下文清单" }));
-  }
-  return screen.getByLabelText("实际送出内容").textContent ?? "";
+function shownContextList(): string {
+  const heading = screen.getByRole("heading", { name: "本轮上下文清单" });
+  const block = heading.closest("section");
+  if (block === null) throw new Error("「本轮上下文清单」不在一个 section 里");
+  const body = block.querySelector("pre");
+  if (body === null) throw new Error("「本轮上下文清单」底下没有那一段原文");
+  return body.textContent ?? "";
+}
+
+/**
+ * 「正在参考」那一段里此刻勾着的行的标题，按屏幕上的顺序。
+ *
+ * **关系那些行取不出来，所以不取。** 面板上写的是 `沈砚 →怀疑→ 程录事`，送出的原文
+ * 里写的是 `沈砚对程录事（怀疑）`——同一条关系的两种写法，本来就不是同一串字。拿面板
+ * 那一串去 `toContain` 送出的那一份，红的不是接线错了，是这两种写法不同。所以这里只
+ * 收不带箭头的那些行；关系接得对不对由别处问（下面那五个查表各有自己的一条）。
+ */
+function checkedTitles(): string[] {
+  return screen
+    .getAllByRole("group")
+    .filter((row) => {
+      const box = within(row).queryByRole("checkbox");
+      return box !== null && (box as HTMLInputElement).checked;
+    })
+    .map((row) => row.getAttribute("aria-label") ?? "")
+    .filter((title) => !title.includes("→"));
 }
 
 async function ask(text: string) {
@@ -122,7 +148,7 @@ async function ask(text: string) {
 /**
  * 把屏幕上的工具块挨个点开。
  *
- * 工具块默认是折叠的，折叠时标题只说得出**调了什么**（`工具 · read_timeline`），
+ * 工具块默认是折叠的，折叠时标题只说得出**调了什么**（`工具 · 读取时刻`），
  * 摘要那一行要展开才在屏幕上。下面几条问的还是原来那件事——「这四个查表分别接上
  * 了没有」——只是读摘要之前先得把块打开。
  */
@@ -190,20 +216,38 @@ describe("页边协作接进 MarginPanel", () => {
     expect(screen.getByText(/本条脉络钉在/).textContent).toContain("名册");
   });
 
-  it("送出去的清单就是「正在参考」给作者看的那一段，一个字不差", async () => {
+  it("送出去的清单和屏幕上那一段，一个字不差", async () => {
     // 「作者确认的就是送出的」在设计里是字面成立的（父 design 2.4）：同一个
     // `renderContextList(list)`。照着它再拼一份，就变成了两份说法。
+    //
+    // 换了一扇窗户：原来读的是发送**之前**侧栏里那颗预览按钮摊开的一段，那颗按钮
+    // 作者点名删了。现在读的是发完之后「展开本轮依据」里那一段。问的还是同一件事。
+    //
+    // **这一条咬不住 `params` 那个引用陷阱，别指望它。** 实测过：把
+    // `CollabThread.tsx` 里那四行改回 `params.current = { … }`（agent 手里从此是挂载
+    // 那一刻的旧对象），这一条照样绿——它中间只换了章，而换章连 `threadId` 一起换，
+    // agent 本身就重建了，旧对象跟着没了。咬那件事的是
+    // `VariantAWrite.test.tsx` 里「上下文清单 · 手动添加 / 送出」那几条：同一条脉络
+    // 里改清单再发。
     const sent = stubBackend();
     openWrite();
     goToChapter("青绫纸");
-    const preview = previewedContextList();
+    const confirmed = checkedTitles();
 
     await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
     await ask("这一章还缺什么？");
 
     expect(sent).toHaveLength(1);
-    expect(JSON.parse(sent[0].body).forwardedProps.contextText).toBe(preview);
-    expect(preview.length).toBeGreaterThan(0);
+    const forwarded = JSON.parse(sent[0].body).forwardedProps.contextText;
+    expect(forwarded.length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole("button", { name: /^展开本轮依据/ }));
+    expect(shownContextList()).toBe(forwarded);
+
+    // 屏幕上那一段和请求体一致还不够：那两份都在「协作」那一格里，一起错了就一起绿。
+    // 所以再把作者**确认的地方**——「正在参考」里勾着的那些行——钉进去一遍。
+    expect(confirmed.length).toBeGreaterThan(0);
+    for (const title of confirmed) expect(forwarded).toContain(title);
   });
 
   it("此刻跟着徽章走", async () => {

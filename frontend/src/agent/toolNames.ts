@@ -1,0 +1,70 @@
+/**
+ * 工具的**中文名**——屏幕上写在「工具 · …」和「· 工具：…」两处的那个词。
+ *
+ * 作者 2026-09-09 实测提的（原话）：「前端显示工具调用时应渲染对应工具中文名，并且
+ * 更人性化显示：如 调用工具 读取计划任务  读取计划节点 · 南市放火」。他看见的是
+ * `read_plan_node` 这种后端函数名——那是给模型看的接口名，不是给作者看的字。
+ *
+ * ## 认不出就说认不出
+ *
+ * 表里没有的名字**原样退回英文**，不编一个中文名。这是这一族已经写下的规矩
+ * （`toolSummary.ts` 文件头、`CollabThread.tsx` 的 `ToolLine`）：不认识的工具编一个
+ * 像模像样的名字**比留着英文更糟，它看起来像知道**。英文名难看，但它是真的；编出来
+ * 的中文名会让作者以为界面认得这次调用，而实际上没人登记过它。
+ *
+ * 后端新加一个工具、前端还没跟上的那段窗口里，作者看见的就是那个英文名——那正是
+ * 应该看见的东西。
+ *
+ * ## 这张表和摘要句的关系
+ *
+ * 摘要句（`toolSummary.ts`）是**这一次**调用干了什么（「读取计划节点 · 南市放火」），
+ * 这张表是**这个工具**叫什么（「读取计划节点」）。两者有一部分字重合是自然的，作者
+ * 举的例子里也是这样。所以这里选词一律**跟着摘要句里已有的说法走**：摘要说「设定卡」
+ * 就不写「概念卡」，摘要说「时刻」就不写「时间点」。同一样东西在同一屏上换个叫法，
+ * 比英文名还难认。
+ *
+ * ## 齐不齐由合同说了算
+ *
+ * 名单不在这里数个数：`contracts/agent-tools.json` 是后端生成的那份工具名单，
+ * `toolNames.test.ts` 遍历它的每一个键去查这张表。所以后端加一个工具而这里没跟上，
+ * 是一条会红的测试，不是一个要靠人记得的约定。
+ */
+export const TOOL_NAMES_IN_CHINESE: Readonly<Record<string, string>> = {
+  // 读的那几个。
+  search_text: "搜索正文",
+  read_chapter: "读取章节",
+  read_setting_card: "读取设定卡",
+  read_plan_node: "读取计划节点",
+  read_material: "读取资料卡",
+  read_timeline: "读取时刻",
+  read_card_versions: "读取设定卡版本",
+  read_context_list: "重算上下文清单",
+  // 提议的那几个。动词跟摘要句一致：加 / 挪 / 改 / 删 / 建 / 移，各是各的。
+  propose_text_change: "提议改正文",
+  propose_description_change: "提议改描述",
+  propose_time_point_add: "提议加时刻",
+  propose_time_point_move: "提议挪时刻",
+  propose_time_point_rename: "提议改时刻",
+  propose_time_point_remove: "提议删时刻",
+  propose_card_existence: "提议改卡片在场区间",
+  propose_plan_node_add: "提议建计划节点",
+  propose_plan_node_remove: "提议删计划节点",
+  propose_plan_node_move: "提议移计划节点",
+  propose_relation_add: "提议建关系",
+  propose_relation_remove: "提议删关系",
+};
+
+/**
+ * 屏幕上写哪个词。**认不出就原样退回英文名**，理由见上面。
+ *
+ * 两个渲染口（折叠标题 `toolBlockTitle`、展开行 `ToolLine`）走的都是这一句：两处各
+ * 查一次表的话，迟早只改得动一处，而作者默认看见的是折叠着的那一行。
+ *
+ * `Object.hasOwn` 而不是 `TOOL_NAMES_IN_CHINESE[name] ?? name`：后者会摸到原型链，
+ * `constructor` 查出来是 `Object` 那个函数，`__proto__` 查出来是整个原型对象，屏幕
+ * 上就出现一段 `function Object() { [native code] }`。工具名是模型自己吐的字，后端
+ * 只是原样转发，这几个词进得来。
+ */
+export function toolDisplayName(name: string): string {
+  return Object.hasOwn(TOOL_NAMES_IN_CHINESE, name) ? TOOL_NAMES_IN_CHINESE[name] : name;
+}
