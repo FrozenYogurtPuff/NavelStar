@@ -112,8 +112,14 @@ function parseIndexStatus(payload: unknown): SearchIndexStatus | null {
 }
 
 export async function fetchIndexStatus(): Promise<IndexStatusLoad> {
-  // `?package=` 不传，和 `/settings/model` 同一条：后端有默认选中包，多传一个参数
-  // 就是多一处能和它分家的地方。
+  // `?package=` 不传，和 `/settings/model` 同一条。**这条规矩的理由换过一次**：
+  // 从前写的是「后端有默认选中包」，那半句不再准确——包身份现在由一条专门的切包
+  // 请求（`POST /packages/select`）来换，不是一个从头到尾不动的默认值。
+  //
+  // 结论没被推翻，反倒更该守：多传一个参数就是多一处能和它分家的地方，而那个
+  // 「它」现在会动。另一头由代次兜着（`client.ts` 的
+  // `PACKAGE_GENERATION_HEADER`）——身份对不上，后端 409 拦掉，不会静悄悄落到另
+  // 一部作品上。
   const answered = await request("/search/index", "GET");
   if (!answered.ok) return answered;
   const status = parseIndexStatus(answered.payload);

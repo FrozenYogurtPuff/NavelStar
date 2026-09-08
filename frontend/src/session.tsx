@@ -435,6 +435,18 @@ export type Session = {
    * will get to it.
    */
   flushCardWrites: () => void;
+  /**
+   * 把**全应用**还等在防抖里的写入现在就发出去。
+   *
+   * 第四个名字，同一条路径，理由还是 `flushMaterialWrites` 那一条：调用点想说的是
+   * 一件不同的事。上面三个说的都是「我这一栏写完了」；这一个说的是**「这条链必须
+   * 见底，因为下一步整个世界要换掉」**——切作品包之前那一次排空（`PackagePanel`）。
+   *
+   * 那一次排空是真有分量的：合并器里压着的那几个字，属于**现在这一部**。等 300 毫
+   * 秒的计时器自己想起来，中间世界已经换过一次，那一笔就会照着旧世界的 id 落进新包
+   * 里去。所以那条路上「等它真的空了」和「先把它推出去」是两件事，两件都要做。
+   */
+  flushAllWrites: () => void;
   /** Drops one moment's version so the card inherits the earlier one again. */
   clearCardVersion: (kind: CardKind, id: string, timeId: string) => void;
   setCardExistence: (
@@ -3494,6 +3506,7 @@ function SessionState({
       saveStatus,
       writeCardText,
       flushCardWrites,
+      flushAllWrites: queue.flush,
       clearCardVersion,
       setCardExistence,
       timeNodeId,

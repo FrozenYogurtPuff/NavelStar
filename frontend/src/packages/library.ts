@@ -1,4 +1,11 @@
 import type { WriteStatus } from "../api/writeQueue";
+import type {
+  Fetched,
+  PackageList,
+  PackageName,
+  PackageSelection,
+  WriteFailure,
+} from "../api/writes";
 import { HISTORY_TITLE } from "../history/versions";
 
 /**
@@ -20,6 +27,162 @@ import { HISTORY_TITLE } from "../history/versions";
  *  - **这一侧挡住的每一条，都是这一侧真的知道的。** 重名、works root 建不出来、
  *    磁盘满，这里一概不知道，也就一概不装作知道：等后端说话，把它的话原样显示。
  */
+
+// ---------------------------------------------------------------------------
+// 措辞
+// ---------------------------------------------------------------------------
+
+/** 面板上这一段的抬头。**只有这一份。** */
+export const LIBRARY_TITLE = "当前作品";
+
+export const SWITCH_ACTION = "切换";
+
+/**
+ * 新建那颗按钮上的字。
+ *
+ * **「并打开」这三个字不许省。** 新建之后直接切过去（这一条是调度端定的，不在作者
+ * 的裁决里），于是按下它屏幕会整个换一次。按钮上只写「新建」，作者按的是「多一部
+ * 作品」，得到的是「眼前这一部没了」——他会以为自己弄丢了什么。
+ */
+export const CREATE_ACTION = "新建并打开";
+
+/** 名单那一组说给读屏听的名字。 */
+export const ROSTER_LABEL = "这台机器上的作品";
+/** 新建输入框说给读屏听的名字。 */
+export const CREATE_LABEL = "新作品的名字";
+
+export const SWITCH_EXPLANATION =
+  "换成另一部来写。两部作品都留在原处，谁都不会被覆盖。";
+
+/**
+ * 新建那一段的说明。
+ *
+ * 「放在哪儿由程序决定」和 `packageNameProblem` 里那句是同一件事说两遍——**故意
+ * 的**：那一句只有作者真打了斜杠才看得到，而这一句在他动手之前就在。这一波不做任何
+ * 路径输入框，屏幕上任何地方都不出现绝对路径，作者需要在打字之前就知道这件事。
+ */
+export const CREATE_EXPLANATION =
+  "建一部空的新作品，建好直接打开它。只填名字，放在哪儿由程序决定。";
+
+/** 名单读回来是空的。理论上至少有现在开着的这一部，所以这句话本身就是个信号。 */
+export const ROSTER_EMPTY = "这里一部作品都没有列出来。";
+
+/** 现在开着的是哪一部。 */
+export function currentPackageSentence(current: string): string {
+  return `现在开着的是「${displayPackageName(current)}」。`;
+}
+
+/**
+ * 切完之后横幅上那句话。
+ *
+ * 走的是 `afterWorkReplaced`，和还原、导入、导入 txt 同一条路——那条路上
+ * `undoInHistory` 给 `false`：**切包不是一次可以撤销的改动**，它什么都没改，撤销
+ * 无从谈起，而摆一句「可以在历史版本里撤回去」会让作者去找一条不存在的路。
+ */
+export function switchedNotice(to: string): string {
+  return `已经切到「${displayPackageName(to)}」。`;
+}
+
+/** 新建并切过去之后横幅上那句话。 */
+export function createdNotice(name: string): string {
+  return `已经建好「${displayPackageName(name)}」，现在开着的就是它。`;
+}
+
+// ---------------------------------------------------------------------------
+// 失败怎么说
+// ---------------------------------------------------------------------------
+
+/**
+ * 两条路由共用的那几支。
+ *
+ * **400 那一支必须把 `detail` 咽下去。** 后端在这三条路由上的 400 和 422 的
+ * `detail` 是英文内部话（调度端给的契约原文：「400 和 422 的 `detail` 都是英文内部
+ * 话，别直接显示给作者」），而 `failureOf` 给没有 `error` 槽的 400 取的名字是
+ * `http_400`——正好落进 `transfer.ts` 那个 `reasonOf` 的兜底里，会把那句英文原样拼
+ * 到屏幕上。所以这一格不复用那个函数，自己认这一支。
+ *
+ * 咽下去之后剩下的话确实薄：「后端没有收下这个名字」——它没说是哪儿不对。这是老实
+ * 的：这一侧真的不知道。`packageNameProblem` 已经把这一侧知道的四条挡在前面了，走到
+ * 这里的是它没料到的那一种，而唯一能说清楚的那句话是英文。
+ */
+function sharedReason(failure: WriteFailure): string | null {
+  switch (failure.kind) {
+    case "unreachable":
+      return "连不上本机服务（后端没起来？）";
+    // 200 但形状不对，`writes.ts` 的 `checked()` 拼的那句中文。
+    case "invalid_response":
+      return failure.detail;
+    default: {
+      if (/^http_4\d\d$/.test(failure.kind)) return "后端没有收下这个名字。";
+      const status = /^http_(\d+)$/.exec(failure.kind)?.[1];
+      if (status === undefined) return null;
+      return `服务返回了 ${status}：${failure.detail}`;
+    }
+  }
+}
+
+/**
+ * 新建失败的「为什么」。
+ *
+ * `invalid_package` 在这条路由上只有一个意思：**同名的已经有一部了**（契约原文：
+ * 「已经有一部同名 → 422 `{"error":"invalid_package", ...}`」）。这里把一个 slug
+ * 翻成一句具体的话，代价写明白：**后端哪天在这条路由上拿同一个 slug 说别的事，这句
+ * 话就开始骗人**，而这一侧看不出来——它唯一能分辨的那个 `detail` 是英文，不许上屏。
+ * 换掉这句话的条件因此不是「文案不好」，是后端这条路由的 422 多了第二种含义。
+ */
+function createReason(failure: WriteFailure): string {
+  if (failure.kind === "invalid_package") {
+    return "这个名字已经有一部作品了，换一个。";
+  }
+  return sharedReason(failure) ?? `服务返回了错误：${failure.detail}`;
+}
+
+/**
+ * 切换失败的「为什么」。
+ *
+ * `package_not_found` 是名单过期：名单是打开面板那一刻读的，作者在别处删掉或改名了
+ * 其中一部，屏幕上那一行还在。所以这句话得给他下一步——重新读一次名单，而不是让他
+ * 对着一个点不动的名字反复按。
+ */
+function switchReason(failure: WriteFailure): string {
+  if (failure.kind === "package_not_found") {
+    return "盘上没有这一部作品了。名单可能是旧的——关掉这块面板再打开一次。";
+  }
+  return sharedReason(failure) ?? `服务返回了错误：${failure.detail}`;
+}
+
+/**
+ * 名单读不回来时说什么。**没有成功那一句**：名单读回来了就摆在屏幕上，它自己就是
+ * 那句话；再补一句「已经读到 3 部」是拿一个数字复述作者眼前正数得出来的东西。
+ */
+export function rosterFailureMessage(result: Fetched<PackageList>): string | null {
+  if (result.ok) return null;
+  // 这条路由不收名字，所以 `sharedReason` 里那句「后端没有收下这个名字」在这里说不
+  // 通；它只可能连不上、或者回一个形状不对的 200。兜底走通用那句。
+  const reason =
+    result.failure.kind === "unreachable" || result.failure.kind === "invalid_response"
+      ? (sharedReason(result.failure) ?? result.failure.detail)
+      : `服务返回了错误：${result.failure.detail}`;
+  return `没能列出这台机器上的作品：${reason}`;
+}
+
+/**
+ * 新建失败时说什么。**成功不由这里说**——成功之后紧接着就切过去了，那句话由
+ * `createdNotice` 在换完世界的横幅上说，这里再说一句就成了两句先后矛盾的话（这一句
+ * 会先出现在还没换掉的旧界面上）。
+ */
+export function createFailureMessage(result: Fetched<PackageName>): string | null {
+  if (result.ok) return null;
+  return `没能新建：${createReason(result.failure)}`;
+}
+
+/** 切换失败时说什么。理由同上：成功那句在横幅上。 */
+export function switchFailureMessage(
+  result: Fetched<PackageSelection>,
+): string | null {
+  if (result.ok) return null;
+  return `没能切换：${switchReason(result.failure)}作品没有变，还是刚才那一部。`;
+}
 
 // ---------------------------------------------------------------------------
 // 名字：屏幕上的那个，和磁盘上的那个

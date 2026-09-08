@@ -1,13 +1,21 @@
 import { describe, expect, it } from "vitest";
 import type { WriteStatus } from "../api/writeQueue";
+import type { WriteFailure } from "../api/writes";
 import { HISTORY_TITLE } from "../history/versions";
 import {
   canSwitchTo,
+  CREATE_ACTION,
+  createdNotice,
+  createFailureMessage,
+  currentPackageSentence,
   displayPackageName,
   PACKAGE_SUFFIX,
   packageNameProblem,
+  rosterFailureMessage,
   samePackage,
   switchConfirmPrompt,
+  switchedNotice,
+  switchFailureMessage,
   type SwitchGateInput,
 } from "./library";
 import { IMPORT_OVERWRITE_WARNING } from "./transfer";
@@ -40,6 +48,24 @@ describe("屏幕上的名字和磁盘上的名字", () => {
 
   it("已经不带后缀的名字原样留着——列目录那条路由回哪一种都对", () => {
     expect(displayPackageName("巡夜录")).toBe("巡夜录");
+  });
+
+  /**
+   * **这一条补的是上面那条守不住的那一半。**
+   *
+   * 把 `if (!name.endsWith(PACKAGE_SUFFIX)) return name;` 整行拿掉，这个文件在补
+   * 这条之前**一条都不会红**：所有不带后缀的样本（`巡夜录`、`第二部`、`巡夜录 II`）
+   * 都比 `.navelstar` 这十个字符短，`slice(0, -10)` 削出来是空串，正好被下一行那句
+   * `stem === "" ? name : stem` 接住，看上去和没削一样。**空串兜底把洞盖住了。**
+   *
+   * 洞漏出来要名字比后缀长。削过头的后果不是显示难看：盘上真有一部叫
+   * `我的.navelstar` 的时候，`samePackage` 会把它和这个名字比成同一部，于是那颗
+   * 「切换」对着一部**并不是当前**的作品灰下去，屏幕上一句解释都没有。
+   */
+  it("名字比后缀还长又不带后缀时，一个字都不许削——比后缀短的名字被空串兜底盖住了", () => {
+    expect(displayPackageName("我的第一部长篇小说作品集")).toBe("我的第一部长篇小说作品集");
+    // 削过头之后这两个会比成同一部。带上它，让这条同时钉住那个后果。
+    expect(samePackage("我的第一部长篇小说作品集", "我的.navelstar")).toBe(false);
   });
 
   it("只削末尾那一截，名字中间那一截照旧是名字的一部分", () => {
@@ -227,5 +253,128 @@ describe("新建作品的名字，这一侧看得出来的毛病", () => {
     // 和当前这一部同名，这一侧照样放行：磁盘上有没有这个目录，前端不知道。
     // 后端说「已经有一部叫这个名字了」，那句话原样显示，不在这里编一句。
     expect(packageNameProblem("巡夜录")).toBeNull();
+  });
+});
+
+describe("横幅和面板上的那几句话", () => {
+  it("现在开着的是哪一部，说的是不带后缀的那个名字", () => {
+    const said = currentPackageSentence(CURRENT);
+    expect(said).toContain("「巡夜录」");
+    expect(said).not.toContain(PACKAGE_SUFFIX);
+  });
+
+  it("切完那句横幅点名切到了哪一部，也不带后缀", () => {
+    const said = switchedNotice("第二部.navelstar");
+    expect(said).toContain("「第二部」");
+    expect(said).not.toContain(PACKAGE_SUFFIX);
+  });
+
+  /**
+   * 「新建之后直接切过去」这条是调度端定的，不在作者的裁决里。屏幕上唯一交代这件事
+   * 的地方就这两处：按钮上那三个字，和建完这句横幅。少了任何一处，作者按下「新建」
+   * 之后整页换掉，而没有一句话告诉过他会这样。
+   */
+  it("建完那句横幅要说清楚现在开着的已经是新那一部了", () => {
+    const said = createdNotice("第二部.navelstar");
+    expect(said).toContain("「第二部」");
+    expect(said).toContain("现在开着的就是它");
+    expect(said).not.toContain(PACKAGE_SUFFIX);
+  });
+
+  it("新建那颗按钮上必须写着它会打开新那一部", () => {
+    expect(CREATE_ACTION).toContain("打开");
+  });
+});
+
+describe("三条路由失败时怎么说", () => {
+  /**
+   * 后端在这三条路由上的 400 和 422，`detail` 是**英文内部话**（调度端给的契约原
+   * 文：「400 和 422 的 `detail` 都是英文内部话，别直接显示给作者」）。这一格里最
+   * 要紧的一条判据就是它一个字都不许上屏。
+   */
+  const ENGLISH = "package name must not contain path separators";
+
+  const failed = (kind: string, detail: string) => ({
+    ok: false as const,
+    failure: { kind, detail } satisfies WriteFailure,
+  });
+
+  it("成功的时候三条都不说话——名单摆在屏幕上，横幅另有人说", () => {
+    expect(rosterFailureMessage({ ok: true, value: { packages: [] } })).toBeNull();
+    expect(createFailureMessage({ ok: true, value: { name: "第二部.navelstar" } })).toBeNull();
+    expect(
+      switchFailureMessage({ ok: true, value: { name: "第二部.navelstar", generation: 3 } }),
+    ).toBeNull();
+  });
+
+  it("三句话各自说清是哪一步没成，不许三条路共用一句「失败了」", () => {
+    expect(rosterFailureMessage(failed("unreachable", ""))).toContain("没能列出");
+    expect(createFailureMessage(failed("unreachable", ""))).toContain("没能新建");
+    expect(switchFailureMessage(failed("unreachable", ""))).toContain("没能切换");
+  });
+
+  it("400 的英文内部话一个字都不许上屏，新建和切换都是", () => {
+    const created = createFailureMessage(failed("http_400", ENGLISH));
+    const switched = switchFailureMessage(failed("http_400", ENGLISH));
+    expect(created).not.toContain(ENGLISH);
+    expect(switched).not.toContain(ENGLISH);
+    expect(created).toContain("后端没有收下这个名字");
+    expect(switched).toContain("后端没有收下这个名字");
+  });
+
+  it("重名那一条说人话，也不搬后端那句英文", () => {
+    const said = createFailureMessage(failed("invalid_package", ENGLISH));
+    expect(said).toContain("已经有一部作品了");
+    expect(said).not.toContain(ENGLISH);
+  });
+
+  it("盘上没有这一部时给的是下一步，不是让他对着灰按钮反复按", () => {
+    const said = switchFailureMessage(failed("package_not_found", ENGLISH));
+    expect(said).toContain("名单可能是旧的");
+    expect(said).toContain("再打开一次");
+    expect(said).not.toContain(ENGLISH);
+  });
+
+  /**
+   * 切换失败特有的那半句。作者刚按下「切换」，屏幕没换——他分不清是**没切成**还是
+   * **切成了但新那一部长得像**。这半句每一支都得在。
+   */
+  it("切换失败，无论哪一支都要说清楚现在开着的还是刚才那一部", () => {
+    const kinds = [
+      "package_not_found",
+      "http_400",
+      "http_500",
+      "unreachable",
+      "invalid_response",
+      "某个没人见过的 slug",
+    ];
+    for (const kind of kinds) {
+      expect(switchFailureMessage(failed(kind, "随便什么"))).toContain("作品没有变");
+    }
+  });
+
+  it("连不上本机服务，三条路说的是同一件事", () => {
+    expect(rosterFailureMessage(failed("unreachable", ""))).toContain("连不上本机服务");
+    expect(createFailureMessage(failed("unreachable", ""))).toContain("连不上本机服务");
+    expect(switchFailureMessage(failed("unreachable", ""))).toContain("连不上本机服务");
+  });
+
+  it("200 但形状不对时，把 `checked()` 拼的那句中文原样带上", () => {
+    const said = rosterFailureMessage(failed("invalid_response", "作品名单的响应形状不对。"));
+    expect(said).toContain("作品名单的响应形状不对。");
+  });
+
+  /**
+   * 名单这条路由**不收名字**，所以另外两条路上的两句具体话在这里都是假的：说「后端
+   * 没有收下这个名字」——哪个名字？说「名单可能是旧的」——名单正是这一次没读回来的
+   * 东西。这一条钉住 `rosterFailureMessage` 不去复用那两支。
+   */
+  it("名单读不回来时不搬另外两条路的话——这条路由不收名字", () => {
+    expect(rosterFailureMessage(failed("http_400", ENGLISH))).not.toContain(
+      "后端没有收下这个名字",
+    );
+    expect(rosterFailureMessage(failed("package_not_found", ENGLISH))).not.toContain(
+      "名单可能是旧的",
+    );
   });
 });

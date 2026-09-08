@@ -376,7 +376,11 @@ function parseModelSettings(payload: unknown): ModelSettings | null {
 }
 
 export async function fetchModelSettings(): Promise<SettingsLoad> {
-  // `?package=` 不传：后端有默认选中包，多传一个参数就是多一处能和它分家的地方。
+  // `?package=` 不传。**这条规矩的理由换过一次**：从前写的是「后端有默认选中
+  // 包」，而包身份现在由一条专门的切包请求（`POST /packages/select`）来换，不再是
+  // 个不动的默认值。结论没被推翻，反倒更该守——多传一个参数就是多一处能和它分家的
+  // 地方，而那个「它」现在会动；另一头由代次兜着，见 `client.ts` 的
+  // `PACKAGE_GENERATION_HEADER`。
   const answered = await request("/settings/model", "GET");
   if (!answered.ok) return answered;
   const settings = parseModelSettings(answered.payload);
@@ -518,8 +522,12 @@ export async function saveAgent(body: {
  * DeepSeek，而 DeepSeek 那把 key 打 `/v1/embeddings` 实测 404——嵌入只能落在本机
  * ollama 那一档。两件事共用一个选择就是让他二选一，而两个他都要。
  *
- * `?package=` **不传**，和 `/settings/model` 同一条规矩：后端有默认选中的包，多传
- * 一个参数就是多一处能和它分家的地方。
+ * `?package=` **不传**，和 `/settings/model` 同一条规矩。**那条规矩的理由换过一
+ * 次**：从前写的是「后端有默认选中的包」，而包身份现在是由一条专门的切包请求
+ * （`POST /packages/select`）换的。结论没被推翻，反倒更硬——多传一个参数就是多一处
+ * 能和它分家的地方，而那个「它」现在会动。另一头由代次兜着（`client.ts` 的
+ * `PACKAGE_GENERATION_HEADER`）：`/settings/*` **不豁免**代次守卫，别的地方切过包
+ * 之后，这条 PUT 会被 409 拦掉而不是落到新那一部上。
  *
  * 请求体只有 `model` 一个键（`EmbeddingSettingsBody`），`null` 是「不用嵌入」，
  * 后端会把它写成空——**不是「别动磁盘上那一份」**。这条路上没有 key，也就没有

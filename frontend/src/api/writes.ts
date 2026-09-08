@@ -1,5 +1,10 @@
 import type { Beat, Material, PlanNode, TextRef, TimeNode } from "../types";
-import { API_BASE } from "./client";
+import {
+  API_BASE,
+  PACKAGE_GENERATION_HEADER,
+  packageGeneration,
+  rememberPackageGeneration,
+} from "./client";
 import type { components, operations } from "./schema";
 
 /**
@@ -178,9 +183,47 @@ export async function request(
  */
 type Attempt = { ok: true; response: Response } | { ok: false; failure: WriteFailure };
 
-async function attempt(path: string, init: RequestInit): Promise<Attempt> {
+/**
+ * `init` 收窄成「headers 只能是一张普通的表」，不是原样的 `RequestInit`。
+ *
+ * 那个类型的 `headers` 还能是 `Headers` 或者 `[name, value][]`，三种形状展开的写法
+ * 各不相同；下面 `withGeneration` 要往里加一个头，收窄之后那一行展开就是准的，而不
+ * 是「大多数时候是准的」。这个文件里四个调用点传的本来就都是对象字面量或者
+ * `undefined`，收窄不挡任何人的路——挡的是以后有人塞进来一个 `Headers`，那时候是
+ * 一条红的 typecheck，不是一个静悄悄丢掉的代次头。
+ */
+type Init = Omit<RequestInit, "headers"> & { headers?: Record<string, string> };
+
+/**
+ * 给这一笔请求挂上代次头——**手里没有代次就不挂**。
+ *
+ * 「不挂」和「挂一个占位的值」在后端那边是两件完全不同的事：缺席 ⇒ 放行，带了一个
+ * 对不上的数 ⇒ 409。所以这里绝不能把 `null` 写成 `String(null)` 或者 `0` 混过去，
+ * 那会把每一笔写入都变成一次 409，而屏幕上说的是「别的地方切过包了」——可是谁都
+ * 没切过。
+ */
+function withGeneration(init: Init): Init {
+  const held = packageGeneration();
+  if (held === null) return init;
+  return {
+    ...init,
+    headers: { ...init.headers, [PACKAGE_GENERATION_HEADER]: String(held) },
+  };
+}
+
+/**
+ * **代次只在这一处挂上去。**
+ *
+ * `attempt` 是这个文件里唯一碰 `fetch` 的地方，四条路（`request`、导出包、导入包、
+ * 导出正文）全从这里过，所以守卫不会漏掉哪一条——也不用每加一条路由就记得挂一次。
+ *
+ * 代价说明白：这里也走 GET，于是**读**也会带上这个头。后端那边 `/packages*` 三条
+ * 路由是豁免的，别的路带上去只是多一次相等比较；而反过来「只给写入挂」要在这一层
+ * 认 method，就等于在传输层判断哪一笔算写入——那种判断迟早和后端分家。
+ */
+async function attempt(path: string, init: Init): Promise<Attempt> {
   try {
-    return { ok: true, response: await fetch(`${API_BASE}${path}`, init) };
+    return { ok: true, response: await fetch(`${API_BASE}${path}`, withGeneration(init)) };
   } catch (cause) {
     // No response at all: the local service is not running. Same ordinary
     // case the read path names, and it deserves the same words.
@@ -198,6 +241,21 @@ async function attempt(path: string, init: RequestInit): Promise<Attempt> {
  * 一个非 2xx 叫什么名字。**失败取名只有这一处**——`answeredOf` 与
  * `exportPackage` 都从这里拿。
  */
+/**
+ * 别的地方把包切走了，这一笔没有写下去。
+ *
+ * 后端自己就回 `{"error": "package_switched", ...}`，所以正常那一路根本走不到下面
+ * 那个兜底——`stringField(payload, "error")` 先接住了。兜底管的是**没有 slug 的那种
+ * 409**：body 读不出来、被代理换过、旧版本后端。没有它，那种 409 会取名
+ * `http_409`，而 `writeQueue` 的 `reasonOf` 认得这个形状，会照着它拼出「服务返回了
+ * 409：…」——判据 7 明说屏幕上不许出现「409」。
+ */
+const PACKAGE_SWITCHED = "package_switched";
+
+/** 兜底那一路自己带的话。后端有 body 时用后端的，这句只在它没话说时顶上。 */
+const PACKAGE_SWITCHED_DETAIL =
+  "别的地方已经切换了作品，这一笔没有写下去，请刷新后再来。";
+
 async function failureOf(response: Response): Promise<WriteFailure> {
   const payload: unknown = await response.json().catch(() => null);
   // 502/503/504 is nothing answering upstream — in development that is the
@@ -205,11 +263,16 @@ async function failureOf(response: Response): Promise<WriteFailure> {
   // `unreachable` and so does this one: the author needs to be told the
   // service is not running, not handed an ECONNREFUSED.
   const unreachable = response.status >= 502 && response.status <= 504;
+  const switched = response.status === 409;
+  const kind = unreachable
+    ? "unreachable"
+    : (stringField(payload, "error") ??
+      (switched ? PACKAGE_SWITCHED : `http_${response.status}`));
   return {
-    kind: unreachable
-      ? "unreachable"
-      : (stringField(payload, "error") ?? `http_${response.status}`),
-    detail: stringField(payload, "detail") ?? response.statusText,
+    kind,
+    detail:
+      stringField(payload, "detail") ??
+      (kind === PACKAGE_SWITCHED ? PACKAGE_SWITCHED_DETAIL : response.statusText),
   };
 }
 
@@ -796,6 +859,91 @@ export async function importPackage(payload: Blob): Promise<Fetched<PackageImpor
     await attempt("/packages/import", { method: "POST", body: payload }),
   );
   return checked(answered, isPackageImported, "导入作品包");
+}
+
+// ---------------------------------------------------------------------------
+// 作品包：现在开着哪一部、盘上有哪几部、换一部开
+// ---------------------------------------------------------------------------
+
+/**
+ * 上面两条是**整包的字节**进出，这三条是**开着哪一部**。两组都叫「作品包」，做的
+ * 事完全相反：导入会覆盖现在这一部，切换一个字节都不动，两部都还在。
+ *
+ * ## 包名走 body，一处都不许进 URL
+ *
+ * 作者钉死的（`design.md` 8.4）。这三条路由的包名全在 `{name}` 里，`request()` 的
+ * 第一个参数是三个写死的字面量常量，没有一处模板串。
+ *
+ * 理由不是好看：包名是作者打的字，里面可以有空格、`#`、`?`、中文、emoji。拼进查询串
+ * 就要编码一次、解码一次，而两端各有一套编码习惯；更糟的是它会出现在日志、referer、
+ * 浏览器历史里——那几处都不是「一个名字」该待的地方。
+ *
+ * ## 三条路由的 `name` 是同一种东西
+ *
+ * **收作者打的字，回盘上的名字。** `POST /packages` 的 body 里那个 name 不带后缀
+ * （作者打的），回的那个带（`巡夜录.navelstar`）；`GET /packages` 回的一串也带；
+ * `POST /packages/select` 的 body 要的就是带后缀那一种。所以新建之后直接把回来的
+ * 名字交给切换，中间不需要任何拼接——**不许在这一侧自己接 `.navelstar` 上去**，那
+ * 是在猜后端的命名规则。屏幕上要怎么称呼它，交给 `packages/library.ts` 的
+ * `displayPackageName`。
+ */
+
+export type PackageList = components["schemas"]["PackageListResponse"];
+export type PackageName = components["schemas"]["PackageNameResponse"];
+export type PackageSelection = components["schemas"]["PackageSelectionResponse"];
+type PackageNameBody = Body<"create_package_route_packages_post">;
+
+function isPackageList(value: unknown): value is PackageList {
+  const packages = field(value, "packages");
+  return Array.isArray(packages) && packages.every((one) => typeof one === "string");
+}
+
+function isPackageName(value: unknown): value is PackageName {
+  return typeof field(value, "name") === "string";
+}
+
+function isPackageSelection(value: unknown): value is PackageSelection {
+  return (
+    typeof field(value, "name") === "string" &&
+    typeof field(value, "generation") === "number"
+  );
+}
+
+/** 盘上有哪几部。名字带后缀，摆到屏幕上之前过一次 `displayPackageName`。 */
+export async function listPackages(): Promise<Fetched<PackageList>> {
+  const answered = await request("/packages", "GET");
+  return checked(answered, isPackageList, "作品名单");
+}
+
+/**
+ * 新建一部。`name` 是作者打的字，**不带后缀**。
+ *
+ * 这一侧只挡 `packageNameProblem` 那几条（空名、斜杠、点号开头、自己写了后缀）。
+ * 重名、works root 建不出来、磁盘满一律等这条路由说话：400 和 422 的 `detail` 是
+ * 英文内部话，**别原样甩给作者**，由 `library.ts` 换成人话。
+ */
+export async function createPackage(name: string): Promise<Fetched<PackageName>> {
+  const body: PackageNameBody = { name };
+  const answered = await request("/packages", "POST", body);
+  return checked(answered, isPackageName, "新建作品");
+}
+
+/**
+ * 换一部开。`name` 是**盘上的名字**（带后缀），从名单或者新建的回话里原样拿。
+ *
+ * 成功之后代次从**响应体**里换掉，这是 `client.ts` 之外唯一写它的地方，也是唯一
+ * 该写的地方：这一刻「开着哪一部」真的变了，手上那个数当场作废。写晚一步——比如等
+ * `reloadWork()` 回来再写——中间那个窗口里任何一笔写入都会带着旧代次撞 409。
+ *
+ * 失败时**不动**代次。切没切成是后端说了算，没切成就还是原来那一部，原来那个数还
+ * 是对的。
+ */
+export async function selectPackage(name: string): Promise<Fetched<PackageSelection>> {
+  const body: PackageNameBody = { name };
+  const answered = await request("/packages/select", "POST", body);
+  const selected = checked(answered, isPackageSelection, "切换作品");
+  if (selected.ok) rememberPackageGeneration(selected.value.generation);
+  return selected;
 }
 
 // ---------------------------------------------------------------------------

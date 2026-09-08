@@ -530,6 +530,23 @@ function TopBar() {
   };
 
   /**
+   * 切了作品包之后。**第四个调用方**，走的是同一个 `afterWorkReplaced`。
+   *
+   * `undoInHistory` 给 `false`，理由和导入那条**不一样**：导入是「撤销的那条路不在
+   * 应用里」，切换是**根本没有东西可撤销**。切包一个字节都没改，两部作品都原样躺
+   * 着；摆一句「可以在历史版本里撤回去」会让作者去找一条不存在的路，而且会让他以为
+   * 刚才那一下改动过什么。
+   *
+   * 另一层：这一刻的历史版本列表已经是**新那一部**的了。就算真去按，按下的也是另
+   * 一部作品的还原点。
+   */
+  const afterSwitch = (message: string) => {
+    afterWorkReplaced({ message, undoInHistory: false }, () =>
+      setTransferOpen(false),
+    );
+  };
+
+  /**
    * TXT 导完之后要跳到**新进来的第一章**，而「哪一章是新的」这件事只有把导入前后两
    * 份章列表摆在一起才答得出来。
    *
@@ -745,8 +762,12 @@ function TopBar() {
         createPortal(
           <PackagePanel
             workTitle={session.planWork.title}
+            currentPackage={session.planWork.packageName}
+            saveStatus={session.saveStatus}
+            flushAllWrites={session.flushAllWrites}
             onClose={() => setTransferOpen(false)}
             onImported={afterImport}
+            onSwitched={afterSwitch}
           />,
           document.body,
         )}

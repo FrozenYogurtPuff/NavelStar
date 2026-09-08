@@ -10,6 +10,74 @@ import type { WorkDto } from "./contract";
 /** Shared with `writes.ts`: one place decides where the service is. */
 export const API_BASE = import.meta.env.VITE_API_BASE ?? "/api";
 
+// ---------------------------------------------------------------------------
+// 代次：这一份 work 是第几代包
+// ---------------------------------------------------------------------------
+
+/**
+ * 后端在**每一个**响应上挂的那个头。**只有这一份**：读它的是这里，挂它的是
+ * `writes.ts` 的 `attempt()`。
+ */
+export const PACKAGE_GENERATION_HEADER = "X-NavelStar-Package-Generation";
+
+/**
+ * 手上这一份 `work` 是**第几代包**。没有就是 `null`。
+ *
+ * ## 它守的是哪个洞（`09-02-package-management/design.md` 8.6）
+ *
+ * 「现在开着哪一部」是**后端进程**上的一个状态，不是这一个标签页上的。作者在另一
+ * 个窗口、另一台设备上切过包之后，这个标签页手里的正文、卡片、计划全都属于**上一
+ * 部作品**，而它自己不知道——下一笔写入会照着旧世界的 id 落到**新包**里去。
+ *
+ * 代次是那件事的编号：后端每切一次包就加一，每一笔写入把手上这个数带上去，对不上
+ * 就 409 拦掉。**它只是一个整数，不含包名**——包名进不了这个头，也进不了 URL
+ * （design 8.4：包身份只走那一条专门的切包请求的 body）。
+ *
+ * ## 缺席不是 0
+ *
+ * 头缺席时这里存的是 `null`，不是 `0`。后端那边「缺席 ⇒ 放行」，所以一个存成 0 的
+ * 代次会被当成**一个真的代次**送上去，而 0 恰好是个合法的代次——第一代。于是每一
+ * 笔写入都会撞上一次 409，而作者看到的是一句「别的地方切过包了」，可是谁都没切过。
+ */
+let generation: number | null = null;
+
+/** 手上那个代次。`writes.ts` 每发一笔请求读一次。 */
+export function packageGeneration(): number | null {
+  return generation;
+}
+
+/**
+ * 换掉手上那个数。
+ *
+ * **只有两处写它**：这个文件里 `GET /work` 回来的时候（下面的 `noteGeneration`），
+ * 和 `writes.ts` 里 `POST /packages/select` 成功的时候。
+ *
+ * **别顺手扩成「每个响应回来都更新一次」。** 那样做等于把守卫拆掉：别的地方切包
+ * 之后，这一笔写入撞 409，而那次 409 的响应头上带的是**新的**代次；照它更新一次，
+ * 下一笔写入就名正言顺地落进另一部作品里了——正是这一格要拦的那件事。
+ */
+export function rememberPackageGeneration(next: number | null): void {
+  generation = next;
+}
+
+/** 严格一点：`"3x"` 不算 3。取不出整数就当这次回话没带代次。 */
+function integerOf(raw: string): number | null {
+  const trimmed = raw.trim();
+  return /^-?\d+$/.test(trimmed) ? Number(trimmed) : null;
+}
+
+/**
+ * 这次回话说包是第几代。**以这次回话为准**：头缺席就把手上那个数清掉。
+ *
+ * 清掉而不是留着，理由和「缺席不是 0」是同一条的另一半：留着一个上一次听来的数，
+ * 而这次的后端根本不发这个头（旧版本、被代理剥掉），那笔写入带上去的就是一个谁都
+ * 没保证过的数。带不上去只是回到没有守卫的状态，带错了是拦住一笔本该落库的写入。
+ */
+function noteGeneration(response: Response): void {
+  const raw = response.headers.get(PACKAGE_GENERATION_HEADER);
+  generation = raw === null ? null : integerOf(raw);
+}
+
 /** Every failure the shell has to be able to say something useful about. */
 export type WorkLoadFailure =
   | { kind: "unreachable"; detail: string }
@@ -145,5 +213,10 @@ export async function fetchWork(signal?: AbortSignal): Promise<WorkLoadResult> {
       },
     };
   }
+  // 记代次的位置**卡在这里，不在上面**：代次说的是「手上这份 work 属于第几代包」，
+  // 所以它只跟着一份**真的读回来了的** work 走。上面每一条失败分支都不换代次——
+  // 那几条走完，屏幕上留着的还是上一份 work（`reloadWork()` 的规矩是「读不回来就
+  // 什么都不动」），此刻把新代次记下来，等于让旧世界的下一笔写入拿着新包的通行证。
+  noteGeneration(response);
   return { ok: true, work: payload };
 }
