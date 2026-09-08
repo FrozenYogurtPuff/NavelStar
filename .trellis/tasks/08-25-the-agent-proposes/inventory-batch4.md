@@ -547,3 +547,76 @@ fe 那句「丙类 9 → 8」是按**原始编号**写的；本表头在它写�
 「应用之前真的打了一个可以回去的点」这句话，在 `backend/` 那两处修好、用例在分支上转绿
 之后（B）才成立，现在成立了。**但丙 #5 的改判没有由 fe 自己动**——档位和 §5.1 的丙类
 数字仍按原样留着，等调度/作者点头再翻。
+
+## 14. 丙 #4 与丙 #11 的改判（调度侧实测，2026-09-08）
+
+清点这两条是因为 §5.1 的丙类只剩五条，而其中两条的「为什么做不了」写得不成立。
+**两条都不需要作者点头，也都不需要新基础设施**——这正是当初把它们放进丙类的理由。
+
+### 14.1 丙 #4「跨层工具读取与前端上下文一致」→ **已完成**
+
+原账说「两侧各自有测试，但没有同一 fixture 的跨层响应逐项一致性守卫；需要跨层
+fixture/集成框架」。**两句都已经不成立**：
+
+- **同一份 fixture，两侧都读、都逐条断言。** `contracts/context-list-golden.json`
+  （11 条用例）：后端 `backend/tests/test_context_list.py:17` 读它，`:24`
+  `test_context_list_matches_every_golden_case` 逐条 `actual == case["expect"]`；
+  前端 `frontend/src/contextList.golden.test.ts:7` 读同一个文件，`:43` 逐条
+  `toEqual(one.expect)`。
+- **「工具读取」那一侧也钉住了，而且钉的是真正的接缝。** 读工具不是直接把
+  `build_context_list` 的结果发出去，中间隔着 `agent_tools.py:578`
+  `_tool_context_list_shape`——它把 entry 的 id 换成「某个已注册读工具真能吃下的那个
+  id」，吃不下的（纲目 owner）直接把 id 摘掉。这一层才是跨层合同的要害，而
+  `test_context_list.py:51` `test_context_list_tool_ids_are_consumable_by_read_tools`
+  正是对着它写的：把 11 条用例全走一遍 `read_context_list`，**对每一个还带 id 的
+  entry 真的去调对应的读工具**并断言 `found is True`，不带 id 的那一支断言
+  `"id" not in entry`，最后再用 `checked == 118` 把条数钉死，防止守卫悄悄缩水。
+
+**守卫存在 ≠ 守卫咬人，所以变异过了。** 在游离树 `bev3`（detach 到 `9e6e6ce`）上，
+基线 `backend/tests/test_context_list.py` **7 passed**；改 `_tool_context_list_shape`：
+
+| 变异 | 改法 | 结果 |
+| --- | --- | --- |
+| c1 | 纲目 entry 的 id 不再摘掉 | **2 failed**（`..._ids_are_consumable_by_read_tools` + `test_outline_entries_...`） |
+| c2 | 可读 entry 的 id 不换成工具能吃的那个 | **1 failed**（`..._ids_are_consumable_by_read_tools`） |
+
+两支各自都咬。（原本还排了一个 c3「整个 reshape 变成恒等函数」，锚点文本与源码里
+既有的一行重合，脚本自己的锚点检查把它挡下来了、没有写进文件——所以那一次的
+「7 passed」是**没变异的基线**，不是「变异没红」。c1、c2 已经把两支都覆盖，c3 冗余，
+撤掉。）
+
+### 14.2 丙 #11「`read_setting_card` 与 `proposal_base` 的 `card.kind` 跨工具合同」→ **改归甲类，可直接派工**
+
+先说实测的合同现状（种子包 `巡夜录.navelstar`，逐张卡跑一遍
+`read_setting_card` → 把它报的 `kind` 原样当 `target.kind` 交给 `proposal_base`）：
+
+- `k1`/`k2`/`k3`/`k4`/`k5` → `read.kind = "concept"` → `proposal_base` 收下，
+  `base["kind"]` 原样回 `"concept"`；
+- `rel1`/`rel2` → `read.kind = "relation"` → 同样一致；
+- 计划节点 `n1`–`n8` → `read_setting_card` 回的是 **`found: false`**、
+  `message: "查不到：设定卡「n1」"` 外加一份 `candidates`，**整份返回里根本没有
+  `kind` 这个键**。所以模型在这里拿不到任何 kind 可以回传，
+  `proposal_base` 抛的那句「这个 id 是计划节点，不能作为设定卡描述目标」是**正确
+  行为，不是合同破裂**。
+
+（这一条写下来是因为我自己第一版探针差点把它读反：探针用 `r.get("kind")` 取值，
+键不存在时得到 `None`，打印出来像是「读工具报了个 proposal_base 不认的 kind」。
+把 `found` 一并打出来才看清那是「读不到」的形状。同 `probe-fallback-masks-a-broken-probe`
+那一族：**指向正确的结论也可能是瘸腿得出来的**。）
+
+**所以合同今天是成立的，缺的只是钉住它的那颗钉子。** 现有最近的两条都只钉了一半：
+`backend/tests/test_change_set.py:353` 钉的是**不一致时报错**；
+`backend/tests/test_agent_tools.py:219` 钉的是候选表的 kind 词表是
+`{"concept","relation"}`——都没有把「读工具交给模型的那个 kind，提议工具必须原样
+收下」连起来断言。全仓没有任何测试把 `read_setting_card` 的 `kind` 喂回
+`proposal_base` / `propose_description_change`。
+
+这件事**不需要作者裁决，也不需要跨层框架**，就是一条普通后端测试，因此从丙类移到
+甲类，派工单 65-BE。当初归丙是记账口径错了，不是条件变了。
+
+### 14.3 改判后的丙类
+
+原五条 → **剩三条**：#1（固定 10 条真实模型回归剧本留档，要真模型/真 key/作者亲跑）、
+#7 的后半截（还原后 writeQueue 的真实服务集成链）、以及 #10（`now_time_id` 读/提议列
+一致性）——#10 已由作者 2026-09-08 裁决「必须写明改哪一刻，可以有 `now` 这类语法糖」，
+正在以 65 之前的 64-BE 落地，落地并复核后即从丙类销账。
