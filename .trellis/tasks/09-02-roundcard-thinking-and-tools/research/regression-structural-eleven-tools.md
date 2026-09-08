@@ -121,9 +121,39 @@ at="now"  → now={"id": "t5", "title": "结案前夜"}  条目 16
 第 5 个槽，也就是 `at`，`now_time_id` 一直是 `None`）。
 **「省略 `at` + 本轮有此刻」这条路径没有任何测试**——而它恰恰是真模型三次里走两次的那条。
 
-> 已派 78-BE 修此处并补钉。判据是变异形的三条，其中一条专门证明断言落在**条目集合**
-> 上而不是落在 `now` 表头上：只把表头改对、底下仍按初始算的「修法」会照样绿，
-> 那比不修更糟。
+**修在 `0f97d79`**（`backend/agent_tools.py` +`backend/tests/test_agent_tools.py`，+23/-4）：
+`at` 省略时回落到本轮此刻，补测
+`test_read_context_list_omitted_at_uses_current_projection_and_entries`。
+
+判据是变异形的三条，其中一条专门证明断言落在**条目集合**上而不是落在 `now` 表头上：
+只把表头改对、底下仍按初始算的「修法」会照样绿，那比不修更糟。三条我自己在游离树上
+又跑了一遍，与 be 报的一字不差：
+
+```
+BASELINE 0f97d79        exit=0  557 passed          红的测试(0): []
+M1 拆掉回落            exit=1  1 failed, 556 passed  红的测试(1): ['..._omitted_at_uses_current_projection_and_entries']
+M2 回落写成 origin     exit=1  1 failed, 556 passed  同上
+M3 只把 now 表头改对   exit=1  1 failed, 556 passed  同上
+```
+
+**这一修顺带带出第二处不一致，修在 `463b237`。** `0f97d79` 把「查不到：时间轴时刻」
+那道校验从 `if at is not None:` 里挪了出来，于是它**也管住了回落进来的 `now_time_id`**。
+后果是同一个坏掉的「此刻」（作者的此刻停在一个已被采纳的提议删掉的时刻——
+`backend/app.py:762` 那个 header 是原样取的、不校验，而 `time.point.remove` 真的存在），
+三个读工具行为分了岔，我实测：
+
+```
+read_context_list(at 省略) → found=False  message='查不到：时间轴时刻'
+read_timeline(at 省略)     → found=True   now.title='⚠ 查不到这个时刻'
+read_setting_card          → found=True   now.title='⚠ 查不到这个时刻'
+```
+
+`463b237` 把两支分开：**显式给的 `at` 查不到照旧打回**（模型自己给错了就该当面说），
+**回落进来的此刻查不到则降级出结果**、只在 `now` 上挂 ⚠。558 条全绿。
+
+**这一处是我的 brief 漏写带出来的，不是 be 的错**：78-BE 我只要了「省略时回落」，
+没写「回落的那个此刻本身坏掉时怎么办」。记在这儿——
+**一个修法可以在补上第一个岔口的同时开出第二个，要查 brief 没点名的那条边。**
 
 ---
 
