@@ -577,6 +577,59 @@ def test_registered_propose_tool_does_not_change_work(seeded: Path) -> None:
     assert after == before, "注册后的 propose 工具不能改动作品任何内容"
 
 
+def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
+    return {
+        "search_text": (agent_module.search_text_tool, {"keyword": "夜"}),
+        "read_chapter": (agent_module.read_chapter_tool, {"chapter_id": "c1"}),
+        "read_setting_card": (agent_module.read_setting_card_tool, {"title_or_id": "k1"}),
+        "read_plan_node": (agent_module.read_plan_node_tool, {"title_or_id": "n1"}),
+        "read_material": (agent_module.read_material_tool, {"title_or_id": "m1"}),
+        "read_card_versions": (agent_module.read_card_versions_tool, {"title_or_id": "k1"}),
+        "read_context_list": (agent_module.read_context_list_tool, {"chapter_id": "c1"}),
+        "propose_text_change": (agent_module.propose_text_change_tool, {
+            "chapter_id": "c1", "anchored_text": "巡夜", "new_text": "改", "rationale": "r",
+        }),
+        "propose_description_change": (agent_module.propose_description_change_tool, {
+            "target": {"type": "plan.node", "id": "n1"},
+            "new_description": "改", "rationale": "r", "at": "origin",
+        }),
+        "read_timeline": (agent_module.read_timeline_tool, {}),
+        "propose_time_point_add": (agent_module.propose_time_point_add_tool, {
+            "parent_id": "sf2", "after_id": "t1", "title": "新增时刻",
+            "description": "说明", "rationale": "r",
+        }),
+        "propose_time_point_move": (agent_module.propose_time_point_move_tool, {
+            "id": "t2", "parent_id": "sf2", "after_id": "t1", "rationale": "r",
+        }),
+        "propose_time_point_rename": (agent_module.propose_time_point_rename_tool, {
+            "id": "t1", "title": "入司夜改", "description": "说明", "rationale": "r",
+        }),
+        "propose_time_point_remove": (agent_module.propose_time_point_remove_tool, {
+            "id": "t2", "rationale": "r",
+        }),
+        "propose_card_existence": (agent_module.propose_card_existence_tool, {
+            "id": "k1", "exists_from": "origin", "exists_until": "t4", "rationale": "r",
+        }),
+        "propose_plan_node_add": (agent_module.propose_plan_node_add_tool, {
+            "line_id": "l1", "parent_id": None, "after_id": "n1", "title": "新增节点",
+            "body": "正文", "rationale": "r",
+        }),
+        "propose_plan_node_remove": (agent_module.propose_plan_node_remove_tool, {
+            "id": "n2", "rationale": "r",
+        }),
+        "propose_plan_node_move": (agent_module.propose_plan_node_move_tool, {
+            "id": "n6", "after_id": "n3", "rationale": "r",
+        }),
+        "propose_relation_add": (agent_module.propose_relation_add_tool, {
+            "a_id": "k1", "b_id": "k2", "type": "同僚", "description": "新关系",
+            "rationale": "r", "directed": False,
+        }),
+        "propose_relation_remove": (agent_module.propose_relation_remove_tool, {
+            "id": "rel1", "rationale": "r",
+        }),
+    }
+
+
 def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, monkeypatch) -> None:
     """七个工具全都要对得上，不只是被 dispatch 测试跑到的那一个。
 
@@ -598,36 +651,18 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
     ).FunctionModel(stream_function=stream_function))
     run_agui_dispatch(seeded, "names-all", "run-names-all", "问")
 
-    cases: list[tuple[Any, dict[str, Any]]] = [
-        (agent_module.search_text_tool, {"keyword": "夜"}),
-        (agent_module.read_chapter_tool, {"chapter_id": "c1"}),
-        (agent_module.read_setting_card_tool, {"title_or_id": "s1"}),
-        (agent_module.read_plan_node_tool, {"title_or_id": "p1"}),
-        (agent_module.read_material_tool, {"title_or_id": "m1"}),
-        (agent_module.read_card_versions_tool, {"title_or_id": "s1"}),
-        (agent_module.read_context_list_tool, {"chapter_id": "c1"}),
-        (agent_module.propose_text_change_tool, {
-            "chapter_id": "c1", "anchored_text": "巡夜", "new_text": "改", "rationale": "r",
-        }),
-        (agent_module.propose_description_change_tool, {
-            "target": {"type": "plan.node", "id": "p1"},
-            "new_description": "改", "rationale": "r",
-        }),
-        (agent_module.read_timeline_tool, {}),
-    ]
     recorded: list[str] = []
-    for function, arguments in cases:
+    for expected_name, (function, arguments) in _registered_tool_calls().items():
         deps = agent_module.AgentDeps(
-            work=load_work(seeded), now_time_id=None, focus={},
-            package=str(seeded), thread_id="names-all", round_id="run-names-all",
+            work=load_work(seeded), now_time_id="t3", focus={},
+            package=str(seeded), thread_id=f"names-{expected_name}",
+            round_id=f"run-{expected_name}",
         )
         function(SimpleNamespace(deps=deps), **arguments)
-        recorded.extend(call["name"] for call in deps.tool_calls)
+        assert len(deps.tool_calls) == 1
+        recorded.append(deps.tool_calls[0]["name"])
 
-    assert recorded == ["search_text", "read_chapter", "read_setting_card",
-                        "read_plan_node", "read_material", "read_card_versions",
-                        "read_context_list", "propose_text_change", "propose_description_change", "read_timeline"]
-    recorded.extend(["propose_time_point_add", "propose_time_point_move", "propose_time_point_rename", "propose_time_point_remove", "propose_card_existence", "propose_plan_node_add", "propose_plan_node_remove", "propose_plan_node_move", "propose_relation_add", "propose_relation_remove"])
+    assert len(recorded) == 20
     assert sorted(observed["registered"]) == sorted(recorded), (
         f"模型看见的是 {observed['registered']}，落表的是 {recorded}；prd.md §3 按这二十个名字写死了摘要句式"
     )
@@ -679,6 +714,55 @@ def test_agent_tool_parameter_contract_comes_from_model_schema(seeded: Path, mon
         for name, tool in registered.items()
     }
     assert observed == contract, f"模型 schema 是 {observed}，合同文件是 {contract}"
+
+
+def test_recorded_propose_arguments_are_json_and_match_contract(seeded: Path) -> None:
+    contract = json.loads((Path(__file__).parents[2] / "contracts" / "agent-tools.json").read_text())
+    propose_contract = {name: parameters for name, parameters in contract.items()
+                        if name.startswith("propose_")}
+    cases = {name: case for name, case in _registered_tool_calls().items()
+             if name.startswith("propose_")}
+    assert set(cases) == set(propose_contract), (
+        f"合同里的 propose 工具是 {sorted(propose_contract)}，真实调用表是 {sorted(cases)}"
+    )
+
+    for name, parameters in propose_contract.items():
+        function, arguments = cases[name]
+        deps = agent_module.AgentDeps(
+            work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded),
+            thread_id=f"arguments-{name}", round_id=f"arguments-{name}",
+        )
+        function(SimpleNamespace(deps=deps), **arguments)
+        assert len(deps.tool_calls) == 1
+        recorded = deps.tool_calls[0]["arguments"]
+        json.dumps(recorded, ensure_ascii=False)
+        assert set(recorded) == set(parameters), (
+            f"{name} 落表参数是 {sorted(recorded)}，合同参数是 {sorted(parameters)}"
+        )
+
+
+def test_recorded_structure_tool_call_survives_save_round(seeded: Path) -> None:
+    contract = json.loads((Path(__file__).parents[2] / "contracts" / "agent-tools.json").read_text())
+    function, arguments = _registered_tool_calls()["propose_time_point_add"]
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded),
+        thread_id="serializable-structure", round_id="serializable-structure-round",
+    )
+    function(SimpleNamespace(deps=deps), **arguments)
+    save_round(
+        seeded, thread_id=deps.thread_id, round_id=deps.round_id, focus={},
+        user_message="新增一个时刻", context_text="", messages=[], tool_calls=deps.tool_calls,
+    )
+
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        assert conn.execute("SELECT COUNT(*) FROM thread WHERE id=?", (deps.thread_id,)).fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM round WHERE id=?", (deps.round_id,)).fetchone()[0] == 1
+        row = conn.execute(
+            "SELECT arguments_json FROM tool_call WHERE round_id=?", (deps.round_id,)
+        ).fetchone()
+        assert row is not None
+        assert conn.execute("SELECT COUNT(*) FROM tool_call WHERE round_id=?", (deps.round_id,)).fetchone()[0] == 1
+    assert set(json.loads(row[0])) == set(contract["propose_time_point_add"])
 
 
 def test_agent_tool_parameter_contract_catches_m4b_args_drift(seeded: Path) -> None:
