@@ -3,6 +3,7 @@ import { work } from "./fixture";
 import {
   buildCardEntry,
   buildContextList,
+  buildOutlineEntry,
   contextSections,
   renderContextList,
   type ContextEntry,
@@ -132,15 +133,14 @@ describe("② 计划", () => {
     ]);
   });
 
-  it("keeps an unwritten 纲目 on the list, tickable, but out of the budget", () => {
-    // 卷二与第八章都还没写纲目。摆着是因为那一行就是去写它的入口；默认不勾，是因为
-    // 发一段空的给模型是纯浪费。「勾不动」和「默认不发」不是一回事。
+  it("keeps an unwritten 纲目 visible but unavailable", () => {
+    // 卷二与第八章都还没写纲目。清单仍显示「还没写」，但不能勾选发送空正文。
     const empty = outlineRows(buildContextList(work, { at: AT_C8 }, "t5"));
     expect(
       empty.map((entry) => [entry.id, entry.badge, entry.included, entry.available]),
     ).toEqual([
-      ["plan:outline:volume:v2", "还没写", false, true],
-      ["plan:outline:chapter:c8", "还没写", false, true],
+      ["plan:outline:volume:v2", "还没写", false, false],
+      ["plan:outline:chapter:c8", "还没写", false, false],
     ]);
 
     const written = outlineRows(buildContextList(work, { at: AT_C1 }, "t1"));
@@ -150,6 +150,9 @@ describe("② 计划", () => {
       [`${volumeOutline("v1").length} 字`, true, true],
       [`${chapterOutline("c1").length} 字`, true, true],
     ]);
+
+    const manuallyExcluded = buildOutlineEntry(work, "chapter", "c1", { included: false });
+    expect(manuallyExcluded).toMatchObject({ included: false, available: true });
   });
 
   /**

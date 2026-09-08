@@ -102,6 +102,24 @@ def test_outline_entries_are_available_and_carry_content() -> None:
     assert all("id" not in entry for entry in outlines)
 
 
+def test_empty_outline_entries_are_not_available() -> None:
+    case = next(
+        case for case in GOLDEN["cases"]
+        if case["focus"]["at"]["chapterId"] == "c8"
+    )
+    result = read_context_list(
+        GOLDEN["work"], case["focus"]["at"]["chapterId"],
+        case["focus"]["at"]["beatId"], case["focus"].get("selection"), case["now"]
+    )
+    outlines = [
+        entry for section in result["sections"] for entry in section["entries"]
+        if entry.get("detail", {}).get("kind") == "outline"
+    ]
+    assert len(outlines) == 2
+    assert all(entry["available"] is False for entry in outlines)
+    assert all(entry["included"] is False for entry in outlines)
+
+
 def test_read_card_versions_defaults_to_changed_moments() -> None:
     result = read_card_versions(GOLDEN["work"], "沈砚")
     assert result["found"] is True

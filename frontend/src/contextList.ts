@@ -570,8 +570,8 @@ function planSection(
  * 因为它不只是「当前章那一条」：「＋ 添加大纲」要能把**别的**卷、别的章的纲目也加进来，
  * 而手动加入这件事整个是靠 id 认目标的。固定 id 会让第二条把第一条顶掉。
  *
- * `available` 恒为真、`included` 看写没写：一条空的纲目仍然是勾得动的（那一行本来就是
- * 去写它的入口），只是默认不占预算——发一段空的给模型是纯浪费。
+ * `available` 看写没写：空纲目仍留在清单里提示作者，但不能勾选发送一段空正文。
+ * `included` 仍接受稀疏 override；有正文时作者可以手动取消，不由 available 反向覆盖。
  *
  * 卷 / 章找不到时返回 null，跟 `manualEntry` 里别的几支一样：作者删掉一个卷之后，
  * 那条手动加入的记录还留着，重建时应当悄悄落空，而不是造一行指向不存在的东西。
@@ -601,7 +601,7 @@ export function buildOutlineEntry(
     sendTitle: title,
     badge: body.length > 0 ? `${body.length} 字` : "还没写",
     included: overrides.included ?? body.length > 0,
-    available: true,
+    available: body.length > 0,
     pinned: overrides.pinned ?? false,
     note: overrides.note ?? "",
     reason: overrides.reason ?? "手动加入",
