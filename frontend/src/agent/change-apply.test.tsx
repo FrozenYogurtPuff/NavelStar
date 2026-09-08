@@ -236,7 +236,13 @@ function openChangeList(items: ChangeItemView[]): Wire[] {
 /** 挂起来、点「应用」、让写入链跑起来。回的是这一路上真的发出去的每一条请求。 */
 async function adoptOne(item: ChangeItemView): Promise<Wire[]> {
   const wire = openChangeList([item]);
-  fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+  // 这一步等的是 `openChangeList` 里那份 stub 的变更清单渲染到屏幕上。满负载跑全量的
+  // 时候它会超过 testing-library 缺省的 1000 毫秒，于是这个文件里走这条路的那 11 条
+  // 会零星地红。上面 `adopted` 等 PATCH 收口给的就是 3000——同一个文件里同一类等待，
+  // 一个 3000 一个缺省 1000，是不一致，不是有意的区别。
+  fireEvent.click(
+    await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }),
+  );
   await act(async () => {
     await new Promise((done) => setTimeout(done, 0));
   });
