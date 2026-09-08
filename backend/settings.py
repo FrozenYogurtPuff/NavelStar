@@ -261,7 +261,18 @@ def model_view(package: str | Path) -> dict[str, Any]:
 
 
 def _canonical_settings(existing: dict[str, Any], profiles: list[dict[str, Any]]) -> dict[str, Any]:
-    return {"version": 3, "profiles": profiles}
+    result = dict(existing)
+    for key in (
+        "provider",
+        "enabledModels",
+        "availableModels",
+        "availableModelsBaseUrl",
+        "activeProfile",
+        "activeProfileFallback",
+    ):
+        result.pop(key, None)
+    result.update({"version": 3, "profiles": profiles})
+    return result
 
 
 def _settings_for_write() -> tuple[dict[str, Any], list[dict[str, Any]]]:

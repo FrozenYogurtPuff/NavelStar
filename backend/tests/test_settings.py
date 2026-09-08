@@ -93,6 +93,65 @@ def test_provider_profile_rename_only_changes_name(tmp_path: Path, monkeypatch) 
     assert client.patch("/settings/provider/profiles/missing", json={"name": "x"}).status_code == 404
 
 
+def test_settings_writes_preserve_works_root_across_profile_mutations(tmp_path: Path, monkeypatch) -> None:
+    config = tmp_path / "config"
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
+    monkeypatch.delenv("NAVELSTAR_WORKS_HOME", raising=False)
+    works = tmp_path / "configured-works"
+    config.mkdir()
+    (config / "settings.json").write_text(
+        json.dumps({
+            "version": 3,
+            "worksRoot": str(works),
+            "profiles": [{"id": "a", "name": "旧", "baseUrl": "http://one", "enabled": True}],
+        }),
+        encoding="utf-8",
+    )
+    from backend.settings import delete_provider, rename_provider
+
+    assert rename_provider("a", "新") == {"saved": True}
+    assert json.loads((config / "settings.json").read_text())["worksRoot"] == str(works)
+    assert works_root() == works
+    assert delete_provider("a")["saved"] is False
+    assert json.loads((config / "settings.json").read_text())["worksRoot"] == str(works)
+    assert works_root() == works
+
+
+def test_v1_compatibility_keys_are_not_written_back_as_a_default_profile(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    config = tmp_path / "config"
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
+    config.mkdir()
+    works = tmp_path / "configured-works"
+    (config / "settings.json").write_text(
+        json.dumps({
+            "provider": {"baseUrl": "http://one"},
+            "enabledModels": ["old"],
+            "availableModels": ["old"],
+            "availableModelsBaseUrl": "http://one",
+            "activeProfile": "old",
+            "activeProfileFallback": "old",
+            "worksRoot": str(works),
+        }),
+        encoding="utf-8",
+    )
+    from backend.settings import _canonical_settings, user_settings, write_provider
+
+    write_provider("http://one", None, [], "second", name="第二")
+    saved = json.loads((config / "settings.json").read_text())
+    assert saved["worksRoot"] == str(works)
+    assert {item.get("name") for item in saved["profiles"]} == {"默认", "第二"}
+    assert not any(key in saved for key in (
+        "provider", "enabledModels", "availableModels", "availableModelsBaseUrl",
+        "activeProfile", "activeProfileFallback",
+    ))
+    empty = _canonical_settings(user_settings(), [])
+    assert empty["profiles"] == []
+    assert empty["worksRoot"] == str(works)
+    assert "provider" not in empty
+
+
 def test_api_key_never_enters_package_tree(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
     package = tmp_path / "book.navelstar"
