@@ -126,14 +126,16 @@ def read_setting_card_tool(ctx: RunContext[AgentDeps], title_or_id: str) -> dict
 
 def read_card_versions_tool(ctx: RunContext[AgentDeps], title_or_id: str, at_ids: list[str] | None = None) -> dict[str, Any]:
     """读取一张卡在若干时刻的多版本。优先用 id；给不出 id 时才用精确标题，重名会被打回来。"""
-    args = {"title_or_id": title_or_id, "at_ids": at_ids}
-    return ctx.deps.call("read_card_versions", args, read_card_versions(ctx.deps.work, title_or_id, at_ids))
+    resolved_at_ids = None if at_ids is None else [resolve_at_alias(value, ctx.deps.now_time_id) for value in at_ids]
+    args = {"title_or_id": title_or_id, "at_ids": resolved_at_ids}
+    return ctx.deps.call("read_card_versions", args, read_card_versions(ctx.deps.work, title_or_id, at_ids, ctx.deps.now_time_id))
 
 
 def read_context_list_tool(ctx: RunContext[AgentDeps], chapter_id: str, beat_id: str | None = None, selection: str | None = None, at: str | None = None) -> dict[str, Any]:
     """按焦点和此刻重算本轮上下文清单。优先用开场清单里的 id；给不出 id 时才用标题，重名会被打回来。"""
+    at = resolve_at_alias(at, ctx.deps.now_time_id)
     args = {"chapter_id": chapter_id, "beat_id": beat_id, "selection": selection, "at": at}
-    return ctx.deps.call("read_context_list", args, read_context_list(ctx.deps.work, chapter_id, beat_id, selection, at))
+    return ctx.deps.call("read_context_list", args, read_context_list(ctx.deps.work, chapter_id, beat_id, selection, at, ctx.deps.now_time_id))
 
 
 def read_plan_node_tool(ctx: RunContext[AgentDeps], title_or_id: str) -> dict[str, Any]:
@@ -220,7 +222,9 @@ def propose_time_point_remove_tool(ctx: RunContext[AgentDeps], id: str, rational
 def propose_card_existence_tool(ctx: RunContext[AgentDeps], id: str, exists_from: str | None = None, exists_until: str | None = None, rationale: str = "") -> dict[str, Any]:
     """提议设置卡片存在时间范围，只写入变更清单，不修改作品。"""
     from .agent_tools import propose_card_existence
-    return ctx.deps.call("propose_card_existence", locals(), propose_card_existence(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, exists_from, exists_until, rationale))
+    exists_from = resolve_at_alias(exists_from, ctx.deps.now_time_id)
+    exists_until = resolve_at_alias(exists_until, ctx.deps.now_time_id)
+    return ctx.deps.call("propose_card_existence", locals(), propose_card_existence(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, exists_from, exists_until, rationale, ctx.deps.now_time_id))
 
 
 def propose_plan_node_add_tool(ctx: RunContext[AgentDeps], line_id: str, parent_id: str | None, after_id: str | None, title: str, body: str, rationale: str) -> dict[str, Any]:

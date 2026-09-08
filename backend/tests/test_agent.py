@@ -456,6 +456,49 @@ def test_description_wrapper_resolves_now_in_recorded_arguments(seeded: Path) ->
         assert "now" not in deps.tool_calls[-1]["arguments"].values()
 
 
+def test_temporal_wrappers_record_resolved_now_arguments(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded),
+        thread_id="temporal-wrappers", round_id="temporal-wrappers",
+    )
+    ctx = cast(Any, SimpleNamespace(deps=deps))
+    agent_module.read_context_list_tool(ctx, "c1", at="now")
+    agent_module.read_card_versions_tool(ctx, "k1", ["now"])
+    existence = agent_module.propose_card_existence_tool(
+        ctx, "k1", exists_from="now", rationale="因为",
+    )
+    assert deps.tool_calls[-3]["arguments"]["at"] == "t3"
+    assert deps.tool_calls[-2]["arguments"]["at_ids"] == ["t3"]
+    assert deps.tool_calls[-1]["arguments"]["exists_from"] == "t3"
+    assert "now" not in deps.tool_calls[-1]["arguments"].values()
+    assert existence["item"]["payload"]["exists_from"] == "t3"
+
+    no_now = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+        thread_id="temporal-wrappers-origin", round_id="temporal-wrappers-origin",
+    )
+    agent_module.propose_card_existence_tool(
+        cast(Any, SimpleNamespace(deps=no_now)), "k1", exists_from="t3", rationale="因为",
+    )
+    assert no_now.tool_calls[-1]["arguments"]["exists_from"] == "t3"
+
+
+def test_existence_wrapper_rejects_unknown_or_origin_without_appending(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+        thread_id="bad-existence", round_id="bad-existence",
+    )
+    ctx = cast(Any, SimpleNamespace(deps=deps))
+    before = len(list_items(seeded))
+    for value in ("now", "origin", "unknown"):
+        with pytest.raises(ValueError, match="真实时刻"):
+            agent_module.propose_card_existence_tool(
+                ctx, "k1", exists_from=value, rationale="因为",
+            )
+    assert len(list_items(seeded)) == before
+    assert deps.tool_calls == []
+
+
 def test_downstream_append_type_error_is_not_labeled_invalid_target(seeded: Path, monkeypatch) -> None:
     def boom(*_args, **_kwargs):
         raise TypeError("Object of type set is not JSON serializable")

@@ -6,13 +6,16 @@ import pytest
 from backend import cards as _cards  # noqa: F401
 from backend.agent_tools import (
     propose_card_existence,
+    read_card_versions,
     read_chapter,
+    read_context_list,
     read_material,
     read_plan_node,
     read_setting_card,
     read_timeline,
     search_text,
 )
+from backend.change_set import list_items
 from backend.storage import load_work
 
 
@@ -22,6 +25,62 @@ def test_card_existence_proposal_does_not_cache_impact_counts(seeded) -> None:
     assert "snapshotsOutsideRange" not in item
     assert "impact" not in item
     assert "count" not in item
+
+
+def test_read_context_list_resolves_now_to_the_current_projection_and_rejects_unknown(seeded) -> None:
+    work = load_work(seeded)
+    context_now = read_context_list(work, "c1", at="now", now_time_id="t3")
+    context_t3 = read_context_list(work, "c1", at="t3", now_time_id="t3")
+    assert context_now == context_t3
+    assert any(
+        entry.get("badge") == "◷ 初始+青绫抵司"
+        for section in context_now["sections"]
+        for entry in section["entries"]
+        if entry.get("id") == "k1"
+    )
+    missing = read_context_list(work, "c1", at="gone", now_time_id="t3")
+    assert missing["found"] is False
+    assert missing["message"] == "查不到：时间轴时刻"
+
+
+def test_read_card_versions_resolves_now_and_rejects_the_named_unknown_id(seeded) -> None:
+    work = load_work(seeded)
+    assert read_card_versions(work, "k1", ["now"], "t3") == read_card_versions(work, "k1", ["t3"], "t3")
+    unknown = read_card_versions(work, "k1", ["t1", "gone", "t3"], "t3")
+    assert unknown["found"] is False
+    assert "gone" in unknown["message"]
+
+
+def test_read_timeline_resolves_now_and_retains_unknown_moment_guard(seeded) -> None:
+    work = load_work(seeded)
+    assert read_timeline(work, "now", "t3") == read_timeline(work, "t3", "t3")
+    missing = read_timeline(work, "gone", "t3")
+    assert missing["found"] is False
+    assert missing["message"] == "查不到：时间轴时刻"
+
+
+def test_temporal_tools_use_origin_when_now_has_no_current_moment(seeded) -> None:
+    work = load_work(seeded)
+    assert read_timeline(work, "now", None) == read_timeline(work, "origin", None)
+    assert read_context_list(work, "c1", at="now", now_time_id=None) == read_context_list(work, "c1", at="origin")
+    assert read_card_versions(work, "k1", ["now"], None) == read_card_versions(work, "k1", ["origin"], None)
+    assert read_card_versions(work, "k1", ["origin"], None)["versions"]
+    before = len(list_items(seeded))
+    with pytest.raises(ValueError, match="真实时刻"):
+        propose_card_existence(str(seeded), "thread", "no-now", "k1", "now", None, "r", None)
+    with pytest.raises(ValueError, match="真实时刻"):
+        propose_card_existence(str(seeded), "thread", "origin", "k1", "origin", None, "r", None)
+    assert len(list_items(seeded)) == before
+
+
+def test_propose_card_existence_resolves_and_rejects_temporal_aliases(seeded) -> None:
+    resolved = propose_card_existence(str(seeded), "thread", "now-existence", "k1", "now", None, "r", "t3")
+    explicit = propose_card_existence(str(seeded), "thread", "explicit-existence", "k1", "t3", None, "r")
+    assert resolved["item"]["payload"] == explicit["item"]["payload"] == {"exists_from": "t3"}
+    with pytest.raises(ValueError, match="真实时刻"):
+        propose_card_existence(str(seeded), "thread", "bad-existence", "k1", "unknown", None, "r", "t3")
+    with pytest.raises(ValueError, match="真实时刻"):
+        propose_card_existence(str(seeded), "thread", "origin-existence", "k1", "origin", None, "r", "t3")
 
 
 def test_read_chapter_accepts_exact_title_and_resolves_id(seeded) -> None:

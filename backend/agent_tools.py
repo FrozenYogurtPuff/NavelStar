@@ -139,6 +139,7 @@ def read_timeline(
     """列出故事时间轴，或返回某一时刻的卡片、计划节点和章节详情。"""
     nodes = _time_nodes(work)
     if at is not None:
+        at = resolve_at_alias(at, now_time_id)
         at_id = None if at == "origin" else at
         if at != "origin" and _time_shape(work, at_id)["order"] is None:
             return {**_now(work, now_time_id), "found": False, "message": "查不到：时间轴时刻", "at": _time_shape(work, at_id)}
@@ -607,16 +608,22 @@ def _tool_context_list_shape(result: dict[str, Any]) -> dict[str, Any]:
 def read_context_list(
     work: Mapping[str, Any], chapter_id: str, beat_id: str | None = None,
     selection: str | None = None, at: str | None = None,
+    now_time_id: str | None = None,
 ) -> dict[str, Any]:
     """按焦点和此刻重算本轮上下文清单；word budget 与 cap 由宿主控制。"""
+    if at is not None:
+        at = resolve_at_alias(at, now_time_id)
+        if at != "origin" and _time_shape(work, at)["order"] is None:
+            return {**_now(work, now_time_id), "found": False, "message": "查不到：时间轴时刻"}
     focus = {"at": {"chapterId": chapter_id, "beatId": beat_id}}
     if selection is not None:
         focus["selection"] = selection
-    return _tool_context_list_shape(build_context_list(work, focus, at))
+    return _tool_context_list_shape(build_context_list(work, focus, None if at == "origin" else at))
 
 
 def read_card_versions(
     work: Mapping[str, Any], title_or_id: str, at_ids: list[str] | None = None,
+    now_time_id: str | None = None,
 ) -> dict[str, Any]:
     """读取一张设定卡在指定时刻的多版本及其三态投影。"""
     matches = [(kind, card) for kind, card in _cards(work) if card.get("id") == title_or_id]
@@ -628,11 +635,17 @@ def read_card_versions(
     snapshots = card.get("snapshots", {}) or {}
     ids = at_ids if at_ids is not None else list(snapshots)
     nodes = {n.get("id"): n for n in _time_nodes(work) if n.get("kind") == "point"}
-    versions = []
-    for time_id in ids:
-        if time_id not in nodes:
+    resolved_ids = [resolve_at_alias(time_id, now_time_id) for time_id in ids]
+    for time_id in resolved_ids:
+        if time_id == "origin":
             continue
-        versions.append({"at": _time_shape(work, time_id), "projection": project(work, card, time_id)})
+        if time_id not in nodes:
+            return {"found": False, "message": f"查不到：时间轴时刻 {time_id}"}
+    versions = [
+        {"at": _time_shape(work, None if time_id == "origin" else time_id),
+         "projection": project(work, card, None if time_id == "origin" else time_id)}
+        for time_id in resolved_ids
+    ]
     return {"found": True, "kind": kind, "id": card.get("id"), "title": card.get("title", ""), "versions": versions}
 
 
@@ -821,9 +834,26 @@ def propose_time_point_remove(package: str, thread_id: str, round_id: str, id: s
     return _append_structural(package, thread_id, round_id, "time.point.remove", {"id": id}, {}, rationale)
 
 
-def propose_card_existence(package: str, thread_id: str, round_id: str, id: str, exists_from: str | None, exists_until: str | None, rationale: str) -> dict[str, Any]:
-    if exists_from is None and exists_until is None: raise InvalidTarget("这一次调用什么都没改，是不是漏填了")
-    return _append_structural(package, thread_id, round_id, "card.existence", {"id": id}, {k: v for k, v in (("exists_from", exists_from), ("exists_until", exists_until)) if v is not None}, rationale)
+def propose_card_existence(
+    package: str, thread_id: str, round_id: str, id: str,
+    exists_from: str | None, exists_until: str | None, rationale: str,
+    now_time_id: str | None = None,
+) -> dict[str, Any]:
+    if exists_from is None and exists_until is None:
+        raise InvalidTarget("这一次调用什么都没改，是不是漏填了")
+    resolved_from = resolve_at_alias(exists_from, now_time_id)
+    resolved_until = resolve_at_alias(exists_until, now_time_id)
+    nodes = {node.get("id") for node in _time_nodes(load_work(package)) if node.get("kind") == "point"}
+    for name, value in (("exists_from", resolved_from), ("exists_until", resolved_until)):
+        if value is None:
+            continue
+        if value == "origin" or value not in nodes:
+            raise InvalidTarget(f"查不到在场区间的时刻 {value}：{name} 必须是真实时刻 id")
+    return _append_structural(
+        package, thread_id, round_id, "card.existence", {"id": id},
+        {k: v for k, v in (("exists_from", resolved_from), ("exists_until", resolved_until)) if v is not None},
+        rationale,
+    )
 
 
 def propose_plan_node_add(package: str, thread_id: str, round_id: str, line_id: str, parent_id: str | None, after_id: str | None, title: str, body: str, rationale: str) -> dict[str, Any]:
