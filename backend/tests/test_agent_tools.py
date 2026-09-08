@@ -72,6 +72,14 @@ def test_read_context_list_omitted_at_uses_current_projection_and_entries(seeded
     assert ("关联设定与关系", "沈砚 →怀疑→ 程录事") in entries(omitted)
 
 
+def test_read_context_list_omitted_unknown_now_falls_back_to_origin_with_warning(seeded) -> None:
+    work = load_work(seeded)
+    result = read_context_list(work, "c1", now_time_id="gone")
+    assert "found" not in result
+    assert result["now"] == {"id": "gone", "title": "⚠ 查不到这个时刻", "order": None}
+    assert result["sections"] == read_context_list(work, "c1", at="origin")["sections"]
+
+
 def test_read_context_list_resolves_now_to_the_current_projection_and_rejects_unknown(seeded) -> None:
     work = load_work(seeded)
     context_now = read_context_list(work, "c1", at="now", now_time_id="t3")

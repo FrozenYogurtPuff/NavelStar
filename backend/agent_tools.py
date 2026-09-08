@@ -611,11 +611,19 @@ def read_context_list(
     now_time_id: str | None = None,
 ) -> dict[str, Any]:
     """按焦点和此刻重算本轮上下文清单；word budget 与 cap 由宿主控制。"""
-    if at is None:
+    omitted_at = at is None
+    if omitted_at:
         at = now_time_id or "origin"
     at = resolve_at_alias(at, now_time_id)
     if at != "origin" and _time_shape(work, at)["order"] is None:
-        return {**_now(work, now_time_id), "found": False, "message": "查不到：时间轴时刻"}
+        if not omitted_at:
+            return {**_now(work, now_time_id), "found": False, "message": "查不到：时间轴时刻"}
+        focus = {"at": {"chapterId": chapter_id, "beatId": beat_id}}
+        if selection is not None:
+            focus["selection"] = selection
+        result = _tool_context_list_shape(build_context_list(work, focus, None))
+        result["now"] = _time_shape(work, now_time_id)
+        return result
     focus = {"at": {"chapterId": chapter_id, "beatId": beat_id}}
     if selection is not None:
         focus["selection"] = selection
