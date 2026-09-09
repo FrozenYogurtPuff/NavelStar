@@ -27,6 +27,22 @@ from backend.history import (
 from backend.storage import connect, create_package
 
 
+def test_chapter_history_length_uses_javascript_whitespace(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    with connect(path) as conn:
+        conn.execute(
+            "UPDATE chapter SET text = ? WHERE id = ?",
+            ("甲\n\u3000乙\n", "c"),
+        )
+        conn.commit()
+    version = create_version(path, label="含空白")
+    row = next(
+        item for item in list_chapter_history(path, "c")
+        if item["versionId"] == version["id"]
+    )
+    assert row["length"] == 2
+
+
 def test_uncovered_history_routes_round_trip(tmp_path: Path) -> None:
     path = package(tmp_path)
     client = TestClient(create_app(path))
@@ -354,7 +370,7 @@ def test_chapter_history_lists_indexed_versions_and_reads_presence_and_text(tmp_
     assert rows[present["id"]] == {
         "versionId": present["id"], "createdAt": present["createdAt"],
         "label": "有正文", "source": "manual", "presence": "present",
-        "title": "第一章", "length": 4, "readable": True,
+        "title": "第一章", "length": 3, "readable": True,
     }
     assert rows[empty["id"]]["presence"] == "present"
     assert rows[empty["id"]]["title"] == "第一章"

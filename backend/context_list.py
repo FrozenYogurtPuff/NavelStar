@@ -149,9 +149,9 @@ def build_context_list(work: Mapping[str, Any], focus: Mapping[str, Any], now_id
         v=next((x for x in _items(work,'volumes') if x['id']==ch.get('volumeId')),None)
         if v:
             outline = v.get('outline', '')
-            pe.append({'id':f'plan:outline:volume:{v["id"]}','section':'plan','title':f'卷纲 · {v["title"]}','sendTitle':f'卷纲 · {v["title"]}','badge':f'{len(outline)} 字' if outline else '还没写','included':bool(outline),'available':bool(outline),'pinned':False,'note':'','reason':'当前章所属卷','detail':{'kind':'outline','scope':'volume','volumeId':v['id'],'body':outline}})
+            pe.append({'id':f'plan:outline:volume:{v["id"]}','section':'plan','title':f'卷纲 · {v["title"]}','sendTitle':f'卷纲 · {v["title"]}','badge':f'{manuscript_character_count(outline)} 字' if outline else '还没写','included':bool(outline),'available':bool(outline),'pinned':False,'note':'','reason':'当前章所属卷','detail':{'kind':'outline','scope':'volume','volumeId':v['id'],'body':outline}})
         outline = ch.get('outline', '')
-        pe.append({'id':f'plan:outline:chapter:{ch["id"]}','section':'plan','title':f'章纲 · {ch["title"]}','sendTitle':f'章纲 · {ch["title"]}','badge':f'{len(outline)} 字' if outline else '还没写','included':bool(outline),'available':bool(outline),'pinned':False,'note':'','reason':'当前章','detail':{'kind':'outline','scope':'chapter','chapterId':ch['id'],'body':outline}})
+        pe.append({'id':f'plan:outline:chapter:{ch["id"]}','section':'plan','title':f'章纲 · {ch["title"]}','sendTitle':f'章纲 · {ch["title"]}','badge':f'{manuscript_character_count(outline)} 字' if outline else '还没写','included':bool(outline),'available':bool(outline),'pinned':False,'note':'','reason':'当前章','detail':{'kind':'outline','scope':'chapter','chapterId':ch['id'],'body':outline}})
     sections=[{'id':'selection','title':'当前选区','hint':'','more':0,'entries':[{'id':'selection','section':'selection','title':where,'sendTitle':where,'badge':'','included':True,'available':True,'pinned':False,'note':'','reason':'光标所在','detail':{'kind':'selection','where':where,'text':sel}}]},{'id':'plan','title':'计划','hint':f'{len(pe)} 项','more':0,'entries':pe}]
     te=[]
     def ce(c,inc,current,reason):

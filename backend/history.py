@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Literal, get_args
 
 from .storage import DERIVED_DIRNAME, NotFoundError, PackageError, package_db_path
+from .text_metrics import manuscript_character_count
 
 HistorySource = Literal["manual", "before-apply", "before-import", "before-restore", "session"]
 HISTORY_DIRNAME = "history"
@@ -264,7 +265,7 @@ def _chapter_history_snapshot(
     result = {
         "presence": "present",
         "title": str(row[0]),
-        "length": len(text),
+        "length": manuscript_character_count(text),
         "readable": True,
     }
     if include_text:

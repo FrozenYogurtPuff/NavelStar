@@ -102,6 +102,22 @@ def test_outline_entries_are_available_and_carry_content() -> None:
     assert all("id" not in entry for entry in outlines)
 
 
+def test_outline_badges_use_javascript_whitespace() -> None:
+    work = json.loads(json.dumps(GOLDEN["work"]))
+    work["volumes"][0]["outline"] = "卷\n\u3000纲"
+    work["chapters"][0]["outline"] = "章\t纲"
+    result = build_context_list(
+        work, {"at": {"chapterId": "c1", "beatId": None}}, None
+    )
+    outlines = {
+        entry["detail"]["scope"]: entry
+        for section in result["sections"] for entry in section["entries"]
+        if entry.get("detail", {}).get("kind") == "outline"
+    }
+    assert outlines["volume"]["badge"] == "2 字"
+    assert outlines["chapter"]["badge"] == "2 字"
+
+
 def test_empty_outline_entries_are_not_available() -> None:
     case = next(
         case for case in GOLDEN["cases"]
