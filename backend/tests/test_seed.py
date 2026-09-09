@@ -10,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from backend.storage import load_work
+from backend.text_metrics import manuscript_character_count
 
 from .conftest import paragraph_ranges
 
@@ -126,6 +127,6 @@ def test_paragraph_ranges_mirror_splits_on_a_single_newline() -> None:
 def test_word_count_is_computed_and_never_stored(seeded: Path) -> None:
     chapters = {c["id"]: c for c in load_work(seeded)["chapters"]}
     for chapter in chapters.values():
-        assert chapter["wordCount"] == len(chapter["text"])
+        assert chapter["wordCount"] == manuscript_character_count(chapter["text"])
     assert chapters["c3"]["wordCount"] > 0
     assert chapters["c4"]["wordCount"] == 0, "an unwritten chapter counts zero"

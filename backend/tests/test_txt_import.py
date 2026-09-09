@@ -117,6 +117,12 @@ def empty_package(p):
     )
 
 
+def test_preview_word_count_uses_javascript_whitespace() -> None:
+    result = split_manuscript("第一章\n\u3000\n\t\ufeff第二章\n正文")
+    assert result["chapters"][0]["wordCount"] == 0
+    assert result["chapters"][1]["wordCount"] == 2
+
+
 def test_preview_and_import_share_split_result_and_import_appends(tmp_path):
     p = tmp_path / "i.navelstar"
     empty_package(p)

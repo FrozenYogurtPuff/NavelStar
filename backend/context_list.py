@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from .projection import project, version_at
+from .text_metrics import manuscript_character_count
 
 BUDGET=4000
 CAP=5
@@ -154,11 +155,11 @@ def build_context_list(work: Mapping[str, Any], focus: Mapping[str, Any], now_id
     sections=[{'id':'selection','title':'当前选区','hint':'','more':0,'entries':[{'id':'selection','section':'selection','title':where,'sendTitle':where,'badge':'','included':True,'available':True,'pinned':False,'note':'','reason':'光标所在','detail':{'kind':'selection','where':where,'text':sel}}]},{'id':'plan','title':'计划','hint':f'{len(pe)} 项','more':0,'entries':pe}]
     te=[]
     def ce(c,inc,current,reason):
-        words=c.get('wordCount',0) or len(c.get('text','')); return {'id':f'text:{c["id"]}','section':'text','title':f'{c["title"]}（当前章）' if current else c['title'],'sendTitle':c['title'],'badge':f'{words} 字','included':inc,'available':True,'pinned':False,'note':'','reason':reason,'detail':{'kind':'chapter','chapterId':c['id'],'words':words,'text':c.get('text',''),'current':current,'beatTitle':beat.get('title') if current and beat else None}}
+        words=c.get('wordCount',0) or manuscript_character_count(c.get('text','')); return {'id':f'text:{c["id"]}','section':'text','title':f'{c["title"]}（当前章）' if current else c['title'],'sendTitle':c['title'],'badge':f'{words} 字','included':inc,'available':True,'pinned':False,'note':'','reason':reason,'detail':{'kind':'chapter','chapterId':c['id'],'words':words,'text':c.get('text',''),'current':current,'beatTitle':beat.get('title') if current and beat else None}}
     if ch:
-        te.append(ce(ch,True,True,'当前章')); spent=ch.get('wordCount',0) or len(ch.get('text','')); here=_nindex(work,{'chapterId':ch['id'],'beatId':None}); earlier=sorted([( _nindex(work,{'chapterId':c['id'],'beatId':None}),c) for c in _items(work,'chapters') if 0<=_nindex(work,{'chapterId':c['id'],'beatId':None})<here and c.get('text','').strip()],reverse=True); listed=0
+        te.append(ce(ch,True,True,'当前章')); spent=ch.get('wordCount',0) or manuscript_character_count(ch.get('text','')); here=_nindex(work,{'chapterId':ch['id'],'beatId':None}); earlier=sorted([( _nindex(work,{'chapterId':c['id'],'beatId':None}),c) for c in _items(work,'chapters') if 0<=_nindex(work,{'chapterId':c['id'],'beatId':None})<here and c.get('text','').strip()],reverse=True); listed=0
         for _,c in earlier:
-            listed+=1; w=c.get('wordCount',0) or len(c.get('text','')); ok=spent+w<=budget; te.append(ce(c,ok,False,'往前补足字数预算' if ok else '超出字数预算'))
+            listed+=1; w=c.get('wordCount',0) or manuscript_character_count(c.get('text','')); ok=spent+w<=budget; te.append(ce(c,ok,False,'往前补足字数预算' if ok else '超出字数预算'))
             if ok:spent+=w
             else:break
         inc=sum(x['detail']['words'] for x in te if x['included']); sections.append({'id':'text','title':'关联正文','hint':f'约 {inc} 字','more':max(0,len(earlier)-listed),'entries':te})

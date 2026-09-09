@@ -120,6 +120,24 @@ def test_empty_outline_entries_are_not_available() -> None:
     assert all(entry["included"] is False for entry in outlines)
 
 
+def test_context_list_fallback_word_count_uses_javascript_whitespace() -> None:
+    work = json.loads(json.dumps(GOLDEN["work"]))
+    chapter = next(chapter for chapter in work["chapters"] if chapter["id"] == "c4")
+    chapter["wordCount"] = 0
+    chapter["text"] = "\u3000\n\t\ufeff"
+    result = build_context_list(
+        work,
+        {"at": {"chapterId": "c4", "beatId": None}},
+        None,
+    )
+    entry = next(
+        entry for section in result["sections"] for entry in section["entries"]
+        if entry["id"] == "text:c4"
+    )
+    assert entry["detail"]["words"] == 0
+    assert entry["badge"] == "0 字"
+
+
 def test_read_card_versions_defaults_to_changed_moments() -> None:
     result = read_card_versions(GOLDEN["work"], "沈砚")
     assert result["found"] is True

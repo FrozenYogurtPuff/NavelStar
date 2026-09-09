@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .aggregate import aggregate_assembler
+from .text_metrics import manuscript_character_count
 
 CURRENT_SCHEMA_VERSION = 3
 PACKAGE_SUFFIX = ".navelstar"
@@ -593,7 +594,9 @@ def _load_chapters(conn: sqlite3.Connection) -> dict[str, Any]:
                 "title": c["title"],
                 "outline": c["outline"],
                 # Derived from `text`, never stored (design 1.3).
-                "wordCount": len(c["text"]),
+                # This is the same whitespace-free measure as frontend manuscriptCharacterCount;
+                # the author reported on 2026-09-09 that chapter counts did not match.
+                "wordCount": manuscript_character_count(c["text"]),
                 "version": c["version"],
                 "timePointId": c["time_point_id"],
                 "beats": beat_by_chapter.get(c["id"], []),

@@ -9,6 +9,7 @@ from time import time
 from typing import Any
 
 from .plan import _bump, _write_package
+from .text_metrics import manuscript_character_count
 
 _DECOR = "【】〖〗〔〕★☆◆◇■□●○※＊*=＝-－_~〓|｜"
 _INVISIBLE = "\ufeff\u200b\u200c\u200d\u2060"
@@ -138,7 +139,7 @@ def split_manuscript(text: str, overrides: dict[int, str] | None = None, filenam
     accepted = [c for c in accepted if c.get("accepted")]
     if not accepted:
         stem = filename.rsplit("/", 1)[-1].rsplit(".", 1)[0]
-        return {"volumes": [], "chapters": [{"title": stem, "text": _body(lines), "firstLine": _body(lines).split("\n", 1)[0] if _body(lines) else "", "wordCount": len(_body(lines))}], "rejected": rejected}
+        return {"volumes": [], "chapters": [{"title": stem, "text": _body(lines), "firstLine": _body(lines).split("\n", 1)[0] if _body(lines) else "", "wordCount": manuscript_character_count(_body(lines))}], "rejected": rejected}
     if not any(c["kind"] == "chapter" for c in accepted):
         accepted = [{**c, "kind": "chapter"} for c in accepted]
     first = accepted[0]["line"]
@@ -153,7 +154,7 @@ def split_manuscript(text: str, overrides: dict[int, str] | None = None, filenam
             current_volume = {"title": c["title"], "line": c["line"], "chapters": []}; volumes.append(current_volume); continue
         next_line = accepted[index + 1]["line"] if index + 1 < len(accepted) else len(lines) + 1
         body = _body(lines[c["line"]: next_line - 1])
-        chapter = {"title": c["title"], "line": c["line"], "text": body, "firstLine": body.split("\n", 1)[0] if body else "", "wordCount": len(body), "volumeIndex": len(volumes) - 1 if current_volume else None}
+        chapter = {"title": c["title"], "line": c["line"], "text": body, "firstLine": body.split("\n", 1)[0] if body else "", "wordCount": manuscript_character_count(body), "volumeIndex": len(volumes) - 1 if current_volume else None}
         chapters.append(chapter)
         if current_volume: current_volume["chapters"].append(chapter)
     return {"volumes": volumes, "chapters": chapters, "rejected": rejected}
