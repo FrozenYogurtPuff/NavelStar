@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Glyph } from "./ui";
 
 /**
  * 正文上头那一条编辑按钮条。
@@ -11,10 +12,26 @@ import { useState } from "react";
  * 富文本，摆一颗加粗上去就是承诺一件这块正文做不到的事。七颗按钮全是「对这一章做
  * 一件事」，没有一颗改字的样子。
  *
- * **只写字，不画图标。** 仓库里那套 `Glyph` 是一张有限的字符表（`ui.tsx`），撤销、
+ * ## 七颗全是图标（2026-09-09 改的）
+ *
+ * ~~**只写字，不画图标。** 仓库里那套 `Glyph` 是一张有限的字符表（`ui.tsx`），撤销、
  * 重做、复制、粘贴四件事在里面一个对应的记号都没有。给它们各编一个记号，作者就得
- * 先猜「⇱ 是复制还是粘贴」。唯一的例外是 ✦：那是作者自己在正文里认得的那个记号，
- * 也是这颗按钮要打开的那张卡上的记号，写成别的反而对不上。
+ * 先猜「⇱ 是复制还是粘贴」。~~
+ *
+ * 作者实测第三波直接裁了：「改成 icon 按钮」。上面那条反对意见里**有一半是真问题**
+ * ——记号确实要新编，编出来确实有人得猜。所以不是把它删掉了事，是把它答掉：
+ *
+ * - **每一颗都带 `aria-label`（中文名）和 `title`（中文名＋快捷键）。** 鼠标停上去
+ *   就报名字，读屏器也报得出来。猜这件事因此有一个一秒钟就问得到的答案；从前七颗
+ *   里只有三颗有 `title`，那时候「先猜」才是真的没处问。
+ * - **记号尽量复用，不新编。** 查找用现成的 `search`，历史版本用现成的 `file`——
+ *   顶栏菜单里「历史版本…」用的就是它，而且两颗按钮开的是同一个面板
+ *   （`session.versionsOpen`），同一件事同一个记号。
+ * - **躲开同屏上已经有主的记号。** 历史版本没有用 `history` 那个 `↺`：创作页上
+ *   「退回默认时点」和「修订历史」已经在用它，一个记号两个意思比新编一个还贵。
+ *
+ * ✦ 那一颗仍旧是 ✦：那是作者自己在正文里认得的那个记号，也是这颗按钮要打开的那张
+ * 卡上的记号，写成别的反而对不上。
  *
  * ## 剪贴板这两颗，坑在浏览器那边
  *
@@ -121,8 +138,12 @@ export function ManuscriptToolbar({
     onPaste(value);
   };
 
+  /*
+   * 图标位是正方的：七颗一样宽，那条按钮条才读得出是一排同级的东西。28×28 比从前
+   * 那个 `px-2.5 py-1` 的文字按钮**更大**，图标化没有把可点面积换小。
+   */
   const action =
-    "rounded-lg px-2.5 py-1 text-[13px] text-[#6f6459] ring-1 ring-transparent transition hover:bg-white hover:ring-[#e3dbd2] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent disabled:hover:ring-transparent";
+    "grid h-7 w-7 shrink-0 place-items-center rounded-lg text-[14px] text-[#6f6459] ring-1 ring-transparent transition hover:bg-white hover:ring-[#e3dbd2] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent disabled:hover:ring-transparent";
 
   return (
     <div className="shrink-0 border-b border-[#ece4d9] bg-[#fffdf9] px-8 py-1.5">
@@ -136,18 +157,20 @@ export function ManuscriptToolbar({
           disabled={!canUndo}
           onClick={onUndo}
           className={action}
+          aria-label="撤销"
           title="撤销（⌘Z）"
         >
-          撤销
+          <Glyph name="undo" />
         </button>
         <button
           type="button"
           disabled={!canRedo}
           onClick={onRedo}
           className={action}
+          aria-label="重做"
           title="重做（⇧⌘Z）"
         >
-          重做
+          <Glyph name="redo" />
         </button>
         <span className="mx-1 h-4 w-px bg-[#e6ded4]" />
         <button
@@ -155,9 +178,10 @@ export function ManuscriptToolbar({
           aria-pressed={finding}
           onClick={onToggleFind}
           className={`${action} ${finding ? "bg-white ring-[#dfd2bd]" : ""}`}
+          aria-label="查找"
           title="章内查找（⌘F）"
         >
-          查找
+          <Glyph name="search" />
         </button>
         {/* 没选区就 disabled。点了没反应比没有这颗按钮贵——作者会以为是坏了，
             然后再点三次。同一句话写在原来左栏那颗「章内查找」头上。 */}
@@ -166,8 +190,10 @@ export function ManuscriptToolbar({
           disabled={!canCopy}
           onClick={() => void copy()}
           className={action}
+          aria-label="复制"
+          title="复制（⌘C）"
         >
-          复制
+          <Glyph name="copy" />
         </button>
         {/* 粘贴要有落点：没有光标就不知道往哪儿插。整段追加到章末不是作者按这颗
             按钮时想的那件事。 */}
@@ -176,24 +202,32 @@ export function ManuscriptToolbar({
           disabled={!hasCaret}
           onClick={() => void paste()}
           className={action}
+          aria-label="粘贴"
+          title="粘贴（⌘V）"
         >
-          粘贴
+          <Glyph name="paste" />
         </button>
         <span className="mx-1 h-4 w-px bg-[#e6ded4]" />
+        {/* 可及名字里带着 ✦：这颗按钮和正文里那个 ✦ 小标记是同一件事，名字里不写出
+            那个记号，图标化之后读屏器那边就再没有任何东西把两者对上了。 */}
         <button
           type="button"
           disabled={!hasCaret}
           onClick={onCollab}
           className={action}
+          aria-label="AI 辅助 ✦"
+          title="AI 辅助 ✦"
         >
-          AI 辅助 ✦
+          <Glyph name="spark" />
         </button>
         <button
           type="button"
           onClick={onOpenVersions}
           className={`${action} ml-auto`}
+          aria-label="查看历史版本"
+          title="查看历史版本"
         >
-          查看历史版本
+          <Glyph name="file" />
         </button>
       </div>
       {notice !== null && (

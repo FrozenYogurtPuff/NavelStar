@@ -611,7 +611,17 @@ function TopBar() {
   ];
   return (
     <header className="shrink-0 border-b border-[#d8cfc4] bg-[#fbfaf7]">
-      <div className="flex h-[68px] items-center justify-between px-6">
+      {/*
+        三列网格，不是 `justify-between`。
+        `justify-between` 把三个孩子摊到两端加中间，中间那一块落在**正中**的前提是
+        左右两块等宽——这里左边是书名 + 包名，右边只有一颗存盘点加一颗菜单，左边宽得多，
+        于是页签那一栏一直偏右。作者 2026-09-09 实测：「怎么感觉不居中了」。
+        两侧各占一个 `1fr`、中间按内容宽，页签那一栏就钉在容器正中，和两侧多宽无关。
+
+        用 `1fr` 不用 `minmax(0,1fr)`：`1fr` 的下限是内容宽，作品名长到撑破时它把页签
+        挤开，不会把书名截断。**截书名比页签偏一点贵**——书名是作者自己起的字。
+      */}
+      <div className="grid h-[68px] grid-cols-[1fr_auto_1fr] items-center px-6">
         <div className="flex items-center gap-3">
           <div className="grid h-9 w-9 place-items-center rounded-xl bg-[#172c2a] text-[20px] text-[#f6e7b0] shadow-sm">
             <Glyph name="book" />
@@ -621,7 +631,10 @@ function TopBar() {
                 就是「起名只在向导里，非空包改不了名」。空包的结构树里摆的是同
                 一个控件，不是它的复制品。 */}
             <WorkTitleField className="font-serif text-[19px] font-semibold tracking-tight text-[#273331]" inputClassName="w-[220px] border-b border-[#c9bcae] font-serif text-[19px] font-semibold tracking-tight text-[#273331]" />
-            <div className="mt-0.5 text-[12px] text-[#8d8277]">本机项目 · {session.planWork.packageName}</div>
+            {/* 「本机项目 · 」那个前缀作者 2026-09-09 点名去掉了，包名留着。这个
+                `<div>` 不能跟着删：它撑着左块的下半截，删了书名在 68px 里的垂直位置
+                会往下掉一截。 */}
+            <div className="mt-0.5 text-[12px] text-[#8d8277]">{session.planWork.packageName}</div>
           </div>
         </div>
         <nav className="flex items-center gap-1 rounded-xl bg-[#f0ece6] p-1">
@@ -641,7 +654,8 @@ function TopBar() {
             </button>
           ))}
         </nav>
-        <div className="flex items-center gap-3 text-[13px] text-[#8d8277]">
+        {/* 第三列，靠右收边：网格项默认拉伸满格，不收的话存盘点会飘到右列的左端。 */}
+        <div className="flex items-center gap-3 justify-self-end text-[13px] text-[#8d8277]">
           <SaveDot />
           <div className="relative">
             <TinyButton aria-label="作品菜单" aria-expanded={menuOpen} className="border border-[#d8cfc4] bg-white text-[#5c554e]" onClick={() => setMenuOpen(!menuOpen)}>

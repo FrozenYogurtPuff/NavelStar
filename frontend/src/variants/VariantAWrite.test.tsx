@@ -174,6 +174,87 @@ describe("结构树 · 章字数跟着手上的草稿走", () => {
   });
 });
 
+describe("字数 · 抬头和侧栏是同一把尺", () => {
+  /**
+   * 作者 2026-09-09 对着 dev server 实测报的：「侧边栏和正文标题栏旁边的章节字数
+   * 对不上」。
+   *
+   * 差的不是热更新，是**两把尺**：侧栏那一行走 `manuscriptCharacterCount`（不计
+   * 空白），抬头写的是 `text.length`（空格、换行全算）。两边读的是同一份文本，所以
+   * 正文里空白越多，两个数差得越远——一章分十段，光换行就差出十个字。
+   *
+   * 跟过来的是抬头不是侧栏：不计空白那把尺才让一章报的数等于它各节拍报的数之和。
+   *
+   * 这一条**必须用带空行的正文**：正文里一个空白都没有的话两把尺算出来一样，断言就
+   * 恒成立，那是一道永远绿的假闸门。下面第一句 `toBeLessThan` 就是钉这件事的。
+   */
+  it("正文里有空行和换行的时候，抬头报的数和侧栏那一行一模一样", () => {
+    openWrite();
+
+    const editor = screen.getByRole("textbox", { name: "章节正文" });
+    const typed = "雨停了。\n\n他把信摊开。\n\n  青绫纸，旧年的。\n";
+    editor.textContent = typed;
+    fireEvent.input(editor);
+
+    const bare = typed.replace(/\s/g, "").length;
+    expect(bare).toBeLessThan(typed.length);
+
+    expect(headerWordCount("第三章 青绫纸")).toBe(bare);
+    expect(headerWordCount("第三章 青绫纸")).toBe(chapterWordCount("青绫纸"));
+  });
+});
+
+describe("字数 · 没有字数就不出现那一格", () => {
+  /**
+   * 作者 2026-09-09 实测：「没有字数的时候不显示 -」。
+   *
+   * 撤掉的是**那一格**，不是把它印成空串：空串是一个没有字的元素，屏幕上看不出来，
+   * 读屏器那边照样报得出一格来。所以这里数的是格数，不是最后一格里印着什么。
+   *
+   * 抬头那个「0 字」不在这一族里：作者反对的是那根破折号，不是数字 0。抬头上「0 字」
+   * 是一句读得出来的话，侧栏上一根孤零零的「—」不是。
+   */
+  it("一个字都没有的章，行末那一格整个不渲染", () => {
+    openWrite();
+
+    const structure = screen.getAllByRole("complementary")[0];
+    const row = within(structure).getByText("南市").closest("button");
+    if (row === null) throw new Error("章名「南市」不在一颗按钮里");
+
+    // 记号、编号、章名——三格，没有第四格。
+    expect(row.children.length).toBe(3);
+    expect(row.textContent).not.toContain("—");
+  });
+
+  /**
+   * 节拍那一行跟着同一条规矩走：章那一行报不报数、节拍这一行报不报数，是同一件事
+   * （「同一份文本、同一把尺」不只管数怎么算，也管什么时候不报）。
+   *
+   * 这一格的两个 0 从前也没有分别——没有范围的节拍和有范围但一个字没写的节拍，印的
+   * 都是同一根「—」，所以撤掉它没有抹掉任何今天分得开的区别。
+   */
+  it("把一章清空，它底下节拍那几行的数也跟着不见", () => {
+    openWrite();
+    expect(
+      screen.getByRole("button", { name: /^节拍「未拆的信」字数 \d+$/ }),
+    ).toBeInTheDocument();
+
+    const editor = screen.getByRole("textbox", { name: "章节正文" });
+    editor.textContent = "";
+    fireEvent.input(editor);
+
+    // 节拍还在——不见的只是那一格数。
+    const beatRow = screen.getByText("未拆的信").parentElement;
+    if (beatRow === null) throw new Error("节拍「未拆的信」没有外层");
+    expect(
+      screen.queryByRole("button", { name: /^节拍「未拆的信」字数/ }),
+    ).toBeNull();
+    // 只看这一行：侧边栏别处还有一颗印着「—」的按钮（「确认添加节奏」），
+    // 泛筛会撞上它，那和这一条要问的事没关系。
+    expect(beatRow.textContent).not.toContain("—");
+  });
+});
+
 describe("current story time badge", () => {
   it("names the time for the chapter the author is in", () => {
     openWrite();
@@ -387,19 +468,41 @@ function goToChapter(shortTitle: string) {
  * 取的是那一行**最后一格**：抬头依次是记号、编号、章名（连着纲目预览），字数排在
  * 最后。不按 class 取——class 是样式，改配色就红；也不按「一串数字」取——编号那一格
  * 在没有「第 N 章」前缀的章上也会是数字，两格会撞。
+ *
+ * **按格数认「有没有字数」**，不按最后一格的内容认（2026-09-09 改）：一个字都没有
+ * 的章现在整格不渲染，那一行只剩三格。四格＝末格是字数，三格＝这一章没字数、报 0。
+ * 反过来写成「末格解析不出数字就当 0」看着更省事，但那样一来渲染坏掉（末格印成
+ * 「NaN」「undefined」）也会被当成「这章没字」悄悄报 0——一道认不出坏的闸门。
  */
 function chapterWordCount(shortTitle: string): number {
   const structure = screen.getAllByRole("complementary")[0];
   const row = within(structure).getByText(shortTitle).closest("button");
   if (row === null) throw new Error(`章名「${shortTitle}」不在一颗按钮里`);
-  const cell = row.lastElementChild;
-  if (cell === null) throw new Error(`章「${shortTitle}」那一行是空的`);
-  const shown = cell.textContent ?? "";
-  if (shown === "—") return 0;
+  const cells = row.children.length;
+  if (cells === 3) return 0;
+  if (cells !== 4)
+    throw new Error(`章「${shortTitle}」那一行有 ${cells} 格，认不出来`);
+  const shown = row.children[3].textContent ?? "";
   const count = Number(shown);
   if (!Number.isInteger(count))
     throw new Error(`章「${shortTitle}」行末那一格不是个数：「${shown}」`);
   return count;
+}
+
+/**
+ * 正文抬头那一行上报的字数（「N 字」里的 N）。
+ *
+ * 从 `h1` 那颗抬头往上取一层，字数就排在它旁边。不按 class、不按 `getByText(/\d+ 字/)`
+ * 全局取——屏幕上报「N 字」的地方不止一处。
+ */
+function headerWordCount(fullTitle: string): number {
+  const heading = screen.getByRole("heading", { name: fullTitle });
+  const row = heading.parentElement;
+  if (row === null) throw new Error(`抬头「${fullTitle}」没有外层`);
+  const shown = row.textContent ?? "";
+  const match = /(\d+) 字$/.exec(shown);
+  if (match === null) throw new Error(`正文抬头没报出字数：「${shown}」`);
+  return Number(match[1]);
 }
 
 /**

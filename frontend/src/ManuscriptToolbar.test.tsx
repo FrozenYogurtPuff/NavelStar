@@ -118,6 +118,12 @@ function openWriteSurface() {
 }
 
 const toolbar = () => screen.getByRole("toolbar", { name: "正文编辑" });
+/*
+ * 按**可及名字**取按钮，不是按看得见的字。七颗按钮 2026-09-09 全改成了图标，`Glyph`
+ * 是 `aria-hidden` 的，屏幕上再没有可读的字；`getByRole(…, { name })` 算的正是
+ * `aria-label`，所以这个找法跨过那一次改动没变——而这正是要它做的事：测试盯的是
+ * 「这颗按钮叫什么」，不是「这颗按钮上印着什么」。
+ */
 const key = (name: string) =>
   within(toolbar()).getByRole("button", { name }) as HTMLButtonElement;
 const editorBox = () => screen.getByRole("textbox", { name: "章节正文" });
@@ -150,9 +156,15 @@ describe("正文按钮条 · 摆在哪、有哪几颗", () => {
   it("在正文上头，七颗按钮都在，且一颗改字样子的都没有", () => {
     openWriteSurface();
 
+    /*
+     * 读 `aria-label` 不读 `textContent`：图标化之后 `textContent` 是七个记号，
+     * 断言那七个记号等于把这道闸门变成「图标别改」——那不是要钉的东西。要钉的是
+     * **七颗、就这七件事、按这个顺序**。名字一个不改：少一颗、多一颗、换个次序，
+     * 这一条都要红。
+     */
     const names = within(toolbar())
       .getAllByRole("button")
-      .map((node) => node.textContent);
+      .map((node) => node.getAttribute("aria-label"));
     expect(names).toEqual([
       "撤销",
       "重做",
@@ -166,9 +178,19 @@ describe("正文按钮条 · 摆在哪、有哪几颗", () => {
     /*
      * 作者原话：「当然本正文区域仍然不是富文本」。摆一颗加粗上去就是承诺一件这块
      * 正文做不到的事——点下去只能什么都不发生。
+     *
+     * 查的是 `aria-label` 和 `title`，不是 `queryByText`：按钮上现在没有字，
+     * `queryByText("加粗")` 从此永远返回 `null`，那是一道永远绿的假闸门。真加一颗
+     * 加粗按钮上去，它带的名字和悬停提示会写着「加粗」——查那两处才拦得住。
      */
+    const labels = within(toolbar())
+      .getAllByRole("button")
+      .flatMap((node) => [
+        node.getAttribute("aria-label") ?? "",
+        node.getAttribute("title") ?? "",
+      ]);
     for (const forbidden of ["加粗", "斜体", "下划线", "字号", "居中", "对齐"]) {
-      expect(within(toolbar()).queryByText(forbidden)).toBeNull();
+      expect(labels.filter((label) => label.includes(forbidden))).toEqual([]);
     }
   });
 });

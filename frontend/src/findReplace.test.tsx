@@ -110,7 +110,14 @@ function openWriteSurface(source: Work) {
 }
 
 const editorBox = () => screen.getByRole("textbox", { name: "章节正文" });
-const findField = () => screen.getByLabelText("查找");
+/**
+ * 这一条打开之后那个输入框。
+ *
+ * 按 role 取，不用 `getByLabelText`：正文按钮条那颗入口 2026-09-09 图标化之后带上了
+ * `aria-label="查找"`，屏幕上从此有两样东西叫「查找」，`getByLabelText` 分不开。
+ * 分得开的是角色——一个是 button，一个是 textbox。读屏器那边听到的也正是这个分别。
+ */
+const findField = () => screen.getByRole("textbox", { name: "查找" });
 const replaceField = () => screen.getByLabelText("替换为");
 const button = (name: string) => screen.getByRole("button", { name });
 /**
@@ -353,13 +360,13 @@ describe("章内查找 · 接到正文上", () => {
   it("编辑器上按 ⌘F 打开这一条，并压掉浏览器自带的查找", () => {
     stub();
     openWriteSurface(work);
-    expect(screen.queryByLabelText("查找")).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "查找" })).toBeNull();
     const notPrevented = fireEvent.keyDown(editorBox(), {
       key: "f",
       metaKey: true,
     });
     expect(notPrevented).toBe(false);
-    expect(screen.getByLabelText("查找")).toBeTruthy();
+    expect(findField()).toBeTruthy();
   });
 
   it("在正文上按 Esc 关掉这一条，包里一个字都没写", async () => {
@@ -369,7 +376,7 @@ describe("章内查找 · 接到正文上", () => {
     typeInto(findField(), "沈砚");
     typeInto(replaceField(), "沈砚儿");
     fireEvent.keyDown(editorBox(), { key: "Escape" });
-    expect(screen.queryByLabelText("查找")).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "查找" })).toBeNull();
     await waitFor(() =>
       expect(
         calls.filter(

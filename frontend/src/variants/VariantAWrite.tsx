@@ -187,7 +187,20 @@ function OutlineJump({
       type="button"
       aria-label={`去故事计划改「${title}」的${scope === "volume" ? "卷纲" : "章纲"}`}
       onClick={() => session.openOutlineAt({ scope, id: targetId })}
-      className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-[#b3a89c] transition hover:bg-white hover:text-[#9a5a00]"
+      /*
+       * 和底下那颗 × 同一套：平时是淡的，指到这一行才实（作者 2026-09-09：「这个图标
+       * 也改成 hover 上去显示」，「也」指的就是旁边那颗 ×）。`focus-visible` 那一支
+       * 管键盘，不然 Tab 走过来的人面对的是一颗看不见的按钮。
+       *
+       * **用 `opacity-0`，不是条件渲染、不是 `hidden`。** 那颗按钮一进一出就改行宽，
+       * 鼠标扫过整行的东西会左右跳；而且卷、章两行的 ↗ 右缘对齐（见下面卷那一行的
+       * `pr-1`）立刻作废——一边有元素一边没有，根本无从对齐。
+       *
+       * `group-hover:` 要祖先上有 `group` 才生效。章那一行本来就有；**卷那一行是这
+       * 次跟着补上的**，漏了的话卷上这颗 ↗ 会永久不可见，而 jsdom 不算 CSS，整套单元
+       * 测试一条都不会红。
+       */
+      className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-[#b3a89c] opacity-0 transition hover:bg-white hover:text-[#9a5a00] focus-visible:opacity-100 group-hover:opacity-100"
     >
       <Glyph name="arrow" />
     </button>
@@ -349,8 +362,18 @@ function StructureTree({
           )}
         {buckets.map((bucket) => (
           <div key={bucket.key} className="mb-5">
+            {/*
+              `group`：卷上那颗 ↗ 靠 `group-hover:` 显形（见 `OutlineJump`），没有
+              这个类它永久不可见——章那一行一直有，卷这一行是补的。
+
+              右内边距从 `px-2`（8px）拆成 `pl-2 pr-1`（左 8px 不动，右 4px）：卷、章
+              两行在同一个 `.mb-5` 里同宽，章那一行是 `pr-1`，右边差 4px 就是作者
+              2026-09-09 说的「卷的右上箭头和章没有对齐」。**改的是卷这一边**：章那
+              一行的 `pr-1` 和它里面 `OutlineJump` 那根 `flex-col items-center` 的宽度
+              是配套的，动章要重配两处。
+            */}
             <div
-              className={`flex items-center gap-2 px-2 pb-2 transition ${
+              className={`group flex items-center gap-2 pb-2 pl-2 pr-1 transition ${
                 dimmed ? "pointer-events-none opacity-35" : ""
               }`}
             >
@@ -387,6 +410,11 @@ function StructureTree({
                * 作者打一个字两行一起动。
                */
               const itemText = session.drafts[item.id] ?? item.text;
+              const itemCount = manuscriptCharacterCount(
+                itemText,
+                0,
+                itemText.length,
+              );
               return (
                 <div key={item.id}>
                   <div
@@ -441,10 +469,20 @@ function StructureTree({
                         </span>
                         <OutlinePreview outline={item.outline} />
                       </span>
-                      <span className="text-[12px] text-[#aaa095]">
-                        {manuscriptCharacterCount(itemText, 0, itemText.length) ||
-                          "—"}
-                      </span>
+                      {/*
+                        一个字都没有就**整格不渲染**（作者 2026-09-09：「没有字数的
+                        时候不显示 -」）。不是渲染空串：空串是一个没有字的元素，屏幕上
+                        看不出来，读屏器那边却还报得出一格。
+
+                        正文抬头那个「0 字」不跟着改：作者反对的是**那根破折号**，不是
+                        数字 0。抬头上「0 字」是一句读得出来的话；侧栏这里一根孤零零的
+                        「—」不是——它旁边没有任何字说明它在说什么。
+                      */}
+                      {itemCount > 0 && (
+                        <span className="text-[12px] text-[#aaa095]">
+                          {itemCount}
+                        </span>
+                      )}
                     </button>
                     <OutlineJump
                       scope="chapter"
@@ -554,19 +592,31 @@ function StructureTree({
                                 ✓
                               </button>
                             ) : (
-                              <button
-                                type="button"
-                                aria-label={`节拍「${beat.title}」字数 ${characterCount}`}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  if (!active) onBeatSelect?.(beat.id);
-                                  setEditingBeatId(beat.id);
-                                  setEditingTitle(beat.title);
-                                }}
-                                className="ml-auto text-[12px] tabular-nums opacity-60"
-                              >
-                                {characterCount > 0 ? characterCount : "—"}
-                              </button>
+                              /*
+                                章那一行报不报数、节拍这一行报不报数，是**同一条规矩**
+                                ——上面那段注释说的「同一份文本、同一把尺」不只管数怎么
+                                算，也管什么时候不报。一个字都没有就整格不渲染。
+
+                                这一格的两个 0 没有分别：没有范围的节拍和有范围但一个字
+                                没写的节拍，从前印的都是同一根「—」，撤掉它没有抹掉任何
+                                今天分得开的区别。它也不是这一行唯一的点击目标——外层那个
+                                `<div>` 的 `onClick` 干的是同一件事（选中并改名）。
+                              */
+                              characterCount > 0 && (
+                                <button
+                                  type="button"
+                                  aria-label={`节拍「${beat.title}」字数 ${characterCount}`}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    if (!active) onBeatSelect?.(beat.id);
+                                    setEditingBeatId(beat.id);
+                                    setEditingTitle(beat.title);
+                                  }}
+                                  className="ml-auto text-[12px] tabular-nums opacity-60"
+                                >
+                                  {characterCount}
+                                </button>
+                              )
                             )}
                             {colorBeatId === beat.id && (
                               <div
@@ -3222,17 +3272,26 @@ export function WriteSurface() {
         >
           <div className="flex items-start justify-between gap-5">
             <div>
+              {/* 「工作稿」那一截作者 2026-09-09 点名去掉了。分隔的那根斜杠跟着走
+                  ——只删后半截，剩下的是「卷名 /」，一根挂在半空的斜杠。 */}
               <div className="flex items-center gap-2 text-[13px] text-[#a0958a]">
                 <span>{session.planWork.volumes.find((volume) => volume.id === chapter.volumeId)?.title}</span>
-                <span>/</span>
-                <span>工作稿</span>
               </div>
               <div className="mt-2 flex items-baseline justify-between gap-5">
                 <h1 className="font-serif text-[31px] font-semibold tracking-tight text-[#2b3432]">
                   {chapter.title}
                 </h1>
+                {/*
+                  和侧边栏章那一行**同一把尺**。
+                  从前这里写的是 `text.length`：空格、换行全都算。侧栏那一行走的是
+                  `manuscriptCharacterCount`（不计空白）。两边读的是同一份文本
+                  （草稿优先，没有草稿才退回落库的正文），差的只有尺——分段越多差得
+                  越远。作者 2026-09-09 实测报的就是这个：「侧边栏和正文标题栏旁边的
+                  章节字数对不上」。跟过来的是抬头，不是侧栏：不计空白那把尺是作者认
+                  过的那把，一章报的数等于它各节拍报的数之和。
+                */}
                 <span className="shrink-0 text-[13px] tabular-nums text-[#9b9086]">
-                  {text.length} 字
+                  {manuscriptCharacterCount(text, 0, text.length)} 字
                 </span>
               </div>
             </div>
