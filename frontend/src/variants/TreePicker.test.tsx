@@ -5,13 +5,16 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { work } from "../fixture";
 import { defaultMoments } from "../pickers";
 import { SessionProvider } from "../session";
 import type { Tensed } from "../types";
 import { PickerHost, usePicker } from "./PickerHost";
+import { recordScrolls, restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
+
+afterEach(restoreScrollProbe);
 
 function openChapterPicker() {
   render(
@@ -169,6 +172,34 @@ describe("timeline picker", () => {
     const dialog = openTimePicker();
     fireEvent.click(dialog.parentElement!);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  /**
+   * **打开时滚到已选中那一行，滚的只有列表那一个容器。**
+   *
+   * ~~`selectedRef.current.scrollIntoView({ block: "center" })`~~ 是这里从前的写法。
+   * 它按规范滚的不是「那一个」容器，是目标**每一个**可滚的祖先，`overflow: hidden`
+   * 的也在内。这个对话框是浮在页面上的一层，底下压着 `App.tsx` 最外面那个
+   * `relative h-full overflow-hidden`（实测 `scrollHeight 1645 / clientHeight 1002`）
+   * ——浏览器实测：一打开选择器，那层没有滚动条的 hidden 就被推走 189.5px，关掉对话
+   * 框之后它**还停在那儿**，作者没有任何手势能把它推回去。作者报的那句「整个页面会
+   * 向上错误推动……无法还原」，说的就是这一族毛病。
+   *
+   * 所以这里断的不是「滚过」，是**只有它被滚过**，而且那一个是对话框里那条列表——
+   * 不是对话框本身（那里面还装着搜索框），更不是它下面的页面。
+   */
+  it("打开时只滚列表那一个容器，别的祖先一个都没动", () => {
+    const probe = recordScrolls();
+    const dialog = openTimePicker();
+
+    expect(probe.written).toHaveLength(1);
+    const list = probe.written[0] as HTMLElement;
+    const selected = within(dialog).getByRole("button", { name: "选择 入司夜" });
+    expect(list.contains(selected)).toBe(true);
+    // 搜索框在列表外面、对话框里面：滚的要是对话框本身，它会跟着一起走。
+    expect(list.contains(within(dialog).getByRole("textbox"))).toBe(false);
+    // 量的是选中那一行——只断「滚过」的话，滚到别处也绿。
+    expect(probe.measured).toContain(selected);
   });
 });
 

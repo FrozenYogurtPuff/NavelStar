@@ -121,9 +121,33 @@ export function TreePicker(props: TreePickerProps) {
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [onClose, inserting]);
 
+  /**
+   * 打开时把已选中那一行滚到列表中间。**只滚 `listRef` 那一个容器，`scrollTop` 自己
+   * 算。**
+   *
+   * ~~`selectedRef.current.scrollIntoView({ block: "center" })`~~ 是从前的写法，它是
+   * 作者 2026-09-09 实测报的那个「整个页面会向上错误推动……无法还原」的一支：
+   * `scrollIntoView` 按规范滚的不是「那一个」容器，是目标**每一个**可滚的祖先，
+   * `overflow: hidden` 的也在内。这个对话框是浮在页面上的一层（`absolute inset-0`
+   * 的遮罩 + `overflow-hidden` 的框），底下压着 `App.tsx` 最外面那层
+   * `relative h-full overflow-hidden`，实测 `scrollHeight 1645 / clientHeight 1002`
+   * ——真的能滚 643px，**但它没有滚动条**。浏览器实测：一打开选择器，那一层就被推走
+   * 189.5px，**关掉对话框之后它还停在那儿**，作者推不回去。
+   *
+   * 要滚的那一个是列表本身，**不是这个对话框的框**：框上是 `overflow-hidden`，能滚
+   * 但没有滚动条，滚它等于把标题栏和搜索框推出视野而且推不回来。
+   */
+  const listRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    // Guarded because jsdom has no layout and therefore no scrollIntoView.
-    selectedRef.current?.scrollIntoView?.({ block: "center" });
+    const row = selectedRef.current;
+    const list = listRef.current;
+    // jsdom 没有排版，`getBoundingClientRect` 全是 0、`scrollTop` 恒为 0；这一句在
+    // 那儿写下去的永远是 0，测试只能钉「写的是这一个容器」，钉不了「滚到了哪」。
+    if (row === null || list === null) return;
+    const rect = row.getBoundingClientRect();
+    const listRect = list.getBoundingClientRect();
+    const top = rect.top - listRect.top + list.scrollTop;
+    list.scrollTop = Math.max(0, top - (listRect.height - rect.height) / 2);
   }, []);
 
   const text = query.trim();
@@ -366,7 +390,7 @@ export function TreePicker(props: TreePickerProps) {
 
         {leading}
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+        <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
           {visible.length === 0 && (
             <p className="px-3 py-8 text-center text-[13px] leading-5 text-[#a0958a]">
               没有符合的条目。

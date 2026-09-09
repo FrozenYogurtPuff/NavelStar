@@ -218,9 +218,9 @@ describe("chronology chart", () => {
     fireEvent.click(screen.getByRole("button", { name: "未拆的信" }));
 
     // 落在正确的章上。滚到哪一节拍靠 writingTarget,jsdom 没有布局,看不到。
-    expect(
-      screen.getByRole("heading", { name: "第三章 青绫纸" }),
-    ).toBeInTheDocument();
+    // 找的名字从 ~~「第三章 青绫纸」~~ 收成「青绫纸」:正文抬头拆成三行之后,
+    // 「第X章」自己占一行,h1 里只剩章名。这里问的还是同一件事——落没落对章。
+    expect(screen.getByRole("heading", { name: "青绫纸" })).toBeInTheDocument();
   });
 
   it("opens a chapter that has no beats of its own", () => {
@@ -232,9 +232,8 @@ describe("chronology chart", () => {
     ).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "第五章 火班" }));
 
-    expect(
-      screen.getByRole("heading", { name: "第五章 火班" }),
-    ).toBeInTheDocument();
+    // 同上:h1 里只剩章名,~~「第五章 火班」~~ 收成「火班」。
+    expect(screen.getByRole("heading", { name: "火班" })).toBeInTheDocument();
   });
 
   it("opens a folded volume instead of going nowhere", () => {

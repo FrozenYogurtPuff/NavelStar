@@ -1,9 +1,12 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionProvider } from "../session";
 import { work } from "../fixture";
+import { recordScrolls, restoreScrollProbe } from "./scrollProbe";
 import { rowHalf } from "./TimelineWorkbench";
 import { VariantA } from "./VariantA";
+
+afterEach(restoreScrollProbe);
 
 function openTimeline() {
   render(
@@ -661,6 +664,39 @@ describe("timeline page: its own viewing time, and the way back to 此刻", () =
     // 筛选是作者自己开的，此刻既然就在里面，就不该顺手替他关掉。
     expect(screen.getByLabelText("筛选时间点")).toHaveValue("入司");
     expect(selectedTitle()).toHaveValue("入司夜");
+  });
+
+  /**
+   * **滚的只有那一条列表，别的祖先一个都没动。**
+   *
+   * ~~`row.scrollIntoView({ block: "center" })`~~ 是这里从前的写法。它按规范滚的不是
+   * 「那一个」容器，是目标**每一个**可滚的祖先，`overflow: hidden` 的也在内——而这
+   * 一页上压着 `App.tsx` 最外面那层 `relative h-full overflow-hidden`（时间轴这一页
+   * 上实测 `scrollHeight 1726 / clientHeight 1002`）。浏览器实测：点一下「滚动到
+   * 此刻」，那层没有滚动条的 hidden 被推走 71.5px，**作者没有任何手势能把它推回去**。
+   * 卷与章那条快速道上是同一个毛病，作者的原话是「整个页面会向上错误推动……无法
+   * 还原」。
+   *
+   * 所以这里断的不是「滚过」，是**只有它被滚过**：写 `scrollTop` 的有且只有一个元素，
+   * 而那一个正是装着所有行的列表容器——不是它外面那个 `aside`（外面那个还装着筛选
+   * 框），更不是页面。
+   */
+  it("回到此刻只滚列表那一个容器，别的祖先一个都没动", () => {
+    const probe = recordScrolls();
+    openTimeline();
+    fireEvent.click(listRow(/结案前夜/));
+
+    goToNow();
+
+    expect(probe.written).toHaveLength(1);
+    const list = probe.written[0] as HTMLElement;
+    expect(within(list).getByRole("button", { name: /入司夜/ })).toBeInTheDocument();
+    // 筛选框在列表**外面**：被滚的要是更外面那一层，它会跟着一起走。
+    expect(list.contains(screen.getByLabelText("筛选时间点"))).toBe(false);
+    // 量的是此刻那一行——只断「滚过」的话，滚到别处也绿。
+    expect(probe.measured).toContain(
+      listRow(/入司夜/).closest("[data-row-id]"),
+    );
   });
 });
 

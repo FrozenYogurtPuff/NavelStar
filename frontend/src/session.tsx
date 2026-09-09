@@ -82,6 +82,7 @@ import {
   removeTimeSubtree,
   tensedCardById,
   timeSubtreeIds,
+  volumeBuckets,
   type StoryTime,
 } from "./model";
 import { defaultMoments } from "./pickers";
@@ -2255,28 +2256,42 @@ function SessionState({
   const createChapter = (title: string): string => {
     const id = ulid();
     /**
-     * 落点（`design.md:79-80`，判据 AC10）：建在**当前章所在的那一卷**里、位置
-     * 接在当前章后面；没有当前章、或当前章本来就在卷外，才落到卷外那一组的末尾。
+     * 落点：**全书最后一格**。
      *
-     * 空包走的正是后一条——一个卷都没有、也没有当前章，于是落在「未分卷」
-     * （岔路 B-甲）：为了建第一章先逼作者建一个卷，是在开工的门槛上再加一层。
-     * 侧栏那个「未分卷」桶收的就是这些 `volumeId` 为 null 的章。
+     * ~~建在当前章所在的那一卷里、位置接在当前章后面；没有当前章、或当前章本来就
+     * 在卷外，才落到卷外那一组的末尾（`design.md:79-80`，判据 AC10）。~~
      *
-     * **这条规则一度只写在设计里、没进实现**：无条件 `volumeId: null` 在空包的
-     * AC5 / AC6 底下是绿的，非空包却会把新章甩进「未分卷」。所以 AC10 两半都
-     * 考——进卷的进卷，卷外的仍在卷外。
+     * **作者 2026-09-09 实测把这条规则推翻了**，原话：「点击新建章时应该在最后添加
+     * 新一章。且目前新建章节后，编号出现冲突：正文标题处不会分配章节号，缺少第X章；
+     * 左侧栏直接重现冲突编号。」
+     *
+     * 撞号是落点在中间直接带出来的：新建的一章标题里没有作者写的「第X章」，
+     * `chapterHeading` 于是退到「它在书里排第几」；把它插进中间，**它后面每一章的
+     * 叙述序号都往后挪了一格，而它们标题里写着的号一个都没挪**——站在第一章上新建，
+     * 新章退出来的号是 2，第二章标题里写着的也是 2，侧栏两行都印 2。落在最后就没有
+     * 这回事：它排在所有已有章之后，谁的序号都不会被它挪动。
+     *
+     * 「最后一格」取的是 `volumeBuckets` 的最后一桶——侧栏那棵树画的就是它，而它和
+     * `buildNarrativeOrder` 是同一个顺序（卷按 `volumes` 排、卷内按 `chapters` 数组
+     * 排、认不到卷的章排在所有卷之后），所以「树上最后那一行」和「叙述序号最大的那
+     * 一章」是同一格，不必在这里再排一次。
+     *
+     * 空包一桶都没有，于是落 `volumeId: null`，也就是侧栏那个「未分卷」桶（岔路
+     * B-甲）：为了建第一章先逼作者建一个卷，是在开工的门槛上再加一层。
      */
-    const current = chaptersRef.current.find((item) => item.id === chapterId);
-    const volumeId: string | null = current?.volumeId ?? null;
+    const buckets = volumeBuckets({ ...work, chapters: chaptersRef.current });
+    const volumeId: string | null =
+      buckets[buckets.length - 1]?.volume?.id ?? null;
     /**
+     * 递一个**必定越界**的数进去，意思就是「那一卷的末尾」。
+     *
      * `position` 是卷内序号、每卷从 0 重新数（`types.ts` 的 `Chapter.position`），
-     * 所以两条路都只在同一个 `volumeId` 的那一组里算：接在当前章后面就是它的
-     * position + 1，落卷外末尾就是卷外那一组的条数。
+     * 而全书章数一定不小于任何一卷的章数。`insertChapterAt` 会把越界的插入点夹到卷
+     * 的两端，发出去的是**夹过之后读回来**的那个数（见下面的 `stored`）。这里不自己
+     * 数一遍那一卷有几章：夹的规则只该有一份，两处各数一次，迟早有一处先学会别的
+     * 算法。
      */
-    const position =
-      current !== undefined && current.volumeId !== null
-        ? current.position + 1
-        : chaptersRef.current.filter((item) => item.volumeId === null).length;
+    const position = chaptersRef.current.length;
     const chapter: Chapter = {
       id,
       volumeId,

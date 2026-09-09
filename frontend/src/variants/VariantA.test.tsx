@@ -500,9 +500,9 @@ describe("outline drilldown editing", () => {
       screen.getByRole("button", { name: "跳转到第 2 处对应正文" }),
     );
 
-    expect(
-      screen.getByRole("heading", { name: "第二章 名册" }),
-    ).toBeInTheDocument();
+    // 找的名字从 ~~「第二章 名册」~~ 收成「名册」:正文抬头拆成三行之后,
+    // 「第X章」自己占一行,h1 里只剩章名。判据没变——跳没跳对章。
+    expect(screen.getByRole("heading", { name: "名册" })).toBeInTheDocument();
     expect(
       screen.queryByText("去写对应正文"),
     ).not.toBeInTheDocument();

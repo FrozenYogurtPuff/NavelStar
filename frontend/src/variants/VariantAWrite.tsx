@@ -259,6 +259,46 @@ function StructureTree({
   const [newBeatTitle, setNewBeatTitle] = useState("");
   const [colorBeatId, setColorBeatId] = useState<string | null>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
+  const treeRef = useRef<HTMLDivElement | null>(null);
+  /**
+   * 「刚建了一章」这一下。
+   *
+   * **点一下是一个动作，不是一份状态**——所以存的是个对象：每点一次
+   * `setJustCreated` 拿到的都是新的一个，`Object.is` 认不出来，下面那个 effect 一定
+   * 再跑一次。收成 `useState<string | null>` 装章号的话，连着建两章之间要是没别的
+   * 事发生（作者建完一章什么都没干，又建一章），第二下 React 当场 bail out，侧栏纹
+   * 丝不动。写法照 `VolumesWorkbench.tsx:120-127`。
+   *
+   * **依赖数组绝不能写「`chapters.length` 变了」**：删一章它也变，作者删掉中间某一
+   * 章之后侧栏会当场被拽到最后一行；正文里敲字让某一章字数变了，树也重画。滚动只该
+   * 跟着「刚建了一章」这一个事件走。
+   *
+   * 里面存的是新章的 id。今天这个 effect 只用它的**身份**，id 本身没读——留着是因为
+   * 「建完把正文那边的标题 focus 起来」要认它（作者原话的后半句），那一步等后端那条
+   * 改名路由，今天这棵树上还没有。
+   */
+  const [justCreated, setJustCreated] = useState<{ id: string } | null>(null);
+
+  /**
+   * 建完把树滚到最后——新的一章就在那儿（落点是全书最后一格，见 `session.tsx` 的
+   * `createChapter`），不滚的话作者点完 + 屏幕上什么都没变。
+   *
+   * **只滚 `treeRef` 这一个容器，`scrollTop` 自己写。** 不用 `scrollIntoView`：它按
+   * 规范会把目标每一个可滚的祖先都滚一遍、`overflow: hidden` 的也在内，这一页上就
+   * 压着 `App.tsx` 最外面那层没有滚动条的 `relative h-full overflow-hidden`（同一个
+   * 毛病作者 2026-09-09 已经在时间轴和时间点选择器上撞过两次）。
+   *
+   * 递一个**必定越界**的 `scrollHeight` 进去，意思就是「到底」：浏览器把它夹到
+   * `scrollHeight - clientHeight`。这里不自己减一遍 `clientHeight`——夹的规则只该有
+   * 一份。jsdom 没有排版，`scrollHeight` 恒为 0，所以测试钉得住的只是「这一笔写到了
+   * 这一个容器上」；真数字在浏览器里量。
+   */
+  useEffect(() => {
+    if (justCreated === null) return;
+    const tree = treeRef.current;
+    if (tree === null) return;
+    tree.scrollTop = tree.scrollHeight;
+  }, [justCreated]);
 
   useEffect(() => {
     if (editingBeatId === null) return;
@@ -329,11 +369,28 @@ function StructureTree({
           <Kicker className="text-[#988d82]">作品结构</Kicker>
           <div className="mt-1 text-[14px] font-medium text-[#4f4842]">卷与章</div>
         </div>
-        <TinyButton className="h-7 w-7 rounded-lg bg-white p-0 text-[#977044] shadow-sm ring-1 ring-[#ded4c9]">
+        {/*
+          新建章从前是树底下那一颗常驻按钮。作者 2026-09-09 实测把它挪到了这里
+          （原话：「最后，删掉这里的新建章，取而代之使用目前左侧右上角的 + 按钮实现
+          新建章。」）。
+
+          `aria-label` 是这一趟新加的：这颗按钮身子里只有一个 `+` 字形，读屏器那边
+          读出来是一颗没有名字的按钮——它在屏幕上一直是这样，只是从前它什么也不干，
+          所以没人发现。
+
+          dimmed 那条约束没有丢，它长在外面那一行（`:323`）上：`pointer-events-none`
+          管到里面每一个后代，`opacity-35` 也是整行一起淡。树底下那一颗当初要自己写
+          一份，是因为它的父亲是滚动容器、不参与变淡。
+        */}
+        <TinyButton
+          aria-label="新建章"
+          onClick={() => setJustCreated({ id: session.createChapter("新的一章") })}
+          className="h-7 w-7 rounded-lg bg-white p-0 text-[#977044] shadow-sm ring-1 ring-[#ded4c9]"
+        >
           <Glyph name="plus" />
         </TinyButton>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-6">
+      <div ref={treeRef} className="min-h-0 flex-1 overflow-y-auto px-2 pb-6">
         {/* A package with nothing in it yet is the first one an author makes,
             so the tree says so rather than going blank and reading as a
             failure to load.
@@ -341,8 +398,8 @@ function StructureTree({
             这一支从「一句话」扩写成开工引导（岔路 C-甲，AC7）：空包上作者盯着的
             就是这棵空树，所以三件事在这里同时摆出来。摆的是**常驻控件本身**，不是
             它们的复制品——起名那个也长在顶栏、建线那个也长在计划页的「线」侧栏，
-            非空包里照样改得到（见 `Onboarding.tsx`）。第三件事就是下面那个常驻的
-            〔＋新建章〕，不在这里再做一个。 */}
+            非空包里照样改得到（见 `Onboarding.tsx`）。第三件事就是~~下面那个常驻的
+            〔＋新建章〕~~上面「卷与章」右边那颗〔＋〕，不在这里再做一个。 */}
         {session.planWork.volumes.length === 0 &&
           session.planWork.chapters.length === 0 && (
             <div
@@ -365,8 +422,10 @@ function StructureTree({
               </div>
               <div className="mt-3">
                 <div className="text-[12px] text-[#988d82]">③ 建第一章</div>
+                {/* ~~「下面那个〔＋新建章〕」~~——按钮 2026-09-09 挪到了「卷与章」
+                    右边，这句话跟着改，不然它指着一个空地方。 */}
                 <p className="mt-1 text-[12px] leading-5 text-[#a1968b]">
-                  下面那个〔＋新建章〕。第一章先放在「未分卷」里，卷可以以后再分。
+                  上面「卷与章」右边那颗〔＋〕。第一章先放在「未分卷」里，卷可以以后再分。
                 </p>
               </div>
             </div>
@@ -724,7 +783,11 @@ function StructureTree({
                           </div>
                         );
                       })}
-                      <div className="mt-1 flex w-full items-center gap-2 rounded-md border border-dashed border-[#cfc4b8] px-2 py-1.5 transition">
+                      {/*
+                        `group`：右边那颗 ✓ 靠 `group-hover:` 显形，没有这个类它一辈
+                        子翻不出来。这一行从前没有——2026-09-09 补的。
+                      */}
+                      <div className="group mt-1 flex w-full items-center gap-2 rounded-md border border-dashed border-[#cfc4b8] px-2 py-1.5 transition">
                         <span className="w-2.5 text-center text-[14px] text-[#b29f89]">＋</span>
                         <input
                           aria-label="添加节奏"
@@ -745,7 +808,9 @@ function StructureTree({
                           aria-label="确认添加节奏"
                           disabled={newBeatTitle.trim() === ""}
                           onClick={addBeat}
-                          className="grid h-5 w-5 place-items-center rounded-md text-[14px] text-[#8e651f] disabled:text-[#b9aea3]"
+                          className={`invisible grid h-5 w-5 place-items-center rounded-md text-[14px] text-[#8e651f] ${
+                            newBeatTitle.trim() === "" ? "" : "group-hover:visible"
+                          }`}
                         >
                           {/*
                             从前没输入的时候这里印的是一根「—」。作者 2026-09-09 已经
@@ -753,8 +818,31 @@ function StructureTree({
                             没有任何字说明它在说什么的破折号，读不出意思。这一颗是同一
                             件事：它旁边那个输入框是空的，破折号不比 ✓ 多说明任何东西。
 
-                            按钮本身不撤（撤了这一行会左右跳），改成**一直是 ✓，空的时
-                            候 `disabled` 淡着**：能不能按看颜色和光标，不看记号变形。
+                            按钮本身不撤（撤了这一行会左右跳），改成**一直是 ✓**。
+
+                            ~~空的时候 `disabled` 淡着：能不能按看颜色和光标。~~ 同一天
+                            作者又往前推了一步：「当且仅当添加节奏hover，并且上方输入文
+                            字后，对勾符号才可见。」——所以四格里只有「悬停 + 有字」那
+                            一格看得见，其余三格 `invisible`。淡色那一条跟着作废：
+                            `disabled` 的那两格现在根本不显形，`disabled:text-` 是一条
+                            永远看不到的样式，一并撤掉。
+
+                            **是 `invisible` 不是不渲染**——撤掉这颗按钮，这一行的宽度
+                            会跟着输入框里有没有字左右跳，那正是上面刚为「一直是 ✓」付
+                            过的学费。
+
+                            「有字」用的是 `newBeatTitle.trim() !== ""`，和上面
+                            `disabled` **同一句判断**：分成两句的话，敲三个空格就会有一
+                            颗看得见、按下去没反应的 ✓。
+
+                            `visibility: hidden` 的元素不在 Tab 序里，所以藏起来的这几格
+                            键盘走不到这颗按钮（这一点和 `:230` 那颗删除按钮不同，那颗
+                            用的是 `opacity-0`，藏着还能聚焦）。加节奏于是全靠输入框里
+                            那一下回车，它自己有一条判据钉着。
+
+                            `disabled` 留着不动，它不是装饰：**看不看得见是样式那一侧的
+                            事，能不能按是行为这一侧的事**，两侧各挡一次。哪天有人把上
+                            面那个三元条件改松了，这一句还在原地拦着。
                           */}
                           ✓
                         </button>
@@ -766,18 +854,15 @@ function StructureTree({
             })}
           </div>
         ))}
-        {/* 常驻按钮，以前没有 `onClick`——一个装饰件（AC5）。建完**当场切过去**：
-            不切的话，屏幕上和这个装饰件是同一个样子。新章的标题照
-            `insertPlanNode` 的规矩给一个默认名，作者随后再改。 */}
-        <button
-          type="button"
-          onClick={() => session.createChapter("新的一章")}
-          className={`flex w-full items-center gap-2 rounded-lg border border-dashed border-[#cfc4b8] px-3 py-2 text-left text-[13px] text-[#a09284] hover:bg-white/50 ${
-            dimmed ? "pointer-events-none opacity-35" : ""
-          }`}
-        >
-          <Glyph name="plus" />新建章
-        </button>
+        {/*
+          ~~树底下那颗常驻的〔＋新建章〕~~ 撤了。作者 2026-09-09 实测：「删掉这里的
+          新建章，取而代之使用目前左侧右上角的 + 按钮实现新建章。」——它干的那件事
+          （连同「建完当场切过去」，AC5）原样搬到了上面「卷与章」右边那颗 + 上。
+
+          撤的是这个入口，不是这条路：同一个 `session.createChapter`、同一个默认名
+          「新的一章」。两颗一起留着不行——一颗在树里跟着滚、一颗在抬头上不动，作者
+          得先想「按哪一颗」，而它们做的是同一件事。
+        */}
       </div>
     </aside>
   );
@@ -3302,6 +3387,12 @@ export function WriteSurface() {
     setResetSelectionToken((value) => value + 1);
   };
 
+  /** 抬头那三行里的后两行：号和名。取的是侧栏那一行用的同一个函数。 */
+  const { number: chapterNumber, name: chapterName } = chapterHeading(
+    session.planWork,
+    chapter.id,
+  );
+
   return (
     <div className="relative flex min-h-0 flex-1">
       <StructureTree
@@ -3342,9 +3433,40 @@ export function WriteSurface() {
               <div className="flex items-center gap-2 text-[13px] text-[#a0958a]">
                 <span>{session.planWork.volumes.find((volume) => volume.id === chapter.volumeId)?.title}</span>
               </div>
+              {/*
+                抬头从两行拆成三行：卷名 / 第X章 / 章名。作者 2026-09-09 实测：「第X章
+                字样移动到上一行。卷一下面添加一行「第X章」，与卷一一样为淡色字迹。
+                字号略大于卷一但小于标题。」——同一个淡色 `#a0958a`，13 → 15 → 31 三档。
+
+                号取 `chapterHeading`，也就是**侧栏那一行用的同一个函数**（`:537`）。
+                不在这儿另写一份解析「第X章」的逻辑：那是第二把尺，两处迟早给同一章
+                报出两个号。它报的是阿拉伯数字（标题里写着「第三章」，这里印「第3
+                章」），侧栏一直如此，两处一致；要改成中文数字得回 `chapterHeading`
+                改，改一处两边一起动。
+
+                号是空串就**整行不画**：`chapterHeading` 的契约允许空号，画出来是一个
+                「第章」，屏幕上一句读不通的话。
+              */}
+              {chapterNumber !== "" && (
+                <div className="mt-1 text-[15px] text-[#a0958a]">
+                  第{chapterNumber}章
+                </div>
+              )}
               <div className="mt-2 flex items-baseline justify-between gap-5">
+                {/*
+                  h1 里只剩名字。名字是空的（标题就写着「第一章」，后面什么都没有）
+                  时印一句占位的话：一块 31px 高的空白看不出是「还没起名」还是「这里
+                  坏了」。侧栏那一行（`:547`）有一模一样的情形，这一趟没动它。
+
+                  **这一趟标题还点不动。** 就地改名等后端那条改名路由，所以这里不给
+                  悬停下划线、不换光标——点不动的暗示比没有暗示更糟。
+                */}
                 <h1 className="font-serif text-[31px] font-semibold tracking-tight text-[#2b3432]">
-                  {chapter.title}
+                  {chapterName === "" ? (
+                    <span className="text-[#c3b8ab]">未命名</span>
+                  ) : (
+                    chapterName
+                  )}
                 </h1>
                 {/*
                   和侧边栏章那一行**同一把尺**。

@@ -151,13 +151,39 @@ function TimelineList({
   const pointer = useRef<{ x: number; y: number } | null>(null);
   const order = timeOrder(currentWork);
 
+  /**
+   * 把那一行滚到列表中间。**只滚 `listRef` 那一个容器，`scrollTop` 自己算。**
+   *
+   * ~~`row.scrollIntoView({ block: "center" })`~~ 是从前的写法，它是作者
+   * 2026-09-09 实测报的那个「整个页面会向上错误推动……无法还原」的一支：
+   * `scrollIntoView` 按规范滚的不是「那一个」容器，是目标**每一个**可滚的祖先，
+   * `overflow: hidden` 的也在内。这一页上压着 `App.tsx` 最外面那层
+   * `relative h-full overflow-hidden`，它在时间轴这一页实测 `scrollHeight 1726 /
+   * clientHeight 1002`——真的能滚 724px，**但它没有滚动条**。浏览器实测：点一下
+   * 「滚动到此刻」，列表滚对了，那一层同时被推走 71.5px，作者没有任何手势能把它推
+   * 回去。
+   *
+   * 那一层这一轮不动（它是三页共用的，谁该能滚是另一件事）；这里改成拿到想滚的
+   * **那一个**容器自己算，别的祖先一个字节都不会动。写法照 `VolumesWorkbench` 的
+   * `scrollRowIntoPane`。
+   */
+  const scrollRowIntoList = (row: HTMLElement) => {
+    const list = listRef.current;
+    // jsdom 没有排版，`getBoundingClientRect` 全是 0、`scrollTop` 恒为 0；这一句在
+    // 那儿写下去的永远是 0，测试只能钉「写的是这一个容器」，钉不了「滚到了哪」。
+    if (list === null) return;
+    const rect = row.getBoundingClientRect();
+    const listRect = list.getBoundingClientRect();
+    const top = rect.top - listRect.top + list.scrollTop;
+    list.scrollTop = Math.max(0, top - (listRect.height - rect.height) / 2);
+  };
+
   useEffect(() => {
     if (!scrollTo) return;
     const row = listRef.current?.querySelector<HTMLElement>(
       `[data-row-id="${scrollTo}"]`,
     );
-    // Guarded because jsdom has no layout and therefore no scrollIntoView.
-    row?.scrollIntoView?.({ block: "center" });
+    if (row) scrollRowIntoList(row);
     setScrollTo(null);
   }, [scrollTo]);
 

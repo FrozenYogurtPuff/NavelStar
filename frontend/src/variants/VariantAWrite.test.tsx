@@ -15,6 +15,7 @@ import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import type { ContextEntry } from "../contextList";
 import type { Chapter, PlanNode, Work } from "../types";
 import { storedThreadWithProposals } from "../test-setup";
+import { recordScrolls, restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 
 /**
@@ -43,6 +44,38 @@ const handMade = vi.hoisted(() => ({
   materials: null as ContextEntry[] | null,
 }));
 
+/**
+ * 逼 `chapterHeading` 交出一个真实数据里出不来的形状。
+ *
+ * `chapterHeading` 的返回类型允许 `number: ""`（`model.ts:1337`，那一章根本不在这个
+ * 作品里的时候），可正文抬头这一屏永远走不到那一支：`useChapter` 的章就是从
+ * `session.planWork` 里查出来的，查得到才有得画。**但契约允许的形状，调用方就得接
+ * 得住**——空号那一行画出来是一个「第章」，那是屏幕上一句读不通的话。
+ *
+ * 同 `handMade`：只有捏一个才问得出来，所以留这个口子。缺省不生效，走真函数。
+ */
+const heading = vi.hoisted(() => ({
+  forced: null as { id: string; number: string; name: string } | null,
+}));
+
+vi.mock("../model", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../model")>();
+  return {
+    ...actual,
+    chapterHeading: (
+      ...args: Parameters<typeof actual.chapterHeading>
+    ): ReturnType<typeof actual.chapterHeading> => {
+      // 只捏**指名那一章**：全捏的话侧栏八行印的是同一个名字，连「点开青绫纸」
+      // 这一下都点不动了。
+      const forced = heading.forced;
+      if (forced === null || forced.id !== args[1]) {
+        return actual.chapterHeading(...args);
+      }
+      return { number: forced.number, name: forced.name };
+    },
+  };
+});
+
 vi.mock("../contextList", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../contextList")>();
   return {
@@ -70,7 +103,15 @@ vi.mock("../contextList", async (importOriginal) => {
 afterEach(() => {
   budget.words = undefined;
   handMade.materials = null;
+  heading.forced = null;
 });
+
+/**
+ * 滚动探针打的是 `Element.prototype`，不还回去下一个文件也在打过桩的原型上跑。
+ * 没开探针的用例调它也没事——它认得「本来就没打过」。为什么这么打桩、断言该断
+ * 什么，都写在 `./scrollProbe` 开头。
+ */
+afterEach(restoreScrollProbe);
 
 /**
  * 创作页，光标停在第三章。
@@ -199,8 +240,8 @@ describe("字数 · 抬头和侧栏是同一把尺", () => {
     const bare = typed.replace(/\s/g, "").length;
     expect(bare).toBeLessThan(typed.length);
 
-    expect(headerWordCount("第三章 青绫纸")).toBe(bare);
-    expect(headerWordCount("第三章 青绫纸")).toBe(chapterWordCount("青绫纸"));
+    expect(headerWordCount("青绫纸")).toBe(bare);
+    expect(headerWordCount("青绫纸")).toBe(chapterWordCount("青绫纸"));
   });
 });
 
@@ -260,8 +301,13 @@ describe("字数 · 没有字数就不出现那一格", () => {
    * 旁边没有任何字说明它在说什么的破折号，读不出意思。
    *
    * 处理跟上面两处**不一样**：那两格是整格不画，这一颗**按钮本身不撤**——撤了这一
-   * 行的宽度会跟着输入框里有没有字左右跳。改成一直是 ✓，空着的时候 `disabled` 淡
-   * 着：能不能按看颜色和光标，不看记号变形。
+   * 行的宽度会跟着输入框里有没有字左右跳。改成一直是 ✓，~~空着的时候 `disabled` 淡
+   * 着：能不能按看颜色和光标，不看记号变形。~~
+   *
+   * 淡色那一半同一天就被作者往前推掉了（「当且仅当添加节奏hover，并且上方输入文字
+   * 后，对勾符号才可见。」）：空着的时候它现在是**藏着**的，不是淡着的，`disabled`
+   * 那条样式再也显不出来。下面那一族钉的是新规矩。这一条留着的仍旧是它本来问的那件
+   * 事——**那颗按钮里印的不是一根「—」**，而且它按不下去。
    */
   it("「确认添加节奏」空着的时候是一颗淡的 ✓，不是一根「—」", () => {
     openWrite();
@@ -270,6 +316,203 @@ describe("字数 · 没有字数就不出现那一格", () => {
     expect(confirm).toBeDisabled();
     expect(confirm.textContent).not.toContain("—");
     expect(confirm.textContent).toContain("✓");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 添加节奏那颗 ✓ 什么时候看得见
+// ---------------------------------------------------------------------------
+
+/**
+ * 作者 2026-09-09 实测：「当且仅当添加节奏hover，并且上方输入文字后，对勾符号才可
+ * 见。」——两个条件同时成立才显形，四格里只有一格是可见的：
+ *
+ * |              | 上面有字 | 上面没字 |
+ * | 悬停在那一行 | **可见** | 不可见   |
+ * | 没有悬停     | 不可见   | 不可见   |
+ *
+ * ## 判据为什么钉的是 class，不是 `toBeVisible()`
+ *
+ * jsdom 不跑 Tailwind：`group-hover:visible` 这一族在这里连一条 CSS 规则都不存在，
+ * `toBeVisible()` 对着它永远说「看得见」，`:hover` 更是根本没法在 jsdom 里发生。所以
+ * 这里钉的是**这一格该带哪几个类**，四格里真正的 `visibility` 由浏览器实测那一趟量
+ * （四格的 `getComputedStyle().visibility` 记在任务报告里）。
+ *
+ * ## 为什么是 `invisible` 而不是不渲染
+ *
+ * 同 `:274` 那一条：撤掉这颗按钮，这一行的宽度会跟着输入框里有没有字左右跳。藏是藏
+ * 起来，位置照占。
+ *
+ * ## 键盘那条路
+ *
+ * `visibility: hidden` 的元素**不在 Tab 序里**——所以 ✓ 藏起来的时候，键盘根本走不
+ * 到它（这一点和 `:230` 那颗删除按钮不一样，那颗用的是 `opacity-0`，藏着也还能聚
+ * 焦）。加节奏于是只剩输入框里那一下回车这一条路，它断了就是整条路断了，所以它自己
+ * 有一条判据。
+ */
+describe("添加节奏那颗 ✓ · 只在「悬停 + 上面有字」时看得见", () => {
+  /** 输入框和它右边那颗 ✓。 */
+  function beatAddRow() {
+    const input = screen.getByRole("textbox", { name: "添加节奏" });
+    const confirm = screen.getByRole("button", { name: "确认添加节奏" });
+    return { input, confirm };
+  }
+
+  it("上面没字：藏着，而且藏着的时候连悬停也不给它显形", () => {
+    openWrite();
+    const { confirm } = beatAddRow();
+
+    // 还在 DOM 里——藏是藏起来，不是撤掉。
+    expect(confirm).toBeInTheDocument();
+    expect(confirm.className.split(" ")).toContain("invisible");
+    // 没有这个类，悬停就翻不出来：这是「没字」那两格的全部机关。
+    expect(confirm.className).not.toContain("group-hover:visible");
+  });
+
+  it("上面有字：悬停才显形，而悬停这一半得由那一行给", () => {
+    openWrite();
+    const { input, confirm } = beatAddRow();
+
+    fireEvent.change(input, { target: { value: "新的一拍" } });
+
+    // 底子仍旧是藏着的——「没悬停 + 有字」那一格。
+    expect(confirm.className.split(" ")).toContain("invisible");
+    expect(confirm.className.split(" ")).toContain("group-hover:visible");
+    /*
+      `group-hover:` 认的是祖先身上那个 `group` 类，没有它这条变体一辈子不触发——
+      而它是这一行 2026-09-09 才补的，从前这一行上没有。
+    */
+    const row = confirm.parentElement;
+    expect(row?.className.split(" ")).toContain("group");
+  });
+
+  /**
+   * 「有字」用的必须是和 `disabled` **同一句**判断（`newBeatTitle.trim() !== ""`）。
+   * 一个 trim 一个不 trim 的话，敲三个空格就会出现「看得见、按下去没反应」的一颗
+   * ✓——比一直藏着更糟。
+   */
+  it("敲几个空格不算有字：显形和能不能按是同一句判断", () => {
+    openWrite();
+    const { input, confirm } = beatAddRow();
+
+    fireEvent.change(input, { target: { value: "   " } });
+
+    expect(confirm).toBeDisabled();
+    expect(confirm.className).not.toContain("group-hover:visible");
+  });
+
+  /**
+   * **键盘那条路不许断。** ✓ 藏起来的那一刻它不在 Tab 序里，输入框里这一下回车是加
+   * 节奏仅剩的一条路。
+   */
+  it("✓ 看不见的时候，回车照样加得上节奏", () => {
+    openWrite();
+    const { input, confirm } = beatAddRow();
+
+    fireEvent.change(input, { target: { value: "新的一拍" } });
+    // 没有悬停，所以此刻这颗 ✓ 在屏幕上是看不见的。
+    expect(confirm.className.split(" ")).toContain("invisible");
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    const structure = screen.getAllByRole("complementary")[0];
+    expect(within(structure).getByText("新的一拍")).toBeInTheDocument();
+    // 加完输入框自己清空，下一拍接着敲。
+    expect((input as HTMLInputElement).value).toBe("");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 正文抬头拆成三行
+// ---------------------------------------------------------------------------
+
+/**
+ * 作者 2026-09-09 实测：「第X章字样移动到上一行。卷一下面添加一行「第X章」，与卷一
+ * 一样为淡色字迹。字号略大于卷一但小于标题。」
+ *
+ * 从前抬头是两行：卷名，然后一整条 `chapter.title`（「第三章 青绫纸」）。现在是三
+ * 行——卷名 / 第X章 / 章名，h1 里只剩章名。
+ *
+ * **号从 `chapterHeading` 来，也就是侧栏那一行用的同一个函数**（`:537`）。不在这儿
+ * 另写一份解析「第X章」的逻辑：那就是第二把尺，两处迟早给同一章报出两个号。顺带
+ * 说明一句它报的是**阿拉伯数字**（作者标题里写的是「第三章」，这里印的是「第3
+ * 章」）——侧栏一直是这个样子，两处一致；要改成中文数字是另一件事，得在
+ * `chapterHeading` 那一处改，改一处两边一起动。
+ *
+ * 就地改标题**不在这一趟里**：后端今天还没有那条改名路由，标题这一 commit 先不可
+ * 点，也不给悬停下划线之类的暗示——点不动的暗示比没有暗示更糟。
+ */
+describe("正文抬头 · 卷、第X章、章名各占一行", () => {
+  /** 抬头那一块。三行都在里面，侧栏在外面。 */
+  function manuscriptHeader() {
+    const h1 = screen.getByRole("heading", { level: 1 });
+    const header = h1.closest("header");
+    if (header === null) throw new Error("h1 不在抬头里");
+    return { h1, header };
+  }
+
+  it("h1 里只剩章名，「第X章」自己占一行、排在卷名和章名中间", () => {
+    openWrite();
+    const { h1, header } = manuscriptHeader();
+
+    // 「第三章 青绫纸」——号搬走了，h1 上只剩名字。
+    expect(h1.textContent).toBe("青绫纸");
+
+    const volume = within(header).getByText("卷一 · 青绫");
+    const number = within(header).getByText("第3章");
+    /*
+      次序是作者定的（「第X章字样移动到上一行。卷一下面添加一行」），所以按文档序
+      钉：卷名在号上面，号在章名上面。`DOCUMENT_POSITION_FOLLOWING` 读的正是「在它
+      后面」。
+    */
+    const following = Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(volume.compareDocumentPosition(number) & following).toBeTruthy();
+    expect(number.compareDocumentPosition(h1) & following).toBeTruthy();
+  });
+
+  /**
+   * 空号那一行**整行不画**，不是画一个「第章」。
+   *
+   * `chapterHeading` 的契约允许空号，这一屏今天走不到那一支（见上面 `heading` 那个
+   * 口子的说明），所以这一条是捏出来的——捏的是**契约允许、调用方必须接得住**的那个
+   * 形状，不是一个假想的 bug。
+   */
+  it("章号是空的时候，那一行整行不出现", () => {
+    // c3 就是光标停着的那一章「第三章 青绫纸」。
+    heading.forced = { id: "c3", number: "", name: "青绫纸" };
+    openWrite();
+    const { h1, header } = manuscriptHeader();
+
+    // 「第章」也罢、只剩一个「第」也罢，都不该在屏幕上。
+    expect(within(header).queryByText(/^第.*章$/)).toBeNull();
+    // 撤的只是中间那一行：卷名和章名照旧。
+    expect(within(header).getByText("卷一 · 青绫")).toBeInTheDocument();
+    expect(h1.textContent).toBe("青绫纸");
+  });
+
+  /**
+   * 另一头：章名是空的（标题就写着「第一章」，后面什么都没有）。h1 不能是一个空
+   * 框——一块 31px 高的空白，作者看不出那是「还没起名」还是「这里坏了」。
+   *
+   * 侧栏那一行（`VariantAWrite.tsx:547`）有一模一样的情形，**这一趟没动它**。
+   */
+  it("章名是空的时候，h1 印的是一句占位的话，不是一块空白", () => {
+    const nameless: Work = {
+      ...work,
+      chapters: work.chapters.map((chapter, index) =>
+        index === 0 ? { ...chapter, title: "第一章" } : chapter,
+      ),
+    };
+    render(
+      <SessionProvider work={nameless} initialSurface="write">
+        <VariantA />
+      </SessionProvider>,
+    );
+    // 光标缺省落在第一章，也就是刚被抹掉名字的那一章。
+    const { h1, header } = manuscriptHeader();
+
+    expect(h1.textContent).toBe("未命名");
+    // 号还在——没名字不等于没号。
+    expect(within(header).getByText("第1章")).toBeInTheDocument();
   });
 });
 
@@ -532,15 +775,35 @@ function chapterWordCount(shortTitle: string): number {
 }
 
 /**
+ * 结构树里某一章那一行上印着的**编号**。
+ *
+ * 取的是那一行**第二格**：抬头依次是记号、编号、章名（连着纲目预览），字数排在最后
+ * ——格位同 `chapterWordCount`，两处一起看才读得懂那一行的形状。不按 class 取（class
+ * 是样式，改配色就红），也不在整棵树上按「一串数字」取（字数那一格也是数字）。
+ *
+ * 返回的是字符串原样：编号取不到时 `chapterHeading` 给的是空串，而「空」和「0」是
+ * 两回事，转成数字会把它们抹成同一个。
+ */
+function chapterNumber(shortTitle: string): string {
+  const structure = screen.getAllByRole("complementary")[0];
+  const row = within(structure).getByText(shortTitle).closest("button");
+  if (row === null) throw new Error(`章名「${shortTitle}」不在一颗按钮里`);
+  return row.children[1].textContent ?? "";
+}
+
+/**
  * 正文抬头那一行上报的字数（「N 字」里的 N）。
  *
  * 从 `h1` 那颗抬头往上取一层，字数就排在它旁边。不按 class、不按 `getByText(/\d+ 字/)`
  * 全局取——屏幕上报「N 字」的地方不止一处。
+ *
+ * 认的是**章名**，~~不是整条「第三章 青绫纸」~~：抬头 2026-09-09 拆成了三行，号搬去
+ * 了上一行，h1 上只剩名字（见「正文抬头 · 卷、第X章、章名各占一行」那一族）。
  */
-function headerWordCount(fullTitle: string): number {
-  const heading = screen.getByRole("heading", { name: fullTitle });
+function headerWordCount(name: string): number {
+  const heading = screen.getByRole("heading", { name });
   const row = heading.parentElement;
-  if (row === null) throw new Error(`抬头「${fullTitle}」没有外层`);
+  if (row === null) throw new Error(`抬头「${name}」没有外层`);
   const shown = row.textContent ?? "";
   const match = /(\d+) 字$/.exec(shown);
   if (match === null) throw new Error(`正文抬头没报出字数：「${shown}」`);
@@ -1394,12 +1657,23 @@ describe("节拍范围提示语 · 说清楚一次回车就是一段", () => {
 // ---------------------------------------------------------------------------
 
 /**
- * 落点规则在 `design.md:79-80`：建在**当前章所在的卷**里、接在它后面；当前章没有
- * 卷（或没有当前章）才落到卷外末尾。
+ * ~~落点规则在 `design.md:79-80`：建在**当前章所在的卷**里、接在它后面；当前章
+ * 没有卷（或没有当前章）才落到卷外末尾。~~
+ *
+ * **这条规则 2026-09-09 被作者实测推翻了**，原话：「点击新建章时应该在最后添加新
+ * 一章。且目前新建章节后，编号出现冲突：正文标题处不会分配章节号，缺少第X章；左
+ * 侧栏直接重现冲突编号。」——落在中间就会撞号：新的一章没有作者写的「第X章」，
+ * `chapterHeading` 于是退到「它在书里排第几」，而它插进去之后**后面每一章的序号都
+ * 往后挪了一格，它们自己标题里写着的号却没挪**。站在第一章上新建，新章排第 2、退
+ * 出来的号是「2」，而第二章标题里写着的也是「2」，侧栏两行都印 2。
+ *
+ * 现在的规则是一句话：**落在全书最后一格**——`volumeBuckets` 的最后一桶、那一桶的
+ * 末尾。新的一章排在所有已有章之后，谁的序号都不会被它挪。
  *
  * 空包那两条判据（AC5 / AC6）考不到这件事——包里一个卷都没有，无条件
- * `volumeId: null` 照样绿。所以这两条测的是非空包，而且**两半都要在**：只测「进
- * 卷」的话，把落点改成「无条件取第一个卷」也能绿。
+ * `volumeId: null` 照样绿。所以这两条测的是非空包，而且**两半都要在**：只测样例书
+ * 的话，「无条件取最后一个 `volume`」也能绿，而卷外那一组排在所有卷之后，它才是真
+ * 正的末尾。
  */
 /** 写入排在队列里发，所以断言之前要把队列跑完。同 `session.test.tsx`。 */
 async function settleWrites() {
@@ -1446,7 +1720,7 @@ const workWithLooseChapters: Work = {
 };
 
 describe("非空包里的〔＋新建章〕", () => {
-  it("puts the new chapter in the volume the author is writing in", async () => {
+  it("puts the new chapter at the end of the book, not next to the cursor", async () => {
     openWrite();
     // 光标在第三章「青绫纸」——卷一里的第三章，`volumeId: "v1"`、`position: 2`。
 
@@ -1455,22 +1729,30 @@ describe("非空包里的〔＋新建章〕", () => {
 
     const sent = chapterCreations();
     expect(sent).toHaveLength(1);
-    // 进的是当前这一卷，位置接在当前章后面——不是「未分卷」，也不是卷末。
-    expect(sent[0].body.volumeId).toBe("v1");
-    expect(sent[0].body.position).toBe(3);
+    // 全书最后一格是卷二的末尾，**不是**光标所在的卷一、更不是紧接着第三章。
+    expect(sent[0].body.volumeId).toBe("v2");
+    // 卷二里原有两章（旧档重启 0、认纸 1），新的一章排 2。
+    //
+    // 发出去的这个数是 `insertChapterAt` **夹过之后**读回来的：会话那边递进去的
+    // 是全书章数 8，「大得越界就是末尾」，夹到卷内两端的规则只该有一份。8 要是
+    // 原样发出去，服务端 `_insert_at` 对越界是拒绝而不是夹（`design.md §4.1`）。
+    expect(sent[0].body.position).toBe(2);
   });
 
   /**
-   * 规则的另一半。**这一条是拿来防「无条件取第一个卷」的**：包里有卷、当前章却
-   * 在卷外，那就仍然落卷外——按卷外那一组的末尾排，不是接在当前章后面。
+   * 规则的另一半。**这一条是拿来防「无条件取最后一个 `volume`」的**：包里有卷，
+   * 但卷外那一组排在所有卷之后（`volumeBuckets` / `buildNarrativeOrder` 同一口径），
+   * 所以有卷外章的时候，全书最后一格在卷外，不在卷二。
+   *
+   * 光标特意停在卷一里的一章上：落点和光标在哪儿从此没有关系。
    */
-  it("keeps a chapter outside the volumes when the current one is outside too", async () => {
+  it("lands outside the volumes when the loose chapters are what comes last", async () => {
     render(
       <SessionProvider work={workWithLooseChapters} initialSurface="write">
         <VariantA />
       </SessionProvider>,
     );
-    goToChapter("番外 断简");
+    goToChapter("青绫纸");
 
     fireEvent.click(screen.getByRole("button", { name: /新建章/ }));
     await settleWrites();
@@ -1478,9 +1760,122 @@ describe("非空包里的〔＋新建章〕", () => {
     const sent = chapterCreations();
     expect(sent).toHaveLength(1);
     expect(sent[0].body.volumeId).toBeNull();
-    // 卷外那一组的末尾：断简 0、残页 1，新的一章排 2。当前章是断简，所以这个
-    // 数字同时把「接在当前章后面」那条规则排除掉了。
+    // 卷外那一组的末尾：断简 0、残页 1，新的一章排 2。
     expect(sent[0].body.position).toBe(2);
+  });
+
+  /**
+   * 作者报的那个症状本身：**侧栏不再有两行印着同一个号。**
+   *
+   * 上面两条钉的是发出去的 `volumeId / position`，钉不到屏幕。而作者看见的是
+   * 「左侧栏直接重现冲突编号」——旧规则下站在第一章上新建，新的一章插进第一、二章
+   * 之间，它标题里没有「第X章」，`chapterHeading` 退到叙述序号给出 2；第二章标题里
+   * 作者自己写着「第二章」，也印 2。两行都是 2。
+   *
+   * 所以这一条特意**站在第一章上**：旧规则正是在这里撞号，落点改到最后之后，新的
+   * 一章拿到 9，前面八章的号一个都没动。
+   */
+  it("新建之后侧栏没有两行印着同一个号", async () => {
+    openWrite();
+    goToChapter("入司");
+
+    fireEvent.click(screen.getByRole("button", { name: /新建章/ }));
+    await settleWrites();
+
+    // 排在全书第九个，所以是 9——不是插在中间挤出来的 2。
+    expect(chapterNumber("新的一章")).toBe("9");
+    // 第二章标题里写着「第二章」，它的号从头到尾就该是 2，不该被谁挤走也不该被
+    // 谁撞上。
+    expect(chapterNumber("名册")).toBe("2");
+    const shown = [
+      "入司",
+      "名册",
+      "青绫纸",
+      "南市",
+      "火班",
+      "对质",
+      "旧档重启",
+      "认纸",
+      "新的一章",
+    ].map(chapterNumber);
+    expect(new Set(shown).size).toBe(shown.length);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 新建章那颗按钮挪到了右上角
+// ---------------------------------------------------------------------------
+
+/**
+ * 作者 2026-09-09 实测：「最后，删掉这里的新建章，取而代之使用目前左侧右上角的 +
+ * 按钮实现新建章。在点击右上角 + 按钮后，左侧栏自动滚动到最后，此时已经添加了新的
+ * 章节槽位。」
+ *
+ * 上面那一族（AC10）问的是**建出来的那一章落在哪**，按 `新建章` 这个名字找按钮，
+ * 按钮挪到哪儿它们跟到哪儿。这一族问的是另外两件事：
+ *
+ *  1. 名字叫「新建章」的按钮**只剩一颗**，而且它在抬头那一行上，不在树里；
+ *  2. 建完侧栏自己滚到最后——**只滚树那一个容器**，而且**只在「刚建了一章」这一下
+ *     滚**，不是每次重渲染都往下拽。
+ *
+ * 第 1 条里那个可读的名字是新加的：右上角这颗从前身子里只有一个 `+` 字形，读屏器
+ * 那边读出来是一颗没有名字的按钮。测试找不到它只是顺带，真正的问题在读屏器那边。
+ */
+describe("新建章挪到右上角那颗 +", () => {
+  it("侧栏里叫「新建章」的按钮只剩抬头那一颗", () => {
+    openWrite();
+    const structure = screen.getAllByRole("complementary")[0];
+
+    const buttons = within(structure).getAllByRole("button", {
+      name: /新建章/,
+    });
+    expect(buttons).toHaveLength(1);
+    /*
+      认「在抬头那一行上」，不认 class：那一行上还站着「卷与章」。树里那颗和章行
+      同在滚动容器里，它的兄弟是一堆章，摸不到「卷与章」。
+
+      顺带也钉住了 dimmed 那条约束没丢——正是这一行（`VariantAWrite.tsx:323`）在
+      节拍模式下挂 `pointer-events-none opacity-35`，按钮长在它里面就跟着淡。
+    */
+    expect(buttons[0].parentElement?.textContent).toContain("卷与章");
+  });
+
+  it("建完之后侧栏自己滚到最后，而且只滚了树那一个容器", async () => {
+    const probe = recordScrolls();
+    openWrite();
+    const structure = screen.getAllByRole("complementary")[0];
+
+    fireEvent.click(within(structure).getByRole("button", { name: /新建章/ }));
+    await settleWrites();
+
+    // jsdom 没有排版，`scrollHeight` 恒为 0，钉不了「滚到了第几像素」——真数字在
+    // 浏览器里量（见 `VariantAWrite.tsx` 那个 effect 的注释）。这里钉得住的是
+    // **这一笔写到了哪个容器上**。
+    expect(probe.written).toHaveLength(1);
+    const tree = probe.written[0] as HTMLElement;
+    expect(within(tree).getByText("认纸")).toBeInTheDocument();
+    // 抬头（「卷与章」和那颗 + 本身）在树**外面**：滚的要是整条侧栏，抬头会跟着
+    // 一起走出屏幕。
+    expect(tree.contains(within(structure).getByText("卷与章"))).toBe(false);
+  });
+
+  /**
+   * **点一下是一个动作，不是一份状态。**
+   *
+   * 写成「每次渲染都滚到底」或者「`chapters.length` 变了就滚到底」的话，作者点侧栏
+   * 上任意一章、删一章、甚至只是在正文里敲一个字（章字数跟着变、树跟着重画），侧栏
+   * 都会当场被拽到最后一行——他刚才看的那一段就没了。
+   *
+   * 所以这一条只做一件事：**开着探针把创作页整个用一遍，一次 `scrollTop` 都不许写。**
+   */
+  it("光标换章不会把侧栏拽到最后", () => {
+    const probe = recordScrolls();
+    openWrite();
+
+    goToChapter("名册");
+    goToChapter("认纸");
+
+    expect(probe.written).toEqual([]);
   });
 });
 

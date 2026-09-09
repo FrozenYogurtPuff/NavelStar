@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { SessionProvider } from "../session";
 import { work } from "../fixture";
 import type { Work } from "../types";
+import { recordScrolls, restoreScrollProbe, scrolledRow } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 
 /**
@@ -225,72 +226,13 @@ const outlineBox = (label: string) =>
 /** 左边那条快速道。右边那一摞里同名的按钮不止一颗，所以要限定进来。 */
 const rail = () => screen.getByRole("complementary", { name: "卷与章" });
 
-/**
- * 滚动的探针。**记两样东西：谁的 `scrollTop` 被写过、谁被量过。**
- *
- * ~~从前这里桩的是 `scrollIntoView`，记它在哪个元素上被调用。~~ 那一版跟着被换掉
- * 的实现一起作废了：`scrollIntoView` 会把目标**每一个**可滚的祖先都滚一遍，
- * `overflow: hidden` 的也在内——作者 2026-09-09 实测撞上的就是这件事（「整个页面会
- * 向上错误推动……无法还原」），浏览器里最外层那个没有滚动条的 `overflow-hidden` 被
- * 推了 481px。现在这一格自己算 `scrollTop`，只写右栏那一个容器。
- *
- * 所以断言也跟着换成两条：
- *
- * - `written` **只有一个元素**，就是右栏那个滚动容器。把 `scrollIntoView` 放回去，
- *   一个 `scrollTop` 都不会被写，这里当场空。
- * - `measured` 里那个不是容器的元素，就是被滚到的那一行——jsdom 没有排版、
- *   `scrollTop` 恒为 0，钉不了「滚到了第几像素」，但**钉得住「量的是哪一行」**。
- */
-type ScrollProbe = { written: Element[]; measured: Element[] };
-
-const NATIVE_SCROLL_TOP = Object.getOwnPropertyDescriptor(
-  Element.prototype,
-  "scrollTop",
-);
-const NATIVE_RECT = Element.prototype.getBoundingClientRect;
-
-function recordScrolls(): ScrollProbe {
-  const probe: ScrollProbe = { written: [], measured: [] };
-  const tops = new WeakMap<Element, number>();
-  Object.defineProperty(Element.prototype, "scrollTop", {
-    get(this: Element) {
-      return tops.get(this) ?? 0;
-    },
-    set(this: Element, value: number) {
-      tops.set(this, value);
-      probe.written.push(this);
-    },
-    configurable: true,
-  });
-  Object.defineProperty(Element.prototype, "getBoundingClientRect", {
-    value: function (this: Element) {
-      probe.measured.push(this);
-      return NATIVE_RECT.call(this);
-    },
-    writable: true,
-    configurable: true,
-  });
-  return probe;
-}
-
-/** 被滚到的那一行：量过、但不是那个被写 `scrollTop` 的容器。 */
-function scrolledRow(probe: ScrollProbe): HTMLElement {
-  expect(probe.written).toHaveLength(1);
-  const row = probe.measured.find((el) => el !== probe.written[0]);
-  if (row === undefined) throw new Error("没有任何一行被量过");
-  return row as HTMLElement;
-}
-
-afterEach(() => {
-  if (NATIVE_SCROLL_TOP !== undefined) {
-    Object.defineProperty(Element.prototype, "scrollTop", NATIVE_SCROLL_TOP);
-  }
-  Object.defineProperty(Element.prototype, "getBoundingClientRect", {
-    value: NATIVE_RECT,
-    writable: true,
-    configurable: true,
-  });
-});
+/*
+  滚动的探针搬到了 `./scrollProbe`：时间轴那一格和选择器那一格现在也要用同一份
+  （作者 2026-09-09 实测的第五波，同一个 `scrollIntoView` 的毛病三处都有）。三份
+  一模一样的 `Element.prototype` 打桩没有第二个人看得住，所以只留一份。为什么这么
+  打桩、断言该断什么，都在那个文件的开头。
+*/
+afterEach(restoreScrollProbe);
 
 describe("故事计划 · 大纲 · 卷可以折叠", () => {
   /**
