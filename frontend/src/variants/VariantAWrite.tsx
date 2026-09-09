@@ -207,7 +207,18 @@ function OutlineJump({
   );
   if (onDelete === undefined) return jump;
   return (
-    <span className="flex shrink-0 flex-col items-center justify-between gap-0.5 self-stretch py-0.5">
+    /*
+     * **这一摞就是章那一行的地板。** ↗ 是 `h-6`（24px）、× 是 `h-4`（16px），上下
+     * 叠着；作者 2026-09-09 说「章节的 item 的高度有点高了」的时候，量出来没有纲目
+     * 的那一行是 46px——不是里面那颗按钮撑的（`py-2` 时它只有 37px），是这一摞
+     * ~~`gap-0.5 py-0.5`~~ 加上 24+16 正好 46。只收里面那颗按钮的 `py`，没有纲目的
+     * 行一个像素都不会动。
+     *
+     * 所以把这一摞自己的 4px 上下内边距和 2px 间距撤掉，地板落到 40px。**两颗按钮
+     * 的尺寸一个都没动**：可点面积是这个仓库反复付过代价的东西，行矮下去不该拿它换。
+     * `justify-between` 还在——行被纲目撑高时，两颗仍旧一上一下贴着行的两端。
+     */
+    <span className="flex shrink-0 flex-col items-center justify-between self-stretch">
       {jump}
       {/* 平时是淡的，指到这一行才实：删章不该是一行里第二显眼的东西。
           `focus-visible` 那一支管键盘——只靠 `group-hover` 的话，Tab 走过来的人
@@ -434,7 +445,16 @@ function StructureTree({
                         session.setBeatId(null);
                         onBeatModeClear?.();
                       }}
-                      className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-2 text-left"
+                      /*
+                       * `py-2` → `py-1`：作者 2026-09-09「可以适当减小显得紧凑一些」。
+                       * 上下各收 4px，有纲目的那一行 53 → 45。
+                       *
+                       * `self-stretch` 是跟着这一收补上的，不是顺手加的：外层是
+                       * `items-center`，按钮从前只有自己内容那么高（37px，行 46px），
+                       * 收成 29px 之后行里上下各会多出 5.5px 点不着的死区。撑满之后
+                       * 可点高度是整行的 40px——比改之前的 37px 还大一点。
+                       */
+                      className="flex min-w-0 flex-1 items-center gap-2 self-stretch rounded-lg px-2.5 py-1 text-left"
                     >
                       <span
                         className={`text-[13px] ${
@@ -516,10 +536,28 @@ function StructureTree({
                         return (
                           <div
                             key={beat.id}
-                            className={`relative flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] transition ${
+                            /*
+                             * 右内边距从 `px-2`（8px）拆成 `pl-2 pr-1`（左 8px 不动，
+                             * 右 4px），和卷那一行同一个理由、同一个写法（见上面那一段
+                             * 「卷的右上箭头和章没有对齐」）——这一行右边那一条现在要和
+                             * 章那一行右边那一条按同样的四段拼出来，见底下那个占位。
+                             *
+                             * `hover:bg-white/60` 是作者 2026-09-09 要的（「节拍 hover
+                             * 到上面没有阴影，应该参考章的hover效果」）。**照抄章那一行
+                             * 没选中时的那一个类**，不是另调一个近似色：两行挨着，两种
+                             * 白就是两种东西。底下那个 `style` 只在选中时才写
+                             * `background`，所以没选中这一支不会被行内样式盖掉。
+                             *
+                             * ~~`hover:text-[#5a5149]`~~ 跟着删了：它从来没生效过。底下
+                             * `style` 里的 `color` 是行内样式，任何类都盖不过它——浏览器
+                             * 里指上去读到的是 `color(srgb 0.343 0.547 0.404)`（那句
+                             * `color-mix`），不是 `#5a5149`。留着就是一个没人知道还算不
+                             * 算数的类。
+                             */
+                            className={`relative flex w-full items-center gap-2 rounded-md py-1.5 pl-2 pr-1 text-left text-[13px] transition ${
                               active
                                 ? "z-20 font-medium opacity-100 shadow-sm"
-                                : "text-[#958a7f] hover:text-[#5a5149]"
+                                : "text-[#958a7f] hover:bg-white/60"
                             }`}
                             style={{
                               color: active
@@ -579,6 +617,23 @@ function StructureTree({
                                 {beat.title}
                               </span>
                             )}
+                            {/*
+                              作者 2026-09-09：「你看看，对不齐啊」——章那一行的字数
+                              右缘在 181，节拍这一行的在 215，差 34px。
+
+                              **这里不写 34。** 34 是两边各自算完之后的差，谁改了任何
+                              一边它当场就是错的。章那一行从右边缘往里数是四段：
+                              外层 `pr-1`（4）→ `OutlineJump` 的 `w-6`（24）→ 外层
+                              `gap-1`（4）→ 按钮的 `px-2.5` 右半边（10），合起来 42。
+                              这一条把**同样四段、同样的类**照原样摆一遍：行上的
+                              `pr-1`、这里的 `pr-2.5`、`gap-1`，加一个和 ↗ 同宽的
+                              `w-6` 占位。节拍没有 ↗/× 这两颗按钮，那一格就是空的——
+                              空的也得占着，不然右缘无从对齐。
+
+                              占位是 `aria-hidden` 的空 `<span>`：屏幕上什么都没有，
+                              读屏器那边也不多报一格。
+                            */}
+                            <span className="ml-auto flex shrink-0 items-center gap-1 pr-2.5">
                             {editing ? (
                               <button
                                 type="button"
@@ -587,7 +642,7 @@ function StructureTree({
                                   event.stopPropagation();
                                   confirmRename(beat.id);
                                 }}
-                                className="ml-auto grid h-5 w-5 place-items-center rounded-md bg-white/80 text-[14px] shadow-sm"
+                                className="grid h-5 w-5 place-items-center rounded-md bg-white/80 text-[14px] shadow-sm"
                               >
                                 ✓
                               </button>
@@ -612,12 +667,14 @@ function StructureTree({
                                     setEditingBeatId(beat.id);
                                     setEditingTitle(beat.title);
                                   }}
-                                  className="ml-auto text-[12px] tabular-nums opacity-60"
+                                  className="text-[12px] tabular-nums opacity-60"
                                 >
                                   {characterCount}
                                 </button>
                               )
                             )}
+                              <span aria-hidden className="w-6 shrink-0" />
+                            </span>
                             {colorBeatId === beat.id && (
                               <div
                                 className="absolute left-1 top-8 z-50 w-[164px] rounded-xl border border-[#ddd2c5] bg-[#fffdf9] p-2.5 shadow-xl"
@@ -690,7 +747,16 @@ function StructureTree({
                           onClick={addBeat}
                           className="grid h-5 w-5 place-items-center rounded-md text-[14px] text-[#8e651f] disabled:text-[#b9aea3]"
                         >
-                          {newBeatTitle.trim() === "" ? "—" : "✓"}
+                          {/*
+                            从前没输入的时候这里印的是一根「—」。作者 2026-09-09 已经
+                            为侧栏字数裁过一次：「没有字数的时候不显示 -」——一根旁边
+                            没有任何字说明它在说什么的破折号，读不出意思。这一颗是同一
+                            件事：它旁边那个输入框是空的，破折号不比 ✓ 多说明任何东西。
+
+                            按钮本身不撤（撤了这一行会左右跳），改成**一直是 ✓，空的时
+                            候 `disabled` 淡着**：能不能按看颜色和光标，不看记号变形。
+                          */}
+                          ✓
                         </button>
                       </div>
                     </div>

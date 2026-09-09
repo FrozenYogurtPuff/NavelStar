@@ -511,6 +511,15 @@ function PinnedThread({
         {failure !== null && failure.disablesChat === false && (
           <FailureNote failure={failure} />
         )}
+        {/*
+          design 8.7：这本书用哪个模型、想多久，就在说话的地方旁边改。
+
+          **两支各留一个。** 从前这两格在三元外面，两支共用一份；现在说话那一支把它
+          收进了输入框底栏（见 `Composer`），停用那一支的输入框根本不在，于是它得在
+          这里自己留一份 `bar` 形状的。~~写在三元外面~~ 那种写法改成 `inline` 之后
+          会把两个下拉塞进一个没有输入框的地方，而**停用态恰恰是最需要这两格的时候**
+          ——作者点进来就是为了换一个能用的模型。
+        */}
         {disabledMessage === null ? (
           <Composer onSend={send} running={running} />
         ) : (
@@ -528,10 +537,9 @@ function PinnedThread({
             >
               去设置里配
             </button>
+            <AgentPicker />
           </>
         )}
-        {/* design 8.7：这本书用哪个模型、想多久，就在说话的地方旁边改。 */}
-        <AgentPicker />
         {settingsOpen && (
           // 直接落在「模型」那一类：从「对话停用」点进来的人要找的就是它，
           // 让他再在左侧挑一次分类等于把刚给的路又收回去一半。
@@ -1109,12 +1117,26 @@ function Composer({ onSend, running }: { onSend: (text: string) => void; running
         placeholder="对这一章说点什么…"
         className="w-full resize-none bg-transparent text-[13px] leading-5 text-[#3f4844] outline-none"
       />
-      <div className="mt-1 flex justify-end">
+      {/*
+        底栏：**左边两个下拉，右边发送。** 作者实测第四波说「模型和思维强度可以整合到
+        文本框底栏上方…但是不需要这么复杂」——所以这里只是把那两格挪进这个白盒子，
+        没有加图标条、没有加折叠面板。
+
+        `<AgentPicker variant="inline" />` 是**同一个组件**换了个摆法，不是复制出来的
+        第二份：那两格背后有六条必须做对的规矩（列 `models` 不列 `availableModels`、
+        发 `qualified` 不切字符串、读 `store.ts` 那一份、两个字段一起发、`null` 不写
+        `"none"`、用不了时不替作者换），复制一份出来第二天就会有一份跟不上。
+
+        `justify-between` 让两边各占一头；`flex-wrap` + 发送按钮的 `ml-auto` 是为了
+        侧栏窄的时候：那时下拉换到上一行，发送按钮仍旧靠右，不会跑到左边去。
+      */}
+      <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+        <AgentPicker variant="inline" />
         <button
           type="button"
           onClick={submit}
           disabled={running || text.trim() === ""}
-          className="rounded-lg bg-[#172c2a] px-3 py-1.5 text-[13px] text-[#f6e7b0] disabled:opacity-40"
+          className="ml-auto shrink-0 rounded-lg bg-[#172c2a] px-3 py-1.5 text-[13px] text-[#f6e7b0] disabled:opacity-40"
         >
           {running ? "正在回答…" : "发送"}
         </button>

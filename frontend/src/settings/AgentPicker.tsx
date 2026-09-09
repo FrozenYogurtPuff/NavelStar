@@ -38,13 +38,31 @@ import { useModelSettings } from "./store";
  *   裸名在几个启用档案里都有、得重新选一次。四句话不一样，而且都点名是哪一档——
  *   前端写死一句「模型不可用」，作者就得自己去猜是哪一条，而屏幕上还同时并存着两套
  *   说法，哪一套对没有任何测试问得出来。
+ *
+ * ## 两个形状，一个组件（2026-09-09 加的）
+ *
+ * 作者实测第四波：「模型和思维强度可以整合到文本框底栏上方…但是不需要这么复杂」。
+ * 于是它现在有两个摆法——`bar` 是从前那一条（自成一行、右对齐、两个下拉各带边框），
+ * `inline` 是坐进输入框底栏、和发送按钮同一行的那一条（去掉边框和白底，只剩字）。
+ *
+ * **变的只有 `className`。** 上面那六条规矩一条都不许因为换了个摆法而绕开，所以
+ * 这里给的是一个形状参数，不是复制一份组件出去改：复制出来的那一份第一天和这一份
+ * 一模一样，第二天后端加一个字段，只有其中一份跟得上，而屏幕上两份都还在。
  */
 
 type Saving = { state: "idle" } | { state: "saving" } | { state: "failed"; detail: string };
 
 type Choice = { model: string | null; reasoningEffort: ReasoningEffort | null };
 
-export function AgentPicker() {
+export function AgentPicker({
+  /**
+   * `bar`：自成一行、右对齐（设置面板、对话停用时那一块用的就是它）。
+   * `inline`：坐进输入框底栏，和发送按钮同一行。
+   */
+  variant = "bar",
+}: {
+  variant?: "bar" | "inline";
+}) {
   const snapshot = useModelSettings();
   const settings = snapshot.state === "ready" ? snapshot.settings : null;
   /*
@@ -95,10 +113,38 @@ export function AgentPicker() {
     setSaving({ state: "failed", detail: result.failure.detail });
   };
 
+  const inline = variant === "inline";
+  /*
+    `inline` 里两个下拉**不画边框、不铺白底**：它们坐在输入框那个白盒子里，再套一层
+    白底带框的盒子，读起来是「盒子里又有两个盒子」。字号仍旧是 `text-[12px]`——那是
+    这两格一直以来的字号，换了摆法不换字号。指上去给一层浅底，让它仍旧看得出可点。
+
+    外层在 `inline` 下**不写 `justify-end`**：它现在是底栏左边那一半，右边是发送按钮。
+    `min-w-0 flex-1` 是给下面那句「没能换：…」用的，见那一段。
+
+    模型那一格的宽度上限在 `inline` 下收成 124px：底栏左半边实测 196px（侧栏 316 →
+    输入框 272 → 底栏 254 → 减去发送按钮 50 和 `gap-2` 的 8），思考深度那一格 64，
+    中间 `gap-x-2` 8——剩给模型的正好 124。**不收的话**它按最长那一条模型名撑开，
+    `flex-wrap` 就把思考深度挤到第二行去，底栏白长一截。名字被截掉的那半截在原生
+    下拉展开时是全的，而 `bar` 那一边本来也一直有个 180px 的上限。
+  */
+  const shell = inline
+    ? "flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-[#8d8277]"
+    : "flex flex-wrap items-center justify-end gap-2 text-[12px] text-[#8d8277]";
+  const field = inline
+    ? "rounded-md border-0 bg-transparent px-1 py-0.5 text-[12px] text-[#5c554e] transition hover:bg-[#f2ede5]"
+    : "rounded-lg border border-[#d8cfc4] bg-white px-2 py-1 text-[12px] text-[#3f3934]";
+
   return (
-    <div className="flex flex-wrap items-center justify-end gap-2 text-[12px] text-[#8d8277]">
+    <div className={shell}>
       {saving.state === "failed" && (
-        <span role="status" className="text-[#9a5a00]">
+        /*
+          这一句在 `inline` 下**自己占一整行**（`w-full` 在 `flex-wrap` 里就是换行）。
+          不这么写它会和两个下拉挤在同一行上，把发送按钮往右顶出侧栏——那一句是
+          「没能换：<后端原话>」，长度由后端决定，前端截断它等于把作者唯一能读到的
+          原因截掉半截。它现在换行往下长，发送按钮一步都不动。
+        */
+        <span role="status" className={inline ? "w-full text-[#9a5a00]" : "text-[#9a5a00]"}>
           没能换：{saving.detail}
         </span>
       )}
@@ -114,7 +160,7 @@ export function AgentPicker() {
               reasoningEffort: effort,
             })
           }
-          className="max-w-[180px] rounded-lg border border-[#d8cfc4] bg-white px-2 py-1 text-[12px] text-[#3f3934]"
+          className={`${inline ? "max-w-[124px]" : "max-w-[180px]"} ${field}`}
         >
           <option value="">未指定模型</option>
           {settings.models.map((one) => (
@@ -146,7 +192,7 @@ export function AgentPicker() {
                   : (event.target.value as ReasoningEffort),
             })
           }
-          className="rounded-lg border border-[#d8cfc4] bg-white px-2 py-1 text-[12px] text-[#3f3934]"
+          className={field}
         >
           <option value={EFFORT_UNSPECIFIED}>不指定</option>
           {REASONING_EFFORTS.map((value) => (

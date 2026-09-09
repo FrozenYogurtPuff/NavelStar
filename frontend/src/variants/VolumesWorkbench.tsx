@@ -74,6 +74,49 @@ export function VolumesSurface() {
     if (row === null) rowsRef.current.delete(key);
     else rowsRef.current.set(key, row);
   };
+
+  /**
+   * 右边那一栏——**这一格里唯一一个该被滚的东西**。
+   *
+   * 作者 2026-09-09 实测（原话）：「点击故事大纲-大纲-左侧栏上方的卷胶囊按钮后，整个
+   * 页面会向上错误推动，下方显示不全，并且无法还原，存在严重UI bug」。
+   *
+   * ~~`row.scrollIntoView({ block: "start" })`~~ 就是那个 bug。`scrollIntoView` 按规范
+   * 滚的不是「那一个」容器，是目标**每一个**可滚的祖先，`overflow: hidden` 的也在内
+   * ——而这条链上压着两层 hidden（本文件那个 `flex min-h-0 flex-1 overflow-hidden`、
+   * 和 `App.tsx` 最外面那个 `relative h-full overflow-hidden`）。浏览器实测：点一下
+   * 胶囊，右栏滚到 757.5（对的），最外面那层 hidden 同时被滚到 481（错的）。它
+   * `scrollHeight 1777 / clientHeight 1002`，真的能滚 775px，**但它没有滚动条，作者
+   * 没有任何手势能把它滚回去**——这正是作者说的「无法还原」。
+   *
+   * 改成照 `PlainTextManuscript` 那处的写法：拿到想滚的那**一个**容器，自己算
+   * `scrollTop`。别的祖先一个字节都不会动。
+   */
+  const paneRef = useRef<HTMLDivElement | null>(null);
+  /**
+   * 顶上留的那点空隙。
+   *
+   * 从前它是行上的 `scroll-mt-5`（`scroll-margin-top: 20px`）——**那是只对
+   * `scrollIntoView` 生效的属性**，自己写 `scrollTop` 之后它一行代码都管不着。两条路
+   * （删掉 / 写进算式）我选了都做：class 删掉，免得留一条谁也不知道还管不管用的样
+   * 式；那 20px 挪到这里，作者眼睛看到的间距一点没变。
+   */
+  const ROW_TOP_GAP = 20;
+  const scrollRowIntoPane = (row: HTMLElement, place: "start" | "center") => {
+    const pane = paneRef.current;
+    // jsdom 没有排版，`getBoundingClientRect` 全是 0、`scrollTop` 恒为 0；这一句在
+    // 那儿写下去的永远是 0，测试只能钉「写的是这一个容器」，钉不了「滚到了哪」。
+    if (pane === null) return;
+    const rect = row.getBoundingClientRect();
+    const paneRect = pane.getBoundingClientRect();
+    const top = rect.top - paneRect.top + pane.scrollTop;
+    pane.scrollTop = Math.max(
+      0,
+      place === "start"
+        ? top - ROW_TOP_GAP
+        : top - (paneRect.height - rect.height) / 2,
+    );
+  };
   /**
    * **点一下是一个动作，不是一份状态**——同一行连点两次也得再滚一次（作者滚开之后
    * 点回来，正是这个用法）。
@@ -100,8 +143,9 @@ export function VolumesSurface() {
    */
   useEffect(() => {
     if (railTarget === null) return;
-    // jsdom 没有排版，也就没有 scrollIntoView；同上面那一处的写法。
-    rowsRef.current.get(railTarget.key)?.scrollIntoView?.({ block: "start" });
+    const row = rowsRef.current.get(railTarget.key);
+    if (row === undefined) return;
+    scrollRowIntoPane(row, "start");
   }, [railTarget]);
 
   /**
@@ -147,8 +191,10 @@ export function VolumesSurface() {
      */
     if (box === undefined) return;
     handledOutlineTargetRef.current = outlineTarget.requestId;
-    // jsdom 没有排版，也就没有 scrollIntoView；同 `TreePicker` 那处的写法。
-    box.scrollIntoView?.({ block: "center" });
+    // 落点在同一个右栏里，所以同一个毛病：从前这里是
+    // ~~`box.scrollIntoView({ block: "center" })`~~，它一样会把外面那两层 hidden 一起
+    // 推上去。作者今天只报了卷胶囊，但这颗 ↗ 推的是同一下，一起改。
+    scrollRowIntoPane(box, "center");
     box.focus();
   });
 
@@ -249,7 +295,10 @@ export function VolumesSurface() {
         </aside>
       )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+      <div
+        ref={paneRef}
+        className="min-h-0 flex-1 overflow-y-auto px-6 py-5"
+      >
         {buckets.length === 0 && (
           <p className="rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 px-4 py-6 text-[13px] leading-6 text-[#a0958a]">
             这个包还没有卷，也还没有章。先去创作页左边那棵树里建第一章。
@@ -265,7 +314,7 @@ export function VolumesSurface() {
           <section
             key={bucket.key}
             ref={holdRow(`volume:${bucket.key}`)}
-            className="mb-5 scroll-mt-5 rounded-2xl border border-[#e5ddd4] bg-[#fffdf9] p-4 shadow-[0_5px_18px_rgba(73,58,43,0.05)]"
+            className="mb-5 rounded-2xl border border-[#e5ddd4] bg-[#fffdf9] p-4 shadow-[0_5px_18px_rgba(73,58,43,0.05)]"
           >
             {/*
               卷头整行就是折叠开关（作者 2026-09-09：「大纲界面的卷可以折叠」）。
@@ -315,7 +364,7 @@ export function VolumesSurface() {
                   <div
                     key={chapter.id}
                     ref={holdRow(`chapter:${chapter.id}`)}
-                    className="scroll-mt-5 rounded-xl border border-[#eee6dd] bg-[#faf8f4] px-3 py-2.5"
+                    className="rounded-xl border border-[#eee6dd] bg-[#faf8f4] px-3 py-2.5"
                   >
                     <div className="flex items-center gap-2">
                       <div className="min-w-0 flex-1 truncate text-[13px] text-[#645b53]">

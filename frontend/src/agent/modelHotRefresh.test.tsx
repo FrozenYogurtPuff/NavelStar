@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { indexStatus } from "../settings/indexStatus.fixture";
 import { ModelPanel } from "../settings/ModelPanel";
@@ -330,5 +330,49 @@ describe("D-2b 没有第二套通知机制", () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
 
     expect(probes).toHaveLength(settled);
+  });
+});
+
+describe("第四波 B：两个下拉搬进输入框底栏之后，两支都还在", () => {
+  /*
+    作者实测第四波：「模型和思维强度可以整合到文本框底栏上方…但是不需要这么复杂」。
+    搬完之后这两格从**三元外面**（两支共用一份）变成了**两支各留一份**，而这一步最
+    容易做没的是停用那一支——搬的人眼里只有输入框，而停用态里根本没有输入框。
+
+    所以两条一起写：一条钉「搬进去了」，一条钉「另一支没被搬没」。**「在屏幕上」不
+    够**：把 `<AgentPicker />` 留在三元外面，第一条照样绿，而作者要的「就在发送按钮
+    旁边」一点没发生。第一条问的是**它在不在那个白盒子里**——和「对这一章说点什么」
+    同一个盒子。
+  */
+  it("能说话的时候，两个下拉就在输入框那个盒子里", async () => {
+    statefulBackend({ baseUrl: BASE_URL, keyConfigured: true, enabledModels: [NEW_MODEL] });
+    renderBoth();
+
+    const box = await waitFor(() => {
+      const composer = screen.getByLabelText("对这一章说点什么").closest("div");
+      if (composer === null) throw new Error("输入框外面没有盒子");
+      return composer;
+    });
+
+    // 不是 `screen.getByLabelText`：范围收在那个盒子里，问的就是「在不在里面」。
+    expect(within(box).getByLabelText("这本书用哪个模型")).toBeInTheDocument();
+    expect(within(box).getByLabelText("思考深度")).toBeInTheDocument();
+  });
+
+  it("对话停用的时候，那两个下拉仍旧在", async () => {
+    /*
+      **这一条是这次改动里最容易被做没的一件。** 停用态是作者唯一一条「我现在就要
+      换一个能用的模型」的路：把两个下拉搬进输入框，而停用态没有输入框，两格就跟着
+      一起消失了——屏幕上只剩一句「对话暂时停用」和一个跳去设置的按钮，而他手上那
+      本书钉着的那个模型在哪、能不能换，一个字都看不到。
+    */
+    statefulBackend();
+    renderBoth();
+
+    await waitFor(() => expect(screen.getByText("对话暂时停用")).toBeInTheDocument());
+    expect(screen.queryByLabelText("对这一章说点什么")).toBeNull();
+
+    expect(screen.getByLabelText("这本书用哪个模型")).toBeInTheDocument();
+    expect(screen.getByLabelText("思考深度")).toBeInTheDocument();
   });
 });

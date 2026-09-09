@@ -226,23 +226,70 @@ const outlineBox = (label: string) =>
 const rail = () => screen.getByRole("complementary", { name: "卷与章" });
 
 /**
- * jsdom 没有实现 `scrollIntoView`，自己装一个，并记下它是**在哪个元素上**被调用
- * 的。同 `saveStatus.test.tsx`：只断言「滚过」，滚到别的东西上照样绿。
+ * 滚动的探针。**记两样东西：谁的 `scrollTop` 被写过、谁被量过。**
+ *
+ * ~~从前这里桩的是 `scrollIntoView`，记它在哪个元素上被调用。~~ 那一版跟着被换掉
+ * 的实现一起作废了：`scrollIntoView` 会把目标**每一个**可滚的祖先都滚一遍，
+ * `overflow: hidden` 的也在内——作者 2026-09-09 实测撞上的就是这件事（「整个页面会
+ * 向上错误推动……无法还原」），浏览器里最外层那个没有滚动条的 `overflow-hidden` 被
+ * 推了 481px。现在这一格自己算 `scrollTop`，只写右栏那一个容器。
+ *
+ * 所以断言也跟着换成两条：
+ *
+ * - `written` **只有一个元素**，就是右栏那个滚动容器。把 `scrollIntoView` 放回去，
+ *   一个 `scrollTop` 都不会被写，这里当场空。
+ * - `measured` 里那个不是容器的元素，就是被滚到的那一行——jsdom 没有排版、
+ *   `scrollTop` 恒为 0，钉不了「滚到了第几像素」，但**钉得住「量的是哪一行」**。
  */
-function recordScrolls(): Element[] {
-  const scrolled: Element[] = [];
-  Object.defineProperty(Element.prototype, "scrollIntoView", {
+type ScrollProbe = { written: Element[]; measured: Element[] };
+
+const NATIVE_SCROLL_TOP = Object.getOwnPropertyDescriptor(
+  Element.prototype,
+  "scrollTop",
+);
+const NATIVE_RECT = Element.prototype.getBoundingClientRect;
+
+function recordScrolls(): ScrollProbe {
+  const probe: ScrollProbe = { written: [], measured: [] };
+  const tops = new WeakMap<Element, number>();
+  Object.defineProperty(Element.prototype, "scrollTop", {
+    get(this: Element) {
+      return tops.get(this) ?? 0;
+    },
+    set(this: Element, value: number) {
+      tops.set(this, value);
+      probe.written.push(this);
+    },
+    configurable: true,
+  });
+  Object.defineProperty(Element.prototype, "getBoundingClientRect", {
     value: function (this: Element) {
-      scrolled.push(this);
+      probe.measured.push(this);
+      return NATIVE_RECT.call(this);
     },
     writable: true,
     configurable: true,
   });
-  return scrolled;
+  return probe;
+}
+
+/** 被滚到的那一行：量过、但不是那个被写 `scrollTop` 的容器。 */
+function scrolledRow(probe: ScrollProbe): HTMLElement {
+  expect(probe.written).toHaveLength(1);
+  const row = probe.measured.find((el) => el !== probe.written[0]);
+  if (row === undefined) throw new Error("没有任何一行被量过");
+  return row as HTMLElement;
 }
 
 afterEach(() => {
-  delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  if (NATIVE_SCROLL_TOP !== undefined) {
+    Object.defineProperty(Element.prototype, "scrollTop", NATIVE_SCROLL_TOP);
+  }
+  Object.defineProperty(Element.prototype, "getBoundingClientRect", {
+    value: NATIVE_RECT,
+    writable: true,
+    configurable: true,
+  });
 });
 
 describe("故事计划 · 大纲 · 卷可以折叠", () => {
@@ -314,7 +361,7 @@ describe("故事计划 · 大纲 · 左边那条快速道", () => {
   });
 
   it("点一章，右边滚到那一章那一格", () => {
-    const scrolled = recordScrolls();
+    const probe = recordScrolls();
     openOutlinePane();
 
     fireEvent.click(
@@ -322,12 +369,39 @@ describe("故事计划 · 大纲 · 左边那条快速道", () => {
     );
 
     // 滚到的那一块里装着的正是那一章的章纲框——只断言「滚过」的话，滚到别处也绿。
-    expect(scrolled).toHaveLength(1);
     expect(
-      within(scrolled[0] as HTMLElement).getByRole("textbox", {
+      within(scrolledRow(probe)).getByRole("textbox", {
         name: "章纲 · 第五章 火班",
       }),
     ).toBeInTheDocument();
+  });
+
+  /**
+   * **被滚的只有右栏那一个容器。**
+   *
+   * 这一条钉的是作者 2026-09-09 报的那个「严重UI bug」：从前这里调 `scrollIntoView`，
+   * 它按规范会滚目标每一个可滚祖先，连 `overflow: hidden` 的也滚——而那些 hidden 的
+   * 祖先没有滚动条，作者滚不回来。所以这里断的不是「滚过」，是**只有它被滚过**，而且
+   * 那一个正是装着所有章纲框的右栏。
+   */
+  it("只有右栏那一个容器被滚，别的祖先一个都没动", () => {
+    const probe = recordScrolls();
+    openOutlinePane();
+
+    fireEvent.click(
+      within(rail()).getByRole("button", { name: "第五章 火班" }),
+    );
+
+    expect(probe.written).toHaveLength(1);
+    const pane = probe.written[0] as HTMLElement;
+    expect(
+      within(pane).getByRole("textbox", { name: "章纲 · 第五章 火班" }),
+    ).toBeInTheDocument();
+    expect(
+      within(pane).getByRole("textbox", { name: "卷纲 · 卷二 · 未名" }),
+    ).toBeInTheDocument();
+    // 右栏在左边那条快速道**外面**：被滚的要是更外面那一层，快速道会跟着一起走。
+    expect(pane.contains(rail())).toBe(false);
   });
 
   /**
@@ -336,7 +410,7 @@ describe("故事计划 · 大纲 · 左边那条快速道", () => {
    * 看不出发生过什么。
    */
   it("点折着的那一卷里的一章，先展开再滚过去", () => {
-    const scrolled = recordScrolls();
+    const probe = recordScrolls();
     openOutlinePane();
     fireEvent.click(foldHeader("卷一 · 青绫"));
     expect(outlineBox("章纲 · 第五章 火班")).toBeNull();
@@ -347,7 +421,7 @@ describe("故事计划 · 大纲 · 左边那条快速道", () => {
 
     expect(outlineBox("章纲 · 第五章 火班")).toBeInTheDocument();
     expect(
-      within(scrolled[0] as HTMLElement).getByRole("textbox", {
+      within(scrolledRow(probe)).getByRole("textbox", {
         name: "章纲 · 第五章 火班",
       }),
     ).toBeInTheDocument();
@@ -359,7 +433,7 @@ describe("故事计划 · 大纲 · 左边那条快速道", () => {
    * effect 不再跑，那一下毫无反应。
    */
   it("同一行连点两次，第二次照样滚", () => {
-    const scrolled = recordScrolls();
+    const probe = recordScrolls();
     openOutlinePane();
     const entry = () =>
       within(rail()).getByRole("button", { name: "第五章 火班" });
@@ -367,11 +441,11 @@ describe("故事计划 · 大纲 · 左边那条快速道", () => {
     fireEvent.click(entry());
     fireEvent.click(entry());
 
-    expect(scrolled).toHaveLength(2);
+    expect(probe.written).toHaveLength(2);
   });
 
   it("卷那一行点下去，滚到的是卷头那一块", () => {
-    const scrolled = recordScrolls();
+    const probe = recordScrolls();
     openOutlinePane();
 
     fireEvent.click(
@@ -379,7 +453,7 @@ describe("故事计划 · 大纲 · 左边那条快速道", () => {
     );
 
     expect(
-      within(scrolled[0] as HTMLElement).getByRole("textbox", {
+      within(scrolledRow(probe)).getByRole("textbox", {
         name: "卷纲 · 卷二 · 未名",
       }),
     ).toBeInTheDocument();
@@ -392,6 +466,44 @@ describe("故事计划 · 大纲 · 左边那条快速道", () => {
     expect(
       screen.queryByRole("complementary", { name: "卷与章" }),
     ).toBeNull();
+  });
+});
+
+/**
+ * **一个字数只留一把尺。**
+ *
+ * 2026-09-09 那一单把这一格从 `chapter.wordCount`（服务端的 `len(text)`，空格空行
+ * 换行全算）换成了 `manuscriptCharacterCount`（不计空白），好让它和创作页侧栏、正文
+ * 抬头报同一个数——但当时这一格一条测试都没有，换回去照样全绿。这两条就是补上的那
+ * 道闸门。
+ *
+ * 认的数字是 fixture 里第三章那段正文：`text.length` 是 303（六个空行），不计空白是
+ * 291。两把尺在这一章上差 12，**所以这一章是唯一验得出来的那一章**——第一章那段没有
+ * 空行，两把尺同一个数，拿它来钉等于没钉。
+ */
+describe("故事计划 · 大纲 · 章那一行的字数", () => {
+  /** 一章那一块：章纲框的爹。 */
+  const card = (title: string) => {
+    const box = outlineBox(`章纲 · ${title}`);
+    if (box === null) throw new Error(`「${title}」那一块没画出来`);
+    return box.parentElement as HTMLElement;
+  };
+
+  it("读的是不计空白的那一把尺，不是服务端的 len(text)", () => {
+    openOutlinePane();
+
+    const third = within(card("第三章 青绫纸"));
+    expect(third.getByText("291")).toBeInTheDocument();
+    expect(third.queryByText("303")).toBeNull();
+  });
+
+  /** 作者 2026-09-09：「没有字数的时候不显示 -」。空章这一格整个不画。 */
+  it("一个字都没有的章，这一格不画，也不画那根「—」", () => {
+    openOutlinePane();
+
+    const fourth = within(card("第四章 南市"));
+    expect(fourth.queryByText("—")).toBeNull();
+    expect(fourth.queryByText("0")).toBeNull();
   });
 });
 
