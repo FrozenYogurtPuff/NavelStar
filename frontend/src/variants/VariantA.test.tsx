@@ -753,10 +753,16 @@ describe("顶栏二级项 · 版图切换", () => {
     openPlan();
     // 认那一格里的内容，不认按钮的高亮：只问 `aria-current`，把 `onClick` 摘掉
     // 照样绿——那时候作者点下去屏幕上什么都不会变。
-    expect(screen.queryByLabelText("卷纲 · 卷一 · 青绫")).toBeNull();
+    //
+    // 认的是**那个可写的框**，不是光凭这个名字找。这一页的右栏上现在挂着「正在
+    // 参考」（2026-09-09 起三个页面同一份），它把卷纲也列成一行，那一行的可访问名
+    // 一字不差就是这一个——不限定角色的话，还没点「大纲」这句就已经撞上它了。
+    expect(screen.queryByRole("textbox", { name: "卷纲 · 卷一 · 青绫" })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "大纲" }));
-    expect(screen.getByLabelText("卷纲 · 卷一 · 青绫")).toBeInTheDocument();
+    expect(
+      screen.getByRole("textbox", { name: "卷纲 · 卷一 · 青绫" }),
+    ).toBeInTheDocument();
 
     // 改名要改到底：顶栏写「大纲」、进来这一格的抬头还写「卷与章」的话，作者看见的
     // 是两个名字。（创作页那棵「卷与章」树不在这一页上，不会误伤。）

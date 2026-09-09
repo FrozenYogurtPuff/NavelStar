@@ -13,7 +13,12 @@ import {
   manuscriptParagraphRanges,
   type ManuscriptParagraphRange,
 } from "./manuscript";
-import type { BeatRangeUpdate, BeatTextRange, WritingTarget } from "./types";
+import type {
+  BeatRangeUpdate,
+  BeatTextRange,
+  ManuscriptSelection,
+  WritingTarget,
+} from "./types";
 
 /**
  * 按这些键，作者是在挑位置，不是在写字。方向键、行首行尾、翻页——
@@ -53,14 +58,11 @@ const CARET_PLACEMENT_KEYS = new Set([
 const MANUSCRIPT_LINE_GAP = 14;
 const BEAT_LABEL_HEIGHT = 12;
 
-export type ManuscriptSelection = {
-  /** UTF-16 offsets in the current plain-text chapter. */
-  from: number;
-  to: number;
-  /** Empty when the focus is a caret rather than a non-empty range. */
-  text: string;
-  paragraphIndex: number;
-};
+/*
+ * `ManuscriptSelection` 原来定义在这里。2026-09-09「协作 + 正在参考上三页」之后
+ * 它由 session 存着（跨页要活下来），而 session 不该反过来 import 一个正文组件，
+ * 所以形状搬去了 `types.ts`，说明也在那边。这里只用，不再是它的家。
+ */
 
 export type ManuscriptBeatBand = {
   id: string;

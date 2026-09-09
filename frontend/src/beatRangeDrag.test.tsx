@@ -4,10 +4,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   PlainTextManuscript,
   type ManuscriptBeatBand,
-  type ManuscriptSelection,
 } from "./PlainTextManuscript";
 import { manuscriptParagraphRanges, paragraphs } from "./manuscript";
-import type { BeatRangeUpdate, BeatTextRange } from "./types";
+import type {
+  BeatRangeUpdate,
+  BeatTextRange,
+  ManuscriptSelection,
+} from "./types";
 
 /**
  * 在编辑器里拖节拍范围。两条现场缺陷都钉在这里。

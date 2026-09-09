@@ -54,7 +54,12 @@ import { RelationSection } from "./RelationSection";
 import { TensedEditor } from "./TensedEditor";
 import { TimelineSurface } from "./TimelineWorkbench";
 import { VolumesSurface } from "./VolumesWorkbench";
-import { ChangePreviewBanner, WriteSurface, changeListSection } from "./VariantAWrite";
+import {
+  ChangePreviewBanner,
+  WriteSurface,
+  collabSection,
+  contextSection,
+} from "./VariantAWrite";
 import {
   SidebarBanner,
   SidebarHeader,
@@ -1553,12 +1558,20 @@ function PlanWorkbench() {
         }
         sections={[
           /*
-           * 裁决甲：「清单三个页面都在」。同一行，同一份，见 `changeListSection`。
+           * 作者 2026-09-09：「现在三个页面上共享页边协作的内容」，「正在参考」
+           * 「跟着一起过去」。同两行，同一份，见 `collabSection` / `contextSection`；
+           * 顺序照 2026-09-07 那条裁决——协作在上，正在参考在下。
            *
-           * 这里原来上面还有一段「视图」，四个版图按钮摆在侧栏里；作者
-           * 2026-09-07 把版图切换整合进顶栏，那一段整段撤掉了。
+           * 这里上一版排的是「变更清单」那一段（当时的裁决是「清单三个页面都在」）。
+           * 那一段整格撤了：提议今天就长在「协作」里 `propose_*` 那一轮底下（见
+           * `CollabTab` 的 `renderProposedItem`），紧挨着提它的那句话；同一栏里再摆一份
+           * 整本的清单，是同一件事说两遍。
+           *
+           * 更上面原来还有一段「视图」，四个版图按钮摆在侧栏里；作者 2026-09-07 把
+           * 版图切换整合进顶栏，那一段整段撤掉了。
            */
-          changeListSection(),
+          collabSection(),
+          contextSection(),
         ]}
       />
       </div>
@@ -2253,9 +2266,15 @@ function WorldWorkbench() {
     });
   }
 
-  // 裁决甲：「清单三个页面都在」。同一行，同一份，见 `changeListSection`。排在最后
-  // ——上面两段说的都是右边那张卡，清单说的是正文那一头的事。
-  worldSections.push(changeListSection());
+  // 作者 2026-09-09：「现在三个页面上共享页边协作的内容」，「正在参考」「跟着一起
+  // 过去」。同两行，同一份，见 `collabSection` / `contextSection`；协作在上、正在参考
+  // 在下，照 2026-09-07 那条裁决。
+  //
+  // 排在最后，理由和上一版一样：上面那两段说的都是右边那张卡，这两段说的是正文那一头
+  // 的事。上一版排在这个位置的是「变更清单」那一段，整格撤了——提议今天就长在「协作」
+  // 里 `propose_*` 那一轮底下（见 `CollabTab` 的 `renderProposedItem`），紧挨着提它的
+  // 那句话；同一栏里再摆一份整本的清单，是同一件事说两遍。
+  worldSections.push(collabSection(), contextSection());
 
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">

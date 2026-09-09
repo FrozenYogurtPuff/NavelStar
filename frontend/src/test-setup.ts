@@ -264,3 +264,37 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
+
+/**
+ * `GET /agent/threads/{id}` 的一份回包：每个条目一轮，每轮一次 `propose_text_change`。
+ *
+ * **为什么测试要走这条路。** 变更清单原来在右栏自己占一格，测试点一下那个标题就能
+ * 把面板挂起来；那一格 2026-09-09 整个撤了，面板今天只从一个地方长出来——「协作」
+ * 里 `propose_*` 那一轮底下那张卡（`CollabThread` 的 `renderProposedItem`）。所以
+ * 要问清单面板的事，得先让脉络上真有那么一轮。
+ *
+ * 走「存下来的记录」而不是现发一轮，是因为它**一挂上来就有**：`CollabThread` 把读回
+ * 来的轮次和活着的轮次并在一起画（那边的 `mergeRounds`），轮次默认是摊开的，卡片又
+ * 挂在 `ToolBlock` 外面——渲染完不用点任何东西，卡就在屏幕上。现发一轮得走 SSE，
+ * 那是另一件事的判据，不该被每一条清单测试顺带扛着。
+ *
+ * `args` 故意留空：`proposeTextChangeSummary` 认不出参数时只画中文工具名「提议改正文」，
+ * 不会替这些测试凭空多出一句正文。真正承重的只有 `result.item.id`——`proposedItemIdOf`
+ * 就读这一处，它是「这一轮提了哪一条」的全部。
+ */
+export function storedThreadWithProposals(itemIds: readonly string[]) {
+  return {
+    rounds: itemIds.map((id, index) => ({
+      id: `stored-round-${index}`,
+      userMessage: `这一段再想想。（${index + 1}）`,
+      assistantText: "提了一条。",
+      toolCalls: [
+        {
+          name: "propose_text_change",
+          args: {},
+          result: { message: `已记入清单第 ${index + 1} 条`, item: { id } },
+        },
+      ],
+    })),
+  };
+}

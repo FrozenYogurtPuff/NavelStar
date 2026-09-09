@@ -14,6 +14,7 @@ import { markClass } from "../diff";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import type { ContextEntry } from "../contextList";
 import type { Chapter, PlanNode, Work } from "../types";
+import { storedThreadWithProposals } from "../test-setup";
 import { VariantA } from "./VariantA";
 
 /**
@@ -103,23 +104,26 @@ function overrideWith(title: string) {
 }
 
 /**
- * 创作页侧边栏三段自上而下的次序：协作 → 变更清单 → 正在参考。
+ * 创作页侧边栏两段自上而下的次序：协作 → 正在参考。
  *
- * **这是个决定，不是巧合。** 上下两头是作者定的（原话：「协作放在上面，正在参考放在
- * 下面」）；中间那格是调度端定的，理由是三段连起来读成一句话——说了什么 → 提出了什么
- * → 依据是什么。作者要改中间那格，是 `VariantAWrite.tsx` 里 `sections` 数组挪一项
- * 的事；这一条在这里，是为了让那一挪成为一次**明写出来的改动**，而不是谁顺手调了个
- * 顺序、1478 条照样全绿。
+ * **这是个决定，不是巧合。** 次序是作者定的（原话：「协作放在上面，正在参考放在
+ * 下面」）。中间原来还夹着「变更清单」那一格，理由是三段连起来读成一句话——说了什么
+ * → 提出了什么 → 依据是什么；那一格 2026-09-09 整格撤了（作者原话：「现在三个页面上
+ * 共享页边协作的内容，协作清单都撤掉」），清单面板今天只在正文页边那张 `propose_*`
+ * 卡上，所以那条「读成一句话」的理由跟着作废，上下两头贴到了一起。
+ *
+ * 这一条在这里，是为了让下一次改次序成为一次**明写出来的改动**，而不是谁顺手调了个
+ * 顺序、两千条照样全绿。
  *
  * 认段落靠 `section > button[aria-expanded]` 这条直属链：侧边栏里带开合状态的按钮
  * 不止标题条一种（「协作」那一段身体里的 `CollabThread` 自己也有），所以不能只按
  * `aria-expanded` 泛筛。次序读的是文档序，也就是作者从上往下看见的那个顺序。
  *
- * 世界观页与故事计划页两屏不在作者这句话的范围内，各自的段落次序另说，这一条只管
- * 创作页。
+ * 世界观页与故事计划页今天挂的是同一对段落，次序由 `协作与正在参考 · 三个页面都挂`
+ * 那一族各自钉；这一条只管创作页。
  */
 describe("创作页侧边栏 · 段落次序", () => {
-  it("自上而下是协作、变更清单、正在参考", () => {
+  it("自上而下是协作、正在参考", () => {
     openWrite();
 
     const sidebar = screen.getByRole("complementary", { name: "统一侧边栏" });
@@ -133,11 +137,10 @@ describe("创作页侧边栏 · 段落次序", () => {
     // 取字。取不到就当场抛：哪一段被改了名要在这里炸出来，不许退化成「随便比个还在
     // 的字」。
     const titles = headers.map(
-      (header) =>
-        within(header).getByText(/^(协作|变更清单|正在参考)$/).textContent,
+      (header) => within(header).getByText(/^(协作|正在参考)$/).textContent,
     );
 
-    expect(titles).toEqual(["协作", "变更清单", "正在参考"]);
+    expect(titles).toEqual(["协作", "正在参考"]);
   });
 });
 
@@ -1335,17 +1338,21 @@ describe("非空包里的〔＋新建章〕", () => {
 });
 
 /**
- * 「变更清单」那一格的**接线**。
+ * 清单面板的**接线**。
  *
  * `ChangeListPanel.test.tsx` 问的是面板自己的行为，props 是喂进去的；喂错了它一个
- * 字都测不出来。这一格接线上有三件事错了不会报错、只会安静地写错东西：
+ * 字都测不出来。这条接线上有三件事错了不会报错、只会安静地写错东西：
  *
  *  1. 卡片那一条写成「作者现在停着的那一刻」，而提议改的是**初始**描述；
  *  2. 章的正文取落盘那一份，把作者刚敲进去还没保存的字判成「没变过」；
- *  3. 整格根本没挂上，作者切过去看见一片空白。
+ *  3. 面板根本没挂上，作者眼前那一轮 `propose_*` 底下是一块空白。
+ *
+ * 第 3 条 2026-09-09 换了个身子：从前它守的是右栏「变更清单」那一格挂没挂上，那一格
+ * 整格撤了（作者：「现在三个页面上共享页边协作的内容，协作清单都撤掉」），今天守的是
+ * 「协作」里那张提议卡——面板只剩这一个入口，它是空的就是整条接线断了。
  *
  * 三条各自对应下面一条。`stubChangeList` 自己接管 fetch —— `test-setup.ts` 的默认桩
- * 一遇到 GET 就抛，而这一格开口就是两条 GET。
+ * 一遇到 GET 就抛，而这条接线开口就是两条 GET。
  */
 
 type ChangeCall = { url: string; method: string; body: Record<string, unknown> | null };
@@ -1359,8 +1366,20 @@ function stubChangeList(
    * `onChat` 是「这一轮里 agent 真的往库里放了一条提议」——测试直接改 `items` 那个
    * 本体，下一次 GET 就读得到它。`chatEvents` 换掉默认那两个空事件，用来造出「某次
    * 工具调用有了返回」这一刻。
+   *
+   * `proposedIds` 是**这条脉络的记录里提过哪几条**，缺省就是清单上现有的那几条。
+   * 两者今天多数时候是同一份，但它们不是同一件事，得分得开：
+   *
+   *  - 「提过、清单上却没有」——那张卡要说「这一条提议已经不在变更清单上了」；
+   *  - 「卡先挂上、条目稍后才进库」——热刷新那一条要的正是这个时序。
+   *
+   * 取值在**每次请求的时候**才算，不是建桩的时候：`onChat` 改的是 `items` 本体。
    */
-  hooks: { onChat?: () => void; chatEvents?: (threadId: string) => unknown[] } = {},
+  hooks: {
+    onChat?: () => void;
+    chatEvents?: (threadId: string) => unknown[];
+    proposedIds?: readonly string[];
+  } = {},
 ): ChangeCall[] {
   const calls: ChangeCall[] = [];
   const list: ChangeSetView[] = sets ?? [
@@ -1391,7 +1410,13 @@ function stubChangeList(
       // 对话那两条：形状照 `agent/margin-panel.test.tsx` 那份桩，理由也一样——
       // 空体的那次 POST 是 `probeModel` 的探测，回 400 它才判成「配了模型」，
       // 否则整格对话会停用，连输入框都不画。
-      if (url.includes("/agent/threads/")) return json({ rounds: [] });
+      // 这条脉络上得真有 `propose_*` 那么几轮，清单面板才长得出来——它今天唯一的
+      // 入口就是那一轮底下那张卡（右栏「变更清单」那一格 2026-09-09 撤了）。
+      if (url.includes("/agent/threads/")) {
+        return json(
+          storedThreadWithProposals(hooks.proposedIds ?? items.map((entry) => entry.id)),
+        );
+      }
       if (url.includes("/agent/chat")) {
         if (raw === null) {
           return new Response(
@@ -1609,19 +1634,24 @@ describe("变更清单接进 MarginPanel", () => {
   });
 
   /**
-   * 判据 3。这一格挂的是清单面板本身。
+   * 判据 3。挂上来的是清单面板**本身**。
+   *
+   * 上一版这一格自己占着右栏一段，屏幕上那句话是「这根脉络上还没有提议。」（整份清
+   * 单的空状态）。那一段 2026-09-09 撤了：面板今天只从「协作」里 `propose_*` 那一轮
+   * 底下长出来，而那张卡问的永远是**指名的那一条**。所以这一条改成从那张卡问——脉络
+   * 的记录里提过 `i-gone`，清单上却没有这一条。
    *
    * 两个断言各挡一半：那两条 GET 只有面板挂上了才会出去（整格渲染成 `null` 时一发
-   * 都没有），而「这根脉络上还没有提议。」那一句只有面板会画——换句话说，既不能把
-   * 面板换成一段自己写的空状态，也不能只挂一个不读数据的壳。
+   * 都没有），而「这一条提议已经不在变更清单上了。」那一句只有面板会画——换句话说，
+   * 既不能把面板换成一段自己写的空状态，也不能只挂一个不读数据的壳。
    *
    * 第三条断言是 39-B 自己那条判据：**正常态整块屏幕上没有「刷新」两个字。**
    * 从前这里断的是那颗「刷新」按钮在（那时候它是面板挂上了的凭据之一），作者的话是
    * 「变更清单应该是热刷新的，不要刷新按钮」，所以它翻了个面——问的还是同一格，只是
    * 现在问的是它**不该**长出什么来。
    */
-  it("「变更清单」这一格挂的是清单面板本身", async () => {
-    const calls = stubChangeList([], []);
+  it("协作里那张卡挂的是清单面板本身", async () => {
+    const calls = stubChangeList([], [], { proposedIds: ["i-gone"] });
     openWrite();
 
     await waitFor(() =>
@@ -1633,7 +1663,9 @@ describe("变更清单接进 MarginPanel", () => {
         ),
       ).toBe(true),
     );
-    expect(await screen.findByText("这根脉络上还没有提议。")).toBeInTheDocument();
+    expect(
+      await screen.findByText("这一条提议已经不在变更清单上了。"),
+    ).toBeInTheDocument();
     expect(document.body.textContent ?? "").not.toContain("刷新");
   });
 
@@ -1648,10 +1680,13 @@ describe("变更清单接进 MarginPanel", () => {
    * （`onCollabActivity`），`VariantAWrite` 接住记在会话上（`noteCollabActivity`），
    * 清单那一格看着 `session.collabActivity` 重读。中间任何一截断了这条都会红。
    *
-   * **走的是会话，不是两格之间一根横线**：两格是 `UnifiedSidebar` 的两段，收起哪
-   * 一段就把它整个卸掉（裁决 Q3），而清单三个页面都挂、协作只在创作页上。也**不许
-   * 让面板自己去摸 runtime**——runtime 关在 `CollabThread` 里边，那条口子只准接
-   * 发送口。
+   * **走的是会话，不是面板和对话之间一根横线**：那张卡是「协作」这一段身体里的一
+   * 块，收起「协作」就把对话连着卡一起卸掉（裁决 Q3）——横线两头谁先卸掉都说不准。
+   * 也**不许让面板自己去摸 runtime**——runtime 关在 `CollabThread` 里边，那条口子只
+   * 准接发送口。
+   *
+   * 起点那一句是「这一条提议已经不在变更清单上了。」：卡先挂上（脉络的记录里提过
+   * `i-hot`），条目稍后才进库。这正是热刷新要接住的那个时序。
    *
    * 「作者一次都不点」是判据的字面：他发完那句话之后手就离开了。屏幕上此刻也确实
    * 没有第二颗按钮可点——上一条断言了正常态一个「刷新」都没有。
@@ -1660,6 +1695,8 @@ describe("变更清单接进 MarginPanel", () => {
     const items: ChangeItemView[] = [];
     const sets: ChangeSetView[] = [];
     stubChangeList(items, sets, {
+      // 卡先挂上、条目稍后才进库：脉络的记录里提过 `i-hot`，而 `items` 起手是空的。
+      proposedIds: ["i-hot"],
       // 这一轮里 agent 调了 `propose_text_change`，服务端那边就多了一个变更集和它
       // 里面那一条。屏幕上这份清单是发话之前读回来的，它不会自己知道。
       onChat: () => {
@@ -1696,8 +1733,10 @@ describe("变更清单接进 MarginPanel", () => {
     });
     openWrite();
 
-    // 起点：清单上确实什么都没有，而且它已经读过一遍了（这句话得等服务端确认过才画）。
-    expect(await screen.findByText("这根脉络上还没有提议。")).toBeInTheDocument();
+    // 起点：卡在屏幕上，而它要的那一条清单上确实还没有——这句话得等服务端确认过才画。
+    expect(
+      await screen.findByText("这一条提议已经不在变更清单上了。"),
+    ).toBeInTheDocument();
 
     await waitFor(() =>
       expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument(),
@@ -1716,7 +1755,7 @@ describe("变更清单接进 MarginPanel", () => {
     // ("listitem")` 这一页上还有章节列表和上下文清单，数行数那种断言线掐断了照样绿。
     // 「纸背还有一道暗记」只在这一条提议的 payload 里，别处一个字都没有。
     await waitFor(() => expect(document.body.textContent ?? "").toContain("纸背还有一道暗记"));
-    expect(screen.queryByText("这根脉络上还没有提议。")).toBeNull();
+    expect(screen.queryByText("这一条提议已经不在变更清单上了。")).toBeNull();
   });
 
   /**
@@ -1733,8 +1772,10 @@ describe("变更清单接进 MarginPanel", () => {
    * 那份快照写着 `pending`（后端 `change_set.py` 的 `append_item` 写死的）。卡上必须
    * 是「已采纳」。照快照画的卡在这条链上看着一切正常——它只是永远停在待定。
    *
-   * **先把「变更清单」那一格收起来**（收起是卸掉，裁决 Q3）：不收的话侧栏那一格
-   * 自己也会画出「已采纳」，这条断言就分不清字是从哪儿来的了。
+   * **这条脉络的记录里一轮都不放**（`proposedIds: []`）：放了的话一挂上来屏幕上就
+   * 已经有一张卡在说「已采纳」，那句「作者说话之前一个字都没有」立不住，这一条也就
+   * 分不清字是从哪儿来的了。上一版靠的是把侧栏「变更清单」那一格收起来——那一格
+   * 2026-09-09 撤了，同一件事现在由夹具来立。
    */
   it("propose_* 之后，那一次调用下面直接长出这一条的卡片", async () => {
     const adopted = changeItem({
@@ -1743,6 +1784,7 @@ describe("变更清单接进 MarginPanel", () => {
       rationale: "浆色对不上，纸背还有一道暗记",
     });
     stubChangeList([adopted], undefined, {
+      proposedIds: [],
       chatEvents: (threadId) => [
         { type: "RUN_STARTED", threadId, runId: "r1" },
         { type: "TOOL_CALL_START", toolCallId: "tc1", toolCallName: "propose_text_change" },
@@ -1771,8 +1813,6 @@ describe("变更清单接进 MarginPanel", () => {
     });
     openWrite();
 
-    // 侧栏那一格收起来，屏幕上就只剩协作这一头会说这几个字。
-    fireEvent.click(await screen.findByRole("button", { name: /^变更清单/ }));
     await waitFor(() =>
       expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument(),
     );
@@ -1802,10 +1842,16 @@ describe("变更清单接进 MarginPanel", () => {
    * 「现在这一段」是重出的全部意义（`ChangeListPanel.tsx` 的 `askAgainMessage`）：
    * agent 手上那份 `base` 已经旧了，只说「重提」它会照旧原文再提一遍一样的东西。
    *
-   * **点重出之前先把「协作」收起来。** 上一版靠的是三格页签：切过去必然重挂，
-   * `CollabThread` 一定收得下那句话。折叠段落默认全摊开，不收起的话「话有没有被
-   * 丢掉」这件事就问不出来了——`SidebarReveal` 那条路整条拆掉，这一条照样绿。收起来
-   * 之后那一段是**卸掉**的，只有摊开指令真的到位，话才发得出去。
+   * **上一版这里先把「协作」收起来再点，现在不收了——那一下今天点不着那颗按钮。**
+   * 从前重出按钮在右栏「变更清单」那一段里，收起「协作」只卸掉收件人，按钮还在，
+   * 于是「话有没有在交接处被丢掉」问得出口。那一段 2026-09-09 撤了，按钮跟着提议卡
+   * 进了「协作」自己的身体：收起「协作」，按钮和收件人一起卸掉，屏幕上先没有可点的
+   * 东西；不收，那一段本来就摊开着，`SidebarReveal` 是空操作。**于是这一条今天问不
+   * 出「摊开指令到没到位」**——那条路的现状写在 `useCollabReveal` 的说明里，守卫留
+   * 着，理由也留着。
+   *
+   * 这一条剩下的判据一个字没减，而且它本来就是主的那一半：拟好的那句话有没有**逐字**
+   * 出到线上。发一句空话、发一句「请重提」、或者干脆不发，三种都会红。
    */
   it("「让 agent 按新原文重出」把拟好的那句话送进了对话", async () => {
     const anchor = "浆色也对不上";
@@ -1825,70 +1871,45 @@ describe("变更清单接进 MarginPanel", () => {
     // 前提：这一条确实落在「原文已变」那一档，三条出路是那一档才有的。
     expect(screen.getByText("原文已变")).toBeInTheDocument();
 
-    // 收起「协作」，把这一条要问的那件事重新立起来（见上面的说明）。
-    fireEvent.click(threadHeader());
-    expect(screen.queryByLabelText("对这一章说点什么")).toBeNull();
+    // 前提：收件人就在眼前——按钮和它同住「协作」这一段，作者看得见按钮就看得见这个
+    // 框。话要是被丢掉了，屏幕上照样是这个样子，所以判据落在线上。
+    expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument();
 
     await act(async () => {
       fireEvent.click(reask);
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
-    // 作者被带到了对话那一段——收着的那一段自己摊开了，话出现在他看得见的地方，
-    // 不是背地里发掉。
-    await waitFor(() =>
-      expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument(),
-    );
-
     // 「恰好一次」和「说了什么」一起挪进了 `saidInChat`，两处判据一字未减。
-    const said = saidInChat(calls);
+    //
+    // 外面再包一层 `waitFor`：从点下去到出到线上，中间隔着 `CollabThread` 收话那个
+    // effect 里推迟的一拍（`setTimeout`，为的是躲开 StrictMode 那次丢弃），再加
+    // `append` 自己那几个微任务。上面那一拍 `setTimeout(0)` 多数时候够，满负载跑全
+    // 量时不够——这一条因此会零星地红。重试的是「还没发出去」：`saidInChat` 在 0 次
+    // 和 2 次都当场抛，磨不成绿。
+    const said = await waitFor(() => saidInChat(calls));
     expect(said).toContain(current);
     // 送出去的是**现在**这一段，不是 agent 手上那份旧的。
     expect(said).toContain(drifted);
     expect(said).not.toContain("外面仿得再真");
   });
 
-  /**
-   * 判据 4 的第二个发作处：**摊开着协作历史的时候**点重出。
+  /*
+   * 这里原来还有一条：**摊开着协作历史的时候点重出**，判据是那句话照样进了活脉络
+   * （`CollabTab` 里「`pendingAsk` 一来就收起历史」那个 effect 的靶子）。
    *
-   * 协作历史一摊开，活的那一格就被卸掉（藏起来的 `Composer` 还是个能提交的输入
-   * 框，所以只读那一片旁边不留它）。这跟「协作那一段收起来了」是同一个洞的另一
-   * 面：`SidebarReveal` 把那一段摊到眼前了，里面却是历史——话依旧没有去处，静悄
-   * 悄地没了，而屏幕上作者刚好被带到了「协作」那一段，看着像成功了。
+   * **2026-09-09 起它写不出来了，所以删掉，理由留在这儿。** 那颗重出按钮从前在右栏
+   * 「变更清单」那一段里，跟历史不在同一棵子树上：摊开历史卸掉的是活的对话，按钮
+   * 还在，点得着。那一段整格撤了之后，按钮跟着提议卡搬进了「协作」自己的身体——而
+   * 历史一摊开，`CollabHistory` 顶掉的正是那棵子树（它也从来没拿到过
+   * `renderProposedItem`）。于是按钮先没了：`fireEvent.click` 点在一个已经离开
+   * 文档的节点上，React 那边一个处理器都不会跑，一句话也发不出去。**这不是守卫塌
+   * 了，是屏幕上不再有那个处境。**
    *
-   * 判据和上一条同一条：出到线上的那一次 `POST /agent/chat` 里要有现在这一段原
-   * 文。把 `CollabTab` 里那个「`pendingAsk` 一来就收起历史」的 effect 删掉，这一
-   * 条必须红。
+   * 那个 effect **没删**——它守的是「话来了历史要让开」，这句话本身一个字没塌，只是
+   * 今天没有一条路走得到（同 `useCollabReveal`，两处同一个根因）。留着的理由、以及
+   * 它一并报给作者这件事，写在 `VariantAWrite` 的 `CollabTab` 上。
    */
-  it("摊开着协作历史时点重出，那句话照样送进了活脉络", async () => {
-    const anchor = "浆色也对不上";
-    const current = paragraphWith("c3", anchor);
-    const was = seedChapterText("c3").replace("外面仿得再像", "外面仿得再真");
-    const calls = stubChangeList([
-      changeItem({ base: { exists: true, chapter_id: "c3", text: was } }),
-    ]);
-    openWrite();
-
-    const reask = await screen.findByRole("button", { name: "让 agent 按新原文重出" });
-
-    // 摊开协作历史：活的那一格没了，连输入框都不在。
-    fireEvent.click(screen.getByRole("button", { name: "历史" }));
-    expect(screen.queryByLabelText("对这一章说点什么")).toBeNull();
-
-    await act(async () => {
-      fireEvent.click(reask);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-
-    // 历史让开了，作者面对的是活的那一格。
-    await waitFor(() =>
-      expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument(),
-    );
-
-    // 「恰好一次」和「说了什么」一起挪进了 `saidInChat`，两处判据一字未减。
-    const said = saidInChat(calls);
-    expect(said).toContain(current);
-  });
 });
 
 /**
@@ -2019,13 +2040,18 @@ describe("变更清单 · 点一条就在正文上看", () => {
  *
  * 第一阶段那一格问的是「铺到正文上了没有」，状态还压在 `WriteSurface` 自己的
  * `useState` 里——那样的话它跟创作页同生共死：作者切去世界观看一眼再回来，预览没了；
- * 而清单往后三个页面都要挂得住（to-fe-22 裁决甲），从计划页点开的那一条，正文在创作
- * 页上，作者得被带过去。两件事都要求这份选择比创作页活得久。
+ * 而那一条提议往后三个页面都要够得着，从计划页点开的那一条，正文在创作页上，作者得
+ * 被带过去。两件事都要求这份选择比创作页活得久。
+ *
+ * ~~原来这句话的出处是 to-fe-22 裁决甲「清单三个页面都在」。~~ 那条裁决 2026-09-09
+ * 被推翻了（作者：「现在三个页面上共享页边协作的内容，协作清单都撤掉」），右栏
+ * 「变更清单」那一格整格没了。**但这六条一条都没作废**：三个页面上挂的换成了「协作」，
+ * 那一条提议长在它身体里，「从计划页点开、正文在创作页上」这件事原样还在。
  *
  * 下面六条各钉一件事，**互相之间不重叠**：
  *
  *  1. 换一次页面回来，预览还在，清单上那一行也还亮着（`itemId` 真的跨过去了）；
- *  2. 收起「变更清单」这一格再摊开，预览还在（面板重挂 ≠ 作者放弃了预览）；
+ *  2. 收起「协作」这一段再摊开，预览还在（面板重挂 ≠ 作者放弃了预览）；
  *  3. 作者自己换到别的章，那一份预览作废（「换章就熄掉」跟着状态一起挪上来了）；
  *  4. 从别的页面点开一条，作者落在创作页上，预览就在正文上（「跨页面落点」）；
  *  5. 正改到一半的那一条，换一次页面就不跟着走；
@@ -2041,9 +2067,6 @@ describe("变更清单 · 点一条就在正文上看", () => {
 describe("变更清单 · 这一条选择比创作页活得久", () => {
   /** 屏幕上那一条的抬头，也就是能按下去、也能读出「亮没亮」的那个目标。 */
   const row = () => screen.getByRole("button", { name: "这一段可以照原样替换" });
-
-  /** 「变更清单」那一格的标题条。名字是标题 + 提示连起来的一整串，只能按开头认。 */
-  const listHeader = () => screen.getByRole("button", { name: /^变更清单/ });
 
   /**
    * 去拉清单**列表**的那几趟。`/change-sets/{id}/items` 这条也带同一个子串，所以按
@@ -2085,13 +2108,15 @@ describe("变更清单 · 这一条选择比创作页活得久", () => {
     expect(screen.queryByLabelText("章节正文")).toBeNull();
   });
 
-  it("把「变更清单」这一格收起来再摊开，预览也还在", async () => {
+  it("把「协作」这一段收起来再摊开，预览也还在", async () => {
     /*
      * 收起是**卸掉**（裁决 Q3），所以这一条和上一条撞的是同一层：面板重挂之后手上
      * 那份清单是空的。区别在于这一次创作页一直站着——它证明「熄灯」那一层得分清
      * 「还没读回来」和「读回来了但它不在了」，光把状态搬到 session 上并不够。
      *
-     * 作者这一下点的是**另一格**的标题条，跟他正在看的那份预览毫无关系。
+     * 收的是「协作」：那一条提议今天长在它身体里（右栏「变更清单」那一格 2026-09-09
+     * 撤了），收起来连着对话一起卸掉，重挂那一下和从前一模一样。作者这一下点的是
+     * **段落的标题条**，跟他正在看的那份预览毫无关系。
      */
     stubChangeList([changeItem()]);
     openWrite();
@@ -2099,9 +2124,9 @@ describe("变更清单 · 这一条选择比创作页活得久", () => {
     fireEvent.click(await screen.findByRole("button", { name: "这一段可以照原样替换" }));
     await screen.findByLabelText("正文预览");
 
-    fireEvent.click(listHeader());
+    fireEvent.click(threadHeader());
     expect(screen.queryByRole("button", { name: "这一段可以照原样替换" })).toBeNull();
-    fireEvent.click(listHeader());
+    fireEvent.click(threadHeader());
 
     await waitFor(() => expect(row()).toHaveAttribute("aria-pressed", "true"));
     expect(screen.getByLabelText("正文预览")).toBeInTheDocument();
@@ -2112,10 +2137,11 @@ describe("变更清单 · 这一条选择比创作页活得久", () => {
      * 「换章就熄掉」这一条**跟着状态一起挪到了 session 上**。留在创作页里的话，作者在
      * 别的页面上换章就没人管了——那一屏一切走，effect 跟着卸掉。
      *
-     * **点这一下之前先把「变更清单」收起来**，让开面板那一道闸。面板自己也会熄灯
-     * （换了章就是换了一根脉络，重读回来那一条不在新清单里），两道闸都在的时候，这
-     * 一条问的就变成了「新那一章的清单里有没有它」，而不是「换章」这件事本身。收起
-     * 之后面板是卸掉的（裁决 Q3），只剩 session 那一条路。
+     * **点这一下之前先把「协作」收起来**，让开面板那一道闸——那一条提议今天长在
+     * 「协作」身体里（右栏「变更清单」那一格 2026-09-09 撤了），收它就是收面板。面板
+     * 自己也会熄灯（换了章就是换了一根脉络，重读回来那一条不在新清单里），两道闸都
+     * 在的时候，这一条问的就变成了「新那一章的清单里有没有它」，而不是「换章」这件
+     * 事本身。收起之后面板是卸掉的（裁决 Q3），只剩 session 那一条路。
      *
      * 断言落在**换回来**那一格上：走开的那一格屏幕上本来就看不出区别（正文那一层
      * 拿 `preview.chapterId === chapter.id` 挡着，不是同一章就不铺）。留着不熄，作者
@@ -2127,7 +2153,7 @@ describe("变更清单 · 这一条选择比创作页活得久", () => {
     fireEvent.click(await screen.findByRole("button", { name: "这一段可以照原样替换" }));
     await screen.findByLabelText("正文预览");
 
-    fireEvent.click(listHeader());
+    fireEvent.click(threadHeader());
     expect(screen.queryByRole("button", { name: "这一段可以照原样替换" })).toBeNull();
 
     goToChapter("入司");
@@ -2140,8 +2166,9 @@ describe("变更清单 · 这一条选择比创作页活得久", () => {
 
   it("从别的页面点开一条，作者被带到创作页，预览就在正文上", async () => {
     /*
-     * 「跨页面落点」。清单现在三个页面都挂（裁决甲），所以这一下是**在计划页上真按
-     * 那一条**，不再是绕开界面去推 session。
+     * 「跨页面落点」。~~原来这句话的依据是裁决甲「清单三个页面都在」；~~ 那条 2026-09-09
+     * 被推翻，换成三个页面共享「协作」，那一条提议长在它身体里——够得着这件事没变，
+     * 所以这一下仍然是**在计划页上真按那一条**，不是绕开界面去推 session。
      *
      * 铺出来的是不是「整章改完的样子」由第一阶段那一条钉着；这一条只问**作者落在
      * 哪儿**：不带过去的话，他点完一条，眼前的计划页一点动静都没有。
@@ -2180,7 +2207,8 @@ describe("变更清单 · 这一条选择比创作页活得久", () => {
 
     goToSurface("世界观");
     /*
-     * 世界观页上挂着的是**同一行**（裁决甲），所以这一句现在问得出口了：改到一半的
+     * 世界观页上挂着的是**同一行**（三个页面共享同一段「协作」），所以这一句现在
+     * 问得出口了：改到一半的
      * 那个框有没有原样摆到另一屏上。等那一行读回来再问——先出现、再确认框不在，
      * 否则「还没读回来」也能让这一句绿。
      */
@@ -2195,7 +2223,7 @@ describe("变更清单 · 这一条选择比创作页活得久", () => {
 
   it("每挂一次就重读一次清单", async () => {
     /*
-     * 裁决 Q3：这一格靠重挂才会重新去拉。第二阶段最省事的走法是把三个页面都常驻着
+     * 裁决 Q3：这一份清单靠重挂才会重新去拉。第二阶段最省事的走法是把三个页面都常驻着
      * ——预览「跨过去」了，重读也没了，作者从别处回来看见的是走开之前那一份旧清单。
      * 这一条就站在那条路上。
      */
@@ -2206,7 +2234,8 @@ describe("变更清单 · 这一条选择比创作页活得久", () => {
 
     goToSurface("世界观");
     /*
-     * 世界观页上现在也挂着**同一份**清单（裁决甲），所以走开这一步不再是「什么都没
+     * 世界观页上现在也挂着**同一份**清单（三个页面共享同一段「协作」，那一条提议连
+     * 着面板一起长在它身体里），所以走开这一步不再是「什么都没
      * 发生」——那一页挂上来的那一份自己也要读一次。跟着光标走的是同一根脉络，所以
      * 它读的也是 `chapter:c3` 那一趟，`listGets` 数得上。
      */
@@ -2219,17 +2248,23 @@ describe("变更清单 · 这一条选择比创作页活得久", () => {
 });
 
 /**
- * 裁决甲：「清单三个页面都在」。
+ * 作者 2026-09-07：「现在三个页面上共享页边协作的内容，协作清单都撤掉」；问到
+ * 「正在参考」时：「跟着一起过去」。上下次序也是他定的：**协作在上，正在参考在下**。
+ *
+ * 上一版这里是裁决甲「清单三个页面都在」，右栏上摆的是「变更清单」那一格。那一格
+ * 2026-09-09 整格撤了——提议今天就长在「协作」里 `propose_*` 那一轮底下，紧挨着提它
+ * 的那句话；同一栏里再摆一份整本的清单，是同一件事说两遍。
  *
  * 上一组问的是「跨过去的是什么」，这一组问的是**在不在**：三个页面各自的侧边栏上都
- * 摆着这一格，而且是同一行（同一根脉络、同一条提议），不是三份各画各的。
+ * 摆着这两段、上下次序一样，而且提议是同一条（同一根脉络），不是三份各画各的。第
+ * 一条顺带钉死「变更清单」那一格**一个页面上都不剩**。
  *
- * 第二条是这一单真正的分量所在。清单三个页面都挂，可这一格的两个出口——「在正文上
+ * 第二条是这一单真正的分量所在。协作三个页面都挂，可那张卡的两个出口——「在正文上
  * 看」和「让 agent 重出」——落点都只在创作页上：一个是正文，一个是那一段对话。作者
  * 在计划页上按下重出，那句话得跨过一次换页才有人收得下。切过去了但话被丢掉，跟话送
  * 到了，在屏幕上长得一模一样，只有出到线上的那一次请求分得开。
  */
-describe("变更清单 · 三个页面都挂", () => {
+describe("协作与正在参考 · 三个页面都挂", () => {
   /**
    * 那一栏里各段的标题，自上而下。
    *
@@ -2246,38 +2281,115 @@ describe("变更清单 · 三个页面都挂", () => {
         ),
     ).map((header) => within(header).getByText(names).textContent);
 
-  it("三个页面的侧边栏上都有这一格，摆的是同一行", async () => {
+  /**
+   * 「变更清单」那一格的标题条，在不在。
+   *
+   * 认的是**段落的标题条**（`button[aria-expanded]`），不是屏幕上有没有这四个字：
+   * 「协作」里那张卡在读不到条目时会说「这一条提议已经不在变更清单上了。」，那句话
+   * 是要留着的。按整块文本扫会把它一起扫掉。
+   */
+  const listSectionHeader = () =>
+    Array.from(
+      screen
+        .getByRole("complementary", { name: "统一侧边栏" })
+        .querySelectorAll<HTMLElement>(":scope > div > section > button[aria-expanded]"),
+    ).filter((header) => within(header).queryByText(/^变更清单$/) !== null);
+
+  it("三个页面的侧边栏上都是这两段，上下次序一样，摆的是同一条提议", async () => {
     stubChangeList([changeItem()]);
     openWrite();
     await screen.findByRole("button", { name: "这一段可以照原样替换" });
-    expect(sectionTitles(/^(协作|变更清单|正在参考)$/)).toEqual([
-      "协作",
-      "变更清单",
-      "正在参考",
-    ]);
+    expect(sectionTitles(/^(协作|正在参考)$/)).toEqual(["协作", "正在参考"]);
+    expect(listSectionHeader()).toEqual([]);
 
     /*
-     * 两句一组，缺一不可：标题那一句问「这一格在不在」，那一行提议问「挂上来的是不
-     * 是真的清单」。只有前一句的话，挂一个不读数据的空壳照样绿。
+     * 两句一组，缺一不可：标题那一句问「这两段在不在、谁在上面」，那一行提议问「挂
+     * 上来的协作是不是真的那一段」。只有前一句的话，挂一个不读数据的空壳照样绿。
      *
      * 那一行**跟着光标所在的那一章走**，和这一页在看哪一格无关——所以计划页、世界观
      * 页上出现的是第三章那一条，跟创作页上那一条逐字同一句。
      */
     goToSurface("故事计划");
-    // 「视图」那一段随版图切换搬上顶栏一起撤了，计划页这一栏现在只剩这一格。
-    expect(sectionTitles(/^变更清单$/)).toEqual(["变更清单"]);
+    // 「视图」那一段随版图切换搬上顶栏一起撤了，计划页这一栏现在只剩这两段。
+    expect(sectionTitles(/^(协作|正在参考)$/)).toEqual(["协作", "正在参考"]);
+    expect(listSectionHeader()).toEqual([]);
     expect(
       await screen.findByRole("button", { name: "这一段可以照原样替换" }),
     ).toBeInTheDocument();
 
     goToSurface("世界观");
-    expect(sectionTitles(/^(条目|关系|变更清单)$/)).toEqual([
+    expect(sectionTitles(/^(条目|关系|协作|正在参考)$/)).toEqual([
       "条目",
       "关系",
-      "变更清单",
+      "协作",
+      "正在参考",
     ]);
+    expect(listSectionHeader()).toEqual([]);
     expect(
       await screen.findByRole("button", { name: "这一段可以照原样替换" }),
+    ).toBeInTheDocument();
+  });
+
+  it("正文上选中的那一段，跨过换页还在「正在参考」里", async () => {
+    /*
+     * 这一条守的是**这两段挂上三页之后唯一会掉出去的那件东西**。
+     *
+     * `useContextList` 剩下的输入全在 session 和 `useChapter()` 上，跟人在哪一页无关；
+     * 只有选区上一版住在 `WriteSurface` 自己的 `useState` 里（`types.ts` 的
+     * `ManuscriptSelection` 头上记着这次搬家）。留在那儿的话，作者在正文上选中一段、
+     * 切去故事计划页发问，送出去的材料清单里那一段就没了——**而屏幕上没有一处会说这
+     * 件事**：「当前选区」那张卡照样在，只是里边换成了「还没有选中任何文字。」。
+     *
+     * 所以三句连起来才算数：先立住没选之前是那句缺省话，再立住选中之后卡上是作者选
+     * 的字，最后换两次页各问一遍。少了第一句，一张永远画着这段字的死卡也绿；少了最
+     * 后那句 `queryByText(缺省话)`，「选区没跨过去、卡退回缺省」和「跨过去了」在只看
+     * 前一句时分不开——`getByText` 找不到会抛，但抛出来的话看不出是退回了还是整张卡
+     * 都不见了。
+     *
+     * 走的是 `session.setSelection`，也就是 `PlainTextManuscript` 抬起手来调的那一个
+     * （`VariantAWrite.tsx` 里 `setSelection(next)` 那一处）——不是绕开界面另塞一份
+     * state。字是第三章正文里真的一段。
+     *
+     * **最后两句钉的是一件实测出来的事，不是本单要的效果：走回创作页，选区没了。**
+     * 正文那一格是随页面卸掉重挂的，重挂时它按浏览器里此刻的选区重算一次，jsdom 里
+     * （真机上作者切走再回来也一样）那是「什么都没选」，于是 `onSelectionChange(null)`
+     * 把 session 上那一份也清了。作者要的「跟着一起过去」在去程上是齐的——上面三页都
+     * 问过了；回程这一下是正文那一层的既有行为，本单没动它，也没有判据说它该怎样。
+     * 写成断言而不是留白，是为了它哪天变了有人知道；要不要改是作者的事，已上报。
+     */
+    const selected = "外面仿得再像，浆色也对不上。";
+    stubChangeList([]);
+    const session = openWriteWithSession();
+    expect(
+      within(section("当前选区")).getByText("还没有选中任何文字。"),
+    ).toBeInTheDocument();
+
+    act(() => {
+      session().setSelection({
+        from: 24,
+        to: 38,
+        text: selected,
+        paragraphIndex: 0,
+      });
+    });
+    expect(within(section("当前选区")).getByText(selected)).toBeInTheDocument();
+
+    goToSurface("故事计划");
+    expect(within(section("当前选区")).getByText(selected)).toBeInTheDocument();
+    expect(
+      within(section("当前选区")).queryByText("还没有选中任何文字。"),
+    ).toBeNull();
+
+    goToSurface("世界观");
+    expect(within(section("当前选区")).getByText(selected)).toBeInTheDocument();
+    expect(
+      within(section("当前选区")).queryByText("还没有选中任何文字。"),
+    ).toBeNull();
+
+    goToSurface("创作");
+    expect(session().selection).toBeNull();
+    expect(
+      within(section("当前选区")).getByText("还没有选中任何文字。"),
     ).toBeInTheDocument();
   });
 
@@ -2301,12 +2413,16 @@ describe("变更清单 · 三个页面都挂", () => {
 
     goToSurface("故事计划");
     /*
-     * 前提，得先立住：这一页上根本没有「协作」那一段——说话的口子只在创作页上，
-     * `runtime.thread.append` 是 per-thread 的，只在 `CollabThread` 里边。这两句
-     * 立不住的话，下面那一次请求可能是这一页自己发的，问的就不是「跨页面」了。
+     * 前提，得先立住：作者此刻**不在创作页上**——正文那一整块是卸掉的，不是藏起来。
+     * 这一句立不住的话，下面那一次请求跟「跨过一次换页」就没关系了。
+     *
+     * 上一版这里立的是另一句：「这一页上根本没有『协作』那一段」。2026-09-09 之后
+     * 「协作」三个页面都挂，那句话不成立了，而它要挡的事换了个人挡：`askAgainAt` 在
+     * **同一批**里置话、换页（`session.tsx`），这一页那一段还没来得及重渲染就被
+     * `Workbench` 整个卸掉；再加上 `saidInChat` 要求带请求体的 `/agent/chat` 恰好一
+     * 次——两页都发了它会当场抛。
      */
-    expect(screen.queryByRole("button", { name: /^协作/ })).toBeNull();
-    expect(screen.queryByLabelText("对这一章说点什么")).toBeNull();
+    expect(screen.queryByLabelText("章节正文")).toBeNull();
 
     const reask = await screen.findByRole("button", {
       name: "让 agent 按新原文重出",
@@ -2318,18 +2434,24 @@ describe("变更清单 · 三个页面都挂", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
-    // 作者被带到了创作页的那一段对话上：话出现在他看得见的地方，不是背地里发掉。
+    // 作者被带到了创作页：正文回来了，那一段对话也跟着回来了——话出现在他看得见的
+    // 地方，不是背地里发掉。
     await waitFor(() =>
-      expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument(),
+      expect(screen.getByLabelText("章节正文")).toBeInTheDocument(),
     );
+    expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument();
     expect(session().surface).toBe("write");
 
     /*
      * 断言落在请求体里：发一句空话、发一句「请重提」、或者干脆不发，三种都会红。
      * 送出去的还必须是**现在**这一段，不是 agent 手上那份旧的——只说「重提」它会照
      * 旧原文再提一遍一样的东西。
+     *
+     * 外面包一层 `waitFor` 的理由同判据 4：中间隔着 `CollabThread` 那一拍推迟的
+     * `setTimeout`，满负载时一拍 `setTimeout(0)` 等不到。`saidInChat` 在 0 次和 2 次
+     * 都当场抛，重试磨不成绿。
      */
-    const said = saidInChat(calls);
+    const said = await waitFor(() => saidInChat(calls));
     expect(said).toContain(current);
     expect(said).toContain(drifted);
     expect(said).not.toContain("外面仿得再真");

@@ -35,13 +35,17 @@ import type {
 } from "../contextList";
 import { defaultMoments } from "../pickers";
 import type { PickerRow } from "../pickers";
-import type { Chapter, NarrativePoint, Work } from "../types";
+import type {
+  Chapter,
+  ManuscriptSelection,
+  NarrativePoint,
+  Work,
+} from "../types";
 import type { StoryTime } from "../model";
 import {
   PlainTextManuscript,
   type ManuscriptBeatBand,
   type ManuscriptReveal,
-  type ManuscriptSelection,
 } from "../PlainTextManuscript";
 import {
   CARET_OPEN,
@@ -989,79 +993,31 @@ function SelectionPrompt({
 /**
  * 创作页的统一侧边栏 —— 标注 1 与标注 2 的落点。
  *
- * 三格页签拆掉了：`协作`、`变更清单`、`正在参考` 是同一条竖列上的三段，可以同时
- * 摊开。两端是作者定的（协作在最上、正在参考在最下），中间那一段按同一条语义链往
- * 下读：说了什么 → 提出了什么 → 依据是什么。`当前故事时间` 从正文抬头收进这里的
+ * 三格页签拆掉了：竖列上的每一段可以同时摊开。`当前故事时间` 从正文抬头收进这里的
  * 抬头位（标注 2），于是「本轮按哪个时刻协作」和「本轮实际会参考什么」在同一栏里。
  *
- * 「正在参考」那一段的清单不存在这一层。`buildContextList` 每次渲染都按光标和「此刻」
- * 重算，只有作者真动过的条目盖在上面（`applyContextOverrides`）。那份稀疏就是全部的
- * 意思：往前写，时候到了的卡片自己亮起来，而作者钉住或换过版本的那一条留在原地。
+ * **段落本身已经不住在这里了。** 作者 2026-09-09：「现在三个页面上共享页边协作的
+ * 内容，协作清单都撤掉」，追问「『正在参考』跟着一起过去吗」答「跟着一起过去」。
+ * 所以「协作」和「正在参考」变成 `collabSection()` / `contextSection()` 两个不收
+ * props 的段落，三个页面各排一份；这一层只剩下这一屏独有的那一件事：抬头（预览横幅
+ * 加当前故事时间），外加把「协作」点名摊开的那条指令（`useCollabReveal`，只这一栏
+ * 有，理由写在它头上）。中间原来那一段「变更清单」整格撤了，去处见 `ChangeListTab`
+ * 头上那一段。
  */
 function WriteSidebar({
-  selection,
   time,
   derived,
   dimmed,
 }: {
-  selection: ManuscriptSelection | null;
   time: StoryTime;
   derived: StoryTime;
   dimmed: boolean;
 }) {
-  const session = useSession();
-  const list = useContextList(selection);
-  const included = list.sections.reduce(
-    (sum, section) =>
-      sum +
-      section.entries.filter((entry) => entry.included && entry.available)
-        .length,
-    0,
-  );
-  /**
-   * 「让 agent 按新原文重出」拟好、还没送进对话的那句话。
-   *
-   * **它不在这一层了。** 上一版它是这里的 `useState`，理由是收起来的那一段是卸掉
-   * 的——拟话的「变更清单」和收话的「协作」谁都可能正收着，话存在任一段自己里等于
-   * 收起来就丢。那条理由现在还在，只是不够了：清单三个页面都挂（裁决甲），作者可以
-   * 在计划页点那一下，而这一整栏那时根本没挂载。所以它上到了 session
-   * （`PendingAskTarget`），这一层只剩两件事——把「协作」摊开、把话递下去。
-   *
-   * **递下去那一份必须 memo 住。** `CollabThread` 收话那个 effect 的清理里有一句
-   * `clearTimeout`（推迟一拍是为了躲开 StrictMode 那次丢弃，理由写在它头上）。每渲染
-   * 一次现拼一个新对象，那个 effect 就跟着重跑一遍：上一拍排的定时器被清掉、重排，
-   * 渲染够密的时候那句话一次也发不出去。`session.pendingAsk` 自己是 state，身份稳，
-   * 换成什么形状递下去才是这一层的事。
-   *
-   * **这一条今天没有守卫咬着，别当它被测过。** 把这个 memo 拆成每渲染现拼一个，跑
-   * 全量仍然全绿——jsdom 里从「排下那一拍」到「发出去」之间挤不进足够密的重渲染，
-   * 单独一次重渲染只会把它推迟一拍，不会丢。留着是因为它便宜且理由在真机上成立。
-   */
-  const pending = session.pendingAsk;
-  const pendingAsk = useMemo<PendingAsk | null>(
-    () =>
-      pending === null
-        ? null
-        : { id: pending.requestId, threadId: pending.threadId, text: pending.text },
-    [pending],
-  );
-  /**
-   * 拟完话之后点名把「协作」摊开。
-   *
-   * 上一版这里写的是 `setTab("thread")`：切过去必然重挂，`CollabThread` 一定收得下
-   * 那句话，这条路是页签白送的。折叠段落里「协作」可能正收着，收着就是没挂载，那句话
-   * 会被静默丢掉而屏幕上什么都不发生——所以这条指令是承重的，见 `SidebarReveal`。
-   *
-   * **它现在是算出来的，不是又一份 state**：一次拟话就是一个 `requestId`，拿它当
-   * token 正好——作者随后自己把这一段收起来不会被再摊开一次（`UnifiedSidebar` 那本
-   * `answered` 账只认一次同一号），而话发出去之后 `pendingAsk` 归 `null`，这里也就
-   * 不再点名。
-   */
-  const reveal: SidebarReveal | undefined =
-    pending === null
-      ? undefined
-      : { id: "write-thread", token: pending.requestId };
-
+  // 上一版这里写的理由是「作者可能在『变更清单』那一段里点，而那一段和『协作』谁都
+  // 可能正收着」。那一格 2026-09-09 整格撤了，拟话的按钮跟着提议卡进了「协作」自己
+  // 那一段——于是这条指令今天一次也走不到。留着的理由、以及为什么没跟着 `collabSection()`
+  // 铺到另外两页去，写在 `useCollabReveal` 头上。
+  const reveal = useCollabReveal();
   return (
     <UnifiedSidebar
       dimmed={dimmed}
@@ -1079,34 +1035,7 @@ function WriteSidebar({
           <CurrentStoryTimePicker time={time} derived={derived} />
         </SidebarHeader>
       }
-      sections={[
-        {
-          id: "write-thread",
-          title: "协作",
-          badge: session.planWork.thread.length,
-          // 原来这里写的是「上面这些材料，就是下面这条脉络的上下文」——协作挪到最上面
-          // 之后那句话字面就错了，方向反了。这一句说的是同一件事的新方位。另外它刻意
-          // 不写出「正在参考」四个字：段落标题条是个按钮，标题+提示+角标连起来就是它的
-          // 可访问名，提示里引另一段的标题，那一段的名字就会同时命中两个按钮。
-          hint: "最下面那一段材料，就是这条脉络的上下文。",
-          body: (
-            <CollabTab
-              selection={selection}
-              list={list}
-              pendingAsk={pendingAsk}
-              onPendingAskSent={session.clearPendingAsk}
-            />
-          ),
-        },
-        changeListSection(),
-        {
-          id: "write-context",
-          title: "正在参考",
-          badge: included,
-          hint: "本轮实际会发出去的材料：计划、设定与关系。",
-          body: <ContextPanel list={list} />,
-        },
-      ]}
+      sections={[collabSection(), contextSection()]}
     />
   );
 }
@@ -1132,7 +1061,7 @@ function CollabTab({
 }: {
   selection: ManuscriptSelection | null;
   list: ContextList;
-  /** 「变更清单」那一格拟好、等着送进这条脉络的一句话。见 `MarginPanel` 里那一段。 */
+  /** 页边提议卡上拟好、等着送进这条脉络的一句话。见 `MarginPanel` 里那一段。 */
   pendingAsk: PendingAsk | null;
   onPendingAskSent: () => void;
 }) {
@@ -1152,13 +1081,20 @@ function CollabTab({
    */
   const [historyOpen, setHistoryOpen] = useState(false);
   /**
-   * 「变更清单」拟好一句话送过来时，历史必须让位。
+   * 提议卡拟好一句话送过来时，历史必须让位。
    *
    * 这是 `SidebarReveal` 那个洞的同一形状：那一句是发给活脉络的，而摊开历史时活
    * 脉络已经卸掉了——`pendingAsk` 会落在一个不存在的组件上，静悄悄地没了。
-   * 「协作」那一段被摊开摆到眼前，里面却是历史，作者点的那一下等于白点。
    *
-   * 守卫见 `VariantAWrite.test.tsx`「摊开着协作历史时点重出，那句话照样送进活脉络」。
+   * **和 `useCollabReveal` 一样，它今天也没有一条路走得到。** 2026-09-09 撤掉右栏
+   * 「变更清单」那一格之前，那一格里整本清单每一条都带一颗「让 agent 按新原文重出」，
+   * 摊开着历史去点的就是那一颗。今天那颗按钮只剩提议卡上一处，而卡是 `CollabThread`
+   * 画出来的（`renderProposedItem`，历史那一格根本不传它）——摊开历史，按钮跟着活脉络
+   * 一起卸掉，点不到。
+   *
+   * 两条一起留着，也一起上报了作者：它们守的前提（收起 / 摊开历史 = 卸掉）一个字没塌，
+   * 塌的是「按钮在别处」这一半。哪天重出多一个入口（顶栏、横幅、整本清单回来），两条
+   * 立刻又是承重的，而它们坏起来都是静悄悄的。
    */
   useEffect(() => {
     if (pendingAsk !== null) setHistoryOpen(false);
@@ -1323,8 +1259,8 @@ function CollabTab({
             // 落盘了」这个信号。
             //
             // 写入队列的 `onStatus` **是接出来的**——`session.tsx` 挂的是
-            // `setSaveStatus`，会话对外也暴露 `saveStatus`（「变更清单」那一格用的
-            // 就是它）。但它是**整条链的档位**，不是这一笔的完成信号：一条链、所有
+            // `setSaveStatus`，会话对外也暴露 `saveStatus`（变更清单面板用的就是
+            // 它）。但它是**整条链的档位**，不是这一笔的完成信号：一条链、所有
             // 槽共用，`saved` 说的是「链空了且当下没挂着失败」，可能是别人那一笔落
             // 的；这一刻本来就没有待写入时，档位早就停在 `saved`/`idle`，等它等于
             // 没等。`ChangeListPanel` 那边要靠「先见 `saving` 再见落定」才敢用它，
@@ -1349,12 +1285,19 @@ function CollabTab({
           onPendingAskSent={onPendingAskSent}
           /*
            * 「刚才这一轮里发生了一件可能生出新条目的事」——这一头接住，随手往
-           * 会话上记一笔，「变更清单」那一格看着那个数自己重读。
+           * 会话上记一笔，读清单的那一头看着那个数自己重读。
            *
-           * **为什么不是一根横线。** 这一格和「变更清单」那一格是 `UnifiedSidebar`
-           * 的两段，收起哪一段就把它整个卸掉（裁决 Q3）；而清单三个页面都挂、协作
-           * 只在创作页上。两头随时可能有一头不在，横着拉一根线接不住。会话是它们
-           * 唯一同时看得见的那一层——`changePreview` 和 `pendingAsk` 走的也是这条路。
+           * **为什么不是一根横线——理由缩水了，说清楚缩到哪儿。** 上一版写的是「协作和
+           * 『变更清单』是 `UnifiedSidebar` 的两段，收起哪一段就把它整个卸掉（裁决
+           * Q3），而清单三个页面都挂、协作只在创作页，两头随时可能有一头不在」。右栏那
+           * 一格 2026-09-09 撤了，**那个强版本跟着作废了**：读清单的现在是提议卡
+           * （`renderProposedItem`），而卡就长在这一段自己里边，收起「协作」是两头一起
+           * 卸掉，不会再有「只剩一头」的那一刻。
+           *
+           * 留着的是弱版本：记这一笔的人在 `CollabThread` 里边，读它的人是这一层交给
+           * `CollabThread` 去画的一个节点，两边只在 `renderProposedItem` 那个回调上碰
+           * 得着头。为一个计数把那个回调的签名撑宽，不如走会话——`changePreview` 和
+           * `pendingAsk` 这两条同形状的线本来就在那儿。
            *
            * **不许让面板自己去摸 runtime**：runtime 关在 `CollabThread` 里边，裁决
            * Q3 收窄的时候定死那条口子只准接发送口。所以线从那一头抛上来到这里，
@@ -1376,12 +1319,11 @@ function CollabTab({
            * 提到上层读一次、往下发，就得把 `ChangeListTab` 这四百行拆成「读」和
            * 「画」两半——那是另一张单子。条目数是个位数，先按贵的这条走。
            *
-           * **方向已定，动作排在下一单。** 作者第 12 条后半句「不再单列」怎么落，
-           * 他 2026-09-09 给的原话是「现在三个页面上共享页边协作的内容，协作清单
-           * 都撤掉」——页边协作那一格上到三个页面，「变更清单」那一格三页全撤。所以
-           * 下面那一格今天还在，不是这条路只做了一半，是撤它之前得先保证
-           * `ChangeListPanel` 上采纳 / 退回 / 编辑 / 让 agent 按新原文重出 / 预览
-           * 这几个动作在卡片这一头一个都不少——那一格删掉之后，卡片是它们唯一的家。
+           * **这张卡现在是它们唯一的家。** 作者第 12 条后半句「不再单列」已经落地：
+           * 2026-09-09「现在三个页面上共享页边协作的内容，协作清单都撤掉」——页边协作
+           * 那一格上了三个页面，右栏「变更清单」那一格三页全撤。所以采纳 / 退回 / 编辑 /
+           * 让 agent 按新原文重出 / 预览这几个动作在这张卡上一个都不能少，它们没有第二
+           * 个入口了。
            */
           renderProposedItem={(itemId) => <ChangeListTab onlyItemId={itemId} />}
         />
@@ -1392,18 +1334,24 @@ function CollabTab({
 
 type ChangeListTabProps = {
   /**
-   * 只画清单上这一条。不传 = 整格清单（侧栏那一格走的就是不传）。
+   * 只画清单上这一条。**必填**。
    *
-   * 页边协作里 `propose_*` 调用下面那张卡走的是**这同一个组件**，只是把范围收成
-   * 一条——所以两处的卡片长得一模一样，采纳 / 放弃 / 预览到正文那一整套动作也是
-   * 同一套。传下去之后由 `ChangeListPanel` 在读回来的清单上按 id 找那一条，
-   * **找不到要说出口**（条目被撤掉了、清单还没读回来，是两句不同的话）。
+   * 上一版它可以不传，不传就是整格清单——右栏「变更清单」那一段走的就是不传那条路。
+   * 那一段 2026-09-09 整格撤了（作者：「协作清单都撤掉」），这个组件就只剩页边提议卡
+   * 一个调用方，而它每次都指名道姓要一条。所以改成必填：留着一个没人传的可选参数，
+   * 等于在这里养一条谁也走不到的分支。
+   *
+   * （下游 `ChangeListPanel` 的同名 prop **仍然是可选的**，那一层的整格路还有人走，
+   * 见它自己头上那一段。）
+   *
+   * 传下去之后由 `ChangeListPanel` 在读回来的清单上按 id 找那一条，**找不到要说出口**
+   * （条目被撤掉了、清单还没读回来，是两句不同的话）。
    */
-  onlyItemId?: string;
+  onlyItemId: string;
 };
 
 /**
- * 「变更清单」那一格接进面板的地方。
+ * 页边提议卡接进面板的地方。
  *
  * 和 `CollabTab` 一样，这里只做 `MarginPanel` 才知道的那几件事——判定在
  * `changeList.ts`，措辞在 `ChangeListPanel.tsx`，两处都不在这里重来一遍：
@@ -1434,10 +1382,12 @@ function ChangeListTab({ onlyItemId }: ChangeListTabProps) {
   /**
    * 「点开这一条，在正文上看」那条路。
    *
-   * **上一版这是一个 prop**，由 `WriteSurface` 算好递进来——那时候这一格只挂在创作
-   * 页上，而创作页手上正好有正文。三个页面都挂之后那条线断了：计划页、世界观页上
-   * 没有一块正文可言，谁也算不出这三样来。所以改成在这里从 session 上取——`itemId`
-   * 本来就存在那儿（`ChangePreviewTarget`），两个动作也本来就是 session 上那两条。
+   * **上一版这是一个 prop**，由 `WriteSurface` 算好递进来；后来这一格上了三个页面，
+   * 计划页和世界观页上没有一块正文可言，那条线就断了，于是改成在这里从 session 上取。
+   * 那条理由今天不成立了——右栏那一格 2026-09-09 撤掉，这个组件只剩页边提议卡一个
+   * 落点，而页边就长在正文里。**改回 prop 还是不划算**：`itemId` 本来就存在 session 上
+   * （`ChangePreviewTarget`），两个动作也本来就是 session 上那两条，改回去等于为了同一
+   * 份数据，从 `WriteSurface` 起穿过 `MarginPanel` 再长一条三层的线出来。
    *
    * **那道换章的闸留着。** `itemId` 只在预览挂的确实是眼前这一章时才交出去：清单是
    * 按脉络（也就是按章）拉的，别的章那一条的 id 拿到这一份清单里对不上任何一行，
@@ -1834,31 +1784,169 @@ function ChangeListTab({ onlyItemId }: ChangeListTabProps) {
 }
 
 /**
- * 「变更清单」那一段 —— 三个页面共用的**同一行**。
+ * 「协作」与「正在参考」—— 三个页面共用的**同两行**。
  *
- * 作者的裁决原话是「清单三个页面都在」：同一行在三个页面上要是同一行。所以它在这里
- * 只有一份，创作页、故事计划页、世界观页各自把它排进自己那一栏。写作页里留一份、别
- * 的页面再抄一份的话，两份迟早长歪。
+ * 作者 2026-09-09：「现在三个页面上共享页边协作的内容，协作清单都撤掉」，追问
+ * 「『正在参考』跟着一起过去吗」答「跟着一起过去」。所以同一栏上的这两段在这里各只
+ * 有一份，创作页、故事计划页、世界观页各自把它们排进自己那一栏，顺序照 2026-09-07
+ * 那条裁决：协作在上，正在参考在下。写作页里留一份、别的页面再抄一份的话，两份迟早
+ * 长歪。
  *
- * **这一段自己不收任何 props。** 清单要的东西全从 `useSession()` / `useChapter()` 上
- * 取（焦点是章，跟着光标走，跟「现在在哪一页」无关），于是「挂在哪一页」这件事对它
- * 来说根本不存在——这正是它能被摆到三处的原因。原来那两个 prop 各自去了该去的地方：
- * `preview` 从 session 上取，`onAskAgain` 走 `session.askAgainAt`。
+ * 这一处原来住的是「变更清单」那一段（上一版的裁决是「清单三个页面都在」）。那一段
+ * 整格撤了——**撤的是那一格，不是这套东西**：agent 提出来的改动今天就在这一段自己里
+ * 边就地长成一张卡，紧挨着提它的那一轮对话（`CollabTab` 的 `renderProposedItem` →
+ * `ChangeListTab` → `ChangeListPanel`）。作者在哪句话里收到的提议就在那句话下面点头，
+ * 同一栏里再摆一份整本的清单是同一件事说两遍。`ChangeListTab` 因此留着，只是不再有人
+ * 从右栏另开一格进去。
  *
- * **给的是一个函数，不是一个现成的常量。** 段落对象里坐着一个 React 元素；三个页面
- * 各取一份，谁也不共用同一个对象。（今天同一时刻只挂得起一个页面——`Workbench` 那个
- * 三元——所以共用其实也不会出事，但那是那个三元的偶然，不该由这里去依赖。）
+ * 顺带一个后果，写在这里免得下次有人重新发现一遍：**这一段上了三页，那张提议卡跟着
+ * 上了三页**——「采纳」「预览」「让 agent 按新原文重出」这几颗按钮今天在故事计划页和
+ * 世界观页上一样点得到。
  *
- * 段落 id 不带页面前缀，理由同上：三处是同一行。`UnifiedSidebar` 的开合账是按页面
- * 各记各的（那一栏随页面卸掉），所以 id 只要在一栏之内唯一。
+ * **两段都不收任何 props。** 要的东西全从 `useSession()` / `useChapter()` 上取——尤其
+ * 是选区：它住在 session 上（`types.ts` 的 `ManuscriptSelection`），不是从创作页往下
+ * 传的一条线。于是「挂在哪一页」这件事对这两段来说根本不存在，这正是它们能被摆到三处
+ * 的原因；作者在正文上选中一段、切去故事计划页发问，「正在参考」里那一段还在。
+ *
+ * 角标是 `ReactNode`（`SidebarSection.badge`），所以数它的那两下也各自关在一个小组件
+ * 里：这两个函数自己一个 hook 都不调，摆在三个页面的任何位置上都不牵扯调用顺序。
+ *
+ * **给的是函数，不是现成的常量。** 段落对象里坐着 React 元素；三个页面各取一份，谁也
+ * 不共用同一个对象。（今天同一时刻只挂得起一个页面——`Workbench` 那个三元——所以共用
+ * 其实也不会出事，但那是那个三元的偶然，不该由这里去依赖。）
+ *
+ * 段落 id 不带页面前缀，理由同上：三处是同一行。`UnifiedSidebar` 的开合账是按页面各记
+ * 各的（那一栏随页面卸掉），所以 id 只要在一栏之内唯一。
  */
-export function changeListSection(): SidebarSection {
+export function collabSection(): SidebarSection {
   return {
-    id: "changes",
-    title: "变更清单",
-    hint: "这条脉络里 agent 提出来、等作者点头的那些改动。",
-    body: <ChangeListTab />,
+    id: "write-thread",
+    title: "协作",
+    badge: <CollabBadge />,
+    // 原来这里写的是「上面这些材料，就是下面这条脉络的上下文」——协作挪到最上面
+    // 之后那句话字面就错了，方向反了。这一句说的是同一件事的新方位。另外它刻意
+    // 不写出「正在参考」四个字：段落标题条是个按钮，标题+提示+角标连起来就是它的
+    // 可访问名，提示里引另一段的标题，那一段的名字就会同时命中两个按钮。
+    hint: "最下面那一段材料，就是这条脉络的上下文。",
+    body: <CollabBody />,
   };
+}
+
+function CollabBadge() {
+  const session = useSession();
+  return <>{session.planWork.thread.length}</>;
+}
+
+/**
+ * 拟完话之后，点名把「协作」那一段摊开。
+ *
+ * 要管的那件事没有变：折叠段落收起来是**卸掉**（`UnifiedSidebar` 的 `open &&`），
+ * 没挂载的 `CollabThread` 收不下这句话，它会被静默丢掉，而屏幕上什么都不发生。
+ *
+ * **只是今天没有一条路走得到它，这一点要写明白。** 2026-09-09 把「变更清单」整格撤
+ * 掉之后，`pendingAsk` 只剩一个来源：`ChangeListTab` 那颗「让 agent 按新原文重出」
+ * （`session.askAgainAt`）。而那张卡就长在这一段自己里边（`CollabTab` 的
+ * `renderProposedItem`），于是：
+ *
+ *   - 「协作」收着 → 卡片跟着卸掉 → 那颗按钮根本点不到，`pendingAsk` 置不起来；
+ *   - 「协作」开着 → 这一段本来就不在 `shut` 里，摊开是个空操作。
+ *
+ * 换页也堵不出第三种：`askAgainAt` 末尾 `setSurface("write")`，而 `Workbench` 那个
+ * 三元是**卸掉换上**，创作页那一栏是新挂的，`shut` 从空集起头，三段全开着。
+ *
+ * 所以这只留在创作页这一栏上，没有跟着 `collabSection()` 铺到另外两页去——那会是
+ * 两个谁也走不到的挂点。它自己留着，是因为它守的前提（收起是卸掉）一个字没塌，塌的
+ * 是「按钮在别处」；哪天按钮挪出这一段（顶栏、横幅、别的什么地方），这一条立刻又是
+ * 承重的。已上报作者定夺。
+ *
+ * **它是算出来的，不是又一份 state**：一次拟话就是一个 `requestId`，拿它当 token
+ * 正好——作者随后自己把这一段收起来不会被再摊开一次（`UnifiedSidebar` 那本
+ * `answered` 账只认一次同一号），而话发出去之后 `pendingAsk` 归 `null`，这里也就
+ * 不再点名。
+ *
+ * 给的是 hook 而不是 `collabSection()` 里的一个字段：`reveal` 是**那一栏**的入参
+ * （`UnifiedSidebar` 得知道去摊开哪一段），不是段落自己的东西。
+ */
+function useCollabReveal(): SidebarReveal | undefined {
+  const pending = useSession().pendingAsk;
+  return pending === null
+    ? undefined
+    : { id: "write-thread", token: pending.requestId };
+}
+
+function CollabBody() {
+  const session = useSession();
+  const list = useContextList(session.selection);
+  /**
+   * 「让 agent 按新原文重出」拟好、还没送进对话的那句话。
+   *
+   * **它不存在这一层。** 上一版的理由是「拟话的那一格和收话的这一段谁都可能正收着」；
+   * 今天两头进了同一段（提议卡就长在下面这条脉络里），可这一层照样不该存它——收起来
+   * 的段落是**卸掉**的，`CollabBody` 自己也在卸掉的那一片里，话存在这儿就等于收起来
+   * 就丢。所以它住在 session 上（`PendingAskTarget`），这一层只负责把它换个形状递下去。
+   *
+   * **递下去那一份必须 memo 住。** `CollabThread` 收话那个 effect 的清理里有一句
+   * `clearTimeout`（推迟一拍是为了躲开 StrictMode 那次丢弃，理由写在它头上）。每渲染
+   * 一次现拼一个新对象，那个 effect 就跟着重跑一遍：上一拍排的定时器被清掉、重排，
+   * 渲染够密的时候那句话一次也发不出去。`session.pendingAsk` 自己是 state，身份稳，
+   * 换成什么形状递下去才是这一层的事。
+   *
+   * **这一条今天没有守卫咬着，别当它被测过。** 把这个 memo 拆成每渲染现拼一个，跑
+   * 全量仍然全绿——jsdom 里从「排下那一拍」到「发出去」之间挤不进足够密的重渲染，
+   * 单独一次重渲染只会把它推迟一拍，不会丢。留着是因为它便宜且理由在真机上成立。
+   */
+  const pending = session.pendingAsk;
+  const pendingAsk = useMemo<PendingAsk | null>(
+    () =>
+      pending === null
+        ? null
+        : { id: pending.requestId, threadId: pending.threadId, text: pending.text },
+    [pending],
+  );
+  return (
+    <CollabTab
+      selection={session.selection}
+      list={list}
+      pendingAsk={pendingAsk}
+      onPendingAskSent={session.clearPendingAsk}
+    />
+  );
+}
+
+export function contextSection(): SidebarSection {
+  return {
+    id: "write-context",
+    title: "正在参考",
+    badge: <ContextBadge />,
+    hint: "本轮实际会发出去的材料：计划、设定与关系。",
+    body: <ContextBody />,
+  };
+}
+
+/**
+ * 角标上那个数：本轮**真的会发出去**的条目数。
+ *
+ * `included` 和 `available` 要一起看——作者勾着、但这一刻还没出现（时间点在「此刻」
+ * 之后）的那些条目不算数，因为它们发不出去。这段算法原来长在创作页的侧栏里，随这两
+ * 段一起搬进来了：留在那边就得往下传，那就又长出一条只有创作页才有的线。
+ */
+function ContextBadge() {
+  const session = useSession();
+  const list = useContextList(session.selection);
+  const included = list.sections.reduce(
+    (sum, section) =>
+      sum +
+      section.entries.filter((entry) => entry.included && entry.available)
+        .length,
+    0,
+  );
+  return <>{included}</>;
+}
+
+function ContextBody() {
+  const session = useSession();
+  const list = useContextList(session.selection);
+  return <ContextPanel list={list} />;
 }
 
 /**
@@ -1871,9 +1959,11 @@ export function changeListSection(): SidebarSection {
  * 一副长相（`SidebarBanner`），摆在右侧栏抬头最上面——横幅在，就说明屏幕上这一份
  * 是提议的样子，出口就在这句话底下。
  *
- * **三个页面都挂**（裁决甲：变更清单三页都在）。预览是会话级的一个开关，不是创作
- * 页的局部状态：作者可以在清单上点开预览、再切去世界观查一条设定，那时候预览还
- * 亮着，只做创作页等于让他在另外两页看不见自己开着什么。
+ * **三个页面都挂。** 上一版这里写的理由是「变更清单三页都在」；那一格 2026-09-09 撤
+ * 了，理由一个字没换、只换了主语：开预览的口子改成了「协作」里那张提议卡上的「预览」，
+ * 而「协作」同一天上了三页——**口子照旧三页都在**。预览本身也仍是会话级的一个开关，不
+ * 是创作页的局部状态：作者点开预览再切去世界观查一条设定，那时候预览还亮着，只做创作
+ * 页等于让他在另外两页看不见自己开着什么。
  *
  * 出口只有 `session.clearChangePreview()` 这一个（`session.tsx`）。
  */
@@ -2852,15 +2942,28 @@ function HistorySheet() {
 export function WriteSurface() {
   const session = useSession();
   const { chapter, text, derived, time } = useChapter();
-  const [selection, setSelection] = useState<ManuscriptSelection | null>(null);
+  /**
+   * 作者停在正文哪一处。**这一层只是读写它，不存它**——状态在 session 上
+   * （`ManuscriptSelection`），理由和 `changePreview` 同一条：读它的「协作」和
+   * 「正在参考」两格三个页面都挂，而这一屏一换页就卸掉。留在这里的话，作者选中一段
+   * 切到故事计划页发问，送出去的材料清单里那一段会悄悄没了。
+   *
+   * 写它的仍然只有这一屏：下面 `onSelectionChange` 那一处，和「采纳」替换完正文之后
+   * 的那一次清空。
+   */
+  const selection = session.selection;
+  const setSelection = session.setSelection;
   const [resetSelectionToken, setResetSelectionToken] = useState(0);
   const [submitted, setSubmitted] = useState(false);
   const [initialBeatId, setInitialBeatId] = useState<string | null>(null);
   /**
    * 正在正文上看的那一条提议。**这一层只是读它，不存它**——状态在 session 上
-   * （`ChangePreviewTarget`）：清单三个页面都挂得住，从计划页点开的那一条要落在这块
-   * 正文上；顺带的好处是切去别的页面再回来，预览还在。「换章就熄掉」也跟着挪去了
-   * session：这一屏一切走就卸掉，effect 跟着卸掉，作者在别的页面上换章就没人管了。
+   * （`ChangePreviewTarget`）。上一版的理由是「清单三个页面都挂得住，从计划页点开的
+   * 那一条要落在这块正文上」；右栏那一格 2026-09-09 撤了，点开预览的口子今天只剩页边
+   * 提议卡一个，和这块正文同页。**留在 session 上的理由换成了另一条**：预览是会话级的
+   * 一个开关（见 `ChangePreviewBanner`），作者切去世界观查一条设定再回来，预览还在；
+   * 「换章就熄掉」也跟着挪去了 session——这一屏一切走就卸掉，effect 跟着卸掉，作者在
+   * 别的页面上换章就没人管了。
    */
   const preview = session.changePreview;
   /** 章内查找那一条开着没有。**只有开着的时候屏幕上才有它**，关掉就整条不画。 */
@@ -3322,7 +3425,6 @@ export function WriteSurface() {
         )}
       </main>
       <WriteSidebar
-        selection={selection}
         time={time}
         derived={derived}
         dimmed={beatModeActive}

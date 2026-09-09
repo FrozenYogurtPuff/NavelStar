@@ -100,6 +100,7 @@ import type {
   Concept,
   ContextAddition,
   ContextOverride,
+  ManuscriptSelection,
   Material,
   NarrativePoint,
   NarrativeSpan,
@@ -142,23 +143,38 @@ export type Session = {
    * **只有「选中的是哪一条」上到这一层。** 整份清单、`editing`、`awaiting` 都还留在
    * `ChangeListPanel` 自己里：那些是「作者正在这一格里做到一半的事」，跟着那一格
    * 重挂清掉才对，跨页面带过去只会把一次半途的编辑摆到另一屏上去（裁决 Q3）。
+   *
+   * 上一版这里的理由写的是「变更清单三个页面都挂」。那一格 2026-09-09 撤掉了
+   * （作者：「协作清单都撤掉」），理由换成了同一形状的另一条：提议现在长在页边协作
+   * 里那张卡上，而**协作**三个页面都挂——作者可以在世界观页点开预览、再切回创作页
+   * 读正文，预览得跨过这次换页活下来。见 `collabSection`。
    */
   changePreview: ChangePreviewTarget | null;
   /**
    * 「让 agent 按新原文重出」拟好、还没送进对话的那句话，`null` = 没有人在等着说。
    * 见 `PendingAskTarget`——那里写了它为什么非上到这一层不可。
    *
-   * **和 `changePreview` 是一对。** 变更清单三个页面都挂，而这一格的两个出口——
-   * 「在正文上看」和「让 agent 重出」——落点都只在创作页上。两条都从这一层过。
+   * **和 `changePreview` 是一对**，而这一对的理由 2026-09-09 只换了半句：拟话的口子
+   * 从右栏「变更清单」那一格挪到了「协作」里那张提议卡上，而「协作」同一天上了三页，
+   * 所以「三页都点得到、出口只在创作页」这件事一字未改，`askAgainAt` 末尾那句
+   * `setSurface("write")` 就是那一跨。换页是把整页卸掉换上另一页（`Workbench` 那个
+   * 三元），会话仍是拟话那一刻和收话那一刻唯一同时看得见的那一层。
    */
   pendingAsk: PendingAskTarget | null;
   /**
-   * 协作那一侧「刚可能生出新东西」的计数，只增不减。变更清单看着它重读。
+   * 协作那一侧「刚可能生出新东西」的计数，只增不减。清单那一头看着它重读。
    *
-   * **为什么是 session 上的一个数，而不是两格之间一根直线。** 协作和变更清单是
-   * `UnifiedSidebar` 里两段并排的小节，收起哪一段就把它整个卸掉（裁决 Q3），而变更
-   * 清单三个页面都挂、协作只在创作页上——两格之间没有一个共同的父组件能一直活着替
-   * 它们牵线。这和 `changePreview` / `pendingAsk` 是同一个理由，走的也是同一层。
+   * **为什么是 session 上的一个数，而不是两处之间一根直线——理由缩水了，说清楚缩到
+   * 哪儿。** 上一版是「协作和变更清单是并排两段，收起哪一段就整个卸掉，而清单三页都
+   * 挂、协作只在创作页，两头随时可能有一头不在」。那一格 2026-09-09 撤掉之后两头挪进
+   * 了同一段——页边协作里 `propose_*` 底下那张卡——**那个强版本作废了**：卡是
+   * `CollabThread` 在渲染里长出来的，收起「协作」是两头一起卸掉，不会再有「只剩一头」
+   * 的那一刻。
+   *
+   * 留着的是弱版本：喊话的是 `CollabThread`，听话的是 `CollabTab` 交给它去画的一个
+   * 节点，两边只在 `renderProposedItem` 那个回调上碰得着头（`CollabTab` 确实是两者共
+   * 同的父组件，但它手上没有这个数）。为一个计数把那个回调的签名撑宽，不如走这一层
+   * ——`changePreview` 和 `pendingAsk` 这两条同形状的线本来就在。
    *
    * **单调计数，不是布尔也不是时间戳。** 收话那一头拿它和自己上次见到的那个数比，
    * 差多少都只重读一次；重挂时把当下这个数当成「已经见过」，于是重挂本身不触发重读
@@ -166,6 +182,15 @@ export type Session = {
    * 一次。
    */
   collabActivity: number;
+  /**
+   * 作者在正文上停着的那一处，`null` = 正文那边没有焦点（换页之前也可能压根没进过
+   * 创作页）。形状和这条路为什么必须过会话，见 `ManuscriptSelection`。
+   *
+   * **写它的只有正文那一层**（`PlainTextManuscript` 的 `onSelectionChange`，经
+   * `WriteSurface`）。读它的是「协作」和「正在参考」两格——它们三个页面都挂，而正文
+   * 只在创作页上，所以这一格是单向的：创作页写，三页读。
+   */
+  selection: ManuscriptSelection | null;
   paragraph: number | null;
   planPane: PlanPane;
   /**
@@ -263,15 +288,24 @@ export type Session = {
   /** 熄掉。采纳走到终点、这一条从清单上消失，都走它。 */
   clearChangePreview: () => void;
   /**
-   * 点变更清单里的「让 agent 按新原文重出」：拟好的那句话交上来，作者被带到创作页
-   * 的「协作」那一段，话在那里发出去。
+   * 点提议卡上的「让 agent 按新原文重出」：拟好的那句话交上来，作者被带到创作页的
+   * 「协作」那一段，话在那里发出去。
    *
-   * 从哪一页点都是这一条路——同 `toggleChangePreview`，清单三个页面都挂，落点却只
-   * 有创作页上那一个。
+   * 上一版这里写的是「清单三个页面都挂，落点却只有创作页上那一个」。清单那一格
+   * 2026-09-09 撤了，提议卡进了「协作」，而「协作」反过来上了三页——**于是这颗按钮
+   * 今天在故事计划页和世界观页上也点得到**，跨页那一段不但没作废，走的人还多了两页。
+   * 而换页是真的换：`Workbench` 那个三元卸掉一页挂上另一页，话存在任何一页自己的组件
+   * 里都活不过这一下，只能先落在这里。
    */
   askAgainAt: (target: Omit<PendingAskTarget, "requestId">) => void;
   /** 发出去了。收话那一头发完同步调它，跟 `clearWritingTarget` 同一个意思。 */
   clearPendingAsk: () => void;
+  /**
+   * 正文那一层报上来：作者现在停在哪一段 / 哪个光标位置，`null` = 没有焦点。
+   *
+   * 只有创作页的正文调它。别处（包括三页都挂的「协作」「正在参考」）只读不写。
+   */
+  setSelection: (next: ManuscriptSelection | null) => void;
   /**
    * 协作那一侧刚发生了一件「可能生出新条目」的事（某次工具调用有了返回、一轮结束）。
    *
@@ -934,6 +968,7 @@ function SessionState({
   const [pendingAsk, setPendingAsk] = useState<PendingAskTarget | null>(null);
   const pendingAskSequenceRef = useRef(0);
   const [collabActivity, setCollabActivity] = useState(0);
+  const [selection, setSelection] = useState<ManuscriptSelection | null>(null);
   const [paragraph, setParagraph] = useState<number | null>(1);
   const [planPane, setPlanPane] = useState<PlanPane>("tree");
   const [lineId, setLineId] = useState<string | null>(initial.lineId);
@@ -3439,6 +3474,8 @@ function SessionState({
       changePreview,
       pendingAsk,
       collabActivity,
+      selection,
+      setSelection,
       paragraph,
       planPane,
       lineId,
@@ -3510,9 +3547,13 @@ function SessionState({
        *    不换章的那一条路。）**同章不清**：`beatId` 一个字不动，退出预览之后节拍
        *    模式原样回来，作者的选择不该被另一个功能顺手清掉。
        * 4. 最后才置预览状态：前几步都可能触发重渲染，预览得压在最上面。
-       * 5. 切到创作页。**这一句就是「跨页面落点」**：清单三个页面都挂得住，从计划页
-       *    或世界观页点开的那一条，正文在创作页上，作者得被带过去。已经在创作页上
-       *    这一句是空操作。
+       * 5. 切到创作页。**这一句就是「跨页面落点」**：这一条改完的样子在正文上，作者
+       *    得被带到有正文的那一页去。上一版写的是「清单三个页面都挂得住，从计划页或
+       *    世界观页点开的那一条要被带过去」；右栏那一格 2026-09-09 撤了之后，这里有一阵
+       *    写着「入口只剩创作页那张提议卡，今天每次都是空操作」——**那句话当天就作废
+       *    了**：提议卡长在「协作」里，「协作」这一天上了三页，从故事计划页 / 世界观页
+       *    点这一条是真的要换页。原来那条裁决说的事一字未改，只是「清单三个页面都挂」
+       *    换成了「提议卡三个页面都长」。
        */
       toggleChangePreview: (target) => {
         if (
@@ -3539,12 +3580,17 @@ function SessionState({
       /**
        * 「让 agent 按新原文重出」拟好的那句话，交到创作页的「协作」那一段去。
        *
-       * **这条路和 `toggleChangePreview` 是一对。** 清单三个页面都挂，而这一格的两个
-       * 出口落点都只在创作页上：一个是正文，一个是对话。所以换页这一句在这里，不在
-       * 页面那一侧——留在创作页里，别的页面就只能各抄一遍。
+       * **这条路和 `toggleChangePreview` 是一对**，而这一对上一版都写着「今天是空操作」：
+       * 当时的理由是「清单三个页面都挂，而它的两个出口落点都只在创作页上」，撤掉清单
+       * 之后有一阵改成了「按钮只剩创作页那一张卡，`setSurface` 每次都落在自己这一页」。
+       * **后面这句是错的，2026-09-09 当天就作废了**：提议卡长在「协作」里，而「协作」
+       * 这一天上了三页——作者在故事计划页 / 世界观页点这颗按钮，`setSurface("write")`
+       * 是一次真的换页。两条路的落点都仍然只在创作页（一个是正文，一个是对话），所以
+       * 这一句不但不是空操作，还是这条路唯一把人送到出口的那一下。
        *
-       * 次序照 `openWritingAt`：先置一次性的请求，最后换页。收话的那一段是随创作页
-       * 新挂上来的，`pendingAsk` 那时已经在，它挂上来就收得到。
+       * 次序照 `openWritingAt`：先置一次性的请求，最后换页。这个次序在这里是承重的——
+       * `Workbench` 那个三元换页时把整页卸掉重挂，创作页那一栏是新的，先置好话，等它挂
+       * 上来自己去读。
        *
        * **这一层不判「话该不该发」**：脉络对不对得上由收话那一头认（`CollabThread`
        * 比 `pendingAsk.threadId` 和自己的 `threadId`），对不上就留着不发，等作者切回
@@ -3929,6 +3975,7 @@ function SessionState({
       changePreview,
       pendingAsk,
       collabActivity,
+      selection,
       paragraph,
       planPane,
       lineId,

@@ -4,6 +4,7 @@ import type { ChangeItemView } from "../api/writes";
 import { work } from "../fixture";
 import { relationLabel } from "../model";
 import { SessionProvider } from "../session";
+import { storedThreadWithProposals } from "../test-setup";
 import { VariantA } from "../variants/VariantA";
 
 /**
@@ -464,7 +465,7 @@ describe("页边协作接进 MarginPanel", () => {
   });
 
   /*
-   * 下面三条钉「变更清单」那一格的接线：**卡的描述有好几份，这一条动的是哪一份。**
+   * 下面三条钉清单面板的接线：**卡的描述有好几份，这一条动的是哪一份。**
    *
    * `changeList.test.ts` 里 `cardTextAt` 是个查表函数、`base` 是字面量，所以接线
    * 那一头断成什么样它都绿。这三条从 `VariantAWrite` 进来，查的是真的
@@ -474,7 +475,10 @@ describe("页边协作接进 MarginPanel", () => {
   type Wire = { url: string; method: string; body: string | null };
 
   /**
-   * 「变更清单」那一格要的四条：列变更集、列条目、采纳前打历史点、记条目状态。
+   * 清单面板要的四条：列变更集、列条目、采纳前打历史点、记条目状态。
+   *
+   * 这四条原来是右栏「变更清单」那一格发的；那一格 2026-09-09 整格撤了，面板跟着
+   * 提议卡长在「协作」身体里，请求一条没变。
    *
    * 其余照 `stubBackend` 的形状回，但**每一条都记进 `wire`**——卡片正文那条
    * `PUT /cards/{kind}/{id}/text` 就在里头，采纳到底落到哪一刻只有它说了算。
@@ -494,7 +498,12 @@ describe("页边协作接进 MarginPanel", () => {
             status: 200,
             headers: { "Content-Type": "application/json" },
           });
-        if (url.includes("/agent/threads/")) return json({ rounds: [] });
+        // 这条脉络上得真有一轮 `propose_*`，那张清单卡才长得出来——它是这一格今天
+        // 唯一的入口（右栏「变更清单」那一格 2026-09-09 撤了）。见
+        // `storedThreadWithProposals`。
+        if (url.includes("/agent/threads/")) {
+          return json(storedThreadWithProposals(items.map((item) => item.id)));
+        }
         if (url.includes("/history")) {
           // 文案归后端（`history.py:322` 的 `before-apply` 那一档）。
           return json({
@@ -569,13 +578,15 @@ describe("页边协作接进 MarginPanel", () => {
   }
 
   /**
-   * 挂起来，站到 `chapter` 那一章。「变更清单」那一段一进来就是摊开的。
+   * 挂起来，站到 `chapter` 那一章。「协作」那一段一进来就是摊开的，清单面板跟着
+   * 那一轮 `propose_*` 底下的卡一起长出来，一个点击都不用。
    *
    * 先经第三章是照上面那条换章测试的走法（一上来展开的是第一章，它的节拍里也有
    * 「名册」两个字，直接找会撞上两个按钮）。
    *
-   * 原来这里最后还点一下「变更清单」把那一格切出来。折叠段落里那一下是**收起**，
-   * 会把要看的清单卸掉。
+   * 这里从前点过两次，两次都不用了：先是点「变更清单」把那一格切出来——折叠段落里
+   * 那一下是**收起**，会把要看的清单卸掉；再是那一格 2026-09-09 整个撤了，连收起的
+   * 对象都没有了。
    */
   function openChangeList(chapter: string, base: Record<string, unknown>): Wire[] {
     const wire = stubChangeList([cardItem(base)]);

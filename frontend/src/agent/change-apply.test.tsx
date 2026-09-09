@@ -5,6 +5,7 @@ import { assess, type TimePointNow, type WorkText } from "../changeList";
 import { work } from "../fixture";
 import { afterIdOf, positionAfter } from "../model";
 import { SessionProvider } from "../session";
+import { storedThreadWithProposals } from "../test-setup";
 import { VariantA } from "../variants/VariantA";
 
 /**
@@ -91,8 +92,12 @@ function planCascadeFor(rootId: string): string[] {
 }
 
 /**
- * 「变更清单」那一格要的四条（照 `margin-panel.test.tsx` 的形状），外加**每一条请求
- * 都记进 `wire`**——五条结构路由发出去的那几笔就在里头。
+ * 清单面板要的四条（照 `margin-panel.test.tsx` 的形状），外加**每一条请求都记进
+ * `wire`**——五条结构路由发出去的那几笔就在里头。
+ *
+ * 这四条原来是右栏「变更清单」那一格发的；那一格 2026-09-09 整格撤了（作者：「现在
+ * 三个页面上共享页边协作的内容，协作清单都撤掉」），面板跟着提议卡长在「协作」身体
+ * 里，请求一条没变。
  */
 function stubChangeList(items: ChangeItemView[]): Wire[] {
   const wire: Wire[] = [];
@@ -114,7 +119,11 @@ function stubChangeList(items: ChangeItemView[]): Wire[] {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
-      if (url.includes("/agent/threads/")) return json({ rounds: [] });
+      // 清单面板只从「协作」里 `propose_*` 底下那张卡长出来，所以这条脉络上得真有
+      // 那么一轮。见 `storedThreadWithProposals`。
+      if (url.includes("/agent/threads/")) {
+        return json(storedThreadWithProposals(items.map((item) => item.id)));
+      }
       // 收窄登场区间那道门在 PATCH 之前先问一次（`ExistenceHost`）。回 0 = 没有
       // 版本会落到区间外 = 不弹框直接写，这几条测试问的还是「哪条路由发出去了」。
       // 那道门自己的行为（弹框、取消、算不出来）在 `card-existence-gate.test.tsx`。
@@ -217,10 +226,12 @@ async function adopted(wire: Wire[], itemId: string): Promise<void> {
 }
 
 /**
- * 挂起来，站到第三章。「变更清单」那一段一进来就是摊开的。
+ * 挂起来，站到第三章。「协作」那一段一进来就是摊开的，清单面板跟着那一轮
+ * `propose_*` 底下的卡一起长出来，一个点击都不用。
  *
- * 原来这里最后还点一下「变更清单」把那一格切出来。侧边栏改成折叠段落之后段落默认
- * 全摊开，那一下变成**收起**，会把要看的清单卸掉。
+ * 这里从前点过两次，两次都不用了：先是点「变更清单」把那一格切出来——侧边栏改成
+ * 折叠段落之后段落默认全摊开，那一下变成**收起**；再是那一格 2026-09-09 整个撤了，
+ * 连收起的对象都没有了。见 `storedThreadWithProposals`。
  */
 function openChangeList(items: ChangeItemView[]): Wire[] {
   const wire = stubChangeList(items);

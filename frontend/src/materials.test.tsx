@@ -45,8 +45,16 @@ function stubService(respond: (call: Call) => Response = () => accepted()): Call
   return calls;
 }
 
+/**
+ * 这一页自己发出去的写请求，按方法筛。
+ *
+ * `/agent/` 那几趟摘掉：世界观页的右栏上现在挂着「协作」（2026-09-09 起三个页面
+ * 同一份），它一挂上来就自己去探一次模型、读一次这条脉络的记录。那几趟跟「资料改
+ * 了有没有出去」是两件事，留在名单里只会让这一份测试跟着协作那边的实现走——它一
+ * 多发一趟，这里第一条 POST 就成了别人的。
+ */
 const writes = (calls: Call[], method: string) =>
-  calls.filter((call) => call.method === method);
+  calls.filter((call) => call.method === method && !call.url.includes("/agent/"));
 
 function openMaterials(seed: Work = work) {
   render(
@@ -198,12 +206,15 @@ describe("资料 · editing reaches the package", () => {
     });
 
     /*
-     * 这一页的侧边栏上现在也挂着「变更清单」（裁决甲：清单三个页面都在），它一挂上来
-     * 就去读一次 `GET /change-sets`——那一趟跟这一条问的事没有关系，所以判据收窄到
-     * 「拒绝之后一个写请求都没出去，也没有人碰过 `/materials`」。真删了的话那是
-     * `DELETE /api/materials/m1`，两句都会红。
+     * 这一页的侧边栏上现在挂着「协作」和「正在参考」（2026-09-09 起三个页面同一份；
+     * 上一版这里挂的是「变更清单」，那一格整个撤了）。「协作」一挂上来就自己往
+     * `/api/agent/*` 发几趟——读记录是 GET，探模型是 POST，两样都跟这一条问的事
+     * 没有关系。所以判据收窄到「拒绝之后**这一页自己**一个写请求都没出去，也没有
+     * 人碰过 `/materials`」。真删了的话那是 `DELETE /api/materials/m1`，两句都会红。
      */
-    expect(calls.filter((call) => call.method !== "GET")).toHaveLength(0);
+    expect(
+      calls.filter((call) => call.method !== "GET" && !call.url.includes("/agent/")),
+    ).toHaveLength(0);
     expect(calls.filter((call) => call.url.includes("/materials"))).toHaveLength(0);
   });
 });

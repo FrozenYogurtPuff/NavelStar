@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView } from "../api/writes";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
+import { storedThreadWithProposals } from "../test-setup";
 import { VariantA } from "./VariantA";
 
 /**
@@ -253,7 +254,12 @@ function existenceItem(): ChangeItemView {
   };
 }
 
-/** 变更清单那一格要的几条，外加预检；每一条请求都记进 `wire`。照 `change-apply.test.tsx`。 */
+/**
+ * 清单面板要的几条，外加预检；每一条请求都记进 `wire`。照 `change-apply.test.tsx`。
+ *
+ * 「要的几条」原来是右栏「变更清单」那一格发的；那一格 2026-09-09 整格撤了，发这
+ * 几条的换成了「协作」里 `propose_*` 底下那张卡——请求一条没变，入口换了个地方。
+ */
 function stubChangeList(items: ChangeItemView[], impact: Impact): Wire[] {
   const wire: Wire[] = [];
   vi.stubGlobal(
@@ -264,7 +270,11 @@ function stubChangeList(items: ChangeItemView[], impact: Impact): Wire[] {
       const body = init?.body === undefined || init.body === null ? null : String(init.body);
       wire.push({ url, method, body });
       if (url.includes("/existence-impact")) return impactResponse(impact);
-      if (url.includes("/agent/threads/")) return json({ rounds: [] });
+      // 清单面板只从「协作」里 `propose_*` 底下那张卡长出来，所以这条脉络上得真有
+      // 那么一轮。见 `storedThreadWithProposals`。
+      if (url.includes("/agent/threads/")) {
+        return json(storedThreadWithProposals(items.map((item) => item.id)));
+      }
       if (url.includes("/history")) {
         return json({
           id: "h1",
