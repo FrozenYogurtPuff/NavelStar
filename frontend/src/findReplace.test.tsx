@@ -113,9 +113,11 @@ const editorBox = () => screen.getByRole("textbox", { name: "章节正文" });
 /**
  * 这一条打开之后那个输入框。
  *
- * 按 role 取，不用 `getByLabelText`：正文按钮条那颗入口 2026-09-09 图标化之后带上了
- * `aria-label="查找"`，屏幕上从此有两样东西叫「查找」，`getByLabelText` 分不开。
- * 分得开的是角色——一个是 button，一个是 textbox。读屏器那边听到的也正是这个分别。
+ * 按 role 取，不用 `getByLabelText`。~~理由本来是：正文按钮条那颗入口图标化之后带上
+ * 了 `aria-label="查找"`，屏幕上从此有两样东西叫「查找」，`getByLabelText` 分不开。~~
+ * 那次撞名当天就从源头改掉了——那颗按钮改叫「章内查找」，`getByLabelText` 现在分得开。
+ * 仍然按 role 取，是因为**这一句问的本来就是「有没有一个能打字的框」**，而不是「有没有
+ * 一个叫查找的东西」；`getByLabelText` 答得上后者，答不上前者。
  */
 const findField = () => screen.getByRole("textbox", { name: "查找" });
 const replaceField = () => screen.getByLabelText("替换为");
@@ -125,10 +127,12 @@ const button = (name: string) => screen.getByRole("button", { name });
  * 左栏那颗「章内查找」裁掉了（原话：「因此可以删去左上角的章内查找搜索框。」），
  * 查找搬去了离字更近的地方。功能没变，所以这一节其余每一条一个字都没动。
  *
- * 认的是按钮上那两个字。屏幕上另一个「查找」是这一条打开之后的输入框，两者角色
- * 不同（button / textbox），`getByRole` 分得开。
+ * 认的是这颗按钮的**无障碍名**，~~「查找」~~「章内查找」——它图标化之后同一天又
+ * 改了一次名：屏幕另一头的「搜索全书」也是查找，两处同名读屏器分不开，所以这颗跟
+ * 它的 `title` 对齐，多带「章内」两个字。屏幕上写着的中文一个字都没动（它本来就
+ * 只有一个记号）。
  */
-const findEntry = () => screen.getByRole("button", { name: "查找" });
+const findEntry = () => screen.getByRole("button", { name: "章内查找" });
 const typeInto = (field: HTMLElement, value: string) =>
   fireEvent.change(field, { target: { value } });
 
@@ -352,7 +356,7 @@ describe("章内查找 · 接到正文上", () => {
     );
     expect(screen.getByText("这个作品还没有任何卷章")).toBeTruthy();
     expect(screen.queryByRole("toolbar", { name: "正文编辑" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "查找" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "章内查找" })).toBeNull();
     // 全书那一颗照旧在：它不需要一章打开着。
     expect(screen.getByRole("button", { name: /搜索全书/ })).toBeTruthy();
   });

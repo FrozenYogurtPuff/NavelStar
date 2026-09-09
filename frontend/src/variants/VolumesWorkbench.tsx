@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { manuscriptCharacterCount } from "../manuscript";
 import { volumeBuckets } from "../model";
 import { useSession } from "../session";
 import { Chevron, Kicker } from "../ui";
@@ -307,52 +308,70 @@ export function VolumesSurface() {
                 它，作者会被送进一个屏幕上看不见的框里打字。 */}
             {!folded && (
             <div className="mt-3 space-y-3">
-              {bucket.chapters.map((chapter) => (
-                <div
-                  key={chapter.id}
-                  ref={holdRow(`chapter:${chapter.id}`)}
-                  className="scroll-mt-5 rounded-xl border border-[#eee6dd] bg-[#faf8f4] px-3 py-2.5"
-                >
-                  <div className="flex items-center gap-2">
-                    <div className="min-w-0 flex-1 truncate text-[13px] text-[#645b53]">
-                      {chapter.title}
-                    </div>
-                    <span className="shrink-0 text-[12px] text-[#aaa095]">
-                      {chapter.wordCount || "—"}
-                    </span>
-                    {/*
-                      **删章不在这里了。** 原本只此一处，理由和「编辑只有这一处」
-                      是同一条：这一格就是一章的详情面板，而「删时间点」也是摆在选
-                      中那一个时刻的详情面板里；当时不肯放去创作页那棵树，是因为
-                      232px 的侧栏里那一行已经有一个跳转箭头，把「删章」摆在离它一
-                      个像素的地方就是在制造误点。
+              {bucket.chapters.map((chapter) => {
+                const body = session.drafts[chapter.id] ?? chapter.text;
+                const count = manuscriptCharacterCount(body, 0, body.length);
+                return (
+                  <div
+                    key={chapter.id}
+                    ref={holdRow(`chapter:${chapter.id}`)}
+                    className="scroll-mt-5 rounded-xl border border-[#eee6dd] bg-[#faf8f4] px-3 py-2.5"
+                  >
+                    <div className="flex items-center gap-2">
+                      <div className="min-w-0 flex-1 truncate text-[13px] text-[#645b53]">
+                        {chapter.title}
+                      </div>
+                      {/*
+                        **一个字数只留一把尺。** 从前这里读的是 `chapter.wordCount`
+                        ——服务端算好的 `len(text)`，空格、空行、换行全算。侧栏和正文
+                        抬头 2026-09-09 已经统一读 `manuscriptCharacterCount`（不计
+                        空白），两边摆在一起就会差出几十个字，而屏幕上没有任何东西说
+                        得清哪个才是「这一章有多少字」。所以这一格跟着走同一把尺，读
+                        的也是同一份文本：正在改的那一章看 `drafts`，其余看已存的正文。
 
-                      作者 2026-09-09 裁掉了这一条，原话是「大纲界面的章纲旁边去掉
-                      删除按钮。删除按钮转移到创作页左侧栏章名 ↗ 的下方……即章节标
-                      题右上角 ↗ 右下角 x」——而他挑的这个摆法恰好把上面那句反对
-                      意见答掉了：↗ 在右上、× 在右下，隔着一整行的高度，奔着箭头去
-                      的手滑落不到删章上。搬去了 `VariantAWrite` 的 `OutlineJump`，
-                      连同摆确认那一段（`confirmDeleteChapter`）一起。
-                      〔＋ 新建章〕本来就在创作页，那是另一件事。
-                    */}
+                        ~~`|| "—"`~~ 一并去掉：一个字都没有的章，这一格整个不画。空
+                        章的「没有字数」本来就不是一条要报出来的信息，画一根短横只是
+                        让作者去猜它是「零」还是「没读到」。
+                      */}
+                      {count > 0 && (
+                        <span className="shrink-0 text-[12px] text-[#aaa095]">
+                          {count}
+                        </span>
+                      )}
+                      {/*
+                        **删章不在这里了。** 原本只此一处，理由和「编辑只有这一处」
+                        是同一条：这一格就是一章的详情面板，而「删时间点」也是摆在选
+                        中那一个时刻的详情面板里；当时不肯放去创作页那棵树，是因为
+                        232px 的侧栏里那一行已经有一个跳转箭头，把「删章」摆在离它一
+                        个像素的地方就是在制造误点。
+
+                        作者 2026-09-09 裁掉了这一条，原话是「大纲界面的章纲旁边去掉
+                        删除按钮。删除按钮转移到创作页左侧栏章名 ↗ 的下方……即章节标
+                        题右上角 ↗ 右下角 x」——而他挑的这个摆法恰好把上面那句反对
+                        意见答掉了：↗ 在右上、× 在右下，隔着一整行的高度，奔着箭头去
+                        的手滑落不到删章上。搬去了 `VariantAWrite` 的 `OutlineJump`，
+                        连同摆确认那一段（`confirmDeleteChapter`）一起。
+                        〔＋ 新建章〕本来就在创作页，那是另一件事。
+                      */}
+                    </div>
+                    <textarea
+                      ref={holdBox(`chapter:${chapter.id}`)}
+                      aria-label={`章纲 · ${chapter.title}`}
+                      value={chapter.outline}
+                      onChange={(event) =>
+                        session.setOutlineText(
+                          "chapter",
+                          chapter.id,
+                          event.target.value,
+                        )
+                      }
+                      onBlur={session.flushOutlineWrites}
+                      placeholder="这一章要发生什么……"
+                      className="mt-2 h-20 w-full resize-none rounded-lg border border-[#e4ddd5] bg-white p-2.5 text-[13px] leading-6 text-[#5f554c] outline-none focus:border-[#c69745]"
+                    />
                   </div>
-                  <textarea
-                    ref={holdBox(`chapter:${chapter.id}`)}
-                    aria-label={`章纲 · ${chapter.title}`}
-                    value={chapter.outline}
-                    onChange={(event) =>
-                      session.setOutlineText(
-                        "chapter",
-                        chapter.id,
-                        event.target.value,
-                      )
-                    }
-                    onBlur={session.flushOutlineWrites}
-                    placeholder="这一章要发生什么……"
-                    className="mt-2 h-20 w-full resize-none rounded-lg border border-[#e4ddd5] bg-white p-2.5 text-[13px] leading-6 text-[#5f554c] outline-none focus:border-[#c69745]"
-                  />
-                </div>
-              ))}
+                );
+              })}
               {bucket.chapters.length === 0 && (
                 <p className="text-[12px] text-[#a0958a]">这一卷里还没有章。</p>
               )}

@@ -168,7 +168,7 @@ describe("正文按钮条 · 摆在哪、有哪几颗", () => {
     expect(names).toEqual([
       "撤销",
       "重做",
-      "查找",
+      "章内查找",
       "复制",
       "粘贴",
       "AI 辅助 ✦",
@@ -361,13 +361,13 @@ describe("正文按钮条 · 粘贴", () => {
 describe("正文按钮条 · 查找 / ✦ / 历史版本", () => {
   it("查找这颗是开关，开的是同一条查找替换栏", () => {
     openWriteSurface();
-    expect(key("查找")).toHaveAttribute("aria-pressed", "false");
+    expect(key("章内查找")).toHaveAttribute("aria-pressed", "false");
 
-    fireEvent.click(key("查找"));
+    fireEvent.click(key("章内查找"));
     expect(screen.getByLabelText("替换为")).toBeTruthy();
-    expect(key("查找")).toHaveAttribute("aria-pressed", "true");
+    expect(key("章内查找")).toHaveAttribute("aria-pressed", "true");
 
-    fireEvent.click(key("查找"));
+    fireEvent.click(key("章内查找"));
     expect(screen.queryByLabelText("替换为")).toBeNull();
   });
 

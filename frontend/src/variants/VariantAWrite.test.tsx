@@ -315,6 +315,30 @@ describe("current story time badge", () => {
     expect(document.body.textContent).not.toContain("有效时点");
     expect(document.body.textContent).not.toContain("基线");
   });
+
+  /**
+   * **它摆在正文抬头里，跟「修订历史」同一列。**
+   *
+   * 这一颗来回搬过两次：先在正文抬头，中途收进页边协作的抬头，作者 2026-09-09 看完
+   * 又搬了回来，原话「移动到正文部分修订历史下边吧」。搬家在 jsdom 里是看不见的——
+   * 上面每一条 `screen.getByRole` 都是全屏找，摆哪里都绿。所以钉的是**落在谁底下**：
+   * 和「修订历史」同一个 `<header>` 里，且页边那一栏里没有第二颗。
+   */
+  it("摆在正文抬头「修订历史」那一列里，页边不再有", () => {
+    openWrite();
+
+    const badge = screen.getByRole("button", {
+      name: "当前故事时间：青绫抵司",
+    });
+    const header = screen.getByText("修订历史").closest("header");
+    expect(header).not.toBeNull();
+    expect(header!.contains(badge)).toBe(true);
+
+    const panel = screen.getAllByRole("complementary").at(-1)!;
+    expect(
+      within(panel).queryByRole("button", { name: /^当前故事时间：/ }),
+    ).toBeNull();
+  });
 });
 
 describe("current story time badge · conflict", () => {
@@ -1075,9 +1099,11 @@ describe("上下文清单 · 页边说明", () => {
   it("⑪ 底部那条「当前故事时间来源」已经整条删掉", () => {
     openWrite();
     expect(document.body.textContent).not.toContain("当前故事时间来源");
-    // 顶上那枚时间标签不在这一条的范围里，仍然照旧。
-    const panel = screen.getAllByRole("complementary").at(-1)!;
-    expect(within(panel).getByText("青绫抵司")).toBeInTheDocument();
+    // 那枚时间标签不在这一条的范围里，仍然照旧——只是它 2026-09-09 从页边搬去了正文
+    // 抬头，所以这里不再往侧栏里找。在哪一格由「摆在修订历史底下」那一条钉。
+    expect(
+      screen.getByRole("button", { name: "当前故事时间：青绫抵司" }),
+    ).toBeInTheDocument();
   });
 });
 

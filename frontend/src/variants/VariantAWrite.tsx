@@ -1049,20 +1049,13 @@ function SelectionPrompt({
  * **段落本身已经不住在这里了。** 作者 2026-09-09：「现在三个页面上共享页边协作的
  * 内容，协作清单都撤掉」，追问「『正在参考』跟着一起过去吗」答「跟着一起过去」。
  * 所以「协作」和「正在参考」变成 `collabSection()` / `contextSection()` 两个不收
- * props 的段落，三个页面各排一份；这一层只剩下这一屏独有的那一件事：抬头（预览横幅
- * 加当前故事时间），外加把「协作」点名摊开的那条指令（`useCollabReveal`，只这一栏
+ * props 的段落，三个页面各排一份；这一层只剩下这一屏独有的那一件事：抬头（~~预览横幅
+ * 加当前故事时间~~，当前故事时间 2026-09-09 又搬回正文抬头去了，只剩预览横幅），外加
+ * 把「协作」点名摊开的那条指令（`useCollabReveal`，只这一栏
  * 有，理由写在它头上）。中间原来那一段「变更清单」整格撤了，去处见 `ChangeListTab`
  * 头上那一段。
  */
-function WriteSidebar({
-  time,
-  derived,
-  dimmed,
-}: {
-  time: StoryTime;
-  derived: StoryTime;
-  dimmed: boolean;
-}) {
+function WriteSidebar({ dimmed }: { dimmed: boolean }) {
   // 上一版这里写的理由是「作者可能在『变更清单』那一段里点，而那一段和『协作』谁都
   // 可能正收着」。那一格 2026-09-09 整格撤了，拟话的按钮跟着提议卡进了「协作」自己
   // 那一段——于是这条指令今天一次也走不到。留着的理由、以及为什么没跟着 `collabSection()`
@@ -1081,8 +1074,14 @@ function WriteSidebar({
             对着 dev server 看完的原话是「这些状态没有用」——他要的信息正文那边已经
             给了（光标旁的 ✦ 自己会出现），抬头再复述一遍只是占地方。两行一起撤，
             算这两行的 `focusNote` 也跟着删掉，不留没人调的函数。
+
+            ~~`<CurrentStoryTimePicker />`~~ 也不在这里了：作者 2026-09-09 原话
+            「移动到正文部分修订历史下边吧」，那一颗搬去了 `WriteSurface()` 抬头右
+            边那一列，跟「自动保存 / 修订历史」同栏。搬走之后这个抬头常态下只剩一个
+            `ChangePreviewBanner`，而它没有预览的时候返回 `null`——也就是说常态下
+            这里是一条只写着「页边协作」的空横条。**这一条已如实上报，没有自己加东
+            西补位**，等作者裁。
           */}
-          <CurrentStoryTimePicker time={time} derived={derived} />
         </SidebarHeader>
       }
       sections={[collabSection(), contextSection()]}
@@ -3296,7 +3295,9 @@ export function WriteSurface() {
               </div>
             </div>
             <div className="flex flex-col items-end gap-2">
-              {/* 标注 2：当前故事时间收进侧边栏的页边协作，正文抬头这里不再有。 */}
+              {/* ~~标注 2：当前故事时间收进侧边栏的页边协作，正文抬头这里不再有。~~
+                  作者 2026-09-09 看完侧边栏那一版又搬了回来，原话「移动到正文部分修订
+                  历史下边吧」——它是写字的时候要随手改的东西，摆在正文抬头够得着。 */}
               <div className="flex items-center gap-3 text-[13px] text-[#897d72]">
                 <span className="flex items-center gap-1.5">
                   <span className="h-2 w-2 rounded-full bg-emerald-500" />
@@ -3310,6 +3311,7 @@ export function WriteSurface() {
                   <Glyph name="history" />修订历史
                 </button>
               </div>
+              <CurrentStoryTimePicker time={time} derived={derived} />
             </div>
           </div>
           {/*
@@ -3483,11 +3485,7 @@ export function WriteSurface() {
           />
         )}
       </main>
-      <WriteSidebar
-        time={time}
-        derived={derived}
-        dimmed={beatModeActive}
-      />
+      <WriteSidebar dimmed={beatModeActive} />
       {beatModeActive && !initialBeatSelection && selectedBeat !== null && (
         <button
           type="button"

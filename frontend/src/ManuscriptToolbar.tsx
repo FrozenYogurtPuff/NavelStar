@@ -173,12 +173,15 @@ export function ManuscriptToolbar({
           <Glyph name="redo" />
         </button>
         <span className="mx-1 h-4 w-px bg-[#e6ded4]" />
+        {/* 名字比上面那句派工里的「查找」多两个字：屏幕另一头的「搜索全书」也是查找，
+            读屏器把这颗念成「查找」就等于两样东西同一个名字。`title` 从一开始写的
+            就是「章内查找」，这里只是让听到的和看到的对上。 */}
         <button
           type="button"
           aria-pressed={finding}
           onClick={onToggleFind}
           className={`${action} ${finding ? "bg-white ring-[#dfd2bd]" : ""}`}
-          aria-label="查找"
+          aria-label="章内查找"
           title="章内查找（⌘F）"
         >
           <Glyph name="search" />
