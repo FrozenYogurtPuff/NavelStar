@@ -240,11 +240,22 @@ function StructureTree({
   onBeatSelect,
   onBeatModeClear,
   onBeatTitleConfirm,
+  onChapterCreate,
 }: {
   dimmed?: boolean;
   onBeatSelect?: (beatId: string) => void;
   onBeatModeClear?: () => void;
   onBeatTitleConfirm?: (beatId: string) => void;
+  /**
+   * 刚建出来的那一章的号，递给正文那一边。作者原话的最后一句：「此时正文章节部分
+   * 标题区域focus，可以更改标题。」——抬头在 `WriteSurface` 里，和这棵树是两个组件，
+   * 所以这一下只能从这里递出去。
+   *
+   * 递的地方是**点 `+` 那一处**，不是下面那个滚动 effect：往那个 effect 的依赖数组
+   * 里加一个每次渲染都新建的回调，树会在每一次重画时重新滚到底（它头上那段注释说
+   * 的正是这件事）；不加又是一处 lint 看得见的谎。
+   */
+  onChapterCreate?: (chapterId: string) => void;
 }) {
   const session = useSession();
   const { chapter } = useChapter();
@@ -273,9 +284,11 @@ function StructureTree({
    * 章之后侧栏会当场被拽到最后一行；正文里敲字让某一章字数变了，树也重画。滚动只该
    * 跟着「刚建了一章」这一个事件走。
    *
-   * 里面存的是新章的 id。今天这个 effect 只用它的**身份**，id 本身没读——留着是因为
+   * 里面存的是新章的 id。这个 effect 只用它的**身份**，id 本身没读——~~留着是因为
    * 「建完把正文那边的标题 focus 起来」要认它（作者原话的后半句），那一步等后端那条
-   * 改名路由，今天这棵树上还没有。
+   * 改名路由，今天这棵树上还没有。~~ 那一步这一趟做了，但**没有走这里**：id 是在点
+   * `+` 的那一处直接递给 `onChapterCreate` 的（理由写在那个 prop 头上）。这里仍然只
+   * 管滚动。
    */
   const [justCreated, setJustCreated] = useState<{ id: string } | null>(null);
 
@@ -384,7 +397,13 @@ function StructureTree({
         */}
         <TinyButton
           aria-label="新建章"
-          onClick={() => setJustCreated({ id: session.createChapter("新的一章") })}
+          onClick={() => {
+            const id = session.createChapter("新的一章");
+            setJustCreated({ id });
+            // 树滚到最后，正文那边的标题同时进编辑态——作者按完这一颗，手直接落在
+            // 新章的名字上。两件事一次点击里发生，所以并排写在这里。
+            onChapterCreate?.(id);
+          }}
           className="h-7 w-7 rounded-lg bg-white p-0 text-[#977044] shadow-sm ring-1 ring-[#ded4c9]"
         >
           <Glyph name="plus" />
@@ -3157,6 +3176,40 @@ export function WriteSurface() {
   const [submitted, setSubmitted] = useState(false);
   const [initialBeatId, setInitialBeatId] = useState<string | null>(null);
   /**
+   * 抬头那个章名正被改着没有。作者 2026-09-09 实测的后半句：「并且标题部分可以点击
+   * 修改。」
+   *
+   * **连着章号一起存**：这一屏不随换章卸载（`session.chapterId` 一变它就换一章接着
+   * 画），编辑态要是只存一个字符串，作者改到一半从侧栏点去别的章，输入框会原样留在
+   * 屏幕上、落定时改的却是**另一章**的名字。所以下面读它的地方都先对一次
+   * `chapterId`，对不上就当没在改。
+   *
+   * `draft` 是 `null` 意思是「刚点开、还没动过」，此时框里印的是当前章名。这样两个
+   * 入口（点标题、右上角那颗 `+` 建完一章）走的是同一句 `setTitleEdit`，谁都不必在
+   * 自己那头先把名字算一遍——名字只该有一份，就是 `chapterHeading` 报的那个。
+   */
+  const [titleEdit, setTitleEdit] = useState<{
+    chapterId: string;
+    draft: string | null;
+  } | null>(null);
+  const titleFieldRef = useRef<HTMLInputElement>(null);
+  /**
+   * 一变成编辑态就把光标放进去、并把名字整个选中——作者点标题是要改名，不是要在
+   * 「青绫纸」中间某一处落个光标。同 `StructureTree` 里节拍改名那一处（`:303`）。
+   *
+   * 依赖是**章号**，不是 `titleEdit` 整个：后者每敲一个字都是新的一个对象，跟着它
+   * 走的话 `select()` 会在每一次按键之后把刚敲的字重新选中，打不出第二个字来。
+   */
+  const titleEditingId = titleEdit?.chapterId ?? null;
+  useEffect(() => {
+    if (titleEditingId === null) return;
+    titleFieldRef.current?.focus();
+    titleFieldRef.current?.select();
+  }, [titleEditingId]);
+  /** 把某一章的标题打开成编辑态。两支 return 里的结构树都递这一个。 */
+  const openTitleEditor = (targetChapterId: string) =>
+    setTitleEdit({ chapterId: targetChapterId, draft: null });
+  /**
    * 正在正文上看的那一条提议。**这一层只是读它，不存它**——状态在 session 上
    * （`ChangePreviewTarget`）。上一版的理由是「清单三个页面都挂得住，从计划页点开的
    * 那一条要落在这块正文上」；右栏那一格 2026-09-09 撤了，点开预览的口子今天只剩页边
@@ -3293,7 +3346,9 @@ export function WriteSurface() {
   if (chapter === null) {
     return (
       <div className="relative flex min-h-0 flex-1">
-        <StructureTree />
+        {/* 空包上建的是**第一章**，建完这一屏就换成下面那一支；编辑态存在这一层
+            （不在提前 return 后面），所以那一章的标题一样是点开就能改的。 */}
+        <StructureTree onChapterCreate={openTitleEditor} />
         <main className="grid min-h-0 flex-1 place-items-center bg-[#fbfaf7] px-8">
           <div className="max-w-[420px] text-center">
             <div className="text-[15px] font-medium text-[#6b6058]">
@@ -3392,11 +3447,45 @@ export function WriteSurface() {
     session.planWork,
     chapter.id,
   );
+  /** 这一章的名字正被改着。换章之后残留的那份不算（见 `titleEdit` 头上）。 */
+  const titleEditing = titleEdit !== null && titleEdit.chapterId === chapter.id;
+  /** 框里印的字：动过就是作者敲的那串，没动过就是当前章名。 */
+  const titleDraft = titleEdit?.draft ?? chapterName;
+
+  /**
+   * 落定改名。
+   *
+   * **写回去的是「作者原来那截号 + 新名字」，不是光秃秃一个名字。** 抬头上那颗按钮
+   * 印的只有名字（号 2026-09-09 拆去了上面一行），所以框里也只有名字；可章号在这个
+   * 系统里不是一个字段，是**作者写在 `chapter.title` 前面的一截约定**
+   * （`model.ts` 的 `spanLabel` 头上把这件事讲全了）。只把名字写回去，「第三章 」
+   * 当场没了，`chapterHeading` 于是从「作者写的号」退回「它在书里排第几」——改一次
+   * 名把作者自己编的号顺手删掉，而屏幕上什么都没提示。所以原样保留那一截，连它后面
+   * 那个空格一起：号这件事作者说了算，改名不是改号。
+   *
+   * 名字 `trim` 完是空的就**什么都不做**（前端先挡一次，后端 `update_chapter` 里有
+   * 同一道）。挡的是**名字**不是拼完的标题：拼完还剩「第三章 」，那是一条过得了空标
+   * 题检查、屏幕上却没有名字的记录。
+   *
+   * 一个字没改也不发：点开标题又点去别处（`onBlur`）是很平常的一下，不该换来一次
+   * 写入。
+   */
+  const confirmChapterTitle = () => {
+    if (titleEdit === null) return;
+    const name = (titleEdit.draft ?? chapterName).trim();
+    setTitleEdit(null);
+    if (name === "") return;
+    const numbering = /^第.+?章\s*/.exec(chapter.title)?.[0] ?? "";
+    const next = `${numbering}${name}`;
+    if (next === chapter.title) return;
+    session.renameChapter(chapter.id, next);
+  };
 
   return (
     <div className="relative flex min-h-0 flex-1">
       <StructureTree
         dimmed={beatModeActive}
+        onChapterCreate={openTitleEditor}
         onBeatModeClear={() => setInitialBeatId(null)}
         onBeatTitleConfirm={() => {
           session.setBeatId(null);
@@ -3458,14 +3547,57 @@ export function WriteSurface() {
                   时印一句占位的话：一块 31px 高的空白看不出是「还没起名」还是「这里
                   坏了」。侧栏那一行（`:547`）有一模一样的情形，这一趟没动它。
 
-                  **这一趟标题还点不动。** 就地改名等后端那条改名路由，所以这里不给
-                  悬停下划线、不换光标——点不动的暗示比没有暗示更糟。
+                  ~~**这一趟标题还点不动。** 就地改名等后端那条改名路由，所以这里不给
+                  悬停下划线、不换光标——点不动的暗示比没有暗示更糟。~~
+                  后端那条路由（`PATCH /chapters/{id}`）到了，这一趟接上：名字变成一颗
+                  按钮，点下去就地换成输入框（作者原话「并且标题部分可以点击修改」）。
+                  于是下划线和光标反过来要给——现在点得动了，没有暗示才是骗人。
+
+                  **框和按钮共用一份排版**（`font-serif text-[31px] …`）：两者是同一
+                  行字的两个态，字号或字体在一边改了另一边没跟上，点一下标题满页的字
+                  会跳一下。
+
+                  h1 两个态里都在：读屏器那边这一章的标题不该因为作者正在改它就消失，
+                  测试里「抬头」这一块也是从 h1 往上找的。
                 */}
-                <h1 className="font-serif text-[31px] font-semibold tracking-tight text-[#2b3432]">
-                  {chapterName === "" ? (
-                    <span className="text-[#c3b8ab]">未命名</span>
+                <h1 className="min-w-0 font-serif text-[31px] font-semibold tracking-tight text-[#2b3432]">
+                  {titleEditing ? (
+                    <input
+                      ref={titleFieldRef}
+                      aria-label="章标题"
+                      value={titleDraft}
+                      onChange={(event) =>
+                        setTitleEdit({
+                          chapterId: chapter.id,
+                          draft: event.target.value,
+                        })
+                      }
+                      // 点开标题又点去别处也是一次落定：不接这一下，输入框会一直挂在
+                      // 抬头上，作者回正文接着写，改的那个名字一辈子发不出去。
+                      onBlur={confirmChapterTitle}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          confirmChapterTitle();
+                        }
+                        if (event.key === "Escape") setTitleEdit(null);
+                      }}
+                      className="w-full border-0 bg-transparent p-0 font-serif text-[31px] font-semibold tracking-tight text-[#2b3432] outline-none"
+                    />
                   ) : (
-                    chapterName
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setTitleEdit({ chapterId: chapter.id, draft: null })
+                      }
+                      className="max-w-full truncate text-left underline-offset-4 hover:underline"
+                    >
+                      {chapterName === "" ? (
+                        <span className="text-[#c3b8ab]">未命名</span>
+                      ) : (
+                        chapterName
+                      )}
+                    </button>
                   )}
                 </h1>
                 {/*

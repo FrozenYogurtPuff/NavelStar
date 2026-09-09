@@ -30,6 +30,7 @@ import {
   fetchChapterDeleteImpact,
   fetchStoryLineDeleteImpact,
   patchBeat as patchBeatWrite,
+  patchChapter as patchChapterWrite,
   createStoryLine as sendCreateStoryLine,
   patchCardExistence,
   patchConcept,
@@ -364,6 +365,12 @@ export type Session = {
     ask: (impact: ChapterDeleteImpact | null) => boolean,
   ) => Promise<void>;
   createChapter: (title: string) => string;
+  /**
+   * 改一章的名字。空标题（`trim` 之后什么都不剩）**在这里就挡掉**：一个请求都不发，
+   * 名字也不动。后端 `update_chapter` 里有同一道，两道都要——服务端那道是底线，这
+   * 一道是不让作者眼睁睁看着抬头先变成空白、再被一次失败弹回来。
+   */
+  renameChapter: (chapterId: string, title: string) => void;
   /**
    * 删一章。四步，顺序不许换：先把等在防抖里的正文 / 章纲发出去，再 `await` 一次
    * 预检拿那四个数，拿到才问作者，作者点头才发 `DELETE`。
@@ -2340,6 +2347,43 @@ function SessionState({
   };
 
   /**
+   * 给一章改名。
+   *
+   * 空标题（`trim` 之后什么都不剩）**在这里就挡掉**：一个请求都不发，名字也不动。
+   * 后端 `update_chapter` 里有同一道（`title.strip() == ""` 抛 `PackageError`），
+   * 两道都要——服务端那道是底线，这一道是不让作者眼睁睁看着抬头先变成空白、再被
+   * 一次失败弹回来。
+   *
+   * **不碰 `version`。** 那个数是服务端每次存**正文**时推的（`types.ts`），改名走
+   * 的是 `PATCH /chapters/{id}`，后端那一条只推包一级的 `revision`、一个字都没写
+   * 到 `chapter.version`（`manuscript.py` 的 `update_chapter`）。本地跟着推一格，
+   * 下一次存正文就会拿着一个服务端没见过的号去撞乐观锁。
+   */
+  const renameChapter = (targetChapterId: string, rawTitle: string): void => {
+    const title = rawTitle.trim();
+    if (title === "") return;
+    const current = chaptersRef.current;
+    if (!current.some((chapter) => chapter.id === targetChapterId)) return;
+    setChapters(
+      current.map((chapter) =>
+        chapter.id === targetChapterId ? { ...chapter, title } : chapter,
+      ),
+    );
+    // 改名是打字，所以走合并器：一个字一次 `PATCH` 是三十次写入，不是一次（同
+    // `renameBeat`）。
+    chapterSlot.patch<{ title: string }>({
+      key: targetChapterId,
+      merge: () => ({ title }),
+      send: (merged) => patchChapterWrite(targetChapterId, merged),
+      confirm: (held, merged) =>
+        held.map((chapter) =>
+          chapter.id === targetChapterId ? { ...chapter, ...merged } : chapter,
+        ),
+      describe: { scope: "卷章", subject: title, action: "update" },
+    });
+  };
+
+  /**
    * 删一章，连它的正文、节拍与对应正文一起。
    *
    * **四步的顺序是这一段的全部要点：**
@@ -3679,6 +3723,7 @@ function SessionState({
       createStoryLine,
       deleteStoryLine,
       createChapter,
+      renameChapter,
       deleteChapter,
       insertPlanNode,
       ensureChildAndDrill,

@@ -18,6 +18,7 @@ import {
   listChangeSets,
   patchBeat,
   patchCardExistence,
+  patchChapter,
   patchConcept,
   patchPlanNode,
   patchRelation,
@@ -292,6 +293,28 @@ describe("卡片写入 · 失败是怎么命名的", () => {
       ok: false,
       failure: { kind: "invalid_response" },
     });
+  });
+});
+
+describe("章 · 改名发出去的是哪一个请求", () => {
+  /**
+   * 改一章的名字。作者 2026-09-09 实测的后半句：「并且标题部分可以点击修改。」
+   *
+   * 路由是**章自己那一条**（`PATCH /chapters/{id}`），和删一章同一个地址、同一个
+   * 层级——`ChapterPatch` 今天只有 `title` 一个字段，body 断言的是完整键集合：后端
+   * 写入模型是 `extra="forbid"`，多带一个键是 422 而不是被忽略。
+   */
+  it("patches a chapter at its own route, carrying nothing but the title", async () => {
+    const spy = capture(200, { revision: 31 });
+    const result = await patchChapter("c3", { title: "青绫纸" });
+
+    expect(sent(spy)).toEqual({
+      url: "/api/chapters/c3",
+      method: "PATCH",
+      body: { title: "青绫纸" },
+      contentType: "application/json",
+    });
+    expect(result).toEqual({ ok: true, revision: 31 });
   });
 });
 

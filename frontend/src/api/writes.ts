@@ -1,4 +1,11 @@
-import type { Beat, Material, PlanNode, TextRef, TimeNode } from "../types";
+import type {
+  Beat,
+  Chapter,
+  Material,
+  PlanNode,
+  TextRef,
+  TimeNode,
+} from "../types";
 import {
   API_BASE,
   PACKAGE_GENERATION_HEADER,
@@ -1059,6 +1066,31 @@ export type ChapterCreateBody = Body<"post_chapter_chapters_post">;
  */
 export function createChapter(body: ChapterCreateBody): Promise<WriteResult> {
   return send("/chapters", "POST", body);
+}
+
+export type ChapterPatchBody = Patch<
+  "patch_chapter_chapters__chapter_id__patch",
+  Chapter
+>;
+
+/**
+ * 改一章的属性。今天后端 `ChapterPatch` 里只有 `title` 一个字段，所以这条路今天
+ * 就是「改名」——键集合由 `contract.ts` 的 `_ChapterPatchKeys` 钉着，后端哪天加一
+ * 格，红的是那一行，不是某个调用点。
+ *
+ * 地址是**章自己那一条**，和 `DELETE /chapters/{id}` 同一个：契约只嵌一层，且只在
+ * 父级用来标识子集合时才嵌（同 `patchBeat` 头上那句）。
+ *
+ * `Chapter.title` 在领域模型里不可为空（`types.ts`），于是 `Patch<>` 把线上那个
+ * `string | null` 收成 `string`：**`patchChapter(id, { title: null })` 编译不过**。
+ * 后端 `update_chapter` 对空标题回的是 `PackageError`，那是底线；把它挡在类型上，
+ * 才不必靠读回包才知道写错了。
+ */
+export function patchChapter(
+  chapterId: string,
+  body: ChapterPatchBody,
+): Promise<WriteResult> {
+  return send(`/chapters/${id(chapterId)}`, "PATCH", body);
 }
 
 export type ChapterDeleteImpact = components["schemas"]["ChapterDeleteImpact"];

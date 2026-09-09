@@ -13,6 +13,7 @@ import type {
   BeatCreateBody,
   BeatPatchBody,
   ChapterCreateBody,
+  ChapterPatchBody,
   ChapterTextBody,
   MaterialCreateBody,
   MaterialPatch,
@@ -268,6 +269,12 @@ type _MaterialPatchKeys = Assert<
 type _BeatPatchKeys = Assert<
   Same<keyof BeatPatchBody, "title" | "range" | "color" | "tailFollowing">
 >;
+/**
+ * 章的补丁今天只有名字一格。**这一行就是「今天只能改名」这句话本身**：后端哪天往
+ * `ChapterPatch` 里加一格（比方说把 `timePointId` 也放进来），红的是这里，而不是某
+ * 个调用点在半年后发现自己少发了一个字段。
+ */
+type _ChapterPatchKeys = Assert<Same<keyof ChapterPatchBody, "title">>;
 type _PlanNodePatchKeys = Assert<
   Same<keyof PlanNodePatchBody, "title" | "body" | "timePointId">
 >;
@@ -285,6 +292,7 @@ type _TimeNodePatchKeys = Assert<
  */
 type _MaterialPatchIsAllOptional = Assert<Empty<RequiredKeys<MaterialPatch>>>;
 type _BeatPatchIsAllOptional = Assert<Empty<RequiredKeys<BeatPatchBody>>>;
+type _ChapterPatchIsAllOptional = Assert<Empty<RequiredKeys<ChapterPatchBody>>>;
 type _PlanNodePatchIsAllOptional = Assert<Empty<RequiredKeys<PlanNodePatchBody>>>;
 type _TextRefPatchIsAllOptional = Assert<Empty<RequiredKeys<TextRefPatchBody>>>;
 type _TimeNodePatchIsAllOptional = Assert<Empty<RequiredKeys<TimeNodePatchBody>>>;
@@ -302,6 +310,16 @@ type _MaterialPatchTakesMaterialValues = Assert<
 >;
 type _BeatPatchTakesBeatValues = Assert<
   Pick<Beat, keyof BeatPatchBody & keyof Beat> extends Required<BeatPatchBody>
+    ? true
+    : false
+>;
+/**
+ * 顺带钉住**标题不可为空**这件事：`Chapter.title` 是 `string`，所以
+ * `Required<ChapterPatchBody>` 里的 `title` 也必须是 `string`。线上那个
+ * `string | null` 要是漏了进来，`Pick<Chapter, "title">` 就装不进去，这一行红。
+ */
+type _ChapterPatchTakesChapterValues = Assert<
+  Pick<Chapter, keyof ChapterPatchBody & keyof Chapter> extends Required<ChapterPatchBody>
     ? true
     : false
 >;

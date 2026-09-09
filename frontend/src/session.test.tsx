@@ -833,3 +833,79 @@ describe("SessionProvider · 纲目的写入", () => {
     expect(puts[0].body).toEqual({ text: "第二版" });
   });
 });
+
+// ---------------------------------------------------------------------------
+// 改一章的名字
+// ---------------------------------------------------------------------------
+
+/**
+ * 作者 2026-09-09 实测：「并且标题部分可以点击修改。」
+ *
+ * 界面那一半（点 h1 变成输入框、Enter 落定、Esc 收回）在 `VariantAWrite.test.tsx`；
+ * 这一节问的是交出去的那一半：**发到哪条路由、带什么、本地跟着改了什么没改什么**。
+ *
+ * 三件事各自对应下面一条：
+ *
+ *  1. 路由是章自己那一条，body 里只有 `title`；改完侧栏和抬头读的那份 `planWork`
+ *     当场就是新名字（两处读的都是它，见 `chapterHeading`）。
+ *  2. **不许推 `chapter.version`。** 理由和章纲那一条一模一样：后端 `update_chapter`
+ *     只 `UPDATE chapter SET title = ?` 加一次 `_bump_revision`，从不碰 `version`
+ *     那一列（对照 `save_chapter_text` 的 `SET text = ?, version = version + 1`）。
+ *     本地自己推一格，包里和屏幕上从此各说各话，而且没有一处会报错——下一次正文
+ *     写入拿着一个凭空多出来的版本号出门。
+ *  3. 空标题**前端先挡一次**：一个请求都不发，名字也不动。后端 `update_chapter`
+ *     里有同一道（`title.strip() == ""` → `PackageError`），两道都要——服务端那道
+ *     是底线，前端这道是不让作者眼睁睁看着标题变成空白再被弹回来。
+ */
+describe("SessionProvider · 改一章的名字", () => {
+  const chapterOf = (session: () => Session, id: string) => {
+    const found = session().planWork.chapters.find((item) => item.id === id);
+    if (found === undefined) throw new Error(`包里没有 ${id} 这一章`);
+    return found;
+  };
+  const patches = (spy: ReturnType<typeof recorder>) =>
+    traffic(spy).filter((call) => call.method === "PATCH");
+
+  it("patches the chapter at its own route and does not bump its version", async () => {
+    const spy = recorder();
+    const session = liveHeld(work);
+    const before = chapterOf(session, "c1").version;
+
+    act(() => session().renameChapter("c1", "入司那一天"));
+
+    // 屏幕上当场就是新名字——侧栏那一行和正文抬头读的是同一份 `planWork`。
+    expect(chapterOf(session, "c1").title).toBe("入司那一天");
+    await waitFor(() => expect(patches(spy)).toHaveLength(1));
+    expect(patches(spy)[0].url).toBe("/api/chapters/c1");
+    expect(patches(spy)[0].body).toEqual({ title: "入司那一天" });
+    // 名字是名字，版本是正文的版本。
+    expect(chapterOf(session, "c1").version).toBe(before);
+  });
+
+  it("空标题一个请求都不发，名字也不动", async () => {
+    const spy = recorder();
+    const session = liveHeld(work);
+    const before = chapterOf(session, "c1").title;
+
+    // 全是空白和整个空串是同一件事：`trim` 之后什么都不剩。
+    act(() => session().renameChapter("c1", "   "));
+    act(() => session().renameChapter("c1", ""));
+    await settleWrites();
+    await waitFor(() => expect(patches(spy)).toEqual([]));
+
+    expect(chapterOf(session, "c1").title).toBe(before);
+  });
+
+  it("改名走合并器：一串按键是一次 PATCH，最后那个名字赢", async () => {
+    // 同 `renameBeat`（`manuscript.test.tsx`）：一个字一次 PATCH 是三十次写入。
+    const spy = recorder();
+    const session = liveHeld(work);
+
+    for (const title of ["入", "入司", "入司那一天"]) {
+      act(() => session().renameChapter("c1", title));
+    }
+
+    await waitFor(() => expect(patches(spy)).toHaveLength(1));
+    expect(patches(spy)[0].body).toEqual({ title: "入司那一天" });
+  });
+});

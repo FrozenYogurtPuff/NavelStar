@@ -516,6 +516,157 @@ describe("正文抬头 · 卷、第X章、章名各占一行", () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// 正文抬头 · 标题点一下就地改名
+// ---------------------------------------------------------------------------
+
+/**
+ * 作者 2026-09-09 实测的后半句：「并且标题部分可以点击修改。」上一趟这里还写着
+ * 「标题还点不动」——后端那条改名路由（`PATCH /chapters/{id}`）到了，这一趟接上。
+ *
+ * 交出去的那一半（发到哪条路由、空标题挡在哪儿、版本号动没动）在 `session.test.tsx`
+ * 的「改一章的名字」那一节；这里问的是**作者手上的那一半**：
+ *
+ *  1. 点一下标题就地变成一个输入框，里面是当前章名——**只有名字**，不带「第X章」。
+ *     号那一行是另一行，作者改的是名字，不是号。
+ *  2. Enter 落定：抬头、侧栏都是新名字（两处读的是同一个 `chapterHeading`），而且
+ *     真发了一次 `PATCH`——发出去的标题里**作者原来写的那截号还在**。
+ *  3. Esc 收回：屏幕上一个字没变，一个请求都没发。
+ *  4. 空标题**前端先挡一次**，名字退回原来那个。后端 `update_chapter` 里有同一道，
+ *     两道都要。
+ *  5. 右上角那颗 `+` 建完一章，正文这边的标题**当场是编辑态、而且拿到了焦点**——
+ *     作者原话的最后一句：「此时正文章节部分标题区域focus，可以更改标题。」
+ */
+describe("正文抬头 · 标题点一下就地改名", () => {
+  /** 抬头那一块。三行都在里面，侧栏在外面。 */
+  function manuscriptHeader() {
+    const h1 = screen.getByRole("heading", { level: 1 });
+    const header = h1.closest("header");
+    if (header === null) throw new Error("h1 不在抬头里");
+    return { h1, header };
+  }
+
+  /** 抬头上那个可点的标题。名字就是它印着的字，所以不另给 `aria-label`。 */
+  function titleButton(name: string) {
+    const { header } = manuscriptHeader();
+    return within(header).getByRole("button", { name });
+  }
+
+  const titleField = () => screen.getByRole("textbox", { name: "章标题" });
+
+  /**
+   * 改名那一发。`/chapters` 底下 `PATCH` 只有这一条路由（正文走 `/text`、章纲走
+   * `/outline`、节拍走 `/beats`），所以按「章自己那条地址 + PATCH」取就够了。
+   */
+  function chapterPatches() {
+    return vi
+      .mocked(globalThis.fetch)
+      .mock.calls.map(([input, init]) => ({
+        url: String(input),
+        method: (init?.method ?? "GET").toUpperCase(),
+        body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+      }))
+      .filter(
+        (sent) =>
+          sent.method === "PATCH" && /\/api\/chapters\/[^/?]+$/.test(sent.url),
+      );
+  }
+
+  it("点一下标题，就地变成一个输入框，里面是章名而不是整条标题", () => {
+    openWrite();
+
+    fireEvent.click(titleButton("青绫纸"));
+
+    // 「第三章 青绫纸」里作者要改的是「青绫纸」。号在上面那一行，不在这个框里。
+    expect(titleField()).toHaveValue("青绫纸");
+    // 号那一行照旧在，改名不是把抬头拆掉。
+    const { header } = manuscriptHeader();
+    expect(within(header).getByText("第3章")).toBeInTheDocument();
+  });
+
+  /**
+   * **发出去的是「第三章 青绫纸的下半夜」，不是光秃秃一个「青绫纸的下半夜」。**
+   *
+   * 章号在这个系统里不是一个字段，是作者写在 `chapter.title` 前面的一截约定
+   * （`model.ts` 的 `spanLabel` 头上讲全了）；框里只有名字，是因为号 2026-09-09 拆
+   * 去了上面一行。只把框里的字写回去，「第三章 」当场没了，`chapterHeading` 于是从
+   * 「作者写的号」退回「它在书里排第几」——改一次名把作者自己编的号顺手删掉，屏幕
+   * 上一句话都没有。这一条就是那道闸：写回去的标题前面那一截必须原样还在。
+   */
+  it("回车落定：抬头和侧栏一起变，而且真发了一次 PATCH", async () => {
+    openWrite();
+
+    fireEvent.click(titleButton("青绫纸"));
+    fireEvent.change(titleField(), { target: { value: "青绫纸的下半夜" } });
+    fireEvent.keyDown(titleField(), { key: "Enter" });
+
+    // 输入框收了，抬头印的是新名字。
+    expect(screen.queryByRole("textbox", { name: "章标题" })).toBeNull();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+      "青绫纸的下半夜",
+    );
+    // 号那一行也还在，而且还是作者写的那个三。
+    expect(
+      within(manuscriptHeader().header).getByText("第3章"),
+    ).toBeInTheDocument();
+    // 侧栏那一行读的是同一个 `chapterHeading`，所以它也得跟着变。
+    const structure = screen.getAllByRole("complementary")[0];
+    expect(within(structure).getByText("青绫纸的下半夜")).toBeInTheDocument();
+
+    await waitFor(() => expect(chapterPatches()).toHaveLength(1));
+    expect(chapterPatches()[0].url).toBe("/api/chapters/c3");
+    expect(chapterPatches()[0].body).toEqual({ title: "第三章 青绫纸的下半夜" });
+  });
+
+  it("Esc 收回：屏幕上一个字没变，一个请求也没发", async () => {
+    openWrite();
+
+    fireEvent.click(titleButton("青绫纸"));
+    fireEvent.change(titleField(), { target: { value: "改到一半" } });
+    fireEvent.keyDown(titleField(), { key: "Escape" });
+
+    expect(screen.queryByRole("textbox", { name: "章标题" })).toBeNull();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("青绫纸");
+    await settleWrites();
+    expect(chapterPatches()).toEqual([]);
+  });
+
+  /**
+   * **前端先挡一次。** 后端 `update_chapter` 里有同一道（空标题是 `PackageError`），
+   * 可让请求飞一趟再被弹回来，作者眼前先看到的是一个没有名字的抬头。
+   */
+  it("清空标题按回车：名字退回原来那个，一个 PATCH 都不发", async () => {
+    openWrite();
+
+    fireEvent.click(titleButton("青绫纸"));
+    fireEvent.change(titleField(), { target: { value: "   " } });
+    fireEvent.keyDown(titleField(), { key: "Enter" });
+
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("青绫纸");
+    await settleWrites();
+    expect(chapterPatches()).toEqual([]);
+  });
+
+  /**
+   * 作者原话的最后一句：「在点击右上角 + 按钮后，左侧栏自动滚动到最后，此时已经
+   * 添加了新的章节槽位。此时正文章节部分标题区域focus，可以更改标题。」
+   *
+   * 前半句（侧栏滚到最后）由「新建章挪到右上角那颗 +」那一族钉；这一条钉后半句：
+   * **不用再点一下标题**，建完手就在标题上，直接打字就是新名字。
+   */
+  it("右上角那颗 + 建完一章，正文标题当场是编辑态而且拿到了焦点", async () => {
+    openWrite();
+    const structure = screen.getAllByRole("complementary")[0];
+
+    fireEvent.click(within(structure).getByRole("button", { name: /新建章/ }));
+    await settleWrites();
+
+    const field = titleField();
+    expect(field).toHaveValue("新的一章");
+    expect(document.activeElement).toBe(field);
+  });
+});
+
 describe("current story time badge", () => {
   it("names the time for the chapter the author is in", () => {
     openWrite();
