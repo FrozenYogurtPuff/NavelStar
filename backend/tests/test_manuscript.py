@@ -36,6 +36,39 @@ def _beats(package: Path, chapter_id: str) -> list[dict]:
     return _chapter(package, chapter_id)["beats"]
 
 
+def test_patch_chapter_title_persists_bumps_revision_without_version_change(seeded: Path) -> None:
+    client = _client(seeded)
+    before = _chapter(seeded, "c1")
+    response = client.patch("/chapters/c1", json={"title": "  新章名  "})
+    assert response.status_code == 200
+    assert response.json() == {"revision": 1}
+    after = _chapter(seeded, "c1")
+    assert after["title"] == "  新章名  "
+    assert after["version"] == before["version"]
+    assert response.json()["revision"] > 0
+
+
+def test_patch_chapter_title_rejects_missing_chapter(seeded: Path) -> None:
+    response = _client(seeded).patch("/chapters/missing", json={"title": "新名"})
+    assert response.status_code == 404
+
+
+def test_patch_chapter_title_rejects_blank_without_mutating(seeded: Path) -> None:
+    client = _client(seeded)
+    before = _chapter(seeded, "c1")
+    for title in ("", "   \n\t"):
+        response = client.patch("/chapters/c1", json={"title": title})
+        assert response.status_code == 422
+        assert _chapter(seeded, "c1")["title"] == before["title"]
+
+
+def test_patch_chapter_title_does_not_increment_version(seeded: Path) -> None:
+    client = _client(seeded)
+    before = _chapter(seeded, "c1")
+    assert client.patch("/chapters/c1", json={"title": "新名"}).status_code == 200
+    assert _chapter(seeded, "c1")["version"] == before["version"]
+
+
 def test_outline_writes_persist_without_changing_chapter_version(seeded: Path) -> None:
     client = _client(seeded)
     before = _chapter(seeded, "c1")

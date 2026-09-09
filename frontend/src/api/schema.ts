@@ -833,7 +833,8 @@ export interface paths {
         delete: operations["remove_chapter_chapters__chapter_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Patch Chapter */
+        patch: operations["patch_chapter_chapters__chapter_id__patch"];
         trace?: never;
     };
     "/chapters/{chapter_id}/text": {
@@ -1608,6 +1609,11 @@ export interface components {
             length: number | null;
             /** Readable */
             readable: boolean;
+        };
+        /** ChapterPatch */
+        ChapterPatch: {
+            /** Title */
+            title?: string | null;
         };
         /** Cleared */
         Cleared: {
@@ -4294,6 +4300,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChapterCascadeDeletionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_chapter_chapters__chapter_id__patch: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                chapter_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChapterPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionResponse"];
                 };
             };
             /** @description Validation Error */

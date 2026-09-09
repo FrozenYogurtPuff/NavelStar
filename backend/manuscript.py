@@ -320,6 +320,25 @@ def update_beat_ranges(
         return {"revision": revision}
 
 
+def update_chapter(package_path: str, chapter_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+    with open_package(package_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            _chapter(conn, chapter_id)
+            if "title" not in changes:
+                raise PackageError("no chapter fields to update")
+            title = changes["title"]
+            if title is None or title.strip() == "":
+                raise PackageError("chapter title must not be blank")
+            conn.execute("UPDATE chapter SET title = ? WHERE id = ?", (title, chapter_id))
+            revision = _bump_revision(conn)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        return {"revision": revision}
+
+
 def update_beat(package_path: str, beat_id: str, changes: dict[str, Any]) -> dict[str, Any]:
     with open_package(package_path) as conn:
         conn.execute("BEGIN IMMEDIATE")

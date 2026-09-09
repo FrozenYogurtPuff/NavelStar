@@ -58,7 +58,13 @@ from .history import (
     restore_impact,
     restore_version,
 )
-from .manuscript import DuplicateIdError, chapter_delete_impact, create_chapter, delete_chapter
+from .manuscript import (
+    DuplicateIdError,
+    chapter_delete_impact,
+    create_chapter,
+    delete_chapter,
+    update_chapter,
+)
 from .manuscript_export import export_manuscript_text
 from .materials import (
     MaterialConstraintError,
@@ -169,6 +175,10 @@ class ChapterCreate(StrictRequest):
     volumeId: str | None = None
     position: int = Field(ge=0)
     title: str
+
+
+class ChapterPatch(StrictRequest):
+    title: str | None = None
 
 
 class BeatBody(StrictRequest):
@@ -995,6 +1005,12 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     @app.delete("/chapters/{chapter_id}", response_model=None, responses={200: {"model": ChapterCascadeDeletionResponse}})
     def remove_chapter(chapter_id: str, package: str | None = None) -> dict[str, Any]:
         return delete_chapter(selected_package(package), chapter_id)
+
+    @app.patch("/chapters/{chapter_id}", response_model=None, responses={200: {"model": RevisionResponse}})
+    def patch_chapter(chapter_id: str, body: ChapterPatch, package: str | None = None) -> dict[str, Any]:
+        return update_chapter(
+            str(selected_package(package)), chapter_id, body.model_dump(exclude_unset=True)
+        )
 
     @app.put("/chapters/{chapter_id}/text", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_chapter_text(
