@@ -229,6 +229,83 @@ def list_versions(package: str | Path) -> list[dict[str, str]]:
         conn.close()
 
 
+def _chapter_history_snapshot(
+    snapshot: Path, chapter_id: str, *, include_text: bool
+) -> dict[str, Any]:
+    """Read one chapter from an existing snapshot without ever creating a database."""
+    # The file check and read-only URI are intentional mutual fallbacks: deleting either one
+    # leaves responses unchanged, while deleting both lets sqlite3 create a fake snapshot.
+    # test_chapter_history_missing_snapshot_never_recreates_file guards the disk boundary.
+    if not snapshot.is_file():
+        raise NotFoundError("history snapshot is missing")
+    conn: sqlite3.Connection | None = None
+    try:
+        uri = snapshot.as_uri() + "?mode=ro"
+        conn = sqlite3.connect(uri, uri=True)
+        row = conn.execute(
+            "SELECT title, text FROM chapter WHERE id = ?", (chapter_id,)
+        ).fetchone()
+    except (sqlite3.DatabaseError, OSError) as exc:
+        raise NotFoundError("history snapshot is unreadable") from exc
+    finally:
+        if conn is not None:
+            conn.close()
+    if row is None:
+        result = {
+            "presence": "absent",
+            "title": None,
+            "length": None,
+            "readable": True,
+        }
+        if include_text:
+            result["text"] = None
+        return result
+    text = str(row[1])
+    result = {
+        "presence": "present",
+        "title": str(row[0]),
+        "length": len(text),
+        "readable": True,
+    }
+    if include_text:
+        result["text"] = text
+    return result
+
+
+def _chapter_history_metadata(
+    package: str | Path, chapter_id: str, *, include_text: bool
+) -> list[dict[str, Any]]:
+    rows = list_versions(package)
+    history = package_db_path(package).parent / HISTORY_DIRNAME
+    result: list[dict[str, Any]] = []
+    for version in rows:
+        entry = {"versionId": version["id"], "createdAt": version["createdAt"],
+                 "label": version["label"], "source": version["source"]}
+        snapshot = history / f"{version['id']}.sqlite3"
+        try:
+            entry.update(_chapter_history_snapshot(snapshot, chapter_id, include_text=include_text))
+        except NotFoundError:
+            entry.update({"presence": "absent", "title": None, "length": None,
+                          "readable": False})
+        result.append(entry)
+    return result
+
+
+def list_chapter_history(package: str | Path, chapter_id: str) -> list[dict[str, Any]]:
+    return _chapter_history_metadata(package, chapter_id, include_text=False)
+
+
+def get_chapter_history(package: str | Path, chapter_id: str, version_id: str) -> dict[str, Any]:
+    version = next((item for item in list_versions(package) if item["id"] == version_id), None)
+    if version is None:
+        raise NotFoundError(f"history version does not exist: {version_id}")
+    history = package_db_path(package).parent / HISTORY_DIRNAME
+    entry = {"versionId": version["id"], "createdAt": version["createdAt"],
+             "label": version["label"], "source": version["source"]}
+    entry.update(_chapter_history_snapshot(history / f"{version_id}.sqlite3", chapter_id, include_text=True))
+    return entry
+
+
 def restore_impact(package: str | Path, version_id: str) -> dict[str, Any]:
     """Inspect the actual snapshot for the restore confirmation dialog."""
     # The preview is intentionally not a reservation: external file changes

@@ -52,6 +52,8 @@ from .history import (
     before_restore,
     create_version,
     ensure_session_snapshot,
+    get_chapter_history,
+    list_chapter_history,
     list_versions,
     restore_impact,
     restore_version,
@@ -337,6 +339,21 @@ class HistoryRestoreImpact(ResponseModel):
     package_title: str
     created_at: str
     integrity_ok: bool
+
+
+class ChapterHistoryEntry(ResponseModel):
+    version_id: str
+    created_at: str
+    label: str
+    source: HistorySource
+    presence: Literal["present", "absent"]
+    title: str | None
+    length: int | None
+    readable: bool
+
+
+class ChapterHistoryDetail(ChapterHistoryEntry):
+    text: str | None
 
 
 class HistoryRestoreResponse(ResponseModel):
@@ -813,6 +830,24 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     )
     def get_history_restore_impact(version_id: str, package: str | None = None) -> dict[str, Any]:
         return restore_impact(str(selected_package(package)), version_id)
+
+    @app.get(
+        "/chapters/{chapter_id}/history",
+        response_model=None,
+        responses={200: {"model": list[ChapterHistoryEntry]}},
+    )
+    def get_chapter_history_route(chapter_id: str, package: str | None = None) -> list[dict[str, Any]]:
+        return list_chapter_history(str(selected_package(package)), chapter_id)
+
+    @app.get(
+        "/chapters/{chapter_id}/history/{version_id}",
+        response_model=None,
+        responses={200: {"model": ChapterHistoryDetail}},
+    )
+    def get_chapter_history_detail_route(
+        chapter_id: str, version_id: str, package: str | None = None
+    ) -> dict[str, Any]:
+        return get_chapter_history(str(selected_package(package)), chapter_id, version_id)
 
     @app.post("/history", response_model=None, responses={200: {"model": HistoryVersion}})
     def post_history(body: HistoryCreate, package: str | None = None) -> dict[str, Any]:

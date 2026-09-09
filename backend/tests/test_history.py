@@ -19,6 +19,7 @@ from backend.history import (
     InvalidSnapshotError,
     create_version,
     ensure_session_snapshot,
+    list_chapter_history,
     list_versions,
     restore_impact,
     restore_version,
@@ -329,6 +330,136 @@ def test_manual_never_cleaned_and_automatic_retention(tmp_path: Path) -> None:
     assert day8b["id"] in {row["id"] for row in rows}
     assert recent_a["id"] in {row["id"] for row in rows}
     assert recent_b["id"] in {row["id"] for row in rows}
+
+
+def test_chapter_history_lists_indexed_versions_and_reads_presence_and_text(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    with connect(path) as conn:
+        conn.execute("UPDATE chapter SET title='第一章', text='正文 A' WHERE id='c'")
+        conn.commit()
+    present = create_version(path, label="有正文")
+    with connect(path) as conn:
+        conn.execute("UPDATE chapter SET text='' WHERE id='c'")
+        conn.commit()
+    empty = create_version(path, label="空正文")
+    with connect(path) as conn:
+        conn.execute("DELETE FROM chapter WHERE id='c'")
+        conn.commit()
+    absent = create_version(path, label="未建此章")
+
+    client = TestClient(create_app(path))
+    response = client.get("/chapters/c/history")
+    assert response.status_code == 200
+    rows = {row["versionId"]: row for row in response.json()}
+    assert rows[present["id"]] == {
+        "versionId": present["id"], "createdAt": present["createdAt"],
+        "label": "有正文", "source": "manual", "presence": "present",
+        "title": "第一章", "length": 4, "readable": True,
+    }
+    assert rows[empty["id"]]["presence"] == "present"
+    assert rows[empty["id"]]["title"] == "第一章"
+    assert rows[empty["id"]]["length"] == 0
+    assert rows[absent["id"]]["presence"] == "absent"
+    assert rows[absent["id"]]["title"] is None
+    assert rows[absent["id"]]["length"] is None
+    assert rows[absent["id"]]["readable"] is True
+
+    detail = client.get(f"/chapters/c/history/{present['id']}")
+    assert detail.status_code == 200
+    assert detail.json()["text"] == "正文 A"
+    assert detail.json()["presence"] == "present"
+    empty_detail = client.get(f"/chapters/c/history/{empty['id']}").json()
+    assert empty_detail["presence"] == "present"
+    assert empty_detail["text"] == ""
+    assert client.get(f"/chapters/c/history/{absent['id']}").json()["text"] is None
+
+
+def test_chapter_history_uses_index_not_orphan_snapshot_files(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    version = create_version(path, label="索引版本")
+    orphan = path / "history" / "orphan.sqlite3"
+    orphan.write_bytes((path / "history" / f"{version['id']}.sqlite3").read_bytes())
+    rows = list_chapter_history(path, "c")
+    assert [row["versionId"] for row in rows] == [version["id"]]
+
+
+def test_chapter_history_missing_snapshot_never_recreates_file(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    with connect(path) as conn:
+        conn.execute("DELETE FROM chapter WHERE id='c'")
+        conn.commit()
+    absent = create_version(path, label="章不在")
+    missing = create_version(path, label="快照丢失")
+    snapshot = path / "history" / f"{missing['id']}.sqlite3"
+    snapshot.unlink()
+    client = TestClient(create_app(path))
+
+    listed = client.get("/chapters/c/history")
+    assert listed.status_code == 200
+    rows = {row["versionId"]: row for row in listed.json()}
+    assert rows[absent["id"]]["presence"] == "absent"
+    assert rows[absent["id"]]["readable"] is True
+    assert rows[missing["id"]]["presence"] == "absent"
+    assert rows[missing["id"]]["readable"] is False
+    assert not snapshot.exists()
+
+    detail = client.get(f"/chapters/c/history/{missing['id']}")
+    assert detail.status_code == 404
+    assert detail.json()["error"] == "not_found"
+    assert not snapshot.exists()
+
+
+def test_chapter_history_damaged_snapshot_is_unreadable_and_detail_404(
+    tmp_path: Path,
+) -> None:
+    path = package(tmp_path)
+    version = create_version(path, label="损坏")
+    snapshot = path / "history" / f"{version['id']}.sqlite3"
+    snapshot.write_bytes(b"not sqlite")
+    client = TestClient(create_app(path))
+
+    listed = client.get("/chapters/c/history")
+    assert listed.status_code == 200
+    assert listed.json()[0]["readable"] is False
+    detail = client.get(f"/chapters/c/history/{version['id']}")
+    assert detail.status_code == 404
+    assert detail.json()["error"] == "not_found"
+
+
+def test_chapter_history_snapshot_closes_connection(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    version = create_version(path, label="关闭连接")
+    snapshot = path / "history" / f"{version['id']}.sqlite3"
+    history_module = importlib.import_module("backend.history")
+
+    class FakeConnection:
+        closed = False
+
+        def execute(self, _: str, __: tuple[str]) -> object:
+            class Result:
+                @staticmethod
+                def fetchone() -> tuple[str, str]:
+                    return ("章", "正文")
+
+            return Result()
+
+        def close(self) -> None:
+            self.closed = True
+
+    fake = FakeConnection()
+    with patch.object(history_module.sqlite3, "connect", return_value=fake):
+        result = history_module._chapter_history_snapshot(
+            snapshot, "c", include_text=True
+        )
+    assert result["text"] == "正文"
+    assert fake.closed is True
+
+
+def test_chapter_history_detail_rejects_unknown_version(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    response = TestClient(create_app(path)).get("/chapters/c/history/missing")
+    assert response.status_code == 404
+    assert response.json()["error"] == "not_found"
 
 
 def test_history_restore_impact_reads_snapshot_identity(tmp_path: Path) -> None:

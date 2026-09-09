@@ -181,6 +181,12 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
             "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status"}
         ),
         ("get", "/history"):  ("HistoryVersion", {"id", "createdAt", "label", "packageTitle", "source"}),
+        ("get", "/chapters/{chapter_id}/history"): (
+            "ChapterHistoryEntry", {"versionId", "createdAt", "label", "source", "presence", "title", "length", "readable"}
+        ),
+        ("get", "/chapters/{chapter_id}/history/{version_id}"): (
+            "ChapterHistoryDetail", {"versionId", "createdAt", "label", "source", "presence", "title", "length", "readable", "text"}
+        ),
         ("get", "/history/{version_id}/restore-impact"): (
             "HistoryRestoreImpact", {"packageTitle", "createdAt", "integrityOk"}
         ),
@@ -298,7 +304,7 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         if method == "post" and path == "/agent/chat":
             assert response_schema == {}
             continue
-        if method == "get" and path in {"/history", "/change-sets", "/change-sets/{set_id}/items", "/agent/threads"}:
+        if method == "get" and path in {"/history", "/chapters/{chapter_id}/history", "/change-sets", "/change-sets/{set_id}/items", "/agent/threads"}:
             assert response_schema["type"] == "array"
             assert response_schema["items"]["$ref"] == f"#/components/schemas/{model_name}"
         else:

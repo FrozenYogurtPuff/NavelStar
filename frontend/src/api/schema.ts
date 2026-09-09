@@ -424,6 +424,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/chapters/{chapter_id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Chapter History Route */
+        get: operations["get_chapter_history_route_chapters__chapter_id__history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chapters/{chapter_id}/history/{version_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Chapter History Detail Route */
+        get: operations["get_chapter_history_detail_route_chapters__chapter_id__history__version_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/history/{version_id}/restore": {
         parameters: {
             query?: never;
@@ -1522,6 +1556,58 @@ export interface components {
             beats: number;
             /** Threads */
             threads: number;
+        };
+        /** ChapterHistoryDetail */
+        ChapterHistoryDetail: {
+            /** Versionid */
+            versionId: string;
+            /** Createdat */
+            createdAt: string;
+            /** Label */
+            label: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "manual" | "before-apply" | "before-import" | "before-restore" | "session";
+            /**
+             * Presence
+             * @enum {string}
+             */
+            presence: "present" | "absent";
+            /** Title */
+            title: string | null;
+            /** Length */
+            length: number | null;
+            /** Readable */
+            readable: boolean;
+            /** Text */
+            text: string | null;
+        };
+        /** ChapterHistoryEntry */
+        ChapterHistoryEntry: {
+            /** Versionid */
+            versionId: string;
+            /** Createdat */
+            createdAt: string;
+            /** Label */
+            label: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "manual" | "before-apply" | "before-import" | "before-restore" | "session";
+            /**
+             * Presence
+             * @enum {string}
+             */
+            presence: "present" | "absent";
+            /** Title */
+            title: string | null;
+            /** Length */
+            length: number | null;
+            /** Readable */
+            readable: boolean;
         };
         /** Cleared */
         Cleared: {
@@ -3238,6 +3324,73 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HistoryRestoreImpact"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_chapter_history_route_chapters__chapter_id__history_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                chapter_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChapterHistoryEntry"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_chapter_history_detail_route_chapters__chapter_id__history__version_id__get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                chapter_id: string;
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChapterHistoryDetail"];
                 };
             };
             /** @description Validation Error */
