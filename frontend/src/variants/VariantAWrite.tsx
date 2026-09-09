@@ -63,6 +63,7 @@ import {
   type ChangeListPanelProps,
   type ChangePreview,
 } from "../agent/ChangeListPanel";
+import type { ChapterDeleteImpact } from "../api/writes";
 import { PreviewManuscript } from "./PreviewManuscript";
 import { chapterFocus, liveNowTimeId, threadIdForFocus } from "../agent/focus";
 import { cardDescriptionKey } from "../changeList";
@@ -96,24 +97,88 @@ function OutlinePreview({ outline }: { outline: string }) {
 }
 
 /**
+ * 删这一章之前，先把代价摆到作者眼前。
+ *
+ * **这一段是从大纲那一格整段搬过来的**（`VolumesWorkbench`），因为按钮搬过来了；
+ * 删章的入口只有一个，摆它的那句话也就只该有一份。搬家没改一个字的措辞，理由在下
+ * 面每一段里各自写着。
+ *
+ * 版式照「删时间点」那一处（`TimelineWorkbench` 的 `confirmDeletePoint`）：标题、
+ * 空行、「会受影响：」、缩进两格的那几行数、空行、一句收尾。同一件事在两个地方长
+ * 成两个样子，作者第二次读的时候得重新认一遍。
+ *
+ * **数是 0 的那一行照样印。**「0 处对应正文会消失」是一句有用的话：它回答的正是
+ * 作者按下去之前心里的那个问题，答案是「这一项不用担心」。少印一行，作者得自己数
+ * 缺了哪一项才知道那一项是 0——而他多半不会去数。（删线那一处的规矩正好相反，
+ * 理由写在 `VariantA` 的 `confirmDeleteLine` 头上：那边有两个数结构上恒为 0。）
+ *
+ * **最后那一句不许删。** 协作脉络本身不跟着删：`CollabHistory` 里那条脉络照样列
+ * 出来，写明「已删除的章」，记录还在、能读不能接着说。不说这一句，作者会以为自己
+ * 刚刚顺手删掉了一段谈过的话。
+ *
+ * `impact` 是 `null` 表示这一次没能算出来（预检读失败）。**不许当成 0 放行，也不
+ * 拦住不让删**——摆确认，在这一格里明说这次没算出来，让作者自己决定（同
+ * `ExistenceHost` 那道门的裁决）。当成 0 放行是把一次「不知道」画成了「没事」。
+ */
+function confirmDeleteChapter(
+  title: string,
+  impact: ChapterDeleteImpact | null,
+): boolean {
+  const affected =
+    impact === null
+      ? ["  这次没能算出来会带走多少东西。"]
+      : [
+          `  ${impact.textRefs} 处对应正文会消失`,
+          `  ${impact.planNodes} 条计划安排会少掉它们的对应处`,
+          `  ${impact.beats} 个节拍会跟着删掉`,
+          `  ${impact.threads} 条协作脉络会失去它钉着的这一章`,
+        ];
+  return window.confirm(
+    [
+      `删除「${title}」？`,
+      "",
+      "会受影响：",
+      ...affected,
+      "",
+      "这一章的正文会一起删掉。协作脉络本身不删，还能读。",
+    ].join("\n"),
+  );
+}
+
+/**
  * 「去故事计划里改这一段纲目」——作者的原话是「点击右侧的箭头可以跳转到故事计划
  * 对应的卷与章的地方编辑」。
  *
  * **写没写过都在。** 只给有纲目的那几行画箭头，等于让作者先猜哪一行点得动，而还
  * 没写的那几行正是最需要这条路的。样子沿用节点详情里「跳转到第 N 处对应正文」那
  * 个方块箭头——同一件事在应用里只有一种画法。
+ *
+ * 给了 `onDelete` 就多长出一个 ×，和 ↗ 分踞这一行的**右上角与右下角**——作者
+ * 2026-09-09 的原话：「即章节标题右上角 ↗ 右下角 x」。两条规矩缺一不可：
+ *
+ * - **× 不是 ↗ 的孩子，也不是那一行主按钮的孩子。** 按钮套按钮不是 DOM 里有的东
+ *   西（同 `VariantA` 那个设定卡片的 `row`）。这里两颗都是那一行的兄弟，装在一根
+ *   `flex-col` 里，`self-stretch justify-between` 把它们顶到那一行的两头。
+ * - **两颗必须在对角，不能挨着。** 理由就是大纲那一格原本不肯放它的那一条：一次
+ *   奔着 ↗ 去的手滑，不能落在删章上。分踞上下两角之后这条反对意见才算被回答。
+ *
+ * **只有章给 ×，卷不给。** 这个组件两种 `scope` 都在用，而删卷是另一件事（一卷底
+ * 下那些章往哪去，没有人裁过）——所以门开在参数上、不开在 `scope` 的分支里：调用
+ * 处不传，卷那一支就长不出这颗按钮。
  */
 function OutlineJump({
   scope,
   targetId,
   title,
+  onDelete,
 }: {
   scope: "volume" | "chapter";
   targetId: string;
   title: string;
+  onDelete?: () => void;
 }) {
   const session = useSession();
-  return (
+  const jump = (
     <button
       type="button"
       aria-label={`去故事计划改「${title}」的${scope === "volume" ? "卷纲" : "章纲"}`}
@@ -122,6 +187,23 @@ function OutlineJump({
     >
       <Glyph name="arrow" />
     </button>
+  );
+  if (onDelete === undefined) return jump;
+  return (
+    <span className="flex shrink-0 flex-col items-center justify-between gap-0.5 self-stretch py-0.5">
+      {jump}
+      {/* 平时是淡的，指到这一行才实：删章不该是一行里第二显眼的东西。
+          `focus-visible` 那一支管键盘——只靠 `group-hover` 的话，Tab 走过来的人
+          面对的是一颗看不见的按钮。 */}
+      <button
+        type="button"
+        aria-label={`删除「${title}」`}
+        onClick={onDelete}
+        className="grid h-4 w-4 shrink-0 place-items-center rounded text-[13px] leading-none text-[#bdb1a5] opacity-0 transition hover:bg-white hover:text-[#a66060] focus-visible:opacity-100 group-hover:opacity-100"
+      >
+        <Glyph name="close" />
+      </button>
+    </span>
   );
 }
 
@@ -304,7 +386,7 @@ function StructureTree({
               return (
                 <div key={item.id}>
                   <div
-                    className={`mb-1 flex items-center gap-1 rounded-lg pr-1 transition ${
+                    className={`group mb-1 flex items-center gap-1 rounded-lg pr-1 transition ${
                       dimmed ? "pointer-events-none opacity-35" : ""
                     } ${
                       item.id === currentChapterId
@@ -364,6 +446,14 @@ function StructureTree({
                       scope="chapter"
                       targetId={item.id}
                       title={item.title}
+                      /* 走的是**带影响预览**的那条路，不是裸 `deleteChapter(id)`：
+                         作者早先裁过「补删章，先给影响预览」，这一次只是把按钮挪
+                         了地方，那条裁决没跟着挪走。 */
+                      onDelete={() => {
+                        void session.deleteChapter(item.id, (impact) =>
+                          confirmDeleteChapter(item.title, impact),
+                        );
+                      }}
                     />
                   </div>
                   {chapter !== null && item.id === chapter.id && (

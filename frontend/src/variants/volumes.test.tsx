@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { SessionProvider } from "../session";
 import { work } from "../fixture";
 import type { Work } from "../types";
@@ -181,6 +181,217 @@ describe("创作页 → 故事计划 · 跳到那一段纲目", () => {
     fireEvent.click(screen.getByRole("button", { name: "创作" }));
     jumpTo("去故事计划改「第一章 入司」的章纲");
     expect(document.activeElement).toBe(box("章纲 · 第一章 入司"));
+  });
+});
+
+/**
+ * 大纲这一格自己的两件事，都是作者 2026-09-09 实测报回来的：
+ *
+ * - 「大纲界面的卷可以折叠」；
+ * - 「添加左侧栏可以快速切换卷和章，左侧栏参考故事线的设计」。
+ */
+
+function openOutlinePane(source: Work = work) {
+  render(
+    <SessionProvider work={source} initialSurface="plan">
+      <VariantA />
+    </SessionProvider>,
+  );
+  fireEvent.click(
+    within(screen.getAllByRole("banner")[0]).getByRole("button", {
+      name: "大纲",
+    }),
+  );
+}
+
+/**
+ * 卷头那一整行就是折叠开关。
+ *
+ * 认的是 `aria-expanded`：左边那条快速道上同名的按钮有两颗（胶囊一颗、树的抬头一
+ * 颗），只按名字取会撞上。折叠开关是这三颗里**唯一**有展开状态的那一颗——这也正是
+ * 屏幕阅读器分得清它们的依据。
+ */
+function foldHeader(title: string): HTMLElement {
+  const header = screen
+    .getAllByRole("button", { name: new RegExp(`^${title}`) })
+    .find((button) => button.hasAttribute("aria-expanded"));
+  if (header === undefined) throw new Error(`「${title}」没有折叠开关`);
+  return header;
+}
+
+const outlineBox = (label: string) =>
+  screen.queryByRole("textbox", { name: label });
+
+/** 左边那条快速道。右边那一摞里同名的按钮不止一颗，所以要限定进来。 */
+const rail = () => screen.getByRole("complementary", { name: "卷与章" });
+
+/**
+ * jsdom 没有实现 `scrollIntoView`，自己装一个，并记下它是**在哪个元素上**被调用
+ * 的。同 `saveStatus.test.tsx`：只断言「滚过」，滚到别的东西上照样绿。
+ */
+function recordScrolls(): Element[] {
+  const scrolled: Element[] = [];
+  Object.defineProperty(Element.prototype, "scrollIntoView", {
+    value: function (this: Element) {
+      scrolled.push(this);
+    },
+    writable: true,
+    configurable: true,
+  });
+  return scrolled;
+}
+
+afterEach(() => {
+  delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+});
+
+describe("故事计划 · 大纲 · 卷可以折叠", () => {
+  /**
+   * 折起来之后这一卷屏幕上只剩那一行，所以那一行上**必须还写着「6 章」**：折起来
+   * 的人唯一还想知道的就是这里面有多少东西。把它跟着藏进去，这一行就成了一个没有
+   * 分量的标题，作者得一卷卷展开才能找到自己要的那一卷——正好抵消掉折叠的用处。
+   */
+  it("折起来之后卷纲和章纲都不画，「N 章」还在", () => {
+    openOutlinePane();
+    expect(outlineBox("卷纲 · 卷一 · 青绫")).toBeInTheDocument();
+    expect(outlineBox("章纲 · 第一章 入司")).toBeInTheDocument();
+
+    fireEvent.click(foldHeader("卷一 · 青绫"));
+
+    expect(outlineBox("卷纲 · 卷一 · 青绫")).toBeNull();
+    expect(outlineBox("章纲 · 第一章 入司")).toBeNull();
+    // 折起来那一行自己还在，「6 章」也还在。数字是从包里数出来的，不是抄的常数：
+    // 样例书里卷一正好六章，这一条跟着包走。
+    const header = foldHeader("卷一 · 青绫");
+    expect(header).toHaveAttribute("aria-expanded", "false");
+    const held = work.chapters.filter(
+      (chapter) => chapter.volumeId === "v1",
+    ).length;
+    expect(header.textContent).toContain(`${held} 章`);
+  });
+
+  it("再点一次又摊开，别的卷从头到尾没被动过", () => {
+    openOutlinePane();
+    fireEvent.click(foldHeader("卷一 · 青绫"));
+
+    // 折的是这一卷，不是这一格：卷二照旧摊着。
+    expect(outlineBox("卷纲 · 卷二 · 未名")).toBeInTheDocument();
+    expect(outlineBox("章纲 · 第七章 旧档重启")).toBeInTheDocument();
+
+    fireEvent.click(foldHeader("卷一 · 青绫"));
+    expect(outlineBox("章纲 · 第一章 入司")).toBeInTheDocument();
+  });
+
+  /**
+   * **藏起来不算折起来。** 用 CSS 把那一摞盖住，框还在 DOM 里：Tab 走得进去、
+   * 创作页按 ↗ 跳过来的那一段也照样找得到它并把光标塞进去——作者于是在一个屏幕上
+   * 看不见的框里打字。所以这里问的是「取不取得到」，不是「看不看得见」。
+   */
+  it("折起来的框是真的不画，不是盖住", () => {
+    openOutlinePane();
+    fireEvent.click(foldHeader("卷一 · 青绫"));
+
+    expect(
+      document.querySelectorAll('textarea[aria-label^="章纲 · 第一章"]'),
+    ).toHaveLength(0);
+  });
+});
+
+describe("故事计划 · 大纲 · 左边那条快速道", () => {
+  it("一卷一颗胶囊、一条标题，卷底下的章各一行", () => {
+    openOutlinePane();
+
+    // 胶囊和标题同名，一卷两颗：上面那排一颗，下面那棵树的抬头一颗。
+    expect(
+      within(rail()).getAllByRole("button", { name: "卷一 · 青绫" }),
+    ).toHaveLength(2);
+    expect(
+      within(rail()).getByRole("button", { name: "第一章 入司" }),
+    ).toBeInTheDocument();
+    expect(
+      within(rail()).getByRole("button", { name: "第七章 旧档重启" }),
+    ).toBeInTheDocument();
+  });
+
+  it("点一章，右边滚到那一章那一格", () => {
+    const scrolled = recordScrolls();
+    openOutlinePane();
+
+    fireEvent.click(
+      within(rail()).getByRole("button", { name: "第五章 火班" }),
+    );
+
+    // 滚到的那一块里装着的正是那一章的章纲框——只断言「滚过」的话，滚到别处也绿。
+    expect(scrolled).toHaveLength(1);
+    expect(
+      within(scrolled[0] as HTMLElement).getByRole("textbox", {
+        name: "章纲 · 第五章 火班",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  /**
+   * **点进折着的那一卷，得先替作者展开。** 折着的时候右边那一卷底下一行都没画，
+   * 滚过去只能停在卷头——作者点的是「第五章 火班」，屏幕上却停在卷一的抬头，而且
+   * 看不出发生过什么。
+   */
+  it("点折着的那一卷里的一章，先展开再滚过去", () => {
+    const scrolled = recordScrolls();
+    openOutlinePane();
+    fireEvent.click(foldHeader("卷一 · 青绫"));
+    expect(outlineBox("章纲 · 第五章 火班")).toBeNull();
+
+    fireEvent.click(
+      within(rail()).getByRole("button", { name: "第五章 火班" }),
+    );
+
+    expect(outlineBox("章纲 · 第五章 火班")).toBeInTheDocument();
+    expect(
+      within(scrolled[0] as HTMLElement).getByRole("textbox", {
+        name: "章纲 · 第五章 火班",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  /**
+   * **点一下是一个动作，不是一份状态。** 同一行连点两次，第二次也得滚——作者滚开
+   * 之后再点回来，正是这个用法。少了那个号，`{key}` 两次一样，React 认不出第二次，
+   * effect 不再跑，那一下毫无反应。
+   */
+  it("同一行连点两次，第二次照样滚", () => {
+    const scrolled = recordScrolls();
+    openOutlinePane();
+    const entry = () =>
+      within(rail()).getByRole("button", { name: "第五章 火班" });
+
+    fireEvent.click(entry());
+    fireEvent.click(entry());
+
+    expect(scrolled).toHaveLength(2);
+  });
+
+  it("卷那一行点下去，滚到的是卷头那一块", () => {
+    const scrolled = recordScrolls();
+    openOutlinePane();
+
+    fireEvent.click(
+      within(rail()).getAllByRole("button", { name: "卷二 · 未名" })[0],
+    );
+
+    expect(
+      within(scrolled[0] as HTMLElement).getByRole("textbox", {
+        name: "卷纲 · 卷二 · 未名",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  /** 一个卷一个章都没有的包不画这条道：一条空的快速道比没有更像坏了。 */
+  it("包里什么都没有的时候整条不画", () => {
+    openOutlinePane({ ...work, volumes: [], chapters: [] });
+
+    expect(
+      screen.queryByRole("complementary", { name: "卷与章" }),
+    ).toBeNull();
   });
 });
 

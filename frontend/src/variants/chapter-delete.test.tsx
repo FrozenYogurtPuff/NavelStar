@@ -6,10 +6,17 @@ import { SessionProvider } from "../session";
 import { VariantA } from "./VariantA";
 
 /**
- * 删一章 —— 大纲那一格上的入口，和它背后那四步。
+ * 删一章 —— 创作页左栏那棵结构树上的入口，和它背后那四步。
  *
  * 作者的原话：「点删除时先告诉作者：这一章被多少条计划安排对应着、有多少个节拍、
  * 多少条协作脉络挂在上面。确认后一起清掉。和现在「删时间点」的做法一致。」
+ *
+ * **入口 2026-09-09 从大纲挪到了创作页。** 原先只在大纲那一格上放，理由是那里离
+ * 「读完一章的全貌」最近、误触代价小。作者实测之后裁的是另一边：「大纲界面的章纲
+ * 旁边去掉删除按钮。删除按钮转移到创作页左侧栏章名 ↗ 的下方。」——挪过去之后误触
+ * 那条反对意见由**对角**回答（↗ 在右上、× 在右下，见 `VariantAWrite` 的
+ * `OutlineJump`）。下面这一族一条没删，只是把手指落点换了地方：四步的账、确认框里
+ * 那四个数、对账那两个方向，问的还是同一件事。
  *
  * 四步的**顺序**是这一族测试真正盯着的东西：
  *
@@ -125,7 +132,16 @@ function stubServer(
   return calls;
 }
 
-/** 故事计划页的「大纲」那一格——删章的入口只有这一处。 */
+/** 创作页——删章的入口只有这一处（左栏结构树里每一章的 ↗ 底下那颗 ×）。 */
+function openWrite() {
+  render(
+    <SessionProvider work={work} initialSurface="write">
+      <VariantA />
+    </SessionProvider>,
+  );
+}
+
+/** 故事计划页的「大纲」那一格。删章不在这里了，改章纲还在。 */
 function openVolumes() {
   render(
     <SessionProvider work={work} initialSurface="plan">
@@ -144,15 +160,13 @@ function goToPane(label: string) {
   );
 }
 
+/** 创作页左栏那棵结构树。章名、↗、× 都在它里面。 */
+const structureTree = () => screen.getAllByRole("complementary")[0];
+
 /** 创作页，光标停在指定的那一章。同 `VariantAWrite.test.tsx` 的 `goToChapter`。 */
 function openWriteAt(shortTitle: string) {
-  render(
-    <SessionProvider work={work} initialSurface="write">
-      <VariantA />
-    </SessionProvider>,
-  );
-  const structure = screen.getAllByRole("complementary")[0];
-  const row = within(structure).getByText(shortTitle).closest("button");
+  openWrite();
+  const row = within(structureTree()).getByText(shortTitle).closest("button");
   if (row === null) throw new Error(`章名「${shortTitle}」不在一颗按钮里`);
   fireEvent.click(row);
 }
@@ -196,18 +210,26 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("大纲 · 删一章", () => {
-  it("点头之后那一章从大纲里消失，没有失败横条", async () => {
+describe("创作 · 删一章", () => {
+  /**
+   * 「那一章不在了」问的是**结构树里那一行**，不是别处那个同名的抽屉。挪到创作页
+   * 之后，原先那句「章纲 · 第三章 青绫纸 这个输入框没有了」是一句永远成立的话——
+   * 那个输入框本来就在大纲那一格上，创作页从头到尾没有过它。换成树里的章名和它那
+   * 颗 ×：删之前两样都在，删之后两样都得没。
+   */
+  it("点头之后那一章从结构树里消失，没有失败横条", async () => {
     const calls = stubServer();
     vi.spyOn(window, "confirm").mockReturnValue(true);
-    openVolumes();
+    openWrite();
+    expect(within(structureTree()).getByText("青绫纸")).toBeInTheDocument();
 
     await clickDelete("第三章 青绫纸");
     await settled();
 
     expect(writeErrorText()).toBeNull();
+    expect(within(structureTree()).queryByText("青绫纸")).toBeNull();
     expect(
-      screen.queryByRole("textbox", { name: "章纲 · 第三章 青绫纸" }),
+      screen.queryByRole("button", { name: "删除「第三章 青绫纸」" }),
     ).toBeNull();
     expect(deletionsSent(calls)).toEqual(["/api/chapters/c3"]);
   });
@@ -221,7 +243,7 @@ describe("大纲 · 删一章", () => {
   it("按了取消，一个 DELETE 都没发出去", async () => {
     const calls = stubServer();
     vi.spyOn(window, "confirm").mockReturnValue(false);
-    openVolumes();
+    openWrite();
 
     await clickDelete("第三章 青绫纸");
     await settled();
@@ -243,7 +265,7 @@ describe("大纲 · 删一章", () => {
       impact: { textRefs: 3, planNodes: 2, beats: 3, threads: 2 },
     });
     vi.spyOn(window, "confirm").mockReturnValue(false);
-    openVolumes();
+    openWrite();
 
     await clickDelete("第三章 青绫纸");
 
@@ -267,7 +289,7 @@ describe("大纲 · 删一章", () => {
       impact: { textRefs: 0, planNodes: 0, beats: 0, threads: 0 },
     });
     vi.spyOn(window, "confirm").mockReturnValue(false);
-    openVolumes();
+    openWrite();
 
     await clickDelete("第五章 火班");
 
@@ -286,7 +308,7 @@ describe("大纲 · 删一章", () => {
   it("末尾写明协作脉络本身不删，还能读", async () => {
     stubServer();
     vi.spyOn(window, "confirm").mockReturnValue(false);
-    openVolumes();
+    openWrite();
 
     await clickDelete("第三章 青绫纸");
 
@@ -302,7 +324,7 @@ describe("大纲 · 删一章", () => {
   it("预检读砸了照样能删，框里明说这次没算出来", async () => {
     const calls = stubServer({ impactFails: true });
     vi.spyOn(window, "confirm").mockReturnValue(true);
-    openVolumes();
+    openWrite();
 
     await clickDelete("第三章 青绫纸");
     const said = promptSaid();
@@ -319,6 +341,10 @@ describe("大纲 · 删一章", () => {
    * **留在原地不会炸，所以更该测。** `chapterOf` 查不到会退回第一章，屏幕上于是安静
    * 地跳到「第一章 入司」——作者删的是第三章，光标却落在第一章，没有任何一句话解释
    * 这是为什么。落点是接在它后面的那一章：作者删完一章，眼睛本来就在往下走。
+   *
+   * 按钮挪到创作页之后这一条**不再需要绕两趟顶栏**：手按下去的地方和光标落下去的
+   * 地方现在是同一页，作者是**当场**看着它跳的。原先那两次 `goToPane` 借着换页顺手
+   * 重挂了一遍选区那一格——去掉之后，这条测的才真是「删完光标自己挪了」。
    */
   it("删的正是正在读的那一章，光标挪到接在后面的那一章", async () => {
     stubServer();
@@ -327,12 +353,9 @@ describe("大纲 · 删一章", () => {
     const selection = () => screen.getByRole("region", { name: "当前选区" });
     expect(within(selection()).getByText("第三章 青绫纸")).toBeInTheDocument();
 
-    goToPane("故事计划");
-    goToPane("大纲");
     await clickDelete("第三章 青绫纸");
     await settled();
 
-    goToPane("创作");
     expect(within(selection()).getByText("第四章 南市")).toBeInTheDocument();
     expect(within(selection()).queryByText("第三章 青绫纸")).toBeNull();
   });
@@ -349,7 +372,7 @@ describe("大纲 · 删一章", () => {
       cleared: (real) => ({ ...real, beats: real.beats.slice(1) }),
     });
     vi.spyOn(window, "confirm").mockReturnValue(true);
-    openVolumes();
+    openWrite();
 
     await clickDelete("第三章 青绫纸");
     await settled();
@@ -367,7 +390,7 @@ describe("大纲 · 删一章", () => {
       cleared: (real) => ({ ...real, beats: [...real.beats, "b-没算到的"] }),
     });
     vi.spyOn(window, "confirm").mockReturnValue(true);
-    openVolumes();
+    openWrite();
 
     await clickDelete("第三章 青绫纸");
     await settled();
@@ -382,7 +405,7 @@ describe("大纲 · 删一章", () => {
   it("服务端说删掉的是另一章，这一笔判失败", async () => {
     stubServer({ deleted: () => ["c5"] });
     vi.spyOn(window, "confirm").mockReturnValue(true);
-    openVolumes();
+    openWrite();
 
     await clickDelete("第三章 青绫纸");
     await settled();
@@ -398,6 +421,11 @@ describe("大纲 · 删一章", () => {
    *
    * 问的是**两个请求的先后**，不是「有没有发过 PUT」：少了 `flush`，防抖照样会在
    * 300 毫秒后把它发出去，只是那时候已经晚了。
+   *
+   * 按钮挪走之后这一条要走两页：章纲还在大纲那一格上改，删除在创作页按。**中间那次
+   * 换页不许把它冲掉**——换页只是 `setSurface`，不 flush；那个输入框也从没拿到过焦点，
+   * 所以卸载时 `onBlur` 那一路的 flush 同样不会响。这一笔就这么原样压到点删除的那一
+   * 刻，正是这条测试要的那个局面。
    */
   it("防抖里还压着一笔章纲，DELETE 之前先把它发出去", async () => {
     const calls = stubServer();
@@ -407,6 +435,7 @@ describe("大纲 · 删一章", () => {
     fireEvent.change(outlineBox("第三章 青绫纸"), {
       target: { value: "雨停之后才发现信没拆。" },
     });
+    goToPane("创作");
     await clickDelete("第三章 青绫纸");
     await settled();
 

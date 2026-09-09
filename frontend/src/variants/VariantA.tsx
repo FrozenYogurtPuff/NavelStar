@@ -25,7 +25,7 @@ import {
   timePointsOf,
   timeTitle,
 } from "../model";
-import { exportManuscriptText } from "../api/writes";
+import { exportManuscriptText, type ChapterDeleteImpact } from "../api/writes";
 import { HistoryPanel } from "../history/HistoryPanel";
 import {
   MANUSCRIPT_EXPORT_ACTION,
@@ -45,7 +45,7 @@ import {
 } from "../history/restoreNotice";
 import { useSession } from "../session";
 import type { Concept, Material, NarrativePoint, NarrativeSpan, PlanNode, PlanPane, Relation, SettingView, Surface, Work, WorldPane } from "../types";
-import { Caret, Chevron, Glyph, Kicker, Rule, Tag, TinyButton } from "../ui";
+import { Caret, Chevron, Glyph, Kicker, Plus, Rule, Tag, TinyButton } from "../ui";
 import { ChronologySurface } from "./ChronologyWorkbench";
 import { ExistenceHost } from "./ExistenceHost";
 import { NewStoryLineField, WorkTitleField } from "./Onboarding";
@@ -1000,7 +1000,10 @@ function InsertSlot({
   return (
     <div className={`group relative flex ${edge ? "w-10 min-w-10 flex-none" : "w-[88px] min-w-[88px] flex-none"} items-center justify-center self-stretch`} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; onDragOver(); }} onDrop={(event) => { event.preventDefault(); const nodeId = event.dataTransfer.getData("text/plain"); if (nodeId) onDrop(nodeId); }}>
       <span className={`absolute inset-x-0 top-1/2 h-px bg-[#d4c6b8] transition ${active ? "bg-[#b87819] animate-[outline-drop-pulse_900ms_ease-in-out_infinite]" : "group-hover:bg-[#b87819]"}`} />
-      <button type="button" aria-label={`在第 ${position + 1} 个位置插入节点`} onClick={onInsert} className={`relative z-10 grid h-6 w-6 place-items-center rounded-full border text-[17px] transition ${active ? "border-[#b87819] bg-[#fff8e8] text-[#9a5a00] opacity-100" : "border-[#d8cfc4] bg-[#f7f3ee] text-[#b8aa9c] opacity-0 group-hover:opacity-100"}`}>+</button>
+      {/* 加号是画的不是打的，见 `Plus` 头上那一段：作者报的「+ 轻微向下偏移」三处
+          都有，但只有这一颗 24px 的圆钮偏到看得见（2.72px，另两处不到 1px）——多出
+          来的那 1.75px 是 25.5px 的行盒塞不进 22px 的内容盒被顶下去的。 */}
+      <button type="button" aria-label={`在第 ${position + 1} 个位置插入节点`} onClick={onInsert} className={`relative z-10 grid h-6 w-6 place-items-center rounded-full border text-[17px] transition ${active ? "border-[#b87819] bg-[#fff8e8] text-[#9a5a00] opacity-100" : "border-[#d8cfc4] bg-[#f7f3ee] text-[#b8aa9c] opacity-0 group-hover:opacity-100"}`}><Plus /></button>
     </div>
   );
 }
@@ -1115,11 +1118,35 @@ function NodeChain({
   if (context) {
     return <div className="min-w-0 overflow-x-auto px-1 pb-2 pt-3"><div className="relative flex w-max min-w-full items-stretch justify-center"><span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-[#d4c6b8]" />{nodes.map((node, index) => <Fragment key={node.id}>{index > 0 && <ChainConnector />}<NodeCard currentWork={currentWork} node={node} context ownerId={ownerId} selected={ownerId === node.id} onSelect={() => onSelect(node)} onDrill={() => onDrill(node)} /></Fragment>)}</div></div>;
   }
+  /**
+   * 空线上的插入位**长在那个虚线框里**，不是摆在它前面。
+   *
+   * 作者 2026-09-09 报的原话：「新建了故事线，在无节点需要添加节点时，添加按钮显示
+   * 在容器的线最左侧而非容器线中央。」
+   *
+   * 病根不在按钮身上，在这一行的宽度分配上：空线时这一行原本恰好两个孩子——一个
+   * `w-10 flex-none` 的插入位和一个 `flex-1` 的虚线框。`flex-1` 把剩下的宽度全吃
+   * 掉，外面那个 `justify-center` 就没有余量可分，40px 的按钮于是被顶到最左边。所以
+   * 「给按钮加个 margin-left:auto」是在补影子：真正该改的是这两块的关系。
+   *
+   * 改成一块：虚线框本来就是 `items-center justify-center`，插入位放进去就落在框的
+   * 正中，而框是 `flex-1` 铺满整行，框的正中就是「容器线中央」——作者要的那个位置。
+   * 提示语让开中心那一格，钉在按钮下方。
+   */
+  if (nodes.length === 0) {
+    return (
+      <div className="min-h-[232px] min-w-0 overflow-x-auto px-1 pb-3 pt-3"><div className="relative flex w-max min-w-full items-stretch justify-center"><span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-[#d4c6b8]" />
+        <div className="relative flex min-w-[240px] flex-1 items-center justify-center rounded-2xl border border-dashed border-[#d8cfc4] bg-white/45">
+          <InsertSlot edge position={0} active={dragSlot === 0} onInsert={() => onInsert?.(0)} onDragOver={() => onDragSlot?.(0)} onDrop={(nodeId) => onDrop?.(nodeId, 0)} />
+          <span className="pointer-events-none absolute left-1/2 top-[calc(50%+22px)] -translate-x-1/2 whitespace-nowrap text-[13px] text-[#a0958a]">从这里开始添加节点</span>
+        </div>
+      </div></div>
+    );
+  }
   return (
     <div className="min-h-[232px] min-w-0 overflow-x-auto px-1 pb-3 pt-3"><div className="relative flex w-max min-w-full items-stretch justify-center"><span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-[#d4c6b8]" />
       <InsertSlot edge position={0} active={dragSlot === 0} onInsert={() => onInsert?.(0)} onDragOver={() => onDragSlot?.(0)} onDrop={(nodeId) => onDrop?.(nodeId, 0)} />
       {nodes.map((node, index) => <Fragment key={node.id}><NodeCard currentWork={currentWork} node={node} dragging={draggingId === node.id} selected={selectedId === node.id} onSelect={() => onSelect(node)} onDrill={() => onDrill(node)} onDelete={onDelete ? () => onDelete(node) : undefined} onDragStart={() => onDragStart?.(node)} onDragEnd={onDragEnd} /><InsertSlot edge={index === nodes.length - 1} position={index + 1} active={dragSlot === index + 1 && draggingId !== null} onInsert={() => onInsert?.(index + 1)} onDragOver={() => onDragSlot?.(index + 1)} onDrop={(nodeId) => onDrop?.(nodeId, index + 1)} /></Fragment>)}
-      {nodes.length === 0 && <div className="flex min-w-[240px] flex-1 items-center justify-center rounded-2xl border border-dashed border-[#d8cfc4] bg-white/45 text-[13px] text-[#a0958a]">从这里开始添加节点</div>}
     </div></div>
   );
 }
@@ -1297,6 +1324,59 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
   );
 }
 
+/**
+ * 删这一条故事线之前，先把代价摆到作者眼前。
+ *
+ * 版式照删章那一处（`VolumesWorkbench` 的 `confirmDeleteChapter`）：标题、空行、
+ * 「会受影响：」、缩进两格的那几行数、空行、一句收尾。
+ *
+ * **但这里只念两个数，而且 0 的那一行不印——和删章那处正好相反。** 两处的规矩不
+ * 一样，因为两处的 0 不是同一种 0：
+ *
+ * - 回包里的 `beats` / `threads` **结构上恒为 0**（理由写在
+ *   `fetchStoryLineDeleteImpact` 头上：节拍和协作脉络都只有「挂在章上」这一种形
+ *   状，没有一条外键通到故事线）。印出来的不是「这一项不用担心」，是一个**永远不
+ *   会变的数**假装自己被查过——作者据此以为这两项真的算过了。
+ * - 剩下两个数是一条链上的两级：节点没了，挂在节点身上的那些对应才跟着没。节点是
+ *   0 的时候对应必然也是 0，两行一起印等于把同一句话说两遍。删章那四个数是四种互
+ *   相独立的后果，所以那边 0 也有信息量，这边没有。
+ *
+ * 两个数都是 0（空线）就明说这一句，别留一个「会受影响：」下面空着。
+ *
+ * `impact` 是 `null` 表示这一次没能算出来（预检读失败）。**不许当成 0 放行，也不
+ * 拦住不让删**——摆确认，在这一格里明说这次没算出来，同 `confirmDeleteChapter`。
+ */
+function confirmDeleteLine(
+  title: string,
+  impact: ChapterDeleteImpact | null,
+): boolean {
+  const counted =
+    impact === null
+      ? null
+      : [
+          impact.planNodes > 0
+            ? `  ${impact.planNodes} 个计划节点会跟着删掉`
+            : null,
+          impact.textRefs > 0 ? `  ${impact.textRefs} 处对应正文会消失` : null,
+        ].filter((line): line is string => line !== null);
+  const affected =
+    counted === null
+      ? ["  这次没能算出来会带走多少东西。"]
+      : counted.length === 0
+        ? ["  这条线上还没有节点。"]
+        : counted;
+  return window.confirm(
+    [
+      `删除「${title}」？`,
+      "",
+      "会受影响：",
+      ...affected,
+      "",
+      "正文本身不删，消失的是节点与正文之间的那条对应。",
+    ].join("\n"),
+  );
+}
+
 function PlanWorkbench() {
   const session = useSession();
   const currentWork = session.planWork;
@@ -1316,6 +1396,45 @@ function PlanWorkbench() {
    */
   const activeLineId = focusNode?.lineId ?? session.lineId;
   /**
+   * 左栏那排胶囊现在还管一件事：**下面只列哪一条线**（作者 2026-09-09）。
+   * `null` 就是那颗「全部」，一条不滤。
+   *
+   * **这是左栏自己的一份状态，不是 `session.lineId` 换了含义。** 会话那一份回答的
+   * 是「作者正在排哪条线」——中间那一栏、面包屑、插入位发不发请求，全挂在它身上；
+   * 这一份回答的是「左边这棵树现在收到多窄」。把过滤搭在 `lineId` 上，等于让「我
+   * 只想看这一条」顺手改掉了「我正在排哪一条」。
+   *
+   * 生效条件里多一句 `railFilter === activeLineId`，不是把两份状态又粘回一起，是
+   * **过滤只跟着作者走**：点胶囊两样一起动，所以平时它们本来就相等；会分家只有两
+   * 种时候——新建了一条线（`createStoryLine` 当场把 `lineId` 指过去）、和刚删掉了
+   * 被滤住的那一条（落到接任的那条线上）。这两种时候过滤必须自己松开，否则作者刚
+   * 建的线不在屏幕上，而他按的是「新建故事线」。
+   */
+  const [railFilter, setRailFilter] = useState<string | null>(null);
+  const railLineId = railFilter === activeLineId ? railFilter : null;
+  const shownLines =
+    railLineId === null
+      ? currentWork.lines
+      : currentWork.lines.filter((line) => line.id === railLineId);
+  /**
+   * 胶囊的三种样子。深色那一件是**过滤选中**——一排胶囊里只该有一件深的，否则
+   * 「全部」和「就这一条」在屏幕上长得一样。
+   *
+   * 中间那一件是「全部」时给当前这条线留的一道细环：不滤的时候没有深色胶囊说话
+   * 了，而「中间那栏正在排哪条线」这件事不能因此从屏幕上消失。
+   */
+  const capsuleTone = (lineId: string | null): string => {
+    if (railLineId === lineId) return "bg-[#172c2a] text-[#f6e7b0] shadow-sm";
+    if (lineId !== null && railLineId === null && activeLineId === lineId)
+      return "bg-white text-[#756b62] ring-2 ring-[#c8b9a8]";
+    return "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]";
+  };
+  const goToLine = (lineId: string) => {
+    session.setLineId(lineId);
+    session.setPlanFocus(null);
+    session.setNodeId(rootNodesOf(currentWork, lineId)[0]?.id ?? null);
+  };
+  /**
    * 渲染边界。`activeLineId` 是 null 就是「这个包还没有线」，而读这一半照旧要一个
    * id：`rootNodesOf` 拿一个没有线认领的 id 回来就是空的，正是「没有选中」该有的
    * 样子。写那一半不能照办 —— 见 `insert`。
@@ -1326,6 +1445,19 @@ function PlanWorkbench() {
   const selectedNode = nodeById(currentWork, session.nodeId ?? "") ?? currentNodes[0] ?? focusNode;
   const confirmDelete = (node: PlanNode) => {
     if (window.confirm(`删除「${node.title}」及其全部子节点？`)) session.deletePlanNode(node.id);
+  };
+  /**
+   * 删线走的是**带预检的那条路**：先问后端这一刀会带走多少东西，拿到数再摆确认。
+   * 数是后端那两条 `ON DELETE CASCADE` 说了算的，这一端自己数一遍就是把同一条规矩
+   * 抄成两份——理由写在 `fetchStoryLineDeleteImpact` 头上。
+   *
+   * 落在哪条线上由会话那边一并安排（见 `session.deleteStoryLine`）；左栏的过滤不
+   * 用在这里收，`railLineId` 那一句自己会松开。
+   */
+  const deleteLine = (line: { id: string; title: string }) => {
+    void session.deleteStoryLine(line.id, (impact) =>
+      confirmDeleteLine(line.title, impact),
+    );
   };
   const selectNode = (node: PlanNode) => session.setNodeId(node.id);
   const goToLayer = (node?: PlanNode) => {
@@ -1390,10 +1522,18 @@ function PlanWorkbench() {
     <>
       <div className="flex min-h-0 flex-1 overflow-hidden">
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#f7f3ee]">{session.planPane === "timeline" ? <TimelineSurface /> : session.planPane === "chronology" ? <ChronologySurface /> : session.planPane === "volumes" ? <VolumesSurface /> : <><div className="grid min-h-0 flex-1 grid-cols-[272px_minmax(420px,1fr)_348px] overflow-x-auto">
-      <aside className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 py-5"><div className="mb-4 flex flex-wrap items-center gap-2"><Kicker className="mr-1 text-[#a0958a]">线</Kicker>{currentWork.lines.map((line) => <button key={line.id} type="button" onClick={() => { session.setLineId(line.id); session.setPlanFocus(null); session.setNodeId(rootNodesOf(currentWork, line.id)[0]?.id ?? null); }} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition ${activeLineId === line.id ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]"}`}><span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: line.color }} />{line.title}</button>)}</div>
+      <aside aria-label="故事线" className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 py-5"><div className="mb-4 flex flex-wrap items-center gap-2"><Kicker className="mr-1 text-[#a0958a]">线</Kicker>
+      {/* 「全部」摆在最左边，**不带颜色点**（作者 2026-09-09 的原话）：点是「这是哪
+          一条线」的记号，给它一个点，它就成了名单上的第 N+1 条线。 */}
+      <button type="button" aria-pressed={railLineId === null} onClick={() => setRailFilter(null)} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition ${capsuleTone(null)}`}>全部</button>
+      {currentWork.lines.map((line) => <button key={line.id} type="button" aria-pressed={railLineId === line.id} onClick={() => { setRailFilter(line.id); goToLine(line.id); }} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition ${capsuleTone(line.id)}`}><span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: line.color }} />{line.title}</button>)}</div>
       {/* 建线的常驻入口（AC3）。同一个控件也摆在空包的结构树里，见 `Onboarding.tsx`。 */}
       <NewStoryLineField className="mb-4" />
-      {currentWork.lines.map((line) => <section key={line.id} className="mb-7"><div className="mb-2.5 flex items-center gap-2 px-1 text-[13px] font-semibold text-[#504840]"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: line.color }} />{line.title}<span className="text-[11px] font-normal text-[#aaa095]">{currentWork.nodes.filter((node) => node.lineId === line.id).length}</span></div>{rootNodesOf(currentWork, line.id).map((node) => <NodeTree key={node.id} node={node} caretNodeId={caretNodeId} onSelect={selectFromTree} />)}</section>)}</aside>
+      {shownLines.map((line) => <section key={line.id} className="mb-7"><div className="group mb-2.5 flex items-center gap-2 px-1 text-[13px] font-semibold text-[#504840]"><span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: line.color }} /><span className="min-w-0 truncate">{line.title}</span><span className="text-[11px] font-normal text-[#aaa095]">{currentWork.nodes.filter((node) => node.lineId === line.id).length}</span>
+      {/* 删线摆在标题这一行的**末尾**，不摆在上面那颗胶囊上（作者 2026-09-09 指的是
+          「左侧栏故事线标题旁」）。胶囊那一排现在是过滤器，把删混进去，一次滑过去
+          点过滤就可能删掉一条线。平时淡着，指到这一行才实。 */}
+      <button type="button" aria-label={`删除故事线「${line.title}」`} onClick={() => deleteLine(line)} className="ml-auto grid h-5 w-5 shrink-0 place-items-center rounded-md text-[#bdb2a6] opacity-0 transition hover:bg-white hover:text-[#a03c2e] focus-visible:opacity-100 group-hover:opacity-100"><Glyph name="close" /></button></div>{rootNodesOf(currentWork, line.id).map((node) => <NodeTree key={node.id} node={node} caretNodeId={caretNodeId} onSelect={selectFromTree} />)}</section>)}</aside>
       <main className="min-h-0 min-w-0 overflow-y-auto border-r border-[#e0d7ce] bg-[#f8f5f0] px-6 py-5"><PlanBreadcrumb currentWork={currentWork} lineId={shownLineId} focusNode={focusNode} onLine={() => goToLayer()} onNode={(node) => goToLayer(node)} />{layers.map((layer) => <div key={layer.id} data-testid="ancestor-layer" className="mb-3 rounded-2xl border border-[#e6ddd3] bg-[#f1ece6] px-4 pb-1 pt-3 shadow-[0_3px_12px_rgba(73,58,43,0.03)]"><div className="flex items-center justify-between"><div className="text-[13px] text-[#8a7f74]">{layer.title}</div><span className="rounded-full bg-[#e8e0d7] px-2 py-1 text-[11px] text-[#a29589]">参考与导航</span></div><NodeChain currentWork={currentWork} nodes={layer.nodes} context ownerId={layer.id} selectedId={layer.id} onSelect={(node) => goToLayer(node)} onDrill={(node) => { if (node.id === layer.id) goToLayer(node); else session.ensureChildAndDrill(node.id); }} /></div>)}<section className="rounded-2xl border border-[#e5ddd4] bg-[#fffdf9] p-4 shadow-[0_5px_18px_rgba(73,58,43,0.05)]"><div className="mb-2 flex items-end justify-between"><div><Kicker className="text-[#a0958a]">当前层</Kicker><div className="mt-1 text-[14px] font-medium text-[#4f4842]">{focusNode ? `${focusNode.title}的拆解` : `${currentWork.lines.find((line) => line.id === activeLineId)?.title ?? "故事线"} · 根层`}</div></div><div className="rounded-full bg-[#f3eee7] px-2.5 py-1 text-[12px] text-[#aa9e93]">{currentNodes.length} 个节点</div></div>
       {/* 岔路 E-甲 的后半句。插入位照旧渲染、按下去一个请求都不发（见 `insert`），
           于是屏幕上必须有话说清楚**为什么什么都没发生**——否则静默的空操作和

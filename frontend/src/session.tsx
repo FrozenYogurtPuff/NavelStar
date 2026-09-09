@@ -23,10 +23,12 @@ import {
   deleteMaterial as deleteMaterialWrite,
   deletePlanNode as deletePlanNodeWrite,
   deleteRelation as deleteRelationWrite,
+  deleteStoryLine as deleteStoryLineWrite,
   deleteTextRef as deleteTextRefWrite,
   deleteTimeNode as deleteTimeNodeWrite,
   dissolveTimeNode,
   fetchChapterDeleteImpact,
+  fetchStoryLineDeleteImpact,
   patchBeat as patchBeatWrite,
   createStoryLine as sendCreateStoryLine,
   patchCardExistence,
@@ -314,6 +316,18 @@ export type Session = {
    */
   setWorkTitle: (title: string) => void;
   createStoryLine: (title: string) => string;
+  /**
+   * 删一条故事线，连它底下的计划节点与这些节点身上的对应正文一起。四步照
+   * `deleteChapter`：先 flush、再 `await` 预检、拿到数才问作者、点头才发 `DELETE`。
+   *
+   * `impact` 的四个键里**只有两个是真的**（`planNodes` / `textRefs`），另外两个结构
+   * 上恒为 0——理由写在 `fetchStoryLineDeleteImpact` 头上。念不念它们是界面的事，
+   * 所以 `ask` 照旧由界面给。
+   */
+  deleteStoryLine: (
+    lineId: string,
+    ask: (impact: ChapterDeleteImpact | null) => boolean,
+  ) => Promise<void>;
   createChapter: (title: string) => string;
   /**
    * 删一章。四步，顺序不许换：先把等在防抖里的正文 / 章纲发出去，再 `await` 一次
@@ -2087,6 +2101,117 @@ function SessionState({
   };
 
   /**
+   * 删一条故事线，连它底下的计划节点、和这些节点身上的每一处对应正文一起。
+   *
+   * 四步和 `deleteChapter` 是同一套，顺序同样是全部要点：先 `queue.flush()`（这条
+   * 线底下的节点上可能还压着没发出去的标题或正文，先删后写那一笔回来是 404，规格
+   * 2.4）、再 `await` 一次预检、拿到数才问作者、作者点头才动手。取消时**一个字节都
+   * 不写**。
+   *
+   * **对账那一份要在清空之前算，而且要把对应正文算进去**：后端 `delete_story_line`
+   * 回的 `deleted` 是「线 + 整批节点 + 整批对应正文」，只拿线自己去比，「服务端多删
+   * 了几处 / 少删了几处」永远看不出来——那种对账不可能变红
+   * （`.trellis/spec/guides/can-this-check-fail.md`）。
+   *
+   * **选中落在哪，三个 setter 一起动。** 切线这件事在界面上一直是
+   * `setLineId` + `setPlanFocus(null)` + `setNodeId(根层第一个)` 成对调的（见
+   * `VariantA.tsx` 那排线胶囊），只改其中一个就会留下一个指向已经不存在的线的
+   * `planFocusId`，而它恰好会把 `activeLineId` 拽回被删掉的那条线上——那是一次看不
+   * 见的复活。落点照删章那一条：接在它后面的那条线，它是最后一条就退回前一条，一条
+   * 都不剩才是 `null`。
+   */
+  const deleteStoryLine = async (
+    targetLineId: string,
+    ask: (impact: ChapterDeleteImpact | null) => boolean,
+  ): Promise<void> => {
+    const doomed = storyLinesRef.current.find(
+      (line) => line.id === targetLineId,
+    );
+    if (doomed === undefined) return;
+    queue.flush();
+
+    const load = await fetchStoryLineDeleteImpact(targetLineId);
+    if (!ask(load.ok ? load.value : null)) return;
+
+    const heldLines = storyLinesRef.current;
+    const heldNodes = nodesRef.current;
+    const doomedNodes = heldNodes.filter(
+      (node) => node.lineId === targetLineId,
+    );
+    const expected = [
+      targetLineId,
+      ...doomedNodes.map((node) => node.id),
+      ...doomedNodes.flatMap((node) => node.textRefs.map((ref) => ref.id)),
+    ];
+
+    /**
+     * `position` 是线在这张平列表里的序号，删完之后后端会把活下来的重编一遍
+     * （`_set_order`），这一端跟着编，好让手上这张表和「现在重开一次这个包会读到
+     * 什么」是同一张。
+     *
+     * **这一处和删章那一处不是同一个理由，别照抄那句话。** 删章要重编是因为
+     * `createChapter` 拿邻居的 `position + 1` 当新位置，留着空档下一次新建就撞进一个
+     * 被占掉的序号；建线不读这个数——`createStoryLine` 送的是「当下有几条线」
+     * （`storyLinesRef.current.length`），编不编都不会撞。所以这几行**没有一个今天
+     * 能变红的判据**：全仓读 `line.position` 的只有 `createStoryLine` 自己刚算出来的
+     * 那一个。留着是写给下一个开始读它的人的，不是写给今天的测试的。
+     */
+    const survivors = heldLines.filter((line) => line.id !== targetLineId);
+    const nextLines = survivors.map((line, position) => ({ ...line, position }));
+    const nextNodes = heldNodes.filter((node) => node.lineId !== targetLineId);
+    setStoryLines(nextLines);
+    setPlanNodes(nextNodes);
+
+    const at = heldLines.findIndex((line) => line.id === targetLineId);
+    const fallback = survivors[at] ?? survivors[at - 1];
+    if (lineId === targetLineId) {
+      setLineId(fallback?.id ?? null);
+      setPlanFocusId(null);
+      setNodeId(
+        fallback === undefined
+          ? null
+          : (nextNodes
+              .filter(
+                (node) =>
+                  node.lineId === fallback.id && node.parentId === null,
+              )
+              .sort((a, b) => a.position - b.position)[0]?.id ?? null),
+      );
+    } else {
+      // 光标不在这条线上，但焦点或选中仍可能落在它底下的某个节点上——那两个指针指
+      // 向的行刚刚没了，留着就是 `activeLineId` 会自己跳回来。
+      const gone = new Set(doomedNodes.map((node) => node.id));
+      if (planFocusId !== null && gone.has(planFocusId)) setPlanFocusId(null);
+      if (nodeId !== null && gone.has(nodeId)) setNodeId(null);
+    }
+
+    /** **一次写入动到两个槽**（故事线、计划节点），所以走 `queue.write`（规格 2.5）。 */
+    queue.write({
+      send: async () => {
+        const answered = await deleteStoryLineWrite(targetLineId);
+        if (!answered.ok) return answered;
+        const got = [...answered.deleted].sort();
+        const want = [...expected].sort();
+        if (got.length !== want.length || got.some((x, i) => x !== want[i])) {
+          return {
+            ok: false,
+            failure: {
+              kind: "cascade_mismatch",
+              detail: `服务端删掉的是 ${got.join("、")}，这边清掉的是 ${want.join("、")}。`,
+            },
+          };
+        }
+        return { ok: true, revision: answered.revision };
+      },
+      confirm: () => {
+        storyLineSlot.commit(nextLines.map((line) => ({ ...line })));
+        planSlot.commit(nextNodes.map(copyPlanNode));
+      },
+      describe: { scope: "故事线", subject: doomed.title, action: "delete" },
+    });
+  };
+
+  /**
    * 建一章（AC5）。
    *
    * **建完当场把 `chapterId` 指过去**，理由同上：作者按〔＋新建章〕是要开始写这
@@ -3491,6 +3616,7 @@ function SessionState({
       setPlanFocus: setPlanFocusId,
       setWorkTitle,
       createStoryLine,
+      deleteStoryLine,
       createChapter,
       deleteChapter,
       insertPlanNode,

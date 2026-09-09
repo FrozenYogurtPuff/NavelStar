@@ -1,52 +1,7 @@
-import { useEffect, useRef } from "react";
-import type { ChapterDeleteImpact } from "../api/writes";
+import { useEffect, useRef, useState } from "react";
 import { volumeBuckets } from "../model";
 import { useSession } from "../session";
-import { Kicker, TinyButton } from "../ui";
-
-/**
- * 删这一章之前，先把代价摆到作者眼前。
- *
- * 版式照「删时间点」那一处（`TimelineWorkbench` 的 `confirmDeletePoint`）：标题、
- * 空行、「会受影响：」、缩进两格的那几行数、空行、一句收尾。同一件事在两个地方长
- * 成两个样子，作者第二次读的时候得重新认一遍。
- *
- * **数是 0 的那一行照样印。**「0 处对应正文会消失」是一句有用的话：它回答的正是
- * 作者按下去之前心里的那个问题，答案是「这一项不用担心」。少印一行，作者得自己数
- * 缺了哪一项才知道那一项是 0——而他多半不会去数。
- *
- * **最后那一句不许删。** 协作脉络本身不跟着删：`CollabHistory` 里那条脉络照样列
- * 出来，写明「已删除的章」，记录还在、能读不能接着说。不说这一句，作者会以为自己
- * 刚刚顺手删掉了一段谈过的话。
- *
- * `impact` 是 `null` 表示这一次没能算出来（预检读失败）。**不许当成 0 放行，也不
- * 拦住不让删**——摆确认，在这一格里明说这次没算出来，让作者自己决定（同
- * `ExistenceHost` 那道门的裁决）。当成 0 放行是把一次「不知道」画成了「没事」。
- */
-function confirmDeleteChapter(
-  title: string,
-  impact: ChapterDeleteImpact | null,
-): boolean {
-  const affected =
-    impact === null
-      ? ["  这次没能算出来会带走多少东西。"]
-      : [
-          `  ${impact.textRefs} 处对应正文会消失`,
-          `  ${impact.planNodes} 条计划安排会少掉它们的对应处`,
-          `  ${impact.beats} 个节拍会跟着删掉`,
-          `  ${impact.threads} 条协作脉络会失去它钉着的这一章`,
-        ];
-  return window.confirm(
-    [
-      `删除「${title}」？`,
-      "",
-      "会受影响：",
-      ...affected,
-      "",
-      "这一章的正文会一起删掉。协作脉络本身不删，还能读。",
-    ].join("\n"),
-  );
-}
+import { Chevron, Kicker } from "../ui";
 
 /**
  * 故事计划的第四格：卷与章的纲目，作者在这里写。
@@ -79,6 +34,76 @@ export function VolumesSurface() {
   };
 
   /**
+   * 折起来的那几卷，按 `bucket.key` 记（就是卷 id，「未分卷」那一组是它的组名）。
+   *
+   * **记的是折起来的那几个、不是展开的那几个**：这一格默认全展开，作者不动它就该
+   * 是原来的样子；记展开的那一份，新建一卷会默认折着，而作者刚建完卷正是要往里写。
+   */
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const toggle = (key: string) =>
+    setCollapsed((held) => {
+      const next = new Set(held);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  /**
+   * 展开某一卷。**已经展开时原样把上一份还回去**——`useState` 的 setter 拿到同一个
+   * 引用不重渲染，而左边那条快速道点的十有八九是一卷已经摊开的卷：每点一次都换一个
+   * 新 Set，等于每点一次都白重画一遍这一整格。
+   */
+  const expand = (key: string) =>
+    setCollapsed((held) => {
+      if (!held.has(key)) return held;
+      const next = new Set(held);
+      next.delete(key);
+      return next;
+    });
+
+  /**
+   * 左边那条快速道点下去要滚到哪一行。
+   *
+   * 那几行本身在右边，按 `volume:<卷 key>` / `chapter:<章 id>` 挂在这里——和
+   * `boxesRef` 分开两本：那一本挂的是编辑框（跳过来要把光标放进去），这一本挂的是
+   * 整块卡片（滚过去看的是卡片，不是框；而折着的那一卷压根没有框）。
+   */
+  const rowsRef = useRef(new Map<string, HTMLElement>());
+  const holdRow = (key: string) => (row: HTMLElement | null) => {
+    if (row === null) rowsRef.current.delete(key);
+    else rowsRef.current.set(key, row);
+  };
+  /**
+   * **点一下是一个动作，不是一份状态**——同一行连点两次也得再滚一次（作者滚开之后
+   * 点回来，正是这个用法）。
+   *
+   * **所以这里存的是个对象，不是那个 key 本身。** 每点一次 `setRailTarget` 拿到的
+   * 都是一个新对象，`Object.is` 认不出来，React 一定重渲染、下面那个 effect 一定再
+   * 跑一次。收成 `useState<string | null>` 看着更干净，第二次点同一行就是同一个字符
+   * 串，React 当场 bail out，那一下毫无反应。
+   *
+   * 只在这一格里活着，不进 session：跳到哪一行是这一格自己的事，换个 pane 回来重新
+   * 开始才是对的。
+   */
+  const [railTarget, setRailTarget] = useState<{ key: string } | null>(null);
+  const goToRow = (key: string, volumeKey: string) => {
+    // 先展开：折着的那一卷底下一行都没画，滚过去只能滚到卷头。
+    expand(volumeKey);
+    setRailTarget({ key });
+  };
+  /**
+   * 展开和滚动是同一次点击里的两笔 state，React 合成一次重渲染，所以这一段跑的时
+   * 候那一行**已经在 DOM 里了**——依赖数组写 `[railTarget]` 就够，不必像下面那个
+   * 跳转 effect 那样每次渲染都跑。两处的写法不一样，是因为两处等的东西不一样：那
+   * 一处等的是别人（另一个页面）扔过来的一号，可能落在包还没载完的时候。
+   */
+  useEffect(() => {
+    if (railTarget === null) return;
+    // jsdom 没有排版，也就没有 scrollIntoView；同上面那一处的写法。
+    rowsRef.current.get(railTarget.key)?.scrollIntoView?.({ block: "start" });
+  }, [railTarget]);
+
+  /**
    * **吃掉一次跳转。**
    *
    * `handledOutlineTargetRef` 记住吃过哪一号，这是这一段一次性的**唯一**闸门：
@@ -106,6 +131,19 @@ export function VolumesSurface() {
     const box = boxesRef.current.get(
       `${outlineTarget.scope}:${outlineTarget.id}`,
     );
+    /**
+     * **这里一度写着「折着的那一卷替作者先展开」，撤掉了。**
+     *
+     * 想防的那件事是真的：折起来的时候这一格连章纲的框都不画，effect 再等一万次渲染
+     * 也等不到它，作者从创作页按了 ↗ 屏幕上什么也不会发生。但今天它到不了——
+     * `collapsed` 是这个组件自己的 state，而这一格是 `planPane === "volumes"` 时才
+     * 挂的：唯一置 `outlineTarget` 的地方（`openOutlineAt`）来自创作页那颗 ↗，那一
+     * 刻这一格根本没挂着，它是带着一份全展开的 `collapsed` **新挂上来**的。折起来的
+     * 状态到不了下一次跳转。写在这里就是一道谁也咬不动的闸门，看着像有人守着。
+     *
+     * 什么时候要把它加回来：`collapsed` 一旦挪出这个组件（进 session、进
+     * localStorage、或者这一格改成常挂着只藏起来），上面那件事当场变成真的。
+     */
     if (box === undefined) return;
     handledOutlineTargetRef.current = outlineTarget.requestId;
     // jsdom 没有排版，也就没有 scrollIntoView；同 `TreePicker` 那处的写法。
@@ -138,6 +176,78 @@ export function VolumesSurface() {
         </div>
       </div>
 
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+      {/*
+        左边这条快速道，是作者 2026-09-09 点名要的：「添加左侧栏可以快速切换卷和
+        章，左侧栏参考故事线的设计」。骨架就是照抄计划页那条线的侧栏（`VariantA`
+        的 `aside`）：上面一排胶囊，下面按组摊开的一棵树，同一片底色、同一个
+        `Kicker`。**照抄不是偷懒，是这两条侧栏在同一个应用里做的是同一件事**——换
+        一种画法，作者得把「左边这条竖着的东西怎么用」学两遍。
+
+        **这一排里没有深色的那一件。** 线那一排的深色说的是「当前在排哪条线」，这
+        一格没有这回事：所有卷同时摊在右边，作者只是往下滚。深色留给真的有选中的
+        地方。胶囊的浓淡改说另一件事——那一卷是不是折着的，见下面。
+
+        包里一个卷一个章都没有的时候整条不画：一条空的快速道，比没有更让人以为是
+        坏了。
+      */}
+      {buckets.length > 0 && (
+        <aside
+          aria-label="卷与章"
+          className="min-h-0 w-[232px] shrink-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 py-5"
+        >
+          <div className="mb-4 flex flex-wrap items-center gap-2">
+            <Kicker className="mr-1 text-[#a0958a]">卷</Kicker>
+            {buckets.map((bucket) => (
+              <button
+                key={bucket.key}
+                type="button"
+                onClick={() =>
+                  goToRow(`volume:${bucket.key}`, bucket.key)
+                }
+                className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition ${collapsed.has(bucket.key) ? "bg-white/50 text-[#a99f95] ring-1 ring-[#e9e3db] hover:ring-[#c8b9a8]" : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]"}`}
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-[#d79a35]" />
+                {bucket.title}
+              </button>
+            ))}
+          </div>
+
+          {buckets.map((bucket) => (
+            <section key={bucket.key} className="mb-7">
+              <div className="mb-2.5 flex items-center gap-2 px-1 text-[13px] font-semibold text-[#504840]">
+                <span className="h-2 w-2 shrink-0 rounded-full bg-[#d79a35]" />
+                <button
+                  type="button"
+                  onClick={() => goToRow(`volume:${bucket.key}`, bucket.key)}
+                  className="min-w-0 flex-1 truncate text-left transition hover:text-[#9a5a00]"
+                >
+                  {bucket.title}
+                </button>
+                <span className="shrink-0 text-[11px] font-normal text-[#aaa095]">
+                  {bucket.chapters.length}
+                </span>
+              </div>
+              {bucket.chapters.map((chapter) => (
+                <button
+                  key={chapter.id}
+                  type="button"
+                  onClick={() =>
+                    goToRow(`chapter:${chapter.id}`, bucket.key)
+                  }
+                  className="block w-full truncate rounded-md px-2 py-1 text-left text-[13px] text-[#7b7168] transition hover:bg-white/70 hover:text-[#4f4842]"
+                >
+                  {chapter.title}
+                </button>
+              ))}
+              {bucket.chapters.length === 0 && (
+                <p className="px-2 text-[12px] text-[#a0958a]">还没有章。</p>
+              )}
+            </section>
+          ))}
+        </aside>
+      )}
+
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         {buckets.length === 0 && (
           <p className="rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 px-4 py-6 text-[13px] leading-6 text-[#a0958a]">
@@ -149,23 +259,36 @@ export function VolumesSurface() {
           // 摘出来一次，下面那一支才不用靠 `!` 说服 TS：`bucket.volume` 在闭包里
           // 是可选属性，收窄不过闭包边界。
           const volume = bucket.volume;
+          const folded = collapsed.has(bucket.key);
           return (
           <section
             key={bucket.key}
-            className="mb-5 rounded-2xl border border-[#e5ddd4] bg-[#fffdf9] p-4 shadow-[0_5px_18px_rgba(73,58,43,0.05)]"
+            ref={holdRow(`volume:${bucket.key}`)}
+            className="mb-5 scroll-mt-5 rounded-2xl border border-[#e5ddd4] bg-[#fffdf9] p-4 shadow-[0_5px_18px_rgba(73,58,43,0.05)]"
           >
-            <div className="flex items-center gap-2">
+            {/*
+              卷头整行就是折叠开关（作者 2026-09-09：「大纲界面的卷可以折叠」）。
+              **「N 章」留在按钮里、不折进去**：折起来之后这一行是这一卷屏幕上剩下
+              的全部，而「这里面有几章」正是折起来的人唯一还想知道的事。
+            */}
+            <button
+              type="button"
+              aria-expanded={!folded}
+              onClick={() => toggle(bucket.key)}
+              className="flex w-full items-center gap-2 text-left"
+            >
+              <Chevron open={!folded} className="text-[#c0b4a6]" />
               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#d79a35]" />
-              <div className="min-w-0 flex-1 truncate text-[14px] font-medium text-[#4f4842]">
+              <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-[#4f4842]">
                 {bucket.title}
-              </div>
+              </span>
               <span className="shrink-0 text-[12px] text-[#aaa095]">
                 {bucket.chapters.length} 章
               </span>
-            </div>
+            </button>
 
             {/* 「未分卷」是一个虚构的分组、不是一个卷，它没有卷纲可写。 */}
-            {volume !== null && (
+            {!folded && volume !== null && (
               <textarea
                 ref={holdBox(`volume:${volume.id}`)}
                 aria-label={`卷纲 · ${volume.title}`}
@@ -179,11 +302,16 @@ export function VolumesSurface() {
               />
             )}
 
+            {/* 折起来的时候**章纲那一摞整片不画**，不是画出来再用 CSS 藏起来：
+                藏起来的框照样在 DOM 里，Tab 走得进去、跳转 effect 也照样找得到
+                它，作者会被送进一个屏幕上看不见的框里打字。 */}
+            {!folded && (
             <div className="mt-3 space-y-3">
               {bucket.chapters.map((chapter) => (
                 <div
                   key={chapter.id}
-                  className="rounded-xl border border-[#eee6dd] bg-[#faf8f4] px-3 py-2.5"
+                  ref={holdRow(`chapter:${chapter.id}`)}
+                  className="scroll-mt-5 rounded-xl border border-[#eee6dd] bg-[#faf8f4] px-3 py-2.5"
                 >
                   <div className="flex items-center gap-2">
                     <div className="min-w-0 flex-1 truncate text-[13px] text-[#645b53]">
@@ -193,23 +321,20 @@ export function VolumesSurface() {
                       {chapter.wordCount || "—"}
                     </span>
                     {/*
-                      删章的入口只有这一处，理由和「编辑只有这一处」是同一条：这一
-                      格就是一章的详情面板，而「删时间点」也是摆在选中那一个时刻的
-                      详情面板里。创作页那棵树放不下它——232px 的侧栏里那一行已经有
-                      一个跳转箭头，把「删章」摆在离它一个像素的地方，就是在制造误
-                      点。〔＋ 新建章〕仍然留在创作页，那是另一件事。
+                      **删章不在这里了。** 原本只此一处，理由和「编辑只有这一处」
+                      是同一条：这一格就是一章的详情面板，而「删时间点」也是摆在选
+                      中那一个时刻的详情面板里；当时不肯放去创作页那棵树，是因为
+                      232px 的侧栏里那一行已经有一个跳转箭头，把「删章」摆在离它一
+                      个像素的地方就是在制造误点。
+
+                      作者 2026-09-09 裁掉了这一条，原话是「大纲界面的章纲旁边去掉
+                      删除按钮。删除按钮转移到创作页左侧栏章名 ↗ 的下方……即章节标
+                      题右上角 ↗ 右下角 x」——而他挑的这个摆法恰好把上面那句反对
+                      意见答掉了：↗ 在右上、× 在右下，隔着一整行的高度，奔着箭头去
+                      的手滑落不到删章上。搬去了 `VariantAWrite` 的 `OutlineJump`，
+                      连同摆确认那一段（`confirmDeleteChapter`）一起。
+                      〔＋ 新建章〕本来就在创作页，那是另一件事。
                     */}
-                    <TinyButton
-                      aria-label={`删除「${chapter.title}」`}
-                      onClick={() => {
-                        void session.deleteChapter(chapter.id, (impact) =>
-                          confirmDeleteChapter(chapter.title, impact),
-                        );
-                      }}
-                      className="shrink-0 border border-[#e9caca] px-2 py-0.5 text-[12px] text-[#a66060]"
-                    >
-                      删除
-                    </TinyButton>
                   </div>
                   <textarea
                     ref={holdBox(`chapter:${chapter.id}`)}
@@ -232,9 +357,11 @@ export function VolumesSurface() {
                 <p className="text-[12px] text-[#a0958a]">这一卷里还没有章。</p>
               )}
             </div>
+            )}
           </section>
           );
         })}
+      </div>
       </div>
     </div>
   );

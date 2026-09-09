@@ -47,7 +47,7 @@ import type { components, operations } from "./schema";
  * | Route | Why it is not wired |
  * | --- | --- |
  * | `DELETE /beats/{id}`, `PUT /chapters/{id}/beats/order` | No surface deletes a beat, and none reorders one (grepped across `frontend/src`). A client function with no call site is a function nobody tests |
- * | `PATCH` / `DELETE /story-lines`, `PUT /story-lines/order` | No surface renames, recolours, deletes or reorders a line. `POST` left this table when 空包开工引导 wired 建线 (`createStoryLine`) — the ledger's own rule, applied |
+ * | `PATCH /story-lines`, `PUT /story-lines/order` | No surface renames, recolours or reorders a line. `POST` left this table when 空包开工引导 wired 建线 (`createStoryLine`), and `DELETE` left it when 计划页左栏 grew 删线 (`deleteStoryLine`) — the ledger's own rule, applied twice |
  * | `GET /time-nodes/{id}/delete-impact` | The four things it counts — plan nodes, 对应正文, chapters pinned to the moment, card snapshots — are all reachable in the client now that `cards-into-the-package` has landed, and `timePointUsage` already computes the same numbers. It computes them *synchronously*, which is what `window.confirm` needs and an awaited round trip cannot give; a bulk 「全部删除」 would also turn into N round trips. The server's own count is not left unchecked — it comes back as `cleared` on the DELETE and is reconciled against there, one step later than the confirm |
  * | `GET /concepts/{id}/delete-impact` | Same shape of reason: it feeds the 「连带失效 N 条关系」 confirm, on a surface this line must not touch (spec §7) |
  *
@@ -1113,6 +1113,41 @@ export function deleteChapter(
   chapterId: string,
 ): Promise<ChapterCascadeResult> {
   return sendDeletion(`/chapters/${id(chapterId)}`, chapterClearedOf);
+}
+
+/**
+ * 删一条故事线之前，问一句「会带走多少东西」。
+ *
+ * **回的是 `ChapterDeleteImpact`，那是后端复用了一个模型名，不是它在数章。** 后端
+ * `story_line_delete_impact`（`backend/plan.py`）数的是这条线底下的 `plan_node`，
+ * 和挂在这些节点上的 `text_ref`——`story_line → plan_node → text_ref` 两级
+ * `ON DELETE CASCADE`。剩下两个键**结构上恒为 0**：节拍只挂在章上，协作脉络的焦点
+ * 也只有章那一种形状，两者都没有一条通到 `story_line` 的外键。所以确认框里**不许
+ * 念这两个 0**，见 `PlanWorkbench` 的 `confirmDeleteLine`。
+ *
+ * 那为什么还要真的往返一次？两个数这一端其实都数得出来。因为「能数」和「该由谁
+ * 数」是两回事：级联到哪一步为止是后端那两条外键说了算，这一端自己数一遍就是把同
+ * 一条规矩抄成了两份，日后后端加一级级联，屏幕上的数不会红、只会悄悄少。同
+ * `fetchChapterDeleteImpact`：读不回来传 `null` 下去，界面明说这次没算出来。
+ */
+export async function fetchStoryLineDeleteImpact(
+  lineId: string,
+): Promise<Fetched<ChapterDeleteImpact>> {
+  const answered = await request(
+    `/story-lines/${id(lineId)}/delete-impact`,
+    "GET",
+  );
+  return checked(answered, isChapterDeleteImpact, "删线预检");
+}
+
+/**
+ * 删一条故事线。回包里的 `deleted` 是**这条线加上跟着走的每一个计划节点、每一处
+ * 对应正文**（后端 `delete_story_line` 显式列出来的那三段），所以对账拿的是这一份
+ * 完整清单，不是「线自己一个 id」——只比线，级联到哪一步永远看不出来。没有
+ * `cleared` 那本账：这一条删掉的是行本身，不是把别人身上的指向抹平。
+ */
+export function deleteStoryLine(lineId: string): Promise<DeletionResult> {
+  return sendDeletion(`/story-lines/${id(lineId)}`);
 }
 
 // ---------------------------------------------------------------------------

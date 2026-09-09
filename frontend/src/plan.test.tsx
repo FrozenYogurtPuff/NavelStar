@@ -76,6 +76,7 @@ function stubPackage(options: {
       ),
     ),
   );
+  const lines = new Set(work.lines.map((line) => line.id));
   let revision = 0;
 
   const siblingsOf = (lineId: string, parentId: string | null) =>
@@ -113,6 +114,32 @@ function stubPackage(options: {
       calls.push(call);
       const forced = options.fail?.(call) ?? null;
       if (forced !== null) return forced;
+
+      /**
+       * 删线的预检。**这一支要摆在 `revision += 1` 前面**：它是一次读，读不许把包
+       * 的版本号往前推。两个真数按种子现算（`backend/plan.py` 的
+       * `story_line_delete_impact` 数的就是这两样），另外两个键结构上恒为 0——写死
+       * 它们不是偷懒，是把后端那两条「没有通到故事线的外键」照抄过来。
+       */
+      const impact = /\/api\/story-lines\/([^/?]+)\/delete-impact$/.exec(
+        call.url,
+      );
+      if (impact !== null && call.method === "GET") {
+        const lineId = decodeURIComponent(impact[1]);
+        if (!lines.has(lineId)) return missing("no such story line");
+        const own = [...nodes.entries()]
+          .filter(([, held]) => held.lineId === lineId)
+          .map(([nodeId]) => nodeId);
+        return json(200, {
+          planNodes: own.length,
+          textRefs: [...refs.values()].filter((item) =>
+            own.includes(item.nodeId),
+          ).length,
+          beats: 0,
+          threads: 0,
+        });
+      }
+
       revision += 1;
       const accept = (extra: Record<string, unknown> = {}) => {
         const body = { revision, ...extra };
@@ -221,6 +248,27 @@ function stubPackage(options: {
           if (held !== undefined) held.position = index;
         });
         return accept();
+      }
+
+      /**
+       * 删一条线。回的 `deleted` 是**线 + 整批节点 + 整批对应正文**，照
+       * `delete_story_line` 那三段列出来的顺序：这一份不真的算一遍，「对账对不上」
+       * 就造不出来，那两条对账测试也就永远绿。
+       */
+      const line = /\/api\/story-lines\/([^/?]+)$/.exec(call.url);
+      if (line !== null && call.method === "DELETE") {
+        const lineId = decodeURIComponent(line[1]);
+        if (!lines.has(lineId)) return missing("no such story line");
+        const doomed = [...nodes.entries()]
+          .filter(([, held]) => held.lineId === lineId)
+          .map(([nodeId]) => nodeId);
+        const cleared = [...refs.entries()]
+          .filter(([, item]) => doomed.includes(item.nodeId))
+          .map(([refId]) => refId);
+        lines.delete(lineId);
+        doomed.forEach((gone) => nodes.delete(gone));
+        cleared.forEach((gone) => refs.delete(gone));
+        return accept({ deleted: [lineId, ...doomed, ...cleared] });
       }
 
       const ref = /\/api\/text-refs\/([^/?]+)$/.exec(call.url);
@@ -503,6 +551,276 @@ describe("计划树 · 删除一整棵子树", () => {
       "PATCH /api/plan-nodes/n4",
       "DELETE /api/plan-nodes/n3",
     ]);
+  });
+});
+
+/**
+ * 删一条故事线（作者 2026-09-09：「故事线支持删除」）。
+ *
+ * 四步和删章、删子树是同一套，这里盯的是**只有在写入这一侧才看得见**的三件事：
+ * 对账那份清单里到底有什么、`flush` 有没有排在 `DELETE` 前面、以及作者说不删的时候
+ * 是不是真的一个字节都没写。左栏那颗 × 长在哪、确认框里念哪几个数，是界面的事，在
+ * `variants/story-lines.test.tsx`。
+ *
+ * 用的是 l2「北衙旧案」：它底下两个根节点（n5、n8），身上一共六处对应正文——**级联
+ * 的两级都不是 0**，所以「清单里少了一级」这件事造得出来。拿只有一个节点、零处对应
+ * 的线来测，漏掉一整级也照样绿。
+ */
+describe("计划树 · 删一条故事线", () => {
+  const lineIdsOf = (session: () => Session) =>
+    session().planWork.lines.map((line) => line.id);
+
+  /** 这一条线上真正挂着的那两级，按种子数——和 session 该算出来的是同一份。 */
+  const doomedOf = (lineId: string) => {
+    const own = work.nodes.filter((node) => node.lineId === lineId);
+    return {
+      nodes: own.map((node) => node.id),
+      refs: own.flatMap((node) => node.textRefs.map((ref) => ref.id)),
+    };
+  };
+
+  it("点头之后线和它底下的节点一起没了，DELETE 只发一条", async () => {
+    const calls = stubPackage();
+    const session = open();
+    await act(async () => {
+      await session().deleteStoryLine("l2", () => true);
+    });
+    await settle();
+
+    expect(of(calls, "DELETE").map((call) => call.url)).toEqual([
+      "/api/story-lines/l2",
+    ]);
+    expect(lineIdsOf(session)).toEqual(["l1"]);
+    expect(nodeOf(session, "n5")).toBeUndefined();
+    expect(nodeOf(session, "n8")).toBeUndefined();
+    // l1 底下一个节点都不许跟着走。
+    expect(idsOf(session, "l1", null)).toEqual(["n1", "n3", "n6"]);
+    expect(session().writeError).toBeNull();
+  });
+
+  /**
+   * 对账那份清单**必须把对应正文算进去**。
+   *
+   * 服务端这一次只报了「线 + 两个节点」，六处对应正文一个没提——这正是「级联在服务
+   * 端半路停下」的样子。清单里只放线自己那个 id，这一条不可能红：`["l2"]` 和
+   * `["l2"]` 永远对得上，往后后端漏删多少级都看不出来。
+   */
+  it("服务端漏报了跟着走的那六处对应正文，报错并把整条线放回来", async () => {
+    const gone = doomedOf("l2");
+    const calls = stubPackage({
+      answer: (call, body) =>
+        call.method === "DELETE"
+          ? { ...body, deleted: ["l2", ...gone.nodes] }
+          : body,
+    });
+    const session = open();
+    await act(async () => {
+      await session().deleteStoryLine("l2", () => true);
+    });
+    await waitFor(() => expect(session().writeError).not.toBeNull());
+    await settle();
+
+    expect(of(calls, "DELETE")).toHaveLength(1);
+    expect(lineIdsOf(session)).toEqual(["l1", "l2"]);
+    expect(nodeOf(session, "n5")).toBeDefined();
+    expect(nodeOf(session, "n8")).toBeDefined();
+    // 服务端与这一端各自的那份清单都要报出来，作者才分得清是哪一级分的家。
+    expect(session().writeError).toContain("ref-n8-1");
+    expect(session().saveStatus).toBe("error");
+  });
+
+  /**
+   * 反过来一次：服务端把**别人家的**节点也算进了这一刀。清单只比长度、或者干脆
+   * 「以服务端为准」，这一条同样看不出来。
+   */
+  it("服务端多删了一条不属于这条线的东西，照样报错", async () => {
+    const gone = doomedOf("l2");
+    stubPackage({
+      answer: (call, body) =>
+        call.method === "DELETE"
+          ? { ...body, deleted: ["l2", ...gone.nodes, ...gone.refs, "n1"] }
+          : body,
+    });
+    const session = open();
+    await act(async () => {
+      await session().deleteStoryLine("l2", () => true);
+    });
+    await waitFor(() => expect(session().writeError).not.toBeNull());
+    await settle();
+
+    expect(lineIdsOf(session)).toEqual(["l1", "l2"]);
+    expect(session().writeError).toContain("n1");
+  });
+
+  it("删之前先把压在这条线上的编辑发出去，PATCH 排在 DELETE 前面", async () => {
+    const calls = stubPackage();
+    const session = open();
+    act(() => session().updateNode("n5", { title: "北衙那批纸" }));
+    // 一格时间都不推进：这一笔还压在防抖里。
+    expect(calls).toHaveLength(0);
+
+    await act(async () => {
+      await session().deleteStoryLine("l2", () => true);
+    });
+    await settle();
+
+    expect(
+      calls
+        .filter((call) => call.method !== "GET")
+        .map((call) => `${call.method} ${call.url}`),
+    ).toEqual(["PATCH /api/plan-nodes/n5", "DELETE /api/story-lines/l2"]);
+  });
+
+  /**
+   * 取消之后**一个字节都不许写**。「屏幕上这条线还在」在「答了否」和「照删了、只是
+   * 回滚又把它放回来」这两种情况下长得一模一样，所以这里问的是有没有写请求出去——
+   * 同删章那一条。预检那一次 GET 是要发的：不先拿到数，就没有可给作者的数。
+   */
+  it("作者说不删，读了预检、一个写请求都没发", async () => {
+    const calls = stubPackage();
+    const session = open();
+    await act(async () => {
+      await session().deleteStoryLine("l2", () => false);
+    });
+    await settle();
+
+    expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
+      "GET /api/story-lines/l2/delete-impact",
+    ]);
+    expect(lineIdsOf(session)).toEqual(["l1", "l2"]);
+    expect(nodeOf(session, "n8")).toBeDefined();
+  });
+
+  /** 预检读不回来，`ask` 收到的是 `null`——不许当成一组 0 递给界面。 */
+  it("预检读失败时递给界面的是 null，不是四个 0", async () => {
+    stubPackage({
+      fail: (call) =>
+        call.url.endsWith("/delete-impact")
+          ? new Response("boom", { status: 500 })
+          : null,
+    });
+    const session = open();
+    const seen: (unknown | null)[] = [];
+    await act(async () => {
+      await session().deleteStoryLine("l2", (impact) => {
+        seen.push(impact);
+        return false;
+      });
+    });
+
+    expect(seen).toEqual([null]);
+  });
+
+  /** 数是后端给的，不是这一端自己数的——递到界面手上的就是回包那四个键。 */
+  it("拿到的两个真数就是后端数出来的那两个，另外两个是 0", async () => {
+    stubPackage();
+    const session = open();
+    const gone = doomedOf("l2");
+    let seen: unknown = "没问过";
+    await act(async () => {
+      await session().deleteStoryLine("l2", (impact) => {
+        seen = impact;
+        return false;
+      });
+    });
+
+    expect(seen).toEqual({
+      planNodes: gone.nodes.length,
+      textRefs: gone.refs.length,
+      beats: 0,
+      threads: 0,
+    });
+  });
+
+  /**
+   * **删的正是作者正在排的那条线：三个指针一起动。**
+   *
+   * 只挪 `lineId`、把 `planFocusId` 留在原地，屏幕上看到的是「线换了」——直到
+   * `activeLineId` 那一句（`focusNode?.lineId ?? session.lineId`）把它拽回被删掉的
+   * 那条线上。所以这里三样都要看：落在哪条线、焦点清没清、选中的是不是接任那条线
+   * 根层的第一个。
+   */
+  it("删的是正在排的那条线，落到接任的那条上，焦点与选中一起跟过去", async () => {
+    stubPackage();
+    const session = open();
+    act(() => {
+      session().setLineId("l2");
+      session().setPlanFocus("n5");
+      session().setNodeId("n5");
+    });
+
+    await act(async () => {
+      await session().deleteStoryLine("l2", () => true);
+    });
+    await settle();
+
+    expect(session().lineId).toBe("l1");
+    expect(session().planFocusId).toBeNull();
+    expect(session().nodeId).toBe("n1");
+  });
+
+  /** 一条都不剩的时候没有接任的线，三样都退回 null——不许指着一条已经没有的线。 */
+  it("最后一条线删完，三样都退回 null", async () => {
+    stubPackage();
+    const session = open();
+    await act(async () => {
+      await session().deleteStoryLine("l1", () => true);
+    });
+    await act(async () => {
+      await session().deleteStoryLine("l2", () => true);
+    });
+    await settle();
+
+    expect(session().planWork.lines).toEqual([]);
+    expect(session().lineId).toBeNull();
+    expect(session().planFocusId).toBeNull();
+    expect(session().nodeId).toBeNull();
+  });
+
+  /**
+   * **光标不在这条线上，但焦点落在它底下**——时间页与创作页那几处跳转只调
+   * `setPlanFocus` + `setNodeId`，不碰 `lineId`，所以这个组合是真会出现的
+   * （`TimelineWorkbench.tsx:799`、`VariantAWrite.tsx:2313`）。
+   *
+   * 留着那个指向已删节点的 `planFocusId`，`activeLineId` 会顺着它跳回刚被删掉的线，
+   * 屏幕上是一条不存在的线的根层——一次看不见的复活。
+   */
+  it("焦点落在被删的那条线底下时清掉，正在排的那条线不跟着跳", async () => {
+    stubPackage();
+    const session = open();
+    act(() => {
+      session().setPlanFocus("n5");
+      session().setNodeId("n5");
+    });
+    expect(session().lineId).toBe("l1");
+
+    await act(async () => {
+      await session().deleteStoryLine("l2", () => true);
+    });
+    await settle();
+
+    expect(session().lineId).toBe("l1");
+    expect(session().planFocusId).toBeNull();
+    expect(session().nodeId).toBeNull();
+  });
+
+  /** 删的是别人家的线，作者手上正开着的那一格一动不动。 */
+  it("删别的线不动正在排的这一条的焦点与选中", async () => {
+    stubPackage();
+    const session = open();
+    act(() => {
+      session().setPlanFocus("n1");
+      session().setNodeId("n2");
+    });
+
+    await act(async () => {
+      await session().deleteStoryLine("l2", () => true);
+    });
+    await settle();
+
+    expect(session().lineId).toBe("l1");
+    expect(session().planFocusId).toBe("n1");
+    expect(session().nodeId).toBe("n2");
   });
 });
 
