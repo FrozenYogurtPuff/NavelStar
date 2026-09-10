@@ -1440,7 +1440,19 @@ export function spanLabel(work: Work, span: NarrativeSpan): string {
  *
  * 号这件事 2026-09-10 翻过一次，这里跟着改口：**章号是系统管的一个派生字段**，就是
  * 它在书里排第几（`chapterHeading`），不再是作者写在 `chapter.title` 里的一截约定；
- * 章名里从此不许有号，写入那三个入口都过 `normalizeChapterTitle` 剥掉。~~从前这里
+ * 章名里从此不许有号，写入的入口都过 `normalizeChapterTitle` 剥掉。~~写入那三个入
+ * 口~~——「三个」在**前端**是数不出来的，那多半数的是后端那一侧。数得出来的说法：
+ *
+ * - **前端两处**：`session.tsx:2286`（`createChapter`）、`session.tsx:2405`
+ *   （`renameChapter`）。（`VariantAWrite.tsx:3522` 那句是**注释**，说的是「上游已
+ *   经剥过了，这里不用剥第二遍」，不是入口，别数进去。）
+ * - **后端另有三处**：`manuscript.py:96`（新建）、`manuscript.py:333`（改名）、
+ *   `txt_import.py:80`（导入）。
+ *
+ * 已经落盘的旧数据由后端 schema migration 5 洗（`storage.py` 的
+ * `_renormalize_chapter_titles`），那是迁移，不是入口，别数进上面任何一栏。
+ *
+ * ~~从前这里
  * 写着「一章没有号这个字段，号是标题里的约定，而约定不是拿来解析的」~~——那是裁决
  * 之前的说法，今天每一句都不成立了。
  *

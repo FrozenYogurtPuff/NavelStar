@@ -899,13 +899,48 @@ describe("SessionProvider · 改一章的名字", () => {
     // 先被乐观改成空名、`PATCH` 拿回一个 200、屏幕上这一章的名字就空着，而库里还是
     // 旧名，没有任何一处会说这件事。
     //
-    // 现在补，是因为剥号规则要从「只认章」加宽到「章回节话篇部集」：加宽之后作者敲
-    // 「第三回」「第二话」也都会剥成空，这条路的入口从一种写法变成七种。
-    act(() => session().renameChapter("c1", "第三章"));
+    // `8cee6a8` 之后剥号规则从「只认章」加宽到「章回节话篇部集」七种，「空」的第二
+    // 种来法的入口跟着从一种写法变成七种，走的还是上面说的同一支。唯一的那一道就在
+    // 这里，所以七种一种都不能漏——漏掉哪一种，哪一种就会在屏幕上变成空名。
+    for (const bare of [
+      "第三章",
+      "第三回",
+      "第三节",
+      "第三话",
+      "第三篇",
+      "第三部",
+      "第三集",
+    ]) {
+      act(() => session().renameChapter("c1", bare));
+      // 逐个断言，不是只看最后一个：红的时候要看得出是哪一种漏了。
+      expect(chapterOf(session, "c1").title).toBe(before);
+    }
     await settleWrites();
     await waitFor(() => expect(patches(spy)).toEqual([]));
 
     expect(chapterOf(session, "c1").title).toBe(before);
+  });
+
+  it("「第三节课」不是光杆号：照常改名，照常发一次 PATCH", async () => {
+    // 上面那一条只证明「该挡的挡住了」。光有那一半，把 `CHAPTER_NUMBER_PREFIX` 整个
+    // 换成「凡是第开头一律剥空」也是全绿的——作者敲什么章名都会被静默吃掉，而没有
+    // 一条测试会红。所以这里补反向的一半：单位后面**紧跟着字**的（「第三节课」
+    // 「第一部分」「第三章程」）是完整的章名，不是号。
+    //
+    // 挡着这一支的是正则末尾那道**词内边界**（否定预查）。把那道预查删掉，这一条会
+    // 红在名字上（剥成空 → 走了上面那一支 → 名字不动、一个 `PATCH` 都没有）。
+    //
+    // 这一条要单独一个 `it`：上面那条断言 `patches(spy)` 恒等于 `[]`，这条恰恰要发
+    // 得出一次 `PATCH`，塞在一起两条会互相打架。
+    const spy = recorder();
+    const session = liveHeld(work);
+
+    act(() => session().renameChapter("c1", "第三节课"));
+
+    expect(chapterOf(session, "c1").title).toBe("第三节课");
+    await waitFor(() => expect(patches(spy)).toHaveLength(1));
+    expect(patches(spy)[0].url).toBe("/api/chapters/c1");
+    expect(patches(spy)[0].body).toEqual({ title: "第三节课" });
   });
 
   it("改名走合并器：一串按键是一次 PATCH，最后那个名字赢", async () => {
