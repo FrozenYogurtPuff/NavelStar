@@ -738,20 +738,23 @@ describe("current story time badge", () => {
   });
 
   /**
-   * **它摆在正文抬头里，跟「修订历史」同一列。**
+   * **它摆在正文抬头里，跟历史那颗同一列。**
    *
    * 这一颗来回搬过两次：先在正文抬头，中途收进页边协作的抬头，作者 2026-09-09 看完
    * 又搬了回来，原话「移动到正文部分修订历史下边吧」。搬家在 jsdom 里是看不见的——
    * 上面每一条 `screen.getByRole` 都是全屏找，摆哪里都绿。所以钉的是**落在谁底下**：
-   * 和「修订历史」同一个 `<header>` 里，且页边那一栏里没有第二颗。
+   * 和历史那颗同一个 `<header>` 里，且页边那一栏里没有第二颗。
+   *
+   * 作者原话里的「修订历史」那一颗 2026-09-10 已经整颗删掉（那一格连的是一具原型
+   * 壳子），同一条格子上今天剩的是「本章历史」，所以这里认的是它。
    */
-  it("摆在正文抬头「修订历史」那一列里，页边不再有", () => {
+  it("摆在正文抬头历史那一列里，页边不再有", () => {
     openWrite();
 
     const badge = screen.getByRole("button", {
       name: "当前故事时间：青绫抵司",
     });
-    const header = screen.getByText("修订历史").closest("header");
+    const header = screen.getByText("本章历史").closest("header");
     expect(header).not.toBeNull();
     expect(header!.contains(badge)).toBe(true);
 
@@ -763,54 +766,64 @@ describe("current story time badge", () => {
 });
 
 /**
- * 「这一章的历史」这颗按钮，也就是那一格的**唯一入口**。
+ * 「本章历史」这颗按钮，也就是那一格的**唯一入口**。
  *
  * 那一格自己的三个问题（有哪些份 / 差在哪 / 拿回这一章）钉在
  * `history/chapterVersions.test.ts` 与 `history/ChapterHistoryPanel.test.tsx` 里，
- * 这里一个字都不重复。这一条只问接线：按钮在不在「修订历史」旁边、点下去开的是不是
+ * 这里一个字都不重复。这一条只问接线：按钮在不在那条格子里、点下去开的是不是
  * 那一格、**问的是不是光标停着的那一章**。
  *
  * 第三问是这三问里唯一会悄悄坏掉的：面板自己不知道「当前是哪一章」，章号是这一屏传
  * 过去的。传错一个（比如手滑传成作品里的第一章）面板照开、列表照画，屏幕上看不出
  * 任何异样——作者点开的是别人的历史，拿回来的也是别人的正文。所以断言落在**那一笔
  * 请求的路径**上，不在屏幕上。
+ *
+ * 2026-09-10 起这条格子上只有这一颗。从前它旁边还有一颗「修订历史」，开的是一具原型
+ * 壳子：抬头写死「第三章的修订」，列表画的是种子里那四条假修订，三颗按钮一颗都没接
+ * `onClick`。作者裁决保留那具壳子的样子、把真东西搬进去，于是那一颗整颗删掉——所以
+ * 这里认位置不再靠它，靠的是同一条格子上的「自动保存」。
  */
-describe("这一章的历史 · 入口", () => {
-  /**
-   * 三处各红过一遍：
-   *  - 按钮留着、那一格的挂载条件写死成 `false`（等于线没接上），
-   *    `TestingLibraryElementError: Unable to find role="dialog" and name "这一章的历史"`。
-   *  - `chapterId={chapter.id}` 换成 `chapterId={session.planWork.chapters[0].id}`，
-   *    `AssertionError: expected [ 'GET /api/chapters/c1/history' ] to deeply equal`
-   *    `[ 'GET /api/chapters/c3/history' ]`——这就是上面说的那种屏幕上看不出来的错。
-   *  - 按钮挪出「修订历史」那一行（挪到底下那一列里，和当前故事时间做伴），
-   *    `AssertionError: expected false to be true`。
-   */
-  it("摆在「修订历史」旁边，点开问的是光标停着的那一章", async () => {
+describe("本章历史 · 入口", () => {
+  /** 这一格开着的时候只会读这一条。回一张空清单：列表画成什么样不归这个文件管。 */
+  function watchHistoryCalls(): string[] {
     const seen: string[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input instanceof Request ? input.url : input);
         seen.push(`${(init?.method ?? "GET").toUpperCase()} ${url}`);
-        // 这一格开着的时候只会读这一条。回一张空清单：列表画成什么样不归这条测试管。
         return new Response("[]", {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
       }),
     );
+    return seen;
+  }
+
+  /**
+   * 三处各红过一遍：
+   *  - 按钮留着、那一格的挂载条件写死成 `false`（等于线没接上），
+   *    `TestingLibraryElementError: Unable to find role="dialog" and name "本章历史"`。
+   *  - `chapterId={chapter.id}` 换成 `chapterId={session.planWork.chapters[0].id}`，
+   *    `AssertionError: expected [ 'GET /api/chapters/c1/history' ] to deeply equal`
+   *    `[ 'GET /api/chapters/c3/history' ]`——这就是上面说的那种屏幕上看不出来的错。
+   *  - 按钮挪出「自动保存」那一行（挪到底下那一列里，和当前故事时间做伴），
+   *    `AssertionError: expected false to be true`。
+   */
+  it("摆在「自动保存」旁边，点开问的是光标停着的那一章", async () => {
+    const seen = watchHistoryCalls();
 
     openWrite();
 
-    // 摆在哪儿：和「修订历史」同一条格子里，同 `当前故事时间` 那一条的问法。
-    const entry = screen.getByRole("button", { name: "这一章的历史" });
-    const row = screen.getByText("修订历史").closest("div");
+    // 摆在哪儿：和「自动保存」同一条格子里，同 `当前故事时间` 那一条的问法。
+    const entry = screen.getByRole("button", { name: "本章历史" });
+    const row = screen.getByText("自动保存").closest("div");
     expect(row).not.toBeNull();
     expect(row!.contains(entry)).toBe(true);
 
     fireEvent.click(entry);
-    await screen.findByRole("dialog", { name: "这一章的历史" });
+    await screen.findByRole("dialog", { name: "本章历史" });
 
     // 光标停在第三章（`openWrite` 里点的「青绫纸」），所以问的必须是 `c3`。
     // 只挑历史那几条：这一屏开着就在跟后端说话（设置、协作那一串），全都算进来的话
@@ -818,13 +831,61 @@ describe("这一章的历史 · 入口", () => {
     expect(seen.filter((call) => call.includes("/history"))).toEqual([
       "GET /api/chapters/c3/history",
     ]);
+  });
+
+  /**
+   * **这条格子上只有一颗历史入口，名字是「本章历史」。**
+   *
+   * 「修订历史」那一颗删得干不干净，屏幕上只有这一个问法：那四个字一处都不许再出现。
+   * 顺带钉住「只有一颗」——那一颗要是哪天被谁加回来，它多半就加回原处。
+   *
+   * 红过：把删掉的那颗原样加回去（`<Glyph name="history" />修订历史` 那一整块），
+   * `AssertionError: expected <button …>…</button> to be null`。
+   */
+  it("这条格子上只剩一颗，「修订历史」四个字全屏没有", () => {
+    openWrite();
+
+    const row = screen.getByText("自动保存").closest("div")!;
+    expect(
+      within(row).getByRole("button", { name: "本章历史" }),
+    ).toBeInTheDocument();
+    expect(within(row).getAllByRole("button")).toHaveLength(1);
+    expect(screen.queryByText("修订历史")).toBeNull();
+  });
+
+  /**
+   * **抬头第二行说的是当前这一章，不是写死的一句话。**
+   *
+   * 这一条是那具被删掉的壳子留下的教训：它抬头上写死「第三章的修订」，翻到哪一章都
+   * 这么写，而作者屏幕上开着的是第一章。一句永远对着某一章说、对其余每一章说谎的
+   * 话，喂一章是看不出来的——两次都绿。所以这里喂两章，比两次。
+   *
+   * 红过：把 `chapterName={chapterLabel}` 换成写死的 `chapterName="第三章的修订"`，
+   * `AssertionError: expected '本章历史第三章的修订正在读本章历史…' to contain '第3章 青绫纸'`。
+   */
+  it("抬头第二行跟着当前这一章走，两章各是各的", async () => {
+    watchHistoryCalls();
+    openWrite();
+
     // 抬头下面那行小字接的是同一对号和名，不是又算了一份。**这里是「第3章」不是
     // 「第三章」**，虽然样例书里那一章的标题写的是后者：号由 `chapterHeading` 归一
     // 成阿拉伯数字，抬头上印的也正是「第3章」（`chapterNumber` 那一条钉的就是这个）。
     // 两边对得上才说明名字只算了一份——写成「第三章」反而是又翻了一遍。
-    expect(
-      screen.getByRole("dialog", { name: "这一章的历史" }).textContent ?? "",
-    ).toContain("第3章 青绫纸");
+    fireEvent.click(screen.getByRole("button", { name: "本章历史" }));
+    const onThree =
+      (await screen.findByRole("dialog", { name: "本章历史" })).textContent ?? "";
+    expect(onThree).toContain("第3章 青绫纸");
+    expect(onThree).not.toContain("第1章 入司");
+
+    // 换一章再开一次。先关：这一格开着的时候是一层盖满屏幕的遮罩，作者在浏览器里
+    // 也点不到侧栏（`chapterHistoryOpen` 头上那段注释说的就是这件事）。
+    fireEvent.click(screen.getByRole("button", { name: "关闭本章历史" }));
+    goToChapter("入司");
+    fireEvent.click(screen.getByRole("button", { name: "本章历史" }));
+    const onOne =
+      (await screen.findByRole("dialog", { name: "本章历史" })).textContent ?? "";
+    expect(onOne).toContain("第1章 入司");
+    expect(onOne).not.toContain("第3章 青绫纸");
   });
 });
 
@@ -1628,7 +1689,7 @@ describe("上下文清单 · 页边说明", () => {
     openWrite();
     expect(document.body.textContent).not.toContain("当前故事时间来源");
     // 那枚时间标签不在这一条的范围里，仍然照旧——只是它 2026-09-09 从页边搬去了正文
-    // 抬头，所以这里不再往侧栏里找。在哪一格由「摆在修订历史底下」那一条钉。
+    // 抬头，所以这里不再往侧栏里找。在哪一格由「摆在历史那一列里」那一条钉。
     expect(
       screen.getByRole("button", { name: "当前故事时间：青绫抵司" }),
     ).toBeInTheDocument();

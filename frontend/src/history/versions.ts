@@ -52,7 +52,7 @@ const AUTOMATIC_REASON: Record<Exclude<HistorySource, "manual">, string> = {
 /**
  * 手动那条没名字时显示什么。后端拒收空名，所以这是给历史数据兜底的。
  *
- * **全仓只有这一处，而且不导出。** 作品级和「这一章的历史」两张面板显示一行叫什么
+ * **全仓只有这一处，而且不导出。** 作品级和「本章历史」两张面板显示一行叫什么
  * 走的是同一个 `versionTitle`（理由在 `chapterVersions.ts` 「一行叫什么」那段），
  * 所以这句兜底没有第二个地方可以漂。曾经导出过一次，是给章级那份自己的标题函数用
  * 的——那份已经删了。
@@ -72,7 +72,7 @@ const UNNAMED = "未命名的一份";
  *
  * 只收 `{source, label}` 而不是整条 `HistoryVersion`，和下面 `VersionLike` 同一个办
  * 法、同一个理由：章级那一条回的是 `versionId` 不是 `id`、也没有 `packageTitle`，
- * 放宽之后「这一章的历史」不用补假字段就能直接调这一个（`ChapterHistoryPanel.tsx`），
+ * 放宽之后「本章历史」不用补假字段就能直接调这一个（`ChapterHistoryPanel.tsx`），
  * 而不是照抄一份。**这是一次纯类型放宽**，运行时一个字节没动。
  *
  * **写成泛型约束而不是 `version: {source, label}`，是必须的，别顺手改简单。** 后者
@@ -144,7 +144,7 @@ export function clockLabel(createdAt: string, now: Date): string {
 /**
  * 分组只认这三样。
  *
- * 收窄到这个形状而不是 `HistoryVersion`，是为了「这一章的历史」能真的复用下面这个
+ * 收窄到这个形状而不是 `HistoryVersion`，是为了「本章历史」能真的复用下面这个
  * 函数，而不是照抄一份。章级那一份回的是 `versionId` 不是 `id`、也没有
  * `packageTitle`，改成结构型之后它补一个 `id` 就进得来（`chapterVersions.ts` 的
  * `chapterVersionRow`）。**这是一次纯类型放宽**，运行时一个字节没动。
@@ -206,7 +206,7 @@ export function groupVersions<V extends VersionLike>(
  * 「刚才的改动已经还原」这半句，而历史面这几次请求失败时本地什么都没回滚，那半句
  * 是假的。同一个函数说两件不同的事，比两句话更贵。
  *
- * 导出是给「这一章的历史」用的（`chapterVersions.ts`）：那一格的失败是同一族——
+ * 导出是给「本章历史」用的（`chapterVersions.ts`）：那一格的失败是同一族——
  * 同一批路由、同样什么都没回滚。再写一份「连不上本机服务」就是两句会各自漂的话。
  */
 export function reasonOf(failure: WriteFailure): string {

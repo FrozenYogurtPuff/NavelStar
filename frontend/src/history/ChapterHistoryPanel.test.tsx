@@ -106,7 +106,7 @@ function open(onRestored: (message: string) => void = () => {}) {
   );
 }
 
-const panel = () => screen.getByRole("dialog", { name: "这一章的历史" });
+const panel = () => screen.getByRole("dialog", { name: "本章历史" });
 
 // ---------------------------------------------------------------------------
 // 问题一：有哪些份
@@ -120,7 +120,7 @@ describe("列表", () => {
    * 红过：把 `const title = versionTitle(row);` 换回 `const title = row.label;`，
    * `TestingLibraryElementError: Unable to find an element with the text: 当天第一次改动前.`
    */
-  it("开面板就去问这一章的历史，手动的画出来、自动的默认折叠", async () => {
+  it("开面板就去问本章历史，手动的画出来、自动的默认折叠", async () => {
     const calls = service();
     open();
 
@@ -141,7 +141,7 @@ describe("列表", () => {
 
   /**
    * 红过：把顶上那句 `view.notice` 不画，
-   * `AssertionError: expected '这一章的历史第一章 青绫抵司×你自己存的改结局之前1月3日 21:14那时…'`
+   * `AssertionError: expected '本章历史第一章 青绫抵司×你自己存的改结局之前1月3日 21:14那时…'`
    * `to contain '这一章在这 2 份存档里都不在场——它们都存在这一章写下之前。'`。
    */
   it("一份存档都没有和「都没有这一章」是两屏，后者照画列表", async () => {
@@ -342,7 +342,7 @@ describe("两张面板同一句", () => {
   /**
    * **这一条是这次改动的全部意义。**
    *
-   * 同一条存档，在作品级「历史版本」和章级「这一章的历史」里必须显示同一句话。它今天
+   * 同一条存档，在作品级「历史版本」和章级「本章历史」里必须显示同一句话。它今天
    * 是结构上成立的——两边调的是 `versions.ts` 同一个 `versionTitle`，章级那边没有第二
    * 个标题函数——而这一条是那个结构的守卫：谁在章级改回显示后端给的 `label`，两边就
    * 会各说各的，这一条当场红。

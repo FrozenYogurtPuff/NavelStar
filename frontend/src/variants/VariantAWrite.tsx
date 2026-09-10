@@ -1249,7 +1249,9 @@ function WriteSidebar({ dimmed }: { dimmed: boolean }) {
 
             ~~`<CurrentStoryTimePicker />`~~ 也不在这里了：作者 2026-09-09 原话
             「移动到正文部分修订历史下边吧」，那一颗搬去了 `WriteSurface()` 抬头右
-            边那一列，跟「自动保存 / 修订历史」同栏。搬走之后这个抬头常态下只剩一个
+            边那一列，跟「自动保存 / 本章历史」同栏（作者说的「修订历史」那一颗
+            2026-09-10 已经删掉，那一行剩的是「本章历史」）。搬走之后这个抬头常态下
+            只剩一个
             `ChangePreviewBanner`，而它没有预览的时候返回 `null`——也就是说常态下
             这里是一条只写着「页边协作」的空横条。**这一条已如实上报，没有自己加东
             西补位。**
@@ -3115,75 +3117,6 @@ function AddPicker({
   );
 }
 
-function HistorySheet() {
-  const session = useSession();
-  return (
-    <div
-      className="absolute inset-0 z-50 bg-[#172c2a]/20"
-      onClick={() => session.setHistoryOpen(false)}
-    >
-      <div
-        className="absolute right-0 top-0 h-full w-[410px] overflow-y-auto border-l border-[#d8cfc4] bg-[#fffdf9] p-6 shadow-2xl"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <div className="flex items-start justify-between">
-          <div>
-            <Kicker className="text-[#9c9187]">本章修订</Kicker>
-            <h2 className="mt-2 font-serif text-2xl text-[#2d3733]">
-              第三章的修订
-            </h2>
-          </div>
-          <button
-            type="button"
-            onClick={() => session.setHistoryOpen(false)}
-            className="text-xl text-[#a3988e]"
-          >
-            ×
-          </button>
-        </div>
-        <p className="mt-3 text-[13px] leading-5 text-[#8b8076]">
-          自动保存形成不可变修订。恢复会生成新修订，历史不会被抹掉。
-        </p>
-        <div className="mt-6 space-y-2">
-          {session.planWork.revisions.map((item, index) => (
-            <div
-              key={item.id}
-              className={`rounded-xl border p-3 ${index === session.planWork.revisions.length - 1 ? "border-[#e8c982] bg-[#fff8e8]" : "border-[#e4ddd5] bg-white"}`}
-            >
-              <div className="flex items-start gap-3">
-                <span className="mt-1 h-2 w-2 rounded-full bg-[#b87819]" />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between text-[14px] font-medium text-[#484039]">
-                    <span>{item.summary}</span>
-                    <span className="text-[12px] font-normal text-[#a59b91]">
-                      {item.at}
-                    </span>
-                  </div>
-                  <div className="mt-1 text-[12px] text-[#a1988e]">
-                    {item.source}
-                    {item.bookmark ? ` · 书签「${item.bookmark}」` : ""}
-                  </div>
-                </div>
-              </div>
-              <div className="mt-3 flex gap-2 pl-5">
-                <TinyButton className="border border-[#d8cfc4] bg-white text-[#665b52]">
-                  查看差异
-                </TinyButton>
-                {index !== session.planWork.revisions.length - 1 && (
-                  <TinyButton className="text-[#9a5a00]">恢复这一版</TinyButton>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-        <div className="mt-5 rounded-xl border border-dashed border-[#d8cfc4] p-4 text-center text-[13px] text-[#998e84]">
-          <Glyph name="plus" /> 给某一版加书签
-        </div>
-      </div>
-    </div>
-  );
-}
-
 export function WriteSurface() {
   const session = useSession();
   const { chapter, text, derived, time } = useChapter();
@@ -3202,16 +3135,21 @@ export function WriteSurface() {
   const [submitted, setSubmitted] = useState(false);
   const [initialBeatId, setInitialBeatId] = useState<string | null>(null);
   /**
-   * 「这一章的历史」开着没有。
+   * 「本章历史」开着没有。
    *
-   * **存在这一屏上，不上 session**——理由和隔壁 `session.historyOpen` 正相反：那一格
-   * 讲的是整部作品，三个页面都够得着；这一格问的是「当前这一章」，而只有正文这一屏
-   * 有「当前这一章」这个概念，别处拿着它也没有意义。
+   * **存在这一屏上，不上 session**——理由和 `session.versionsOpen` 正相反：那一格开
+   * 的是覆盖整部作品的存档点面板，顶栏菜单和正文按钮条隔着整棵组件树各有一个入口，
+   * 开的必须是同一张；这一格问的是「当前这一章」，而只有正文这一屏有「当前这一章」
+   * 这个概念，别处拿着它也没有意义。
    *
    * 它不必像 `titleEdit` 那样连着章号一起存：那一处会残留是因为这一屏**不随换章
    * 卸载**，而作者能一边改着名字一边从侧栏点走。这一格开着的时候是一层盖满屏幕的
    * 遮罩（`fixed inset-0`），侧栏点不动，换不了章，也就没有「开着的是上一章的历史」
    * 那种残留。
+   *
+   * **面板 2026-09-10 换成右侧抽屉之后，这一条一个字没变，`fixed` 也没让位。** 抽屉
+   * 的样子是从原先那张「修订历史」壳子抄来的，但那一张的遮罩是
+   * `absolute`，只盖得住正文那一片——侧栏照点、章照换。抄的是几何，不是这个。
    */
   const [chapterHistoryOpen, setChapterHistoryOpen] = useState(false);
   /**
@@ -3500,7 +3438,7 @@ export function WriteSurface() {
   /** 框里印的字：动过就是作者敲的那串，没动过就是当前章名。 */
   const titleDraft = titleEdit?.draft ?? chapterName;
   /**
-   * 「这一章的历史」抬头下面那行小字，说的是哪一章。
+   * 「本章历史」抬头下面那行小字，说的是哪一章。
    *
    * 抬头把号和名画成两行（`:3601` 与 `:3657`），面板那一行只有一行的位置，所以在这里
    * 接成一句——用的还是同一对 `chapterNumber` / `chapterName`，名字没另算第二份。空号
@@ -3685,30 +3623,36 @@ export function WriteSurface() {
                   <span className="h-2 w-2 rounded-full bg-emerald-500" />
                   自动保存
                 </span>
-                <button
-                  type="button"
-                  onClick={() => session.setHistoryOpen(true)}
-                  className="flex items-center gap-1 hover:text-[#9a5a00]"
-                >
-                  <Glyph name="history" />修订历史
-                </button>
                 {/*
-                  「这一章的历史」：同样那几份存档，只看当前这一章
+                  「本章历史」：同样那几份存档，只看当前这一章
                   （`history/ChapterHistoryPanel.tsx`）。
 
-                  **它是这一行里唯一不带记号的一颗，这是有意的。** 这一屏上两个记号都
-                  已经名花有主：`↺`（`history`）是左边这颗，`▤`（`file`）在正文按钮条
-                  上是「查看历史版本」（`ManuscriptToolbar.tsx:233`），而 `◷`（`clock`）
-                  是下面那颗当前故事时间。给它挑第三个记号，就是往一行里塞三种都表示
-                  「从前」的符号；借用其中任何一个，就是 `ui.tsx` 那段注释写明不许做的
-                  「同一屏上一个记号两个意思」。所以这里只有字。
+                  **这一行从前是两颗，2026-09-10 之后只剩这一颗。** 左边那颗叫「修订
+                  历史」，开的是一具原型壳子（`HistorySheet`）：抬头写死「第三章的修
+                  订」，翻到哪一章都这么写；列表画的是种子数据里那四条假修订
+                  （`session.tsx` 的 `withMockedPanels` 把 `planWork.revisions` 换成
+                  `fixture.ts` 的样例——后端 `storage.py` 那五格回的是 `[]`，屏幕上却
+                  有东西）；「查看差异」「恢复这一版」「给某一版加书签」三颗一颗都没接
+                  `onClick`。作者 2026-09-10 裁决：**壳子的样子留着，把真东西搬进去**
+                  ——这一格连着的是活的 `GET /chapters/{id}/history`，所以留下的是它，
+                  换上的是那具壳子的几何（右侧抽屉，见 `ChapterHistoryPanel.tsx`）。
+                  名字也一并收成「本章历史」。
+
+                  **它不带记号，这是有意的。** 这一屏上两个记号都已经名花有主：
+                  `▤`（`file`）在正文按钮条上是「查看历史版本」
+                  （`ManuscriptToolbar.tsx:233`），`◷`（`clock`）是下面那颗当前故事
+                  时间；`↺`（`history`）本来是左边那颗「修订历史」的，它没了，但那个
+                  记号在这一屏另有两处（重置上下文清单、把某张卡的版本退回默认）。给
+                  这一颗挑记号，要么是往一行里塞第三种都表示「从前」的符号，要么就是
+                  `ui.tsx` 那段注释写明不许做的「同一屏上一个记号两个意思」。所以这里
+                  只有字。
                 */}
                 <button
                   type="button"
                   onClick={() => setChapterHistoryOpen(true)}
                   className="hover:text-[#9a5a00]"
                 >
-                  这一章的历史
+                  本章历史
                 </button>
               </div>
               <CurrentStoryTimePicker time={time} derived={derived} />
@@ -3960,7 +3904,6 @@ export function WriteSurface() {
           在文稿中点击一个段落，或按住并上下拖动选择连续段落 · Esc 取消
         </button>
       )}
-      {session.historyOpen && <HistorySheet />}
       {chapterHistoryOpen && (
         <ChapterHistoryPanel
           chapterId={chapter.id}
@@ -3983,7 +3926,7 @@ export function WriteSurface() {
              * 和作品级还原那一条（`VariantA.tsx` 的 `afterWorkReplaced`）是同一个道理。
              *
              * 但**不学它那套 `stashRestoreNotice`**：那条回执带着一颗「打开历史版本」，
-             * 而撤销这一次的那个存档点不在作品级面板里，它在这一章的历史里。把回执穿过
+             * 而撤销这一次的那个存档点不在作品级面板里，它在本章历史里。把回执穿过
              * 重载送出去，就是把作者指向一个找不到东西的地方。代价是那句「已经换回…」
              * 在这条罕见的路上跟着没——换回去这件事本身是成了的，屏幕上是拿回来的那一份。
              */

@@ -22,7 +22,7 @@ import {
 import { versionTitle } from "./versions";
 
 /**
- * 「这一章的历史」：同样那几份存档，只看当前这一章。
+ * 「本章历史」：同样那几份存档，只看当前这一章。
  *
  * **判断不在这里**，全在 `chapterVersions.ts`——哪些排在上面、一行说什么、确认框
  * 说什么、失败说什么。这个文件只负责取数、把结果交给那些函数、把答案画出来。和
@@ -298,21 +298,34 @@ export function ChapterHistoryPanel({
   const view = chapterHistoryView(load);
 
   return (
+    /*
+      右侧抽屉，不是居中模态。**遮罩仍旧是 `fixed inset-0`**：作者裁决保留的是这具
+      壳子的样子（原「修订历史」那一张，右贴边 410px、`border-l`、不圆
+      角），而那一张的遮罩是 `absolute`，只盖得住正文那一片——侧栏照点，换得了章。
+      这一格问的是「当前这一章」，换章之后开着的就成了上一章的历史。所以搬过来的只
+      有几何：定位、宽度、那条左边线；盖满整屏这件事一个字不改（理由写在
+      `VariantAWrite.tsx` 那个 `chapterHistoryOpen` 头上）。
+
+      **只有内层滚。** 外面这层不给高度约束以外的任何滚动：抬头 `shrink-0`、列表
+      `flex-1 overflow-y-auto` 那套原样留着，抽屉自己 `overflow-hidden`。两层都滚就
+      是两根滚动条——那具壳子是整张 `overflow-y-auto` 连抬头一起滚的，那一半
+      **没有**抄过来。
+    */
     <div
-      className="fixed inset-0 z-40 grid place-items-center bg-[#172c2a]/35 p-6 backdrop-blur-[2px]"
+      className="fixed inset-0 z-40 bg-[#172c2a]/35 backdrop-blur-[2px]"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="这一章的历史"
-        className="relative flex max-h-full w-[560px] max-w-full flex-col overflow-hidden rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] shadow-2xl"
+        aria-label="本章历史"
+        className="absolute right-0 top-0 flex h-full w-[410px] max-w-full flex-col overflow-hidden border-l border-[#d8cfc4] bg-[#fffdf9] shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex shrink-0 items-center justify-between border-b border-[#e1d8ce] px-6 py-4">
           <div className="min-w-0">
             <div className="font-serif text-[17px] font-semibold text-[#273331]">
-              这一章的历史
+              本章历史
             </div>
             <div className="mt-0.5 truncate text-[12px] text-[#a1968b]">
               {chapterName}
@@ -320,7 +333,7 @@ export function ChapterHistoryPanel({
           </div>
           <button
             type="button"
-            aria-label="关闭这一章的历史"
+            aria-label="关闭本章历史"
             onClick={onClose}
             className="rounded-lg px-2 py-1 text-[#8d8277] transition hover:bg-[#f5f1eb]"
           >
@@ -352,7 +365,7 @@ export function ChapterHistoryPanel({
             <>
               {view.state === "loading" && (
                 <p className="px-3 py-6 text-center text-[13px] text-[#a1968b]">
-                  正在读这一章的历史…
+                  正在读本章历史…
                 </p>
               )}
               {view.state === "unavailable" && (

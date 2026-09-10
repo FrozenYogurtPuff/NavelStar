@@ -232,17 +232,12 @@ export type Session = {
   /** 📌 — entries added by hand, in the order they were added. */
   contextAdditions: ContextAddition[];
   candidateId: string;
-  historyOpen: boolean;
   /**
    * 作品级那个「历史版本」面板（`history/HistoryPanel.tsx`）开着没有。
    *
    * 它原来是 `TopBar` 里的一个 `useState`，因为当时只有一个入口去开它（作品菜单里
    * 那一项）。现在正文上头那条按钮条也有一颗「查看历史版本」，而这两处隔着整棵组件
    * 树——**开的必须是同一个面板**，不是各画一个。所以这一格搬到 session 上来。
-   *
-   * 和上面那个 `historyOpen` 不是一件事，别合并：那一格开的是创作页里那张「第三章的
-   * 修订」小抽屉（`HistorySheet`），只讲当前这一章；这一格开的是覆盖整部作品的存档
-   * 点面板，能还原、能撤销还原。名字像，管的东西差一个数量级。
    */
   versionsOpen: boolean;
   searchOpen: boolean;
@@ -342,7 +337,6 @@ export type Session = {
   resetContext: () => void;
 
   setCandidateId: (id: string) => void;
-  setHistoryOpen: (open: boolean) => void;
   setVersionsOpen: (open: boolean) => void;
   setSearchOpen: (open: boolean) => void;
   setCompose: (text: string) => void;
@@ -1001,7 +995,6 @@ function SessionState({
     [],
   );
   const [candidateId, setCandidateId] = useState("v1");
-  const [historyOpen, setHistoryOpen] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [compose, setCompose] = useState(
@@ -3552,7 +3545,6 @@ function SessionState({
       contextOverrides,
       contextAdditions,
       candidateId,
-      historyOpen,
       versionsOpen,
       searchOpen,
       compose,
@@ -3715,7 +3707,6 @@ function SessionState({
         setContextAdditions([]);
       },
       setCandidateId,
-      setHistoryOpen,
       setVersionsOpen,
       setSearchOpen,
       setCompose,
@@ -4051,7 +4042,6 @@ function SessionState({
       contextOverrides,
       contextAdditions,
       candidateId,
-      historyOpen,
       versionsOpen,
       searchOpen,
       compose,

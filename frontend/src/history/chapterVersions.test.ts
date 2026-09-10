@@ -17,7 +17,7 @@ import {
 import { versionTitle } from "./versions";
 
 /**
- * 「这一章的历史」判断层的测试。
+ * 「本章历史」判断层的测试。
  *
  * 按那一格要回答的三个问题分成三段：**有哪些份 / 差在哪 / 拿回来**。每一条都单独把
  * 被守的那一行改坏跑过一遍确认它会红，红的原文粘在下面各条的注释里。
@@ -211,7 +211,7 @@ describe("有哪些份", () => {
   it("读不出来时说清为什么，并且说明写入不受影响", () => {
     const view = chapterHistoryView(failed<ChapterHistoryEntry[]>("unreachable"));
     expect(view.state === "unavailable" ? view.message : "").toBe(
-      "这一章的历史暂时读不出来：连不上本机服务（后端没起来？）。你照常写，写入不受影响。",
+      "本章历史暂时读不出来：连不上本机服务（后端没起来？）。你照常写，写入不受影响。",
     );
   });
 

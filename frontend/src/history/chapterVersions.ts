@@ -9,7 +9,7 @@ import { manuscriptCharacterCount } from "../manuscript";
 import { clockLabel, groupVersions, reasonOf, type VersionGroups } from "./versions";
 
 /**
- * 「这一章的历史」背后的全部判断，一条 React 都不含——和 `versions.ts` 同一个分法、
+ * 「本章历史」背后的全部判断，一条 React 都不含——和 `versions.ts` 同一个分法、
  * 同一个理由：界面点得动、判断验不动。
  *
  * ## 这一格要回答的三个问题
@@ -136,7 +136,7 @@ export function chapterHistoryView(
   if (!load.ok) {
     return {
       state: "unavailable",
-      message: `这一章的历史暂时读不出来：${reasonOf(load.failure)}。你照常写，写入不受影响。`,
+      message: `本章历史暂时读不出来：${reasonOf(load.failure)}。你照常写，写入不受影响。`,
     };
   }
 
