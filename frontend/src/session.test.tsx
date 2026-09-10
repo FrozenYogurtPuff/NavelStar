@@ -890,6 +890,18 @@ describe("SessionProvider · 改一章的名字", () => {
     // 全是空白和整个空串是同一件事：`trim` 之后什么都不剩。
     act(() => session().renameChapter("c1", "   "));
     act(() => session().renameChapter("c1", ""));
+    // 第二种来法：敲的是「第三章」，`normalizeChapterTitle` 剥完什么都不剩。
+    //
+    // **这一种后端不报错。** 它 `strip()` 之后非空，过得了 `manuscript.py:331-332`
+    // 那一关，落在下面那一支（`:333-335`）：不写库、不推 revision、回 200，有
+    // `test_patch_chapter_title_keeps_original_when_normalization_is_blank` 钉着。
+    // 所以前端 `renameChapter` 里那一道是这一路上**唯一**的一道——它没了，本地 state
+    // 先被乐观改成空名、`PATCH` 拿回一个 200、屏幕上这一章的名字就空着，而库里还是
+    // 旧名，没有任何一处会说这件事。
+    //
+    // 现在补，是因为剥号规则要从「只认章」加宽到「章回节话篇部集」：加宽之后作者敲
+    // 「第三回」「第二话」也都会剥成空，这条路的入口从一种写法变成七种。
+    act(() => session().renameChapter("c1", "第三章"));
     await settleWrites();
     await waitFor(() => expect(patches(spy)).toEqual([]));
 

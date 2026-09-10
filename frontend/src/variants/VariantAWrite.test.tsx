@@ -1391,13 +1391,20 @@ describe("上下文清单 · 手动添加", () => {
     budget.words = 300;
     const calls = openWriteWithAgent();
     goToChapter("认纸");
-    expect(titlesIn("关联正文")).not.toContain("入司");
+    // ~~`not.toContain("入司")`~~ → 写全称。清单上每一条章都连着号
+    // （`chapterLabel`），手动加进去的这一条也一样（`session.tsx` 的 `case "text":`
+    // ——它是那条路上最后一处还裸用 `chapter.title` 的地方，跟着 `contextList.ts` 的
+    // 另外四处一起收齐了）。裸写「入司」的话这一句恒真，就不再是「第一章还没进清
+    // 单」的意思了。
+    expect(titlesIn("关联正文")).not.toContain("第1章 入司");
 
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加正文" }));
     const picker = screen.getByRole("dialog", { name: "添加哪一章正文" });
     fireEvent.click(within(picker).getByRole("button", { name: "选择 第1章 入司" }));
 
-    expect(titlesIn("关联正文").at(-1)).toBe("入司");
+    // 变异：这两行换回 `chapter.title` → 这一句红成
+    // `Expected: "第1章 入司" / Received: "入司"`。
+    expect(titlesIn("关联正文").at(-1)).toBe("第1章 入司");
     expect(await sentContextText(calls)).toContain("沈砚入司的那个晚上没有月亮。");
   });
 

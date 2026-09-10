@@ -3694,9 +3694,11 @@ export function WriteSurface() {
                   **这一行从前是两颗，2026-09-10 之后只剩这一颗。** 左边那颗叫「修订
                   历史」，开的是一具原型壳子（`HistorySheet`）：抬头写死「第三章的修
                   订」，翻到哪一章都这么写；列表画的是种子数据里那四条假修订
-                  （`session.tsx` 的 `withMockedPanels` 把 `planWork.revisions` 换成
-                  `fixture.ts` 的样例——后端 `storage.py` 那五格回的是 `[]`，屏幕上却
-                  有东西）；「查看差异」「恢复这一版」「给某一版加书签」三颗一颗都没接
+                  （当年 `session.tsx` 的 `withMockedPanels` 把 `planWork.revisions`
+                  换成了 `fixture.ts` 的样例——后端 `storage.py` 那几格回的是 `[]`，
+                  屏幕上却有东西。**那份假数据已经撤掉了**：壳子没了之后
+                  `planWork.revisions` 一个消费者都不剩，`withMockedPanels` 现在不再
+                  碰这一格）；「查看差异」「恢复这一版」「给某一版加书签」三颗一颗都没接
                   `onClick`。作者 2026-09-10 裁决：**壳子的样子留着，把真东西搬进去**
                   ——这一格连着的是活的 `GET /chapters/{id}/history`，所以留下的是它，
                   换上的是那具壳子的几何（右侧抽屉，见 `ChapterHistoryPanel.tsx`）。

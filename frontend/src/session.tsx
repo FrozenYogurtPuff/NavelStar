@@ -814,9 +814,10 @@ export function SessionProvider({ work, ...rest }: SessionProviderProps) {
 }
 
 /**
- * `revisions` / `context` / `candidates` / `analysis` / `thread` have no
- * tables: the panels behind them are still mock-ups, so the backend returns []
- * for all five and the sample seed fills them in — which is where they came
+ * `candidates` and `thread` have no tables: the panels behind them are still
+ * mock-ups, so the backend returns [] for them — as it does for `revisions`,
+ * `context` and `analysis`, which this function no longer fills in (see the
+ * measurement below) — and the sample seed stands in, which is where they came
  * from before any of this.
  *
  * **Kept, deliberately — the resemblance to `withDeferredCards` was on the
@@ -824,13 +825,38 @@ export function SessionProvider({ work, ...rest }: SessionProviderProps) {
  * surface that was: the moment the cards table landed, deleting it was the
  * whole of the work, because the real data walked in behind it. Nothing walks
  * in behind this one. There is no table to wait for, by design
- * (`storage.py:_load_unowned_sections`, design 1.4) — the five interfaces
- * themselves are unbuilt, and no one has decided what they hold. Deleting this
- * today would blank five panels that currently demonstrate correctly and would
- * bring no real data one day closer; it would only trade a named exception for
- * five empty rectangles. So the two came apart exactly where their reasons
- * differ, and this one goes the day the panels behind it are designed, not the
- * day its neighbour did.
+ * (`storage.py:_load_unowned_sections`, design 1.4) — the interfaces
+ * themselves are unbuilt, and no one has decided what they hold.
+ * ~~Deleting this today would blank five panels that currently demonstrate
+ * correctly and would bring no real data one day closer; it would only trade a
+ * named exception for five empty rectangles.~~ So the two came apart exactly
+ * where their reasons differ, and this one goes the day the panels behind it
+ * are designed, not the day its neighbour did.
+ *
+ * **划掉的那句对五格里的三格是假的：那三格背后没有面板会变空。** 2026-09-10 把
+ * 渲染路径重量了一遍（`*.test.*`、`api/schema.ts`、`fixture.ts` 之外），三格各
+ * 有各的出处，都不是推的：
+ *
+ * - `revisions` —— 画它的那具壳子（「修订历史」/`HistorySheet`）**已经删了**。
+ *   作者 2026-09-10 裁决把真东西搬进壳子的几何里，那一行现在只剩一颗「本章历
+ *   史」，连的是活的 `GET /chapters/{id}/history`；全过程写在
+ *   `variants/VariantAWrite.tsx:3690` 那段注释里。所以这一格不是「面板还没设
+ *   计」，是**面板已经建好并且换成了真数据**——这两件事在这个函数的理由里是相
+ *   反的方向。
+ * - `context` —— 原型那张扁平的 正在参考 单子，`contextList.ts` 取代了它。
+ *   `types.ts:329-331` 自己写着 no longer read by any surface；那里说的「both
+ *   go when those files are next opened」，这一格就是现在。（`model.ts` 的
+ *   `contextTone` 认的是 `ContextItem["kind"]` 这个**类型**，不是 `work.context`
+ *   这个字段，所以它照旧编译。）
+ * - `analysis` —— 一个消费者都没有，连一句注释都没有。
+ *
+ * 剩下的两格是真在屏幕上画东西的：`candidates` 在 `VariantAWrite.tsx:1135` 与
+ * `:3483`，`thread` 在 `:2116`。它们留下的理由和从前一样——面板还是原型，没人定
+ * 过它们装什么——所以这个函数还在，只是它要等的面板从五块收成了两块。
+ *
+ * 两个假阳性记在这儿，省得下一个人再量一遍：`VariantA.tsx` 那一串 `context` 是
+ * 那个卡片组件自己的布尔 prop，`agent/CollabThread.tsx` 那几处 `runtime.thread`
+ * 是协作运行时的对话流——两样都和 `work` 上这两个字段没关系。
  *
  * With `withDeferredCards` gone this is now the *only* reason `fixture.ts` is
  * still imported on the run path (child 5), and the recorded criterion narrows
@@ -838,20 +864,11 @@ export function SessionProvider({ work, ...rest }: SessionProviderProps) {
  * the seed values into a second module to make a grep come out clean would buy
  * a second truth and a second thing to remember to delete; leaving the import
  * where it is means it disappears the day this function does.
- *
- * One loose end noted rather than pulled: `work.context` is the prototype's
- * flat 正在参考 list, which `contextList.ts` superseded — no surface reads it,
- * only `model.ts`'s `contextTone` still compiles against it (`types.ts`). It
- * is left in the object above because emptying it here would change a
- * behaviour in a file this line does not own, to no one's benefit.
  */
 function withMockedPanels(loaded: Work): Work {
   return {
     ...loaded,
-    revisions: sampleWork.revisions,
-    context: sampleWork.context,
     candidates: sampleWork.candidates,
-    analysis: sampleWork.analysis,
     thread: sampleWork.thread,
   };
 }
@@ -2361,10 +2378,23 @@ function SessionState({
    * 己敲的「第三章 青绫纸」，过一会儿才被服务端的回包改回「青绫纸」，屏幕上闪一下。
    *
    * 空标题**在这里就挡掉**：一个请求都不发，名字也不动。「空」现在有两种来法——什
-   * 么都没敲，和只敲了「第三章」剥完什么都不剩——两种都照旧不写。后端
-   * `update_chapter` 里有同一道（`title.strip() == ""` 抛 `PackageError`），两道都
-   * 要：服务端那道是底线，这一道是不让作者眼睁睁看着抬头先变成空白、再被一次失败
-   * 弹回来。
+   * 么都没敲，和只敲了「第三章」剥完什么都不剩——两种都照旧不写。
+   *
+   * ~~后端 `update_chapter` 里有同一道（`title.strip() == ""` 抛 `PackageError`），
+   * 两道都要：服务端那道是底线~~ ——**「服务端那道是底线」对第二种来法不成立。**
+   * 两边都读过：后端对这两种空是**两种不同的回应**（`manuscript.py:331-335`）。
+   *
+   * - 什么都没敲：`title.strip() == ""` → 抛 `PackageError` → 422。这一种确实有服
+   *   务端兜着，前端这一道只是不让作者眼睁睁看着抬头先变空、再被一次失败弹回来。
+   * - 敲的是「第三章」：`strip()` 之后非空，过得了上面那一关，走的是**另一支**
+   *   ——`normalize_chapter_title` 剥完是空就**不写库、不推 revision、回 200**。这
+   *   是有意的，`backend/tests/test_manuscript.py` 的
+   *   `test_patch_chapter_title_keeps_original_when_normalization_is_blank` 钉着。
+   *
+   * 所以第二种来法上后端**不会报错**：这一道 `if (title === "") return;` 一旦没
+   * 了，本地 state 先被乐观改成空名、`PATCH` 发出去拿回一个 200、屏幕上那一章的名
+   * 字就空着，而库里还是旧名，**没有任何一处会说这件事**。这道闸不是「让作者少看一
+   * 次闪烁」，它是那一路上**唯一**的一道。
    *
    * **不碰 `version`。** 那个数是服务端每次存**正文**时推的（`types.ts`），改名走
    * 的是 `PATCH /chapters/{id}`，后端那一条只推包一级的 `revision`、一个字都没写
@@ -3490,8 +3520,9 @@ function SessionState({
   const reloadWork = async (): Promise<boolean> => {
     const result = await fetchWork();
     if (!result.ok) return false;
-    // 那五个还没有表的面板照旧由种子填（见 `withMockedPanels`）——重载一次不该
-    // 让它们变成五个空矩形。
+    // 还没有表的那两个面板照旧由种子填（~~五个~~ → 两个，见 `withMockedPanels`：
+    // `revisions` / `context` / `analysis` 三格背后已经没有面板了）——重载一次不该
+    // 让剩下这两个变成空矩形。
     const next = withMockedPanels(result.work);
     setWorkState(next);
     setRevision(next.revision);
@@ -4343,11 +4374,16 @@ function manualEntry(
         chapter.wordCount > 0
           ? chapter.wordCount
           : manuscriptCharacterCount(chapter.text, 0, chapter.text.length);
+      // 号连着一起写（`chapterLabel`）。同一张清单上不许有两种写法：`contextList.ts`
+      // 那边的选区、章纲、`chapterEntry` 的 title 与 sendTitle 都已经这么改了，手动
+      // 加入某一章这一条是漏网的第五处。给模型看的要是光秃秃的「入司」，而同一份清单
+      // 上别的条目写的是「第1章 入司」，它认不出这两个是同一章。
+      const label = chapterLabel(work, chapter.id);
       return {
         ...common,
         id: addition.id,
-        title: chapter.title,
-        sendTitle: chapter.title,
+        title: label,
+        sendTitle: label,
         badge: `${words} 字`,
         detail: {
           kind: "chapter",
