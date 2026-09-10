@@ -133,7 +133,9 @@ describe("chronologyAxis · node mode", () => {
 describe("chronologyAxis · chapter mode", () => {
   it("starts at chapters, with volumes already expanded above them", () => {
     const axis = chapterAxis();
-    expect(labels(axis)[0]).toBe("入司");
+    // 号拼在列抬头里（`chronology.ts` 的 `emitChapter` 走 `chapterLabel`）：这一
+    // 列旁边没有另画号的格子，而屏幕上刚建的几章会清一色叫「新的一章」。
+    expect(labels(axis)[0]).toBe("第1章 入司");
     expect(axis.bands.map((band) => band.label)).toEqual([
       "卷一 · 青绫",
       "卷二 · 未名",
@@ -261,7 +263,7 @@ describe("chronologyAxis · edges", () => {
     const axis = chronologyAxis(orphaned, "chapter", {
       expanded: defaultChapterExpansion(orphaned),
     });
-    expect(labels(axis)).toContain("认纸");
+    expect(labels(axis)).toContain("第8章 认纸");
   });
 
   it("returns an empty axis for a line with no nodes rather than throwing", () => {

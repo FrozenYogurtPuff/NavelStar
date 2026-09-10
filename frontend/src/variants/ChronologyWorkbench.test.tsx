@@ -108,7 +108,9 @@ describe("chronology chart", () => {
     openChart();
     toChapters();
 
-    expect(columns()[0]).toBe("入司");
+    // 章列抬头自己带号（`chronology.ts` 走 `chapterLabel`）：这张图上章那一列
+    // 旁边没有另画号的格子，而计划节点那一支早就在拼 `1.1` 这样的号了。
+    expect(columns()[0]).toBe("第1章 入司");
     // 卷默认展开，所以它出现在带子上而不是轴上。
     expect(
       screen.getByRole("button", { name: "收起 卷一 · 青绫" }),
@@ -128,10 +130,10 @@ describe("chronology chart", () => {
   it("separates the flashback once that chapter is opened", () => {
     openChart();
     toChapters();
-    fireEvent.click(screen.getByRole("button", { name: "展开 青绫纸" }));
+    fireEvent.click(screen.getByRole("button", { name: "展开 第3章 青绫纸" }));
 
     expect(columns()).toContain("未拆的信");
-    expect(columns()).not.toContain("青绫纸");
+    expect(columns()).not.toContain("第3章 青绫纸");
     // 拆开之后每个节拍各自一个时刻，不再需要竖线。
     expect(chart().querySelector('[data-testid="span-c3"]')).toBeNull();
   });
@@ -143,7 +145,7 @@ describe("chronology chart", () => {
     fireEvent.click(screen.getByRole("button", { name: "收起 卷一 · 青绫" }));
 
     expect(columns()[0]).toBe("卷一 · 青绫");
-    expect(columns()).not.toContain("入司");
+    expect(columns()).not.toContain("第1章 入司");
   });
 
   it("draws a carried stretch hollow so an unmarked run is visible", () => {
@@ -205,7 +207,7 @@ describe("chronology chart", () => {
   it("opens a chapter that still has beats rather than leaving the chart", () => {
     openChart();
     toChapters();
-    fireEvent.click(screen.getByRole("button", { name: "青绫纸" }));
+    fireEvent.click(screen.getByRole("button", { name: "第3章 青绫纸" }));
 
     expect(columns()).toContain("未拆的信");
     expect(chart()).toBeInTheDocument();
@@ -214,7 +216,7 @@ describe("chronology chart", () => {
   it("opens a beat on the writing page", () => {
     openChart();
     toChapters();
-    fireEvent.click(screen.getByRole("button", { name: "展开 青绫纸" }));
+    fireEvent.click(screen.getByRole("button", { name: "展开 第3章 青绫纸" }));
     fireEvent.click(screen.getByRole("button", { name: "未拆的信" }));
 
     // 落在正确的章上。滚到哪一节拍靠 writingTarget,jsdom 没有布局,看不到。
@@ -228,9 +230,9 @@ describe("chronology chart", () => {
     toChapters();
     // 第五章没有节拍,所以章本身就是叶子——没有可展开的三角。
     expect(
-      screen.queryByRole("button", { name: "展开 火班" }),
+      screen.queryByRole("button", { name: "展开 第5章 火班" }),
     ).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "火班" }));
+    fireEvent.click(screen.getByRole("button", { name: "第5章 火班" }));
 
     // 同上:h1 里只剩章名,~~「第五章 火班」~~ 收成「火班」。
     expect(screen.getByRole("heading", { name: "火班" })).toBeInTheDocument();
@@ -243,7 +245,7 @@ describe("chronology chart", () => {
     // 卷不是正文里的一个位置,所以它的标签只能是打开这一组。
     fireEvent.click(screen.getByRole("button", { name: "卷一 · 青绫" }));
 
-    expect(columns()).toContain("入司");
+    expect(columns()).toContain("第1章 入司");
   });
 
   it("opens a moment on the timeline page", () => {

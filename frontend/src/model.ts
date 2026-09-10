@@ -1024,6 +1024,13 @@ function buildCarriedTable(work: Work): CarriedTable {
   const labels: string[] = new Array(size).fill("");
 
   work.chapters.forEach((chapter) => {
+    // 「沿用X」这一句里没有别处画号（`VariantAWrite.tsx:1058` 就印 `derived.source`
+    // 一行），所以号得拼在这里边——走 `chapterLabel`，顺带拿到空名兜底。
+    //
+    // 提到 `points.forEach` 外面是有意的：`chapterLabel` 里那次 `chapters.find` 是
+    // O(章数)，留在里层就变成「每个节拍扫一遍全书」，正是这个函数上面那段注释要躲开
+    // 的那个 O(n²)。
+    const heading = chapterLabel(work, chapter.id);
     const points: NarrativePoint[] = [
       { chapterId: chapter.id, beatId: null },
       ...chapter.beats.map((beat) => ({
@@ -1035,10 +1042,10 @@ function buildCarriedTable(work: Work): CarriedTable {
       const slot = narrativeIndex(work, point);
       if (slot < 0) return;
       labels[slot] = point.beatId
-        ? `${chapter.title} · ${
+        ? `${heading} · ${
             chapter.beats.find((beat) => beat.id === point.beatId)?.title ?? ""
           }`
-        : chapter.title;
+        : heading;
       const explicit = explicitAt(work, point);
       if (explicit.kind === "hit") {
         resolved[slot] = explicit.timePointId;
@@ -1356,8 +1363,11 @@ const CHAPTER_NUMBER_TAIL = /^[\s:：.．、·\-—－_]+/;
  * 字符串里的 `\t` 写成了字面的反斜杠加字母 t，这边本来就是对的，由后端去修。表跟着
  * 扩到十五条。
  *
- * 补齐之后仍然**没有任何测试在读那张表**，接上去是另一单的事——也就是说两边对得上
- * 靠的还是人核过一次，不是闸门守着。这一段的规则改了、表改了，都不会有东西红。
+ * ~~补齐之后仍然**没有任何测试在读那张表**，接上去是另一单的事——也就是说两边对得上
+ * 靠的还是人核过一次，不是闸门守着。这一段的规则改了、表改了，都不会有东西红。~~
+ * 那一单做完了：`frontend/src/model.test.ts` 逐条读那张表喂这个函数，后端那一份是
+ * `backend/tests/test_manuscript.py`。**改这一段的规则、改后端那份、或者改表，三者
+ * 任动其一都会红**——两边对得上从此是闸门守着，不再靠人核过一次。
  */
 export function normalizeChapterTitle(raw: string): string {
   const trimmed = raw.trim();
@@ -1365,6 +1375,18 @@ export function normalizeChapterTitle(raw: string): string {
   if (prefix === null) return trimmed;
   return trimmed.slice(prefix[0].length).replace(CHAPTER_NUMBER_TAIL, "");
 }
+
+/**
+ * 还没起名的章在屏幕上叫什么。
+ *
+ * 作者 2026-09-10 从三个选项（「第1章 未命名」／拿正文第一句当名字／把「第一章」原
+ * 样留作章名）里挑的就是这一个，**别再发明第二个兜底词**。
+ *
+ * 是个常量而不是各处写一遍那三个字：屏幕上有两种画法——号和名同一格的走
+ * `chapterLabel`，号已经单独占一格的（创作页侧栏、正文抬头）只补名字这一半。两种画
+ * 法要说同一个词，而「改一处漏三处」在这一族里已经发生过一次。
+ */
+export const UNNAMED_CHAPTER = "未命名";
 
 /**
  * 一章写成一行字：「第3章 青绫纸」。
@@ -1387,7 +1409,7 @@ export function chapterLabel(work: Work, id: string): string {
   const { number, name } = chapterHeading(work, id);
   return [
     number === "" ? "" : `第${number}章`,
-    name === "" ? "未命名" : name,
+    name === "" ? UNNAMED_CHAPTER : name,
   ]
     .filter((part) => part !== "")
     .join(" ");

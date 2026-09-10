@@ -71,6 +71,7 @@ import {
   shiftBeatRangesAcrossEdits,
 } from "./manuscript";
 import {
+  chapterLabel,
   chapterOf,
   currentStoryTime,
   dissolveTimeFolder,
@@ -2502,6 +2503,18 @@ function SessionState({
      * 章表里的 id。**这是一处零影响的残留，不是一处待补的清理**——顺手加一遍清除，
      * 加的是一条谁也咬不动的代码。
      */
+    /**
+     * 失败横条上这一句是「卷章 · X 删除失败」，X 孤零零一个词，旁边没有号可借；而
+     * `subjectOf`（`api/writeQueue.ts`）碰上空 subject 会把它整个省掉，只剩「卷章
+     * 删除失败」——作者连删的是哪一章都不知道。所以走 `chapterLabel`。
+     *
+     * 用 `held` 而不是 `chaptersRef.current`：上面 `setChapters` 已经把这一章乐观
+     * 摘掉了，现算只会得到「已失效的章」。号要在摘掉之前那一份名单上算。
+     */
+    const doomedLabel = chapterLabel(
+      { ...workRef.current, chapters: held },
+      targetChapterId,
+    );
     queue.write({
       send: async () => {
         const answered = await deleteChapterWrite(targetChapterId);
@@ -2532,7 +2545,7 @@ function SessionState({
         );
         planSlot.commit(nextNodes.map(copyPlanNode));
       },
-      describe: { scope: "卷章", subject: doomed.title, action: "delete" },
+      describe: { scope: "卷章", subject: doomedLabel, action: "delete" },
     });
   };
 
@@ -2974,7 +2987,23 @@ function SessionState({
           },
         };
       },
-      describe: { scope: "正文", subject: chapter.title, action: "update" },
+      /**
+       * 失败横条上这一句是「正文 · X 保存失败」，X 孤零零一个词，旁边没有号可借。
+       * 而 `subjectOf`（`api/writeQueue.ts`）碰上空 subject 会把它整个省掉，只剩
+       * 「正文保存失败」——作者连丢的是哪一章都不知道。所以走 `chapterLabel`。
+       *
+       * 包是拿 ref 现拼的，不用渲染体里的 `planWork`：理由和上面取 `chapter` 那句
+       * 一样，这个函数会被登记时就定死的 `restore` 闭包调到，那里的 `planWork`
+       * 永远停在第一次渲染。
+       */
+      describe: {
+        scope: "正文",
+        subject: chapterLabel(
+          { ...workRef.current, chapters: chaptersRef.current },
+          targetChapterId,
+        ),
+        action: "update",
+      },
       /**
        * **允许 `"keep"` 的两处之一**（另一处是同走这个 job 的 `setBeatRanges`）。
        * 判据是「本地状态本身就是作者亲手打进去的那份劳动」：回滚会把作者刚敲的

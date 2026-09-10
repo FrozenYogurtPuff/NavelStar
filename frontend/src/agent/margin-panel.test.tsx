@@ -212,9 +212,12 @@ describe("页边协作接进 MarginPanel", () => {
     expect(sent[0].headers["x-agent-thread-id"]).not.toBe(
       sent[1].headers["x-agent-thread-id"],
     );
-    // 横幅说的和真的钉住的是同一章。
-    expect(firstLabel).toContain("青绫纸");
-    expect(screen.getByText(/本条脉络钉在/).textContent).toContain("名册");
+    // 横幅说的和真的钉住的是同一章。**连号一起钉**：这一句是「本条脉络钉在：X」，
+    // 一行字，旁边没有另画号的格子，所以 X 自己得带号。只写「名册」的话，把
+    // `focusLabel` 换回裸 `chapter.title` 这一条照样绿——「名册」是「第2章 名册」
+    // 的子串。
+    expect(firstLabel).toContain("第3章 青绫纸");
+    expect(screen.getByText(/本条脉络钉在/).textContent).toContain("第2章 名册");
   });
 
   it("送出去的清单和屏幕上那一段，一个字不差", async () => {
@@ -447,10 +450,7 @@ describe("页边协作接进 MarginPanel", () => {
     expect(screen.queryByText(/带 0 个子节点/)).not.toBeInTheDocument();
   });
 
-  it("章节名从这一头就接上了 —— 摘要里是「第二章 名册」，不是 c2", async () => {
-    const chapter = work.chapters.find((item) => item.id === "c2");
-    if (chapter === undefined) throw new Error("fixture broken: 作品里没有 c2");
-
+  it("章节名从这一头就接上了 —— 摘要里是「第2章 名册」，不是 c2", async () => {
     await askWithTool("propose_text_change", {
       chapter_id: "c2",
       anchored_text: "墨点",
@@ -458,8 +458,11 @@ describe("页边协作接进 MarginPanel", () => {
       rationale: "这里要让读者停一下。",
     });
 
+    // 号在里面：这一行小字是一整句，旁边没有画号的格子。号从前搭着标题的便车
+    // 来（那时 c2 就叫「第二章 名册」），号归系统管之后由 `lookupChapterName`
+    // 走 `chapterLabel` 拼——所以这里写死「第2章 名册」，不去读 `chapter.title`。
     await waitFor(() =>
-      expect(screen.getByText(`提议改 ${chapter.title} · 「墨点」`)).toBeInTheDocument(),
+      expect(screen.getByText("提议改 第2章 名册 · 「墨点」")).toBeInTheDocument(),
     );
     expect(screen.queryByText(/提议改 c2/)).not.toBeInTheDocument();
   });

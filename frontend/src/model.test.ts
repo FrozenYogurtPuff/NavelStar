@@ -1235,8 +1235,11 @@ describe("currentStoryTime · carried", () => {
   });
 
   it("names the position it carried from", () => {
-    const fourth = work.chapters.find((item) => item.id === "c4")!;
-    expect(currentStoryTime(work, at("c5")).source).toBe(`沿用${fourth.title}`);
+    // 「沿用X」是屏幕上一整句话，旁边没有号可借，所以 X 自己带号
+    // （`buildCarriedTable` 走 `chapterLabel`）。写死「第4章 南市」不写
+    // `` `沿用${fourth.title}` ``：拿被测代码同一个字段去拼期望值，等于两边一起
+    // 错也不会红。
+    expect(currentStoryTime(work, at("c5")).source).toBe("沿用第4章 南市");
   });
 
   it("keeps carrying across several unmarked chapters", () => {

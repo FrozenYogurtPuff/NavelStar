@@ -1,4 +1,5 @@
 import {
+  chapterLabel,
   standingAt,
   timeNodesInFolder,
   timeOrder,
@@ -90,7 +91,11 @@ export function chapterPickerRows(work: Work): PickerRow[] {
     const beats = [...chapter.beats].sort((a, b) => a.position - b.position);
     rows.push({
       id: chapter.id,
-      label: chapter.title,
+      // 这棵树一行只画一个 `label`，`TreePicker` 那边没有另开一格放号，所以号拼在
+      // 这里。**这里比别处更要紧**：作者要在这棵树上挑一个位置，而一章和一个节拍
+      // 完全可以同名（样例包里 c2 和 b2 都叫「名册」），没有号就是两行一模一样的
+      // 字、点哪一行全凭运气；再加上空名章，那两行连字都没有。
+      label: chapterLabel(work, chapter.id),
       depth,
       selectable: true,
       hint: "整章",

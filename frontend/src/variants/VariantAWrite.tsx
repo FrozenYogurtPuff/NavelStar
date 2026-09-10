@@ -24,6 +24,7 @@ import {
   timeTitle,
   versionAt,
   volumeBuckets,
+  UNNAMED_CHAPTER,
 } from "../model";
 import { applyContextOverrides, useChapter, useSession } from "../session";
 import { NewStoryLineField, WorkTitleField } from "./Onboarding";
@@ -580,7 +581,11 @@ function StructureTree({
                               : "text-[#645b53]"
                           }`}
                         >
-                          {chapterHeading(session.planWork, item.id).name}
+                          {/* **只补名字这一半**，不走 `chapterLabel`：号已经由左
+                              边那一格单独画了（上面那个 `.number`），这里再拼一个
+                              进去就成了「3 第3章 青绫纸」。 */}
+                          {chapterHeading(session.planWork, item.id).name ||
+                            UNNAMED_CHAPTER}
                         </span>
                         <OutlinePreview outline={item.outline} />
                       </span>
@@ -599,16 +604,23 @@ function StructureTree({
                         </span>
                       )}
                     </button>
+                    {/* 这个 `title` 只进两句话——↗ 的读屏文本「去故事计划改
+                        「X」的章纲」，和 × 弹出来那句「删除「X」？」。两句都是一
+                        行字，旁边没有号；名字为空时括号里会是空的，作者在一个删除
+                        确认框上看不出自己要删的是哪一章。 */}
                     <OutlineJump
                       scope="chapter"
                       targetId={item.id}
-                      title={item.title}
+                      title={modelChapterLabel(session.planWork, item.id)}
                       /* 走的是**带影响预览**的那条路，不是裸 `deleteChapter(id)`：
                          作者早先裁过「补删章，先给影响预览」，这一次只是把按钮挪
                          了地方，那条裁决没跟着挪走。 */
                       onDelete={() => {
                         void session.deleteChapter(item.id, (impact) =>
-                          confirmDeleteChapter(item.title, impact),
+                          confirmDeleteChapter(
+                            modelChapterLabel(session.planWork, item.id),
+                            impact,
+                          ),
                         );
                       }}
                     />
@@ -1356,7 +1368,12 @@ function CollabTab({
     focus === null
       ? undefined
       : session.planWork.chapters.find((item) => item.id === focus.id);
-  const focusLabel = pinned?.title ?? "（未落在任何一章）";
+  // 印成「本条脉络钉在：X」一句话（`CollabThread` 的 `FocusBanner`），旁边没有号
+  // 那一格，所以 X 自己带号。名字为空时裸 `title` 会让这句话在冒号后面断掉。
+  const focusLabel =
+    pinned === undefined
+      ? "（未落在任何一章）"
+      : modelChapterLabel(session.planWork, pinned.id);
   // 工具摘要里的 `{章节名}`。查的是**已加载的作品树**，所以显示的是「现在」的
   // 章节名——作者改过章名之后回看历史轮次看到的是新名字（`design.md` §4.3 记着
   // 这么做的代价，别当成 bug 去「修」）。
@@ -1365,10 +1382,25 @@ function CollabTab({
   // 那边的 runtime 和 `key` 都只看 `threadId`，这个回调不在任何依赖数组里，换个
   // 身份既不换 runtime 也不重跑 effect。哪天下游加了 `memo`、或者有人把它写进某个
   // 依赖数组，稳定身份才是那时候不出事的前提。
+  /**
+   * **三块屏幕共这一个**：工具摘要那一行小字、协作历史每一行的标题
+   * （`agent/CollabHistory.tsx` 的 `identify`）、变更清单。所以号和空名兜底接在这
+   * 里，三块一起好；接在下游就要写三遍。
+   *
+   * ~~从前返回的是裸 `title`~~：号还搭着标题便车的时候看不出来，剥掉之后协作历史上
+   * 那一行标题会**整行空白**，而它左右两种失败态（「认不出钉在哪」「已删除的章」）
+   * 都是有字的——空白混在里面，作者看见的是「这一行坏了」而不是「这一章还没起名」。
+   *
+   * **`null` 的含义一个字都不能动**：只有「这一章不在书里了」才回 `null`，下游据
+   * 此印「已删除的章」。空名走不到这一支——把没起名的章说成已删除，比留一片空白还糟。
+   */
   const chapters = session.planWork.chapters;
   const lookupChapterName = useCallback(
-    (chapterId: string) => chapters.find((item) => item.id === chapterId)?.title ?? null,
-    [chapters],
+    (chapterId: string) =>
+      chapters.some((item) => item.id === chapterId)
+        ? modelChapterLabel(session.planWork, chapterId)
+        : null,
+    [chapters, session.planWork],
   );
   // 工具摘要里的 `{节拍标题}`。上面那三段话——查已加载的树、显示的是「现在」的
   // 名字、`useCallback` 图的是身份稳定——一字不差地也管这一个。
@@ -3004,7 +3036,9 @@ function AddPicker({
       bucket.chapters.forEach((chapter) =>
         rows.push({
           id: `chapter:${chapter.id}`,
-          label: chapter.title,
+          // 这棵树一行只画一个 `label`，旁边没有号那一格——上面计划节点那一支自己
+          // 拼了 `planNodeNumberLabel`，章这一支跟着走 `chapterLabel`。
+          label: modelChapterLabel(work, chapter.id),
           depth: volume === null ? 0 : 1,
           selectable: true,
           hint: outlineHint(chapter.outline),
@@ -3619,8 +3653,11 @@ export function WriteSurface() {
                       }
                       className="max-w-full truncate text-left underline-offset-4 hover:underline"
                     >
+                      {/* 抬头这一格早就有兜底了，这一单只把那三个字换成
+                          `model.ts` 里的常量——同一个词在屏幕上有三处画法（这里、
+                          侧栏、`chapterLabel`），拆成三份字面量就会各改各的。 */}
                       {chapterName === "" ? (
-                        <span className="text-[#c3b8ab]">未命名</span>
+                        <span className="text-[#c3b8ab]">{UNNAMED_CHAPTER}</span>
                       ) : (
                         chapterName
                       )}
@@ -3787,7 +3824,10 @@ export function WriteSurface() {
         ) : (
           <PlainTextManuscript
             chapterKey={chapter.id}
-            chapterTitle={chapter.title}
+            // 这不是正文抬头（抬头在上面，号和名分两行画）——它一路传到
+            // `PlainTextManuscript` 里那颗节拍范围浮标：「章名 · 节拍名 · N 段 · M
+            // 字」，一句话，旁边没有号。所以用抬头那一行小字的同一份拼装。
+            chapterTitle={chapterLabel}
             text={text}
             resetSelectionToken={resetSelectionToken}
             beatBands={beatBands}

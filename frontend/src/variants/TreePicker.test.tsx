@@ -47,7 +47,9 @@ describe("chapter picker", () => {
     const dialog = openChapterPicker();
     const labels = rows(dialog).join("|");
     expect(labels).toContain("卷一 · 青绫");
-    expect(labels).toContain("青绫纸");
+    // 章那一行自己带号（`pickers.ts` 的 `chapterPickerRows` 走 `chapterLabel`）：
+    // 这棵树一行只有一个标签，没有号那一格；见下面「只管点名的那几行」里那段撞名。
+    expect(labels).toContain("第3章 青绫纸");
     expect(labels).toContain("未拆的信");
   });
 
@@ -58,14 +60,14 @@ describe("chapter picker", () => {
       within(dialog).queryByRole("button", { name: "选择 卷一 · 青绫" }),
     ).toBeNull();
     expect(
-      within(dialog).getByRole("button", { name: "选择 青绫纸" }),
+      within(dialog).getByRole("button", { name: "选择 第3章 青绫纸" }),
     ).toBeInTheDocument();
   });
 
   it("folds a chapter's beats away", () => {
     const dialog = openChapterPicker();
     fireEvent.click(
-      within(dialog).getByRole("button", { name: "展开 青绫纸" }),
+      within(dialog).getByRole("button", { name: "展开 第3章 青绫纸" }),
     );
     expect(
       within(dialog).queryByRole("button", { name: "选择 未拆的信" }),
@@ -81,9 +83,9 @@ describe("chapter picker", () => {
     const labels = rows(dialog).join("|");
     expect(labels).toContain("南市火光");
     // 没有祖先，「南市火光」会变成一行孤儿，看不出它在第三章里。
-    expect(labels).toContain("青绫纸");
+    expect(labels).toContain("第3章 青绫纸");
     expect(labels).toContain("卷一 · 青绫");
-    expect(labels).not.toContain("入司");
+    expect(labels).not.toContain("第1章 入司");
   });
 
   it("says so when a search matches nothing", () => {
@@ -294,7 +296,7 @@ describe("picker · 不能选的行", () => {
   it("留在原地、变淡、点不动，并说出理由", () => {
     const dialog = openBlockedChapterPicker("不在存在区间内");
     const blocked = within(dialog).getByRole("button", {
-      name: "选择 入司 · 不在存在区间内",
+      name: "选择 第1章 入司 · 不在存在区间内",
     });
 
     // 藏起来会让作者去找一个他明明看得见的东西。
@@ -308,17 +310,20 @@ describe("picker · 不能选的行", () => {
 
   it("只管点名的那几行", () => {
     const dialog = openBlockedChapterPicker("不在存在区间内");
-    // 挑的是 c3「青绫纸」而不是 c2：章名剥掉号之后，c2 叫「名册」，而 c1 的第二个
-    // 节拍也叫「名册」——同一句可访问名指得到两行，`getByRole` 当场报 multiple。
+    // ~~挑的是 c3「青绫纸」而不是 c2：章名剥掉号之后，c2 叫「名册」，而 c1 的第二
+    // 个节拍也叫「名册」——同一句可访问名指得到两行，`getByRole` 当场报 multiple。~~
+    // 号接上去之后那次撞名自己没了（c2 是「第2章 名册」，节拍还是光秃秃的「名册」）
+    // ——**这正是这棵树非要带号不可的理由**：撞名的两行作者也分不出来，而他要在这
+    // 棵树上挑一个位置。挑哪一章现在无所谓，留 c3 不动只是少改一行。
     expect(
-      within(dialog).getByRole("button", { name: "选择 青绫纸" }),
+      within(dialog).getByRole("button", { name: "选择 第3章 青绫纸" }),
     ).toBeEnabled();
   });
 
   it("没给 unavailable 时谁也不禁", () => {
     const dialog = openChapterPicker();
     expect(
-      within(dialog).getByRole("button", { name: "选择 入司" }),
+      within(dialog).getByRole("button", { name: "选择 第1章 入司" }),
     ).toBeEnabled();
   });
 });

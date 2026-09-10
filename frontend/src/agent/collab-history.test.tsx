@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { describe, expect, it, vi } from "vitest";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
+import type { Work } from "../types";
 import { VariantA } from "../variants/VariantA";
 
 /**
@@ -132,9 +133,9 @@ function stubBackend(threads: ReturnType<typeof summaries> = summaries()): Sent[
   return sent;
 }
 
-function openWrite() {
+function openWrite(source: Work = work) {
   render(
-    <SessionProvider work={work} initialSurface="write">
+    <SessionProvider work={source} initialSurface="write">
       <VariantA />
     </SessionProvider>,
   );
@@ -266,6 +267,34 @@ describe("协作历史", () => {
     const move = within(readOnly()).getByRole("button", { name: "切换到该章继续对话" });
     expect(move).toBeDisabled();
     expect(within(readOnly()).getByText(/这一章已经不在作品里了/)).toBeInTheDocument();
+  });
+
+  /**
+   * **没起名 ≠ 已删除。**
+   *
+   * 目录每一行的标题都从 `VariantAWrite` 的 `lookupChapterName` 来，而那个函数的
+   * `null` 有专门含义：这一章不在书里了，于是上面那一行印「已删除的章」。空名要是
+   * 也走进那一支，一章还好端端在书里、只是没起名，作者却被告知它已经删了——比留一
+   * 片空白还糟。空白同样不行：这一行左右两种失败态都是有字的，一行空白混在里面，
+   * 作者看见的是「这一行坏了」。
+   *
+   * 变异：`lookupChapterName` 改回裸 `title` → 这一条必须红。
+   */
+  it("没起名的那一章，历史那一行写着「未命名」，不是空白也不是「已删除的章」", async () => {
+    stubBackend();
+    openWrite({
+      ...work,
+      chapters: work.chapters.map((chapter) =>
+        chapter.id === "c3" ? { ...chapter, title: "" } : chapter,
+      ),
+    });
+    await openHistory();
+
+    const unnamed = row(/青绫纸这一段的浆色对不上/);
+    expect(unnamed).toHaveAccessibleName(expect.stringContaining("第3章 未命名"));
+    expect(unnamed).toHaveAccessibleName(
+      expect.not.stringContaining("已删除的章"),
+    );
   });
 
   it("「切换到该章继续对话」之后，活脉络钉的就是那条历史的那一章", async () => {

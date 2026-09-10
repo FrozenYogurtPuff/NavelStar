@@ -1193,7 +1193,7 @@ describe("上下文清单 · 五区", () => {
     expect(
       within(section("当前选区")).queryByRole("checkbox"),
     ).not.toBeInTheDocument();
-    expect(within(section("当前选区")).getByText("青绫纸")).toBeInTheDocument();
+    expect(within(section("当前选区")).getByText("第3章 青绫纸")).toBeInTheDocument();
   });
 
   it("carries the plan node's whole chain, titles and descriptions", () => {
@@ -1277,7 +1277,7 @@ describe("上下文清单 · 自动带出", () => {
     expect(within(volume).getByRole("checkbox")).not.toBeDisabled();
     expect(within(volume).getByRole("checkbox")).toBeChecked();
 
-    const chapter = row("章纲 · 青绫纸");
+    const chapter = row("章纲 · 第3章 青绫纸");
     expect(within(chapter).getByText("还没写")).toBeInTheDocument();
     // 空的纲目**勾不动**。作者 2026-09-09 实测第 17 条的原话：「正在参考中的卷纲章纲
     // 等如果没写，disabled 状态不能被取消。现在没写点击就能直接 enabled。」——勾上一
@@ -1395,7 +1395,7 @@ describe("上下文清单 · 手动添加", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加正文" }));
     const picker = screen.getByRole("dialog", { name: "添加哪一章正文" });
-    fireEvent.click(within(picker).getByRole("button", { name: "选择 入司" }));
+    fireEvent.click(within(picker).getByRole("button", { name: "选择 第1章 入司" }));
 
     expect(titlesIn("关联正文").at(-1)).toBe("入司");
     expect(await sentContextText(calls)).toContain("沈砚入司的那个晚上没有月亮。");
@@ -1465,13 +1465,13 @@ describe("上下文清单 · 已添加的不再给选", () => {
     fireEvent.click(
       within(
         screen.getByRole("dialog", { name: "添加哪一章正文" }),
-      ).getByRole("button", { name: "选择 入司" }),
+      ).getByRole("button", { name: "选择 第1章 入司" }),
     );
 
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加正文" }));
     return within(
       screen.getByRole("dialog", { name: "添加哪一章正文" }),
-    ).getByRole("button", { name: "选择 入司 · 已添加" });
+    ).getByRole("button", { name: "选择 第1章 入司 · 已添加" });
   }
 
   function addedPlanRow(): HTMLElement {
@@ -1522,7 +1522,7 @@ describe("上下文清单 · 已添加的不再给选", () => {
     expect(
       within(screen.getByRole("dialog", { name: "添加哪一章正文" })).getByRole(
         "button",
-        { name: "选择 名册" },
+        { name: "选择 第2章 名册" },
       ),
     ).toBeEnabled();
   });

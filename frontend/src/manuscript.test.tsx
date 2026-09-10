@@ -954,6 +954,27 @@ describe("正文 · 写不进去的时候", () => {
     );
     expect(textOf(session)).toBe(longer);
   });
+
+  /**
+   * 横条上那一句得说清**是哪一章**没存住——连号一起说。
+   *
+   * 两头都会坏：`subjectOf`（`api/writeQueue.ts`）碰上空 subject 会把那一截整个
+   * 省掉，只剩「正文还没存进包里」，作者连丢的是哪一章都不知道；而只写章名的话，
+   * 同名的章分不开——样例书里 c2 与 b2 都叫「名册」。所以这一句走 `chapterLabel`。
+   *
+   * 变异：`session.tsx` 的 `describe.subject` 换回 `chapter.title` → 这一条红
+   * （拿到的是「正文「青绫纸」」，号没了）。
+   */
+  it("横条上写着是哪一章没存住：「正文「第3章 青绫纸」」", async () => {
+    stubPackage(() => json(503, { error: "backend_unreachable", detail: "" }));
+    const session = open();
+    act(() =>
+      session().setDraftText("c3", `${chapter3.text}\n\n没存住的一段。`),
+    );
+
+    await waitFor(() => expect(session().saveStatus).toBe("error"));
+    expect(session().writeError).toContain("正文「第3章 青绫纸」");
+  });
 });
 
 /**

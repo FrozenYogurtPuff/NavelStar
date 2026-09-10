@@ -99,7 +99,7 @@ describe("创作页 · 卷与章树上的箭头", () => {
     ).toBeInTheDocument();
     expect(
       within(structure()).getByRole("button", {
-        name: "去故事计划改「青绫纸」的章纲",
+        name: "去故事计划改「第3章 青绫纸」的章纲",
       }),
     ).toBeInTheDocument();
   });
@@ -126,7 +126,7 @@ describe("创作页 · 卷与章树上的箭头", () => {
     );
     expect(
       within(structure()).getByRole("button", {
-        name: "去故事计划改「旧档重启」的章纲",
+        name: "去故事计划改「第7章 旧档重启」的章纲",
       }),
     ).toBeInTheDocument();
   });
@@ -141,14 +141,14 @@ describe("创作页 → 故事计划 · 跳到那一段纲目", () => {
 
   it("落在故事计划的「卷与章」那一格，光标就在那一段的框里", () => {
     openWrite();
-    jumpTo("去故事计划改「入司」的章纲");
+    jumpTo("去故事计划改「第1章 入司」的章纲");
 
     // 到的是故事计划页的「卷与章」那一格：那一格自己那句话在，别的格没有。
     expect(
       screen.getByText(/卷纲与章纲写在这里/),
     ).toBeInTheDocument();
-    expect(document.activeElement).toBe(box("章纲 · 入司"));
-    expect(box("章纲 · 入司").value).toBe(work.chapters[0].outline);
+    expect(document.activeElement).toBe(box("章纲 · 第1章 入司"));
+    expect(box("章纲 · 第1章 入司").value).toBe(work.chapters[0].outline);
   });
 
   it("卷纲那一头走的是同一条路", () => {
@@ -167,8 +167,8 @@ describe("创作页 → 故事计划 · 跳到那一段纲目", () => {
    */
   it("吃过一次就不再吃：在别的框里打字，光标不会被拽回去", () => {
     openWrite();
-    jumpTo("去故事计划改「入司」的章纲");
-    expect(document.activeElement).toBe(box("章纲 · 入司"));
+    jumpTo("去故事计划改「第1章 入司」的章纲");
+    expect(document.activeElement).toBe(box("章纲 · 第1章 入司"));
 
     const elsewhere = box("卷纲 · 卷一 · 青绫");
     elsewhere.focus();
@@ -182,15 +182,15 @@ describe("创作页 → 故事计划 · 跳到那一段纲目", () => {
     // 一次性说的是「同一号只吃一次」，不是「同一行只跳一次」：新的一次跳转带的是
     // 新的 requestId。
     openWrite();
-    jumpTo("去故事计划改「入司」的章纲");
+    jumpTo("去故事计划改「第1章 入司」的章纲");
 
     const elsewhere = box("卷纲 · 卷一 · 青绫");
     elsewhere.focus();
     expect(document.activeElement).toBe(elsewhere);
 
     fireEvent.click(screen.getByRole("button", { name: "创作" }));
-    jumpTo("去故事计划改「入司」的章纲");
-    expect(document.activeElement).toBe(box("章纲 · 入司"));
+    jumpTo("去故事计划改「第1章 入司」的章纲");
+    expect(document.activeElement).toBe(box("章纲 · 第1章 入司"));
   });
 });
 
@@ -252,12 +252,12 @@ describe("故事计划 · 大纲 · 卷可以折叠", () => {
   it("折起来之后卷纲和章纲都不画，「N 章」还在", () => {
     openOutlinePane();
     expect(outlineBox("卷纲 · 卷一 · 青绫")).toBeInTheDocument();
-    expect(outlineBox("章纲 · 入司")).toBeInTheDocument();
+    expect(outlineBox("章纲 · 第1章 入司")).toBeInTheDocument();
 
     fireEvent.click(foldHeader("卷一 · 青绫"));
 
     expect(outlineBox("卷纲 · 卷一 · 青绫")).toBeNull();
-    expect(outlineBox("章纲 · 入司")).toBeNull();
+    expect(outlineBox("章纲 · 第1章 入司")).toBeNull();
     // 折起来那一行自己还在，「6 章」也还在。数字是从包里数出来的，不是抄的常数：
     // 样例书里卷一正好六章，这一条跟着包走。
     const header = foldHeader("卷一 · 青绫");
@@ -274,10 +274,10 @@ describe("故事计划 · 大纲 · 卷可以折叠", () => {
 
     // 折的是这一卷，不是这一格：卷二照旧摊着。
     expect(outlineBox("卷纲 · 卷二 · 未名")).toBeInTheDocument();
-    expect(outlineBox("章纲 · 旧档重启")).toBeInTheDocument();
+    expect(outlineBox("章纲 · 第7章 旧档重启")).toBeInTheDocument();
 
     fireEvent.click(foldHeader("卷一 · 青绫"));
-    expect(outlineBox("章纲 · 入司")).toBeInTheDocument();
+    expect(outlineBox("章纲 · 第1章 入司")).toBeInTheDocument();
   });
 
   /**
@@ -290,7 +290,7 @@ describe("故事计划 · 大纲 · 卷可以折叠", () => {
     fireEvent.click(foldHeader("卷一 · 青绫"));
 
     expect(
-      document.querySelectorAll('textarea[aria-label^="章纲 · 入司"]'),
+      document.querySelectorAll('textarea[aria-label^="章纲 · 第1章 入司"]'),
     ).toHaveLength(0);
   });
 });
@@ -304,10 +304,10 @@ describe("故事计划 · 大纲 · 左边那条快速道", () => {
       within(rail()).getAllByRole("button", { name: "卷一 · 青绫" }),
     ).toHaveLength(2);
     expect(
-      within(rail()).getByRole("button", { name: "入司" }),
+      within(rail()).getByRole("button", { name: "第1章 入司" }),
     ).toBeInTheDocument();
     expect(
-      within(rail()).getByRole("button", { name: "旧档重启" }),
+      within(rail()).getByRole("button", { name: "第7章 旧档重启" }),
     ).toBeInTheDocument();
   });
 
@@ -316,13 +316,13 @@ describe("故事计划 · 大纲 · 左边那条快速道", () => {
     openOutlinePane();
 
     fireEvent.click(
-      within(rail()).getByRole("button", { name: "火班" }),
+      within(rail()).getByRole("button", { name: "第5章 火班" }),
     );
 
     // 滚到的那一块里装着的正是那一章的章纲框——只断言「滚过」的话，滚到别处也绿。
     expect(
       within(scrolledRow(probe)).getByRole("textbox", {
-        name: "章纲 · 火班",
+        name: "章纲 · 第5章 火班",
       }),
     ).toBeInTheDocument();
   });
@@ -340,13 +340,13 @@ describe("故事计划 · 大纲 · 左边那条快速道", () => {
     openOutlinePane();
 
     fireEvent.click(
-      within(rail()).getByRole("button", { name: "火班" }),
+      within(rail()).getByRole("button", { name: "第5章 火班" }),
     );
 
     expect(probe.written).toHaveLength(1);
     const pane = probe.written[0] as HTMLElement;
     expect(
-      within(pane).getByRole("textbox", { name: "章纲 · 火班" }),
+      within(pane).getByRole("textbox", { name: "章纲 · 第5章 火班" }),
     ).toBeInTheDocument();
     expect(
       within(pane).getByRole("textbox", { name: "卷纲 · 卷二 · 未名" }),
@@ -364,16 +364,16 @@ describe("故事计划 · 大纲 · 左边那条快速道", () => {
     const probe = recordScrolls();
     openOutlinePane();
     fireEvent.click(foldHeader("卷一 · 青绫"));
-    expect(outlineBox("章纲 · 火班")).toBeNull();
+    expect(outlineBox("章纲 · 第5章 火班")).toBeNull();
 
     fireEvent.click(
-      within(rail()).getByRole("button", { name: "火班" }),
+      within(rail()).getByRole("button", { name: "第5章 火班" }),
     );
 
-    expect(outlineBox("章纲 · 火班")).toBeInTheDocument();
+    expect(outlineBox("章纲 · 第5章 火班")).toBeInTheDocument();
     expect(
       within(scrolledRow(probe)).getByRole("textbox", {
-        name: "章纲 · 火班",
+        name: "章纲 · 第5章 火班",
       }),
     ).toBeInTheDocument();
   });
@@ -387,7 +387,7 @@ describe("故事计划 · 大纲 · 左边那条快速道", () => {
     const probe = recordScrolls();
     openOutlinePane();
     const entry = () =>
-      within(rail()).getByRole("button", { name: "火班" });
+      within(rail()).getByRole("button", { name: "第5章 火班" });
 
     fireEvent.click(entry());
     fireEvent.click(entry());
@@ -443,7 +443,7 @@ describe("故事计划 · 大纲 · 章那一行的字数", () => {
   it("读的是不计空白的那一把尺，不是服务端的 len(text)", () => {
     openOutlinePane();
 
-    const third = within(card("青绫纸"));
+    const third = within(card("第3章 青绫纸"));
     expect(third.getByText("291")).toBeInTheDocument();
     expect(third.queryByText("303")).toBeNull();
   });
@@ -452,7 +452,7 @@ describe("故事计划 · 大纲 · 章那一行的字数", () => {
   it("一个字都没有的章，这一格不画，也不画那根「—」", () => {
     openOutlinePane();
 
-    const fourth = within(card("南市"));
+    const fourth = within(card("第4章 南市"));
     expect(fourth.queryByText("—")).toBeNull();
     expect(fourth.queryByText("0")).toBeNull();
   });
@@ -477,34 +477,39 @@ describe("上下文清单 · ＋ 添加大纲", () => {
     );
 
     const chapter = within(picker).getByRole("button", {
-      name: "选择 火班",
+      name: "选择 第5章 火班",
     });
     expect(chapter.textContent).toContain("还没写");
   });
 
+  /**
+   * 这一条同时钉着两处号，而那两处不是一家：按钮上那个由 `AddPicker` 的
+   * `chapterLabel` 拼（这一单），清单那一格上那个由 `contextList.ts` 的
+   * `buildOutlineEntry` 拼（102-BE 那一单）。两处各接各的，缺一头这里就红。
+   */
   it("加进去的那一条出现在清单里", () => {
     openWrite();
     // 挑一条不会被自动带出来的：自动那两条是当前章和当前章所属的卷。
     expect(
-      screen.queryByRole("group", { name: "章纲 · 火班" }),
+      screen.queryByRole("group", { name: "章纲 · 第5章 火班" }),
     ).toBeNull();
 
     fireEvent.click(
-      within(openPicker()).getByRole("button", { name: "选择 火班" }),
+      within(openPicker()).getByRole("button", { name: "选择 第5章 火班" }),
     );
 
-    const added = screen.getByRole("group", { name: "章纲 · 火班" });
+    const added = screen.getByRole("group", { name: "章纲 · 第5章 火班" });
     expect(within(added).getByLabelText("手动添加")).toBeInTheDocument();
   });
 
   it("已经在清单里的那一条，选择器里选不动", () => {
     openWrite();
     fireEvent.click(
-      within(openPicker()).getByRole("button", { name: "选择 火班" }),
+      within(openPicker()).getByRole("button", { name: "选择 第5章 火班" }),
     );
 
     const again = within(openPicker()).getByRole("button", {
-      name: /^选择 火班 · /,
+      name: /^选择 第5章 火班 · /,
     });
     expect(again).toBeDisabled();
   });

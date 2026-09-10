@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { manuscriptCharacterCount } from "../manuscript";
-import { volumeBuckets } from "../model";
+import { chapterLabel, volumeBuckets } from "../model";
 import { useSession } from "../session";
 import { Chevron, Kicker } from "../ui";
 
@@ -284,7 +284,10 @@ export function VolumesSurface() {
                   }
                   className="block w-full truncate rounded-md px-2 py-1 text-left text-[13px] text-[#7b7168] transition hover:bg-white/70 hover:text-[#4f4842]"
                 >
-                  {chapter.title}
+                  {/* 这一行整行只有一个名字，旁边没有画号的格子，所以号拼在里边
+                      （`chapterLabel`）。空名的章在这里从前是一颗**点不出内容的空
+                      按钮**——一行高、什么字都没有。 */}
+                  {chapterLabel(work, chapter.id)}
                 </button>
               ))}
               {bucket.chapters.length === 0 && (
@@ -368,7 +371,8 @@ export function VolumesSurface() {
                   >
                     <div className="flex items-center gap-2">
                       <div className="min-w-0 flex-1 truncate text-[13px] text-[#645b53]">
-                        {chapter.title}
+                        {/* 章卡片的抬头，同一行右边只有字数，没有号；号拼在这里。 */}
+                        {chapterLabel(work, chapter.id)}
                       </div>
                       {/*
                         **一个字数只留一把尺。** 从前这里读的是 `chapter.wordCount`
@@ -403,9 +407,11 @@ export function VolumesSurface() {
                         〔＋ 新建章〕本来就在创作页，那是另一件事。
                       */}
                     </div>
+                    {/* `aria-label` 读屏念出来是一句孤零零的话，旁边没有号可借；
+                        章名为空时 `chapter.title` 会让它念成「章纲 · 」然后没了。 */}
                     <textarea
                       ref={holdBox(`chapter:${chapter.id}`)}
-                      aria-label={`章纲 · ${chapter.title}`}
+                      aria-label={`章纲 · ${chapterLabel(work, chapter.id)}`}
                       value={chapter.outline}
                       onChange={(event) =>
                         session.setOutlineText(
