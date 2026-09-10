@@ -1,4 +1,8 @@
-import { alignBeatRangesToParagraphs, defaultBeatColor } from "./manuscript";
+import {
+  alignBeatRangesToParagraphs,
+  defaultBeatColor,
+  manuscriptCharacterCount,
+} from "./manuscript";
 import type {
   Beat,
   Chapter,
@@ -535,8 +539,11 @@ function normalize(source: SeedWork): Work {
       position: chapterPosition.get(chapter.id) ?? 0,
       version: 0,
       outline: chapter.outline ?? "",
-      // Derived, exactly as the server derives it.
-      wordCount: chapter.text.length,
+      // Derived, exactly as the server derives it —— 就是「exactly」这个词今天才真的
+      // 成立：服务端的 `manuscript_character_count`（`backend/text_metrics.py`）不算
+      // 空白，而这里原来写的是 `chapter.text.length`，把换行和空格也数进去了。那把尺
+      // 的空白类和 ECMAScript 的 `\s` 一字不差，所以直接借用前端同一个实现。
+      wordCount: manuscriptCharacterCount(chapter.text, 0, chapter.text.length),
       beats: placeBeats(chapter.text, chapter.beats),
     })),
     lines: source.lines.map((line, position) => ({ ...line, position })),

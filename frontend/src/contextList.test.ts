@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { work } from "./fixture";
+import { manuscriptCharacterCount } from "./manuscript";
 import {
   buildCardEntry,
   buildContextList,
@@ -39,6 +40,15 @@ const volumeOutline = (id: string) =>
   work.volumes.find((volume) => volume.id === id)!.outline;
 const chapterOutline = (id: string) =>
   work.chapters.find((chapter) => chapter.id === id)!.outline;
+/**
+ * 纲目的字数，用和产品代码一样的那把尺（`/\s/g`，不算空白）。
+ *
+ * 今天这几份纲目里一个空白都没有，所以这个值和 `.length` 一模一样——原来这里写的
+ * 就是 `.length`。换成同一把尺不是为了改数，是为了以后有人往纲目里敲一个换行时，
+ * 期望值跟着 `contextList.ts` 一起动，而不是留一条恰好还对着的巧合。
+ */
+const outlineWords = (text: string) =>
+  manuscriptCharacterCount(text, 0, text.length);
 
 /** 送出去的正文里，一个小标题底下到下一个小标题之前的那一段。 */
 function blockOf(sent: string, heading: string): string {
@@ -147,8 +157,8 @@ describe("② 计划", () => {
     expect(
       written.map((entry) => [entry.badge, entry.included, entry.available]),
     ).toEqual([
-      [`${volumeOutline("v1").length} 字`, true, true],
-      [`${chapterOutline("c1").length} 字`, true, true],
+      [`${outlineWords(volumeOutline("v1"))} 字`, true, true],
+      [`${outlineWords(chapterOutline("c1"))} 字`, true, true],
     ]);
 
     const manuallyExcluded = buildOutlineEntry(work, "chapter", "c1", { included: false });
@@ -184,8 +194,8 @@ describe("③ 关联正文", () => {
     const first = sectionOf(list, "text").entries[0];
     expect(first.id).toBe("text:c3");
     expect(first.included).toBe(true);
-    expect(first.badge).toBe("303 字");
-    expect(first.detail).toMatchObject({ kind: "chapter", current: true, words: 303 });
+    expect(first.badge).toBe("291 字");
+    expect(first.detail).toMatchObject({ kind: "chapter", current: true, words: 291 });
   });
 
   it("marks which 节拍 the selection fell in", () => {
@@ -199,18 +209,30 @@ describe("③ 关联正文", () => {
   });
 
   it("fills backwards a chapter at a time and stops at the budget", () => {
-    // 第三章 303 字 fits under 310; 第二章 would take it to 316, which does not.
-    // The budget is spelled out here because a chapter's word count is derived
-    // from its text — the backend computes it and never stores it — and the
-    // sample book's text is far shorter than the book it stands for.
+    // 第三章 291 字进得来，第二章会把它推到 304，超了。
+    //
+    // ~~第三章 303 字 fits under 310; 第二章 would take it to 316, which does not.~~
+    // 2026-09-10 前后端把字数口径统一到「不数空白」（`/\s/g`，对上
+    // `backend/text_metrics.py` 的 `manuscript_character_count`）之后，这三章从
+    // 303 / 13 / 14 变成 291 / 13 / 14，累计从 303 / 316 / 330 变成 291 / 304 / 318。
+    // **原来那个 310 是挑在 303 和 316 中间的，换尺之后它落到了 291 和 304 的外面**：
+    // 291 + 13 = 304 ≤ 310，第二章会被悄悄收进来，底下「不入选 / 理由是超预算 /
+    // 还剩 1 章」三条会一起翻面。所以预算跟着挪进 [291, 303]，取 300。
+    // （实测：只改数字不改预算跑一次，这一条当场红在上面那句 `toEqual` 上——
+    // `expected [ 'text:c3', 'text:c2', 'text:c1' ] to deeply equal
+    // [ 'text:c3', 'text:c2' ]`；同一个 310 在「leaves out anything unticked」那条
+    // 里也红了。）
+    //
+    // 预算写死在这里的原因照旧：一章的字数是从正文推出来的——后端算，从不存——而
+    // 样书的正文比它代表的那本书短得多。
     const list = buildContextList(work, { at: AT_C3_B5 }, "t3", {
-      wordBudget: 310,
+      wordBudget: 300,
     });
     const text = sectionOf(list, "text");
     expect(text.entries.map((entry) => entry.id)).toEqual(["text:c3", "text:c2"]);
     expect(text.entries[1].included).toBe(false);
     expect(text.entries[1].reason).toBe("超出字数预算");
-    expect(text.hint).toBe("约 303 字");
+    expect(text.hint).toBe("约 291 字");
     expect(text.more).toBe(1);
   });
 
@@ -219,7 +241,7 @@ describe("③ 关联正文", () => {
     const text = sectionOf(list, "text");
     expect(text.entries.filter((entry) => entry.included).map((entry) => entry.id))
       .toEqual(["text:c3", "text:c2", "text:c1"]);
-    expect(text.hint).toBe("约 330 字");
+    expect(text.hint).toBe("约 318 字");
   });
 
   it("gives each chapter its own entry so one can be dropped alone", () => {
@@ -423,8 +445,11 @@ describe("送出文本", () => {
   });
 
   it("leaves out anything unticked", () => {
+    // 和「fills backwards a chapter at a time and stops at the budget」同一个预算，
+    // 同一条理由（写在那边）：291 进得来、304 超了，第二章因此落在预算外，不该出现在
+    // 送出去的正文里。~~310~~ 跟着换尺一起挪到 300。
     const list = buildContextList(work, { at: AT_C3_B5 }, "t3", {
-      wordBudget: 310,
+      wordBudget: 300,
     });
     const sent = renderContextList(list);
     expect(sent).not.toContain("第二章 名册");

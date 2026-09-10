@@ -12,6 +12,7 @@ import {
   timeTitle,
   versionAt,
 } from "./model";
+import { manuscriptCharacterCount } from "./manuscript";
 import { defaultMoments } from "./pickers";
 import type {
   Chapter,
@@ -393,9 +394,24 @@ function materialScore(material: Material, corpus: Corpus): number {
 // The list
 // ---------------------------------------------------------------------------
 
-/** The author's own 字数 where there is one, the manuscript's length otherwise. */
+/**
+ * 这一章的字数。
+ *
+ * ~~The author's own 字数 where there is one, the manuscript's length otherwise.~~
+ * **这句一直是假的**：`wordCount` 从来不是作者自己填的，它一路都是服务端按正文算出
+ * 来再回给前端的（`backend/text_metrics.py` 的 `manuscript_character_count`）。
+ *
+ * **兜底那一支不能删。** `session.tsx` 新建一章的时候会先在本地拼一个 `Chapter`，
+ * 那一刻 `wordCount: 0`、`text: ""`，服务端还没算过；删掉兜底那一章就没有字数。
+ * 但兜底改成了同一把尺（`manuscriptCharacterCount`，`/\s/g`，和后端那把空白类一字
+ * 不差），不再是 `.length`——否则同一个数在「服务端算过」和「还没算过」两种时候用的
+ * 是两把尺，正文里一个换行就能让它跳一下。`session.tsx` 里同一形状的那一处
+ * （`case "text"` 底下的 `const words`）跟着一起改了。
+ */
 function chapterWords(chapter: Chapter): number {
-  return chapter.wordCount > 0 ? chapter.wordCount : chapter.text.length;
+  return chapter.wordCount > 0
+    ? chapter.wordCount
+    : manuscriptCharacterCount(chapter.text, 0, chapter.text.length);
 }
 
 /**
@@ -599,7 +615,19 @@ export function buildOutlineEntry(
     section: "plan",
     title,
     sendTitle: title,
-    badge: body.length > 0 ? `${body.length} 字` : "还没写",
+    // **这一行里故意有两把尺，不要统一。**
+    // 「有没有写过」用 `body.length > 0`：后端那边是 `if outline else '还没写'`
+    // （`backend/context_list.py`），判的是原始字符串的真假，不是字数。一份只敲了个
+    // 换行的纲目在后端算「写过」，这里也必须算「写过」——所以这个判断不能改成
+    // `manuscriptCharacterCount(...) > 0`，那会让同一份纲目在前后端一个说写过一个说
+    // 没写。
+    // 「写了多少字」才用统一的那把尺（`/\s/g`，不算空白），和后端
+    // `context_list.py` 里的 `manuscript_character_count(outline)` 对上。
+    // 这一处同时供卷纲和章纲用。
+    badge:
+      body.length > 0
+        ? `${manuscriptCharacterCount(body, 0, body.length)} 字`
+        : "还没写",
     included: overrides.included ?? body.length > 0,
     available: body.length > 0,
     pinned: overrides.pinned ?? false,

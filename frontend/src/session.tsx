@@ -65,6 +65,7 @@ import { WorkLoading, WorkUnavailable } from "./WorkGate";
 import type { TextEdit } from "./findReplace";
 import {
   defaultBeatColor,
+  manuscriptCharacterCount,
   remapBeatRangesAfterTextChange,
   shiftBeatRangesAcrossEdits,
 } from "./manuscript";
@@ -4299,8 +4300,13 @@ function manualEntry(
     case "text": {
       const chapter = work.chapters.find((item) => item.id === target);
       if (chapter === undefined) return null;
+      // 和 `contextList.ts` 的 `chapterWords` 同一把尺，理由写在那边：`wordCount`
+      // 是服务端算好的（不算空白），兜底那一支也得用同一条 `/\s/g`，不能用
+      // `.length`，否则同一个数在「算过」和「还没算过」两种时候尺子不一样。
       const words =
-        chapter.wordCount > 0 ? chapter.wordCount : chapter.text.length;
+        chapter.wordCount > 0
+          ? chapter.wordCount
+          : manuscriptCharacterCount(chapter.text, 0, chapter.text.length);
       return {
         ...common,
         id: addition.id,

@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionProvider, useSession, type Session } from "../session";
 import { work } from "../fixture";
 import { markClass } from "../diff";
+import { manuscriptCharacterCount } from "../manuscript";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import type { ContextEntry } from "../contextList";
 import type { Chapter, PlanNode, Work } from "../types";
@@ -28,6 +29,14 @@ import { VariantA } from "./VariantA";
  * having the fixture claim a length its text does not have.
  */
 const budget = vi.hoisted(() => ({ words: undefined as number | undefined }));
+
+/**
+ * 纲目的字数，用和产品代码同一把尺（`/\s/g`，不数空白）。
+ *
+ * 别换回 `.length`：样例书卷一那段纲目里有一个换行，两把尺差 1（36 / 35）。
+ */
+const outlineWords = (text: string) =>
+  manuscriptCharacterCount(text, 0, text.length);
 
 /**
  * 整段「关联资料」换成手捏的几条，直接喂给渲染层。
@@ -1064,11 +1073,18 @@ describe("上下文清单 · 五区", () => {
   });
 
   it("counts the words 关联正文 will actually send", () => {
-    // 第三章 is 303 字 and fits; 第二章 would take the total past 310 and is
-    // dropped, so the hint counts the current chapter alone.
-    budget.words = 310;
+    // 第三章 291 字进得来；第二章会把总数推到 304，超了预算被丢掉，所以这个提示数
+    // 的只有当前这一章。
+    //
+    // ~~第三章 is 303 字 and fits; 第二章 would take the total past 310~~ ——
+    // 2026-09-10 前后端把字数口径统一到「不数空白」（`/\s/g`，对上
+    // `backend/text_metrics.py` 的 `manuscript_character_count`）之后，第三章从 303
+    // 变成 291，累计从 303 / 316 变成 291 / 304。**原来那个 310 是挑在 303 和 316 之
+    // 间的，换尺之后 291 + 13 = 304 还在 310 以内**，第二章会被悄悄收进来。预算跟着挪
+    // 进 [291, 303]，取 300，和 `contextList.test.ts` 里那两处同一个数。
+    budget.words = 300;
     openWrite();
-    expect(within(section("关联正文")).getByText("约 303 字")).toBeInTheDocument();
+    expect(within(section("关联正文")).getByText("约 291 字")).toBeInTheDocument();
   });
 });
 
@@ -1110,9 +1126,12 @@ describe("上下文清单 · 自动带出", () => {
    * **写了纲目的那一行和没写的那一行答案不一样**，所以两行都要在场。写了的（卷一）
    * 勾得动、而且默认就勾上；没写的（第三章）摆在清单里、角标写「还没写」，但勾不动。
    *
-   * 角标读的是 fixture 自己那段字的长度，不是抄一个数字进来：`buildOutlineEntry`
-   * 用 `outline.length` 算角标，写死数字只会在改 fixture 那天变成一条要人回来对
-   * 账的谜题。
+   * 角标读的是 fixture 自己那段字，不是抄一个数字进来：写死数字只会在改 fixture 那
+   * 天变成一条要人回来对账的谜题。~~`buildOutlineEntry` 用 `outline.length` 算角标~~
+   * ——2026-09-10 起它用的是 `manuscriptCharacterCount`（`/\s/g`，不数空白，对上后端
+   * `context_list.py` 的 `manuscript_character_count(outline)`），所以这里也得用同一
+   * 把尺。**这不是一个空转的改动**：样例书卷一那段纲目里有一个换行，`.length` 是 36，
+   * 新尺子是 35，这一条当天就红在「Unable to find an element with the text: 36 字」上。
    */
   it("shows 卷纲 and 章纲 as writable, with 字数 / 还没写 on the badge", () => {
     openWrite();
@@ -1120,7 +1139,7 @@ describe("上下文清单 · 自动带出", () => {
     // 样例书的卷一写了纲目，第三章还没写——两种状态各要一行。
     const volume = row("卷纲 · 卷一 · 青绫");
     expect(
-      within(volume).getByText(`${work.volumes[0].outline.length} 字`),
+      within(volume).getByText(`${outlineWords(work.volumes[0].outline)} 字`),
     ).toBeInTheDocument();
     expect(within(volume).getByRole("checkbox")).not.toBeDisabled();
     expect(within(volume).getByRole("checkbox")).toBeChecked();
@@ -1228,7 +1247,15 @@ describe("上下文清单 · 手动添加", () => {
 
   it("adds a chapter through the shared chapter picker", async () => {
     // 第一章 has to be outside the budget for there to be anything to add back.
-    budget.words = 310;
+    //
+    // ~~310~~ → 300：字数换成了不数空白的那把尺（`/\s/g`，见 `manuscript.ts` 的
+    // `manuscriptCharacterCount`），第三章从 303 掉到 291，倒着填的累计从
+    // 303 / 316 / 330 变成 291 / 304 / 318。310 原来卡在 303 和 316 中间，现在
+    // 它比 304 还大，第二章也进得来，第一章就成了「第一个超预算的那一章」——
+    // 而超预算的第一章照旧要列出来，于是这一条当天红在
+    // 「expected [ … ] to not include '第一章 入司'」上。300 落在 291 和 304
+    // 之间，把「第三章进、第二章第一个超」这个原意原封不动搬回来。
+    budget.words = 300;
     const calls = openWriteWithAgent();
     goToChapter("认纸");
     expect(titlesIn("关联正文")).not.toContain("第一章 入司");
@@ -1296,7 +1323,10 @@ describe("上下文清单 · 已添加的不再给选", () => {
 
   function addedTextRow(): HTMLElement {
     // 第一章得先落在预算外，才有东西可以加回来。
-    budget.words = 310;
+    // ~~310~~ → 300，和上面 `adds a chapter through the shared chapter picker`
+    // 同一个理由：新尺子不数空白，倒着填的累计成了 291 / 304 / 318，310 已经不再
+    // 把第一章挡在外面。
+    budget.words = 300;
     goToChapter("认纸");
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加正文" }));
     fireEvent.click(
