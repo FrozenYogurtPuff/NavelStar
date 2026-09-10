@@ -16,6 +16,7 @@ import {
   nodeLabel,
   nodeMention,
   nodeNumber,
+  normalizeChapterTitle,
   planNodesForChapter,
   projectCard,
   relationFacing,
@@ -680,7 +681,7 @@ describe("outline helper projections", () => {
         entry.node.title,
         entry.spans.map((span) => spanLabel(tree, span)),
       ]),
-    ).toEqual([["南市放火", ["第六章 对质"]]]);
+    ).toEqual([["南市放火", ["第6章 对质"]]]);
   });
 
   it("names the grandchild that holds the ref, not the child it sits under", () => {
@@ -697,7 +698,7 @@ describe("outline helper projections", () => {
         entry.node.title,
         entry.spans.map((span) => spanLabel(tree, span)),
       ]),
-    ).toEqual([["墨点是谁点的", ["第二章 名册 · 旧档"]]]);
+    ).toEqual([["墨点是谁点的", ["第2章 名册 · 旧档"]]]);
   });
 
   it("keeps every outside span of one descendant on that descendant", () => {
@@ -718,7 +719,7 @@ describe("outline helper projections", () => {
         entry.node.title,
         entry.spans.map((span) => spanLabel(tree, span)),
       ]),
-    ).toEqual([["南市放火", ["第四章 南市", "第六章 对质"]]]);
+    ).toEqual([["南市放火", ["第4章 南市", "第6章 对质"]]]);
   });
 
   it("returns the ordinal of the precise ref covering a point", () => {
@@ -1145,20 +1146,20 @@ describe("spanMention", () => {
   // 不一致，所以「只到章的」单写一条。
   it("brackets the whole label, beat and all", () => {
     expect(spanMention(work, { from: at("c2", "b3"), to: at("c2", "b3") })).toBe(
-      "「第二章 名册 · 旧档」",
+      "「第2章 名册 · 旧档」",
     );
   });
 
   it("brackets a span that stops at the chapter", () => {
     expect(spanMention(work, { from: at("c1"), to: at("c1") })).toBe(
-      "「第一章 入司」",
+      "「第1章 入司」",
     );
   });
 
   // 一处地方点一次名，所以跨段的区间也是一对括号，不是两对。
   it("keeps a range inside one pair of brackets, not two", () => {
     expect(spanMention(work, { from: at("c2"), to: at("c4") })).toBe(
-      "「第二章 名册 – 第四章 南市」",
+      "「第2章 名册 – 第4章 南市」",
     );
   });
 
@@ -1166,7 +1167,7 @@ describe("spanMention", () => {
   // 是那一半没有跟着动——包括它 · 两边的空格。
   it("leaves spanLabel bare, spaces and all", () => {
     expect(spanLabel(work, { from: at("c2", "b3"), to: at("c2", "b3") })).toBe(
-      "第二章 名册 · 旧档",
+      "第2章 名册 · 旧档",
     );
   });
 });
@@ -1669,5 +1670,87 @@ describe("planNodeAtCaret", () => {
     );
     expect(currentStoryTime(scene, at("c-later")).tier).toBe("carried");
     expect(planNodeAtCaret(scene, at("c-later"))).toEqual({ kind: "none" });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// normalizeChapterTitle
+// ---------------------------------------------------------------------------
+
+/**
+ * 章名进系统之前先把「第X章」那一截剥掉。作者 2026-09-10 的裁决：「就不允许章名写
+ * 第几章。直接替章名做主。」——号从此是系统按位置算的，章名里再写一个就是两个号。
+ * 剥是**不出声**的：不提示、不拦，作者照写，系统照剥。
+ *
+ * 这些条不是随手挑的，一条挡一件事：
+ *
+ *  - 中文数字和阿拉伯数字都得认。两种写法作者都在用，只认一种等于漏掉一半。
+ *  - 号和名字之间那一截分隔符不止空格：全角空格、`·`、`：`、`.`、全角横杠 `－` 都
+ *    出现过。
+ *  - **本来就没写号的章名，一个字都不能动。** 这一条是反着来的闸：剥的规则一旦写宽
+ *    （比如 `^第.+?章`），「第一个不重要的章节」这种名字会被吃掉半句，而且不出声。
+ *  - 剥完是空串是**合法结果**，不在这一层兜底成「未命名」：这里只负责剥，空的怎么办
+ *    由调用方定（`session.tsx` 的 `renameChapter` 是直接 `return`，一个请求都不发）。
+ *
+ * 后面六条是 2026-09-10 和后端对跑出来的分歧，一条一个字符：
+ *
+ *  - 「万」不在数字集里，「第一万章」整条留在名字里。长篇写得到这个号。
+ *  - 号里面允许有空白（`第\s*…\s*章`），作者敲「第 三 章」也得剥。
+ *  - 分隔符集缺全角横杠 `－`（U+FF0D），「第三章－南市」会剩下「－南市」。
+ *  - 另三条（TAB、`tavern`、`t恤`）反过来：**这边本来就对**，红的是后端——它把分隔
+ *    符集里的 `\t` 写成了字面的反斜杠加字母 t，于是真 TAB 漏掉、`t恤` 被剥成「恤」。
+ *    钉在这里是为了后端修好之后，两边确实落在同一个答案上。
+ *
+ * 同一份规则在 `backend/` 还有一份，两边的用例表是 `contracts/chapter-title-cases.json`。
+ * 上面这些条和那张表**不是同一份**：~~那张表手工核过一遍，两边对得上。~~ 那张表照不
+ * 出分歧——十三条输入对跑岔了六条，而表里那九条两边都过。表这一轮扩到十五条，但仍然
+ * **没有任何测试在读它**，真正照着表跑是后面另一单的事。在那之前，两边对得上靠的是人
+ * 核过一次：改这里不会惊动后端，改那张表也不会惊动这里。
+ */
+describe("normalizeChapterTitle", () => {
+  it("中文数字写的号，连它后面那个空格一起剥掉", () => {
+    expect(normalizeChapterTitle("第三章 青绫纸")).toBe("青绫纸");
+  });
+
+  it("阿拉伯数字写的号一样剥，分隔符是间隔号也认得", () => {
+    expect(normalizeChapterTitle("第3章·南市")).toBe("南市");
+  });
+
+  it("两位数的号 + 全角空格", () => {
+    expect(normalizeChapterTitle("第十一章　火班")).toBe("火班");
+  });
+
+  it("本来就没写号的章名，一个字都不动", () => {
+    expect(normalizeChapterTitle("青绫纸")).toBe("青绫纸");
+  });
+
+  it("整条标题就是一个号，剥完是空串——空串是合法结果，不在这一层兜底", () => {
+    expect(normalizeChapterTitle("第三章")).toBe("");
+  });
+
+  it("号里有「万」——长篇写得到，数字集里少一个字它就整条留下", () => {
+    expect(normalizeChapterTitle("第一万章 名册")).toBe("名册");
+  });
+
+  it("号里面自己带空格：「第 三 章」照剥", () => {
+    expect(normalizeChapterTitle("第 三 章 青绫纸")).toBe("青绫纸");
+  });
+
+  it("分隔符是全角横杠 －（U+FF0D），不是半角那个", () => {
+    expect(normalizeChapterTitle("第三章－南市")).toBe("南市");
+  });
+
+  it("分隔符是真 TAB", () => {
+    expect(normalizeChapterTitle("第三章\t火班")).toBe("火班");
+  });
+
+  // 下面两条守的是**不该剥的**：分隔符集里有 `t` 的话，「tavern」会被剥成
+  // 「avern」、「t恤」会被剥成「恤」——名字被吃掉一个字，而且不出声。
+  it("名字以字母 t 开头，一个字母都不能少", () => {
+    expect(normalizeChapterTitle("第3章 tavern")).toBe("tavern");
+  });
+
+  it("名字是「t恤」这种字母打头的短名，同样一个字都不动", () => {
+    expect(normalizeChapterTitle("第3章 t恤")).toBe("t恤");
   });
 });

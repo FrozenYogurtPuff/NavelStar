@@ -19,7 +19,7 @@ describe("chapterPickerRows", () => {
   it("nests 卷 → 章 → 节拍", () => {
     const rows = chapterPickerRows(work);
     expect(row(rows, "卷一").depth).toBe(0);
-    expect(row(rows, "第三章").depth).toBe(1);
+    expect(row(rows, "青绫纸").depth).toBe(1);
     expect(row(rows, "未拆的信").depth).toBe(2);
   });
 
@@ -30,7 +30,7 @@ describe("chapterPickerRows", () => {
 
   it("lets both a chapter and a beat be picked", () => {
     const rows = chapterPickerRows(work);
-    expect(row(rows, "第三章").selectable).toBe(true);
+    expect(row(rows, "青绫纸").selectable).toBe(true);
     expect(row(rows, "未拆的信").selectable).toBe(true);
   });
 
@@ -43,14 +43,14 @@ describe("chapterPickerRows", () => {
 
   it("says how a chapter row differs from a beat row", () => {
     const rows = chapterPickerRows(work);
-    expect(row(rows, "第三章").hint).toBe("整章");
+    expect(row(rows, "青绫纸").hint).toBe("整章");
     expect(row(rows, "未拆的信").hint).toMatch(/字$/);
   });
 
   it("only offers a disclosure on a chapter that has beats", () => {
     const rows = chapterPickerRows(work);
-    expect(row(rows, "第三章").expandable).toBe(true);
-    expect(row(rows, "第五章").expandable).toBe(false);
+    expect(row(rows, "青绫纸").expandable).toBe(true);
+    expect(row(rows, "火班").expandable).toBe(false);
   });
 
   it("keeps a chapter outside any volume reachable", () => {
@@ -59,7 +59,7 @@ describe("chapterPickerRows", () => {
         chapter.id === "c8" ? { ...chapter, volumeId: null } : chapter,
       ),
     });
-    const found = row(chapterPickerRows(orphaned), "第八章");
+    const found = row(chapterPickerRows(orphaned), "认纸");
     expect(found.depth).toBe(0);
     expect(found.selectable).toBe(true);
   });

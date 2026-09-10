@@ -77,7 +77,7 @@ const seed: SeedWork = {
     {
       id: "c1",
       volumeId: "v1",
-      title: "第一章 入司",
+      title: "入司",
       timePointId: "t1",
       outline: "沈砚入巡夜司，第一次摸到青绫纸。",
       beats: [
@@ -89,7 +89,7 @@ const seed: SeedWork = {
     {
       id: "c2",
       volumeId: "v1",
-      title: "第二章 名册",
+      title: "名册",
       timePointId: "t2",
       beats: [{ id: "b3", title: "旧档", start: 0, end: 50 }],
       text: "名册上第三十七行被墨点过。",
@@ -97,7 +97,7 @@ const seed: SeedWork = {
     {
       id: "c3",
       volumeId: "v1",
-      title: "第三章 青绫纸",
+      title: "青绫纸",
       timePointId: "t3",
       beats: [
         { id: "b4", title: "雨停", start: 0, end: 28 },
@@ -109,7 +109,7 @@ const seed: SeedWork = {
     {
       id: "c4",
       volumeId: "v1",
-      title: "第四章 南市",
+      title: "南市",
       timePointId: null,
       beats: [],
       text: "",
@@ -117,7 +117,7 @@ const seed: SeedWork = {
     {
       id: "c5",
       volumeId: "v1",
-      title: "第五章 火班",
+      title: "火班",
       timePointId: null,
       beats: [],
       text: "",
@@ -125,7 +125,7 @@ const seed: SeedWork = {
     {
       id: "c6",
       volumeId: "v1",
-      title: "第六章 对质",
+      title: "对质",
       timePointId: null,
       beats: [],
       text: "",
@@ -133,7 +133,7 @@ const seed: SeedWork = {
     {
       id: "c7",
       volumeId: "v2",
-      title: "第七章 旧档重启",
+      title: "旧档重启",
       timePointId: null,
       beats: [],
       text: "",
@@ -141,7 +141,7 @@ const seed: SeedWork = {
     {
       id: "c8",
       volumeId: "v2",
-      title: "第八章 认纸",
+      title: "认纸",
       timePointId: null,
       beats: [],
       text: "",
@@ -424,7 +424,7 @@ const seed: SeedWork = {
     {
       id: "x6",
       kind: "retrieval",
-      title: "第一章 入司",
+      title: "入司",
       excerpt: "沈砚入司的那个晚上没有月亮。",
       included: false,
     },

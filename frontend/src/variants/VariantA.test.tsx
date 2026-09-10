@@ -45,11 +45,25 @@ function openPlan() {
   goToChapterThree();
 }
 
-/** Drives the chapter picker: open it from a field, then click a row. */
-function pickChapterVia(fieldName: string | RegExp, rowName: string | RegExp) {
+/**
+ * Drives the chapter picker: open it from a field, then click that chapter's row.
+ *
+ * 认的是**整章那一行**，不是「名字对得上的第一行」：章名剥掉「第X章」之后，样例书
+ * 里 c2 就叫「名册」，而 c1 的第二个节拍也叫「名册」——两行的可访问名一字不差，
+ * `getByRole` 当场报 multiple。节拍那一行角标写的是字数，整章那一行写的是「整章」，
+ * 用它把两者分开；按出现次序取第几个是另一回事，那会跟着样例书的顺序一起漂。
+ */
+function pickChapterVia(fieldName: string | RegExp, chapterName: string) {
   fireEvent.click(screen.getByRole("button", { name: fieldName }));
   const dialog = screen.getByRole("dialog");
-  fireEvent.click(within(dialog).getByRole("button", { name: rowName }));
+  const rows = within(dialog).getAllByRole("button", {
+    name: `选择 ${chapterName}`,
+  });
+  const chapter = rows.find((row) => within(row).queryByText("整章") !== null);
+  if (chapter === undefined) {
+    throw new Error(`选章弹窗里没有「${chapterName}」这一整章`);
+  }
+  fireEvent.click(chapter);
 }
 
 /** Drives the timeline picker the same way. */
@@ -219,7 +233,7 @@ describe("outline drilldown editing", () => {
     openPlan();
 
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
-    pickChapterVia("选择对应正文位置", /^选择 第二章/);
+    pickChapterVia("选择对应正文位置", "名册");
     fireEvent.click(screen.getByRole("button", { name: "添加对应正文" }));
 
     expect(screen.getByText("默认对应时间")).toBeInTheDocument();
@@ -246,7 +260,7 @@ describe("outline drilldown editing", () => {
 
     expect(
       screen.getByText(
-        "子节点 2.1「南市放火」范围包含正文「第四章 南市」，超出当前节点范围",
+        "子节点 2.1「南市放火」范围包含正文「第4章 南市」，超出当前节点范围",
       ),
     ).toBeInTheDocument();
   });
@@ -415,7 +429,7 @@ describe("outline drilldown editing", () => {
     openPlan();
 
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
-    pickChapterVia("选择对应正文位置", /^选择 第二章/);
+    pickChapterVia("选择对应正文位置", "名册");
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
 
     expect(screen.queryByRole("button", { name: "添加对应正文" })).toBeNull();
@@ -428,7 +442,7 @@ describe("outline drilldown editing", () => {
     openPlan();
 
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
-    pickChapterVia("选择对应正文位置", /^选择 第二章/);
+    pickChapterVia("选择对应正文位置", "名册");
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
 
@@ -442,7 +456,7 @@ describe("outline drilldown editing", () => {
     openPlan();
 
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
-    pickChapterVia("选择对应正文位置", /^选择 第二章/);
+    pickChapterVia("选择对应正文位置", "名册");
     fireEvent.click(screen.getByRole("button", { name: "添加对应正文" }));
 
     expect(
@@ -454,30 +468,30 @@ describe("outline drilldown editing", () => {
     openPlan();
 
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
-    pickChapterVia("选择对应正文位置", /^选择 第二章/);
+    pickChapterVia("选择对应正文位置", "名册");
     fireEvent.click(screen.getByLabelText("选取范围"));
 
     // 勾选时终点先跟上起点，只有真要改才动第二个。
     expect(
       screen.getByRole("button", { name: "选择对应正文起点" }),
-    ).toHaveTextContent("第二章");
+    ).toHaveTextContent("第2章 名册");
     expect(
       screen.getByRole("button", { name: "选择对应正文终点" }),
-    ).toHaveTextContent("第二章");
+    ).toHaveTextContent("第2章 名册");
 
-    pickChapterVia("选择对应正文终点", /^选择 第四章/);
+    pickChapterVia("选择对应正文终点", "南市");
     expect(
       screen.getByRole("button", { name: "选择对应正文终点" }),
-    ).toHaveTextContent("第四章");
+    ).toHaveTextContent("第4章 南市");
   });
 
   it("drops the end when the range is unchecked again", () => {
     openPlan();
 
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
-    pickChapterVia("选择对应正文位置", /^选择 第二章/);
+    pickChapterVia("选择对应正文位置", "名册");
     fireEvent.click(screen.getByLabelText("选取范围"));
-    pickChapterVia("选择对应正文终点", /^选择 第四章/);
+    pickChapterVia("选择对应正文终点", "南市");
     fireEvent.click(screen.getByLabelText("选取范围"));
     fireEvent.click(screen.getByRole("button", { name: "添加对应正文" }));
 
@@ -485,8 +499,8 @@ describe("outline drilldown editing", () => {
     const row = screen
       .getByRole("button", { name: "跳转到第 2 处对应正文" })
       .closest("div")!;
-    expect(row.textContent).toContain("第二章");
-    expect(row.textContent).not.toContain("第四章");
+    expect(row.textContent).toContain("第2章 名册");
+    expect(row.textContent).not.toContain("第4章 南市");
     expect(row.textContent).not.toContain("–");
   });
 

@@ -193,7 +193,7 @@ describe("协作历史", () => {
     await openHistory();
 
     const c1 = row(/入司这一场再紧一点/);
-    expect(c1).toHaveAccessibleName(expect.stringContaining("第一章 入司"));
+    expect(c1).toHaveAccessibleName(expect.stringContaining("入司"));
     expect(c1).toHaveAccessibleName(expect.stringContaining("2 轮"));
     // `clockLabel` 那套写法：刚刚更新过的那条念「今天 HH:MM」，不是一串 ISO。
     expect(c1.textContent ?? "").toMatch(/今天 \d\d:\d\d/);
@@ -205,7 +205,7 @@ describe("协作历史", () => {
     await openHistory();
 
     // `firstMessage` 是 `null`。这一行照样认得出是第五章，也照样说得出它是空的。
-    const c5 = row(/第五章/);
+    const c5 = row(/火班/);
     expect(c5).toHaveAccessibleName(expect.stringContaining("还没有说过话"));
     expect(c5).toHaveAccessibleName(expect.stringContaining("0 轮"));
   });

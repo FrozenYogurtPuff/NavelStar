@@ -133,7 +133,7 @@ describe("chronologyAxis · node mode", () => {
 describe("chronologyAxis · chapter mode", () => {
   it("starts at chapters, with volumes already expanded above them", () => {
     const axis = chapterAxis();
-    expect(labels(axis)[0]).toBe("第一章 入司");
+    expect(labels(axis)[0]).toBe("入司");
     expect(axis.bands.map((band) => band.label)).toEqual([
       "卷一 · 青绫",
       "卷二 · 未名",
@@ -143,14 +143,14 @@ describe("chronologyAxis · chapter mode", () => {
   it("gives a chapter two marks when its beats disagree", () => {
     // 第三章整体在青绫抵司，但「未拆的信」是三年前的回忆——这一列的两个点
     // 就是「本章内有回忆」的信号。
-    expect(times(chapterAxis(), "第三章")).toEqual(["t0", "t3"]);
+    expect(times(chapterAxis(), "青绫纸")).toEqual(["t0", "t3"]);
   });
 
   it("separates the flashback onto its own column once the chapter opens", () => {
     const axis = chapterAxis(new Set(["v1", "v2", "c3"]));
     expect(times(axis, "未拆的信")).toEqual(["t0"]);
     expect(times(axis, "雨停")).toEqual(["t3"]);
-    expect(labels(axis)).not.toContain("第三章 青绫纸");
+    expect(labels(axis)).not.toContain("青绫纸");
   });
 
   it("collapses a volume into a single column spanning its times", () => {
@@ -166,13 +166,13 @@ describe("chronologyAxis · chapter mode", () => {
 
   it("colours a mark by the line whose node supplied the time", () => {
     // 第六章的时间来自北衙旧案的核心诡计。
-    expect(column(chapterAxis(), "第六章").marks[0].lineId).toBe("l2");
+    expect(column(chapterAxis(), "对质").marks[0].lineId).toBe("l2");
   });
 
   it("reports carried where nothing was marked at all", () => {
     // 第五、七章没有任何标注，时间是沿叙述顺序顺下来的。
-    expect(column(chapterAxis(), "第五章").marks[0].tier).toBe("carried");
-    expect(column(chapterAxis(), "第七章").marks[0].tier).toBe("carried");
+    expect(column(chapterAxis(), "火班").marks[0].tier).toBe("carried");
+    expect(column(chapterAxis(), "旧档重启").marks[0].tier).toBe("carried");
   });
 
   it("keeps explicit from being dimmed by a carried duplicate in the same column", () => {
@@ -243,7 +243,7 @@ describe("chronologyAxis · edges", () => {
     const axis = chronologyAxis(clashing, "chapter", {
       expanded: defaultChapterExpansion(clashing),
     });
-    expect(axis.columns.find((item) => item.label.includes("第四章"))!.conflicts).toBe(
+    expect(axis.columns.find((item) => item.label.includes("南市"))!.conflicts).toBe(
       2,
     );
   });
@@ -261,7 +261,7 @@ describe("chronologyAxis · edges", () => {
     const axis = chronologyAxis(orphaned, "chapter", {
       expanded: defaultChapterExpansion(orphaned),
     });
-    expect(labels(axis)).toContain("第八章 认纸");
+    expect(labels(axis)).toContain("认纸");
   });
 
   it("returns an empty axis for a line with no nodes rather than throwing", () => {

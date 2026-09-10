@@ -80,6 +80,7 @@ import {
   moveSiblingNode,
   moveTimeNode,
   nodeById,
+  normalizeChapterTitle,
   planNodeNumberLabel,
   removeNodeSubtree,
   removeTimeSubtree,
@@ -2253,8 +2254,18 @@ function SessionState({
    *
    * **建完当场把 `chapterId` 指过去**，理由同上：作者按〔＋新建章〕是要开始写这
    * 一章，建完不切过去，和一个没有 `onClick` 的装饰按钮在屏幕上是同一个样子。
+   *
+   * 名字过一道 `normalizeChapterTitle`：号归系统管（作者 2026-09-10），章名里不许
+   * 写号。今天唯一的调用点传的是写死的「新的一章」（`VariantAWrite.tsx` 的〔＋新建
+   * 章〕），剥不掉任何东西；但这是 session 接口上对外的一个口子，剥这一下是给下一
+   * 个调用点准备的，不是给今天这个。
+   *
+   * 剥完是空串就**原样传下去**，不在这里兜底成「未命名」：`createChapter` 得还一个
+   * id 回去，没有「什么都不做」这个选项，而编一个名字是替作者做主。抬头那边空名有
+   * 兜底（`chapterName === "" ? "未命名"`），真要挡得由调用方在按下去之前挡。
    */
-  const createChapter = (title: string): string => {
+  const createChapter = (rawTitle: string): string => {
+    const title = normalizeChapterTitle(rawTitle);
     const id = ulid();
     /**
      * 落点：**全书最后一格**。
@@ -2343,10 +2354,16 @@ function SessionState({
   /**
    * 给一章改名。
    *
-   * 空标题（`trim` 之后什么都不剩）**在这里就挡掉**：一个请求都不发，名字也不动。
-   * 后端 `update_chapter` 里有同一道（`title.strip() == ""` 抛 `PackageError`），
-   * 两道都要——服务端那道是底线，这一道是不让作者眼睁睁看着抬头先变成空白、再被
-   * 一次失败弹回来。
+   * **章名里的「第X章」在这里剥掉**（`normalizeChapterTitle`）。作者 2026-09-10 的
+   * 裁决是号归系统管、章名不许写号，而剥这一下必须在**前端**也做一遍：改名是乐观
+   * 更新，下面先把本地 state 改了才走合并器发 `PATCH`；只靠后端剥，作者会先看见自
+   * 己敲的「第三章 青绫纸」，过一会儿才被服务端的回包改回「青绫纸」，屏幕上闪一下。
+   *
+   * 空标题**在这里就挡掉**：一个请求都不发，名字也不动。「空」现在有两种来法——什
+   * 么都没敲，和只敲了「第三章」剥完什么都不剩——两种都照旧不写。后端
+   * `update_chapter` 里有同一道（`title.strip() == ""` 抛 `PackageError`），两道都
+   * 要：服务端那道是底线，这一道是不让作者眼睁睁看着抬头先变成空白、再被一次失败
+   * 弹回来。
    *
    * **不碰 `version`。** 那个数是服务端每次存**正文**时推的（`types.ts`），改名走
    * 的是 `PATCH /chapters/{id}`，后端那一条只推包一级的 `revision`、一个字都没写
@@ -2354,7 +2371,7 @@ function SessionState({
    * 下一次存正文就会拿着一个服务端没见过的号去撞乐观锁。
    */
   const renameChapter = (targetChapterId: string, rawTitle: string): void => {
-    const title = rawTitle.trim();
+    const title = normalizeChapterTitle(rawTitle);
     if (title === "") return;
     const current = chaptersRef.current;
     if (!current.some((chapter) => chapter.id === targetChapterId)) return;

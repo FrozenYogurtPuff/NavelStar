@@ -1236,10 +1236,6 @@ export function planNodeAtCaret(
     : { kind: "none" };
 }
 
-export function chapterTitle(work: Work, id: string): string {
-  return work.chapters.find((chapter) => chapter.id === id)?.title ?? "已失效的章";
-}
-
 /**
  * 一组章，和认领它们的那个卷。
  *
@@ -1288,46 +1284,22 @@ export function volumeBuckets(work: Work): VolumeBucket[] {
   ];
 }
 
-const CN_DIGITS: Record<string, number> = {
-  〇: 0, 零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4,
-  五: 5, 六: 6, 七: 7, 八: 8, 九: 9,
-};
-
 /**
- * 「第三十七章」 -> 37. Returns null for anything this cannot read, which is
- * the honest answer: a made-up number would be worse than none.
- */
-function chineseNumeral(text: string): number | null {
-  if (/^\d+$/.test(text)) return Number(text);
-  let total = 0;
-  let section = 0;
-  let seen = false;
-  for (const char of text) {
-    if (char in CN_DIGITS) {
-      section = CN_DIGITS[char];
-      seen = true;
-      continue;
-    }
-    // 十/百/千 multiply what came before them; a bare 十 ("十二") means one ten.
-    const unit = char === "十" ? 10 : char === "百" ? 100 : char === "千" ? 1000 : 0;
-    if (unit === 0) return null;
-    total += (section === 0 ? 1 : section) * unit;
-    section = 0;
-    seen = true;
-  }
-  if (!seen) return null;
-  return total + section;
-}
-
-/**
- * A chapter row's two parts: the number, and the name without it.
+ * 一行章目的两半：号，和名字。
  *
- * The tree has always drawn the name with 「第X章」 stripped off the front,
- * which threw the author's own numbering away and left rows that read 「名册」
- * with nothing saying which chapter that is. So split rather than strip: the
- * number the author wrote wins, and a chapter titled without a prefix falls
- * back to where it sits in the book — never to nothing, because a row with no
- * number in a list of numbered rows reads as a bug.
+ * **号只有位置这一个来源**——它在书里排第几（`narrativeOrder` 的 `chapterOrder`），
+ * 章名一个字都不参与。作者 2026-09-10 的裁决：「就不允许章名写第几章。直接替章名做
+ * 主。」号从此是系统管的一个派生字段，不再是作者写在 `chapter.title` 前面的一截约
+ * 定，所以这里既不去读标题里的「第X章」、也不去剥它：`name` 就是 `chapter.title`
+ * 原样。~~从前是「作者写的号优先，没写才退回位置」~~，那条规则连同它读中文数字的那
+ * 个 `chineseNumeral` 一起删了——号有两个来源，就一定有两个对不上的时候。
+ *
+ * 章名里的号由**写入那一侧**挡：三个入口都过 `normalizeChapterTitle`，敲进来的号在
+ * 存下去之前就剥掉了。已经存着号的历史数据这一单还没洗，所以老包在屏幕上会是
+ * 「3 第三章 青绫纸」——洗样例和历史数据是下一单的事。
+ *
+ * `number` 是空串的那一支**契约不变**：这一章不在这个 `work` 里，编不出号。
+ * `VariantAWrite.tsx` 那边靠它决定「号是空串就整行不画」。
  */
 export function chapterHeading(
   work: Work,
@@ -1335,25 +1307,103 @@ export function chapterHeading(
 ): { number: string; name: string } {
   const chapter = work.chapters.find((item) => item.id === id);
   if (chapter === undefined) return { number: "", name: "已失效的章" };
-  const prefix = /^第(.+?)章\s*/.exec(chapter.title);
-  const written = prefix ? chineseNumeral(prefix[1]) : null;
   const ordinal = narrativeOrder(work).chapterOrder.get(id);
-  const number =
-    written ?? (ordinal === undefined ? null : ordinal + 1);
   return {
-    number: number === null ? "" : String(number),
-    name: prefix ? chapter.title.slice(prefix[0].length) : chapter.title,
+    number: ordinal === undefined ? "" : String(ordinal + 1),
+    name: chapter.title,
   };
 }
 
-/** Author-facing label for a span, e.g. "第三章 · 未拆的信" or "第九 – 十二章". */
+/**
+ * 号那一截认的数字：半角与**全角**阿拉伯数字，以及 `〇零一二两三四五六七八九十百千万`。
+ *
+ * 全角 `０-９` 不是凑数的——中文输入法下打数字，默认出来的常常就是全角，作者自己
+ * 分不出「第3章」和「第３章」，剥的时候却是两条路。
+ *
+ * 「万」和 `第` / `章` 两侧那两个 `\s*` 都是**照着后端那一份补的**（`storage.py`）：
+ * 长篇会写到「第一万章」，而作者敲「第 三 章 青绫纸」也该剥。少一个字符，两侧就在
+ * 同一条输入上给出两个答案。
+ */
+const CHAPTER_NUMBER_PREFIX = /^第\s*[0-9０-９〇零一二两三四五六七八九十百千万]+\s*章/;
+
+/**
+ * 号和名字之间那一截：空白（含全角空格）、冒号、点、顿号、间隔号、各种横杠。
+ *
+ * 横杠有三个：半角 `-`、破折号 `—`、以及全角 `－`（U+FF0D）。全角那个同样是照后端
+ * 补的——中文输入法下敲出来的横杠默认就是它。
+ */
+const CHAPTER_NUMBER_TAIL = /^[\s:：.．、·\-—－_]+/;
+
+/**
+ * 作者敲进来的章名，剥掉开头那截「第X章」。
+ *
+ * 号归系统管（见 `chapterHeading`），所以章名里不许再有号——作者敲了也直接替他剥掉，
+ * **不提示、不拦**（作者 2026-09-10：「就不允许章名写第几章。直接替章名做主。」）。
+ *
+ * 剥完还要把跟在号后面的空白和分隔符一起去掉，否则「第3章·南市」会剩下「·南市」。
+ * 认号只认数字，不认 `.+?`：「第一个不重要的章节」里那个「章」不是号，非贪婪的
+ * `.+?` 会把半句话当成号剥掉。
+ *
+ * **剥完可能是空串**（作者只敲了「第三章」），这是合法返回值，怎么办由调用方决定：
+ * `renameChapter` 空串就当没改，`createChapter` 原样传下去（见各自那头）。
+ *
+ * 另一份在 `backend/`，用例表是 `contracts/chapter-title-cases.json`。
+ *
+ * ~~2026-09-10 手工把那张表的九条喂给这个函数，九条全对，所以两边对得上。~~ 那张表
+ * 照不出分歧：同一天把这两个正则抠成脚本、和后端那个函数对跑十三条输入，**岔了六
+ * 条**，而表里那九条两边都过。三条是这边少认（「万」、号里的空白、全角横杠 `－`），
+ * 已在这一轮补齐；另三条（`第三章<TAB>火班`、`第3章 tavern`、`第3章 t恤`）是后端把
+ * 字符串里的 `\t` 写成了字面的反斜杠加字母 t，这边本来就是对的，由后端去修。表跟着
+ * 扩到十五条。
+ *
+ * 补齐之后仍然**没有任何测试在读那张表**，接上去是另一单的事——也就是说两边对得上
+ * 靠的还是人核过一次，不是闸门守着。这一段的规则改了、表改了，都不会有东西红。
+ */
+export function normalizeChapterTitle(raw: string): string {
+  const trimmed = raw.trim();
+  const prefix = CHAPTER_NUMBER_PREFIX.exec(trimmed);
+  if (prefix === null) return trimmed;
+  return trimmed.slice(prefix[0].length).replace(CHAPTER_NUMBER_TAIL, "");
+}
+
+/**
+ * 一章写成一行字：「第3章 青绫纸」。
+ *
+ * 号和名是两个字段（`chapterHeading`），屏幕上大多数地方也是分开画的——侧栏一行两
+ * 格、抬头两行。但有些地方只有一行的位置：`spanLabel` 拼在句子里，「本章历史」那行
+ * 小字，上下文清单的条目。**这一句怎么拼只该有一份**，否则「空号省掉」「空名补成
+ * 「未命名」」这两条规矩要在四个地方各写一遍，改一处漏三处。
+ *
+ * 两条边界都在这里定死：
+ *
+ *  - **号是空的就整段省掉**，不印「第章」。号只有在这一章不在书里（`chapterOrder`
+ *    取不到）时才是空的。
+ *  - **名是空的补成「未命名」**，不留一段空白。作者只敲了「第三章」的时候，剥完就
+ *    是空名（`normalizeChapterTitle`），这不是坏数据，是还没起名。
+ *
+ * 章本身不在书里时 `chapterHeading` 交回的是「已失效的章」，这里原样透出去。
+ */
+export function chapterLabel(work: Work, id: string): string {
+  const { number, name } = chapterHeading(work, id);
+  return [
+    number === "" ? "" : `第${number}章`,
+    name === "" ? "未命名" : name,
+  ]
+    .filter((part) => part !== "")
+    .join(" ");
+}
+
+/** Author-facing label for a span, e.g. "第3章 青绫纸 · 未拆的信". */
 export function spanLabel(work: Work, span: NarrativeSpan): string {
   const label = (point: NarrativePoint) => {
+    // 章那一截连号一起（`chapterLabel`）。~~从前这里拼的是 `chapter.title` 原样~~，
+    // 号是搭着标题的便车来的；号归系统管之后标题里没有号了，不走这个函数的话这里
+    // 会变成光秃秃一个「青绫纸 · 未拆的信」。
+    const heading = chapterLabel(work, point.chapterId);
     const chapter = work.chapters.find((item) => item.id === point.chapterId);
-    if (!chapter) return "已失效的章";
-    if (!point.beatId) return chapter.title;
+    if (chapter === undefined || !point.beatId) return heading;
     const beat = chapter.beats.find((item) => item.id === point.beatId);
-    return beat ? `${chapter.title} · ${beat.title}` : chapter.title;
+    return beat ? `${heading} · ${beat.title}` : heading;
   };
   return isSinglePoint(span)
     ? label(span.from)
@@ -1361,18 +1411,25 @@ export function spanLabel(work: Work, span: NarrativeSpan): string {
 }
 
 /**
- * 「「第二章 名册 · 旧档」」 — how a stretch of text is named *inside a
+ * 「「第2章 名册 · 旧档」」 — how a stretch of text is named *inside a
  * sentence*, the same split `nodeMention` makes against `nodeLabel`: a label
  * owns an element and gets its edges from the layout, a mention has to carry
  * its own. The whole label goes inside one pair of brackets, a range included
- * — `「第二章 名册 – 第四章 南市」` is one place named once, not two.
+ * — `「第2章 名册 – 第4章 南市」` is one place named once, not two.
  *
- * Worth knowing even though nothing here depends on it any more: **a chapter
- * has no number field.** `chapter.title` is one free string the author typed —
- * `"第二章 名册"` — and `position` only orders it. An earlier version of this
- * bracketed the name alone and recovered the number by splitting at the first
- * space; that was dropped once it was clear the number is a convention inside
- * the title rather than a field, and a convention is not something to parse.
+ * 号这件事 2026-09-10 翻过一次，这里跟着改口：**章号是系统管的一个派生字段**，就是
+ * 它在书里排第几（`chapterHeading`），不再是作者写在 `chapter.title` 里的一截约定；
+ * 章名里从此不许有号，写入那三个入口都过 `normalizeChapterTitle` 剥掉。~~从前这里
+ * 写着「一章没有号这个字段，号是标题里的约定，而约定不是拿来解析的」~~——那是裁决
+ * 之前的说法，今天每一句都不成立了。
+ *
+ * 所以 `spanLabel` 也跟着改了走法：它现在拼 `chapterLabel`，号从 `chapterHeading`
+ * 取位置算。~~从前它拼的是 `chapter.title` 原样~~，号是搭标题的便车来的——标题洗干
+ * 净之后那条路会给出「青绫纸 · 未拆的信」，一个号都没有。
+ *
+ * 注意句子里的号从此是**阿拉伯数字**：「第3章 青绫纸 · 未拆的信」，不是「第三章」。
+ * 号是算出来的，算出来的是数；要中文数字就得再挑一套读法（十一 / 一十一），那是显
+ * 示层的事，不该藏在一个拼字符串的函数里。
  *
  * One line, and staying its own function: the label/mention split still holds,
  * and whether `spanLabel` keeps the spaces around its `·` is still open. If

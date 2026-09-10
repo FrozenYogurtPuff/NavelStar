@@ -7,6 +7,8 @@ import { manuscriptCharacterCount } from "../manuscript";
 import {
   afterIdOf,
   chapterHeading,
+  // 本文件里 `chapterLabel` 已经是那行小字的名字，进口时改个名，免得两者对撞。
+  chapterLabel as modelChapterLabel,
   nodeById,
   nodeLabel,
   planAfterIdOf,
@@ -547,9 +549,22 @@ function StructureTree({
                       </span>
                       {/* 编号与章名是两个 part，所以两个 span：编号走
                           等宽数字 + 字距，章名走正文字号。同一个 <span> 里
-                          换不了字形。 */}
+                          换不了字形。
+
+                          号那一格**留够两位数的宽再右对齐**，否则一位数的章和两
+                          位数的章，右边章名的左边缘差一个数字（作者 2026-09-10
+                          报的「对不齐啊」：《巡夜录》有 11 章，第 10 行起整列往
+                          右错开）。
+
+                          宽度是 `2ch + 0.16em` 而不是 `2ch`：`tracking-[0.08em]`
+                          在**每个**数字后面都补一格，所以两位数占的是
+                          2×(1ch + 0.08em)，只留 2ch 还差那两格字距。`tabular-nums`
+                          保证每个数字等宽，这笔账才算得准——别删它。
+
+                          是**最小**宽度不是固定宽度：写到第 100 章那一格自己撑
+                          开，撑开之后那一列一起右移，仍然是齐的。 */}
                       <span
-                        className={`shrink-0 text-[12px] font-semibold tabular-nums tracking-[0.08em] ${
+                        className={`shrink-0 min-w-[calc(2ch+0.16em)] text-right text-[12px] font-semibold tabular-nums tracking-[0.08em] ${
                           item.id === currentChapterId
                             ? "text-[#8d7f6d]"
                             : "text-[#b3a89c]"
@@ -3457,32 +3472,29 @@ export function WriteSurface() {
   /**
    * 「本章历史」抬头下面那行小字，说的是哪一章。
    *
-   * 抬头把号和名画成两行（`:3601` 与 `:3657`），面板那一行只有一行的位置，所以在这里
-   * 接成一句——用的还是同一对 `chapterNumber` / `chapterName`，名字没另算第二份。空号
-   * 整段省掉、空名补成「未命名」，两条都照抬头那两处的规矩，免得那行小字出现「第章」
-   * 或者干脆是空白。
+   * 抬头把号和名画成两行，面板那一行只有一行的位置，所以接成一句。~~这段拼装从前
+   * 写在这里~~，现在是 `model.ts` 的 `chapterLabel`——`spanLabel` 拼在句子里的那一截
+   * 是同一句话，两份各写一遍的话，「空号省掉」「空名补「未命名」」这两条规矩迟早对
+   * 不上。
    */
-  const chapterLabel = [
-    chapterNumber === "" ? "" : `第${chapterNumber}章`,
-    chapterName === "" ? "未命名" : chapterName,
-  ]
-    .filter((part) => part !== "")
-    .join(" ");
+  const chapterLabel = modelChapterLabel(session.planWork, chapter.id);
 
   /**
    * 落定改名。
    *
-   * **写回去的是「作者原来那截号 + 新名字」，不是光秃秃一个名字。** 抬头上那颗按钮
-   * 印的只有名字（号 2026-09-09 拆去了上面一行），所以框里也只有名字；可章号在这个
-   * 系统里不是一个字段，是**作者写在 `chapter.title` 前面的一截约定**
-   * （`model.ts` 的 `spanLabel` 头上把这件事讲全了）。只把名字写回去，「第三章 」
-   * 当场没了，`chapterHeading` 于是从「作者写的号」退回「它在书里排第几」——改一次
-   * 名把作者自己编的号顺手删掉，而屏幕上什么都没提示。所以原样保留那一截，连它后面
-   * 那个空格一起：号这件事作者说了算，改名不是改号。
+   * **写回去的就是框里那个名字，一个字都不添。** 章号归系统管——它是这一章在书里排
+   * 第几，由 `chapterHeading` 从位置算出来（作者 2026-09-10：「就不允许章名写第几
+   * 章。直接替章名做主。」）。所以改名只写名字，写进去的号在 `renameChapter` 那头
+   * 会被 `normalizeChapterTitle` 剥掉，这里不用再剥第二遍。
+   *
+   * ~~2026-09-10 的裁决之前这里是反过来做的：每次改名都主动把作者原来那截「第X章 」
+   * 拼回去再写。~~ 当时的理由是章号不是一个字段、而是作者写在 `chapter.title` 前面
+   * 的一截约定，只写名字回去等于把作者自己编的号顺手删掉。裁决把这个前提整个换掉
+   * 了：号从此是字段，「保留那一截」正是现在要禁的事。留着这段是为了让下一个读到
+   * 「为什么不拼号」的人不必再推一遍。
    *
    * 名字 `trim` 完是空的就**什么都不做**（前端先挡一次，后端 `update_chapter` 里有
-   * 同一道）。挡的是**名字**不是拼完的标题：拼完还剩「第三章 」，那是一条过得了空标
-   * 题检查、屏幕上却没有名字的记录。
+   * 同一道）。
    *
    * 一个字没改也不发：点开标题又点去别处（`onBlur`）是很平常的一下，不该换来一次
    * 写入。
@@ -3492,10 +3504,8 @@ export function WriteSurface() {
     const name = (titleEdit.draft ?? chapterName).trim();
     setTitleEdit(null);
     if (name === "") return;
-    const numbering = /^第.+?章\s*/.exec(chapter.title)?.[0] ?? "";
-    const next = `${numbering}${name}`;
-    if (next === chapter.title) return;
-    session.renameChapter(chapter.id, next);
+    if (name === chapter.title) return;
+    session.renameChapter(chapter.id, name);
   };
 
   return (

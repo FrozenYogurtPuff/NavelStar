@@ -438,14 +438,14 @@ describe("添加节奏那颗 ✓ · 只在「悬停 + 上面有字」时看得�
  * 作者 2026-09-09 实测：「第X章字样移动到上一行。卷一下面添加一行「第X章」，与卷一
  * 一样为淡色字迹。字号略大于卷一但小于标题。」
  *
- * 从前抬头是两行：卷名，然后一整条 `chapter.title`（「第三章 青绫纸」）。现在是三
- * 行——卷名 / 第X章 / 章名，h1 里只剩章名。
+ * 从前抬头是两行：卷名，然后一整条 `chapter.title`（那时样例书里写的是「第三章 青
+ * 绫纸」）。现在是三行——卷名 / 第X章 / 章名，h1 里只剩章名。
  *
  * **号从 `chapterHeading` 来，也就是侧栏那一行用的同一个函数**（`:537`）。不在这儿
- * 另写一份解析「第X章」的逻辑：那就是第二把尺，两处迟早给同一章报出两个号。顺带
- * 说明一句它报的是**阿拉伯数字**（作者标题里写的是「第三章」，这里印的是「第3
- * 章」）——侧栏一直是这个样子，两处一致；要改成中文数字是另一件事，得在
- * `chapterHeading` 那一处改，改一处两边一起动。
+ * 另写一份解析「第X章」的逻辑：那就是第二把尺，两处迟早给同一章报出两个号。它报的
+ * 是**阿拉伯数字**，而且 2026-09-10 起号只看「它在书里排第几」，标题里写没写号一概
+ * 不看——作者的裁决是「就不允许章名写第几章，直接替章名做主」。要改成中文数字是另
+ * 一件事，得在 `chapterHeading` 那一处改，改一处两边一起动。
  *
  * 就地改标题**不在这一趟里**：后端今天还没有那条改名路由，标题这一 commit 先不可
  * 点，也不给悬停下划线之类的暗示——点不动的暗示比没有暗示更糟。
@@ -499,8 +499,12 @@ describe("正文抬头 · 卷、第X章、章名各占一行", () => {
   });
 
   /**
-   * 另一头：章名是空的（标题就写着「第一章」，后面什么都没有）。h1 不能是一个空
-   * 框——一块 31px 高的空白，作者看不出那是「还没起名」还是「这里坏了」。
+   * 另一头：章名是空的。h1 不能是一个空框——一块 31px 高的空白，作者看不出那是
+   * 「还没起名」还是「这里坏了」。
+   *
+   * ~~捏法是把标题写成「第一章」：号在、名字没有。~~ 章号归系统管之后标题里不再
+   * 写号，`chapterHeading` 拿的是整条 `chapter.title`，所以「名字是空的」现在只有
+   * 一种捏法：**标题整条是空串**。
    *
    * 侧栏那一行（`VariantAWrite.tsx:547`）有一模一样的情形，**这一趟没动它**。
    */
@@ -508,7 +512,7 @@ describe("正文抬头 · 卷、第X章、章名各占一行", () => {
     const nameless: Work = {
       ...work,
       chapters: work.chapters.map((chapter, index) =>
-        index === 0 ? { ...chapter, title: "第一章" } : chapter,
+        index === 0 ? { ...chapter, title: "" } : chapter,
       ),
     };
     render(
@@ -586,7 +590,7 @@ describe("正文抬头 · 标题点一下就地改名", () => {
 
     fireEvent.click(titleButton("青绫纸"));
 
-    // 「第三章 青绫纸」里作者要改的是「青绫纸」。号在上面那一行，不在这个框里。
+    // 抬头是「第3章」「青绫纸」两行，框里给的是名字那一行。号归系统管，不在框里。
     expect(titleField()).toHaveValue("青绫纸");
     // 号那一行照旧在，改名不是把抬头拆掉。
     const { header } = manuscriptHeader();
@@ -594,13 +598,15 @@ describe("正文抬头 · 标题点一下就地改名", () => {
   });
 
   /**
-   * **发出去的是「第三章 青绫纸的下半夜」，不是光秃秃一个「青绫纸的下半夜」。**
+   * **发出去的就是框里那几个字：「青绫纸的下半夜」。**
    *
-   * 章号在这个系统里不是一个字段，是作者写在 `chapter.title` 前面的一截约定
-   * （`model.ts` 的 `spanLabel` 头上讲全了）；框里只有名字，是因为号 2026-09-09 拆
-   * 去了上面一行。只把框里的字写回去，「第三章 」当场没了，`chapterHeading` 于是从
-   * 「作者写的号」退回「它在书里排第几」——改一次名把作者自己编的号顺手删掉，屏幕
-   * 上一句话都没有。这一条就是那道闸：写回去的标题前面那一截必须原样还在。
+   * ~~发出去的是「第三章 青绫纸的下半夜」：章号是作者写在 `chapter.title` 前面的一
+   * 截约定，只把框里的字写回去会把它顺手删掉。~~ 2026-09-10 作者裁掉了这条规矩——
+   * 「就不允许章名写第几章。直接替章名做主。」号从此归系统管（`chapterHeading` 只看
+   * 它在书里排第几），`chapter.title` 里只剩名字，所以写回去的也只有名字。
+   *
+   * 这一条守的是「框里是什么就发什么」；作者自己在框里写了号的那一支，由下面
+   * 「作者自己在框里写了号」那一条守。
    */
   it("回车落定：抬头和侧栏一起变，而且真发了一次 PATCH", async () => {
     openWrite();
@@ -614,7 +620,7 @@ describe("正文抬头 · 标题点一下就地改名", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
       "青绫纸的下半夜",
     );
-    // 号那一行也还在，而且还是作者写的那个三。
+    // 号那一行也还在，而且还是系统算出来的那个 3——改名不动号。
     expect(
       within(manuscriptHeader().header).getByText("第3章"),
     ).toBeInTheDocument();
@@ -624,7 +630,7 @@ describe("正文抬头 · 标题点一下就地改名", () => {
 
     await waitFor(() => expect(chapterPatches()).toHaveLength(1));
     expect(chapterPatches()[0].url).toBe("/api/chapters/c3");
-    expect(chapterPatches()[0].body).toEqual({ title: "第三章 青绫纸的下半夜" });
+    expect(chapterPatches()[0].body).toEqual({ title: "青绫纸的下半夜" });
   });
 
   it("Esc 收回：屏幕上一个字没变，一个请求也没发", async () => {
@@ -867,10 +873,10 @@ describe("本章历史 · 入口", () => {
     watchHistoryCalls();
     openWrite();
 
-    // 抬头下面那行小字接的是同一对号和名，不是又算了一份。**这里是「第3章」不是
-    // 「第三章」**，虽然样例书里那一章的标题写的是后者：号由 `chapterHeading` 归一
-    // 成阿拉伯数字，抬头上印的也正是「第3章」（`chapterNumber` 那一条钉的就是这个）。
-    // 两边对得上才说明名字只算了一份——写成「第三章」反而是又翻了一遍。
+    // 抬头下面那行小字接的是同一对号和名，不是又算了一份。**这里是「第3章」**：号
+    // 由 `chapterHeading` 按位置算、写成阿拉伯数字，抬头上印的也正是「第3章」
+    // （`chapterNumber` 那一条钉的就是这个），拼成一条的活由 `model.ts` 的
+    // `chapterLabel` 一处包了。两边对得上，才说明名字只算了一份。
     fireEvent.click(screen.getByRole("button", { name: "本章历史" }));
     const onThree =
       (await screen.findByRole("dialog", { name: "本章历史" })).textContent ?? "";
@@ -1187,7 +1193,7 @@ describe("上下文清单 · 五区", () => {
     expect(
       within(section("当前选区")).queryByRole("checkbox"),
     ).not.toBeInTheDocument();
-    expect(within(section("当前选区")).getByText("第三章 青绫纸")).toBeInTheDocument();
+    expect(within(section("当前选区")).getByText("青绫纸")).toBeInTheDocument();
   });
 
   it("carries the plan node's whole chain, titles and descriptions", () => {
@@ -1271,7 +1277,7 @@ describe("上下文清单 · 自动带出", () => {
     expect(within(volume).getByRole("checkbox")).not.toBeDisabled();
     expect(within(volume).getByRole("checkbox")).toBeChecked();
 
-    const chapter = row("章纲 · 第三章 青绫纸");
+    const chapter = row("章纲 · 青绫纸");
     expect(within(chapter).getByText("还没写")).toBeInTheDocument();
     // 空的纲目**勾不动**。作者 2026-09-09 实测第 17 条的原话：「正在参考中的卷纲章纲
     // 等如果没写，disabled 状态不能被取消。现在没写点击就能直接 enabled。」——勾上一
@@ -1385,13 +1391,13 @@ describe("上下文清单 · 手动添加", () => {
     budget.words = 300;
     const calls = openWriteWithAgent();
     goToChapter("认纸");
-    expect(titlesIn("关联正文")).not.toContain("第一章 入司");
+    expect(titlesIn("关联正文")).not.toContain("入司");
 
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加正文" }));
     const picker = screen.getByRole("dialog", { name: "添加哪一章正文" });
-    fireEvent.click(within(picker).getByRole("button", { name: "选择 第一章 入司" }));
+    fireEvent.click(within(picker).getByRole("button", { name: "选择 入司" }));
 
-    expect(titlesIn("关联正文").at(-1)).toBe("第一章 入司");
+    expect(titlesIn("关联正文").at(-1)).toBe("入司");
     expect(await sentContextText(calls)).toContain("沈砚入司的那个晚上没有月亮。");
   });
 
@@ -1459,13 +1465,13 @@ describe("上下文清单 · 已添加的不再给选", () => {
     fireEvent.click(
       within(
         screen.getByRole("dialog", { name: "添加哪一章正文" }),
-      ).getByRole("button", { name: "选择 第一章 入司" }),
+      ).getByRole("button", { name: "选择 入司" }),
     );
 
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加正文" }));
     return within(
       screen.getByRole("dialog", { name: "添加哪一章正文" }),
-    ).getByRole("button", { name: "选择 第一章 入司 · 已添加" });
+    ).getByRole("button", { name: "选择 入司 · 已添加" });
   }
 
   function addedPlanRow(): HTMLElement {
@@ -1516,7 +1522,7 @@ describe("上下文清单 · 已添加的不再给选", () => {
     expect(
       within(screen.getByRole("dialog", { name: "添加哪一章正文" })).getByRole(
         "button",
-        { name: "选择 第二章 名册" },
+        { name: "选择 名册" },
       ),
     ).toBeEnabled();
   });
@@ -1978,6 +1984,10 @@ describe("节拍范围提示语 · 说清楚一次回车就是一段", () => {
  * 现在的规则是一句话：**落在全书最后一格**——`volumeBuckets` 的最后一桶、那一桶的
  * 末尾。新的一章排在所有已有章之后，谁的序号都不会被它挪。
  *
+ * 附一句：2026-09-10 之后**撞号这条路本身也堵死了**——号一律由 `chapterHeading` 按
+ * 位置算，标题里再也不存号，插在中间也撞不出两个 2。落点规则照旧留在最后一格，那是
+ * 作者定的行为（「点击新建章时应该在最后添加新一章」），不是撞号的补丁。
+ *
  * 空包那两条判据（AC5 / AC6）考不到这件事——包里一个卷都没有，无条件
  * `volumeId: null` 照样绿。所以这两条测的是非空包，而且**两半都要在**：只测样例书
  * 的话，「无条件取最后一个 `volume`」也能绿，而卷外那一组排在所有卷之后，它才是真
@@ -2078,10 +2088,13 @@ describe("非空包里的〔＋新建章〕", () => {
    * 上面两条钉的是发出去的 `volumeId / position`，钉不到屏幕。而作者看见的是
    * 「左侧栏直接重现冲突编号」——旧规则下站在第一章上新建，新的一章插进第一、二章
    * 之间，它标题里没有「第X章」，`chapterHeading` 退到叙述序号给出 2；第二章标题里
-   * 作者自己写着「第二章」，也印 2。两行都是 2。
+   * 作者当时自己写着「第二章」，也印 2。两行都是 2。
    *
    * 所以这一条特意**站在第一章上**：旧规则正是在这里撞号，落点改到最后之后，新的
    * 一章拿到 9，前面八章的号一个都没动。
+   *
+   * ~~两行都是 2 这条路~~ 2026-09-10 起已经走不通了（号只按位置算），但这一条守的
+   * 是**落点**，不是撞号的成因——落点要是又挪回中间，第 9 行照样红。
    */
   it("新建之后侧栏没有两行印着同一个号", async () => {
     openWrite();
@@ -2092,8 +2105,7 @@ describe("非空包里的〔＋新建章〕", () => {
 
     // 排在全书第九个，所以是 9——不是插在中间挤出来的 2。
     expect(chapterNumber("新的一章")).toBe("9");
-    // 第二章标题里写着「第二章」，它的号从头到尾就该是 2，不该被谁挤走也不该被
-    // 谁撞上。
+    // 名册排在全书第二，它的号从头到尾就该是 2，不该被谁挤走也不该被谁撞上。
     expect(chapterNumber("名册")).toBe("2");
     const shown = [
       "入司",
@@ -3607,13 +3619,17 @@ describe("结构树 · 章编号", () => {
     expect(number.className).toContain("tabular-nums");
   });
 
-  it("用的是作者自己写的那个序数，不是把它扔掉再数一遍", () => {
+  it("号来自它排第几，章名那一段里一个号都不留", () => {
     openWrite();
-    // fixture 里这一章的标题是「第二章 名册」。作者写「二」，就显示 2。
+    // ~~fixture 里这一章的标题是「第二章 名册」。作者写「二」，就显示 2。~~
+    // 2026-09-10 之后样例书里写的就是「名册」：号归系统管，`chapterHeading` 只问
+    // `narrativeOrder` 它排第几。这一条在这儿守的是「侧栏那一列印的是那个号」；
+    // 「作者在标题里另写一个号也不算数」由「章号归系统管 · 号看位置，名看整条标题」
+    // 那一族用 `misnumbered` 咬住。
     const { number, name } = chapterParts("名册");
 
     expect(number.textContent).toBe("2");
-    // 编号既然单独成段，章名里就不该再留一份「第二章」。
+    // 编号既然单独成段，章名那一段里就不该再冒出一个号。
     expect(name.textContent).toBe("名册");
   });
 });
@@ -3808,5 +3824,204 @@ describe("上下文清单 · 计划行上的「第 N / M 处」", () => {
     expect(
       screen.getByRole("button", { name: "去计划页查看 主线 · 1 反复出现的一手" }),
     ).toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 章号归系统管
+// ---------------------------------------------------------------------------
+
+/**
+ * 作者 2026-09-10 的裁决：「就不允许章名写第几章。直接替章名做主。」
+ *
+ * 拆成两句就是这一族问的两件事：**号是这一章在书里排第几**（`chapterHeading` 从
+ * `narrativeOrder` 算，不再从章名里认），**名是 `chapter.title` 原样**（一个字都不
+ * 剥）。写进来的号在 `session.renameChapter` 那头由 `normalizeChapterTitle` 剥掉。
+ *
+ * 这一族全部拿手捏的 `work` 来问，**不用样例书**，两个理由：
+ *
+ *  1. 样例书那八章写的号和排第几正好一一对应，拿它做不出「写的号和位置对不上」这
+ *     一问——而那正是这条规则唯一说得清的地方。号写对了的时候，两种算法答案一样。
+ *  2. 样例书的章名要清掉「第X章」（另一单），这一族不跟着那次改动动。
+ */
+describe("章号归系统管 · 号看位置，名看整条标题", () => {
+  /** 侧栏结构树里某一章那一行。整行是一颗按钮，取法同文件上头的 `chapterNumber`。 */
+  function chapterRow(title: string) {
+    const structure = screen.getAllByRole("complementary")[0];
+    const row = within(structure).getByText(title).closest("button");
+    if (row === null) throw new Error(`章名「${title}」不在一颗按钮里`);
+    return row;
+  }
+
+  /** 抬头那一块，连里面那颗可点的标题。 */
+  function headerTitle(name: string) {
+    const h1 = screen.getByRole("heading", { level: 1 });
+    const header = h1.closest("header");
+    if (header === null) throw new Error("h1 不在抬头里");
+    return within(header).getByRole("button", { name });
+  }
+
+  /** 改名那一发。同上头那一族：章自己那条地址 + `PATCH`。 */
+  function patches() {
+    return vi
+      .mocked(globalThis.fetch)
+      .mock.calls.map(([input, init]) => ({
+        url: String(input),
+        method: (init?.method ?? "GET").toUpperCase(),
+        body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+      }))
+      .filter(
+        (sent) =>
+          sent.method === "PATCH" && /\/api\/chapters\/[^/?]+$/.test(sent.url),
+      );
+  }
+
+  function openWith(scene: Work) {
+    render(
+      <SessionProvider work={scene} initialSurface="write">
+        <VariantA />
+      </SessionProvider>,
+    );
+  }
+
+  /**
+   * 张冠李戴：卷一第二章的名字里写着「第九章」。
+   *
+   * 这不是编出来吓人的——作者插一章、删一章之后，后面每一章标题里写着的号就全错
+   * 位了，而没有人会回头一条条改。
+   */
+  const misnumbered: Work = {
+    ...work,
+    chapters: work.chapters.map((chapter) =>
+      chapter.id === "c2" ? { ...chapter, title: "第九章 张冠李戴" } : chapter,
+    ),
+  };
+
+  it("号印的是它排第几，不是章名里写着的那个", () => {
+    openWith(misnumbered);
+
+    // 它在卷一里排第二、全书也排第二，所以是 2。章名里那个「九」不参与。
+    expect(chapterRow("第九章 张冠李戴").children[1].textContent).toBe("2");
+  });
+
+  it("名字印的是整条标题，一个字都不剥", () => {
+    openWith(misnumbered);
+
+    const row = chapterRow("第九章 张冠李戴");
+    // 一行四格：记号、号、名字（连纲目预览）、字数。名字那一格的头一个孩子是章名。
+    expect(row.children[2].children[0].textContent).toBe("第九章 张冠李戴");
+    // 反着再问一遍：屏幕上不该另外冒出一个剥过号的「张冠李戴」。剥是写入那一头的
+    // 事（`normalizeChapterTitle`），显示这一头照标题原样印。
+    const structure = screen.getAllByRole("complementary")[0];
+    expect(within(structure).queryByText("张冠李戴")).toBeNull();
+  });
+
+  /**
+   * 号那一格的宽度。判据是作者报的那句「对不齐啊」：**一位数的行和两位数的行，章
+   * 名的左边缘必须重合**。
+   *
+   * jsdom 不跑 Tailwind，`getBoundingClientRect()` 恒为 0——几何在这一层只能钉在
+   * class 串上。真正看得见的那一半（页面上量出来齐不齐）不在这个文件里。
+   */
+  it("号那一格留够两位数的宽再右对齐，而且是最小宽度不是固定宽度", () => {
+    openWith(misnumbered);
+
+    const cell = chapterRow("第九章 张冠李戴").children[1];
+    const className = cell.className;
+    // 宽度是 `2ch + 0.16em`：`tracking-[0.08em]` 在每个数字后面都补一格，两位数占的
+    // 是 2×(1ch + 0.08em)，只留 `2ch` 还差那两格字距，一位数的行仍旧窄一点点。
+    expect(className).toContain("min-w-[calc(2ch+0.16em)]");
+    expect(className).toContain("text-right");
+    // `tabular-nums` 是上面那笔账的前提（每个数字等宽），别顺手删。
+    expect(className).toContain("tabular-nums");
+    // **最小**宽度：写到第 100 章那一格要能自己撑开，撑开之后整列一起右移，还是齐
+    // 的。写成固定宽度的话三位数会挤出去。
+    expect(className).not.toMatch(/(^|\s)w-\[/);
+  });
+
+  /**
+   * 第一章的标题里自己带着号。光标缺省落在第一章，也就是这一章。
+   *
+   * 号写成「第1章」——**和系统给它排的号一模一样**，不是随便挑的：底下「作者把号删
+   * 掉」那一条守卫全靠这个巧合才咬得住变异，理由写在那一条的注释里。
+   * ~~原来写的是「第三章 入司」（作者编的号和排位对不上）~~：那个形态下拼回号得到
+   * 「第1章 入司」≠「第三章 入司」，闸门放行，变异照样绿。作者编错号这件事另有
+   * 「号印的是它排第几」那一条在守（`c2` 的名字里写着「第九章」）。
+   */
+  const numberedFirst: Work = {
+    ...work,
+    chapters: work.chapters.map((chapter) =>
+      chapter.id === "c1" ? { ...chapter, title: "第1章 入司" } : chapter,
+    ),
+  };
+
+  /**
+   * **改名发出去的标题里没有号。**
+   *
+   * ~~2026-09-10 的裁决之前这里是反过来的：`confirmChapterTitle` 每次都把作者原来那
+   * 截「第X章 」拼回框里的名字再写出去，还有一条测试钉着它。~~ 当时的理由是号不是
+   * 字段、是写在 `chapter.title` 前面的一截约定，只写名字回去等于把作者自己编的号顺
+   * 手删掉。裁决把这个前提整个换掉了：号归系统管，「把那一截拼回去」正是现在要禁的
+   * 事。
+   */
+  it("改名发出去的是框里那个名字，不再把原来那截号拼回去", async () => {
+    openWith(numberedFirst);
+
+    fireEvent.click(headerTitle("第1章 入司"));
+    const field = screen.getByRole("textbox", { name: "章标题" });
+    fireEvent.change(field, { target: { value: "青绫纸" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    expect(patches()[0].url).toBe("/api/chapters/c1");
+    expect(patches()[0].body).toEqual({ title: "青绫纸" });
+  });
+
+  /**
+   * 上面那一条**咬不住**「把号拼回去」这个变异，这一条才咬得住——两条一起看才读得懂
+   * 为什么要写两遍。
+   *
+   * 把号拼回去之后，写出去的是「第1章 青绫纸」，而 `renameChapter` 那头
+   * `normalizeChapterTitle` 又会把它剥成「青绫纸」：同一件事有两道闸，只拆掉外面那
+   * 道，发出去的东西一个字都不差。两道闸都是要的（一道管显示、一道管入库），但守卫
+   * 得挑一个两者答案不同的场面来问。
+   *
+   * 这就是那个场面：**作者自己把号从标题里删掉**。名字剩「入司」，拼回号之后又变回
+   * 「第1章 入司」——和原标题一模一样，于是被 `next === chapter.title` 当成「没改
+   * 过」整个丢掉，一个请求都不发。作者删了号，屏幕上却什么都没发生。
+   *
+   * 这一条**吃样例的号**：`numberedFirst` 里那个「第1章」必须和系统给 `c1` 排的号
+   * 对得上，拼回去才会撞上原标题。样例里写别的号（比如「第三章」）的话，拼回去得到
+   * 的是「第1章 入司」，和原标题不一样，闸门放行，这一条就跟上面那条一样咬不住了。
+   */
+  it("作者把号从标题里删掉，这一改要真的落下去，不能被当成没改过", async () => {
+    openWith(numberedFirst);
+
+    fireEvent.click(headerTitle("第1章 入司"));
+    const field = screen.getByRole("textbox", { name: "章标题" });
+    fireEvent.change(field, { target: { value: "入司" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    expect(patches()[0].body).toEqual({ title: "入司" });
+  });
+
+  /**
+   * 另一头：作者自己在框里敲了「第五章 青绫纸」。
+   *
+   * 剥这一下**在前端也要做一遍**，不能只靠后端：改名是乐观更新，本地 state 先改、
+   * 再走合并器发 `PATCH`。只有后端剥的话，作者会先看见自己敲的那条带号的标题，过一
+   * 会儿才被回包改回去，屏幕上闪一下。
+   */
+  it("作者自己在框里写了号，发出去之前剥掉", async () => {
+    openWith(numberedFirst);
+
+    fireEvent.click(headerTitle("第1章 入司"));
+    const field = screen.getByRole("textbox", { name: "章标题" });
+    fireEvent.change(field, { target: { value: "第五章 青绫纸" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    expect(patches()[0].body).toEqual({ title: "青绫纸" });
   });
 });

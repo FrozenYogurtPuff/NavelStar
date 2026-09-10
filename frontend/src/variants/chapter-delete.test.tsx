@@ -223,13 +223,13 @@ describe("创作 · 删一章", () => {
     openWrite();
     expect(within(structureTree()).getByText("青绫纸")).toBeInTheDocument();
 
-    await clickDelete("第三章 青绫纸");
+    await clickDelete("青绫纸");
     await settled();
 
     expect(writeErrorText()).toBeNull();
     expect(within(structureTree()).queryByText("青绫纸")).toBeNull();
     expect(
-      screen.queryByRole("button", { name: "删除「第三章 青绫纸」" }),
+      screen.queryByRole("button", { name: "删除「青绫纸」" }),
     ).toBeNull();
     expect(deletionsSent(calls)).toEqual(["/api/chapters/c3"]);
   });
@@ -245,12 +245,12 @@ describe("创作 · 删一章", () => {
     vi.spyOn(window, "confirm").mockReturnValue(false);
     openWrite();
 
-    await clickDelete("第三章 青绫纸");
+    await clickDelete("青绫纸");
     await settled();
 
     expect(deletionsSent(calls)).toEqual([]);
     expect(writeErrorText()).toBeNull();
-    expect(deleteButton("第三章 青绫纸")).toBeInTheDocument();
+    expect(deleteButton("青绫纸")).toBeInTheDocument();
   });
 
   /**
@@ -267,10 +267,10 @@ describe("创作 · 删一章", () => {
     vi.spyOn(window, "confirm").mockReturnValue(false);
     openWrite();
 
-    await clickDelete("第三章 青绫纸");
+    await clickDelete("青绫纸");
 
     const said = promptSaid();
-    expect(said).toContain("删除「第三章 青绫纸」？");
+    expect(said).toContain("删除「青绫纸」？");
     expect(said).toContain("3 处对应正文会消失");
     expect(said).toContain("2 条计划安排会少掉它们的对应处");
     expect(said).toContain("3 个节拍会跟着删掉");
@@ -291,7 +291,7 @@ describe("创作 · 删一章", () => {
     vi.spyOn(window, "confirm").mockReturnValue(false);
     openWrite();
 
-    await clickDelete("第五章 火班");
+    await clickDelete("火班");
 
     const said = promptSaid();
     expect(said).toContain("0 处对应正文会消失");
@@ -310,7 +310,7 @@ describe("创作 · 删一章", () => {
     vi.spyOn(window, "confirm").mockReturnValue(false);
     openWrite();
 
-    await clickDelete("第三章 青绫纸");
+    await clickDelete("青绫纸");
 
     expect(promptSaid()).toContain(
       "这一章的正文会一起删掉。协作脉络本身不删，还能读。",
@@ -326,7 +326,7 @@ describe("创作 · 删一章", () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     openWrite();
 
-    await clickDelete("第三章 青绫纸");
+    await clickDelete("青绫纸");
     const said = promptSaid();
     expect(said).toContain("这次没能算出来会带走多少东西。");
     expect(said).not.toContain("0 处对应正文会消失");
@@ -339,7 +339,7 @@ describe("创作 · 删一章", () => {
    * 正在读的正好是被删的那一章时，`chapterId` 不许留在一个已经不存在的 id 上。
    *
    * **留在原地不会炸，所以更该测。** `chapterOf` 查不到会退回第一章，屏幕上于是安静
-   * 地跳到「第一章 入司」——作者删的是第三章，光标却落在第一章，没有任何一句话解释
+   * 地跳到「入司」——作者删的是第三章，光标却落在第一章，没有任何一句话解释
    * 这是为什么。落点是接在它后面的那一章：作者删完一章，眼睛本来就在往下走。
    *
    * 按钮挪到创作页之后这一条**不再需要绕两趟顶栏**：手按下去的地方和光标落下去的
@@ -351,13 +351,13 @@ describe("创作 · 删一章", () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     openWriteAt("青绫纸");
     const selection = () => screen.getByRole("region", { name: "当前选区" });
-    expect(within(selection()).getByText("第三章 青绫纸")).toBeInTheDocument();
+    expect(within(selection()).getByText("青绫纸")).toBeInTheDocument();
 
-    await clickDelete("第三章 青绫纸");
+    await clickDelete("青绫纸");
     await settled();
 
-    expect(within(selection()).getByText("第四章 南市")).toBeInTheDocument();
-    expect(within(selection()).queryByText("第三章 青绫纸")).toBeNull();
+    expect(within(selection()).getByText("南市")).toBeInTheDocument();
+    expect(within(selection()).queryByText("青绫纸")).toBeNull();
   });
 
   /**
@@ -374,14 +374,14 @@ describe("创作 · 删一章", () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     openWrite();
 
-    await clickDelete("第三章 青绫纸");
+    await clickDelete("青绫纸");
     await settled();
 
     const said = writeErrorText();
-    expect(said).toContain("卷章「第三章 青绫纸」没能从包里删掉");
+    expect(said).toContain("卷章「青绫纸」没能从包里删掉");
     // 说清是哪一组、两边各是什么——只说「对不上」分不出是谁算错了。
     expect(said).toContain("节拍：服务端删掉的是");
-    expect(deleteButton("第三章 青绫纸")).toBeInTheDocument();
+    expect(deleteButton("青绫纸")).toBeInTheDocument();
   });
 
   /** 反过来那一半：服务端删掉了一个这一端没算进去的节拍，同样是两边对不上。 */
@@ -392,13 +392,13 @@ describe("创作 · 删一章", () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     openWrite();
 
-    await clickDelete("第三章 青绫纸");
+    await clickDelete("青绫纸");
     await settled();
 
     const said = writeErrorText();
-    expect(said).toContain("卷章「第三章 青绫纸」没能从包里删掉");
+    expect(said).toContain("卷章「青绫纸」没能从包里删掉");
     expect(said).toContain("b-没算到的");
-    expect(deleteButton("第三章 青绫纸")).toBeInTheDocument();
+    expect(deleteButton("青绫纸")).toBeInTheDocument();
   });
 
   /** 那一章自己也在账上：服务端说删掉的是别的章，这一笔不许算成功。 */
@@ -407,11 +407,11 @@ describe("创作 · 删一章", () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     openWrite();
 
-    await clickDelete("第三章 青绫纸");
+    await clickDelete("青绫纸");
     await settled();
 
     expect(writeErrorText()).toContain("删掉的章：服务端是");
-    expect(deleteButton("第三章 青绫纸")).toBeInTheDocument();
+    expect(deleteButton("青绫纸")).toBeInTheDocument();
   });
 
   /**
@@ -432,11 +432,11 @@ describe("创作 · 删一章", () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     openVolumes();
 
-    fireEvent.change(outlineBox("第三章 青绫纸"), {
+    fireEvent.change(outlineBox("青绫纸"), {
       target: { value: "雨停之后才发现信没拆。" },
     });
     goToPane("创作");
-    await clickDelete("第三章 青绫纸");
+    await clickDelete("青绫纸");
     await settled();
 
     const at = (method: string, path: string) =>
