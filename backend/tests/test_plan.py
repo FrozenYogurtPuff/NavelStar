@@ -66,7 +66,7 @@ def test_story_line_delete_impact_matches_actual_cascade(seeded: Path, line_id: 
     deleted = set(delete_story_line(seeded, line_id)["deleted"])
     assert impact["planNodes"] == len(deleted & node_ids) == len(node_ids)
     assert impact["textRefs"] == len(deleted & ref_ids) == len(ref_ids)
-    assert impact["beats"] == impact["threads"] == 0
+    assert impact == {"textRefs": len(ref_ids), "planNodes": len(node_ids)}
 
 
 def test_story_line_delete_impact_handles_empty_and_missing(seeded: Path) -> None:
@@ -78,7 +78,7 @@ def test_story_line_delete_impact_handles_empty_and_missing(seeded: Path) -> Non
 
     create_story_line(seeded, create_story_line_data)
     assert story_line_delete_impact(seeded, line_id) == {
-        "textRefs": 0, "planNodes": 0, "beats": 0, "threads": 0
+        "textRefs": 0, "planNodes": 0
     }
 
     client = TestClient(create_app(seeded), raise_server_exceptions=False)

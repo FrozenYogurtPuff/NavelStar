@@ -117,9 +117,8 @@ function stubPackage(options: {
 
       /**
        * 删线的预检。**这一支要摆在 `revision += 1` 前面**：它是一次读，读不许把包
-       * 的版本号往前推。两个真数按种子现算（`backend/plan.py` 的
-       * `story_line_delete_impact` 数的就是这两样），另外两个键结构上恒为 0——写死
-       * 它们不是偷懒，是把后端那两条「没有通到故事线的外键」照抄过来。
+       * 的版本号往前推。回包只含按种子现算的两级真实级联；节拍与协作脉络没有通到
+       * 故事线的路径，所以模型里根本没有这两项。
        */
       const impact = /\/api\/story-lines\/([^/?]+)\/delete-impact$/.exec(
         call.url,
@@ -135,8 +134,6 @@ function stubPackage(options: {
           textRefs: [...refs.values()].filter((item) =>
             own.includes(item.nodeId),
           ).length,
-          beats: 0,
-          threads: 0,
         });
       }
 
@@ -711,8 +708,8 @@ describe("计划树 · 删一条故事线", () => {
     expect(seen).toEqual([null]);
   });
 
-  /** 数是后端给的，不是这一端自己数的——递到界面手上的就是回包那四个键。 */
-  it("拿到的两个真数就是后端数出来的那两个，另外两个是 0", async () => {
+  /** 数是后端给的，不是这一端自己数的——递到界面手上的就是回包的两个真数。 */
+  it("拿到的两个真数就是后端数出来的那两个", async () => {
     stubPackage();
     const session = open();
     const gone = doomedOf("l2");
@@ -727,8 +724,6 @@ describe("计划树 · 删一条故事线", () => {
     expect(seen).toEqual({
       planNodes: gone.nodes.length,
       textRefs: gone.refs.length,
-      beats: 0,
-      threads: 0,
     });
   });
 

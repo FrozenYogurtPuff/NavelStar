@@ -207,7 +207,7 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("put", "/chapters/{chapter_id}/beats/order"): ("RevisionResponse", {"revision"}),
         ("post", "/story-lines"): ("RevisionResponse", {"revision"}),
         ("get", "/story-lines/{line_id}/delete-impact"): (
-            "ChapterDeleteImpact", {"textRefs", "planNodes", "beats", "threads"}
+            "StoryLineDeleteImpact", {"textRefs", "planNodes"}
         ),
         ("patch", "/story-lines/{line_id}"):  ("RevisionResponse", {"revision"}),
         ("delete", "/story-lines/{line_id}"): ("DeletionResponse", {"revision", "deleted"}),
@@ -311,7 +311,7 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         else:
             assert response_schema["$ref"] == f"#/components/schemas/{model_name}"
         model_schema = schema["components"]["schemas"][model_name]
-        if model_name == "DeleteImpact":
+        if model_name in {"DeleteImpact", "StoryLineDeleteImpact"}:
             assert set(model_schema["properties"]) == keys, (method, path)
         else:
             assert set(model_schema["properties"]) >= keys, (method, path)

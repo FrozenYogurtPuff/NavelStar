@@ -743,7 +743,7 @@ export async function restoreHistoryVersion(
 }
 
 // ---------------------------------------------------------------------------
-// 这一章的历史
+// 本章历史
 // ---------------------------------------------------------------------------
 
 /**
@@ -809,7 +809,7 @@ export async function listChapterHistory(
     answered,
     (value): value is ChapterHistoryEntry[] =>
       Array.isArray(value) && value.every(isChapterHistoryEntry),
-    "这一章的历史",
+    "本章历史",
   );
 }
 
@@ -1182,6 +1182,7 @@ export function patchChapter(
 }
 
 export type ChapterDeleteImpact = components["schemas"]["ChapterDeleteImpact"];
+export type StoryLineDeleteImpact = components["schemas"]["StoryLineDeleteImpact"];
 
 /**
  * 四个数一个都不能少，所以列成一张按 `ChapterDeleteImpact` 的键钉死的表：后端加
@@ -1235,29 +1236,37 @@ export function deleteChapter(
   return sendDeletion(`/chapters/${id(chapterId)}`, chapterClearedOf);
 }
 
+const STORY_LINE_IMPACT_COUNTS = {
+  textRefs: true,
+  planNodes: true,
+} satisfies Record<keyof StoryLineDeleteImpact, true>;
+
+function isStoryLineDeleteImpact(value: unknown): value is StoryLineDeleteImpact {
+  return Object.keys(STORY_LINE_IMPACT_COUNTS).every(
+    (key) => typeof field(value, key) === "number",
+  );
+}
+
 /**
  * 删一条故事线之前，问一句「会带走多少东西」。
  *
- * **回的是 `ChapterDeleteImpact`，那是后端复用了一个模型名，不是它在数章。** 后端
- * `story_line_delete_impact`（`backend/plan.py`）数的是这条线底下的 `plan_node`，
- * 和挂在这些节点上的 `text_ref`——`story_line → plan_node → text_ref` 两级
- * `ON DELETE CASCADE`。剩下两个键**结构上恒为 0**：节拍只挂在章上，协作脉络的焦点
- * 也只有章那一种形状，两者都没有一条通到 `story_line` 的外键。所以确认框里**不许
- * 念这两个 0**，见 `PlanWorkbench` 的 `confirmDeleteLine`。
+ * 后端 `story_line_delete_impact`（`backend/plan.py`）数的是这条线底下的
+ * `plan_node`，和挂在这些节点上的 `text_ref`——`story_line → plan_node →
+ * text_ref` 两级 `ON DELETE CASCADE`。
  *
- * 那为什么还要真的往返一次？两个数这一端其实都数得出来。因为「能数」和「该由谁
+ * 为什么还要真的往返一次？两个数这一端其实都数得出来。因为「能数」和「该由谁
  * 数」是两回事：级联到哪一步为止是后端那两条外键说了算，这一端自己数一遍就是把同
  * 一条规矩抄成了两份，日后后端加一级级联，屏幕上的数不会红、只会悄悄少。同
  * `fetchChapterDeleteImpact`：读不回来传 `null` 下去，界面明说这次没算出来。
  */
 export async function fetchStoryLineDeleteImpact(
   lineId: string,
-): Promise<Fetched<ChapterDeleteImpact>> {
+): Promise<Fetched<StoryLineDeleteImpact>> {
   const answered = await request(
     `/story-lines/${id(lineId)}/delete-impact`,
     "GET",
   );
-  return checked(answered, isChapterDeleteImpact, "删线预检");
+  return checked(answered, isStoryLineDeleteImpact, "删线预检");
 }
 
 /**

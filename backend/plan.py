@@ -198,13 +198,7 @@ def story_line_delete_impact(package: str | Path, line_id: str) -> dict[str, int
             "SELECT COUNT(*) FROM text_ref r JOIN plan_node n ON n.id=r.node_id "
             "WHERE n.line_id=?", (line_id,)
         ).fetchone()[0]
-    # Beats belong to chapters, and threads only support chapter focus; neither has a story-line cascade path.
-    return {
-        "textRefs": int(text_refs),
-        "planNodes": int(plan_nodes),
-        "beats": 0,
-        "threads": 0,
-    }
+    return {"textRefs": int(text_refs), "planNodes": int(plan_nodes)}
 
 
 def delete_story_line(package: str | Path, line_id: str) -> dict[str, Any]:

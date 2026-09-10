@@ -50,6 +50,7 @@ import {
   type BeatPatchBody,
   type ChapterClearedRefs,
   type ChapterDeleteImpact,
+  type StoryLineDeleteImpact,
   type ClearedRefs,
   type BeatRangesBody,
   type MaterialPatch,
@@ -351,13 +352,12 @@ export type Session = {
    * 删一条故事线，连它底下的计划节点与这些节点身上的对应正文一起。四步照
    * `deleteChapter`：先 flush、再 `await` 预检、拿到数才问作者、点头才发 `DELETE`。
    *
-   * `impact` 的四个键里**只有两个是真的**（`planNodes` / `textRefs`），另外两个结构
-   * 上恒为 0——理由写在 `fetchStoryLineDeleteImpact` 头上。念不念它们是界面的事，
-   * 所以 `ask` 照旧由界面给。
+   * `impact` 只带真实级联的两级（`planNodes` / `textRefs`）；节拍与协作脉络没有
+   * 通到故事线的级联路径，所以删线模型里根本没有这两项。`ask` 照旧由界面给。
    */
   deleteStoryLine: (
     lineId: string,
-    ask: (impact: ChapterDeleteImpact | null) => boolean,
+    ask: (impact: StoryLineDeleteImpact | null) => boolean,
   ) => Promise<void>;
   createChapter: (title: string) => string;
   /**
@@ -2159,7 +2159,7 @@ function SessionState({
    */
   const deleteStoryLine = async (
     targetLineId: string,
-    ask: (impact: ChapterDeleteImpact | null) => boolean,
+    ask: (impact: StoryLineDeleteImpact | null) => boolean,
   ): Promise<void> => {
     const doomed = storyLinesRef.current.find(
       (line) => line.id === targetLineId,

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ChapterDeleteImpact } from "../api/writes";
+import type { StoryLineDeleteImpact } from "../api/writes";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
 import type { Work } from "../types";
@@ -36,15 +36,11 @@ const json = (body: unknown) =>
   });
 
 /** 这条线底下真正挂着的那两级，按种子数。 */
-function trueImpact(lineId: string): ChapterDeleteImpact {
+function trueImpact(lineId: string): StoryLineDeleteImpact {
   const own = work.nodes.filter((node) => node.lineId === lineId);
   return {
     planNodes: own.length,
     textRefs: own.flatMap((node) => node.textRefs).length,
-    // 后端 `story_line_delete_impact` 把这两个写死成 0：节拍只挂在章上，协作脉络的
-    // 焦点也只有章那一种形状，两者都没有一条通到故事线的外键。
-    beats: 0,
-    threads: 0,
   };
 }
 
@@ -60,7 +56,7 @@ function trueDeleted(lineId: string): string[] {
 
 function stubServer(
   options: {
-    impact?: Partial<ChapterDeleteImpact>;
+    impact?: Partial<StoryLineDeleteImpact>;
     impactFails?: boolean;
   } = {},
 ): Call[] {
@@ -214,19 +210,9 @@ describe("故事计划 · 左栏 · 删一条线", () => {
     expect(lineSections()).toHaveLength(2);
   });
 
-  /**
-   * **确认框里只念两个数。**
-   *
-   * 回包复用的是 `ChapterDeleteImpact` 那四个键，但删线这一侧 `beats` 与 `threads`
-   * **结构上恒为 0**（后端那两条外键根本没有通到故事线的路）。把它们印出来，作者读
-   * 到的是「这两项查过了、是 0」——那是一个永远不会变的数在冒充一次检查。
-   *
-   * 这里让桩**谎报**这两个数：屏幕上照抄回包的话，「4 个节拍」「7 条协作脉络」当场
-   * 会出现在框里。谎报是唯一能把这条测成非空的办法——都填 0 的话，「不印」和「印了
-   * 个 0」在这条断言下分不开。
-   */
-  it("只念计划节点与对应正文，节拍与协作脉络一个字都不提", async () => {
-    stubServer({ impact: { beats: 4, threads: 7 } });
+  /** 删线回包只含两级真实级联，确认框逐字念出这两个真数。 */
+  it("只念计划节点与对应正文这两个真数", async () => {
+    stubServer();
     vi.spyOn(window, "confirm").mockReturnValue(false);
     openPlan();
 
@@ -237,8 +223,6 @@ describe("故事计划 · 左栏 · 删一条线", () => {
     expect(promptSaid()).toContain("6 处对应正文会消失");
     expect(promptSaid()).not.toContain("节拍");
     expect(promptSaid()).not.toContain("脉络");
-    expect(promptSaid()).not.toContain("4");
-    expect(promptSaid()).not.toContain("7");
   });
 
   /**

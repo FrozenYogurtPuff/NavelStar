@@ -127,6 +127,7 @@ from .response_models import (
     SearchResults,
     SemanticSearchResults,
     SettingsSavedResponse,
+    StoryLineDeleteImpact,
     TxtImportResponse,
     TxtPreviewResponse,
     Work,
@@ -1074,7 +1075,7 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             selected_package(package), line_id, data.model_dump(exclude_unset=True)
         )
 
-    @app.get("/story-lines/{line_id}/delete-impact", response_model=None, responses={200: {"model": ChapterDeleteImpact}})
+    @app.get("/story-lines/{line_id}/delete-impact", response_model=None, responses={200: {"model": StoryLineDeleteImpact}})
     def get_story_line_delete_impact(line_id: str, package: str | None = None) -> dict[str, int]:
         return story_line_delete_impact(selected_package(package), line_id)
 

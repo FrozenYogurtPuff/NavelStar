@@ -25,7 +25,7 @@ import {
   timePointsOf,
   timeTitle,
 } from "../model";
-import { exportManuscriptText, type ChapterDeleteImpact } from "../api/writes";
+import { exportManuscriptText, type StoryLineDeleteImpact } from "../api/writes";
 import { HistoryPanel } from "../history/HistoryPanel";
 import {
   MANUSCRIPT_EXPORT_ACTION,
@@ -1363,14 +1363,9 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
  * 版式照删章那一处（`VolumesWorkbench` 的 `confirmDeleteChapter`）：标题、空行、
  * 「会受影响：」、缩进两格的那几行数、空行、一句收尾。
  *
- * **但这里只念两个数，而且 0 的那一行不印——和删章那处正好相反。** 两处的规矩不
- * 一样，因为两处的 0 不是同一种 0：
- *
- * - 回包里的 `beats` / `threads` **结构上恒为 0**（理由写在
- *   `fetchStoryLineDeleteImpact` 头上：节拍和协作脉络都只有「挂在章上」这一种形
- *   状，没有一条外键通到故事线）。印出来的不是「这一项不用担心」，是一个**永远不
- *   会变的数**假装自己被查过——作者据此以为这两项真的算过了。
- * - 剩下两个数是一条链上的两级：节点没了，挂在节点身上的那些对应才跟着没。节点是
+ * **这里只念两个数，而且 0 的那一行不印——和删章那处正好相反。** 删线模型现在
+ * 只含真实级联的两级；节拍与协作脉络没有通到故事线的路径，压根不在回包里。剩下两
+ * 个数是一条链上的两级：节点没了，挂在节点身上的那些对应才跟着没。节点是
  *   0 的时候对应必然也是 0，两行一起印等于把同一句话说两遍。删章那四个数是四种互
  *   相独立的后果，所以那边 0 也有信息量，这边没有。
  *
@@ -1381,7 +1376,7 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
  */
 function confirmDeleteLine(
   title: string,
-  impact: ChapterDeleteImpact | null,
+  impact: StoryLineDeleteImpact | null,
 ): boolean {
   const counted =
     impact === null

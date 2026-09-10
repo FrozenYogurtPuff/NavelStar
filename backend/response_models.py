@@ -384,6 +384,13 @@ class ChapterDeleteImpact(ResponseModel):
     threads: int
 
 
+class StoryLineDeleteImpact(ResponseModel):
+    """Only cascaded rows: beats belong to chapters, and threads only have chapter focus."""
+
+    text_refs: int
+    plan_nodes: int
+
+
 class CardExistenceImpact(ResponseModel):
     snapshots_outside_range: int = Field(description="Number of card snapshots that would become inactive outside the proposed existence range.")
 

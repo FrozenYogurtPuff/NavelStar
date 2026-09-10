@@ -2218,6 +2218,16 @@ export interface components {
             /** Color */
             color: string;
         };
+        /**
+         * StoryLineDeleteImpact
+         * @description Only cascaded rows: beats belong to chapters, and threads only have chapter focus.
+         */
+        StoryLineDeleteImpact: {
+            /** Textrefs */
+            textRefs: number;
+            /** Plannodes */
+            planNodes: number;
+        };
         /** StoryLineOrder */
         StoryLineOrder: {
             /** Lineids */
@@ -4766,7 +4776,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChapterDeleteImpact"];
+                    "application/json": components["schemas"]["StoryLineDeleteImpact"];
                 };
             };
             /** @description Validation Error */
