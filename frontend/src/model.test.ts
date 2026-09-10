@@ -4,6 +4,7 @@ import {
   cardsAppearingAt,
   cardsChangingAt,
   cardsEndingAt,
+  chapterLabel,
   childrenOf,
   conceptText,
   currentStoryTime,
@@ -51,6 +52,9 @@ import type { Projection } from "./model";
 // `?raw` 而非 JSON import —— tsconfig 没开 resolveJsonModule，而 vite/client
 // 已经把 `*?raw` 声明成 string，不必为了读一份用例表去动编译配置。
 import goldenRaw from "../../contracts/projection-golden.json?raw";
+// 同上，另一份合同：剥章号这条规则前后端各有一份实现，这张表是它们共同的判据。
+// 后端那一侧读它的是 `backend/tests/test_manuscript.py`。
+import chapterTitleCasesRaw from "../../contracts/chapter-title-cases.json?raw";
 import type {
   Beat,
   Chapter,
@@ -1703,9 +1707,15 @@ describe("planNodeAtCaret", () => {
  *
  * 同一份规则在 `backend/` 还有一份，两边的用例表是 `contracts/chapter-title-cases.json`。
  * 上面这些条和那张表**不是同一份**：~~那张表手工核过一遍，两边对得上。~~ 那张表照不
- * 出分歧——十三条输入对跑岔了六条，而表里那九条两边都过。表这一轮扩到十五条，但仍然
- * **没有任何测试在读它**，真正照着表跑是后面另一单的事。在那之前，两边对得上靠的是人
- * 核过一次：改这里不会惊动后端，改那张表也不会惊动这里。
+ * 出分歧——十三条输入对跑岔了六条，而表里那九条两边都过。表这一轮扩到十五条，
+ * ~~但仍然**没有任何测试在读它**，真正照着表跑是后面另一单的事。在那之前，两边对得上
+ * 靠的是人核过一次：改这里不会惊动后端，改那张表也不会惊动这里。~~
+ *
+ * **表现在有人读了**：底下那个「合同用例表」describe 遍历它跑，一条不落（下面这一族
+ * 手写的十一条覆盖不到表里的四条：全角数字 `第１２章`、全角冒号 `第三十七章：旧档`、
+ * 不是「章」的 `第一节 入司`、首尾带空白的 `  第二章  名册  `）。两族并存不是重复：
+ * **手写这一族每条带一句为什么，是给人读的；读表那一族是闸门**，be 往表里加一行，
+ * 这边自动跟着跑。
  */
 describe("normalizeChapterTitle", () => {
   it("中文数字写的号，连它后面那个空格一起剥掉", () => {
@@ -1752,5 +1762,94 @@ describe("normalizeChapterTitle", () => {
 
   it("名字是「t恤」这种字母打头的短名，同样一个字都不动", () => {
     expect(normalizeChapterTitle("第3章 t恤")).toBe("t恤");
+  });
+});
+
+/**
+ * 剥章号这条规则**有两份实现**：这边 `model.ts` 的 `normalizeChapterTitle`，后端
+ * `backend/` 里的 `normalize_chapter_title`。上面那一族手写的十一条只钉住这一份。
+ *
+ * 这一族钉的是**两份实现之间那条缝**：两边读同一个文件、断同一批期望，任一边跑不过
+ * 表就红。在这之前那张表只有后端在读（`backend/tests/test_manuscript.py:27`），前端
+ * 这边只在注释里提了一句——于是「两边一致」靠的是人核过一次，不是闸门。2026-09-10
+ * 对跑过一次，十三条输入岔了六条，而当时表里那九条两边都过：**表照不出分歧，是因为
+ * 只有一边在照着它跑。**
+ *
+ * 表是**读进来的，不是抄进来的**。抄一份到这里就等于又多了第三份真相，改表不会惊动
+ * 它，它改了也不会惊动表。`?raw` 而非 JSON import：照文件头 `projection-golden.json`
+ * 那条既有做法（tsconfig 没开 `resolveJsonModule`）。
+ *
+ * 表是 be 的地盘，这边**只读**。表里某条的 `expected` 看着不对，是去找 be 谈，不是
+ * 改表让这边变绿——那是把合同倒过来写。
+ */
+type ChapterTitleCase = { input: string; expected: string };
+
+const chapterTitleCases = JSON.parse(chapterTitleCasesRaw) as {
+  cases: ChapterTitleCase[];
+};
+
+/**
+ * 真跑过的那些**行号**。底下「一条不落」那句断言拿它和表里的条数对。
+ *
+ * 记行号不记输入：表里万一有两行输入撞了（撞不撞是 be 那边的事），按输入去重会让
+ * 这个集合比表短一条，「一条不落」于是红在一件和它无关的事情上——闸门指错地方比
+ * 没有闸门更费人。
+ */
+const ranChapterTitleCases = new Set<number>();
+
+describe("normalizeChapterTitle · 合同用例表", () => {
+  /**
+   * 表读不进来、被清空、或者结构变了（`cases` 那个键没了），`it.each([])` 会一条都
+   * 不跑，而整个文件仍然是绿的——什么都没跑和全都跑过了，在退出码上长得一模一样。
+   */
+  it("用例表不是空的", () => {
+    expect(chapterTitleCases.cases.length).toBeGreaterThan(0);
+  });
+
+  it.each(
+    chapterTitleCases.cases.map((one, index) => [one.input, index, one] as const),
+  )("%j", (_input, index, one) => {
+    // 先记再断：这一条断言红了也算「跑过」，否则一条用例答错会连带把下面那句
+    // 「一条不落」也拖红，一处坏两处响，读的人分不清是漏跑了还是答错了。
+    ranChapterTitleCases.add(index);
+    expect(normalizeChapterTitle(one.input)).toBe(one.expected);
+  });
+
+  /**
+   * 上面那一句 `it.each` 今天遍历的是整张表，但**它不必永远是**：中间插一道
+   * `.filter(…)`、`.slice(…)`，或者把表拆成「前端管的」和「后端管的」两半，被跳过的
+   * 那些用例不会喊一声——测试照绿，而两边实际上已经不再对着同一批输入跑了。这一句
+   * 就是那道闸：跑过的条数和表里的条数必须相等。
+   */
+  it("表里一条都不落，跑过的条数和表里的条数相等", () => {
+    expect(ranChapterTitleCases.size).toBe(chapterTitleCases.cases.length);
+  });
+});
+
+/**
+ * 空章名那一支的兜底。
+ *
+ * **作者 2026-09-10 亲口点的**：导入一本抬头只写「第一章」「第二章」的 txt，那些章
+ * 剥完号就没有名字了，屏幕上要读成「第1章 未命名」，不是「第1章」后面跟一段空白。
+ * 库里存的仍是空串——空名不是坏数据，是还没起名，兜底只在**显示这一层**。
+ *
+ * 钉在 `chapterLabel` 上，不是钉在某个画面上：这句话怎么拼只有这一份（`model.ts`
+ * 的注释写着「否则这两条规矩要在四个地方各写一遍」），钉住这一份就等于钉住四处。
+ * 另一条边界（号是空的就整段省掉，不印「第章」）已经有别的测试在守，不重复。
+ */
+describe("chapterLabel · 空名兜底", () => {
+  const nameless: Work = {
+    ...work,
+    chapters: work.chapters.map((item) =>
+      item.id === "c1" ? { ...item, title: "" } : item,
+    ),
+  };
+
+  it("章名是空的，印「未命名」，不留一段空白", () => {
+    expect(chapterLabel(nameless, "c1")).toBe("第1章 未命名");
+  });
+
+  it("有名字的章不受影响，印的还是它自己的名字", () => {
+    expect(chapterLabel(nameless, "c3")).toBe("第3章 青绫纸");
   });
 });

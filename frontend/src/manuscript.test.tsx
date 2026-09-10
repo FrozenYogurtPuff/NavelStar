@@ -505,6 +505,43 @@ describe("正文 · 打的字进得了包", () => {
   });
 });
 
+/**
+ * 章号归系统管：号是**它排第几**算出来的，章名里不许自己带号（作者 2026-09-10
+ * 的裁决）。剥这一下 `session` 的每个建章 / 改名口子上都要做一遍——改名那条已经
+ * 有测试守着，建章这条没有。
+ *
+ * **照实说：今天这条到不了。** 唯一的 UI 调用点 `VariantAWrite.tsx` 递的是写死
+ * 的「新的一章」，剥不剥都一样。所以这一条是**防御性的**，钉的是接口的约定而不是
+ * 正在漏的洞：`createChapter` 是 session 对外的一个口子，下一个调用点——从 txt
+ * 抬头建章、从大纲一次建一叠——递进来的就会是带号的字符串了。
+ *
+ * 约定没有守卫就只是注释：把 `session.tsx` 里那句 `normalizeChapterTitle(rawTitle)`
+ * 换回 `rawTitle.trim()`，2026-09-10 全量 76 files / 2177 tests 一条都不红。
+ *
+ * 两处都断：本地那一章（作者屏幕上立刻看见的）和发出去的 POST（跨到后端的那份）。
+ * 只断本地，剥在发送那一步被绕过去不会有人喊；只断请求，乐观更新那一格漏了也不会。
+ */
+describe("新建章 · 标题里的号在进系统之前就剥掉", () => {
+  it("递「第三章 青绫纸」进去，建出来的那一章叫「青绫纸」", async () => {
+    const calls = stubPackage();
+    const session = open();
+
+    let created = "";
+    act(() => {
+      created = session().createChapter("第三章 青绫纸");
+    });
+
+    const made = session().planWork.chapters.find((one) => one.id === created);
+    expect(made?.title).toBe("青绫纸");
+
+    await waitFor(() => expect(of(calls, "/api/chapters")).toHaveLength(1));
+    expect(of(calls, "/api/chapters")[0].body).toMatchObject({
+      id: created,
+      title: "青绫纸",
+    });
+  });
+});
+
 describe("节拍范围 · 拖动是一次写入，不是一帧一次", () => {
   /**
    * `onBeatRangesDraft` 与 `onBeatRangesCommit` 调的是同一个 `setBeatRanges`，
