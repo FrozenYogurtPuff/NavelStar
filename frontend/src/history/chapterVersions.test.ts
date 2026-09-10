@@ -13,8 +13,8 @@ import {
   chapterRestoreOutcomeMessage,
   chapterVersionClock,
   chapterVersionState,
-  chapterVersionTitle,
 } from "./chapterVersions";
+import { versionTitle } from "./versions";
 
 /**
  * 「这一章的历史」判断层的测试。
@@ -38,9 +38,11 @@ const at = (
 /**
  * 一条列表记录。缺省是**在场、读得出来、有正文**的那一种，各条只改自己要说的那一样。
  *
- * `label` 缺省喂的是后端对 `source: "session"` 真回的那句「会话开始前」，而不是
- * `versions.ts` 那张 `AUTOMATIC_REASON` 表里的「当天第一次改动前」。这一处不是随手
- * 挑的措辞：只有喂成这一句，「改回去复用 `versionTitle`」那种很自然的回归才会红。
+ * `label` 缺省喂的是后端对 `source: "session"` 真回的那句「会话开始前」——**故意保持
+ * 真实数据的样子，而屏幕上要出现的是另一句**「当天第一次改动前」（`AUTOMATIC_REASON`
+ * 那张表）。这一处不是随手挑的措辞：只有喂成这一句，「改回去显示后端给的 `label`」那
+ * 种很自然的回归才会红。为什么显示的不是 `label`，见 `chapterVersions.ts`「一行叫什
+ * 么」那段。
  */
 const entry = (
   over: Partial<ChapterHistoryEntry> & { versionId: string },
@@ -70,7 +72,7 @@ const failed = <T,>(kind: string, detail?: string): Fetched<T> => ({
 const linesOf = (view: ReturnType<typeof chapterHistoryView>): string[] => {
   if (view.state !== "ready") throw new Error(`不是 ready，是 ${view.state}`);
   return [...view.groups.manual, ...view.groups.automatic].map(
-    (row) => `${chapterVersionTitle(row)}｜${chapterVersionState(row)}`,
+    (row) => `${versionTitle(row)}｜${chapterVersionState(row)}`,
   );
 };
 
@@ -114,7 +116,7 @@ describe("有哪些份", () => {
         entry({ versionId: "v1", presence: "absent", title: null, length: null }),
       ]),
     );
-    expect(linesOf(view)).toEqual(["会话开始前｜那时还没有这一章"]);
+    expect(linesOf(view)).toEqual(["当天第一次改动前｜那时还没有这一章"]);
   });
 
   /**
@@ -137,27 +139,47 @@ describe("有哪些份", () => {
         }),
       ]),
     );
-    expect(linesOf(view)).toEqual(["会话开始前｜这个存档读不出来"]);
+    expect(linesOf(view)).toEqual(["当天第一次改动前｜这个存档读不出来"]);
   });
 
   /**
-   * 红过：把 `chapterVersionTitle` 的函数体换成 `versionTitle(entry)`（`versions.ts`
-   * 那个），这一段里**五条**一起红，其中这一条是：
-   * `AssertionError: expected [ '应用变更前｜635 字' ] to deeply equal [ '套用之前｜635 字' ]`
-   * ——后端对 `before-apply` 回的是「套用之前」，`AUTOMATIC_REASON` 那张表写的是
-   * 「应用变更前」。同一批里另外几条红的分别是「当天第一次改动前」顶掉「会话开始前」，
-   * 以及 `expected undefined to be '未命名的一份'`（`versionTitle` 认的是
-   * `HistoryVersion`，喂章级那一条给它，兜底那一支根本走不到）。
+   * **这一条钉的是这次改动本身**：行上写的是翻译过的 `source`，不是后端存下来的
+   * `label`。喂进去的这一条就是作者库里真躺着的那种形状——`source: "session"` 配
+   * `label: "会话开始前"`——所以谁把它改回显示 `label`，当场红。
+   *
+   * 红过：把 `versions.ts` 里 `return AUTOMATIC_REASON[version.source];` 换成
+   * `return version.label;`（也就是「翻译改回吐后端那句」），
+   * `AssertionError: expected [ '会话开始前｜635 字' ] to deeply equal`
+   * `[ '当天第一次改动前｜635 字' ]`。同一次里另外七条也红，其中
+   * `versions.test.ts > versionTitle > 自动的说清为什么存下来` 报的是
+   * `expected [ '', '', '', '' ] to deeply equal [ '应用变更前', '导入前', '还原前', '当天第一次改动前' ]`
+   * ——章级那几条 `HistoryVersion` 里没有的字段喂进去也一样走同一支。
    */
-  it("行上写的是后端给的 label，不是前端自己翻译的 source", () => {
-    const view = chapterHistoryView(
-      loaded([entry({ versionId: "v1", source: "before-apply", label: "套用之前" })]),
-    );
-    expect(linesOf(view)).toEqual(["套用之前｜635 字"]);
+  it("行上写的是翻译过的 source，不是后端存下来的 label", () => {
+    const view = chapterHistoryView(loaded([entry({ versionId: "v1" })]));
+    expect(linesOf(view)).toEqual(["当天第一次改动前｜635 字"]);
   });
 
-  it("label 是空串时不显示一行空白", () => {
-    expect(chapterVersionTitle({ label: "  " })).toBe("未命名的一份");
+  /**
+   * 手动那一条走的是另一支：作者自己起的名字原样显示，空白名字才落到兜底那一句。
+   * 两半写在一条里，是因为它们守的是同一支代码的两个出口——`versions.ts` 里
+   * `UNNAMED` 那一支被删掉，这一条的后半会红。
+   *
+   * 红过：把 `versions.ts` 里 `return named === "" ? UNNAMED : named;` 削成
+   * `return named;`，`AssertionError: expected [ '｜635 字' ] to deeply equal`
+   * `[ '未命名的一份｜635 字' ]`（同一次里 `versions.test.ts > versionTitle > 手动的没`
+   * `名字时不显示空白` 也红：`expected '' to be '未命名的一份'`）。
+   */
+  it("手动的用作者起的名字，名字是空白才兜底", () => {
+    const named = chapterHistoryView(
+      loaded([entry({ versionId: "m1", source: "manual", label: "雨后初定" })]),
+    );
+    expect(linesOf(named)).toEqual(["雨后初定｜635 字"]);
+
+    const blank = chapterHistoryView(
+      loaded([entry({ versionId: "m2", source: "manual", label: "   " })]),
+    );
+    expect(linesOf(blank)).toEqual(["未命名的一份｜635 字"]);
   });
 
   /**
@@ -179,7 +201,7 @@ describe("有哪些份", () => {
         }),
       ]),
     );
-    expect(linesOf(view)).toEqual(["我存的这一份｜635 字", "会话开始前｜635 字"]);
+    expect(linesOf(view)).toEqual(["我存的这一份｜635 字", "当天第一次改动前｜635 字"]);
 
     const now = new Date(2026, 8, 9, 15, 0);
     const manual = view.state === "ready" ? view.groups.manual[0] : null;

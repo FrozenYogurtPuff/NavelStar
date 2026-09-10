@@ -52,11 +52,12 @@ const AUTOMATIC_REASON: Record<Exclude<HistorySource, "manual">, string> = {
 /**
  * 手动那条没名字时显示什么。后端拒收空名，所以这是给历史数据兜底的。
  *
- * 导出是给「这一章的历史」用的（`chapterVersions.ts` 的 `chapterVersionTitle`）：
- * 那边显示的是后端给的 `label` 而不是 `versionTitle` 翻出来的话（理由写在那个函数
- * 上），可「没名字的那一份叫什么」这句措辞两边必须是同一句。
+ * **全仓只有这一处，而且不导出。** 作品级和「这一章的历史」两张面板显示一行叫什么
+ * 走的是同一个 `versionTitle`（理由在 `chapterVersions.ts` 「一行叫什么」那段），
+ * 所以这句兜底没有第二个地方可以漂。曾经导出过一次，是给章级那份自己的标题函数用
+ * 的——那份已经删了。
  */
-export const UNNAMED = "未命名的一份";
+const UNNAMED = "未命名的一份";
 
 /**
  * 一条在列表里叫什么。
@@ -68,8 +69,22 @@ export const UNNAMED = "未命名的一份";
  *  - `package_title` 是后来加的列，此前建的快照这里是空串（交接第 6 条）。空串是
  *    正常的历史数据，不是错误——不显示，也就没有「有的行有名字、有的行没有」这种
  *    看起来像坏了的列表。
+ *
+ * 只收 `{source, label}` 而不是整条 `HistoryVersion`，和下面 `VersionLike` 同一个办
+ * 法、同一个理由：章级那一条回的是 `versionId` 不是 `id`、也没有 `packageTitle`，
+ * 放宽之后「这一章的历史」不用补假字段就能直接调这一个（`ChapterHistoryPanel.tsx`），
+ * 而不是照抄一份。**这是一次纯类型放宽**，运行时一个字节没动。
+ *
+ * **写成泛型约束而不是 `version: {source, label}`，是必须的，别顺手改简单。** 后者
+ * 会触发 TypeScript 对**新鲜对象字面量**的多余属性检查：`txtImport.ts` 和
+ * `packages/transfer.test.ts` 都是当场写一个字面量传进来算标题的，一改就
+ * `TS2353: Object literal may only specify known properties, and 'id' does not
+ * exist in type …`。`VersionLike` 那次没出这个问题，正因为它自始至终只出现在
+ * `groupVersions<V extends VersionLike>` 的约束位上。
  */
-export function versionTitle(version: HistoryVersion): string {
+export function versionTitle<V extends { source: HistorySource; label: string }>(
+  version: V,
+): string {
   if (version.source === "manual") {
     const named = version.label.trim();
     return named === "" ? UNNAMED : named;

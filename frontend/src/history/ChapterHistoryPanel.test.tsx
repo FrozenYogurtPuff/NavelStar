@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { ChapterHistoryEntry } from "../api/writes";
+import type { ChapterHistoryEntry, HistoryVersion } from "../api/writes";
 import { ChapterHistoryPanel } from "./ChapterHistoryPanel";
+import { HistoryPanel } from "./HistoryPanel";
 
 /**
  * 面板这一层的测试。**每一句话的措辞已经在 `chapterVersions.test.ts` 里钉住了**，
@@ -14,6 +15,9 @@ import { ChapterHistoryPanel } from "./ChapterHistoryPanel";
  *
  * 第 3 条是这一格唯一会改到作者稿子的动作，所以它守的不是「屏幕上出现了一句话」，
  * 而是「线上真的发出了那一笔、而且发的是那段字」。
+ *
+ * 外加最后一段「两张面板同一句」：那一条要同时把作品级那张面板也画出来，是这个文件
+ * 里唯一一条跨组件的，理由写在那一段上。
  */
 
 type Call = { url: string; method: string; body: Record<string, unknown> | null };
@@ -109,6 +113,13 @@ const panel = () => screen.getByRole("dialog", { name: "这一章的历史" });
 // ---------------------------------------------------------------------------
 
 describe("列表", () => {
+  /**
+   * 自动那一条喂的是作者库里真躺着的形状：`source: "session"` 配
+   * `label: "会话开始前"`，而屏幕上要出现的是翻译过的「当天第一次改动前」。
+   *
+   * 红过：把 `const title = versionTitle(row);` 换回 `const title = row.label;`，
+   * `TestingLibraryElementError: Unable to find an element with the text: 当天第一次改动前.`
+   */
   it("开面板就去问这一章的历史，手动的画出来、自动的默认折叠", async () => {
     const calls = service();
     open();
@@ -119,11 +130,13 @@ describe("列表", () => {
       "GET /api/chapters/c1/history",
     ]);
 
-    expect(screen.queryByText("会话开始前")).not.toBeInTheDocument();
+    expect(screen.queryByText("当天第一次改动前")).not.toBeInTheDocument();
     const toggle = screen.getByRole("button", { name: /自动存下的（1 份）/ });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(toggle);
-    expect(screen.getByText("会话开始前")).toBeInTheDocument();
+    expect(screen.getByText("当天第一次改动前")).toBeInTheDocument();
+    // 喂进去的那一条 `label` 是后端真回的「会话开始前」：屏幕上不许出现它。
+    expect(screen.queryByText("会话开始前")).not.toBeInTheDocument();
   });
 
   /**
@@ -308,5 +321,87 @@ describe("拿回这一章", () => {
     );
     // `onRestored` 是「去把屏幕上那一份换掉」的信号。没换成还发，等于凭空丢草稿。
     expect(seen).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 两张面板同一句
+// ---------------------------------------------------------------------------
+
+/**
+ * 两张面板各自那一行上的标题。
+ *
+ * 两边的行结构不一样（作品级是「一行字 + 右边一颗还原按钮」，章级整行是一颗按钮），
+ * 但标题都是行内 `min-w-0` 那一段里的第一个 `span`。**不用 `getByText("…")` 去认**：
+ * 这一条要问的正是「两边写的是不是同一句」，把任何一句写进查询里，问题就问没了。
+ */
+const titleOf = (root: HTMLElement): string =>
+  (root.querySelector("li span span")?.textContent ?? "").trim();
+
+describe("两张面板同一句", () => {
+  /**
+   * **这一条是这次改动的全部意义。**
+   *
+   * 同一条存档，在作品级「历史版本」和章级「这一章的历史」里必须显示同一句话。它今天
+   * 是结构上成立的——两边调的是 `versions.ts` 同一个 `versionTitle`，章级那边没有第二
+   * 个标题函数——而这一条是那个结构的守卫：谁在章级改回显示后端给的 `label`，两边就
+   * 会各说各的，这一条当场红。
+   *
+   * 喂的是作者库里真躺着的那种形状：`source: "session"` 配 `label: "会话开始前"`，
+   * 两边同一个 `createdAt` / `label` / `source`，各自补上自己那几个字段。
+   *
+   * 红过：把 `ChapterHistoryPanel.tsx` 里 `const title = versionTitle(row);` 换回
+   * `const title = row.label;`，
+   * `AssertionError: expected '会话开始前' to be '当天第一次改动前' // Object.is equality`
+   * ——红在**两边相等**那一句上（章级吐 label、作品级吐翻译，两边就不是同一句了），
+   * 而不是红在下面那句写死的措辞上。同一次里只有这个文件的两条红，别处一条都不动，
+   * 也就是说：**除了这一条，没有第二样东西拦得住那次改动。**
+   */
+  it("同一条存档，作品级和章级显示的是同一句", async () => {
+    const shared = {
+      createdAt: at(1, 2, 9, 30),
+      label: "会话开始前",
+      source: "session" as const,
+    };
+    const workRow: HistoryVersion = { ...shared, id: "v1", packageTitle: "巡夜司" };
+    const chapterRow: ChapterHistoryEntry = {
+      ...shared,
+      versionId: "v1",
+      presence: "present",
+      title: "第一章 青绫抵司",
+      length: 5,
+      readable: true,
+    };
+
+    stubService((call) => {
+      // 章级那条先判：`/api/chapters/c1/history` 也是以 `/history` 结尾的。
+      if (call.url.endsWith("/chapters/c1/history")) return json(200, [chapterRow]);
+      if (call.url.endsWith("/history")) return json(200, [workRow]);
+      throw new Error(`没有预料到的请求 ${call.method} ${call.url}`);
+    });
+
+    const work = render(
+      <HistoryPanel onClose={() => {}} onRestored={() => {}} />,
+    ).container;
+    const chapter = render(
+      <ChapterHistoryPanel
+        chapterId="c1"
+        chapterName="第一章 青绫抵司"
+        currentText={NOW_TEXT}
+        onClose={() => {}}
+        onRestored={() => {}}
+      />,
+    ).container;
+
+    // 自动存的那一组两边都默认折叠，先各自展开。
+    for (const root of [work, chapter]) {
+      fireEvent.click(
+        await within(root).findByRole("button", { name: /自动存下的（1 份）/ }),
+      );
+    }
+
+    expect(titleOf(chapter)).toBe(titleOf(work));
+    // 而且是翻译过的那一句，不是后端存下来的 `label`——否则两边一起错也算相等。
+    expect(titleOf(chapter)).toBe("当天第一次改动前");
   });
 });

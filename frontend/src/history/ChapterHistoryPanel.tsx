@@ -17,9 +17,9 @@ import {
   chapterRestoreOutcomeMessage,
   chapterVersionClock,
   chapterVersionState,
-  chapterVersionTitle,
   type ChapterVersionRow,
 } from "./chapterVersions";
+import { versionTitle } from "./versions";
 
 /**
  * 「这一章的历史」：同样那几份存档，只看当前这一章。
@@ -27,6 +27,11 @@ import {
  * **判断不在这里**，全在 `chapterVersions.ts`——哪些排在上面、一行说什么、确认框
  * 说什么、失败说什么。这个文件只负责取数、把结果交给那些函数、把答案画出来。和
  * `HistoryPanel.tsx` 同一个分法、同一个理由。
+ *
+ * 只有「一行叫什么」是越过 `chapterVersions.ts` 直接从 `versions.ts` 借的
+ * （`versionTitle`，和作品级那一面用的是同一个函数、同一次调用）：那一句必须两张面板
+ * 一字不差，中间再放一层转发就又多了一个能改坏的地方。理由写在 `chapterVersions.ts`
+ * 「一行叫什么」那段。
  *
  * 和作品级那个「历史版本」面板的关系：**读的是同一批存档，动的东西差一个数量级。**
  * 那边还原的是整部作品（`POST /history/{id}/restore`，连世界观、计划、时间线一起
@@ -49,7 +54,7 @@ function Row({
   now: Date;
   onOpen: () => void;
 }) {
-  const title = chapterVersionTitle(row);
+  const title = versionTitle(row);
   return (
     <li>
       {/*
@@ -158,7 +163,7 @@ function Compare({
       </button>
       <div className="px-3">
         <div className="text-[13px] text-[#3f3934]">
-          {chapterVersionTitle(viewing.row)}
+          {versionTitle(viewing.row)}
         </div>
         <div className="mt-0.5 text-[12px] text-[#a1968b]">{clock}</div>
 

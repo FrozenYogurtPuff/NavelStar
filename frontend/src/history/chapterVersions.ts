@@ -6,13 +6,7 @@ import type {
 } from "../api/writes";
 import { diffChars, type DiffPart } from "../diff";
 import { manuscriptCharacterCount } from "../manuscript";
-import {
-  clockLabel,
-  groupVersions,
-  reasonOf,
-  UNNAMED,
-  type VersionGroups,
-} from "./versions";
+import { clockLabel, groupVersions, reasonOf, type VersionGroups } from "./versions";
 
 /**
  * 「这一章的历史」背后的全部判断，一条 React 都不含——和 `versions.ts` 同一个分法、
@@ -28,9 +22,9 @@ import {
  *
  * 作品级那一面管的是**整部书**：存一份、还原整包、`beforeRestoreId` 让还原本身可撤
  * 销。这一面管的是**一章正文**，没有「存一份」，也没有专门的还原端点。两边共用的是
- * 时钟、分组、失败措辞——那些直接从 `versions.ts` 借（`clockLabel` / `groupVersions`
- * / `reasonOf` / `UNNAMED`），一份都没有抄第二遍。不共用的是每一条行文，因为说的不
- * 是同一件事。
+ * 时钟、分组、失败措辞、还有一行叫什么——那些直接从 `versions.ts` 借（`clockLabel` /
+ * `groupVersions` / `reasonOf`，还有 `versionTitle`，那一个由 `ChapterHistoryPanel.tsx`
+ * 自己 import），一份都没有抄第二遍。不共用的是每一条行文，因为说的不是同一件事。
  *
  * ## 「拿回这一章」为什么不是一个新端点
  *
@@ -59,29 +53,26 @@ export function chapterVersionRow(entry: ChapterHistoryEntry): ChapterVersionRow
   return { ...entry, id: entry.versionId };
 }
 
-/**
- * 一行叫什么。**显示后端给的 `label`，不去翻译 `source`。**
+/*
+ * 一行叫什么：**直接用 `versions.ts` 的 `versionTitle`**（`ChapterHistoryPanel.tsx`
+ * 自己 import），这里没有第二个标题函数。
  *
- * 这里没有复用 `versions.ts` 的 `versionTitle`，而它看起来正是干这个的。理由是那个
- * 函数对自动的那几种走的是它自己的一张 `AUTOMATIC_REASON` 表，而那张表和后端的
- * `label` 今天**已经对不上**——同一份存档，实测：
+ * 这一处曾经有过一个，显示的是后端随每条记录存下来的 `label`，理由写成「服务端那份
+ * 更诚实」。那条裁决是反的，三件事各自成立：
  *
- * ```
- * $ curl -s http://127.0.0.1:8000/chapters/c1/history
- * … "label":"会话开始前","source":"session" …
- * ```
+ *  1. **两边只有一种对不上，不是两种。** `before-apply` / `before-import` /
+ *     `before-restore` 三种，后端 `history.py:434/438/442` 写的和 `AUTOMATIC_REASON`
+ *     一个字不差；只有 `session` 分岔（后端「会话开始前」，这边「当天第一次改动前」）。
+ *  2. **分岔的那一种，后端那句是错的。** `history.py:415` 的 docstring 是
+ *     "Create at most one session snapshot per UTC day"——一天一份，不是一次会话一份；
+ *     作者书上那四条 `session` 落在四个不同的日子。所以「当天第一次改动前」才是真话。
+ *  3. **翻译 `source` 修得了已经存下来的行，显示 `label` 修不了。** 作者库里那四条的
+ *     `label` 已经是「会话开始前」，后端哪天把那句改对，同一张列表里就会永远并排出现
+ *     两句话；翻译 `source` 则是改一处、所有历史行一起跟着变。
  *
- * 而 `AUTOMATIC_REASON.session` 是「当天第一次改动前」。两句话说的是同一件事，但它
- * 们已经是两份各自漂的文案了。这一格拿的是服务端那一份：`label` 是随每一条记录一起
- * 存下来的中文人话，翻译一遍 `source` 只会让屏幕上的第三份文案出现。
- *
- * 唯一借过来的是「没名字的那一份」这句措辞（`UNNAMED`）——那不是翻译，那是同一个
- * 兜底，两处必须是同一句。
+ * 所以这一格和作品级那一面走同一个函数——两张面板对同一条存档说同一句，是结构上就
+ * 只有一句，不是两处各自维护、靠人记得同步。
  */
-export function chapterVersionTitle(entry: { label: string }): string {
-  const named = entry.label.trim();
-  return named === "" ? UNNAMED : named;
-}
 
 /**
  * 一行右边那句话：那时这一章是什么状况。
