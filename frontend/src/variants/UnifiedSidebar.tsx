@@ -176,7 +176,31 @@ export function SidebarBanner({
   );
 }
 
-/** 侧边栏顶上那块常驻的抬头：此刻，或者当前故事时间。三屏共用。 */
+/**
+ * 侧边栏顶上那块常驻的抬头：此刻，或者当前故事时间。
+ *
+ * ~~三屏共用。~~ **今天只剩两处**：创作页的「页边协作」（`VariantAWrite.tsx` 的
+ * `WriteSidebar`）和世界观页的「此刻」（`VariantA.tsx` 的 `WorldWorkbench`）。故事
+ * 计划页那一块 2026-09-10 被 E4（`22291c5`）整块删掉了，连抬头一起——作者原话
+ * 「选2，整块删掉，连抬头一起」，于是 `PlanWorkbench` 那台 `UnifiedSidebar` 今天
+ * 根本不递 `header`（`header?` 本来就是可选的）。
+ *
+ * `children` 那一格挂着 `empty:hidden`：创作页那一处常态下只有一个
+ * `ChangePreviewBanner`，没有预览的时候它 `return null`，这一格于是是真的空的
+ * （连一个文本节点都没有），只剩 `mt-2` 那 8px 撑出一条什么都不写的空横条。作者
+ * 2026-09-10 裁决 **「留标题，去掉空的那块」**——「页边协作」四个字和底下那条
+ * `border-b` 都留着，空的时候只把这一格自己收掉。世界观页那一处底下常驻着
+ * `NowSidebarBlock`，永远不空，`empty:hidden` 对它一个像素都不动。
+ *
+ * **这条收法 jsdom 守不住。** `empty:hidden` 是一条 Tailwind 的 CSS 规则，而 jsdom
+ * 不跑 CSS——`:empty` 在那里算不出 `display`，抬头在不在、有多高一律测不到。所以这
+ * 一处没有单元测试守卫，只在真浏览器（5174，作者的真书，没有预览的常态）上量过：
+ * 抬头外层 div 的 `getBoundingClientRect().height` **改前 53.5px → 改后 45.5px**，
+ * 少掉的正好是 `mt-2` 的 8px；同一屏上「正在参考」那一段的抬头从 top 201 → 193。
+ * 有预览的时候这一格照旧出来：同一台浏览器上把横幅逼出来量，`display` 是 `block`、
+ * 高 74px、里头就是「⚠ 正在应用变更清单预览 / 退出预览」，抬头 135.5px。
+ * **没有为了凑一条守卫，写一条在 jsdom 里「看起来在守」实则永远绿的测试。**
+ */
 export function SidebarHeader({
   kicker,
   children,
@@ -189,7 +213,7 @@ export function SidebarHeader({
       <div className="text-[11px] font-medium uppercase tracking-[0.14em] text-[#a0958a]">
         {kicker}
       </div>
-      <div className="mt-2">{children}</div>
+      <div className="mt-2 empty:hidden">{children}</div>
     </div>
   );
 }
