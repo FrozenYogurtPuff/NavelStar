@@ -743,6 +743,94 @@ export async function restoreHistoryVersion(
 }
 
 // ---------------------------------------------------------------------------
+// 这一章的历史
+// ---------------------------------------------------------------------------
+
+/**
+ * 同样那几份存档，只看其中一章。**两条都是只读的**，和上面四条同一个理由留在这个
+ * 文件里：同源的路由分居两处更糟。
+ *
+ * 后端早就在了（`backend/app.py` 的 `/chapters/{id}/history` 两条），前端一个调用点
+ * 都没有——所以这两个函数落地之前，那两条路由在这一侧等于不存在。
+ *
+ * ## 「章不存在」不回 404
+ *
+ * `GET /chapters/cZZ/history`（`cZZ` 根本不是一章）回的是 **HTTP 200**，一条不少的
+ * 清单，每条 `presence: "absent"`、`title: null`、`length: null`。实测：
+ *
+ * ```
+ * $ curl -s -w '%{http_code}' http://127.0.0.1:8000/chapters/cZZ/history
+ * [{"versionId":"2026091001302291f40843eecc1945",…,"presence":"absent",
+ *   "title":null,"length":null,"readable":true}, …]  200
+ * ```
+ *
+ * 所以**空清单和「每一条都不在场」是两件事**：前者是「一次存档都没有过」，后者是
+ * 「存档有五份，这一章在五份里都还没出生」。上层不许把它们并成同一片空白，这条
+ * 落在 `history/chapterVersions.ts` 的 `chapterHistoryView` 里。
+ *
+ * 只有 `version_id` 对不上才 404（`{"error":"not_found"}`），也就是那一份被保留策略
+ * 清掉了——和作品级还原是同一个故事。
+ */
+
+export type ChapterHistoryEntry = components["schemas"]["ChapterHistoryEntry"];
+export type ChapterHistoryDetail = components["schemas"]["ChapterHistoryDetail"];
+
+/** `string | null` 的字段：缺这个键和显式 `null` 不是一回事，缺键要判成形状不对。 */
+function isNullableString(value: unknown, key: string): boolean {
+  const held = field(value, key);
+  return held === null || typeof held === "string";
+}
+
+function isChapterHistoryEntry(value: unknown): value is ChapterHistoryEntry {
+  const presence = field(value, "presence");
+  const length = field(value, "length");
+  return (
+    typeof field(value, "versionId") === "string" &&
+    typeof field(value, "createdAt") === "string" &&
+    typeof field(value, "label") === "string" &&
+    HISTORY_SOURCES.includes(field(value, "source") as HistorySource) &&
+    (presence === "present" || presence === "absent") &&
+    isNullableString(value, "title") &&
+    (length === null || typeof length === "number") &&
+    typeof field(value, "readable") === "boolean"
+  );
+}
+
+function isChapterHistoryDetail(value: unknown): value is ChapterHistoryDetail {
+  return isChapterHistoryEntry(value) && isNullableString(value, "text");
+}
+
+/** 这一章在每一份存档里是什么样，不带正文。 */
+export async function listChapterHistory(
+  chapterId: string,
+): Promise<Fetched<ChapterHistoryEntry[]>> {
+  const answered = await request(`/chapters/${id(chapterId)}/history`, "GET");
+  return checked(
+    answered,
+    (value): value is ChapterHistoryEntry[] =>
+      Array.isArray(value) && value.every(isChapterHistoryEntry),
+    "这一章的历史",
+  );
+}
+
+/**
+ * 其中一份，带正文。
+ *
+ * 列表那条**故意不带** `text`：一部书的存档有几十份，把每一份的整章正文都拖回来只
+ * 为了画一行「多少字」，代价和用处差着一个数量级。要看差异才取这一条。
+ */
+export async function fetchChapterHistoryVersion(
+  chapterId: string,
+  versionId: string,
+): Promise<Fetched<ChapterHistoryDetail>> {
+  const answered = await request(
+    `/chapters/${id(chapterId)}/history/${id(versionId)}`,
+    "GET",
+  );
+  return checked(answered, isChapterHistoryDetail, "这一章的某一份历史");
+}
+
+// ---------------------------------------------------------------------------
 // 登场区间的预检
 // ---------------------------------------------------------------------------
 

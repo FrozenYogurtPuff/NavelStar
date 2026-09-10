@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChapterHistoryPanel } from "../history/ChapterHistoryPanel";
 import { useDraftHistory } from "../draftHistory";
 import { FindReplaceBar } from "../FindReplaceBar";
 import { ManuscriptToolbar } from "../ManuscriptToolbar";
@@ -3201,6 +3202,19 @@ export function WriteSurface() {
   const [submitted, setSubmitted] = useState(false);
   const [initialBeatId, setInitialBeatId] = useState<string | null>(null);
   /**
+   * 「这一章的历史」开着没有。
+   *
+   * **存在这一屏上，不上 session**——理由和隔壁 `session.historyOpen` 正相反：那一格
+   * 讲的是整部作品，三个页面都够得着；这一格问的是「当前这一章」，而只有正文这一屏
+   * 有「当前这一章」这个概念，别处拿着它也没有意义。
+   *
+   * 它不必像 `titleEdit` 那样连着章号一起存：那一处会残留是因为这一屏**不随换章
+   * 卸载**，而作者能一边改着名字一边从侧栏点走。这一格开着的时候是一层盖满屏幕的
+   * 遮罩（`fixed inset-0`），侧栏点不动，换不了章，也就没有「开着的是上一章的历史」
+   * 那种残留。
+   */
+  const [chapterHistoryOpen, setChapterHistoryOpen] = useState(false);
+  /**
    * 抬头那个章名正被改着没有。作者 2026-09-09 实测的后半句：「并且标题部分可以点击
    * 修改。」
    *
@@ -3485,6 +3499,20 @@ export function WriteSurface() {
   const titleEditing = titleEdit !== null && titleEdit.chapterId === chapter.id;
   /** 框里印的字：动过就是作者敲的那串，没动过就是当前章名。 */
   const titleDraft = titleEdit?.draft ?? chapterName;
+  /**
+   * 「这一章的历史」抬头下面那行小字，说的是哪一章。
+   *
+   * 抬头把号和名画成两行（`:3601` 与 `:3657`），面板那一行只有一行的位置，所以在这里
+   * 接成一句——用的还是同一对 `chapterNumber` / `chapterName`，名字没另算第二份。空号
+   * 整段省掉、空名补成「未命名」，两条都照抬头那两处的规矩，免得那行小字出现「第章」
+   * 或者干脆是空白。
+   */
+  const chapterLabel = [
+    chapterNumber === "" ? "" : `第${chapterNumber}章`,
+    chapterName === "" ? "未命名" : chapterName,
+  ]
+    .filter((part) => part !== "")
+    .join(" ");
 
   /**
    * 落定改名。
@@ -3663,6 +3691,24 @@ export function WriteSurface() {
                   className="flex items-center gap-1 hover:text-[#9a5a00]"
                 >
                   <Glyph name="history" />修订历史
+                </button>
+                {/*
+                  「这一章的历史」：同样那几份存档，只看当前这一章
+                  （`history/ChapterHistoryPanel.tsx`）。
+
+                  **它是这一行里唯一不带记号的一颗，这是有意的。** 这一屏上两个记号都
+                  已经名花有主：`↺`（`history`）是左边这颗，`▤`（`file`）在正文按钮条
+                  上是「查看历史版本」（`ManuscriptToolbar.tsx:233`），而 `◷`（`clock`）
+                  是下面那颗当前故事时间。给它挑第三个记号，就是往一行里塞三种都表示
+                  「从前」的符号；借用其中任何一个，就是 `ui.tsx` 那段注释写明不许做的
+                  「同一屏上一个记号两个意思」。所以这里只有字。
+                */}
+                <button
+                  type="button"
+                  onClick={() => setChapterHistoryOpen(true)}
+                  className="hover:text-[#9a5a00]"
+                >
+                  这一章的历史
                 </button>
               </div>
               <CurrentStoryTimePicker time={time} derived={derived} />
@@ -3915,6 +3961,39 @@ export function WriteSurface() {
         </button>
       )}
       {session.historyOpen && <HistorySheet />}
+      {chapterHistoryOpen && (
+        <ChapterHistoryPanel
+          chapterId={chapter.id}
+          chapterName={chapterLabel}
+          // 屏幕上此刻这一份，草稿优先——确认框要说的「现在的多少字会没」，作者眼里的
+          // 「现在」就是他正看着的这一份。`useChapter()` 的 `text` 已经是这个意思。
+          currentText={text}
+          onClose={() => setChapterHistoryOpen(false)}
+          onRestored={() => {
+            /**
+             * 拿回来成功了，**这里必须把本地那一份换掉**。面板发的是一次
+             * `PUT /chapters/{id}/text`：服务端的正文已经是那一份了，而屏幕上这一份、
+             * 草稿、写入队列手里的已确认值都还停在换之前——不换，作者下一个字会连着
+             * 旧的那一份一起写回去，刚拿回来的东西当场没。`session.reloadWork()` 一次
+             * 做完这三件（读回新包 → 换掉已确认值 → 各槽 commit）。
+             *
+             * 读不回来（回 `false`）就是一件都没做，此刻**屏幕在说谎**：面板上写着
+             * 「已经把这一章换回…」，正文里还是换之前那一份。磁盘上已经是新的了，所以
+             * 整页重来一次就是对的一条——重新读盘读到的正是刚拿回来的那一份。这条兜底
+             * 和作品级还原那一条（`VariantA.tsx` 的 `afterWorkReplaced`）是同一个道理。
+             *
+             * 但**不学它那套 `stashRestoreNotice`**：那条回执带着一颗「打开历史版本」，
+             * 而撤销这一次的那个存档点不在作品级面板里，它在这一章的历史里。把回执穿过
+             * 重载送出去，就是把作者指向一个找不到东西的地方。代价是那句「已经换回…」
+             * 在这条罕见的路上跟着没——换回去这件事本身是成了的，屏幕上是拿回来的那一份。
+             */
+            void session.reloadWork().then((reloaded) => {
+              if (reloaded) return;
+              window.location.reload();
+            });
+          }}
+        />
+      )}
     </div>
   );
 }

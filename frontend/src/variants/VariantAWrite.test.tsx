@@ -762,6 +762,72 @@ describe("current story time badge", () => {
   });
 });
 
+/**
+ * 「这一章的历史」这颗按钮，也就是那一格的**唯一入口**。
+ *
+ * 那一格自己的三个问题（有哪些份 / 差在哪 / 拿回这一章）钉在
+ * `history/chapterVersions.test.ts` 与 `history/ChapterHistoryPanel.test.tsx` 里，
+ * 这里一个字都不重复。这一条只问接线：按钮在不在「修订历史」旁边、点下去开的是不是
+ * 那一格、**问的是不是光标停着的那一章**。
+ *
+ * 第三问是这三问里唯一会悄悄坏掉的：面板自己不知道「当前是哪一章」，章号是这一屏传
+ * 过去的。传错一个（比如手滑传成作品里的第一章）面板照开、列表照画，屏幕上看不出
+ * 任何异样——作者点开的是别人的历史，拿回来的也是别人的正文。所以断言落在**那一笔
+ * 请求的路径**上，不在屏幕上。
+ */
+describe("这一章的历史 · 入口", () => {
+  /**
+   * 三处各红过一遍：
+   *  - 按钮留着、那一格的挂载条件写死成 `false`（等于线没接上），
+   *    `TestingLibraryElementError: Unable to find role="dialog" and name "这一章的历史"`。
+   *  - `chapterId={chapter.id}` 换成 `chapterId={session.planWork.chapters[0].id}`，
+   *    `AssertionError: expected [ 'GET /api/chapters/c1/history' ] to deeply equal`
+   *    `[ 'GET /api/chapters/c3/history' ]`——这就是上面说的那种屏幕上看不出来的错。
+   *  - 按钮挪出「修订历史」那一行（挪到底下那一列里，和当前故事时间做伴），
+   *    `AssertionError: expected false to be true`。
+   */
+  it("摆在「修订历史」旁边，点开问的是光标停着的那一章", async () => {
+    const seen: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input instanceof Request ? input.url : input);
+        seen.push(`${(init?.method ?? "GET").toUpperCase()} ${url}`);
+        // 这一格开着的时候只会读这一条。回一张空清单：列表画成什么样不归这条测试管。
+        return new Response("[]", {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }),
+    );
+
+    openWrite();
+
+    // 摆在哪儿：和「修订历史」同一条格子里，同 `当前故事时间` 那一条的问法。
+    const entry = screen.getByRole("button", { name: "这一章的历史" });
+    const row = screen.getByText("修订历史").closest("div");
+    expect(row).not.toBeNull();
+    expect(row!.contains(entry)).toBe(true);
+
+    fireEvent.click(entry);
+    await screen.findByRole("dialog", { name: "这一章的历史" });
+
+    // 光标停在第三章（`openWrite` 里点的「青绫纸」），所以问的必须是 `c3`。
+    // 只挑历史那几条：这一屏开着就在跟后端说话（设置、协作那一串），全都算进来的话
+    // 这条测试会被隔壁的改动带红，而它们跟这一格没有关系。
+    expect(seen.filter((call) => call.includes("/history"))).toEqual([
+      "GET /api/chapters/c3/history",
+    ]);
+    // 抬头下面那行小字接的是同一对号和名，不是又算了一份。**这里是「第3章」不是
+    // 「第三章」**，虽然样例书里那一章的标题写的是后者：号由 `chapterHeading` 归一
+    // 成阿拉伯数字，抬头上印的也正是「第3章」（`chapterNumber` 那一条钉的就是这个）。
+    // 两边对得上才说明名字只算了一份——写成「第三章」反而是又翻了一遍。
+    expect(
+      screen.getByRole("dialog", { name: "这一章的历史" }).textContent ?? "",
+    ).toContain("第3章 青绫纸");
+  });
+});
+
 describe("current story time badge · conflict", () => {
   /**
    * 第三章同时被两条线的整章标注覆盖，且两者时间不同。这是作者的计划自相

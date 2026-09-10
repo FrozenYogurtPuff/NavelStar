@@ -49,8 +49,14 @@ const AUTOMATIC_REASON: Record<Exclude<HistorySource, "manual">, string> = {
   session: "当天第一次改动前",
 };
 
-/** 手动那条没名字时显示什么。后端拒收空名，所以这是给历史数据兜底的。 */
-const UNNAMED = "未命名的一份";
+/**
+ * 手动那条没名字时显示什么。后端拒收空名，所以这是给历史数据兜底的。
+ *
+ * 导出是给「这一章的历史」用的（`chapterVersions.ts` 的 `chapterVersionTitle`）：
+ * 那边显示的是后端给的 `label` 而不是 `versionTitle` 翻出来的话（理由写在那个函数
+ * 上），可「没名字的那一份叫什么」这句措辞两边必须是同一句。
+ */
+export const UNNAMED = "未命名的一份";
 
 /**
  * 一条在列表里叫什么。
@@ -72,7 +78,7 @@ export function versionTitle(version: HistoryVersion): string {
 }
 
 /** 手动的是作者存的，自动的是程序存的。折叠、排序、措辞都按这一条分。 */
-export function isManual(version: HistoryVersion): boolean {
+export function isManual(version: { source: HistorySource }): boolean {
   return version.source === "manual";
 }
 
@@ -120,11 +126,25 @@ export function clockLabel(createdAt: string, now: Date): string {
 // 分组
 // ---------------------------------------------------------------------------
 
-export type VersionGroups = {
+/**
+ * 分组只认这三样。
+ *
+ * 收窄到这个形状而不是 `HistoryVersion`，是为了「这一章的历史」能真的复用下面这个
+ * 函数，而不是照抄一份。章级那一份回的是 `versionId` 不是 `id`、也没有
+ * `packageTitle`，改成结构型之后它补一个 `id` 就进得来（`chapterVersions.ts` 的
+ * `chapterVersionRow`）。**这是一次纯类型放宽**，运行时一个字节没动。
+ */
+export type VersionLike = {
+  id: string;
+  createdAt: string;
+  source: HistorySource;
+};
+
+export type VersionGroups<V extends VersionLike = HistoryVersion> = {
   /** 作者自己存的。**永远排在上面**，而且不折叠。 */
-  manual: HistoryVersion[];
+  manual: V[];
   /** 程序存的。默认折叠——它们是兜底，不是作者要找的那一条。 */
-  automatic: HistoryVersion[];
+  automatic: V[];
 };
 
 /**
@@ -133,7 +153,7 @@ export type VersionGroups = {
  * `Date.parse` 给 `NaN`，拿它去比大小会让那一行的位置**取决于比较顺序**，也就是
  * 取决于排序算法怎么两两取元素——那不是一个答案，那是一个偶然。
  */
-function timeKey(version: HistoryVersion): number {
+function timeKey(version: { createdAt: string }): number {
   const at = Date.parse(version.createdAt);
   return Number.isNaN(at) ? Number.NEGATIVE_INFINITY : at;
 }
@@ -145,8 +165,10 @@ function timeKey(version: HistoryVersion): number {
  * 函数对「新的在前」有它自己的承诺，靠上游的 `ORDER BY` 是把承诺寄存在别人身上，
  * 而那个 `ORDER BY` 改掉的那天，这里不会红。
  */
-export function groupVersions(versions: readonly HistoryVersion[]): VersionGroups {
-  const newestFirst = (a: HistoryVersion, b: HistoryVersion) => {
+export function groupVersions<V extends VersionLike>(
+  versions: readonly V[],
+): VersionGroups<V> {
+  const newestFirst = (a: V, b: V) => {
     const gap = timeKey(b) - timeKey(a);
     // 同一秒里存的两份（自动 + 手动挨着）靠 id 定序。id 带时间前缀，所以这不是
     // 随便挑一个稳定的键，它和时间同向。
@@ -168,8 +190,11 @@ export function groupVersions(versions: readonly HistoryVersion[]): VersionGroup
  * 不复用 `writeQueue.ts` 的 `failureSentence`：那一句组装的是**写入**失败——它带
  * 「刚才的改动已经还原」这半句，而历史面这几次请求失败时本地什么都没回滚，那半句
  * 是假的。同一个函数说两件不同的事，比两句话更贵。
+ *
+ * 导出是给「这一章的历史」用的（`chapterVersions.ts`）：那一格的失败是同一族——
+ * 同一批路由、同样什么都没回滚。再写一份「连不上本机服务」就是两句会各自漂的话。
  */
-function reasonOf(failure: WriteFailure): string {
+export function reasonOf(failure: WriteFailure): string {
   // 没有 `write_busy` 这一支，而且不该加：历史版本的四条路由一条都不经过
   // `backend/plan.py` 的 `_write_package`（`history_write_guard` 也明确排除了
   // `/history` 前缀），而且就算后端回了它，`writes.ts` 的 `request()` 把 502-504
