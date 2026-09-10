@@ -117,6 +117,22 @@ def empty_package(p):
     )
 
 
+# Only a 第X章 heading is a system-owned number; special headings are names themselves.
+def test_prologue_heading_keeps_its_title() -> None:
+    result = split_manuscript("序章\n正文")
+    assert result["chapters"][0]["title"] == "序章"
+
+
+def test_wedge_heading_keeps_its_title() -> None:
+    result = split_manuscript("楔子\n正文")
+    assert result["chapters"][0]["title"] == "楔子"
+
+
+def test_bare_volume_heading_keeps_its_title() -> None:
+    result = split_manuscript("第二卷\n第一章\n正文")
+    assert result["volumes"][0]["title"] == "第二卷"
+
+
 def test_bare_chapter_number_imports_with_empty_title() -> None:
     result = split_manuscript("第三章\n正文")
     assert result["chapters"][0]["title"] == ""

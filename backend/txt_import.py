@@ -79,7 +79,7 @@ def _candidate(raw: str, line_no: int) -> dict[str, Any] | None:
         title = (
             normalize_chapter_title(line)
             if kind == "chapter" and line.startswith("第")
-            else rest.strip(" \t:：.．、·-—－_（）()【】[]「」『』《》〈〉\"")
+            else (rest.strip(" \t:：.．、·-—－_（）()【】[]「」『』《》〈〉\"") or line)
         )
         shape = f"{kind}:{line[:1]}:{'nosep' if not strong else 'sep'}"
         return {"line": line_no, "raw": raw, "text": line, "kind": "chapter" if kind == "special" else kind, "number": number, "title": title, "strong": strong, "shape": shape}
