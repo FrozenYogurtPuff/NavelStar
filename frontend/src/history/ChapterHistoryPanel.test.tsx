@@ -6,8 +6,11 @@ import { HistoryPanel } from "./HistoryPanel";
 
 /**
  * 面板这一层的测试。**每一句话的措辞已经在 `chapterVersions.test.ts` 里钉住了**，
- * 这里只问组件独有的三件事——按那一格要回答的三个问题各一条：
+ * 这里只问组件独有的事——先是装着这一切的那具壳子，再按那一格要回答的三个问题各一条：
  *
+ *  0. 壳子：右贴边那具抽屉、盖满整屏的遮罩、点外面关得掉、点里面关不掉。作者
+ *     2026-09-10 点名保下来的就是**这具壳子的样子**，所以它自己也得有守卫；那一段
+ *     里有两条在断言类名字符串，为什么只能这么写写在那一段上。
  *  1. 列表：请求发到哪一条路由、哪些行画得出来。
  *  2. 差异：点开一行才去取那一份的正文，取回来画的是同一种对照。
  *  3. 拿回：确认之后**真的走 `saveChapterText`**，也就是一笔
@@ -94,19 +97,128 @@ function service(over: (call: Call) => Response | null = () => null) {
   });
 }
 
-function open(onRestored: (message: string) => void = () => {}) {
+function open(
+  onRestored: (message: string) => void = () => {},
+  onClose: () => void = () => {},
+) {
   render(
     <ChapterHistoryPanel
       chapterId="c1"
       chapterName="第一章 青绫抵司"
       currentText={NOW_TEXT}
-      onClose={() => {}}
+      onClose={onClose}
       onRestored={onRestored}
     />,
   );
 }
 
 const panel = () => screen.getByRole("dialog", { name: "本章历史" });
+
+/**
+ * 遮罩是面板外面那一层，组件画出来的最外一个节点。不用 `container.firstChild` 去认，
+ * 那样一旦有人在外面再包一层就悄悄认错人；从 `role="dialog"` 往上走一格是它自己说的
+ * 那一层。
+ */
+function maskOf(dialog: HTMLElement): HTMLElement {
+  const mask = dialog.parentElement;
+  if (mask === null) throw new Error("面板外面没有遮罩那一层");
+  return mask;
+}
+
+// ---------------------------------------------------------------------------
+// 问题零：这具壳子还是不是作者点头的那一具
+// ---------------------------------------------------------------------------
+
+/**
+ * 这一段守的是**形状**，不是行为。
+ *
+ * 作者 2026-09-10 看过两版之后裁的是「但是我想保留现在这个右侧抽屉的版本」——留下
+ * 来的是原「修订历史」那具壳子的样子（右贴边、410px、`border-l`、不圆角），换掉的
+ * 是它里面那些假东西。也就是说**几何本身就是那次裁决的全部内容**，它没有守卫就等于
+ * 那次裁决没有落到代码上：日后谁顺手把它改回居中模态，这个文件里其余八条一条都不
+ * 会红。
+ *
+ * **下面第 3、4 条在断言 Tailwind 类名字符串，这个仓库平时不这么写测试。** 之所以
+ * 只能这么写：jsdom 不算样式表，Tailwind 的类在这里没有任何计算结果，
+ * `getBoundingClientRect()` 恒为 0 —— 「贴在右边」「410px 宽」「盖满整屏」在单元测试
+ * 里没有第二种钉法。真正量几何的那一次是在浏览器里做的（`e13862e` 的提交信息里记着
+ * 那次实测：`x=1078 y=0 w=410 h=1002`、滚动条 1 根）。这两条只是把那次实测的结论钉
+ * 在 CI 里，让改动至少红一次。
+ *
+ * **它们脆，这是明知的代价：** 改类名（比如换一种写法表达同一个位置）会误红。碰到
+ * 误红的人该做的是**去屏幕上确认那具壳子还在**，然后连着这段注释一起改；而不是把
+ * 断言删掉了事——那样删掉的是作者的裁决，不是一条过时的测试。
+ */
+describe("壳子的形状", () => {
+  /**
+   * 红过：把遮罩上的 `onClick={onClose}` 整个删掉，
+   * `AssertionError: expected "vi.fn()" to be called 1 times, but got 0 times`。
+   */
+  it("点遮罩那一层，面板关得掉", async () => {
+    service();
+    const onClose = vi.fn();
+    open(() => {}, onClose);
+    await screen.findByText("改结局之前");
+
+    fireEvent.click(maskOf(panel()));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  /**
+   * 点面板里面不算点外面。抬头那一行没有自己的 `onClick`，所以这一下若是关掉了，
+   * 只可能是冒泡冒到了遮罩上——也就是面板那层的 `stopPropagation` 没了。
+   *
+   * 红过：把面板上的 `onClick={(event) => event.stopPropagation()}` 删掉，
+   * `AssertionError: expected "vi.fn()" to not be called at all, but actually been called 1 times`。
+   */
+  it("点面板里面不会把自己关掉", async () => {
+    service();
+    const onClose = vi.fn();
+    open(() => {}, onClose);
+    await screen.findByText("改结局之前");
+
+    fireEvent.click(within(panel()).getByText("本章历史"));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  /**
+   * 遮罩偏要 `fixed` 不要 `absolute`，理由不是好看：`absolute` 那一张只盖得住正文
+   * 那一片，左侧栏和顶栏既不变暗也照点得动——面板开着还能换章。**而这一格问的正是
+   * 「当前这一章」**，换完章之后开着的那张就成了上一章的历史，抬头第二行写的还是新
+   * 那一章的名字。原型那具壳子就是 `absolute`，搬过来的只有几何，这一半没有跟着搬。
+   *
+   * 红过：把遮罩的 `fixed inset-0` 换成 `absolute inset-0`，
+   * `AssertionError: expected 'absolute inset-0 z-40 bg-[#172c2a]/35…' to contain 'fixed'`。
+   */
+  it("遮罩盖的是整屏，不是正文那一片", async () => {
+    service();
+    open();
+    await screen.findByText("改结局之前");
+
+    const mask = maskOf(panel()).className;
+    expect(mask).toContain("fixed");
+    expect(mask).not.toContain("absolute");
+  });
+
+  /**
+   * 右贴边 410px 加左边那条线，就是作者点头的那具壳子；`h-full` 是它跟遮罩一起顶到
+   * 天地的那一半。四个一起钉，是因为居中模态换过来正好这四样一样不剩（居中要的是
+   * `inset-0 m-auto`、一个定宽、一圈 `border`）。
+   *
+   * 红过：把这一层换成 `absolute inset-0 m-auto flex h-[80%] w-[600px] … border`，
+   * `AssertionError: expected 'absolute inset-0 m-auto flex h-[80%] …' to contain 'right-0'`。
+   */
+  it("是右贴边那具抽屉，不是居中模态", async () => {
+    service();
+    open();
+    await screen.findByText("改结局之前");
+
+    const shell = panel().className;
+    for (const mark of ["right-0", "h-full", "w-[410px]", "border-l"]) {
+      expect(shell).toContain(mark);
+    }
+  });
+});
 
 // ---------------------------------------------------------------------------
 // 问题一：有哪些份
