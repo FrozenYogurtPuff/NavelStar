@@ -6,8 +6,10 @@ from typing import Any
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
+from backend.context_list import build_context_list
 from backend.manuscript_export import export_manuscript_text
 from backend.storage import create_package, load_work
+from backend.txt_import import split_manuscript
 
 SEED: dict[str, Any] = {
     "title": "干净之书",
@@ -32,27 +34,27 @@ SEED: dict[str, Any] = {
 
 EXPECTED = """干净之书
 
-第一卷
+第1卷 第一卷
 
-第一卷第一章
+第1章 第一卷第一章
 
 甲正文
 
-第一卷第二章
+第2章 第一卷第二章
 
 乙正文
 
-第二卷
+第2卷 第二卷
 
-第二卷空章
+第3章 第二卷空章
 
-换行章
+第4章 换行章
 
 甲
 乙
 丙
 
-无卷章
+第5章 无卷章
 
 丙正文
 """
@@ -66,6 +68,148 @@ def _package(tmp_path: Path) -> Path:
 
 def test_export_manuscript_is_exactly_clean_and_position_ordered(tmp_path: Path) -> None:
     assert export_manuscript_text(SEED) == EXPECTED
+
+
+def test_export_then_split_preserves_volumes_and_chapters_including_unnamed() -> None:
+    work = {
+        "title": "巡夜录",
+        "volumes": [
+            {"id": "v1", "position": 0, "title": "旧档"},
+            {"id": "v2", "position": 1, "title": ""},
+        ],
+        "chapters": [
+            {
+                "id": "c1",
+                "volumeId": "v1",
+                "position": 0,
+                "title": "入司",
+                "text": "甲的正文。",
+            },
+            {
+                "id": "c2",
+                "volumeId": "v1",
+                "position": 1,
+                "title": "名册",
+                "text": "乙的正文。",
+            },
+            {
+                "id": "c3",
+                "volumeId": "v2",
+                "position": 0,
+                "title": "",
+                "text": "丙的正文。",
+            },
+        ],
+    }
+
+    parsed = split_manuscript(export_manuscript_text(work), filename="巡夜录.txt")
+    volumes = parsed["volumes"]
+    chapters = parsed["chapters"]
+
+    # split_manuscript 按设计退回第一个标题之前的书名，不把书名列入往返断言。
+    assert len(volumes) == 2
+    assert volumes[0]["title"] == "旧档"
+    # 光杆卷号与光杆章号目前不对称：710244a 在 txt_import.py 的非章标题
+    # `or line` 兜底会让
+    # 无名卷回来时名为「第2卷」。已报调度员；这里仅钉住实测行为。
+    assert volumes[1]["title"] == "第2卷"
+    assert len(chapters) == 3
+    assert [chapter["title"] for chapter in chapters[:2]] == ["入司", "名册"]
+    assert chapters[2]["title"] == ""
+    assert [chapter["volumeIndex"] for chapter in chapters] == [0, 0, 1]
+    assert [chapter["text"] for chapter in chapters] == [
+        "甲的正文。",
+        "乙的正文。",
+        "丙的正文。",
+    ]
+
+
+def test_export_then_split_records_unowned_chapter_under_last_volume() -> None:
+    work = {
+        "title": "散章在后",
+        "volumes": [{"id": "v1", "position": 0, "title": "旧档"}],
+        "chapters": [
+            {
+                "id": "c1",
+                "volumeId": "v1",
+                "position": 0,
+                "title": "入司",
+                "text": "甲的正文。",
+            },
+            {
+                "id": "c2",
+                "volumeId": None,
+                "position": 0,
+                "title": "番外一则",
+                "text": "乙的正文。",
+            },
+        ],
+    }
+
+    parsed = split_manuscript(export_manuscript_text(work))
+
+    assert [chapter["title"] for chapter in parsed["chapters"]] == [
+        "入司",
+        "番外一则",
+    ]
+    # TXT 没有“回到卷外”的标记，散章会落进最后一卷；已报调度员。
+    assert [chapter["volumeIndex"] for chapter in parsed["chapters"]] == [0, 0]
+
+
+def test_export_then_split_preserves_unowned_chapters_when_there_are_no_volumes() -> None:
+    work = {
+        "title": "全是散章",
+        "volumes": [],
+        "chapters": [
+            {
+                "id": "c1",
+                "volumeId": None,
+                "position": 0,
+                "title": "入司",
+                "text": "甲的正文。",
+            },
+            {
+                "id": "c2",
+                "volumeId": None,
+                "position": 1,
+                "title": "番外一则",
+                "text": "乙的正文。",
+            },
+        ],
+    }
+
+    parsed = split_manuscript(export_manuscript_text(work))
+    chapters = parsed["chapters"]
+
+    assert parsed["volumes"] == []
+    assert len(chapters) == 2
+    assert [chapter["title"] for chapter in chapters] == ["入司", "番外一则"]
+    assert [chapter["volumeIndex"] for chapter in chapters] == [None, None]
+    assert [chapter["text"] for chapter in chapters] == [
+        "甲的正文。",
+        "乙的正文。",
+    ]
+
+
+def test_export_chapter_number_matches_context_label_for_loaded_package(
+    tmp_path: Path,
+) -> None:
+    work = load_work(_package(tmp_path))
+    exported_lines = export_manuscript_text(work).splitlines()
+    context = build_context_list(
+        work, {"at": {"chapterId": "c3", "beatId": None}}, None
+    )
+    entry = next(
+        item
+        for section in context["sections"]
+        for item in section["entries"]
+        if item["id"] == "text:c3"
+    )
+    exported_title = next(
+        line for line in exported_lines if line.endswith("第二卷空章")
+    )
+
+    assert exported_title == entry["sendTitle"] == "第3章 第二卷空章"
 
 
 def test_export_manuscript_has_no_real_internal_ids(tmp_path: Path) -> None:

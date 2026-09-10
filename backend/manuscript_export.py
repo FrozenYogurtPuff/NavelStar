@@ -30,15 +30,28 @@ def export_manuscript_text(work: Mapping[str, Any]) -> str:
             unowned.append(chapter)
 
     blocks = [_newlines(str(work.get("title", "")))]
+    chapter_index = 0
 
     def add_chapter(chapter: Mapping[str, Any]) -> None:
-        blocks.append(_newlines(str(chapter.get("title", ""))))
+        nonlocal chapter_index
+        number = f"第{chapter_index + 1}章"
+        chapter_index += 1
+        title = _newlines(str(chapter.get("title", "")))
+        # 卷章的系统号都在导出时按排布现拼，不从 title 猜号或沿用存储数组序。
+        # 与 context_list._chapter_label 不同，这里故意不补「未命名」：光杆
+        # 「第N章」才能再导入为空名；写出「未命名」会把显示兜底固化成真名字。
+        blocks.append(f"{number} {title}" if title else number)
         text = _newlines(str(chapter.get("text", "")))
         if text:
             blocks.append(text)
 
-    for volume in volumes:
-        blocks.append(_newlines(str(volume.get("title", ""))))
+    for volume_index, volume in enumerate(volumes):
+        volume_number = f"第{volume_index + 1}卷"
+        volume_title = _newlines(str(volume.get("title", "")))
+        # 空卷名同样不编「未命名」，避免把显示兜底写成作者起的名字。
+        blocks.append(
+            f"{volume_number} {volume_title}" if volume_title else volume_number
+        )
         for chapter in sorted(
             by_volume[volume["id"]], key=lambda item: item.get("position", 0)
         ):
