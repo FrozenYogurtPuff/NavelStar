@@ -17,7 +17,7 @@ from typing import Any
 from .aggregate import aggregate_assembler
 from .text_metrics import manuscript_character_count
 
-CURRENT_SCHEMA_VERSION = 4
+CURRENT_SCHEMA_VERSION = 5
 PACKAGE_SUFFIX = ".navelstar"
 DB_FILENAME = "work.sqlite3"
 DERIVED_DIRNAME = "derived"
@@ -128,10 +128,18 @@ def _migration_1(conn: sqlite3.Connection) -> None:
 
 
 def normalize_chapter_title(title: str) -> str:
-    """Strip a leading chapter number and its following separators."""
+    """Strip a separated, system-owned chapter number from a stored title.
+
+    The unit must end at punctuation, whitespace, or the title's end: in
+    ``第三节课``, ``节`` is part of the name rather than a numbering unit. Keep
+    this boundary character set aligned with ``frontend/src/model.ts`` so an
+    optimistic rename and the persisted rename cannot disagree silently.
+    """
     value = title.strip()
     match = re.match(
-        r"^第\s*[0-9０-９零〇一二两三四五六七八九十百千万]+\s*章", value
+        r"^第\s*[0-9０-９零〇一二两三四五六七八九十百千万]+\s*[章回节话篇部集]"
+        r"(?![0-9０-９A-Za-zＡ-Ｚａ-ｚ一-鿿㐀-䶿])",
+        value,
     )
     if match is None:
         return value
@@ -139,15 +147,33 @@ def normalize_chapter_title(title: str) -> str:
     return re.sub(r"^[\s:：.．、·\-—－_]+", "", rest)
 
 
-def _migration_4(conn: sqlite3.Connection) -> None:
+def _renormalize_chapter_titles(
+    conn: sqlite3.Connection, *, preserve_bare_number: bool
+) -> None:
     rows = conn.execute("SELECT id, title FROM chapter").fetchall()
     for row in rows:
         normalized = normalize_chapter_title(str(row[1]))
-        if normalized and normalized != row[1]:
+        if normalized != row[1]:
+            # Migration 4 historically kept a bare number such as「第三章」.
+            # Migration 5 writes the empty title so old packages converge with TXT import.
+            if preserve_bare_number and not normalized:
+                continue
             conn.execute("UPDATE chapter SET title = ? WHERE id = ?", (normalized, row[0]))
+
+
+def _migration_4(conn: sqlite3.Connection) -> None:
+    _renormalize_chapter_titles(conn, preserve_bare_number=True)
     conn.execute(
         "INSERT OR IGNORE INTO schema_migration(version, applied_at) "
         "VALUES (4, strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+    )
+
+
+def _migration_5(conn: sqlite3.Connection) -> None:
+    _renormalize_chapter_titles(conn, preserve_bare_number=False)
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_migration(version, applied_at) "
+        "VALUES (5, strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
     )
 
 
@@ -210,6 +236,7 @@ MIGRATIONS: dict[int, Migration] = {
     2: _migration_2,
     3: _migration_3,
     4: _migration_4,
+    5: _migration_5,
 }
 
 

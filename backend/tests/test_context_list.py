@@ -4,8 +4,6 @@ import json
 import sqlite3
 from pathlib import Path
 
-import pytest
-
 from backend.agent_tools import (
     read_card_versions,
     read_chapter,
@@ -72,11 +70,6 @@ def test_chapter_context_labels_follow_narrative_order_not_array_order() -> None
     assert entry["sendTitle"] == "第7章 旧档重启"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="待作者裁决：光杆章号的存量迁移尚未与 TXT 导入统一",
-)
 def test_migrated_bare_chapter_number_does_not_render_as_double_number(
     tmp_path: Path,
 ) -> None:
@@ -94,10 +87,10 @@ def test_migrated_bare_chapter_number_does_not_render_as_double_number(
     with sqlite3.connect(package / "work.sqlite3") as conn:
         conn.execute("UPDATE chapter SET title = '第三章' WHERE id = 'c1'")
         conn.execute("UPDATE work SET schema_version = 3 WHERE id = 1")
-        conn.execute("DELETE FROM schema_migration WHERE version = 4")
+        conn.execute("DELETE FROM schema_migration WHERE version IN (4, 5)")
 
     migrated = load_work(package)
-    assert migrated["chapters"][0]["title"] == "第三章"
+    assert migrated["chapters"][0]["title"] == ""
     result = build_context_list(
         migrated, {"at": {"chapterId": "c1", "beatId": None}}, None
     )
@@ -108,10 +101,7 @@ def test_migrated_bare_chapter_number_does_not_render_as_double_number(
         if item["id"] == "text:c1"
     )
 
-    # 待作者裁决：同一个输入目前有两种落盘与显示结果。
-    # 老包迁移 | title = "第三章" | 第1章 第三章
-    # TXT 导入  | title = ""       | 第1章 未命名
-    assert entry["sendTitle"] != "第1章 第三章"
+    assert entry["sendTitle"] == "第1章 未命名"
 
 
 def test_context_list_tool_flattens_focus_arguments() -> None:

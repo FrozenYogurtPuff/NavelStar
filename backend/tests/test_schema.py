@@ -15,9 +15,11 @@ from fastapi.testclient import TestClient
 from backend.app import create_app
 from backend.storage import (
     CURRENT_SCHEMA_VERSION,
+    MIGRATIONS,
     FutureSchemaError,
     PackageError,
     _migration_4,
+    _migration_5,
     connect,
     load_work,
 )
@@ -116,13 +118,12 @@ def test_migration_4_normalizes_chapter_titles_idempotently(tmp_path: Path) -> N
             ],
         },
     )
-    conn = sqlite3.connect(package / "work.sqlite3")
-    conn.execute("UPDATE work SET schema_version=3")
-    conn.commit()
-    conn.close()
-
     query = "SELECT id, title, text, position, version FROM chapter ORDER BY id"
-    with connect(package) as migrated:
+    # Opening a version-3 package now proceeds through both 4 and 5. Call the
+    # historical body directly so this test keeps pinning version 4's choice
+    # to preserve a bare chapter number rather than inheriting version 5's rule.
+    with sqlite3.connect(package / "work.sqlite3") as migrated:
+        _migration_4(migrated)
         first = [tuple(row) for row in migrated.execute(query).fetchall()]
         _migration_4(migrated)
         second = [tuple(row) for row in migrated.execute(query).fetchall()]
@@ -131,6 +132,56 @@ def test_migration_4_normalizes_chapter_titles_idempotently(tmp_path: Path) -> N
         ("c2", "第二章", "", 1, 0),
         ("c3", "旧名", "", 2, 0),
     ]
+    assert first == expected
+    assert second == expected
+
+
+def test_migration_5_widens_to_all_units_and_writes_bare_numbers_idempotently(
+    tmp_path: Path,
+) -> None:
+    assert MIGRATIONS.get(5) is _migration_5
+    package = tmp_path / "wider-titles.navelstar"
+    from backend.storage import create_package
+
+    create_package(
+        package,
+        {
+            "title": "编号单位迁移",
+            "volumes": [],
+            "chapters": [
+                {"id": "c1", "position": 0, "title": "第一回 入司", "text": "旧正文"},
+                {"id": "c2", "position": 1, "title": "第三节课"},
+                {"id": "c3", "position": 2, "title": "第二章 名册"},
+                {"id": "c4", "position": 3, "title": "第三章"},
+            ],
+        },
+    )
+    with sqlite3.connect(package / "work.sqlite3") as conn:
+        conn.execute("UPDATE work SET schema_version=4")
+        conn.execute("DELETE FROM schema_migration WHERE version=5")
+
+    query = "SELECT id, title, text, position, version FROM chapter ORDER BY id"
+    with connect(package) as migrated:
+        first = [tuple(row) for row in migrated.execute(query).fetchall()]
+        schema_version = migrated.execute(
+            "SELECT schema_version FROM work WHERE id=1"
+        ).fetchone()[0]
+        applied = {
+            row[0]
+            for row in migrated.execute(
+                "SELECT version FROM schema_migration ORDER BY version"
+            )
+        }
+        _migration_5(migrated)
+        second = [tuple(row) for row in migrated.execute(query).fetchall()]
+    expected = [
+        ("c1", "入司", "旧正文", 0, 0),
+        ("c2", "第三节课", "", 1, 0),
+        ("c3", "名册", "", 2, 0),
+        ("c4", "", "", 3, 0),
+    ]
+    assert schema_version == 5
+    assert applied == set(range(1, 6))
     assert first == expected
     assert second == expected
 

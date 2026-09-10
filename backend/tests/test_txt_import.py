@@ -43,7 +43,8 @@ def test_only_volumes_fall_back_to_chapters():
 
 def test_overrides_are_last_word():
     r = split_manuscript(CASES["W"]["text"], {1: "chapter", 3: "chapter"})
-    assert [x["title"] for x in r["chapters"]] == ["入司", "点卯"]
+    # Override decides the line's role; it does not invent a separator the author omitted.
+    assert [x["title"] for x in r["chapters"]] == ["第一章入司", "第二章点卯"]
 
 
 def test_override_skips_number_rollback_rejection():
@@ -117,7 +118,7 @@ def empty_package(p):
     )
 
 
-# Only a 第X章 heading is a system-owned number; special headings are names themselves.
+# Numbered units surrender their prefix; special headings are names themselves.
 def test_prologue_heading_keeps_its_title() -> None:
     result = split_manuscript("序章\n正文")
     assert result["chapters"][0]["title"] == "序章"
@@ -136,6 +137,35 @@ def test_bare_volume_heading_keeps_its_title() -> None:
 def test_bare_chapter_number_imports_with_empty_title() -> None:
     result = split_manuscript("第三章\n正文")
     assert result["chapters"][0]["title"] == ""
+
+
+def test_hui_numbered_manuscript_imports_titles_without_numbers() -> None:
+    result = split_manuscript(
+        "第一回 入司\n夜雨敲窗。\n第二回 名册\n灯下翻页。\n第三回\n天明收笔。"
+    )
+
+    assert [chapter["title"] for chapter in result["chapters"]] == [
+        "入司",
+        "名册",
+        "",
+    ]
+    assert [chapter["text"] for chapter in result["chapters"]] == [
+        "夜雨敲窗。",
+        "灯下翻页。",
+        "天明收笔。",
+    ]
+
+
+def test_hua_numbered_manuscript_imports_titles_without_numbers() -> None:
+    result = split_manuscript(
+        "第一话 入司\n檐铃轻响。\n第二话 名册\n烛火将熄。"
+    )
+
+    assert [chapter["title"] for chapter in result["chapters"]] == ["入司", "名册"]
+    assert [chapter["text"] for chapter in result["chapters"]] == [
+        "檐铃轻响。",
+        "烛火将熄。",
+    ]
 
 
 def test_preview_word_count_uses_javascript_whitespace() -> None:
@@ -167,7 +197,11 @@ def test_import_override_is_used_for_database_write(tmp_path):
             "/import/manuscript", json={"text": text, "overrides": {1: "chapter", 3: "chapter"}}
         )
     assert response.status_code == 200
-    assert [x["title"] for x in load_work(p)["chapters"]] == ["入司", "点卯"]
+    # Database import preserves the same no-separator names chosen by the preview override.
+    assert [x["title"] for x in load_work(p)["chapters"]] == [
+        "第一章入司",
+        "第二章点卯",
+    ]
 
 
 def test_import_failure_is_atomic(tmp_path, monkeypatch):
