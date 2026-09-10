@@ -9,6 +9,7 @@ from time import time
 from typing import Any
 
 from .plan import _bump, _write_package
+from .storage import normalize_chapter_title
 from .text_metrics import manuscript_character_count
 
 _DECOR = "【】〖〗〔〕★☆◆◇■□●○※＊*=＝-－_~〓|｜"
@@ -75,7 +76,11 @@ def _candidate(raw: str, line_no: int) -> dict[str, Any] | None:
             continue
         else:
             strong = not rest or rest[0].isspace() or rest[0] in ":：.．、·-—－_（(【[「『《〈\"'"
-        title = rest.strip(" \t:：.．、·-—－_（）()【】[]「」『』《》〈〉\"") or line
+        title = (
+            normalize_chapter_title(line)
+            if kind == "chapter" and line.startswith("第")
+            else rest.strip(" \t:：.．、·-—－_（）()【】[]「」『』《》〈〉\"")
+        )
         shape = f"{kind}:{line[:1]}:{'nosep' if not strong else 'sep'}"
         return {"line": line_no, "raw": raw, "text": line, "kind": "chapter" if kind == "special" else kind, "number": number, "title": title, "strong": strong, "shape": shape}
     return None

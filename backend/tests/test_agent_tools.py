@@ -182,15 +182,15 @@ def test_card_existence_rejects_empty_and_crossed_sentinels_without_appending(se
 
 
 def test_read_chapter_accepts_exact_title_and_resolves_id(seeded) -> None:
-    result = read_chapter(load_work(seeded), "第一章 入司", None)
+    result = read_chapter(load_work(seeded), "入司", None)
     assert result["found"] is True
     assert result["chapter_id"] == "c1"
 
 
 def test_read_chapter_duplicate_title_is_ambiguous_with_ids(seeded) -> None:
     work = load_work(seeded)
-    work["chapters"].append({"id": "duplicate", "title": "第一章 入司", "text": ""})
-    result = read_chapter(work, "第一章 入司", None)
+    work["chapters"].append({"id": "duplicate", "title": "入司", "text": ""})
+    result = read_chapter(work, "入司", None)
     assert result["ambiguous"] is True
     assert {item["id"] for item in result["candidates"]} == {"c1", "duplicate"}
 

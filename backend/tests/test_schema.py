@@ -17,6 +17,7 @@ from backend.storage import (
     CURRENT_SCHEMA_VERSION,
     FutureSchemaError,
     PackageError,
+    _migration_4,
     connect,
     load_work,
 )
@@ -97,6 +98,41 @@ def test_an_older_package_migrates_forward(tmp_path: Path) -> None:
     migrated_work = load_work(package)
     assert migrated_work["volumes"] == [{"id": "old-v", "position": 0, "title": "旧卷", "outline": ""}]
     assert migrated_work["chapters"][0]["id"] == "old-c"
+
+
+def test_migration_4_normalizes_chapter_titles_idempotently(tmp_path: Path) -> None:
+    package = tmp_path / "titles.navelstar"
+    from backend.storage import create_package
+
+    create_package(
+        package,
+        {
+            "title": "标题迁移",
+            "volumes": [],
+            "chapters": [
+                {"id": "c1", "position": 0, "title": "第三章 青绫纸", "text": "正文"},
+                {"id": "c2", "position": 1, "title": "第二章"},
+                {"id": "c3", "position": 2, "title": "旧名"},
+            ],
+        },
+    )
+    conn = sqlite3.connect(package / "work.sqlite3")
+    conn.execute("UPDATE work SET schema_version=3")
+    conn.commit()
+    conn.close()
+
+    query = "SELECT id, title, text, position, version FROM chapter ORDER BY id"
+    with connect(package) as migrated:
+        first = [tuple(row) for row in migrated.execute(query).fetchall()]
+        _migration_4(migrated)
+        second = [tuple(row) for row in migrated.execute(query).fetchall()]
+    expected = [
+        ("c1", "青绫纸", "正文", 0, 0),
+        ("c2", "第二章", "", 1, 0),
+        ("c3", "旧名", "", 2, 0),
+    ]
+    assert first == expected
+    assert second == expected
 
 
 def test_a_newer_package_is_refused_with_a_reason(seeded: Path) -> None:

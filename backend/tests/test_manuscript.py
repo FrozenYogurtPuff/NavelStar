@@ -13,13 +13,39 @@ from fastapi.testclient import TestClient
 from backend import manuscript
 from backend.app import create_app
 from backend.collab import save_round
-from backend.storage import load_work
+from backend.storage import load_work, normalize_chapter_title
 
 ULID_A = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 ULID_B = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
 ULID_C = "01ARZ3NDEKTSV4RRFFQ69G5FAX"
 ULID_D = "01ARZ3NDEKTSV4RRFFQ69G5FAY"
 ULID_E = "01ARZ3NDEKTSV4RRFFQ69G5FAZ"
+
+
+def test_normalize_chapter_title_matches_shared_contract() -> None:
+    root = Path(__file__).resolve().parents[2]
+    cases = json.loads((root / "contracts/chapter-title-cases.json").read_text())['cases']
+    for case in cases:
+        assert normalize_chapter_title(case['input']) == case['expected'], case
+
+
+def test_create_chapter_strips_chapter_number(seeded: Path) -> None:
+    result = manuscript.create_chapter(
+        str(seeded), {"id": ULID_E, "volumeId": "v1", "position": 6, "title": "第１２章 名册"}
+    )
+    assert result["revision"] > 0
+    assert _chapter(seeded, ULID_E)["title"] == "名册"
+
+
+def test_patch_chapter_title_strips_chapter_number_and_preserves_bare_number(seeded: Path) -> None:
+    client = _client(seeded)
+    assert client.patch('/chapters/c1', json={'title': '第三章  新名'}).status_code == 200
+    assert _chapter(seeded, 'c1')['title'] == '新名'
+    before = _chapter(seeded, 'c1')
+    assert client.patch('/chapters/c1', json={'title': '第四章'}).status_code == 200
+    after = _chapter(seeded, 'c1')
+    assert after['title'] == '新名'
+    assert after['version'] == before['version']
 
 
 def _client(package: Path) -> TestClient:
@@ -43,7 +69,7 @@ def test_patch_chapter_title_persists_bumps_revision_without_version_change(seed
     assert response.status_code == 200
     assert response.json() == {"revision": 1}
     after = _chapter(seeded, "c1")
-    assert after["title"] == "  新章名  "
+    assert after["title"] == "新章名"
     assert after["version"] == before["version"]
     assert response.json()["revision"] > 0
 
@@ -53,6 +79,15 @@ def test_patch_chapter_title_rejects_missing_chapter(seeded: Path) -> None:
     assert response.status_code == 404
 
 
+def test_patch_chapter_title_keeps_original_when_normalization_is_blank(seeded: Path) -> None:
+    before = _chapter(seeded, "c1")
+    before_revision = load_work(seeded)["revision"]
+    response = _client(seeded).patch("/chapters/c1", json={"title": "第三章"})
+    assert response.status_code == 200
+    assert response.json() == {"revision": before_revision}
+    assert _chapter(seeded, "c1")["title"] == before["title"]
+
+
 def test_patch_chapter_title_rejects_blank_without_mutating(seeded: Path) -> None:
     client = _client(seeded)
     before = _chapter(seeded, "c1")
@@ -60,6 +95,13 @@ def test_patch_chapter_title_rejects_blank_without_mutating(seeded: Path) -> Non
         response = client.patch("/chapters/c1", json={"title": title})
         assert response.status_code == 422
         assert _chapter(seeded, "c1")["title"] == before["title"]
+
+
+def test_patch_chapter_title_rejects_null_without_mutating(seeded: Path) -> None:
+    before = _chapter(seeded, "c1")
+    response = _client(seeded).patch("/chapters/c1", json={"title": None})
+    assert response.status_code == 422
+    assert _chapter(seeded, "c1")["title"] == before["title"]
 
 
 def test_patch_chapter_title_does_not_increment_version(seeded: Path) -> None:

@@ -7,6 +7,7 @@ than a brand new empty book. New packages go through :func:`create_package`.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
@@ -16,7 +17,7 @@ from typing import Any
 from .aggregate import aggregate_assembler
 from .text_metrics import manuscript_character_count
 
-CURRENT_SCHEMA_VERSION = 3
+CURRENT_SCHEMA_VERSION = 4
 PACKAGE_SUFFIX = ".navelstar"
 DB_FILENAME = "work.sqlite3"
 DERIVED_DIRNAME = "derived"
@@ -126,6 +127,30 @@ def _migration_1(conn: sqlite3.Connection) -> None:
     )
 
 
+def normalize_chapter_title(title: str) -> str:
+    """Strip a leading chapter number and its following separators."""
+    value = title.strip()
+    match = re.match(
+        r"^第\s*[0-9０-９零〇一二两三四五六七八九十百千万]+\s*章", value
+    )
+    if match is None:
+        return value
+    rest = value[match.end() :]
+    return re.sub(r"^[\s:：.．、·\-—－_]+", "", rest)
+
+
+def _migration_4(conn: sqlite3.Connection) -> None:
+    rows = conn.execute("SELECT id, title FROM chapter").fetchall()
+    for row in rows:
+        normalized = normalize_chapter_title(str(row[1]))
+        if normalized and normalized != row[1]:
+            conn.execute("UPDATE chapter SET title = ? WHERE id = ?", (normalized, row[0]))
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_migration(version, applied_at) "
+        "VALUES (4, strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+    )
+
+
 def _migration_3(conn: sqlite3.Connection) -> None:
     volume_columns = {row[1] for row in conn.execute("PRAGMA table_info(volume)")}
     if "outline" not in volume_columns:
@@ -180,7 +205,12 @@ def _migration_2(conn: sqlite3.Connection) -> None:
     )
 
 
-MIGRATIONS: dict[int, Migration] = {1: _migration_1, 2: _migration_2, 3: _migration_3}
+MIGRATIONS: dict[int, Migration] = {
+    1: _migration_1,
+    2: _migration_2,
+    3: _migration_3,
+    4: _migration_4,
+}
 
 
 def _package_root(package_path: str | Path) -> Path:

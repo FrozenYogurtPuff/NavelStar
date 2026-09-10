@@ -117,6 +117,11 @@ def empty_package(p):
     )
 
 
+def test_bare_chapter_number_imports_with_empty_title() -> None:
+    result = split_manuscript("第三章\n正文")
+    assert result["chapters"][0]["title"] == ""
+
+
 def test_preview_word_count_uses_javascript_whitespace() -> None:
     result = split_manuscript("第一章\n\u3000\n\t\ufeff第二章\n正文")
     assert result["chapters"][0]["wordCount"] == 0

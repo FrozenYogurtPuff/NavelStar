@@ -1,0 +1,19 @@
+{
+  "cases": [
+    {"input": "第三章 青绫纸", "expected": "青绫纸"},
+    {"input": "第3章·南市", "expected": "南市"},
+    {"input": "第１２章 名册", "expected": "名册"},
+    {"input": "第十一章　火班", "expected": "火班"},
+    {"input": "第三十七章：旧档", "expected": "旧档"},
+    {"input": "青绫纸", "expected": "青绫纸"},
+    {"input": "第三章", "expected": ""},
+    {"input": "第一节 入司", "expected": "第一节 入司"},
+    {"input": "  第二章  名册  ", "expected": "名册"},
+    {"input": "第三章\t火班", "expected": "火班"},
+    {"input": "第3章 tavern", "expected": "tavern"},
+    {"input": "第3章 t恤", "expected": "t恤"},
+    {"input": "第一万章 名册", "expected": "名册"},
+    {"input": "第 三 章 青绫纸", "expected": "青绫纸"},
+    {"input": "第三章－南市", "expected": "南市"}
+  ]
+}

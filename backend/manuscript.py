@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .plan import _bump, _insert_at, _ordered_ids, _set_order, _validate_id, _write_package
-from .storage import NotFoundError, PackageError, open_package
+from .storage import NotFoundError, PackageError, normalize_chapter_title, open_package
 
 _ULID = re.compile(r"^[0-9A-HJKMNP-TV-Z]{26}$")
 _DEFAULT_COLOR = "#64748b"
@@ -93,7 +93,7 @@ def _create_chapter_conn(conn: sqlite3.Connection, data: dict[str, Any]) -> None
     _insert_at(
         conn, "chapter", "volume_id IS ?", (volume_id,), chapter_id, int(data["position"]),
         "INSERT INTO chapter(id, volume_id, position, title) VALUES(?,?,?,?)",
-        (chapter_id, volume_id, int(data["position"]), str(data["title"])),
+        (chapter_id, volume_id, int(data["position"]), normalize_chapter_title(str(data["title"]))),
     )
 
 
@@ -328,10 +328,14 @@ def update_chapter(package_path: str, chapter_id: str, changes: dict[str, Any]) 
             if "title" not in changes:
                 raise PackageError("no chapter fields to update")
             title = changes["title"]
-            if title is None or title.strip() == "":
+            if title is None or (isinstance(title, str) and title.strip() == ""):
                 raise PackageError("chapter title must not be blank")
-            conn.execute("UPDATE chapter SET title = ? WHERE id = ?", (title, chapter_id))
-            revision = _bump_revision(conn)
+            normalized = normalize_chapter_title(title)
+            if normalized == "":
+                revision = int(conn.execute("SELECT revision FROM work WHERE id = 1").fetchone()[0])
+            else:
+                conn.execute("UPDATE chapter SET title = ? WHERE id = ?", (normalized, chapter_id))
+                revision = _bump_revision(conn)
             conn.commit()
         except Exception:
             conn.rollback()
