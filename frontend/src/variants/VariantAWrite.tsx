@@ -2874,11 +2874,28 @@ function RowExcerpt({ entry }: { entry: ContextEntry }) {
 /**
  * 选择器右边那一行小字：这一卷 / 这一章的纲目写了多少。
  *
- * 措辞跟 `buildOutlineEntry` 给那一行的 badge 一致（`N 字` / 「还没写」）——选的时候
- * 看见的那句话，加进清单之后还是同一句，作者不用在两套说法之间对账。
+ * 措辞**和数字**都跟 `buildOutlineEntry` 给那一行的 badge 一致（`N 字` / 「还没写」）
+ * ——选的时候看见的那句话，加进清单之后还是同一句，作者不用在两套说法之间对账。
+ *
+ * **这一行里故意有两把尺，不要统一。** 理由整段写在 `contextList.ts` 的
+ * `buildOutlineEntry` 上（那段注释的头一句就是「这一行里故意有两把尺，不要统一」），
+ * 这里只记结论：「有没有写过」用 `outline.length > 0`，判的是原始字符串的真假，对上后
+ * 端 `backend/context_list.py` 的 `if outline else '还没写'`——一份只敲了个换行的纲目
+ * 两边都得算「写过」；「写了多少字」才用 `manuscriptCharacterCount`（`/\s/g`，不数空
+ * 白），对上后端的 `manuscript_character_count`。把这个判断也一起换成新尺子，会让同一
+ * 份纲目前端说「还没写」、后端说「写过」。
+ *
+ * 2026-09-10：这是 `7fae8d1` 漏掉的一处。那一笔的提交信息说「前端还有四处在用
+ * `.length`」，改的也确实是那四处（`fixture.ts` 的 `wordCount`、`contextList.ts` 的
+ * `chapterWords` 兜底支、`session.tsx` 里同形状的那一支、`contextList.ts` 的纲目角
+ * 标）——这个函数是没被数进去的第五处，也是最后一处。漏的代价看得见：样例书卷一那段
+ * 纲目里有一个换行，选择器上写「36 字」，一屏之外的上下文清单里写「35 字」，同一段
+ * 纲目两个数。守卫在 `volumes.test.tsx` 的「卷和章都能选，各自带上写了多少的小字」。
  */
 function outlineHint(outline: string) {
-  return outline.length > 0 ? `${outline.length} 字` : "还没写";
+  return outline.length > 0
+    ? `${manuscriptCharacterCount(outline, 0, outline.length)} 字`
+    : "还没写";
 }
 
 /**

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { SessionProvider } from "../session";
 import { work } from "../fixture";
+import { manuscriptCharacterCount } from "../manuscript";
 import type { Work } from "../types";
 import { recordScrolls, restoreScrollProbe, scrolledRow } from "./scrollProbe";
 import { VariantA } from "./VariantA";
@@ -15,6 +16,14 @@ import { VariantA } from "./VariantA";
  * 大纲」把别的卷别的章加进清单。编辑本身在故事计划的「卷与章」那一格里，写入那一
  * 半在 `session.test.tsx` 的「纲目的写入」一节。
  */
+
+/**
+ * 纲目的字数，用和产品代码同一把尺（`/\s/g`，不数空白）。
+ *
+ * 别换回 `.length`：样例书卷一那段纲目里有一个换行，两把尺差 1（36 / 35）。
+ */
+const outlineWords = (text: string) =>
+  manuscriptCharacterCount(text, 0, text.length);
 
 function openWrite(source: Work = work) {
   render(
@@ -463,7 +472,9 @@ describe("上下文清单 · ＋ 添加大纲", () => {
       name: "选择 卷一 · 青绫",
     });
     expect(volume).toBeInTheDocument();
-    expect(volume.textContent).toContain(`${work.volumes[0].outline.length} 字`);
+    expect(volume.textContent).toContain(
+      `${outlineWords(work.volumes[0].outline)} 字`,
+    );
 
     const chapter = within(picker).getByRole("button", {
       name: "选择 第五章 火班",
