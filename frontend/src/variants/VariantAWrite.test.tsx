@@ -2072,6 +2072,15 @@ function stubChangeList(
     onChat?: () => void;
     chatEvents?: (threadId: string) => unknown[];
     proposedIds?: readonly string[];
+    /**
+     * 让探测答「还没配模型」。
+     *
+     * 探测是那次**空请求体**的 `POST /agent/chat`：缺省回 400，`probeModel` 据此判
+     * 成「配过了」；这里回 `503 model_not_configured`，整格对话就停用，屏幕上换成
+     * 「对话暂时停用」那张告示。停用态没有输入框——E5 把输入框搬进正文那一列之后，
+     * 「停用那一支还留在侧边栏里没被一起搬走」得有地方问，就是这个开关。
+     */
+    notConfigured?: boolean;
   } = {},
 ): ChangeCall[] {
   const calls: ChangeCall[] = [];
@@ -2112,6 +2121,12 @@ function stubChangeList(
       }
       if (url.includes("/agent/chat")) {
         if (raw === null) {
+          if (hooks.notConfigured === true) {
+            return new Response(
+              JSON.stringify({ error: "model_not_configured", detail: "未配置模型" }),
+              { status: 503, headers: { "Content-Type": "application/json" } },
+            );
+          }
           return new Response(
             JSON.stringify({ detail: "request body must be non-empty JSON" }),
             { status: 400, headers: { "Content-Type": "application/json" } },
@@ -3284,6 +3299,123 @@ describe("变更清单预览 · 进出都在右侧栏抬头上", () => {
     const banner = within(header).getByText(/正在应用变更清单预览/);
     const now = within(header).getByText("青绫抵司");
     expect(banner.compareDocumentPosition(now) & 4).toBeTruthy();
+  });
+});
+
+/**
+ * 作者 2026-09-10 对着「协作」那一格实测：「把这个改成在正文底栏浮动吧，就像
+ * codex 那样」——配图是一条横贯正文下沿的白色胶囊。
+ *
+ * 搬的是**位置**，不是零件：输入框、`aria-label`、占位符、两个下拉、发送按钮全是
+ * 原来那几个，只有它挂在哪里变了。实现上走的是 `agent/composerSlot.tsx` 那个
+ * 插槽——创作页在 `<main>` 底下留一个挂点，`CollabThread` 认得挂点就 `createPortal`
+ * 过去，认不得就照旧画在原地。
+ *
+ * **所以这一族问的全是「它挂在哪棵子树下」，不是「屏幕上有没有」。** 后者一条都不
+ * 顶用：把输入框留在侧边栏原地不动，「屏幕上有一个输入框」照样绿，而作者要的那件事
+ * 一点没发生。portal 的 DOM 位置和 React 位置是分开的，`toContainElement` 问的是
+ * **DOM** 那一份，也就是作者眼睛看见的那一份。
+ *
+ * 三个页面分两支，因为挂点只有创作页有：
+ *
+ * - **创作页**：`<main>` 里，侧边栏那一段里没有；
+ * - **故事计划页 / 世界观页**：侧边栏那一段里，照旧。
+ *
+ * 后一支不能写成「没有 `role="main"`」——`PlanWorkbench` 自己就有一个
+ * （`VariantA.tsx:1570`，故事线/大纲那一栏）。所以正着问「在侧边栏里」，再对**每一个**
+ * `main` 反着问一遍「不在里面」。
+ *
+ * 像素的事一条都不在这里：jsdom 没有排版，`getBoundingClientRect` 一律是 0，量出来
+ * 的「正文最后一行离浮动栏多远」是个假数。那两个数在真浏览器里量，写在提交信息里。
+ */
+describe("协作输入框 · 浮在正文底栏上", () => {
+  const sidebar = () =>
+    screen.getByRole("complementary", { name: "统一侧边栏" });
+  const composer = () => screen.getByLabelText("对这一章说点什么");
+
+  /** 这一屏出到线上的那几次带请求体的对话。探测那次空体的不算。 */
+  const chatCalls = (calls: ChangeCall[]) =>
+    calls.filter((call) => call.url.includes("/agent/chat") && call.body !== null);
+
+  it("创作页：输入框在正文那一列里，不在侧边栏那一段里", async () => {
+    stubChangeList([]);
+    openWrite();
+    await waitFor(() => expect(composer()).toBeInTheDocument());
+
+    // 创作页上 `<main>` 只有一个（正文那一列）；故事计划页那个不在这一屏上。
+    expect(screen.getByRole("main")).toContainElement(composer());
+    expect(within(sidebar()).queryByLabelText("对这一章说点什么")).toBeNull();
+  });
+
+  it("故事计划页与世界观页：照旧在侧边栏那一段里，来回切一趟也一样", async () => {
+    stubChangeList([]);
+    openWrite();
+    await waitFor(() => expect(composer()).toBeInTheDocument());
+
+    for (const page of ["故事计划", "世界观"] as const) {
+      goToSurface(page);
+      // 换页是把整栏卸掉重挂，「协作」那一段自己要重读一遍历史才画得出输入框。
+      await waitFor(() => expect(composer()).toBeInTheDocument());
+
+      expect(sidebar()).toContainElement(composer());
+      // 「不在正文那一列里」对**每一个** main 问一遍：故事计划页自己有一个。
+      for (const main of screen.queryAllByRole("main")) {
+        expect(main).not.toContainElement(composer());
+      }
+
+      // 切回来还得回到正文那一列——挂点是每次重挂重新给出来的，回来这一趟
+      // 拿的必须是新那一个，拿着卸掉的旧节点 portal 就画在了树外面。
+      goToSurface("创作");
+      await waitFor(() => expect(composer()).toBeInTheDocument());
+      expect(screen.getByRole("main")).toContainElement(composer());
+    }
+  });
+
+  it("穿过 portal 之后，这句话照样发得出去", async () => {
+    const calls = stubChangeList([]);
+    openWrite();
+    await waitFor(() => expect(composer()).toBeInTheDocument());
+    // 前提：真的在正文那一列里。挂点要是没接上，下面那一句是在侧边栏原地那一支上
+    // 发的，这一条就变成了在测老样子。
+    expect(screen.getByRole("main")).toContainElement(composer());
+
+    fireEvent.change(composer(), { target: { value: "这一章还缺什么？" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "发送" }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(saidInChat(calls)).toContain("这一章还缺什么？");
+    // 发完清空：`onSend` 之前那一步 `setText("")` 是在 portal 那一侧的 state 上，
+    // 接错了树它一样会红。
+    expect(composer()).toHaveValue("");
+    expect(chatCalls(calls)).toHaveLength(1);
+  });
+
+  /**
+   * 停用那一支**没有输入框**，所以它没有跟着搬——它连同「去设置里配」那颗按钮留在
+   * 侧边栏里。这一条是这次改动里最容易顺手做没的一件：改的人眼里只有输入框，而停用
+   * 态恰恰是作者唯一一条「我现在就要换一个能用的模型」的路（同一句话在
+   * `agent/modelHotRefresh.test.tsx` 第四波 B 那一族里也钉着一遍）。
+   */
+  it("对话停用的时候，那张告示还在侧边栏里，正文那一列里什么都不多", async () => {
+    stubChangeList([], undefined, { notConfigured: true });
+    openWrite();
+    await waitFor(() =>
+      expect(screen.getByText("对话暂时停用")).toBeInTheDocument(),
+    );
+
+    expect(sidebar()).toContainElement(screen.getByText("对话暂时停用"));
+    expect(
+      within(sidebar()).getByRole("button", { name: "去设置里配" }),
+    ).toBeInTheDocument();
+    // 停用态本来就没有输入框，正文那一列里也不该凭空长一个出来。
+    expect(screen.queryByLabelText("对这一章说点什么")).toBeNull();
+    expect(
+      within(screen.getByRole("main")).queryByRole("textbox", {
+        name: "对这一章说点什么",
+      }),
+    ).toBeNull();
   });
 });
 

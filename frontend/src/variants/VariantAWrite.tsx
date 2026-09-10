@@ -57,6 +57,7 @@ import {
   TinyButton,
 } from "../ui";
 import { CollabThread, type PendingAsk } from "../agent/CollabThread";
+import { ComposerSlotProvider } from "../agent/composerSlot";
 import { CollabHistory } from "../agent/CollabHistory";
 import type {
   LookupCardLabel,
@@ -3230,6 +3231,15 @@ export function WriteSurface() {
   const revealCountRef = useRef(0);
   const writeColumnRef = useRef<HTMLElement>(null);
   /**
+   * 正文底下那个空挂点的 DOM 节点，交给右侧栏「协作」那一段里的输入框 portal 过来。
+   *
+   * **是 `useState` 不是 `useRef`**：portal 要在渲染时就读到这个节点。`useRef` 是这
+   * 一遍渲染画完之后才填上的，不触发第二遍，第一遍读到 `null` 的输入框就一直留在
+   * 侧边栏里（或者好一点：先在侧边栏闪一下）。callback ref 填进 state，React 补一遍
+   * 渲染，第二遍就带着节点了。
+   */
+  const [composerSlot, setComposerSlot] = useState<HTMLElement | null>(null);
+  /**
    * 「把协作卡打开」的一次性请求，交给正文那一层。形状照 `resetSelectionToken`：
    * 数字变一次就开一次，卡开着没开着仍然是正文那一层自己的事。
    */
@@ -3804,8 +3814,52 @@ export function WriteSurface() {
             }
           />
         )}
+        {/*
+         * 协作输入框浮在正文底栏上的那个位置。**这里只是一个空盒子**——框本身还长在
+         * 右侧栏「协作」那一段的身体里（runtime、这一轮的上下文、发送前 flush 待写入
+         * 全在那儿），它拿到这个节点之后 `createPortal` 过来。为什么不搬组件、为什么
+         * 递的是 DOM 节点不是别的，写在 `agent/composerSlot.tsx` 头上。
+         *
+         * 横轴跟正文同一条：`mx-auto max-w-[760px] px-14`，和 `PlainTextManuscript`
+         * 、`PreviewManuscript` 里正文那一栏一模一样，所以框的左右边正对着字的左右边。
+         * 预览态换的是正文那一列的内容，这个盒子挂在 `<main>` 上，两态共用同一个。
+         *
+         * 外层 `pointer-events-none` 是为了别把正文最后几行挡成点不着——真正吃点击的
+         * 只有框自己那张白药丸（它自带 `pointer-events-auto`），盒子剩下的部分是透的。
+         *
+         * **正文两处 `pb-52` 一个字没动，是量过之后决定的。** 2026-09-10 在
+         * 127.0.0.1:5174 上，窗口内高 1002、正文滚到底，量「正文最后一行的下沿」到
+         * 「白药丸的上沿」：
+         *
+         * - 正常态（`PlainTextManuscript`，`pb-52` 在它的 `mx-auto` 那一层）：**121px**
+         * - 预览态（`PreviewManuscript`，同样 `pb-52`）：**121px**
+         *
+         * 两态同数，因为两边正文栏用的是同一套 `mx-auto max-w-[760px] px-14 pb-52 pt-7`。
+         * 121 > 0 就是没盖住，所以不加 padding——`pb-52` 本来就是为「底下有东西」留的
+         * 那 208px，浮栏（药丸 90.5 + 底距 24）正好落在这段留白里。真要有一天盖住了
+         * （比如药丸涨到五行），回来的判据是把这个数重量一遍，而不是凭手感加。
+         *
+         * **「协作」那一段收起来，输入框跟着就没了。** 这不是漏了一条判断：统一侧边栏
+         * 收起 = 把那一段整个卸掉（`UnifiedSidebar.tsx` 里 `open &&` 那一句），
+         * `CollabThread` 一卸，portal 的源头就没了，这个盒子跟着空掉。不为它开例外
+         * ——真要「收起来还留着输入框」，那是把 runtime 从这一段里搬出去，是另一件事。
+         */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30">
+          <div
+            ref={setComposerSlot}
+            className="pointer-events-none mx-auto max-w-[760px] px-14 pb-6"
+          />
+        </div>
       </main>
-      <WriteSidebar dimmed={beatModeActive} />
+      {/*
+       * 挂点只递给侧边栏这一支——今天全树只有 `WriteSidebar` 里那一处
+       * `<CollabThread>`（:1463），它底下的输入框就是要搬的那个。故事计划页和世界观页
+       * 不经过这里，于是它们上头的输入框照旧画在原地：不是加了「哪一页」的判断，是
+       * 那两页根本没人给挂点。
+       */}
+      <ComposerSlotProvider slot={composerSlot}>
+        <WriteSidebar dimmed={beatModeActive} />
+      </ComposerSlotProvider>
       {beatModeActive && !initialBeatSelection && selectedBeat !== null && (
         <button
           type="button"

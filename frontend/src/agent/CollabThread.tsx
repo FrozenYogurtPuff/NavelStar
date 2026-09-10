@@ -1,8 +1,18 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { AssistantRuntimeProvider, type ThreadMessage } from "@assistant-ui/react";
 import { useAgUiRuntime } from "@assistant-ui/react-ag-ui";
 import { AgentPicker } from "../settings/AgentPicker";
+import { useComposerSlot } from "./composerSlot";
 import { SettingsModal } from "../settings/SettingsModal";
 import { useModelSettings } from "../settings/store";
 import { DISCLOSURE_MARK } from "../ui";
@@ -475,6 +485,9 @@ function PinnedThread({
     probe?.kind === "not_configured" || probe?.kind === "unavailable" ? probe.message : null;
   const disabledMessage = disabling?.message ?? probeMessage;
 
+  /** 正文那一列给输入框留的位置。`null` 就是这一页没有，照旧画在原地。 */
+  const composerSlot = useComposerSlot();
+
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <div className="flex min-h-0 flex-col gap-3">
@@ -521,7 +534,32 @@ function PinnedThread({
           ——作者点进来就是为了换一个能用的模型。
         */}
         {disabledMessage === null ? (
-          <Composer onSend={send} running={running} />
+          /*
+            **能说话那一支搬去了正文底栏，停用那一支没有跟着走。**
+
+            作者 2026-09-10：「把这个改成在正文底栏浮动吧，就像 codex 那样」。挂点
+            由正文那一列递过来（`agent/composerSlot.tsx`）：递到了就 `createPortal`
+            画过去，没递到（故事计划页、世界观页，以及单独挂这一格的那些测试）就
+            照旧画在这里。**判断落在「有没有挂点」上，不落在「现在是哪一页」上**
+            ——这一格自己不知道也不该知道它挂在哪一页上。
+
+            `createPortal` 换的只是 DOM 位置：React 那棵树上它仍旧是这里的孩子，
+            所以 `send`、`running`、上面那个 `AssistantRuntimeProvider`、
+            `AgentPicker` 读的设置，一样都不用动。
+
+            停用那一支留在原地是有意的，不是漏了：它根本没有输入框，搬过去等于把
+            「对话暂时停用」那张告示和「去设置里配」那颗按钮从侧边栏搬到正文下沿，
+            而那两样是这一格身体的一部分（同一族守卫见
+            `agent/modelHotRefresh.test.tsx` 第四波 B）。
+          */
+          composerSlot === null ? (
+            <Composer onSend={send} running={running} />
+          ) : (
+            createPortal(
+              <Composer onSend={send} running={running} floating />,
+              composerSlot,
+            )
+          )
         ) : (
           <>
             <Notice title="对话暂时停用">{disabledMessage}</Notice>
@@ -1099,23 +1137,96 @@ export function RoundCard({
   );
 }
 
-function Composer({ onSend, running }: { onSend: (text: string) => void; running: boolean }) {
+/**
+ * 浮动那一支里输入框长到几行就不再长了，之后自己滚。
+ *
+ * `leading-5` 是 20px 一行，五行 100px。五行是个手感数：再多，这条浮栏就盖住正文
+ * 小半屏了，而作者要看的正是它底下那几行稿子。
+ */
+const COMPOSER_LINE_HEIGHT = 20;
+const COMPOSER_MAX_LINES = 5;
+
+function Composer({
+  onSend,
+  running,
+  floating = false,
+}: {
+  onSend: (text: string) => void;
+  running: boolean;
+  /** 浮在正文底栏上那一支。缺省是侧边栏里原来那个白盒子。 */
+  floating?: boolean;
+}) {
   const [text, setText] = useState("");
+  /**
+   * 这一下送不送得出去。**只此一条**：发送按钮的 `disabled` 和 Enter 读的是同一个
+   * 它。两处各写一份迟早会分家——按钮灰着、Enter 还能发，或者反过来。
+   */
+  const sendable = !running && text.trim() !== "";
   const submit = () => {
+    if (!sendable) return;
     const trimmed = text.trim();
-    if (trimmed === "" || running) return;
     setText("");
     onSend(trimmed);
   };
+  /**
+   * 一行起步、长到五行封顶。只在浮动那一支里量：侧边栏那一支是固定 `rows={3}` 的
+   * 老样子，作者没提过要动它。
+   *
+   * `height = "auto"` 那一下不是多余的——不先归零，`scrollHeight` 读回来的是「当前
+   * 这个高度装不装得下」，删字的时候框就只涨不缩。
+   *
+   * jsdom 没有排版，`scrollHeight` 恒为 0，所以下面夹一个一行的下限；不然测试里这
+   * 个框会被算成 0 高。
+   */
+  const boxRef = useRef<HTMLTextAreaElement | null>(null);
+  useLayoutEffect(() => {
+    const node = boxRef.current;
+    if (node === null || !floating) return;
+    node.style.height = "auto";
+    node.style.height = `${Math.min(
+      Math.max(node.scrollHeight, COMPOSER_LINE_HEIGHT),
+      COMPOSER_LINE_HEIGHT * COMPOSER_MAX_LINES,
+    )}px`;
+  }, [text, floating]);
   return (
-    <div className="rounded-xl border border-[#d8cfc4] bg-white p-2">
+    <div
+      className={
+        floating
+          ? // 浮在正文下沿的那颗白胶囊（作者：「就像 codex 那样」）。大圆角 + 一圈
+            // 浅描边 + 一层影子，好让它从底下滚过去的正文上浮起来。
+            //
+            // `pointer-events-auto` 在这里而不在挂点上：挂点那一层是整条透明的横
+            // 带（见 `VariantAWrite` 里那段注释），它要让点击穿过去落到正文上，
+            // 只有这颗胶囊自己要接点击。
+            "pointer-events-auto rounded-[26px] border border-[#e4ddd3] bg-white px-4 py-3 shadow-[0_10px_28px_rgba(73,58,43,0.14)]"
+          : "rounded-xl border border-[#d8cfc4] bg-white p-2"
+      }
+    >
       <textarea
+        ref={boxRef}
         aria-label="对这一章说点什么"
         value={text}
         onChange={(event) => setText(event.target.value)}
-        rows={3}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || event.shiftKey) return;
+          /*
+            **输入法正在拼字的那一下不算。** 作者敲「沈砚」按回车是在选候选词，那一
+            下当成发送，他每挑一个词就发半截话出去。这一条在中文书稿里躲不掉。
+          */
+          if (event.nativeEvent.isComposing) return;
+          /*
+            送不出去的时候（空框、正在回答）也 `preventDefault`：Enter 从此**一律
+            不换行**，换行只有 Shift+Enter 一条路。少一个「有时候回车会插一行、有时
+            候会发出去」的分岔。
+          */
+          event.preventDefault();
+          submit();
+        }}
+        rows={floating ? 1 : 3}
         placeholder="对这一章说点什么…"
-        className="w-full resize-none bg-transparent text-[13px] leading-5 text-[#3f4844] outline-none"
+        className={`w-full resize-none bg-transparent text-[13px] leading-5 text-[#3f4844] outline-none${
+          floating ? " overflow-y-auto" : ""
+        }`}
       />
       {/*
         底栏：**左边两个下拉，右边发送。** 作者实测第四波说「模型和思维强度可以整合到
@@ -1129,13 +1240,20 @@ function Composer({ onSend, running }: { onSend: (text: string) => void; running
 
         `justify-between` 让两边各占一头；`flex-wrap` + 发送按钮的 `ml-auto` 是为了
         侧栏窄的时候：那时下拉换到上一行，发送按钮仍旧靠右，不会跑到左边去。
+
+        2026-09-10 搬到正文底栏之后**这一整条一个零件都没换**：同一个 `AgentPicker`、
+        同一颗发送按钮，只有上面那颗胶囊宽了、盒子的圆角大了。作者要的是位置。
       */}
-      <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+      <div
+        className={`flex flex-wrap items-center justify-between gap-2 ${
+          floating ? "mt-2" : "mt-1"
+        }`}
+      >
         <AgentPicker variant="inline" />
         <button
           type="button"
           onClick={submit}
-          disabled={running || text.trim() === ""}
+          disabled={!sendable}
           className="ml-auto shrink-0 rounded-lg bg-[#172c2a] px-3 py-1.5 text-[13px] text-[#f6e7b0] disabled:opacity-40"
         >
           {running ? "正在回答…" : "发送"}

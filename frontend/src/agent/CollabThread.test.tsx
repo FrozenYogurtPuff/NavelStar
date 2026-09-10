@@ -1428,3 +1428,132 @@ describe("提议之后，下面那张卡", () => {
     expect(screen.queryByText(/清单卡/)).not.toBeInTheDocument();
   });
 });
+
+/**
+ * Enter 送出，Shift+Enter 换行。
+ *
+ * **这一条是调度的决定，不是作者点的名。** 作者 2026-09-10 只说了一句「把这个改成
+ * 在正文底栏浮动吧，就像 codex 那样」——他要的是位置。codex 那个框按 Enter 就送，
+ * 搬形状的时候顺手把键位也一起搬了；写在这里是为了下次有人问「作者什么时候要过
+ * 这个」的时候，答案不用靠猜。
+ *
+ * 三面一起钉，因为它们是同一个判断的三面：
+ *
+ * - Enter 送出并清空；
+ * - Shift+Enter 只换行，一个字都不发；
+ * - 送不出去的时候（空框、正在回答）Enter 什么也不做——**和发送按钮 `disabled` 读
+ *   的是同一个判断**。两处各写一份迟早会分家：按钮灰着、Enter 还能发。
+ *
+ * 外加一件在中文书稿里躲不掉的：**输入法正在拼字的那一下不算**。作者敲「沈砚」按
+ * 回车是在选候选词，那一下要是当成发送，他每挑一个词就发半截话出去。
+ */
+describe("Enter 送出", () => {
+  const chatCalls = (calls: Call[]) =>
+    calls.filter(
+      (call) => call.url.includes("/agent/chat") && call.init?.body != null,
+    );
+
+  /**
+   * 一轮**没跑完**的对话：`RUN_STARTED` 出去了，流不关，`isRunning` 就一直是真。
+   *
+   * 用 `sse()` 那种一次性字符串不行——流当场就到底了，runtime 会把这一轮收尾，
+   * `running` 立刻回到假，而这一条要问的正是「running 期间」。
+   */
+  function hangingStream(threadId: string): Response {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          new TextEncoder().encode(
+            `data: ${JSON.stringify({ type: "RUN_STARTED", threadId, runId: "r1" })}\n\n`,
+          ),
+        );
+      },
+    });
+    return new Response(body, {
+      status: 200,
+      headers: { "Content-Type": "text/event-stream" },
+    });
+  }
+
+  async function box() {
+    renderThread();
+    await waitFor(() =>
+      expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument(),
+    );
+    return screen.getByLabelText("对这一章说点什么");
+  }
+
+  it("Enter 送出并清空，Shift+Enter 只换行", async () => {
+    const { fireEvent } = await import("@testing-library/react");
+    const calls = stubBackend();
+    const input = await box();
+
+    fireEvent.change(input, { target: { value: "沈砚是谁？" } });
+    fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+    // 按住 Shift 那一下什么都没发生：话还在框里，线上一句没出去。
+    expect(chatCalls(calls)).toHaveLength(0);
+    expect(input).toHaveValue("沈砚是谁？");
+
+    await act(async () => {
+      fireEvent.keyDown(input, { key: "Enter" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(chatCalls(calls)).toHaveLength(1);
+    expect(input).toHaveValue("");
+    expect(screen.getByText("沈砚是谁？")).toBeInTheDocument();
+  });
+
+  it("输入法在拼字的那一下 Enter 不算", async () => {
+    const { fireEvent } = await import("@testing-library/react");
+    const calls = stubBackend();
+    const input = await box();
+
+    fireEvent.change(input, { target: { value: "沈砚" } });
+    await act(async () => {
+      fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(chatCalls(calls)).toHaveLength(0);
+    expect(input).toHaveValue("沈砚");
+  });
+
+  it("空框按 Enter 不发", async () => {
+    const { fireEvent } = await import("@testing-library/react");
+    const calls = stubBackend();
+    const input = await box();
+
+    // 全是空白也算空：`submit` trim 完再判，Enter 走的是同一条。
+    fireEvent.change(input, { target: { value: "   " } });
+    await act(async () => {
+      fireEvent.keyDown(input, { key: "Enter" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(chatCalls(calls)).toHaveLength(0);
+  });
+
+  it("正在回答的时候按 Enter 不发第二句", async () => {
+    const { fireEvent } = await import("@testing-library/react");
+    const calls = stubBackend({ chat: hangingStream });
+    const input = await box();
+
+    fireEvent.change(input, { target: { value: "第一句" } });
+    await act(async () => {
+      fireEvent.keyDown(input, { key: "Enter" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    // 前提：这一轮真的还挂着。按钮换了字就是 `running` 为真的那个读数。
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "正在回答…" })).toBeInTheDocument(),
+    );
+
+    fireEvent.change(input, { target: { value: "第二句" } });
+    await act(async () => {
+      fireEvent.keyDown(input, { key: "Enter" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(chatCalls(calls)).toHaveLength(1);
+  });
+});
