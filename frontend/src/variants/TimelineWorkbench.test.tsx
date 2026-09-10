@@ -604,28 +604,46 @@ describe("timeline page: its own viewing time, and the way back to 此刻", () =
     expect(selectedTitle()).toHaveValue("入司夜");
   });
 
-  it("says so at the top of the sidebar once dialed away, and goes back in one click", () => {
+  /**
+   * ~~says so at the top of the sidebar once dialed away, and goes back in one
+   * click~~ ——右侧栏那条告警 2026-09-10 被作者整块裁了，原话：「选2，整块删掉，
+   * 连抬头一起。首先，时间轴点击其它时间节点不会影响其它页面对吧？那记录处于
+   * 什么时刻并告警就没用。并且，时间轴左栏已经有此刻按钮回到当前时刻。」
+   *
+   * **这一条就是他后半句那句话的守卫**，所以不能只把旧断言删掉了事：整个裁决压在
+   * 「左栏那颗〔⟳ 此刻〕真的能回到当前时刻」上，那颗按钮要是哪天只剩滚动、不再
+   * `setTimeNodeId`，作者就再没有回此刻的路了，而屏幕上不会有任何东西提醒他。
+   * 于是改成正向走一遍：拨走 → 侧栏确实不再说话 → 按左栏那颗 → 真的回来了。
+   */
+  it("no longer says so in the sidebar; the way back is 左栏那颗〔⟳ 此刻〕", () => {
     openTimeline();
     fireEvent.click(listRow(/结案前夜/));
     expect(selectedTitle()).toHaveValue("结案前夜");
 
-    expect(sidebar()).toHaveTextContent("当前正在查看「结案前夜」时刻版本");
-    // 拨的是查看时间，此刻没有跟着走。
-    expect(within(sidebar()).getByText("入司夜")).toBeInTheDocument();
-
-    fireEvent.click(
-      within(sidebar()).getByLabelText("回到当前时刻"),
-    );
-    expect(selectedTitle()).toHaveValue("入司夜");
+    // 抬头整块没了：既没有那句话，也没有那颗按钮。
+    expect(sidebar()).not.toHaveTextContent("正在查看");
     expect(screen.queryByLabelText("回到当前时刻")).toBeNull();
+
+    // 剩下的那条路——而且它不只是滚动，是真的把查看时间拨回此刻。
+    goToNow();
+    expect(selectedTitle()).toHaveValue("入司夜");
   });
 
+  /**
+   * ~~并且「回到当前时刻」不出现~~ ——那颗按钮全页都没有了，那半句今天恒真。
+   * 剩下的半件事仍然要钉：**选中一个文件夹不改查看时间**。所以断言换成对着
+   * 「此刻」那一颗按钮的 `title` 问——它印的是当前此刻的名字，选文件夹之前
+   * 之后都该是「入司夜」。
+   */
   it("does not call a selected folder a viewing time", () => {
     openTimeline();
     // 文件夹是一段时间不是一个时刻，选中它没有「拨到别处」这回事。
     fireEvent.click(listRow(/青绫案发/));
     expect(screen.getByLabelText("文件夹名称")).toHaveValue("青绫案发");
-    expect(screen.queryByLabelText("回到当前时刻")).toBeNull();
+    expect(screen.getByRole("button", { name: "滚动到此刻" })).toHaveAttribute(
+      "title",
+      "此刻：入司夜",
+    );
   });
 
   it("opens the folders 此刻 is folded inside", () => {

@@ -816,12 +816,17 @@ describe("顶栏二级项 · 版图切换", () => {
 // --- 侧栏「此刻」只跟当前页 --------------------------------------------------
 
 /**
- * 世界观页与故事计划页上「此刻」的那一块。
+ * ~~世界观页与故事计划页上~~ **世界观页上**「此刻」的那一块。
  *
  * 标注 5 先把这两页的此刻从顶栏那条横栏收进了统一侧边栏的抬头
  * （`SidebarHeader kicker="此刻"` 里的 `NowSidebarBlock`）；作者 2026-09-07 又把
  * 横栏整条撤掉，于是只剩这一副摆法。下面这一组问的还是同一件事——「当前这一页有
  * 没有拨到别处、只说它一页的事、拨走了怎么回来」——只是照它现在摆的地方去问。
+ *
+ * ~~故事计划页也有一块。~~ 2026-09-10 作者裁掉了：「选2，整块删掉，连抬头一起」
+ * （理由见 `VariantA.tsx` 的 `useNowDrifts` 头上）。**所以这个取值器今天只服务
+ * 世界观页**——它靠 `getByText("此刻")` 找那块抬头，在故事计划页上会当场抛，
+ * 那正是它该有的样子：那一页不再有此刻抬头，不该有测试还能从它身上读出东西来。
  *
  * 回去的那颗按钮念的是「回到当前时刻」。
  */
@@ -864,6 +869,15 @@ function dialBothPagesAway() {
 }
 
 describe("此刻 in the sidebar: only the page in front of the author", () => {
+  /**
+   * ~~换一页，换一条：另一页的漂移原样留着，只是不在这条抬头上喊。~~ 后半句
+   * 2026-09-10 被作者裁了（「选2，整块删掉，连抬头一起」）：故事计划页上没有
+   * 抬头可喊了。前半句原样成立，所以这一条留着——它现在问的是「世界观页照旧
+   * 说自己那一条，切到时间轴页则一个字都不说」。
+   *
+   * `dialBothPagesAway()` 留着：它证明的「两页各有各的查看时间」一点没变，
+   * 只是时间轴那一页不再把自己那个念出来。
+   */
   it("names one page's drift at a time, whichever page that is", () => {
     dialBothPagesAway();
 
@@ -877,12 +891,10 @@ describe("此刻 in the sidebar: only the page in front of the author", () => {
     goTo("故事计划");
     fireEvent.click(screen.getByRole("button", { name: "时间轴" }));
 
-    // 换一页，换一条——另一页的漂移原样留着，只是不在这条抬头上喊。
-    expect(nowBlock()).toHaveTextContent("当前正在查看「结案前夜」时刻版本");
-    expect(nowBlock()).not.toHaveTextContent("名册被点");
-    expect(
-      within(nowBlock()).getAllByLabelText("回到当前时刻"),
-    ).toHaveLength(1);
+    // 时间轴页确实拨在「结案前夜」上（`dialBothPagesAway` 拨的），但这一页
+    // 已经没有任何「此刻」抬头来说这件事——整块连抬头一起删了。
+    expect(screen.queryByText(/正在查看/)).toBeNull();
+    expect(screen.queryByLabelText(/回到(此刻|当前时刻)/)).toBeNull();
   });
 
   it("says nothing on the write page — it has no viewing time of its own", () => {
@@ -899,20 +911,34 @@ describe("此刻 in the sidebar: only the page in front of the author", () => {
     ).toBeInTheDocument();
   });
 
-  it("says nothing on the plan page's other panes either", () => {
+  /**
+   * ~~says nothing on the plan page's *other* panes either~~ ——「其它几格」这个
+   * 限定 2026-09-10 作废了：整块抬头连同「此刻」两个字一起从故事计划页上删掉，
+   * 于是**四格都不说**，时间轴那一格也一样。所以这一条摊开成四格全扫。
+   *
+   * 原来这里还有一句 `within(nowBlock()).getByText("青绫抵司")`（「此刻本身
+   * 照旧印着」）。那一句今天会当场抛——`nowBlock()` 靠 `getByText("此刻")` 找，
+   * 这一页上已经没有那两个字。**它钉的那件事跟着抬头一起没了，不是漏测**：
+   * 此刻印在哪儿现在只剩世界观页一处，由上面那条管。
+   */
+  it("says nothing on any of the plan page's panes", () => {
     dialBothPagesAway();
     goTo("故事计划");
-    fireEvent.click(screen.getByRole("button", { name: "故事线" }));
 
-    // 树和时序图都不按查看时间读，替它们报一句「正在查看别处」是在说
-    // 一件屏幕上不成立的事。
-    expect(screen.queryByText(/正在查看/)).toBeNull();
-    expect(screen.queryByLabelText(/回到(此刻|当前时刻)/)).toBeNull();
-    expect(within(nowBlock()).getByText("青绫抵司")).toBeInTheDocument();
+    for (const pane of ["故事线", "大纲", "时间轴", "时序图"]) {
+      fireEvent.click(screen.getByRole("button", { name: pane }));
 
-    fireEvent.click(screen.getByRole("button", { name: "时序图" }));
-    expect(screen.queryByText(/正在查看/)).toBeNull();
-    expect(screen.queryByLabelText(/回到(此刻|当前时刻)/)).toBeNull();
+      // 四格都不说：树 / 大纲 / 时序图本来就不按查看时间读，时间轴那一格
+      // 读它但作者裁掉了这条告警（回此刻的路在它自己左栏那颗〔⟳ 此刻〕上）。
+      expect(screen.queryByText(/正在查看/)).toBeNull();
+      expect(screen.queryByLabelText(/回到(此刻|当前时刻)/)).toBeNull();
+      // 抬头整块没了，连「此刻」这个 kicker 都不该在这一页上出现。
+      expect(
+        within(
+          screen.getByRole("complementary", { name: "统一侧边栏" }),
+        ).queryByText("此刻"),
+      ).toBeNull();
+    }
   });
 });
 

@@ -76,15 +76,40 @@ type NowDrift = { title: string; back: () => void };
  * 当前这一页此刻正看着的别处。
  *
  * 只有侧边栏抬头一种形态在问它了——顶栏那条「此刻」横栏已经整条撤掉（作者
- * 2026-09-07：「取消 创作 和 故事计划 页顶栏的 此刻 状态条」）。判断留在这个
+ * 2026-09-07：「取消 创作 和 故事计划 页顶栏的 此刻 状态条」）。~~判断留在这个
  * hook 里，是因为它同时管两页（世界观、故事计划-时间轴），而那两页各有各的
- * 抬头：写两份，早晚一份说漂了另一份说没漂。
+ * 抬头：写两份，早晚一份说漂了另一份说没漂。~~
+ *
+ * **今天只剩世界观一页。** 2026-09-10 作者把故事计划页右侧栏顶上那整块抬头裁了，
+ * 原话：
+ *
+ * > 此刻这个板块，好像在故事计划这四个标签页里都是没用的。可以直接删掉。
+ *
+ * 摆给他「连抬头一起删」和「只删内容留抬头」两条之后，裁决是：
+ *
+ * > 选2，整块删掉，连抬头一起。首先，时间轴点击其它时间节点不会影响其它页面对吧？
+ * > 那记录处于什么时刻并告警就没用。并且，时间轴左栏已经有此刻按钮回到当前时刻。
+ *
+ * ~~计划页-时间轴那一支~~ 跟着删掉了。删的时候把他给的两条理由都核过，都成立：
+ *
+ * 1. **「点其它时间节点不会影响其它页面」——真。** `session.timeNodeId` 全仓只有
+ *    四处读点：`TimelineWorkbench.tsx` 的 `:443`、`:889-890`（时间轴页自己在读），
+ *    和这个 hook 顶上读它的那两行（`selectedMoment`）——也就是这条告警自己，已随
+ *    这一刀一起删掉。没有第五处。所以「拨到别处」这件事影响不到任何别的页面，
+ *    替它喊一声就没有对应的代价可言。（`ChronologyWorkbench` 的 `openTimeNode`
+ *    会**写**它，但那是「带我去时间轴看这一刻」，不是别处在读它。）
+ * 2. **「时间轴左栏已经有此刻按钮」——真，而且它不只是滚动。**
+ *    `TimelineWorkbench.tsx` 里 `aria-label="滚动到此刻"` / 字面「⟳ 此刻」那颗，
+ *    `onClick` 是 `goToNow`，里边真的调了 `session.setTimeNodeId(nowId)`——按下去
+ *    查看时间是真的拨回此刻的。回去的路没丢，只是换了个地方。
+ *
+ * 那一支必须删而不是留着：`useNowDrifts` 只被 `NowSidebarBlock` 调用，而
+ * `NowSidebarBlock` 今天只剩世界观页一个渲染点（`surface === "world"` 才挂），
+ * 与那一支要求的 `surface === "plan"` 互斥——**留着它就是留一段永远为假、却看着
+ * 还在管事的判断**。
  */
 function useNowDrifts(): NowDrift[] {
   const session = useSession();
-  const selectedMoment = session.timeNodeId
-    ? timeNodeById(session.planWork, session.timeNodeId)
-    : undefined;
 
   // 只报**当前这一页**看着的别处：作者手边能做的动作只有这一页的，替别处喊
   // 一声既没有可按的按钮，那颗按钮拨的又是看不见的那一页。所以至多一条。
@@ -92,29 +117,18 @@ function useNowDrifts(): NowDrift[] {
   // 页名不再进句子里（作者 2026-09-07 把那句话改成了「当前正在查看「…」时刻
   // 版本」），`NowDrift` 也就不再带 `page`——只有当前这一页会说话，说出「哪一
   // 页」是一句废话。
+  //
+  // `surface === "world"` 这一问今天在唯一那个调用点上恒真（`NowSidebarBlock`
+  // 只挂在世界观页）。留着不是为了挡什么，是这个 hook 的契约就是「当前这一页」：
+  // 哪天这一块又被挂到别的页上去，先出错的正是这一问，而不是屏幕上冒出一句
+  // 关于另一页的话。
   const drift: NowDrift | null =
-    session.surface === "world"
-      ? session.worldTimeId === session.nowTimeId
-        ? null
-        : {
-            title: timeTitle(session.planWork, session.worldTimeId),
-            back: () => session.setWorldTimeId(session.nowTimeId),
-          }
-      : // 计划页只有时间轴那一格按 `timeNodeId` 读；树和时序图不看它，替它们
-        // 报一个「正在查看别处」是在说一件屏幕上不成立的事。
-        //
-        // A folder is a stretch of time rather than a moment, so having one
-        // selected is not the timeline page reading at another time — there is
-        // nothing to warn about, and 「未知时点」 is what naming it would produce.
-        session.surface === "plan" &&
-          session.planPane === "timeline" &&
-          selectedMoment?.kind === "point" &&
-          selectedMoment.id !== session.nowTimeId
-        ? {
-            title: selectedMoment.title,
-            back: () => session.setTimeNodeId(session.nowTimeId),
-          }
-        : null;
+    session.surface === "world" && session.worldTimeId !== session.nowTimeId
+      ? {
+          title: timeTitle(session.planWork, session.worldTimeId),
+          back: () => session.setWorldTimeId(session.nowTimeId),
+        }
+      : null;
   return drift === null ? [] : [drift];
 }
 
@@ -1561,15 +1575,16 @@ function PlanWorkbench() {
       <NodeChain currentWork={currentWork} nodes={currentNodes} selectedId={session.nodeId} onSelect={selectNode} onDrill={drill} onDelete={confirmDelete} onInsert={insert} draggingId={draggingId} dragSlot={dragSlot} onDragSlot={setDragSlot} onDrop={handleDrop} onDragStart={(node) => { setDraggingId(node.id); setDragSlot(null); }} onDragEnd={() => { setDraggingId(null); setDragSlot(null); setDragPreview(null); }} /></section></main>
       <div className="min-h-0 overflow-y-auto bg-[#f3eee8] px-5 py-5">{selectedNode ? <PlanDetails currentWork={currentWork} node={selectedNode} onDelete={confirmDelete} /> : <div className="rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 p-6 text-[13px] text-[#a0958a]">先在线上添加一个节点。</div>}</div>
       </div></>}</div>
+      {/* ~~这台侧边栏原来有一块 `header`：`SidebarHeader kicker="此刻"` 里摆着
+          `ChangePreviewBanner` 和 `NowSidebarBlock`。~~ 2026-09-10 作者整块裁掉
+          （「选2，整块删掉，连抬头一起」），理由抄在 `useNowDrifts` 头上。
+          `header` 本来就是可选的，不给就一个字都不画。
+
+          **跟着没的还有这一页上的「退出预览」那条横幅**：它就挂在这块抬头里。
+          出口没有丢——`toggleChangePreview` 对同一条同一章再点一次就是熄灭并
+          当场 return，而那条提议卡长在「协作」里、三个页面都挂。所以这一页退出
+          预览的路是「再点一下那条点亮着的提议」。 */}
       <UnifiedSidebar
-        header={
-          /* 计划页四格都给抬头：时间轴那一格原来在顶栏说自己拨走了，作者
-             2026-09-07 要求它也搬进侧栏，于是这里不再分格。 */
-          <SidebarHeader kicker="此刻">
-            <ChangePreviewBanner />
-            <NowSidebarBlock />
-          </SidebarHeader>
-        }
         sections={[
           /*
            * 作者 2026-09-09：「现在三个页面上共享页边协作的内容」，「正在参考」
