@@ -42,6 +42,21 @@ def _narrative(work):
         for b in sorted(c.get('beats',[]),key=lambda b:b.get('position',0)): index[f"{c['id']}:{b['id']}"]=slot; slot+=1
         spans[c['id']]=(start,slot-1)
     return index,spans,order
+
+def _chapter_label(
+    work: Mapping[str, Any], chapter_id: str, order: Mapping[str, int]
+) -> str:
+    chapter = next(
+        (item for item in _items(work, 'chapters') if item.get('id') == chapter_id),
+        None,
+    )
+    if chapter is None:
+        return '已失效的章'
+    ordinal = order.get(chapter_id)
+    number = '' if ordinal is None else f'第{ordinal + 1}章'
+    name = chapter.get('title', '') or '未命名'
+    return ' '.join(part for part in (number, name) if part)
+
 def _nindex(work,p):
     i,_,_=_narrative(work); return i.get(f"{p['chapterId']}:{p['beatId']}" if p.get('beatId') else p['chapterId'],-1)
 def _span_covers(work,ref,p):
@@ -135,7 +150,7 @@ def _card_entry(work,c,kind,moments,now,reason):
     send_label=label if kind=='concept' else _relation_send_title(work,c)
     return {'id':f'card:{c["id"]}','section':'setting','title':label,'sendTitle':send_label,'badge':'◷ '+'+'.join(_time_title(work,v['asOf']) for v in vs),'included':True,'available':True,'pinned':False,'note':'','reason':reason,'detail':{'kind':'card','cardId':c['id'],'cardKind':kind,'standing':project(work,c,now).get('state'),'moments':ordered,'versions':vs}}
 def build_context_list(work: Mapping[str, Any], focus: Mapping[str, Any], now_id: str|None, options: Mapping[str,Any]|None=None)->dict[str,Any]:
-    opt=options or {}; budget=opt.get('wordBudget',BUDGET); cap=opt.get('cap',CAP); at=focus['at']; ch=next((c for c in _items(work,'chapters') if c['id']==at.get('chapterId')),None); beat=next((b for b in (ch or {}).get('beats',[]) if b['id']==at.get('beatId')),None) if at.get('beatId') else None; sel=focus.get('selection',''); where=f'{ch["title"]} ·「{beat["title"]}」这一节拍' if ch and beat else (ch.get('title') if ch else '未知章节')
+    opt=options or {}; budget=opt.get('wordBudget',BUDGET); cap=opt.get('cap',CAP); at=focus['at']; ch=next((c for c in _items(work,'chapters') if c['id']==at.get('chapterId')),None); beat=next((b for b in (ch or {}).get('beats',[]) if b['id']==at.get('beatId')),None) if at.get('beatId') else None; sel=focus.get('selection',''); _,_,chapter_order=_narrative(work); chapter_label=_chapter_label(work,ch['id'],chapter_order) if ch else '未知章节'; where=f'{chapter_label} ·「{beat["title"]}」这一节拍' if ch and beat else chapter_label
     story=_current_story_time(work,at); ids=[x['nodeId'] for x in story['conflicts']] if story['conflicts'] else ([story['sourceNodeId']] if story.get('sourceNodeId') else []); chain: list[Mapping[str, Any]]=[]
     for nid in ids:
         n=_node(work,nid)
@@ -151,11 +166,12 @@ def build_context_list(work: Mapping[str, Any], focus: Mapping[str, Any], now_id
             outline = v.get('outline', '')
             pe.append({'id':f'plan:outline:volume:{v["id"]}','section':'plan','title':f'卷纲 · {v["title"]}','sendTitle':f'卷纲 · {v["title"]}','badge':f'{manuscript_character_count(outline)} 字' if outline else '还没写','included':bool(outline),'available':bool(outline),'pinned':False,'note':'','reason':'当前章所属卷','detail':{'kind':'outline','scope':'volume','volumeId':v['id'],'body':outline}})
         outline = ch.get('outline', '')
-        pe.append({'id':f'plan:outline:chapter:{ch["id"]}','section':'plan','title':f'章纲 · {ch["title"]}','sendTitle':f'章纲 · {ch["title"]}','badge':f'{manuscript_character_count(outline)} 字' if outline else '还没写','included':bool(outline),'available':bool(outline),'pinned':False,'note':'','reason':'当前章','detail':{'kind':'outline','scope':'chapter','chapterId':ch['id'],'body':outline}})
+        label = f'章纲 · {_chapter_label(work, ch["id"], chapter_order)}'
+        pe.append({'id':f'plan:outline:chapter:{ch["id"]}','section':'plan','title':label,'sendTitle':label,'badge':f'{manuscript_character_count(outline)} 字' if outline else '还没写','included':bool(outline),'available':bool(outline),'pinned':False,'note':'','reason':'当前章','detail':{'kind':'outline','scope':'chapter','chapterId':ch['id'],'body':outline}})
     sections=[{'id':'selection','title':'当前选区','hint':'','more':0,'entries':[{'id':'selection','section':'selection','title':where,'sendTitle':where,'badge':'','included':True,'available':True,'pinned':False,'note':'','reason':'光标所在','detail':{'kind':'selection','where':where,'text':sel}}]},{'id':'plan','title':'计划','hint':f'{len(pe)} 项','more':0,'entries':pe}]
     te=[]
     def ce(c,inc,current,reason):
-        words=c.get('wordCount',0) or manuscript_character_count(c.get('text','')); return {'id':f'text:{c["id"]}','section':'text','title':f'{c["title"]}（当前章）' if current else c['title'],'sendTitle':c['title'],'badge':f'{words} 字','included':inc,'available':True,'pinned':False,'note':'','reason':reason,'detail':{'kind':'chapter','chapterId':c['id'],'words':words,'text':c.get('text',''),'current':current,'beatTitle':beat.get('title') if current and beat else None}}
+        words=c.get('wordCount',0) or manuscript_character_count(c.get('text','')); label=_chapter_label(work,c['id'],chapter_order); return {'id':f'text:{c["id"]}','section':'text','title':f'{label}（当前章）' if current else label,'sendTitle':label,'badge':f'{words} 字','included':inc,'available':True,'pinned':False,'note':'','reason':reason,'detail':{'kind':'chapter','chapterId':c['id'],'words':words,'text':c.get('text',''),'current':current,'beatTitle':beat.get('title') if current and beat else None}}
     if ch:
         te.append(ce(ch,True,True,'当前章')); spent=ch.get('wordCount',0) or manuscript_character_count(ch.get('text','')); here=_nindex(work,{'chapterId':ch['id'],'beatId':None}); earlier=sorted([( _nindex(work,{'chapterId':c['id'],'beatId':None}),c) for c in _items(work,'chapters') if 0<=_nindex(work,{'chapterId':c['id'],'beatId':None})<here and c.get('text','').strip()],reverse=True); listed=0
         for _,c in earlier:

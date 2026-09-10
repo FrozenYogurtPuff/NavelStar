@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
+
+import pytest
 
 from backend.agent_tools import (
     read_card_versions,
@@ -12,6 +15,7 @@ from backend.agent_tools import (
     read_setting_card,
 )
 from backend.context_list import build_context_list
+from backend.storage import create_package, load_work
 
 ROOT = Path(__file__).parents[2]
 GOLDEN = json.loads((ROOT / "contracts/context-list-golden.json").read_text())
@@ -27,6 +31,87 @@ def test_context_list_matches_every_golden_case() -> None:
             GOLDEN["work"], case["focus"], case["now"], case["options"]
         )
         assert actual == case["expect"], case["id"]
+
+
+def test_chapter_context_labels_use_system_number_and_unnamed_fallback() -> None:
+    work = json.loads(json.dumps(GOLDEN["work"]))
+    chapter = next(item for item in work["chapters"] if item["id"] == "c3")
+    chapter["title"] = ""
+
+    result = build_context_list(
+        work, {"at": {"chapterId": "c3", "beatId": None}}, None
+    )
+    entry = next(
+        item
+        for section in result["sections"]
+        for item in section["entries"]
+        if item["id"] == "text:c3"
+    )
+
+    assert entry["title"] == "第3章 未命名（当前章）"
+    assert entry["sendTitle"] == "第3章 未命名"
+
+
+def test_chapter_context_labels_follow_narrative_order_not_array_order() -> None:
+    work = json.loads(json.dumps(GOLDEN["work"]))
+    chapters = {chapter["id"]: chapter for chapter in work["chapters"]}
+    work["chapters"] = [chapters["c7"], chapters["c8"]] + [
+        chapter for chapter in work["chapters"] if chapter["id"] not in {"c7", "c8"}
+    ]
+
+    result = build_context_list(
+        work, {"at": {"chapterId": "c7", "beatId": None}}, None
+    )
+    entry = next(
+        item
+        for section in result["sections"]
+        for item in section["entries"]
+        if item["id"] == "text:c7"
+    )
+
+    assert entry["sendTitle"] == "第7章 旧档重启"
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="待作者裁决：光杆章号的存量迁移尚未与 TXT 导入统一",
+)
+def test_migrated_bare_chapter_number_does_not_render_as_double_number(
+    tmp_path: Path,
+) -> None:
+    package = tmp_path / "bare-number.navelstar"
+    create_package(
+        package,
+        {
+            "title": "标题迁移",
+            "volumes": [],
+            "chapters": [
+                {"id": "c1", "position": 0, "title": "旧名", "text": "正文"}
+            ],
+        },
+    )
+    with sqlite3.connect(package / "work.sqlite3") as conn:
+        conn.execute("UPDATE chapter SET title = '第三章' WHERE id = 'c1'")
+        conn.execute("UPDATE work SET schema_version = 3 WHERE id = 1")
+        conn.execute("DELETE FROM schema_migration WHERE version = 4")
+
+    migrated = load_work(package)
+    assert migrated["chapters"][0]["title"] == "第三章"
+    result = build_context_list(
+        migrated, {"at": {"chapterId": "c1", "beatId": None}}, None
+    )
+    entry = next(
+        item
+        for section in result["sections"]
+        for item in section["entries"]
+        if item["id"] == "text:c1"
+    )
+
+    # 待作者裁决：同一个输入目前有两种落盘与显示结果。
+    # 老包迁移 | title = "第三章" | 第1章 第三章
+    # TXT 导入  | title = ""       | 第1章 未命名
+    assert entry["sendTitle"] != "第1章 第三章"
 
 
 def test_context_list_tool_flattens_focus_arguments() -> None:

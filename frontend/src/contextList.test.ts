@@ -181,7 +181,7 @@ describe("② 计划", () => {
 
     const plan = blockOf(sent, "【这一段的安排");
     const text = blockOf(sent, "【正文】");
-    expect(plan).toContain(`c1 · 章纲 · 入司 —— ${body}`);
+    expect(plan).toContain(`c1 · 章纲 · 第1章 入司 —— ${body}`);
     expect(plan).toContain(`v1 · 卷纲 · 卷一 · 青绫 —— ${volumeOutline("v1")}`);
     expect(text).not.toContain(body);
     expect(text).not.toContain(volumeOutline("v1"));
@@ -204,8 +204,24 @@ describe("③ 关联正文", () => {
       beatTitle: "未拆的信",
     });
     expect(renderContextList(list)).toContain(
-      "青绫纸（当前章，选区在 b5「未拆的信」）",
+      "第3章 青绫纸（当前章，选区在 b5「未拆的信」）",
     );
+  });
+
+  it("uses the narrative number and 未命名 for an empty chapter title", () => {
+    const nameless: Work = {
+      ...work,
+      chapters: work.chapters.map((chapter) =>
+        chapter.id === "c3" ? { ...chapter, title: "" } : chapter,
+      ),
+    };
+    const entry = sectionOf(
+      buildContextList(nameless, { at: AT_C3_B5 }, "t3"),
+      "text",
+    ).entries[0];
+
+    expect(entry.title).toBe("第3章 未命名（当前章）");
+    expect(entry.sendTitle).toBe("第3章 未命名");
   });
 
   it("fills backwards a chapter at a time and stops at the budget", () => {
@@ -449,14 +465,14 @@ describe("送出文本", () => {
     // 同一条理由（写在那边）：291 进得来、304 超了，第二章因此落在预算外，不该出现在
     // 送出去的正文里。~~310~~ 跟着换尺一起挪到 300。
     //
-    // 认的是那一行的整个抬头 `c2 · 名册`，不是光秃秃一个「名册」：章名剥掉号之后，
+    // 认的是那一行的整个抬头 `c2 · 第2章 名册`，不是光秃秃一个「名册」：章名剥掉号之后，
     // 「名册」两个字在计划那一段里也出现（节点「名册第三十七行」），只查章名会把
     // 一条本来就该在的行当成漏网的正文。
     const list = buildContextList(work, { at: AT_C3_B5 }, "t3", {
       wordBudget: 300,
     });
     const sent = renderContextList(list);
-    expect(sent).not.toContain("c2 · 名册");
+    expect(sent).not.toContain("c2 · 第2章 名册");
   });
 
   it("keeps a card that has not appeared yet out of the standing facts", () => {
@@ -508,14 +524,14 @@ describe("送出文本 · 每条都带上域内 id", () => {
 
   it("每一章的首行都从它自己的章 id 起头", () => {
     const sent = renderContextList(buildContextList(work, { at: AT_C3_B5 }, "t3"));
-    expect(sent).toContain("c3 · 青绫纸（当前章");
-    expect(sent).toContain("c2 · 名册");
-    expect(sent).toContain("c1 · 入司");
+    expect(sent).toContain("c3 · 第3章 青绫纸（当前章");
+    expect(sent).toContain("c2 · 第2章 名册");
+    expect(sent).toContain("c1 · 第1章 入司");
   });
 
   it("当前章那一格里，节拍连 id 一起说", () => {
     const sent = renderContextList(buildContextList(work, { at: AT_C3_B5 }, "t3"));
-    expect(sent).toContain("c3 · 青绫纸（当前章，选区在 b5「未拆的信」）");
+    expect(sent).toContain("c3 · 第3章 青绫纸（当前章，选区在 b5「未拆的信」）");
   });
 
   it("只有一版的卡，id 在名字前面", () => {
@@ -547,7 +563,7 @@ describe("送出文本 · 每条都带上域内 id", () => {
       buildContextList(work, { at: AT_C3_B5, selection: WITH_SELECTION }, "t3"),
     );
     expect(sent).toContain(
-      "【正在写的位置】\n章 c3 · 节拍 b5\n青绫纸 ·「未拆的信」这一节拍",
+      "【正在写的位置】\n章 c3 · 节拍 b5\n第3章 青绫纸 ·「未拆的信」这一节拍",
     );
     expect(sent).toContain("节拍 b5");
   });
@@ -556,8 +572,8 @@ describe("送出文本 · 每条都带上域内 id", () => {
     const sent = renderContextList(
       buildContextList(work, { at: AT_C8, selection: WITH_SELECTION }, "t5"),
     );
-    expect(sent).toContain("【正在写的位置】\n章 c8\n认纸\n选区：");
-    expect(sent).toContain("c8 · 认纸（当前章）");
+    expect(sent).toContain("【正在写的位置】\n章 c8\n第8章 认纸\n选区：");
+    expect(sent).toContain("c8 · 第8章 认纸（当前章）");
     expect(sent).not.toContain("节拍");
   });
 
@@ -576,8 +592,8 @@ describe("送出文本 · 每条都带上域内 id", () => {
     list.focus = { chapterId: "c3", beatId: null };
 
     const sent = renderContextList(list);
-    expect(sent).toContain("c3 · 青绫纸（当前章，选区在「未拆的信」）");
-    expect(sent).toContain("【正在写的位置】\n章 c3\n青绫纸 ·「未拆的信」这一节拍");
+    expect(sent).toContain("c3 · 第3章 青绫纸（当前章，选区在「未拆的信」）");
+    expect(sent).toContain("【正在写的位置】\n章 c3\n第3章 青绫纸 ·「未拆的信」这一节拍");
     expect(sent).not.toContain("b5");
   });
 
@@ -592,7 +608,7 @@ describe("送出文本 · 每条都带上域内 id", () => {
     const sent = renderContextList(
       buildContextList(work, { at: AT_C3_B5, selection: WITH_SELECTION }, "t3"),
     );
-    expect(sent).toContain("\nc1 · 入司");
+    expect(sent).toContain("\nc1 · 第1章 入司");
     expect(sent).toContain("\nk3 · 青绫纸\n");
     expect(sent).toContain("\nm1 · 唐代巡夜职掌摘录");
     expect(sent).toContain("\nn5 · 北衙旧案");

@@ -1,5 +1,6 @@
 import {
   ancestorsOf,
+  chapterLabel,
   conceptTitle,
   narrativeIndex,
   nodeById,
@@ -454,7 +455,7 @@ export function buildContextList(
     now: { id: nowId, title: timeTitle(work, nowId) },
     focus: focus.at,
     sections: [
-      selectionSection(chapter, beat?.title ?? null, selection),
+      selectionSection(work, chapter, beat?.title ?? null, selection),
       planSection(work, chain, chapter),
       textSection(work, chapter, beat?.title ?? null, budget),
       settingSection(work, corpus, nowId, cap),
@@ -497,15 +498,14 @@ function planChainAt(work: Work, at: NarrativePoint): PlanLink[] {
 type PlanLink = { node: PlanNode; head: boolean };
 
 function selectionSection(
+  work: Work,
   chapter: Chapter | undefined,
   beatTitle: string | null,
   selection: string,
 ): ContextSection {
-  const where = chapter
-    ? beatTitle
-      ? `${chapter.title} ·「${beatTitle}」这一节拍`
-      : chapter.title
-    : "未知章节";
+  const label = chapter ? chapterLabel(work, chapter.id) : "未知章节";
+  const where =
+    chapter && beatTitle ? `${label} ·「${beatTitle}」这一节拍` : label;
 
   return {
     id: "selection",
@@ -609,7 +609,10 @@ export function buildOutlineEntry(
       : work.chapters.find((item) => item.id === targetId);
   if (found === undefined) return null;
   const body = found.outline;
-  const title = `${scope === "volume" ? "卷纲" : "章纲"} · ${found.title}`;
+  const title =
+    scope === "volume"
+      ? `卷纲 · ${found.title}`
+      : `章纲 · ${chapterLabel(work, targetId)}`;
   return {
     id: `plan:outline:${scope}:${targetId}`,
     section: "plan",
@@ -661,7 +664,7 @@ function textSection(
     return { id: "text", title: "关联正文", hint: "约 0 字", more: 0, entries };
   }
 
-  entries.push(chapterEntry(chapter, true, beatTitle, true, "当前章"));
+  entries.push(chapterEntry(work, chapter, true, beatTitle, true, "当前章"));
   let spent = chapterWords(chapter);
 
   const here = narrativeIndex(work, { chapterId: chapter.id, beatId: null });
@@ -682,11 +685,11 @@ function textSection(
     const words = chapterWords(item);
     listed += 1;
     if (spent + words <= budget) {
-      entries.push(chapterEntry(item, true, null, false, "往前补足字数预算"));
+      entries.push(chapterEntry(work, item, true, null, false, "往前补足字数预算"));
       spent += words;
       continue;
     }
-    entries.push(chapterEntry(item, false, null, false, "超出字数预算"));
+    entries.push(chapterEntry(work, item, false, null, false, "超出字数预算"));
     break;
   }
 
@@ -708,6 +711,7 @@ function textSection(
 }
 
 function chapterEntry(
+  work: Work,
   chapter: Chapter,
   included: boolean,
   beatTitle: string | null,
@@ -715,11 +719,12 @@ function chapterEntry(
   reason: string,
 ): ContextEntry {
   const words = chapterWords(chapter);
+  const label = chapterLabel(work, chapter.id);
   return {
     id: `text:${chapter.id}`,
     section: "text",
-    title: current ? `${chapter.title}（当前章）` : chapter.title,
-    sendTitle: chapter.title,
+    title: current ? `${label}（当前章）` : label,
+    sendTitle: label,
     badge: `${words} 字`,
     included,
     available: true,

@@ -1,5 +1,5 @@
 {
- "why": "上下文清单的黄金合同。前端 frontend/src/contextList.ts 的 buildContextList()与后端的同名移植各自读这一份，断言同一批期望值。world 就是仓库里的样本《巡夜录》（GET /work 的原样导出），不是手捏的：它本身已经带着这一份合同要钉的两处难点——c1/b2 是 range 为 null 的命名节拍，c6 只被另一条线的引用盖住。唯一一处对样本的改动是多加了一个计划节点 n9：样本原样每一处 conflicts 都是空的（逐点探过），跑不出 planNodeAtCaret 的 several 分支，而那一支恰恰是最该守住的。n9 只在 c3/b5 上和既有的 n5 争同一段的时刻，除此之外 world 一字未改；已逐点核过它不改动其它任何一条用例的落点（c1/b1、c1/b2、c2/b3、c3、c3/b4、c3/b6、c4…c8）。期望值由前端实现产出（本仓库的既有做法：实现方只负责让它通过，不许自行增删用例语义）。",
+ "why": "上下文清单的黄金合同。前端 frontend/src/contextList.ts 的 buildContextList()与后端的同名移植各自读这一份，断言同一批期望值。world 就是仓库里的样本《巡夜录》（GET /work 的原样导出），不是手捏的：它本身已经带着这一份合同要钉的两处难点——c1/b2 是 range 为 null 的命名节拍，c6 只被另一条线的引用盖住。唯一一处对样本的改动是多加了一个计划节点 n9：样本原样每一处 conflicts 都是空的（逐点探过），跑不出 planNodeAtCaret 的 several 分支，而那一支恰恰是最该守住的。n9 只在 c3/b5 上和既有的 n5 争同一段的时刻，除此之外 world 一字未改；已逐点核过它不改动其它任何一条用例的落点（c1/b1、c1/b2、c2/b3、c3、c3/b4、c3/b6、c4…c8）。期望值由前端实现产出（本仓库的既有做法：实现方只负责让它通过，不许自行增删用例语义）。章名不再带「第X章」，清单里的章号由前后端各自按叙事序合成。",
  "work": {
   "packageName": "巡夜录.navelstar",
   "title": "巡夜录",
@@ -23,7 +23,7 @@
     "id": "c1",
     "volumeId": "v1",
     "position": 0,
-    "title": "第一章 入司",
+    "title": "入司",
     "wordCount": 14,
     "version": 0,
     "timePointId": "t1",
@@ -55,7 +55,7 @@
     "id": "c2",
     "volumeId": "v1",
     "position": 1,
-    "title": "第二章 名册",
+    "title": "名册",
     "wordCount": 13,
     "version": 0,
     "timePointId": "t2",
@@ -79,7 +79,7 @@
     "id": "c3",
     "volumeId": "v1",
     "position": 2,
-    "title": "第三章 青绫纸",
+    "title": "青绫纸",
     "wordCount": 291,
     "version": 0,
     "timePointId": "t3",
@@ -125,7 +125,7 @@
     "id": "c4",
     "volumeId": "v1",
     "position": 3,
-    "title": "第四章 南市",
+    "title": "南市",
     "wordCount": 0,
     "version": 0,
     "timePointId": null,
@@ -137,7 +137,7 @@
     "id": "c5",
     "volumeId": "v1",
     "position": 4,
-    "title": "第五章 火班",
+    "title": "火班",
     "wordCount": 0,
     "version": 0,
     "timePointId": null,
@@ -149,7 +149,7 @@
     "id": "c6",
     "volumeId": "v1",
     "position": 5,
-    "title": "第六章 对质",
+    "title": "对质",
     "wordCount": 0,
     "version": 0,
     "timePointId": null,
@@ -161,7 +161,7 @@
     "id": "c7",
     "volumeId": "v2",
     "position": 0,
-    "title": "第七章 旧档重启",
+    "title": "旧档重启",
     "wordCount": 0,
     "version": 0,
     "timePointId": null,
@@ -173,7 +173,7 @@
     "id": "c8",
     "volumeId": "v2",
     "position": 1,
-    "title": "第八章 认纸",
+    "title": "认纸",
     "wordCount": 0,
     "version": 0,
     "timePointId": null,
@@ -666,8 +666,8 @@
        {
         "id": "selection",
         "section": "selection",
-        "title": "第一章 入司 ·「名册」这一节拍",
-        "sendTitle": "第一章 入司 ·「名册」这一节拍",
+        "title": "第1章 入司 ·「名册」这一节拍",
+        "sendTitle": "第1章 入司 ·「名册」这一节拍",
         "badge": "",
         "included": true,
         "available": true,
@@ -676,7 +676,7 @@
         "reason": "光标所在",
         "detail": {
          "kind": "selection",
-         "where": "第一章 入司 ·「名册」这一节拍",
+         "where": "第1章 入司 ·「名册」这一节拍",
          "text": "没有月亮"
         }
        }
@@ -726,8 +726,8 @@
        {
         "id": "plan:outline:chapter:c1",
         "section": "plan",
-        "title": "章纲 · 第一章 入司",
-        "sendTitle": "章纲 · 第一章 入司",
+        "title": "章纲 · 第1章 入司",
+        "sendTitle": "章纲 · 第1章 入司",
         "badge": "14 字",
         "included": true,
         "available": true,
@@ -752,8 +752,8 @@
        {
         "id": "text:c1",
         "section": "text",
-        "title": "第一章 入司（当前章）",
-        "sendTitle": "第一章 入司",
+        "title": "第1章 入司（当前章）",
+        "sendTitle": "第1章 入司",
         "badge": "14 字",
         "included": true,
         "available": true,
@@ -1006,8 +1006,8 @@
        {
         "id": "selection",
         "section": "selection",
-        "title": "第一章 入司 ·「名册」这一节拍",
-        "sendTitle": "第一章 入司 ·「名册」这一节拍",
+        "title": "第1章 入司 ·「名册」这一节拍",
+        "sendTitle": "第1章 入司 ·「名册」这一节拍",
         "badge": "",
         "included": true,
         "available": true,
@@ -1016,7 +1016,7 @@
         "reason": "光标所在",
         "detail": {
          "kind": "selection",
-         "where": "第一章 入司 ·「名册」这一节拍",
+         "where": "第1章 入司 ·「名册」这一节拍",
          "text": ""
         }
        }
@@ -1066,8 +1066,8 @@
        {
         "id": "plan:outline:chapter:c1",
         "section": "plan",
-        "title": "章纲 · 第一章 入司",
-        "sendTitle": "章纲 · 第一章 入司",
+        "title": "章纲 · 第1章 入司",
+        "sendTitle": "章纲 · 第1章 入司",
         "badge": "14 字",
         "included": true,
         "available": true,
@@ -1092,8 +1092,8 @@
        {
         "id": "text:c1",
         "section": "text",
-        "title": "第一章 入司（当前章）",
-        "sendTitle": "第一章 入司",
+        "title": "第1章 入司（当前章）",
+        "sendTitle": "第1章 入司",
         "badge": "14 字",
         "included": true,
         "available": true,
@@ -1346,8 +1346,8 @@
        {
         "id": "selection",
         "section": "selection",
-        "title": "第三章 青绫纸 ·「未拆的信」这一节拍",
-        "sendTitle": "第三章 青绫纸 ·「未拆的信」这一节拍",
+        "title": "第3章 青绫纸 ·「未拆的信」这一节拍",
+        "sendTitle": "第3章 青绫纸 ·「未拆的信」这一节拍",
         "badge": "",
         "included": true,
         "available": true,
@@ -1356,7 +1356,7 @@
         "reason": "光标所在",
         "detail": {
          "kind": "selection",
-         "where": "第三章 青绫纸 ·「未拆的信」这一节拍",
+         "where": "第3章 青绫纸 ·「未拆的信」这一节拍",
          "text": ""
         }
        }
@@ -1457,8 +1457,8 @@
        {
         "id": "plan:outline:chapter:c3",
         "section": "plan",
-        "title": "章纲 · 第三章 青绫纸",
-        "sendTitle": "章纲 · 第三章 青绫纸",
+        "title": "章纲 · 第3章 青绫纸",
+        "sendTitle": "章纲 · 第3章 青绫纸",
         "badge": "还没写",
         "included": false,
         "available": false,
@@ -1483,8 +1483,8 @@
        {
         "id": "text:c3",
         "section": "text",
-        "title": "第三章 青绫纸（当前章）",
-        "sendTitle": "第三章 青绫纸",
+        "title": "第3章 青绫纸（当前章）",
+        "sendTitle": "第3章 青绫纸",
         "badge": "291 字",
         "included": true,
         "available": true,
@@ -1503,8 +1503,8 @@
        {
         "id": "text:c2",
         "section": "text",
-        "title": "第二章 名册",
-        "sendTitle": "第二章 名册",
+        "title": "第2章 名册",
+        "sendTitle": "第2章 名册",
         "badge": "13 字",
         "included": true,
         "available": true,
@@ -1523,8 +1523,8 @@
        {
         "id": "text:c1",
         "section": "text",
-        "title": "第一章 入司",
-        "sendTitle": "第一章 入司",
+        "title": "第1章 入司",
+        "sendTitle": "第1章 入司",
         "badge": "14 字",
         "included": true,
         "available": true,
@@ -1831,8 +1831,8 @@
        {
         "id": "selection",
         "section": "selection",
-        "title": "第二章 名册 ·「旧档」这一节拍",
-        "sendTitle": "第二章 名册 ·「旧档」这一节拍",
+        "title": "第2章 名册 ·「旧档」这一节拍",
+        "sendTitle": "第2章 名册 ·「旧档」这一节拍",
         "badge": "",
         "included": true,
         "available": true,
@@ -1841,7 +1841,7 @@
         "reason": "光标所在",
         "detail": {
          "kind": "selection",
-         "where": "第二章 名册 ·「旧档」这一节拍",
+         "where": "第2章 名册 ·「旧档」这一节拍",
          "text": ""
         }
        }
@@ -1891,8 +1891,8 @@
        {
         "id": "plan:outline:chapter:c2",
         "section": "plan",
-        "title": "章纲 · 第二章 名册",
-        "sendTitle": "章纲 · 第二章 名册",
+        "title": "章纲 · 第2章 名册",
+        "sendTitle": "章纲 · 第2章 名册",
         "badge": "还没写",
         "included": false,
         "available": false,
@@ -1917,8 +1917,8 @@
        {
         "id": "text:c2",
         "section": "text",
-        "title": "第二章 名册（当前章）",
-        "sendTitle": "第二章 名册",
+        "title": "第2章 名册（当前章）",
+        "sendTitle": "第2章 名册",
         "badge": "13 字",
         "included": true,
         "available": true,
@@ -1937,8 +1937,8 @@
        {
         "id": "text:c1",
         "section": "text",
-        "title": "第一章 入司",
-        "sendTitle": "第一章 入司",
+        "title": "第1章 入司",
+        "sendTitle": "第1章 入司",
         "badge": "14 字",
         "included": true,
         "available": true,
@@ -2191,8 +2191,8 @@
        {
         "id": "selection",
         "section": "selection",
-        "title": "第六章 对质",
-        "sendTitle": "第六章 对质",
+        "title": "第6章 对质",
+        "sendTitle": "第6章 对质",
         "badge": "",
         "included": true,
         "available": true,
@@ -2201,7 +2201,7 @@
         "reason": "光标所在",
         "detail": {
          "kind": "selection",
-         "where": "第六章 对质",
+         "where": "第6章 对质",
          "text": ""
         }
        }
@@ -2251,8 +2251,8 @@
        {
         "id": "plan:outline:chapter:c6",
         "section": "plan",
-        "title": "章纲 · 第六章 对质",
-        "sendTitle": "章纲 · 第六章 对质",
+        "title": "章纲 · 第6章 对质",
+        "sendTitle": "章纲 · 第6章 对质",
         "badge": "还没写",
         "included": false,
         "available": false,
@@ -2277,8 +2277,8 @@
        {
         "id": "text:c6",
         "section": "text",
-        "title": "第六章 对质（当前章）",
-        "sendTitle": "第六章 对质",
+        "title": "第6章 对质（当前章）",
+        "sendTitle": "第6章 对质",
         "badge": "0 字",
         "included": true,
         "available": true,
@@ -2297,8 +2297,8 @@
        {
         "id": "text:c3",
         "section": "text",
-        "title": "第三章 青绫纸",
-        "sendTitle": "第三章 青绫纸",
+        "title": "第3章 青绫纸",
+        "sendTitle": "第3章 青绫纸",
         "badge": "291 字",
         "included": true,
         "available": true,
@@ -2317,8 +2317,8 @@
        {
         "id": "text:c2",
         "section": "text",
-        "title": "第二章 名册",
-        "sendTitle": "第二章 名册",
+        "title": "第2章 名册",
+        "sendTitle": "第2章 名册",
         "badge": "13 字",
         "included": true,
         "available": true,
@@ -2337,8 +2337,8 @@
        {
         "id": "text:c1",
         "section": "text",
-        "title": "第一章 入司",
-        "sendTitle": "第一章 入司",
+        "title": "第1章 入司",
+        "sendTitle": "第1章 入司",
         "badge": "14 字",
         "included": true,
         "available": true,
@@ -2591,8 +2591,8 @@
        {
         "id": "selection",
         "section": "selection",
-        "title": "第八章 认纸",
-        "sendTitle": "第八章 认纸",
+        "title": "第8章 认纸",
+        "sendTitle": "第8章 认纸",
         "badge": "",
         "included": true,
         "available": true,
@@ -2601,7 +2601,7 @@
         "reason": "光标所在",
         "detail": {
          "kind": "selection",
-         "where": "第八章 认纸",
+         "where": "第8章 认纸",
          "text": ""
         }
        }
@@ -2651,8 +2651,8 @@
        {
         "id": "plan:outline:chapter:c8",
         "section": "plan",
-        "title": "章纲 · 第八章 认纸",
-        "sendTitle": "章纲 · 第八章 认纸",
+        "title": "章纲 · 第8章 认纸",
+        "sendTitle": "章纲 · 第8章 认纸",
         "badge": "还没写",
         "included": false,
         "available": false,
@@ -2677,8 +2677,8 @@
        {
         "id": "text:c8",
         "section": "text",
-        "title": "第八章 认纸（当前章）",
-        "sendTitle": "第八章 认纸",
+        "title": "第8章 认纸（当前章）",
+        "sendTitle": "第8章 认纸",
         "badge": "0 字",
         "included": true,
         "available": true,
@@ -2697,8 +2697,8 @@
        {
         "id": "text:c3",
         "section": "text",
-        "title": "第三章 青绫纸",
-        "sendTitle": "第三章 青绫纸",
+        "title": "第3章 青绫纸",
+        "sendTitle": "第3章 青绫纸",
         "badge": "291 字",
         "included": true,
         "available": true,
@@ -2717,8 +2717,8 @@
        {
         "id": "text:c2",
         "section": "text",
-        "title": "第二章 名册",
-        "sendTitle": "第二章 名册",
+        "title": "第2章 名册",
+        "sendTitle": "第2章 名册",
         "badge": "13 字",
         "included": true,
         "available": true,
@@ -2737,8 +2737,8 @@
        {
         "id": "text:c1",
         "section": "text",
-        "title": "第一章 入司",
-        "sendTitle": "第一章 入司",
+        "title": "第1章 入司",
+        "sendTitle": "第1章 入司",
         "badge": "14 字",
         "included": true,
         "available": true,
@@ -2963,8 +2963,8 @@
        {
         "id": "selection",
         "section": "selection",
-        "title": "第三章 青绫纸",
-        "sendTitle": "第三章 青绫纸",
+        "title": "第3章 青绫纸",
+        "sendTitle": "第3章 青绫纸",
         "badge": "",
         "included": true,
         "available": true,
@@ -2973,7 +2973,7 @@
         "reason": "光标所在",
         "detail": {
          "kind": "selection",
-         "where": "第三章 青绫纸",
+         "where": "第3章 青绫纸",
          "text": ""
         }
        }
@@ -3023,8 +3023,8 @@
        {
         "id": "plan:outline:chapter:c3",
         "section": "plan",
-        "title": "章纲 · 第三章 青绫纸",
-        "sendTitle": "章纲 · 第三章 青绫纸",
+        "title": "章纲 · 第3章 青绫纸",
+        "sendTitle": "章纲 · 第3章 青绫纸",
         "badge": "还没写",
         "included": false,
         "available": false,
@@ -3049,8 +3049,8 @@
        {
         "id": "text:c3",
         "section": "text",
-        "title": "第三章 青绫纸（当前章）",
-        "sendTitle": "第三章 青绫纸",
+        "title": "第3章 青绫纸（当前章）",
+        "sendTitle": "第3章 青绫纸",
         "badge": "291 字",
         "included": true,
         "available": true,
@@ -3069,8 +3069,8 @@
        {
         "id": "text:c2",
         "section": "text",
-        "title": "第二章 名册",
-        "sendTitle": "第二章 名册",
+        "title": "第2章 名册",
+        "sendTitle": "第2章 名册",
         "badge": "13 字",
         "included": false,
         "available": true,
@@ -3363,8 +3363,8 @@
        {
         "id": "selection",
         "section": "selection",
-        "title": "第三章 青绫纸",
-        "sendTitle": "第三章 青绫纸",
+        "title": "第3章 青绫纸",
+        "sendTitle": "第3章 青绫纸",
         "badge": "",
         "included": true,
         "available": true,
@@ -3373,7 +3373,7 @@
         "reason": "光标所在",
         "detail": {
          "kind": "selection",
-         "where": "第三章 青绫纸",
+         "where": "第3章 青绫纸",
          "text": ""
         }
        }
@@ -3423,8 +3423,8 @@
        {
         "id": "plan:outline:chapter:c3",
         "section": "plan",
-        "title": "章纲 · 第三章 青绫纸",
-        "sendTitle": "章纲 · 第三章 青绫纸",
+        "title": "章纲 · 第3章 青绫纸",
+        "sendTitle": "章纲 · 第3章 青绫纸",
         "badge": "还没写",
         "included": false,
         "available": false,
@@ -3449,8 +3449,8 @@
        {
         "id": "text:c3",
         "section": "text",
-        "title": "第三章 青绫纸（当前章）",
-        "sendTitle": "第三章 青绫纸",
+        "title": "第3章 青绫纸（当前章）",
+        "sendTitle": "第3章 青绫纸",
         "badge": "291 字",
         "included": true,
         "available": true,
@@ -3469,8 +3469,8 @@
        {
         "id": "text:c2",
         "section": "text",
-        "title": "第二章 名册",
-        "sendTitle": "第二章 名册",
+        "title": "第2章 名册",
+        "sendTitle": "第2章 名册",
         "badge": "13 字",
         "included": true,
         "available": true,
@@ -3489,8 +3489,8 @@
        {
         "id": "text:c1",
         "section": "text",
-        "title": "第一章 入司",
-        "sendTitle": "第一章 入司",
+        "title": "第1章 入司",
+        "sendTitle": "第1章 入司",
         "badge": "14 字",
         "included": true,
         "available": true,
@@ -3689,8 +3689,8 @@
        {
         "id": "selection",
         "section": "selection",
-        "title": "第一章 入司 ·「夜试」这一节拍",
-        "sendTitle": "第一章 入司 ·「夜试」这一节拍",
+        "title": "第1章 入司 ·「夜试」这一节拍",
+        "sendTitle": "第1章 入司 ·「夜试」这一节拍",
         "badge": "",
         "included": true,
         "available": true,
@@ -3699,7 +3699,7 @@
         "reason": "光标所在",
         "detail": {
          "kind": "selection",
-         "where": "第一章 入司 ·「夜试」这一节拍",
+         "where": "第1章 入司 ·「夜试」这一节拍",
          "text": ""
         }
        }
@@ -3732,8 +3732,8 @@
        {
         "id": "plan:outline:chapter:c1",
         "section": "plan",
-        "title": "章纲 · 第一章 入司",
-        "sendTitle": "章纲 · 第一章 入司",
+        "title": "章纲 · 第1章 入司",
+        "sendTitle": "章纲 · 第1章 入司",
         "badge": "14 字",
         "included": true,
         "available": true,
@@ -3758,8 +3758,8 @@
        {
         "id": "text:c1",
         "section": "text",
-        "title": "第一章 入司（当前章）",
-        "sendTitle": "第一章 入司",
+        "title": "第1章 入司（当前章）",
+        "sendTitle": "第1章 入司",
         "badge": "14 字",
         "included": true,
         "available": true,
@@ -3982,8 +3982,8 @@
        {
         "id": "selection",
         "section": "selection",
-        "title": "第一章 入司 ·「夜试」这一节拍",
-        "sendTitle": "第一章 入司 ·「夜试」这一节拍",
+        "title": "第1章 入司 ·「夜试」这一节拍",
+        "sendTitle": "第1章 入司 ·「夜试」这一节拍",
         "badge": "",
         "included": true,
         "available": true,
@@ -3992,7 +3992,7 @@
         "reason": "光标所在",
         "detail": {
          "kind": "selection",
-         "where": "第一章 入司 ·「夜试」这一节拍",
+         "where": "第1章 入司 ·「夜试」这一节拍",
          "text": ""
         }
        }
@@ -4025,8 +4025,8 @@
        {
         "id": "plan:outline:chapter:c1",
         "section": "plan",
-        "title": "章纲 · 第一章 入司",
-        "sendTitle": "章纲 · 第一章 入司",
+        "title": "章纲 · 第1章 入司",
+        "sendTitle": "章纲 · 第1章 入司",
         "badge": "14 字",
         "included": true,
         "available": true,
@@ -4051,8 +4051,8 @@
        {
         "id": "text:c1",
         "section": "text",
-        "title": "第一章 入司（当前章）",
-        "sendTitle": "第一章 入司",
+        "title": "第1章 入司（当前章）",
+        "sendTitle": "第1章 入司",
         "badge": "14 字",
         "included": true,
         "available": true,
@@ -4359,8 +4359,8 @@
        {
         "id": "selection",
         "section": "selection",
-        "title": "第五章 火班",
-        "sendTitle": "第五章 火班",
+        "title": "第5章 火班",
+        "sendTitle": "第5章 火班",
         "badge": "",
         "included": true,
         "available": true,
@@ -4369,7 +4369,7 @@
         "reason": "光标所在",
         "detail": {
          "kind": "selection",
-         "where": "第五章 火班",
+         "where": "第5章 火班",
          "text": ""
         }
        }
@@ -4402,8 +4402,8 @@
        {
         "id": "plan:outline:chapter:c5",
         "section": "plan",
-        "title": "章纲 · 第五章 火班",
-        "sendTitle": "章纲 · 第五章 火班",
+        "title": "章纲 · 第5章 火班",
+        "sendTitle": "章纲 · 第5章 火班",
         "badge": "还没写",
         "included": false,
         "available": false,
@@ -4428,8 +4428,8 @@
        {
         "id": "text:c5",
         "section": "text",
-        "title": "第五章 火班（当前章）",
-        "sendTitle": "第五章 火班",
+        "title": "第5章 火班（当前章）",
+        "sendTitle": "第5章 火班",
         "badge": "0 字",
         "included": true,
         "available": true,
@@ -4448,8 +4448,8 @@
        {
         "id": "text:c3",
         "section": "text",
-        "title": "第三章 青绫纸",
-        "sendTitle": "第三章 青绫纸",
+        "title": "第3章 青绫纸",
+        "sendTitle": "第3章 青绫纸",
         "badge": "291 字",
         "included": true,
         "available": true,
@@ -4468,8 +4468,8 @@
        {
         "id": "text:c2",
         "section": "text",
-        "title": "第二章 名册",
-        "sendTitle": "第二章 名册",
+        "title": "第2章 名册",
+        "sendTitle": "第2章 名册",
         "badge": "13 字",
         "included": true,
         "available": true,
@@ -4488,8 +4488,8 @@
        {
         "id": "text:c1",
         "section": "text",
-        "title": "第一章 入司",
-        "sendTitle": "第一章 入司",
+        "title": "第1章 入司",
+        "sendTitle": "第1章 入司",
         "badge": "14 字",
         "included": true,
         "available": true,
