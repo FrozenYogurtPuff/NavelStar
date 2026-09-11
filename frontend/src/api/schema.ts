@@ -1884,6 +1884,10 @@ export interface components {
             reasoningEffort: string | null;
             /** Configpath */
             configPath: string;
+            /** Settingsrecovery */
+            settingsRecovery?: {
+                [key: string]: string;
+            } | null;
             /** Profiles */
             profiles?: components["schemas"]["ProviderProfileView"][];
             /** Models */

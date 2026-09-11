@@ -263,6 +263,7 @@ class ModelSettingsResponse(ResponseModel):
     embedding_model: str | None
     reasoning_effort: str | None
     config_path: str
+    settings_recovery: dict[str, str] | None = None
     profiles: list[ProviderProfileView] = Field(default_factory=list)
     models: list[ModelOption] = Field(default_factory=list)
     model_status: ModelStatus

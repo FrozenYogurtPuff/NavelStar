@@ -257,7 +257,7 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("post", "/import/manuscript"): ("TxtImportResponse", {"revision", "volumes", "chapters"}),
         ("post", "/search/index/rebuild"): ("IndexRebuildResponse", {"chunks", "reused", "embedded", "model", "profileId", "indexedRevision"}),
         ("get", "/search/index"): ("IndexStatus", {"built", "model", "profileId", "indexedRevision", "currentRevision", "chunks", "stale", "mismatch", "reason"}),
-        ("get", "/settings/model"): ("ModelSettingsResponse", {"model", "embeddingModel", "reasoningEffort", "configPath", "profiles", "models", "modelStatus", "embeddingModelStatus"}),
+        ("get", "/settings/model"): ("ModelSettingsResponse", {"model", "embeddingModel", "reasoningEffort", "configPath", "settingsRecovery", "profiles", "models", "modelStatus", "embeddingModelStatus"}),
         ("put", "/settings/provider"): ("SettingsSavedResponse", {"saved"}),
         ("put", "/settings/provider/profiles/{profile_id}/enabled"): ("SettingsSavedResponse", {"saved"}),
         ("patch", "/settings/provider/profiles/{profile_id}"): ("SettingsSavedResponse", {"saved"}),

@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import uuid
 from contextvars import ContextVar
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +17,7 @@ from pydantic_ai.models.openai import OpenAIChatModel, OpenAIChatModelSettings
 from pydantic_ai.providers.openai import OpenAIProvider
 
 _PACKAGE: ContextVar[str | None] = ContextVar("settings_package", default=None)
+_LOG = logging.getLogger(__name__)
 
 
 def set_package(package: str | None) -> Any:
@@ -81,6 +84,44 @@ def package_settings_path(package: str | Path) -> Path:
     return Path(package).expanduser() / "settings.json"
 
 
+def _damaged_settings_recovery(path: Path) -> dict[str, str] | None:
+    """Describe a non-empty, unreadable settings file without changing it."""
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return None
+    if not raw.strip():
+        return None
+    try:
+        value = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        damaged = True
+    else:
+        damaged = not isinstance(value, dict)
+    if not damaged:
+        return None
+    try:
+        stamp = datetime.fromtimestamp(path.stat().st_mtime, UTC).strftime("%Y%m%d")
+    except OSError:
+        return None
+    prefix = f"settings_{stamp}"
+    candidate = f"{prefix}.json.backup"
+    suffix = 2
+    while path.with_name(candidate).exists():
+        candidate = f"{prefix}-{suffix}.json.backup"
+        suffix += 1
+    return {"damagedPath": str(path), "backupName": candidate}
+
+
+def _backup_damaged_settings(path: Path) -> None:
+    recovery = _damaged_settings_recovery(path)
+    if recovery is None:
+        return
+    backup = path.with_name(recovery["backupName"])
+    os.replace(path, backup)
+    _LOG.warning("Moved damaged settings %s to %s", path, backup.name)
+
+
 def _read(path: Path) -> dict[str, Any]:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
@@ -93,8 +134,9 @@ def normalize_user_settings(value: dict[str, Any]) -> dict[str, Any]:
     """Normalize legacy provider settings without writing them back to disk.
 
     This is deliberately a pure, idempotent read-side migration.  Invalid
-    profile-shaped data is returned unchanged so callers cannot mistake a
-    damaged file for a valid, empty configuration.
+    profile-shaped data is returned unchanged.  Unreadable settings files are
+    moved by ``_backup_damaged_settings`` immediately before a user-settings
+    write; this function only handles data parsed as an object.
     """
     version = value.get("version", 1)
     if version == 1:
@@ -158,6 +200,8 @@ def package_settings(package: str | Path | None = None) -> dict[str, Any]:
 
 def _write(path: Path, value: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    if path == user_settings_path() and path.is_file():
+        _backup_damaged_settings(path)
     data = (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
@@ -286,6 +330,7 @@ def model_view(package: str | Path) -> dict[str, Any]:
         ),
         "reasoningEffort": agent.get("reasoningEffort"),
         "configPath": str(user_settings_path()),
+        "settingsRecovery": _damaged_settings_recovery(user_settings_path()),
         "profiles": views,
         "modelStatus": _model_status(agent.get("model"), profiles),
         "embeddingModelStatus": _model_status(package_settings(package).get("embedding", {}).get("model") if isinstance(package_settings(package).get("embedding"), dict) else None, profiles),

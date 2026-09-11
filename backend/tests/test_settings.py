@@ -238,6 +238,102 @@ def test_missing_and_malformed_settings_are_disabled(tmp_path: Path, monkeypatch
     assert configured_model(package) is None
 
 
+def test_damaged_settings_is_previewed_without_moving_then_backed_up_on_write(
+    tmp_path: Path, monkeypatch, caplog,
+) -> None:
+    from datetime import UTC, datetime
+
+    from backend.settings import write_provider
+
+    config = tmp_path / "config"
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
+    config.mkdir()
+    path = config / "settings.json"
+    original = b'{"provider":'
+    path.write_bytes(original)
+    stamp = datetime(2020, 1, 2, 3, 4, 5, tzinfo=UTC).timestamp()
+    import os
+    os.utime(path, (stamp, stamp))
+    package = tmp_path / "book.navelstar"
+    seed_package(package)
+    client = TestClient(create_app(package))
+
+    preview = client.get("/settings/model").json()["settingsRecovery"]
+    assert preview == {"damagedPath": str(path), "backupName": "settings_20200102.json.backup"}
+    assert path.read_bytes() == original
+
+    with caplog.at_level("WARNING", logger="backend.settings"):
+        write_provider("http://one", "secret", [], "a")
+    backup = config / preview["backupName"]
+    assert backup.read_bytes() == original
+    assert json.loads(path.read_text(encoding="utf-8"))["profiles"][0]["apiKey"] == "secret"
+    assert preview["damagedPath"] in caplog.text
+    assert preview["backupName"] in caplog.text
+    assert "secret" not in caplog.text
+
+
+def test_damaged_settings_backup_avoids_existing_name(tmp_path: Path, monkeypatch) -> None:
+    import os
+    from datetime import UTC, datetime
+
+    from backend.settings import write_provider
+
+    config = tmp_path / "config"
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
+    config.mkdir()
+    path = config / "settings.json"
+    path.write_text("{broken", encoding="utf-8")
+    stamp = datetime(2020, 1, 2, tzinfo=UTC).timestamp()
+    os.utime(path, (stamp, stamp))
+    first = config / "settings_20200102.json.backup"
+    first.write_bytes(b"keep me")
+    write_provider("http://one", None, [], "a")
+    assert first.read_bytes() == b"keep me"
+    assert (config / "settings_20200102-2.json.backup").read_text(encoding="utf-8") == "{broken"
+
+
+def test_non_object_json_settings_is_backed_up(tmp_path: Path, monkeypatch) -> None:
+    from backend.settings import write_provider
+
+    config = tmp_path / "config"
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
+    config.mkdir()
+    (config / "settings.json").write_text("[]", encoding="utf-8")
+    write_provider("http://one", None, [], "a")
+    backups = list(config.glob("settings_*.json.backup"))
+    assert len(backups) == 1
+    assert backups[0].read_text(encoding="utf-8") == "[]"
+
+
+def test_settings_write_does_not_backup_missing_blank_or_valid_files(tmp_path: Path, monkeypatch) -> None:
+    from backend.settings import write_provider
+
+    for name, content in (("missing", None), ("blank", "  \n"), ("valid", "{}")):
+        config = tmp_path / name
+        monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
+        config.mkdir()
+        if content is not None:
+            (config / "settings.json").write_text(content, encoding="utf-8")
+        write_provider("http://one", None, [], "a")
+        assert not list(config.glob("*.backup")), name
+        assert (config / "settings.json").is_file()
+
+
+def test_model_view_always_exposes_null_settings_recovery_when_file_is_healthy_or_missing(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    package = tmp_path / "book.navelstar"
+    seed_package(package)
+    for config in (tmp_path / "missing", tmp_path / "healthy"):
+        monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
+        config.mkdir()
+        if config.name == "healthy":
+            (config / "settings.json").write_text("{}", encoding="utf-8")
+        body = TestClient(create_app(package)).get("/settings/model").json()
+        assert "settingsRecovery" in body
+        assert body["settingsRecovery"] is None
+
+
 def test_effort_retry_predicate_requires_parameter_name() -> None:
     from backend.settings import should_retry_reasoning_effort
     settings = {"openai_reasoning_effort": "medium"}
