@@ -281,8 +281,35 @@ function rowText(index = 0): string {
   return screen.getAllByRole("listitem")[index].textContent ?? "";
 }
 
+/**
+ * 无痕窗口、或作者在浏览器里关掉了站点数据：`sessionStorage` **取用本身就抛**，
+ * 不是回 null。回来的那个函数把它装回去。
+ *
+ * 不用 `vi.stubGlobal`：那个只能塞一个值进去，塞不出「读这个属性就炸」这件事，
+ * 而炸在属性上和炸在 `getItem` 上是两条路——这里要的是前一条。
+ */
+function blockSessionStorage(): () => void {
+  const had = Object.getOwnPropertyDescriptor(window, "sessionStorage");
+  Object.defineProperty(window, "sessionStorage", {
+    configurable: true,
+    get() {
+      throw new Error("站点数据被关掉了");
+    },
+  });
+  return () => {
+    if (had === undefined) {
+      Reflect.deleteProperty(window, "sessionStorage");
+    } else {
+      Object.defineProperty(window, "sessionStorage", had);
+    }
+  };
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
+  // 打点的记忆住在 `sessionStorage` 里，而 `sessionStorage` 不跟着 unmount 走。
+  // 不清，上一条测试记下的那个 set 会让下一条测试整条不打点。
+  sessionStorage.clear();
 });
 
 describe("面板 · 着色复用现成那一套", () => {
@@ -981,42 +1008,102 @@ describe("面板 · 动手之前先留一个回得去的点", () => {
     expect(points(sent)).toHaveLength(0);
   });
 
-  it("today: an adopt that failed and then survived a remount points a second time", async () => {
-    /*
-     * **这一条不是「期望如此」，是一道封条：它钉住的是今天的行为，而今天的行为
-     * 是一个已知的洞。**
-     *
-     * 洞在这里：凡是采纳没走到 `adopted`（写入失败、或写入成功但 status PATCH
-     * 失败），条目都停在 `pending`；那时重挂一次再采纳会**再打一个点**——两个
-     * 凭据同时落空，ref 跟着重挂没了，服务端也没有 `adopted` 可认。
-     *
-     * 不补，是因为**方向是安全的一侧（宁可多存一份也不能没有）**。最省事的修法
-     * （把 `pointed` 挪进 `sessionStorage`）会把这个方向翻过来：作者要是在两次
-     * 尝试之间改过正文，那个旧的点就不再是「改之前的样子」了。往哪个方向修是
-     * 作者的裁决，**等作者裁决**。
-     *
-     * 所以哪天这条红了，不是它坏了——是有人动了那个洞。把断言翻个面之前，先去
-     * 看一眼裁决下来没有。
-     */
+  /**
+   * 采纳失败留在 `pending`、重挂、再采纳一次。这一段原来是一道封条（「今天就是
+   * 打两个点」），**裁决下来了，翻面了。**
+   *
+   * 作者 2026-09-11 裁决，选项名叫**「记住，但正文变了就再存」**。原样留一句他挑的
+   * 那两屏：
+   *
+   * ```
+   * 历史
+   *   ┌ 应用变更前   10:02   ← 第一次采纳（失败了）
+   *   │  （重开面板，正文没动过）
+   *   └ 应用变更前   10:02   ← 沿用同一个点，不新增
+   *
+   * 历史
+   *   ┌ 应用变更前   10:02   ← 第一次采纳（失败了）
+   *   ├ 应用变更前   10:09   ← 中间作者自己改过正文，所以新存一个
+   * ```
+   *
+   * **作者没有选那个最省事的修法**（把 `pointed` 整个挪进 `sessionStorage`、只记
+   * setId）：那样的话，作者在两次尝试之间改过正文，沿用的那个旧点就不再是「改之前的
+   * 样子」。要的是**记忆 + 正文指纹**，两半都要——所以下面是三条，不是一条。
+   */
+  const remounted = async (options?: { second?: Record<string, string> }) => {
     const sent = pair();
     const first = mount(chapter);
 
     fireEvent.click((await screen.findAllByRole("button", { name: "应用" }))[0]);
     await waitFor(() => expect(points(sent)).toHaveLength(1));
     await waitFor(() => expect(first.seen.applied).toHaveLength(1));
+    // 链上报错：状态一个字没记，条目留在 `pending`——服务端那道凭据落空。
     first.setSaveStatus("saving");
     first.setSaveStatus("error");
     await settle();
     expect(patches(sent)).toHaveLength(0);
     first.unmount();
 
-    const second = mount(chapter);
+    // 重挂：`pointed` 那个 ref 跟着走了，第一道凭据也落空。
+    const second = mount(options?.second ?? chapter);
     fireEvent.click((await screen.findAllByRole("button", { name: "应用" }))[0]);
     await waitFor(() => expect(second.seen.applied).toHaveLength(1));
     await settle();
+    return sent;
+  };
 
-    // 今天就是两次。
+  it("reuses the point across a remount when the text has not moved", async () => {
+    // 甲。裁决的第一屏：前两道凭据都落空，第三道（记忆 + 指纹）接住了。
+    expect(points(await remounted())).toHaveLength(1);
+  });
+
+  it("points again when the author edited the text between the two tries", async () => {
+    // 乙。裁决的第二屏。重挂的时候作者手里那份正文已经不是打点那一刻那份了——
+    // 旧点回不到「改之前的样子」，所以要一个新的。
+    //
+    // 添的是**另起一段**：锚点所在那一段一个字没动，两条照旧判 `ready`（`ready` 比的
+    // 是段落，不是整章），所以这一条问的确实是指纹，不是「条目掉档了」。
+    //
+    // 只记 setId 不记指纹的话，这一条会是 1。
+    const sent = await remounted({
+      second: { c1: "开头甲乙丙中间庚辛壬结尾。\n作者自己又添了一段。" },
+    });
+
     expect(points(sent)).toHaveLength(2);
+  });
+
+  it("points again when sessionStorage cannot even be reached", async () => {
+    // 丙。无痕窗口、或作者在浏览器里关掉了站点数据：`sessionStorage` **取用本身
+    // 就抛**，不是回 null。取不到记忆一律当作「没有记忆」，也就是照旧再打一个点。
+    //
+    // 兜成「就当打过了」就是把方向翻到不安全的一侧——那种浏览器里的作者从此一个
+    // 回得去的点都没有。多打一个点只是历史列表里多一行。
+    const restore = blockSessionStorage();
+    try {
+      expect(points(await remounted())).toHaveLength(2);
+    } finally {
+      restore();
+    }
+  });
+
+  it("does not remember a point the backend refused to save", async () => {
+    // 记忆只许记**真的存下来了**的那一个。存不下还记，作者重开面板再试一次时这一层
+    // 会答「打过了」——他手上一个回得去的点都没有，而屏幕上什么都不会说。
+    const sent = pair({ historyFails: true });
+    const first = mount(chapter);
+
+    fireEvent.click((await screen.findAllByRole("button", { name: "应用" }))[0]);
+    await waitFor(() => expect(points(sent)).toHaveLength(1));
+    expect(first.seen.applied).toHaveLength(0); // 存不下就不动手（裁决 2）
+    await settle();
+    first.unmount();
+
+    const second = mount(chapter);
+    fireEvent.click((await screen.findAllByRole("button", { name: "应用" }))[0]);
+    await waitFor(() => expect(points(sent)).toHaveLength(2));
+    await settle();
+
+    expect(second.seen.applied).toHaveLength(0);
   });
 
   it("has already pointed by the time the 登场区间 gate asks, so cancelling there leaves the point behind", async () => {

@@ -112,6 +112,15 @@ async function settle() {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  /*
+    打点的记忆（`agent/pointMemory.ts`）住在 `sessionStorage` 里，而 `sessionStorage`
+    活得比一条测试长——和 `test-setup.ts` 里那句 `resetModelSettingsStore()` 是同一类
+    东西。下面两条采纳测试用的是同一个 `setId: "s1"` 和同一份 `work`，不清的话第二条
+    就成了「同一个标签页里第二次采纳、正文一个字没动」，按 2026-09-11 的裁决**本来就
+    该沿用那个点、不再打**——于是 `:369` 那条「取消之后历史里留着一个点」的断言读不到
+    POST。清掉 = 每条测试都从一个新标签页开始。
+  */
+  sessionStorage.clear();
 });
 
 describe("登场区间预检 · 那一发 GET 的查询串", () => {

@@ -28,6 +28,7 @@ import {
 } from "../changeList";
 import { diffChars, markClass } from "../diff";
 import { Chevron } from "../ui";
+import { pointStillFits, rememberPoint, workFingerprint } from "./pointMemory";
 
 /**
  * 变更清单 —— agent 提议改什么，作者逐条决定。
@@ -149,9 +150,20 @@ export type ChangeListPanelProps = {
    * 不是不一致的风险。
    *
    * 「一个变更集只打一个历史点」那道门（`ensurePoint`）在多份面板之间仍然成立：
-   * 它的凭据是**服务端回来的条目状态**（这个 set 里有没有 `adopted`），`pointed`
-   * 那个 ref 只是再少发几次。已知那个洞（采纳没走到 `adopted` 就重挂）宽了一点点，
-   * 方向仍在安全的一侧（多存一份，不是少存一份）。
+   * 三道凭据里有两道不挑面板——**服务端回来的条目状态**（这个 set 里有没有
+   * `adopted`），以及 `sessionStorage` 里那笔「打这个点的时候正文长什么样」的记忆
+   * （同一个标签页里几份面板共用同一个 `sessionStorage`）。
+   *
+   * ~~`pointed` 那个 ref 只是再少发几次。~~ **这句话低估了它，2026-09-11 量出来的：**
+   * 把 `pointed.current.has(...)` 那半行删掉，`ChangeListPanel.test.tsx` 里
+   * `adopts the whole chain one item at a time, through the very same path` 当场红——
+   * 「一起采纳」第二条动手的时候，第一条的 PATCH 还没转回条目状态，而第一条已经把
+   * 正文改了、指纹跟着变了，前后两道凭据同时落空，一条链十条就是十个点。它挑面板
+   * （只记本次挂载），但在链里它是**承重**的那一道。
+   *
+   * 已知那个洞（采纳没走到 `adopted` 就重挂）现在由记忆那道凭据兜着：正文一个字没动
+   * 就沿用同一个点，正文动过才再打一个（作者 2026-09-11 裁决「记住，但正文变了就再
+   * 存」）。剩下的口子方向仍在安全的一侧（多存一份，不是少存一份）。
    *
    * 一条读不回来 / 找不到的时候**要说出来**，见下面那两句话。
    *
@@ -1164,7 +1176,7 @@ export function ChangeListPanel({
   const [stranded, setStranded] = useState<string[]>([]);
   const [noPoint, setNoPoint] = useState<string[]>([]);
   const [editing, setEditing] = useState<{ itemId: string; text: string } | null>(null);
-  /** 本次挂载里已经打过点的那几个 set。见 `ensurePoint` 第二段。 */
+  /** 本次挂载里已经打过点的那几个 set。见 `ensurePoint` 抬头里的凭据一。 */
   const pointed = useRef<Set<string>>(new Set());
   /**
    * 「一起采纳」那条链正等着的那一条走完了没有（§4.7）。`null` = 没有人在等。
@@ -1299,14 +1311,36 @@ export function ChangeListPanel({
    * `rejected` 也不算（放弃一条不碰作品，也就不会有点）；同理 `stale`。这里不能
    * 简化成 `!== "pending"`。
    *
-   * 重挂之后为什么还对：它读的是**服务端回来的条目状态**（面板重挂会重新
-   * `GET /change-sets/{id}/items`），不是本次挂载的记忆。第一次采纳留下的那条
-   * `adopted` 还在，第二次采纳照样判出「打过了」。`pointed` 那一层只是**再少发
-   * 几次**，去掉它结果仍然正确——裁决 3 禁的是「只靠一个布尔」。
+   * **今天认三道凭据，任何一道成立就算「打过了」。**
    *
-   * 已知的洞：凡是采纳没走到 `adopted`（写入失败、或写入成功但 status PATCH 失败），
-   * 条目都停在 `pending`；那时重挂一次再采纳会**再打一个点**。方向是安全的一侧
-   * （宁可多存一份也不能没有），本波不补。
+   * 一、`pointed`——本次挂载里打过点的那几个 set。它挑面板、重挂即失忆，但「一起
+   * 采纳」那条链全靠它承重：见上面 `onlyItemId` 那一段里 2026-09-11 量出来的那件事。
+   *
+   * 二、**服务端回来的条目状态**（面板重挂会重新 `GET /change-sets/{id}/items`）。
+   * 第一次采纳留下的那条 `adopted` 还在，第二次采纳照样判出「打过了」。裁决 3 禁的是
+   * 「只靠一个布尔」，这一道是那条禁令的正身。（~~`pointed` 那一层只是再少发几次，
+   * 去掉它结果仍然正确~~ —— 这句原来写在这里，是错的，更正见上面那一段。）
+   *
+   * 三、**记忆 + 正文指纹**（`pointMemory.ts`）。作者 2026-09-11 裁决「记住，但正文
+   * 变了就再存」。口径是**两半一起**：`sessionStorage` 里记着这个 set 打过点，**而且**
+   * 记下的那份正文指纹和现在屏幕上的正文对得上。只对上前一半不算——作者要是在两次
+   * 尝试之间自己改过正文，那个旧的点就不再是「改之前的样子」了。取不到记忆（无痕
+   * 窗口、站点数据被关掉）一律当作「没有记忆」，也就是照旧再打一个点。
+   *
+   * 指纹在这里**现算**，不进 render / `useMemo`：它一次采纳点击只跑一次，挂到渲染路
+   * 上就成了作者每敲一个字把整本书过一遍；而且只有前两道都落空才算——链里第二条起
+   * 第一道就答了「打过了」，不该让每一步都白算一遍。
+   *
+   * **这一道有一条明知的残余，把话说小**：指纹只盖 `work.chapters` 和
+   * `work.nodeBodies` 两张表。卡片正文（`cardTextAt`）、时刻、在场区间、计划节点、
+   * 关系在 `WorkText` 里**是函数，不是表**，枚举不出来，所以指纹**不覆盖它们**——
+   * 作者只改了一张卡的描述、章正文一个字没动，这里会判成「没变」，于是沿用那个旧点。
+   * 它护的是章正文和节点正文，不是整本书。
+   *
+   * 已知的洞（第三道兜完之后剩下的那点）：第三道只在同一个标签页这一次里作数，
+   * `sessionStorage` 取用会抛的时候它整个不在场。那时凡是采纳没走到 `adopted`
+   * （写入失败、或写入成功但 status PATCH 失败），条目都停在 `pending`，重挂一次再
+   * 采纳仍然会**再打一个点**。兜底只能往这个方向兜：宁可多存一份也不能没有。
    *
    * **登场区间那道门把这个洞开大了一点，明说在这里。** 点是在 `applyToWork` 之前
    * 打的，而那道门是在 `applyToWork` 里面才问作者的——作者在门上按取消，作品一个
@@ -1321,6 +1355,9 @@ export function ChangeListPanel({
       pointed.current.has(item.setId) ||
       (itemsBySet[item.setId] ?? []).some((one) => one.status === "adopted");
     if (already) return true;
+    // 凭据三。指纹现算，而且只算到这里——前两道答得出来就不该白算一遍。
+    const fingerprint = workFingerprint(work);
+    if (pointStillFits(item.setId, fingerprint)) return true;
     // body 是 `{ source: "before-apply" }`——不带 label，文案归后端。
     const saved = await createHistoryVersion(null, "before-apply");
     if (!saved.ok) {
@@ -1328,6 +1365,8 @@ export function ChangeListPanel({
       return false;
     }
     pointed.current.add(item.setId);
+    // 记的是**打这个点的时候**正文长什么样，不是等会儿写完的样子。
+    rememberPoint(item.setId, fingerprint);
     return true;
   };
 
