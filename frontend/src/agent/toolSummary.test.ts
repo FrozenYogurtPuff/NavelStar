@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { toolSummary } from "./toolSummary";
+import { basisLine, basisLines, toolSummary } from "./toolSummary";
 // 合同正文，不是 fixture：仓库根 `contracts/` 下那一份由**后端生成**（它 introspect
 // pydantic-ai 的注册表），前后端读的是同一个文件。`?raw` 而非 JSON import —— tsconfig
 // 没开 resolveJsonModule，先例是 `model.test.ts` 读 `projection-golden.json` 那处。
@@ -2430,5 +2430,496 @@ describe("工具摘要 · 「此刻」这个别名", () => {
         nowT1,
       ),
     ).toBe("读取设定卡版本 · 沈砚 · 2 个时刻");
+  });
+});
+
+/**
+ * 「根据：」那一行的夹具：八个参数和上面那些 `toolSummary(...)` 完全一样，
+ * 一批查表、一个「此刻」。两个函数的参数表是同一张，所以这里也只包一层。
+ */
+const basis = (name: string, args: unknown): string | null =>
+  basisLine(name, args, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow);
+
+describe("根据 · read_chapter 那一行说的是「哪一章、哪几段」", () => {
+  // 作者 2026-09-11 画的那一屏上，这一行原样是 `第三章 入司 · 第 12 段`：
+  // **一个出处，不是一个动作。** 摘要行那边说的是「读取 第三章 第 12–13 段」，
+  // 两句话措辞不同是故意的，段号的换算却必须是同一套（见最后那条）。
+
+  it("两端都没给 —— 出处就是这一章，不带段号", () => {
+    expect(basis("read_chapter", { chapter_id: "c1" })).toBe("第三章");
+  });
+
+  it("两端都给了、跨好几段 —— `· 第 {s+1}–{e} 段`", () => {
+    expect(basis("read_chapter", { chapter_id: "c1", paragraph_start: 11, paragraph_end: 14 })).toBe(
+      "第三章 · 第 12–14 段",
+    );
+  });
+
+  it("两端都给了、只有一段（`e === s + 1`）—— 收成一个段号，不印 `第 12–12 段`", () => {
+    // M6 的靶子。一段就是一段，写成区间是在说「这里有好几段」——作者拿这一行去核
+    // 对的时候，`第 12–12 段` 会让他先去找第二个段号。
+    //
+    // 摘要行那边**今天仍然印 `读取 第三章 第 12–12 段`**（下面第二句钉着）。那一句
+    // 的文案家在 `prd.md` §3 的句式表上，不在这一单的范围里；这里只保证「根据」这
+    // 一侧是对的，并把两边的差别写在明处，免得下一个人以为哪边是笔误。
+    const args = { chapter_id: "c1", paragraph_start: 11, paragraph_end: 12 };
+    expect(basis("read_chapter", args)).toBe("第三章 · 第 12 段");
+    expect(
+      toolSummary(
+        "read_chapter",
+        args,
+        lookup,
+        timeLookup,
+        cardLookup,
+        beatLookup,
+        descendantLookup,
+        noNow,
+      ),
+    ).toBe("读取 第三章 第 12–12 段");
+  });
+
+  it("只给了上界 —— `· 第 1–{e} 段`", () => {
+    expect(basis("read_chapter", { chapter_id: "c1", paragraph_end: 14 })).toBe(
+      "第三章 · 第 1–14 段",
+    );
+  });
+
+  it("只给了上界、而且只有一段 —— 同样收成一个段号", () => {
+    // 单子的表里没有这一行。它落在和上面那条**同一条规矩**下（`first === last`
+    // 就只印一个号），所以不另立一支：另立一支等于让同一件事有两种说法，而两种
+    // 说法迟早各自漂。
+    expect(basis("read_chapter", { chapter_id: "c1", paragraph_end: 1 })).toBe("第三章 · 第 1 段");
+  });
+
+  it("只给了下界 —— `· 第 {s+1} 段起`", () => {
+    expect(basis("read_chapter", { chapter_id: "c1", paragraph_start: 11 })).toBe(
+      "第三章 · 第 12 段起",
+    );
+  });
+
+  it("换不到章名就原样印 id —— 同摘要行那条规矩", () => {
+    expect(basis("read_chapter", { chapter_id: "c1", paragraph_start: 11 })).toBe(
+      "第三章 · 第 12 段起",
+    );
+    expect(
+      basisLine(
+        "read_chapter",
+        { chapter_id: "c1", paragraph_start: 11 },
+        noLookup,
+        timeLookup,
+        cardLookup,
+        beatLookup,
+        descendantLookup,
+        noNow,
+      ),
+    ).toBe("c1 · 第 12 段起");
+  });
+
+  it("没有 chapter_id —— 这一行没有主语，整行不出", () => {
+    expect(basis("read_chapter", { paragraph_start: 11 })).toBeNull();
+  });
+
+  it("段号解不出来 —— 整行不出，不印一个编出来的段号", () => {
+    expect(basis("read_chapter", { chapter_id: "c1", paragraph_start: -1 })).toBeNull();
+    expect(basis("read_chapter", { chapter_id: "c1", paragraph_end: 1.5 })).toBeNull();
+  });
+
+  it("和摘要行**共用同一套段号换算** —— 两句话说的必须是同一批段落", () => {
+    /*
+      这一条是 M3 的靶子，而且是它**唯一**一条把两边钉在一起的用例：把
+      `paragraphRange` 里那个 `start + 1` 改成 `start`，下面两句必须**一起**红。
+      只红一句，就说明有人又抄了一份换算——而两处换算迟早差一，差一在这里不是
+      显示瑕疵：`第 5–105 段` 和 `第 6–105 段` 说的是两组不同的段落。
+    */
+    const args = { chapter_id: "c1", paragraph_start: 5, paragraph_end: 105 };
+    expect(
+      toolSummary(
+        "read_chapter",
+        args,
+        lookup,
+        timeLookup,
+        cardLookup,
+        beatLookup,
+        descendantLookup,
+        noNow,
+      ),
+    ).toBe("读取 第三章 第 6–105 段");
+    expect(basis("read_chapter", args)).toBe("第三章 · 第 6–105 段");
+  });
+});
+
+describe("根据 · 卡 / 计划节点 / 资料那四行走反查", () => {
+  it("read_setting_card —— `{标题}（设定卡）`", () => {
+    expect(basis("read_setting_card", { title_or_id: "k1" })).toBe("沈砚（设定卡）");
+  });
+
+  it("read_card_versions —— `{标题}（设定卡 · 历次改动）`", () => {
+    // 「看了几刻」不进这一行：那是**怎么读的**，不是**读到了什么**。出处是这张卡。
+    expect(basis("read_card_versions", { title_or_id: "k1", at_ids: ["t1", "t2"] })).toBe(
+      "沈砚（设定卡 · 历次改动）",
+    );
+  });
+
+  it("read_plan_node —— `{标题}（计划节点）`", () => {
+    expect(basis("read_plan_node", { title_or_id: "n1" })).toBe("第三幕转折（计划节点）");
+  });
+
+  it("read_material —— `{标题}（资料）`", () => {
+    expect(basis("read_material", { title_or_id: "唐代官制" })).toBe("唐代官制（资料）");
+  });
+
+  it("**id 要走反查换成标题**，不许原样回显", () => {
+    /*
+      承重的一条。`toolSummary` 那四支今天走的是 `echoSummary` /
+      `readCardVersionsSummary`，把 `title_or_id` **原样回显**——模型写 id 的那几次，
+      摘要行上就是一串裸 id。「根据」这一行是作者拿去核对的索引，印一串 id 等于没说。
+
+      把 `cardBasis` 里的 `cardLabel(...)` 换回 `titleOrId`，这四句里前三句红。
+    */
+    expect(basis("read_setting_card", { title_or_id: "k1" })).toBe("沈砚（设定卡）");
+    expect(basis("read_plan_node", { title_or_id: "n6" })).toBe("当众揭穿（计划节点）");
+    expect(basis("read_card_versions", { title_or_id: "r1" })).toBe(
+      "沈砚 →怀疑→ 程录事（设定卡 · 历次改动）",
+    );
+    // 资料那一支反查不到，退回原值——见下一条。
+    expect(basis("read_material", { title_or_id: "k1" })).toBe("沈砚（资料）");
+  });
+
+  it("反查不到就原样印 —— 同 `chapterName` / `timePointTitle` 那条规矩", () => {
+    expect(
+      basisLine(
+        "read_setting_card",
+        { title_or_id: "k1" },
+        lookup,
+        timeLookup,
+        noCardLookup,
+        beatLookup,
+        descendantLookup,
+        noNow,
+      ),
+    ).toBe("k1（设定卡）");
+  });
+
+  it("资料卡**注定**反查不到 —— `LookupCardLabel` 不认这一族", () => {
+    /*
+      这不是这一单漏接的线，是 `design.md` §4.3 定下的边界：`LookupCardLabel` 只认
+      概念、关系、计划节点三种，没有第四种。于是 `read_material` 这一行永远走「查不
+      到就原样印」那一支。
+
+      好在这个参数叫 `title_or_id`，模型多半直接写标题，退回原值仍然是句人话；真写
+      了 id 才会露出一串 ULID。要不要补第六张查表是作者的裁决，不在这一单里定——
+      写成用例是为了**这个限制一旦被悄悄改掉，这里会红**。
+    */
+    expect(basis("read_material", { title_or_id: "唐代官制" })).toBe("唐代官制（资料）");
+    expect(basis("read_material", { title_or_id: "n1" })).toBe("第三幕转折（资料）");
+  });
+
+  it("没有 title_or_id —— 整行不出", () => {
+    expect(basis("read_setting_card", {})).toBeNull();
+    expect(basis("read_card_versions", {})).toBeNull();
+    expect(basis("read_plan_node", { title_or_id: "" })).toBeNull();
+    expect(basis("read_material", { title_or_id: 3 })).toBeNull();
+  });
+});
+
+describe("根据 · 时间轴 / 搜索 / 上下文清单那三行", () => {
+  it("read_timeline 没给 at —— 出处就是整条时间轴", () => {
+    expect(basis("read_timeline", {})).toBe("时间轴");
+    expect(basis("read_timeline", { at: null })).toBe("时间轴");
+  });
+
+  it("read_timeline 给了 at —— `时间轴 · 在「{时刻标题}」`", () => {
+    expect(basis("read_timeline", { at: "t1" })).toBe("时间轴 · 在「雨夜之后」");
+  });
+
+  it("read_timeline 的 `origin` 印「初始」，不印三个英文字母", () => {
+    expect(basis("read_timeline", { at: "origin" })).toBe("时间轴 · 在「初始」");
+  });
+
+  it("read_timeline 的 `now` 换成此刻那一刻 —— 同摘要行", () => {
+    expect(
+      basisLine(
+        "read_timeline",
+        { at: "now" },
+        lookup,
+        timeLookup,
+        cardLookup,
+        beatLookup,
+        descendantLookup,
+        nowT1,
+      ),
+    ).toBe("时间轴 · 在「雨夜之后」");
+    // 没有此刻的时候 `now` 等价于 `origin`，照抄后端 `resolve_at_alias`。
+    expect(basis("read_timeline", { at: "now" })).toBe("时间轴 · 在「初始」");
+  });
+
+  it("search_text 没给 chapter_ids —— `搜索「{词}」`", () => {
+    expect(basis("search_text", { keyword: "喝酒" })).toBe("搜索「喝酒」");
+    expect(basis("search_text", { keyword: "喝酒", chapter_ids: [] })).toBe("搜索「喝酒」");
+  });
+
+  it("search_text 给了 N 章 —— `搜索「{词}」 · 限 N 章`", () => {
+    expect(basis("search_text", { keyword: "喝酒", chapter_ids: ["c1", "c2", "c3"] })).toBe(
+      "搜索「喝酒」 · 限 3 章",
+    );
+  });
+
+  it("search_text 的「根据」是**搜了什么**，不是搜出了什么", () => {
+    // 命中条数不进这一行：搜出来的那几段各自是不是根据，要看 agent 接着有没有真的
+    // 去读它们——读了就有各自的 `read_chapter` 那一行。把命中数写进来，等于替它认下
+    // 了一批它可能一眼都没看的段落。这一条钉的是那个**没有**：行里不带数字。
+    expect(basis("search_text", { keyword: "喝酒" })).toBe("搜索「喝酒」");
+  });
+
+  it("read_context_list —— 整份清单就是一样东西", () => {
+    expect(
+      basis("read_context_list", { chapter_id: "c1", beat_id: "b5", at: "t1" }),
+    ).toBe("本轮上下文清单");
+  });
+
+  it("说不出来的 args —— 整行不出，不编", () => {
+    expect(basis("search_text", {})).toBeNull();
+    expect(basis("search_text", { keyword: "喝酒", chapter_ids: "c1" })).toBeNull();
+    expect(basis("read_timeline", { at: "" })).toBeNull();
+    expect(basis("read_chapter", null)).toBeNull();
+    expect(basis("read_chapter", "第三章")).toBeNull();
+    expect(basis("read_chapter", ["c1"])).toBeNull();
+  });
+
+  it("未登记的工具不编话 —— 同 `toolSummary` 判据 6", () => {
+    expect(basis("read_everything", { chapter_id: "c1" })).toBeNull();
+  });
+});
+
+describe("根据 · 提议不是根据", () => {
+  const contract = JSON.parse(agentToolsRaw) as Record<string, readonly string[]>;
+
+  /**
+   * 合同里每一个 `propose_*`。**从合同里数出来，不在这里抄一份名单**——抄一份短
+   * 名单，后端哪天加第十三个提议工具，这里不会红、不会报错，只是那一个悄悄进了
+   * 「根据」那一块。
+   */
+  const PROPOSE_TOOLS = Object.keys(contract).filter((name) => name.startsWith("propose_"));
+
+  /**
+   * 十二个提议工具的参数**全堆在一个对象里**。
+   *
+   * 这是为了让 M1 咬得住：真去给某一个 `propose_*` 补一支出来，不管它读的是
+   * `chapter_id`、`title_or_id`、`id` 还是 `title`，手里都有一个像样的值，那一支
+   * 就真的会吐出一行字来，这条用例当场红。喂 `{}` 的话，补出来的那一支多半自己
+   * 返回 `null`，变异就白留了。
+   */
+  const EVERY_PROPOSE_ARG = {
+    chapter_id: "c1",
+    anchored_text: "自斟自饮",
+    new_text: "他没有碰那只杯子。",
+    new_description: "不饮酒。",
+    rationale: "和第三章对不上",
+    title_or_id: "k1",
+    id: "k1",
+    title: "入司",
+    description: "入司这一段",
+    body: "正文",
+    at: "t1",
+    parent_id: "n1",
+    after_id: "n6",
+    line_id: "L1",
+    exists_from: "origin",
+    exists_until: "forever",
+    a_id: "k1",
+    b_id: "k5",
+    type: "怀疑",
+  };
+
+  it("合同里真的有一批 propose_* —— 这张名单不许数出空的来", () => {
+    // 上面那个 filter 要是哪天什么都没数着（合同挪了地方、改了命名），下面那条
+    // 遍历会「零次通过」，一声不吭地全绿。这一句是它的看门人。
+    expect(PROPOSE_TOOLS.length).toBeGreaterThanOrEqual(12);
+  });
+
+  it.each(PROPOSE_TOOLS)("%s 不出现在「根据」里", (name) => {
+    /*
+      M1 的靶子。**一条提议不是根据，它是这一轮的产物。** 把它列进「根据」，等于
+      告诉作者「我参考了我自己刚写的东西」——而这一块的全部价值就是它列的每一样
+      东西都是作者自己的作品里已经有的。
+
+      提议照旧流进变更清单那一格（`proposedItemId` 那条路），这一块不碰它。
+    */
+    expect(basis(name, EVERY_PROPOSE_ARG)).toBeNull();
+  });
+});
+
+describe("根据 · 一轮凑出来的那几行", () => {
+  /** 一条工具调用：`basisLines` 只要这三个字段。 */
+  const call = (name: string, args: unknown, missed = false) => ({
+    name,
+    args: JSON.stringify(args),
+    missed,
+  });
+
+  const linesOf = (tools: readonly { name: string; args: string; missed: boolean }[]): string[] =>
+    basisLines(tools, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow);
+
+  it("按调用顺序排，不排序", () => {
+    // 调用顺序就是 agent 的推理顺序。按字典序或按工具名重排一遍，作者就再也看不出
+    // 它是先搜后读还是先读后搜。
+    expect(
+      linesOf([
+        call("search_text", { keyword: "喝酒" }),
+        call("read_chapter", { chapter_id: "c1", paragraph_start: 11, paragraph_end: 12 }),
+        call("read_setting_card", { title_or_id: "k1" }),
+      ]),
+    ).toEqual(["搜索「喝酒」", "第三章 · 第 12 段", "沈砚（设定卡）"]);
+  });
+
+  it("**查不到的那次读不进「根据」**", () => {
+    /*
+      M2 的靶子。`{"found": false}` 是一次**正常**的返回，所以它照旧在工具列表里
+      （`rounds.ts` 的 `hiddenFromAuthor` 只认 `error`，那条口径是对的）——作者该
+      看见 agent 试过查这张卡。
+
+      但它不是根据：列进去就是告诉作者「我读了沈砚这张卡」，而事实是那张卡不存在。
+    */
+    expect(
+      linesOf([
+        call("read_setting_card", { title_or_id: "k1" }, true),
+        call("read_chapter", { chapter_id: "c1" }),
+      ]),
+    ).toEqual(["第三章"]);
+  });
+
+  it("整轮都没读到东西 —— 一行都没有", () => {
+    // 「一行都没有」是 `BasisBlock` 整块消失的入口条件，所以它得是个真能出现的
+    // 状态，不是只在空数组上成立。
+    expect(linesOf([call("read_setting_card", { title_or_id: "k1" }, true)])).toEqual([]);
+    expect(linesOf([])).toEqual([]);
+  });
+
+  it("args 解不开就跳过，不编一行出来", () => {
+    expect(
+      linesOf([
+        { name: "read_chapter", args: "{不是 JSON", missed: false },
+        { name: "read_chapter", args: "", missed: false },
+        call("read_chapter", { chapter_id: "c1" }),
+      ]),
+    ).toEqual(["第三章"]);
+  });
+
+  it("**完全相同的行去重，保留第一次出现的位置**", () => {
+    /*
+      M4 的靶子。一轮里 agent 常常把同一章读两遍（先整章、再回头读同一段），两行
+      一模一样的字在屏幕上只是噪音，而它并没有多说一样东西。
+
+      「保留第一次出现的位置」是承重的，不是「反正都一样」：去重要是留最后一次，
+      这三行在屏幕上的顺序就成了「沈砚 → 第三章」，而 agent 是先读的章。
+    */
+    expect(
+      linesOf([
+        call("read_chapter", { chapter_id: "c1" }),
+        call("read_setting_card", { title_or_id: "k1" }),
+        call("read_chapter", { chapter_id: "c1" }),
+      ]),
+    ).toEqual(["第三章", "沈砚（设定卡）"]);
+  });
+
+  it("只有**完全相同**的才算重 —— 同一章的两段各留各的", () => {
+    // 去重的口径是整行字，不是「同一个工具」或「同一章」：第 12 段和第 40 段是两
+    // 个出处，合成一行就把作者读得到的东西说少了。
+    expect(
+      linesOf([
+        call("read_chapter", { chapter_id: "c1", paragraph_start: 11, paragraph_end: 12 }),
+        call("read_chapter", { chapter_id: "c1", paragraph_start: 39, paragraph_end: 40 }),
+      ]),
+    ).toEqual(["第三章 · 第 12 段", "第三章 · 第 40 段"]);
+  });
+
+  it("提议夹在中间也只是被跳过，不影响别的行的顺序", () => {
+    expect(
+      linesOf([
+        call("read_chapter", { chapter_id: "c1" }),
+        call("propose_text_change", {
+          chapter_id: "c1",
+          anchored_text: "自斟自饮",
+          new_text: "他没有碰那只杯子。",
+          rationale: "对不上",
+        }),
+        call("read_setting_card", { title_or_id: "k1" }),
+      ]),
+    ).toEqual(["第三章", "沈砚（设定卡）"]);
+  });
+
+  it("八个参数一路传到底 —— 查表和「此刻」都不是摆设", () => {
+    // 接线漏一个查表的症状是屏幕上从此印 id，而不是报错。这一条把那五个（今天用
+    // 得上的三个）和 `nowTimeId` 一起过一遍。
+    expect(
+      basisLines(
+        [
+          call("read_chapter", { chapter_id: "c1" }),
+          call("read_setting_card", { title_or_id: "k1" }),
+          call("read_timeline", { at: "now" }),
+        ],
+        lookup,
+        timeLookup,
+        cardLookup,
+        beatLookup,
+        descendantLookup,
+        nowT1,
+      ),
+    ).toEqual(["第三章", "沈砚（设定卡）", "时间轴 · 在「雨夜之后」"]);
+  });
+
+  it("**作者选中的那一屏：读过的全都列，一样不落**", () => {
+    /*
+      作者 2026-09-11 裁决的那一屏，原样：
+
+          根据：
+            第三章 入司 · 第 12 段
+            第七章 夜雨 · 第 3–9 段
+            沈砚（设定卡）
+            老鸦（设定卡）
+            搜索「喝酒」
+
+      「列全部」和「只列它说用到的」两个选项呈上去，作者点的是**全部**——这一轮它
+      翻过的，一样不落。所以这一条钉的是「**没有第三把闸**」：`missed`（没读到不
+      算读过）和去重（同一处别说两遍）之外，再添任何一条筛选规矩都会让它红，**尤
+      其是按「模型自己说它用了哪几处」来挑**。
+
+      这一屏里的「老鸦（设定卡）」就是那种「其实没派上用场」的行。它是故意留着的：
+      五六行里有两三行用不上，是呈上去时写明了、作者也接受了的代价——换来的是这
+      一行行由软件记下来、AI 编不了。谁哪天觉得这块太长想去剪，先读这一条。
+    */
+    const chapters = (chapterId: string): string | null => {
+      if (chapterId === "c1") return "第三章 入司";
+      if (chapterId === "c7") return "第七章 夜雨";
+      return null;
+    };
+    const cards = (id: string) => {
+      if (id === "k1") return { kind: "concept" as const, label: "沈砚" };
+      if (id === "k9") return { kind: "concept" as const, label: "老鸦" };
+      return null;
+    };
+    expect(
+      basisLines(
+        [
+          call("read_chapter", { chapter_id: "c1", paragraph_start: 11, paragraph_end: 12 }),
+          call("read_chapter", { chapter_id: "c7", paragraph_start: 2, paragraph_end: 9 }),
+          call("read_setting_card", { title_or_id: "k1" }),
+          call("read_setting_card", { title_or_id: "k9" }),
+          call("search_text", { keyword: "喝酒" }),
+        ],
+        chapters,
+        timeLookup,
+        cards,
+        beatLookup,
+        descendantLookup,
+        noNow,
+      ),
+    ).toEqual([
+      "第三章 入司 · 第 12 段",
+      "第七章 夜雨 · 第 3–9 段",
+      "沈砚（设定卡）",
+      "老鸦（设定卡）",
+      "搜索「喝酒」",
+    ]);
   });
 });

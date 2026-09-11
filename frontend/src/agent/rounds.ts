@@ -49,6 +49,18 @@ export type ToolTrace = {
    * 「待定」的卡。
    */
   readonly proposedItemId: string | null;
+  /**
+   * 这一次**什么都没读到**（工具返回里 `found: false`）。
+   *
+   * 它和「失败」是两件事，所以不能并进 `hiddenFromAuthor`（`:180` 那一条的口径写死
+   * 是「只认 `error`，不放宽」，而且那条口径是对的）：查不到是一次**正常的返回**，
+   * agent 据此改了主意，作者该在工具列表里看见这一次尝试。
+   *
+   * 但它不能进「根据：」那一块。列进去就是告诉作者「我读了沈砚这张卡」，而事实是
+   * 那张卡不存在——「根据」这一块的全部价值就是它列的每一样东西都真的到过 agent
+   * 手上。所以这一位单独存着，由 `toolSummary.ts` 的 `basisLines` 过滤。
+   */
+  readonly missed: boolean;
 };
 
 /**
@@ -217,6 +229,30 @@ function proposedItemIdOf(result: unknown): string | null {
 }
 
 /**
+ * 这一次读**什么都没读到**。见 `ToolTrace.missed`：它不是失败，只是不能当根据。
+ *
+ * **三条造段的路共用这一条，不写三份**——和 `hiddenFromAuthor` / `proposedItemIdOf`
+ * 同一个理由：少一处的症状是活脉络里那一行不进「根据」、重开作品之后同一轮它又
+ * 进去了，而那时候没有任何一处会报错。
+ *
+ * 收的是**原样的**返回值，不是 `renderToolValue` 之后那串字。**不许把那串字
+ * `JSON.parse` 回去**，理由同 `proposedItemIdOf`：那是把刚扔掉的结构再猜一遍，而且
+ * `renderToolValue` 对 `typeof value === "string"` 是原样返回的，parse 会在那一支上炸。
+ *
+ * 判据只有一条：**返回是个对象（不是 `null`、不是数组），并且 `found === false`。**
+ * 别的一律不算——`found` 缺席是「这个工具不回答找没找到这件事」，不是「没找到」。
+ *
+ * 十二个 `propose_*` 的返回里**没有 `found` 这个键**（`agent_tools.py` 那三处出去的
+ * 都是 `{"message": …, "item": {…}}`），所以它们在这里永远是 `false`。这不是漏判：
+ * 提议本来就进不了「根据」那一块，挡它的是 `basisLine` 那一侧的 `null`，不是这一位。
+ * 写在这里免得下一个人以为这是一条没盖到的路。
+ */
+function missedLookup(result: unknown): boolean {
+  if (typeof result !== "object" || result === null || Array.isArray(result)) return false;
+  return (result as { found?: unknown }).found === false;
+}
+
+/**
  * 一条消息的片段**按原序**产成段。
  *
  * 原来这里是 `textOf` / `toolsOf` 各扫一遍 `content`——两遍各自拍平，顺序在第一
@@ -240,6 +276,7 @@ function segmentsOf(message: RoundMessage): RoundSegment[] {
           args: typeof part.argsText === "string" ? part.argsText : "",
           result: renderToolValue(part.result),
           proposedItemId: proposedItemIdOf(part.result),
+          missed: missedLookup(part.result),
         },
       });
     } else if (isReasoningPart(part)) {
@@ -356,6 +393,7 @@ function storedToolTrace(value: unknown, index: number): ToolTrace | null {
     args: renderToolValue(call.args) ?? "",
     result: renderToolValue(call.result),
     proposedItemId: proposedItemIdOf(call.result),
+    missed: missedLookup(call.result),
   };
 }
 
@@ -397,6 +435,7 @@ function storedSegment(value: unknown, index: number): RoundSegment | null {
         args: renderToolValue(segment.args) ?? "",
         result: renderToolValue(segment.result),
         proposedItemId: proposedItemIdOf(segment.result),
+        missed: missedLookup(segment.result),
       },
     };
   }

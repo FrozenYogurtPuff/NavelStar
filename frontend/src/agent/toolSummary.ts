@@ -156,6 +156,231 @@ export function toolSummary(
   }
 }
 
+/**
+ * 「根据：」那一块里的一行——**这一轮真的读过的那一样东西叫什么**。
+ *
+ * 和 `toolSummary` 是两种语气，不是一句话的长短两版，别把它做成 `toolSummary`
+ * 的截断：`toolSummary` 说的是**这一次做了什么**（`读取 第三章 入司 第 12–13 段`，
+ * 一个动作），这里说的是**那一样东西是什么**（`第三章 入司 · 第 12 段`，一个出处）。
+ * 出处后面会被作者拿去核对，所以它得像个索引，不像一句旁白。
+ *
+ * **只认八个读工具。十二个 `propose_*` 一律 `null`**——一条提议不是根据，它是
+ * 这一轮的产物；把它列进「根据」等于说 agent 参考了自己刚写的东西。提议照旧流进
+ * 变更清单那一格，那一块这里不碰。未登记的工具同 `toolSummary`：`null`，不编。
+ *
+ * 参数表和 `toolSummary` **一模一样、顺序也一样**，八个全必填。`lookupBeatTitle`
+ * 和 `lookupPlanNodeDescendantCount` 这一侧今天一个字都用不上（节拍名只有
+ * `read_context_list` 的句子要，而这一行不带焦点；子节点数只有 `propose_plan_node_remove`
+ * 要，那一族这里全是 `null`），仍然收着：两个函数在调用处永远是挨着调的，形状一样
+ * 就没有传岔的余地；给它们省掉，哪天「根据」那一行要说节拍了，调用处得改形状，
+ * 而改形状正是最容易把三个同型查表传反的那一刻（同 `toolSummary` 那段）。
+ */
+export function basisLine(
+  name: string,
+  rawArgs: unknown,
+  lookupChapterName: LookupChapterName,
+  lookupTimePointTitle: LookupTimePointTitle,
+  lookupCardLabel: LookupCardLabel,
+  lookupBeatTitle: LookupBeatTitle,
+  lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount,
+  nowTimeId: string | null,
+): string | null {
+  if (!isDict(rawArgs)) return null;
+
+  // 同 `toolSummary`：`now` 在进 switch 之前就换成真的时刻 id，一条规矩一个地方。
+  const args = resolveNowAlias(rawArgs, nowTimeId);
+
+  switch (name) {
+    case "read_chapter":
+      return chapterBasis(args, lookupChapterName);
+    case "read_setting_card":
+      return cardBasis(args, lookupCardLabel, "设定卡");
+    case "read_card_versions":
+      return cardBasis(args, lookupCardLabel, "设定卡 · 历次改动");
+    case "read_plan_node":
+      return cardBasis(args, lookupCardLabel, "计划节点");
+    case "read_material":
+      return cardBasis(args, lookupCardLabel, "资料");
+    case "read_timeline":
+      return timelineBasis(args, lookupTimePointTitle);
+    case "search_text":
+      return searchBasis(args);
+    case "read_context_list":
+      // 清单那一份**整份就是一样东西**，不按焦点拆：作者要核的是「这一轮送出去的
+      // 是哪一份」，而那一份原文就摆在下面的抽屉里（`本轮上下文清单`），这一行只
+      // 负责说它在场。焦点进这一行会和 `toolSummary` 那句重复，而且长得多。
+      return "本轮上下文清单";
+    default:
+      // 十二个 `propose_*` 和所有未登记的工具都落在这里。**这一支永远只返回 null。**
+      return null;
+  }
+}
+
+/**
+ * 「根据」那一行里的章：`第三章 入司` / `第三章 入司 · 第 12 段` / `第三章 入司 · 第 12–14 段`。
+ *
+ * 段号换算走 `paragraphRange`，**这里一个 `+ 1` 都没有**，理由见那一段。
+ *
+ * `first === last` 收成一个段号（`第 12 段`），不印 `第 12–12 段`：一段就是一段，
+ * 写成区间是在说「这里有好几段」。这一支同时盖住两种 args——`[11, 12)`（作者在
+ * 派工单里点名的那一支）和只给上界的 `[0, 1)`（那一支单子的表里没有，但它落在
+ * 同一条规矩下，另立一支只会多一种说法）。
+ */
+function chapterBasis(args: Dict, lookupChapterName: LookupChapterName): string | null {
+  const chapterId = requiredString(args, "chapter_id");
+  if (chapterId === null) return null;
+  const name = chapterName(chapterId, lookupChapterName);
+
+  const range = paragraphRange(args);
+  if (range === MALFORMED) return null;
+
+  switch (range.kind) {
+    case "whole":
+      return name;
+    case "head":
+      return `${name} · ${paragraphClause(1, range.last)}`;
+    case "tail":
+      return `${name} · 第 ${range.first} 段起`;
+    case "span":
+      return `${name} · ${paragraphClause(range.first, range.last)}`;
+  }
+}
+
+/** 见 `chapterBasis`：一段印一个号，多段才印区间。 */
+function paragraphClause(first: number, last: number): string {
+  return first === last ? `第 ${first} 段` : `第 ${first}–${last} 段`;
+}
+
+/**
+ * 卡 / 计划节点 / 资料那四支共用的形状：`沈砚（设定卡）`、`入司这一段（计划节点）`、
+ * `唐代官制（资料）`、`沈砚（设定卡 · 历次改动）`。
+ *
+ * **走 `cardLabel`，不原样回显 `title_or_id`。** 「根据」这一行是作者拿去核对的
+ * 索引，印一串 ULID 等于没说；`cardLabel` 查得到就印现在的标题，查不到才退回原值
+ * （同 `chapterName` / `timePointTitle` 那条规矩）。
+ *
+ * ⚠️ `toolSummary` 那四支今天**没有**走 `cardLabel`（`echoSummary` /
+ * `readCardVersionsSummary` 把 `title_or_id` 原样回显），所以同一次调用在摘要行和
+ * 这一行上可能一个印 id、一个印标题。那是那四支自己的账，不在这一单的范围里。
+ *
+ * `read_material` 这一支**注定查不到**：`LookupCardLabel` 只认概念、关系、计划节点
+ * 三种（见它自己那一段，照 `design.md` §4.3），不认资料卡。于是资料那一行退回原值。
+ * 好在这个参数叫 `title_or_id`，模型多半直接写标题，退回原值通常仍然是个人话；
+ * 真写了 id 就会露出一串 ULID。补不补第六张查表是另一件事，不在这一单里定。
+ */
+function cardBasis(args: Dict, lookupCardLabel: LookupCardLabel, kindWord: string): string | null {
+  const titleOrId = requiredString(args, "title_or_id");
+  if (titleOrId === null) return null;
+  return `${cardLabel(titleOrId, lookupCardLabel)}（${kindWord}）`;
+}
+
+/**
+ * `时间轴` / `时间轴 · 在「元和三年春」`。
+ *
+ * 没给 `at` 不是残缺的 args，是另一件事（整条时间轴），同 `readTimelineSummary`。
+ * 给了就走 `timePointLabel`——`origin` 印「初始」，别的换标题，换不到退回 id。
+ */
+function timelineBasis(args: Dict, lookupTimePointTitle: LookupTimePointTitle): string | null {
+  const at = args["at"];
+  if (at === null || at === undefined) return "时间轴";
+
+  const timePointId = requiredString(args, "at");
+  if (timePointId === null) return null;
+  return `时间轴 · 在「${timePointLabel(timePointId, lookupTimePointTitle)}」`;
+}
+
+/**
+ * `搜索「喝酒」` / `搜索「喝酒」 · 限 3 章`。
+ *
+ * 搜索的「根据」是**这一次搜了什么**，不是搜出了什么：搜出来的那几段各自是不是
+ * 根据，要看 agent 接着有没有真的去读它们——读了就有各自的 `read_chapter` 那一行。
+ * 把命中条数写进这一行，等于替它认下了一批它可能一眼都没看的段落。
+ *
+ * `chapter_ids` 缺省和空数组折进同一支，抄的是 `searchTextSummary`：两种写法后端
+ * 读回来是同一个范围，界面上说成两句话，作者会以为发生了两件事。
+ */
+function searchBasis(args: Dict): string | null {
+  const keyword = requiredString(args, "keyword");
+  if (keyword === null) return null;
+
+  const chapterIds = args["chapter_ids"];
+  if (chapterIds === null || chapterIds === undefined) return `搜索「${keyword}」`;
+  if (!Array.isArray(chapterIds)) return null;
+  if (chapterIds.length === 0) return `搜索「${keyword}」`;
+  return `搜索「${keyword}」 · 限 ${chapterIds.length} 章`;
+}
+
+/**
+ * 一轮的工具调用 → 「根据：」那一块要印的几行。纯函数，顺序就是调用顺序。
+ *
+ * **作者 2026-09-11 裁决：读过的全都列，一样不落。** 他选中的那一屏是五行——两章
+ * 正文、两张设定卡、一次搜索——「（这一轮它翻过的，一样不落）」。所以这一层**只有
+ * 两把闸**：没读到的（第 1 步）不算读过，完全重复的（第 4 步）不说两遍。除此之外
+ * 一律不筛，**尤其不许按「模型自己说它用了哪几处」来挑**——这一行行是软件记下来
+ * 的，AI 编不了；按它的自述挑，这一块就退回成又一段 AI 生成的字。
+ *
+ * 代价是明说过、也被接受了的：有时会有五六行，其中两三行其实没派上用场。
+ *
+ * 五步，每一步都有它自己的用例（判据见派工单 §八）：
+ *
+ * 1. **`missed` 的那次不算根据。** 查不到的那一次读，agent 手上什么都没拿到；把它
+ *    列进「根据」，等于告诉作者「我读了沈砚这张卡」，而事实是那张卡不存在。
+ *    `rounds.ts` 的 `hiddenFromAuthor` 挡不住它——那一条只认 `error`，`found: false`
+ *    在它眼里是一次正常返回（那是对的，工具列表里它该在场）。
+ * 2. **`args` 解不开就跳过**，不编。同文件头那条：编一句比留空更糟。
+ * 3. `basisLine` 说不出来（`propose_*`、未登记的工具、残缺的 args）就跳过。
+ * 4. **完全相同的行去重，保留第一次出现的位置。** 一轮里 agent 常常把同一章读两
+ *    遍（先整章、再回头读同一段），两行一模一样的字在屏幕上只是噪音，而它并没有
+ *    多说一样东西。不同的行哪怕挨着也各留各的。
+ * 5. **不排序。** 调用顺序就是 agent 的推理顺序，按字典序或按工具名重排一遍，作者
+ *    就再也看不出它是先搜后读还是先读后搜。
+ *
+ * 参数收的是**结构上够用的最小类型**，不是 `ToolTrace`：这一层只需要三个字段，
+ * 收具体类型会把 `agent/rounds.ts` 拴死在 `toolSummary.ts` 上。写成泛型约束而不是
+ * `tools: readonly { name; args; missed }[]` 是**必须的，别顺手改简单**——理由和
+ * `history/versions.ts` 的 `versionTitle` 一模一样（那一段 docstring 讲得更细）：
+ * 后者会触发 TypeScript 对**新鲜对象字面量**的多余属性检查，调用处直接写一个带
+ * 别的字段的字面量进来就是 `TS2353`，而那正是测试里最自然的写法。
+ */
+export function basisLines<
+  T extends { readonly name: string; readonly args: string; readonly missed: boolean },
+>(
+  tools: readonly T[],
+  lookupChapterName: LookupChapterName,
+  lookupTimePointTitle: LookupTimePointTitle,
+  lookupCardLabel: LookupCardLabel,
+  lookupBeatTitle: LookupBeatTitle,
+  lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount,
+  nowTimeId: string | null,
+): string[] {
+  const lines: string[] = [];
+  for (const tool of tools) {
+    if (tool.missed) continue;
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(tool.args);
+    } catch {
+      continue;
+    }
+
+    const line = basisLine(
+      tool.name,
+      parsed,
+      lookupChapterName,
+      lookupTimePointTitle,
+      lookupCardLabel,
+      lookupBeatTitle,
+      lookupPlanNodeDescendantCount,
+      nowTimeId,
+    );
+    if (line === null) continue;
+    if (lines.includes(line)) continue;
+    lines.push(line);
+  }
+  return lines;
+}
+
 function searchTextSummary(args: Dict): string | null {
   const keyword = requiredString(args, "keyword");
   if (keyword === null) return null;
@@ -168,32 +393,74 @@ function searchTextSummary(args: Dict): string | null {
 }
 
 /**
- * 存的是 **0 起半开** `[start, end)`（`agent.py` 里的 `read_chapter_tool`），显示是
- * **1 起闭区间**。
+ * `read_chapter` 这一次读的是哪一段到哪一段，**已经换算成 1 起闭区间**。
  *
- * 换算只在这里做一次（`design.md` §5）：两处换算迟早差一，而差一在这里不是
- * 显示瑕疵——`第 5–105 段` 和 `第 6–105 段` 说的是**两组不同的段落**，印错就是
- * 把作者读过的那一批说成另一批。
+ * 四支各是一件不同的事，不是同一句话的四种排版：
+ *
+ * - `whole` —— 两端都没给，整章。
+ * - `head` —— 只给了上界 `[0, e)`：从头起 `last` 段。`last` 既是段数也是最后一段
+ *   的 1 起段号（`[0, e)` 就是第 1 段到第 e 段），两个调用方各取所需，不是巧合
+ *   也不是重载——0 起半开的左端是 0 的时候这两个数**本来就相等**。
+ * - `tail` —— 只给了下界 `[s, s+100)`：从 `first` 段起，上界是后端的事，不进句子。
+ * - `span` —— 两端都给了 `[s, e)`：`first` 到 `last`。
+ *
+ * 段号的换算**只在这一个函数里做**（`design.md` §5）。措辞留在各自的调用方
+ * （`readChapterSummary` 印「读取 …」，`basisLine` 印「根据」那一行），换算在这里。
+ *
+ * 为什么这条是这个文件里最硬的一条：两处换算迟早差一，而差一在这里不是显示
+ * 瑕疵——`第 5–105 段` 和 `第 6–105 段` 说的是**两组不同的段落**，印错就是把作者
+ * 读过的那一批说成另一批。
+ *
+ * 判据：把下面那个 `start + 1` 改成 `start`，`readChapterSummary` 的老用例和
+ * `basisLine` 的新用例**必须一起红**。只红一边，就说明有人又抄了一份换算。
+ */
+type ParagraphRange =
+  | { kind: "whole" }
+  | { kind: "head"; last: number }
+  | { kind: "tail"; first: number }
+  | { kind: "span"; first: number; last: number };
+
+function paragraphRange(args: Dict): ParagraphRange | typeof MALFORMED {
+  const start = paragraphIndex(args["paragraph_start"]);
+  const end = paragraphIndex(args["paragraph_end"]);
+  if (start === MALFORMED || end === MALFORMED) return MALFORMED;
+
+  if (start === null) {
+    // 两端都是 null：整章（后端的上限 100 段是它的事，句子里不提）
+    if (end === null) return { kind: "whole" };
+    // [0, e)
+    return { kind: "head", last: end };
+  }
+  // **0 起半开 → 1 起闭区间，全仓就这一行。**
+  const first = start + 1;
+  // [s, s+100)
+  if (end === null) return { kind: "tail", first };
+  // [s, e)
+  return { kind: "span", first, last: end };
+}
+
+/**
+ * 段号那套 0 起半开 → 1 起闭区间的换算**不在这里**，在 `paragraphRange` 头上——
+ * 那一段 docstring 连同它的判据一起搬过去了。这里只管措辞。
  */
 function readChapterSummary(args: Dict, lookupChapterName: LookupChapterName): string | null {
   const chapterId = requiredString(args, "chapter_id");
   if (chapterId === null) return null;
   const name = chapterName(chapterId, lookupChapterName);
 
-  const start = paragraphIndex(args["paragraph_start"]);
-  const end = paragraphIndex(args["paragraph_end"]);
-  if (start === MALFORMED || end === MALFORMED) return null;
+  const range = paragraphRange(args);
+  if (range === MALFORMED) return null;
 
-  if (start === null) {
-    // 两端都是 null：整章（后端的上限 100 段是它的事，句子里不提）
-    if (end === null) return `读取 ${name}`;
-    // [0, e)
-    return `读取 ${name} 前 ${end} 段`;
+  switch (range.kind) {
+    case "whole":
+      return `读取 ${name}`;
+    case "head":
+      return `读取 ${name} 前 ${range.last} 段`;
+    case "tail":
+      return `读取 ${name} 第 ${range.first} 段起`;
+    case "span":
+      return `读取 ${name} 第 ${range.first}–${range.last} 段`;
   }
-  // [s, s+100)
-  if (end === null) return `读取 ${name} 第 ${start + 1} 段起`;
-  // [s, e)
-  return `读取 ${name} 第 ${start + 1}–${end} 段`;
 }
 
 /**

@@ -691,9 +691,128 @@ describe("提议记下的那一条的 id", () => {
     expect(Object.keys(tool).sort()).toEqual([
       "args",
       "id",
+      "missed",
       "name",
       "proposedItemId",
       "result",
     ]);
+  });
+});
+
+describe("这一次什么都没读到（`missed`）", () => {
+  /*
+    `missed` 和 `hiddenFromAuthor` 是**两把不同的闸**，这一整个 describe 就是为了
+    让这件事在测试里也分得开：
+
+    - `hiddenFromAuthor`（上面那个 describe）管的是「这一次**不给作者看**」——只认
+      `error` 和还没回来的。`{"found": false}` 不在里面，判据 4 钉着。
+    - `missed` 管的是「这一次**不算读过**」——它照旧在工具列表里出现（作者该看见
+      agent 试过查这张卡），但不进「根据：」那一块。查不到的东西不是根据。
+
+    判据是**返回值本身的形状**：返回是个对象、且 `found === false`。收的是原样的
+    返回值，不是 `renderToolValue` 之后那串字——那串字是给人看的，把它 `JSON.parse`
+    回去等于把显示层当数据层用，显示层的措辞哪天一改，这一位就悄悄失灵。
+
+    三条造段的路（活的 / 存下来的 segments / 存下来的 toolCalls）共用 `rounds.ts`
+    里同一个 helper，所以这里一条路一条用例：哪天有人只给其中一条接上，另外两条
+    必须红。
+  */
+
+  const notFound = { found: false, message: "没有这张卡" };
+  const found = { found: true, text: "沈砚，字子昭。" };
+
+  it("判据 1 · 活的那条", () => {
+    const rounds = buildRounds([
+      user("沈砚这张卡上写了什么"),
+      assistant([
+        toolCall("t1", "read_setting_card", '{"title_or_id":"老鸦"}', notFound),
+        toolCall("t2", "read_setting_card", '{"title_or_id":"沈砚"}', found),
+      ]),
+    ]);
+    // 两次都还在列表里 —— `missed` 不是第二把 `hiddenFromAuthor`。
+    expect(rounds[0].tools.map((tool) => tool.name)).toEqual([
+      "read_setting_card",
+      "read_setting_card",
+    ]);
+    expect(rounds[0].tools.map((tool) => tool.missed)).toEqual([true, false]);
+  });
+
+  it("判据 2 · 后端给了 segments 那条", () => {
+    const parsed = parseStoredThread({
+      rounds: [
+        {
+          userMessage: "沈砚这张卡上写了什么",
+          segments: [
+            { kind: "tool", name: "read_setting_card", args: {}, result: notFound },
+            { kind: "tool", name: "read_setting_card", args: {}, result: found },
+          ],
+        },
+      ],
+    });
+    if (parsed.kind !== "ok") throw new Error("fixture broken");
+    expect(parsed.rounds[0].tools.map((tool) => tool.missed)).toEqual([true, false]);
+  });
+
+  it("判据 3 · 兜底那条（toolCalls 拼出来的）", () => {
+    const parsed = parseStoredThread({
+      rounds: [
+        {
+          userMessage: "沈砚这张卡上写了什么",
+          toolCalls: [
+            { name: "read_setting_card", args: {}, result: notFound },
+            { name: "read_setting_card", args: {}, result: found },
+          ],
+        },
+      ],
+    });
+    if (parsed.kind !== "ok") throw new Error("fixture broken");
+    expect(parsed.rounds[0].tools.map((tool) => tool.missed)).toEqual([true, false]);
+  });
+
+  it("认的是 `found === false` 这一个形状，别的一概算读到了", () => {
+    /*
+      这一条是拦「顺手放宽」的。把判据写松一点（比如 `!result.found`、或者认
+      `found` 是假值），下面这几种返回就会被一起当成「没读到」，而它们其实都读到
+      了东西：
+
+      - 串字和数组没有 `found` 这个键 —— `search_text` 就回数组。
+      - `found: 0` / `found: ""` 不是后端会回的形状，但 `!result.found` 认它们。
+      - `found` 压根不在的对象（多数读工具正常返回就长这样）。
+    */
+    const rounds = buildRounds([
+      user("查一圈"),
+      assistant([
+        toolCall("t1", "search_text", "{}", ["第三章 · 第 12 段"]),
+        toolCall("t2", "read_chapter", "{}", "一整段串字"),
+        toolCall("t3", "read_plan_node", "{}", { title: "入司", children: [] }),
+        toolCall("t4", "read_timeline", "{}", { found: 0 }),
+        toolCall("t5", "read_material", "{}", { found: "" }),
+        toolCall("t6", "read_context_list", "{}", 7),
+      ]),
+    ]);
+    expect(rounds[0].tools.map((tool) => tool.missed)).toEqual([
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+    ]);
+  });
+
+  it("提议那十二个没有 `found` 这个键，所以它们永远不是「没读到」", () => {
+    // 写在这里免得下一个人以为这是一条没盖到的路：`append_item` 回的是
+    // `{message, item}`，没有 `found`。提议本来也不该进「根据」——那一侧由
+    // `basisLine` 对 `propose_*` 返回 `null` 挡着，和这一位无关，两道各管各的。
+    const rounds = buildRounds([
+      user("改一下"),
+      assistant([
+        toolCall("t1", "propose_text_change", "{}", {
+          message: "已记入清单第 1 条",
+          item: { id: "i1" },
+        }),
+      ]),
+    ]);
+    expect(rounds[0].tools[0].missed).toBe(false);
   });
 });

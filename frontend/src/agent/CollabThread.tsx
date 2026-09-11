@@ -29,6 +29,7 @@ import {
 } from "./rounds";
 import { toolDisplayName } from "./toolNames";
 import {
+  basisLines,
   toolSummary,
   type LookupBeatTitle,
   type LookupCardLabel,
@@ -236,7 +237,7 @@ function PinnedThread({
    * **真发出去的请求体却永远是挂载那一刻的那一份**。
    *
    * 这条错法之前在树上活了很久没被抓住，因为它错得极安静：`send` 里记进
-   * `sentContexts` 的是 `params.current`（新的、对的），所以「展开本轮依据 → 本轮
+   * `sentContexts` 的是 `params.current`（新的、对的），所以「展开本轮明细 → 本轮
    * 上下文清单」给作者看的是对的，只有真出到线上的那一份是旧的。要看见它，断言
    * 就得落在 `POST /agent/chat` 的请求体上，不能落在界面上——
    * `VariantAWrite.test.tsx` 的 `sentContextText()` 与 `margin-panel.test.tsx`
@@ -359,7 +360,7 @@ function PinnedThread({
    *
    * 走的是**同一个 `send`**，不是 `runtime.thread.append` 的第二个调用点：清单原文
    * 要按发送顺序记一笔、待写入要先发、上一次的失败要清掉。这三件里漏掉任何一件，
-   * 这一轮在「展开本轮依据」里就少一块或者带着别人的清单，而屏幕上看不出来。
+   * 这一轮在「展开本轮明细」里就少一块或者带着别人的清单，而屏幕上看不出来。
    *
    * **只发一次**，靠的是两件事，两件各管各的一段：
    *
@@ -373,7 +374,7 @@ function PinnedThread({
    *    ——上层那次清空是 setState，在同一拍里救不了场。眼下真会发生这件事的只有一
    *    处：`main.tsx` 把整个 App 包在 `StrictMode` 里，开发态下挂载那一次的 effect
    *    会跑 → 清理 → 再跑一遍，两遍拿到同一份 `pendingAsk`。没有这本账，`send` 就
-   *    进去两次，`sentContexts` 按发送顺序压两笔，此后每一轮「展开本轮依据」拿到的
+   *    进去两次，`sentContexts` 按发送顺序压两笔，此后每一轮「展开本轮明细」拿到的
    *    都是别人那一轮的清单，错位一格且屏幕上看不出来。守卫见同一个文件里
    *    「挂载时 effect 跑两遍（StrictMode）」。
    *
@@ -752,7 +753,7 @@ function ThinkingBlock({ texts, blockId }: { texts: readonly string[]; blockId: 
  * 工具中文名」）。查表用的仍是**原始英文名**：`toolSummary` 认的是后端那套函数名，
  * 把中文名喂给它，二十条摘要句会一起变成 `null`。屏幕上换字，派给底下的还是原名。
  *
- * 原始 args/result 的 `<pre>` 不在这里——它还在下面「展开本轮依据」里原地不动
+ * 原始 args/result 的 `<pre>` 不在这里——它还在下面「展开本轮明细」里原地不动
  * （那是 C-U1，本任务不做）。
  */
 function ToolLine({
@@ -936,9 +937,12 @@ export function RoundCard({
     39-D：**整张卡也能收起，默认展开**。收起是作者主动做的动作，不是初始态——
     一进来就收着的话，他得先把每一轮点开才知道自己在看什么。
 
-    和下面「展开本轮依据」是**两件事，各管各的**：那一颗管的是这一轮的凭据
-    （上下文清单、原始 args/result），这一颗管的是这一轮本身在不在屏幕上。合成
-    一颗就等于说「想收起这一轮」和「想看这一轮的依据」是同一个念头。
+    和下面「展开本轮明细」是**两件事，各管各的**：那一颗管的是这一轮的原始材料
+    （上下文清单、原样 args/result），这一颗管的是这一轮本身在不在屏幕上。合成
+    一颗就等于说「想收起这一轮」和「想看这一轮的明细」是同一个念头。
+
+    「根据：」那一块**不归这两颗里的任何一颗管**：它跟着回答走，这一轮在屏幕上
+    它就在，理由见下面 `BasisBlock` 那一处。
   */
   const [showRound, setShowRound] = useState(true);
   const detailId = `round-detail-${round.id}`;
@@ -1050,6 +1054,37 @@ export function RoundCard({
               </div>
             ),
           )}
+          {/*
+            作者 2026-09-11 画的那一屏：回答下面跟着一块「根据：」，列出这一轮**真的
+            读过**的东西。
+
+            **缺省就看得见，不是点开才有的。** 他画的那一块是跟着回答一起出现的
+            ——「根据」不是凭据抽屉里的原始材料（那是下面那颗按钮管的事），它是回答
+            本身的一部分：一句「这一章和前面对不上」如果要作者再点一下才知道它是照
+            着哪几段说的，那句话在被点开之前就只是个断言。所以它在 `open` 外面。
+
+            **一行都没有的时候整块不出现**，不画一个空的「根据：」抬头：空抬头是在
+            说「这一轮有根据，只是没列出来」，而事实是这一轮没读任何东西（或者读到
+            的东西一样都没查着）。那种时候什么都不说才是实话。
+
+            行由 `basisLines` 算（纯函数，在 `toolSummary.ts`）：这一格只管画。
+          */}
+          <BasisBlock
+            tools={round.tools}
+            nowTimeId={nowTimeId}
+            lookupChapterName={lookupChapterName}
+            lookupTimePointTitle={lookupTimePointTitle}
+            lookupCardLabel={lookupCardLabel}
+            lookupBeatTitle={lookupBeatTitle}
+            lookupPlanNodeDescendantCount={lookupPlanNodeDescendantCount}
+          />
+          {/*
+            这颗按钮原来叫「展开本轮依据」。上面那一块进来之后，屏幕上「依据」成了
+            两样东西——作者读到的那一块叫「根据」，而这里摊开的是原始 args / result
+            和送出去的清单原文。两个词只差一个字，指的却是「结论的出处」和「这一轮
+            的原始材料」两件事。所以这一颗改叫**明细**，把「根据 / 依据」这个词让给
+            上面那一块。抽屉里那两个小标题不动。
+          */}
           <button
             type="button"
             onClick={() => setOpen(!open)}
@@ -1057,7 +1092,7 @@ export function RoundCard({
             aria-controls={detailId}
             className="mt-2 text-[12px] text-[#8b5716] underline underline-offset-2"
           >
-            {open ? "收起本轮依据" : `展开本轮依据 · 工具 ${round.tools.length}`}
+            {open ? "收起本轮明细" : `展开本轮明细 · 工具 ${round.tools.length}`}
           </button>
           {open && (
             <div id={detailId} className="mt-2 space-y-2 border-t border-[#ece5dc] pt-2">
@@ -1134,6 +1169,62 @@ export function RoundCard({
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * 回答底下那一块「根据：」。**跟着回答一起出现，不是点开才有的**——理由写在
+ * `RoundCard` 里调用它的那一处。
+ *
+ * 它和抽屉里「agent 调过的工具」列的是**同一批调用的两件事**，不是同一张表的详略
+ * 两版：那一块按调用逐条列，带原样 args / result，一次读不到东西的调用也在（作者
+ * 要看见 agent 试过什么）；这一块列的是**读到手的东西**，查不到的那次不在、提议
+ * 不在、同一样东西读两遍只算一行。所以两处的条数经常对不上，那是对的。
+ *
+ * 没有一行可列就整块不画，连抬头一起。
+ */
+function BasisBlock({
+  tools,
+  nowTimeId,
+  lookupChapterName,
+  lookupTimePointTitle,
+  lookupCardLabel,
+  lookupBeatTitle,
+  lookupPlanNodeDescendantCount,
+}: {
+  tools: readonly ToolTrace[];
+  nowTimeId: string | null;
+  lookupChapterName: LookupChapterName;
+  lookupTimePointTitle: LookupTimePointTitle;
+  lookupCardLabel: LookupCardLabel;
+  lookupBeatTitle: LookupBeatTitle;
+  lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount;
+}) {
+  const lines = basisLines(
+    tools,
+    lookupChapterName,
+    lookupTimePointTitle,
+    lookupCardLabel,
+    lookupBeatTitle,
+    lookupPlanNodeDescendantCount,
+    nowTimeId,
+  );
+  if (lines.length === 0) return null;
+  return (
+    <section className="mt-2 border-l-2 border-[#ece5dc] pl-2">
+      <h4 className="text-[12px] font-medium text-[#75695f]">根据：</h4>
+      {/*
+        `key` 用行本身：`basisLines` 已经去过重，这一批字符串两两不同，而位置在
+        重算时会整体挪（agent 多调一次工具，后面每一行的下标都变一位）。
+      */}
+      <ul className="mt-0.5 space-y-0.5">
+        {lines.map((line) => (
+          <li key={line} className="text-[12px] leading-5 text-[#81766d]">
+            {line}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
