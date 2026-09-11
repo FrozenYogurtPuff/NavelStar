@@ -8,21 +8,29 @@ import { storedThreadWithProposals } from "../test-setup";
 import { VariantA } from "../variants/VariantA";
 
 /**
- * 页边协作那一格接得对不对 —— 只有从 `VariantAWrite` 这一头进来才问得出的十一件事。
+ * 页边协作那一格接得对不对 —— 只有从 `VariantAWrite` 这一头进来才问得出的十六件事。
  *
  * `CollabThread.test.tsx` 问的是这一格自己的行为，props 是喂进去的。喂错了它测
  * 不出来：焦点标签写死成别的章、清单换成另一份、此刻传成一个已经删掉的 id ——
  * 三种都不会报错，只会让 agent 安静地读错东西。所以接线本身要单独有一条。
  *
- * 中间五件是**五个查表回调**（`lookupTimePointTitle` / `lookupCardLabel` 的三支 /
- * `lookupChapterName` / `lookupPlanNodeDescendantCount`）。它们同一个病：这一头忘了
- * 接、或者接了个 `() => null`，
+ * 中间九件钉的是**四个查表回调**（`lookupTimePointTitle` / `lookupCardLabel` /
+ * `lookupChapterName` / `lookupPlanNodeDescendantCount`）。`lookupCardLabel` 一个人占
+ * 五条——它认得出的四支（概念 / 关系 / 计划节点 / 资料）各一条，外加「别族查到了要当
+ * 没查到」那一条；`lookupPlanNodeDescendantCount` 占两条（接上了没有 + 口径对不对），
+ * 另外两个各一条。（「焦点头是那个稳定写法」那一条夹在中间，它问的不是查表。）
+ *
+ * 这四个查表同一个病：这一头忘了接、或者接了个 `() => null`，
  * `CollabThread.test.tsx` 和 `toolSummary.test.ts` 一条都不会红——那两边的查表
  * 都是夹具，只认得几个编出来的 id。屏幕上的后果是一行**看着很正常、但指不到
- * 东西**的字。实测过：把 `lookupCardLabel` 的三支挨个删掉、把 `lookupChapterName`
- * 改成恒为 `null`，全量 1329 条一条不红。
+ * 东西**的字。这件事量过两次，都记在这里，因为两次量的是不同那天的仓库：
+ * 一次是 `lookupCardLabel` 还只有三支、全量 1329 条的那天——把那三支挨个删掉、把
+ * `lookupChapterName` 改成恒为 `null`，一条不红；一次是 2026-09-11 补上第四支（资料
+ * 卡）的时候——把 `VariantAWrite.tsx` 里 `planWork.materials` 那两行删掉、或者把
+ * `kind` 报成别族，`src/agent` 全部 530 条一条不红。下面「资料卡的标题从这一头就接
+ * 上了」和「别族查到了要当没查到」两条就是为这几条变异写的。
  *
- * 第五个查表（`lookupPlanNodeDescendantCount`）比另外四个多带一件事：**它不是接上
+ * 最后一个查表（`lookupPlanNodeDescendantCount`）比另外三个多带一件事：**它不是接上
  * 就完，还有一个口径。** `model.ts` 的 `subtreeOf` 是含自己的，接线那一侧写的是
  * `subtreeOf(work, node).length - 1`——少减那一次，屏幕上每一个数都大一。
  * `toolSummary.test.ts` 那边的查表是张写死的表（`n1 → 2`），减不减那一下在那边根本
@@ -125,7 +133,7 @@ function shownContextList(): string {
  * **关系那些行取不出来，所以不取。** 面板上写的是 `沈砚 →怀疑→ 程录事`，送出的原文
  * 里写的是 `沈砚对程录事（怀疑）`——同一条关系的两种写法，本来就不是同一串字。拿面板
  * 那一串去 `toContain` 送出的那一份，红的不是接线错了，是这两种写法不同。所以这里只
- * 收不带箭头的那些行；关系接得对不对由别处问（下面那五个查表各有自己的一条）。
+ * 收不带箭头的那些行；关系接得对不对由别处问（下面那四个查表各有自己的用例）。
  */
 function checkedTitles(): string[] {
   return screen
@@ -158,7 +166,7 @@ async function openToolBlocks() {
     expect(screen.getAllByRole("button", { name: /^工具 · / }).length).toBeGreaterThan(0),
   );
   for (const toggle of screen.getAllByRole("button", { name: /^工具 · / })) {
-    // 只点还关着的那些。无条件点的话「默认折叠」就被这五条一起守着了，而它们问的
+    // 只点还关着的那些。无条件点的话「默认折叠」就被这九条一起守着了，而它们问的
     // 不是那件事——那是 `CollabThread.test.tsx` 里判据 C-2 的活。这一句让默认哪天
     // 换了，红的还是该红的那一条。
     if (toggle.getAttribute("aria-expanded") === "false") fireEvent.click(toggle);
@@ -169,8 +177,8 @@ async function openToolBlocks() {
  * 一轮里只发生一次工具调用，跑完把摘要那一行留在屏幕上。
  *
  * 事件形状照抄上面「时刻标题从这一头就接上了」那一条：`TOOL_CALL_ARGS` 的
- * `delta` 是一整串 JSON。工具名和 args 由调用方给，因为下面四条要问的正是
- * 「**这四个查表分别接上了没有**」，args 是唯一的入口。
+ * `delta` 是一整串 JSON。工具名和 args 由调用方给，因为下面八条要问的正是
+ * 「**各支查表分别接上了没有**」，args 是唯一的入口。
  */
 async function askWithTool(toolCallName: string, args: Record<string, unknown>) {
   stubBackend([
@@ -332,11 +340,15 @@ describe("页边协作接进 MarginPanel", () => {
   });
 
   /*
-   * 下面四条各钉一个查表回调，形状一样：
+   * 下面这一批各钉一支查表回调。其中五条（概念卡 / 关系卡 / 计划节点 / 资料卡 /
+   * 章节名）形状一样：
    *
    * 1. 断**名字在屏幕上**——查表接上了；
    * 2. 断**裸 id 不在屏幕上**——这一条是关键。只断名字的话，查表退化成 `null`
    *    之后句式恰好还印得出别的什么，测试照样绿。
+   *
+   * 夹在中间的「带 N 个子节点」/「叶子后面不缀括号」两条不是这个形状：它们钉的是
+   * `lookupPlanNodeDescendantCount` 的**口径**，各自带着自己的注释。
    *
    * 夹具坏了一律直接抛，不给兜底值：理由和上面那条焦点头里写的一样，一个
    * 「安全」的默认值会把断言悄悄变成永远成立。
@@ -380,7 +392,7 @@ describe("页边协作接进 MarginPanel", () => {
   });
 
   it("计划节点的标题从这一头就接上了 —— 而且前缀跟着**查到的是什么**走", async () => {
-    // 这一条比另外三条多断一件事：**前缀**。反查回来的 `kind` 要是全被写成
+    // 这一条比另外四条多断一件事：**前缀**。反查回来的 `kind` 要是全被写成
     // `"concept"`，名字照样对得上（还是「名册第三十七行」），只有前缀会从
     // 「提议改计划节点描述」变成「提议改设定卡描述」——只断名字的话这一条会绿。
     const node = work.nodes.find((item) => item.id === "n2");
@@ -400,6 +412,23 @@ describe("页边协作接进 MarginPanel", () => {
     expect(
       screen.queryByText(new RegExp(`提议改设定卡描述 · ${node.title}`)),
     ).not.toBeInTheDocument();
+  });
+
+  it("资料卡的标题从这一头就接上了 —— 摘要里是标题，不是 m1", async () => {
+    // `lookupCardLabel` 的第四支（124-FE 补的那一支）。它和上面三支不同的地方：另外
+    // 三支哪怕接线断了，`toolSummary.test.ts` 的族过滤那一批还各自有一条在夹具查表上
+    // 守着；资料卡这一支的接线（`VariantAWrite.tsx` 里 `planWork.materials` 那两行）
+    // 在这一条之前**全仓没有一条测试盖得住**——实测过：那两行整个删掉、或者把
+    // `kind: "material"` 写成 `"concept"`，`src/agent` 全部 530 条一条不红。
+    const material = work.materials.find((item) => item.id === "m1");
+    if (material === undefined) throw new Error("fixture broken: 作品里没有资料卡 m1");
+
+    await askWithTool("read_material", { title_or_id: "m1" });
+
+    await waitFor(() =>
+      expect(screen.getByText(`读取资料卡 · ${material.title}`)).toBeInTheDocument(),
+    );
+    expect(screen.queryByText(/读取资料卡 · m1/)).not.toBeInTheDocument();
   });
 
   it("「带 N 个子节点」里那个数是整棵子树的后代数 —— 不含自己", async () => {
@@ -465,6 +494,36 @@ describe("页边协作接进 MarginPanel", () => {
       expect(screen.getByText("提议改 第2章 名册 · 「墨点」")).toBeInTheDocument(),
     );
     expect(screen.queryByText(/提议改 c2/)).not.toBeInTheDocument();
+  });
+
+  /*
+   * 族过滤的另一半，也只有从这一头才问得出：**别族查到了，要当没查到。**
+   *
+   * 上面那几条守的是「查到了就得印名字」。这一条守的是反面：`read_setting_card` 报了
+   * 一张**资料卡**的 id——后端那一支查的是 `_cards`，那一次其实什么都没找到（而且不抛
+   * 异常），所以屏幕上必须退回裸 `m1`，不许把那张资料卡现在的标题印出来。
+   *
+   * `toolSummary.test.ts` 里族过滤那一批（F1–F4 / B1–B4）全跑在夹具查表上，认的是几个
+   * 编出来的 id；真的 `session.planWork.materials` 那一头，在这一条之前一条都没进去过。
+   *
+   * **和上面那条资料卡的用例各管一件事，不要合并成一条。** 把接线里 `materials` 那两行
+   * 删掉（查表回 `null`），这一条会保持绿——退回裸 id 本来就是对的；咬那件事的是上面
+   * 那一条。这一条咬的是 `toolSummary.ts` 里 `SETTING_CARD_KINDS` 那张族表：往里加一个
+   * `"material"`，红的就是这一条。
+   */
+  it("别族查到了要当没查到 —— 拿资料卡 id 问设定卡，摘要里是裸 m1", async () => {
+    const material = work.materials.find((item) => item.id === "m1");
+    if (material === undefined) throw new Error("fixture broken: 作品里没有资料卡 m1");
+    // 夹具地基：`m1` 不许同时是设定卡那一族里的东西，否则这一条问的就不是族过滤了。
+    if (work.concepts.some((item) => item.id === "m1"))
+      throw new Error("fixture broken: m1 同时是概念卡，这一条测不出族过滤");
+    if (work.relations.some((item) => item.id === "m1"))
+      throw new Error("fixture broken: m1 同时是关系卡，这一条测不出族过滤");
+
+    await askWithTool("read_setting_card", { title_or_id: "m1" });
+
+    await waitFor(() => expect(screen.getByText("读取设定卡 · m1")).toBeInTheDocument());
+    expect(screen.queryByText(`读取设定卡 · ${material.title}`)).not.toBeInTheDocument();
   });
 
   /*
