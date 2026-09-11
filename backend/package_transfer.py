@@ -114,7 +114,10 @@ def _extract_zip_safely(artifact: Path, destination: Path) -> None:
 
 
 def _repair_dangling_card_existence_bounds(staging: Path) -> int:
-    """Clear card bounds that refer to no imported time point."""
+    """Clear card bounds that refer to no imported time point.
+
+    The concept/relation × exists_from/exists_until four cells are pinned by T16/T15.
+    """
     work = staging / "work.sqlite3"
     repaired = 0
     with sqlite3.connect(work) as connection:

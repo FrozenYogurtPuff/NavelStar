@@ -438,6 +438,47 @@ def test_import_clears_dangling_card_existence_bounds(tmp_path: Path) -> None:
     assert all(project(work, card, point)["state"] == "active" for point in [None, *points])
 
 
+def test_import_clears_dangling_relation_existence_bounds(tmp_path: Path) -> None:
+    source = tmp_path / "source.navelstar"
+    target = tmp_path / "target.navelstar"
+    seed_package(source)
+    seed_package(target)
+    with sqlite3.connect(source / "work.sqlite3") as connection:
+        connection.execute(
+            "UPDATE relation SET exists_from=NULL, exists_until='deleted-point' WHERE id='rel1'"
+        )
+        connection.commit()
+    payload = _export_bytes(source)
+
+    from backend.package_transfer import import_package
+
+    assert import_package(target, payload) == {"imported": True}
+    work = load_work(target)
+    card = next(card for card in work["relations"] if card["id"] == "rel1")
+    points = [node["id"] for node in work["timeNodes"] if node["kind"] == "point"]
+    assert all(project(work, card, point)["state"] == "active" for point in [None, *points])
+
+
+def test_import_clears_dangling_concept_exists_from(tmp_path: Path) -> None:
+    source = tmp_path / "source.navelstar"
+    target = tmp_path / "target.navelstar"
+    seed_package(source)
+    seed_package(target)
+    with sqlite3.connect(source / "work.sqlite3") as connection:
+        connection.execute("UPDATE concept SET exists_from='deleted-point' WHERE id='k1'")
+        connection.commit()
+    payload = _export_bytes(source)
+
+    from backend.agent_tools import read_setting_card
+    from backend.package_transfer import import_package
+
+    assert import_package(target, payload) == {"imported": True}
+    work = load_work(target)
+    card = next(card for card in work["concepts"] if card["id"] == "k1")
+    assert card["existsFrom"] is None
+    assert read_setting_card(work, "k1", "t3")["exists_from"]["title"] != "⚠ 查不到这个时刻"
+
+
 def test_import_rejects_zip_without_work_database_without_replacing_target(tmp_path: Path) -> None:
     package = tmp_path / "target.navelstar"
     seed_package(package)
