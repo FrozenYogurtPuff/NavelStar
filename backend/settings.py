@@ -200,6 +200,7 @@ def package_settings(package: str | Path | None = None) -> dict[str, Any]:
 
 def _write(path: Path, value: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    # Recovery is defined only for user settings; package settings have no UI for backup recovery.
     if path == user_settings_path() and path.is_file():
         _backup_damaged_settings(path)
     data = (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")

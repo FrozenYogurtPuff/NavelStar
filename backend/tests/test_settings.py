@@ -334,6 +334,55 @@ def test_model_view_always_exposes_null_settings_recovery_when_file_is_healthy_o
         assert body["settingsRecovery"] is None
 
 
+def test_warning_never_logs_damaged_settings_bytes(tmp_path: Path, monkeypatch, caplog) -> None:
+    import os
+    from datetime import UTC, datetime
+
+    from backend.settings import write_provider
+
+    config = tmp_path / "config"
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
+    config.mkdir()
+    path = config / "settings.json"
+    secret = "sk-" + "0" * 32
+    original = ('{"provider":{"baseUrl":"https://provider.example/v1",'
+                f'"apiKey":"{secret}"}}').encode()
+    path.write_bytes(original)
+    stamp = datetime(2020, 1, 2, tzinfo=UTC).timestamp()
+    os.utime(path, (stamp, stamp))
+
+    with caplog.at_level("WARNING", logger="backend.settings"):
+        write_provider("http://one", None, [], "a")
+
+    assert "settings_20200102.json.backup" in caplog.text
+    assert str(path) in caplog.text
+    assert secret not in caplog.text
+    assert original.decode() not in caplog.text
+    assert "https://provider.example/v1" not in caplog.text
+
+
+def test_package_settings_are_not_backed_up_by_user_recovery(tmp_path: Path, monkeypatch) -> None:
+    from backend.settings import write_agent
+
+    config = tmp_path / "config"
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
+    config.mkdir()
+    user_path = config / "settings.json"
+    user_path.write_text("{}", encoding="utf-8")
+    package = tmp_path / "book.navelstar"
+    package.mkdir()
+    package_settings = package / "settings.json"
+    package_settings.write_text("{broken", encoding="utf-8")
+
+    write_agent(package, None, None)
+
+    assert not list(package.glob("*.backup"))
+    assert json.loads(package_settings.read_text(encoding="utf-8"))["agent"] == {
+        "model": None, "reasoningEffort": None,
+    }
+    assert not list(config.glob("*.backup"))
+
+
 def test_effort_retry_predicate_requires_parameter_name() -> None:
     from backend.settings import should_retry_reasoning_effort
     settings = {"openai_reasoning_effort": "medium"}

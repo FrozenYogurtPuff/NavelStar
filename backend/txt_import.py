@@ -132,7 +132,8 @@ def split_manuscript(text: str, overrides: dict[int, str] | None = None, filenam
         tally = Counter(
             c["unit"]
             for c in accepted
-            if c.get("unit") and overrides.get(c["line"]) not in {"volume", "chapter", "prose"}
+            # A prose override continues into rejected before it can reach accepted.
+            if c.get("unit") and overrides.get(c["line"]) not in {"volume", "chapter"}
         )
         if len(tally) != 2:
             return
