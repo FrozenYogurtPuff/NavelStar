@@ -113,6 +113,31 @@ def _extract_zip_safely(artifact: Path, destination: Path) -> None:
         raise PackageError("导入产物无法解包") from exc
 
 
+def _repair_dangling_card_existence_bounds(staging: Path) -> int:
+    """Clear card bounds that refer to no imported time point."""
+    work = staging / "work.sqlite3"
+    repaired = 0
+    with sqlite3.connect(work) as connection:
+        for table in ("concept", "relation"):
+            for column in ("exists_from", "exists_until"):
+                cursor = connection.execute(
+                    f"""UPDATE {table} SET {column}=NULL
+                        WHERE {column} IS NOT NULL
+                          AND NOT EXISTS (
+                              SELECT 1 FROM time_node WHERE time_node.id={table}.{column}
+                          )"""
+                )
+                repaired += cursor.rowcount
+        connection.commit()
+    if repaired:
+        import logging
+
+        logging.getLogger(__name__).warning(
+            "Cleared %d dangling card existence bounds from imported work", repaired
+        )
+    return repaired
+
+
 def _portable_import_files(contents: Path) -> dict[str, Path]:
     files: dict[str, Path] = {}
     for relative in _SQLITE_ASSETS:
@@ -161,6 +186,7 @@ def import_package(
             contents = staging / "contents"
             _extract_zip_safely(artifact, contents)
             _validate_import_staging(contents)
+            _repair_dangling_card_existence_bounds(contents)
             incoming = _portable_import_files(contents)
             backup = _backup_path(root)
             os.rename(root, backup)

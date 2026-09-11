@@ -191,6 +191,20 @@ def test_delete_time_node_clears_card_snapshots(seeded: Path) -> None:
         assert project(work, card, time_id).get("text") != "已删除时刻的快照"
 
 
+def test_delete_time_node_does_not_clear_surviving_card_data(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    assert client.patch("/cards/concept/k5/existence", json={"existsFrom": "t3"}).status_code == 200
+    assert client.put(
+        "/cards/concept/k5/text", json={"timePointId": "t3", "text": "幸存时刻的快照"}
+    ).status_code == 200
+    delete_time_node(seeded, "t1")
+
+    work = load_work(seeded)
+    concept = next(card for card in work["concepts"] if card["id"] == "k5")
+    assert concept["existsFrom"] == "t3"
+    assert concept["snapshots"]["t3"] == "幸存时刻的快照"
+
+
 def test_uncovered_time_node_routes_round_trip(seeded: Path) -> None:
     client = TestClient(create_app(seeded))
     patched = client.patch("/time-nodes/t2", json={"title": "改过的点", "description": "保留描述"})

@@ -11,7 +11,8 @@ from fastapi.testclient import TestClient
 
 from backend.app import create_app
 from backend.history import create_version, list_versions
-from backend.storage import PackageError, seed_package
+from backend.projection import project
+from backend.storage import PackageError, load_work, seed_package
 
 
 def _create_wal_only_row(database: Path) -> sqlite3.Connection:
@@ -414,6 +415,27 @@ def test_import_calls_before_import_even_for_invalid_zip(tmp_path: Path) -> None
     with pytest.raises(PackageError, match="不是合法 zip"):
         import_package(package, b"not-a-zip", before_import_hook=before_import_hook)
     assert events == ["before"]
+
+
+def test_import_clears_dangling_card_existence_bounds(tmp_path: Path) -> None:
+    source = tmp_path / "source.navelstar"
+    target = tmp_path / "target.navelstar"
+    seed_package(source)
+    seed_package(target)
+    with sqlite3.connect(source / "work.sqlite3") as connection:
+        connection.execute(
+            "UPDATE concept SET exists_from=NULL, exists_until='deleted-point' WHERE id='k5'"
+        )
+        connection.commit()
+    payload = _export_bytes(source)
+
+    from backend.package_transfer import import_package
+
+    assert import_package(target, payload) == {"imported": True}
+    work = load_work(target)
+    card = next(card for card in work["concepts"] if card["id"] == "k5")
+    points = [node["id"] for node in work["timeNodes"] if node["kind"] == "point"]
+    assert all(project(work, card, point)["state"] == "active" for point in [None, *points])
 
 
 def test_import_rejects_zip_without_work_database_without_replacing_target(tmp_path: Path) -> None:
