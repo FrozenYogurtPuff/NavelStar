@@ -347,3 +347,107 @@ describe("失败横条 · 四片共用的那一条", () => {
     expect(screen.getByTestId("save-status").tagName).toBe("SPAN");
   });
 });
+
+/**
+ * `queue.retry` 从链落成那天起就在（`api/writeQueue.ts` 的 `retry`，注释里写着
+ * 「横条上〔重试保存〕调它」），**可产品代码一次都没调过**——注释比实现早了一整
+ * 波。横条上只有「知道了」：保存一失败，作者唯一能做的事是把那句话关掉，关掉之
+ * 后顶栏还挂着「未保存」，却连一条回得去的路都没有。
+ *
+ * 这一节问的是这颗按钮**说不说实话**。链上能重发的只有还压在合并器里的那些：
+ * `keep` 失败把项放回合并器，回滚把它删掉。所以一颗永远挂着的按钮，在绝大多数
+ * 失败上按下去都是静默地什么都不发生——和上面那条「知道了之后顶栏不再承诺带谁
+ * 去看那句话」防的是同一种谎。
+ */
+describe("失败横条 · 真能重发的时候才给「重试保存」", () => {
+  const retryButton = () => screen.queryByRole("button", { name: "重试保存" });
+
+  const textOf = (chapterId: string) =>
+    work.chapters.find((chapter) => chapter.id === chapterId)?.text ?? "";
+
+  /**
+   * **第一笔**往包里写的失败，之后的都收下。
+   *
+   * 一个永远拒绝的桩问不出「重试」这件事：那样的话「按钮点了以后横条没了」根本
+   * 不会发生，而「又发出去一笔」和「什么都没发」在断言上也分不开。
+   */
+  function refusingOnceService() {
+    const written: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (!isPackageWrite(input, init)) {
+          return json(500, {
+            error: "not_this_test",
+            detail: "侧边栏那几笔不归这里问",
+          });
+        }
+        written.push(String(input instanceof Request ? input.url : input));
+        return written.length === 1
+          ? json(503, { error: "backend_unreachable", detail: "" })
+          : json(200, { revision: 20 + written.length });
+      }),
+    );
+    return written;
+  }
+
+  it("回滚掉的那一种不给按钮：合并器已经空了，按下去什么都不会发生", async () => {
+    refusingService();
+    const session = mount();
+
+    // 设定卡是回滚（`session.tsx` 里配 `failureMode: "keep"` 的只有正文那一个
+    // job）：失败的那一刻合并器就被清空了，手上没有任何可以重发的东西。
+    act(() => {
+      session().insertConcept();
+    });
+
+    await screen.findByRole("alert");
+    // 横条确实挂上来了——这一条问的是「按钮不该在」，不是「横条没出来」。
+    expect(screen.getByRole("button", { name: "知道了" })).toBeTruthy();
+    expect(retryButton()).toBeNull();
+  });
+
+  it("正文没存住就给按钮：那一项还在合并器里等着重发", async () => {
+    refusingService();
+    const session = mount();
+
+    // 正文是**唯一**配 `failureMode: "keep"` 的一片（`session.tsx` 的
+    // `writeManuscript`，用户 2026-08-26 批准）：失败之后这一项回到合并器，
+    // `retry()` 发的就是它。
+    act(() => {
+      session().setDraftText("c3", `${textOf("c3")}\n\n磁盘满的时候写下的一句。`);
+    });
+
+    await screen.findByRole("alert");
+    await waitFor(() => expect(retryButton()).not.toBeNull());
+  });
+
+  it("按下去真的又发出一笔写入，落了库就把横条收掉、顶栏也回去", async () => {
+    const written = refusingOnceService();
+    const session = mount();
+    const longer = `${textOf("c3")}\n\n第一次没发出去的那一句。`;
+
+    act(() => {
+      session().setDraftText("c3", longer);
+    });
+
+    await screen.findByRole("alert");
+    await waitFor(() => expect(dot()).toContain("未保存"));
+    const retry = retryButton();
+    expect(retry).not.toBeNull();
+    // 第一笔正文失败，范围那一步按规格 5B 压根没走。
+    expect(written.filter((url) => url.endsWith("/c3/text"))).toHaveLength(1);
+
+    fireEvent.click(retry as HTMLElement);
+
+    // 一、**真的又发出去一笔正文写入**。少了这一条，把 onClick 换成空函数、
+    // 只靠别处把横条收掉，这条测试照样绿——那正是这颗按钮会退化成装饰的路。
+    await waitFor(() =>
+      expect(written.filter((url) => url.endsWith("/c3/text"))).toHaveLength(2),
+    );
+    // 二、这一次落了库，所以那句话不该再挂在屏幕上。
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    // 三、顶栏跟着回去——横条和那颗点说的是同一件事有没有解决。
+    await waitFor(() => expect(dot()).toContain("已保存"));
+  });
+});

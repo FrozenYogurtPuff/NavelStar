@@ -2117,6 +2117,23 @@ function WriteErrorNotice() {
       <span className="flex-1 text-[13px] leading-6 text-[#8f4a3c]">
         {session.writeError}
       </span>
+      {/**
+       * 「重试保存」排在「知道了」左边：重试是主动作，关掉是退路。
+       *
+       * **只在真有东西可重发时才画。** 绝大多数写入失败走的是回滚——合并器当场
+       * 被清空，这时候摆一颗按钮出来，按下去只会静默地什么都不发生，读屏用户听
+       * 到的却是「……按钮」。同一个道理在这个文件的顶栏那颗点上已经吃过一次亏
+       * （见 `saveStatus.test.tsx` 里「知道了」之后不再承诺带谁去看那句话）。
+       */}
+      {session.retryWrite !== null && (
+        <button
+          type="button"
+          onClick={session.retryWrite}
+          className="shrink-0 rounded-lg px-2 py-1 text-[12px] text-[#a4685c] transition hover:bg-[#f2e0da]"
+        >
+          重试保存
+        </button>
+      )}
       <button
         type="button"
         onClick={session.dismissWriteError}

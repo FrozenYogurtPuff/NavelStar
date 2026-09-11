@@ -31,6 +31,14 @@ type Harness = {
   queue: WriteQueue;
   status: WriteStatus[];
   failures: (string | null)[];
+  /**
+   * 每次 `onFailure` 的第二个参数，和 `failures` 一一对应、同一次调用同一个下标。
+   *
+   * 分开收而不是把 `failures` 改成对象数组：现存几十条断言写的是
+   * `expect(failures).toEqual([...])`，那些问的是**那句话**，不该被这个新参数搅进
+   * 去。问「给不给重试」的只有下面那一节，它读这一格。
+   */
+  retryables: boolean[];
   revisions: number[];
   /**
    * 把这一格卸掉 / 重渲染一次。
@@ -51,10 +59,14 @@ type Harness = {
 function harness(wrap?: (node: ReactNode) => ReactNode): Harness {
   const status: WriteStatus[] = [];
   const failures: (string | null)[] = [];
+  const retryables: boolean[] = [];
   const revisions: number[] = [];
   const handlers: WriteQueueHandlers = {
     onStatus: (next) => status.push(next),
-    onFailure: (message) => failures.push(message),
+    onFailure: (message, retryable) => {
+      failures.push(message);
+      retryables.push(retryable);
+    },
     onRevision: (revision) => revisions.push(revision),
   };
   const { result, unmount, rerender } = renderHook(() => useWriteQueue(handlers), {
@@ -67,6 +79,7 @@ function harness(wrap?: (node: ReactNode) => ReactNode): Harness {
     queue: result.current,
     status,
     failures,
+    retryables,
     revisions,
     unmount,
     rerender: () => rerender(),
@@ -502,6 +515,101 @@ describe("写入链 · keep 只给打字用", () => {
     expect(tree.local.current).toEqual(["树"]);
     // 正文那一片不参与，字还在。
     expect(text.local.current).toEqual(["作者刚敲的"]);
+  });
+});
+
+/**
+ * `onFailure` 的第二个参数。横条据它决定给不给那颗「重试保存」。
+ *
+ * 它说的是**这一刻合并器里还有没有东西**，不是「这次失败是哪一档」。两者听起来
+ * 像同一件事，但在下面第三条上就分家了：一笔回滚失败，只要**别的槽**还压着一项
+ * keep 失败，`retry()` 按下去就真的会重发那一项。拿 `outcome` 反推的写法在那里
+ * 会把一颗能用的按钮藏掉。
+ *
+ * 反过来那一头更要紧：合并器空的时候摆一颗按钮出来，按下去静默地什么都不发生，
+ * 读屏用户听到的却是「……按钮」。
+ */
+describe("写入链 · 那句话配不配一颗「重试保存」", () => {
+  it("says retryable when the keep failure left the item in the merger", async () => {
+    const { queue, failures, retryables } = harness();
+    const { slot, local } = slotOf(queue, ["磁盘上那份"]);
+
+    local.current = ["作者刚敲的"];
+    slot.patch<{ text: string }>({
+      key: "chapter",
+      merge: () => ({ text: "作者刚敲的" }),
+      send: async () => fail(),
+      confirm: (held, merged) => [...held, merged.text],
+      describe: { scope: "正文", subject: "第三章", action: "update" },
+      failureMode: "keep",
+    });
+    await act(async () => {
+      queue.flush();
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+    });
+
+    expect(failures).toHaveLength(1);
+    expect(retryables).toEqual([true]);
+  });
+
+  it("says not retryable when the rollback emptied the merger", async () => {
+    const { queue, failures, retryables } = harness();
+    const { slot } = slotOf(queue, ["树"]);
+
+    // `write` 连合并器都不过，失败就是回滚——手上一定没有可重发的东西。
+    slot.write({
+      send: async () => fail(),
+      confirm: (held) => held,
+      describe: { scope: "计划树", action: "create" },
+    });
+    await settle();
+
+    expect(failures).toHaveLength(1);
+    expect(retryables).toEqual([false]);
+  });
+
+  it("keeps saying retryable when a rollback lands beside somebody else's keep failure", async () => {
+    const { queue, retryables } = harness();
+    const text = slotOf(queue, ["磁盘上那份"]);
+    const tree = slotOf(queue, ["树"]);
+    const sent: string[] = [];
+    let answer = fail();
+
+    text.local.current = ["作者刚敲的"];
+    text.slot.patch<{ text: string }>({
+      key: "chapter",
+      merge: () => ({ text: "作者刚敲的" }),
+      send: async (merged) => {
+        sent.push(merged.text);
+        return answer;
+      },
+      confirm: (held) => held,
+      describe: { scope: "正文", action: "update" },
+      failureMode: "keep",
+    });
+    await act(async () => {
+      queue.flush();
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+    });
+
+    // 另一片写失败，走的是回滚——但它清不掉正文那一项（`rollBack` 只删 keep 失败
+    // 以外的）。
+    tree.slot.write({
+      send: async () => fail(),
+      confirm: (held) => held,
+      describe: { scope: "计划树", action: "create" },
+    });
+    await settle();
+
+    expect(retryables).toEqual([true, true]);
+
+    // 而且这个 true 不是嘴上说说：按下去真的又发一笔。
+    answer = ok(9);
+    await act(async () => {
+      queue.retry();
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+    });
+    expect(sent).toEqual(["作者刚敲的", "作者刚敲的"]);
   });
 });
 

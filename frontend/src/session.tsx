@@ -483,6 +483,18 @@ export type Session = {
   writeError: string | null;
   dismissWriteError: () => void;
   /**
+   * 横条上那颗「重试保存」按下去调的东西，**没得重试的时候是 `null`**。
+   *
+   * 交出来的是一颗按钮或者没有，不是一个 `canRetry: boolean`：布尔顺手忽略掉
+   * 就画出一颗死按钮了，而 `null` 在类型上就得先绕过去。链那边的判据见
+   * `WriteQueueHandlers.onFailure` 的 `retryable`——**不是**「这次失败是哪一
+   * 档」，是「合并器里这会儿还有没有东西」。
+   *
+   * 从前这里什么都没有：失败之后作者唯一能做的事是把那句话关掉，关掉之后顶栏
+   * 还挂着「未保存」，却连一条回得去的路都没有。
+   */
+  retryWrite: (() => void) | null;
+  /**
    * 顶栏那颗点读的就是它——写入链自己算出来的那一个状态，不是每一片各报各的。
    *
    * 四个值映射到顶栏三档：`idle` 与 `saved` 都是「已保存」（刚载入、一次都没写
@@ -1065,6 +1077,11 @@ function SessionState({
   const [revision, setRevision] = useState(work.revision);
   const [writeError, setWriteError] = useState<string | null>(null);
   /**
+   * 上面那句话配不配一颗「重试保存」。**链算的，这里只是接着**——和
+   * `saveStatus` 同一条理由：只有链知道合并器里还剩什么。
+   */
+  const [writeRetryable, setWriteRetryable] = useState(false);
+  /**
    * 顶栏那颗点。**它只从链那里来**：链是唯一知道「还有几笔在飞、上一笔收没收场」
    * 的东西，任何一片自己再算一份都会在某个时刻和它说不一样的话。
    */
@@ -1456,7 +1473,10 @@ function SessionState({
   const queue = useWriteQueue({
     onRevision: setRevision,
     onStatus: setSaveStatus,
-    onFailure: setWriteError,
+    onFailure: (message, retryable) => {
+      setWriteError(message);
+      setWriteRetryable(retryable);
+    },
   });
 
   /**
@@ -3834,6 +3854,12 @@ function SessionState({
       flushMaterialWrites: queue.flush,
       writeError,
       dismissWriteError: () => setWriteError(null),
+      /**
+       * 用 `queue.retry` 而不是 `queue.flush`——两个名字走的是同一条路径
+       * （`api/writeQueue.ts` 的 `flush` / `retry`），但这个调用点想说的是
+       * 「刚才那次没成，再来一次」，不是「我写完了」。
+       */
+      retryWrite: writeRetryable ? () => queue.retry() : null,
       saveStatus,
       writeCardText,
       flushCardWrites,
@@ -4143,6 +4169,8 @@ function SessionState({
       timeNodeId,
       beatsByChapter,
       writeError,
+      // 漏掉它，横条上按钮的有无会停在上一帧：作者看见的是上一次失败的结论。
+      writeRetryable,
       saveStatus,
     ],
   );

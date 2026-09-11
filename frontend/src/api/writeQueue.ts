@@ -68,8 +68,19 @@ export type WriteQueueHandlers = {
   onRevision: (revision: number) => void;
   /** 顶栏那颗点。 */
   onStatus: (status: WriteStatus) => void;
-  /** 失败横条的整句话，已经组装好，直接显示。null 表示把横条收起来。 */
-  onFailure: (message: string | null) => void;
+  /**
+   * 失败横条的整句话，已经组装好，直接显示。null 表示把横条收起来。
+   *
+   * `retryable` 说的是**这一刻链手上还有没有可以重发的东西**——也就是合并器
+   * 非空。横条据它决定给不给那颗「重试保存」：`retry()` 发的就是合并器里的
+   * 那些，合并器空的时候按下去会静默地什么都不发生，而屏幕上摆着一颗按钮。
+   *
+   * **不要拿 `outcome` 反推这件事。** 三档没有一档和「有没有东西可发」对得上：
+   * `keep` 与 `landed` 都会把项放回合并器（`keepPending`），而 `rollback` 在
+   * 别的槽正挂着 keep 失败时合并器同样不会空（见 `rollBack`：它只删 keep 失败
+   * 以外的那些）。唯一的判据是 `pending` 本身。收横条时是 `false`。
+   */
+  onFailure: (message: string | null, retryable: boolean) => void;
 };
 
 /** 一片的登记：它当下长什么样、怎么放回去、载入时是什么。 */
@@ -512,7 +523,15 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
       rollBack();
     }
     failed = true;
-    handlersRef.current.onFailure(failureSentence(describe, failure, outcome));
+    /**
+     * **现场量，不要猜。** 这一行在上面那个分支之后：该放回合并器的
+     * （`keepPending?.()`）已经放回去了，该清的（`rollBack()`）也已经清过了，
+     * 所以此刻的 `pending` 恰好就是「`retry()` 按下去会发出去的那些」。
+     */
+    handlersRef.current.onFailure(
+      failureSentence(describe, failure, outcome),
+      pending.size > 0,
+    );
     status("error");
   };
 
@@ -527,7 +546,7 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
     // 别人还挂着 keep 失败时不要收横条：那句话说的是另一片的事，还没解决。
     if (!slots.some((item) => item.keepFailed)) {
       failed = false;
-      handlersRef.current.onFailure(null);
+      handlersRef.current.onFailure(null, false);
     }
   };
 
@@ -750,7 +769,7 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
        * 正是这件事：这个包载入之后一次都还没写过。
        */
       failed = false;
-      handlersRef.current.onFailure(null);
+      handlersRef.current.onFailure(null, false);
       status("idle");
     },
   };
