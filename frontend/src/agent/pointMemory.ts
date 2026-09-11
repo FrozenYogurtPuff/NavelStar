@@ -63,7 +63,13 @@ function fnv1a(text: string): number {
   return acc >>> 0;
 }
 
-/** djb2（xor 变体），32 位。**混法和 `fnv1a` 不一样**，不是同一个函数换个初值。 */
+/**
+ * djb2（xor 变体），32 位。**混法和 `fnv1a` 不一样**，不是同一个函数换个初值。
+ *
+ * 这句话现在有人守着：`pointMemory.test.ts` 里「一条混法撞了，另一条还拦得住」拿的是
+ * 一对**真的在 FNV-1a 上撞车**的正文——把这里换成 `return fnv1a(text);`，那一对的指纹
+ * 就完全相等，那条当场红。
+ */
 function djb2(text: string): number {
   let acc = 5381;
   for (let at = 0; at < text.length; at += 1) {
@@ -96,7 +102,11 @@ function hex(value: number): string {
  * 同一个指纹，就会把「作者改过」判成「没改过」，少打一个点。加第二条几乎不要钱。
  */
 export function workFingerprint(work: Pick<WorkText, "chapters" | "nodeBodies">): string {
-  // 两张表各带一个前缀，免得「章 a 写着 x」和「节点 a 写着 x」串成同一个串。
+  // ~~两张表各带一个前缀，免得「章 a 写着 x」和「节点 a 写着 x」串成同一个串。~~
+  // 真正让两张表分得开的既不是这两个字母、也不是那个空格：`tableOf` 出来的永远是一个
+  // **自带边界**的 JSON 数组——外层那个 `[` 只在末尾闭合一次，值里的 `[` `]` `"` 全在
+  // 转义过的字符串内部，所以换一个断点切出来的左半截根本不是一个合法的数组。前缀和
+  // 空格是不花钱的第二道保险，留着；但它们不是这条性质的承重墙（124-FE 量的）。
   const canonical = `c${tableOf(work.chapters)} n${tableOf(work.nodeBodies)}`;
   return `${hex(fnv1a(canonical))}${hex(djb2(canonical))}`;
 }

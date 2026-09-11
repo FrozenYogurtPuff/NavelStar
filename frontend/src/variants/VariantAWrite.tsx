@@ -1431,9 +1431,15 @@ function CollabTab({
   // 后端波 B 之后也不再信它（改成由 id 反查）。前缀「设定卡 / 计划节点」跟着这里
   // 返回的 `kind` 走，不跟着 AI 报的走。
   //
-  // 概念 → 关系 → 节点，第一个命中就返回。撞名不报错、也不「不敢替你选」：那是
-  // 后端提议路径上的事（那边撞名会拒绝这一笔），这里只是印一行字，为了印一行字
+  // 概念 → 关系 → 节点 → 资料，第一个命中就返回。撞名不报错、也不「不敢替你选」：
+  // 那是后端提议路径上的事（那边撞名会拒绝这一笔），这里只是印一行字，为了印一行字
   // 把整句话吞掉是赔本的。两处规矩不一样是故意的。
+  //
+  // 资料卡是第四支（124-FE 补的）。它不是给「提议改描述」用的——后端那条路根本不认
+  // 资料卡，摘要那一侧按「反查落空」处理。它是给**读**那一族用的：`read_material`
+  // 这一支从此真的查得到，而另外三支拿到一张资料卡的 id 会认出这是别族、退回原样
+  // 显示（族过滤在 `toolSummary.ts` 的 `SETTING_CARD_KINDS` 那一段）。少了这一支，
+  // 那四条族过滤全都只剩「查不到」一种走法，等于四段没人守的死码。
   const planWork = session.planWork;
   const lookupCardLabel = useCallback<LookupCardLabel>(
     (id) => {
@@ -1447,6 +1453,8 @@ function CollabTab({
         return { kind: "relation", label: relationLabel(planWork, relation) };
       const node = planWork.nodes.find((item) => item.id === id);
       if (node !== undefined) return { kind: "plan.node", label: node.title };
+      const material = planWork.materials.find((item) => item.id === id);
+      if (material !== undefined) return { kind: "material", label: material.title };
       return null;
     },
     [planWork],

@@ -28,7 +28,7 @@ const twoTimeLookup = (timePointId: string): string | null => {
 };
 /**
  * 反查得到的那棵作品树：两张概念卡 `k1` / `k5`、一张关系卡 `r1`、两个计划节点
- * `n1` / `n6`。
+ * `n1` / `n6`、一张资料卡 `m1`。
  *
  * **`n1` 是计划节点**这件事下面要用两次：一次是它自己那句话，一次是判据 7——
  * AI 把它报成 `{"kind": "concept"}`，前缀必须跟着反查走。
@@ -36,15 +36,27 @@ const twoTimeLookup = (timePointId: string): string | null => {
  * `k5` 是关系那一族要的第二端：`propose_relation_add` 报的是两端，两端喂同一张卡
  * 的话句子读成「沈砚 ↔ 沈砚」，断言照样过，可真红的时候那条报文没法读。
  * `n6` 是计划树那一族要的叶子，配着下面 `descendantLookup` 的 0 用。
+ *
+ * `m1` 是**第四族**（124-FE 补的）。它的用处不止「`read_material` 也能查到了」：
+ * 读那四支各自只认一族，而「只认一族」这条规矩**必须拿一个真的查得到、但属于别族
+ * 的 id 去问**才问得出来——拿一个查不到的词去问，答案跟没过滤时一模一样。所以
+ * `m1` 一边是 `read_material` 的正例，一边是另外三支的反例；反过来 `k1` / `n1` 是
+ * `read_material` 的反例。
+ *
+ * **这张表里的标签下面一个都不许当「查不到的词」用**：拿「沈砚」当查不到的词去问，
+ * 印出来的「沈砚」到底是原样退回的还是反查回来的，谁也分不出来——那条用例等于什么
+ * 都没断。（123-FE 在 `cardLookup` 上踩的就是这个。）查不到的词另挑：「老鸦」、
+ * 「入司这一段」、「漕运图」、`01J8ZC`。
  */
 const cardLookup = (
   id: string,
-): { kind: "concept" | "relation" | "plan.node"; label: string } | null => {
+): { kind: "concept" | "relation" | "plan.node" | "material"; label: string } | null => {
   if (id === "k1") return { kind: "concept", label: "沈砚" };
   if (id === "k5") return { kind: "concept", label: "程录事" };
   if (id === "r1") return { kind: "relation", label: "沈砚 →怀疑→ 程录事" };
   if (id === "n1") return { kind: "plan.node", label: "第三幕转折" };
   if (id === "n6") return { kind: "plan.node", label: "当众揭穿" };
+  if (id === "m1") return { kind: "material", label: "唐代官制" };
   return null;
 };
 /** 一棵还没加载出来的作品树：什么都反查不到。 */
@@ -450,6 +462,24 @@ describe("工具摘要 · read_card_versions 说的是「哪张卡、看几刻�
     );
   });
 
+  it("认的是设定卡那一族 —— 计划节点的 id 当查不到，退回原样", () => {
+    // 后端这一支和 `read_setting_card` 查的是同一张 `_cards`，`nodes` 那张它不看：
+    // 报一个计划节点的 id 进来，后端那一次**什么都没查到**（而且不抛，照样记进本轮）。
+    // 这一行印出「第三幕转折」等于替它说了一件没发生的事。
+    //
+    // **`n1` 必须是查得到的**——下面第一句就是这条用例的地基：拿一个压根查不到的 id
+    // 来问，过滤在不在都印原样，这条等于什么都没断。
+    expect(cardLookup("n1")).not.toBeNull();
+    expect(summary({ title_or_id: "n1", at_ids: ["t1"] })).not.toContain("第三幕转折");
+    expect(summary({ title_or_id: "n1", at_ids: ["t1"] })).toBe(
+      "读取设定卡版本 · n1 · 1 个时刻",
+    );
+    // 关系卡**在**这一族里（界面上概念和关系合称「设定卡」，后端也同一张表）。
+    expect(summary({ title_or_id: "r1", at_ids: ["t1"] })).toBe(
+      "读取设定卡版本 · 沈砚 →怀疑→ 程录事 · 1 个时刻",
+    );
+  });
+
   it("at_ids 在场但不是数组 —— 只留工具名，不退回「变过的每一刻」", () => {
     // **不能写成 `.not.toBe("… · 3 个时刻")`。** 「没指定」和「指定了但 args 没存
     // 住」在屏幕上必须是两句不同的话：退回「变过的每一刻」等于告诉作者 agent 翻了
@@ -490,6 +520,10 @@ describe("工具摘要 · 卡 / 计划节点 / 资料那三行走反查", () => 
     盖三支，断一支它也红，可红的时候没人知道断的是哪一支。（同一个亏这仓库吃过：
     120-BE 那条硬编 4 键的 `expected`。）`read_card_versions` 是第四支，它的那条在上
     面它自己的 describe 里。
+
+    底下 `四支各认各的族` 那条是**例外，而且是有意的**：它断的不是三条接线，是**一条
+    规矩**（别族的 id 当查不到）在三支上各走一遍。规矩只有一条，报文里那一行 `name`
+    就够指出是哪一支断的；拆成三条只会让同一段话抄三遍，改规矩时漏改一条。
   */
 
   it("read_setting_card —— 查得到的 id 换成现在的标题", () => {
@@ -506,34 +540,86 @@ describe("工具摘要 · 卡 / 计划节点 / 资料那三行走反查", () => 
     expect(summary("read_plan_node", { title_or_id: "n1" })).toBe("读取计划节点 · 第三幕转折");
   });
 
-  it("read_material —— 接线是活的（**代价也在这条里**）", () => {
+  it("read_material —— 查得到的资料卡 id 换成现在的标题", () => {
     /*
-      资料卡**注定**反查不到：`LookupCardLabel` 只认概念、关系、计划节点三种（照
+      ~~资料卡**注定**反查不到：`LookupCardLabel` 只认概念、关系、计划节点三种（照
       `design.md` §4.3），没有第四种。所以这一支功能上是空转——今天它的行为和原样回
       显一个字不差，**除了下面这一句**。
 
       `cardLabel` 只按 id 查、不看 `kind`，于是一次 `read_material` 把 `title_or_id`
       报成一张概念卡的 id，这里会拿概念卡的标题回来。**这不是想要的输出，是写下来的
-      代价**：「根据」那一侧一直就是这样（下面 `read_material —— 沈砚（资料）` 那
-      条），两侧一致比两侧各错一种好。
+      代价**：「根据」那一侧一直就是这样，两侧一致比两侧各错一种好。
 
       这一句同时是这一支**唯一**能被变异抓住的地方：把这一支退回原样回显，红的只有
       它。所以别为了「看着更对」把它删了——删掉之后这一支的接线断了不会有人喊。
       按 `kind` 过滤是另一条路，没走：过滤等于让这一支永远不查，那就既没治错位、又把
-      接线变成一段没有任何变异抓得住的死码。
+      接线变成一段没有任何变异抓得住的死码。~~
+
+      上面整段被 124-FE 推翻了。「过滤等于让这一支永远不查」成立的前提是
+      `LookupCardLabel` 没有资料这一族——而那是个**可以补的**前提，补掉之后（`kind`
+      多了 `"material"`，接线在 `VariantAWrite.tsx` 的 `planWork.materials` 那一支）
+      这一支既真的查得到，也真的查不到，两边都有变异抓得住。至于「两侧一致比两侧各错
+      一种好」：那半句是对的，但它只说明两侧要**一起**改，从来不说明错位可以留着。
+      错位那一条现在写在下面 `四支各认各的族` 里。
     */
-    expect(summary("read_material", { title_or_id: "k1" })).toBe("读取资料卡 · 沈砚");
+    expect(summary("read_material", { title_or_id: "m1" })).toBe("读取资料卡 · 唐代官制");
   });
 
   it("三支都是「查不到就原样退回」，不是「查不到就留空」", () => {
     // 一轮里多数调用是这一支：`title_or_id` 里模型直接写的就是作者写在卡上的标题。
     // 走反查之后这几句**一个字都不变**——这一条就是「只在今天印得最糟的那几次有
     // 变化」那句话的判据。
+    //
+    // 这三个词一个都不在 `cardLookup` 里（「唐代官制」现在是 `m1` 的标签，从这里
+    // 挪走了，换成「漕运图」）：拿查表里有的标签当「查不到的词」，印出来的那几个字
+    // 是原样退回的还是反查回来的，分不出来。
     expect(summary("read_setting_card", { title_or_id: "老鸦" })).toBe("读取设定卡 · 老鸦");
     expect(summary("read_plan_node", { title_or_id: "入司这一段" })).toBe(
       "读取计划节点 · 入司这一段",
     );
-    expect(summary("read_material", { title_or_id: "唐代官制" })).toBe("读取资料卡 · 唐代官制");
+    expect(summary("read_material", { title_or_id: "漕运图" })).toBe("读取资料卡 · 漕运图");
+  });
+
+  it("四支各认各的族 —— 别族的 id 当查不到，退回原样显示那个词", () => {
+    /*
+      这一单真正治的那件事。后端那四支查的是**三张不同的表**（`agent_tools.py`）：
+      设定卡那两支查 `_cards`、`read_plan_node` 查 `nodes`、`read_material` 查
+      `materials`。**四支查不到的时候都不抛**——回一个 `found: False` 的 dict，而不抛
+      就一定被记进本轮，`CollabThread` 照着 args 把这一行印出来。于是「后端那一次其实
+      什么都没找到」在屏幕上唯一的痕迹就是这一行；它印出一张**别族**卡现在的标题
+      （`read_material` 报了 `k1` → 「读取资料卡 · 沈砚」），比印一串 id 更糟——它看
+      起来像查到了。
+
+      **每一行的第一句是这条用例的地基**：喂进去的 id 必须真的查得到、而且查到的是
+      别族。拿一个压根查不到的 id 来问，过滤在不在都印原样，这一条就退化成了上面那条
+      「查不到就原样退回」的复读。
+
+      判据：把 `toolSummary` 那三支（外加 `readCardVersionsSummary`）里的族参数去掉，
+      这一条红。
+    */
+    for (const [name, id, otherKind, otherLabel, expected] of [
+      ["read_setting_card", "n1", "plan.node", "第三幕转折", "读取设定卡 · n1"],
+      ["read_setting_card", "m1", "material", "唐代官制", "读取设定卡 · m1"],
+      ["read_plan_node", "k1", "concept", "沈砚", "读取计划节点 · k1"],
+      ["read_plan_node", "m1", "material", "唐代官制", "读取计划节点 · m1"],
+      ["read_material", "k1", "concept", "沈砚", "读取资料卡 · k1"],
+      ["read_material", "n1", "plan.node", "第三幕转折", "读取资料卡 · n1"],
+    ] as const) {
+      expect(cardLookup(id)).toEqual({ kind: otherKind, label: otherLabel });
+      expect(summary(name, { title_or_id: id })).not.toContain(otherLabel);
+      expect(summary(name, { title_or_id: id })).toBe(expected);
+    }
+  });
+
+  it("同族的 id 照样换 —— 族过滤不是把反查整个关掉", () => {
+    // 上一条只断了「别族不认」。少了这一条，把 `cardLabel` 改成永远退回 `id`
+    // （四支全都不查了）上一条照样全绿——那是这一单最容易走反的一步。
+    expect(summary("read_setting_card", { title_or_id: "k1" })).toBe("读取设定卡 · 沈砚");
+    expect(summary("read_setting_card", { title_or_id: "r1" })).toBe(
+      "读取设定卡 · 沈砚 →怀疑→ 程录事",
+    );
+    expect(summary("read_plan_node", { title_or_id: "n6" })).toBe("读取计划节点 · 当众揭穿");
+    expect(summary("read_material", { title_or_id: "m1" })).toBe("读取资料卡 · 唐代官制");
   });
 
   it("title_or_id 缺了、不是字符串、或是空串 —— 只留工具名", () => {
@@ -1052,6 +1138,28 @@ describe("工具摘要 · propose_description_change 的前缀由反查决定", 
     expect(propose({ kind: "monster", id: "01J8ZC" })).toBeNull();
     expect(propose({ id: "01J8ZC" })).toBeNull();
     expect(propose({ type: "plan.line", id: "01J8ZC" })).toBeNull();
+  });
+
+  it("反查到的是资料卡 —— 按「反查落空」算，不许印成设定卡", () => {
+    /*
+      后端 `change_set.py` 的 `resolve_target` 只在 `concepts` / `relations` / `nodes`
+      三张表里找这个 id，`materials` 那张它压根不看，找不到就抛 `InvalidTarget`
+      （「已知的设定卡和计划节点里都查不到这个 id」）。也就是说资料卡的 id 走到这一
+      步，**这一笔提议根本立不起来**。
+
+      这一侧照样印出那张资料卡的标题的话，屏幕上是「提议改设定卡描述 · 唐代官制 ·
+      在「初始」」——一张不存在的设定卡、一笔不会落地的改动，而作者读到的是一句完整
+      通顺的话。所以资料卡和「查不到」走同一支：退回 AI 报的那个词 + 原样显示 id。
+
+      **第一句是地基**：`m1` 真的查得到、查到的是资料卡。判据：把
+      `describableLookup` 里 `"material"` 那一支拆掉，第二、三句红。
+    */
+    expect(cardLookup("m1")).toEqual({ kind: "material", label: "唐代官制" });
+    expect(propose({ kind: "concept", id: "m1" })).not.toContain("唐代官制");
+    expect(propose({ kind: "concept", id: "m1" })).toBe("提议改设定卡描述 · m1 · 在「初始」");
+    // AI 自己报 `material` 也不行：`claimedKind` 认不得这个词，整句退回工具名——
+    // 编一句「提议改资料卡描述」出来就是给一件不会发生的事配了一句话。
+    expect(propose({ kind: "material", id: "m1" })).toBeNull();
   });
 
   it("target 不成形、或没有一个非空字符串 id —— 只留工具名", () => {
@@ -2658,7 +2766,7 @@ describe("根据 · 卡 / 计划节点 / 资料那四行走反查", () => {
   });
 
   it("read_material —— `{标题}（资料）`", () => {
-    expect(basis("read_material", { title_or_id: "唐代官制" })).toBe("唐代官制（资料）");
+    expect(basis("read_material", { title_or_id: "m1" })).toBe("唐代官制（资料）");
   });
 
   it("**id 要走反查换成标题**，不许原样回显", () => {
@@ -2677,8 +2785,8 @@ describe("根据 · 卡 / 计划节点 / 资料那四行走反查", () => {
     expect(basis("read_card_versions", { title_or_id: "r1" })).toBe(
       "沈砚 →怀疑→ 程录事（设定卡 · 历次改动）",
     );
-    // 资料那一支反查不到，退回原值——见下一条。
-    expect(basis("read_material", { title_or_id: "k1" })).toBe("沈砚（资料）");
+    // ~~资料那一支反查不到，退回原值——见下一条。~~ 它现在也查得到了。
+    expect(basis("read_material", { title_or_id: "m1" })).toBe("唐代官制（资料）");
   });
 
   it("反查不到就原样印 —— 同 `chapterName` / `timePointTitle` 那条规矩", () => {
@@ -2696,18 +2804,51 @@ describe("根据 · 卡 / 计划节点 / 资料那四行走反查", () => {
     ).toBe("k1（设定卡）");
   });
 
-  it("资料卡**注定**反查不到 —— `LookupCardLabel` 不认这一族", () => {
+  it("四支各认各的族 —— 别族的 id 当查不到，退回原样印那个词", () => {
     /*
-      这不是这一单漏接的线，是 `design.md` §4.3 定下的边界：`LookupCardLabel` 只认
-      概念、关系、计划节点三种，没有第四种。于是 `read_material` 这一行永远走「查不
-      到就原样印」那一支。
+      ~~资料卡**注定**反查不到：这不是这一单漏接的线，是 `design.md` §4.3 定下的边界，
+      `LookupCardLabel` 只认概念、关系、计划节点三种，没有第四种。于是 `read_material`
+      这一行永远走「查不到就原样印」那一支。要不要补第六张查表是作者的裁决，不在这一
+      单里定——写成用例是为了**这个限制一旦被悄悄改掉，这里会红**。~~
 
-      好在这个参数叫 `title_or_id`，模型多半直接写标题，退回原值仍然是句人话；真写
-      了 id 才会露出一串 ULID。要不要补第六张查表是作者的裁决，不在这一单里定——
-      写成用例是为了**这个限制一旦被悄悄改掉，这里会红**。
+      那张查表 124-FE 补了，所以「注定查不到」这条前提没了，原来那条用例连同它断的
+      `第三幕转折（资料）` 一起作废——那个输出正是这一单要治的病：后端 `read_material`
+      去 `materials` 里找 `n1`，**什么都没找到、而且不抛**，屏幕上却印着一个计划节点
+      现在的标题。
+
+      今天的规矩和摘要行那一侧是同一条、走的是同一个 `cardLabel`：别族的 id 当查不到，
+      退回原样印那个词。**每一行的第一句是地基**（那个 id 真的查得到、查到的是别族），
+      否则这条退化成上面「反查不到就原样印」的复读。判据：把 `basisLine` 那四支的族
+      参数去掉，这一条红。
     */
-    expect(basis("read_material", { title_or_id: "唐代官制" })).toBe("唐代官制（资料）");
-    expect(basis("read_material", { title_or_id: "n1" })).toBe("第三幕转折（资料）");
+    for (const [name, id, otherKind, otherLabel, expected] of [
+      ["read_setting_card", "n1", "plan.node", "第三幕转折", "n1（设定卡）"],
+      ["read_setting_card", "m1", "material", "唐代官制", "m1（设定卡）"],
+      ["read_card_versions", "m1", "material", "唐代官制", "m1（设定卡 · 历次改动）"],
+      ["read_plan_node", "k1", "concept", "沈砚", "k1（计划节点）"],
+      ["read_material", "k1", "concept", "沈砚", "k1（资料）"],
+      ["read_material", "n1", "plan.node", "第三幕转折", "n1（资料）"],
+    ] as const) {
+      expect(cardLookup(id)).toEqual({ kind: otherKind, label: otherLabel });
+      expect(basis(name, { title_or_id: id })).not.toContain(otherLabel);
+      expect(basis(name, { title_or_id: id })).toBe(expected);
+    }
+  });
+
+  it("同族的 id 照样换 —— 族过滤不是把「根据」这一行的反查整个关掉", () => {
+    // 少了这一条，把 `cardLabel` 改成永远退回 `id`（四支全都不查了）上一条照样全绿。
+    expect(basis("read_setting_card", { title_or_id: "r1" })).toBe(
+      "沈砚 →怀疑→ 程录事（设定卡）",
+    );
+    expect(basis("read_card_versions", { title_or_id: "k1" })).toBe("沈砚（设定卡 · 历次改动）");
+    expect(basis("read_plan_node", { title_or_id: "n6" })).toBe("当众揭穿（计划节点）");
+    expect(basis("read_material", { title_or_id: "m1" })).toBe("唐代官制（资料）");
+  });
+
+  it("查不到的词照旧原样印 —— 族过滤没吃掉这一支", () => {
+    // 「漕运图」不在 `cardLookup` 里（查表里的标签一个都不能拿来当查不到的词）。
+    expect(basis("read_material", { title_or_id: "漕运图" })).toBe("漕运图（资料）");
+    expect(basis("read_setting_card", { title_or_id: "老鸦" })).toBe("老鸦（设定卡）");
   });
 
   it("没有 title_or_id —— 整行不出", () => {
@@ -2753,9 +2894,10 @@ describe("同一次调用，摘要行和「根据」行说的是同一张卡", (
       inSummary: "读取设定卡版本 · 沈砚 · 变过的每一刻",
       inBasis: "沈砚（设定卡 · 历次改动）",
     },
-    // 资料那一支的代价见上面 `read_material —— 接线是活的`：`cardLabel` 不看 `kind`，
-    // 报了概念卡的 id 就拿概念卡的标题回来。**两侧错得一模一样**，正是这里要的。
-    { tool: "read_material", id: "k1", inSummary: "读取资料卡 · 沈砚", inBasis: "沈砚（资料）" },
+    // ~~资料那一支的代价见上面 `read_material —— 接线是活的`：`cardLabel` 不看 `kind`，
+    // 报了概念卡的 id 就拿概念卡的标题回来。**两侧错得一模一样**，正是这里要的。~~
+    // 那笔代价 124-FE 还了：资料卡有自己的一族，喂它自己的 id 就换它自己的标题。
+    { tool: "read_material", id: "m1", inSummary: "读取资料卡 · 唐代官制", inBasis: "唐代官制（资料）" },
   ];
 
   it("卡族四支一支不少 —— 表空了 `it.each` 会静悄悄地一条都不跑", () => {
@@ -2787,6 +2929,88 @@ describe("同一次调用，摘要行和「根据」行说的是同一张卡", (
     // 字符串 diff 让人自己找。放在后面等于白写——精确比对先炸，它永远跑不到。
     expect(summaryLine).not.toContain(row.id);
     expect(basisRow).not.toContain(row.id);
+
+    expect(summaryLine).toBe(row.inSummary);
+    expect(basisRow).toBe(row.inBasis);
+  });
+
+  /**
+   * 同一件事的第二半：**族过滤也得两侧一起**。
+   *
+   * 上面那张表钉的是「查得到的时候两行印同一个标题」。只有那一张的话，把族过滤只加
+   * 在摘要行、「根据」那一行忘了加（或者反过来），上面全绿——而屏幕上那两行会一个
+   * 印 `m1`、一个印「唐代官制」，作者又回到了「这是两次不同的读」那个误会里。
+   *
+   * 这几行喂的都是**真的查得到、但属于别族**的 id，两侧都该退回那串 id。
+   */
+  const OTHER_FAMILY: ReadonlyArray<{
+    tool: string;
+    id: string;
+    otherLabel: string;
+    inSummary: string;
+    inBasis: string;
+  }> = [
+    {
+      tool: "read_setting_card",
+      id: "m1",
+      otherLabel: "唐代官制",
+      inSummary: "读取设定卡 · m1",
+      inBasis: "m1（设定卡）",
+    },
+    {
+      tool: "read_plan_node",
+      id: "k1",
+      otherLabel: "沈砚",
+      inSummary: "读取计划节点 · k1",
+      inBasis: "k1（计划节点）",
+    },
+    {
+      tool: "read_card_versions",
+      id: "n1",
+      otherLabel: "第三幕转折",
+      inSummary: "读取设定卡版本 · n1 · 变过的每一刻",
+      inBasis: "n1（设定卡 · 历次改动）",
+    },
+    {
+      tool: "read_material",
+      id: "k1",
+      otherLabel: "沈砚",
+      inSummary: "读取资料卡 · k1",
+      inBasis: "k1（资料）",
+    },
+  ];
+
+  it("别族那张表也是四支一支不少", () => {
+    expect(OTHER_FAMILY.map((row) => row.tool)).toEqual([
+      "read_setting_card",
+      "read_plan_node",
+      "read_card_versions",
+      "read_material",
+    ]);
+  });
+
+  it.each(OTHER_FAMILY)("$tool —— 别族的 id，两行一起退回原样", (row) => {
+    // 地基：这个 id 真的查得到、查到的是别族那个标签。否则两侧都印原样是因为压根
+    // 查不到，这一条就跟族过滤没关系了。
+    expect(cardLookup(row.id)).toEqual({ kind: expect.any(String), label: row.otherLabel });
+
+    const args = { title_or_id: row.id };
+    const summaryLine = toolSummary(
+      row.tool,
+      args,
+      lookup,
+      timeLookup,
+      cardLookup,
+      beatLookup,
+      descendantLookup,
+      noNow,
+    );
+    const basisRow = basis(row.tool, args);
+
+    // 同上面那条的排法：「不许露出别族那个标签」放在精确比对**前面**，哪一侧漏了
+    // 族过滤，红的那一行直接指着「沈砚」说话。
+    expect(summaryLine).not.toContain(row.otherLabel);
+    expect(basisRow).not.toContain(row.otherLabel);
 
     expect(summaryLine).toBe(row.inSummary);
     expect(basisRow).toBe(row.inBasis);

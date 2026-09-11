@@ -45,10 +45,43 @@ export type LookupTimePointTitle = (timePointId: string) => string | null;
  *
  * 撞名（同一个 id 既是概念又是关系）在这里不报错、也不「不敢替你选」：那是后端
  * 提议路径上的事。这里只是印一行字，为了印一行字把整句话吞掉是赔本的。
+ *
+ * **资料卡是第四种**（`design.md` §4.3 只写了三种，那是 124-FE 之前的账）。加它进来
+ * 不是为了让 `read_material` 好看一点，是为了让 `kind` 这一栏有**四支读工具各自的族**
+ * 可分：在这之前「查到了」等于「印它的标题」，于是一次 `read_material` 报了概念卡的
+ * id，屏幕上会印出那张概念卡的标题——而后端那一次其实什么都没找到。理由整段写在
+ * 下面 `SETTING_CARD_KINDS` 那一段。
  */
-export type LookupCardLabel = (
-  id: string,
-) => { kind: "concept" | "relation" | "plan.node"; label: string } | null;
+export type CardKind = "concept" | "relation" | "plan.node" | "material";
+
+export type LookupCardLabel = (id: string) => { kind: CardKind; label: string } | null;
+
+/**
+ * 四支读工具各自认哪一族。**这三张表是这一单的承重墙**，不是三个顺手的别名。
+ *
+ * 后端那四支查的是**三张不同的表**（`agent_tools.py`）：`read_setting_card` 和
+ * `read_card_versions` 查 `_cards`（概念 + 关系合在一张表里），`read_plan_node` 查
+ * `nodes`，`read_material` 查 `materials`。四支**查不到的时候都不抛异常**——回的是
+ * 一个 `found: False` 的 dict。不抛就一定被记进本轮，`CollabThread.tsx:776` 照着 args
+ * 把那一行印出来。于是「后端那一次其实什么都没找到」这件事，在屏幕上唯一的痕迹就是
+ * 这一行；它要是印着一张**别族**卡的现在的标题（`read_material` 报了概念卡 `k1`，
+ * 印出「读取资料卡 · 沈砚」），作者读到的是一件没发生的事——比印一串 id 更糟，因为
+ * 它看起来像查到了。
+ *
+ * 所以这一侧照着后端的分表走：反查回来的 `kind` 不在这一支的族里，就**当查不到**，
+ * 退回原样显示 `title_or_id`（同 `chapterName` / `timePointTitle` 那条规矩）。
+ *
+ * 摘要行（`cardTitleSummary`）和「根据」行（`cardBasis`）**吃的是同一张表**，不是
+ * 两侧各写一份同样的名单：写两份就是给两侧留了一条悄悄走散的路，而 123 立的那条
+ * 「同一次调用两行说的是同一张卡」正是靠两侧只走同一条路维持的。
+ *
+ * 概念和关系合成一张 `SETTING_CARD_KINDS`，不是图省事——界面上这两样一直合称
+ * 「设定卡」，后端也把它们放在同一张 `_cards` 里。拆成两张会让 `read_setting_card`
+ * 报一张关系卡的 id 时退回 id，而后端那一次是**真的查到了**。
+ */
+const SETTING_CARD_KINDS: readonly CardKind[] = ["concept", "relation"];
+const PLAN_NODE_KINDS: readonly CardKind[] = ["plan.node"];
+const MATERIAL_KINDS: readonly CardKind[] = ["material"];
 
 /**
  * 拿计划节点 id 换**整棵子树的后代数、不含自己**；节点已经不在树上就给 `null`。
@@ -110,11 +143,11 @@ export function toolSummary(
     case "read_chapter":
       return readChapterSummary(args, lookupChapterName);
     case "read_setting_card":
-      return cardTitleSummary(args, lookupCardLabel, "读取设定卡 · ");
+      return cardTitleSummary(args, lookupCardLabel, "读取设定卡 · ", SETTING_CARD_KINDS);
     case "read_plan_node":
-      return cardTitleSummary(args, lookupCardLabel, "读取计划节点 · ");
+      return cardTitleSummary(args, lookupCardLabel, "读取计划节点 · ", PLAN_NODE_KINDS);
     case "read_material":
-      return cardTitleSummary(args, lookupCardLabel, "读取资料卡 · ");
+      return cardTitleSummary(args, lookupCardLabel, "读取资料卡 · ", MATERIAL_KINDS);
     case "read_timeline":
       return readTimelineSummary(args, lookupTimePointTitle);
     case "read_card_versions":
@@ -194,13 +227,13 @@ export function basisLine(
     case "read_chapter":
       return chapterBasis(args, lookupChapterName);
     case "read_setting_card":
-      return cardBasis(args, lookupCardLabel, "设定卡");
+      return cardBasis(args, lookupCardLabel, "设定卡", SETTING_CARD_KINDS);
     case "read_card_versions":
-      return cardBasis(args, lookupCardLabel, "设定卡 · 历次改动");
+      return cardBasis(args, lookupCardLabel, "设定卡 · 历次改动", SETTING_CARD_KINDS);
     case "read_plan_node":
-      return cardBasis(args, lookupCardLabel, "计划节点");
+      return cardBasis(args, lookupCardLabel, "计划节点", PLAN_NODE_KINDS);
     case "read_material":
-      return cardBasis(args, lookupCardLabel, "资料");
+      return cardBasis(args, lookupCardLabel, "资料", MATERIAL_KINDS);
     case "read_timeline":
       return timelineBasis(args, lookupTimePointTitle);
     case "search_text":
@@ -268,15 +301,26 @@ function paragraphClause(first: number, last: number): string {
  * `toolSummary.test.ts` 里「同一次调用，摘要行和「根据」行说的是同一张卡」——
  * **只改其中一侧，那条就红。**
  *
- * `read_material` 这一支**注定查不到**：`LookupCardLabel` 只认概念、关系、计划节点
+ * ~~`read_material` 这一支**注定查不到**：`LookupCardLabel` 只认概念、关系、计划节点
  * 三种（见它自己那一段，照 `design.md` §4.3），不认资料卡。于是资料那一行退回原值。
  * 好在这个参数叫 `title_or_id`，模型多半直接写标题，退回原值通常仍然是个人话；
- * 真写了 id 就会露出一串 ULID。补不补第六张查表是另一件事，不在这一单里定。
+ * 真写了 id 就会露出一串 ULID。补不补第六张查表是另一件事，不在这一单里定。~~
+ * 那张表已经补了：`LookupCardLabel` 认第四种 `"material"`，接线在
+ * `VariantAWrite.tsx` 的 `planWork.materials` 那一支。于是资料这一行**真的能查到、
+ * 也真的能查不到**，不再是一段没有变异抓得住的死码。
+ *
+ * `kinds` 是这一支认哪一族（见 `SETTING_CARD_KINDS` 那一段）。**四支各传各的，不许
+ * 缺省**：缺省意味着「哪一族都认」，而那正是这一单要治的那个错位。
  */
-function cardBasis(args: Dict, lookupCardLabel: LookupCardLabel, kindWord: string): string | null {
+function cardBasis(
+  args: Dict,
+  lookupCardLabel: LookupCardLabel,
+  kindWord: string,
+  kinds: readonly CardKind[],
+): string | null {
   const titleOrId = requiredString(args, "title_or_id");
   if (titleOrId === null) return null;
-  return `${cardLabel(titleOrId, lookupCardLabel)}（${kindWord}）`;
+  return `${cardLabel(titleOrId, lookupCardLabel, kinds)}（${kindWord}）`;
 }
 
 /**
@@ -599,7 +643,8 @@ function beatTitle(beatId: string, lookupBeatTitle: LookupBeatTitle): string {
  * 和另外三支走散的路。
  */
 function readCardVersionsSummary(args: Dict, lookupCardLabel: LookupCardLabel): string | null {
-  const head = cardTitleSummary(args, lookupCardLabel, "读取设定卡版本 · ");
+  // 族和 `read_setting_card` 是同一张：后端这两支查的是同一张 `_cards`。
+  const head = cardTitleSummary(args, lookupCardLabel, "读取设定卡版本 · ", SETTING_CARD_KINDS);
   if (head === null) return null;
 
   const atIds = args["at_ids"];
@@ -737,6 +782,8 @@ function clipAnchor(anchor: string): string {
 /**
  * 前缀（设定卡 / 计划节点）由**反查到的是什么**决定，不由 AI 报的 `kind` 决定——
  * 见 `LookupCardLabel`。反查落空才退回 AI 报的那个词；两边都说不上来就只留工具名。
+ *
+ * **资料卡算反查落空**，见 `describableLookup`。
  */
 function proposeDescriptionChangeSummary(
   args: Dict,
@@ -748,9 +795,7 @@ function proposeDescriptionChangeSummary(
   const id = requiredString(target, "id");
   if (id === null) return null;
 
-  // `label` 是空串按「查不到」算：空串就是留空，和 `chapterName` 同一条规矩。
-  const looked = lookupCardLabel(id);
-  const found = looked !== null && looked.label !== "" ? looked : null;
+  const found = describableLookup(lookupCardLabel(id));
   const kind = found?.kind ?? claimedKind(target);
   if (kind === null) return null;
   // 查不到就**原样显示 id**，不写「未知卡片」——「未知」是一句比 id 信息量更少的
@@ -768,8 +813,41 @@ function proposeDescriptionChangeSummary(
 }
 
 /**
+ * 反查回来的东西里，**能当「描述」这条路的主语**的那一部分。
+ *
+ * 三件事一起挡在这里，因为它们在句子里是同一个结果（退回 AI 报的那个词 + 原样显示
+ * id）：查不到（`null`）、`label` 是空串（空串就是留空，同 `chapterName` 那条规矩）、
+ * 以及**查到的是一张资料卡**。
+ *
+ * 资料卡为什么算落空：后端 `change_set.py` 的 `resolve_target` 只在
+ * `concepts` / `relations` / `nodes` 三张表里找这个 id，`materials` 那张它压根不看，
+ * 找不到就抛 `InvalidTarget`（「已知的设定卡和计划节点里都查不到这个 id」）。也就是
+ * 说资料卡的 id 走到这一步，**这一笔提议根本立不起来**。这一侧要是照样印出那张资料
+ * 卡的标题，摘要行会说「提议改设定卡描述 · 唐代官制」——一张不存在的设定卡，一笔不会
+ * 落地的改动，而作者读到的是一句完整通顺的话。退回 `claimedKind` + 原样显示 id 之后，
+ * 屏幕上那一行至少和后端一样茫然。
+ *
+ * 返回类型**写窄**（不含 `"material"`），不是为了好看：下面 `kind === "plan.node"`
+ * 的反面直接就是设定卡那一支，`"material"` 漏过去会安安静静落进设定卡那一句。
+ * 判据：把这一支拆掉（让资料卡照常返回），`toolSummary.test.ts` 里「资料卡的 id 走到
+ * 提议改描述这条路上 —— 按反查落空算」那条必须红。
+ */
+function describableLookup(
+  looked: { kind: CardKind; label: string } | null,
+): { kind: "concept" | "relation" | "plan.node"; label: string } | null {
+  if (looked === null || looked.label === "") return null;
+  const kind = looked.kind;
+  if (kind === "material") return null;
+  return { kind, label: looked.label };
+}
+
+/**
  * AI 自己报的那个词。**只在反查落空时才轮到它**，而且只够挑一个前缀：
  * `concept`/`relation` 都归「设定卡」，`plan.node` 归「计划节点」，别的一律认不得。
+ *
+ * 这里**没有**「资料」那一支，而且不该有：后端这条路不认资料卡（见
+ * `describableLookup`），编一个「提议改资料卡描述」出来就是给一件不会发生的事配了
+ * 一句话。AI 真报了 `{"kind": "material"}`，这里认不得，整句退回工具名。
  */
 function claimedKind(target: Dict): "concept" | "relation" | "plan.node" | null {
   if (target["type"] === "plan.node") return "plan.node";
@@ -987,19 +1065,34 @@ function proposeCardExistenceSummary(
  * `chapterName` / `timePointTitle` / `beatTitle` 一模一样，空串按「查不到」算——
  * 空串就是留空。
  *
- * 这里**只取标签、不看 `kind`**：按 id 寻址的那几个工具（改在场区间、删计划节点、
- * 移计划节点、删关系）句子里没有第二种情况可分。要分 `kind` 的只有
+ * **不给 `kinds` 就是只取标签、不看 `kind`**：按 id 寻址的那几个工具（改在场区间、
+ * 删计划节点、移计划节点、删关系）句子里没有第二种情况可分——那个 id 是 AI 从它刚
+ * 读过的树里抄出来的，不是它自己编的一个词。要分 `kind` 的只有
  * `proposeDescriptionChangeSummary`（前缀跟着查到的东西走），所以那一处没有用这个。
  *
- * 读那一族（`cardTitleSummary` / `cardBasis`）后来也接了进来，它们喂的是
+ * ~~读那一族（`cardTitleSummary` / `cardBasis`）后来也接了进来，它们喂的是
  * `title_or_id` 而不是纯 id——**「不看 `kind`」这条对它们同样是有意的**：前缀已经由
  * 工具名定死了（`读取资料卡 · `），`kind` 在句子里没有第二个落脚点。代价写在
  * `cardTitleSummary` 那一段的 ⚠️ 里：`read_material` 报了一张概念卡的 id，这里会拿
- * 概念卡的标题回去。
+ * 概念卡的标题回去。~~
+ * 那笔账这一单还了，而且是反着还的：读那四支**必须**给 `kinds`。理由不在句子里，
+ * 在后端——那四支查的是三张不同的表，别族的 id 在它们那儿是**查不到**（见
+ * `SETTING_CARD_KINDS` 那一段）。「前缀已经由工具名定死了」这半句原先当成了不看
+ * `kind` 的理由，其实它正好是反过来的：前缀写死成「读取资料卡 · 」，后面再拿一张
+ * 概念卡的标题填进去，这一行就成了一句**言之凿凿的假话**。
+ *
+ * 族外和查不到走同一支（退回 `id`），不另外编一句「不是资料卡」：屏幕上这一行是说
+ * 「这一次读的是什么」，不是一条报错；而原样退回的那个词至少还能被搜索。
  */
-function cardLabel(id: string, lookupCardLabel: LookupCardLabel): string {
+function cardLabel(
+  id: string,
+  lookupCardLabel: LookupCardLabel,
+  kinds?: readonly CardKind[],
+): string {
   const looked = lookupCardLabel(id);
-  return looked === null || looked.label === "" ? id : looked.label;
+  if (looked === null || looked.label === "") return id;
+  if (kinds !== undefined && !kinds.includes(looked.kind)) return id;
+  return looked.label;
 }
 
 /**
@@ -1130,22 +1223,32 @@ function proposeRelationRemoveSummary(args: Dict, lookupCardLabel: LookupCardLab
  * `toolSummary.test.ts` 里「同一次调用，摘要行和「根据」行说的是同一张卡」钉住：
  * 只改其中一侧，那条就红。**
  *
- * ⚠️ `cardLabel` **只按 id 查、不看 `kind`**（见它自己那一段）。于是一次
+ * ~~⚠️ `cardLabel` **只按 id 查、不看 `kind`**（见它自己那一段）。于是一次
  * `read_material` 要是把 `title_or_id` 报成一张概念卡的 id，这里会印成
  * `读取资料卡 · 沈砚`。这个错位不是这一支引入的——「根据」那一侧一直就是这样
  * （`cardBasis` 同样不看 `kind`），而两侧一致比两侧各错一种好。按 `kind` 过滤是
  * 另一条路，没走：`LookupCardLabel` 根本没有「资料」这一种，过滤等于让
  * `read_material` 这一支退化成永远不查——那就既没治错位，又把这一支的接线变成
- * 一段没有任何变异抓得住的死码。
+ * 一段没有任何变异抓得住的死码。~~
+ * 这一段被 124-FE 推翻了，而且它当时给「不过滤」找的那个理由本身就不成立：
+ * 「两侧一致比两侧各错一种好」是真的，但它只说明两侧要**一起**改，没说明错位可以
+ * 留着。挡住那条路的是「`LookupCardLabel` 没有资料这一种」——那是个**可以补的**
+ * 前提，补掉之后（`kind` 多了 `"material"`，接线在 `VariantAWrite.tsx` 的
+ * `planWork.materials` 那一支）过滤既不会让这一支永远不查，也不会变成死码：四支各自
+ * 认的那一族现在**真的能查到、也真的能查不到**。
+ *
+ * 所以今天四支各传各的 `kinds`（见 `SETTING_CARD_KINDS` 那一段），**族外当查不到**。
+ * 两侧仍然一致——因为 `cardBasis` 吃的是同一张表、走的是同一个 `cardLabel`。
  */
 function cardTitleSummary(
   args: Dict,
   lookupCardLabel: LookupCardLabel,
   prefix: string,
+  kinds: readonly CardKind[],
 ): string | null {
   const titleOrId = requiredString(args, "title_or_id");
   if (titleOrId === null) return null;
-  return `${prefix}${cardLabel(titleOrId, lookupCardLabel)}`;
+  return `${prefix}${cardLabel(titleOrId, lookupCardLabel, kinds)}`;
 }
 
 type Dict = Record<string, unknown>;

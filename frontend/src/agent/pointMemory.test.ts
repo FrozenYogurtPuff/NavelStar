@@ -68,6 +68,37 @@ describe("打点的记忆 · 指纹", () => {
       workFingerprint(work({ c1: "甲", c2: "" })),
     );
   });
+
+  it("64 位是两条混法拼出来的 —— 不是一条 32 位印两遍", () => {
+    // `djb2` 头上那句「混法和 `fnv1a` 不一样」是一条正面主张，这是它的判据之一：
+    // 把 `djb2` 的函数体换成 `return fnv1a(text);`，两半当场相等，这条红。
+    for (const fingerprint of [
+      workFingerprint(work({ c1: "开头甲乙丙结尾。" })),
+      workFingerprint(work({})),
+      workFingerprint(work({}, { n1: "这一章收掉墨点" })),
+    ]) {
+      expect(fingerprint).toHaveLength(16);
+      expect(fingerprint.slice(0, 8)).not.toBe(fingerprint.slice(8));
+    }
+  });
+
+  it("一条混法撞了，另一条还拦得住 —— 第二条不是装饰", () => {
+    /*
+      这两段正文在 FNV-1a 那一半上**真的撞成同一个值**——下面第一句就是证据，不是
+      这段话在自说自话。它们是照 `workFingerprint` 的拼法搜出来的一对（13 万条候选里
+      的第一对），不是编的；哪天 `canonical` 的拼法改了，得重搜一对，而第一句会先红
+      来告诉你。
+
+      少了第二条混法，这一对的指纹**完全相等**：作者明明改过正文，面板会判成「没改
+      过」，于是沿用旧点——那一次的「改之前」就没存下来。判据：把 `djb2` 的函数体
+      换成 `return fnv1a(text);`，第二句红。
+    */
+    const first = workFingerprint(work({ c1: "墨风段幕老" }));
+    const second = workFingerprint(work({ c1: "墨风鸦段砚" }));
+
+    expect(first.slice(0, 8)).toBe(second.slice(0, 8));
+    expect(first).not.toBe(second);
+  });
 });
 
 describe("打点的记忆 · 记与取", () => {
