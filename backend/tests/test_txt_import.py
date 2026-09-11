@@ -12,7 +12,7 @@ CASES = json.loads((ROOT / "contracts/txt-split-cases.json").read_text(encoding=
 
 
 def test_all_split_cases_match_line_classification_contract():
-    assert len(CASES) == 36
+    assert len(CASES) == 38
     for name, case in CASES.items():
         # AH deliberately locks the tied-frequency rule: do not guess.
         overrides = {int(line): kind for line, kind in case.get("overrides", {}).items()}
