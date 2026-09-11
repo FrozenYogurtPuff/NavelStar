@@ -1749,6 +1749,266 @@
       "overrides": {
         "1": "chapter"
       }
+    },
+    "AG": {
+      "text": "第一卷 旧档\n第一篇 入司\n入司的正文。\n第二篇 名册\n名册的正文。\n第二卷 新档\n第三篇 点卯\n点卯的正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "第一卷 旧档"
+        },
+        {
+          "line": 2,
+          "raw": "第一篇 入司"
+        },
+        {
+          "line": 3,
+          "raw": "入司的正文。"
+        },
+        {
+          "line": 4,
+          "raw": "第二篇 名册"
+        },
+        {
+          "line": 5,
+          "raw": "名册的正文。"
+        },
+        {
+          "line": 6,
+          "raw": "第二卷 新档"
+        },
+        {
+          "line": 7,
+          "raw": "第三篇 点卯"
+        },
+        {
+          "line": 8,
+          "raw": "点卯的正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "volume"
+        },
+        {
+          "line": 2,
+          "kind": "chapter"
+        },
+        {
+          "line": 3,
+          "kind": "prose"
+        },
+        {
+          "line": 4,
+          "kind": "chapter"
+        },
+        {
+          "line": 5,
+          "kind": "prose"
+        },
+        {
+          "line": 6,
+          "kind": "volume"
+        },
+        {
+          "line": 7,
+          "kind": "chapter"
+        },
+        {
+          "line": 8,
+          "kind": "prose"
+        }
+      ]
+    },
+    "AH": {
+      "text": "第一卷 旧档\n第一篇 入司\n入司的正文。\n第二卷 新档\n第二篇 名册\n名册的正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "第一卷 旧档"
+        },
+        {
+          "line": 2,
+          "raw": "第一篇 入司"
+        },
+        {
+          "line": 3,
+          "raw": "入司的正文。"
+        },
+        {
+          "line": 4,
+          "raw": "第二卷 新档"
+        },
+        {
+          "line": 5,
+          "raw": "第二篇 名册"
+        },
+        {
+          "line": 6,
+          "raw": "名册的正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "chapter"
+        },
+        {
+          "line": 2,
+          "kind": "prose"
+        },
+        {
+          "line": 3,
+          "kind": "prose"
+        },
+        {
+          "line": 4,
+          "kind": "chapter"
+        },
+        {
+          "line": 5,
+          "kind": "chapter"
+        },
+        {
+          "line": 6,
+          "kind": "prose"
+        }
+      ]
+    },
+    "AI": {
+      "text": "第一章 旧档\n第一节 入司\n入司的正文。\n第二节 名册\n名册的正文。\n第二章 新档\n第三节 点卯\n点卯的正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "第一章 旧档"
+        },
+        {
+          "line": 2,
+          "raw": "第一节 入司"
+        },
+        {
+          "line": 3,
+          "raw": "入司的正文。"
+        },
+        {
+          "line": 4,
+          "raw": "第二节 名册"
+        },
+        {
+          "line": 5,
+          "raw": "名册的正文。"
+        },
+        {
+          "line": 6,
+          "raw": "第二章 新档"
+        },
+        {
+          "line": 7,
+          "raw": "第三节 点卯"
+        },
+        {
+          "line": 8,
+          "raw": "点卯的正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "volume"
+        },
+        {
+          "line": 2,
+          "kind": "chapter"
+        },
+        {
+          "line": 3,
+          "kind": "prose"
+        },
+        {
+          "line": 4,
+          "kind": "chapter"
+        },
+        {
+          "line": 5,
+          "kind": "prose"
+        },
+        {
+          "line": 6,
+          "kind": "volume"
+        },
+        {
+          "line": 7,
+          "kind": "chapter"
+        },
+        {
+          "line": 8,
+          "kind": "prose"
+        }
+      ]
+    },
+    "AJ": {
+      "text": "第一卷 旧档\n第一篇 入司\n入司的正文。\n第二篇 名册\n名册的正文。\n第三篇 点卯\n点卯的正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "第一卷 旧档"
+        },
+        {
+          "line": 2,
+          "raw": "第一篇 入司"
+        },
+        {
+          "line": 3,
+          "raw": "入司的正文。"
+        },
+        {
+          "line": 4,
+          "raw": "第二篇 名册"
+        },
+        {
+          "line": 5,
+          "raw": "名册的正文。"
+        },
+        {
+          "line": 6,
+          "raw": "第三篇 点卯"
+        },
+        {
+          "line": 7,
+          "raw": "点卯的正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "volume"
+        },
+        {
+          "line": 2,
+          "kind": "chapter"
+        },
+        {
+          "line": 3,
+          "kind": "prose"
+        },
+        {
+          "line": 4,
+          "kind": "chapter"
+        },
+        {
+          "line": 5,
+          "kind": "prose"
+        },
+        {
+          "line": 6,
+          "kind": "chapter"
+        },
+        {
+          "line": 7,
+          "kind": "prose"
+        }
+      ]
     }
   }
 }

@@ -82,7 +82,9 @@ def _candidate(raw: str, line_no: int) -> dict[str, Any] | None:
             else (rest.strip(" \t:：.．、·-—－_（）()【】[]「」『』《》〈〉\"") or line)
         )
         shape = f"{kind}:{line[:1]}:{'nosep' if not strong else 'sep'}"
-        return {"line": line_no, "raw": raw, "text": line, "kind": "chapter" if kind == "special" else kind, "number": number, "title": title, "strong": strong, "shape": shape}
+        unit_match = (re.match(rf"^第\s*{_NUM}\s*([{_UNITS_CHAPTER}{_UNITS_VOLUME}])", line)
+                      or re.match(rf"^([{_UNITS_VOLUME}])\s*{_NUM}", line))
+        return {"line": line_no, "raw": raw, "text": line, "kind": "chapter" if kind == "special" else kind, "number": number, "title": title, "strong": strong, "shape": shape, "unit": unit_match.group(1) if unit_match else None}
     return None
 
 
@@ -125,6 +127,35 @@ def split_manuscript(text: str, overrides: dict[int, str] | None = None, filenam
         if not c["strong"] and weak[c["shape"]] < 3:
             rejected.append({**c, "accepted": False, "reason": f"这种写法全书只出现 {weak[c['shape']]} 次，不像本书的章节写法"}); continue
         accepted.append({**c, "accepted": True})
+
+    def reclassify_by_unit_frequency() -> None:
+        tally = Counter(
+            c["unit"]
+            for c in accepted
+            if c.get("unit") and overrides.get(c["line"]) not in {"volume", "chapter", "prose"}
+        )
+        if len(tally) != 2:
+            return
+        (unit_more, count_more), (unit_less, count_less) = tally.most_common()
+        if count_more == count_less:
+            return
+
+        def bucket(unit: str) -> str:
+            return "chapter" if unit in _UNITS_CHAPTER else "volume"
+
+        if bucket(unit_more) != bucket(unit_less):
+            return
+        if bucket(unit_more) == "chapter" and count_less < 2:
+            return
+        for candidate in accepted:
+            if overrides.get(candidate["line"]) in {"volume", "chapter"}:
+                continue
+            if candidate.get("unit") == unit_more:
+                candidate["kind"] = "chapter"
+            elif candidate.get("unit") == unit_less:
+                candidate["kind"] = "volume"
+
+    reclassify_by_unit_frequency()
     # reject a quoted chapter number only when a later candidate reconnects upward
     for i, c in enumerate(accepted):
         if c["number"] is None: continue
