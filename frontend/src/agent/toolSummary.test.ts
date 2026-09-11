@@ -431,8 +431,20 @@ describe("工具摘要 · read_card_versions 说的是「哪张卡、看几刻�
     );
   });
 
-  it("title_or_id 原样印，不去反查 —— 和 read_setting_card 同名同义", () => {
-    // AI 报的常常就是作者写在卡上的那个标题，原样印出来比「反查不到就留空」有用。
+  it("title_or_id 走反查换成标题，模型报标题就原样留着 —— 和 read_setting_card 同名同义", () => {
+    /*
+      ~~AI 报的常常就是作者写在卡上的那个标题，原样印出来比「反查不到就留空」有用。~~
+      这条注释原先守着的是**今天要改掉的那条规矩**，而且它反驳的是个没人提过的方案：
+      `cardLabel` 从来不「反查不到就留空」，它**反查不到就原样退回**。所以「原样印」
+      和「走反查」根本不是一对二选一——走反查之后，模型报标题的那几次一个字都不会变，
+      只有模型报 id 的那几次从一串裸 ULID 变成人话。
+
+      「和 `read_setting_card` 同名同义」这半句仍然成立，而且比原先更硬：这一支的前半
+      句现在就是从 `cardTitleSummary` 取的，和那三支同一条路。
+    */
+    // 查得到的 id —— 印现在的标题。
+    expect(summary({ title_or_id: "k1", at_ids: ["t1"] })).toBe("读取设定卡版本 · 沈砚 · 1 个时刻");
+    // 查不到的词（模型直接写标题，一轮里多数是这种）—— 原样留着，不留空。
     expect(summary({ title_or_id: "01J8ZC", at_ids: ["t1"] })).toBe(
       "读取设定卡版本 · 01J8ZC · 1 个时刻",
     );
@@ -456,6 +468,87 @@ describe("工具摘要 · read_card_versions 说的是「哪张卡、看几刻�
   function summary(args: Record<string, unknown>): string | null {
     return toolSummary(
       "read_card_versions",
+      args,
+      lookup,
+      timeLookup,
+      cardLookup,
+      beatLookup,
+      descendantLookup,
+      noNow,
+    );
+  }
+});
+
+describe("工具摘要 · 卡 / 计划节点 / 资料那三行走反查", () => {
+  /*
+    这三支原先走 `echoSummary`：`title_or_id` **原样印**。模型报标题的那几次看着没
+    事，报 id 的那几次屏幕上就是一串裸 ULID——而作者在这一行要认的就是「它翻的是哪
+    张卡」。走 `cardLabel` 之后：**查得到印现在的标题，查不到原样退回那个词**，所以
+    报标题的那几次一个字都不会变。
+
+    **三支各写各的，不合并成一条 `it.each`。** 它们是三条各自的接线；一条大用例同时
+    盖三支，断一支它也红，可红的时候没人知道断的是哪一支。（同一个亏这仓库吃过：
+    120-BE 那条硬编 4 键的 `expected`。）`read_card_versions` 是第四支，它的那条在上
+    面它自己的 describe 里。
+  */
+
+  it("read_setting_card —— 查得到的 id 换成现在的标题", () => {
+    expect(summary("read_setting_card", { title_or_id: "k1" })).toBe("读取设定卡 · 沈砚");
+  });
+
+  it("read_setting_card —— 关系卡同样换，界面上这两样合称「设定卡」", () => {
+    expect(summary("read_setting_card", { title_or_id: "r1" })).toBe(
+      "读取设定卡 · 沈砚 →怀疑→ 程录事",
+    );
+  });
+
+  it("read_plan_node —— 查得到的 id 换成现在的标题", () => {
+    expect(summary("read_plan_node", { title_or_id: "n1" })).toBe("读取计划节点 · 第三幕转折");
+  });
+
+  it("read_material —— 接线是活的（**代价也在这条里**）", () => {
+    /*
+      资料卡**注定**反查不到：`LookupCardLabel` 只认概念、关系、计划节点三种（照
+      `design.md` §4.3），没有第四种。所以这一支功能上是空转——今天它的行为和原样回
+      显一个字不差，**除了下面这一句**。
+
+      `cardLabel` 只按 id 查、不看 `kind`，于是一次 `read_material` 把 `title_or_id`
+      报成一张概念卡的 id，这里会拿概念卡的标题回来。**这不是想要的输出，是写下来的
+      代价**：「根据」那一侧一直就是这样（下面 `read_material —— 沈砚（资料）` 那
+      条），两侧一致比两侧各错一种好。
+
+      这一句同时是这一支**唯一**能被变异抓住的地方：把这一支退回原样回显，红的只有
+      它。所以别为了「看着更对」把它删了——删掉之后这一支的接线断了不会有人喊。
+      按 `kind` 过滤是另一条路，没走：过滤等于让这一支永远不查，那就既没治错位、又把
+      接线变成一段没有任何变异抓得住的死码。
+    */
+    expect(summary("read_material", { title_or_id: "k1" })).toBe("读取资料卡 · 沈砚");
+  });
+
+  it("三支都是「查不到就原样退回」，不是「查不到就留空」", () => {
+    // 一轮里多数调用是这一支：`title_or_id` 里模型直接写的就是作者写在卡上的标题。
+    // 走反查之后这几句**一个字都不变**——这一条就是「只在今天印得最糟的那几次有
+    // 变化」那句话的判据。
+    expect(summary("read_setting_card", { title_or_id: "老鸦" })).toBe("读取设定卡 · 老鸦");
+    expect(summary("read_plan_node", { title_or_id: "入司这一段" })).toBe(
+      "读取计划节点 · 入司这一段",
+    );
+    expect(summary("read_material", { title_or_id: "唐代官制" })).toBe("读取资料卡 · 唐代官制");
+  });
+
+  it("title_or_id 缺了、不是字符串、或是空串 —— 只留工具名", () => {
+    // 反查这一层不吃掉 `requiredString` 那道闸：`读取设定卡 · ` 后面空着，和编一句
+    // 话一样是在假装知道。
+    for (const name of ["read_setting_card", "read_plan_node", "read_material"]) {
+      expect(summary(name, {})).toBeNull();
+      expect(summary(name, { title_or_id: "" })).toBeNull();
+      expect(summary(name, { title_or_id: 7 })).toBeNull();
+    }
+  });
+
+  function summary(name: string, args: Record<string, unknown>): string | null {
+    return toolSummary(
+      name,
       args,
       lookup,
       timeLookup,
@@ -2570,9 +2663,12 @@ describe("根据 · 卡 / 计划节点 / 资料那四行走反查", () => {
 
   it("**id 要走反查换成标题**，不许原样回显", () => {
     /*
-      承重的一条。`toolSummary` 那四支今天走的是 `echoSummary` /
-      `readCardVersionsSummary`，把 `title_or_id` **原样回显**——模型写 id 的那几次，
-      摘要行上就是一串裸 id。「根据」这一行是作者拿去核对的索引，印一串 id 等于没说。
+      承重的一条。「根据」这一行是作者拿去核对的索引，印一串 id 等于没说。
+
+      ~~`toolSummary` 那四支今天走的是 `echoSummary` / `readCardVersionsSummary`，把
+      `title_or_id` **原样回显**——模型写 id 的那几次，摘要行上就是一串裸 id。~~
+      那四支后来也接上了 `cardLabel`（经 `cardTitleSummary`），两侧从此说的是同一个
+      名字；绑住两侧的是下面那个 describe「摘要行和「根据」行说的是同一张卡」。
 
       把 `cardBasis` 里的 `cardLabel(...)` 换回 `titleOrId`，这四句里前三句红。
     */
@@ -2619,6 +2715,81 @@ describe("根据 · 卡 / 计划节点 / 资料那四行走反查", () => {
     expect(basis("read_card_versions", {})).toBeNull();
     expect(basis("read_plan_node", { title_or_id: "" })).toBeNull();
     expect(basis("read_material", { title_or_id: 3 })).toBeNull();
+  });
+});
+
+describe("同一次调用，摘要行和「根据」行说的是同一张卡", () => {
+  /*
+    这一单真正交付的东西不是「摘要行好看一点」，是**同一次读在屏幕上两处出现，必须
+    是同一个名字**。作者看到的那一屏上这两行是挨着的：回合卡里一行
+    `读取设定卡 · 沈砚`，底下「根据：」块里一行 `沈砚（设定卡）`。一处印 id、一处
+    印标题，作者会以为这是两次不同的读。
+
+    **判据：只改其中一侧，这个 describe 必须红。** 把 `cardTitleSummary` 退回原样回
+    显 → `$tool` 那几行的前一句红；把 `cardBasis` 里的 `cardLabel(...)` 换回
+    `titleOrId` → 后一句红。两边一起改才绿的用例，钉住的才是「两侧一致」而不是各写
+    各的两句话。
+
+    上面那些 describe 各自钉的是**一侧**；这里钉的是**两侧的关系**。两样都要：只有
+    关系的话，两边一起坏掉会静悄悄地绿。
+  */
+
+  const SAME_CARD: ReadonlyArray<{
+    tool: string;
+    id: string;
+    inSummary: string;
+    inBasis: string;
+  }> = [
+    { tool: "read_setting_card", id: "k1", inSummary: "读取设定卡 · 沈砚", inBasis: "沈砚（设定卡）" },
+    {
+      tool: "read_plan_node",
+      id: "n1",
+      inSummary: "读取计划节点 · 第三幕转折",
+      inBasis: "第三幕转折（计划节点）",
+    },
+    {
+      tool: "read_card_versions",
+      id: "k1",
+      inSummary: "读取设定卡版本 · 沈砚 · 变过的每一刻",
+      inBasis: "沈砚（设定卡 · 历次改动）",
+    },
+    // 资料那一支的代价见上面 `read_material —— 接线是活的`：`cardLabel` 不看 `kind`，
+    // 报了概念卡的 id 就拿概念卡的标题回来。**两侧错得一模一样**，正是这里要的。
+    { tool: "read_material", id: "k1", inSummary: "读取资料卡 · 沈砚", inBasis: "沈砚（资料）" },
+  ];
+
+  it("卡族四支一支不少 —— 表空了 `it.each` 会静悄悄地一条都不跑", () => {
+    // 抄 `errors.test.ts` 那条：数据源少一行，下面那几条就跟着消失，一条报错都没有。
+    expect(SAME_CARD.map((row) => row.tool)).toEqual([
+      "read_setting_card",
+      "read_plan_node",
+      "read_card_versions",
+      "read_material",
+    ]);
+  });
+
+  it.each(SAME_CARD)("$tool —— 两行印的是同一个名字，两行都不露那串 id", (row) => {
+    const args = { title_or_id: row.id };
+    const summaryLine = toolSummary(
+      row.tool,
+      args,
+      lookup,
+      timeLookup,
+      cardLookup,
+      beatLookup,
+      descendantLookup,
+      noNow,
+    );
+    const basisRow = basis(row.tool, args);
+
+    // 「两侧都不该露出那串 id」排在精确比对**前面**，抄的是上面判据 5 那条的办法：
+    // 哪一侧偷偷退回原样回显，红的那一行就直接指着 `k1` / `n1` 说话，而不是甩一条
+    // 字符串 diff 让人自己找。放在后面等于白写——精确比对先炸，它永远跑不到。
+    expect(summaryLine).not.toContain(row.id);
+    expect(basisRow).not.toContain(row.id);
+
+    expect(summaryLine).toBe(row.inSummary);
+    expect(basisRow).toBe(row.inBasis);
   });
 });
 

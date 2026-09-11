@@ -110,15 +110,15 @@ export function toolSummary(
     case "read_chapter":
       return readChapterSummary(args, lookupChapterName);
     case "read_setting_card":
-      return echoSummary(args, "title_or_id", "读取设定卡 · ");
+      return cardTitleSummary(args, lookupCardLabel, "读取设定卡 · ");
     case "read_plan_node":
-      return echoSummary(args, "title_or_id", "读取计划节点 · ");
+      return cardTitleSummary(args, lookupCardLabel, "读取计划节点 · ");
     case "read_material":
-      return echoSummary(args, "title_or_id", "读取资料卡 · ");
+      return cardTitleSummary(args, lookupCardLabel, "读取资料卡 · ");
     case "read_timeline":
       return readTimelineSummary(args, lookupTimePointTitle);
     case "read_card_versions":
-      return readCardVersionsSummary(args);
+      return readCardVersionsSummary(args, lookupCardLabel);
     case "read_context_list":
       return readContextListSummary(
         args,
@@ -259,9 +259,14 @@ function paragraphClause(first: number, last: number): string {
  * 索引，印一串 ULID 等于没说；`cardLabel` 查得到就印现在的标题，查不到才退回原值
  * （同 `chapterName` / `timePointTitle` 那条规矩）。
  *
- * ⚠️ `toolSummary` 那四支今天**没有**走 `cardLabel`（`echoSummary` /
+ * ~~⚠️ `toolSummary` 那四支今天**没有**走 `cardLabel`（`echoSummary` /
  * `readCardVersionsSummary` 把 `title_or_id` 原样回显），所以同一次调用在摘要行和
- * 这一行上可能一个印 id、一个印标题。那是那四支自己的账，不在这一单的范围里。
+ * 这一行上可能一个印 id、一个印标题。那是那四支自己的账，不在这一单的范围里。~~
+ * 那笔账已经还了：摘要行那四支现在也走 `cardLabel`（经 `cardTitleSummary`），
+ * **同一次调用在摘要行和这一行上印的是同一个名字**。这一条不是靠两边各写一遍同样
+ * 的代码维持的，是靠两边都只经过 `cardLabel`；钉住它的是
+ * `toolSummary.test.ts` 里「同一次调用，摘要行和「根据」行说的是同一张卡」——
+ * **只改其中一侧，那条就红。**
  *
  * `read_material` 这一支**注定查不到**：`LookupCardLabel` 只认概念、关系、计划节点
  * 三种（见它自己那一段，照 `design.md` §4.3），不认资料卡。于是资料那一行退回原值。
@@ -588,11 +593,14 @@ function beatTitle(beatId: string, lookupBeatTitle: LookupBeatTitle): string {
  *
  * 前缀写「设定卡版本」而不是「卡版本」：分版本的只有概念卡和关系卡，界面上这两样
  * 一直合称「设定卡」（同 `proposeDescriptionChangeSummary` 的前缀）。
+ *
+ * 前半句**不在这里拼**，从 `cardTitleSummary` 取：那一支是卡族四个工具共用的头，
+ * 顺带把 `title_or_id` 走了 `cardLabel`。抄一份出来就等于给这一支单开一条能悄悄
+ * 和另外三支走散的路。
  */
-function readCardVersionsSummary(args: Dict): string | null {
-  const titleOrId = requiredString(args, "title_or_id");
-  if (titleOrId === null) return null;
-  const head = `读取设定卡版本 · ${titleOrId}`;
+function readCardVersionsSummary(args: Dict, lookupCardLabel: LookupCardLabel): string | null {
+  const head = cardTitleSummary(args, lookupCardLabel, "读取设定卡版本 · ");
+  if (head === null) return null;
 
   const atIds = args["at_ids"];
   if (atIds === null || atIds === undefined) return `${head} · 变过的每一刻`;
@@ -982,6 +990,12 @@ function proposeCardExistenceSummary(
  * 这里**只取标签、不看 `kind`**：按 id 寻址的那几个工具（改在场区间、删计划节点、
  * 移计划节点、删关系）句子里没有第二种情况可分。要分 `kind` 的只有
  * `proposeDescriptionChangeSummary`（前缀跟着查到的东西走），所以那一处没有用这个。
+ *
+ * 读那一族（`cardTitleSummary` / `cardBasis`）后来也接了进来，它们喂的是
+ * `title_or_id` 而不是纯 id——**「不看 `kind`」这条对它们同样是有意的**：前缀已经由
+ * 工具名定死了（`读取资料卡 · `），`kind` 在句子里没有第二个落脚点。代价写在
+ * `cardTitleSummary` 那一段的 ⚠️ 里：`read_material` 报了一张概念卡的 id，这里会拿
+ * 概念卡的标题回去。
  */
 function cardLabel(id: string, lookupCardLabel: LookupCardLabel): string {
   const looked = lookupCardLabel(id);
@@ -1100,9 +1114,38 @@ function proposeRelationRemoveSummary(args: Dict, lookupCardLabel: LookupCardLab
   return `提议删关系 · ${cardLabel(id, lookupCardLabel)}`;
 }
 
-function echoSummary(args: Dict, key: string, prefix: string): string | null {
-  const value = requiredString(args, key);
-  return value === null ? null : `${prefix}${value}`;
+/**
+ * 卡 / 计划节点 / 资料 / 卡版本那四支摘要行共用的头：`读取设定卡 · 沈砚`、
+ * `读取计划节点 · 第三幕转折`、`读取资料卡 · 唐代官制`、`读取设定卡版本 · 沈砚`。
+ *
+ * **走 `cardLabel`，不原样回显 `title_or_id`。** 这一支原先叫 `echoSummary`，名副
+ * 其实地把 `title_or_id` 原样印出来——模型报标题的那几次看着没事，报 id 的那几次
+ * 屏幕上就是一串裸 ULID。`cardLabel` 的退回语义正好是这里要的：**查得到印现在的
+ * 标题，查不到原样退回那个词**，所以模型报标题的那几次一个字都不会变，只有原先
+ * 印得最糟的那几次有变化。
+ *
+ * 四支共用这一个头（`readCardVersionsSummary` 也从这里取），是为了「同一次读在屏
+ * 幕上两处出现必须是同一个名字」只有一条路可走：这一侧和「根据」那一侧的
+ * `cardBasis` 现在都只经过 `cardLabel`，两处印的是同一个名字。**这一条由
+ * `toolSummary.test.ts` 里「同一次调用，摘要行和「根据」行说的是同一张卡」钉住：
+ * 只改其中一侧，那条就红。**
+ *
+ * ⚠️ `cardLabel` **只按 id 查、不看 `kind`**（见它自己那一段）。于是一次
+ * `read_material` 要是把 `title_or_id` 报成一张概念卡的 id，这里会印成
+ * `读取资料卡 · 沈砚`。这个错位不是这一支引入的——「根据」那一侧一直就是这样
+ * （`cardBasis` 同样不看 `kind`），而两侧一致比两侧各错一种好。按 `kind` 过滤是
+ * 另一条路，没走：`LookupCardLabel` 根本没有「资料」这一种，过滤等于让
+ * `read_material` 这一支退化成永远不查——那就既没治错位，又把这一支的接线变成
+ * 一段没有任何变异抓得住的死码。
+ */
+function cardTitleSummary(
+  args: Dict,
+  lookupCardLabel: LookupCardLabel,
+  prefix: string,
+): string | null {
+  const titleOrId = requiredString(args, "title_or_id");
+  if (titleOrId === null) return null;
+  return `${prefix}${cardLabel(titleOrId, lookupCardLabel)}`;
 }
 
 type Dict = Record<string, unknown>;
