@@ -1086,6 +1086,54 @@ describe("面板 · 动手之前先留一个回得去的点", () => {
     }
   });
 
+  it("reuses the point for another item in the same set, not just for the same item again", async () => {
+    /*
+     * 丁。**记忆是按变更集记的，不是按条目记的。**
+     *
+     * 上面甲乙丙两次点的都是**同一条**条目，而 `item.id` 和 `item.setId` 在那里给出
+     * 同一个答案——把 `ensurePoint` 里那两处 `item.setId` 一起换成 `item.id`，甲乙丙
+     * 连同整个文件一条都不会红。这一条就是为那件事来的：第二次采纳换成**同一个 set
+     * 里的另一条**。
+     *
+     * 走得到这里：`pair()` 那两条同属 `s1`。第一条采纳失败留 `pending`（服务端那道
+     * 凭据整条 set 都落空），重挂（`pointed` 那道 ref 跟着走），再采纳第二条——三道
+     * 凭据里前两道都不在场，答案只能由第三道给。正文一个字没动，按裁决**应该沿用**
+     * 那个点：口径是「一个变更集一个点」，不是「一条条目一个点」。
+     *
+     * 下面两句 `applied[0]` 是这条测试的承重：它们证明前后点的**真是两条不同的条目**
+     * （`i1` 改的是「甲乙丙」，`i2` 改的是「庚辛壬」）。少了它们，这一条会退化成又一遍
+     * 甲，按条目记也照样绿。
+     */
+    const sent = pair();
+    const first = mount(chapter);
+
+    fireEvent.click((await screen.findAllByRole("button", { name: "应用" }))[0]);
+    await waitFor(() => expect(points(sent)).toHaveLength(1));
+    await waitFor(() => expect(first.seen.applied).toHaveLength(1));
+    expect(first.seen.applied[0]).toEqual({
+      to: "chapter",
+      chapterId: "c1",
+      text: "开头丁戊己中间庚辛壬结尾。",
+    });
+    first.setSaveStatus("saving");
+    first.setSaveStatus("error");
+    await settle();
+    expect(patches(sent)).toHaveLength(0);
+    first.unmount();
+
+    const second = mount(chapter);
+    fireEvent.click((await screen.findAllByRole("button", { name: "应用" }))[1]);
+    await waitFor(() => expect(second.seen.applied).toHaveLength(1));
+    await settle();
+    expect(second.seen.applied[0]).toEqual({
+      to: "chapter",
+      chapterId: "c1",
+      text: "开头甲乙丙中间癸子丑结尾。",
+    });
+
+    expect(points(sent)).toHaveLength(1);
+  });
+
   it("does not remember a point the backend refused to save", async () => {
     // 记忆只许记**真的存下来了**的那一个。存不下还记，作者重开面板再试一次时这一层
     // 会答「打过了」——他手上一个回得去的点都没有，而屏幕上什么都不会说。

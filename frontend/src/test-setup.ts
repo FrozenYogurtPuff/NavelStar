@@ -263,6 +263,24 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  /*
+    `sessionStorage` 和上面那份设置是同一类东西：**它活得比一条测试长**，不跟着
+    `cleanup()` 走。今天住在里面的是打点的记忆（`agent/pointMemory.ts`）和还原回执
+    （`history/restoreNotice.ts`）。
+
+    不清会怎样：`ChangeListPanel` 那边「同一个标签页里、正文没动过就沿用上一个历史
+    点」是**正确行为**（作者 2026-09-11 裁决），于是上一条测试留下的那条记忆会让下一条
+    测试整条不打点——`card-existence-gate.test.tsx` 就是这么红的。反过来更糟：一条断言
+    「没有再打点」的测试会因为上一条的残留而绿，**那种绿是假的**。
+
+    清在这里而不是逐个文件补：逐个补挡不住下一个人新建的测试文件。`ChangeListPanel`
+    和 `card-existence-gate` 两个文件里各自那一句原地留着——一道守卫被更靠外的一道
+    盖住，不等于它该消失。
+
+    **故意不套 try/catch。** 有测试把 `sessionStorage` 的取用改成会抛（模拟无痕窗口）
+    却忘了还原的话，这里当场炸出来，比让它悄悄漏到下一个文件强。
+  */
+  sessionStorage.clear();
 });
 
 /**
