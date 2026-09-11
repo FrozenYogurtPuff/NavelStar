@@ -131,7 +131,7 @@ describe("② 计划", () => {
   it("gives 卷纲 and 章纲 a row each, and the id carries which 卷 / 章 it is", () => {
     const list = buildContextList(work, { at: AT_C1 }, "t1");
     const outline = outlineRows(list);
-    // 不是固定的 `plan:outline:chapter`：「＋ 加入大纲」要能加**别的**卷、别的章的
+    // 不是固定的 `plan:outline:chapter`：「＋ 添加大纲」要能加**别的**卷、别的章的
     // 纲目，而手动加入整个是靠 id 认目标的，固定 id 会让第二条把第一条顶掉。
     expect(outline.map((entry) => entry.id)).toEqual([
       "plan:outline:volume:v1",

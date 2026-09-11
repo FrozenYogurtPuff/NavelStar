@@ -2526,7 +2526,7 @@ function ContextSectionBlock({
           {section.id === "plan" && (
             <>
               <AddButton label="＋ 添加计划节点" onClick={() => onAdd("plan")} />
-              <AddButton label="＋ 加入大纲" onClick={() => onAdd("outline")} />
+              <AddButton label="＋ 添加大纲" onClick={() => onAdd("outline")} />
             </>
           )}
           {section.id === "text" && (
@@ -2565,7 +2565,7 @@ function ContextSectionBlock({
 /**
  * 清单每一区底下那一颗「＋ 添加…」。
  *
- * 原来它还带着 `disabled` / `hint` 两个口，用来把「＋ 加入大纲」画成一颗按不动的、
+ * 原来它还带着 `disabled` / `hint` 两个口，用来把「＋ 添加大纲」画成一颗按不动的、
  * 后面缀着「—— 尚未支持 ——」的灰按钮。卷纲章纲落地之后没有第二个这样的口子了，
  * 那两个口跟着删掉——留着一条没有调用方的失效路径，下一个人得先证明它不会被走到。
  */

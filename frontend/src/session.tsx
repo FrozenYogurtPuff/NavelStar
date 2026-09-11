@@ -332,7 +332,7 @@ export type Session = {
   setContextMoments: (id: string, moments: (string | null)[]) => void;
   /** ⟲ — put one automatic entry's version choice back to the default. */
   clearContextMoments: (id: string) => void;
-  /** ＋ 加入其他… — `seed` carries the picker's result and any prefilled note. */
+  /** ＋ 添加其他… — `seed` carries the picker's result and any prefilled note. */
   addContextEntry: (entry: ContextAddition, seed?: ContextOverride) => void;
   /** ✕ — drop a hand-added entry and everything written on it. */
   removeContextEntry: (id: string) => void;

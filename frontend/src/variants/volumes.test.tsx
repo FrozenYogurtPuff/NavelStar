@@ -458,9 +458,9 @@ describe("故事计划 · 大纲 · 章那一行的字数", () => {
   });
 });
 
-describe("上下文清单 · ＋ 加入大纲", () => {
+describe("上下文清单 · ＋ 添加大纲", () => {
   const openPicker = () => {
-    fireEvent.click(screen.getByRole("button", { name: "＋ 加入大纲" }));
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加大纲" }));
     return screen.getByRole("dialog", { name: "添加卷纲与章纲" });
   };
 

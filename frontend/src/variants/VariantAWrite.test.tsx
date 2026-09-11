@@ -1254,7 +1254,7 @@ describe("上下文清单 · 自动带出", () => {
    * 这一条以前问的是「那两行摆出来了没有，是不是标成不可用」——纲目还没有落地的
    * 时候，它们是一行灰的、勾不动的、后面缀着「—— 尚未支持 ——」的占位。落地之后
    * 问的还是同一件事（那两行在不在清单里、作者能不能用），只是答案换了形态：占位
-   * 那句没有了，「＋ 加入大纲」不再 disabled。
+   * 那句没有了，「＋ 添加大纲」不再 disabled。
    *
    * **写了纲目的那一行和没写的那一行答案不一样**，所以两行都要在场。写了的（卷一）
    * 勾得动、而且默认就勾上；没写的（第三章）摆在清单里、角标写「还没写」，但勾不动。
@@ -1295,8 +1295,109 @@ describe("上下文清单 · 自动带出", () => {
     expect(within(chapter).getByRole("checkbox")).not.toBeChecked();
 
     expect(
-      screen.getByRole("button", { name: "＋ 加入大纲" }),
+      screen.getByRole("button", { name: "＋ 添加大纲" }),
     ).not.toBeDisabled();
+  });
+});
+
+/**
+ * 右栏清单每一区底下那一排「＋ …」是**一族**，不是五颗各自为政的按钮。
+ *
+ * 这一族的字被翻过两次：`08-21` 的 PRD 写着「＋ 加入大纲」，`08-25` 作者第三轮
+ * review 裁的却是「「加入」通篇改「添加」」；112 那一单照 PRD 把大纲那颗翻成
+ * 「加入」（`94d9d5b`），116 这一单照作者 2026-09-11 的裁决又翻回「添加」，并把
+ * PRD 那两行一起改了。**光改字守不住**——它已经被改过两次了，下一次有人拿哪份文档
+ * 做判据，这颗按钮还会再翻一次。
+ *
+ * 所以这里钉的是**族规**，不是五个字符串：
+ *
+ * - 五颗都在（哪一区底下的按钮被删掉，这里红）；
+ * - 五颗的动词是同一个（任何一颗单独跑偏，这里红——不管跑偏的是哪一颗）；
+ * - 那个动词不是「加入」（整族一起被翻回去，上一条照样全绿，得这一条来接）。
+ *
+ * 判据写成规则而不是逐个写死字符串，是为了让**第六颗**也落进网里：写死五个串的
+ * 话，将来新加的那一颗爱叫什么叫什么。
+ */
+describe("上下文清单 · 右栏那一排「添加」按钮是一族", () => {
+  /**
+   * 每一区底下那一排按钮，按区分组取。
+   *
+   * 区名不写死——`getAllByRole("region")` 拿到的就是清单上摆出来的那几区，是哪几
+   * 区、什么次序由 `上下文清单 · 五区` 钉着，这里只管它们各自底下有几颗按钮。
+   */
+  const byRegion = () =>
+    screen.getAllByRole("region").map((region) => ({
+      title: region.getAttribute("aria-label") ?? "",
+      labels: Array.from(
+        region.querySelectorAll<HTMLElement>("button[aria-label]"),
+      )
+        .map((button) => button.getAttribute("aria-label") ?? "")
+        .filter((label) => label.startsWith("＋")),
+    }));
+
+  const labels = () => byRegion().flatMap((region) => region.labels);
+
+  /**
+   * 「＋ 添加大纲」→「添加」。
+   *
+   * 动词按两个字取：这个仓库里这一族出现过的两个词（「添加」「加入」）都是两个字。
+   * 取歪了只会多红一次——一条为了「明写出来的改动」而存在的守卫，宁可多红。
+   */
+  const verbOf = (label: string) => label.replace(/^＋\s*/, "").slice(0, 2);
+
+  it("五颗都在——每一区底下都有得加，一共就这五颗", () => {
+    openWrite();
+
+    // 「当前选区」那一区**故意**没有按钮（`section.id !== "selection"` 那道口
+    // 子）：选区是照着光标算出来的，不是手工加进来的东西。
+    expect(
+      Object.fromEntries(byRegion().map((region) => [region.title, region.labels.length])),
+    ).toEqual({
+      当前选区: 0,
+      计划: 2,
+      关联正文: 1,
+      关联设定与关系: 1,
+      关联资料: 1,
+    });
+  });
+
+  it("五颗的动词是同一个", () => {
+    openWrite();
+
+    const all = labels();
+    // 拿第一颗的动词当尺，不写死是哪两个字：这一条问的只是「五颗一样」。**是不是
+    // 「加入」由下一条管**——两条分开写，才看得出是哪一半塌了。
+    const verb = verbOf(all[0] ?? "");
+    expect(all.filter((label) => verbOf(label) !== verb)).toEqual([]);
+  });
+
+  it("那个动词不是「加入」", () => {
+    openWrite();
+
+    // 上一条只问「五颗一样」——五颗**一起**翻回「加入」它照样全绿。这一条钉的是
+    // 方向：作者 2026-09-11 的裁决是「添加」。
+    expect(labels().filter((label) => label.startsWith("＋ 加入"))).toEqual([]);
+  });
+
+  it("按钮的词和它点开那个框的抬头是同一个词", () => {
+    openWrite();
+
+    const pairs = labels().map((label) => {
+      fireEvent.click(screen.getByRole("button", { name: label }));
+      const title = screen.getByRole("dialog").getAttribute("aria-label") ?? "";
+      // 五个框都是 `TreePicker`，Escape 一律关掉；不关掉下一轮 `getByRole("dialog")`
+      // 会撞见两个。
+      fireEvent.keyDown(document, { key: "Escape" });
+      return [label, title] as const;
+    });
+
+    // 五个抬头各不相同（「添加计划节点」「添加卷纲与章纲」「添加哪一章正文」「添加
+    // 设定与关系」「添加资料」），共同的只有开头那个动词。**按钮上写一个词、点开
+    // 是另一个词**，是这一族最容易漏掉的那半边——112 那一单当天的形态就是它：屏幕
+    // 上写着「＋ 加入大纲」，点开的框抬头写着「添加卷纲与章纲」。
+    expect(
+      pairs.filter(([label, title]) => !title.startsWith(verbOf(label))),
+    ).toEqual([]);
   });
 });
 
