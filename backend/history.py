@@ -427,7 +427,8 @@ def ensure_session_snapshot(package: str | Path, *, now: datetime | None = None)
         for row in rows:
             if row["source"] == "session" and row["createdAt"][:10] == stamp.date().isoformat():
                 return None
-        return create_version(package, source="session", label="会话开始前", created_at=stamp)
+        # This is one snapshot per day, not one snapshot per conversation session.
+        return create_version(package, source="session", label="当天第一次改动前", created_at=stamp)
 
 
 def before_apply(package: str | Path) -> dict[str, str]:

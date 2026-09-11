@@ -17,6 +17,9 @@ from backend.history import (
     AUTOMATIC_SOURCES,
     SOURCES,
     InvalidSnapshotError,
+    before_apply,
+    before_import,
+    before_restore,
     create_version,
     ensure_session_snapshot,
     list_chapter_history,
@@ -311,6 +314,21 @@ def test_session_snapshot_is_once_per_day(tmp_path: Path) -> None:
     assert ensure_session_snapshot(path, now=now) is not None
     assert ensure_session_snapshot(path, now=now + timedelta(hours=2)) is None
     assert ensure_session_snapshot(path, now=now + timedelta(days=1)) is not None
+
+
+def test_automatic_snapshot_labels_match_their_sources(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    expected = {
+        "session": (lambda: ensure_session_snapshot(path, now=datetime(2026, 8, 25, 10, tzinfo=UTC)), "当天第一次改动前"),
+        "before-apply": (lambda: before_apply(path), "应用变更前"),
+        "before-import": (lambda: before_import(path), "导入前"),
+        "before-restore": (lambda: before_restore(path), "还原前"),
+    }
+    for source, (create, label) in expected.items():
+        row = create()
+        assert row is not None
+        stored = next(item for item in list_versions(path) if item["id"] == row["id"])
+        assert (stored["source"], stored["label"]) == (source, label)
 
 
 def test_manual_never_cleaned_and_automatic_retention(tmp_path: Path) -> None:
