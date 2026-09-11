@@ -324,6 +324,7 @@ def test_automatic_snapshot_labels_match_their_sources(tmp_path: Path) -> None:
         "before-import": (lambda: before_import(path), "导入前"),
         "before-restore": (lambda: before_restore(path), "还原前"),
     }
+    assert set(expected) == set(AUTOMATIC_SOURCES)
     for source, (create, label) in expected.items():
         row = create()
         assert row is not None

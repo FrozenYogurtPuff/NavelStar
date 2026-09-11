@@ -51,6 +51,7 @@ def point_ranks(work: Mapping[str, Any]) -> dict[str, int]:
 
 def point_rank(work: Mapping[str, Any], time_id: str | None) -> float:
     """Rank ``None`` (初始) before every named point and unknown ids."""
+    # Deleted-point references intentionally collapse to the initial rank; deletion cascades must clear them.
     if time_id is None:
         return float("-inf")
     return point_ranks(work).get(time_id, float("-inf"))
