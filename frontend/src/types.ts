@@ -109,6 +109,10 @@ export type Chapter = {
    *
    * 写它的路 `PUT /chapters/{id}/outline` **故意不碰 `version`**（`version` 是正文的
    * 版本），所以本地写完纲目也不许把 `version` 加一。
+   *
+   * **不进时态投影**：纲目是作者站在时间轴外面下的安排，换一个「此刻」它一个字都
+   * 不该变——所以 `Chapter` 不是 `Tensed`，守卫在 `contextList.test.ts` 的
+   * 「纲目 · 不进时态投影」。
    */
   outline: string;
   beats: Beat[];
@@ -119,7 +123,12 @@ export type Volume = {
   id: string;
   position: number;
   title: string;
-  /** 卷纲。空串就是「还没写」，同 `Chapter.outline`。 */
+  /**
+   * 卷纲。空串就是「还没写」，同 `Chapter.outline`。
+   *
+   * **同样不进时态投影**：卷纲也是时间轴外面的安排，换一个「此刻」它一个字都不该
+   * 变——所以 `Volume` 也不是 `Tensed`，守卫同上。
+   */
   outline: string;
 };
 

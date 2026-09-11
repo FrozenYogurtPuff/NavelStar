@@ -148,6 +148,13 @@ const NO_TIME: ChangeListPanelProps["timePoint"] = {
 
 type Harness = {
   applied: ChangeApply[];
+  /**
+   * 递到门上、但被作者按了取消的那几笔（`applyToWork` 回 `false`）。
+   *
+   * 单独一格而不是记进 `applied`：`applied` 通篇的意思是**作品真的被改了**，
+   * 取消掉的那一笔一个字都没写进去，混进同一格会让「作品没动」在测试里问不出来。
+   */
+  refused: ChangeApply[];
   flushes: number;
   asked: string[];
   /** 面板每递上来一次「点了这一条」就记一笔，含它交出去的那份整章文本。 */
@@ -194,9 +201,21 @@ function mount(
     timePoint?: ChangeListPanelProps["timePoint"];
     /** 只画清单上这一条（页边协作里 `propose_*` 下面那张卡走的就是这一支）。 */
     onlyItemId?: string;
+    /**
+     * 收窄登场区间那道门上作者按了取消：`applyToWork` 回 `false`，**作品一个字
+     * 没动**。这一支记的是 `seen.refused`，不是 `seen.applied`。
+     */
+    applyRefused?: boolean;
   } = {},
 ) {
-  const seen: Harness = { applied: [], flushes: 0, asked: [], previewed: [], lit: null };
+  const seen: Harness = {
+    applied: [],
+    refused: [],
+    flushes: 0,
+    asked: [],
+    previewed: [],
+    lit: null,
+  };
   // 预览是有状态的，得住在一个组件里：`rerender` 换档的时候亮着的那一条要留着。
   const Panel = ({ status, activity }: { status: WriteStatus; activity: number }) => {
     const preview = usePreviewStub(seen);
@@ -207,6 +226,10 @@ function mount(
         work={work({ chapters, ...options.work })}
         timePoint={options.timePoint ?? NO_TIME}
         applyToWork={async (apply) => {
+          if (options.applyRefused === true) {
+            seen.refused.push(apply);
+            return false;
+          }
           seen.applied.push(apply);
           return true;
         }}
@@ -888,6 +911,139 @@ describe("面板 · 动手之前先留一个回得去的点", () => {
     await waitFor(() => expect(seen.applied).toHaveLength(1));
     expect(points(sent)).toHaveLength(1);
   });
+
+  /** 让异步的尾巴落干净。同 `面板 · 清单不许撒谎` 里那个。 */
+  const settle = async () => {
+    await new Promise((done) => setTimeout(done, 0));
+  };
+
+  const patches = (sent: Sent[]) => sent.filter((one) => one.method === "PATCH");
+
+  /*
+   * 下面四条钉的是 `ensurePoint` 那两个凭据各自管什么，以及它俩一起管不到的那一块。
+   *
+   * 上面几条问的都是「该打的点打了没有」；这四条问的是反面——**不该再打的时候
+   * 有没有忍住**，以及今天忍不住的是哪一种情形。
+   */
+
+  it("keeps one point when a failed adopt is retried inside the same mount", async () => {
+    // 两个凭据里的**前一个**：`pointed.current` 那个 ref。
+    //
+    // 这里特意让第一次采纳写不进去——条目留 `pending`，后一个凭据
+    //（「这个 set 里有没有 `adopted`」）从头到尾都是空的。所以这一条绿着，
+    // 就只能是 ref 在起作用。
+    const sent = pair();
+    const { seen, setSaveStatus } = mount(chapter);
+
+    fireEvent.click((await screen.findAllByRole("button", { name: "应用" }))[0]);
+    await waitFor(() => expect(points(sent)).toHaveLength(1));
+    await waitFor(() => expect(seen.applied).toHaveLength(1));
+    setSaveStatus("saving");
+    setSaveStatus("error");
+    await settle();
+
+    // 状态一个字没记，条目还是 `pending`——后一个凭据确实不在场。
+    expect(patches(sent)).toHaveLength(0);
+
+    // 链好了，作者再点一次同一条。
+    setSaveStatus("idle");
+    fireEvent.click((await screen.findAllByRole("button", { name: "应用" }))[0]);
+    await waitFor(() => expect(seen.applied).toHaveLength(2));
+    await settle();
+
+    expect(points(sent)).toHaveLength(1);
+  });
+
+  it("does not point again in a set that already has an adopted item", async () => {
+    // 两个凭据里的**后一个**：服务端回来的条目状态。
+    //
+    // 这是一次全新的挂载，`pointed.current` 是空的——所以这一条绿着，就只能是
+    // 「这个 set 里已经有一条 `adopted`」在起作用。点是上一次采纳打下的，
+    // 那次采纳发生在这次挂载之前（作者关掉页面又回来）。
+    const sent = stub([
+      item({ id: "a", setId: "s1", variantGroup: "g1", status: "adopted" }),
+      item({
+        id: "b",
+        setId: "s1",
+        position: 1,
+        variantGroup: "g2",
+        target: { chapter_id: "c1", anchor: "庚辛壬" },
+        payload: { text: "癸子丑" },
+        base: { exists: true, chapter_id: "c1", text: "开头甲乙丙中间庚辛壬结尾。" },
+      }),
+    ]);
+    const { seen } = mount(chapter);
+
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    await waitFor(() => expect(seen.applied).toHaveLength(1));
+    await settle();
+
+    expect(points(sent)).toHaveLength(0);
+  });
+
+  it("today: an adopt that failed and then survived a remount points a second time", async () => {
+    /*
+     * **这一条不是「期望如此」，是一道封条：它钉住的是今天的行为，而今天的行为
+     * 是一个已知的洞。**
+     *
+     * 洞在这里：凡是采纳没走到 `adopted`（写入失败、或写入成功但 status PATCH
+     * 失败），条目都停在 `pending`；那时重挂一次再采纳会**再打一个点**——两个
+     * 凭据同时落空，ref 跟着重挂没了，服务端也没有 `adopted` 可认。
+     *
+     * 不补，是因为**方向是安全的一侧（宁可多存一份也不能没有）**。最省事的修法
+     * （把 `pointed` 挪进 `sessionStorage`）会把这个方向翻过来：作者要是在两次
+     * 尝试之间改过正文，那个旧的点就不再是「改之前的样子」了。往哪个方向修是
+     * 作者的裁决，**等作者裁决**。
+     *
+     * 所以哪天这条红了，不是它坏了——是有人动了那个洞。把断言翻个面之前，先去
+     * 看一眼裁决下来没有。
+     */
+    const sent = pair();
+    const first = mount(chapter);
+
+    fireEvent.click((await screen.findAllByRole("button", { name: "应用" }))[0]);
+    await waitFor(() => expect(points(sent)).toHaveLength(1));
+    await waitFor(() => expect(first.seen.applied).toHaveLength(1));
+    first.setSaveStatus("saving");
+    first.setSaveStatus("error");
+    await settle();
+    expect(patches(sent)).toHaveLength(0);
+    first.unmount();
+
+    const second = mount(chapter);
+    fireEvent.click((await screen.findAllByRole("button", { name: "应用" }))[0]);
+    await waitFor(() => expect(second.seen.applied).toHaveLength(1));
+    await settle();
+
+    // 今天就是两次。
+    expect(points(sent)).toHaveLength(2);
+  });
+
+  it("has already pointed by the time the 登场区间 gate asks, so cancelling there leaves the point behind", async () => {
+    /*
+     * 洞的第二半，也是明说在 `ensurePoint` 抬头里的那一段：点是在 `applyToWork`
+     * **之前**打的，而收窄登场区间那道门是在 `applyToWork` **里面**才问作者的。
+     * 作者在门上按取消——作品一个字没动、没发 PATCH、条目留 `pending`，历史里
+     * 却已经多了一个 `before-apply` 点。
+     *
+     * 倒过来（先问后打点）要把门的判定提到这一层来，那就成了两处各写一遍收窄
+     * 区间的后果。方向仍在安全的一侧：多一份存档，不是少一份。同样等作者裁决。
+     */
+    const sent = pair();
+    const { seen } = mount(chapter, "idle", { applyRefused: true });
+
+    fireEvent.click((await screen.findAllByRole("button", { name: "应用" }))[0]);
+    await waitFor(() => expect(seen.refused).toHaveLength(1));
+    await settle();
+
+    expect(seen.applied).toHaveLength(0); // 作品一个字没写
+    expect(seen.flushes).toBe(0); // 也没让链去发
+    expect(patches(sent)).toHaveLength(0); // 状态没记
+    expect(screen.getAllByRole("button", { name: "应用" })).toHaveLength(2); // 两条都还是 pending
+
+    // 而点已经打过了。
+    expect(points(sent)).toHaveLength(1);
+  });
 });
 
 describe("面板 · 落点和落差都得说出来", () => {
@@ -1455,7 +1611,15 @@ describe("面板 · 同一处只占一行", () => {
   }
 
   function mountLive(chapters: Record<string, string>) {
-    const seen: Harness = { applied: [], flushes: 0, asked: [], previewed: [], lit: null };
+    // `Live` 那一头没有「按取消」的支线，`refused` 从头到尾是空的。
+    const seen: Harness = {
+      applied: [],
+      refused: [],
+      flushes: 0,
+      asked: [],
+      previewed: [],
+      lit: null,
+    };
     const view = render(<Live chapters={chapters} seen={seen} saveStatus="idle" />);
     return {
       ...view,

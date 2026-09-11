@@ -10,7 +10,7 @@ import {
   type ContextEntry,
   type ContextList,
 } from "./contextList";
-import type { Work } from "./types";
+import type { Chapter, Tensed, Volume, Work } from "./types";
 
 const AT_C8 = { chapterId: "c8", beatId: null };
 const AT_C3_B5 = { chapterId: "c3", beatId: "b5" };
@@ -745,3 +745,57 @@ describe("清单与存在区间", () => {
     });
   });
 });
+
+/**
+ * 卷纲 / 章纲**不参与时态投影**：作者在时间轴上换一个此刻，卡片的描述会换成那一刻
+ * 那一份，纲目一个字都不变。
+ *
+ * 这个行为今天是对的，但在这一节写下来之前，它**只存在于「没有写那一行代码」里**
+ * ——`Chapter` / `Volume` 没 extend `Tensed`，`buildOutlineEntry` 连 `nowId` 这个
+ * 参数都没有。没人拦着下一个人「顺手加上」。
+ *
+ * 所以钉两道：下面这条问的是**行为**（换此刻，纲目是不是真的没动），
+ * 紧跟着的两行编译期断言问的是**类型**（纲目那两个壳子还是不是时态之外的东西）。
+ */
+describe("纲目 · 不进时态投影", () => {
+  const shenyan = work.concepts.find((concept) => concept.id === "k1")!;
+
+  it("moves the card's description to another moment and leaves 卷纲 / 章纲 untouched", () => {
+    // 同一个落点，只换此刻：t1 在沈砚那一版（t3）之前，t5 在它之后。
+    const early = buildContextList(work, { at: AT_C1 }, "t1", { cap: 20 });
+    const later = buildContextList(work, { at: AT_C1 }, "t5", { cap: 20 });
+
+    // 先证明这一对此刻**真的**让投影动了一下，否则下面那半条是白绿的。
+    const cardAt = (list: ContextList) => {
+      const entry = allEntries(list).find((one) => one.id === "card:k1")!;
+      expect(entry).toBeTruthy();
+      const detail = entry.detail;
+      expect(detail.kind).toBe("card");
+      return detail.kind === "card" ? detail.versions.map((one) => one.text) : [];
+    };
+    expect(cardAt(early)).toEqual([shenyan.description]);
+    expect(cardAt(later)).toContain(shenyan.snapshots.t3);
+    expect(cardAt(later)).not.toEqual(cardAt(early));
+
+    // 而纲目那两行两头一模一样——id、字数徽章、勾选、正文，全都是同一份。
+    expect(outlineRows(later)).toEqual(outlineRows(early));
+    // 并且那份正文就是库里存着的那一串，不是「两头同样错」。
+    expect(outlineRows(early).map((entry) => entry.detail)).toEqual([
+      { kind: "outline", scope: "volume", volumeId: "v1", body: volumeOutline("v1") },
+      { kind: "outline", scope: "chapter", chapterId: "c1", body: chapterOutline("c1") },
+    ]);
+  });
+});
+
+/*
+ * 编译期那一半。`tsc --noEmit` 跑 `src` 全域（含测试），所以这两行是真的会被检查的；
+ * 哪天有人给 `Chapter` 或 `Volume` 加上 `Tensed`，`npm run typecheck` 当场红在这里。
+ *
+ * 用最朴素的条件类型，不引任何依赖：`NotTensed<T>` 在 `T` 能赋给 `Tensed` 时算出
+ * `false`，而 `AssertTrue` 只收 `true`。
+ */
+type AssertTrue<T extends true> = T;
+type NotTensed<T> = T extends Tensed ? false : true;
+
+type ChapterIsNotTensed = AssertTrue<NotTensed<Chapter>>;
+type VolumeIsNotTensed = AssertTrue<NotTensed<Volume>>;
