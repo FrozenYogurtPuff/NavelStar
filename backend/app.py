@@ -756,7 +756,8 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     @app.get("/settings/model", response_model=None, responses={200: {"model": ModelSettingsResponse}})
     def get_model_settings(package: str | None = None) -> dict[str, Any]:
         from .settings import model_view
-        return model_view(str(selected_package(package)))
+        selected = selected_package(package) if package is not None or app.state.default_package is not None else None
+        return model_view(str(selected) if selected is not None else None)
 
     @app.put("/settings/provider", response_model=None, responses={200: {"model": SettingsSavedResponse}})
     def put_provider_settings(body: ProviderSettingsBody) -> dict[str, Any]:

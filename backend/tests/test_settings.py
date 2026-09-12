@@ -114,6 +114,30 @@ def test_settings_use_override_home_and_mask_key(tmp_path: Path, monkeypatch) ->
     assert "secret-key-1234" not in response.text
 
 
+def test_model_settings_are_available_without_selected_package(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    config = tmp_path / "config"; config.mkdir()
+    (config / "settings.json").write_text(json.dumps({
+        "version": 3,
+        "profiles": [{
+            "id": "a", "name": "档案甲", "baseUrl": "http://a/v1",
+            "apiKey": "", "enabled": True, "enabledModels": ["demo"],
+        }],
+    }), encoding="utf-8")
+    body = TestClient(create_app()).get("/settings/model")
+    assert body.status_code == 200
+    payload = body.json()
+    assert payload["profiles"][0]["id"] == "a"
+    assert payload["models"][0]["qualified"] == "a:demo"
+    assert payload["configPath"] == str(config / "settings.json")
+    assert payload["settingsRecovery"] is None
+    assert payload["model"] is None
+    assert payload["reasoningEffort"] is None
+    assert payload["embeddingModel"] is None
+    assert payload["modelStatus"] == {"usable": False, "reason": "还没有选择作品"}
+    assert payload["embeddingModelStatus"] == {"usable": False, "reason": "还没有选择作品"}
+
+
 def test_model_settings_survive_reopening_the_app(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
     package = tmp_path / "book.navelstar"

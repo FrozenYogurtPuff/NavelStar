@@ -308,11 +308,27 @@ def _model_status(value: Any, profiles: list[dict[str, Any]]) -> dict[str, Any]:
     return {"usable": False, "reason": f"模型“{model}”所在的档案已删除"}
 
 
-def model_view(package: str | Path) -> dict[str, Any]:
+def model_view(package: str | Path | None = None) -> dict[str, Any]:
     user = user_settings()
     profiles = _profile_list(user)
-    raw_agent = package_settings(package).get("agent")
+    package_data = package_settings(package)
+    raw_agent = package_data.get("agent")
     agent: dict[str, Any] = raw_agent if isinstance(raw_agent, dict) else {}
+    has_package = package is not None
+    model = _view_model(agent.get("model"), profiles) if has_package else None
+    embedding = package_data.get("embedding")
+    embedding_model = (
+        _view_model(embedding.get("model"), profiles)
+        if has_package and isinstance(embedding, dict) else None
+    )
+    model_status = _model_status(agent.get("model"), profiles) if has_package else {
+        "usable": False, "reason": "还没有选择作品"
+    }
+    embedding_status = (
+        _model_status(embedding.get("model"), profiles)
+        if has_package and isinstance(embedding, dict)
+        else {"usable": False, "reason": "还没有选择作品"}
+    )
     views = [
         {
             "id": item.get("id", ""),
@@ -331,17 +347,14 @@ def model_view(package: str | Path) -> dict[str, Any]:
     flat_models = [{"qualified": f"{p.get('id')}:{model}", "profileId": str(p.get('id')), "providerName": str(p.get('name', '')), "model": str(model)} for p in profiles if p.get('enabled', True) for model in p.get('enabledModels', [])]
     return {
         "models": flat_models,
-        "model": _view_model(agent.get("model"), profiles),
-        "embeddingModel": (
-            _view_model(package_settings(package).get("embedding", {}).get("model"), profiles)
-            if isinstance(package_settings(package).get("embedding"), dict) else None
-        ),
-        "reasoningEffort": agent.get("reasoningEffort"),
+        "model": model,
+        "embeddingModel": embedding_model,
+        "reasoningEffort": agent.get("reasoningEffort") if has_package else None,
         "configPath": str(user_settings_path()),
         "settingsRecovery": _damaged_settings_recovery(user_settings_path()),
         "profiles": views,
-        "modelStatus": _model_status(agent.get("model"), profiles),
-        "embeddingModelStatus": _model_status(package_settings(package).get("embedding", {}).get("model") if isinstance(package_settings(package).get("embedding"), dict) else None, profiles),
+        "modelStatus": model_status,
+        "embeddingModelStatus": embedding_status,
     }
 
 
