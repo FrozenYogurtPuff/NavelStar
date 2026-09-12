@@ -4,6 +4,9 @@ import type { WriteFailure } from "../api/writes";
 import { HISTORY_TITLE } from "../history/versions";
 import {
   canSwitchTo,
+  EXIT_BLOCKED,
+  leaveGate,
+  SWITCH_BLOCKED,
   CREATE_ACTION,
   createdNotice,
   createFailureMessage,
@@ -33,7 +36,6 @@ const CURRENT = "巡夜录.navelstar";
 const ready: SwitchGateInput = {
   selected: "第二部",
   current: CURRENT,
-  saveStatus: "idle",
   busy: false,
 };
 
@@ -104,9 +106,8 @@ describe("屏幕上的名字和磁盘上的名字", () => {
 });
 
 describe("那颗「切换」什么时候才能按", () => {
-  it("选了另一部、队列静着、没在切——这时候才能按", () => {
+  it("选了另一部、没在切——这时候就能按（保存状态不再拦它）", () => {
     expect(canSwitchTo(ready)).toEqual({ can: true });
-    expect(canSwitchTo({ ...ready, saveStatus: "saved" })).toEqual({ can: true });
   });
 
   it("一个都没选，按不动，而且要说清楚差什么", () => {
@@ -118,48 +119,51 @@ describe("那颗「切换」什么时候才能按", () => {
     expect(because({ selected: "巡夜录" })).toContain("现在开着的这一部");
   });
 
-  /** 作者裁的第 4 节甲：切包前把队列排空，排空期间挡住切换。 */
-  it("还有改动正在保存时按不动", () => {
-    expect(because({ saveStatus: "saving" })).toContain("等它保存好再切");
-  });
-
-  /**
-   * **这一条是作者裁的**（2026-09-08）：那一幕原样端给他看过——正在写稿、屏幕上提
-   * 示「保存失败」，去点「切换作品」，按钮是灰的；另外两条「让我切，但切之前警告
-   * 我」和「直接让我切，什么都别拦」他也看过，选的是保持不让切。
-   *
-   * 守的是一次**没有任何提示的丢失**：切包那条路上 `resetConfirmed()` 会清掉
-   * `keepFailed`、收起失败的痕迹，于是那笔没存住但此刻还在屏幕上的改动，切完之后
-   * 三头都没有。
-   */
-  it("有改动没保存成功时按不动，而且不许说成「等一下就好」", () => {
-    const said = because({ saveStatus: "error" });
-    expect(said).toContain("有改动没保存成功");
-    // `saving` 那句在这一档是空话——等下去它不会自己好。
-    expect(said).not.toContain("等它保存好再切");
-  });
-
   it("已经在切的时候，别的话一句都不说——那些话这一刻都还在被改着", () => {
-    const said = because({ busy: true, selected: null, saveStatus: "error" });
-    expect(said).toContain("正在切换");
+    expect(because({ busy: true, selected: null })).toContain("正在切换");
   });
+});
 
-  it("切到自己身上这件事压在队列前面——别把作者支使去做一件白做的事", () => {
-    const said = because({ selected: "巡夜录", saveStatus: "saving" });
-    expect(said).toContain("现在开着的这一部");
-    expect(said).not.toContain("等它保存好再切");
-  });
+/**
+ * ~~作者裁的第 4 节甲：切包前把队列排空，排空期间挡住切换。~~
+ *
+   * ~~**这一条是作者裁的**（2026-09-08）：那一幕原样端给他看过——正在写稿、屏幕上提~~
+   * ~~示「保存失败」，去点「切换作品」，按钮是灰的；另外两条「让我切，但切之前警告~~
+   * ~~我」和「直接让我切，什么都别拦」他也看过，选的是保持不让切。~~
+   *
+   * ~~守的是一次**没有任何提示的丢失**：切包那条路上 `resetConfirmed()` 会清掉~~
+   * ~~`keepFailed`、收起失败的痕迹，于是那笔没存住但此刻还在屏幕上的改动，切完之后~~
+   * ~~三头都没有。~~
 
-  it("没选中任何一部时不去问队列——没有名字就没得比", () => {
-    expect(because({ selected: null, saveStatus: "error" })).toContain("先在上面点一部作品");
-  });
-
-  it("四档保存状态里，只有 saving 和 error 拦得住", () => {
+ *
+ * **2026-09-12 作者推翻了「保持不让切」**：「切换作品也和退出一样：没存完就显示『正在保存…』，存完
+ * 自动切过去；存失败就停下、留在这本书里。」所以保存状态从那颗按钮上拿掉了（上面那一族不再问它），
+ * 按下之后等、停、走由 `leaveGate` 定——**退出和切换问的是这同一个函数**。
+ */
+describe("离开这一部之前：等、停、走（退出和切换共用 leaveGate）", () => {
+  it("四档保存状态 × 能不能重发 × 这一次等过没有，一张表对完", () => {
     const statuses: WriteStatus[] = ["idle", "saving", "saved", "error"];
-    const blocked = statuses.filter(
-      (saveStatus) => !canSwitchTo({ ...ready, saveStatus }).can,
-    );
-    expect(blocked).toEqual(["saving", "error"]);
+    const table = statuses.map((saveStatus) => [
+      saveStatus,
+      leaveGate({ saveStatus, retryable: true, waited: false }),
+      leaveGate({ saveStatus, retryable: false, waited: false }),
+      leaveGate({ saveStatus, retryable: false, waited: true }),
+    ]);
+    expect(table).toEqual([
+      ["idle", "go", "go", "go"],
+      // 没存完：等，不是拦。
+      ["saving", "wait", "wait", "wait"],
+      ["saved", "go", "go", "go"],
+      // 存失败：还能重发的停；这一次途中失败的也停；按下之前就挂着、已经退回的那种放行。
+      ["error", "stop", "go", "stop"],
+    ]);
+  });
+
+  it("被拦下时那两句说的是没存上，不是「等一下就好」——等下去它不会自己好", () => {
+    for (const said of [EXIT_BLOCKED, SWITCH_BLOCKED]) {
+      expect(said).toContain("有改动没保存成功");
+      expect(said).not.toContain("等它保存好");
+    }
   });
 });
 

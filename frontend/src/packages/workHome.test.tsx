@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PACKAGE_GENERATION_HEADER, rememberPackageGeneration } from "../api/client";
+import { storedThreadWithProposals } from "../test-setup";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
 import { VariantA } from "../variants/VariantA";
@@ -13,8 +14,12 @@ import {
   EXIT_SAVING,
   HOME_TITLE,
   packageNameProblem,
+  RETRY_SAVE_ACTION,
   ROSTER_LABEL,
+  SWITCH_ACTION,
+  SWITCH_BLOCKED,
 } from "./library";
+import { TRANSFER_TITLE } from "./transfer";
 
 /**
  * 作品选择主页 +「退出作品」（作者 2026-09-12）：
@@ -55,10 +60,13 @@ function deferred<T>() {
 
 function stubBackend(start: {
   current: string | null;
-  /** 那一笔设定卡改动回什么。缺省落库成功。 */
+  /** 那一笔设定卡改动回什么。缺省落库成功。设定卡标题失败是**回滚**的——没有可重发的。 */
   onPatch?: () => Response | Promise<Response>;
+  /** 正文那一笔（`PUT /chapters/{id}/text`）回什么。缺省落库成功。正文失败是 **keep**——留着等重发。 */
+  onText?: () => Response | Promise<Response>;
 }) {
   const state = { current: start.current };
+  let revision = work.revision;
   const calls: Call[] = [];
   vi.stubGlobal(
     "fetch",
@@ -102,7 +110,15 @@ function stubBackend(start: {
       if (method === "PATCH" && path.startsWith("/api/concepts/")) {
         return await (start.onPatch ?? (() => json(200, { revision: work.revision + 1 })))();
       }
-      throw new Error(`没有预料到的请求 ${method} ${url}`);
+      if (method === "PUT" && /^\/api\/chapters\/[^/]+\/text$/.test(path)) {
+        return await (start.onText ?? (() => json(200, { revision: (revision += 1) })))();
+      }
+      // 创作页那一格对话开口要读的两样，形状照 `VariantAWrite.test.tsx` 的 `stubChangeList`。
+      if (path.startsWith("/api/agent/threads/")) return json(200, storedThreadWithProposals([]));
+      if (path.includes("/change-sets") || path.includes("/items")) return json(200, []);
+      // 其余照 `stubChangeList` 的兜底回一个 revision：这几条问的不是它们。
+      revision += 1;
+      return json(200, { revision });
     }),
   );
   return { calls, state };
@@ -113,10 +129,13 @@ afterEach(() => {
   rememberPackageGeneration(null);
 });
 
-/** 真的载入那一条路：不给 `work`。停在世界观页——那一页一打开就有一张设定卡可改。 */
-function openApp() {
+/**
+ * 真的载入那一条路：不给 `work`。缺省停在世界观页——那一页一打开就有一张设定卡可改（设定卡失败是回滚
+ * 的）；要一笔失败后还等着重发的，就去创作页改正文（正文失败是 keep）。
+ */
+function openApp(surface: "world" | "write" = "world") {
   return render(
-    <SessionProvider initialSurface="world">
+    <SessionProvider initialSurface={surface}>
       <VariantA />
     </SessionProvider>,
   );
@@ -133,6 +152,28 @@ const isWrite = (call: Call) =>
   call.method !== "GET" && !(call.url.endsWith("/agent/chat") && call.body === null);
 const selects = (calls: Call[]) =>
   calls.filter((call) => call.method === "POST" && call.url.endsWith("/packages/select"));
+
+const textPuts = (calls: Call[]) =>
+  calls.filter(
+    (call) => call.method === "PUT" && /^\/api\/chapters\/[^/]+\/text$/.test(call.url.split("?")[0]),
+  );
+
+/** 在正文末尾添一句，走作者打字那条路（`input`）。 */
+async function typeIntoManuscript(extra: string) {
+  const editor = await screen.findByRole("textbox", { name: "章节正文" });
+  editor.textContent = `${editor.textContent ?? ""}${extra}`;
+  fireEvent.input(editor);
+}
+
+/** 被拦下时那一句所在的那一格（屏幕上可能同时还有失败横条那一格 `alert`）。 */
+async function blockedNotice(message: string): Promise<HTMLElement> {
+  const text = await screen.findByText(message);
+  const box = text.closest<HTMLElement>('[role="alert"]');
+  if (box === null) throw new Error(`「${message}」不在一个 alert 里`);
+  return box;
+}
+
+const diskFull = () => json(500, { error: "disk_full", detail: "磁盘满了" });
 
 async function exitFromMenu() {
   fireEvent.click(screen.getByRole("button", { name: "作品菜单" }));
@@ -273,7 +314,106 @@ describe("退出作品", () => {
     expect(await screen.findByText(EXIT_BLOCKED)).toBeInTheDocument();
     expect(home()).toBeNull();
     expect(screen.getByLabelText("设定标题")).toBeInTheDocument();
-    // 现成那条横条（`VariantA` 的 `WriteErrorNotice`）——带「重试保存」的那一条——仍在屏幕上。
+    // 现成那条横条（`VariantA` 的 `WriteErrorNotice`）仍在屏幕上，它说清退回了什么。
     expect(document.getElementById("write-error-notice")).not.toBeNull();
+    // 设定卡标题失败是回滚：没有可重发的，这一句里也就没有「重试保存」。
+    expect(screen.queryByRole("button", { name: RETRY_SAVE_ACTION })).toBeNull();
+
+    // 135：那一笔已经退回、作者也看见那句话了——再按一次就走，不关在书里（见 `leaveGate`）。
+    await exitFromMenu();
+    expect(await screen.findByText(HOME_TITLE)).toBeInTheDocument();
+  });
+
+  /**
+   * 135：正文失败是 keep——那几个字还在屏幕上、等着重发。这时停下，句子里自带一颗「重试保存」，走的是
+   * 会话上那一个 `retryWrite`（按了，那一笔真的再发一次）；存好了那一句自己消失，**不自动接着退出**。
+   */
+  it("途中存失败、那几个字还等着重发：停下，给「重试保存」；重试存好了也不自动走", async () => {
+    // 一直失败，直到作者按「重试保存」为止。**不按次数数**：防抖那 300ms 可能先到点、先失败一次，
+    // 满负载下「只让第一次失败」会让离开那一下的重发恰好成了成功的那一次——那样就测不到被拦下。
+    const disk = { full: true };
+    const { calls } = stubBackend({
+      current: work.packageName,
+      onText: () => (disk.full ? diskFull() : json(200, { revision: work.revision + 1 })),
+    });
+    openApp("write");
+    await typeIntoManuscript("又添了一句。");
+
+    await exitFromMenu();
+
+    const blocked = await blockedNotice(EXIT_BLOCKED);
+    expect(home()).toBeNull();
+    disk.full = false;
+    const before = textPuts(calls).length;
+    fireEvent.click(within(blocked).getByRole("button", { name: RETRY_SAVE_ACTION }));
+
+    await waitFor(() => expect(textPuts(calls).length).toBe(before + 1));
+    await waitFor(() => expect(screen.queryByText(EXIT_BLOCKED)).toBeNull());
+    expect(home()).toBeNull();
+
+    await exitFromMenu();
+    expect(await screen.findByText(HOME_TITLE)).toBeInTheDocument();
+  });
+
+  /**
+   * 调度端 135 报的那个死角，量下来的样子：
+   *
+   * - 作者**先**点掉失败横条上的「知道了」、**再**退出——走不到死角：正文失败是 keep，那一笔还压在合并器
+   *   里，退出那一下的 `flushAllWrites()` 就是重发（`flush` 与 `retry` 是同一个函数），又失败了，横条连同
+   *   它那颗「重试保存」重新挂出来。
+   * - 真正会只剩一颗的是这一幕：**被拦下之后**，作者去点掉了横条上的「知道了」。这时被拦下那一句里的
+   *   「重试保存」就是他手边唯一一颗，按下去重发的还是同一笔。
+   */
+  it("被拦下之后作者点掉了失败横条：那一句里的「重试保存」是唯一一颗，按它重发的是同一笔，也不自动走", async () => {
+    const { calls } = stubBackend({ current: work.packageName, onText: diskFull });
+    openApp("write");
+    await typeIntoManuscript("又添了一句。");
+
+    await exitFromMenu();
+    const blocked = await blockedNotice(EXIT_BLOCKED);
+
+    const banner = document.getElementById("write-error-notice");
+    if (banner === null) throw new Error("失败横条应该在屏幕上");
+    fireEvent.click(within(banner).getByRole("button", { name: "知道了" }));
+    expect(document.getElementById("write-error-notice")).toBeNull();
+
+    expect(screen.getAllByRole("button", { name: RETRY_SAVE_ACTION })).toHaveLength(1);
+    const before = textPuts(calls).length;
+    fireEvent.click(within(blocked).getByRole("button", { name: RETRY_SAVE_ACTION }));
+
+    await waitFor(() => expect(textPuts(calls).length).toBe(before + 1));
+    expect(home()).toBeNull();
+  });
+});
+
+describe("在「作品包」里切到另一部（135：和退出一样，等存完再走）", () => {
+  it("存失败被拦下时，那句话里的「重试保存」接的就是会话上那一个 retryWrite；不自动接着切", async () => {
+    // 一直失败，直到作者按「重试保存」为止。**不按次数数**：防抖那 300ms 可能先到点、先失败一次，
+    // 满负载下「只让第一次失败」会让离开那一下的重发恰好成了成功的那一次——那样就测不到被拦下。
+    const disk = { full: true };
+    const { calls } = stubBackend({
+      current: work.packageName,
+      onText: () => (disk.full ? diskFull() : json(200, { revision: work.revision + 1 })),
+    });
+    openApp("write");
+    await typeIntoManuscript("又添了一句。");
+
+    fireEvent.click(screen.getByRole("button", { name: "作品菜单" }));
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(TRANSFER_TITLE) }));
+    const panel = await screen.findByRole("dialog", { name: TRANSFER_TITLE });
+    fireEvent.click(await within(panel).findByRole("radio", { name: "第二部" }));
+    fireEvent.click(within(panel).getByRole("button", { name: SWITCH_ACTION }));
+    const confirm = await screen.findByRole("dialog", { name: "切换确认" });
+    fireEvent.click(within(confirm).getByRole("button", { name: SWITCH_ACTION }));
+
+    const blocked = await blockedNotice(SWITCH_BLOCKED);
+    expect(selects(calls)).toEqual([]);
+    disk.full = false;
+    const before = textPuts(calls).length;
+    fireEvent.click(within(blocked).getByRole("button", { name: RETRY_SAVE_ACTION }));
+
+    await waitFor(() => expect(textPuts(calls).length).toBe(before + 1));
+    await waitFor(() => expect(screen.queryByText(SWITCH_BLOCKED)).toBeNull());
+    expect(selects(calls)).toEqual([]);
   });
 });

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   ancestorsOf,
@@ -32,7 +32,8 @@ import {
   manuscriptExportMessage,
 } from "../manuscriptExport";
 import { saveBlob } from "../packages/download";
-import { EXIT_ACTION, EXIT_BLOCKED, EXIT_SAVING, exitGate } from "../packages/library";
+import { EXIT_ACTION, EXIT_BLOCKED, EXIT_SAVING, leaveGate, RETRY_SAVE_ACTION } from "../packages/library";
+import { LeaveBlockedNotice, LeaveSavingOverlay } from "../packages/LeaveNotice";
 import { PackagePanel } from "../packages/PackagePanel";
 import { TRANSFER_TITLE } from "../packages/transfer";
 import { SettingsModal } from "../settings/SettingsModal";
@@ -419,32 +420,45 @@ function TopBar() {
    * 三拍，和「作品包」对话框切换前那次排空同一个办法（`PackagePanel` 的 `draining`）：
    *
    * 1. 按下去：`flushAllWrites()` 把合并器里等着的推出去，同一次点击里 `setExiting(true)`；
-   * 2. 下一次渲染起问 `exitGate(saveStatus)`：`wait` 就盖一层「正在保存…」等档位变；
-   * 3. 落回来：`go` 回主页（`session.exitWork`）；`stop`（保存失败）**停下，留在这本书里**，现成
-   *    那条保存失败横条（带「重试保存」）还在，另挂一句为什么没退——**绝不带着没存上的东西退出**。
+   * 2. 下一次渲染起问 ~~`exitGate(saveStatus)`~~ `leaveGate`：`wait` 就盖一层「正在保存…」等档位变；
+   * 3. 落回来：`go` 回主页（`session.exitWork`）；`stop`（保存失败、那一笔还等着重发）**停下，留在这本
+   *    书里**，另挂一句为什么没退，句子里自带一颗「重试保存」（同一个 `session.retryWrite`）——**绝不
+   *    带着没存上的东西退出**。
    *
-   * 「保存完成」为什么能拿 `saveStatus` 当信号、为什么不必「先见到 `saving`」，写在 `exitGate` 头上。
+   * 「保存完成」为什么能拿 `saveStatus` 当信号、为什么不必「先见到 `saving`」，写在 `leaveGate` 头上。
    *
-   * 作品包对话框里的切换**没改**：那边还是「保存没完成不让切」（作者 2026-09-08）。现在一处是
-   * 「等」、一处是「拦」，要不要统一由调度端去问作者。
+   * ~~作品包对话框里的切换**没改**：那边还是「保存没完成不让切」（作者 2026-09-08）。现在一处是
+   * 「等」、一处是「拦」，要不要统一由调度端去问作者。~~ 作者 2026-09-12 选「都改成『等存完再走』」：
+   * 切换现在也问这同一个 `leaveGate`（`PackagePanel` 的排空那一拍）。
    */
   const [exiting, setExiting] = useState(false);
   const [exitBlocked, setExitBlocked] = useState(false);
   const exitWork = session.exitWork;
+  /** 这一次退出已经等过一次 `saving` 没有（见 `leaveGate`：途中失败的一律停）。每次按下清零。 */
+  const exitWaitedRef = useRef(false);
+  const retryable = session.retryWrite !== null;
   useEffect(() => {
     if (!exiting) return;
-    const gate = exitGate(session.saveStatus);
-    if (gate === "wait") return;
+    const gate = leaveGate({
+      saveStatus: session.saveStatus,
+      retryable,
+      waited: exitWaitedRef.current,
+    });
+    if (gate === "wait") {
+      exitWaitedRef.current = true;
+      return;
+    }
     setExiting(false);
     if (gate === "stop") {
       setExitBlocked(true);
       return;
     }
     exitWork?.();
-  }, [exiting, session.saveStatus, exitWork]);
+  }, [exiting, session.saveStatus, retryable, exitWork]);
   const beginExit = () => {
     setMenuOpen(false);
     setExitBlocked(false);
+    exitWaitedRef.current = false;
     session.flushAllWrites();
     setExiting(true);
   };
@@ -845,37 +859,18 @@ function TopBar() {
         message={manuscriptNotice}
         onDismiss={() => setManuscriptNotice(null)}
       />
-      {exitBlocked && (
-        <div
-          role="alert"
-          className="mx-6 mt-2 flex shrink-0 items-start gap-3 rounded-xl border border-[#e0c0b6] bg-[#fbf0ec] px-4 py-3"
-        >
-          <span className="flex-1 text-[13px] leading-6 text-[#8f4a3c]">{EXIT_BLOCKED}</span>
-          <button
-            type="button"
-            onClick={() => setExitBlocked(false)}
-            className="shrink-0 rounded-lg px-2 py-1 text-[12px] text-[#a4685c] transition hover:bg-[#f2e0da]"
-          >
-            知道了
-          </button>
-        </div>
+      {/* 只在保存状态还是 `error` 时画：按「重试保存」存好了，这一句自己消失；不自动接着退出。 */}
+      {exitBlocked && session.saveStatus === "error" && (
+        <LeaveBlockedNotice
+          className="mx-6 mt-2"
+          message={EXIT_BLOCKED}
+          retryWrite={session.retryWrite}
+          onDismiss={() => setExitBlocked(false)}
+        />
       )}
       {/* 退出时还有改动在保存：盖满屏幕、挡住手，等链见底。只在真的要等时才画——链本来就是空的
           那一下直接回主页，不闪这一层。 */}
-      {exiting &&
-        exitGate(session.saveStatus) === "wait" &&
-        createPortal(
-          <div
-            role="status"
-            aria-live="polite"
-            className="fixed inset-0 z-50 grid place-items-center bg-[#172c2a]/35 backdrop-blur-[2px]"
-          >
-            <div className="rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] px-6 py-4 text-[14px] text-[#3f3934] shadow-2xl">
-              {EXIT_SAVING}
-            </div>
-          </div>,
-          document.body,
-        )}
+      {exiting && session.saveStatus === "saving" && <LeaveSavingOverlay message={EXIT_SAVING} />}
       {versionsOpen &&
         createPortal(
           <HistoryPanel
@@ -891,6 +886,7 @@ function TopBar() {
             currentPackage={session.planWork.packageName}
             saveStatus={session.saveStatus}
             flushAllWrites={session.flushAllWrites}
+            retryWrite={session.retryWrite}
             onClose={() => setTransferOpen(false)}
             onImported={afterImport}
             onSwitched={afterSwitch}
@@ -2217,7 +2213,7 @@ function WriteErrorNotice() {
           onClick={session.retryWrite}
           className="shrink-0 rounded-lg px-2 py-1 text-[12px] text-[#a4685c] transition hover:bg-[#f2e0da]"
         >
-          重试保存
+          {RETRY_SAVE_ACTION}
         </button>
       )}
       <button

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { WriteStatus } from "../api/writeQueue";
 import {
   createPackage,
@@ -13,14 +13,18 @@ import {
   createdNotice,
   createFailureMessage,
   currentPackageSentence,
+  leaveGate,
   LIBRARY_TITLE,
   packageNameProblem,
   SWITCH_ACTION,
+  SWITCH_BLOCKED,
+  SWITCH_SAVING,
   SWITCH_EXPLANATION,
   switchConfirmPrompt,
   switchedNotice,
   switchFailureMessage,
 } from "./library";
+import { LeaveBlockedNotice, LeaveSavingOverlay } from "./LeaveNotice";
 import { CreatePackageField, RosterList, useRoster } from "./PackageRoster";
 import {
   canImport,
@@ -179,6 +183,7 @@ export function PackagePanel({
   currentPackage,
   saveStatus,
   flushAllWrites,
+  retryWrite,
   onClose,
   onImported,
   onSwitched,
@@ -196,6 +201,13 @@ export function PackagePanel({
   saveStatus: WriteStatus;
   /** 把合并器里等着的写入现在就推出去。见 `session.flushAllWrites` 的注释。 */
   flushAllWrites: () => void;
+  /**
+   * 失败横条上那颗「重试保存」调的东西（`session.retryWrite`），**没得重试时是 `null`**。
+   *
+   * 两处用它：切换被拦下时那一句里的「重试保存」就是它（不另写一条）；`leaveGate` 靠它分「失败了、
+   * 那一笔还等着重发」（停下）和「失败的那一笔已经退回」（照样切过去）。
+   */
+  retryWrite: (() => void) | null;
   onClose: () => void;
   /**
    * 导入成功之后。**调用点必须把整个应用的状态换掉**——磁盘上的包已经是另一份了，
@@ -232,6 +244,10 @@ export function PackagePanel({
   const [creating, setCreating] = useState(false);
   const [switching, setSwitching] = useState<Switching | null>(null);
   const [askingSwitch, setAskingSwitch] = useState(false);
+  /** 上一次切换被拦下了（存失败）。只在保存状态还是 `error` 时画那一句——重试存好了它自己消失。 */
+  const [switchBlocked, setSwitchBlocked] = useState(false);
+  /** 这一次切换已经等过一次 `saving` 没有（见 `leaveGate`：途中失败的一律停）。每次按下清零。 */
+  const waitedRef = useRef(false);
 
   /**
    * 一次切换正在飞。新建那条路也算——它建完立刻切，中间那段时间按钮同样不许再按。
@@ -244,29 +260,32 @@ export function PackagePanel({
   /**
    * 第一拍：排空。
    *
-   * `saveStatus === "saving"` 就什么都不做——effect 会在它变化时自己再跑一次。真的
+   * ~~`saveStatus === "saving"` 就什么都不做——effect 会在它变化时自己再跑一次。真的
    * 落回来之后**重新问一次 `canSwitchTo`**，而不是直接发请求：排空这段时间里那几笔
-   * 写入可能是失败收场的（`error`），那一格必须停下说话、不许切过去。
+   * 写入可能是失败收场的（`error`），那一格必须停下说话、不许切过去。~~
    *
-   * `busy` 传 `false`：正在飞的那一次切换就是这一次，拿它自己去挡自己等于永远不
-   * 走。
+   * ~~`busy` 传 `false`：正在飞的那一次切换就是这一次，拿它自己去挡自己等于永远不
+   * 走。~~
+   *
+   * 2026-09-12 起问的是和「退出作品」**同一个** `leaveGate`（作者：「切换作品也和退出一样」）：
+   * `wait` 就什么都不做、盖着「正在保存…」等 effect 再跑；`stop` 停下、留在这本书里、说为什么
+   * （带「重试保存」）；`go` 才进第二拍。`canSwitchTo` 不再在这里重问：它剩下的三条（在切、没选、
+   * 切到自己）按下那一刻已经问过，排空这段时间里一条都不会变。
    */
   useEffect(() => {
     if (switching === null || switching.phase !== "draining") return;
-    if (saveStatus === "saving") return;
-    const gate = canSwitchTo({
-      selected: switching.to,
-      current: currentPackage,
-      saveStatus,
-      busy: false,
-    });
-    if (!gate.can) {
-      setNotice(gate.because);
+    const leave = leaveGate({ saveStatus, retryable: retryWrite !== null, waited: waitedRef.current });
+    if (leave === "wait") {
+      waitedRef.current = true;
+      return;
+    }
+    if (leave === "stop") {
+      setSwitchBlocked(true);
       setSwitching(null);
       return;
     }
     setSwitching({ ...switching, phase: "sending" });
-  }, [switching, saveStatus, currentPackage]);
+  }, [switching, saveStatus, retryWrite]);
 
   /** 第二拍：真的切。链已经见底了，这一刻发出去的是这一部的最后一件事。 */
   useEffect(() => {
@@ -300,6 +319,8 @@ export function PackagePanel({
    * 于**现在这一部**，等 300 毫秒的计时器自己想起来，中间世界可能已经换过一次。
    */
   const beginSwitch = (to: string, created: boolean) => {
+    setSwitchBlocked(false);
+    waitedRef.current = false;
     flushAllWrites();
     setSwitching({ phase: "draining", to, created });
   };
@@ -352,7 +373,6 @@ export function PackagePanel({
   const gate = canSwitchTo({
     selected,
     current: currentPackage,
-    saveStatus,
     busy: switchBusy,
   });
   /** 正在问要不要切到哪一部。没在问、或者这一刻本来就不能切，都不问。 */
@@ -417,6 +437,14 @@ export function PackagePanel({
               {switching === null ? SWITCH_ACTION : "正在切换…"}
             </button>
           </div>
+          {switchBlocked && saveStatus === "error" && (
+            <LeaveBlockedNotice
+              className="mt-3"
+              message={SWITCH_BLOCKED}
+              retryWrite={retryWrite}
+              onDismiss={() => setSwitchBlocked(false)}
+            />
+          )}
 
           <CreatePackageField
             value={newName}
@@ -479,6 +507,11 @@ export function PackagePanel({
           >
             {notice}
           </p>
+        )}
+
+        {/* 切过去之前还有改动在保存：盖住这块面板等链见底，存完自动切过去。和退出那一层同一族。 */}
+        {switching !== null && switching.phase === "draining" && saveStatus === "saving" && (
+          <LeaveSavingOverlay message={SWITCH_SAVING} contained />
         )}
 
         {askingSwitchTo !== null && (

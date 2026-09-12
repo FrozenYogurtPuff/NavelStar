@@ -6,9 +6,12 @@ import {
   CREATE_ACTION,
   CREATE_LABEL,
   createdNotice,
+  RETRY_SAVE_ACTION,
   ROSTER_EMPTY,
   ROSTER_LABEL,
   SWITCH_ACTION,
+  SWITCH_BLOCKED,
+  SWITCH_SAVING,
 } from "./library";
 import { PackagePanel } from "./PackagePanel";
 import { TRANSFER_TITLE } from "./transfer";
@@ -112,6 +115,7 @@ function openPanel(over: Partial<Props> = {}) {
     currentPackage: CURRENT,
     saveStatus: "idle",
     flushAllWrites: () => {},
+    retryWrite: null,
     onClose: () => {},
     onImported,
     onSwitched,
@@ -206,8 +210,9 @@ describe("切之前先把写入链推出去", () => {
    * **判据 2。** 排空那段时间按不动。
    *
    * 这一条必须落在**第二拍**（切换请求已经发出去、还没回来），而且
-   * `saveStatus` 得是 `idle`：`saving` 那一格自己就把按钮挡住了，拿它验等于验了
-   * `canSwitchTo` 的第 4 条，把 `busy` 那一条拆掉照样绿。
+   * `saveStatus` 得是 `idle`~~：`saving` 那一格自己就把按钮挡住了，拿它验等于验了
+   * `canSwitchTo` 的第 4 条，把 `busy` 那一条拆掉照样绿~~（2026-09-12 起 `saving` 不再挡按钮，这半句
+   * 的理由作废；`idle` 仍是最干净的那一格：没有等、没有停，挡住按钮的只剩 `busy`）。
    */
   it("切换请求还在飞的时候按不动，而且按钮自己说得出在忙什么", async () => {
     stubPackages({ onSelect: () => new Promise<Response>(() => {}) });
@@ -223,29 +228,88 @@ describe("切之前先把写入链推出去", () => {
   });
 
   /**
-   * **判据 3。** `saveStatus === "error"` 这一条是**作者裁的**（2026-09-08）。他看
-   * 的是这一幕：正在写稿，屏幕上提示「保存失败」，这时候去点「切换作品」，那颗按钮
-   * 是灰的——这样对吗？另外两条「让我切，但切之前警告我」和「直接让我切，什么都别
-   * 拦」他一并看过，选的是保持不让切：按钮灰着，旁边写明为什么。
+   * ~~**判据 3。** `saveStatus === "error"` 这一条是**作者裁的**（2026-09-08）。他看~~
+   * ~~的是这一幕：正在写稿，屏幕上提示「保存失败」，这时候去点「切换作品」，那颗按钮~~
+   * ~~是灰的——这样对吗？另外两条「让我切，但切之前警告我」和「直接让我切，什么都别~~
+   * ~~拦」他一并看过，选的是保持不让切：按钮灰着，旁边写明为什么。~~
    *
-   * 理由写在 `library.ts` 的 `canSwitchTo` 注释里（切完 `resetConfirmed()` 会把那笔
-   * 没存住的改动从屏幕上一并收走，三头都没有，而且没有一句话）。
+   * ~~理由写在 `library.ts` 的 `canSwitchTo` 注释里（切完 `resetConfirmed()` 会把那笔~~
+   * ~~没存住的改动从屏幕上一并收走，三头都没有，而且没有一句话）。~~
+   *
+   * **2026-09-12 作者推翻了「保持不让切」**：「切换作品也和退出一样：没存完就显示『正在保存…』，存完
+   * 自动切过去；存失败就停下、留在这本书里。」下面这几条守的是新规矩；等、停、走的判断在 `leaveGate`，
+   * 和「退出作品」是同一个函数。
    */
-  it("有改动没保存成功时切不动，灰着的按钮旁边写着为什么", async () => {
-    stubPackages();
-    openPanel({ saveStatus: "error" });
+  it("有改动没保存成功时切换按得下：按了先推写入，停下、说为什么，给「重试保存」——就是递进来的那个 retryWrite", async () => {
+    const calls = stubPackages();
+    const flushed = vi.fn();
+    const retryWrite = vi.fn();
+    const { onSwitched } = openPanel({ saveStatus: "error", retryWrite, flushAllWrites: flushed });
 
     await pick("第二部");
+    expect(screen.getByRole("button", { name: SWITCH_ACTION })).not.toBeDisabled();
+    await confirmSwitch();
 
-    expect(screen.getByRole("button", { name: SWITCH_ACTION })).toBeDisabled();
-    expect(screen.getByText(/有改动没保存成功/)).toBeInTheDocument();
+    const blocked = await screen.findByRole("alert");
+    expect(blocked).toHaveTextContent(SWITCH_BLOCKED);
+    expect(flushed).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(blocked).getByRole("button", { name: RETRY_SAVE_ACTION }));
+    expect(retryWrite).toHaveBeenCalledTimes(1);
+    expect(selects(calls)).toHaveLength(0);
+    expect(onSwitched).not.toHaveBeenCalled();
+  });
+
+  it("还有改动正在保存时切换按得下：先盖「正在保存…」，存完自动切过去", async () => {
+    const calls = stubPackages();
+    const { rerender, onSwitched } = openPanel({ saveStatus: "saving" });
+
+    await pick("第二部");
+    expect(screen.getByRole("button", { name: SWITCH_ACTION })).not.toBeDisabled();
+    await confirmSwitch();
+
+    expect(await screen.findByText(SWITCH_SAVING)).toBeInTheDocument();
+    expect(selects(calls)).toHaveLength(0);
+
+    rerender({ saveStatus: "saved" });
+
+    await waitFor(() => expect(selects(calls)).toHaveLength(1));
+    expect(selects(calls)[0].body).toEqual({ name: OTHER });
+    await waitFor(() => expect(onSwitched).toHaveBeenCalled());
+    expect(screen.queryByText(SWITCH_SAVING)).toBeNull();
+  });
+
+  it("按下之前就挂着的旧失败、而且没有可重发的（那一笔早已退回）：照样切过去", async () => {
+    const calls = stubPackages();
+    openPanel({ saveStatus: "error", retryWrite: null });
+
+    await pick("第二部");
+    await confirmSwitch();
+
+    await waitFor(() => expect(selects(calls)).toHaveLength(1));
+    expect(screen.queryByText(SWITCH_BLOCKED)).toBeNull();
+  });
+
+  it("等的途中失败了，就算没有可重发的也停下——作者得看见刚改的那一笔没存上", async () => {
+    const calls = stubPackages();
+    const { rerender, onSwitched } = openPanel({ saveStatus: "saving" });
+
+    await pick("第二部");
+    await confirmSwitch();
+    await screen.findByText(SWITCH_SAVING);
+
+    rerender({ saveStatus: "error", retryWrite: null });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(SWITCH_BLOCKED);
+    expect(screen.queryByRole("button", { name: RETRY_SAVE_ACTION })).toBeNull();
+    expect(selects(calls)).toHaveLength(0);
+    expect(onSwitched).not.toHaveBeenCalled();
   });
 
   /**
    * 排空落回来之后**重新问一次**那一格。
    *
-   * 走的是新建那条路，不是「切换」那颗按钮——`saveStatus === "saving"` 时那颗按钮
-   * 本来就按不动，从它进不了 `draining`。新建那颗**不看 `saveStatus`**（它自己不
+   * 走的是新建那条路~~，不是「切换」那颗按钮——`saveStatus === "saving"` 时那颗按钮
+   * 本来就按不动，从它进不了 `draining`~~（2026-09-12 起那颗按钮也按得下了，见上面几条）。新建那颗**不看 `saveStatus`**（它自己不
    * 换世界，换世界的是紧跟着的那一次切换），所以「一边还在保存、一边已经建好要切
    * 过去」是真会发生的一种，也正是这道重问存在的理由。
    */
@@ -267,9 +331,10 @@ describe("切之前先把写入链推出去", () => {
     // 还压在排空里。
     expect(selects(calls)).toHaveLength(0);
 
-    rerender({ saveStatus: "error" });
+    // 途中失败的：不管能不能重发都停（见 `leaveGate`）。
+    rerender({ saveStatus: "error", retryWrite: vi.fn() });
 
-    await waitFor(() => expect(notice()).toHaveTextContent("有改动没保存成功"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(SWITCH_BLOCKED);
     expect(selects(calls)).toHaveLength(0);
     expect(onSwitched).not.toHaveBeenCalled();
   });
