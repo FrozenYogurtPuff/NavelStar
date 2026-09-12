@@ -119,17 +119,26 @@ export function AgentPicker({
     白底带框的盒子，读起来是「盒子里又有两个盒子」。字号仍旧是 `text-[12px]`——那是
     这两格一直以来的字号，换了摆法不换字号。指上去给一层浅底，让它仍旧看得出可点。
 
-    外层在 `inline` 下**不写 `justify-end`**：它现在是底栏左边那一半，右边是发送按钮。
+    ~~外层在 `inline` 下**不写 `justify-end`**：它现在是底栏左边那一半，右边是发送按钮。~~
+    2026-09-11 作者：「底栏的模型和思考设置显示在右下角而非左下角，发送按钮改为 发送
+    (向上箭头）icon。」所以 `inline` 下**写 `justify-end`**：底栏那一条（`Composer`）整
+    条靠右，而这个外壳是 `flex-1`、会把那一条剩下的宽度全吃掉——那一条的 `justify-end`
+    在它身上没有空余可分，两个下拉得在这个外壳里面自己靠右，才真的挪到发送按钮左边去。
     `min-w-0 flex-1` 是给下面那句「没能换：…」用的，见那一段。
 
-    模型那一格的宽度上限在 `inline` 下收成 124px：底栏左半边实测 196px（侧栏 316 →
+    模型那一格的宽度上限在 `inline` 下收成 142px。~~底栏左半边实测 196px（侧栏 316 →
     输入框 272 → 底栏 254 → 减去发送按钮 50 和 `gap-2` 的 8），思考深度那一格 64，
-    中间 `gap-x-2` 8——剩给模型的正好 124。**不收的话**它按最长那一条模型名撑开，
+    中间 `gap-x-2` 8——剩给模型的正好 124。~~ 发送按钮 2026-09-11 换成 32 宽的圆钮，
+    2026-09-12 在 127.0.0.1:5174 上重量了一遍。最窄的是故事计划页（输入框画在侧栏原地；
+    创作页那条浮在正文底下的底栏宽 614，碰不到这个上限）：侧栏 316 → 底栏 254 → 减去
+    发送按钮 32 和 `gap-2` 的 8 = 两个下拉那个外壳 214；思考深度那一格 64，中间
+    `gap-x-2` 8——剩给模型的正好 142。同一处把模型那一格硬撑到 142，思考深度还在同一
+    行；撑到 143 就折下去。**不收的话**它按最长那一条模型名撑开，
     `flex-wrap` 就把思考深度挤到第二行去，底栏白长一截。名字被截掉的那半截在原生
     下拉展开时是全的，而 `bar` 那一边本来也一直有个 180px 的上限。
   */
   const shell = inline
-    ? "flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-[#8d8277]"
+    ? "flex min-w-0 flex-1 flex-wrap items-center justify-end gap-x-2 gap-y-1 text-[12px] text-[#8d8277]"
     : "flex flex-wrap items-center justify-end gap-2 text-[12px] text-[#8d8277]";
   const field = inline
     ? "rounded-md border-0 bg-transparent px-1 py-0.5 text-[12px] text-[#5c554e] transition hover:bg-[#f2ede5]"
@@ -160,7 +169,7 @@ export function AgentPicker({
               reasoningEffort: effort,
             })
           }
-          className={`${inline ? "max-w-[124px]" : "max-w-[180px]"} ${field}`}
+          className={`${inline ? "max-w-[142px]" : "max-w-[180px]"} ${field}`}
         >
           <option value="">未指定模型</option>
           {settings.models.map((one) => (

@@ -1710,3 +1710,94 @@ describe("Enter 送出", () => {
     expect(chatCalls(calls)).toHaveLength(1);
   });
 });
+
+/**
+ * 作者 2026-09-11：「底栏的模型和思考设置显示在右下角而非左下角，发送按钮改为 发送
+ * (向上箭头）icon。」读成**整条靠右**：`[模型▾][思考▾][↑]`，左边空着，发送在最右。
+ *
+ * **钉的是 class，理由同 `VariantAWrite.test.tsx`「添加节奏那颗 ✓」那一族**：jsdom 不跑
+ * Tailwind、也不排版，`justify-end` 在这里连一条规则都没有，量不出谁在左谁在右；DOM
+ * 次序也分不开新旧两种摆法（下拉本来就排在按钮前面）。所以问的是「这一条带哪几个类」，
+ * 外加发送按钮是不是这一条的最后一个孩子。
+ *
+ * 可访问名一个字不许变：「发送」「正在回答…」是全仓十来条测试和读屏的人找它的名字。
+ * 看得见的那个 ↑ 是 `aria-hidden` 的，名字只能从按钮自己的 `aria-label` 来。
+ */
+describe("输入框底栏 · 整条靠右，发送是一颗 ↑", () => {
+  /** 一轮没跑完的对话，同「Enter 送出」那一族里那一个：流不关，`running` 一直是真。 */
+  function hangingStream(threadId: string): Response {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          new TextEncoder().encode(
+            `data: ${JSON.stringify({ type: "RUN_STARTED", threadId, runId: "r1" })}\n\n`,
+          ),
+        );
+      },
+    });
+    return new Response(body, {
+      status: 200,
+      headers: { "Content-Type": "text/event-stream" },
+    });
+  }
+
+  it("底栏整条 `justify-end`；发送按钮排在最后，不再靠 `ml-auto` 顶过去", async () => {
+    stubBackend();
+    renderThread();
+    const send = await screen.findByRole("button", { name: "发送" });
+    const bar = send.parentElement;
+    if (bar === null) throw new Error("发送按钮外面没有底栏");
+
+    const classes = bar.className.split(/\s+/);
+    expect(classes).toContain("justify-end");
+    expect(classes).not.toContain("justify-between");
+    expect(send.className.split(/\s+/)).not.toContain("ml-auto");
+    expect(bar.lastElementChild).toBe(send);
+    /*
+      两个下拉那个外壳（`AgentPicker` 的 `inline` 那一支）是 `flex-1`，会把这一条剩下的
+      宽度全吃掉——只有这一条 `justify-end` 的话，这一条上没有空余可分，两个下拉照旧从
+      左边排起，上面三句全绿、作者眼里一点没动。所以外壳那一层也要钉。2026-09-12 在
+      127.0.0.1:5174 上量过加上之后的样子：创作页底栏从 x=491 起、宽 614，模型 869、
+      思考 1001、发送 1073——两个下拉贴在发送左边。
+    */
+    expect(bar.firstElementChild?.className.split(/\s+/)).toContain("justify-end");
+    // 两个下拉和发送在同一条里——挪位置不许挪出这一条。
+    expect(await within(bar).findByLabelText("这本书用哪个模型")).toBeInTheDocument();
+    expect(within(bar).getByLabelText("思考深度")).toBeInTheDocument();
+  });
+
+  it("按钮上看得见的只有一个 ↑，「发送」两个字只在可访问名里", async () => {
+    stubBackend();
+    renderThread();
+    const send = await screen.findByRole("button", { name: "发送" });
+
+    expect(send).toHaveAccessibleName("发送");
+    expect(send.textContent).not.toContain("发送");
+    expect(send.textContent?.trim()).toBe("↑");
+    // 平时不闪：闪是「正在回答」的读数，见下一条。
+    expect(send.querySelector(".animate-pulse")).toBeNull();
+  });
+
+  it("正在回答的时候名字换成「正在回答…」，屏幕上仍旧只是那个 ↑", async () => {
+    const { fireEvent } = await import("@testing-library/react");
+    stubBackend({ chat: hangingStream });
+    renderThread();
+    const input = await screen.findByLabelText("对这一章说点什么");
+
+    fireEvent.change(input, { target: { value: "第一句" } });
+    await act(async () => {
+      fireEvent.keyDown(input, { key: "Enter" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    const busy = await screen.findByRole("button", { name: "正在回答…" });
+    expect(busy).toBeDisabled();
+    expect(busy.textContent).not.toContain("正在回答");
+    expect(busy.textContent?.trim()).toBe("↑");
+    /*
+      只剩 `disabled` 那一层淡的话，这一态和「框里没字、发不出去」长得一模一样——从前
+      这两态靠「发送 / 正在回答…」两个字分开，字撤了，分别由这一下闪补回来。
+    */
+    expect(busy.querySelector(".animate-pulse")).not.toBeNull();
+  });
+});

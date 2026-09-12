@@ -15,7 +15,7 @@ import { AgentPicker } from "../settings/AgentPicker";
 import { useComposerSlot } from "./composerSlot";
 import { SettingsModal } from "../settings/SettingsModal";
 import { useModelSettings } from "../settings/store";
-import { DISCLOSURE_MARK } from "../ui";
+import { DISCLOSURE_MARK, Glyph } from "../ui";
 import type { ChatFailure } from "./errors";
 import { threadIdForFocus, type AgentFocus } from "./focus";
 import { Markdown } from "./markdown";
@@ -183,6 +183,27 @@ export type CollabThreadProps = {
    * 快照，`status` 永远停在 `"pending"`（见 `rounds.ts` 的 `proposedItemIdOf`）。
    */
   renderProposedItem?: (itemId: string) => ReactNode;
+  /**
+   * 侧边栏里这一格的**对话那一片**藏起来——摊开「历史」的时候。不传就是不藏。
+   *
+   * 藏的是这一片，**不是这一格**：组件照旧挂着，runtime、正在跑的那一轮、还没落库
+   * 的那几轮全都还在；输入框也不在藏的这一片里，照旧能打字能发。作者 2026-09-11：
+   * 「底栏与历史不进行联动。也就是说，这个问答底栏总是出现，不与旁边的历史挂钩。」
+   *
+   * 是 `hidden` 属性，不是不渲染：收起历史的那一下，作者看到的得是摊开之前那一份——
+   * 展开着的明细、提议卡读回来的状态都在原地，不从头再长一遍。Tailwind 的 preflight
+   * 给 `[hidden]` 写的是 `display: none !important`，里面那几个 `flex` 类压不过它。
+   */
+  transcriptHidden?: boolean;
+  /**
+   * 作者从**输入框**发出去了一句。不传表示没人在听。
+   *
+   * 只报输入框这一条路：别处拟好送进来的那句（`pendingAsk`）走的是同一个 `send`，但不经
+   * 过这里。今天唯一的听众是 `CollabTab`：作者 2026-09-12 选的是「发了就自动收起历史」
+   * ——从底栏发出去那一下「历史」收起，侧栏回到正在说的这条对话，回答当场看得见。反过来
+   * 摊开历史仍然不碰输入框（见 `transcriptHidden`）。
+   */
+  onComposerSend?: () => void;
 };
 
 export function CollabThread(props: CollabThreadProps) {
@@ -214,6 +235,8 @@ function PinnedThread({
   onPendingAskSent,
   onCollabActivity,
   renderProposedItem,
+  transcriptHidden = false,
+  onComposerSend,
   threadId,
 }: CollabThreadProps & { focus: AgentFocus; threadId: string }) {
   const [failure, setFailure] = useState<ChatFailure | null>(null);
@@ -488,43 +511,57 @@ function PinnedThread({
 
   /** 正文那一列给输入框留的位置。`null` 就是这一页没有，照旧画在原地。 */
   const composerSlot = useComposerSlot();
+  /**
+   * 输入框那一条路：发，再告诉上层「是从输入框发的」（见 `onComposerSend`）。输入框的两种
+   * 摆法——portal 到正文底栏、画在侧栏原地——用的是这同一个，所以三页是一条规矩。
+   */
+  const sendFromComposer = (text: string) => {
+    send(text);
+    onComposerSend?.();
+  };
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <div className="flex min-h-0 flex-col gap-3">
-        <FocusBanner label={focusLabel} />
-        <StoredNotice stored={stored} storedCount={storedRounds.length} />
         {/*
-          「还没说过话」只有在**服务端确认过**这条脉络是空的时候才成立。历史还
-          没读回来（`null`）或者读不回来（`unsupported` / `unreadable`）时说这
-          句话，就是在跟旁边那条「历史读不回来」的提示互相矛盾——而作者只会信
-          其中一句。
+          对话那一片。摊开「历史」时藏起来（`transcriptHidden`），下面的输入框和停用那
+          一支都不在这一片里——见 `transcriptHidden` 头上那一段。
         */}
-        {rounds.length === 0 &&
-          disabledMessage === null &&
-          (stored?.kind === "absent" || stored?.kind === "ok") && (
-            <p className="text-[13px] leading-5 text-[#a0958a]">
-              这条脉络还没有说过话。写下想问的，agent 会照本轮的上下文清单去读作品。
-            </p>
+        <div hidden={transcriptHidden} className="flex min-h-0 flex-col gap-3">
+          <FocusBanner label={focusLabel} />
+          <StoredNotice stored={stored} storedCount={storedRounds.length} />
+          {/*
+            「还没说过话」只有在**服务端确认过**这条脉络是空的时候才成立。历史还
+            没读回来（`null`）或者读不回来（`unsupported` / `unreadable`）时说这
+            句话，就是在跟旁边那条「历史读不回来」的提示互相矛盾——而作者只会信
+            其中一句。
+          */}
+          {rounds.length === 0 &&
+            disabledMessage === null &&
+            (stored?.kind === "absent" || stored?.kind === "ok") && (
+              <p className="text-[13px] leading-5 text-[#a0958a]">
+                这条脉络还没有说过话。写下想问的，agent 会照本轮的上下文清单去读作品。
+              </p>
+            )}
+          <div className="space-y-3">
+            {rounds.map((round) => (
+              <RoundCard
+                key={round.id}
+                round={round}
+                nowTimeId={nowTimeId}
+                lookupChapterName={lookupChapterName}
+                lookupTimePointTitle={lookupTimePointTitle}
+                lookupCardLabel={lookupCardLabel}
+                lookupBeatTitle={lookupBeatTitle}
+                lookupPlanNodeDescendantCount={lookupPlanNodeDescendantCount}
+                renderProposedItem={renderProposedItem}
+              />
+            ))}
+          </div>
+          {failure !== null && failure.disablesChat === false && (
+            <FailureNote failure={failure} />
           )}
-        <div className="space-y-3">
-          {rounds.map((round) => (
-            <RoundCard
-              key={round.id}
-              round={round}
-              nowTimeId={nowTimeId}
-              lookupChapterName={lookupChapterName}
-              lookupTimePointTitle={lookupTimePointTitle}
-              lookupCardLabel={lookupCardLabel}
-              lookupBeatTitle={lookupBeatTitle}
-              lookupPlanNodeDescendantCount={lookupPlanNodeDescendantCount}
-              renderProposedItem={renderProposedItem}
-            />
-          ))}
         </div>
-        {failure !== null && failure.disablesChat === false && (
-          <FailureNote failure={failure} />
-        )}
         {/*
           design 8.7：这本书用哪个模型、想多久，就在说话的地方旁边改。
 
@@ -554,10 +591,10 @@ function PinnedThread({
             `agent/modelHotRefresh.test.tsx` 第四波 B）。
           */
           composerSlot === null ? (
-            <Composer onSend={send} running={running} />
+            <Composer onSend={sendFromComposer} running={running} />
           ) : (
             createPortal(
-              <Composer onSend={send} running={running} floating />,
+              <Composer onSend={sendFromComposer} running={running} floating />,
               composerSlot,
             )
           )
@@ -1320,34 +1357,53 @@ function Composer({
         }`}
       />
       {/*
-        底栏：**左边两个下拉，右边发送。** 作者实测第四波说「模型和思维强度可以整合到
+        底栏：~~**左边两个下拉，右边发送。**~~ 作者实测第四波说「模型和思维强度可以整合到
         文本框底栏上方…但是不需要这么复杂」——所以这里只是把那两格挪进这个白盒子，
         没有加图标条、没有加折叠面板。
+
+        **2026-09-11 作者改了摆位**：「底栏的模型和思考设置显示在右下角而非左下角，发送
+        按钮改为 发送 (向上箭头）icon。」读成**整条靠右**：`[模型▾][思考▾][↑]`，左边空
+        着，发送在最右。（这是调度端的读法，已在报告里写明给作者；作者另有意思再改。）
 
         `<AgentPicker variant="inline" />` 是**同一个组件**换了个摆法，不是复制出来的
         第二份：那两格背后有六条必须做对的规矩（列 `models` 不列 `availableModels`、
         发 `qualified` 不切字符串、读 `store.ts` 那一份、两个字段一起发、`null` 不写
         `"none"`、用不了时不替作者换），复制一份出来第二天就会有一份跟不上。
 
-        `justify-between` 让两边各占一头；`flex-wrap` + 发送按钮的 `ml-auto` 是为了
-        侧栏窄的时候：那时下拉换到上一行，发送按钮仍旧靠右，不会跑到左边去。
+        ~~`justify-between` 让两边各占一头；`flex-wrap` + 发送按钮的 `ml-auto` 是为了
+        侧栏窄的时候：那时下拉换到上一行，发送按钮仍旧靠右，不会跑到左边去。~~ 现在整条
+        `justify-end`，发送按钮不再需要 `ml-auto` 把自己顶到右边——它本来就排在最后一个。
+        `flex-wrap` 留着，理由换了一半：侧栏窄的时候下拉照旧能折到上一行；折下来的那一行
+        同样靠右，所以发送按钮不管落在哪一行都在右边，不会跑到左边去。
 
         2026-09-10 搬到正文底栏之后**这一整条一个零件都没换**：同一个 `AgentPicker`、
         同一颗发送按钮，只有上面那颗胶囊宽了、盒子的圆角大了。作者要的是位置。
       */}
       <div
-        className={`flex flex-wrap items-center justify-between gap-2 ${
+        className={`flex flex-wrap items-center justify-end gap-2 ${
           floating ? "mt-2" : "mt-1"
         }`}
       >
         <AgentPicker variant="inline" />
+        {/*
+          **看得见的只剩一个 ↑，可访问名一个字没变。** 平时叫「发送」、正在回答时叫
+          「正在回答…」——全仓十来条测试和读屏的人都靠这个名字找它，所以名字挪到
+          `aria-label` 上，`Glyph` 自己是 `aria-hidden` 的（`ui.tsx`），名字只能从这里来。
+
+          正在回答时**记号不换，只让它慢慢闪**（`animate-pulse`）。不换成「■」一类：那是
+          「停下」的形状，而这里没有停下这回事，按钮在那时是 `disabled` 的——印一个停止
+          键等于许一个做不到的诺。光靠 `disabled:opacity-40` 淡掉也不够：那和「框里没字、
+          发不出去」长得一模一样，而从前那两种状态是靠「发送 / 正在回答…」两个字分开的。
+          闪的那一下把这层分别补回来。
+        */}
         <button
           type="button"
           onClick={submit}
           disabled={!sendable}
-          className="ml-auto shrink-0 rounded-lg bg-[#172c2a] px-3 py-1.5 text-[13px] text-[#f6e7b0] disabled:opacity-40"
+          aria-label={running ? "正在回答…" : "发送"}
+          className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#172c2a] text-[15px] text-[#f6e7b0] disabled:opacity-40"
         >
-          {running ? "正在回答…" : "发送"}
+          <Glyph name="send" className={running ? "animate-pulse" : ""} />
         </button>
       </div>
     </div>

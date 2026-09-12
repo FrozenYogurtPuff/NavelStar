@@ -68,8 +68,16 @@ const STORED: Record<string, { question: string; answer: string }> = {
   "chapter:zzz": { question: "这一章后来被删掉了。", answer: "那时候还在的时候说的。" },
 };
 
-/** `threads` 只有那条改名守卫会传（它要的是「一条都没有」那一态）。 */
-function stubBackend(threads: ReturnType<typeof summaries> = summaries()): Sent[] {
+/**
+ * `threads` 只有那条改名守卫会传（它要的是「一条都没有」那一态）。
+ *
+ * `chat` 只有「一轮正在跑的时候摊开历史」那一条会传：它要一条**不马上关**的流。缺省
+ * 是一轮当场说完的空对话。
+ */
+function stubBackend(
+  threads: ReturnType<typeof summaries> = summaries(),
+  chat?: (threadId: string) => Response,
+): Sent[] {
   const sent: Sent[] = [];
   vi.stubGlobal(
     "fetch",
@@ -115,6 +123,7 @@ function stubBackend(threads: ReturnType<typeof summaries> = summaries()): Sent[
             headers: { "Content-Type": "application/json" },
           });
         }
+        if (chat !== undefined) return chat(headers["x-agent-thread-id"]);
         const events = [
           { type: "RUN_STARTED", threadId: headers["x-agent-thread-id"], runId: "r1" },
           { type: "RUN_FINISHED", threadId: headers["x-agent-thread-id"], runId: "r1" },
@@ -218,8 +227,12 @@ describe("协作历史", () => {
     await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
     await openHistory();
 
-    // 摊开历史时活的那一格是**卸掉**的，不是藏起来。
-    expect(screen.queryByLabelText("对这一章说点什么")).toBeNull();
+    // ~~摊开历史时活的那一格是**卸掉**的，不是藏起来。~~ 2026-09-11 作者推翻：「这个问答
+    // 底栏总是出现，不与旁边的历史挂钩。」摊开历史时底栏**还在**，而且还在正文那一列里、
+    // 不在侧边栏里——问的是 DOM 位置，口径同 `VariantAWrite.test.tsx`「协作输入框 · 浮在
+    // 正文底栏上」。
+    expect(screen.getByRole("main")).toContainElement(screen.getByLabelText("对这一章说点什么"));
+    expect(within(sidebar()).queryByLabelText("对这一章说点什么")).toBeNull();
 
     const current = row(/青绫纸这一段的浆色对不上/);
     expect(current).toHaveAccessibleName(expect.stringContaining("当前"));
@@ -244,8 +257,11 @@ describe("协作历史", () => {
     expect(within(readOnly()).queryByLabelText("对这一章说点什么")).toBeNull();
     expect(within(readOnly()).queryAllByRole("textbox")).toHaveLength(0);
     expect(within(readOnly()).queryByRole("button", { name: "发送" })).toBeNull();
-    // 整格里也不该有——活的那一格已经卸掉了，多出来一个就是历史自己带来的。
-    expect(screen.queryByLabelText("对这一章说点什么")).toBeNull();
+    // ~~整格里也不该有——活的那一格已经卸掉了，多出来一个就是历史自己带来的。~~
+    // 2026-09-11 起底栏常驻：整页上**有**一个，但它在正文那一列里；侧边栏里一个都不许
+    // 有——那里多出来一个，就是历史自己带来的。
+    expect(within(sidebar()).queryByLabelText("对这一章说点什么")).toBeNull();
+    expect(screen.getByRole("main")).toContainElement(screen.getByLabelText("对这一章说点什么"));
 
     // 也没有 runtime：摊开只读没有往 `/agent/chat` 上发过任何东西（连探测都没有）。
     expect(sent.filter((one) => one.url.includes("/agent/chat"))).toHaveLength(before);
@@ -338,5 +354,214 @@ describe("协作历史", () => {
       expect(within(sidebar()).getByText(/这本书还没有过协作记录/)).toBeInTheDocument(),
     );
     expect(sidebar().textContent ?? "").not.toContain("协作脉络");
+  });
+});
+
+/** 创作页上那一列正文。这一屏上 `<main>` 只有一个（故事计划页那个不在这一屏）。 */
+function main() {
+  return screen.getByRole("main");
+}
+
+function composer() {
+  return screen.getByLabelText("对这一章说点什么");
+}
+
+/** 顶栏上那三页。同 `VariantAWrite.test.tsx` 的 `goToSurface`。 */
+function goToSurface(label: "创作" | "故事计划" | "世界观") {
+  fireEvent.click(
+    within(screen.getAllByRole("banner")[0]).getByRole("button", { name: label }),
+  );
+}
+
+/**
+ * 「不画」= 要么不在 DOM 里，要么在一片 `hidden` 底下。两种都算：这里问的是作者眼前
+ * 有没有第二份对话，不问它是卸掉的还是藏起来的——卸掉那一种由判据 A / D 去咬。
+ */
+function expectNotDrawn(node: HTMLElement | null) {
+  if (node !== null) expect(node).not.toBeVisible();
+}
+
+/**
+ * 一条**不马上关**的流：先说半句，等测试喊 `finish` 再说完。`running` 在这中间一直是真。
+ */
+function heldStream() {
+  let finish = () => {};
+  const make = (threadId: string) => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const encoder = new TextEncoder();
+        const push = (event: Record<string, unknown>) =>
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+        push({ type: "RUN_STARTED", threadId, runId: "r1" });
+        push({ type: "TEXT_MESSAGE_START", messageId: "am1", role: "assistant" });
+        push({ type: "TEXT_MESSAGE_CONTENT", messageId: "am1", delta: "前半句，" });
+        finish = () => {
+          push({ type: "TEXT_MESSAGE_CONTENT", messageId: "am1", delta: "后半句。" });
+          push({ type: "TEXT_MESSAGE_END", messageId: "am1" });
+          push({ type: "RUN_FINISHED", threadId, runId: "r1" });
+          controller.close();
+        };
+      },
+    });
+    return new Response(body, {
+      status: 200,
+      headers: { "Content-Type": "text/event-stream" },
+    });
+  };
+  return { make, finish: () => finish() };
+}
+
+/**
+ * 作者 2026-09-11：「底栏与历史不进行联动。也就是说，这个问答底栏总是出现，不与旁边
+ * 的历史挂钩。」推翻的是 `VariantAWrite` 里 `CollabTab` 那段「摊开历史时活的那一格是
+ * **卸掉**的」。
+ *
+ * 五条判据，一条一个 `it`：
+ *
+ * - **A** 摊开历史时正文底下那条输入栏还在，能打字、能发；
+ * - **B** 那时发出去的那一轮发给**当前这一章**，不是历史里点开的那一条；而且发出去
+ *   那一下「历史」收起（作者 2026-09-12：「发了就自动收起历史」），三页一样；
+ * - **C** 侧边栏里仍旧只看得见历史，活脉络的轮次不同时画出来；
+ * - **D** 正在跑的那一轮摊开历史再收起，没被掐断；
+ * - 故事计划页没有正文底栏，输入框画在侧边栏原地——那里摊开历史，它同样不藏。
+ *
+ * 「它挂在哪」一律问 **DOM 位置**（`toContainElement`），口径同
+ * `VariantAWrite.test.tsx`「协作输入框 · 浮在正文底栏上」：「屏幕上有一个输入框」这种问
+ * 法，输入框留在侧边栏原地照样绿。
+ */
+describe("协作底栏 · 摊开历史也还在", () => {
+  it("A：摊开历史时底栏还在正文那一列里，打得了字、发得出去", async () => {
+    const sent = stubBackend();
+    openWrite();
+    goToChapter("青绫纸");
+    await waitFor(() => expect(composer()).toBeInTheDocument());
+    await openHistory();
+
+    expect(main()).toContainElement(composer());
+    expect(within(sidebar()).queryByLabelText("对这一章说点什么")).toBeNull();
+
+    await ask("还在吗？");
+    expect(chatRuns(sent)).toHaveLength(1);
+    // 发完清空——这一下落在 portal 那一侧的 state 上，接错树也会红。
+    expect(composer()).toHaveValue("");
+  });
+
+  it("B：摊开历史时从底栏发出去——发给当前这一章，不是历史里点开的那一条；发出去那一下历史收起", async () => {
+    const sent = stubBackend();
+    openWrite();
+    goToChapter("青绫纸");
+    await waitFor(() => expect(composer()).toBeInTheDocument());
+    await openHistory();
+    // 点开的是第一章那一条：只读那一片摊在眼前，作者最容易以为自己在跟它说话。
+    fireEvent.click(row(/入司这一场再紧一点/));
+    await waitFor(() => expect(within(readOnly()).getByText("把点卯那两句并了。")).toBeInTheDocument());
+
+    await ask("这一处再压一压。");
+
+    const runs = chatRuns(sent);
+    expect(runs).toHaveLength(1);
+    expect(runs[0].headers["x-agent-thread-id"]).toBe("chapter:c3");
+    expect(JSON.parse(runs[0].headers["x-agent-focus"])).toEqual({ id: "c3", kind: "chapter" });
+    // ~~从底栏发出去不收起历史：作者说的就是「不与旁边的历史挂钩」。~~ 作者 2026-09-12：
+    // 「发了就自动收起历史」。发出去那一下历史收起，侧栏回到正在说的这一条，问的那句当场
+    // 看得见——而它发给的仍是上面断过的第三章，不是刚才点开的第一章。
+    expect(within(sidebar()).queryByRole("region", { name: "只读的协作记录" })).toBeNull();
+    expect(within(sidebar()).getByRole("button", { name: "历史" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    await waitFor(() => expect(within(sidebar()).getByText("这一处再压一压。")).toBeVisible());
+  });
+
+  it("C：摊开历史时侧边栏里只有历史——活脉络那几轮和「钉在哪一章」都不画", async () => {
+    stubBackend();
+    openWrite();
+    goToChapter("青绫纸");
+    await waitFor(() => expect(composer()).toBeInTheDocument());
+    await ask("这一章还缺什么？");
+    // 前提：这一轮真的画在活脉络里、看得见。不然下面那几句「看不见」是白断。
+    await waitFor(() => expect(within(sidebar()).getByText("这一章还缺什么？")).toBeVisible());
+    expect(within(sidebar()).getByText(/本条脉络钉在/)).toBeVisible();
+
+    await openHistory();
+
+    expectNotDrawn(within(sidebar()).queryByText("这一章还缺什么？"));
+    expectNotDrawn(within(sidebar()).queryByText(/本条脉络钉在/));
+    // 历史自己是看得见的。
+    expect(row(/入司这一场再紧一点/)).toBeVisible();
+  });
+
+  it("D：一轮正在跑的时候摊开历史、再收起——那一轮没断，收起后还是那一轮", async () => {
+    const held = heldStream();
+    stubBackend(summaries(), held.make);
+    openWrite();
+    goToChapter("青绫纸");
+    await waitFor(() => expect(composer()).toBeInTheDocument());
+    await ask("慢慢说。");
+    await waitFor(() =>
+      expect(within(main()).getByRole("button", { name: "正在回答…" })).toBeInTheDocument(),
+    );
+    await waitFor(() => expect(within(sidebar()).getByText(/前半句/)).toBeVisible());
+
+    await openHistory();
+    // 摊开着：底栏还在，而且还是「正在回答…」——这一轮没有被掐断。
+    expect(within(main()).getByRole("button", { name: "正在回答…" })).toBeInTheDocument();
+
+    fireEvent.click(within(sidebar()).getByRole("button", { name: "历史" }));
+    // 收起来之后看到的和摊开前是同一份：问的那句、说了一半的那句都在。
+    expect(within(sidebar()).getByText("慢慢说。")).toBeVisible();
+    expect(within(sidebar()).getByText(/前半句/)).toBeVisible();
+
+    // 流接着往下走，落在的仍是这一轮上。
+    await act(async () => {
+      held.finish();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => expect(within(sidebar()).getByText("前半句，后半句。")).toBeVisible());
+    await waitFor(() =>
+      expect(within(main()).getByRole("button", { name: "发送" })).toBeInTheDocument(),
+    );
+  });
+
+  /**
+   * 故事计划页与世界观页**没有**正文底栏的挂点（`agent/composerSlot.tsx`），输入框画在
+   * 侧边栏「协作」那一段原地。那两页也有「历史」这颗按钮——量过：`collabSection()`
+   * 三页都挂，`CollabTab` 那一行一个字不分页。
+   *
+   * 裁的是：**那里的输入框同样不藏**，排在历史下面。作者那句话管的是「问答底栏」和历史
+   * 的关系，没说哪一页例外；按页分两套规矩，就得在这一格里写「现在是哪一页」，而这一格
+   * 从来只认「有没有挂点」。
+   */
+  it("故事计划页：输入框在侧边栏原地，摊开历史它也还在，排在历史下面、不进只读那一片", async () => {
+    const sent = stubBackend();
+    openWrite();
+    goToChapter("青绫纸");
+    await waitFor(() => expect(composer()).toBeInTheDocument());
+    goToSurface("故事计划");
+    await waitFor(() => expect(composer()).toBeInTheDocument());
+    // 前提：这一页真的没有底栏，输入框在侧边栏里。
+    expect(sidebar()).toContainElement(composer());
+
+    await openHistory();
+    fireEvent.click(row(/入司这一场再紧一点/));
+    await waitFor(() => expect(within(readOnly()).getByText("把点卯那两句并了。")).toBeInTheDocument());
+
+    expect(sidebar()).toContainElement(composer());
+    expect(composer()).toBeVisible();
+    expect(readOnly()).not.toContainElement(composer());
+    // 排在历史下面：目录那一行在 DOM 次序上先于输入框。
+    expect(
+      row(/入司这一场再紧一点/).compareDocumentPosition(composer()) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    await ask("计划页上问一句。");
+    const runs = chatRuns(sent);
+    expect(runs).toHaveLength(1);
+    expect(runs[0].headers["x-agent-thread-id"]).not.toBe("chapter:c1");
+    // 「发了就自动收起历史」（作者 2026-09-12）同一条规矩，不分页：发出去那一下历史收起，
+    // 问的那句在侧栏里看得见。
+    expect(within(sidebar()).queryByRole("region", { name: "只读的协作记录" })).toBeNull();
+    await waitFor(() => expect(within(sidebar()).getByText("计划页上问一句。")).toBeVisible());
   });
 });

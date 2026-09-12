@@ -273,6 +273,8 @@ function StructureTree({
   const [editingBeatId, setEditingBeatId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
   const [newBeatTitle, setNewBeatTitle] = useState("");
+  // 「添加节奏」那颗 ✓ 看不看得见、按不按得下，读的是**同一个**它。见那颗按钮里的注释。
+  const beatAddable = newBeatTitle.trim() !== "";
   const [colorBeatId, setColorBeatId] = useState<string | null>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const treeRef = useRef<HTMLDivElement | null>(null);
@@ -831,11 +833,7 @@ function StructureTree({
                           </div>
                         );
                       })}
-                      {/*
-                        `group`：右边那颗 ✓ 靠 `group-hover:` 显形，没有这个类它一辈
-                        子翻不出来。这一行从前没有——2026-09-09 补的。
-                      */}
-                      <div className="group mt-1 flex w-full items-center gap-2 rounded-md border border-dashed border-[#cfc4b8] px-2 py-1.5 transition">
+                      <div className="mt-1 flex w-full items-center gap-2 rounded-md border border-dashed border-[#cfc4b8] px-2 py-1.5 transition">
                         <span className="w-2.5 text-center text-[14px] text-[#b29f89]">＋</span>
                         <input
                           aria-label="添加节奏"
@@ -854,11 +852,11 @@ function StructureTree({
                         <button
                           type="button"
                           aria-label="确认添加节奏"
-                          disabled={newBeatTitle.trim() === ""}
+                          disabled={!beatAddable}
                           onClick={addBeat}
-                          className={`invisible grid h-5 w-5 place-items-center rounded-md text-[14px] text-[#8e651f] ${
-                            newBeatTitle.trim() === "" ? "" : "group-hover:visible"
-                          }`}
+                          className={`${
+                            beatAddable ? "" : "invisible "
+                          }grid h-5 w-5 place-items-center rounded-md text-[14px] text-[#8e651f]`}
                         >
                           {/*
                             从前没输入的时候这里印的是一根「—」。作者 2026-09-09 已经
@@ -868,25 +866,36 @@ function StructureTree({
 
                             按钮本身不撤（撤了这一行会左右跳），改成**一直是 ✓**。
 
-                            ~~空的时候 `disabled` 淡着：能不能按看颜色和光标。~~ 同一天
+                            ~~空的时候 `disabled` 淡着：能不能按看颜色和光标。~~ ~~同一天
                             作者又往前推了一步：「当且仅当添加节奏hover，并且上方输入文
                             字后，对勾符号才可见。」——所以四格里只有「悬停 + 有字」那
-                            一格看得见，其余三格 `invisible`。淡色那一条跟着作废：
-                            `disabled` 的那两格现在根本不显形，`disabled:text-` 是一条
-                            永远看不到的样式，一并撤掉。
+                            一格看得见，其余三格 `invisible`。~~ 淡色那一条是被那一步带着
+                            作废的，这一半今天仍然成立：`disabled` 的时候它根本不显形，
+                            `disabled:text-` 是一条永远看不到的样式，撤掉了就别加回来。
+
+                            **2026-09-11 作者把悬停那一半推翻了**：「只要添加节拍这里有
+                            字，右侧就要显示对勾。去掉hover判断机制。」——四格塌成两格：
+                            **有字就看得见，没字就 `invisible`，悬停不管。** 这一行原来带
+                            着一个 `group` 类，只为让这里的 `group-hover:` 认得祖先；那一
+                            支拆掉之后它没有别的用户（这一行的子树里只有 ＋、输入框和这颗
+                            按钮），跟着一起撤了。
 
                             **是 `invisible` 不是不渲染**——撤掉这颗按钮，这一行的宽度
                             会跟着输入框里有没有字左右跳，那正是上面刚为「一直是 ✓」付
                             过的学费。
 
-                            「有字」用的是 `newBeatTitle.trim() !== ""`，和上面
-                            `disabled` **同一句判断**：分成两句的话，敲三个空格就会有一
-                            颗看得见、按下去没反应的 ✓。
+                            「有字」是 `beatAddable`（`newBeatTitle.trim() !== ""`），
+                            `disabled` 读的也是它——**同一句判断**：分成两句的话，敲三个
+                            空格就会有一颗看得见、按下去没反应的 ✓。
 
-                            `visibility: hidden` 的元素不在 Tab 序里，所以藏起来的这几格
+                            ~~`visibility: hidden` 的元素不在 Tab 序里，所以藏起来的这几格
                             键盘走不到这颗按钮（这一点和 `:230` 那颗删除按钮不同，那颗
                             用的是 `opacity-0`，藏着还能聚焦）。加节奏于是全靠输入框里
-                            那一下回车，它自己有一条判据钉着。
+                            那一下回车，它自己有一条判据钉着。~~ 2026-09-11 之后这句不对
+                            了：有字的时候 ✓ 看得见、在 Tab 序里，键盘**走得到**它。没字
+                            的时候它仍是 `invisible`、不在 Tab 序里——但那时它本来就
+                            `disabled`，走到了也按不下去，没少一条路。输入框里那一下回车
+                            照旧是最短的那一条，它自己有一条判据钉着。
 
                             `disabled` 留着不动，它不是装饰：**看不看得见是样式那一侧的
                             事，能不能按是行为这一侧的事**，两侧各挡一次。哪天有人把上
@@ -1329,31 +1338,63 @@ function CollabTab({
   const { chapter } = useChapter();
   const focus = chapterFocus(chapter?.id ?? null);
   /**
-   * 摊开历史时，活的那一格是**卸掉**的，不是藏起来。
+   * ~~摊开历史时，活的那一格是**卸掉**的，不是藏起来。~~
    *
-   * 两条脉络同时挂在这一格里，作者眼前就有两份对话；更要紧的是「藏起来的
+   * ~~两条脉络同时挂在这一格里，作者眼前就有两份对话；更要紧的是「藏起来的
    * `Composer`」在语义上仍然是一个能提交的输入框——只读那一片旁边杵着一个还活着
-   * 的发送口，只是没画出来。摊开历史 = 这一格现在给的是历史，就该只有历史。
+   * 的发送口，只是没画出来。摊开历史 = 这一格现在给的是历史，就该只有历史。~~
    *
-   * 代价说清：这一下会丢掉本次打开之后、还没落库的那几轮（正在跑的那一轮也
-   * 断）。已经落库的轮次收起历史后照样从 `collab.sqlite3` 读回来。
+   * ~~代价说清：这一下会丢掉本次打开之后、还没落库的那几轮（正在跑的那一轮也
+   * 断）。已经落库的轮次收起历史后照样从 `collab.sqlite3` 读回来。~~
+   *
+   * **2026-09-11 作者推翻了上面那段的前提**：「底栏与历史不进行联动。也就是说，这个
+   * 问答底栏总是出现，不与旁边的历史挂钩。」上面第二段的理由之一——「藏起来的
+   * `Composer` 仍然是一个能提交的输入框」——正是作者要的：那个能提交的输入框一直在。
+   *
+   * 所以现在是：**活的那一格常驻，摊开历史只藏它在侧边栏里的对话那一片**
+   * （`transcriptHidden`），`CollabHistory` 画在它上面。
+   *
+   * - 「作者眼前两份对话」那条理由还成立，所以侧边栏里仍旧**只看得见历史**：活脉络
+   *   的轮次列表、钉在哪一章的横幅都藏着。只读那一片里照旧**结构上**没有输入框。
+   * - 输入框不在藏的那一片里。创作页上它本来就 portal 到正文底栏去了（DOM 上根本不在
+   *   侧边栏里）；故事计划页和世界观页没有底栏挂点，它画在侧边栏原地——那两页也有
+   *   「历史」这颗按钮，那里的输入框**同样不藏**，排在历史下面。一条规矩管三页：
+   *   判断落在「这是不是对话那一片」上，不落在「现在是哪一页」上。
+   * - 从输入框发出去的那一轮，发给的是**当前这一章**的脉络：`CollabThread` 拿的
+   *   `focus` 一直是这一章的，历史里点开哪一条，这一层根本不知道（`openId` 关在
+   *   `CollabHistory` 里）。
+   * - 作者 2026-09-12 又定了一句：「发了就自动收起历史」。从输入框发出去那一下历史
+   *   收起（`onComposerSend`），侧栏回到正在说的这一条，回答当场看得见。**只这一个
+   *   方向**：摊开历史仍然不碰输入框。
+   * - 上面那条代价**一起消掉了**：组件不卸，正在跑的那一轮不断，还没落库的那几轮也
+   *   不丢。
    */
   const [historyOpen, setHistoryOpen] = useState(false);
   /**
-   * 提议卡拟好一句话送过来时，历史必须让位。
+   * 提议卡拟好一句话送过来时，历史让位。
    *
-   * 这是 `SidebarReveal` 那个洞的同一形状：那一句是发给活脉络的，而摊开历史时活
-   * 脉络已经卸掉了——`pendingAsk` 会落在一个不存在的组件上，静悄悄地没了。
+   * ~~这是 `SidebarReveal` 那个洞的同一形状：那一句是发给活脉络的，而摊开历史时活
+   * 脉络已经卸掉了——`pendingAsk` 会落在一个不存在的组件上，静悄悄地没了。~~ 活脉络
+   * 2026-09-11 起常驻（见上一段），这一条理由不成立了：历史开着的时候话照样有人收，
+   * 照样发得出去。
+   *
+   * **留着，理由换成另一条**：回答画在活脉络的轮次列表里，而那一片在历史开着时是藏着
+   * 的。「让 agent 按新原文重出」是作者为了**看一版新的**才点的，话发出去了、回答却落
+   * 在一片看不见的地方，那一下和「没反应」在屏幕上分不出来。
+   *
+   * ~~这不算和底栏「联动」：作者说的是底栏不跟着历史出没。这一条管的是一句从提议卡上
+   * 拟好的话——它的来路不是底栏。**从底栏自己发出去的那一句不收起历史**，那一下由作
+   * 者自己决定什么时候回来看（报告里已把这一点写给作者）。~~ 作者 2026-09-12 看过之后
+   * 选的是「发了就自动收起历史」：从底栏发出去那一句**也收**（`onComposerSend`，见下面
+   * `<CollabThread>` 那一处）。两条路今天是同一个结果，各走各的口子：这一条听的是
+   * `pendingAsk`，那一条听的是输入框。
    *
    * **和 `useCollabReveal` 一样，它今天也没有一条路走得到。** 2026-09-09 撤掉右栏
    * 「变更清单」那一格之前，那一格里整本清单每一条都带一颗「让 agent 按新原文重出」，
    * 摊开着历史去点的就是那一颗。今天那颗按钮只剩提议卡上一处，而卡是 `CollabThread`
    * 画出来的（`renderProposedItem`，历史那一格根本不传它）——摊开历史，按钮跟着活脉络
-   * 一起卸掉，点不到。
-   *
-   * 两条一起留着，也一起上报了作者：它们守的前提（收起 / 摊开历史 = 卸掉）一个字没塌，
-   * 塌的是「按钮在别处」这一半。哪天重出多一个入口（顶栏、横幅、整本清单回来），两条
-   * 立刻又是承重的，而它们坏起来都是静悄悄的。
+   * ~~一起卸掉~~ 的对话那一片一起藏起来，点不到。哪天重出多一个入口（顶栏、横幅、整本
+   * 清单回来），它立刻是承重的，而它坏起来是静悄悄的。
    */
   useEffect(() => {
     if (pendingAsk !== null) setHistoryOpen(false);
@@ -1500,7 +1541,7 @@ function CollabTab({
           历史
         </button>
       </div>
-      {historyOpen ? (
+      {historyOpen && (
         <CollabHistory
           currentThreadId={focus === null ? null : threadIdForFocus(focus)}
           nowTimeId={nowTimeId}
@@ -1526,95 +1567,100 @@ function CollabTab({
           }}
           onBackToLive={() => setHistoryOpen(false)}
         />
-      ) : (
-        <CollabThread
-          focus={focus}
-          focusLabel={focusLabel}
-          contextText={renderContextList(list)}
-          nowTimeId={nowTimeId}
-          lookupChapterName={lookupChapterName}
-          lookupTimePointTitle={lookupTimePointTitle}
-          lookupCardLabel={lookupCardLabel}
-          lookupBeatTitle={lookupBeatTitle}
-          lookupPlanNodeDescendantCount={lookupPlanNodeDescendantCount}
-          onFlushWrites={() => {
-            // 两处待写入各有各的防抖：卡片正文压在写入队列里，资料压在自己的待发
-            // 表里。工具读的是作品包，两边都得先发。
-            //
-            // **只能发，不能等。** 这两个函数都不返回 Promise（两个都通到
-            // `queue.flush()`，签名就是 `() => void`），所以这一侧拿不到「这一笔
-            // 落盘了」这个信号。
-            //
-            // 写入队列的 `onStatus` **是接出来的**——`session.tsx` 挂的是
-            // `setSaveStatus`，会话对外也暴露 `saveStatus`（变更清单面板用的就是
-            // 它）。但它是**整条链的档位**，不是这一笔的完成信号：一条链、所有
-            // 槽共用，`saved` 说的是「链空了且当下没挂着失败」，可能是别人那一笔落
-            // 的；这一刻本来就没有待写入时，档位早就停在 `saved`/`idle`，等它等于
-            // 没等。`ChangeListPanel` 那边要靠「先见 `saving` 再见落定」才敢用它，
-            // 而那需要跨几次 render 去看档位跳变——这个回调是在 `send` 里同步调的，
-            // 没有那个余地。改掉的只是这一句依据，下面这个判断照旧：
-            //
-            // **这里有一个竞态，不是没有**：flush 发出去的 PUT 与下面这一轮
-            // 协作请求是两条并行的路，服务端先处理哪一条没有保证。极端情况下工具
-            // 会读到没落盘的旧状态，而「工具读到的世界与作者屏幕上的世界必须是同
-            // 一个」是 design 的要求。本轮判为可接受（写入链串行、防抖窗口几百毫
-            // 秒，而一轮协作要等模型往返，量级差很远），但它是被接受的风险，
-            // **不是已经解决的问题**。
-            //
-            // 将来 `flush()` 返回 Promise 之后要改的就是这一处：把这个回调改成
-            // async、`await` 这两句，并把 `CollabThread` 的 `onFlushWrites`
-            // 类型从 `() => void` 改成 `() => void | Promise<void>`，在 `send`
-            // 里 await 它之后再 `runtime.thread.append(text)`。
-            session.flushCardWrites();
-            session.flushMaterialWrites();
-          }}
-          pendingAsk={pendingAsk}
-          onPendingAskSent={onPendingAskSent}
-          /*
-           * 「刚才这一轮里发生了一件可能生出新条目的事」——这一头接住，随手往
-           * 会话上记一笔，读清单的那一头看着那个数自己重读。
-           *
-           * **为什么不是一根横线——理由缩水了，说清楚缩到哪儿。** 上一版写的是「协作和
-           * 『变更清单』是 `UnifiedSidebar` 的两段，收起哪一段就把它整个卸掉（裁决
-           * Q3），而清单三个页面都挂、协作只在创作页，两头随时可能有一头不在」。右栏那
-           * 一格 2026-09-09 撤了，**那个强版本跟着作废了**：读清单的现在是提议卡
-           * （`renderProposedItem`），而卡就长在这一段自己里边，收起「协作」是两头一起
-           * 卸掉，不会再有「只剩一头」的那一刻。
-           *
-           * 留着的是弱版本：记这一笔的人在 `CollabThread` 里边，读它的人是这一层交给
-           * `CollabThread` 去画的一个节点，两边只在 `renderProposedItem` 那个回调上碰
-           * 得着头。为一个计数把那个回调的签名撑宽，不如走会话——`changePreview` 和
-           * `pendingAsk` 这两条同形状的线本来就在那儿。
-           *
-           * **不许让面板自己去摸 runtime**：runtime 关在 `CollabThread` 里边，裁决
-           * Q3 收窄的时候定死那条口子只准接发送口。所以线从那一头抛上来到这里，
-           * 再从会话上落下去，不是把 runtime 提出来给两家用。
-           */
-          onCollabActivity={session.noteCollabActivity}
-          /*
-           * 作者实测第 12 条：「当工具使用了 propose* 后，直接在下方渲染卡片显示
-           * 变更清单」。画的人是这里，不是 `CollabThread`——那张卡就是**这一格
-           * 下面那个 `ChangeListTab`**，一个字都没另画（作者原话「复用现成的卡片
-           * 渲染」；另画一套 diff 的话，同一条提议在页边和清单里会长成两个样）。
-           *
-           * `CollabThread` 只知道「这次调用往清单里记了 id 为 X 的一条」，把 X 递
-           * 上来；作品正文、作者停在哪一刻、采纳 / 放弃那一整套动作全在这一层手上，
-           * 它那一头一样都没有，也不该有。
-           *
-           * **代价说在明处**：每张卡是一个自己读一遍清单的 `ChangeListPanel`，
-           * 一轮里提了 N 笔就是 N 次「列出变更集 + 列出条目」两个 GET。换成把清单
-           * 提到上层读一次、往下发，就得把 `ChangeListTab` 这四百行拆成「读」和
-           * 「画」两半——那是另一张单子。条目数是个位数，先按贵的这条走。
-           *
-           * **这张卡现在是它们唯一的家。** 作者第 12 条后半句「不再单列」已经落地：
-           * 2026-09-09「现在三个页面上共享页边协作的内容，协作清单都撤掉」——页边协作
-           * 那一格上了三个页面，右栏「变更清单」那一格三页全撤。所以采纳 / 退回 / 编辑 /
-           * 让 agent 按新原文重出 / 预览这几个动作在这张卡上一个都不能少，它们没有第二
-           * 个入口了。
-           */
-          renderProposedItem={(itemId) => <ChangeListTab onlyItemId={itemId} />}
-        />
       )}
+      <CollabThread
+        transcriptHidden={historyOpen}
+        /*
+         * 作者 2026-09-12：「发了就自动收起历史」。只管输入框那一条路——摊开历史照旧不碰
+         * 输入框（上一行），`pendingAsk` 那一条由上面那个 effect 收。
+         */
+        onComposerSend={() => setHistoryOpen(false)}
+        focus={focus}
+        focusLabel={focusLabel}
+        contextText={renderContextList(list)}
+        nowTimeId={nowTimeId}
+        lookupChapterName={lookupChapterName}
+        lookupTimePointTitle={lookupTimePointTitle}
+        lookupCardLabel={lookupCardLabel}
+        lookupBeatTitle={lookupBeatTitle}
+        lookupPlanNodeDescendantCount={lookupPlanNodeDescendantCount}
+        onFlushWrites={() => {
+          // 两处待写入各有各的防抖：卡片正文压在写入队列里，资料压在自己的待发
+          // 表里。工具读的是作品包，两边都得先发。
+          //
+          // **只能发，不能等。** 这两个函数都不返回 Promise（两个都通到
+          // `queue.flush()`，签名就是 `() => void`），所以这一侧拿不到「这一笔
+          // 落盘了」这个信号。
+          //
+          // 写入队列的 `onStatus` **是接出来的**——`session.tsx` 挂的是
+          // `setSaveStatus`，会话对外也暴露 `saveStatus`（变更清单面板用的就是
+          // 它）。但它是**整条链的档位**，不是这一笔的完成信号：一条链、所有
+          // 槽共用，`saved` 说的是「链空了且当下没挂着失败」，可能是别人那一笔落
+          // 的；这一刻本来就没有待写入时，档位早就停在 `saved`/`idle`，等它等于
+          // 没等。`ChangeListPanel` 那边要靠「先见 `saving` 再见落定」才敢用它，
+          // 而那需要跨几次 render 去看档位跳变——这个回调是在 `send` 里同步调的，
+          // 没有那个余地。改掉的只是这一句依据，下面这个判断照旧：
+          //
+          // **这里有一个竞态，不是没有**：flush 发出去的 PUT 与下面这一轮
+          // 协作请求是两条并行的路，服务端先处理哪一条没有保证。极端情况下工具
+          // 会读到没落盘的旧状态，而「工具读到的世界与作者屏幕上的世界必须是同
+          // 一个」是 design 的要求。本轮判为可接受（写入链串行、防抖窗口几百毫
+          // 秒，而一轮协作要等模型往返，量级差很远），但它是被接受的风险，
+          // **不是已经解决的问题**。
+          //
+          // 将来 `flush()` 返回 Promise 之后要改的就是这一处：把这个回调改成
+          // async、`await` 这两句，并把 `CollabThread` 的 `onFlushWrites`
+          // 类型从 `() => void` 改成 `() => void | Promise<void>`，在 `send`
+          // 里 await 它之后再 `runtime.thread.append(text)`。
+          session.flushCardWrites();
+          session.flushMaterialWrites();
+        }}
+        pendingAsk={pendingAsk}
+        onPendingAskSent={onPendingAskSent}
+        /*
+         * 「刚才这一轮里发生了一件可能生出新条目的事」——这一头接住，随手往
+         * 会话上记一笔，读清单的那一头看着那个数自己重读。
+         *
+         * **为什么不是一根横线——理由缩水了，说清楚缩到哪儿。** 上一版写的是「协作和
+         * 『变更清单』是 `UnifiedSidebar` 的两段，收起哪一段就把它整个卸掉（裁决
+         * Q3），而清单三个页面都挂、协作只在创作页，两头随时可能有一头不在」。右栏那
+         * 一格 2026-09-09 撤了，**那个强版本跟着作废了**：读清单的现在是提议卡
+         * （`renderProposedItem`），而卡就长在这一段自己里边，收起「协作」是两头一起
+         * 卸掉，不会再有「只剩一头」的那一刻。
+         *
+         * 留着的是弱版本：记这一笔的人在 `CollabThread` 里边，读它的人是这一层交给
+         * `CollabThread` 去画的一个节点，两边只在 `renderProposedItem` 那个回调上碰
+         * 得着头。为一个计数把那个回调的签名撑宽，不如走会话——`changePreview` 和
+         * `pendingAsk` 这两条同形状的线本来就在那儿。
+         *
+         * **不许让面板自己去摸 runtime**：runtime 关在 `CollabThread` 里边，裁决
+         * Q3 收窄的时候定死那条口子只准接发送口。所以线从那一头抛上来到这里，
+         * 再从会话上落下去，不是把 runtime 提出来给两家用。
+         */
+        onCollabActivity={session.noteCollabActivity}
+        /*
+         * 作者实测第 12 条：「当工具使用了 propose* 后，直接在下方渲染卡片显示
+         * 变更清单」。画的人是这里，不是 `CollabThread`——那张卡就是**这一格
+         * 下面那个 `ChangeListTab`**，一个字都没另画（作者原话「复用现成的卡片
+         * 渲染」；另画一套 diff 的话，同一条提议在页边和清单里会长成两个样）。
+         *
+         * `CollabThread` 只知道「这次调用往清单里记了 id 为 X 的一条」，把 X 递
+         * 上来；作品正文、作者停在哪一刻、采纳 / 放弃那一整套动作全在这一层手上，
+         * 它那一头一样都没有，也不该有。
+         *
+         * **代价说在明处**：每张卡是一个自己读一遍清单的 `ChangeListPanel`，
+         * 一轮里提了 N 笔就是 N 次「列出变更集 + 列出条目」两个 GET。换成把清单
+         * 提到上层读一次、往下发，就得把 `ChangeListTab` 这四百行拆成「读」和
+         * 「画」两半——那是另一张单子。条目数是个位数，先按贵的这条走。
+         *
+         * **这张卡现在是它们唯一的家。** 作者第 12 条后半句「不再单列」已经落地：
+         * 2026-09-09「现在三个页面上共享页边协作的内容，协作清单都撤掉」——页边协作
+         * 那一格上了三个页面，右栏「变更清单」那一格三页全撤。所以采纳 / 退回 / 编辑 /
+         * 让 agent 按新原文重出 / 预览这几个动作在这张卡上一个都不能少，它们没有第二
+         * 个入口了。
+         */
+        renderProposedItem={(itemId) => <ChangeListTab onlyItemId={itemId} />}
+      />
     </div>
   );
 }

@@ -313,12 +313,16 @@ describe("字数 · 没有字数就不出现那一格", () => {
    * 行的宽度会跟着输入框里有没有字左右跳。改成一直是 ✓，~~空着的时候 `disabled` 淡
    * 着：能不能按看颜色和光标，不看记号变形。~~
    *
-   * 淡色那一半同一天就被作者往前推掉了（「当且仅当添加节奏hover，并且上方输入文字
-   * 后，对勾符号才可见。」）：空着的时候它现在是**藏着**的，不是淡着的，`disabled`
-   * 那条样式再也显不出来。下面那一族钉的是新规矩。这一条留着的仍旧是它本来问的那件
-   * 事——**那颗按钮里印的不是一根「—」**，而且它按不下去。
+   * 淡色那一半同一天就被作者往前推掉了（~~「当且仅当添加节奏hover，并且上方输入文字
+   * 后，对勾符号才可见。」~~ 悬停那一半 2026-09-11 又被作者推翻，见下一族）：空着的
+   * 时候它是**藏着**的，不是淡着的，`disabled` 那条样式再也显不出来——这一半到今天
+   * 没变。下面那一族钉的是新规矩。这一条留着的仍旧是它本来问的那件事——**那颗按钮里
+   * 印的不是一根「—」**，而且它按不下去。
+   *
+   * 标题里原来写的是「一颗淡的 ✓」，淡色那一半作废那天就已经不对了；这一条也不断
+   * 「藏着」（那是下一族的事），所以标题只说它断了的那两件。
    */
-  it("「确认添加节奏」空着的时候是一颗淡的 ✓，不是一根「—」", () => {
+  it("「确认添加节奏」空着的时候印的是 ✓，不是一根「—」，而且按不下去", () => {
     openWrite();
 
     const confirm = screen.getByRole("button", { name: "确认添加节奏" });
@@ -333,19 +337,26 @@ describe("字数 · 没有字数就不出现那一格", () => {
 // ---------------------------------------------------------------------------
 
 /**
- * 作者 2026-09-09 实测：「当且仅当添加节奏hover，并且上方输入文字后，对勾符号才可
- * 见。」——两个条件同时成立才显形，四格里只有一格是可见的：
+ * ~~作者 2026-09-09 实测：「当且仅当添加节奏hover，并且上方输入文字后，对勾符号才可
+ * 见。」——两个条件同时成立才显形，四格里只有一格是可见的：~~
  *
- * |              | 上面有字 | 上面没字 |
- * | 悬停在那一行 | **可见** | 不可见   |
- * | 没有悬停     | 不可见   | 不可见   |
+ * ~~| 悬停在那一行 | 有字：**可见** | 没字：不可见 |~~
+ * ~~| 没有悬停     | 有字：不可见   | 没字：不可见 |~~
+ *
+ * **作者 2026-09-11 把悬停那一半推翻了**：「只要添加节拍这里有字，右侧就要显示对勾。
+ * 去掉hover判断机制。」——四格塌成两格，悬停不再是条件：
+ *
+ * | 上面有字（trim 之后）  | **看得见**，按得下          |
+ * | 上面没字（含全是空格） | `invisible`，而且 `disabled` |
  *
  * ## 判据为什么钉的是 class，不是 `toBeVisible()`
  *
- * jsdom 不跑 Tailwind：`group-hover:visible` 这一族在这里连一条 CSS 规则都不存在，
- * `toBeVisible()` 对着它永远说「看得见」，`:hover` 更是根本没法在 jsdom 里发生。所以
- * 这里钉的是**这一格该带哪几个类**，四格里真正的 `visibility` 由浏览器实测那一趟量
- * （四格的 `getComputedStyle().visibility` 记在任务报告里）。
+ * jsdom 不跑 Tailwind：`invisible` 这一类在这里连一条 CSS 规则都不存在，`toBeVisible()`
+ * 对着它永远说「看得见」。所以这里钉的是**这一格该带哪几个类**。
+ *
+ * **每一条都顺手断一句「class 里没有任何 `group-hover:`」**：悬停那一支是被推翻的规矩，
+ * 有人把它原样加回来（`invisible` 打底、`group-hover:visible` 翻出来），只断「有字时不
+ * 带 `invisible`」是不够的——「没字」那一格的断言对那一套照样绿。
  *
  * ## 为什么是 `invisible` 而不是不渲染
  *
@@ -354,12 +365,14 @@ describe("字数 · 没有字数就不出现那一格", () => {
  *
  * ## 键盘那条路
  *
- * `visibility: hidden` 的元素**不在 Tab 序里**——所以 ✓ 藏起来的时候，键盘根本走不
+ * ~~`visibility: hidden` 的元素**不在 Tab 序里**——所以 ✓ 藏起来的时候，键盘根本走不
  * 到它（这一点和 `:230` 那颗删除按钮不一样，那颗用的是 `opacity-0`，藏着也还能聚
  * 焦）。加节奏于是只剩输入框里那一下回车这一条路，它断了就是整条路断了，所以它自己
- * 有一条判据。
+ * 有一条判据。~~ 2026-09-11 之后有字的时候 ✓ 看得见、在 Tab 序里，键盘走得到它了；没
+ * 字的时候它不在 Tab 序里，可那时它本来就按不下去。输入框里那一下回车照旧是最短的那
+ * 条路——它断了，作者每加一拍都得伸手去点——所以它自己仍有一条判据。
  */
-describe("添加节奏那颗 ✓ · 只在「悬停 + 上面有字」时看得见", () => {
+describe("添加节奏那颗 ✓ · 上面有字就看得见，悬停不管", () => {
   /** 输入框和它右边那颗 ✓。 */
   function beatAddRow() {
     const input = screen.getByRole("textbox", { name: "添加节奏" });
@@ -367,32 +380,28 @@ describe("添加节奏那颗 ✓ · 只在「悬停 + 上面有字」时看得�
     return { input, confirm };
   }
 
-  it("上面没字：藏着，而且藏着的时候连悬停也不给它显形", () => {
+  it("上面没字：藏着，按不下去", () => {
     openWrite();
     const { confirm } = beatAddRow();
 
     // 还在 DOM 里——藏是藏起来，不是撤掉。
     expect(confirm).toBeInTheDocument();
     expect(confirm.className.split(" ")).toContain("invisible");
-    // 没有这个类，悬停就翻不出来：这是「没字」那两格的全部机关。
-    expect(confirm.className).not.toContain("group-hover:visible");
+    expect(confirm).toBeDisabled();
+    expect(confirm.className).not.toContain("group-hover:");
   });
 
-  it("上面有字：悬停才显形，而悬停这一半得由那一行给", () => {
+  it("上面有字：直接看得见，不等悬停", () => {
     openWrite();
     const { input, confirm } = beatAddRow();
 
     fireEvent.change(input, { target: { value: "新的一拍" } });
 
-    // 底子仍旧是藏着的——「没悬停 + 有字」那一格。
-    expect(confirm.className.split(" ")).toContain("invisible");
-    expect(confirm.className.split(" ")).toContain("group-hover:visible");
-    /*
-      `group-hover:` 认的是祖先身上那个 `group` 类，没有它这条变体一辈子不触发——
-      而它是这一行 2026-09-09 才补的，从前这一行上没有。
-    */
-    const row = confirm.parentElement;
-    expect(row?.className.split(" ")).toContain("group");
+    // 这一格没有「没悬停所以还藏着」这回事了：底子上就不带 `invisible`。
+    expect(confirm.className.split(" ")).not.toContain("invisible");
+    expect(confirm).toBeEnabled();
+    // 被推翻的那一支：任何一个 `group-hover:` 都不许回来。
+    expect(confirm.className).not.toContain("group-hover:");
   });
 
   /**
@@ -400,27 +409,26 @@ describe("添加节奏那颗 ✓ · 只在「悬停 + 上面有字」时看得�
    * 一个 trim 一个不 trim 的话，敲三个空格就会出现「看得见、按下去没反应」的一颗
    * ✓——比一直藏着更糟。
    */
-  it("敲几个空格不算有字：显形和能不能按是同一句判断", () => {
+  it("敲几个空格不算有字：看不看得见和能不能按是同一句判断", () => {
     openWrite();
     const { input, confirm } = beatAddRow();
 
     fireEvent.change(input, { target: { value: "   " } });
 
     expect(confirm).toBeDisabled();
-    expect(confirm.className).not.toContain("group-hover:visible");
+    expect(confirm.className.split(" ")).toContain("invisible");
+    expect(confirm.className).not.toContain("group-hover:");
   });
 
   /**
-   * **键盘那条路不许断。** ✓ 藏起来的那一刻它不在 Tab 序里，输入框里这一下回车是加
-   * 节奏仅剩的一条路。
+   * **键盘最短的那条路不许断。** 有字时 ✓ 虽然看得见、Tab 走得到，可作者敲完一拍的名
+   * 字，手在键盘上，回车才是他会按的那一下。
    */
-  it("✓ 看不见的时候，回车照样加得上节奏", () => {
+  it("输入框里回车照样加得上节奏", () => {
     openWrite();
-    const { input, confirm } = beatAddRow();
+    const { input } = beatAddRow();
 
     fireEvent.change(input, { target: { value: "新的一拍" } });
-    // 没有悬停，所以此刻这颗 ✓ 在屏幕上是看不见的。
-    expect(confirm.className.split(" ")).toContain("invisible");
     fireEvent.keyDown(input, { key: "Enter" });
 
     const structure = screen.getAllByRole("complementary")[0];
