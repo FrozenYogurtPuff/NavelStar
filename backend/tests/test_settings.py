@@ -16,6 +16,7 @@ from backend.settings import (
     user_settings,
     user_settings_path,
     works_root,
+    write_provider,
 )
 from backend.storage import seed_package
 
@@ -59,6 +60,21 @@ def test_works_root_environment_precedes_settings_and_defaults_are_safe(tmp_path
     monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
     assert works_root() == home / "NavelStar"
     assert not (home / "NavelStar").exists()
+
+
+def test_settings_for_write_preserves_last_package_and_works_root(tmp_path: Path, monkeypatch) -> None:
+    config = tmp_path / "config"
+    works = tmp_path / "works"
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
+    config.mkdir()
+    (config / "settings.json").write_text(json.dumps({
+        "version": 3, "worksRoot": str(works), "lastPackage": "one.navelstar",
+        "profiles": [],
+    }), encoding="utf-8")
+    write_provider("http://one", None, [], "second", name="第二")
+    saved = json.loads((config / "settings.json").read_text())
+    assert saved["worksRoot"] == str(works)
+    assert saved["lastPackage"] == "one.navelstar"
 
 
 def test_settings_for_write_provider_null_preserves_works_root(tmp_path: Path, monkeypatch) -> None:

@@ -345,11 +345,11 @@ def test_write_lock_timeout_is_fast_typed_response(seeded: Path) -> None:
     assert response.json()["error"] == "write_busy"
 
 
-def test_missing_package_path_is_a_clear_400() -> None:
+def test_missing_package_path_is_a_typed_409() -> None:
     client = TestClient(create_app(), raise_server_exceptions=False)
     response = client.get("/work")
-    assert response.status_code == 400
-    assert response.json()["detail"] == "package path is required"
+    assert response.status_code == 409
+    assert response.json() == {"error": "no_package_selected", "detail": "还没有选择作品"}
 
 
 def test_http_contract_and_duplicate_id_409(seeded: Path) -> None:

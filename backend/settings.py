@@ -80,6 +80,13 @@ def save_works_root(value: str) -> dict[str, Any]:
     return works_root_setting()
 
 
+def save_last_package(name: str) -> None:
+    """Persist the package name selected from the configured works root."""
+    existing = user_settings()
+    existing["lastPackage"] = name
+    _write(user_settings_path(), _canonical_settings(existing, _profile_list(existing)))
+
+
 def package_settings_path(package: str | Path) -> Path:
     return Path(package).expanduser() / "settings.json"
 

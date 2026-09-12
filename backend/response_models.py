@@ -193,6 +193,7 @@ class PackageNameResponse(ResponseModel):
 
 class PackageListResponse(ResponseModel):
     packages: list[str]
+    current: str | None
 
 
 class PackageSelectionResponse(ResponseModel):

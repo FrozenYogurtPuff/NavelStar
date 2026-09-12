@@ -5,7 +5,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from backend.app import create_app
+from backend.app import create_app, startup_package
 from backend.storage import create_package, load_work, sample_seed
 
 
@@ -14,6 +14,7 @@ def client_for(root: Path, monkeypatch) -> TestClient:
     monkeypatch.setenv("HOME", str(fake_home))
     monkeypatch.setattr(Path, "home", staticmethod(lambda: fake_home))
     monkeypatch.setenv("NAVELSTAR_WORKS_HOME", str(root))
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(root.parent / "config"))
     return TestClient(create_app())
 
 
@@ -31,15 +32,20 @@ def test_create_package_validates_names_and_has_no_side_effect(tmp_path: Path, m
 def test_create_and_list_packages_are_root_bounded(tmp_path: Path, monkeypatch) -> None:
     root = tmp_path / "works"
     client = client_for(root, monkeypatch)
-    assert client.get("/packages").json() == {"packages": []}
+    assert client.get("/packages").json() == {"packages": [], "current": None}
     assert not root.exists()
     assert client.post("/packages", json={"name": "巡夜录"}).json() == {"name": "巡夜录.navelstar"}
     (root / "nested").mkdir()
     (root / "nested" / "deep.navelstar").mkdir()
     (root / "plain").mkdir()
     (root / "x.navelstar").write_text("not a package")
-    assert client.get("/packages", params={"path": "/etc"}).json() == {"packages": ["巡夜录.navelstar"]}
+    assert client.get("/packages", params={"path": "/etc"}).json() == {
+        "packages": ["巡夜录.navelstar"], "current": None,
+    }
     assert client.post("/packages/select", json={"name": "巡夜录.navelstar"}).status_code == 200
+    assert client.get("/packages").json() == {
+        "packages": ["巡夜录.navelstar"], "current": "巡夜录.navelstar",
+    }
 
 
 def test_duplicate_package_returns_existing_package_error_without_modifying_it(tmp_path: Path, monkeypatch) -> None:
@@ -73,10 +79,47 @@ def test_select_changes_default_and_does_not_create_missing(tmp_path: Path, monk
     create_package(second, {**sample_seed(), "title": "第二部"})
     client = client_for(root, monkeypatch)
     assert client.post("/packages/select", json={"name": "two.navelstar"}).json() == {"name": "two.navelstar", "generation": 1}
+    saved = json.loads((tmp_path / "config" / "settings.json").read_text())
+    assert saved["lastPackage"] == "two.navelstar"
     assert client.get("/work").json()["title"] == "第二部"
     before = sorted(p.name for p in root.iterdir())
     assert client.post("/packages/select", json={"name": "missing.navelstar"}).status_code == 404
     assert sorted(p.name for p in root.iterdir()) == before
+
+
+def test_package_list_hides_current_package_outside_works_root(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "works"; outside = tmp_path / "outside.navelstar"
+    root.mkdir(); create_package(outside, sample_seed())
+    monkeypatch.setenv("NAVELSTAR_WORKS_HOME", str(root))
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    assert TestClient(create_app(outside)).get("/packages").json() == {
+        "packages": [], "current": None,
+    }
+
+
+def test_startup_uses_last_package_only_when_it_is_a_real_root_package(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "works"; root.mkdir()
+    package = root / "one.navelstar"
+    create_package(package, sample_seed())
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.delenv("NAVELSTAR_WORKS_HOME", raising=False)
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "settings.json").write_text(
+        json.dumps({"version": 3, "worksRoot": str(root), "lastPackage": "one.navelstar"}),
+    )
+    assert startup_package() == package
+    (tmp_path / "config" / "settings.json").write_text(
+        json.dumps({"version": 3, "worksRoot": str(root), "lastPackage": "missing.navelstar"}),
+    )
+    assert startup_package() is None
+    assert sorted(p.name for p in root.iterdir()) == ["one.navelstar"]
+
+
+def test_no_package_selected_is_typed_conflict(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    response = TestClient(create_app(), raise_server_exceptions=False).get("/work")
+    assert response.status_code == 409
+    assert response.json() == {"error": "no_package_selected", "detail": "还没有选择作品"}
 
 
 def test_generation_blocks_stale_writes_and_allows_current(tmp_path: Path, monkeypatch) -> None:

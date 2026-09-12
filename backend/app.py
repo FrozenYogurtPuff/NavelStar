@@ -135,7 +135,14 @@ from .response_models import (
     WorksRootResponse,
 )
 from .search import DEFAULT_SEARCH_LIMIT, MAX_SEARCH_RESULTS, search_work
-from .settings import ModelUnavailableError, save_works_root, works_root, works_root_setting
+from .settings import (
+    ModelUnavailableError,
+    save_last_package,
+    save_works_root,
+    user_settings,
+    works_root,
+    works_root_setting,
+)
 from .storage import (
     PACKAGE_SUFFIX,
     FutureSchemaError,
@@ -497,6 +504,28 @@ async def history_write_guard(request: Request) -> None:
                 )
 
 
+class NoPackageSelectedError(Exception):
+    """The process is running without a currently selected work package."""
+
+
+def startup_package(explicit: str | Path | None = None) -> Path | None:
+    """Resolve an explicit package or the last package saved under works root."""
+    if explicit is not None:
+        return Path(explicit).expanduser()
+    stored = user_settings().get("lastPackage")
+    if not isinstance(stored, str) or not stored:
+        return None
+    root = works_root().expanduser().resolve()
+    candidate = (root / stored).resolve()
+    if candidate.parent != root:
+        return None
+    try:
+        package_db_path(candidate)
+    except PackageError:
+        return None
+    return candidate
+
+
 def create_app(default_package: str | Path | None = None) -> FastAPI:
     app = FastAPI(
         title="NavelStar Backend",
@@ -515,7 +544,7 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     def selected_package(package: str | None) -> Path:
         selected = Path(package).expanduser() if package else app.state.default_package
         if selected is None:
-            raise HTTPException(status_code=400, detail="package path is required")
+            raise NoPackageSelectedError
         return selected
 
     # Validation details are reduced to safe structural fields. In particular,
@@ -527,6 +556,13 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             for error in exc.errors()
         ]
         return JSONResponse(status_code=422, content={"error": "invalid_request", "detail": detail})
+
+    @app.exception_handler(NoPackageSelectedError)
+    async def no_package_selected_handler(_: Any, __: NoPackageSelectedError) -> JSONResponse:
+        return JSONResponse(
+            status_code=409,
+            content={"error": "no_package_selected", "detail": "还没有选择作品"},
+        )
 
     @app.exception_handler(FutureSchemaError)
     async def future_schema_handler(_: Any, exc: FutureSchemaError) -> JSONResponse:
@@ -639,17 +675,29 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         return {"name": candidate.name}
 
     @app.get("/packages", response_model=None, responses={200: {"model": PackageListResponse}})
-    def list_packages_route() -> dict[str, list[str]]:
-        root = works_root().expanduser()
-        if not root.is_dir():
-            return {"packages": []}
-        return {
-            "packages": sorted(
+    def list_packages_route() -> dict[str, Any]:
+        root = works_root().expanduser().resolve()
+        packages = (
+            sorted(
                 entry.name
                 for entry in root.iterdir()
                 if entry.is_dir() and entry.name.endswith(PACKAGE_SUFFIX)
             )
-        }
+            if root.is_dir()
+            else []
+        )
+        current = None
+        selected = app.state.default_package
+        if selected is not None:
+            candidate = Path(selected).expanduser().resolve()
+            if candidate.parent == root and candidate.name in packages:
+                try:
+                    package_db_path(candidate)
+                except PackageError:
+                    pass
+                else:
+                    current = candidate.name
+        return {"packages": packages, "current": current}
 
     @app.post("/packages/select", response_model=None, responses={200: {"model": PackageSelectionResponse}})
     def select_package_route(body: PackageNameBody) -> dict[str, Any]:
@@ -659,6 +707,7 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         if candidate.parent != root:
             raise HTTPException(status_code=400, detail="package name escapes works root")
         package_db_path(candidate)
+        save_last_package(name)
         app.state.default_package = candidate
         app.state.package_generation += 1
         return {"name": name, "generation": app.state.package_generation}
@@ -1202,11 +1251,11 @@ def main() -> None:
     import uvicorn
 
     parser = argparse.ArgumentParser(description="Serve a NavelStar package")
-    parser.add_argument("package", type=Path, help="path ending in .navelstar")
+    parser.add_argument("package", nargs="?", type=Path, help="path ending in .navelstar")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", default=8000, type=int)
     args = parser.parse_args()
-    uvicorn.run(create_app(args.package), host=args.host, port=args.port)
+    uvicorn.run(create_app(startup_package(args.package)), host=args.host, port=args.port)
 
 
 app = create_app()
