@@ -2848,3 +2848,18 @@ export function foldChanges(items: ChangeItemView[], work: WorkText): Fold {
   }
   return { spots, skipped };
 }
+
+/**
+ * 这一条还等着作者拿主意吗。
+ *
+ * 页边那一张提议卡**画成能点的那几颗按钮、还是只剩一行结论**，就是这一句
+ * （`ChangeListPanel` 的 `Item`）。历史里那几颗小红点数的也是它（`agent/awaiting.ts`）：
+ * 作者 2026-09-12 要的是「未处理条数」，红点上的数必须等于他点进那条对话之后会看到几张
+ * 还能点的卡，所以两处读同一句，不各写一份——这个仓库在字数上吃过「七把尺」的亏。
+ *
+ * 收的是 `status` 而不是整条条目，好让它当类型守卫用：卡那一头在「不再等着」那一支里
+ * 要拿 `status` 去查结论那一行的措辞（`SETTLED`），那一支里它不可能是 `pending`。
+ */
+export function awaitsDecision(status: ChangeItemView["status"]): status is "pending" {
+  return status === "pending";
+}

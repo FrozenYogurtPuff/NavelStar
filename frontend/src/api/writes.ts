@@ -1593,6 +1593,40 @@ export async function listChangeItems(
 }
 
 /**
+ * 全书所有变更集——**不带** `threadId`。
+ *
+ * 只有历史里那几颗小红点要它：条目只带 `setId`，「这一条归哪一条对话」得拿全书的变更集
+ * 对过去（`agent/awaiting.ts`）。面板那一头照旧只看当前这一根线（`listChangeSets`）。
+ */
+export async function listAllChangeSets(): Promise<Fetched<ChangeSetView[]>> {
+  const answered = await request(`/change-sets`, "GET");
+  return checked(
+    answered,
+    (value): value is ChangeSetView[] =>
+      Array.isArray(value) && value.every(isChangeSetView),
+    "全书变更清单列表",
+  );
+}
+
+/**
+ * 全书所有变更条目（`GET /change-items`，be 128-BE 那条只读路由）——**不带 `status`**。
+ *
+ * 那条路由也收 `?status=pending`，这里故意不用：服务端先筛一遍的话，「还没处理」就有了两
+ * 把尺——服务端那一句和页边那张卡自己那一句（`changeList.ts` 的 `awaitsDecision`）。今天
+ * 两句一样，哪天卡那一句变了（比如 `stale` 也算还能点），红点会悄悄和作者看到的卡数分家，
+ * 而两边都没错。所以原料要全的，判定只在卡那一句上。原料就是原料：不聚合、不计数。
+ */
+export async function listAllChangeItems(): Promise<Fetched<ChangeItemView[]>> {
+  const answered = await request(`/change-items`, "GET");
+  return checked(
+    answered,
+    (value): value is ChangeItemView[] =>
+      Array.isArray(value) && value.every(isChangeItemView),
+    "全书变更条目",
+  );
+}
+
+/**
  * 记下作者对这一条的处置。
  *
  * **这一条不进写入链。** 它写的是 `collab.sqlite3`，不是作品；走链等于凭空造出一次

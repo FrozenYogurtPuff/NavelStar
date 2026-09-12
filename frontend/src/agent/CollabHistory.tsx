@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { clockLabel } from "../history/versions";
+import { listAllChangeItems, listAllChangeSets } from "../api/writes";
+import { awaitingByThread } from "./awaiting";
 import { Notice, RoundCard } from "./CollabThread";
 import type { Round, StoredThread } from "./rounds";
 import {
@@ -117,6 +119,25 @@ function identify(entry: ThreadSummary, lookupChapterName: LookupChapterName): R
 /** 没有过任何一句话时，首句那一格写什么。别拿 `!` 把 `null` 断言掉。 */
 const NO_FIRST_MESSAGE = "还没有说过话";
 
+const NO_AWAITING: ReadonlyMap<string, number> = new Map();
+
+/**
+ * 右上角那颗小红点 + 数字（作者 2026-09-12：「如果有提议没处理，对话折叠和展开时右上角都有
+ * 小红点+数字未处理条数就完了」）。
+ *
+ * **`0` 就整颗不画**，不画一个「0」：作者要的是「有没处理的才提醒」，每一行都挂一个 0 等于
+ * 每一行都在喊。看得见的只有那个数，后半句只给读屏。
+ */
+function AwaitingBadge({ count }: { count: number }) {
+  if (count <= 0) return null;
+  return (
+    <span className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-[#c24d3c] px-1 text-[11px] font-medium tabular-nums leading-none text-white">
+      {count}
+      <span className="sr-only"> 条提议没处理</span>
+    </span>
+  );
+}
+
 export function CollabHistory({
   currentThreadId,
   nowTimeId,
@@ -132,6 +153,26 @@ export function CollabHistory({
   const [openId, setOpenId] = useState<string | null>(null);
   // `now` 取一次就定住：`clockLabel` 读的那个「今天」在一次浏览里不该自己变。
   const now = useMemo(() => new Date(), []);
+  /**
+   * 每一条对话还有几张没处理的提议卡。怎么数写在 `agent/awaiting.ts` 头上。
+   *
+   * **每次摊开历史都重读一遍**：这一片摊开时才挂上、收起就卸掉，于是在当前那条对话里采纳 /
+   * 放弃了一条，再摊开历史，那一行的数就跟着变。当前那一行照样挂——正在说的这条对话的提议
+   * 虽然已经在页边摆着，可历史里这一行要是不挂，作者会以为它和别的行不一样、是全处理完了。
+   *
+   * 读不回来就一颗红点都不挂：不说「0」，也不猜；目录本身照常显示。
+   */
+  const [awaiting, setAwaiting] = useState<ReadonlyMap<string, number>>(NO_AWAITING);
+  useEffect(() => {
+    let alive = true;
+    void Promise.all([listAllChangeSets(), listAllChangeItems()]).then(([sets, items]) => {
+      if (!alive || !sets.ok || !items.ok) return;
+      setAwaiting(awaitingByThread(sets.value, items.value));
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -196,6 +237,7 @@ export function CollabHistory({
                     当前
                   </span>
                 )}
+                <AwaitingBadge count={awaiting.get(entry.threadId) ?? 0} />
               </span>
               <span className="mt-1 block truncate text-[12px] leading-5 text-[#81766d]">
                 {entry.firstMessage ?? NO_FIRST_MESSAGE}
@@ -207,6 +249,7 @@ export function CollabHistory({
             {open && !current && (
               <ReadOnlyThread
                 threadId={entry.threadId}
+                awaitingCount={awaiting.get(entry.threadId) ?? 0}
                 identity={identity}
                 nowTimeId={nowTimeId}
                 lookupChapterName={lookupChapterName}
@@ -243,8 +286,11 @@ function ReadOnlyThread({
   lookupBeatTitle,
   lookupPlanNodeDescendantCount,
   onContinue,
+  awaitingCount,
 }: {
   threadId: string;
+  /** 这一条还有几张没处理的提议卡；`0` 就不挂。 */
+  awaitingCount: number;
   identity: RowIdentity;
   nowTimeId: string | null;
   lookupChapterName: LookupChapterName;
@@ -274,6 +320,12 @@ function ReadOnlyThread({
       aria-label="只读的协作记录"
       className="space-y-3 border-t border-[#efe9e0] px-3 py-3"
     >
+      {/* 展开那一格的右上角也挂一颗——作者：「对话折叠和展开时右上角都有」。 */}
+      {awaitingCount > 0 && (
+        <div className="flex justify-end">
+          <AwaitingBadge count={awaitingCount} />
+        </div>
+      )}
       {stored === null && (
         <p className="text-[12px] leading-5 text-[#a0958a]">正在读这条脉络…</p>
       )}

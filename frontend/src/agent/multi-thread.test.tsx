@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ChangeItemView } from "../api/writes";
+import { foldChanges, type WorkText } from "../changeList";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
 import { storedThreadWithProposals } from "../test-setup";
@@ -37,6 +38,11 @@ type Backend = {
   chat?: (threadId: string) => Response;
   /** 清单上的条目。测试直接改它的 `status`，下一次 GET 就读得到。 */
   items?: ChangeItemView[];
+  /**
+   * 全书的变更集（`GET /change-sets` 不带 `threadId` 时回这一份）。历史里那几颗小红点靠它
+   * 把条目对到对话上。带 `threadId` 问的那一路照旧原样回回去（页边提议卡用）。
+   */
+  sets?: readonly { id: string; threadId: string }[];
 };
 
 function stubBackend(backend: Backend = {}): Sent[] {
@@ -109,6 +115,10 @@ function stubBackend(backend: Backend = {}): Sent[] {
           source: "before-apply",
         });
       }
+      // 全书的条目：`GET /change-items`，后面没有 `/`（带 `/` 的是改某一条的状态）。
+      if (url.endsWith("/change-items") || url.includes("/change-items?")) {
+        return json(backend.items ?? []);
+      }
       if (url.includes("/change-items/")) {
         const target = backend.items?.find((entry) => url.includes(entry.id));
         if (target !== undefined && body !== null) target.status = JSON.parse(body)["status"];
@@ -117,7 +127,18 @@ function stubBackend(backend: Backend = {}): Sent[] {
       if (url.includes("/items")) return json(backend.items ?? []);
       if (url.includes("/change-sets")) {
         // 按对话筛是服务端的事，这里把问的那一根原样回回去。
-        const asked = new URL(url, "http://x").searchParams.get("threadId") ?? "";
+        const asked = new URL(url, "http://x").searchParams.get("threadId");
+        if (asked === null) {
+          return json(
+            (backend.sets ?? []).map((one) => ({
+              id: one.id,
+              threadId: one.threadId,
+              roundId: "r1",
+              createdAt: NOW,
+              status: "pending",
+            })),
+          );
+        }
         return json([
           { id: "s1", threadId: asked, roundId: "r1", createdAt: NOW, status: "pending" },
         ]);
@@ -533,5 +554,172 @@ describe("「协作」折起来也在", () => {
     const body = collabHeader().nextElementSibling;
     expect(body).not.toBeNull();
     expect(body).toHaveAttribute("hidden");
+  });
+});
+
+/**
+ * 没处理的提议：小红点 + 数字。
+ *
+ * 作者 2026-09-12：「如果有提议没处理，对话折叠和展开时右上角都有小红点+数字未处理条数就完了」。
+ *
+ * **数的是作者会看到的卡。** 页边提议卡是每一次 `propose_*` 调用底下一张，那一路**不合并**
+ * （`ChangeListPanel` 的 `onlyItemId` 分支：「合并显示（`merged`）在这一路上不参与」）——同一段
+ * 被连着改两次，作者点进那条对话看到的是两张卡。下面第一条就钉这件事：先断这两条在整份清单那
+ * 一路上**真的会合成一处**（地基，不然这一条问不出「合没合」），再断红点是 2、页边是两张卡。
+ */
+describe("没处理的提议：历史里的小红点 + 数字", () => {
+  const chapter3 = () => {
+    const found = work.chapters.find((chapter) => chapter.id === "c3");
+    if (found === undefined) throw new Error("fixture broken: 作品里没有 c3");
+    return found.text;
+  };
+
+  /** 第三章开头那一句被连着改两刀：A1 换掉，A2 接着改 A1 换上去的那一句。 */
+  function chain(): ChangeItemView[] {
+    const text = chapter3();
+    const one = (id: string, position: number, anchor: string, replacement: string) => ({
+      id,
+      setId: "sa",
+      position,
+      kind: "text.replace",
+      target: { chapter_id: "c3", anchor },
+      payload: { text: replacement },
+      rationale: "润一下",
+      base: { exists: true, chapter_id: "c3", text },
+      variantGroup: `g-${id}`,
+      variantIndex: 1,
+      editedByAuthor: false,
+      status: "pending" as const,
+    });
+    return [
+      one("p1", 0, "雨落到第三更才停", "雨到三更才停"),
+      one("p2", 1, "雨到三更才停", "雨直到三更才歇"),
+    ];
+  }
+
+  const threads = [
+    { threadId: "chapter:c3", chapterId: "c3", firstMessage: "青绫纸这一段的浆色对不上。" },
+    { threadId: "chapter:c3~a", chapterId: "c3", firstMessage: OLD.question },
+  ];
+
+  /**
+   * 红点那两条读（全书的变更集 + 全书的条目）落定了没有。
+   *
+   * 可访问名里数字和后半句之间**没有空格**（「2条提议没处理」——读屏那半句前面那个空格在
+   * 算可访问名时被收掉了），所以下面一律用 `\s*` 去认。
+   */
+  const awaitingReads = (sent: Sent[]) =>
+    sent.filter((one) => one.method === "GET" && one.url.endsWith("/change-items")).length;
+
+  async function settleAwaiting(sent: Sent[], atLeast: number) {
+    await waitFor(() => expect(awaitingReads(sent)).toBeGreaterThanOrEqual(atLeast));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+
+  it("同一段被两条待定提议连着改——页边是两张卡，红点就是 2；折着那一行和摊开那一格都挂", async () => {
+    const items = chain();
+    // 地基：这两条在整份清单那一路上真的会合成「一处」。
+    const text: WorkText = {
+      chapters: { c3: chapter3() },
+      nodeBodies: {},
+      cardTextAt: () => undefined,
+      timePoint: () => undefined,
+      cardExistence: () => undefined,
+      planNode: () => undefined,
+      relation: () => undefined,
+    };
+    const spots = foldChanges(items, text).spots;
+    expect(spots).toHaveLength(1);
+    expect(spots[0].steps).toHaveLength(2);
+
+    const sent = stubBackend({
+      threads,
+      stored: { "chapter:c3~a": { proposals: ["p1", "p2"] } },
+      sets: [{ id: "sa", threadId: "chapter:c3~a" }],
+      items,
+    });
+    openWrite();
+    goToChapter("青绫纸");
+    await waitFor(() => expect(composer()).toBeInTheDocument());
+
+    await openHistory(/旧那条问过的/);
+    await settleAwaiting(sent, 1);
+    expect(row(/旧那条问过的/)).toHaveAccessibleName(expect.stringMatching(/2\s*条提议没处理/));
+    // 当前那条（旧形状）一条待定都没有：不挂。
+    expect(row(/青绫纸这一段的浆色对不上/)).toHaveAccessibleName(
+      expect.not.stringContaining("条提议没处理"),
+    );
+
+    fireEvent.click(row(/旧那条问过的/));
+    // 那颗红点里「2」和读屏那半句是两个节点，`getByText` 只认一个节点自己的字，所以问
+    // 整片的 `textContent`——这一片里除了红点，没有别的东西会说「条提议没处理」。
+    await waitFor(() => expect(readOnly().textContent ?? "").toMatch(/2\s*条提议没处理/));
+
+    // 数的是作者会看到的卡：接着这条说，页边就是两张还能点的卡。
+    fireEvent.click(within(readOnly()).getByRole("button", { name: "接着这条说" }));
+    await waitFor(() =>
+      expect(within(sidebar()).getAllByRole("button", { name: "放弃" })).toHaveLength(2),
+    );
+  });
+
+  it("一条对话全处理完——没有红点，也不挂一个「0」", async () => {
+    const [adopted, rejected] = chain();
+    const sent = stubBackend({
+      threads,
+      stored: { "chapter:c3~a": { proposals: ["p1", "p2"] } },
+      sets: [{ id: "sa", threadId: "chapter:c3~a" }],
+      items: [
+        { ...adopted, status: "adopted" },
+        { ...rejected, status: "rejected" },
+      ],
+    });
+    openWrite();
+    goToChapter("青绫纸");
+    await waitFor(() => expect(composer()).toBeInTheDocument());
+
+    await openHistory(/旧那条问过的/);
+    await settleAwaiting(sent, 1);
+    expect(row(/旧那条问过的/)).toHaveAccessibleName(expect.not.stringContaining("条提议没处理"));
+    expect(within(row(/旧那条问过的/)).queryByText("0")).toBeNull();
+
+    fireEvent.click(row(/旧那条问过的/));
+    await waitFor(() =>
+      expect(within(readOnly()).getByRole("button", { name: "接着这条说" })).toBeInTheDocument(),
+    );
+    expect(within(readOnly()).queryByText(/条提议没处理/)).toBeNull();
+    expect(within(readOnly()).queryByText("0")).toBeNull();
+  });
+
+  it("当前那条：放弃一条之后再摊开历史，那一行的数跟着变", async () => {
+    const items = [{ ...pendingCardItem(), id: "q1", setId: "sc" }];
+    const sent = stubBackend({
+      threads: [threads[0]],
+      stored: { "chapter:c3": { proposals: ["q1"] } },
+      sets: [{ id: "sc", threadId: "chapter:c3" }],
+      items,
+    });
+    openWrite();
+    goToChapter("青绫纸");
+    await screen.findByRole("button", { name: "应用" });
+
+    await openHistory(/青绫纸这一段的浆色对不上/);
+    await settleAwaiting(sent, 1);
+    expect(row(/青绫纸这一段的浆色对不上/)).toHaveAccessibleName(
+      expect.stringMatching(/1\s*条提议没处理/),
+    );
+
+    // 收起历史，在页边那张卡上放弃它。
+    fireEvent.click(within(sidebar()).getByRole("button", { name: "历史" }));
+    fireEvent.click(within(sidebar()).getByRole("button", { name: "放弃" }));
+    await waitFor(() => expect(items[0].status).toBe("rejected"));
+
+    const before = awaitingReads(sent);
+    await openHistory(/青绫纸这一段的浆色对不上/);
+    await settleAwaiting(sent, before + 1);
+    expect(row(/青绫纸这一段的浆色对不上/)).toHaveAccessibleName(
+      expect.not.stringContaining("条提议没处理"),
+    );
   });
 });

@@ -14,16 +14,17 @@ import {
 import {
   applyAtOccurrence,
   assess,
+  awaitsDecision,
   cardDescriptionKey,
-  foldChanges,
-  proposedText,
-  withProposedText,
   type ChangeApply,
   type ChangeDetail,
   type ChangeVerdict,
   type Fields,
+  foldChanges,
   type FoldSpot,
   type FoldStep,
+  proposedText,
+  withProposedText,
   type WorkText,
 } from "../changeList";
 import { diffChars, markClass } from "../diff";
@@ -637,7 +638,9 @@ function Item({
   actions: ItemActions;
   place?: ItemPlace;
 }) {
-  if (item.status !== "pending") {
+  // 「还等着拿主意」读的是 `awaitsDecision`——历史里那几颗小红点数的是同一句，红点上的
+  // 数就是这里画成能点的卡有几张（2026-09-12）。
+  if (!awaitsDecision(item.status)) {
     return (
       <li className="rounded-xl border border-[#e8e1d9] bg-[#f4f1ea] px-4 py-3">
         <p className="text-[13px] font-medium text-[#81766d]">{SETTLED[item.status]}</p>
