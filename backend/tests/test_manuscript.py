@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from threading import Event, Lock
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from fastapi.testclient import TestClient
@@ -52,14 +52,14 @@ def _client(package: Path) -> TestClient:
     return TestClient(create_app(package))
 
 
-def _chapter(package: Path, chapter_id: str) -> dict:
+def _chapter(package: Path, chapter_id: str) -> dict[str, Any]:
     return next(
         chapter for chapter in load_work(package)["chapters"] if chapter["id"] == chapter_id
     )
 
 
-def _beats(package: Path, chapter_id: str) -> list[dict]:
-    return _chapter(package, chapter_id)["beats"]
+def _beats(package: Path, chapter_id: str) -> list[dict[str, Any]]:
+    return cast(list[dict[str, Any]], _chapter(package, chapter_id)["beats"])
 
 
 def test_patch_chapter_title_persists_bumps_revision_without_version_change(seeded: Path) -> None:
@@ -347,8 +347,9 @@ def test_create_chapter_rejects_duplicate_id_and_unknown_volume(seeded: Path) ->
 def test_create_chapter_rolls_back_sibling_parking_and_revision_on_failure(
     seeded: Path, monkeypatch: Any
 ) -> None:
+    from backend.plan import _bump as original_bump
+
     before = load_work(seeded)
-    original_bump = manuscript._bump
 
     def fail_bump(_: Any) -> int:
         raise RuntimeError("injected chapter failure")
@@ -628,8 +629,9 @@ def test_reorder_is_complete_idempotent_and_atomic(seeded: Path) -> None:
 def test_reorder_begins_immediate_before_chapter_and_sibling_reads(
     seeded: Path, monkeypatch: Any
 ) -> None:
+    from backend.storage import open_package as original_open_package
+
     traces: list[list[str]] = []
-    original_open_package = manuscript.open_package
 
     @contextmanager
     def traced_open_package(path: str) -> Iterator[Any]:

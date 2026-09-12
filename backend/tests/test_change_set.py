@@ -4,7 +4,7 @@ import importlib
 import json
 import sqlite3
 from pathlib import Path
-from typing import get_args
+from typing import Any, cast, get_args
 
 import pytest
 from fastapi.testclient import TestClient
@@ -33,7 +33,7 @@ from backend.change_set import (
 from backend.storage import load_work
 
 
-def _work_revision(package: Path) -> tuple[int, dict]:
+def _work_revision(package: Path) -> tuple[int, dict[str, object]]:
     work = load_work(package)
     with sqlite3.connect(package / "work.sqlite3") as conn:
         revision = int(conn.execute("SELECT revision FROM work WHERE id=1").fetchone()[0])
@@ -353,7 +353,7 @@ def test_structural_merge_view_recognises_all_new_kinds(seeded: Path) -> None:
     ]:
         thread = f"recognise-{kind}"
         append_item(seeded, thread_id=thread, round_id=f"round-{kind}", kind=kind,
-                    target=target, payload=payload, rationale="r", base={})
+                    target=cast(dict[str, Any], target), payload=cast(dict[str, Any], payload), rationale="r", base={})
         _merged, view = _merged_work(load_work(seeded), str(seeded), thread)
         assert view["applied"], (kind, view)
 
@@ -376,9 +376,9 @@ def test_card_description_merge_rechecks_kind_by_id_and_reports_three_reasons(se
 
     def run(target: dict[str, object]) -> dict[str, object]:
         append_item(package=seeded, thread_id="reasons", round_id=str(target), kind="card.description",
-                    target=target, payload={"description": "合并"}, rationale="r", base={})
+                    target=cast(dict[str, Any], target), payload={"description": "合并"}, rationale="r", base={})
         _merged, view = _merged_work(load_work(seeded), str(seeded), "reasons")
-        return view["skipped"][-1]
+        return cast(dict[str, object], view["skipped"][-1])
 
     missing = run({"kind": "concept", "id": "does-not-exist"})
     assert missing["reason"] == "missing"

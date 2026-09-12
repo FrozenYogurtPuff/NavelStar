@@ -262,7 +262,7 @@ def _thread_tool_result(client: TestClient, thread_id: str) -> dict[str, Any]:
 def _live_change_items(client: TestClient, thread_id: str) -> list[dict[str, Any]]:
     change_sets = client.get("/change-sets", params={"threadId": thread_id}).json()
     assert len(change_sets) == 1
-    return client.get(f"/change-sets/{change_sets[0]['id']}/items").json()
+    return cast(list[dict[str, Any]], client.get(f"/change-sets/{change_sets[0]['id']}/items").json())
 
 
 def test_proposal_tool_result_joins_live_change_set_and_stays_pending_snapshot(
@@ -340,6 +340,33 @@ def test_agent_chat_reports_unconfigured_model_without_500(seeded: Path, monkeyp
     assert response.json() == {
         "error": "model_not_configured",
         "detail": "未配置模型；请前往项目设置配置模型",
+    }
+
+
+def test_agent_chat_reports_unavailable_model_as_503(seeded: Path, monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    config = tmp_path / "config"; config.mkdir()
+    (config / "settings.json").write_text(json.dumps({
+        "version": 3,
+        "profiles": [{
+            "id": "a", "name": "档案甲", "baseUrl": "http://a/v1",
+            "apiKey": "", "enabled": True, "enabledModels": ["other"],
+        }],
+    }), encoding="utf-8")
+    (seeded / "settings.json").write_text(json.dumps({"agent": {"model": "missing"}}), encoding="utf-8")
+    response = TestClient(create_app(seeded), raise_server_exceptions=False).post(
+        "/agent/chat",
+        headers={"x-agent-thread-id": "thread-unavailable", "x-agent-focus": "{}"},
+        content=json.dumps({
+            "threadId": "thread-unavailable", "runId": "run-unavailable",
+            "messages": [{"id": "message-1", "role": "user", "content": "测试"}],
+            "tools": [], "context": [], "forwardedProps": {"contextText": ""},
+        }).encode(),
+    )
+    assert response.status_code == 503
+    assert response.json() == {
+        "error": "model_unavailable",
+        "detail": "这本书指定的模型本机没有，去设置里选",
     }
 
 

@@ -11,7 +11,7 @@ import re
 from collections.abc import Mapping, Sequence
 from secrets import token_bytes
 from time import time
-from typing import Any
+from typing import Any, cast
 
 from .change_set import (
     InvalidTarget,
@@ -257,14 +257,14 @@ def _merge_structural_into_work(work: dict[str, Any], item: Mapping[str, Any]) -
         work.setdefault("timeNodes", []).append(node)
         return work
     if kind in {"time.point.rename", "time.point.move", "time.point.remove"}:
-        node = next((n for n in work.get("timeNodes", []) if n.get("id") == target.get("id")), None)
-        if node is None or node.get("removed") is True: return TransformSkip("missing")
-        before = {"title": node.get("title", ""), "description": node.get("description", ""), "parent_id": node.get("parentId"), "after_id": None}
+        time_node = next((n for n in work.get("timeNodes", []) if n.get("id") == target.get("id")), None)
+        if time_node is None or time_node.get("removed") is True: return TransformSkip("missing")
+        before = {"title": time_node.get("title", ""), "description": time_node.get("description", ""), "parent_id": time_node.get("parentId"), "after_id": None}
         merged = merge_structural(kind, target, payload, before)
         if "skip" in merged: return TransformSkip(str(merged["skip"]))
-        if kind == "time.point.rename": node.update({k: v for k, v in merged.items() if k in {"title", "description"}})
-        elif kind == "time.point.move": node.update({"parentId": merged.get("parent_id"), "after_id": merged.get("after_id")})
-        else: node["removed"] = True
+        if kind == "time.point.rename": time_node.update({k: v for k, v in merged.items() if k in {"title", "description"}})
+        elif kind == "time.point.move": time_node.update({"parentId": merged.get("parent_id"), "after_id": merged.get("after_id")})
+        else: time_node["removed"] = True
         return work
     if kind == "plan.node.add":
         if not isinstance(payload.get("id"), str) or not isinstance(payload.get("title"), str) or not payload["title"]:
@@ -277,7 +277,7 @@ def _merge_structural_into_work(work: dict[str, Any], item: Mapping[str, Any]) -
         work.setdefault("nodes", []).append({"id": payload["id"], "lineId": target.get("line_id"), "parentId": target.get("parent_id"), "position": position, "title": payload["title"], "body": payload.get("body", ""), "textRefs": [], "timePointId": None})
         return work
     if kind == "plan.node.remove":
-        root = next((n for n in work.get("nodes", []) if n.get("id") == target.get("id")), None)
+        root = next((n for n in work.get("nodes", []) if n.get("id") == target.get("id")), cast(dict[str, Any] | None, None))
         if root is None: return TransformSkip("missing")
         doomed = {str(root.get("id"))}; changed = True
         while changed:
@@ -289,14 +289,16 @@ def _merge_structural_into_work(work: dict[str, Any], item: Mapping[str, Any]) -
             if str(node.get("id")) in doomed: node["removed"] = True
         return work
     if kind == "plan.node.move":
-        node = next((n for n in work.get("nodes", []) if n.get("id") == target.get("id")), None)
-        if node is None or node.get("removed") is True: return TransformSkip("missing")
-        siblings = sorted((n for n in work.get("nodes", []) if n.get("lineId") == node.get("lineId") and n.get("parentId") == node.get("parentId") and n.get("removed") is not True), key=lambda n: n.get("position", 0))
-        if node not in siblings: return TransformSkip("missing")
-        siblings.remove(node)
-        after = next((n for n in siblings if n.get("id") == payload.get("after_id")), None)
+        node_matches = [n for n in work.get("nodes", []) if n.get("id") == target.get("id")]
+        moved_node: dict[str, Any] | None = node_matches[0] if node_matches else None
+        if moved_node is None or moved_node.get("removed") is True: return TransformSkip("missing")
+        siblings = sorted((n for n in work.get("nodes", []) if n.get("lineId") == moved_node.get("lineId") and n.get("parentId") == moved_node.get("parentId") and n.get("removed") is not True), key=lambda n: n.get("position", 0))
+        if moved_node not in siblings: return TransformSkip("missing")
+        siblings.remove(moved_node)
+        after_matches = [n for n in siblings if n.get("id") == payload.get("after_id")]
+        after: dict[str, Any] | None = after_matches[0] if after_matches else None
         index = siblings.index(after) + 1 if after else 0
-        siblings.insert(index, node)
+        siblings.insert(index, moved_node)
         for position, sibling in enumerate(siblings): sibling["position"] = position
         return work
     if kind == "relation.add":
@@ -618,16 +620,16 @@ def read_context_list(
     if at != "origin" and _time_shape(work, at)["order"] is None:
         if not omitted_at:
             return {**_now(work, now_time_id), "found": False, "message": "查不到：时间轴上的时间点"}
-        focus = {"at": {"chapterId": chapter_id, "beatId": beat_id}}
+        focus: dict[str, Any] = {"at": {"chapterId": chapter_id, "beatId": beat_id}}
         if selection is not None:
             focus["selection"] = selection
         result = _tool_context_list_shape(build_context_list(work, focus, None))
         result["now"] = _time_shape(work, now_time_id)
         return result
-    focus = {"at": {"chapterId": chapter_id, "beatId": beat_id}}
+    final_focus: dict[str, Any] = {"at": {"chapterId": chapter_id, "beatId": beat_id}}
     if selection is not None:
-        focus["selection"] = selection
-    return _tool_context_list_shape(build_context_list(work, focus, None if at == "origin" else at))
+        final_focus["selection"] = selection
+    return _tool_context_list_shape(build_context_list(work, final_focus, None if at == "origin" else at))
 
 
 def read_card_versions(

@@ -3,7 +3,9 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from collections.abc import Generator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -40,7 +42,7 @@ def _coverage_gate_state(session: pytest.Session) -> tuple[bool, str]:
 
 
 @pytest.fixture(autouse=True)
-def runtime_response_shape_guard(monkeypatch: pytest.MonkeyPatch) -> None:
+def runtime_response_shape_guard(monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
     """Audit every JSON 200 response against the app's published OpenAPI model."""
     from starlette.testclient import TestClient
 
@@ -51,7 +53,7 @@ def runtime_response_shape_guard(monkeypatch: pytest.MonkeyPatch) -> None:
     resolving = False
     loader_snapshot = list(aggregate_assembler.loaders)
 
-    def request(self, method: str, url: str, *args: object, **kwargs: object):
+    def request(self, method: str, url: str, *args: Any, **kwargs: Any) -> Any:
         nonlocal resolving, loader_snapshot
         global RUNTIME_RESPONSE_SHAPE_CHECKS
         response = original(self, method, url, *args, **kwargs)
@@ -82,7 +84,7 @@ def runtime_response_shape_guard(monkeypatch: pytest.MonkeyPatch) -> None:
         if promised is None:
             from fastapi.routing import APIRoute
             for route in self.app.routes:
-                if isinstance(route, APIRoute) and method.upper() in route.methods and route.path_regex.fullmatch(path):
+                if isinstance(route, APIRoute) and method.upper() in (route.methods or set()) and route.path_regex.fullmatch(path):
                     key = f"{method.lower()} {route.path_format}"
                     promised = schemas.get(key)
                     break
@@ -90,7 +92,7 @@ def runtime_response_shape_guard(monkeypatch: pytest.MonkeyPatch) -> None:
             from fastapi.routing import APIRoute
             matched = any(
                 isinstance(route, APIRoute)
-                and method.upper() in route.methods
+                and method.upper() in (route.methods or set())
                 and route.path_regex.fullmatch(path)
                 for route in self.app.routes
             )
@@ -131,7 +133,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
                 terminalreporter.write_line(f"未审计：{route}")
 
 
-def pytest_terminal_summary(terminalreporter: object, exitstatus: int, config: pytest.Config) -> None:
+def pytest_terminal_summary(terminalreporter: Any, exitstatus: int, config: pytest.Config) -> None:
     # Reuse the exact same decision as pytest_sessionfinish.  The reporter's
     # deselected stats are the result-level proof that this was not filtered.
     if CURRENT_SESSION is None:
@@ -154,12 +156,12 @@ def seeded(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def seed() -> dict:
+def seed() -> dict[str, Any]:
     return sample_seed()
 
 
 def run_agui_dispatch(package: Path, thread_id: str, run_id: str, user_message: str,
-                      context_text: str = "", focus: dict | None = None) -> tuple[int, str]:
+                      context_text: str = "", focus: dict[str, Any] | None = None) -> tuple[int, str]:
     """Drive one AG-UI round through the production dispatch path and return the stream.
 
     Keep the receive callable alive after the body; disconnect truncates the stream.

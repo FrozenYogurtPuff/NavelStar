@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from collections.abc import Mapping
 from pathlib import Path
 from secrets import token_bytes
 from time import time
@@ -99,7 +100,7 @@ def _body(lines: list[str]) -> str:
     return "\n".join(out)
 
 
-def split_manuscript(text: str, overrides: dict[int, str] | None = None, filename: str = "未命名.txt") -> dict[str, Any]:
+def split_manuscript(text: str, overrides: Mapping[int, str] | None = None, filename: str = "未命名.txt") -> dict[str, Any]:
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
     lines = normalized.split("\n")
     overrides = overrides or {}
@@ -119,9 +120,11 @@ def split_manuscript(text: str, overrides: dict[int, str] | None = None, filenam
     rejected: list[dict[str, Any]] = []
     for c in candidates:
         if not c: continue
-        forced = overrides.get(c["line"])
+        forced_value = overrides.get(c["line"])
+        forced = forced_value if forced_value is not None else ""
         if forced in {"volume", "chapter"}:
-            c = {**c, "kind": forced, "accepted": True}; accepted.append(c); continue
+            forced_kind: str = forced
+            c = {**c, "kind": forced_kind, "accepted": True}; accepted.append(c); continue
         if forced == "prose":
             rejected.append({**c, "accepted": False, "reason": "作者指定为正文"}); continue
         if not c["strong"] and weak[c["shape"]] < 3:
@@ -203,7 +206,7 @@ def split_manuscript(text: str, overrides: dict[int, str] | None = None, filenam
         if current_volume: current_volume["chapters"].append(chapter)
     return {"volumes": volumes, "chapters": chapters, "rejected": rejected}
 
-def import_manuscript(package: str | Path, text: str, overrides: dict[int, str] | None = None) -> dict[str, Any]:
+def import_manuscript(package: str | Path, text: str, overrides: Mapping[int, str] | None = None) -> dict[str, Any]:
     """Append a split manuscript in one SQLite transaction."""
     def new_ulid() -> str:
         alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -223,13 +226,13 @@ def import_manuscript(package: str | Path, text: str, overrides: dict[int, str] 
         for chapter in tree["chapters"]:
             chapter_id = new_ulid()
             volume_index = chapter.get("volumeIndex")
-            volume_id = volume_ids[volume_index] if volume_index is not None else None
-            siblings = [row for row in chapters if row[1] == volume_id]
+            chapter_volume_id: str | None = volume_ids[int(volume_index)] if volume_index is not None else None
+            siblings = [row for row in chapters if row[1] == chapter_volume_id]
             position = len(siblings)
             from .manuscript import _create_chapter_conn, _save_chapter_text_conn
-            _create_chapter_conn(conn, {"id": chapter_id, "volumeId": volume_id, "position": position, "title": chapter["title"]})
+            _create_chapter_conn(conn, {"id": chapter_id, "volumeId": chapter_volume_id, "position": position, "title": chapter["title"]})
             _save_chapter_text_conn(conn, chapter_id, chapter["text"])
-            chapters.append((chapter_id, volume_id))
+            chapters.append((chapter_id, chapter_volume_id))
         revision = _bump(conn)
     return {"revision": revision, "volumes": len(tree["volumes"]), "chapters": len(tree["chapters"])}
 

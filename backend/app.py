@@ -8,7 +8,7 @@ import logging
 import os
 import sqlite3
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
@@ -539,7 +539,7 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     async def add_package_generation_header(request: Request, call_next: Any) -> Response:
         response = await call_next(request)
         response.headers["X-NavelStar-Package-Generation"] = str(request.app.state.package_generation)
-        return response
+        return cast(Response, response)
 
     def selected_package(package: str | None) -> Path:
         selected = Path(package).expanduser() if package else app.state.default_package
@@ -1072,7 +1072,7 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
 
     @app.delete("/chapters/{chapter_id}", response_model=None, responses={200: {"model": ChapterCascadeDeletionResponse}})
     def remove_chapter(chapter_id: str, package: str | None = None) -> dict[str, Any]:
-        return delete_chapter(selected_package(package), chapter_id)
+        return delete_chapter(str(selected_package(package)), chapter_id)
 
     @app.patch("/chapters/{chapter_id}", response_model=None, responses={200: {"model": RevisionResponse}})
     def patch_chapter(chapter_id: str, body: ChapterPatch, package: str | None = None) -> dict[str, Any]:

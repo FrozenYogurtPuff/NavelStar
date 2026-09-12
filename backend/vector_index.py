@@ -152,7 +152,7 @@ def _embedding_model(package: str | Path) -> tuple[str | None, dict[str, Any]]:
     return None, {}
 
 
-async def rebuild_index(package: str | Path, embedder: Embedder = embed_texts):
+async def rebuild_index(package: str | Path, embedder: Embedder = embed_texts) -> dict[str, Any]:
     work = load_work(package)
     model, profile = _embedding_model(package)
     if not isinstance(model, str) or not model:

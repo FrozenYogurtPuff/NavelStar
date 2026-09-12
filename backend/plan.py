@@ -6,7 +6,7 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from .storage import NotFoundError, PackageError, open_package
 
@@ -58,7 +58,7 @@ def _require(conn: sqlite3.Connection, table: str, entity_id: str, label: str) -
     row = conn.execute(f"SELECT * FROM {table} WHERE id=?", (entity_id,)).fetchone()
     if row is None:
         raise NotFoundError(f"no such {label}")
-    return row
+    return cast(sqlite3.Row, row)
 
 
 def _insert_unique(conn: sqlite3.Connection, sql: str, values: tuple[Any, ...]) -> None:

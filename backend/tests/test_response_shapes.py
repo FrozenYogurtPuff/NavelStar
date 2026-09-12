@@ -19,7 +19,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -29,7 +28,7 @@ from backend.change_set import append_item
 # (label, method, openapi path, how to call it with a seeded item in hand).
 # Every change-set route is `response_model=None`, so nothing renames these
 # bodies between the module and the browser.
-CHANGE_SET_CALLS: list[tuple[str, str, str, Callable[[TestClient, str], httpx.Response]]] = [
+CHANGE_SET_CALLS: list[Any] = [
     ("list-sets", "get", "/change-sets",
      lambda client, item_id: client.get("/change-sets", params={"threadId": "t"})),
     ("list-items", "get", "/change-sets/{set_id}/items",
@@ -83,7 +82,7 @@ def _promised_keys(schema: dict[str, Any], method: str, path: str) -> set[str]:
 )
 def test_change_set_bodies_carry_the_keys_their_contract_model_promises(
     seeded: Path, method: str, path: str,
-    call: Callable[[TestClient, str], httpx.Response],
+    call: Callable[[TestClient, str], Any],
 ) -> None:
     item = append_item(
         seeded, thread_id="t", round_id="r", kind="text.replace",

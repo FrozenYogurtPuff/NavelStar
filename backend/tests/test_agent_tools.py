@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -87,7 +88,7 @@ def test_read_context_list_omitted_at_uses_current_projection_and_entries(seeded
     omitted = read_context_list(work, "c6", now_time_id="t5")
     explicit = read_context_list(work, "c6", at="t5", now_time_id="t5")
 
-    def entries(result: dict) -> set[tuple[str, str]]:
+    def entries(result: dict[str, Any]) -> set[tuple[str, str]]:
         return {
             (str(section.get("title")), str(entry.get("title")))
             for section in result["sections"]
@@ -499,9 +500,9 @@ def test_timeline_catalog_boundaries_and_change_totals_are_exact() -> None:
         assert ("已截断" in drill["chapters_note"]) is (count > 20)
     cards: list[dict[str, object]] = [{"id": f"a{i}", "title": f"a{i}", "existsFrom": "t1"} for i in range(10)]
     cards += [{"id": f"b{i}", "title": f"b{i}", "existsUntil": "t1"} for i in range(7)]
-    cards += [{"id": f"c{i}", "title": f"c{i}", "snapshots": {"t1": "新版"}} for i in range(8)]  # type: ignore[list-item]
+    cards += [{"id": f"c{i}", "title": f"c{i}", "snapshots": {"t1": "新版"}} for i in range(8)]
     work = work_with(0)
-    work["concepts"] = cards  # type: ignore[assignment]
+    work["concepts"] = cards
     entry = read_timeline(work)["timeline"][0]
     assert entry["counts"]["cards_appear"] == 10
     assert entry["counts"]["cards_end"] == 7

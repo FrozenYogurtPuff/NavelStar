@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from typing import Any
 
 from fastapi.testclient import TestClient
 
@@ -233,17 +234,19 @@ def test_import_failure_is_atomic(tmp_path, monkeypatch):
 def test_import_records_before_import_before_write(tmp_path, monkeypatch):
     p = tmp_path / "b.navelstar"
     empty_package(p)
-    from backend import app as m
+    import backend.app as m
+    from backend.history import before_import as before
+    from backend.txt_import import import_manuscript as writer
 
     events = []
-    before = m.before_import
-    writer = m.import_manuscript
-    monkeypatch.setattr(m, "before_import", lambda path: (events.append("before"), before(path))[1])
-    monkeypatch.setattr(
-        m,
-        "import_manuscript",
-        lambda path, text, overrides: (events.append("write"), writer(path, text, overrides))[1],
-    )
+    def record_before(path: str) -> Any:
+        events.append("before")
+        return before(path)
+    monkeypatch.setattr(m, "before_import", record_before)
+    def record_write(path: str, text: str, overrides: dict[int, str]) -> Any:
+        events.append("write")
+        return writer(path, text, overrides)
+    monkeypatch.setattr(m, "import_manuscript", record_write)
     with TestClient(create_app(p)) as c:
         response = c.post(
             "/import/manuscript", json={"text": "第一章 入司\n正文。", "overrides": {}}

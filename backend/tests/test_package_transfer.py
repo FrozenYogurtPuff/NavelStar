@@ -251,10 +251,10 @@ def test_import_rolls_back_when_installing_imported_assets_fails(
     (target / "derived" / "old-cache").write_text("old", encoding="utf-8")
     payload = _export_bytes(source)
 
-    from backend import package_transfer
-    from backend.package_transfer import import_package
+    import shutil
 
-    original_move = package_transfer.shutil.move
+    from backend.package_transfer import import_package
+    original_move = shutil.move
     calls = 0
 
     def fail_on_second_move(source_path: str, destination_path: str) -> str:
@@ -264,7 +264,7 @@ def test_import_rolls_back_when_installing_imported_assets_fails(
             raise OSError("simulated install failure")
         return original_move(source_path, destination_path)
 
-    monkeypatch.setattr(package_transfer.shutil, "move", fail_on_second_move)
+    monkeypatch.setattr(shutil, "move", fail_on_second_move)
     with pytest.raises(PackageError, match="导入产物覆盖失败"):
         import_package(target, payload)
 

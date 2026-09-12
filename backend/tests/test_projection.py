@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 from backend.projection import point_rank, point_ranks, project, version_at
 
@@ -9,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 GOLDEN = json.loads((ROOT / "contracts/projection-golden.json").read_text())
 
 
-def _work() -> dict:
+def _work() -> dict[str, Any]:
     return {"timeNodes": GOLDEN["timeNodes"]}
 
 

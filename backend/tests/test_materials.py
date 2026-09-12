@@ -53,8 +53,9 @@ def test_material_patch_null_does_not_write_null_or_bump_revision(seeded: Path) 
 def test_material_writes_begin_immediate_before_first_read(
     seeded: Path, monkeypatch: Any, operation: str
 ) -> None:
+    from backend.storage import open_package as original_open
+
     traces: list[str] = []
-    original_open = materials.open_package
 
     @contextmanager
     def traced_open(path: str) -> Iterator[Any]:

@@ -5,7 +5,7 @@ import json
 import re
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from .plan import (
     PlanConstraintError,
@@ -43,14 +43,14 @@ def _chapter(conn: sqlite3.Connection, chapter_id: str) -> sqlite3.Row:
     row = conn.execute("SELECT id, text FROM chapter WHERE id = ?", (chapter_id,)).fetchone()
     if row is None:
         raise NotFoundError("no such chapter")
-    return row
+    return cast(sqlite3.Row, row)
 
 
 def _volume(conn: sqlite3.Connection, volume_id: str) -> sqlite3.Row:
     row = conn.execute("SELECT id FROM volume WHERE id = ?", (volume_id,)).fetchone()
     if row is None:
         raise NotFoundError("no such volume")
-    return row
+    return cast(sqlite3.Row, row)
 
 
 def _validate_range(value: dict[str, int] | None, text_length: int) -> None:

@@ -5,6 +5,7 @@ import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -113,6 +114,26 @@ def test_settings_use_override_home_and_mask_key(tmp_path: Path, monkeypatch) ->
     assert "secret-key-1234" not in response.text
 
 
+def test_model_settings_survive_reopening_the_app(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = tmp_path / "book.navelstar"
+    seed_package(package)
+    config = tmp_path / "config"; config.mkdir()
+    (config / "settings.json").write_text(json.dumps({
+        "version": 3,
+        "profiles": [{
+            "id": "a", "name": "档案甲", "baseUrl": "http://a/v1",
+            "apiKey": "", "enabled": True, "enabledModels": ["demo"],
+        }],
+    }), encoding="utf-8")
+    first = TestClient(create_app(package))
+    assert first.put("/settings/agent", json={"model": "a:demo", "reasoningEffort": "high"}).status_code == 200
+    reopened = TestClient(create_app(package))
+    body = reopened.get("/settings/model").json()
+    assert body["model"] == "a:demo"
+    assert body["reasoningEffort"] == "high"
+
+
 def test_provider_profile_rename_only_changes_name(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
     package = tmp_path / "book.navelstar"
@@ -200,6 +221,27 @@ def test_api_key_never_enters_package_tree(tmp_path: Path, monkeypatch) -> None:
     client.put("/chapters/c4/text", json={"text": "正文守卫测试内容"})
     client.post("/history", json={"label": "守卫测试"})
     assert all(secret not in path.read_text(encoding="utf-8", errors="ignore") for path in package.rglob("*") if path.is_file())
+
+
+def test_empty_key_is_shown_as_unconfigured_even_when_environment_has_a_key(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("OPENAI_API_KEY", "environment-secret-000000000000000000000000")
+    package = tmp_path / "book.navelstar"
+    seed_package(package)
+    config = tmp_path / "config"; config.mkdir()
+    (config / "settings.json").write_text(json.dumps({
+        "version": 3,
+        "profiles": [{
+            "id": "a", "name": "档案甲", "baseUrl": "http://localhost/v1",
+            "apiKey": "", "enabled": True, "enabledModels": ["demo"],
+        }],
+    }), encoding="utf-8")
+    (package / "settings.json").write_text(json.dumps({"agent": {"model": "a:demo"}}), encoding="utf-8")
+    response = TestClient(create_app(package)).get("/settings/model")
+    assert response.status_code == 200
+    profile = response.json()["profiles"][0]
+    assert profile["apiKey"] == {"configured": False, "hint": None}
+    assert "environment-secret-000000000000000000000000" not in response.text
 
 
 def test_empty_key_never_reads_environment(tmp_path: Path, monkeypatch) -> None:
@@ -492,8 +534,8 @@ def test_effort_retry_behaviour_with_real_provider() -> None:
 
 
 def test_effort_retry_behaviour_and_memory(monkeypatch) -> None:
-    from pydantic_ai.messages import ModelRequest, UserPromptPart
-    from pydantic_ai.models import ModelRequestParameters, ModelResponse
+    from pydantic_ai.messages import ModelRequest, ModelResponse, UserPromptPart
+    from pydantic_ai.models import ModelRequestParameters
 
     from backend.settings import _EFFORT_UNSUPPORTED, EffortRetryModel
     calls = []
@@ -511,7 +553,7 @@ def test_effort_retry_behaviour_and_memory(monkeypatch) -> None:
     model = EffortRetryModel("demo", provider=OpenAIProvider(api_key="-"))
     messages = [ModelRequest([UserPromptPart(content="hello")])]
     settings = {"openai_reasoning_effort": "medium"}
-    request_messages = messages  # type: ignore[assignment]
+    request_messages = messages
     async def run() -> None:
         with pytest.raises(RuntimeError, match="model_not_found"):
             await model.request(request_messages, settings, ModelRequestParameters())  # type: ignore[arg-type]
@@ -636,14 +678,14 @@ def test_switching_profiles_does_not_change_any_key(monkeypatch, tmp_path: Path)
     assert {item["id"]: item["apiKey"] for item in after["profiles"]} == {item["id"]: item["apiKey"] for item in before["profiles"]}
 
 
-def _seed_profiles(config: Path, profiles: list[dict], active: str) -> None:
+def _seed_profiles(config: Path, profiles: list[dict[str, object]], active: str) -> None:
     config.mkdir(parents=True, exist_ok=True)
     (config / "settings.json").write_text(
         json.dumps({"version": 2, "activeProfile": active, "profiles": profiles}), encoding="utf-8"
     )
 
 
-def _profile(pid: str, key: str) -> dict:
+def _profile(pid: str, key: str) -> dict[str, object]:
     return {"id": pid, "name": pid.upper(), "baseUrl": f"http://{pid}/v1", "apiKey": key,
             "enabledModels": [pid], "availableModels": [pid], "availableModelsBaseUrl": f"http://{pid}/v1",
             "keyless": False}
@@ -771,7 +813,7 @@ def test_keyless_profile_can_fetch_models_without_key(monkeypatch, tmp_path: Pat
     package = tmp_path / "book.navelstar"; seed_package(package)
     client = TestClient(create_app(package))
     client.put("/settings/provider", json={"profileId": "ollama", "baseUrl": "http://ollama/v1", "apiKey": "secret", "enabledModels": [], "keyless": True})
-    seen: dict[str, object] = {"count": 0}
+    seen: dict[str, Any] = {"count": 0}
     class Models:
         async def list(self):
             seen["count"] += 1
@@ -944,7 +986,7 @@ def test_models_on_new_base_url_do_not_use_old_key(monkeypatch, tmp_path: Path) 
     package = tmp_path / "book.navelstar"; seed_package(package)
     client = TestClient(create_app(package))
     client.put("/settings/provider", json={"profileId": "default", "baseUrl": "https://a.example/v1", "apiKey": "sk-A-PROVIDER-SECRET", "enabledModels": []})
-    seen = {"count": 0, "key": None}
+    seen: dict[str, Any] = {"count": 0, "key": None}
     class Models:
         async def list(self): seen["count"] += 1; return type("R", (), {"data": []})()
     def factory(**kwargs): seen["key"] = kwargs["api_key"]; return type("C", (), {"models": Models()})()
@@ -1065,7 +1107,7 @@ def test_model_write_returns_human_error_when_model_is_not_available(
     package = tmp_path / "book.navelstar"
     seed_package(package)
 
-    body = {"model": "不存在的模型"}
+    body: dict[str, Any] = {"model": "不存在的模型"}
     if route == "/settings/agent":
         body["reasoningEffort"] = None
     response = TestClient(create_app(package), raise_server_exceptions=False).put(route, json=body)
@@ -1095,7 +1137,7 @@ def test_model_write_returns_both_profile_names_for_ambiguous_bare_model(
     package = tmp_path / "book.navelstar"
     seed_package(package)
 
-    body = {"model": "shared-model"}
+    body: dict[str, Any] = {"model": "shared-model"}
     if route == "/settings/agent":
         body["reasoningEffort"] = None
     response = TestClient(create_app(package), raise_server_exceptions=False).put(route, json=body)

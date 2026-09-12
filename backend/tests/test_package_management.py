@@ -97,6 +97,18 @@ def test_package_list_hides_current_package_outside_works_root(tmp_path: Path, m
     }
 
 
+def test_startup_rejects_existing_package_outside_works_root(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "works"; outside = tmp_path / "outside.navelstar"
+    root.mkdir(); create_package(outside, sample_seed())
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.delenv("NAVELSTAR_WORKS_HOME", raising=False)
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "settings.json").write_text(
+        json.dumps({"version": 3, "worksRoot": str(root), "lastPackage": "../outside.navelstar"}),
+    )
+    assert startup_package() is None
+
+
 def test_startup_uses_last_package_only_when_it_is_a_real_root_package(tmp_path: Path, monkeypatch) -> None:
     root = tmp_path / "works"; root.mkdir()
     package = root / "one.navelstar"

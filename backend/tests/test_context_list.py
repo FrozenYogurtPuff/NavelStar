@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from pathlib import Path
+from typing import Any
 
 from backend.agent_tools import (
     read_card_versions,
@@ -115,7 +116,7 @@ def test_context_list_tool_flattens_focus_arguments() -> None:
     )
     expected = build_context_list(GOLDEN["work"], case["focus"], case["now"])
 
-    def without_entry_ids(result: dict) -> dict:
+    def without_entry_ids(result: dict[str, Any]) -> dict[str, Any]:
         result = json.loads(json.dumps(result))
         for section in result["sections"]:
             for entry in section["entries"]:

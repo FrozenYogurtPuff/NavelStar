@@ -252,7 +252,7 @@ def _chapter_history_snapshot(
         if conn is not None:
             conn.close()
     if row is None:
-        result = {
+        result: dict[str, Any] = {
             "presence": "absent",
             "title": None,
             "length": None,
@@ -280,7 +280,7 @@ def _chapter_history_metadata(
     history = package_db_path(package).parent / HISTORY_DIRNAME
     result: list[dict[str, Any]] = []
     for version in rows:
-        entry = {"versionId": version["id"], "createdAt": version["createdAt"],
+        entry: dict[str, Any] = {"versionId": version["id"], "createdAt": version["createdAt"],
                  "label": version["label"], "source": version["source"]}
         snapshot = history / f"{version['id']}.sqlite3"
         try:

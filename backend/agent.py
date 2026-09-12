@@ -310,7 +310,7 @@ def configured_model() -> Any | None:
 def _context_text(payload: dict[str, Any]) -> str:
     forwarded = payload.get("forwardedProps")
     if isinstance(forwarded, dict) and isinstance(forwarded.get("contextText"), str):
-        return forwarded["contextText"]
+        return str(forwarded["contextText"])
     # AG-UI state is deliberately not a fallback: adopting it would require
     # maintaining bidirectional STATE_SNAPSHOT/STATE_DELTA synchronization.
     return ""
