@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ChapterHistoryPanel } from "../history/ChapterHistoryPanel";
 import { useDraftHistory } from "../draftHistory";
 import { FindReplaceBar } from "../FindReplaceBar";
@@ -31,6 +32,7 @@ import { NewStoryLineField, WorkTitleField } from "./Onboarding";
 import { useExistenceGate } from "./ExistenceHost";
 import { usePicker } from "./PickerHost";
 import { TreePicker } from "./TreePicker";
+import { focusables, trapTarget } from "../settings/focusTrap";
 import { buildContextList, renderContextList } from "../contextList";
 import type {
   ContextEntry,
@@ -203,11 +205,20 @@ function OutlineJump({
        * 鼠标扫过整行的东西会左右跳；而且卷、章两行的 ↗ 右缘对齐（见下面卷那一行的
        * `pr-1`）立刻作废——一边有元素一边没有，根本无从对齐。
        *
-       * `group-hover:` 要祖先上有 `group` 才生效。章那一行本来就有；**卷那一行是这
+       * ~~`group-hover:` 要祖先上有 `group` 才生效。章那一行本来就有；**卷那一行是这
        * 次跟着补上的**，漏了的话卷上这颗 ↗ 会永久不可见，而 jsdom 不算 CSS，整套单元
-       * 测试一条都不会红。
+       * 测试一条都不会红。~~
+       *
+       * **卷那一行 2026-09-12 起不再悬停显形**。作者原话：「原本的卷上hover出现的跳转
+       * 符号在+号右边，两个都设置为一直显示，不再响应hover事件hide&show。」——所以
+       * `scope === "volume"` 那一支不带 `opacity-0` / `focus-visible:` / `group-hover:`
+       * 这一套，一直是实的；卷那一行的 `group` 类跟着撤了（那一行子树里再没有别的
+       * `group-*` 用户）。**章那一行不动**：作者只说了卷，章上的 ↗ 和 × 照旧指到那一行
+       * 才显、`group` 类照旧在章那一行上。
        */
-      className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-[#b3a89c] opacity-0 transition hover:bg-white hover:text-[#9a5a00] focus-visible:opacity-100 group-hover:opacity-100"
+      className={`grid h-6 w-6 shrink-0 place-items-center rounded-md text-[#b3a89c] transition hover:bg-white hover:text-[#9a5a00]${
+        scope === "volume" ? "" : " opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
+      }`}
     >
       <Glyph name="arrow" />
     </button>
@@ -239,6 +250,123 @@ function OutlineJump({
         <Glyph name="close" />
       </button>
     </span>
+  );
+}
+
+/**
+ * 「+ 新增卷」点开的那个小窗：输入卷名，确认 / 取消（作者 2026-09-12：「点击后弹出窗口新建卷名」）。
+ *
+ * **不是第三种长相。** 仓库里的弹窗是两族，这里两族各照一半，一样都没新造：
+ *
+ * - **外壳和键盘照 `SettingsModal`**：`createPortal` 到 `document.body`、`fixed inset-0` 那层
+ *   遮罩（点遮罩 = 取消）、`role="dialog"` + `aria-modal`、打开时焦点搬进来（落在卷名那一格上）、
+ *   关掉时原样还给开框的那颗按钮、Esc 关、Tab 圈在框里——圈的是 `settings/focusTrap.ts` 那两个
+ *   函数，同一份。
+ * - **卡片和按钮照 `ExistenceHost` / `PackagePanel` 那几个确认框**：`w-[420px]` 的 `rounded-2xl`
+ *   白卡、右下角「取消 / 确认」两颗，按钮的 class 一个都没改（不是红的——这一下不毁任何东西，
+ *   同 `PackagePanel` 的 `SwitchConfirmDialog` 那句理由）。
+ *
+ * 为什么不整个照那几个确认框：它们没有键盘那一半（没有 Esc、焦点不搬进来），而这一个框里有一个
+ * 要打字的输入框——作者点完「+ 新增卷」，手该直接落在卷名上。
+ *
+ * 卷名**只去首尾空白**，不剥「第X卷」：卷名今天没有规范化规则，作者没裁。去完为空确认按不下去，
+ * 回车也不算数；会话那一头（`session.createVolume`）还有一道。
+ */
+function NewVolumeDialog({
+  onCancel,
+  onConfirm,
+}: {
+  onCancel: () => void;
+  onConfirm: (title: string) => void;
+}) {
+  const [title, setTitle] = useState("");
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const ready = title.trim() !== "";
+  const confirm = () => {
+    if (!ready) return;
+    onConfirm(title.trim());
+  };
+
+  // 打开时焦点落在卷名上，关掉时还给开框的那颗按钮。`isConnected` 那一道同 `SettingsModal`。
+  useEffect(() => {
+    const opener = document.activeElement;
+    inputRef.current?.focus();
+    return () => {
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
+  }, []);
+
+  // Esc 与 Tab，挂在 `document` 上——理由同 `SettingsModal`：焦点不在框里的那一刻最需要它们。
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onCancel();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const dialog = dialogRef.current;
+      if (dialog === null) return;
+      const target = trapTarget(focusables(dialog), document.activeElement, event.shiftKey);
+      if (target === null) return;
+      event.preventDefault();
+      target.focus();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [onCancel]);
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-40 grid place-items-center bg-[#172c2a]/35 p-6 backdrop-blur-[2px]"
+      onClick={onCancel}
+    >
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="新增卷"
+        tabIndex={-1}
+        className="w-[420px] max-w-full rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] p-6 shadow-2xl outline-none"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="font-serif text-[17px] font-semibold text-[#273331]">新增卷</div>
+        <input
+          ref={inputRef}
+          aria-label="卷名"
+          value={title}
+          placeholder="卷名"
+          onChange={(event) => setTitle(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter") return;
+            // 输入法正在拼字的那一下回车是在选候选词，不是确认（同协作输入框那一条）。
+            if (event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            confirm();
+          }}
+          className="mt-4 w-full rounded-lg border border-[#d8cfc4] bg-white px-3 py-2 text-[14px] text-[#3f3934] outline-none placeholder:text-[#b4a99e] focus:border-[#b99a6f]"
+        />
+        <div className="mt-5 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            disabled={!ready}
+            onClick={confirm}
+            className="rounded-lg bg-[#172c2a] px-4 py-2 text-[13px] text-[#f6e7b0] transition hover:bg-[#22403c] disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
+          >
+            确认
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -300,26 +428,42 @@ function StructureTree({
    * 管滚动。
    */
   const [justCreated, setJustCreated] = useState<{ id: string } | null>(null);
+  /** 「+ 新增卷」那个小窗开着没有。 */
+  const [creatingVolume, setCreatingVolume] = useState(false);
 
   /**
-   * 建完把树滚到最后——新的一章就在那儿（落点是全书最后一格，见 `session.tsx` 的
-   * `createChapter`），不滚的话作者点完 + 屏幕上什么都没变。
+   * ~~建完把树滚到最后——新的一章就在那儿（落点是全书最后一格，见 `session.tsx` 的
+   * `createChapter`），不滚的话作者点完 + 屏幕上什么都没变。~~
+   *
+   * **2026-09-12 起「最后」不再是它。** 新的一章落在点的那一卷的末尾（不一定是全书最后），
+   * 新的一卷落在所有卷的最后（「未分卷」那一桶还在它下面）。所以改成**把刚建的那一行滚到树
+   * 的正中**：认的是那一行的 `data-tree-row`（卷那一行是卷 id、章那一行是章 id），算式照
+   * `VolumesWorkbench` 的 `scrollRowIntoPane` 的 `center` 那一支（`TreePicker` 是同一个）——
+   * 量那一行和树两个矩形、只写树这一个容器的 `scrollTop`。不滚的话作者点完屏幕上什么都没变。
    *
    * **只滚 `treeRef` 这一个容器，`scrollTop` 自己写。** 不用 `scrollIntoView`：它按
    * 规范会把目标每一个可滚的祖先都滚一遍、`overflow: hidden` 的也在内，这一页上就
    * 压着 `App.tsx` 最外面那层没有滚动条的 `relative h-full overflow-hidden`（同一个
    * 毛病作者 2026-09-09 已经在时间轴和时间点选择器上撞过两次）。
    *
-   * 递一个**必定越界**的 `scrollHeight` 进去，意思就是「到底」：浏览器把它夹到
+   * ~~递一个**必定越界**的 `scrollHeight` 进去，意思就是「到底」：浏览器把它夹到
    * `scrollHeight - clientHeight`。这里不自己减一遍 `clientHeight`——夹的规则只该有
-   * 一份。jsdom 没有排版，`scrollHeight` 恒为 0，所以测试钉得住的只是「这一笔写到了
-   * 这一个容器上」；真数字在浏览器里量。
+   * 一份。~~ jsdom 没有排版，`getBoundingClientRect` 全是 0、`scrollTop` 恒为 0，所以测试
+   * 钉得住的是「写的是树这一个容器、量的是刚建的那一行」（`scrollProbe` 的 `scrolledRow`）；
+   * 真数字在浏览器里量。
    */
   useEffect(() => {
     if (justCreated === null) return;
     const tree = treeRef.current;
     if (tree === null) return;
-    tree.scrollTop = tree.scrollHeight;
+    const row = Array.from(tree.querySelectorAll<HTMLElement>("[data-tree-row]")).find(
+      (one) => one.dataset.treeRow === justCreated.id,
+    );
+    if (row === undefined) return;
+    const rect = row.getBoundingClientRect();
+    const treeRect = tree.getBoundingClientRect();
+    const top = rect.top - treeRect.top + tree.scrollTop;
+    tree.scrollTop = Math.max(0, top - (treeRect.height - rect.height) / 2);
   }, [justCreated]);
 
   useEffect(() => {
@@ -356,6 +500,21 @@ function StructureTree({
    * 各写一份，迟早有一边先学会「未分卷也有卷纲」。
    */
   const buckets = volumeBuckets(session.planWork);
+  /**
+   * 书里一个卷都没有吗。作者 2026-09-12：「一个卷都没有时，章建进「未分卷」；有了卷以后只建进
+   * 卷里。」——判的是「书里有没有卷」，不是「未分卷」这三个字：真的卷也可以叫「未分卷」。
+   */
+  const noVolumes = session.planWork.volumes.length === 0;
+  /**
+   * 在某一卷（`null` = 「未分卷」那一组）的末尾建一章。三处入口共用：卷那一行的〔＋〕、书里还
+   * 没有卷时「未分卷」那一行的〔＋〕、空书引导那颗「建第一章」。其余跟从前抬头那颗〔＋〕一样：
+   * 树滚过去、正文那边的标题同时进编辑态——两件事一次点击里发生，所以并排写在这里。
+   */
+  const createChapterIn = (volumeId: string | null) => {
+    const id = session.createChapter("新的一章", volumeId);
+    setJustCreated({ id });
+    onChapterCreate?.(id);
+  };
 
   return (
     <aside className="flex min-h-0 w-[232px] shrink-0 flex-col border-r border-[#d8cfc4] bg-[#f4f0ea] transition">
@@ -392,30 +551,27 @@ function StructureTree({
           <div className="mt-1 text-[14px] font-medium text-[#4f4842]">卷与章</div>
         </div>
         {/*
-          新建章从前是树底下那一颗常驻按钮。作者 2026-09-09 实测把它挪到了这里
+          ~~新建章从前是树底下那一颗常驻按钮。作者 2026-09-09 实测把它挪到了这里
           （原话：「最后，删掉这里的新建章，取而代之使用目前左侧右上角的 + 按钮实现
-          新建章。」）。
+          新建章。」）。~~
 
-          `aria-label` 是这一趟新加的：这颗按钮身子里只有一个 `+` 字形，读屏器那边
-          读出来是一颗没有名字的按钮——它在屏幕上一直是这样，只是从前它什么也不干，
-          所以没人发现。
+          ~~`aria-label` 是这一趟新加的：这颗按钮身子里只有一个 `+` 字形，读屏器那边
+          读出来是一颗没有名字的按钮……~~
 
-          dimmed 那条约束没有丢，它长在外面那一行（`:323`）上：`pointer-events-none`
-          管到里面每一个后代，`opacity-35` 也是整行一起淡。树底下那一颗当初要自己写
-          一份，是因为它的父亲是滚动容器、不参与变淡。
+          **作者 2026-09-12 把这一颗改了**，原话：「现在原本的+改成「+ 新增卷」，点击后弹
+          出窗口新建卷名。在卷上最右侧添加+号，点击+号后在该卷结尾新增章节。」——所以这里
+          **不再建章**：它印着「+ 新增卷」这几个字（作者写的就是这个，不是只剩一个 ＋ 字形，
+          可访问名也就是这几个字），点了开 `NewVolumeDialog`。建章挪到了每一卷那一行最右边的
+          〔＋〕上（见下面卷那一行）。
+
+          dimmed 那条约束没有丢，它长在外面那一行上：`pointer-events-none` 管到里面每一个
+          后代，`opacity-35` 也是整行一起淡。
         */}
         <TinyButton
-          aria-label="新建章"
-          onClick={() => {
-            const id = session.createChapter("新的一章");
-            setJustCreated({ id });
-            // 树滚到最后，正文那边的标题同时进编辑态——作者按完这一颗，手直接落在
-            // 新章的名字上。两件事一次点击里发生，所以并排写在这里。
-            onChapterCreate?.(id);
-          }}
-          className="h-7 w-7 rounded-lg bg-white p-0 text-[#977044] shadow-sm ring-1 ring-[#ded4c9]"
+          onClick={() => setCreatingVolume(true)}
+          className="h-7 rounded-lg bg-white px-2.5 py-0 text-[12px] text-[#977044] shadow-sm ring-1 ring-[#ded4c9]"
         >
-          <Glyph name="plus" />
+          + 新增卷
         </TinyButton>
       </div>
       <div ref={treeRef} className="min-h-0 flex-1 overflow-y-auto px-2 pb-6">
@@ -427,7 +583,10 @@ function StructureTree({
             就是这棵空树，所以三件事在这里同时摆出来。摆的是**常驻控件本身**，不是
             它们的复制品——起名那个也长在顶栏、建线那个也长在计划页的「线」侧栏，
             非空包里照样改得到（见 `Onboarding.tsx`）。第三件事就是~~下面那个常驻的
-            〔＋新建章〕~~上面「卷与章」右边那颗〔＋〕，不在这里再做一个。 */}
+            〔＋新建章〕~~~~上面「卷与章」右边那颗〔＋〕，不在这里再做一个。~~
+            2026-09-12 起「卷与章」右边那颗是「+ 新增卷」，不建章了——这句话再指着它就是假
+            的。所以第三件事在这里**自带一颗「建第一章」**：建进「未分卷」（作者同一天：「一
+            个卷都没有时，章建进「未分卷」」），走的是和卷上〔＋〕同一个 `createChapterIn`。 */}
         {session.planWork.volumes.length === 0 &&
           session.planWork.chapters.length === 0 && (
             <div
@@ -451,9 +610,17 @@ function StructureTree({
               <div className="mt-3">
                 <div className="text-[12px] text-[#988d82]">③ 建第一章</div>
                 {/* ~~「下面那个〔＋新建章〕」~~——按钮 2026-09-09 挪到了「卷与章」
-                    右边，这句话跟着改，不然它指着一个空地方。 */}
+                    右边，这句话跟着改，不然它指着一个空地方。~~「上面『卷与章』右边那颗
+                    〔＋〕」~~ 2026-09-12 那一颗成了「+ 新增卷」，这里改成自带一颗。 */}
+                <button
+                  type="button"
+                  onClick={() => createChapterIn(null)}
+                  className="mt-1 w-full rounded-md border border-dashed border-[#cfc4b8] px-2 py-1.5 text-left text-[13px] text-[#645b53] transition hover:bg-white"
+                >
+                  建第一章
+                </button>
                 <p className="mt-1 text-[12px] leading-5 text-[#a1968b]">
-                  上面「卷与章」右边那颗〔＋〕。第一章先放在「未分卷」里，卷可以以后再分。
+                  第一章先放在「未分卷」里，卷可以以后再用「+ 新增卷」分。
                 </p>
               </div>
             </div>
@@ -461,8 +628,11 @@ function StructureTree({
         {buckets.map((bucket) => (
           <div key={bucket.key} className="mb-5">
             {/*
-              `group`：卷上那颗 ↗ 靠 `group-hover:` 显形（见 `OutlineJump`），没有
-              这个类它永久不可见——章那一行一直有，卷这一行是补的。
+              ~~`group`：卷上那颗 ↗ 靠 `group-hover:` 显形（见 `OutlineJump`），没有
+              这个类它永久不可见——章那一行一直有，卷这一行是补的。~~ 2026-09-12 起卷上的
+              ↗ 和〔＋〕都常显（作者：「两个都设置为一直显示，不再响应hover事件hide&show」），
+              这一行子树里再没有 `group-*` 的用户（点、卷名、纲目预览、〔＋〕、↗ 挨个看过），
+              `group` 类跟着撤了。
 
               右内边距从 `px-2`（8px）拆成 `pl-2 pr-1`（左 8px 不动，右 4px）：卷、章
               两行在同一个 `.mb-5` 里同宽，章那一行是 `pr-1`，右边差 4px 就是作者
@@ -471,7 +641,8 @@ function StructureTree({
               是配套的，动章要重配两处。
             */}
             <div
-              className={`group flex items-center gap-2 pb-2 pl-2 pr-1 transition ${
+              data-tree-row={bucket.volume?.id}
+              className={`flex items-center gap-2 pb-2 pl-2 pr-1 transition ${
                 dimmed ? "pointer-events-none opacity-35" : ""
               }`}
             >
@@ -485,6 +656,25 @@ function StructureTree({
               {/* 「未分卷」是一个虚构的分组、不是一个卷：它没有大纲，也就没有
                   「去改它的大纲」这个地方可以跳。这里判的是 `bucket.volume`，
                   不是标题里那三个字——真的卷也可以叫「未分卷」。 */}
+              {/*
+                作者 2026-09-12：「在卷上最右侧添加+号，点击+号后在该卷结尾新增章节。原本的卷上
+                hover出现的跳转符号在+号右边」。所以这一行最右边是〔＋〕在左、↗ 在右，两颗都
+                常显；↗ 仍旧是这一行最后一个孩子、贴着右缘，卷、章两行 ↗ 的右缘对齐（上面
+                `pr-1` 那段）不受〔＋〕影响。
+
+                「未分卷」那一行**只在书里一个卷都没有时**挂〔＋〕（作者同一天：「一个卷都没有
+                时，章建进「未分卷」；有了卷以后只建进卷里。」）。判的是 `noVolumes`，不是标题。
+              */}
+              {(bucket.volume !== null || noVolumes) && (
+                <button
+                  type="button"
+                  aria-label={`在「${bucket.title}」末尾新建一章`}
+                  onClick={() => createChapterIn(bucket.volume?.id ?? null)}
+                  className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-[#b3a89c] transition hover:bg-white hover:text-[#9a5a00]"
+                >
+                  <Glyph name="plus" />
+                </button>
+              )}
               {bucket.volume !== null && (
                 <OutlineJump
                   scope="volume"
@@ -514,7 +704,7 @@ function StructureTree({
                 itemText.length,
               );
               return (
-                <div key={item.id}>
+                <div key={item.id} data-tree-row={item.id}>
                   <div
                     className={`group mb-1 flex items-center gap-1 rounded-lg pr-1 transition ${
                       dimmed ? "pointer-events-none opacity-35" : ""
@@ -921,8 +1111,22 @@ function StructureTree({
           撤的是这个入口，不是这条路：同一个 `session.createChapter`、同一个默认名
           「新的一章」。两颗一起留着不行——一颗在树里跟着滚、一颗在抬头上不动，作者
           得先想「按哪一颗」，而它们做的是同一件事。
+
+          2026-09-12 又挪了一次：抬头那一颗成了「+ 新增卷」，建章落到每一卷那一行最右边的
+          〔＋〕上（书里还没有卷时是「未分卷」那一行、以及空书引导那颗「建第一章」）。
         */}
       </div>
+      {creatingVolume && (
+        <NewVolumeDialog
+          onCancel={() => setCreatingVolume(false)}
+          onConfirm={(title) => {
+            const id = session.createVolume(title);
+            setCreatingVolume(false);
+            // 新的一卷排在所有卷的最后，把它那一行滚到树的正中（「未分卷」还在它下面）。
+            if (id !== null) setJustCreated({ id });
+          }}
+        />
+      )}
     </aside>
   );
 }

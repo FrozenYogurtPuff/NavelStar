@@ -153,7 +153,11 @@ describe("空包开工引导", () => {
   it("creates the first chapter and opens it", async () => {
     const session = openEmpty("write");
 
-    fireEvent.click(screen.getByRole("button", { name: /新建章/ }));
+    // 2026-09-12 起「卷与章」右边那颗是「+ 新增卷」，不建章了；空书引导第 ③ 条自带
+    // 一颗「建第一章」（作者：「一个卷都没有时，章建进「未分卷」」）。限定在引导块里取。
+    fireEvent.click(
+      within(screen.getByTestId("empty-onboarding")).getByRole("button", { name: "建第一章" }),
+    );
     await settleWrites();
 
     const sent = requestsTo("/chapters");
@@ -177,7 +181,9 @@ describe("空包开工引导", () => {
   it("puts that chapter in the tree where it can be clicked", async () => {
     const session = openEmpty("write");
 
-    fireEvent.click(screen.getByRole("button", { name: /新建章/ }));
+    fireEvent.click(
+      within(screen.getByTestId("empty-onboarding")).getByRole("button", { name: "建第一章" }),
+    );
     await settleWrites();
     const created = session().chapterId;
 
@@ -198,10 +204,11 @@ describe("空包开工引导", () => {
    * AC7。断言的是**控件**，不是那句文案：一句「这个包是空的」谁都写得出来，
    * 而作者要的是三件事按得下去。
    *
-   * 三件事在屏幕上不在一处——起名和建线摆进空态那一块，建章就是它下面那个
-   * 常驻按钮（岔路 C-甲：一处实现，两处摆放，不做只在空包里存在的向导）。
-   * 所以前两条限定在空态块内取：顶栏那个起名控件是常驻的，不限定的话空态块
-   * 整块删掉它照样能取到。
+   * ~~三件事在屏幕上不在一处——起名和建线摆进空态那一块，建章就是它下面那个
+   * 常驻按钮（岔路 C-甲：一处实现，两处摆放，不做只在空包里存在的向导）。~~
+   * 2026-09-12 起「卷与章」右边那颗成了「+ 新增卷」，建章不在那里了，所以第三件事也
+   * 摆进空态块：一颗「建第一章」（建进「未分卷」）。三条于是**都**限定在空态块内取：
+   * 顶栏那个起名控件是常驻的，不限定的话空态块整块删掉它照样能取到。
    */
   it("puts all three ways to start on the empty tree", () => {
     openEmpty("write");
@@ -213,8 +220,8 @@ describe("空包开工引导", () => {
     expect(
       within(block).getByRole("textbox", { name: "新建故事线" }),
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: /新建章/ }),
-    ).toBeInTheDocument();
+    expect(within(block).getByRole("button", { name: "建第一章" })).toBeInTheDocument();
+    // 抬头那一颗不再建章：「卷与章」右边那颗是「+ 新增卷」，第 ③ 条的字也说的是它。
+    expect(block.textContent ?? "").toContain("「+ 新增卷」");
   });
 });

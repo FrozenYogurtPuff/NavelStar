@@ -479,7 +479,7 @@ describe("正文 · 打的字进得了包", () => {
 
     let created = "";
     act(() => {
-      created = session().createChapter("新的一章");
+      created = session().createChapter("新的一章", null);
     });
     await waitFor(() => expect(of(calls, "/api/chapters")).toHaveLength(1));
 
@@ -528,7 +528,7 @@ describe("新建章 · 标题里的号在进系统之前就剥掉", () => {
 
     let created = "";
     act(() => {
-      created = session().createChapter("第三章 青绫纸");
+      created = session().createChapter("第三章 青绫纸", null);
     });
 
     const made = session().planWork.chapters.find((one) => one.id === created);

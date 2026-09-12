@@ -13,6 +13,7 @@ import type { ThreadPin } from "./agent/activeThread";
 import {
   createBeat,
   createChapter as sendCreateChapter,
+  createVolume as sendCreateVolume,
   createConcept,
   createMaterial,
   createPlanNode,
@@ -89,7 +90,6 @@ import {
   removeTimeSubtree,
   tensedCardById,
   timeSubtreeIds,
-  volumeBuckets,
   type StoryTime,
 } from "./model";
 import { defaultMoments } from "./pickers";
@@ -126,6 +126,7 @@ import type {
   Work,
   WorldPane,
   WritingTarget,
+  Volume,
 } from "./types";
 
 export type CardKind = "concept" | "relation";
@@ -391,7 +392,16 @@ export type Session = {
     lineId: string,
     ask: (impact: StoryLineDeleteImpact | null) => boolean,
   ) => Promise<void>;
-  createChapter: (title: string) => string;
+  /**
+   * 建一章，落在**调用方指定的那一卷**的末尾；`volumeId: null` 是「未分卷」那一组。落点的
+   * 来由和它的代价写在实现头上。
+   */
+  createChapter: (title: string, volumeId: string | null) => string;
+  /**
+   * 建一卷，排在所有卷的最后（作者 2026-09-12：「点击后弹出窗口新建卷名」）。卷名去掉首尾
+   * 空白后为空就**什么都不做**、回 `null`——弹窗那一头已经挡了，这一道是底线。
+   */
+  createVolume: (title: string) => string | null;
   /**
    * 改一章的名字。空标题（`trim` 之后什么都不剩）**在这里就挡掉**：一个请求都不发，
    * 名字也不动。后端 `update_chapter` 里有同一道，两道都要——服务端那道是底线，这
@@ -606,6 +616,9 @@ const copyPlanNode = (node: PlanNode): PlanNode => ({
  * 一章的拷贝。`beats` 是对象数组，照 `copyPlanNode` 的理由连它们一起拷——本地那份
  * 章表被改到时不能顺着引用改到「磁盘上那份」。
  */
+/** 卷只有平的四格，浅拷就够。和 `copyChapter` 并排，好让写入链那一槽的已确认值不和屏幕上那份共用对象。 */
+const copyVolume = (volume: Volume): Volume => ({ ...volume });
+
 const copyChapter = (chapter: Chapter): Chapter => ({
   ...chapter,
   beats: chapter.beats.map((beat) => ({ ...beat })),
@@ -1114,6 +1127,14 @@ function SessionState({
   );
   const chaptersRef = useRef(chapters);
   /**
+   * 卷。**这一单之前它只从 `work` 上读**：没有任何界面建得出卷（上面那段说的「三片」里没有它）。
+   * 作者 2026-09-12 在「卷与章」上加了「+ 新增卷」，于是卷也有了「屏幕上已经变了、包里还没
+   * 有」的中间态，和章一样要一份本地状态、一个 ref、一个槽（`volumes`）。卷纲不在这里改——
+   * 那一层是 `outlines` 盖在上面的覆盖层。
+   */
+  const [volumes, setVolumesState] = useState<Volume[]>(() => work.volumes.map(copyVolume));
+  const volumesRef = useRef(volumes);
+  /**
    * Bumped by the service on every write. Kept in state so `planWork` stops
    * quoting the revision the page was loaded at; nothing waits on it and
    * nothing is blocked by it (parent design 3.2).
@@ -1184,6 +1205,7 @@ function SessionState({
   workTitleRef.current = workTitle;
   storyLinesRef.current = storyLines;
   chaptersRef.current = chapters;
+  volumesRef.current = volumes;
   timeNodesRef.current = timeNodes;
   beatsByChapterRef.current = beatsByChapter;
   materialsRef.current = materials;
@@ -1231,7 +1253,7 @@ function SessionState({
       concepts,
       relations,
       materials,
-      volumes: work.volumes.map((volume) => ({
+      volumes: volumes.map((volume) => ({
         ...volume,
         outline:
           volume.id in outlines.volumes
@@ -1257,6 +1279,7 @@ function SessionState({
       workTitle,
       storyLines,
       chapters,
+      volumes,
       timeNodes,
       concepts,
       relations,
@@ -1325,6 +1348,11 @@ function SessionState({
   const setChapters = (next: Chapter[]) => {
     chaptersRef.current = next;
     setChaptersState(next);
+  };
+
+  const setVolumes = (next: Volume[]) => {
+    volumesRef.current = next;
+    setVolumesState(next);
   };
 
   /** 失败横条里这个时刻叫什么。 */
@@ -1877,6 +1905,7 @@ function SessionState({
     workTitle: Slot<string>;
     storyLines: Slot<StoryLine[]>;
     chapters: Slot<Chapter[]>;
+    volumes: Slot<Volume[]>;
     outlines: Slot<OutlineDrafts>;
   } | null>(null);
   if (reservedSlotsRef.current === null) {
@@ -2057,6 +2086,16 @@ function SessionState({
         initial: work.chapters.map(copyChapter),
       }),
       /**
+       * 卷，自成一槽（2026-09-12「+ 新增卷」起才有写入）。**只管卷这一张表本身**：卷纲在
+       * `outlines`，卷底下有哪些章在 `chapters`。所以回滚一次建卷，放回去的只是少了那一卷的
+       * 卷表，章和卷纲一个字都不碰。
+       */
+      volumes: queue.register<Volume[]>({
+        read: () => volumesRef.current,
+        restore: (confirmed) => setVolumes(confirmed.map(copyVolume)),
+        initial: work.volumes.map(copyVolume),
+      }),
+      /**
        * 卷章纲目，自成一槽。见 `outlines` 的声明——它既不能借 `chapters`（那一槽
        * 只管结构），也不能借 `chapterTexts`（那一槽的已确认值要拿去重排正文 job）。
        *
@@ -2085,13 +2124,14 @@ function SessionState({
   const workTitleSlot = reservedSlotsRef.current.workTitle;
   const storyLineSlot = reservedSlotsRef.current.storyLines;
   const chapterSlot = reservedSlotsRef.current.chapters;
+  const volumeSlot = reservedSlotsRef.current.volumes;
   const outlineSlot = reservedSlotsRef.current.outlines;
 
   /** 失败横条里这一段纲目叫什么。 */
   const outlineLabel = (scope: "volume" | "chapter", id: string): string => {
     const found =
       scope === "volume"
-        ? work.volumes.find((item) => item.id === id)
+        ? volumesRef.current.find((item) => item.id === id)
         : chaptersRef.current.find((item) => item.id === id);
     return found?.title ?? id;
   };
@@ -2338,24 +2378,28 @@ function SessionState({
    * 一章，建完不切过去，和一个没有 `onClick` 的装饰按钮在屏幕上是同一个样子。
    *
    * 名字过一道 `normalizeChapterTitle`：号归系统管（作者 2026-09-10），章名里不许
-   * 写号。今天唯一的调用点传的是写死的「新的一章」（`VariantAWrite.tsx` 的〔＋新建
-   * 章〕），剥不掉任何东西；但这是 session 接口上对外的一个口子，剥这一下是给下一
-   * 个调用点准备的，不是给今天这个。
+   * 写号。~~今天唯一的调用点传的是写死的「新的一章」（`VariantAWrite.tsx` 的〔＋新建
+   * 章〕）~~ 今天的调用点（卷那一行的〔＋〕、没有卷时「未分卷」那一行的〔＋〕、空书引导
+   * 那颗「建第一章」，都在 `VariantAWrite.tsx`）传的都是写死的「新的一章」，剥不掉任何
+   * 东西；但这是 session 接口上对外的一个口子，剥这一下是给下一个调用点准备的，不是给
+   * 今天这几个。
    *
    * 剥完是空串就**原样传下去**，不在这里兜底成「未命名」：`createChapter` 得还一个
    * id 回去，没有「什么都不做」这个选项，而编一个名字是替作者做主。抬头那边空名有
    * 兜底（`chapterName === "" ? "未命名"`），真要挡得由调用方在按下去之前挡。
    */
-  const createChapter = (rawTitle: string): string => {
+  const createChapter = (rawTitle: string, volumeId: string | null): string => {
     const title = normalizeChapterTitle(rawTitle);
     const id = ulid();
     /**
-     * 落点：**全书最后一格**。
+     * 落点：~~**全书最后一格**。~~ **调用方指定的那一卷的末尾**（`volumeId`；`null` 是
+     * 「未分卷」那一组）。
      *
      * ~~建在当前章所在的那一卷里、位置接在当前章后面；没有当前章、或当前章本来就
      * 在卷外，才落到卷外那一组的末尾（`design.md:79-80`，判据 AC10）。~~
      *
-     * **作者 2026-09-09 实测把这条规则推翻了**，原话：「点击新建章时应该在最后添加
+     * ~~**作者 2026-09-09 实测把这条规则推翻了**~~（09-09 那一条自己也在 09-12 被入口
+     * 改版带着换掉了，见下面），原话：「点击新建章时应该在最后添加
      * 新一章。且目前新建章节后，编号出现冲突：正文标题处不会分配章节号，缺少第X章；
      * 左侧栏直接重现冲突编号。」
      *
@@ -2365,17 +2409,31 @@ function SessionState({
      * 新章退出来的号是 2，第二章标题里写着的也是 2，侧栏两行都印 2。落在最后就没有
      * 这回事：它排在所有已有章之后，谁的序号都不会被它挪动。
      *
-     * 「最后一格」取的是 `volumeBuckets` 的最后一桶——侧栏那棵树画的就是它，而它和
+     * ~~「最后一格」取的是 `volumeBuckets` 的最后一桶——侧栏那棵树画的就是它，而它和
      * `buildNarrativeOrder` 是同一个顺序（卷按 `volumes` 排、卷内按 `chapters` 数组
      * 排、认不到卷的章排在所有卷之后），所以「树上最后那一行」和「叙述序号最大的那
-     * 一章」是同一格，不必在这里再排一次。
+     * 一章」是同一格，不必在这里再排一次。~~ 2026-09-12 起不再挑「最后一桶」，见下面。
      *
-     * 空包一桶都没有，于是落 `volumeId: null`，也就是侧栏那个「未分卷」桶（岔路
-     * B-甲）：为了建第一章先逼作者建一个卷，是在开工的门槛上再加一层。
+     * ~~空包一桶都没有，于是落 `volumeId: null`，也就是侧栏那个「未分卷」桶（岔路
+     * B-甲）：为了建第一章先逼作者建一个卷，是在开工的门槛上再加一层。~~
+     *
+     * **作者 2026-09-12 改了入口**：「现在原本的+改成「+ 新增卷」，点击后弹出窗口新建卷名。
+     * 在卷上最右侧添加+号，点击+号后在该卷结尾新增章节。」所以落点跟着入口走：点的是哪一卷
+     * 上的〔＋〕，就落在哪一卷的末尾——调用方递 `volumeId`，这里不再自己挑「最后一桶」。
+     * 「未分卷」那一组照作者同一天的另一句：「一个卷都没有时，章建进「未分卷」；有了卷以后
+     * 只建进卷里。」——书里没有卷时空书引导那颗「建第一章」和「未分卷」那一行的〔＋〕递
+     * `null`；有了卷，界面上就不再有递 `null` 的入口。岔路 B-甲（第一章不必先建卷）因此照旧
+     * 成立。
+     *
+     * **代价，量过的**：章号只看「它在书里排第几」（`chapterHeading` 读 `buildNarrativeOrder`：
+     * 卷按 `volumes` 排、卷内按章表数组排、认不到卷的排在所有卷之后）。在卷一末尾建一章，
+     * **排在它后面的每一章**——卷二及以后每一卷、以及「未分卷」里的每一章——号都往后挪一格。
+     * 09-09 那条担心的是「撞号」：两行印同一个号，成因是标题里写着的号没跟着位置挪。
+     * 2026-09-10 起章名里不许写号（`normalizeChapterTitle`：新建 / 改名 / 导入三个口子都剥，
+     * 旧数据由后端 schema migration 5 洗掉），号只剩位置这一个来源，所以现在是**挪号、不撞
+     * 号**。守卫是 `volume-entry.test.tsx` 那条「在卷一末尾建一章：卷二每一章的号往后挪一
+     * 格，没有两行同号」。
      */
-    const buckets = volumeBuckets({ ...work, chapters: chaptersRef.current });
-    const volumeId: string | null =
-      buckets[buckets.length - 1]?.volume?.id ?? null;
     /**
      * 递一个**必定越界**的数进去，意思就是「那一卷的末尾」。
      *
@@ -2428,6 +2486,34 @@ function SessionState({
           title,
         }),
       confirm: (held) => insertChapterAt(held, copyChapter(stored), stored.position),
+      describe: { scope: "卷章", subject: title, action: "create" },
+    });
+    return id;
+  };
+
+  /**
+   * 建一卷（作者 2026-09-12：「现在原本的+改成「+ 新增卷」，点击后弹出窗口新建卷名。」）。
+   *
+   * **排在所有卷的最后**：`position` 发的就是眼下的卷数。后端 `POST /volumes` 对越界是钳到
+   * 末尾（和建章那条拒绝越界不一样），但这一侧不靠那一下——发出去的本来就是末尾那一格的号。
+   *
+   * 卷名只去首尾空白，**不剥「第X卷」**：卷名今天没有规范化规则，作者没裁（章名那条是
+   * 2026-09-10 专门裁的）。去完为空就什么都不做、回 `null`——服务端对空标题回 422，这一道
+   * 挡在它前面，不让作者看着一卷冒出来又被弹回去。
+   *
+   * 走写入链上卷那一槽，形状照 `createChapter`：先乐观放进本地、再排一笔 `POST`、确认时往
+   * 已确认值上补同一卷。修订历史由后端全局的 `history_write_guard` 记（和建章同形状），这一
+   * 侧不另记。
+   */
+  const createVolume = (rawTitle: string): string | null => {
+    const title = rawTitle.trim();
+    if (title === "") return null;
+    const id = ulid();
+    const volume: Volume = { id, position: volumesRef.current.length, title, outline: "" };
+    setVolumes([...volumesRef.current, copyVolume(volume)]);
+    volumeSlot.write({
+      send: () => sendCreateVolume({ id, position: volume.position, title }),
+      confirm: (held) => [...held, copyVolume(volume)],
       describe: { scope: "卷章", subject: title, action: "create" },
     });
     return id;
@@ -3615,6 +3701,7 @@ function SessionState({
     setTitle(next.title);
     setStoryLines(next.lines.map((line) => ({ ...line })));
     setChapters(next.chapters.map(copyChapter));
+    setVolumes(next.volumes.map(copyVolume));
     setTimeNodes(next.timeNodes.map((node) => ({ ...node })));
     setConcepts(next.concepts.map(copyTensed));
     setRelations(next.relations.map(copyTensed));
@@ -3659,6 +3746,7 @@ function SessionState({
     workTitleSlot.commit(next.title);
     storyLineSlot.commit(next.lines.map((line) => ({ ...line })));
     chapterSlot.commit(next.chapters.map(copyChapter));
+    volumeSlot.commit(next.volumes.map(copyVolume));
     timeSlot.commit(next.timeNodes.map((node) => ({ ...node })));
     chapterTimePointSlot.commit(
       Object.fromEntries(
@@ -3878,6 +3966,7 @@ function SessionState({
       createStoryLine,
       deleteStoryLine,
       createChapter,
+      createVolume,
       renameChapter,
       deleteChapter,
       insertPlanNode,

@@ -1156,6 +1156,18 @@ export function createChapter(body: ChapterCreateBody): Promise<WriteResult> {
   return send("/chapters", "POST", body);
 }
 
+export type VolumeCreateBody = Body<"post_volume_volumes_post">;
+
+/**
+ * 建一卷（be `cbedb52`，作者 2026-09-12「+ 新增卷」）。三个字段全是必填：`id` 由前端生成，
+ * 和建章一样。标题服务端去首尾空白、去完为空回 422，撞 id 回 409；`position` 大于卷数时服务端
+ * **钳到末尾**——和建章那条拒绝越界不一样，但会话那一头照样发眼下的卷数，不靠这一下。
+ * 键集合由 `contract.ts` 的 `_VolumeCreateBodyKeys` 钉着。
+ */
+export function createVolume(body: VolumeCreateBody): Promise<WriteResult> {
+  return send("/volumes", "POST", body);
+}
+
 export type ChapterPatchBody = Patch<
   "patch_chapter_chapters__chapter_id__patch",
   Chapter

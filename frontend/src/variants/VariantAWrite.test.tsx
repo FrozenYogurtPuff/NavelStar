@@ -674,14 +674,17 @@ describe("正文抬头 · 标题点一下就地改名", () => {
    * 作者原话的最后一句：「在点击右上角 + 按钮后，左侧栏自动滚动到最后，此时已经
    * 添加了新的章节槽位。此时正文章节部分标题区域focus，可以更改标题。」
    *
-   * 前半句（侧栏滚到最后）由「新建章挪到右上角那颗 +」那一族钉；这一条钉后半句：
-   * **不用再点一下标题**，建完手就在标题上，直接打字就是新名字。
+   * 2026-09-12 起建章的那一颗挪到了卷那一行最右边（抬头那颗成了「+ 新增卷」），这句话的后半
+   * 句照旧成立、跟着挪：前半句（树滚过去）由「抬头那颗是「+ 新增卷」」那一族钉；这一条钉后半
+   * 句：**不用再点一下标题**，建完手就在标题上，直接打字就是新名字。
    */
-  it("右上角那颗 + 建完一章，正文标题当场是编辑态而且拿到了焦点", async () => {
+  it("卷上那颗〔＋〕建完一章，正文标题当场是编辑态而且拿到了焦点", async () => {
     openWrite();
     const structure = screen.getAllByRole("complementary")[0];
 
-    fireEvent.click(within(structure).getByRole("button", { name: /新建章/ }));
+    fireEvent.click(
+      within(structure).getByRole("button", { name: `在「${work.volumes[0].title}」末尾新建一章` }),
+    );
     await settleWrites();
 
     const field = titleField();
@@ -2083,31 +2086,23 @@ describe("节拍范围提示语 · 说清楚一次回车就是一段", () => {
 });
 
 // ---------------------------------------------------------------------------
-// 非空包里的〔＋新建章〕（AC10）
+// 卷上那颗〔＋〕：在这一卷的末尾建章（非空包，AC10 的后身）
 // ---------------------------------------------------------------------------
 
 /**
  * ~~落点规则在 `design.md:79-80`：建在**当前章所在的卷**里、接在它后面；当前章
  * 没有卷（或没有当前章）才落到卷外末尾。~~
  *
- * **这条规则 2026-09-09 被作者实测推翻了**，原话：「点击新建章时应该在最后添加新
- * 一章。且目前新建章节后，编号出现冲突：正文标题处不会分配章节号，缺少第X章；左
- * 侧栏直接重现冲突编号。」——落在中间就会撞号：新的一章没有作者写的「第X章」，
- * `chapterHeading` 于是退到「它在书里排第几」，而它插进去之后**后面每一章的序号都
- * 往后挪了一格，它们自己标题里写着的号却没挪**。站在第一章上新建，新章排第 2、退
- * 出来的号是「2」，而第二章标题里写着的也是「2」，侧栏两行都印 2。
+ * ~~**这条规则 2026-09-09 被作者实测推翻了**……现在的规则是一句话：**落在全书最后一格**
+ * ——`volumeBuckets` 的最后一桶、那一桶的末尾。~~
  *
- * 现在的规则是一句话：**落在全书最后一格**——`volumeBuckets` 的最后一桶、那一桶的
- * 末尾。新的一章排在所有已有章之后，谁的序号都不会被它挪。
+ * **2026-09-12 作者改了入口**：「现在原本的+改成「+ 新增卷」……在卷上最右侧添加+号，点击
+ * +号后在该卷结尾新增章节。」所以落点跟着入口走：点的是哪一卷上的〔＋〕，就落在哪一卷的
+ * 末尾。有了卷之后「未分卷」那一行不再挂〔＋〕（作者同一天：「一个卷都没有时，章建进
+ * 「未分卷」；有了卷以后只建进卷里。」）。
  *
- * 附一句：2026-09-10 之后**撞号这条路本身也堵死了**——号一律由 `chapterHeading` 按
- * 位置算，标题里再也不存号，插在中间也撞不出两个 2。落点规则照旧留在最后一格，那是
- * 作者定的行为（「点击新建章时应该在最后添加新一章」），不是撞号的补丁。
- *
- * 空包那两条判据（AC5 / AC6）考不到这件事——包里一个卷都没有，无条件
- * `volumeId: null` 照样绿。所以这两条测的是非空包，而且**两半都要在**：只测样例书
- * 的话，「无条件取最后一个 `volume`」也能绿，而卷外那一组排在所有卷之后，它才是真
- * 正的末尾。
+ * 这一族**必须点第一卷**：样例书有两卷，全书最后一桶是卷二。点卷二的〔＋〕的话，「无条件
+ * 落在全书最后一桶」这种退回旧规矩的写法照样绿。
  */
 /** 写入排在队列里发，所以断言之前要把队列跑完。同 `session.test.tsx`。 */
 async function settleWrites() {
@@ -2153,158 +2148,136 @@ const workWithLooseChapters: Work = {
   ],
 };
 
-describe("非空包里的〔＋新建章〕", () => {
-  it("puts the new chapter at the end of the book, not next to the cursor", async () => {
-    openWrite();
-    // 光标在第三章「青绫纸」——卷一里的第三章，`volumeId: "v1"`、`position: 2`。
+/** 卷那一行最右边那颗〔＋〕。可访问名里带着卷名：一行一颗，认的就是这一卷。 */
+function addChapterIn(title: string) {
+  const structure = screen.getAllByRole("complementary")[0];
+  return within(structure).getByRole("button", { name: `在「${title}」末尾新建一章` });
+}
 
-    fireEvent.click(screen.getByRole("button", { name: /新建章/ }));
+describe("卷上那颗〔＋〕：在这一卷末尾建章", () => {
+  const first = work.volumes[0];
+  const inFirst = work.chapters.filter((chapter) => chapter.volumeId === first.id);
+
+  it("点第一卷的〔＋〕，落在第一卷的末尾——不是全书最后一桶，也不是这一卷开头", async () => {
+    // 地基：样例书有两卷，第一卷不是最后一桶，而且第一卷里不止一章——不然「末尾」和
+    // 「开头」分不开。
+    expect(work.volumes.length).toBeGreaterThanOrEqual(2);
+    expect(inFirst.length).toBeGreaterThan(1);
+    openWrite();
+
+    fireEvent.click(addChapterIn(first.title));
     await settleWrites();
 
     const sent = chapterCreations();
     expect(sent).toHaveLength(1);
-    // 全书最后一格是卷二的末尾，**不是**光标所在的卷一、更不是紧接着第三章。
-    expect(sent[0].body.volumeId).toBe("v2");
-    // 卷二里原有两章（旧档重启 0、认纸 1），新的一章排 2。
-    //
-    // 发出去的这个数是 `insertChapterAt` **夹过之后**读回来的：会话那边递进去的
-    // 是全书章数 8，「大得越界就是末尾」，夹到卷内两端的规则只该有一份。8 要是
-    // 原样发出去，服务端 `_insert_at` 对越界是拒绝而不是夹（`design.md §4.1`）。
-    expect(sent[0].body.position).toBe(2);
+    expect(sent[0].body.volumeId).toBe(first.id);
+    // 这一卷原有 N 章，新的一章排 N。发出去的这个数是 `insertChapterAt` **夹过之后**读回来
+    // 的：会话那边递进去的是全书章数，服务端 `_insert_at` 对越界是拒绝而不是夹。
+    expect(sent[0].body.position).toBe(inFirst.length);
   });
 
   /**
-   * 规则的另一半。**这一条是拿来防「无条件取最后一个 `volume`」的**：包里有卷，
-   * 但卷外那一组排在所有卷之后（`volumeBuckets` / `buildNarrativeOrder` 同一口径），
-   * 所以有卷外章的时候，全书最后一格在卷外，不在卷二。
-   *
-   * 光标特意停在卷一里的一章上：落点和光标在哪儿从此没有关系。
+   * 有卷的时候，「未分卷」那一行**不挂**〔＋〕：作者「有了卷以后只建进卷里」。卷外那两章照旧
+   * 在那一桶里、照旧点得到——拿走的只是往那一桶里再建一章的入口。
    */
-  it("lands outside the volumes when the loose chapters are what comes last", async () => {
+  it("书里有卷时，「未分卷」那一行不挂〔＋〕", () => {
     render(
       <SessionProvider work={workWithLooseChapters} initialSurface="write">
         <VariantA />
       </SessionProvider>,
     );
-    goToChapter("青绫纸");
+    const structure = screen.getAllByRole("complementary")[0];
 
-    fireEvent.click(screen.getByRole("button", { name: /新建章/ }));
-    await settleWrites();
-
-    const sent = chapterCreations();
-    expect(sent).toHaveLength(1);
-    expect(sent[0].body.volumeId).toBeNull();
-    // 卷外那一组的末尾：断简 0、残页 1，新的一章排 2。
-    expect(sent[0].body.position).toBe(2);
+    expect(within(structure).getByText("未分卷")).toBeInTheDocument();
+    expect(
+      within(structure).queryByRole("button", { name: "在「未分卷」末尾新建一章" }),
+    ).toBeNull();
+    // 真的卷那两行都挂着。
+    for (const volume of work.volumes) expect(addChapterIn(volume.title)).toBeInTheDocument();
   });
 
   /**
-   * 作者报的那个症状本身：**侧栏不再有两行印着同一个号。**
-   *
-   * 上面两条钉的是发出去的 `volumeId / position`，钉不到屏幕。而作者看见的是
-   * 「左侧栏直接重现冲突编号」——旧规则下站在第一章上新建，新的一章插进第一、二章
-   * 之间，它标题里没有「第X章」，`chapterHeading` 退到叙述序号给出 2；第二章标题里
-   * 作者当时自己写着「第二章」，也印 2。两行都是 2。
-   *
-   * 所以这一条特意**站在第一章上**：旧规则正是在这里撞号，落点改到最后之后，新的
-   * 一章拿到 9，前面八章的号一个都没动。
-   *
-   * ~~两行都是 2 这条路~~ 2026-09-10 起已经走不通了（号只按位置算），但这一条守的
-   * 是**落点**，不是撞号的成因——落点要是又挪回中间，第 9 行照样红。
+   * **代价**：章号只看它在书里排第几。在卷一末尾建一章，排在它后面的每一章——卷二那两章
+   * ——号都往后挪一格。09-09 那次担心的「撞号」来自标题里写着号；标题里写号 2026-09-10 起
+   * 被禁了，号只剩位置这一个来源，所以现在是**挪号、不撞号**。这一条两件一起钉：挪了，而且
+   * 没有两行同号。
    */
-  it("新建之后侧栏没有两行印着同一个号", async () => {
+  it("在卷一末尾建一章：卷二每一章的号往后挪一格，没有两行同号", async () => {
     openWrite();
     goToChapter("入司");
+    const lastInFirst = inFirst[inFirst.length - 1];
+    const before = {
+      lastInFirst: chapterNumber(lastInFirst.title),
+      travel: chapterNumber("旧档重启"),
+      paper: chapterNumber("认纸"),
+    };
 
-    fireEvent.click(screen.getByRole("button", { name: /新建章/ }));
+    fireEvent.click(addChapterIn(first.title));
     await settleWrites();
 
-    // 排在全书第九个，所以是 9——不是插在中间挤出来的 2。
-    expect(chapterNumber("新的一章")).toBe("9");
-    // 名册排在全书第二，它的号从头到尾就该是 2，不该被谁挤走也不该被谁撞上。
-    expect(chapterNumber("名册")).toBe("2");
-    const shown = [
-      "入司",
-      "名册",
-      "青绫纸",
-      "南市",
-      "火班",
-      "对质",
-      "旧档重启",
-      "认纸",
-      "新的一章",
-    ].map(chapterNumber);
+    // 新的一章接在卷一最后那一章后面。
+    expect(chapterNumber("新的一章")).toBe(String(Number(before.lastInFirst) + 1));
+    // 卷一最后那一章不动；卷二那两章各往后挪一格。
+    expect(chapterNumber(lastInFirst.title)).toBe(before.lastInFirst);
+    expect(chapterNumber("旧档重启")).toBe(String(Number(before.travel) + 1));
+    expect(chapterNumber("认纸")).toBe(String(Number(before.paper) + 1));
+    const shown = [...work.chapters.map((chapter) => chapter.title), "新的一章"].map(chapterNumber);
     expect(new Set(shown).size).toBe(shown.length);
   });
 });
 
 // ---------------------------------------------------------------------------
-// 新建章那颗按钮挪到了右上角
+// 抬头那颗是「+ 新增卷」，不再建章
 // ---------------------------------------------------------------------------
 
 /**
- * 作者 2026-09-09 实测：「最后，删掉这里的新建章，取而代之使用目前左侧右上角的 +
- * 按钮实现新建章。在点击右上角 + 按钮后，左侧栏自动滚动到最后，此时已经添加了新的
- * 章节槽位。」
+ * ~~作者 2026-09-09 实测：「最后，删掉这里的新建章，取而代之使用目前左侧右上角的 +
+ * 按钮实现新建章。在点击右上角 + 按钮后，左侧栏自动滚动到最后……」~~
  *
- * 上面那一族（AC10）问的是**建出来的那一章落在哪**，按 `新建章` 这个名字找按钮，
- * 按钮挪到哪儿它们跟到哪儿。这一族问的是另外两件事：
+ * 2026-09-12 作者把抬头那一颗改成「+ 新增卷」，建章挪到每一卷那一行最右边的〔＋〕上。这一族
+ * 问的仍是那两件事，换了主语：
  *
- *  1. 名字叫「新建章」的按钮**只剩一颗**，而且它在抬头那一行上，不在树里；
- *  2. 建完侧栏自己滚到最后——**只滚树那一个容器**，而且**只在「刚建了一章」这一下
- *     滚**，不是每次重渲染都往下拽。
- *
- * 第 1 条里那个可读的名字是新加的：右上角这颗从前身子里只有一个 `+` 字形，读屏器
- * 那边读出来是一颗没有名字的按钮。测试找不到它只是顺带，真正的问题在读屏器那边。
+ *  1. 抬头那一行上是一颗印着「+ 新增卷」的按钮，侧栏里**没有**一颗叫「新建章」的按钮；
+ *  2. 建完侧栏把新的那一行滚到正中——**只滚树那一个容器**，量的是**刚建的那一行**（落点不
+ *     再是全书最后，「滚到底」不再对），而且**只在「刚建了」这一下滚**。
  */
-describe("新建章挪到右上角那颗 +", () => {
-  it("侧栏里叫「新建章」的按钮只剩抬头那一颗", () => {
+describe("抬头那颗是「+ 新增卷」", () => {
+  it("抬头那一行上是「+ 新增卷」，侧栏里没有叫「新建章」的按钮", () => {
     openWrite();
     const structure = screen.getAllByRole("complementary")[0];
 
-    const buttons = within(structure).getAllByRole("button", {
-      name: /新建章/,
-    });
+    const buttons = within(structure).getAllByRole("button", { name: "+ 新增卷" });
     expect(buttons).toHaveLength(1);
-    /*
-      认「在抬头那一行上」，不认 class：那一行上还站着「卷与章」。树里那颗和章行
-      同在滚动容器里，它的兄弟是一堆章，摸不到「卷与章」。
-
-      顺带也钉住了 dimmed 那条约束没丢——正是这一行（`VariantAWrite.tsx:323`）在
-      节拍模式下挂 `pointer-events-none opacity-35`，按钮长在它里面就跟着淡。
-    */
+    // 认「在抬头那一行上」，不认 class：那一行上还站着「卷与章」。
     expect(buttons[0].parentElement?.textContent).toContain("卷与章");
+    expect(within(structure).queryAllByRole("button", { name: /新建章/ })).toHaveLength(0);
   });
 
-  it("建完之后侧栏自己滚到最后，而且只滚了树那一个容器", async () => {
+  it("卷上〔＋〕建完之后，树把新的那一行滚到正中，而且只滚了树那一个容器", async () => {
     const probe = recordScrolls();
     openWrite();
     const structure = screen.getAllByRole("complementary")[0];
 
-    fireEvent.click(within(structure).getByRole("button", { name: /新建章/ }));
+    fireEvent.click(addChapterIn(work.volumes[0].title));
     await settleWrites();
 
-    // jsdom 没有排版，`scrollHeight` 恒为 0，钉不了「滚到了第几像素」——真数字在
-    // 浏览器里量（见 `VariantAWrite.tsx` 那个 effect 的注释）。这里钉得住的是
-    // **这一笔写到了哪个容器上**。
+    // jsdom 没有排版，钉不了「滚到了第几像素」——真数字在浏览器里量。钉得住的是**写的是哪个
+    // 容器、量的是哪一行**。不用 `scrolledRow`：它取「第一个量过、又不是容器的元素」，而这一页
+    // 上正文那边也在量东西（节拍的矩形），第一个未必是树上那一行。所以正着问：写的只有树，
+    // 刚建的那一行在被量过的里面。
     expect(probe.written).toHaveLength(1);
     const tree = probe.written[0] as HTMLElement;
-    expect(within(tree).getByText("认纸")).toBeInTheDocument();
-    // 抬头（「卷与章」和那颗 + 本身）在树**外面**：滚的要是整条侧栏，抬头会跟着
-    // 一起走出屏幕。
+    const row = within(tree).getByText("新的一章").closest("[data-tree-row]");
+    if (row === null) throw new Error("新的一章那一行不在树上");
+    expect(probe.measured).toContain(row);
+    // 抬头（「卷与章」和「+ 新增卷」本身）在树**外面**：滚的要是整条侧栏，抬头会跟着走。
     expect(tree.contains(within(structure).getByText("卷与章"))).toBe(false);
   });
 
   /**
-   * **点一下是一个动作，不是一份状态。**
-   *
-   * 写成「每次渲染都滚到底」或者「`chapters.length` 变了就滚到底」的话，作者点侧栏
-   * 上任意一章、删一章、甚至只是在正文里敲一个字（章字数跟着变、树跟着重画），侧栏
-   * 都会当场被拽到最后一行——他刚才看的那一段就没了。
-   *
-   * 所以这一条只做一件事：**开着探针把创作页整个用一遍，一次 `scrollTop` 都不许写。**
+   * **点一下是一个动作，不是一份状态。** 开着探针把创作页用一遍，一次 `scrollTop` 都不许写。
    */
-  it("光标换章不会把侧栏拽到最后", () => {
+  it("光标换章不会把侧栏拽走", () => {
     const probe = recordScrolls();
     openWrite();
 

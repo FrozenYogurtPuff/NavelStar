@@ -13,6 +13,7 @@ import type {
   BeatCreateBody,
   BeatPatchBody,
   ChapterCreateBody,
+  VolumeCreateBody,
   ChapterPatchBody,
   ChapterTextBody,
   MaterialCreateBody,
@@ -94,6 +95,15 @@ type _WorkFitsTheTransportShape = Assert<Work extends WorkDto ? true : false>;
 
 type _ChapterCreateBodyKeys = Assert<
   Same<keyof ChapterCreateBody, "id" | "volumeId" | "position" | "title">
+>;
+/**
+ * 建卷（2026-09-12「+ 新增卷」，be `cbedb52` 的 `POST /volumes`）。三格全是必填，照
+ * 建章那条的样子钉两道：键集合，和「今天哪几格必须发」。后端哪天给 `position` 一个缺省
+ * 值、或者多要一格，红在这里，不是红在某次建卷的 422 上。
+ */
+type _VolumeCreateBodyKeys = Assert<Same<keyof VolumeCreateBody, "id" | "position" | "title">>;
+type _VolumeCreateBodyRequired = Assert<
+  Same<RequiredKeys<VolumeCreateBody>, "id" | "position" | "title">
 >;
 /**
  * 键集合还不够，因为 **`keyof` 把可选键也算进来**：后端把 `position` 从必填放宽成

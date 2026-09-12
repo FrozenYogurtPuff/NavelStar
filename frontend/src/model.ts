@@ -1443,11 +1443,15 @@ export function spanLabel(work: Work, span: NarrativeSpan): string {
  * 章名里从此不许有号，写入的入口都过 `normalizeChapterTitle` 剥掉。~~写入那三个入
  * 口~~——「三个」在**前端**是数不出来的，那多半数的是后端那一侧。数得出来的说法：
  *
- * - **前端两处**：`session.tsx:2286`（`createChapter`）、`session.tsx:2405`
- *   （`renameChapter`）。（`VariantAWrite.tsx:3522` 那句是**注释**，说的是「上游已
+ * - **前端两处**：`session.tsx:2391`（`createChapter`）、`session.tsx:2568`
+ *   （`renameChapter`）。（`VariantAWrite.tsx:3855` 那句是**注释**，说的是「上游已
  *   经剥过了，这里不用剥第二遍」，不是入口，别数进去。）
- * - **后端另有三处**：`manuscript.py:96`（新建）、`manuscript.py:333`（改名）、
+ * - **后端另有三处**：`manuscript.py:104`（新建）、`manuscript.py:356`（改名）、
  *   `txt_import.py:80`（导入）。
+ *
+ *   （这几个行号 2026-09-12 重对过一遍：原来写的是 `session.tsx:2286 / 2405`、
+ *   `VariantAWrite.tsx:3522`、`manuscript.py:96 / 333`，前端三个和后端两个都已经漂走了；
+ *   `txt_import.py:80` 没漂。行号是会漂的，函数名才是认它们的凭据。）
  *
  * 已经落盘的旧数据由后端 schema migration 5 洗（`storage.py` 的
  * `_renormalize_chapter_titles`），那是迁移，不是入口，别数进上面任何一栏。
