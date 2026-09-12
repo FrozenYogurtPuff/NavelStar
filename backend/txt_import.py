@@ -138,8 +138,6 @@ def split_manuscript(text: str, overrides: dict[int, str] | None = None, filenam
         if len(tally) != 2:
             return
         (unit_more, count_more), (unit_less, count_less) = tally.most_common()
-        if count_more == count_less:
-            return
 
         def bucket(unit: str) -> str:
             return "chapter" if unit in _UNITS_CHAPTER else "volume"
@@ -148,12 +146,21 @@ def split_manuscript(text: str, overrides: dict[int, str] | None = None, filenam
             return
         if bucket(unit_more) == "chapter" and count_less < 2:
             return
+        if count_more == count_less:
+            # 2026-09-12 作者裁决：打平时谁先出现谁是卷；代价是大一级写在后面会分反，需导入后手改。
+            unit_volume = min(
+                tally,
+                key=lambda unit: min(c["line"] for c in accepted if c.get("unit") == unit),
+            )
+            unit_chapter = unit_less if unit_volume == unit_more else unit_more
+        else:
+            unit_volume, unit_chapter = unit_less, unit_more
         for candidate in accepted:
             if overrides.get(candidate["line"]) in {"volume", "chapter"}:
                 continue
-            if candidate.get("unit") == unit_more:
+            if candidate.get("unit") == unit_chapter:
                 candidate["kind"] = "chapter"
-            elif candidate.get("unit") == unit_less:
+            elif candidate.get("unit") == unit_volume:
                 candidate["kind"] = "volume"
 
     reclassify_by_unit_frequency()

@@ -1852,11 +1852,11 @@
       "expectedLines": [
         {
           "line": 1,
-          "kind": "chapter"
+          "kind": "volume"
         },
         {
           "line": 2,
-          "kind": "prose"
+          "kind": "chapter"
         },
         {
           "line": 3,
@@ -1864,7 +1864,7 @@
         },
         {
           "line": 4,
-          "kind": "chapter"
+          "kind": "volume"
         },
         {
           "line": 5,
@@ -2117,6 +2117,171 @@
       "overrides": {
         "2": "volume"
       }
+    },
+    "AM": {
+      "text": "第一篇 旧档\n第一卷 入司\n入司正文。\n第二篇 新档\n第二卷 名册\n名册正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "第一篇 旧档"
+        },
+        {
+          "line": 2,
+          "raw": "第一卷 入司"
+        },
+        {
+          "line": 3,
+          "raw": "入司正文。"
+        },
+        {
+          "line": 4,
+          "raw": "第二篇 新档"
+        },
+        {
+          "line": 5,
+          "raw": "第二卷 名册"
+        },
+        {
+          "line": 6,
+          "raw": "名册正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "volume"
+        },
+        {
+          "line": 2,
+          "kind": "chapter"
+        },
+        {
+          "line": 3,
+          "kind": "prose"
+        },
+        {
+          "line": 4,
+          "kind": "volume"
+        },
+        {
+          "line": 5,
+          "kind": "chapter"
+        },
+        {
+          "line": 6,
+          "kind": "prose"
+        }
+      ]
+    },
+    "AN": {
+      "text": "第一节 旧档\n第一章 入司\n入司正文。\n第二节 新档\n第二章 名册\n名册正文。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "第一节 旧档"
+        },
+        {
+          "line": 2,
+          "raw": "第一章 入司"
+        },
+        {
+          "line": 3,
+          "raw": "入司正文。"
+        },
+        {
+          "line": 4,
+          "raw": "第二节 新档"
+        },
+        {
+          "line": 5,
+          "raw": "第二章 名册"
+        },
+        {
+          "line": 6,
+          "raw": "名册正文。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "volume"
+        },
+        {
+          "line": 2,
+          "kind": "chapter"
+        },
+        {
+          "line": 3,
+          "kind": "prose"
+        },
+        {
+          "line": 4,
+          "kind": "volume"
+        },
+        {
+          "line": 5,
+          "kind": "chapter"
+        },
+        {
+          "line": 6,
+          "kind": "prose"
+        }
+      ]
+    },
+    "AO": {
+      "text": "第一章 入司\n第一卷 旧档\n正文一。\n第二章 名册\n第二卷 新档\n正文二。",
+      "lines": [
+        {
+          "line": 1,
+          "raw": "第一章 入司"
+        },
+        {
+          "line": 2,
+          "raw": "第一卷 旧档"
+        },
+        {
+          "line": 3,
+          "raw": "正文一。"
+        },
+        {
+          "line": 4,
+          "raw": "第二章 名册"
+        },
+        {
+          "line": 5,
+          "raw": "第二卷 新档"
+        },
+        {
+          "line": 6,
+          "raw": "正文二。"
+        }
+      ],
+      "expectedLines": [
+        {
+          "line": 1,
+          "kind": "chapter"
+        },
+        {
+          "line": 2,
+          "kind": "volume"
+        },
+        {
+          "line": 3,
+          "kind": "prose"
+        },
+        {
+          "line": 4,
+          "kind": "chapter"
+        },
+        {
+          "line": 5,
+          "kind": "volume"
+        },
+        {
+          "line": 6,
+          "kind": "prose"
+        }
+      ]
     }
   }
 }
