@@ -158,7 +158,7 @@ export function timePickerRows(work: Work): PickerRow[] {
         label: node.title,
         depth,
         selectable: false,
-        hint: `${held} 时刻`,
+        hint: `${held} 个时间点`,
         expandable: held > 0,
         place: { parentId: node.parentId, position: node.position },
       };

@@ -176,8 +176,8 @@ export function PickerHost({ children }: { children: ReactNode }) {
               </span>
               <span className="text-[12px] text-[#a0958a]">
                 {request.unbound === "forever"
-                  ? "不绑定时间点，晚于全部时刻"
-                  : "不绑定时间点，早于全部时刻"}
+                  ? "不绑定时间点，晚于全部时间点"
+                  : "不绑定时间点，早于全部时间点"}
               </span>
             </button>
           }
@@ -294,7 +294,7 @@ function MomentPicker({
             <span className="text-[12px] text-[#9a5a00]">← 此刻</span>
           )}
           <span className="flex-1 text-[12px] text-[#a0958a]">
-            不绑定时间点，早于全部时刻
+            不绑定时间点，早于全部时间点
           </span>
           {initialTaken && (
             <span className="text-[12px] text-[#8b5716]">✓ 已选</span>

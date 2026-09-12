@@ -157,7 +157,7 @@ async function ask(text: string) {
 /**
  * 把屏幕上的工具块挨个点开。
  *
- * 工具块默认是折叠的，折叠时标题只说得出**调了什么**（`工具 · 读取时刻`），
+ * 工具块默认是折叠的，折叠时标题只说得出**调了什么**（`工具 · 读取时间点`），
  * 摘要那一行要展开才在屏幕上。下面几条问的还是原来那件事——「这四个查表分别接上
  * 了没有」——只是读摘要之前先得把块打开。
  */
@@ -287,7 +287,7 @@ describe("页边协作接进 MarginPanel", () => {
   it("时刻标题从这一头就接上了 —— 摘要里是标题，不是那个 id", async () => {
     // `CollabThread.test.tsx` 那条钉的是这一格自己那三层，查表是**喂**进去的：
     // 这一头忘了接、或者接了个 `() => null`，那边一条都不会红，而屏幕上只会
-    // 从「读取时刻 · 青绫抵司」悄悄变成「读取时刻 · t3」——一个看着很正常的 id。
+    // 从「读取时间点 · 青绫抵司」悄悄变成「读取时间点 · t3」——一个看着很正常的 id。
     // 所以这条从 `VariantAWrite` 进来，查的是真的 `session.planWork.timeNodes`。
     const point = work.timeNodes.find((item) => item.id === "t3");
     if (point === undefined) throw new Error("fixture broken: 时间轴上没有 t3");
@@ -308,9 +308,9 @@ describe("页边协作接进 MarginPanel", () => {
     await openToolBlocks();
 
     await waitFor(() =>
-      expect(screen.getByText(`读取时刻 · ${point.title}`)).toBeInTheDocument(),
+      expect(screen.getByText(`读取时间点 · ${point.title}`)).toBeInTheDocument(),
     );
-    expect(screen.queryByText(/读取时刻 · t3/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/读取时间点 · t3/)).not.toBeInTheDocument();
   });
 
   it("焦点头是那个稳定写法，脉络 id 从焦点算出来", async () => {

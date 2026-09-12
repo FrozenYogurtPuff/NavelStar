@@ -20,7 +20,9 @@
  * 摘要句（`toolSummary.ts`）是**这一次**调用干了什么（「读取计划节点 · 南市放火」），
  * 这张表是**这个工具**叫什么（「读取计划节点」）。两者有一部分字重合是自然的，作者
  * 举的例子里也是这样。所以这里选词一律**跟着摘要句里已有的说法走**：摘要说「设定卡」
- * 就不写「概念卡」，摘要说「时刻」就不写「时间点」。同一样东西在同一屏上换个叫法，
+ * 就不写「概念卡」，~~摘要说「时刻」就不写「时间点」。~~（2026-09-12 起这一族和摘要句一起换成「时间点」：作者照
+ * 08-15 PRD「界面上不再出现『时刻』」裁定屏幕上的「时刻」都改掉。跟着摘要句走这条规矩
+ * 没变，变的是摘要句本身。）同一样东西在同一屏上换个叫法，
  * 比英文名还难认。
  *
  * ## 齐不齐由合同说了算
@@ -36,16 +38,16 @@ export const TOOL_NAMES_IN_CHINESE: Readonly<Record<string, string>> = {
   read_setting_card: "读取设定卡",
   read_plan_node: "读取计划节点",
   read_material: "读取资料卡",
-  read_timeline: "读取时刻",
+  read_timeline: "读取时间点",
   read_card_versions: "读取设定卡版本",
   read_context_list: "重算上下文清单",
   // 提议的那几个。动词跟摘要句一致：加 / 挪 / 改 / 删 / 建 / 移，各是各的。
   propose_text_change: "提议改正文",
   propose_description_change: "提议改描述",
-  propose_time_point_add: "提议加时刻",
-  propose_time_point_move: "提议挪时刻",
-  propose_time_point_rename: "提议改时刻",
-  propose_time_point_remove: "提议删时刻",
+  propose_time_point_add: "提议加时间点",
+  propose_time_point_move: "提议挪时间点",
+  propose_time_point_rename: "提议改时间点",
+  propose_time_point_remove: "提议删时间点",
   propose_card_existence: "提议改卡片在场区间",
   propose_plan_node_add: "提议建计划节点",
   propose_plan_node_remove: "提议删计划节点",

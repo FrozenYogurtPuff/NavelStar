@@ -791,7 +791,7 @@ describe("回合卡按发生顺序摊开这一轮", () => {
       ...answerEvents(),
       ...readTimelineEvents(),
     ]);
-    await waitFor(() => expect(screen.getByText("工具 · 读取时刻")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("工具 · 读取时间点")).toBeInTheDocument());
 
     // 前两次并成一块（一个标题点了两个名），第三次自己一块。
     expect(screen.getByText("工具 · 读取章节、搜索正文")).toBeInTheDocument();
@@ -800,7 +800,7 @@ describe("回合卡按发生顺序摊开这一轮", () => {
       domOrder([
         ["并起来的那两次", toolBlock("读取章节", "搜索正文")],
         ["正文", screen.getByText("我看了第三章……")],
-        ["隔着正文的那一次", toolBlock("读取时刻")],
+        ["隔着正文的那一次", toolBlock("读取时间点")],
       ]),
     ).toEqual(["并起来的那两次", "正文", "隔着正文的那一次"]);
   });
@@ -821,14 +821,14 @@ describe("回合卡按发生顺序摊开这一轮", () => {
     // **这一条钉的是接线，不是「渲染出了某个字符串」。** `lookupTimePointTitle`
     // 要穿过 `CollabThread` → `RoundCard` → `ToolLine` 三层；中间任何一层少传一
     // 个、或者顺手给个 `() => null` 糊过去，屏幕上照样会有一句
-    // 「读取时刻 · t3」——它看着完全正常，只是那个 id 永远不会再变成标题。
+    // 「读取时间点 · t3」——它看着完全正常，只是那个 id 永远不会再变成标题。
     // 所以断言问的是**标题在不在**，而且反过来钉一遍 id 不许出现在这句话里。
     await runOneRound([...readTimelineEvents(), ...answerEvents()]);
     await openToolBlocks();
 
-    expect(screen.getByText("· 工具：读取时刻")).toBeInTheDocument();
-    expect(screen.getByText("读取时刻 · 青绫抵司")).toBeInTheDocument();
-    expect(screen.queryByText(/读取时刻 · t3/)).not.toBeInTheDocument();
+    expect(screen.getByText("· 工具：读取时间点")).toBeInTheDocument();
+    expect(screen.getByText("读取时间点 · 青绫抵司")).toBeInTheDocument();
+    expect(screen.queryByText(/读取时间点 · t3/)).not.toBeInTheDocument();
     // 收起时正文里没有原始参数。
     expect(screen.queryByText(/"at"/)).not.toBeInTheDocument();
   });
@@ -842,11 +842,11 @@ describe("回合卡按发生顺序摊开这一轮", () => {
     await runOneRound([...readTimelineNowEvents(), ...answerEvents()]);
     await openToolBlocks();
 
-    expect(screen.getByText("· 工具：读取时刻")).toBeInTheDocument();
-    expect(screen.getByText("读取时刻 · 青绫抵司")).toBeInTheDocument();
-    expect(screen.queryByText(/读取时刻 · now/)).not.toBeInTheDocument();
+    expect(screen.getByText("· 工具：读取时间点")).toBeInTheDocument();
+    expect(screen.getByText("读取时间点 · 青绫抵司")).toBeInTheDocument();
+    expect(screen.queryByText(/读取时间点 · now/)).not.toBeInTheDocument();
     // 落回「初始」也是错的、而且是**看着最正常**的那一种错：接线断了就长这样。
-    expect(screen.queryByText("读取时刻 · 初始")).not.toBeInTheDocument();
+    expect(screen.queryByText("读取时间点 · 初始")).not.toBeInTheDocument();
   });
 
   it("被后端退回的那次调用，屏幕上一个字都没有", async () => {

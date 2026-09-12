@@ -84,7 +84,7 @@ describe("工具中文名", () => {
   it("挑几条对着摘要句的说法核一遍", () => {
     expect(toolDisplayName("read_plan_node")).toBe("读取计划节点");
     expect(toolDisplayName("read_setting_card")).toBe("读取设定卡");
-    expect(toolDisplayName("read_timeline")).toBe("读取时刻");
+    expect(toolDisplayName("read_timeline")).toBe("读取时间点");
     expect(toolDisplayName("read_context_list")).toBe("重算上下文清单");
   });
 

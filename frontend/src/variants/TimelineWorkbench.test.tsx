@@ -622,7 +622,7 @@ describe("timeline page: its own viewing time, and the way back to 此刻", () =
 
     // 抬头整块没了：既没有那句话，也没有那颗按钮。
     expect(sidebar()).not.toHaveTextContent("正在查看");
-    expect(screen.queryByLabelText("回到当前时刻")).toBeNull();
+    expect(screen.queryByLabelText("回到此刻")).toBeNull();
 
     // 剩下的那条路——而且它不只是滚动，是真的把查看时间拨回此刻。
     goToNow();

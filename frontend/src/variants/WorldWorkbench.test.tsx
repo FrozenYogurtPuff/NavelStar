@@ -251,7 +251,7 @@ describe("world page: existence range", () => {
     const dialog = screen.getByRole("dialog");
     expect(
       within(dialog).getByRole("button", { name: "选择 结束" }),
-    ).toHaveTextContent("晚于全部时刻");
+    ).toHaveTextContent("晚于全部时间点");
   });
 
   it("shuts the box when the card is not on stage yet", async () => {
@@ -586,15 +586,26 @@ describe("world page: stepping between versions", () => {
   it("offers a way back to whatever moment the manuscript is at", () => {
     openWorld();
     view("南市火后");
-    expect(screen.getByLabelText("回到此刻")).not.toBeDisabled();
+    // 2026-09-12 起侧栏那条提醒里的按钮也叫「回到此刻」（作者：两颗都叫「⟳ 回到此刻」），拨走
+    // 的时候屏幕上是同名的两颗。这一条问的是**版本条上那一颗**，所以把侧栏里那颗排除掉再取。
+    const railBack = () => {
+      const sidebar = screen.getByRole("complementary", { name: "统一侧边栏" });
+      const outside = screen
+        .getAllByLabelText("回到此刻")
+        .filter((button) => !sidebar.contains(button));
+      expect(outside).toHaveLength(1);
+      return outside[0];
+    };
+    expect(railBack()).not.toBeDisabled();
 
-    fireEvent.click(screen.getByLabelText("回到此刻"));
+    fireEvent.click(railBack());
     // 光标在第三章,推出来的此刻是青绫抵司。名字要断言到——只查按钮变灰的话,
     // 这条在此刻还没接上、一路回到「初始」的年代也照样通过。
     expect(viewing()).toBe("青绫抵司");
     expect(description()).toHaveValue(
       "巡夜司夜官。已认出青绫纸来自北衙内库，仍未拆信。开始考虑是否越界。",
     );
+    // 回到此刻之后侧栏那条提醒就没了，屏幕上只剩版本条那一颗，而且按不下去。
     expect(screen.getByLabelText("回到此刻")).toBeDisabled();
   });
 });
@@ -641,13 +652,37 @@ describe("此刻: one clock, and each page's own viewing time", () => {
     openWorld();
     view("结案前夜");
 
-    expect(nowBlock()).toHaveTextContent("当前正在查看「结案前夜」时刻版本");
+    expect(nowBlock()).toHaveTextContent("当前正在查看「结案前夜」时间点的版本");
     // 拨动的是查看时间,此刻本身没有跟着走——它没有反向写入的口子。
     expect(within(nowBlock()).getByText("青绫抵司")).toBeInTheDocument();
 
-    fireEvent.click(within(nowBlock()).getByLabelText("回到当前时刻"));
+    fireEvent.click(within(nowBlock()).getByLabelText("回到此刻"));
     expect(viewing()).toBe("青绫抵司");
-    expect(within(nowBlock()).queryByLabelText("回到当前时刻")).toBeNull();
+    expect(within(nowBlock()).queryByLabelText("回到此刻")).toBeNull();
+  });
+
+  /**
+   * 作者 2026-09-12：问「屏幕上有两颗『回到现在』的按钮，功能一样、字不一样。要不要统一？」，
+   * 选「都叫『⟳ 回到此刻』」。
+   *
+   * 尺是世界观页版本条上那一颗（它本来就叫这个，这一单没动它）：侧栏提醒里那颗得和它一字不差
+   * ——看得见的字、读屏念的名字都算。**不写死那几个字**：哪天要一起改名，改尺那一颗、这一颗
+   * 跟着改就还是绿的；只改其中一颗，这一条当场红。
+   */
+  it("侧栏提醒里那颗「回到……」和版本条那颗是同一个字", () => {
+    openWorld();
+    view("结案前夜");
+
+    // 版本条那一颗：版本条最上面那一行里的按钮。「上一个更新版本」往上两层就是版本条本身，
+    // 先确认拿到的这一层真的包着「版本轴」，别取错了一块。
+    const railRoot = screen.getByLabelText("上一个更新版本").parentElement!.parentElement!;
+    expect(railRoot).toContainElement(rail());
+    const ruler = within(railRoot).getAllByRole("button")[0];
+    const banner = within(nowBlock()).getByRole("button");
+
+    expect(ruler.textContent?.trim()).not.toBe("");
+    expect(banner.textContent).toBe(ruler.textContent);
+    expect(banner.getAttribute("aria-label")).toBe(ruler.getAttribute("aria-label"));
   });
 
   it("leaves the write page where the caret put it", () => {

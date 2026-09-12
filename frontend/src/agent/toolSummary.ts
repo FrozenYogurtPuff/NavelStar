@@ -168,9 +168,9 @@ export function toolSummary(
     case "propose_time_point_move":
       return proposeTimePointMoveSummary(args, lookupTimePointTitle);
     case "propose_time_point_rename":
-      return echoTimePointSummary(args, lookupTimePointTitle, "提议改时刻 · ");
+      return echoTimePointSummary(args, lookupTimePointTitle, "提议改时间点 · ");
     case "propose_time_point_remove":
-      return echoTimePointSummary(args, lookupTimePointTitle, "提议删时刻 · ");
+      return echoTimePointSummary(args, lookupTimePointTitle, "提议删时间点 · ");
     case "propose_card_existence":
       return proposeCardExistenceSummary(args, lookupCardLabel, lookupTimePointTitle);
     case "propose_plan_node_add":
@@ -550,7 +550,7 @@ const FOREVER_TIME_POINT_ID = "forever";
  * 写 `at: "now"` 完全合法，所以面板必须认识它。
  *
  * 不认识会怎样：`timePointTitle` 换不到标题就原样显示 id（那条兜底本身没错，是 69-FE
- * 专门钉住的），于是作者屏幕上出现「读取时刻 · now」。错的不是那条兜底，是 `now`
+ * 专门钉住的），于是作者屏幕上出现「读取时间点 · now」（2026-09-12 之前这一族叫「读取时刻」）。错的不是那条兜底，是 `now`
  * 压根不该走到它跟前。
  */
 const NOW_TIME_POINT_ALIAS = "now";
@@ -563,7 +563,7 @@ const NOW_TIME_POINT_ALIAS = "now";
  * 出现在 `propose_card_existence`。**没有第六个口子。**
  *
  * `read_card_versions` 的 `at_ids` **故意不在这张表里**。不是漏了，也不是「这一族有
- * 五个口子、补齐第五个」——它的摘要句只印个数（`${head} · ${atIds.length} 个时刻`），
+ * 五个口子、补齐第五个」——它的摘要句只印个数（`${head} · ${atIds.length} 个时间点`），
  * `at_ids` 里的值一个都不会印到屏幕上，所以 `now` 从来走不到作者跟前，换了没有任何
  * 人看得见。**后端在 `at_ids` 里是解析 `now` 的**（`agent.py` 那一处），两边这处不
  * 对称是故意的：后端要拿那几个 id 去查数据，面板只数了个数。
@@ -607,8 +607,8 @@ function readTimelineSummary(args: Dict, lookupTimePointTitle: LookupTimePointTi
   const timePointId = requiredString(args, "at");
   if (timePointId === null) return null;
 
-  if (timePointId === ORIGIN_TIME_POINT_ID) return "读取时刻 · 初始";
-  return `读取时刻 · ${timePointTitle(timePointId, lookupTimePointTitle)}`;
+  if (timePointId === ORIGIN_TIME_POINT_ID) return "读取时间点 · 初始";
+  return `读取时间点 · ${timePointTitle(timePointId, lookupTimePointTitle)}`;
 }
 
 /** 和 `chapterName` 同一条规矩、同一个理由：换不到就原样显示 id，空串算换不到。 */
@@ -651,7 +651,7 @@ function readCardVersionsSummary(args: Dict, lookupCardLabel: LookupCardLabel): 
   if (atIds === null || atIds === undefined) return `${head} · 变过的每一刻`;
   if (!Array.isArray(atIds)) return null;
   if (atIds.length === 0) return `${head} · 变过的每一刻`;
-  return `${head} · ${atIds.length} 个时刻`;
+  return `${head} · ${atIds.length} 个时间点`;
 }
 
 /**
@@ -884,8 +884,8 @@ function proposalTimePoint(args: Dict, lookupTimePointTitle: LookupTimePointTitl
  * 结构族那五个提议工具的句子，走的还是那条同一界线：说的是**这一笔提在哪儿**
  * （定位），不是**它提成什么**（内容）。
  *
- * 这一族比 `propose_text_change` 更需要定位：作者一轮里可能连着看见「加时刻」
- * 「挪时刻」「改时刻」三笔，句子里要是只有工具名，面板上就是三行一模一样的字——
+ * 这一族比 `propose_text_change` 更需要定位：作者一轮里可能连着看见「加时间点」
+ * 「挪时间点」「改时间点」三笔，句子里要是只有工具名，面板上就是三行一模一样的字——
  * 那正是当初把两个 `propose_*` 从 `NO_SENTENCE_ON_PURPOSE` 上拿掉的理由。
  *
  * 新描述和理由是内容，不进这一行；它们由变更清单那一格完整显示。这条界线由
@@ -962,7 +962,7 @@ function proposeTimePointAddSummary(
   if (under === null) return null;
   const after = placementClause(args, "after_id", label, "排在最前", (t) => `排在「${t}」之后`);
   if (after === null) return null;
-  return `提议加时刻 · ${title} · ${under} · ${after}`;
+  return `提议加时间点 · ${title} · ${under} · ${after}`;
 }
 
 /**
@@ -980,7 +980,7 @@ function proposeTimePointMoveSummary(
   if (under === null) return null;
   const after = placementClause(args, "after_id", label, "排在最前", (t) => `排在「${t}」之后`);
   if (after === null) return null;
-  return `提议挪时刻 · ${label(timePointId)} · ${under} · ${after}`;
+  return `提议挪时间点 · ${label(timePointId)} · ${under} · ${after}`;
 }
 
 /**

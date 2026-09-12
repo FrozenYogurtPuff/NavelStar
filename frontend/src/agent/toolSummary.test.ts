@@ -314,7 +314,7 @@ describe("工具摘要 · read_timeline 的四种 args", () => {
       descendantLookup,
       noNow,
     );
-    expect(summary).toBe("读取时刻 · 初始");
+    expect(summary).toBe("读取时间点 · 初始");
     // 「初始」是作者在时间轴上看见的那两个字；`origin` 是后端的记号，不是文案。
     expect(summary).not.toContain("origin");
   });
@@ -331,7 +331,7 @@ describe("工具摘要 · read_timeline 的四种 args", () => {
         descendantLookup,
         noNow,
       ),
-    ).toBe("读取时刻 · 雨夜之后");
+    ).toBe("读取时间点 · 雨夜之后");
   });
 
   it("时刻标题换不到就原样显示 id —— 不留空、不写「未知时刻」", () => {
@@ -346,7 +346,7 @@ describe("工具摘要 · read_timeline 的四种 args", () => {
         descendantLookup,
         noNow,
       ),
-    ).toBe("读取时刻 · 01J8ZC");
+    ).toBe("读取时间点 · 01J8ZC");
     // 换成空串也算换不到：空串就是留空。
     expect(
       toolSummary(
@@ -359,11 +359,11 @@ describe("工具摘要 · read_timeline 的四种 args", () => {
         descendantLookup,
         noNow,
       ),
-    ).toBe("读取时刻 · 01J8ZC");
+    ).toBe("读取时间点 · 01J8ZC");
   });
 
   it("at 在场但不是字符串、或是空串 —— 只留工具名，不退回「读取时间轴」", () => {
-    // **这一条不能写成 `.not.toBe("读取时刻 · …")`。** 「没有 at」和「at 坏了」在
+    // **这一条不能写成 `.not.toBe("读取时间点 · …")`。** 「没有 at」和「at 坏了」在
     // 屏幕上必须是两句不同的话：退回「读取时间轴」等于告诉作者 agent 读了整条轴，
     // 而它其实是去读某一个时刻、args 没存住。
     for (const at of [7, true, [], {}, ""]) {
@@ -396,7 +396,7 @@ describe("工具摘要 · read_timeline 的四种 args", () => {
         descendantLookup,
         noNow,
       ),
-    ).toBe("读取时刻 · ORIGIN");
+    ).toBe("读取时间点 · ORIGIN");
   });
 });
 
@@ -419,8 +419,8 @@ describe("工具摘要 · read_card_versions 说的是「哪张卡、看几刻�
     }
   });
 
-  it("空数组和没有 at_ids 是同一句话 —— 不说「0 个时刻」", () => {
-    // 「0 个时刻」在屏幕上读起来像「这张卡一次都没变过」，可它其实是「没指定」。
+  it("空数组和没有 at_ids 是同一句话 —— 不说「0 个时间点」", () => {
+    // 「0 个时间点」在屏幕上读起来像「这张卡一次都没变过」，可它其实是「没指定」。
     expect(summary({ title_or_id: "沈砚", at_ids: [] })).toBe(
       "读取设定卡版本 · 沈砚 · 变过的每一刻",
     );
@@ -428,18 +428,18 @@ describe("工具摘要 · read_card_versions 说的是「哪张卡、看几刻�
 
   it("非空数组 —— 报个数，不报是哪几刻", () => {
     expect(summary({ title_or_id: "沈砚", at_ids: ["t1", "t2", "t3"] })).toBe(
-      "读取设定卡版本 · 沈砚 · 3 个时刻",
+      "读取设定卡版本 · 沈砚 · 3 个时间点",
     );
     expect(summary({ title_or_id: "沈砚", at_ids: ["t1"] })).toBe(
-      "读取设定卡版本 · 沈砚 · 1 个时刻",
+      "读取设定卡版本 · 沈砚 · 1 个时间点",
     );
   });
 
   it("数的是元素个数，不是字符数", () => {
-    // 一条长 id 单独装在数组里是 1 个时刻。要是哪天有人把这个参数当字符串读，
+    // 一条长 id 单独装在数组里是 1 个时间点。要是哪天有人把这个参数当字符串读，
     // `.length` 会算出 26，这条当场红。
     expect(summary({ title_or_id: "沈砚", at_ids: ["01J8ZC0000000000000000000A"] })).toBe(
-      "读取设定卡版本 · 沈砚 · 1 个时刻",
+      "读取设定卡版本 · 沈砚 · 1 个时间点",
     );
   });
 
@@ -455,10 +455,10 @@ describe("工具摘要 · read_card_versions 说的是「哪张卡、看几刻�
       句现在就是从 `cardTitleSummary` 取的，和那三支同一条路。
     */
     // 查得到的 id —— 印现在的标题。
-    expect(summary({ title_or_id: "k1", at_ids: ["t1"] })).toBe("读取设定卡版本 · 沈砚 · 1 个时刻");
+    expect(summary({ title_or_id: "k1", at_ids: ["t1"] })).toBe("读取设定卡版本 · 沈砚 · 1 个时间点");
     // 查不到的词（模型直接写标题，一轮里多数是这种）—— 原样留着，不留空。
     expect(summary({ title_or_id: "01J8ZC", at_ids: ["t1"] })).toBe(
-      "读取设定卡版本 · 01J8ZC · 1 个时刻",
+      "读取设定卡版本 · 01J8ZC · 1 个时间点",
     );
   });
 
@@ -472,16 +472,16 @@ describe("工具摘要 · read_card_versions 说的是「哪张卡、看几刻�
     expect(cardLookup("n1")).not.toBeNull();
     expect(summary({ title_or_id: "n1", at_ids: ["t1"] })).not.toContain("第三幕转折");
     expect(summary({ title_or_id: "n1", at_ids: ["t1"] })).toBe(
-      "读取设定卡版本 · n1 · 1 个时刻",
+      "读取设定卡版本 · n1 · 1 个时间点",
     );
     // 关系卡**在**这一族里（界面上概念和关系合称「设定卡」，后端也同一张表）。
     expect(summary({ title_or_id: "r1", at_ids: ["t1"] })).toBe(
-      "读取设定卡版本 · 沈砚 →怀疑→ 程录事 · 1 个时刻",
+      "读取设定卡版本 · 沈砚 →怀疑→ 程录事 · 1 个时间点",
     );
   });
 
   it("at_ids 在场但不是数组 —— 只留工具名，不退回「变过的每一刻」", () => {
-    // **不能写成 `.not.toBe("… · 3 个时刻")`。** 「没指定」和「指定了但 args 没存
+    // **不能写成 `.not.toBe("… · 3 个时间点")`。** 「没指定」和「指定了但 args 没存
     // 住」在屏幕上必须是两句不同的话：退回「变过的每一刻」等于告诉作者 agent 翻了
     // 整张卡的历史，而它其实是去翻某几刻、参数坏了。
     for (const atIds of [3, "t1", true, {}, { 0: "t1" }]) {
@@ -1218,7 +1218,7 @@ describe("工具摘要 · propose_description_change 的前缀由反查决定", 
  *
  * 句子说的是**这一笔提在哪儿**（定位），不是**它提成什么**（内容）：新标题、新描述、
  * 理由、在场区间的两端都不进这一行。这一族比正文提议更需要定位——作者一轮里可能
- * 连着看见「加时刻」「挪时刻」「改时刻」三笔，后半句全空的话面板上就是三行一模
+ * 连着看见「加时间点」「挪时间点」「改时间点」三笔，后半句全空的话面板上就是三行一模
  * 一样的字。那正是当初把两个 `propose_*` 从 `NO_SENTENCE_ON_PURPOSE` 上拿掉的理由，
  * 所以这五个也一个都不许进那张表。
  */
@@ -1235,43 +1235,43 @@ describe("工具摘要 · propose_time_point_add 印的是「加在哪儿」", (
       noNow,
     );
 
-  it("新标题 + 挂在谁下面 + 排在谁后面 —— 一轮里三笔「加时刻」靠这两截才分得开", () => {
+  it("新标题 + 挂在谁下面 + 排在谁后面 —— 一轮里三笔「加时间点」靠这两截才分得开", () => {
     expect(propose({ parent_id: "t1", after_id: "t2" })).toBe(
-      "提议加时刻 · 新的一刻 · 在「雨夜之后」下 · 排在「灯塔熄灭」之后",
+      "提议加时间点 · 新的一刻 · 在「雨夜之后」下 · 排在「灯塔熄灭」之后",
     );
   });
 
   it("时刻标题换不到就原样显示 id —— 和 read_chapter / read_timeline 同一条规矩", () => {
     // 「未知时刻」是一句比 id 信息量更少的话，而 id 至少还能被搜索。
     expect(propose({ parent_id: "01J8ZC", after_id: "01J8ZD" })).toBe(
-      "提议加时刻 · 新的一刻 · 在「01J8ZC」下 · 排在「01J8ZD」之后",
+      "提议加时间点 · 新的一刻 · 在「01J8ZC」下 · 排在「01J8ZD」之后",
     );
   });
 
   it("parent_id 缺省或 null —— 那是「挂在顶层」，不是残缺的 args", () => {
-    expect(propose({ after_id: "t2" })).toBe("提议加时刻 · 新的一刻 · 在顶层 · 排在「灯塔熄灭」之后");
+    expect(propose({ after_id: "t2" })).toBe("提议加时间点 · 新的一刻 · 在顶层 · 排在「灯塔熄灭」之后");
     expect(propose({ parent_id: null, after_id: "t2" })).toBe(
-      "提议加时刻 · 新的一刻 · 在顶层 · 排在「灯塔熄灭」之后",
+      "提议加时间点 · 新的一刻 · 在顶层 · 排在「灯塔熄灭」之后",
     );
   });
 
   it("after_id 缺省或 null —— 那是「排在最前」，不是残缺的 args", () => {
-    expect(propose({ parent_id: "t1" })).toBe("提议加时刻 · 新的一刻 · 在「雨夜之后」下 · 排在最前");
+    expect(propose({ parent_id: "t1" })).toBe("提议加时间点 · 新的一刻 · 在「雨夜之后」下 · 排在最前");
     expect(propose({ parent_id: "t1", after_id: null })).toBe(
-      "提议加时刻 · 新的一刻 · 在「雨夜之后」下 · 排在最前",
+      "提议加时间点 · 新的一刻 · 在「雨夜之后」下 · 排在最前",
     );
     // 两个都缺省：顶层最前，一句话里两截缺省互不干扰。
-    expect(propose()).toBe("提议加时刻 · 新的一刻 · 在顶层 · 排在最前");
+    expect(propose()).toBe("提议加时间点 · 新的一刻 · 在顶层 · 排在最前");
   });
 
   it("origin 落在 parent_id 上是「初始」，不是三个英文字母", () => {
     expect(propose({ parent_id: "origin", after_id: "origin" })).toBe(
-      "提议加时刻 · 新的一刻 · 在「初始」下 · 排在「初始」之后",
+      "提议加时间点 · 新的一刻 · 在「初始」下 · 排在「初始」之后",
     );
   });
 
   it("title 缺了、不是字符串、是空串 —— 只留工具名", () => {
-    // 新加的那一刻还没有 id，`title` 就是这句话的主语；主语没了印「提议加时刻 · 」
+    // 新加的那一刻还没有 id，`title` 就是这句话的主语；主语没了印「提议加时间点 · 」
     // 和编一句话一样是假装知道。
     for (const title of [undefined, null, "", 7, ["新的一刻"], {}]) {
       expect(
@@ -1321,23 +1321,23 @@ describe("工具摘要 · propose_time_point_move 印的是「从哪儿挪到哪
   it("挪的是已经存在的一刻 —— 主语是它的**旧标题**", () => {
     // 这个工具压根没有 `title` 参数：它不改名，只改位置。
     expect(propose({ parent_id: "t2", after_id: "origin" })).toBe(
-      "提议挪时刻 · 雨夜之后 · 到「灯塔熄灭」下 · 排在「初始」之后",
+      "提议挪时间点 · 雨夜之后 · 到「灯塔熄灭」下 · 排在「初始」之后",
     );
   });
 
   it("三个槽的标题换不到都原样显示 id", () => {
     expect(propose({ id: "01J8ZC", parent_id: "01J8ZD", after_id: "01J8ZE" })).toBe(
-      "提议挪时刻 · 01J8ZC · 到「01J8ZD」下 · 排在「01J8ZE」之后",
+      "提议挪时间点 · 01J8ZC · 到「01J8ZD」下 · 排在「01J8ZE」之后",
     );
   });
 
   it("parent_id / after_id 缺省 —— 挪到顶层、排在最前", () => {
-    expect(propose()).toBe("提议挪时刻 · 雨夜之后 · 到顶层 · 排在最前");
+    expect(propose()).toBe("提议挪时间点 · 雨夜之后 · 到顶层 · 排在最前");
     expect(propose({ parent_id: null, after_id: null })).toBe(
-      "提议挪时刻 · 雨夜之后 · 到顶层 · 排在最前",
+      "提议挪时间点 · 雨夜之后 · 到顶层 · 排在最前",
     );
-    expect(propose({ after_id: "t2" })).toBe("提议挪时刻 · 雨夜之后 · 到顶层 · 排在「灯塔熄灭」之后");
-    expect(propose({ parent_id: "t2" })).toBe("提议挪时刻 · 雨夜之后 · 到「灯塔熄灭」下 · 排在最前");
+    expect(propose({ after_id: "t2" })).toBe("提议挪时间点 · 雨夜之后 · 到顶层 · 排在「灯塔熄灭」之后");
+    expect(propose({ parent_id: "t2" })).toBe("提议挪时间点 · 雨夜之后 · 到「灯塔熄灭」下 · 排在最前");
   });
 
   it("id 缺了、不是字符串、是空串 —— 只留工具名", () => {
@@ -1357,7 +1357,7 @@ describe("工具摘要 · propose_time_point_move 印的是「从哪儿挪到哪
     // ULID 的字母表是 Crockford base32（`ids.ts`），全大写。大写的 ORIGIN 是一个
     // 合法形状的 id，它必须走查表那一支。
     expect(propose({ id: "ORIGIN", parent_id: "ORIGIN" })).toBe(
-      "提议挪时刻 · ORIGIN · 到「ORIGIN」下 · 排在最前",
+      "提议挪时间点 · ORIGIN · 到「ORIGIN」下 · 排在最前",
     );
   });
 
@@ -1383,18 +1383,18 @@ describe("工具摘要 · propose_time_point_rename 印的是「改哪一刻」"
     // 印新名字会让面板和时间轴对不上：提议还没落地，作者眼前的时间轴上还是旧名字，
     // 摘要行却已经在说新的，他找不到那一刻在哪儿。
     const summary = propose();
-    expect(summary).toBe("提议改时刻 · 雨夜之后");
+    expect(summary).toBe("提议改时间点 · 雨夜之后");
     expect(summary).not.toContain("灯塔重燃之夜");
     expect(summary).not.toContain("他终于回到灯塔");
     expect(summary).not.toContain("名字太含糊");
   });
 
   it("旧标题换不到就原样显示 id", () => {
-    expect(propose({ id: "01J8ZC" })).toBe("提议改时刻 · 01J8ZC");
+    expect(propose({ id: "01J8ZC" })).toBe("提议改时间点 · 01J8ZC");
   });
 
   it("origin 是「初始」", () => {
-    expect(propose({ id: "origin" })).toBe("提议改时刻 · 初始");
+    expect(propose({ id: "origin" })).toBe("提议改时间点 · 初始");
   });
 
   it("id 缺了、不是字符串、是空串 —— 只留工具名", () => {
@@ -1419,18 +1419,18 @@ describe("工具摘要 · propose_time_point_remove 印的是「删哪一刻」"
 
   it("印被删那一刻的标题 —— 删和改是两句不同的话", () => {
     const summary = propose();
-    expect(summary).toBe("提议删时刻 · 雨夜之后");
+    expect(summary).toBe("提议删时间点 · 雨夜之后");
     // 「删」和「改」共用一条实现，前缀要是串了，作者看见的是一笔性质完全不同的提议。
-    expect(summary).not.toContain("提议改时刻");
+    expect(summary).not.toContain("提议改时间点");
     expect(summary).not.toContain("这一刻是多余的");
   });
 
   it("标题换不到就原样显示 id", () => {
-    expect(propose({ id: "01J8ZC" })).toBe("提议删时刻 · 01J8ZC");
+    expect(propose({ id: "01J8ZC" })).toBe("提议删时间点 · 01J8ZC");
   });
 
   it("origin 是「初始」", () => {
-    expect(propose({ id: "origin" })).toBe("提议删时刻 · 初始");
+    expect(propose({ id: "origin" })).toBe("提议删时间点 · 初始");
   });
 
   it("id 缺了、不是字符串、是空串 —— 只留工具名", () => {
@@ -2215,7 +2215,7 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     paragraph_end: [9, 10],
     at: ["t1", "t2"],
     // 结构族那五个工具的槽。**三个时刻槽故意给三组互不相同的值**：给同一组的话，
-    // `propose_time_point_move` 的完整句子会是「提议挪时刻 · 雨夜之后 · 到「雨夜
+    // `propose_time_point_move` 的完整句子会是「提议挪时间点 · 雨夜之后 · 到「雨夜
     // 之后」下 · 排在「雨夜之后」之后」——两道探针照样咬得住（拿掉和换值都仍然
     // 让句子变），可真红的时候那条报文没法读。
     //
@@ -2251,7 +2251,7 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     // `FALLBACK_SAMPLES` 那两个**字符串**上，而句子读的是这个值的 `.length`——喂
     // 字符串的话「一个字符算一个时刻」会悄悄成立，句子照样出得来，探针照样绿。
     //
-    // **两列长度故意不一样**（3 个 / 1 个）：句子里说的是「几个时刻」，两列都给
+    // **两列长度故意不一样**（3 个 / 1 个）：句子里说的是「几个时间点」，两列都给
     // 三个的话，第二道探针换过去看见的是一模一样的句子，于是报「at_ids 没进句
     // 子」——那会是夹具的毛病，不是代码的。照 `chapter_ids` 那条写。
     at_ids: [["t1", "t2", "t3"], ["t1"]],
@@ -2408,7 +2408,7 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
  *
  * 模型按后端说明书写 `at: "now"` 是**完全合法**的（`agent_tools.py` 的
  * `resolve_at_alias` 认它）。面板不认的话，`timePointTitle` 会落进「换不到就原样显示
- * id」那条兜底，屏幕上出现「读取时刻 · now」——**那条兜底本身没错**（69-FE 专门钉过），
+ * id」那条兜底，屏幕上出现「读取时间点 · now」——**那条兜底本身没错**（69-FE 专门钉过），
  * 错的是 `now` 压根不该走到它跟前。
  *
  * 规矩和后端**同一条、同一个形状**：`"now"` → 此刻的时刻 id；没有此刻的时候
@@ -2427,7 +2427,7 @@ describe("工具摘要 · 「此刻」这个别名", () => {
         descendantLookup,
         nowT1,
       );
-      expect(summary).toBe("读取时刻 · 雨夜之后");
+      expect(summary).toBe("读取时间点 · 雨夜之后");
       // 反着钉一遍：这个英文词不许漏到屏幕上，哪怕句子别处看着正常。
       expect(summary).not.toContain("now");
     });
@@ -2514,7 +2514,7 @@ describe("工具摘要 · 「此刻」这个别名", () => {
         descendantLookup,
         noNow,
       );
-      expect(summary).toBe("读取时刻 · 初始");
+      expect(summary).toBe("读取时间点 · 初始");
       expect(summary).not.toContain("now");
     });
 
@@ -2578,7 +2578,7 @@ describe("工具摘要 · 「此刻」这个别名", () => {
           descendantLookup,
           nowT1,
         ),
-      ).toBe("读取时刻 · 初始");
+      ).toBe("读取时间点 · 初始");
     });
 
     it("在场区间那两个哨兵都不受此刻影响", () => {
@@ -2608,14 +2608,14 @@ describe("工具摘要 · 「此刻」这个别名", () => {
           descendantLookup,
           nowT1,
         ),
-      ).toBe("读取时刻 · 灯塔熄灭");
+      ).toBe("读取时间点 · 灯塔熄灭");
     });
   });
 
   it("read_card_versions 的 at_ids **故意不认** `now`", () => {
     // 「为什么不做」，写在这里免得下一个人照着「五个口子」的说法把它补上：
     //
-    // **这个工具的摘要句只印个数（`· N 个时刻`），`at_ids` 里的值一个都不会印到屏幕
+    // **这个工具的摘要句只印个数（`· N 个时间点`），`at_ids` 里的值一个都不会印到屏幕
     // 上，所以 `now` 从来走不到作者跟前——换了没有任何人看得见。** 后端在 `at_ids`
     // 里是解析 `now` 的（`agent.py` 那一处），两边这处不对称是故意的：后端要拿那几个
     // id 去查数据，面板只数了个数。
@@ -2630,7 +2630,7 @@ describe("工具摘要 · 「此刻」这个别名", () => {
         descendantLookup,
         nowT1,
       ),
-    ).toBe("读取设定卡版本 · 沈砚 · 2 个时刻");
+    ).toBe("读取设定卡版本 · 沈砚 · 2 个时间点");
   });
 });
 

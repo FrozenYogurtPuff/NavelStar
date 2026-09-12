@@ -118,6 +118,9 @@ function useNowDrifts(): NowDrift[] {
   // 版本」），`NowDrift` 也就不再带 `page`——只有当前这一页会说话，说出「哪一
   // 页」是一句废话。
   //
+  // 2026-09-12 起那句话里的「时刻」照 08-15 PRD 那条禁令换成「…」时间点的版本；按钮跟着作者
+  // 同一天的另一条裁决叫「⟳ 回到此刻」，和世界观页版本条那颗是同一个字。
+  //
   // `surface === "world"` 这一问今天在唯一那个调用点上恒真（`NowSidebarBlock`
   // 只挂在世界观页）。留着不是为了挡什么，是这个 hook 的契约就是「当前这一页」：
   // 哪天这一块又被挂到别的页上去，先出错的正是这一问，而不是屏幕上冒出一句
@@ -292,9 +295,9 @@ function NowSidebarBlock() {
           {drifts.map((drift) => (
             <SidebarBanner
               key={drift.title}
-              message={<>⚠ 当前正在查看「{drift.title}」时刻版本</>}
-              actionLabel="⟳ 回到当前时刻"
-              actionAriaLabel="回到当前时刻"
+              message={<>⚠ 当前正在查看「{drift.title}」时间点的版本</>}
+              actionLabel="⟳ 回到此刻"
+              actionAriaLabel="回到此刻"
               onAction={drift.back}
             />
           ))}

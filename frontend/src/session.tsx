@@ -710,7 +710,7 @@ function cascadeMismatch(
   const differ: string[] = [];
   if (!sameIds(expectedDeleted, gotDeleted)) {
     differ.push(
-      `删掉的时刻：服务端是 ${idList(gotDeleted)}，这边清掉的是 ${idList(expectedDeleted)}`,
+      `删掉的时间点：服务端是 ${idList(gotDeleted)}，这边清掉的是 ${idList(expectedDeleted)}`,
     );
   }
   for (const group of Object.keys(CLEARED_LABELS) as (keyof ClearedRefs)[]) {

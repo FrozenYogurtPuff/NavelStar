@@ -194,7 +194,7 @@ export function TensedEditor({
                 </button>
               </>
             ) : viewingId === null ? (
-              <span>这是初始版本，早于全部时刻。</span>
+              <span>这是初始版本，早于全部时间点。</span>
             ) : (
               <>
                 {/* Same shape as the inherited row above: a plain word saying

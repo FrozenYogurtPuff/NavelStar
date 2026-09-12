@@ -741,7 +741,7 @@ function TimelineDetail({
       <div className="rounded-2xl border border-[#ddd4ca] bg-[#fffdf9] p-5 shadow-sm">
         <div className="flex items-start justify-between gap-2">
           <Kicker className="text-[#a0958a]">
-            {isFolder ? "文件夹 · 一段时间" : "时间点 · 一个时刻"}
+            {isFolder ? "文件夹 · 一段时间" : "时间点 · 时间轴上的一个点"}
           </Kicker>
           {isFolder ? (
             <div className="flex gap-1">
@@ -800,7 +800,7 @@ function TimelineDetail({
 
         {isFolder && (
           <p className="mt-3 text-[12px] leading-4 text-[#a0958a]">
-            文件夹是一段时间，不是一个时刻，因此不会出现在任何对应时间的选择里。解散只去掉分组，里面的时间点原地保留。
+            文件夹是一段时间，不是一个时间点，因此不会出现在任何对应时间的选择里。解散只去掉分组，里面的时间点原地保留。
           </p>
         )}
 

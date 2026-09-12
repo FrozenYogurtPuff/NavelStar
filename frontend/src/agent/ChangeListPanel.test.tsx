@@ -1325,7 +1325,7 @@ describe("面板 · 落点和落差都得说出来", () => {
 
     expect(
       await screen.findByText(
-        "这条改的是一个已经不在时间轴上的时刻的描述；你现在看的是初始描述，屏幕上不会立刻变。",
+        "这条改的是一个已经不在时间轴上的时间点的描述；你现在看的是初始描述，屏幕上不会立刻变。",
       ),
     ).toBeTruthy();
     expect(screen.queryByText(/t7-gone/)).toBeNull();

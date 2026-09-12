@@ -87,8 +87,8 @@ describe("timePickerRows", () => {
   });
 
   it("counts the moments a folder holds, including nested ones", () => {
-    expect(row(timePickerRows(work), "卷一 · 青绫").hint).toBe("5 时刻");
-    expect(row(timePickerRows(work), "青绫案发").hint).toBe("3 时刻");
+    expect(row(timePickerRows(work), "卷一 · 青绫").hint).toBe("5 个时间点");
+    expect(row(timePickerRows(work), "青绫案发").hint).toBe("3 个时间点");
   });
 
   it("shows a moment's references so an unused one is obvious", () => {
@@ -97,7 +97,7 @@ describe("timePickerRows", () => {
 
   it("leaves an empty folder in the list with nothing to open", () => {
     const empty = row(timePickerRows(work), "卷二 · 未名");
-    expect(empty.hint).toBe("0 时刻");
+    expect(empty.hint).toBe("0 个时间点");
     expect(empty.expandable).toBe(false);
   });
 

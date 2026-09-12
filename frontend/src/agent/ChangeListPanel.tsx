@@ -579,7 +579,7 @@ function gapAtOrigin(nowTitle: string): string {
 function gapAtOtherMoment(atTitle: string | null, now: { title: string } | null): string {
   // 时刻查不到 = 它已经从时间轴上删掉了。**不印那个 id**——印出来是一行看着正常、
   // 但指不到东西的字；说清楚它没了，作者才知道该怎么办。
-  const written = atTitle === null ? "一个已经不在时间轴上的时刻" : `「${atTitle}」那一刻`;
+  const written = atTitle === null ? "一个已经不在时间轴上的时间点" : `「${atTitle}」那一刻`;
   const viewing = now === null ? "初始描述" : `「${now.title}」那一刻的描述`;
   return `这条改的是${written}的描述；你现在看的是${viewing}，屏幕上不会立刻变。`;
 }

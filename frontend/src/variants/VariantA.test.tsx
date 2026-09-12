@@ -847,7 +847,8 @@ describe("顶栏二级项 · 版图切换", () => {
  * 世界观页**——它靠 `getByText("此刻")` 找那块抬头，在故事计划页上会当场抛，
  * 那正是它该有的样子：那一页不再有此刻抬头，不该有测试还能从它身上读出东西来。
  *
- * 回去的那颗按钮念的是「回到当前时刻」。
+ * 回去的那颗按钮念的是「回到此刻」（~~「回到当前时刻」~~——作者 2026-09-12：屏幕上两颗
+ * 「回到……」都叫「⟳ 回到此刻」）。
  */
 const nowBlock = () =>
   within(screen.getByRole("complementary", { name: "统一侧边栏" })).getByText(
@@ -901,10 +902,10 @@ describe("此刻 in the sidebar: only the page in front of the author", () => {
     dialBothPagesAway();
 
     // 两页都拨走了，但世界观页上只说世界观页看着的那一刻，而且只有一条。
-    expect(nowBlock()).toHaveTextContent("当前正在查看「名册被点」时刻版本");
+    expect(nowBlock()).toHaveTextContent("当前正在查看「名册被点」时间点的版本");
     expect(nowBlock()).not.toHaveTextContent("结案前夜");
     expect(
-      within(nowBlock()).getAllByLabelText("回到当前时刻"),
+      within(nowBlock()).getAllByLabelText("回到此刻"),
     ).toHaveLength(1);
 
     goTo("故事计划");

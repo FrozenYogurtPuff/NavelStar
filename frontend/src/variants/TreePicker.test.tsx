@@ -624,7 +624,7 @@ const momentOrder = (dialog: HTMLElement) =>
     )
     .map((node) => (node.getAttribute("aria-label") ?? "").replace("选择 ", ""));
 
-/** 文件夹行的「N 时刻」提示——一个时刻落进了哪个文件夹，这里看得出来。 */
+/** 文件夹行的「N 个时间点」提示——一个时刻落进了哪个文件夹，这里看得出来。 */
 const folderHint = (dialog: HTMLElement, title: string) =>
   within(dialog)
     .getAllByRole("button")
@@ -702,7 +702,7 @@ describe("inserting a moment from the picker", () => {
       "结案前夜",
     ]);
     // 故事顺序两种解释一样，差别在归属：它进了「入司之前」。
-    expect(folderHint(reopened, "入司之前")).toContain("2 时刻");
+    expect(folderHint(reopened, "入司之前")).toContain("2 个时间点");
   });
 
   it("puts one at the very front, ahead of every folder", () => {
@@ -714,7 +714,7 @@ describe("inserting a moment from the picker", () => {
     const reopened = reopenTimePicker();
     expect(momentOrder(reopened)[1]).toBe("开篇之前");
     // 根上，不在任何文件夹里。
-    expect(folderHint(reopened, "入司之前")).toContain("1 时刻");
+    expect(folderHint(reopened, "入司之前")).toContain("1 个时间点");
   });
 
   it("puts one inside an open folder when the gap sits under its header", () => {
@@ -725,7 +725,7 @@ describe("inserting a moment from the picker", () => {
 
     const reopened = reopenTimePicker();
     expect(momentOrder(reopened)).toContain("案发当日");
-    expect(folderHint(reopened, "青绫案发")).toContain("4 时刻");
+    expect(folderHint(reopened, "青绫案发")).toContain("4 个时间点");
   });
 
   it("edits the new moment's name in place and refuses an empty one", () => {
@@ -871,8 +871,8 @@ describe("inserting around a folded stretch", () => {
 
     const reopened = reopenTimePicker();
     // 折起来的时候，那条缝在它所有内容的下面——插进去就不再是「开头」。
-    expect(folderHint(reopened, "青绫案发")).toContain("3 时刻");
-    expect(folderHint(reopened, "卷一 · 青绫")).toContain("6 时刻");
+    expect(folderHint(reopened, "青绫案发")).toContain("3 个时间点");
+    expect(folderHint(reopened, "卷一 · 青绫")).toContain("6 个时间点");
     expect(momentOrder(reopened)).toEqual([
       "初始",
       "三年前",
