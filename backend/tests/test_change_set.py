@@ -207,7 +207,7 @@ def test_card_description_now_without_current_time_targets_origin(seeded: Path) 
 
 
 def test_card_description_rejects_unknown_at(seeded: Path) -> None:
-    with pytest.raises(ValueError, match="查不到要写入的时刻"):
+    with pytest.raises(ValueError, match="查不到要写入的时间点"):
         propose_description_change(str(seeded), "t", "r", {"kind": "concept", "id": "k1"},
                                   "x", "because", at="missing-time")
 

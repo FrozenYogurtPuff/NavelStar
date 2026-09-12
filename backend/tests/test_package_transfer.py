@@ -476,7 +476,7 @@ def test_import_clears_dangling_concept_exists_from(tmp_path: Path) -> None:
     work = load_work(target)
     card = next(card for card in work["concepts"] if card["id"] == "k1")
     assert card["existsFrom"] is None
-    assert read_setting_card(work, "k1", "t3")["exists_from"]["title"] != "⚠ 查不到这个时刻"
+    assert read_setting_card(work, "k1", "t3")["exists_from"]["title"] != "⚠ 查不到这个时间点"
 
 
 def test_import_rejects_zip_without_work_database_without_replacing_target(tmp_path: Path) -> None:

@@ -47,7 +47,7 @@ def _time_shape(work: Mapping[str, Any], time_id: str | None) -> dict[str, Any]:
     ranks = point_ranks(work)
     node = next((node for node in nodes if node.get("id") == time_id), None)
     if node is None:
-        return {"id": time_id, "title": "⚠ 查不到这个时刻", "order": None}
+        return {"id": time_id, "title": "⚠ 查不到这个时间点", "order": None}
     return {"id": time_id, "title": str(node.get("title", "")), "order": ranks[time_id] + 1}
 
 
@@ -142,7 +142,7 @@ def read_timeline(
         at = resolve_at_alias(at, now_time_id)
         at_id = None if at == "origin" else at
         if at != "origin" and _time_shape(work, at_id)["order"] is None:
-            return {**_now(work, now_time_id), "found": False, "message": "查不到：时间轴时刻", "at": _time_shape(work, at_id)}
+            return {**_now(work, now_time_id), "found": False, "message": "查不到：时间轴上的时间点", "at": _time_shape(work, at_id)}
         cards: list[dict[str, Any]] = []
         for kind in ("concepts", "relations"):
             card_kind = kind[:-1]
@@ -617,7 +617,7 @@ def read_context_list(
     at = resolve_at_alias(at, now_time_id)
     if at != "origin" and _time_shape(work, at)["order"] is None:
         if not omitted_at:
-            return {**_now(work, now_time_id), "found": False, "message": "查不到：时间轴时刻"}
+            return {**_now(work, now_time_id), "found": False, "message": "查不到：时间轴上的时间点"}
         focus = {"at": {"chapterId": chapter_id, "beatId": beat_id}}
         if selection is not None:
             focus["selection"] = selection
@@ -649,7 +649,7 @@ def read_card_versions(
         if time_id == "origin":
             continue
         if time_id not in nodes:
-            return {"found": False, "message": f"查不到：时间轴时刻 {time_id}"}
+            return {"found": False, "message": f"查不到：时间轴上的时间点 {time_id}"}
     versions = [
         {"at": _time_shape(work, None if time_id == "origin" else time_id),
          "projection": project(work, card, None if time_id == "origin" else time_id)}
@@ -861,7 +861,7 @@ def propose_card_existence(
         if value is None or (name == "exists_from" and value == "origin") or (name == "exists_until" and value == "forever"):
             continue
         if value not in nodes:
-            raise InvalidTarget(f"查不到在场区间的时刻 {value}：{name} 必须是真实时刻 id")
+            raise InvalidTarget(f"查不到在场区间的时间点 {value}：{name} 必须是真实时间点 id")
     payload = {}
     if exists_from is not None:
         payload["exists_from"] = None if resolved_from == "origin" else resolved_from
@@ -917,14 +917,14 @@ def propose_description_change(
         at = resolve_at_alias(at, now_time_id)
         if at is None:
             raise InvalidTarget(
-                '请写明要改哪一刻：写 "now" 改你此刻停着的那一刻，写 "origin" 改初始描述，或者直接给时刻 id'
+                '请写明要改哪一刻：写 "now" 改你此刻停着的那一刻，写 "origin" 改初始描述，或者直接给时间点 id'
             )
         at_id = None if at == "origin" else at
         if at not in ("origin",) and not any(
             item.get("id") == at and item.get("kind") == "point"
             for item in work.get("timeNodes", [])
         ):
-            raise InvalidTarget(f"查不到要写入的时刻：{at}")
+            raise InvalidTarget(f"查不到要写入的时间点：{at}")
         clean_target["at"] = at_id
     item = append_item(
         package, thread_id=thread_id, round_id=round_id, kind=kind, target=clean_target,

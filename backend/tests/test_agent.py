@@ -620,7 +620,7 @@ def test_existence_wrapper_accepts_now_and_origin_but_rejects_unknown_without_ap
         cast(Any, SimpleNamespace(deps=unknown_deps)), "k1", exists_from="unknown", rationale="因为",
     )
     assert result["error"] == "invalid_target"
-    assert "真实时刻" in result["message"]
+    assert "真实时间点" in result["message"]
     assert len(list_items(seeded)) == before + 2
     assert len(unknown_deps.tool_calls) == 1
     assert unknown_deps.tool_calls[0]["result"]["error"] == "invalid_target"

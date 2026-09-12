@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import ast
+from pathlib import Path
+
 import pytest
 
 # Importing the card module registers its aggregate loader, as the application does.
@@ -20,6 +23,31 @@ from backend.cards import set_card_existence
 from backend.change_set import list_items, proposal_base
 from backend.storage import load_work
 from backend.structural_change import merge
+
+
+def test_agent_tool_non_docstring_literals_never_expose_forbidden_time_word() -> None:
+    source_path = Path(__file__).parents[1] / "agent_tools.py"
+    tree = ast.parse(source_path.read_text(encoding="utf-8"), filename=str(source_path))
+    docstring_nodes: set[int] = set()
+    for node in ast.walk(tree):
+        body = getattr(node, "body", None)
+        if (
+            isinstance(body, list)
+            and body
+            and isinstance(body[0], ast.Expr)
+            and isinstance(body[0].value, ast.Constant)
+            and isinstance(body[0].value.value, str)
+        ):
+            docstring_nodes.add(id(body[0].value))
+    leaked = [
+        (node.lineno, node.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and "时刻" in node.value
+        and id(node) not in docstring_nodes
+    ]
+    assert leaked == []
 
 
 def test_setting_card_kind_round_trips_into_description_proposal_base(seeded) -> None:
@@ -76,7 +104,7 @@ def test_read_context_list_omitted_unknown_now_falls_back_to_origin_with_warning
     work = load_work(seeded)
     result = read_context_list(work, "c1", now_time_id="gone")
     assert "found" not in result
-    assert result["now"] == {"id": "gone", "title": "⚠ 查不到这个时刻", "order": None}
+    assert result["now"] == {"id": "gone", "title": "⚠ 查不到这个时间点", "order": None}
     assert result["sections"] == read_context_list(work, "c1", at="origin")["sections"]
 
 
@@ -93,7 +121,7 @@ def test_read_context_list_resolves_now_to_the_current_projection_and_rejects_un
     )
     missing = read_context_list(work, "c1", at="gone", now_time_id="t3")
     assert missing["found"] is False
-    assert missing["message"] == "查不到：时间轴时刻"
+    assert missing["message"] == "查不到：时间轴上的时间点"
 
 
 def test_read_card_versions_resolves_now_and_rejects_the_named_unknown_id(seeded) -> None:
@@ -109,7 +137,7 @@ def test_read_timeline_resolves_now_and_retains_unknown_moment_guard(seeded) -> 
     assert read_timeline(work, "now", "t3") == read_timeline(work, "t3", "t3")
     missing = read_timeline(work, "gone", "t3")
     assert missing["found"] is False
-    assert missing["message"] == "查不到：时间轴时刻"
+    assert missing["message"] == "查不到：时间轴上的时间点"
 
 
 def test_temporal_tools_use_origin_when_now_has_no_current_moment(seeded) -> None:
@@ -141,7 +169,7 @@ def test_propose_card_existence_resolves_and_rejects_temporal_aliases(seeded) ->
     resolved = propose_card_existence(str(seeded), "thread", "now-existence", "k1", "now", None, "r", "t3")
     explicit = propose_card_existence(str(seeded), "thread", "explicit-existence", "k1", "t3", None, "r")
     assert resolved["item"]["payload"] == explicit["item"]["payload"] == {"exists_from": "t3"}
-    with pytest.raises(ValueError, match="真实时刻"):
+    with pytest.raises(ValueError, match="真实时间点"):
         propose_card_existence(str(seeded), "thread", "bad-existence", "k1", "unknown", None, "r", "t3")
     origin = propose_card_existence(str(seeded), "thread", "origin-existence", "k1", "origin", None, "r", "t3")
     assert origin["item"]["payload"] == {"exists_from": None}
@@ -343,7 +371,7 @@ def test_every_return_shape_has_current_time_and_safe_missing_or_ambiguous_resul
     assert len(results) >= 11
     result = results[shape]
     expected_now = (
-        {"id": "t3", "title": "⚠ 查不到这个时刻", "order": None}
+        {"id": "t3", "title": "⚠ 查不到这个时间点", "order": None}
         if shape == "setting_ambiguous"
         else {"id": "t3", "title": "青绫抵司", "order": 4}
     )
@@ -540,14 +568,14 @@ def test_search_text_explicitly_reports_missing() -> None:
     result = search_text({"chapters": []}, "不存在", "t1")
     assert result["found"] is False
     assert "查不到" in result["message"]
-    assert result["now"] == {"id": "t1", "title": "⚠ 查不到这个时刻", "order": None}
+    assert result["now"] == {"id": "t1", "title": "⚠ 查不到这个时间点", "order": None}
 
 
 def test_read_chapter_supports_frontend_paragraph_ranges_and_missing() -> None:
     work = {"chapters": [{"id": "c", "title": "章", "text": "\n\n第一段\n\n第二段"}]}
     result = read_chapter(work, "c", "t2", (0, 1))
     assert result["paragraphs"] == ["第一段"]
-    assert result["now"] == {"id": "t2", "title": "⚠ 查不到这个时刻", "order": None}
+    assert result["now"] == {"id": "t2", "title": "⚠ 查不到这个时间点", "order": None}
     assert result["total"] == 2
     assert read_chapter(work, "c", "t2", (-1, 1))["found"] is False
     assert read_chapter(work, "c", "t2", (1, 0))["found"] is False
@@ -702,7 +730,7 @@ def test_read_setting_card_reports_orphan_time_without_changing_projection_state
             "relations": [], "timeNodes": []}
     result = read_setting_card(work, "k", "origin")
     assert result["state"] == "active"
-    assert result["exists_from"] == {"id": "deleted-time", "title": "⚠ 查不到这个时刻", "order": None}
+    assert result["exists_from"] == {"id": "deleted-time", "title": "⚠ 查不到这个时间点", "order": None}
     assert result["exists_from"] != {"id": "origin", "title": "初始", "order": 0}
 
 
@@ -765,7 +793,7 @@ def test_read_timeline_exposes_preorder_counts_details_and_time_shapes() -> None
     assert details["plan_nodes"] == []
     assert details["chapters"] == [{"id": "c", "title": "章节"}]
     assert read_timeline(work, at="gone", now_time_id="t1")["at"] == {
-        "id": "gone", "title": "⚠ 查不到这个时刻", "order": None,
+        "id": "gone", "title": "⚠ 查不到这个时间点", "order": None,
     }
 
 
