@@ -34,6 +34,8 @@ CHANGE_SET_CALLS: list[tuple[str, str, str, Callable[[TestClient, str], httpx.Re
      lambda client, item_id: client.get("/change-sets", params={"threadId": "t"})),
     ("list-items", "get", "/change-sets/{set_id}/items",
      lambda client, item_id: client.get("/change-sets/r/items")),
+    ("list-all-items", "get", "/change-items",
+     lambda client, item_id: client.get("/change-items")),
     ("read-item", "get", "/change-items/{item_id}",
      lambda client, item_id: client.get(f"/change-items/{item_id}")),
     ("edit-payload", "patch", "/change-items/{item_id}/payload",

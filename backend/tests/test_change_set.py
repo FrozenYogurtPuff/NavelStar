@@ -551,6 +551,28 @@ def test_variant_group_crosses_change_sets_but_changes_with_target(seeded: Path)
     assert other["variantGroup"] != first["variantGroup"]
 
 
+def test_change_items_route_lists_all_statuses_across_threads(seeded: Path) -> None:
+    items = []
+    for thread_id, statuses in (("thread-a", ("pending", "adopted")), ("thread-b", ("pending", "rejected", "superseded"))):
+        for index, status in enumerate(statuses):
+            item = append_item(
+                seeded, thread_id=thread_id, round_id=f"round-{thread_id}-{index}",
+                kind="text.replace", target={"chapter_id": "c1", "anchor": f"{thread_id}-{index}"},
+                payload={"text": status}, rationale="why", base={"text": "x"},
+            )
+            if status != "pending":
+                update_status(seeded, item["id"], status)
+            items.append(item["id"])
+    client = TestClient(create_app(seeded))
+    response = client.get("/change-items", params={"status": "pending"})
+    assert response.status_code == 200
+    assert {item["id"] for item in response.json()} == {items[0], items[2]}
+    assert {item["setId"] for item in response.json()} == {"round-thread-a-0", "round-thread-b-0"}
+    assert {item["id"] for item in client.get("/change-items").json()} == set(items)
+    assert client.get("/change-items", params={"status": "bogus"}).status_code == 422
+    assert client.get(f"/change-items/{items[0]}").json()["id"] == items[0]
+
+
 def test_change_set_routes_have_minimal_shapes(seeded: Path) -> None:
     item = append_item(seeded, thread_id="t", round_id="r", kind="text.replace",
                        target={"chapter_id": "c1", "anchor": "x"}, payload={"text": "y"},

@@ -891,6 +891,13 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         from .change_set import list_items
         return list_items(str(selected_package(package)), set_id)
 
+    @app.get("/change-items", response_model=None, responses={200: {"model": list[ChangeItemView]}})
+    def get_change_items(
+        status: ChangeStatus | None = None, package: str | None = None
+    ) -> list[dict[str, Any]]:
+        from .change_set import list_items
+        return list_items(str(selected_package(package)), status=status)
+
     @app.get("/change-items/{item_id}", response_model=None, responses={200: {"model": ChangeItemView}})
     def get_change_item(item_id: str, package: str | None = None) -> dict[str, Any]:
         from .change_set import get_item

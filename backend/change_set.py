@@ -256,15 +256,25 @@ def list_pending_thread_items(package: str | Path, thread_id: str) -> list[dict[
         conn.close()
 
 
-def list_items(package: str | Path, set_id: str | None = None) -> list[dict[str, Any]]:
+def list_items(
+    package: str | Path,
+    set_id: str | None = None,
+    status: ChangeStatus | None = None,
+) -> list[dict[str, Any]]:
     conn = _open(package)
     try:
         query = "SELECT * FROM change_item"
-        args: tuple[str, ...] = ()
+        clauses: list[str] = []
+        args: list[str] = []
         if set_id is not None:
-            query += " WHERE set_id=?"
-            args = (set_id,)
-        rows = conn.execute(query + " ORDER BY set_id, position", args).fetchall()
+            clauses.append("set_id=?")
+            args.append(set_id)
+        if status is not None:
+            clauses.append("status=?")
+            args.append(status)
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        rows = conn.execute(query + " ORDER BY set_id, position", tuple(args)).fetchall()
         return [_row(row) for row in rows]
     finally:
         conn.close()
