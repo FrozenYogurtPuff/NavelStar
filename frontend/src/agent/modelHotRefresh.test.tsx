@@ -4,7 +4,7 @@ import { indexStatus } from "../settings/indexStatus.fixture";
 import { ModelPanel } from "../settings/ModelPanel";
 import { CollabThread } from "./CollabThread";
 import { MODEL_NOT_CONFIGURED_SENTENCE } from "./errors";
-import type { AgentFocus } from "./focus";
+import { threadIdForFocus, type AgentFocus } from "./focus";
 
 /**
  * D-2b：**配好模型之后，对话面板要热刷新。**
@@ -171,6 +171,7 @@ function renderBoth() {
       <ModelPanel />
       <CollabThread
         focus={FOCUS}
+        threadId={threadIdForFocus(FOCUS)}
         focusLabel="第三章 · 雨夜"
         contextText={"【正在参考】\n- 设定卡 · 沈砚"}
         nowTimeId={null}

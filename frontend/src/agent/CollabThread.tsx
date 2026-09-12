@@ -17,7 +17,7 @@ import { SettingsModal } from "../settings/SettingsModal";
 import { useModelSettings } from "../settings/store";
 import { DISCLOSURE_MARK, Glyph } from "../ui";
 import type { ChatFailure } from "./errors";
-import { threadIdForFocus, type AgentFocus } from "./focus";
+import { type AgentFocus } from "./focus";
 import { Markdown } from "./markdown";
 import {
   buildRounds,
@@ -74,6 +74,32 @@ export type PendingAsk = { id: number; threadId: string; text: string };
 export type CollabThreadProps = {
   /** `null` 表示还没有落在任何一章上——没有焦点就没有脉络。 */
   focus: AgentFocus | null;
+  /**
+   * 这一格跑的是哪一条对话——**由外面给**，不在这里从焦点算。
+   *
+   * 一章可以有好几条之后（作者 2026-09-12：「一章可有多条，手动开新的」），「哪一条」不
+   * 再是焦点的纯函数，唯一的来源是会话上那枚钉子（`agent/activeThread.ts`）。`null` = 这
+   * 一章接着哪一条还在认（目录还没读回来）：这一格等着，不先拿旧形状顶上——先顶上再换，
+   * 作者在那一瞬间发出去的那句就进了错的那一条。
+   */
+  threadId: string | null;
+  /**
+   * 「协作」那一段摊开着没有。不传 = 摊开着。
+   *
+   * 作者 2026-09-12：「折起来也在」——所以「协作」折起来时这一格**不卸**：runtime、底栏、
+   * 正在跑的那一轮照旧挂着。卸的只有对话那一片（轮次、提议卡）：`UnifiedSidebar` 那一条
+   * 「重新摊开 = 重挂 = 提议卡重新去拉一遍清单」是承重的（清单不轮询，也没有谁在折着的
+   * 时候推给它），对话那一片卸掉再挂，那一条就原样保住了。和 `transcriptHidden` 不是一回
+   * 事：历史开着时是**藏**（`hidden`），摊开之前那一份原样留着；折起来是**卸**。
+   */
+  transcriptMounted?: boolean;
+  /**
+   * 这一条眼下有没有在回答、一共说过几轮（库里读回来的 + 本次的）。不传表示没人在听。
+   *
+   * 今天听的是「＋ 新对话」那颗按钮：回答中按不下去（换一条就是换 `key`，会把 runtime 连
+   * 同正在跑的那一轮一起卸掉），一轮都没有时也按不下去（这一条本来就是新的）。
+   */
+  onConversationState?: (state: { running: boolean; roundCount: number }) => void;
   /** 给作者读的那句「钉在哪」，例如「第三章 · 雨夜」。 */
   focusLabel: string;
   /** 本轮要送出的清单原文（`renderContextList()` 的结果）。 */
@@ -214,10 +240,24 @@ export function CollabThread(props: CollabThreadProps) {
       </Notice>
     );
   }
-  // 焦点变了就是另一条脉络：连 runtime 一起换掉，本次会话攒下的那些轮不会跟着
-  // 漂到新脉络上。`key` 承担的正是这件事。
-  const threadId = threadIdForFocus(props.focus);
-  return <PinnedThread key={threadId} {...props} focus={props.focus} threadId={threadId} />;
+  if (props.threadId === null) {
+    return (
+      <p className="text-[12px] leading-5 text-[#a0958a]">正在认这一章接着哪一条对话…</p>
+    );
+  }
+  // ~~焦点变了就是另一条脉络：连 runtime 一起换掉，本次会话攒下的那些轮不会跟着
+  // 漂到新脉络上。`key` 承担的正是这件事。~~ 2026-09-12 起「哪一条」不再从焦点算
+  // （一章可以有好几条）：换了一条对话——换章、「＋ 新对话」、「接着这条说」——就连
+  // runtime 一起换掉，本次攒下的那些轮不会跟着漂到别的对话上。`key` 承担的仍是这件事，
+  // 认的是外面给的 `threadId`。
+  return (
+    <PinnedThread
+      key={props.threadId}
+      {...props}
+      focus={props.focus}
+      threadId={props.threadId}
+    />
+  );
 }
 
 function PinnedThread({
@@ -236,7 +276,9 @@ function PinnedThread({
   onCollabActivity,
   renderProposedItem,
   transcriptHidden = false,
+  transcriptMounted = true,
   onComposerSend,
+  onConversationState,
   threadId,
 }: CollabThreadProps & { focus: AgentFocus; threadId: string }) {
   const [failure, setFailure] = useState<ChatFailure | null>(null);
@@ -472,6 +514,11 @@ function PinnedThread({
   );
   const storedRounds: readonly Round[] = stored?.kind === "ok" ? stored.rounds : [];
   const rounds = mergeRounds(storedRounds, liveRounds);
+  // 报给上层：回答中、说过几轮。见 `onConversationState`。
+  const roundCount = rounds.length;
+  useEffect(() => {
+    onConversationState?.({ running, roundCount });
+  }, [running, roundCount, onConversationState]);
 
   /**
    * 往上抛「刚发生了一件事」。见 `onCollabActivity`。
@@ -527,41 +574,43 @@ function PinnedThread({
           对话那一片。摊开「历史」时藏起来（`transcriptHidden`），下面的输入框和停用那
           一支都不在这一片里——见 `transcriptHidden` 头上那一段。
         */}
-        <div hidden={transcriptHidden} className="flex min-h-0 flex-col gap-3">
-          <FocusBanner label={focusLabel} />
-          <StoredNotice stored={stored} storedCount={storedRounds.length} />
-          {/*
-            「还没说过话」只有在**服务端确认过**这条脉络是空的时候才成立。历史还
-            没读回来（`null`）或者读不回来（`unsupported` / `unreadable`）时说这
-            句话，就是在跟旁边那条「历史读不回来」的提示互相矛盾——而作者只会信
-            其中一句。
-          */}
-          {rounds.length === 0 &&
-            disabledMessage === null &&
-            (stored?.kind === "absent" || stored?.kind === "ok") && (
-              <p className="text-[13px] leading-5 text-[#a0958a]">
-                这条脉络还没有说过话。写下想问的，agent 会照本轮的上下文清单去读作品。
-              </p>
+        {transcriptMounted && (
+          <div hidden={transcriptHidden} className="flex min-h-0 flex-col gap-3">
+            <FocusBanner label={focusLabel} />
+            <StoredNotice stored={stored} storedCount={storedRounds.length} />
+            {/*
+              「还没说过话」只有在**服务端确认过**这条脉络是空的时候才成立。历史还
+              没读回来（`null`）或者读不回来（`unsupported` / `unreadable`）时说这
+              句话，就是在跟旁边那条「历史读不回来」的提示互相矛盾——而作者只会信
+              其中一句。
+            */}
+            {rounds.length === 0 &&
+              disabledMessage === null &&
+              (stored?.kind === "absent" || stored?.kind === "ok") && (
+                <p className="text-[13px] leading-5 text-[#a0958a]">
+                  这条脉络还没有说过话。写下想问的，agent 会照本轮的上下文清单去读作品。
+                </p>
+              )}
+            <div className="space-y-3">
+              {rounds.map((round) => (
+                <RoundCard
+                  key={round.id}
+                  round={round}
+                  nowTimeId={nowTimeId}
+                  lookupChapterName={lookupChapterName}
+                  lookupTimePointTitle={lookupTimePointTitle}
+                  lookupCardLabel={lookupCardLabel}
+                  lookupBeatTitle={lookupBeatTitle}
+                  lookupPlanNodeDescendantCount={lookupPlanNodeDescendantCount}
+                  renderProposedItem={renderProposedItem}
+                />
+              ))}
+            </div>
+            {failure !== null && failure.disablesChat === false && (
+              <FailureNote failure={failure} />
             )}
-          <div className="space-y-3">
-            {rounds.map((round) => (
-              <RoundCard
-                key={round.id}
-                round={round}
-                nowTimeId={nowTimeId}
-                lookupChapterName={lookupChapterName}
-                lookupTimePointTitle={lookupTimePointTitle}
-                lookupCardLabel={lookupCardLabel}
-                lookupBeatTitle={lookupBeatTitle}
-                lookupPlanNodeDescendantCount={lookupPlanNodeDescendantCount}
-                renderProposedItem={renderProposedItem}
-              />
-            ))}
           </div>
-          {failure !== null && failure.disablesChat === false && (
-            <FailureNote failure={failure} />
-          )}
-        </div>
+        )}
         {/*
           design 8.7：这本书用哪个模型、想多久，就在说话的地方旁边改。
 

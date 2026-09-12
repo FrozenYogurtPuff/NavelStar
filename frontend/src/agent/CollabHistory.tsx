@@ -24,6 +24,10 @@ import type {
  * 只读**摊开；想接着说，另有一个明确动作把作者**切到那一章**去，切过去才是可写
  * 的活脉络。
  *
+ * 2026-09-12 作者又定了一句（「一章可有多条，手动开新的」）：同一章可以有好几行；那个
+ * 明确动作从「切换到该章继续对话」改成「**接着这条说**」——切到那一章，**并且接着的
+ * 就是这一条**，不是那一章最新那条。
+ *
  * ---
  *
  * **为什么只读是另一个组件，而不是给 `CollabThread` 加一个 `readOnly`。**
@@ -65,8 +69,11 @@ export type CollabHistoryProps = {
   lookupCardLabel: LookupCardLabel;
   lookupBeatTitle: LookupBeatTitle;
   lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount;
-  /** 切到那一章去接着说。调用方负责走现有的换章路径，并收起这一片。 */
-  onGoToChapter: (chapterId: string) => void;
+  /**
+   * 「接着这条说」：切到那一章，并且让**这一条**成为正在说的那条。调用方负责走现有的
+   * 换章路径、钉上这一条、收起这一片。
+   */
+  onContinue: (chapterId: string, threadId: string) => void;
   /** 点「当前」那一条：收起历史，回到活的那一格。 */
   onBackToLive: () => void;
 };
@@ -118,7 +125,7 @@ export function CollabHistory({
   lookupCardLabel,
   lookupBeatTitle,
   lookupPlanNodeDescendantCount,
-  onGoToChapter,
+  onContinue,
   onBackToLive,
 }: CollabHistoryProps) {
   const [list, setList] = useState<ThreadList | null>(null);
@@ -207,7 +214,7 @@ export function CollabHistory({
                 lookupCardLabel={lookupCardLabel}
                 lookupBeatTitle={lookupBeatTitle}
                 lookupPlanNodeDescendantCount={lookupPlanNodeDescendantCount}
-                onGoToChapter={onGoToChapter}
+                onContinue={onContinue}
               />
             )}
           </div>
@@ -235,7 +242,7 @@ function ReadOnlyThread({
   lookupCardLabel,
   lookupBeatTitle,
   lookupPlanNodeDescendantCount,
-  onGoToChapter,
+  onContinue,
 }: {
   threadId: string;
   identity: RowIdentity;
@@ -245,7 +252,7 @@ function ReadOnlyThread({
   lookupCardLabel: LookupCardLabel;
   lookupBeatTitle: LookupBeatTitle;
   lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount;
-  onGoToChapter: (chapterId: string) => void;
+  onContinue: (chapterId: string, threadId: string) => void;
 }) {
   const [stored, setStored] = useState<StoredThread | null>(null);
 
@@ -300,17 +307,17 @@ function ReadOnlyThread({
             disabled
             className="rounded-lg border border-[#e5ded5] bg-[#f7f4ef] px-3 py-1.5 text-[12px] text-[#b3aaa1]"
           >
-            切换到该章继续对话
+            接着这条说
           </button>
           <p className="text-[12px] leading-5 text-[#a0958a]">{identity.blocked}</p>
         </>
       ) : (
         <button
           type="button"
-          onClick={() => onGoToChapter(switchTo)}
+          onClick={() => onContinue(switchTo, threadId)}
           className="rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
         >
-          切换到该章继续对话
+          接着这条说
         </button>
       )}
     </section>

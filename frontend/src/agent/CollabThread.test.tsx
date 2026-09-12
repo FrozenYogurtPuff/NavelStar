@@ -281,6 +281,7 @@ function renderThread(
     wrap(
       <CollabThread
         focus={FOCUS}
+        threadId={threadIdForFocus(FOCUS)}
         focusLabel="第三章 · 雨夜"
         contextText={"【正在参考】\n- 设定卡 · 沈砚"}
         nowTimeId="t3"
@@ -543,6 +544,7 @@ describe("别处拟好的那句话进这条脉络", () => {
           <CollabThread
             key={mounting}
             focus={FOCUS}
+            threadId={threadIdForFocus(FOCUS)}
             focusLabel="第三章 · 雨夜"
             contextText={"【正在参考】\n- 设定卡 · 沈砚"}
             nowTimeId="t3"

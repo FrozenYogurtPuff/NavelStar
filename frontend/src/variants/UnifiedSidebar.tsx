@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 /**
@@ -16,21 +16,49 @@ export type SidebarSection = {
   /** 标题下面那行小字，说这一段是什么。 */
   hint?: string;
   body: ReactNode;
+  /**
+   * 收起来时**不卸**，藏起来（`hidden`）。只有「协作」这一段给（作者 2026-09-12：
+   * 「折起来也在」——折起「协作」，正文底下那条底栏照旧在，正在跑的那一轮照旧不断）。
+   * 其余几段照旧收起就卸掉，别扩大：下面「收起是卸掉」那一条对它们一个字没变。
+   *
+   * 身体自己知道它此刻是摊开还是折着（`useSectionOpen`）：「协作」折着时把它身体里那一
+   * 片提议卡卸掉，保住「重新摊开 = 重挂 = 重新拉一遍清单」那一条。
+   */
+  keepMounted?: boolean;
 };
+
+/**
+ * 这一段此刻摊开着没有。只有 `keepMounted` 的那一段才会在折着的时候还挂着、读得到
+ * `false`；别的段折着就卸掉了，读到的永远是 `true`。不在侧边栏里（单独挂一格的测试）
+ * 也是 `true`。
+ */
+const SectionOpenContext = createContext(true);
+
+export function useSectionOpen(): boolean {
+  return useContext(SectionOpenContext);
+}
 
 /**
  * 「把这一段摊开」的一次外部指令。
  *
- * **它是承重的，不是装饰。** 收起来的那一段是**卸掉**的（见下面 `open &&`），
+ * ~~**它是承重的，不是装饰。** 收起来的那一段是**卸掉**的（见下面 `open &&`），
  * 于是点「让 agent 按新原文重出」时，如果「协作」正收着，拟好的那句话就没有任何一个
- * 挂载着的 `CollabThread` 收得下——话会被静默丢掉，而屏幕上什么都不会发生。原来那一版
+ * 挂载着的 `CollabThread` 收得下——话会被静默丢掉，而屏幕上什么都不会发生。~~ 原来那一版
  * 是三格页签，切过去必然重挂，这条路是白送的；换成折叠段落之后它得自己走出来。
+ *
+ * **2026-09-12 起「协作」折起来不卸了**（`keepMounted`，作者：「折起来也在」），上面那条
+ * 「话会被静默丢掉」的理由对「协作」塌了：折着的时候 `CollabThread` 还挂着，话照样收得下、
+ * 发得出去。**它仍然是承重的，理由换成两条**：一是折着的时候对话那一片是卸掉的，回答落在
+ * 一片看不见的地方，和「没反应」分不出来；二是作者同一天又定了「发了就自动摊开『协作』」
+ * ——从底栏发出去那一下要摊开，走的正是这一条（token 从 `session.collabRevealToken` 来，
+ * 见 `VariantAWrite` 的 `useCollabReveal`）。
  *
  * 那颗按钮上一版在右栏「变更清单」那一段里；那一格 2026-09-09 撤了，按钮跟着提议卡进了
  * 「协作」自己那一段。**于是今天没有一条路点得到它的名**：按钮和收件人同段，「协作」一
  * 收，两个一起卸掉，按钮先没了；「协作」开着，这一段本来就不在 `shut` 里，摊开是空操作。
- * 这个类型和下面那个 effect 因此都留着但打不着——为什么不删，见 `VariantAWrite` 的
- * `useCollabReveal`。它守的那件事（收起 = 卸掉）一个字没塌，塌的是「按钮在别的段里」。
+ * ~~这个类型和下面那个 effect 因此都留着但打不着——为什么不删，见 `VariantAWrite` 的
+ * `useCollabReveal`。它守的那件事（收起 = 卸掉）一个字没塌，塌的是「按钮在别的段里」。~~
+ * 那颗按钮那一支今天仍然打不着；打得着的是底栏发送那一支（2026-09-12）。
  *
  * 用 `token` 而不是布尔：作者随后自己把这一段收起来，不应该被同一次指令再摊开
  * 一次。`token` 只在真的又发生了一次「请摊开」时才变。
@@ -60,6 +88,11 @@ function Badge({ children }: { children: ReactNode }) {
  * 一遍。上一版它是右栏「变更清单」那一段；那一段 2026-09-09 撤了，面板挪进「协作」里
  * `propose_*` 底下那张卡，收起「协作」照样把它连着对话一起卸掉，这一条一个字没变。
  * 改成 `hidden` 留着不卸，作者摊开看到的就是上次那一份。
+ *
+ * **例外只有一段：「协作」**（`keepMounted`，2026-09-12 作者：「折起来也在」）。它折着
+ * 的时候身体挂着、藏起来，底栏和正在跑的那一轮都不断；上面那一条它照样守——它身体里那
+ * 一片提议卡在折着的时候是卸掉的（`useSectionOpen` → `CollabThread` 的
+ * `transcriptMounted`），摊开时重挂、重新拉一遍清单。
  */
 export function UnifiedSidebar({
   header,
@@ -133,7 +166,13 @@ export function UnifiedSidebar({
                 </span>
                 {section.badge !== undefined && <Badge>{section.badge}</Badge>}
               </button>
-              {open && <div className="px-4 pb-4">{section.body}</div>}
+              {(open || section.keepMounted === true) && (
+                <div hidden={!open} className="px-4 pb-4">
+                  <SectionOpenContext.Provider value={open}>
+                    {section.body}
+                  </SectionOpenContext.Provider>
+                </div>
+              )}
             </section>
           );
         })}

@@ -509,6 +509,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/change-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Change Items */
+        get: operations["get_change_items_change_items_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/change-items/{item_id}": {
         parameters: {
             query?: never;
@@ -779,6 +796,23 @@ export interface paths {
         /** Put Material Order */
         put: operations["put_material_order_materials_order_put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/volumes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Volume */
+        post: operations["post_volume_volumes_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2398,6 +2432,15 @@ export interface components {
             /** Outline */
             outline: string;
         };
+        /** VolumeCreate */
+        VolumeCreate: {
+            /** Id */
+            id: string;
+            /** Position */
+            position: number;
+            /** Title */
+            title: string;
+        };
         /** Work */
         Work: {
             /** Title */
@@ -3522,6 +3565,38 @@ export interface operations {
             };
         };
     };
+    get_change_items_change_items_get: {
+        parameters: {
+            query?: {
+                status?: ("pending" | "adopted" | "rejected" | "superseded" | "stale") | null;
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeItemView"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_change_item_change_items__item_id__get: {
         parameters: {
             query?: {
@@ -4203,6 +4278,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["MaterialOrder"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_volume_volumes_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VolumeCreate"];
             };
         };
         responses: {

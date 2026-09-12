@@ -13,7 +13,7 @@ import { VariantA } from "../variants/VariantA";
  *
  * - 只读那一片里**结构上就没有发送这回事**（§2）。不是「输入框藏起来了」——藏起来
  *   的输入框还是输入框。
- * - 「切换到该章继续对话」和作者自己去点那一章是**同一回事**（§5）：切过去之后活
+ * - 「接着这条说」和作者自己去点那一章是**同一回事**（§5）：切过去之后活
  *   脉络钉的焦点，必须就是那条历史的焦点。
  *
  * 外加一条最容易被悄悄做没的：**章被删掉的那条脉络照样要列出来**，写明「已删除的
@@ -280,7 +280,7 @@ describe("协作历史", () => {
     await waitFor(() =>
       expect(within(readOnly()).getByText("那时候还在的时候说的。")).toBeInTheDocument(),
     );
-    const move = within(readOnly()).getByRole("button", { name: "切换到该章继续对话" });
+    const move = within(readOnly()).getByRole("button", { name: "接着这条说" });
     expect(move).toBeDisabled();
     expect(within(readOnly()).getByText(/这一章已经不在作品里了/)).toBeInTheDocument();
   });
@@ -313,7 +313,7 @@ describe("协作历史", () => {
     );
   });
 
-  it("「切换到该章继续对话」之后，活脉络钉的就是那条历史的那一章", async () => {
+  it("「接着这条说」之后，活脉络钉的就是那条历史的那一章", async () => {
     const sent = stubBackend();
     openWrite();
     goToChapter("青绫纸");
@@ -322,7 +322,7 @@ describe("协作历史", () => {
 
     fireEvent.click(row(/入司这一场再紧一点/));
     await waitFor(() => expect(within(readOnly()).getByText("把点卯那两句并了。")).toBeInTheDocument());
-    fireEvent.click(within(readOnly()).getByRole("button", { name: "切换到该章继续对话" }));
+    fireEvent.click(within(readOnly()).getByRole("button", { name: "接着这条说" }));
 
     // 切过去之后历史收起来，作者面对的是活的那一格。
     expect(within(sidebar()).queryByRole("region", { name: "只读的协作记录" })).toBeNull();

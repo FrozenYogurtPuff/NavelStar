@@ -74,7 +74,8 @@ import {
 } from "../agent/ChangeListPanel";
 import type { ChapterDeleteImpact } from "../api/writes";
 import { PreviewManuscript } from "./PreviewManuscript";
-import { chapterFocus, liveNowTimeId, threadIdForFocus } from "../agent/focus";
+import { chapterFocus, liveNowTimeId } from "../agent/focus";
+import { activeThreadFor, newThreadId, useResolveThreadPin } from "../agent/activeThread";
 import { cardDescriptionKey } from "../changeList";
 import type { ChangeApply, WorkText } from "../changeList";
 import {
@@ -83,6 +84,7 @@ import {
   UnifiedSidebar,
   type SidebarReveal,
   type SidebarSection,
+  useSectionOpen,
 } from "./UnifiedSidebar";
 
 /**
@@ -1266,7 +1268,8 @@ function SelectionPrompt({
 function WriteSidebar({ dimmed }: { dimmed: boolean }) {
   // 上一版这里写的理由是「作者可能在『变更清单』那一段里点，而那一段和『协作』谁都
   // 可能正收着」。那一格 2026-09-09 整格撤了，拟话的按钮跟着提议卡进了「协作」自己
-  // 那一段——于是这条指令今天一次也走不到。留着的理由、以及为什么没跟着 `collabSection()`
+  // 那一段——~~于是这条指令今天一次也走不到~~（2026-09-12 起走得到了：从底栏发出去那一下，
+  // 「协作」折着就摊开）。留着的理由、以及为什么没跟着 `collabSection()`
   // 铺到另外两页去，写在 `useCollabReveal` 头上。
   const reveal = useCollabReveal();
   return (
@@ -1337,6 +1340,30 @@ function CollabTab({
   const existenceGate = useExistenceGate();
   const { chapter } = useChapter();
   const focus = chapterFocus(chapter?.id ?? null);
+  /**
+   * 这一章此刻正在说哪一条对话（作者 2026-09-12：「一章可有多条，手动开新的」）。唯一的
+   * 来源是会话上那枚钉子，规矩写在 `agent/activeThread.ts` 头上；还没钉就去目录里认一条
+   * 钉上（「打开一章默认接着这章最近说过话的那条」）。对话、页边提议卡、历史里的「当前」
+   * 读的都是它。
+   */
+  const threadId = activeThreadFor(session.threadPin, focus?.id ?? null);
+  useResolveThreadPin(focus?.id ?? null, threadId !== null, session.pinThreadIfUnpinned);
+  /** 「协作」这一段摊开着没有。折着的时候这一格还挂着（`keepMounted`），见下面两处。 */
+  const sectionOpen = useSectionOpen();
+  /** 正在说的这一条眼下在不在回答、说过几轮——「＋ 新对话」按不按得下看它。 */
+  const [conversation, setConversation] = useState({ running: false, roundCount: 0 });
+  /**
+   * 「＋ 新对话」按不下去的三种时候：
+   *
+   * - **还在认这一章接着哪一条**（`threadId === null`）：没有「旧那条」可言。
+   * - **正在回答**：换一条就是换 `CollabThread` 的 `key`，runtime 连同正在跑的那一轮一
+   *   起卸掉——作者点一下「新对话」，刚问的那句就断在半截。等这一轮说完再开。
+   * - **这一条一轮都还没说过**：它本来就是新的（打开一章、一句没说；或者刚点过一次新
+   *   对话）。点了也只是把一条空的换成另一条空的，屏幕上什么都不变——与其让作者以为没
+   *   点上，不如按不下去。
+   */
+  const newThreadBlocked =
+    threadId === null || conversation.running || conversation.roundCount === 0;
   /**
    * ~~摊开历史时，活的那一格是**卸掉**的，不是藏起来。~~
    *
@@ -1522,7 +1549,7 @@ function CollabTab({
 
   return (
     <div className="flex min-h-0 flex-col gap-3">
-      <div>
+      <div className="flex items-center justify-between gap-2">
         <button
           type="button"
           aria-expanded={historyOpen}
@@ -1540,17 +1567,37 @@ function CollabTab({
           */}
           历史
         </button>
+        {/*
+          作者 2026-09-12 选中的那一屏：「▸ 历史          ＋ 新对话」——同一行，历史在左、
+          新对话在右。点了之后下一句起一条新的（AI 看不到旧那条说过什么），旧的收进历史；
+          侧栏回到空的对话，所以历史开着也一并收起。
+
+          字**不以「协作」开头**：段落标题条的可访问名是「协作 + 提示 + 角标」，测试认它靠
+          `/^协作/`（`VariantAWrite.test.tsx` 的 `threadHeader`）。
+        */}
+        <button
+          type="button"
+          disabled={newThreadBlocked}
+          onClick={() => {
+            if (focus === null || newThreadBlocked) return;
+            session.pinThread({ chapterId: focus.id, threadId: newThreadId(focus) });
+            setHistoryOpen(false);
+          }}
+          className="text-[12px] text-[#75695f] transition hover:text-[#3f4844] disabled:cursor-default disabled:text-[#c4bab0]"
+        >
+          ＋ 新对话
+        </button>
       </div>
-      {historyOpen && (
+      {historyOpen && sectionOpen && (
         <CollabHistory
-          currentThreadId={focus === null ? null : threadIdForFocus(focus)}
+          currentThreadId={threadId}
           nowTimeId={nowTimeId}
           lookupChapterName={lookupChapterName}
           lookupTimePointTitle={lookupTimePointTitle}
           lookupCardLabel={lookupCardLabel}
           lookupBeatTitle={lookupBeatTitle}
           lookupPlanNodeDescendantCount={lookupPlanNodeDescendantCount}
-          onGoToChapter={(chapterId) => {
+          onContinue={(chapterId, continued) => {
             // **走的是作者自己换章那条路**，不是另开一条「打开这条 thread 并允许
             // 发送」。结构树里那颗章按钮做的就是这三件事（`setChapterId` 通到
             // `goToChapter`：先 flush 写入队列再换章），这里一字不差地照做——切过
@@ -1563,18 +1610,32 @@ function CollabTab({
             session.setChapterId(chapterId);
             session.setParagraph(null);
             session.setBeatId(null);
+            // 2026-09-12「接着这条说」：切过去之后接着的就是**这一条**，不是那一章最新那条。
+            // 钉子上写着这一章，所以上面那次换章不会让它失效，认目录那一趟也不会再发生。
+            session.pinThread({ chapterId, threadId: continued });
             setHistoryOpen(false);
           }}
           onBackToLive={() => setHistoryOpen(false)}
         />
       )}
       <CollabThread
+        threadId={threadId}
         transcriptHidden={historyOpen}
         /*
-         * 作者 2026-09-12：「发了就自动收起历史」。只管输入框那一条路——摊开历史照旧不碰
-         * 输入框（上一行），`pendingAsk` 那一条由上面那个 effect 收。
+         * 「协作」折着的时候这一格照旧挂着（`collabSection` 的 `keepMounted`，作者
+         * 2026-09-12：「折起来也在」），卸的只有对话那一片——见 `transcriptMounted`。
          */
-        onComposerSend={() => setHistoryOpen(false)}
+        transcriptMounted={sectionOpen}
+        onConversationState={setConversation}
+        /*
+         * 作者 2026-09-12 定了两句，都是「发了就是要看回答」：「发了就自动收起历史」、「发了
+         * 就自动摊开『协作』」。只管输入框那一条路——摊开历史、折起「协作」这两个动作本身
+         * 照旧不碰输入框，`pendingAsk` 那一条由上面那个 effect 和 `askAgainAt` 收。
+         */
+        onComposerSend={() => {
+          setHistoryOpen(false);
+          session.requestCollabReveal();
+        }}
         focus={focus}
         focusLabel={focusLabel}
         contextText={renderContextList(list)}
@@ -1690,7 +1751,9 @@ type ChangeListTabProps = {
  * `changeList.ts`，措辞在 `ChangeListPanel.tsx`，两处都不在这里重来一遍：
  *
  * - **焦点是章**，用的是 `CollabTab` 那一个 `chapterFocus`。所以清单和对话钉在
- *   同一根脉络上，作者不必去想「我现在看的这份清单是哪根脉络的」。
+ *   同一根脉络上，作者不必去想「我现在看的这份清单是哪根脉络的」。2026-09-12 起一章
+ *   可以有好几条对话，「同一根」靠的不再是两边各从焦点算出同一个 id，而是两边都读会话
+ *   上那枚钉子（`activeThreadFor`）。
  * - **章的正文取屏幕上那一份**（`drafts[id] ?? chapter.text`）。作者刚敲进去还没
  *   落盘的那几个字也算「当前」；拿落盘的那份去比，会把他自己刚写的东西判成
  *   「没变过」，然后照旧提议原样盖回去。
@@ -1708,7 +1771,10 @@ function ChangeListTab({ onlyItemId }: ChangeListTabProps) {
   const existenceGate = useExistenceGate();
   const { chapter } = useChapter();
   const focus = chapterFocus(chapter?.id ?? null);
-  const threadId = focus === null ? null : threadIdForFocus(focus);
+  // 页边提议卡读的是**正在说的那一条**的清单（`listChangeSets(threadId)` 按对话拉）：
+  // 和对话那一格读同一枚钉子，不各自从焦点算。旧对话里没处理的提议不在这里——作者接受
+  // 了这笔代价，由历史那一行上的小红点补。
+  const threadId = focus === null ? null : activeThreadFor(session.threadPin, focus.id);
   const planWork = session.planWork;
   const drafts = session.drafts;
 
@@ -2162,6 +2228,8 @@ export function collabSection(): SidebarSection {
     // 可访问名，提示里引另一段的标题，那一段的名字就会同时命中两个按钮。
     hint: "最下面那一段材料，就是这条脉络的上下文。",
     body: <CollabBody />,
+    // 折起来也在（作者 2026-09-12）。只有这一段这么给，见 `SidebarSection.keepMounted`。
+    keepMounted: true,
   };
 }
 
@@ -2173,8 +2241,16 @@ function CollabBadge() {
 /**
  * 拟完话之后，点名把「协作」那一段摊开。
  *
- * 要管的那件事没有变：折叠段落收起来是**卸掉**（`UnifiedSidebar` 的 `open &&`），
- * 没挂载的 `CollabThread` 收不下这句话，它会被静默丢掉，而屏幕上什么都不发生。
+ * **2026-09-12 起它有了一条走得到的路**：作者「发了就自动摊开『协作』」——从底栏发出去
+ * 那一下，「协作」折着就摊开，回答当场看得见。token 从 `session.collabRevealToken` 来，
+ * 底栏发送（`CollabTab` 的 `onComposerSend`）和 `askAgainAt` 两条路各加一，**不再从
+ * `pendingAsk.requestId` 派生**——两条路要是各出各的号，`UnifiedSidebar` 那本 `answered`
+ * 账会把撞号的那一次当成见过的。
+ *
+ * ~~要管的那件事没有变：折叠段落收起来是**卸掉**（`UnifiedSidebar` 的 `open &&`），
+ * 没挂载的 `CollabThread` 收不下这句话，它会被静默丢掉，而屏幕上什么都不发生。~~
+ * 「协作」这一段 2026-09-12 起折起来不卸了（`keepMounted`），话照样收得下；留着的理由
+ * 换成「折着的时候对话那一片是卸掉的，回答落在看不见的地方」。
  *
  * **只是今天没有一条路走得到它，这一点要写明白。** 2026-09-09 把「变更清单」整格撤
  * 掉之后，`pendingAsk` 只剩一个来源：`ChangeListTab` 那颗「让 agent 按新原文重出」
@@ -2192,19 +2268,18 @@ function CollabBadge() {
  * 是「按钮在别处」；哪天按钮挪出这一段（顶栏、横幅、别的什么地方），这一条立刻又是
  * 承重的。已上报作者定夺。
  *
- * **它是算出来的，不是又一份 state**：一次拟话就是一个 `requestId`，拿它当 token
+ * ~~**它是算出来的，不是又一份 state**：一次拟话就是一个 `requestId`，拿它当 token
  * 正好——作者随后自己把这一段收起来不会被再摊开一次（`UnifiedSidebar` 那本
  * `answered` 账只认一次同一号），而话发出去之后 `pendingAsk` 归 `null`，这里也就
- * 不再点名。
+ * 不再点名。~~ 现在是会话上一个单调计数（见上）。「作者随后自己收起来不会被再摊开一次」
+ * 照旧成立：`answered` 账一个号只认一次，而号只在真的又发了一次、又拟了一次时才涨。
  *
  * 给的是 hook 而不是 `collabSection()` 里的一个字段：`reveal` 是**那一栏**的入参
  * （`UnifiedSidebar` 得知道去摊开哪一段），不是段落自己的东西。
  */
 function useCollabReveal(): SidebarReveal | undefined {
-  const pending = useSession().pendingAsk;
-  return pending === null
-    ? undefined
-    : { id: "write-thread", token: pending.requestId };
+  const token = useSession().collabRevealToken;
+  return token === 0 ? undefined : { id: "write-thread", token };
 }
 
 function CollabBody() {
@@ -3976,10 +4051,13 @@ export function WriteSurface() {
          * 那 208px，浮栏（药丸 90.5 + 底距 24）正好落在这段留白里。真要有一天盖住了
          * （比如药丸涨到五行），回来的判据是把这个数重量一遍，而不是凭手感加。
          *
-         * **「协作」那一段收起来，输入框跟着就没了。** 这不是漏了一条判断：统一侧边栏
+         * ~~**「协作」那一段收起来，输入框跟着就没了。** 这不是漏了一条判断：统一侧边栏
          * 收起 = 把那一段整个卸掉（`UnifiedSidebar.tsx` 里 `open &&` 那一句），
          * `CollabThread` 一卸，portal 的源头就没了，这个盒子跟着空掉。不为它开例外
-         * ——真要「收起来还留着输入框」，那是把 runtime 从这一段里搬出去，是另一件事。
+         * ——真要「收起来还留着输入框」，那是把 runtime 从这一段里搬出去，是另一件事。~~
+         * 作者 2026-09-12 选「折起来也在」。做法**没有**把 runtime 搬出这一段：「协作」
+         * 这一段折起来时身体不卸、藏起来（`SidebarSection.keepMounted`，只这一段给），
+         * `CollabThread` 还挂着，portal 过来的输入框也就还在这个盒子里。
          */}
         <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30">
           <div

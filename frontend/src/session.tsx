@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -8,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { fetchWork, type WorkLoadFailure } from "./api/client";
+import type { ThreadPin } from "./agent/activeThread";
 import {
   createBeat,
   createChapter as sendCreateChapter,
@@ -189,6 +191,19 @@ export type Session = {
    */
   collabActivity: number;
   /**
+   * 这一章此刻正在说哪一条对话（作者 2026-09-12：「一章可有多条，手动开新的」）。
+   *
+   * 住在这一层的理由、为什么一枚钉子只管一次到访，写在 `agent/activeThread.ts` 头上。
+   * **读的人一律经 `activeThreadFor(threadPin, 章 id)`**，不在调用点上自己比。
+   */
+  threadPin: ThreadPin | null;
+  /**
+   * 「把『协作』那一段摊开」的请求次数，只增不减。`VariantAWrite` 的 `useCollabReveal`
+   * 拿它当 `SidebarReveal` 的 token——`UnifiedSidebar` 那本 `answered` 账一个 token 只认
+   * 一次，所以单调计数正好。见 `requestCollabReveal`。
+   */
+  collabRevealToken: number;
+  /**
    * 作者在正文上停着的那一处，`null` = 正文那边没有焦点（换页之前也可能压根没进过
    * 创作页）。形状和这条路为什么必须过会话，见 `ManuscriptSelection`。
    *
@@ -314,6 +329,21 @@ export type Session = {
    * 知道。谁在听、听到了做什么，是听的那一头自己的事。
    */
   noteCollabActivity: () => void;
+  /** 作者点了「＋ 新对话」或「接着这条说」：这一章从此说的是这一条（盖掉原来那一枚）。 */
+  pinThread: (pin: ThreadPin) => void;
+  /**
+   * 打开一章时从目录里认出来的那一条：这一章**还没钉才钉**，钉了就不动——认的这一趟在
+   * 路上的时候作者要是已经点了「接着这条说」，晚到的这一份不许把它盖掉。
+   */
+  pinThreadIfUnpinned: (pin: ThreadPin) => void;
+  /**
+   * 请「协作」那一段摊开一次。两条路走它：
+   *
+   * - 作者 2026-09-12：「发了就自动摊开『协作』」——从底栏发出去那一下，「协作」折着就
+   *   摊开，回答当场看得见（`CollabTab` 的 `onComposerSend`）；
+   * - `askAgainAt`：拟好的话要送进对话，回答同样该看得见。
+   */
+  requestCollabReveal: () => void;
   setParagraph: (index: number | null) => void;
   setPlanPane: (pane: PlanPane) => void;
   setLineId: (id: string) => void;
@@ -1002,6 +1032,20 @@ function SessionState({
   const [pendingAsk, setPendingAsk] = useState<PendingAskTarget | null>(null);
   const pendingAskSequenceRef = useRef(0);
   const [collabActivity, setCollabActivity] = useState(0);
+  const [threadPin, setThreadPin] = useState<ThreadPin | null>(null);
+  const [collabRevealToken, setCollabRevealToken] = useState(0);
+  // 这三个要身份稳定：`useResolveThreadPin` 把 `pinThreadIfUnpinned` 写在依赖里，身份一换
+  // 那一趟读目录就被清掉重来一遍。
+  const pinThread = useCallback((pin: ThreadPin) => setThreadPin(pin), []);
+  const pinThreadIfUnpinned = useCallback(
+    (pin: ThreadPin) =>
+      setThreadPin((held) => (held !== null && held.chapterId === pin.chapterId ? held : pin)),
+    [],
+  );
+  const requestCollabReveal = useCallback(
+    () => setCollabRevealToken((seen) => seen + 1),
+    [],
+  );
   const [selection, setSelection] = useState<ManuscriptSelection | null>(null);
   const [paragraph, setParagraph] = useState<number | null>(1);
   const [planPane, setPlanPane] = useState<PlanPane>("tree");
@@ -3638,6 +3682,8 @@ function SessionState({
       changePreview,
       pendingAsk,
       collabActivity,
+      threadPin,
+      collabRevealToken,
       selection,
       setSelection,
       paragraph,
@@ -3764,10 +3810,16 @@ function SessionState({
           ...target,
           requestId: ++pendingAskSequenceRef.current,
         });
+        // 拟好的话要送进对话，「协作」折着就摊开（从前这一下由 `useCollabReveal` 从
+        // `pendingAsk.requestId` 派生；2026-09-12 底栏发送也要摊开，两条路并成一个计数）。
+        setCollabRevealToken((seen) => seen + 1);
         setSurface("write");
       },
       clearPendingAsk: () => setPendingAsk(null),
       noteCollabActivity: () => setCollabActivity((seen) => seen + 1),
+      pinThread,
+      pinThreadIfUnpinned,
+      requestCollabReveal,
       setParagraph,
       setPlanPane,
       setLineId,
@@ -4144,6 +4196,11 @@ function SessionState({
       changePreview,
       pendingAsk,
       collabActivity,
+      threadPin,
+      collabRevealToken,
+      pinThread,
+      pinThreadIfUnpinned,
+      requestCollabReveal,
       selection,
       paragraph,
       planPane,
