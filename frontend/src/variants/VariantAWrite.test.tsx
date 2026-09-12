@@ -4114,3 +4114,242 @@ describe("章号归系统管 · 号看位置，名看整条标题", () => {
     expect(patches()[0].body).toEqual({ title: "青绫纸" });
   });
 });
+
+/**
+ * 底栏引用条（作者 2026-09-12）：
+ *
+ * > 「取消正文中点击、或选择文本时的小圆点按钮和弹出对话框。取而代之地，职能移交给下方的输入框：
+ * > 当用户点击文本位置、或选择文本后，下方输入框上方应有小引用部分显示已经引用的文本段落……引用
+ * > 区域右侧可以有 x 关闭，点击关闭后，下方引用区域不显示、同时与上方文本选区取消。而点击下方引用
+ * > 区域时，会scroll到文本选区部分。」
+ *
+ * **一把尺**（调度端）：引用条上印的字 = 这一轮送给 AI 的那段引用，一字不差。所以凡是问「印了
+ * 什么」的，都接着问「送了什么」——观察点是真的出到线上的那一次 `POST /agent/chat` 的
+ * `forwardedProps.contextText`（`sentContextText`），不是面板。
+ *
+ * 断言写成 `选区：<印的字>\n`：带着前缀和换行，送出去的比印的多一截或少一截都当场红——光
+ * `toContain(印的字)` 的话，送一整段、印其中几个字也是绿的。
+ */
+describe("底栏引用条：印的就是这一轮送出去的那一段", () => {
+  afterEach(restoreScrollProbe);
+
+  const composer = () => screen.findByRole("textbox", { name: "对这一章说点什么" });
+  const manuscript = () => screen.getByRole("textbox", { name: "章节正文" });
+  const quoteBar = () => screen.queryByRole("group", { name: "引用" });
+
+  /** 引用条上印的那段字，去掉两头那对引号。没有引用条就当场抛。 */
+  function quoteOnBar(): string {
+    const bar = quoteBar();
+    if (bar === null) throw new Error("输入框上方没有引用条");
+    const printed = bar.querySelector("[data-quote-text]")?.textContent ?? "";
+    if (!printed.startsWith("“") || !printed.endsWith("”")) {
+      throw new Error(`引用条上印的不是一对引号括起来的字：${printed}`);
+    }
+    return printed.slice(1, -1);
+  }
+
+  /** 在正文里选中 `[from, to)`（相等就是一个光标），并让界面知道——走作者抬起鼠标那一条路。 */
+  function selectInManuscript(from: number, to: number) {
+    const editor = manuscript();
+    const node = editor.firstChild ?? editor;
+    const range = document.createRange();
+    range.setStart(node, from);
+    range.setEnd(node, to);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+    fireEvent.mouseUp(editor);
+  }
+
+  it("什么都没选：输入框上方没有引用条，这一轮也不送「选区：」", async () => {
+    const calls = openWriteWithAgent();
+    await composer();
+
+    expect(quoteBar()).toBeNull();
+    expect(await sentContextText(calls)).not.toContain("选区：");
+  });
+
+  it("选中一段（跨过一个空行）：印的就是那段字，送出去的是同一段，一字不差", async () => {
+    const calls = openWriteWithAgent();
+    await composer();
+    const text = seedChapterText("c3");
+    const from = text.indexOf("同样的一批");
+    const to = text.indexOf("值夜的伍长");
+    const selected = text.slice(from, to);
+    // 前提：这一段跨过一个空行。从前那张卡是压了空白再印的（`replace(/\s+/g, " ")`），
+    // 这种写法印出来的和送出去的对不上——这一条要的正是能把它抓出来的那种选区。
+    expect(selected).toContain("\n\n");
+
+    selectInManuscript(from, to);
+
+    expect(quoteOnBar()).toBe(selected);
+    expect(await sentContextText(calls)).toContain(`选区：${quoteOnBar()}\n`);
+    // 撤掉的那两样：正文上不弹卡，也没有 ✦（藏着的也算）。
+    expect(screen.queryByLabelText("焦点协作")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /打开协作|选区协作/, hidden: true }),
+    ).toBeNull();
+  });
+
+  it("只点一个位置：印的是光标所在那一段，这一轮送的也是它", async () => {
+    const calls = openWriteWithAgent();
+    await composer();
+    const text = seedChapterText("c3");
+    const caret = text.indexOf("铜铃声");
+    // 期望值另起一把尺算：按行找含锚点的那一行（`paragraphWith`），不走产品代码那一刀。
+    const paragraph = paragraphWith("c3", "铜铃声");
+
+    selectInManuscript(caret, caret);
+
+    expect(quoteOnBar()).toBe(paragraph);
+    expect(await sentContextText(calls)).toContain(`选区：${paragraph}\n`);
+  });
+
+  it("×：引用条收起，正文里的选区一起取消", async () => {
+    stubChangeList([]);
+    const session = openWriteWithSession();
+    await composer();
+    const text = seedChapterText("c3");
+    const from = text.indexOf("青绫纸封");
+    const to = from + 3;
+    selectInManuscript(from, to);
+    // 正向对照：× 之前引用条在、正文里真的选着这三个字。
+    expect(quoteOnBar()).toBe(text.slice(from, to));
+    expect(window.getSelection()?.rangeCount).toBe(1);
+
+    fireEvent.click(within(quoteBar() as HTMLElement).getByRole("button", { name: "取消引用" }));
+
+    expect(quoteBar()).toBeNull();
+    expect(session().selection).toBeNull();
+    expect(window.getSelection()?.rangeCount ?? 0).toBe(0);
+  });
+
+  it("点引用条：正文滚到那一处，选区和光标都不动", async () => {
+    stubChangeList([]);
+    const session = openWriteWithSession();
+    await composer();
+    const text = seedChapterText("c3");
+    const from = text.indexOf("可火光");
+    const to = from + 3;
+    selectInManuscript(from, to);
+    const before = session().selection;
+    expect(before).toMatchObject({ from, to });
+
+    // 作者的手去了输入框：真浏览器里原生选区这时就离开了正文。正文那一层只认落在正文里的
+    // 选区，不报，会话上那一份不动——引用条还在，这正是作者要点它滚回去的时候。
+    window.getSelection()?.removeAllRanges();
+    document.dispatchEvent(new Event("selectionchange"));
+    expect(quoteOnBar()).toBe(text.slice(from, to));
+
+    // 被引用的那一处在视野外面：量出来它的上下沿都在滚动框底边以下。jsdom 没有排版，
+    // 这个量法和 `manuscript.test.tsx` 的 `withCaretGeometry` 同一个办法。
+    const scroller = manuscript().closest(".overflow-y-auto");
+    const probe = recordScrolls();
+    const proto = Range.prototype as unknown as { getBoundingClientRect: () => DOMRect };
+    const held = proto.getBoundingClientRect;
+    proto.getBoundingClientRect = () => new DOMRect(0, 900, 40, 30);
+    try {
+      fireEvent.click(
+        within(quoteBar() as HTMLElement).getByRole("button", {
+          name: `“${text.slice(from, to)}”`,
+        }),
+      );
+    } finally {
+      proto.getBoundingClientRect = held;
+    }
+
+    // 写过 `scrollTop` 的只有正文那一个滚动框。
+    expect(probe.written).toEqual([scroller]);
+    // 选中的还是那三个字，会话上那一份一个字段都没变。
+    expect(window.getSelection()?.toString()).toBe(text.slice(from, to));
+    expect(session().selection).toEqual(before);
+  });
+
+  /**
+   * 「点引用条」是一次性请求：会话上那一号在作者走开之后还在，而创作页那一屏是随换页卸掉重挂的。
+   * 重挂时要是从零号数起，就会把作者早先那一下再做一遍——正文重挂那一刻本来什么都没选（见「跨过
+   * 换页还在『正在参考』里」最后两句），回放一次就又替他选上了一段、还可能滚一下。
+   */
+  it("走开再回来：早先点过的那一下引用条不会在正文重挂时再做一遍", async () => {
+    stubChangeList([]);
+    openWriteWithSession();
+    await composer();
+    const text = seedChapterText("c3");
+    const from = text.indexOf("可火光");
+    const to = from + 3;
+    selectInManuscript(from, to);
+    fireEvent.click(
+      within(quoteBar() as HTMLElement).getByRole("button", { name: `“${text.slice(from, to)}”` }),
+    );
+
+    goToSurface("故事计划");
+    goToSurface("创作");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(window.getSelection()?.rangeCount ?? 0).toBe(0);
+  });
+
+  it("发出去之后引用条还在，印的还是那一段", async () => {
+    const calls = openWriteWithAgent();
+    await composer();
+    const text = seedChapterText("c3");
+    const from = text.indexOf("浆色");
+    selectInManuscript(from, from + 2);
+    const printed = quoteOnBar();
+
+    await sentContextText(calls);
+
+    expect(quoteOnBar()).toBe(printed);
+  });
+
+  /**
+   * 引用条和请求体要是各算各的，最先分家的地方就是「正在写的这一份」和「载入时那一份」：
+   * 作者改了字、还没存，一边拿草稿切段、一边拿旧稿切段，印的和送的就是两段字。所以这一条先
+   * 改稿、再落光标，两头都得是改后的那一段。
+   */
+  it("改过的稿子：光标那一段按正在写的这一份算，印的和送的都是改后的", async () => {
+    const calls = openWriteWithAgent();
+    await composer();
+    const editor = manuscript();
+    const edited = seedChapterText("c3").replace("铜铃声", "铜铃声，一声比一声近");
+    editor.textContent = edited;
+    fireEvent.input(editor);
+    const caret = edited.indexOf("一声比一声近");
+    const paragraph = edited.split("\n").find((line) => line.includes("一声比一声近"));
+
+    selectInManuscript(caret, caret);
+
+    expect(quoteOnBar()).toBe(paragraph);
+    expect(await sentContextText(calls)).toContain(`选区：${paragraph}\n`);
+  });
+
+  /**
+   * 调度端第 9 条读法是「故事计划页 / 世界观页没有正文 → 没有引用条」。**量出来这一句和第 5 条
+   * （一字不差）撞了**：选区跨页还在，那两页照样把它当「当前选区」送出去（上面「跨过换页还在
+   * 『正在参考』里」那一条钉着）。那两页不挂引用条，就是屏幕上没有、请求体里有——正是第 5 条要
+   * 抓的那种不一致。所以照量的做：挂，送的也是它；只是那两页没有正文可滚，引用那一格不是按钮。
+   */
+  it("故事计划页：引用条照样挂、送的也是它，只是不能点着滚", async () => {
+    const calls = openWriteWithAgent();
+    await composer();
+    const text = seedChapterText("c3");
+    const from = text.indexOf("北衙内库");
+    const to = from + 4;
+    selectInManuscript(from, to);
+
+    goToSurface("故事计划");
+    await composer();
+
+    expect(quoteOnBar()).toBe(text.slice(from, to));
+    expect(within(quoteBar() as HTMLElement).queryByRole("button", { name: /^“/ })).toBeNull();
+    expect(
+      within(quoteBar() as HTMLElement).getByRole("button", { name: "取消引用" }),
+    ).toBeInTheDocument();
+    expect(await sentContextText(calls)).toContain(`选区：${text.slice(from, to)}\n`);
+
+    // × 在这一页也管用：正文不在屏幕上，清的是会话上那一份。
+    fireEvent.click(within(quoteBar() as HTMLElement).getByRole("button", { name: "取消引用" }));
+    expect(quoteBar()).toBeNull();
+  });
+});

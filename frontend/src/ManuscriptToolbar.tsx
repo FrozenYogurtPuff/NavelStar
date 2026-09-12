@@ -86,10 +86,14 @@ export function ManuscriptToolbar({
   onToggleFind: () => void;
   /** 当前选中的那段字；没有选区（或只有一个光标）时是 `null`。 */
   selectedText: string | null;
-  /** 正文里有没有一个落点。粘贴和 ✦ 都要有它才知道往哪儿去。 */
+  /**
+   * 正文里有没有一个落点。粘贴要有它才知道往哪儿插。（~~粘贴和 ✦ 都要有它才知道往哪儿去。~~
+   * ✦ 2026-09-12 起改成把光标放进底栏输入框，不再要落点。）
+   */
   hasCaret: boolean;
   /** 剪贴板里读到的字，交给上层往光标处插。这一层不碰正文。 */
   onPaste: (text: string) => void;
+  /** 「AI 辅助 ✦」：把光标放进底栏那个输入框（2026-09-12）。 */
   onCollab: () => void;
   onOpenVersions: () => void;
 }) {
@@ -211,11 +215,14 @@ export function ManuscriptToolbar({
           <Glyph name="paste" />
         </button>
         <span className="mx-1 h-4 w-px bg-[#e6ded4]" />
-        {/* 可及名字里带着 ✦：这颗按钮和正文里那个 ✦ 小标记是同一件事，名字里不写出
-            那个记号，图标化之后读屏器那边就再没有任何东西把两者对上了。 */}
+        {/* ~~可及名字里带着 ✦：这颗按钮和正文里那个 ✦ 小标记是同一件事，名字里不写出
+            那个记号，图标化之后读屏器那边就再没有任何东西把两者对上了。~~
+            作者 2026-09-12：「取消正文中点击、或选择文本时的小圆点按钮和弹出对话框。取而代之
+            地，职能移交给下方的输入框」——正文里那个 ✦ 小标记和它开的那张卡都撤了。这颗按钮
+            跟着改：**把光标放进底栏那个输入框**（引用条本来就跟着正文当前的选区走，这里不用
+            另做什么）。名字照旧，作者认得它。**没有光标也按得下**：不需要落点了。 */}
         <button
           type="button"
-          disabled={!hasCaret}
           onClick={onCollab}
           className={action}
           aria-label="AI 辅助 ✦"

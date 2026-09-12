@@ -4,7 +4,7 @@ import { ChapterHistoryPanel } from "../history/ChapterHistoryPanel";
 import { useDraftHistory } from "../draftHistory";
 import { FindReplaceBar } from "../FindReplaceBar";
 import { ManuscriptToolbar } from "../ManuscriptToolbar";
-import { manuscriptCharacterCount } from "../manuscript";
+import { manuscriptCharacterCount, quotedText } from "../manuscript";
 import {
   afterIdOf,
   chapterHeading,
@@ -33,7 +33,7 @@ import { useExistenceGate } from "./ExistenceHost";
 import { usePicker } from "./PickerHost";
 import { TreePicker } from "./TreePicker";
 import { focusables, trapTarget } from "../settings/focusTrap";
-import { buildContextList, renderContextList } from "../contextList";
+import { buildContextList, renderContextList, selectionQuote } from "../contextList";
 import type {
   ContextEntry,
   ContextList,
@@ -1333,126 +1333,16 @@ function CurrentStoryTimePicker({
   );
 }
 
-function SelectionPrompt({
-  selection,
-  clearSelection,
-  onSubmit,
-  submitted,
-  onAccept,
-}: {
-  selection: ManuscriptSelection;
-  clearSelection: () => void;
-  onSubmit: () => void;
-  submitted: boolean;
-  onAccept: () => void;
-}) {
-  const session = useSession();
-  const candidate = session.planWork.candidates.find(
-    (item) => item.id === session.candidateId,
-  )!;
-  const hasRange = selection.from !== selection.to && selection.text.trim() !== "";
-  const quote = selection.text.replace(/\s+/g, " ").trim();
-  return (
-    <section
-      className="selection-prompt-card rounded-2xl border border-[#d9cbb9] bg-[#fffdf9] p-4 shadow-[0_18px_55px_rgba(70,56,41,0.18)]"
-      aria-label="焦点协作"
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="grid h-6 w-6 place-items-center rounded-lg bg-[#f7e6c0] text-[15px] text-[#9a5a00]">
-              ✦
-            </span>
-            <Kicker className="text-[#a0958a]">{hasRange ? "就这段" : "当前位置"}</Kicker>
-            <Tag tone="accent">{hasRange ? "修改候选" : "插入候选"}</Tag>
-          </div>
-          <p className="mt-2 line-clamp-2 text-[13px] leading-5 text-[#786d63]">
-            {hasRange ? `“${quote}”` : "将在当前光标位置插入正文"}
-          </p>
-        </div>
-        <button
-          type="button"
-          aria-label="关闭协作卡"
-          onClick={clearSelection}
-          className="text-lg leading-none text-[#a79b90] hover:text-[#5f554c]"
-        >
-          ×
-        </button>
-      </div>
-      <div className="mt-3 flex flex-wrap gap-1.5">
-        {["加强压迫感", "理顺因果", "缩短这段"].map((preset) => (
-          <button
-            type="button"
-            key={preset}
-            onClick={() => session.setCompose(preset)}
-            className="rounded-full border border-[#e3d8cc] bg-[#faf7f2] px-2.5 py-1 text-[12px] text-[#8b7c6d] hover:border-[#cda96c] hover:bg-[#fff7e7]"
-          >
-            {preset}
-          </button>
-        ))}
-      </div>
-      {!submitted ? (
-        <>
-          <textarea
-            aria-label="协作提示"
-            value={session.compose}
-            onChange={(event) => session.setCompose(event.target.value)}
-            rows={3}
-            placeholder={hasRange ? "描述你希望怎样修改这段文字……" : "描述你希望在这里写入什么……"}
-            className="mt-3 w-full resize-none rounded-xl border border-[#e3d8cc] bg-[#faf8f4] px-3 py-2.5 text-[14px] leading-5 text-[#403a35] outline-none placeholder:text-[#b1a59a] focus:border-[#c2914d]"
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey) {
-                event.preventDefault();
-                if (session.compose.trim() !== "") onSubmit();
-              }
-            }}
-          />
-          <div className="mt-3 flex items-center justify-between gap-3">
-            <span className="text-[12px] text-[#a0958a]">
-              生成候选，不会直接改动正文
-            </span>
-            <button
-              type="button"
-              onClick={onSubmit}
-              disabled={session.compose.trim() === ""}
-              className="rounded-lg bg-[#172c2a] px-3.5 py-2 text-[13px] font-medium text-[#f6e7b0] shadow-sm disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              生成正文候选 <Glyph name="arrow" />
-            </button>
-          </div>
-        </>
-      ) : (
-        <div className="mt-3 rounded-xl border border-[#dfd1bf] bg-[#fcf8ef] p-3">
-          <div className="flex items-center justify-between">
-            <div className="text-[13px] font-medium text-[#51483e]">
-              {candidate.label} · 纯正文候选
-            </div>
-            <span className="text-[12px] text-[#a0958a]">可编辑 / 待采纳</span>
-          </div>
-          <p className="mt-2 font-serif text-[15px] leading-6 text-[#433b34]">
-            {candidate.text}
-          </p>
-          <div className="mt-3 flex gap-2">
-            <button
-              type="button"
-              onClick={onAccept}
-              className="rounded-lg bg-[#172c2a] px-3 py-2 text-[13px] text-[#f6e7b0]"
-            >
-              预览并采纳
-            </button>
-            <button
-              type="button"
-              onClick={() => session.setCandidateId("v2")}
-              className="rounded-lg border border-[#d8cfc4] bg-white px-3 py-2 text-[13px] text-[#6e6257]"
-            >
-              再要一版
-            </button>
-          </div>
-        </div>
-      )}
-    </section>
-  );
-}
+/*
+ * ~~`SelectionPrompt`——正文里那张「焦点协作」卡（「就这段 / 当前位置」、三个预设、「协作提示」、
+ * 「生成正文候选」、从 `candidates` 里拿一版假的「纯正文候选」、「预览并采纳」、「再要一版」）。~~
+ *
+ * 作者 2026-09-12：「取消正文中点击、或选择文本时的小圆点按钮和弹出对话框。取而代之地，职能
+ * 移交给下方的输入框」。卡和它背后那几样只为它活着的东西（`submitted`、`replaceSelection`、会话上的
+ * `compose` / `candidateId`、`withMockedPanels` 补的 `candidates`）一起撤了。它的职能交给了
+ * 底栏输入框上方那条引用条（`agent/CollabThread.tsx` 的 `Composer`）：选区从那里送进真的对话，
+ * 改稿走的是 agent 的提议那一整条（`ChangeListPanel`），这张卡上那一版假的候选从来没连到过它。
+ */
 
 /**
  * 创作页的统一侧边栏 —— 标注 1 与标注 2 的落点。
@@ -1840,6 +1730,17 @@ function CollabTab({
           setHistoryOpen(false);
           session.requestCollabReveal();
         }}
+        /*
+         * 输入框上方那条引用（作者 2026-09-12）。**印的字从清单里原样读回来**：清单那一格由
+         * `useContextList` 拿 `quotedText` 填，下面 `contextText` 送出去的也是这同一份清单——
+         * 屏幕上那一条和请求体里那一段是同一个值，不是两边各算一份。
+         *
+         * × 和「点它滚过去」都只往会话上递一句（`requestSelection`），正文那一层在
+         * `WriteSurface` 里接；这一格不知道也不该知道正文在不在屏幕上。
+         */
+        quote={selectionQuote(list)}
+        onQuoteDismiss={() => session.requestSelection("dismiss")}
+        onQuoteReveal={() => session.requestSelection("reveal")}
         focus={focus}
         focusLabel={focusLabel}
         contextText={renderContextList(list)}
@@ -2619,8 +2520,16 @@ export function ChangePreviewBanner() {
  */
 function useContextList(selection: ManuscriptSelection | null): ContextList {
   const session = useSession();
-  const { chapter } = useChapter();
-  const selected = selection === null ? "" : selection.text;
+  const { chapter, text: chapterText } = useChapter();
+  /*
+   * ~~`selection === null ? "" : selection.text`~~——那样只点一个位置（光标）时这一格是空的，
+   * 什么都不送。作者 2026-09-12：「当用户点击文本位置、或选择文本后，下方输入框上方应有小引用
+   * 部分显示已经引用的文本段落」——光标那一支印的是光标所在那一段，而引用条印的必须就是这一轮
+   * 送出去的那一段（调度端：「一字不差」）。所以光标那一支也送：同一个 `quotedText` 填进
+   * 「当前选区」这一格，`renderEntry` 照旧印成 `选区：…`，引用条再从清单里读回这一格。
+   * 标签「当前选区」「选区：」一个字没改：黄金合同钉着它们。
+   */
+  const selected = quotedText(chapterText ?? "", selection);
   const drafts = session.drafts;
 
   const work = useMemo<Work>(
@@ -3525,13 +3434,13 @@ export function WriteSurface() {
    * 「正在参考」两格三个页面都挂，而这一屏一换页就卸掉。留在这里的话，作者选中一段
    * 切到故事计划页发问，送出去的材料清单里那一段会悄悄没了。
    *
-   * 写它的仍然只有这一屏：下面 `onSelectionChange` 那一处，和「采纳」替换完正文之后
-   * 的那一次清空。
+   * 写它的~~仍然只有这一屏：下面 `onSelectionChange` 那一处，和「采纳」替换完正文之后
+   * 的那一次清空~~（「采纳」那张卡 2026-09-12 撤了）：这一屏下面 `onSelectionChange` 那一处，
+   * 和底栏引用条的 ×（`session.requestSelection("dismiss")`，三页都按得到）。
    */
   const selection = session.selection;
   const setSelection = session.setSelection;
   const [resetSelectionToken, setResetSelectionToken] = useState(0);
-  const [submitted, setSubmitted] = useState(false);
   const [initialBeatId, setInitialBeatId] = useState<string | null>(null);
   /**
    * 「本章历史」开着没有。
@@ -3614,11 +3523,6 @@ export function WriteSurface() {
    * 渲染，第二遍就带着节点了。
    */
   const [composerSlot, setComposerSlot] = useState<HTMLElement | null>(null);
-  /**
-   * 「把协作卡打开」的一次性请求，交给正文那一层。形状照 `resetSelectionToken`：
-   * 数字变一次就开一次，卡开着没开着仍然是正文那一层自己的事。
-   */
-  const [openPanelToken, setOpenPanelToken] = useState(0);
 
   /**
    * 撤销 / 重做的那摞快照。**记的是这一章的草稿文本**，不是 contentEditable 的
@@ -3665,6 +3569,31 @@ export function WriteSurface() {
     setFinding(false);
     setReveal(null);
   };
+
+  /**
+   * 底栏引用条那两下（作者 2026-09-12）落到正文上：
+   *
+   * - **×**（`"dismiss"`）：会话上那一份选区在 `requestSelection` 里已经清了；这里再照现成
+   *   那条路（`resetSelectionToken`）把正文里的原生选区也清掉——作者：「与上方文本选区取消」。
+   * - **点引用条**（`"reveal"`）：走章内查找「跳到那一处」同一条 `showMatch`，选中的还是那一段、
+   *   光标还是那一处，只是需要的话滚进视野——作者：「会scroll到文本选区部分」。
+   *
+   * 一次性请求，带号；这一屏记着吃过哪一号。**起点是挂上来那一刻会话上的那一号**：作者在故事
+   * 计划页上按过 ×，走回创作页不该再清一遍（那时正文里本来就没有选区），更不该回放一次滚动。
+   */
+  const handledSelectionRequestRef = useRef(session.selectionRequest?.requestId ?? 0);
+  useEffect(() => {
+    const request = session.selectionRequest;
+    if (request === null || request.requestId === handledSelectionRequestRef.current) return;
+    handledSelectionRequestRef.current = request.requestId;
+    if (request.kind === "dismiss") {
+      setResetSelectionToken((value) => value + 1);
+      return;
+    }
+    if (selection !== null) showMatch({ start: selection.from, end: selection.to });
+    // 只跟着请求走：`selection` 在这一拍读当下那一份就对了，它自己变不该触发一次滚动。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session.selectionRequest]);
 
   /**
    * ⌘F / Ctrl+F 打开查找，Esc 关掉；⌘Z / ⇧⌘Z（Windows 再加一个 Ctrl+Y）走撤销重做
@@ -3793,38 +3722,28 @@ export function WriteSurface() {
     const nextText =
       text.slice(0, selection.from) + value + text.slice(selection.to);
     session.setDraftText(chapter.id, nextText);
-    setSubmitted(false);
     const caret = selection.from + value.length;
     showMatch({ start: caret, end: caret });
   };
 
   /**
-   * 按钮条上那颗「AI 辅助 ✦」。**走的就是正文里那个 ✦ 小标记按下去的那一句**
-   * （`setPanelVisibility(true)`），不是另起一套卡片。
+   * 按钮条上那颗「AI 辅助 ✦」。~~**走的就是正文里那个 ✦ 小标记按下去的那一句**
+   * （`setPanelVisibility(true)`），不是另起一套卡片。~~
    *
-   * 先把查找收掉：下面 `renderSelectionPanel` 那条「查找开着的时候不弹协作卡」管的
+   * ~~先把查找收掉：下面 `renderSelectionPanel` 那条「查找开着的时候不弹协作卡」管的
    * 是「又选中了一段就自动弹一张卡」——作者按 ↓ 跳命中不该被卡糊住。作者自己按这颗
-   * 按钮不是那件事，但卡确实画在那条规矩后面，不收掉查找就会按下去什么都不出来。
+   * 按钮不是那件事，但卡确实画在那条规矩后面，不收掉查找就会按下去什么都不出来。~~
+   *
+   * 作者 2026-09-12：「取消正文中点击、或选择文本时的小圆点按钮和弹出对话框。取而代之地，职能移交给下方的输入框」。✦ 小标记和卡都撤了，这颗按钮改成**把光标放进底栏那个输入框**：引用条本来就
+   * 跟着正文当前的选区走，作者按下去接着就能打字。没有光标也按得下（不需要落点了）；查找也
+   * 不再收——那条「查找开着不弹卡」的规矩随卡一起没了。
+   *
+   * 找的是挂点里那个 `textarea`：输入框是右侧栏「协作」那一段 portal 过来的（见下面挂点那段
+   * 注释），这一屏手里只有挂点这个 DOM 节点。对话停用时挂点是空的，这一下什么都不做——那时
+   * 侧栏里「对话暂时停用」那张告示和「去设置里配」那颗按钮才是作者该看的。
    */
-  const openCollabPanel = () => {
-    if (finding) closeFind();
-    setOpenPanelToken((value) => value + 1);
-  };
-
-  const replaceSelection = () => {
-    if (selection === null) return;
-    const candidate = session.planWork.candidates.find(
-      (item) => item.id === session.candidateId,
-    );
-    if (candidate === undefined) return;
-    const nextText =
-      text.slice(0, selection.from) +
-      candidate.text +
-      text.slice(selection.to);
-    session.setDraftText(chapter.id, nextText);
-    setSubmitted(false);
-    setSelection(null);
-    setResetSelectionToken((value) => value + 1);
+  const focusComposer = () => {
+    composerSlot?.querySelector<HTMLTextAreaElement>("textarea")?.focus();
   };
 
   /** 抬头那三行里的后两行：号和名。取的是侧栏那一行用的同一个函数。 */
@@ -4134,7 +4053,7 @@ export function WriteSurface() {
               }
               hasCaret={selection !== null}
               onPaste={pasteAtCaret}
-              onCollab={openCollabPanel}
+              onCollab={focusComposer}
               onOpenVersions={() => session.setVersionsOpen(true)}
             />
           </div>
@@ -4174,7 +4093,6 @@ export function WriteSurface() {
             }
             onWritingTargetHandled={session.clearWritingTarget}
             reveal={reveal}
-            openPanelToken={openPanelToken}
             onTextChange={(next) => session.setDraftText(chapter.id, next)}
             onBeatRangesDraft={(updates) => session.setBeatRanges(updates)}
             onBeatRangesCommit={(updates, reason, activeBeatId) => {
@@ -4209,25 +4127,20 @@ export function WriteSurface() {
             }}
             onSelectionChange={(next) => {
               setSelection(next);
-              setSubmitted(false);
               if (next !== null) {
                 session.setParagraph(next.paragraphIndex);
               }
             }}
-            renderSelectionPanel={(next, clearSelection) =>
-              // 查找开着的时候不弹协作卡。正文那边「新选中一段就自动打开协作卡」是
-              // 平时想要的，但跳到下一处命中也是一次新选中——不挡的话，作者每按一次
-              // ↓ 就被弹一张卡，卡还盖在他要看的那一处上。关掉查找就照旧。
-              finding ? null : (
-                <SelectionPrompt
-                  selection={next}
-                  clearSelection={clearSelection}
-                  submitted={submitted}
-                  onSubmit={() => setSubmitted(true)}
-                  onAccept={replaceSelection}
-                />
-              )
-            }
+            /*
+             * ~~`renderSelectionPanel`：查找开着的时候不弹协作卡。正文那边「新选中一段就自动打开
+             * 协作卡」是平时想要的，但跳到下一处命中也是一次新选中——不挡的话，作者每按一次
+             * ↓ 就被弹一张卡，卡还盖在他要看的那一处上。关掉查找就照旧。~~
+             *
+             * 作者 2026-09-12：「取消正文中点击、或选择文本时的小圆点按钮和弹出对话框。取而代之地，职能移交给下方的输入框」。卡撤了，这条口子跟着撤了。
+             * 查找开着时，底栏那条引用条照样跟着选区走：每按一次 ↓ 选中换一处，引用条上的字跟着
+             * 换一次。调度端的话是「照实报，别自己加规则」——这里**没有**加「查找开着就不跟」这一类
+             * 判断；浏览器里量出来吵不吵，写在 131 的报告里。
+             */
           />
         )}
         {/*

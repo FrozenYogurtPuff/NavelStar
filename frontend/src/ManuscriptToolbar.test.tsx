@@ -371,18 +371,27 @@ describe("正文按钮条 · 查找 / ✦ / 历史版本", () => {
     expect(screen.queryByLabelText("替换为")).toBeNull();
   });
 
-  it("AI 辅助 ✦ 打开的是正文里那张同一张协作卡", () => {
+  /*
+   * ~~「AI 辅助 ✦ 打开的是正文里那张同一张协作卡」：没落点就没有卡，这颗跟粘贴一样要一个光标。~~
+   * 作者 2026-09-12 撤了那张卡（「职能移交给下方的输入框」），这颗按钮改成把光标放进底栏那个
+   * 输入框。**没有光标也按得下**：第一句就是在没落点的时候按的。
+   */
+  it("AI 辅助 ✦ 把光标放进底栏那个输入框，没有光标也按得下", async () => {
     openWriteSurface();
-    // 没落点就没有卡：这颗跟粘贴一样要一个光标。
-    expect(key("AI 辅助 ✦")).toBeDisabled();
-
-    placeCaret(editorBox(), 3);
+    const composer = await screen.findByRole("textbox", { name: "对这一章说点什么" });
     expect(key("AI 辅助 ✦")).not.toBeDisabled();
-    // 只落一个光标不会自己弹卡（那是选中一段才有的事），所以卡是这一下开的。
-    expect(screen.queryByLabelText("焦点协作")).toBeNull();
+    expect(document.activeElement).not.toBe(composer);
 
     fireEvent.click(key("AI 辅助 ✦"));
-    expect(screen.getByLabelText("焦点协作")).toBeTruthy();
+    expect(document.activeElement).toBe(composer);
+    expect(screen.queryByLabelText("焦点协作")).toBeNull();
+
+    // 有光标时一样：按下去手落在输入框里，正文上不弹任何东西。
+    placeCaret(editorBox(), 3);
+    editorBox().focus();
+    fireEvent.click(key("AI 辅助 ✦"));
+    expect(document.activeElement).toBe(composer);
+    expect(screen.queryByLabelText("焦点协作")).toBeNull();
   });
 
   it("查看历史版本 开的是作品级那一个面板，不是另起一套", async () => {

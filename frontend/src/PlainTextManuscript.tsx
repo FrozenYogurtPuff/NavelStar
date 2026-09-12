@@ -5,12 +5,12 @@ import {
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
-  type ReactNode,
 } from "react";
 import {
   defaultBeatColor,
   manuscriptCharacterCount,
   manuscriptParagraphRanges,
+  paragraphIndexAt,
   type ManuscriptParagraphRange,
 } from "./manuscript";
 import type {
@@ -19,21 +19,6 @@ import type {
   ManuscriptSelection,
   WritingTarget,
 } from "./types";
-
-/**
- * 按这些键，作者是在挑位置，不是在写字。方向键、行首行尾、翻页——
- * 都是刻意把光标放到某处，所以标记应该重新出现。
- */
-const CARET_PLACEMENT_KEYS = new Set([
-  "ArrowLeft",
-  "ArrowRight",
-  "ArrowUp",
-  "ArrowDown",
-  "Home",
-  "End",
-  "PageUp",
-  "PageDown",
-]);
 
 /**
  * 节拍浮标签要落在正文两行之间的空隙里。下面两个数是在**真浏览器**里量的
@@ -71,13 +56,6 @@ export type ManuscriptBeatBand = {
   colorIndex: number;
   color?: string;
   active: boolean;
-};
-
-type PositionedFocus = ManuscriptSelection & {
-  panelTop: number;
-  panelLeft: number;
-  markerTop: number;
-  markerLeft: number;
 };
 
 type RelativeRect = {
@@ -140,7 +118,8 @@ type InitialBeatDrag = {
 /**
  * 一次性的「把这一段选中，并滚进视野」。
  *
- * 今天只有章内查找在驱它：作者按 ↑↓ 换一处命中，选中要真的落在正文上，不是另铺一层
+ * ~~今天只有章内查找在驱它~~ 2026-09-12 起两处在驱它：章内查找，和底栏那条引用条（点它
+ * 滚到被引用的那一处，作者：「点击下方引用区域时，会scroll到文本选区部分」）。章内查找那边：作者按 ↑↓ 换一处命中，选中要真的落在正文上，不是另铺一层
  * 高亮浮层——正文上已经有节拍色带在画了，两层会打架，而浏览器原生选区本来就是「当前
  * 这一处」最准的画法。
  *
@@ -178,21 +157,25 @@ type PlainTextManuscriptProps = {
   writingTarget?: WritingTarget | null;
   onWritingTargetHandled?: () => void;
   reveal?: ManuscriptReveal | null;
-  /**
-   * 「在当前位置打开协作卡」的一次性请求。形状照 `resetSelectionToken`：**变一次就
-   * 做一次**，不是一份「卡该开着」的状态——卡开着没开着仍然是这一层自己的事（作者
-   * 点一下正文就该关掉），外面只是偶尔来敲一下门。
+  /*
+   * ~~`openPanelToken`：「在当前位置打开协作卡」的一次性请求。形状照 `resetSelectionToken`：
+   * **变一次就做一次**，不是一份「卡该开着」的状态——卡开着没开着仍然是这一层自己的事（作者
+   * 点一下正文就该关掉），外面只是偶尔来敲一下门。~~
    *
-   * 今天只有正文上头那条按钮条的「AI 辅助 ✦」在敲：那颗按钮和正文里那个 ✦ 小标记
+   * ~~今天只有正文上头那条按钮条的「AI 辅助 ✦」在敲：那颗按钮和正文里那个 ✦ 小标记
    * 是同一件事，走的也就是同一句 `setPanelVisibility(true)`——**没有光标就没有卡**
-   * 这条规矩因此不用在两个地方各写一遍，`focus === null` 时这一句本来就什么都不画。
+   * 这条规矩因此不用在两个地方各写一遍，`focus === null` 时这一句本来就什么都不画。~~
+   *
+   * ~~`renderSelectionPanel`：The card is intentionally rendered by the parent; this component
+   * only owns placement.~~
+   *
+   * 作者 2026-09-12：「取消正文中点击、或选择文本时的小圆点按钮和弹出对话框。取而代之地，职能移交给下方的输入框」。
+   * 这两个口子连同它们背后那一整套（✦ 小标记的定位、3 秒淡出、「打字推着走的光标不算刻意
+   * 放置」那张键表、卡片的定位与点外面关掉）一起撤了。这一层剩下的只有**报选区**
+   * （`onSelectionChange`）、外面来的「选中并滚到那一处」（`reveal`）和「清掉选区」
+   * （`resetSelectionToken`）——底栏那条引用条要的正好是这三样：它印的字从报上去的选区算，
+   * 点它走 `reveal`，它的 × 走 `resetSelectionToken`。
    */
-  openPanelToken?: number;
-  /** The card is intentionally rendered by the parent; this component only owns placement. */
-  renderSelectionPanel: (
-    selection: ManuscriptSelection,
-    closePanel: () => void,
-  ) => ReactNode;
 };
 
 export function manuscriptBeatColor(index: number): string {
@@ -311,13 +294,10 @@ export function PlainTextManuscript({
   onInitialBeatSelectionCancel,
   writingTarget = null,
   reveal = null,
-  openPanelToken = 0,
   onWritingTargetHandled,
-  renderSelectionPanel,
 }: PlainTextManuscriptProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
   const previousChapterRef = useRef<string | null>(null);
   const lastEditorTextRef = useRef(text);
   /**
@@ -330,22 +310,13 @@ export function PlainTextManuscript({
    *  1. 节拍范围跟着它一路重算，标记在屏幕上跳；
    *  2. 防抖只有 300 毫秒，组合中一停顿，`ni hv` 这样的半成品就落进包里了——
    *     这一条不是观感问题，是**数据问题**；
-   *  3. 光标旁的标记跟着候选串跑。
+   *  3. ~~光标旁的标记跟着候选串跑。~~（2026-09-12 正文里那颗标记撤了，这一条随它作废；
+   *     前两条照旧。）
    *
    * 所以组合期间这三件一件都不做，等 `compositionend` 一次性做完。
    */
   const composingRef = useRef(false);
-  /**
-   * 光标旁那颗 ✦ 只跟「刻意放置光标」走，不跟「打字把光标推着走」走。
-   *
-   * 判据是**这一次光标移动是不是打字造成的**，不是**距上一次输入过了多久**：
-   * 后者是个新的时间阈值，正在写的人只要停顿够久就又会被它戳一下。
-   * 打字（含输入法组合）把它置真并当场藏掉标记；鼠标点击、方向键、拖选把它置假，
-   * 之后原来那 3 秒淡出照旧。
-   */
-  const caretMovedByInputRef = useRef(false);
   const previousResetTokenRef = useRef(resetSelectionToken);
-  const previousOpenPanelTokenRef = useRef(openPanelToken);
   const onTextChangeRef = useRef(onTextChange);
   const onSelectionChangeRef = useRef(onSelectionChange);
   const onBeatRangesDraftRef = useRef(onBeatRangesDraft);
@@ -362,7 +333,6 @@ export function PlainTextManuscript({
   const onWritingTargetHandledRef = useRef(onWritingTargetHandled);
   const handledWritingTargetRef = useRef<number | null>(null);
   const handledRevealRef = useRef<number | null>(null);
-  const focusRef = useRef<PositionedFocus | null>(null);
   const dragDraftRef = useRef<readonly BeatRangeUpdate[] | null>(null);
   /**
    * 这次接管的拖动有没有**跨过段落**。判据是段落序号变过，不是像素距离：段落是本项目
@@ -370,15 +340,6 @@ export function PlainTextManuscript({
    * 「拖了一段范围」和「只是点了一下」。
    */
   const initialDragMovedRef = useRef(false);
-  const lastEditorPointerRef = useRef<{
-    x: number;
-    y: number;
-    at: number;
-  } | null>(null);
-  const [focus, setFocus] = useState<PositionedFocus | null>(null);
-  const [panelOpen, setPanelOpen] = useState(false);
-  const [markerVisible, setMarkerVisible] = useState(false);
-  const [markerHovered, setMarkerHovered] = useState(false);
   const [beatVisuals, setBeatVisuals] = useState<readonly BeatVisual[]>([]);
   const [dragging, setDragging] = useState<BeatDrag | null>(null);
   const [initialDragging, setInitialDragging] =
@@ -396,38 +357,12 @@ export function PlainTextManuscript({
   onInitialBeatSelectionCancelRef.current = onInitialBeatSelectionCancel;
   onWritingTargetHandledRef.current = onWritingTargetHandled;
 
-  const setPanelVisibility = useCallback((open: boolean) => {
-    setPanelOpen(open);
-    // 关掉卡片会把小标记放出来——但打字造成的那次「关卡片」不算，否则
-    // `syncSelection` 里紧跟着的这一句会把上一行刚藏起来的标记又放回去。
-    setMarkerVisible(
-      !open && focusRef.current !== null && !caretMovedByInputRef.current,
-    );
-    if (open) setMarkerHovered(false);
-  }, []);
-
   const resetFocus = useCallback(() => {
     const nativeSelection = window.getSelection();
     if (nativeSelection !== null) {
       nativeSelection.removeAllRanges();
     }
-    focusRef.current = null;
-    setFocus(null);
-    setMarkerVisible(false);
-    setMarkerHovered(false);
-    setPanelVisibility(false);
     onSelectionChangeRef.current?.(null);
-  }, [setPanelVisibility]);
-
-  /** 打字：标记当场就藏，不等那 3 秒，也不等下一次 `syncSelection`。 */
-  const markCaretMovedByInput = useCallback(() => {
-    caretMovedByInputRef.current = true;
-    setMarkerVisible(false);
-  }, []);
-
-  /** 刻意放置光标：鼠标点击、方向键、拖选。之后标记可以再出现。 */
-  const markCaretPlacedDeliberately = useCallback(() => {
-    caretMovedByInputRef.current = false;
   }, []);
 
   const measureBeatVisuals = useCallback(() => {
@@ -534,16 +469,15 @@ export function PlainTextManuscript({
   }, [beatBands]);
 
   const syncSelection = useCallback(() => {
-    // 组合期间不动光标旁那些东西。守在这里而不是在每个调用点：`onInput`、
-    // `onKeyUp`（组合中每敲一个字母都发）、`onMouseUp`、`onScroll` 与
-    // `document` 上那个 `selectionchange` 监听都走这一条路，守一处就够。
+    // 组合期间不报选区。守在这里而不是在每个调用点：`onInput`、`onKeyUp`（组合中每敲
+    // 一个字母都发）、`onMouseUp` 与 `document` 上那个 `selectionchange` 监听都走这一条
+    // 路，守一处就够。（~~`onScroll`~~ 那一路 2026-09-12 随 ✦ 小标记撤了：滚动不改选区，
+    // 它从前重算一遍只是为了把标记和卡挪到新位置。）
     if (composingRef.current) return;
     const editor = editorRef.current;
-    const scroll = scrollRef.current;
     const nativeSelection = window.getSelection();
     if (
       editor === null ||
-      scroll === null ||
       nativeSelection === null ||
       nativeSelection.rangeCount === 0 ||
       nativeSelection.anchorNode === null ||
@@ -565,140 +499,19 @@ export function PlainTextManuscript({
     const to = hasTextRange ? rawTo : from;
     const selectedText = hasTextRange ? rawSelectedText : "";
 
-    const rects = Array.from(range.getClientRects());
-    let rangeRect = rects.at(-1) ?? range.getBoundingClientRect();
-    let visualRight = rangeRect.right || rangeRect.left;
-    let pointerAnchored = false;
-    const computed = window.getComputedStyle(editor);
-    const lineHeight = Number.parseFloat(computed.lineHeight) || 34;
-    const recentPointer = lastEditorPointerRef.current;
-    if (
-      from === to &&
-      recentPointer !== null &&
-      performance.now() - recentPointer.at < 800
-    ) {
-      const caretCandidates: Array<{ rect: DOMRect; x: number }> = [];
-      if (from > 0) {
-        const previousStart = domPointAtOffset(editor, from - 1);
-        const previousEnd = domPointAtOffset(editor, from);
-        const previousRange = document.createRange();
-        try {
-          previousRange.setStart(previousStart.node, previousStart.offset);
-          previousRange.setEnd(previousEnd.node, previousEnd.offset);
-          const previousRect = Array.from(previousRange.getClientRects()).at(-1);
-          if (previousRect !== undefined && previousRect.width > 0) {
-            caretCandidates.push({ rect: previousRect, x: previousRect.right });
-          }
-        } catch {
-          // The browser caret rect remains the fallback.
-        }
-      }
-      if (from < rawText.length) {
-        const nextStart = domPointAtOffset(editor, from);
-        const nextEnd = domPointAtOffset(editor, from + 1);
-        const nextRange = document.createRange();
-        try {
-          nextRange.setStart(nextStart.node, nextStart.offset);
-          nextRange.setEnd(nextEnd.node, nextEnd.offset);
-          const nextRect = Array.from(nextRange.getClientRects())[0];
-          if (nextRect !== undefined && nextRect.width > 0) {
-            caretCandidates.push({ rect: nextRect, x: nextRect.left });
-          }
-        } catch {
-          // The browser caret rect remains the fallback.
-        }
-      }
-      const closest = caretCandidates.sort(
-        (left, right) =>
-          Math.abs(left.rect.top + left.rect.height / 2 - recentPointer.y) -
-          Math.abs(right.rect.top + right.rect.height / 2 - recentPointer.y),
-      )[0];
-      const closestDistance =
-        closest === undefined
-          ? Number.POSITIVE_INFINITY
-          : Math.abs(
-              closest.rect.top + closest.rect.height / 2 - recentPointer.y,
-            );
-      const nativeRectMissing =
-        rangeRect.width === 0 &&
-        rangeRect.height === 0 &&
-        rangeRect.left === 0 &&
-        rangeRect.top === 0;
-      if (closest !== undefined && closestDistance <= lineHeight * 0.65) {
-        rangeRect = closest.rect;
-        visualRight = closest.x;
-      } else if (nativeRectMissing || closestDistance > lineHeight * 0.65) {
-        const editorRect = editor.getBoundingClientRect();
-        const pointerX = clamp(
-          recentPointer.x,
-          editorRect.left + 2,
-          editorRect.right - 2,
-        );
-        rangeRect = new DOMRect(
-          pointerX,
-          recentPointer.y - lineHeight / 2,
-          1,
-          lineHeight,
-        );
-        visualRight = pointerX;
-        pointerAnchored = true;
-      }
-    }
-    const visualHeight = rangeRect.height || lineHeight;
-    const visualBottom = rangeRect.top + visualHeight;
-    const scrollRect = scroll.getBoundingClientRect();
-    const panelWidth = Math.min(430, Math.max(320, scroll.clientWidth - 48));
-    const panelLeft = clamp(
-      rangeRect.left - scrollRect.left,
-      20,
-      Math.max(20, scroll.clientWidth - panelWidth - 20),
-    );
-    const panelTop = Math.max(
-      24,
-      visualBottom - scrollRect.top + scroll.scrollTop + 14,
-    );
-    const markerLeft = clamp(
-      pointerAnchored && recentPointer !== null
-        ? recentPointer.x - scrollRect.left + scroll.scrollLeft - 14
-        : visualRight - scrollRect.left + scroll.scrollLeft - 8,
-      18,
-      Math.max(18, scroll.clientWidth - 30),
-    );
-    const markerTop = Math.max(
-      18,
-      pointerAnchored && recentPointer !== null
-        ? recentPointer.y - scrollRect.top + scroll.scrollTop - 14
-        : visualBottom - scrollRect.top + scroll.scrollTop + 3,
-    );
-    const before = rawText.slice(0, from);
-    const nextFocus: PositionedFocus = {
+    // `paragraphIndex` 的切法搬去了 `manuscript.ts` 的 `paragraphIndexAt`（原样搬，没改）：
+    // 底栏引用条上「光标所在那一段」读的是同一刀，两处各切一次迟早对不上。
+    onSelectionChangeRef.current?.({
       from,
       to,
       text: selectedText,
-      paragraphIndex: Math.max(0, before.split(/\n\s*\n/).length - 1),
-      panelTop,
-      panelLeft,
-      markerTop,
-      markerLeft,
-    };
-    const previous = focusRef.current;
-    const sameLocation =
-      previous !== null &&
-      previous.from === nextFocus.from &&
-      previous.to === nextFocus.to &&
-      previous.text === nextFocus.text;
-
-    focusRef.current = nextFocus;
-    setFocus(nextFocus);
-    setMarkerVisible(!hasTextRange && !caretMovedByInputRef.current);
-    setMarkerHovered(false);
-    onSelectionChangeRef.current?.(nextFocus);
-    // A fresh non-empty selection opens the card. A fresh caret only exposes the small marker.
-    // When the author closes the card, the same focus remains and therefore stays closed.
-    if (!sameLocation) {
-      setPanelVisibility(hasTextRange);
-    }
-  }, [setPanelVisibility]);
+      paragraphIndex: paragraphIndexAt(rawText, from),
+    });
+    // ~~A fresh non-empty selection opens the card. A fresh caret only exposes the small marker.
+    // When the author closes the card, the same focus remains and therefore stays closed.~~
+    // 作者 2026-09-12 撤了卡和小标记（「职能移交给下方的输入框」）：选中一段、点一个位置，
+    // 这一层都只报上去，屏幕上的反应是底栏输入框上方那条引用，不在正文上。
+  }, []);
 
   /**
    * 把编辑器里现在这份文本交出去，顺带把光标旁那些东西对齐一次。
@@ -821,13 +634,6 @@ export function PlainTextManuscript({
     previousResetTokenRef.current = resetSelectionToken;
     resetFocus();
   }, [resetFocus, resetSelectionToken]);
-
-  /** 外面敲门：把卡打开。跟正文里那个 ✦ 小标记按下去走的是同一句。 */
-  useEffect(() => {
-    if (previousOpenPanelTokenRef.current === openPanelToken) return;
-    previousOpenPanelTokenRef.current = openPanelToken;
-    setPanelVisibility(true);
-  }, [openPanelToken, setPanelVisibility]);
 
   useEffect(() => {
     const onDocumentSelectionChange = () => {
@@ -1421,38 +1227,12 @@ export function PlainTextManuscript({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [beatModeActive, initialBeatSelection, initialDragging]);
 
-  useEffect(() => {
-    if (!markerVisible || markerHovered || panelOpen) return;
-    const timeout = window.setTimeout(() => setMarkerVisible(false), 3000);
-    return () => window.clearTimeout(timeout);
-  }, [focus, markerHovered, markerVisible, panelOpen]);
-
-  useEffect(() => {
-    if (!panelOpen) return;
-    const dismiss = (event: PointerEvent) => {
-      if (panelRef.current?.contains(event.target as Node)) return;
-      event.preventDefault();
-      setPanelVisibility(false);
-    };
-    document.addEventListener("pointerdown", dismiss, true);
-    return () => document.removeEventListener("pointerdown", dismiss, true);
-  }, [panelOpen, setPanelVisibility]);
-
-  const closePanel = useCallback(() => {
-    // Do not clear the native range. The author can still see what is focused and reopen
-    // the card from the marker at its lower-right edge.
-    // 亲手关卡片是刻意的动作，所以标记该露出来。
-    markCaretPlacedDeliberately();
-    setPanelVisibility(false);
-  }, [markCaretPlacedDeliberately, setPanelVisibility]);
-
   const activeVisual = beatVisuals.find((visual) => visual.active) ?? null;
 
   return (
     <div
       ref={scrollRef}
       className="relative min-h-0 flex-1 overflow-y-auto bg-[#fffdf9]"
-      onScroll={() => focusRef.current !== null && syncSelection()}
       onPointerDown={(event) => {
         if (!beatModeActive || initialBeatSelection) return;
         const editor = editorRef.current;
@@ -1480,7 +1260,8 @@ export function PlainTextManuscript({
         父盒子才算得出来，搬上来之后下面那一栏的父盒子高度是 auto，写在那里也是个
         不生效的类名。保底一屏这件事本身没变，换了一层做。
 
-        底下那些绝对定位的东西（节拍标签、色带、起止控制柄、✦、协作卡）**故意留在外面**：
+        底下那些绝对定位的东西（节拍标签、色带、起止控制柄~~、✦、协作卡~~——后两样 2026-09-12
+        撤了）**故意留在外面**：
         它们只用 top/left 点定位，不拉伸，而这一层的左上角和滚动容器 padding box 的
         左上角在 scrollTop=0 时是同一个点——它们那套 `rect.top - scrollRect.top +
         scroll.scrollTop` 的坐标一个数都不用改。
@@ -1530,27 +1311,9 @@ export function PlainTextManuscript({
             aria-multiline="true"
             spellCheck={false}
             className="relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 font-serif text-[20px] leading-[2.15] tracking-[0.01em] text-[#302d2a] outline-none caret-[#9a5a00] empty:before:pointer-events-none empty:before:text-[#b8afa6] empty:before:content-['在这里开始写这一章……']"
-            onPointerDown={(event) => {
-              markCaretPlacedDeliberately();
-              lastEditorPointerRef.current = {
-                x: event.clientX,
-                y: event.clientY,
-                at: performance.now(),
-              };
-              beginInitialBeatSelection(event);
-            }}
-            onKeyDown={(event) => {
-              // 挑位置的键，不是写字的键。组合期间浏览器发的是 `Process`/229，
-              // 落不进这张表，所以选候选字不会把标记放出来。
-              if (CARET_PLACEMENT_KEYS.has(event.key)) {
-                markCaretPlacedDeliberately();
-              }
-            }}
+            onPointerDown={beginInitialBeatSelection}
             onCompositionStart={() => {
               composingRef.current = true;
-              // 组合也是打字。这里必须显式写一笔：候选串期间没有 `input` 能走到
-              // 下面那条路（被 `composingRef` 挡掉了），光标却确实被输入推着走。
-              markCaretMovedByInput();
             }}
             onCompositionEnd={(event) => {
               composingRef.current = false;
@@ -1560,9 +1323,6 @@ export function PlainTextManuscript({
               commitEditorText(event.currentTarget);
             }}
             onInput={(event) => {
-              // 置位在组合守卫之前：组合期间的 `input` 在下一行就掉头了，
-              // 但它一样是打字。
-              markCaretMovedByInput();
               if (composingRef.current) return;
               commitEditorText(event.currentTarget);
             }}
@@ -1752,57 +1512,6 @@ export function PlainTextManuscript({
         </>
       )}
 
-      {focus !== null && !panelOpen && dragging === null && initialDragging === null && (
-        <button
-          type="button"
-          tabIndex={markerVisible ? 0 : -1}
-          aria-hidden={!markerVisible}
-          className={`absolute z-40 grid h-7 w-7 place-items-center rounded-full border border-[#d9c39b] bg-[#fff8e9] text-[17px] text-[#a86612] shadow-[0_5px_18px_rgba(106,78,37,0.18)] transition-all duration-500 hover:scale-110 hover:bg-[#f7e6c0] ${
-            markerVisible
-              ? "pointer-events-auto scale-100 opacity-100"
-              : "pointer-events-none scale-90 opacity-0"
-          }`}
-          style={{ top: focus.markerTop, left: focus.markerLeft }}
-          aria-label={
-            focus.from === focus.to ? "在当前位置打开协作" : "重新打开选区协作"
-          }
-          onMouseDown={(event) => {
-            // Keep the underlying caret/range alive while the marker receives the click.
-            event.preventDefault();
-            event.stopPropagation();
-          }}
-          onMouseEnter={() => {
-            setMarkerHovered(true);
-            setMarkerVisible(true);
-          }}
-          onMouseLeave={() => {
-            setMarkerHovered(false);
-            setMarkerVisible(true);
-          }}
-          onFocus={() => {
-            setMarkerHovered(true);
-            setMarkerVisible(true);
-          }}
-          onBlur={() => {
-            setMarkerHovered(false);
-            setMarkerVisible(true);
-          }}
-          onClick={() => setPanelVisibility(true)}
-        >
-          ✦
-        </button>
-      )}
-      {focus !== null && panelOpen && dragging === null && initialDragging === null && (
-        <div
-          ref={panelRef}
-          className="absolute z-30 w-[min(430px,calc(100%-48px))]"
-          style={{ top: focus.panelTop, left: focus.panelLeft }}
-          onPointerDown={(event) => event.stopPropagation()}
-          onMouseDown={(event) => event.stopPropagation()}
-        >
-          {renderSelectionPanel(focus, closePanel)}
-        </div>
-      )}
     </div>
   );
 }

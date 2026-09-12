@@ -171,6 +171,13 @@ export type Session = {
    */
   pendingAsk: PendingAskTarget | null;
   /**
+   * 底栏引用条那两下要正文那一层做的事（作者 2026-09-12）：× 取消正文选区、点引用条滚到
+   * 那一处。引用条长在「协作」那一段里（底栏 portal 到正文下面），正文在 `WriteSurface` 里，
+   * 两边只在会话上碰头——同 `pendingAsk` / `writingTarget` 那几条线。**一次性请求，带号**：
+   * 正文那一层记着自己吃过哪一号，重挂时从当下那一号起算，不重放旧的。
+   */
+  selectionRequest: { kind: "dismiss" | "reveal"; requestId: number } | null;
+  /**
    * 协作那一侧「刚可能生出新东西」的计数，只增不减。清单那一头看着它重读。
    *
    * **为什么是 session 上的一个数，而不是两处之间一根直线——理由缩水了，说清楚缩到
@@ -250,7 +257,6 @@ export type Session = {
   contextOverrides: Record<string, ContextOverride>;
   /** 📌 — entries added by hand, in the order they were added. */
   contextAdditions: ContextAddition[];
-  candidateId: string;
   /**
    * 作品级那个「历史版本」面板（`history/HistoryPanel.tsx`）开着没有。
    *
@@ -260,7 +266,6 @@ export type Session = {
    */
   versionsOpen: boolean;
   searchOpen: boolean;
-  compose: string;
   drafts: Record<string, string>;
   planWork: Work;
   /**
@@ -330,6 +335,11 @@ export type Session = {
    * 知道。谁在听、听到了做什么，是听的那一头自己的事。
    */
   noteCollabActivity: () => void;
+  /**
+   * 引用条的 ×（`"dismiss"`）或者点引用条（`"reveal"`）。`"dismiss"` 当场把会话上这一份选区
+   * 清掉——引用条三页都挂，而正文只在创作页上；创作页再照现成那条路把正文里的原生选区也清掉。
+   */
+  requestSelection: (kind: "dismiss" | "reveal") => void;
   /** 作者点了「＋ 新对话」或「接着这条说」：这一章从此说的是这一条（盖掉原来那一枚）。 */
   pinThread: (pin: ThreadPin) => void;
   /**
@@ -370,10 +380,8 @@ export type Session = {
   /** 重置 — back to the purely automatic list. */
   resetContext: () => void;
 
-  setCandidateId: (id: string) => void;
   setVersionsOpen: (open: boolean) => void;
   setSearchOpen: (open: boolean) => void;
-  setCompose: (text: string) => void;
   setPlanFocus: (id: string | null) => void;
   /**
    * 空包开工引导的三件事（AC2 / AC3 / AC5）。空标题不发；两个 `create` 返回新
@@ -905,9 +913,14 @@ export function SessionProvider({ work, ...rest }: SessionProviderProps) {
  *   这个字段，所以它照旧编译。）
  * - `analysis` —— 一个消费者都没有，连一句注释都没有。
  *
- * 剩下的两格是真在屏幕上画东西的：`candidates` 在 `VariantAWrite.tsx:1135` 与
+ * ~~剩下的两格是真在屏幕上画东西的：`candidates` 在 `VariantAWrite.tsx:1135` 与
  * `:3483`，`thread` 在 `:2116`。它们留下的理由和从前一样——面板还是原型，没人定
- * 过它们装什么——所以这个函数还在，只是它要等的面板从五块收成了两块。
+ * 过它们装什么——所以这个函数还在，只是它要等的面板从五块收成了两块。~~
+ *
+ * 2026-09-12 又少了一格：`candidates` 唯一的画法是正文里那张「焦点协作」卡（它的「纯正文
+ * 候选」、「采纳」），作者这一天把那张卡连同正文里的 ✦ 小标记一起撤了（职能交给底栏输入框
+ * 上方的引用条）。按这个函数自己的规矩——面板没了就不再替它填——`candidates` 这一格不再从
+ * 种子里补，回到后端给的那一份（空数组）。剩下的只有 `thread`。
  *
  * 两个假阳性记在这儿，省得下一个人再量一遍：`VariantA.tsx` 那一串 `context` 是
  * 那个卡片组件自己的布尔 prop，`agent/CollabThread.tsx` 那几处 `runtime.thread`
@@ -923,7 +936,6 @@ export function SessionProvider({ work, ...rest }: SessionProviderProps) {
 function withMockedPanels(loaded: Work): Work {
   return {
     ...loaded,
-    candidates: sampleWork.candidates,
     thread: sampleWork.thread,
   };
 }
@@ -1060,6 +1072,14 @@ function SessionState({
     [],
   );
   const [selection, setSelection] = useState<ManuscriptSelection | null>(null);
+  const [selectionRequest, setSelectionRequest] = useState<
+    { kind: "dismiss" | "reveal"; requestId: number } | null
+  >(null);
+  const selectionRequestSequenceRef = useRef(0);
+  const requestSelection = useCallback((kind: "dismiss" | "reveal") => {
+    if (kind === "dismiss") setSelection(null);
+    setSelectionRequest({ kind, requestId: ++selectionRequestSequenceRef.current });
+  }, []);
   const [paragraph, setParagraph] = useState<number | null>(1);
   const [planPane, setPlanPane] = useState<PlanPane>("tree");
   const [lineId, setLineId] = useState<string | null>(initial.lineId);
@@ -1082,12 +1102,8 @@ function SessionState({
   const [contextAdditions, setContextAdditions] = useState<ContextAddition[]>(
     [],
   );
-  const [candidateId, setCandidateId] = useState("v1");
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [compose, setCompose] = useState(
-    "这一段只写他认得纸，不要写成回忆杀。",
-  );
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [nodes, setNodesState] = useState<PlanNode[]>(() =>
     (initialNodes ?? work.nodes).map(copyPlanNode),
@@ -3772,6 +3788,7 @@ function SessionState({
       collabActivity,
       threadPin,
       collabRevealToken,
+      selectionRequest,
       selection,
       setSelection,
       paragraph,
@@ -3789,10 +3806,8 @@ function SessionState({
       timeOverride,
       contextOverrides,
       contextAdditions,
-      candidateId,
       versionsOpen,
       searchOpen,
-      compose,
       drafts,
       outlineTarget,
       planWork,
@@ -3905,6 +3920,7 @@ function SessionState({
       },
       clearPendingAsk: () => setPendingAsk(null),
       noteCollabActivity: () => setCollabActivity((seen) => seen + 1),
+      requestSelection,
       pinThread,
       pinThreadIfUnpinned,
       requestCollabReveal,
@@ -3957,10 +3973,8 @@ function SessionState({
         setContextOverrides({});
         setContextAdditions([]);
       },
-      setCandidateId,
       setVersionsOpen,
       setSearchOpen,
-      setCompose,
       setPlanFocus: setPlanFocusId,
       setWorkTitle,
       createStoryLine,
@@ -4287,6 +4301,7 @@ function SessionState({
       collabActivity,
       threadPin,
       collabRevealToken,
+      selectionRequest,
       pinThread,
       pinThreadIfUnpinned,
       requestCollabReveal,
@@ -4304,10 +4319,8 @@ function SessionState({
       timeOverride,
       contextOverrides,
       contextAdditions,
-      candidateId,
       versionsOpen,
       searchOpen,
-      compose,
       drafts,
       planWork,
       nowTimeId,

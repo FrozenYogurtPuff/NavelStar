@@ -230,6 +230,22 @@ export type CollabThreadProps = {
    * 摊开历史仍然不碰输入框（见 `transcriptHidden`）。
    */
   onComposerSend?: () => void;
+  /**
+   * 输入框上方那条引用印什么（作者 2026-09-12：「当用户点击文本位置、或选择文本后，下方输入框
+   * 上方应有小引用部分显示已经引用的文本段落」）。
+   *
+   * **由外面给、这里不算**：给的是这一轮「当前选区」那一段送出去的字，从清单里原样读回来
+   * （`contextList.ts` 的 `selectionQuote`）——屏幕上这一条和请求体里那一段是同一个值。
+   * 空串（或不传）= 不挂。
+   */
+  quote?: string;
+  /** 引用条的 ×：引用条收起，正文选区一起取消（作者：「与上方文本选区取消」）。 */
+  onQuoteDismiss?: () => void;
+  /**
+   * 点引用条（× 以外的地方）：正文滚到那一处（作者：「点击下方引用区域时，会scroll到文本选区
+   * 部分」）。不传 = 这一页没有正文可滚，引用那一格画成一行字，不是按钮。
+   */
+  onQuoteReveal?: () => void;
 };
 
 export function CollabThread(props: CollabThreadProps) {
@@ -279,6 +295,9 @@ function PinnedThread({
   transcriptMounted = true,
   onComposerSend,
   onConversationState,
+  quote = "",
+  onQuoteDismiss,
+  onQuoteReveal,
   threadId,
 }: CollabThreadProps & { focus: AgentFocus; threadId: string }) {
   const [failure, setFailure] = useState<ChatFailure | null>(null);
@@ -640,10 +659,27 @@ function PinnedThread({
             `agent/modelHotRefresh.test.tsx` 第四波 B）。
           */
           composerSlot === null ? (
-            <Composer onSend={sendFromComposer} running={running} />
+            /*
+              没有挂点（故事计划页、世界观页）：引用条照样挂——选区跨页还在，这一轮照样把它送
+              出去，屏幕上就得印出来——但**不接 `onQuoteReveal`**：这一页没有正文可滚，引用那一格
+              画成一行字，不是按钮。× 照旧能取消。判断落在「有没有挂点」上，同上面那段。
+            */
+            <Composer
+              onSend={sendFromComposer}
+              running={running}
+              quote={quote}
+              onQuoteDismiss={onQuoteDismiss}
+            />
           ) : (
             createPortal(
-              <Composer onSend={sendFromComposer} running={running} floating />,
+              <Composer
+                onSend={sendFromComposer}
+                running={running}
+                floating
+                quote={quote}
+                onQuoteDismiss={onQuoteDismiss}
+                onQuoteReveal={onQuoteReveal}
+              />,
               composerSlot,
             )
           )
@@ -1327,11 +1363,18 @@ function Composer({
   onSend,
   running,
   floating = false,
+  quote = "",
+  onQuoteDismiss,
+  onQuoteReveal,
 }: {
   onSend: (text: string) => void;
   running: boolean;
   /** 浮在正文底栏上那一支。缺省是侧边栏里原来那个白盒子。 */
   floating?: boolean;
+  /** 输入框上方那条引用；空串不挂。见 `CollabThreadProps.quote`。 */
+  quote?: string;
+  onQuoteDismiss?: () => void;
+  onQuoteReveal?: () => void;
 }) {
   const [text, setText] = useState("");
   /**
@@ -1379,6 +1422,50 @@ function Composer({
           : "rounded-xl border border-[#d8cfc4] bg-white p-2"
       }
     >
+      {/*
+        引用条（作者 2026-09-12）。形状照作者配的那张图：**白盒子里面、输入框上面**一条浅灰底，
+        `↳` 打头，后面是引号括起来的那段字，单行、过长省略；右边一个 ×。126 定下的底栏（两个
+        下拉 + ↑ 整条靠右）一个零件没动——这一条在输入框上面，不在底栏里。
+
+        - 点这一条（× 以外）：正文滚到那一处，不改选区、不改光标（`onQuoteReveal`）。
+        - ×：引用条收起，正文选区一起取消（`onQuoteDismiss`）。
+        - **发送不清它**：它跟着正文当前的选区走，只有 × 或者选区变了才变。
+
+        `quote.trim()` 为空就整条不挂——和清单那一格（`renderEntry` 只在 `text.trim()` 有字时
+        才印 `选区：…`）是同一个条件，所以「屏幕上没有引用条」和「请求体里没有那一行」一起成立。
+      */}
+      {quote.trim() !== "" && (
+        <div
+          role="group"
+          aria-label="引用"
+          className="mb-2 flex items-center gap-2 rounded-xl bg-[#f2efea] px-3 py-1.5 text-[13px] leading-5 text-[#6f665e]"
+        >
+          {onQuoteReveal === undefined ? (
+            <span className="flex min-w-0 flex-1 items-center gap-2">
+              <Glyph name="quote" className="shrink-0 text-[#a0958a]" />
+              <span data-quote-text className="min-w-0 flex-1 truncate">“{quote}”</span>
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={onQuoteReveal}
+              title="滚到正文里这一处"
+              className="flex min-w-0 flex-1 items-center gap-2 text-left transition hover:text-[#3f4844]"
+            >
+              <Glyph name="quote" className="shrink-0 text-[#a0958a]" />
+              <span data-quote-text className="min-w-0 flex-1 truncate">“{quote}”</span>
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label="取消引用"
+            onClick={onQuoteDismiss}
+            className="grid h-5 w-5 shrink-0 place-items-center rounded text-[#a0958a] transition hover:bg-white hover:text-[#5c554e]"
+          >
+            <Glyph name="close" />
+          </button>
+        </div>
+      )}
       <textarea
         ref={boxRef}
         aria-label="对这一章说点什么"

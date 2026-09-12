@@ -1,4 +1,5 @@
 import type { TextEdit } from "./findReplace";
+import type { ManuscriptSelection } from "./types";
 
 export type ManuscriptParagraphRange = {
   index: number;
@@ -30,6 +31,44 @@ const DEFAULT_BEAT_COLORS = [
 
 export function defaultBeatColor(index: number): string {
   return DEFAULT_BEAT_COLORS[index % DEFAULT_BEAT_COLORS.length];
+}
+
+/**
+ * 「一段」的切法：**空行分段**（两个换行之间只夹空白）。
+ *
+ * 正文那一层报的 `ManuscriptSelection.paragraphIndex` 和底栏引用条上「光标所在那一段」
+ * 读的是这同一刀——两处各切一次，迟早有一处先学会别的切法，然后引用条印的那一段和
+ * `paragraphIndex` 指的那一段对不上。
+ *
+ * （和下面 `manuscriptParagraphRanges` 不是同一个切法：那一个是「一个 Enter 就是新的一段」，
+ * 给节拍范围按段吸附用；这一个是 `paragraphIndex` 从来就用的那一个，原样搬出来，没改。）
+ */
+const PARAGRAPH_BREAK = /\n\s*\n/;
+
+/** `offset` 落在第几段（从 0 数）。`PlainTextManuscript` 报 `paragraphIndex` 用的就是它。 */
+export function paragraphIndexAt(text: string, offset: number): number {
+  return Math.max(0, text.slice(0, offset).split(PARAGRAPH_BREAK).length - 1);
+}
+
+/**
+ * 底栏引用条引用的是哪一段字——**这一轮送给 AI 的「当前选区」也是它**。
+ *
+ * 作者 2026-09-12：「当用户点击文本位置、或选择文本后，下方输入框上方应有小引用部分显示
+ * 已经引用的文本段落」。所以两支：
+ *
+ * - **选中了一段** → 就是那段字，原样（和从前送的一模一样，不压空白、不裁）；
+ * - **只点了一个位置**（光标，`text` 是空串）→ 光标所在的那一段，切法是上面那一刀；首尾
+ *   空白去掉（段首的缩进空格不算内容）。
+ *
+ * 没有选区 → 空串。**这个函数是唯一的一处**：`VariantAWrite` 的 `useContextList` 拿它填
+ * 「当前选区」，引用条再从清单里原样读回来（`contextList.ts` 的 `selectionQuote`），屏幕
+ * 上那一条和请求体里那一段因此是同一个值，不是两边各算一份。
+ */
+export function quotedText(text: string, selection: ManuscriptSelection | null): string {
+  if (selection === null) return "";
+  if (selection.text !== "") return selection.text;
+  const index = paragraphIndexAt(text, selection.from);
+  return (text.split(PARAGRAPH_BREAK)[index] ?? "").trim();
 }
 
 export function paragraphs(text: string): string[] {

@@ -51,6 +51,11 @@ const glyphs: Record<string, string> = {
    * 白胶囊里、深底圆钮，和查找条那一排浅色小按钮不在一处。
    */
   send: "↑",
+  /*
+   * 底栏输入框上方那条引用（`CollabThread` 的 `Composer`，作者 2026-09-12）。形状照作者配的
+   * 那张图：一个 `↳` 打头，后面是引号括起来的那段字。别处没有用 `↳` 的地方，不和谁撞义。
+   */
+  quote: "↳",
 };
 
 export function Glyph({

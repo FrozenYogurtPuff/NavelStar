@@ -212,7 +212,6 @@ function Harness({
       onBeatAtCaret={onSwitch}
       onSelectionChange={onSelection}
       onInitialBeatSelectionCancel={onCancel}
-      renderSelectionPanel={() => null}
     />
   );
 }
