@@ -422,7 +422,8 @@ export function PackagePanel({
           />
 
           <div className="mt-3 flex items-center justify-between gap-3">
-            {/* 灰着的按钮必须带着理由。`canSwitchTo` 的五条各有各的一句话，摆在按
+            {/* 灰着的按钮必须带着理由。`canSwitchTo` 的~~五条~~三条（2026-09-12 起看保存状态的那两条不在按钮上了，见
+                它头上的新裁决）各有各的一句话，摆在按
                 钮旁边而不是底下那条 `role="status"` 里：它说的是这颗按钮此刻为什么
                 按不动，不是刚刚发生了什么。 */}
             <span className="min-w-0 text-[12px] leading-5 text-[#a1968b]">
