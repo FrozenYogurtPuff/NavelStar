@@ -193,6 +193,7 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("get", "/history/{version_id}/restore-impact"): (
             "HistoryRestoreImpact", {"packageTitle", "createdAt", "integrityOk"}
         ),
+        ("post", "/volumes"): ("RevisionResponse", {"revision"}),
         ("post", "/chapters"): ("RevisionResponse", {"revision"}),
         ("patch", "/chapters/{chapter_id}"): ("RevisionResponse", {"revision"}),
         ("get", "/chapters/{chapter_id}/delete-impact"): (

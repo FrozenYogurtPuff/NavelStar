@@ -7,7 +7,15 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from .plan import _bump, _insert_at, _ordered_ids, _set_order, _validate_id, _write_package
+from .plan import (
+    PlanConstraintError,
+    _bump,
+    _insert_at,
+    _ordered_ids,
+    _set_order,
+    _validate_id,
+    _write_package,
+)
 from .storage import NotFoundError, PackageError, normalize_chapter_title, open_package
 
 _ULID = re.compile(r"^[0-9A-HJKMNP-TV-Z]{26}$")
@@ -182,6 +190,21 @@ def delete_chapter(package_path: str, chapter_id: str) -> dict[str, Any]:
         _set_order(conn, "chapter", "volume_id IS ?", (chapter["volume_id"],), siblings)
         revision = _bump(conn)
     return {"revision": revision, "deleted": [chapter_id], "cleared": {"textRefs": refs, "beats": beats}}
+
+
+def create_volume(package_path: str, data: dict[str, Any]) -> dict[str, int]:
+    """Create a volume, appending positions beyond the current end."""
+    volume_id = _validate_id(str(data["id"]))
+    title = str(data["title"]).strip()
+    if not title:
+        raise PlanConstraintError("volume title must not be blank")
+    with _write_package(package_path) as conn:
+        position = min(int(data["position"]), len(_ordered_ids(conn, "volume")))
+        _create_volume_conn(
+            conn, {**data, "id": volume_id, "position": position, "title": title}
+        )
+        revision = _bump(conn)
+    return {"revision": revision}
 
 
 def create_chapter(package_path: str, data: dict[str, Any]) -> dict[str, int]:

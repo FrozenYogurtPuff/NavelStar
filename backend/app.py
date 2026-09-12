@@ -62,6 +62,7 @@ from .manuscript import (
     DuplicateIdError,
     chapter_delete_impact,
     create_chapter,
+    create_volume,
     delete_chapter,
     update_chapter,
 )
@@ -174,6 +175,12 @@ class WorksRootBody(StrictRequest):
 class ChapterCreate(StrictRequest):
     id: str
     volumeId: str | None = None
+    position: int = Field(ge=0)
+    title: str
+
+
+class VolumeCreate(StrictRequest):
+    id: str
     position: int = Field(ge=0)
     title: str
 
@@ -1001,6 +1008,10 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     @app.put("/materials/order", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_material_order(body: MaterialOrder, package: str | None = None) -> dict[str, int]:
         return reorder_materials(str(selected_package(package)), body.materialIds)
+
+    @app.post("/volumes", response_model=None, responses={200: {"model": RevisionResponse}})
+    def post_volume(body: VolumeCreate, package: str | None = None) -> dict[str, int]:
+        return create_volume(str(selected_package(package)), body.model_dump())
 
     @app.post("/chapters", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_chapter(body: ChapterCreate, package: str | None = None) -> dict[str, int]:

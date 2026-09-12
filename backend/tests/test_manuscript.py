@@ -229,6 +229,47 @@ def test_delete_chapter_reorders_volume_less_siblings_and_rejects_missing(seeded
     assert client.delete("/chapters/missing").status_code == 404
 
 
+def test_create_volume_persists_at_end_strips_title_and_connects_chapter(seeded: Path) -> None:
+    client = _client(seeded)
+    response = client.post(
+        "/volumes",
+        json={"id": ULID_E, "position": 99, "title": "  新卷  "},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"revision": 1}
+    volume = next(volume for volume in load_work(seeded)["volumes"] if volume["id"] == ULID_E)
+    assert volume["position"] == 2
+    assert volume["title"] == "新卷"
+    chapter = client.post(
+        "/chapters", json={"id": ULID_D, "volumeId": ULID_E, "position": 0, "title": "卷内章"}
+    )
+    assert chapter.status_code == 200
+    created = next(chapter for chapter in load_work(seeded)["chapters"] if chapter["id"] == ULID_D)
+    assert created["volumeId"] == ULID_E
+    assert created["title"] == "卷内章"
+
+
+def test_create_volume_rejects_blank_title_and_duplicate_id(seeded: Path) -> None:
+    client = _client(seeded)
+    blank = client.post("/volumes", json={"id": ULID_E, "position": 0, "title": " \n\t "})
+    assert blank.status_code == 422
+    assert client.post("/volumes", json={"id": ULID_E, "position": 0, "title": "先建"}).status_code == 200
+    duplicate = client.post("/volumes", json={"id": ULID_E, "position": 0, "title": "重复"})
+    assert duplicate.status_code == 409
+    assert duplicate.json()["error"] == "duplicate_id"
+    assert [volume["id"] for volume in load_work(seeded)["volumes"]].count(ULID_E) == 1
+
+
+def test_create_volume_records_same_session_history_shape_as_chapter(seeded: Path) -> None:
+    client = _client(seeded)
+    response = client.post("/volumes", json={"id": ULID_E, "position": 0, "title": "新卷"})
+    assert response.status_code == 200
+    history = client.get("/history").json()
+    assert len(history) == 1
+    assert history[0]["source"] == "session"
+    assert history[0]["label"] == "当天第一次改动前"
+
+
 def test_create_chapter_persists_bumps_revision_and_is_documented(seeded: Path) -> None:
     client = _client(seeded)
     response = client.post(
