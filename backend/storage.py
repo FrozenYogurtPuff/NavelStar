@@ -286,9 +286,8 @@ def _readonly_database(db_path: Path) -> Iterator[sqlite3.Connection]:
             copy = Path(directory) / db_path.name
             shutil.copy2(db_path, copy)
             shutil.copy2(wal_path, Path(directory) / wal_path.name)
-            shm_path = db_path.with_name(f"{db_path.name}-shm")
-            if shm_path.is_file():
-                shutil.copy2(shm_path, Path(directory) / shm_path.name)
+            # SQLite reconstructs private shared-memory state from the copied
+            # WAL; never open the package's live -shm file.
             uri = f"file:{quote(str(copy), safe='/')}?mode=ro"
             conn = sqlite3.connect(uri, uri=True)
             conn.row_factory = sqlite3.Row

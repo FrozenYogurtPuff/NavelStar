@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -96,6 +97,54 @@ def test_package_details_are_read_only_and_ignore_collab_mtime(tmp_path: Path, m
     assert after == before
     detail = response.json()["details"][0]
     assert detail["updatedAt"] == datetime.fromtimestamp(fixed_work_time, UTC).isoformat().replace("+00:00", "Z")
+
+
+def test_package_details_read_uncheckpointed_wal_without_touching_package(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "works"
+    client = client_for(root, monkeypatch)
+    package = root / "wal-book.navelstar"
+    create_package(package, sample_seed())
+    db = package / "work.sqlite3"
+    baseline = TestClient(create_app(package)).get("/work").json()
+    from backend.text_metrics import manuscript_character_count
+    old_count = manuscript_character_count(next(chapter["text"] for chapter in baseline["chapters"] if chapter["id"] == "c1"))
+    new_count = manuscript_character_count("甲 \n乙")
+    writer = sqlite3.connect(db)
+    writer.execute("PRAGMA journal_mode=WAL")
+    writer.execute("UPDATE chapter SET text = ? WHERE id = 'c1'", ("甲 \n乙",))
+    writer.commit()
+    wal = package / "work.sqlite3-wal"
+    assert wal.is_file()
+    wal_mtime = wal.stat().st_mtime_ns
+    before = {
+        path.relative_to(package): (path.read_bytes(), path.stat().st_mtime_ns)
+        for path in package.rglob("*")
+        if path.is_file()
+    }
+    listed = client.get("/packages")
+    assert listed.status_code == 200
+    detail = listed.json()["details"][0]
+    baseline_count = sum(chapter["wordCount"] for chapter in baseline["chapters"])
+    assert detail["wordCount"] == baseline_count - old_count + new_count
+    assert datetime.fromisoformat(detail["updatedAt"]).timestamp() >= wal_mtime / 1_000_000_000
+    after = {
+        path.relative_to(package): (path.read_bytes(), path.stat().st_mtime_ns)
+        for path in package.rglob("*")
+        if path.is_file()
+    }
+    assert after == before
+    writer.close()
+
+
+def test_package_detail_falls_back_to_folder_name_for_empty_title(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "works"
+    client = client_for(root, monkeypatch)
+    package = root / "empty-title.navelstar"
+    create_package(package, sample_seed())
+    with sqlite3.connect(package / "work.sqlite3") as connection:
+        connection.execute("UPDATE work SET title = '' WHERE id = 1")
+    detail = client.get("/packages").json()["details"][0]
+    assert detail["title"] == "empty-title"
 
 
 def test_broken_package_gets_fallback_detail_without_breaking_listing(tmp_path: Path, monkeypatch) -> None:
