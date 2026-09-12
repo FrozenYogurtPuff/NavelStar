@@ -7,12 +7,13 @@ import { request, type WriteFailure } from "./writes";
  * 磁盘上那个索引文件**的实况（建过没有、几段、拿哪一档的哪个模型建的、和现在的作品
  * 对不对得上），`POST /search/index/rebuild` 是一次分钟级的作业。
  *
- * 这一层最要紧的一件事：**`stale` / `mismatch` / `reason` 是后端的结论，照抄。**
+ * 这一层最要紧的一件事：**`stale` / `mismatch` ~~/ `reason`~~ 是后端的结论，照抄。**（`reason` 2026-09-12 起不上屏：
+ * 设置里那一节按结构字段拼一句人话，见 `settings/panel.ts` 的 `indexSituation`。）
  * payload 里同时有 `indexedRevision` 和 `currentRevision`，两个数摆在一起，写一句
  * `indexed !== current` 的诱惑很大——那就是第二个判据，而它会在写入链还没落盘的那
  * 几百毫秒里说谎（作者刚敲的字已经进了 revision，索引当然还没跟上，界面于是在他
- * 每敲一个字的时候闪一下「已过期」）。两个数在这里只是**给作者看的凭据**，不是
- * 给代码比的。
+ * 每敲一个字的时候闪一下「已过期」）。两个数在这里~~只是**给作者看的凭据**，~~不是
+ * 给代码比的。（作者 2026-09-12：「不要写版本号」——两个数都不上屏了，这一侧也照旧不拿它们比。）
  */
 
 /**
@@ -30,14 +31,14 @@ export type SearchIndexStatus = {
   profileId: string | null;
   /** 索引建在作品的哪一版上。 */
   indexedRevision: number | null;
-  /** 作品现在是哪一版。**摆着给作者看，不参与任何判断**，见文件头。 */
+  /** 作品现在是哪一版。~~**摆着给作者看，**~~**不参与任何判断**（2026-09-12 起也不上屏），见文件头。 */
   currentRevision: number;
   chunks: number;
   /** 后端的结论：作品变过了。**不是这一侧比两个 revision 比出来的。** */
   stale: boolean;
   /** 后端的结论：索引是拿另一档/另一个模型建的，或者那一档已经没了。 */
   mismatch: boolean;
-  /** 「为什么现在用不了」那一句中文，**原样显示**。一切正常时是 `null`。 */
+  /** 「为什么现在用不了」那一句中文。~~**原样显示**。~~ 2026-09-12 起不上屏，见文件头。一切正常时是 `null`。 */
   reason: string | null;
 };
 

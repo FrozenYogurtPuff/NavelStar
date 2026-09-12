@@ -12,6 +12,7 @@ import { EmbeddingSection } from "./EmbeddingSection";
 import {
   apiKeyForProvider,
   BLANK_PROFILE_NAME,
+  BOOK_BOUND_ON_HOME,
   KEY_NOT_NEEDED,
   keyPlaceholder,
   modelPool,
@@ -57,7 +58,13 @@ type Fetching = { state: "idle" } | { state: "loading" } | { state: "failed"; re
  */
 type Notice = { kind: "saved" } | { kind: "failed"; detail: string };
 
-export function ModelPanel() {
+/**
+ * 从哪儿打开的：`"work"` 是在一本书里面（作品菜单 → 项目设置、对话停用时那句「去设置里配」），`"home"` 是作品
+ * 选择主页（那颗「⚙ 设置」）。主页上不画跟某一本书绑定的那一节（向量检索），见 `BOOK_BOUND_ON_HOME`。
+ */
+export type SettingsScope = "work" | "home";
+
+export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
   const snapshot = useModelSettings();
   const load = snapshot.state === "ready" ? snapshot.settings : null;
   const loadFailure = snapshot.state === "failed" ? snapshot.detail : null;
@@ -755,7 +762,20 @@ export function ModelPanel() {
         它自己订阅 `store.ts` 那一份，也自己读索引状态：这一段和上面那半屏之间**没有
         共享状态**，上面那些草稿（还没保存的 Base URL、勾选）一个字都不该影响到它。
       */}
-      <EmbeddingSection />
+      {/*
+        作者 2026-09-12 对着主页那颗按钮：「这个不应该是项目设置，应该是通用的吧？」——从主页打开时只留跟书无关的
+        那几块（服务商档案、启用哪些模型、作品文件夹），这一节整个换成一句什么时候能设。census 过：设置框里跟书
+        绑定的**只有这一节**（嵌入模型的选择、那本书的索引）；「这本书用哪个模型 / 思考深度」不在设置框里，在
+        协作输入框底栏的 `AgentPicker`，主页上本来就没有。
+      */}
+      {scope === "work" ? (
+        <EmbeddingSection />
+      ) : (
+        <div className="border-t border-[#e1d8ce] pt-4">
+          <div className="mb-1.5 text-[13px] font-medium text-[#3f3934]">向量检索</div>
+          <p className="text-[12px] leading-5 text-[#a09585]">{BOOK_BOUND_ON_HOME}</p>
+        </div>
+      )}
     </div>
   );
 }

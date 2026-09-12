@@ -453,11 +453,11 @@ describe("A3 没有「看一眼已存的 key」这个开关", () => {
       的一颗。**开关和单选钮不在这份清单里**：它们是 `checkbox` / `radio`，不是
       `button`，这一条不该管到它们。
 
-      先等那一颗到位再点清单：它的字随索引状态变（没建是「建立索引」，建过是
-      「重建索引」），而 `renderPanel` 只等到 Base URL 有值就返回，那时索引状态
+      先等那一颗到位再点清单：它的字随索引状态变（没建是「建立索引」，建过~~是
+      「重建索引」~~、和作品一致是「更新索引」——2026-09-12 起跟着状态走，见 `panel.ts` 的 `indexActionLabel`），而 `renderPanel` 只等到 Base URL 有值就返回，那时索引状态
       多半还在路上。不等，这一条会按微任务的先后随机红。
     */
-    await screen.findByRole("button", { name: "重建索引" });
+    await screen.findByRole("button", { name: "更新索引" });
     expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
       "+新建档案",
       "改名",
@@ -465,7 +465,7 @@ describe("A3 没有「看一眼已存的 key」这个开关", () => {
       "获取模型列表",
       "+添加",
       "保存",
-      "重建索引",
+      "更新索引",
     ]);
   });
 });

@@ -7,7 +7,7 @@ import type {
   WriteFailure,
 } from "../api/writes";
 import { HISTORY_TITLE } from "../history/versions";
-import { SETTINGS_TITLE, WORKS_CATEGORY_LABEL } from "../settings/panel";
+import { GENERAL_SETTINGS_TITLE, SETTINGS_TITLE, WORKS_CATEGORY_LABEL } from "../settings/panel";
 
 /**
  * 「当前作品」这一格背后的全部判断，一条 React 都不含。
@@ -105,7 +105,7 @@ export const ROSTER_EMPTY = rosterEmptySentence(SETTINGS_TITLE);
  * 仍叫「项目设置」（08-30 PRD 作者定过的入口，在一本书里面叫项目设置没错），设置框自己的抬头也还是
  * `SETTINGS_TITLE`（从主页打开时显示哪几块是下一单的事）。
  */
-export const HOME_SETTINGS_LABEL = "设置";
+export const HOME_SETTINGS_LABEL = GENERAL_SETTINGS_TITLE;
 
 
 /** 现在开着的是哪一部。 */

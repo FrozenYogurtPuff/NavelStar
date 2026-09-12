@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PACKAGE_GENERATION_HEADER, rememberPackageGeneration } from "../api/client";
 import { storedThreadWithProposals } from "../test-setup";
+import { BOOK_BOUND_ON_HOME, GENERAL_SETTINGS_TITLE } from "../settings/panel";
 import { BOOK_UNREADABLE } from "./bookshelf";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
@@ -354,6 +355,13 @@ describe("书架", () => {
     expect(await screen.findByText(rosterEmptySentence(HOME_SETTINGS_LABEL))).toBeInTheDocument();
     // 空书架上仍然有新建那一格。
     expect(screen.getByRole("button", { name: NEW_WORK_LABEL })).toBeInTheDocument();
+
+    // 137：从主页打开的框也叫「设置」；跟某一本书绑定的向量检索那一节不在，换成一句什么时候能设。
+    fireEvent.click(screen.getByRole("button", { name: HOME_SETTINGS_LABEL }));
+    const dialog = await screen.findByRole("dialog", { name: GENERAL_SETTINGS_TITLE });
+    fireEvent.click(within(dialog).getByRole("button", { name: "模型" }));
+    expect(await within(dialog).findByText(BOOK_BOUND_ON_HOME)).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText("嵌入模型")).toBeNull();
   });
 
   /**

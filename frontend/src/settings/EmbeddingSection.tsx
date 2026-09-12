@@ -4,12 +4,12 @@ import { fetchIndexStatus, rebuildSearchIndex, type SearchIndexStatus } from "..
 import {
   EMBEDDING_SCOPE_NOTE,
   embeddingEndpoint,
+  indexActionLabel,
   indexProfileName,
-  INDEX_MISMATCH_BADGE,
-  INDEX_STALE_BADGE,
+  indexSentence,
+  indexSituation,
   NO_MODELS_FOR_EMBEDDING,
   REBUILD_TAKES_MINUTES,
-  rebuildLabel,
   rebuildLedgerLine,
 } from "./panel";
 import { reloadModelSettings, useModelSettings } from "./store";
@@ -25,16 +25,22 @@ import { reloadModelSettings, useModelSettings } from "./store";
  *
  * 六件在这一段上必须一直成立的事：
  *
- * - **`reason` 原样显示，一个字不许改写。** 用不了有六种原因（没配模型 / 还没建 /
+ * - ~~**`reason` 原样显示，一个字不许改写。** 用不了有六种原因（没配模型 / 还没建 /
  *   索引损坏 / 那一档没了 / 配置对不上 / 作品变了），只有后端分得清是哪一种。前端
- *   再编一套，屏幕上就并存着两个说法。
+ *   再编一套，屏幕上就并存着两个说法。~~
+ *   作者 2026-09-12 对着这一节里那句「作品现在是第 35 版」：「删掉版本，就变成已经建立，需要增量等等描述即可，根据你的实际情况来写，不要写版本号」。从此这一节**按结构字段拼一句人话**（`panel.ts` 的 `indexSituation` / `indexSentence`），
+ *   后端那句 `reason` 不再印——「并存两个说法」这条理由反过来成立了：留着它，屏幕上就有后端那句「需要重建
+ *   索引」和这一句「需要增量更新」两种说法。
  * - **`stale` 和 `mismatch` 是后端的结论，照抄。** payload 里 `indexedRevision` 和
- *   `currentRevision` 都在，写一句 `!==` 的诱惑很大——那是错的：两个数是**给作者看
- *   的凭据**，不是给代码比的。见 `api/searchIndex.ts` 顶上那段。
+ *   `currentRevision` 都在，写一句 `!==` 的诱惑很大——那是错的~~：两个数是**给作者看
+ *   的凭据**，不是给代码比的~~（两个数 2026-09-12 起都不上屏了；不拿它们比的理由照旧，见
+ *   `api/searchIndex.ts` 顶上那段）。
  * - **`model` 和 `profileId` 是两个字段，不许拼成一个。** 屏幕上要能看出「这份索引
  *   是哪一档的哪个模型建的」——那是作者分得清 ollama 和 DeepSeek 的唯一线索。
- * - **`chunks` 和 `indexedRevision` 不许藏。** 建完之后作者要能确认这一次真的动了：
- *   段数和版本号是他手上仅有的两个凭据。
+ * - **`chunks` ~~和 `indexedRevision`~~ 不许藏。** 建完之后作者要能确认这一次真的动了：
+ *   ~~段数和版本号是他手上仅有的两个凭据。~~ 作者 2026-09-12 推翻了版本号那一半（「不要写版本号」）。
+ *   剩下的凭据是段数（那一句里的「共 N 段」）和建完那一次的流水（「复用几段、新算几段」，下一条）：
+ *   增量更新之后段数对得上、流水里「新算」只是改过的那几段，作者就知道这一次真的动了。
  * - **建完那一次的 `reused` / `embedded` 也不许藏，而且不许让它自己消失。** 上一条
  *   两个数说的是「索引现在什么样」，这两个说的是「刚才那几分钟里干了什么」——增量
  *   重建有没有生效，只有它们回答得了，而作业一结束就再也问不到了。
@@ -63,7 +69,8 @@ type Rebuilding =
   | { state: "idle" }
   | { state: "running" }
   | { state: "done"; reused: number; embedded: number }
-  | { state: "failed"; detail: string };
+  /** `action` 是按下那一刻按钮上的字（「建立索引」「增量更新」……），失败那句用它开头。 */
+  | { state: "failed"; detail: string; action: string };
 
 /** 换嵌入模型那一下。同上，失败那句留着。 */
 type Choosing = { state: "idle" } | { state: "saving" } | { state: "failed"; detail: string };
@@ -139,12 +146,13 @@ export function EmbeddingSection() {
   */
   const rebuild = async () => {
     if (rebuilding.state === "running") return;
+    const action = indexActionLabel(situation, false);
     setRebuilding({ state: "running" });
     const result = await rebuildSearchIndex();
     setRebuilding(
       result.ok
         ? { state: "done", reused: result.reused, embedded: result.embedded }
-        : { state: "failed", detail: result.failure.detail },
+        : { state: "failed", detail: result.failure.detail, action },
     );
     await readStatus();
   };
@@ -161,7 +169,15 @@ export function EmbeddingSection() {
       : null;
   const orphanLabel = load?.embeddingModelStatus.reason ?? orphan;
   const endpoint = embeddingEndpoint(embedding, load?.models ?? [], load?.profiles ?? []);
-  const built = index.state === "ready" && index.status.built;
+  /*
+    这一本书的索引现在是哪一种情况：只看结构字段（见 `panel.ts` 的 `indexSituation`）。「没选嵌入模型」看的是
+    **后端确认过的**那一个（`load.embeddingModel`），不是下拉里刚点下去、还没落库的那个——状态本来就会在落库
+    之后重读一次。设置还没读到时是 `undefined`：没读到不等于没选。
+  */
+  const situation =
+    index.state === "ready"
+      ? indexSituation(index.status, load === null ? undefined : load.embeddingModel)
+      : null;
 
   return (
     <div className="border-t border-[#e1d8ce] pt-4">
@@ -233,24 +249,17 @@ export function EmbeddingSection() {
 
         {index.state === "ready" && (
           <>
-            <p>{index.status.built ? `已建 ${index.status.chunks} 段` : "还没有索引"}</p>
-
             {/*
-              两枚小字，各自由**后端那一位布尔**决定。这一侧不拿两个 revision 去比：
-              比出来的结论会在作者刚敲完一个字、写入链还没落盘的那几百毫秒里说谎，
-              而且它回答的根本不是同一个问题——`stale` 是后端按它自己的口径下的结论。
+              ~~`已建 N 段` / `还没有索引`、「已过期」「配置对不上」两枚小字、后端那句 `reason` 原样。~~
+              作者 2026-09-12 对着这一节里那句「作品现在是第 35 版」：「删掉版本，就变成已经建立，需要增量等等描述即可，根据你的实际情况来写，不要写版本号」。三样换成**一句**，按结构字段拼（`indexSentence`）：版本号一个不印，后端那句也不印——
+              留着它，屏幕上就有「需要重建索引」和「需要增量更新」两种说法。要作者动手的几种用提示色。
             */}
-            {(index.status.stale || index.status.mismatch) && (
-              <p>
-                {index.status.stale && <span className="mr-2 text-[#9a5a00]">{INDEX_STALE_BADGE}</span>}
-                {index.status.mismatch && <span className="text-[#9a5a00]">{INDEX_MISMATCH_BADGE}</span>}
-              </p>
-            )}
-
-            {/* 后端那一句**原样**。不改写、不补充、不换成更委婉的说法。 */}
-            {index.status.reason !== null && (
-              <p role="status" className="text-[#9a5a00]">
-                {index.status.reason}
+            {situation !== null && (
+              <p
+                data-index-situation={situation}
+                className={situation === "fresh" ? "text-[#5c554e]" : "text-[#9a5a00]"}
+              >
+                {indexSentence(situation, index.status.chunks)}
               </p>
             )}
 
@@ -264,13 +273,10 @@ export function EmbeddingSection() {
             {index.status.model !== null && <p>{`建索引的模型：${index.status.model}`}</p>}
 
             {/*
-              两个版本号**各自一行摆着**，谁也不减谁。它们是给作者看的凭据：建完之后
-              这两个数对上了，他才知道这一次真的动了。
+              ~~两个版本号**各自一行摆着**，谁也不减谁。它们是给作者看的凭据：建完之后这两个数对上了，他才知道
+              这一次真的动了。~~ 作者 2026-09-12：「不要写版本号」。「这一次真的动了」改由上面那一句里的段数和建完
+              那一次的流水来说，见文件头。
             */}
-            {index.status.indexedRevision !== null && (
-              <p>{`索引建在第 ${index.status.indexedRevision} 版`}</p>
-            )}
-            <p>{`作品现在是第 ${index.status.currentRevision} 版`}</p>
           </>
         )}
       </div>
@@ -286,7 +292,7 @@ export function EmbeddingSection() {
           disabled={rebuilding.state === "running"}
           className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#b5aca2]"
         >
-          {rebuildLabel(built, rebuilding.state === "running")}
+          {indexActionLabel(situation, rebuilding.state === "running")}
         </button>
         <span className="text-[12px] leading-5 text-[#a09585]">{REBUILD_TAKES_MINUTES}</span>
       </div>
@@ -294,7 +300,7 @@ export function EmbeddingSection() {
       {rebuilding.state === "done" && (
         /*
           建完那一次的流水。**它不会自己消失**，见 `Rebuilding` 的抬头。上面那块状态
-          是重新读回来的实况（几段、第几版），这一句说的是这一次作业本身，两者不重复。
+          是重新读回来的实况（几段~~、第几版~~），这一句说的是这一次作业本身，两者不重复。
         */
         <p role="status" className="mt-2 text-[13px] leading-5 text-[#5c554e]">
           {rebuildLedgerLine(rebuilding.reused, rebuilding.embedded)}
@@ -304,7 +310,7 @@ export function EmbeddingSection() {
       {rebuilding.state === "failed" && (
         /* 409 / 502 后端都带一句中文回来，**原样**贴在这儿。不写死「重建失败」。 */
         <p role="status" className="mt-2 text-[13px] leading-5 text-[#9a5a00]">
-          没能建立索引：{rebuilding.detail}
+          {`没能${rebuilding.action}：${rebuilding.detail}`}
         </p>
       )}
     </div>

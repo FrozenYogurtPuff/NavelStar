@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Glyph } from "../ui";
 import { focusables, trapTarget } from "./focusTrap";
-import { ModelPanel } from "./ModelPanel";
+import { ModelPanel, type SettingsScope } from "./ModelPanel";
 import { WorksRootPanel } from "./WorksRootPanel";
 import {
+  GENERAL_SETTINGS_TITLE,
   SETTINGS_CATEGORIES,
   SETTINGS_TITLE,
   type SettingsCategoryId,
@@ -32,10 +33,16 @@ import {
 export type SettingsModalProps = {
   /** 打开时先落在哪一类。停用态那句「去设置里配」直接落到「模型」。 */
   initialCategory?: SettingsCategoryId;
+  /**
+   * 从哪儿打开的。缺省 `"work"`（在一本书里面），框叫「项目设置」、每一块都在，和从前一个字不差。作品选择
+   * 主页传 `"home"`：框叫「设置」，跟某一本书绑定的那一节不画（见 `ModelPanel`）。
+   */
+  scope?: SettingsScope;
   onClose: () => void;
 };
 
-export function SettingsModal({ initialCategory = "model", onClose }: SettingsModalProps) {
+export function SettingsModal({ initialCategory = "model", scope = "work", onClose }: SettingsModalProps) {
+  const title = scope === "home" ? GENERAL_SETTINGS_TITLE : SETTINGS_TITLE;
   const [active, setActive] = useState<SettingsCategoryId>(initialCategory);
   const dialogRef = useRef<HTMLDivElement>(null);
 
@@ -95,18 +102,18 @@ export function SettingsModal({ initialCategory = "model", onClose }: SettingsMo
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-label={SETTINGS_TITLE}
+        aria-label={title}
         tabIndex={-1}
         className="relative flex max-h-full w-[640px] max-w-full flex-col overflow-hidden rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] shadow-2xl outline-none"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex shrink-0 items-center justify-between border-b border-[#e1d8ce] px-6 py-4">
           <div className="font-serif text-[17px] font-semibold text-[#273331]">
-            {SETTINGS_TITLE}
+            {title}
           </div>
           <button
             type="button"
-            aria-label={`关闭${SETTINGS_TITLE}`}
+            aria-label={`关闭${title}`}
             onClick={onClose}
             className="rounded-lg px-2 py-1 text-[#8d8277] transition hover:bg-[#f5f1eb]"
           >
@@ -137,7 +144,7 @@ export function SettingsModal({ initialCategory = "model", onClose }: SettingsMo
           </nav>
 
           <div className="min-w-0 flex-1 overflow-y-auto px-6 py-5">
-            {active === "model" && <ModelPanel />}
+            {active === "model" && <ModelPanel scope={scope} />}
             {/*
               和上面一行同一个形状：**右边这一半由 `active` 选，左边那一列由
               `SETTINGS_CATEGORIES` 生成。** 加一类是加一行，不是改结构（design 8.7）。

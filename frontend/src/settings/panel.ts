@@ -11,6 +11,29 @@ import type { MaskedApiKey, ProviderProfile, QualifiedModel, ReasoningEffort } f
 /** 模态框的标题，也是入口按钮上的那四个字——两处必须是同一份。 */
 export const SETTINGS_TITLE = "项目设置";
 
+/**
+ * 从作品选择主页打开时，框的标题和那颗按钮上的字（`packages/library.ts` 的 `HOME_SETTINGS_LABEL` 就是它）。
+ *
+ * 作者 2026-09-12 对着主页那颗「⚙ 项目设置」：「这个不应该是项目设置，应该是通用的吧？修改为设置即
+ * 可」。主页上没有打开着的书，框里跟书绑定的那几块也就不在（见 `BOOK_BOUND_ON_HOME`）；按钮叫「设置」、
+ * 框却自称「项目设置」，两处说的不是一回事。在一本书里面从「作品菜单 → 项目设置」打开时照旧叫「项目设置」。
+ */
+export const GENERAL_SETTINGS_TITLE = "设置";
+
+/**
+ * 从主页打开设置时，向量检索那一节换成的这一句。
+ *
+ * 向量检索整节都跟**某一本书**走：用哪个嵌入模型存在那本书的包里（`PUT /settings/embedding?package=`），
+ * 索引就是那本书磁盘上的一个文件。主页上一本书都没打开——退出作品回到主页时，后端手里还开着刚才那一本，
+ * 这一节会读出**刚才那一本**的状态，摆在主页上等于替一本没打开的书说话。所以主页上不画这一节，只说一句
+ * 什么时候能设。
+ */
+/*
+ * 这一句就摆在「向量检索」那个小标题底下，所以不再以「向量检索」开头——第一版这么写，浏览器里一看是两个
+ * 「向量检索」挨着。
+ */
+export const BOOK_BOUND_ON_HOME = "它跟着一本书走（用哪个嵌入模型、那本书的索引）：打开一本书之后才能设这些。";
+
 /** 左侧分类。**由数组驱动**：加一项是加数据，不是改结构（design 8.7）。 */
 export type SettingsCategoryId = "model" | "works";
 
@@ -454,8 +477,13 @@ export const NO_MODELS_FOR_EMBEDDING =
  * 摆在那儿他才等得下去：作者本机 ollama + `qwen3-embedding:0.6b`，六百段中文实测
  * 37.7 秒；一本一百万字的书是一千六百多段。
  */
+/*
+ * ~~「重建要把整本书重新算一遍：……」~~ 这半句从来就不对：重建是**增量**的（「增量重建 + 过期也出结果」那条
+ * 裁决），只有第一次建、或者换了嵌入模型才整本重算，之后只补改过的那几段。2026-09-12 屏幕上改说「需要增量
+ * 更新」之后，这一句再说「整本书重新算一遍」就成了同一屏上的两种说法，一起改对。
+ */
 export const REBUILD_TAKES_MINUTES =
-  "重建要把整本书重新算一遍：本机小模型六百段中文约半分钟，一本长篇要几分钟。";
+  "第一次建立（或者换了嵌入模型）要把整本书算一遍：本机小模型六百段中文约半分钟，一本长篇要几分钟；之后的增量更新只算改过的那几段。";
 
 /**
  * 建完那一次的流水，一句话。
@@ -471,27 +499,80 @@ export function rebuildLedgerLine(reused: number, embedded: number): string {
   return `建好了：复用 ${reused} 段，新算 ${embedded} 段。`;
 }
 
-/**
- * 索引状态那两枚小字。**它们和 `reason` 不是一回事，别合并。**
+/*
+ * ~~索引状态那两枚小字（`INDEX_STALE_BADGE`「已过期」/ `INDEX_MISMATCH_BADGE`「配置对不上」）……它们只说
+ * 状态，不解释：解释是后端那一句的活。~~
+ * ~~重建那颗按钮上写什么（`rebuildLabel`）：没建是「建立索引」，建过是「重建索引」。~~
  *
- * 后端的 `reason` 只有**一句**，而 `stale`（作品变了）和 `mismatch`（换了模型或者
- * 那一档没了）是两个各自独立的布尔，可以同时为真——那时作者只会读到其中一句，另一件
- * 事在屏幕上没有任何痕迹。这两枚小字回答的是「哪几件事不对」，那一句回答的是「为什么」。
+ * 作者 2026-09-12 对着这一节里那句「作品现在是第 35 版」：「删掉版本，就变成已经建立，需要增量等等描述即可，根据你的实际情况来写，不要写版本号」。
  *
- * 所以它们**只说状态，不解释**：解释是后端那一句的活，这一侧一个字都不写。
+ * 这一节从此**按结构字段拼一句人话**（`indexSituation` → `indexSentence`），不再印版本号、不再印后端那句
+ * `reason`、也不再挂那两枚小字——三样说的是同一件事，同一屏上并存就是两三种说法（比如后端那句「需要**重建**
+ * 索引」和这一句「需要**增量更新**」）。按钮上的字跟着同一个状态走（`indexActionLabel`）。
  */
-export const INDEX_STALE_BADGE = "已过期";
-export const INDEX_MISMATCH_BADGE = "配置对不上";
 
 /**
- * 重建那颗按钮上写什么。
+ * 这一本书的索引现在是哪一种情况。**只看结构字段**：`built`、`stale`、`mismatch`，加上这本书选没选嵌入模型。
  *
- * 「建立」和「重建」分开：一个还没有索引的作品上写「重建」，作者会以为已经有一份、
- * 只是要刷新——他多半根本不会去按那颗按钮，而那正是他今晚要做的第一件事。
+ * - `no-model`：没选嵌入模型（后端这时 `built` 一定是 `false`：没模型它连索引文件都不看）。
+ * - `absent`：选了，但没有可用的索引——**没建过、或者读不出来（损坏）两种合在这里**：后端给这两种的结构
+ *   字段一模一样（`built: false`、`chunks: 0`），只有那句 `reason` 的中文不同，而这一侧不拿后端的原文当判据。
+ *   两种的出路也是同一条（建一次）。
+ * - `mismatch`：建过，但用的嵌入模型（或服务商档案）和现在设置的不一样，或者那一档已经不在了——要**重建**。
+ *   和 `stale` 同时成立时说这一件：重建把增量那件事一起做了。
+ * - `stale`：建过、模型也对，作品之后改过——要**增量更新**；搜索照样能用，只是结果可能不含最新改动。
+ * - `fresh`：建过，和作品一致。
+ *
+ * `embeddingModel` 是 `undefined` 时（设置那一份还没读到）不说「没选」：没读到不等于没选。
  */
-export function rebuildLabel(built: boolean, running: boolean): string {
-  if (running) return "正在建立索引…";
-  return built ? "重建索引" : "建立索引";
+export type IndexSituation = "no-model" | "absent" | "mismatch" | "stale" | "fresh";
+
+export function indexSituation(
+  status: { built: boolean; stale: boolean; mismatch: boolean },
+  embeddingModel: string | null | undefined,
+): IndexSituation {
+  if (!status.built) return embeddingModel === null ? "no-model" : "absent";
+  if (status.mismatch) return "mismatch";
+  if (status.stale) return "stale";
+  return "fresh";
+}
+
+/**
+ * 屏幕上那一句。**不带任何版本号**（作者：「不要写版本号」）；段数不是版本号，建过的时候带着——建完之后
+ * 作者拿它和重建那一次的流水（`rebuildLedgerLine`）对得上，就知道这一次真的动了。
+ */
+export function indexSentence(situation: IndexSituation, chunks: number): string {
+  switch (situation) {
+    case "no-model":
+      return "还没选嵌入模型，先在上面选一个。";
+    case "absent":
+      return "还没有可用的索引（没建过，或者读不出来了），需要建立。";
+    case "mismatch":
+      return `已经建立（共 ${chunks} 段），但用的嵌入模型和现在设置的不一样，需要重建。`;
+    case "stale":
+      return `已经建立（共 ${chunks} 段）；作品之后改过，需要增量更新。搜索照样能用，结果可能不含最新改动。`;
+    case "fresh":
+      return `已经建立，和作品一致，共 ${chunks} 段。`;
+  }
+}
+
+/**
+ * 那颗按钮上写什么，跟着同一个状态走。按下去发的都是同一条 `POST /search/index/rebuild`（后端自己增量），
+ * 字不一样是因为作者要知道这一下大概要多久：「增量更新」只算改过的几段，「重建」要整本重算。
+ *
+ * 还没读到状态（`null`）时写「建立索引」——和从前一样，按钮不按「配没配好」去禁用。
+ */
+export function indexActionLabel(situation: IndexSituation | null, running: boolean): string {
+  const action =
+    situation === "fresh"
+      ? "更新索引"
+      : situation === "stale"
+        ? "增量更新"
+        : situation === "mismatch"
+          ? "重建索引"
+          : "建立索引";
+  if (!running) return action;
+  return action === "建立索引" ? "正在建立索引…" : `正在${action}…`;
 }
 
 /**
