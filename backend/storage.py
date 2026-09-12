@@ -8,11 +8,15 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import sqlite3
+import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from .aggregate import aggregate_assembler
 from .text_metrics import manuscript_character_count
@@ -271,6 +275,70 @@ def _open_connection(db_path: Path) -> sqlite3.Connection:
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA journal_mode=WAL")
     return conn
+
+
+@contextmanager
+def _readonly_database(db_path: Path) -> Iterator[sqlite3.Connection]:
+    """Read a package DB without SQLite creating sidecar files in the package."""
+    wal_path = db_path.with_name(f"{db_path.name}-wal")
+    if wal_path.is_file():
+        with tempfile.TemporaryDirectory() as directory:
+            copy = Path(directory) / db_path.name
+            shutil.copy2(db_path, copy)
+            shutil.copy2(wal_path, Path(directory) / wal_path.name)
+            shm_path = db_path.with_name(f"{db_path.name}-shm")
+            if shm_path.is_file():
+                shutil.copy2(shm_path, Path(directory) / shm_path.name)
+            uri = f"file:{quote(str(copy), safe='/')}?mode=ro"
+            conn = sqlite3.connect(uri, uri=True)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys=ON")
+            try:
+                yield conn
+            finally:
+                conn.close()
+        return
+    uri = f"file:{quote(str(db_path), safe='/')}?mode=ro&immutable=1"
+    conn = sqlite3.connect(uri, uri=True)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys=ON")
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def package_updated_at(package_path: str | Path) -> str:
+    """Return the newest authoritative database file timestamp in UTC."""
+    root = _package_root(package_path)
+    paths = [root / DB_FILENAME]
+    wal = root / f"{DB_FILENAME}-wal"
+    if wal.is_file():
+        paths.append(wal)
+    updated = max(path.stat().st_mtime for path in paths)
+    return datetime.fromtimestamp(updated, tz=UTC).isoformat().replace("+00:00", "Z")
+
+
+def load_package_detail(package_path: str | Path) -> dict[str, Any]:
+    """Read the small package-list projection through a strictly read-only DB."""
+    root = _package_root(package_path)
+    db_path = root / DB_FILENAME
+    if not root.is_dir() or not db_path.is_file():
+        raise PackageNotFoundError("no readable package database")
+    with _readonly_database(db_path) as conn:
+        work = conn.execute("SELECT title FROM work WHERE id=1").fetchone()
+        if work is None:
+            raise PackageError("package has no work record")
+        chapter_rows = conn.execute("SELECT text FROM chapter").fetchall()
+        total = sum(manuscript_character_count(row[0]) for row in chapter_rows)
+    title = work[0] if isinstance(work[0], str) and work[0] else root.name.removesuffix(PACKAGE_SUFFIX)
+    return {
+        "name": root.name,
+        "title": title,
+        "chapterCount": len(chapter_rows),
+        "wordCount": total,
+        "updatedAt": package_updated_at(root),
+    }
 
 
 def connect(package_path: str | Path) -> sqlite3.Connection:

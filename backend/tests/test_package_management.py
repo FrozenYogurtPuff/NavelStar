@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -32,20 +34,95 @@ def test_create_package_validates_names_and_has_no_side_effect(tmp_path: Path, m
 def test_create_and_list_packages_are_root_bounded(tmp_path: Path, monkeypatch) -> None:
     root = tmp_path / "works"
     client = client_for(root, monkeypatch)
-    assert client.get("/packages").json() == {"packages": [], "current": None}
+    assert client.get("/packages").json() == {"packages": [], "current": None, "details": []}
     assert not root.exists()
     assert client.post("/packages", json={"name": "巡夜录"}).json() == {"name": "巡夜录.navelstar"}
     (root / "nested").mkdir()
     (root / "nested" / "deep.navelstar").mkdir()
     (root / "plain").mkdir()
     (root / "x.navelstar").write_text("not a package")
-    assert client.get("/packages", params={"path": "/etc"}).json() == {
-        "packages": ["巡夜录.navelstar"], "current": None,
-    }
+    listed = client.get("/packages", params={"path": "/etc"}).json()
+    assert listed["packages"] == ["巡夜录.navelstar"]
+    assert listed["current"] is None
+    assert [detail["name"] for detail in listed["details"]] == listed["packages"]
     assert client.post("/packages/select", json={"name": "巡夜录.navelstar"}).status_code == 200
-    assert client.get("/packages").json() == {
-        "packages": ["巡夜录.navelstar"], "current": "巡夜录.navelstar",
+    listed = client.get("/packages").json()
+    assert listed["packages"] == ["巡夜录.navelstar"]
+    assert listed["current"] == "巡夜录.navelstar"
+    assert [detail["name"] for detail in listed["details"]] == listed["packages"]
+
+
+def test_package_details_match_work_word_count_and_preserve_order(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "works"
+    client = client_for(root, monkeypatch)
+    first = root / "zeta.navelstar"
+    second = root / "alpha.navelstar"
+    create_package(first, {**sample_seed(), "title": "Zeta"})
+    create_package(second, {**sample_seed(), "title": "Alpha"})
+    listed = client.get("/packages").json()
+    assert listed["packages"] == ["alpha.navelstar", "zeta.navelstar"]
+    assert [detail["name"] for detail in listed["details"]] == listed["packages"]
+    detail = next(item for item in listed["details"] if item["name"] == "alpha.navelstar")
+    work = TestClient(create_app(second)).get("/work").json()
+    assert detail["title"] == "Alpha"
+    assert detail["chapterCount"] == len(work["chapters"])
+    assert detail["wordCount"] == sum(chapter["wordCount"] for chapter in work["chapters"])
+    assert detail["updatedAt"] is not None
+
+
+def test_package_details_are_read_only_and_ignore_collab_mtime(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "works"
+    client = client_for(root, monkeypatch)
+    package = root / "book.navelstar"
+    create_package(package, sample_seed())
+    work_db = package / "work.sqlite3"
+    collab_db = package / "collab.sqlite3"
+    fixed_work_time = 1_700_000_000
+    os.utime(work_db, (fixed_work_time, fixed_work_time))
+    collab_db.write_bytes(b"collaboration metadata")
+    os.utime(collab_db, (fixed_work_time + 100_000, fixed_work_time + 100_000))
+    before = {
+        path.relative_to(package): (path.read_bytes(), path.stat().st_mtime_ns)
+        for path in package.rglob("*")
+        if path.is_file()
     }
+    response = client.get("/packages")
+    assert response.status_code == 200
+    after = {
+        path.relative_to(package): (path.read_bytes(), path.stat().st_mtime_ns)
+        for path in package.rglob("*")
+        if path.is_file()
+    }
+    assert after == before
+    detail = response.json()["details"][0]
+    assert detail["updatedAt"] == datetime.fromtimestamp(fixed_work_time, UTC).isoformat().replace("+00:00", "Z")
+
+
+def test_broken_package_gets_fallback_detail_without_breaking_listing(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "works"
+    client = client_for(root, monkeypatch)
+    package = root / "broken.navelstar"
+    package.mkdir(parents=True)
+    (package / "work.sqlite3").write_bytes(b"not a sqlite database")
+    response = client.get("/packages")
+    assert response.status_code == 200
+    assert response.json() == {
+        "packages": ["broken.navelstar"],
+        "current": None,
+        "details": [{
+            "name": "broken.navelstar", "title": "broken",
+            "chapterCount": None, "wordCount": None, "updatedAt": None,
+        }],
+    }
+
+
+def test_details_fallback_title_uses_package_name_when_work_title_is_unreadable(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "works"
+    client = client_for(root, monkeypatch)
+    package = root / "book.navelstar"
+    package.mkdir(parents=True)
+    (package / "work.sqlite3").write_bytes(b"not a sqlite database")
+    assert client.get("/packages").json()["details"][0]["title"] == "book"
 
 
 def test_duplicate_package_returns_existing_package_error_without_modifying_it(tmp_path: Path, monkeypatch) -> None:
@@ -93,7 +170,7 @@ def test_package_list_hides_current_package_outside_works_root(tmp_path: Path, m
     monkeypatch.setenv("NAVELSTAR_WORKS_HOME", str(root))
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
     assert TestClient(create_app(outside)).get("/packages").json() == {
-        "packages": [], "current": None,
+        "packages": [], "current": None, "details": [],
     }
 
 

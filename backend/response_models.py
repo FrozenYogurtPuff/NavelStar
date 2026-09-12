@@ -191,9 +191,18 @@ class PackageNameResponse(ResponseModel):
     name: str
 
 
+class PackageDetail(ResponseModel):
+    name: str
+    title: str
+    chapter_count: int | None
+    word_count: int | None
+    updated_at: str | None
+
+
 class PackageListResponse(ResponseModel):
     packages: list[str]
     current: str | None
+    details: list[PackageDetail]
 
 
 class PackageSelectionResponse(ResponseModel):

@@ -150,6 +150,7 @@ from .storage import (
     PackageError,
     PackageNotFoundError,
     create_package,
+    load_package_detail,
     load_work,
     package_db_path,
 )
@@ -697,7 +698,20 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
                     pass
                 else:
                     current = candidate.name
-        return {"packages": packages, "current": current}
+        details: list[dict[str, Any]] = []
+        for name in packages:
+            package_path = root / name
+            try:
+                details.append(load_package_detail(package_path))
+            except (OSError, PackageError, sqlite3.Error):
+                details.append({
+                    "name": name,
+                    "title": name.removesuffix(PACKAGE_SUFFIX),
+                    "chapterCount": None,
+                    "wordCount": None,
+                    "updatedAt": None,
+                })
+        return {"packages": packages, "current": current, "details": details}
 
     @app.post("/packages/select", response_model=None, responses={200: {"model": PackageSelectionResponse}})
     def select_package_route(body: PackageNameBody) -> dict[str, Any]:

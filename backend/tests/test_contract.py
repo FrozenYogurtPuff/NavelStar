@@ -270,7 +270,7 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("put", "/settings/agent"): ("SettingsSavedResponse", {"saved"}),
         ("put", "/settings/embedding"): ("SettingsSavedResponse", {"saved"}),
         ("post", "/packages"): ("PackageNameResponse", {"name"}),
-        ("get", "/packages"): ("PackageListResponse", {"packages", "current"}),
+        ("get", "/packages"): ("PackageListResponse", {"packages", "current", "details"}),
         ("post", "/packages/select"): ("PackageSelectionResponse", {"name", "generation"}),
         ("get", "/settings/works-root"): ("WorksRootResponse", {"worksRoot", "effective", "source", "exists"}),
         ("put", "/settings/works-root"): ("WorksRootResponse", {"worksRoot", "effective", "source", "exists"}),
