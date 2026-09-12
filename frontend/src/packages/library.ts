@@ -380,3 +380,78 @@ export function packageNameProblem(name: string): string | null {
   }
   return null;
 }
+
+// ---------------------------------------------------------------------------
+// 作品选择主页 · 退出作品（作者 2026-09-12）
+// ---------------------------------------------------------------------------
+
+/**
+ * 作品选择主页的抬头。
+ *
+ * 作者 2026-09-12：「启动时默认加载上次选择，但也可以选择退出回到主页的作品选择界面。」落到
+ * 这一页的只有两条路：后端一部都没开着（`GET /work` 回 409 `no_package_selected`），或者作者
+ * 从作品菜单里「退出作品」。
+ */
+export const HOME_TITLE = "选择作品";
+
+/**
+ * 主页那一句说明。**点一部就打开**，不再多一颗「打开」按钮：这一页除了挑书没有别的事，
+ * 对话框里那套「先选中、再按『切换』、再确认」是因为那一下要把开着的那一部整个换掉，
+ * 而主页上没有开着的东西可换。
+ */
+export const HOME_EXPLANATION = "点一部就打开它。";
+
+/** 名单那一行正在打开时，那一行后面跟的字。 */
+export const OPENING = "正在打开…";
+
+/**
+ * 作品菜单里那一项。
+ *
+ * **不叫「切换作品」**：切换在「作品包」对话框里，是「从这一部换到那一部」，而且保存没完成
+ * 不让切（作者 2026-09-08「保持不让切」）；这一项是「合上这一部，回到挑书的地方」，保存没完成
+ * 是**等**它完成（作者 2026-09-12「若未保存完成的作品退出时会 loading 等待保存完成后退出到
+ * 主界面」）。两件事、两种对待，名字也得是两个。
+ */
+export const EXIT_ACTION = "退出作品";
+
+/** 退出时还有改动在保存：盖在屏幕上的那句话。 */
+export const EXIT_SAVING = "正在保存…保存好就回到作品列表。";
+
+/**
+ * 退出时保存失败：**停下，留在这本书里**。现成的那条保存失败横条（带「重试保存」）还在屏幕上，
+ * 这一句只说「为什么没退」。理由和 `canSwitchTo` 第 5 条同一件事：带着没存上的东西退出去，那
+ * 一笔磁盘上没有，回主页之后屏幕上也不再剩下。
+ */
+export const EXIT_BLOCKED =
+  "没有退出：有改动没保存成功。先把它保存好再退——现在退出去，那一笔磁盘上没有，屏幕上也不再剩下。";
+
+export type ExitGate = "wait" | "stop" | "go";
+
+/**
+ * 按下「退出作品」、把合并器里等着的写入推出去（`flushAllWrites`）之后，这一刻该做什么。
+ *
+ * 读的是 `session.saveStatus`——**整条写入链自己算出来的那一个档位**，量过它当得起「全部落盘」
+ * 的信号（`api/writeQueue.ts`）：
+ *
+ * - 往合并器里压一笔、或者链上发出一笔，**当场**就是 `saving`（`slotPatch` 与 `submit` 里那两句
+ *   `status("saving")`）；
+ * - 只有**链上一笔都不剩、合并器也空、而且没有挂着的失败**才落回 `saved`（`submit` 的 `finally`）；
+ * - 失败是 `error`，一句迟到的成功盖不掉它。
+ *
+ * `VariantAWrite` 里 `onFlushWrites` 那段注释说它「要先见到 `saving` 再见到落定才敢信」——那是
+ * 因为那一处只能在 `send` 里同步调一次、没法跨几次渲染去看跳变。这里能：`flushAllWrites()` 和
+ * 「开始退出」在同一次点击里调，React 把两次 `setState` 合进同一次渲染，下一次渲染读到的档位
+ * 已经是推完之后的——有东西在飞就是 `saving`，是 `idle` / `saved` 就说明链和合并器都是空的。
+ * 和「作品包」对话框切换前那次排空（`PackagePanel` 的 `draining`）是同一个办法。
+ */
+export function exitGate(saveStatus: WriteStatus): ExitGate {
+  if (saveStatus === "saving") return "wait";
+  if (saveStatus === "error") return "stop";
+  return "go";
+}
+
+/** 主页上打开一部失败时说什么。理由那半句和切换失败是同一套（`switchReason`）。 */
+export function openFailureMessage(result: Fetched<PackageSelection>): string | null {
+  if (result.ok) return null;
+  return `没能打开：${switchReason(result.failure)}`;
+}

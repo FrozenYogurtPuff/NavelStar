@@ -306,7 +306,7 @@ describe("三条路由失败时怎么说", () => {
   });
 
   it("成功的时候三条都不说话——名单摆在屏幕上，横幅另有人说", () => {
-    expect(rosterFailureMessage({ ok: true, value: { packages: [] } })).toBeNull();
+    expect(rosterFailureMessage({ ok: true, value: { packages: [], current: null } })).toBeNull();
     expect(createFailureMessage({ ok: true, value: { name: "第二部.navelstar" } })).toBeNull();
     expect(
       switchFailureMessage({ ok: true, value: { name: "第二部.navelstar", generation: 3 } }),

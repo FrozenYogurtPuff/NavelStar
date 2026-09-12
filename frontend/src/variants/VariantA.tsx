@@ -32,6 +32,7 @@ import {
   manuscriptExportMessage,
 } from "../manuscriptExport";
 import { saveBlob } from "../packages/download";
+import { EXIT_ACTION, EXIT_BLOCKED, EXIT_SAVING, exitGate } from "../packages/library";
 import { PackagePanel } from "../packages/PackagePanel";
 import { TRANSFER_TITLE } from "../packages/transfer";
 import { SettingsModal } from "../settings/SettingsModal";
@@ -413,6 +414,42 @@ function TopBar() {
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   /**
+   * 「退出作品」（作者 2026-09-12：「若未保存完成的作品退出时会loading等待保存完成后退出到主界面」）。
+   *
+   * 三拍，和「作品包」对话框切换前那次排空同一个办法（`PackagePanel` 的 `draining`）：
+   *
+   * 1. 按下去：`flushAllWrites()` 把合并器里等着的推出去，同一次点击里 `setExiting(true)`；
+   * 2. 下一次渲染起问 `exitGate(saveStatus)`：`wait` 就盖一层「正在保存…」等档位变；
+   * 3. 落回来：`go` 回主页（`session.exitWork`）；`stop`（保存失败）**停下，留在这本书里**，现成
+   *    那条保存失败横条（带「重试保存」）还在，另挂一句为什么没退——**绝不带着没存上的东西退出**。
+   *
+   * 「保存完成」为什么能拿 `saveStatus` 当信号、为什么不必「先见到 `saving`」，写在 `exitGate` 头上。
+   *
+   * 作品包对话框里的切换**没改**：那边还是「保存没完成不让切」（作者 2026-09-08）。现在一处是
+   * 「等」、一处是「拦」，要不要统一由调度端去问作者。
+   */
+  const [exiting, setExiting] = useState(false);
+  const [exitBlocked, setExitBlocked] = useState(false);
+  const exitWork = session.exitWork;
+  useEffect(() => {
+    if (!exiting) return;
+    const gate = exitGate(session.saveStatus);
+    if (gate === "wait") return;
+    setExiting(false);
+    if (gate === "stop") {
+      setExitBlocked(true);
+      return;
+    }
+    exitWork?.();
+  }, [exiting, session.saveStatus, exitWork]);
+  const beginExit = () => {
+    setMenuOpen(false);
+    setExitBlocked(false);
+    session.flushAllWrites();
+    setExiting(true);
+  };
+
+  /**
    * 还原回执那句话。**初值仍然从 `sessionStorage` 里读**——那是兜底重载（见下面
    * `afterRestore` 的失败分支）之后作者看到它的唯一来源。
    *
@@ -742,6 +779,21 @@ function TopBar() {
                     的时候它本来就在遮罩底下；关掉之后作者回到的正是他点下去的那一行。
                     `focus()` 一句是补浏览器的差：Safari 点按钮不给它焦点。 */}
                 <button type="button" onClick={(event) => { event.currentTarget.focus(); setSettingsOpen(true); }} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="settings" />项目设置</button>
+                {/* 最后一项、隔一条线：它不改这部作品的任何东西，是把这一部合上。名字不叫「切换
+                    作品」——切换在「作品包」里，那边保存没完成是拦着，这边是等着。 */}
+                {exitWork !== null && (
+                  <>
+                    <Rule className="my-1" />
+                    <button
+                      type="button"
+                      onClick={beginExit}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"
+                    >
+                      <Glyph name="back" />
+                      {EXIT_ACTION}
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -793,6 +845,37 @@ function TopBar() {
         message={manuscriptNotice}
         onDismiss={() => setManuscriptNotice(null)}
       />
+      {exitBlocked && (
+        <div
+          role="alert"
+          className="mx-6 mt-2 flex shrink-0 items-start gap-3 rounded-xl border border-[#e0c0b6] bg-[#fbf0ec] px-4 py-3"
+        >
+          <span className="flex-1 text-[13px] leading-6 text-[#8f4a3c]">{EXIT_BLOCKED}</span>
+          <button
+            type="button"
+            onClick={() => setExitBlocked(false)}
+            className="shrink-0 rounded-lg px-2 py-1 text-[12px] text-[#a4685c] transition hover:bg-[#f2e0da]"
+          >
+            知道了
+          </button>
+        </div>
+      )}
+      {/* 退出时还有改动在保存：盖满屏幕、挡住手，等链见底。只在真的要等时才画——链本来就是空的
+          那一下直接回主页，不闪这一层。 */}
+      {exiting &&
+        exitGate(session.saveStatus) === "wait" &&
+        createPortal(
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed inset-0 z-50 grid place-items-center bg-[#172c2a]/35 backdrop-blur-[2px]"
+          >
+            <div className="rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] px-6 py-4 text-[14px] text-[#3f3934] shadow-2xl">
+              {EXIT_SAVING}
+            </div>
+          </div>,
+          document.body,
+        )}
       {versionsOpen &&
         createPortal(
           <HistoryPanel

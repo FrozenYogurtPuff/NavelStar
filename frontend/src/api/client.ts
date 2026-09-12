@@ -84,7 +84,12 @@ export type WorkLoadFailure =
   | { kind: "package_not_found"; detail: string }
   | { kind: "unsupported_schema"; detail: string }
   | { kind: "invalid_package"; detail: string }
-  | { kind: "unexpected"; status: number; detail: string };
+  | { kind: "unexpected"; status: number; detail: string }
+  /**
+   * 后端一部作品都没开着（133-BE：没给包路径、作品文件夹里也没有上次选的那一部）。**不是故障**：
+   * `LoadedSessionProvider` 把它交给作品选择主页（`packages/WorkHome.tsx`），不交给报错页。
+   */
+  | { kind: "no_package_selected" };
 
 export type WorkLoadResult =
   | { ok: true; work: Work }
@@ -92,6 +97,15 @@ export type WorkLoadResult =
 
 /** `{"error": ..., "detail": ...}` — the shape every backend handler returns. */
 type ErrorBody = { error?: unknown; detail?: unknown };
+
+/** 响应体里那个机器读的 `error` 码。没有就是 `null`。 */
+function errorCodeOf(body: unknown): string | null {
+  if (typeof body === "object" && body !== null) {
+    const error = (body as ErrorBody).error;
+    if (typeof error === "string") return error;
+  }
+  return null;
+}
 
 function detailOf(body: unknown, fallback: string): string {
   if (typeof body === "object" && body !== null) {
@@ -158,6 +172,12 @@ export async function fetchWork(signal?: AbortSignal): Promise<WorkLoadResult> {
           },
         };
       case 409:
+        // 这条路由上的 409 有两种：一部作品都没开着（133-BE 的 `no_package_selected`），和包比
+        // 程序新（`unsupported_schema`）。**按 `error` 码分，不按状态码**——同一个 409，一种是
+        // 去挑一部，一种是去升级程序。
+        if (errorCodeOf(body) === "no_package_selected") {
+          return { ok: false, failure: { kind: "no_package_selected" } };
+        }
         return {
           ok: false,
           failure: {

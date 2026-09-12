@@ -4,32 +4,24 @@ import {
   createPackage,
   exportPackage,
   importPackage,
-  listPackages,
   selectPackage,
 } from "../api/writes";
 import { Glyph, Rule } from "../ui";
 import { saveBlob } from "./download";
 import {
   canSwitchTo,
-  CREATE_ACTION,
-  CREATE_EXPLANATION,
-  CREATE_LABEL,
   createdNotice,
   createFailureMessage,
   currentPackageSentence,
-  displayPackageName,
   LIBRARY_TITLE,
   packageNameProblem,
-  ROSTER_EMPTY,
-  ROSTER_LABEL,
-  rosterFailureMessage,
-  samePackage,
   SWITCH_ACTION,
   SWITCH_EXPLANATION,
   switchConfirmPrompt,
   switchedNotice,
   switchFailureMessage,
 } from "./library";
+import { CreatePackageField, RosterList, useRoster } from "./PackageRoster";
 import {
   canImport,
   CHOOSE_LABEL,
@@ -230,28 +222,16 @@ export function PackagePanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
 
-  /** 名单。`null` 是还没读回来——和「读回来是空的」不是一回事。 */
-  const [roster, setRoster] = useState<string[] | null>(null);
+  /**
+   * 名单。`null` 是还没读回来——和「读回来是空的」不是一回事。读名单、名单那一格、新建那一格
+   * 2026-09-12 搬进了 `PackageRoster.tsx`，和作品选择主页共用一份（调度端 133：「别另写一份」）。
+   */
+  const { roster } = useRoster(setNotice);
   const [selected, setSelected] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
   const [creating, setCreating] = useState(false);
   const [switching, setSwitching] = useState<Switching | null>(null);
   const [askingSwitch, setAskingSwitch] = useState(false);
-
-  useEffect(() => {
-    let alive = true;
-    void listPackages().then((result) => {
-      if (!alive) return;
-      if (result.ok) setRoster(result.value.packages);
-      else {
-        setRoster([]);
-        setNotice(rosterFailureMessage(result));
-      }
-    });
-    return () => {
-      alive = false;
-    };
-  }, []);
 
   /**
    * 一次切换正在飞。新建那条路也算——它建完立刻切，中间那段时间按钮同样不许再按。
@@ -377,7 +357,6 @@ export function PackagePanel({
   });
   /** 正在问要不要切到哪一部。没在问、或者这一刻本来就不能切，都不问。 */
   const askingSwitchTo = askingSwitch && gate.can && selected !== null ? selected : null;
-  const nameProblem = packageNameProblem(newName);
 
   return (
     <div
@@ -414,36 +393,13 @@ export function PackagePanel({
           </p>
           <p className="text-[13px] leading-6 text-[#6b6058]">{SWITCH_EXPLANATION}</p>
 
-          {roster !== null &&
-            (roster.length === 0 ? (
-              <p className="mt-3 text-[12px] text-[#a1968b]">{ROSTER_EMPTY}</p>
-            ) : (
-              <div
-                role="radiogroup"
-                aria-label={ROSTER_LABEL}
-                className="mt-3 max-h-40 overflow-y-auto rounded-lg border border-[#e1d8ce] bg-white"
-              >
-                {roster.map((name) => (
-                  <label
-                    key={name}
-                    className="flex cursor-pointer items-center gap-2 px-3 py-2 text-[13px] text-[#3f3934] transition hover:bg-[#f7f3ec]"
-                  >
-                    <input
-                      type="radio"
-                      name="navelstar-package"
-                      checked={selected !== null && samePackage(selected, name)}
-                      onChange={() => setSelected(name)}
-                    />
-                    {/* 屏幕上只出现名字。**不出现路径**——这一波不做任何路径输入
-                        框，works root 在哪儿由程序决定，作者不需要知道。 */}
-                    <span className="min-w-0 truncate">{displayPackageName(name)}</span>
-                    {samePackage(name, currentPackage) && (
-                      <span className="shrink-0 text-[12px] text-[#8d8277]">现在开着</span>
-                    )}
-                  </label>
-                ))}
-              </div>
-            ))}
+          <RosterList
+            mode="pick"
+            roster={roster}
+            current={currentPackage}
+            selected={selected}
+            onSelect={setSelected}
+          />
 
           <div className="mt-3 flex items-center justify-between gap-3">
             {/* 灰着的按钮必须带着理由。`canSwitchTo` 的五条各有各的一句话，摆在按
@@ -462,27 +418,13 @@ export function PackagePanel({
             </button>
           </div>
 
-          <p className="mt-4 text-[13px] leading-6 text-[#6b6058]">{CREATE_EXPLANATION}</p>
-          <div className="mt-2 flex items-center gap-3">
-            <input
-              type="text"
-              value={newName}
-              aria-label={CREATE_LABEL}
-              onChange={(event) => setNewName(event.target.value)}
-              className="min-w-0 flex-1 rounded-lg border border-[#d8cfc4] bg-white px-3 py-2 text-[13px] text-[#3f3934]"
-            />
-            <button
-              type="button"
-              disabled={nameProblem !== null || switchBusy}
-              onClick={() => void runCreate()}
-              className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#b5aca2]"
-            >
-              {creating ? "正在新建…" : CREATE_ACTION}
-            </button>
-          </div>
-          {nameProblem !== null && (
-            <p className="mt-2 text-[12px] leading-5 text-[#a1968b]">{nameProblem}</p>
-          )}
+          <CreatePackageField
+            value={newName}
+            onChange={setNewName}
+            busy={switchBusy}
+            creating={creating}
+            onCreate={() => void runCreate()}
+          />
         </div>
 
         <Rule />

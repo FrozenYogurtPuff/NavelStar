@@ -1954,6 +1954,8 @@ export interface components {
         PackageListResponse: {
             /** Packages */
             packages: string[];
+            /** Current */
+            current: string | null;
         };
         /** PackageNameBody */
         PackageNameBody: {

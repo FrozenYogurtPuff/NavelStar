@@ -66,6 +66,7 @@ import {
 import { work as sampleWork } from "./fixture";
 import { ulid } from "./ids";
 import { WorkLoading, WorkUnavailable } from "./WorkGate";
+import { WorkHome } from "./packages/WorkHome";
 import type { TextEdit } from "./findReplace";
 import {
   defaultBeatColor,
@@ -573,6 +574,18 @@ export type Session = {
    * 里去。所以那条路上「等它真的空了」和「先把它推出去」是两件事，两件都要做。
    */
   flushAllWrites: () => void;
+  /**
+   * 「退出作品」：合上这一部，回到作品选择主页（作者 2026-09-12：「可以选择退出回到主页的作品
+   * 选择界面。若未保存完成的作品退出时会loading等待保存完成后退出到主界面」）。
+   *
+   * **只是前端换一屏**：不调后端、不清 `lastPackage`（133-BE 在 `POST /packages/select` 成功时
+   * 记下的那个）——所以退出之后刷新页面，打开的还是这一部，这正是「启动时默认加载上次选择」。
+   *
+   * 调它之前写入链必须已经见底；**等**这件事由调用方做（`VariantA` 的 `TopBar`，判断在
+   * `packages/library.ts` 的 `exitGate`）。测试里直接把 `work` 交进来的会话没有主页可回，这一格
+   * 是 `null`，菜单里那一项也就不画。
+   */
+  exitWork: (() => void) | null;
   /** Drops one moment's version so the card inherits the earlier one again. */
   clearCardVersion: (kind: CardKind, id: string, timeId: string) => void;
   setCardExistence: (
@@ -943,7 +956,12 @@ function withMockedPanels(loaded: Work): Work {
 type WorkLoad =
   | { status: "loading" }
   | { status: "ready"; work: Work }
-  | { status: "failed"; failure: WorkLoadFailure };
+  | { status: "failed"; failure: WorkLoadFailure }
+  /**
+   * 作者从作品菜单里「退出作品」回来的。**不重新读 `/work`**：后端手上那一部还开着
+   * （`lastPackage` 不清），一读就又进去了。
+   */
+  | { status: "home" };
 
 function LoadedSessionProvider({
   children,
@@ -970,7 +988,21 @@ function LoadedSessionProvider({
     };
   }, [attempt]);
 
+  const exitToHome = useCallback(() => setLoad({ status: "home" }), []);
+
   if (load.status === "loading") return <WorkLoading />;
+  /*
+    作品选择主页（`packages/WorkHome.tsx`）。两条路落到同一页：启动时后端一部都没开着
+    （`GET /work` 回 409 `no_package_selected`，`api/client.ts` 按 `error` 码分出来的），或者作者
+    退出来（`exitToHome`）。**前一条不交给报错页**：一部都没开着是作者该去挑一部，不是出了故障。
+    主页上打开一部之后照「重试」那条路再读一次 `/work`——那时后端开着的就是作者刚点的那一部。
+  */
+  if (
+    load.status === "home" ||
+    (load.status === "failed" && load.failure.kind === "no_package_selected")
+  ) {
+    return <WorkHome onOpened={() => setAttempt((count) => count + 1)} />;
+  }
   if (load.status === "failed") {
     return (
       <WorkUnavailable
@@ -980,7 +1012,7 @@ function LoadedSessionProvider({
     );
   }
   return (
-    <SessionState {...rest} work={load.work}>
+    <SessionState {...rest} work={load.work} onExitWork={exitToHome}>
       {children}
     </SessionState>
   );
@@ -1025,7 +1057,8 @@ function SessionState({
   initialSurface = "write",
   initialNodes,
   work: loadedWork,
-}: Omit<SessionProviderProps, "work"> & { work: Work }) {
+  onExitWork,
+}: Omit<SessionProviderProps, "work"> & { work: Work; onExitWork?: () => void }) {
   /**
    * 载入的那个包，**存在 state 里而不是直接用 prop**。
    *
@@ -4019,6 +4052,7 @@ function SessionState({
       writeCardText,
       flushCardWrites,
       flushAllWrites: queue.flush,
+      exitWork: onExitWork ?? null,
       clearCardVersion,
       setCardExistence,
       timeNodeId,
@@ -4331,6 +4365,7 @@ function SessionState({
       // 漏掉它，横条上按钮的有无会停在上一帧：作者看见的是上一次失败的结论。
       writeRetryable,
       saveStatus,
+      onExitWork,
     ],
   );
 
