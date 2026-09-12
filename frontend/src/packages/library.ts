@@ -84,7 +84,29 @@ export const CREATE_EXPLANATION =
  * **这一句里仍然不出现绝对路径**：真正生效的那条路径只有后端算得出来（`~` 展开、环
  * 境变量谁赢），在这儿印一条猜出来的，比不印更坏。它就在那一格里等着。
  */
-export const ROSTER_EMPTY = `这里一部作品都没有列出来。去「${SETTINGS_TITLE}」里的「${WORKS_CATEGORY_LABEL}」看看程序在哪儿找。`;
+export function rosterEmptySentence(settingsEntry: string): string {
+  return `这里一部作品都没有列出来。去「${settingsEntry}」里的「${WORKS_CATEGORY_LABEL}」看看程序在哪儿找。`;
+}
+
+/**
+ * 书里面（「作品包」对话框）那一句：那里的入口是作品菜单里的「项目设置」。
+ *
+ * **入口的名字是参数，句子只有上面那一份**（2026-09-12）：主页上那颗改叫「设置」之后（见
+ * `HOME_SETTINGS_LABEL`），同一句话在主页上得说「去『设置』里……」，在书里面仍说「去『项目设置』
+ * 里……」。调度端 136：「别复制成两句几乎一样的字」——复制出来的第二句，下一次改措辞只会改到一句。
+ */
+export const ROSTER_EMPTY = rosterEmptySentence(SETTINGS_TITLE);
+
+/**
+ * 主页（书架）上那颗设置的字，也是它的可访问名。
+ *
+ * 作者 2026-09-12 对着主页上那颗「⚙ 项目设置」：「这个不应该是项目设置，应该是通用的吧？修改为设置即
+ * 可」——主页上没有打开着的项目，叫「项目设置」不对。**只改主页这一颗**：作品里「作品菜单」那一项
+ * 仍叫「项目设置」（08-30 PRD 作者定过的入口，在一本书里面叫项目设置没错），设置框自己的抬头也还是
+ * `SETTINGS_TITLE`（从主页打开时显示哪几块是下一单的事）。
+ */
+export const HOME_SETTINGS_LABEL = "设置";
+
 
 /** 现在开着的是哪一部。 */
 export function currentPackageSentence(current: string): string {
@@ -401,11 +423,21 @@ export function packageNameProblem(name: string): string | null {
 export const HOME_TITLE = "选择作品";
 
 /**
- * 主页那一句说明。**点一部就打开**，不再多一颗「打开」按钮：这一页除了挑书没有别的事，
+ * 主页那一句说明。**点一本就打开**，不再多一颗「打开」按钮：这一页除了挑书没有别的事，
  * 对话框里那套「先选中、再按『切换』、再确认」是因为那一下要把开着的那一部整个换掉，
  * 而主页上没有开着的东西可换。
+ *
+ * ~~「点一部就打开它。」~~ 2026-09-12 主页换成了书架（作者：「上面的作品就是书」），说法跟着换成「一本」。
+ *
+ * ~~`export const HOME_EXPLANATION = "点一本就打开它。";`~~ 同一天作者对着标题下面那一行说：「删除」——
+ * 书架本身已经说明了点书就打开。那一行连同这个常量一起删了；上面这段留着，是那一行当初为什么在的来历。
  */
-export const HOME_EXPLANATION = "点一部就打开它。";
+
+/**
+ * 书架最后一格那本空书下面的字，也是它说给读屏听的名字，也是点开之后那个起名小窗的抬头
+ * （作者 2026-09-12：「书架最后一个空元素是添加按钮，点击可以新建作品」）。
+ */
+export const NEW_WORK_LABEL = "新建作品";
 
 /** 名单那一行正在打开时，那一行后面跟的字。 */
 export const OPENING = "正在打开…";

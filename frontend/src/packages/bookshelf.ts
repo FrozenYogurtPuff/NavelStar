@@ -1,0 +1,163 @@
+import { displayPackageName, samePackage } from "./library";
+
+/**
+ * 书架上那几样**算出来的**东西：封面什么颜色、书下面那两行小字怎么说。
+ *
+ * 作者 2026-09-12：「换成一个轻度拟物的书架，上面的作品就是书，然后书架最后一个空元素是添加按钮，
+ * 点击可以新建作品。」画在 `WorkHome.tsx`；这里一条 React 都不含（同 `library.ts` 的分法：界面点
+ * 得动、判断验不动）。
+ */
+
+/** `GET /packages` 的 `details` 里一本的概况（136-BE）。 */
+export type BookDetail = {
+  /** 磁盘上的名字，带后缀——和 `packages` 里那一串是同一种。 */
+  name: string;
+  title: string;
+  /**
+   * 章数、字数。**读不出这一本（包坏了）时是 `null`**（136-BE：坏掉的那一本 `title` 是名字去掉后缀，
+   * 这三样都是 `null`）——书架上照样画出这一本，只是下面那一行说「读不出」，不画成空白。
+   */
+  chapterCount: number | null;
+  wordCount: number | null;
+  /** ISO 时间串（UTC，以 `Z` 结尾）；读不到就是 `null`。 */
+  updatedAt: string | null;
+};
+
+/** 读不出章数和字数的那一本（包坏了），书下面那一行说这一句——不画成空白，作者得知道不是「零」。 */
+export const BOOK_UNREADABLE = "读不出章数和字数";
+
+/**
+ * 从名单那次回话里把 `details` 读出来。**浅读，读不懂的那一条跳过**：书架有名字就画得出来，概况只是
+ * 书下面那两行小字，一条形状不对的概况不该把整个书架拖成「读不回来」。回话里压根没有 `details`
+ * （136-BE 之前的后端）就是一条都没有。
+ */
+export function bookDetailsOf(value: unknown): BookDetail[] {
+  if (typeof value !== "object" || value === null) return [];
+  const raw = (value as { details?: unknown }).details;
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((row: unknown): BookDetail[] => {
+    if (typeof row !== "object" || row === null) return [];
+    const one = row as Record<string, unknown>;
+    if (typeof one.name !== "string" || typeof one.title !== "string") return [];
+    // 数或者 `null`（读不出）；别的形状就是读不懂，这一条跳过。
+    const countOf = (field: unknown): number | null | undefined =>
+      typeof field === "number" ? field : field === null ? null : undefined;
+    const chapterCount = countOf(one.chapterCount);
+    const wordCount = countOf(one.wordCount);
+    if (chapterCount === undefined || wordCount === undefined) return [];
+    const updatedAt = typeof one.updatedAt === "string" ? one.updatedAt : null;
+    return [{ name: one.name, title: one.title, chapterCount, wordCount, updatedAt }];
+  });
+}
+
+/** 封面底色（深）和印在上面的书名的字色（浅）。 */
+export type CoverTone = { base: string; ink: string };
+
+/**
+ * 几种沉稳的书封色：墨绿、黛蓝、赭石、暗红、橄榄、灰紫、茶褐、石青。**没有一种是刺眼的饱和色**
+ * （调度端 136），字色都是和页面纸色（`#f7f3ec` 那一族）同一家的米白。
+ */
+export const COVER_TONES: readonly CoverTone[] = [
+  { base: "#2f4f4a", ink: "#efe6cf" },
+  { base: "#2e4057", ink: "#ece3cd" },
+  { base: "#8a5a3b", ink: "#f5ead6" },
+  { base: "#7a3b3b", ink: "#f3e6d3" },
+  { base: "#5b6340", ink: "#f1ead5" },
+  { base: "#574a62", ink: "#efe6d8" },
+  { base: "#6b5443", ink: "#f2e8d6" },
+  { base: "#3d5a66", ink: "#eee6d2" },
+];
+
+/**
+ * 这一本书的封面颜色。**稳定**：同一本书永远同一个颜色——调度端 136：「别用随机数」。
+ *
+ * **按包名算，不按书名算**（调度端写的是「从书名稳定地算出来」，这里改了一处，理由写明）：书名是
+ * 作者随时会改的一个字段，按它算的话改一次名封面就换一次颜色，作者会以为那是另一本书；包名（磁盘上
+ * 那个目录名）才是这一本书的身份。先过 `displayPackageName`（去后缀、NFC 归一），带不带后缀、
+ * macOS 那两种字节写法都落到同一个颜色上。
+ *
+ * 怎么算：FNV-1a 32 位，逐个 UTF-16 码元混进去，取模落到上面那张色表里。不追求「均匀」，只要求
+ * 「同一个输入永远同一个输出」和「一样的书不会因为别的书多了一本就换色」——所以只看它自己的名字，
+ * 不看它在书架上排第几。
+ */
+export function coverTone(packageName: string): CoverTone {
+  const key = displayPackageName(packageName);
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < key.length; index += 1) {
+    hash ^= key.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return COVER_TONES[hash % COVER_TONES.length];
+}
+
+/** 「N 章 · M 字」。字数是后端给的那个数（和全书别处同一个数字数的函数），这里不再数一遍。 */
+export function chapterWordLine(chapterCount: number, wordCount: number): string {
+  return `${chapterCount} 章 · ${wordCount} 字`;
+}
+
+const DAY = 86_400_000;
+
+/**
+ * 「x 天前改过」。**按本地的日历日数，不按 24 小时数**：昨晚十一点改的，今早看是「昨天」，不是「今天」。
+ * 一个月以上改说月、一年以上改说年——「400 天前」要作者自己去除。读不到时间就是 `null`，那一行不画。
+ * 比现在还晚（两台机器的钟对不上）当成「今天」。
+ */
+export function updatedLine(updatedAt: string | null, now: Date): string | null {
+  if (updatedAt === null) return null;
+  const then = new Date(updatedAt);
+  if (Number.isNaN(then.getTime())) return null;
+  const startOfDay = (moment: Date) =>
+    new Date(moment.getFullYear(), moment.getMonth(), moment.getDate()).getTime();
+  const days = Math.round((startOfDay(now) - startOfDay(then)) / DAY);
+  if (days <= 0) return "今天改过";
+  if (days === 1) return "昨天改过";
+  if (days < 30) return `${days} 天前改过`;
+  if (days < 365) return `${Math.floor(days / 30)} 个月前改过`;
+  return `${Math.floor(days / 365)} 年前改过`;
+}
+
+/** 书架上的一本。 */
+export type ShelfBook = {
+  /** 磁盘上的名字（带后缀）：`select` 要的就是它。 */
+  name: string;
+  /** 印在封面上、书下面第一行的那个名字。 */
+  title: string;
+  /** 「N 章 · M 字」；读不出就是 `BOOK_UNREADABLE`；没有概况（136-BE 之前的后端）就是 `null`。 */
+  facts: string | null;
+  /** 「x 天前改过」；读不到就是 `null`。 */
+  updated: string | null;
+};
+
+/**
+ * 名单里的每一个名字配上它那一条概况。**顺序照名单**（后端排好的，书架不自己排）。没有概况的那一本
+ * 只有名字——书名退回去后缀的包名，两行小字不画。概况里的书名是空的也退回包名：封面上印一片空白，
+ * 作者认不出那是哪一本。
+ */
+export function shelfBooks(
+  roster: readonly string[],
+  details: readonly BookDetail[],
+  now: Date,
+): ShelfBook[] {
+  return roster.map((name) => {
+    const detail = details.find((one) => samePackage(one.name, name));
+    if (detail === undefined) {
+      return { name, title: displayPackageName(name), facts: null, updated: null };
+    }
+    return {
+      name,
+      title: detail.title.trim() === "" ? displayPackageName(name) : detail.title,
+      facts:
+        detail.chapterCount === null || detail.wordCount === null
+          ? BOOK_UNREADABLE
+          : chapterWordLine(detail.chapterCount, detail.wordCount),
+      updated: updatedLine(detail.updatedAt, now),
+    };
+  });
+}
+
+/** 这一本书说给读屏听的名字：书名，再加上那两行小字（有的话）。 */
+export function bookAccessibleName(book: ShelfBook): string {
+  return [book.title, book.facts, book.updated]
+    .filter((part): part is string => part !== null)
+    .join("，");
+}

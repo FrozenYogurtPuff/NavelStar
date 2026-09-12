@@ -1950,12 +1950,27 @@ export interface components {
             /** Beatid */
             beatId: string | null;
         };
+        /** PackageDetail */
+        PackageDetail: {
+            /** Name */
+            name: string;
+            /** Title */
+            title: string;
+            /** Chaptercount */
+            chapterCount: number | null;
+            /** Wordcount */
+            wordCount: number | null;
+            /** Updatedat */
+            updatedAt: string | null;
+        };
         /** PackageListResponse */
         PackageListResponse: {
             /** Packages */
             packages: string[];
             /** Current */
             current: string | null;
+            /** Details */
+            details: components["schemas"]["PackageDetail"][];
         };
         /** PackageNameBody */
         PackageNameBody: {

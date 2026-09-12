@@ -64,6 +64,7 @@ import {
 } from "../ui";
 import { CollabThread, type PendingAsk } from "../agent/CollabThread";
 import { ComposerSlotProvider } from "../agent/composerSlot";
+import { NameDialog } from "../NameDialog";
 import { CollabHistory } from "../agent/CollabHistory";
 import type {
   LookupCardLabel,
@@ -256,18 +257,11 @@ function OutlineJump({
 /**
  * 「+ 新增卷」点开的那个小窗：输入卷名，确认 / 取消（作者 2026-09-12：「点击后弹出窗口新建卷名」）。
  *
- * **不是第三种长相。** 仓库里的弹窗是两族，这里两族各照一半，一样都没新造：
- *
- * - **外壳和键盘照 `SettingsModal`**：`createPortal` 到 `document.body`、`fixed inset-0` 那层
- *   遮罩（点遮罩 = 取消）、`role="dialog"` + `aria-modal`、打开时焦点搬进来（落在卷名那一格上）、
- *   关掉时原样还给开框的那颗按钮、Esc 关、Tab 圈在框里——圈的是 `settings/focusTrap.ts` 那两个
- *   函数，同一份。
- * - **卡片和按钮照 `ExistenceHost` / `PackagePanel` 那几个确认框**：`w-[420px]` 的 `rounded-2xl`
- *   白卡、右下角「取消 / 确认」两颗，按钮的 class 一个都没改（不是红的——这一下不毁任何东西，
- *   同 `PackagePanel` 的 `SwitchConfirmDialog` 那句理由）。
- *
- * 为什么不整个照那几个确认框：它们没有键盘那一半（没有 Esc、焦点不搬进来），而这一个框里有一个
- * 要打字的输入框——作者点完「+ 新增卷」，手该直接落在卷名上。
+ * ~~**不是第三种长相。** 仓库里的弹窗是两族，这里两族各照一半……~~ 那一整段（外壳和键盘照
+ * `SettingsModal`、卡片和按钮照那几个确认框、为什么不整个照确认框）2026-09-12 随外壳一起搬进了
+ * `NameDialog.tsx`：书架最后一格「新建作品」（136）要同一个窗的样子和键盘，调度端：「照 129 那个
+ * 『+ 新增卷』弹窗的样子和键盘行为」。两处各写一份，改一处另一处就走样，所以外壳只有那一份，这里只给
+ * 卷名自己的那几样。
  *
  * 卷名**只去首尾空白**，不剥「第X卷」：卷名今天没有规范化规则，作者没裁。去完为空确认按不下去，
  * 回车也不算数；会话那一头（`session.createVolume`）还有一道。
@@ -279,94 +273,15 @@ function NewVolumeDialog({
   onCancel: () => void;
   onConfirm: (title: string) => void;
 }) {
-  const [title, setTitle] = useState("");
-  const dialogRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const ready = title.trim() !== "";
-  const confirm = () => {
-    if (!ready) return;
-    onConfirm(title.trim());
-  };
-
-  // 打开时焦点落在卷名上，关掉时还给开框的那颗按钮。`isConnected` 那一道同 `SettingsModal`。
-  useEffect(() => {
-    const opener = document.activeElement;
-    inputRef.current?.focus();
-    return () => {
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
-    };
-  }, []);
-
-  // Esc 与 Tab，挂在 `document` 上——理由同 `SettingsModal`：焦点不在框里的那一刻最需要它们。
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onCancel();
-        return;
-      }
-      if (event.key !== "Tab") return;
-      const dialog = dialogRef.current;
-      if (dialog === null) return;
-      const target = trapTarget(focusables(dialog), document.activeElement, event.shiftKey);
-      if (target === null) return;
-      event.preventDefault();
-      target.focus();
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [onCancel]);
-
-  return createPortal(
-    <div
-      className="fixed inset-0 z-40 grid place-items-center bg-[#172c2a]/35 p-6 backdrop-blur-[2px]"
-      onClick={onCancel}
-    >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label="新增卷"
-        tabIndex={-1}
-        className="w-[420px] max-w-full rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] p-6 shadow-2xl outline-none"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <div className="font-serif text-[17px] font-semibold text-[#273331]">新增卷</div>
-        <input
-          ref={inputRef}
-          aria-label="卷名"
-          value={title}
-          placeholder="卷名"
-          onChange={(event) => setTitle(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key !== "Enter") return;
-            // 输入法正在拼字的那一下回车是在选候选词，不是确认（同协作输入框那一条）。
-            if (event.nativeEvent.isComposing) return;
-            event.preventDefault();
-            confirm();
-          }}
-          className="mt-4 w-full rounded-lg border border-[#d8cfc4] bg-white px-3 py-2 text-[14px] text-[#3f3934] outline-none placeholder:text-[#b4a99e] focus:border-[#b99a6f]"
-        />
-        <div className="mt-5 flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={onCancel}
-            className="rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
-          >
-            取消
-          </button>
-          <button
-            type="button"
-            disabled={!ready}
-            onClick={confirm}
-            className="rounded-lg bg-[#172c2a] px-4 py-2 text-[13px] text-[#f6e7b0] transition hover:bg-[#22403c] disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
-          >
-            确认
-          </button>
-        </div>
-      </div>
-    </div>,
-    document.body,
+  return (
+    <NameDialog
+      title="新增卷"
+      fieldLabel="卷名"
+      placeholder="卷名"
+      problem={(value) => (value.trim() === "" ? "卷名不能是空的。" : null)}
+      onCancel={onCancel}
+      onConfirm={(value) => onConfirm(value.trim())}
+    />
   );
 }
 

@@ -4,6 +4,7 @@ import type { WriteFailure } from "../api/writes";
 import { HISTORY_TITLE } from "../history/versions";
 import {
   canSwitchTo,
+  HOME_SETTINGS_LABEL,
   EXIT_BLOCKED,
   leaveGate,
   SWITCH_BLOCKED,
@@ -15,6 +16,7 @@ import {
   PACKAGE_SUFFIX,
   packageNameProblem,
   ROSTER_EMPTY,
+  rosterEmptySentence,
   rosterFailureMessage,
   samePackage,
   switchConfirmPrompt,
@@ -310,7 +312,7 @@ describe("三条路由失败时怎么说", () => {
   });
 
   it("成功的时候三条都不说话——名单摆在屏幕上，横幅另有人说", () => {
-    expect(rosterFailureMessage({ ok: true, value: { packages: [], current: null } })).toBeNull();
+    expect(rosterFailureMessage({ ok: true, value: { packages: [], current: null, details: [] } })).toBeNull();
     expect(createFailureMessage({ ok: true, value: { name: "第二部.navelstar" } })).toBeNull();
     expect(
       switchFailureMessage({ ok: true, value: { name: "第二部.navelstar", generation: 3 } }),
@@ -397,12 +399,28 @@ describe("名单是空的那一句", () => {
    * 道那件事在哪儿能改。这一条钉住那两个词，改回从前那句光秃秃的「这里一部作品都没
    * 有列出来。」就红。
    */
-  it("空名单那句要把作者送到「项目设置 › 作品文件夹」去", () => {
-    expect(ROSTER_EMPTY).toContain(SETTINGS_TITLE);
-    expect(ROSTER_EMPTY).toContain(WORKS_CATEGORY_LABEL);
-    // 屏幕上的字，不是常量名：这两个词必须是作者在设置面板里真能看见的那两个。
+  /**
+   * ~~「空名单那句要把作者送到『项目设置 › 作品文件夹』去」~~：2026-09-12 起这句话有两个场合、两个入口
+   * 名——主页上那颗改叫「设置」（作者：「这个不应该是项目设置，应该是通用的吧？修改为设置即可」），
+   * 书里面作品菜单那一项仍叫「项目设置」。句子只有一份（`rosterEmptySentence`），入口名是参数；两种
+   * 场合各断一次。
+   */
+  it("空名单那句在书里面把作者送到「项目设置 › 作品文件夹」去", () => {
+    expect(ROSTER_EMPTY).toBe(rosterEmptySentence(SETTINGS_TITLE));
+    expect(ROSTER_EMPTY).toContain(`「${SETTINGS_TITLE}」`);
+    expect(ROSTER_EMPTY).toContain(`「${WORKS_CATEGORY_LABEL}」`);
+    // 屏幕上的字，不是常量名：这两个词必须是作者在设置面板里真能看见的那两个。书里面那个入口仍然
+    // 叫这个名字——改了它，这句话就指向一个不存在的名字。
     expect(SETTINGS_TITLE).toBe("项目设置");
     expect(WORKS_CATEGORY_LABEL).toBe("作品文件夹");
+  });
+
+  it("同一句在主页上把作者送到「设置 › 作品文件夹」去，主页上不出现「项目设置」", () => {
+    const onHome = rosterEmptySentence(HOME_SETTINGS_LABEL);
+    expect(onHome).toContain(`「${HOME_SETTINGS_LABEL}」`);
+    expect(onHome).toContain(`「${WORKS_CATEGORY_LABEL}」`);
+    expect(onHome).not.toContain(SETTINGS_TITLE);
+    expect(HOME_SETTINGS_LABEL).toBe("设置");
   });
 
   /**

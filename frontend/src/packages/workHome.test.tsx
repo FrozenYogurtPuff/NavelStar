@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PACKAGE_GENERATION_HEADER, rememberPackageGeneration } from "../api/client";
 import { storedThreadWithProposals } from "../test-setup";
+import { BOOK_UNREADABLE } from "./bookshelf";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
 import { VariantA } from "../variants/VariantA";
@@ -12,10 +13,13 @@ import {
   EXIT_ACTION,
   EXIT_BLOCKED,
   EXIT_SAVING,
+  HOME_SETTINGS_LABEL,
   HOME_TITLE,
+  NEW_WORK_LABEL,
   packageNameProblem,
   RETRY_SAVE_ACTION,
   ROSTER_LABEL,
+  rosterEmptySentence,
   SWITCH_ACTION,
   SWITCH_BLOCKED,
 } from "./library";
@@ -64,6 +68,10 @@ function stubBackend(start: {
   onPatch?: () => Response | Promise<Response>;
   /** 正文那一笔（`PUT /chapters/{id}/text`）回什么。缺省落库成功。正文失败是 **keep**——留着等重发。 */
   onText?: () => Response | Promise<Response>;
+  /** `GET /packages` 的 `details`（136-BE 给书架的每本概况）。不给就不带这个键——136-BE 之前的样子。 */
+  details?: unknown[];
+  /** 作品文件夹里有哪几部。缺省两部。 */
+  packages?: string[];
 }) {
   const state = { current: start.current };
   let revision = work.revision;
@@ -88,7 +96,11 @@ function stubBackend(start: {
         );
       }
       if (method === "GET" && path === "/api/packages") {
-        return json(200, { packages: [work.packageName, OTHER], current: state.current });
+        return json(200, {
+          packages: start.packages ?? [work.packageName, OTHER],
+          current: state.current,
+          ...(start.details === undefined ? {} : { details: start.details }),
+        });
       }
       if (method === "POST" && path === "/api/packages/select") {
         state.current = String(body?.name ?? "");
@@ -175,6 +187,20 @@ async function blockedNotice(message: string): Promise<HTMLElement> {
 
 const diskFull = () => json(500, { error: "disk_full", detail: "磁盘满了" });
 
+/** 点书架最后一格那本空书，等起名小窗开出来，交回小窗里那一格名字框。 */
+async function openNewWorkDialog(): Promise<HTMLElement> {
+  fireEvent.click(await screen.findByRole("button", { name: NEW_WORK_LABEL }));
+  const dialog = await screen.findByRole("dialog", { name: NEW_WORK_LABEL });
+  return within(dialog).getByLabelText(CREATE_LABEL);
+}
+
+/** 书架上每一本书的封面底色，按书架上的顺序。 */
+function coverTones(): string[] {
+  return Array.from(document.querySelectorAll<HTMLElement>("[data-cover-tone]")).map(
+    (cover) => cover.dataset.coverTone ?? "",
+  );
+}
+
 async function exitFromMenu() {
   fireEvent.click(screen.getByRole("button", { name: "作品菜单" }));
   fireEvent.click(screen.getByRole("button", { name: EXIT_ACTION }));
@@ -186,13 +212,16 @@ describe("启动", () => {
     openApp();
 
     expect(await screen.findByText(HOME_TITLE)).toBeInTheDocument();
-    const roster = await screen.findByRole("group", { name: ROSTER_LABEL });
+    const roster = await screen.findByRole("list", { name: ROSTER_LABEL });
     expect(
       within(roster).getByRole("button", { name: displayPackageName(work.packageName) }),
     ).toBeInTheDocument();
     expect(within(roster).getByRole("button", { name: "第二部" })).toBeInTheDocument();
     // 报错页那颗「重试」和它那几句说明都不在。
     expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+    // 标题下面那一行说明作者 2026-09-12 说「删除」——书架本身已经说明了点书就打开。标题照留。
+    expect(screen.getByRole("heading", { name: HOME_TITLE })).toBeInTheDocument();
+    expect(screen.queryByText("点一本就打开它。")).toBeNull();
     expect(screen.queryByText("这个包比本程序新")).toBeNull();
   });
 
@@ -223,12 +252,17 @@ describe("主页上点一本", () => {
   });
 });
 
-describe("主页上的新建：和「作品包」对话框同一套名单 / 新建 / 名字校验", () => {
-  it("名字有毛病时按不动，当场说的就是 packageNameProblem 那一句，一个请求都不发", async () => {
+/**
+ * ~~主页上的新建：页面上那一格名字框~~ 2026-09-12 起主页是书架（136），新建是书架最后一格那本空书，点开
+ * 一个起名小窗（`NewPackageDialog`：外壳和「+ 新增卷」同一份，校验是 `packageNameProblem`）。问的事一个
+ * 没变：名字有毛病按不动、说的是那一句；没毛病就建好直接打开。
+ */
+describe("主页上的新建：书架最后一格，和「作品包」对话框同一套名字校验", () => {
+  it("名字有毛病时按不动，当场说的就是 packageNameProblem 那一句，回车也不算，一个请求都不发", async () => {
     const { calls } = stubBackend({ current: null });
     openApp();
 
-    const field = await screen.findByLabelText(CREATE_LABEL);
+    const field = await openNewWorkDialog();
     fireEvent.change(field, { target: { value: "上卷/下卷" } });
     const create = screen.getByRole("button", { name: CREATE_ACTION });
 
@@ -236,20 +270,126 @@ describe("主页上的新建：和「作品包」对话框同一套名单 / 新�
     // 尺是 `library.ts` 那一个函数本身，不抄它的字。
     expect(screen.getByText(packageNameProblem("上卷/下卷") ?? "")).toBeInTheDocument();
     fireEvent.click(create);
+    fireEvent.keyDown(field, { key: "Enter" });
     expect(calls.filter((call) => call.method === "POST")).toEqual([]);
   });
 
-  it("名字没毛病：建好就打开——select 的是后端回来那个带后缀的名字", async () => {
+  it("名字没毛病：回车就建、建好就打开——select 的是后端回来那个带后缀的名字", async () => {
     const { calls } = stubBackend({ current: null });
     openApp();
 
-    fireEvent.change(await screen.findByLabelText(CREATE_LABEL), { target: { value: "第三部" } });
-    fireEvent.click(screen.getByRole("button", { name: CREATE_ACTION }));
+    const field = await openNewWorkDialog();
+    fireEvent.change(field, { target: { value: "第三部" } });
+    fireEvent.keyDown(field, { key: "Enter" });
     expect(await cardTitle()).toBeInTheDocument();
 
     const created = calls.filter((call) => call.method === "POST" && call.url.endsWith("/api/packages"));
     expect(created.map((call) => call.body)).toEqual([{ name: "第三部" }]);
     expect(selects(calls).map((call) => call.body)).toEqual([{ name: "第三部.navelstar" }]);
+  });
+});
+
+/**
+ * 书架（作者 2026-09-12：「换成一个轻度拟物的书架，上面的作品就是书，然后书架最后一个空元素是添加
+ * 按钮，点击可以新建作品。」）。长相由浏览器看；这里钉的是它**说什么、在哪、点了做什么**。
+ */
+describe("书架", () => {
+  it("每一本书都在，可访问名里有书名；最后一格是「新建作品」", async () => {
+    stubBackend({ current: null });
+    openApp();
+
+    const shelf = await screen.findByRole("list", { name: ROSTER_LABEL });
+    const items = await within(shelf).findAllByRole("listitem");
+    expect(items).toHaveLength(3);
+    expect(within(items[0]).getByRole("button").getAttribute("aria-label")).toContain(
+      displayPackageName(work.packageName),
+    );
+    expect(within(items[1]).getByRole("button").getAttribute("aria-label")).toContain("第二部");
+    // 新建那一格永远是最后一格。
+    expect(within(items[items.length - 1]).getByRole("button", { name: NEW_WORK_LABEL })).toBeInTheDocument();
+  });
+
+  it("有概况时，书下面是「N 章 · M 字」和「x 天前改过」，可访问名里也有；封面上印的是作品的书名", async () => {
+    const twoDaysAgo = new Date(Date.now() - 2 * 86_400_000).toISOString();
+    stubBackend({
+      current: null,
+      details: [
+        { name: work.packageName, title: "巡夜录·卷一", chapterCount: 15, wordCount: 1234, updatedAt: twoDaysAgo },
+        // 坏掉的那一本（136-BE 的形状）：书名是名字去掉后缀，章数、字数、时间都是 null。
+        { name: OTHER, title: "第二部", chapterCount: null, wordCount: null, updatedAt: null },
+      ],
+    });
+    openApp();
+
+    expect(
+      await screen.findByRole("button", { name: "巡夜录·卷一，15 章 · 1234 字，2 天前改过" }),
+    ).toBeInTheDocument();
+    // 坏掉的那一本照样在书架上；下面那一行说「读不出」，不画成空白；读不到时间，那一行就不说。
+    expect(screen.getByRole("button", { name: `第二部，${BOOK_UNREADABLE}` })).toBeInTheDocument();
+  });
+
+  it("起名小窗：空名按不下去；Esc 取消，什么都不发", async () => {
+    const { calls } = stubBackend({ current: null });
+    openApp();
+
+    const field = await openNewWorkDialog();
+    expect(screen.getByRole("button", { name: CREATE_ACTION })).toBeDisabled();
+    fireEvent.keyDown(field, { key: "Enter" });
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    expect(screen.queryByRole("dialog", { name: NEW_WORK_LABEL })).toBeNull();
+    expect(calls.filter((call) => call.method === "POST")).toEqual([]);
+  });
+
+  /**
+   * 作者 2026-09-12 对着主页上那颗「⚙ 项目设置」：「这个不应该是项目设置，应该是通用的吧？修改为设置
+   * 即可」。只改主页这一颗；空名单那句指路话跟着指去「设置」——主页上没有叫「项目设置」的东西了。
+   */
+  it("主页上那颗叫「设置」，不叫「项目设置」；名单空时那句话指去的也是「设置」", async () => {
+    stubBackend({ current: null, packages: [] });
+    openApp();
+
+    expect(await screen.findByRole("button", { name: HOME_SETTINGS_LABEL })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "项目设置" })).toBeNull();
+    expect(await screen.findByText(rosterEmptySentence(HOME_SETTINGS_LABEL))).toBeInTheDocument();
+    // 空书架上仍然有新建那一格。
+    expect(screen.getByRole("button", { name: NEW_WORK_LABEL })).toBeInTheDocument();
+  });
+
+  /**
+   * 封面颜色认的是**这一本书**（包名），不是书名——调度端写的是「从书名稳定地算出来」，这里改了一处：
+   * 书名作者随时会改，按它算，改一次名封面就换一次颜色，作者会以为那是另一本。
+   *
+   * 两个书名是挑过的：按 `coverTone` 的算法，「夜巡录」和「改过的书名」落在两种不同的颜色上——拿书名
+   * 去算的话，这一条一定红（挑两个碰巧同色的名字，这一条就测不到它要测的东西）。
+   */
+  it("作者改了书名，封面不换色：颜色认的是包名", async () => {
+    const detail = (title: string) => [
+      { name: work.packageName, title, chapterCount: 1, wordCount: 1, updatedAt: null },
+    ];
+    stubBackend({ current: null, details: detail("夜巡录") });
+    const first = openApp();
+    await screen.findByRole("button", { name: /^夜巡录/ });
+    const before = coverTones();
+    first.unmount();
+
+    stubBackend({ current: null, details: detail("改过的书名") });
+    openApp();
+    await screen.findByRole("button", { name: /^改过的书名/ });
+    expect(coverTones()).toEqual(before);
+  });
+
+  it("封面颜色稳定：同一本书渲染两次，颜色一模一样（钉住「别用随机数」）", async () => {
+    stubBackend({ current: null });
+    const first = openApp();
+    await screen.findByRole("list", { name: ROSTER_LABEL });
+    const before = coverTones();
+    expect(before).toHaveLength(2);
+    first.unmount();
+
+    openApp();
+    await screen.findByRole("list", { name: ROSTER_LABEL });
+    expect(coverTones()).toEqual(before);
   });
 });
 
