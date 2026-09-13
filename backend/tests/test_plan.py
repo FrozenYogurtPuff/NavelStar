@@ -286,7 +286,7 @@ def test_patch_routes_preserve_omitted_fields(seeded: Path) -> None:
 def test_plan_node_time_point_survives_reopen_after_patch(seeded: Path) -> None:
     first_client = TestClient(create_app(seeded))
 
-    response = first_client.patch("/plan-nodes/n1", json={"timePointId": "t1"})
+    response = first_client.patch("/plan-nodes/n1", json={"timePointId": "t3"})
 
     assert response.status_code == 200
     reopened_client = TestClient(create_app(seeded))
@@ -294,7 +294,7 @@ def test_plan_node_time_point_survives_reopen_after_patch(seeded: Path) -> None:
 
     assert reopened.status_code == 200
     node = next(item for item in reopened.json()["nodes"] if item["id"] == "n1")
-    assert node["timePointId"] == "t1"
+    assert node["timePointId"] == "t3"
 
 
 def test_reorder_rejects_cross_line_parent_and_incomplete_group(seeded: Path) -> None:
