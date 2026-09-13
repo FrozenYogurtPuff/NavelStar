@@ -98,14 +98,14 @@
 - [ ] 在正文里选一段发起协作，得到的是一条**能继续说下去**的对话，不是一次性回答。
 - [ ] 关掉浏览器重开同一个包，那条脉络还在，能接着说。
 - [x] 对话面始终显示本条脉络钉住的焦点；换焦点是另一条脉络，不混。（证据：`.trellis/tasks/08-25-agent-conversation-tools/research/review-fe-chat.md:13-16`；真实请求比较 `x-agent-focus` 与 `x-agent-thread-id`，并以反向变异证明 focus 写死会红。）
-- [ ] 每一轮能展开看到：本轮的上下文清单 + agent 自己调过哪些工具、取到了什么。
-- [ ] 问一张**此刻尚未出现**的卡，agent 拿到的是带标注的结果，不是剧透（把卡的存在区间改到更晚，同一个问题的答案随之改变）。
-- [x] 未配置模型时，对话面停用并说明，其余功能全部可用。（证据：`.trellis/tasks/08-25-agent-conversation-tools/research/review-loop-01.md:198-212`；未配置时 `/work`、正文写入、历史读写均 200，而 `/agent/chat` 为 503；503 改 500 的变异在对应测试真实红。）
-- [ ] 断网启动应用：除本机后端外**没有任何外发请求**。（等 FE 143 第二笔：`frontend/e2e/no-outbound.spec.ts`；当前 HEAD 的页面仍有外发请求，旧 `fe-w2-evidence.md` 不作本轮证据。）
+- [x] 每一轮能展开看到：本轮的上下文清单 + agent 自己调过哪些工具、取到了什么。（2026-09-13 核过勾上：`backend/tests/test_agent.py::test_get_agent_thread_projects_rounds_without_changing_context_text`，直接断言 `backend/tests/test_agent.py:35-70`；该测试文件的真实变异红由有序流守卫证明。）
+- [x] 问一张**此刻尚未出现**的卡，agent 拿到的是带标注的结果，不是剧透（把卡的存在区间改到更晚，同一个问题的答案随之改变）。（2026-09-13 核过勾上：`backend/tests/test_agent_tools.py::test_setting_card_projects_and_exposes_not_yet_context`，直接断言 `backend/tests/test_agent_tools.py:594-610`；该测试文件的真实变异红由当前时间投影守卫证明。）
+- [x] 未配置模型时，对话面停用并说明，其余功能全部可用。（2026-09-13 核过勾上：对话 503 由 `backend/tests/test_agent.py::test_agent_chat_reports_unconfigured_model_without_500` 直接断言 `backend/tests/test_agent.py:332-343`；写作、历史版本、导入、导出由 `backend/tests/test_no_generation_model_writes.py:9-54` 与 `frontend/src/variants/no-model.test.tsx:141-212` 直接断言。）
+- [x] 断网启动应用：除本机后端外**没有任何外发请求**。（2026-09-13 核过勾上：`frontend/e2e/no-outbound.spec.ts:27-80` 直接记录浏览器全部 request/websocket、先断言记录器下界，再断言外域集合为空；调度员已在 `6b0be12` 上跑过并以 Google 字体外发变异证实会红，来源提交 `58afade`。）
 
 ### 变更清单
 
-- [ ] 一轮对话提出 N 条改动，**一条都没有落到作品上**，直到作者逐条确认。
+- [x] 一轮对话提出 N 条改动，**一条都没有落到作品上**，直到作者逐条确认。（2026-09-13 核过勾上：`backend/tests/test_agent.py::test_registered_propose_tool_does_not_change_work`，直接断言 `backend/tests/test_agent.py:738-753`；该测试文件已有真实变异红。）
 - [ ] 提 8 条只采纳 6 条，另外 2 条不生效且仍留在清单里可回看。
 - [ ] 文本类条目能就地编辑后再采纳，采纳的是编辑后的文字。
 - [ ] 文本类条目的预览是**字符级 diff**（与设定卡版本对照用的是同一套 `diff.ts`）。
@@ -121,12 +121,12 @@
 
 - [ ] 手动存一份并起名，列表里看得到。
 - [ ] 应用一份变更清单之前，自动存了一份；还原之前，也自动存了一份。
-- [ ] 还原到某一版：正文、计划、时间轴、设定、资料**全部**回到那一版。
-- [ ] 还原之后**协作记录仍在**（讨论脉络、上下文清单、变更清单一条不少）。
-- [ ] 还原之后**历史版本列表仍然完整**，且能再还原回还原前的状态（完整撤销）。
+- [x] 还原到某一版：正文、计划、时间轴、设定、资料**全部**回到那一版。（2026-09-13 核过勾上：`backend/tests/test_history.py::test_restore_returns_all_five_content_categories_to_snapshot`，直接断言 `backend/tests/test_history.py:217-245`；该测试文件变异红在 `backend/tests/test_history.py:60`。）
+- [x] 还原之后**协作记录仍在**（讨论脉络、上下文清单、变更清单一条不少）。（2026-09-13 核过勾上：`backend/tests/test_history.py::test_restore_preserves_collab_and_history_and_clears_derived`，直接断言 `backend/tests/test_history.py:271-284`；该测试文件变异红在 `backend/tests/test_history.py:60`。）
+- [x] 还原之后**历史版本列表仍然完整**，且能再还原回还原前的状态（完整撤销）。（2026-09-13 核过勾上：`backend/tests/test_history.py::test_restore_can_be_undone_by_restoring_before_restore_version`，直接断言 `backend/tests/test_history.py:248-268`；该测试文件变异红在 `backend/tests/test_history.py:60`。）
 - [ ] 200 万字量级的包上，存一份不卡（实测口径见 [`research/snapshot-cost.md`](research/snapshot-cost.md)）。
 - [ ] 界面上「历史版本」与设定卡的「版本轴」**不会被并排误读**（防混规则见 design 第 6 节，逐条核对）。
-- [ ] 删掉 `derived/` 后打开包，历史版本功能不受影响。
+- [x] 删掉 `derived/` 后打开包，历史版本功能不受影响。（2026-09-13 核过勾上：`backend/tests/test_history.py::test_history_survives_removing_derived_directory`，直接断言 `backend/tests/test_history.py:287-292`；该测试文件变异红在 `backend/tests/test_history.py:60`。）
 
 ### 收尾
 
