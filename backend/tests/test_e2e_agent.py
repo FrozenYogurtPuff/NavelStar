@@ -245,8 +245,31 @@ def test_change_set_fixture_enters_through_real_proposal_path(e2e_package: Path)
         new_description="浏览器 e2e 变更集",
     )
     assert result["item"]["payload"] == {"description": "浏览器 e2e 变更集"}
+    assert result["thread_id"] == "chapter:c1"
+    with TestClient(create_app(e2e_package)) as client:
+        response = client.get(f"/agent/threads/{result['thread_id']}")
+    assert response.status_code == 200, response.text
+    tool_calls = response.json()["rounds"][0]["toolCalls"]
+    proposal = next(call for call in tool_calls if call["name"] == "propose_description_change")
+    assert proposal["result"]["item"]["id"] == result["item"]["id"]
+    assert proposal["result"]["item"]["payload"] == {"description": "浏览器 e2e 变更集"}
     with sqlite3.connect(e2e_package / "collab.sqlite3") as conn:
         assert conn.execute("SELECT count(*) FROM change_item").fetchone()[0] == 1
+
+
+def test_change_set_fixture_uses_no_network(e2e_package: Path, monkeypatch) -> None:
+    import socket
+
+    def fail_connect(*_args: Any, **_kwargs: Any) -> None:
+        raise AssertionError("e2e fixture attempted a network connection")
+
+    monkeypatch.setattr(socket.socket, "connect", fail_connect)
+    result = create_change_set_fixture(
+        e2e_package,
+        target={"kind": "concept", "id": "k1"},
+        new_description="无网络提议",
+    )
+    assert result["item"]["payload"] == {"description": "无网络提议"}
 
 
 def test_fixture_module_is_not_an_app_route(e2e_package: Path) -> None:

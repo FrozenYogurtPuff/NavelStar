@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -14,8 +14,8 @@ from uuid import uuid4
 # imported, `aggregate_assembler` keeps `storage.py`'s placeholder loader, and
 # `load_work` reports zero concepts and zero relations — a card proposal here
 # would then be built against an empty world.
+from . import agent as _agent
 from . import cards as _cards  # noqa: F401  (imported for registrations)
-from .agent_tools import propose_description_change
 
 
 def create_change_set_fixture(
@@ -33,10 +33,62 @@ def create_change_set_fixture(
     application route. It must call the same proposal function as the agent;
     it does not construct ``collab.sqlite3`` rows or SQL itself.
     """
-    return propose_description_change(
-        str(package), thread_id or f"e2e-fixture-{uuid4()}",
-        round_id or f"e2e-round-{uuid4()}", dict(target), new_description, rationale, at="origin",
-    )
+    from fastapi.testclient import TestClient
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+    resolved_thread_id = thread_id or "chapter:c1"
+    resolved_round_id = round_id or f"e2e-round-{uuid4()}"
+    tool_args = {
+        "target": dict(target), "new_description": new_description,
+        "rationale": rationale, "at": "origin",
+    }
+    calls = 0
+
+    async def scripted_response(_messages: Any, _agent_info: Any) -> AsyncIterator[Any]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            yield {0: DeltaToolCall(
+                name="propose_description_change",
+                json_args=json.dumps(tool_args, ensure_ascii=False),
+            )}
+        else:
+            yield "e2e fixture proposal recorded"
+
+    model = FunctionModel(stream_function=scripted_response)
+    previous_model = _agent.configured_model
+    _agent.configured_model = lambda: model
+    try:
+        focus = {"kind": "chapter", "id": "c1"}
+        with TestClient(_agent_app(str(package))) as client:
+            response = client.post(
+                "/agent/chat",
+                headers={
+                    "x-agent-thread-id": resolved_thread_id,
+                    "x-agent-focus": json.dumps(focus, separators=(",", ":")),
+                    "x-agent-now-time-id": "t1",
+                },
+                json={
+                    "threadId": resolved_thread_id, "runId": resolved_round_id,
+                    "messages": [{"id": "fixture-user", "role": "user", "content": "请提出这项改动"}],
+                    "tools": [], "context": [],
+                    "forwardedProps": {"contextText": "e2e fixture context"},
+                },
+            )
+            if response.status_code != 200:
+                raise RuntimeError(f"fixture agent request failed: {response.status_code}")
+            items = client.get("/change-items", params={"threadId": resolved_thread_id}).json()
+            if len(items) != 1:
+                raise RuntimeError("fixture agent request did not create exactly one change item")
+            return {"item": items[0], "thread_id": resolved_thread_id}
+    finally:
+        _agent.configured_model = previous_model
+
+
+def _agent_app(package: str) -> Any:
+    from .app import create_app
+
+    return create_app(package)
 
 
 def main() -> None:
