@@ -131,6 +131,38 @@ describe("outline drilldown editing", () => {
     expect(screen.getByText("名册第三十七行的拆解")).toBeInTheDocument();
   });
 
+  /**
+   * PRD（`08-15-story-structure-unification`）：「同一棵计划树上，任意节点都能被选中、编辑正文、并继续下钻，
+   * 没有任何『只能组织不能编辑』的节点类型」。
+   *
+   * 要问的是**有子节点的那一种**：folder / leaf 二分废掉之前，有孩子的就是文件夹，只能装东西不能写。所以挑
+   * 「沈砚入巡夜司」（下面挂着「名册第三十七行」），在同一个详情里改它的正文、再往下钻；钻下去之后那个子节点
+   * 也照样能写。只问叶子的话，把「有孩子就不让写」加回来这一条照样绿。
+   */
+  it("有子节点的节点也能选中、改正文、再往下钻——没有只能组织不能写的那一种", () => {
+    openPlan();
+    selectNode("沈砚入巡夜司");
+    expect(screen.getByLabelText("节点标题")).toHaveValue("沈砚入巡夜司");
+
+    fireEvent.change(screen.getByLabelText("节点正文"), {
+      target: { value: "他先认字，再认人。" },
+    });
+    expect(screen.getByLabelText("节点正文")).toHaveValue("他先认字，再认人。");
+
+    fireEvent.click(screen.getByRole("button", { name: "下钻到沈砚入巡夜司" }));
+    expect(screen.getByText("沈砚入巡夜司的拆解")).toBeInTheDocument();
+
+    // 钻下去之后它的号是「1.1」，`selectNode` 那个 `^\d+` 认不出带点的号，这里照卡片上的号点。
+    fireEvent.click(
+      screen.getAllByRole("button", { name: /^1\.1\s*名册第三十七行/ })[0],
+    );
+    expect(screen.getByLabelText("节点标题")).toHaveValue("名册第三十七行");
+    fireEvent.change(screen.getByLabelText("节点正文"), {
+      target: { value: "墨点比字新。" },
+    });
+    expect(screen.getByLabelText("节点正文")).toHaveValue("墨点比字新。");
+  });
+
   it("shows nothing above the root layer, having come from nowhere", () => {
     openPlan();
     expect(screen.queryAllByTestId("ancestor-layer")).toHaveLength(0);

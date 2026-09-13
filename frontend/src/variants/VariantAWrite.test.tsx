@@ -1482,6 +1482,26 @@ describe("上下文清单 · 手动添加", () => {
     expect(await sentContextText(calls)).toContain("【以下尚未在正文中发生");
   });
 
+  /**
+   * PRD（`08-15-story-structure-unification`）：当前故事时间早于某张卡的存在区间起点时，「该卡标记为『此刻尚未
+   * 出现』并默认不注入，作者可手工加入」。后两半上面两条钉着（默认不在清单里、手工加进来之后单独一段抬头）；
+   * 这一条钉**标记**：作者在选择器里挑它的那一刻，那一行上就写着「此刻尚未出现」，不是它的类型。
+   * 对照组是此刻已经成立的沈砚——只断言程录事那一行的话，把所有行都写成这句也能绿。
+   */
+  it("此刻还没出场的卡，选择器那一行上写着「此刻尚未出现」", () => {
+    openWrite();
+    goToChapter("入司");
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加设定" }));
+    const picker = screen.getByRole("dialog", { name: "添加设定与关系" });
+
+    expect(
+      within(picker).getByRole("button", { name: "选择 程录事" }),
+    ).toHaveTextContent("此刻尚未出现");
+    expect(
+      within(picker).getByRole("button", { name: "选择 沈砚" }),
+    ).not.toHaveTextContent("此刻尚未出现");
+  });
+
   it("removes a hand-added entry with ✕", () => {
     openWrite();
     goToChapter("入司");
@@ -2575,6 +2595,48 @@ describe("变更清单接进 MarginPanel", () => {
     expect(wrote[0].url.endsWith("/cards/concept/k3/text")).toBe(true);
     expect(wrote[0].method).toBe("PUT");
     expect(wrote[0].body).toEqual({ timePointId: null, text: proposed });
+  });
+
+  /**
+   * PRD（`08-25-change-list`）：「采纳失败（后端不可达）：走的是四片共用的错误横条，说得出**是哪一条**没存进去」。
+   *
+   * `ChangeListPanel.test.tsx` 那几条把保存状态桩掉了，走不到真的横条；这一条在整页上走一遍：卡片那一笔写
+   * 不进去，顶上那条横条（`role="alert"`，四片共用的那一个）说得出是哪一张卡；清单上这一条没被记成已采纳，
+   * 「应用」还在，作者可以再点一次。
+   */
+  it("采纳时那一笔写不进去：四片共用的那条横条点得出是哪张卡，这一条仍然等着", async () => {
+    const k3 = seedConcept("k3");
+    stubChangeList([
+      changeItem({
+        kind: "card.description",
+        target: { kind: "concept", id: "k3" },
+        payload: { description: "北衙内库用纸，浆色难仿。纸背另有一道暗记。" },
+        base: { exists: true, kind: "concept", id: "k3", description: k3.description },
+      }),
+    ]);
+    const inner = vi.mocked(fetch);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        String(input).includes("/cards/concept/k3/text")
+          ? new Response(JSON.stringify({ error: "unavailable", detail: "连不上本机后端" }), {
+              status: 503,
+              headers: { "Content-Type": "application/json" },
+            })
+          : inner(input, init),
+      ),
+    );
+    openWrite();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "应用" })).toBeInTheDocument(),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "应用" }));
+
+    const banner = await screen.findByRole("alert");
+    expect(banner.textContent).toContain(k3.title);
+    expect(screen.queryByText("已采纳")).toBeNull();
+    expect(screen.getByRole("button", { name: "应用" })).toBeInTheDocument();
   });
 
   /**

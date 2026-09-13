@@ -126,6 +126,40 @@ describe("chronologyAxis · node mode", () => {
     expect(column(nodeAxis(), "青绫私信").marks[0].lineId).toBe("l1");
     expect(column(nodeAxis([], "l2"), "核心诡计").marks[0].lineId).toBe("l2");
   });
+
+  /**
+   * PRD（`08-15-story-structure-unification`）：「存在倒叙章时，时序图两种模式都能把该处画到更早的纵轴位置」。
+   * 章序那一种由下面「separates the flashback onto its own column once the chapter opens」钉着；计划节点序这一种
+   * 夹具里碰不到——北衙旧案的倒叙（北衙抄档旧事）恰好排在那条线的第一个，往上跳不出来。
+   *
+   * 所以就地造一个：主线第三个节点「当众揭穿」本来在结案前夜，挪回三年前。它横着仍是第三列，竖着要跑到
+   * 前两列的上面去——「往上跳」本身就是和顺叙的对角走向分开的那个记号（页脚那句「某一列往上跳，就是插叙或
+   * 倒叙」说的就是它），这里不另找样式。
+   */
+  it("排在后面、时间却更早的节点，画到更靠上的一行——倒叙往上跳", () => {
+    const flashback = scoped({
+      nodes: work.nodes.map((node) =>
+        node.id === "n6" ? { ...node, timePointId: "t0" } : node,
+      ),
+    });
+    const axis = chronologyAxis(flashback, "node", {
+      lineId: "l1",
+      expanded: new Set(),
+    });
+    const at = (match: string) =>
+      axis.columns.findIndex((item) => item.label.includes(match));
+    const topRow = (match: string) =>
+      Math.min(
+        ...column(axis, match).marks.map((mark) => axis.rowOfPoint.get(mark.timePointId!)!),
+      );
+
+    // 横着没动：还是第三列。
+    expect(at("当众揭穿")).toBeGreaterThan(at("青绫私信"));
+    expect(at("青绫私信")).toBeGreaterThan(at("沈砚入巡夜司"));
+    // 竖着跑到了前两列的上面。
+    expect(topRow("当众揭穿")).toBeLessThan(topRow("沈砚入巡夜司"));
+    expect(topRow("当众揭穿")).toBeLessThan(topRow("青绫私信"));
+  });
 });
 
 // --- mode B · chapter order -------------------------------------------------
