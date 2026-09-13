@@ -101,7 +101,7 @@
 - [ ] 每一轮能展开看到：本轮的上下文清单 + agent 自己调过哪些工具、取到了什么。
 - [ ] 问一张**此刻尚未出现**的卡，agent 拿到的是带标注的结果，不是剧透（把卡的存在区间改到更晚，同一个问题的答案随之改变）。
 - [x] 未配置模型时，对话面停用并说明，其余功能全部可用。（证据：`.trellis/tasks/08-25-agent-conversation-tools/research/review-loop-01.md:198-212`；未配置时 `/work`、正文写入、历史读写均 200，而 `/agent/chat` 为 503；503 改 500 的变异在对应测试真实红。）
-- [x] 断网启动应用：除本机后端外**没有任何外发请求**。（证据：`.trellis/tasks/08-25-agent-conversation-tools/research/fe-w2-evidence.md:42-77`；构建产物云端地址为 0 次，运行时对 fetch/XHR/WebSocket/EventSource/sendBeacon/Image 全部拦截并要求只 `/api`，并以“改成云端 URL”和“删掉请求”两条变异分别取红。）
+- [ ] 断网启动应用：除本机后端外**没有任何外发请求**。（等 FE 143 第二笔：`frontend/e2e/no-outbound.spec.ts`；当前 HEAD 的页面仍有外发请求，旧 `fe-w2-evidence.md` 不作本轮证据。）
 
 ### 变更清单
 
