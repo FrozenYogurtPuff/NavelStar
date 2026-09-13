@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -126,7 +126,10 @@ def test_package_details_read_uncheckpointed_wal_without_touching_package(tmp_pa
     detail = listed.json()["details"][0]
     baseline_count = sum(chapter["wordCount"] for chapter in baseline["chapters"])
     assert detail["wordCount"] == baseline_count - old_count + new_count
-    assert datetime.fromisoformat(detail["updatedAt"]).timestamp() >= wal_mtime / 1_000_000_000
+    updated_at = datetime.fromisoformat(detail["updatedAt"])
+    epoch = datetime(1970, 1, 1, tzinfo=UTC)
+    updated_at_us = (updated_at - epoch) // timedelta(microseconds=1)
+    assert updated_at_us >= wal_mtime // 1_000
     after = {
         path.relative_to(package): (path.read_bytes(), path.stat().st_mtime_ns)
         for path in package.rglob("*")
