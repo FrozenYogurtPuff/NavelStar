@@ -186,6 +186,143 @@ describe("chronologyAxis · chapter mode", () => {
   });
 });
 
+// --- mode B · 同一节点的几处连成一条线 ------------------------------------------
+
+/**
+ * PRD（`08-15-story-structure-unification`）：一个节点挂五处互不相邻的正文后，时序图全书章序模式下这五处横向
+ * 散开、并以同色细线相连（作者 2026-09-13 选的是「照文档补上」，146-FE）。
+ *
+ * 期望值一律照夹具的数据推，不照实现抄：核心诡计（`n8`，北衙旧案 `l2`）五处在第 1、2、3、6、8 章，各自写的
+ * 对应时间是 t1、t2、t3、t4，第五处没写、沿用节点自己的 t5。
+ */
+describe("chronologyAxis · chapter mode · 同一节点的几处连成一条线", () => {
+  const traceOf = (axis: ChronologyAxis, nodeId: string) =>
+    axis.traces.find((trace) => trace.nodeId === nodeId);
+  /** 线上的每个点落在哪一列、哪一行，给的是 id。 */
+  const cells = (axis: ChronologyAxis, nodeId: string) =>
+    traceOf(axis, nodeId)?.points.map((point) => [
+      axis.columns[point.col].id,
+      axis.rows[point.row].id,
+    ]);
+  const withN8 = (change: (node: Work["nodes"][number]) => Work["nodes"][number]) =>
+    scoped({ nodes: work.nodes.map((node) => (node.id === "n8" ? change(node) : node)) });
+  const chapterAxisOf = (source: Work, expanded?: Set<string>) =>
+    chronologyAxis(source, "chapter", { expanded: expanded ?? defaultChapterExpansion(source) });
+  const FIVE = [
+    ["c1", "t1"],
+    ["c2", "t2"],
+    ["c3", "t3"],
+    ["c6", "t4"],
+    ["c8", "t5"],
+  ];
+
+  // K1：一条线都不画 → 红。
+  it("核心诡计挂了五处：五个点连成一条线", () => {
+    expect(cells(chapterAxis(), "n8")).toEqual(FIVE);
+  });
+
+  // K3（数据那一半；颜色画没画对在 `ChronologyWorkbench.test.tsx`）。
+  it("线跟那几个点同一条线：核心诡计所在的北衙旧案", () => {
+    expect(traceOf(chapterAxis(), "n8")?.lineId).toBe("l2");
+  });
+
+  // K2：按挂上去的先后连 → 红。
+  it("挂上去的先后和章的先后不一样时，线照章的先后连", () => {
+    const reversed = withN8((node) => ({
+      ...node,
+      textRefs: [...node.textRefs].reverse().map((ref, index) => ({ ...ref, position: index })),
+    }));
+    // 前提：挂上去的先后真的反过来了——第一处现在是第 8 章那一处。
+    expect(reversed.nodes.find((node) => node.id === "n8")?.textRefs[0].from.chapterId).toBe("c8");
+    expect(cells(chapterAxisOf(reversed), "n8")).toEqual(FIVE);
+  });
+
+  // K4：只挂一处的也画 → 红。
+  it("只挂一处的节点不画线", () => {
+    // 青绫私信（n3）只挂一处。
+    expect(traceOf(chapterAxis(), "n3")).toBeUndefined();
+    // 核心诡计减到一处，也就没有线了。
+    const single = withN8((node) => ({ ...node, textRefs: node.textRefs.slice(0, 1) }));
+    expect(chapterAxisOf(single).traces).toEqual([]);
+  });
+
+  it("某一处的时间不在时间轴上（图上没有它的点）：跳过这一处，不凭空画一个点", () => {
+    const missing = withN8((node) => ({
+      ...node,
+      textRefs: node.textRefs.map((ref) =>
+        ref.id === "ref-n8-2" ? { ...ref, timePointId: "t-不存在" } : ref,
+      ),
+    }));
+    expect(cells(chapterAxisOf(missing), "n8")).toEqual([
+      ["c1", "t1"],
+      ["c3", "t3"],
+      ["c6", "t4"],
+      ["c8", "t5"],
+    ]);
+  });
+
+  it("某一处在那一列里画的是别的时间（两处打架，那一段沿用了前面的时间）：跳过这一处", () => {
+    // 另一条线上的节点在整个第 6 章写了 t0，和核心诡计第四处的 t4 打架：`currentStoryTime` 跳过这一层，
+    // 那一列画出来的是沿用下来的时间，不是 t4——核心诡计在第 6 章那一处在图上没有点。
+    // （~~起初放在第 2 章~~：第 2 章自己钉住的就是 t2，打架之后沿用下来的还是 t2，那一处的点照样在。）
+    const quarrel = scoped({
+      nodes: [
+        ...work.nodes,
+        {
+          id: "n-打架",
+          lineId: "l1",
+          parentId: null,
+          position: 99,
+          title: "打架的那一处",
+          body: "",
+          textRefs: [
+            {
+              id: "ref-打架",
+              position: 0,
+              from: { chapterId: "c6", beatId: null },
+              to: { chapterId: "c6", beatId: null },
+              timePointId: "t0",
+            },
+          ],
+          timePointId: null,
+        },
+      ],
+    });
+    const axis = chapterAxisOf(quarrel);
+    // 前提：第 6 章那一列里确实没有 t4 这个点。
+    const c6 = axis.columns.find((item) => item.id === "c6")!;
+    expect(c6.marks.some((mark) => mark.timePointId === "t4")).toBe(false);
+    expect(cells(axis, "n8")).toEqual([
+      ["c1", "t1"],
+      ["c2", "t2"],
+      ["c3", "t3"],
+      ["c8", "t5"],
+    ]);
+  });
+
+  it("卷收起来时，那几处落在卷那一列（竖着连），线照样按先后走", () => {
+    // 收起卷一：第 1–6 章并成一列，前四处都在这一列里；第五处在卷二的第 8 章。
+    expect(cells(chapterAxis(new Set(["v2"])), "n8")).toEqual([
+      ["v1", "t1"],
+      ["v1", "t2"],
+      ["v1", "t3"],
+      ["v1", "t4"],
+      ["c8", "t5"],
+    ]);
+  });
+
+  it("章展开成节拍时，那一处落在它起头的那个节拍上", () => {
+    // 展开第 1 章：第一处写在「名册」那个节拍（b2）上。
+    const axis = chapterAxis(new Set(["v1", "v2", "c1"]));
+    expect(cells(axis, "n8")?.[0]).toEqual(["c1:b2", "t1"]);
+  });
+
+  // K5：计划节点序也画 → 红。
+  it("计划节点序那种排法不画这种线（核心诡计那条线上也一样）", () => {
+    expect(nodeAxis([], "l2").traces).toEqual([]);
+  });
+});
+
 // --- edges ------------------------------------------------------------------
 
 describe("chronologyAxis · edges", () => {

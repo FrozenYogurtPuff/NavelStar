@@ -167,6 +167,52 @@ describe("chronology chart", () => {
     expect(Number(span.getAttribute("opacity"))).toBeLessThan(0.3);
   });
 
+  /*
+   * 同一个计划节点挂的几处正文连成的那条线（146-FE；PRD「这五处横向散开并以同色细线相连」）。夹具里挂了两处以上
+   * 的只有核心诡计（n8，北衙旧案），五处在第 1、2、3、6、8 章。
+   */
+  it("draws 核心诡计's five places as one thin line in its line's colour, under the marks", () => {
+    openChart();
+    toChapters();
+
+    const trace = chart().querySelector('[data-testid="trace-n8"]');
+    expect(trace).not.toBeNull();
+    expect(trace!.getAttribute("points")!.trim().split(/\s+/)).toHaveLength(5);
+    // K3：和那几个点同色——北衙旧案那条线的颜色，不是一律的灰。
+    expect(trace!.getAttribute("stroke")).toBe(work.lines.find((line) => line.id === "l2")!.color);
+    // 细、半透明；但和列内那条竖线分得出来：更粗一点、更实一点。
+    const span = chart().querySelector('[data-testid="span-c3"]')!;
+    expect(Number(trace!.getAttribute("stroke-width"))).toBeGreaterThan(
+      Number(span.getAttribute("stroke-width")),
+    );
+    expect(Number(trace!.getAttribute("opacity"))).toBeGreaterThan(Number(span.getAttribute("opacity")));
+    expect(Number(trace!.getAttribute("opacity"))).toBeLessThan(0.6);
+    // 画在点下面：线在文档里排在每一个点前面，点盖在线的拐角上。
+    for (const mark of chart().querySelectorAll("circle")) {
+      expect(trace!.compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+
+  it("draws no such line in node order, and none for a node with a single place", () => {
+    openChart();
+    // 计划节点序（打开时的样子），切到核心诡计那条线上也一样：一条都没有。
+    fireEvent.change(screen.getByLabelText("故事线"), { target: { value: "l2" } });
+    expect(columns().join()).toContain("核心诡计");
+    expect(chart().querySelectorAll('[data-testid^="trace-"]')).toHaveLength(0);
+
+    toChapters();
+    // 章序里只有挂了两处以上的那一个节点有线；只挂一处的（比如青绫私信）没有。
+    expect(
+      [...chart().querySelectorAll('[data-testid^="trace-"]')].map((item) =>
+        item.getAttribute("data-testid"),
+      ),
+    ).toEqual(["trace-n8"]);
+
+    // 切回计划节点序，线跟着没了。
+    fireEvent.click(screen.getByRole("button", { name: "计划节点序" }));
+    expect(chart().querySelectorAll('[data-testid^="trace-"]')).toHaveLength(0);
+  });
+
   it("gives an empty column a faint spine instead of a hole", () => {
     render(
       <SessionProvider work={work} initialSurface="plan">

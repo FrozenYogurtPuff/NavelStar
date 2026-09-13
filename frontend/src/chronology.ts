@@ -2,6 +2,7 @@ import {
   chapterLabel,
   childrenOf,
   currentStoryTime,
+  narrativeIndex,
   nodeById,
   nodeNumber,
   pointRank,
@@ -62,6 +63,25 @@ export type ChartRow = {
   expandable: boolean;
 };
 
+/**
+ * 同一个计划节点挂在几处正文上时，那几处在章序图上的点连成的一条线（146-FE）。
+ *
+ * PRD（`08-15-story-structure-unification`）：「一个节点挂五处互不相邻的正文后：……时序图全书章序模式下这五处
+ * 横向散开并以同色细线相连。」作者 2026-09-13 选的是「照文档补上」。
+ *
+ * `points` 按叙述的先后排（先比章、同一章里再比节拍），下标落在 `columns` / `rows` 上；**至少两个点**——
+ * 只有一个点的节点没有线可画。怎么找「这一处是哪个点」见 `nodeTraces`。
+ */
+export type ChartTrace = {
+  nodeId: string;
+  /**
+   * 这个节点所在的那条线；线的颜色跟它。这个节点自己提供时间的那几个点就是这个颜色——某一处的时间恰好和那一章
+   * 自己钉住的相同时，那个点按「本章钉住」画成中性色，线照样连过去（见 `nodeTraces`）。
+   */
+  lineId: string;
+  points: { col: number; row: number }[];
+};
+
 export type ChronologyAxis = {
   columns: ChartColumn[];
   bands: ChartBand[];
@@ -69,6 +89,8 @@ export type ChronologyAxis = {
   rows: ChartRow[];
   /** timePointId -> the row it lands on at the current frontier. */
   rowOfPoint: Map<string, number>;
+  /** 章序模式里同一节点几处之间的连线；计划节点序那种排法**恒为空**（那里一个节点只占一列，没什么可连）。 */
+  traces: ChartTrace[];
 };
 
 export type ChronologyMode = "node" | "chapter";
@@ -244,7 +266,7 @@ export function chronologyAxis(
   if (mode === "node") {
     const lineId = options.lineId ?? work.lines[0]?.id ?? "";
     rootNodesOf(work, lineId).forEach((node) => emitNode(node, 0));
-    return { columns, bands, rows, rowOfPoint };
+    return { columns, bands, rows, rowOfPoint, traces: [] };
   }
 
   const emitChapter = (chapterId: string, depth: number) => {
@@ -290,7 +312,73 @@ export function chronologyAxis(
     .filter((chapter) => chapter.volumeId === null || !known.has(chapter.volumeId))
     .forEach((chapter) => emitChapter(chapter.id, 0));
 
-  return { columns, bands, rows, rowOfPoint };
+  return { columns, bands, rows, rowOfPoint, traces: nodeTraces(work, columns, rowOfPoint) };
+}
+
+/**
+ * 章序图上，每个挂了两处及以上对应正文的计划节点，它那几处的点连成的线。见 `ChartTrace`。
+ *
+ * **这一处是哪个点**——图上每一列画的是那一列里各段正文解析出来的当前故事时间（`narrativeColumnMarks`），
+ * 所以一处正文的点就是：
+ *
+ * - **列**：它的起点（`from`）此刻落在哪一列。列是展开边界上的卷 / 章 / 节拍：卷折着就是那一卷，章折着就是
+ *   那一章，章展开了就是那个节拍；整章的那一处（`beatId` 为空）落在这一章最早出现的那一列。一处跨好几章的，
+ *   只取它开头那一章——一处正文在图上就是一个点，跨过去的那几列各自画着各自解析出来的时间。
+ * - **行**：它的对应时间（`timeAt`：自己写了用自己的，没写用节点的，再没有就往上找）落在哪一行。
+ * - **那一列里真的画着它**：那一列的点里有这个时间。没有的话**跳过这一处，不凭空画一个点**——比如这个时间
+ *   不在时间轴上，或者那一段被别的节点的对应时间顶掉了（互相打架时 `currentStoryTime` 跳过那一层，画出来的
+ *   是沿用下来的那个时间）。
+ *
+ *   **只比时间，不比点的颜色。** 一列里同一个时间只画一个点，颜色取先到的那个来源：夹具第 1 章自己钉住的就是
+ *   t1，核心诡计第一处也是 t1，那个点按「本章钉住」画成中性色。点是在的、就是这个时间——那也是这一处的点，
+ *   线照样连过去（线的颜色仍是这个节点那条线的）。~~起初写的是「而且是这个节点那条线的颜色」~~：那样第 1 章
+ *   这一处被当成「没画点」跳过了，而它明明画着。
+ *
+ * 点按叙述先后排（`narrativeIndex`：先比章，同一章里再比节拍），**不按挂上去的先后**——作者要看的是「这个
+ * 节点在书里从前往后走过哪几处」。前后两处落在同一个格子里就只算一个点；排完不足两个点的节点不画。
+ */
+function nodeTraces(
+  work: Work,
+  columns: readonly ChartColumn[],
+  rowOfPoint: ReadonlyMap<string, number>,
+): ChartTrace[] {
+  // 每个叙述位置此刻落在哪一列。列本来就按叙述顺序排，所以「整章」这个键先到先得，落在这一章最早的那一列。
+  const columnAt = new Map<string, number>();
+  const claim = (key: string, index: number) => {
+    if (!columnAt.has(key)) columnAt.set(key, index);
+  };
+  columns.forEach((column, index) => {
+    if (column.kind === "node") return;
+    positionsUnder(work, column.kind, column.id).forEach((at) => {
+      claim(at.chapterId, index);
+      if (at.beatId !== null) claim(`${at.chapterId}:${at.beatId}`, index);
+    });
+  });
+
+  const traces: ChartTrace[] = [];
+  work.nodes.forEach((node) => {
+    if (node.textRefs.length < 2) return;
+    const ordered = [...node.textRefs].sort(
+      (a, b) => narrativeIndex(work, a.from) - narrativeIndex(work, b.from),
+    );
+    const points: ChartTrace["points"] = [];
+    ordered.forEach((ref) => {
+      const key =
+        ref.from.beatId === null ? ref.from.chapterId : `${ref.from.chapterId}:${ref.from.beatId}`;
+      const col = columnAt.get(key);
+      const time = timeAt(work, node, ref);
+      if (col === undefined || time === null) return;
+      const row = rowOfPoint.get(time);
+      if (row === undefined) return;
+      const drawn = columns[col].marks.some((mark) => mark.timePointId === time);
+      if (!drawn) return;
+      const last = points[points.length - 1];
+      if (last !== undefined && last.col === col && last.row === row) return;
+      points.push({ col, row });
+    });
+    if (points.length >= 2) traces.push({ nodeId: node.id, lineId: node.lineId, points });
+  });
+  return traces;
 }
 
 /** Volume ids, which mode B starts with expanded so the frontier is chapters. */
