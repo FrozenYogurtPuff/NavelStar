@@ -1,5 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
 import type { TimeNode, Work } from "../types";
@@ -163,5 +163,59 @@ describe("时间轴 · 240 个时间点", () => {
     expect(ids).toContain("sv0");
     expect(ids.filter((id) => id.startsWith("sv0-"))).toEqual([]);
     expect(ids).toHaveLength(POINTS + FOLDERS - ARCS - ARCS * MOMENTS);
+  });
+
+  /**
+   * PRD（`08-25-wire-the-writes`）：「用 `python3 -m backend.seed --stress` 建的包（约 240 个时间点）里拖动与删除
+   * 仍可用，不出现每帧一次请求」。
+   *
+   * 「每帧一次」出在拖的过程里：`dragover` 一秒几十下，要是每一下都挪一次，就是每一下一条 `PUT …/location`。
+   * 所以拖的时候先连发三十帧，**那时候一条都不许发**；松手之后恰好一条，而且真挪过去了。删除挑一个谁都没引用
+   * 的点：它的连带清空两边都是空账，默认桩对得上（`test-setup.ts` 删时刻那一支的边界），删完那一行没了、横条没话。
+   */
+  it("拖一次、删一次：240 个点里各只发一次请求，拖的过程中一条都不发", async () => {
+    const { work: stressed, pointIds, referenced } = stressWork();
+    const free = pointIds.filter((id) => !referenced.has(id));
+    const [moved, target, doomed] = [free[1], free[45], free[80]];
+    const sent = (method: string, part: string) =>
+      vi
+        .mocked(fetch)
+        .mock.calls.filter(
+          ([input, init]) =>
+            (init?.method ?? "GET").toUpperCase() === method && String(input).includes(part),
+        ).length;
+    const handle = (id: string) => {
+      const row = listPanel().querySelector(`[data-row-id="${id}"]`)!;
+      return (row.tagName === "BUTTON" ? row : row.querySelector("button"))!;
+    };
+    const data = new Map<string, string>();
+    const dataTransfer = {
+      effectAllowed: "",
+      dropEffect: "",
+      setData: (key: string, value: string) => void data.set(key, value),
+      getData: (key: string) => data.get(key) ?? "",
+    };
+    openTimeline(stressed);
+
+    const onto = handle(target).closest("div")!;
+    fireEvent.dragStart(handle(moved), { dataTransfer });
+    for (let frame = 0; frame < 30; frame += 1) {
+      fireEvent.dragOver(onto, { dataTransfer });
+    }
+    // 写入链是异步发的：拖的过程里真要是挪了，请求在下一拍才出门。先放空一拍再数，否则「0」只是「还没来得及」。
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(sent("PUT", "/location")).toBe(0);
+    fireEvent.drop(onto, { dataTransfer });
+    await waitFor(() => expect(sent("PUT", "/location")).toBe(1));
+    // 松手落在下半格（jsdom 里 clientY 恒为 0，见 `TimelineWorkbench.test.tsx` 的 `dragOnto`）：紧挨在目标下面。
+    expect(rowIds().indexOf(moved)).toBe(rowIds().indexOf(target) + 1);
+
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    fireEvent.click(handle(doomed));
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    await waitFor(() => expect(sent("DELETE", "/time-nodes/")).toBe(1));
+    await waitFor(() => expect(rowIds()).not.toContain(doomed));
+    expect(screen.queryByRole("alert")).toBeNull();
+    confirm.mockRestore();
   });
 });

@@ -55,33 +55,33 @@
 ## Acceptance Criteria
 
 ### 正文与节拍
-- [ ] 在某一章打一段字，停手，关掉浏览器重开——字还在。
-- [ ] 切到另一章再切回来，字还在（离开即写）。
-- [ ] 新建节拍、改名、换色、拖范围、清空范围、开关末尾跟随，逐项重开后仍在。
-- [ ] 拖节拍边界的过程中**不发请求**，松手后只发一次。
-- [ ] 改稿后节拍范围跟随文本重新对齐，写回去的是对齐之后的结果；不产生被服务端判为越界或重叠的请求。
-- [ ] 断开后端时打字：字**不消失**，顶栏变「未保存」，横条说明原因并给重试；后端起回来后重试能存进去。
+- [x] 在某一章打一段字，停手，关掉浏览器重开——字还在。 （2026-09-13 核过勾上，浏览器那一层：`frontend/e2e/write-chain.spec.ts`::「空包上起名、建线、建章、打字，四样都进了磁盘上的库」，打完字直接读磁盘上的 `work.sqlite3`，`expect(disk.chapters.find((chapter) => chapter.title === chapterTitle)?.text).toBe(prose)`。在游离树里把正文写到别的地址去 → 这条红（红在它前面等「已保存」那一步，收到的是「未保存」）。后端 `backend/tests/test_manuscript.py::test_write_routes_persist_and_return_revision_only`，`PUT /chapters/{id}/text` 不落库 → 这条红。）
+- [x] 切到另一章再切回来，字还在（离开即写）。 （2026-09-13 核过勾上：`frontend/src/manuscript.test.tsx`::「切到另一章时立刻把压着的正文发出去，不等防抖」，切章之前 `expect(calls).toHaveLength(0)`，切过去当场 `expect(calls[0].body).toEqual({ text: longer })`；同文件「离开正文框就立刻发，不等那 300ms」。把正文写到别的地址去 → 这两条在内共红 10 条。）
+- [x] 新建节拍、改名、换色、拖范围、清空范围、开关末尾跟随，逐项重开后仍在。 （2026-09-13 核过勾上：发出去的那一半在 `manuscript.test.tsx`——「建节拍与交棒各发各的：新的跟随末尾，旧的不再跟随」`expect(posted.body?.tailFollowing).toBe(true)`、「改名走合并器：一串按键是一次 PATCH，最后那个名字赢」`expect(calls[0].url).toBe("/api/beats/b5")`、「换色与末尾跟随立刻发，各自只带自己那个字段」`expect(calls[0].body).toEqual({ color: "#123456" })`、「整场拖拽只发一次请求，最后那一帧赢」、「清空一个范围发的是 null，不是把它从这一组里漏掉」`…?.range).toBeNull()`；落库读回来那一半是后端 `test_manuscript.py::test_range_boundaries_and_patch_fields_are_persisted`（上一条那个变异也让它红）。）
+- [x] 拖节拍边界的过程中**不发请求**，松手后只发一次。 （2026-09-13 核过勾上：`manuscript.test.tsx`::「整场拖拽只发一次请求，最后那一帧赢」，`expect(urls(calls)).toEqual(["/api/chapters/c3/beat-ranges"])`——整场只有这一条。）
+- [x] 改稿后节拍范围跟随文本重新对齐，写回去的是对齐之后的结果；不产生被服务端判为越界或重叠的请求。 （2026-09-13 核过勾上：`manuscript.test.tsx`::「一次停顿只发两次：先正文，后整组范围」，`expect(urls(calls)).toEqual([…text, …beat-ranges])` 且正文那一条 `toEqual({ text: longer })`——范围跟在对齐好的正文后面发；「新建之前先把正文落库，否则新节拍会被判越界」。服务端那一侧的拒绝由后端 `test_manuscript.py::test_overlapping_beat_ranges_are_rejected_by_server` 钉着。）
+- [x] 断开后端时打字：字**不消失**，顶栏变「未保存」，横条说明原因并给重试；后端起回来后重试能存进去。 （2026-09-13 核过勾上：`manuscript.test.tsx`::「断开后端打字：字留在屏幕上，顶栏说未保存」，`expect(textOf(session)).toBe(longer)` 与 `expect(session().writeError).toContain("你写的字还在，没有丢")`；重试那一半 `frontend/src/saveStatus.test.tsx`::「按下去真的又发出一笔写入，落了库就把横条收掉、顶栏也回去」，`expect(written.filter((url) => url.endsWith("/c3/text"))).toHaveLength(1)`。变异：失败了顶栏还说「已保存」→ 这条在内红 5 条。）
 
 ### 故事计划树
-- [ ] 建节点、下钻建子节点、同级拖拽重排、删除整棵子树，逐项重开后顺序与层级一致。
-- [ ] 节点编号重开后仍是 `2` / `2.1` / `2.1.1`（编号仍是前端推导，靠的是顺序被完整保存）。
-- [ ] 一个节点挂多处对应正文，重开后处数、顺序、「第 N / M 处」都对。
+- [x] 建节点、下钻建子节点、同级拖拽重排、删除整棵子树，逐项重开后顺序与层级一致。 （2026-09-13 核过勾上：发出去的那一半在 `frontend/src/plan.test.tsx`——「请求体只带这个端点写的那七个键，textRefs 不在里面」`expect(created.url).toBe("/api/plan-nodes")`、「ensureChildAndDrill 建完当场下钻，一个请求都没回来也一样」、「发的是整组兄弟的完整顺序，不是被挪动的那一个」`expect(reordered.url).toBe("/api/story-lines/l1/node-order")`、「拿服务端的 deleted 与本地清掉的那一份对账，对应正文也算在里面」；落库读回来的那一半是后端 `backend/tests/test_plan.py::test_plan_node_reorder_persists_root_and_multi_child_order`（`assert actual_roots == expected_roots`、`assert actual_children == [A, "n2"]`）与 `test_uncovered_plan_node_and_text_ref_routes_round_trip`（删完 `node_id not in` 读回来的节点）。变异：重排写到别的地址去 → 前端那条红；重排落库的还是旧顺序 → 后端那条红。）
+- [x] 节点编号重开后仍是 `2` / `2.1` / `2.1.1`（编号仍是前端推导，靠的是顺序被完整保存）。 （2026-09-13 核过勾上：推导那一半 `frontend/src/model.test.ts`::「derives the outline number from depth and sibling position」，`expect(nodeNumber(work, "n2")).toBe("1.1")`、`expect(nodeNumber(work, "n7")).toBe("1.1.1")`；「顺序被完整保存」是上一格那两条——前端发整组完整顺序、后端 `test_plan_node_reorder_persists_root_and_multi_child_order` 读回来一样。）
+- [x] 一个节点挂多处对应正文，重开后处数、顺序、「第 N / M 处」都对。 （2026-09-13 核过勾上：`plan.test.tsx`::「新建一处排在最后，位置就是「现在有几处」」，`expect(of(calls, "POST")[0].body?.position).toBe(5)`；后端 `test_plan.py::test_five_nonadjacent_text_refs_keep_author_order`，五处互不相邻的对应正文重排后读回来 `assert [ref["id"] for ref in node["textRefs"]] == expected`（重排落库的还是旧顺序 → 这条红）；屏幕上的「第 N / M 处」是 `VariantAWrite.test.tsx`::「三处里的第二处，行上写着 第 2 / 3 处」。）
 - [ ] 节点与每一处对应正文各自的对应时间，重开后仍在。
-- [ ] **下钻手感不变**：`ensureChildAndDrill` 建完子节点当场选中，不闪、不等。
+- [x] **下钻手感不变**：`ensureChildAndDrill` 建完子节点当场选中，不闪、不等。 （2026-09-13 核过勾上：`plan.test.tsx`::「ensureChildAndDrill 建完当场下钻，一个请求都没回来也一样」，同一个 tick 里 `expect(session().nodeId).toBe(childId)`、`expect(nodeOf(session, childId)?.parentId).toBe("n6")`。）
 - [ ] 断开后端时新建节点：节点消失、选中回到原处、横条说明原因。
 
 ### 时间轴
-- [ ] 新建时间点与文件夹、改名、写描述，重开后仍在。
-- [ ] 拖动改先后、拖进 / 拖出文件夹、文件夹套文件夹，重开后树形与顺序一模一样。
-- [ ] 建一个空文件夹，重开后它还在且仍是空的。
-- [ ] 解散文件夹：里面的时间点升到上一层原位，快照与引用一律不动，重开后仍如此。
+- [x] 新建时间点与文件夹、改名、写描述，重开后仍在。 （2026-09-13 核过勾上：发出去的那一半在 `frontend/src/timeline.test.tsx`——「请求体只带这个端点写的那六个键」、「一串连打只发一次 PATCH，body 里只有 title 与 description」`expect(patch.url).toBe("/api/time-nodes/t3")`；落库读回来是后端 `backend/tests/test_timeline_writes.py::test_uncovered_time_node_routes_round_trip`——时刻的 PATCH 不落库 → 这条红。）
+- [x] 拖动改先后、拖进 / 拖出文件夹、文件夹套文件夹，重开后树形与顺序一模一样。 （2026-09-13 核过勾上：`timeline.test.tsx`::「给的是目标父级下的整组完整顺序，不是「挪到第 N 位」」`expect(put.url).toBe("/api/time-nodes/t0/location")`，「挪到根层时 parentId 是 null，整组是根层的全部」；变异：移动写到别的地址去 → 前一条红。落库读回来是后端 `test_timeline_writes.py::test_create_patch_and_root_reorder_round_trip`。）
+- [x] 建一个空文件夹，重开后它还在且仍是空的。 （2026-09-13 核过勾上：`frontend/src/variants/TimelineWorkbench.test.tsx`::「keeps a new empty folder an empty folder, in the write and after reopening」（142 补）；后端 `test_timeline_writes.py::test_new_empty_folder_survives_write_and_fresh_app_read`。变异：建文件夹发出去的是时间点 → 前端那条红。）
+- [x] 解散文件夹：里面的时间点升到上一层原位，快照与引用一律不动，重开后仍如此。 （2026-09-13 核过勾上：`timeline.test.tsx`::「走 dissolve 这条路由，不是 DELETE」`expect(of(calls, "POST")[0].url).toBe("/api/time-nodes/sf3/dissolve")`，「解散只动分组：快照与引用一律不碰」`expect(planNodeOf(session, "n3")?.timePointId).toBe("t3")`、`expect(chapterOf(session, "c3")?.timePointId).toBe("t3")`；落库那一半是后端 `test_timeline_writes.py::test_dissolve_promotes_children_at_folder_position` 与 `test_dissolve_preserves_references`。）
 - [ ] 删除一个被引用的时间点：确认框里的影响面数字与实际清掉的一致；确认后指向它的 `timePointId` 全部变 null，卡片初始描述一字未动。
-- [ ] 用 `python3 -m backend.seed --stress` 建的包（约 240 个时间点）里拖动与删除仍可用，不出现每帧一次请求。
-- [ ] 断开后端时删除时间点：整棵子树、所有被清的引用**一起**回到删除前，横条说明「没有被删除」。
+- [x] 用 `python3 -m backend.seed --stress` 建的包（约 240 个时间点）里拖动与删除仍可用，不出现每帧一次请求。 （2026-09-13 核过勾上，守卫是这一次补的：原有的 240 点那一族只问折叠 / 筛选 / 顺序，没有拖和删。补 `frontend/src/variants/timeline-scale.test.tsx`::「拖一次、删一次：240 个点里各只发一次请求，拖的过程中一条都不发」——连发三十帧 `dragover` 之后放空一拍 `expect(sent("PUT", "/location")).toBe(0)`，松手之后恰好 1 条且真挪到了目标下面；删一个没人引用的点恰好 1 条 `DELETE`、那一行没了、横条没话。变异两条都红：`dragover` 里直接落下（DRAGF）、悬停时就挪而拖不结束（DRAGF2，真正的「每帧一次」）。）
+- [x] 断开后端时删除时间点：整棵子树、所有被清的引用**一起**回到删除前，横条说明「没有被删除」。 （2026-09-13 核过勾上：`timeline.test.tsx`::「删除没存住，六样一起回到删除前」，`expect(clearedSix(session)).toEqual(before)`、`expect(childIdsOf(session, "sf3")).toEqual(["t3", "t4", "t5"])`，横条 `toContain("时间轴「青绫案发」没能从包里删掉，刚才的改动已经还原。")`——今天的措辞是「没能从包里删掉」，意思就是「没有被删除」。）
 
 ### 全局
-- [ ] 顶栏保存指示反映真实状态，不再是写死的绿点。
-- [ ] 四片任一写入失败，横条能说出**是哪一样**没存进去，而不是笼统一句「保存失败」。
-- [ ] 资料那一片的行为与本轮之前完全一致（`materials.test.tsx` 不改一行仍全绿）。
-- [ ] 空包（`python3 -m backend.seed` 不带 `--sample`）下四个面都不崩。
-- [ ] `cd frontend && npm run verify` 全绿；`backend/` 验证四步全绿。
+- [x] 顶栏保存指示反映真实状态，不再是写死的绿点。 （2026-09-13 核过勾上：`saveStatus.test.tsx` 的 `describe("顶栏那颗点 · 三档")`——「says 保存中 while the write is still out, and 已保存 once it lands」`await waitFor(() => expect(dot()).toContain("保存中"))` 再 `toContain("已保存")`；「says 未保存 when the write did not land, and keeps saying it」。变异：失败了顶栏还说「已保存」→ 后一条在内红 5 条。）
+- [x] 四片任一写入失败，横条能说出**是哪一样**没存进去，而不是笼统一句「保存失败」。 （2026-09-13 核过勾上：句子在一处组装——`frontend/src/api/writeQueue.test.ts`::「answers 哪一样东西 · 什么状态 · 为什么, in that order」；四片各自的实例：正文 `manuscript.test.tsx`::「横条上写着是哪一章没存住：「正文「第3章 青绫纸」」」`expect(session().writeError).toContain("正文「第3章 青绫纸」")`、计划树 `plan.test.tsx` 那条「计划树「新节点」没能建进包里…」、时间轴 `timeline.test.tsx` 那条「时间轴「青绫案发」没能从包里删掉…」。`writeQueue.test.ts` 由「keep 失败的那一笔也从合并器里扔掉」那条变异证过会红。）
+- [x] 资料那一片的行为与本轮之前完全一致（`materials.test.tsx` 不改一行仍全绿）。 （2026-09-13 过程性，核过勾上：本轮自己的提交一行都没碰 `materials.test.tsx`；这条分支上它唯一的一次改动是 `2890de6`（2026-08-28，把 `main` 合进 `wire-the-writes`）带进来的两处期望地址 `m2` → `m1`，跟着 `main` 那边改了初始选中的那一张资料，不是本轮改了资料的行为。今天资料那一片由这个文件 20 条守着，在 `73b009a` 的游离树里把资料的 PATCH 写到别的地址去 → 「holds the body the author typed instead of dropping it on the floor」红。）
+- [x] 空包（`python3 -m backend.seed` 不带 `--sample`）下四个面都不崩。 （2026-09-13 核过勾上：`frontend/src/session.test.tsx`::「renders every pane of every page」，拿一个没有卷章的包把创作 / 故事计划 / 世界观三页、故事线 / 时序图 / 时间轴三格、设定 / 资料每一格挨个摊开，每一步 `expect(() => act(change)).not.toThrow()`；真后端上从空包开始的那一条是 `e2e/write-chain.spec.ts`（见本节第一格）。`session.test.tsx` 由「章纲写到别的地址去」那条变异证过会红。）
+- [x] `cd frontend && npm run verify` 全绿；`backend/` 验证四步全绿。 （2026-09-13 在 `73b009a` 上真跑：前端导出树原样 `npm run verify` → 全过，vitest 89 个文件 / 2476 条；后端同一份导出树 `ruff check backend`（All checks passed）、`mypy backend`（67 个源文件无问题）、`python3 -m pytest backend/tests`（643 passed），HOME / 配置目录 / 作品目录都隔离在临时目录。「四步」在 `.trellis/spec/backend` 里我只找到这三条命令，照三条跑。）
