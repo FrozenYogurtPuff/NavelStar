@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionProvider } from "../session";
 import { work } from "../fixture";
@@ -144,6 +144,66 @@ describe("timeline page", () => {
     // `fetch` 桩上——一条别人写的测试，忽然多出一次谁也没做过的写。等它走完一个
     // 来回再收工，这一笔就落在自己家里。
     await settled();
+  });
+
+  /**
+   * 普查（110-BE）那一条的前端这一半：时间轴里新建一个空文件夹，存下去、重载之后还在、而且是空的。
+   * 后端那一半（真的落盘、真的读回来）在 141-BE。
+   *
+   * 上面那条和拖拽那一族只问了屏幕上那一刻（「建出来能改名」「空的有一格坑」），没问**发出去的是
+   * 什么**，也没问**再打开一次还在不在**。这一条两半都问：
+   *
+   * 1. 写入里它是一个 `kind: "folder"`，而且没有第二笔写入建在它里面——「空」在请求那一层就是空；
+   * 2. 拿「后端存下的就是这一份」那个作品重新挂一次（换一份 work 重新渲染），树上那一行还在，
+   *    紧跟着它的是那格「空文件夹」，不是一行孩子。
+   */
+  it("keeps a new empty folder an empty folder, in the write and after reopening", async () => {
+    openTimeline();
+    fireEvent.click(within(listPanel()).getByRole("button", { name: /新建文件夹/ }));
+    await settled();
+
+    const writes = vi
+      .mocked(fetch)
+      .mock.calls.filter(([, init]) => (init?.method ?? "GET").toUpperCase() !== "GET");
+    const creates = writes
+      .filter(
+        ([input, init]) =>
+          String(input) === "/api/time-nodes" && (init?.method ?? "").toUpperCase() === "POST",
+      )
+      .map(([, init]) => JSON.parse(String(init?.body)) as Record<string, unknown>);
+    expect(creates).toHaveLength(1);
+    const [folder] = creates;
+    expect(folder).toMatchObject({ kind: "folder", title: "新文件夹", parentId: null });
+    expect(
+      writes.some(([, init]) => String(init?.body ?? "").includes(`"parentId":"${String(folder.id)}"`)),
+    ).toBe(false);
+
+    cleanup();
+    const reopened = {
+      ...work,
+      timeNodes: [
+        ...work.timeNodes,
+        {
+          id: String(folder.id),
+          parentId: null,
+          position: Number(folder.position),
+          kind: "folder" as const,
+          title: String(folder.title),
+          description: String(folder.description),
+        },
+      ],
+    };
+    render(
+      <SessionProvider work={reopened} initialSurface="plan">
+        <VariantA />
+      </SessionProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "时间轴" }));
+
+    const row = listPanel().querySelector(`[data-row-id="${String(folder.id)}"]`);
+    expect(row).not.toBeNull();
+    expect(row?.textContent).toContain("新文件夹");
+    expect(row?.nextElementSibling?.getAttribute("data-testid")).toBe("empty-folder-well");
   });
 
   it("shows what is happening at a moment and what changes there", () => {

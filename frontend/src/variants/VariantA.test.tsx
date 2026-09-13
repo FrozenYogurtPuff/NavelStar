@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { emptyWork, work } from "../fixture";
 import { SessionProvider } from "../session";
@@ -303,6 +303,81 @@ describe("outline drilldown editing", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/子节点/)).toBeNull();
+  });
+
+  /**
+   * 普查（110-BE）那一条：父节点的属性默认是子树的并集、灰显，可以手动覆盖；**覆盖值和推导值不一致
+   * 时只提示、不阻止保存**。
+   *
+   * 上面三条问的是「提示说得对不对」，用的都是样例书里本来就对不上的那几处——没有一条是作者**亲手
+   * 覆盖**出一个对不上的值，更没有一条问「那一下存下去没有」。这一条从覆盖那一下走到底：
+   *
+   * - 看得见：按钮上当场是新值，计划检查把对不上的那一处点出来；
+   * - 存得下：那一笔 `PATCH` 真发出去，带着新的对应时间，横条上什么都没有。
+   *
+   * 把保存挡掉（不一致就不写），或者不一致时不出提示，这一条都红。
+   */
+  it("keeps an override that disagrees with the breakdown, and says so without stopping the save", async () => {
+    openPlan();
+    selectNode("青绫私信");
+    pickTimeVia("对应时间", /^选择 入司夜/);
+
+    expect(screen.getByRole("button", { name: "对应时间" })).toHaveTextContent("入司夜");
+    expandPlanChecks();
+    expect(
+      screen.getByText("本节点对应时间是「入司夜」，但子节点 2.1「南市放火」落在「南市火后」"),
+    ).toBeInTheDocument();
+
+    const patches = () =>
+      vi
+        .mocked(fetch)
+        .mock.calls.filter(
+          ([input, init]) =>
+            String(input) === "/api/plan-nodes/n3" &&
+            (init?.method ?? "GET").toUpperCase() === "PATCH",
+        )
+        .map(([, init]) => JSON.parse(String(init?.body)) as Record<string, unknown>);
+    // 改对应时间走合并器（防抖 300ms），等它真的发出去、走完一个来回。
+    await waitFor(() => expect(patches()).toHaveLength(1), { timeout: 3000 });
+    expect(patches()[0]).toMatchObject({ timePointId: "t1" });
+    await waitFor(() => expect(screen.getByTestId("save-status").textContent).not.toContain("保存中"));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  /**
+   * 普查（110-BE）那一条的详情那一半：一个计划节点对应的多处正文，在详情里都看得见、**删得掉**。
+   *
+   * 142-FE 量过：「看得见」早有守卫（详情只列第一处，现有四条当场红）；「删得掉」没有——把第 2 处
+   * 起那颗 × 拿掉，全量一条都不红，因为现有测试删的从来都是某个节点仅有的那一处。调度端 2026-09-13：
+   * 「F4b 补——并进这一单」。所以这一条删的是**第 2 处**：那一处不见了，别的几处原样、次序不变，
+   * 删的请求恰好一次、删的就是它。
+   */
+  it("deletes the second of several corresponding places, and only that one", async () => {
+    openPlan();
+    fireEvent.click(screen.getAllByRole("button", { name: /2\s*核心诡计/ })[0]);
+
+    /** 详情里每一处对应正文的那一格，去掉前面的序号（删掉一处之后序号会重排）。 */
+    const places = () =>
+      screen
+        .getAllByRole("button", { name: /^跳转到第 \d+ 处对应正文$/ })
+        .map((jump) => (jump.previousElementSibling?.textContent ?? "").replace(/^\d+\./, ""));
+    const before = places();
+    expect(before).toHaveLength(5);
+    expect(new Set(before).size).toBe(5);
+
+    fireEvent.click(screen.getByRole("button", { name: "删除第 2 处对应正文" }));
+    expect(places()).toEqual([before[0], ...before.slice(2)]);
+
+    const deletions = () =>
+      vi
+        .mocked(fetch)
+        .mock.calls.filter(([, init]) => (init?.method ?? "GET").toUpperCase() === "DELETE")
+        .map(([input]) => String(input));
+    await waitFor(() => expect(deletions()).toEqual(["/api/text-refs/ref-n8-2"]));
+    await waitFor(() => expect(screen.getByTestId("save-status").textContent).not.toContain("保存中"));
+    // 删完回来没对不上账、没回滚：横条上什么都没有，剩下那四处还是那四处。
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(places()).toEqual([before[0], ...before.slice(2)]);
   });
 
   // 这两条各守一件事，所以分开写：把编号删掉只有前一条会红，把「」删掉只有
