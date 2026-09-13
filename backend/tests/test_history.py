@@ -57,6 +57,7 @@ def test_uncovered_history_routes_round_trip(tmp_path: Path) -> None:
     restored = client.post(f"/history/{version_id}/restore")
     assert restored.status_code == 200
     assert restored.json()["beforeRestoreId"]
+    assert restored.json()["packageTitle"] == "初稿"
 
 
 def test_history_source_models_share_one_runtime_type() -> None:
