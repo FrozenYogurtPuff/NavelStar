@@ -226,6 +226,52 @@ describe("结构树 · 章字数跟着手上的草稿走", () => {
   });
 });
 
+/**
+ * 151-FE（浏览器回归里看到的）：在第 1 章末尾打一句，抬头、左栏、大纲的字数都跟着变，右栏「正在参考 →
+ * 关联正文」那一章还停在打字之前的数，切页不变，要退回书架重开才对上。
+ *
+ * 那个数是 `contextList.ts` 的 `chapterWords` 给的，而它**先读服务端载入时算好的 `wordCount`**，只有
+ * `wordCount` 为 0 才去数正文——打了字，`wordCount` 不会变。抬头和左栏读的是屏幕上的正文，两边就分了家。
+ */
+describe("字数 · 右栏「关联正文」和抬头是同一把尺", () => {
+  const added = "回归测试补一句。";
+
+  it("往正文里打字，右栏「关联正文」那一章的字数跟着动，和抬头那个数一样", () => {
+    openWrite();
+    const before = headerWordCount("青绫纸");
+
+    const editor = screen.getByRole("textbox", { name: "章节正文" });
+    editor.textContent = `${editor.textContent ?? ""}\n\n${added}`;
+    fireEvent.input(editor);
+
+    const after = headerWordCount("青绫纸");
+    expect(after).toBe(before + added.length);
+    expect(
+      within(row("第3章 青绫纸（当前章）")).getByText(`${after} 字`),
+    ).toBeInTheDocument();
+  });
+
+  /**
+   * 更要紧的那一半：数旧的时候，发给 agent 的那一章正文是不是也旧。照作者的顺序走——打字、等它存上、
+   * 再按发送——然后看出到线上的上下文清单里有没有刚打的那一句。
+   */
+  it("打字、存上、再发送：送出去的「关联正文」里就是刚打的那一句", async () => {
+    const calls = openWriteWithAgent();
+    const editor = screen.getByRole("textbox", { name: "章节正文" });
+    editor.textContent = `${editor.textContent ?? ""}\n\n${added}`;
+    fireEvent.input(editor);
+    // 等防抖把正文发出去、回来——作者看到的是顶栏「已保存」之后才按的发送。
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+    expect(
+      calls.some((call) => call.method === "PUT" && call.url.endsWith("/text")),
+    ).toBe(true);
+
+    expect(await sentContextText(calls)).toContain(added);
+  });
+});
+
 describe("字数 · 抬头和侧栏是同一把尺", () => {
   /**
    * 作者 2026-09-09 对着 dev server 实测报的：「侧边栏和正文标题栏旁边的章节字数

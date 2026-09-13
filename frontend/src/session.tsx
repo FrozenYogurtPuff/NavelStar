@@ -70,7 +70,6 @@ import { WorkHome } from "./packages/WorkHome";
 import type { TextEdit } from "./findReplace";
 import {
   defaultBeatColor,
-  manuscriptCharacterCount,
   remapBeatRangesAfterTextChange,
   shiftBeatRangesAcrossEdits,
 } from "./manuscript";
@@ -95,7 +94,7 @@ import {
   type StoryTime,
 } from "./model";
 import { defaultMoments } from "./pickers";
-import { buildCardEntry, buildOutlineEntry } from "./contextList";
+import { buildCardEntry, buildOutlineEntry, chapterWords } from "./contextList";
 import type {
   ContextEntry,
   ContextList,
@@ -4629,13 +4628,9 @@ function manualEntry(
     case "text": {
       const chapter = work.chapters.find((item) => item.id === target);
       if (chapter === undefined) return null;
-      // 和 `contextList.ts` 的 `chapterWords` 同一把尺，理由写在那边：`wordCount`
-      // 是服务端算好的（不算空白），兜底那一支也得用同一条 `/\s/g`，不能用
-      // `.length`，否则同一个数在「算过」和「还没算过」两种时候尺子不一样。
-      const words =
-        chapter.wordCount > 0
-          ? chapter.wordCount
-          : manuscriptCharacterCount(chapter.text, 0, chapter.text.length);
+      // 就是 `contextList.ts` 的 `chapterWords` 那一把尺，直接调它，不在这里再抄一份（151-FE：
+      // 从前这里抄的是「先读 `wordCount`」那一版，打了字数不跟着动，理由写在那边）。
+      const words = chapterWords(chapter);
       // 号连着一起写（`chapterLabel`）。同一张清单上不许有两种写法：`contextList.ts`
       // 那边的选区、章纲、`chapterEntry` 的 title 与 sendTitle 都已经这么改了，手动
       // 加入某一章这一条是漏网的第五处。给模型看的要是光秃秃的「入司」，而同一份清单

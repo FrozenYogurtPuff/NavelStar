@@ -402,17 +402,20 @@ function materialScore(material: Material, corpus: Corpus): number {
  * **这句一直是假的**：`wordCount` 从来不是作者自己填的，它一路都是服务端按正文算出
  * 来再回给前端的（`backend/text_metrics.py` 的 `manuscript_character_count`）。
  *
- * **兜底那一支不能删。** `session.tsx` 新建一章的时候会先在本地拼一个 `Chapter`，
- * 那一刻 `wordCount: 0`、`text: ""`，服务端还没算过；删掉兜底那一章就没有字数。
- * 但兜底改成了同一把尺（`manuscriptCharacterCount`，`/\s/g`，和后端那把空白类一字
- * 不差），不再是 `.length`——否则同一个数在「服务端算过」和「还没算过」两种时候用的
- * 是两把尺，正文里一个换行就能让它跳一下。`session.tsx` 里同一形状的那一处
- * （`case "text"` 底下的 `const words`）跟着一起改了。
+ * ~~**兜底那一支不能删。** …先读 `wordCount`，为 0 才数正文。~~ **2026-09-13 改成永远数正文（151-FE）。**
+ * `wordCount` 是服务端**载入那一刻**算好的数，作者打了字它不会跟着变：浏览器回归里在第 1 章末尾打一句，
+ * 抬头、左栏、大纲都跟上了，右栏「正在参考 → 关联正文」那一章还停在打字之前的数，退回书架重开才对上。
+ * 空包上新建的章不受影响，只是因为新章的 `wordCount` 起步是 0、恰好走了数正文那一支——看着像「有节拍的
+ * 章才不刷新」，其实是「服务端算过的章才不刷新」（151 在游离树里拆开量过：没节拍但 `wordCount > 0` 的
+ * 一章照样不刷新，有节拍但 `wordCount` 为 0 的一章照样刷新）。
+ *
+ * 所以只留一把尺：数这一刻清单里那一份正文（`useContextList` 已经把屏幕上的草稿拼进去），用抬头、左栏、
+ * 大纲同一个 `manuscriptCharacterCount`（`/\s/g`，和后端 `manuscript_character_count` 一字不差）。
+ * 正文载入时和 `wordCount` 是同一个数，打了字就跟着字走。`session.tsx` 手动加一章那一条也调这里，不再
+ * 自己抄一份。
  */
-function chapterWords(chapter: Chapter): number {
-  return chapter.wordCount > 0
-    ? chapter.wordCount
-    : manuscriptCharacterCount(chapter.text, 0, chapter.text.length);
+export function chapterWords(chapter: Chapter): number {
+  return manuscriptCharacterCount(chapter.text, 0, chapter.text.length);
 }
 
 /**
