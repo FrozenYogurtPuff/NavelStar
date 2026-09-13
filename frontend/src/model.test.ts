@@ -4,6 +4,7 @@ import {
   cardsAppearingAt,
   cardsChangingAt,
   cardsEndingAt,
+  chapterLabel,
   childrenOf,
   conceptText,
   currentStoryTime,
@@ -16,11 +17,13 @@ import {
   nodeLabel,
   nodeMention,
   nodeNumber,
+  normalizeChapterTitle,
   planNodesForChapter,
   projectCard,
   relationFacing,
   relationLabel,
   relationsOf,
+  timeDeleteAccount,
   timePointUsage,
   removeTimeSubtree,
   moveTimeNode,
@@ -45,6 +48,14 @@ import {
   timeTitle,
   versionAt,
 } from "./model";
+import type { Projection } from "./model";
+// 合同正文，不是 fixture：仓库根的 contracts/ 下那一份，后端读的是同一个文件。
+// `?raw` 而非 JSON import —— tsconfig 没开 resolveJsonModule，而 vite/client
+// 已经把 `*?raw` 声明成 string，不必为了读一份用例表去动编译配置。
+import goldenRaw from "../../contracts/projection-golden.json?raw";
+// 同上，另一份合同：剥系统编号这条规则前后端各有一份实现，这张表是共同判据。
+// 后端那一侧读它的是 `backend/tests/test_manuscript.py`。
+import chapterTitleCasesRaw from "../../contracts/chapter-title-cases.json?raw";
 import type {
   Beat,
   Chapter,
@@ -67,6 +78,7 @@ function chapter(overrides: Partial<Chapter> & { id: string }): Chapter {
     wordCount: 0,
     version: 0,
     timePointId: null,
+    outline: "",
     beats: [],
     text: "",
     ...overrides,
@@ -85,7 +97,7 @@ function beat(overrides: Partial<Beat> & { id: string }): Beat {
 }
 
 function volume(id: string, position = 0): Volume {
-  return { id, position, title: `卷 ${id}` };
+  return { id, position, title: `卷 ${id}`, outline: "" };
 }
 
 function ref(
@@ -674,7 +686,7 @@ describe("outline helper projections", () => {
         entry.node.title,
         entry.spans.map((span) => spanLabel(tree, span)),
       ]),
-    ).toEqual([["南市放火", ["第六章 对质"]]]);
+    ).toEqual([["南市放火", ["第6章 对质"]]]);
   });
 
   it("names the grandchild that holds the ref, not the child it sits under", () => {
@@ -691,7 +703,7 @@ describe("outline helper projections", () => {
         entry.node.title,
         entry.spans.map((span) => spanLabel(tree, span)),
       ]),
-    ).toEqual([["墨点是谁点的", ["第二章 名册 · 旧档"]]]);
+    ).toEqual([["墨点是谁点的", ["第2章 名册 · 旧档"]]]);
   });
 
   it("keeps every outside span of one descendant on that descendant", () => {
@@ -712,7 +724,7 @@ describe("outline helper projections", () => {
         entry.node.title,
         entry.spans.map((span) => spanLabel(tree, span)),
       ]),
-    ).toEqual([["南市放火", ["第四章 南市", "第六章 对质"]]]);
+    ).toEqual([["南市放火", ["第4章 南市", "第6章 对质"]]]);
   });
 
   it("returns the ordinal of the precise ref covering a point", () => {
@@ -744,48 +756,115 @@ describe("planNodesForChapter", () => {
 
 // --- tensed projection ------------------------------------------------------
 
-describe("project", () => {
-  it("reports a card as not yet present before its existsFrom", () => {
-    const card = tensed({ existsFrom: "t3" });
-    expect(project(work, card, "t1")).toEqual({ state: "not-yet" });
+// --- the shared projection contract -----------------------------------------
+
+// `contracts/projection-golden.json` 是投影语义的黄金用例表。后端
+// `backend/tests/test_projection.py` 逐条读同一份文件——两侧共用一份用例、各跑
+// 一遍，是「投影语义以 model.ts 为准、后端照抄」这句话唯一挡得住分叉的地方。
+// 只有一个读者的合同挡不住任何东西。
+//
+// 用例表自带 `timeNodes` 与 `cards`，是自包含的，不跑在 fixture 的世界里：
+// fixture 的时间线里没有 t7，而 t7 正是「树序先于 id 序」那条用例的全部内容。
+// 拿 fixture 去跑它，跑的就是另一条时间线。
+
+type GoldenExpected =
+  | { state: "not-yet" | "ended" }
+  | { state: "active"; text: string; as_of: string | null };
+
+type GoldenContract = {
+  /** 合同只钉住排序需要的字段；title / description 与投影无关。 */
+  timeNodes: (Pick<TimeNode, "id" | "parentId" | "position" | "kind"> &
+    Partial<Pick<TimeNode, "title" | "description">>)[];
+  cards: Record<string, Tensed>;
+  cases: {
+    name: string;
+    card: string;
+    time: string | null;
+    expected: GoldenExpected;
+  }[];
+  version_cases: {
+    name: string;
+    card: string;
+    time: string | null;
+    expected: { text: string; as_of: string | null };
+  }[];
+};
+
+const golden = JSON.parse(goldenRaw) as GoldenContract;
+
+/** 用例表描述的那条时间线，其余一律为空——投影只读 timeNodes。 */
+const goldenWork: Work = {
+  title: "projection-golden",
+  packageName: "projection-golden",
+  revision: 0,
+  volumes: [],
+  chapters: [],
+  timeNodes: golden.timeNodes.map((node) => ({
+    title: node.id,
+    description: "",
+    ...node,
+  })),
+  lines: [],
+  nodes: [],
+  concepts: [],
+  relations: [],
+  materials: [],
+  revisions: [],
+  context: [],
+  candidates: [],
+  analysis: [],
+  thread: [],
+};
+
+/** 合同写 `as_of`（后端的词），TS 读 `asOf`。整份合同只有这一个词要翻译。 */
+function asProjection(expected: GoldenExpected): Projection {
+  return expected.state === "active"
+    ? { state: "active", text: expected.text, asOf: expected.as_of }
+    : { state: expected.state };
+}
+
+describe("projection golden contract", () => {
+  it("carries cases for both projection shapes", () => {
+    // 用例表清空之后，下面两组 it.each 会一起消失，而「一条测试都没有」和
+    // 「测试全过」在报告里长得一模一样——这一条就是那个区别。
+    // 下界钉在实际条数上，所以删掉一条也红，不是只有清空才红。
+    expect(golden.cases.length).toBeGreaterThan(0);
+    expect(golden.version_cases.length).toBeGreaterThan(0);
+    expect(golden.cases.length).toBeGreaterThanOrEqual(20);
+    expect(golden.version_cases.length).toBeGreaterThanOrEqual(2);
   });
 
+  it("names only cards the contract defines", () => {
+    // 用例点名一张不存在的卡时，失败信息该说「卡没了」，而不是让 project()
+    // 拿着 undefined 去抛一句读不懂的话。
+    const defined = Object.keys(golden.cards);
+    [...golden.cases, ...golden.version_cases].forEach((entry) => {
+      expect(defined, entry.name).toContain(entry.card);
+    });
+  });
+
+  it.each(golden.cases)("project · $name", (entry) => {
+    expect(project(goldenWork, golden.cards[entry.card], entry.time)).toEqual(
+      asProjection(entry.expected),
+    );
+  });
+
+  it.each(golden.version_cases)("versionAt · $name", (entry) => {
+    expect(versionAt(goldenWork, golden.cards[entry.card], entry.time)).toEqual({
+      text: entry.expected.text,
+      asOf: entry.expected.as_of,
+    });
+  });
+});
+
+// 逐条投影语义已经在上面的黄金合同里跑过了。留在这里的只有合同够不到的两条：
+// 一条钉的是「初始早于最早的那个时间点」——合同里的 range_from 从 t3 起，
+// 不是最早的点，把 null 当成 rank 0 的实现照样能过；另一条走的是 fixture 里
+// 真正的 Relation 对象，合同的 relation 卡没有 not-yet 那一半。
+describe("project", () => {
   it("treats 初始 as earlier than every named time point", () => {
     const card = tensed({ existsFrom: "t0" });
     expect(project(work, card, null)).toEqual({ state: "not-yet" });
-  });
-
-  it("becomes active exactly at existsFrom", () => {
-    const card = tensed({ existsFrom: "t3" });
-    expect(project(work, card, "t3")).toMatchObject({ state: "active" });
-  });
-
-  it("reports a card as ended after its existsUntil", () => {
-    const card = tensed({ existsUntil: "t2" });
-    expect(project(work, card, "t2")).toMatchObject({ state: "active" });
-    expect(project(work, card, "t3")).toEqual({ state: "ended" });
-  });
-
-  it("carries the most recent earlier snapshot forward", () => {
-    const card = tensed({ snapshots: { t1: "早", t4: "晚" } });
-    expect(project(work, card, "t3")).toMatchObject({ text: "早", asOf: "t1" });
-    expect(project(work, card, "t5")).toMatchObject({ text: "晚", asOf: "t4" });
-  });
-
-  it("falls back to the 初始 description before the first snapshot", () => {
-    const card = tensed({ snapshots: { t4: "晚" } });
-    expect(project(work, card, "t1")).toMatchObject({
-      text: "初始描述",
-      asOf: null,
-    });
-  });
-
-  it("ignores snapshots pinned to a time point that no longer exists", () => {
-    const card = tensed({ snapshots: { "t-gone": "孤儿" } });
-    expect(project(work, card, "t5")).toMatchObject({
-      text: "初始描述",
-      asOf: null,
-    });
   });
 
   it("works the same for a relation as for a concept", () => {
@@ -1072,20 +1151,20 @@ describe("spanMention", () => {
   // 不一致，所以「只到章的」单写一条。
   it("brackets the whole label, beat and all", () => {
     expect(spanMention(work, { from: at("c2", "b3"), to: at("c2", "b3") })).toBe(
-      "「第二章 名册 · 旧档」",
+      "「第2章 名册 · 旧档」",
     );
   });
 
   it("brackets a span that stops at the chapter", () => {
     expect(spanMention(work, { from: at("c1"), to: at("c1") })).toBe(
-      "「第一章 入司」",
+      "「第1章 入司」",
     );
   });
 
   // 一处地方点一次名，所以跨段的区间也是一对括号，不是两对。
   it("keeps a range inside one pair of brackets, not two", () => {
     expect(spanMention(work, { from: at("c2"), to: at("c4") })).toBe(
-      "「第二章 名册 – 第四章 南市」",
+      "「第2章 名册 – 第4章 南市」",
     );
   });
 
@@ -1093,7 +1172,7 @@ describe("spanMention", () => {
   // 是那一半没有跟着动——包括它 · 两边的空格。
   it("leaves spanLabel bare, spaces and all", () => {
     expect(spanLabel(work, { from: at("c2", "b3"), to: at("c2", "b3") })).toBe(
-      "第二章 名册 · 旧档",
+      "第2章 名册 · 旧档",
     );
   });
 });
@@ -1157,8 +1236,11 @@ describe("currentStoryTime · carried", () => {
   });
 
   it("names the position it carried from", () => {
-    const fourth = work.chapters.find((item) => item.id === "c4")!;
-    expect(currentStoryTime(work, at("c5")).source).toBe(`沿用${fourth.title}`);
+    // 「沿用X」是屏幕上一整句话，旁边没有号可借，所以 X 自己带号
+    // （`buildCarriedTable` 走 `chapterLabel`）。写死「第4章 南市」不写
+    // `` `沿用${fourth.title}` ``：拿被测代码同一个字段去拼期望值，等于两边一起
+    // 错也不会红。
+    expect(currentStoryTime(work, at("c5")).source).toBe("沿用第4章 南市");
   });
 
   it("keeps carrying across several unmarked chapters", () => {
@@ -1370,7 +1452,26 @@ describe("timePointUsage", () => {
       textRefs: 0,
       chapters: 0,
       snapshots: 0,
+      bounds: 0,
     });
+  });
+
+  /**
+   * 确认框（`timePointUsage`）和删除之后的对账（`session.tsx` 的 `clearedAccount`）数的是同一份：
+   * `timeDeleteAccount`。青绫抵司上：快照 k1 / k3 / rel1，登场 k5 / rel1——rel1 两样都占，并起来就是
+   * 删除真正清掉的那 4 张卡（服务端 `cleared.cards` 的形状）。
+   */
+  it("counts the cards a deletion clears the way the reconciliation does: snapshots and 登场 / 退场 ends", () => {
+    const account = timeDeleteAccount(work, new Set(["t3"]));
+    expect(account.snapshotCards).toEqual(["concept:k1", "concept:k3", "relation:rel1"]);
+    expect(account.boundCards).toEqual(["concept:k5", "relation:rel1"]);
+    expect(account.cards).toEqual([
+      "concept:k1",
+      "concept:k3",
+      "concept:k5",
+      "relation:rel1",
+    ]);
+    expect(timePointUsage(work, "t3")).toMatchObject({ snapshots: 3, bounds: 2 });
   });
 });
 
@@ -1525,36 +1626,9 @@ describe("narrowing the existence range", () => {
     });
   });
 
-  it("keeps the version written at 登场那一刻 and at 退场那一刻", () => {
-    // 闭区间：端点本身在内，端点上写的那一版仍然有效。
-    expect(project(work, narrow, "t1")).toMatchObject({ asOf: "t1" });
-    expect(project(work, narrow, "t2")).toMatchObject({ asOf: "t2" });
-  });
-
-  it("falls back to 初始描述 when every version has been silenced", () => {
-    // 区间收成 [t1, t2]，而唯一一份版本在 t0：t1 读到的是初始描述，不是 bug。
-    const card = tensed({
-      description: "初始描述",
-      snapshots: { t0: "只此一版" },
-      existsFrom: "t1",
-      existsUntil: "t2",
-    });
-    expect(project(work, card, "t1")).toEqual({
-      state: "active",
-      text: "初始描述",
-      asOf: null,
-    });
-  });
-
-  it("leaves 初始描述 itself alone — it is bound to no moment", () => {
-    // 初始不绑定时间点，谈不上落在区间外，收得再窄也还在。
-    const card = tensed({
-      description: "初始描述",
-      existsFrom: "t5",
-      existsUntil: "t5",
-    });
-    expect(project(work, card, "t5")).toMatchObject({ text: "初始描述" });
-  });
+  // 端点在内、版本全被压住时回落初始、初始本身不受区间影响——这三条已经
+  // 是黄金合同的 narrow / only_outside / initial_only。这里只剩合同没有的：
+  // wide 那一侧的读数、放宽之后自己回来，以及 standingAt 与 project 同源。
 
   it("asks the same range question `project` asks", () => {
     // ⑫ 的判据就是 project 的状态，不是另一套区间比较。
@@ -1623,5 +1697,184 @@ describe("planNodeAtCaret", () => {
     );
     expect(currentStoryTime(scene, at("c-later")).tier).toBe("carried");
     expect(planNodeAtCaret(scene, at("c-later"))).toEqual({ kind: "none" });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// normalizeChapterTitle
+// ---------------------------------------------------------------------------
+
+/**
+ * 章名进系统之前先把「第X章/回/节/话/篇/部/集」那一截剥掉。作者 2026-09-10 的
+ * 裁决是号归系统按位置算，章名里再写一个就是两个号。
+ * 剥是**不出声**的：不提示、不拦，作者照写，系统照剥。
+ *
+ * 这些条不是随手挑的，一条挡一件事：
+ *
+ *  - 中文数字和阿拉伯数字都得认，编号单位则有 `章回节话篇部集` 七种。
+ *  - 单位后必须有空白、标点或行尾；「第三节课」里的「节」是名字，不能静默吃掉。
+ *  - 号和名字之间那一截分隔符不止空格：全角空格、`·`、`：`、`.`、全角横杠 `－` 都
+ *    出现过。
+ *  - **本来就没写号的章名，一个字都不能动。** 这一条是反着来的闸：剥的规则一旦写宽
+ *    （比如 `^第.+?章`），「第一个不重要的章节」这种名字会被吃掉半句，而且不出声。
+ *  - 剥完是空串是**合法结果**，不在这一层兜底成「未命名」：这里只负责剥，空的怎么办
+ *    由调用方定（`session.tsx` 的 `renameChapter` 是直接 `return`，一个请求都不发）。
+ *
+ * 后面六条是 2026-09-10 和后端对跑出来的分歧，一条一个字符：
+ *
+ *  - 「万」不在数字集里，「第一万章」整条留在名字里。长篇写得到这个号。
+ *  - 号里面允许有空白（`第\s*…\s*章`），作者敲「第 三 章」也得剥。
+ *  - 分隔符集缺全角横杠 `－`（U+FF0D），「第三章－南市」会剩下「－南市」。
+ *  - 另三条（TAB、`tavern`、`t恤`）反过来：**这边本来就对**，红的是后端——它把分隔
+ *    符集里的 `\t` 写成了字面的反斜杠加字母 t，于是真 TAB 漏掉、`t恤` 被剥成「恤」。
+ *    钉在这里是为了后端修好之后，两边确实落在同一个答案上。
+ *
+ * 同一份规则在 `backend/` 还有一份，两边的用例表是 `contracts/chapter-title-cases.json`。
+ * 上面这些条和那张表**不是同一份**：~~那张表手工核过一遍，两边对得上。~~ 那张表照不
+ * 出分歧——十三条输入对跑岔了六条，而表里那九条两边都过。那轮扩到十五条；七种
+ * 单位与词内边界这一轮再扩到三十二条，
+ * ~~但仍然**没有任何测试在读它**，真正照着表跑是后面另一单的事。在那之前，两边对得上
+ * 靠的是人核过一次：改这里不会惊动后端，改那张表也不会惊动这里。~~
+ *
+ * **表现在有人读了**：底下那个「合同用例表」describe 遍历它跑，一条不落（下面这一族
+ * 手写的十一条只覆盖「章」单位的代表形状；三十二条合同表才覆盖七种单位、词内边界、
+ * 全角字符与首尾空白。两族并存不是重复：
+ * **手写这一族每条带一句为什么，是给人读的；读表那一族是闸门**，be 往表里加一行，
+ * 这边自动跟着跑。
+ */
+describe("normalizeChapterTitle", () => {
+  it("中文数字写的号，连它后面那个空格一起剥掉", () => {
+    expect(normalizeChapterTitle("第三章 青绫纸")).toBe("青绫纸");
+  });
+
+  it("阿拉伯数字写的号一样剥，分隔符是间隔号也认得", () => {
+    expect(normalizeChapterTitle("第3章·南市")).toBe("南市");
+  });
+
+  it("两位数的号 + 全角空格", () => {
+    expect(normalizeChapterTitle("第十一章　火班")).toBe("火班");
+  });
+
+  it("本来就没写号的章名，一个字都不动", () => {
+    expect(normalizeChapterTitle("青绫纸")).toBe("青绫纸");
+  });
+
+  it("整条标题就是一个号，剥完是空串——空串是合法结果，不在这一层兜底", () => {
+    expect(normalizeChapterTitle("第三章")).toBe("");
+  });
+
+  it("号里有「万」——长篇写得到，数字集里少一个字它就整条留下", () => {
+    expect(normalizeChapterTitle("第一万章 名册")).toBe("名册");
+  });
+
+  it("号里面自己带空格：「第 三 章」照剥", () => {
+    expect(normalizeChapterTitle("第 三 章 青绫纸")).toBe("青绫纸");
+  });
+
+  it("分隔符是全角横杠 －（U+FF0D），不是半角那个", () => {
+    expect(normalizeChapterTitle("第三章－南市")).toBe("南市");
+  });
+
+  it("分隔符是真 TAB", () => {
+    expect(normalizeChapterTitle("第三章\t火班")).toBe("火班");
+  });
+
+  // 下面两条守的是**不该剥的**：分隔符集里有 `t` 的话，「tavern」会被剥成
+  // 「avern」、「t恤」会被剥成「恤」——名字被吃掉一个字，而且不出声。
+  it("名字以字母 t 开头，一个字母都不能少", () => {
+    expect(normalizeChapterTitle("第3章 tavern")).toBe("tavern");
+  });
+
+  it("名字是「t恤」这种字母打头的短名，同样一个字都不动", () => {
+    expect(normalizeChapterTitle("第3章 t恤")).toBe("t恤");
+  });
+});
+
+/**
+ * 剥系统编号这条规则**有两份实现**：这边 `model.ts` 的 `normalizeChapterTitle`，后端
+ * `backend/` 里的 `normalize_chapter_title`。上面那一族手写的十一条只钉住这一份。
+ *
+ * 这一族钉的是**两份实现之间那条缝**：两边读同一个文件、断同一批期望，任一边跑不过
+ * 表就红。在这之前那张表只有后端在读（`backend/tests/test_manuscript.py:27`），前端
+ * 这边只在注释里提了一句——于是「两边一致」靠的是人核过一次，不是闸门。2026-09-10
+ * 对跑过一次，十三条输入岔了六条，而当时表里那九条两边都过：**表照不出分歧，是因为
+ * 只有一边在照着它跑。**
+ *
+ * 表是**读进来的，不是抄进来的**。抄一份到这里就等于又多了第三份真相，改表不会惊动
+ * 它，它改了也不会惊动表。`?raw` 而非 JSON import：照文件头 `projection-golden.json`
+ * 那条既有做法（tsconfig 没开 `resolveJsonModule`）。
+ *
+ * 表是 be 的地盘，这边**只读**。表里某条的 `expected` 看着不对，是去找 be 谈，不是
+ * 改表让这边变绿——那是把合同倒过来写。
+ */
+type ChapterTitleCase = { input: string; expected: string };
+
+const chapterTitleCases = JSON.parse(chapterTitleCasesRaw) as {
+  cases: ChapterTitleCase[];
+};
+
+/**
+ * 真跑过的那些**行号**。底下「一条不落」那句断言拿它和表里的条数对。
+ *
+ * 记行号不记输入：表里万一有两行输入撞了（撞不撞是 be 那边的事），按输入去重会让
+ * 这个集合比表短一条，「一条不落」于是红在一件和它无关的事情上——闸门指错地方比
+ * 没有闸门更费人。
+ */
+const ranChapterTitleCases = new Set<number>();
+
+describe("normalizeChapterTitle · 合同用例表", () => {
+  /**
+   * 表读不进来、被清空、或者结构变了（`cases` 那个键没了），`it.each([])` 会一条都
+   * 不跑，而整个文件仍然是绿的——什么都没跑和全都跑过了，在退出码上长得一模一样。
+   */
+  it("用例表不是空的", () => {
+    expect(chapterTitleCases.cases.length).toBeGreaterThan(0);
+  });
+
+  it.each(
+    chapterTitleCases.cases.map((one, index) => [one.input, index, one] as const),
+  )("%j", (_input, index, one) => {
+    // 先记再断：这一条断言红了也算「跑过」，否则一条用例答错会连带把下面那句
+    // 「一条不落」也拖红，一处坏两处响，读的人分不清是漏跑了还是答错了。
+    ranChapterTitleCases.add(index);
+    expect(normalizeChapterTitle(one.input)).toBe(one.expected);
+  });
+
+  /**
+   * 上面那一句 `it.each` 今天遍历的是整张表，但**它不必永远是**：中间插一道
+   * `.filter(…)`、`.slice(…)`，或者把表拆成「前端管的」和「后端管的」两半，被跳过的
+   * 那些用例不会喊一声——测试照绿，而两边实际上已经不再对着同一批输入跑了。这一句
+   * 就是那道闸：跑过的条数和表里的条数必须相等。
+   */
+  it("表里一条都不落，跑过的条数和表里的条数相等", () => {
+    expect(ranChapterTitleCases.size).toBe(chapterTitleCases.cases.length);
+  });
+});
+
+/**
+ * 空章名那一支的兜底。
+ *
+ * **作者 2026-09-10 亲口点的**：导入一本抬头只写「第一章」「第二章」的 txt，那些章
+ * 剥完号就没有名字了，屏幕上要读成「第1章 未命名」，不是「第1章」后面跟一段空白。
+ * 库里存的仍是空串——空名不是坏数据，是还没起名，兜底只在**显示这一层**。
+ *
+ * 钉在 `chapterLabel` 上，不是钉在某个画面上：这句话怎么拼只有这一份（`model.ts`
+ * 的注释写着「否则这两条规矩要在四个地方各写一遍」），钉住这一份就等于钉住四处。
+ * 另一条边界（号是空的就整段省掉，不印「第章」）已经有别的测试在守，不重复。
+ */
+describe("chapterLabel · 空名兜底", () => {
+  const nameless: Work = {
+    ...work,
+    chapters: work.chapters.map((item) =>
+      item.id === "c1" ? { ...item, title: "" } : item,
+    ),
+  };
+
+  it("章名是空的，印「未命名」，不留一段空白", () => {
+    expect(chapterLabel(nameless, "c1")).toBe("第1章 未命名");
+  });
+
+  it("有名字的章不受影响，印的还是它自己的名字", () => {
+    expect(chapterLabel(nameless, "c3")).toBe("第3章 青绫纸");
   });
 });

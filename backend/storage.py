@@ -7,15 +7,21 @@ than a brand new empty book. New packages go through :func:`create_package`.
 from __future__ import annotations
 
 import json
+import re
+import shutil
 import sqlite3
+import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from .aggregate import aggregate_assembler
+from .text_metrics import manuscript_character_count
 
-CURRENT_SCHEMA_VERSION = 2
+CURRENT_SCHEMA_VERSION = 5
 PACKAGE_SUFFIX = ".navelstar"
 DB_FILENAME = "work.sqlite3"
 DERIVED_DIRNAME = "derived"
@@ -125,6 +131,69 @@ def _migration_1(conn: sqlite3.Connection) -> None:
     )
 
 
+def normalize_chapter_title(title: str) -> str:
+    """Strip a separated, system-owned chapter number from a stored title.
+
+    The unit must end at punctuation, whitespace, or the title's end: in
+    ``第三节课``, ``节`` is part of the name rather than a numbering unit. Keep
+    this boundary character set aligned with ``frontend/src/model.ts`` so an
+    optimistic rename and the persisted rename cannot disagree silently.
+    """
+    value = title.strip()
+    match = re.match(
+        r"^第\s*[0-9０-９零〇一二两三四五六七八九十百千万]+\s*[章回节话篇部集]"
+        r"(?![0-9０-９A-Za-zＡ-Ｚａ-ｚ一-鿿㐀-䶿])",
+        value,
+    )
+    if match is None:
+        return value
+    rest = value[match.end() :]
+    return re.sub(r"^[\s:：.．、·\-—－_]+", "", rest)
+
+
+def _renormalize_chapter_titles(
+    conn: sqlite3.Connection, *, preserve_bare_number: bool
+) -> None:
+    rows = conn.execute("SELECT id, title FROM chapter").fetchall()
+    for row in rows:
+        normalized = normalize_chapter_title(str(row[1]))
+        if normalized != row[1]:
+            # Migration 4 historically kept a bare number such as「第三章」.
+            # Migration 5 writes the empty title so old packages converge with TXT import.
+            if preserve_bare_number and not normalized:
+                continue
+            conn.execute("UPDATE chapter SET title = ? WHERE id = ?", (normalized, row[0]))
+
+
+def _migration_4(conn: sqlite3.Connection) -> None:
+    _renormalize_chapter_titles(conn, preserve_bare_number=True)
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_migration(version, applied_at) "
+        "VALUES (4, strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+    )
+
+
+def _migration_5(conn: sqlite3.Connection) -> None:
+    _renormalize_chapter_titles(conn, preserve_bare_number=False)
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_migration(version, applied_at) "
+        "VALUES (5, strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+    )
+
+
+def _migration_3(conn: sqlite3.Connection) -> None:
+    volume_columns = {row[1] for row in conn.execute("PRAGMA table_info(volume)")}
+    if "outline" not in volume_columns:
+        conn.execute("ALTER TABLE volume ADD COLUMN outline TEXT NOT NULL DEFAULT ''")
+    chapter_columns = {row[1] for row in conn.execute("PRAGMA table_info(chapter)")}
+    if "outline" not in chapter_columns:
+        conn.execute("ALTER TABLE chapter ADD COLUMN outline TEXT NOT NULL DEFAULT ''")
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_migration(version, applied_at) "
+        "VALUES (3, strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+    )
+
+
 def _migration_2(conn: sqlite3.Connection) -> None:
     conn.executescript(
         """
@@ -166,7 +235,13 @@ def _migration_2(conn: sqlite3.Connection) -> None:
     )
 
 
-MIGRATIONS: dict[int, Migration] = {1: _migration_1, 2: _migration_2}
+MIGRATIONS: dict[int, Migration] = {
+    1: _migration_1,
+    2: _migration_2,
+    3: _migration_3,
+    4: _migration_4,
+    5: _migration_5,
+}
 
 
 def _package_root(package_path: str | Path) -> Path:
@@ -200,6 +275,69 @@ def _open_connection(db_path: Path) -> sqlite3.Connection:
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA journal_mode=WAL")
     return conn
+
+
+@contextmanager
+def _readonly_database(db_path: Path) -> Iterator[sqlite3.Connection]:
+    """Read a package DB without SQLite creating sidecar files in the package."""
+    wal_path = db_path.with_name(f"{db_path.name}-wal")
+    if wal_path.is_file():
+        with tempfile.TemporaryDirectory() as directory:
+            copy = Path(directory) / db_path.name
+            shutil.copy2(db_path, copy)
+            shutil.copy2(wal_path, Path(directory) / wal_path.name)
+            # SQLite reconstructs private shared-memory state from the copied
+            # WAL; never open the package's live -shm file.
+            uri = f"file:{quote(str(copy), safe='/')}?mode=ro"
+            conn = sqlite3.connect(uri, uri=True)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys=ON")
+            try:
+                yield conn
+            finally:
+                conn.close()
+        return
+    uri = f"file:{quote(str(db_path), safe='/')}?mode=ro&immutable=1"
+    conn = sqlite3.connect(uri, uri=True)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys=ON")
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def package_updated_at(package_path: str | Path) -> str:
+    """Return the newest authoritative database file timestamp in UTC."""
+    root = _package_root(package_path)
+    paths = [root / DB_FILENAME]
+    wal = root / f"{DB_FILENAME}-wal"
+    if wal.is_file():
+        paths.append(wal)
+    updated = max(path.stat().st_mtime for path in paths)
+    return datetime.fromtimestamp(updated, tz=UTC).isoformat().replace("+00:00", "Z")
+
+
+def load_package_detail(package_path: str | Path) -> dict[str, Any]:
+    """Read the small package-list projection through a strictly read-only DB."""
+    root = _package_root(package_path)
+    db_path = root / DB_FILENAME
+    if not root.is_dir() or not db_path.is_file():
+        raise PackageNotFoundError("no readable package database")
+    with _readonly_database(db_path) as conn:
+        work = conn.execute("SELECT title FROM work WHERE id=1").fetchone()
+        if work is None:
+            raise PackageError("package has no work record")
+        chapter_rows = conn.execute("SELECT text FROM chapter").fetchall()
+        total = sum(manuscript_character_count(row[0]) for row in chapter_rows)
+    title = work[0] if isinstance(work[0], str) and work[0] else root.name.removesuffix(PACKAGE_SUFFIX)
+    return {
+        "name": root.name,
+        "title": title,
+        "chapterCount": len(chapter_rows),
+        "wordCount": total,
+        "updatedAt": package_updated_at(root),
+    }
 
 
 def connect(package_path: str | Path) -> sqlite3.Connection:
@@ -326,13 +464,13 @@ def _insert_seed(conn: sqlite3.Connection, seed: dict[str, Any]) -> None:
     )
     for i, item in enumerate(seed.get("volumes", [])):
         conn.execute(
-            "INSERT INTO volume VALUES(?,?,?)",
-            (item["id"], item.get("position", i), item["title"]),
+            "INSERT INTO volume(id,position,title,outline) VALUES(?,?,?,?)",
+            (item["id"], item.get("position", i), item["title"], item.get("outline", "")),
         )
     for i, item in enumerate(seed.get("chapters", [])):
         conn.execute(
-            "INSERT INTO chapter(id,volume_id,position,title,text,time_point_id) "
-            "VALUES(?,?,?,?,?,?)",
+            "INSERT INTO chapter(id,volume_id,position,title,text,time_point_id,outline) "
+            "VALUES(?,?,?,?,?,?,?)",
             (
                 item["id"],
                 item.get("volumeId"),
@@ -340,6 +478,7 @@ def _insert_seed(conn: sqlite3.Connection, seed: dict[str, Any]) -> None:
                 item["title"],
                 item.get("text", ""),
                 item.get("timePointId"),
+                item.get("outline", ""),
             ),
         )
         for j, beat in enumerate(item.get("beats", [])):
@@ -539,7 +678,7 @@ def _load_meta(conn: sqlite3.Connection) -> dict[str, Any]:
 def _load_volumes(conn: sqlite3.Connection) -> dict[str, Any]:
     return {
         "volumes": [
-            {"id": v["id"], "position": v["position"], "title": v["title"]}
+            {"id": v["id"], "position": v["position"], "title": v["title"], "outline": v["outline"]}
             for v in _rows(conn, "volume")
         ]
     }
@@ -577,8 +716,11 @@ def _load_chapters(conn: sqlite3.Connection) -> dict[str, Any]:
                 "volumeId": c["volume_id"],
                 "position": c["position"],
                 "title": c["title"],
+                "outline": c["outline"],
                 # Derived from `text`, never stored (design 1.3).
-                "wordCount": len(c["text"]),
+                # This is the same whitespace-free measure as frontend manuscriptCharacterCount;
+                # the author reported on 2026-09-09 that chapter counts did not match.
+                "wordCount": manuscript_character_count(c["text"]),
                 "version": c["version"],
                 "timePointId": c["time_point_id"],
                 "beats": beat_by_chapter.get(c["id"], []),

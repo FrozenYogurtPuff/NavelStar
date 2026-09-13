@@ -15,7 +15,7 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from .aggregate import cascade_registry
 from .cards import card_ids_referencing_time_nodes
@@ -71,7 +71,7 @@ def _node(conn: sqlite3.Connection, node_id: str) -> sqlite3.Row:
     row = conn.execute("SELECT * FROM time_node WHERE id=?", (node_id,)).fetchone()
     if row is None:
         raise TimeNodeNotFoundError("no such time node")
-    return row
+    return cast(sqlite3.Row, row)
 
 
 def _siblings(conn: sqlite3.Connection, parent_id: str | None) -> list[sqlite3.Row]:

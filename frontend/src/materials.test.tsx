@@ -45,8 +45,16 @@ function stubService(respond: (call: Call) => Response = () => accepted()): Call
   return calls;
 }
 
+/**
+ * 这一页自己发出去的写请求，按方法筛。
+ *
+ * `/agent/` 那几趟摘掉：世界观页的右栏上现在挂着「协作」（2026-09-09 起三个页面
+ * 同一份），它一挂上来就自己去探一次模型、读一次这条脉络的记录。那几趟跟「资料改
+ * 了有没有出去」是两件事，留在名单里只会让这一份测试跟着协作那边的实现走——它一
+ * 多发一趟，这里第一条 POST 就成了别人的。
+ */
 const writes = (calls: Call[], method: string) =>
-  calls.filter((call) => call.method === method);
+  calls.filter((call) => call.method === method && !call.url.includes("/agent/"));
 
 function openMaterials(seed: Work = work) {
   render(
@@ -54,16 +62,23 @@ function openMaterials(seed: Work = work) {
       <VariantA />
     </SessionProvider>,
   );
-  fireEvent.click(screen.getByRole("button", { name: /^资料/ }));
+  // 这一格的切换从左列顶上搬到了顶栏，名字也从「资料」改成了作者定的「参考资料」。
+  fireEvent.click(screen.getByRole("button", { name: "参考资料" }));
 }
 
 const body = () => screen.getByLabelText("资料正文") as HTMLTextAreaElement;
 const title = () => screen.getByLabelText("资料标题") as HTMLInputElement;
 const useWhen = () => screen.getByLabelText("何时参考") as HTMLInputElement;
 
-/** The 资料 list in the sidebar, by card name. */
+/**
+ * The 资料 list in the left-hand pane, by card name.
+ *
+ * 世界页上现在有两个 landmark：左边这份列表，和右边那条统一侧边栏（它有自己的
+ * `aria-label`）。不加限定的 `getByRole("complementary")` 会同时撞上两个，所以这里
+ * 明说要的是**左边那一份**。
+ */
 const listed = () =>
-  within(screen.getByRole("complementary"))
+  within(screen.getAllByRole("complementary")[0])
     .getAllByRole("button")
     .map((button) => button.textContent ?? "");
 
@@ -180,7 +195,27 @@ describe("资料 · editing reaches the package", () => {
     fireEvent.click(screen.getByRole("button", { name: "删除资料" }));
 
     expect(title().value).toBe(kept);
-    expect(calls).toHaveLength(0);
+
+    /*
+     * 删是**异步**出去的（上一条要 `waitFor` 才等得到那次 DELETE），所以问「有没有
+     * 出去」之前得先让写入链走一拍。原来那一句 `expect(calls).toHaveLength(0)` 紧贴
+     * 着点击写，其实从来没问到网络这一头——它绿是因为世界观页当时一个字也不往外发。
+     */
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    /*
+     * 这一页的侧边栏上现在挂着「协作」和「正在参考」（2026-09-09 起三个页面同一份；
+     * 上一版这里挂的是「变更清单」，那一格整个撤了）。「协作」一挂上来就自己往
+     * `/api/agent/*` 发几趟——读记录是 GET，探模型是 POST，两样都跟这一条问的事
+     * 没有关系。所以判据收窄到「拒绝之后**这一页自己**一个写请求都没出去，也没有
+     * 人碰过 `/materials`」。真删了的话那是 `DELETE /api/materials/m1`，两句都会红。
+     */
+    expect(
+      calls.filter((call) => call.method !== "GET" && !call.url.includes("/agent/")),
+    ).toHaveLength(0);
+    expect(calls.filter((call) => call.url.includes("/materials"))).toHaveLength(0);
   });
 });
 

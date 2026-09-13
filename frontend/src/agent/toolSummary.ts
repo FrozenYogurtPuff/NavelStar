@@ -1,0 +1,1279 @@
+/**
+ * `· 工具：{name}` 后面那半句 —— 逐个工具写死的句式。
+ *
+ * 句式表是作者定的文案，原表在 `prd.md` §3，**这里不复述也不改写**：改文案改
+ * 那张表，不改这个文件里的字符串。设计上的两条边界在 `design.md` §5。
+ *
+ * 为什么不许有兜底文案（`design.md` §5、判据 6）：不认识的工具编一句通用话
+ * （「调用了工具」之类）**比留空更糟，它看起来像知道**。留空是诚实的「我不认识
+ * 这个工具」，兜底是假装认识。所以这个函数认不出来时返回 `null`，调用方拿到
+ * `null` 就只显示工具名。
+ *
+ * 纯函数、不进组件、不依赖 React。`{章节名}` 也不在这里查——由调用方传
+ * `lookupChapterName` 进来（`design.md` §4.3 记着这么做的代价：章节改名后回看
+ * 历史轮次显示的是**现在**的名字）。`{时刻标题}` 同理，走 `lookupTimePointTitle`，
+ * `{概念标题}` / `{关系标签}` / `{节点标题}` 走 `lookupCardLabel`，代价都是同一条。
+ * 「（带 N 个子节点）」里那个数走 `lookupPlanNodeDescendantCount`，同上。
+ *
+ * `args` 是**解析之后**的东西：`ToolTrace.args`（`rounds.ts:34`）存的是原样
+ * JSON 文本，调用方 `JSON.parse` 之后再递进来。解不开、或解出来不是 dict，
+ * 照样走 `null` 那一支。
+ */
+
+/** 拿 `chapter_id` 到已加载的作品树里换章节名；换不到给 `null`。 */
+export type LookupChapterName = (chapterId: string) => string | null;
+
+/**
+ * 拿 `beat_id` 到已加载的作品树里换节拍标题；换不到给 `null`。
+ *
+ * 节拍是章的下一级（`types.ts` 的 `Beat`）。`read_context_list` 的焦点在合同里是
+ * **摊平的一对** `chapter_id` / `beat_id`（`NarrativePoint`，`beatId: null` 就是
+ * 章级焦点），所以这一个总是和 `lookupChapterName` 一起用。
+ */
+export type LookupBeatTitle = (beatId: string) => string | null;
+
+/** 拿时刻 id 到已加载的时间轴里换标题；换不到给 `null`。 */
+export type LookupTimePointTitle = (timePointId: string) => string | null;
+
+/**
+ * 拿一个卡片 / 计划节点 id 到已加载的作品树里反查。查不到给 `null`。
+ *
+ * `kind` 是**查到的东西实际是什么**，不是调用方猜的。提议里 AI 自己报的那个
+ * `target.kind` 会错，而且后端已经不再信它（波 B：卡的 `concept`/`relation` 改成
+ * 由 id 反查——id 已经唯一确定了这张卡，让 AI 再报一遍只是白送一个错误来源）。
+ * 这一侧跟着它走：**查得到就以查到的为准，查不到才退回 AI 报的那个词。**
+ *
+ * 撞名（同一个 id 既是概念又是关系）在这里不报错、也不「不敢替你选」：那是后端
+ * 提议路径上的事。这里只是印一行字，为了印一行字把整句话吞掉是赔本的。
+ *
+ * **资料卡是第四种**（`design.md` §4.3 只写了三种，那是 124-FE 之前的账）。加它进来
+ * 不是为了让 `read_material` 好看一点，是为了让 `kind` 这一栏有**四支读工具各自的族**
+ * 可分：在这之前「查到了」等于「印它的标题」，于是一次 `read_material` 报了概念卡的
+ * id，屏幕上会印出那张概念卡的标题——而后端那一次其实什么都没找到。理由整段写在
+ * 下面 `SETTING_CARD_KINDS` 那一段。
+ */
+export type CardKind = "concept" | "relation" | "plan.node" | "material";
+
+export type LookupCardLabel = (id: string) => { kind: CardKind; label: string } | null;
+
+/**
+ * 四支读工具各自认哪一族。**这三张表是这一单的承重墙**，不是三个顺手的别名。
+ *
+ * 后端那四支查的是**三张不同的表**（`agent_tools.py`）：`read_setting_card` 和
+ * `read_card_versions` 查 `_cards`（概念 + 关系合在一张表里），`read_plan_node` 查
+ * `nodes`，`read_material` 查 `materials`。四支**查不到的时候都不抛异常**——回的是
+ * 一个 `found: False` 的 dict。不抛就一定被记进本轮，`CollabThread.tsx:776` 照着 args
+ * 把那一行印出来。于是「后端那一次其实什么都没找到」这件事，在屏幕上唯一的痕迹就是
+ * 这一行；它要是印着一张**别族**卡的现在的标题（`read_material` 报了概念卡 `k1`，
+ * 印出「读取资料卡 · 沈砚」），作者读到的是一件没发生的事——比印一串 id 更糟，因为
+ * 它看起来像查到了。
+ *
+ * 所以这一侧照着后端的分表走：反查回来的 `kind` 不在这一支的族里，就**当查不到**，
+ * 退回原样显示 `title_or_id`（同 `chapterName` / `timePointTitle` 那条规矩）。
+ *
+ * 摘要行（`cardTitleSummary`）和「根据」行（`cardBasis`）**吃的是同一张表**，不是
+ * 两侧各写一份同样的名单：写两份就是给两侧留了一条悄悄走散的路，而 123 立的那条
+ * 「同一次调用两行说的是同一张卡」正是靠两侧只走同一条路维持的。
+ *
+ * 概念和关系合成一张 `SETTING_CARD_KINDS`，不是图省事——界面上这两样一直合称
+ * 「设定卡」，后端也把它们放在同一张 `_cards` 里。拆成两张会让 `read_setting_card`
+ * 报一张关系卡的 id 时退回 id，而后端那一次是**真的查到了**。
+ */
+const SETTING_CARD_KINDS: readonly CardKind[] = ["concept", "relation"];
+const PLAN_NODE_KINDS: readonly CardKind[] = ["plan.node"];
+const MATERIAL_KINDS: readonly CardKind[] = ["material"];
+
+/**
+ * 拿计划节点 id 换**整棵子树的后代数、不含自己**；节点已经不在树上就给 `null`。
+ *
+ * 只有 `propose_plan_node_remove` 用得着它。那半句「（带 N 个子节点）」存在的理由
+ * 只有一个——警告这一删会连带整棵子树，而摘要行是作者点「采纳」之前看到的最后一行
+ * 字。所以口径要和后端一致：对齐 `change_set.py` 里 `plan.node.remove` 的
+ * `descendants`（BFS 铺开**全部层级**，不只直接子女）。接线那一侧用
+ * `subtreeOf(work, node).length - 1`——`model.ts` 的 `subtreeOf` 含自己。
+ *
+ * 回 `null` 是「查不到这个节点」，回 `0` 是「查得到，是个叶子」。两者句子里的结果
+ * 一样（都不印那块括号），但它们不是同一件事，所以不合并成一个 `0`：合并之后
+ * 「树没加载出来」和「真的没有子节点」在这一层就分不开了。
+ *
+ * **它排在参数表最末尾，但下面那条「同型参数别插在中间」的顾虑在它身上不成立**：
+ * 它回的是 `number | null`，和另外四个都不同型，传反了编译不过。排在最后只是因为
+ * 它是后来的——原来那五个参数一个都不动，调用处不会因为插队而错位。
+ */
+export type LookupPlanNodeDescendantCount = (id: string) => number | null;
+
+/**
+ * 五个查表都是**必填**参数，没有缺省值。
+ *
+ * 给缺省值（`() => null` 之类）会让「上面某一层忘了接线」这件事悄无声息：句子照样
+ * 出得来，只是从此永远印 id。少一个参数编译不过，比印了半年 id 才被发现便宜。
+ *
+ * `lookupBeatTitle` 排在**最后**，不挨着 `lookupChapterName`——虽然那两个语义上是
+ * 一对。理由是类型：四个里有三个的类型一模一样（`(id: string) => string | null`），
+ * 插在中间的话，调用处顺序传反了**编译器一声不吭**，句子照样出得来，只是章名和
+ * 节拍名对调。加在末尾，原来那五个参数一个都不动，没有传反的余地。
+ *
+ * `lookupPlanNodeDescendantCount` 同样排在末尾，理由见它自己那一段——它和那三个
+ * 不同型，传反了编译不过，末尾这个位置只是为了不让已有的调用处错位。
+ *
+ * `nowTimeId` 是第八个，也**必填**，理由和那五个查表是同一条：给个 `null` 缺省，
+ * 「上面某一层忘了接线」就再也不会被发现——`at: "now"` 会安安静静落回「初始」，
+ * 屏幕上那句话看着完全正常，只是它说的是**另一刻**。八个参数我也不喜欢；打包成
+ * 一个对象要改一百多条调用的形状，那笔账更贵，而且改的是测试不是产品代码。
+ */
+export function toolSummary(
+  name: string,
+  rawArgs: unknown,
+  lookupChapterName: LookupChapterName,
+  lookupTimePointTitle: LookupTimePointTitle,
+  lookupCardLabel: LookupCardLabel,
+  lookupBeatTitle: LookupBeatTitle,
+  lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount,
+  nowTimeId: string | null,
+): string | null {
+  if (!isDict(rawArgs)) return null;
+
+  // `now` 在**进 switch 之前**就换成真的时刻 id：一条规矩，一个地方。下面每一支
+  // 看见的都已经是一个正经 id，`origin` / `forever` 那两支一行都不用改。
+  const args = resolveNowAlias(rawArgs, nowTimeId);
+
+  switch (name) {
+    case "search_text":
+      return searchTextSummary(args);
+    case "read_chapter":
+      return readChapterSummary(args, lookupChapterName);
+    case "read_setting_card":
+      return cardTitleSummary(args, lookupCardLabel, "读取设定卡 · ", SETTING_CARD_KINDS);
+    case "read_plan_node":
+      return cardTitleSummary(args, lookupCardLabel, "读取计划节点 · ", PLAN_NODE_KINDS);
+    case "read_material":
+      return cardTitleSummary(args, lookupCardLabel, "读取资料卡 · ", MATERIAL_KINDS);
+    case "read_timeline":
+      return readTimelineSummary(args, lookupTimePointTitle);
+    case "read_card_versions":
+      return readCardVersionsSummary(args, lookupCardLabel);
+    case "read_context_list":
+      return readContextListSummary(
+        args,
+        lookupChapterName,
+        lookupBeatTitle,
+        lookupTimePointTitle,
+      );
+    case "propose_text_change":
+      return proposeTextChangeSummary(args, lookupChapterName);
+    case "propose_description_change":
+      return proposeDescriptionChangeSummary(args, lookupTimePointTitle, lookupCardLabel);
+    case "propose_time_point_add":
+      return proposeTimePointAddSummary(args, lookupTimePointTitle);
+    case "propose_time_point_move":
+      return proposeTimePointMoveSummary(args, lookupTimePointTitle);
+    case "propose_time_point_rename":
+      return echoTimePointSummary(args, lookupTimePointTitle, "提议改时间点 · ");
+    case "propose_time_point_remove":
+      return echoTimePointSummary(args, lookupTimePointTitle, "提议删时间点 · ");
+    case "propose_card_existence":
+      return proposeCardExistenceSummary(args, lookupCardLabel, lookupTimePointTitle);
+    case "propose_plan_node_add":
+      return proposePlanNodeAddSummary(args, lookupCardLabel);
+    case "propose_plan_node_remove":
+      return proposePlanNodeRemoveSummary(args, lookupCardLabel, lookupPlanNodeDescendantCount);
+    case "propose_plan_node_move":
+      return proposePlanNodeMoveSummary(args, lookupCardLabel);
+    case "propose_relation_add":
+      return proposeRelationAddSummary(args, lookupCardLabel);
+    case "propose_relation_remove":
+      return proposeRelationRemoveSummary(args, lookupCardLabel);
+    default:
+      // 未登记的工具。**这一支永远只返回 null**——见文件头。
+      return null;
+  }
+}
+
+/**
+ * 「根据：」那一块里的一行——**这一轮真的读过的那一样东西叫什么**。
+ *
+ * 和 `toolSummary` 是两种语气，不是一句话的长短两版，别把它做成 `toolSummary`
+ * 的截断：`toolSummary` 说的是**这一次做了什么**（`读取 第三章 入司 第 12–13 段`，
+ * 一个动作），这里说的是**那一样东西是什么**（`第三章 入司 · 第 12 段`，一个出处）。
+ * 出处后面会被作者拿去核对，所以它得像个索引，不像一句旁白。
+ *
+ * **只认八个读工具。十二个 `propose_*` 一律 `null`**——一条提议不是根据，它是
+ * 这一轮的产物；把它列进「根据」等于说 agent 参考了自己刚写的东西。提议照旧流进
+ * 变更清单那一格，那一块这里不碰。未登记的工具同 `toolSummary`：`null`，不编。
+ *
+ * 参数表和 `toolSummary` **一模一样、顺序也一样**，八个全必填。`lookupBeatTitle`
+ * 和 `lookupPlanNodeDescendantCount` 这一侧今天一个字都用不上（节拍名只有
+ * `read_context_list` 的句子要，而这一行不带焦点；子节点数只有 `propose_plan_node_remove`
+ * 要，那一族这里全是 `null`），仍然收着：两个函数在调用处永远是挨着调的，形状一样
+ * 就没有传岔的余地；给它们省掉，哪天「根据」那一行要说节拍了，调用处得改形状，
+ * 而改形状正是最容易把三个同型查表传反的那一刻（同 `toolSummary` 那段）。
+ */
+export function basisLine(
+  name: string,
+  rawArgs: unknown,
+  lookupChapterName: LookupChapterName,
+  lookupTimePointTitle: LookupTimePointTitle,
+  lookupCardLabel: LookupCardLabel,
+  lookupBeatTitle: LookupBeatTitle,
+  lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount,
+  nowTimeId: string | null,
+): string | null {
+  if (!isDict(rawArgs)) return null;
+
+  // 同 `toolSummary`：`now` 在进 switch 之前就换成真的时刻 id，一条规矩一个地方。
+  const args = resolveNowAlias(rawArgs, nowTimeId);
+
+  switch (name) {
+    case "read_chapter":
+      return chapterBasis(args, lookupChapterName);
+    case "read_setting_card":
+      return cardBasis(args, lookupCardLabel, "设定卡", SETTING_CARD_KINDS);
+    case "read_card_versions":
+      return cardBasis(args, lookupCardLabel, "设定卡 · 历次改动", SETTING_CARD_KINDS);
+    case "read_plan_node":
+      return cardBasis(args, lookupCardLabel, "计划节点", PLAN_NODE_KINDS);
+    case "read_material":
+      return cardBasis(args, lookupCardLabel, "资料", MATERIAL_KINDS);
+    case "read_timeline":
+      return timelineBasis(args, lookupTimePointTitle);
+    case "search_text":
+      return searchBasis(args);
+    case "read_context_list":
+      // 清单那一份**整份就是一样东西**，不按焦点拆：作者要核的是「这一轮送出去的
+      // 是哪一份」，而那一份原文就摆在下面的抽屉里（`本轮上下文清单`），这一行只
+      // 负责说它在场。焦点进这一行会和 `toolSummary` 那句重复，而且长得多。
+      return "本轮上下文清单";
+    default:
+      // 十二个 `propose_*` 和所有未登记的工具都落在这里。**这一支永远只返回 null。**
+      return null;
+  }
+}
+
+/**
+ * 「根据」那一行里的章：`第三章 入司` / `第三章 入司 · 第 12 段` / `第三章 入司 · 第 12–14 段`。
+ *
+ * 段号换算走 `paragraphRange`，**这里一个 `+ 1` 都没有**，理由见那一段。
+ *
+ * `first === last` 收成一个段号（`第 12 段`），不印 `第 12–12 段`：一段就是一段，
+ * 写成区间是在说「这里有好几段」。这一支同时盖住两种 args——`[11, 12)`（作者在
+ * 派工单里点名的那一支）和只给上界的 `[0, 1)`（那一支单子的表里没有，但它落在
+ * 同一条规矩下，另立一支只会多一种说法）。
+ */
+function chapterBasis(args: Dict, lookupChapterName: LookupChapterName): string | null {
+  const chapterId = requiredString(args, "chapter_id");
+  if (chapterId === null) return null;
+  const name = chapterName(chapterId, lookupChapterName);
+
+  const range = paragraphRange(args);
+  if (range === MALFORMED) return null;
+
+  switch (range.kind) {
+    case "whole":
+      return name;
+    case "head":
+      return `${name} · ${paragraphClause(1, range.last)}`;
+    case "tail":
+      return `${name} · 第 ${range.first} 段起`;
+    case "span":
+      return `${name} · ${paragraphClause(range.first, range.last)}`;
+  }
+}
+
+/** 见 `chapterBasis`：一段印一个号，多段才印区间。 */
+function paragraphClause(first: number, last: number): string {
+  return first === last ? `第 ${first} 段` : `第 ${first}–${last} 段`;
+}
+
+/**
+ * 卡 / 计划节点 / 资料那四支共用的形状：`沈砚（设定卡）`、`入司这一段（计划节点）`、
+ * `唐代官制（资料）`、`沈砚（设定卡 · 历次改动）`。
+ *
+ * **走 `cardLabel`，不原样回显 `title_or_id`。** 「根据」这一行是作者拿去核对的
+ * 索引，印一串 ULID 等于没说；`cardLabel` 查得到就印现在的标题，查不到才退回原值
+ * （同 `chapterName` / `timePointTitle` 那条规矩）。
+ *
+ * ~~⚠️ `toolSummary` 那四支今天**没有**走 `cardLabel`（`echoSummary` /
+ * `readCardVersionsSummary` 把 `title_or_id` 原样回显），所以同一次调用在摘要行和
+ * 这一行上可能一个印 id、一个印标题。那是那四支自己的账，不在这一单的范围里。~~
+ * 那笔账已经还了：摘要行那四支现在也走 `cardLabel`（经 `cardTitleSummary`），
+ * **同一次调用在摘要行和这一行上印的是同一个名字**。这一条不是靠两边各写一遍同样
+ * 的代码维持的，是靠两边都只经过 `cardLabel`；钉住它的是
+ * `toolSummary.test.ts` 里「同一次调用，摘要行和「根据」行说的是同一张卡」——
+ * **只改其中一侧，那条就红。**
+ *
+ * ~~`read_material` 这一支**注定查不到**：`LookupCardLabel` 只认概念、关系、计划节点
+ * 三种（见它自己那一段，照 `design.md` §4.3），不认资料卡。于是资料那一行退回原值。
+ * 好在这个参数叫 `title_or_id`，模型多半直接写标题，退回原值通常仍然是个人话；
+ * 真写了 id 就会露出一串 ULID。补不补第六张查表是另一件事，不在这一单里定。~~
+ * 那张表已经补了：`LookupCardLabel` 认第四种 `"material"`，接线在
+ * `VariantAWrite.tsx` 的 `planWork.materials` 那一支。于是资料这一行**真的能查到、
+ * 也真的能查不到**，不再是一段没有变异抓得住的死码。
+ *
+ * `kinds` 是这一支认哪一族（见 `SETTING_CARD_KINDS` 那一段）。**四支各传各的，不许
+ * 缺省**：缺省意味着「哪一族都认」，而那正是这一单要治的那个错位。
+ */
+function cardBasis(
+  args: Dict,
+  lookupCardLabel: LookupCardLabel,
+  kindWord: string,
+  kinds: readonly CardKind[],
+): string | null {
+  const titleOrId = requiredString(args, "title_or_id");
+  if (titleOrId === null) return null;
+  return `${cardLabel(titleOrId, lookupCardLabel, kinds)}（${kindWord}）`;
+}
+
+/**
+ * `时间轴` / `时间轴 · 在「元和三年春」`。
+ *
+ * 没给 `at` 不是残缺的 args，是另一件事（整条时间轴），同 `readTimelineSummary`。
+ * 给了就走 `timePointLabel`——`origin` 印「初始」，别的换标题，换不到退回 id。
+ */
+function timelineBasis(args: Dict, lookupTimePointTitle: LookupTimePointTitle): string | null {
+  const at = args["at"];
+  if (at === null || at === undefined) return "时间轴";
+
+  const timePointId = requiredString(args, "at");
+  if (timePointId === null) return null;
+  return `时间轴 · 在「${timePointLabel(timePointId, lookupTimePointTitle)}」`;
+}
+
+/**
+ * `搜索「喝酒」` / `搜索「喝酒」 · 限 3 章`。
+ *
+ * 搜索的「根据」是**这一次搜了什么**，不是搜出了什么：搜出来的那几段各自是不是
+ * 根据，要看 agent 接着有没有真的去读它们——读了就有各自的 `read_chapter` 那一行。
+ * 把命中条数写进这一行，等于替它认下了一批它可能一眼都没看的段落。
+ *
+ * `chapter_ids` 缺省和空数组折进同一支，抄的是 `searchTextSummary`：两种写法后端
+ * 读回来是同一个范围，界面上说成两句话，作者会以为发生了两件事。
+ */
+function searchBasis(args: Dict): string | null {
+  const keyword = requiredString(args, "keyword");
+  if (keyword === null) return null;
+
+  const chapterIds = args["chapter_ids"];
+  if (chapterIds === null || chapterIds === undefined) return `搜索「${keyword}」`;
+  if (!Array.isArray(chapterIds)) return null;
+  if (chapterIds.length === 0) return `搜索「${keyword}」`;
+  return `搜索「${keyword}」 · 限 ${chapterIds.length} 章`;
+}
+
+/**
+ * 一轮的工具调用 → 「根据：」那一块要印的几行。纯函数，顺序就是调用顺序。
+ *
+ * **作者 2026-09-11 裁决：读过的全都列，一样不落。** 他选中的那一屏是五行——两章
+ * 正文、两张设定卡、一次搜索——「（这一轮它翻过的，一样不落）」。所以这一层**只有
+ * 两把闸**：没读到的（第 1 步）不算读过，完全重复的（第 4 步）不说两遍。除此之外
+ * 一律不筛，**尤其不许按「模型自己说它用了哪几处」来挑**——这一行行是软件记下来
+ * 的，AI 编不了；按它的自述挑，这一块就退回成又一段 AI 生成的字。
+ *
+ * 代价是明说过、也被接受了的：有时会有五六行，其中两三行其实没派上用场。
+ *
+ * 五步，每一步都有它自己的用例（判据见派工单 §八）：
+ *
+ * 1. **`missed` 的那次不算根据。** 查不到的那一次读，agent 手上什么都没拿到；把它
+ *    列进「根据」，等于告诉作者「我读了沈砚这张卡」，而事实是那张卡不存在。
+ *    `rounds.ts` 的 `hiddenFromAuthor` 挡不住它——那一条只认 `error`，`found: false`
+ *    在它眼里是一次正常返回（那是对的，工具列表里它该在场）。
+ * 2. **`args` 解不开就跳过**，不编。同文件头那条：编一句比留空更糟。
+ * 3. `basisLine` 说不出来（`propose_*`、未登记的工具、残缺的 args）就跳过。
+ * 4. **完全相同的行去重，保留第一次出现的位置。** 一轮里 agent 常常把同一章读两
+ *    遍（先整章、再回头读同一段），两行一模一样的字在屏幕上只是噪音，而它并没有
+ *    多说一样东西。不同的行哪怕挨着也各留各的。
+ * 5. **不排序。** 调用顺序就是 agent 的推理顺序，按字典序或按工具名重排一遍，作者
+ *    就再也看不出它是先搜后读还是先读后搜。
+ *
+ * 参数收的是**结构上够用的最小类型**，不是 `ToolTrace`：这一层只需要三个字段，
+ * 收具体类型会把 `agent/rounds.ts` 拴死在 `toolSummary.ts` 上。写成泛型约束而不是
+ * `tools: readonly { name; args; missed }[]` 是**必须的，别顺手改简单**——理由和
+ * `history/versions.ts` 的 `versionTitle` 一模一样（那一段 docstring 讲得更细）：
+ * 后者会触发 TypeScript 对**新鲜对象字面量**的多余属性检查，调用处直接写一个带
+ * 别的字段的字面量进来就是 `TS2353`，而那正是测试里最自然的写法。
+ */
+export function basisLines<
+  T extends { readonly name: string; readonly args: string; readonly missed: boolean },
+>(
+  tools: readonly T[],
+  lookupChapterName: LookupChapterName,
+  lookupTimePointTitle: LookupTimePointTitle,
+  lookupCardLabel: LookupCardLabel,
+  lookupBeatTitle: LookupBeatTitle,
+  lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount,
+  nowTimeId: string | null,
+): string[] {
+  const lines: string[] = [];
+  for (const tool of tools) {
+    if (tool.missed) continue;
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(tool.args);
+    } catch {
+      continue;
+    }
+
+    const line = basisLine(
+      tool.name,
+      parsed,
+      lookupChapterName,
+      lookupTimePointTitle,
+      lookupCardLabel,
+      lookupBeatTitle,
+      lookupPlanNodeDescendantCount,
+      nowTimeId,
+    );
+    if (line === null) continue;
+    if (lines.includes(line)) continue;
+    lines.push(line);
+  }
+  return lines;
+}
+
+function searchTextSummary(args: Dict): string | null {
+  const keyword = requiredString(args, "keyword");
+  if (keyword === null) return null;
+
+  const chapterIds = args["chapter_ids"];
+  if (chapterIds === null || chapterIds === undefined) return `搜索「${keyword}」`;
+  if (!Array.isArray(chapterIds)) return null;
+  if (chapterIds.length === 0) return `搜索「${keyword}」`;
+  return `在 ${chapterIds.length} 章里搜索「${keyword}」`;
+}
+
+/**
+ * `read_chapter` 这一次读的是哪一段到哪一段，**已经换算成 1 起闭区间**。
+ *
+ * 四支各是一件不同的事，不是同一句话的四种排版：
+ *
+ * - `whole` —— 两端都没给，整章。
+ * - `head` —— 只给了上界 `[0, e)`：从头起 `last` 段。`last` 既是段数也是最后一段
+ *   的 1 起段号（`[0, e)` 就是第 1 段到第 e 段），两个调用方各取所需，不是巧合
+ *   也不是重载——0 起半开的左端是 0 的时候这两个数**本来就相等**。
+ * - `tail` —— 只给了下界 `[s, s+100)`：从 `first` 段起，上界是后端的事，不进句子。
+ * - `span` —— 两端都给了 `[s, e)`：`first` 到 `last`。
+ *
+ * 段号的换算**只在这一个函数里做**（`design.md` §5）。措辞留在各自的调用方
+ * （`readChapterSummary` 印「读取 …」，`basisLine` 印「根据」那一行），换算在这里。
+ *
+ * 为什么这条是这个文件里最硬的一条：两处换算迟早差一，而差一在这里不是显示
+ * 瑕疵——`第 5–105 段` 和 `第 6–105 段` 说的是**两组不同的段落**，印错就是把作者
+ * 读过的那一批说成另一批。
+ *
+ * 判据：把下面那个 `start + 1` 改成 `start`，`readChapterSummary` 的老用例和
+ * `basisLine` 的新用例**必须一起红**。只红一边，就说明有人又抄了一份换算。
+ */
+type ParagraphRange =
+  | { kind: "whole" }
+  | { kind: "head"; last: number }
+  | { kind: "tail"; first: number }
+  | { kind: "span"; first: number; last: number };
+
+function paragraphRange(args: Dict): ParagraphRange | typeof MALFORMED {
+  const start = paragraphIndex(args["paragraph_start"]);
+  const end = paragraphIndex(args["paragraph_end"]);
+  if (start === MALFORMED || end === MALFORMED) return MALFORMED;
+
+  if (start === null) {
+    // 两端都是 null：整章（后端的上限 100 段是它的事，句子里不提）
+    if (end === null) return { kind: "whole" };
+    // [0, e)
+    return { kind: "head", last: end };
+  }
+  // **0 起半开 → 1 起闭区间，全仓就这一行。**
+  const first = start + 1;
+  // [s, s+100)
+  if (end === null) return { kind: "tail", first };
+  // [s, e)
+  return { kind: "span", first, last: end };
+}
+
+/**
+ * 段号那套 0 起半开 → 1 起闭区间的换算**不在这里**，在 `paragraphRange` 头上——
+ * 那一段 docstring 连同它的判据一起搬过去了。这里只管措辞。
+ */
+function readChapterSummary(args: Dict, lookupChapterName: LookupChapterName): string | null {
+  const chapterId = requiredString(args, "chapter_id");
+  if (chapterId === null) return null;
+  const name = chapterName(chapterId, lookupChapterName);
+
+  const range = paragraphRange(args);
+  if (range === MALFORMED) return null;
+
+  switch (range.kind) {
+    case "whole":
+      return `读取 ${name}`;
+    case "head":
+      return `读取 ${name} 前 ${range.last} 段`;
+    case "tail":
+      return `读取 ${name} 第 ${range.first} 段起`;
+    case "span":
+      return `读取 ${name} 第 ${range.first}–${range.last} 段`;
+  }
+}
+
+/**
+ * 换不到就**原样显示 id**（`design.md` §4.3）：不留空、不写「未知章节」——
+ * 「未知」是一句比 id 信息量更少的话，而 id 至少还能被搜索。
+ *
+ * 空串按「换不到」处理，理由同上：空串就是留空。
+ */
+function chapterName(chapterId: string, lookupChapterName: LookupChapterName): string {
+  const looked = lookupChapterName(chapterId);
+  return looked === null || looked === "" ? chapterId : looked;
+}
+
+/**
+ * 后端起点那个虚拟时刻的 id（`agent_tools.py` 里 `origin_point` 出的
+ * `{"id": "origin", "title": "初始"}`）。
+ *
+ * **和真实时刻 id 撞不上，靠的是字母表不是运气**：真 id 是 ULID，字母表在
+ * `ids.ts` —— Crockford base32，全大写，一个小写字母都没有。
+ */
+const ORIGIN_TIME_POINT_ID = "origin";
+
+/**
+ * 在场区间上界那一头的「没有边」。**它不是一个时刻 id**，是 69-BE 定给 AI 的一个
+ * 词：`exists_until: "forever"` = 一直到最后。下界那一头的词是 `"origin"`，和上面
+ * 那个常量是同一个字符串、同一个后端记号，所以直接复用它，不另起一个。
+ *
+ * 和真实时刻 id 撞不上，靠的是同一件事：真 id 是 ULID，全大写。
+ *
+ * 人手编辑那一路早就有这两个词（`variants/TensedEditor.tsx` 的
+ * `unbound: "initial" | "forever"`），不是这里新造的。
+ */
+const FOREVER_TIME_POINT_ID = "forever";
+
+/**
+ * 「此刻」那个别名。**它不是时刻 id，是一个词**，和 `origin` / `forever` 一样是后端
+ * 写在说明书上给 AI 用的：`agent_tools.py` 的 `resolve_at_alias` 认它。模型按说明书
+ * 写 `at: "now"` 完全合法，所以面板必须认识它。
+ *
+ * 不认识会怎样：`timePointTitle` 换不到标题就原样显示 id（那条兜底本身没错，是 69-FE
+ * 专门钉住的），于是作者屏幕上出现「读取时间点 · now」（2026-09-12 之前这一族叫「读取时刻」）。错的不是那条兜底，是 `now`
+ * 压根不该走到它跟前。
+ */
+const NOW_TIME_POINT_ALIAS = "now";
+
+/**
+ * 参数里装着**一个时刻 id** 的那几个槽——只有这几个槽里的 `now` 要换。
+ *
+ * 按 `contracts/agent-tools.json` 数出来的：`at` 出现在 `read_timeline` /
+ * `read_context_list` / `propose_description_change`，`exists_from` / `exists_until`
+ * 出现在 `propose_card_existence`。**没有第六个口子。**
+ *
+ * `read_card_versions` 的 `at_ids` **故意不在这张表里**。不是漏了，也不是「这一族有
+ * 五个口子、补齐第五个」——它的摘要句只印个数（`${head} · ${atIds.length} 个时间点`），
+ * `at_ids` 里的值一个都不会印到屏幕上，所以 `now` 从来走不到作者跟前，换了没有任何
+ * 人看得见。**后端在 `at_ids` 里是解析 `now` 的**（`agent.py` 那一处），两边这处不
+ * 对称是故意的：后端要拿那几个 id 去查数据，面板只数了个数。
+ */
+const TIME_POINT_ARG_KEYS = ["at", "exists_from", "exists_until"];
+
+/**
+ * 把 `now` 换成此刻那一刻的 id。**照抄 `backend/agent_tools.py` 的
+ * `resolve_at_alias`，一个字不差**：`"now"` → 此刻的时刻 id；**没有此刻的时候
+ * `"now"` 等价于 `"origin"`**；其它值原样不动。
+ *
+ * 两边同一条规矩这件事本身是判据：后端拿 `now` 去改的是哪一刻，面板上就得说哪一刻。
+ * 面板自己另立一条（比如「没有此刻就说不出来」），作者读到的就和真正发生的事不是
+ * 一回事了。
+ *
+ * 不改原来那个对象，没有 `now` 的时候连复制都不做：`args` 是模型原样吐出来的那串
+ * JSON 解出来的，别处还要按原样读。
+ */
+function resolveNowAlias(args: Dict, nowTimeId: string | null): Dict {
+  let resolved: Dict | null = null;
+  for (const key of TIME_POINT_ARG_KEYS) {
+    if (args[key] !== NOW_TIME_POINT_ALIAS) continue;
+    resolved = resolved ?? { ...args };
+    resolved[key] = nowTimeId ?? ORIGIN_TIME_POINT_ID;
+  }
+  return resolved ?? args;
+}
+
+/**
+ * `at` 缺省就是「列出整条时间轴」（`agent.py` 里 `read_timeline_tool` 的
+ * `at: str | None = None`），所以没有 `at` 不是残缺的 args，是另一件事。
+ *
+ * 起点那一支写「初始」不写「origin」：作者在时间轴上看见的就是「初始」两个字，
+ * 界面上冒出三个英文字母只会让他去猜那是什么。
+ */
+function readTimelineSummary(args: Dict, lookupTimePointTitle: LookupTimePointTitle): string | null {
+  const at = args["at"];
+  if (at === null || at === undefined) return "读取时间轴";
+
+  // 在场、但不是字符串或是空串：和别处同一条规矩——说不出后半句就只显示工具名。
+  const timePointId = requiredString(args, "at");
+  if (timePointId === null) return null;
+
+  if (timePointId === ORIGIN_TIME_POINT_ID) return "读取时间点 · 初始";
+  return `读取时间点 · ${timePointTitle(timePointId, lookupTimePointTitle)}`;
+}
+
+/** 和 `chapterName` 同一条规矩、同一个理由：换不到就原样显示 id，空串算换不到。 */
+function timePointTitle(timePointId: string, lookupTimePointTitle: LookupTimePointTitle): string {
+  const looked = lookupTimePointTitle(timePointId);
+  return looked === null || looked === "" ? timePointId : looked;
+}
+
+/** 同上，第三份：换不到就原样显示 id，空串算换不到。 */
+function beatTitle(beatId: string, lookupBeatTitle: LookupBeatTitle): string {
+  const looked = lookupBeatTitle(beatId);
+  return looked === null || looked === "" ? beatId : looked;
+}
+
+/**
+ * 按若干时间点取一张卡的多版本。
+ *
+ * `at_ids` 缺省不是残缺的 args，是另一件事：不给就是「这张卡自己真的变过的那几
+ * 刻」，不是「全部时刻」。空数组折进同一支，抄的是 `searchTextSummary` 的
+ * `chapter_ids`——两种写法后端读回来是同一批版本，界面上说成两句话，作者会以为
+ * 发生了两件事。
+ *
+ * 印的是**个数**，不是把时刻标题逐个列出来：一轮里 `at_ids` 常常有五六个，逐个印
+ * 会把一行撑成一段（同 `PARAM_NOT_IN_SENTENCE` 那条界线）。个数本身就是定位——
+ * 它说的是「这一次翻了几刻」。
+ *
+ * 前缀写「设定卡版本」而不是「卡版本」：分版本的只有概念卡和关系卡，界面上这两样
+ * 一直合称「设定卡」（同 `proposeDescriptionChangeSummary` 的前缀）。
+ *
+ * 前半句**不在这里拼**，从 `cardTitleSummary` 取：那一支是卡族四个工具共用的头，
+ * 顺带把 `title_or_id` 走了 `cardLabel`。抄一份出来就等于给这一支单开一条能悄悄
+ * 和另外三支走散的路。
+ */
+function readCardVersionsSummary(args: Dict, lookupCardLabel: LookupCardLabel): string | null {
+  // 族和 `read_setting_card` 是同一张：后端这两支查的是同一张 `_cards`。
+  const head = cardTitleSummary(args, lookupCardLabel, "读取设定卡版本 · ", SETTING_CARD_KINDS);
+  if (head === null) return null;
+
+  const atIds = args["at_ids"];
+  if (atIds === null || atIds === undefined) return `${head} · 变过的每一刻`;
+  if (!Array.isArray(atIds)) return null;
+  if (atIds.length === 0) return `${head} · 变过的每一刻`;
+  return `${head} · ${atIds.length} 个时间点`;
+}
+
+/**
+ * `read_context_list` 的三个可缺省槽共用的形状。**和 `placementClause` 的差别只在
+ * 缺省那一支**，别把那边的照搬过来：
+ *
+ * - 缺省或 `null` —— 返回**空字符串**，这一节整个不出现。那边缺省是「另一件事」
+ *   （挂在顶层 / 排在最前），有话可说；这边缺省是「没有这一节」——焦点就是整章、
+ *   没有选中字、没有指定此刻。硬编一句「整章」是替 args 说话。
+ * - 是个非空字符串 —— 出 `clause` 那一节。
+ * - 在场、但不是字符串或是空串 —— 返回 `null`，整句话跟着退回工具名。同别处。
+ *
+ * 空串和 `null` 都是假值，所以调用处每一处都写成 `=== null` / `!== ""`，
+ * 不写 `if (clause)`——那会把「这一节不出」和「说不出话」混成一件事。
+ */
+function optionalClause(
+  args: Dict,
+  key: string,
+  clause: (value: string) => string,
+): string | null {
+  const raw = args[key];
+  if (raw === null || raw === undefined) return "";
+  const value = requiredString(args, key);
+  if (value === null) return null;
+  return clause(value);
+}
+
+/**
+ * 重算本轮上下文清单(焦点, 此刻)。四个参数全是定位，四个都在句子里说话。
+ *
+ * 焦点在合同里是**摊平的一对** `chapter_id` / `beat_id`（`types.ts` 的
+ * `NarrativePoint`）。章是必填——没有章这句话没有主语；另外三个各自可缺省，缺了
+ * 那一节整个不出现，见 `optionalClause`。
+ *
+ * 「「{节拍标题}」这一节拍」这个措辞不是这里新发明的，抄的是 `contextList.ts` 里
+ * `selectionSection` 那一处：同一件东西在两处各写一遍，迟早长歪。
+ *
+ * **`at` 缺省这一支和 `proposalTimePoint` 不一样，别照搬。** 上一版给的两条理由
+ * 今天都不成立，逐条记在这里，免得下一个人照旧理由改回去：
+ *
+ * - 它说那边缺省归「初始」是抄的后端，引的是把缺省和 `"origin"` 一起归初始的
+ *   那一行。**那一行已经删了。** 今天 `agent_tools.py` 的
+ *   `propose_description_change` 是两件事：`at is None` 当场抛 `InvalidTarget`
+ *   （「请写明要改哪一刻……」），只有 `"origin"` 才归到初始
+ *   （`at_id = None if at == "origin" else at`）。
+ * - 它说这个工具的后端尚未落地。**`read_context_list` 早就落地了**，就在
+ *   `agent_tools.py` 里；它 `at` 缺省时传给 `build_context_list` 的是 `None`，
+ *   而在那一层 `None` 和 `"origin"` 是**同一件事**（都是初始）。
+ *
+ * **所以缺省这一支面板上到底印不印「初始」，正在等作者定。** 在他答复之前这里一行
+ * 行为都不动：缺省仍然整段不出现。`"origin"` 在场是另一回事——那是后端定死的记号，
+ * 走 `timePointLabel`。
+ */
+function readContextListSummary(
+  args: Dict,
+  lookupChapterName: LookupChapterName,
+  lookupBeatTitle: LookupBeatTitle,
+  lookupTimePointTitle: LookupTimePointTitle,
+): string | null {
+  const chapterId = requiredString(args, "chapter_id");
+  if (chapterId === null) return null;
+  const parts = [chapterName(chapterId, lookupChapterName)];
+
+  const beat = optionalClause(
+    args,
+    "beat_id",
+    (id) => `「${beatTitle(id, lookupBeatTitle)}」这一节拍`,
+  );
+  if (beat === null) return null;
+  if (beat !== "") parts.push(beat);
+
+  // 选区和 `anchored_text` 同一套：压掉空白、截到 12 个字。选中的往往是整段。
+  const selection = optionalClause(args, "selection", (text) => `「${clipAnchor(text)}」`);
+  if (selection === null) return null;
+  if (selection !== "") parts.push(selection);
+
+  const at = optionalClause(
+    args,
+    "at",
+    (id) => `在「${timePointLabel(id, lookupTimePointTitle)}」`,
+  );
+  if (at === null) return null;
+  if (at !== "") parts.push(at);
+
+  return `重算上下文清单 · ${parts.join(" · ")}`;
+}
+
+/**
+ * 提议那两个工具的句子说的是**这一笔提在哪儿**（定位），不是**它提成什么**（内容）。
+ *
+ * 内容那一侧由变更清单那一格完整显示。作者一轮里会连着看见好几笔提议
+ * （`Merged(T, A1, …, An)` 就是这么一回事），把新正文、把理由塞进摘要行，三笔提议
+ * 就是三行长文，一行也读不下去。这条界线在 `toolSummary.test.ts` 的
+ * `PARAM_NOT_IN_SENTENCE` 上写死：那四个参数**故意**不进句子。
+ */
+function proposeTextChangeSummary(
+  args: Dict,
+  lookupChapterName: LookupChapterName,
+): string | null {
+  const chapterId = requiredString(args, "chapter_id");
+  if (chapterId === null) return null;
+  // 印锚点而不是只印章节名：只印章节名的话，同一章的三笔提议在屏幕上是三行一模
+  // 一样的字。锚点是「这一笔提在哪儿」的唯一线索。
+  const anchor = requiredString(args, "anchored_text");
+  if (anchor === null) return null;
+  return `提议改 ${chapterName(chapterId, lookupChapterName)} · 「${clipAnchor(anchor)}」`;
+}
+
+/** 锚点最多印几个字。 */
+const ANCHOR_LIMIT = 12;
+
+/**
+ * 截断到 `ANCHOR_LIMIT` 个字，末尾补一个 `…`（U+2026，**一个字符**，不是三个点）。
+ *
+ * **按 `Array.from(s).length` 数，不按 `s.length`。** 中文在 UTF-16 里多数是一个
+ * code unit，但表情和一部分生僻字是两个——按 `.length` 截会把一个字劈成两半，
+ * 屏幕上出现半个乱码方块。
+ *
+ * 换行、制表符先压成一个空格再截：这一行是单行布局，塞进一个真换行会把整块排版
+ * 撞坏。连续空白压成一个，理由同上。
+ */
+function clipAnchor(anchor: string): string {
+  const flat = anchor.replace(/\s+/g, " ");
+  const chars = Array.from(flat);
+  return chars.length <= ANCHOR_LIMIT ? flat : `${chars.slice(0, ANCHOR_LIMIT).join("")}…`;
+}
+
+/**
+ * 前缀（设定卡 / 计划节点）由**反查到的是什么**决定，不由 AI 报的 `kind` 决定——
+ * 见 `LookupCardLabel`。反查落空才退回 AI 报的那个词；两边都说不上来就只留工具名。
+ *
+ * **资料卡算反查落空**，见 `describableLookup`。
+ */
+function proposeDescriptionChangeSummary(
+  args: Dict,
+  lookupTimePointTitle: LookupTimePointTitle,
+  lookupCardLabel: LookupCardLabel,
+): string | null {
+  const target = args["target"];
+  if (!isDict(target)) return null;
+  const id = requiredString(target, "id");
+  if (id === null) return null;
+
+  const found = describableLookup(lookupCardLabel(id));
+  const kind = found?.kind ?? claimedKind(target);
+  if (kind === null) return null;
+  // 查不到就**原样显示 id**，不写「未知卡片」——「未知」是一句比 id 信息量更少的
+  // 话，而 id 至少还能被搜索。同 `chapterName` / `timePointTitle`。
+  const label = found?.label ?? id;
+
+  // 计划节点那一支**不说时刻**：后端 `propose_description_change` 只在卡片那一支
+  // 读 `at`（`clean_target["at"]` 就写在那个 if 里），计划节点的描述不随时间分版。
+  // 印一句「在「雨夜之后」」等于替它说了一件不会发生的事。
+  if (kind === "plan.node") return `提议改计划节点描述 · ${label}`;
+
+  const when = proposalTimePoint(args, lookupTimePointTitle);
+  if (when === null) return null;
+  return `提议改设定卡描述 · ${label} · 在「${when}」`;
+}
+
+/**
+ * 反查回来的东西里，**能当「描述」这条路的主语**的那一部分。
+ *
+ * 三件事一起挡在这里，因为它们在句子里是同一个结果（退回 AI 报的那个词 + 原样显示
+ * id）：查不到（`null`）、`label` 是空串（空串就是留空，同 `chapterName` 那条规矩）、
+ * 以及**查到的是一张资料卡**。
+ *
+ * 资料卡为什么算落空：后端 `change_set.py` 的 `resolve_target` 只在
+ * `concepts` / `relations` / `nodes` 三张表里找这个 id，`materials` 那张它压根不看，
+ * 找不到就抛 `InvalidTarget`（「已知的设定卡和计划节点里都查不到这个 id」）。也就是
+ * 说资料卡的 id 走到这一步，**这一笔提议根本立不起来**。这一侧要是照样印出那张资料
+ * 卡的标题，摘要行会说「提议改设定卡描述 · 唐代官制」——一张不存在的设定卡，一笔不会
+ * 落地的改动，而作者读到的是一句完整通顺的话。退回 `claimedKind` + 原样显示 id 之后，
+ * 屏幕上那一行至少和后端一样茫然。
+ *
+ * 返回类型**写窄**（不含 `"material"`），不是为了好看：下面 `kind === "plan.node"`
+ * 的反面直接就是设定卡那一支，`"material"` 漏过去会安安静静落进设定卡那一句。
+ * 判据：把这一支拆掉（让资料卡照常返回），`toolSummary.test.ts` 里「资料卡的 id 走到
+ * 提议改描述这条路上 —— 按反查落空算」那条必须红。
+ */
+function describableLookup(
+  looked: { kind: CardKind; label: string } | null,
+): { kind: "concept" | "relation" | "plan.node"; label: string } | null {
+  if (looked === null || looked.label === "") return null;
+  const kind = looked.kind;
+  if (kind === "material") return null;
+  return { kind, label: looked.label };
+}
+
+/**
+ * AI 自己报的那个词。**只在反查落空时才轮到它**，而且只够挑一个前缀：
+ * `concept`/`relation` 都归「设定卡」，`plan.node` 归「计划节点」，别的一律认不得。
+ *
+ * 这里**没有**「资料」那一支，而且不该有：后端这条路不认资料卡（见
+ * `describableLookup`），编一个「提议改资料卡描述」出来就是给一件不会发生的事配了
+ * 一句话。AI 真报了 `{"kind": "material"}`，这里认不得，整句退回工具名。
+ */
+function claimedKind(target: Dict): "concept" | "relation" | "plan.node" | null {
+  if (target["type"] === "plan.node") return "plan.node";
+  const kind = target["kind"];
+  return kind === "concept" || kind === "relation" ? kind : null;
+}
+
+/**
+ * `at` 是「改哪一刻的这张卡」。今天这一侧**缺省和 `"origin"` 都印「初始」**。
+ *
+ * 上一版说这条规矩抄的是后端，引的是把缺省和 `"origin"` 一起归初始的那一行。
+ * **那一行已经删了。** 今天 `agent_tools.py` 的 `propose_description_change` 里，
+ * `at is None` 当场抛 `InvalidTarget`（「请写明要改哪一刻……」），只有 `"origin"`
+ * 才归到初始（`at_id = None if at == "origin" else at`）。所以缺省那一支现在是这
+ * 一侧**自己**的选择，后端那一行不再给它撑腰。
+ *
+ * **这一支印什么正在等作者定**——在他答复之前一行行为都不动，仍然印「初始」。
+ *
+ * 这一点和 `read_timeline` **不一样**：那边缺省是「列出整条时间轴」，是另一句话。
+ * 同一个参数名在两个工具上语义不同，别把那边的分支照搬过来。
+ *
+ * 在场但不是字符串、或是空串：和别处同一条规矩——说不出后半句就只显示工具名。
+ */
+function proposalTimePoint(args: Dict, lookupTimePointTitle: LookupTimePointTitle): string | null {
+  const at = args["at"];
+  if (at === null || at === undefined) return "初始";
+  const timePointId = requiredString(args, "at");
+  if (timePointId === null) return null;
+  if (timePointId === ORIGIN_TIME_POINT_ID) return "初始";
+  return timePointTitle(timePointId, lookupTimePointTitle);
+}
+
+/**
+ * 结构族那五个提议工具的句子，走的还是那条同一界线：说的是**这一笔提在哪儿**
+ * （定位），不是**它提成什么**（内容）。
+ *
+ * 这一族比 `propose_text_change` 更需要定位：作者一轮里可能连着看见「加时间点」
+ * 「挪时间点」「改时间点」三笔，句子里要是只有工具名，面板上就是三行一模一样的字——
+ * 那正是当初把两个 `propose_*` 从 `NO_SENTENCE_ON_PURPOSE` 上拿掉的理由。
+ *
+ * 新描述和理由是内容，不进这一行；它们由变更清单那一格完整显示。这条界线由
+ * `toolSummary.test.ts` 的 `PARAM_NOT_IN_SENTENCE` 钉住。
+ *
+ * **`exists_from` / `exists_until` 原先也在这一句里，已经翻案，现在进句子了**——
+ * 为什么翻，写在 `proposeCardExistenceSummary` 头上。
+ */
+
+/**
+ * 一个时刻 id 在句子里印成什么。
+ *
+ * `"origin"` 印「初始」——作者在时间轴上看见的就是那两个字，界面上冒出三个英文
+ * 字母只会让他去猜那是什么（同 `readTimelineSummary` / `proposalTimePoint`）。
+ * 别的走查表，换不到就**原样显示 id**（同 `chapterName` / `timePointTitle`）。
+ *
+ * 时刻 id 可能落在 `id`、`parent_id`、`after_id` 三个槽的任何一个上，三个槽的
+ * 规矩是同一条，所以只写这一份。
+ */
+function timePointLabel(timePointId: string, lookupTimePointTitle: LookupTimePointTitle): string {
+  if (timePointId === ORIGIN_TIME_POINT_ID) return "初始";
+  return timePointTitle(timePointId, lookupTimePointTitle);
+}
+
+/**
+ * `parent_id` / `after_id` 这两个**可缺省**的槽共用的形状。时刻那一族和计划节点
+ * 那一族共用这一份：四个分支是同一条规矩，抄成两份迟早各自漂。
+ *
+ * - 缺省或 `null` —— 那不是残缺的 args，是另一件事（挂在最外面 / 排在最前），
+ *   出 `whenAbsent` 那句话。同 `read_timeline` 的 `at`。
+ * - 是个非空字符串 —— 拿 `label` 换标题，出 `whenPresent` 那句话。
+ * - 在场、但不是字符串或是空串 —— 返回 `null`，整句话跟着退回工具名。和别处
+ *   同一条规矩：退回「在顶层」等于替它说了一件不会发生的事——那一笔其实是提在
+ *   某个父时刻下、args 没存住。
+ *
+ * 两句话都非空，所以 `null` 只可能是最后那一种，不会和前两种混起来。
+ *
+ * **那两句话由调用方给，不在这里定，而且两族故意不一样。** 时刻缺省是「在顶层」
+ * 「到顶层」，计划节点缺省是「在最外层」：计划节点没有 `parent_id` 的时候它不在
+ * 整棵树的顶上，它挂在那条脉络下面的最外一层，「顶层」会让人以为它跑到脉络外面
+ * 去了。这是作者裁的措辞，别顺手统一。
+ *
+ * `label` 同样由调用方给（时刻传 `timePointLabel`，计划节点传 `cardLabel`）：这一层
+ * 认不出手里这个 id 属于哪一族，认得的话，两族撞上同一个 id 时它会拿另一族的表去
+ * 查——不报错、不留痕，屏幕上那一行看着完全正常，而它说的是另一样东西
+ * （同 `changeList.ts` 的 `IdFamily`）。
+ */
+function placementClause(
+  args: Dict,
+  key: string,
+  label: (id: string) => string,
+  whenAbsent: string,
+  whenPresent: (title: string) => string,
+): string | null {
+  const raw = args[key];
+  if (raw === null || raw === undefined) return whenAbsent;
+  const id = requiredString(args, key);
+  if (id === null) return null;
+  return whenPresent(label(id));
+}
+
+/**
+ * 新加的那一刻还没有 id，所以定位靠的是 `title` 加上它挂在哪儿——`title` 缺了
+ * 这一句就没有主语，整句退回工具名。
+ */
+function proposeTimePointAddSummary(
+  args: Dict,
+  lookupTimePointTitle: LookupTimePointTitle,
+): string | null {
+  const title = requiredString(args, "title");
+  if (title === null) return null;
+  const label = (id: string): string => timePointLabel(id, lookupTimePointTitle);
+  const under = placementClause(args, "parent_id", label, "在顶层", (t) => `在「${t}」下`);
+  if (under === null) return null;
+  const after = placementClause(args, "after_id", label, "排在最前", (t) => `排在「${t}」之后`);
+  if (after === null) return null;
+  return `提议加时间点 · ${title} · ${under} · ${after}`;
+}
+
+/**
+ * 挪的是已经存在的一刻，所以主语是**旧标题**（`id` 换来的），不是 `title`——这个
+ * 工具压根没有 `title` 参数。目的地那两句用「到」不用「在」：这一笔说的是往哪儿去。
+ */
+function proposeTimePointMoveSummary(
+  args: Dict,
+  lookupTimePointTitle: LookupTimePointTitle,
+): string | null {
+  const timePointId = requiredString(args, "id");
+  if (timePointId === null) return null;
+  const label = (id: string): string => timePointLabel(id, lookupTimePointTitle);
+  const under = placementClause(args, "parent_id", label, "到顶层", (t) => `到「${t}」下`);
+  if (under === null) return null;
+  const after = placementClause(args, "after_id", label, "排在最前", (t) => `排在「${t}」之后`);
+  if (after === null) return null;
+  return `提议挪时间点 · ${label(timePointId)} · ${under} · ${after}`;
+}
+
+/**
+ * 改名和删除都只说**动的是哪一刻**：改成什么名字（`title` / `description`）是内容。
+ *
+ * 尤其是改名——印**新**名字会让面板和时间轴对不上：作者眼前的时间轴上还是旧名字
+ * （提议还没落地），摘要行却已经在说新的了，他找不到那一刻在哪儿。
+ */
+function echoTimePointSummary(
+  args: Dict,
+  lookupTimePointTitle: LookupTimePointTitle,
+  prefix: string,
+): string | null {
+  const timePointId = requiredString(args, "id");
+  if (timePointId === null) return null;
+  return `${prefix}${timePointLabel(timePointId, lookupTimePointTitle)}`;
+}
+
+/**
+ * 卡片在场区间。**按 id 反查，不按 kind 分支**——这个工具是按 id 寻址的，
+ * `LookupCardLabel` 那条规矩（查得到以查到的为准）在这里没有第二种情况可分。
+ *
+ * **区间的两头进这一行。这是一次翻案，原来它们不进。** 原来的理由写着「那是两个
+ * 时刻 id，印出来就是一行 id」——那条理由已经不成立：这个文件里另外四处
+ * （`readTimelineSummary`、`readContextListSummary`、`proposalTimePoint`、
+ * `timePointLabel`）早就把时刻 id 经 `lookupTimePointTitle` 换成标题印出来了。
+ * 作者据此裁定这两头要说出来，选中的那一屏是：
+ *
+ *     提议改卡片在场区间 · 沈砚 · 打一开始就在 · 到「南市火后」为止
+ *     提议改卡片在场区间 · 老鸦 · 从「入司夜」起 · 一直到最后
+ *
+ * 同一次翻案还把 `toolSummary.test.ts` 里 `PARAM_NOT_IN_SENTENCE` 上那两条豁免
+ * 拿掉了（`rationale` 留着，它还是内容）。**拿掉也是一个决定**，理由就是上面这段。
+ *
+ * 四条规矩：
+ *
+ * 1. **「打一开始就在」不是「初始」，所以不复用 `timePointLabel`。**「初始」是时间轴
+ *    那一族的词（那边说的是「哪一刻」），这里说的是「有没有下界」，作者定的字面就是
+ *    「打一开始就在」。复用会把他选中的那一屏改掉。
+ * 2. 真时刻 id 走 `timePointTitle`，**换不到就原样显示 id**，同这个文件另外四处。
+ * 3. 那一头没说（`null` / 缺省）→ 那一段整个不出现；**两头都没说就退回短句**，不是
+ *    `null`——卡名那一半照样说得出话（同 `readTimelineSummary` 缺 `at` 退回「读取
+ *    时间轴」）。后端这一种会当场退回、不记账，线上大概率见不到；但这是个纯函数，
+ *    喂什么都得有个说法。
+ * 4. 在场但**不是字符串、或是空串** → 整句退回 `null`，同 `proposalTimePoint`。这一条
+ *    和上一条是两件事：`null` 是「没提这一头」，`7` / `[]` / `""` 是「说了句听不懂的」。
+ *
+ * **两个词用反了（`exists_from: "forever"`）这里故意不分支。** 69-BE 会在后端当场
+ * 退回并点名该用哪个词，这条调用根本不会被记下来，前端见不到。真漏过来了它会落进
+ * 规矩 2 印成「从「forever」起」——那是既有规矩的结果，不是缺口，别来「修」。
+ */
+function proposeCardExistenceSummary(
+  args: Dict,
+  lookupCardLabel: LookupCardLabel,
+  lookupTimePointTitle: LookupTimePointTitle,
+): string | null {
+  const id = requiredString(args, "id");
+  if (id === null) return null;
+
+  const from = optionalClause(args, "exists_from", (value) =>
+    value === ORIGIN_TIME_POINT_ID
+      ? "打一开始就在"
+      : `从「${timePointTitle(value, lookupTimePointTitle)}」起`,
+  );
+  if (from === null) return null;
+
+  const until = optionalClause(args, "exists_until", (value) =>
+    value === FOREVER_TIME_POINT_ID
+      ? "一直到最后"
+      : `到「${timePointTitle(value, lookupTimePointTitle)}」为止`,
+  );
+  if (until === null) return null;
+
+  const parts = [cardLabel(id, lookupCardLabel)];
+  if (from !== "") parts.push(from);
+  if (until !== "") parts.push(until);
+  return `提议改卡片在场区间 · ${parts.join(" · ")}`;
+}
+
+/**
+ * 一个卡片 / 计划节点 id 在句子里印成什么。第四份「换不到就原样显示 id」，规矩和
+ * `chapterName` / `timePointTitle` / `beatTitle` 一模一样，空串按「查不到」算——
+ * 空串就是留空。
+ *
+ * **不给 `kinds` 就是只取标签、不看 `kind`**：按 id 寻址的那几个工具（改在场区间、
+ * 删计划节点、移计划节点、删关系）句子里没有第二种情况可分——那个 id 是 AI 从它刚
+ * 读过的树里抄出来的，不是它自己编的一个词。要分 `kind` 的只有
+ * `proposeDescriptionChangeSummary`（前缀跟着查到的东西走），所以那一处没有用这个。
+ *
+ * ~~读那一族（`cardTitleSummary` / `cardBasis`）后来也接了进来，它们喂的是
+ * `title_or_id` 而不是纯 id——**「不看 `kind`」这条对它们同样是有意的**：前缀已经由
+ * 工具名定死了（`读取资料卡 · `），`kind` 在句子里没有第二个落脚点。代价写在
+ * `cardTitleSummary` 那一段的 ⚠️ 里：`read_material` 报了一张概念卡的 id，这里会拿
+ * 概念卡的标题回去。~~
+ * 那笔账这一单还了，而且是反着还的：读那四支**必须**给 `kinds`。理由不在句子里，
+ * 在后端——那四支查的是三张不同的表，别族的 id 在它们那儿是**查不到**（见
+ * `SETTING_CARD_KINDS` 那一段）。「前缀已经由工具名定死了」这半句原先当成了不看
+ * `kind` 的理由，其实它正好是反过来的：前缀写死成「读取资料卡 · 」，后面再拿一张
+ * 概念卡的标题填进去，这一行就成了一句**言之凿凿的假话**。
+ *
+ * 族外和查不到走同一支（退回 `id`），不另外编一句「不是资料卡」：屏幕上这一行是说
+ * 「这一次读的是什么」，不是一条报错；而原样退回的那个词至少还能被搜索。
+ */
+function cardLabel(
+  id: string,
+  lookupCardLabel: LookupCardLabel,
+  kinds?: readonly CardKind[],
+): string {
+  const looked = lookupCardLabel(id);
+  if (looked === null || looked.label === "") return id;
+  if (kinds !== undefined && !kinds.includes(looked.kind)) return id;
+  return looked.label;
+}
+
+/**
+ * 新建的那个节点还没有 id，所以主语只能是 `title`——同 `propose_time_point_add`：
+ * 缺了它这句话没有主语，整句退回工具名。
+ *
+ * **落点三截里说两截**：`parent_id`（在「谁」下）和 `after_id`（排在「谁」之后）进
+ * 句子，`line_id`（在哪条线上）留在外面。
+ *
+ * 这一族原先三截全留在句子外，理由是「三截里有一截只印得出一串裸 id」——时刻的落点
+ * 是「父 + 前一个」两截，计划树的落点是「脉络 + 上级 + 前一个」三截，而这一侧**没有
+ * 脉络的查表**（`LookupCardLabel` 认概念、关系、计划节点，不认脉络；`changeList.ts`
+ * 的 `PLAN_ID_FIELDS` 那条注释写的是同一件事）。**那条理由本身没有过期，过期的是从它
+ * 推出的那个结论**：作者裁的是「查得到名字的那两截先说，剩下那一截宁可不说」——一行
+ * 字里夹一串 ULID 比少说一截更糟，而三截全不说会让一轮里三笔「建计划节点」除了标题
+ * 之外长得一模一样，作者分不出哪一笔落在哪儿。所以 `line_id` 仍然在句子外，另外两截
+ * 跟着时刻那一族的写法进来了。
+ *
+ * 落点仍然由变更清单那一格完整显示（`changeList.ts` 的 `FIELD_LABELS` 里
+ * `line_id` / `parent_id` / `after_id` 三行）：摘要行说半句，那一格说全。`line_id`
+ * 这条界线由 `toolSummary.test.ts` 的 `PARAM_NOT_IN_SENTENCE` 钉住。
+ */
+function proposePlanNodeAddSummary(args: Dict, lookupCardLabel: LookupCardLabel): string | null {
+  const title = requiredString(args, "title");
+  if (title === null) return null;
+  const label = (id: string): string => cardLabel(id, lookupCardLabel);
+  // 缺省那一句是「在最外层」，不是时刻那边的「在顶层」——**故意不同**，理由写在
+  // `placementClause` 上：没有 `parent_id` 的计划节点不在整棵树的顶上。
+  const under = placementClause(args, "parent_id", label, "在最外层", (t) => `在「${t}」下`);
+  if (under === null) return null;
+  const after = placementClause(args, "after_id", label, "排在最前", (t) => `排在「${t}」之后`);
+  if (after === null) return null;
+  return `提议建计划节点 · ${title} · ${under} · ${after}`;
+}
+
+/**
+ * 删这一笔的主语是**节点现在的标题**（`id` 反查），后面跟一块警告：这一删会连带
+ * 整棵子树。
+ *
+ * 括号里那个 N 是**整棵子树的后代数、不含自己**，口径写在
+ * `LookupPlanNodeDescendantCount` 上，这里只负责印不印。
+ *
+ * **两种情况整块括号不印**：N 为 0（叶子——「带 0 个子节点」是噪音），以及查不到数
+ * （节点已经不在树上，没数可印）。这半句存在的理由只有警告连带删除，没有连带可警告
+ * 的时候它就该消失。`<= 0` 而不是 `=== 0`：接线那一侧要是把 `- 1` 减多了，宁可整块
+ * 不印，也不印一个「带 -1 个子节点」。
+ */
+function proposePlanNodeRemoveSummary(
+  args: Dict,
+  lookupCardLabel: LookupCardLabel,
+  lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount,
+): string | null {
+  const id = requiredString(args, "id");
+  if (id === null) return null;
+  const head = `提议删计划节点 · ${cardLabel(id, lookupCardLabel)}`;
+  const descendants = lookupPlanNodeDescendantCount(id);
+  if (descendants === null || descendants <= 0) return head;
+  return `${head}（带 ${descendants} 个子节点）`;
+}
+
+/**
+ * 挪的是已经在树上的一条，所以主语是**现在的标题**（`id` 反查），不是 `title`——
+ * 这个工具压根没有 `title` 参数。同 `propose_time_point_move`。
+ *
+ * 后面只跟**一截**落点（`排在「谁」之后`）。没有「在「谁」下」那一截，不是为了和建
+ * 那一句省事，是这个工具的合同里压根没有 `parent_id`（`agent_tools.py` 的
+ * `propose_plan_node_move`，参数只有 `id` / `after_id` / `rationale`）：它只在同一层里
+ * 换位置。为了两句对称给它编一截出来，等于替一件不会发生的事说话——同
+ * `placementClause` 那条「不退回『在顶层』」。
+ *
+ * `after_id` 原先也留在句子外，靠的是「这一族的落点一律归变更清单」这个统一说法。
+ * 那个说法作者已经推翻了（理由见 `proposePlanNodeAddSummary`）：一轮里三笔「移计划
+ * 节点」不写落点，屏幕上就只剩三个节点名，看不出谁挪到了哪儿。落点仍然由变更清单
+ * 那一格完整显示，摘要行说的是半句。
+ */
+function proposePlanNodeMoveSummary(args: Dict, lookupCardLabel: LookupCardLabel): string | null {
+  const id = requiredString(args, "id");
+  if (id === null) return null;
+  const label = (nodeId: string): string => cardLabel(nodeId, lookupCardLabel);
+  const after = placementClause(args, "after_id", label, "排在最前", (t) => `排在「${t}」之后`);
+  if (after === null) return null;
+  return `提议移计划节点 · ${label(id)} · ${after}`;
+}
+
+/**
+ * 建关系那一刻**这张卡还不存在**，没有名字可用，所以句子报的是两端。
+ *
+ * 这和 `proposeRelationRemoveSummary` 印一整串 `relationLabel` 是**故意不同**的两件
+ * 事，别把两边统一（理由写在 prd §3 那张表底下）：删的那一张卡在别处已经有名字了，
+ * 同一张卡在两处不能叫两个名字；建的那一张还没有名字，在这里拼一个出来，等于赶在
+ * 提议落地之前先造了一个第二种说法。
+ *
+ * 关系是什么类型、有没有方向、描述写什么，都是**这张卡将会成为什么**——内容，归
+ * 变更清单那一格。
+ */
+function proposeRelationAddSummary(args: Dict, lookupCardLabel: LookupCardLabel): string | null {
+  const aId = requiredString(args, "a_id");
+  if (aId === null) return null;
+  const bId = requiredString(args, "b_id");
+  if (bId === null) return null;
+  return `提议建关系 · ${cardLabel(aId, lookupCardLabel)} ↔ ${cardLabel(bId, lookupCardLabel)}`;
+}
+
+/**
+ * 删的是一张已经在册的关系卡，它在别处已经有名字了（`model.ts` 的 `relationLabel`，
+ * 形如 `沈砚 →怀疑→ 程录事`），摘要行用的就是那个名字——同一张卡在两处不能叫两个
+ * 名字。反查不到就退回 id，同别处。
+ */
+function proposeRelationRemoveSummary(args: Dict, lookupCardLabel: LookupCardLabel): string | null {
+  const id = requiredString(args, "id");
+  if (id === null) return null;
+  return `提议删关系 · ${cardLabel(id, lookupCardLabel)}`;
+}
+
+/**
+ * 卡 / 计划节点 / 资料 / 卡版本那四支摘要行共用的头：`读取设定卡 · 沈砚`、
+ * `读取计划节点 · 第三幕转折`、`读取资料卡 · 唐代官制`、`读取设定卡版本 · 沈砚`。
+ *
+ * **走 `cardLabel`，不原样回显 `title_or_id`。** 这一支原先叫 `echoSummary`，名副
+ * 其实地把 `title_or_id` 原样印出来——模型报标题的那几次看着没事，报 id 的那几次
+ * 屏幕上就是一串裸 ULID。`cardLabel` 的退回语义正好是这里要的：**查得到印现在的
+ * 标题，查不到原样退回那个词**，所以模型报标题的那几次一个字都不会变，只有原先
+ * 印得最糟的那几次有变化。
+ *
+ * 四支共用这一个头（`readCardVersionsSummary` 也从这里取），是为了「同一次读在屏
+ * 幕上两处出现必须是同一个名字」只有一条路可走：这一侧和「根据」那一侧的
+ * `cardBasis` 现在都只经过 `cardLabel`，两处印的是同一个名字。**这一条由
+ * `toolSummary.test.ts` 里「同一次调用，摘要行和「根据」行说的是同一张卡」钉住：
+ * 只改其中一侧，那条就红。**
+ *
+ * ~~⚠️ `cardLabel` **只按 id 查、不看 `kind`**（见它自己那一段）。于是一次
+ * `read_material` 要是把 `title_or_id` 报成一张概念卡的 id，这里会印成
+ * `读取资料卡 · 沈砚`。这个错位不是这一支引入的——「根据」那一侧一直就是这样
+ * （`cardBasis` 同样不看 `kind`），而两侧一致比两侧各错一种好。按 `kind` 过滤是
+ * 另一条路，没走：`LookupCardLabel` 根本没有「资料」这一种，过滤等于让
+ * `read_material` 这一支退化成永远不查——那就既没治错位，又把这一支的接线变成
+ * 一段没有任何变异抓得住的死码。~~
+ * 这一段被 124-FE 推翻了，而且它当时给「不过滤」找的那个理由本身就不成立：
+ * 「两侧一致比两侧各错一种好」是真的，但它只说明两侧要**一起**改，没说明错位可以
+ * 留着。挡住那条路的是「`LookupCardLabel` 没有资料这一种」——那是个**可以补的**
+ * 前提，补掉之后（`kind` 多了 `"material"`，接线在 `VariantAWrite.tsx` 的
+ * `planWork.materials` 那一支）过滤既不会让这一支永远不查，也不会变成死码：四支各自
+ * 认的那一族现在**真的能查到、也真的能查不到**。
+ *
+ * 所以今天四支各传各的 `kinds`（见 `SETTING_CARD_KINDS` 那一段），**族外当查不到**。
+ * 两侧仍然一致——因为 `cardBasis` 吃的是同一张表、走的是同一个 `cardLabel`。
+ */
+function cardTitleSummary(
+  args: Dict,
+  lookupCardLabel: LookupCardLabel,
+  prefix: string,
+  kinds: readonly CardKind[],
+): string | null {
+  const titleOrId = requiredString(args, "title_or_id");
+  if (titleOrId === null) return null;
+  return `${prefix}${cardLabel(titleOrId, lookupCardLabel, kinds)}`;
+}
+
+type Dict = Record<string, unknown>;
+
+function isDict(value: unknown): value is Dict {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * 句式里要原样填进去的那个字段。缺了、不是字符串、或是空串，一律 `null`。
+ *
+ * 这不是给未登记工具开的兜底口子，是同一条规矩的另一面：`读取设定卡 · ` 后面
+ * 空着，和编一句话一样是在假装知道。宁可只显示工具名。
+ */
+function requiredString(args: Dict, key: string): string | null {
+  const value = args[key];
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
+/** 段号解不出来时的哨兵——和「这一端本来就是 `null`」不是一回事。 */
+const MALFORMED = Symbol("malformed-paragraph-index");
+
+function paragraphIndex(value: unknown): number | null | typeof MALFORMED {
+  if (value === null || value === undefined) return null;
+  // 非整数、负数都算解不出来：印一个 `第 0 段` 这种不存在的段号，比不印更糟。
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) return MALFORMED;
+  return value;
+}

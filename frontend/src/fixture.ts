@@ -1,4 +1,8 @@
-import { alignBeatRangesToParagraphs, defaultBeatColor } from "./manuscript";
+import {
+  alignBeatRangesToParagraphs,
+  defaultBeatColor,
+  manuscriptCharacterCount,
+} from "./manuscript";
 import type {
   Beat,
   Chapter,
@@ -23,16 +27,17 @@ import type {
  */
 type SeedBeat = { id: string; title: string; start: number; end: number };
 
+/** `outline` 省略即空串——「还没写」，多数章确实还没写，不必逐条写一行 `outline: ""`。 */
 type SeedChapter = Omit<
   Chapter,
-  "position" | "version" | "wordCount" | "beats"
-> & { beats: SeedBeat[] };
+  "position" | "version" | "wordCount" | "beats" | "outline"
+> & { beats: SeedBeat[]; outline?: string };
 
 type SeedWork = Omit<
   Work,
   "revision" | "volumes" | "chapters" | "lines" | "nodes" | "materials"
 > & {
-  volumes: Omit<Volume, "position">[];
+  volumes: (Omit<Volume, "position" | "outline"> & { outline?: string })[];
   chapters: SeedChapter[];
   lines: Omit<StoryLine, "position">[];
   nodes: (Omit<PlanNode, "textRefs"> & {
@@ -60,15 +65,21 @@ const seed: SeedWork = {
   title: "巡夜录",
   packageName: "巡夜录.navelstar",
   volumes: [
-    { id: "v1", title: "卷一 · 青绫" },
+    {
+      id: "v1",
+      title: "卷一 · 青绫",
+      // 两行：创作页那棵树只取第一行做小字预览，一行的卷纲验不出「只取第一行」。
+      outline: "青绫纸这条线从入司铺到认纸，收在南衙认账。\n沈砚从查案的人变成被查的人。",
+    },
     { id: "v2", title: "卷二 · 未名" },
   ],
   chapters: [
     {
       id: "c1",
       volumeId: "v1",
-      title: "第一章 入司",
+      title: "入司",
       timePointId: "t1",
+      outline: "沈砚入巡夜司，第一次摸到青绫纸。",
       beats: [
         { id: "b1", title: "夜试", start: 0, end: 40 },
         { id: "b2", title: "名册", start: 40, end: 80 },
@@ -78,7 +89,7 @@ const seed: SeedWork = {
     {
       id: "c2",
       volumeId: "v1",
-      title: "第二章 名册",
+      title: "名册",
       timePointId: "t2",
       beats: [{ id: "b3", title: "旧档", start: 0, end: 50 }],
       text: "名册上第三十七行被墨点过。",
@@ -86,7 +97,7 @@ const seed: SeedWork = {
     {
       id: "c3",
       volumeId: "v1",
-      title: "第三章 青绫纸",
+      title: "青绫纸",
       timePointId: "t3",
       beats: [
         { id: "b4", title: "雨停", start: 0, end: 28 },
@@ -98,7 +109,7 @@ const seed: SeedWork = {
     {
       id: "c4",
       volumeId: "v1",
-      title: "第四章 南市",
+      title: "南市",
       timePointId: null,
       beats: [],
       text: "",
@@ -106,7 +117,7 @@ const seed: SeedWork = {
     {
       id: "c5",
       volumeId: "v1",
-      title: "第五章 火班",
+      title: "火班",
       timePointId: null,
       beats: [],
       text: "",
@@ -114,7 +125,7 @@ const seed: SeedWork = {
     {
       id: "c6",
       volumeId: "v1",
-      title: "第六章 对质",
+      title: "对质",
       timePointId: null,
       beats: [],
       text: "",
@@ -122,7 +133,7 @@ const seed: SeedWork = {
     {
       id: "c7",
       volumeId: "v2",
-      title: "第七章 旧档重启",
+      title: "旧档重启",
       timePointId: null,
       beats: [],
       text: "",
@@ -130,7 +141,7 @@ const seed: SeedWork = {
     {
       id: "c8",
       volumeId: "v2",
-      title: "第八章 认纸",
+      title: "认纸",
       timePointId: null,
       beats: [],
       text: "",
@@ -413,7 +424,7 @@ const seed: SeedWork = {
     {
       id: "x6",
       kind: "retrieval",
-      title: "第一章 入司",
+      title: "入司",
       excerpt: "沈砚入司的那个晚上没有月亮。",
       included: false,
     },
@@ -474,24 +485,34 @@ const seed: SeedWork = {
 function placeBeats(text: string, beats: readonly SeedBeat[]): Beat[] {
   const aligned = alignBeatRangesToParagraphs(text, beats);
   const lastBeat = beats.at(-1);
-  if (lastBeat !== undefined) {
-    const previousBeat = beats.at(-2);
-    const start =
-      aligned[lastBeat.id]?.start ??
-      (previousBeat === undefined
-        ? 0
-        : (aligned[previousBeat.id]?.end ?? text.length));
+  // 末尾那个节拍**如果安放得下**就一路跑到正文末尾，好让接着写的字延长它。
+  // 安放不下的（种子给的范围整个落在正文之外）就保持 `null`：拿上一个节拍的
+  // 结尾替它编一个起点出来，等于替作者安放了一个他没安放过的节拍。
+  const lastStart =
+    lastBeat === undefined ? undefined : aligned[lastBeat.id]?.start;
+  if (lastBeat !== undefined && lastStart !== undefined) {
     aligned[lastBeat.id] =
-      text.length > start ? { start, end: text.length } : null;
+      text.length > lastStart ? { start: lastStart, end: text.length } : null;
   }
-  return beats.map((beat, position) => ({
+  const placed = beats.map((beat, position) => ({
     id: beat.id,
     position,
     title: beat.title,
     range: aligned[beat.id] ?? null,
     color: defaultBeatColor(position),
-    tailFollowing: position === beats.length - 1,
+    tailFollowing: false,
   }));
+  /**
+   * **跟着文末长的是最后一个安放好的节拍，不是位置上的最后一个。**
+   *
+   * 原来写的是 `position === beats.length - 1`，只看位置不看有没有 range。一个
+   * `range` 为 `null` 的节拍拿到这面旗，就会在作者打字时凭空长出位置（见
+   * `session.tsx` `setDraftText` 里同一条判据）。旗子给不出去时也不要往回收：
+   * 谁都不跟随的话，作者接着写的字一个节拍都不认领。
+   */
+  const follower = placed.filter((beat) => beat.range !== null).at(-1);
+  if (follower !== undefined) follower.tailFollowing = true;
+  return placed;
 }
 
 function normalize(source: SeedWork): Work {
@@ -508,13 +529,21 @@ function normalize(source: SeedWork): Work {
   return {
     ...source,
     revision: 0,
-    volumes: source.volumes.map((volume, position) => ({ ...volume, position })),
+    volumes: source.volumes.map((volume, position) => ({
+      ...volume,
+      position,
+      outline: volume.outline ?? "",
+    })),
     chapters: source.chapters.map((chapter) => ({
       ...chapter,
       position: chapterPosition.get(chapter.id) ?? 0,
       version: 0,
-      // Derived, exactly as the server derives it.
-      wordCount: chapter.text.length,
+      outline: chapter.outline ?? "",
+      // Derived, exactly as the server derives it —— 就是「exactly」这个词今天才真的
+      // 成立：服务端的 `manuscript_character_count`（`backend/text_metrics.py`）不算
+      // 空白，而这里原来写的是 `chapter.text.length`，把换行和空格也数进去了。那把尺
+      // 的空白类和 ECMAScript 的 `\s` 一字不差，所以直接借用前端同一个实现。
+      wordCount: manuscriptCharacterCount(chapter.text, 0, chapter.text.length),
       beats: placeBeats(chapter.text, chapter.beats),
     })),
     lines: source.lines.map((line, position) => ({ ...line, position })),
@@ -530,6 +559,33 @@ function normalize(source: SeedWork): Work {
 }
 
 export const work: Work = normalize(seed);
+
+/**
+ * 空作品包——`python3 -m backend.seed <路径>` 不带 `--sample` 造出来的那个，
+ * 也就是作者新建的第一个包。
+ *
+ * 它曾经会让界面当场白屏：写死的 "c3" 在这里查不到，展开一个 undefined 就崩。
+ * 「没有选中」现在是各页都渲染得出来的合法状态。放在这里而不是某个测试文件里，
+ * 是因为空包的行为横跨 session 和两个界面文件，三处问的是同一个包。
+ */
+export const emptyWork: Work = {
+  title: "还没起名",
+  packageName: "untitled",
+  revision: 1,
+  volumes: [],
+  chapters: [],
+  timeNodes: [],
+  lines: [],
+  nodes: [],
+  concepts: [],
+  relations: [],
+  materials: [],
+  revisions: [],
+  context: [],
+  candidates: [],
+  analysis: [],
+  thread: [],
+};
 
 export const kindLabel: Record<Work["context"][number]["kind"], string> = {
   focus: "焦点",

@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { work } from "../fixture";
+import { emptyWork, work } from "../fixture";
 import { SessionProvider } from "../session";
 import type { PlanNode } from "../types";
 import { VariantA } from "./VariantA";
@@ -13,8 +13,8 @@ import { VariantA } from "./VariantA";
  * 现在初始选中从作品推导、落在第一章，所以把它写明。
  */
 function goToChapterThree() {
-  // 「·」开头的那一个才是结构树里的章行。
-  fireEvent.click(screen.getByRole("button", { name: /^·\s*青绫纸/ }));
+  // 「·」开头的那一个才是结构树里的章行；章名前面还有一个单独的章编号。
+  fireEvent.click(screen.getByRole("button", { name: /^·\s*3\s*青绫纸/ }));
   fireEvent.click(screen.getByRole("button", { name: "故事计划" }));
 }
 
@@ -45,11 +45,30 @@ function openPlan() {
   goToChapterThree();
 }
 
-/** Drives the chapter picker: open it from a field, then click a row. */
-function pickChapterVia(fieldName: string | RegExp, rowName: string | RegExp) {
+/**
+ * Drives the chapter picker: open it from a field, then click that chapter's row.
+ *
+ * 认的是**整章那一行**，不是「名字对得上的第一行」。~~章名剥掉「第X章」之后，样例
+ * 书里 c2 就叫「名册」，而 c1 的第二个节拍也叫「名册」——两行的可访问名一字不差，
+ * `getByRole` 当场报 multiple。~~ 章那一行接上 `chapterLabel` 之后带了号
+ * （「第2章 名册」），那次撞名自己没了，所以传进来的名字都得带号。
+ *
+ * 「整章」这道筛子留着：它挡的是「章名恰好和某个节拍同名」这一类，而号只在章那一
+ * 边加，节拍那边没有——哪天有人给节拍也起名叫「第2章 名册」，撞名还会回来。节拍那
+ * 一行角标写的是字数，整章那一行写的是「整章」，用它把两者分开；按出现次序取第几
+ * 个是另一回事，那会跟着样例书的顺序一起漂。
+ */
+function pickChapterVia(fieldName: string | RegExp, chapterName: string) {
   fireEvent.click(screen.getByRole("button", { name: fieldName }));
   const dialog = screen.getByRole("dialog");
-  fireEvent.click(within(dialog).getByRole("button", { name: rowName }));
+  const rows = within(dialog).getAllByRole("button", {
+    name: `选择 ${chapterName}`,
+  });
+  const chapter = rows.find((row) => within(row).queryByText("整章") !== null);
+  if (chapter === undefined) {
+    throw new Error(`选章弹窗里没有「${chapterName}」这一整章`);
+  }
+  fireEvent.click(chapter);
 }
 
 /** Drives the timeline picker the same way. */
@@ -110,6 +129,38 @@ describe("outline drilldown editing", () => {
     expect(above[1]).toHaveTextContent("沈砚入巡夜司的拆解");
     // 最深的那一层不在参考层里,它是可编辑的那一层。
     expect(screen.getByText("名册第三十七行的拆解")).toBeInTheDocument();
+  });
+
+  /**
+   * PRD（`08-15-story-structure-unification`）：「同一棵计划树上，任意节点都能被选中、编辑正文、并继续下钻，
+   * 没有任何『只能组织不能编辑』的节点类型」。
+   *
+   * 要问的是**有子节点的那一种**：folder / leaf 二分废掉之前，有孩子的就是文件夹，只能装东西不能写。所以挑
+   * 「沈砚入巡夜司」（下面挂着「名册第三十七行」），在同一个详情里改它的正文、再往下钻；钻下去之后那个子节点
+   * 也照样能写。只问叶子的话，把「有孩子就不让写」加回来这一条照样绿。
+   */
+  it("有子节点的节点也能选中、改正文、再往下钻——没有只能组织不能写的那一种", () => {
+    openPlan();
+    selectNode("沈砚入巡夜司");
+    expect(screen.getByLabelText("节点标题")).toHaveValue("沈砚入巡夜司");
+
+    fireEvent.change(screen.getByLabelText("节点正文"), {
+      target: { value: "他先认字，再认人。" },
+    });
+    expect(screen.getByLabelText("节点正文")).toHaveValue("他先认字，再认人。");
+
+    fireEvent.click(screen.getByRole("button", { name: "下钻到沈砚入巡夜司" }));
+    expect(screen.getByText("沈砚入巡夜司的拆解")).toBeInTheDocument();
+
+    // 钻下去之后它的号是「1.1」，`selectNode` 那个 `^\d+` 认不出带点的号，这里照卡片上的号点。
+    fireEvent.click(
+      screen.getAllByRole("button", { name: /^1\.1\s*名册第三十七行/ })[0],
+    );
+    expect(screen.getByLabelText("节点标题")).toHaveValue("名册第三十七行");
+    fireEvent.change(screen.getByLabelText("节点正文"), {
+      target: { value: "墨点比字新。" },
+    });
+    expect(screen.getByLabelText("节点正文")).toHaveValue("墨点比字新。");
   });
 
   it("shows nothing above the root layer, having come from nowhere", () => {
@@ -219,7 +270,7 @@ describe("outline drilldown editing", () => {
     openPlan();
 
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
-    pickChapterVia("选择对应正文位置", /^选择 第二章/);
+    pickChapterVia("选择对应正文位置", "第2章 名册");
     fireEvent.click(screen.getByRole("button", { name: "添加对应正文" }));
 
     expect(screen.getByText("默认对应时间")).toBeInTheDocument();
@@ -246,7 +297,7 @@ describe("outline drilldown editing", () => {
 
     expect(
       screen.getByText(
-        "子节点 2.1「南市放火」范围包含正文「第四章 南市」，超出当前节点范围",
+        "子节点 2.1「南市放火」范围包含正文「第4章 南市」，超出当前节点范围",
       ),
     ).toBeInTheDocument();
   });
@@ -284,6 +335,81 @@ describe("outline drilldown editing", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/子节点/)).toBeNull();
+  });
+
+  /**
+   * 普查（110-BE）那一条：父节点的属性默认是子树的并集、灰显，可以手动覆盖；**覆盖值和推导值不一致
+   * 时只提示、不阻止保存**。
+   *
+   * 上面三条问的是「提示说得对不对」，用的都是样例书里本来就对不上的那几处——没有一条是作者**亲手
+   * 覆盖**出一个对不上的值，更没有一条问「那一下存下去没有」。这一条从覆盖那一下走到底：
+   *
+   * - 看得见：按钮上当场是新值，计划检查把对不上的那一处点出来；
+   * - 存得下：那一笔 `PATCH` 真发出去，带着新的对应时间，横条上什么都没有。
+   *
+   * 把保存挡掉（不一致就不写），或者不一致时不出提示，这一条都红。
+   */
+  it("keeps an override that disagrees with the breakdown, and says so without stopping the save", async () => {
+    openPlan();
+    selectNode("青绫私信");
+    pickTimeVia("对应时间", /^选择 入司夜/);
+
+    expect(screen.getByRole("button", { name: "对应时间" })).toHaveTextContent("入司夜");
+    expandPlanChecks();
+    expect(
+      screen.getByText("本节点对应时间是「入司夜」，但子节点 2.1「南市放火」落在「南市火后」"),
+    ).toBeInTheDocument();
+
+    const patches = () =>
+      vi
+        .mocked(fetch)
+        .mock.calls.filter(
+          ([input, init]) =>
+            String(input) === "/api/plan-nodes/n3" &&
+            (init?.method ?? "GET").toUpperCase() === "PATCH",
+        )
+        .map(([, init]) => JSON.parse(String(init?.body)) as Record<string, unknown>);
+    // 改对应时间走合并器（防抖 300ms），等它真的发出去、走完一个来回。
+    await waitFor(() => expect(patches()).toHaveLength(1), { timeout: 3000 });
+    expect(patches()[0]).toMatchObject({ timePointId: "t1" });
+    await waitFor(() => expect(screen.getByTestId("save-status").textContent).not.toContain("保存中"));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  /**
+   * 普查（110-BE）那一条的详情那一半：一个计划节点对应的多处正文，在详情里都看得见、**删得掉**。
+   *
+   * 142-FE 量过：「看得见」早有守卫（详情只列第一处，现有四条当场红）；「删得掉」没有——把第 2 处
+   * 起那颗 × 拿掉，全量一条都不红，因为现有测试删的从来都是某个节点仅有的那一处。调度端 2026-09-13：
+   * 「F4b 补——并进这一单」。所以这一条删的是**第 2 处**：那一处不见了，别的几处原样、次序不变，
+   * 删的请求恰好一次、删的就是它。
+   */
+  it("deletes the second of several corresponding places, and only that one", async () => {
+    openPlan();
+    fireEvent.click(screen.getAllByRole("button", { name: /2\s*核心诡计/ })[0]);
+
+    /** 详情里每一处对应正文的那一格，去掉前面的序号（删掉一处之后序号会重排）。 */
+    const places = () =>
+      screen
+        .getAllByRole("button", { name: /^跳转到第 \d+ 处对应正文$/ })
+        .map((jump) => (jump.previousElementSibling?.textContent ?? "").replace(/^\d+\./, ""));
+    const before = places();
+    expect(before).toHaveLength(5);
+    expect(new Set(before).size).toBe(5);
+
+    fireEvent.click(screen.getByRole("button", { name: "删除第 2 处对应正文" }));
+    expect(places()).toEqual([before[0], ...before.slice(2)]);
+
+    const deletions = () =>
+      vi
+        .mocked(fetch)
+        .mock.calls.filter(([, init]) => (init?.method ?? "GET").toUpperCase() === "DELETE")
+        .map(([input]) => String(input));
+    await waitFor(() => expect(deletions()).toEqual(["/api/text-refs/ref-n8-2"]));
+    await waitFor(() => expect(screen.getByTestId("save-status").textContent).not.toContain("保存中"));
+    // 删完回来没对不上账、没回滚：横条上什么都没有，剩下那四处还是那四处。
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(places()).toEqual([before[0], ...before.slice(2)]);
   });
 
   // 这两条各守一件事，所以分开写：把编号删掉只有前一条会红，把「」删掉只有
@@ -415,7 +541,7 @@ describe("outline drilldown editing", () => {
     openPlan();
 
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
-    pickChapterVia("选择对应正文位置", /^选择 第二章/);
+    pickChapterVia("选择对应正文位置", "第2章 名册");
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
 
     expect(screen.queryByRole("button", { name: "添加对应正文" })).toBeNull();
@@ -428,7 +554,7 @@ describe("outline drilldown editing", () => {
     openPlan();
 
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
-    pickChapterVia("选择对应正文位置", /^选择 第二章/);
+    pickChapterVia("选择对应正文位置", "第2章 名册");
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
 
@@ -442,7 +568,7 @@ describe("outline drilldown editing", () => {
     openPlan();
 
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
-    pickChapterVia("选择对应正文位置", /^选择 第二章/);
+    pickChapterVia("选择对应正文位置", "第2章 名册");
     fireEvent.click(screen.getByRole("button", { name: "添加对应正文" }));
 
     expect(
@@ -454,30 +580,30 @@ describe("outline drilldown editing", () => {
     openPlan();
 
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
-    pickChapterVia("选择对应正文位置", /^选择 第二章/);
+    pickChapterVia("选择对应正文位置", "第2章 名册");
     fireEvent.click(screen.getByLabelText("选取范围"));
 
     // 勾选时终点先跟上起点，只有真要改才动第二个。
     expect(
       screen.getByRole("button", { name: "选择对应正文起点" }),
-    ).toHaveTextContent("第二章");
+    ).toHaveTextContent("第2章 名册");
     expect(
       screen.getByRole("button", { name: "选择对应正文终点" }),
-    ).toHaveTextContent("第二章");
+    ).toHaveTextContent("第2章 名册");
 
-    pickChapterVia("选择对应正文终点", /^选择 第四章/);
+    pickChapterVia("选择对应正文终点", "第4章 南市");
     expect(
       screen.getByRole("button", { name: "选择对应正文终点" }),
-    ).toHaveTextContent("第四章");
+    ).toHaveTextContent("第4章 南市");
   });
 
   it("drops the end when the range is unchecked again", () => {
     openPlan();
 
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
-    pickChapterVia("选择对应正文位置", /^选择 第二章/);
+    pickChapterVia("选择对应正文位置", "第2章 名册");
     fireEvent.click(screen.getByLabelText("选取范围"));
-    pickChapterVia("选择对应正文终点", /^选择 第四章/);
+    pickChapterVia("选择对应正文终点", "第4章 南市");
     fireEvent.click(screen.getByLabelText("选取范围"));
     fireEvent.click(screen.getByRole("button", { name: "添加对应正文" }));
 
@@ -485,8 +611,8 @@ describe("outline drilldown editing", () => {
     const row = screen
       .getByRole("button", { name: "跳转到第 2 处对应正文" })
       .closest("div")!;
-    expect(row.textContent).toContain("第二章");
-    expect(row.textContent).not.toContain("第四章");
+    expect(row.textContent).toContain("第2章 名册");
+    expect(row.textContent).not.toContain("第4章 南市");
     expect(row.textContent).not.toContain("–");
   });
 
@@ -500,9 +626,9 @@ describe("outline drilldown editing", () => {
       screen.getByRole("button", { name: "跳转到第 2 处对应正文" }),
     );
 
-    expect(
-      screen.getByRole("heading", { name: "第二章 名册" }),
-    ).toBeInTheDocument();
+    // 找的名字从 ~~「第二章 名册」~~ 收成「名册」:正文抬头拆成三行之后,
+    // 「第X章」自己占一行,h1 里只剩章名。判据没变——跳没跳对章。
+    expect(screen.getByRole("heading", { name: "名册" })).toBeInTheDocument();
     expect(
       screen.queryByText("去写对应正文"),
     ).not.toBeInTheDocument();
@@ -586,7 +712,7 @@ describe("outline drilldown editing", () => {
   });
 });
 
-// --- 节点树的「⟳ 此刻」 ------------------------------------------------------
+// --- 计划树：光标停在哪个节点上 ----------------------------------------------
 
 /** A node covering the caret's chapter (c3), marked with one moment. */
 function covering(
@@ -624,110 +750,370 @@ function openPlanWith(nodes: readonly PlanNode[]) {
   goToChapterThree();
 }
 
-const goToNowNode = () =>
-  fireEvent.click(screen.getByRole("button", { name: "跳到此刻对应的计划节点" }));
+/** 树里被点亮的那些行——`aria-current` 是那道高亮说给读屏用户听的那一份。 */
+const highlighted = () =>
+  screen
+    .queryAllByRole("button", { current: true })
+    .map((button) => button.textContent ?? "");
 
 describe("node tree: which plan node is this passage", () => {
-  it("drills to the layer the one covering node lives on, and selects it", () => {
-    // 唯一覆盖第三章的节点埋在第二层：光靠选中不够，得先下钻到它那一层。
+  it("highlights the one node the caret's passage belongs to, and only it", () => {
+    // 唯一覆盖第三章的节点埋在第二层：高亮常驻，不需要先下钻到它那一层。
     const top = { ...covering("top", "l1", null, "c1"), title: "上层" };
     const deep = { ...covering("deep", "l1", "t3"), parentId: "top" };
     openPlanWith([top, deep]);
-    expect(screen.getByLabelText("节点标题")).toHaveValue("上层");
 
-    goToNowNode();
-    expect(screen.getByLabelText("节点标题")).toHaveValue("节点 deep");
-    expect(screen.getByText("上层的拆解")).toBeInTheDocument();
+    expect(highlighted()).toHaveLength(1);
+    expect(highlighted()[0]).toContain("节点 deep");
   });
 
-  it("says this line has nothing here, and offers the line that does", () => {
-    // fixture 里第三章的来源是 n8「核心诡计 · 青绫辨伪」，它在北衙旧案线上。
-    openPlan();
-    goToNowNode();
+  it("keeps the highlight on its own row rather than over the whole subtree", () => {
+    // 高亮的这一行有后代。竖线画在这一行的按钮上，不在装着「这一行 + 全部
+    // 后代行」的那个容器上——挂错地方会画成一条罩住整棵子树的长竖线。
+    const top = covering("top", "l1", "t3");
+    const kid = { ...covering("kid", "l1", "t1", "c1"), parentId: "top" };
+    openPlanWith([top, kid]);
 
-    const notice = screen.getByRole("status");
-    expect(notice).toHaveTextContent("「主线」上没有节点对应到这里");
-    // 换线是作者的决定，所以给的是入口，不是替他跳过去。
-    expect(screen.getByLabelText("节点标题")).not.toHaveValue(
-      "核心诡计 · 青绫辨伪",
-    );
-
-    fireEvent.click(
-      within(notice).getByRole("button", { name: /核心诡计 · 青绫辨伪/ }),
-    );
-    expect(screen.getByLabelText("节点标题")).toHaveValue("核心诡计 · 青绫辨伪");
-    expect(screen.queryByRole("status")).toBeNull();
+    const row = screen.getByRole("button", { current: true });
+    expect(row.textContent).toContain("节点 top");
+    expect(row.contains(screen.getByTestId("caret-rail"))).toBe(true);
+    // 后代那一行不在这颗按钮里，所以竖线也够不到它。
+    const kidRow = screen
+      .getAllByRole("button")
+      .find((button) => button.textContent?.includes("节点 kid"))!;
+    expect(row.contains(kidRow)).toBe(false);
   });
 
-  it("drops the notice when the author switches lines rather than rewording it", () => {
-    // 提示写的是「按下按钮时那条线」；换了线还留着，它就在说一句不成立的话。
-    openPlan();
-    goToNowNode();
-    expect(screen.getByRole("status")).toHaveTextContent("「主线」");
+  it("shows the highlight and the selection at once, neither covering the other", () => {
+    openPlanWith([covering("here", "l1", "t3")]);
 
-    fireEvent.click(screen.getByRole("button", { name: "北衙旧案" }));
-    expect(screen.queryByRole("status")).toBeNull();
+    const row = screen.getByRole("button", { current: true });
+    fireEvent.click(row);
+
+    const after = screen.getByRole("button", { current: true });
+    // 选中态是琥珀底，高亮是另外那层罩子加竖线——同一行上两者都还在。
+    // 断言 class 是脆的，但「选中」在这棵树上没有别的出口。
+    expect(after.className).toContain("#fff8e8");
+    expect(after.contains(screen.getByTestId("caret-rail"))).toBe(true);
   });
 
-  it("says nothing covers the caret rather than inventing a node", () => {
-    // 唯一的节点标在第一章，第三章的时间是沿用来的——沿用不指向任何节点。
-    openPlanWith([covering("elsewhere", "l1", "t1", "c1")]);
-    goToNowNode();
-
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "没有任何计划节点对应到这里",
-    );
-  });
-
-  it("asks when two nodes cover the caret and disagree about when", () => {
+  it("highlights nothing when two nodes cover the caret and disagree about when", () => {
     openPlanWith([
       covering("main", "l1", "t2"),
       covering("side", "l2", "t4"),
       covering("far", "l1", "t1", "c1"),
     ]);
-    goToNowNode();
 
-    const dialog = screen.getByRole("dialog", {
-      name: "这一段对应到哪个计划节点？",
-    });
-    expect(within(dialog).getByRole("button", { name: /节点 main/ })).toBeInTheDocument();
-    expect(within(dialog).getByRole("button", { name: /节点 side/ })).toBeInTheDocument();
-    // 只列候选：另一处正文上的节点不该出现在这里。
-    expect(within(dialog).queryByRole("button", { name: /节点 far/ })).toBeNull();
+    // 分歧没有一个可高亮的答案——两行都点亮等于把分歧说成了共识。
+    expect(highlighted()).toEqual([]);
+    // 也不再拦下作者问一句：常驻反馈不该弹窗。
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("names the moment each candidate puts the passage at", () => {
-    openPlanWith([covering("main", "l1", "t2"), covering("side", "l2", "t4")]);
-    goToNowNode();
+  it("highlights nothing, and says nothing, when no node covers the caret", () => {
+    // 唯一的节点标在第一章，第三章的时间是沿用来的——沿用不指向任何节点。
+    openPlanWith([covering("elsewhere", "l1", "t1", "c1")]);
 
-    const dialog = screen.getByRole("dialog");
-    // 冲突的正是时间，所以候选行右侧写的是各自标的那一刻。
-    expect(within(dialog).getByRole("button", { name: /节点 main/ })).toHaveTextContent(
-      "名册被点",
+    expect(highlighted()).toEqual([]);
+    // 没命中就是没有高亮：不出提示块，也不留那颗按钮。
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByLabelText("跳到此刻对应的计划节点")).toBeNull();
+  });
+
+  it("highlights the row on whichever line the node sits on", () => {
+    // 侧栏本来就把所有线的树都渲染出来，「节点在另一条线上」不再是一种失败。
+    openPlan();
+
+    const row = screen.getByRole("button", { current: true });
+    expect(row.textContent).toContain("核心诡计 · 青绫辨伪");
+    // 高亮不替作者换线：中间栏还停在主线上。
+    expect(screen.getByLabelText("节点标题")).not.toHaveValue(
+      "核心诡计 · 青绫辨伪",
     );
-    expect(within(dialog).getByRole("button", { name: /节点 side/ })).toHaveTextContent(
-      "南市火后",
+  });
+
+  it("drops the sidebar's note about which layer is editable", () => {
+    openPlan();
+    expect(screen.queryByText(/最深的一层在线上编辑/)).toBeNull();
+
+    // 中间栏祖先层卡片上那个「参考与导航」讲的是另一件事，留着。
+    fireEvent.click(
+      screen.getByRole("button", { name: "下钻到沈砚入巡夜司" }),
     );
+    expect(screen.getAllByText("参考与导航").length).toBeGreaterThan(0);
+  });
+});
+
+// --- 顶栏二级项：当前这一页的版图 --------------------------------------------
+
+/**
+ * 作者 2026-09-07：「点击故事计划时，能有下方选项：故事线（原节点树改名）、大纲
+ * （原卷与章）、时间轴、时序图，这个版图切换的功能整合到顶栏菜单中，删除侧栏的
+ * 视图切换。同样地，世界观下面也有选项：设定卡、参考资料，删除左侧栏的设定、
+ * 资料切换。」
+ *
+ * 这一组问三件事：名字与顺序是不是作者给的那一份、点下去**换的是屏幕上那一格**
+ * 而不只是按钮的高亮、以及三页的二级项不同框（创作页一条都不出）。
+ */
+describe("顶栏二级项 · 版图切换", () => {
+  /** 顶栏那一行二级项，自左至右。它有自己的 `aria-label`，不会撞上主导航那一排。 */
+  const topPanes = () =>
+    within(screen.getByRole("navigation", { name: "版图" }))
+      .getAllByRole("button")
+      .map((button) => button.textContent ?? "");
+
+  /** 世界观页左边那一列——设定/资料那两颗原来就钉在这里面。 */
+  const worldLeftColumn = () =>
+    screen.getByPlaceholderText("搜索设定与资料").closest("aside")!;
+
+  it("计划页上是作者定的四个名字和顺序，旧名字一个都不剩", () => {
+    openPlan();
+
+    // 时间轴排在时序图前面，和原来那一排不一样——顺序也是作者给的。
+    expect(topPanes()).toEqual(["故事线", "大纲", "时间轴", "时序图"]);
+    expect(screen.queryByRole("button", { name: "节点树" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "卷与章" })).toBeNull();
   });
 
-  it("groups the candidates by the line each sits on", () => {
-    openPlanWith([covering("main", "l1", "t2"), covering("side", "l2", "t4")]);
-    goToNowNode();
+  it("点「大纲」，换掉的是屏幕上那一格", () => {
+    openPlan();
+    // 认那一格里的内容，不认按钮的高亮：只问 `aria-current`，把 `onClick` 摘掉
+    // 照样绿——那时候作者点下去屏幕上什么都不会变。
+    //
+    // 认的是**那个可写的框**，不是光凭这个名字找。这一页的右栏上现在挂着「正在
+    // 参考」（2026-09-09 起三个页面同一份），它把卷纲也列成一行，那一行的可访问名
+    // 一字不差就是这一个——不限定角色的话，还没点「大纲」这句就已经撞上它了。
+    expect(screen.queryByRole("textbox", { name: "卷纲 · 卷一 · 青绫" })).toBeNull();
 
-    const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByText("主线")).toBeInTheDocument();
-    expect(within(dialog).getByText("北衙旧案")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "大纲" }));
+    expect(
+      screen.getByRole("textbox", { name: "卷纲 · 卷一 · 青绫" }),
+    ).toBeInTheDocument();
+
+    // 改名要改到底：顶栏写「大纲」、进来这一格的抬头还写「卷与章」的话，作者看见的
+    // 是两个名字。（创作页那棵「卷与章」树不在这一页上，不会误伤。）
+    expect(screen.queryByText("卷与章")).toBeNull();
   });
 
-  it("selects the candidate the author settles on, line and all", () => {
-    openPlanWith([covering("main", "l1", "t2"), covering("side", "l2", "t4")]);
-    goToNowNode();
+  it("世界观页上是两颗，左列里那一对连同它们的条数一起没了", () => {
+    openPlan();
+    goTo("世界观");
+
+    expect(topPanes()).toEqual(["设定卡", "参考资料"]);
+
+    // 左列顶上原来摆着〔设定 N｜资料 N〕。搬上顶栏之后左列里一颗都不该剩——
+    // 分清左列和顶栏，问的是「左列里没有」，不是「整页上没有」。
+    expect(
+      within(worldLeftColumn()).queryByRole("button", { name: /^设定/ }),
+    ).toBeNull();
+    expect(
+      within(worldLeftColumn()).queryByRole("button", { name: /^资料/ }),
+    ).toBeNull();
+
+    // 设定卡自己那三格没有动，还在左列里。
+    for (const view of ["概念", "关系", "此刻"]) {
+      expect(
+        within(worldLeftColumn()).getByRole("button", { name: view }),
+      ).toBeInTheDocument();
+    }
+  });
+
+  it("点「参考资料」，换掉的是屏幕上那一格", () => {
+    openPlan();
+    goTo("世界观");
+    expect(screen.queryByLabelText("资料正文")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "参考资料" }));
+    expect(screen.getByLabelText("资料正文")).toBeInTheDocument();
+  });
+
+  it("创作页没有版图，那一行整条不出现", () => {
+    openPlan();
+    goTo("创作");
+
+    // 三页的二级项不同框：创作页上一条都不该有，别页那几颗也不该跟过来。
+    expect(screen.queryByRole("navigation", { name: "版图" })).toBeNull();
+    for (const label of ["故事线", "大纲", "时序图", "设定卡", "参考资料"]) {
+      expect(screen.queryByRole("button", { name: label })).toBeNull();
+    }
+  });
+});
+
+// --- 侧栏「此刻」只跟当前页 --------------------------------------------------
+
+/**
+ * ~~世界观页与故事计划页上~~ **世界观页上**「此刻」的那一块。
+ *
+ * 标注 5 先把这两页的此刻从顶栏那条横栏收进了统一侧边栏的抬头
+ * （`SidebarHeader kicker="此刻"` 里的 `NowSidebarBlock`）；作者 2026-09-07 又把
+ * 横栏整条撤掉，于是只剩这一副摆法。下面这一组问的还是同一件事——「当前这一页有
+ * 没有拨到别处、只说它一页的事、拨走了怎么回来」——只是照它现在摆的地方去问。
+ *
+ * ~~故事计划页也有一块。~~ 2026-09-10 作者裁掉了：「选2，整块删掉，连抬头一起」
+ * （理由见 `VariantA.tsx` 的 `useNowDrifts` 头上）。**所以这个取值器今天只服务
+ * 世界观页**——它靠 `getByText("此刻")` 找那块抬头，在故事计划页上会当场抛，
+ * 那正是它该有的样子：那一页不再有此刻抬头，不该有测试还能从它身上读出东西来。
+ *
+ * 回去的那颗按钮念的是「回到此刻」（~~「回到当前时刻」~~——作者 2026-09-12：屏幕上两颗
+ * 「回到……」都叫「⟳ 回到此刻」）。
+ */
+const nowBlock = () =>
+  within(screen.getByRole("complementary", { name: "统一侧边栏" })).getByText(
+    "此刻",
+  ).parentElement!;
+
+const goTo = (surface: string) =>
+  fireEvent.click(screen.getByRole("button", { name: surface }));
+
+/**
+ * 把两页都拨到别处，然后停在创作页上。
+ *
+ * 世界观页从版本轴上拨，时间轴页从它自己的列表上拨——两页各有各的查看时间，
+ * 这个 fixture 的全部意义就是让它们同时不在此刻上。
+ */
+function dialBothPagesAway() {
+  render(
+    <SessionProvider work={work}>
+      <VariantA />
+    </SessionProvider>,
+  );
+  goToChapterThree();
+
+  goTo("时间轴");
+  fireEvent.click(
+    within(screen.getByLabelText("筛选时间点").closest("aside")!).getByRole(
+      "button",
+      { name: /结案前夜/ },
+    ),
+  );
+
+  goTo("世界观");
+  fireEvent.click(
+    within(screen.getByRole("group", { name: "版本轴" })).getByRole("button", {
+      name: /^查看 名册被点/,
+    }),
+  );
+}
+
+describe("此刻 in the sidebar: only the page in front of the author", () => {
+  /**
+   * ~~换一页，换一条：另一页的漂移原样留着，只是不在这条抬头上喊。~~ 后半句
+   * 2026-09-10 被作者裁了（「选2，整块删掉，连抬头一起」）：故事计划页上没有
+   * 抬头可喊了。前半句原样成立，所以这一条留着——它现在问的是「世界观页照旧
+   * 说自己那一条，切到时间轴页则一个字都不说」。
+   *
+   * `dialBothPagesAway()` 留着：它证明的「两页各有各的查看时间」一点没变，
+   * 只是时间轴那一页不再把自己那个念出来。
+   */
+  it("names one page's drift at a time, whichever page that is", () => {
+    dialBothPagesAway();
+
+    // 两页都拨走了，但世界观页上只说世界观页看着的那一刻，而且只有一条。
+    expect(nowBlock()).toHaveTextContent("当前正在查看「名册被点」时间点的版本");
+    expect(nowBlock()).not.toHaveTextContent("结案前夜");
+    expect(
+      within(nowBlock()).getAllByLabelText("回到此刻"),
+    ).toHaveLength(1);
+
+    goTo("故事计划");
+    fireEvent.click(screen.getByRole("button", { name: "时间轴" }));
+
+    // 时间轴页确实拨在「结案前夜」上（`dialBothPagesAway` 拨的），但这一页
+    // 已经没有任何「此刻」抬头来说这件事——整块连抬头一起删了。
+    expect(screen.queryByText(/正在查看/)).toBeNull();
+    expect(screen.queryByLabelText(/回到(此刻|当前时刻)/)).toBeNull();
+  });
+
+  it("says nothing on the write page — it has no viewing time of its own", () => {
+    dialBothPagesAway();
+    goTo("创作");
+
+    // 创作页没有自己的查看时间，别页拨到哪儿它都做不了什么。
+    expect(screen.queryByText(/正在查看/)).toBeNull();
+    expect(screen.queryByLabelText(/回到(此刻|当前时刻)/)).toBeNull();
+    // 顶栏那条「此刻」横栏撤掉之后，创作页读的是它自己那一份：当前故事时间。
+    // 它跟着光标走，不跟另外两页的查看时间走。
+    expect(
+      screen.getByLabelText("当前故事时间：青绫抵司"),
+    ).toBeInTheDocument();
+  });
+
+  /**
+   * ~~says nothing on the plan page's *other* panes either~~ ——「其它几格」这个
+   * 限定 2026-09-10 作废了：整块抬头连同「此刻」两个字一起从故事计划页上删掉，
+   * 于是**四格都不说**，时间轴那一格也一样。所以这一条摊开成四格全扫。
+   *
+   * 原来这里还有一句 `within(nowBlock()).getByText("青绫抵司")`（「此刻本身
+   * 照旧印着」）。那一句今天会当场抛——`nowBlock()` 靠 `getByText("此刻")` 找，
+   * 这一页上已经没有那两个字。**它钉的那件事跟着抬头一起没了，不是漏测**：
+   * 此刻印在哪儿现在只剩世界观页一处，由上面那条管。
+   */
+  it("says nothing on any of the plan page's panes", () => {
+    dialBothPagesAway();
+    goTo("故事计划");
+
+    for (const pane of ["故事线", "大纲", "时间轴", "时序图"]) {
+      fireEvent.click(screen.getByRole("button", { name: pane }));
+
+      // 四格都不说：树 / 大纲 / 时序图本来就不按查看时间读，时间轴那一格
+      // 读它但作者裁掉了这条告警（回此刻的路在它自己左栏那颗〔⟳ 此刻〕上）。
+      expect(screen.queryByText(/正在查看/)).toBeNull();
+      expect(screen.queryByLabelText(/回到(此刻|当前时刻)/)).toBeNull();
+      // 抬头整块没了，连「此刻」这个 kicker 都不该在这一页上出现。
+      expect(
+        within(
+          screen.getByRole("complementary", { name: "统一侧边栏" }),
+        ).queryByText("此刻"),
+      ).toBeNull();
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 空包上的插入位
+// ---------------------------------------------------------------------------
+
+/**
+ * 默认写入桩本身就是一个 `vi.fn`（`test-setup.ts`），所以「发过什么」直接从它
+ * 身上读，不必再桩一层。
+ */
+/** 写入排在队列里发，所以断言之前要把队列跑完。同 `session.test.tsx`。 */
+async function settleWrites() {
+  await act(async () => {
+    for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+  });
+}
+
+function requestsTo(path: string) {
+  return vi
+    .mocked(globalThis.fetch)
+    .mock.calls.map(([input, init]) => ({
+      url: String(input),
+      method: (init?.method ?? "GET").toUpperCase(),
+      body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+    }))
+    .filter((sent) => sent.url.includes(path));
+}
+
+describe("空包上的插入位", () => {
+  /**
+   * 这条盯的是**请求形状**，不是屏幕上那句话：静默的空操作和悄悄失败的写入，
+   * 在屏幕上是同一个样子，区别只在有没有一个 `lineId` 是 `""` 的 POST 出去过。
+   */
+  it("sends nothing at all when the package has no story line", async () => {
+    render(
+      <SessionProvider work={emptyWork} initialSurface="plan">
+        <VariantA />
+      </SessionProvider>,
+    );
 
     fireEvent.click(
-      within(screen.getByRole("dialog")).getByRole("button", {
-        name: /节点 side/,
-      }),
+      screen.getByRole("button", { name: "在第 1 个位置插入节点" }),
     );
-    expect(screen.getByLabelText("节点标题")).toHaveValue("节点 side");
+    // 写入是排队发的，点完当场读 `fetch` 永远是空的——那是个假绿。断言点在队列
+    // 跑完之后。
+    await settleWrites();
+
+    expect(requestsTo("/plan-nodes")).toEqual([]);
   });
 });

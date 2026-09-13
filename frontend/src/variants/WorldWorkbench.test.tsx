@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { SessionProvider } from "../session";
 import { work } from "../fixture";
@@ -18,8 +18,8 @@ function openWorld() {
       <VariantA />
     </SessionProvider>,
   );
-  // 「·」开头的那一个才是结构树里的章行。
-  fireEvent.click(screen.getByRole("button", { name: /^·\s*青绫纸/ }));
+  // 「·」开头的那一个才是结构树里的章行；章名前面还有一个单独的章编号。
+  fireEvent.click(screen.getByRole("button", { name: /^·\s*3\s*青绫纸/ }));
   fireEvent.click(screen.getByRole("button", { name: "世界观" }));
 }
 
@@ -40,9 +40,19 @@ const stops = () =>
     .getAllByRole("button")
     .map((button) => button.getAttribute("aria-label") ?? "");
 
-/** Which moment the rail says it is showing, by name. */
+/**
+ * Which moment the rail marks as the one being viewed, by name.
+ *
+ * 轨上方那句「正在看 X」撤掉之后，这件事由选中那一格的 `aria-current` 说——也就是
+ * 读屏用户听到的那一份。改这条断言的读法而不是删掉它：它问的还是同一件事，只是
+ * 换成从**说给人听的那个出口**问。
+ */
 const viewing = () =>
-  screen.getByText(/^正在看/).textContent?.replace("正在看", "").trim();
+  within(rail())
+    .getByRole("button", { current: true })
+    .getAttribute("aria-label")
+    ?.replace(/^(查看|展开) /, "")
+    .replace(/ · 更新$/, "");
 
 const view = (title: string | RegExp) =>
   fireEvent.click(
@@ -126,7 +136,7 @@ describe("world page: the version rail", () => {
     expect(stops()).toContain("查看 南市火后");
   });
 
-  it("greys the moments the card is not on stage for", () => {
+  it("greys the moments the card is not on stage for", async () => {
     openWorld();
     fireEvent.click(screen.getByLabelText("登场时间"));
     fireEvent.click(
@@ -135,9 +145,12 @@ describe("world page: the version rail", () => {
       }),
     );
 
+    // 选完不再当场落笔：收窄登场区间要先问一句后端「改完之后有几份版本落在区间
+    // 外」（`ExistenceHost`）。默认桩回 0，所以不弹框、直接写下去——但那要多走一
+    // 个微任务。这里等的是那一趟，问的还是同一件事：变灰的是哪几刻。
     const dim = (name: RegExp) =>
       within(rail()).getByRole("button", { name }).className.includes("opacity-45");
-    expect(dim(/^查看 名册被点/)).toBe(true);
+    await waitFor(() => expect(dim(/^查看 名册被点/)).toBe(true));
     expect(dim(/^查看 结案前夜/)).toBe(false);
   });
 });
@@ -238,10 +251,10 @@ describe("world page: existence range", () => {
     const dialog = screen.getByRole("dialog");
     expect(
       within(dialog).getByRole("button", { name: "选择 结束" }),
-    ).toHaveTextContent("晚于全部时刻");
+    ).toHaveTextContent("晚于全部时间点");
   });
 
-  it("shuts the box when the card is not on stage yet", () => {
+  it("shuts the box when the card is not on stage yet", async () => {
     openWorld();
     fireEvent.click(screen.getByLabelText("登场时间"));
     fireEvent.click(
@@ -250,9 +263,12 @@ describe("world page: existence range", () => {
       }),
     );
 
+    // 同上：预检那一趟往返之后才落笔。
     // 正在看的是青绫抵司，而它现在要到南市火后才登场——没有话可读。
+    await waitFor(() =>
+      expect(screen.getByText("此刻这个设定尚未登场")).toBeInTheDocument(),
+    );
     expect(screen.queryByLabelText("描述")).toBeNull();
-    expect(screen.getByText("此刻这个设定尚未登场")).toBeInTheDocument();
     expect(screen.getByText(/登场时间是「南市火后」/)).toBeInTheDocument();
   });
 });
@@ -570,28 +586,54 @@ describe("world page: stepping between versions", () => {
   it("offers a way back to whatever moment the manuscript is at", () => {
     openWorld();
     view("南市火后");
-    expect(screen.getByLabelText("当前时刻")).not.toBeDisabled();
+    // 2026-09-12 起侧栏那条提醒里的按钮也叫「回到此刻」（作者：两颗都叫「⟳ 回到此刻」），拨走
+    // 的时候屏幕上是同名的两颗。这一条问的是**版本条上那一颗**，所以把侧栏里那颗排除掉再取。
+    const railBack = () => {
+      const sidebar = screen.getByRole("complementary", { name: "统一侧边栏" });
+      const outside = screen
+        .getAllByLabelText("回到此刻")
+        .filter((button) => !sidebar.contains(button));
+      expect(outside).toHaveLength(1);
+      return outside[0];
+    };
+    expect(railBack()).not.toBeDisabled();
 
-    fireEvent.click(screen.getByLabelText("当前时刻"));
+    fireEvent.click(railBack());
     // 光标在第三章,推出来的此刻是青绫抵司。名字要断言到——只查按钮变灰的话,
     // 这条在此刻还没接上、一路回到「初始」的年代也照样通过。
     expect(viewing()).toBe("青绫抵司");
     expect(description()).toHaveValue(
       "巡夜司夜官。已认出青绫纸来自北衙内库，仍未拆信。开始考虑是否越界。",
     );
-    expect(screen.getByLabelText("当前时刻")).toBeDisabled();
+    // 回到此刻之后侧栏那条提醒就没了，屏幕上只剩版本条那一颗，而且按不下去。
+    expect(screen.getByLabelText("回到此刻")).toBeDisabled();
   });
 });
 
 describe("此刻: one clock, and each page's own viewing time", () => {
-  const nowStrip = () => screen.getByRole("group", { name: "此刻" });
   const goTo = (surface: string) =>
     fireEvent.click(screen.getByRole("button", { name: surface }));
 
-  it("names the moment the manuscript is at, read-only, in the top bar", () => {
+  /**
+   * 世界观页上「此刻」的那一块。
+   *
+   * 标注 5 把世界观页与故事计划页的此刻从顶栏那条横栏收进了统一侧边栏的抬头
+   * （`SidebarHeader kicker="此刻"` 里的 `NowSidebarBlock`）；作者 2026-09-07
+   * 又把横栏本身整条撤掉，创作页与时间轴那一格剩下的那条路也归到这里来了。
+   *
+   * 所以这一组问的还是同一件事——此刻是哪一刻、这一页有没有拨到别处、拨走了怎么
+   * 回来——只是照它现在摆的地方去问。抬头是**按「此刻」这两个字找**到的：那一块
+   * 要是没了，这里当场抛，不会退化成「随便找个还在的元素」。
+   */
+  const nowBlock = () =>
+    within(screen.getByRole("complementary", { name: "统一侧边栏" })).getByText(
+      "此刻",
+    ).parentElement!;
+
+  it("names the moment the manuscript is at, read-only, in the sidebar", () => {
     openWorld();
-    // 光标在第三章,此刻是青绫抵司。顶栏说出来,世界观页默认就停在那里。
-    expect(nowStrip()).toHaveTextContent(/此刻\s*青绫抵司/);
+    // 光标在第三章,此刻是青绫抵司。侧边栏抬头说出来,世界观页默认就停在那里。
+    expect(within(nowBlock()).getByText("青绫抵司")).toBeInTheDocument();
     expect(viewing()).toBe("青绫抵司");
   });
 
@@ -599,24 +641,48 @@ describe("此刻: one clock, and each page's own viewing time", () => {
     openWrite();
     // 光标挪到第二章,它钉在「名册被点」。「·」开头的那一个才是结构树里的
     // 章行——页边面板此刻也提到「名册被点」。
-    fireEvent.click(screen.getByRole("button", { name: /^·\s*名册/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^·\s*2\s*名册/ }));
     goTo("世界观");
 
-    expect(nowStrip()).toHaveTextContent(/此刻\s*名册被点/);
+    expect(within(nowBlock()).getByText("名册被点")).toBeInTheDocument();
     expect(viewing()).toBe("名册被点");
   });
 
-  it("says so in the top bar once the world page is dialed away", () => {
+  it("says so in the sidebar once the world page is dialed away", () => {
     openWorld();
     view("结案前夜");
 
-    expect(nowStrip()).toHaveTextContent("世界观页正在查看「结案前夜」");
+    expect(nowBlock()).toHaveTextContent("当前正在查看「结案前夜」时间点的版本");
     // 拨动的是查看时间,此刻本身没有跟着走——它没有反向写入的口子。
-    expect(nowStrip()).toHaveTextContent(/此刻\s*青绫抵司/);
+    expect(within(nowBlock()).getByText("青绫抵司")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByLabelText("世界观页回到当前时刻"));
+    fireEvent.click(within(nowBlock()).getByLabelText("回到此刻"));
     expect(viewing()).toBe("青绫抵司");
-    expect(screen.queryByLabelText("世界观页回到当前时刻")).toBeNull();
+    expect(within(nowBlock()).queryByLabelText("回到此刻")).toBeNull();
+  });
+
+  /**
+   * 作者 2026-09-12：问「屏幕上有两颗『回到现在』的按钮，功能一样、字不一样。要不要统一？」，
+   * 选「都叫『⟳ 回到此刻』」。
+   *
+   * 尺是世界观页版本条上那一颗（它本来就叫这个，这一单没动它）：侧栏提醒里那颗得和它一字不差
+   * ——看得见的字、读屏念的名字都算。**不写死那几个字**：哪天要一起改名，改尺那一颗、这一颗
+   * 跟着改就还是绿的；只改其中一颗，这一条当场红。
+   */
+  it("侧栏提醒里那颗「回到……」和版本条那颗是同一个字", () => {
+    openWorld();
+    view("结案前夜");
+
+    // 版本条那一颗：版本条最上面那一行里的按钮。「上一个更新版本」往上两层就是版本条本身，
+    // 先确认拿到的这一层真的包着「版本轴」，别取错了一块。
+    const railRoot = screen.getByLabelText("上一个更新版本").parentElement!.parentElement!;
+    expect(railRoot).toContainElement(rail());
+    const ruler = within(railRoot).getAllByRole("button")[0];
+    const banner = within(nowBlock()).getByRole("button");
+
+    expect(ruler.textContent?.trim()).not.toBe("");
+    expect(banner.textContent).toBe(ruler.textContent);
+    expect(banner.getAttribute("aria-label")).toBe(ruler.getAttribute("aria-label"));
   });
 
   it("leaves the write page where the caret put it", () => {

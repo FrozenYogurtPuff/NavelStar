@@ -1,0 +1,955 @@
+"""Pure, read-only tools for the first agent-tool batch.
+
+These functions accept an already-loaded ``Work`` mapping.  They deliberately
+have no package or database side effects; the agent loop will supply a flushed
+aggregate in a later wave.
+"""
+from __future__ import annotations
+
+import copy
+import re
+from collections.abc import Mapping, Sequence
+from secrets import token_bytes
+from time import time
+from typing import Any, cast
+
+from .change_set import (
+    InvalidTarget,
+    append_item,
+    list_pending_thread_items,
+    proposal_base,
+    resolve_target,
+)
+from .change_transform import TransformSkip, transform
+from .context_list import build_context_list
+from .projection import _time_nodes, point_rank, point_ranks, project, standing_at, version_at
+from .storage import load_work
+from .structural_change import merge as merge_structural
+
+
+def _new_ulid() -> str:
+    alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+    value = (int(time() * 1000) << 80) | int.from_bytes(token_bytes(10), "big")
+    return "".join(alphabet[(value >> shift) & 31] for shift in range(125, -1, -5))
+
+
+def resolve_at_alias(at: str | None, now_time_id: str | None) -> str | None:
+    """Resolve the proposal-time ``now`` alias without changing other values."""
+    if at == "now":
+        return now_time_id if now_time_id is not None else "origin"
+    return at
+
+
+def _time_shape(work: Mapping[str, Any], time_id: str | None) -> dict[str, Any]:
+    if time_id is None:
+        return {"id": "origin", "title": "初始", "order": 0}
+    nodes = [node for node in _time_nodes(work) if node.get("kind") == "point"]
+    ranks = point_ranks(work)
+    node = next((node for node in nodes if node.get("id") == time_id), None)
+    if node is None:
+        return {"id": time_id, "title": "⚠ 查不到这个时间点", "order": None}
+    return {"id": time_id, "title": str(node.get("title", "")), "order": ranks[time_id] + 1}
+
+
+def _now(work: Mapping[str, Any], now_time_id: str | None) -> dict[str, Any]:
+    return {"now": _time_shape(work, now_time_id)}
+
+
+def _time_id(value: Mapping[str, Any], *keys: str) -> str | None:
+    for key in keys:
+        if key in value:
+            raw = value[key]
+            return None if raw is None else str(raw)
+    return None
+
+
+def _time_count(work: Mapping[str, Any], time_id: str | None) -> dict[str, int]:
+    cards_appear = cards_end = versions = 0
+    for kind in ("concepts", "relations"):
+        for card in _items(work, kind):
+            if _time_id(card, "existsFrom", "exists_from") == time_id and time_id is not None:
+                cards_appear += 1
+            if _time_id(card, "existsUntil", "exists_until") == time_id and time_id is not None:
+                cards_end += 1
+            snapshots = card.get("snapshots", {}) or {}
+            versions += sum(1 for snapshot_id in snapshots if snapshot_id == time_id)
+    plan_nodes = sum(
+        1 for node in _items(work, "nodes")
+        if _time_id(node, "timePointId", "time_point_id") == time_id and time_id is not None
+    )
+    chapters = sum(
+        1 for chapter in _items(work, "chapters")
+        if _time_id(chapter, "timePointId", "time_point_id") == time_id and time_id is not None
+    )
+    return {
+        "cards_appear": cards_appear,
+        "cards_end": cards_end,
+        "versions": versions,
+        "plan_nodes": plan_nodes,
+        "chapters": chapters,
+    }
+
+
+def _time_items(work: Mapping[str, Any], time_id: str | None) -> dict[str, list[dict[str, Any]]]:
+    groups = {
+        "chapters": [{"id": item.get("id"), "title": item.get("title", "")}
+                     for item in _items(work, "chapters")
+                     if _time_id(item, "timePointId", "time_point_id") == time_id],
+        "card_changes": [],
+        "plan_nodes": [{"id": item.get("id"), "title": item.get("title", "")}
+                       for item in _items(work, "nodes")
+                       if _time_id(item, "timePointId", "time_point_id") == time_id],
+    }
+    for kind in ("concepts", "relations"):
+        card_kind = kind[:-1]
+        for card in _items(work, kind):
+            title = _card_title(work, card_kind, card)
+            if _time_id(card, "existsFrom", "exists_from") == time_id:
+                groups["card_changes"].append({"id": card.get("id"), "kind": card_kind,
+                                                "title": title, "change": "出现"})
+            if _time_id(card, "existsUntil", "exists_until") == time_id:
+                groups["card_changes"].append({"id": card.get("id"), "kind": card_kind,
+                                                "title": title, "change": "消失"})
+            if time_id in (card.get("snapshots", {}) or {}):
+                groups["card_changes"].append({"id": card.get("id"), "kind": card_kind,
+                                                "title": title, "change": "改版"})
+    return {key: values[:CATALOG_LIMIT] for key, values in groups.items()}
+
+
+def _time_shape_from(work: Mapping[str, Any], value: Mapping[str, Any], *keys: str) -> dict[str, Any]:
+    return _time_shape(work, _time_id(value, *keys))
+
+
+def _excerpt(value: Any, limit: int = 240) -> tuple[str, bool]:
+    text = str(value)
+    return text[:limit], len(text) > limit
+
+
+def _card_title(work: Mapping[str, Any], kind: str, card: Mapping[str, Any]) -> str:
+    if kind == "concept":
+        return str(card.get("title", ""))
+    concepts = {item.get("id"): item.get("title", "") for item in _items(work, "concepts")}
+    marker = "→" if card.get("directed") else "—"
+    return f"{concepts.get(card.get('aId'), '已失效的概念')} {marker}{card.get('type', '')}{marker} {concepts.get(card.get('bId'), '已失效的概念')}"
+
+
+def read_timeline(
+    work: Mapping[str, Any], at: str | None = None, now_time_id: str | None = None,
+) -> dict[str, Any]:
+    """列出故事时间轴，或返回某一时刻的卡片、计划节点和章节详情。"""
+    nodes = _time_nodes(work)
+    if at is not None:
+        at = resolve_at_alias(at, now_time_id)
+        at_id = None if at == "origin" else at
+        if at != "origin" and _time_shape(work, at_id)["order"] is None:
+            return {**_now(work, now_time_id), "found": False, "message": "查不到：时间轴上的时间点", "at": _time_shape(work, at_id)}
+        cards: list[dict[str, Any]] = []
+        for kind in ("concepts", "relations"):
+            card_kind = kind[:-1]
+            for card in _items(work, kind):
+                if standing_at(work, card, at_id) == "active":
+                    cards.append({"id": card["id"], "kind": card_kind, "title": _card_title(work, card_kind, card)})
+        plan_nodes = [
+            {"id": node["id"], "title": node.get("title", "")}
+            for node in _items(work, "nodes")
+            if _time_id(node, "timePointId", "time_point_id") == at_id
+        ]
+        chapters = [
+            {"id": chapter["id"], "title": chapter.get("title", "")}
+            for chapter in _items(work, "chapters")
+            if _time_id(chapter, "timePointId", "time_point_id") == at_id
+        ]
+        lists = {"cards": cards, "plan_nodes": plan_nodes, "chapters": chapters}
+        result: dict[str, Any] = {**_now(work, now_time_id), "found": True,
+                                  "at": _time_shape(work, at_id)}
+        for name, values in lists.items():
+            selected, total, _, _ = _bounded(values)
+            result[name] = selected
+            result[f"{name}_total"] = total
+            result[f"{name}_note"] = _bounded_note(total, len(selected))
+        return result
+    entries: list[dict[str, Any]] = []
+    for node in nodes:
+        node_id = str(node["id"])
+        shape = _time_shape(work, node_id) if node.get("kind") == "point" else None
+        items = _time_items(work, node_id)
+        entry: dict[str, Any] = {
+            "id": node_id, "kind": node.get("kind"), "title": node.get("title", ""),
+            "parent_id": node.get("parentId", node.get("parent_id")),
+            "time": shape, "counts": _time_count(work, node_id), "items": items,
+        }
+        counts = entry["counts"]
+        item_totals = {
+            "chapters": counts["chapters"],
+            "plan_nodes": counts["plan_nodes"],
+            "card_changes": counts["cards_appear"] + counts["cards_end"] + counts["versions"],
+        }
+        truncated = [name for name, values in items.items()
+                     if item_totals[name] > CATALOG_LIMIT]
+        if truncated:
+            entry["items_note"] = "；".join(
+                f"{name} 共 {item_totals[name]} 项，仅显示前 {CATALOG_LIMIT} 项，已截断"
+                for name in truncated
+            )
+        entries.append(entry)
+    return {**_now(work, now_time_id), "found": True, "timeline": entries}
+
+
+# Keep catalogs compact enough for an agent context while reporting exact totals.
+CATALOG_LIMIT = 20
+
+
+def _catalog_entry(kind: str, item: Mapping[str, Any], work: Mapping[str, Any]) -> dict[str, Any]:
+    if kind in {"concept", "relation"}:
+        title = _card_title(work, kind, item) if kind == "relation" else item.get("title", "")
+        return {"id": item.get("id"), "kind": kind, "title": title}
+    return {"id": item.get("id"), "title": item.get("title", "")}
+
+
+def _catalog(
+    work: Mapping[str, Any], kinds: Sequence[str], query: str,
+) -> tuple[list[dict[str, Any]], int, int, bool]:
+    all_items: list[dict[str, Any]] = []
+    for kind in kinds:
+        key = {"concept": "concepts", "relation": "relations"}.get(kind, kind)
+        all_items.extend(_catalog_entry(kind, item, work) for item in _items(work, key))
+    matches = [item for item in all_items
+               if query and (query in str(item.get("id", "")) or query in str(item.get("title", "")))]
+    selected = matches or all_items
+    return selected[:CATALOG_LIMIT], len(all_items), len(matches), len(selected) > CATALOG_LIMIT
+
+
+def _catalog_note(total: int, query: str, matched: int, truncated: bool) -> str:
+    if matched:
+        note = f"共 {total} 项，其中 {matched} 项与「{query}」相关"
+    else:
+        note = f"共 {total} 项"
+    return note + (f"，仅显示前 {CATALOG_LIMIT} 项，已截断" if truncated else "")
+
+
+def _not_found(
+    message: str, work: Mapping[str, Any], now_time_id: str | None,
+    catalog_kinds: Sequence[str] = (), query: str = "",
+) -> dict[str, Any]:
+    result = {**_now(work, now_time_id), "found": False, "message": f"查不到：{message}"}
+    if catalog_kinds:
+        candidates, total, matched, truncated = _catalog(work, catalog_kinds, query)
+        result["candidates"] = candidates
+        result["candidates_total"] = total
+        result["candidates_note"] = _catalog_note(total, query, matched, truncated)
+        if matched:
+            result["candidates_matched"] = matched
+    return result
+
+
+def _items(work: Mapping[str, Any], key: str) -> list[Mapping[str, Any]]:
+    return list(work.get(key, []))
+
+
+def _merge_structural_into_work(work: dict[str, Any], item: Mapping[str, Any]) -> dict[str, Any] | TransformSkip:
+    kind = str(item["kind"])
+    target = item["target"]
+    payload = item["payload"]
+    if kind == "time.point.add":
+        if "after_id" not in target or not isinstance(payload.get("title"), str) or not payload.get("title"):
+            return TransformSkip("unrecognised")
+        node = {"id": payload.get("id", item["id"]), "title": payload["title"], "description": payload.get("description", ""), "parentId": target.get("parent_id"), "position": 0}
+        work.setdefault("timeNodes", []).append(node)
+        return work
+    if kind in {"time.point.rename", "time.point.move", "time.point.remove"}:
+        time_node = next((n for n in work.get("timeNodes", []) if n.get("id") == target.get("id")), None)
+        if time_node is None or time_node.get("removed") is True: return TransformSkip("missing")
+        before = {"title": time_node.get("title", ""), "description": time_node.get("description", ""), "parent_id": time_node.get("parentId"), "after_id": None}
+        merged = merge_structural(kind, target, payload, before)
+        if "skip" in merged: return TransformSkip(str(merged["skip"]))
+        if kind == "time.point.rename": time_node.update({k: v for k, v in merged.items() if k in {"title", "description"}})
+        elif kind == "time.point.move": time_node.update({"parentId": merged.get("parent_id"), "after_id": merged.get("after_id")})
+        else: time_node["removed"] = True
+        return work
+    if kind == "plan.node.add":
+        if not isinstance(payload.get("id"), str) or not isinstance(payload.get("title"), str) or not payload["title"]:
+            return TransformSkip("unrecognised")
+        siblings = [n for n in work.get("nodes", []) if n.get("lineId") == target.get("line_id") and n.get("parentId") == target.get("parent_id")]
+        position = next((n.get("position", 0) + 1 for n in siblings if n.get("id") == target.get("after_id")), 0)
+        for node in siblings:
+            if node.get("position", 0) >= position:
+                node["position"] = node.get("position", 0) + 1
+        work.setdefault("nodes", []).append({"id": payload["id"], "lineId": target.get("line_id"), "parentId": target.get("parent_id"), "position": position, "title": payload["title"], "body": payload.get("body", ""), "textRefs": [], "timePointId": None})
+        return work
+    if kind == "plan.node.remove":
+        root = next((n for n in work.get("nodes", []) if n.get("id") == target.get("id")), cast(dict[str, Any] | None, None))
+        if root is None: return TransformSkip("missing")
+        doomed = {str(root.get("id"))}; changed = True
+        while changed:
+            changed = False
+            for node in work.get("nodes", []):
+                if str(node.get("parentId")) in doomed and str(node.get("id")) not in doomed:
+                    doomed.add(str(node.get("id"))); changed = True
+        for node in work.get("nodes", []):
+            if str(node.get("id")) in doomed: node["removed"] = True
+        return work
+    if kind == "plan.node.move":
+        node_matches = [n for n in work.get("nodes", []) if n.get("id") == target.get("id")]
+        moved_node: dict[str, Any] | None = node_matches[0] if node_matches else None
+        if moved_node is None or moved_node.get("removed") is True: return TransformSkip("missing")
+        siblings = sorted((n for n in work.get("nodes", []) if n.get("lineId") == moved_node.get("lineId") and n.get("parentId") == moved_node.get("parentId") and n.get("removed") is not True), key=lambda n: n.get("position", 0))
+        if moved_node not in siblings: return TransformSkip("missing")
+        siblings.remove(moved_node)
+        after_matches = [n for n in siblings if n.get("id") == payload.get("after_id")]
+        after: dict[str, Any] | None = after_matches[0] if after_matches else None
+        index = siblings.index(after) + 1 if after else 0
+        siblings.insert(index, moved_node)
+        for position, sibling in enumerate(siblings): sibling["position"] = position
+        return work
+    if kind == "relation.add":
+        if not isinstance(payload.get("id"), str) or not isinstance(payload.get("type"), str) or not payload["type"]:
+            return TransformSkip("unrecognised")
+        work.setdefault("relations", []).append({"id": payload["id"], "aId": target.get("a_id"), "bId": target.get("b_id"), "type": payload["type"], "directed": bool(payload.get("directed", False)), "description": payload.get("description", ""), "snapshots": {}, "existsFrom": None, "existsUntil": None})
+        return work
+    if kind == "relation.remove":
+        relation = next((r for r in work.get("relations", []) if r.get("id") == target.get("id")), None)
+        if relation is None: return TransformSkip("missing")
+        relation["removed"] = True
+        return work
+    return work
+
+
+def _merged_work(
+    work: Mapping[str, Any], package: str | None, thread_id: str | None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    result = copy.deepcopy(dict(work))
+    view: dict[str, Any] = {"merged": False, "applied": [], "skipped": []}
+    if package is None or thread_id is None:
+        return result, view
+    items = list_pending_thread_items(package, thread_id)
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for item in items:
+        groups.setdefault(str(item["variantGroup"]), []).append(item)
+    usable = [item for item in items if len(groups[str(item["variantGroup"])]) == 1]
+    for item in items:
+        group = groups[str(item["variantGroup"])]
+        if len(group) > 1:
+            view["skipped"].append({"item_id": item["id"], "position": item["position"],
+                                    "kind": item["kind"], "reason": "variants",
+                                    "detail": f"这一处有 {len(group)} 个候选，没法替作者选"})
+    for item in usable:
+        target = item["target"]
+        current: str | None = None
+        outcome: str | TransformSkip | None = None
+        skip_detail: str | None = None
+        kind = item["kind"]
+        supported = {"text.replace", "text.insert", "plan.node.body", "card.description", "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "plan.node.add", "plan.node.remove", "plan.node.move", "relation.add", "relation.remove"}
+        if kind not in supported:
+            outcome = TransformSkip("unrecognised")
+            skip_detail = f"这条提议的 kind（{kind}）我不认识"
+        elif kind.startswith("text."):
+            chapter = next((c for c in result.get("chapters", []) if c.get("id") == target.get("chapter_id")), None)
+            if chapter is not None:
+                current = str(chapter.get("text", ""))
+            else:
+                skip_detail = f"这一条要改的章节（{target.get('chapter_id')}）在当前作品里找不到"
+        elif kind == "plan.node.body":
+            node = next((n for n in result.get("nodes", []) if n.get("id") == target.get("id", target.get("node_id"))), None)
+            if node is not None:
+                current = str(node.get("body", ""))
+            else:
+                skip_detail = f"这一条要改的计划节点（{target.get('id', target.get('node_id'))}）在当前作品里找不到"
+        elif kind == "card.description":
+            card_id = target.get("id")
+            concept = next((c for c in result.get("concepts", []) if c.get("id") == card_id), None)
+            relation = next((c for c in result.get("relations", []) if c.get("id") == card_id), None)
+            if concept is not None and relation is not None:
+                outcome = TransformSkip("ambiguous")
+                skip_detail = "这个 id 在概念卡和关系卡里都存在，不敢替你选"
+                card = None
+            elif concept is None and relation is None:
+                outcome = TransformSkip("missing")
+                skip_detail = "已知的卡片里查不到这个 id"
+                card = None
+            else:
+                actual_kind = "concept" if concept is not None else "relation"
+                if target.get("kind") != actual_kind:
+                    outcome = TransformSkip("unrecognised")
+                    label = "概念卡" if actual_kind == "concept" else "关系卡"
+                    skip_detail = f"target.kind 与 id 不一致：{card_id} 是{label}，但你传的是 {target.get('kind')}"
+                    card = None
+                else:
+                    card = concept if concept is not None else relation
+                    assert card is not None
+                    current = str(card.get("description", ""))
+        if kind in supported and kind in {"time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "plan.node.add", "plan.node.remove", "plan.node.move", "relation.add", "relation.remove"}:
+            structural = _merge_structural_into_work(result, item)
+            if isinstance(structural, TransformSkip):
+                outcome = structural
+            else:
+                result = structural
+                outcome = "__structural_applied__"
+        if kind in supported and outcome is None:
+            outcome = TransformSkip("missing") if current is None else transform(
+                kind, target, item["payload"], current,
+            )
+        if isinstance(outcome, TransformSkip):
+            view["skipped"].append({"item_id": item["id"], "position": item["position"],
+                                    "kind": kind, "reason": outcome.reason,
+                                    "detail": skip_detail or _skip_detail(kind, outcome.reason, target, item["payload"], current)})
+            continue
+        if outcome == "__structural_applied__":
+            view["applied"].append({"item_id": item["id"], "position": item["position"], "kind": kind, "summary": f"已叠加第 {item['position'] + 1} 条提议"})
+            continue
+        if kind.startswith("text.") and chapter is not None:
+            chapter["text"] = outcome
+        elif kind == "plan.node.body" and node is not None:
+            node["body"] = outcome
+        elif kind == "card.description" and card is not None:
+            card["description"] = outcome
+        view["applied"].append({"item_id": item["id"], "position": item["position"],
+                                "kind": kind, "summary": f"已叠加第 {item['position'] + 1} 条提议"})
+    view["merged"] = bool(items)
+    return result, view
+
+
+def _skip_detail(kind: str, reason: str, target: Mapping[str, Any],
+                 payload: Mapping[str, Any], current: str | None) -> str:
+    if kind.startswith("text."):
+        if kind == "text.replace" and not isinstance(target.get("anchor"), str):
+            return "这一条的 anchor 或 text 不是文本，形状不认识"
+        if kind == "text.replace" and target.get("anchor") == "":
+            return "这一条没说要改哪一句（anchor 是空的）"
+        if kind == "text.replace" and not isinstance(payload.get("text"), str):
+            return "这一条的 anchor 或 text 不是文本，形状不认识"
+        if kind == "text.insert" and not isinstance(payload.get("text"), str):
+            return "这一条的 text 或 chapter_id 不是文本，形状不认识"
+        if reason == "ambiguous":
+            return "这一句在当前内容里不止一处，不敢替你挑"
+        if reason == "missing":
+            return "要改的那一句，叠到这里的时候已经找不到了"
+    if kind in {"plan.node.body", "card.description"} and reason == "unrecognised":
+        return "这一条的 payload 里没有 description，形状不认识"
+    return f"无法把这条提议叠到当前内容上：{reason}"
+
+
+MAX_SEARCH_HITS = 100
+MAX_CHAPTER_PARAGRAPHS = 100
+
+
+def search_text(
+    work: Mapping[str, Any], keyword: str, now_time_id: str | None, chapter_ids: Sequence[str] | None = None,
+    limit: int = MAX_SEARCH_HITS, package: str | None = None, thread_id: str | None = None,
+) -> dict[str, Any]:
+    """Find keyword-containing paragraphs, optionally limited to chapters."""
+    work, view = _merged_work(work, package, thread_id)
+    allowed = set(chapter_ids) if chapter_ids is not None else None
+    hits: list[dict[str, Any]] = []
+    for chapter in _items(work, "chapters"):
+        chapter_id = str(chapter["id"])
+        if allowed is not None and chapter_id not in allowed:
+            continue
+        text = str(chapter.get("text", ""))
+        for paragraph in _paragraphs(text):
+            if keyword and keyword in paragraph:
+                hits.append({
+                    "chapter_id": chapter_id,
+                    "chapter_title": chapter.get("title", ""),
+                    "time": _time_shape_from(work, chapter, "timePointId", "time_point_id"),
+                    "beat": _beat_for_paragraph(chapter, paragraph),
+                    "paragraph": paragraph,
+                })
+                if len(hits) > max(0, limit):
+                    break
+        if len(hits) > max(0, limit):
+            break
+    if not hits:
+        result = _not_found(f"正文关键词「{keyword}」", work, now_time_id,
+                            ("chapters",), keyword)
+        result["view"] = view
+        return result
+    truncated = len(hits) > limit
+    return {**_now(work, now_time_id), "found": True, "keyword": keyword,
+            "hits": hits[:max(0, limit)], "truncated": truncated, "view": view}
+
+
+def _paragraphs(text: str) -> list[str]:
+    if not text:
+        return []
+    # Mirror manuscriptParagraphRanges: leading separators do not create an
+    # addressable empty paragraph.
+    return [part for part in re.split(r"\n(?:[\t ]*\n)+", text) if part]
+
+
+def _beat_for_paragraph(chapter: Mapping[str, Any], paragraph: str) -> dict[str, Any] | None:
+    text = str(chapter.get("text", ""))
+    start = text.find(paragraph)
+    end = start + len(paragraph)
+    for beat in chapter.get("beats", []):
+        rng = beat.get("range")
+        if rng and start < rng.get("end", 0) and end > rng.get("start", 0):
+            return {"id": beat.get("id"), "title": beat.get("title", "")}
+    return None
+
+
+def _beat_shape(beat: Mapping[str, Any]) -> dict[str, Any]:
+    return {"id": beat.get("id"), "title": beat.get("title", ""), "range": beat.get("range"),
+            "color": beat.get("color"), "tail_following": beat.get("tailFollowing", beat.get("tail_following", False))}
+
+
+def _bounded(values: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int, int, bool]:
+    total = len(values)
+    selected = values[:CATALOG_LIMIT]
+    return selected, total, len(selected), total > CATALOG_LIMIT
+
+
+def _bounded_note(total: int, selected: int) -> str:
+    if total > selected:
+        return f"共 {total} 项，仅显示前 {CATALOG_LIMIT} 项，已截断"
+    return f"共 {total} 项，全部列出"
+
+
+def read_chapter(
+    work: Mapping[str, Any], chapter_id: str, now_time_id: str | None,
+    paragraph_range: tuple[int, int] | None = None, package: str | None = None, thread_id: str | None = None,
+) -> dict[str, Any]:
+    """Read a chapter by id, or by exact title when no id is available."""
+    work, view = _merged_work(work, package, thread_id)
+    chapters = _items(work, "chapters")
+    chapter = next((item for item in chapters if item.get("id") == chapter_id), None)
+    if chapter is None:
+        matches = [item for item in chapters if item.get("title") == chapter_id]
+        if len(matches) > 1:
+            return _ambiguous(
+                f"章节「{chapter_id}」",
+                [{"id": item.get("id"), "title": item.get("title", "")} for item in matches],
+                work, now_time_id, view,
+            )
+        chapter = matches[0] if matches else None
+    if chapter is None:
+        result = _not_found(f"章节「{chapter_id}」", work, now_time_id,
+                            ("chapters",), chapter_id)
+        result["view"] = view
+        return result
+    resolved_chapter_id = str(chapter.get("id"))
+    referenced: dict[str, dict[str, Any]] = {}
+    for node in _items(work, "nodes"):
+        for ref in node.get("textRefs", node.get("text_refs", [])):
+            for endpoint in (ref.get("from"), ref.get("to"), ref.get("from_"), ref.get("to_")):
+                if isinstance(endpoint, Mapping) and endpoint.get("chapterId", endpoint.get("chapter_id")) == resolved_chapter_id:
+                    referenced[str(node.get("id"))] = {"id": node.get("id"), "title": node.get("title", "")}
+    referenced_list, referenced_total, _, _ = _bounded(list(referenced.values()))
+    paragraphs = _paragraphs(str(chapter.get("text", "")))
+    if paragraph_range is None:
+        truncated = len(paragraphs) > MAX_CHAPTER_PARAGRAPHS
+        selected = paragraphs[:MAX_CHAPTER_PARAGRAPHS]
+        range_value = None
+    else:
+        start, requested_end = paragraph_range
+        if start < 0 or requested_end < start or start > len(paragraphs):
+            actual = len(paragraphs)
+            return {
+                **_not_found(f"章节「{chapter_id}」的段落区间", work, now_time_id),
+                "paragraphs_total": actual,
+                "paragraphs_note": f"这一章实际有 {actual} 段，合法范围是 0..{actual}",
+            }
+        end = min(requested_end, len(paragraphs))
+        selected = paragraphs[start:end]
+        truncated = len(selected) > MAX_CHAPTER_PARAGRAPHS
+        selected = selected[:MAX_CHAPTER_PARAGRAPHS]
+        range_value = {"start": start, "end": start + len(selected)}
+    return {
+        **_now(work, now_time_id), "found": True, "chapter_id": resolved_chapter_id,
+        "chapter_title": chapter.get("title", ""),
+        "time": _time_shape_from(work, chapter, "timePointId", "time_point_id"),
+        "paragraph_range": range_value, "total": len(paragraphs), "paragraphs": selected,
+        "beats": [_beat_shape(beat) for beat in chapter.get("beats", [])], "truncated": truncated,
+        "referenced_by_plan_nodes": referenced_list,
+        "referenced_by_plan_nodes_total": referenced_total,
+        "referenced_by_plan_nodes_note": _bounded_note(referenced_total, len(referenced_list)), "view": view,
+    }
+
+
+def _cards(work: Mapping[str, Any]) -> list[tuple[str, Mapping[str, Any]]]:
+    return [(kind, card) for kind in ("concept", "relation") for card in _items(work, f"{kind}s")]
+
+
+def _ambiguous(
+    label: str, candidates: list[dict[str, Any]], work: Mapping[str, Any], now_time_id: str | None,
+    view: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    result: dict[str, Any] = {
+        **_now(work, now_time_id),
+        "found": False,
+        "ambiguous": True,
+        "message": f"有多条同名：{label}，请改用 id",
+        "candidates": candidates,
+    }
+    if view is not None:
+        result["view"] = view
+    return result
+
+
+def _tool_context_list_shape(result: dict[str, Any]) -> dict[str, Any]:
+    """Expose only identifiers that the registered read tools can consume."""
+    normalized = copy.deepcopy(result)
+    tool_id_keys = {
+        "card": "cardId",
+        "chapter": "chapterId",
+        "material": "materialId",
+        "plan": "nodeId",
+    }
+    # Outline owners have ids, but read_chapter returns正文而不是纲目；保留它会
+    # 诱导模型把纲目 owner id 当成可读取的正文 id，因此 outline 必须没有 entry id。
+    for section in normalized.get("sections", []):
+        for entry in section.get("entries", []):
+            detail = entry.get("detail", {})
+            tool_id_key = tool_id_keys.get(detail.get("kind"))
+            if tool_id_key is None:
+                entry.pop("id", None)
+            else:
+                entry["id"] = detail[tool_id_key]
+    return normalized
+
+
+def read_context_list(
+    work: Mapping[str, Any], chapter_id: str, beat_id: str | None = None,
+    selection: str | None = None, at: str | None = None,
+    now_time_id: str | None = None,
+) -> dict[str, Any]:
+    """按焦点和此刻重算本轮上下文清单；word budget 与 cap 由宿主控制。"""
+    omitted_at = at is None
+    if omitted_at:
+        at = now_time_id or "origin"
+    at = resolve_at_alias(at, now_time_id)
+    if at != "origin" and _time_shape(work, at)["order"] is None:
+        if not omitted_at:
+            return {**_now(work, now_time_id), "found": False, "message": "查不到：时间轴上的时间点"}
+        focus: dict[str, Any] = {"at": {"chapterId": chapter_id, "beatId": beat_id}}
+        if selection is not None:
+            focus["selection"] = selection
+        result = _tool_context_list_shape(build_context_list(work, focus, None))
+        result["now"] = _time_shape(work, now_time_id)
+        return result
+    final_focus: dict[str, Any] = {"at": {"chapterId": chapter_id, "beatId": beat_id}}
+    if selection is not None:
+        final_focus["selection"] = selection
+    return _tool_context_list_shape(build_context_list(work, final_focus, None if at == "origin" else at))
+
+
+def read_card_versions(
+    work: Mapping[str, Any], title_or_id: str, at_ids: list[str] | None = None,
+    now_time_id: str | None = None,
+) -> dict[str, Any]:
+    """读取一张设定卡在指定时刻的多版本及其三态投影。"""
+    matches = [(kind, card) for kind, card in _cards(work) if card.get("id") == title_or_id]
+    if not matches:
+        matches = [(kind, card) for kind, card in _cards(work) if card.get("title") == title_or_id]
+    if len(matches) != 1:
+        return {"found": False, "message": f"设定卡「{title_or_id}」不存在或不唯一"}
+    kind, card = matches[0]
+    snapshots = card.get("snapshots", {}) or {}
+    ids = at_ids if at_ids is not None else list(snapshots)
+    nodes = {n.get("id"): n for n in _time_nodes(work) if n.get("kind") == "point"}
+    resolved_ids = [resolve_at_alias(time_id, now_time_id) for time_id in ids]
+    for time_id in resolved_ids:
+        if time_id == "origin":
+            continue
+        if time_id not in nodes:
+            return {"found": False, "message": f"查不到：时间轴上的时间点 {time_id}"}
+    versions = [
+        {"at": _time_shape(work, None if time_id == "origin" else time_id),
+         "projection": project(work, card, None if time_id == "origin" else time_id)}
+        for time_id in resolved_ids
+    ]
+    return {"found": True, "kind": kind, "id": card.get("id"), "title": card.get("title", ""), "versions": versions}
+
+
+def read_setting_card(
+    work: Mapping[str, Any], title_or_id: str, now_time_id: str | None,
+    package: str | None = None, thread_id: str | None = None,
+) -> dict[str, Any]:
+    """Read one concept or relation as projected at the requested story time."""
+    def label(kind: str, card: Mapping[str, Any]) -> str:
+        if kind != "relation":
+            return str(card.get("title", ""))
+        concepts = {item.get("id"): item.get("title", "") for item in _items(work, "concepts")}
+        marker = "→" if card.get("directed") else "—"
+        return f"{concepts.get(card.get('aId'), '已失效的概念')} {marker}{card.get('type', '')}{marker} {concepts.get(card.get('bId'), '已失效的概念')}"
+
+    work, view = _merged_work(work, package, thread_id)
+    cards = _cards(work)
+    matches = [(kind, card) for kind, card in cards if card.get("id") == title_or_id]
+    if not matches:
+        matches = [(kind, card) for kind, card in cards if label(kind, card) == title_or_id]
+    if len(matches) > 1:
+        return _ambiguous(
+            f"设定卡「{title_or_id}」",
+            [{"id": card["id"], "kind": kind, "title": label(kind, card)} for kind, card in matches],
+            work,
+            now_time_id,
+            view,
+        )
+    if not matches:
+        missing_result = _not_found(f"设定卡「{title_or_id}」", work, now_time_id,
+                                    ("concept", "relation"), title_or_id)
+        missing_result["view"] = view
+        return missing_result
+    match = matches[0]
+    kind, card = match
+    projected = project(work, card, now_time_id)
+    written = version_at(work, card, now_time_id)
+    title = card.get("title", card.get("type", ""))
+    if kind == "relation":
+        title = label(kind, card)
+    exists_from = _time_shape_from(work, card, "existsFrom", "exists_from")
+    exists_until = _time_shape_from(work, card, "existsUntil", "exists_until")
+    initial_excerpt, initial_truncated = _excerpt(card.get("description", ""))
+    versions: list[dict[str, Any]] = [{"at": _time_shape(work, None), "excerpt": initial_excerpt,
+                                        "excerpt_truncated": initial_truncated}]
+    for snapshot_id, snapshot in (card.get("snapshots", {}) or {}).items():
+        excerpt, truncated = _excerpt(snapshot)
+        versions.append({"at": _time_shape(work, str(snapshot_id)), "excerpt": excerpt,
+                         "excerpt_truncated": truncated})
+    result: dict[str, Any] = {**_now(work, now_time_id), "found": True, "id": card["id"], "kind": kind,
+                               "title": title, "state": projected["state"],
+                               "exists_from": exists_from, "exists_until": exists_until,
+                               "written_at": _time_shape(work, written["as_of"]),
+                               "text": written["text"], "versions": versions}
+    if projected["state"] == "not-yet":
+        result["message"] = f"此刻尚未出现；它在 {exists_from['title']} 出现"
+    elif projected["state"] == "ended":
+        result["message"] = "此刻已经结束"
+    if kind == "relation":
+        result["aId"] = card.get("aId", card.get("a_id"))
+        result["bId"] = card.get("bId", card.get("b_id"))
+        concepts = {item.get("id"): item.get("title", "") for item in _items(work, "concepts")}
+        result["a_title"] = concepts.get(result["aId"], "已失效的概念")
+        result["b_title"] = concepts.get(result["bId"], "已失效的概念")
+    else:
+        related = []
+        for relation in _items(work, "relations"):
+            if card.get("id") in (relation.get("aId", relation.get("a_id")), relation.get("bId", relation.get("b_id"))):
+                related.append({"id": relation.get("id"), "title": _card_title(work, "relation", relation)})
+        related, total, _, _ = _bounded(related)
+        result["relations"] = related
+        result["relations_total"] = total
+        result["relations_note"] = _bounded_note(total, len(related))
+    result["view"] = view
+    return result
+
+
+def read_plan_node(
+    work: Mapping[str, Any], title_or_id: str, now_time_id: str | None,
+    package: str | None = None, thread_id: str | None = None,
+) -> dict[str, Any]:
+    """Read a plan node by exact id or exact title as a future arrangement."""
+    work, view = _merged_work(work, package, thread_id)
+    nodes = _items(work, "nodes")
+    matches = [item for item in nodes if item.get("id") == title_or_id]
+    if not matches:
+        matches = [item for item in nodes if item.get("title") == title_or_id]
+    if len(matches) > 1:
+        return _ambiguous(
+            f"计划节点「{title_or_id}」",
+            [{"id": item["id"], "title": item.get("title", ""),
+              "time_point_id": _time_shape_from(work, item, "timePointId", "time_point_id"),
+              "message": "尚未在正文中发生的安排"} for item in matches],
+            work,
+            now_time_id,
+            view,
+        )
+    if not matches:
+        result = _not_found(f"计划节点「{title_or_id}」", work, now_time_id,
+                            ("nodes",), title_or_id)
+        result["view"] = view
+        return result
+    node = matches[0]
+    lines = {item.get("id"): item for item in _items(work, "lines")}
+    parents = {item.get("id"): item for item in nodes}
+    refs = []
+    for ref in node.get("textRefs", node.get("text_refs", [])):
+        refs.append({**ref, "time_point": _time_shape_from(work, ref, "timePointId", "time_point_id")})
+    parent_id = node.get("parentId", node.get("parent_id"))
+    children = sorted(
+        (item for item in nodes if item.get("parentId", item.get("parent_id")) == node["id"]),
+        key=lambda item: item.get("position", 0),
+    )
+    child_entries, children_total, _, _ = _bounded([
+        {"id": item.get("id"), "title": item.get("title", "")} for item in children
+    ])
+    return {**_now(work, now_time_id), "found": True, "id": node["id"], "title": node.get("title", ""),
+            "body": node.get("body", ""), "time_point_id": _time_shape_from(work, node, "timePointId", "time_point_id"),
+            "story_line": lines.get(node.get("lineId", node.get("line_id"))),
+            "parent": ({"id": parents[parent_id].get("id"), "title": parents[parent_id].get("title", "")}
+                       if parent_id is not None and parent_id in parents else None),
+            "children": child_entries, "children_total": children_total,
+            "children_note": _bounded_note(children_total, len(child_entries)),
+            "text_refs": refs, "message": "尚未在正文中发生的安排", "view": view}
+
+
+def read_material(
+    work: Mapping[str, Any], title_or_id: str, now_time_id: str | None,
+) -> dict[str, Any]:
+    """Read a reference material card by exact id or exact title."""
+    materials = _items(work, "materials")
+    matches = [item for item in materials if item.get("id") == title_or_id]
+    if not matches:
+        matches = [item for item in materials if item.get("title") == title_or_id]
+    if len(matches) > 1:
+        return _ambiguous(
+            f"资料卡「{title_or_id}」",
+            [{"id": item["id"], "title": item.get("title", ""),
+              "use_when": item.get("useWhen", item.get("use_when", ""))} for item in matches],
+            work,
+            now_time_id,
+        )
+    if not matches:
+        return _not_found(f"资料卡「{title_or_id}」", work, now_time_id,
+                          ("materials",), title_or_id)
+    material = matches[0]
+    return {**_now(work, now_time_id), "found": True, "id": material["id"], "title": material.get("title", ""),
+            "body": material.get("body", ""), "use_when": material.get("useWhen", material.get("use_when", "")),
+            "time_behavior": "不随时间变化"}
+
+
+def propose_text_change(
+    package: str, thread_id: str, round_id: str, chapter_id: str,
+    anchored_text: str, new_text: str, rationale: str,
+) -> dict[str, Any]:
+    """Append a manuscript proposal without changing work.sqlite3."""
+    target = {"chapter_id": chapter_id, "anchor": anchored_text}
+    kind = "text.replace" if anchored_text else "text.insert"
+    item = append_item(
+        package, thread_id=thread_id, round_id=round_id, kind=kind, target=target,
+        payload={"text": new_text}, rationale=rationale,
+        base=proposal_base(package, kind, {"chapter_id": chapter_id}),
+    )
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
+def _append_structural(package: str, thread_id: str, round_id: str, kind: str, target: dict[str, Any], payload: dict[str, Any], rationale: str) -> dict[str, Any]:
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind=kind, target=target, payload=payload, rationale=rationale, base=proposal_base(package, kind, target))
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
+def propose_time_point_add(package: str, thread_id: str, round_id: str, parent_id: str | None, after_id: str | None, title: str, description: str | None, rationale: str) -> dict[str, Any]:
+    return _append_structural(package, thread_id, round_id, "time.point.add", {"parent_id": parent_id, "after_id": after_id}, {"id": _new_ulid(), "title": title, "description": description or ""}, rationale)
+
+
+def propose_time_point_move(package: str, thread_id: str, round_id: str, id: str, parent_id: str | None, after_id: str | None, rationale: str) -> dict[str, Any]:
+    return _append_structural(package, thread_id, round_id, "time.point.move", {"id": id}, {"parent_id": parent_id, "after_id": after_id}, rationale)
+
+
+def propose_time_point_rename(package: str, thread_id: str, round_id: str, id: str, title: str | None, description: str | None, rationale: str) -> dict[str, Any]:
+    if title is None and description is None: raise InvalidTarget("这一次调用什么都没改，是不是漏填了")
+    return _append_structural(package, thread_id, round_id, "time.point.rename", {"id": id}, {k: v for k, v in (("title", title), ("description", description)) if v is not None}, rationale)
+
+
+def propose_time_point_remove(package: str, thread_id: str, round_id: str, id: str, rationale: str) -> dict[str, Any]:
+    return _append_structural(package, thread_id, round_id, "time.point.remove", {"id": id}, {}, rationale)
+
+
+def propose_card_existence(
+    package: str, thread_id: str, round_id: str, id: str,
+    exists_from: str | None, exists_until: str | None, rationale: str,
+    now_time_id: str | None = None,
+) -> dict[str, Any]:
+    if exists_from is None and exists_until is None:
+        raise InvalidTarget("这一次调用什么都没改，是不是漏填了")
+    resolved_from = resolve_at_alias(exists_from, now_time_id)
+    resolved_until = resolve_at_alias(exists_until, now_time_id)
+    if exists_from == "forever":
+        raise InvalidTarget('在场区间起点要清掉请写 "origin"；"forever" 只用于终点')
+    if resolved_until == "origin":
+        raise InvalidTarget('在场区间终点要清掉请写 "forever"；"origin" 只用于起点')
+    nodes = {node.get("id") for node in _time_nodes(load_work(package)) if node.get("kind") == "point"}
+    for name, value in (("exists_from", resolved_from), ("exists_until", resolved_until)):
+        if value is None or (name == "exists_from" and value == "origin") or (name == "exists_until" and value == "forever"):
+            continue
+        if value not in nodes:
+            raise InvalidTarget(f"查不到在场区间的时间点 {value}：{name} 必须是真实时间点 id")
+    payload = {}
+    if exists_from is not None:
+        payload["exists_from"] = None if resolved_from == "origin" else resolved_from
+    if exists_until is not None:
+        payload["exists_until"] = None if resolved_until == "forever" else resolved_until
+    return _append_structural(
+        package, thread_id, round_id, "card.existence", {"id": id}, payload, rationale,
+    )
+
+
+def propose_plan_node_add(package: str, thread_id: str, round_id: str, line_id: str, parent_id: str | None, after_id: str | None, title: str, body: str, rationale: str) -> dict[str, Any]:
+    return _append_structural(package, thread_id, round_id, "plan.node.add", {"line_id": line_id, "parent_id": parent_id, "after_id": after_id}, {"id": _new_ulid(), "title": title, "body": body}, rationale)
+
+
+def propose_plan_node_remove(package: str, thread_id: str, round_id: str, id: str, rationale: str) -> dict[str, Any]:
+    return _append_structural(package, thread_id, round_id, "plan.node.remove", {"id": id}, {}, rationale)
+
+
+def propose_plan_node_move(package: str, thread_id: str, round_id: str, id: str, after_id: str | None, rationale: str) -> dict[str, Any]:
+    return _append_structural(package, thread_id, round_id, "plan.node.move", {"id": id, "after_id": after_id}, {"after_id": after_id}, rationale)
+
+
+def propose_relation_add(package: str, thread_id: str, round_id: str, a_id: str, b_id: str, type: str, description: str, rationale: str, directed: bool = False) -> dict[str, Any]:
+    return _append_structural(package, thread_id, round_id, "relation.add", {"a_id": a_id, "b_id": b_id}, {"id": _new_ulid(), "type": type, "directed": directed, "description": description}, rationale)
+
+
+def propose_relation_remove(package: str, thread_id: str, round_id: str, id: str, rationale: str) -> dict[str, Any]:
+    return _append_structural(package, thread_id, round_id, "relation.remove", {"id": id}, {}, rationale)
+
+
+def propose_description_change(
+    package: str, thread_id: str, round_id: str, target: Mapping[str, Any],
+    new_description: str, rationale: str, at: str | None = None,
+    now_time_id: str | None = None,
+) -> dict[str, Any]:
+    """Append a card or plan description proposal without changing work.
+
+    The plan-node/card split is resolved from the target id; optional kind/type
+    fields are only consistency checks.
+    """
+    work = load_work(package)
+    actual_kind, _ = resolve_target(work, target.get("id"))
+    clean_target = dict(target)
+    supplied = clean_target.get("kind") if actual_kind != "plan.node" else clean_target.get("type")
+    expected = actual_kind if actual_kind != "plan.node" else "plan.node"
+    if supplied is not None and supplied != expected:
+        raise InvalidTarget(f"target.kind 与 id 不一致：id 是 {actual_kind}，但你传的是 {supplied}")
+    kind = "plan.node.body" if actual_kind == "plan.node" else "card.description"
+    if actual_kind == "plan.node":
+        clean_target["type"] = "plan.node"
+    if kind == "card.description":
+        clean_target["kind"] = actual_kind
+        at = resolve_at_alias(at, now_time_id)
+        if at is None:
+            raise InvalidTarget(
+                '请写明要改哪一刻：写 "now" 改你此刻停着的那一刻，写 "origin" 改初始描述，或者直接给时间点 id'
+            )
+        at_id = None if at == "origin" else at
+        if at not in ("origin",) and not any(
+            item.get("id") == at and item.get("kind") == "point"
+            for item in work.get("timeNodes", [])
+        ):
+            raise InvalidTarget(f"查不到要写入的时间点：{at}")
+        clean_target["at"] = at_id
+    item = append_item(
+        package, thread_id=thread_id, round_id=round_id, kind=kind, target=clean_target,
+        payload={"description": new_description}, rationale=rationale,
+        base=proposal_base(package, kind, clean_target),
+    )
+    if kind == "card.description":
+        work = load_work(package)
+        card_id = clean_target["id"]
+        card = next(item for key in ("concepts", "relations") for item in work.get(key, [])
+                    if item.get("id") == card_id)
+        ranks = point_ranks(work)
+        start_rank = -1 if clean_target["at"] is None else ranks[clean_target["at"]]
+        later = sorted(snapshot_id for snapshot_id in (card.get("snapshots", {}) or {})
+                       if snapshot_id in ranks and ranks[snapshot_id] > start_rank)
+        until = later[0] if later else None
+        item["effective_range"] = {"from": _time_shape(work, clean_target["at"]),
+                                    "until": _time_shape(work, until) if until else None}
+        item["covers"] = [str(node["id"]) for node in _time_nodes(work)
+                           if node.get("kind") == "point" and point_rank(work, str(node["id"])) >= start_rank
+                           and (until is None or point_rank(work, str(node["id"])) < ranks.get(until, float("inf")))]
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
+# This module once carried a dead Chinese alias table; author-facing names now live only in
+# frontend/src/agent/toolNames.ts, while the model and contract use English tool names.

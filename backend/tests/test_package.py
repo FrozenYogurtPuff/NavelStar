@@ -4,6 +4,7 @@ from __future__ import annotations
 import shutil
 import sqlite3
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -58,7 +59,7 @@ def test_creating_refuses_to_overwrite_an_existing_package(tmp_path: Path) -> No
     assert load_work(package)["title"] == "巡夜录"
 
 
-def _unseedable() -> dict:
+def _unseedable() -> dict[str, Any]:
     seed = sample_seed()
     seed["chapters"].append(dict(seed["chapters"][0]))  # duplicate primary key
     return seed

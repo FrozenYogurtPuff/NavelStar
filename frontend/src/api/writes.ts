@@ -1,29 +1,87 @@
-import type { Material } from "../types";
-import { API_BASE } from "./client";
-import type { operations } from "./schema";
+import type {
+  Beat,
+  Chapter,
+  Material,
+  PlanNode,
+  TextRef,
+  TimeNode,
+} from "../types";
+import {
+  API_BASE,
+  PACKAGE_GENERATION_HEADER,
+  packageGeneration,
+  rememberPackageGeneration,
+} from "./client";
+import type { components, operations } from "./schema";
 
 /**
- * The writing half of the boundary. Stage 1 of the migration (parent design
- * 3.4) connects one slice at a time; 资料 is the first, so this file holds
- * the three material routes the 资料 pane actually calls, plus the shape every
- * other slice will reuse. (`PUT /materials/order` exists on the server; no
- * surface reorders 资料, and an endpoint nobody calls is an endpoint nobody
- * tests.)
+ * The writing half of the boundary: one function per route the interface
+ * actually calls, and nothing else.
  *
- * Two rules from the write contract (`research/write-api-contract.md`) are
- * load-bearing here and easy to lose:
+ * **These are wrappers, not a write mechanism.** Optimistic update, rollback,
+ * the in-flight epoch guard and the confirm-only-on-success rule all belong to
+ * one implementation shared by every slice (task design 1.7), specified in
+ * `wire-the-writes`'s `research/write-path-contract.md`. Nothing below decides
+ * any of it: each function sends one request and reports what came back.
+ *
+ * Two rules from the write contract
+ * (`08-23-backend-backfill/research/write-api-contract.md`) are load-bearing
+ * here and easy to lose:
  *
  *  - Requests carry **only the fields that endpoint writes**. The models are
- *    `extra="forbid"`, so a stray key is a 422 rather than a silent drop —
- *    which is why the bodies below are spelled out instead of spreading the
- *    caller's object.
+ *    `extra="forbid"`, so a stray key is a 422 rather than a silent drop. That
+ *    is why every body below is typed by `Body<O>` off the generated schema
+ *    rather than spread from the caller's domain object — and in particular why
+ *    a create body never carries that object's nested collections
+ *    (`POST /plan-nodes` takes no `textRefs`; each 对应正文 is its own row).
  *  - Responses carry `{revision}` and nothing the caller could compute. The
  *    optimistic update already knows what it wrote; a full echo would be a
- *    second truth.
+ *    second truth. Deletes add `deleted`, and the timeline's delete adds
+ *    `cleared`, because how far a cascade reached is the one thing the caller
+ *    cannot work out for itself.
  *
- * These functions are typed by hand rather than off `schema.ts`: the material
- * routes are not in the generated schema yet, because they land in the same
- * wave as this file. Regenerating is a separate step.
+ * The type aliases alone would not keep the two ends honest — a renamed field
+ * just renames the alias, and a wrapper that forwards its argument keeps
+ * compiling. What makes a backend change go red on the day it happens is the
+ * set of assertions in `contract.ts`; they are the check, these are the
+ * transport.
+ *
+ * ## Routes the server has that are deliberately absent here
+ *
+ * Task design 5.3, copied in full. **This is a ledger, not an oversight.**
+ * Whoever adds one of these surfaces wires its write in the same PR.
+ *
+ * | Route | Why it is not wired |
+ * | --- | --- |
+ * | `DELETE /beats/{id}`, `PUT /chapters/{id}/beats/order` | No surface deletes a beat, and none reorders one (grepped across `frontend/src`). A client function with no call site is a function nobody tests |
+ * | `PATCH /story-lines`, `PUT /story-lines/order` | No surface renames, recolours or reorders a line. `POST` left this table when 空包开工引导 wired 建线 (`createStoryLine`), and `DELETE` left it when 计划页左栏 grew 删线 (`deleteStoryLine`) — the ledger's own rule, applied twice |
+ * | `GET /time-nodes/{id}/delete-impact` | The four things it counts — plan nodes, 对应正文, chapters pinned to the moment, card snapshots — are all reachable in the client now that `cards-into-the-package` has landed, and `timePointUsage` already computes the same numbers. It computes them *synchronously*, which is what `window.confirm` needs and an awaited round trip cannot give; a bulk 「全部删除」 would also turn into N round trips. The server's own count is not left unchecked — it comes back as `cleared` on the DELETE and is reconciled against there, one step later than the confirm |
+ * | `GET /concepts/{id}/delete-impact` | Same shape of reason: it feeds the 「连带失效 N 条关系」 confirm, on a surface this line must not touch (spec §7) |
+ *
+ * The third `delete-impact` route, `GET /chapters/{id}/delete-impact`, is
+ * **not** in that table and is the time-node row read backwards: three of its
+ * four numbers are in this end's hands, but 协作脉络 is not — threads live in
+ * the collab store rather than in `work`, and the one surface that lists them
+ * (`CollabHistory.tsx`) only ever gets them through an async
+ * `loadThreadList()` — so 删章 has to await the server's count before it can
+ * put a number in front of the author, and `fetchChapterDeleteImpact` is
+ * wired in the same commit as `deleteChapter`.
+ *
+ * Two more that belong in the same ledger, found by the same grep:
+ *
+ * | Route | Why it is not wired |
+ * | --- | --- |
+ * | `GET /change-items/{id}` | 两条 PATCH 都回整条 `ChangeItemView`，采纳和编辑之后不必再单查一次。变更清单波 3 接了另外 4 条，独独留下这一条 —— 同一条规矩：没有调用点的客户端函数是没人测的函数 |
+ * | `PUT /materials/order` | No surface reorders 资料 |
+ * | `PUT /plan-nodes/{id}/text-refs/order` | Removing one 对应正文 leaves the others' `position` alone (`session.tsx` `removeTextRef` filters, it does not renumber), and nothing drags them. There is no order to send |
+ *
+ * `PUT /chapters/{id}/beat-ranges` — one whole group of beat ranges in one
+ * request — was on that list while the endpoint was being built. It is wired
+ * now (`putBeatRanges`), and it is the only route `session.tsx` sends a range
+ * through: the beat `PATCH` it uses carries a title, a colour or a tail flag.
+ * The `PATCH` still accepts `range` — one beat's range is a legitimate request
+ * and the transport does not get to decide otherwise — but a caller reaching
+ * for it to move a boundary is reaching for the bug described above.
  */
 
 /** `{"error": ..., "detail": ...}` — the shape every backend handler returns. */
@@ -39,6 +97,50 @@ export type WriteResult =
   | { ok: true; revision: number }
   | { ok: false; failure: WriteFailure };
 
+/**
+ * The request body one operation accepts, read straight out of the generated
+ * schema. Every slice takes its bodies from here; a hand-written one would be
+ * a second description of a wire that already has one, and the two parting
+ * company is a 422 at runtime rather than a red typecheck.
+ */
+type Body<O extends keyof operations> = operations[O] extends {
+  requestBody: { content: { "application/json": infer B } };
+}
+  ? B
+  : never;
+
+/**
+ * A patch body: the **keys** are the endpoint's, the **value types** the
+ * domain's. Both halves are doing work.
+ *
+ * The keys have to come from `schema.ts`, or a renamed backend field would go
+ * unnoticed — a key the domain model does not have resolves to `never`, so
+ * nothing at all can be passed for it, which is the shape a rename arrives in.
+ *
+ * The values cannot come from there. Every patch field on the far side is
+ * declared `X | None = None`, so the generated type says *everything* is
+ * nullable, while the handlers dump with `exclude_unset=True` — an explicit
+ * `null` is written through, not treated as "leave it alone". The two are not
+ * the same and the wire type cannot tell them apart; the domain model can. A
+ * beat's `range` and a node's `timePointId` really are clearable; a beat's
+ * title is not. So `null` survives here only where the domain keeps it, and
+ * `patchBeat(id, {title: null})` — which would otherwise typecheck and then
+ * store a null title — does not compile.
+ *
+ * Note the mapping carries **no `?` of its own**: it is homomorphic, so each
+ * key keeps whatever the generated body said about it. Writing `?` here would
+ * make every field optional no matter what the wire requires — the client would
+ * then be free to omit a field the server has started demanding, and the
+ * mismatch would surface as a 422 at runtime instead of a red typecheck.
+ * `contract.ts` asserts separately that a patch body has no required key at
+ * all; that assertion is only meaningful because this one preserves them.
+ */
+type Patch<O extends keyof operations, Domain> = {
+  [K in keyof Body<O>]: K extends keyof Domain
+    ? Exclude<Body<O>[K], null> | Extract<Domain[K], null>
+    : never;
+};
+
 function stringField(body: unknown, key: keyof ErrorBody): string | null {
   if (typeof body !== "object" || body === null) return null;
   const value = (body as ErrorBody)[key];
@@ -46,7 +148,7 @@ function stringField(body: unknown, key: keyof ErrorBody): string | null {
 }
 
 /** A request that came back, before anyone decides what the body had to hold. */
-type Answered =
+export type Answered =
   | { ok: true; payload: unknown }
   | { ok: false; failure: WriteFailure };
 
@@ -57,19 +159,78 @@ type Answered =
  * their own fetch: the rules about what counts as a failure — 502-504 is
  * really "nothing is listening", the backend's own `error` slug otherwise —
  * are the sort that get fixed in one copy and not the other.
+ *
+ * Exported for `settings.ts`, which needs those same rules but **not** `send`:
+ * the four `/settings/*` routes answer `{saved: true}` / `{models: [...]}` and
+ * carry no `revision`, because settings are not work content (task design 8.3).
+ * Going through `send` would fail every one of them on a missing revision — and
+ * a settings client that re-read `/work` to "refresh" would be telling the app
+ * the work changed when it did not.
  */
-async function request(
+export async function request(
   path: string,
   method: string,
   body?: unknown,
 ): Promise<Answered> {
-  let response: Response;
-  try {
-    response = await fetch(`${API_BASE}${path}`, {
+  return answeredOf(
+    await attempt(path, {
       method,
       headers: body === undefined ? undefined : { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
-    });
+    }),
+  );
+}
+
+/**
+ * 一次请求「有没有回话」，回话本身还没被读过。
+ *
+ * 拆出来是给 `GET /packages/export` 用的：它回的是 zip，不是 JSON，`answeredOf`
+ * 那一步会把整个包当成一个读不出来的 body 扔掉。而「没有任何东西应答 =
+ * `unreachable`」这条规矩两边都要，写两遍就是两份会各自漂的规矩。
+ */
+type Attempt = { ok: true; response: Response } | { ok: false; failure: WriteFailure };
+
+/**
+ * `init` 收窄成「headers 只能是一张普通的表」，不是原样的 `RequestInit`。
+ *
+ * 那个类型的 `headers` 还能是 `Headers` 或者 `[name, value][]`，三种形状展开的写法
+ * 各不相同；下面 `withGeneration` 要往里加一个头，收窄之后那一行展开就是准的，而不
+ * 是「大多数时候是准的」。这个文件里四个调用点传的本来就都是对象字面量或者
+ * `undefined`，收窄不挡任何人的路——挡的是以后有人塞进来一个 `Headers`，那时候是
+ * 一条红的 typecheck，不是一个静悄悄丢掉的代次头。
+ */
+type Init = Omit<RequestInit, "headers"> & { headers?: Record<string, string> };
+
+/**
+ * 给这一笔请求挂上代次头——**手里没有代次就不挂**。
+ *
+ * 「不挂」和「挂一个占位的值」在后端那边是两件完全不同的事：缺席 ⇒ 放行，带了一个
+ * 对不上的数 ⇒ 409。所以这里绝不能把 `null` 写成 `String(null)` 或者 `0` 混过去，
+ * 那会把每一笔写入都变成一次 409，而屏幕上说的是「别的地方切过包了」——可是谁都
+ * 没切过。
+ */
+function withGeneration(init: Init): Init {
+  const held = packageGeneration();
+  if (held === null) return init;
+  return {
+    ...init,
+    headers: { ...init.headers, [PACKAGE_GENERATION_HEADER]: String(held) },
+  };
+}
+
+/**
+ * **代次只在这一处挂上去。**
+ *
+ * `attempt` 是这个文件里唯一碰 `fetch` 的地方，四条路（`request`、导出包、导入包、
+ * 导出正文）全从这里过，所以守卫不会漏掉哪一条——也不用每加一条路由就记得挂一次。
+ *
+ * 代价说明白：这里也走 GET，于是**读**也会带上这个头。后端那边 `/packages*` 三条
+ * 路由是豁免的，别的路带上去只是多一次相等比较；而反过来「只给写入挂」要在这一层
+ * 认 method，就等于在传输层判断哪一笔算写入——那种判断迟早和后端分家。
+ */
+async function attempt(path: string, init: Init): Promise<Attempt> {
+  try {
+    return { ok: true, response: await fetch(`${API_BASE}${path}`, withGeneration(init)) };
   } catch (cause) {
     // No response at all: the local service is not running. Same ordinary
     // case the read path names, and it deserves the same words.
@@ -81,24 +242,52 @@ async function request(
       },
     };
   }
+}
 
+/**
+ * 一个非 2xx 叫什么名字。**失败取名只有这一处**——`answeredOf` 与
+ * `exportPackage` 都从这里拿。
+ */
+/**
+ * 别的地方把包切走了，这一笔没有写下去。
+ *
+ * 后端自己就回 `{"error": "package_switched", ...}`，所以正常那一路根本走不到下面
+ * 那个兜底——`stringField(payload, "error")` 先接住了。兜底管的是**没有 slug 的那种
+ * 409**：body 读不出来、被代理换过、旧版本后端。没有它，那种 409 会取名
+ * `http_409`，而 `writeQueue` 的 `reasonOf` 认得这个形状，会照着它拼出「服务返回了
+ * 409：…」——判据 7 明说屏幕上不许出现「409」。
+ */
+const PACKAGE_SWITCHED = "package_switched";
+
+/** 兜底那一路自己带的话。后端有 body 时用后端的，这句只在它没话说时顶上。 */
+const PACKAGE_SWITCHED_DETAIL =
+  "别的地方已经切换了作品，这一笔没有写下去，请刷新后再来。";
+
+async function failureOf(response: Response): Promise<WriteFailure> {
   const payload: unknown = await response.json().catch(() => null);
-  if (!response.ok) {
-    // 502/503/504 is nothing answering upstream — in development that is the
-    // dev proxy reporting a refused connection. The read path calls that
-    // `unreachable` and so does this one: the author needs to be told the
-    // service is not running, not handed an ECONNREFUSED.
-    const unreachable = response.status >= 502 && response.status <= 504;
-    return {
-      ok: false,
-      failure: {
-        kind: unreachable
-          ? "unreachable"
-          : (stringField(payload, "error") ?? `http_${response.status}`),
-        detail: stringField(payload, "detail") ?? response.statusText,
-      },
-    };
-  }
+  // 502/503/504 is nothing answering upstream — in development that is the
+  // dev proxy reporting a refused connection. The read path calls that
+  // `unreachable` and so does this one: the author needs to be told the
+  // service is not running, not handed an ECONNREFUSED.
+  const unreachable = response.status >= 502 && response.status <= 504;
+  const switched = response.status === 409;
+  const kind = unreachable
+    ? "unreachable"
+    : (stringField(payload, "error") ??
+      (switched ? PACKAGE_SWITCHED : `http_${response.status}`));
+  return {
+    kind,
+    detail:
+      stringField(payload, "detail") ??
+      (kind === PACKAGE_SWITCHED ? PACKAGE_SWITCHED_DETAIL : response.statusText),
+  };
+}
+
+/** 回话读成 JSON。成功体读不出来时 `payload` 是 `null`，由各自的 guard 去说。 */
+async function answeredOf(sent: Attempt): Promise<Answered> {
+  if (!sent.ok) return sent;
+  if (!sent.response.ok) return { ok: false, failure: await failureOf(sent.response) };
+  const payload: unknown = await sent.response.json().catch(() => null);
   return { ok: true, payload };
 }
 
@@ -134,65 +323,195 @@ async function send(
   return { ok: true, revision };
 }
 
-/** Everything `PATCH /materials/{id}` is allowed to change. */
-export type MaterialPatch = Partial<Pick<Material, "title" | "useWhen" | "body">>;
+/**
+ * Deleting is the one write whose response says more than `revision`.
+ *
+ * A concept takes its relations with it, a plan node takes its subtree, a time
+ * node takes both and empties references besides — each in one server-side
+ * transaction. The caller clears the same set optimistically, so `deleted` is
+ * what the two accounts get reconciled against, not a list to apply. Applying
+ * it would make the optimistic clear pointless; comparing it is what catches
+ * the two having disagreed.
+ *
+ * `Extra` is how the one cascading delete carries `cleared` without there
+ * being a second result type and a second validator: the wording of
+ * `invalid_response` is the part an author reads, and two copies of it drift.
+ */
+export type DeletionResult<Extra = unknown> =
+  | ({ ok: true; revision: number; deleted: string[] } & Extra)
+  | { ok: false; failure: WriteFailure };
 
+/**
+ * The reference groups a cascading delete emptied but did not delete: rows that
+ * still exist with one field blanked. Only `DELETE /time-nodes/{id}` reaches
+ * that far.
+ */
+export type ClearedRefs = components["schemas"]["Cleared"];
+
+/**
+ * 删一章清掉的那两组。**和上面那一组不是一回事**：时刻那一条清空的是别人身上的
+ * 一个字段（行还在，指向没了），章这一条列的是**跟着一起消失的行**——`text_ref`
+ * 被删掉，`beat` 靠 `ON DELETE CASCADE` 跟着走。同一个词 `cleared`，两本账，所以
+ * 是两个类型，不是一个类型加几个可选字段。
+ */
+export type ChapterClearedRefs = components["schemas"]["ChapterCleared"];
+
+/** A delete whose response also accounts for what it cleared. */
+export type CascadeResult = DeletionResult<{ cleared: ClearedRefs }>;
+
+/** 同上，账目是删章那两组。 */
+export type ChapterCascadeResult = DeletionResult<{
+  cleared: ChapterClearedRefs;
+}>;
+
+/**
+ * Keyed off `ClearedRefs` rather than spelled out: a group the backend adds,
+ * renames or drops fails here at the `satisfies`, or at the return below,
+ * instead of arriving as a silently missing account.
+ */
+const CLEARED_GROUPS = [
+  "planNodes",
+  "textRefs",
+  "chapters",
+  "cards",
+] as const satisfies readonly (keyof ClearedRefs)[];
+
+const CHAPTER_CLEARED_GROUPS = [
+  "textRefs",
+  "beats",
+] as const satisfies readonly (keyof ChapterClearedRefs)[];
+
+function idList(value: unknown): string[] | null {
+  return Array.isArray(value) &&
+    value.every((entry): entry is string => typeof entry === "string")
+    ? (value as string[])
+    : null;
+}
+
+/**
+ * 一本「哪几组、每组哪些 id」的账，逐组验型。两条级联删除分的组不同，验的方法一
+ * 模一样——写两遍就是两份会各自漂的规矩。**少一组回 `null`，不是回空数组**：没送
+ * 来和送来一个空的是两回事，前者是两端对不上，后者是「这一组真的没有」。
+ */
+function groupsOf<K extends string>(
+  value: unknown,
+  groups: readonly K[],
+): Record<K, string[]> | null {
+  if (typeof value !== "object" || value === null) return null;
+  const source = value as Record<string, unknown>;
+  const cleared = {} as Record<K, string[]>;
+  for (const group of groups) {
+    const ids = idList(source[group]);
+    if (ids === null) return null;
+    cleared[group] = ids;
+  }
+  return cleared;
+}
+
+// 这两个的返回类型写死成 `ClearedRefs` / `ChapterClearedRefs`，不写成 `groupsOf`
+// 自己推出来的那个：漏列一组红在这一行，而不是等到界面上少对一笔账。
+function clearedOf(value: unknown): ClearedRefs | null {
+  return groupsOf(value, CLEARED_GROUPS);
+}
+
+function chapterClearedOf(value: unknown): ChapterClearedRefs | null {
+  return groupsOf(value, CHAPTER_CLEARED_GROUPS);
+}
+
+/**
+ * One deletion. 回包里那本 `cleared` 该怎么验，是级联删除和其它删除唯一的分别，
+ * 所以它是一个参数——而且是**验的那个函数本身**，不是一个 `cascades: true` 开关：
+ * 时刻和章分的组不一样，开关只能挑中其中一种。「哪几组」留在调用点，「少了就是
+ * 没对上账」这句话仍然只写在下面这一处。
+ */
+async function sendDeletion(path: string): Promise<DeletionResult>;
+async function sendDeletion<C>(
+  path: string,
+  readCleared: (value: unknown) => C | null,
+): Promise<DeletionResult<{ cleared: C }>>;
+async function sendDeletion<C>(
+  path: string,
+  readCleared?: (value: unknown) => C | null,
+): Promise<DeletionResult | DeletionResult<{ cleared: C }>> {
+  const answered = await request(path, "DELETE");
+  if (!answered.ok) return answered;
+
+  // Same reasoning as the missing-revision case above: without the list there
+  // is nothing to reconcile against, and reporting success would assert an
+  // agreement that was never checked. Which list went missing is worth saying —
+  // it is the difference between a stale client and a half-built cascade — but
+  // it is said from one place, because the wording is what an author reads.
+  const incomplete = (missing: string): { ok: false; failure: WriteFailure } => ({
+    ok: false,
+    failure: { kind: "invalid_response", detail: `删除响应里没有${missing}。` },
+  });
+
+  const payload = answered.payload as
+    | { deleted?: unknown; cleared?: unknown }
+    | null;
+  const revision = revisionOf(answered.payload);
+  const deleted = idList(payload?.deleted);
+  if (revision === null || deleted === null) return incomplete(" revision 与 deleted");
+  if (readCleared === undefined) return { ok: true, revision, deleted };
+
+  const cleared = readCleared(payload?.cleared);
+  if (cleared === null) return incomplete("级联清空的那份账 cleared");
+  return { ok: true, revision, deleted, cleared };
+}
+
+const id = encodeURIComponent;
+
+// ---------------------------------------------------------------------------
+// 资料
+// ---------------------------------------------------------------------------
+
+export type MaterialCreateBody = Body<"post_material_materials_post">;
+
+/** Everything `PATCH /materials/{id}` is allowed to change. */
+export type MaterialPatch = Patch<
+  "patch_material_materials__material_id__patch",
+  Material
+>;
+
+/**
+ * The caller holds a whole `Material`; the endpoint writes five fields of it.
+ * Naming them one at a time — into a body the schema types — is what keeps a
+ * later field on the domain object from riding along into an `extra="forbid"`
+ * model as a 422.
+ */
 export function createMaterial(material: Material): Promise<WriteResult> {
-  return send("/materials", "POST", {
+  const body: MaterialCreateBody = {
     id: material.id,
     position: material.position,
     title: material.title,
     useWhen: material.useWhen,
     body: material.body,
-  });
+  };
+  return send("/materials", "POST", body);
 }
 
 export function patchMaterial(
-  id: string,
+  materialId: string,
   patch: MaterialPatch,
 ): Promise<WriteResult> {
-  return send(`/materials/${encodeURIComponent(id)}`, "PATCH", patch);
+  return send(`/materials/${id(materialId)}`, "PATCH", patch);
 }
 
-export function deleteMaterial(id: string): Promise<WriteResult> {
-  return send(`/materials/${encodeURIComponent(id)}`, "DELETE");
+/**
+ * 资料 has no dependents, so its `deleted` is always the one id the caller
+ * already removed — nothing to reconcile, and this narrows to `revision` like
+ * any other write.
+ */
+export function deleteMaterial(materialId: string): Promise<WriteResult> {
+  return send(`/materials/${id(materialId)}`, "DELETE");
 }
 
 // ---------------------------------------------------------------------------
 // 设定卡与关系卡
 // ---------------------------------------------------------------------------
 
-/**
- * The card half of the boundary — transport only.
- *
- * **These are wrappers, not a write mechanism.** Optimistic update, rollback,
- * the in-flight epoch guard and the confirm-only-on-success rule all belong to
- * one implementation shared by every slice (task design 1.7), and that
- * implementation is specified in `wire-the-writes`'s
- * `research/write-path-contract.md`. Nothing below decides any of it: each
- * function sends one request and reports what came back.
- *
- * Bodies are typed off `schema.ts`'s `operations[...]` rather than spelled out
- * again here. The material routes above predate the generated schema and are
- * hand-typed for that reason; the card routes are in it, so a hand-written
- * body would be a second description of a wire that already has one — and the
- * models are `extra="forbid"`, so the two parting company is a 422 at runtime
- * rather than a red typecheck.
- *
- * `GET /concepts/{id}/delete-impact` is deliberately absent: it feeds the
- * 「连带失效 N 条关系」 confirm, which lives on a surface this line must not
- * touch (spec §7). Same rule the materials note above states — an endpoint
- * nobody calls is an endpoint nobody tests.
- */
-
 /** Which of the two card tables a route is addressing. */
 export type CardKindPath = "concept" | "relation";
-
-type Body<O extends keyof operations> = operations[O] extends {
-  requestBody: { content: { "application/json": infer B } };
-}
-  ? B
-  : never;
 
 export type ConceptCreateBody = Body<"post_concept_concepts_post">;
 export type ConceptPatchBody = Body<"patch_concept_concepts__concept_id__patch">;
@@ -201,46 +520,6 @@ export type RelationPatchBody = Body<"patch_relation_relations__relation_id__pat
 export type CardTextBody = Body<"put_card_text_cards__kind___card_id__text_put">;
 export type CardExistenceBody =
   Body<"patch_card_existence_cards__kind___card_id__existence_patch">;
-
-/**
- * Deleting a card is the one write whose response says more than `revision`.
- *
- * A concept takes its relations with it, in one server-side transaction. The
- * caller clears the same set optimistically, so `deleted` is what the two
- * accounts get reconciled against — not a list to apply. Applying it would
- * make the optimistic clear pointless; comparing it is what catches the two
- * having disagreed.
- */
-export type DeletionResult =
-  | { ok: true; revision: number; deleted: string[] }
-  | { ok: false; failure: WriteFailure };
-
-async function sendDeletion(path: string): Promise<DeletionResult> {
-  const answered = await request(path, "DELETE");
-  if (!answered.ok) return answered;
-
-  const revision = revisionOf(answered.payload);
-  const deleted = (answered.payload as { deleted?: unknown } | null)?.deleted;
-  if (
-    revision === null ||
-    !Array.isArray(deleted) ||
-    !deleted.every((id): id is string => typeof id === "string")
-  ) {
-    // Same reasoning as the missing-revision case above: without the list
-    // there is nothing to reconcile against, and reporting success would
-    // assert an agreement that was never checked.
-    return {
-      ok: false,
-      failure: {
-        kind: "invalid_response",
-        detail: "删除响应里没有 revision 与 deleted。",
-      },
-    };
-  }
-  return { ok: true, revision, deleted };
-}
-
-const id = encodeURIComponent;
 
 export function createConcept(body: ConceptCreateBody): Promise<WriteResult> {
   return send("/concepts", "POST", body);
@@ -308,4 +587,1328 @@ export function patchCardExistence(
   body: CardExistenceBody,
 ): Promise<WriteResult> {
   return send(`/cards/${kind}/${id(cardId)}/existence`, "PATCH", body);
+}
+
+// ---------------------------------------------------------------------------
+// 历史版本
+// ---------------------------------------------------------------------------
+
+/**
+ * 历史版本的四条路由，以及它们的响应体唯一被检查的地方。
+ *
+ * **这几条不走 `send()`**：`send()` 存在的意义是逼每一次写入都回 `{revision}`，
+ * 而这里四条有三条回的根本不是那个（一张列表、一份预检、一份还原报告）。让
+ * 它们复用 `send()` 就得把那条规则放松，那条规则也就不值钱了。
+ *
+ * `GET /history/{id}/restore-impact` 是个只读端点，出现在这个文件里看起来与上面
+ * 两段注释的规矩相反（「没人调的端点就是没人测的端点」）。**它有人调**：还原确认框
+ * 的作品名必须从快照文件里读，不能用列表行上的 `packageTitle` —— 那个值是存快照
+ * 当时记下的，包被串过之后它是旧值、会骗人（`research/w4-handoff-to-fe.md` 第 1
+ * 条）。列表行自己的 `packageTitle` 因此一处都不显示。
+ *
+ * 读端点放在 `writes.ts` 而不是 `client.ts`，是因为这一格只被授权动这一个 API
+ * 文件；四条同源的路由分居两处会更糟。
+ */
+
+export type HistoryVersion = components["schemas"]["HistoryVersion"];
+export type HistorySource = HistoryVersion["source"];
+export type HistoryRestoreImpact = components["schemas"]["HistoryRestoreImpact"];
+export type HistoryRestoreResponse = components["schemas"]["HistoryRestoreResponse"];
+export type HistoryCreateBody = components["schemas"]["HistoryCreate"];
+
+/**
+ * 一次读回来的东西，成败两态。
+ *
+ * 和 `WriteResult` 分开，因为 `WriteResult` 的成功态只有 `revision` —— 那是
+ * 「写入落了」这件事的证据，不是一个可以往里塞任意载荷的容器。
+ */
+export type Fetched<T> = { ok: true; value: T } | { ok: false; failure: WriteFailure };
+
+const HISTORY_SOURCES: readonly HistorySource[] = [
+  "manual",
+  "before-apply",
+  "before-import",
+  "before-restore",
+  "session",
+];
+
+function field(value: unknown, key: string): unknown {
+  return typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>)[key]
+    : undefined;
+}
+
+function isHistoryVersion(value: unknown): value is HistoryVersion {
+  return (
+    typeof field(value, "id") === "string" &&
+    typeof field(value, "createdAt") === "string" &&
+    typeof field(value, "label") === "string" &&
+    typeof field(value, "packageTitle") === "string" &&
+    HISTORY_SOURCES.includes(field(value, "source") as HistorySource)
+  );
+}
+
+function isRestoreImpact(value: unknown): value is HistoryRestoreImpact {
+  return (
+    typeof field(value, "packageTitle") === "string" &&
+    typeof field(value, "createdAt") === "string" &&
+    typeof field(value, "integrityOk") === "boolean"
+  );
+}
+
+function isRestoreResponse(value: unknown): value is HistoryRestoreResponse {
+  return (
+    typeof field(value, "revision") === "number" &&
+    typeof field(value, "beforeRestoreId") === "string" &&
+    typeof field(value, "packageTitle") === "string"
+  );
+}
+
+/**
+ * 一个 200 但形状不对，和上面 `send()` 里缺 `revision` 是同一件事：这一端和线上
+ * 那一端对契约的理解分了叉。**当成成功往下传，界面就会拿一份自己没看懂的东西去
+ * 渲染**，而作者会以为他看见的是真的。
+ */
+function checked<T>(
+  answered: Answered,
+  guard: (value: unknown) => value is T,
+  what: string,
+): Fetched<T> {
+  if (!answered.ok) return answered;
+  const payload: unknown = answered.payload;
+  if (!guard(payload)) {
+    return {
+      ok: false,
+      failure: { kind: "invalid_response", detail: `${what}的响应形状不对。` },
+    };
+  }
+  return { ok: true, value: payload };
+}
+
+/** 列表。`history/` 读不出来时后端整个历史面 500，这里如实报上去。 */
+export async function listHistoryVersions(): Promise<Fetched<HistoryVersion[]>> {
+  const answered = await request("/history", "GET");
+  return checked(
+    answered,
+    (value): value is HistoryVersion[] =>
+      Array.isArray(value) && value.every(isHistoryVersion),
+    "历史版本列表",
+  );
+}
+
+/**
+ * 存一份。`label` 是作者起的名字，后端拒收空名。
+ *
+ * `label === null` 表示**这次不带名字**——body 里连 `label` 这个键都不出现。
+ * 三个 `before-*` 来源走的是后端自己那套文案（`backend/history.py:321` 的
+ * `before_apply()` 一系），客户端带了 label 会被拒；这里也**不许自己编一个**，
+ * 编了同一句话就有了两个来源，以后统一文案只改一处，两条路径就分叉，
+ * 而没有任何测试会红。
+ *
+ * 是扩这一个函数而不是另开一个 `createAutoHistoryVersion`（规格 §6.6）：
+ * 两者发的是同一条 `POST /history`，fork 出去就是两份会各自漂的传输层。
+ */
+export async function createHistoryVersion(
+  label: string | null,
+  source: HistoryCreateBody["source"] = "manual",
+): Promise<Fetched<HistoryVersion>> {
+  const body: HistoryCreateBody = label === null ? { source } : { label, source };
+  const answered = await request("/history", "POST", body);
+  return checked(answered, isHistoryVersion, "存一份历史版本");
+}
+
+/**
+ * 还原前的预检 —— 确认框里那本书的名字与时间**只能**来自这里。
+ *
+ * `integrityOk === false` 时后端仍会在替换之前拦住（422，`work.sqlite3` 一个字节
+ * 不动），所以前端这道闸失效不会丢数据；它防的是让作者点一个必然失败的按钮。
+ */
+export async function fetchRestoreImpact(
+  versionId: string,
+): Promise<Fetched<HistoryRestoreImpact>> {
+  const answered = await request(`/history/${id(versionId)}/restore-impact`, "GET");
+  return checked(answered, isRestoreImpact, "还原预检");
+}
+
+/**
+ * 还原。成功回的 `revision` 是**快照自己的计数**：还原会让它倒退，之后的写入还会
+ * 重号。**不要拿它比大小判「我过期了」**，会判反。成功返回本身才是信号——收到之后
+ * 重新 `GET /work`，并把 `writeQueue` 的已确认状态整体换掉。
+ */
+export async function restoreHistoryVersion(
+  versionId: string,
+): Promise<Fetched<HistoryRestoreResponse>> {
+  const answered = await request(`/history/${id(versionId)}/restore`, "POST");
+  return checked(answered, isRestoreResponse, "还原");
+}
+
+// ---------------------------------------------------------------------------
+// 本章历史
+// ---------------------------------------------------------------------------
+
+/**
+ * 同样那几份存档，只看其中一章。**两条都是只读的**，和上面四条同一个理由留在这个
+ * 文件里：同源的路由分居两处更糟。
+ *
+ * 后端早就在了（`backend/app.py` 的 `/chapters/{id}/history` 两条），前端一个调用点
+ * 都没有——所以这两个函数落地之前，那两条路由在这一侧等于不存在。
+ *
+ * ## 「章不存在」不回 404
+ *
+ * `GET /chapters/cZZ/history`（`cZZ` 根本不是一章）回的是 **HTTP 200**，一条不少的
+ * 清单，每条 `presence: "absent"`、`title: null`、`length: null`。实测：
+ *
+ * ```
+ * $ curl -s -w '%{http_code}' http://127.0.0.1:8000/chapters/cZZ/history
+ * [{"versionId":"2026091001302291f40843eecc1945",…,"presence":"absent",
+ *   "title":null,"length":null,"readable":true}, …]  200
+ * ```
+ *
+ * 所以**空清单和「每一条都不在场」是两件事**：前者是「一次存档都没有过」，后者是
+ * 「存档有五份，这一章在五份里都还没出生」。上层不许把它们并成同一片空白，这条
+ * 落在 `history/chapterVersions.ts` 的 `chapterHistoryView` 里。
+ *
+ * 只有 `version_id` 对不上才 404（`{"error":"not_found"}`），也就是那一份被保留策略
+ * 清掉了——和作品级还原是同一个故事。
+ */
+
+export type ChapterHistoryEntry = components["schemas"]["ChapterHistoryEntry"];
+export type ChapterHistoryDetail = components["schemas"]["ChapterHistoryDetail"];
+
+/** `string | null` 的字段：缺这个键和显式 `null` 不是一回事，缺键要判成形状不对。 */
+function isNullableString(value: unknown, key: string): boolean {
+  const held = field(value, key);
+  return held === null || typeof held === "string";
+}
+
+function isChapterHistoryEntry(value: unknown): value is ChapterHistoryEntry {
+  const presence = field(value, "presence");
+  const length = field(value, "length");
+  return (
+    typeof field(value, "versionId") === "string" &&
+    typeof field(value, "createdAt") === "string" &&
+    typeof field(value, "label") === "string" &&
+    HISTORY_SOURCES.includes(field(value, "source") as HistorySource) &&
+    (presence === "present" || presence === "absent") &&
+    isNullableString(value, "title") &&
+    (length === null || typeof length === "number") &&
+    typeof field(value, "readable") === "boolean"
+  );
+}
+
+function isChapterHistoryDetail(value: unknown): value is ChapterHistoryDetail {
+  return isChapterHistoryEntry(value) && isNullableString(value, "text");
+}
+
+/** 这一章在每一份存档里是什么样，不带正文。 */
+export async function listChapterHistory(
+  chapterId: string,
+): Promise<Fetched<ChapterHistoryEntry[]>> {
+  const answered = await request(`/chapters/${id(chapterId)}/history`, "GET");
+  return checked(
+    answered,
+    (value): value is ChapterHistoryEntry[] =>
+      Array.isArray(value) && value.every(isChapterHistoryEntry),
+    "本章历史",
+  );
+}
+
+/**
+ * 其中一份，带正文。
+ *
+ * 列表那条**故意不带** `text`：一部书的存档有几十份，把每一份的整章正文都拖回来只
+ * 为了画一行「多少字」，代价和用处差着一个数量级。要看差异才取这一条。
+ */
+export async function fetchChapterHistoryVersion(
+  chapterId: string,
+  versionId: string,
+): Promise<Fetched<ChapterHistoryDetail>> {
+  const answered = await request(
+    `/chapters/${id(chapterId)}/history/${id(versionId)}`,
+    "GET",
+  );
+  return checked(answered, isChapterHistoryDetail, "这一章的某一份历史");
+}
+
+// ---------------------------------------------------------------------------
+// 登场区间的预检
+// ---------------------------------------------------------------------------
+
+export type CardExistenceImpact = components["schemas"]["CardExistenceImpact"];
+
+function isCardExistenceImpact(value: unknown): value is CardExistenceImpact {
+  return typeof field(value, "snapshotsOutsideRange") === "number";
+}
+
+/**
+ * 收窄登场区间之前，问一句「改完之后会有几份版本落在区间外」。
+ *
+ * **这个数不许在前端自己算。** `PATCH /cards/{kind}/{id}/existence` 成功只回
+ * `{revision}`，回包里没有这个数；前端算出来的数服务端永远不会纠正，算错了没有
+ * 任何一条路径会发现。所以它必须是一次真的往返：先 `await` 拿数，再决定弹不弹
+ * 确认，最后才 PATCH。
+ *
+ * ---
+ *
+ * **两个参数不是 patch 语义，和 PATCH 那条路正相反。**
+ *
+ * `backend/cards.py` 的 `existence_impact` 里是
+ * `proposed["existsFrom"] = exists_from` / `proposed["existsUntil"] = exists_until`
+ * ——**无条件覆盖**。漏传一个参数不是「那一头保持原样」，而是「把那一头设成不设
+ * 限」。而 `PATCH .../existence` 走的是 `model_dump(exclude_unset=True)`，是真
+ * patch：没提到的键原样不动。同一对字段，两条路由语义相反。
+ *
+ * 所以这个函数收的是一对**已经定好的完整区间**（`ExistenceRange`），不是 patch。
+ * 「改的那一头用新值、另一头从当前卡上取」这件事发生在 `resolveExistenceRange`
+ * 里，只有那一处；这里只负责把定好的一对编码上线。
+ *
+ * `null` 的编码方式是**不出现这个参数**——实测过，不是猜的：
+ *
+ * ```
+ * 两个都不传              -> 200 {"snapshotsOutsideRange":0}
+ * from=t2&until=t3       -> 200 {"snapshotsOutsideRange":1}
+ * from=t2（until 不传）   -> 200 {"snapshotsOutsideRange":1}   ← until 被当成不设限
+ * until 传空串            -> 422 constraint_violated: card time reference must name a time point
+ * ```
+ *
+ * 空串和不传在后端是两回事，别拿 `String(value)` 图省事。
+ */
+export async function fetchCardExistenceImpact(
+  kind: CardKindPath,
+  cardId: string,
+  range: { existsFrom: string | null; existsUntil: string | null },
+): Promise<Fetched<CardExistenceImpact>> {
+  const query = new URLSearchParams();
+  if (range.existsFrom !== null) query.set("exists_from", range.existsFrom);
+  if (range.existsUntil !== null) query.set("exists_until", range.existsUntil);
+  const suffix = query.toString();
+  const answered = await request(
+    `/cards/${kind}/${id(cardId)}/existence-impact${suffix === "" ? "" : `?${suffix}`}`,
+    "GET",
+  );
+  return checked(answered, isCardExistenceImpact, "登场区间预检");
+}
+
+// ---------------------------------------------------------------------------
+// 作品包：整包出去、整包进来
+// ---------------------------------------------------------------------------
+
+/**
+ * 这两条路由在后端都是 `response_model=None` 且没有声明 `responses=`，所以
+ * `schema.ts` 里它们的 200 是 `unknown`（见 `operations` 里那两条）——**没有生成的
+ * 类型可以借**，形状只能在这里自己认。这不是绕过契约：契约那边确实没说，`api:check`
+ * 也不会因为这里写了什么而变绿或变红。
+ */
+
+/** `POST /packages/import` 成功时后端回的全部内容（`import_package` 的返回值）。 */
+export type PackageImported = { imported: true };
+
+function isPackageImported(value: unknown): value is PackageImported {
+  return field(value, "imported") === true;
+}
+
+/** 取回来的那份 zip，连同它该叫什么名字。 */
+export type PackageArtifact = { blob: Blob; filename: string };
+
+/**
+ * 服务器自己起的名字读不出来时用它。
+ *
+ * 和 `app.py` 里 `FileResponse(..., filename="package.navelstar.zip")` 是同一个
+ * 字符串——两份，所以先读 `Content-Disposition`，只有读不到才落到这里。走
+ * `<a href>` 直接下载可以完全省掉这份重复（浏览器自己读那个头），代价是失败时作者
+ * 拿到的是一个装着错误 JSON 的 .zip；这一格宁可多这一个常量，也要能说出「没能导出：…」。
+ */
+const EXPORT_FALLBACK_FILENAME = "package.navelstar.zip";
+
+function filenameOf(response: Response): string {
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  const named = /filename="?([^";]+)"?/i.exec(disposition)?.[1]?.trim();
+  return named === undefined || named === "" ? EXPORT_FALLBACK_FILENAME : named;
+}
+
+/**
+ * 整包导出。**不走 `request()`**：回来的是 zip，不是 JSON。
+ *
+ * 失败时后端回的仍然是 `{"error","detail"}`（`app.py` 的 `PackageError` 处理器
+ * 一律 422），所以失败这一半和别的路由共用 `failureOf`。
+ */
+export async function exportPackage(): Promise<Fetched<PackageArtifact>> {
+  const sent = await attempt("/packages/export", { method: "GET" });
+  if (!sent.ok) return sent;
+  if (!sent.response.ok) return { ok: false, failure: await failureOf(sent.response) };
+  return {
+    ok: true,
+    value: { blob: await sent.response.blob(), filename: filenameOf(sent.response) },
+  };
+}
+
+/**
+ * 整包导入。**破坏性**：后端会把 `work.sqlite3` 连同可携带的那几个文件整个换掉。
+ *
+ * `payload` 直接就是作者选的那个 `File`：读成 `ArrayBuffer` 再发一遍，等于把整个
+ * 包在内存里多放一份，而 `fetch` 本来就能把它流出去。不带 `Content-Type` ——
+ * 后端读的是 `request.stream()` 的原始字节，认的不是头。
+ */
+export async function importPackage(payload: Blob): Promise<Fetched<PackageImported>> {
+  const answered = await answeredOf(
+    await attempt("/packages/import", { method: "POST", body: payload }),
+  );
+  return checked(answered, isPackageImported, "导入作品包");
+}
+
+// ---------------------------------------------------------------------------
+// 作品包：现在开着哪一部、盘上有哪几部、换一部开
+// ---------------------------------------------------------------------------
+
+/**
+ * 上面两条是**整包的字节**进出，这三条是**开着哪一部**。两组都叫「作品包」，做的
+ * 事完全相反：导入会覆盖现在这一部，切换一个字节都不动，两部都还在。
+ *
+ * ## 包名走 body，一处都不许进 URL
+ *
+ * 作者钉死的（`design.md` 8.4）。这三条路由的包名全在 `{name}` 里，`request()` 的
+ * 第一个参数是三个写死的字面量常量，没有一处模板串。
+ *
+ * 理由不是好看：包名是作者打的字，里面可以有空格、`#`、`?`、中文、emoji。拼进查询串
+ * 就要编码一次、解码一次，而两端各有一套编码习惯；更糟的是它会出现在日志、referer、
+ * 浏览器历史里——那几处都不是「一个名字」该待的地方。
+ *
+ * ## 三条路由的 `name` 是同一种东西
+ *
+ * **收作者打的字，回盘上的名字。** `POST /packages` 的 body 里那个 name 不带后缀
+ * （作者打的），回的那个带（`巡夜录.navelstar`）；`GET /packages` 回的一串也带；
+ * `POST /packages/select` 的 body 要的就是带后缀那一种。所以新建之后直接把回来的
+ * 名字交给切换，中间不需要任何拼接——**不许在这一侧自己接 `.navelstar` 上去**，那
+ * 是在猜后端的命名规则。屏幕上要怎么称呼它，交给 `packages/library.ts` 的
+ * `displayPackageName`。
+ */
+
+export type PackageList = components["schemas"]["PackageListResponse"];
+export type PackageName = components["schemas"]["PackageNameResponse"];
+export type PackageSelection = components["schemas"]["PackageSelectionResponse"];
+type PackageNameBody = Body<"create_package_route_packages_post">;
+
+function isPackageList(value: unknown): value is PackageList {
+  const packages = field(value, "packages");
+  return Array.isArray(packages) && packages.every((one) => typeof one === "string");
+}
+
+function isPackageName(value: unknown): value is PackageName {
+  return typeof field(value, "name") === "string";
+}
+
+function isPackageSelection(value: unknown): value is PackageSelection {
+  return (
+    typeof field(value, "name") === "string" &&
+    typeof field(value, "generation") === "number"
+  );
+}
+
+/** 盘上有哪几部。名字带后缀，摆到屏幕上之前过一次 `displayPackageName`。 */
+export async function listPackages(): Promise<Fetched<PackageList>> {
+  const answered = await request("/packages", "GET");
+  return checked(answered, isPackageList, "作品名单");
+}
+
+/**
+ * 新建一部。`name` 是作者打的字，**不带后缀**。
+ *
+ * 这一侧只挡 `packageNameProblem` 那几条（空名、斜杠、点号开头、自己写了后缀）。
+ * 重名、works root 建不出来、磁盘满一律等这条路由说话：400 和 422 的 `detail` 是
+ * 英文内部话，**别原样甩给作者**，由 `library.ts` 换成人话。
+ */
+export async function createPackage(name: string): Promise<Fetched<PackageName>> {
+  const body: PackageNameBody = { name };
+  const answered = await request("/packages", "POST", body);
+  return checked(answered, isPackageName, "新建作品");
+}
+
+/**
+ * 换一部开。`name` 是**盘上的名字**（带后缀），从名单或者新建的回话里原样拿。
+ *
+ * 成功之后代次从**响应体**里换掉，这是 `client.ts` 之外唯一写它的地方，也是唯一
+ * 该写的地方：这一刻「开着哪一部」真的变了，手上那个数当场作废。写晚一步——比如等
+ * `reloadWork()` 回来再写——中间那个窗口里任何一笔写入都会带着旧代次撞 409。
+ *
+ * 失败时**不动**代次。切没切成是后端说了算，没切成就还是原来那一部，原来那个数还
+ * 是对的。
+ */
+export async function selectPackage(name: string): Promise<Fetched<PackageSelection>> {
+  const body: PackageNameBody = { name };
+  const answered = await request("/packages/select", "POST", body);
+  const selected = checked(answered, isPackageSelection, "切换作品");
+  if (selected.ok) rememberPackageGeneration(selected.value.generation);
+  return selected;
+}
+
+// ---------------------------------------------------------------------------
+// 整书导出：一份纯文本，不是 JSON
+// ---------------------------------------------------------------------------
+
+/**
+ * `GET /export/manuscript` 回来的东西。**`text/plain`，不是 JSON**——所以这一格
+ * 里没有一个 `is…()` 守卫，也不该有：`checked()` 那套问的是「这个 JSON 的形状对
+ * 不对」，而这条路上根本没有 JSON 可问。硬套一个只会得到一句「形状不对」的假话。
+ */
+export type ManuscriptArtifact = { blob: Blob; filename: string };
+
+/**
+ * 后端没说名字时用它。
+ *
+ * 和 `app.py` 里 `ascii_filename = "manuscript.txt"` 是同一个字符串——**故意的**。
+ * 那条路由的 `Content-Disposition` 里摆了两个名字：ASCII 那半永远是这个常量（给
+ * 读不懂 RFC 5987 的老浏览器兜底），`filename*` 那半才是作品名。所以「取不到名字」
+ * 和「取到的是 manuscript.txt」在作者眼里是同一件事，两条路落在同一个字符串上不是
+ * 巧合。
+ */
+const MANUSCRIPT_FALLBACK_FILENAME = "manuscript.txt";
+
+/**
+ * 从 `Content-Disposition` 的 **`filename*=UTF-8''…`** 那一半取名。
+ *
+ * 不复用上面那个 `filenameOf`：它读的是 ASCII 的 `filename="…"`，而这条路由的
+ * ASCII 那半**按设计**就是 `manuscript.txt`，读它等于永远读不到作品名。
+ *
+ * 也**不拿前端手上的 `work.title` 去拼**。和 `fetchRestoreImpact` 那句「确认框里那
+ * 本书的名字**只能**来自这里」是同一条规矩：屏幕上那个书名和后端刚刚渲染进这份字节
+ * 里的那个书名是两份，作者改完名还没落盘、或者 `?package=` 指着另一个包的时候，拼出
+ * 来的文件名会指着一部并不是这份字节的作品。名字只能来自送这份字节过来的那次回话。
+ *
+ * `decodeURIComponent` 会对半截的百分号抛（后端那边是 `quote()` 出来的，正常不会，
+ * 但这份字节能不能存下来不该取决于一个头解得开解不开）——抛了就当没取到。
+ */
+function utf8FilenameOf(response: Response): string {
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1]?.trim();
+  if (encoded === undefined || encoded === "") return MANUSCRIPT_FALLBACK_FILENAME;
+  try {
+    const named = decodeURIComponent(encoded);
+    return named === "" ? MANUSCRIPT_FALLBACK_FILENAME : named;
+  } catch {
+    return MANUSCRIPT_FALLBACK_FILENAME;
+  }
+}
+
+/**
+ * 整书导出。**不走 `request()`**：回来的是 `text/plain`，不是 JSON。
+ *
+ * 和 `exportPackage` 同一个形状，同一个理由——那两句「没有任何东西应答叫
+ * unreachable」「非 2xx 怎么取名」两边都要，所以共用 `attempt` 与 `failureOf`。
+ * 失败时后端回的仍然是 `{"error","detail"}`（`package_not_found` 404 /
+ * `unsupported_schema` 409），那一半是 JSON，读得出来。
+ */
+export async function exportManuscriptText(): Promise<Fetched<ManuscriptArtifact>> {
+  const sent = await attempt("/export/manuscript", { method: "GET" });
+  if (!sent.ok) return sent;
+  if (!sent.response.ok) return { ok: false, failure: await failureOf(sent.response) };
+  return {
+    ok: true,
+    value: {
+      blob: await sent.response.blob(),
+      filename: utf8FilenameOf(sent.response),
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 作品与卷章
+// ---------------------------------------------------------------------------
+
+export type WorkPatchBody = Body<"patch_work_work_patch">;
+export type StoryLineCreateBody = Body<"post_story_line_story_lines_post">;
+
+/**
+ * 起作品名。**一个字段，没有别的** —— `WorkPatch` 只有 `title`，所以这里不用
+ * `Patch<>`：那个别名管的是「一次改哪几个字段」，而这条路由没有第二个字段可挑。
+ */
+export function patchWork(body: WorkPatchBody): Promise<WriteResult> {
+  return send("/work", "PATCH", body);
+}
+
+/**
+ * 建一条故事线。`color` 是必填 —— 后端 `StoryLineCreate` 四个字段全是必填，
+ * 少一个就是 422。第一条线的颜色取界面那组预设的第一个，不新造一套调色板
+ * （`VariantAWrite.tsx` 的 `beatPresets`）。
+ */
+export function createStoryLine(
+  body: StoryLineCreateBody,
+): Promise<WriteResult> {
+  return send("/story-lines", "POST", body);
+}
+
+export type ChapterCreateBody = Body<"post_chapter_chapters_post">;
+
+/**
+ * 建一章。
+ *
+ * **这个 body 一度是这份文件里唯一手写的一个**：`POST /chapters` 当时在前端那棵
+ * 树的后端里还不存在（S0 是另一个人的段，见任务 `design.md §4.1`），而 `schema.ts`
+ * 是从同一棵树的 FastAPI app 生成的，所以 `Body<"post_chapter_chapters_post">`
+ * 那天解析不出来；契约先钉在 `design.md §4.1`，两边各自照它实现。
+ *
+ * 两棵树合到一起、`schema.ts` 重生成之后它有了，就按当初就地留下的话换了过来。
+ * 手写那一版**钉不住后端**——后端改一个字段它不会红，这一点当时实测过一遍，记在
+ * `research/mutation-red-green.md` 的「三、S5 集成」。现在钉住它的是
+ * `contract.ts` 的 `_ChapterCreateBodyKeys` 与 `_ChapterFitsItsCreateBody`：
+ * 别名本身跟着后端一起改名、永远不会红，键集合和值才是那道咬得动的守卫。
+ */
+export function createChapter(body: ChapterCreateBody): Promise<WriteResult> {
+  return send("/chapters", "POST", body);
+}
+
+export type VolumeCreateBody = Body<"post_volume_volumes_post">;
+
+/**
+ * 建一卷（be `cbedb52`，作者 2026-09-12「+ 新增卷」）。三个字段全是必填：`id` 由前端生成，
+ * 和建章一样。标题服务端去首尾空白、去完为空回 422，撞 id 回 409；`position` 大于卷数时服务端
+ * **钳到末尾**——和建章那条拒绝越界不一样，但会话那一头照样发眼下的卷数，不靠这一下。
+ * 键集合由 `contract.ts` 的 `_VolumeCreateBodyKeys` 钉着。
+ */
+export function createVolume(body: VolumeCreateBody): Promise<WriteResult> {
+  return send("/volumes", "POST", body);
+}
+
+export type ChapterPatchBody = Patch<
+  "patch_chapter_chapters__chapter_id__patch",
+  Chapter
+>;
+
+/**
+ * 改一章的属性。今天后端 `ChapterPatch` 里只有 `title` 一个字段，所以这条路今天
+ * 就是「改名」——键集合由 `contract.ts` 的 `_ChapterPatchKeys` 钉着，后端哪天加一
+ * 格，红的是那一行，不是某个调用点。
+ *
+ * 地址是**章自己那一条**，和 `DELETE /chapters/{id}` 同一个：契约只嵌一层，且只在
+ * 父级用来标识子集合时才嵌（同 `patchBeat` 头上那句）。
+ *
+ * `Chapter.title` 在领域模型里不可为空（`types.ts`），于是 `Patch<>` 把线上那个
+ * `string | null` 收成 `string`：**`patchChapter(id, { title: null })` 编译不过**。
+ * 后端 `update_chapter` 对空标题回的是 `PackageError`，那是底线；把它挡在类型上，
+ * 才不必靠读回包才知道写错了。
+ */
+export function patchChapter(
+  chapterId: string,
+  body: ChapterPatchBody,
+): Promise<WriteResult> {
+  return send(`/chapters/${id(chapterId)}`, "PATCH", body);
+}
+
+export type ChapterDeleteImpact = components["schemas"]["ChapterDeleteImpact"];
+export type StoryLineDeleteImpact = components["schemas"]["StoryLineDeleteImpact"];
+
+/**
+ * 四个数一个都不能少，所以列成一张按 `ChapterDeleteImpact` 的键钉死的表：后端加
+ * 一个数、改一个名、去掉一个，红在这一行的 `satisfies` 上，而不是让确认框上少一
+ * 行字——少的那一行作者根本不知道它本来该在。
+ */
+const CHAPTER_IMPACT_COUNTS = {
+  textRefs: true,
+  planNodes: true,
+  beats: true,
+  threads: true,
+} satisfies Record<keyof ChapterDeleteImpact, true>;
+
+function isChapterDeleteImpact(value: unknown): value is ChapterDeleteImpact {
+  return Object.keys(CHAPTER_IMPACT_COUNTS).every(
+    (key) => typeof field(value, key) === "number",
+  );
+}
+
+/**
+ * 删一章之前，问一句「会带走多少东西」。
+ *
+ * **这四个数里有一个前端算不出来。** `textRefs` / `planNodes` / `beats` 都在
+ * `work` 里，照 `timePointUsage` 的样子当场就能数；`threads`（协作脉络）不在——
+ * 脉络存在协作那一侧，`CollabHistory.tsx` 拿它靠的是一次异步的 `loadThreadList()`。
+ * 少的正是这一个数，而它恰恰是作者最需要先知道的那一个：删掉这一章，有几条谈过
+ * 的话会失去它钉着的地方。所以这一条和删时刻那一条相反，必须真的往返一次（台账
+ * 顶上 `GET /time-nodes/{id}/delete-impact` 那一行的反面）。
+ *
+ * 读不回来时**不许当成 0**：那是把一次「不知道」画成了「没事」。调用点照
+ * `ExistenceHost.tsx` 的做法，仍然摆确认，在框里明说这次没能算出来。
+ */
+export async function fetchChapterDeleteImpact(
+  chapterId: string,
+): Promise<Fetched<ChapterDeleteImpact>> {
+  const answered = await request(
+    `/chapters/${id(chapterId)}/delete-impact`,
+    "GET",
+  );
+  return checked(answered, isChapterDeleteImpact, "删章预检");
+}
+
+/**
+ * 删一章。回包里的 `deleted` 只有这一章自己（卷不动、别的章只是重新编号），
+ * `cleared` 是跟着一起没了的两组行：`text_ref` 被后端显式删掉，`beat` 靠
+ * `ON DELETE CASCADE` 跟着走。两组都要拿回来和这一端乐观清掉的那一份对账。
+ */
+export function deleteChapter(
+  chapterId: string,
+): Promise<ChapterCascadeResult> {
+  return sendDeletion(`/chapters/${id(chapterId)}`, chapterClearedOf);
+}
+
+const STORY_LINE_IMPACT_COUNTS = {
+  textRefs: true,
+  planNodes: true,
+} satisfies Record<keyof StoryLineDeleteImpact, true>;
+
+function isStoryLineDeleteImpact(value: unknown): value is StoryLineDeleteImpact {
+  return Object.keys(STORY_LINE_IMPACT_COUNTS).every(
+    (key) => typeof field(value, key) === "number",
+  );
+}
+
+/**
+ * 删一条故事线之前，问一句「会带走多少东西」。
+ *
+ * 后端 `story_line_delete_impact`（`backend/plan.py`）数的是这条线底下的
+ * `plan_node`，和挂在这些节点上的 `text_ref`——`story_line → plan_node →
+ * text_ref` 两级 `ON DELETE CASCADE`。
+ *
+ * 为什么还要真的往返一次？两个数这一端其实都数得出来。因为「能数」和「该由谁
+ * 数」是两回事：级联到哪一步为止是后端那两条外键说了算，这一端自己数一遍就是把同
+ * 一条规矩抄成了两份，日后后端加一级级联，屏幕上的数不会红、只会悄悄少。同
+ * `fetchChapterDeleteImpact`：读不回来传 `null` 下去，界面明说这次没算出来。
+ */
+export async function fetchStoryLineDeleteImpact(
+  lineId: string,
+): Promise<Fetched<StoryLineDeleteImpact>> {
+  const answered = await request(
+    `/story-lines/${id(lineId)}/delete-impact`,
+    "GET",
+  );
+  return checked(answered, isStoryLineDeleteImpact, "删线预检");
+}
+
+/**
+ * 删一条故事线。回包里的 `deleted` 是**这条线加上跟着走的每一个计划节点、每一处
+ * 对应正文**（后端 `delete_story_line` 显式列出来的那三段），所以对账拿的是这一份
+ * 完整清单，不是「线自己一个 id」——只比线，级联到哪一步永远看不出来。没有
+ * `cleared` 那本账：这一条删掉的是行本身，不是把别人身上的指向抹平。
+ */
+export function deleteStoryLine(lineId: string): Promise<DeletionResult> {
+  return sendDeletion(`/story-lines/${id(lineId)}`);
+}
+
+// ---------------------------------------------------------------------------
+// 正文与节拍
+// ---------------------------------------------------------------------------
+
+export type ChapterTextBody = Body<"put_chapter_text_chapters__chapter_id__text_put">;
+export type BeatCreateBody = Body<"post_beat_chapters__chapter_id__beats_post">;
+export type BeatPatchBody = Patch<"patch_beat_beats__beat_id__patch", Beat>;
+export type BeatRangesBody =
+  Body<"put_beat_ranges_chapters__chapter_id__beat_ranges_put">;
+
+/**
+ * The whole chapter text, every time. `wordCount` and `version` come back
+ * derived on the next read; neither is sent, and neither is echoed here.
+ */
+export function saveChapterText(
+  chapterId: string,
+  body: ChapterTextBody,
+): Promise<WriteResult> {
+  return send(`/chapters/${id(chapterId)}/text`, "PUT", body);
+}
+
+export type VolumeOutlineBody =
+  Body<"put_volume_outline_volumes__volume_id__outline_put">;
+export type ChapterOutlineBody =
+  Body<"put_chapter_outline_chapters__chapter_id__outline_put">;
+
+/**
+ * 卷纲 / 章纲，整段每次。
+ *
+ * **章纲这一条故意不推 `chapter.version`**（后端 `save_outline` 只 `UPDATE …
+ * SET outline = ?` 加一次 `_bump_revision`，对照 `save_chapter_text` 的
+ * `SET text = ?, version = version + 1`）：`version` 是正文的版本，纲目是另一件
+ * 事，让它跟着涨会把「正文变过几次」这句话变成假的。所以本地写完也不许把
+ * `version` 加一。
+ */
+export function saveVolumeOutline(
+  volumeId: string,
+  body: VolumeOutlineBody,
+): Promise<WriteResult> {
+  return send(`/volumes/${id(volumeId)}/outline`, "PUT", body);
+}
+
+export function saveChapterOutline(
+  chapterId: string,
+  body: ChapterOutlineBody,
+): Promise<WriteResult> {
+  return send(`/chapters/${id(chapterId)}/outline`, "PUT", body);
+}
+
+export function createBeat(
+  chapterId: string,
+  body: BeatCreateBody,
+): Promise<WriteResult> {
+  return send(`/chapters/${id(chapterId)}/beats`, "POST", body);
+}
+
+/**
+ * A beat lives under its chapter but is addressed by its own id — the contract
+ * nests one level and only to name a collection, never `/chapters/{c}/beats/{b}`.
+ */
+export function patchBeat(
+  beatId: string,
+  body: BeatPatchBody,
+): Promise<WriteResult> {
+  return send(`/beats/${id(beatId)}`, "PATCH", body);
+}
+
+/**
+ * Every range in the chapter, in one transaction — never one `PATCH` per beat.
+ *
+ * The server validates a new range against the ranges its siblings currently
+ * hold (`backend/manuscript.py` `_validate_no_overlap`), so sending a group one
+ * at a time walks through states the batch never has. Dragging the boundary
+ * between `A[0,10]` and `B[10,20]` rightwards to 14 means `A[0,14]` overlaps
+ * the stored `B[10,20]` if A goes first; dragging leftwards inverts which order
+ * works. **No fixed per-beat order is right in both directions** — and the bug
+ * only shows on one drag direction, which is exactly the shape that survives a
+ * review. `update_beat_ranges` writes the whole batch before it validates, so
+ * the intermediate state never exists (task design 3.1B, approved 2026-08-26).
+ *
+ * The body must name **every** beat in the chapter, not just the moved ones:
+ * the handler rejects a set that is not exactly the chapter's beats, which is
+ * what makes a replay of this request idempotent rather than partial.
+ */
+export function putBeatRanges(
+  chapterId: string,
+  body: BeatRangesBody,
+): Promise<WriteResult> {
+  return send(`/chapters/${id(chapterId)}/beat-ranges`, "PUT", body);
+}
+
+// ---------------------------------------------------------------------------
+// 故事计划
+// ---------------------------------------------------------------------------
+
+export type PlanNodeCreateBody = Body<"post_plan_node_plan_nodes_post">;
+export type PlanNodePatchBody = Patch<
+  "patch_plan_node_plan_nodes__node_id__patch",
+  PlanNode
+>;
+export type PlanNodeOrderBody =
+  Body<"put_node_order_story_lines__line_id__node_order_put">;
+export type TextRefCreateBody =
+  Body<"post_text_ref_plan_nodes__node_id__text_refs_post">;
+export type TextRefPatchBody = Patch<
+  "patch_text_ref_text_refs__ref_id__patch",
+  TextRef
+>;
+
+/**
+ * The body has no `textRefs`, and that is the contract's own emphasis: a new
+ * node has no 对应正文, and one that did would still have to build each ref
+ * through its own route. A server that accepted the key silently would hand
+ * the client a 200 for something it never stored.
+ */
+export function createPlanNode(
+  body: PlanNodeCreateBody,
+): Promise<WriteResult> {
+  return send("/plan-nodes", "POST", body);
+}
+
+export function patchPlanNode(
+  nodeId: string,
+  body: PlanNodePatchBody,
+): Promise<WriteResult> {
+  return send(`/plan-nodes/${id(nodeId)}`, "PATCH", body);
+}
+
+/** Takes the whole subtree with it; `deleted` is how far it actually reached. */
+export function deletePlanNode(nodeId: string): Promise<DeletionResult> {
+  return sendDeletion(`/plan-nodes/${id(nodeId)}`);
+}
+
+/**
+ * The complete new order of one parent's children, never "move to slot N" —
+ * that is what makes a replay idempotent and keeps the half-applied states a
+ * `position` unique constraint would reject out of the interface entirely.
+ *
+ * It hangs off the line rather than the parent node because a root-level node's
+ * `parentId` is `null` and cannot appear in a path; carrying it in the body
+ * covers root and non-root with one route.
+ */
+export function reorderPlanNodes(
+  lineId: string,
+  body: PlanNodeOrderBody,
+): Promise<WriteResult> {
+  return send(`/story-lines/${id(lineId)}/node-order`, "PUT", body);
+}
+
+export function createTextRef(
+  nodeId: string,
+  body: TextRefCreateBody,
+): Promise<WriteResult> {
+  return send(`/plan-nodes/${id(nodeId)}/text-refs`, "POST", body);
+}
+
+export function patchTextRef(
+  refId: string,
+  body: TextRefPatchBody,
+): Promise<WriteResult> {
+  return send(`/text-refs/${id(refId)}`, "PATCH", body);
+}
+
+export function deleteTextRef(refId: string): Promise<DeletionResult> {
+  return sendDeletion(`/text-refs/${id(refId)}`);
+}
+
+// ---------------------------------------------------------------------------
+// 时间轴
+// ---------------------------------------------------------------------------
+
+export type TimeNodeCreateBody = Body<"post_time_node_time_nodes_post">;
+export type TimeNodePatchBody = Patch<
+  "patch_time_node_time_nodes__node_id__patch",
+  TimeNode
+>;
+export type TimeNodeLocationBody =
+  Body<"put_time_node_location_time_nodes__node_id__location_put">;
+
+export function createTimeNode(
+  body: TimeNodeCreateBody,
+): Promise<WriteResult> {
+  return send("/time-nodes", "POST", body);
+}
+
+/**
+ * Title and description only. Moving a node is `relocateTimeNode`, and the
+ * split is deliberate: a patch that could also change `parentId` would let a
+ * move land as a reparent with no sibling order, which is precisely the
+ * half-applied state the order-shaped routes exist to prevent.
+ */
+export function patchTimeNode(
+  nodeId: string,
+  body: TimeNodePatchBody,
+): Promise<WriteResult> {
+  return send(`/time-nodes/${id(nodeId)}`, "PATCH", body);
+}
+
+/**
+ * A move crosses parents, so it is not a pure reorder: the target parent and
+ * that parent's complete new sibling order travel together, which keeps it
+ * idempotent all the same.
+ */
+export function relocateTimeNode(
+  nodeId: string,
+  body: TimeNodeLocationBody,
+): Promise<WriteResult> {
+  return send(`/time-nodes/${id(nodeId)}/location`, "PUT", body);
+}
+
+/**
+ * Its own route rather than a flag on DELETE (`08-14` PRD:154). Dissolving
+ * removes the grouping only: the moments inside rise to the parent in place,
+ * and no snapshot or reference is touched. Nothing is deleted, so nothing comes
+ * back but the revision.
+ */
+export function dissolveTimeNode(nodeId: string): Promise<WriteResult> {
+  return send(`/time-nodes/${id(nodeId)}/dissolve`, "POST");
+}
+
+/**
+ * The one delete that reaches past its own subtree. `deleted` accounts for the
+ * moments themselves; `cleared` accounts for the rows that survive with a
+ * reference blanked — plan nodes, 对应正文, chapters pinned to the moment, card
+ * snapshots. The client clears the same six things optimistically, so both
+ * lists are there to be compared against what it already did.
+ */
+export function deleteTimeNode(nodeId: string): Promise<CascadeResult> {
+  return sendDeletion(`/time-nodes/${id(nodeId)}`, clearedOf);
+}
+
+// ---------------------------------------------------------------------------
+// 变更清单
+// ---------------------------------------------------------------------------
+
+export type ChangeSetView = components["schemas"]["ChangeSetView"];
+export type ChangeItemView = components["schemas"]["ChangeItemView"];
+export type ChangeStatus = ChangeItemView["status"];
+export type ChangeStatusBody = components["schemas"]["ChangeStatusBody"];
+export type ChangePayloadBody = components["schemas"]["ChangePayloadBody"];
+
+const CHANGE_STATUSES: readonly ChangeStatus[] = [
+  "pending",
+  "adopted",
+  "rejected",
+  "superseded",
+  "stale",
+];
+
+function isObject(value: unknown): boolean {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isChangeSetView(value: unknown): value is ChangeSetView {
+  return (
+    typeof field(value, "id") === "string" &&
+    typeof field(value, "threadId") === "string" &&
+    typeof field(value, "roundId") === "string" &&
+    typeof field(value, "createdAt") === "string" &&
+    CHANGE_STATUSES.includes(field(value, "status") as ChangeStatus)
+  );
+}
+
+/**
+ * 逐字段查，`target` / `payload` / `base` 只查到「是个对象」为止。
+ *
+ * 里面装什么由 `kind` 决定，四种 kind 的键名互不相同（`plan.node.body` 的 payload
+ * 键是 `description`，base 键是 `body`）。这一层认下去就等于把判定逻辑抄一份到传输层；
+ * 那件事归 `changeList.ts` 的纯函数，它对着不认识的形状会走「这一条我暂时不认识」。
+ */
+function isChangeItemView(value: unknown): value is ChangeItemView {
+  return (
+    typeof field(value, "id") === "string" &&
+    typeof field(value, "setId") === "string" &&
+    typeof field(value, "position") === "number" &&
+    typeof field(value, "kind") === "string" &&
+    isObject(field(value, "target")) &&
+    isObject(field(value, "payload")) &&
+    typeof field(value, "rationale") === "string" &&
+    isObject(field(value, "base")) &&
+    typeof field(value, "variantGroup") === "string" &&
+    typeof field(value, "variantIndex") === "number" &&
+    typeof field(value, "editedByAuthor") === "boolean" &&
+    CHANGE_STATUSES.includes(field(value, "status") as ChangeStatus)
+  );
+}
+
+/** 一个 thread 提过的所有清单。`threadId` 是必给的——面板永远只看当前这一根线。 */
+export async function listChangeSets(
+  threadId: string,
+): Promise<Fetched<ChangeSetView[]>> {
+  const answered = await request(`/change-sets?threadId=${id(threadId)}`, "GET");
+  return checked(
+    answered,
+    (value): value is ChangeSetView[] =>
+      Array.isArray(value) && value.every(isChangeSetView),
+    "变更清单列表",
+  );
+}
+
+/** 一个清单里的条目。 */
+export async function listChangeItems(
+  setId: string,
+): Promise<Fetched<ChangeItemView[]>> {
+  const answered = await request(`/change-sets/${id(setId)}/items`, "GET");
+  return checked(
+    answered,
+    (value): value is ChangeItemView[] =>
+      Array.isArray(value) && value.every(isChangeItemView),
+    "变更清单条目",
+  );
+}
+
+/**
+ * 全书所有变更集——**不带** `threadId`。
+ *
+ * 只有历史里那几颗小红点要它：条目只带 `setId`，「这一条归哪一条对话」得拿全书的变更集
+ * 对过去（`agent/awaiting.ts`）。面板那一头照旧只看当前这一根线（`listChangeSets`）。
+ */
+export async function listAllChangeSets(): Promise<Fetched<ChangeSetView[]>> {
+  const answered = await request(`/change-sets`, "GET");
+  return checked(
+    answered,
+    (value): value is ChangeSetView[] =>
+      Array.isArray(value) && value.every(isChangeSetView),
+    "全书变更清单列表",
+  );
+}
+
+/**
+ * 全书所有变更条目（`GET /change-items`，be 128-BE 那条只读路由）——**不带 `status`**。
+ *
+ * 那条路由也收 `?status=pending`，这里故意不用：服务端先筛一遍的话，「还没处理」就有了两
+ * 把尺——服务端那一句和页边那张卡自己那一句（`changeList.ts` 的 `awaitsDecision`）。今天
+ * 两句一样，哪天卡那一句变了（比如 `stale` 也算还能点），红点会悄悄和作者看到的卡数分家，
+ * 而两边都没错。所以原料要全的，判定只在卡那一句上。原料就是原料：不聚合、不计数。
+ */
+export async function listAllChangeItems(): Promise<Fetched<ChangeItemView[]>> {
+  const answered = await request(`/change-items`, "GET");
+  return checked(
+    answered,
+    (value): value is ChangeItemView[] =>
+      Array.isArray(value) && value.every(isChangeItemView),
+    "全书变更条目",
+  );
+}
+
+/**
+ * 记下作者对这一条的处置。
+ *
+ * **这一条不进写入链。** 它写的是 `collab.sqlite3`，不是作品；走链等于凭空造出一次
+ * 「保存中」，而作者的正文一个字都没动（写入通路规格 §6.1 的同一条理由）。
+ *
+ * 后端会连带把同组其它还能收口的条目改成 `superseded`，所以回来的这一条不是全部
+ * 真相——采纳之后要重新拉一次条目，别拿它就地补一个本地状态。
+ */
+export async function setChangeItemStatus(
+  itemId: string,
+  status: ChangeStatus,
+): Promise<Fetched<ChangeItemView>> {
+  const body: ChangeStatusBody = { status };
+  const answered = await request(
+    `/change-items/${id(itemId)}/status`,
+    "PATCH",
+    body,
+  );
+  return checked(answered, isChangeItemView, "变更条目状态");
+}
+
+/**
+ * 作者就地改了提议内容。**只改这一条**，不产生新条目、不动 `variantIndex`——
+ * 「再要一版」只能由 agent 再调一次写工具（后端合同写死了）。
+ */
+export async function setChangeItemPayload(
+  itemId: string,
+  payload: Record<string, unknown>,
+): Promise<Fetched<ChangeItemView>> {
+  const body: ChangePayloadBody = { payload };
+  const answered = await request(
+    `/change-items/${id(itemId)}/payload`,
+    "PATCH",
+    body,
+  );
+  return checked(answered, isChangeItemView, "变更条目内容");
+}
+
+// ---------------------------------------------------------------------------
+// 全书搜索
+// ---------------------------------------------------------------------------
+
+export type SearchHit = components["schemas"]["SearchHit"];
+export type SearchResults = components["schemas"]["SearchResults"];
+export type SearchHitKind = SearchHit["kind"];
+
+/**
+ * 六种命中。**顺序照 `backend/search.py` 的 `SEARCH_FIELDS`**——那份字典的遍历顺序
+ * 就是 `hits` 的域序，抄成同一个次序，下一个人读这两处时不必再去对一遍。
+ *
+ * 导出给 `api/semanticSearch.ts`：语义那条路的合同把 `kind` 写成了一个**裸
+ * `string`**（没有枚举），可它回来的仍然只有这六种（`backend/semantic_search.py`
+ * 的 `_hit()` 认不出来的一律丢掉）。那一侧要照这份名单自己认一遍，而名单抄两份
+ * 就是两份会各自漂的知识。
+ */
+export const SEARCH_HIT_KINDS: readonly SearchHitKind[] = [
+  "chapter",
+  "volume",
+  "planNode",
+  "concept",
+  "relation",
+  "material",
+];
+
+/**
+ * `kind` 认到枚举为止，`field` 只认「是个字符串」。
+ *
+ * 两者的判据不一样是故意的：`kind` 决定点下去走哪一条路（`search.ts` 的
+ * `jumpToHit` 对它穷举），认不出来的 kind 一路传下去会变成一个点了没反应的按钮；
+ * 而 `field` 只是屏幕上那一枚小标签，后端哪天多搜一个字段，这里认不认得都不该让
+ * 整次搜索变成一句「响应形状不对」——`hitFieldLabel` 对不认识的字段名如实照抄。
+ */
+function isSearchHit(value: unknown): value is SearchHit {
+  const timePointId = field(value, "timePointId");
+  return (
+    SEARCH_HIT_KINDS.includes(field(value, "kind") as SearchHitKind) &&
+    typeof field(value, "id") === "string" &&
+    typeof field(value, "title") === "string" &&
+    typeof field(value, "path") === "string" &&
+    typeof field(value, "field") === "string" &&
+    (timePointId === null || typeof timePointId === "string") &&
+    typeof field(value, "count") === "number" &&
+    typeof field(value, "excerpt") === "string"
+  );
+}
+
+function isSearchResults(value: unknown): value is SearchResults {
+  const hits = field(value, "hits");
+  return (
+    typeof field(value, "query") === "string" &&
+    typeof field(value, "truncated") === "boolean" &&
+    Array.isArray(hits) &&
+    hits.every(isSearchHit)
+  );
+}
+
+/**
+ * 全书搜索。**`hits` 的顺序是后端定的**（域序 + 字段序 + 故事时间序），这一层原样
+ * 传上去，界面那一层也不许再排——见 `search.ts` 顶上那段。
+ *
+ * **不带 `limit`。** 那个数（`DEFAULT_SEARCH_LIMIT = 50`）归后端，前端带一个就是
+ * 第二份会各自漂的默认值；而「这一次是不是被切掉了尾巴」不用前端算，回包里的
+ * `truncated` 就是答案。整条路上前端对条数唯一要做的事，是把 `truncated` 说出来。
+ *
+ * **空 `q` 不拦。** 后端对空词回 `{query, truncated: false, hits: []}`，不报错——
+ * 前端再加一道「空词不发」的闸，就是把「后端说没有」和「前端没问」两件事混成一个
+ * 状态，而界面要靠回包里那个 `query` 才分得清该显示初始态还是「没找到」。
+ */
+export async function searchWork(query: string): Promise<Fetched<SearchResults>> {
+  const answered = await request(`/search?q=${id(query)}`, "GET");
+  return checked(answered, isSearchResults, "全书搜索");
+}
+
+// ---------------------------------------------------------------------------
+// TXT 导入：预览与落库发的是**同一个对象**
+// ---------------------------------------------------------------------------
+
+/**
+ * 作者对某一行的裁定。行号是键，值是这一行算什么。
+ *
+ * 键写成 `string` 不是将就：JSON 对象的键**只有字符串**，后端那边是
+ * `dict[int, Literal[...]]`，pydantic 在宽松模式（`StrictRequest` 只设了
+ * `extra="forbid"`）下把 `"5"` 收成 `5`。写成 `Record<number, …>` 会让这一层看着
+ * 像发的是数字，而线上从来不是——我拿真后端量过这一条。
+ */
+export type LineVerdict = "volume" | "chapter" | "prose";
+
+/**
+ * **这一单最要紧的那条不变式的落点。**
+ *
+ * 预览和导入收的是同一个类型、发的是同一个对象：后端切分是纯函数、不存会话态，
+ * 所以每次改判定都是把**原文连同全部 overrides 整个重发一次**。前端这一层因此
+ * 一个字都不缓存、也没有「上次预览的结果」可以打补丁——两条路一旦各自拼 body，
+ * 作者在预览里看见的就不再是他将要得到的东西，而这件事**在界面上看不出来**。
+ */
+export type ManuscriptDraft = {
+  text: string;
+  overrides: Record<string, LineVerdict>;
+};
+
+/**
+ * 预览回来的一章。
+ *
+ * **手写，不从 `schema.ts` 借。** 后端 `TxtPreviewResponse` 三个字段都是
+ * `list[dict[str, object]]`，生成出来的类型里一个条目字段都没有——重新生成
+ * `schema.ts` 也变不出来。所以形状由这一层自己声明，并由下面那几个守卫真的去问。
+ *
+ * `line` 与 `volumeIndex` 是**可选的**：整份稿子一个标题都没认出来时，后端把全文
+ * 当成一章、拿文件名做标题（`txt_import.py` 那条 `if not accepted:`），那一章既没
+ * 有行号也没有卷。要求它们存在，那条真实分支会被判成「形状不对」。
+ */
+export type PreviewChapter = {
+  title: string;
+  text: string;
+  firstLine: string;
+  wordCount: number;
+  line?: number;
+  volumeIndex?: number | null;
+};
+
+export type PreviewVolume = {
+  title: string;
+  line: number;
+  chapters: PreviewChapter[];
+};
+
+/**
+ * 被否掉的一行，连同**那句人话理由**。
+ *
+ * 除了 `line` / `text` / `reason`，别的一概不要求：头部那条伪条目
+ * （「第一个标题之前的内容，默认不导入…」）是后端另外拼的，`kind`、`number`、
+ * `title`、`strong`、`shape` 一个都没有。多问一个字段，那一条就整份被判成
+ * 「形状不对」——而它恰好是作者最需要看见的一条。
+ */
+export type RejectedLine = {
+  line: number;
+  text: string;
+  reason: string;
+  kind?: LineVerdict;
+  raw?: string;
+};
+
+export type ManuscriptPreview = {
+  volumes: PreviewVolume[];
+  chapters: PreviewChapter[];
+  rejected: RejectedLine[];
+};
+
+/** 落库回来的那三个数。`volumes` / `chapters` 是**这一次进来了多少**，不是总数。 */
+export type ManuscriptImported = {
+  revision: number;
+  volumes: number;
+  chapters: number;
+};
+
+function isPreviewChapter(value: unknown): value is PreviewChapter {
+  return (
+    typeof field(value, "title") === "string" &&
+    typeof field(value, "text") === "string" &&
+    typeof field(value, "firstLine") === "string" &&
+    typeof field(value, "wordCount") === "number"
+  );
+}
+
+function isPreviewVolume(value: unknown): value is PreviewVolume {
+  const chapters = field(value, "chapters");
+  return (
+    typeof field(value, "title") === "string" &&
+    typeof field(value, "line") === "number" &&
+    Array.isArray(chapters) &&
+    chapters.every(isPreviewChapter)
+  );
+}
+
+function isRejectedLine(value: unknown): value is RejectedLine {
+  return (
+    typeof field(value, "line") === "number" &&
+    typeof field(value, "text") === "string" &&
+    typeof field(value, "reason") === "string"
+  );
+}
+
+function isManuscriptPreview(value: unknown): value is ManuscriptPreview {
+  const volumes = field(value, "volumes");
+  const chapters = field(value, "chapters");
+  const rejected = field(value, "rejected");
+  return (
+    Array.isArray(volumes) &&
+    volumes.every(isPreviewVolume) &&
+    Array.isArray(chapters) &&
+    chapters.every(isPreviewChapter) &&
+    Array.isArray(rejected) &&
+    rejected.every(isRejectedLine)
+  );
+}
+
+function isManuscriptImported(value: unknown): value is ManuscriptImported {
+  return (
+    typeof field(value, "revision") === "number" &&
+    typeof field(value, "volumes") === "number" &&
+    typeof field(value, "chapters") === "number"
+  );
+}
+
+/**
+ * 切一遍看看。**只读**——后端这条路由就是 `split_manuscript(body.text,
+ * body.overrides)` 一句，一个字节都不落盘。
+ */
+export async function previewManuscript(
+  draft: ManuscriptDraft,
+): Promise<Fetched<ManuscriptPreview>> {
+  const answered = await request("/import/manuscript/preview", "POST", draft);
+  return checked(answered, isManuscriptPreview, "TXT 预览");
+}
+
+/**
+ * 真的接进去。**追加**，不是覆盖：后端 `import_manuscript` 把卷章接在现有内容
+ * 后面，落库前无条件建一个「导入前」的还原点（`before_import`）。
+ *
+ * `draft` 与上面那次预览是**同一个对象**，不是照着它重拼的一份。
+ *
+ * **不经过 `session.*`。** 「组件不许直接调 `writes.ts`」（规格 §6.7）管的是写入
+ * 链里那些**改作品的乐观写**——它们要有唯一的已确认状态和回滚。这条路和
+ * `importPackage()` 是同一类：后端在一个事务里改完盘，前端手上那份状态整份作废，
+ * 调用点接的是 `session.reloadWork()`，没有乐观值、也没有可回滚的中间态。硬塞进
+ * 写入链，反而要为它造一个根本没有的乐观形态。
+ */
+export async function importManuscript(
+  draft: ManuscriptDraft,
+): Promise<Fetched<ManuscriptImported>> {
+  const answered = await request("/import/manuscript", "POST", draft);
+  return checked(answered, isManuscriptImported, "TXT 导入");
 }

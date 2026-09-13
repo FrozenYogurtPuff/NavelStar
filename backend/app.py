@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 import argparse
+import json
+import logging
+import os
+import sqlite3
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal, cast
+from urllib.parse import quote
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
-from pydantic import Field
+from fastapi.responses import FileResponse, JSONResponse, Response
+from pydantic import Field, model_validator
+from starlette.background import BackgroundTask
+
+from . import agent as _agent
 
 # This module is the composition root. Modules that register aggregate loaders
 # or cascade actions do so at import, so every one of them must be imported
@@ -22,6 +30,7 @@ from .app_requests import StrictRequest
 from .cards import (
     CardConstraintError,
     CardKind,
+    card_existence_impact,
     concept_delete_impact,
     create_concept,
     create_relation,
@@ -32,7 +41,32 @@ from .cards import (
     update_relation,
     write_card_text,
 )
-from .manuscript import DuplicateIdError
+from .change_set import ChangeStatus
+from .collab import InvalidCollaborationHistoryError, ThreadFocusConflictError, load_thread
+from .history import (
+    SERVER_LABEL_SOURCES,
+    HistorySource,
+    InvalidSnapshotError,
+    before_apply,
+    before_import,
+    before_restore,
+    create_version,
+    ensure_session_snapshot,
+    get_chapter_history,
+    list_chapter_history,
+    list_versions,
+    restore_impact,
+    restore_version,
+)
+from .manuscript import (
+    DuplicateIdError,
+    chapter_delete_impact,
+    create_chapter,
+    create_volume,
+    delete_chapter,
+    update_chapter,
+)
+from .manuscript_export import export_manuscript_text
 from .materials import (
     MaterialConstraintError,
     create_material,
@@ -41,6 +75,7 @@ from .materials import (
     update_material,
     update_work_title,
 )
+from .package_transfer import export_package
 from .plan import (
     DuplicatePlanIdError,
     PlanConstraintError,
@@ -54,6 +89,7 @@ from .plan import (
     reorder_plan_nodes,
     reorder_story_lines,
     reorder_text_refs,
+    story_line_delete_impact,
     update_plan_node,
     update_story_line,
     update_text_ref,
@@ -70,14 +106,54 @@ from .plan_request_models import (
     TextRefPatch,
 )
 from .response_models import (
+    CardExistenceImpact,
     CascadeDeletionResponse,
+    ChangeItemView,
+    ChangeSetView,
+    ChapterCascadeDeletionResponse,
+    ChapterDeleteImpact,
     ConceptDeleteImpact,
     DeleteImpact,
     DeletionResponse,
+    IndexRebuildResponse,
+    IndexStatus,
+    ModelSettingsResponse,
+    PackageListResponse,
+    PackageNameResponse,
+    PackageSelectionResponse,
+    ProfileDeletedResponse,
+    ProviderModelsResponse,
+    ResponseModel,
     RevisionResponse,
+    SearchResults,
+    SemanticSearchResults,
+    SettingsSavedResponse,
+    StoryLineDeleteImpact,
+    TxtImportResponse,
+    TxtPreviewResponse,
     Work,
+    WorksRootResponse,
 )
-from .storage import FutureSchemaError, NotFoundError, PackageError, PackageNotFoundError, load_work
+from .search import DEFAULT_SEARCH_LIMIT, MAX_SEARCH_RESULTS, search_work
+from .settings import (
+    ModelUnavailableError,
+    save_last_package,
+    save_works_root,
+    user_settings,
+    works_root,
+    works_root_setting,
+)
+from .storage import (
+    PACKAGE_SUFFIX,
+    FutureSchemaError,
+    NotFoundError,
+    PackageError,
+    PackageNotFoundError,
+    create_package,
+    load_package_detail,
+    load_work,
+    package_db_path,
+)
 from .timeline import (
     DuplicateTimeNodeError,
     TimeNodeConstraintError,
@@ -89,10 +165,36 @@ from .timeline import (
     time_node_impact,
     update_time_node,
 )
+from .txt_import import import_manuscript, split_manuscript
 
 
 class TextBody(StrictRequest):
     text: str
+
+
+class PackageNameBody(StrictRequest):
+    name: str
+
+
+class WorksRootBody(StrictRequest):
+    worksRoot: str
+
+
+class ChapterCreate(StrictRequest):
+    id: str
+    volumeId: str | None = None
+    position: int = Field(ge=0)
+    title: str
+
+
+class VolumeCreate(StrictRequest):
+    id: str
+    position: int = Field(ge=0)
+    title: str
+
+
+class ChapterPatch(StrictRequest):
+    title: str | None = None
 
 
 class BeatBody(StrictRequest):
@@ -113,6 +215,15 @@ class BeatPatch(StrictRequest):
 
 class BeatOrder(StrictRequest):
     beatIds: list[str]
+
+
+class BeatRangeUpdate(StrictRequest):
+    beatId: str
+    range: dict[str, int] | None = None
+
+
+class BeatRanges(StrictRequest):
+    ranges: list[BeatRangeUpdate]
 
 
 class TimeNodeCreate(StrictRequest):
@@ -150,6 +261,37 @@ class MaterialPatch(StrictRequest):
 
 class MaterialOrder(StrictRequest):
     materialIds: list[str]
+
+
+class ProviderSettingsBody(StrictRequest):
+    baseUrl: str
+    apiKey: str | None = None
+    enabledModels: list[str] = Field(default_factory=list)
+    profileId: str
+    name: str | None = None
+    keyless: bool = False
+
+
+class ProviderProfileRenameBody(StrictRequest):
+    name: str
+
+
+class ProviderEnabledBody(StrictRequest):
+    enabled: bool
+
+
+class AgentSettingsBody(StrictRequest):
+    model: str | None = None
+    reasoningEffort: Literal["none", "low", "medium", "high"] | None = None
+
+
+class EmbeddingSettingsBody(StrictRequest):
+    model: str | None = None
+
+
+class ManuscriptImportBody(StrictRequest):
+    text: str
+    overrides: dict[int, Literal["volume", "chapter", "prose"]] = Field(default_factory=dict)
 
 
 class WorkPatch(StrictRequest):
@@ -196,14 +338,214 @@ class CardExistencePatch(StrictRequest):
     existsUntil: str | None = None
 
 
+class HistoryCreate(StrictRequest):
+    label: str | None = Field(default=None, min_length=1)
+    source: HistorySource = "manual"
+
+    @model_validator(mode="after")
+    def validate_label_source(self) -> HistoryCreate:
+        if self.source not in SERVER_LABEL_SOURCES and self.label is None:
+            raise ValueError("manual and session history snapshots require a non-empty label")
+        if self.source in SERVER_LABEL_SOURCES and self.label is not None:
+            # These labels have one source of truth in history.py; accepting a client label
+            # would create a second wording source that can silently diverge.
+            raise ValueError("automatic history snapshot labels are server-owned")
+        return self
+
+
+class HistoryVersion(ResponseModel):
+    id: str
+    created_at: str
+    label: str
+    package_title: str
+    source: HistorySource
+
+
+class HistoryRestoreImpact(ResponseModel):
+    package_title: str
+    created_at: str
+    integrity_ok: bool
+
+
+class ChapterHistoryEntry(ResponseModel):
+    version_id: str
+    created_at: str
+    label: str
+    source: HistorySource
+    presence: Literal["present", "absent"]
+    title: str | None
+    length: int | None
+    readable: bool
+
+
+class ChapterHistoryDetail(ChapterHistoryEntry):
+    text: str | None
+
+
+class HistoryRestoreResponse(ResponseModel):
+    revision: int
+    before_restore_id: str
+    package_title: str
+
+
+class AgentToolCall(ResponseModel):
+    name: str
+    args: dict[str, Any] | None
+    result: Any
+
+
+class AgentSegment(ResponseModel):
+    kind: Literal["thinking", "tool", "text"]
+    text: str | None = None
+    name: str | None = None
+    args: dict[str, Any] | None = None
+    result: Any = None
+    call_id: str | None = None
+
+
+class AgentRound(ResponseModel):
+    id: str
+    created_at: str
+    user_message: str
+    context_text: str
+    segments: list[AgentSegment]
+    tool_calls: list[AgentToolCall]
+    assistant_text: str
+    assistant_text_unavailable: bool
+
+
+class AgentThread(ResponseModel):
+    thread_id: str
+    focus: dict[str, Any]
+    rounds: list[AgentRound]
+
+
+class AgentThreadSummary(ResponseModel):
+    threadId: str
+    focus: dict[str, Any]
+    createdAt: str
+    updatedAt: str
+    roundCount: int
+    firstMessage: str | None
+
+
+class ChangeStatusBody(StrictRequest):
+    status: ChangeStatus
+
+
+class ChangePayloadBody(StrictRequest):
+    payload: dict[str, Any]
+
+
+class PackageGenerationConflict(Exception):
+    def __init__(self, status_code: int, error: str, detail: str) -> None:
+        self.status_code = status_code
+        self.error = error
+        self.detail = detail
+
+
+def validate_package_name(name: str, *, require_suffix: bool = False) -> str:
+    if not name.strip() or name in {".", ".."} or name.startswith("."):
+        raise HTTPException(status_code=400, detail="package name must be a visible name")
+    separators = {"/", "\\", os.sep}
+    if os.altsep:
+        separators.add(os.altsep)
+    if any(separator in name for separator in separators):
+        raise HTTPException(status_code=400, detail="package name must not contain a path separator")
+    if require_suffix and not name.endswith(PACKAGE_SUFFIX):
+        raise HTTPException(status_code=400, detail="package name must end in .navelstar")
+    if not require_suffix and PACKAGE_SUFFIX in name:
+        raise HTTPException(status_code=400, detail="后缀由程序加上，不用自己写")
+    return name
+
+
+async def package_generation_guard(request: Request) -> None:
+    """Reject stale frontend writes while leaving package-management requests free.
+
+    Missing headers intentionally pass through for curl, tests, and older clients;
+    the guard protects cooperating frontend tabs that send the generation header.
+    """
+    if request.method not in {"POST", "PUT", "PATCH", "DELETE"}:
+        return
+    if request.url.path.startswith("/packages"):
+        return
+    raw = request.headers.get("X-NavelStar-Package-Generation")
+    if raw is None:
+        return
+    try:
+        generation = int(raw)
+    except ValueError as exc:
+        raise PackageGenerationConflict(400, "invalid_request", "package generation must be an integer") from exc
+    expected = request.app.state.package_generation
+    if generation != expected:
+        raise PackageGenerationConflict(
+            409,
+            "package_switched",
+            "别的地方已经切换了作品，这一笔没有写下去，请刷新后再来。",
+        )
+
+
+async def history_write_guard(request: Request) -> None:
+    """Take the once-per-UTC-day session point before the first content write.
+
+    UTC is intentional: local-day semantics would require a persisted author
+    timezone and travel can produce surprising duplicate/missing local days.
+    History endpoints themselves are excluded because they are metadata actions.
+    """
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not request.url.path.startswith("/history"):
+        package = request.query_params.get("package") or request.app.state.default_package
+        if package is not None:
+            try:
+                ensure_session_snapshot(package)
+            except (OSError, sqlite3.DatabaseError, ValueError) as exc:
+                logging.getLogger(__name__).warning(
+                    "session history snapshot skipped for package=%s reason=%s",
+                    Path(package).name,
+                    type(exc).__name__,
+                )
+
+
+class NoPackageSelectedError(Exception):
+    """The process is running without a currently selected work package."""
+
+
+def startup_package(explicit: str | Path | None = None) -> Path | None:
+    """Resolve an explicit package or the last package saved under works root."""
+    if explicit is not None:
+        return Path(explicit).expanduser()
+    stored = user_settings().get("lastPackage")
+    if not isinstance(stored, str) or not stored:
+        return None
+    root = works_root().expanduser().resolve()
+    candidate = (root / stored).resolve()
+    if candidate.parent != root:
+        return None
+    try:
+        package_db_path(candidate)
+    except PackageError:
+        return None
+    return candidate
+
+
 def create_app(default_package: str | Path | None = None) -> FastAPI:
-    app = FastAPI(title="NavelStar Backend", version="0.1.0")
+    app = FastAPI(
+        title="NavelStar Backend",
+        version="0.1.0",
+        dependencies=[Depends(package_generation_guard), Depends(history_write_guard)],
+    )
     app.state.default_package = Path(default_package).expanduser() if default_package else None
+    app.state.package_generation = 0
+
+    @app.middleware("http")
+    async def add_package_generation_header(request: Request, call_next: Any) -> Response:
+        response = await call_next(request)
+        response.headers["X-NavelStar-Package-Generation"] = str(request.app.state.package_generation)
+        return cast(Response, response)
 
     def selected_package(package: str | None) -> Path:
         selected = Path(package).expanduser() if package else app.state.default_package
         if selected is None:
-            raise HTTPException(status_code=400, detail="package path is required")
+            raise NoPackageSelectedError
         return selected
 
     # Validation details are reduced to safe structural fields. In particular,
@@ -215,6 +557,13 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             for error in exc.errors()
         ]
         return JSONResponse(status_code=422, content={"error": "invalid_request", "detail": detail})
+
+    @app.exception_handler(NoPackageSelectedError)
+    async def no_package_selected_handler(_: Any, __: NoPackageSelectedError) -> JSONResponse:
+        return JSONResponse(
+            status_code=409,
+            content={"error": "no_package_selected", "detail": "还没有选择作品"},
+        )
 
     @app.exception_handler(FutureSchemaError)
     async def future_schema_handler(_: Any, exc: FutureSchemaError) -> JSONResponse:
@@ -253,15 +602,400 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             status_code=422, content={"error": "constraint_violated", "detail": str(exc)}
         )
 
+    @app.exception_handler(ModelUnavailableError)
+    async def model_unavailable_handler(_: Any, exc: ModelUnavailableError) -> JSONResponse:
+        return JSONResponse(
+            status_code=422, content={"error": "model_unavailable", "detail": str(exc)}
+        )
+
     @app.exception_handler(WriteBusyError)
     async def write_busy_handler(_: Any, exc: WriteBusyError) -> JSONResponse:
         return JSONResponse(status_code=503, content={"error": "write_busy", "detail": str(exc)})
+
+    @app.exception_handler(InvalidSnapshotError)
+    async def invalid_snapshot_handler(_: Any, exc: InvalidSnapshotError) -> JSONResponse:
+        return JSONResponse(status_code=422, content={"error": "invalid_snapshot", "detail": str(exc)})
 
     @app.exception_handler(PackageError)
     async def package_handler(_: Any, exc: PackageError) -> JSONResponse:
         return JSONResponse(
             status_code=422, content={"error": "invalid_package", "detail": str(exc)}
         )
+
+    @app.exception_handler(PackageGenerationConflict)
+    async def package_generation_handler(_: Any, exc: PackageGenerationConflict) -> JSONResponse:
+        return JSONResponse(status_code=exc.status_code, content={"error": exc.error, "detail": exc.detail})
+
+    @app.get(
+        "/search", response_model=None, responses={200: {"model": SearchResults}}
+    )
+    def search_current_work(
+        q: str = "",
+        limit: Annotated[int, Query(ge=1, le=MAX_SEARCH_RESULTS)] = DEFAULT_SEARCH_LIMIT,
+        package: str | None = None,
+    ) -> dict[str, Any]:
+        return search_work(load_work(selected_package(package)), q, limit)
+
+    @app.get("/search/semantic", response_model=None, responses={200: {"model": SemanticSearchResults}})
+    async def search_semantic(q: str = "", limit: Annotated[int, Query(ge=1, le=MAX_SEARCH_RESULTS)] = DEFAULT_SEARCH_LIMIT, package: str | None = None) -> dict[str, Any]:
+        from .semantic_search import semantic_search
+        return await semantic_search(str(selected_package(package)), q, limit)
+
+    @app.get("/export/manuscript", response_model=None)
+    def export_current_manuscript(package: str | None = None) -> Response:
+        selected = selected_package(package)
+        work = load_work(selected)
+        content = export_manuscript_text(work)
+        filename = f"{work['title']}.txt"
+        ascii_filename = "manuscript.txt"
+        disposition = (
+            f'attachment; filename="{ascii_filename}"; '
+            f"filename*=UTF-8''{quote(filename)}"
+        )
+        return Response(content=content, media_type="text/plain", headers={"Content-Disposition": disposition})
+
+    @app.get("/packages/export", response_model=None)
+    def export_current_package(package: str | None = None) -> FileResponse:
+        artifact = export_package(selected_package(package))
+        return FileResponse(
+            artifact,
+            media_type="application/zip",
+            filename="package.navelstar.zip",
+            background=BackgroundTask(artifact.unlink, missing_ok=True),
+        )
+
+    @app.post("/packages", response_model=None, responses={200: {"model": PackageNameResponse}})
+    def create_package_route(body: PackageNameBody) -> dict[str, str]:
+        name = validate_package_name(body.name)
+        root = works_root().expanduser().resolve()
+        candidate = (root / f"{name}{PACKAGE_SUFFIX}").resolve()
+        if candidate.parent != root:
+            raise HTTPException(status_code=400, detail="package name escapes works root")
+        root.mkdir(parents=True, exist_ok=True)
+        create_package(candidate)
+        return {"name": candidate.name}
+
+    @app.get("/packages", response_model=None, responses={200: {"model": PackageListResponse}})
+    def list_packages_route() -> dict[str, Any]:
+        root = works_root().expanduser().resolve()
+        packages = (
+            sorted(
+                entry.name
+                for entry in root.iterdir()
+                if entry.is_dir() and entry.name.endswith(PACKAGE_SUFFIX)
+            )
+            if root.is_dir()
+            else []
+        )
+        current = None
+        selected = app.state.default_package
+        if selected is not None:
+            candidate = Path(selected).expanduser().resolve()
+            if candidate.parent == root and candidate.name in packages:
+                try:
+                    package_db_path(candidate)
+                except PackageError:
+                    pass
+                else:
+                    current = candidate.name
+        details: list[dict[str, Any]] = []
+        for name in packages:
+            package_path = root / name
+            try:
+                details.append(load_package_detail(package_path))
+            except (OSError, PackageError, sqlite3.Error):
+                details.append({
+                    "name": name,
+                    "title": name.removesuffix(PACKAGE_SUFFIX),
+                    "chapterCount": None,
+                    "wordCount": None,
+                    "updatedAt": None,
+                })
+        return {"packages": packages, "current": current, "details": details}
+
+    @app.post("/packages/select", response_model=None, responses={200: {"model": PackageSelectionResponse}})
+    def select_package_route(body: PackageNameBody) -> dict[str, Any]:
+        name = validate_package_name(body.name, require_suffix=True)
+        root = works_root().expanduser().resolve()
+        candidate = (root / name).resolve()
+        if candidate.parent != root:
+            raise HTTPException(status_code=400, detail="package name escapes works root")
+        package_db_path(candidate)
+        save_last_package(name)
+        app.state.default_package = candidate
+        app.state.package_generation += 1
+        return {"name": name, "generation": app.state.package_generation}
+
+    @app.post("/packages/import", response_model=None)
+    async def import_current_package(request: Request, package: str | None = None) -> dict[str, Any]:
+        from .package_transfer import import_package
+
+        payload = b"".join([chunk async for chunk in request.stream()])
+        return import_package(str(selected_package(package)), payload)
+
+    @app.post("/import/manuscript/preview", response_model=None, responses={200: {"model": TxtPreviewResponse}})
+    def preview_manuscript(body: ManuscriptImportBody) -> dict[str, Any]:
+        return split_manuscript(body.text, body.overrides)
+
+    @app.post("/import/manuscript", response_model=None, responses={200: {"model": TxtImportResponse}})
+    def import_manuscript_route(body: ManuscriptImportBody, package: str | None = None) -> dict[str, Any]:
+        target = str(selected_package(package))
+        before_import(target)
+        return import_manuscript(target, body.text, body.overrides)
+
+    @app.get("/settings/works-root", response_model=None, responses={200: {"model": WorksRootResponse}})
+    def get_works_root() -> dict[str, Any]:
+        return works_root_setting()
+
+    @app.put("/settings/works-root", response_model=None, responses={200: {"model": WorksRootResponse}})
+    def put_works_root(body: WorksRootBody) -> dict[str, Any]:
+        if body.worksRoot.strip() and not Path(body.worksRoot).expanduser().is_absolute():
+            raise HTTPException(status_code=400, detail="请填完整路径，比如 /Users/你/书 或 ~/书")
+        return save_works_root(body.worksRoot)
+
+    @app.get("/settings/model", response_model=None, responses={200: {"model": ModelSettingsResponse}})
+    def get_model_settings(package: str | None = None) -> dict[str, Any]:
+        from .settings import model_view
+        selected = selected_package(package) if package is not None or app.state.default_package is not None else None
+        return model_view(str(selected) if selected is not None else None)
+
+    @app.put("/settings/provider", response_model=None, responses={200: {"model": SettingsSavedResponse}})
+    def put_provider_settings(body: ProviderSettingsBody) -> dict[str, Any]:
+        from .settings import write_provider
+        return write_provider(body.baseUrl, body.apiKey, body.enabledModels, body.profileId, body.name, body.keyless)
+
+    @app.put("/settings/provider/profiles/{profile_id}/enabled", response_model=None, responses={200: {"model": SettingsSavedResponse}})
+    def set_provider_enabled(profile_id: str, body: ProviderEnabledBody) -> dict[str, Any]:
+        from .settings import set_profile_enabled
+        try:
+            return set_profile_enabled(profile_id, body.enabled)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="profile not found") from exc
+
+    @app.patch("/settings/provider/profiles/{profile_id}", response_model=None, responses={200: {"model": SettingsSavedResponse}})
+    def rename_provider_profile(profile_id: str, body: ProviderProfileRenameBody) -> dict[str, Any]:
+        from .settings import rename_provider
+        try:
+            return rename_provider(profile_id, body.name)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="profile not found") from exc
+
+    @app.delete("/settings/provider/profiles/{profile_id}", response_model=None, responses={200: {"model": ProfileDeletedResponse}})
+    def delete_provider_profile(profile_id: str) -> dict[str, Any]:
+        from .settings import delete_provider
+        return delete_provider(profile_id)
+
+    @app.post("/settings/provider/models", response_model=None, responses={200: {"model": ProviderModelsResponse}})
+    async def post_provider_models(body: ProviderSettingsBody) -> dict[str, Any]:
+        from openai import AsyncOpenAI
+        try:
+            from .settings import safe_api_key, user_settings
+            saved = user_settings()
+            profiles = saved.get("profiles")
+            target = None
+            if isinstance(profiles, list):
+                target = next((item for item in profiles if isinstance(item, dict) and item.get("id") == body.profileId), None)
+            if not isinstance(target, dict):
+                return {"models": [], "error": "model_list_failed", "reason": "找不到这个服务商档案"}
+            saved_provider = target
+            saved_base = saved_provider.get("baseUrl")
+            saved_key = saved_provider.get("apiKey") if isinstance(saved_provider, dict) else None
+            keyless = bool(saved_provider.get("keyless", False)) if isinstance(saved_provider, dict) else False
+            same_base = isinstance(saved_base, str) and saved_base.rstrip("/") == body.baseUrl.rstrip("/")
+            if body.apiKey is None and not same_base and not keyless:
+                return {"models": [], "error": "model_list_failed", "reason": "这个地址还没有密钥，请先填写"}
+            request_key = None if keyless else (body.apiKey if body.apiKey is not None else saved_key)
+            client = AsyncOpenAI(base_url=body.baseUrl, api_key=safe_api_key(request_key), timeout=10.0, max_retries=0)
+            result = await client.models.list()
+            if not isinstance(result.data, list):
+                return {"models": [], "error": "model_list_failed", "reason": "服务商返回的不是模型列表"}
+            models = [item.id for item in result.data]
+            from .settings import save_available_models
+            save_available_models(models, body.baseUrl, body.profileId)
+            return {"models": models}
+        except Exception as exc:  # noqa: BLE001 - provider SDK errors vary by transport
+            text = str(exc)
+            lowered = text.lower()
+            if "401" in text or "unauthorized" in lowered:
+                reason = "服务商拒绝了请求（401）"
+            elif "timeout" in lowered or "timed out" in lowered:
+                reason = "连接服务商超时"
+            else:
+                reason = "无法连接服务商，请检查域名和 Base URL"
+            return {"models": [], "error": "model_list_failed", "reason": reason}
+
+    @app.put("/settings/agent", response_model=None, responses={200: {"model": SettingsSavedResponse}})
+    def put_agent_settings(body: AgentSettingsBody, package: str | None = None) -> dict[str, Any]:
+        from .settings import write_agent
+        return write_agent(str(selected_package(package)), body.model, body.reasoningEffort)
+
+    @app.put("/settings/embedding", response_model=None, responses={200: {"model": SettingsSavedResponse}})
+    def put_embedding_settings(body: EmbeddingSettingsBody, package: str | None = None) -> dict[str, Any]:
+        from .settings import write_embedding
+        return write_embedding(str(selected_package(package)), body.model)
+
+    @app.post("/search/index/rebuild", response_model=None, responses={200: {"model": IndexRebuildResponse}})
+    async def rebuild_search_index(package: str | None = None) -> dict[str, Any]:
+        from .vector_index import rebuild_index
+        try:
+            return await rebuild_index(str(selected_package(package)))
+        except Exception as exc:  # provider errors must retain their source text
+            from .vector_index import EmbeddingNotConfiguredError
+            if isinstance(exc, EmbeddingNotConfiguredError):
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @app.get("/search/index", response_model=None, responses={200: {"model": IndexStatus}})
+    def get_search_index_status(package: str | None = None) -> dict[str, Any]:
+        from .vector_index import index_status
+        return index_status(str(selected_package(package)))
+
+    @app.post("/agent/chat", response_model=None)
+    async def post_agent_chat(request: Request, package: str | None = None) -> Any:
+        """Dispatch an AG-UI request using server-owned conversation history."""
+        selected = selected_package(package)
+        thread_id = request.headers.get("x-agent-thread-id") or request.query_params.get("threadId")
+        if not thread_id:
+            raise HTTPException(status_code=422, detail="thread id is required")
+        now_time_id = request.headers.get("x-agent-now-time-id") or request.query_params.get("nowTimeId")
+        focus_raw = request.headers.get("x-agent-focus") or request.query_params.get("focus") or "{}"
+        try:
+            focus = json.loads(focus_raw)
+        except json.JSONDecodeError:
+            raise HTTPException(status_code=422, detail="invalid focus") from None
+        if not isinstance(focus, dict):
+            raise HTTPException(status_code=422, detail="invalid focus")
+        try:
+            return await _agent.dispatch(request, str(selected), thread_id=thread_id,
+                                         now_time_id=now_time_id, focus=focus)
+        except ThreadFocusConflictError as exc:
+            raise HTTPException(status_code=409, detail="这条协作已钉在另一个焦点上") from exc
+        except InvalidCollaborationHistoryError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.get("/agent/threads", response_model=None, responses={200: {"model": list[AgentThreadSummary]}})
+    def list_agent_threads(package: str | None = None) -> list[dict[str, Any]]:
+        from .collab import list_thread_summaries
+        selected = selected_package(package)
+        package_db_path(selected)
+        return list_thread_summaries(str(selected))
+
+    @app.get(
+        "/agent/threads/{thread_id}", response_model=None,
+        responses={200: {"model": AgentThread}},
+    )
+    def get_agent_thread(thread_id: str, package: str | None = None) -> dict[str, Any]:
+        selected = selected_package(package)
+        package_db_path(selected)
+        if not (selected / "collab.sqlite3").is_file():
+            raise HTTPException(status_code=404, detail="thread not found")
+        try:
+            thread = load_thread(str(selected), thread_id)
+        except InvalidCollaborationHistoryError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if thread is None:
+            raise HTTPException(status_code=404, detail="thread not found")
+        return thread
+
+    @app.get("/history", response_model=list[HistoryVersion], responses={200: {"model": list[HistoryVersion]}})
+    def get_history(
+        package: Annotated[str | None, Query(description="Path to a .navelstar package")] = None,
+    ) -> list[dict[str, str]]:
+        return list_versions(selected_package(package))
+
+    @app.get(
+        "/history/{version_id}/restore-impact",
+        response_model=None,
+        responses={200: {"model": HistoryRestoreImpact}},
+    )
+    def get_history_restore_impact(version_id: str, package: str | None = None) -> dict[str, Any]:
+        return restore_impact(str(selected_package(package)), version_id)
+
+    @app.get(
+        "/chapters/{chapter_id}/history",
+        response_model=None,
+        responses={200: {"model": list[ChapterHistoryEntry]}},
+    )
+    def get_chapter_history_route(chapter_id: str, package: str | None = None) -> list[dict[str, Any]]:
+        return list_chapter_history(str(selected_package(package)), chapter_id)
+
+    @app.get(
+        "/chapters/{chapter_id}/history/{version_id}",
+        response_model=None,
+        responses={200: {"model": ChapterHistoryDetail}},
+    )
+    def get_chapter_history_detail_route(
+        chapter_id: str, version_id: str, package: str | None = None
+    ) -> dict[str, Any]:
+        return get_chapter_history(str(selected_package(package)), chapter_id, version_id)
+
+    @app.post("/history", response_model=None, responses={200: {"model": HistoryVersion}})
+    def post_history(body: HistoryCreate, package: str | None = None) -> dict[str, Any]:
+        pkg = str(selected_package(package))
+        if body.source == "before-apply":
+            return before_apply(pkg)
+        if body.source == "before-import":
+            return before_import(pkg)
+        if body.source == "before-restore":
+            return before_restore(pkg)
+        if body.label is None:
+            raise HTTPException(status_code=422, detail="history label is required for this source")
+        return create_version(pkg, label=body.label, source=body.source)
+
+    @app.post(
+        "/history/{version_id}/restore",
+        response_model=None,
+        responses={200: {"model": HistoryRestoreResponse}},
+    )
+    def post_history_restore(version_id: str, package: str | None = None) -> dict[str, Any]:
+        return restore_version(str(selected_package(package)), version_id)
+
+    @app.get("/change-sets", response_model=None, responses={200: {"model": list[ChangeSetView]}})
+    def get_change_sets(threadId: str | None = None, package: str | None = None) -> list[dict[str, Any]]:
+        from .change_set import list_change_sets
+        return list_change_sets(str(selected_package(package)), threadId)
+
+    @app.get("/change-sets/{set_id}/items", response_model=None, responses={200: {"model": list[ChangeItemView]}})
+    def get_change_set_items(set_id: str, package: str | None = None) -> list[dict[str, Any]]:
+        from .change_set import list_items
+        return list_items(str(selected_package(package)), set_id)
+
+    @app.get("/change-items", response_model=None, responses={200: {"model": list[ChangeItemView]}})
+    def get_change_items(
+        status: ChangeStatus | None = None, package: str | None = None
+    ) -> list[dict[str, Any]]:
+        from .change_set import list_items
+        return list_items(str(selected_package(package)), status=status)
+
+    @app.get("/change-items/{item_id}", response_model=None, responses={200: {"model": ChangeItemView}})
+    def get_change_item(item_id: str, package: str | None = None) -> dict[str, Any]:
+        from .change_set import get_item
+        item = get_item(str(selected_package(package)), item_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail="change item not found")
+        return item
+
+    @app.patch("/change-items/{item_id}/status", response_model=None, responses={200: {"model": ChangeItemView}})
+    def patch_change_item_status(
+        item_id: str, body: ChangeStatusBody, package: str | None = None
+    ) -> dict[str, Any]:
+        from .change_set import update_status
+        try:
+            return update_status(str(selected_package(package)), item_id, body.status)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="change item not found") from exc
+
+    @app.patch("/change-items/{item_id}/payload", response_model=None, responses={200: {"model": ChangeItemView}})
+    def patch_change_item_payload(
+        item_id: str, body: ChangePayloadBody, package: str | None = None
+    ) -> dict[str, Any]:
+        from .change_set import update_payload
+        try:
+            return update_payload(str(selected_package(package)), item_id, body.payload)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="change item not found") from exc
 
     @app.get("/work", response_model=None, responses={200: {"model": Work}})
     def get_work(
@@ -311,6 +1045,10 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     def remove_card_snapshot(kind: CardKind, card_id: str, time_point_id: str, package: str | None = None) -> dict[str, int]:
         return delete_card_snapshot(str(selected_package(package)), kind, card_id, time_point_id)
 
+    @app.get("/cards/{kind}/{card_id}/existence-impact", response_model=None, responses={200: {"model": CardExistenceImpact}})
+    def get_card_existence_impact(kind: CardKind, card_id: str, exists_from: str | None = None, exists_until: str | None = None, package: str | None = None) -> dict[str, int]:
+        return card_existence_impact(str(selected_package(package)), kind, card_id, exists_from, exists_until)
+
     @app.patch("/cards/{kind}/{card_id}/existence", response_model=None, responses={200: {"model": RevisionResponse}})
     def patch_card_existence(kind: CardKind, card_id: str, body: CardExistencePatch, package: str | None = None) -> dict[str, int]:
         return set_card_existence(str(selected_package(package)), kind, card_id, body.model_dump(exclude_unset=True))
@@ -335,11 +1073,45 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     def put_material_order(body: MaterialOrder, package: str | None = None) -> dict[str, int]:
         return reorder_materials(str(selected_package(package)), body.materialIds)
 
+    @app.post("/volumes", response_model=None, responses={200: {"model": RevisionResponse}})
+    def post_volume(body: VolumeCreate, package: str | None = None) -> dict[str, int]:
+        return create_volume(str(selected_package(package)), body.model_dump())
+
+    @app.post("/chapters", response_model=None, responses={200: {"model": RevisionResponse}})
+    def post_chapter(body: ChapterCreate, package: str | None = None) -> dict[str, int]:
+        return create_chapter(str(selected_package(package)), body.model_dump())
+
+    @app.get("/chapters/{chapter_id}/delete-impact", response_model=None, responses={200: {"model": ChapterDeleteImpact}})
+    def get_chapter_delete_impact(chapter_id: str, package: str | None = None) -> dict[str, int]:
+        return chapter_delete_impact(selected_package(package), chapter_id)
+
+    @app.delete("/chapters/{chapter_id}", response_model=None, responses={200: {"model": ChapterCascadeDeletionResponse}})
+    def remove_chapter(chapter_id: str, package: str | None = None) -> dict[str, Any]:
+        return delete_chapter(str(selected_package(package)), chapter_id)
+
+    @app.patch("/chapters/{chapter_id}", response_model=None, responses={200: {"model": RevisionResponse}})
+    def patch_chapter(chapter_id: str, body: ChapterPatch, package: str | None = None) -> dict[str, Any]:
+        return update_chapter(
+            str(selected_package(package)), chapter_id, body.model_dump(exclude_unset=True)
+        )
+
     @app.put("/chapters/{chapter_id}/text", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_chapter_text(
         chapter_id: str, body: TextBody, package: str | None = None
     ) -> dict[str, Any]:
         return _manuscript.save_chapter_text(str(selected_package(package)), chapter_id, body.text)
+
+    @app.put("/volumes/{volume_id}/outline", response_model=None, responses={200: {"model": RevisionResponse}})
+    def put_volume_outline(
+        volume_id: str, body: TextBody, package: str | None = None
+    ) -> dict[str, Any]:
+        return _manuscript.save_outline(str(selected_package(package)), "volume", volume_id, body.text)
+
+    @app.put("/chapters/{chapter_id}/outline", response_model=None, responses={200: {"model": RevisionResponse}})
+    def put_chapter_outline(
+        chapter_id: str, body: TextBody, package: str | None = None
+    ) -> dict[str, Any]:
+        return _manuscript.save_outline(str(selected_package(package)), "chapter", chapter_id, body.text)
 
     @app.post("/chapters/{chapter_id}/beats", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_beat(chapter_id: str, body: BeatBody, package: str | None = None) -> dict[str, Any]:
@@ -363,6 +1135,16 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     ) -> dict[str, Any]:
         return _manuscript.reorder_beats(str(selected_package(package)), chapter_id, body.beatIds)
 
+    @app.put("/chapters/{chapter_id}/beat-ranges", response_model=None, responses={200: {"model": RevisionResponse}})
+    def put_beat_ranges(
+        chapter_id: str, body: BeatRanges, package: str | None = None
+    ) -> dict[str, Any]:
+        return _manuscript.update_beat_ranges(
+            str(selected_package(package)),
+            chapter_id,
+            [item.model_dump() for item in body.ranges],
+        )
+
     @app.post("/story-lines", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_story_line(data: StoryLineCreate, package: str | None = None) -> dict[str, Any]:
         return create_story_line(selected_package(package), data.model_dump())
@@ -374,6 +1156,10 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         return update_story_line(
             selected_package(package), line_id, data.model_dump(exclude_unset=True)
         )
+
+    @app.get("/story-lines/{line_id}/delete-impact", response_model=None, responses={200: {"model": StoryLineDeleteImpact}})
+    def get_story_line_delete_impact(line_id: str, package: str | None = None) -> dict[str, int]:
+        return story_line_delete_impact(selected_package(package), line_id)
 
     @app.delete("/story-lines/{line_id}", response_model=None, responses={200: {"model": DeletionResponse}})
     def remove_story_line(line_id: str, package: str | None = None) -> dict[str, Any]:
@@ -480,11 +1266,11 @@ def main() -> None:
     import uvicorn
 
     parser = argparse.ArgumentParser(description="Serve a NavelStar package")
-    parser.add_argument("package", type=Path, help="path ending in .navelstar")
+    parser.add_argument("package", nargs="?", type=Path, help="path ending in .navelstar")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", default=8000, type=int)
     args = parser.parse_args()
-    uvicorn.run(create_app(args.package), host=args.host, port=args.port)
+    uvicorn.run(create_app(startup_package(args.package)), host=args.host, port=args.port)
 
 
 app = create_app()

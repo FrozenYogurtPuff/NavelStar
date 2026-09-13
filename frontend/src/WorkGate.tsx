@@ -7,7 +7,7 @@ import type { WorkLoadFailure } from "./api/client";
  * instruction rather than a blank page.
  */
 
-function Panel({
+export function GatePanel({
   title,
   children,
 }: {
@@ -28,11 +28,11 @@ function Panel({
 
 export function WorkLoading() {
   return (
-    <Panel title="正在打开作品…">
+    <GatePanel title="正在打开作品…">
       <p className="mt-2 text-[13px] leading-6 text-[#8d8277]">
         正在从本机服务读取项目包。
       </p>
-    </Panel>
+    </GatePanel>
   );
 }
 
@@ -44,7 +44,9 @@ function explain(failure: WorkLoadFailure): Explanation {
       return {
         title: "连不上本机服务",
         body: "作品在磁盘上的项目包里，要由本机服务读出来。现在没有服务在应答。",
-        hint: "在仓库根运行：python3 -m backend <你的包>.navelstar --port 8000",
+        // ~~在仓库根运行：python3 -m backend <你的包>.navelstar --port 8000~~ ——133-BE 之后包路径
+        // 可以不给：不给就打开作品文件夹里上次选的那一部，一部都没选过就进作品选择主页。
+        hint: "在仓库根运行：python3 -m backend --port 8000",
       };
     case "package_not_found":
       return {
@@ -60,6 +62,13 @@ function explain(failure: WorkLoadFailure): Explanation {
       };
     case "invalid_package":
       return { title: "这个包读不出来", body: failure.detail };
+    case "no_package_selected":
+      // 正常走不到这里：`LoadedSessionProvider` 把这一支交给作品选择主页（`WorkHome`），不交给
+      // 这一页。留一句真话，免得哪天有人把它接回这一页时屏幕上说的是别的事。
+      return {
+        title: "还没有打开作品",
+        body: "本机服务现在没有开着任何一部作品。",
+      };
     case "unexpected":
       return {
         title: `服务返回了 ${failure.status}`,
@@ -77,7 +86,7 @@ export function WorkUnavailable({
 }) {
   const { title, body, hint } = explain(failure);
   return (
-    <Panel title={title}>
+    <GatePanel title={title}>
       <p className="mt-2 text-[13px] leading-6 text-[#6b6058]">{body}</p>
       {hint !== undefined && (
         <p className="mt-3 rounded-lg bg-[#f0ece6] px-3 py-2 font-mono text-[12px] leading-5 text-[#8d8277]">
@@ -91,6 +100,6 @@ export function WorkUnavailable({
       >
         重试
       </button>
-    </Panel>
+    </GatePanel>
   );
 }

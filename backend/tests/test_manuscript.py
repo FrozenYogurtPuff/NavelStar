@@ -1,34 +1,368 @@
+import json
+import sqlite3
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from threading import Event, Lock
-from typing import Any
+from typing import Any, cast
 
+import pytest
 from fastapi.testclient import TestClient
 
 from backend import manuscript
 from backend.app import create_app
-from backend.storage import load_work
+from backend.collab import save_round
+from backend.storage import load_work, normalize_chapter_title
 
 ULID_A = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 ULID_B = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
 ULID_C = "01ARZ3NDEKTSV4RRFFQ69G5FAX"
 ULID_D = "01ARZ3NDEKTSV4RRFFQ69G5FAY"
+ULID_E = "01ARZ3NDEKTSV4RRFFQ69G5FAZ"
+
+
+def test_normalize_chapter_title_matches_shared_contract() -> None:
+    root = Path(__file__).resolve().parents[2]
+    cases = json.loads((root / "contracts/chapter-title-cases.json").read_text())['cases']
+    for case in cases:
+        assert normalize_chapter_title(case['input']) == case['expected'], case
+
+
+def test_create_chapter_strips_chapter_number(seeded: Path) -> None:
+    result = manuscript.create_chapter(
+        str(seeded), {"id": ULID_E, "volumeId": "v1", "position": 6, "title": "第１２章 名册"}
+    )
+    assert result["revision"] > 0
+    assert _chapter(seeded, ULID_E)["title"] == "名册"
+
+
+def test_patch_chapter_title_strips_chapter_number_and_preserves_bare_number(seeded: Path) -> None:
+    client = _client(seeded)
+    assert client.patch('/chapters/c1', json={'title': '第三章  新名'}).status_code == 200
+    assert _chapter(seeded, 'c1')['title'] == '新名'
+    before = _chapter(seeded, 'c1')
+    assert client.patch('/chapters/c1', json={'title': '第四章'}).status_code == 200
+    after = _chapter(seeded, 'c1')
+    assert after['title'] == '新名'
+    assert after['version'] == before['version']
 
 
 def _client(package: Path) -> TestClient:
     return TestClient(create_app(package))
 
 
-def _chapter(package: Path, chapter_id: str) -> dict:
+def _chapter(package: Path, chapter_id: str) -> dict[str, Any]:
     return next(
         chapter for chapter in load_work(package)["chapters"] if chapter["id"] == chapter_id
     )
 
 
-def _beats(package: Path, chapter_id: str) -> list[dict]:
-    return _chapter(package, chapter_id)["beats"]
+def _beats(package: Path, chapter_id: str) -> list[dict[str, Any]]:
+    return cast(list[dict[str, Any]], _chapter(package, chapter_id)["beats"])
+
+
+def test_patch_chapter_title_persists_bumps_revision_without_version_change(seeded: Path) -> None:
+    client = _client(seeded)
+    before = _chapter(seeded, "c1")
+    response = client.patch("/chapters/c1", json={"title": "  新章名  "})
+    assert response.status_code == 200
+    assert response.json() == {"revision": 1}
+    after = _chapter(seeded, "c1")
+    assert after["title"] == "新章名"
+    assert after["version"] == before["version"]
+    assert response.json()["revision"] > 0
+
+
+def test_patch_chapter_title_rejects_missing_chapter(seeded: Path) -> None:
+    response = _client(seeded).patch("/chapters/missing", json={"title": "新名"})
+    assert response.status_code == 404
+
+
+def test_patch_chapter_title_keeps_original_when_normalization_is_blank(seeded: Path) -> None:
+    before = _chapter(seeded, "c1")
+    before_revision = load_work(seeded)["revision"]
+    response = _client(seeded).patch("/chapters/c1", json={"title": "第三章"})
+    assert response.status_code == 200
+    assert response.json() == {"revision": before_revision}
+    assert _chapter(seeded, "c1")["title"] == before["title"]
+
+
+def test_patch_chapter_title_rejects_blank_without_mutating(seeded: Path) -> None:
+    client = _client(seeded)
+    before = _chapter(seeded, "c1")
+    for title in ("", "   \n\t"):
+        response = client.patch("/chapters/c1", json={"title": title})
+        assert response.status_code == 422
+        assert _chapter(seeded, "c1")["title"] == before["title"]
+
+
+def test_patch_chapter_title_rejects_null_without_mutating(seeded: Path) -> None:
+    before = _chapter(seeded, "c1")
+    response = _client(seeded).patch("/chapters/c1", json={"title": None})
+    assert response.status_code == 422
+    assert _chapter(seeded, "c1")["title"] == before["title"]
+
+
+def test_patch_chapter_title_does_not_increment_version(seeded: Path) -> None:
+    client = _client(seeded)
+    before = _chapter(seeded, "c1")
+    assert client.patch("/chapters/c1", json={"title": "新名"}).status_code == 200
+    assert _chapter(seeded, "c1")["version"] == before["version"]
+
+
+def test_outline_writes_persist_without_changing_chapter_version(seeded: Path) -> None:
+    client = _client(seeded)
+    before = _chapter(seeded, "c1")
+    volume = client.put("/volumes/v1/outline", json={"text": "卷一总纲"})
+    chapter = client.put("/chapters/c1/outline", json={"text": "本章纲目"})
+    assert volume.status_code == chapter.status_code == 200
+    assert volume.json() == {"revision": 1}
+    assert chapter.json() == {"revision": 2}
+    after = _chapter(seeded, "c1")
+    assert after["outline"] == "本章纲目"
+    assert after["version"] == before["version"]
+    assert next(v for v in load_work(seeded)["volumes"] if v["id"] == "v1")["outline"] == "卷一总纲"
+
+
+def test_outline_writes_reject_missing_owner(seeded: Path) -> None:
+    client = _client(seeded)
+    assert client.put("/volumes/missing/outline", json={"text": "x"}).json()["error"] == "not_found"
+    assert client.put("/chapters/missing/outline", json={"text": "x"}).json()["error"] == "not_found"
+
+
+def test_chapter_delete_impact_without_collab_database_reports_zero_threads(seeded: Path) -> None:
+    client = _client(seeded)
+    response = client.get("/chapters/c3/delete-impact")
+    assert response.status_code == 200
+    assert response.json() == {"textRefs": 3, "planNodes": 3, "beats": 3, "threads": 0}
+
+
+def test_delete_chapter_impact_and_cascade_preserve_crossing_refs_and_collab(seeded: Path) -> None:
+    with sqlite3.connect(seeded / "work.sqlite3") as conn:
+        conn.execute(
+            "INSERT INTO text_ref(id, node_id, position, from_chapter_id, to_chapter_id) "
+            "VALUES ('incoming', 'n8', 7, 'c2', 'c3')"
+        )
+        conn.execute(
+            "INSERT INTO text_ref(id, node_id, position, from_chapter_id, to_chapter_id) "
+            "VALUES ('crossing', 'n8', 5, 'c2', 'c4')"
+        )
+        conn.execute(
+            "INSERT INTO text_ref(id, node_id, position, from_chapter_id, to_chapter_id) "
+            "VALUES ('duplicate-node', 'n8', 6, 'c3', 'c3')"
+        )
+        conn.commit()
+    collab = seeded / "collab.sqlite3"
+    save_round(
+        seeded,
+        thread_id="c3-thread-1",
+        round_id="c3-thread-1-round",
+        focus={"kind": "chapter", "id": "c3"},
+        user_message="问题",
+        context_text="",
+        messages=[],
+        tool_calls=[],
+    )
+    with sqlite3.connect(collab) as conn:
+        conn.execute(
+            "INSERT INTO thread(id, focus_json, created_at, updated_at) VALUES (?, ?, ?, ?)",
+            ("c3-thread-2", '{"kind":"chapter","id":"c3"}', "now", "now"),
+        )
+        conn.execute(
+            "INSERT INTO thread(id, focus_json, created_at, updated_at) VALUES (?, ?, ?, ?)",
+            ("other-focus", '{"kind":"chapter","id":"c2"}', "now", "now"),
+        )
+        # This malformed focus is intentionally hand-written: the real write path cannot produce it.
+        conn.execute(
+            "INSERT INTO thread(id, focus_json, created_at, updated_at) VALUES (?, ?, ?, ?)",
+            ("malformed", '{"kind":"chapter"}', "now", "now"),
+        )
+        conn.commit()
+
+    client = _client(seeded)
+    impact = client.get("/chapters/c3/delete-impact")
+    assert impact.status_code == 200
+    assert impact.json() == {"textRefs": 5, "planNodes": 3, "beats": 3, "threads": 2}
+
+    response = client.delete("/chapters/c3")
+    assert response.status_code == 200
+    assert response.json() == {
+        "revision": 1,
+        "deleted": ["c3"],
+        "cleared": {
+            "textRefs": ["ref-n3-1", "ref-n5-1", "ref-n8-3", "duplicate-node", "incoming"],
+            "beats": ["b4", "b5", "b6"],
+        },
+    }
+    work = load_work(seeded)
+    assert "c3" not in {chapter["id"] for chapter in work["chapters"]}
+    assert [chapter["position"] for chapter in work["chapters"] if chapter["volumeId"] == "v1"] == [0, 1, 2, 3, 4]
+    remaining_refs = {
+        ref["id"] for node in work["nodes"] for ref in node["textRefs"]
+    }
+    assert {"duplicate-node", "ref-n3-1", "ref-n5-1", "ref-n8-3", "incoming"}.isdisjoint(remaining_refs)
+    with sqlite3.connect(seeded / "work.sqlite3") as conn:
+        assert conn.execute("SELECT count(*) FROM beat WHERE chapter_id='c3'").fetchone()[0] == 0
+        assert conn.execute(
+            "SELECT count(*) FROM text_ref WHERE id IN ('duplicate-node', 'ref-n3-1', 'ref-n5-1', 'ref-n8-3', 'incoming')"
+        ).fetchone()[0] == 0
+        assert conn.execute("SELECT count(*) FROM text_ref WHERE id='crossing'").fetchone()[0] == 1
+    with sqlite3.connect(collab) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM thread").fetchone()[0] == 4
+        focus_row = conn.execute(
+            "SELECT focus_json FROM thread WHERE id='c3-thread-1'"
+        ).fetchone()[0]
+        assert json.loads(focus_row) == {"kind": "chapter", "id": "c3"}
+
+
+def test_delete_chapter_reorders_volume_less_siblings_and_rejects_missing(seeded: Path) -> None:
+    with sqlite3.connect(seeded / "work.sqlite3") as conn:
+        conn.execute("INSERT INTO chapter(id, volume_id, position, title) VALUES ('free-a', NULL, 0, 'A')")
+        conn.execute("INSERT INTO chapter(id, volume_id, position, title) VALUES ('free-b', NULL, 1, 'B')")
+        conn.execute("INSERT INTO chapter(id, volume_id, position, title) VALUES ('free-c', NULL, 2, 'C')")
+        conn.commit()
+    client = _client(seeded)
+    assert client.delete("/chapters/free-b").json()["revision"] == 1
+    with sqlite3.connect(seeded / "work.sqlite3") as conn:
+        assert conn.execute("SELECT position FROM chapter WHERE id='free-c'").fetchone()[0] == 1
+    assert client.delete("/chapters/missing").status_code == 404
+
+
+def test_create_volume_persists_at_end_strips_title_and_connects_chapter(seeded: Path) -> None:
+    client = _client(seeded)
+    response = client.post(
+        "/volumes",
+        json={"id": ULID_E, "position": 99, "title": "  新卷  "},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"revision": 1}
+    volume = next(volume for volume in load_work(seeded)["volumes"] if volume["id"] == ULID_E)
+    assert volume["position"] == 2
+    assert volume["title"] == "新卷"
+    chapter = client.post(
+        "/chapters", json={"id": ULID_D, "volumeId": ULID_E, "position": 0, "title": "卷内章"}
+    )
+    assert chapter.status_code == 200
+    created = next(chapter for chapter in load_work(seeded)["chapters"] if chapter["id"] == ULID_D)
+    assert created["volumeId"] == ULID_E
+    assert created["title"] == "卷内章"
+
+
+def test_create_volume_rejects_blank_title_and_duplicate_id(seeded: Path) -> None:
+    client = _client(seeded)
+    blank = client.post("/volumes", json={"id": ULID_E, "position": 0, "title": " \n\t "})
+    assert blank.status_code == 422
+    assert client.post("/volumes", json={"id": ULID_E, "position": 0, "title": "先建"}).status_code == 200
+    duplicate = client.post("/volumes", json={"id": ULID_E, "position": 0, "title": "重复"})
+    assert duplicate.status_code == 409
+    assert duplicate.json()["error"] == "duplicate_id"
+    assert [volume["id"] for volume in load_work(seeded)["volumes"]].count(ULID_E) == 1
+
+
+def test_create_volume_records_same_session_history_shape_as_chapter(seeded: Path) -> None:
+    client = _client(seeded)
+    response = client.post("/volumes", json={"id": ULID_E, "position": 0, "title": "新卷"})
+    assert response.status_code == 200
+    history = client.get("/history").json()
+    assert len(history) == 1
+    assert history[0]["source"] == "session"
+    assert history[0]["label"] == "当天第一次改动前"
+
+
+def test_create_chapter_persists_bumps_revision_and_is_documented(seeded: Path) -> None:
+    client = _client(seeded)
+    response = client.post(
+        "/chapters",
+        json={"id": ULID_E, "volumeId": "v1", "position": 0, "title": "新章"},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"revision": 1}
+    created = _chapter(seeded, ULID_E)
+    assert created["volumeId"] == "v1"
+    assert created["position"] == 0
+    assert created["title"] == "新章"
+    assert client.get("/openapi.json").json()["paths"]["/chapters"]["post"]["responses"]["200"]
+
+
+def test_create_chapter_rejects_empty_or_invalid_id(seeded: Path) -> None:
+    response = _client(seeded).post(
+        "/chapters", json={"id": "", "volumeId": None, "position": 0, "title": "坏章"}
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"] == "id must be a ULID"
+
+
+def test_create_chapter_rejects_out_of_range_position(seeded: Path) -> None:
+    response = _client(seeded).post(
+        "/chapters", json={"id": ULID_E, "volumeId": "v1", "position": 99, "title": "坏位置"}
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"] == "position is outside the sibling insertion range"
+    assert ULID_E not in {chapter["id"] for chapter in load_work(seeded)["chapters"]}
+
+
+def test_create_chapter_separates_volume_and_volume_less_sibling_orders(seeded: Path) -> None:
+    client = _client(seeded)
+    volume_less = client.post(
+        "/chapters", json={"id": ULID_E, "volumeId": None, "position": 0, "title": "卷外章"}
+    )
+    second_volume_less = client.post(
+        "/chapters", json={"id": ULID_B, "volumeId": None, "position": 0, "title": "卷外新章"}
+    )
+    in_volume = client.post(
+        "/chapters", json={"id": ULID_D, "volumeId": "v1", "position": 0, "title": "卷内新章"}
+    )
+    assert volume_less.status_code == 200
+    assert second_volume_less.status_code == 200
+    assert in_volume.status_code == 200
+    chapters = {chapter["id"]: chapter for chapter in load_work(seeded)["chapters"]}
+    assert chapters[ULID_B]["volumeId"] is None
+    assert chapters[ULID_B]["position"] == 0
+    assert chapters[ULID_E]["volumeId"] is None
+    assert chapters[ULID_E]["position"] == 1
+    assert chapters[ULID_D]["volumeId"] == "v1"
+    assert chapters[ULID_D]["position"] == 0
+
+
+def test_create_chapter_rejects_duplicate_id_and_unknown_volume(seeded: Path) -> None:
+    client = _client(seeded)
+    first = client.post(
+        "/chapters", json={"id": ULID_A, "volumeId": None, "position": 0, "title": "先建"}
+    )
+    duplicate = client.post(
+        "/chapters", json={"id": ULID_A, "volumeId": None, "position": 0, "title": "重复"}
+    )
+    unknown_volume = client.post(
+        "/chapters", json={"id": ULID_E, "volumeId": "missing", "position": 0, "title": "坏卷"}
+    )
+    assert first.status_code == 200
+    assert duplicate.status_code == 409
+    assert duplicate.json()["error"] == "duplicate_id"
+    assert unknown_volume.status_code == 404
+    assert unknown_volume.json()["error"] == "not_found"
+    assert ULID_E not in {chapter["id"] for chapter in load_work(seeded)["chapters"]}
+
+
+def test_create_chapter_rolls_back_sibling_parking_and_revision_on_failure(
+    seeded: Path, monkeypatch: Any
+) -> None:
+    from backend.plan import _bump as original_bump
+
+    before = load_work(seeded)
+
+    def fail_bump(_: Any) -> int:
+        raise RuntimeError("injected chapter failure")
+
+    monkeypatch.setattr(manuscript, "_bump", fail_bump)
+    with pytest.raises(RuntimeError, match="injected chapter failure"):
+        manuscript.create_chapter(
+            str(seeded), {"id": ULID_E, "volumeId": "v1", "position": 0, "title": "失败"}
+        )
+    monkeypatch.setattr(manuscript, "_bump", original_bump)
+    after = load_work(seeded)
+    assert after["revision"] == before["revision"]
+    assert after["chapters"] == before["chapters"]
 
 
 def test_write_routes_persist_and_return_revision_only(seeded: Path) -> None:
@@ -295,8 +629,9 @@ def test_reorder_is_complete_idempotent_and_atomic(seeded: Path) -> None:
 def test_reorder_begins_immediate_before_chapter_and_sibling_reads(
     seeded: Path, monkeypatch: Any
 ) -> None:
+    from backend.storage import open_package as original_open_package
+
     traces: list[list[str]] = []
-    original_open_package = manuscript.open_package
 
     @contextmanager
     def traced_open_package(path: str) -> Iterator[Any]:
@@ -362,6 +697,74 @@ def test_beat_order_extra_expected_version_is_rejected(seeded: Path) -> None:
         json={"beatIds": ["b4", "b5", "b6"], "expected_version": 1},
     )
     assert response.status_code == 422
+
+
+def test_batch_beat_ranges_moves_adjacent_boundaries_atomically(seeded: Path) -> None:
+    client = _client(seeded)
+    assert client.put("/chapters/c4/text", json={"text": "abcdefghijklmnopqrst"}).status_code == 200
+    for beat_id, position, value in (
+        (ULID_A, 0, {"start": 0, "end": 10}),
+        (ULID_B, 1, {"start": 10, "end": 20}),
+    ):
+        assert client.post(
+            "/chapters/c4/beats",
+            json={"id": beat_id, "position": position, "title": beat_id, "range": value},
+        ).status_code == 200
+
+    moved_right = {"ranges": [
+        {"beatId": ULID_A, "range": {"start": 0, "end": 14}},
+        {"beatId": ULID_B, "range": {"start": 14, "end": 20}},
+    ]}
+    assert client.put("/chapters/c4/beat-ranges", json=moved_right).json() == {"revision": 4}
+    assert client.put("/chapters/c4/beat-ranges", json=moved_right).json() == {"revision": 5}
+
+    moved_left = {"ranges": [
+        {"beatId": ULID_A, "range": {"start": 0, "end": 9}},
+        {"beatId": ULID_B, "range": {"start": 9, "end": 20}},
+    ]}
+    assert client.put("/chapters/c4/beat-ranges", json=moved_left).status_code == 200
+    assert [beat["range"] for beat in _beats(seeded, "c4")] == [
+        {"start": 0, "end": 9},
+        {"start": 9, "end": 20},
+    ]
+
+
+def test_batch_beat_ranges_requires_exact_unique_chapter_ids_and_is_atomic(seeded: Path) -> None:
+    client = _client(seeded)
+    before = [(beat["id"], beat["range"]) for beat in _beats(seeded, "c3")]
+    valid = [{"beatId": beat_id, "range": value} for beat_id, value in (
+        ("b4", {"start": 0, "end": 20}),
+        ("b5", {"start": 20, "end": 80}),
+        ("b6", {"start": 80, "end": 200}),
+    )]
+    for ranges in (valid[:-1], valid + [{"beatId": "b4", "range": None}],
+                   [{"beatId": "b4", "range": None}, {"beatId": "b4", "range": None}, valid[2]]):
+        response = client.put("/chapters/c3/beat-ranges", json={"ranges": ranges})
+        assert response.status_code == 422
+        assert [(beat["id"], beat["range"]) for beat in _beats(seeded, "c3")] == before
+
+    cross_chapter = [*valid[:2], {"beatId": "b3", "range": {"start": 80, "end": 200}}]
+    response = client.put("/chapters/c3/beat-ranges", json={"ranges": cross_chapter})
+    assert response.status_code == 422
+    assert [(beat["id"], beat["range"]) for beat in _beats(seeded, "c3")] == before
+
+
+def test_batch_beat_ranges_validates_overlap_after_all_updates(seeded: Path) -> None:
+    client = _client(seeded)
+    client.put("/chapters/c4/text", json={"text": "abcdefghijklmnopqrst"})
+    for beat_id, position in ((ULID_A, 0), (ULID_B, 1)):
+        assert client.post("/chapters/c4/beats", json={
+            "id": beat_id, "position": position, "title": beat_id,
+            "range": {"start": position * 10, "end": (position + 1) * 10},
+        }).status_code == 200
+    response = client.put("/chapters/c4/beat-ranges", json={"ranges": [
+        {"beatId": ULID_A, "range": {"start": 0, "end": 11}},
+        {"beatId": ULID_B, "range": {"start": 10, "end": 20}},
+    ]})
+    assert response.status_code == 422
+    assert [beat["range"] for beat in _beats(seeded, "c4")] == [
+        {"start": 0, "end": 10}, {"start": 10, "end": 20}
+    ]
 
 
 def test_missing_entities_are_404(seeded: Path) -> None:

@@ -10,6 +10,7 @@ import type {
   Tensed,
   TextRef,
   TimeNode,
+  Volume,
   Work,
   WorldPane,
 } from "./types";
@@ -274,6 +275,23 @@ function sameSiblingGroup(
   return node.lineId === lineId && node.parentId === parentId;
 }
 
+/**
+ * 计划树上「同一层」的那一组，按 `position` 排好。
+ *
+ * 一层由**脉络 + 上级**两件事一起说定，比时间轴多一维——`timeSiblings` 只要一个
+ * `parentId`，这一个要两个。两根脉络的顶层 `parentId` 都是 `null`，只按上级取会把它们
+ * 当成同一层。
+ */
+function planSiblings(
+  nodes: readonly PlanNode[],
+  lineId: string,
+  parentId: string | null,
+): PlanNode[] {
+  return nodes
+    .filter((node) => sameSiblingGroup(node, lineId, parentId))
+    .sort((a, b) => a.position - b.position);
+}
+
 function withSiblingOrder(
   nodes: readonly PlanNode[],
   lineId: string,
@@ -311,6 +329,46 @@ export function insertNodeAt(
 }
 
 /**
+ * Inserts one chapter into its volume and keeps that volume's positions
+ * contiguous. `position` is clamped to the volume's ends, the same way
+ * `insertNodeAt` clamps to a sibling group.
+ *
+ * **和 `insertNodeAt` 有一处不同：新的一章要落在数组里的位置上，不只是把
+ * `position` 写对。** 读章的那几处都是按 `work.chapters` 的数组顺序取的
+ * （`chapterPickerRows` 的卷内那一段、`VariantAWrite.tsx` 的分卷桶），没有一处
+ * 像 `rootNodesOf` / `childrenOf` 那样先按 `position` 排过。只改 `position` 而把
+ * 新章追加在数组末尾，它在包里排在卷中间、在屏幕上却挂在卷末——两边对同一次
+ * 新建给出不同的答案。
+ */
+export function insertChapterAt(
+  chapters: readonly Chapter[],
+  chapter: Chapter,
+  position: number,
+): Chapter[] {
+  // 按 `volumeId` 严格分组，与后端那条 `volume_id IS ?` 的作用域谓词同一口径
+  // （任务 `design.md §4.1`）。侧栏的「未分卷」桶还会把卷 id 认不出来的章一起
+  // 收进去，那是显示上的收容，不是编号的分组。
+  const sameVolume = (item: Chapter) => item.volumeId === chapter.volumeId;
+  const siblings = chapters.filter(sameVolume);
+  const target = Math.max(0, Math.min(position, siblings.length));
+  const inserted = { ...chapter, position: target };
+  const shifted = chapters.map((item) =>
+    sameVolume(item) && item.position >= target
+      ? { ...item, position: item.position + 1 }
+      : item,
+  );
+  const anchor = siblings[target];
+  const at =
+    anchor === undefined
+      ? // 这一卷的末尾。卷与卷之间的先后由 `volumes` 定，所以这里只要不越过本卷
+        // 最后一章即可；一章都还没有的卷就落在数组开头。
+        shifted.reduce((last, item, index) => (sameVolume(item) ? index : last), -1) + 1
+      : shifted.findIndex((item) => item.id === anchor.id);
+  shifted.splice(at, 0, inserted);
+  return shifted;
+}
+
+/**
  * Moves a node to one of the insertion slots around its siblings. `targetSlot`
  * is measured against the pre-move list, so a group of three has four slots.
  */
@@ -321,9 +379,7 @@ export function moveSiblingNode(
 ): PlanNode[] {
   const node = nodes.find((item) => item.id === nodeId);
   if (!node) return [...nodes];
-  const siblings = nodes
-    .filter((item) => sameSiblingGroup(item, node.lineId, node.parentId))
-    .sort((a, b) => a.position - b.position);
+  const siblings = planSiblings(nodes, node.lineId, node.parentId);
   const from = siblings.findIndex((item) => item.id === nodeId);
   if (from < 0) return [...nodes];
   const without = siblings.filter((item) => item.id !== nodeId);
@@ -968,6 +1024,13 @@ function buildCarriedTable(work: Work): CarriedTable {
   const labels: string[] = new Array(size).fill("");
 
   work.chapters.forEach((chapter) => {
+    // 「沿用X」这一句里没有别处画号（`VariantAWrite.tsx:1058` 就印 `derived.source`
+    // 一行），所以号得拼在这里边——走 `chapterLabel`，顺带拿到空名兜底。
+    //
+    // 提到 `points.forEach` 外面是有意的：`chapterLabel` 里那次 `chapters.find` 是
+    // O(章数)，留在里层就变成「每个节拍扫一遍全书」，正是这个函数上面那段注释要躲开
+    // 的那个 O(n²)。
+    const heading = chapterLabel(work, chapter.id);
     const points: NarrativePoint[] = [
       { chapterId: chapter.id, beatId: null },
       ...chapter.beats.map((beat) => ({
@@ -979,10 +1042,10 @@ function buildCarriedTable(work: Work): CarriedTable {
       const slot = narrativeIndex(work, point);
       if (slot < 0) return;
       labels[slot] = point.beatId
-        ? `${chapter.title} · ${
+        ? `${heading} · ${
             chapter.beats.find((beat) => beat.id === point.beatId)?.title ?? ""
           }`
-        : chapter.title;
+        : heading;
       const explicit = explicitAt(work, point);
       if (explicit.kind === "hit") {
         resolved[slot] = explicit.timePointId;
@@ -1180,18 +1243,188 @@ export function planNodeAtCaret(
     : { kind: "none" };
 }
 
-export function chapterTitle(work: Work, id: string): string {
-  return work.chapters.find((chapter) => chapter.id === id)?.title ?? "已失效的章";
+/**
+ * 一组章，和认领它们的那个卷。
+ *
+ * `volume` 是 null 的那一桶就是「未分卷」——**它是一个虚构的分组，不是一个卷**。
+ * 它没有 id、没有卷纲，也没有一个「去改这一卷的卷纲」的地方可以跳。把它写成一个
+ * `title` 是 "未分卷" 的假卷，调用方就得靠比字符串来认它，而作者完全可以把一个真
+ * 的卷取名叫「未分卷」。所以这件事写在类型上，不写在标题上。
+ */
+export type VolumeBucket = {
+  /** `null` 就是「未分卷」那一桶。 */
+  volume: Volume | null;
+  /** React key。真卷用卷 id；「未分卷」只有一桶，用一个固定串。 */
+  key: string;
+  title: string;
+  chapters: Chapter[];
+};
+
+/**
+ * 按卷分组，末尾多一个「未分卷」桶（岔路 B-甲）。
+ *
+ * 第一章落在 `volumeId: null`——空包里一个卷都没有，为了建第一章先逼作者建一个
+ * 卷，是在开工的门槛上再加一层。而只画 `volumes.map` 的树，认领不到卷的章**一章
+ * 都不显示**：建出来了，屏幕上没有。
+ *
+ * 判定和顺序照 `buildNarrativeOrder`——`volumeId` 是 null，**或者**指着一个这个包里
+ * 没有的卷，都算不认领；这类章排在所有卷之后。桶是空的就不出现。
+ *
+ * 创作页那棵卷与章树和计划页的「卷与章」那一格都问这件事，而它们必须给出同一个
+ * 答案：两边各写一份，迟早有一边先学会「未分卷也有卷纲」。
+ */
+export function volumeBuckets(work: Work): VolumeBucket[] {
+  const known = new Set(work.volumes.map((volume) => volume.id));
+  const orphans = work.chapters.filter(
+    (chapter) => chapter.volumeId === null || !known.has(chapter.volumeId),
+  );
+  return [
+    ...work.volumes.map((volume) => ({
+      volume,
+      key: volume.id,
+      title: volume.title,
+      chapters: work.chapters.filter((chapter) => chapter.volumeId === volume.id),
+    })),
+    ...(orphans.length === 0
+      ? []
+      : [{ volume: null, key: "未分卷", title: "未分卷", chapters: orphans }]),
+  ];
 }
 
-/** Author-facing label for a span, e.g. "第三章 · 未拆的信" or "第九 – 十二章". */
+/**
+ * 一行章目的两半：号，和名字。
+ *
+ * **号只有位置这一个来源**——它在书里排第几（`narrativeOrder` 的 `chapterOrder`），
+ * 章名一个字都不参与。作者 2026-09-10 的裁决：「就不允许章名写第几章。直接替章名做
+ * 主。」号从此是系统管的一个派生字段，不再是作者写在 `chapter.title` 前面的一截约
+ * 定，所以这里既不去读标题里的系统编号前缀、也不去剥它：`name` 就是 `chapter.title`
+ * 原样。~~从前是「作者写的号优先，没写才退回位置」~~，那条规则连同它读中文数字的那
+ * 个 `chineseNumeral` 一起删了——号有两个来源，就一定有两个对不上的时候。
+ *
+ * 章名里的号由**写入那一侧**挡：入口都过 `normalizeChapterTitle`，敲进来的号在存下
+ * 去之前就剥掉；后端 schema migration 5 再把已经落盘的七种旧编号统一洗掉。
+ *
+ * `number` 是空串的那一支**契约不变**：这一章不在这个 `work` 里，编不出号。
+ * `VariantAWrite.tsx` 那边靠它决定「号是空串就整行不画」。
+ */
+export function chapterHeading(
+  work: Work,
+  id: string,
+): { number: string; name: string } {
+  const chapter = work.chapters.find((item) => item.id === id);
+  if (chapter === undefined) return { number: "", name: "已失效的章" };
+  const ordinal = narrativeOrder(work).chapterOrder.get(id);
+  return {
+    number: ordinal === undefined ? "" : String(ordinal + 1),
+    name: chapter.title,
+  };
+}
+
+/**
+ * 号认半角/全角阿拉伯数字和中文数字，单位认 `章回节话篇部集` 七种。
+ *
+ * 单位后必须是空白、标点或行尾；否定预查会把紧跟汉字、字母或数字的形状留下，所以
+ * 「第三节课」是完整章名，不会被静默吃成「课」。全角数字、`万` 和号内空白也都得认。
+ *
+ * 单位集与否定预查字符集必须和后端 `storage.py` 那一份逐字相同。数字集里 `〇零` 和
+ * 后端的 `零〇` 只是集合顺序不同；真正少一个字符，两侧就在同一条输入上给出两个答案。
+ */
+const CHAPTER_NUMBER_PREFIX =
+  /^第\s*[0-9０-９〇零一二两三四五六七八九十百千万]+\s*[章回节话篇部集](?![0-9０-９A-Za-zＡ-Ｚａ-ｚ一-鿿㐀-䶿])/;
+
+/**
+ * 号和名字之间那一截：空白（含全角空格）、冒号、点、顿号、间隔号、各种横杠。
+ *
+ * 横杠有三个：半角 `-`、破折号 `—`、以及全角 `－`（U+FF0D）。全角那个同样是照后端
+ * 补的——中文输入法下敲出来的横杠默认就是它。
+ */
+const CHAPTER_NUMBER_TAIL = /^[\s:：.．、·\-—－_]+/;
+
+/**
+ * 作者敲进来的章名，剥掉开头那截「第X章/回/节/话/篇/部/集」。
+ *
+ * 号归系统管（见 `chapterHeading`），所以章名里不许再有号——作者敲了也直接替他剥掉，
+ * **不提示、不拦**（作者 2026-09-10：「就不允许章名写第几章。直接替章名做主。」）。
+ *
+ * 剥完还要把跟在号后面的空白和分隔符一起去掉，否则「第3章·南市」会剩下「·南市」。
+ * 认号只认数字，不认 `.+?`；单位后还必须留出空白、标点或行尾。「第三节课」里的
+ * 「节」是词的一半，不是号，不能把章名静默吃成「课」。
+ *
+ * **剥完可能是空串**（作者只敲了「第三章」或「第三回」），这是合法返回值，怎么办由调用方决定：
+ * `renameChapter` 空串就当没改，`createChapter` 原样传下去（见各自那头）。
+ *
+ * 另一份在 `backend/`，用例表是 `contracts/chapter-title-cases.json`。
+ *
+ * ~~2026-09-10 手工把那张表的九条喂给这个函数，九条全对，所以两边对得上。~~ 那张表
+ * 照不出分歧：同一天把这两个正则抠成脚本、和后端那个函数对跑十三条输入，**岔了六
+ * 条**，而表里那九条两边都过。三条是这边少认（「万」、号里的空白、全角横杠 `－`），
+ * 已在这一轮补齐；另三条（`第三章<TAB>火班`、`第3章 tavern`、`第3章 t恤`）是后端把
+ * 字符串里的 `\t` 写成了字面的反斜杠加字母 t，这边本来就是对的，由后端去修。表跟着
+ * 当时扩到十五条；本轮加入七种单位与词内边界后，合同表扩到三十二条。
+ *
+ * ~~补齐之后仍然**没有任何测试在读那张表**，接上去是另一单的事——也就是说两边对得上
+ * 靠的还是人核过一次，不是闸门守着。这一段的规则改了、表改了，都不会有东西红。~~
+ * 那一单做完了：`frontend/src/model.test.ts` 逐条读那张表喂这个函数，后端那一份是
+ * `backend/tests/test_manuscript.py`。**改这一段的规则、改后端那份、或者改表，三者
+ * 任动其一都会红**——两边对得上从此是闸门守着，不再靠人核过一次。
+ */
+export function normalizeChapterTitle(raw: string): string {
+  const trimmed = raw.trim();
+  const prefix = CHAPTER_NUMBER_PREFIX.exec(trimmed);
+  if (prefix === null) return trimmed;
+  return trimmed.slice(prefix[0].length).replace(CHAPTER_NUMBER_TAIL, "");
+}
+
+/**
+ * 还没起名的章在屏幕上叫什么。
+ *
+ * 作者 2026-09-10 从三个选项（「第1章 未命名」／拿正文第一句当名字／把「第一章」原
+ * 样留作章名）里挑的就是这一个，**别再发明第二个兜底词**。
+ *
+ * 是个常量而不是各处写一遍那三个字：屏幕上有两种画法——号和名同一格的走
+ * `chapterLabel`，号已经单独占一格的（创作页侧栏、正文抬头）只补名字这一半。两种画
+ * 法要说同一个词，而「改一处漏三处」在这一族里已经发生过一次。
+ */
+export const UNNAMED_CHAPTER = "未命名";
+
+/**
+ * 一章写成一行字：「第3章 青绫纸」。
+ *
+ * 号和名是两个字段（`chapterHeading`），屏幕上大多数地方也是分开画的——侧栏一行两
+ * 格、抬头两行。但有些地方只有一行的位置：`spanLabel` 拼在句子里，「本章历史」那行
+ * 小字，上下文清单的条目。**这一句怎么拼只该有一份**，否则「空号省掉」「空名补成
+ * 「未命名」」这两条规矩要在四个地方各写一遍，改一处漏三处。
+ *
+ * 两条边界都在这里定死：
+ *
+ *  - **号是空的就整段省掉**，不印「第章」。号只有在这一章不在书里（`chapterOrder`
+ *    取不到）时才是空的。
+ *  - **名是空的补成「未命名」**，不留一段空白。作者只敲了「第三章」的时候，剥完就
+ *    是空名（`normalizeChapterTitle`），这不是坏数据，是还没起名。
+ *
+ * 章本身不在书里时 `chapterHeading` 交回的是「已失效的章」，这里原样透出去。
+ */
+export function chapterLabel(work: Work, id: string): string {
+  const { number, name } = chapterHeading(work, id);
+  return [
+    number === "" ? "" : `第${number}章`,
+    name === "" ? UNNAMED_CHAPTER : name,
+  ]
+    .filter((part) => part !== "")
+    .join(" ");
+}
+
+/** Author-facing label for a span, e.g. "第3章 青绫纸 · 未拆的信". */
 export function spanLabel(work: Work, span: NarrativeSpan): string {
   const label = (point: NarrativePoint) => {
+    // 章那一截连号一起（`chapterLabel`）。~~从前这里拼的是 `chapter.title` 原样~~，
+    // 号是搭着标题的便车来的；号归系统管之后标题里没有号了，不走这个函数的话这里
+    // 会变成光秃秃一个「青绫纸 · 未拆的信」。
+    const heading = chapterLabel(work, point.chapterId);
     const chapter = work.chapters.find((item) => item.id === point.chapterId);
-    if (!chapter) return "已失效的章";
-    if (!point.beatId) return chapter.title;
+    if (chapter === undefined || !point.beatId) return heading;
     const beat = chapter.beats.find((item) => item.id === point.beatId);
-    return beat ? `${chapter.title} · ${beat.title}` : chapter.title;
+    return beat ? `${heading} · ${beat.title}` : heading;
   };
   return isSinglePoint(span)
     ? label(span.from)
@@ -1199,18 +1432,41 @@ export function spanLabel(work: Work, span: NarrativeSpan): string {
 }
 
 /**
- * 「「第二章 名册 · 旧档」」 — how a stretch of text is named *inside a
+ * 「「第2章 名册 · 旧档」」 — how a stretch of text is named *inside a
  * sentence*, the same split `nodeMention` makes against `nodeLabel`: a label
  * owns an element and gets its edges from the layout, a mention has to carry
  * its own. The whole label goes inside one pair of brackets, a range included
- * — `「第二章 名册 – 第四章 南市」` is one place named once, not two.
+ * — `「第2章 名册 – 第4章 南市」` is one place named once, not two.
  *
- * Worth knowing even though nothing here depends on it any more: **a chapter
- * has no number field.** `chapter.title` is one free string the author typed —
- * `"第二章 名册"` — and `position` only orders it. An earlier version of this
- * bracketed the name alone and recovered the number by splitting at the first
- * space; that was dropped once it was clear the number is a convention inside
- * the title rather than a field, and a convention is not something to parse.
+ * 号这件事 2026-09-10 翻过一次，这里跟着改口：**章号是系统管的一个派生字段**，就是
+ * 它在书里排第几（`chapterHeading`），不再是作者写在 `chapter.title` 里的一截约定；
+ * 章名里从此不许有号，写入的入口都过 `normalizeChapterTitle` 剥掉。~~写入那三个入
+ * 口~~——「三个」在**前端**是数不出来的，那多半数的是后端那一侧。数得出来的说法：
+ *
+ * - **前端两处**：`session.tsx:2391`（`createChapter`）、`session.tsx:2568`
+ *   （`renameChapter`）。（`VariantAWrite.tsx:3855` 那句是**注释**，说的是「上游已
+ *   经剥过了，这里不用剥第二遍」，不是入口，别数进去。）
+ * - **后端另有三处**：`manuscript.py:104`（新建）、`manuscript.py:356`（改名）、
+ *   `txt_import.py:80`（导入）。
+ *
+ *   （这几个行号 2026-09-12 重对过一遍：原来写的是 `session.tsx:2286 / 2405`、
+ *   `VariantAWrite.tsx:3522`、`manuscript.py:96 / 333`，前端三个和后端两个都已经漂走了；
+ *   `txt_import.py:80` 没漂。行号是会漂的，函数名才是认它们的凭据。）
+ *
+ * 已经落盘的旧数据由后端 schema migration 5 洗（`storage.py` 的
+ * `_renormalize_chapter_titles`），那是迁移，不是入口，别数进上面任何一栏。
+ *
+ * ~~从前这里
+ * 写着「一章没有号这个字段，号是标题里的约定，而约定不是拿来解析的」~~——那是裁决
+ * 之前的说法，今天每一句都不成立了。
+ *
+ * 所以 `spanLabel` 也跟着改了走法：它现在拼 `chapterLabel`，号从 `chapterHeading`
+ * 取位置算。~~从前它拼的是 `chapter.title` 原样~~，号是搭标题的便车来的——标题洗干
+ * 净之后那条路会给出「青绫纸 · 未拆的信」，一个号都没有。
+ *
+ * 注意句子里的号从此是**阿拉伯数字**：「第3章 青绫纸 · 未拆的信」，不是「第三章」。
+ * 号是算出来的，算出来的是数；要中文数字就得再挑一套读法（十一 / 一十一），那是显
+ * 示层的事，不该藏在一个拼字符串的函数里。
  *
  * One line, and staying its own function: the label/mention split still holds,
  * and whether `spanLabel` keeps the spaces around its `·` is still open. If
@@ -1382,27 +1638,73 @@ export function removeTimeSubtree(
   );
 }
 
+/**
+ * 删掉 `doomed` 这几个时刻，会清掉哪些行——**全项目只有这一把尺**。
+ *
+ * 删除之前的确认框（`timePointUsage`）、「无引用」那一格（`TimelineWorkbench.tsx` 的 `matchesFilter`）、
+ * 删除之后和服务端对账的那一份（`session.tsx` 的 `clearedAccount`）都从这里数。三处各写一份的时候，确认框
+ * 只数「这一刻有快照的卡」，删的时候却连「登场 / 退场时间就是这一刻」的卡一起清：样例书删「青绫抵司」，
+ * 确认框说 3 张，实际清了 4 张，程录事的登场时间被清空、一个字没提（144-FE 量到，`08-25-wire-the-writes:78`）。
+ *
+ * 卡片分两组给：`snapshotCards` 是这几个时刻上有快照的，`boundCards` 是登场或退场时间落在这几个时刻上的；
+ * 一张卡可以两组都在（rel1 在青绫抵司既有快照、又从那一刻登场）。`cards` 是两组的并集，键是 `kind:id`，
+ * 就是服务端 `cleared.cards` 的形状（`backend/cards.py:364`）。
+ */
+export type TimeDeleteAccount = {
+  planNodes: string[];
+  textRefs: string[];
+  chapters: string[];
+  snapshotCards: string[];
+  boundCards: string[];
+  cards: string[];
+};
+
+export function timeDeleteAccount(
+  work: Pick<Work, "nodes" | "chapters" | "concepts" | "relations">,
+  doomed: ReadonlySet<string>,
+): TimeDeleteAccount {
+  const hit = (at: string | null): boolean => at !== null && doomed.has(at);
+  const bySnapshot = (card: Tensed): boolean =>
+    Object.keys(card.snapshots).some((at) => doomed.has(at));
+  const byBound = (card: Tensed): boolean => hit(card.existsFrom) || hit(card.existsUntil);
+  const keyed = (test: (card: Tensed) => boolean): string[] => [
+    ...work.concepts.filter(test).map((card) => `concept:${card.id}`),
+    ...work.relations.filter(test).map((card) => `relation:${card.id}`),
+  ];
+  return {
+    planNodes: work.nodes.filter((node) => hit(node.timePointId)).map((node) => node.id),
+    textRefs: work.nodes.flatMap((node) =>
+      node.textRefs.filter((ref) => hit(ref.timePointId)).map((ref) => ref.id),
+    ),
+    chapters: work.chapters
+      .filter((chapter) => hit(chapter.timePointId))
+      .map((chapter) => chapter.id),
+    snapshotCards: keyed(bySnapshot),
+    boundCards: keyed(byBound),
+    cards: keyed((card) => bySnapshot(card) || byBound(card)),
+  };
+}
+
 /** Everything that points at a time point, for the delete confirmation. */
 export type TimePointUsage = {
   nodes: number;
   textRefs: number;
   chapters: number;
+  /** 这一刻上有快照的卡——删掉时这些快照会被删除。 */
   snapshots: number;
+  /** 登场或退场时间就是这一刻的卡——删掉时这一端会被清空，那张卡就当作从头就在 / 一直都在。 */
+  bounds: number;
 };
 
+/** 数的是 `timeDeleteAccount` 那一份，不另写规则。 */
 export function timePointUsage(work: Work, id: string): TimePointUsage {
+  const account = timeDeleteAccount(work, new Set([id]));
   return {
-    nodes: work.nodes.filter((node) => node.timePointId === id).length,
-    textRefs: work.nodes.reduce(
-      (count, node) =>
-        count + node.textRefs.filter((ref) => ref.timePointId === id).length,
-      0,
-    ),
-    chapters: work.chapters.filter((chapter) => chapter.timePointId === id)
-      .length,
-    snapshots:
-      work.concepts.filter((card) => id in card.snapshots).length +
-      work.relations.filter((card) => id in card.snapshots).length,
+    nodes: account.planNodes.length,
+    textRefs: account.textRefs.length,
+    chapters: account.chapters.length,
+    snapshots: account.snapshotCards.length,
+    bounds: account.boundCards.length,
   };
 }
 
@@ -1421,6 +1723,108 @@ export function previousPointId(work: Work, timePointId: string): string | null 
   const rank = rankOf.get(timePointId);
   if (rank === undefined || rank === 0) return null;
   return points[rank - 1].id;
+}
+
+/**
+ * `after_id` ⇄ `position` —— 「放在谁后面」和「排第几」的换算。
+ *
+ * 树上两种说法各有各的地方，不能只留一种：
+ *
+ * - 编辑口（`insertTimeNodeAt` / `moveTimeNode` / `insertNodeAt` / `moveSiblingNode` /
+ *   服务端 `timeline.py`、`plan.py`）收的是 **`position` 数字**——它要的是一个槽，
+ *   兄弟组有三个就有四个槽。
+ * - agent 的结构类提议（设计文档 §7.1）说的是 **`after_id`**——一个 id 挪不动、
+ *   也不会因为别人插了一条就指错地方，而数字会。
+ *
+ * 所以中间必须有一次换算。**算术只准有这一份**：下面 `afterIdInGroup` /
+ * `slotAfterInGroup` 那两个。两棵树的「同一层」不是同一件事（时间轴一维、计划树是
+ * 脉络加上级两维），所以**入口各一个**，各自负责把自己那一组兄弟取出来递进去；
+ * 抽出来的那一份只认「一串排好序的东西」，两棵树的差别到不了它跟前。
+ *
+ * **判定层（`changeList.ts`）一个都不许自己算。** 接线层填
+ * `WorkText.timePoint().afterId` / `WorkText.planNode().afterId` 时调 `afterIdOf` /
+ * `planAfterIdOf`，采纳时调 `positionAfter` / `planPositionAfter`。理由和 `cardTextAt`
+ * 那段注释一字不差——后端有它自己的一份，两份是认了的，第三份就是三处各错一遍。
+ *
+ * **和 `previousPointId` 不是一回事，别互相替代**：那个问的是「故事顺序里的上一刻」
+ * （`timeOrder` 拉平之后跨层的前一个），这个问的是「同一个父底下紧挨着它的那一条」。
+ * 跨层的上一刻塞进 `relocateTimeNode` 会把节点挪到别人家里去。
+ */
+
+/** 换算只认这个形状：一串**已经按显示顺序排好**的东西，各族自己去取。 */
+type OrderedSibling = { id: string };
+
+/** 同一组里紧挨在它前面的那个；`null` 是「它就排在最前」，不在组里也是 `null`。 */
+function afterIdInGroup(
+  siblings: readonly OrderedSibling[],
+  id: string,
+): string | null {
+  const index = siblings.findIndex((item) => item.id === id);
+  return index <= 0 ? null : siblings[index - 1].id;
+}
+
+/**
+ * 反过来：要落在 `afterId` 之后，那是第几个槽。
+ *
+ * `afterId` 为 `null` 是「排在最前」，也就是 0 号槽。`afterId` 指的那一条**不在这
+ * 一组里**时回 `null`——不夹到两端凑一个数出来：那会把「放在某条已经不在了的记录
+ * 后面」悄悄变成「放在最前」，作者点的是一件事，落地的是另一件。
+ *
+ * 槽号是对着**当前**这一组算的，同层重排时被挪的那一条**仍然在组里**——
+ * `moveTimeNode` 与 `moveSiblingNode` 收的正是这个口径（它们自己减那个 1）。
+ */
+function slotAfterInGroup(
+  siblings: readonly OrderedSibling[],
+  afterId: string | null,
+): number | null {
+  if (afterId === null) return 0;
+  const index = siblings.findIndex((item) => item.id === afterId);
+  return index === -1 ? null : index + 1;
+}
+
+/** 时刻族：同一层里紧挨在它前面的那条时刻。 */
+export function afterIdOf(
+  nodes: readonly TimeNode[],
+  id: string,
+): string | null {
+  const node = nodes.find((item) => item.id === id);
+  // 问一条不在树上的节点「前面是谁」，能说的也只有「没有」。
+  if (node === undefined) return null;
+  return afterIdInGroup(timeSiblings(nodes, node.parentId), id);
+}
+
+/** 时刻族：要落在 `parentId` 底下、`afterId` 之后，那是第几个槽。 */
+export function positionAfter(
+  nodes: readonly TimeNode[],
+  parentId: string | null,
+  afterId: string | null,
+): number | null {
+  return slotAfterInGroup(timeSiblings(nodes, parentId), afterId);
+}
+
+/** 计划树族：同一层里紧挨在它前面的那条节点。「一层」见 `planSiblings`。 */
+export function planAfterIdOf(
+  nodes: readonly PlanNode[],
+  id: string,
+): string | null {
+  const node = nodes.find((item) => item.id === id);
+  if (node === undefined) return null;
+  return afterIdInGroup(planSiblings(nodes, node.lineId, node.parentId), id);
+}
+
+/**
+ * 计划树族：要落在 `lineId` / `parentId` 这一层里、`afterId` 之后，那是第几个槽。
+ *
+ * 脉络也要给：`parentId` 为 `null` 的那一层在每根脉络上各有一组，少了 `lineId`
+ * 就会把别根脉络的顶层算进来，槽号于是指到另一根脉络里去。
+ */
+export function planPositionAfter(
+  nodes: readonly PlanNode[],
+  lineId: string,
+  parentId: string | null,
+  afterId: string | null,
+): number | null {
+  return slotAfterInGroup(planSiblings(nodes, lineId, parentId), afterId);
 }
 
 export type CardChange = {

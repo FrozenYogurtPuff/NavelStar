@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import type { WriteFailure, WriteResult } from "./writes";
 
 /**
@@ -45,13 +45,42 @@ export type WriteDescription = {
  */
 export type FailureMode = "rollback" | "keep";
 
+/**
+ * 失败之后本地状态**实际**停在哪儿。
+ *
+ * 前两档就是调用点给的 `mode`。`"landed"` 是第三档，**调用点点不出来**：它只属于
+ * 「服务端已经点头、这一笔已经落库，界面这一步才抛出去」的那种收场。分出它来是因为
+ * 那时候回滚会让**屏幕比磁盘更旧**，而且那句话得换一句真的——详见 `submit`。
+ */
+export type LocalOutcome = FailureMode | "landed";
+
+/**
+ * 「程序自己抛的」这一档失败的 `kind`。
+ *
+ * **故意不复用任何一个后端 slug**（`not_found`、`write_busy`、`duplicate_id`… 都是
+ * 服务端 `error` 字段里的字）：这一次服务什么都没说，是我们自己的代码抛的。借一个
+ * 后端的名字，日后按 kind 分流的人就会把它当成服务端的答复去处理。
+ */
+export const LOCAL_THROW_KIND = "local_exception";
+
 export type WriteQueueHandlers = {
   /** 每次写入成功后服务端回的 revision。 */
   onRevision: (revision: number) => void;
   /** 顶栏那颗点。 */
   onStatus: (status: WriteStatus) => void;
-  /** 失败横条的整句话，已经组装好，直接显示。null 表示把横条收起来。 */
-  onFailure: (message: string | null) => void;
+  /**
+   * 失败横条的整句话，已经组装好，直接显示。null 表示把横条收起来。
+   *
+   * `retryable` 说的是**这一刻链手上还有没有可以重发的东西**——也就是合并器
+   * 非空。横条据它决定给不给那颗「重试保存」：`retry()` 发的就是合并器里的
+   * 那些，合并器空的时候按下去会静默地什么都不发生，而屏幕上摆着一颗按钮。
+   *
+   * **不要拿 `outcome` 反推这件事。** 三档没有一档和「有没有东西可发」对得上：
+   * `keep` 与 `landed` 都会把项放回合并器（`keepPending`），而 `rollback` 在
+   * 别的槽正挂着 keep 失败时合并器同样不会空（见 `rollBack`：它只删 keep 失败
+   * 以外的那些）。唯一的判据是 `pending` 本身。收横条时是 `false`。
+   */
+  onFailure: (message: string | null, retryable: boolean) => void;
 };
 
 /** 一片的登记：它当下长什么样、怎么放回去、载入时是什么。 */
@@ -70,6 +99,18 @@ export type SlotSpec<T> = {
   restore: (confirmed: T) => void;
   /** 载入时包里的样子。 */
   initial: T;
+  /**
+   * 这一片的变更函数**接上链了吗**。默认 `true`；只有还没接的槽传 `false`。
+   *
+   * 一个槽的已确认值是靠它自己的写入推进的。**没接上链的片，已确认值会永远停在
+   * 载入那一刻**——本地怎么改都不会推进它。这样的槽如果参与回滚，一次毫不相干的
+   * 写入失败（比如资料没存住）就会把作者在这一片上的改动整片打回载入时的样子。
+   *
+   * 所以 `live: false` 的槽**不参与别人触发的回滚**，而且**根本发不出写入**：
+   * `register` 给它的返回类型里没有 `write` / `patch` / `commit`。接上第一个变更
+   * 函数的那一波把这里改成 `true` —— 不改就编译不过，忘不掉。
+   */
+  live?: boolean;
 };
 
 export type SlotWriteJob<T> = {
@@ -100,6 +141,17 @@ export type Slot<T> = {
   commit: (next: T) => void;
 };
 
+/**
+ * 已经登记、但这一片还没有任何写入路径的槽。
+ *
+ * 它只做一件事：**从载入那一刻起就持有这一片的已确认值与放回它的办法**。没有
+ * `write` / `patch` / `commit`——一个发不出写入的槽拿着这些方法，只会让人以为
+ * 这一片已经接上了。
+ */
+export type ReservedSlot = {
+  readonly reserved: true;
+};
+
 export type QueueWriteJob = {
   send: () => Promise<WriteResult>;
   /** 多槽形式：无参，自己在里面 `slot.commit(...)`。 */
@@ -108,11 +160,32 @@ export type QueueWriteJob = {
 };
 
 export type WriteQueue = {
-  register: <T>(spec: SlotSpec<T>) => Slot<T>;
+  /**
+   * 传 `live: false` 拿到的是 `ReservedSlot`——占着已确认值，但发不出写入，也不
+   * 参与别人的回滚。理由见 `SlotSpec.live`。
+   */
+  register: {
+    <T>(spec: SlotSpec<T> & { live: false }): ReservedSlot;
+    <T>(spec: SlotSpec<T>): Slot<T>;
+  };
   /** 一次写入动到多片时用这个。失败时**所有槽一起回滚**。 */
   write: (job: QueueWriteJob) => void;
   /** 把等在防抖里的全部立刻发出去。 */
   flush: () => void;
+  /**
+   * **推出去，并且等它落定。** 和 `flush()` 一样先把等在防抖里的全部立刻发出去，再交回一个承诺：
+   * 调用这一刻链上挂着的那几笔（刚推出去的，加上还在飞的）全部落定时兑现。兑现值说的是这几笔有没有
+   * 全部进包——期间**一次失败都没有**、而且**没有哪一槽还压着 keep 失败**，才是 `true`。承诺不会
+   * reject：链本身不 reject（见 `submit` 的 `catch`）。
+   *
+   * **没东西可等时同步交回 `null`**：合并器是空的、链上没有在飞的、也没有哪一槽压着 keep 失败——
+   * 屏幕上的每一个字都已经在包里了。这时候不许凭空多等一拍。
+   *
+   * 只给「下一步要读包」的调用点用：发起协作之前（`CollabThread` 的 `onFlushWrites`，145-FE）。
+   * **`flush()` 的签名没改**：它的调用点有的在失焦里、有的在测试的 `act(() => …)` 里，交回一个承诺
+   * 在那里反而改了语义（`act` 拿到承诺就当成异步那一种），而它们想说的本来就是「我写完了」，不等。
+   */
+  settle: () => Promise<boolean> | null;
   /**
    * 把 keep 状态下待发的那些立刻发出去（横条上〔重试保存〕调它）。
    *
@@ -121,12 +194,39 @@ export type WriteQueue = {
    * 那次没成，再来一次」。
    */
   retry: () => void;
+  /**
+   * 包被整个换掉了——把链手里一切还指着**换掉之前那个包**的东西作废。
+   * **一个请求都不发。**
+   *
+   * 来源是全局历史版本的「还原」（`the-agent-proposes`）：它整体替换
+   * `work.sqlite3`。还原之后，链手里的已确认状态属于**还原前的世界**，而回滚是
+   * 「把本地状态放回已确认值」——下一次写入失败就会把还原前的内容写回屏幕，
+   * 静默覆盖作者刚还原的东西。四片全部接上链之后，这个洞的爆炸半径是整部作品。
+   *
+   * 调用顺序是**先 `resetConfirmed()`，再逐槽 `commit` 新值**：这个函数只负责
+   * 拆掉旧世界的引线，新世界的已确认值由调用方给（它才知道新包长什么样）。
+   *
+   * 四件一起做，**缺一不可**——每一件各自堵一条把旧世界带回来的路：
+   *
+   * | 做什么 | 不做会怎样 |
+   * | --- | --- |
+   * | `epoch += 1` | 还在飞的那一笔回来时 `confirm` 照跑，把一份从旧包算出来的值推进成「新包的已确认值」，下一次失败就照着它回滚 |
+   * | 清合并器 | 压在防抖里的补丁到点自己发出去，把旧包的内容**写进新包的磁盘** |
+   * | 清 `keepFailed` | 顶着旧世界那次 keep 失败的槽从此不参与任何回滚，它和磁盘的距离再也收不回来 |
+   * | 收起失败的痕迹 | 横条还挂着一句讲旧包的话，顶栏那颗点还红着——而新包刚从磁盘读出来，一个字都没未保存 |
+   */
+  resetConfirmed: () => void;
 };
 
 /**
- * 打字停多久才发。取的是资料那一片既有的节奏（`session.tsx` 的
- * `MATERIAL_WRITE_DELAY`），不是新定的一个数——规格没点名这个值，沿用现成的
- * 比另起一个少一份说法。
+ * 打字停多久才发。
+ *
+ * 取的是资料那一片既有的节奏（原 `session.tsx` 的 `MATERIAL_WRITE_DELAY`，随
+ * 那一片搬上链时并到这里），不是新定的一个数——规格没点名这个值，沿用现成的比
+ * 另起一个少一份说法。它当初为什么是这个量级，原话值得留着：
+ *
+ * > 短到一次刷新只会丢掉一个词，长到一整句是一次写入而不是三十次。**离开字段
+ * > 立刻就发**，所以这个数只框住停顿，从来框不住提交。
  */
 export const WRITE_DELAY = 300;
 
@@ -145,16 +245,26 @@ function subjectOf({ scope, subject }: WriteDescription): string {
   return subject === undefined || subject === "" ? scope : `${scope}「${subject}」`;
 }
 
-/** 它现在什么状态——回滚说「已经还原」，keep 说「你写的字还在」。 */
+/**
+ * 它现在什么状态——回滚说「已经还原」，keep 说「你写的字还在」，`landed` 说
+ * 「已经进包里了」。
+ *
+ * **三档一句都不许互相借用。** 一句说错的提示比不提示更贵：`landed` 那一笔已经
+ * 落库了，照 keep 那句「还没存进包里」去说，作者会去重敲一遍已经在包里的字。
+ */
 function stateClauseOf(
   describe: WriteDescription,
-  mode: FailureMode,
+  outcome: LocalOutcome,
 ): string {
-  if (mode === "keep") {
-    // keep 的整句重点不是「失败了」，是「屏幕上这份还在」。
-    return `${subjectOf(describe)}还没存进包里——你写的字还在，没有丢。`;
-  }
   const what = subjectOf(describe);
+  if (outcome === "landed") {
+    // 服务端点过头了，抛在后面那一步。屏幕上的字和包里那一份是同一份。
+    return `${what}已经存进包里了，但界面这一步出错——屏幕上的字保留着，和包里那一份是一样的。`;
+  }
+  if (outcome === "keep") {
+    // keep 的整句重点不是「失败了」，是「屏幕上这份还在」。
+    return `${what}还没存进包里——你写的字还在，没有丢。`;
+  }
   switch (describe.action) {
     case "create":
       return `${what}没能建进包里，刚才的改动已经还原。`;
@@ -169,10 +279,54 @@ function stateClauseOf(
 }
 
 /**
+ * 服务端自己那句话，缀在人话后面。
+ *
+ * **人话是主句，detail 从来不是**（规格 4.2）——但也不能丢掉它：只有服务端说得
+ * 出**是哪一个对象、为什么**。丢了它，「可能在别处被删过」与「这是程序的 bug」
+ * 就都成了不可证伪的安慰话，作者分不清自己撞上的是哪一种。
+ *
+ * 这是 2026-08-28 分控拍的板（规格 4.2 那张表同步改成「人话 + 追加 detail」）：
+ * 资料那一片搬上链之前一直是这么说的，收编不该让作者少知道一件事。
+ */
+function serviceSaid(detail: string): string {
+  return detail === "" ? "" : `服务说：${detail}`;
+}
+
+/**
+ * 同 `serviceSaid` 的口径，**但说话的人不是服务**：这一句是程序自己抛出来的。
+ *
+ * 借 `serviceSaid` 的措辞会把「服务拒绝了这次写入」和「我们的代码有 bug」混成一
+ * 件事，而这两件事作者能做的处置完全不同。
+ */
+function programSaid(detail: string): string {
+  return detail === "" ? "" : `程序说：${detail}`;
+}
+
+/**
+ * 抛出来的那一句。**原文不许丢**——只有它说得出当时程序在做什么，而这一档失败
+ * 恰恰是「请记下当时在做什么」。
+ *
+ * 不是 `Error` 的东西（有人 `throw "字符串"`）也要留下点什么；连 `String()` 都会
+ * 抛的（`Symbol`、去了原型的对象）就交白卷——**这个函数自己不许抛**，它跑在
+ * `catch` 里，从这里抛出去等于链又断一次。
+ */
+function threwMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  try {
+    return String(error);
+  } catch {
+    return "";
+  }
+}
+
+/**
  * 为什么——按失败类型翻成人话。
  *
- * **不要把服务端的英文 detail 直接甩出去当主句**（规格 4.2）。detail 只在它
- * 确实是给人看的那两档里出现。
+ * **不要把服务端的英文 detail 直接甩出去当主句**（规格 4.2）；它跟在人话后面。
+ *
+ * **只有 `unreachable` 一档不缀。** 它的 detail 是网络栈丢出来的字符串
+ * （`Failed to fetch`、`connect ECONNREFUSED 127.0.0.1:8000`），说的是浏览器
+ * 里发生了什么，不是包里发生了什么——把它推到作者面前，正是这份规格要防的事。
  *
  * `write_busy` 这一行**目前到不了**：`writes.ts` 的 `request()` 把 502-504
  * 一律判成 `unreachable`（那条规则是为 dev proxy 写的），而后端的 write_busy
@@ -184,14 +338,17 @@ function reasonOf(failure: WriteFailure): string {
     case "unreachable":
       return "连不上本机服务（后端没起来？）";
     case "not_found":
-      return "包里已经没有这个对象了，可能在别处被删过。建议重新载入。";
+      return `包里已经没有这个对象了，可能在别处被删过。建议重新载入。${serviceSaid(failure.detail)}`;
     case "invalid_request":
     case "invalid_package":
       return `服务拒绝了这次写入：${failure.detail}`;
     case "duplicate_id":
-      return "这个 id 在包里已经存在——这是程序的 bug，请记下当时在做什么。";
+      return `这个 id 在包里已经存在——这是程序的 bug，请记下当时在做什么。${serviceSaid(failure.detail)}`;
     case "write_busy":
-      return "包正被别的写入占着，稍后再试。";
+      return `包正被别的写入占着，稍后再试。${serviceSaid(failure.detail)}`;
+    case LOCAL_THROW_KIND:
+      // 这次服务什么都没返回——落到 default 那句「服务返回了错误」是栽赃。
+      return `这一步是程序自己出错，不是服务拒绝的——这是程序的 bug，请记下当时在做什么。${programSaid(failure.detail)}`;
     default: {
       const status = /^http_(\d+)$/.exec(failure.kind)?.[1];
       return status === undefined
@@ -204,9 +361,9 @@ function reasonOf(failure: WriteFailure): string {
 export function failureSentence(
   describe: WriteDescription,
   failure: WriteFailure,
-  mode: FailureMode,
+  outcome: LocalOutcome,
 ): string {
-  return `${stateClauseOf(describe, mode)}原因：${reasonOf(failure)}`;
+  return `${stateClauseOf(describe, outcome)}原因：${reasonOf(failure)}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -215,6 +372,15 @@ export function failureSentence(
 
 type SlotState<T> = {
   spec: SlotSpec<T>;
+  /** 见 `SlotSpec.live`。`false` 的槽只持有已确认值，不参与回滚。 */
+  live: boolean;
+  /**
+   * 「包里最后确认的样子」。回滚是把本地状态放回它，所以值得留着的**只有这一
+   * 份**——**不是每次改动一份快照**。
+   *
+   * per-change 快照在两笔编辑同时在飞的时候就已经是错的：第二笔存下来的那份里
+   * 含着第一笔的乐观结果，拿它回滚等于把一笔从没落库的改动当成了磁盘上的事实。
+   */
   confirmed: T;
   /**
    * 这一槽正持有一次 keep 失败。
@@ -226,7 +392,12 @@ type SlotState<T> = {
   keepFailed: boolean;
 };
 
-/** 合并器里的一项：同 key 的编辑合到一起，等静止或 flush。 */
+/**
+ * 合并器里的一项：同 key 的编辑合到一起，等静止或 flush。
+ *
+ * **打字不是一次按键一次写入。** 编辑堆在这里，等作者停下来一起发；离开字段则
+ * 立刻发，好让点开别处再把应用关掉不会丢掉最后一句话。
+ */
 type Pending = {
   slot: SlotState<unknown>;
   merged: unknown;
@@ -241,6 +412,41 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
   const handlersRef = useRef(handlers);
   handlersRef.current = handlers;
 
+  /**
+   * 卸载时要拆的那根引线。真正的内容在文件末尾——那儿才够得着 `pending` 和
+   * `stopTimer`。这里先占好位置。
+   */
+  const disposeRef = useRef<() => void>(() => {});
+
+  /**
+   * **卸载 = 拆引线。**
+   *
+   * 没有这一格的时候，链上会漏出这么一手：作者敲完一句，那笔补丁压在 300 毫秒的
+   * 防抖里还没发；这一刻组件被卸掉（切页签、切作品、关掉那一屏），**定时器照样
+   * 活着**，到点它 `flushPending`，请求照发不误——发给一个已经没人看着的世界。
+   * 在测试里这一手表现为「上一条演完的改名落到了下一条的 fetch 桩上」，在作者
+   * 那儿表现为「关掉的那一屏还在往盘上写字」。
+   *
+   * 做的事和 `resetConfirmed` 的第二件是同一件（「压在防抖里的是旧世界的内容」），
+   * 只是触发它的不是换包，是这一格自己没了。
+   *
+   * **这个 effect 必须注册在下面那个早退之前。** `if (queueRef.current !== null)
+   * return queueRef.current` 是一个**条件早退**：钩子写在它后面，第一次渲染跑得
+   * 到、往后每一次都跳过，钩子顺序就变了（React 会喊 "Rendered fewer hooks than
+   * expected"）。实测过：挪到早退后面，`writeQueue.test.ts` 里「中间重渲染过……」
+   * 那一条当场报这句话。**`StrictMode` 那一条抓不住它**——React 19 挂载时那两遍
+   * 渲染不走「更新」那条路，钩子条数对不上在那一拍不报，所以钉住这件事的是重渲染
+   * 那一条，不是 `StrictMode` 那一条。
+   *
+   * **依赖数组是空的，不能省。** 省掉它，这个清理每次渲染都跑一遍，于是作者每敲
+   * 一个字触发的重渲染都会把他上一拍排进合并器的东西清掉——链从此一个字都发不
+   * 出去。
+   *
+   * 它**不**取消已经发出去、还在飞的那些请求：那要 `AbortController`，是另一件
+   * 事，而且那些请求本来就该落库——它们已经离开这台机器了。这一格只管还没出门的。
+   */
+  useEffect(() => () => disposeRef.current(), []);
+
   const queueRef = useRef<WriteQueue | null>(null);
   if (queueRef.current !== null) return queueRef.current;
 
@@ -248,7 +454,8 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
 
   /**
    * 写请求一个一个发，**提交顺序即发送顺序**。两笔改同一个对象的写不会被
-   * 「谁先回来谁说了算」决定。
+   * 「谁先回来谁说了算」决定——最后回来的那个响应说了算的话，落库的就是**响应
+   * 到达的顺序**，而那不是作者敲下去的顺序。
    */
   let chain: Promise<void> = Promise.resolve();
   /**
@@ -274,6 +481,10 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
    *
    * 持有 keep 失败的槽整个跳过——本地状态不动，合并器里属于它的那些也留着等
    * 重发。
+   *
+   * **还没接上链的槽（`live: false`）也跳过**，理由不同但同样是前提性的：它的
+   * 已确认值停在载入那一刻，本地怎么改都不会推进它，所以「放回已确认值」放回的
+   * 不是磁盘上那份，而是作者这一整场会话之前的样子。见 `SlotSpec.live`。
    */
   const rollBack = () => {
     epoch += 1;
@@ -282,7 +493,7 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
     }
     if (pending.size === 0) stopTimer();
     for (const slot of slots) {
-      if (slot.keepFailed) continue;
+      if (slot.keepFailed || !slot.live) continue;
       slot.spec.restore(slot.confirmed);
     }
   };
@@ -295,23 +506,53 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
    * 是「屏幕上的东西和磁盘上的不一样」。
    */
   let failed = false;
+  /**
+   * 到现在一共失败过几次。只增不减，`settle` 拿它前后一比，就知道「它等的那几笔里有没有失败的」——
+   * `failed` 答不了这个：一次成功就可能把它清掉（别人没挂着 keep 失败时），而等的那几笔里前一笔失败、
+   * 后一笔成功，`failed` 最后是假的。
+   */
+  let failures = 0;
 
   const handleFailure = (
     failure: WriteFailure,
     describe: WriteDescription,
-    mode: FailureMode,
+    outcome: LocalOutcome,
     slot: SlotState<unknown> | null,
     keepPending?: () => void,
   ) => {
-    if (mode === "keep" && slot !== null) {
+    failures += 1;
+    /**
+     * 本地状态留在原地的只有两种，理由**不是同一条**：
+     *
+     *  - `keep`：屏幕上那份是作者亲手打的字，回滚会把它抹掉；
+     *  - `landed`：这一笔已经落库了，回滚会让屏幕比磁盘更旧。
+     *
+     * 其余一律回滚。`landed` 而没有绑槽的那种（`queue.write`）只报错，没有可标的
+     * 槽也没有可重发的东西。
+     */
+    const keepsLocalState =
+      outcome === "landed" || (outcome === "keep" && slot !== null);
+    if (keepsLocalState) {
       // 本地状态不动、epoch 不变、合并器里那一项放回去等下次 flush 自动重发。
-      slot.keepFailed = true;
-      keepPending?.();
+      // `landed` 的那一笔也要标上：它的已确认值可能没能推进，照它回滚会把屏幕
+      // 退到比磁盘更旧的地方，所以这一槽得躲开别人触发的回滚。
+      if (slot !== null) {
+        slot.keepFailed = true;
+        keepPending?.();
+      }
     } else {
       rollBack();
     }
     failed = true;
-    handlersRef.current.onFailure(failureSentence(describe, failure, mode));
+    /**
+     * **现场量，不要猜。** 这一行在上面那个分支之后：该放回合并器的
+     * （`keepPending?.()`）已经放回去了，该清的（`rollBack()`）也已经清过了，
+     * 所以此刻的 `pending` 恰好就是「`retry()` 按下去会发出去的那些」。
+     */
+    handlersRef.current.onFailure(
+      failureSentence(describe, failure, outcome),
+      pending.size > 0,
+    );
     status("error");
   };
 
@@ -326,7 +567,7 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
     // 别人还挂着 keep 失败时不要收横条：那句话说的是另一片的事，还没解决。
     if (!slots.some((item) => item.keepFailed)) {
       failed = false;
-      handlersRef.current.onFailure(null);
+      handlersRef.current.onFailure(null, false);
     }
   };
 
@@ -336,6 +577,42 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
    *
    * epoch 前后各查一次不是冗余：排队时 epoch 还是好的，等到轮到它时前面可能
    * 已经失败过；发出去之后、回来之前也可能有别的写入失败。
+   *
+   * ## 回调抛出去了怎么办（作者 2026-09-04 裁下来的两条）
+   *
+   * **从前这里只有 `try/finally`、没有 `catch`。** `run()` 之外的任何一处意外抛出
+   * ——`confirm`、`handleSuccess`、`handleFailure`、以及它们调到的 `restore` / 各槽
+   * 的合并函数——都会让 `chain` **永久 rejected**：从那一刻起 `chain.then(...)` 里
+   * 的回调再也不会跑，后面每一笔写入都排在一个不会兑现的承诺后面，一个请求都发不
+   * 出去。`finally` 照常把 `outstanding` 减回去，所以顶栏那颗点还会走到「已保存」，
+   * 而下一笔写入排进来之后就永远停在「保存中」——**屏幕上没有任何一处会说「从现在
+   * 起你的字不再进包了」**。
+   *
+   * 2026-09-04 真出过一次：新建章之后第一次写正文，`session.tsx` 的 `confirm` 读
+   * 一个不存在的已确认格子，从这里抛，作者接着敲的字全部丢失（e2e `restore.spec.ts`
+   * 撞出来的）。那一处的洞当时就补上了，但形态本身还在，所以呈报作者定。
+   *
+   * 裁下来的是两条：**并进现有失败路径、链继续走**；**抛在「PUT 已经点头之后」时
+   * 屏幕不跟着回退**。判据只有一个——`run()` 回来了、`result.ok` 为真、`epoch` 也
+   * 还匹配，就是下面那个 `landed`：
+   *
+   * | | 本地状态 | 顶栏 | 链 |
+   * | --- | --- | --- | --- |
+   * | **A · 点头之前抛** | 照 `mode` 走现成的失败路径 | 错误横条 | 继续走 |
+   * | **B · 点头之后抛** | **一个字都不动** | 错误横条 | 继续走 |
+   *
+   * **B 为什么不回滚。** 这一笔的 PUT 已经被服务端点过头，磁盘上已经是新的了。
+   * 回滚做的事是「把本地状态放回已确认值」，在这里等于让**屏幕比磁盘更旧**——作者
+   * 会照着屏幕再敲一遍已经在包里的字，而那是这条横条本来要防的事。
+   *
+   * **B 的已知代价（写下来，本单不改）。** 抛点在 `confirm` 里或它前后时，这一槽的
+   * 已确认值可能没能推进，而这一笔又被标成「等重发」（`keepFailed`），于是同一份
+   * 内容会再发一次。**重发是否幂等取决于各槽自己的 `send`**，这一单没有去统一它。
+   *
+   * **还剩一层没堵。** `catch` 自己调的 `handleFailure`（它会调到各槽的 `restore`，
+   * 以及 `onFailure` / `status` 这些 React setState）如果**再**抛，链照样会断。那是
+   * 比今天小得多的一块面，也不在这两条裁决里，所以**没有顺手加一层 `catch` 去吞
+   * 它**——吞了就又回到「异常被咽掉、屏幕什么都不说」那条路上。
    */
   const submit = (
     describe: WriteDescription,
@@ -349,6 +626,13 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
     outstanding += 1;
     status("saving");
     chain = chain.then(async () => {
+      /**
+       * 这一笔到底有没有发出去、并且被服务端点了头。`catch` 全靠它分 A / B。
+       *
+       * **它只在确定点头之后才翻成 true**：`run()` 自己抛、epoch 对不上、
+       * `result.ok` 为假，都还是 false。一处写，一处读，没有第二个说法。
+       */
+      let landed = false;
       try {
         if (at !== epoch) return;
         const result = await run();
@@ -359,12 +643,26 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
           handleFailure(result.failure, describe, mode, slot, keepPending);
           return;
         }
+        landed = true;
         handleSuccess(result.revision, slot, confirm);
+      } catch (error) {
+        // 并进同一条失败路径：本地状态照 A / B 处置，横条照常挂上，**链继续走**。
+        handleFailure(
+          { kind: LOCAL_THROW_KIND, detail: threwMessage(error) },
+          describe,
+          landed ? "landed" : mode,
+          slot,
+          keepPending,
+        );
       } finally {
         outstanding -= 1;
         // 链真的空了、而且没有挂着的失败，才敢说「已保存」——中间那些成功只是
         // 路过，而 `error` 不能被一句迟到的 `saved` 盖掉。
-        if (outstanding === 0 && !failed) status("saved");
+        //
+        // **合并器也要空。** 一笔立刻发出去的写入落库了，不代表还等在防抖里的
+        // 那句话也落库了：它们是两回事，而顶栏只有一颗点。漏掉这个条件，作者
+        // 敲完字随手点一下别的东西，顶栏就会替一句还在内存里的话打包票。
+        if (outstanding === 0 && pending.size === 0 && !failed) status("saved");
       }
     });
   };
@@ -392,13 +690,19 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
     }
   };
 
-  const register = <T,>(spec: SlotSpec<T>): Slot<T> => {
+  const register = <T,>(spec: SlotSpec<T>): Slot<T> | ReservedSlot => {
+    const live = spec.live ?? true;
     const state: SlotState<T> = {
       spec,
+      live,
       confirmed: spec.initial,
       keepFailed: false,
     };
     slots.push(state as SlotState<unknown>);
+
+    // 还没接上链的片只登记，不给入口。类型上它拿到的是 `ReservedSlot`，所以这
+    // 不是运行时才发现的事——接变更函数的那一波改不了 `live` 就编译不过。
+    if (!live) return { reserved: true };
 
     const slotWrite = (job: SlotWriteJob<T>) => {
       const mode = job.failureMode ?? "rollback";
@@ -432,6 +736,15 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
         describe: job.describe,
         mode: job.failureMode ?? "rollback",
       });
+      /**
+       * **进了合并器就算「保存中」，不必等它真的发出去**（design.md 4.1：saving
+       * 是「链上有未完成的写入，**或防抖里有待发的补丁**」）。
+       *
+       * 这 300 毫秒正是顶栏最该说实话的时候：作者刚敲完一句，屏幕上有、磁盘上
+       * 没有。等到请求发出去才转「保存中」，顶栏就会在这段窗口里显示绿色的
+       * 「已保存」——那是它存在的理由被反过来用了。
+       */
+      status("saving");
       stopTimer();
       timer = setTimeout(flushPending, WRITE_DELAY);
     };
@@ -445,15 +758,67 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
     };
   };
 
+  /**
+   * 见 `WriteQueue.settle`。
+   *
+   * 等的是**这一刻**的 `chain`：`flushPending()` 把合并器里的推上链之后，`chain` 的尾巴就是这一刻挂着的
+   * 最后一笔，`then` 在它（以及排在它前面、还在飞的每一笔）落定之后才跑。之后再排进来的不等——那是
+   * 作者等的这一下之后又做的事，不在这次要问的范围里。
+   */
+  const settle = (): Promise<boolean> | null => {
+    const keeping = () => slots.some((slot) => slot.keepFailed);
+    if (pending.size === 0 && outstanding === 0 && !keeping()) return null;
+    const before = failures;
+    flushPending();
+    return chain.then(() => failures === before && !keeping());
+  };
+
   const queue: WriteQueue = {
-    register,
+    register: register as WriteQueue["register"],
     write: (job) => {
       // 多片：失败时所有槽一起回滚，所以不绑在某一槽上。
       submit(job.describe, "rollback", null, job.send, () => job.confirm());
     },
     flush: flushPending,
+    settle,
     retry: flushPending,
+    /**
+     * 四件一起做，一个请求都不发。每一件为什么缺不得，见 `WriteQueue.resetConfirmed`。
+     *
+     * **它不碰任何一槽的 `confirmed`**：新包长什么样只有调用方知道，所以那一步是
+     * 调用方紧接着的逐槽 `commit`。这里做的全是「把还指着旧包的引线拆掉」。
+     */
+    resetConfirmed: () => {
+      // 一：在途作废。排在这之前发出去、还没回来的那些，回来时 epoch 已经对不上，
+      // 于是既不 confirm 也不触发回滚——它们算的是另一个包里的事。
+      epoch += 1;
+      // 二：合并器清空。压在防抖里的是**旧包的内容**，让它到点自己发出去，就是拿
+      // 还原前的字覆盖作者刚还原出来的包。
+      pending.clear();
+      stopTimer();
+      // 三：所有槽的 keep 失败清掉。那次失败属于旧世界；留着它，这一槽会永远被
+      // 排除在回滚之外（规格 5.2 第 2 条），从此和磁盘各走各的。
+      for (const slot of slots) slot.keepFailed = false;
+      /**
+       * 四：上一次失败的痕迹收干净。**横条、顶栏那颗点、链自己记着的 `failed`
+       * 是同一件事的三个说法**——留下任意一个，作者看到的就是一句讲已经不存在的
+       * 那个包的话。新包是刚从磁盘读出来的，屏幕上每一个字都在包里，`idle` 说的
+       * 正是这件事：这个包载入之后一次都还没写过。
+       */
+      failed = false;
+      handlersRef.current.onFailure(null, false);
+      status("idle");
+    },
   };
+  // 上面那个 effect 的正文。`pending` 和 `stopTimer` 到这一行才都在手上。
+  // 两件事缺一不可，理由是它们守的不是同一个洞：清合并器守的是「有人拿着这个
+  // queue 在卸载之后又调了一次 `flush`」，停定时器守的是「这一屏关掉之后还在这台
+  // 机器上留着一个到点要跑的回调」。
+  disposeRef.current = () => {
+    pending.clear();
+    stopTimer();
+  };
+
   queueRef.current = queue;
   return queue;
 }

@@ -1,0 +1,389 @@
+{
+  "why": "全书关键词检索黄金合同。时间点 id 故意让字符串序 a-time,z-time 与故事时间序 z-time,a-time 相反；查询同时覆盖六个域、重复计数、关系显示名、纲目和卡片快照。",
+  "work": {
+    "title": "检索之书",
+    "revision": 0,
+    "volumes": [
+      {
+        "id": "v1",
+        "position": 0,
+        "title": "星火卷",
+        "outline": "卷纲藏着星火"
+      }
+    ],
+    "chapters": [
+      {
+        "id": "c1",
+        "volumeId": "v1",
+        "position": 0,
+        "title": "星火初见",
+        "outline": "章纲安排星火归来",
+        "wordCount": 0,
+        "version": 0,
+        "timePointId": null,
+        "beats": [],
+        "text": "前文铺垫。星火照亮长街，后来星火又照亮城门。"
+      },
+      {
+        "id": "c2",
+        "volumeId": "v1",
+        "position": 1,
+        "title": "长段星火",
+        "outline": "",
+        "wordCount": 0,
+        "version": 0,
+        "timePointId": null,
+        "beats": [],
+        "text": "长段开始甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲星火乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙。"
+      },
+      {
+        "id": "c3",
+        "volumeId": "v1",
+        "position": 2,
+        "title": "双次星火",
+        "outline": "",
+        "wordCount": 0,
+        "version": 0,
+        "timePointId": null,
+        "beats": [],
+        "text": "首次窗口丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙星火丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁中间戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊戊星火己己己己己己己己己己己己己己己己己己己己己己己己己己己己己己己己己己己。"
+      },
+      {
+        "id": "c4",
+        "volumeId": "v1",
+        "position": 3,
+        "title": "开头星火",
+        "outline": "",
+        "wordCount": 0,
+        "version": 0,
+        "timePointId": null,
+        "beats": [],
+        "text": "星火开头庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚。"
+      }
+    ],
+    "timeNodes": [
+      {
+        "id": "z-time",
+        "parentId": null,
+        "position": 0,
+        "kind": "point",
+        "title": "早时",
+        "description": ""
+      },
+      {
+        "id": "a-time",
+        "parentId": null,
+        "position": 1,
+        "kind": "point",
+        "title": "晚时",
+        "description": ""
+      }
+    ],
+    "lines": [
+      {
+        "id": "line1",
+        "position": 0,
+        "title": "主线",
+        "color": "#000000"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "n1",
+        "lineId": "line1",
+        "parentId": null,
+        "position": 0,
+        "title": "追查星火",
+        "body": "计划围绕星火推进",
+        "textRefs": [],
+        "timePointId": null
+      }
+    ],
+    "concepts": [
+      {
+        "id": "ca",
+        "title": "沈砚",
+        "type": "人物",
+        "description": "他看见星火。",
+        "snapshots": {
+          "a-time": "晚时星火已熄",
+          "z-time": "早时星火初燃"
+        },
+        "existsFrom": null,
+        "existsUntil": null
+      },
+      {
+        "id": "cb",
+        "title": "长街",
+        "type": "地点",
+        "description": "星火经过的地方",
+        "snapshots": {},
+        "existsFrom": null,
+        "existsUntil": null
+      }
+    ],
+    "relations": [
+      {
+        "id": "r1",
+        "aId": "ca",
+        "bId": "cb",
+        "type": "到访",
+        "directed": true,
+        "description": "星火之夜建立联系",
+        "snapshots": {
+          "a-time": "晚时仍记得星火",
+          "z-time": "早时循着星火前行"
+        },
+        "existsFrom": null,
+        "existsUntil": null
+      }
+    ],
+    "materials": [
+      {
+        "id": "m1",
+        "position": 0,
+        "title": "星火考据",
+        "useWhen": "写到星火时参考",
+        "body": "资料正文记录星火来源"
+      }
+    ]
+  },
+  "query": "星火",
+  "limit": 50,
+  "expect": {
+    "query": "星火",
+    "truncated": false,
+    "hits": [
+      {
+        "kind": "chapter",
+        "id": "c1",
+        "title": "星火初见",
+        "path": "星火卷 / 星火初见",
+        "field": "title",
+        "timePointId": null,
+        "count": 1,
+        "excerpt": "星火初见"
+      },
+      {
+        "kind": "chapter",
+        "id": "c1",
+        "title": "星火初见",
+        "path": "星火卷 / 星火初见",
+        "field": "text",
+        "timePointId": null,
+        "count": 2,
+        "excerpt": "前文铺垫。星火照亮长街，后来星火又照亮城门。"
+      },
+      {
+        "kind": "chapter",
+        "id": "c1",
+        "title": "星火初见",
+        "path": "星火卷 / 星火初见",
+        "field": "outline",
+        "timePointId": null,
+        "count": 1,
+        "excerpt": "章纲安排星火归来"
+      },
+      {
+        "kind": "chapter",
+        "id": "c2",
+        "title": "长段星火",
+        "path": "星火卷 / 长段星火",
+        "field": "title",
+        "timePointId": null,
+        "count": 1,
+        "excerpt": "长段星火"
+      },
+      {
+        "kind": "chapter",
+        "id": "c2",
+        "title": "长段星火",
+        "path": "星火卷 / 长段星火",
+        "field": "text",
+        "timePointId": null,
+        "count": 1,
+        "excerpt": "…甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲星火乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙…"
+      },
+      {
+        "kind": "chapter",
+        "id": "c3",
+        "title": "双次星火",
+        "path": "星火卷 / 双次星火",
+        "field": "title",
+        "timePointId": null,
+        "count": 1,
+        "excerpt": "双次星火"
+      },
+      {
+        "kind": "chapter",
+        "id": "c3",
+        "title": "双次星火",
+        "path": "星火卷 / 双次星火",
+        "field": "text",
+        "timePointId": null,
+        "count": 2,
+        "excerpt": "…丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙星火丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁…"
+      },
+      {
+        "kind": "chapter",
+        "id": "c4",
+        "title": "开头星火",
+        "path": "星火卷 / 开头星火",
+        "field": "title",
+        "timePointId": null,
+        "count": 1,
+        "excerpt": "开头星火"
+      },
+      {
+        "kind": "chapter",
+        "id": "c4",
+        "title": "开头星火",
+        "path": "星火卷 / 开头星火",
+        "field": "text",
+        "timePointId": null,
+        "count": 1,
+        "excerpt": "星火开头庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚…"
+      },
+      {
+        "kind": "volume",
+        "id": "v1",
+        "title": "星火卷",
+        "path": "",
+        "field": "title",
+        "timePointId": null,
+        "count": 1,
+        "excerpt": "星火卷"
+      },
+      {
+        "kind": "volume",
+        "id": "v1",
+        "title": "星火卷",
+        "path": "",
+        "field": "outline",
+        "timePointId": null,
+        "count": 1,
+        "excerpt": "卷纲藏着星火"
+      },
+      {
+        "kind": "planNode",
+        "id": "n1",
+        "title": "追查星火",
+        "path": "主线 / 追查星火",
+        "field": "title",
+        "timePointId": null,
+        "count": 1,
+        "excerpt": "追查星火"
+      },
+      {
+        "kind": "planNode",
+        "id": "n1",
+        "title": "追查星火",
+        "path": "主线 / 追查星火",
+        "field": "body",
+        "timePointId": null,
+        "count": 1,
+        "excerpt": "计划围绕星火推进"
+      },
+      {
+        "kind": "concept",
+        "id": "ca",
+        "title": "沈砚",
+        "path": "",
+        "field": "description",
+        "timePointId": null,
+        "count": 1,
+        "excerpt": "他看见星火。"
+      },
+      {
+        "kind": "concept",
+        "id": "ca",
+        "title": "沈砚",
+        "path": "",
+        "field": "snapshot",
+        "timePointId": "z-time",
+        "count": 1,
+        "excerpt": "早时星火初燃"
+      },
+      {
+        "kind": "concept",
+        "id": "ca",
+        "title": "沈砚",
+        "path": "",
+        "field": "snapshot",
+        "timePointId": "a-time",
+        "count": 1,
+        "excerpt": "晚时星火已熄"
+      },
+      {
+        "kind": "concept",
+        "id": "cb",
+        "title": "长街",
+        "path": "",
+        "field": "description",
+        "timePointId": null,
+        "count": 1,
+        "excerpt": "星火经过的地方"
+      },
+      {
+        "kind": "relation",
+        "id": "r1",
+        "title": "沈砚 ↔ 长街",
+        "path": "",
+        "field": "description",
+        "timePointId": null,
+        "count": 1,
+        "excerpt": "星火之夜建立联系"
+      },
+      {
+        "kind": "relation",
+        "id": "r1",
+        "title": "沈砚 ↔ 长街",
+        "path": "",
+        "field": "snapshot",
+        "timePointId": "z-time",
+        "count": 1,
+        "excerpt": "早时循着星火前行"
+      },
+      {
+        "kind": "relation",
+        "id": "r1",
+        "title": "沈砚 ↔ 长街",
+        "path": "",
+        "field": "snapshot",
+        "timePointId": "a-time",
+        "count": 1,
+        "excerpt": "晚时仍记得星火"
+      },
+      {
+        "kind": "material",
+        "id": "m1",
+        "title": "星火考据",
+        "path": "",
+        "field": "title",
+        "timePointId": null,
+        "count": 1,
+        "excerpt": "星火考据"
+      },
+      {
+        "kind": "material",
+        "id": "m1",
+        "title": "星火考据",
+        "path": "",
+        "field": "useWhen",
+        "timePointId": null,
+        "count": 1,
+        "excerpt": "写到星火时参考"
+      },
+      {
+        "kind": "material",
+        "id": "m1",
+        "title": "星火考据",
+        "path": "",
+        "field": "body",
+        "timePointId": null,
+        "count": 1,
+        "excerpt": "资料正文记录星火来源"
+      }
+    ]
+  }
+}

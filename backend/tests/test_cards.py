@@ -12,6 +12,31 @@ CONCEPT_ID = "01JAAAAAAABBBBBBBBBBBBBBBB"
 RELATION_ID = "01JRRRRRRRRRRRRRRRRRRRRRRR"
 
 
+def test_card_existence_impact_uses_nested_point_order_and_proposed_range(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    card_id = CONCEPT_ID
+    assert client.post("/concepts", json={"id": card_id, "title": "卡", "type": "人物", "description": "初始"}).status_code == 200
+    for time_id in ("t1", "t2", "t3"):
+        assert client.put(f"/cards/concept/{card_id}/text", json={"timePointId": time_id, "text": time_id}).status_code == 200
+    response = client.get(f"/cards/concept/{card_id}/existence-impact", params={"exists_from": "t2"})
+    assert response.status_code == 200
+    assert response.json() == {"snapshotsOutsideRange": 1}
+    assert client.get(f"/cards/concept/{card_id}/existence-impact", params={"exists_from": "missing"}).status_code == 422
+    folder = client.get("/work").json()["timeNodes"][0]["id"]
+    assert client.get(f"/cards/concept/{card_id}/existence-impact", params={"exists_from": folder}).status_code == 422
+
+
+def test_card_existence_impact_is_read_only_and_supports_both_bounds(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    assert client.post("/concepts", json={"id": CONCEPT_ID, "title": "卡", "type": "人物", "description": "初始"}).status_code == 200
+    for time_id in ("t1", "t2", "t3"):
+        client.put(f"/cards/concept/{CONCEPT_ID}/text", json={"timePointId": time_id, "text": time_id})
+    before = client.get("/work").content
+    assert client.get(f"/cards/concept/{CONCEPT_ID}/existence-impact", params={"exists_from": "t2", "exists_until": "t2"}).json() == {"snapshotsOutsideRange": 2}
+    assert client.get(f"/cards/concept/{CONCEPT_ID}/existence-impact").json() == {"snapshotsOutsideRange": 0}
+    assert client.get("/work").content == before
+
+
 def test_card_writes_round_trip_and_overwrite_snapshots(seeded: Path) -> None:
     client = TestClient(create_app(seeded))
     assert client.post("/concepts", json={"id": CONCEPT_ID, "title": "新概念", "type": "人物", "description": "初始"}).json() == {"revision": 1}

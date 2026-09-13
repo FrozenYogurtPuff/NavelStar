@@ -1,18 +1,39 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { manuscriptCharacterCount } from "../manuscript";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { ChapterHistoryPanel } from "../history/ChapterHistoryPanel";
+import { useDraftHistory } from "../draftHistory";
+import { FindReplaceBar } from "../FindReplaceBar";
+import { ManuscriptToolbar } from "../ManuscriptToolbar";
+import { manuscriptCharacterCount, quotedText } from "../manuscript";
 import {
+  afterIdOf,
+  chapterHeading,
+  // 本文件里 `chapterLabel` 已经是那行小字的名字，进口时改个名，免得两者对撞。
+  chapterLabel as modelChapterLabel,
   nodeById,
   nodeLabel,
+  planAfterIdOf,
   planNodeNumberLabel,
+  planPositionAfter,
   project,
+  refOrdinalAt,
+  relationLabel,
+  subtreeOf,
   tensedCardById,
+  positionAfter,
   tensedCards,
   timeTitle,
+  versionAt,
+  volumeBuckets,
+  UNNAMED_CHAPTER,
 } from "../model";
 import { applyContextOverrides, useChapter, useSession } from "../session";
+import { NewStoryLineField, WorkTitleField } from "./Onboarding";
+import { useExistenceGate } from "./ExistenceHost";
 import { usePicker } from "./PickerHost";
 import { TreePicker } from "./TreePicker";
-import { buildContextList, renderContextList } from "../contextList";
+import { focusables, trapTarget } from "../settings/focusTrap";
+import { buildContextList, renderContextList, selectionQuote } from "../contextList";
 import type {
   ContextEntry,
   ContextList,
@@ -20,25 +41,271 @@ import type {
 } from "../contextList";
 import { defaultMoments } from "../pickers";
 import type { PickerRow } from "../pickers";
-import type { Work } from "../types";
+import type {
+  Chapter,
+  ManuscriptSelection,
+  NarrativePoint,
+  Work,
+} from "../types";
 import type { StoryTime } from "../model";
 import {
   PlainTextManuscript,
   type ManuscriptBeatBand,
-  type ManuscriptSelection,
+  type ManuscriptReveal,
 } from "../PlainTextManuscript";
-import { CARET_OPEN, Chevron, Glyph, Kicker, Rule, Tag, TinyButton } from "../ui";
+import {
+  CARET_OPEN,
+  Chevron,
+  DISCLOSURE_MARK,
+  Glyph,
+  Kicker,
+  Tag,
+  TinyButton,
+} from "../ui";
+import { CollabThread, type PendingAsk } from "../agent/CollabThread";
+import { ComposerSlotProvider } from "../agent/composerSlot";
+import { NameDialog } from "../NameDialog";
+import { CollabHistory } from "../agent/CollabHistory";
+import type {
+  LookupCardLabel,
+  LookupPlanNodeDescendantCount,
+} from "../agent/toolSummary";
+import {
+  ChangeListPanel,
+  type ChangeListPanelProps,
+  type ChangePreview,
+} from "../agent/ChangeListPanel";
+import type { ChapterDeleteImpact } from "../api/writes";
+import { PreviewManuscript } from "./PreviewManuscript";
+import { chapterFocus, liveNowTimeId } from "../agent/focus";
+import { activeThreadFor, newThreadId, useResolveThreadPin } from "../agent/activeThread";
+import { cardDescriptionKey } from "../changeList";
+import type { ChangeApply, WorkText } from "../changeList";
+import {
+  SidebarBanner,
+  SidebarHeader,
+  UnifiedSidebar,
+  type SidebarReveal,
+  type SidebarSection,
+  useSectionOpen,
+} from "./UnifiedSidebar";
+
+/**
+ * 卷与章树上那一行小字：这一卷 / 这一章的纲目，**只取第一行**。
+ *
+ * 这里是预览，不是摘要——一整段卷纲塞进 232px 的侧栏，这棵树就不再是一棵树了。
+ * 第二行往下去故事计划的「卷与章」那一格看，右边那个箭头就是去那里的路。
+ *
+ * 纲目是空的（或者第一行本来就没有字）就**整行不画**，不画「还没写」占位：这棵树
+ * 是作者一天里看得最多的一片，在一部还没写完的书上，每一行底下重复一遍他本来就
+ * 知道的事，那不是提示，那是噪音。行高也跟着少一行，行数才对得上有几条纲目。
+ */
+function OutlinePreview({ outline }: { outline: string }) {
+  const first = outline.split("\n")[0];
+  if (first.trim() === "") return null;
+  return (
+    <span className="block truncate text-[12px] leading-4 text-[#a79b8d]">
+      {first}
+    </span>
+  );
+}
+
+/**
+ * 删这一章之前，先把代价摆到作者眼前。
+ *
+ * **这一段是从大纲那一格整段搬过来的**（`VolumesWorkbench`），因为按钮搬过来了；
+ * 删章的入口只有一个，摆它的那句话也就只该有一份。搬家没改一个字的措辞，理由在下
+ * 面每一段里各自写着。
+ *
+ * 版式照「删时间点」那一处（`TimelineWorkbench` 的 `confirmDeletePoint`）：标题、
+ * 空行、「会受影响：」、缩进两格的那几行数、空行、一句收尾。同一件事在两个地方长
+ * 成两个样子，作者第二次读的时候得重新认一遍。
+ *
+ * **数是 0 的那一行照样印。**「0 处对应正文会消失」是一句有用的话：它回答的正是
+ * 作者按下去之前心里的那个问题，答案是「这一项不用担心」。少印一行，作者得自己数
+ * 缺了哪一项才知道那一项是 0——而他多半不会去数。（删线那一处的规矩正好相反：
+ * 它的模型只含真实级联的两级，节拍与协作脉络压根不在回包里。）
+ *
+ * **最后那一句不许删。** 协作脉络本身不跟着删：`CollabHistory` 里那条脉络照样列
+ * 出来，写明「已删除的章」，记录还在、能读不能接着说。不说这一句，作者会以为自己
+ * 刚刚顺手删掉了一段谈过的话。
+ *
+ * `impact` 是 `null` 表示这一次没能算出来（预检读失败）。**不许当成 0 放行，也不
+ * 拦住不让删**——摆确认，在这一格里明说这次没算出来，让作者自己决定（同
+ * `ExistenceHost` 那道门的裁决）。当成 0 放行是把一次「不知道」画成了「没事」。
+ */
+function confirmDeleteChapter(
+  title: string,
+  impact: ChapterDeleteImpact | null,
+): boolean {
+  const affected =
+    impact === null
+      ? ["  这次没能算出来会带走多少东西。"]
+      : [
+          `  ${impact.textRefs} 处对应正文会消失`,
+          `  ${impact.planNodes} 条计划安排会少掉它们的对应处`,
+          `  ${impact.beats} 个节拍会跟着删掉`,
+          `  ${impact.threads} 条协作脉络会失去它钉着的这一章`,
+        ];
+  return window.confirm(
+    [
+      `删除「${title}」？`,
+      "",
+      "会受影响：",
+      ...affected,
+      "",
+      "这一章的正文会一起删掉。协作脉络本身不删，还能读。",
+    ].join("\n"),
+  );
+}
+
+/**
+ * 「去故事计划里改这一段纲目」——作者的原话是「点击右侧的箭头可以跳转到故事计划
+ * 对应的卷与章的地方编辑」。
+ *
+ * **写没写过都在。** 只给有纲目的那几行画箭头，等于让作者先猜哪一行点得动，而还
+ * 没写的那几行正是最需要这条路的。样子沿用节点详情里「跳转到第 N 处对应正文」那
+ * 个方块箭头——同一件事在应用里只有一种画法。
+ *
+ * 给了 `onDelete` 就多长出一个 ×，和 ↗ 分踞这一行的**右上角与右下角**——作者
+ * 2026-09-09 的原话：「即章节标题右上角 ↗ 右下角 x」。两条规矩缺一不可：
+ *
+ * - **× 不是 ↗ 的孩子，也不是那一行主按钮的孩子。** 按钮套按钮不是 DOM 里有的东
+ *   西（同 `VariantA` 那个设定卡片的 `row`）。这里两颗都是那一行的兄弟，装在一根
+ *   `flex-col` 里，`self-stretch justify-between` 把它们顶到那一行的两头。
+ * - **两颗必须在对角，不能挨着。** 理由就是大纲那一格原本不肯放它的那一条：一次
+ *   奔着 ↗ 去的手滑，不能落在删章上。分踞上下两角之后这条反对意见才算被回答。
+ *
+ * **只有章给 ×，卷不给。** 这个组件两种 `scope` 都在用，而删卷是另一件事（一卷底
+ * 下那些章往哪去，没有人裁过）——所以门开在参数上、不开在 `scope` 的分支里：调用
+ * 处不传，卷那一支就长不出这颗按钮。
+ */
+function OutlineJump({
+  scope,
+  targetId,
+  title,
+  onDelete,
+}: {
+  scope: "volume" | "chapter";
+  targetId: string;
+  title: string;
+  onDelete?: () => void;
+}) {
+  const session = useSession();
+  const jump = (
+    <button
+      type="button"
+      aria-label={`去故事计划改「${title}」的${scope === "volume" ? "卷纲" : "章纲"}`}
+      onClick={() => session.openOutlineAt({ scope, id: targetId })}
+      /*
+       * 和底下那颗 × 同一套：平时是淡的，指到这一行才实（作者 2026-09-09：「这个图标
+       * 也改成 hover 上去显示」，「也」指的就是旁边那颗 ×）。`focus-visible` 那一支
+       * 管键盘，不然 Tab 走过来的人面对的是一颗看不见的按钮。
+       *
+       * **用 `opacity-0`，不是条件渲染、不是 `hidden`。** 那颗按钮一进一出就改行宽，
+       * 鼠标扫过整行的东西会左右跳；而且卷、章两行的 ↗ 右缘对齐（见下面卷那一行的
+       * `pr-1`）立刻作废——一边有元素一边没有，根本无从对齐。
+       *
+       * ~~`group-hover:` 要祖先上有 `group` 才生效。章那一行本来就有；**卷那一行是这
+       * 次跟着补上的**，漏了的话卷上这颗 ↗ 会永久不可见，而 jsdom 不算 CSS，整套单元
+       * 测试一条都不会红。~~
+       *
+       * **卷那一行 2026-09-12 起不再悬停显形**。作者原话：「原本的卷上hover出现的跳转
+       * 符号在+号右边，两个都设置为一直显示，不再响应hover事件hide&show。」——所以
+       * `scope === "volume"` 那一支不带 `opacity-0` / `focus-visible:` / `group-hover:`
+       * 这一套，一直是实的；卷那一行的 `group` 类跟着撤了（那一行子树里再没有别的
+       * `group-*` 用户）。**章那一行不动**：作者只说了卷，章上的 ↗ 和 × 照旧指到那一行
+       * 才显、`group` 类照旧在章那一行上。
+       */
+      className={`grid h-6 w-6 shrink-0 place-items-center rounded-md text-[#b3a89c] transition hover:bg-white hover:text-[#9a5a00]${
+        scope === "volume" ? "" : " opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
+      }`}
+    >
+      <Glyph name="arrow" />
+    </button>
+  );
+  if (onDelete === undefined) return jump;
+  return (
+    /*
+     * **这一摞就是章那一行的地板。** ↗ 是 `h-6`（24px）、× 是 `h-4`（16px），上下
+     * 叠着；作者 2026-09-09 说「章节的 item 的高度有点高了」的时候，量出来没有纲目
+     * 的那一行是 46px——不是里面那颗按钮撑的（`py-2` 时它只有 37px），是这一摞
+     * ~~`gap-0.5 py-0.5`~~ 加上 24+16 正好 46。只收里面那颗按钮的 `py`，没有纲目的
+     * 行一个像素都不会动。
+     *
+     * 所以把这一摞自己的 4px 上下内边距和 2px 间距撤掉，地板落到 40px。**两颗按钮
+     * 的尺寸一个都没动**：可点面积是这个仓库反复付过代价的东西，行矮下去不该拿它换。
+     * `justify-between` 还在——行被纲目撑高时，两颗仍旧一上一下贴着行的两端。
+     */
+    <span className="flex shrink-0 flex-col items-center justify-between self-stretch">
+      {jump}
+      {/* 平时是淡的，指到这一行才实：删章不该是一行里第二显眼的东西。
+          `focus-visible` 那一支管键盘——只靠 `group-hover` 的话，Tab 走过来的人
+          面对的是一颗看不见的按钮。 */}
+      <button
+        type="button"
+        aria-label={`删除「${title}」`}
+        onClick={onDelete}
+        className="grid h-4 w-4 shrink-0 place-items-center rounded text-[13px] leading-none text-[#bdb1a5] opacity-0 transition hover:bg-white hover:text-[#a66060] focus-visible:opacity-100 group-hover:opacity-100"
+      >
+        <Glyph name="close" />
+      </button>
+    </span>
+  );
+}
+
+/**
+ * 「+ 新增卷」点开的那个小窗：输入卷名，确认 / 取消（作者 2026-09-12：「点击后弹出窗口新建卷名」）。
+ *
+ * ~~**不是第三种长相。** 仓库里的弹窗是两族，这里两族各照一半……~~ 那一整段（外壳和键盘照
+ * `SettingsModal`、卡片和按钮照那几个确认框、为什么不整个照确认框）2026-09-12 随外壳一起搬进了
+ * `NameDialog.tsx`：书架最后一格「新建作品」（136）要同一个窗的样子和键盘，调度端：「照 129 那个
+ * 『+ 新增卷』弹窗的样子和键盘行为」。两处各写一份，改一处另一处就走样，所以外壳只有那一份，这里只给
+ * 卷名自己的那几样。
+ *
+ * 卷名**只去首尾空白**，不剥「第X卷」：卷名今天没有规范化规则，作者没裁。去完为空确认按不下去，
+ * 回车也不算数；会话那一头（`session.createVolume`）还有一道。
+ */
+function NewVolumeDialog({
+  onCancel,
+  onConfirm,
+}: {
+  onCancel: () => void;
+  onConfirm: (title: string) => void;
+}) {
+  return (
+    <NameDialog
+      title="新增卷"
+      fieldLabel="卷名"
+      placeholder="卷名"
+      problem={(value) => (value.trim() === "" ? "卷名不能是空的。" : null)}
+      onCancel={onCancel}
+      onConfirm={(value) => onConfirm(value.trim())}
+    />
+  );
+}
 
 function StructureTree({
   dimmed = false,
   onBeatSelect,
   onBeatModeClear,
   onBeatTitleConfirm,
+  onChapterCreate,
 }: {
   dimmed?: boolean;
   onBeatSelect?: (beatId: string) => void;
   onBeatModeClear?: () => void;
   onBeatTitleConfirm?: (beatId: string) => void;
+  /**
+   * 刚建出来的那一章的号，递给正文那一边。作者原话的最后一句：「此时正文章节部分
+   * 标题区域focus，可以更改标题。」——抬头在 `WriteSurface` 里，和这棵树是两个组件，
+   * 所以这一下只能从这里递出去。
+   *
+   * 递的地方是**点 `+` 那一处**，不是下面那个滚动 effect：往那个 effect 的依赖数组
+   * 里加一个每次渲染都新建的回调，树会在每一次重画时重新滚到底（它头上那段注释说
+   * 的正是这件事）；不加又是一处 lint 看得见的谎。
+   */
+  onChapterCreate?: (chapterId: string) => void;
 }) {
   const session = useSession();
   const { chapter } = useChapter();
@@ -51,8 +318,68 @@ function StructureTree({
   const [editingBeatId, setEditingBeatId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
   const [newBeatTitle, setNewBeatTitle] = useState("");
+  // 「添加节奏」那颗 ✓ 看不看得见、按不按得下，读的是**同一个**它。见那颗按钮里的注释。
+  const beatAddable = newBeatTitle.trim() !== "";
   const [colorBeatId, setColorBeatId] = useState<string | null>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
+  const treeRef = useRef<HTMLDivElement | null>(null);
+  /**
+   * 「刚建了一章」这一下。
+   *
+   * **点一下是一个动作，不是一份状态**——所以存的是个对象：每点一次
+   * `setJustCreated` 拿到的都是新的一个，`Object.is` 认不出来，下面那个 effect 一定
+   * 再跑一次。收成 `useState<string | null>` 装章号的话，连着建两章之间要是没别的
+   * 事发生（作者建完一章什么都没干，又建一章），第二下 React 当场 bail out，侧栏纹
+   * 丝不动。写法照 `VolumesWorkbench.tsx:120-127`。
+   *
+   * **依赖数组绝不能写「`chapters.length` 变了」**：删一章它也变，作者删掉中间某一
+   * 章之后侧栏会当场被拽到最后一行；正文里敲字让某一章字数变了，树也重画。滚动只该
+   * 跟着「刚建了一章」这一个事件走。
+   *
+   * 里面存的是新章的 id。这个 effect 只用它的**身份**，id 本身没读——~~留着是因为
+   * 「建完把正文那边的标题 focus 起来」要认它（作者原话的后半句），那一步等后端那条
+   * 改名路由，今天这棵树上还没有。~~ 那一步这一趟做了，但**没有走这里**：id 是在点
+   * `+` 的那一处直接递给 `onChapterCreate` 的（理由写在那个 prop 头上）。这里仍然只
+   * 管滚动。
+   */
+  const [justCreated, setJustCreated] = useState<{ id: string } | null>(null);
+  /** 「+ 新增卷」那个小窗开着没有。 */
+  const [creatingVolume, setCreatingVolume] = useState(false);
+
+  /**
+   * ~~建完把树滚到最后——新的一章就在那儿（落点是全书最后一格，见 `session.tsx` 的
+   * `createChapter`），不滚的话作者点完 + 屏幕上什么都没变。~~
+   *
+   * **2026-09-12 起「最后」不再是它。** 新的一章落在点的那一卷的末尾（不一定是全书最后），
+   * 新的一卷落在所有卷的最后（「未分卷」那一桶还在它下面）。所以改成**把刚建的那一行滚到树
+   * 的正中**：认的是那一行的 `data-tree-row`（卷那一行是卷 id、章那一行是章 id），算式照
+   * `VolumesWorkbench` 的 `scrollRowIntoPane` 的 `center` 那一支（`TreePicker` 是同一个）——
+   * 量那一行和树两个矩形、只写树这一个容器的 `scrollTop`。不滚的话作者点完屏幕上什么都没变。
+   *
+   * **只滚 `treeRef` 这一个容器，`scrollTop` 自己写。** 不用 `scrollIntoView`：它按
+   * 规范会把目标每一个可滚的祖先都滚一遍、`overflow: hidden` 的也在内，这一页上就
+   * 压着 `App.tsx` 最外面那层没有滚动条的 `relative h-full overflow-hidden`（同一个
+   * 毛病作者 2026-09-09 已经在时间轴和时间点选择器上撞过两次）。
+   *
+   * ~~递一个**必定越界**的 `scrollHeight` 进去，意思就是「到底」：浏览器把它夹到
+   * `scrollHeight - clientHeight`。这里不自己减一遍 `clientHeight`——夹的规则只该有
+   * 一份。~~ jsdom 没有排版，`getBoundingClientRect` 全是 0、`scrollTop` 恒为 0，所以测试
+   * 钉得住的是「写的是树这一个容器、量的是刚建的那一行」（`scrollProbe` 的 `scrolledRow`）；
+   * 真数字在浏览器里量。
+   */
+  useEffect(() => {
+    if (justCreated === null) return;
+    const tree = treeRef.current;
+    if (tree === null) return;
+    const row = Array.from(tree.querySelectorAll<HTMLElement>("[data-tree-row]")).find(
+      (one) => one.dataset.treeRow === justCreated.id,
+    );
+    if (row === undefined) return;
+    const rect = row.getBoundingClientRect();
+    const treeRect = tree.getBoundingClientRect();
+    const top = rect.top - treeRect.top + tree.scrollTop;
+    tree.scrollTop = Math.max(0, top - (treeRect.height - rect.height) / 2);
+  }, [justCreated]);
 
   useEffect(() => {
     if (editingBeatId === null) return;
@@ -82,6 +409,28 @@ function StructureTree({
     setEditingBeatId(null);
   };
 
+  /**
+   * 按卷分组，末尾多一个「未分卷」桶（岔路 B-甲）。规则本身连同它的来由都搬进了
+   * `model.ts` 的 `volumeBuckets`——计划页的「卷与章」那一格问的是同一件事，两边
+   * 各写一份，迟早有一边先学会「未分卷也有卷纲」。
+   */
+  const buckets = volumeBuckets(session.planWork);
+  /**
+   * 书里一个卷都没有吗。作者 2026-09-12：「一个卷都没有时，章建进「未分卷」；有了卷以后只建进
+   * 卷里。」——判的是「书里有没有卷」，不是「未分卷」这三个字：真的卷也可以叫「未分卷」。
+   */
+  const noVolumes = session.planWork.volumes.length === 0;
+  /**
+   * 在某一卷（`null` = 「未分卷」那一组）的末尾建一章。三处入口共用：卷那一行的〔＋〕、书里还
+   * 没有卷时「未分卷」那一行的〔＋〕、空书引导那颗「建第一章」。其余跟从前抬头那颗〔＋〕一样：
+   * 树滚过去、正文那边的标题同时进编辑态——两件事一次点击里发生，所以并排写在这里。
+   */
+  const createChapterIn = (volumeId: string | null) => {
+    const id = session.createChapter("新的一章", volumeId);
+    setJustCreated({ id });
+    onChapterCreate?.(id);
+  };
+
   return (
     <aside className="flex min-h-0 w-[232px] shrink-0 flex-col border-r border-[#d8cfc4] bg-[#f4f0ea] transition">
       <div
@@ -97,6 +446,15 @@ function StructureTree({
           <Glyph name="search" className="text-[18px]" />搜索全书
           <span className="ml-auto text-[12px] text-[#b4a99e]">⌘ K</span>
         </button>
+        {/*
+          这里原来还有第二颗——「章内查找」，紧挨着上面那颗，因为在作者脑子里它们是
+          一对。作者 2026-09-09 实测把它裁掉了（原话：「因此可以删去左上角的章内查找
+          搜索框。」），因为查找搬去了正文上头那条编辑按钮条，那里离要找的字更近。
+
+          **裁掉的只是这个入口，功能一个字没少**：同一个 `FindReplaceBar`、同一条
+          ⌘F、同一条 Esc，改在 `WriteSurface` 里由按钮条那颗「查找」开。上面那颗
+          「搜索全书」留在原地——它问的是整本书，不属于哪一块正文。
+        */}
       </div>
       <div
         className={`flex items-center justify-between px-4 pb-3 pt-4 transition ${
@@ -107,43 +465,163 @@ function StructureTree({
           <Kicker className="text-[#988d82]">作品结构</Kicker>
           <div className="mt-1 text-[14px] font-medium text-[#4f4842]">卷与章</div>
         </div>
-        <TinyButton className="h-7 w-7 rounded-lg bg-white p-0 text-[#977044] shadow-sm ring-1 ring-[#ded4c9]">
-          <Glyph name="plus" />
+        {/*
+          ~~新建章从前是树底下那一颗常驻按钮。作者 2026-09-09 实测把它挪到了这里
+          （原话：「最后，删掉这里的新建章，取而代之使用目前左侧右上角的 + 按钮实现
+          新建章。」）。~~
+
+          ~~`aria-label` 是这一趟新加的：这颗按钮身子里只有一个 `+` 字形，读屏器那边
+          读出来是一颗没有名字的按钮……~~
+
+          **作者 2026-09-12 把这一颗改了**，原话：「现在原本的+改成「+ 新增卷」，点击后弹
+          出窗口新建卷名。在卷上最右侧添加+号，点击+号后在该卷结尾新增章节。」——所以这里
+          **不再建章**：它印着「+ 新增卷」这几个字（作者写的就是这个，不是只剩一个 ＋ 字形，
+          可访问名也就是这几个字），点了开 `NewVolumeDialog`。建章挪到了每一卷那一行最右边的
+          〔＋〕上（见下面卷那一行）。
+
+          dimmed 那条约束没有丢，它长在外面那一行上：`pointer-events-none` 管到里面每一个
+          后代，`opacity-35` 也是整行一起淡。
+        */}
+        <TinyButton
+          onClick={() => setCreatingVolume(true)}
+          className="h-7 rounded-lg bg-white px-2.5 py-0 text-[12px] text-[#977044] shadow-sm ring-1 ring-[#ded4c9]"
+        >
+          + 新增卷
         </TinyButton>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-6">
+      <div ref={treeRef} className="min-h-0 flex-1 overflow-y-auto px-2 pb-6">
         {/* A package with nothing in it yet is the first one an author makes,
             so the tree says so rather than going blank and reading as a
-            failure to load. */}
+            failure to load.
+
+            这一支从「一句话」扩写成开工引导（岔路 C-甲，AC7）：空包上作者盯着的
+            就是这棵空树，所以三件事在这里同时摆出来。摆的是**常驻控件本身**，不是
+            它们的复制品——起名那个也长在顶栏、建线那个也长在计划页的「线」侧栏，
+            非空包里照样改得到（见 `Onboarding.tsx`）。第三件事就是~~下面那个常驻的
+            〔＋新建章〕~~~~上面「卷与章」右边那颗〔＋〕，不在这里再做一个。~~
+            2026-09-12 起「卷与章」右边那颗是「+ 新增卷」，不建章了——这句话再指着它就是假
+            的。所以第三件事在这里**自带一颗「建第一章」**：建进「未分卷」（作者同一天：「一
+            个卷都没有时，章建进「未分卷」」），走的是和卷上〔＋〕同一个 `createChapterIn`。 */}
         {session.planWork.volumes.length === 0 &&
           session.planWork.chapters.length === 0 && (
-            <p className="px-2.5 py-2 text-[13px] leading-6 text-[#a1968b]">
-              还没有卷章。
-            </p>
-          )}
-        {session.planWork.volumes.map((volume) => (
-          <div key={volume.id} className="mb-5">
             <div
-              className={`flex items-center gap-2 px-2 pb-2 text-[13px] font-semibold text-[#766b60] transition ${
-                dimmed ? "opacity-35" : ""
+              data-testid="empty-onboarding"
+              className="mb-3 rounded-xl border border-dashed border-[#d8cfc4] bg-white/50 px-3 py-3"
+            >
+              <p className="text-[13px] leading-6 text-[#a1968b]">
+                还没有卷章。这个包是空的——从下面三件事里挑一件开始，顺序随你。
+              </p>
+              <div className="mt-3">
+                <div className="text-[12px] text-[#988d82]">① 给作品起名</div>
+                <WorkTitleField
+                  className="mt-1 w-full rounded-md border border-dashed border-[#cfc4b8] px-2 py-1.5 text-[13px] text-[#645b53]"
+                  inputClassName="mt-1 w-full rounded-md border border-[#cfc4b8] px-2 py-1.5 text-[13px] text-[#4f4842]"
+                />
+              </div>
+              <div className="mt-3">
+                <div className="text-[12px] text-[#988d82]">② 建一条故事线</div>
+                <NewStoryLineField className="mt-1" />
+              </div>
+              <div className="mt-3">
+                <div className="text-[12px] text-[#988d82]">③ 建第一章</div>
+                {/* ~~「下面那个〔＋新建章〕」~~——按钮 2026-09-09 挪到了「卷与章」
+                    右边，这句话跟着改，不然它指着一个空地方。~~「上面『卷与章』右边那颗
+                    〔＋〕」~~ 2026-09-12 那一颗成了「+ 新增卷」，这里改成自带一颗。 */}
+                <button
+                  type="button"
+                  onClick={() => createChapterIn(null)}
+                  className="mt-1 w-full rounded-md border border-dashed border-[#cfc4b8] px-2 py-1.5 text-left text-[13px] text-[#645b53] transition hover:bg-white"
+                >
+                  建第一章
+                </button>
+                <p className="mt-1 text-[12px] leading-5 text-[#a1968b]">
+                  第一章先放在「未分卷」里，卷可以以后再用「+ 新增卷」分。
+                </p>
+              </div>
+            </div>
+          )}
+        {buckets.map((bucket) => (
+          <div key={bucket.key} className="mb-5">
+            {/*
+              ~~`group`：卷上那颗 ↗ 靠 `group-hover:` 显形（见 `OutlineJump`），没有
+              这个类它永久不可见——章那一行一直有，卷这一行是补的。~~ 2026-09-12 起卷上的
+              ↗ 和〔＋〕都常显（作者：「两个都设置为一直显示，不再响应hover事件hide&show」），
+              这一行子树里再没有 `group-*` 的用户（点、卷名、纲目预览、〔＋〕、↗ 挨个看过），
+              `group` 类跟着撤了。
+
+              右内边距从 `px-2`（8px）拆成 `pl-2 pr-1`（左 8px 不动，右 4px）：卷、章
+              两行在同一个 `.mb-5` 里同宽，章那一行是 `pr-1`，右边差 4px 就是作者
+              2026-09-09 说的「卷的右上箭头和章没有对齐」。**改的是卷这一边**：章那
+              一行的 `pr-1` 和它里面 `OutlineJump` 那根 `flex-col items-center` 的宽度
+              是配套的，动章要重配两处。
+            */}
+            <div
+              data-tree-row={bucket.volume?.id}
+              className={`flex items-center gap-2 pb-2 pl-2 pr-1 transition ${
+                dimmed ? "pointer-events-none opacity-35" : ""
               }`}
             >
-              <span className="h-1.5 w-1.5 rounded-full bg-[#d79a35]" />
-              {volume.title}
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#d79a35]" />
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate text-[13px] font-semibold text-[#766b60]">
+                  {bucket.title}
+                </span>
+                <OutlinePreview outline={bucket.volume?.outline ?? ""} />
+              </span>
+              {/* 「未分卷」是一个虚构的分组、不是一个卷：它没有大纲，也就没有
+                  「去改它的大纲」这个地方可以跳。这里判的是 `bucket.volume`，
+                  不是标题里那三个字——真的卷也可以叫「未分卷」。 */}
+              {/*
+                作者 2026-09-12：「在卷上最右侧添加+号，点击+号后在该卷结尾新增章节。原本的卷上
+                hover出现的跳转符号在+号右边」。所以这一行最右边是〔＋〕在左、↗ 在右，两颗都
+                常显；↗ 仍旧是这一行最后一个孩子、贴着右缘，卷、章两行 ↗ 的右缘对齐（上面
+                `pr-1` 那段）不受〔＋〕影响。
+
+                「未分卷」那一行**只在书里一个卷都没有时**挂〔＋〕（作者同一天：「一个卷都没有
+                时，章建进「未分卷」；有了卷以后只建进卷里。」）。判的是 `noVolumes`，不是标题。
+              */}
+              {(bucket.volume !== null || noVolumes) && (
+                <button
+                  type="button"
+                  aria-label={`在「${bucket.title}」末尾新建一章`}
+                  onClick={() => createChapterIn(bucket.volume?.id ?? null)}
+                  className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-[#b3a89c] transition hover:bg-white hover:text-[#9a5a00]"
+                >
+                  <Glyph name="plus" />
+                </button>
+              )}
+              {bucket.volume !== null && (
+                <OutlineJump
+                  scope="volume"
+                  targetId={bucket.volume.id}
+                  title={bucket.volume.title}
+                />
+              )}
             </div>
-            {session.planWork.chapters
-              .filter((item) => item.volumeId === volume.id)
-              .map((item) => (
-                <div key={item.id}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      session.setChapterId(item.id);
-                      session.setParagraph(null);
-                      session.setBeatId(null);
-                      onBeatModeClear?.();
-                    }}
-                    className={`group mb-1 flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left transition ${
+            {bucket.chapters.map((item) => {
+              /**
+               * 章那一行报的字数，和它底下节拍那一行报的，必须是同一份文本、同一把尺。
+               *
+               * 从前这里写的是 `item.wordCount` —— 服务端算好存在作品树上的那个数。
+               * 作者 2026-09-09 实测报的就是它：打字的时候章字数不动，节拍字数在动。
+               * 底下那一行一直是现算的（`session.drafts[item.id] ?? item.text` 过
+               * `manuscriptCharacterCount`），所以差的不是「热更新」这一件事，是**两行
+               * 各用各的口径**：一行读落库的数，一行读手上的草稿。
+               *
+               * 两件都跟着改：文本取草稿（没有草稿才退回落库的正文），数法用节拍那一行
+               * 用的同一个函数（不计空白）。合起来一章报的数就是它各节拍报的数之和，
+               * 作者打一个字两行一起动。
+               */
+              const itemText = session.drafts[item.id] ?? item.text;
+              const itemCount = manuscriptCharacterCount(
+                itemText,
+                0,
+                itemText.length,
+              );
+              return (
+                <div key={item.id} data-tree-row={item.id}>
+                  <div
+                    className={`group mb-1 flex items-center gap-1 rounded-lg pr-1 transition ${
                       dimmed ? "pointer-events-none opacity-35" : ""
                     } ${
                       item.id === currentChapterId
@@ -151,28 +629,111 @@ function StructureTree({
                         : "hover:bg-white/60"
                     }`}
                   >
-                    <span
-                      className={`text-[13px] ${
-                        item.id === currentChapterId
-                          ? "text-[#b87819]"
-                          : "text-[#a79b8d]"
-                      }`}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        session.setChapterId(item.id);
+                        session.setParagraph(null);
+                        session.setBeatId(null);
+                        onBeatModeClear?.();
+                      }}
+                      /*
+                       * `py-2` → `py-1`：作者 2026-09-09「可以适当减小显得紧凑一些」。
+                       * 上下各收 4px，有纲目的那一行 53 → 45。
+                       *
+                       * `self-stretch` 是跟着这一收补上的，不是顺手加的：外层是
+                       * `items-center`，按钮从前只有自己内容那么高（37px，行 46px），
+                       * 收成 29px 之后行里上下各会多出 5.5px 点不着的死区。撑满之后
+                       * 可点高度是整行的 40px——比改之前的 37px 还大一点。
+                       */
+                      className="flex min-w-0 flex-1 items-center gap-2 self-stretch rounded-lg px-2.5 py-1 text-left"
                     >
-                      {item.id === currentChapterId ? CARET_OPEN : "·"}
-                    </span>
-                    <span
-                      className={`min-w-0 flex-1 truncate text-[14px] ${
-                        item.id === currentChapterId
-                          ? "font-semibold text-[#2c3734]"
-                          : "text-[#645b53]"
-                      }`}
-                    >
-                      {item.title.replace(/^第.+章\s/, "")}
-                    </span>
-                    <span className="text-[12px] text-[#aaa095]">
-                      {item.wordCount || "—"}
-                    </span>
-                  </button>
+                      <span
+                        className={`text-[13px] ${
+                          item.id === currentChapterId
+                            ? "text-[#b87819]"
+                            : "text-[#a79b8d]"
+                        }`}
+                      >
+                        {item.id === currentChapterId ? CARET_OPEN : "·"}
+                      </span>
+                      {/* 编号与章名是两个 part，所以两个 span：编号走
+                          等宽数字 + 字距，章名走正文字号。同一个 <span> 里
+                          换不了字形。
+
+                          号那一格**留够两位数的宽再右对齐**，否则一位数的章和两
+                          位数的章，右边章名的左边缘差一个数字（作者 2026-09-10
+                          报的「对不齐啊」：《巡夜录》有 11 章，第 10 行起整列往
+                          右错开）。
+
+                          宽度是 `2ch + 0.16em` 而不是 `2ch`：`tracking-[0.08em]`
+                          在**每个**数字后面都补一格，所以两位数占的是
+                          2×(1ch + 0.08em)，只留 2ch 还差那两格字距。`tabular-nums`
+                          保证每个数字等宽，这笔账才算得准——别删它。
+
+                          是**最小**宽度不是固定宽度：写到第 100 章那一格自己撑
+                          开，撑开之后那一列一起右移，仍然是齐的。 */}
+                      <span
+                        className={`shrink-0 min-w-[calc(2ch+0.16em)] text-right text-[12px] font-semibold tabular-nums tracking-[0.08em] ${
+                          item.id === currentChapterId
+                            ? "text-[#8d7f6d]"
+                            : "text-[#b3a89c]"
+                        }`}
+                      >
+                        {chapterHeading(session.planWork, item.id).number}
+                      </span>
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span
+                          className={`truncate text-[14px] ${
+                            item.id === currentChapterId
+                              ? "font-semibold text-[#2c3734]"
+                              : "text-[#645b53]"
+                          }`}
+                        >
+                          {/* **只补名字这一半**，不走 `chapterLabel`：号已经由左
+                              边那一格单独画了（上面那个 `.number`），这里再拼一个
+                              进去就成了「3 第3章 青绫纸」。 */}
+                          {chapterHeading(session.planWork, item.id).name ||
+                            UNNAMED_CHAPTER}
+                        </span>
+                        <OutlinePreview outline={item.outline} />
+                      </span>
+                      {/*
+                        一个字都没有就**整格不渲染**（作者 2026-09-09：「没有字数的
+                        时候不显示 -」）。不是渲染空串：空串是一个没有字的元素，屏幕上
+                        看不出来，读屏器那边却还报得出一格。
+
+                        正文抬头那个「0 字」不跟着改：作者反对的是**那根破折号**，不是
+                        数字 0。抬头上「0 字」是一句读得出来的话；侧栏这里一根孤零零的
+                        「—」不是——它旁边没有任何字说明它在说什么。
+                      */}
+                      {itemCount > 0 && (
+                        <span className="text-[12px] text-[#aaa095]">
+                          {itemCount}
+                        </span>
+                      )}
+                    </button>
+                    {/* 这个 `title` 只进两句话——↗ 的读屏文本「去故事计划改
+                        「X」的章纲」，和 × 弹出来那句「删除「X」？」。两句都是一
+                        行字，旁边没有号；名字为空时括号里会是空的，作者在一个删除
+                        确认框上看不出自己要删的是哪一章。 */}
+                    <OutlineJump
+                      scope="chapter"
+                      targetId={item.id}
+                      title={modelChapterLabel(session.planWork, item.id)}
+                      /* 走的是**带影响预览**的那条路，不是裸 `deleteChapter(id)`：
+                         作者早先裁过「补删章，先给影响预览」，这一次只是把按钮挪
+                         了地方，那条裁决没跟着挪走。 */
+                      onDelete={() => {
+                        void session.deleteChapter(item.id, (impact) =>
+                          confirmDeleteChapter(
+                            modelChapterLabel(session.planWork, item.id),
+                            impact,
+                          ),
+                        );
+                      }}
+                    />
+                  </div>
                   {chapter !== null && item.id === chapter.id && (
                     <div className="mb-2 ml-5 border-l border-[#d8cfc4] pl-2">
                       {chapter.beats.map((beat, beatIndex) => {
@@ -180,7 +741,6 @@ function StructureTree({
                         const editing = editingBeatId === beat.id;
                         const color = beat.color;
                         const range = beat.range;
-                        const itemText = session.drafts[item.id] ?? item.text;
                         const characterCount =
                           range === null || range === undefined
                             ? 0
@@ -192,10 +752,28 @@ function StructureTree({
                         return (
                           <div
                             key={beat.id}
-                            className={`relative flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] transition ${
+                            /*
+                             * 右内边距从 `px-2`（8px）拆成 `pl-2 pr-1`（左 8px 不动，
+                             * 右 4px），和卷那一行同一个理由、同一个写法（见上面那一段
+                             * 「卷的右上箭头和章没有对齐」）——这一行右边那一条现在要和
+                             * 章那一行右边那一条按同样的四段拼出来，见底下那个占位。
+                             *
+                             * `hover:bg-white/60` 是作者 2026-09-09 要的（「节拍 hover
+                             * 到上面没有阴影，应该参考章的hover效果」）。**照抄章那一行
+                             * 没选中时的那一个类**，不是另调一个近似色：两行挨着，两种
+                             * 白就是两种东西。底下那个 `style` 只在选中时才写
+                             * `background`，所以没选中这一支不会被行内样式盖掉。
+                             *
+                             * ~~`hover:text-[#5a5149]`~~ 跟着删了：它从来没生效过。底下
+                             * `style` 里的 `color` 是行内样式，任何类都盖不过它——浏览器
+                             * 里指上去读到的是 `color(srgb 0.343 0.547 0.404)`（那句
+                             * `color-mix`），不是 `#5a5149`。留着就是一个没人知道还算不
+                             * 算数的类。
+                             */
+                            className={`relative flex w-full items-center gap-2 rounded-md py-1.5 pl-2 pr-1 text-left text-[13px] transition ${
                               active
                                 ? "z-20 font-medium opacity-100 shadow-sm"
-                                : "text-[#958a7f] hover:text-[#5a5149]"
+                                : "text-[#958a7f] hover:bg-white/60"
                             }`}
                             style={{
                               color: active
@@ -255,6 +833,23 @@ function StructureTree({
                                 {beat.title}
                               </span>
                             )}
+                            {/*
+                              作者 2026-09-09：「你看看，对不齐啊」——章那一行的字数
+                              右缘在 181，节拍这一行的在 215，差 34px。
+
+                              **这里不写 34。** 34 是两边各自算完之后的差，谁改了任何
+                              一边它当场就是错的。章那一行从右边缘往里数是四段：
+                              外层 `pr-1`（4）→ `OutlineJump` 的 `w-6`（24）→ 外层
+                              `gap-1`（4）→ 按钮的 `px-2.5` 右半边（10），合起来 42。
+                              这一条把**同样四段、同样的类**照原样摆一遍：行上的
+                              `pr-1`、这里的 `pr-2.5`、`gap-1`，加一个和 ↗ 同宽的
+                              `w-6` 占位。节拍没有 ↗/× 这两颗按钮，那一格就是空的——
+                              空的也得占着，不然右缘无从对齐。
+
+                              占位是 `aria-hidden` 的空 `<span>`：屏幕上什么都没有，
+                              读屏器那边也不多报一格。
+                            */}
+                            <span className="ml-auto flex shrink-0 items-center gap-1 pr-2.5">
                             {editing ? (
                               <button
                                 type="button"
@@ -263,25 +858,39 @@ function StructureTree({
                                   event.stopPropagation();
                                   confirmRename(beat.id);
                                 }}
-                                className="ml-auto grid h-5 w-5 place-items-center rounded-md bg-white/80 text-[14px] shadow-sm"
+                                className="grid h-5 w-5 place-items-center rounded-md bg-white/80 text-[14px] shadow-sm"
                               >
                                 ✓
                               </button>
                             ) : (
-                              <button
-                                type="button"
-                                aria-label={`节拍「${beat.title}」字数 ${characterCount}`}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  if (!active) onBeatSelect?.(beat.id);
-                                  setEditingBeatId(beat.id);
-                                  setEditingTitle(beat.title);
-                                }}
-                                className="ml-auto text-[12px] tabular-nums opacity-60"
-                              >
-                                {characterCount > 0 ? characterCount : "—"}
-                              </button>
+                              /*
+                                章那一行报不报数、节拍这一行报不报数，是**同一条规矩**
+                                ——上面那段注释说的「同一份文本、同一把尺」不只管数怎么
+                                算，也管什么时候不报。一个字都没有就整格不渲染。
+
+                                这一格的两个 0 没有分别：没有范围的节拍和有范围但一个字
+                                没写的节拍，从前印的都是同一根「—」，撤掉它没有抹掉任何
+                                今天分得开的区别。它也不是这一行唯一的点击目标——外层那个
+                                `<div>` 的 `onClick` 干的是同一件事（选中并改名）。
+                              */
+                              characterCount > 0 && (
+                                <button
+                                  type="button"
+                                  aria-label={`节拍「${beat.title}」字数 ${characterCount}`}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    if (!active) onBeatSelect?.(beat.id);
+                                    setEditingBeatId(beat.id);
+                                    setEditingTitle(beat.title);
+                                  }}
+                                  className="text-[12px] tabular-nums opacity-60"
+                                >
+                                  {characterCount}
+                                </button>
+                              )
                             )}
+                              <span aria-hidden className="w-6 shrink-0" />
+                            </span>
                             {colorBeatId === beat.id && (
                               <div
                                 className="absolute left-1 top-8 z-50 w-[164px] rounded-xl border border-[#ddd2c5] bg-[#fffdf9] p-2.5 shadow-xl"
@@ -350,28 +959,89 @@ function StructureTree({
                         <button
                           type="button"
                           aria-label="确认添加节奏"
-                          disabled={newBeatTitle.trim() === ""}
+                          disabled={!beatAddable}
                           onClick={addBeat}
-                          className="grid h-5 w-5 place-items-center rounded-md text-[14px] text-[#8e651f] disabled:text-[#b9aea3]"
+                          className={`${
+                            beatAddable ? "" : "invisible "
+                          }grid h-5 w-5 place-items-center rounded-md text-[14px] text-[#8e651f]`}
                         >
-                          {newBeatTitle.trim() === "" ? "—" : "✓"}
+                          {/*
+                            从前没输入的时候这里印的是一根「—」。作者 2026-09-09 已经
+                            为侧栏字数裁过一次：「没有字数的时候不显示 -」——一根旁边
+                            没有任何字说明它在说什么的破折号，读不出意思。这一颗是同一
+                            件事：它旁边那个输入框是空的，破折号不比 ✓ 多说明任何东西。
+
+                            按钮本身不撤（撤了这一行会左右跳），改成**一直是 ✓**。
+
+                            ~~空的时候 `disabled` 淡着：能不能按看颜色和光标。~~ ~~同一天
+                            作者又往前推了一步：「当且仅当添加节奏hover，并且上方输入文
+                            字后，对勾符号才可见。」——所以四格里只有「悬停 + 有字」那
+                            一格看得见，其余三格 `invisible`。~~ 淡色那一条是被那一步带着
+                            作废的，这一半今天仍然成立：`disabled` 的时候它根本不显形，
+                            `disabled:text-` 是一条永远看不到的样式，撤掉了就别加回来。
+
+                            **2026-09-11 作者把悬停那一半推翻了**：「只要添加节拍这里有
+                            字，右侧就要显示对勾。去掉hover判断机制。」——四格塌成两格：
+                            **有字就看得见，没字就 `invisible`，悬停不管。** 这一行原来带
+                            着一个 `group` 类，只为让这里的 `group-hover:` 认得祖先；那一
+                            支拆掉之后它没有别的用户（这一行的子树里只有 ＋、输入框和这颗
+                            按钮），跟着一起撤了。
+
+                            **是 `invisible` 不是不渲染**——撤掉这颗按钮，这一行的宽度
+                            会跟着输入框里有没有字左右跳，那正是上面刚为「一直是 ✓」付
+                            过的学费。
+
+                            「有字」是 `beatAddable`（`newBeatTitle.trim() !== ""`），
+                            `disabled` 读的也是它——**同一句判断**：分成两句的话，敲三个
+                            空格就会有一颗看得见、按下去没反应的 ✓。
+
+                            ~~`visibility: hidden` 的元素不在 Tab 序里，所以藏起来的这几格
+                            键盘走不到这颗按钮（这一点和 `:230` 那颗删除按钮不同，那颗
+                            用的是 `opacity-0`，藏着还能聚焦）。加节奏于是全靠输入框里
+                            那一下回车，它自己有一条判据钉着。~~ 2026-09-11 之后这句不对
+                            了：有字的时候 ✓ 看得见、在 Tab 序里，键盘**走得到**它。没字
+                            的时候它仍是 `invisible`、不在 Tab 序里——但那时它本来就
+                            `disabled`，走到了也按不下去，没少一条路。输入框里那一下回车
+                            照旧是最短的那一条，它自己有一条判据钉着。
+
+                            `disabled` 留着不动，它不是装饰：**看不看得见是样式那一侧的
+                            事，能不能按是行为这一侧的事**，两侧各挡一次。哪天有人把上
+                            面那个三元条件改松了，这一句还在原地拦着。
+                          */}
+                          ✓
                         </button>
                       </div>
                     </div>
                   )}
                 </div>
-              ))}
+              );
+            })}
           </div>
         ))}
-        <button
-          type="button"
-          className={`flex w-full items-center gap-2 rounded-lg border border-dashed border-[#cfc4b8] px-3 py-2 text-left text-[13px] text-[#a09284] hover:bg-white/50 ${
-            dimmed ? "pointer-events-none opacity-35" : ""
-          }`}
-        >
-          <Glyph name="plus" />新建章
-        </button>
+        {/*
+          ~~树底下那颗常驻的〔＋新建章〕~~ 撤了。作者 2026-09-09 实测：「删掉这里的
+          新建章，取而代之使用目前左侧右上角的 + 按钮实现新建章。」——它干的那件事
+          （连同「建完当场切过去」，AC5）原样搬到了上面「卷与章」右边那颗 + 上。
+
+          撤的是这个入口，不是这条路：同一个 `session.createChapter`、同一个默认名
+          「新的一章」。两颗一起留着不行——一颗在树里跟着滚、一颗在抬头上不动，作者
+          得先想「按哪一颗」，而它们做的是同一件事。
+
+          2026-09-12 又挪了一次：抬头那一颗成了「+ 新增卷」，建章落到每一卷那一行最右边的
+          〔＋〕上（书里还没有卷时是「未分卷」那一行、以及空书引导那颗「建第一章」）。
+        */}
       </div>
+      {creatingVolume && (
+        <NewVolumeDialog
+          onCancel={() => setCreatingVolume(false)}
+          onConfirm={(title) => {
+            const id = session.createVolume(title);
+            setCreatingVolume(false);
+            // 新的一卷排在所有卷的最后，把它那一行滚到树的正中（「未分卷」还在它下面）。
+            if (id !== null) setJustCreated({ id });
+          }}
+        />
+      )}
     </aside>
   );
 }
@@ -578,148 +1248,1130 @@ function CurrentStoryTimePicker({
   );
 }
 
-function SelectionPrompt({
-  selection,
-  clearSelection,
-  onSubmit,
-  submitted,
-  onAccept,
-}: {
-  selection: ManuscriptSelection;
-  clearSelection: () => void;
-  onSubmit: () => void;
-  submitted: boolean;
-  onAccept: () => void;
-}) {
-  const session = useSession();
-  const candidate = session.planWork.candidates.find(
-    (item) => item.id === session.candidateId,
-  )!;
-  const hasRange = selection.from !== selection.to && selection.text.trim() !== "";
-  const quote = selection.text.replace(/\s+/g, " ").trim();
+/*
+ * ~~`SelectionPrompt`——正文里那张「焦点协作」卡（「就这段 / 当前位置」、三个预设、「协作提示」、
+ * 「生成正文候选」、从 `candidates` 里拿一版假的「纯正文候选」、「预览并采纳」、「再要一版」）。~~
+ *
+ * 作者 2026-09-12：「取消正文中点击、或选择文本时的小圆点按钮和弹出对话框。取而代之地，职能
+ * 移交给下方的输入框」。卡和它背后那几样只为它活着的东西（`submitted`、`replaceSelection`、会话上的
+ * `compose` / `candidateId`、`withMockedPanels` 补的 `candidates`）一起撤了。它的职能交给了
+ * 底栏输入框上方那条引用条（`agent/CollabThread.tsx` 的 `Composer`）：选区从那里送进真的对话，
+ * 改稿走的是 agent 的提议那一整条（`ChangeListPanel`），这张卡上那一版假的候选从来没连到过它。
+ */
+
+/**
+ * 创作页的统一侧边栏 —— 标注 1 与标注 2 的落点。
+ *
+ * 三格页签拆掉了：竖列上的每一段可以同时摊开。`当前故事时间` 从正文抬头收进这里的
+ * 抬头位（标注 2），于是「本轮按哪个时刻协作」和「本轮实际会参考什么」在同一栏里。
+ *
+ * **段落本身已经不住在这里了。** 作者 2026-09-09：「现在三个页面上共享页边协作的
+ * 内容，协作清单都撤掉」，追问「『正在参考』跟着一起过去吗」答「跟着一起过去」。
+ * 所以「协作」和「正在参考」变成 `collabSection()` / `contextSection()` 两个不收
+ * props 的段落，三个页面各排一份；这一层只剩下这一屏独有的那一件事：抬头（~~预览横幅
+ * 加当前故事时间~~，当前故事时间 2026-09-09 又搬回正文抬头去了，只剩预览横幅），外加
+ * 把「协作」点名摊开的那条指令（`useCollabReveal`，只这一栏
+ * 有，理由写在它头上）。中间原来那一段「变更清单」整格撤了，去处见 `ChangeListTab`
+ * 头上那一段。
+ */
+function WriteSidebar({ dimmed }: { dimmed: boolean }) {
+  // 上一版这里写的理由是「作者可能在『变更清单』那一段里点，而那一段和『协作』谁都
+  // 可能正收着」。那一格 2026-09-09 整格撤了，拟话的按钮跟着提议卡进了「协作」自己
+  // 那一段——~~于是这条指令今天一次也走不到~~（2026-09-12 起走得到了：从底栏发出去那一下，
+  // 「协作」折着就摊开）。留着的理由、以及为什么没跟着 `collabSection()`
+  // 铺到另外两页去，写在 `useCollabReveal` 头上。
+  const reveal = useCollabReveal();
   return (
-    <section
-      className="selection-prompt-card rounded-2xl border border-[#d9cbb9] bg-[#fffdf9] p-4 shadow-[0_18px_55px_rgba(70,56,41,0.18)]"
-      aria-label="焦点协作"
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="grid h-6 w-6 place-items-center rounded-lg bg-[#f7e6c0] text-[15px] text-[#9a5a00]">
-              ✦
-            </span>
-            <Kicker className="text-[#a0958a]">{hasRange ? "就这段" : "当前位置"}</Kicker>
-            <Tag tone="accent">{hasRange ? "修改候选" : "插入候选"}</Tag>
-          </div>
-          <p className="mt-2 line-clamp-2 text-[13px] leading-5 text-[#786d63]">
-            {hasRange ? `“${quote}”` : "将在当前光标位置插入正文"}
-          </p>
-        </div>
-        <button
-          type="button"
-          aria-label="关闭协作卡"
-          onClick={clearSelection}
-          className="text-lg leading-none text-[#a79b90] hover:text-[#5f554c]"
-        >
-          ×
-        </button>
-      </div>
-      <div className="mt-3 flex flex-wrap gap-1.5">
-        {["加强压迫感", "理顺因果", "缩短这段"].map((preset) => (
-          <button
-            type="button"
-            key={preset}
-            onClick={() => session.setCompose(preset)}
-            className="rounded-full border border-[#e3d8cc] bg-[#faf7f2] px-2.5 py-1 text-[12px] text-[#8b7c6d] hover:border-[#cda96c] hover:bg-[#fff7e7]"
-          >
-            {preset}
-          </button>
-        ))}
-      </div>
-      {!submitted ? (
-        <>
-          <textarea
-            aria-label="协作提示"
-            value={session.compose}
-            onChange={(event) => session.setCompose(event.target.value)}
-            rows={3}
-            placeholder={hasRange ? "描述你希望怎样修改这段文字……" : "描述你希望在这里写入什么……"}
-            className="mt-3 w-full resize-none rounded-xl border border-[#e3d8cc] bg-[#faf8f4] px-3 py-2.5 text-[14px] leading-5 text-[#403a35] outline-none placeholder:text-[#b1a59a] focus:border-[#c2914d]"
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey) {
-                event.preventDefault();
-                if (session.compose.trim() !== "") onSubmit();
-              }
-            }}
-          />
-          <div className="mt-3 flex items-center justify-between gap-3">
-            <span className="text-[12px] text-[#a0958a]">
-              生成候选，不会直接改动正文
-            </span>
-            <button
-              type="button"
-              onClick={onSubmit}
-              disabled={session.compose.trim() === ""}
-              className="rounded-lg bg-[#172c2a] px-3.5 py-2 text-[13px] font-medium text-[#f6e7b0] shadow-sm disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              生成正文候选 <Glyph name="arrow" />
-            </button>
-          </div>
-        </>
-      ) : (
-        <div className="mt-3 rounded-xl border border-[#dfd1bf] bg-[#fcf8ef] p-3">
-          <div className="flex items-center justify-between">
-            <div className="text-[13px] font-medium text-[#51483e]">
-              {candidate.label} · 纯正文候选
-            </div>
-            <span className="text-[12px] text-[#a0958a]">可编辑 / 待采纳</span>
-          </div>
-          <p className="mt-2 font-serif text-[15px] leading-6 text-[#433b34]">
-            {candidate.text}
-          </p>
-          <div className="mt-3 flex gap-2">
-            <button
-              type="button"
-              onClick={onAccept}
-              className="rounded-lg bg-[#172c2a] px-3 py-2 text-[13px] text-[#f6e7b0]"
-            >
-              预览并采纳
-            </button>
-            <button
-              type="button"
-              onClick={() => session.setCandidateId("v2")}
-              className="rounded-lg border border-[#d8cfc4] bg-white px-3 py-2 text-[13px] text-[#6e6257]"
-            >
-              再要一版
-            </button>
-          </div>
-        </div>
-      )}
-    </section>
+    <UnifiedSidebar
+      dimmed={dimmed}
+      reveal={reveal}
+      header={
+        <SidebarHeader kicker="页边协作">
+          <ChangePreviewBanner />
+          {/*
+            这里原本还挂着两行「现在光标在哪」的状态：一行粗体说状态名（等待正文焦点
+            /当前插入位置/当前选区已锁定），一行小字说该拿它做什么。作者 2026-09-09
+            对着 dev server 看完的原话是「这些状态没有用」——他要的信息正文那边已经
+            给了（光标旁的 ✦ 自己会出现），抬头再复述一遍只是占地方。两行一起撤，
+            算这两行的 `focusNote` 也跟着删掉，不留没人调的函数。
+
+            ~~`<CurrentStoryTimePicker />`~~ 也不在这里了：作者 2026-09-09 原话
+            「移动到正文部分修订历史下边吧」，那一颗搬去了 `WriteSurface()` 抬头右
+            边那一列，跟「自动保存 / 本章历史」同栏（作者说的「修订历史」那一颗
+            2026-09-10 已经删掉，那一行剩的是「本章历史」）。搬走之后这个抬头常态下
+            只剩一个
+            `ChangePreviewBanner`，而它没有预览的时候返回 `null`——也就是说常态下
+            这里是一条只写着「页边协作」的空横条。**这一条已如实上报，没有自己加东
+            西补位。**
+
+            作者 2026-09-10 裁决：**「留标题，去掉空的那块」**。所以这里一个字没
+            补——「页边协作」四个字和底下那条 `border-b` 原样留着，空的那一格由
+            `SidebarHeader` 自己用 `empty:hidden` 收掉（见那边的注释：为什么是 CSS
+            而不是在这里判、以及为什么这条 jsdom 守不住）。**不要在这里改成
+            `{hasPreview ? <ChangePreviewBanner /> : null}` 这一类**：那等于把「有没
+            有预览」这个判断在父子两处各写一遍，而父组件手里的 `children` 是
+            `<ChangePreviewBanner />` 这个元素本身，永远不是 `null`，它根本问不出子
+            组件会不会渲染成空。
+          */}
+        </SidebarHeader>
+      }
+      sections={[collabSection(), contextSection()]}
+    />
   );
 }
 
 /**
- * 正在参考 — the 上下文清单, five sections, in the order they are sent.
+ * 「协作」那一格接进真对话的地方。
  *
- * The list itself is not held here. `buildContextList` recomputes it from the
- * caret and 此刻 on every render, and only the entries the author actually
- * touched are laid over it (`applyContextOverrides`). That sparseness is the
- * whole point: write forward, and a card whose moment has come lights up on its
- * own, while the one entry the author pinned or re-versioned stays put.
+ * 这里只做三件 MarginPanel 才知道的事，剩下的都在 `src/agent/`：
+ *
+ * - **焦点是章**，不是选区。选区一直在动，章不动；`focus.ts` 说明了为什么焦点里
+ *   只放 id 不放标题。
+ * - **送出的清单原文就是「正在参考」那一格给作者看的那一段**——同一个
+ *   `renderContextList(list)`，不是照它再拼一份。「作者确认的就是送出的」因此是
+ *   字面成立的。
+ * - **「此刻」先确认还活着**。服务端不校验这个 id，传一个已删的时间点不会报错，
+ *   只会让五个工具一致地答「此刻尚未出现」。
  */
-function MarginPanel({
+function CollabTab({
   selection,
-  time,
-  dimmed = false,
+  list,
+  pendingAsk,
+  onPendingAskSent,
 }: {
   selection: ManuscriptSelection | null;
-  time: StoryTime;
-  dimmed?: boolean;
+  list: ContextList;
+  /** 页边提议卡上拟好、等着送进这条脉络的一句话。见 `MarginPanel` 里那一段。 */
+  pendingAsk: PendingAsk | null;
+  onPendingAskSent: () => void;
 }) {
   const session = useSession();
-  const [tab, setTab] = useState<"context" | "thread">("context");
-  const list = useContextList(selection);
+  const existenceGate = useExistenceGate();
+  const { chapter } = useChapter();
+  const focus = chapterFocus(chapter?.id ?? null);
+  /**
+   * 这一章此刻正在说哪一条对话（作者 2026-09-12：「一章可有多条，手动开新的」）。唯一的
+   * 来源是会话上那枚钉子，规矩写在 `agent/activeThread.ts` 头上；还没钉就去目录里认一条
+   * 钉上（「打开一章默认接着这章最近说过话的那条」）。对话、页边提议卡、历史里的「当前」
+   * 读的都是它。
+   */
+  const threadId = activeThreadFor(session.threadPin, focus?.id ?? null);
+  useResolveThreadPin(focus?.id ?? null, threadId !== null, session.pinThreadIfUnpinned);
+  /** 「协作」这一段摊开着没有。折着的时候这一格还挂着（`keepMounted`），见下面两处。 */
+  const sectionOpen = useSectionOpen();
+  /** 正在说的这一条眼下在不在回答、说过几轮——「＋ 新对话」按不按得下看它。 */
+  const [conversation, setConversation] = useState({ running: false, roundCount: 0 });
+  /**
+   * 「＋ 新对话」按不下去的三种时候：
+   *
+   * - **还在认这一章接着哪一条**（`threadId === null`）：没有「旧那条」可言。
+   * - **正在回答**：换一条就是换 `CollabThread` 的 `key`，runtime 连同正在跑的那一轮一
+   *   起卸掉——作者点一下「新对话」，刚问的那句就断在半截。等这一轮说完再开。
+   * - **这一条一轮都还没说过**：它本来就是新的（打开一章、一句没说；或者刚点过一次新
+   *   对话）。点了也只是把一条空的换成另一条空的，屏幕上什么都不变——与其让作者以为没
+   *   点上，不如按不下去。
+   */
+  const newThreadBlocked =
+    threadId === null || conversation.running || conversation.roundCount === 0;
+  /**
+   * ~~摊开历史时，活的那一格是**卸掉**的，不是藏起来。~~
+   *
+   * ~~两条脉络同时挂在这一格里，作者眼前就有两份对话；更要紧的是「藏起来的
+   * `Composer`」在语义上仍然是一个能提交的输入框——只读那一片旁边杵着一个还活着
+   * 的发送口，只是没画出来。摊开历史 = 这一格现在给的是历史，就该只有历史。~~
+   *
+   * ~~代价说清：这一下会丢掉本次打开之后、还没落库的那几轮（正在跑的那一轮也
+   * 断）。已经落库的轮次收起历史后照样从 `collab.sqlite3` 读回来。~~
+   *
+   * **2026-09-11 作者推翻了上面那段的前提**：「底栏与历史不进行联动。也就是说，这个
+   * 问答底栏总是出现，不与旁边的历史挂钩。」上面第二段的理由之一——「藏起来的
+   * `Composer` 仍然是一个能提交的输入框」——正是作者要的：那个能提交的输入框一直在。
+   *
+   * 所以现在是：**活的那一格常驻，摊开历史只藏它在侧边栏里的对话那一片**
+   * （`transcriptHidden`），`CollabHistory` 画在它上面。
+   *
+   * - 「作者眼前两份对话」那条理由还成立，所以侧边栏里仍旧**只看得见历史**：活脉络
+   *   的轮次列表、钉在哪一章的横幅都藏着。只读那一片里照旧**结构上**没有输入框。
+   * - 输入框不在藏的那一片里。创作页上它本来就 portal 到正文底栏去了（DOM 上根本不在
+   *   侧边栏里）；故事计划页和世界观页没有底栏挂点，它画在侧边栏原地——那两页也有
+   *   「历史」这颗按钮，那里的输入框**同样不藏**，排在历史下面。一条规矩管三页：
+   *   判断落在「这是不是对话那一片」上，不落在「现在是哪一页」上。
+   * - 从输入框发出去的那一轮，发给的是**当前这一章**的脉络：`CollabThread` 拿的
+   *   `focus` 一直是这一章的，历史里点开哪一条，这一层根本不知道（`openId` 关在
+   *   `CollabHistory` 里）。
+   * - 作者 2026-09-12 又定了一句：「发了就自动收起历史」。从输入框发出去那一下历史
+   *   收起（`onComposerSend`），侧栏回到正在说的这一条，回答当场看得见。**只这一个
+   *   方向**：摊开历史仍然不碰输入框。
+   * - 上面那条代价**一起消掉了**：组件不卸，正在跑的那一轮不断，还没落库的那几轮也
+   *   不丢。
+   */
+  const [historyOpen, setHistoryOpen] = useState(false);
+  /**
+   * 提议卡拟好一句话送过来时，历史让位。
+   *
+   * ~~这是 `SidebarReveal` 那个洞的同一形状：那一句是发给活脉络的，而摊开历史时活
+   * 脉络已经卸掉了——`pendingAsk` 会落在一个不存在的组件上，静悄悄地没了。~~ 活脉络
+   * 2026-09-11 起常驻（见上一段），这一条理由不成立了：历史开着的时候话照样有人收，
+   * 照样发得出去。
+   *
+   * **留着，理由换成另一条**：回答画在活脉络的轮次列表里，而那一片在历史开着时是藏着
+   * 的。「让 agent 按新原文重出」是作者为了**看一版新的**才点的，话发出去了、回答却落
+   * 在一片看不见的地方，那一下和「没反应」在屏幕上分不出来。
+   *
+   * ~~这不算和底栏「联动」：作者说的是底栏不跟着历史出没。这一条管的是一句从提议卡上
+   * 拟好的话——它的来路不是底栏。**从底栏自己发出去的那一句不收起历史**，那一下由作
+   * 者自己决定什么时候回来看（报告里已把这一点写给作者）。~~ 作者 2026-09-12 看过之后
+   * 选的是「发了就自动收起历史」：从底栏发出去那一句**也收**（`onComposerSend`，见下面
+   * `<CollabThread>` 那一处）。两条路今天是同一个结果，各走各的口子：这一条听的是
+   * `pendingAsk`，那一条听的是输入框。
+   *
+   * **和 `useCollabReveal` 一样，它今天也没有一条路走得到。** 2026-09-09 撤掉右栏
+   * 「变更清单」那一格之前，那一格里整本清单每一条都带一颗「让 agent 按新原文重出」，
+   * 摊开着历史去点的就是那一颗。今天那颗按钮只剩提议卡上一处，而卡是 `CollabThread`
+   * 画出来的（`renderProposedItem`，历史那一格根本不传它）——摊开历史，按钮跟着活脉络
+   * ~~一起卸掉~~ 的对话那一片一起藏起来，点不到。哪天重出多一个入口（顶栏、横幅、整本
+   * 清单回来），它立刻是承重的，而它坏起来是静悄悄的。
+   */
+  useEffect(() => {
+    if (pendingAsk !== null) setHistoryOpen(false);
+  }, [pendingAsk]);
+  const nowTimeId = useMemo(
+    () => liveNowTimeId(session.planWork.timeNodes, session.nowTimeId),
+    [session.planWork.timeNodes, session.nowTimeId],
+  );
+  // 标签从**焦点**里查，不从光标那一章直接读。两边各算各的，焦点错了标签还是
+  // 对的——屏幕上说钉在第三章，实际钉在第一章，而两处都不会报错。
+  const pinned =
+    focus === null
+      ? undefined
+      : session.planWork.chapters.find((item) => item.id === focus.id);
+  // 印成「本条脉络钉在：X」一句话（`CollabThread` 的 `FocusBanner`），旁边没有号
+  // 那一格，所以 X 自己带号。名字为空时裸 `title` 会让这句话在冒号后面断掉。
+  const focusLabel =
+    pinned === undefined
+      ? "（未落在任何一章）"
+      : modelChapterLabel(session.planWork, pinned.id);
+  // 工具摘要里的 `{章节名}`。查的是**已加载的作品树**，所以显示的是「现在」的
+  // 章节名——作者改过章名之后回看历史轮次看到的是新名字（`design.md` §4.3 记着
+  // 这么做的代价，别当成 bug 去「修」）。
+  //
+  // `useCallback` 包一层图的是身份稳定，**不是**因为不包会让 `CollabThread` 重挂：
+  // 那边的 runtime 和 `key` 都只看 `threadId`，这个回调不在任何依赖数组里，换个
+  // 身份既不换 runtime 也不重跑 effect。哪天下游加了 `memo`、或者有人把它写进某个
+  // 依赖数组，稳定身份才是那时候不出事的前提。
+  /**
+   * **三块屏幕共这一个**：工具摘要那一行小字、协作历史每一行的标题
+   * （`agent/CollabHistory.tsx` 的 `identify`）、变更清单。所以号和空名兜底接在这
+   * 里，三块一起好；接在下游就要写三遍。
+   *
+   * ~~从前返回的是裸 `title`~~：号还搭着标题便车的时候看不出来，剥掉之后协作历史上
+   * 那一行标题会**整行空白**，而它左右两种失败态（「认不出钉在哪」「已删除的章」）
+   * 都是有字的——空白混在里面，作者看见的是「这一行坏了」而不是「这一章还没起名」。
+   *
+   * **`null` 的含义一个字都不能动**：只有「这一章不在书里了」才回 `null`，下游据
+   * 此印「已删除的章」。空名走不到这一支——把没起名的章说成已删除，比留一片空白还糟。
+   */
+  const chapters = session.planWork.chapters;
+  const lookupChapterName = useCallback(
+    (chapterId: string) =>
+      chapters.some((item) => item.id === chapterId)
+        ? modelChapterLabel(session.planWork, chapterId)
+        : null,
+    [chapters, session.planWork],
+  );
+  // 工具摘要里的 `{节拍标题}`。上面那三段话——查已加载的树、显示的是「现在」的
+  // 名字、`useCallback` 图的是身份稳定——一字不差地也管这一个。
+  //
+  // 节拍挂在章上，所以要摊平了找：`read_context_list` 的焦点在合同里是一对
+  // `chapter_id` / `beat_id`，摘要那一侧只拿得到光秃秃一个 `beat_id`，不知道它是
+  // 哪一章的。全书节拍 id 本来就唯一（`ids.ts`），摊平找不会撞。
+  const lookupBeatTitle = useCallback(
+    (beatId: string) =>
+      chapters.flatMap((item) => item.beats).find((beat) => beat.id === beatId)?.title ?? null,
+    [chapters],
+  );
+  // 工具摘要里的 `{时刻标题}`。上面那三段话——查已加载的树、显示的是「现在」的
+  // 名字、`useCallback` 图的是身份稳定——一字不差地也管这一个。
+  //
+  // 「初始」那个时刻不在 `timeNodes` 里（它是后端 `origin_point` 出的一个虚拟
+  // 时刻），所以这里查不到它；`toolSummary` 在调这个函数**之前**就把 `"origin"`
+  // 认掉了，轮不到这儿。
+  const timeNodes = session.planWork.timeNodes;
+  const lookupTimePointTitle = useCallback(
+    (timePointId: string) => timeNodes.find((item) => item.id === timePointId)?.title ?? null,
+    [timeNodes],
+  );
+  // 提议改描述那一行里的「哪张卡 / 哪个节点」。上面那几段话——查已加载的树、显示的
+  // 是「现在」的名字、`useCallback` 图的是身份稳定——一字不差地也管这一个。
+  //
+  // **按 id 反查，由查到的东西自报是什么**：AI 在 `target.kind` 里报的那个词会错，
+  // 后端波 B 之后也不再信它（改成由 id 反查）。前缀「设定卡 / 计划节点」跟着这里
+  // 返回的 `kind` 走，不跟着 AI 报的走。
+  //
+  // 概念 → 关系 → 节点 → 资料，第一个命中就返回。撞名不报错、也不「不敢替你选」：
+  // 那是后端提议路径上的事（那边撞名会拒绝这一笔），这里只是印一行字，为了印一行字
+  // 把整句话吞掉是赔本的。两处规矩不一样是故意的。
+  //
+  // 资料卡是第四支（124-FE 补的）。它不是给「提议改描述」用的——后端那条路根本不认
+  // 资料卡，摘要那一侧按「反查落空」处理。它是给**读**那一族用的：`read_material`
+  // 这一支从此真的查得到，而另外三支拿到一张资料卡的 id 会认出这是别族、退回原样
+  // 显示（族过滤在 `toolSummary.ts` 的 `SETTING_CARD_KINDS` 那一段）。少了这一支，
+  // 那四条族过滤全都只剩「查不到」一种走法，等于四段没人守的死码。
+  const planWork = session.planWork;
+  const lookupCardLabel = useCallback<LookupCardLabel>(
+    (id) => {
+      const concept = planWork.concepts.find((item) => item.id === id);
+      if (concept !== undefined) return { kind: "concept", label: concept.title };
+      const relation = planWork.relations.find((item) => item.id === id);
+      // 「沈砚 →怀疑→ 程录事」那个形状，用现成的 `relationLabel`——关系卡没有标题，
+      // 在别处（卡片列表、变更清单）作者看见的就是这一串，这里再造一套写法只会让
+      // 同一张卡在两个地方叫两个名字。
+      if (relation !== undefined)
+        return { kind: "relation", label: relationLabel(planWork, relation) };
+      const node = planWork.nodes.find((item) => item.id === id);
+      if (node !== undefined) return { kind: "plan.node", label: node.title };
+      const material = planWork.materials.find((item) => item.id === id);
+      if (material !== undefined) return { kind: "material", label: material.title };
+      return null;
+    },
+    [planWork],
+  );
+  // 「提议删计划节点 · {标题}（带 N 个子节点）」里那个 N。上面那几段话——查已加载的
+  // 树、看见的是**现在**的树形、`useCallback` 图的是身份稳定——一字不差地也管这个。
+  //
+  // **那个 `- 1` 不能省。** `subtreeOf` 是含自己的（`model.ts`），少减一次，一个叶子
+  // 会印成「带 1 个子节点」，而这半句存在的理由就是警告连带删除——它报的数一旦不对，
+  // 作者按「采纳」之前读到的最后一行字就是错的。口径对齐后端 `change_set.py` 里
+  // `plan.node.remove` 的 `descendants`：BFS 铺开全部层级，不只直接子女；`subtreeOf`
+  // 自己就是铺开全部层级的那一份。
+  //
+  // 节点不在树上给 `null`，不给 `0`：那两件事在摘要那一层的结果一样（都不印括号），
+  // 但把它们在这里合并掉，「树还没加载」和「真的是叶子」从此就分不开了。
+  const lookupPlanNodeDescendantCount = useCallback<LookupPlanNodeDescendantCount>(
+    (id) => {
+      const node = planWork.nodes.find((item) => item.id === id);
+      if (node === undefined) return null;
+      return subtreeOf(planWork, node).length - 1;
+    },
+    [planWork],
+  );
+
+  return (
+    <div className="flex min-h-0 flex-col gap-3">
+      <div className="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          aria-expanded={historyOpen}
+          onClick={() => setHistoryOpen((was) => !was)}
+          className="flex items-center gap-1.5 text-[12px] text-[#75695f] transition hover:text-[#3f4844]"
+        >
+          <span aria-hidden="true" className={DISCLOSURE_MARK}>
+            {historyOpen ? "▾" : "▸"}
+          </span>
+          {/*
+            单子上写的就是这两个字。**不要念成「协作历史」**：段落标题条的可访问
+            名是「协作 + 提示 + 角标」连起来的一整串，测试里认那一条靠的是
+            `/^协作/`（`VariantAWrite.test.tsx` 的 `threadHeader`），多一颗以
+            「协作」开头的按钮会让那个选择器当场撞名。
+          */}
+          历史
+        </button>
+        {/*
+          作者 2026-09-12 选中的那一屏：「▸ 历史          ＋ 新对话」——同一行，历史在左、
+          新对话在右。点了之后下一句起一条新的（AI 看不到旧那条说过什么），旧的收进历史；
+          侧栏回到空的对话，所以历史开着也一并收起。
+
+          字**不以「协作」开头**：段落标题条的可访问名是「协作 + 提示 + 角标」，测试认它靠
+          `/^协作/`（`VariantAWrite.test.tsx` 的 `threadHeader`）。
+        */}
+        <button
+          type="button"
+          disabled={newThreadBlocked}
+          onClick={() => {
+            if (focus === null || newThreadBlocked) return;
+            session.pinThread({ chapterId: focus.id, threadId: newThreadId(focus) });
+            setHistoryOpen(false);
+          }}
+          className="text-[12px] text-[#75695f] transition hover:text-[#3f4844] disabled:cursor-default disabled:text-[#c4bab0]"
+        >
+          ＋ 新对话
+        </button>
+      </div>
+      {historyOpen && sectionOpen && (
+        <CollabHistory
+          currentThreadId={threadId}
+          nowTimeId={nowTimeId}
+          lookupChapterName={lookupChapterName}
+          lookupTimePointTitle={lookupTimePointTitle}
+          lookupCardLabel={lookupCardLabel}
+          lookupBeatTitle={lookupBeatTitle}
+          lookupPlanNodeDescendantCount={lookupPlanNodeDescendantCount}
+          onContinue={(chapterId, continued) => {
+            // **走的是作者自己换章那条路**，不是另开一条「打开这条 thread 并允许
+            // 发送」。结构树里那颗章按钮做的就是这三件事（`setChapterId` 通到
+            // `goToChapter`：先 flush 写入队列再换章），这里一字不差地照做——切过
+            // 去之后 `CollabThread` 拿到的焦点，和作者手动把光标放进那一章拿到的
+            // 是同一个。
+            //
+            // 少的那一件是结构树按钮里的 `onBeatModeClear`：它是创作页根组件里的
+            // 局部复位（`setInitialBeatId(null)`），这一层够不着，而它管的是「从
+            // 节拍模式进来的那次初始定位」，和换章后焦点是哪一章无关。
+            session.setChapterId(chapterId);
+            session.setParagraph(null);
+            session.setBeatId(null);
+            // 2026-09-12「接着这条说」：切过去之后接着的就是**这一条**，不是那一章最新那条。
+            // 钉子上写着这一章，所以上面那次换章不会让它失效，认目录那一趟也不会再发生。
+            session.pinThread({ chapterId, threadId: continued });
+            setHistoryOpen(false);
+          }}
+          onBackToLive={() => setHistoryOpen(false)}
+        />
+      )}
+      <CollabThread
+        threadId={threadId}
+        transcriptHidden={historyOpen}
+        /*
+         * 「协作」折着的时候这一格照旧挂着（`collabSection` 的 `keepMounted`，作者
+         * 2026-09-12：「折起来也在」），卸的只有对话那一片——见 `transcriptMounted`。
+         */
+        transcriptMounted={sectionOpen}
+        onConversationState={setConversation}
+        /*
+         * 作者 2026-09-12 定了两句，都是「发了就是要看回答」：「发了就自动收起历史」、「发了
+         * 就自动摊开『协作』」。只管输入框那一条路——摊开历史、折起「协作」这两个动作本身
+         * 照旧不碰输入框，`pendingAsk` 那一条由上面那个 effect 和 `askAgainAt` 收。
+         */
+        onComposerSend={() => {
+          setHistoryOpen(false);
+          session.requestCollabReveal();
+        }}
+        /*
+         * 输入框上方那条引用（作者 2026-09-12）。**印的字从清单里原样读回来**：清单那一格由
+         * `useContextList` 拿 `quotedText` 填，下面 `contextText` 送出去的也是这同一份清单——
+         * 屏幕上那一条和请求体里那一段是同一个值，不是两边各算一份。
+         *
+         * × 和「点它滚过去」都只往会话上递一句（`requestSelection`），正文那一层在
+         * `WriteSurface` 里接；这一格不知道也不该知道正文在不在屏幕上。
+         */
+        quote={selectionQuote(list)}
+        onQuoteDismiss={() => session.requestSelection("dismiss")}
+        onQuoteReveal={() => session.requestSelection("reveal")}
+        focus={focus}
+        focusLabel={focusLabel}
+        contextText={renderContextList(list)}
+        nowTimeId={nowTimeId}
+        lookupChapterName={lookupChapterName}
+        lookupTimePointTitle={lookupTimePointTitle}
+        lookupCardLabel={lookupCardLabel}
+        lookupBeatTitle={lookupBeatTitle}
+        lookupPlanNodeDescendantCount={lookupPlanNodeDescendantCount}
+        onFlushWrites={() => {
+          // 两处待写入各有各的防抖：卡片正文压在写入队列里，资料压在自己的待发
+          // 表里。工具读的是作品包，两边都得先发。
+          //
+          // ~~**只能发，不能等。** 这两个函数都不返回 Promise（两个都通到
+          // `queue.flush()`，签名就是 `() => void`），所以这一侧拿不到「这一笔
+          // 落盘了」这个信号。~~ 145-FE 起**等**：链上多了一个 `settle()`（会话上是
+          // `settleWrites`），推出去之后交回一个在「这一刻挂着的那几笔」落定时兑现的承诺。
+          // 下面那段「为什么不能拿 `saveStatus` 当信号」照旧成立——`settle` 就是为此另开的。
+          //
+          // 写入队列的 `onStatus` **是接出来的**——`session.tsx` 挂的是
+          // `setSaveStatus`，会话对外也暴露 `saveStatus`（变更清单面板用的就是
+          // 它）。但它是**整条链的档位**，不是这一笔的完成信号：一条链、所有
+          // 槽共用，`saved` 说的是「链空了且当下没挂着失败」，可能是别人那一笔落
+          // 的；这一刻本来就没有待写入时，档位早就停在 `saved`/`idle`，等它等于
+          // 没等。`ChangeListPanel` 那边要靠「先见 `saving` 再见落定」才敢用它，
+          // 而那需要跨几次 render 去看档位跳变——这个回调是在 `send` 里同步调的，
+          // 没有那个余地。改掉的只是这一句依据，下面这个判断照旧：
+          //
+          // ~~**这里有一个竞态，不是没有**：flush 发出去的 PUT 与下面这一轮
+          // 协作请求是两条并行的路，服务端先处理哪一条没有保证。极端情况下工具
+          // 会读到没落盘的旧状态，而「工具读到的世界与作者屏幕上的世界必须是同
+          // 一个」是 design 的要求。本轮判为可接受（写入链串行、防抖窗口几百毫
+          // 秒，而一轮协作要等模型往返，量级差很远），但它是被接受的风险，
+          // **不是已经解决的问题**。~~
+          // 2026-09-13 改掉（145-FE）：「判为可接受」是当时写代码的人自己的判断，不是作者的
+          // 裁决；作者定了「全补完再合」，142-FE 的探针又量出这个竞态真的会发生（flush 还没
+          // 落定，对话请求已经出去 1 条）。现在是：等落定再发；没存上就不发，那句话留在输入框
+          // 里，旁边一颗「重试保存」（`CollabThread` 的 `send`）。
+          //
+          // ~~将来 `flush()` 返回 Promise 之后要改的就是这一处：把这个回调改成
+          // async、`await` 这两句，并把 `CollabThread` 的 `onFlushWrites`
+          // 类型从 `() => void` 改成 `() => void | Promise<void>`，在 `send`
+          // 里 await 它之后再 `runtime.thread.append(text)`。~~ 照这个改了，改法有一处不同：
+          // 没让 `flush()` 本身返回 Promise，而是另开 `settleWrites()`——`flush` 的调用点有的在
+          // 测试的 `act(() => …)` 里，交回承诺会把那些 `act` 变成异步的那一种。两片（卡片正文、
+          // 资料）早就在同一条链上了，所以一次 `settleWrites()` 就等全了。没东西可等时它同步
+          // 交回 `null`，发送照旧即时。
+          return session.settleWrites();
+        }}
+        retryWrite={session.retryWrite}
+        saveFailing={session.saveStatus === "error"}
+        pendingAsk={pendingAsk}
+        onPendingAskSent={onPendingAskSent}
+        /*
+         * 「刚才这一轮里发生了一件可能生出新条目的事」——这一头接住，随手往
+         * 会话上记一笔，读清单的那一头看着那个数自己重读。
+         *
+         * **为什么不是一根横线——理由缩水了，说清楚缩到哪儿。** 上一版写的是「协作和
+         * 『变更清单』是 `UnifiedSidebar` 的两段，收起哪一段就把它整个卸掉（裁决
+         * Q3），而清单三个页面都挂、协作只在创作页，两头随时可能有一头不在」。右栏那
+         * 一格 2026-09-09 撤了，**那个强版本跟着作废了**：读清单的现在是提议卡
+         * （`renderProposedItem`），而卡就长在这一段自己里边，收起「协作」是两头一起
+         * 卸掉，不会再有「只剩一头」的那一刻。
+         *
+         * 留着的是弱版本：记这一笔的人在 `CollabThread` 里边，读它的人是这一层交给
+         * `CollabThread` 去画的一个节点，两边只在 `renderProposedItem` 那个回调上碰
+         * 得着头。为一个计数把那个回调的签名撑宽，不如走会话——`changePreview` 和
+         * `pendingAsk` 这两条同形状的线本来就在那儿。
+         *
+         * **不许让面板自己去摸 runtime**：runtime 关在 `CollabThread` 里边，裁决
+         * Q3 收窄的时候定死那条口子只准接发送口。所以线从那一头抛上来到这里，
+         * 再从会话上落下去，不是把 runtime 提出来给两家用。
+         */
+        onCollabActivity={session.noteCollabActivity}
+        /*
+         * 作者实测第 12 条：「当工具使用了 propose* 后，直接在下方渲染卡片显示
+         * 变更清单」。画的人是这里，不是 `CollabThread`——那张卡就是**这一格
+         * 下面那个 `ChangeListTab`**，一个字都没另画（作者原话「复用现成的卡片
+         * 渲染」；另画一套 diff 的话，同一条提议在页边和清单里会长成两个样）。
+         *
+         * `CollabThread` 只知道「这次调用往清单里记了 id 为 X 的一条」，把 X 递
+         * 上来；作品正文、作者停在哪一刻、采纳 / 放弃那一整套动作全在这一层手上，
+         * 它那一头一样都没有，也不该有。
+         *
+         * **代价说在明处**：每张卡是一个自己读一遍清单的 `ChangeListPanel`，
+         * 一轮里提了 N 笔就是 N 次「列出变更集 + 列出条目」两个 GET。换成把清单
+         * 提到上层读一次、往下发，就得把 `ChangeListTab` 这四百行拆成「读」和
+         * 「画」两半——那是另一张单子。条目数是个位数，先按贵的这条走。
+         *
+         * **这张卡现在是它们唯一的家。** 作者第 12 条后半句「不再单列」已经落地：
+         * 2026-09-09「现在三个页面上共享页边协作的内容，协作清单都撤掉」——页边协作
+         * 那一格上了三个页面，右栏「变更清单」那一格三页全撤。所以采纳 / 退回 / 编辑 /
+         * 让 agent 按新原文重出 / 预览这几个动作在这张卡上一个都不能少，它们没有第二
+         * 个入口了。
+         */
+        renderProposedItem={(itemId) => <ChangeListTab onlyItemId={itemId} />}
+      />
+    </div>
+  );
+}
+
+type ChangeListTabProps = {
+  /**
+   * 只画清单上这一条。**必填**。
+   *
+   * 上一版它可以不传，不传就是整格清单——右栏「变更清单」那一段走的就是不传那条路。
+   * 那一段 2026-09-09 整格撤了（作者：「协作清单都撤掉」），这个组件就只剩页边提议卡
+   * 一个调用方，而它每次都指名道姓要一条。所以改成必填：留着一个没人传的可选参数，
+   * 等于在这里养一条谁也走不到的分支。
+   *
+   * （下游 `ChangeListPanel` 的同名 prop **仍然是可选的**，那一层的整格路还有人走，
+   * 见它自己头上那一段。）
+   *
+   * 传下去之后由 `ChangeListPanel` 在读回来的清单上按 id 找那一条，**找不到要说出口**
+   * （条目被撤掉了、清单还没读回来，是两句不同的话）。
+   */
+  onlyItemId: string;
+};
+
+/**
+ * 页边提议卡接进面板的地方。
+ *
+ * 和 `CollabTab` 一样，这里只做 `MarginPanel` 才知道的那几件事——判定在
+ * `changeList.ts`，措辞在 `ChangeListPanel.tsx`，两处都不在这里重来一遍：
+ *
+ * - **焦点是章**，用的是 `CollabTab` 那一个 `chapterFocus`。所以清单和对话钉在
+ *   同一根脉络上，作者不必去想「我现在看的这份清单是哪根脉络的」。2026-09-12 起一章
+ *   可以有好几条对话，「同一根」靠的不再是两边各从焦点算出同一个 id，而是两边都读会话
+ *   上那枚钉子（`activeThreadFor`）。
+ * - **章的正文取屏幕上那一份**（`drafts[id] ?? chapter.text`）。作者刚敲进去还没
+ *   落盘的那几个字也算「当前」；拿落盘的那份去比，会把他自己刚写的东西判成
+ *   「没变过」，然后照旧提议原样盖回去。
+ * - **卡片那一头给的是 `cardTextAt`，一个函数，不是一张表**：`card.description`
+ *   现在带时间点了（后端波 B），提议改的可能是初始那份、也可能是某一刻的那份。
+ *   卡 × 时刻是个乘积，铺不平；而且铺平之后每次时间轴变动都要整张重建。
+ *   「某一刻在场的那份」用现成的 `versionAt` 算——**不在这里再写一遍**，后端
+ *   `projection.py` 的 `version_at` 和它是同一套算法，三处各写一遍就是三处各错一遍。
+ * - **作者停在哪一刻仍然不进判定层**（裁决 Q5）：`at` 是 agent 说的，`nowTimeId`
+ *   是作者站的，两者对不上是一个要说出口的落差，由 `timePoint` 交给面板去说，
+ *   **不在这里把两者混成一份**。
+ */
+function ChangeListTab({ onlyItemId }: ChangeListTabProps) {
+  const session = useSession();
+  const existenceGate = useExistenceGate();
+  const { chapter } = useChapter();
+  const focus = chapterFocus(chapter?.id ?? null);
+  // 页边提议卡读的是**正在说的那一条**的清单（`listChangeSets(threadId)` 按对话拉）：
+  // 和对话那一格读同一枚钉子，不各自从焦点算。旧对话里没处理的提议不在这里——作者接受
+  // 了这笔代价，由历史那一行上的小红点补。
+  const threadId = focus === null ? null : activeThreadFor(session.threadPin, focus.id);
+  const planWork = session.planWork;
+  const drafts = session.drafts;
+
+  /**
+   * 「点开这一条，在正文上看」那条路。
+   *
+   * **上一版这是一个 prop**，由 `WriteSurface` 算好递进来；后来这一格上了三个页面，
+   * 计划页和世界观页上没有一块正文可言，那条线就断了，于是改成在这里从 session 上取。
+   * 那条理由今天不成立了——右栏那一格 2026-09-09 撤掉，这个组件只剩页边提议卡一个
+   * 落点，而页边就长在正文里。**改回 prop 还是不划算**：`itemId` 本来就存在 session 上
+   * （`ChangePreviewTarget`），两个动作也本来就是 session 上那两条，改回去等于为了同一
+   * 份数据，从 `WriteSurface` 起穿过 `MarginPanel` 再长一条三层的线出来。
+   *
+   * **那道换章的闸留着。** `itemId` 只在预览挂的确实是眼前这一章时才交出去：清单是
+   * 按脉络（也就是按章）拉的，别的章那一条的 id 拿到这一份清单里对不上任何一行，
+   * 交出去只会让面板去找一条它没有的条目。session 上那个「预览换章就熄掉」的 effect
+   * 会把这种状态清掉，但它是 effect——真正落定之前有一帧两者是对不上的，那一帧也不
+   * 该把别的章的选择摆到这一份清单上。
+   */
+  const previewing =
+    session.changePreview !== null &&
+    session.changePreview.chapterId === chapter?.id;
+  const preview: ChangePreview = {
+    itemId: previewing ? session.changePreview?.itemId ?? null : null,
+    toggle: (itemId, apply) =>
+      session.toggleChangePreview({
+        itemId,
+        chapterId: apply.chapterId,
+        text: apply.text,
+      }),
+    clear: session.clearChangePreview,
+  };
+
+  const work = useMemo<WorkText>(() => {
+    const chapters: Record<string, string> = {};
+    planWork.chapters.forEach((item) => {
+      chapters[item.id] = drafts[item.id] ?? item.text;
+    });
+    const nodeBodies: Record<string, string> = {};
+    planWork.nodes.forEach((node) => {
+      nodeBodies[node.id] = node.body;
+    });
+    const cardTextAt: WorkText["cardTextAt"] = (kind, id, at) => {
+      const card = (kind === "concept" ? planWork.concepts : planWork.relations).find(
+        (item) => item.id === id,
+      );
+      if (card === undefined) return undefined;
+      return at === null ? card.description : versionAt(planWork, card, at).text;
+    };
+    // 结构族那一头的现值（§8.8）。两处都**不按 kind 挑**：文件夹也是一条时刻，
+    // 一条提议指着文件夹时该说「这一条改的是文件夹」，而不是说「这条时刻不存在」。
+    const timePointNow: WorkText["timePoint"] = (id) => {
+      const node = planWork.timeNodes.find((item) => item.id === id);
+      if (node === undefined) return undefined;
+      return {
+        id: node.id,
+        title: node.title,
+        description: node.description,
+        parentId: node.parentId,
+        // **`afterId` 的换算只有 `model.ts` 里那一处**（`afterIdOf`）。判定层拿到的是
+        // 已经换好的 id，不自己从 `position` 算——后端有它自己的一份，两份是认了的，
+        // 第三份就是三处各错一遍。
+        afterId: afterIdOf(planWork.timeNodes, node.id),
+      };
+    };
+    const cardExistence: WorkText["cardExistence"] = (kind, id) => {
+      const card = (kind === "concept" ? planWork.concepts : planWork.relations).find(
+        (item) => item.id === id,
+      );
+      if (card === undefined) return undefined;
+      return { existsFrom: card.existsFrom, existsUntil: card.existsUntil };
+    };
+    // 计划树那一格。和上面时刻那一格是**两张表**：两边的 `parentId` / `afterId` 键名
+    // 一样，装的东西不一样，判定层靠 `CHANGE_KINDS` 里那一列分辨（见 `IdFamily`）。
+    const planNodeNow: WorkText["planNode"] = (id) => {
+      const node = planWork.nodes.find((item) => item.id === id);
+      if (node === undefined) return undefined;
+      return {
+        id: node.id,
+        lineId: node.lineId,
+        title: node.title,
+        body: node.body,
+        parentId: node.parentId,
+        // 换算同样只有 `model.ts` 那一份，这一族的入口是 `planAfterIdOf`。
+        afterId: planAfterIdOf(planWork.nodes, node.id),
+      };
+    };
+    const relationNow: WorkText["relation"] = (id) => {
+      const card = planWork.relations.find((item) => item.id === id);
+      if (card === undefined) return undefined;
+      return {
+        id: card.id,
+        aId: card.aId,
+        bId: card.bId,
+        type: card.type,
+        directed: card.directed,
+        description: card.description,
+      };
+    };
+    return {
+      chapters,
+      nodeBodies,
+      cardTextAt,
+      timePoint: timePointNow,
+      cardExistence,
+      planNode: planNodeNow,
+      relation: relationNow,
+    };
+  }, [planWork, drafts]);
+
+  // 和 `CollabTab` 同一道校验：服务端不校验这个 id，一个已删的时间点不会报错，只会
+  // 让下面那句落差提醒指着一个不存在的时刻。
+  const nowTimeId = useMemo(
+    () => liveNowTimeId(planWork.timeNodes, session.nowTimeId),
+    [planWork.timeNodes, session.nowTimeId],
+  );
+
+  const timePoint = useMemo<ChangeListPanelProps["timePoint"]>(() => {
+    const cardOverrides: Record<string, string> = {};
+    if (nowTimeId !== null) {
+      planWork.concepts.forEach((card) => {
+        const own = card.snapshots[nowTimeId];
+        if (own !== undefined) cardOverrides[cardDescriptionKey("concept", card.id)] = own;
+      });
+      planWork.relations.forEach((card) => {
+        const own = card.snapshots[nowTimeId];
+        if (own !== undefined) cardOverrides[cardDescriptionKey("relation", card.id)] = own;
+      });
+    }
+    return {
+      // 只收**这一刻自己那一份**：`snapshots` 里没有这个键就是「这一刻沿用初始的」，
+      // 沿用的时候屏幕上和初始是同一份，没有落差可说。
+      cardOverrides,
+      now: nowTimeId === null ? null : { id: nowTimeId, title: timeTitle(planWork, nowTimeId) },
+      // 和上面的 `lookupTimePointTitle` 同一个查法、同一条理由：查不到就回 `null`，
+      // **不回 id 本身**。回 id 的话面板上会出现一行看着正常、但指不到东西的字。
+      titleOf: (timeId) =>
+        planWork.timeNodes.find((item) => item.id === timeId && item.kind === "point")?.title ??
+        null,
+    };
+  }, [planWork, nowTimeId]);
+
+  /**
+   * 「排在谁后面」换算成槽号。`time.point.add` 与 `time.point.move` 共用这一处
+   * ——**换算本身只有 `model.ts` 的 `positionAfter` 一份**，这里是它在采纳这条路
+   * 上的唯一调用点。
+   *
+   * **落点已经不在了怎么办：两条路里选了 (b)「这一条压根就不该是 `ready`」**，
+   * 而不是 (a)「作者按下采纳的那一刻看见一句话」。理由是这两处问的其实是同一个
+   * 谓词，而 (b) 那一头的门已经在了：
+   *
+   * - 判定那一层是 `changeList.ts` 的 `landingExists`：`parent_id` 那条还在，且
+   *   `after_id` 那条**真的在那一层**。`assessTimePointAdd` 与 `assessTimePointMove`
+   *   都拿它当门，过不去就判 `missing`，屏幕上是「目标已经找不到」，**采纳按钮
+   *   根本不亮**。
+   * - 这一层是 `positionAfter`：`after_id` 不在 `parent_id` 那组兄弟里就回 `null`。
+   *
+   * 两处读的还是**同一次渲染的同一棵 `planWork`**（上面那个 `work` 是它 `useMemo`
+   * 出来的，这个闭包也是它），所以「判成 `ready`」蕴含「算得出槽号」。选 (b) 是
+   * 因为 (a) 要到采纳的那一刻才说话，而作者早在按钮亮起之前就该被告知；更要紧的
+   * 是 (a) 会留着一条「按钮亮着、按下去没反应」的路，(b) 把那条路堵死。
+   *
+   * 那为什么还留这一句：`positionAfter` 的返回类型是 `number | null`，得收。
+   * **收的方式不是静默 `return`**——那正是「作者点了采纳，什么都没发生」：屏幕上
+   * 一个字不变，他只会以为自己没点中。这里抛。走到这一句就说明上面那条不变量断
+   * 了；断了的不变量要喊出来，不许闷声吞掉，也不许夹一个位置出来凑。`adoptTogether`
+   * 那一串会因此停在这一条上——方向是对的一侧：不变量既然断了，后面几条更不该照着
+   * 一棵已经读错了的树接着写。
+   *
+   * 咬住这条不变量的是 `agent/change-apply.test.tsx` 里那条
+   * 「判定说 ready，这一层就一定算得出槽号」：把 `landingExists` 那道门从
+   * `assessTimePointAdd` 里删掉，它就红。
+   */
+  const slotFor = (parentId: string | null, afterId: string | null): number => {
+    const slot = positionAfter(planWork.timeNodes, parentId, afterId);
+    if (slot === null) {
+      throw new Error(
+        `落点已经不在了（上级 ${parentId ?? "顶层"}、排在 ${afterId ?? "最前"} 后面）：` +
+          "判定那一层的 landingExists 本该先把这一条判成「目标已经找不到」。",
+      );
+    }
+    return slot;
+  };
+
+  /**
+   * 计划树那一族的同一件事，同一条不变量（见上面 `slotFor` 那一整段）。
+   *
+   * 分成两个函数而不是一个带 `lineId?` 的：一层由**脉络 + 上级**两件事说定，脉络那一格
+   * 不是可选的。写成可选的话，漏给一次不会有任何东西报错，只会把别根脉络的顶层算进
+   * 同一组，槽号于是指到另一根脉络里去。
+   *
+   * 把它判成「落不下去」的那道门是 `planLandingExists`（`changeList.ts`），**不是**
+   * 时间轴那个 `landingExists`。
+   */
+  const planSlotFor = (
+    lineId: string,
+    parentId: string | null,
+    afterId: string | null,
+  ): number => {
+    const slot = planPositionAfter(planWork.nodes, lineId, parentId, afterId);
+    if (slot === null) {
+      throw new Error(
+        `落点已经不在了（脉络 ${lineId}、上级 ${parentId ?? "顶层"}、` +
+          `排在 ${afterId ?? "最前"} 后面）：` +
+          "判定那一层的 planLandingExists 本该先把这一条判成「目标已经找不到」。",
+      );
+    }
+    return slot;
+  };
+
+  if (threadId === null) {
+    // 和 `CollabThread` 那一格同一句话、同一个长相：两格钉的是同一个焦点，焦点没有
+    // 的时候说两种话，作者会以为其中一格出了别的毛病。
+    return (
+      <div className="rounded-xl border border-[#e1d8ce] bg-[#f7f4ef] px-3 py-2.5">
+        <p className="text-[13px] font-medium text-[#3f4844]">还没有落在哪一章上</p>
+        <p className="mt-1 text-[12px] leading-5 text-[#81766d]">
+          把光标放进正文，这一格才知道要看哪一根脉络的提议。
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <ChangeListPanel
+      threadId={threadId}
+      onlyItemId={onlyItemId}
+      work={work}
+      timePoint={timePoint}
+      applyToWork={async (apply: ChangeApply) => {
+        // 三条路都走 `session.*`，一条都不许绕过它直接调 `writes.ts`（规格 §6.7）：
+        // 绕过去写的那一笔不进乐观链，屏幕上的字和链手上的已确认值就分了叉。
+        //
+        // 回的是 `Promise<boolean>`：只有 `cardExistence` 那一支真的会等——它要
+        // 先问一句「改完之后有几份版本落在登场区间外」，作者可能在那道门上按取消。
+        // 其余各支立刻 `true`，没有等待可言。
+        if (apply.to === "chapter") {
+          session.setDraftText(apply.chapterId, apply.text);
+          return true;
+        }
+        if (apply.to === "node") {
+          session.updateNode(apply.nodeId, { body: apply.body });
+          return true;
+        }
+        // 落点跟着 **agent 说的那一刻**走：`apply.at` 是 `null` 就写初始那一份，
+        // 否则写那一刻自己的那一份（`session.tsx` 的 `writeCardText` 第三个参数）。
+        //
+        // **仍然不许改成「写作者现在停着的那一刻」。** 那条道理一个字没变，而且现在
+        // 更要紧：`at` 落地之后这一行看着像是可以顺手接上 `nowTimeId` 了，但作者站在
+        // 哪一刻是他自己在读稿，agent 没说过要往那儿写——照他站的地方写，就是替 agent
+        // 决定它没说过的事，而且会**悄悄**写到另一份描述上。两者对不上时的落差已经在
+        // 面板上说出来了，作者看得见，由他决定采不采纳。
+        if (apply.to === "card") {
+          session.writeCardText(apply.cardKind, apply.id, apply.at, apply.description);
+          return true;
+        }
+
+        // 结构族那五条，走的还是 `session.*`——理由和上面三条一模一样。
+        // **`afterId` → 槽号的换算只有 `model.ts` 的 `positionAfter` 一处**：
+        // `session.insertTimeNode` / `relocateTimeNode` 收的是位置数字，判定层与面板
+        // 全程只认「排在谁后面」，换算在这一层做一次。
+        if (apply.to === "timePointEdit") {
+          session.updateTimeNode(apply.id, apply.patch);
+          return true;
+        }
+        if (apply.to === "timePointRemove") {
+          session.deleteTimeNode(apply.id);
+          return true;
+        }
+        // 落点二：从变更清单采纳 agent 提的那一笔。**和作者自己去点卡片上那颗
+        // 「登场时间」是同一道门**（`ExistenceHost`）——两条路的后果一模一样，
+        // 不该只有一条路上有话说。
+        //
+        // `apply.patch` 可能只带一头（`changeList.ts` 的 `cardExistence`），另一
+        // 头由门里的 `resolveExistenceRange` 从当前卡上补；那不是可有可无的补全，
+        // 见 `cardExistence.ts` 里为什么。
+        //
+        // 作者在门上按取消 → 回 `false` → 采纳链当场停下（`ChangeListPanel` 的
+        // `adopt`）。
+        if (apply.to === "cardExistence") {
+          return await existenceGate(apply.cardKind, apply.id, apply.patch);
+        }
+        if (apply.to === "timePointMove") {
+          // 「落点还在不在」不在这一层判——见 `slotFor` 的注释：那道门在判定那一层，
+          // 这一层要么算得出槽号，要么不变量已经断了。
+          session.relocateTimeNode(
+            apply.id,
+            apply.parentId,
+            slotFor(apply.parentId, apply.afterId),
+          );
+          return true;
+        }
+        // 新建再补内容：`insertTimeNode` 同步给回新 id（`session.tsx`），所以标题和
+        // 描述能立刻写上去，不用等一轮往返。
+        //
+        // **id 递下去、不让它现铸**，同下面 `planNodeAdd` 那一段（理由写在那里）。
+        // 差别只有一处：时刻这条的 `apply.id` 可空，`null` 时 `insertTimeNode` 照旧
+        // 自己铸——所以往下写标题用的是 `created`，不是 `apply.id`。
+        if (apply.to === "timePointAdd") {
+          const created = session.insertTimeNode(
+            "point",
+            apply.parentId,
+            slotFor(apply.parentId, apply.afterId),
+            apply.id,
+          );
+          session.updateTimeNode(created, {
+            title: apply.title,
+            description: apply.description,
+          });
+          return true;
+        }
+
+        // 计划树那三条。
+        //
+        // **id 是判定层递下来的那个**（`apply.id`），不让 `insertPlanNode` 现铸一个：
+        // 同一轮里 agent 常常接着提「把刚才那个节点的正文改成…」，那一条指名道姓就是
+        // 提议里铸好的那个 ULID。这一层另铸一个，第二条提议会落到一个不存在的节点上，
+        // 而且是安静地落空——采纳链不报错，屏幕上只是少了一次改动。
+        if (apply.to === "planNodeAdd") {
+          const created = session.insertPlanNode(
+            apply.lineId,
+            apply.parentId,
+            planSlotFor(apply.lineId, apply.parentId, apply.afterId),
+            apply.id,
+          );
+          session.updateNode(created, { title: apply.title, body: apply.body });
+          return true;
+        }
+        if (apply.to === "planNodeRemove") {
+          // **走 `deletePlanNode`，不自己发 DELETE。** 它先 `queue.flush()`：这棵子树上
+          // 可能还压着没发出去的标题 / 正文编辑，不先发就成了「先删后写」，那一笔回来
+          // 是 404——顺序不对，不是内容不对。
+          session.deletePlanNode(apply.id);
+          return true;
+        }
+        if (apply.to === "planNodeMove") {
+          // 这一族的移动不换爹，所以落点那一层就是这条节点自己现在的脉络与上级——
+          // 和判定层 `assessPlanNodeMove` 读的是同一处，不从 `target` 上读。
+          const node = planWork.nodes.find((item) => item.id === apply.id);
+          if (node === undefined) {
+            throw new Error(
+              `要挪的那条计划节点已经不在了（${apply.id}）：` +
+                "判定那一层本该先把这一条判成「目标已经找不到」。",
+            );
+          }
+          // `reorderPlanNode` 收的槽号是**对着挪动之前那份名单**算的，被挪的那一条仍然
+          // 在组里（`moveSiblingNode` 自己减那个 1）。`planPositionAfter` 给的正是这个
+          // 口径——改成先把它拿掉再算，一组三个就只剩三个槽，往后挪会少挪一格。
+          session.reorderPlanNode(
+            apply.id,
+            planSlotFor(node.lineId, node.parentId, apply.afterId),
+          );
+          return true;
+        }
+
+        // 关系那两条。
+        if (apply.to === "relationAdd") {
+          // id 的理由同 `planNodeAdd`。描述走 `writeCardText` 而不是 `updateRelation`：
+          // 关系卡的描述是**分时刻**的那一份（`session.tsx` 的写入分工），`at` 给 `null`
+          // 就是写初始那一份——一条刚建出来的关系还没有任何一刻的分叉。
+          const created = session.insertRelation(apply.aId, apply.bId, apply.id);
+          session.updateRelation(created, {
+            type: apply.type,
+            directed: apply.directed,
+          });
+          session.writeCardText("relation", created, null, apply.description);
+          return true;
+        }
+        session.deleteRelation(apply.id);
+        return true;
+      }}
+      flushWork={() => {
+        // `flushCardWrites` 和 `flushMaterialWrites` 是同一个 `queue.flush`
+        // （`session.tsx:2465` 与 `:2920`）——写入链只有一条，选定一个就够（裁决 Q8）。
+        // 上面三条路分别压在章正文、计划树、卡片三个槽里，一次 flush 全发。
+        session.flushCardWrites();
+      }}
+      saveStatus={session.saveStatus}
+      /*
+       * 「让 agent 按新原文重出」。
+       *
+       * **两个实参都是承重的。** 面板给的是 `(text: string) => void`，这一格接的时候
+       * 要把「对着哪根脉络拟的」补上：这句话里嵌着「现在是：<那一段原文>」，只对这一
+       * 根脉络成立，收话那一头拿 `threadId` 挡住「拟完之后焦点换了」的那一种。上一版
+       * 有一阵这里写成 `() => void`，多出来的那个实参被静默丢掉，屏幕上什么都不发生，
+       * 而 TypeScript 一个字都不会说（少收几个参数是合法的子类型）。
+       *
+       * 这一格不自己发：发消息的口子是 `runtime.thread.append`，per-thread，只在
+       * `CollabThread.tsx` 里边（裁决 Q3 收窄后仍然只准接上发送口，不许把 runtime
+       * 提出来）。所以这里只交出「要说的话」，谁去说、什么时候说不在这里决定——
+       * `session.askAgainAt` 负责把作者带到有那个口子的页面上去。
+       */
+      onAskAgain={(text) => session.askAgainAt({ threadId, text })}
+      preview={preview}
+      /*
+       * 热刷新那根线的下半截。协作那一侧每发生一件「可能生出新条目」的事，
+       * `noteCollabActivity` 就把这个数加一；面板只认「涨了」，涨一次重读一遍。
+       *
+       * **这一格没有定时器，一颗刷新按钮也没有。** `ChangeListPanel` 里那句
+       * 「定时刷新会在作者读到一半时把列表换掉」的理由没有变；变的是现在有真
+       * 时刻可以听——不必每三秒赌一次。
+       */
+      activity={session.collabActivity}
+    />
+  );
+}
+
+/**
+ * 「协作」与「正在参考」—— 三个页面共用的**同两行**。
+ *
+ * 作者 2026-09-09：「现在三个页面上共享页边协作的内容，协作清单都撤掉」，追问
+ * 「『正在参考』跟着一起过去吗」答「跟着一起过去」。所以同一栏上的这两段在这里各只
+ * 有一份，创作页、故事计划页、世界观页各自把它们排进自己那一栏，顺序照 2026-09-07
+ * 那条裁决：协作在上，正在参考在下。写作页里留一份、别的页面再抄一份的话，两份迟早
+ * 长歪。
+ *
+ * 这一处原来住的是「变更清单」那一段（上一版的裁决是「清单三个页面都在」）。那一段
+ * 整格撤了——**撤的是那一格，不是这套东西**：agent 提出来的改动今天就在这一段自己里
+ * 边就地长成一张卡，紧挨着提它的那一轮对话（`CollabTab` 的 `renderProposedItem` →
+ * `ChangeListTab` → `ChangeListPanel`）。作者在哪句话里收到的提议就在那句话下面点头，
+ * 同一栏里再摆一份整本的清单是同一件事说两遍。`ChangeListTab` 因此留着，只是不再有人
+ * 从右栏另开一格进去。
+ *
+ * 顺带一个后果，写在这里免得下次有人重新发现一遍：**这一段上了三页，那张提议卡跟着
+ * 上了三页**——「采纳」「预览」「让 agent 按新原文重出」这几颗按钮今天在故事计划页和
+ * 世界观页上一样点得到。
+ *
+ * **两段都不收任何 props。** 要的东西全从 `useSession()` / `useChapter()` 上取——尤其
+ * 是选区：它住在 session 上（`types.ts` 的 `ManuscriptSelection`），不是从创作页往下
+ * 传的一条线。于是「挂在哪一页」这件事对这两段来说根本不存在，这正是它们能被摆到三处
+ * 的原因；作者在正文上选中一段、切去故事计划页发问，「正在参考」里那一段还在。
+ *
+ * 角标是 `ReactNode`（`SidebarSection.badge`），所以数它的那两下也各自关在一个小组件
+ * 里：这两个函数自己一个 hook 都不调，摆在三个页面的任何位置上都不牵扯调用顺序。
+ *
+ * **给的是函数，不是现成的常量。** 段落对象里坐着 React 元素；三个页面各取一份，谁也
+ * 不共用同一个对象。（今天同一时刻只挂得起一个页面——`Workbench` 那个三元——所以共用
+ * 其实也不会出事，但那是那个三元的偶然，不该由这里去依赖。）
+ *
+ * 段落 id 不带页面前缀，理由同上：三处是同一行。`UnifiedSidebar` 的开合账是按页面各记
+ * 各的（那一栏随页面卸掉），所以 id 只要在一栏之内唯一。
+ */
+export function collabSection(): SidebarSection {
+  return {
+    id: "write-thread",
+    title: "协作",
+    badge: <CollabBadge />,
+    // 原来这里写的是「上面这些材料，就是下面这条脉络的上下文」——协作挪到最上面
+    // 之后那句话字面就错了，方向反了。这一句说的是同一件事的新方位。另外它刻意
+    // 不写出「正在参考」四个字：段落标题条是个按钮，标题+提示+角标连起来就是它的
+    // 可访问名，提示里引另一段的标题，那一段的名字就会同时命中两个按钮。
+    hint: "最下面那一段材料，就是这条脉络的上下文。",
+    body: <CollabBody />,
+    // 折起来也在（作者 2026-09-12）。只有这一段这么给，见 `SidebarSection.keepMounted`。
+    keepMounted: true,
+  };
+}
+
+function CollabBadge() {
+  const session = useSession();
+  return <>{session.planWork.thread.length}</>;
+}
+
+/**
+ * 拟完话之后，点名把「协作」那一段摊开。
+ *
+ * **2026-09-12 起它有了一条走得到的路**：作者「发了就自动摊开『协作』」——从底栏发出去
+ * 那一下，「协作」折着就摊开，回答当场看得见。token 从 `session.collabRevealToken` 来，
+ * 底栏发送（`CollabTab` 的 `onComposerSend`）和 `askAgainAt` 两条路各加一，**不再从
+ * `pendingAsk.requestId` 派生**——两条路要是各出各的号，`UnifiedSidebar` 那本 `answered`
+ * 账会把撞号的那一次当成见过的。
+ *
+ * ~~要管的那件事没有变：折叠段落收起来是**卸掉**（`UnifiedSidebar` 的 `open &&`），
+ * 没挂载的 `CollabThread` 收不下这句话，它会被静默丢掉，而屏幕上什么都不发生。~~
+ * 「协作」这一段 2026-09-12 起折起来不卸了（`keepMounted`），话照样收得下；留着的理由
+ * 换成「折着的时候对话那一片是卸掉的，回答落在看不见的地方」。
+ *
+ * **只是今天没有一条路走得到它，这一点要写明白。** 2026-09-09 把「变更清单」整格撤
+ * 掉之后，`pendingAsk` 只剩一个来源：`ChangeListTab` 那颗「让 agent 按新原文重出」
+ * （`session.askAgainAt`）。而那张卡就长在这一段自己里边（`CollabTab` 的
+ * `renderProposedItem`），于是：
+ *
+ *   - 「协作」收着 → 卡片跟着卸掉 → 那颗按钮根本点不到，`pendingAsk` 置不起来；
+ *   - 「协作」开着 → 这一段本来就不在 `shut` 里，摊开是个空操作。
+ *
+ * 换页也堵不出第三种：`askAgainAt` 末尾 `setSurface("write")`，而 `Workbench` 那个
+ * 三元是**卸掉换上**，创作页那一栏是新挂的，`shut` 从空集起头，三段全开着。
+ *
+ * 所以这只留在创作页这一栏上，没有跟着 `collabSection()` 铺到另外两页去——那会是
+ * 两个谁也走不到的挂点。它自己留着，是因为它守的前提（收起是卸掉）一个字没塌，塌的
+ * 是「按钮在别处」；哪天按钮挪出这一段（顶栏、横幅、别的什么地方），这一条立刻又是
+ * 承重的。已上报作者定夺。
+ *
+ * ~~**它是算出来的，不是又一份 state**：一次拟话就是一个 `requestId`，拿它当 token
+ * 正好——作者随后自己把这一段收起来不会被再摊开一次（`UnifiedSidebar` 那本
+ * `answered` 账只认一次同一号），而话发出去之后 `pendingAsk` 归 `null`，这里也就
+ * 不再点名。~~ 现在是会话上一个单调计数（见上）。「作者随后自己收起来不会被再摊开一次」
+ * 照旧成立：`answered` 账一个号只认一次，而号只在真的又发了一次、又拟了一次时才涨。
+ *
+ * 给的是 hook 而不是 `collabSection()` 里的一个字段：`reveal` 是**那一栏**的入参
+ * （`UnifiedSidebar` 得知道去摊开哪一段），不是段落自己的东西。
+ */
+function useCollabReveal(): SidebarReveal | undefined {
+  const token = useSession().collabRevealToken;
+  return token === 0 ? undefined : { id: "write-thread", token };
+}
+
+function CollabBody() {
+  const session = useSession();
+  const list = useContextList(session.selection);
+  /**
+   * 「让 agent 按新原文重出」拟好、还没送进对话的那句话。
+   *
+   * **它不存在这一层。** 上一版的理由是「拟话的那一格和收话的这一段谁都可能正收着」；
+   * 今天两头进了同一段（提议卡就长在下面这条脉络里），可这一层照样不该存它——收起来
+   * 的段落是**卸掉**的，`CollabBody` 自己也在卸掉的那一片里，话存在这儿就等于收起来
+   * 就丢。所以它住在 session 上（`PendingAskTarget`），这一层只负责把它换个形状递下去。
+   *
+   * **递下去那一份必须 memo 住。** `CollabThread` 收话那个 effect 的清理里有一句
+   * `clearTimeout`（推迟一拍是为了躲开 StrictMode 那次丢弃，理由写在它头上）。每渲染
+   * 一次现拼一个新对象，那个 effect 就跟着重跑一遍：上一拍排的定时器被清掉、重排，
+   * 渲染够密的时候那句话一次也发不出去。`session.pendingAsk` 自己是 state，身份稳，
+   * 换成什么形状递下去才是这一层的事。
+   *
+   * **这一条今天没有守卫咬着，别当它被测过。** 把这个 memo 拆成每渲染现拼一个，跑
+   * 全量仍然全绿——jsdom 里从「排下那一拍」到「发出去」之间挤不进足够密的重渲染，
+   * 单独一次重渲染只会把它推迟一拍，不会丢。留着是因为它便宜且理由在真机上成立。
+   */
+  const pending = session.pendingAsk;
+  const pendingAsk = useMemo<PendingAsk | null>(
+    () =>
+      pending === null
+        ? null
+        : { id: pending.requestId, threadId: pending.threadId, text: pending.text },
+    [pending],
+  );
+  return (
+    <CollabTab
+      selection={session.selection}
+      list={list}
+      pendingAsk={pendingAsk}
+      onPendingAskSent={session.clearPendingAsk}
+    />
+  );
+}
+
+export function contextSection(): SidebarSection {
+  return {
+    id: "write-context",
+    title: "正在参考",
+    badge: <ContextBadge />,
+    hint: "本轮实际会发出去的材料：计划、设定与关系。",
+    body: <ContextBody />,
+  };
+}
+
+/**
+ * 角标上那个数：本轮**真的会发出去**的条目数。
+ *
+ * `included` 和 `available` 要一起看——作者勾着、但这一刻还没出现（时间点在「此刻」
+ * 之后）的那些条目不算数，因为它们发不出去。这段算法原来长在创作页的侧栏里，随这两
+ * 段一起搬进来了：留在那边就得往下传，那就又长出一条只有创作页才有的线。
+ */
+function ContextBadge() {
+  const session = useSession();
+  const list = useContextList(session.selection);
   const included = list.sections.reduce(
     (sum, section) =>
       sum +
@@ -727,80 +2379,60 @@ function MarginPanel({
         .length,
     0,
   );
+  return <>{included}</>;
+}
 
+function ContextBody() {
+  const session = useSession();
+  const list = useContextList(session.selection);
+  return <ContextPanel list={list} />;
+}
+
+/**
+ * 「正在应用变更清单预览」——右侧栏抬头上那条横幅。
+ *
+ * 作者 2026-09-07：「现在应用变更清单预览，进入状态与退出提示都不醒目」。原来
+ * 进入预览这件事只在正文里说：逐字上色，外加抬头右端一颗小小的「退出预览」。上
+ * 了色的字本身就是他要读的东西，读着读着就忘了这一份不是自己的稿子；而那颗出口
+ * 贴在正文抬头右端，和「预览」两个字隔了半屏。所以改成和另外两条「不是常态」同
+ * 一副长相（`SidebarBanner`），摆在右侧栏抬头最上面——横幅在，就说明屏幕上这一份
+ * 是提议的样子，出口就在这句话底下。
+ *
+ * ~~**三个页面都挂。**~~ **今天挂两页**：创作页（`VariantAWrite.tsx` 的
+ * `WriteSidebar`，就是本文件里那个 `SidebarHeader kicker="页边协作"`）和世界观页
+ * （`VariantA.tsx` 的 `SidebarHeader kicker="此刻"`）。故事计划页那一份 2026-09-10
+ * 被 E4（`22291c5`）连着整块「此刻」抬头一起删掉了——作者原话「此刻这个板块，好像在
+ * 故事计划这四个标签页里都是没用的。可以直接删掉」，裁决「选2，整块删掉，连抬头一
+ * 起」。横幅是挂在那块抬头里的，抬头没了它就跟着没了，**不是有人单独撤掉了这条横幅**。
+ *
+ * 开预览的口子照旧三页都在：它是「协作」里那张提议卡上的「预览」，而「协作」三页都挂。
+ * 预览本身也仍是会话级的一个开关，不是创作页的局部状态：作者点开预览再切去世界观查一
+ * 条设定，那时候预览还亮着，只做创作页等于让他在另外两页看不见自己开着什么。
+ *
+ * **出口有两个**，~~不是「只有 `session.clearChangePreview()` 这一个」~~（那句话从写
+ * 下的那天起就是错的，不是被 E4 改错的）：
+ *
+ * 1. 这条横幅上的「退出预览」→ `session.clearChangePreview()`（`session.tsx`）。
+ *    **只有创作页和世界观页有**，因为横幅只剩这两页。
+ * 2. **再点一下那条已经点亮的提议卡** → `session.toggleChangePreview()` 自己的头一
+ *    支：同一条同一章再点一次就 `setChangePreview(null)` 并当场 `return`，走不到
+ *    `setSurface("write")`（`session.tsx` 的 `toggleChangePreview`）。屏幕上那一下点
+ *    的是 `agent/ChangeListPanel.tsx` 里提议卡的 `<li onClick>`，而提议卡长在「协
+ *    作」里，**三个页面都挂**——所以故事计划页丢了横幅之后，退出预览的出口没有丢，
+ *    只是只剩这一条。这条路已经在 jsdom 里正向走通并有守卫（把那一下点击去掉当场红）。
+ */
+export function ChangePreviewBanner() {
+  const session = useSession();
+  if (session.changePreview === null) return null;
   return (
-    <aside
-      className={`flex min-h-0 w-[316px] shrink-0 flex-col border-l border-[#d8cfc4] bg-[#f7f4ef] transition ${
-        dimmed ? "pointer-events-none opacity-30" : ""
-      }`}
-    >
-      <div className="border-b border-[#ded6cd] px-5 pb-4 pt-5">
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <Kicker className="text-[#a0958a]">页边协作</Kicker>
-            <div className="mt-1 text-[14px] font-medium text-[#3f4844]">
-              {selection === null
-                ? "等待正文焦点"
-                : selection.from === selection.to
-                  ? "当前插入位置"
-                  : "当前选区已锁定"}
-            </div>
-          </div>
-          <Tag tone="green">{time.title}</Tag>
-        </div>
-        <p className="mt-3 text-[13px] leading-5 text-[#81766d]">
-          {selection === null
-            ? "这里显示当前故事时间和本轮实际会参考的作品材料。"
-            : selection.from === selection.to
-              ? "点击光标旁的 ✦ 可以从当前位置生成并插入正文。"
-              : "协作输入会浮在选中段落下方；关闭后可用选区右下角的 ✦ 再次打开。"}
-        </p>
-      </div>
-      <div className="flex border-b border-[#ded6cd] px-4 pt-2">
-        <button
-          type="button"
-          onClick={() => setTab("context")}
-          className={`flex-1 border-b-2 pb-2.5 text-[13px] ${tab === "context" ? "border-[#b87819] font-medium text-[#8b5716]" : "border-transparent text-[#9d9389]"}`}
-        >
-          正在参考 · {included}
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab("thread")}
-          className={`flex-1 border-b-2 pb-2.5 text-[13px] ${tab === "thread" ? "border-[#b87819] font-medium text-[#8b5716]" : "border-transparent text-[#9d9389]"}`}
-        >
-          协作脉络
-        </button>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-        {tab === "context" ? (
-          <ContextPanel list={list} />
-        ) : (
-          <div className="space-y-3">
-            {session.planWork.thread.map((entry) => (
-              <div
-                key={entry.id}
-                className="rounded-xl border border-[#e1d8ce] bg-white p-3"
-              >
-                <div className="mb-1 flex items-center gap-2 text-[12px] text-[#a0958a]">
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${entry.role === "author" ? "bg-[#b87819]" : "bg-[#a7beb5]"}`}
-                  />
-                  {entry.role === "author" ? "作者" : "协作"} · {entry.kind}
-                </div>
-                <p className="text-[13px] leading-5 text-[#756b63]">{entry.text}</p>
-              </div>
-            ))}
-            <button
-              type="button"
-              className="w-full rounded-lg border border-[#d8cfc4] bg-white py-2.5 text-[13px] text-[#75695f]"
-            >
-              打开完整脉络
-            </button>
-          </div>
-        )}
-      </div>
-    </aside>
+    <div className="mb-2">
+      <SidebarBanner
+        message={<>⚠ 正在应用变更清单预览</>}
+        actionLabel="退出预览"
+        actionAriaLabel="退出预览"
+        onAction={session.clearChangePreview}
+      />
+    </div>
   );
 }
 
@@ -814,8 +2446,16 @@ function MarginPanel({
  */
 function useContextList(selection: ManuscriptSelection | null): ContextList {
   const session = useSession();
-  const { chapter } = useChapter();
-  const selected = selection === null ? "" : selection.text;
+  const { chapter, text: chapterText } = useChapter();
+  /*
+   * ~~`selection === null ? "" : selection.text`~~——那样只点一个位置（光标）时这一格是空的，
+   * 什么都不送。作者 2026-09-12：「当用户点击文本位置、或选择文本后，下方输入框上方应有小引用
+   * 部分显示已经引用的文本段落」——光标那一支印的是光标所在那一段，而引用条印的必须就是这一轮
+   * 送出去的那一段（调度端：「一字不差」）。所以光标那一支也送：同一个 `quotedText` 填进
+   * 「当前选区」这一格，`renderEntry` 照旧印成 `选区：…`，引用条再从清单里读回这一格。
+   * 标签「当前选区」「选区：」一个字没改：黄金合同钉着它们。
+   */
+  const selected = quotedText(chapterText ?? "", selection);
   const drafts = session.drafts;
 
   const work = useMemo<Work>(
@@ -866,6 +2506,10 @@ function useContextList(selection: ManuscriptSelection | null): ContextList {
 }
 
 /** What ＋添加设定 writes into the note box when the card turns at 此刻. */
+/** 抬头底下那条状态格子的外观。两支共用，别让它们长得不一样。 */
+const STATUS_ROW =
+  "mt-4 flex items-center gap-2 rounded-lg bg-[#faf7f1] px-3 py-2 text-[12px] text-[#9a8c7e]";
+
 const TURNING_NOTE = "这一刻正在转变……";
 
 /**
@@ -913,13 +2557,19 @@ function noteAction(entry: ContextEntry): string {
   return entry.note.trim() === "" ? "添加说明文本" : "编辑说明文本";
 }
 
+/**
+ * 哪几个 ＋添加… 自己搭树，交给 `AddPicker`。
+ *
+ * `outline` 不是清单上的一个区——卷纲章纲和计划节点同住「计划」那一段。它在这里
+ * 是一把选择器的名字，不是一个 `ContextSection["id"]`；两者同名会让人以为清单上
+ * 该有第五段。
+ */
+type AddSection = "plan" | "outline" | "setting" | "material";
+
 function ContextPanel({ list }: { list: ContextList }) {
   const session = useSession();
-  const [preview, setPreview] = useState(false);
   const [noting, setNoting] = useState<string | null>(null);
-  const [adding, setAdding] = useState<"plan" | "setting" | "material" | null>(
-    null,
-  );
+  const [adding, setAdding] = useState<AddSection | null>(null);
 
   const touched =
     Object.keys(session.contextOverrides).length +
@@ -951,27 +2601,24 @@ function ContextPanel({ list }: { list: ContextList }) {
         <ContextSectionBlock
           key={section.id}
           section={section}
+          at={list.focus}
           noting={noting}
           setNoting={setNoting}
           onAdd={setAdding}
         />
       ))}
 
-      <button
-        type="button"
-        onClick={() => setPreview((open) => !open)}
-        className="mt-3 w-full rounded-lg border border-[#d8cfc4] bg-white py-2.5 text-[13px] text-[#75695f] hover:border-[#c69745]"
-      >
-        预览实际上下文清单
-      </button>
-      {preview && (
-        <pre
-          aria-label="实际送出内容"
-          className="mt-2 max-h-[320px] overflow-auto whitespace-pre-wrap rounded-lg border border-[#e1d8ce] bg-white p-3 text-[12px] leading-5 text-[#5b5249]"
-        >
-          {renderContextList(list)}
-        </pre>
-      )}
+      {/*
+        这里原本有一颗「预览实际上下文清单」，点开是一整块 `renderContextList(list)`
+        的原文。作者 2026-09-09 点名删掉了它。
+
+        **原文并没有从界面上消失**：发过一轮之后，那一轮送出去的清单原文在协作那一段
+        的「展开本轮明细 → 本轮上下文清单」里，而且那一份是**真的发出去的那一份**
+        （`round.contextText`），比这颗按钮预览的「现在如果发会是什么」更准。这颗按钮
+        是发之前的一次彩排，作者要的信息在发之后有更硬的来源，所以撤掉不亏。
+
+        上面那些分段的行还在：作者要挑要勾的东西一直在那儿，撤掉的只是这一大块原文。
+      */}
 
       {adding !== null && (
         <AddPicker section={adding} onClose={() => setAdding(null)} onNote={setNoting} />
@@ -982,14 +2629,24 @@ function ContextPanel({ list }: { list: ContextList }) {
 
 function ContextSectionBlock({
   section,
+  at,
   noting,
   setNoting,
   onAdd,
 }: {
   section: ContextSection;
+  /**
+   * 这一份清单是在哪一点上算出来的。**取 `list.focus`，不在行里另找一份。**
+   *
+   * `buildContextList` 把入参的 `at` 原样放回 `focus`（`contextList.ts`），所以它
+   * 就是「计划」那一段各行的来由本身。行里若改读 `useChapter()`，拿到的是
+   * `chapterOf` 兜底后的章——章 id 失效时它退回第一章，那时行上会印出一个和这份
+   * 清单无关的序号；而 `session.chapterId` 是 `string | null`，也不是一个落点。
+   */
+  at: NarrativePoint;
   noting: string | null;
   setNoting: (id: string | null) => void;
-  onAdd: (section: "plan" | "setting" | "material") => void;
+  onAdd: (section: AddSection) => void;
 }) {
   const session = useSession();
   const openPicker = usePicker();
@@ -1013,6 +2670,7 @@ function ContextSectionBlock({
             <ContextRow
               key={entry.id}
               entry={entry}
+              at={at}
               noting={noting === entry.id}
               setNoting={setNoting}
             />
@@ -1036,10 +2694,7 @@ function ContextSectionBlock({
           {section.id === "plan" && (
             <>
               <AddButton label="＋ 添加计划节点" onClick={() => onAdd("plan")} />
-              {/* 卷纲 / 章纲 have no fields yet (08-21-volume-chapter-outline).
-                  Shown disabled rather than hidden: a button that is missing
-                  reads as a feature that was never planned. */}
-              <AddButton label="＋ 添加大纲" disabled hint="等卷纲章纲落地" />
+              <AddButton label="＋ 添加大纲" onClick={() => onAdd("outline")} />
             </>
           )}
           {section.id === "text" && (
@@ -1075,33 +2730,21 @@ function ContextSectionBlock({
   );
 }
 
-function AddButton({
-  label,
-  onClick,
-  disabled = false,
-  hint,
-}: {
-  label: string;
-  onClick?: () => void;
-  disabled?: boolean;
-  hint?: string;
-}) {
+/**
+ * 清单每一区底下那一颗「＋ 添加…」。
+ *
+ * 原来它还带着 `disabled` / `hint` 两个口，用来把「＋ 添加大纲」画成一颗按不动的、
+ * 后面缀着「—— 尚未支持 ——」的灰按钮。卷纲章纲落地之后没有第二个这样的口子了，
+ * 那两个口跟着删掉——留着一条没有调用方的失效路径，下一个人得先证明它不会被走到。
+ */
+function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
     <TinyButton
       onClick={onClick}
-      disabled={disabled}
-      title={hint}
       aria-label={label}
-      className={
-        disabled
-          ? "cursor-default text-[#bfb5a8]"
-          : "text-[#8b5716] hover:bg-[#f6ead6]"
-      }
+      className="text-[#8b5716] hover:bg-[#f6ead6]"
     >
       {label}
-      {disabled && hint !== undefined && (
-        <span className="text-[11px] text-[#c3b9ac]">—— 尚未支持 ——</span>
-      )}
     </TinyButton>
   );
 }
@@ -1124,19 +2767,75 @@ function SelectionCard({ section }: { section: ContextSection }) {
 
 function ContextRow({
   entry,
+  at,
   noting,
   setNoting,
 }: {
   entry: ContextEntry;
+  at: NarrativePoint;
   noting: boolean;
   setNoting: (id: string | null) => void;
 }) {
   const session = useSession();
   const openPicker = usePicker();
   const card = entry.detail.kind === "card" ? entry.detail : null;
+  /**
+   * 「第 N / M 处」——PRD 08-14 §150 的后半句：「在正文一侧看得到「这是第 N / M 处」」。
+   *
+   * 只对「计划」那一段的行算。算法就是 `model.ts` 的 `refOrdinalAt`，不在这里另写一
+   * 个「按章数一遍」的：M 是**这个节点全部对应处的条数**，不是落在本章的那几处的
+   * 条数，两者在一个三处、只有两处落在本章的节点上就分了叉。
+   *
+   * 三种不印：
+   *
+   * - 节点查不到——作者手动加进来的别处节点，它在这份 `planWork` 里没有对应处可数。
+   * - `refOrdinalAt` 交回 `null`——这一行是上级安排（`contextList.ts` 的
+   *   `reason: "上级安排"`），光标这一点没落在它自己的任何一处上。**不许当成 0 处照
+   *   印「第 0 / M 处」**，也不许退回去按章重算一个凑上：没有「这一处」就是没有。
+   * - `total === 1`——「第 1 / 1 处」没有别的处可以拿来比，不回答任何问题。
+   *   （与 08-15-outline-drilldown-view/design.md 里「单处对应不显示 N/M」一致。）
+   *
+   * 光标在节拍上和不在节拍上是两种答案：`spanCovers` 拿 `narrativeIndex` 比槽位，
+   * 章级的点落在章自己那一格上，盖不住章里某个节拍的区间——所以一个节拍级的对应处
+   * 只有光标落在那个节拍上才算「当前这一处」。`at` 因此整点带下来，`beatId` 不能丢。
+   *
+   * 算在 UI 里、算完就画：这个序号是给作者看的，不进 `entry.title` / `sendTitle`，
+   * 也不进发给模型的那一份——那一份由 `contracts/context-list-golden.json` 钉着。
+   */
+  const planNode =
+    entry.detail.kind === "plan"
+      ? nodeById(session.planWork, entry.detail.nodeId)
+      : undefined;
+  const ordinal =
+    planNode === undefined
+      ? null
+      : refOrdinalAt(session.planWork, planNode, at);
+  const placeLabel =
+    ordinal === null || ordinal.total === 1
+      ? ""
+      : `第 ${ordinal.index} / ${ordinal.total} 处`;
   const reVersioned =
     session.contextOverrides[entry.id]?.moments !== undefined;
   const changingNow = entry.reason === "此刻正在改变";
+  /**
+   * 「用于写纸色、封缄、辨伪」——这一条为什么会被自动带进清单。**只有资料条目有。**
+   *
+   * 闸门认的是 `entry.section === "material"`，**不是「`reason` 非空」**。`reason`
+   * 一个字段两用：设定卡那一支装的是 `此刻正在改变` / `此刻成立` 这类状态词（上一行
+   * `changingNow` 读的就是它），只判非空会把状态词也当成来由再印一遍，而「此刻正在
+   * 改变」在同一行上已经有自己的位置了。把 `reason` 拆成两个字段是另一单的事，这里
+   * 先用 `section` 挡住。
+   *
+   * 取的是 `entry.reason` 本身，不从 `entry.detail.useWhen` 就地再拼一遍。那句话是
+   * 算好了跨端对齐的：`contextList.ts` 的 `materialSection` 与后端 `context_list.py`
+   * 出的是同一句，`contracts/context-list-golden.json` 把它钉死。在这里重拼等于开出
+   * 第二个说法——哪天两边的拼法分了叉，屏幕上照样看不出来。
+   *
+   * 先落成一个值再用，是为了让闸门和印出来的字读的是同一份：分成两处各读一次
+   * `entry.reason`，改了印的那一处、闸门还照旧拿原值判，这一行会静静地换掉内容而
+   * 没有任何一条断言够得着。
+   */
+  const whyHere = entry.section === "material" ? entry.reason : "";
 
   /** Which moment the 「◷ …」 label points at — the version actually in force. */
   const inForce = card?.versions.at(-1)?.asOf ?? null;
@@ -1240,10 +2939,32 @@ function ContextRow({
                   {entry.badge}
                 </button>
               ))}
+            {placeLabel !== "" && (
+              <span className="shrink-0 text-[12px] text-[#a0958a]">
+                {placeLabel}
+              </span>
+            )}
           </div>
 
           {changingNow && (
             <div className="mt-1 text-[12px] text-[#9a5a00]">此刻正在改变</div>
+          )}
+
+          {/*
+           * 自成一行，排在正文摘要前面，也不并进 `RowExcerpt`：摘要说的是「这张卡里
+           * 写了什么」，这一行说的是「它为什么在这里」，两件事挤成一段，作者就分不出
+           * 哪半句是卡的内容。样式也是故意错开的（11px、另一种灰），不跟摘要一样。
+           *
+           * 空串整行不出现——「用于」后面没有东西的时候，这一行没有话可说。
+           *
+           * `role="note"` 不是为测试挂的把手：这一行是旁注，既不是标题也不是正文，读屏
+           * 的人也该听得出它是附带的一句。它顺带才是「空串不出行」唯一验得着的形状——
+           * 空串真印出来是一个没有字的元素，只按文字找是找不着的。
+           */}
+          {whyHere.trim() !== "" && (
+            <p role="note" className="mt-1 text-[11px] leading-4 text-[#a0958a]">
+              {whyHere}
+            </p>
           )}
 
           {card === null ? (
@@ -1339,25 +3060,57 @@ function ContextRow({
  * A chapter shows only where the selection fell, never its text: the whole
  * chapter is what is being sent, and pouring it into a 316px column would bury
  * every other section under it. The 字数 badge is what the author judges it by.
+ *
+ * 纲目跟计划节点一样给正文的头两行：它本来就短，而作者勾它的时候要认的正是「这一
+ * 卷写的是哪一段」——只给标题的话，卷纲和章纲在清单上看着一模一样。
  */
 function RowExcerpt({ entry }: { entry: ContextEntry }) {
   const detail = entry.detail;
   const text =
     detail.kind === "plan"
       ? detail.body
-      : detail.kind === "chapter"
-        ? detail.current && detail.beatTitle !== null
-          ? `选区在「${detail.beatTitle}」这一节拍`
-          : ""
-        : detail.kind === "material"
-          ? detail.body
-          : "";
+      : detail.kind === "outline"
+        ? detail.body
+        : detail.kind === "chapter"
+          ? detail.current && detail.beatTitle !== null
+            ? `选区在「${detail.beatTitle}」这一节拍`
+            : ""
+          : detail.kind === "material"
+            ? detail.body
+            : "";
   if (text.trim() === "") return null;
   return (
     <p className="mt-1 line-clamp-2 text-[12px] leading-4 text-[#958a80]">
       {text}
     </p>
   );
+}
+
+/**
+ * 选择器右边那一行小字：这一卷 / 这一章的纲目写了多少。
+ *
+ * 措辞**和数字**都跟 `buildOutlineEntry` 给那一行的 badge 一致（`N 字` / 「还没写」）
+ * ——选的时候看见的那句话，加进清单之后还是同一句，作者不用在两套说法之间对账。
+ *
+ * **这一行里故意有两把尺，不要统一。** 理由整段写在 `contextList.ts` 的
+ * `buildOutlineEntry` 上（那段注释的头一句就是「这一行里故意有两把尺，不要统一」），
+ * 这里只记结论：「有没有写过」用 `outline.length > 0`，判的是原始字符串的真假，对上后
+ * 端 `backend/context_list.py` 的 `if outline else '还没写'`——一份只敲了个换行的纲目
+ * 两边都得算「写过」；「写了多少字」才用 `manuscriptCharacterCount`（`/\s/g`，不数空
+ * 白），对上后端的 `manuscript_character_count`。把这个判断也一起换成新尺子，会让同一
+ * 份纲目前端说「还没写」、后端说「写过」。
+ *
+ * 2026-09-10：这是 `7fae8d1` 漏掉的一处。那一笔的提交信息说「前端还有四处在用
+ * `.length`」，改的也确实是那四处（`fixture.ts` 的 `wordCount`、`contextList.ts` 的
+ * `chapterWords` 兜底支、`session.tsx` 里同形状的那一支、`contextList.ts` 的纲目角
+ * 标）——这个函数是没被数进去的第五处，也是最后一处。漏的代价看得见：样例书卷一那段
+ * 纲目里有一个换行，选择器上写「36 字」，一屏之外的上下文清单里写「35 字」，同一段
+ * 纲目两个数。守卫在 `volumes.test.tsx` 的「卷和章都能选，各自带上写了多少的小字」。
+ */
+function outlineHint(outline: string) {
+  return outline.length > 0
+    ? `${manuscriptCharacterCount(outline, 0, outline.length)} 字`
+    : "还没写";
 }
 
 /**
@@ -1372,7 +3125,7 @@ function AddPicker({
   onClose,
   onNote,
 }: {
-  section: "plan" | "setting" | "material";
+  section: AddSection;
   onClose: () => void;
   onNote: (id: string | null) => void;
 }) {
@@ -1419,6 +3172,66 @@ function AddPicker({
         selectedId={null}
         onPick={(id) => {
           session.addContextEntry({ id: `plan:${id}`, section: "plan" });
+          onClose();
+        }}
+        onClose={onClose}
+      />
+    );
+  }
+
+  if (section === "outline") {
+    /**
+     * 卷与章两种都能选，所以卷这一行 `selectable: true`——它和别的选择器里那些
+     * 只用来分组的卷不是一回事：一个卷身上有卷纲，卷纲是作者真要送进上下文的东
+     * 西。`expandable` 照旧，卷底下还挂着它的章。
+     *
+     * 「未分卷」那一桶在这里连标题都不画：它不是一个卷，选不了，而一个既选不了
+     * 又不用展开就能看见底下几行的分组标题，只是一行占位。
+     */
+    const rows: PickerRow[] = [];
+    volumeBuckets(work).forEach((bucket) => {
+      const volume = bucket.volume;
+      if (volume !== null) {
+        rows.push({
+          id: `volume:${volume.id}`,
+          label: volume.title,
+          depth: 0,
+          selectable: true,
+          hint: outlineHint(volume.outline),
+          expandable: bucket.chapters.length > 0,
+        });
+      }
+      bucket.chapters.forEach((chapter) =>
+        rows.push({
+          id: `chapter:${chapter.id}`,
+          // 这棵树一行只画一个 `label`，旁边没有号那一格——上面计划节点那一支自己
+          // 拼了 `planNodeNumberLabel`，章这一支跟着走 `chapterLabel`。
+          label: modelChapterLabel(work, chapter.id),
+          depth: volume === null ? 0 : 1,
+          selectable: true,
+          hint: outlineHint(chapter.outline),
+          expandable: false,
+        }),
+      );
+    });
+    return (
+      <TreePicker
+        title="添加卷纲与章纲"
+        placeholder="搜索卷或章…"
+        rows={rows}
+        unavailable={{
+          ids: new Set(
+            rows
+              .filter((row) => listed.has(`plan:outline:${row.id}`))
+              .map((row) => row.id),
+          ),
+          reason: ADDED_REASON,
+        }}
+        selectedId={null}
+        onPick={(id) => {
+          // `id` 已经是 `volume:v1` / `chapter:c1`，接上前缀正好是
+          // `buildOutlineEntry` 给那一行的 id，也正好是 `manualEntry` 认的形状。
+          session.addContextEntry({ id: `plan:outline:${id}`, section: "plan" });
           onClose();
         }}
         onClose={onClose}
@@ -1538,82 +3351,227 @@ function AddPicker({
   );
 }
 
-function HistorySheet() {
-  const session = useSession();
-  return (
-    <div
-      className="absolute inset-0 z-50 bg-[#172c2a]/20"
-      onClick={() => session.setHistoryOpen(false)}
-    >
-      <div
-        className="absolute right-0 top-0 h-full w-[410px] overflow-y-auto border-l border-[#d8cfc4] bg-[#fffdf9] p-6 shadow-2xl"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <div className="flex items-start justify-between">
-          <div>
-            <Kicker className="text-[#9c9187]">版本与恢复</Kicker>
-            <h2 className="mt-2 font-serif text-2xl text-[#2d3733]">
-              第三章的修订
-            </h2>
-          </div>
-          <button
-            type="button"
-            onClick={() => session.setHistoryOpen(false)}
-            className="text-xl text-[#a3988e]"
-          >
-            ×
-          </button>
-        </div>
-        <p className="mt-3 text-[13px] leading-5 text-[#8b8076]">
-          自动保存形成不可变修订。恢复会生成新修订，历史不会被抹掉。
-        </p>
-        <div className="mt-6 space-y-2">
-          {session.planWork.revisions.map((item, index) => (
-            <div
-              key={item.id}
-              className={`rounded-xl border p-3 ${index === session.planWork.revisions.length - 1 ? "border-[#e8c982] bg-[#fff8e8]" : "border-[#e4ddd5] bg-white"}`}
-            >
-              <div className="flex items-start gap-3">
-                <span className="mt-1 h-2 w-2 rounded-full bg-[#b87819]" />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between text-[14px] font-medium text-[#484039]">
-                    <span>{item.summary}</span>
-                    <span className="text-[12px] font-normal text-[#a59b91]">
-                      {item.at}
-                    </span>
-                  </div>
-                  <div className="mt-1 text-[12px] text-[#a1988e]">
-                    {item.source}
-                    {item.bookmark ? ` · 书签「${item.bookmark}」` : ""}
-                  </div>
-                </div>
-              </div>
-              <div className="mt-3 flex gap-2 pl-5">
-                <TinyButton className="border border-[#d8cfc4] bg-white text-[#665b52]">
-                  查看差异
-                </TinyButton>
-                {index !== session.planWork.revisions.length - 1 && (
-                  <TinyButton className="text-[#9a5a00]">恢复这一版</TinyButton>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-        <div className="mt-5 rounded-xl border border-dashed border-[#d8cfc4] p-4 text-center text-[13px] text-[#998e84]">
-          <Glyph name="plus" /> 给某一版加书签
-        </div>
-      </div>
-    </div>
-  );
-}
-
 export function WriteSurface() {
   const session = useSession();
   const { chapter, text, derived, time } = useChapter();
-  const [selection, setSelection] = useState<ManuscriptSelection | null>(null);
+  /**
+   * 作者停在正文哪一处。**这一层只是读写它，不存它**——状态在 session 上
+   * （`ManuscriptSelection`），理由和 `changePreview` 同一条：读它的「协作」和
+   * 「正在参考」两格三个页面都挂，而这一屏一换页就卸掉。留在这里的话，作者选中一段
+   * 切到故事计划页发问，送出去的材料清单里那一段会悄悄没了。
+   *
+   * 写它的~~仍然只有这一屏：下面 `onSelectionChange` 那一处，和「采纳」替换完正文之后
+   * 的那一次清空~~（「采纳」那张卡 2026-09-12 撤了）：这一屏下面 `onSelectionChange` 那一处，
+   * 和底栏引用条的 ×（`session.requestSelection("dismiss")`，三页都按得到）。
+   */
+  const selection = session.selection;
+  const setSelection = session.setSelection;
   const [resetSelectionToken, setResetSelectionToken] = useState(0);
-  const [submitted, setSubmitted] = useState(false);
   const [initialBeatId, setInitialBeatId] = useState<string | null>(null);
+  /**
+   * 「本章历史」开着没有。
+   *
+   * **存在这一屏上，不上 session**——理由和 `session.versionsOpen` 正相反：那一格开
+   * 的是覆盖整部作品的存档点面板，顶栏菜单和正文按钮条隔着整棵组件树各有一个入口，
+   * 开的必须是同一张；这一格问的是「当前这一章」，而只有正文这一屏有「当前这一章」
+   * 这个概念，别处拿着它也没有意义。
+   *
+   * 它不必像 `titleEdit` 那样连着章号一起存：那一处会残留是因为这一屏**不随换章
+   * 卸载**，而作者能一边改着名字一边从侧栏点走。这一格开着的时候是一层盖满屏幕的
+   * 遮罩（`fixed inset-0`），侧栏点不动，换不了章，也就没有「开着的是上一章的历史」
+   * 那种残留。
+   *
+   * **面板 2026-09-10 换成右侧抽屉之后，这一条一个字没变，`fixed` 也没让位。** 抽屉
+   * 的样子是从原先那张「修订历史」壳子抄来的，但那一张的遮罩是
+   * `absolute`，只盖得住正文那一片——侧栏照点、章照换。抄的是几何，不是这个。
+   */
+  const [chapterHistoryOpen, setChapterHistoryOpen] = useState(false);
+  /**
+   * 抬头那个章名正被改着没有。作者 2026-09-09 实测的后半句：「并且标题部分可以点击
+   * 修改。」
+   *
+   * **连着章号一起存**：这一屏不随换章卸载（`session.chapterId` 一变它就换一章接着
+   * 画），编辑态要是只存一个字符串，作者改到一半从侧栏点去别的章，输入框会原样留在
+   * 屏幕上、落定时改的却是**另一章**的名字。所以下面读它的地方都先对一次
+   * `chapterId`，对不上就当没在改。
+   *
+   * `draft` 是 `null` 意思是「刚点开、还没动过」，此时框里印的是当前章名。这样两个
+   * 入口（点标题、右上角那颗 `+` 建完一章）走的是同一句 `setTitleEdit`，谁都不必在
+   * 自己那头先把名字算一遍——名字只该有一份，就是 `chapterHeading` 报的那个。
+   */
+  const [titleEdit, setTitleEdit] = useState<{
+    chapterId: string;
+    draft: string | null;
+  } | null>(null);
+  const titleFieldRef = useRef<HTMLInputElement>(null);
+  /**
+   * 一变成编辑态就把光标放进去、并把名字整个选中——作者点标题是要改名，不是要在
+   * 「青绫纸」中间某一处落个光标。同 `StructureTree` 里节拍改名那一处（`:303`）。
+   *
+   * 依赖是**章号**，不是 `titleEdit` 整个：后者每敲一个字都是新的一个对象，跟着它
+   * 走的话 `select()` 会在每一次按键之后把刚敲的字重新选中，打不出第二个字来。
+   */
+  const titleEditingId = titleEdit?.chapterId ?? null;
+  useEffect(() => {
+    if (titleEditingId === null) return;
+    titleFieldRef.current?.focus();
+    titleFieldRef.current?.select();
+  }, [titleEditingId]);
+  /** 把某一章的标题打开成编辑态。两支 return 里的结构树都递这一个。 */
+  const openTitleEditor = (targetChapterId: string) =>
+    setTitleEdit({ chapterId: targetChapterId, draft: null });
+  /**
+   * 正在正文上看的那一条提议。**这一层只是读它，不存它**——状态在 session 上
+   * （`ChangePreviewTarget`）。上一版的理由是「清单三个页面都挂得住，从计划页点开的
+   * 那一条要落在这块正文上」；右栏那一格 2026-09-09 撤了，点开预览的口子今天只剩页边
+   * 提议卡一个，和这块正文同页。**留在 session 上的理由换成了另一条**：预览是会话级的
+   * 一个开关（见 `ChangePreviewBanner`），作者切去世界观查一条设定再回来，预览还在；
+   * 「换章就熄掉」也跟着挪去了 session——这一屏一切走就卸掉，effect 跟着卸掉，作者在
+   * 别的页面上换章就没人管了。
+   */
+  const preview = session.changePreview;
+  /** 章内查找那一条开着没有。**只有开着的时候屏幕上才有它**，关掉就整条不画。 */
+  const [finding, setFinding] = useState(false);
+  /**
+   * 让正文把哪一处选中并（必要时）滚进视野。形状照 `writingTarget` 那一套：带一个
+   * `requestId`，消费者记住自己吃过哪一号——不然连着两次跳到同一处（比如只有一处
+   * 命中时按两下「下一处」），第二次因为对象值相同而不会重新执行。
+   */
+  const [reveal, setReveal] = useState<ManuscriptReveal | null>(null);
+  const revealCountRef = useRef(0);
+  const writeColumnRef = useRef<HTMLElement>(null);
+  /**
+   * 正文底下那个空挂点的 DOM 节点，交给右侧栏「协作」那一段里的输入框 portal 过来。
+   *
+   * **是 `useState` 不是 `useRef`**：portal 要在渲染时就读到这个节点。`useRef` 是这
+   * 一遍渲染画完之后才填上的，不触发第二遍，第一遍读到 `null` 的输入框就一直留在
+   * 侧边栏里（或者好一点：先在侧边栏闪一下）。callback ref 填进 state，React 补一遍
+   * 渲染，第二遍就带着节点了。
+   */
+  const [composerSlot, setComposerSlot] = useState<HTMLElement | null>(null);
+
+  /**
+   * 撤销 / 重做的那摞快照。**记的是这一章的草稿文本**，不是 contentEditable 的
+   * DOM 历史——为什么不能用后者，写在 `draftHistory.ts` 头上。
+   *
+   * 挂在这一层而不是正文那一层：作者按「全部替换」、采纳一条提议、从历史版本还原，
+   * 改的都是同一份 `session.drafts`，而那几条路一条都不经过正文那个编辑器。挂在
+   * 编辑器上，撤销就只撤得动作者自己敲的字。
+   *
+   * 在 `chapter === null` 那道闸**之前**调：hook 不能写在提前 return 后面。没有章
+   * 的时候它拿到的是一摞空的，`canUndo` / `canRedo` 都是 false，而那一屏本来也没有
+   * 按钮条。
+   */
+  const history = useDraftHistory({
+    chapterId: chapter?.id ?? null,
+    text: text ?? "",
+    onRestore: (restored) => {
+      if (chapter === null) return;
+      session.setDraftText(chapter.id, restored);
+    },
+  });
+  // 这两个是稳的（`useCallback` 空依赖），所以下面那个键盘 effect 依赖它们不会
+  // 每渲染重挂一次监听；`canUndo` / `canRedo` 会变，但键盘那条路不看它们——两个
+  // 函数自己会在到头的时候什么都不做。
+  const { undo, redo } = history;
+
+  const showMatch = (match: { start: number; end: number }) => {
+    revealCountRef.current += 1;
+    setReveal({
+      start: match.start,
+      end: match.end,
+      requestId: revealCountRef.current,
+    });
+  };
+
+  /**
+   * 关掉章内查找。**一个字都不写回正文。**
+   *
+   * 这里没有「顺手把作者刚才改了一半的东西落一下盘」这种事：替换在按下去的那一刻
+   * 就已经交出去了，关掉只是把这一条从屏幕上收走。关闭动作再发一次正文，等于在
+   * 作者以为自己在放弃的时候替他做了一次写入。
+   */
+  const closeFind = () => {
+    setFinding(false);
+    setReveal(null);
+  };
+
+  /**
+   * 底栏引用条那两下（作者 2026-09-12）落到正文上：
+   *
+   * - **×**（`"dismiss"`）：会话上那一份选区在 `requestSelection` 里已经清了；这里再照现成
+   *   那条路（`resetSelectionToken`）把正文里的原生选区也清掉——作者：「与上方文本选区取消」。
+   * - **点引用条**（`"reveal"`）：走章内查找「跳到那一处」同一条 `showMatch`，选中的还是那一段、
+   *   光标还是那一处，只是需要的话滚进视野——作者：「会scroll到文本选区部分」。
+   *
+   * 一次性请求，带号；这一屏记着吃过哪一号。**起点是挂上来那一刻会话上的那一号**：作者在故事
+   * 计划页上按过 ×，走回创作页不该再清一遍（那时正文里本来就没有选区），更不该回放一次滚动。
+   */
+  const handledSelectionRequestRef = useRef(session.selectionRequest?.requestId ?? 0);
+  useEffect(() => {
+    const request = session.selectionRequest;
+    if (request === null || request.requestId === handledSelectionRequestRef.current) return;
+    handledSelectionRequestRef.current = request.requestId;
+    if (request.kind === "dismiss") {
+      setResetSelectionToken((value) => value + 1);
+      return;
+    }
+    if (selection !== null) showMatch({ start: selection.from, end: selection.to });
+    // 只跟着请求走：`selection` 在这一拍读当下那一份就对了，它自己变不该触发一次滚动。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session.selectionRequest]);
+
+  /**
+   * ⌘F / Ctrl+F 打开查找，Esc 关掉；⌘Z / ⇧⌘Z（Windows 再加一个 Ctrl+Y）走撤销重做
+   * ——**只在作者的手在这一列里的时候**。焦点在右侧栏的协作框里时，⌘F 该是浏览器
+   * 的事，⌘Z 该是那个输入框自己的事，都不该把正文这一列掀起来。
+   *
+   * `preventDefault` 两处都是必须的，理由不同：
+   *
+   *  - ⌘F：浏览器自带的查找条找的是整屏渲染出来的字（连侧栏和节拍标题一起找），
+   *    找到了也改不了，两条一起亮着只会让作者对着错的那条打字。
+   *  - ⌘Z：**正文是 contentEditable，浏览器自己有一份编辑历史，而那一份是错的**。
+   *    换章、查找替换、采纳提议、从历史版本还原，这几条路都是把 `textContent`
+   *    整段换掉，浏览器那份历史一次都没见过；不拦下来，作者按 ⌘Z 撤出来的是一段
+   *    从来没存在过的文本。拦掉之后走的是同一摞快照，和按钮条上那颗「撤销」一模
+   *    一样。（`draftHistory.ts` 抬头写了为什么不能用 `execCommand("undo")`。）
+   */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const column = writeColumnRef.current;
+      // 键盘事件的落点就是当前有焦点的那个元素——浏览器里两者是同一个，读事件的
+      // 落点比读 `document.activeElement` 少一层假设（也让这条路测得动）。
+      const focused =
+        event.target instanceof Node ? event.target : document.activeElement;
+      if (column === null || focused === null || !column.contains(focused)) {
+        return;
+      }
+      const accel = (event.metaKey || event.ctrlKey) && !event.altKey;
+      if (accel && (event.key === "f" || event.key === "F")) {
+        event.preventDefault();
+        setFinding(true);
+        return;
+      }
+      if (accel && (event.key === "z" || event.key === "Z")) {
+        event.preventDefault();
+        if (event.shiftKey) redo();
+        else undo();
+        return;
+      }
+      // Windows / Linux 上重做的第二个说法。Mac 上 ⌘Y 不是重做，但那边按不出
+      // 这一条来——那里按的是 ⇧⌘Z，上面那一支已经接住了。
+      if (accel && !event.shiftKey && (event.key === "y" || event.key === "Y")) {
+        event.preventDefault();
+        redo();
+        return;
+      }
+      if (event.key === "Escape" && finding) {
+        closeFind();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [finding, redo, undo]);
 
   /**
    * A package with no chapters has nothing to type into: the column below is
@@ -1628,7 +3586,9 @@ export function WriteSurface() {
   if (chapter === null) {
     return (
       <div className="relative flex min-h-0 flex-1">
-        <StructureTree />
+        {/* 空包上建的是**第一章**，建完这一屏就换成下面那一支；编辑态存在这一层
+            （不在提前 return 后面），所以那一章的标题一样是点开就能改的。 */}
+        <StructureTree onChapterCreate={openTitleEditor} />
         <main className="grid min-h-0 flex-1 place-items-center bg-[#fbfaf7] px-8">
           <div className="max-w-[420px] text-center">
             <div className="text-[15px] font-medium text-[#6b6058]">
@@ -1659,30 +3619,112 @@ export function WriteSurface() {
       active: beat.id === session.beatId,
     }),
   );
-  const beatModeActive = selectedBeat !== null;
+  const previewing = preview !== null && preview.chapterId === chapter.id;
+  /**
+   * 预览的时候节拍模式让位。
+   *
+   * 节拍模式把抬头和侧边栏一起挂上 `pointer-events-none`，而「退出预览」那颗按钮
+   * 两边都在过：原来在正文抬头里，现在在右侧栏抬头那条横幅里——两个一起亮着，作者
+   * 哪一边都点不到，退不出去。屏幕中间那两个浮标（「正在调整…」）也会压在预览上面。
+   * 能撞上的次序是：先预览，再从结构树里点一个节拍——结构树只被 dim，没有被禁用。
+   *
+   * **只是让位，不是关掉**：`session.beatId` 一个字没动，退出预览之后节拍模式原样
+   * 回来。作者的选择不该被另一个功能顺手清掉。
+   */
+  const beatModeActive = selectedBeat !== null && !previewing;
   const initialBeatSelection =
-    selectedBeat !== null && initialBeatId === selectedBeat.id;
+    !previewing && selectedBeat !== null && initialBeatId === selectedBeat.id;
 
-  const replaceSelection = () => {
+  /**
+   * 剪贴板里读到的字，落在光标那一处。有选区就把选区换掉，没选区就在光标处插进去
+   * ——和作者按 ⌘V 得到的结果一样。
+   *
+   * 光标停在插进来那一段的后面（`showMatch` 那条一次性请求，和查找「跳到下一处」
+   * 走的是同一条路）。不这么做的话，正文那一层因为文本从外面变了会把焦点整个清掉，
+   * 作者粘完一段还得自己再点一下才能接着写。
+   */
+  const pasteAtCaret = (value: string) => {
     if (selection === null) return;
-    const candidate = session.planWork.candidates.find(
-      (item) => item.id === session.candidateId,
-    );
-    if (candidate === undefined) return;
     const nextText =
-      text.slice(0, selection.from) +
-      candidate.text +
-      text.slice(selection.to);
+      text.slice(0, selection.from) + value + text.slice(selection.to);
     session.setDraftText(chapter.id, nextText);
-    setSubmitted(false);
-    setSelection(null);
-    setResetSelectionToken((value) => value + 1);
+    const caret = selection.from + value.length;
+    showMatch({ start: caret, end: caret });
+  };
+
+  /**
+   * 按钮条上那颗「AI 辅助 ✦」。~~**走的就是正文里那个 ✦ 小标记按下去的那一句**
+   * （`setPanelVisibility(true)`），不是另起一套卡片。~~
+   *
+   * ~~先把查找收掉：下面 `renderSelectionPanel` 那条「查找开着的时候不弹协作卡」管的
+   * 是「又选中了一段就自动弹一张卡」——作者按 ↓ 跳命中不该被卡糊住。作者自己按这颗
+   * 按钮不是那件事，但卡确实画在那条规矩后面，不收掉查找就会按下去什么都不出来。~~
+   *
+   * 作者 2026-09-12：「取消正文中点击、或选择文本时的小圆点按钮和弹出对话框。取而代之地，职能移交给下方的输入框」。✦ 小标记和卡都撤了，这颗按钮改成**把光标放进底栏那个输入框**：引用条本来就
+   * 跟着正文当前的选区走，作者按下去接着就能打字。没有光标也按得下（不需要落点了）；查找也
+   * 不再收——那条「查找开着不弹卡」的规矩随卡一起没了。
+   *
+   * 找的是挂点里那个 `textarea`：输入框是右侧栏「协作」那一段 portal 过来的（见下面挂点那段
+   * 注释），这一屏手里只有挂点这个 DOM 节点。对话停用时挂点是空的，这一下什么都不做——那时
+   * 侧栏里「对话暂时停用」那张告示和「去设置里配」那颗按钮才是作者该看的。
+   */
+  const focusComposer = () => {
+    composerSlot?.querySelector<HTMLTextAreaElement>("textarea")?.focus();
+  };
+
+  /** 抬头那三行里的后两行：号和名。取的是侧栏那一行用的同一个函数。 */
+  const { number: chapterNumber, name: chapterName } = chapterHeading(
+    session.planWork,
+    chapter.id,
+  );
+  /** 这一章的名字正被改着。换章之后残留的那份不算（见 `titleEdit` 头上）。 */
+  const titleEditing = titleEdit !== null && titleEdit.chapterId === chapter.id;
+  /** 框里印的字：动过就是作者敲的那串，没动过就是当前章名。 */
+  const titleDraft = titleEdit?.draft ?? chapterName;
+  /**
+   * 「本章历史」抬头下面那行小字，说的是哪一章。
+   *
+   * 抬头把号和名画成两行，面板那一行只有一行的位置，所以接成一句。~~这段拼装从前
+   * 写在这里~~，现在是 `model.ts` 的 `chapterLabel`——`spanLabel` 拼在句子里的那一截
+   * 是同一句话，两份各写一遍的话，「空号省掉」「空名补「未命名」」这两条规矩迟早对
+   * 不上。
+   */
+  const chapterLabel = modelChapterLabel(session.planWork, chapter.id);
+
+  /**
+   * 落定改名。
+   *
+   * **写回去的就是框里那个名字，一个字都不添。** 章号归系统管——它是这一章在书里排
+   * 第几，由 `chapterHeading` 从位置算出来（作者 2026-09-10：「就不允许章名写第几
+   * 章。直接替章名做主。」）。所以改名只写名字，写进去的号在 `renameChapter` 那头
+   * 会被 `normalizeChapterTitle` 剥掉，这里不用再剥第二遍。
+   *
+   * ~~2026-09-10 的裁决之前这里是反过来做的：每次改名都主动把作者原来那截「第X章 」
+   * 拼回去再写。~~ 当时的理由是章号不是一个字段、而是作者写在 `chapter.title` 前面
+   * 的一截约定，只写名字回去等于把作者自己编的号顺手删掉。裁决把这个前提整个换掉
+   * 了：号从此是字段，「保留那一截」正是现在要禁的事。留着这段是为了让下一个读到
+   * 「为什么不拼号」的人不必再推一遍。
+   *
+   * 名字 `trim` 完是空的就**什么都不做**（前端先挡一次，后端 `update_chapter` 里有
+   * 同一道）。
+   *
+   * 一个字没改也不发：点开标题又点去别处（`onBlur`）是很平常的一下，不该换来一次
+   * 写入。
+   */
+  const confirmChapterTitle = () => {
+    if (titleEdit === null) return;
+    const name = (titleEdit.draft ?? chapterName).trim();
+    setTitleEdit(null);
+    if (name === "") return;
+    if (name === chapter.title) return;
+    session.renameChapter(chapter.id, name);
   };
 
   return (
     <div className="relative flex min-h-0 flex-1">
       <StructureTree
         dimmed={beatModeActive}
+        onChapterCreate={openTitleEditor}
         onBeatModeClear={() => setInitialBeatId(null)}
         onBeatTitleConfirm={() => {
           session.setBeatId(null);
@@ -1703,7 +3745,10 @@ export function WriteSurface() {
           );
         }}
       />
-      <main className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-[#fffdf9]">
+      <main
+        ref={writeColumnRef}
+        className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-[#fffdf9]"
+      >
         <header
           className={`shrink-0 border-b border-[#e4ddd5] px-10 pb-4 pt-6 transition ${
             beatModeActive ? "pointer-events-none opacity-35" : ""
@@ -1711,139 +3756,368 @@ export function WriteSurface() {
         >
           <div className="flex items-start justify-between gap-5">
             <div>
+              {/* 「工作稿」那一截作者 2026-09-09 点名去掉了。分隔的那根斜杠跟着走
+                  ——只删后半截，剩下的是「卷名 /」，一根挂在半空的斜杠。 */}
               <div className="flex items-center gap-2 text-[13px] text-[#a0958a]">
                 <span>{session.planWork.volumes.find((volume) => volume.id === chapter.volumeId)?.title}</span>
-                <span>/</span>
-                <span>工作稿</span>
               </div>
+              {/*
+                抬头从两行拆成三行：卷名 / 第X章 / 章名。作者 2026-09-09 实测：「第X章
+                字样移动到上一行。卷一下面添加一行「第X章」，与卷一一样为淡色字迹。
+                字号略大于卷一但小于标题。」——同一个淡色 `#a0958a`，13 → 15 → 31 三档。
+
+                号取 `chapterHeading`，也就是**侧栏那一行用的同一个函数**（`:537`）。
+                不在这儿另写一份解析「第X章」的逻辑：那是第二把尺，两处迟早给同一章
+                报出两个号。它报的是阿拉伯数字（标题里写着「第三章」，这里印「第3
+                章」），侧栏一直如此，两处一致；要改成中文数字得回 `chapterHeading`
+                改，改一处两边一起动。
+
+                号是空串就**整行不画**：`chapterHeading` 的契约允许空号，画出来是一个
+                「第章」，屏幕上一句读不通的话。
+              */}
+              {chapterNumber !== "" && (
+                <div className="mt-1 text-[15px] text-[#a0958a]">
+                  第{chapterNumber}章
+                </div>
+              )}
               <div className="mt-2 flex items-baseline justify-between gap-5">
-                <h1 className="font-serif text-[31px] font-semibold tracking-tight text-[#2b3432]">
-                  {chapter.title}
+                {/*
+                  h1 里只剩名字。名字是空的（标题就写着「第一章」，后面什么都没有）
+                  时印一句占位的话：一块 31px 高的空白看不出是「还没起名」还是「这里
+                  坏了」。侧栏那一行（`:547`）有一模一样的情形，这一趟没动它。
+
+                  ~~**这一趟标题还点不动。** 就地改名等后端那条改名路由，所以这里不给
+                  悬停下划线、不换光标——点不动的暗示比没有暗示更糟。~~
+                  后端那条路由（`PATCH /chapters/{id}`）到了，这一趟接上：名字变成一颗
+                  按钮，点下去就地换成输入框（作者原话「并且标题部分可以点击修改」）。
+                  于是下划线和光标反过来要给——现在点得动了，没有暗示才是骗人。
+
+                  **框和按钮共用一份排版**（`font-serif text-[31px] …`）：两者是同一
+                  行字的两个态，字号或字体在一边改了另一边没跟上，点一下标题满页的字
+                  会跳一下。
+
+                  h1 两个态里都在：读屏器那边这一章的标题不该因为作者正在改它就消失，
+                  测试里「抬头」这一块也是从 h1 往上找的。
+                */}
+                <h1 className="min-w-0 font-serif text-[31px] font-semibold tracking-tight text-[#2b3432]">
+                  {titleEditing ? (
+                    <input
+                      ref={titleFieldRef}
+                      aria-label="章标题"
+                      value={titleDraft}
+                      onChange={(event) =>
+                        setTitleEdit({
+                          chapterId: chapter.id,
+                          draft: event.target.value,
+                        })
+                      }
+                      // 点开标题又点去别处也是一次落定：不接这一下，输入框会一直挂在
+                      // 抬头上，作者回正文接着写，改的那个名字一辈子发不出去。
+                      onBlur={confirmChapterTitle}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          confirmChapterTitle();
+                        }
+                        if (event.key === "Escape") setTitleEdit(null);
+                      }}
+                      className="w-full border-0 bg-transparent p-0 font-serif text-[31px] font-semibold tracking-tight text-[#2b3432] outline-none"
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setTitleEdit({ chapterId: chapter.id, draft: null })
+                      }
+                      className="max-w-full truncate text-left underline-offset-4 hover:underline"
+                    >
+                      {/* 抬头这一格早就有兜底了，这一单只把那三个字换成
+                          `model.ts` 里的常量——同一个词在屏幕上有三处画法（这里、
+                          侧栏、`chapterLabel`），拆成三份字面量就会各改各的。 */}
+                      {chapterName === "" ? (
+                        <span className="text-[#c3b8ab]">{UNNAMED_CHAPTER}</span>
+                      ) : (
+                        chapterName
+                      )}
+                    </button>
+                  )}
                 </h1>
+                {/*
+                  和侧边栏章那一行**同一把尺**。
+                  从前这里写的是 `text.length`：空格、换行全都算。侧栏那一行走的是
+                  `manuscriptCharacterCount`（不计空白）。两边读的是同一份文本
+                  （草稿优先，没有草稿才退回落库的正文），差的只有尺——分段越多差得
+                  越远。作者 2026-09-09 实测报的就是这个：「侧边栏和正文标题栏旁边的
+                  章节字数对不上」。跟过来的是抬头，不是侧栏：不计空白那把尺是作者认
+                  过的那把，一章报的数等于它各节拍报的数之和。
+                */}
                 <span className="shrink-0 text-[13px] tabular-nums text-[#9b9086]">
-                  {text.length} 字
+                  {manuscriptCharacterCount(text, 0, text.length)} 字
                 </span>
               </div>
             </div>
             <div className="flex flex-col items-end gap-2">
-              <CurrentStoryTimePicker time={time} derived={derived} />
+              {/* ~~标注 2：当前故事时间收进侧边栏的页边协作，正文抬头这里不再有。~~
+                  作者 2026-09-09 看完侧边栏那一版又搬了回来，原话「移动到正文部分修订
+                  历史下边吧」——它是写字的时候要随手改的东西，摆在正文抬头够得着。 */}
               <div className="flex items-center gap-3 text-[13px] text-[#897d72]">
                 <span className="flex items-center gap-1.5">
                   <span className="h-2 w-2 rounded-full bg-emerald-500" />
                   自动保存
                 </span>
+                {/*
+                  「本章历史」：同样那几份存档，只看当前这一章
+                  （`history/ChapterHistoryPanel.tsx`）。
+
+                  **这一行从前是两颗，2026-09-10 之后只剩这一颗。** 左边那颗叫「修订
+                  历史」，开的是一具原型壳子（`HistorySheet`）：抬头写死「第三章的修
+                  订」，翻到哪一章都这么写；列表画的是种子数据里那四条假修订
+                  （当年 `session.tsx` 的 `withMockedPanels` 把 `planWork.revisions`
+                  换成了 `fixture.ts` 的样例——后端 `storage.py` 那几格回的是 `[]`，
+                  屏幕上却有东西。**那份假数据已经撤掉了**：壳子没了之后
+                  `planWork.revisions` 一个消费者都不剩，`withMockedPanels` 现在不再
+                  碰这一格）；「查看差异」「恢复这一版」「给某一版加书签」三颗一颗都没接
+                  `onClick`。作者 2026-09-10 裁决：**壳子的样子留着，把真东西搬进去**
+                  ——这一格连着的是活的 `GET /chapters/{id}/history`，所以留下的是它，
+                  换上的是那具壳子的几何（右侧抽屉，见 `ChapterHistoryPanel.tsx`）。
+                  名字也一并收成「本章历史」。
+
+                  **它不带记号，这是有意的。** 这一屏上两个记号都已经名花有主：
+                  `▤`（`file`）在正文按钮条上是「查看历史版本」
+                  （`ManuscriptToolbar.tsx:233`），`◷`（`clock`）是下面那颗当前故事
+                  时间；`↺`（`history`）本来是左边那颗「修订历史」的，它没了，但那个
+                  记号在这一屏另有两处（重置上下文清单、把某张卡的版本退回默认）。给
+                  这一颗挑记号，要么是往一行里塞第三种都表示「从前」的符号，要么就是
+                  `ui.tsx` 那段注释写明不许做的「同一屏上一个记号两个意思」。所以这里
+                  只有字。
+                */}
                 <button
                   type="button"
-                  onClick={() => session.setHistoryOpen(true)}
-                  className="flex items-center gap-1 hover:text-[#9a5a00]"
+                  onClick={() => setChapterHistoryOpen(true)}
+                  className="hover:text-[#9a5a00]"
                 >
-                  <Glyph name="history" />修订历史
+                  本章历史
                 </button>
               </div>
+              <CurrentStoryTimePicker time={time} derived={derived} />
             </div>
           </div>
-          <div className="mt-4 flex items-center gap-2 rounded-lg bg-[#faf7f1] px-3 py-2 text-[12px] text-[#9a8c7e]">
-            {selectedBeat === null ? (
-              <>
-                <Glyph name="write" className="text-[#b87819]" />
-                选中文本会自动打开协作卡；单击正文任意位置，会在光标旁显示可再次唤起的 ✦。
-              </>
-            ) : (
-              <>
-                <span
-                  className="h-2 w-2 rounded-full"
-                  style={{ background: selectedBeatColor }}
-                />
-                <strong className="font-medium text-[#69543a]">
-                  正在调整节拍「{selectedBeat.title}」
-                </strong>
-                <span>
-                  {initialBeatSelection
-                    ? "在正文中按下一个段落并上下拖动，松手后完成初始范围。"
-                    : "上下拖动正文中的横向起止控制柄；范围始终按整段吸附。"}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    session.setBeatId(null);
-                    setInitialBeatId(null);
-                  }}
-                  className="ml-auto text-[#9a5a00]"
-                >
-                  完成
-                </button>
-              </>
-            )}
-          </div>
+          {/*
+            这条格子只在**有话要说**的时候才占位置。它原本有三支，常态那一支写的是
+            「选中文本会自动打开协作卡；单击正文任意位置……」——作者 2026-09-09 实测
+            之后把它删了（原话：这句描述没有用）。剩下的两支都是有前提的：预览态要
+            解释「你看的不是你的稿子」，选中节拍时要说正在调整哪一条。所以常态下连
+            壳一起不画，不留一条空 div 白占行高；两支各自带壳而不是共用一层再在里面
+            分支，是为了让 `selectedBeat` 在第二支里收得住窄。
+          */}
+          {previewing ? (
+            <div className={STATUS_ROW}>
+              {/*
+                预览占的是同一条格子，不是再挤一条出来：这一条说的一直是「正文现在
+                是什么状态」，而「你看的不是你的稿子」正是最该说的那一种。
+
+                出口原来也在这一行的右端。作者 2026-09-07 说进出都不醒目，出口收进
+                了右侧栏抬头那条横幅（`ChangePreviewBanner`）：一句话配一颗整行按钮，
+                比贴在这一行末尾的一颗小字醒目。两颗同名按钮隔着半屏各说各的没有价
+                值，所以这里只留下解释，不再留第二个出口。
+              */}
+              <Glyph name="write" className="text-[#b87819]" />
+              <strong className="font-medium text-[#69543a]">这是提议改完之后的样子</strong>
+              <span>还没有采纳，你的稿子一个字都没动；带颜色的是它要增删的地方。</span>
+            </div>
+          ) : selectedBeat !== null ? (
+            <div className={STATUS_ROW}>
+              <span
+                className="h-2 w-2 rounded-full"
+                style={{ background: selectedBeatColor }}
+              />
+              <strong className="font-medium text-[#69543a]">
+                正在调整节拍「{selectedBeat.title}」
+              </strong>
+              <span>
+                {initialBeatSelection
+                  ? "在正文中按下一个段落并上下拖动，松手后完成初始范围。"
+                  : "在正文里上下拖动就改这个节拍的范围，点一下切到别的节拍；横向起止控制柄照旧可用。范围按整段吸附，一次回车就是一段。"}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  session.setBeatId(null);
+                  setInitialBeatId(null);
+                }}
+                className="ml-auto text-[#9a5a00]"
+              >
+                完成
+              </button>
+            </div>
+          ) : null}
         </header>
-        <PlainTextManuscript
-          chapterKey={chapter.id}
-          chapterTitle={chapter.title}
-          text={text}
-          resetSelectionToken={resetSelectionToken}
-          beatBands={beatBands}
-          initialBeatSelection={initialBeatSelection}
-          writingTarget={
-            session.writingTarget?.chapterId === chapter.id
-              ? session.writingTarget
-              : null
-          }
-          onWritingTargetHandled={session.clearWritingTarget}
-          onTextChange={(next) => session.setDraftText(chapter.id, next)}
-          onBeatRangesDraft={(updates) => session.setBeatRanges(updates)}
-          onBeatRangesCommit={(updates, reason, activeBeatId) => {
-            session.setBeatRanges(updates);
-            const lastBeat = chapter.beats.at(-1);
-            if (
-              reason !== "start" &&
-              lastBeat !== undefined &&
-              activeBeatId === lastBeat.id
-            ) {
-              session.setBeatTailFollowing(lastBeat.id, false);
-            }
-          }}
-          onBeatRangeRemove={(beatId) => {
-            session.setBeatRanges([{ beatId, range: null }]);
-            session.setBeatTailFollowing(beatId, false);
-            session.setBeatId(null);
-            setInitialBeatId(null);
-          }}
-          onBeatAtCaret={(beatId) => {
-            session.setBeatId(beatId);
-            setInitialBeatId(null);
-          }}
-          onBeatModeExit={() => {
-            session.setBeatId(null);
-            setInitialBeatId(null);
-          }}
-          onInitialBeatSelectionComplete={() => setInitialBeatId(null)}
-          onInitialBeatSelectionCancel={() => {
-            session.setBeatId(null);
-            setInitialBeatId(null);
-          }}
-          onSelectionChange={(next) => {
-            setSelection(next);
-            setSubmitted(false);
-            if (next !== null) {
-              session.setParagraph(next.paragraphIndex);
-            }
-          }}
-          renderSelectionPanel={(next, clearSelection) => (
-            <SelectionPrompt
-              selection={next}
-              clearSelection={clearSelection}
-              submitted={submitted}
-              onSubmit={() => setSubmitted(true)}
-              onAccept={replaceSelection}
+        {/*
+          正文上头那条编辑按钮条。**预览的时候整条不画**——那一屏的正文是提议改完的
+          样子，不是作者的稿子，在它上面撤销、粘贴、开协作卡都是对着一份不属于他的
+          文本动手。同一条理由让下面那条查找也在预览时不画。
+
+          节拍模式下跟着抬头一起让位：那时候屏幕上唯一该点的是正文和「完成」。
+        */}
+        {!previewing && (
+          <div
+            className={`shrink-0 transition ${
+              beatModeActive ? "pointer-events-none opacity-35" : ""
+            }`}
+          >
+            <ManuscriptToolbar
+              canUndo={history.canUndo}
+              canRedo={history.canRedo}
+              onUndo={undo}
+              onRedo={redo}
+              finding={finding}
+              onToggleFind={() => (finding ? closeFind() : setFinding(true))}
+              selectedText={
+                selection === null || selection.to <= selection.from
+                  ? null
+                  : selection.text
+              }
+              hasCaret={selection !== null}
+              onPaste={pasteAtCaret}
+              onCollab={focusComposer}
+              onOpenVersions={() => session.setVersionsOpen(true)}
             />
-          )}
-        />
+          </div>
+        )}
+        {finding && !previewing && (
+          // 抬头底下、正文上头，占一条自己的横格——**不浮在正文上**。预览的时候不
+          // 画：那一屏的正文是提议改完的样子，不是作者的稿子，在上面替换没有意义。
+          <FindReplaceBar
+            key={chapter.id}
+            text={text}
+            onTextChange={(next, edits) =>
+              session.setDraftText(chapter.id, next, edits)
+            }
+            onReveal={showMatch}
+            onClose={closeFind}
+          />
+        )}
+        {previewing ? (
+          // 整块换掉，不是盖一层——理由写在 `PreviewManuscript` 抬头里（输入法、
+          // 节拍色带、以及「增」的那些字根本不在当前正文里）。
+          <PreviewManuscript before={text} after={preview.text} />
+        ) : (
+          <PlainTextManuscript
+            chapterKey={chapter.id}
+            // 这不是正文抬头（抬头在上面，号和名分两行画）——它一路传到
+            // `PlainTextManuscript` 里那颗节拍范围浮标：「章名 · 节拍名 · N 段 · M
+            // 字」，一句话，旁边没有号。所以用抬头那一行小字的同一份拼装。
+            chapterTitle={chapterLabel}
+            text={text}
+            resetSelectionToken={resetSelectionToken}
+            beatBands={beatBands}
+            initialBeatSelection={initialBeatSelection}
+            writingTarget={
+              session.writingTarget?.chapterId === chapter.id
+                ? session.writingTarget
+                : null
+            }
+            onWritingTargetHandled={session.clearWritingTarget}
+            reveal={reveal}
+            onTextChange={(next) => session.setDraftText(chapter.id, next)}
+            onBeatRangesDraft={(updates) => session.setBeatRanges(updates)}
+            onBeatRangesCommit={(updates, reason, activeBeatId) => {
+              session.setBeatRanges(updates);
+              const lastBeat = chapter.beats.at(-1);
+              if (
+                reason !== "start" &&
+                lastBeat !== undefined &&
+                activeBeatId === lastBeat.id
+              ) {
+                session.setBeatTailFollowing(lastBeat.id, false);
+              }
+            }}
+            onBeatRangeRemove={(beatId) => {
+              session.setBeatRanges([{ beatId, range: null }]);
+              session.setBeatTailFollowing(beatId, false);
+              session.setBeatId(null);
+              setInitialBeatId(null);
+            }}
+            onBeatAtCaret={(beatId) => {
+              session.setBeatId(beatId);
+              setInitialBeatId(null);
+            }}
+            onBeatModeExit={() => {
+              session.setBeatId(null);
+              setInitialBeatId(null);
+            }}
+            onInitialBeatSelectionComplete={() => setInitialBeatId(null)}
+            onInitialBeatSelectionCancel={() => {
+              session.setBeatId(null);
+              setInitialBeatId(null);
+            }}
+            onSelectionChange={(next) => {
+              setSelection(next);
+              if (next !== null) {
+                session.setParagraph(next.paragraphIndex);
+              }
+            }}
+            /*
+             * ~~`renderSelectionPanel`：查找开着的时候不弹协作卡。正文那边「新选中一段就自动打开
+             * 协作卡」是平时想要的，但跳到下一处命中也是一次新选中——不挡的话，作者每按一次
+             * ↓ 就被弹一张卡，卡还盖在他要看的那一处上。关掉查找就照旧。~~
+             *
+             * 作者 2026-09-12：「取消正文中点击、或选择文本时的小圆点按钮和弹出对话框。取而代之地，职能移交给下方的输入框」。卡撤了，这条口子跟着撤了。
+             * 查找开着时，底栏那条引用条照样跟着选区走：每按一次 ↓ 选中换一处，引用条上的字跟着
+             * 换一次。调度端的话是「照实报，别自己加规则」——这里**没有**加「查找开着就不跟」这一类
+             * 判断；浏览器里量出来吵不吵，写在 131 的报告里。
+             */
+          />
+        )}
+        {/*
+         * 协作输入框浮在正文底栏上的那个位置。**这里只是一个空盒子**——框本身还长在
+         * 右侧栏「协作」那一段的身体里（runtime、这一轮的上下文、发送前 flush 待写入
+         * 全在那儿），它拿到这个节点之后 `createPortal` 过来。为什么不搬组件、为什么
+         * 递的是 DOM 节点不是别的，写在 `agent/composerSlot.tsx` 头上。
+         *
+         * 横轴跟正文同一条：`mx-auto max-w-[760px] px-14`，和 `PlainTextManuscript`
+         * 、`PreviewManuscript` 里正文那一栏一模一样，所以框的左右边正对着字的左右边。
+         * 预览态换的是正文那一列的内容，这个盒子挂在 `<main>` 上，两态共用同一个。
+         *
+         * 外层 `pointer-events-none` 是为了别把正文最后几行挡成点不着——真正吃点击的
+         * 只有框自己那张白药丸（它自带 `pointer-events-auto`），盒子剩下的部分是透的。
+         *
+         * **正文两处 `pb-52` 一个字没动，是量过之后决定的。** 2026-09-10 在
+         * 127.0.0.1:5174 上，窗口内高 1002、正文滚到底，量「正文最后一行的下沿」到
+         * 「白药丸的上沿」：
+         *
+         * - 正常态（`PlainTextManuscript`，`pb-52` 在它的 `mx-auto` 那一层）：**121px**
+         * - 预览态（`PreviewManuscript`，同样 `pb-52`）：**121px**
+         *
+         * 两态同数，因为两边正文栏用的是同一套 `mx-auto max-w-[760px] px-14 pb-52 pt-7`。
+         * 121 > 0 就是没盖住，所以不加 padding——`pb-52` 本来就是为「底下有东西」留的
+         * 那 208px，浮栏（药丸 90.5 + 底距 24）正好落在这段留白里。真要有一天盖住了
+         * （比如药丸涨到五行），回来的判据是把这个数重量一遍，而不是凭手感加。
+         *
+         * ~~**「协作」那一段收起来，输入框跟着就没了。** 这不是漏了一条判断：统一侧边栏
+         * 收起 = 把那一段整个卸掉（`UnifiedSidebar.tsx` 里 `open &&` 那一句），
+         * `CollabThread` 一卸，portal 的源头就没了，这个盒子跟着空掉。不为它开例外
+         * ——真要「收起来还留着输入框」，那是把 runtime 从这一段里搬出去，是另一件事。~~
+         * 作者 2026-09-12 选「折起来也在」。做法**没有**把 runtime 搬出这一段：「协作」
+         * 这一段折起来时身体不卸、藏起来（`SidebarSection.keepMounted`，只这一段给），
+         * `CollabThread` 还挂着，portal 过来的输入框也就还在这个盒子里。
+         */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30">
+          <div
+            ref={setComposerSlot}
+            className="pointer-events-none mx-auto max-w-[760px] px-14 pb-6"
+          />
+        </div>
       </main>
-      <MarginPanel
-        selection={selection}
-        time={time}
-        dimmed={beatModeActive}
-      />
+      {/*
+       * 挂点只递给侧边栏这一支——今天全树只有 `WriteSidebar` 里那一处
+       * `<CollabThread>`（:1463），它底下的输入框就是要搬的那个。故事计划页和世界观页
+       * 不经过这里，于是它们上头的输入框照旧画在原地：不是加了「哪一页」的判断，是
+       * 那两页根本没人给挂点。
+       */}
+      <ComposerSlotProvider slot={composerSlot}>
+        <WriteSidebar dimmed={beatModeActive} />
+      </ComposerSlotProvider>
       {beatModeActive && !initialBeatSelection && selectedBeat !== null && (
         <button
           type="button"
@@ -1874,7 +4148,39 @@ export function WriteSurface() {
           在文稿中点击一个段落，或按住并上下拖动选择连续段落 · Esc 取消
         </button>
       )}
-      {session.historyOpen && <HistorySheet />}
+      {chapterHistoryOpen && (
+        <ChapterHistoryPanel
+          chapterId={chapter.id}
+          chapterName={chapterLabel}
+          // 屏幕上此刻这一份，草稿优先——确认框要说的「现在的多少字会没」，作者眼里的
+          // 「现在」就是他正看着的这一份。`useChapter()` 的 `text` 已经是这个意思。
+          currentText={text}
+          onClose={() => setChapterHistoryOpen(false)}
+          onRestored={() => {
+            /**
+             * 拿回来成功了，**这里必须把本地那一份换掉**。面板发的是一次
+             * `PUT /chapters/{id}/text`：服务端的正文已经是那一份了，而屏幕上这一份、
+             * 草稿、写入队列手里的已确认值都还停在换之前——不换，作者下一个字会连着
+             * 旧的那一份一起写回去，刚拿回来的东西当场没。`session.reloadWork()` 一次
+             * 做完这三件（读回新包 → 换掉已确认值 → 各槽 commit）。
+             *
+             * 读不回来（回 `false`）就是一件都没做，此刻**屏幕在说谎**：面板上写着
+             * 「已经把这一章换回…」，正文里还是换之前那一份。磁盘上已经是新的了，所以
+             * 整页重来一次就是对的一条——重新读盘读到的正是刚拿回来的那一份。这条兜底
+             * 和作品级还原那一条（`VariantA.tsx` 的 `afterWorkReplaced`）是同一个道理。
+             *
+             * 但**不学它那套 `stashRestoreNotice`**：那条回执带着一颗「打开历史版本」，
+             * 而撤销这一次的那个存档点不在作品级面板里，它在本章历史里。把回执穿过
+             * 重载送出去，就是把作者指向一个找不到东西的地方。代价是那句「已经换回…」
+             * 在这条罕见的路上跟着没——换回去这件事本身是成了的，屏幕上是拿回来的那一份。
+             */
+            void session.reloadWork().then((reloaded) => {
+              if (reloaded) return;
+              window.location.reload();
+            });
+          }}
+        />
+      )}
     </div>
   );
 }

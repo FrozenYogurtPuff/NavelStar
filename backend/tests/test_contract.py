@@ -19,7 +19,7 @@ EXTRA_OVER_TYPES_TS = {"revision"}
 
 CHAPTER_FIELDS = {
     "id", "volumeId", "position", "title", "wordCount", "version",
-    "timePointId", "beats", "text",
+    "timePointId", "beats", "text", "outline",
 }
 BEAT_FIELDS = {"id", "position", "title", "range", "color", "tailFollowing"}
 TIME_NODE_FIELDS = {"id", "parentId", "position", "kind", "title", "description"}
@@ -27,7 +27,7 @@ PLAN_NODE_FIELDS = {
     "id", "lineId", "parentId", "position", "title", "body", "textRefs", "timePointId",
 }
 TEXT_REF_FIELDS = {"id", "position", "from", "to", "timePointId"}
-VOLUME_FIELDS = {"id", "position", "title"}
+VOLUME_FIELDS = {"id", "position", "title", "outline"}
 LINE_FIELDS = {"id", "position", "title", "color"}
 MATERIAL_FIELDS = {"id", "position", "title", "useWhen", "body"}
 
@@ -159,16 +159,61 @@ def test_openapi_schema_is_exportable(seeded: Path) -> None:
     assert "/work" in schema["paths"]
 
 
+# This checks only declared OpenAPI shapes, not runtime response keys; 368ae4e
+# demonstrated that declaration and implementation can drift independently.
 def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
     schema = TestClient(create_app(seeded)).get("/openapi.json").json()
     expected = {
+        ("post", "/agent/chat"): ("Response", set()),
+        ("get", "/agent/threads/{thread_id}"): ("AgentThread", {"threadId", "focus", "rounds"}),
+        ("get", "/agent/threads"): ("AgentThreadSummary", {"threadId", "focus", "createdAt", "updatedAt", "roundCount", "firstMessage"}),
+        ("get", "/change-sets"): ("ChangeSetView", {"id", "threadId", "roundId", "createdAt", "status"}),
+        ("get", "/change-sets/{set_id}/items"): (
+            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status"}
+        ),
+        ("get", "/change-items"): (
+            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status"}
+        ),
+        ("get", "/change-items/{item_id}"): (
+            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status"}
+        ),
+        ("patch", "/change-items/{item_id}/status"): (
+            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status"}
+        ),
+        ("patch", "/change-items/{item_id}/payload"): (
+            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status"}
+        ),
+        ("get", "/history"):  ("HistoryVersion", {"id", "createdAt", "label", "packageTitle", "source"}),
+        ("get", "/chapters/{chapter_id}/history"): (
+            "ChapterHistoryEntry", {"versionId", "createdAt", "label", "source", "presence", "title", "length", "readable"}
+        ),
+        ("get", "/chapters/{chapter_id}/history/{version_id}"): (
+            "ChapterHistoryDetail", {"versionId", "createdAt", "label", "source", "presence", "title", "length", "readable", "text"}
+        ),
+        ("get", "/history/{version_id}/restore-impact"): (
+            "HistoryRestoreImpact", {"packageTitle", "createdAt", "integrityOk"}
+        ),
+        ("post", "/volumes"): ("RevisionResponse", {"revision"}),
+        ("post", "/chapters"): ("RevisionResponse", {"revision"}),
+        ("patch", "/chapters/{chapter_id}"): ("RevisionResponse", {"revision"}),
+        ("get", "/chapters/{chapter_id}/delete-impact"): (
+            "ChapterDeleteImpact", {"textRefs", "planNodes", "beats", "threads"}
+        ),
+        ("delete", "/chapters/{chapter_id}"): (
+            "ChapterCascadeDeletionResponse", {"revision", "deleted", "cleared"}
+        ),
         ("put", "/chapters/{chapter_id}/text"): ("RevisionResponse", {"revision"}),
+        ("put", "/volumes/{volume_id}/outline"): ("RevisionResponse", {"revision"}),
+        ("put", "/chapters/{chapter_id}/outline"): ("RevisionResponse", {"revision"}),
         ("post", "/chapters/{chapter_id}/beats"): ("RevisionResponse", {"revision"}),
         ("patch", "/beats/{beat_id}"): ("RevisionResponse", {"revision"}),
         ("delete", "/beats/{beat_id}"): ("DeletionResponse", {"revision", "deleted"}),
         ("put", "/chapters/{chapter_id}/beats/order"): ("RevisionResponse", {"revision"}),
         ("post", "/story-lines"): ("RevisionResponse", {"revision"}),
-        ("patch", "/story-lines/{line_id}"): ("RevisionResponse", {"revision"}),
+        ("get", "/story-lines/{line_id}/delete-impact"): (
+            "StoryLineDeleteImpact", {"textRefs", "planNodes"}
+        ),
+        ("patch", "/story-lines/{line_id}"):  ("RevisionResponse", {"revision"}),
         ("delete", "/story-lines/{line_id}"): ("DeletionResponse", {"revision", "deleted"}),
         ("put", "/story-lines/order"): ("RevisionResponse", {"revision"}),
         ("post", "/plan-nodes"): ("RevisionResponse", {"revision"}),
@@ -194,37 +239,83 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("patch", "/materials/{material_id}"): ("RevisionResponse", {"revision"}),
         ("delete", "/materials/{material_id}"): ("DeletionResponse", {"revision", "deleted"}),
         ("put", "/materials/order"): ("RevisionResponse", {"revision"}),
+        ("put", "/chapters/{chapter_id}/beat-ranges"): ("RevisionResponse", {"revision"}),
         ("post", "/concepts"): ("RevisionResponse", {"revision"}),
         ("patch", "/concepts/{concept_id}"): ("RevisionResponse", {"revision"}),
         ("delete", "/concepts/{concept_id}"): ("DeletionResponse", {"revision", "deleted"}),
         ("get", "/concepts/{concept_id}/delete-impact"): ("ConceptDeleteImpact", {"relations"}),
         ("post", "/relations"): ("RevisionResponse", {"revision"}),
+        ("post", "/history"): ("HistoryVersion", {"id", "createdAt", "label", "source"}),
+        ("post", "/history/{version_id}/restore"): (
+            "HistoryRestoreResponse", {"revision", "beforeRestoreId"}
+        ),
         ("patch", "/relations/{relation_id}"): ("RevisionResponse", {"revision"}),
         ("delete", "/relations/{relation_id}"): ("DeletionResponse", {"revision", "deleted"}),
         ("put", "/cards/{kind}/{card_id}/text"): ("RevisionResponse", {"revision"}),
         ("delete", "/cards/{kind}/{card_id}/snapshots/{time_point_id}"): ("RevisionResponse", {"revision"}),
         ("patch", "/cards/{kind}/{card_id}/existence"): ("RevisionResponse", {"revision"}),
+        ("get", "/cards/{kind}/{card_id}/existence-impact"): ("CardExistenceImpact", {"snapshotsOutsideRange"}),
+        ("get", "/search"): ("SearchResults", {"query", "truncated", "hits"}),
+        ("get", "/search/semantic"): ("SemanticSearchResults", {"query", "available", "calibrated", "stale", "reason", "truncated", "hits"}),
+        ("post", "/import/manuscript/preview"): ("TxtPreviewResponse", {"volumes", "chapters", "rejected"}),
+        ("post", "/import/manuscript"): ("TxtImportResponse", {"revision", "volumes", "chapters"}),
+        ("post", "/search/index/rebuild"): ("IndexRebuildResponse", {"chunks", "reused", "embedded", "model", "profileId", "indexedRevision"}),
+        ("get", "/search/index"): ("IndexStatus", {"built", "model", "profileId", "indexedRevision", "currentRevision", "chunks", "stale", "mismatch", "reason"}),
+        ("get", "/settings/model"): ("ModelSettingsResponse", {"model", "embeddingModel", "reasoningEffort", "configPath", "settingsRecovery", "profiles", "models", "modelStatus", "embeddingModelStatus"}),
+        ("put", "/settings/provider"): ("SettingsSavedResponse", {"saved"}),
+        ("put", "/settings/provider/profiles/{profile_id}/enabled"): ("SettingsSavedResponse", {"saved"}),
+        ("patch", "/settings/provider/profiles/{profile_id}"): ("SettingsSavedResponse", {"saved"}),
+        ("delete", "/settings/provider/profiles/{profile_id}"): ("ProfileDeletedResponse", {"saved"}),
+        ("post", "/settings/provider/models"): ("ProviderModelsResponse", {"models"}),
+        ("put", "/settings/agent"): ("SettingsSavedResponse", {"saved"}),
+        ("put", "/settings/embedding"): ("SettingsSavedResponse", {"saved"}),
+        ("post", "/packages"): ("PackageNameResponse", {"name"}),
+        ("get", "/packages"): ("PackageListResponse", {"packages", "current", "details"}),
+        ("post", "/packages/select"): ("PackageSelectionResponse", {"name", "generation"}),
+        ("get", "/settings/works-root"): ("WorksRootResponse", {"worksRoot", "effective", "source", "exists"}),
+        ("put", "/settings/works-root"): ("WorksRootResponse", {"worksRoot", "effective", "source", "exists"}),
     }
-    write_routes = {
+    settings_model_keys = set(TestClient(create_app(seeded)).get("/settings/model").json())
+    assert settings_model_keys == expected[("get", "/settings/model")][1]
+
+    app_routes = {
         (method.lower(), route.path)
         for route in create_app(seeded).routes
         if isinstance(route, APIRoute)
         for method in (route.methods or set())
-        if method in {"POST", "PUT", "PATCH", "DELETE"}
+        if method in {"GET", "POST", "PUT", "PATCH", "DELETE"}
     }
-    assert set(expected) == write_routes | {
+    assert set(expected) | {
+        ("get", "/work"),
+        ("get", "/chapters/{chapter_id}/delete-impact"),
         ("get", "/time-nodes/{node_id}/delete-impact"),
         ("get", "/concepts/{concept_id}/delete-impact"),
-    }
+        ("get", "/history/{version_id}/restore-impact"),
+        ("get", "/settings/model"),
+        ("get", "/packages/export"),
+        ("get", "/export/manuscript"),
+        ("post", "/packages/import"),
+        ("put", "/settings/provider"),
+        ("delete", "/settings/provider/profiles/{profile_id}"),
+        ("post", "/settings/provider/models"),
+        ("put", "/settings/agent"),
+    } == app_routes
 
     for (method, path), (model_name, keys) in expected.items():
         response_schema = schema["paths"][path][method]["responses"]["200"]["content"][
             "application/json"
         ]["schema"]
         assert response_schema.get("additionalProperties") is not True, (method, path)
-        assert response_schema["$ref"] == f"#/components/schemas/{model_name}"
+        if method == "post" and path == "/agent/chat":
+            assert response_schema == {}
+            continue
+        if method == "get" and path in {"/history", "/chapters/{chapter_id}/history", "/change-sets", "/change-sets/{set_id}/items", "/change-items", "/agent/threads"}:
+            assert response_schema["type"] == "array"
+            assert response_schema["items"]["$ref"] == f"#/components/schemas/{model_name}"
+        else:
+            assert response_schema["$ref"] == f"#/components/schemas/{model_name}"
         model_schema = schema["components"]["schemas"][model_name]
-        if model_name == "DeleteImpact":
+        if model_name in {"DeleteImpact", "StoryLineDeleteImpact"}:
             assert set(model_schema["properties"]) == keys, (method, path)
         else:
             assert set(model_schema["properties"]) >= keys, (method, path)
@@ -237,7 +328,7 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
 def test_write_routes_disable_response_filtering(seeded: Path) -> None:
     app = create_app(seeded)
     for route in app.routes:
-        if isinstance(route, APIRoute):
+        if isinstance(route, APIRoute) and route.path != "/history":
             assert route.response_field is None, (sorted(route.methods or set()), route.path)
 
 

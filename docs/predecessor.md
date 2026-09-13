@@ -1,6 +1,6 @@
 # 与前作 NavelStar 的关系
 
-本文说明 NavelStarReload 与前作仓库的关系，以及两边共用的产品语言如何对齐。范围以 [第一版产品范围](../.trellis/tasks/08-14-first-version-scope/prd.md) 为准。查阅前作是为了沿用已经成立的含义，而不是把前作的页面、任务或实现原样搬过来。
+本文说明 NavelStarReload 与前作仓库的关系，以及两边共用的产品语言如何对齐。范围以 [第一版产品范围](../.trellis/tasks/archive/2026-09/08-14-first-version-scope/prd.md) 为准。查阅前作是为了沿用已经成立的含义，而不是把前作的页面、任务或实现原样搬过来。
 
 ---
 

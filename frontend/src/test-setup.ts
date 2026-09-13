@@ -2,6 +2,9 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 import { work as sampleWork } from "./fixture";
+import type { ClearedRefs } from "./api/writes";
+import { resetModelSettingsStore } from "./settings/store";
+import type { Tensed } from "./types";
 
 /**
  * 默认写入桩：**所有写入都成功，意料之外的请求就抛**。
@@ -21,6 +24,34 @@ import { work as sampleWork } from "./fixture";
  * `vi.unstubAllGlobals()` 之后下一个 `beforeEach` 再把它装回来。
  */
 
+/**
+ * jsdom 没有排版，`Range` 上量尺寸的那两个方法**根本不存在**——一调就是
+ * `TypeError: range.getClientRects is not a function`，而且它是在
+ * `selectionchange` 的回调里炸的（jsdom 用 `setTimeout` 发这个事件），落在测试
+ * 之外，成一条谁也接不住的未处理错误。
+ *
+ * 从前碰不到，是因为没有一条测试真的在正文里划出过一段 DOM 选区：那批测试问的是
+ * 界面上的字，选区是它们绕过去的东西。章内查找的「跳到下一处」是第一条**从代码里
+ * 主动落一个原生选区**的路（`PlainTextManuscript` 的 `reveal`），于是
+ * `syncSelection` 那一整段第一次真的跑了起来。
+ *
+ * 补回来的是**「量不出来」这个事实**，不是一组假的排版：一律回 0。读它的那几处
+ * 本来就是按 0 写的（「jsdom 里所有 rect 都是 0，于是这一段在测试里从不触发」），
+ * 所以补上之后，光标旁那些浮动物件的位置在测试里依旧不可断言——**该由真浏览器
+ * 回答的问题，这里照旧不回答**。
+ */
+type RangeGeometry = {
+  getClientRects: () => DOMRect[];
+  getBoundingClientRect: () => DOMRect;
+};
+const rangeGeometry = Range.prototype as unknown as Partial<RangeGeometry>;
+if (typeof rangeGeometry.getClientRects !== "function") {
+  rangeGeometry.getClientRects = () => [];
+}
+if (typeof rangeGeometry.getBoundingClientRect !== "function") {
+  rangeGeometry.getBoundingClientRect = () => new DOMRect(0, 0, 0, 0);
+}
+
 /** 每次写入都换一个新的 revision，好让「revision 有没有被推进」是可断言的。 */
 let revision = 0;
 
@@ -39,7 +70,18 @@ const json = (body: unknown) =>
  * 后端 `cards.py` 的规则是同一条，也与 `session.tsx` 乐观清的那一遍是同一条。
  * 需要别的级联结果的测试自己桩 fetch——这只是默认值，不是唯一的答案。
  */
-function deletionBody(url: string): { revision: number; deleted: string[] } | null {
+/**
+ * `cleared` 只有级联删除（删时刻）带得起来——别的删除回了这个键就是多回了一样
+ * 调用方算不出来的东西。类型上写成可选的，是为了让「哪一条分支带 cleared」是一个
+ * 看得见的选择，而不是四条分支各回各的形状。
+ */
+type DeletionBody = {
+  revision: number;
+  deleted: string[];
+  cleared?: ClearedRefs;
+};
+
+function deletionBody(url: string): DeletionBody | null {
   const concept = /\/concepts\/([^/?]+)$/.exec(url);
   if (concept !== null) {
     const id = decodeURIComponent(concept[1]);
@@ -57,6 +99,119 @@ function deletionBody(url: string): { revision: number; deleted: string[] } | nu
   if (relation !== null) {
     return { revision, deleted: [decodeURIComponent(relation[1])] };
   }
+  /**
+   * 计划节点删的是**整棵子树，连同子树上每一处对应正文**（`backend/plan.py` 的
+   * `delete_plan_node`）。只回它自己一条，对账就必然不一致——那批点击型测试会
+   * 因为一件与它们无关的事被打回去。
+   *
+   * **边界：级联按种子算，看不见测试当场造出来的东西。** 下面从
+   * `sampleWork.nodes` 找子节点，对应正文也从种子取——一个测试里
+   * `insertPlanNode` 新建的节点、`addTextRef` 新加的那一处，这个桩都不知道。
+   * 所以**「先建一个节点（或加一处对应正文），再删掉它的祖先」这一类测试，在默认
+   * 桩下写不了**：`session.tsx` 那边把新造的 id 算进了自己清掉的那一份，桩不会
+   * 把它算进 `deleted`，删除当场判 cascade_mismatch，节点被回滚放回屏幕上——红的
+   * 原因和那条测试问的事情无关。
+   *
+   * 撞上时**不会静默**：横条把两边的 id 列表原样念出来（「服务端删掉的是 …，这边
+   * 清掉的是 …」），多出来的那个 ULID 就是当场造的那个。要写这类测试就自己
+   * `vi.stubGlobal("fetch", …)`——`plan.test.tsx` 的 `stubPackage` 就是记状态的
+   * 那个版本，照它抄。
+   *
+   * 同样的边界在上面 concepts / relations 那两条分支上一直都在（先建一条关系、再
+   * 删它的端点概念），**不是计划树引进来的**；只是计划树的删除现在真的会对账，
+   * 踩中的面积比以前大。让桩自己记状态也能解，评审与协调端都不主张为此扩大改动面
+   * （`review-w3-plan-tree.md` F2），所以这里选的是把边界写死。
+   */
+  const planNode = /\/plan-nodes\/([^/?]+)$/.exec(url);
+  if (planNode !== null) {
+    const doomed = new Set<string>();
+    const collect = (nodeId: string) => {
+      if (doomed.has(nodeId)) return;
+      doomed.add(nodeId);
+      sampleWork.nodes
+        .filter((node) => node.parentId === nodeId)
+        .forEach((child) => collect(child.id));
+    };
+    collect(decodeURIComponent(planNode[1]));
+    return {
+      revision,
+      deleted: [
+        ...doomed,
+        ...sampleWork.nodes
+          .filter((node) => doomed.has(node.id))
+          .flatMap((node) => node.textRefs.map((ref) => ref.id)),
+      ],
+    };
+  }
+  const textRef = /\/text-refs\/([^/?]+)$/.exec(url);
+  if (textRef !== null) {
+    return { revision, deleted: [decodeURIComponent(textRef[1])] };
+  }
+  /**
+   * 删一个时刻是**唯一一个响应里还带 `cleared` 的删除**（`writes.ts:47`）：
+   * `deleted` 是被删掉的那些时刻——**整棵子树**，删文件夹连里面的时刻一起走；
+   * `cleared` 是没被删、只被清空了一个字段的那些行，四组，一组不少——计划节点
+   * 的对应时间 / 对应正文的对应时间 / 章的钉住 / 卡片的快照与存在区间。
+   *
+   * 这四组**必须按种子真数一遍，不能填空数组**。`session.tsx` 的
+   * `cascadeMismatch` 把两份账逐组对，桩少数了一组，删除当场判 cascade_mismatch，
+   * 四个槽一起回滚，刚删掉的时刻被放回屏幕上——那和不补这条分支是同一种红，只是
+   * 换了个措辞。`ClearedRefs` 是从后端 schema 生成的类型：后端给这份账加一组、
+   * 改个名或去掉一组，这里当场编译红，而不是让那一组悄悄退出对账。
+   *
+   * **边界与上面 plan-nodes 那条是同一条：级联按种子算，看不见测试当场造出来的
+   * 东西。** 子树从 `sampleWork.timeNodes` 走，四组账从种子的计划节点 / 对应正文 /
+   * 章 / 卡片取。所以**「当场把某样东西钉到一个时刻上，再删这个时刻」这一类测试，
+   * 在默认桩下写不了**：`session.tsx` 把新钉的那一条算进自己清掉的那一份，桩不会。
+   *
+   * 反过来，**当场新建、随即删掉的那个时刻是安全的**：种子里没有任何东西引用它，
+   * 四组账两边都是空的，对得上（`TimelineWorkbench.test.tsx` 的两条「全部删除」走
+   * 的正是这一条）。撞上不安全的那一类时同样不会静默——横条把两边的 id 列表原样
+   * 念出来。要写这类测试就自己 `vi.stubGlobal("fetch", …)`，照
+   * `timeline.test.tsx` 的 `stubPackage` 抄，它是记状态的那个版本。
+   */
+  const timeNode = /\/time-nodes\/([^/?]+)$/.exec(url);
+  if (timeNode !== null) {
+    const doomed = new Set<string>();
+    const collect = (nodeId: string) => {
+      if (doomed.has(nodeId)) return;
+      doomed.add(nodeId);
+      sampleWork.timeNodes
+        .filter((node) => node.parentId === nodeId)
+        .forEach((child) => collect(child.id));
+    };
+    collect(decodeURIComponent(timeNode[1]));
+    const hit = (at: string | null): boolean => at !== null && doomed.has(at);
+    // 快照的键、登场时间、退场时间——三者任意一样指向被删的时刻，这张卡就在账上
+    // （同 `session.tsx` 的 `clearedAccount`，两边数的必须是同一件事）。
+    const touched = (card: Tensed): boolean =>
+      Object.keys(card.snapshots).some((at) => doomed.has(at)) ||
+      hit(card.existsFrom) ||
+      hit(card.existsUntil);
+    return {
+      revision,
+      deleted: [...doomed],
+      cleared: {
+        planNodes: sampleWork.nodes
+          .filter((node) => hit(node.timePointId))
+          .map((node) => node.id),
+        textRefs: sampleWork.nodes.flatMap((node) =>
+          node.textRefs.filter((ref) => hit(ref.timePointId)).map((ref) => ref.id),
+        ),
+        chapters: sampleWork.chapters
+          .filter((chapter) => hit(chapter.timePointId))
+          .map((chapter) => chapter.id),
+        // 服务端把两张卡表并成一列，键是 `kind:id`（`backend/cards.py:364`）——照它
+        // 的形状数，否则两份账连比都比不了。
+        cards: [
+          ...sampleWork.concepts.filter(touched).map((card) => `concept:${card.id}`),
+          ...sampleWork.relations
+            .filter(touched)
+            .map((card) => `relation:${card.id}`),
+        ],
+      },
+    };
+  }
   return null;
 }
 
@@ -65,6 +220,20 @@ function defaultWrites(input: RequestInfo | URL, init?: RequestInit): Response {
   const method = (init?.method ?? "GET").toUpperCase();
 
   if (method === "GET") {
+    /**
+     * **唯一一条例外：登场区间的预检。**
+     *
+     * 收窄登场区间那道门（`variants/ExistenceHost.tsx`）在 PATCH 之前先发一次
+     * GET，所以「点一下登场时间」这个纯界面动作现在会读一次。那批点击型测试一个
+     * 都没桩 fetch，照旧抛的话它们全都会走进「这次没能算出来」那个确认框，写入
+     * 一笔都发不出去——红的原因和它们问的事情毫无关系。
+     *
+     * 回 `0` 是**这个默认桩的选择**，不是那条路由的什么规律：0 那一支不弹框、直接
+     * 写下去，正好还原成这道门加进来之前的样子。**要问那个确认框的测试必须自己
+     * `vi.stubGlobal("fetch", …)` 回一个非 0 的数**（或者回一个错），照
+     * `card-existence-gate.test.tsx` 抄——在这里改这个 0 会把那些测试一起改掉。
+     */
+    if (url.includes("/existence-impact")) return json({ snapshotsOutsideRange: 0 });
     // 读走的是另一条路（`api/client.ts` + `WorkGate.tsx`）。一个没桩 fetch 却
     // 发起了读的测试，多半是无意的——说出来，别悄悄给它一个空作品。
     throw new Error(
@@ -77,6 +246,12 @@ function defaultWrites(input: RequestInfo | URL, init?: RequestInit): Response {
 }
 
 beforeEach(() => {
+  /*
+    设置那一份是**模块级**的（`settings/store.ts`），活得比一个测试长。不清，第二个
+    测试一渲染就拿到上一个测试留下的设置，而它自己桩的那份后端一次都没被问过——
+    那种绿是假的，改坏了实现也照样绿。
+  */
+  resetModelSettingsStore();
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
@@ -88,4 +263,56 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  /*
+    `sessionStorage` 和上面那份设置是同一类东西：**它活得比一条测试长**，不跟着
+    `cleanup()` 走。今天住在里面的是打点的记忆（`agent/pointMemory.ts`）和还原回执
+    （`history/restoreNotice.ts`）。
+
+    不清会怎样：`ChangeListPanel` 那边「同一个标签页里、正文没动过就沿用上一个历史
+    点」是**正确行为**（作者 2026-09-11 裁决），于是上一条测试留下的那条记忆会让下一条
+    测试整条不打点——`card-existence-gate.test.tsx` 就是这么红的。反过来更糟：一条断言
+    「没有再打点」的测试会因为上一条的残留而绿，**那种绿是假的**。
+
+    清在这里而不是逐个文件补：逐个补挡不住下一个人新建的测试文件。`ChangeListPanel`
+    和 `card-existence-gate` 两个文件里各自那一句原地留着——一道守卫被更靠外的一道
+    盖住，不等于它该消失。
+
+    **故意不套 try/catch。** 有测试把 `sessionStorage` 的取用改成会抛（模拟无痕窗口）
+    却忘了还原的话，这里当场炸出来，比让它悄悄漏到下一个文件强。
+  */
+  sessionStorage.clear();
 });
+
+/**
+ * `GET /agent/threads/{id}` 的一份回包：每个条目一轮，每轮一次 `propose_text_change`。
+ *
+ * **为什么测试要走这条路。** 变更清单原来在右栏自己占一格，测试点一下那个标题就能
+ * 把面板挂起来；那一格 2026-09-09 整个撤了，面板今天只从一个地方长出来——「协作」
+ * 里 `propose_*` 那一轮底下那张卡（`CollabThread` 的 `renderProposedItem`）。所以
+ * 要问清单面板的事，得先让脉络上真有那么一轮。
+ *
+ * 走「存下来的记录」而不是现发一轮，是因为它**一挂上来就有**：`CollabThread` 把读回
+ * 来的轮次和活着的轮次并在一起画（那边的 `mergeRounds`），轮次默认是摊开的，卡片又
+ * 挂在 `ToolBlock` 外面——渲染完不用点任何东西，卡就在屏幕上。现发一轮得走 SSE，
+ * 那是另一件事的判据，不该被每一条清单测试顺带扛着。
+ *
+ * `args` 故意留空：`proposeTextChangeSummary` 认不出参数时只画中文工具名「提议改正文」，
+ * 不会替这些测试凭空多出一句正文。真正承重的只有 `result.item.id`——`proposedItemIdOf`
+ * 就读这一处，它是「这一轮提了哪一条」的全部。
+ */
+export function storedThreadWithProposals(itemIds: readonly string[]) {
+  return {
+    rounds: itemIds.map((id, index) => ({
+      id: `stored-round-${index}`,
+      userMessage: `这一段再想想。（${index + 1}）`,
+      assistantText: "提了一条。",
+      toolCalls: [
+        {
+          name: "propose_text_change",
+          args: {},
+          result: { message: `已记入清单第 ${index + 1} 条`, item: { id } },
+        },
+      ],
+    })),
+  };
+}

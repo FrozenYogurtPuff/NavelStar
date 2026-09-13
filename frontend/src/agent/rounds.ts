@@ -1,0 +1,522 @@
+/**
+ * 把一条脉络摊成「轮」——作者问的一句、本轮的上下文清单、agent 这一轮调过的
+ * 工具、以及回答。
+ *
+ * 为什么不直接照着 assistant-ui 的消息列表画：`08-14` PRD:242-243 承诺的是
+ * 「作者事后能完整看到 agent 还自己去看了什么」，那是**按轮**给的承诺，而消息
+ * 列表里一轮会散成 1 条 user + 1 条 assistant + n 条 tool。分轮这件事本身要能
+ * 单独验，所以它是这里的纯函数，不是组件里的一段 JSX。
+ *
+ * 上下文清单不在消息里：它走请求体的 `forwardedProps.contextText`，模型看得见、
+ * 库里存了一份，但不会作为一条消息回到客户端。所以清单按**位置**配进来——第 n
+ * 次发送对应第 n 轮，一次发送就是一轮。
+ */
+
+/**
+ * 消息与消息片段的结构性形状。
+ *
+ * 刻意不 import assistant-ui 的类型：这一层要能在没有组件、没有 runtime 的情况
+ * 下测。真类型对不对得上由 `contract.ts` 在编译期盯着——那边一改名，`npm run
+ * typecheck` 就红，而不是这里静默地少画几个工具。
+ */
+export type RoundMessagePart = { readonly type: string };
+
+export type RoundMessage = {
+  readonly role: string;
+  readonly content: readonly RoundMessagePart[];
+  readonly status?: { readonly type: string } | undefined;
+};
+
+export type ToolTrace = {
+  readonly id: string;
+  readonly name: string;
+  /** 模型送进去的参数，原样的 JSON 文本。 */
+  readonly args: string;
+  /** 工具返回；`null` 表示这一次还没回来。 */
+  readonly result: string | null;
+  /**
+   * 这一次调用往变更清单里记下的那一条的 id；`null` = 它没往清单里记东西。
+   *
+   * 作者 2026-09-09 实测提的第 12 条：「当工具使用了 propose* 后，直接在下方渲染
+   * 卡片显示变更清单」。要渲染那张卡，先得知道**是哪一条**——而 `result` 到这里
+   * 已经是 `renderToolValue` 之后的串字，`{"item": {"id": …}}` 那层结构在那一步
+   * 就没了。所以 id 在**造段的时候**从原样的返回值上取一次，存在段上。
+   *
+   * **只取 id，别的字段一个都不看。** 嵌在工具返回里的那份 `item` 是提议那一刻的
+   * 快照——`backend/change_set.py` 的 `append_item` 里 `status` 写死是 `"pending"`
+   * ——采纳、放弃、被顶掉之后它一个字都不会变。卡片要按这个 id 去**活的**清单
+   * （`listChangeSets` / `listChangeItems`）上取，照快照画就是画一张永远停在
+   * 「待定」的卡。
+   */
+  readonly proposedItemId: string | null;
+  /**
+   * 这一次**什么都没读到**（工具返回里 `found: false`）。
+   *
+   * 它和「失败」是两件事，所以不能并进 `hiddenFromAuthor`（`:180` 那一条的口径写死
+   * 是「只认 `error`，不放宽」，而且那条口径是对的）：查不到是一次**正常的返回**，
+   * agent 据此改了主意，作者该在工具列表里看见这一次尝试。
+   *
+   * 但它不能进「根据：」那一块。列进去就是告诉作者「我读了沈砚这张卡」，而事实是
+   * 那张卡不存在——「根据」这一块的全部价值就是它列的每一样东西都真的到过 agent
+   * 手上。所以这一位单独存着，由 `toolSummary.ts` 的 `basisLines` 过滤。
+   */
+  readonly missed: boolean;
+};
+
+/**
+ * 这一轮里 agent 做过的一件事，**按发生顺序**。
+ *
+ * 三种 kind 与后端同名同序（`design.md` §2.1）。为什么要有顺序：作者要看的是
+ * 「先想了什么才去调工具、调完又想了什么」——`tools` 和 `answer` 各自拍平成一
+ * 坨，正好丢掉的就是这条信息。
+ *
+ * 工具段直接装 `ToolTrace` 而不是把字段摊开：`tools` 就是这些段挑出来的那一列
+ * （见下面 `toolsOfSegments`），两处装的是同一个对象，不存在「段里的工具」和
+ * 「`tools` 里的工具」讲得不一样的余地。
+ *
+ * 认不出的 kind **整段跳过**，不抛异常、不影响同轮别的段——沿用这一层一贯的
+ * 宽容姿态。
+ */
+export type RoundSegment =
+  | { readonly kind: "thinking"; readonly text: string }
+  | { readonly kind: "tool"; readonly tool: ToolTrace }
+  | { readonly kind: "text"; readonly text: string };
+
+export type Round = {
+  readonly id: string;
+  /** 作者这一轮说的话。 */
+  readonly question: string;
+  /**
+   * 本轮开场上下文清单的原文；`null` 表示这一轮的清单不在手上（重开之后从库
+   * 里读回来的轮次，若服务端没给这一项）。**`null` 和空串不是一回事**：空串是
+   * 「这一轮没带清单」，`null` 是「不知道带了什么」。
+   */
+  readonly contextText: string | null;
+  /**
+   * 这一轮的**唯一真相**：`tools` 与 `answer` 都是它的投影（`design.md` §2.2）。
+   * 界面按这一条渲染，另外两个字段留给不关心顺序的读法。
+   */
+  readonly segments: readonly RoundSegment[];
+  readonly tools: readonly ToolTrace[];
+  readonly answer: string;
+  /**
+   * 这一轮的回答**读不出来**（不是「agent 没说话」）。
+   *
+   * 只可能出现在从作品包里读回来的轮次上：那一轮的消息是用更新 schema 写下的，
+   * 这一版解不动。服务端此时给的 `answer` 是空串——**空串在界面上和「他那轮什么
+   * 都没说」长得一模一样**，而这两件事对作者的意义完全相反。所以要有这一位，
+   * 让界面能把话说明白。
+   *
+   * 本次会话里发生的轮次永远是 `false`：那些消息是刚刚流过来的，没有解不动的余地。
+   */
+  readonly answerUnavailable: boolean;
+  /** 这一轮还在跑。 */
+  readonly running: boolean;
+  /** 本次会话里发生的，还是重开之后从作品包里读回来的。 */
+  readonly source: "live" | "stored";
+};
+
+function isTextPart(part: RoundMessagePart): part is RoundMessagePart & { text: string } {
+  return part.type === "text" && typeof (part as { text?: unknown }).text === "string";
+}
+
+/**
+ * 思考片段。**今天被静默丢掉的就是这一支**（`prd.md` §1.3）：`REASONING_*` 事件
+ * 一路到了 `message.content` 里，只是 `type === "reasoning"` 谁都不认，于是它安静
+ * 地消失，一条报错都没有。
+ *
+ * 只按**流式路**（`RunAggregator`）的形状写：reasoning 片段与文本段同处一条
+ * assistant 消息，按发生序排好。快照路（`fromAgUiMessages`，reasoning 单独成一条
+ * 消息）**不加分支**——那条路只由 `MESSAGES_SNAPSHOT` 触发，我们的后端从不发它，
+ * 加了就是一段永远跑不到、也没法证伪的代码（`implement.md` 波 0 结论）。
+ */
+function isReasoningPart(
+  part: RoundMessagePart,
+): part is RoundMessagePart & { text: string } {
+  return part.type === "reasoning" && typeof (part as { text?: unknown }).text === "string";
+}
+
+function isToolCallPart(
+  part: RoundMessagePart,
+): part is RoundMessagePart & {
+  toolCallId: string;
+  toolName: string;
+  argsText?: unknown;
+  result?: unknown;
+} {
+  const candidate = part as { toolCallId?: unknown; toolName?: unknown };
+  return (
+    part.type === "tool-call" &&
+    typeof candidate.toolCallId === "string" &&
+    typeof candidate.toolName === "string"
+  );
+}
+
+/** 工具返回可能是对象也可能已经是字符串；两种都要能读出来给作者看。 */
+function renderToolValue(value: unknown): string | null {
+  if (value === undefined) return null;
+  if (typeof value === "string") return value;
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return String(value);
+  }
+}
+
+/**
+ * 这一次工具调用**不进段流**。三条造段的路共用这一条，不写三份。
+ *
+ * 两种情况不进：
+ *
+ * 1. **失败了**：结果是个对象（不是 `null`、不是数组），并且有一个值是字符串的
+ *    `error` 键。作者不该看见一次被后端当场退回的调用——模型漏填了「改哪一刻」，
+ *    后端退回、模型自己重提了一次，面板却照旧印着那条被退回的提议；而且因为 `at`
+ *    这个键根本不在参数里，摘要还会替它补一句「在「初始」」。**它没提议过这件
+ *    事。** 静默退回让模型自己重提就好。
+ *
+ *    口径**只认 `error` 这一条，不放宽**。`{"found": false}` 不算失败：那是「查
+ *    了，没有」，是一个正经答案，作者应该看得见模型查过。
+ *
+ * 2. **结果还没回来**：活的那条路上是 `undefined`（聚合器只在结果到了之后才写
+ *    `result`），存下来那条路上是 JSON `null`（后端投影里那次调用配不上一个返回，
+ *    就落成 `null`）——同一件事的两种写法，所以两个值一起收。
+ *
+ *    **这是一个写下来的决定，不是漏掉的分支。** 没回来就还不知道它成没成功，先印
+ *    出来等于「先印，失败了再撤」，而面板上撤不掉。两条代价，认了：一次**成功**的
+ *    调用，那一行比原来晚一拍才出现；一轮在工具结果回来之前就断了，那一行**永远
+ *    不会出现**。
+ *
+ * 收的是**原样的**结果值，不是 `renderToolValue` 之后的那串字：`null` 渲染出来是
+ * `"null"` 这个字符串，到那一步就分不出「没回来」和「返回了一个字面量 null」了。
+ */
+function hiddenFromAuthor(result: unknown): boolean {
+  if (result === undefined || result === null) return true;
+  if (typeof result !== "object" || Array.isArray(result)) return false;
+  return typeof (result as { error?: unknown }).error === "string";
+}
+
+/**
+ * 这一次调用往变更清单里记下了哪一条。**三条造段的路共用这一条，不写三份**——
+ * 和上面 `hiddenFromAuthor` 同一个理由：少一处的症状是本次会话里卡片在，重开
+ * 作品之后同一轮的卡片没了，而那时候没有任何一处会报错。
+ *
+ * 收的是**原样的**返回值，不是 `renderToolValue` 之后那串字。**不许把那串字
+ * `JSON.parse` 回去**：那是把刚扔掉的结构再猜一遍，而且 `renderToolValue` 对
+ * `typeof value === "string"` 是原样返回的，parse 会在那一支上炸。
+ *
+ * ## 认的是返回的形状，不是工具的名字
+ *
+ * 十二个 `propose_*` 的返回都是 `{"message": "已记入清单第 N 条", "item": {…}}`
+ * ——后端那边只有三处这么返回（`agent_tools.py` 的 `propose_text_change`、
+ * `propose_description_change`、`_append_structural`），十二个工具全从这三处出去，
+ * `item` 就是 `change_set.py` 的 `append_item` 回的整条 `change_item` 行。
+ *
+ * 按形状认而不是按名字认，是为了**不在这一侧再抄一份工具名单**。抄一份短名单，
+ * 后端哪天加第十三个提议工具，这里不会红、不会报错，只是那一次调用底下再也不长
+ * 卡片了。「返回里带没带一条落库的条目」是这件事本身的证据，工具叫什么名字只是
+ * 它的一个相关物。
+ *
+ * 失败的调用轮不到这里：`hiddenFromAuthor` 已经把带 `error` 的整段挡在段流外面。
+ */
+function proposedItemIdOf(result: unknown): string | null {
+  if (typeof result !== "object" || result === null || Array.isArray(result)) return null;
+  const item = (result as { item?: unknown }).item;
+  if (typeof item !== "object" || item === null || Array.isArray(item)) return null;
+  const id = (item as { id?: unknown }).id;
+  // 空串不算 id：拿它去清单上找，找不到，屏幕上就出现一句「这一条已经不在清单上」
+  // ——而真相是这次返回压根没给 id。两件事不该长成一个样。
+  return typeof id === "string" && id !== "" ? id : null;
+}
+
+/**
+ * 这一次读**什么都没读到**。见 `ToolTrace.missed`：它不是失败，只是不能当根据。
+ *
+ * **三条造段的路共用这一条，不写三份**——和 `hiddenFromAuthor` / `proposedItemIdOf`
+ * 同一个理由：少一处的症状是活脉络里那一行不进「根据」、重开作品之后同一轮它又
+ * 进去了，而那时候没有任何一处会报错。
+ *
+ * 收的是**原样的**返回值，不是 `renderToolValue` 之后那串字。**不许把那串字
+ * `JSON.parse` 回去**，理由同 `proposedItemIdOf`：那是把刚扔掉的结构再猜一遍，而且
+ * `renderToolValue` 对 `typeof value === "string"` 是原样返回的，parse 会在那一支上炸。
+ *
+ * 判据只有一条：**返回是个对象（不是 `null`、不是数组），并且 `found === false`。**
+ * 别的一律不算——`found` 缺席是「这个工具不回答找没找到这件事」，不是「没找到」。
+ *
+ * 十二个 `propose_*` 的返回里**没有 `found` 这个键**（`agent_tools.py` 那三处出去的
+ * 都是 `{"message": …, "item": {…}}`），所以它们在这里永远是 `false`。这不是漏判：
+ * 提议本来就进不了「根据」那一块，挡它的是 `basisLine` 那一侧的 `null`，不是这一位。
+ * 写在这里免得下一个人以为这是一条没盖到的路。
+ */
+function missedLookup(result: unknown): boolean {
+  if (typeof result !== "object" || result === null || Array.isArray(result)) return false;
+  return (result as { found?: unknown }).found === false;
+}
+
+/**
+ * 一条消息的片段**按原序**产成段。
+ *
+ * 原来这里是 `textOf` / `toolsOf` 各扫一遍 `content`——两遍各自拍平，顺序在第一
+ * 遍就丢了，而且思考那一支两边都不认。改成走一遍出一条有序的段流，`tools` 与
+ * `answer` 从它派生（`design.md` §4.1）。
+ */
+function segmentsOf(message: RoundMessage): RoundSegment[] {
+  const segments: RoundSegment[] = [];
+  for (const part of message.content) {
+    if (isTextPart(part)) {
+      segments.push({ kind: "text", text: part.text });
+    } else if (isToolCallPart(part)) {
+      // 失败的、还没回来的，这一段整段不进段流（见 `hiddenFromAuthor`）。丢的只是
+      // 这一段：同一轮里别的工具段、别的正文照旧。
+      if (hiddenFromAuthor(part.result)) continue;
+      segments.push({
+        kind: "tool",
+        tool: {
+          id: part.toolCallId,
+          name: part.toolName,
+          args: typeof part.argsText === "string" ? part.argsText : "",
+          result: renderToolValue(part.result),
+          proposedItemId: proposedItemIdOf(part.result),
+          missed: missedLookup(part.result),
+        },
+      });
+    } else if (isReasoningPart(part)) {
+      segments.push({ kind: "thinking", text: part.text });
+    }
+    // 其它片段（source、file、image…）整段跳过：认不出一个，不能拖垮同轮别的段。
+  }
+  return segments;
+}
+
+/**
+ * 段流的两个投影。**不许各算各的**（`design.md` §2.2）：两处分别扫消息，就会有
+ * 一个「`answer` 与段流各说各话」的状态可以发生，而那时没有任何一处是权威。
+ */
+function textOfSegments(segments: readonly RoundSegment[]): string {
+  return segments
+    .filter((segment): segment is Extract<RoundSegment, { kind: "text" }> => segment.kind === "text")
+    .map((segment) => segment.text)
+    .join("");
+}
+
+function toolsOfSegments(segments: readonly RoundSegment[]): ToolTrace[] {
+  return segments
+    .filter((segment): segment is Extract<RoundSegment, { kind: "tool" }> => segment.kind === "tool")
+    .map((segment) => segment.tool);
+}
+
+/**
+ * @param messages     当前脉络的消息，按发生顺序。
+ * @param contextTexts 第 n 次发送时送出的清单原文，按发送顺序。少于轮数时，
+ *                     多出来的那些轮的 `contextText` 是 `null`（不知道），不是
+ *                     空串（没带）。
+ */
+export function buildRounds(
+  messages: readonly RoundMessage[],
+  contextTexts: readonly string[] = [],
+): Round[] {
+  const rounds: Round[] = [];
+  let question = "";
+  let segments: RoundSegment[] = [];
+  let running = false;
+  let open = false;
+
+  const close = () => {
+    if (!open) return;
+    const index = rounds.length;
+    rounds.push({
+      id: `live-${index}`,
+      question,
+      contextText: index < contextTexts.length ? contextTexts[index] : null,
+      segments,
+      tools: toolsOfSegments(segments),
+      answer: textOfSegments(segments),
+      answerUnavailable: false,
+      running,
+      source: "live",
+    });
+    question = "";
+    segments = [];
+    running = false;
+    open = false;
+  };
+
+  for (const message of messages) {
+    if (message.role === "user") {
+      close();
+      open = true;
+      question = textOfSegments(segmentsOf(message));
+      continue;
+    }
+    if (message.role !== "assistant") continue;
+    // 一条没有 user 打头的 assistant 消息也要能显示出来：宁可画一轮没有问句的，
+    // 也不要把 agent 说过的话吞掉。
+    open = true;
+    // **跨消息累加**：一轮里 assistant 消息可能不止一条（这里按 user 消息切轮），
+    // 每条只覆盖不追加的话，前面那些消息里的思考和工具全丢。
+    segments = [...segments, ...segmentsOf(message)];
+    running = message.status?.type === "running";
+  }
+  close();
+
+  return rounds;
+}
+
+/** 重开之后从作品包里读回来的那一段，接在本次会话产生的那些轮之前。 */
+export function mergeRounds(stored: readonly Round[], live: readonly Round[]): Round[] {
+  return [...stored, ...live];
+}
+
+/**
+ * `GET /agent/threads/{threadId}` 的四种结果。
+ *
+ * `unsupported` 是**读回来的东西不认识**：响应不是 2xx / 不是 JSON / 没有
+ * `rounds`。它和 `absent`（404，服务端明确说这条脉络没有过一轮）是两件事，
+ * 而且**不能画成同一个样子**——一次读失败画成空脉络，作者看到的是「我上次说的
+ * 话没了」，然后他会去找记录。所以这一支要在界面上说出来。
+ */
+export type StoredThread =
+  | { readonly kind: "ok"; readonly rounds: Round[] }
+  | { readonly kind: "absent" }
+  | { readonly kind: "unreadable"; readonly message: string }
+  | { readonly kind: "unsupported" };
+
+type StoredToolCall = { name?: unknown; args?: unknown; result?: unknown };
+
+function storedToolTrace(value: unknown, index: number): ToolTrace | null {
+  if (typeof value !== "object" || value === null) return null;
+  const call = value as StoredToolCall;
+  if (typeof call.name !== "string") return null;
+  if (hiddenFromAuthor(call.result)) return null;
+  return {
+    id: `stored-tool-${index}`,
+    name: call.name,
+    args: renderToolValue(call.args) ?? "",
+    result: renderToolValue(call.result),
+    proposedItemId: proposedItemIdOf(call.result),
+    missed: missedLookup(call.result),
+  };
+}
+
+type StoredSegment = {
+  kind?: unknown;
+  text?: unknown;
+  name?: unknown;
+  args?: unknown;
+  result?: unknown;
+};
+
+/**
+ * 后端投影的一段（`design.md` §2.1 的三种 kind）。
+ *
+ * 认不出的 kind、或者该有的字段不是该有的类型 —— **整段跳过**，返回 `null`。
+ * 与活路径同一条姿态：一段读不动不能让同一轮别的段跟着消失。
+ *
+ * `callId` 读了也不用：它在后端只用于把 call 和 return 配对（`design.md` §2.3），
+ * 到了这一层已经配好，**不出现在界面上**，也不拿来当 React key —— 段的位置本身
+ * 就是唯一的，用它做 key 少一个「后端哪天不给 callId 了」的失效点。
+ */
+function storedSegment(value: unknown, index: number): RoundSegment | null {
+  if (typeof value !== "object" || value === null) return null;
+  const segment = value as StoredSegment;
+  if (segment.kind === "thinking") {
+    return typeof segment.text === "string" ? { kind: "thinking", text: segment.text } : null;
+  }
+  if (segment.kind === "text") {
+    return typeof segment.text === "string" ? { kind: "text", text: segment.text } : null;
+  }
+  if (segment.kind === "tool") {
+    if (typeof segment.name !== "string") return null;
+    if (hiddenFromAuthor(segment.result)) return null;
+    return {
+      kind: "tool",
+      tool: {
+        id: `stored-segment-${index}`,
+        name: segment.name,
+        args: renderToolValue(segment.args) ?? "",
+        result: renderToolValue(segment.result),
+        proposedItemId: proposedItemIdOf(segment.result),
+        missed: missedLookup(segment.result),
+      },
+    };
+  }
+  return null;
+}
+
+/**
+ * 没有 `segments` 的那一份，按**今天的行为**拼一条段流：先全部工具、再文本。
+ *
+ * 理由不是「作者手上有旧包」（那条不成立：`segments` 是后端读的时候算出来的，
+ * 后端一升级旧包读出来照样有）。真实的理由有两条，写在 `design.md` §4.2：
+ *
+ * 1. 前端先落地、后端 `segments` 还没并进来的那个窗口里，界面必须还能画；
+ * 2. 这本来就是 `parseStoredThread` 每个字段一贯的姿态 —— 字段缺了按「读得出来」
+ *    算，而不是为新字段新开一种更严的态度。
+ *
+ * 拼出来的顺序是假的，但它和今天界面上的顺序**一模一样**，不构成退步。
+ */
+function fallbackSegments(toolCalls: readonly unknown[], assistantText: string): RoundSegment[] {
+  const segments: RoundSegment[] = toolCalls
+    .map((call, index) => storedToolTrace(call, index))
+    .filter((trace): trace is ToolTrace => trace !== null)
+    .map((tool): RoundSegment => ({ kind: "tool", tool }));
+  // 空串不产段：那一轮 agent 什么都没说，画一个空段只会多一个空行。
+  // 「读不出来」是另一回事，由 `answerUnavailable` 单独说（见 `Round` 上的注释）。
+  if (assistantText !== "") segments.push({ kind: "text", text: assistantText });
+  return segments;
+}
+
+/**
+ * 解析查询点的 200 响应。
+ *
+ * 真实顶层是 `{threadId, focus, rounds}`（`components["schemas"]["AgentThread"]`），
+ * 这里**只读 `rounds`**：焦点这一侧本来就知道——它就是我们发出去的那个——从响应
+ * 里再读一遍只会多出一处可以不一致的地方，而且不一致时没有任何人有权威。
+ * 键名对不对由 `contract.ts` 顶着生成的 DTO 在编译期查。
+ *
+ * 认不出形状返回 `unsupported` 而不是空脉络：空脉络会被画成「这条脉络还没说过
+ * 话」，那是一句假话。
+ */
+export function parseStoredThread(payload: unknown): StoredThread {
+  if (typeof payload !== "object" || payload === null) return { kind: "unsupported" };
+  const rounds = (payload as { rounds?: unknown }).rounds;
+  if (!Array.isArray(rounds)) return { kind: "unsupported" };
+  return {
+    kind: "ok",
+    rounds: rounds.map((entry, index): Round => {
+      const record = (typeof entry === "object" && entry !== null ? entry : {}) as {
+        id?: unknown;
+        userMessage?: unknown;
+        contextText?: unknown;
+        assistantText?: unknown;
+        assistantTextUnavailable?: unknown;
+        toolCalls?: unknown;
+        segments?: unknown;
+      };
+      const toolCalls = Array.isArray(record.toolCalls) ? record.toolCalls : [];
+      const assistantText = typeof record.assistantText === "string" ? record.assistantText : "";
+      // `segments` 在手上就以它为准（后端那边 `assistantText` / `toolCalls` 本来
+      // 就是从同一条段流派生的，`design.md` §2.2），缺了才回落。**空数组也算在
+      // 手上**：那是「这一轮什么都没发生」，不是「这个字段没给」——把它当缺失去
+      // 回落，等于让后端的一句「没有」变成前端自己拼的另一句话。
+      const segments = Array.isArray(record.segments)
+        ? record.segments
+            .map((segment, segmentIndex) => storedSegment(segment, segmentIndex))
+            .filter((segment): segment is RoundSegment => segment !== null)
+        : fallbackSegments(toolCalls, assistantText);
+      return {
+        id: typeof record.id === "string" ? record.id : `stored-${index}`,
+        question: typeof record.userMessage === "string" ? record.userMessage : "",
+        contextText: typeof record.contextText === "string" ? record.contextText : null,
+        segments,
+        tools: toolsOfSegments(segments),
+        answer: textOfSegments(segments),
+        // 只有服务端明说读不出来才是读不出来。字段缺了（旧包、或者哪天形状变
+        // 了）按「读得出来」算——把一段正常的回答标成「读不出来」，作者会去查一
+        // 个根本不存在的损坏。
+        answerUnavailable: record.assistantTextUnavailable === true,
+        running: false,
+        source: "stored",
+      };
+    }),
+  };
+}

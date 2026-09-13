@@ -1,0 +1,103 @@
+{
+  "search_text": [
+    "keyword",
+    "chapter_ids"
+  ],
+  "read_timeline": [
+    "at"
+  ],
+  "read_chapter": [
+    "chapter_id",
+    "paragraph_start",
+    "paragraph_end"
+  ],
+  "read_setting_card": [
+    "title_or_id"
+  ],
+  "read_plan_node": [
+    "title_or_id"
+  ],
+  "read_material": [
+    "title_or_id"
+  ],
+  "read_card_versions": [
+    "title_or_id",
+    "at_ids"
+  ],
+  "read_context_list": [
+    "chapter_id",
+    "beat_id",
+    "selection",
+    "at"
+  ],
+  "propose_text_change": [
+    "chapter_id",
+    "anchored_text",
+    "new_text",
+    "rationale"
+  ],
+  "propose_description_change": [
+    "target",
+    "new_description",
+    "rationale",
+    "at"
+  ],
+  "propose_time_point_add": [
+    "parent_id",
+    "after_id",
+    "title",
+    "description",
+    "rationale"
+  ],
+  "propose_time_point_move": [
+    "id",
+    "parent_id",
+    "after_id",
+    "rationale"
+  ],
+  "propose_time_point_rename": [
+    "id",
+    "title",
+    "description",
+    "rationale"
+  ],
+  "propose_time_point_remove": [
+    "id",
+    "rationale"
+  ],
+  "propose_card_existence": [
+    "id",
+    "exists_from",
+    "exists_until",
+    "rationale"
+  ],
+  "propose_plan_node_add": [
+    "line_id",
+    "parent_id",
+    "after_id",
+    "title",
+    "body",
+    "rationale"
+  ],
+  "propose_plan_node_remove": [
+    "id",
+    "rationale"
+  ],
+  "propose_plan_node_move": [
+    "id",
+    "after_id",
+    "rationale"
+  ],
+  "propose_relation_add": [
+    "a_id",
+    "b_id",
+    "type",
+    "description",
+    "rationale",
+    "directed"
+  ],
+  "propose_relation_remove": [
+    "id",
+    "rationale"
+  ]
+}

@@ -1,11 +1,22 @@
 """Persistence use cases for chapter text and beats."""
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
-from typing import Any
+from pathlib import Path
+from typing import Any, cast
 
-from .storage import NotFoundError, PackageError, open_package
+from .plan import (
+    PlanConstraintError,
+    _bump,
+    _insert_at,
+    _ordered_ids,
+    _set_order,
+    _validate_id,
+    _write_package,
+)
+from .storage import NotFoundError, PackageError, normalize_chapter_title, open_package
 
 _ULID = re.compile(r"^[0-9A-HJKMNP-TV-Z]{26}$")
 _DEFAULT_COLOR = "#64748b"
@@ -32,7 +43,14 @@ def _chapter(conn: sqlite3.Connection, chapter_id: str) -> sqlite3.Row:
     row = conn.execute("SELECT id, text FROM chapter WHERE id = ?", (chapter_id,)).fetchone()
     if row is None:
         raise NotFoundError("no such chapter")
-    return row
+    return cast(sqlite3.Row, row)
+
+
+def _volume(conn: sqlite3.Connection, volume_id: str) -> sqlite3.Row:
+    row = conn.execute("SELECT id FROM volume WHERE id = ?", (volume_id,)).fetchone()
+    if row is None:
+        raise NotFoundError("no such volume")
+    return cast(sqlite3.Row, row)
 
 
 def _validate_range(value: dict[str, int] | None, text_length: int) -> None:
@@ -63,6 +81,163 @@ def _validate_no_overlap(
     for row in rows:
         if value["start"] < row["range_end"] and row["range_start"] < value["end"]:
             raise PackageError("beat ranges must not overlap")
+
+
+def _create_volume_conn(conn: sqlite3.Connection, data: dict[str, Any]) -> None:
+    volume_id = _validate_id(str(data["id"]))
+    _insert_at(
+        conn, "volume", "1=1", (), volume_id, int(data["position"]),
+        "INSERT INTO volume(id,position,title,outline) VALUES(?,?,?,?)",
+        (volume_id, int(data["position"]), str(data["title"]), ""),
+    )
+
+
+def _create_chapter_conn(conn: sqlite3.Connection, data: dict[str, Any]) -> None:
+    chapter_id = _validate_id(str(data["id"]))
+    volume_id = data.get("volumeId")
+    volume_id = None if volume_id is None else str(volume_id)
+    if volume_id is not None and conn.execute("SELECT id FROM volume WHERE id = ?", (volume_id,)).fetchone() is None:
+        raise NotFoundError("no such volume")
+    _insert_at(
+        conn, "chapter", "volume_id IS ?", (volume_id,), chapter_id, int(data["position"]),
+        "INSERT INTO chapter(id, volume_id, position, title) VALUES(?,?,?,?)",
+        (chapter_id, volume_id, int(data["position"]), normalize_chapter_title(str(data["title"]))),
+    )
+
+
+def _save_chapter_text_conn(conn: sqlite3.Connection, chapter_id: str, text: str) -> None:
+    _chapter(conn, chapter_id)
+    conn.execute("UPDATE chapter SET text = ?, version = version + 1 WHERE id = ?", (text, chapter_id))
+
+
+def _chapter_thread_count(package_path: str | Path, chapter_id: str) -> int:
+    """Count chapter-focused threads without creating the optional collab database.
+
+    This uses bare ``sqlite3.connect`` rather than ``collab._connect`` because the latter
+    creates the database and tables. Backend treats focus as an opaque dict; the
+    ``{"kind": "chapter", "id": ...}`` shape comes only from
+    ``frontend/src/agent/focus.ts``. That cross-language convention has no guard today,
+    so changing the frontend shape must update this reader too.
+    """
+    collab_path = Path(package_path).expanduser().resolve() / "collab.sqlite3"
+    if not collab_path.is_file():
+        return 0
+    conn: sqlite3.Connection | None = None
+    try:
+        conn = sqlite3.connect(collab_path)
+        rows = conn.execute("SELECT focus_json FROM thread").fetchall()
+    except sqlite3.Error:
+        return 0
+    finally:
+        if conn is not None:
+            conn.close()
+    count = 0
+    for (focus_json,) in rows:
+        try:
+            focus = json.loads(focus_json)
+        except (TypeError, json.JSONDecodeError):
+            continue
+        if isinstance(focus, dict) and focus.get("kind") == "chapter" and focus.get("id") == chapter_id:
+            count += 1
+    return count
+
+
+def chapter_delete_impact(package_path: str | Path, chapter_id: str) -> dict[str, int]:
+    with open_package(package_path) as conn:
+        _chapter(conn, chapter_id)
+        text_refs = conn.execute(
+            "SELECT COUNT(*) FROM text_ref WHERE from_chapter_id = ? OR to_chapter_id = ?",
+            (chapter_id, chapter_id),
+        ).fetchone()[0]
+        plan_nodes = conn.execute(
+            "SELECT COUNT(DISTINCT node_id) FROM text_ref WHERE from_chapter_id = ? OR to_chapter_id = ?",
+            (chapter_id, chapter_id),
+        ).fetchone()[0]
+        beats = conn.execute(
+            "SELECT COUNT(*) FROM beat WHERE chapter_id = ?", (chapter_id,)
+        ).fetchone()[0]
+    return {
+        "textRefs": int(text_refs),
+        "planNodes": int(plan_nodes),
+        "beats": int(beats),
+        "threads": _chapter_thread_count(package_path, chapter_id),
+    }
+
+
+def delete_chapter(package_path: str, chapter_id: str) -> dict[str, Any]:
+    with _write_package(package_path) as conn:
+        chapter = conn.execute(
+            "SELECT id, volume_id FROM chapter WHERE id = ?", (chapter_id,)
+        ).fetchone()
+        if chapter is None:
+            raise NotFoundError("no such chapter")
+        refs = [
+            str(row[0])
+            for row in conn.execute(
+                "SELECT id FROM text_ref WHERE from_chapter_id = ? OR to_chapter_id = ? ORDER BY position, id",
+                (chapter_id, chapter_id),
+            )
+        ]
+        beats = [
+            str(row[0])
+            for row in conn.execute(
+                "SELECT id FROM beat WHERE chapter_id = ? ORDER BY position, id", (chapter_id,)
+            )
+        ]
+        conn.execute("DELETE FROM text_ref WHERE from_chapter_id = ? OR to_chapter_id = ?", (chapter_id, chapter_id))
+        conn.execute("DELETE FROM chapter WHERE id = ?", (chapter_id,))
+        siblings = _ordered_ids(conn, "chapter", "volume_id IS ?", (chapter["volume_id"],))
+        _set_order(conn, "chapter", "volume_id IS ?", (chapter["volume_id"],), siblings)
+        revision = _bump(conn)
+    return {"revision": revision, "deleted": [chapter_id], "cleared": {"textRefs": refs, "beats": beats}}
+
+
+def create_volume(package_path: str, data: dict[str, Any]) -> dict[str, int]:
+    """Create a volume, appending positions beyond the current end."""
+    volume_id = _validate_id(str(data["id"]))
+    title = str(data["title"]).strip()
+    if not title:
+        raise PlanConstraintError("volume title must not be blank")
+    with _write_package(package_path) as conn:
+        position = min(int(data["position"]), len(_ordered_ids(conn, "volume")))
+        _create_volume_conn(
+            conn, {**data, "id": volume_id, "position": position, "title": title}
+        )
+        revision = _bump(conn)
+    return {"revision": revision}
+
+
+def create_chapter(package_path: str, data: dict[str, Any]) -> dict[str, int]:
+    """Create a chapter in a volume or in the volume-less chapter group."""
+    chapter_id = _validate_id(str(data["id"]))
+    volume_id = data.get("volumeId")
+    volume_id = None if volume_id is None else str(volume_id)
+    position = int(data["position"])
+    with _write_package(package_path) as conn:
+        if volume_id is not None and conn.execute(
+            "SELECT id FROM volume WHERE id = ?", (volume_id,)
+        ).fetchone() is None:
+            raise NotFoundError("no such volume")
+        _create_chapter_conn(conn, {**data, "id": chapter_id, "volumeId": volume_id, "position": position})
+        revision = _bump(conn)
+    return {"revision": revision}
+
+
+def save_outline(package_path: str, owner: str, owner_id: str, outline: str) -> dict[str, int]:
+    """Save non-temporal volume or chapter intent without changing text versions."""
+    with open_package(package_path) as conn:
+        if owner == "volume":
+            _volume(conn, owner_id)
+            table = "volume"
+        elif owner == "chapter":
+            _chapter(conn, owner_id)
+            table = "chapter"
+        else:
+            raise PackageError("invalid outline owner")
+        with conn:
+            conn.execute(f"UPDATE {table} SET outline = ? WHERE id = ?", (outline, owner_id))
+            revision = _bump_revision(conn)
+        return {"revision": revision}
 
 
 def save_chapter_text(package_path: str, chapter_id: str, text: str) -> dict[str, Any]:
@@ -109,6 +284,81 @@ def create_beat(package_path: str, chapter_id: str, beat: dict[str, Any]) -> dic
             except sqlite3.IntegrityError as exc:
                 raise PackageError("beat position or reference is already used") from exc
             revision = _bump_revision(conn)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        return {"revision": revision}
+
+
+def update_beat_ranges(
+    package_path: str, chapter_id: str, ranges: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Replace every beat range in a chapter atomically.
+
+    All requested ranges are written before overlap validation.  This is
+    intentional: validating each update against the old rows would reject a
+    valid batch while its boundary is moving through an intermediate state.
+    """
+    with open_package(package_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            chapter = _chapter(conn, chapter_id)
+            current_rows = conn.execute(
+                "SELECT id FROM beat WHERE chapter_id = ? ORDER BY position", (chapter_id,)
+            ).fetchall()
+            current_ids = {str(row[0]) for row in current_rows}
+            requested_ids = [str(item["beatId"]) for item in ranges]
+            if len(requested_ids) != len(set(requested_ids)):
+                raise PackageError("beat ranges must not contain duplicate ids")
+            if set(requested_ids) != current_ids:
+                raise PackageError("beat ranges must contain exactly the chapter beats")
+
+            validated: list[tuple[str, dict[str, int] | None]] = []
+            for item in ranges:
+                value = item.get("range")
+                _validate_range(value, len(chapter["text"]))
+                validated.append((str(item["beatId"]), value))
+
+            conn.executemany(
+                "UPDATE beat SET range_start = ?, range_end = ? WHERE id = ?",
+                [
+                    (
+                        None if value is None else value["start"],
+                        None if value is None else value["end"],
+                        beat_id,
+                    )
+                    for beat_id, value in validated
+                ],
+            )
+            # Validate only after the complete batch is visible in this
+            # transaction; otherwise moving adjacent boundaries is impossible.
+            for beat_id, value in validated:
+                _validate_no_overlap(conn, chapter_id, beat_id, value)
+            revision = _bump_revision(conn)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        return {"revision": revision}
+
+
+def update_chapter(package_path: str, chapter_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+    with open_package(package_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            _chapter(conn, chapter_id)
+            if "title" not in changes:
+                raise PackageError("no chapter fields to update")
+            title = changes["title"]
+            if title is None or (isinstance(title, str) and title.strip() == ""):
+                raise PackageError("chapter title must not be blank")
+            normalized = normalize_chapter_title(title)
+            if normalized == "":
+                revision = int(conn.execute("SELECT revision FROM work WHERE id = 1").fetchone()[0])
+            else:
+                conn.execute("UPDATE chapter SET title = ? WHERE id = ?", (normalized, chapter_id))
+                revision = _bump_revision(conn)
             conn.commit()
         except Exception:
             conn.rollback()

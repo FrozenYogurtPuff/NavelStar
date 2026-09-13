@@ -1,11 +1,197 @@
 from __future__ import annotations
 
+import asyncio
+import hashlib
+import json
+import os
 import re
+from collections.abc import Generator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from backend.storage import sample_seed, seed_package
+
+RUNTIME_RESPONSE_SHAPE_CHECKS = 0
+RUNTIME_AUDITED_ROUTES: set[str] = set()
+RUNTIME_TYPED_ROUTES: set[str] = set()
+CURRENT_SESSION: pytest.Session | None = None
+_SETTINGS_GUARD_PATH: Path | None = None
+_SETTINGS_GUARD_SHA256: str | None = None
+
+
+def _unoverridden_user_settings_path() -> Path:
+    """Ask the production resolver for its path with config overrides removed."""
+    from backend.settings import user_settings_path
+
+    saved = {name: os.environ.pop(name, None) for name in ("NAVELSTAR_CONFIG_HOME", "XDG_CONFIG_HOME")}
+    try:
+        return user_settings_path()
+    finally:
+        for name, value in saved.items():
+            if value is not None:
+                os.environ[name] = value
+
+
+def _settings_sha256(path: Path) -> str | None:
+    if not path.is_file():
+        return None
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _settings_guard_failure(path: Path, before: str | None, after: str | None) -> str:
+    """Describe a settings mutation without reading or printing its contents."""
+    return f"作者设置文件被测试修改：{path}（sha256 {before!r} -> {after!r}）"
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    global CURRENT_SESSION, _SETTINGS_GUARD_PATH, _SETTINGS_GUARD_SHA256
+    CURRENT_SESSION = session
+    _SETTINGS_GUARD_PATH = _unoverridden_user_settings_path()
+    _SETTINGS_GUARD_SHA256 = _settings_sha256(_SETTINGS_GUARD_PATH)
+
+
+def _coverage_gate_state(session: pytest.Session) -> tuple[bool, str]:
+    terminalreporter = session.config.pluginmanager.get_plugin("terminalreporter")
+    if terminalreporter is None:
+        return False, "没有 terminalreporter，无法确认本轮是否全量运行"
+
+    args = list(session.config.args)
+    if len(args) != 1:
+        return False, "目标不是 backend/tests 目录（命令包含多个路径或筛选参数）"
+    candidate = Path(args[0]).resolve()
+    expected = Path(__file__).parent.resolve()
+    if candidate != expected:
+        return False, f"目标不是 {expected} 目录"
+
+    deselected = len(terminalreporter.stats.get("deselected", []))
+    if deselected:
+        return False, f"有 {deselected} 条测试被筛掉了"
+    return True, ""
+
+
+@pytest.fixture(autouse=True)
+def isolate_user_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
+    """Make even tests that forget their own settings override harmless."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("NAVELSTAR_WORKS_HOME", str(tmp_path / "works"))
+    yield
+
+
+@pytest.fixture(autouse=True)
+def runtime_response_shape_guard(monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
+    """Audit every JSON 200 response against the app's published OpenAPI model."""
+    from starlette.testclient import TestClient
+
+    from backend.aggregate import aggregate_assembler
+
+    original = TestClient.request
+    schemas: dict[str, tuple[set[str], set[str]]] = {}
+    resolving = False
+    loader_snapshot = list(aggregate_assembler.loaders)
+
+    def request(self, method: str, url: str, *args: Any, **kwargs: Any) -> Any:
+        nonlocal resolving, loader_snapshot
+        global RUNTIME_RESPONSE_SHAPE_CHECKS
+        response = original(self, method, url, *args, **kwargs)
+        if resolving or response.status_code != 200 or response.headers.get("content-type", "").split(";", 1)[0] != "application/json":
+            return response
+        path = url.split("?", 1)[0]
+        if path == "/openapi.json":
+            return response
+        if not schemas:
+            resolving = True
+            try:
+                doc = original(self, "GET", "/openapi.json").json()
+                for route, methods in doc.get("paths", {}).items():
+                    for verb, operation in methods.items():
+                        if verb not in {"get", "post", "put", "patch", "delete"}:
+                            continue
+                        body = operation.get("responses", {}).get("200", {}).get("content", {}).get("application/json", {}).get("schema", {})
+                        ref = body.get("$ref") or body.get("items", {}).get("$ref")
+                        if ref:
+                            name = ref.rsplit("/", 1)[-1]
+                            model = doc["components"]["schemas"][name]
+                            schemas[f"{verb} {route}"] = (set(model.get("properties", {})), set(model.get("required", [])))
+                RUNTIME_TYPED_ROUTES.update(schemas)
+            finally:
+                resolving = False
+        key = f"{method.lower()} {path}"
+        promised = schemas.get(key)
+        if promised is None:
+            from fastapi.routing import APIRoute
+            for route in self.app.routes:
+                if isinstance(route, APIRoute) and method.upper() in (route.methods or set()) and route.path_regex.fullmatch(path):
+                    key = f"{method.lower()} {route.path_format}"
+                    promised = schemas.get(key)
+                    break
+        if promised is None:
+            from fastapi.routing import APIRoute
+            matched = any(
+                isinstance(route, APIRoute)
+                and method.upper() in (route.methods or set())
+                and route.path_regex.fullmatch(path)
+                for route in self.app.routes
+            )
+            if not matched:
+                raise AssertionError((method, path, "没有任何路由匹配"))
+            return response
+        # The extension-point test adds a loader to this app instance; its /work
+        # response is intentionally outside the published Work model.
+        if aggregate_assembler.loaders != loader_snapshot:
+            return response
+        rows = response.json()
+        rows = rows if isinstance(rows, list) else [rows]
+        RUNTIME_AUDITED_ROUTES.add(key)
+        for row in rows:
+            if isinstance(row, dict):
+                RUNTIME_RESPONSE_SHAPE_CHECKS += 1
+                props, required = promised
+                assert set(row) <= props, (key, "undeclared", sorted(set(row) - props))
+                assert required <= set(row), (key, "missing", sorted(required - set(row)))
+        return response
+
+    monkeypatch.setattr(TestClient, "request", request)
+    yield
+    print(f"runtime response shape checks: {RUNTIME_RESPONSE_SHAPE_CHECKS}")
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    if _SETTINGS_GUARD_PATH is not None:
+        after = _settings_sha256(_SETTINGS_GUARD_PATH)
+        if after != _SETTINGS_GUARD_SHA256:
+            session.exitstatus = 1
+            terminalreporter = session.config.pluginmanager.get_plugin("terminalreporter")
+            if terminalreporter is not None:
+                terminalreporter.write_sep("!", _settings_guard_failure(
+                    _SETTINGS_GUARD_PATH, _SETTINGS_GUARD_SHA256, after
+                ))
+
+    enabled, _ = _coverage_gate_state(session)
+    if not enabled or not RUNTIME_TYPED_ROUTES:
+        return
+    missing = sorted(RUNTIME_TYPED_ROUTES - RUNTIME_AUDITED_ROUTES)
+    if missing:
+        session.exitstatus = 1
+        terminalreporter = session.config.pluginmanager.get_plugin("terminalreporter")
+        if terminalreporter is not None:
+            terminalreporter.write_sep("!", "运行时响应覆盖闸失败")
+            for route in missing:
+                terminalreporter.write_line(f"未审计：{route}")
+
+
+def pytest_terminal_summary(terminalreporter: Any, exitstatus: int, config: pytest.Config) -> None:
+    # Reuse the exact same decision as pytest_sessionfinish.  The reporter's
+    # deselected stats are the result-level proof that this was not filtered.
+    if CURRENT_SESSION is None:
+        terminalreporter.write_line("覆盖闸未启用：这次不是全量运行（没有 pytest session）")
+        return
+    enabled, reason = _coverage_gate_state(CURRENT_SESSION)
+    if not enabled:
+        terminalreporter.write_line(f"覆盖闸未启用：这次不是全量运行（{reason}）")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TYPES_TS = REPO_ROOT / "frontend" / "src" / "types.ts"
@@ -20,8 +206,47 @@ def seeded(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def seed() -> dict:
+def seed() -> dict[str, Any]:
     return sample_seed()
+
+
+def run_agui_dispatch(package: Path, thread_id: str, run_id: str, user_message: str,
+                      context_text: str = "", focus: dict[str, Any] | None = None) -> tuple[int, str]:
+    """Drive one AG-UI round through the production dispatch path and return the stream.
+
+    Keep the receive callable alive after the body; disconnect truncates the stream.
+    A fake ``http.disconnect`` is interpreted as a cancelled client by AG-UI and
+    yields only RUN_STARTED, so the second receive deliberately waits instead.
+    """
+    import backend.agent as agent_module
+
+    body = json.dumps({
+        "threadId": thread_id, "runId": run_id,
+        "messages": [{"id": "msg", "role": "user", "content": user_message}],
+        "tools": [], "context": [], "forwardedProps": {"contextText": context_text},
+    }, ensure_ascii=False).encode()
+    receive_count = 0
+
+    async def receive() -> dict[str, object]:
+        nonlocal receive_count
+        receive_count += 1
+        if receive_count == 1:
+            return {"type": "http.request", "body": body, "more_body": False}
+        await asyncio.sleep(3600)
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def run() -> tuple[int, str]:
+        from starlette.requests import Request
+        request = Request({"type": "http", "method": "POST", "path": "/agent/chat",
+                           "headers": [], "query_string": b""}, receive)
+        response = await agent_module.dispatch(request, str(package), thread_id=thread_id,
+                                               now_time_id="t1", focus=focus if focus is not None else {})
+        chunks: list[str] = []
+        async for chunk in response.body_iterator:
+            chunks.append(chunk.decode() if isinstance(chunk, bytes) else chunk)
+        return response.status_code, "".join(chunks)
+
+    return asyncio.run(run())
 
 
 def work_keys_from_types_ts() -> set[str]:
@@ -38,12 +263,15 @@ def work_keys_from_types_ts() -> set[str]:
 
 
 def paragraph_ranges(text: str) -> list[tuple[int, int]]:
-    """Mirror of `manuscriptParagraphRanges` (`frontend/src/manuscript.ts:19`)."""
+    """Mirror of `manuscriptParagraphRanges` (`frontend/src/manuscript.ts:39`).
+
+    换行即分段——单个 `\n` 也算分隔。跟前端那条 `separator` 一起改的。
+    """
     if not text:
         return []
     ranges: list[tuple[int, int]] = []
     start = 0
-    for match in re.finditer(r"\n(?:[\t ]*\n)+", text):
+    for match in re.finditer(r"\n(?:[\t ]*\n)*", text):
         if match.start() > start:
             ranges.append((start, match.start()))
         start = match.end()

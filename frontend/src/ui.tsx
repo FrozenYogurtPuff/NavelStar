@@ -24,6 +24,38 @@ const glyphs: Record<string, string> = {
   import: "⇧",
   target: "⊙",
   note: "▱",
+  /*
+   * 正文按钮条那四颗（`ManuscriptToolbar`）2026-09-09 图标化时加的。
+   *
+   * 撤销 / 重做用半圆箭头，不用 `history` 那个 `↺`：`↺` 在创作页上已经是「重置上下
+   * 文清单 / 退回默认时点」的记号，同一屏上一个记号两个意思，作者要先猜是哪个。
+   * 复制 / 粘贴这一对刻意同族（都在 Misc Math Symbols-B 里）：两个方块并排是「多出
+   * 一份」，方块套方块是「放进去」，读法互为对照；分属两个字块的话字体缺一个就只缺
+   * 一个，两颗按钮里会有一颗是空框。
+   */
+  undo: "↶",
+  redo: "↷",
+  copy: "⧉",
+  paste: "⧈",
+  /*
+   * 协作输入框那颗发送（`CollabThread` 的 `Composer`）2026-09-11 图标化时加的。形状是
+   * 作者点名的：「发送按钮改为 发送 (向上箭头）icon」。
+   *
+   * 不复用 `import` 那个 `⇧`：意思不同是一层，更要紧的是 `⇧` 就是 Shift 键的记号，而
+   * 这颗按钮左边那个输入框里 **Shift+Enter 是换行**——同一个框边上印一个 Shift，读起来
+   * 像「按它换行」，正好说反了。
+   *
+   * 撞记号的账照实记：创作页上还有两处裸写的 `↑`——章内查找的「上一处」
+   * （`FindReplaceBar.tsx`）和故事计划页节点卡上「回到上一层」（`VariantA.tsx`）。前者
+   * 和这颗在同一屏上。形状是作者定的，没法换一个字符躲开；这颗靠的是它长在输入框那颗
+   * 白胶囊里、深底圆钮，和查找条那一排浅色小按钮不在一处。
+   */
+  send: "↑",
+  /*
+   * 底栏输入框上方那条引用（`CollabThread` 的 `Composer`，作者 2026-09-12）。形状照作者配的
+   * 那张图：一个 `↳` 打头，后面是引号括起来的那段字。别处没有用 `↳` 的地方，不和谁撞义。
+   */
+  quote: "↳",
 };
 
 export function Glyph({
@@ -137,6 +169,24 @@ export function Caret({
 }
 
 /**
+ * 折叠块头上那个 ▾ / ▸ 的字号。
+ *
+ * 作者 2026-09-09 对着 dev server 实测，原话是「▾ 太小」。它原来不带自己的字号，
+ * 跟着那一行 12px 的字走——同字号的一个三角比一个汉字轻得多，看起来就小一圈。
+ * 放大的只有这个记号：`leading-none` 让它不把行高撑开，固定宽度让 ▾ 换成 ▸ 的时候
+ * 后面的字不左右跳。
+ *
+ * **四处共用这一个常量，不是各写各的**：`ThinkingBlock`、`ToolBlock`、每一轮卡片
+ * 那颗收起键、创作页侧栏那颗「历史」。作者只看见了其中一处，但四处长得不一样比
+ * 「小」更糟；共用一个常量之后，下一个人想只改一处得先把它拆开。
+ *
+ * 和上面的 `Caret` 是两族，别合并：那一族是树行的折叠三角，早就搬去 SVG 了，理由
+ * 写在它自己头上。这一族还是字符。
+ */
+export const DISCLOSURE_MARK =
+  "inline-flex w-3.5 shrink-0 justify-center text-[15px] leading-none";
+
+/**
  * The other arrow family — a bar that opens, or a field that drops a list.
  * Stroked and symmetric, where `Caret` is filled and asymmetric; see the note
  * there for why the two stay apart, and why neither is typed as a character.
@@ -165,6 +215,68 @@ export function Chevron({
       className={`h-3.5 w-3.5 shrink-0 transition-transform ${open ? "rotate-180" : ""} ${className}`}
     >
       <path d="M4 6.5 8 10.5 12 6.5" />
+    </svg>
+  );
+}
+
+/**
+ * 圆钮里的那个加号，画出来的。理由和 `Caret` 那一族同一条，只是这一次是量出来的。
+ *
+ * 作者 2026-09-09 报的原话：「添加按钮圆圈+的+不居中，轻微向下偏移，不美观。」
+ * 上游的判断是三处都缺一个 `leading-none`。**浏览器里量下来，这两半各对了一点、也
+ * 各错了一点。** 墨心相对钮的几何中心，往下为正：
+ *
+ * | 处 | 钮 | 墨偏下 |
+ * | --- | --- | --- |
+ * | `VariantA` 插入位 | 24×24 | **2.72px** |
+ * | 节点卡 ↑/↓/+ 里的 `+` | 36×28 | 0.97px |
+ * | 正文那颗 ✦ | 28×28（量时正处在 `scale-90`，25×25） | 0.64px |
+ *
+ * 「三处都偏」是对的，三处都偏；但**只有第一处偏到看得见**，另外两处不到 1px，而且
+ * 那不到 1px 是治不掉的那一部分（往下看）。所以只换了插入位那一颗。
+ *
+ * 这 2.72px 是两项叠出来的，分开量过：
+ *
+ * - **1.75px 是行盒没塞进去。** `text-[17px]` 带的行高是 25.5px，这颗钮的内容盒只
+ *   有 22px（24 减两条 1px 边）。行盒比格子高的时候 `place-items-center` 就不再是
+ *   居中——浏览器把行盒上沿顶在格子上沿，免得溢出的那一半从头上被裁掉，整个行盒于
+ *   是下移 (25.5−22)/2 = 1.75px。另外两颗钮 28px 高、内容盒 26px，行盒塞得下，这
+ *   一项恰好是 0。**三处不一样就是被这一项拉开的，跟字号和 `leading-none` 无关。**
+ * - **0.97px 是墨在行盒里本来就偏下。** `+` 的墨压着数学轴排，行盒中线却按
+ *   ascent/descent 分——这一版正文用的 Noto Sans SC 两边差得远（17px 上 ascent 20、
+ *   descent 5），墨于是落在行盒中线下面。
+ *
+ * `leading-none` 治的正是第一项，而且治得动：实测把插入位那颗从 2.72px 收到
+ * 0.72px（七成半）。**上一版这段话写「只挪了不到一半，仍然肉眼可见地低」，是错的，
+ * 按实测改过来。** 它治不到的是第二项，而另外两颗钮偏的**全部**就是第二项——
+ * 也就是说，上游那个方子给对了地方，只是给的是唯一一处它本来就不必给的钮。
+ *
+ * 画出来就没有第二项：`viewBox` 正中画一个十字，`place-items-center` 摆的是 svg
+ * 这个替换元素本身，盒心即墨心，实测 0.00px，换字体也不漂。几何写成十六分之一 em
+ * （`viewBox="0 0 16 16"` 配 `1em` 的框），和 `Chevron` 同一套坐标。
+ *
+ * **只换了插入位那一颗。** 另外两颗差不到 1px，作者报的是「看着不美观」，这一档看
+ * 不出来；何况节点卡那颗的 `+` 是 ↑ / ↓ / + 三态里的一态，单换一态就是在同一颗按
+ * 钮里混两种画法。三态一起改成画的是另一件事，不在这一波里。
+ *
+ * 量法留一句，好让下一个人复得出来。基线不靠字体表估：把钮里的内容临时换成
+ * `<span style="display:inline-block">+<i style="display:inline-block;width:0;height:0"></i></span>`，
+ * 那个 0×0 的 `<i>` 的下沿就落在基线上（外面得包一层，因为这颗钮是 grid，探针直接
+ * 塞进去会变成第二个格子，量出来的数会大一倍不止）；墨相对基线的上下界取 canvas
+ * `measureText` 的 `actualBoundingBoxAscent/Descent`。
+ */
+export function Plus({ className = "" }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      className={`h-[0.65em] w-[0.65em] shrink-0 ${className}`}
+    >
+      <path d="M8 2.6v10.8M2.6 8h10.8" />
     </svg>
   );
 }

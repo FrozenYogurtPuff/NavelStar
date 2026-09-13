@@ -17,7 +17,7 @@
       "id": "c1",
       "volumeId": "v1",
       "position": 0,
-      "title": "第一章 入司",
+      "title": "入司",
       "text": "沈砚入司的那个晚上没有月亮。",
       "timePointId": "t1",
       "beats": [
@@ -46,7 +46,7 @@
       "id": "c2",
       "volumeId": "v1",
       "position": 1,
-      "title": "第二章 名册",
+      "title": "名册",
       "text": "名册上第三十七行被墨点过。",
       "timePointId": "t2",
       "beats": [
@@ -67,7 +67,7 @@
       "id": "c3",
       "volumeId": "v1",
       "position": 2,
-      "title": "第三章 青绫纸",
+      "title": "青绫纸",
       "text": "雨落到第三更才停。沈砚站在巡夜司廊下，手里那封未拆的信已经被潮气浸透一角。\n\n信是用旧年的青绫纸封的。这种纸只在北衙内库里有，外面仿得再像，浆色也对不上。他本不该认得，可三年前他在北衙抄档时摸过同样的一批。\n\n「大人。」值夜的伍长把灯笼又举高了一寸，「南市方向有火光。按旧例，该报火班，不该报我们。」\n\n「报。」沈砚把信收进袖里，「先报火班，再报我。」\n\n伍长应声下去。廊下只剩雨后的滴水和远处隐约的铜铃声。沈砚没有立刻回值房。他在想那张纸——以及纸背后那个人为什么此刻才肯让他看见。\n\n巡夜司不查文官私信。这是北衙与南衙心照不宣的界限。越过这条线，不是立功，是把脖子伸进别人的刀把里。\n\n可火光已经亮了。",
       "timePointId": "t3",
       "beats": [
@@ -110,7 +110,7 @@
       "id": "c4",
       "volumeId": "v1",
       "position": 3,
-      "title": "第四章 南市",
+      "title": "南市",
       "text": "",
       "timePointId": null,
       "beats": []
@@ -119,7 +119,7 @@
       "id": "c5",
       "volumeId": "v1",
       "position": 4,
-      "title": "第五章 火班",
+      "title": "火班",
       "text": "",
       "timePointId": null,
       "beats": []
@@ -128,7 +128,7 @@
       "id": "c6",
       "volumeId": "v1",
       "position": 5,
-      "title": "第六章 对质",
+      "title": "对质",
       "text": "",
       "timePointId": null,
       "beats": []
@@ -137,7 +137,7 @@
       "id": "c7",
       "volumeId": "v2",
       "position": 0,
-      "title": "第七章 旧档重启",
+      "title": "旧档重启",
       "text": "",
       "timePointId": null,
       "beats": []
@@ -146,7 +146,7 @@
       "id": "c8",
       "volumeId": "v2",
       "position": 1,
-      "title": "第八章 认纸",
+      "title": "认纸",
       "text": "",
       "timePointId": null,
       "beats": []

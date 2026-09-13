@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   ancestorsOf,
@@ -11,7 +11,6 @@ import {
   nodeMention,
   nodeNumber,
   planNodeAtCaret,
-  planNodeNumberLabel,
   pointRank,
   project,
   relationLabel,
@@ -26,87 +25,653 @@ import {
   timePointsOf,
   timeTitle,
 } from "../model";
+import { exportManuscriptText, type StoryLineDeleteImpact } from "../api/writes";
+import { HistoryPanel } from "../history/HistoryPanel";
+import {
+  MANUSCRIPT_EXPORT_ACTION,
+  manuscriptExportMessage,
+} from "../manuscriptExport";
+import { saveBlob } from "../packages/download";
+import { EXIT_ACTION, EXIT_BLOCKED, EXIT_SAVING, leaveGate, RETRY_SAVE_ACTION } from "../packages/library";
+import { LeaveBlockedNotice, LeaveSavingOverlay } from "../packages/LeaveNotice";
+import { PackagePanel } from "../packages/PackagePanel";
+import { TRANSFER_TITLE } from "../packages/transfer";
+import { SettingsModal } from "../settings/SettingsModal";
+import { TxtImportPanel } from "../TxtImportPanel";
+import { TXT_IMPORT_ACTION } from "../txtImport";
+import {
+  clearRestoreNotice,
+  readRestoreNotice,
+  stashRestoreNotice,
+  type WorkReplacedNotice,
+} from "../history/restoreNotice";
 import { useSession } from "../session";
-import type { Concept, Material, NarrativePoint, NarrativeSpan, PlanNode, Relation, SettingView, Surface, Work } from "../types";
-import { Caret, Chevron, Glyph, Kicker, Rule, Tag, TinyButton } from "../ui";
+import type { Concept, Material, NarrativePoint, NarrativeSpan, PlanNode, PlanPane, Relation, SettingView, Surface, Work, WorldPane } from "../types";
+import { Caret, Chevron, Glyph, Kicker, Plus, Rule, Tag, TinyButton } from "../ui";
 import { ChronologySurface } from "./ChronologyWorkbench";
+import { ExistenceHost } from "./ExistenceHost";
+import { NewStoryLineField, WorkTitleField } from "./Onboarding";
 import { PickerHost, usePicker } from "./PickerHost";
 import { RelationSection } from "./RelationSection";
 import { TensedEditor } from "./TensedEditor";
 import { TimelineSurface } from "./TimelineWorkbench";
-import { WriteSurface } from "./VariantAWrite";
+import { VolumesSurface } from "./VolumesWorkbench";
+import {
+  ChangePreviewBanner,
+  WriteSurface,
+  collabSection,
+  contextSection,
+} from "./VariantAWrite";
+import {
+  SidebarBanner,
+  SidebarHeader,
+  UnifiedSidebar,
+  type SidebarSection,
+} from "./UnifiedSidebar";
 
 export const variantName = "工作台";
 
+/** 当前这一页拨到了别的时间，以及回去的那条路。 */
+type NowDrift = { title: string; back: () => void };
+
 /**
- * 此刻 — the moment the manuscript is at, derived from the caret and shown
- * here read-only. Nothing anywhere writes it back: what moves is each page's
- * own viewing time, and when the world page has been dialed off 此刻 this strip
- * is where the author finds that out, and the way back.
+ * 当前这一页此刻正看着的别处。
+ *
+ * 只有侧边栏抬头一种形态在问它了——顶栏那条「此刻」横栏已经整条撤掉（作者
+ * 2026-09-07：「取消 创作 和 故事计划 页顶栏的 此刻 状态条」）。~~判断留在这个
+ * hook 里，是因为它同时管两页（世界观、故事计划-时间轴），而那两页各有各的
+ * 抬头：写两份，早晚一份说漂了另一份说没漂。~~
+ *
+ * **今天只剩世界观一页。** 2026-09-10 作者把故事计划页右侧栏顶上那整块抬头裁了，
+ * 原话：
+ *
+ * > 此刻这个板块，好像在故事计划这四个标签页里都是没用的。可以直接删掉。
+ *
+ * 摆给他「连抬头一起删」和「只删内容留抬头」两条之后，裁决是：
+ *
+ * > 选2，整块删掉，连抬头一起。首先，时间轴点击其它时间节点不会影响其它页面对吧？
+ * > 那记录处于什么时刻并告警就没用。并且，时间轴左栏已经有此刻按钮回到当前时刻。
+ *
+ * ~~计划页-时间轴那一支~~ 跟着删掉了。删的时候把他给的两条理由都核过，都成立：
+ *
+ * 1. **「点其它时间节点不会影响其它页面」——真。** `session.timeNodeId` 全仓只有
+ *    四处读点：`TimelineWorkbench.tsx` 的 `:443`、`:889-890`（时间轴页自己在读），
+ *    和这个 hook 顶上读它的那两行（`selectedMoment`）——也就是这条告警自己，已随
+ *    这一刀一起删掉。没有第五处。所以「拨到别处」这件事影响不到任何别的页面，
+ *    替它喊一声就没有对应的代价可言。（`ChronologyWorkbench` 的 `openTimeNode`
+ *    会**写**它，但那是「带我去时间轴看这一刻」，不是别处在读它。）
+ * 2. **「时间轴左栏已经有此刻按钮」——真，而且它不只是滚动。**
+ *    `TimelineWorkbench.tsx` 里 `aria-label="滚动到此刻"` / 字面「⟳ 此刻」那颗，
+ *    `onClick` 是 `goToNow`，里边真的调了 `session.setTimeNodeId(nowId)`——按下去
+ *    查看时间是真的拨回此刻的。回去的路没丢，只是换了个地方。
+ *
+ * 那一支必须删而不是留着：`useNowDrifts` 只被 `NowSidebarBlock` 调用，而
+ * `NowSidebarBlock` 今天只剩世界观页一个渲染点（`surface === "world"` 才挂），
+ * 与那一支要求的 `surface === "plan"` 互斥——**留着它就是留一段永远为假、却看着
+ * 还在管事的判断**。
  */
-function NowStrip() {
+function useNowDrifts(): NowDrift[] {
   const session = useSession();
-  const selectedMoment = session.timeNodeId
-    ? timeNodeById(session.planWork, session.timeNodeId)
-    : undefined;
 
-  const drifts: { page: string; title: string; back: () => void }[] = [];
-  if (session.worldTimeId !== session.nowTimeId) {
-    drifts.push({
-      page: "世界观页",
-      title: timeTitle(session.planWork, session.worldTimeId),
-      back: () => session.setWorldTimeId(session.nowTimeId),
-    });
-  }
-  // A folder is a stretch of time rather than a moment, so having one selected
-  // is not the timeline page reading at another time — there is nothing to
-  // warn about, and 「未知时点」 is what naming it would produce.
-  if (
-    selectedMoment?.kind === "point" &&
-    selectedMoment.id !== session.nowTimeId
-  ) {
-    drifts.push({
-      page: "时间轴页",
-      title: selectedMoment.title,
-      back: () => session.setTimeNodeId(session.nowTimeId),
-    });
-  }
+  // 只报**当前这一页**看着的别处：作者手边能做的动作只有这一页的，替别处喊
+  // 一声既没有可按的按钮，那颗按钮拨的又是看不见的那一页。所以至多一条。
+  //
+  // 页名不再进句子里（作者 2026-09-07 把那句话改成了「当前正在查看「…」时刻
+  // 版本」），`NowDrift` 也就不再带 `page`——只有当前这一页会说话，说出「哪一
+  // 页」是一句废话。
+  //
+  // 2026-09-12 起那句话里的「时刻」照 08-15 PRD 那条禁令换成「…」时间点的版本；按钮跟着作者
+  // 同一天的另一条裁决叫「⟳ 回到此刻」，和世界观页版本条那颗是同一个字。
+  //
+  // `surface === "world"` 这一问今天在唯一那个调用点上恒真（`NowSidebarBlock`
+  // 只挂在世界观页）。留着不是为了挡什么，是这个 hook 的契约就是「当前这一页」：
+  // 哪天这一块又被挂到别的页上去，先出错的正是这一问，而不是屏幕上冒出一句
+  // 关于另一页的话。
+  const drift: NowDrift | null =
+    session.surface === "world" && session.worldTimeId !== session.nowTimeId
+      ? {
+          title: timeTitle(session.planWork, session.worldTimeId),
+          back: () => session.setWorldTimeId(session.nowTimeId),
+        }
+      : null;
+  return drift === null ? [] : [drift];
+}
 
+/**
+ * 还原成功那条回执。**纯显示**——话从哪儿来、什么时候消失，都由 `TopBar` 决定。
+ *
+ * 它有两个来源：当场还原成功的那一句，以及兜底重载之后从 `sessionStorage` 里读回来
+ * 的那一句。**同一句话只能有一个显示点**——state 留在这里的话，兜底那一路要在挂载
+ * 时自己读一次、成功那一路又要由外面塞进来，两条路各写各的，早晚各漂各的。
+ *
+ * 带一颗「打开历史版本」：动作成功那一刻面板被关掉了（理由见 `TopBar` 里
+ * `afterRestore`），回头路就在那个面板里，别让作者自己想起来去哪儿找。**所以喂给它
+ * 的只能是面板里真有回头路的那几路**——还原（还原前的样子）和 TXT 导入（那条「导入
+ * 前」）。作品包导入没有，它走下面那条 `PackageImportNotice`。
+ */
+function RestoreNotice({
+  message,
+  onOpen,
+  onDismiss,
+}: {
+  message: string | null;
+  onOpen: () => void;
+  onDismiss: () => void;
+}) {
+  if (message === null) return null;
   return (
     <div
-      role="group"
-      aria-label="此刻"
-      className="flex h-9 shrink-0 items-center gap-4 overflow-x-auto border-t border-[#ece5db] px-6 text-[13px]"
+      role="status"
+      className="flex shrink-0 items-center gap-3 border-t border-[#e6dcc8] bg-[#f6f0e4] px-6 py-2.5 text-[13px] text-[#6b5a33]"
     >
-      <span className="flex shrink-0 items-center gap-2 text-[#8d8277]">
-        <Glyph name="clock" className="text-[14px] text-[#a0958a]" />
-        此刻
+      <Glyph name="check" className="text-[14px] text-[#8a7433]" />
+      <span className="min-w-0 flex-1">{message}</span>
+      <button
+        type="button"
+        onClick={onOpen}
+        className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[12px] text-[#5c554e] transition hover:bg-[#fffdf9]"
+      >
+        打开历史版本
+      </button>
+      <button
+        type="button"
+        aria-label="收起这条提示"
+        onClick={onDismiss}
+        className="shrink-0 rounded-lg px-2 py-1 text-[#a1968b] transition hover:bg-white"
+      >
+        <Glyph name="close" />
+      </button>
+    </div>
+  );
+}
+
+/**
+ * 「导入作品包」成功那条回执。**纯显示**，和上面那条一样——只是**没有那颗按钮**。
+ *
+ * 作者 2026-09-08 裁掉的：刚导完就在回执上摆一颗通向历史版本的按钮，容易被读成「点
+ * 这儿能反悔」，而那正是同一轮里刚从 `IMPORT_SAFETY_NET` 那句话里拆掉的假话。导入之
+ * 后面板里全是新包的历史，旧的那部整个改名挪成了同一层的备份目录，屏幕上没有一颗按
+ * 钮通得到它——**留着它等于给一件做不到的事画一个入口**。
+ *
+ * **「收起」那颗 ✕ 留着。** 作者说的「没有按钮」说的是一个**去处**；一条赶不走的回
+ * 执比一条能收起的更烦人。这一句是调度员 2026-09-08 的判断，不是作者的原话。
+ *
+ * 没有改成给 `RestoreNotice` 加一个开关，理由见下面那一段，一个字都不用改：屏幕上有
+ * 没有那颗按钮，得是**看得见**的一件事。这里二选一那句 `if` 就摆在 `TopBar` 的
+ * `return` 里，两个名字都在场；换成一个带开关的组件，它就藏进了一个可传可不传的参数。
+ */
+function PackageImportNotice({
+  message,
+  onDismiss,
+}: {
+  message: string | null;
+  onDismiss: () => void;
+}) {
+  if (message === null) return null;
+  return (
+    <div
+      role="status"
+      className="flex shrink-0 items-center gap-3 border-t border-[#e6dcc8] bg-[#f6f0e4] px-6 py-2.5 text-[13px] text-[#6b5a33]"
+    >
+      <Glyph name="check" className="text-[14px] text-[#8a7433]" />
+      <span className="min-w-0 flex-1">{message}</span>
+      <button
+        type="button"
+        aria-label="收起这条提示"
+        onClick={onDismiss}
+        className="shrink-0 rounded-lg px-2 py-1 text-[#a1968b] transition hover:bg-white"
+      >
+        <Glyph name="close" />
+      </button>
+    </div>
+  );
+}
+
+/**
+ * 「导出整书」那条回执。**纯显示**，和上面那两条一样。
+ *
+ * 不并进 `RestoreNotice`：那一条身上挂着「打开历史版本」，因为还原之后撤销的入口
+ * 在那个面板里。导出整书没有可撤销的东西——它一个字都没改——所以那颗按钮在这里
+ * 没有去处。给它加一个 `action?:` 参数把两条合成一条，等于让一个组件说两件事，而
+ * 分辨它此刻在说哪一件的办法是去看调用点传没传那个参数。
+ *
+ * 上面那条 `PackageImportNotice` 是同一句话的第二次落地：它和这一条形状一模一样（一
+ * 句话 + 一颗收起），仍然分开写，因为它们说的不是同一件事——收起那颗的 `aria-label`
+ * 各自点着自己那件事，合成一条之后就得从参数里现编。
+ *
+ * 成功和失败共用这一条：作者要读的是那句话本身（存下去的文件叫什么 / 为什么没存
+ * 成），两种结果都只有一句话要说，分两个组件只是把同一句话画两遍。
+ */
+function ManuscriptExportNotice({
+  message,
+  onDismiss,
+}: {
+  message: string | null;
+  onDismiss: () => void;
+}) {
+  if (message === null) return null;
+  return (
+    <div
+      role="status"
+      className="flex shrink-0 items-center gap-3 border-t border-[#e6dcc8] bg-[#f6f0e4] px-6 py-2.5 text-[13px] text-[#6b5a33]"
+    >
+      <Glyph name="export" className="text-[14px] text-[#8a7433]" />
+      <span className="min-w-0 flex-1">{message}</span>
+      <button
+        type="button"
+        aria-label={`收起${MANUSCRIPT_EXPORT_ACTION}的提示`}
+        onClick={onDismiss}
+        className="shrink-0 rounded-lg px-2 py-1 text-[#a1968b] transition hover:bg-white"
+      >
+        <Glyph name="close" />
+      </button>
+    </div>
+  );
+}
+
+/**
+ * 此刻，摆在侧边栏抬头里 —— 现在是它唯一的形态。
+ *
+ * 世界观页与故事计划页都走这个（时间轴那一格也在内：顶栏横栏撤掉之后，「它继续
+ * 用横栏」这条排除没有了依据）。创作页没有自己的查看时间，那一栏抬头说的是当前
+ * 故事时间，不是这一块。
+ */
+function NowSidebarBlock() {
+  const session = useSession();
+  const drifts = useNowDrifts();
+
+  return (
+    <div>
+      <div className="flex items-center gap-2 text-[14px]">
+        <Glyph name="clock" className="text-[15px] text-[#a0958a]" />
         <span className="font-medium text-[#4a4139]">
           {timeTitle(session.planWork, session.nowTimeId)}
         </span>
-      </span>
-      {drifts.map((drift) => (
-        <span key={drift.page} className="flex shrink-0 items-center gap-1">
-          <span className="text-[#9a5a00]">
-            ⚠ {drift.page}正在查看「{drift.title}」
-          </span>
-          <button
-            type="button"
-            aria-label={`${drift.page}回到当前时刻`}
-            onClick={drift.back}
-            className="rounded-md px-2 py-0.5 text-[#9a5a00] transition hover:bg-white"
-          >
-            ⟳ 回到当前时刻
-          </button>
-        </span>
-      ))}
+      </div>
+      {drifts.length === 0 ? (
+        <p className="mt-2 text-[12px] leading-4 text-[#a1968b]">
+          各页都停在此刻。
+        </p>
+      ) : (
+        <div className="mt-2 space-y-1.5">
+          {drifts.map((drift) => (
+            <SidebarBanner
+              key={drift.title}
+              message={<>⚠ 当前正在查看「{drift.title}」时间点的版本</>}
+              actionLabel="⟳ 回到此刻"
+              actionAriaLabel="回到此刻"
+              onAction={drift.back}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
+}
+
+/** 侧边栏里那种占满一行的按钮。世界观页的新建与删除用它。 */
+function SidebarRowButton({
+  label,
+  active = false,
+  tone = "plain",
+  icon,
+  onClick,
+}: {
+  label: string;
+  active?: boolean;
+  tone?: "plain" | "primary" | "danger";
+  icon?: string;
+  onClick: () => void;
+}) {
+  const skin = active
+    ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm"
+    : tone === "primary"
+      ? "bg-[#172c2a] text-[#f6e7b0]"
+      : tone === "danger"
+        ? "bg-white text-[#a66060] ring-1 ring-[#e6cccc] hover:ring-[#d7a8a8]"
+        : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]";
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] transition ${skin}`}
+    >
+      {icon !== undefined && <Glyph name={icon} className="text-[15px]" />}
+      {label}
+    </button>
+  );
+}
+
+/**
+ * 故事计划下面的四格版图。
+ *
+ * **名字是作者给的，id 一个字没动**（作者 2026-09-07：「故事线（原节点树改名）、
+ * 大纲（原卷与章）、时间轴、时序图」）。id 牵着会话状态、跳转（`search.ts` 的
+ * `openOutlineAt` 那一路）和一堆测试，改名只该改屏幕上那几个字。
+ *
+ * 顺序也是作者给的：时间轴排在时序图前面，和原来那一排不一样。
+ *
+ * 不带图标：原来在侧栏那一排竖着的行里，只有「时间轴」挂了一个钟——四格并排成一
+ * 行之后，一个有三个没有反而看着像它是另一类东西。
+ */
+const PLAN_PANES: { id: PlanPane; label: string }[] = [
+  { id: "tree", label: "故事线" },
+  { id: "volumes", label: "大纲" },
+  { id: "timeline", label: "时间轴" },
+  { id: "chronology", label: "时序图" },
+];
+
+/** 世界观下面的两格。同上：只改 label，`setting` / `material` 原样。 */
+const WORLD_PANES: { id: WorldPane; label: string }[] = [
+  { id: "setting", label: "设定卡" },
+  { id: "material", label: "参考资料" },
+];
+
+/**
+ * 顶栏那一排下面的二级项：当前这一页的版图。
+ *
+ * **只出现当前这一页的那一组。** 三页的二级项同框，作者按下去会跳页，而这一排
+ * 说的是「这一页里看哪一格」——两件事挤在一行，屏幕上就没有一个地方还说得清
+ * 「我现在在哪儿」。创作页没有版图，这一行整条不出现。
+ *
+ * **不带条数。** 原来那两颗设定/资料按钮上挂着数：设定那个是全书的，资料那个
+ * 是**跟着左边搜索框变的命中条数**。两个数并排摆到顶栏上，后者会被读成「全书
+ * 有这么多份资料」——一个在作者删掉搜索词之后就会变的数。宁可不带。
+ */
+function surfacePanes(
+  session: ReturnType<typeof useSession>,
+): { key: string; label: string; active: boolean; go: () => void }[] {
+  if (session.surface === "plan")
+    return PLAN_PANES.map((pane) => ({
+      key: pane.id,
+      label: pane.label,
+      active: session.planPane === pane.id,
+      go: () => session.setPlanPane(pane.id),
+    }));
+  if (session.surface === "world")
+    return WORLD_PANES.map((pane) => ({
+      key: pane.id,
+      label: pane.label,
+      active: session.worldPane === pane.id,
+      go: () => session.setWorldPane(pane.id),
+    }));
+  return [];
 }
 
 function TopBar() {
   const session = useSession();
   const [menuOpen, setMenuOpen] = useState(false);
+  const panes = surfacePanes(session);
+  /**
+   * 历史版本面板开着没有。**这一格在 session 上，不在这里**：作品菜单里那一项之外，
+   * 正文上头那条按钮条也有一颗「查看历史版本」，两处隔着整棵组件树。各存各的话，
+   * 屏幕上会有两个长得一样的面板，而「还原之后把面板关掉」那一路（`afterRestore`）
+   * 只关得掉自己那一个。理由与形状写在 `session.tsx` 的 `versionsOpen` 头上。
+   */
+  const versionsOpen = session.versionsOpen;
+  const setVersionsOpen = session.setVersionsOpen;
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [txtOpen, setTxtOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  /**
+   * 「退出作品」（作者 2026-09-12：「若未保存完成的作品退出时会loading等待保存完成后退出到主界面」）。
+   *
+   * 三拍，和「作品包」对话框切换前那次排空同一个办法（`PackagePanel` 的 `draining`）：
+   *
+   * 1. 按下去：`flushAllWrites()` 把合并器里等着的推出去，同一次点击里 `setExiting(true)`；
+   * 2. 下一次渲染起问 ~~`exitGate(saveStatus)`~~ `leaveGate`：`wait` 就盖一层「正在保存…」等档位变；
+   * 3. 落回来：`go` 回主页（`session.exitWork`）；`stop`（保存失败、那一笔还等着重发）**停下，留在这本
+   *    书里**，另挂一句为什么没退，句子里自带一颗「重试保存」（同一个 `session.retryWrite`）——**绝不
+   *    带着没存上的东西退出**。
+   *
+   * 「保存完成」为什么能拿 `saveStatus` 当信号、为什么不必「先见到 `saving`」，写在 `leaveGate` 头上。
+   *
+   * ~~作品包对话框里的切换**没改**：那边还是「保存没完成不让切」（作者 2026-09-08）。现在一处是
+   * 「等」、一处是「拦」，要不要统一由调度端去问作者。~~ 作者 2026-09-12 选「都改成『等存完再走』」：
+   * 切换现在也问这同一个 `leaveGate`（`PackagePanel` 的排空那一拍）。
+   */
+  const [exiting, setExiting] = useState(false);
+  const [exitBlocked, setExitBlocked] = useState(false);
+  const exitWork = session.exitWork;
+  /** 这一次退出已经等过一次 `saving` 没有（见 `leaveGate`：途中失败的一律停）。每次按下清零。 */
+  const exitWaitedRef = useRef(false);
+  const retryable = session.retryWrite !== null;
+  useEffect(() => {
+    if (!exiting) return;
+    const gate = leaveGate({
+      saveStatus: session.saveStatus,
+      retryable,
+      waited: exitWaitedRef.current,
+    });
+    if (gate === "wait") {
+      exitWaitedRef.current = true;
+      return;
+    }
+    setExiting(false);
+    if (gate === "stop") {
+      setExitBlocked(true);
+      return;
+    }
+    exitWork?.();
+  }, [exiting, session.saveStatus, retryable, exitWork]);
+  const beginExit = () => {
+    setMenuOpen(false);
+    setExitBlocked(false);
+    exitWaitedRef.current = false;
+    session.flushAllWrites();
+    setExiting(true);
+  };
+
+  /**
+   * 还原回执那句话。**初值仍然从 `sessionStorage` 里读**——那是兜底重载（见下面
+   * `afterRestore` 的失败分支）之后作者看到它的唯一来源。
+   *
+   * **读是纯的、清在 effect 里**：应用跑在 `StrictMode` 下，初始挂载时组件函数与
+   * effect 都会跑两次，拆开之后跑几次都是同一个结果（见 `restoreNotice.ts`）。
+   * 这条理由没有因为主路不再重载而失效——兜底路还在，它就还在。
+   */
+  const [workNotice, setWorkNotice] = useState<WorkReplacedNotice | null>(() =>
+    readRestoreNotice(),
+  );
+  useEffect(() => {
+    clearRestoreNotice();
+  }, []);
+
+  /**
+   * 那句话交给哪一条横幅。**二选一**——同一句话只能有一个显示点，两条各说各的的话，
+   * 作者会同时看到两条一模一样的横幅，其中一条多一颗按钮。
+   */
+  const noticeWithUndo =
+    workNotice !== null && workNotice.undoInHistory ? workNotice.message : null;
+  const noticeWithoutUndo =
+    workNotice !== null && !workNotice.undoInHistory ? workNotice.message : null;
+
+  /**
+   * 「导出整书」的回执。不进 `sessionStorage`——那一路是给「页面会重载一次」准备的，
+   * 导出不重载任何东西。
+   */
+  const [manuscriptNotice, setManuscriptNotice] = useState<string | null>(null);
+
+  /**
+   * 整书导出。**直接调 `writes.ts`，不经过 `session.*`**——和
+   * `PackagePanel` 里的 `exportPackage()` 是同一条路，理由也是同一条：「组件不许直
+   * 接调 `writes.ts`」管的是**改作品的那些函数**（唯一调用者必须是 `session` 上的
+   * 变更函数，否则写入链就不再是唯一那一条了）。这条路只读，取回来的字节直接交给
+   * 浏览器，一个字节都不进应用状态，也没有 revision 要对。
+   *
+   * **没有 busy 闸。** 按下去菜单就收了，作者要再按一次得重新点开菜单——那时候他要
+   * 的就是再导一份。加一道闸的结果是第二次点击悄悄没反应，而按钮那时已经不在屏幕上
+   * 了，没有地方能把「正在导」这件事说给他听。
+   */
+  const runManuscriptExport = async () => {
+    const result = await exportManuscriptText();
+    // 取回来了才交给浏览器；失败那一路什么都不存，只说话。同 `PackagePanel`。
+    if (result.ok) saveBlob(result.value.blob, result.value.filename);
+    setManuscriptNotice(manuscriptExportMessage(result));
+  };
+
+  /**
+   * 磁盘上那部作品被**整个换掉**之后，应用必须换掉手里那份状态。**只有这一份。**
+   *
+   * 两个调用点：历史版本的「还原」，和作品包的「导入」。下面整段是还原那一路写出来
+   * 的（它先落地），但没有一句的理由依赖「还原」这个动作本身——它们说的都是「磁盘上
+   * 那份已经是另一份了，屏幕和写入链手里还攥着旧的」，导入之后一字不差地成立。所以
+   * 是一个函数两个调用点：按同一个道理走的两条路各写一份，早晚补了这处漏了那处。
+   *
+   * 唯一的差别是**关哪个面板**，所以那一句由调用点传进来。
+   *
+   * **判据不是 `revision`**——它还原后会倒退、之后还会重号，拿数字比大小会判反。
+   * 真正的判据是「`restore` 成功返回了」，收到之后要重新 `GET /work`，并把
+   * `writeQueue` 的**已确认状态整体换掉**（design 5.4 第 5 步 / 交接第 2 条）。
+   * 少了后半句，链手里还攥着还原前的已确认状态，下一次写入失败回滚就会把还原前的
+   * 内容原样写回屏幕——而作者刚按下的那一下叫「还原」。
+   *
+   * ## 为什么曾经是整页重载，现在为什么不必
+   *
+   * 这里原先是 `window.location.reload()`。当时那是**唯一**做得对的接法：
+   * `writeQueue` 只有槽级的 `slot.commit()`，没有队列级的「作废在途 + 整体换掉」，
+   * `Session` 上也没有 `reloadWork()`——而进程重来一次，那条链连同已确认状态、
+   * `epoch`、合并器里待发的那些、`keepFailed`、错误横条会全部一起没了，新链从新读到
+   * 的 `work` 起步，正是这条不变量要的效果。代价是整棵树、以及作者当下所有没进包的
+   * 界面状态（开着的面板、滚动位置、正在编的草稿）跟着一起没。
+   *
+   * 那两样东西现在有了（`queue.resetConfirmed()` 与 `session.reloadWork()`，
+   * `wire-the-writes` 波 4 落的），所以换成精确的那一条：只把包和已确认状态换掉，
+   * 页面留在原地。作者 2026-09-04 裁的就是这个。
+   *
+   * ## 成功之后要做的两件事，缺一不可
+   *
+   * 1. **把回执直接显示出来**——就是下面那两条横幅之一。**哪一条，看这次动作在历史
+   *    版本面板里有没有回头路**：还原（还原前的样子）和 TXT 导入（那条「导入前」）有，
+   *    走 `RestoreNotice`，带那颗「打开历史版本」；作品包导入没有，走
+   *    `PackageImportNotice`，只有那句话。旧包连同它那条「导入前」整个改名挪成了同一层
+   *    的备份目录，导入之后面板里全是新包的——**刚导完摆一颗通向历史版本的按钮，会被
+   *    读成「点这儿能反悔」**，而那正是同一轮里刚从 `IMPORT_SAFETY_NET` 拆掉的那句假话
+   *    （作者 2026-09-08 裁）。旧的那部靠那句话去文件夹里按名字找回来。
+   *
+   *    分路的判据写成「面板里有没有回头路」，不是「刚才是哪个动作」：按动作分的话，
+   *    第四条路进来还得回这里加一格；按去处分，新的调用点自己就答得出来。
+   * 2. **把面板关掉**（还原是历史版本面板，导入是作品包面板，两边都在显示同一句话）。
+   *    `HistoryPanel.restore()` 在调到这里之前已经
+   *    `setNotice(message)` 了，面板自己也在显示同一句话；不重载之后面板不会再被
+   *    带走，于是同一句「已经换回…」会同时挂在两个地方，早晚各漂各的。还原那一路横幅
+   *    上那颗「打开历史版本」存在的唯一理由，就是面板已经不在了、让作者一步回去撤销——
+   *    「关面板 + 显示横幅」本来就是原设计的那一对。
+   *
+   * ## 读不回来（`reloadWork()` 回 `false`）：原样走回整页重载
+   *
+   * `reloadWork` 读不回来就**什么都不动**：包没换、`resetConfirmed()` 没跑。可是磁盘
+   * 上已经还原完了，屏幕和链手里都还停在**还原前那个世界**，下一次写入失败回滚会把
+   * 旧世界写回新包。此刻进程重来一次是唯一确定正确的路，而回执要自己穿过那次重载
+   * （`stashRestoreNotice` → 挂载时读回来），因为重载会把面板连同它刚显示的那句话
+   * 一起带走。这条兜底路和它那套 `sessionStorage` 一个字都不能删。
+   *
+   * **穿过去的是整条 `WorkReplacedNotice`，不只是那句话。** 上面第 1 条分路靠的是调用
+   * 点自己知道走的是哪一路；重载之后调用点早没了，只剩存下来的那点东西。少带一个字段，
+   * 导入的回执在这条路上会重新长出那颗按钮——而屏幕上作者看到的，正是这条路的产物。
+   *
+   * ## 一个已知代价，**记在这里，不在这一单里改**
+   *
+   * 从 `restore` POST 成功返回、到 `resetConfirmed()` 跑完之间隔着一个
+   * `await fetchWork()` 的真实窗口：这段时间里链手里仍是**还原前**的已确认状态，
+   * 期间落地的写入失败回滚，回滚到的是旧世界。这个顺序（读回来 → 换包 →
+   * `resetConfirmed` → 各槽 commit）是 `session.reloadWork()` 自带的，不是这里引入
+   * 的；整页重载那条路同样有这个窗口，只是短一些、而且那一路整棵树都要死掉。要不要
+   * 把「作废在途」提到 `fetchWork()` 之前，得改 `reloadWork` 的形状，另议。
+   */
+  const afterWorkReplaced = (
+    notice: WorkReplacedNotice,
+    closePanel: () => void,
+  ) => {
+    void session.reloadWork().then((reloaded) => {
+      if (!reloaded) {
+        stashRestoreNotice(notice);
+        window.location.reload();
+        return;
+      }
+      closePanel();
+      setWorkNotice(notice);
+    });
+  };
+
+  const afterRestore = (_restored: unknown, message: string) => {
+    // 撤销这次还原的那个存档点就在历史版本面板里。
+    afterWorkReplaced({ message, undoInHistory: true }, () =>
+      setVersionsOpen(false),
+    );
+  };
+
+  const afterImport = (message: string) => {
+    // 旧的那部不在面板里，它在文件夹里、名字后面多一截「_backup」。
+    afterWorkReplaced({ message, undoInHistory: false }, () =>
+      setTransferOpen(false),
+    );
+  };
+
+  /**
+   * 切了作品包之后。**第四个调用方**，走的是同一个 `afterWorkReplaced`。
+   *
+   * `undoInHistory` 给 `false`，理由和导入那条**不一样**：导入是「撤销的那条路不在
+   * 应用里」，切换是**根本没有东西可撤销**。切包一个字节都没改，两部作品都原样躺
+   * 着；摆一句「可以在历史版本里撤回去」会让作者去找一条不存在的路，而且会让他以为
+   * 刚才那一下改动过什么。
+   *
+   * 另一层：这一刻的历史版本列表已经是**新那一部**的了。就算真去按，按下的也是另
+   * 一部作品的还原点。
+   */
+  const afterSwitch = (message: string) => {
+    afterWorkReplaced({ message, undoInHistory: false }, () =>
+      setTransferOpen(false),
+    );
+  };
+
+  /**
+   * TXT 导完之后要跳到**新进来的第一章**，而「哪一章是新的」这件事只有把导入前后两
+   * 份章列表摆在一起才答得出来。
+   *
+   * ## 为什么要存一份旧的，而不是等回调里读新的
+   *
+   * `session.reloadWork()` 回的是 `Promise<boolean>`，**不带新的 work 回来**；而
+   * `afterWorkReplaced` 那个 `.then` 里的 `session` 是这一次渲染闭包里的旧的一份，
+   * 读它拿到的还是导入前的章。所以只能反过来：导入成功的**那一刻**（此时还没
+   * `reloadWork`，屏幕上就是导入前那份）把章的 id 抄一份下来，等新的 work 到了，在
+   * effect 里拿新列表去比。
+   *
+   * 用 id 的集合去比，不是「取第 N 章之后的那些」：后端是追加，但「追加」是它那边的
+   * 实现，前端拿下标去认新章等于把那件事复述一遍，哪天顺序变了这里会静悄悄跳错章。
+   *
+   * ## 什么时候放弃
+   *
+   * `work` 的对象身份换过了（也就是 `reloadWork` 落了地）却一条新章都没找到，就把这
+   * 份待办清掉、不跳。留着它的话，作者过一阵自己新建一章会莫名其妙被弹到那一章去——
+   * 原地不动是这里唯一安全的失败方式。
+   */
+  const [chaptersBeforeTxt, setChaptersBeforeTxt] = useState<
+    { ids: string[]; work: Work } | null
+  >(null);
+
+  const afterTxtImport = (message: string) => {
+    setChaptersBeforeTxt({
+      ids: session.planWork.chapters.map((chapter) => chapter.id),
+      work: session.planWork,
+    });
+    // TXT 是追加，「导入前」那条自动存档点就在面板里（见 `TXT_IMPORT_SAFETY_NET`）。
+    afterWorkReplaced({ message, undoInHistory: true }, () => setTxtOpen(false));
+  };
+
+  useEffect(() => {
+    if (chaptersBeforeTxt === null) return;
+    // 还是导入前那一份，`reloadWork` 没落地：接着等。
+    if (chaptersBeforeTxt.work === session.planWork) return;
+    setChaptersBeforeTxt(null);
+    const fresh = session.planWork.chapters.find(
+      (chapter) => !chaptersBeforeTxt.ids.includes(chapter.id),
+    );
+    if (fresh === undefined) return;
+    session.openWritingAt({ chapterId: fresh.id, beatId: null });
+  }, [chaptersBeforeTxt, session]);
+
   const nav: { id: Surface; label: string; icon: string }[] = [
     { id: "write", label: "创作", icon: "write" },
     { id: "plan", label: "故事计划", icon: "plan" },
@@ -114,14 +679,30 @@ function TopBar() {
   ];
   return (
     <header className="shrink-0 border-b border-[#d8cfc4] bg-[#fbfaf7]">
-      <div className="flex h-[68px] items-center justify-between px-6">
+      {/*
+        三列网格，不是 `justify-between`。
+        `justify-between` 把三个孩子摊到两端加中间，中间那一块落在**正中**的前提是
+        左右两块等宽——这里左边是书名 + 包名，右边只有一颗存盘点加一颗菜单，左边宽得多，
+        于是页签那一栏一直偏右。作者 2026-09-09 实测：「怎么感觉不居中了」。
+        两侧各占一个 `1fr`、中间按内容宽，页签那一栏就钉在容器正中，和两侧多宽无关。
+
+        用 `1fr` 不用 `minmax(0,1fr)`：`1fr` 的下限是内容宽，作品名长到撑破时它把页签
+        挤开，不会把书名截断。**截书名比页签偏一点贵**——书名是作者自己起的字。
+      */}
+      <div className="grid h-[68px] grid-cols-[1fr_auto_1fr] items-center px-6">
         <div className="flex items-center gap-3">
           <div className="grid h-9 w-9 place-items-center rounded-xl bg-[#172c2a] text-[20px] text-[#f6e7b0] shadow-sm">
             <Glyph name="book" />
           </div>
           <div>
-            <div className="font-serif text-[19px] font-semibold tracking-tight text-[#273331]">{session.planWork.title}</div>
-            <div className="mt-0.5 text-[12px] text-[#8d8277]">本机项目 · {session.planWork.packageName}</div>
+            {/* 书名点一下就能改（AC2）。**常驻**——岔路 C-甲 点名要避开的洞
+                就是「起名只在向导里，非空包改不了名」。空包的结构树里摆的是同
+                一个控件，不是它的复制品。 */}
+            <WorkTitleField className="font-serif text-[19px] font-semibold tracking-tight text-[#273331]" inputClassName="w-[220px] border-b border-[#c9bcae] font-serif text-[19px] font-semibold tracking-tight text-[#273331]" />
+            {/* 「本机项目 · 」那个前缀作者 2026-09-09 点名去掉了，包名留着。这个
+                `<div>` 不能跟着删：它撑着左块的下半截，删了书名在 68px 里的垂直位置
+                会往下掉一截。 */}
+            <div className="mt-0.5 text-[12px] text-[#8d8277]">{session.planWork.packageName}</div>
           </div>
         </div>
         <nav className="flex items-center gap-1 rounded-xl bg-[#f0ece6] p-1">
@@ -141,48 +722,262 @@ function TopBar() {
             </button>
           ))}
         </nav>
-        <div className="flex items-center gap-3 text-[13px] text-[#8d8277]">
-          <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-emerald-500" />已保存</span>
+        {/* 第三列，靠右收边：网格项默认拉伸满格，不收的话存盘点会飘到右列的左端。 */}
+        <div className="flex items-center gap-3 justify-self-end text-[13px] text-[#8d8277]">
+          <SaveDot />
           <div className="relative">
-            <TinyButton className="border border-[#d8cfc4] bg-white text-[#5c554e]" onClick={() => setMenuOpen(!menuOpen)}>
+            <TinyButton aria-label="作品菜单" aria-expanded={menuOpen} className="border border-[#d8cfc4] bg-white text-[#5c554e]" onClick={() => setMenuOpen(!menuOpen)}>
               <Glyph name="more" />
             </TinyButton>
             {menuOpen && (
-              <div className="absolute right-0 top-9 z-30 w-36 rounded-xl border border-[#d8cfc4] bg-white p-1.5 text-[#4d4742] shadow-xl">
-                <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="import" />导入 TXT</button>
-                <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="export" />导出整书</button>
+              <div className="absolute right-0 top-9 z-30 w-52 rounded-xl border border-[#d8cfc4] bg-white p-1.5 text-[#4d4742] shadow-xl">
+                {/* 作品级的唯一入口（design 6.1）。**不出现在世界观页面内**——
+                    那里是设定卡与关系卡的版本轴，两者不同框。 */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setVersionsOpen(true);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"
+                >
+                  <Glyph name="file" />历史版本…
+                </button>
+                {/* 摆在「历史版本…」**紧挨着**，同一组里：两颗按钮换掉的都是整部作品，
+                    而这一颗的撤销路正是上一颗那个面板。菜单本身就是那道距离——覆盖整部
+                    作品这种事不该在任何一个作者每天要点几十次的地方伸手就够得着，它躲在
+                    一个菜单、一个对话框、一次选文件、一次确认后面。 */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setTransferOpen(true);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"
+                >
+                  <Glyph name="export" />{TRANSFER_TITLE}…
+                </button>
                 <Rule className="my-1" />
-                <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="settings" />项目设置</button>
+                {/* 和上面那颗「作品包」隔着一条分隔线：作品包是**覆盖**，这一颗是
+                    **追加**。同一个菜单里两件相反的事，摆在一组里迟早有人按错。
+                    措辞、判断、失败怎么说都在 `txtImport.ts`。 */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setTxtOpen(true);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"
+                >
+                  <Glyph name="import" />{TXT_IMPORT_ACTION}
+                </button>
+                {/* 整书是**交出去给人读的那一份** `.txt`：只有作品名、卷名、章名
+                    和正文。它和上面那颗「作品包」不是一件事，所以两颗都在——把
+                    `.zip` 当成「导出整书」，作者会把一个别人打不开的文件发出去；把
+                    `.txt` 当成备份，卡、计划、历史就全丢了。措辞见
+                    `manuscriptExport.ts` 开头那段。 */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    void runManuscriptExport();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"
+                >
+                  <Glyph name="export" />{MANUSCRIPT_EXPORT_ACTION}
+                </button>
+                <Rule className="my-1" />
+                {/* **开框时不收菜单。** 收了这一项就跟着卸载，关框时焦点没有能还回去的
+                    地方（`SettingsModal` 那道 `isConnected` 会拦下来，焦点掉回 `<body>`，
+                    只有键盘的作者得从整页第一个控件重新数）。菜单 z-30、遮罩 z-40，框开着
+                    的时候它本来就在遮罩底下；关掉之后作者回到的正是他点下去的那一行。
+                    `focus()` 一句是补浏览器的差：Safari 点按钮不给它焦点。 */}
+                <button type="button" onClick={(event) => { event.currentTarget.focus(); setSettingsOpen(true); }} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="settings" />项目设置</button>
+                {/* 最后一项、隔一条线：它不改这部作品的任何东西，是把这一部合上。名字不叫「切换
+                    作品」——切换在「作品包」里，那边保存没完成是拦着，这边是等着。 */}
+                {exitWork !== null && (
+                  <>
+                    <Rule className="my-1" />
+                    <button
+                      type="button"
+                      onClick={beginExit}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"
+                    >
+                      <Glyph name="back" />
+                      {EXIT_ACTION}
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </div>
         </div>
       </div>
-      <NowStrip />
+      {/*
+        二级项：当前这一页的版图。作者 2026-09-07 要求把侧栏那两处切换搬上顶栏
+        （计划页的「视图」那一段、世界观页左列顶上那两颗）。
+
+        **摆成常驻的一行，不是点开才有的下拉。** 作者说的是「点击故事计划时，能
+        有下方选项」，呈现由这边定：这四格是作者一天里要来回切几十次的东西，藏进
+        下拉等于给每一次切换加一次点击，而收起来那颗还得替他记着现在在哪一格。摊
+        在顶栏底下这一行，「有哪几格」和「现在在哪一格」同时是看得见的。
+
+        高度正好是撤掉的那条「此刻」横栏让出来的 `h-9`：整条顶栏的净高没有比原来
+        更高。创作页没有版图，这一行整条不出现，那一页反而比原来矮了一条。
+      */}
+      {panes.length > 0 && (
+        <div className="flex h-9 shrink-0 items-center justify-center border-t border-[#ece5db] px-6">
+          <nav aria-label="版图" className="flex h-full items-center gap-1">
+            {panes.map((pane) => (
+              <button
+                key={pane.key}
+                type="button"
+                aria-current={pane.active ? "page" : undefined}
+                onClick={pane.go}
+                className={`flex h-full items-center gap-1.5 border-b-2 px-3 text-[13px] transition ${
+                  pane.active
+                    ? "border-[#c59a62] font-medium text-[#172c2a]"
+                    : "border-transparent text-[#8d8277] hover:text-[#4a4139]"
+                }`}
+              >
+                {pane.label}
+              </button>
+            ))}
+          </nav>
+        </div>
+      )}
+      <RestoreNotice
+        message={noticeWithUndo}
+        onOpen={() => setVersionsOpen(true)}
+        onDismiss={() => setWorkNotice(null)}
+      />
+      <PackageImportNotice
+        message={noticeWithoutUndo}
+        onDismiss={() => setWorkNotice(null)}
+      />
+      <ManuscriptExportNotice
+        message={manuscriptNotice}
+        onDismiss={() => setManuscriptNotice(null)}
+      />
+      {/* 只在保存状态还是 `error` 时画：按「重试保存」存好了，这一句自己消失；不自动接着退出。 */}
+      {exitBlocked && session.saveStatus === "error" && (
+        <LeaveBlockedNotice
+          className="mx-6 mt-2"
+          message={EXIT_BLOCKED}
+          retryWrite={session.retryWrite}
+          onDismiss={() => setExitBlocked(false)}
+        />
+      )}
+      {/* 退出时还有改动在保存：盖满屏幕、挡住手，等链见底。只在真的要等时才画——链本来就是空的
+          那一下直接回主页，不闪这一层。 */}
+      {exiting && session.saveStatus === "saving" && <LeaveSavingOverlay message={EXIT_SAVING} />}
+      {versionsOpen &&
+        createPortal(
+          <HistoryPanel
+            onClose={() => setVersionsOpen(false)}
+            onRestored={afterRestore}
+          />,
+          document.body,
+        )}
+      {transferOpen &&
+        createPortal(
+          <PackagePanel
+            workTitle={session.planWork.title}
+            currentPackage={session.planWork.packageName}
+            saveStatus={session.saveStatus}
+            flushAllWrites={session.flushAllWrites}
+            retryWrite={session.retryWrite}
+            onClose={() => setTransferOpen(false)}
+            onImported={afterImport}
+            onSwitched={afterSwitch}
+          />,
+          document.body,
+        )}
+      {txtOpen &&
+        createPortal(
+          <TxtImportPanel
+            existingChapters={session.planWork.chapters.length}
+            onClose={() => setTxtOpen(false)}
+            onImported={afterTxtImport}
+          />,
+          document.body,
+        )}
+      {/* `SettingsModal` 自己 portal 到 body——两个入口共用同一份挂载方式。 */}
+      {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
     </header>
+  );
+}
+
+/**
+ * 顶栏那颗点。**三档，没有「冲突」这一档**——本项目不做保存冲突保护（父设计
+ * 3.2，用户 2026-08-23 已定），造一档没有来源的状态出来等于让顶栏说一件应用无从
+ * 知道的事。
+ *
+ * 读的是 `session.saveStatus`，也就是那条**全应用唯一**的写入链自己算出来的那一
+ * 个状态。这里不数在飞的请求、不看有没有横条：链是唯一知道「还有几笔没落地、上
+ * 一笔收没收场」的东西，顶栏再算一份，两处迟早会在某一刻说不一样的话。
+ *
+ * `idle` 与 `saved` 落在同一档。刚载入、一次都没写过的包，屏幕上每一个字都是从
+ * 包里读出来的——说它「未保存」是撒谎。
+ */
+function SaveDot() {
+  const session = useSession();
+  const { dot, label } =
+    session.saveStatus === "saving"
+      ? { dot: "bg-amber-500", label: "保存中" }
+      : session.saveStatus === "error"
+        ? { dot: "bg-rose-500", label: "未保存" }
+        : { dot: "bg-emerald-500", label: "已保存" };
+  const body = (
+    <>
+      <span className={`h-2 w-2 rounded-full ${dot}`} />
+      {label}
+    </>
+  );
+
+  /**
+   * **只有「未保存」这一档可点**（design.md 4.1：红点·未保存（可点），点它滚到
+   * 横条）。另外两档没有可去的地方，做成按钮只是个骗人的可点外观。
+   *
+   * 点它做的是**把那句话找出来**：顶栏只放得下一个词，「哪一样 · 什么状态 ·
+   * 为什么」在横条上。作者知道出了事之后，下一个问题一定是「出了什么事」。
+   *
+   * **所以条件是两件事，不是一件。** 作者按过「知道了」之后横条就不在 DOM 里了，
+   * 而这一档要等下一次写入成功才会离开——中间那段时间「未保存」仍然是实话，但
+   * 「去看是哪一笔没存住」已经不是了：点下去只会静默地什么都不发生。读屏用户听
+   * 到的是「……按钮」，按下去得到彻底的沉默。
+   *
+   * **反过来做是错的**：让「知道了」顺手把这一档也收掉，顶栏就会对着一次没恢复的
+   * 失败说「已保存」——那正是这一波要消灭的第一件事。收起的是那句话，不是那件事。
+   */
+  if (session.saveStatus === "error" && session.writeError !== null) {
+    return (
+      <button
+        type="button"
+        data-testid="save-status"
+        aria-label="未保存——去看是哪一笔没存住"
+        onClick={() => {
+          const notice = document.getElementById(WRITE_ERROR_ANCHOR);
+          // jsdom 没有实现 scrollIntoView。可选调用而不是硬调，是为了让一个忘了
+          // 桩它的测试点这颗点时得到「什么都没滚」，而不是一个和它要问的事毫无
+          // 关系的崩溃。
+          notice?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+        }}
+        className="flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-[#8f4a3c] transition hover:bg-[#f5e4df]"
+      >
+        {body}
+      </button>
+    );
+  }
+  return (
+    <span className="flex items-center gap-1.5" data-testid="save-status">
+      {body}
+    </span>
   );
 }
 
 function WriteWorkbench() {
   return <WriteSurface />;
-}
-
-function PlanHeader() {
-  const session = useSession();
-  return (
-    <div className="flex shrink-0 items-end justify-between border-b border-[#d8cfc4] bg-[#fbfaf7] px-7 pb-4 pt-5">
-      <div>
-        <Kicker className="text-[#a0958a]">还没有写进正文的安排</Kicker>
-        <h1 className="mt-2 font-serif text-[28px] font-semibold tracking-tight text-[#2d3733]">故事计划</h1>
-        <p className="mt-1 text-[13px] text-[#958a80]">用线和节点安排将要发生的事；时间轴只记录故事世界里的先后。</p>
-      </div>
-      <div className="flex items-center gap-1 rounded-xl bg-[#eee9e2] p-1">
-        <button type="button" onClick={() => session.setPlanPane("tree")} className={`rounded-lg px-3 py-2 text-[13px] transition ${session.planPane === "tree" ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "text-[#756b62] hover:bg-white/75"}`}>节点树</button>
-        <button type="button" onClick={() => session.setPlanPane("chronology")} className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-[13px] transition ${session.planPane === "chronology" ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "text-[#756b62] hover:bg-white/75"}`}>时序图</button>
-        <button type="button" onClick={() => session.setPlanPane("timeline")} className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-[13px] transition ${session.planPane === "timeline" ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "text-[#756b62] hover:bg-white/75"}`}><Glyph name="clock" />时间轴</button>
-      </div>
-    </div>
-  );
 }
 
 function outlineTimeLabel(currentWork: Work, node: PlanNode): string {
@@ -193,26 +988,49 @@ function outlineTimeLabel(currentWork: Work, node: PlanNode): string {
     : `${timeTitle(currentWork, range.from)} – ${timeTitle(currentWork, range.to)}`;
 }
 
+/**
+ * 一行计划节点，以及挂在它下面的整棵子树。
+ *
+ * `caretNodeId` 是光标那一段对应的节点，顺着递归往下传。**高亮和选中是两件
+ * 事**：选中是作者点出来的（琥珀边框 + 琥珀底），高亮说的是「你正写的那一段
+ * 在这儿」——两者能同时落在同一行上，所以高亮不动那一行的边框和底色，改用
+ * 一层绝对定位的浅色罩子加左侧竖线画。绝对定位也是为了不推动这一行：竖线用
+ * `border-l` + `pl-` 会把整行往右挪一次。
+ */
 function NodeTree({
   node,
   depth = 0,
+  caretNodeId,
   onSelect,
 }: {
   node: PlanNode;
   depth?: number;
+  caretNodeId: string | null;
   onSelect: (node: PlanNode) => void;
 }) {
   const session = useSession();
   const currentWork = session.planWork;
   const children = childrenOf(currentWork, node);
   const refs = derivedTextRefs(currentWork, node.id);
+  const atCaret = caretNodeId === node.id;
   return (
     <div className="relative" style={{ marginLeft: Math.min(depth, 3) * 16 }}>
       <button
         type="button"
         onClick={() => onSelect(node)}
-        className={`group mb-2.5 flex w-full items-start gap-3 rounded-xl border p-3.5 text-left transition ${session.nodeId === node.id ? "border-[#d7ad5c] bg-[#fff8e8] shadow-[0_5px_16px_rgba(142,100,35,0.1)]" : "border-[#e4ddd5] bg-[#fffdf9] hover:border-[#cabba9] hover:shadow-sm"}`}
+        aria-current={atCaret ? "true" : undefined}
+        className={`group relative isolate mb-2.5 flex w-full items-start gap-3 rounded-xl border p-3.5 text-left transition ${session.nodeId === node.id ? "border-[#d7ad5c] bg-[#fff8e8] shadow-[0_5px_16px_rgba(142,100,35,0.1)]" : "border-[#e4ddd5] bg-[#fffdf9] hover:border-[#cabba9] hover:shadow-sm"}`}
       >
+        {/*
+          竖线挂在**这颗按钮**上，不在外面那个 `relative` 容器上——那个容器装
+          着这一行加它全部后代行，挂上去会画成一条罩住整棵子树的长竖线。
+        */}
+        {atCaret && (
+          <>
+            <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 rounded-xl bg-[#172c2a]/[0.05]" />
+            <span aria-hidden="true" data-testid="caret-rail" className="pointer-events-none absolute inset-y-2 left-0 -z-10 w-[3px] rounded-full bg-[#172c2a]" />
+          </>
+        )}
         <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: currentWork.lines.find((line) => line.id === node.lineId)?.color ?? "#999" }} />
         <span className="min-w-0 flex-1">
           <span className="block text-[15px] font-medium text-[#403a35]"><span className="mr-1.5 text-[#a29487]">{nodeNumber(currentWork, node.id)}</span>{node.title}</span>
@@ -221,7 +1039,7 @@ function NodeTree({
         </span>
         {children.length > 0 && <span className="mt-1 text-[13px] text-[#a0958a]">↓</span>}
       </button>
-      {children.map((child) => <NodeTree key={child.id} node={child} depth={depth + 1} onSelect={onSelect} />)}
+      {children.map((child) => <NodeTree key={child.id} node={child} depth={depth + 1} caretNodeId={caretNodeId} onSelect={onSelect} />)}
     </div>
   );
 }
@@ -297,7 +1115,10 @@ function InsertSlot({
   return (
     <div className={`group relative flex ${edge ? "w-10 min-w-10 flex-none" : "w-[88px] min-w-[88px] flex-none"} items-center justify-center self-stretch`} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; onDragOver(); }} onDrop={(event) => { event.preventDefault(); const nodeId = event.dataTransfer.getData("text/plain"); if (nodeId) onDrop(nodeId); }}>
       <span className={`absolute inset-x-0 top-1/2 h-px bg-[#d4c6b8] transition ${active ? "bg-[#b87819] animate-[outline-drop-pulse_900ms_ease-in-out_infinite]" : "group-hover:bg-[#b87819]"}`} />
-      <button type="button" aria-label={`在第 ${position + 1} 个位置插入节点`} onClick={onInsert} className={`relative z-10 grid h-6 w-6 place-items-center rounded-full border text-[17px] transition ${active ? "border-[#b87819] bg-[#fff8e8] text-[#9a5a00] opacity-100" : "border-[#d8cfc4] bg-[#f7f3ee] text-[#b8aa9c] opacity-0 group-hover:opacity-100"}`}>+</button>
+      {/* 加号是画的不是打的，见 `Plus` 头上那一段：作者报的「+ 轻微向下偏移」三处
+          都有，但只有这一颗 24px 的圆钮偏到看得见（2.72px，另两处不到 1px）——多出
+          来的那 1.75px 是 25.5px 的行盒塞不进 22px 的内容盒被顶下去的。 */}
+      <button type="button" aria-label={`在第 ${position + 1} 个位置插入节点`} onClick={onInsert} className={`relative z-10 grid h-6 w-6 place-items-center rounded-full border text-[17px] transition ${active ? "border-[#b87819] bg-[#fff8e8] text-[#9a5a00] opacity-100" : "border-[#d8cfc4] bg-[#f7f3ee] text-[#b8aa9c] opacity-0 group-hover:opacity-100"}`}><Plus /></button>
     </div>
   );
 }
@@ -412,11 +1233,35 @@ function NodeChain({
   if (context) {
     return <div className="min-w-0 overflow-x-auto px-1 pb-2 pt-3"><div className="relative flex w-max min-w-full items-stretch justify-center"><span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-[#d4c6b8]" />{nodes.map((node, index) => <Fragment key={node.id}>{index > 0 && <ChainConnector />}<NodeCard currentWork={currentWork} node={node} context ownerId={ownerId} selected={ownerId === node.id} onSelect={() => onSelect(node)} onDrill={() => onDrill(node)} /></Fragment>)}</div></div>;
   }
+  /**
+   * 空线上的插入位**长在那个虚线框里**，不是摆在它前面。
+   *
+   * 作者 2026-09-09 报的原话：「新建了故事线，在无节点需要添加节点时，添加按钮显示
+   * 在容器的线最左侧而非容器线中央。」
+   *
+   * 病根不在按钮身上，在这一行的宽度分配上：空线时这一行原本恰好两个孩子——一个
+   * `w-10 flex-none` 的插入位和一个 `flex-1` 的虚线框。`flex-1` 把剩下的宽度全吃
+   * 掉，外面那个 `justify-center` 就没有余量可分，40px 的按钮于是被顶到最左边。所以
+   * 「给按钮加个 margin-left:auto」是在补影子：真正该改的是这两块的关系。
+   *
+   * 改成一块：虚线框本来就是 `items-center justify-center`，插入位放进去就落在框的
+   * 正中，而框是 `flex-1` 铺满整行，框的正中就是「容器线中央」——作者要的那个位置。
+   * 提示语让开中心那一格，钉在按钮下方。
+   */
+  if (nodes.length === 0) {
+    return (
+      <div className="min-h-[232px] min-w-0 overflow-x-auto px-1 pb-3 pt-3"><div className="relative flex w-max min-w-full items-stretch justify-center"><span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-[#d4c6b8]" />
+        <div className="relative flex min-w-[240px] flex-1 items-center justify-center rounded-2xl border border-dashed border-[#d8cfc4] bg-white/45">
+          <InsertSlot edge position={0} active={dragSlot === 0} onInsert={() => onInsert?.(0)} onDragOver={() => onDragSlot?.(0)} onDrop={(nodeId) => onDrop?.(nodeId, 0)} />
+          <span className="pointer-events-none absolute left-1/2 top-[calc(50%+22px)] -translate-x-1/2 whitespace-nowrap text-[13px] text-[#a0958a]">从这里开始添加节点</span>
+        </div>
+      </div></div>
+    );
+  }
   return (
     <div className="min-h-[232px] min-w-0 overflow-x-auto px-1 pb-3 pt-3"><div className="relative flex w-max min-w-full items-stretch justify-center"><span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-[#d4c6b8]" />
       <InsertSlot edge position={0} active={dragSlot === 0} onInsert={() => onInsert?.(0)} onDragOver={() => onDragSlot?.(0)} onDrop={(nodeId) => onDrop?.(nodeId, 0)} />
       {nodes.map((node, index) => <Fragment key={node.id}><NodeCard currentWork={currentWork} node={node} dragging={draggingId === node.id} selected={selectedId === node.id} onSelect={() => onSelect(node)} onDrill={() => onDrill(node)} onDelete={onDelete ? () => onDelete(node) : undefined} onDragStart={() => onDragStart?.(node)} onDragEnd={onDragEnd} /><InsertSlot edge={index === nodes.length - 1} position={index + 1} active={dragSlot === index + 1 && draggingId !== null} onInsert={() => onInsert?.(index + 1)} onDragOver={() => onDragSlot?.(index + 1)} onDrop={(nodeId) => onDrop?.(nodeId, index + 1)} /></Fragment>)}
-      {nodes.length === 0 && <div className="flex min-w-[240px] flex-1 items-center justify-center rounded-2xl border border-dashed border-[#d8cfc4] bg-white/45 text-[13px] text-[#a0958a]">从这里开始添加节点</div>}
     </div></div>
   );
 }
@@ -594,34 +1439,135 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
   );
 }
 
+/**
+ * 删这一条故事线之前，先把代价摆到作者眼前。
+ *
+ * 版式照删章那一处（`VolumesWorkbench` 的 `confirmDeleteChapter`）：标题、空行、
+ * 「会受影响：」、缩进两格的那几行数、空行、一句收尾。
+ *
+ * **这里只念两个数，而且 0 的那一行不印——和删章那处正好相反。** 删线模型现在
+ * 只含真实级联的两级；节拍与协作脉络没有通到故事线的路径，压根不在回包里。剩下两
+ * 个数是一条链上的两级：节点没了，挂在节点身上的那些对应才跟着没。节点是
+ *   0 的时候对应必然也是 0，两行一起印等于把同一句话说两遍。删章那四个数是四种互
+ *   相独立的后果，所以那边 0 也有信息量，这边没有。
+ *
+ * 两个数都是 0（空线）就明说这一句，别留一个「会受影响：」下面空着。
+ *
+ * `impact` 是 `null` 表示这一次没能算出来（预检读失败）。**不许当成 0 放行，也不
+ * 拦住不让删**——摆确认，在这一格里明说这次没算出来，同 `confirmDeleteChapter`。
+ */
+function confirmDeleteLine(
+  title: string,
+  impact: StoryLineDeleteImpact | null,
+): boolean {
+  const counted =
+    impact === null
+      ? null
+      : [
+          impact.planNodes > 0
+            ? `  ${impact.planNodes} 个计划节点会跟着删掉`
+            : null,
+          impact.textRefs > 0 ? `  ${impact.textRefs} 处对应正文会消失` : null,
+        ].filter((line): line is string => line !== null);
+  const affected =
+    counted === null
+      ? ["  这次没能算出来会带走多少东西。"]
+      : counted.length === 0
+        ? ["  这条线上还没有节点。"]
+        : counted;
+  return window.confirm(
+    [
+      `删除「${title}」？`,
+      "",
+      "会受影响：",
+      ...affected,
+      "",
+      "正文本身不删，消失的是节点与正文之间的那条对应。",
+    ].join("\n"),
+  );
+}
+
 function PlanWorkbench() {
   const session = useSession();
-  const openPicker = usePicker();
   const currentWork = session.planWork;
-  const [lineFilter, setLineFilter] = useState(session.lineId);
-  /**
-   * What ⟳此刻 found when it could not simply drill: either nothing in the
-   * whole book covers the caret, or what does is on another line. Held rather
-   * than flashed — a notice nobody can read is not an answer.
-   *
-   * The line is recorded rather than read back live: it is the line the author
-   * pressed the button on, and switching lines afterwards would otherwise
-   * rewrite the sentence into one that is no longer true.
-   */
-  const [nowMiss, setNowMiss] = useState<{
-    nodeId: string | null;
-    lineTitle: string;
-  } | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragSlot, setDragSlot] = useState<number | null>(null);
   const [dragPreview, setDragPreview] = useState<{ nodeId: string; x: number; y: number } | null>(null);
   const focusNode = session.planFocusId ? nodeById(currentWork, session.planFocusId) : undefined;
-  const activeLineId = focusNode?.lineId ?? lineFilter;
-  const currentNodes = focusNode ? childrenOf(currentWork, focusNode) : rootNodesOf(currentWork, activeLineId);
-  const layers = ancestorLayers(currentWork, focusNode, activeLineId);
+  /**
+   * 「现在在哪条线上」只有一个来源：会话（AC9）。
+   *
+   * 这里原本另有一份 `lineFilter`，只在挂载时拿 `session.lineId` 起个头。两处
+   * 切线的地方（线的胶囊、`selectFromTree`）一直是两个 setter 成对调的，所以它
+   * 看着像同一件事——直到**这一波多出了第三个切线的人**：走引导建线的
+   * `createStoryLine` 只调得到会话那一份，计划页那一份留在 `null`，于是线建成
+   * 了、`insert` 照旧一个请求都不发。**同步一份新状态治的是这一个入口，删掉
+   * 那份状态治的是往后每一个入口**，所以删。
+   */
+  const activeLineId = focusNode?.lineId ?? session.lineId;
+  /**
+   * 左栏那排胶囊现在还管一件事：**下面只列哪一条线**（作者 2026-09-09）。
+   * `null` 就是那颗「全部」，一条不滤。
+   *
+   * **这是左栏自己的一份状态，不是 `session.lineId` 换了含义。** 会话那一份回答的
+   * 是「作者正在排哪条线」——中间那一栏、面包屑、插入位发不发请求，全挂在它身上；
+   * 这一份回答的是「左边这棵树现在收到多窄」。把过滤搭在 `lineId` 上，等于让「我
+   * 只想看这一条」顺手改掉了「我正在排哪一条」。
+   *
+   * 生效条件里多一句 `railFilter === activeLineId`，不是把两份状态又粘回一起，是
+   * **过滤只跟着作者走**：点胶囊两样一起动，所以平时它们本来就相等；会分家只有两
+   * 种时候——新建了一条线（`createStoryLine` 当场把 `lineId` 指过去）、和刚删掉了
+   * 被滤住的那一条（落到接任的那条线上）。这两种时候过滤必须自己松开，否则作者刚
+   * 建的线不在屏幕上，而他按的是「新建故事线」。
+   */
+  const [railFilter, setRailFilter] = useState<string | null>(null);
+  const railLineId = railFilter === activeLineId ? railFilter : null;
+  const shownLines =
+    railLineId === null
+      ? currentWork.lines
+      : currentWork.lines.filter((line) => line.id === railLineId);
+  /**
+   * 胶囊的三种样子。深色那一件是**过滤选中**——一排胶囊里只该有一件深的，否则
+   * 「全部」和「就这一条」在屏幕上长得一样。
+   *
+   * 中间那一件是「全部」时给当前这条线留的一道细环：不滤的时候没有深色胶囊说话
+   * 了，而「中间那栏正在排哪条线」这件事不能因此从屏幕上消失。
+   */
+  const capsuleTone = (lineId: string | null): string => {
+    if (railLineId === lineId) return "bg-[#172c2a] text-[#f6e7b0] shadow-sm";
+    if (lineId !== null && railLineId === null && activeLineId === lineId)
+      return "bg-white text-[#756b62] ring-2 ring-[#c8b9a8]";
+    return "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]";
+  };
+  const goToLine = (lineId: string) => {
+    session.setLineId(lineId);
+    session.setPlanFocus(null);
+    session.setNodeId(rootNodesOf(currentWork, lineId)[0]?.id ?? null);
+  };
+  /**
+   * 渲染边界。`activeLineId` 是 null 就是「这个包还没有线」，而读这一半照旧要一个
+   * id：`rootNodesOf` 拿一个没有线认领的 id 回来就是空的，正是「没有选中」该有的
+   * 样子。写那一半不能照办 —— 见 `insert`。
+   */
+  const shownLineId = activeLineId ?? "";
+  const currentNodes = focusNode ? childrenOf(currentWork, focusNode) : rootNodesOf(currentWork, shownLineId);
+  const layers = ancestorLayers(currentWork, focusNode, shownLineId);
   const selectedNode = nodeById(currentWork, session.nodeId ?? "") ?? currentNodes[0] ?? focusNode;
   const confirmDelete = (node: PlanNode) => {
     if (window.confirm(`删除「${node.title}」及其全部子节点？`)) session.deletePlanNode(node.id);
+  };
+  /**
+   * 删线走的是**带预检的那条路**：先问后端这一刀会带走多少东西，拿到数再摆确认。
+   * 数是后端那两条 `ON DELETE CASCADE` 说了算的，这一端自己数一遍就是把同一条规矩
+   * 抄成两份——理由写在 `fetchStoryLineDeleteImpact` 头上。
+   *
+   * 落在哪条线上由会话那边一并安排（见 `session.deleteStoryLine`）；左栏的过滤不
+   * 用在这里收，`railLineId` 那一句自己会松开。
+   */
+  const deleteLine = (line: { id: string; title: string }) => {
+    void session.deleteStoryLine(line.id, (impact) =>
+      confirmDeleteLine(line.title, impact),
+    );
   };
   const selectNode = (node: PlanNode) => session.setNodeId(node.id);
   const goToLayer = (node?: PlanNode) => {
@@ -630,12 +1576,20 @@ function PlanWorkbench() {
       session.setNodeId(node.id);
       return;
     }
-    const roots = rootNodesOf(currentWork, activeLineId);
+    const roots = rootNodesOf(currentWork, shownLineId);
     session.setPlanFocus(null);
     session.setNodeId(roots[0]?.id ?? null);
   };
   const drill = (node: PlanNode) => { if (session.planFocusId !== null && node.id === session.planFocusId) { goToLayer(node); return; } session.ensureChildAndDrill(node.id); };
-  const insert = (position: number) => session.insertPlanNode(activeLineId, focusNode?.id ?? null, position);
+  /**
+   * 写入边界。空包上这个插入位照旧渲染（岔路 E-甲），但没有故事线时**一个请求都
+   * 不发**：`""` 不是包里可能存在的 id，后端 `_validate_id` 直接拒，发出去只会换回
+   * 一个 404。下一步在左边那句引导里。
+   */
+  const insert = (position: number) => {
+    if (activeLineId === null) return;
+    session.insertPlanNode(activeLineId, focusNode?.id ?? null, position);
+  };
   const handleDrop = (nodeId: string, position: number) => { session.reorderPlanNode(nodeId, position); setDraggingId(null); setDragSlot(null); setDragPreview(null); };
   useEffect(() => {
     if (!draggingId) return;
@@ -647,111 +1601,86 @@ function PlanWorkbench() {
   }, [draggingId]);
   const dragNode = dragPreview ? nodeById(currentWork, dragPreview.nodeId) : undefined;
   const selectFromTree = (node: PlanNode) => {
-    setLineFilter(node.lineId);
     session.setLineId(node.lineId);
     session.setPlanFocus(node.parentId);
     session.setNodeId(node.id);
   };
 
   /**
-   * 「我正写的这一段，对应哪个计划节点」.
+   * 「我正写的这一段，对应哪个计划节点」——树里常驻高亮的就是它。
    *
    * The app already decided this when it worked out 此刻, so this reads that
-   * decision rather than taking a second one. Three answers, three different
-   * things to do: drill to it; say this line has nothing here and offer the
-   * way to what does; or, when two nodes cover the passage and disagree about
-   * when it happens, ask — there is no answer to jump to, only a question.
+   * decision rather than taking a second one.
+   *
+   * 在这里算一次再往下传，不在 `NodeTree` 里按节点算：`planNodeAtCaret` 每次
+   * 都要走一遍全书，按节点算就是 O(节点数) 次全书遍历。
+   *
+   * 只认 `one`。`several` 是「两个节点覆盖了这一段、却对它发生在什么时候各执
+   * 一词」——那没有一个可以高亮的答案，两行都点亮等于替作者把分歧说成了共识。
+   * `none` 同理：没有对应的节点，就没有高亮，也不出任何提示。
+   *
+   * With no chapter there is no 这一段 to find a node for, and `""` is a
+   * chapter id nothing covers — the answer comes back `none`, which is right.
    */
-  const goToNowNode = () => {
-    // With no chapter there is no 这一段 to find a node for; the answer is
-    // 「没有」, which the miss note below already knows how to say.
-    const answer = planNodeAtCaret(currentWork, {
-      chapterId: session.chapterId ?? "",
-      beatId: session.beatId,
-    });
+  const caretAnswer = planNodeAtCaret(currentWork, {
+    chapterId: session.chapterId ?? "",
+    beatId: session.beatId,
+  });
+  const caretNodeId = caretAnswer.kind === "one" ? caretAnswer.nodeId : null;
 
-    if (answer.kind === "several") {
-      setNowMiss(null);
-      openPicker({
-        kind: "planNode",
-        title: "这一段对应到哪个计划节点？",
-        choices: answer.choices,
-        current: session.nodeId,
-        onPick: (nodeId) => {
-          const picked = nodeById(currentWork, nodeId);
-          if (picked) selectFromTree(picked);
-        },
-      });
-      return;
-    }
-
-    const lineTitle =
-      currentWork.lines.find((line) => line.id === activeLineId)?.title ??
-      "本线";
-    const found =
-      answer.kind === "one" ? nodeById(currentWork, answer.nodeId) : undefined;
-    if (!found) {
-      setNowMiss({ nodeId: null, lineTitle });
-      return;
-    }
-    if (found.lineId !== activeLineId) {
-      setNowMiss({ nodeId: found.id, lineTitle });
-      return;
-    }
-    setNowMiss(null);
-    selectFromTree(found);
-  };
-
-  const missNode = nowMiss?.nodeId
-    ? nodeById(currentWork, nowMiss.nodeId)
-    : undefined;
   return (
     <>
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#f7f3ee]"><PlanHeader />{session.planPane === "timeline" ? <TimelineSurface /> : session.planPane === "chronology" ? <ChronologySurface /> : <><div className="grid min-h-0 flex-1 grid-cols-[272px_minmax(420px,1fr)_348px] overflow-x-auto">
-      <aside className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 py-5"><div className="mb-4 flex flex-wrap items-center gap-2"><Kicker className="mr-1 text-[#a0958a]">线</Kicker>{currentWork.lines.map((line) => <button key={line.id} type="button" onClick={() => { setNowMiss(null); setLineFilter(line.id); session.setLineId(line.id); session.setPlanFocus(null); session.setNodeId(rootNodesOf(currentWork, line.id)[0]?.id ?? null); }} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition ${activeLineId === line.id ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]"}`}><span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: line.color }} />{line.title}</button>)}</div>
-      <div className="mb-4">
-        <button
-          type="button"
-          aria-label="跳到此刻对应的计划节点"
-          onClick={goToNowNode}
-          className="rounded-lg bg-white px-3 py-1.5 text-[12px] text-[#9a5a00] shadow-sm ring-1 ring-[#e4ddd5] transition hover:ring-[#d7c4a8]"
-        >
-          ⟳ 此刻
-        </button>
-        {nowMiss && (
-          <div
-            role="status"
-            className="mt-2 rounded-xl border border-[#ecd8bd] bg-[#fff8e8] p-3 text-[12px] leading-4 text-[#8b6c42]"
-          >
-            {missNode ? (
-              <>
-                <span>「{nowMiss.lineTitle}」上没有节点对应到这里。</span>
-                {/* 来源节点在别的线上，所以给的是入口而不是直接跳——换线是
-                    作者的决定，不该由一个按钮替他做。 */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNowMiss(null);
-                    selectFromTree(missNode);
-                  }}
-                  className="mt-1.5 flex w-full items-center gap-1.5 rounded-lg bg-white px-2 py-1.5 text-left text-[12px] text-[#9a5a00] ring-1 ring-[#e4ddd5] transition hover:ring-[#d7c4a8]"
-                >
-                  <span className="min-w-0 flex-1 truncate">
-                    跳到 {planNodeNumberLabel(currentWork, missNode.id)} {missNode.title}
-                  </span>
-                  <Glyph name="arrow" />
-                </button>
-              </>
-            ) : (
-              <span>没有任何计划节点对应到这里。</span>
-            )}
-          </div>
-        )}
-      </div>
-      <div className="mb-5 rounded-2xl border border-[#e4ddd5] bg-[#fffdf9]/80 px-3.5 py-3 text-[12px] leading-5 text-[#80756b] shadow-[0_3px_12px_rgba(73,58,43,0.03)]">最深的一层在线上编辑；上面每一层都留着，只用于参考和导航。</div>{currentWork.lines.map((line) => <section key={line.id} className="mb-7"><div className="mb-2.5 flex items-center gap-2 px-1 text-[13px] font-semibold text-[#504840]"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: line.color }} />{line.title}<span className="text-[11px] font-normal text-[#aaa095]">{currentWork.nodes.filter((node) => node.lineId === line.id).length}</span></div>{rootNodesOf(currentWork, line.id).map((node) => <NodeTree key={node.id} node={node} onSelect={selectFromTree} />)}</section>)}</aside>
-      <main className="min-h-0 min-w-0 overflow-y-auto border-r border-[#e0d7ce] bg-[#f8f5f0] px-6 py-5"><PlanBreadcrumb currentWork={currentWork} lineId={activeLineId} focusNode={focusNode} onLine={() => goToLayer()} onNode={(node) => goToLayer(node)} />{layers.map((layer) => <div key={layer.id} data-testid="ancestor-layer" className="mb-3 rounded-2xl border border-[#e6ddd3] bg-[#f1ece6] px-4 pb-1 pt-3 shadow-[0_3px_12px_rgba(73,58,43,0.03)]"><div className="flex items-center justify-between"><div className="text-[13px] text-[#8a7f74]">{layer.title}</div><span className="rounded-full bg-[#e8e0d7] px-2 py-1 text-[11px] text-[#a29589]">参考与导航</span></div><NodeChain currentWork={currentWork} nodes={layer.nodes} context ownerId={layer.id} selectedId={layer.id} onSelect={(node) => goToLayer(node)} onDrill={(node) => { if (node.id === layer.id) goToLayer(node); else session.ensureChildAndDrill(node.id); }} /></div>)}<section className="rounded-2xl border border-[#e5ddd4] bg-[#fffdf9] p-4 shadow-[0_5px_18px_rgba(73,58,43,0.05)]"><div className="mb-2 flex items-end justify-between"><div><Kicker className="text-[#a0958a]">当前层</Kicker><div className="mt-1 text-[14px] font-medium text-[#4f4842]">{focusNode ? `${focusNode.title}的拆解` : `${currentWork.lines.find((line) => line.id === activeLineId)?.title ?? "故事线"} · 根层`}</div></div><div className="rounded-full bg-[#f3eee7] px-2.5 py-1 text-[12px] text-[#aa9e93]">{currentNodes.length} 个节点</div></div><NodeChain currentWork={currentWork} nodes={currentNodes} selectedId={session.nodeId} onSelect={selectNode} onDrill={drill} onDelete={confirmDelete} onInsert={insert} draggingId={draggingId} dragSlot={dragSlot} onDragSlot={setDragSlot} onDrop={handleDrop} onDragStart={(node) => { setDraggingId(node.id); setDragSlot(null); }} onDragEnd={() => { setDraggingId(null); setDragSlot(null); setDragPreview(null); }} /></section></main>
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#f7f3ee]">{session.planPane === "timeline" ? <TimelineSurface /> : session.planPane === "chronology" ? <ChronologySurface /> : session.planPane === "volumes" ? <VolumesSurface /> : <><div className="grid min-h-0 flex-1 grid-cols-[272px_minmax(420px,1fr)_348px] overflow-x-auto">
+      <aside aria-label="故事线" className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 py-5"><div className="mb-4 flex flex-wrap items-center gap-2"><Kicker className="mr-1 text-[#a0958a]">线</Kicker>
+      {/* 「全部」摆在最左边，**不带颜色点**（作者 2026-09-09 的原话）：点是「这是哪
+          一条线」的记号，给它一个点，它就成了名单上的第 N+1 条线。 */}
+      <button type="button" aria-pressed={railLineId === null} onClick={() => setRailFilter(null)} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition ${capsuleTone(null)}`}>全部</button>
+      {currentWork.lines.map((line) => <button key={line.id} type="button" aria-pressed={railLineId === line.id} onClick={() => { setRailFilter(line.id); goToLine(line.id); }} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition ${capsuleTone(line.id)}`}><span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: line.color }} />{line.title}</button>)}</div>
+      {/* 建线的常驻入口（AC3）。同一个控件也摆在空包的结构树里，见 `Onboarding.tsx`。 */}
+      <NewStoryLineField className="mb-4" />
+      {shownLines.map((line) => <section key={line.id} className="mb-7"><div className="group mb-2.5 flex items-center gap-2 px-1 text-[13px] font-semibold text-[#504840]"><span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: line.color }} /><span className="min-w-0 truncate">{line.title}</span><span className="text-[11px] font-normal text-[#aaa095]">{currentWork.nodes.filter((node) => node.lineId === line.id).length}</span>
+      {/* 删线摆在标题这一行的**末尾**，不摆在上面那颗胶囊上（作者 2026-09-09 指的是
+          「左侧栏故事线标题旁」）。胶囊那一排现在是过滤器，把删混进去，一次滑过去
+          点过滤就可能删掉一条线。平时淡着，指到这一行才实。 */}
+      <button type="button" aria-label={`删除故事线「${line.title}」`} onClick={() => deleteLine(line)} className="ml-auto grid h-5 w-5 shrink-0 place-items-center rounded-md text-[#bdb2a6] opacity-0 transition hover:bg-white hover:text-[#a03c2e] focus-visible:opacity-100 group-hover:opacity-100"><Glyph name="close" /></button></div>{rootNodesOf(currentWork, line.id).map((node) => <NodeTree key={node.id} node={node} caretNodeId={caretNodeId} onSelect={selectFromTree} />)}</section>)}</aside>
+      <main className="min-h-0 min-w-0 overflow-y-auto border-r border-[#e0d7ce] bg-[#f8f5f0] px-6 py-5"><PlanBreadcrumb currentWork={currentWork} lineId={shownLineId} focusNode={focusNode} onLine={() => goToLayer()} onNode={(node) => goToLayer(node)} />{layers.map((layer) => <div key={layer.id} data-testid="ancestor-layer" className="mb-3 rounded-2xl border border-[#e6ddd3] bg-[#f1ece6] px-4 pb-1 pt-3 shadow-[0_3px_12px_rgba(73,58,43,0.03)]"><div className="flex items-center justify-between"><div className="text-[13px] text-[#8a7f74]">{layer.title}</div><span className="rounded-full bg-[#e8e0d7] px-2 py-1 text-[11px] text-[#a29589]">参考与导航</span></div><NodeChain currentWork={currentWork} nodes={layer.nodes} context ownerId={layer.id} selectedId={layer.id} onSelect={(node) => goToLayer(node)} onDrill={(node) => { if (node.id === layer.id) goToLayer(node); else session.ensureChildAndDrill(node.id); }} /></div>)}<section className="rounded-2xl border border-[#e5ddd4] bg-[#fffdf9] p-4 shadow-[0_5px_18px_rgba(73,58,43,0.05)]"><div className="mb-2 flex items-end justify-between"><div><Kicker className="text-[#a0958a]">当前层</Kicker><div className="mt-1 text-[14px] font-medium text-[#4f4842]">{focusNode ? `${focusNode.title}的拆解` : `${currentWork.lines.find((line) => line.id === activeLineId)?.title ?? "故事线"} · 根层`}</div></div><div className="rounded-full bg-[#f3eee7] px-2.5 py-1 text-[12px] text-[#aa9e93]">{currentNodes.length} 个节点</div></div>
+      {/* 岔路 E-甲 的后半句。插入位照旧渲染、按下去一个请求都不发（见 `insert`），
+          于是屏幕上必须有话说清楚**为什么什么都没发生**——否则静默的空操作和
+          悄悄失败的写入，在作者眼里是同一个样子。 */}
+      {activeLineId === null && <p className="mb-2 rounded-xl border border-dashed border-[#d8cfc4] bg-[#f7f3ee] px-3 py-2 text-[12px] leading-5 text-[#a0958a]">这个包还没有故事线，插入位按下去不会有节点落下来。先在左边〔新建故事线〕建一条。</p>}
+      <NodeChain currentWork={currentWork} nodes={currentNodes} selectedId={session.nodeId} onSelect={selectNode} onDrill={drill} onDelete={confirmDelete} onInsert={insert} draggingId={draggingId} dragSlot={dragSlot} onDragSlot={setDragSlot} onDrop={handleDrop} onDragStart={(node) => { setDraggingId(node.id); setDragSlot(null); }} onDragEnd={() => { setDraggingId(null); setDragSlot(null); setDragPreview(null); }} /></section></main>
       <div className="min-h-0 overflow-y-auto bg-[#f3eee8] px-5 py-5">{selectedNode ? <PlanDetails currentWork={currentWork} node={selectedNode} onDelete={confirmDelete} /> : <div className="rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 p-6 text-[13px] text-[#a0958a]">先在线上添加一个节点。</div>}</div>
       </div></>}</div>
+      {/* ~~这台侧边栏原来有一块 `header`：`SidebarHeader kicker="此刻"` 里摆着
+          `ChangePreviewBanner` 和 `NowSidebarBlock`。~~ 2026-09-10 作者整块裁掉
+          （「选2，整块删掉，连抬头一起」），理由抄在 `useNowDrifts` 头上。
+          `header` 本来就是可选的，不给就一个字都不画。
+
+          **跟着没的还有这一页上的「退出预览」那条横幅**：它就挂在这块抬头里。
+          出口没有丢——`toggleChangePreview` 对同一条同一章再点一次就是熄灭并
+          当场 return，而那条提议卡长在「协作」里、三个页面都挂。所以这一页退出
+          预览的路是「再点一下那条点亮着的提议」。 */}
+      <UnifiedSidebar
+        sections={[
+          /*
+           * 作者 2026-09-09：「现在三个页面上共享页边协作的内容」，「正在参考」
+           * 「跟着一起过去」。同两行，同一份，见 `collabSection` / `contextSection`；
+           * 顺序照 2026-09-07 那条裁决——协作在上，正在参考在下。
+           *
+           * 这里上一版排的是「变更清单」那一段（当时的裁决是「清单三个页面都在」）。
+           * 那一段整格撤了：提议今天就长在「协作」里 `propose_*` 那一轮底下（见
+           * `CollabTab` 的 `renderProposedItem`），紧挨着提它的那句话；同一栏里再摆一份
+           * 整本的清单，是同一件事说两遍。
+           *
+           * 更上面原来还有一段「视图」，四个版图按钮摆在侧栏里；作者 2026-09-07 把
+           * 版图切换整合进顶栏，那一段整段撤掉了。
+           */
+          collabSection(),
+          contextSection(),
+        ]}
+      />
+      </div>
       {dragPreview && dragNode && createPortal(
         <div
           aria-hidden="true"
@@ -830,11 +1759,8 @@ function ConceptCard({
         }
       />
 
-      <RelationSection
-        currentWork={currentWork}
-        concept={concept}
-        viewingId={session.worldTimeId}
-      />
+      {/* 标注 6：关系区搬进侧边栏，卡片这里不再画 —— 否则同一份关系会在卡片和
+          侧边栏里各出现一次。 */}
     </>
   );
 }
@@ -1240,23 +2166,56 @@ function EmptyMaterialPane() {
 }
 
 /**
- * What a failed write looks like. It is here rather than in the top bar
- * because 资料 is the only slice that writes at all (parent design 3.4 stage
- * 1): a whole-app indicator would be claiming something about the surfaces
- * that still keep everything in memory. When the rest of stage 1 lands, this
- * moves up to the shell and the top bar's green dot stops being a decoration.
+ * 顶栏那颗点滚过来的落点。写在一处，好让它**不是某一片的私产**。
+ *
+ * 用 id 而不是把 ref 一路传下去：横条挂在外壳上，点在顶栏里，两者中间隔着三个
+ * 界面——为一次滚动穿一条 ref 通道，是让整棵树认识一件只有这两个地方在乎的事。
+ */
+const WRITE_ERROR_ANCHOR = "write-error-notice";
+
+/**
+ * What a failed write looks like — the whole sentence, assembled once in
+ * `api/writeQueue.ts` and handed over ready to show. Nothing here composes
+ * wording of its own: a second copy reads right the day it is written and
+ * quietly parts company with the first afterwards.
+ *
+ * **它挂在外壳上，四片共用一条**（design.md 4.2）。原先它只在资料页里，那时资料
+ * 是唯一会写盘的一片；现在卡片也接上了链，波 2/3/4 跟着接——把它留在资料页，等于
+ * 「设定卡没存住」这句话只有翻到资料页才看得见，而作者根本不会翻过去。
+ *
+ * 顶栏那颗点已经不是装饰了（见 `SaveDot`）。两者说的不是同一件事，所以两个都
+ * 留着：点说的是「现在整体处于哪一档」，横条说的是「刚才那一笔具体怎么了、你
+ * 的东西还在不在」。
  */
 function WriteErrorNotice() {
   const session = useSession();
   if (session.writeError === null) return null;
   return (
     <div
+      id={WRITE_ERROR_ANCHOR}
       role="alert"
-      className="mb-6 flex items-start gap-3 rounded-xl border border-[#e0c0b6] bg-[#fbf0ec] px-4 py-3"
+      className="mx-6 mt-4 flex shrink-0 items-start gap-3 rounded-xl border border-[#e0c0b6] bg-[#fbf0ec] px-4 py-3"
     >
       <span className="flex-1 text-[13px] leading-6 text-[#8f4a3c]">
         {session.writeError}
       </span>
+      {/**
+       * 「重试保存」排在「知道了」左边：重试是主动作，关掉是退路。
+       *
+       * **只在真有东西可重发时才画。** 绝大多数写入失败走的是回滚——合并器当场
+       * 被清空，这时候摆一颗按钮出来，按下去只会静默地什么都不发生，读屏用户听
+       * 到的却是「……按钮」。同一个道理在这个文件的顶栏那颗点上已经吃过一次亏
+       * （见 `saveStatus.test.tsx` 里「知道了」之后不再承诺带谁去看那句话）。
+       */}
+      {session.retryWrite !== null && (
+        <button
+          type="button"
+          onClick={session.retryWrite}
+          className="shrink-0 rounded-lg px-2 py-1 text-[12px] text-[#a4685c] transition hover:bg-[#f2e0da]"
+        >
+          {RETRY_SAVE_ACTION}
+        </button>
+      )}
       <button
         type="button"
         onClick={session.dismissWriteError}
@@ -1337,8 +2296,6 @@ function WorldWorkbench() {
   const concept: Concept | undefined = currentWork.concepts.find((item) => item.id === session.conceptId) ?? currentWork.concepts[0];
   const material: Material | undefined = currentWork.materials.find((item) => item.id === session.materialId) ?? currentWork.materials[0];
   const relation = currentWork.relations.find((item) => item.id === session.relationId);
-  const settingMatches = currentWork.concepts.filter((item) => `${item.title}${item.type}${item.description}`.includes(query));
-  const settingCount = settingMatches.length + currentWork.relations.length;
   const materialMatches = currentWork.materials.filter((item) => `${item.title}${item.body}${item.useWhen}`.includes(query));
 
   /**
@@ -1363,20 +2320,123 @@ function WorldWorkbench() {
       session.deleteMaterial(material.id);
   };
 
-  return <div className="min-h-0 flex-1 overflow-y-auto bg-[#f7f3ee]"><div className="flex items-end justify-between border-b border-[#d8cfc4] bg-[#fbfaf7] px-8 pb-4 pt-7"><div><Kicker className="text-[#a0958a]">世界之内 · 世界之外</Kicker><h1 className="mt-2 font-serif text-[30px] font-semibold text-[#2d3733]">世界观</h1><p className="mt-1 text-[13px] text-[#958a80]">设定是故事世界里成立的概念；资料是作者保留的外部材料。</p></div><div className="flex shrink-0 items-center gap-2">{session.worldPane === "setting" ? <><button type="button" onClick={removeOpenCard} className="rounded-lg bg-[#a66060] px-3 py-2 text-[13px] text-white transition hover:bg-[#8f5252]">删除条目</button><button type="button" onClick={() => { session.setWorldPane("setting"); session.setConceptId(session.insertConcept()); }} className="rounded-lg bg-[#172c2a] px-3 py-2 text-[13px] text-[#f6e7b0]">＋ 新建设定</button></> : <>{material !== undefined && <button type="button" onClick={removeOpenMaterial} className="rounded-lg bg-[#a66060] px-3 py-2 text-[13px] text-white transition hover:bg-[#8f5252]">删除资料</button>}<button type="button" onClick={() => session.setMaterialId(session.insertMaterial())} className="rounded-lg bg-[#172c2a] px-3 py-2 text-[13px] text-[#f6e7b0]">＋ 新建资料</button></>}</div></div><div className="grid grid-cols-[340px_minmax(0,1fr)] gap-0"><aside className="border-r border-[#d8cfc4] p-6"><div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2"><Glyph name="search" className="text-[#a0958a]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索设定与资料" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none" /><span className="text-[12px] text-[#b2a79c]">⌘ K</span></div><div className="mt-7 flex items-center justify-between"><div className="flex gap-1 rounded-lg bg-[#ece7e0] p-1"><button type="button" onClick={() => session.setWorldPane("setting")} className={`rounded-md px-3 py-1.5 text-[13px] ${session.worldPane === "setting" ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278]"}`}>设定 <span className="ml-1 text-[12px]">{settingCount}</span></button><button type="button" onClick={() => session.setWorldPane("material")} className={`rounded-md px-3 py-1.5 text-[13px] ${session.worldPane === "material" ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278]"}`}>资料 <span className="ml-1 text-[12px]">{materialMatches.length}</span></button></div><TinyButton className="h-7 w-7 rounded-lg p-0 text-[#927044]"><Glyph name="filter" /></TinyButton></div>{session.worldPane === "setting" && <div className="mt-3 flex gap-1 rounded-lg bg-[#f2eee8] p-1">{SETTING_VIEWS.map((view) => <button key={view.id} type="button" onClick={() => session.setSettingView(view.id)} className={`flex-1 rounded-md px-2 py-1 text-[12px] transition ${session.settingView === view.id ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278] hover:text-[#5a5149]"}`}>{view.label}</button>)}</div>}<div className="mt-5 space-y-1">{session.worldPane === "setting" ? <SettingList currentWork={currentWork} query={query} /> : materialMatches.map((item) => <button type="button" key={item.id} onClick={() => session.setMaterialId(item.id)} className={`group flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left ${item.id === material?.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 rounded-full bg-[#c59a62]" /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]">{item.title}</span><span className="mt-1 block line-clamp-1 text-[12px] text-[#a2978d]">{item.useWhen}</span></span><Glyph name="arrow" className="text-[#bdb1a5] opacity-0 group-hover:opacity-100" /></button>)}</div></aside><section className="min-h-[calc(100vh-155px)] bg-[#fffdf9] px-12 py-9"><div className="mx-auto max-w-[760px]">{session.worldPane === "setting" ? (session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <ConceptCard currentWork={currentWork} concept={concept} />) : <><WriteErrorNotice />{material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} />}</>}</div></section></div></div>;
+  // 右边那一栏正开着一张概念卡时，关系区才有主语。这个判断必须和下面决定画
+  // `ConceptCard` 的那个三元一致 —— 不一致就会出现「侧边栏在讲某张卡的关系，
+  // 而那张卡并不在屏幕上」。
+  const showingConcept =
+    session.worldPane === "setting" &&
+    !(session.settingView === "relation" && relation !== undefined) &&
+    concept !== undefined;
+
+  const worldSections: SidebarSection[] = [
+    {
+      id: "world-actions",
+      title: "条目",
+      hint:
+        session.worldPane === "setting"
+          ? "原来在页顶横栏右边的增删。删除针对右边正开着的那一条。"
+          : "原来在页顶横栏右边的增删。删除针对右边正开着的那一份资料。",
+      body:
+        session.worldPane === "setting" ? (
+          <div className="space-y-1.5">
+            <SidebarRowButton
+              label="＋ 新建设定"
+              tone="primary"
+              onClick={() => {
+                session.setWorldPane("setting");
+                session.setConceptId(session.insertConcept());
+              }}
+            />
+            <SidebarRowButton
+              label="删除条目"
+              tone="danger"
+              onClick={removeOpenCard}
+            />
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            <SidebarRowButton
+              label="＋ 新建资料"
+              tone="primary"
+              onClick={() => session.setMaterialId(session.insertMaterial())}
+            />
+            {material !== undefined && (
+              <SidebarRowButton
+                label="删除资料"
+                tone="danger"
+                onClick={removeOpenMaterial}
+              />
+            )}
+          </div>
+        ),
+    },
+  ];
+
+  // 标注 6：关系区从概念卡里搬到这里。没有概念卡时整段不出现 —— 一个空的
+  // 「关系 0」会让作者以为这张卡没有关系，而实际上根本没有「这张卡」。
+  if (showingConcept && concept !== undefined) {
+    worldSections.push({
+      id: "world-relations",
+      title: "关系",
+      badge: relationsOf(currentWork, concept.id).length,
+      body: (
+        <RelationSection
+          currentWork={currentWork}
+          concept={concept}
+          viewingId={session.worldTimeId}
+        />
+      ),
+    });
+  }
+
+  // 作者 2026-09-09：「现在三个页面上共享页边协作的内容」，「正在参考」「跟着一起
+  // 过去」。同两行，同一份，见 `collabSection` / `contextSection`；协作在上、正在参考
+  // 在下，照 2026-09-07 那条裁决。
+  //
+  // 排在最后，理由和上一版一样：上面那两段说的都是右边那张卡，这两段说的是正文那一头
+  // 的事。上一版排在这个位置的是「变更清单」那一段，整格撤了——提议今天就长在「协作」
+  // 里 `propose_*` 那一轮底下（见 `CollabTab` 的 `renderProposedItem`），紧挨着提它的
+  // 那句话；同一栏里再摆一份整本的清单，是同一件事说两遍。
+  worldSections.push(collabSection(), contextSection());
+
+  return (
+    <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto bg-[#f7f3ee]">
+        {/* 标注 4：原来这里有一条横栏（「世界之内 · 世界之外」+ 说明文字 +
+            删除/新建两个按钮），整条删掉：说明文字不要，两个操作按钮改到侧边栏。
+            设定/资料 切换后来（2026-09-07）也从左列顶上搬去了顶栏，这里剩下的
+            〔概念 / 关系 / 此刻〕是设定卡自己的三格，留在原地。 */}
+        <div className="grid flex-1 grid-cols-[340px_minmax(0,1fr)] gap-0"><aside className="border-r border-[#d8cfc4] p-6"><div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2"><Glyph name="search" className="text-[#a0958a]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索设定与资料" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none" /><span className="text-[12px] text-[#b2a79c]">⌘ K</span></div><div className="mt-7 flex items-center justify-end"><TinyButton className="h-7 w-7 rounded-lg p-0 text-[#927044]"><Glyph name="filter" /></TinyButton></div>{session.worldPane === "setting" && <div className="mt-3 flex gap-1 rounded-lg bg-[#f2eee8] p-1">{SETTING_VIEWS.map((view) => <button key={view.id} type="button" onClick={() => session.setSettingView(view.id)} className={`flex-1 rounded-md px-2 py-1 text-[12px] transition ${session.settingView === view.id ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278] hover:text-[#5a5149]"}`}>{view.label}</button>)}</div>}<div className="mt-5 space-y-1">{session.worldPane === "setting" ? <SettingList currentWork={currentWork} query={query} /> : materialMatches.map((item) => <button type="button" key={item.id} onClick={() => session.setMaterialId(item.id)} className={`group flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left ${item.id === material?.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 rounded-full bg-[#c59a62]" /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]">{item.title}</span><span className="mt-1 block line-clamp-1 text-[12px] text-[#a2978d]">{item.useWhen}</span></span><Glyph name="arrow" className="text-[#bdb1a5] opacity-0 group-hover:opacity-100" /></button>)}</div></aside><section className="bg-[#fffdf9] px-12 py-9"><div className="mx-auto max-w-[760px]">{session.worldPane === "setting" ? (session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <ConceptCard currentWork={currentWork} concept={concept} />) : <>{material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} />}</>}</div></section></div>
+      </div>
+      <UnifiedSidebar
+        header={
+          <SidebarHeader kicker="此刻">
+            <ChangePreviewBanner />
+            <NowSidebarBlock />
+          </SidebarHeader>
+        }
+        sections={worldSections}
+      />
+    </div>
+  );
 }
 
 export function VariantA() {
   return (
     // The pickers belong to the workbench rather than the app shell: anything
     // that renders a surface needs them, including tests.
+    //
+    // 登场区间那道门包在里面：它要挡的两个落点（卡片上那颗按钮、变更清单里的
+    // 「采纳」）都在 workbench 里，而其中一个就是从 picker 的 `onPick` 回来的。
     <PickerHost>
-      <Workbench />
+      <ExistenceHost>
+        <Workbench />
+      </ExistenceHost>
     </PickerHost>
   );
 }
 
 function Workbench() {
   const session = useSession();
-  return <div className="flex h-full flex-col bg-[#f7f3ee] text-[#38332e]"><TopBar />{session.surface === "write" && <WriteWorkbench />}{session.surface === "plan" && <PlanWorkbench />}{session.surface === "world" && <WorldWorkbench />}</div>;
+  return <div className="flex h-full flex-col bg-[#f7f3ee] text-[#38332e]"><TopBar /><WriteErrorNotice />{session.surface === "write" && <WriteWorkbench />}{session.surface === "plan" && <PlanWorkbench />}{session.surface === "world" && <WorldWorkbench />}</div>;
 }

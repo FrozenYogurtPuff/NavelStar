@@ -1,0 +1,19 @@
+{
+  "//": "根 tsconfig 的 include 只有 src，e2e 因此完全在 npm run typecheck 的视野之外——verify 一个字都不用改。代价是这些文件没人类型检查，所以 npm run e2e 自己先跑一遍 tsc -p e2e/tsconfig.json。",
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "types": ["node"],
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "moduleDetection": "force",
+    "noEmit": true,
+    "strict": true,
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "noFallthroughCasesInSwitch": true
+  },
+  "include": ["."]
+}

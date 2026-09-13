@@ -1,0 +1,434 @@
+"""Persistence and lifecycle operations for author-reviewed change proposals."""
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal, get_args
+from uuid import uuid4
+
+from . import cards as _cards  # noqa: F401  # register card aggregate loader
+from .collab import _connect
+from .projection import version_at
+from .storage import load_work
+
+ChangeStatus = Literal["pending", "adopted", "rejected", "superseded", "stale"]
+
+
+def resolve_target(work: Mapping[str, Any], card_id: Any) -> tuple[str, dict[str, Any]]:
+    matches: list[tuple[str, dict[str, Any]]] = []
+    for family, key in (("concept", "concepts"), ("relation", "relations"), ("plan.node", "nodes")):
+        item = next((item for item in work.get(key, []) if item.get("id") == card_id), None)
+        if item is not None:
+            matches.append((family, item))
+    if not matches:
+        raise InvalidTarget("已知的设定卡和计划节点里都查不到这个 id")
+    if len(matches) > 1:
+        names = {"concept": "概念卡", "relation": "关系卡", "plan.node": "计划节点"}
+        raise InvalidTarget(f"这个 id 在{'、'.join(names[k] for k, _ in matches)}里都存在，不敢替你选")
+    return matches[0]
+STATUSES: frozenset[str] = frozenset(get_args(ChangeStatus))
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _status_check_sql() -> str:
+    values = ",".join("'" + status.replace("'", "''") + "'" for status in sorted(STATUSES))
+    return f"CHECK(status IN ({values}))"
+
+
+def _create_tables(conn: sqlite3.Connection) -> None:
+    check = _status_check_sql()
+    conn.executescript(
+        f"""
+        CREATE TABLE IF NOT EXISTS change_set (
+          id TEXT PRIMARY KEY,
+          thread_id TEXT NOT NULL,
+          round_id TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          status TEXT NOT NULL {check}
+        );
+        CREATE TABLE IF NOT EXISTS change_item (
+          id TEXT PRIMARY KEY,
+          set_id TEXT NOT NULL REFERENCES change_set(id) ON DELETE CASCADE,
+          position INTEGER NOT NULL,
+          kind TEXT NOT NULL,
+          target_json TEXT NOT NULL,
+          payload_json TEXT NOT NULL,
+          rationale TEXT NOT NULL,
+          base_json TEXT NOT NULL,
+          variant_group TEXT NOT NULL,
+          variant_index INTEGER NOT NULL,
+          edited_by_author INTEGER NOT NULL DEFAULT 0 CHECK(edited_by_author IN (0,1)),
+          status TEXT NOT NULL {check},
+          UNIQUE(set_id, position)
+        );
+        CREATE INDEX IF NOT EXISTS ix_change_set_thread ON change_set(thread_id, created_at);
+        CREATE INDEX IF NOT EXISTS ix_change_item_group ON change_item(variant_group, variant_index);
+        """
+    )
+
+
+def _table_status_values(conn: sqlite3.Connection, table: str) -> set[str]:
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)
+    ).fetchone()
+    sql = row[0] if row else None
+    marker = "CHECK(status IN ("
+    if sql is None or marker not in sql:
+        return set()
+    fragment = sql.split(marker, 1)[1].split(")", 1)[0]
+    return {value.strip().strip("'") for value in fragment.split(",")}
+
+
+def _migrate_status_checks(conn: sqlite3.Connection) -> None:
+    tables = ("change_set", "change_item")
+    if all(_table_status_values(conn, table) == STATUSES for table in tables):
+        return
+    conn.execute("PRAGMA foreign_keys=OFF")
+    conn.execute("DROP INDEX IF EXISTS ix_change_set_thread")
+    conn.execute("DROP INDEX IF EXISTS ix_change_item_group")
+    conn.execute("ALTER TABLE change_item RENAME TO change_item_before_status_migration")
+    conn.execute("ALTER TABLE change_set RENAME TO change_set_before_status_migration")
+    _create_tables(conn)
+    conn.execute(
+        """INSERT INTO change_set(id, thread_id, round_id, created_at, status)
+           SELECT id, thread_id, round_id, created_at, status
+           FROM change_set_before_status_migration"""
+    )
+    conn.execute(
+        """INSERT INTO change_item(
+             id, set_id, position, kind, target_json, payload_json, rationale,
+             base_json, variant_group, variant_index, edited_by_author, status
+           ) SELECT id, set_id, position, kind, target_json, payload_json, rationale,
+                    base_json, variant_group, variant_index, edited_by_author, status
+           FROM change_item_before_status_migration"""
+    )
+    conn.execute("DROP TABLE change_item_before_status_migration")
+    conn.execute("DROP TABLE change_set_before_status_migration")
+    conn.execute("PRAGMA foreign_keys=ON")
+
+
+def _ensure_schema(conn: sqlite3.Connection) -> None:
+    _create_tables(conn)
+    _migrate_status_checks(conn)
+
+
+def _open(package: str | Path) -> sqlite3.Connection:
+    conn = _connect(package)
+    _ensure_schema(conn)
+    conn.commit()
+    return conn
+
+
+def _camel(name: str) -> str:
+    head, *rest = name.split("_")
+    return head + "".join(part[:1].upper() + part[1:] for part in rest)
+
+
+def _camel_keys(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Spell the route contract's own names at this module's exits.
+
+    Every change-set route is ``response_model=None`` on purpose (see
+    ``test_write_routes_disable_response_filtering``), so FastAPI renames
+    nothing on the way out: whatever this module returns is what the browser
+    reads, and ``ChangeItemView``/``ChangeSetView`` promise camelCase.
+    Only the top level is camelised — ``target``/``payload``/``base`` are
+    opaque objects in the contract and their inner keys stay snake_case,
+    which the front end depends on (``target.chapter_id``).
+    """
+    return {_camel(key): value for key, value in row.items()}
+
+
+def _row(row: sqlite3.Row) -> dict[str, Any]:
+    result = dict(row)
+    for key in ("target_json", "payload_json", "base_json"):
+        result[key.removesuffix("_json")] = json.loads(result.pop(key))
+    result["edited_by_author"] = bool(result["edited_by_author"])
+    return _camel_keys(result)
+
+
+def _group(thread_id: str, kind: str, target: Mapping[str, Any]) -> str:
+    """Derive a stable cross-change-set group from the thread and target.
+
+    A changed text anchor is intentionally a different target/group; fuzzy
+    matching here would violate the no-guessing rule for proposal adoption.
+    """
+    digest = hashlib.sha256(_json({"thread_id": thread_id, "kind": kind, "target": target}).encode()).hexdigest()
+    return digest[:32]
+
+
+def ensure_change_set(package: str | Path, *, thread_id: str, round_id: str) -> str:
+    conn = _open(package)
+    try:
+        existing = conn.execute("SELECT id FROM change_set WHERE id=?", (round_id,)).fetchone()
+        if existing is not None:
+            return str(existing[0])
+        conn.execute(
+            "INSERT INTO change_set(id,thread_id,round_id,created_at,status) VALUES(?,?,?,?,?)",
+            (round_id, thread_id, round_id, _now(), "pending"),
+        )
+        conn.commit()
+        return round_id
+    finally:
+        conn.close()
+
+
+def _ensure_change_set_in_connection(
+    conn: sqlite3.Connection, *, thread_id: str, round_id: str
+) -> str:
+    existing = conn.execute("SELECT id FROM change_set WHERE id=?", (round_id,)).fetchone()
+    if existing is not None:
+        return str(existing[0])
+    conn.execute(
+        "INSERT INTO change_set(id,thread_id,round_id,created_at,status) VALUES(?,?,?,?,?)",
+        (round_id, thread_id, round_id, _now(), "pending"),
+    )
+    return round_id
+
+
+def append_item(
+    package: str | Path, *, thread_id: str, round_id: str, kind: str,
+    target: Mapping[str, Any], payload: Mapping[str, Any], rationale: str,
+    base: Mapping[str, Any],
+) -> dict[str, Any]:
+    conn = _open(package)
+    try:
+        set_id = _ensure_change_set_in_connection(conn, thread_id=thread_id, round_id=round_id)
+        group = _group(thread_id, kind, target)
+        index = int(conn.execute(
+            "SELECT COALESCE(MAX(variant_index),0)+1 FROM change_item WHERE variant_group=?", (group,)
+        ).fetchone()[0])
+        position = int(conn.execute(
+            "SELECT COALESCE(MAX(position),-1)+1 FROM change_item WHERE set_id=?", (set_id,)
+        ).fetchone()[0])
+        item_id = str(uuid4())
+        conn.execute(
+            "INSERT INTO change_item(id,set_id,position,kind,target_json,payload_json,rationale,base_json,variant_group,variant_index,edited_by_author,status) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            (item_id, set_id, position, kind, _json(target), _json(payload), rationale,
+             _json(base), group, index, 0, "pending"),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
+        assert row is not None
+        return _row(row)
+    finally:
+        conn.close()
+
+
+def list_change_sets(package: str | Path, thread_id: str | None = None) -> list[dict[str, Any]]:
+    conn = _open(package)
+    try:
+        query = "SELECT * FROM change_set"
+        args: tuple[str, ...] = ()
+        if thread_id is not None:
+            query += " WHERE thread_id=?"
+            args = (thread_id,)
+        rows = conn.execute(query + " ORDER BY created_at, rowid", args).fetchall()
+        # This exit does not pass through `_row`; it needs its own camelising.
+        return [_camel_keys(dict(row)) for row in rows]
+    finally:
+        conn.close()
+
+
+def list_pending_thread_items(package: str | Path, thread_id: str) -> list[dict[str, Any]]:
+    """Return pending proposals in creation order for the merged read view."""
+    conn = _open(package)
+    try:
+        rows = conn.execute(
+            "SELECT i.* FROM change_item i JOIN change_set s ON s.id=i.set_id "
+            "WHERE s.thread_id=? AND s.status='pending' AND i.status='pending' "
+            "ORDER BY s.created_at, s.rowid, i.position",
+            (thread_id,),
+        ).fetchall()
+        return [_row(row) for row in rows]
+    finally:
+        conn.close()
+
+
+def list_items(
+    package: str | Path,
+    set_id: str | None = None,
+    status: ChangeStatus | None = None,
+) -> list[dict[str, Any]]:
+    conn = _open(package)
+    try:
+        query = "SELECT * FROM change_item"
+        clauses: list[str] = []
+        args: list[str] = []
+        if set_id is not None:
+            clauses.append("set_id=?")
+            args.append(set_id)
+        if status is not None:
+            clauses.append("status=?")
+            args.append(status)
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        rows = conn.execute(query + " ORDER BY set_id, position", tuple(args)).fetchall()
+        return [_row(row) for row in rows]
+    finally:
+        conn.close()
+
+
+def get_item(package: str | Path, item_id: str) -> dict[str, Any] | None:
+    conn = _open(package)
+    try:
+        row = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
+        return _row(row) if row is not None else None
+    finally:
+        conn.close()
+
+
+def update_status(package: str | Path, item_id: str, status: str) -> dict[str, Any]:
+    if status not in STATUSES:
+        raise ValueError("invalid change item status")
+    conn = _open(package)
+    try:
+        row = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
+        if row is None:
+            raise KeyError("change item not found")
+        conn.execute("UPDATE change_item SET status=? WHERE id=?", (status, item_id))
+        if status == "adopted":
+            # Content application is deliberately a separate frontend write;
+            # this status write is intentionally not a cross-database transaction.
+            conn.execute(
+                "UPDATE change_item SET status='superseded' WHERE variant_group=? AND id<>? "
+                "AND status NOT IN ('adopted','rejected')",
+                (row["variant_group"], item_id),
+            )
+        conn.commit()
+        updated = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
+        assert updated is not None
+        return _row(updated)
+    finally:
+        conn.close()
+
+
+def update_payload(package: str | Path, item_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+    conn = _open(package)
+    try:
+        row = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
+        if row is None:
+            raise KeyError("change item not found")
+        conn.execute(
+            "UPDATE change_item SET payload_json=?, edited_by_author=1 WHERE id=?",
+            (_json(payload), item_id),
+        )
+        conn.commit()
+        updated = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
+        assert updated is not None
+        return _row(updated)
+    finally:
+        conn.close()
+
+
+class InvalidTarget(ValueError):
+    """Raised when a proposal target has an unsupported shape."""
+
+
+def proposal_base(package: str | Path, kind: str, target: Mapping[str, Any]) -> dict[str, Any]:
+    """Capture the target's current state at proposal time, never at adoption."""
+    work = load_work(package)
+    if kind.startswith("text."):
+        chapter_id = str(target["chapter_id"])
+        chapter = next((item for item in work.get("chapters", []) if item.get("id") == chapter_id), None)
+        if chapter is None:
+            return {"exists": False, "chapter_id": chapter_id}
+        return {"exists": True, "chapter_id": chapter_id, "text": chapter.get("text", "")}
+    if kind == "card.description":
+        actual_kind, card = resolve_target(work, target.get("id"))
+        if actual_kind == "plan.node":
+            raise InvalidTarget("这个 id 是计划节点，不能作为设定卡描述目标")
+        supplied_kind = target.get("kind")
+        if supplied_kind is not None and supplied_kind != actual_kind:
+            raise InvalidTarget(
+                f"target.kind 与 id 不一致：id 是 {actual_kind}，但你传的是 {supplied_kind}；target.kind 必须是 concept 或 relation"
+            )
+        at = target.get("at")
+        description = (card.get("description", "") if at is None
+                       else version_at(work, card, str(at))["text"])
+        return {"exists": True, "kind": actual_kind, "id": target.get("id"),
+                "description": description, "at": at}
+    if kind == "time.point.rename":
+        node = next((n for n in work.get("timeNodes", []) if n.get("id") == target.get("id")), None)
+        return {"exists": node is not None, "title": node.get("title") if node else None, "description": node.get("description") if node else None}
+    if kind == "time.point.move":
+        node = next((n for n in work.get("timeNodes", []) if n.get("id") == target.get("id")), None)
+        if node is None:
+            return {"exists": False, "parent_id": None, "after_id": None}
+        siblings = [n for n in work.get("timeNodes", []) if n.get("parentId") == node.get("parentId")]
+        siblings.sort(key=lambda n: n.get("position", 0))
+        index = siblings.index(node)
+        after_id = siblings[index - 1].get("id") if index > 0 else None
+        return {"exists": True, "parent_id": node.get("parentId"), "after_id": after_id}
+    if kind == "time.point.remove":
+        node = next((n for n in work.get("timeNodes", []) if n.get("id") == target.get("id")), None)
+        return {"exists": node is not None, "title": node.get("title") if node else None}
+    if kind == "card.existence":
+        actual_kind, card = resolve_target(work, target.get("id"))
+        if actual_kind == "plan.node": raise InvalidTarget("card existence target must be a card")
+        return {"exists": True, "kind": actual_kind, "id": target.get("id"), "exists_from": card.get("existsFrom"), "exists_until": card.get("existsUntil")}
+    if kind == "time.point.add":
+        siblings = [n for n in work.get("timeNodes", []) if n.get("parentId") == target.get("parent_id")]
+        siblings.sort(key=lambda n: n.get("position", 0))
+        return {"siblings": [{"id": n.get("id"), "title": n.get("title", "")} for n in siblings]}
+    if kind == "plan.node.body":
+        actual_kind, node = resolve_target(work, target.get("id"))
+        if actual_kind != "plan.node":
+            raise InvalidTarget(f"target.type 与 id 不一致：id 是 {actual_kind}，但你传的是 plan.node")
+        supplied_type = target.get("type")
+        if supplied_type is not None and supplied_type != "plan.node":
+            raise InvalidTarget(f"target.type 与 id 不一致：id 是 plan.node，但你传的是 {supplied_type}")
+        return {"exists": True, "id": target.get("id"), "body": node.get("body", "")}
+    if kind == "plan.node.add":
+        siblings = [n for n in work.get("nodes", []) if n.get("lineId") == target.get("line_id") and n.get("parentId") == target.get("parent_id")]
+        siblings.sort(key=lambda n: n.get("position", 0))
+        return {"siblings": [{"id": n.get("id"), "title": n.get("title", "")} for n in siblings]}
+    if kind == "plan.node.remove":
+        node = next((n for n in work.get("nodes", []) if n.get("id") == target.get("id")), None)
+        if node is None:
+            return {"exists": False, "id": target.get("id"), "title": None, "descendants": [], "text_ref_count": 0}
+        descendants: list[dict[str, Any]] = []
+        pending = [str(node.get("id"))]
+        while pending:
+            parent = pending.pop(0)
+            children = sorted((n for n in work.get("nodes", []) if n.get("parentId") == parent), key=lambda n: (n.get("position", 0), str(n.get("id"))))
+            for child in children:
+                descendants.append({"id": child.get("id"), "title": child.get("title", "")})
+                pending.append(str(child.get("id")))
+        doomed = {str(node.get("id")), *(str(item["id"]) for item in descendants)}
+        ref_count = sum(1 for item in work.get("nodes", []) if str(item.get("id")) in doomed for _ in item.get("textRefs", []))
+        return {"exists": True, "id": node.get("id"), "title": node.get("title", ""), "descendants": descendants, "text_ref_count": ref_count}
+    if kind == "plan.node.move":
+        node = next((n for n in work.get("nodes", []) if n.get("id") == target.get("id")), None)
+        if node is None:
+            return {"exists": False, "parent_id": None, "after_id": None}
+        siblings = [n for n in work.get("nodes", []) if n.get("lineId") == node.get("lineId") and n.get("parentId") == node.get("parentId")]
+        siblings.sort(key=lambda n: n.get("position", 0))
+        index = siblings.index(node)
+        after_id = siblings[index - 1].get("id") if index > 0 else None
+        return {"exists": True, "parent_id": node.get("parentId"), "after_id": after_id}
+    if kind == "relation.add":
+        a_id, b_id = target.get("a_id"), target.get("b_id")
+        concepts = {str(item.get("id")): item for item in work.get("concepts", [])}
+        if a_id not in concepts or b_id not in concepts:
+            raise InvalidTarget("关系两端必须是已存在的概念卡 id")
+        if a_id == b_id:
+            raise InvalidTarget("关系两端不能是同一张概念卡")
+        return {"a_id": a_id, "a_title": concepts[a_id].get("title", ""), "b_id": b_id, "b_title": concepts[b_id].get("title", "")}
+    if kind == "relation.remove":
+        relation = next((r for r in work.get("relations", []) if r.get("id") == target.get("id")), None)
+        if relation is None:
+            return {"exists": False, "id": target.get("id")}
+        return {"exists": True, "id": relation.get("id"), "a_id": relation.get("aId"), "b_id": relation.get("bId"), "type": relation.get("type", ""), "description": relation.get("description", "")}
+    return {"target": dict(target)}

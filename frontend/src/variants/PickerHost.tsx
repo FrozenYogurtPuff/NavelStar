@@ -10,13 +10,12 @@ import {
   conceptPickerRows,
   defaultMoments,
   momentPickerRows,
-  planNodePickerRows,
   pointFromRowId,
   rowIdFromPoint,
   timePickerRows,
   type InsertTarget,
 } from "../pickers";
-import { pointRank, type PlanNodeChoice } from "../model";
+import { pointRank } from "../model";
 import { useSession } from "../session";
 import type { NarrativePoint, Tensed, Work } from "../types";
 import { TreePicker } from "./TreePicker";
@@ -58,17 +57,6 @@ export type PickerRequest =
       /** Usually the card you are standing on: nothing relates to itself. */
       exclude?: string[];
       onPick: (conceptId: string) => void;
-    }
-  | {
-      /**
-       * Which plan node a passage belongs to, when the marks disagree and the
-       * app cannot answer on its own. Only the competing nodes are offered.
-       */
-      kind: "planNode";
-      title: string;
-      choices: readonly PlanNodeChoice[];
-      current: string | null;
-      onPick: (nodeId: string) => void;
     }
   | {
       /**
@@ -140,20 +128,6 @@ export function PickerHost({ children }: { children: ReactNode }) {
         />
       )}
 
-      {request?.kind === "planNode" && (
-        <TreePicker
-          title={request.title}
-          placeholder="搜索计划节点…"
-          rows={planNodePickerRows(currentWork, request.choices)}
-          selectedId={request.current}
-          onPick={(id) => {
-            request.onPick(id);
-            close();
-          }}
-          onClose={close}
-        />
-      )}
-
       {request?.kind === "moments" && (
         // Keyed nothing: unmounting on close is what resets the draft, so a
         // second card never opens on the first card's selection.
@@ -202,8 +176,8 @@ export function PickerHost({ children }: { children: ReactNode }) {
               </span>
               <span className="text-[12px] text-[#a0958a]">
                 {request.unbound === "forever"
-                  ? "不绑定时间点，晚于全部时刻"
-                  : "不绑定时间点，早于全部时刻"}
+                  ? "不绑定时间点，晚于全部时间点"
+                  : "不绑定时间点，早于全部时间点"}
               </span>
             </button>
           }
@@ -320,7 +294,7 @@ function MomentPicker({
             <span className="text-[12px] text-[#9a5a00]">← 此刻</span>
           )}
           <span className="flex-1 text-[12px] text-[#a0958a]">
-            不绑定时间点，早于全部时刻
+            不绑定时间点，早于全部时间点
           </span>
           {initialTaken && (
             <span className="text-[12px] text-[#8b5716]">✓ 已选</span>

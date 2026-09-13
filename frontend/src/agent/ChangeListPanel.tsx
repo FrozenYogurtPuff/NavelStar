@@ -1,0 +1,1705 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { MouseEvent as ReactMouseEvent } from "react";
+import type { WriteStatus } from "../api/writeQueue";
+import {
+  createHistoryVersion,
+  listChangeItems,
+  listChangeSets,
+  setChangeItemPayload,
+  setChangeItemStatus,
+  type ChangeItemView,
+  type ChangeSetView,
+  type ChangeStatus,
+} from "../api/writes";
+import {
+  applyAtOccurrence,
+  assess,
+  awaitsDecision,
+  cardDescriptionKey,
+  type ChangeApply,
+  type ChangeDetail,
+  type ChangeVerdict,
+  type Fields,
+  foldChanges,
+  type FoldSpot,
+  type FoldStep,
+  proposedText,
+  withProposedText,
+  type WorkText,
+} from "../changeList";
+import { diffChars, markClass } from "../diff";
+import { Chevron } from "../ui";
+import { pointStillFits, rememberPoint, workFingerprint } from "./pointMemory";
+
+/**
+ * 变更清单 —— agent 提议改什么，作者逐条决定。
+ *
+ * 这一格只负责**说出来**和**收动作**；「这一条现在算什么情形」全部由
+ * `changeList.ts` 的纯函数算好（`assess`），它脱离组件可测。判定逻辑不许在这里
+ * 再算一遍：两份判定就是两个会各自漂的判定。
+ *
+ * 数据从两条 GET 来（`listChangeSets` / `listChangeItems`），不进写入链——
+ * 清单写的是 `collab.sqlite3`，不是作品。条目状态那条 PATCH 同理（规格 §6.1）。
+ * 规格 §6.7 禁的是**组件直接写作品**，那条路必须走 session；清单这一侧本来就没有
+ * 乐观链可走，走链等于凭空造出一次「保存中」，而作者的正文一个字都没动。
+ */
+/**
+ * 能加载到正文上的那一支：一整章改完之后的样子。
+ *
+ * 从 `ChangeApply` 里挑出来，不是另写一个同形的类型——挑出来的那个跟着源头走，
+ * 源头哪天多一个字段，这里编译期就跟上；同形抄一份只会安静地漂开。
+ */
+export type ChapterApply = Extract<ChangeApply, { to: "chapter" }>;
+
+/**
+ * 「点开这一条，在正文上看」这条路。
+ *
+ * 面板**不持有**预览状态：正文那块屏幕归 `WriteSurface`，预览是把它整块换掉，
+ * 状态就得在那一层。面板往上递的是 `ChangeApply` 本身，不是算好的 diff——
+ * 「拿什么和什么比」由那一层说了算（它手上才有屏幕上当前那份正文）。
+ */
+export type ChangePreview = {
+  /** 现在亮着的那一条。`null` = 没有人在预览。 */
+  itemId: string | null;
+  /** 点一条：没亮就亮起来，已经亮着的再点一下就是退出。 */
+  toggle: (itemId: string, apply: ChapterApply) => void;
+  /** 熄掉。采纳走到终点、这一条从清单上消失，都走它。 */
+  clear: () => void;
+};
+
+export type ChangeListPanelProps = {
+  /** 当前钉住的那根脉络。换一根就是另一份清单。 */
+  threadId: string;
+  /**
+   * 清单能碰到的那几样东西的**当前**文本。由外面传进来而不是在这一层查作品树——
+   * 和 `CollabThread` 的 `lookupChapterName` 同一条理由：这一格不该知道作品树长什么样。
+   */
+  work: WorkText;
+  /**
+   * 时间轴那一头：作者现在停在哪一刻、那一刻各张卡另有哪份描述、以及任一时刻叫什么。
+   *
+   * 这份东西**不进判定层**：判定层不知道作者停在哪一刻，也不该知道（裁决 Q5）。
+   * 它只用来在采纳前把落差说出来——**「这一条往哪一刻写」（`base.at`，判定层的事）
+   * 和「作者现在看的是哪一刻」（这里，面板的事）是两件事**，说落差就是把这两件事
+   * 摆在一起看。
+   */
+  timePoint: {
+    /** 作者现在停着的那一刻。没停在任何时刻（屏幕上是初始那份）就是 `null`。 */
+    now: { id: string; title: string } | null;
+    /**
+     * 「现在这一刻」各张卡另有的那份描述（`Concept.snapshots[时间点id]`），
+     * 键用 `cardDescriptionKey` 拼。只收这一刻**自己那一份**：没有这个键就是
+     * 「这一刻沿用初始的」，沿用的时候屏幕上和初始是同一份，没有落差可说。
+     */
+    cardOverrides: Record<string, string>;
+    /** 任一时刻叫什么。查不到（比如已经删掉了）回 `null`，**不回 id 本身**。 */
+    titleOf: (timeId: string) => string | null;
+  };
+  /**
+   * 把一条改动写进作品。**只说写什么，不说怎么写**——怎么写是 `session.*` 的事
+   * （`setDraftText` / `updateNode` / `writeCardText`），组件不许绕过它直接调
+   * `writes.ts`（规格 §6.7）。
+   *
+   * 回 `false` = **这一笔没有写进去**，采纳到此为止。目前只有一种情形会回它：
+   * 收窄登场区间那道门上作者按了取消（`ExistenceHost`）。回 `true` 不代表已经
+   * 落盘——落没落盘看的还是 `saveStatus`，见 `adopt`。
+   */
+  applyToWork: (apply: ChangeApply) => Promise<boolean>;
+  /**
+   * 让上面那一笔立刻发出去。`flushCardWrites` 与 `flushMaterialWrites` 是同一个
+   * `queue.flush`，选定一个就够（裁决 Q8）。
+   */
+  flushWork: () => void;
+  /**
+   * 写入链现在这一档。`saved` 蕴含刚才那一笔真落了盘（`writeQueue.ts:442` 同步
+   * 置 `saving`，`:464` 要求链空且没挂着失败才敢说 `saved`），所以采纳能拿它当
+   * 「写成了」的凭据——**这个方向是单向的：`adopted ⟹ 真落盘`，只会保守，不会撒谎。**
+   */
+  saveStatus: WriteStatus;
+  /**
+   * 往当前这根脉络里说一句话。「让 agent 按新原文重出」走的就是这条路：
+   * **不新增端点、不自己造条目**——再要一版只能由 agent 再调一次写工具
+   * （后端合同写死了）。
+   */
+  onAskAgain: (text: string) => void;
+  /** 「点开这一条，在正文上看」那条路。见 `ChangePreview`。 */
+  preview: ChangePreview;
+  /**
+   * 协作那一侧的活动计数（`session.collabActivity`）。**这个数一涨就重读一遍清单。**
+   *
+   * 作者原话：「变更清单应该是热刷新的，不要刷新按钮」。热刷新走的是事件，不是定时
+   * ——定时刷新会在作者读到一半时把列表换掉，那条理由没有变（见下面 `reload` 的抬头
+   * 和 §5.2 拒绝「定时存快照」）。`collabActivity` 报的是「agent 那边刚有一次工具回来
+   * 了 / 刚跑完一轮」，也就是**真的可能刚生出新条目**的那几刻。
+   *
+   * 只认「涨了」，不认具体的值：挂载那一刻的数当成「已经见过」，于是重挂不重读
+   * （重挂那条路自己会读一遍）。
+   */
+  activity: number;
+  /**
+   * 只画这一条。不传 = 画整份清单（「变更清单」那一格的老样子，一个字没变）。
+   *
+   * 作者 2026-09-09 实测提的第 12 条：「当工具使用了 propose* 后，直接在下方渲染卡片
+   * 显示变更清单」。页边协作里那张卡走的就是这条口子——**卡片本身还是同一个
+   * `Item`**，同一套判定、同一套按钮、同一条预览路。另画一套 diff 的话，同一条提议
+   * 在两个地方会长成两个样，而作者没有任何办法知道该信哪一个。
+   *
+   * **读的还是整份清单，只是画一条。** 不按 id 去单独取一条：单取要么加一个后端
+   * 端点，要么在这一层再写一套「这一条属于哪个 set」的推断，而清单本来就是按脉络
+   * 读的、两个 GET 的事。代价说清：一轮里提了三笔，页边就有三份这样的面板，各读
+   * 各的两个 GET。本波认了——它们读的是同一份东西，读回来内容一致，多的是请求数
+   * 不是不一致的风险。
+   *
+   * 「一个变更集只打一个历史点」那道门（`ensurePoint`）在多份面板之间仍然成立：
+   * 三道凭据里有两道不挑面板——**服务端回来的条目状态**（这个 set 里有没有
+   * `adopted`），以及 `sessionStorage` 里那笔「打这个点的时候正文长什么样」的记忆
+   * （同一个标签页里几份面板共用同一个 `sessionStorage`）。
+   *
+   * ~~`pointed` 那个 ref 只是再少发几次。~~ **这句话低估了它，2026-09-11 量出来的：**
+   * 把 `pointed.current.has(...)` 那半行删掉，`ChangeListPanel.test.tsx` 里
+   * `adopts the whole chain one item at a time, through the very same path` 当场红——
+   * 「一起采纳」第二条动手的时候，第一条的 PATCH 还没转回条目状态，而第一条已经把
+   * 正文改了、指纹跟着变了，前后两道凭据同时落空，一条链十条就是十个点。它挑面板
+   * （只记本次挂载），但在链里它是**承重**的那一道。
+   *
+   * 已知那个洞（采纳没走到 `adopted` 就重挂）现在由记忆那道凭据兜着：正文一个字没动
+   * 就沿用同一个点，正文动过才再打一个（作者 2026-09-11 裁决「记住，但正文变了就再
+   * 存」）。剩下的口子方向仍在安全的一侧（多存一份，不是少存一份）。
+   *
+   * 一条读不回来 / 找不到的时候**要说出来**，见下面那两句话。
+   *
+   * **可选，但今天没有一个产品调用方走「不传」那条路。** 右栏「变更清单」那一段
+   * 2026-09-09 撤了（作者：「协作清单都撤掉」），上面的 `ChangeListTab` 因此把自己的
+   * 同名 prop 收成了必填。整格清单那一路（下面 `if (onlyItemId !== undefined)` 之后
+   * 的全部）现在只剩 `ChangeListPanel.test.tsx` 在走。**没有跟着删**：那是这一层的
+   * 主路径，删掉等于把这个组件砍掉一大半，那是另一张单子；留着的话，哪天要一份整本
+   * 的清单（导出、审阅、别的原型）它还在。
+   */
+  onlyItemId?: string;
+};
+
+/**
+ * 一条判定对应的那一句话。**措辞只在这里组装**（写入通路规格 §4.1）。
+ *
+ * `ready` 的措辞只说到**这一段**：它意味着「这一段可以照原样替换」，不意味着
+ * 「这一章没被作者动过」。判定按自然段比，本来就没算过整章——面板替它把话说满，
+ * 就是拿一句应用无从知道的事去哄作者。
+ */
+function headline(verdict: ChangeVerdict): string {
+  switch (verdict.outcome) {
+    case "ready":
+      // 结构族改的不是「一段」，是一条记录的几个字段——照文本族那句说出去，作者
+      // 会去正文里找那一段。两句都只说到它真的做的那件事。
+      return verdict.detail.of === "text" ? "这一段可以照原样替换" : "这一条可以照原样应用";
+    case "missing":
+      return "目标已经找不到";
+    case "ambiguous":
+      return "目标不止一处";
+    case "drifted":
+      return verdict.changedField === null
+        ? "原文已变"
+        : `已经变过 · ${verdict.changedField}`;
+    case "unrecognised":
+      return "这一条我暂时不认识";
+  }
+}
+
+/**
+ * 合并那一处里，接在别人后面的那一条该说的话（§4.7）。**措辞同样只在这里组装。**
+ *
+ * 这一条的 `assess` 一定是 `missing`：它要改的那句话是**上一条写出来的**，作者
+ * 当前的作品里还没有。照 `headline` 那句「目标已经找不到」说出去，作者会以为这条
+ * 提议烂了——它其实好好的，只是还没轮到它。
+ *
+ * **判定本身一个字都没改**：`assess` 照样回答 `missing`，采纳照样对着作者当前的
+ * 作品算。这里换的只是说给作者听的那一句。
+ */
+function stackedHeadline(index: number): string {
+  return index === 1
+    ? "这一条是接着上面那一条改出来的：它要改的那句话，要等上面那一条先被采纳才会出现。"
+    : `这一条是接着上面那 ${index} 条改出来的：它要改的那句话，要等前面那几条先被采纳才会出现。`;
+}
+
+/**
+ * 「让 agent 按新原文重出」发出去的那句话。
+ *
+ * 带上现在的那一段：agent 手上那份 `base` 已经旧了，只说一句「重提」，它多半会
+ * 照着旧原文再提一遍一模一样的东西，作者就得在同一处再拒一次。
+ */
+function askAgainMessage(current: string): string {
+  return `这一段我已经改过了，你那条提议按的是旧原文。现在是：\n\n${current}\n\n请照现在这一段重新提一次。`;
+}
+
+/**
+ * 逐字着色。长相走 `diff.ts` 的 `markClass`——**和版本对照是同一处**，不是照它抄
+ * 一份：同一个应用里「加了什么、删了什么」只该有一种长相，作者不必在两处各学一
+ * 遍，改色的人也不必记得还有另一处。
+ *
+ * 外面这个 `<p>` 是这一格自己的：清单里是一小块，比版本对照那段正文小一号。
+ */
+function Marks({ before, after }: { before: string; after: string }) {
+  return (
+    <p className="font-serif text-[15px] leading-7 text-[#5a5149]">
+      {diffChars(before, after).map((part, index) => (
+        <span key={index} className={markClass(part.kind)}>
+          {part.text}
+        </span>
+      ))}
+    </p>
+  );
+}
+
+/** 摘要里那句原话最多留几个字。再长就挤掉前面的字数，一行看不完。 */
+const SUMMARY_HEAD = 12;
+
+/**
+ * 摘要里那一小段原话。
+ *
+ * 换行先折成一个空格：这一句要占**一行**，原文里的段落分隔搬进来只会把侧边栏那一格
+ * 撑成两截。真正的分段留在正文预览里，那边才有地方摆。
+ *
+ * 数长度、切长度都走 `[...text]` 而不是 `.length`：`.length` 数的是 UTF-16 码元，
+ * 一个不在基本平面里的字（生僻字、emoji）会被算成两个，切的时候还可能切在一半上，
+ * 屏幕上就是一个乱码方块。
+ */
+function quoted(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  const chars = [...flat];
+  return chars.length > SUMMARY_HEAD
+    ? `「${chars.slice(0, SUMMARY_HEAD).join("")}…」`
+    : `「${flat}」`;
+}
+
+/**
+ * 这一处改了多少字、往哪个方向改 —— 一句话。
+ *
+ * 侧边栏那一格从「整段逐字着色」退成这一句，是因为逐字 diff 现在有地方看了（点开
+ * 这一条，它加载到正文上）。同一份 diff 在两处各摆一遍，作者读的还是侧边栏那份小字，
+ * 正文那块就白换了。
+ *
+ * 哪一边是零就不摆那一格：「删 0 字」是一句正确但没有信息的话，摆出来只会让真正
+ * 有意义的那个数字更难被看见。两边都是零要说「没有实际改动」——**不能空着**：
+ * 空白在屏幕上和「还没算出来」长得一模一样。
+ */
+function changeSummary(before: string, after: string): string {
+  const parts = diffChars(before, after);
+  let removed = 0;
+  let added = 0;
+  for (const part of parts) {
+    if (part.kind === "removed") removed += [...part.text].length;
+    if (part.kind === "added") added += [...part.text].length;
+  }
+  if (removed === 0 && added === 0) return "没有实际改动";
+
+  const cells: string[] = [];
+  if (removed > 0) cells.push(`删 ${removed} 字`);
+  if (added > 0) cells.push(`增 ${added} 字`);
+  // 先取「增」的那一段：作者最想先看见的是改成了什么。纯删除那一条没有「增」，
+  // 那就摆被删掉的那一段——总得让他认出这是哪一处。
+  const sample =
+    parts.find((part) => part.kind === "added") ?? parts.find((part) => part.kind === "removed");
+  if (sample !== undefined) cells.push(quoted(sample.text));
+  return cells.join(" · ");
+}
+
+/** 摘要那一行。整句由 `changeSummary` 组装，这里只负责摆。 */
+function Summary({ before, after }: { before: string; after: string }) {
+  return (
+    <p className="text-[13px] leading-6 text-[#5a5149]">{changeSummary(before, after)}</p>
+  );
+}
+
+/** 值那一头是「没有」：顶层、排在最前、不设限——三种都不是空字符串，得说出来。 */
+const NO_VALUE = "（无）";
+
+/**
+ * 结构族的「前→后」：**逐字段一行**。
+ *
+ * 不走 `Marks`。把「把甲挪到乙后面」渲染成一句话再逐字着色，屏幕上它和「把甲改名成
+ * 乙」几乎一样（设计文档 §8.1）——两件毫不相干的事看起来是同一件，那是最坏的一条路。
+ *
+ * `before` 为 `null` 是「目标已经找不到」那一档：那条记录不在了，「它现在是什么样」
+ * 没有答案，只摆这一条**本来想改成什么样**，不编一份空的现值出来凑对称。
+ */
+function FieldRows({ before, after }: { before: Fields | null; after: Fields }) {
+  return (
+    <dl className="space-y-1">
+      {Object.entries(after).map(([key, field]) => (
+        <div key={key} className="flex flex-wrap items-baseline gap-x-2 text-[14px] leading-7">
+          <dt className="text-[12px] text-[#8b8177]">{field.label}</dt>
+          <dd className="font-serif text-[#5a5149]">
+            {before !== null && (
+              <>
+                <span className="text-[#a79b8d] line-through">
+                  {before[key]?.value ?? NO_VALUE}
+                </span>
+                <span className="mx-1.5 text-[#a79b8d]">→</span>
+              </>
+            )}
+            {field.value ?? NO_VALUE}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/**
+ * 一处改动的「前→后」，两族各按自己的样子摆。
+ *
+ * 判别式是 `of`，和判定层、折叠层用的是同一个——面板不靠 `item.kind` 猜这是哪一族。
+ */
+type FacesView =
+  | { of: "text"; before: string; after: string }
+  | { of: "structural"; before: Fields; after: Fields };
+
+function Faces({ view }: { view: FacesView }) {
+  if (view.of === "text") return <Marks before={view.before} after={view.after} />;
+  return <FieldRows before={view.before} after={view.after} />;
+}
+
+/** `ready` / `drifted` 带的那份 detail 摆出来的样子。 */
+function facesFromDetail(detail: ChangeDetail): FacesView {
+  return detail.of === "text"
+    ? { of: "text", before: detail.current, after: detail.proposed }
+    : detail;
+}
+
+/**
+ * 结构族「让 agent 按新原文重出」发出去的那句话。
+ *
+ * 和 `askAgainMessage` 同一个道理——只说一句「重提」，agent 会照它手上那份旧 `base`
+ * 再提一模一样的东西。只是这一族要带的不是一段正文，是那几个字段现在的值。
+ */
+function askAgainFields(before: Fields): string {
+  const lines = Object.values(before).map((field) => `${field.label}：${field.value ?? NO_VALUE}`);
+  return `这一条我已经改过了，你那条提议按的是旧的。现在是：\n\n${lines.join("\n")}\n\n请照现在的样子重新提一次。`;
+}
+
+/** 一处命中的上下文。作者要能一眼认出哪一处是他要的那一处，所以前后都留着。 */
+function Occurrence({
+  before,
+  hit,
+  after,
+}: {
+  before: string;
+  hit: string;
+  after: string;
+}) {
+  return (
+    <p className="font-serif text-[14px] leading-7 text-[#8b8177]">
+      {before}
+      <span className="rounded bg-[#f0ead9] px-0.5 text-[#5a5149]">{hit}</span>
+      {after}
+    </p>
+  );
+}
+
+const BUTTON =
+  "rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:opacity-40";
+
+/**
+ * 卡片里的按钮点下去，**不要连带把整条卡片也点了**。
+ *
+ * 整条卡片现在是「在正文上看这一条」的点击区。按钮压在这块区域上，不拦住冒泡就是
+ * 一下点出两件事：作者点「放弃」，这一条同时被放弃**和**加载到正文上——而它下一秒
+ * 就从清单上消失了。
+ *
+ * 逐个按钮拦，不在外面套一个容器一起拦：按钮之间的空隙、按钮那一行的空白处，
+ * 点下去仍然该是「看这一条」。套容器会把那些空隙一起变成死区。
+ */
+function stopRow(run: () => void) {
+  return (event: ReactMouseEvent) => {
+    event.stopPropagation();
+    run();
+  };
+}
+
+/**
+ * 一条卡底下那句「这里有事要交代」的长相。三处用它：落差、`STRANDED`、`NO_POINT`。
+ *
+ * 和它并排的还有一句中性的小字（「将追加到本章末尾」，`text-[#81766d]`）——那是
+ * 交代去向，不是提醒。分成两种颜色就是为了让作者一眼看出哪一句需要他做点什么。
+ *
+ * **红是红，但不是 `markClass("removed")` 那个红。** 那一个是「删掉的字」这一小段
+ * 的底色＋前景＋删除线，配的是 `#f6e0e0` 的底；这三处是正常底色上的 12px 提示句，
+ * 没有底色也没有删除线，只是**前景色恰好同一串十六进制**。哪天为了在 `#f6e0e0`
+ * 上看得清而把删除色调深，这三句不该跟着走。两个语义，各留各的一份。
+ */
+const WARN_NOTE = "mt-2 text-[12px] leading-5 text-[#9c4c4c]";
+
+/**
+ * 读不出来那一档里的「再读一次」。
+ *
+ * **正常态一颗按钮都没有。** 作者原话：「变更清单应该是热刷新的，不要刷新按钮」。
+ * 从前那颗常驻的「刷新」是在补一个洞——那时候没有谁在 agent 刚提完之后推给这一格
+ * （见 `activity` 那条 prop），作者盯着这一格时新条目没有任何一条路能上屏。洞现在
+ * 由 `activity` 补上了，按钮跟着走。
+ *
+ * **失败那一档留下来**，因为它在那里问的是另一件事：清单一次都没读回来的时候，屏幕
+ * 上除了一句「清单没读出来」什么都没有，`activity` 也帮不上忙——agent 那边可能根本
+ * 没在跑。少了这一条，作者手上一条路都没有，只能整页刷新。`reload` 读成了会把那句
+ * 提示清掉。
+ */
+function RetryRow({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div className="mt-2">
+      <button type="button" className={BUTTON} onClick={onRetry}>
+        再读一次
+      </button>
+    </div>
+  );
+}
+
+/**
+ * 已经收了口的那几档。
+ *
+ * 收口之后就不再算判定了：`assess` 回答的是「现在应用它会怎样」，对一条已经采纳过
+ * 的条目问这个只会得到胡话——正文早被这一条自己改过，锚点自然找不到了，屏幕上就会
+ * 出现「已采纳」底下写着「目标已经找不到」。
+ */
+const SETTLED: Record<Exclude<ChangeStatus, "pending">, string> = {
+  adopted: "已采纳",
+  rejected: "已放弃",
+  superseded: "已被同组另一条顶掉",
+  stale: "已过期",
+};
+
+/**
+ * 就地改写一条提议。
+ *
+ * **改写不产生新版本**：一条 `PATCH …/payload` 改的就是这一条，条目数不变、
+ * `variantIndex` 不变，后端只把 `editedByAuthor` 立起来。本地再 append 一条「作者版」
+ * 是另一回事——那会让同一个 `variantGroup` 里凭空多出一版，而「再要一版」只能由
+ * agent 再调一次写工具（后端合同写死了）。
+ */
+type ItemEdit = {
+  /** 正在改的那一条。`null` = 没有人在改。同时只许改一条。 */
+  itemId: string | null;
+  /** 改成什么。受控值，父层持有——`Item` 在非 pending 那一档提前返回，挂不住 hook。 */
+  text: string;
+  begin: (item: ChangeItemView, text: string) => void;
+  change: (text: string) => void;
+  cancel: () => void;
+  save: (item: ChangeItemView) => void;
+};
+
+/** 作者对一条条目能做的事。执行归面板顶上那一层，这里只是把按钮摆出来。 */
+type ItemActions = {
+  adopt: (item: ChangeItemView, apply: ChangeApply) => void;
+  /**
+   * 按提议顺序逐条走**同一条**采纳通路，中途一条不成就停下（§4.7）。
+   *
+   * 不是一次批量写入：写作品只能走 `session.*`（规格 §6.7），而且逐条走才停得下来。
+   */
+  adoptTogether: (itemIds: readonly string[]) => void;
+  discard: (item: ChangeItemView) => void;
+  askAgain: (text: string) => void;
+  /** 正在等结果的那一条。等着的时候不许再点第二下。 */
+  busyId: string | null;
+  /** 写进作品了、状态却没记上的那几条。见 `STRANDED`。 */
+  stranded: readonly string[];
+  /** 因为历史点没存下来而**根本没动手**的那几条。见 `NO_POINT`。 */
+  noPoint: readonly string[];
+  edit: ItemEdit;
+  /** 「在正文上看这一条」。挂在这里，`Item` 就不必比别人多收一个 prop。 */
+  preview: ChangePreview;
+};
+
+/**
+ * 作品写进去了、清单状态没记上——这句话必须说出来（裁决 Q9，`design.md §4.4` 的
+ * 安全退化落到界面上）。
+ *
+ * 两个库，一条写入链。链上挂着一次没收场的失败时，这一条的作品写入照发，但
+ * 「它到底落没落盘」已经不可知了，`adopted` 就不能记——记了就是撒谎。
+ * 而只字不提也不行：作者会以为这一条根本没动过。
+ *
+ * **不加跨库事务，不加本地补偿状态。**（§4.4 原文：「否则以后一定有人来加一个
+ * 跨库事务」。）作者按提示再点一次，那才是真正把两边对齐的路。
+ */
+const STRANDED =
+  "这一条已经写进作品了，但清单状态没记上；再点一次采纳会撞上「原文已变」。";
+
+/**
+ * 历史点没存下来 —— 这一条**一个字都没动**（§六之二 裁决 2）。
+ *
+ * 历史点是为「回得去」而存在的（`08-25-history-versions/prd.md:17` 那四个自动
+ * 事件的第一条就是「应用变更集之前」）。存不下还照样动手，等于把那扇门关上了
+ * 还告诉作者门开着。
+ *
+ * 措辞里**点名是历史点**，不含混成一句「保存失败」：这两件事的下一步不一样——
+ * 写入失败要看横条、可能自己重发；历史点失败是这一条压根没开始。
+ * 这一句不归 §4.1 管：§4.1 管的是写入链的失败措辞（`WriteErrorNotice` 那一句），
+ * 而历史点不进写入链，横条上根本不会有它。
+ */
+const NO_POINT =
+  "采纳前要先存一个「应用变更前」的历史点，这一步没成功，所以这一条没有写进作品、也没有记成已采纳。可以再点一次。";
+
+/**
+ * 这一条改的是哪一张卡。认不出就是 `null`。
+ *
+ * 这道门与 `changeList.ts:286-287` 问的不是同一件事——那里问「该不该判」，这里问
+ * 「去哪张卡上查这一刻的覆盖」。查错了卡就是把别人的落差安到这一条头上。
+ */
+function cardSpotOf(item: ChangeItemView): { key: string; at: string | null } | null {
+  if (item.kind !== "card.description") return null;
+  // **只看 `base`，不看 `target`。** 同 `changeList.ts` 的 `assessCardDescription`：
+  // `base.kind` 是后端按 id 反查出来的真身，`target.kind` 是 AI 自报的；`at` 只有
+  // `base` 里有。两处读不同的地方，屏幕上这句提醒说的就不是判定层算的那一条。
+  const base = item.base as Record<string, unknown>;
+  const kind = base["kind"];
+  const id = base["id"];
+  const at = base["at"];
+  if (kind !== "concept" && kind !== "relation") return null;
+  if (typeof id !== "string" || id === "") return null;
+  return { key: cardDescriptionKey(kind, id), at: typeof at === "string" ? at : null };
+}
+
+/**
+ * 采纳前必须把「写的那一刻」和「你看的那一刻」的落差说出来（裁决 Q5）。
+ *
+ * 卡的描述有好几份：`concept.description` / `relation.description` 是**初始**那一列
+ * （`backend/storage.py:135`、`:145`），`card_snapshot` 是**逐时间点的覆盖**（`:150-156`）。
+ * 提议往哪一份写由 `base.at` 说了算；屏幕上现在显示的是哪一份，由作者停在哪一刻
+ * 说了算。这两个对不上，采纳完屏幕上那句话不会变——不说，他会以为这一条根本没生效，
+ * 然后再改一遍。
+ *
+ * 三种情形分三句话，**当且仅当真有落差时才说**。无条件挂着就成了一句谁都不看的
+ * 常驻噪音，真正有落差的那一次也就跟着被略过了：
+ *
+ * - `at` 是 `null`（改初始那份）：只在**这张卡**在作者这一刻另有覆盖时说。这是波 B
+ *   之前唯一存在的那一种，措辞一个字未改。
+ * - `at` 就是作者停着的那一刻：**没有落差，一句话都不说。**
+ * - `at` 是另一刻：改的和看的是两份不同的描述，两边各叫什么都得说出来。
+ */
+function gapAtOrigin(nowTitle: string): string {
+  return `这条改的是卡片的初始描述；你现在停在「${nowTitle}」，那一刻这张卡另有一份描述，屏幕上不会立刻变。`;
+}
+
+function gapAtOtherMoment(atTitle: string | null, now: { title: string } | null): string {
+  // 时刻查不到 = 它已经从时间轴上删掉了。**不印那个 id**——印出来是一行看着正常、
+  // 但指不到东西的字；说清楚它没了，作者才知道该怎么办。
+  const written = atTitle === null ? "一个已经不在时间轴上的时间点" : `「${atTitle}」那一刻`;
+  const viewing = now === null ? "初始描述" : `「${now.title}」那一刻的描述`;
+  return `这条改的是${written}的描述；你现在看的是${viewing}，屏幕上不会立刻变。`;
+}
+
+/** 这一条要不要挂那句落差提醒，挂哪一句。不是卡片、或者没落差，就是 `null`。 */
+function cardGapNote(
+  spot: { key: string; at: string | null } | null,
+  timePoint: ChangeListPanelProps["timePoint"],
+): string | null {
+  if (spot === null) return null;
+  if (spot.at === null) {
+    if (timePoint.now === null) return null;
+    if (timePoint.cardOverrides[spot.key] === undefined) return null;
+    return gapAtOrigin(timePoint.now.title);
+  }
+  if (spot.at === timePoint.now?.id) return null;
+  return gapAtOtherMoment(timePoint.titleOf(spot.at), timePoint.now);
+}
+
+/**
+ * 这一条在合并那一处里是第几步。只有在展开里才有。
+ *
+ * **它只影响这一条怎么被说出来，不影响这一条算什么。** 判定仍然是
+ * `assess(item, work)`，采纳仍然写 `verdict.apply`——合并的是显示，不是决定。
+ */
+type ItemPlace = {
+  /** 第几步，0 起。 */
+  index: number;
+  /** 这一步自己的「前→后」。`before` 是**上一步之后的中间态**（§4.4）。 */
+  step: FoldStep;
+  /** 轮到这一条之前得先采纳的那几条，按提议顺序。 */
+  needs: readonly string[];
+};
+
+/**
+ * 一条条目在屏幕上的样子。判定已经算好，这里只是把它说出来、把出路摆出来。
+ *
+ * 「已变」那一档摆的是**三条**（父设计 §4.3）：仍然应用 / 放弃 / 让 agent 按新原文
+ * 重出。少一条就是替作者砍掉一个选项——尤其是第三条，没有它作者只能在「照旧原文
+ * 硬写进去」和「白丢一条提议」之间二选一。
+ *
+ * 合并那一处展开之后，里面每一条走的还是这一个组件、这一套按钮（§4.6：**决定的
+ * 粒度一条都不变**）。`place` 只多给它两样东西：这一步自己的「前→后」，和「它接在
+ * 谁后面」——前者让展开里的 diff 说的是这一步真正做的事，后者让 §4.7 那句话说得出口。
+ */
+function Item({
+  item,
+  work,
+  timePoint,
+  actions,
+  place,
+}: {
+  item: ChangeItemView;
+  work: WorkText;
+  timePoint: ChangeListPanelProps["timePoint"];
+  actions: ItemActions;
+  place?: ItemPlace;
+}) {
+  // 「还等着拿主意」读的是 `awaitsDecision`——历史里那几颗小红点数的是同一句，红点上的
+  // 数就是这里画成能点的卡有几张（2026-09-12）。
+  if (!awaitsDecision(item.status)) {
+    return (
+      <li className="rounded-xl border border-[#e8e1d9] bg-[#f4f1ea] px-4 py-3">
+        <p className="text-[13px] font-medium text-[#81766d]">{SETTLED[item.status]}</p>
+        {item.rationale !== "" && (
+          <p className="mt-1 text-[12px] leading-5 text-[#8f867d]">{item.rationale}</p>
+        )}
+      </li>
+    );
+  }
+
+  // **判定永远对着作者当前的作品算**，展开里那几条也一样（§二 命门）。`place` 从头到尾
+  // 没有参与这一句，也没有参与下面任何一个 `actions.adopt(item, verdict.apply)`。
+  const verdict = assess(item, work);
+  /**
+   * 「它还没轮到」——只在合并那一处的展开里、只对**接在别人后面**的那几条说，
+   * 而且只在判定确实是 `missing` 的时候说（§4.7）。
+   *
+   * 判定不是 `missing` 就照 `headline` 说：那说明这一条自己也站得住（比如作者刚好
+   * 把上一条已经手写进去了），这时候还说「等前面那条」就是错的。
+   */
+  const stacked = place !== undefined && place.index > 0 && verdict.outcome === "missing";
+  const anchor =
+    typeof (item.target as Record<string, unknown>)["anchor"] === "string"
+      ? ((item.target as Record<string, unknown>)["anchor"] as string)
+      : "";
+  const busy = actions.busyId !== null;
+  const editing = actions.edit.itemId === item.id;
+  const gap = cardGapNote(cardSpotOf(item), timePoint);
+  /** agent 的原话。`null` 是「这一族没有一个可以就地改的字符串」——见下面那个按钮。 */
+  const rewrite = proposedText(item.kind, item.payload as Record<string, unknown>);
+  /**
+   * 这一条能不能加载到正文上，能的话拿哪一份去加载。
+   *
+   * 先过一道局部变量再判 `to`：`verdict.apply` 在 `ready | drifted` 这个联合上
+   * 收窄不下来（两支各有各的 `apply`），编译器不肯把 `verdict.apply.to === "chapter"`
+   * 的结果记在 `verdict` 上。
+   *
+   * `place !== undefined` 那一档不给：展开里每一条摆的是**这一步自己**的中间态，
+   * 而 `apply.text` 是整章改完的样子。点开它，正文上会出现一份跳过了前面几步的
+   * 结果，和这一条上面写着的「前→后」对不上。
+   */
+  const apply =
+    verdict.outcome === "ready" || verdict.outcome === "drifted" ? verdict.apply : null;
+  const onScreen = place === undefined && apply !== null && apply.to === "chapter" ? apply : null;
+  const previewing = onScreen !== null && actions.preview.itemId === item.id;
+
+  /**
+   * 抬头那一句。能预览的时候它就是那个可聚焦的点击目标。
+   *
+   * **它自己不挂 `onClick`。** 点击（鼠标点，或者键盘 Enter/空格之后浏览器补发的
+   * 那一下）会冒泡到 `<li>`，`<li>` 上那个处理器就够了；这里再挂一个，一次点击会
+   * 触发两遍——亮起来又立刻熄掉。
+   *
+   * 也不给 `<li>` 加 `role="button"`：那一条里本来就装着好几个真按钮，嵌在按钮里的
+   * 按钮是无效结构。这是仓里 `ContextRow` 已经走通的那条路——外面是普通容器，
+   * 里面挑一处真 `<button>` 当入口。
+   */
+  const title = (
+    <>
+      {stacked ? stackedHeadline(place.index) : headline(verdict)}
+      {item.editedByAuthor && (
+        // 改过的那一条要留个记号：屏幕上这句话已经不是 agent 原样提的了。
+        <span className="ml-2 rounded bg-[#ece5da] px-1.5 py-0.5 text-[11px] font-normal text-[#81766d]">
+          作者已改
+        </span>
+      )}
+    </>
+  );
+
+  return (
+    <li
+      className={`rounded-xl border px-4 py-3 ${
+        previewing ? "border-[#d8b775] bg-[#fdf7ec]" : "border-[#e8e1d9] bg-[#faf7f1]"
+      }`}
+      onClick={onScreen === null ? undefined : () => actions.preview.toggle(item.id, onScreen)}
+    >
+      {onScreen === null ? (
+        <p className="text-[13px] font-medium text-[#3f4844]">{title}</p>
+      ) : (
+        <button
+          type="button"
+          aria-pressed={previewing}
+          className="w-full text-left text-[13px] font-medium text-[#3f4844]"
+        >
+          {title}
+        </button>
+      )}
+      {item.rationale !== "" && (
+        <p className="mt-1 text-[12px] leading-5 text-[#81766d]">{item.rationale}</p>
+      )}
+
+      {editing ? (
+        <div className="mt-2">
+          <textarea
+            aria-label="改写这一条提议"
+            className="w-full rounded-lg border border-[#d8cfc4] bg-white px-2 py-1.5 font-serif text-[15px] leading-7 text-[#5a5149]"
+            rows={3}
+            value={actions.edit.text}
+            // 在框里点一下是去放光标的，不是去点这一条。不拦住，作者每挪一次光标
+            // 正文就翻一次预览。
+            onClick={(event) => event.stopPropagation()}
+            onChange={(event) => actions.edit.change(event.target.value)}
+          />
+          <div className="mt-1.5 flex gap-2">
+            <button
+              type="button"
+              className={BUTTON}
+              onClick={stopRow(() => actions.edit.save(item))}
+            >
+              存下改动
+            </button>
+            <button type="button" className={BUTTON} onClick={stopRow(actions.edit.cancel)}>
+              取消
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          {item.kind === "text.insert" &&
+            (verdict.outcome === "ready" || verdict.outcome === "drifted") && (
+              // 落点是本章末尾——`target` 里根本没有第二个位置字段。不写出来，作者
+              // 只看见一段新文字，不知道它会落在哪儿。
+              <p className="mt-2 text-[12px] leading-5 text-[#81766d]">将追加到本章末尾</p>
+            )}
+
+          {gap !== null && (
+            <p className={WARN_NOTE}>{gap}</p>
+          )}
+
+          <div className="mt-2">
+            {/*
+             * 展开里这一条的「前→后」来自叠加的那一步（§4.4）：`before` 是**上一步之后
+             * 的中间态**，不是作者当前的作品。这一条要改的那句话本来就是上一条写出来的，
+             * 拿作者当前的作品去比只会得到一片「全是新增」，等于什么都没说。
+             *
+             * `ambiguous` 那一档不走这条路：那一档摆的不是 diff，是**让作者指哪一处**，
+             * 是一次决定。显示可以合并，决定不合并（§4.6）。
+             */}
+            {place !== undefined && verdict.outcome !== "ambiguous" ? (
+              <Faces view={place.step} />
+            ) : (
+              <>
+                {(verdict.outcome === "ready" || verdict.outcome === "drifted") &&
+                  /*
+                   * 逐字 diff 有地方看了，这里就只留一句摘要（§六）。
+                   *
+                   * **只在能预览的那一档退成摘要**：`onScreen` 不为 `null` 才意味着
+                   * 点开它正文上真的会出现那份 diff。够不到正文的那几支（结构族、
+                   * 计划节点、卡片描述）照旧摆整段着色——它们的「相关页面」是第二阶段
+                   * 的事，现在把 diff 收走，作者就没有任何地方看得见改了什么了。
+                   *
+                   * 摘要的两个数是拿**这一段**的 `current`/`proposed` 算的，不是拿
+                   * `apply.text` 那份整章。整章比出来会把作者自己写的别处一起算进去。
+                   */
+                  (onScreen !== null && verdict.detail.of === "text" ? (
+                    <Summary before={verdict.detail.current} after={verdict.detail.proposed} />
+                  ) : (
+                    <Faces view={facesFromDetail(verdict.detail)} />
+                  ))}
+                {verdict.outcome === "missing" &&
+                  (verdict.detail.of === "text" ? (
+                    <p className="font-serif text-[15px] leading-7 text-[#5a5149]">
+                      {verdict.detail.proposed}
+                    </p>
+                  ) : (
+                    <FieldRows before={null} after={verdict.detail.after} />
+                  ))}
+              </>
+            )}
+            {verdict.outcome === "ambiguous" && (
+              <ul className="space-y-1.5">
+                {verdict.occurrences.map((occurrence) => (
+                  <li key={occurrence.index}>
+                    <Occurrence
+                      before={occurrence.before}
+                      hit={anchor}
+                      after={occurrence.after}
+                    />
+                    <button
+                      type="button"
+                      className={`${BUTTON} mt-1`}
+                      disabled={busy}
+                      onClick={stopRow(() => {
+                        // 落点是作者指的这一处，不是算出来的——这条路存在的全部意义
+                        // 就是不替他猜。
+                        const picked = applyAtOccurrence(item, work, occurrence.index);
+                        if (picked !== null) actions.adopt(item, picked);
+                      })}
+                    >
+                      就用这一处
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {actions.stranded.includes(item.id) && (
+            <p className={WARN_NOTE}>{STRANDED}</p>
+          )}
+
+          {actions.noPoint.includes(item.id) && (
+            <p className={WARN_NOTE}>{NO_POINT}</p>
+          )}
+
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            {verdict.outcome === "ready" && (
+              <>
+                <button
+                  type="button"
+                  className={BUTTON}
+                  disabled={busy}
+                  onClick={stopRow(() => actions.adopt(item, verdict.apply))}
+                >
+                  应用
+                </button>
+                {/*
+                  * 从 agent 的**原话**开始改，不是从判定算出来的整段。两者不是
+                  * 一回事：`proposed` 是换完之后整段的样子。
+                  *
+                  * 拿不到原话就**不摆这条路**：结构族的 payload 是几个字段一起说的
+                  * 一件事，没有「那一个字符串」可以给作者改（见 `changeList.ts` 的
+                  * `PROPOSED_KEY`）。摆一个开出来是空的编辑框，作者存下去写回的会是
+                  * 半条提议。
+                  */}
+                {rewrite !== null && (
+                  <button
+                    type="button"
+                    className={BUTTON}
+                    disabled={busy}
+                    onClick={stopRow(() => actions.edit.begin(item, rewrite))}
+                  >
+                    改一改
+                  </button>
+                )}
+              </>
+            )}
+            {verdict.outcome === "drifted" && (
+              <>
+                <button
+                  type="button"
+                  className={BUTTON}
+                  disabled={busy}
+                  onClick={stopRow(() => actions.adopt(item, verdict.apply))}
+                >
+                  仍然应用
+                </button>
+                <button
+                  type="button"
+                  className={BUTTON}
+                  disabled={busy}
+                  onClick={stopRow(() =>
+                    actions.askAgain(
+                      verdict.detail.of === "text"
+                        ? askAgainMessage(verdict.detail.current)
+                        : askAgainFields(verdict.detail.before),
+                    ),
+                  )}
+                >
+                  让 agent 按新原文重出
+                </button>
+              </>
+            )}
+            {stacked && (
+              // §4.7。这不是一次批量写入：`adoptTogether` 按提议顺序逐条走**同一条**
+              // 采纳通路，中途一条不成就停下。作者当然也可以自己先采纳上一条，然后
+              // 这一条就变成 `ready` 了——这个按钮只是把那几下并成一下。
+              <button
+                type="button"
+                className={BUTTON}
+                disabled={busy}
+                onClick={stopRow(() => actions.adoptTogether([...place.needs, item.id]))}
+              >
+                连同它依赖的那几条一起采纳
+              </button>
+            )}
+            <button
+              type="button"
+              className={BUTTON}
+              disabled={busy}
+              onClick={stopRow(() => actions.discard(item))}
+            >
+              放弃
+            </button>
+          </div>
+        </>
+      )}
+    </li>
+  );
+}
+
+/** 合并那一处里的一条：条目自己、它那一步的「前→后」、以及排在它前面的那几条。 */
+type MergedPart = {
+  item: ChangeItemView;
+  step: FoldStep;
+  /** 轮到它之前得先采纳的那几条，按提议顺序。第一条是空的。 */
+  needs: readonly string[];
+};
+
+/** 屏幕上那一行「同一处」。`spot` 是叠加算出来的整段「前→后」。 */
+type MergedRowData = {
+  spot: FoldSpot;
+  parts: MergedPart[];
+  /** 这几条来自几次提议。>1 时要说出来。 */
+  sets: number;
+};
+
+/** 这一份清单叠出来的全部「同一处」。 */
+type Merged = {
+  /** 按**这一处第一条**的 id 索引：那就是这一行该出现的位置。 */
+  rows: Map<string, MergedRowData>;
+  /** 已经并进某一行里去、不再单独出现的那几条（不含每一行的第一条）。 */
+  folded: Set<string>;
+};
+
+const NOTHING_MERGED: Merged = { rows: new Map(), folded: new Set() };
+
+/**
+ * 把清单叠成「同一处」（§4.1 / §4.2）。
+ *
+ * **只管显示。** 这里没有任何一条路能通到 `ChangeApply`：`foldChanges` 回的
+ * `FoldSpot` 里只有文本，采纳照旧走 `assess(item, work).apply`。想拿叠加的结果去写
+ * 作品，类型上就走不通——那正是「合并的是显示，不是决定」（§二）在代码里的样子。
+ *
+ * 只有**两条以上**才成一行。一条也叠得出一个 `spot`，但那就是它自己，摊成合并行
+ * 只会多一层「展开」挡在作者和这一条之间。
+ */
+function foldRows(items: ChangeItemView[], work: WorkText): Merged {
+  const spots = foldChanges(items, work).spots;
+  const byId = new Map(items.map((one) => [one.id, one]));
+  const rows = new Map<string, MergedRowData>();
+  const folded = new Set<string>();
+
+  for (const spot of spots) {
+    if (spot.steps.length < 2) continue;
+    const parts: MergedPart[] = [];
+    const needs: string[] = [];
+    for (const step of spot.steps) {
+      const one = byId.get(step.itemId);
+      // 叠加只认它收到的那几条，所以这一支不该发生；真发生了也不猜——整处不合并，
+      // 每一条各自还是一行，作者一条都不会少看。
+      if (one === undefined) {
+        parts.length = 0;
+        break;
+      }
+      parts.push({ item: one, step, needs: [...needs] });
+      needs.push(step.itemId);
+    }
+    if (parts.length < 2) continue;
+    const head = parts[0].item.id;
+    rows.set(head, {
+      spot,
+      parts,
+      sets: new Set(parts.map((part) => part.item.setId)).size,
+    });
+    for (const part of parts) if (part.item.id !== head) folded.add(part.item.id);
+  }
+
+  return { rows, folded };
+}
+
+/**
+ * 同一处被连着改了好几次 —— 面板上就是**一行**，一个「前→后」（§4.3）。
+ *
+ * 展开里是那几次单独修改，每一次自己的「前→后」（§4.4），每一次仍然是一条能单独
+ * 决定的条目（§4.6）。
+ *
+ * **默认收起。** 合并那一行**就是**作者要的那块屏幕：他要看的是「这一处最后长什么
+ * 样」，不是「它是由哪几笔拼出来的」。默认展开等于把刚合起来的 N 条又炸回 N 行，
+ * 合并也就白做了。`VersionDiff` 默认展开是另一回事——它收起来之后**什么都不剩**，
+ * 那个按钮底下就是它存在的全部理由；这一行收起来之后手里还有整段「前→后」。
+ */
+function MergedRow({
+  row,
+  work,
+  timePoint,
+  actions,
+}: {
+  row: MergedRowData;
+  work: WorkText;
+  timePoint: ChangeListPanelProps["timePoint"];
+  actions: ItemActions;
+}) {
+  const [open, setOpen] = useState(false);
+  const count = row.parts.length;
+
+  return (
+    <li className="rounded-xl border border-[#e8e1d9] bg-[#faf7f1] px-4 py-3">
+      <p className="text-[13px] font-medium text-[#3f4844]">
+        这一处被连着改了 {count} 次
+      </p>
+      {row.sets > 1 && (
+        // 跨轮的合并要说一声：作者手上那份清单是按轮读的，不说他会以为这一行里
+        // 的每一条都是这一轮提的。
+        <p className="mt-1 text-[12px] leading-5 text-[#81766d]">
+          跨了 {row.sets} 次提议
+        </p>
+      )}
+
+      <div className="mt-2">
+        {/*
+         * 这一行**不退成摘要**。摘要之所以够用，是因为逐字那一份搬到了正文上；
+         * 合并这一行没有那个去处——它没有 `apply`（`foldRows` 的注释：叠加只管
+         * 显示，通不到 `ChangeApply`），点不开预览，展开里摆的又是一步一步的
+         * 中间态，不是这一整段的「前→后」。把它换成一句「删 3 字 · 增 3 字」，
+         * 作者就再没有任何地方能看到这一处最后长什么样了。
+         */}
+        <Faces view={row.spot} />
+      </div>
+
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        className="mt-2 flex items-center gap-2 text-[12px] text-[#8b8177] transition hover:text-[#5a5149]"
+      >
+        <Chevron open={open} className="text-[#a79b8d]" />
+        {open ? `收起这 ${count} 次单独修改` : `展开这 ${count} 次单独修改`}
+      </button>
+
+      {open && (
+        <ul className="mt-2 space-y-2">
+          {row.parts.map((part, index) => (
+            <Item
+              key={part.item.id}
+              item={part.item}
+              work={work}
+              timePoint={timePoint}
+              actions={actions}
+              place={{ index, step: part.step, needs: part.needs }}
+            />
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+/**
+ * 一次提议里的全部条目。
+ *
+ * 条目按 `position` 排：agent 提的顺序就是作者该读的顺序，后端不保证返回顺序。
+ *
+ * 合并那几行由 `merged` 说了算，这一层只负责把它摆在**该摆的位置上**：一处合并
+ * 挂在它第一条的位置上，后面那几条不再单独出现。挂在第一条那里而不是最后一条，
+ * 是为了让这份清单读起来仍然是 agent 提的那个顺序——作者第一次遇到这一处的地方，
+ * 就是这一处该出现的地方。
+ */
+function SetRows({
+  items,
+  work,
+  timePoint,
+  actions,
+  merged,
+}: {
+  items: ChangeItemView[];
+  work: WorkText;
+  timePoint: ChangeListPanelProps["timePoint"];
+  actions: ItemActions;
+  merged: Merged;
+}) {
+  return (
+    <ul className="space-y-2">
+      {[...items]
+        .sort((left, right) => left.position - right.position)
+        .map((item) => {
+          const row = merged.rows.get(item.id);
+          if (row !== undefined) {
+            return (
+              <MergedRow
+                key={item.id}
+                row={row}
+                work={work}
+                timePoint={timePoint}
+                actions={actions}
+              />
+            );
+          }
+          // 已经并进上面某一行里去了。
+          if (merged.folded.has(item.id)) return null;
+          return (
+            <Item
+              key={item.id}
+              item={item}
+              work={work}
+              timePoint={timePoint}
+              actions={actions}
+            />
+          );
+        })}
+    </ul>
+  );
+}
+
+/** 正在等一次写入落地的那一条。`started` = 这一笔已经进链了。 */
+type Awaiting = { itemId: string; started: boolean };
+
+/**
+ * 这一份 payload 送出去，会不会真的改到什么。
+ *
+ * 比的是**序列化之后的字面**，不是两个对象的语义。这不是图省事：
+ * `setChangeItemPayload` 把这份东西原样塞进 `{"payload":…}`，后端那一条 UPDATE 也就是
+ * 把它整个写进 `payload_json`。所以「写进去的和现在躺着的一模一样吗」这个问题，问的
+ * 本来就是序列化之后的样子——键序敏感在这里不是毛病，是忠实。两边又都是从**同一个**
+ * `item.payload` 来的（`withProposedText` 只是把它摊开再换一个键），键序天生一致。
+ *
+ * **整份比，不是只比提议文本那一个键。** 眼下两种比法等价：`withProposedText` 今天
+ * 确实只动那一个键。但这道守卫会犯的两种错不是一个量级——
+ * 判成「不一样」而其实一样，最坏是多发一条什么都没改的 PATCH，也就是退回今天的样子；
+ * 判成「一样」而其实不一样，是把作者真的改动整个吞掉，而且不出声。
+ * 整份比让后一种错**不可能发生**：字面一致就意味着服务端那一行写完还是原样。
+ * 哪天 `withProposedText` 多做一步（归一化、补个字段），只比一个键就会往危险那边失准。
+ */
+function samePayload(
+  next: Record<string, unknown>,
+  current: Record<string, unknown>,
+): boolean {
+  return JSON.stringify(next) === JSON.stringify(current);
+}
+
+export function ChangeListPanel({
+  threadId,
+  work,
+  timePoint,
+  applyToWork,
+  flushWork,
+  saveStatus,
+  onAskAgain,
+  preview,
+  activity,
+  onlyItemId,
+}: ChangeListPanelProps) {
+  const [sets, setSets] = useState<ChangeSetView[] | null>(null);
+  const [itemsBySet, setItemsBySet] = useState<Record<string, ChangeItemView[]>>({});
+  const [failure, setFailure] = useState<string | null>(null);
+  const [awaiting, setAwaiting] = useState<Awaiting | null>(null);
+  const [stranded, setStranded] = useState<string[]>([]);
+  const [noPoint, setNoPoint] = useState<string[]>([]);
+  const [editing, setEditing] = useState<{ itemId: string; text: string } | null>(null);
+  /** 本次挂载里已经打过点的那几个 set。见 `ensurePoint` 抬头里的凭据一。 */
+  const pointed = useRef<Set<string>>(new Set());
+  /**
+   * 「一起采纳」那条链正等着的那一条走完了没有（§4.7）。`null` = 没有人在等。
+   *
+   * 采纳本来就没有单笔完成 promise 可等（写入链是乐观的），所以这里补一个：`adopt`
+   * 走到任何一个终点都叫一次 `finish`，等着的那一步才知道该往下走还是就此停下。
+   */
+  const landed = useRef<((ok: boolean) => void) | null>(null);
+  const finish = (ok: boolean) => {
+    // 采纳走到任何一个终点，预览都该熄掉——成了，那份「改完之后的样子」已经是正文
+    // 本身，再摆一份逐字着色就是拿它和它自己比；没成，屏幕上留着一份**没有发生**的
+    // 正文，那比什么都不显示更糟。挂在 `finish` 上是因为它恰好就是「所有终点」的
+    // 那一个汇合处（三条早退 + 写入落定之后那一次）。
+    preview.clear();
+    const resolve = landed.current;
+    landed.current = null;
+    if (resolve !== null) resolve(ok);
+  };
+  /**
+   * 渲染时抄一份最新的。链是一条跨了好几次往返的异步流程，闭包里那份 `work` 在它
+   * 走到第二条的时候早就旧了——而**第二条的判定必须对着第一条写完之后的作品算**，
+   * 那正是这一整条链存在的理由。
+   *
+   * 靠得住的原因：`finish` 发生在两次网络往返之后（状态 PATCH + 重读），而
+   * `applyToWork` 在那之前就已经 resolve 了（它现在会 `await` 一道门，但 resolve
+   * 的那一刻作品要么已经改完、要么作者取消了整条链）。上层把作品改完、重渲染，
+   * 这个 ref 也就跟着换新了。`itemsBySet` 那一份可能还差一次重读——不要紧，链只拿它认**下一条**，
+   * 而下一条本来就还是 `pending`。
+   */
+  const latest = useRef({ work, itemsBySet, adopt: (_i: ChangeItemView, _a: ChangeApply) => {} });
+
+  const load = useCallback(async () => {
+    const listed = await listChangeSets(threadId);
+    if (!listed.ok) return { ok: false as const, detail: listed.failure.detail };
+    const loaded = await Promise.all(
+      listed.value.map(async (set) => [set.id, await listChangeItems(set.id)] as const),
+    );
+    const next: Record<string, ChangeItemView[]> = {};
+    let detail: string | null = null;
+    for (const [setId, items] of loaded) {
+      if (items.ok) next[setId] = items.value;
+      else detail = items.failure.detail;
+    }
+    return { ok: true as const, sets: listed.value, items: next, detail };
+  }, [threadId]);
+
+  useEffect(() => {
+    // 换脉络就是换一份清单：旧的那次读回来时不许再写进 state。
+    let live = true;
+    setSets(null);
+    setItemsBySet({});
+    setFailure(null);
+    setAwaiting(null);
+    setStranded([]);
+    setNoPoint([]);
+    setEditing(null);
+    pointed.current = new Set();
+    void (async () => {
+      const result = await load();
+      if (!live) return;
+      if (!result.ok) {
+        setFailure(result.detail);
+        return;
+      }
+      setSets(result.sets);
+      setItemsBySet(result.items);
+      setFailure(result.detail);
+    })();
+    return () => {
+      live = false;
+    };
+  }, [load]);
+
+  /** 重读。后端会连带把同组其它条目改成 `superseded`，一次 PATCH 的回音不是全部真相。 */
+  const reload = async () => {
+    const result = await load();
+    if (!result.ok) {
+      setFailure(result.detail);
+      return;
+    }
+    setSets(result.sets);
+    setItemsBySet(result.items);
+    setFailure(result.detail);
+  };
+
+  /**
+   * 热刷新：协作那一侧一有动静就重读一遍（见 `activity`）。
+   *
+   * **不是 `setInterval`。** 定时刷新会在作者读到一半时把列表换掉——那条理由和
+   * `design.md §5.2` 拒绝「定时存快照」是同一条，一个字都没变。这里换的是**事件**：
+   * `activity` 只在「某次工具调用有了返回」「一轮结束」这两刻涨，也就是真的可能刚有
+   * 新条目落库的时候。agent 不动，这一格就一次都不重读。
+   *
+   * `seen` 的初值是挂载那一刻的 `activity`，所以重挂本身不重读——上面那个 effect
+   * 已经读过一遍了，再读一遍是白发两轮请求。
+   *
+   * 依赖里只有 `activity`：`reload` 每次 render 都是新的函数，列进来等于每渲染一次
+   * 重读一次。
+   */
+  const seenActivity = useRef(activity);
+  useEffect(() => {
+    if (activity === seenActivity.current) return;
+    seenActivity.current = activity;
+    void reload();
+  }, [activity]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /**
+   * 采纳之前先打一个「应用变更前」的历史点。**一个变更集只打一个，不是一条一个。**
+   *
+   * 原文是「应用变更**集**之前」（`08-25-history-versions/prd.md:17`）。逐条打点
+   * 会让作者确认十条就多出十个几乎同时刻的点，正是父 `design.md §5.2` 那张表把
+   * 「每次写入」判成不存的理由（「列表被淹没」）。
+   *
+   * **「这个 set 是不是第一次」用服务端的事实判，不是组件里的一个布尔。**
+   * 裁决 3 首选的办法（查 `GET /history`）不可实现——历史记录里没有 setId，`label`
+   * 又由后端写死，隔壁那本书的点长得一模一样。所以凭据取自条目状态：**这个 set 的
+   * 条目里已经有 `adopted` 的，就说明点已经打过了。**
+   *
+   * **只认 `adopted`，不认 `superseded`。** 原先两个都认，那是错的：
+   * `change_set.py` 的 `_group` 按 `{thread_id, kind, target}` 算 group，**不含
+   * set_id / round_id**（docstring 自己写着 cross-change-set），而变更集是按轮建的。
+   * 「让 agent 按新原文重出」再提一版，必然落进同一个 group、另一个 set；采纳其中
+   * 一轮那条，`update_status` 会把另一轮 set 里的同组条目连带置成 `superseded`
+   * ——**而那个 set 从来没有打过点**。认它就是：作者的正文被改了，他要回去的那一刻
+   * 不存在。
+   *
+   * 去掉它不会漏掉同集的情形：采纳一条，后端先把**这一条自己**置成 `adopted`，
+   * 置 `superseded` 的只是同组**别的**条目。所以凡是在这个 set 里真的发生过采纳，
+   * 这个 set 里就一定留着一条 `adopted`。`superseded` 认得到而 `adopted` 认不到的，
+   * 只有跨集那一份——恰恰是错的那一份。
+   *
+   * `rejected` 也不算（放弃一条不碰作品，也就不会有点）；同理 `stale`。这里不能
+   * 简化成 `!== "pending"`。
+   *
+   * **今天认三道凭据，任何一道成立就算「打过了」。**
+   *
+   * 一、`pointed`——本次挂载里打过点的那几个 set。它挑面板、重挂即失忆，但「一起
+   * 采纳」那条链全靠它承重：见上面 `onlyItemId` 那一段里 2026-09-11 量出来的那件事。
+   *
+   * 二、**服务端回来的条目状态**（面板重挂会重新 `GET /change-sets/{id}/items`）。
+   * 第一次采纳留下的那条 `adopted` 还在，第二次采纳照样判出「打过了」。裁决 3 禁的是
+   * 「只靠一个布尔」，这一道是那条禁令的正身。（~~`pointed` 那一层只是再少发几次，
+   * 去掉它结果仍然正确~~ —— 这句原来写在这里，是错的，更正见上面那一段。）
+   *
+   * 三、**记忆 + 正文指纹**（`pointMemory.ts`）。作者 2026-09-11 裁决「记住，但正文
+   * 变了就再存」。口径是**两半一起**：`sessionStorage` 里记着这个 set 打过点，**而且**
+   * 记下的那份正文指纹和现在屏幕上的正文对得上。只对上前一半不算——作者要是在两次
+   * 尝试之间自己改过正文，那个旧的点就不再是「改之前的样子」了。取不到记忆（无痕
+   * 窗口、站点数据被关掉）一律当作「没有记忆」，也就是照旧再打一个点。
+   *
+   * **记忆按 `item.setId` 记，不是按 `item.id` 记。** 这一整段的口径从头到尾是「一个
+   * 变更集一个点」（抬头第一句），所以键的粒度也只能是变更集：换成条目，一个 set 里
+   * 采纳第一条失败、重挂之后采纳**第二条**，第三道凭据就答不出来，作者会白白多一个
+   * 点——而前两道在那一格里都不在场（条目没到 `adopted`，ref 跟着重挂走了）。守这件事
+   * 的是 `ChangeListPanel.test.tsx` 里那条
+   * `reuses the point for another item in the same set…`：把这两处一起换成 `item.id`，
+   * 只有它会红。
+   *
+   * 指纹在这里**现算**，不进 render / `useMemo`：它一次采纳点击只跑一次，挂到渲染路
+   * 上就成了作者每敲一个字把整本书过一遍；而且只有前两道都落空才算——链里第二条起
+   * 第一道就答了「打过了」，不该让每一步都白算一遍。
+   *
+   * **这一道有一条明知的残余，把话说小**：指纹只盖 `work.chapters` 和
+   * `work.nodeBodies` 两张表。卡片正文（`cardTextAt`）、时刻、在场区间、计划节点、
+   * 关系在 `WorkText` 里**是函数，不是表**，枚举不出来，所以指纹**不覆盖它们**——
+   * 作者只改了一张卡的描述、章正文一个字没动，这里会判成「没变」，于是沿用那个旧点。
+   * 它护的是章正文和节点正文，不是整本书。
+   *
+   * 已知的洞（第三道兜完之后剩下的那点）：第三道只在同一个标签页这一次里作数，
+   * `sessionStorage` 取用会抛的时候它整个不在场。那时凡是采纳没走到 `adopted`
+   * （写入失败、或写入成功但 status PATCH 失败），条目都停在 `pending`，重挂一次再
+   * 采纳仍然会**再打一个点**。兜底只能往这个方向兜：宁可多存一份也不能没有。
+   *
+   * **登场区间那道门把这个洞开大了一点，明说在这里。** 点是在 `applyToWork` 之前
+   * 打的，而那道门是在 `applyToWork` 里面才问作者的——作者在门上按取消，作品一个
+   * 字没动，历史里却已经多了一个 `before-apply` 点。倒过来（先问后打点）要把门的
+   * 判定提到这一层来，那就成了两处各写一遍收窄区间的后果，正是这一单要消灭的东西。
+   * 方向仍在安全的一侧：多一份存档，不是少一份。
+   *
+   * `false` = 到此为止：不写入、不发 PATCH，条目留 `pending`（裁决 2）。
+   */
+  const ensurePoint = async (item: ChangeItemView): Promise<boolean> => {
+    const already =
+      pointed.current.has(item.setId) ||
+      (itemsBySet[item.setId] ?? []).some((one) => one.status === "adopted");
+    if (already) return true;
+    // 凭据三。指纹现算，而且只算到这里——前两道答得出来就不该白算一遍。
+    const fingerprint = workFingerprint(work);
+    if (pointStillFits(item.setId, fingerprint)) return true;
+    // body 是 `{ source: "before-apply" }`——不带 label，文案归后端。
+    const saved = await createHistoryVersion(null, "before-apply");
+    if (!saved.ok) {
+      setNoPoint((prev) => (prev.includes(item.id) ? prev : [...prev, item.id]));
+      return false;
+    }
+    pointed.current.add(item.setId);
+    // 记的是**打这个点的时候**正文长什么样，不是等会儿写完的样子。
+    rememberPoint(item.setId, fingerprint);
+    return true;
+  };
+
+  /**
+   * 采纳。**先写作品，落盘了才记 `adopted`**——清单不许撒谎。
+   *
+   * 写入链是乐观的、没有单笔完成信号，所以这里不 `await` 一个不存在的 promise，
+   * 而是等 `saveStatus` 落定（下面那个 effect）。
+   *
+   * 按下去那一刻链上就已经是 `error` 的，走的是另一条路：作品那一笔照发，但状态
+   * 不记。**不能等它「自愈」**——`writeQueue` 的 `handleSuccess` 会在下一笔成功时
+   * 把 `failed` 清掉、接着报 `saved`，骑着那一档记 `adopted` 等于拿别人的成功给
+   * 这一笔担保。见 `STRANDED`。
+   */
+  const adopt = (item: ChangeItemView, apply: ChangeApply) => {
+    void (async () => {
+      // 三个终点各叫一次 `finish`：链要么接着走，要么当场停下，不许挂在半空。
+      if (!(await ensurePoint(item))) {
+        finish(false);
+        return;
+      }
+      // 写进作品这一步现在可能要问作者一句（收窄登场区间那道门）。作者按取消，
+      // 作品一个字没动，采纳就该当场停下：不 flush、不记 `adopted`、条目留
+      // `pending`。**点已经打过了**——见 `ensurePoint` 抬头里那个说明白的洞。
+      if (!(await applyToWork(apply))) {
+        finish(false);
+        return;
+      }
+      flushWork();
+      if (saveStatus === "error") {
+        setStranded((prev) => (prev.includes(item.id) ? prev : [...prev, item.id]));
+        finish(false);
+        return;
+      }
+      setAwaiting({ itemId: item.id, started: false });
+    })();
+  };
+
+  useEffect(() => {
+    if (awaiting === null) return;
+    if (saveStatus === "saving") {
+      // 这一笔进链了。在此之前看到的 `saved` 是上一次写入留下的，不算数。
+      if (!awaiting.started) setAwaiting({ ...awaiting, started: true });
+      return;
+    }
+    if (!awaiting.started) return;
+    setAwaiting(null);
+    if (saveStatus !== "saved") {
+      // 写失败：不发 PATCH，条目留在 `pending`。横条已经把原因说清楚了，
+      // 这里不再拼第二句（规格 §4.1：措辞只在一处组装）。
+      finish(false);
+      return;
+    }
+    void (async () => {
+      const patched = await setChangeItemStatus(awaiting.itemId, "adopted");
+      if (!patched.ok) setFailure(patched.failure.detail);
+      await reload();
+      // 状态没记上也算没走成：作品是改了，可这一条还挂在 `pending`，链再往下走
+      // 只会把这一处越描越花。停在这里，作者手上的东西是可解释的。
+      finish(patched.ok);
+    })();
+  }, [awaiting, saveStatus]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const discard = (item: ChangeItemView) => {
+    void (async () => {
+      const patched = await setChangeItemStatus(item.id, "rejected");
+      if (!patched.ok) setFailure(patched.failure.detail);
+      await reload();
+    })();
+  };
+
+  /**
+   * 就地改写。一条 `PATCH …/payload`，**回来的那一条就地换掉本地这一条**。
+   *
+   * 这里不像采纳那样重读整份清单：改 payload 不牵动同组其它条目（采纳会把它们顶成
+   * `superseded`，那才必须重读）。而条目数、`variantIndex` 由后端那一条回音说了算——
+   * 本地不许再 append 一条「作者版」，那等于凭空多出一个版本。
+   */
+  const edit: ItemEdit = {
+    itemId: editing === null ? null : editing.itemId,
+    text: editing === null ? "" : editing.text,
+    begin: (item, text) => setEditing({ itemId: item.id, text }),
+    change: (text) =>
+      setEditing((prev) => (prev === null ? prev : { itemId: prev.itemId, text })),
+    cancel: () => setEditing(null),
+    save: (item) => {
+      if (editing === null || editing.itemId !== item.id) return;
+      const payload = withProposedText(
+        item.kind,
+        item.payload as Record<string, unknown>,
+        editing.text,
+      );
+      // 认不出的 `kind` 本来就没有「改一改」这条路；真走到这里也不猜键名。
+      if (payload === null) return;
+      setEditing(null);
+      // 作者点开「改一改」看了一眼，一个字没动就点了「存下改动」——这一下当作取消。
+      //
+      // 非发不可的理由在后端那一侧：`update_payload` 的合同是「收到就是作者改过」，
+      // 它无条件把 `edited_by_author` 立起来，也不该有判断「这次改了没有」的知识。
+      // 于是那条空跑的 PATCH 会让这一条永久戴上「作者已改」，而屏幕上那句话明明还是
+      // agent 原样提的那一句——界面可以少说，不能错说。判断「改了没有」需要的东西
+      // （编辑框里的当前值 vs 这一条现在的提议）只有这一层手上有，所以只能在这里守。
+      //
+      // 之前真改过的那一条，这次原样再存一次也一样不发：那个记号本来就是真的，
+      // 留着别动，更不要顺手去清。
+      //
+      // 关框在上面，已经做过了：这不是一次错误，是一次无事发生，作者不该感觉到区别。
+      if (samePayload(payload, item.payload as Record<string, unknown>)) return;
+      void (async () => {
+        const patched = await setChangeItemPayload(item.id, payload);
+        if (!patched.ok) {
+          setFailure(patched.failure.detail);
+          return;
+        }
+        const fresh = patched.value;
+        setItemsBySet((prev) => {
+          const current = prev[item.setId];
+          if (current === undefined) return prev;
+          return {
+            ...prev,
+            [item.setId]: current.map((one) => (one.id === fresh.id ? fresh : one)),
+          };
+        });
+      })();
+    },
+  };
+
+  useEffect(() => {
+    latest.current = { work, itemsBySet, adopt };
+  });
+
+  /**
+   * 预览只能亮在**还是 `pending` 的那一条**上。不在清单上了要熄，还在清单上但已经
+   * 收了口（放弃 / 被同组顶掉 / 过期 / 采纳）也要熄。
+   *
+   * **为什么不是「消失了才熄」。** 收了口的条目**不会**从清单上消失——`SETTLED`
+   * 那张表（上面）就是凭据：`rejected` 显示「已放弃」、`superseded` 显示「已被同组
+   * 另一条顶掉」，都继续挂着。所以「消失了才熄」永远够不着它们：作者点了「放弃」，
+   * 那一条原地变成「已放弃」，而正文上那份 diff 还亮着，侧边栏里再没有一行能关掉它。
+   * 一次盖住四种收口，比只在 `discard` 里补一次熄灯少一处也全一处；`superseded` 那
+   * 条尤其够不着——作者预览着 A、采纳了同组的 B，A 是被后端顶掉的，前端这边一次点击
+   * 都没发生。
+   *
+   * 「只熄那一条」是天然的：这道 effect 认的是 `preview.itemId`，别人怎么动都碰不到
+   * 作者正亮着的那一份。
+   *
+   * 这几条路没有一条经过 `finish`：`discard` 走的是自己那条 PATCH + 重读，换脉络走
+   * 的是上面那个重挂 effect。少了这一层，正文上会留着一份**已经不作数的提议**改出来
+   * 的样子，而侧边栏里再没有任何一行能让作者把它关掉。
+   *
+   * **「还没读回来」不算「它不在了」。** 重挂的头一格里 `itemsBySet` 是空的，那是因为
+   * 还没去看，不是因为那一条没了；不分清这两件事，作者只要收一下这一格的标题条、或者
+   * 切去别的页面看一眼，正文上那份预览就自己灭了——而他点的是另一个东西。选中的那一条
+   * 现在存在 session 上（`ChangePreviewTarget`），比这一格活得久，这个岔口才露出来。
+   * 拿 `sets` 当「这一次挂载已经读回来过」的凭据：它和 `itemsBySet` 是同一次提交里一起
+   * 写下的（`load` 之后那三句），空清单也会把它从 `null` 变成 `[]`。
+   *
+   * 只认 `sets`/`itemsBySet`：`preview` 是上面那一层每次渲染新造的对象，进依赖表就是
+   * 每渲染一次跑一次。
+   */
+  useEffect(() => {
+    const itemId = preview.itemId;
+    if (itemId === null) return;
+    if (sets === null) return;
+    const lit = Object.values(itemsBySet)
+      .flat()
+      .find((one) => one.id === itemId);
+    if (lit === undefined || lit.status !== "pending") preview.clear();
+  }, [sets, itemsBySet, preview.itemId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /**
+   * 全部条目，按作者该读的顺序：先按变更集，集内按 `position`。
+   *
+   * 叠加要的就是这个顺序——「同一处」是一条条叠出来的副产品，顺序换了，中间态也就
+   * 跟着换了（§4.2）。
+   */
+  const ordered = useMemo(
+    () =>
+      (sets ?? []).flatMap((set) =>
+        [...(itemsBySet[set.id] ?? [])].sort((left, right) => left.position - right.position),
+      ),
+    [sets, itemsBySet],
+  );
+
+  const merged = useMemo(
+    () => (ordered.length === 0 ? NOTHING_MERGED : foldRows(ordered, work)),
+    [ordered, work],
+  );
+
+  /**
+   * 「连同它依赖的那几条一起采纳」（§4.7）。
+   *
+   * 按提议顺序逐条走**同一条**采纳通路（`adopt`），中途一条不成就停下。不是一次
+   * 批量写入：写作品只能走 `session.*`（规格 §6.7），而且只有逐条走才停得下来。
+   *
+   * **每一条的判定都是现算的**，用的是那一刻作者作品的样子——不是叠加算出来的那份
+   * 中间态。叠加只负责告诉作者「这几条是一串的」，写下去的是什么由 `assess` 说了算
+   * （§二）。
+   *
+   * `drifted` 也照走，这一条要说清楚：采纳了 A1 之后，A2 **必然**读成 `drifted`
+   * ——A2 的 `base.text` 是 A1 之前那一版，锚点在那一版里根本不存在，`assess` 的
+   * 「可比」那一步过不去，就落到 `drifted`。这里要是只认 `ready`，这条链的结果永远
+   * 是「采纳了 A1，然后停下」：比不做还糟，作者点了一个说「一起采纳」的按钮，得到
+   * 的是半截。真正的分叉（同一处有多个候选、原文被作者改过）在叠加那一层就已经被
+   * 挡在外面了（`foldChanges` 跳过 `variants` 和 `drifted`），压根进不了这条链。
+   */
+  const adoptTogether = (itemIds: readonly string[]) => {
+    void (async () => {
+      for (const itemId of itemIds) {
+        const one = Object.values(latest.current.itemsBySet)
+          .flat()
+          .find((entry) => entry.id === itemId);
+        // 认不出、或者已经不是 pending（作者自己刚点过、或者被顶掉了）：停。
+        if (one === undefined || one.status !== "pending") return;
+        const verdict = assess(one, latest.current.work);
+        if (verdict.outcome !== "ready" && verdict.outcome !== "drifted") return;
+        const ok = await new Promise<boolean>((resolve) => {
+          landed.current = resolve;
+          latest.current.adopt(one, verdict.apply);
+        });
+        if (!ok) return;
+      }
+    })();
+  };
+
+  const actions: ItemActions = {
+    adopt,
+    adoptTogether,
+    discard,
+    /**
+     * 裁决 Q3 把「再要一版之后」也列进了要重读的时机，所以这里跟一次 `reload`。
+     *
+     * **它几乎一定是空跑一趟，这一点要说明白**：重出的那一条是 agent 再调一次写工具
+     * 才会有的东西，一轮要等模型往返，这次重读发生在那之前。真正接得住它的是 `activity`
+     * ——那条工具调用一有返回，热刷新就把新条目带上来。跟在这里是照裁决的时机表办，
+     * 不是因为这一次读得到什么。
+     */
+    askAgain: (text) => {
+      onAskAgain(text);
+      void reload();
+    },
+    busyId: awaiting === null ? null : awaiting.itemId,
+    stranded,
+    noPoint,
+    edit,
+    preview,
+  };
+
+  if (failure !== null) {
+    return (
+      <div className="rounded-xl border border-[#e1d8ce] bg-[#f7f4ef] px-3 py-2.5">
+        <p className="text-[13px] font-medium text-[#3f4844]">清单没读出来</p>
+        <p className="mt-1 text-[12px] leading-5 text-[#81766d]">{failure}</p>
+        <RetryRow onRetry={() => void reload()} />
+      </div>
+    );
+  }
+
+  /*
+    「只画这一条」那一路（`onlyItemId`）。三种下场各说各的话，**一种都不许长成
+    「什么都没有」**：作者刚看见模型提了一笔，卡片位置空着，他会以为提议丢了。
+
+    - 还没读回来：说在读。这时候还不知道这一条在不在，说「不在了」是撒谎。
+    - 读回来了、清单上没有这一条：说它不在了。真实的来路至少有一条——条目被撤掉
+      了（`discard` 走的是 DELETE，条目是真没了）。
+    - 找到了：就是同一个 `Item`，同一套判定、同一套按钮。
+
+    读失败那一档不在这里：它走上面 `failure` 那一支，屏幕上是「清单没读出来」加一个
+    重试——那句话对这一路一样成立，而且它比「不在了」更准确。
+
+    **合并显示（`merged`）在这一路上不参与。** 合并回答的是「这几条改的是同一处，
+    连着看才读得懂」，那是整份清单才有的语境；这里回答的是「刚才那一次调用提了哪
+    一条」。把一处合并整个搬到一次调用底下，作者会看见几条他这一次并没有提的东西。
+  */
+  if (onlyItemId !== undefined) {
+    if (sets === null) {
+      return (
+        <p className="px-1 py-2 text-[12px] leading-5 text-[#81766d]">
+          这一条正在从变更清单里读出来…
+        </p>
+      );
+    }
+    const one = Object.values(itemsBySet)
+      .flat()
+      .find((entry) => entry.id === onlyItemId);
+    if (one === undefined) {
+      return (
+        <p className="px-1 py-2 text-[12px] leading-5 text-[#81766d]">
+          这一条提议已经不在变更清单上了。
+        </p>
+      );
+    }
+    return (
+      <ul className="space-y-2">
+        <Item item={one} work={work} timePoint={timePoint} actions={actions} />
+      </ul>
+    );
+  }
+
+  // 第一次还没读回来。这时候连「还没有提议」都不能说——那句话得等服务端确认过。
+  if (sets === null) return null;
+
+  if (sets.length === 0) {
+    return (
+      <p className="px-1 py-2 text-[12px] leading-5 text-[#81766d]">
+        这根脉络上还没有提议。
+      </p>
+    );
+  }
+
+  return (
+    <div className="space-y-3">
+      {sets.map((set) => (
+        <SetRows
+          key={set.id}
+          items={itemsBySet[set.id] ?? []}
+          work={work}
+          timePoint={timePoint}
+          actions={actions}
+          merged={merged}
+        />
+      ))}
+    </div>
+  );
+}

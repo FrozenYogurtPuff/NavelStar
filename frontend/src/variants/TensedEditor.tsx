@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { project, timeTitle, versionAt } from "../model";
 import { useSession, type CardKind } from "../session";
 import type { Tensed, Work } from "../types";
+import { useExistenceGate } from "./ExistenceHost";
 import { usePicker } from "./PickerHost";
 import { VersionDiff } from "./VersionDiff";
 import { VersionRail } from "./VersionRail";
@@ -36,6 +37,7 @@ export function TensedEditor({
   heading: ReactNode;
 }) {
   const session = useSession();
+  const existenceGate = useExistenceGate();
   const openPicker = usePicker();
 
   const inForce = versionAt(currentWork, card, viewingId);
@@ -55,7 +57,13 @@ export function TensedEditor({
       title,
       current,
       unbound,
-      onPick: (picked) => session.setCardExistence(kind, id, { [field]: picked }),
+      // 落点一：作者自己在这张卡上改。不直接写下去——收窄区间会让区间外的版本
+      // 当场读不到，那道门先去问一句会有几份，有代价才拦。变更清单里的「采纳」
+      // 走的是同一道门（`VariantAWrite` 的 `applyToWork`）：作者按采纳和自己
+      // 来点这颗按钮，后果一模一样，不该只有一条路上有话说。
+      onPick: (picked) => {
+        void existenceGate(kind, id, { [field]: picked });
+      },
     });
 
   return (
@@ -186,7 +194,7 @@ export function TensedEditor({
                 </button>
               </>
             ) : viewingId === null ? (
-              <span>这是初始版本，早于全部时刻。</span>
+              <span>这是初始版本，早于全部时间点。</span>
             ) : (
               <>
                 {/* Same shape as the inherited row above: a plain word saying

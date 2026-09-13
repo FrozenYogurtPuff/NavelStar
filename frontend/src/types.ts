@@ -6,7 +6,11 @@ export type WorldPane = "setting" | "material";
  * 设定, rather than becoming a `WorldPane` of its own.
  */
 export type SettingView = "concept" | "relation" | "now";
-export type PlanPane = "tree" | "chronology" | "timeline";
+/**
+ * 「卷与章」是第四格，不是节点树里的一层。节点树那一格的轴是「线 + 计划节点」，
+ * 卷与章是另一根轴（成品的装订顺序），两根轴挤进一格就没有一个确定的落点可以跳。
+ */
+export type PlanPane = "tree" | "chronology" | "timeline" | "volumes";
 
 /**
  * One node of the story timeline, which is a folder tree.
@@ -58,7 +62,22 @@ export type Beat = {
    */
   range: BeatTextRange | null;
   color: string;
-  /** The last beat grows with the text as the author keeps typing. */
+  /**
+   * Whether this beat grows with the text as the author keeps typing. It
+   * belongs to the last **placed** beat, not the last one by position.
+   *
+   * Following presupposes a start to grow from, so a beat whose `range` is
+   * null cannot take it — and that is not a technicality. A flag on an
+   * unplaced beat gets cashed in the moment anyone types: it has no start of
+   * its own, so a start gets borrowed from the beat before it, and a beat the
+   * author never placed acquires a position out of nowhere. The screen then
+   * shows a mark for work that was never done.
+   *
+   * So this can sit on a beat with unplaced beats after it, and a new beat
+   * with nowhere to sit does not take the baton — handing it over anyway would
+   * leave nothing following at all, and the text written next would belong to
+   * no beat.
+   */
   tailFollowing: boolean;
 };
 
@@ -82,6 +101,20 @@ export type Chapter = {
    */
   version: number;
   timePointId: string | null;
+  /**
+   * 章纲 —— 作者对这一章的安排，不是这一章的正文。
+   *
+   * **空串就是「还没写」。** 不写成 `string | null`：那会把「没写」和「写了空的」
+   * 分成两件事，而它们是同一件。后端那一列是 `outline TEXT NOT NULL DEFAULT ''`。
+   *
+   * 写它的路 `PUT /chapters/{id}/outline` **故意不碰 `version`**（`version` 是正文的
+   * 版本），所以本地写完纲目也不许把 `version` 加一。
+   *
+   * **不进时态投影**：纲目是作者站在时间轴外面下的安排，换一个「此刻」它一个字都
+   * 不该变——所以 `Chapter` 不是 `Tensed`，守卫在 `contextList.test.ts` 的
+   * 「纲目 · 不进时态投影」。
+   */
+  outline: string;
   beats: Beat[];
   text: string;
 };
@@ -90,6 +123,13 @@ export type Volume = {
   id: string;
   position: number;
   title: string;
+  /**
+   * 卷纲。空串就是「还没写」，同 `Chapter.outline`。
+   *
+   * **同样不进时态投影**：卷纲也是时间轴外面的安排，换一个「此刻」它一个字都不该
+   * 变——所以 `Volume` 也不是 `Tensed`，守卫同上。
+   */
+  outline: string;
 };
 
 /** A position in narrative order. `beatId: null` means whole-chapter granularity. */
@@ -101,6 +141,107 @@ export type NarrativePoint = {
 /** A one-shot navigation request from plan references into the manuscript. */
 export type WritingTarget = NarrativePoint & {
   requestId: number;
+};
+
+/**
+ * 一次性的「去故事计划里改这一卷 / 这一章的纲目」——创作页那棵卷与章树右侧的箭头按下去
+ * 之后，计划页的「卷与章」那一格照它滚一次屏、把光标放进那一行的编辑框。
+ *
+ * `requestId` 在这里是**承重**的，形状照 `WritingTarget`：同一行连按两次是两次请求，
+ * 消费者拿 `handled...Ref` 记住吃过哪一号，吃过就不再动。少了它，作者在那一格里手动
+ * 滚到别处、或者点进另一行，任何一次重渲染都会把他拽回原来那一行——那一次跳转是一个
+ * 动作，不是一份长期状态。
+ */
+export type OutlineTarget = {
+  scope: "volume" | "chapter";
+  id: string;
+  requestId: number;
+};
+
+/**
+ * 正在正文上看的那一条提议 —— 「点开一条变更，在正文上看它改完的样子」。
+ *
+ * **它在 session 上，不在创作页里。** 理由从上一版起一个字没换：「作者从计划页点开的
+ * 那一条要落在创作页的正文上」。换的只是「计划页上那个口子是什么」——右栏「变更清单」
+ * 那一格 2026-09-09 撤了（作者：「协作清单都撤掉」），点开预览的口子改成了「协作」里
+ * `propose_*` 底下那张提议卡，而「协作」同一天上了三页，所以那个口子照旧三页都在，跨
+ * 页那一条照旧要走。（有一阵这里写着「两头同页了」，那是把提议卡错当成了正文那一侧的
+ * 东西；卡片在右栏「协作」里，见 `VariantAWrite` 的 `collabSection`。）
+ *
+ * 另一半理由也仍然成立：预览是会话级的一个开关（右栏抬头那条横幅三页都挂着说它），
+ * 作者切去世界观查一条设定再回来，预览还在；两边各存一份就是两份迟早长歪的状态。
+ *
+ * 存 `text`（整章改完之后的样子）而不是存那条 `ChangeApply`：清单每次重挂都会重读
+ * （裁决 Q3），重读回来那一条对象就换了一份新的，而作者眼前这份预览不该跟着抖。
+ * `chapterId` 留着，是为了认出「作者换到别的章去了」——换了就没得看了。
+ *
+ * `requestId` 照 `WritingTarget` 的形状：每按一下算一次新的请求，同一条按两次是两个
+ * 身份。**它今天还没有承重的消费者**——`WritingTarget` 那一个承重是因为
+ * `PlainTextManuscript` 要照它滚一次屏（`handledWritingTargetRef`），而预览这条路上
+ * 换章、切页都在 `toggleChangePreview` 里命令式做完了，创作页那边没有对应的一次性
+ * 动作。留着是为了跨页面落点这条路和 `openWritingAt` 说同一种话。
+ */
+export type ChangePreviewTarget = {
+  itemId: string;
+  chapterId: string;
+  text: string;
+  requestId: number;
+};
+
+/**
+ * 「让 agent 按新原文重出」拟好、还没送进对话的那句话。
+ *
+ * **它在 session 上，不在创作页的侧边栏里**，理由和 `ChangePreviewTarget` 是同一条，
+ * 而且和它一样，2026-09-09 那次只换了口子的位置、没换这条理由：拟话的按钮从右栏
+ * 「变更清单」那一格挪进了「协作」里的提议卡，「协作」同一天上了三页，所以按钮照旧三
+ * 页都点得到，而说话的口子（`runtime.thread.append` 是 per-thread 的，只在
+ * `CollabThread.tsx` 里边）照旧只在创作页那一份「协作」里——`askAgainAt` 末尾那句
+ * `setSurface("write")` 就是这一跨。换页是**卸掉一页挂上另一页**（`Workbench` 那个
+ * 三元），话存在任何一页自己的组件里都活不过这一下。
+ *
+ * （有一阵这里写着「两头同页了，要跨的东西从换页变成了换段」。那是错的两遍：卡片不在
+ * 正文那一侧，而「换段」那一种今天根本发生不了——按钮就长在「协作」自己里边，那一段
+ * 收着的时候按钮跟着卸掉，点都点不到。详见 `VariantAWrite` 的 `useCollabReveal`。）
+ *
+ * `threadId` 一起带着，是因为这句话里嵌着「现在是：<那一段原文>」，它只对这一根脉络
+ * 成立；半路换了章，收话那一头认出对不上就留着不发。
+ *
+ * `requestId` 有两个消费者，但今天只有一个承重：它是 `CollabThread` 那本「这一号发过
+ * 没有」的账（`PendingAsk.id`）——同一处再点一次重出，作者要的就是再来一版，所以两次
+ * 得是两个身份，哪怕拟出来的字一模一样。另一个是 `SidebarReveal` 的 token（收着的那一
+ * 段要被摊开一次，而作者随后自己收起来不该被同一次指令再摊开）；那条路今天走不到，
+ * 为什么、以及为什么还留着，写在 `VariantAWrite` 的 `useCollabReveal` 头上。
+ */
+export type PendingAskTarget = {
+  threadId: string;
+  text: string;
+  requestId: number;
+};
+
+/**
+ * 作者在正文上停着的那一处 —— 一段选中的字，或者一个光标位置。
+ *
+ * **它住在这里、由 session 存着，不再是创作页的一格局部 state**（作者
+ * 2026-09-09：「现在三个页面上共享页边协作的内容」，追问「正在参考跟着一起过去
+ * 吗」答「跟着一起过去」）。理由和 `PendingAskTarget` 是同一条，只是方向反过来：
+ * 那一个是「话在创作页外拟好、要送进创作页里的脉络」，这一个是「材料在创作页里
+ * 选中、要跟着作者走到另外两页去」。协作和正在参考三页都挂之后，选区是**唯一**
+ * 一件会随着换页掉出去的东西——`useContextList` 剩下的输入全在 session 和
+ * `useChapter()` 上，跟人在哪一页无关。留在创作页里的话，作者选中一段、切到故事
+ * 计划页发问，送出去的材料清单里那一段就没了，而屏幕上没有一处会说这件事。
+ *
+ * `from` / `to` 是**当前这一章**的 UTF-16 下标，跨章不成立。今天换章不清它——
+ * 换章之前也不清（创作页那一格 state 是 `WriteSurface` 的，`WriteSurface` 换章
+ * 不重挂），上到这一层没有把这条变严重，只是让它多活过一次换页。真要治，治的地方
+ * 是「换章时连着清掉」，不是这里；那是另一张单子，今天没有判据咬着。
+ */
+export type ManuscriptSelection = {
+  /** UTF-16 offsets in the current plain-text chapter. */
+  from: number;
+  to: number;
+  /** Empty when the focus is a caret rather than a non-empty range. */
+  text: string;
+  paragraphIndex: number;
 };
 
 /** A stretch of narrative. `from` equal to `to` is a single point. */

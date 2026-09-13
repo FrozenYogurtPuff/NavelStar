@@ -1,0 +1,52 @@
+import { defineConfig } from "@playwright/test";
+
+/**
+ * 浏览器端到端。整套东西都在 `frontend/e2e/` 底下，不往仓库根上撒。
+ *
+ * **没有 `webServer`。** playwright 的 `webServer` 是一整套跑一个服务，而这里每条
+ * 用例要自己的包、自己的后端、自己的前端（见 `lib/world.ts`）——共用一个的话，用例 A
+ * 写进去的字会躺在用例 B 的包里。起服务这件事因此落在 fixture 上。
+ *
+ * **`vite` 而不是 `vite preview`。** 两个理由：
+ * 一，`vite.config.ts` 只定义了 `server.proxy`，没有 `preview.proxy`——`/api` 的反代
+ * 在 preview 下压根不存在，要用 preview 就得**为了测试去改产品的构建配置**，那是本
+ * 末倒置；
+ * 二，dev 直接从源码起，一条红能读成「源码错了」，preview 跑的是 `dist/`，一条红还
+ * 要先排除「构建产物是旧的」。
+ */
+export default defineConfig({
+  testDir: ".",
+  testMatch: "**/*.spec.ts",
+
+  // 每条用例要起一套真服务、开一个真浏览器、真的打字，比单元测试慢一个量级。
+  timeout: 180_000,
+  // 等界面状态的那些 `expect(...).toBeVisible()` 之类，给够真实网络往返的时间。
+  // 这不是「硬等」——到了就往下走，超了才红。
+  expect: { timeout: 20_000 },
+
+  // 一次一个。两个 vite 会抢 `node_modules/.vite` 那份依赖预构建缓存，抢起来的红和
+  // 这套东西要问的事毫无关系。
+  workers: 1,
+  fullyParallel: false,
+
+  // **不重试。** 重试会把「第一次红、第二次绿」记成绿，而这一单里每一条红都是要拿去
+  // 读的证据（判据 1–6 全靠红说话）。把红洗掉的机制在这里是负资产。
+  retries: 0,
+
+  globalSetup: "./global-setup.ts",
+  globalTeardown: "./global-teardown.ts",
+
+  reporter: [["list"], ["html", { open: "never" }]],
+
+  use: {
+    // 只装了 chromium（`npx playwright install chromium`），所以只声明 chromium。
+    // 不写 `devices["Desktop Chrome"]`：那个描述符会带上 `channel: "chrome"`，要求
+    // 本机装着正式版 Chrome——装的不是它，跑起来会以「找不到浏览器」的样子失败。
+    browserName: "chromium",
+    // 写作界面左右都有侧栏，视口太窄会把「+ 新增卷」「建第一章」之类挤没；给一个像样的
+    // 桌面尺寸。（~~「新建章」~~ 那颗按钮 2026-09-12 撤了。）
+    viewport: { width: 1440, height: 900 },
+    trace: "retain-on-failure",
+    screenshot: "only-on-failure",
+  },
+});

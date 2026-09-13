@@ -10,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from backend.storage import load_work
+from backend.text_metrics import manuscript_character_count
 
 from .conftest import paragraph_ranges
 
@@ -110,9 +111,22 @@ def test_stored_beat_ranges_are_already_paragraph_aligned(seeded: Path) -> None:
             previous_end = span["end"]
 
 
+def test_paragraph_ranges_mirror_splits_on_a_single_newline() -> None:
+    """回车即分段——这条镜像必须跟 `manuscriptParagraphRanges` 一起动。
+
+    上面那条对齐测试拦不住镜像漂移:种子正文里一个单独的 `\n` 都没有,
+    所以切分规则怎么改它都是绿的。没有这一条,镜像悄悄跟前端分家也没人知道。
+    """
+    typed = "第一行文字\n第二行文字\n第三行文字\n第四行文字"
+    assert paragraph_ranges(typed) == [(0, 5), (6, 11), (12, 17), (18, 23)]
+
+    blank_separated = "第一行文字\n\n第二行文字"
+    assert paragraph_ranges(blank_separated) == [(0, 5), (7, 12)]
+
+
 def test_word_count_is_computed_and_never_stored(seeded: Path) -> None:
     chapters = {c["id"]: c for c in load_work(seeded)["chapters"]}
     for chapter in chapters.values():
-        assert chapter["wordCount"] == len(chapter["text"])
+        assert chapter["wordCount"] == manuscript_character_count(chapter["text"])
     assert chapters["c3"]["wordCount"] > 0
     assert chapters["c4"]["wordCount"] == 0, "an unwritten chapter counts zero"

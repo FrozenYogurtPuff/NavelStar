@@ -1,3 +1,9 @@
 node_modules
 dist
 .DS_Store
+
+# playwright 跑完留下的东西：失败截图、trace、html 报告。
+# 一个都不进 git——它们每跑一次就变一次，而且 trace 里会带上页面截图。
+test-results/
+playwright-report/
+.playwright-artifacts-*/

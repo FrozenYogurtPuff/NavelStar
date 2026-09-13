@@ -1,0 +1,402 @@
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { createPackage, selectPackage } from "../api/writes";
+import { SettingsModal } from "../settings/SettingsModal";
+import { Glyph } from "../ui";
+import {
+  bookAccessibleName,
+  coverTone,
+  shelfBooks,
+  type ShelfBook,
+} from "./bookshelf";
+import {
+  createFailureMessage,
+  HOME_SETTINGS_LABEL,
+  HOME_TITLE,
+  NEW_WORK_LABEL,
+  OPENING,
+  openFailureMessage,
+  packageNameProblem,
+  ROSTER_LABEL,
+  rosterEmptySentence,
+} from "./library";
+import { NewPackageDialog, useRoster } from "./PackageRoster";
+
+/**
+ * 作品选择主页——一个轻度拟物的书架。
+ *
+ * 作者 2026-09-12（133）：「启动时默认加载上次选择，但也可以选择退出回到主页的作品选择界面。」
+ * 作者 2026-09-12（136）：「换成一个轻度拟物的书架，上面的作品就是书，然后书架最后一个空元素是添加
+ * 按钮，点击可以新建作品。如图所示可以供你参考，但是只是基本样子差不多，尺寸布局和细节等需要你自己
+ * 修改打磨。」
+ *
+ * 落到这一页的只有两条路（都在 `session.tsx` 的 `LoadedSessionProvider` 里接）：启动时后端一部都没
+ * 开着（`GET /work` 回 409 `no_package_selected`），或者作者从作品菜单里「退出作品」。
+ *
+ * **轻度拟物，不是写实**（调度端的读法）：书立在一层层浅木色的板子上，板子底下一道很淡的投影；书有
+ * 一道书脊的暗边和很淡的纸纹——点到为止，没有仿真木纹、没有皮革。整页和别处一样是纸色（`#f7f3ec`）。
+ *
+ * - 每一本书的封面由程序画：书名竖排印在封面上，底色由 `bookshelf.ts` 的 `coverTone` 从包名稳定地
+ *   算出来（同一本书永远同一个颜色）。
+ * - 书下面三行：书名（一行，过长省略）、「N 章 · M 字」、「x 天前改过」——后两行来自 136-BE 的
+ *   `details`，后端不给就不画。
+ * - 书架最后一格是一本空书：虚线描边、中间一个「＋」、下面「新建作品」。点了开起名小窗
+ *   （`NewPackageDialog`：外壳和「+ 新增卷」同一份，校验是 `packageNameProblem`），建好直接打开。
+ *
+ * **打开一本就是 `POST /packages/select`，后端点了头才进**：进去之后读的 `GET /work` 问的是「后端
+ * 现在开着哪一部」，不先 `select` 就进，读回来的是后端手上那一部（或者又是一个 409），不是作者点的
+ * 那一本。`select` 顺带让后端记下 `lastPackage`（133-BE），下次启动直接打开它。
+ *
+ * **这一页不碰 `lastPackage`**：退出回到这里是前端的事，后端那个记号不清——所以作者退出之后刷新页面，
+ * 打开的还是刚才那一本（作者：「启动时默认加载上次选择」）。
+ */
+export function WorkHome({ onOpened }: { onOpened: () => void }) {
+  const [notice, setNotice] = useState<string | null>(null);
+  const { roster, details, reload } = useRoster(setNotice);
+  const [opening, setOpening] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [naming, setNaming] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const busy = opening !== null || creating;
+
+  const openPackage = async (name: string) => {
+    setOpening(name);
+    setNotice(null);
+    const result = await selectPackage(name);
+    if (!result.ok) {
+      setOpening(null);
+      setNotice(openFailureMessage(result));
+      return;
+    }
+    onOpened();
+  };
+
+  const runCreate = async (name: string) => {
+    // 同 `PackagePanel`：**原样送出去，不 trim**；毛病由 `packageNameProblem` 当场说。按钮灰着挡的是
+    // 鼠标，这一句挡的是任何绕过按钮调到这里的路。
+    if (packageNameProblem(name) !== null || busy) return;
+    setCreating(true);
+    const result = await createPackage(name);
+    setCreating(false);
+    if (!result.ok) {
+      setNaming(false);
+      setNotice(createFailureMessage(result));
+      return;
+    }
+    setNaming(false);
+    // 建完直接打开，打开的是**后端回来的那个名字**（带后缀），不是作者打的那个。
+    await openPackage(result.value.name);
+  };
+
+  const books = roster === null ? null : shelfBooks(roster, details, new Date());
+
+  return (
+    <div className="h-full overflow-y-auto bg-[#f7f3ec]">
+      <div className="mx-auto max-w-[1180px] px-10 pb-20 pt-12">
+        <div className="flex items-end justify-between gap-6">
+          {/*
+            ~~标题下面原来还有一行说明「点一本就打开它。」（`HOME_EXPLANATION`）。~~ 作者 2026-09-12 对着那一行
+            说：「删除」——书架本身已经说明了点书就打开。只删那一行，标题照留。
+          */}
+          <h1 className="font-serif text-[26px] font-semibold tracking-tight text-[#273331]">
+            {HOME_TITLE}
+          </h1>
+          {/*
+            空名单那句让作者去设置里的「作品文件夹」看看——在这一页上得真有一条路过去，否则那是一句指向
+            到不了的地方的话。所以这颗常驻（书架右上方），直接落在那一格；关框之后名单再读一次（作者可能
+            刚改了文件夹）。
+
+            ~~字是「项目设置」（`SETTINGS_TITLE`）。~~ 作者 2026-09-12：「这个不应该是项目设置，应该是通用的
+            吧？修改为设置即可」——主页上这一颗改叫「设置」（`HOME_SETTINGS_LABEL`），空名单那句也跟着指
+            去「设置」（`rosterEmptySentence` 传的是主页上这颗的名字）。作品菜单里那一项仍叫「项目设置」。
+          */}
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            className="flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] text-[#8d8277] transition hover:bg-[#efe8de] hover:text-[#5c554e]"
+          >
+            <Glyph name="settings" />
+            {HOME_SETTINGS_LABEL}
+          </button>
+        </div>
+
+        {roster !== null && roster.length === 0 && (
+          <p className="mt-5 text-[13px] leading-6 text-[#8d8277]">{rosterEmptySentence(HOME_SETTINGS_LABEL)}</p>
+        )}
+        {notice !== null && (
+          <p
+            role="status"
+            className="mt-5 rounded-lg bg-[#f0ece6] px-3 py-2 text-[13px] leading-6 text-[#5c554e]"
+          >
+            {notice}
+          </p>
+        )}
+
+        {books !== null && (
+          <Bookshelf
+            books={books}
+            opening={opening}
+            disabled={busy}
+            onOpen={(name) => void openPackage(name)}
+            onNew={() => setNaming(true)}
+          />
+        )}
+      </div>
+
+      {naming && (
+        <NewPackageDialog
+          creating={creating}
+          onCancel={() => setNaming(false)}
+          onCreate={(name) => void runCreate(name)}
+        />
+      )}
+      {settingsOpen && (
+        <SettingsModal
+          scope="home"
+          initialCategory="works"
+          onClose={() => {
+            setSettingsOpen(false);
+            reload();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 书架
+// ---------------------------------------------------------------------------
+
+/** 一本书的宽、封面的高（约 2:3，照参考图那种竖着的书）。 */
+const BOOK_WIDTH = 132;
+const COVER_HEIGHT = 190;
+/** 同一层上两本书之间的空。 */
+const BOOK_GAP = 40;
+/** 书架左右各留的边：板子比书宽出去这么多。 */
+const SHELF_INSET = 28;
+/** 板子的厚度。书就立在它上面。 */
+const PLANK_HEIGHT = 12;
+/** 量不到宽度时（jsdom、第一帧）一层摆几本。 */
+const FALLBACK_COLUMNS = 5;
+
+/**
+ * 一层摆几本：随书架的宽度走（调度端：「一行几本随窗口宽度自适应」）。
+ *
+ * **为什么量宽度、不交给 CSS 网格自己折行**：拟物的那条板子得横贯一整层——网格自己折行的话，没法知道
+ * 哪几本在同一层，板子只能一本书底下画一截，最后一层书少的时候就是几截断开的木头。所以这里量出一层
+ * 放得下几本，把书一层一层分好，每一层底下画一整条板子。
+ */
+function useShelfColumns(ref: RefObject<HTMLElement | null>): number {
+  const [columns, setColumns] = useState(FALLBACK_COLUMNS);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (element === null) return;
+    const measure = () => {
+      const width = element.clientWidth - SHELF_INSET * 2;
+      if (width <= 0) return;
+      setColumns(Math.max(1, Math.floor((width + BOOK_GAP) / (BOOK_WIDTH + BOOK_GAP))));
+    };
+    measure();
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(measure);
+      observer.observe(element);
+      return () => observer.disconnect();
+    }
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [ref]);
+  return columns;
+}
+
+type ShelfCell = { kind: "book"; book: ShelfBook } | { kind: "new" };
+
+/**
+ * 书架本身。**一张名单**（`role="list"`，名字就是对话框里那张名单的名字 `ROSTER_LABEL`），分层只是长相：
+ * 读屏听见的是一串书，最后一项是「新建作品」；键盘 Tab 一本一本走过去，回车打开。
+ */
+function Bookshelf({
+  books,
+  opening,
+  disabled,
+  onOpen,
+  onNew,
+}: {
+  books: readonly ShelfBook[];
+  opening: string | null;
+  disabled: boolean;
+  onOpen: (name: string) => void;
+  onNew: () => void;
+}) {
+  const shelfRef = useRef<HTMLDivElement>(null);
+  const columns = useShelfColumns(shelfRef);
+  // 新建那一格**永远在最后**（作者：「书架最后一个空元素是添加按钮」）。
+  const cells: ShelfCell[] = [
+    ...books.map((book): ShelfCell => ({ kind: "book", book })),
+    { kind: "new" },
+  ];
+  const rows: ShelfCell[][] = [];
+  for (let start = 0; start < cells.length; start += columns) {
+    rows.push(cells.slice(start, start + columns));
+  }
+
+  return (
+    <div ref={shelfRef} role="list" aria-label={ROSTER_LABEL} className="mt-10">
+      {rows.map((row, rowIndex) => (
+        <div key={rowIndex} role="presentation" className="relative mb-4">
+          {/*
+            板子：一整条横贯这一层，比书两边各宽出 `SHELF_INSET`。顶面浅木色、前沿深一线、底下一道很淡的
+            投影——三笔，没有木纹。书的封面正好立在它的上沿。
+          */}
+          <div
+            aria-hidden="true"
+            className="absolute inset-x-0 rounded-[3px] bg-[linear-gradient(180deg,#eadcc2_0%,#dcc7a3_100%)] shadow-[inset_0_-3px_0_#c9ae84,0_10px_16px_-10px_rgba(84,62,34,0.45)]"
+            style={{ top: COVER_HEIGHT + 24, height: PLANK_HEIGHT }}
+          />
+          <div
+            className="relative flex items-start pt-6"
+            style={{ gap: BOOK_GAP, paddingLeft: SHELF_INSET, paddingRight: SHELF_INSET }}
+          >
+            {row.map((cell) =>
+              cell.kind === "book" ? (
+                <BookOnShelf
+                  key={cell.book.name}
+                  book={cell.book}
+                  opening={opening === cell.book.name}
+                  disabled={disabled}
+                  onOpen={() => onOpen(cell.book.name)}
+                />
+              ) : (
+                <NewBookOnShelf key="新建" disabled={disabled} onNew={onNew} />
+              ),
+            )}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** 书下面那三行共用的排法：板子之下，和板子隔开一点。 */
+const LABEL_TOP = PLANK_HEIGHT + 12;
+
+function BookOnShelf({
+  book,
+  opening,
+  disabled,
+  onOpen,
+}: {
+  book: ShelfBook;
+  opening: boolean;
+  disabled: boolean;
+  onOpen: () => void;
+}) {
+  return (
+    <div role="listitem" className="shrink-0" style={{ width: BOOK_WIDTH }}>
+      <button
+        type="button"
+        aria-label={bookAccessibleName(book)}
+        disabled={disabled}
+        onClick={onOpen}
+        className="group block w-full rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-[#b99a6f] focus-visible:ring-offset-4 focus-visible:ring-offset-[#f7f3ec] disabled:cursor-wait"
+      >
+        <BookCover packageName={book.name} title={book.title} />
+        <div aria-hidden="true" style={{ marginTop: LABEL_TOP }}>
+          <div className="truncate text-[14px] font-medium text-[#3f3934]">{book.title}</div>
+          {book.facts !== null && (
+            <div className="mt-1 truncate text-[12px] text-[#8d8277]">{book.facts}</div>
+          )}
+          {opening ? (
+            <div className="mt-0.5 text-[12px] text-[#9a5a00]">{OPENING}</div>
+          ) : (
+            book.updated !== null && (
+              <div className="mt-0.5 truncate text-[12px] text-[#a1968b]">{book.updated}</div>
+            )
+          )}
+        </div>
+      </button>
+    </div>
+  );
+}
+
+/**
+ * 程序画的封面。**书名竖排**印在右上（照参考图那种味道），底色由包名稳定地算出来。
+ *
+ * 轻度拟物的三笔：左边一道书脊的暗边（往右淡出，再带一线高光）、极淡的一层横向纸纹、封面里一道细框。
+ * 立在板子上时底下有一点投影；指到它时往上提 2px——书被手指勾了一下，不是弹出来。
+ */
+function BookCover({ packageName, title }: { packageName: string; title: string }) {
+  const tone = coverTone(packageName);
+  return (
+    <div
+      data-cover-tone={tone.base}
+      className="relative overflow-hidden rounded-[2px_5px_5px_2px] shadow-[0_1px_0_rgba(255,255,255,0.35)_inset,0_10px_14px_-8px_rgba(47,38,28,0.55)] transition duration-200 group-hover:-translate-y-0.5 group-focus-visible:-translate-y-0.5"
+      style={{ height: COVER_HEIGHT, background: tone.base }}
+    >
+      {/*
+        纸纹：两层错开的细纹叠在一起、压得很淡。只一层等距横纹的话（第一版，0.07），放大了看是一道一道的
+        罗纹布，不像纸——浏览器里量过才改的。
+      */}
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 opacity-[0.035]"
+        style={{
+          backgroundImage:
+            "repeating-linear-gradient(0deg, rgba(255,255,255,0.9) 0px, rgba(255,255,255,0.9) 1px, transparent 1px, transparent 5px), repeating-linear-gradient(90deg, rgba(0,0,0,0.6) 0px, rgba(0,0,0,0.6) 1px, transparent 1px, transparent 7px)",
+        }}
+      />
+      <div
+        aria-hidden="true"
+        className="absolute inset-y-0 left-0 w-[11px]"
+        style={{
+          background:
+            "linear-gradient(90deg, rgba(0,0,0,0.30) 0%, rgba(0,0,0,0.10) 70%, rgba(255,255,255,0.14) 100%)",
+        }}
+      />
+      <div
+        aria-hidden="true"
+        className="absolute bottom-[10px] left-[19px] right-[9px] top-[10px] rounded-[2px] border"
+        style={{ borderColor: `${tone.ink}33` }}
+      />
+      <div
+        aria-hidden="true"
+        className="absolute bottom-[22px] right-[20px] top-[22px] overflow-hidden font-serif text-[18px] font-semibold leading-[1.15] tracking-[0.16em]"
+        style={{ writingMode: "vertical-rl", color: tone.ink }}
+      >
+        {title}
+      </div>
+    </div>
+  );
+}
+
+/** 书架最后一格：一本空书。虚线描边、中间一个「＋」、下面「新建作品」。 */
+function NewBookOnShelf({ disabled, onNew }: { disabled: boolean; onNew: () => void }) {
+  return (
+    <div role="listitem" className="shrink-0" style={{ width: BOOK_WIDTH }}>
+      <button
+        type="button"
+        aria-label={NEW_WORK_LABEL}
+        disabled={disabled}
+        onClick={onNew}
+        className="group block w-full rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-[#b99a6f] focus-visible:ring-offset-4 focus-visible:ring-offset-[#f7f3ec] disabled:cursor-not-allowed"
+      >
+        {/* ~~`font-light`~~ → `font-normal`（143-FE）：字体还从 Google 拿的时候样式表只声明了 400–700，
+            `font-light`（300）找不到就退回 400，作者一直看到的就是 400 的「＋」。字体改成自托管的可变字体之后
+            300 真的画得出来，这个「＋」会变细——所以照作者一直看到的那一档写，代码也照实说。 */}
+        <div
+          aria-hidden="true"
+          className="grid place-items-center rounded-[2px_5px_5px_2px] border-2 border-dashed border-[#cdbfae] bg-[#fbf8f3]/70 text-[34px] font-normal text-[#b2a595] transition group-hover:border-[#b99a6f] group-hover:text-[#8b6a3e]"
+          style={{ height: COVER_HEIGHT }}
+        >
+          ＋
+        </div>
+        <div
+          aria-hidden="true"
+          className="truncate text-[14px] text-[#8d8277] group-hover:text-[#5c554e]"
+          style={{ marginTop: LABEL_TOP }}
+        >
+          {NEW_WORK_LABEL}
+        </div>
+      </button>
+    </div>
+  );
+}

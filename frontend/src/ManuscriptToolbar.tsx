@@ -1,0 +1,261 @@
+import { useState } from "react";
+import { Glyph } from "./ui";
+
+/**
+ * 正文上头那一条编辑按钮条。
+ *
+ * 作者 2026-09-09 实测提的（原话）：「可以仿照富文本编辑器等设计，添加编辑按钮条。
+ * 当然本正文区域仍然不是富文本，只是可以仿照富文本编辑器的编辑栏添加相关按钮，如
+ * 撤销、重做、查找、复制、粘贴、AI辅助 ✦ 、查看历史版本等。」
+ *
+ * **仿的是那一条的位置，不是它的内容。** 这里没有加粗、斜体、字号、对齐——正文不是
+ * 富文本，摆一颗加粗上去就是承诺一件这块正文做不到的事。七颗按钮全是「对这一章做
+ * 一件事」，没有一颗改字的样子。
+ *
+ * ## 七颗全是图标（2026-09-09 改的）
+ *
+ * ~~**只写字，不画图标。** 仓库里那套 `Glyph` 是一张有限的字符表（`ui.tsx`），撤销、
+ * 重做、复制、粘贴四件事在里面一个对应的记号都没有。给它们各编一个记号，作者就得
+ * 先猜「⇱ 是复制还是粘贴」。~~
+ *
+ * 作者实测第三波直接裁了：「改成 icon 按钮」。上面那条反对意见里**有一半是真问题**
+ * ——记号确实要新编，编出来确实有人得猜。所以不是把它删掉了事，是把它答掉：
+ *
+ * - **每一颗都带 `aria-label`（中文名）和 `title`（中文名＋快捷键）。** 鼠标停上去
+ *   就报名字，读屏器也报得出来。猜这件事因此有一个一秒钟就问得到的答案；从前七颗
+ *   里只有三颗有 `title`，那时候「先猜」才是真的没处问。
+ * - **记号尽量复用，不新编。** 查找用现成的 `search`，历史版本用现成的 `file`——
+ *   顶栏菜单里「历史版本…」用的就是它，而且两颗按钮开的是同一个面板
+ *   （`session.versionsOpen`），同一件事同一个记号。
+ * - **躲开同屏上已经有主的记号。** 历史版本没有用 `history` 那个 `↺`：创作页上
+ *   「重置上下文清单」和「退回默认时点」已经在用它，一个记号两个意思比新编一个还贵。
+ *
+ * ✦ 那一颗仍旧是 ✦：那是作者自己在正文里认得的那个记号，也是这颗按钮要打开的那张
+ * 卡上的记号，写成别的反而对不上。
+ *
+ * ## 剪贴板这两颗，坑在浏览器那边
+ *
+ * `navigator.clipboard.readText()` 是要权限的，被拒、没有这个 API、不在安全上下文，
+ * 三种情况都会当场失败——**这是常态，不是意外**。所以这一层不假装成功：失败就在
+ * 原地说一句人话，告诉作者改用 ⌘V。静默失败最贵：作者会以为粘上了，然后接着往下写。
+ */
+
+/** 复制写不进剪贴板时说的话。 */
+export const CLIPBOARD_WRITE_DENIED =
+  "浏览器不让网页写剪贴板。选中之后按 ⌘C（Windows 用 Ctrl+C）直接复制。";
+
+/** 粘贴读不到剪贴板时说的话。 */
+export const CLIPBOARD_READ_DENIED =
+  "浏览器不让网页读剪贴板。把光标放在正文里，按 ⌘V（Windows 用 Ctrl+V）直接粘贴。";
+
+/** 读到了，但里面没有字。 */
+export const CLIPBOARD_EMPTY = "剪贴板里现在没有文字。";
+
+type ClipboardLike = {
+  writeText?: (text: string) => Promise<void>;
+  readText?: () => Promise<string>;
+};
+
+function clipboard(): ClipboardLike | null {
+  // `navigator.clipboard` 在 jsdom 里、在非安全上下文里都可能整个不存在。读之前
+  // 不问一句，这两颗按钮就会抛一个作者看不见的 TypeError。
+  const board = (navigator as Navigator & { clipboard?: ClipboardLike })
+    .clipboard;
+  return board ?? null;
+}
+
+export function ManuscriptToolbar({
+  canUndo,
+  canRedo,
+  onUndo,
+  onRedo,
+  finding,
+  onToggleFind,
+  selectedText,
+  hasCaret,
+  onPaste,
+  onCollab,
+  onOpenVersions,
+}: {
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
+  /** 查找那一条开着没有。这颗按钮是个开关，不是只管开不管关的入口。 */
+  finding: boolean;
+  onToggleFind: () => void;
+  /** 当前选中的那段字；没有选区（或只有一个光标）时是 `null`。 */
+  selectedText: string | null;
+  /**
+   * 正文里有没有一个落点。粘贴要有它才知道往哪儿插。（~~粘贴和 ✦ 都要有它才知道往哪儿去。~~
+   * ✦ 2026-09-12 起改成把光标放进底栏输入框，不再要落点。）
+   */
+  hasCaret: boolean;
+  /** 剪贴板里读到的字，交给上层往光标处插。这一层不碰正文。 */
+  onPaste: (text: string) => void;
+  /** 「AI 辅助 ✦」：把光标放进底栏那个输入框（2026-09-12）。 */
+  onCollab: () => void;
+  onOpenVersions: () => void;
+}) {
+  /**
+   * 剪贴板那两颗失败时的那句话。**在这一条上原地说**，不是浮层也不是控制台：作者
+   * 的眼睛就在这一行上，他刚按的那颗按钮也在这一行上。
+   */
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const canCopy = selectedText !== null && selectedText !== "";
+
+  const copy = async () => {
+    if (!canCopy) return;
+    const board = clipboard();
+    if (board?.writeText === undefined) {
+      setNotice(CLIPBOARD_WRITE_DENIED);
+      return;
+    }
+    try {
+      await board.writeText(selectedText);
+      setNotice(null);
+    } catch {
+      setNotice(CLIPBOARD_WRITE_DENIED);
+    }
+  };
+
+  const paste = async () => {
+    if (!hasCaret) return;
+    const board = clipboard();
+    if (board?.readText === undefined) {
+      setNotice(CLIPBOARD_READ_DENIED);
+      return;
+    }
+    let value: string;
+    try {
+      value = await board.readText();
+    } catch {
+      setNotice(CLIPBOARD_READ_DENIED);
+      return;
+    }
+    if (value === "") {
+      setNotice(CLIPBOARD_EMPTY);
+      return;
+    }
+    setNotice(null);
+    onPaste(value);
+  };
+
+  /*
+   * 图标位是正方的：七颗一样宽，那条按钮条才读得出是一排同级的东西。28×28 比从前
+   * 那个 `px-2.5 py-1` 的文字按钮**更大**，图标化没有把可点面积换小。
+   */
+  const action =
+    "grid h-7 w-7 shrink-0 place-items-center rounded-lg text-[14px] text-[#6f6459] ring-1 ring-transparent transition hover:bg-white hover:ring-[#e3dbd2] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent disabled:hover:ring-transparent";
+
+  return (
+    <div className="shrink-0 border-b border-[#ece4d9] bg-[#fffdf9] px-8 py-1.5">
+      <div
+        role="toolbar"
+        aria-label="正文编辑"
+        className="flex flex-wrap items-center gap-1"
+      >
+        <button
+          type="button"
+          disabled={!canUndo}
+          onClick={onUndo}
+          className={action}
+          aria-label="撤销"
+          title="撤销（⌘Z）"
+        >
+          <Glyph name="undo" />
+        </button>
+        <button
+          type="button"
+          disabled={!canRedo}
+          onClick={onRedo}
+          className={action}
+          aria-label="重做"
+          title="重做（⇧⌘Z）"
+        >
+          <Glyph name="redo" />
+        </button>
+        <span className="mx-1 h-4 w-px bg-[#e6ded4]" />
+        {/* 名字比上面那句派工里的「查找」多两个字：屏幕另一头的「搜索全书」也是查找，
+            读屏器把这颗念成「查找」就等于两样东西同一个名字。`title` 从一开始写的
+            就是「章内查找」，这里只是让听到的和看到的对上。 */}
+        <button
+          type="button"
+          aria-pressed={finding}
+          onClick={onToggleFind}
+          className={`${action} ${finding ? "bg-white ring-[#dfd2bd]" : ""}`}
+          aria-label="章内查找"
+          title="章内查找（⌘F）"
+        >
+          <Glyph name="search" />
+        </button>
+        {/* 没选区就 disabled。点了没反应比没有这颗按钮贵——作者会以为是坏了，
+            然后再点三次。同一句话写在原来左栏那颗「章内查找」头上。 */}
+        <button
+          type="button"
+          disabled={!canCopy}
+          onClick={() => void copy()}
+          className={action}
+          aria-label="复制"
+          title="复制（⌘C）"
+        >
+          <Glyph name="copy" />
+        </button>
+        {/* 粘贴要有落点：没有光标就不知道往哪儿插。整段追加到章末不是作者按这颗
+            按钮时想的那件事。 */}
+        <button
+          type="button"
+          disabled={!hasCaret}
+          onClick={() => void paste()}
+          className={action}
+          aria-label="粘贴"
+          title="粘贴（⌘V）"
+        >
+          <Glyph name="paste" />
+        </button>
+        <span className="mx-1 h-4 w-px bg-[#e6ded4]" />
+        {/* ~~可及名字里带着 ✦：这颗按钮和正文里那个 ✦ 小标记是同一件事，名字里不写出
+            那个记号，图标化之后读屏器那边就再没有任何东西把两者对上了。~~
+            作者 2026-09-12：「取消正文中点击、或选择文本时的小圆点按钮和弹出对话框。取而代之
+            地，职能移交给下方的输入框」——正文里那个 ✦ 小标记和它开的那张卡都撤了。这颗按钮
+            跟着改：**把光标放进底栏那个输入框**（引用条本来就跟着正文当前的选区走，这里不用
+            另做什么）。名字照旧，作者认得它。**没有光标也按得下**：不需要落点了。 */}
+        <button
+          type="button"
+          onClick={onCollab}
+          className={action}
+          aria-label="AI 辅助 ✦"
+          title="AI 辅助 ✦"
+        >
+          <Glyph name="spark" />
+        </button>
+        <button
+          type="button"
+          onClick={onOpenVersions}
+          className={`${action} ml-auto`}
+          aria-label="查看历史版本"
+          title="查看历史版本"
+        >
+          <Glyph name="file" />
+        </button>
+      </div>
+      {notice !== null && (
+        <div
+          role="status"
+          className="mt-1 flex items-start gap-2 text-[12px] leading-5 text-[#8a6a3c]"
+        >
+          <span>{notice}</span>
+          <button
+            type="button"
+            aria-label="收起剪贴板提示"
+            onClick={() => setNotice(null)}
+            className="ml-auto shrink-0 text-[#a99e93] hover:text-[#6f6459]"
+          >
+            ×
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

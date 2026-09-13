@@ -1,0 +1,176 @@
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+/**
+ * 直接读磁盘上那份 `work.sqlite3`。
+ *
+ * **收尾断言只认这里的东西。** 界面说「已保存」是前端自己说的；API 回 200 是服务
+ * 说的；只有库里那一行是作品说的。前两样都可能在后端根本没落库的情况下照样成立
+ * （判据 2 量的就是这一刀），所以这一条链的最后一句必须落在这里。
+ *
+ * 用 `node:sqlite` 而不是再起一个 python：多一个进程就多一层「它读的是不是同一份」
+ * 的疑问，而这一层疑问恰好落在最需要确定的那一句上。
+ *
+ * 只读打开。后端进程这时候还活着、还占着这份库，`journal_mode=WAL`——实测（Node
+ * 22.22.3）只读连接能看见写进 `-wal` 还没 checkpoint 的那些提交，所以不需要先停后端
+ * 再读。**不许在这里写任何东西**：这一侧要是能改库，「库里是什么」这句话就不算数了。
+ */
+
+/** `backend/storage.py` 的 `DB_FILENAME`。 */
+const DB_FILENAME = "work.sqlite3";
+
+/** `backend/history.py` 的 `HISTORY_DIRNAME`。 */
+const HISTORY_DIRNAME = "history";
+
+/** `backend/history.py` 的 `INDEX_FILENAME`。 */
+const HISTORY_INDEX_FILENAME = "index.sqlite3";
+
+export type DiskChapter = { readonly id: string; readonly title: string; readonly text: string };
+
+export type DiskConcept = {
+  readonly id: string;
+  readonly title: string;
+  /** 初始描述（不带时间点那一份）——`card.description` 提议改的就是它。 */
+  readonly description: string;
+};
+
+export type DiskWork = {
+  readonly title: string;
+  readonly storyLines: readonly string[];
+  readonly chapters: readonly DiskChapter[];
+  readonly concepts: readonly DiskConcept[];
+};
+
+/**
+ * 把**一个作品库文件**读成一个普通对象，读完就关。
+ *
+ * 参数是库文件本身而不是包目录，因为这一层要读两种东西，而它们是同一种东西：
+ * 包里现在那份 `work.sqlite3`，和 `history/<版本 id>.sqlite3` 里那份快照——
+ * 快照是 `VACUUM INTO` 出来的**一个完整的 `work.sqlite3`**，不是别的格式。
+ * 一份代码读两处，才谈得上「快照里那张卡和包里那张卡是同一个口径读出来的」。
+ *
+ * 每次断言都重开一次，不留长连接：留着的那个会缓存 WAL 的读快照，于是「等它存下去」
+ * 之后再读，读到的还是等之前的那一版——一条永远绿的断言。
+ */
+function readWorkDb(dbPath: string): DiskWork {
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const work = db.prepare("SELECT title FROM work WHERE id = 1").get() as
+      | { title: string }
+      | undefined;
+    if (work === undefined) {
+      throw new Error(`${dbPath} 里没有 work 那一行——这个包不是 backend.seed 造出来的？`);
+    }
+    const storyLines = db
+      .prepare("SELECT title FROM story_line ORDER BY position")
+      .all() as { title: string }[];
+    const chapters = db
+      .prepare("SELECT id, title, text FROM chapter ORDER BY position")
+      .all() as { id: string; title: string; text: string }[];
+    const concepts = db
+      .prepare("SELECT id, title, description FROM concept ORDER BY id")
+      .all() as { id: string; title: string; description: string }[];
+    return {
+      title: work.title,
+      storyLines: storyLines.map((row) => row.title),
+      chapters: chapters.map((row) => ({ id: row.id, title: row.title, text: row.text })),
+      concepts: concepts.map((row) => ({
+        id: row.id,
+        title: row.title,
+        description: row.description,
+      })),
+    };
+  } finally {
+    db.close();
+  }
+}
+
+/** 包里此刻那份作品。 */
+export function readWorkFromDisk(packagePath: string): DiskWork {
+  return readWorkDb(path.join(packagePath, DB_FILENAME));
+}
+
+/**
+ * 磁盘上那一章的正文。用例 B 的收尾问的就是这一句：还原之后，队列该 flush 的那一轮
+ * 过去了，库里躺着的到底是哪一段。
+ */
+export function readChapterTextFromDisk(packagePath: string, chapterTitle: string): string {
+  const chapter = readWorkFromDisk(packagePath).chapters.find(
+    (candidate) => candidate.title === chapterTitle,
+  );
+  if (chapter === undefined) {
+    throw new Error(`${packagePath} 里没有叫「${chapterTitle}」的章`);
+  }
+  return chapter.text;
+}
+
+/** `history/index.sqlite3` 的 `version` 表里的一行。 */
+export type DiskVersion = {
+  readonly id: string;
+  readonly createdAt: string;
+  readonly label: string;
+  readonly packageTitle: string;
+  readonly source: string;
+};
+
+/**
+ * 历史版本索引里那些行。
+ *
+ * 索引和快照是**两次独立的写**（`backend/history.py` 的 `create_version`：先
+ * `VACUUM INTO` 落文件，再 `INSERT INTO version` 记账）。所以这一层只回答「账上
+ * 记了什么」，「货在不在」要另外问 `historySnapshotPath` ——只查账等于相信一条
+ * 记账说自己有货，而作者点「还原」的时候要的是那个**文件**。
+ *
+ * 索引可能压根还不存在（一次点都没打过的包里没有 `history/`）：那时候回空数组，
+ * 不抛。「一行都没有」是断言要分辨的一种结果，不是这一层的错误。
+ */
+export function readHistoryIndexFromDisk(packagePath: string): DiskVersion[] {
+  const indexPath = path.join(packagePath, HISTORY_DIRNAME, HISTORY_INDEX_FILENAME);
+  if (!fs.existsSync(indexPath)) return [];
+  const db = new DatabaseSync(indexPath, { readOnly: true });
+  try {
+    return (
+      db
+        .prepare(
+          "SELECT id, created_at, label, package_title, source FROM version ORDER BY created_at",
+        )
+        .all() as {
+        id: string;
+        created_at: string;
+        label: string;
+        package_title: string;
+        source: string;
+      }[]
+    ).map((row) => ({
+      id: row.id,
+      createdAt: row.created_at,
+      label: row.label,
+      packageTitle: row.package_title,
+      source: row.source,
+    }));
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * 某一个版本的快照文件该在的位置。
+ *
+ * 只算路径、不碰磁盘——「它在不在」是断言要问的话，这里替它回答就把那一条判据
+ * 吞掉了（判据 4 咬的正是这个文件真的出现在磁盘上）。
+ */
+export function historySnapshotPath(packagePath: string, versionId: string): string {
+  return path.join(packagePath, HISTORY_DIRNAME, `${versionId}.sqlite3`);
+}
+
+/**
+ * 打开一个历史快照，把它当作品读。
+ *
+ * 这是「存的是应用之前那个点」的唯一证据：快照里那张卡的描述还是改之前那一句，
+ * 说明点确实打在写入之前。只断言「索引里多了一行 `before-apply`」是不够的——
+ * 把点打在应用之后照样多出那一行，而那种版本作者是回不去的。
+ */
+export function readSnapshotFromDisk(snapshotPath: string): DiskWork {
+  return readWorkDb(snapshotPath);
+}

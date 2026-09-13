@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { work } from "./fixture";
+import { emptyWork, work } from "./fixture";
 import { SessionProvider, useSession, type Session } from "./session";
 import type {
   PlanPane,
@@ -525,35 +525,14 @@ describe("SessionProvider · 初始选中", () => {
 // 一个还没有卷章的包
 // ---------------------------------------------------------------------------
 
-/**
- * 空作品包——作者新建的第一个包就长这样。
- *
- * 它曾经会让界面当场白屏：写死的 "c3" 在这里查不到，展开一个 undefined 就崩。
- * 「没有选中」现在是各页都渲染得出来的合法状态。
- */
-const emptyWork: Work = {
-  title: "还没起名",
-  packageName: "untitled",
-  revision: 1,
-  volumes: [],
-  chapters: [],
-  timeNodes: [],
-  lines: [],
-  nodes: [],
-  concepts: [],
-  relations: [],
-  materials: [],
-  revisions: [],
-  context: [],
-  candidates: [],
-  analysis: [],
-  thread: [],
-};
-
 describe("SessionProvider · 一个还没有卷章的包", () => {
   it("has nothing selected, rather than an id the package does not hold", () => {
     const { session } = held(emptyWork);
     expect(session.chapterId).toBeNull();
+    // 线也一样。这一条以前是 `""`——一个后端 `_validate_id` 直接拒的值，也就是
+    // 「没有选中」和「没有 id 可写」共用同一个拼法，`POST /plan-nodes` 拿它换回
+    // 一个 404。
+    expect(session.lineId).toBeNull();
     expect(session.nodeId).toBeNull();
     expect(session.conceptId).toBeNull();
     expect(session.materialId).toBeNull();
@@ -571,7 +550,9 @@ describe("SessionProvider · 一个还没有卷章的包", () => {
       ),
     ).not.toThrow();
     expect(screen.getByText("这个作品还没有任何卷章")).toBeInTheDocument();
-    expect(screen.getByText("还没有卷章。")).toBeInTheDocument();
+    // 这一句在 AC7 里从一句话扩写成了开工引导的开头，所以按子串匹配。这条测试管
+    // 的是「空包不白屏」，引导里有几件事是 `VariantAWrite.test.tsx` 的判据。
+    expect(screen.getByText(/还没有卷章。/)).toBeInTheDocument();
   });
 
   it("renders every pane of every page", () => {
@@ -773,5 +754,205 @@ describe("SessionProvider · 卡片的写入真的发出去了", () => {
     // 回滚把它们放回来了。
     expect(session().planWork.concepts.some((card) => card.id === "k1")).toBe(true);
     expect(session().planWork.relations).toHaveLength(work.relations.length);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 纲目的写入
+// ---------------------------------------------------------------------------
+
+/**
+ * 卷纲 / 章纲交出去的那一半。
+ *
+ * 这一节钉的不只是「发到哪个端点」，还有一条**不许发生的事**：写一段章纲不许把
+ * 本地 `chapter.version` 加一。`version` 是正文的版本，后端的 `save_outline`
+ * 故意不碰那一列；本地自己推一格，包里和屏幕上从此各说各话，而且没有任何一处会
+ * 报错——下一次正文写入拿着一个凭空多出来的版本号出门。
+ */
+describe("SessionProvider · 纲目的写入", () => {
+  const chapterOf = (session: () => Session, id: string) => {
+    const found = session().planWork.chapters.find((item) => item.id === id);
+    if (found === undefined) throw new Error(`包里没有 ${id} 这一章`);
+    return found;
+  };
+
+  it("puts 章纲 at its own route and does not bump the chapter's version", async () => {
+    const spy = recorder();
+    const session = liveHeld(work);
+    const before = chapterOf(session, "c1").version;
+
+    act(() => session().setOutlineText("chapter", "c1", "改过的章纲"));
+    // 合并器要么等 300 毫秒静止、要么等失焦。这里用失焦那一半，测的才是一次
+    // 确定发生过的写入，不是一个定时器。
+    act(() => session().flushOutlineWrites());
+    await settleWrites();
+
+    const put = traffic(spy).find((call) => call.url.endsWith("/outline"));
+    expect(put?.method).toBe("PUT");
+    expect(put?.url).toBe("/api/chapters/c1/outline");
+    expect(put?.body).toEqual({ text: "改过的章纲" });
+
+    // 字进了本地，版本号一格没动。
+    expect(chapterOf(session, "c1").outline).toBe("改过的章纲");
+    expect(chapterOf(session, "c1").version).toBe(before);
+    // 也没有借正文那一槽的路把纲目捎出去。
+    expect(traffic(spy).some((call) => call.url === "/api/chapters/c1/text")).toBe(
+      false,
+    );
+  });
+
+  it("puts 卷纲 at the volume's own route", async () => {
+    const spy = recorder();
+    const session = liveHeld(work);
+
+    act(() => session().setOutlineText("volume", "v2", "卷二要收在南衙认账。"));
+    act(() => session().flushOutlineWrites());
+    await settleWrites();
+
+    const put = traffic(spy).find((call) => call.url.endsWith("/outline"));
+    expect(put?.method).toBe("PUT");
+    expect(put?.url).toBe("/api/volumes/v2/outline");
+    expect(put?.body).toEqual({ text: "卷二要收在南衙认账。" });
+    expect(
+      session().planWork.volumes.find((item) => item.id === "v2")?.outline,
+    ).toBe("卷二要收在南衙认账。");
+  });
+
+  it("merges consecutive edits on one outline into a single PUT", async () => {
+    // 打字是连续的，一次落库不该是一个字一趟。同一段上的连续编辑合成一次。
+    const spy = recorder();
+    const session = liveHeld(work);
+
+    act(() => session().setOutlineText("chapter", "c1", "第一版"));
+    act(() => session().setOutlineText("chapter", "c1", "第二版"));
+    act(() => session().flushOutlineWrites());
+    await settleWrites();
+
+    const puts = traffic(spy).filter((call) => call.url.endsWith("/outline"));
+    expect(puts).toHaveLength(1);
+    expect(puts[0].body).toEqual({ text: "第二版" });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 改一章的名字
+// ---------------------------------------------------------------------------
+
+/**
+ * 作者 2026-09-09 实测：「并且标题部分可以点击修改。」
+ *
+ * 界面那一半（点 h1 变成输入框、Enter 落定、Esc 收回）在 `VariantAWrite.test.tsx`；
+ * 这一节问的是交出去的那一半：**发到哪条路由、带什么、本地跟着改了什么没改什么**。
+ *
+ * 三件事各自对应下面一条：
+ *
+ *  1. 路由是章自己那一条，body 里只有 `title`；改完侧栏和抬头读的那份 `planWork`
+ *     当场就是新名字（两处读的都是它，见 `chapterHeading`）。
+ *  2. **不许推 `chapter.version`。** 理由和章纲那一条一模一样：后端 `update_chapter`
+ *     只 `UPDATE chapter SET title = ?` 加一次 `_bump_revision`，从不碰 `version`
+ *     那一列（对照 `save_chapter_text` 的 `SET text = ?, version = version + 1`）。
+ *     本地自己推一格，包里和屏幕上从此各说各话，而且没有一处会报错——下一次正文
+ *     写入拿着一个凭空多出来的版本号出门。
+ *  3. 空标题**前端先挡一次**：一个请求都不发，名字也不动。后端 `update_chapter`
+ *     里有同一道（`title.strip() == ""` → `PackageError`），两道都要——服务端那道
+ *     是底线，前端这道是不让作者眼睁睁看着标题变成空白再被弹回来。
+ */
+describe("SessionProvider · 改一章的名字", () => {
+  const chapterOf = (session: () => Session, id: string) => {
+    const found = session().planWork.chapters.find((item) => item.id === id);
+    if (found === undefined) throw new Error(`包里没有 ${id} 这一章`);
+    return found;
+  };
+  const patches = (spy: ReturnType<typeof recorder>) =>
+    traffic(spy).filter((call) => call.method === "PATCH");
+
+  it("patches the chapter at its own route and does not bump its version", async () => {
+    const spy = recorder();
+    const session = liveHeld(work);
+    const before = chapterOf(session, "c1").version;
+
+    act(() => session().renameChapter("c1", "入司那一天"));
+
+    // 屏幕上当场就是新名字——侧栏那一行和正文抬头读的是同一份 `planWork`。
+    expect(chapterOf(session, "c1").title).toBe("入司那一天");
+    await waitFor(() => expect(patches(spy)).toHaveLength(1));
+    expect(patches(spy)[0].url).toBe("/api/chapters/c1");
+    expect(patches(spy)[0].body).toEqual({ title: "入司那一天" });
+    // 名字是名字，版本是正文的版本。
+    expect(chapterOf(session, "c1").version).toBe(before);
+  });
+
+  it("空标题一个请求都不发，名字也不动", async () => {
+    const spy = recorder();
+    const session = liveHeld(work);
+    const before = chapterOf(session, "c1").title;
+
+    // 全是空白和整个空串是同一件事：`trim` 之后什么都不剩。
+    act(() => session().renameChapter("c1", "   "));
+    act(() => session().renameChapter("c1", ""));
+    // 第二种来法：敲的是「第三章」，`normalizeChapterTitle` 剥完什么都不剩。
+    //
+    // **这一种后端不报错。** 它 `strip()` 之后非空，过得了 `manuscript.py:331-332`
+    // 那一关，落在下面那一支（`:333-335`）：不写库、不推 revision、回 200，有
+    // `test_patch_chapter_title_keeps_original_when_normalization_is_blank` 钉着。
+    // 所以前端 `renameChapter` 里那一道是这一路上**唯一**的一道——它没了，本地 state
+    // 先被乐观改成空名、`PATCH` 拿回一个 200、屏幕上这一章的名字就空着，而库里还是
+    // 旧名，没有任何一处会说这件事。
+    //
+    // `8cee6a8` 之后剥号规则从「只认章」加宽到「章回节话篇部集」七种，「空」的第二
+    // 种来法的入口跟着从一种写法变成七种，走的还是上面说的同一支。唯一的那一道就在
+    // 这里，所以七种一种都不能漏——漏掉哪一种，哪一种就会在屏幕上变成空名。
+    for (const bare of [
+      "第三章",
+      "第三回",
+      "第三节",
+      "第三话",
+      "第三篇",
+      "第三部",
+      "第三集",
+    ]) {
+      act(() => session().renameChapter("c1", bare));
+      // 逐个断言，不是只看最后一个：红的时候要看得出是哪一种漏了。
+      expect(chapterOf(session, "c1").title).toBe(before);
+    }
+    await settleWrites();
+    await waitFor(() => expect(patches(spy)).toEqual([]));
+
+    expect(chapterOf(session, "c1").title).toBe(before);
+  });
+
+  it("「第三节课」不是光杆号：照常改名，照常发一次 PATCH", async () => {
+    // 上面那一条只证明「该挡的挡住了」。光有那一半，把 `CHAPTER_NUMBER_PREFIX` 整个
+    // 换成「凡是第开头一律剥空」也是全绿的——作者敲什么章名都会被静默吃掉，而没有
+    // 一条测试会红。所以这里补反向的一半：单位后面**紧跟着字**的（「第三节课」
+    // 「第一部分」「第三章程」）是完整的章名，不是号。
+    //
+    // 挡着这一支的是正则末尾那道**词内边界**（否定预查）。把那道预查删掉，这一条会
+    // 红在名字上（剥成空 → 走了上面那一支 → 名字不动、一个 `PATCH` 都没有）。
+    //
+    // 这一条要单独一个 `it`：上面那条断言 `patches(spy)` 恒等于 `[]`，这条恰恰要发
+    // 得出一次 `PATCH`，塞在一起两条会互相打架。
+    const spy = recorder();
+    const session = liveHeld(work);
+
+    act(() => session().renameChapter("c1", "第三节课"));
+
+    expect(chapterOf(session, "c1").title).toBe("第三节课");
+    await waitFor(() => expect(patches(spy)).toHaveLength(1));
+    expect(patches(spy)[0].url).toBe("/api/chapters/c1");
+    expect(patches(spy)[0].body).toEqual({ title: "第三节课" });
+  });
+
+  it("改名走合并器：一串按键是一次 PATCH，最后那个名字赢", async () => {
+    // 同 `renameBeat`（`manuscript.test.tsx`）：一个字一次 PATCH 是三十次写入。
+    const spy = recorder();
+    const session = liveHeld(work);
+
+    for (const title of ["入", "入司", "入司那一天"]) {
+      act(() => session().renameChapter("c1", title));
+    }
+
+    await waitFor(() => expect(patches(spy)).toHaveLength(1));
+    expect(patches(spy)[0].body).toEqual({ title: "入司那一天" });
   });
 });

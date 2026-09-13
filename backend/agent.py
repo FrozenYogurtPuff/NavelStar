@@ -1,0 +1,417 @@
+"""Pydantic-AI agent loop and its request-scoped read tools."""
+from __future__ import annotations
+
+import asyncio
+import json
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+from uuid import uuid4
+
+if TYPE_CHECKING:
+    from pydantic_ai import RunContext
+
+from .agent_tools import (
+    propose_description_change,
+    propose_plan_node_add,
+    propose_plan_node_move,
+    propose_plan_node_remove,
+    propose_relation_add,
+    propose_relation_remove,
+    propose_text_change,
+    read_card_versions,
+    read_chapter,
+    read_context_list,
+    read_material,
+    read_plan_node,
+    read_setting_card,
+    read_timeline,
+    resolve_at_alias,
+    search_text,
+)
+from .change_set import InvalidTarget
+from .collab import load_history, save_round, validate_thread_focus
+from .settings import configured_model as _configured_model
+from .settings import reasoning_effort
+from .storage import load_work
+
+
+@dataclass
+class AgentDeps:
+    work: dict[str, Any]
+    now_time_id: str | None
+    focus: dict[str, Any]
+    package: str
+    thread_id: str
+    round_id: str
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
+
+    def call(self, name: str, arguments: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+        self.tool_calls.append({"name": name, "arguments": arguments, "result": result})
+        return result
+
+
+_agent: Any | None = None
+
+
+def _get_agent() -> Any:
+    global _agent
+    if _agent is None:
+        from pydantic_ai import Agent, RunContext
+        globals()["RunContext"] = RunContext
+        _agent = Agent(defer_model_check=True, deps_type=AgentDeps, system_prompt=(
+            "你是 NavelStar 写作协作助手。你可以使用 propose 工具把改动记进变更清单；"
+            "清单里的东西要作者逐条采纳才会落进作品，不许声称已经修改作品（如‘我已经改好了’）。"
+            "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。"
+        ))
+        _register_tools(_agent)
+    return _agent
+
+
+def _register_tools(target: Any) -> None:
+    """工具名显式写出来，不吃 pydantic-ai 拿函数名当工具名的默认值。
+
+    这一套名字有三个读者，必须是同一套：`AgentDeps.call` 写进 `tool_call` 表的名字、
+    `messages_json` 里 `ToolCallPart.tool_name`（回合卡的有序流从这里取）、以及
+    `prd.md` §3 按名字写死的摘要句式表。默认值是函数名 `*_tool`，与前两者一比就差
+    一个后缀，界面上每次调用都会掉进「未登记的工具」分支、后半句全空。
+    """
+    target.tool(search_text_tool, name="search_text")
+    target.tool(read_timeline_tool, name="read_timeline")
+    target.tool(read_chapter_tool, name="read_chapter")
+    target.tool(read_setting_card_tool, name="read_setting_card")
+    target.tool(read_plan_node_tool, name="read_plan_node")
+    target.tool(read_material_tool, name="read_material")
+    target.tool(read_card_versions_tool, name="read_card_versions")
+    target.tool(read_context_list_tool, name="read_context_list")
+    target.tool(propose_text_change_tool, name="propose_text_change")
+    target.tool(propose_description_change_tool, name="propose_description_change")
+    for tool, name in ((propose_time_point_add_tool, "propose_time_point_add"), (propose_time_point_move_tool, "propose_time_point_move"), (propose_time_point_rename_tool, "propose_time_point_rename"), (propose_time_point_remove_tool, "propose_time_point_remove"), (propose_card_existence_tool, "propose_card_existence"), (propose_plan_node_add_tool, "propose_plan_node_add"), (propose_plan_node_remove_tool, "propose_plan_node_remove"), (propose_plan_node_move_tool, "propose_plan_node_move"), (propose_relation_add_tool, "propose_relation_add"), (propose_relation_remove_tool, "propose_relation_remove")):
+        target.tool(tool, name=name)
+
+
+def read_timeline_tool(
+    ctx: RunContext[AgentDeps], at: str | None = None,
+) -> dict[str, Any]:
+    """列出完整时间轴，或读取一个时间点的聚合详情；\"now\" 表示此刻，没有此刻时等价于 \"origin\"。记录到本轮的 at 是解析后的稳定时刻 id，不会记录字面 \"now\"。"""
+    at = resolve_at_alias(at, ctx.deps.now_time_id)
+    args = {"at": at}
+    return ctx.deps.call(
+        "read_timeline", args,
+        read_timeline(ctx.deps.work, at, ctx.deps.now_time_id),
+    )
+
+
+def search_text_tool(ctx: RunContext[AgentDeps], keyword: str, chapter_ids: list[str] | None = None) -> dict[str, Any]:
+    """搜索正文中的关键词，返回当前故事时间、命中段落和是否截断；每条命中都带章节 id，拿到之后后续调用一律用 id。"""
+    args = {"keyword": keyword, "chapter_ids": chapter_ids}
+    return ctx.deps.call("search_text", args, search_text(ctx.deps.work, keyword, ctx.deps.now_time_id, chapter_ids, package=ctx.deps.package, thread_id=ctx.deps.thread_id))
+
+
+def read_chapter_tool(ctx: RunContext[AgentDeps], chapter_id: str, paragraph_start: int | None = None, paragraph_end: int | None = None) -> dict[str, Any]:
+    """读取章节段落，paragraph_start/end 是半开区间 [start,end)。优先用开场清单里的章节 id；给不出 id 时才用精确章名，标题重名会被打回来。"""
+    if paragraph_start is None and paragraph_end is None:
+        paragraph_range = None
+    else:
+        start = paragraph_start or 0
+        end = paragraph_end if paragraph_end is not None else start + 100
+        paragraph_range = (start, end)
+    args = {"chapter_id": chapter_id, "paragraph_start": paragraph_start, "paragraph_end": paragraph_end}
+    return ctx.deps.call("read_chapter", args, read_chapter(ctx.deps.work, chapter_id, ctx.deps.now_time_id, paragraph_range, package=ctx.deps.package, thread_id=ctx.deps.thread_id))
+
+
+def read_setting_card_tool(ctx: RunContext[AgentDeps], title_or_id: str) -> dict[str, Any]:
+    """读取按当前故事时间投影后的设定卡，返回存在区间与各时刻版本。优先用 id；给不出 id 时才用精确标题，重名会被打回来。"""
+    args = {"title_or_id": title_or_id}
+    return ctx.deps.call("read_setting_card", args, read_setting_card(ctx.deps.work, title_or_id, ctx.deps.now_time_id, package=ctx.deps.package, thread_id=ctx.deps.thread_id))
+
+
+def read_card_versions_tool(ctx: RunContext[AgentDeps], title_or_id: str, at_ids: list[str] | None = None) -> dict[str, Any]:
+    """读取一张卡在若干时刻的多版本。优先用 id；给不出 id 时才用精确标题，重名会被打回来。"""
+    resolved_at_ids = None if at_ids is None else [resolve_at_alias(value, ctx.deps.now_time_id) for value in at_ids]
+    args = {"title_or_id": title_or_id, "at_ids": resolved_at_ids}
+    return ctx.deps.call("read_card_versions", args, read_card_versions(ctx.deps.work, title_or_id, at_ids, ctx.deps.now_time_id))
+
+
+def read_context_list_tool(ctx: RunContext[AgentDeps], chapter_id: str, beat_id: str | None = None, selection: str | None = None, at: str | None = None) -> dict[str, Any]:
+    """按焦点和此刻重算本轮上下文清单。优先用开场清单里的 id；给不出 id 时才用标题，重名会被打回来。"""
+    at = resolve_at_alias(at, ctx.deps.now_time_id)
+    args = {"chapter_id": chapter_id, "beat_id": beat_id, "selection": selection, "at": at}
+    return ctx.deps.call("read_context_list", args, read_context_list(ctx.deps.work, chapter_id, beat_id, selection, at, ctx.deps.now_time_id))
+
+
+def read_plan_node_tool(ctx: RunContext[AgentDeps], title_or_id: str) -> dict[str, Any]:
+    """读取计划节点，结果是尚未在正文中发生的安排，不代表既成事实。优先用 id；给不出 id 时才用精确标题，重名会被打回来。"""
+    args = {"title_or_id": title_or_id}
+    return ctx.deps.call("read_plan_node", args, read_plan_node(ctx.deps.work, title_or_id, ctx.deps.now_time_id, package=ctx.deps.package, thread_id=ctx.deps.thread_id))
+
+
+def read_material_tool(ctx: RunContext[AgentDeps], title_or_id: str) -> dict[str, Any]:
+    """读取资料卡的正文与使用提示，资料卡不随时间变化。优先用 id；给不出 id 时才用精确标题，重名会被打回来。"""
+    args = {"title_or_id": title_or_id}
+    return ctx.deps.call("read_material", args, read_material(ctx.deps.work, title_or_id, ctx.deps.now_time_id))
+
+
+
+def propose_text_change_tool(
+    ctx: RunContext[AgentDeps], chapter_id: str, anchored_text: str, new_text: str, rationale: str,
+) -> dict[str, Any]:
+    """提议一段正文改动；只写入变更清单，不修改作品。"""
+    args = {
+        "chapter_id": chapter_id, "anchored_text": anchored_text,
+        "new_text": new_text, "rationale": rationale,
+    }
+    return ctx.deps.call(
+        "propose_text_change", args,
+        propose_text_change(
+            ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id,
+            chapter_id, anchored_text, new_text, rationale,
+        ),
+    )
+
+
+def propose_description_change_tool(
+    ctx: RunContext[AgentDeps], target: dict[str, Any], new_description: str, rationale: str,
+    at: str | None = None,
+) -> dict[str, Any]:
+    """提议设定卡或计划节点描述改动；只写入变更清单，不修改作品。
+
+    ``target`` 只需包含 ``{"id": …}``；设定卡或计划节点由后端按 id 反查。
+    设定卡必须明确写 ``at``：``"now"`` 表示此刻（没有此刻时等价于
+    ``"origin"``），``"origin"`` 表示初始描述，或直接给时刻 id；计划节点
+    不使用时刻。记录到本轮的 ``at`` 是解析后的稳定时刻 id，不会记录字面 ``"now"``。
+    可选的 ``kind`` / ``type`` 仅用于一致性自查。目标形状错误会作为
+    可见的工具结果返回并记入本轮，而不是让整轮在工具调用前失败。
+    """
+    at = resolve_at_alias(at, ctx.deps.now_time_id)
+    args = {"target": target, "new_description": new_description, "rationale": rationale}
+    if at is not None:
+        args["at"] = at
+    try:
+        result = propose_description_change(
+            ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id,
+            target, new_description, rationale, at, ctx.deps.now_time_id,
+        )
+    except InvalidTarget as exc:
+        result = {"error": "invalid_target", "message": str(exc)}
+    return ctx.deps.call("propose_description_change", args, result)
+
+
+def propose_time_point_add_tool(ctx: RunContext[AgentDeps], parent_id: str | None, after_id: str | None, title: str, description: str | None = None, rationale: str = "") -> dict[str, Any]:
+    """提议新增时刻；parent_id 缺省为顶层，after_id 缺省为最前，只写入变更清单，不修改作品。"""
+    from .agent_tools import propose_time_point_add
+    args = {
+        "parent_id": parent_id, "after_id": after_id, "title": title,
+        "description": description, "rationale": rationale,
+    }
+    return ctx.deps.call("propose_time_point_add", args, propose_time_point_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, parent_id, after_id, title, description, rationale))
+
+
+def propose_time_point_move_tool(ctx: RunContext[AgentDeps], id: str, parent_id: str | None, after_id: str | None, rationale: str) -> dict[str, Any]:
+    """提议移动时刻到指定父级和兄弟位置，只写入变更清单，不修改作品。"""
+    from .agent_tools import propose_time_point_move
+    args = {"id": id, "parent_id": parent_id, "after_id": after_id, "rationale": rationale}
+    return ctx.deps.call("propose_time_point_move", args, propose_time_point_move(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, parent_id, after_id, rationale))
+
+
+def propose_time_point_rename_tool(ctx: RunContext[AgentDeps], id: str, title: str | None = None, description: str | None = None, rationale: str = "") -> dict[str, Any]:
+    """提议修改时刻标题或描述，只写入变更清单，不修改作品。
+
+    标题和描述至少填写一项；填错会作为工具错误结果返回并记入本轮，模型可以据此重提，
+    不会让整轮对话在工具调用处失败。
+    """
+    from .agent_tools import propose_time_point_rename
+    args = {"id": id, "title": title, "description": description, "rationale": rationale}
+    try:
+        result = propose_time_point_rename(
+            ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id,
+            id, title, description, rationale,
+        )
+    except InvalidTarget as exc:
+        result = {"error": "invalid_target", "message": str(exc)}
+    return ctx.deps.call("propose_time_point_rename", args, result)
+
+
+def propose_time_point_remove_tool(ctx: RunContext[AgentDeps], id: str, rationale: str) -> dict[str, Any]:
+    """提议删除时刻，只写入变更清单，不修改作品。"""
+    from .agent_tools import propose_time_point_remove
+    args = {"id": id, "rationale": rationale}
+    return ctx.deps.call("propose_time_point_remove", args, propose_time_point_remove(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, rationale))
+
+
+def propose_card_existence_tool(ctx: RunContext[AgentDeps], id: str, exists_from: str | None = None, exists_until: str | None = None, rationale: str = "") -> dict[str, Any]:
+    """提议设置卡片存在时间范围，只写入变更清单，不修改作品。
+
+    只想改一头就只填那一头，另一头留空表示这次不动它。起点写 "origin" 表示打一开始就在，终点写 "forever" 表示一直到最后；"now" 表示作者此刻停着的时刻，没有此刻时等价于 "origin"。也可以直接给真实时刻 id。两头都留空是错误；"forever" 只能用于终点，"origin" 只能用于起点。记录到本轮的参数保留 origin/forever 字面，但 now 会先解析为稳定时刻 id。填错会作为工具错误结果返回并记入本轮，模型可以据此重提，不会让整轮对话在工具调用处失败。
+    """
+    from .agent_tools import propose_card_existence
+    resolved_from = resolve_at_alias(exists_from, ctx.deps.now_time_id)
+    resolved_until = resolve_at_alias(exists_until, ctx.deps.now_time_id)
+    args = {
+        "id": id,
+        "exists_from": resolved_from if exists_from == "now" else exists_from,
+        "exists_until": resolved_until if exists_until == "now" else exists_until,
+        "rationale": rationale,
+    }
+    try:
+        result = propose_card_existence(
+            ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id,
+            id, resolved_from, resolved_until, rationale, ctx.deps.now_time_id,
+        )
+    except InvalidTarget as exc:
+        result = {"error": "invalid_target", "message": str(exc)}
+    return ctx.deps.call("propose_card_existence", args, result)
+
+
+def propose_plan_node_add_tool(ctx: RunContext[AgentDeps], line_id: str, parent_id: str | None, after_id: str | None, title: str, body: str, rationale: str) -> dict[str, Any]:
+    """提议新增计划节点；只写入变更清单，不修改作品。"""
+    args = {
+        "line_id": line_id, "parent_id": parent_id, "after_id": after_id,
+        "title": title, "body": body, "rationale": rationale,
+    }
+    return ctx.deps.call("propose_plan_node_add", args, propose_plan_node_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, line_id, parent_id, after_id, title, body, rationale))
+
+
+def propose_plan_node_remove_tool(ctx: RunContext[AgentDeps], id: str, rationale: str) -> dict[str, Any]:
+    """提议删除计划节点及其整棵子树；只写入变更清单，不修改作品。"""
+    args = {"id": id, "rationale": rationale}
+    return ctx.deps.call("propose_plan_node_remove", args, propose_plan_node_remove(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, rationale))
+
+
+def propose_plan_node_move_tool(ctx: RunContext[AgentDeps], id: str, after_id: str | None, rationale: str) -> dict[str, Any]:
+    """提议在同一父节点下移动计划节点；不改变父节点或故事线。"""
+    args = {"id": id, "after_id": after_id, "rationale": rationale}
+    return ctx.deps.call("propose_plan_node_move", args, propose_plan_node_move(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, after_id, rationale))
+
+
+def propose_relation_add_tool(ctx: RunContext[AgentDeps], a_id: str, b_id: str, type: str, description: str, rationale: str, directed: bool = False) -> dict[str, Any]:
+    """提议新增关系卡；两端必须是不同的概念卡 id。"""
+    args = {
+        "a_id": a_id, "b_id": b_id, "type": type, "description": description,
+        "rationale": rationale, "directed": directed,
+    }
+    try:
+        result = propose_relation_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, a_id, b_id, type, description, rationale, directed)
+    except InvalidTarget as exc:
+        result = {"error": "invalid_target", "message": str(exc)}
+    return ctx.deps.call("propose_relation_add", args, result)
+
+
+def propose_relation_remove_tool(ctx: RunContext[AgentDeps], id: str, rationale: str) -> dict[str, Any]:
+    """提议删除关系卡；只写入变更清单，不修改作品。"""
+    args = {"id": id, "rationale": rationale}
+    return ctx.deps.call("propose_relation_remove", args, propose_relation_remove(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, rationale))
+
+
+def configured_model() -> Any | None:
+    """Return the configured model object; absence is a normal disabled state."""
+    return _configured_model()
+
+
+def _context_text(payload: dict[str, Any]) -> str:
+    forwarded = payload.get("forwardedProps")
+    if isinstance(forwarded, dict) and isinstance(forwarded.get("contextText"), str):
+        return str(forwarded["contextText"])
+    # AG-UI state is deliberately not a fallback: adopting it would require
+    # maintaining bidirectional STATE_SNAPSHOT/STATE_DELTA synchronization.
+    return ""
+
+
+def _user_message(payload: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    messages = payload.get("messages")
+    if not isinstance(messages, list):
+        raise TypeError("messages must be a list")
+    users = [item for item in messages if isinstance(item, dict) and item.get("role") == "user"]
+    if not users:
+        raise ValueError("a user message is required")
+    latest = users[-1]
+    content = latest.get("content", "")
+    return latest, content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
+
+
+async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: str | None,
+                  focus: dict[str, Any]) -> Any:
+    from pydantic_ai.ui.ag_ui import AGUIAdapter
+    from starlette.requests import Request
+
+    from .settings import ModelUnavailableError, reset_package, set_package
+    package_token = set_package(package)
+    try:
+        try:
+            model = configured_model()
+        except ModelUnavailableError:
+            from fastapi.responses import JSONResponse
+            return JSONResponse(status_code=503, content={
+                "error": "model_unavailable",
+                "detail": "这本书指定的模型本机没有，去设置里选",
+            })
+    finally:
+        reset_package(package_token)
+    if not model:
+        from fastapi.responses import JSONResponse
+        return JSONResponse(status_code=503, content={
+            "error": "model_not_configured",
+            "detail": "未配置模型；请前往项目设置配置模型",
+        })
+    from fastapi import HTTPException
+    body_reader = request.__getattribute__("body")
+    raw_body = await body_reader()
+    if not raw_body:
+        raise HTTPException(status_code=400, detail="request body must be non-empty JSON")
+    try:
+        payload = json.loads(raw_body)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=400, detail="request body must be valid JSON") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=422, detail="request body must be a JSON object")
+    try:
+        latest_user, user_message = _user_message(payload)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    # The protocol normally resends the whole client-owned thread. It is not
+    # authoritative here: only the newly submitted user message crosses into
+    # the adapter; prior messages come exclusively from collab.sqlite3.
+    filtered = dict(payload)
+    filtered["messages"] = [latest_user]
+    # Client-declared tools cannot complete through this server-owned-history
+    # boundary, so do not advertise them to the model.
+    filtered["tools"] = []
+    context_text = _context_text(payload)
+    body = json.dumps(filtered, ensure_ascii=False).encode()
+    sent = False
+
+    async def receive() -> dict[str, Any]:
+        nonlocal sent
+        if not sent:
+            sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        await asyncio.sleep(3600)
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    filtered_request = Request(request.scope, receive)
+    validate_thread_focus(package, thread_id, focus)
+    work = load_work(package)
+    round_id = str(uuid4())
+    deps = AgentDeps(
+        work=work, now_time_id=now_time_id, focus=focus,
+        package=package, thread_id=thread_id, round_id=round_id,
+    )
+    history = load_history(package, thread_id)
+    focus_line = f"当前焦点是{focus.get('kind', '未知类型')}，id 为 {focus.get('id', focus.get('chapterId', '未知'))}。"
+    instructions = "\n".join(filter(None, [focus_line, f"本轮开场上下文清单（作者已确认，原文如下）：\n{context_text}" if context_text else None]))
+    async def on_complete(result: Any) -> None:
+        save_round(package, thread_id=thread_id, round_id=round_id, focus=focus,
+                   user_message=user_message, context_text=context_text,
+                   messages=list(result.new_messages()), tool_calls=deps.tool_calls)
+
+    model_settings = None
+    effort = reasoning_effort(package)
+    if effort:
+        from typing import cast
+
+        from pydantic_ai.models.openai import OpenAIChatModelSettings
+        model_settings = OpenAIChatModelSettings(openai_reasoning_effort=cast(Any, effort))
+    return await AGUIAdapter.dispatch_request(
+        filtered_request, agent=_get_agent(), model=model, message_history=history, deps=deps,
+        instructions=instructions, on_complete=on_complete, conversation_id=thread_id,
+        model_settings=model_settings,
+    )

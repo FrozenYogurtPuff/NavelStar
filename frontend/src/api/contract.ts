@@ -1,5 +1,34 @@
-import type { Work } from "../types";
+import type {
+  Beat,
+  Chapter,
+  Material,
+  PlanNode,
+  StoryLine,
+  TextRef,
+  TimeNode,
+  Work,
+} from "../types";
 import type { operations } from "./schema";
+import type {
+  BeatCreateBody,
+  BeatPatchBody,
+  ChapterCreateBody,
+  VolumeCreateBody,
+  ChapterPatchBody,
+  ChapterTextBody,
+  MaterialCreateBody,
+  MaterialPatch,
+  PlanNodeCreateBody,
+  PlanNodeOrderBody,
+  PlanNodePatchBody,
+  StoryLineCreateBody,
+  TextRefCreateBody,
+  TextRefPatchBody,
+  TimeNodeCreateBody,
+  TimeNodeLocationBody,
+  TimeNodePatchBody,
+  WorkPatchBody,
+} from "./writes";
 
 /**
  * The consistency layer between the two halves of the contract (parent design
@@ -13,8 +42,335 @@ export type WorkDto =
 
 type Assert<T extends true> = T;
 
+/** True only when `T` has no members left. Wrapped so a naked `never` cannot
+ * distribute the conditional away and answer `never` instead of `true`. */
+type Empty<T> = [T] extends [never] ? true : false;
+
+/** Mutual assignability. A one-way `extends` between key sets says only that
+ * nothing unknown appeared; it stays true when a key the client still needs
+ * silently disappears, which is exactly one of the drifts this file exists to
+ * catch. Every key-set check below is therefore mutual. */
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+
+/** The keys of `T` a caller cannot omit. */
+type RequiredKeys<T> = {
+  [K in keyof T]-?: Record<never, never> extends Pick<T, K> ? never : K;
+}[keyof T];
+
 /**
  * What design 3.5 asks for: the domain model must fit the shape the server
  * sends, and `npm run typecheck` goes red the day they part company.
  */
 type _WorkFitsTheTransportShape = Assert<Work extends WorkDto ? true : false>;
+
+/**
+ * The same guarantee for the write half (design 5.1), and the reason it needs
+ * saying separately: `writes.ts` reads every request body out of `schema.ts`,
+ * but a `Body<O>` alias on its own **cannot fail**. Rename a field on a backend
+ * model and the alias renames with it; a wrapper that forwards its argument
+ * goes on compiling, and so does every caller that does not exist yet. The
+ * check has to be pinned to something that did not move — the domain model —
+ * or the acceptance criterion「后端改一个字段就当场红」is decoration.
+ *
+ * Each body is pinned twice, because one pin alone leaves a hole:
+ *
+ *  - **The key set, spelled out and exact.** The literal list is the point: it
+ *    is the one thing that does not move when the schema does. A one-way
+ *    `keyof Body extends keyof Domain` would pass a *deleted* field — the set
+ *    only got smaller — and a field the client still has to send would go
+ *    missing with nothing to say so.
+ *  - **The values, against the domain model.** That is what notices a field
+ *    which kept its name and changed its type.
+ *
+ * Patch bodies get a third: **no key may be required.** `Patch<>` in
+ * `writes.ts` is homomorphic, so a field the server starts demanding arrives
+ * here required, and every partial update in the app would begin failing with
+ * a 422. The assertion turns that into a compile error instead.
+ *
+ * Adding a key is red too, and deliberately: a new writable field is a decision
+ * about whether this client should be writing it, not a detail to absorb.
+ */
+
+// --- 创建 / 正文：键集合逐字写死，值靠领域对象钉住 ---------------------------
+
+type _ChapterCreateBodyKeys = Assert<
+  Same<keyof ChapterCreateBody, "id" | "volumeId" | "position" | "title">
+>;
+/**
+ * 建卷（2026-09-12「+ 新增卷」，be `cbedb52` 的 `POST /volumes`）。三格全是必填，照
+ * 建章那条的样子钉两道：键集合，和「今天哪几格必须发」。后端哪天给 `position` 一个缺省
+ * 值、或者多要一格，红在这里，不是红在某次建卷的 422 上。
+ */
+type _VolumeCreateBodyKeys = Assert<Same<keyof VolumeCreateBody, "id" | "position" | "title">>;
+type _VolumeCreateBodyRequired = Assert<
+  Same<RequiredKeys<VolumeCreateBody>, "id" | "position" | "title">
+>;
+/**
+ * 键集合还不够，因为 **`keyof` 把可选键也算进来**：后端把 `position` 从必填放宽成
+ * `int | None = None`，上面那条一个字都不变，而 `Chapter extends ChapterCreateBody`
+ * 也照样成立——放宽只会让 `extends` 更容易过。**两条一起对这种漂移是瞎的**，这不是
+ * 推演，是构造出来的变异实测（返修 r1 的 F1，三个数据点连原始输出在
+ * `research/mutation-red-green.md` 的「3.4 返修 r1」）。
+ *
+ * 补的是这份文件对 patch body 早就在用的那一格——`RequiredKeys<>`，下面
+ * `_MaterialPatchIsAllOptional` 那一组用的同一个工具——只是问的问题反过来：patch 那边
+ * 问「有没有哪一格变成必填」，建章这边问「今天哪几格必须发」。两个方向都盯得住：
+ * 必填变可选红，可选变必填也红。
+ *
+ * `volumeId` 不在这个集合里是**今天的事实**，不是漏写：后端 `ChapterCreate.volumeId`
+ * 带默认 `None`，卷外章发的是显式的 `null`。它哪天变成必填，这条就该红。
+ *
+ * **其余 create body 这一格还是空的**：material / beat / story-line / plan-node /
+ * time-node / text-ref 都只有 `Same<keyof …>`，同一个变异对它们同样看不见。这轮不扫是
+ * 范围问题（S5 只收建章这一条，diff 要收紧），不是它们不需要——一条一条补要各自定出
+ * 今天正确的必填集合、各自造一次变异才算数。**延后，不是不做。**
+ */
+type _ChapterCreateBodyRequired = Assert<
+  Same<RequiredKeys<ChapterCreateBody>, "id" | "position" | "title">
+>;
+type _ChapterTextBodyKeys = Assert<Same<keyof ChapterTextBody, "text">>;
+type _MaterialCreateBodyKeys = Assert<
+  Same<keyof MaterialCreateBody, "id" | "position" | "title" | "useWhen" | "body">
+>;
+type _BeatCreateBodyKeys = Assert<
+  Same<
+    keyof BeatCreateBody,
+    "id" | "position" | "title" | "range" | "color" | "tailFollowing"
+  >
+>;
+type _PlanNodeCreateBodyKeys = Assert<
+  Same<
+    keyof PlanNodeCreateBody,
+    "id" | "lineId" | "parentId" | "position" | "title" | "body" | "timePointId"
+  >
+>;
+type _StoryLineCreateBodyKeys = Assert<
+  Same<keyof StoryLineCreateBody, "id" | "position" | "title" | "color">
+>;
+type _WorkPatchBodyKeys = Assert<Same<keyof WorkPatchBody, "title">>;
+type _TextRefCreateBodyKeys = Assert<
+  Same<keyof TextRefCreateBody, "id" | "position" | "from" | "to" | "timePointId">
+>;
+type _TimeNodeCreateBodyKeys = Assert<
+  Same<
+    keyof TimeNodeCreateBody,
+    "id" | "parentId" | "position" | "kind" | "title" | "description"
+  >
+>;
+
+
+type _MaterialFitsItsCreateBody = Assert<
+  Material extends MaterialCreateBody ? true : false
+>;
+type _BeatFitsItsCreateBody = Assert<Beat extends BeatCreateBody ? true : false>;
+/**
+ * 建线的 body **就是**领域里那条线的全部四个字段——两边互为子类型，不是单向的。
+ * 单向只说明「没多出没见过的键」，一个还得发的字段悄悄消失时它照样成立。
+ */
+type _StoryLineFitsItsCreateBody = Assert<
+  StoryLine extends StoryLineCreateBody ? true : false
+>;
+type _StoryLineCreateBodyFitsTheDomain = Assert<
+  StoryLineCreateBody extends StoryLine ? true : false
+>;
+/** 改名改的是作品的 `title`，值的类型也得是它的。 */
+type _WorkPatchBodyFitsTheDomain = Assert<
+  WorkPatchBody extends Pick<Work, "title"> ? true : false
+>;
+type _TextRefFitsItsCreateBody = Assert<
+  TextRef extends TextRefCreateBody ? true : false
+>;
+type _TimeNodeFitsItsCreateBody = Assert<
+  TimeNode extends TimeNodeCreateBody ? true : false
+>;
+
+/**
+ * Minus its nested collection, which the write contract is explicit about: a
+ * new node has no 对应正文, and one that did would still build each ref through
+ * `POST /plan-nodes/{id}/text-refs`. The `Omit` is the point of the assertion —
+ * it says the two differ by exactly that.
+ */
+type _PlanNodeFitsItsCreateBody = Assert<
+  Omit<PlanNode, "textRefs"> extends PlanNodeCreateBody ? true : false
+>;
+
+/**
+ * And the far side must keep refusing the key. A server that started accepting
+ * `textRefs` would answer 200 for refs it never stored — the silent failure the
+ * contract calls out as costing more than a loud one.
+ *
+ * The exact key set above would already catch that. This one is kept because it
+ * fails under a different mutation: widening the expected list to make that
+ * assertion green again, which is the lazy way out and the one that loses the
+ * rule. Here the rule is named, with its reason attached.
+ */
+type _PlanNodeCreateTakesNoNestedRefs = Assert<
+  Empty<Extract<keyof PlanNodeCreateBody, "textRefs">>
+>;
+
+/**
+ * 建一章的四个字段，值取领域里那一章的。**单向**：反过来不成立，一章还有
+ * `wordCount` / `version` / `beats` / 正文这些服务端派生或另走路由的东西，建的时候
+ * 一个都不发（写入模型 `extra="forbid"`，多发一个就是 422）。少了一个还得发的字段
+ * 由上面那条键集合负责——两条一起才是完整的一对。
+ *
+ * `volumeId` 在生成类型里是可选的（后端 `ChapterCreate` 给了默认 `None`），在领域里
+ * 是必有的一格；`Chapter` 那一格填 `null` 就是「卷外」，落到 body 里仍是显式的
+ * `volumeId: null`，不是把键省掉。
+ *
+ * **这一条只管一个方向**，够不着的那一半在下面 `_ChapterCreateBodyValues`。
+ */
+type _ChapterFitsItsCreateBody = Assert<
+  Chapter extends ChapterCreateBody ? true : false
+>;
+
+/**
+ * 反方向：**body 的值也不许比领域宽**。
+ *
+ * 上面那条 `Chapter extends ChapterCreateBody` 挡得住**收窄**（后端把 `position` 改成
+ * `str`，领域里的 `number` 塞不进去，红），**挡不住放宽**：后端把 `title` 改成
+ * `str | int`，生成类型变成 `string | number`，而领域里的 `string` 照样塞得进去——
+ * 单向 `extends` 只会因为放宽而**更容易**成立。键集合和必填集合那两条也一个字不变，
+ * 于是三条守卫一起是绿的。这不是推演，是构造出来的变异实测（复评 r2 的 F1，原始输出在
+ * `research/mutation-red-green.md` 的「3.5 返修 r2」）。
+ *
+ * 反向这一半这份文件早就在用——`_StoryLineCreateBodyFitsTheDomain` 是显式补的第二个
+ * 方向，`_WorkPatchBodyFitsTheDomain` 干脆只写反向；建章这条当时只拿了一半。
+ *
+ * `Required<>` 剥的是 `volumeId?` 那个 `?` 带来的 `undefined`：领域里那一格是必有的
+ * （值可以是 `null`），不剥就是今天就红的误报。**它剥不掉 `| null`**，所以后端把某一格
+ * 从必填放宽成 `X | None`，这条和 `_ChapterCreateBodyRequired` 会**一起**红——放宽必填性
+ * 本来就同时改了值，两行都红是预期，不是重复断言。
+ *
+ * ## 有两类漂移这一层根本看不见（延后，不是不做）
+ *
+ * `position: int` → `float`，以及给 `title` 加 `Field(max_length=1)`：这两条变异之后
+ * **`schema.ts` 一个字节都没变**（shasum 与基线相同，见 3.5 的对照）。所以它们不是
+ * 「这几条守卫不够」——`int`/`float` 都映射成 `number`、`maxLength` 压根不进类型，
+ * **再加多少条类型断言都不可能红**。
+ *
+ * 能抓住它们的机制不在这一层：`api:check` 今天字节比对的是**生成出来的**
+ * `schema.ts`，而这两类漂移恰好在生成那一步被抹平了。**把 OpenAPI 文档本身也提交一份、
+ * 也字节比对**就能抓住——同样两条变异在那份 JSON 里是看得见的
+ * （`"type": "integer"` → `"number"`，`title` 多出 `"maxLength": 1`，3.5 里有原始输出），
+ * 一条类型断言都不用加。
+ *
+ * **这轮不做**：那会把 `api:check` 的敏感度扩到全仓每一次后端模型改动，是个有代价的
+ * 决定，要单独立一次改动、单独定它自己的红绿判据。留这一段是为了下一个人不必重新
+ * 构造一遍变异才知道这里为什么是空的。
+ */
+type _ChapterCreateBodyValues = Assert<
+  Same<
+    Required<ChapterCreateBody>,
+    Pick<Chapter, "id" | "volumeId" | "position" | "title">
+  >
+>;
+
+/** The chapter body is the text and nothing else; `wordCount` is derived. */
+type _ChapterTextIsJustTheText = Assert<
+  Pick<Chapter, "text"> extends ChapterTextBody ? true : false
+>;
+
+// --- 补丁：可写键集合精确到字，且一个都不许是必填 ---------------------------
+
+type _MaterialPatchKeys = Assert<
+  Same<keyof MaterialPatch, "title" | "useWhen" | "body">
+>;
+type _BeatPatchKeys = Assert<
+  Same<keyof BeatPatchBody, "title" | "range" | "color" | "tailFollowing">
+>;
+/**
+ * 章的补丁今天只有名字一格。**这一行就是「今天只能改名」这句话本身**：后端哪天往
+ * `ChapterPatch` 里加一格（比方说把 `timePointId` 也放进来），红的是这里，而不是某
+ * 个调用点在半年后发现自己少发了一个字段。
+ */
+type _ChapterPatchKeys = Assert<Same<keyof ChapterPatchBody, "title">>;
+type _PlanNodePatchKeys = Assert<
+  Same<keyof PlanNodePatchBody, "title" | "body" | "timePointId">
+>;
+type _TextRefPatchKeys = Assert<
+  Same<keyof TextRefPatchBody, "from" | "to" | "timePointId">
+>;
+type _TimeNodePatchKeys = Assert<
+  Same<keyof TimeNodePatchBody, "title" | "description">
+>;
+
+/**
+ * 部分更新的定义就是每一项都可以不带（写入契约 · 通则）。一个变必填的字段会让
+ * 「只改 description」这类请求当场 422，而调用点可能要到几波之后才出现——那时
+ * 已经没人记得是这次漂移。
+ */
+type _MaterialPatchIsAllOptional = Assert<Empty<RequiredKeys<MaterialPatch>>>;
+type _BeatPatchIsAllOptional = Assert<Empty<RequiredKeys<BeatPatchBody>>>;
+type _ChapterPatchIsAllOptional = Assert<Empty<RequiredKeys<ChapterPatchBody>>>;
+type _PlanNodePatchIsAllOptional = Assert<Empty<RequiredKeys<PlanNodePatchBody>>>;
+type _TextRefPatchIsAllOptional = Assert<Empty<RequiredKeys<TextRefPatchBody>>>;
+type _TimeNodePatchIsAllOptional = Assert<Empty<RequiredKeys<TimeNodePatchBody>>>;
+
+/**
+ * And the values each key still takes are the domain's own. `Patch<>` in
+ * `writes.ts` decides nullability from the domain but keeps the wire's type
+ * otherwise, so this is where a backend field that changed *type* rather than
+ * name goes red — nothing else would notice until a caller exists.
+ */
+type _MaterialPatchTakesMaterialValues = Assert<
+  Pick<Material, keyof MaterialPatch & keyof Material> extends Required<MaterialPatch>
+    ? true
+    : false
+>;
+type _BeatPatchTakesBeatValues = Assert<
+  Pick<Beat, keyof BeatPatchBody & keyof Beat> extends Required<BeatPatchBody>
+    ? true
+    : false
+>;
+/**
+ * 顺带钉住**标题不可为空**这件事：`Chapter.title` 是 `string`，所以
+ * `Required<ChapterPatchBody>` 里的 `title` 也必须是 `string`。线上那个
+ * `string | null` 要是漏了进来，`Pick<Chapter, "title">` 就装不进去，这一行红。
+ */
+type _ChapterPatchTakesChapterValues = Assert<
+  Pick<Chapter, keyof ChapterPatchBody & keyof Chapter> extends Required<ChapterPatchBody>
+    ? true
+    : false
+>;
+type _PlanNodePatchTakesPlanNodeValues = Assert<
+  Pick<PlanNode, keyof PlanNodePatchBody & keyof PlanNode> extends Required<PlanNodePatchBody>
+    ? true
+    : false
+>;
+type _TextRefPatchTakesTextRefValues = Assert<
+  Pick<TextRef, keyof TextRefPatchBody & keyof TextRef> extends Required<TextRefPatchBody>
+    ? true
+    : false
+>;
+type _TimeNodePatchTakesTimeNodeValues = Assert<
+  Pick<TimeNode, keyof TimeNodePatchBody & keyof TimeNode> extends Required<TimeNodePatchBody>
+    ? true
+    : false
+>;
+
+/**
+ * The timeline's first hard rule (write contract, 时间轴): `PATCH` may not move
+ * a node. Moving crosses parents, so it needs the target parent *and* that
+ * parent's complete new order together — a patch that could set `parentId`
+ * alone would land a reparent with no sibling order.
+ *
+ * Kept alongside the exact key set for the same reason as the `textRefs` one:
+ * it survives someone widening the expected list, and it carries the reason.
+ */
+type _TimeNodePatchCannotMoveANode = Assert<
+  Empty<Extract<keyof TimeNodePatchBody, "parentId" | "position">>
+>;
+
+// --- 重排与移动：整组完整顺序，不是「挪到第 N 位」 ---------------------------
+
+type _PlanNodeOrderCarriesAWholeSiblingOrder = Assert<
+  Same<PlanNodeOrderBody, { parentId: string | null; nodeIds: string[] }>
+>;
+
+type _TimeNodeLocationCarriesParentAndWholeOrder = Assert<
+  Same<
+    TimeNodeLocationBody,
+    { parentId: string | null; orderedSiblingIds: string[] }
+  >
+>;

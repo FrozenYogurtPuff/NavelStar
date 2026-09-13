@@ -59,9 +59,13 @@ function columnWidth(labels: string[], withCaret: boolean): number {
   return Math.min(190, Math.max(84, room));
 }
 
-function markColor(currentWork: Work, mark: ChartMark): string {
-  const line = currentWork.lines.find((item) => item.id === mark.lineId);
+function lineColor(currentWork: Work, lineId: string | null): string {
+  const line = currentWork.lines.find((item) => item.id === lineId);
   return line?.color ?? NEUTRAL;
+}
+
+function markColor(currentWork: Work, mark: ChartMark): string {
+  return lineColor(currentWork, mark.lineId);
 }
 
 /**
@@ -296,6 +300,27 @@ function Chart({
           </foreignObject>
         ))}
 
+        {/* 同一个计划节点挂的几处正文，按叙述先后连成一条折线（章序模式；计划节点序那边 `traces` 恒为空）。
+            作者 2026-09-13 选的「照文档补上」——PRD 那句「这五处横向散开并以同色细线相连」。
+
+            **画在点下面**：先画的在下面，点盖在线的拐角上，线不遮任何一个点。
+            **和列内那条竖线分得出来**：竖线说的是「同一列」，1px、不透明度 0.22，只是一道影子；这条线说的是
+            「同一个节点」，稍粗一点（1.5px）、实一点（0.4），圆角拐弯——但仍是半透明的细线，点才是主角。
+            要是作者看了嫌乱，下一步是「只在指到某个点时才连」（作者自己说的退路），不是再加粗减淡。 */}
+        {axis.traces.map((trace) => (
+          <polyline
+            key={`trace-${trace.nodeId}`}
+            data-testid={`trace-${trace.nodeId}`}
+            points={trace.points.map((point) => `${colX(point.col)},${rowY(point.row)}`).join(" ")}
+            fill="none"
+            stroke={lineColor(currentWork, trace.lineId)}
+            strokeWidth={1.5}
+            strokeLinejoin="round"
+            strokeLinecap="round"
+            opacity={0.4}
+          />
+        ))}
+
         {axis.columns.map((column, index) => {
           const x = colX(index);
           // Folding the vertical axis can land several moments on one row;
@@ -496,7 +521,8 @@ export function ChronologySurface() {
               />
               <select
                 aria-label="故事线"
-                value={session.lineId}
+                // 渲染边界：没有选中的线，空 `value` 正好就是「没选」。
+                value={session.lineId ?? ""}
                 onChange={(event) => session.setLineId(event.target.value)}
                 className="rounded-lg border border-[#ded4c9] bg-white px-2.5 py-1.5 text-[14px] text-[#504840] outline-none focus:border-[#c69745]"
               >
@@ -551,7 +577,8 @@ export function ChronologySurface() {
       <Chart
         currentWork={currentWork}
         mode={mode}
-        lineId={session.lineId}
+        // 同样是渲染边界：`rootNodesOf` 拿一个没有线认领的 id 回来就是空的。
+        lineId={session.lineId ?? ""}
         expanded={expanded}
         rowExpanded={rowExpanded}
         onToggle={toggle}
@@ -562,7 +589,8 @@ export function ChronologySurface() {
 
       <div className="shrink-0 border-t border-[#eee6dd] px-6 py-2 text-[12px] text-[#a0958a]">
         纵轴是故事时间，横轴是叙述顺序。顺叙向右下走；某一列往上跳，就是插叙或倒叙。
-        {mode === "chapter" && " 一列有多个点，说明这一段内部时间不一致——展开看是哪一节拍。"}
+        {mode === "chapter" &&
+          " 一列有多个点，说明这一段内部时间不一致——展开看是哪一节拍。同色细线连着的，是同一个计划节点挂的几处正文。"}
       </div>
     </div>
   );

@@ -5,24 +5,49 @@ import {
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
-  type ReactNode,
 } from "react";
 import {
   defaultBeatColor,
   manuscriptCharacterCount,
   manuscriptParagraphRanges,
+  paragraphIndexAt,
   type ManuscriptParagraphRange,
 } from "./manuscript";
-import type { BeatRangeUpdate, BeatTextRange, WritingTarget } from "./types";
+import type {
+  BeatRangeUpdate,
+  BeatTextRange,
+  ManuscriptSelection,
+  WritingTarget,
+} from "./types";
 
-export type ManuscriptSelection = {
-  /** UTF-16 offsets in the current plain-text chapter. */
-  from: number;
-  to: number;
-  /** Empty when the focus is a caret rather than a non-empty range. */
-  text: string;
-  paragraphIndex: number;
-};
+/**
+ * 节拍浮标签要落在正文两行之间的空隙里。下面两个数是在**真浏览器**里量的
+ * （headless chromium 1228 + 真 webfont 自托管，不是拿 line-height 推的）：
+ *
+ * - 正文 `text-[20px] leading-[2.15]`（见下面编辑器那个 div）→ 行盒 43px；
+ * - 字形盒（ascent+descent）：Noto Serif SC 实测 **29px**，掉回 Songti SC 是 28px；
+ * - 行间真空隙 = 行高 − 字形盒 = 43 − 29 = **14px**（回退字体下反而宽 1px，取窄的）。
+ *
+ * 还有一件不量就会认错的事：`visual.rects[0].top` 来自 `Range.getClientRects()`，
+ * 而它给的 rect 高实测就是 29 = **字形盒**，不是 43 的行盒。所以 `rects[0].top`
+ * 是这一行的**字形盒顶**，空隙是 `[top − 14, top]`，中点落在 `top − 7`。
+ *
+ * 标签本体 `text-[11px] py-0 leading-[12px]` 实测高 12px：居中放进 14px 的空隙，
+ * 上下各余 1px，实测油墨间距上 7.06px / 下 7.17px——两边一样宽。
+ * 原来写的 `top - 22` 是把 22px 整个顶进 14px 的空隙里：往上啃掉上一行字形盒 8px
+ * （油墨只剩 2.71px），下沿贴死自己这行的字顶。作者看到的「压着上一行」就是它。
+ *
+ * 量法与原始数据在
+ * `.trellis/tasks/archive/2026-09/08-30-beat-range-drag-in-adjust/research/label-gap-measure.md`。
+ */
+const MANUSCRIPT_LINE_GAP = 14;
+const BEAT_LABEL_HEIGHT = 12;
+
+/*
+ * `ManuscriptSelection` 原来定义在这里。2026-09-09「协作 + 正在参考上三页」之后
+ * 它由 session 存着（跨页要活下来），而 session 不该反过来 import 一个正文组件，
+ * 所以形状搬去了 `types.ts`，说明也在那边。这里只用，不再是它的家。
+ */
 
 export type ManuscriptBeatBand = {
   id: string;
@@ -31,13 +56,6 @@ export type ManuscriptBeatBand = {
   colorIndex: number;
   color?: string;
   active: boolean;
-};
-
-type PositionedFocus = ManuscriptSelection & {
-  panelTop: number;
-  panelLeft: number;
-  markerTop: number;
-  markerLeft: number;
 };
 
 type RelativeRect = {
@@ -79,11 +97,41 @@ type BeatDrag = {
 
 type InitialBeatDrag = {
   beatId: string;
+  /**
+   * 接管这次按下的是哪一种模式。初始选区模式按下即成立一段；调整模式按下什么都不画，
+   * 直到指针真的跨过段落才有草稿。分不出这两件事，调整模式下每一次点击都会先把范围闪成一段。
+   */
+  mode: "initial" | "adjust";
   pointerId: number;
   anchorParagraphIndex: number;
+  /**
+   * 按下点所在的段落，**没有**夹过。`anchorParagraphIndex` 是给范围算的，会被夹在
+   * 「隔壁的隔壁」之间；而「点一下切节拍」要切的是手指真按在哪个节拍上，夹过之后
+   * 点远处会切到边界那个节拍去。两个用途，两个数。
+   */
+  pressedParagraphIndex: number;
   paragraphs: readonly ManuscriptParagraphRange[];
   originalUpdates: readonly BeatRangeUpdate[];
   originalSpans: Readonly<Record<string, { start: number; end: number } | null>>;
+};
+
+/**
+ * 一次性的「把这一段选中，并滚进视野」。
+ *
+ * ~~今天只有章内查找在驱它~~ 2026-09-12 起两处在驱它：章内查找，和底栏那条引用条（点它
+ * 滚到被引用的那一处，作者：「点击下方引用区域时，会scroll到文本选区部分」）。章内查找那边：作者按 ↑↓ 换一处命中，选中要真的落在正文上，不是另铺一层
+ * 高亮浮层——正文上已经有节拍色带在画了，两层会打架，而浏览器原生选区本来就是「当前
+ * 这一处」最准的画法。
+ *
+ * `requestId` 是**承重**的，形状照 `WritingTarget`（`types.ts`）：同一处连按两次是
+ * 两次请求，消费者拿 `handledRevealRef` 记住吃过哪一号。少了它，作者自己在正文里点
+ * 一下挪开光标之后，任何一次重渲染都会把选区拽回那一处——那是一个动作，不是一份长期
+ * 状态。
+ */
+export type ManuscriptReveal = {
+  start: number;
+  end: number;
+  requestId: number;
 };
 
 type PlainTextManuscriptProps = {
@@ -97,7 +145,7 @@ type PlainTextManuscriptProps = {
   onBeatRangesDraft?: (updates: readonly BeatRangeUpdate[]) => void;
   onBeatRangesCommit?: (
     updates: readonly BeatRangeUpdate[],
-    reason: "start" | "end" | "initial",
+    reason: "start" | "end" | "initial" | "drag",
     activeBeatId: string,
   ) => void;
   onBeatRangeRemove?: (beatId: string) => void;
@@ -108,11 +156,26 @@ type PlainTextManuscriptProps = {
   onInitialBeatSelectionCancel?: () => void;
   writingTarget?: WritingTarget | null;
   onWritingTargetHandled?: () => void;
-  /** The card is intentionally rendered by the parent; this component only owns placement. */
-  renderSelectionPanel: (
-    selection: ManuscriptSelection,
-    closePanel: () => void,
-  ) => ReactNode;
+  reveal?: ManuscriptReveal | null;
+  /*
+   * ~~`openPanelToken`：「在当前位置打开协作卡」的一次性请求。形状照 `resetSelectionToken`：
+   * **变一次就做一次**，不是一份「卡该开着」的状态——卡开着没开着仍然是这一层自己的事（作者
+   * 点一下正文就该关掉），外面只是偶尔来敲一下门。~~
+   *
+   * ~~今天只有正文上头那条按钮条的「AI 辅助 ✦」在敲：那颗按钮和正文里那个 ✦ 小标记
+   * 是同一件事，走的也就是同一句 `setPanelVisibility(true)`——**没有光标就没有卡**
+   * 这条规矩因此不用在两个地方各写一遍，`focus === null` 时这一句本来就什么都不画。~~
+   *
+   * ~~`renderSelectionPanel`：The card is intentionally rendered by the parent; this component
+   * only owns placement.~~
+   *
+   * 作者 2026-09-12：「取消正文中点击、或选择文本时的小圆点按钮和弹出对话框。取而代之地，职能移交给下方的输入框」。
+   * 这两个口子连同它们背后那一整套（✦ 小标记的定位、3 秒淡出、「打字推着走的光标不算刻意
+   * 放置」那张键表、卡片的定位与点外面关掉）一起撤了。这一层剩下的只有**报选区**
+   * （`onSelectionChange`）、外面来的「选中并滚到那一处」（`reveal`）和「清掉选区」
+   * （`resetSelectionToken`）——底栏那条引用条要的正好是这三样：它印的字从报上去的选区算，
+   * 点它走 `reveal`，它的 × 走 `resetSelectionToken`。
+   */
 };
 
 export function manuscriptBeatColor(index: number): string {
@@ -230,14 +293,29 @@ export function PlainTextManuscript({
   onInitialBeatSelectionComplete,
   onInitialBeatSelectionCancel,
   writingTarget = null,
+  reveal = null,
   onWritingTargetHandled,
-  renderSelectionPanel,
 }: PlainTextManuscriptProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
   const previousChapterRef = useRef<string | null>(null);
   const lastEditorTextRef = useRef(text);
+  /**
+   * 输入法正在组合一个字的时候为 `true`（`compositionstart` 到 `compositionend`）。
+   *
+   * 拼音、注音、假名这些输入法在真正上屏之前，会把候选串一路写进 contentEditable
+   * 里，每敲一个字母都发一次 `input`。那串东西**不是作者写下的字**，是输入法的
+   * 工作台。把它当成正文会连出三件错事：
+   *
+   *  1. 节拍范围跟着它一路重算，标记在屏幕上跳；
+   *  2. 防抖只有 300 毫秒，组合中一停顿，`ni hv` 这样的半成品就落进包里了——
+   *     这一条不是观感问题，是**数据问题**；
+   *  3. ~~光标旁的标记跟着候选串跑。~~（2026-09-12 正文里那颗标记撤了，这一条随它作废；
+   *     前两条照旧。）
+   *
+   * 所以组合期间这三件一件都不做，等 `compositionend` 一次性做完。
+   */
+  const composingRef = useRef(false);
   const previousResetTokenRef = useRef(resetSelectionToken);
   const onTextChangeRef = useRef(onTextChange);
   const onSelectionChangeRef = useRef(onSelectionChange);
@@ -254,17 +332,14 @@ export function PlainTextManuscript({
   );
   const onWritingTargetHandledRef = useRef(onWritingTargetHandled);
   const handledWritingTargetRef = useRef<number | null>(null);
-  const focusRef = useRef<PositionedFocus | null>(null);
+  const handledRevealRef = useRef<number | null>(null);
   const dragDraftRef = useRef<readonly BeatRangeUpdate[] | null>(null);
-  const lastEditorPointerRef = useRef<{
-    x: number;
-    y: number;
-    at: number;
-  } | null>(null);
-  const [focus, setFocus] = useState<PositionedFocus | null>(null);
-  const [panelOpen, setPanelOpen] = useState(false);
-  const [markerVisible, setMarkerVisible] = useState(false);
-  const [markerHovered, setMarkerHovered] = useState(false);
+  /**
+   * 这次接管的拖动有没有**跨过段落**。判据是段落序号变过，不是像素距离：段落是本项目
+   * 的最小语义单位，而 jsdom 里没有真实排版，像素阈值不可测。调整模式靠它分开
+   * 「拖了一段范围」和「只是点了一下」。
+   */
+  const initialDragMovedRef = useRef(false);
   const [beatVisuals, setBeatVisuals] = useState<readonly BeatVisual[]>([]);
   const [dragging, setDragging] = useState<BeatDrag | null>(null);
   const [initialDragging, setInitialDragging] =
@@ -282,24 +357,13 @@ export function PlainTextManuscript({
   onInitialBeatSelectionCancelRef.current = onInitialBeatSelectionCancel;
   onWritingTargetHandledRef.current = onWritingTargetHandled;
 
-  const setPanelVisibility = useCallback((open: boolean) => {
-    setPanelOpen(open);
-    setMarkerVisible(!open && focusRef.current !== null);
-    if (open) setMarkerHovered(false);
-  }, []);
-
   const resetFocus = useCallback(() => {
     const nativeSelection = window.getSelection();
     if (nativeSelection !== null) {
       nativeSelection.removeAllRanges();
     }
-    focusRef.current = null;
-    setFocus(null);
-    setMarkerVisible(false);
-    setMarkerHovered(false);
-    setPanelVisibility(false);
     onSelectionChangeRef.current?.(null);
-  }, [setPanelVisibility]);
+  }, []);
 
   const measureBeatVisuals = useCallback(() => {
     const editor = editorRef.current;
@@ -376,6 +440,9 @@ export function PlainTextManuscript({
         color: band.color ?? manuscriptBeatColor(band.colorIndex),
         rects,
         startHandle: {
+          // 这里的 22 **不是**标签那个被量翻的 22：句柄只在调整态出现，和标签互斥
+          // （标签是 `!beatModeActive`），它是个要按的东西，不是一行小字，
+          // 顶在行上方留出手指的地方是对的。所以这一波不跟着改。
           top: Math.max(6, first.top - 22),
           left: handleLeft,
           width: handleWidth,
@@ -402,12 +469,15 @@ export function PlainTextManuscript({
   }, [beatBands]);
 
   const syncSelection = useCallback(() => {
+    // 组合期间不报选区。守在这里而不是在每个调用点：`onInput`、`onKeyUp`（组合中每敲
+    // 一个字母都发）、`onMouseUp` 与 `document` 上那个 `selectionchange` 监听都走这一条
+    // 路，守一处就够。（~~`onScroll`~~ 那一路 2026-09-12 随 ✦ 小标记撤了：滚动不改选区，
+    // 它从前重算一遍只是为了把标记和卡挪到新位置。）
+    if (composingRef.current) return;
     const editor = editorRef.current;
-    const scroll = scrollRef.current;
     const nativeSelection = window.getSelection();
     if (
       editor === null ||
-      scroll === null ||
       nativeSelection === null ||
       nativeSelection.rangeCount === 0 ||
       nativeSelection.anchorNode === null ||
@@ -429,140 +499,35 @@ export function PlainTextManuscript({
     const to = hasTextRange ? rawTo : from;
     const selectedText = hasTextRange ? rawSelectedText : "";
 
-    const rects = Array.from(range.getClientRects());
-    let rangeRect = rects.at(-1) ?? range.getBoundingClientRect();
-    let visualRight = rangeRect.right || rangeRect.left;
-    let pointerAnchored = false;
-    const computed = window.getComputedStyle(editor);
-    const lineHeight = Number.parseFloat(computed.lineHeight) || 34;
-    const recentPointer = lastEditorPointerRef.current;
-    if (
-      from === to &&
-      recentPointer !== null &&
-      performance.now() - recentPointer.at < 800
-    ) {
-      const caretCandidates: Array<{ rect: DOMRect; x: number }> = [];
-      if (from > 0) {
-        const previousStart = domPointAtOffset(editor, from - 1);
-        const previousEnd = domPointAtOffset(editor, from);
-        const previousRange = document.createRange();
-        try {
-          previousRange.setStart(previousStart.node, previousStart.offset);
-          previousRange.setEnd(previousEnd.node, previousEnd.offset);
-          const previousRect = Array.from(previousRange.getClientRects()).at(-1);
-          if (previousRect !== undefined && previousRect.width > 0) {
-            caretCandidates.push({ rect: previousRect, x: previousRect.right });
-          }
-        } catch {
-          // The browser caret rect remains the fallback.
-        }
-      }
-      if (from < rawText.length) {
-        const nextStart = domPointAtOffset(editor, from);
-        const nextEnd = domPointAtOffset(editor, from + 1);
-        const nextRange = document.createRange();
-        try {
-          nextRange.setStart(nextStart.node, nextStart.offset);
-          nextRange.setEnd(nextEnd.node, nextEnd.offset);
-          const nextRect = Array.from(nextRange.getClientRects())[0];
-          if (nextRect !== undefined && nextRect.width > 0) {
-            caretCandidates.push({ rect: nextRect, x: nextRect.left });
-          }
-        } catch {
-          // The browser caret rect remains the fallback.
-        }
-      }
-      const closest = caretCandidates.sort(
-        (left, right) =>
-          Math.abs(left.rect.top + left.rect.height / 2 - recentPointer.y) -
-          Math.abs(right.rect.top + right.rect.height / 2 - recentPointer.y),
-      )[0];
-      const closestDistance =
-        closest === undefined
-          ? Number.POSITIVE_INFINITY
-          : Math.abs(
-              closest.rect.top + closest.rect.height / 2 - recentPointer.y,
-            );
-      const nativeRectMissing =
-        rangeRect.width === 0 &&
-        rangeRect.height === 0 &&
-        rangeRect.left === 0 &&
-        rangeRect.top === 0;
-      if (closest !== undefined && closestDistance <= lineHeight * 0.65) {
-        rangeRect = closest.rect;
-        visualRight = closest.x;
-      } else if (nativeRectMissing || closestDistance > lineHeight * 0.65) {
-        const editorRect = editor.getBoundingClientRect();
-        const pointerX = clamp(
-          recentPointer.x,
-          editorRect.left + 2,
-          editorRect.right - 2,
-        );
-        rangeRect = new DOMRect(
-          pointerX,
-          recentPointer.y - lineHeight / 2,
-          1,
-          lineHeight,
-        );
-        visualRight = pointerX;
-        pointerAnchored = true;
-      }
-    }
-    const visualHeight = rangeRect.height || lineHeight;
-    const visualBottom = rangeRect.top + visualHeight;
-    const scrollRect = scroll.getBoundingClientRect();
-    const panelWidth = Math.min(430, Math.max(320, scroll.clientWidth - 48));
-    const panelLeft = clamp(
-      rangeRect.left - scrollRect.left,
-      20,
-      Math.max(20, scroll.clientWidth - panelWidth - 20),
-    );
-    const panelTop = Math.max(
-      24,
-      visualBottom - scrollRect.top + scroll.scrollTop + 14,
-    );
-    const markerLeft = clamp(
-      pointerAnchored && recentPointer !== null
-        ? recentPointer.x - scrollRect.left + scroll.scrollLeft - 14
-        : visualRight - scrollRect.left + scroll.scrollLeft - 8,
-      18,
-      Math.max(18, scroll.clientWidth - 30),
-    );
-    const markerTop = Math.max(
-      18,
-      pointerAnchored && recentPointer !== null
-        ? recentPointer.y - scrollRect.top + scroll.scrollTop - 14
-        : visualBottom - scrollRect.top + scroll.scrollTop + 3,
-    );
-    const before = rawText.slice(0, from);
-    const nextFocus: PositionedFocus = {
+    // `paragraphIndex` 的切法搬去了 `manuscript.ts` 的 `paragraphIndexAt`（原样搬，没改）：
+    // 底栏引用条上「光标所在那一段」读的是同一刀，两处各切一次迟早对不上。
+    onSelectionChangeRef.current?.({
       from,
       to,
       text: selectedText,
-      paragraphIndex: Math.max(0, before.split(/\n\s*\n/).length - 1),
-      panelTop,
-      panelLeft,
-      markerTop,
-      markerLeft,
-    };
-    const previous = focusRef.current;
-    const sameLocation =
-      previous !== null &&
-      previous.from === nextFocus.from &&
-      previous.to === nextFocus.to &&
-      previous.text === nextFocus.text;
+      paragraphIndex: paragraphIndexAt(rawText, from),
+    });
+    // ~~A fresh non-empty selection opens the card. A fresh caret only exposes the small marker.
+    // When the author closes the card, the same focus remains and therefore stays closed.~~
+    // 作者 2026-09-12 撤了卡和小标记（「职能移交给下方的输入框」）：选中一段、点一个位置，
+    // 这一层都只报上去，屏幕上的反应是底栏输入框上方那条引用，不在正文上。
+  }, []);
 
-    focusRef.current = nextFocus;
-    setFocus(nextFocus);
-    setMarkerVisible(!hasTextRange);
-    setMarkerHovered(false);
-    onSelectionChangeRef.current?.(nextFocus);
-    // A fresh non-empty selection opens the card. A fresh caret only exposes the small marker.
-    // When the author closes the card, the same focus remains and therefore stays closed.
-    if (!sameLocation) {
-      setPanelVisibility(hasTextRange);
-    }
-  }, [setPanelVisibility]);
+  /**
+   * 把编辑器里现在这份文本交出去，顺带把光标旁那些东西对齐一次。
+   *
+   * `onInput` 与 `onCompositionEnd` 走的是同一条路——上屏那一刻和普通敲一个字，
+   * 对这一层来说是同一件事：文本变成了这个样子。
+   */
+  const commitEditorText = useCallback(
+    (editor: HTMLElement) => {
+      const next = normalizeEditorText(editor);
+      lastEditorTextRef.current = next;
+      onTextChangeRef.current(next);
+      syncSelection();
+    },
+    [syncSelection],
+  );
 
   useLayoutEffect(() => {
     const editor = editorRef.current;
@@ -612,6 +577,51 @@ export function PlainTextManuscript({
     handledWritingTargetRef.current = writingTarget.requestId;
     onWritingTargetHandledRef.current?.();
   }, [beatBands, beatVisuals, chapterKey, writingTarget]);
+
+  /**
+   * 章内查找点名的那一处：选中它，需要的话滚到看得见。
+   *
+   * **不抢焦点。** 作者这时候手在查找框里，`editor.focus()` 会把他打的字截走。选区是
+   * 文档级的，不焦点也画得出来（浏览器画得淡一些，这是它的规矩，不是这里的 bug）。
+   *
+   * **只在看不见的时候滚。** 每按一次 ↑↓ 都硬滚一次，正文会在已经看得见的两处之间
+   * 来回弹。jsdom 里所有 rect 都是 0，于是这一段在测试里从不触发——滚屏这件事本来就
+   * 只有真浏览器量得准（同一个理由写在文件头上那段行距注释里）。
+   */
+  useEffect(() => {
+    if (reveal === null || handledRevealRef.current === reveal.requestId) {
+      return;
+    }
+    const editor = editorRef.current;
+    const scroll = scrollRef.current;
+    const nativeSelection = window.getSelection();
+    if (editor === null || scroll === null || nativeSelection === null) return;
+    handledRevealRef.current = reveal.requestId;
+
+    const rawText = normalizeEditorText(editor);
+    const from = clamp(Math.min(reveal.start, reveal.end), 0, rawText.length);
+    const to = clamp(Math.max(reveal.start, reveal.end), from, rawText.length);
+    const startPoint = domPointAtOffset(editor, from);
+    const endPoint = domPointAtOffset(editor, to);
+    const range = document.createRange();
+    try {
+      range.setStart(startPoint.node, startPoint.offset);
+      range.setEnd(endPoint.node, endPoint.offset);
+    } catch {
+      return;
+    }
+    nativeSelection.removeAllRanges();
+    nativeSelection.addRange(range);
+
+    const rect = range.getBoundingClientRect();
+    const scrollRect = scroll.getBoundingClientRect();
+    if (rect.height > 0 && (rect.top < scrollRect.top || rect.bottom > scrollRect.bottom)) {
+      scroll.scrollTop = Math.max(
+        0,
+        rect.top - scrollRect.top + scroll.scrollTop - 72,
+      );
+    }
+  }, [reveal]);
 
   useEffect(() => {
     const onResize = () => measureBeatVisuals();
@@ -968,10 +978,41 @@ export function PlainTextManuscript({
     [beatBands, paragraphSpanForBand, rangeFromParagraphs],
   );
 
+  const beatModeActive = beatBands.some((band) => band.active);
+
+  /**
+   * 「点一下切到那个节拍」全项目只剩这一份实现。
+   *
+   * 从**段落序号**出发，不从光标出发：调整模式下正文的 pointerdown 已经被
+   * `preventDefault()` 了，浏览器不再移动光标，读 `window.getSelection()` 读到的是
+   * **上一次**的位置，会切到错误的节拍。这不是理论问题，是 `preventDefault` 的直接后果。
+   */
+  const switchBeatToParagraph = useCallback(
+    (
+      paragraphIndex: number,
+      paragraphs: readonly ManuscriptParagraphRange[],
+    ) => {
+      const hit = beatBands.find((band) => {
+        const span = paragraphSpanForBand(band, paragraphs);
+        return (
+          span !== null &&
+          paragraphIndex >= span.start &&
+          paragraphIndex <= span.end
+        );
+      });
+      if (hit !== undefined) onBeatAtCaretRef.current?.(hit.id);
+    },
+    [beatBands, paragraphSpanForBand],
+  );
+
   const beginInitialBeatSelection = (
     event: ReactPointerEvent<HTMLDivElement>,
   ) => {
-    if (!initialBeatSelection || initialDragging !== null) return;
+    // 调整模式（`beatModeActive && !initialBeatSelection`）下正文上的按下也归这条路：
+    // 范围由拖动改，浏览器不再自己划词。`dragging !== null` 是给横向起止控制柄让路——
+    // 它是 editor 的兄弟节点，本来就不冒泡到这里，这一条是保险。
+    const takeoverActive = initialBeatSelection || beatModeActive;
+    if (!takeoverActive || initialDragging !== null || dragging !== null) return;
     const activeIndex = beatBands.findIndex((item) => item.active);
     const active = beatBands[activeIndex];
     const editor = editorRef.current;
@@ -1022,19 +1063,30 @@ export function PlainTextManuscript({
         paragraphSpanForBand(item, paragraphs),
       ]),
     );
-    const updates = updatesForInitialRange(
-      active.id,
-      paragraphs,
-      anchor,
-      anchor,
-      originalSpans,
-    );
-    dragDraftRef.current = updates;
-    onBeatRangesDraftRef.current?.(updates);
+    const mode = initialBeatSelection ? "initial" : "adjust";
+    if (mode === "initial") {
+      // 初始选区模式按下即成立一段——那时这个节拍本来就没有范围。
+      const updates = updatesForInitialRange(
+        active.id,
+        paragraphs,
+        anchor,
+        anchor,
+        originalSpans,
+      );
+      dragDraftRef.current = updates;
+      onBeatRangesDraftRef.current?.(updates);
+    } else {
+      // 调整模式下按下什么都不画：这个节拍已经有范围了，先闪成一段再被切换覆盖回去是抖动；
+      // 更糟的是 pointerup 那条路一旦出岔子，范围就真的被压成一段留在那儿了。
+      dragDraftRef.current = null;
+    }
+    initialDragMovedRef.current = false;
     setInitialDragging({
       beatId: active.id,
+      mode,
       pointerId: event.pointerId,
       anchorParagraphIndex: anchor,
+      pressedParagraphIndex: paragraphIndex,
       paragraphs: paragraphs.slice(minimum, maximum + 1).map((paragraph, index) => ({
         ...paragraph,
         index: minimum + index,
@@ -1062,6 +1114,14 @@ export function PlainTextManuscript({
       const minimum = Math.min(...allowedIndices);
       const maximum = Math.max(...allowedIndices);
       const current = clamp(paragraphIndex, minimum, maximum);
+      // 跨没跨段,要拿**没夹过**的段落序号来判——夹过的那两个数在允许范围之外会双双
+      // 落到同一个边界上:按下在 p3、拖到 p2 而允许范围只到 p2,anchor 和 current 都是 2,
+      // 整段路程就此隐形,一次真拖动被读成点击,反手切到按下点所属的那个节拍去。
+      // 「夹过的数不能拿来判身份」在切换那一侧已经认过一次（`pressedParagraphIndex`,
+      // 见 `:104-109`）,这里是同一个洞的另一半。夹过的 anchor 只管算范围。
+      if (paragraphIndex !== initialDragging.pressedParagraphIndex) {
+        initialDragMovedRef.current = true;
+      }
       return updatesForInitialRange(
         initialDragging.beatId,
         fullParagraphs,
@@ -1074,29 +1134,65 @@ export function PlainTextManuscript({
       if (event.pointerId !== initialDragging.pointerId) return;
       const updates = updatesAtEvent(event);
       if (updates === null) return;
+      // 调整模式下**没跨段就还是什么都不画**——这是按下那一处「先不画」的另一半。
+      // 手指落下总会抖出几个 pointermove，每一个都会把这个节拍压成按下的那一段、
+      // 顺手把前一个节拍清零；而松手走的是切换那条路，它不回滚任何东西，
+      // 于是压过去的范围就那么留在屏幕上了。切换本身也会读到这份被压过的范围，
+      // 切到错的节拍上去（AC4 第二条钉的就是这个）。
+      if (initialDragging.mode === "adjust" && !initialDragMovedRef.current) {
+        return;
+      }
       dragDraftRef.current = updates;
       onBeatRangesDraftRef.current?.(updates);
     };
     const finish = (event: PointerEvent) => {
       if (event.pointerId !== initialDragging.pointerId) return;
       const updates = dragDraftRef.current ?? updatesAtEvent(event);
-      if (updates !== null) {
-        onBeatRangesCommitRef.current?.(
-          updates,
-          "initial",
-          initialDragging.beatId,
-        );
+      if (initialDragging.mode === "initial") {
+        if (updates !== null) {
+          onBeatRangesCommitRef.current?.(
+            updates,
+            "initial",
+            initialDragging.beatId,
+          );
+        }
+        dragDraftRef.current = null;
+        setInitialDragging(null);
+        onInitialBeatSelectionCompleteRef.current?.();
+        return;
+      }
+      if (initialDragMovedRef.current) {
+        if (updates !== null) {
+          onBeatRangesCommitRef.current?.(
+            updates,
+            "drag",
+            initialDragging.beatId,
+          );
+        }
+      } else {
+        // 没跨过段落 = 一次点击：只把当前节拍切到按下点那一个，不写任何范围。
+        const editor = editorRef.current;
+        if (editor !== null) {
+          switchBeatToParagraph(
+            initialDragging.pressedParagraphIndex,
+            manuscriptParagraphRanges(normalizeEditorText(editor)),
+          );
+        }
       }
       dragDraftRef.current = null;
       setInitialDragging(null);
-      onInitialBeatSelectionCompleteRef.current?.();
+      // 调整模式不调 `onInitialBeatSelectionComplete`：那是初始选区模式的收尾，
+      // 消费端拿它把整个模式关掉（`VariantAWrite.tsx` 的 `setInitialBeatId(null)`）。
     };
     const cancel = (event: PointerEvent) => {
       if (event.pointerId !== initialDragging.pointerId) return;
       onBeatRangesDraftRef.current?.(initialDragging.originalUpdates);
       dragDraftRef.current = null;
       setInitialDragging(null);
-      onInitialBeatSelectionCancelRef.current?.();
+      // 与 Escape 同一条口径：只有初始选区模式才因为取消而退出，调整模式回滚完留在原地。
+      if (initialDragging.mode === "initial") {
+        onInitialBeatSelectionCancelRef.current?.();
+      }
     };
     window.addEventListener("pointermove", move, true);
     window.addEventListener("pointerup", finish, true);
@@ -1109,85 +1205,34 @@ export function PlainTextManuscript({
   }, [
     initialDragging,
     paragraphIndexAtPoint,
+    switchBeatToParagraph,
     updatesForInitialRange,
   ]);
 
   useEffect(() => {
-    if (!initialBeatSelection) return;
+    if (!initialBeatSelection && !beatModeActive) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       if (initialDragging !== null) {
         onBeatRangesDraftRef.current?.(initialDragging.originalUpdates);
         setInitialDragging(null);
       }
-      onInitialBeatSelectionCancelRef.current?.();
+      // 调整模式下 Escape 只回滚这一次拖动，人留在模式里：`onInitialBeatSelectionCancel`
+      // 是初始选区模式的退出回调，消费端拿它把节拍整个取消掉。
+      if (initialBeatSelection) {
+        onInitialBeatSelectionCancelRef.current?.();
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [initialBeatSelection, initialDragging]);
-
-  useEffect(() => {
-    if (!markerVisible || markerHovered || panelOpen) return;
-    const timeout = window.setTimeout(() => setMarkerVisible(false), 3000);
-    return () => window.clearTimeout(timeout);
-  }, [focus, markerHovered, markerVisible, panelOpen]);
-
-  useEffect(() => {
-    if (!panelOpen) return;
-    const dismiss = (event: PointerEvent) => {
-      if (panelRef.current?.contains(event.target as Node)) return;
-      event.preventDefault();
-      setPanelVisibility(false);
-    };
-    document.addEventListener("pointerdown", dismiss, true);
-    return () => document.removeEventListener("pointerdown", dismiss, true);
-  }, [panelOpen, setPanelVisibility]);
-
-  const closePanel = useCallback(() => {
-    // Do not clear the native range. The author can still see what is focused and reopen
-    // the card from the marker at its lower-right edge.
-    setPanelVisibility(false);
-  }, [setPanelVisibility]);
+  }, [beatModeActive, initialBeatSelection, initialDragging]);
 
   const activeVisual = beatVisuals.find((visual) => visual.active) ?? null;
-  const beatModeActive = beatBands.some((band) => band.active);
-
-  const switchBeatAtCaret = () => {
-    if (!beatModeActive || initialBeatSelection) return;
-    const editor = editorRef.current;
-    const nativeSelection = window.getSelection();
-    if (
-      editor === null ||
-      nativeSelection === null ||
-      !nativeSelection.isCollapsed ||
-      nativeSelection.anchorNode === null ||
-      !editor.contains(nativeSelection.anchorNode)
-    ) {
-      return;
-    }
-    const offset = rangeOffset(
-      editor,
-      nativeSelection.anchorNode,
-      nativeSelection.anchorOffset,
-    );
-    const paragraphs = manuscriptParagraphRanges(normalizeEditorText(editor));
-    const paragraphIndex = closestParagraphIndex(paragraphs, offset);
-    const hit = beatBands.find((band) => {
-      const span = paragraphSpanForBand(band, paragraphs);
-      return (
-        span !== null &&
-        paragraphIndex >= span.start &&
-        paragraphIndex <= span.end
-      );
-    });
-    if (hit !== undefined) onBeatAtCaretRef.current?.(hit.id);
-  };
 
   return (
     <div
       ref={scrollRef}
       className="relative min-h-0 flex-1 overflow-y-auto bg-[#fffdf9]"
-      onScroll={() => focusRef.current !== null && syncSelection()}
       onPointerDown={(event) => {
         if (!beatModeActive || initialBeatSelection) return;
         const editor = editorRef.current;
@@ -1198,70 +1243,93 @@ export function PlainTextManuscript({
         }
       }}
     >
-      {beatModeActive && (
-        <>
-          <button
-            type="button"
-            aria-label={
-              initialBeatSelection
-                ? "取消设置节拍初始范围（左页边）"
-                : "退出节拍范围调整（左页边）"
-            }
-            onClick={() =>
-              initialBeatSelection
-                ? onInitialBeatSelectionCancelRef.current?.()
-                : onBeatModeExitRef.current?.()
-            }
-            className="absolute inset-y-0 left-0 z-10 bg-[#172c2a]/18 transition"
-            style={{ width: "max(0px, calc(50% - 324px))" }}
+      {/*
+        撑到全章那么高的一层，两侧页边就挂在它上面。
+
+        这一层看着多余，其实是这两颗页边按钮唯一站得住的地方。它们是
+        `absolute inset-y-0`，而 `absolute` 量的是**最近那个定位祖先的 padding box**。
+        从前最近的那个是外面这个滚动容器——滚动容器的 padding box 就是它露在外面的
+        那一屏，不是它里面那一长条正文。于是两侧的暗色只有一屏高，而且跟着正文一起
+        往上卷：作者 2026-09-09 实测报的原话是「滚动正文后，下方 dim 部分消失」。
+        `h-full` 换不掉这个毛病，`100%` 量的是同一个盒子。
+
+        所以要有一层**真的和正文一样高**的东西给它们量。这一层里装着正文那一栏，
+        高度就是正文的高度；`min-h-full` 保底一屏，短章也不会缩成一小块。
+
+        `min-h-full` 是从下面那一栏搬上来的，不是新加的：百分比高度得有个确定高度的
+        父盒子才算得出来，搬上来之后下面那一栏的父盒子高度是 auto，写在那里也是个
+        不生效的类名。保底一屏这件事本身没变，换了一层做。
+
+        底下那些绝对定位的东西（节拍标签、色带、起止控制柄~~、✦、协作卡~~——后两样 2026-09-12
+        撤了）**故意留在外面**：
+        它们只用 top/left 点定位，不拉伸，而这一层的左上角和滚动容器 padding box 的
+        左上角在 scrollTop=0 时是同一个点——它们那套 `rect.top - scrollRect.top +
+        scroll.scrollTop` 的坐标一个数都不用改。
+      */}
+      <div className="relative min-h-full">
+        {beatModeActive && (
+          <>
+            <button
+              type="button"
+              aria-label={
+                initialBeatSelection
+                  ? "取消设置节拍初始范围（左页边）"
+                  : "退出节拍范围调整（左页边）"
+              }
+              onClick={() =>
+                initialBeatSelection
+                  ? onInitialBeatSelectionCancelRef.current?.()
+                  : onBeatModeExitRef.current?.()
+              }
+              className="absolute inset-y-0 left-0 z-10 bg-[#172c2a]/18 transition"
+              style={{ width: "max(0px, calc(50% - 324px))" }}
+            />
+            <button
+              type="button"
+              aria-label={
+                initialBeatSelection
+                  ? "取消设置节拍初始范围（右页边）"
+                  : "退出节拍范围调整（右页边）"
+              }
+              onClick={() =>
+                initialBeatSelection
+                  ? onInitialBeatSelectionCancelRef.current?.()
+                  : onBeatModeExitRef.current?.()
+              }
+              className="absolute inset-y-0 right-0 z-10 bg-[#172c2a]/18 transition"
+              style={{ width: "max(0px, calc(50% - 324px))" }}
+            />
+          </>
+        )}
+        <div className="mx-auto max-w-[760px] px-14 pb-52 pt-7">
+          <div
+            ref={editorRef}
+            contentEditable
+            suppressContentEditableWarning
+            role="textbox"
+            aria-label="章节正文"
+            aria-multiline="true"
+            spellCheck={false}
+            className="relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 font-serif text-[20px] leading-[2.15] tracking-[0.01em] text-[#302d2a] outline-none caret-[#9a5a00] empty:before:pointer-events-none empty:before:text-[#b8afa6] empty:before:content-['在这里开始写这一章……']"
+            onPointerDown={beginInitialBeatSelection}
+            onCompositionStart={() => {
+              composingRef.current = true;
+            }}
+            onCompositionEnd={(event) => {
+              composingRef.current = false;
+              // 上屏的那一下由这里交出去，不等下一个 `input`：浏览器之间
+              // `compositionend` 与最后一个 `input` 谁先谁后并不一致，等它就有可能
+              // 等不到。两个都到了也无妨——文本一样，第二次是空操作。
+              commitEditorText(event.currentTarget);
+            }}
+            onInput={(event) => {
+              if (composingRef.current) return;
+              commitEditorText(event.currentTarget);
+            }}
+            onMouseUp={syncSelection}
+            onKeyUp={syncSelection}
           />
-          <button
-            type="button"
-            aria-label={
-              initialBeatSelection
-                ? "取消设置节拍初始范围（右页边）"
-                : "退出节拍范围调整（右页边）"
-            }
-            onClick={() =>
-              initialBeatSelection
-                ? onInitialBeatSelectionCancelRef.current?.()
-                : onBeatModeExitRef.current?.()
-            }
-            className="absolute inset-y-0 right-0 z-10 bg-[#172c2a]/18 transition"
-            style={{ width: "max(0px, calc(50% - 324px))" }}
-          />
-        </>
-      )}
-      <div className="mx-auto min-h-full max-w-[760px] px-14 pb-52 pt-7">
-        <div
-          ref={editorRef}
-          contentEditable
-          suppressContentEditableWarning
-          role="textbox"
-          aria-label="章节正文"
-          aria-multiline="true"
-          spellCheck={false}
-          className="relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 font-serif text-[20px] leading-[2.15] tracking-[0.01em] text-[#302d2a] outline-none caret-[#9a5a00] empty:before:pointer-events-none empty:before:text-[#b8afa6] empty:before:content-['在这里开始写这一章……']"
-          onPointerDown={(event) => {
-            lastEditorPointerRef.current = {
-              x: event.clientX,
-              y: event.clientY,
-              at: performance.now(),
-            };
-            beginInitialBeatSelection(event);
-          }}
-          onInput={(event) => {
-            const next = normalizeEditorText(event.currentTarget);
-            lastEditorTextRef.current = next;
-            onTextChangeRef.current(next);
-            syncSelection();
-          }}
-          onMouseUp={() => {
-            syncSelection();
-            switchBeatAtCaret();
-          }}
-          onKeyUp={syncSelection}
-        />
+        </div>
       </div>
 
       {!beatModeActive &&
@@ -1270,9 +1338,17 @@ export function PlainTextManuscript({
             type="button"
             key={`label-${visual.id}`}
             aria-label={`调整节拍「${visual.title}」的正文范围`}
-            className="absolute z-[4] flex items-center gap-2 rounded-md px-1 py-0.5 text-[12px] font-medium tracking-[0.08em] outline-none transition hover:bg-white/85 hover:shadow-sm focus-visible:ring-2 focus-visible:ring-[#b87819]/40"
+            className="absolute z-[4] flex items-center gap-2 rounded-md px-1 py-0 text-[11px] font-medium leading-[12px] tracking-[0.08em] outline-none transition hover:bg-white/85 hover:shadow-sm focus-visible:ring-2 focus-visible:ring-[#b87819]/40"
             style={{
-              top: Math.max(6, visual.rects[0].top - 22),
+              // 在行间空隙里居中：空隙中点是 `rects[0].top − 空隙/2`，
+              // 再把标签自己的一半让回去。两个数的来历见文件顶上那段注释。
+              // `Math.max(6, ...)` 是第一行的保护：上面没有行，别跑出容器。
+              top: Math.max(
+                6,
+                visual.rects[0].top -
+                  MANUSCRIPT_LINE_GAP / 2 -
+                  BEAT_LABEL_HEIGHT / 2,
+              ),
               left: visual.rects[0].left - 3,
               color: `color-mix(in srgb, ${visual.color} 68%, #8d847a)`,
             }}
@@ -1436,57 +1512,6 @@ export function PlainTextManuscript({
         </>
       )}
 
-      {focus !== null && !panelOpen && dragging === null && initialDragging === null && (
-        <button
-          type="button"
-          tabIndex={markerVisible ? 0 : -1}
-          aria-hidden={!markerVisible}
-          className={`absolute z-40 grid h-7 w-7 place-items-center rounded-full border border-[#d9c39b] bg-[#fff8e9] text-[17px] text-[#a86612] shadow-[0_5px_18px_rgba(106,78,37,0.18)] transition-all duration-500 hover:scale-110 hover:bg-[#f7e6c0] ${
-            markerVisible
-              ? "pointer-events-auto scale-100 opacity-100"
-              : "pointer-events-none scale-90 opacity-0"
-          }`}
-          style={{ top: focus.markerTop, left: focus.markerLeft }}
-          aria-label={
-            focus.from === focus.to ? "在当前位置打开协作" : "重新打开选区协作"
-          }
-          onMouseDown={(event) => {
-            // Keep the underlying caret/range alive while the marker receives the click.
-            event.preventDefault();
-            event.stopPropagation();
-          }}
-          onMouseEnter={() => {
-            setMarkerHovered(true);
-            setMarkerVisible(true);
-          }}
-          onMouseLeave={() => {
-            setMarkerHovered(false);
-            setMarkerVisible(true);
-          }}
-          onFocus={() => {
-            setMarkerHovered(true);
-            setMarkerVisible(true);
-          }}
-          onBlur={() => {
-            setMarkerHovered(false);
-            setMarkerVisible(true);
-          }}
-          onClick={() => setPanelVisibility(true)}
-        >
-          ✦
-        </button>
-      )}
-      {focus !== null && panelOpen && dragging === null && initialDragging === null && (
-        <div
-          ref={panelRef}
-          className="absolute z-30 w-[min(430px,calc(100%-48px))]"
-          style={{ top: focus.panelTop, left: focus.panelLeft }}
-          onPointerDown={(event) => event.stopPropagation()}
-          onMouseDown={(event) => event.stopPropagation()}
-        >
-          {renderSelectionPanel(focus, closePanel)}
-        </div>
-      )}
     </div>
   );
 }

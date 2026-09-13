@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { diffChars } from "../diff";
+import { diffChars, markClass } from "../diff";
 import { previousPointId, timeTitle, versionAt } from "../model";
 import type { Tensed, Work } from "../types";
 import { Chevron } from "../ui";
@@ -60,16 +60,7 @@ export function VersionDiff({
           ) : (
             <p className="font-serif text-[16px] leading-8 text-[#5a5149]">
               {parts.map((part, index) => (
-                <span
-                  key={index}
-                  className={
-                    part.kind === "added"
-                      ? "rounded bg-[#dff0e2] text-[#2f6b41]"
-                      : part.kind === "removed"
-                        ? "rounded bg-[#f6e0e0] text-[#9c4c4c] line-through"
-                        : ""
-                  }
-                >
+                <span key={index} className={markClass(part.kind)}>
                   {part.text}
                 </span>
               ))}

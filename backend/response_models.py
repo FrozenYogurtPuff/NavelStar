@@ -36,6 +36,7 @@ class Volume(ResponseModel):
     id: str
     position: int
     title: str
+    outline: str
 
 
 class Chapter(ResponseModel):
@@ -43,11 +44,29 @@ class Chapter(ResponseModel):
     volume_id: str | None
     position: int
     title: str
+    outline: str
     word_count: int
     version: int
     time_point_id: str | None
     beats: list[Beat]
     text: str
+
+
+class SearchHit(ResponseModel):
+    kind: Literal["chapter", "volume", "planNode", "concept", "relation", "material"]
+    id: str
+    title: str
+    path: str
+    field: str
+    time_point_id: str | None
+    count: int
+    excerpt: str
+
+
+class SearchResults(ResponseModel):
+    query: str
+    truncated: bool
+    hits: list[SearchHit]
 
 
 class TimeNode(ResponseModel):
@@ -155,8 +174,179 @@ class ThreadEntry(ResponseModel):
     text: str
 
 
+class AgentThreadSummary(ResponseModel):
+    threadId: str
+    focus: dict[str, object]
+    createdAt: str
+    updatedAt: str
+    roundCount: int
+    firstMessage: str | None
+
+
 class RevisionResponse(ResponseModel):
     revision: int
+
+
+class PackageNameResponse(ResponseModel):
+    name: str
+
+
+class PackageDetail(ResponseModel):
+    name: str
+    title: str
+    chapter_count: int | None
+    word_count: int | None
+    updated_at: str | None
+
+
+class PackageListResponse(ResponseModel):
+    packages: list[str]
+    current: str | None
+    details: list[PackageDetail]
+
+
+class PackageSelectionResponse(ResponseModel):
+    name: str
+    generation: int
+
+
+class WorksRootResponse(ResponseModel):
+    works_root: str
+    effective: str
+    source: Literal["env", "settings", "default"]
+    exists: bool
+
+
+class ChangeSetView(ResponseModel):
+    id: str
+    thread_id: str
+    round_id: str
+    created_at: str
+    status: Literal["pending", "adopted", "rejected", "superseded", "stale"]
+
+
+class ChangeItemView(ResponseModel):
+    id: str
+    set_id: str
+    position: int
+    kind: str
+    target: dict[str, object]
+    payload: dict[str, object]
+    rationale: str
+    base: dict[str, object]
+    variant_group: str
+    variant_index: int
+    edited_by_author: bool
+    status: Literal["pending", "adopted", "rejected", "superseded", "stale"]
+
+
+class MaskedApiKey(ResponseModel):
+    configured: bool
+    hint: str | None = None
+
+
+class ProviderProfileView(ResponseModel):
+    id: str
+    name: str
+    base_url: str
+    api_key: MaskedApiKey
+    enabled_models: list[str]
+    available_models: list[str]
+    keyless: bool
+    enabled: bool
+
+
+class ModelStatus(ResponseModel):
+    usable: bool
+    reason: str | None
+
+
+class ModelOption(ResponseModel):
+    qualified: str
+    provider_id: str
+    provider_name: str
+    model: str
+
+
+class ModelSettingsResponse(ResponseModel):
+    model: str | None
+    embedding_model: str | None
+    reasoning_effort: str | None
+    config_path: str
+    settings_recovery: dict[str, str] | None = None
+    profiles: list[ProviderProfileView] = Field(default_factory=list)
+    models: list[ModelOption] = Field(default_factory=list)
+    model_status: ModelStatus
+    embedding_model_status: ModelStatus
+
+
+class IndexRebuildResponse(ResponseModel):
+    chunks: int
+    reused: int
+    embedded: int
+    model: str
+    profile_id: str
+    indexed_revision: int
+
+
+class TxtPreviewResponse(ResponseModel):
+    volumes: list[dict[str, object]]
+    chapters: list[dict[str, object]]
+    rejected: list[dict[str, object]]
+
+
+class TxtImportResponse(ResponseModel):
+    revision: int
+    volumes: int
+    chapters: int
+
+
+class SemanticSearchHit(ResponseModel):
+    kind: str
+    id: str
+    title: str
+    path: str
+    field: str
+    time_point_id: str | None
+    score: float
+    excerpt: str
+
+
+class SemanticSearchResults(ResponseModel):
+    query: str
+    available: bool
+    calibrated: bool
+    stale: bool
+    reason: str | None
+    truncated: bool
+    hits: list[SemanticSearchHit]
+
+
+class IndexStatus(ResponseModel):
+    built: bool
+    model: str | None
+    profile_id: str | None
+    indexed_revision: int | None
+    current_revision: int
+    chunks: int
+    stale: bool
+    mismatch: bool
+    reason: str | None
+
+
+class SettingsSavedResponse(ResponseModel):
+    saved: bool
+
+
+class ProfileDeletedResponse(ResponseModel):
+    saved: bool
+    reason: str | None = None
+
+
+class ProviderModelsResponse(ResponseModel):
+    models: list[str] = Field(default_factory=list)
+    error: str | None = None
+    reason: str | None = None
 
 
 class DeletionResponse(RevisionResponse):
@@ -177,6 +367,15 @@ class CascadeDeletionResponse(DeletionResponse):
     cleared: Cleared
 
 
+class ChapterCleared(ResponseModel):
+    text_refs: list[str]
+    beats: list[str]
+
+
+class ChapterCascadeDeletionResponse(DeletionResponse):
+    cleared: ChapterCleared
+
+
 class DeleteImpact(ResponseModel):
     time_nodes: int
     plan_nodes: int
@@ -187,6 +386,24 @@ class DeleteImpact(ResponseModel):
 
 class ConceptDeleteImpact(ResponseModel):
     relations: int
+
+
+class ChapterDeleteImpact(ResponseModel):
+    text_refs: int
+    plan_nodes: int
+    beats: int
+    threads: int
+
+
+class StoryLineDeleteImpact(ResponseModel):
+    """Only cascaded rows: beats belong to chapters, and threads only have chapter focus."""
+
+    text_refs: int
+    plan_nodes: int
+
+
+class CardExistenceImpact(ResponseModel):
+    snapshots_outside_range: int = Field(description="Number of card snapshots that would become inactive outside the proposed existence range.")
 
 
 class Work(ResponseModel):

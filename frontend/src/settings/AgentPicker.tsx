@@ -1,0 +1,216 @@
+import { useEffect, useState } from "react";
+import { saveAgent, REASONING_EFFORTS, type ReasoningEffort } from "../api/settings";
+import { EFFORT_LABELS, EFFORT_UNSPECIFIED, effortChoice } from "./panel";
+import { useModelSettings } from "./store";
+
+/**
+ * 对话框旁边那两个下拉：这本书用哪个模型、想多久。
+ *
+ * 五件这里必须做对的事：
+ *
+ * - **列的是 `models`，也就是后端摊平的那张表；不是任何一档的 `availableModels`。**
+ *   `availableModels` 是上一次从服务商拉回来的全部（可能上百个，也可能包含这本书根本
+ *   用不了的），而 `models` 是**所有已启用档案**的 `enabledModels` 的并集——作者在设置
+ *   里勾选过、并且那一档现在还算数的那些，才是他愿意在这本书上用的。列错一个，选中
+ *   之后下一轮直接 503。
+ *
+ *   顺序也是后端定的（档案顺序 × 那一档的启用池顺序），**这一侧不排序、不分组、不去重**：
+ *   排一次就有了第二个顺序，而作者记的是他在设置面板里看见的那个。
+ * - **发出去的是 `qualified`，屏幕上写的是 `providerName · model`。** 两个字段后端都分
+ *   好了送到这里，**不许在这儿切那个字符串**：模型名自己就带冒号（作者本机的
+ *   `qwen3-embedding:0.6b`），`split(":")` 取出来的「模型名」是 `qwen3-embedding`，
+ *   屏幕上从此少半截。拿 `providerName` 拼一个 id 出来也不行——档案随时会改名，而改名
+ *   会让**每一本书里选的模型**一起失效。
+ * - **那份启用池来自 `store.ts` 那一份共用的设置，不是自己 fetch 一遍。** 这里原
+ *   本是 `useEffect(…, [])`：只在挂载时读一次，之后再不读第二次。作者在设置面板
+ *   里勾上一个新模型并保存，这个下拉里没有它，得整页刷新才认——那是作者报的 bug。
+ *   **修在共同来源上；不许在这儿补轮询、补定时器、补 `focus` 重读。**
+ * - **两个字段一起发。** 后端 `write_agent()` 是整段重写 `{"agent": {...}}`，
+ *   只发 effort 会把模型一起清成 `null`。
+ * - **「不指定」发 `null`，不发 `"none"`。** 后端两者都收，但含义不同：`null` 是
+ *   「别传 reasoning_effort」，`"none"` 是「传一个叫 none 的档位」。
+ * - **落库的模型现在用不了时，不替作者换一个。** 那种「顺手挑一个能用的」会让
+ *   这本书在作者毫不知情的情况下换掉模型，而他下一次打开只会发现风格变了却找不到
+ *   原因。照实列出来、把**后端那句话**贴在那一项上，换不换由他决定。
+ *
+ *   那句话**原样来自 `modelStatus.reason`，一个字不许在这儿写**。用不了有四种原因，
+ *   而只有后端分得清是哪一种：那一档停用了 / 那一档删掉了 / 模型在那一档里没勾 /
+ *   裸名在几个启用档案里都有、得重新选一次。四句话不一样，而且都点名是哪一档——
+ *   前端写死一句「模型不可用」，作者就得自己去猜是哪一条，而屏幕上还同时并存着两套
+ *   说法，哪一套对没有任何测试问得出来。
+ *
+ * ## 两个形状，一个组件（2026-09-09 加的）
+ *
+ * 作者实测第四波：「模型和思维强度可以整合到文本框底栏上方…但是不需要这么复杂」。
+ * 于是它现在有两个摆法——`bar` 是从前那一条（自成一行、右对齐、两个下拉各带边框），
+ * `inline` 是坐进输入框底栏、和发送按钮同一行的那一条（去掉边框和白底，只剩字）。
+ *
+ * **变的只有 `className`。** 上面那六条规矩一条都不许因为换了个摆法而绕开，所以
+ * 这里给的是一个形状参数，不是复制一份组件出去改：复制出来的那一份第一天和这一份
+ * 一模一样，第二天后端加一个字段，只有其中一份跟得上，而屏幕上两份都还在。
+ */
+
+type Saving = { state: "idle" } | { state: "saving" } | { state: "failed"; detail: string };
+
+type Choice = { model: string | null; reasoningEffort: ReasoningEffort | null };
+
+export function AgentPicker({
+  /**
+   * `bar`：自成一行、右对齐（设置面板、对话停用时那一块用的就是它）。
+   * `inline`：坐进输入框底栏，和发送按钮同一行。
+   */
+  variant = "bar",
+}: {
+  variant?: "bar" | "inline";
+}) {
+  const snapshot = useModelSettings();
+  const settings = snapshot.state === "ready" ? snapshot.settings : null;
+  /*
+    作者刚点下去、后端还没确认的那一下。
+
+    **只活在这个组件里，不写回共用的那一份**：共用的那一份是「后端上一次说的」，
+    把一个还没落库的选择混进去，别的订阅者就分不出哪些是事实、哪些是期待。重新读
+    到一份新的就作废——那一份里已经有后端的说法了。
+  */
+  const [pending, setPending] = useState<Choice | null>(null);
+  const [saving, setSaving] = useState<Saving>({ state: "idle" });
+
+  useEffect(() => {
+    setPending(null);
+  }, [settings]);
+
+  if (settings === null) return null;
+
+  const model = pending === null ? settings.model : pending.model;
+  const effort = pending === null ? effortChoice(settings.reasoningEffort) : pending.reasoningEffort;
+  /*
+    落库的那个不在 `models` 里也要出现在列表里——否则下拉会显示成空白，作者看不出
+    这本书当前钉在哪个模型上，一碰下拉就等于换掉了它。
+
+    比的是 `qualified`，**不是拿模型名去各档里翻一遍**：同一个模型名可以在两档里都有，
+    翻出来的「在」回答的是别的问题。
+
+    标签是**后端那一句**。`reason` 万一是空的（后端说用不了却没给理由），退到把存着的
+    那个字符串原样显示——那仍然是数据，不是这一侧编的一句话。
+  */
+  const orphan =
+    model !== null && !settings.models.some((one) => one.qualified === model) ? model : null;
+  const orphanLabel = settings.modelStatus.reason ?? orphan;
+
+  const commit = async (next: Choice) => {
+    // 先把界面切过去：这两个下拉是作者的直接操作，等一次往返再动会像是没点上。
+    setPending(next);
+    setSaving({ state: "saving" });
+    const result = await saveAgent(next);
+    if (result.ok) {
+      setSaving({ state: "idle" });
+      // **不重新拉 `/work`。** 换模型没有改动作品里的任何一个字（design 8.3）；
+      // 拉一次会让整个应用以为作品变了，而作者只是换了个模型。
+      return;
+    }
+    // 没存进去就把界面退回去，别让作者以为已经换了。
+    setPending(null);
+    setSaving({ state: "failed", detail: result.failure.detail });
+  };
+
+  const inline = variant === "inline";
+  /*
+    `inline` 里两个下拉**不画边框、不铺白底**：它们坐在输入框那个白盒子里，再套一层
+    白底带框的盒子，读起来是「盒子里又有两个盒子」。字号仍旧是 `text-[12px]`——那是
+    这两格一直以来的字号，换了摆法不换字号。指上去给一层浅底，让它仍旧看得出可点。
+
+    ~~外层在 `inline` 下**不写 `justify-end`**：它现在是底栏左边那一半，右边是发送按钮。~~
+    2026-09-11 作者：「底栏的模型和思考设置显示在右下角而非左下角，发送按钮改为 发送
+    (向上箭头）icon。」所以 `inline` 下**写 `justify-end`**：底栏那一条（`Composer`）整
+    条靠右，而这个外壳是 `flex-1`、会把那一条剩下的宽度全吃掉——那一条的 `justify-end`
+    在它身上没有空余可分，两个下拉得在这个外壳里面自己靠右，才真的挪到发送按钮左边去。
+    `min-w-0 flex-1` 是给下面那句「没能换：…」用的，见那一段。
+
+    模型那一格的宽度上限在 `inline` 下收成 142px。~~底栏左半边实测 196px（侧栏 316 →
+    输入框 272 → 底栏 254 → 减去发送按钮 50 和 `gap-2` 的 8），思考深度那一格 64，
+    中间 `gap-x-2` 8——剩给模型的正好 124。~~ 发送按钮 2026-09-11 换成 32 宽的圆钮，
+    2026-09-12 在 127.0.0.1:5174 上重量了一遍。最窄的是故事计划页（输入框画在侧栏原地；
+    创作页那条浮在正文底下的底栏宽 614，碰不到这个上限）：侧栏 316 → 底栏 254 → 减去
+    发送按钮 32 和 `gap-2` 的 8 = 两个下拉那个外壳 214；思考深度那一格 64，中间
+    `gap-x-2` 8——剩给模型的正好 142。同一处把模型那一格硬撑到 142，思考深度还在同一
+    行；撑到 143 就折下去。**不收的话**它按最长那一条模型名撑开，
+    `flex-wrap` 就把思考深度挤到第二行去，底栏白长一截。名字被截掉的那半截在原生
+    下拉展开时是全的，而 `bar` 那一边本来也一直有个 180px 的上限。
+  */
+  const shell = inline
+    ? "flex min-w-0 flex-1 flex-wrap items-center justify-end gap-x-2 gap-y-1 text-[12px] text-[#8d8277]"
+    : "flex flex-wrap items-center justify-end gap-2 text-[12px] text-[#8d8277]";
+  const field = inline
+    ? "rounded-md border-0 bg-transparent px-1 py-0.5 text-[12px] text-[#5c554e] transition hover:bg-[#f2ede5]"
+    : "rounded-lg border border-[#d8cfc4] bg-white px-2 py-1 text-[12px] text-[#3f3934]";
+
+  return (
+    <div className={shell}>
+      {saving.state === "failed" && (
+        /*
+          这一句在 `inline` 下**自己占一整行**（`w-full` 在 `flex-wrap` 里就是换行）。
+          不这么写它会和两个下拉挤在同一行上，把发送按钮往右顶出侧栏——那一句是
+          「没能换：<后端原话>」，长度由后端决定，前端截断它等于把作者唯一能读到的
+          原因截掉半截。它现在换行往下长，发送按钮一步都不动。
+        */
+        <span role="status" className={inline ? "w-full text-[#9a5a00]" : "text-[#9a5a00]"}>
+          没能换：{saving.detail}
+        </span>
+      )}
+      <label className="flex items-center gap-1.5">
+        <span className="sr-only">这本书用哪个模型</span>
+        <select
+          aria-label="这本书用哪个模型"
+          value={model ?? ""}
+          disabled={saving.state === "saving"}
+          onChange={(event) =>
+            void commit({
+              model: event.target.value === "" ? null : event.target.value,
+              reasoningEffort: effort,
+            })
+          }
+          className={`${inline ? "max-w-[142px]" : "max-w-[180px]"} ${field}`}
+        >
+          <option value="">未指定模型</option>
+          {settings.models.map((one) => (
+            /*
+              `value` 是 `qualified`（发出去的就是它），屏幕上是两个后端分好的字段
+              拼出来的。**这两件事别换位置**：拿看得见的那几个字发出去，作者一给档案
+              改名，每一本书里选的模型就都指不着了。
+            */
+            <option key={one.qualified} value={one.qualified}>
+              {one.providerName} · {one.model}
+            </option>
+          ))}
+          {orphan !== null && <option value={orphan}>{orphanLabel}</option>}
+        </select>
+      </label>
+      <label className="flex items-center gap-1.5">
+        <span className="sr-only">思考深度</span>
+        <select
+          aria-label="思考深度"
+          value={effort ?? EFFORT_UNSPECIFIED}
+          disabled={saving.state === "saving"}
+          onChange={(event) =>
+            void commit({
+              model,
+              // 「不指定」这一项的值是空串，发出去的是 `null`。
+              reasoningEffort:
+                event.target.value === EFFORT_UNSPECIFIED
+                  ? null
+                  : (event.target.value as ReasoningEffort),
+            })
+          }
+          className={field}
+        >
+          <option value={EFFORT_UNSPECIFIED}>不指定</option>
+          {REASONING_EFFORTS.map((value) => (
+            <option key={value} value={value}>
+              {EFFORT_LABELS[value]}
+            </option>
+          ))}
+        </select>
+      </label>
+    </div>
+  );
+}

@@ -15,6 +15,7 @@ from backend.plan import (
     delete_story_line,
     reorder_plan_nodes,
     reorder_text_refs,
+    story_line_delete_impact,
 )
 from backend.storage import PackageError, connect, load_work
 
@@ -45,6 +46,47 @@ def test_three_level_subtree_delete_leaves_no_orphans(seeded: Path) -> None:
         assert conn.execute("SELECT COUNT(*) FROM plan_node n LEFT JOIN plan_node p ON p.id=n.parent_id WHERE n.parent_id IS NOT NULL AND p.id IS NULL").fetchone()[0] == 0
         positions = [row[0] for row in conn.execute("SELECT position FROM plan_node WHERE line_id='l1' AND parent_id IS NULL ORDER BY position")]
     assert positions == list(range(len(positions)))
+
+
+@pytest.mark.parametrize("line_id", ["l1", "l2"])
+def test_story_line_delete_impact_matches_actual_cascade(seeded: Path, line_id: str) -> None:
+    with connect(seeded) as conn:
+        node_ids = {
+            str(row[0])
+            for row in conn.execute("SELECT id FROM plan_node WHERE line_id=?", (line_id,))
+        }
+        ref_ids = {
+            str(row[0])
+            for row in conn.execute(
+                "SELECT r.id FROM text_ref r JOIN plan_node n ON n.id=r.node_id "
+                "WHERE n.line_id=?", (line_id,)
+            )
+        }
+    impact = story_line_delete_impact(seeded, line_id)
+    deleted = set(delete_story_line(seeded, line_id)["deleted"])
+    assert impact["planNodes"] == len(deleted & node_ids) == len(node_ids)
+    assert impact["textRefs"] == len(deleted & ref_ids) == len(ref_ids)
+    assert impact == {"textRefs": len(ref_ids), "planNodes": len(node_ids)}
+
+
+def test_story_line_delete_impact_handles_empty_and_missing(seeded: Path) -> None:
+    line_id = "01ARZ3NDEKTSV4RRFFQ69G5FAR"
+    create_story_line_data = {
+        "id": line_id, "position": 2, "title": "空线", "color": "#123456"
+    }
+    from backend.plan import create_story_line
+
+    create_story_line(seeded, create_story_line_data)
+    assert story_line_delete_impact(seeded, line_id) == {
+        "textRefs": 0, "planNodes": 0
+    }
+
+    client = TestClient(create_app(seeded), raise_server_exceptions=False)
+    assert client.get(f"/story-lines/{line_id}/delete-impact").json()["planNodes"] == 0
+    missing = client.get("/story-lines/nope/delete-impact")
+    chapter_missing = client.get("/chapters/nope/delete-impact")
+    assert missing.status_code == chapter_missing.status_code == 404
+    assert missing.json()["error"] == chapter_missing.json()["error"] == "not_found"
 
 
 def test_delete_story_line_reports_nodes_and_refs(seeded: Path) -> None:
@@ -241,6 +283,20 @@ def test_patch_routes_preserve_omitted_fields(seeded: Path) -> None:
     assert ref_after["timePointId"] == ref_before["timePointId"]
 
 
+def test_plan_node_time_point_survives_reopen_after_patch(seeded: Path) -> None:
+    first_client = TestClient(create_app(seeded))
+
+    response = first_client.patch("/plan-nodes/n1", json={"timePointId": "t3"})
+
+    assert response.status_code == 200
+    reopened_client = TestClient(create_app(seeded))
+    reopened = reopened_client.get("/work")
+
+    assert reopened.status_code == 200
+    node = next(item for item in reopened.json()["nodes"] if item["id"] == "n1")
+    assert node["timePointId"] == "t3"
+
+
 def test_reorder_rejects_cross_line_parent_and_incomplete_group(seeded: Path) -> None:
     client = TestClient(create_app(seeded))
     cross_line = client.put(
@@ -303,11 +359,11 @@ def test_write_lock_timeout_is_fast_typed_response(seeded: Path) -> None:
     assert response.json()["error"] == "write_busy"
 
 
-def test_missing_package_path_is_a_clear_400() -> None:
+def test_missing_package_path_is_a_typed_409() -> None:
     client = TestClient(create_app(), raise_server_exceptions=False)
     response = client.get("/work")
-    assert response.status_code == 400
-    assert response.json()["detail"] == "package path is required"
+    assert response.status_code == 409
+    assert response.json() == {"error": "no_package_selected", "detail": "还没有选择作品"}
 
 
 def test_http_contract_and_duplicate_id_409(seeded: Path) -> None:
@@ -319,3 +375,34 @@ def test_http_contract_and_duplicate_id_409(seeded: Path) -> None:
     duplicate = client.post("/plan-nodes", json=body)
     assert duplicate.status_code == 409
     assert duplicate.json()["error"] == "duplicate_id"
+
+
+def test_uncovered_story_line_routes_round_trip(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    created = client.post("/story-lines", json={"id": "01ARZ3NDEKTSV4RRFFQ69G5FAR", "position": 2, "title": "新线", "color": "#123456"})
+    assert created.status_code == 200
+    assert any(line["id"] == "01ARZ3NDEKTSV4RRFFQ69G5FAR" for line in load_work(seeded)["lines"])
+    ordered = client.put("/story-lines/order", json={"lineIds": ["l2", "l1", "01ARZ3NDEKTSV4RRFFQ69G5FAR"]})
+    assert ordered.status_code == 200
+    deleted = client.delete("/story-lines/01ARZ3NDEKTSV4RRFFQ69G5FAR")
+    assert deleted.status_code == 200
+    assert "01ARZ3NDEKTSV4RRFFQ69G5FAR" not in {line["id"] for line in load_work(seeded)["lines"]}
+
+
+def test_uncovered_plan_node_and_text_ref_routes_round_trip(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    roots = [node["id"] for node in load_work(seeded)["nodes"] if node["lineId"] == "l1" and node["parentId"] is None]
+    assert client.put("/story-lines/l1/node-order", json={"parentId": None, "nodeIds": roots}).status_code == 200
+    node_id = "01ARZ3NDEKTSV4RRFFQ69G5FAP"
+    assert client.post("/plan-nodes", json={
+        "id": node_id, "lineId": "l1", "parentId": None, "position": len(roots), "title": "覆盖节点",
+    }).status_code == 200
+    ref_id = "01ARZ3NDEKTSV4RRFFQ69G5FAQ"
+    created = client.post(f"/plan-nodes/{node_id}/text-refs", json={
+        "id": ref_id, "position": 0, "from": {"chapterId": "c1"}, "to": {"chapterId": "c1"},
+    })
+    assert created.status_code == 200
+    assert client.put(f"/plan-nodes/{node_id}/text-refs/order", json={"textRefIds": [ref_id]}).status_code == 200
+    assert client.delete(f"/text-refs/{ref_id}").status_code == 200
+    assert client.delete(f"/plan-nodes/{node_id}").status_code == 200
+    assert node_id not in {node["id"] for node in load_work(seeded)["nodes"]}

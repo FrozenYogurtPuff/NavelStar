@@ -1,0 +1,255 @@
+import json
+from pathlib import Path
+from typing import Any
+
+from fastapi.testclient import TestClient
+
+from backend.app import create_app
+from backend.storage import create_package, load_work
+from backend.txt_import import split_manuscript
+
+ROOT = Path(__file__).resolve().parents[2]
+CASES = json.loads((ROOT / "contracts/txt-split-cases.json").read_text(encoding="utf-8"))["cases"]
+
+
+def test_all_split_cases_match_line_classification_contract():
+    assert len(CASES) == 41
+    for name, case in CASES.items():
+        # AH locks the 2026-09-12 author ruling: tied same-level units use the first one seen as volume.
+        overrides = {int(line): kind for line, kind in case.get("overrides", {}).items()}
+        result = split_manuscript(case["text"], overrides, filename=f"{name}.txt")
+        accepted = {}
+        for v in result["volumes"]:
+            if "line" in v:
+                accepted[v["line"]] = "volume"
+        for ch in result["chapters"]:
+            if "line" in ch:
+                accepted[ch["line"]] = "chapter"
+        actual = [
+            {"line": x["line"], "kind": accepted.get(x["line"], "prose")} for x in case["lines"]
+        ]
+        assert actual == case["expectedLines"], name
+
+
+def test_weak_two_chapter_case_is_not_guessed():
+    r = split_manuscript(CASES["W"]["text"])
+    assert len(r["chapters"]) == 1
+    assert r["chapters"][0]["title"] == "未命名"
+
+
+def test_only_volumes_fall_back_to_chapters():
+    r = split_manuscript(CASES["X"]["text"])
+    assert not r["volumes"]
+    assert [x["title"] for x in r["chapters"]] == ["入司", "点卯", "夜奔"]
+
+
+def test_overrides_are_last_word():
+    r = split_manuscript(CASES["W"]["text"], {1: "chapter", 3: "chapter"})
+    # Override decides the line's role; it does not invent a separator the author omitted.
+    assert [x["title"] for x in r["chapters"]] == ["第一章入司", "第二章点卯"]
+
+
+def test_override_skips_number_rollback_rejection():
+    text = "第一章 入司\n内容一\n第五章 点卯\n内容二\n第三章 旧事\n内容三\n第六章 夜奔\n内容四"
+    result = split_manuscript(text, {5: "chapter"})
+    assert [chapter["title"] for chapter in result["chapters"]] == ["入司", "点卯", "旧事", "夜奔"]
+
+
+def test_override_promotes_unrecognised_header_and_removes_head_rejection():
+    result = split_manuscript("巡夜录\n作者：某某\n第一章 入司\n正文", {1: "chapter"})
+    assert result["chapters"][0]["title"] == "巡夜录"
+    assert 1 not in [item["line"] for item in result["rejected"]]
+
+
+def test_override_prose_still_rejects_line():
+    text = "第一章 入司\n内容一\n第五章 点卯\n内容二\n第三章 旧事\n内容三\n第六章 夜奔\n内容四"
+    result = split_manuscript(text, {5: "prose"})
+    rejected = next(item for item in result["rejected"] if item["line"] == 5)
+    assert rejected["reason"] == "作者指定为正文"
+
+
+def test_head_rejection_line_can_be_promoted_after_leading_blank_lines():
+    text = "\n卷首闲话，作者在这里写了一段话。\n\n第一章 入司\n内容一\n第二章 点卯\n内容二\n第三章 夜巡\n内容三"
+    result = split_manuscript(text)
+    row = next(item for item in result["rejected"] if "第一个标题之前" in item["reason"])
+    again = split_manuscript(text, {row["line"]: "chapter"})
+    assert next(chapter["title"] for chapter in again["chapters"]) == "卷首闲话，作者在这里写了一段话。"
+
+
+def test_head_rejection_raw_matches_its_reported_line():
+    text = "\n卷首闲话，作者在这里写了一段话。\n\n第一章 入司\n内容"
+    result = split_manuscript(text)
+    row = next(item for item in result["rejected"] if "第一个标题之前" in item["reason"])
+    assert row["raw"] == text.split("\n")[row["line"] - 1]
+    assert row["raw"]
+
+
+def test_rejected_lines_are_unique():
+    text = "序言\n开篇一段话。\n\n第一章 入司\n内容一\n第二章 点卯\n内容二\n第三章 夜巡\n内容三"
+    lines = [item["line"] for item in split_manuscript(text)["rejected"]]
+    assert len(lines) == len(set(lines))
+
+
+def test_bom_before_first_chapter_is_ignored():
+    result = split_manuscript("\ufeff第一章 入司\n正文甲\n第二章 点卯\n正文乙\n第三章 夜巡\n正文丙")
+    titles = [chapter["title"] for chapter in result["chapters"]]
+    assert titles == ["入司", "点卯", "夜巡"]
+    assert all("\ufeff" not in title for title in titles)
+
+
+def test_long_pseudo_heading_is_rejected():
+    r = split_manuscript(CASES["AD"]["text"])
+    assert r["chapters"][0]["title"] == "未命名"
+    assert r["chapters"][0]["text"].startswith("第一章")
+
+
+def empty_package(p):
+    create_package(
+        p,
+        {
+            "title": "书",
+            "volumes": [],
+            "chapters": [],
+            "timeNodes": [],
+            "lines": [],
+            "nodes": [],
+            "concepts": [],
+            "relations": [],
+            "materials": [],
+        },
+    )
+
+
+# Numbered units surrender their prefix; special headings are names themselves.
+def test_prologue_heading_keeps_its_title() -> None:
+    result = split_manuscript("序章\n正文")
+    assert result["chapters"][0]["title"] == "序章"
+
+
+def test_wedge_heading_keeps_its_title() -> None:
+    result = split_manuscript("楔子\n正文")
+    assert result["chapters"][0]["title"] == "楔子"
+
+
+def test_bare_volume_heading_keeps_its_title() -> None:
+    result = split_manuscript("第二卷\n第一章\n正文")
+    assert result["volumes"][0]["title"] == "第二卷"
+
+
+def test_bare_chapter_number_imports_with_empty_title() -> None:
+    result = split_manuscript("第三章\n正文")
+    assert result["chapters"][0]["title"] == ""
+
+
+def test_hui_numbered_manuscript_imports_titles_without_numbers() -> None:
+    result = split_manuscript(
+        "第一回 入司\n夜雨敲窗。\n第二回 名册\n灯下翻页。\n第三回\n天明收笔。"
+    )
+
+    assert [chapter["title"] for chapter in result["chapters"]] == [
+        "入司",
+        "名册",
+        "",
+    ]
+    assert [chapter["text"] for chapter in result["chapters"]] == [
+        "夜雨敲窗。",
+        "灯下翻页。",
+        "天明收笔。",
+    ]
+
+
+def test_hua_numbered_manuscript_imports_titles_without_numbers() -> None:
+    result = split_manuscript(
+        "第一话 入司\n檐铃轻响。\n第二话 名册\n烛火将熄。"
+    )
+
+    assert [chapter["title"] for chapter in result["chapters"]] == ["入司", "名册"]
+    assert [chapter["text"] for chapter in result["chapters"]] == [
+        "檐铃轻响。",
+        "烛火将熄。",
+    ]
+
+
+def test_preview_word_count_uses_javascript_whitespace() -> None:
+    result = split_manuscript("第一章\n\u3000\n\t\ufeff第二章\n正文")
+    assert result["chapters"][0]["wordCount"] == 0
+    assert result["chapters"][1]["wordCount"] == 2
+
+
+def test_preview_and_import_share_split_result_and_import_appends(tmp_path):
+    p = tmp_path / "i.navelstar"
+    empty_package(p)
+    text = "第一卷 新卷\n第一章 新章\n正文导入。"
+    expected = split_manuscript(text)
+    with TestClient(create_app(p)) as c:
+        preview = c.post("/import/manuscript/preview", json={"text": text, "overrides": {}})
+        imported = c.post("/import/manuscript", json={"text": text, "overrides": {}})
+    assert preview.status_code == imported.status_code == 200
+    w = load_work(p)
+    assert w["volumes"][-1]["title"] == expected["volumes"][0]["title"]
+    assert w["chapters"][-1]["text"] == "正文导入。"
+
+
+def test_import_override_is_used_for_database_write(tmp_path):
+    p = tmp_path / "o.navelstar"
+    empty_package(p)
+    text = "第一章入司\n正文。\n第二章点卯\n正文。"
+    with TestClient(create_app(p)) as c:
+        response = c.post(
+            "/import/manuscript", json={"text": text, "overrides": {1: "chapter", 3: "chapter"}}
+        )
+    assert response.status_code == 200
+    # Database import preserves the same no-separator names chosen by the preview override.
+    assert [x["title"] for x in load_work(p)["chapters"]] == [
+        "第一章入司",
+        "第二章点卯",
+    ]
+
+
+def test_import_failure_is_atomic(tmp_path, monkeypatch):
+    p = tmp_path / "a.navelstar"
+    empty_package(p)
+    from backend import manuscript
+
+    original = manuscript._save_chapter_text_conn
+    calls = 0
+
+    def fail(conn, chapter_id, text):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("injected import failure")
+        return original(conn, chapter_id, text)
+
+    monkeypatch.setattr(manuscript, "_save_chapter_text_conn", fail)
+    with TestClient(create_app(p), raise_server_exceptions=False) as c:
+        response = c.post(
+            "/import/manuscript",
+            json={"text": "第一章 一\n正文。\n第二章 二\n正文。", "overrides": {}},
+        )
+    assert response.status_code == 500
+    assert load_work(p)["chapters"] == []
+
+
+def test_import_records_before_import_before_write(tmp_path, monkeypatch):
+    p = tmp_path / "b.navelstar"
+    empty_package(p)
+    import backend.app as m
+    from backend.history import before_import as before
+    from backend.txt_import import import_manuscript as writer
+
+    events = []
+    def record_before(path: str) -> Any:
+        events.append("before")
+        return before(path)
+    monkeypatch.setattr(m, "before_import", record_before)
+    def record_write(path: str, text: str, overrides: dict[int, str]) -> Any:
+        events.append("write")
+        return writer(path, text, overrides)
+    monkeypatch.setattr(m, "import_manuscript", record_write)
+    with TestClient(create_app(p)) as c:
+        response = c.post(
+            "/import/manuscript", json={"text": "第一章 入司\n正文。", "overrides": {}}
+        )
+    assert response.status_code == 200
+    assert events == ["before", "write"]

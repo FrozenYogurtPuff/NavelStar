@@ -1,0 +1,1235 @@
+from __future__ import annotations
+
+import ast
+import asyncio
+import inspect
+import json
+import sqlite3
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic_ai.messages import (
+    ModelRequest,
+    ModelResponse,
+    TextPart,
+    ThinkingPart,
+    ToolCallPart,
+    ToolReturnPart,
+    UserPromptPart,
+)
+from pydantic_ai.models.test import TestModel
+
+import backend.agent as agent_module
+import backend.agent_tools as agent_tools_module
+from backend.app import create_app
+from backend.change_set import list_items
+from backend.collab import load_history, save_round
+from backend.storage import load_work
+
+from .conftest import run_agui_dispatch
+
+
+def test_get_agent_thread_projects_rounds_without_changing_context_text(seeded: Path) -> None:
+    context = "清单第一行\n特殊字符：{} []\n最后一行"
+    save_round(
+        seeded, thread_id="read-thread", round_id="read-round", focus={"id": "c1"},
+        user_message="问题", context_text=context,
+        messages=[
+            ModelResponse(parts=[ThinkingPart(content="内心独白"), ToolCallPart(
+                tool_name="search_text", args={"keyword": "词"}, tool_call_id="call-1")]),
+            ModelRequest(parts=[ToolReturnPart(
+                tool_name="search_text", content={"found": True}, tool_call_id="call-1")]),
+            ModelResponse(parts=[TextPart(content="回答正文")]),
+        ],
+        tool_calls=[{"name": "search_text", "arguments": {"keyword": "词"}, "result": {"found": True}}],
+    )
+    response = TestClient(create_app(seeded)).get(
+        "/agent/threads/read-thread", params={"package": str(seeded)}
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["threadId"] == "read-thread"
+    assert body["focus"] == {"id": "c1"}
+    assert len(body["rounds"]) == 1
+    assert body["rounds"][0]["id"] == "read-round"
+    assert body["rounds"][0]["createdAt"]
+    assert "T" in body["rounds"][0]["createdAt"]
+    assert body["rounds"][0]["userMessage"] == "问题"
+    assert body["rounds"][0]["contextText"] == context
+    assert body["rounds"][0]["segments"] == [
+        {"kind": "thinking", "text": "内心独白"},
+        {"kind": "tool", "name": "search_text", "args": {"keyword": "词"},
+         "result": {"found": True}, "callId": "call-1"},
+        {"kind": "text", "text": "回答正文"},
+    ]
+    assert body["rounds"][0]["toolCalls"] == [{"name": "search_text", "args": {"keyword": "词"}, "result": {"found": True}}]
+    assert body["rounds"][0]["assistantText"] == "回答正文"
+    assert body["rounds"][0]["assistantTextUnavailable"] is False
+
+
+def test_projected_segments_keep_thinking_tool_and_text_order(seeded: Path) -> None:
+    from backend.collab import save_round
+
+    save_round(
+        seeded, thread_id="ordered-segments", round_id="ordered-round", focus={},
+        user_message="问题", context_text="", messages=[
+            ModelResponse(parts=[ThinkingPart(content="先想"), ToolCallPart(
+                tool_name="search_text", args={"keyword": "词"}, tool_call_id="call-1")]),
+            ModelRequest(parts=[ToolReturnPart(
+                tool_name="search_text", content={"found": True}, tool_call_id="call-1")]),
+            ModelResponse(parts=[ThinkingPart(content="再想"), TextPart(content="答案")]),
+        ], tool_calls=[],
+    )
+    body = TestClient(create_app(seeded)).get(
+        "/agent/threads/ordered-segments", params={"package": str(seeded)}
+    ).json()
+    assert body["rounds"][0]["segments"] == [
+        {"kind": "thinking", "text": "先想"},
+        {"kind": "tool", "name": "search_text", "args": {"keyword": "词"},
+         "result": {"found": True}, "callId": "call-1"},
+        {"kind": "thinking", "text": "再想"},
+        {"kind": "text", "text": "答案"},
+    ]
+    assert body["rounds"][0]["assistantText"] == "答案"
+    assert body["rounds"][0]["toolCalls"] == [
+        {"name": "search_text", "args": {"keyword": "词"}, "result": {"found": True}}
+    ]
+
+
+def test_assistant_text_and_tool_calls_are_derived_from_the_same_segment_stream(seeded: Path) -> None:
+    """判据 9 · `assistantText` 与 `toolCalls` 不会和有序流各说各话。
+
+    这一轮是特意构造成「派生」与「各算各的」必然分叉的形状：
+
+    - 文本分在工具调用两侧的两条 `ModelResponse` 里 —— 只取最后一条回复的文本、
+      或按消息分组重排的实现，拼出来不是 `先说一句再说一句`，红。
+    - `tool_call` 表里多一条 `messages_json` 里没有的记录 —— 把 `toolCalls`
+      改回读表（波 1 之前的做法），表里 3 条、流里 2 条，红。
+
+    断言写成「响应体自己的恒等式」而不是只抄一遍期望值：`assistantText` 必须等于
+    响应里全部 text 段的拼接，`toolCalls` 必须等于响应里全部 tool 段的投影 ——
+    这样后端哪天又变回两处分别计算，不管算出什么值都对不上。
+    """
+    save_round(
+        seeded, thread_id="derived", round_id="derived-round", focus={},
+        user_message="问题", context_text="", messages=[
+            ModelResponse(parts=[TextPart(content="先说一句"), ToolCallPart(
+                tool_name="search_text", args={"keyword": "词"}, tool_call_id="call-1")]),
+            ModelRequest(parts=[ToolReturnPart(
+                tool_name="search_text", content={"found": True}, tool_call_id="call-1")]),
+            ModelResponse(parts=[ToolCallPart(
+                tool_name="read_chapter", args={"chapter_id": "c1"}, tool_call_id="call-2")]),
+            ModelRequest(parts=[ToolReturnPart(
+                tool_name="read_chapter", content={"paragraphs": []}, tool_call_id="call-2")]),
+            ModelResponse(parts=[TextPart(content="再说一句")]),
+        ],
+        tool_calls=[
+            {"name": "search_text", "arguments": {"keyword": "词"}, "result": {"found": True}},
+            {"name": "read_chapter", "arguments": {"chapter_id": "c1"}, "result": {"paragraphs": []}},
+            {"name": "stale_tool", "arguments": {}, "result": {}},
+        ],
+    )
+    round_body = TestClient(create_app(seeded)).get(
+        "/agent/threads/derived", params={"package": str(seeded)}
+    ).json()["rounds"][0]
+    segments = round_body["segments"]
+    assert [segment["kind"] for segment in segments] == ["text", "tool", "tool", "text"]
+
+    assert round_body["assistantText"] == "".join(
+        segment["text"] for segment in segments if segment["kind"] == "text"
+    )
+    assert round_body["assistantText"] == "先说一句再说一句"
+
+    assert round_body["toolCalls"] == [
+        {"name": segment["name"], "args": segment["args"], "result": segment["result"]}
+        for segment in segments if segment["kind"] == "tool"
+    ]
+    assert [tool["name"] for tool in round_body["toolCalls"]] == ["search_text", "read_chapter"], (
+        "工具来自有序流，不是 tool_call 表；表里那条 stale_tool 不该出现"
+    )
+
+
+def test_readable_messages_never_take_tools_from_the_table(seeded: Path) -> None:
+    """`design.md` §3：`tool_call` 表只在 `messages_json` 读不出来时兜底。
+
+    这一轮 `messages_json` 读得出来、里面就是没有工具部件，表里却有一条 —— 拿表去补
+    是在编顺序：表里没有它在流中的位置，只能追加到末尾，界面上就成了「先说话后调工具」。
+    宁可这一轮不显示工具，也不显示一个假的位置。
+
+    证伪：把 `collab.load_thread` 里那个「流里没有工具段就补表里的」分支加回来，这条必须红。
+    """
+    save_round(
+        seeded, thread_id="no-fake-order", round_id="no-fake-order-round", focus={},
+        user_message="问题", context_text="",
+        messages=[ModelResponse(parts=[TextPart(content="只有一句话")])],
+        tool_calls=[{"name": "search_text", "arguments": {"keyword": "词"}, "result": {"found": True}}],
+    )
+    round_body = TestClient(create_app(seeded)).get(
+        "/agent/threads/no-fake-order", params={"package": str(seeded)}
+    ).json()["rounds"][0]
+    assert round_body["assistantTextUnavailable"] is False, "这一轮的 messages_json 是读得出来的"
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        assert conn.execute(
+            "SELECT count(*) FROM tool_call WHERE round_id='no-fake-order-round'"
+        ).fetchone()[0] == 1, "表里确实有一条，否则这条测的是「没有的东西找不到」"
+    assert round_body["segments"] == [{"kind": "text", "text": "只有一句话"}]
+    assert round_body["toolCalls"] == []
+
+
+def test_corrupt_messages_keep_round_and_mark_answer_unavailable(seeded: Path) -> None:
+    save_round(seeded, thread_id="bad-answer", round_id="bad-round", focus={},
+               user_message="问题", context_text="", messages=[],
+               tool_calls=[{"name": "search_text", "arguments": {"keyword": "词"}, "result": {}}])
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        conn.execute("UPDATE round SET messages_json=? WHERE id=?", ("not-json", "bad-round"))
+        conn.commit()
+    round_body = TestClient(create_app(seeded)).get(
+        "/agent/threads/bad-answer", params={"package": str(seeded)}
+    ).json()["rounds"][0]
+    assert round_body["assistantTextUnavailable"] is True
+    assert round_body["assistantText"] == ""
+
+
+def test_corrupt_messages_fall_back_to_all_tool_rows(seeded: Path) -> None:
+    save_round(seeded, thread_id="bad-tools", round_id="bad-tools-round", focus={},
+               user_message="问题", context_text="", messages=[], tool_calls=[])
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        conn.execute("UPDATE round SET messages_json=? WHERE id=?", ("not-json", "bad-tools-round"))
+        conn.executemany(
+            "INSERT INTO tool_call(round_id,tool_name,arguments_json,result_json) VALUES(?,?,?,?)",
+            [("bad-tools-round", f"tool-{i}", json.dumps({"i": i}), json.dumps({"ok": i})) for i in range(3)],
+        )
+        conn.commit()
+    round_body = TestClient(create_app(seeded)).get(
+        "/agent/threads/bad-tools", params={"package": str(seeded)}
+    ).json()["rounds"][0]
+    assert [item["name"] for item in round_body["toolCalls"]] == ["tool-0", "tool-1", "tool-2"]
+    assert [item["name"] for item in round_body["segments"]] == ["tool-0", "tool-1", "tool-2"]
+    assert round_body["assistantTextUnavailable"] is True
+
+
+def _save_text_proposal_round(
+    seeded: Path, *, thread_id: str, round_id: str
+) -> dict[str, Any]:
+    result = agent_tools_module.propose_text_change(
+        str(seeded), thread_id, round_id, "c1", "青绫", "替换文字", "测试理由"
+    )
+    save_round(
+        seeded,
+        thread_id=thread_id,
+        round_id=round_id,
+        focus={"kind": "chapter", "id": "c1"},
+        user_message="改一下",
+        context_text="",
+        messages=[
+            ModelResponse(parts=[ToolCallPart(
+                tool_name="propose_text_change",
+                args={"chapter_id": "c1"},
+                tool_call_id="proposal-call",
+            )]),
+            ModelRequest(parts=[ToolReturnPart(
+                tool_name="propose_text_change",
+                content=result,
+                tool_call_id="proposal-call",
+            )]),
+        ],
+        tool_calls=[{
+            "name": "propose_text_change",
+            "arguments": {"chapter_id": "c1"},
+            "result": result,
+        }],
+    )
+    return result
+
+
+def _thread_tool_result(client: TestClient, thread_id: str) -> dict[str, Any]:
+    thread = client.get(f"/agent/threads/{thread_id}").json()
+    tool_segments = [
+        segment
+        for round_item in thread["rounds"]
+        for segment in round_item["segments"]
+        if segment["kind"] == "tool"
+    ]
+    assert len(tool_segments) == 1
+    result = tool_segments[0]["result"]
+    assert isinstance(result, dict)
+    return result
+
+
+def _live_change_items(client: TestClient, thread_id: str) -> list[dict[str, Any]]:
+    change_sets = client.get("/change-sets", params={"threadId": thread_id}).json()
+    assert len(change_sets) == 1
+    return cast(list[dict[str, Any]], client.get(f"/change-sets/{change_sets[0]['id']}/items").json())
+
+
+def test_proposal_tool_result_joins_live_change_set_and_stays_pending_snapshot(
+    seeded: Path,
+) -> None:
+    """A tool result is a proposal-time snapshot, not a second live status store."""
+    thread_id = "proposal-live"
+    proposal = _save_text_proposal_round(
+        seeded, thread_id=thread_id, round_id="proposal-live-round"
+    )
+    client = TestClient(create_app(seeded))
+
+    tool_result = _thread_tool_result(client, thread_id)
+    item_id = tool_result["item"]["id"]
+    live_items = _live_change_items(client, thread_id)
+    assert item_id == proposal["item"]["id"]
+    assert item_id in {item["id"] for item in live_items}
+    assert tool_result["item"]["status"] == "pending"
+
+    adopted = client.patch(
+        f"/change-items/{item_id}/status", json={"status": "adopted"}
+    )
+    assert adopted.status_code == 200
+    assert _live_change_items(client, thread_id)[0]["status"] == "adopted"
+    assert _thread_tool_result(client, thread_id)["item"]["status"] == "pending"
+
+
+def test_corrupt_messages_proposal_tool_result_joins_live_change_set(
+    seeded: Path,
+) -> None:
+    thread_id = "proposal-fallback"
+    proposal = _save_text_proposal_round(
+        seeded, thread_id=thread_id, round_id="proposal-fallback-round"
+    )
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        conn.execute(
+            "UPDATE round SET messages_json=? WHERE id=?",
+            ("not-json", "proposal-fallback-round"),
+        )
+        conn.commit()
+
+    client = TestClient(create_app(seeded))
+    item_id = _thread_tool_result(client, thread_id)["item"]["id"]
+    live_items = _live_change_items(client, thread_id)
+    assert item_id == proposal["item"]["id"]
+    assert item_id in {item["id"] for item in live_items}
+
+
+def test_get_agent_thread_preserves_round_order(seeded: Path) -> None:
+    for round_id, created_at in (("second", "2026-01-02T00:00:00+00:00"), ("first", "2026-01-01T00:00:00+00:00")):
+        save_round(seeded, thread_id="ordered", round_id=round_id, focus={}, user_message=round_id,
+                   context_text=round_id, messages=[], tool_calls=[])
+        with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+            conn.execute("UPDATE round SET created_at=? WHERE id=?", (created_at, round_id))
+            conn.commit()
+    response = TestClient(create_app(seeded)).get("/agent/threads/ordered", params={"package": str(seeded)})
+    assert [item["id"] for item in response.json()["rounds"]] == ["first", "second"]
+
+
+def test_get_agent_thread_returns_404_for_unknown_thread(seeded: Path) -> None:
+    response = TestClient(create_app(seeded)).get(
+        "/agent/threads/missing", params={"package": str(seeded)}
+    )
+    assert response.status_code == 404
+
+
+def test_agent_chat_reports_unconfigured_model_without_500(seeded: Path, monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    response = TestClient(create_app(seeded)).post(
+        "/agent/chat",
+        headers={"x-agent-thread-id": "thread-1", "x-agent-focus": "{}"},
+        content=b"{}",
+    )
+    assert response.status_code == 503
+    assert response.json() == {
+        "error": "model_not_configured",
+        "detail": "未配置模型；请前往项目设置配置模型",
+    }
+
+
+def test_agent_chat_reports_unavailable_model_as_503(seeded: Path, monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    config = tmp_path / "config"; config.mkdir()
+    (config / "settings.json").write_text(json.dumps({
+        "version": 3,
+        "profiles": [{
+            "id": "a", "name": "档案甲", "baseUrl": "http://a/v1",
+            "apiKey": "", "enabled": True, "enabledModels": ["other"],
+        }],
+    }), encoding="utf-8")
+    (seeded / "settings.json").write_text(json.dumps({"agent": {"model": "missing"}}), encoding="utf-8")
+    response = TestClient(create_app(seeded), raise_server_exceptions=False).post(
+        "/agent/chat",
+        headers={"x-agent-thread-id": "thread-unavailable", "x-agent-focus": "{}"},
+        content=json.dumps({
+            "threadId": "thread-unavailable", "runId": "run-unavailable",
+            "messages": [{"id": "message-1", "role": "user", "content": "测试"}],
+            "tools": [], "context": [], "forwardedProps": {"contextText": ""},
+        }).encode(),
+    )
+    assert response.status_code == 503
+    assert response.json() == {
+        "error": "model_unavailable",
+        "detail": "这本书指定的模型本机没有，去设置里选",
+    }
+
+
+def test_agui_dispatch_streams_tool_events_and_persists_tool_call(seeded: Path, monkeypatch) -> None:
+    monkeypatch.setattr(agent_module, "configured_model", lambda: TestModel(call_tools=["search_text"]))
+    status, stream = run_agui_dispatch(seeded, "thread-e2e", "run-e2e", "查正文",
+                                       context_text="【本轮上下文】焦点：第三章")
+    assert status == 200
+    assert {name for name in ("RUN_STARTED", "TOOL_CALL_RESULT", "RUN_FINISHED") if name in stream} == {
+        "RUN_STARTED", "TOOL_CALL_RESULT", "RUN_FINISHED"
+    }
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        assert conn.execute("SELECT count(*) FROM tool_call WHERE round_id != ''").fetchone()[0] > 0
+        assert conn.execute("SELECT user_message FROM round WHERE id = 'run-e2e'").fetchone() is None
+        row = conn.execute("SELECT user_message FROM round ORDER BY created_at DESC LIMIT 1").fetchone()
+        assert row is not None and row[0] == "查正文"
+        assert conn.execute("SELECT context_text FROM context_snapshot ORDER BY id DESC LIMIT 1").fetchone()[0] == "【本轮上下文】焦点：第三章"
+
+
+def test_tool_name_is_one_set_across_table_stream_and_summary_table(seeded: Path, monkeypatch) -> None:
+    """工具名只有一套：`tool_call` 表、有序流、`prd.md` §3 的摘要句式表。
+
+    这三处对不上不会报错，只会安静地降级 —— 界面上每一次调用都掉进「未登记的工具」
+    分支，后半句全空。所以这里跑一整轮生产 dispatch，把落表的名字和流里的名字直接
+    对起来比，再钉死它们就是 §3 那张表里的名字。
+
+    证伪：把 `agent._register_tools` 的 `name=` 去掉（吃 pydantic-ai 拿函数名当工具名
+    的默认值），注册名变回 `search_text_tool`，这条必须红。
+    """
+    monkeypatch.setattr(agent_module, "configured_model", lambda: TestModel(call_tools=["search_text"]))
+    status, _stream = run_agui_dispatch(seeded, "names", "run-names", "查正文")
+    assert status == 200
+
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        table_names = [row[0] for row in conn.execute("SELECT tool_name FROM tool_call ORDER BY id")]
+    assert table_names == ["search_text"], "落表的名字来自 AgentDeps.call"
+
+    thread = TestClient(create_app(seeded)).get(
+        "/agent/threads/names", params={"package": str(seeded)}
+    )
+    assert thread.status_code == 200, f"这一轮没落盘，先看 dispatch 为什么没跑通：{thread.text[:200]}"
+    stream_names = [segment["name"] for round_body in thread.json()["rounds"]
+                    for segment in round_body["segments"] if segment["kind"] == "tool"]
+
+    assert stream_names == table_names, (
+        f"表里是 {table_names}，有序流里是 {stream_names}；"
+        "流里的名字来自 messages_json 的 ToolCallPart.tool_name，即注册名"
+    )
+
+
+def test_propose_tools_are_registered_with_exact_product_names(seeded: Path, monkeypatch) -> None:
+    observed: dict[str, list[str]] = {}
+
+    async def stream_function(_messages, agent_info):
+        observed["registered"] = [tool.name for tool in agent_info.function_tools]
+        yield "回答"
+
+    monkeypatch.setattr(agent_module, "configured_model", lambda: __import__(
+        "pydantic_ai.models.function", fromlist=["FunctionModel"]
+    ).FunctionModel(stream_function=stream_function))
+    run_agui_dispatch(seeded, "names-propose", "run-names-propose", "问")
+
+    assert "propose_text_change" in observed["registered"]
+    assert "propose_description_change" in observed["registered"]
+    assert "propose_text_change_tool" not in observed["registered"]
+    assert "propose_description_change_tool" not in observed["registered"]
+
+
+def test_dispatch_injects_its_real_round_id_into_propose_tools(seeded: Path, monkeypatch) -> None:
+    from fastapi.responses import StreamingResponse
+    from pydantic_ai.ui.ag_ui import AGUIAdapter
+
+    captured: dict[str, str] = {}
+
+    async def dispatch_request(_request, **kwargs):
+        deps = kwargs["deps"]
+        captured["round_id"] = deps.round_id
+        agent_module.propose_text_change_tool(
+            cast(Any, SimpleNamespace(deps=deps)), "c1", "巡夜", "巡夜改", "测试提议"
+        )
+        async def stream():
+            yield b""
+
+        return StreamingResponse(stream(), status_code=200)
+
+    monkeypatch.setattr(agent_module, "configured_model", lambda: "model")
+    monkeypatch.setattr(AGUIAdapter, "dispatch_request", dispatch_request)
+    status, _stream = run_agui_dispatch(seeded, "propose-round", "client-run-id", "问")
+    assert status == 200
+    assert captured["round_id"] != "", "dispatch 必须先生成本轮 ID，再把它交给 propose 工具"
+
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        row = conn.execute(
+            "SELECT change_set.round_id FROM change_item "
+            "JOIN change_set ON change_set.id = change_item.set_id"
+        ).fetchone()
+    assert row is not None
+    assert row[0] == captured["round_id"], "落库条目必须属于 dispatch 注入的这一轮"
+
+
+def test_agent_threads_list_includes_empty_sorted_and_truncated(seeded: Path) -> None:
+    from backend.collab import _connect
+    with _connect(seeded) as conn:
+        conn.executemany("INSERT INTO thread VALUES (?, ?, ?, ?)", [
+            ("A", json.dumps({"id": "c1"}), "2024-01-01", "2024-01-03"),
+            ("B", json.dumps({"id": "c2"}), "2024-01-02", "2024-01-02"),
+            ("C", json.dumps({"id": "c3"}), "2024-01-04", "2024-01-04"),
+        ])
+        conn.executemany("INSERT INTO round VALUES (?, ?, ?, ?, ?, ?)", [
+            ("a1", "A", "2024-01-01", "最早消息" + "x" * 250, "[]", "{}"),
+            ("a2", "A", "2024-01-03", "最新消息", "[]", "{}"),
+            ("b1", "B", "2024-01-02", "B消息", "[]", "{}"),
+        ])
+    result = TestClient(create_app(seeded)).get("/agent/threads").json()
+    assert [item["threadId"] for item in result] == ["C", "A", "B"]
+    item_a = next(item for item in result if item["threadId"] == "A")
+    assert item_a["roundCount"] == 2
+    assert item_a["firstMessage"] == "最早消息" + "x" * 196
+    assert len(item_a["firstMessage"]) == 200
+    assert next(item for item in result if item["threadId"] == "C")["firstMessage"] is None
+
+
+def test_registered_description_tool_explains_target_shapes(seeded: Path, monkeypatch) -> None:
+    observed: dict[str, str] = {}
+
+    async def stream_function(_messages, agent_info):
+        observed["description"] = next(
+            tool.description for tool in agent_info.function_tools
+            if tool.name == "propose_description_change"
+        )
+        yield "回答"
+
+    monkeypatch.setattr(agent_module, "configured_model", lambda: __import__(
+        "pydantic_ai.models.function", fromlist=["FunctionModel"]
+    ).FunctionModel(stream_function=stream_function))
+    run_agui_dispatch(seeded, "description-doc", "run-description-doc", "问")
+    description = observed["description"]
+    assert '{"id": …}' in description
+    assert '按 id 反查' in description
+
+
+def test_focus_mismatch_uses_collaboration_wording(seeded: Path, monkeypatch) -> None:
+    save_round(seeded, thread_id="focus-wording", round_id="first", focus={"id": "c1"},
+               user_message="q", context_text="", messages=[], tool_calls=[])
+    monkeypatch.setattr(agent_module, "configured_model", lambda: "unused")
+    response = TestClient(create_app(seeded)).post(
+        "/agent/chat", headers={"x-agent-thread-id": "focus-wording",
+        "x-agent-focus": json.dumps({"id": "c2"})},
+        content=json.dumps({"messages": [{"role": "user", "content": "q2"}]}).encode())
+    assert response.status_code == 409
+    assert response.json()["detail"] == "这条协作已钉在另一个焦点上"
+
+
+def test_dispatch_invalid_description_target_is_visible_and_recorded(seeded: Path, monkeypatch) -> None:
+    model = TestModel(call_tools=["propose_description_change"])
+
+    def invalid_args(_tool_def):
+        return {
+            "target": {"type": "concept", "id": "k1"},
+            "new_description": "新描述",
+            "rationale": "因为",
+            "at": "origin",
+        }
+
+    monkeypatch.setattr(model, "gen_tool_args", invalid_args)
+    monkeypatch.setattr(agent_module, "configured_model", lambda: model)
+    status, stream = run_agui_dispatch(seeded, "invalid-dispatch", "invalid-dispatch-run", "提议")
+    assert status == 200
+    assert "TOOL_CALL_RESULT" in stream and "RUN_FINISHED" in stream
+    assert "RUN_ERROR" not in stream
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        row = conn.execute(
+            "SELECT arguments_json, result_json FROM tool_call "
+            "WHERE tool_name = 'propose_description_change'"
+        ).fetchone()
+        round_row = conn.execute(
+            "SELECT id FROM round WHERE thread_id = 'invalid-dispatch'"
+        ).fetchone()
+    assert row is not None
+    assert json.loads(row[0])["target"] == {"type": "concept", "id": "k1"}
+    assert "error" not in json.loads(row[1])
+    assert round_row is not None
+    assert len(list_items(seeded)) == 1
+
+
+def test_description_wrapper_rejects_missing_card_at_without_appending(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded),
+        thread_id="wrapper-missing-at", round_id="wrapper-missing-at",
+    )
+    result = agent_module.propose_description_change_tool(
+        cast(Any, SimpleNamespace(deps=deps)),
+        {"kind": "concept", "id": "k1"}, "不应写入", "因为",
+    )
+    assert result["error"] == "invalid_target"
+    assert "请写明要改哪一刻" in result["message"]
+    assert len(deps.tool_calls) == 1
+    assert len(list_items(seeded)) == 0
+
+
+def test_description_wrapper_resolves_now_in_recorded_arguments(seeded: Path) -> None:
+    for now_time_id, expected_at in (("t3", "t3"), (None, "origin")):
+        deps = agent_module.AgentDeps(
+            work=load_work(seeded), now_time_id=now_time_id, focus={}, package=str(seeded),
+            thread_id=f"wrapper-now-{expected_at}", round_id=f"wrapper-now-{expected_at}",
+        )
+        result = agent_module.propose_description_change_tool(
+            cast(Any, SimpleNamespace(deps=deps)),
+            {"kind": "concept", "id": "k1"}, "包装描述", "因为", at="now",
+        )
+        expected_target_at = None if expected_at == "origin" else expected_at
+        assert result["item"]["target"]["at"] == expected_target_at
+        assert deps.tool_calls[-1]["arguments"]["at"] == expected_at
+        assert "now" not in deps.tool_calls[-1]["arguments"].values()
+
+
+def test_temporal_wrappers_record_resolved_now_arguments(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded),
+        thread_id="temporal-wrappers", round_id="temporal-wrappers",
+    )
+    ctx = cast(Any, SimpleNamespace(deps=deps))
+    agent_module.read_timeline_tool(ctx, at="now")
+    agent_module.read_context_list_tool(ctx, "c1", at="now")
+    agent_module.read_card_versions_tool(ctx, "k1", ["now"])
+    existence = agent_module.propose_card_existence_tool(
+        ctx, "k1", exists_from="now", rationale="因为",
+    )
+    assert deps.tool_calls[-4]["arguments"]["at"] == "t3"
+    assert deps.tool_calls[-3]["arguments"]["at"] == "t3"
+    assert deps.tool_calls[-2]["arguments"]["at_ids"] == ["t3"]
+    assert deps.tool_calls[-1]["arguments"]["exists_from"] == "t3"
+    assert "now" not in deps.tool_calls[-4]["arguments"].values()
+    assert "now" not in deps.tool_calls[-3]["arguments"].values()
+    assert "now" not in deps.tool_calls[-2]["arguments"].values()
+    assert "now" not in deps.tool_calls[-1]["arguments"].values()
+    assert existence["item"]["payload"]["exists_from"] == "t3"
+
+    no_now = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+        thread_id="temporal-wrappers-origin", round_id="temporal-wrappers-origin",
+    )
+    agent_module.propose_card_existence_tool(
+        cast(Any, SimpleNamespace(deps=no_now)), "k1", exists_from="t3", rationale="因为",
+    )
+    assert no_now.tool_calls[-1]["arguments"]["exists_from"] == "t3"
+
+    origin_deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+        thread_id="temporal-wrappers-timeline-origin", round_id="temporal-wrappers-timeline-origin",
+    )
+    agent_module.read_timeline_tool(
+        cast(Any, SimpleNamespace(deps=origin_deps)), at="now",
+    )
+    assert origin_deps.tool_calls[-1]["arguments"]["at"] == "origin"
+    assert "now" not in origin_deps.tool_calls[-1]["arguments"].values()
+
+
+def test_existence_wrapper_accepts_now_and_origin_but_rejects_unknown_without_appending(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+        thread_id="bad-existence", round_id="bad-existence",
+    )
+    ctx = cast(Any, SimpleNamespace(deps=deps))
+    before = len(list_items(seeded))
+    agent_module.propose_card_existence_tool(ctx, "k1", exists_from="now", rationale="因为")
+    agent_module.propose_card_existence_tool(ctx, "k1", exists_from="origin", rationale="因为")
+    assert len(list_items(seeded)) == before + 2
+    assert deps.tool_calls[-2]["arguments"]["exists_from"] == "origin"
+    assert deps.tool_calls[-1]["arguments"]["exists_from"] == "origin"
+    unknown_deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+        thread_id="bad-existence-unknown", round_id="bad-existence-unknown",
+    )
+    # 作者说「失败的工具调用不应该汇报到前台，静默发回让AI重新提就好了」；
+    # 错误结果仍记进本轮，但失败提议不能进入变更清单。
+    result = agent_module.propose_card_existence_tool(
+        cast(Any, SimpleNamespace(deps=unknown_deps)), "k1", exists_from="unknown", rationale="因为",
+    )
+    assert result["error"] == "invalid_target"
+    assert "真实时间点" in result["message"]
+    assert len(list_items(seeded)) == before + 2
+    assert len(unknown_deps.tool_calls) == 1
+    assert unknown_deps.tool_calls[0]["result"]["error"] == "invalid_target"
+
+
+def test_time_point_rename_wrapper_returns_invalid_target_without_appending(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+        thread_id="bad-rename", round_id="bad-rename",
+    )
+    before = len(list_items(seeded))
+    result = agent_module.propose_time_point_rename_tool(
+        cast(Any, SimpleNamespace(deps=deps)), "t1", rationale="漏填测试",
+    )
+    assert result == {
+        "error": "invalid_target",
+        "message": "这一次调用什么都没改，是不是漏填了",
+    }
+    assert len(list_items(seeded)) == before
+    assert len(deps.tool_calls) == 1
+    assert deps.tool_calls[0]["result"] == result
+
+
+def test_propose_wrappers_only_catch_invalid_target(monkeypatch, seeded: Path) -> None:
+    def value_error(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        raise ValueError("下游普通值错误")
+
+    monkeypatch.setattr(agent_tools_module, "propose_card_existence", value_error)
+    existence_deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded),
+        thread_id="value-existence", round_id="value-existence",
+    )
+    with pytest.raises(ValueError, match="下游普通值错误"):
+        agent_module.propose_card_existence_tool(
+            cast(Any, SimpleNamespace(deps=existence_deps)), "k1", exists_from="t3", rationale="因为",
+        )
+    assert existence_deps.tool_calls == []
+
+    monkeypatch.setattr(agent_tools_module, "propose_time_point_rename", value_error)
+    rename_deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+        thread_id="value-rename", round_id="value-rename",
+    )
+    with pytest.raises(ValueError, match="下游普通值错误"):
+        agent_module.propose_time_point_rename_tool(
+            cast(Any, SimpleNamespace(deps=rename_deps)), "t1", title="改标题", rationale="因为",
+        )
+    assert rename_deps.tool_calls == []
+
+
+def test_existence_wrapper_records_sentinel_literals_and_none_payloads(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded),
+        thread_id="sentinel-existence", round_id="sentinel-existence",
+    )
+    ctx = cast(Any, SimpleNamespace(deps=deps))
+    start = agent_module.propose_card_existence_tool(
+        ctx, "k1", exists_from="origin", rationale="因为",
+    )
+    end = agent_module.propose_card_existence_tool(
+        ctx, "k1", exists_until="forever", rationale="因为",
+    )
+    assert deps.tool_calls[-2]["arguments"]["exists_from"] == "origin"
+    assert deps.tool_calls[-1]["arguments"]["exists_until"] == "forever"
+    assert start["item"]["payload"] == {"exists_from": None}
+    assert end["item"]["payload"] == {"exists_until": None}
+
+
+def test_downstream_append_type_error_is_not_labeled_invalid_target(seeded: Path, monkeypatch) -> None:
+    def boom(*_args, **_kwargs):
+        raise TypeError("Object of type set is not JSON serializable")
+
+    monkeypatch.setattr(agent_tools_module, "append_item", boom)
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+        thread_id="invalid-target", round_id="invalid-target-round",
+    )
+    with pytest.raises(TypeError, match="not JSON serializable") as caught:
+        agent_module.propose_description_change_tool(
+            cast(Any, SimpleNamespace(deps=deps)),
+            {"kind": "concept", "id": "k1"}, "新描述", "因为", at="origin",
+        )
+    assert "invalid_target" not in str(caught.value)
+    assert deps.tool_calls == []
+    assert list_items(seeded) == []
+
+
+def test_registered_propose_tool_does_not_change_work(seeded: Path) -> None:
+    from backend.storage import load_work
+
+    before = load_work(seeded)
+    deps = agent_module.AgentDeps(
+        work=before, now_time_id="t1", focus={}, package=str(seeded),
+        thread_id="propose-no-write", round_id="round-no-write",
+    )
+    result = agent_module.propose_text_change_tool(
+        cast(Any, SimpleNamespace(deps=deps)), "c1", "巡夜", "巡夜改", "测试提议"
+    )
+    assert result["message"] == "已记入清单第 1 条"
+
+    after = load_work(seeded)
+    assert after["revision"] == before["revision"], "注册后的 propose 工具不能 bump 作品 revision"
+    assert after == before, "注册后的 propose 工具不能改动作品任何内容"
+
+
+def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
+    return {
+        "search_text": (agent_module.search_text_tool, {"keyword": "夜"}),
+        "read_chapter": (agent_module.read_chapter_tool, {"chapter_id": "c1"}),
+        "read_setting_card": (agent_module.read_setting_card_tool, {"title_or_id": "k1"}),
+        "read_plan_node": (agent_module.read_plan_node_tool, {"title_or_id": "n1"}),
+        "read_material": (agent_module.read_material_tool, {"title_or_id": "m1"}),
+        "read_card_versions": (agent_module.read_card_versions_tool, {"title_or_id": "k1"}),
+        "read_context_list": (agent_module.read_context_list_tool, {"chapter_id": "c1"}),
+        "propose_text_change": (agent_module.propose_text_change_tool, {
+            "chapter_id": "c1", "anchored_text": "巡夜", "new_text": "改", "rationale": "r",
+        }),
+        "propose_description_change": (agent_module.propose_description_change_tool, {
+            "target": {"type": "plan.node", "id": "n1"},
+            "new_description": "改", "rationale": "r", "at": "origin",
+        }),
+        "read_timeline": (agent_module.read_timeline_tool, {}),
+        "propose_time_point_add": (agent_module.propose_time_point_add_tool, {
+            "parent_id": "sf2", "after_id": "t1", "title": "新增时刻",
+            "description": "说明", "rationale": "r",
+        }),
+        "propose_time_point_move": (agent_module.propose_time_point_move_tool, {
+            "id": "t2", "parent_id": "sf2", "after_id": "t1", "rationale": "r",
+        }),
+        "propose_time_point_rename": (agent_module.propose_time_point_rename_tool, {
+            "id": "t1", "title": "入司夜改", "description": "说明", "rationale": "r",
+        }),
+        "propose_time_point_remove": (agent_module.propose_time_point_remove_tool, {
+            "id": "t2", "rationale": "r",
+        }),
+        "propose_card_existence": (agent_module.propose_card_existence_tool, {
+            "id": "k1", "exists_from": "origin", "exists_until": "t4", "rationale": "r",
+        }),
+        "propose_plan_node_add": (agent_module.propose_plan_node_add_tool, {
+            "line_id": "l1", "parent_id": None, "after_id": "n1", "title": "新增节点",
+            "body": "正文", "rationale": "r",
+        }),
+        "propose_plan_node_remove": (agent_module.propose_plan_node_remove_tool, {
+            "id": "n2", "rationale": "r",
+        }),
+        "propose_plan_node_move": (agent_module.propose_plan_node_move_tool, {
+            "id": "n6", "after_id": "n3", "rationale": "r",
+        }),
+        "propose_relation_add": (agent_module.propose_relation_add_tool, {
+            "a_id": "k1", "b_id": "k2", "type": "同僚", "description": "新关系",
+            "rationale": "r", "directed": False,
+        }),
+        "propose_relation_remove": (agent_module.propose_relation_remove_tool, {
+            "id": "rel1", "rationale": "r",
+        }),
+    }
+
+
+def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, monkeypatch) -> None:
+    """七个工具全都要对得上，不只是被 dispatch 测试跑到的那一个。
+
+    左边是模型看见的注册名（`ToolCallPart.tool_name` 就是它），从生产 agent 真发一轮
+    取；右边是包装函数写进 `tool_call` 表的名字，逐个真调一次取。两边都不抄常量。
+
+    证伪：任一个 `target.tool(fn, name=...)` 去掉 `name=`（吃函数名默认值），这条必须红。
+    """
+    from backend.storage import load_work
+
+    observed: dict[str, list[str]] = {}
+
+    async def stream_function(_messages, agent_info):
+        observed["registered"] = [tool.name for tool in agent_info.function_tools]
+        yield "回答"
+
+    monkeypatch.setattr(agent_module, "configured_model", lambda: __import__(
+        "pydantic_ai.models.function", fromlist=["FunctionModel"]
+    ).FunctionModel(stream_function=stream_function))
+    run_agui_dispatch(seeded, "names-all", "run-names-all", "问")
+
+    recorded: list[str] = []
+    for expected_name, (function, arguments) in _registered_tool_calls().items():
+        deps = agent_module.AgentDeps(
+            work=load_work(seeded), now_time_id="t3", focus={},
+            package=str(seeded), thread_id=f"names-{expected_name}",
+            round_id=f"run-{expected_name}",
+        )
+        function(SimpleNamespace(deps=deps), **arguments)
+        assert len(deps.tool_calls) == 1
+        recorded.append(deps.tool_calls[0]["name"])
+
+    assert len(recorded) == 20
+    assert sorted(observed["registered"]) == sorted(recorded), (
+        f"模型看见的是 {observed['registered']}，落表的是 {recorded}；prd.md §3 按这二十个名字写死了摘要句式"
+    )
+
+
+def test_every_registered_tool_has_a_model_visible_docstring() -> None:
+    class Registry:
+        def __init__(self) -> None:
+            self.functions: list[tuple[str, Any]] = []
+
+        def tool(self, function: Any, *, name: str) -> None:
+            self.functions.append((name, function))
+
+    registry = Registry()
+    agent_module._register_tools(registry)
+    assert registry.functions
+    for name, function in registry.functions:
+        tree = ast.parse(inspect.getsource(function))
+        function_node = next(node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)))
+        assert ast.get_docstring(function_node), f"工具 {name} 没有模型可见说明书"
+
+
+def test_every_registered_tool_has_a_distinct_description() -> None:
+    class Registry:
+        def __init__(self) -> None:
+            self.descriptions: list[tuple[str, str]] = []
+
+        def tool(self, function: Any, *, name: str) -> None:
+            self.descriptions.append((name, inspect.getdoc(function) or ""))
+
+    registry = Registry()
+    agent_module._register_tools(registry)
+    descriptions = registry.descriptions
+    assert len(descriptions) == len({description for _, description in descriptions}), (
+        "重复工具说明：" + ", ".join(
+            f"{left}={right}" for index, (left, description) in enumerate(descriptions)
+            for right, other in descriptions[index + 1:]
+            if description == other
+        )
+    )
+
+
+def test_agent_tool_parameter_contract_comes_from_model_schema(seeded: Path, monkeypatch) -> None:
+    contract = json.loads((Path(__file__).parents[2] / "contracts" / "agent-tools.json").read_text())
+    agent_module._agent = None
+    registered = agent_module._get_agent()._function_toolset.tools
+    observed = {
+        name: list(tool.function_schema.json_schema.get("properties", {}).keys())
+        for name, tool in registered.items()
+    }
+    assert observed == contract, f"模型 schema 是 {observed}，合同文件是 {contract}"
+
+
+def test_recorded_propose_arguments_are_json_and_match_contract(seeded: Path) -> None:
+    contract = json.loads((Path(__file__).parents[2] / "contracts" / "agent-tools.json").read_text())
+    propose_contract = {name: parameters for name, parameters in contract.items()
+                        if name.startswith("propose_")}
+    cases = {name: case for name, case in _registered_tool_calls().items()
+             if name.startswith("propose_")}
+    assert set(cases) == set(propose_contract), (
+        f"合同里的 propose 工具是 {sorted(propose_contract)}，真实调用表是 {sorted(cases)}"
+    )
+
+    for name, parameters in propose_contract.items():
+        function, arguments = cases[name]
+        deps = agent_module.AgentDeps(
+            work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded),
+            thread_id=f"arguments-{name}", round_id=f"arguments-{name}",
+        )
+        function(SimpleNamespace(deps=deps), **arguments)
+        assert len(deps.tool_calls) == 1
+        recorded = deps.tool_calls[0]["arguments"]
+        json.dumps(recorded, ensure_ascii=False)
+        assert set(recorded) == set(parameters), (
+            f"{name} 落表参数是 {sorted(recorded)}，合同参数是 {sorted(parameters)}"
+        )
+
+
+def test_recorded_structure_tool_call_survives_save_round(seeded: Path) -> None:
+    contract = json.loads((Path(__file__).parents[2] / "contracts" / "agent-tools.json").read_text())
+    function, arguments = _registered_tool_calls()["propose_time_point_add"]
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded),
+        thread_id="serializable-structure", round_id="serializable-structure-round",
+    )
+    function(SimpleNamespace(deps=deps), **arguments)
+    save_round(
+        seeded, thread_id=deps.thread_id, round_id=deps.round_id, focus={},
+        user_message="新增一个时刻", context_text="", messages=[], tool_calls=deps.tool_calls,
+    )
+
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        assert conn.execute("SELECT COUNT(*) FROM thread WHERE id=?", (deps.thread_id,)).fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM round WHERE id=?", (deps.round_id,)).fetchone()[0] == 1
+        row = conn.execute(
+            "SELECT arguments_json FROM tool_call WHERE round_id=?", (deps.round_id,)
+        ).fetchone()
+        assert row is not None
+        assert conn.execute("SELECT COUNT(*) FROM tool_call WHERE round_id=?", (deps.round_id,)).fetchone()[0] == 1
+    assert set(json.loads(row[0])) == set(contract["propose_time_point_add"])
+
+
+def test_agent_tool_parameter_contract_catches_m4b_args_drift(seeded: Path) -> None:
+    contract = json.loads((Path(__file__).parents[2] / "contracts" / "agent-tools.json").read_text())
+    cases = {"read_plan_node": (agent_module.read_plan_node_tool, {"title_or_id": "p1"}),
+             "read_material": (agent_module.read_material_tool, {"title_or_id": "m1"})}
+    for name, (function, arguments) in cases.items():
+        deps = agent_module.AgentDeps(
+            work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+            thread_id="schema-contract", round_id="schema-contract",
+        )
+        function(SimpleNamespace(deps=deps), **arguments)  # type: ignore[arg-type]
+        assert list(deps.tool_calls[-1]["arguments"]) == contract[name]
+
+
+async def _capture_dispatch_messages(
+    package: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    context_text: str,
+    focus: dict[str, str],
+) -> str:
+    observed: dict[str, object] = {}
+
+    async def stream_function(messages, _agent_info):
+        observed["messages"] = messages
+        yield "回答"
+
+    monkeypatch.setattr(agent_module, "configured_model", lambda: __import__(
+        "pydantic_ai.models.function", fromlist=["FunctionModel"]
+    ).FunctionModel(stream_function=stream_function))
+    body = json.dumps({
+        "threadId": "focus-thread", "runId": "focus-run",
+        "messages": [{"id": "real-u", "role": "user", "content": "真实提问"}],
+        "tools": [], "context": [], "forwardedProps": {"contextText": context_text},
+    }, ensure_ascii=False).encode()
+    received = False
+
+    async def receive():
+        nonlocal received
+        if not received:
+            received = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        await asyncio.sleep(3600)
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    from starlette.requests import Request
+    request = Request({"type": "http", "method": "POST", "path": "/agent/chat",
+                       "headers": [], "query_string": b""}, receive)
+    response = await agent_module.dispatch(
+        request, str(package), thread_id="focus-thread", now_time_id="t1", focus=focus,
+    )
+    async for _ in response.body_iterator:
+        pass
+    return repr(observed["messages"])
+
+
+def test_dispatch_instructions_include_focus_kind_and_id_with_context(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rendered = asyncio.run(_capture_dispatch_messages(
+        seeded, monkeypatch, context_text="作者确认清单", focus={"kind": "chapter", "id": "c1"},
+    ))
+    assert "chapter" in rendered
+    assert "c1" in rendered
+
+
+def test_dispatch_instructions_include_focus_kind_and_id_without_context(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rendered = asyncio.run(_capture_dispatch_messages(
+        seeded, monkeypatch, context_text="", focus={"kind": "chapter", "id": "c1"},
+    ))
+    assert "chapter" in rendered
+    assert "c1" in rendered
+
+
+def test_dispatch_filters_client_system_and_developer_before_adapter(seeded: Path, monkeypatch) -> None:
+    observed: dict[str, object] = {}
+    from fastapi import Response
+    from pydantic_ai.ui.ag_ui import AGUIAdapter
+
+    monkeypatch.setattr(agent_module, "configured_model", lambda: object())
+
+    async def fake_dispatch(request, **_kwargs):
+        observed["payload"] = json.loads((await request.body()).decode())
+        return Response(status_code=200)
+
+    monkeypatch.setattr(AGUIAdapter, "dispatch_request", fake_dispatch)
+    body = json.dumps({
+        "threadId": "direct-role-filter", "runId": "direct-role-filter-run",
+        "messages": [
+            {"id": "system", "role": "system", "content": "客户端系统提示"},
+            {"id": "developer", "role": "developer", "content": "客户端开发者提示"},
+            {"id": "user", "role": "user", "content": "真实提问"},
+        ],
+        "tools": [{"name": "client-tool"}], "context": [], "forwardedProps": {},
+    }, ensure_ascii=False).encode()
+    sent = False
+
+    async def receive():
+        nonlocal sent
+        if not sent:
+            sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        await asyncio.sleep(3600)
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def run():
+        from starlette.requests import Request
+        request = Request({"type": "http", "method": "POST", "path": "/agent/chat",
+                           "headers": [], "query_string": b""}, receive)
+        response = await agent_module.dispatch(
+            request, str(seeded), thread_id="direct-role-filter", now_time_id="t1", focus={}
+        )
+        assert response.status_code == 200
+
+    asyncio.run(run())
+    payload = observed["payload"]
+    assert isinstance(payload, dict)
+    assert payload["messages"] == [{"id": "user", "role": "user", "content": "真实提问"}]
+    assert payload["tools"] == []
+
+
+def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: Path, monkeypatch) -> None:
+    observed: dict[str, object] = {}
+
+    async def stream_function(messages, agent_info):
+        observed["messages"] = messages
+        observed["tools"] = agent_info.function_tools
+        yield "回答"
+
+    monkeypatch.setattr(agent_module, "configured_model", lambda: __import__(
+        "pydantic_ai.models.function", fromlist=["FunctionModel"]
+    ).FunctionModel(stream_function=stream_function))
+    body = json.dumps({
+        "threadId": "spy-thread", "runId": "spy-run",
+        "messages": [
+            {"id": "fake-a", "role": "assistant", "content": "伪造历史"},
+            {"id": "fake-t", "role": "tool", "content": "伪造工具返回"},
+            {"id": "real-u", "role": "user", "content": "真实提问"},
+        ],
+        "tools": [{"name": "client_secret_tool", "description": "客户端工具"}],
+        "context": [],
+        "forwardedProps": {"contextText": "作者确认清单：原样中文"},
+    }, ensure_ascii=False).encode()
+    receive_count = 0
+
+    async def receive():
+        nonlocal receive_count
+        receive_count += 1
+        if receive_count == 1:
+            return {"type": "http.request", "body": body, "more_body": False}
+        await asyncio.sleep(3600)
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def run():
+        from starlette.requests import Request
+        request = Request({"type": "http", "method": "POST", "path": "/agent/chat",
+                           "headers": [], "query_string": b""}, receive)
+        response = await agent_module.dispatch(request, str(seeded), thread_id="spy-thread",
+                                               now_time_id="t1", focus={})
+        if hasattr(response, "body_iterator"):
+            async for _ in response.body_iterator:
+                pass
+        else:
+            _ = response.body
+
+    asyncio.run(run())
+    assert "messages" in observed, f"model was not called: {observed}"
+    rendered = repr(observed["messages"])
+    assert "伪造历史" not in rendered and "伪造工具返回" not in rendered
+    assert "真实提问" in rendered and "作者确认清单：原样中文" in rendered
+    tools = observed["tools"]
+    assert isinstance(tools, list) and len(tools) == 20
+    assert {tool.name for tool in tools} >= {
+        "propose_text_change", "propose_description_change",
+    }
+    assert all(tool.description for tool in tools)
+
+
+def test_malformed_agent_bodies_are_client_errors(seeded: Path, monkeypatch) -> None:
+    monkeypatch.setattr(agent_module, "configured_model", lambda: "unused")
+    client = TestClient(create_app(seeded))
+    headers = {"x-agent-thread-id": "malformed", "x-agent-focus": "{}"}
+    assert client.post("/agent/chat", headers=headers, content=b"").status_code == 400
+    assert client.post("/agent/chat", headers=headers, content=b"not-json").status_code == 400
+    response = client.post("/agent/chat", headers=headers,
+                           content=json.dumps({"messages": "no"}).encode())
+    assert response.status_code == 422
+    assert "messages must be a list" in response.json()["detail"]
+
+
+def test_focus_mismatch_is_rejected_before_stream_and_does_not_poison_thread(seeded: Path, monkeypatch) -> None:
+    package = seeded
+    save_round(package, thread_id="t", round_id="first", focus={"id": "c1"}, user_message="q",
+               context_text="", messages=[], tool_calls=[])
+    monkeypatch.setattr(agent_module, "configured_model", lambda: "unused")
+    client = TestClient(create_app(package))
+    response = client.post("/agent/chat", headers={"x-agent-thread-id": "t",
+                            "x-agent-focus": json.dumps({"id": "c2"})},
+                           content=json.dumps({"messages": [{"role": "user", "content": "q2"}]}).encode())
+    assert response.status_code == 409
+    with sqlite3.connect(package / "collab.sqlite3") as conn:
+        assert conn.execute("SELECT count(*) FROM round WHERE thread_id='t'").fetchone()[0] == 1
+
+
+def test_matching_focus_header_is_used_for_the_existing_thread(seeded: Path, monkeypatch) -> None:
+    save_round(seeded, thread_id="header-focus", round_id="first", focus={"id": "c1"},
+               user_message="q", context_text="", messages=[], tool_calls=[])
+    monkeypatch.setattr(agent_module, "configured_model", lambda: TestModel())
+    response = TestClient(create_app(seeded)).post(
+        "/agent/chat?focus=%7B%22id%22%3A%22c2%22%7D",
+        headers={"x-agent-thread-id": "header-focus", "x-agent-focus": json.dumps({"id": "c1"})},
+        content=json.dumps({"threadId": "header-focus", "runId": "header-focus-run",
+                           "messages": [{"id": "header-focus-msg", "role": "user", "content": "q2"}],
+                           "tools": [], "context": [], "forwardedProps": {}}).encode(),
+    )
+    assert response.status_code == 200, response.text
+
+
+def test_now_time_header_reaches_a_real_read_tool(seeded: Path, monkeypatch) -> None:
+    monkeypatch.setattr(agent_module, "configured_model", lambda: TestModel(call_tools=["search_text"]))
+    response = TestClient(create_app(seeded)).post(
+        "/agent/chat?nowTimeId=t2",
+        headers={"x-agent-thread-id": "header-now", "x-agent-focus": "{}",
+                 "x-agent-now-time-id": "t1"},
+        content=json.dumps({"threadId": "header-now", "runId": "header-now-run",
+                           "messages": [{"id": "header-now-msg", "role": "user", "content": "找夜"}],
+                           "tools": [], "context": [], "forwardedProps": {}}).encode(),
+    )
+    assert response.status_code == 200, response.text
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        row = conn.execute(
+            "SELECT result_json FROM tool_call WHERE round_id != '' ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+    assert row is not None
+    result = json.loads(row[0])
+    assert result["now"] == {"id": "t1", "title": "入司夜", "order": 2}
+
+
+def test_server_history_is_loaded_in_chronological_order_and_sent_to_model(
+    seeded: Path, monkeypatch,
+) -> None:
+    save_round(seeded, thread_id="history", round_id="r1", focus={}, user_message="第一问",
+               context_text="", messages=[
+                   ModelRequest(parts=[UserPromptPart(content="第一问")]),
+                   ModelResponse(parts=[TextPart(content="第一答")]),
+               ], tool_calls=[])
+    save_round(seeded, thread_id="history", round_id="r2", focus={}, user_message="第二问",
+               context_text="", messages=[
+                   ModelRequest(parts=[UserPromptPart(content="第二问")]),
+                   ModelResponse(parts=[TextPart(content="第二答")]),
+               ], tool_calls=[])
+    observed: dict[str, object] = {}
+
+    async def stream_function(messages, _agent_info):
+        observed["messages"] = messages
+        yield "第三答"
+
+    function_model = __import__(
+        "pydantic_ai.models.function", fromlist=["FunctionModel"]
+    ).FunctionModel(stream_function=stream_function)
+    monkeypatch.setattr(agent_module, "configured_model", lambda: function_model)
+    run_agui_dispatch(seeded, "history", "r3", "第三问")
+    rendered = repr(observed["messages"])
+    assert rendered.index("第一问") < rendered.index("第一答")
+    assert rendered.index("第一答") < rendered.index("第二问")
+    assert rendered.index("第二问") < rendered.index("第二答")
+    assert rendered.index("第二答") < rendered.index("第三问")
+
+
+def test_thread_focus_is_immutable_and_each_round_keeps_focus(tmp_path: Path) -> None:
+    package = tmp_path / "book.navelstar"
+    package.mkdir()
+    save_round(package, thread_id="t", round_id="r1", focus={"id": "c1"}, user_message="q1",
+               context_text="", messages=[], tool_calls=[])
+    with pytest.raises(Exception, match="focus"):
+        save_round(package, thread_id="t", round_id="r2", focus={"id": "c2"}, user_message="q2",
+                   context_text="", messages=[], tool_calls=[])
+    with sqlite3.connect(package / "collab.sqlite3") as conn:
+        assert conn.execute("SELECT focus_json FROM round WHERE id='r1'").fetchone()[0] == '{"id": "c1"}'
+
+
+def test_collaboration_records_are_outside_work_database(tmp_path: Path) -> None:
+    package = tmp_path / "book.navelstar"
+    package.mkdir()
+    save_round(package, thread_id="t", round_id="r", focus={"id": "c"}, user_message="q",
+               context_text="context", messages=[], tool_calls=[{"name": "x", "arguments": {}, "result": {"ok": True}}])
+    assert load_history(package, "t") == []
+    with sqlite3.connect(package / "collab.sqlite3") as conn:
+        assert {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")} >= {
+            "thread", "round", "context_snapshot", "tool_call",
+        }

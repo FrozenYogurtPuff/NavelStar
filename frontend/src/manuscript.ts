@@ -1,3 +1,6 @@
+import type { TextEdit } from "./findReplace";
+import type { ManuscriptSelection } from "./types";
+
 export type ManuscriptParagraphRange = {
   index: number;
   from: number;
@@ -30,19 +33,57 @@ export function defaultBeatColor(index: number): string {
   return DEFAULT_BEAT_COLORS[index % DEFAULT_BEAT_COLORS.length];
 }
 
-export function paragraphs(text: string): string[] {
-  if (!text.trim()) return ["（这一章还没有正文。）"];
-  return text.split(/\n\s*\n+/);
+/**
+ * 「一段」的切法：**空行分段**（两个换行之间只夹空白）。
+ *
+ * 正文那一层报的 `ManuscriptSelection.paragraphIndex` 和底栏引用条上「光标所在那一段」
+ * 读的是这同一刀——两处各切一次，迟早有一处先学会别的切法，然后引用条印的那一段和
+ * `paragraphIndex` 指的那一段对不上。
+ *
+ * （和下面 `manuscriptParagraphRanges` 不是同一个切法：那一个是「一个 Enter 就是新的一段」，
+ * 给节拍范围按段吸附用；这一个是 `paragraphIndex` 从来就用的那一个，原样搬出来，没改。）
+ */
+const PARAGRAPH_BREAK = /\n\s*\n/;
+
+/** `offset` 落在第几段（从 0 数）。`PlainTextManuscript` 报 `paragraphIndex` 用的就是它。 */
+export function paragraphIndexAt(text: string, offset: number): number {
+  return Math.max(0, text.slice(0, offset).split(PARAGRAPH_BREAK).length - 1);
 }
 
-/** Paragraphs are separated by one or more blank logical lines. */
+/**
+ * 底栏引用条引用的是哪一段字——**这一轮送给 AI 的「当前选区」也是它**。
+ *
+ * 作者 2026-09-12：「当用户点击文本位置、或选择文本后，下方输入框上方应有小引用部分显示
+ * 已经引用的文本段落」。所以两支：
+ *
+ * - **选中了一段** → 就是那段字，原样（和从前送的一模一样，不压空白、不裁）；
+ * - **只点了一个位置**（光标，`text` 是空串）→ 光标所在的那一段，切法是上面那一刀；首尾
+ *   空白去掉（段首的缩进空格不算内容）。
+ *
+ * 没有选区 → 空串。**这个函数是唯一的一处**：`VariantAWrite` 的 `useContextList` 拿它填
+ * 「当前选区」，引用条再从清单里原样读回来（`contextList.ts` 的 `selectionQuote`），屏幕
+ * 上那一条和请求体里那一段因此是同一个值，不是两边各算一份。
+ */
+export function quotedText(text: string, selection: ManuscriptSelection | null): string {
+  if (selection === null) return "";
+  if (selection.text !== "") return selection.text;
+  const index = paragraphIndexAt(text, selection.from);
+  return (text.split(PARAGRAPH_BREAK)[index] ?? "").trim();
+}
+
+export function paragraphs(text: string): string[] {
+  if (!text.trim()) return ["（这一章还没有正文。）"];
+  return text.split(/\n\s*/);
+}
+
+/** Paragraphs are separated by a line break. One Enter starts a new one. */
 export function manuscriptParagraphRanges(
   text: string,
 ): ManuscriptParagraphRange[] {
   if (text.length === 0) return [];
 
   const ranges: ManuscriptParagraphRange[] = [];
-  const separator = /\n(?:[\t ]*\n)+/g;
+  const separator = /\n(?:[\t ]*\n)*/g;
   let from = 0;
   let match = separator.exec(text);
 
@@ -173,6 +214,73 @@ export function remapBeatRangesAfterTextChange(
   });
   const aligned = alignBeatRangesToParagraphs(nextText, remappable);
 
+  return Object.fromEntries(
+    beats.map((beat) => [
+      beat.id,
+      currentRanges[beat.id] === null ? null : (aligned[beat.id] ?? null),
+    ]),
+  );
+}
+
+/**
+ * 一次**散点**改动之后的节拍范围。上面那一个的姊妹，用在已经知道「改了哪几处」的
+ * 时候——今天只有一处来路：章内查找的「替换」与「全部替换」。
+ *
+ * **为什么不能用上面那一个。** `remapBeatRangesAfterTextChange` 求的是公共前缀与
+ * 公共后缀，中间**当成一次连续改动**，落在里面的偏移一律塌到区间边界上。作者敲字
+ * 时这个模型是对的（改动本来就只有一处）；「全部替换」不是：第 1 段和第 40 段各换
+ * 一处，改动区间就横跨 1 到 40，**中间每一条节拍范围的起止都会被塌到两端**，再经
+ * `alignBeatRangesToParagraphs` 一吸附，一条本来只圈着第 20 段的范围会张开成 1 到
+ * 40 段。作者按一次「全部替换」，整章的节拍标记静默作废，屏幕上什么都不说。
+ *
+ * 这里不猜：每一处替换的位置和长度差都是现成的，一条范围端点的位移量就等于**所有
+ * 结束位置在它之前的替换**的长度差之和——精确，不是近似。
+ *
+ * **端点跨在某一处替换中间时的规矩：把整处替换算进这条范围里**（起点退到替换的开
+ * 头，终点推到替换的结尾）。这样两边都不会把一处替换切成两半分给两条范围，而不变
+ * 式「替换前后，每一条节拍范围圈住的正文在语义上还是同一段」也就守得住。它今天走
+ * 不到：查找框是一行输入，命中里不会有换行，所以一处命中整个落在一个段落里，而节
+ * 拍范围的端点都在段落边界上。规矩写在这里是为了它哪天走到时不用现编。
+ *
+ * 末尾照样过一遍 `alignBeatRangesToParagraphs`，和上面那一个一样：范围按整段吸附
+ * 是这个项目里节拍范围的形状，替换的正文里带了换行时也得还是这个形状。
+ */
+export function shiftBeatRangesAcrossEdits(
+  nextText: string,
+  edits: readonly TextEdit[],
+  beats: readonly OffsetRange[],
+  currentRanges: Readonly<
+    Record<string, { start: number; end: number } | null>
+  >,
+): Record<string, { start: number; end: number } | null> {
+  const shifted = (offset: number, association: -1 | 1) => {
+    let shift = 0;
+    for (const edit of edits) {
+      if (edit.end <= offset) {
+        shift += edit.text.length - (edit.end - edit.start);
+        continue;
+      }
+      if (edit.start >= offset) break;
+      return association < 0
+        ? edit.start + shift
+        : edit.start + shift + edit.text.length;
+    }
+    return offset + shift;
+  };
+
+  const moved = beats.flatMap((beat) => {
+    const current = currentRanges[beat.id];
+    if (current === null) return [];
+    const range = current ?? { start: beat.start, end: beat.end };
+    return [
+      {
+        id: beat.id,
+        start: shifted(range.start, -1),
+        end: shifted(range.end, 1),
+      },
+    ];
+  });
+  const aligned = alignBeatRangesToParagraphs(nextText, moved);
   return Object.fromEntries(
     beats.map((beat) => [
       beat.id,

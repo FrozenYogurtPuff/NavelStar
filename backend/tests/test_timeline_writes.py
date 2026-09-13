@@ -8,7 +8,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.app import TimeNodePatch, create_app
-from backend.storage import PackageError, load_work
+from backend.projection import project
+from backend.storage import PackageError, connect, load_work
 from backend.timeline import (
     create_time_node,
     delete_time_node,
@@ -148,6 +149,93 @@ def test_delete_impact_and_cleared_ids_are_accurate(seeded: Path) -> None:
         "chapters": ["c1"],
         "cards": ["relation:rel2"],
     }
+
+
+def test_delete_time_node_clears_card_existence_bounds(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    assert client.patch("/cards/concept/k1/existence", json={"existsUntil": "t1"}).status_code == 200
+    assert client.patch("/cards/relation/rel2/existence", json={"existsFrom": "t1"}).status_code == 200
+
+    result = delete_time_node(seeded, "t1")
+    assert result["deleted"] == ["t1"]
+    work = load_work(seeded)
+    remaining_points = [node["id"] for node in work["timeNodes"] if node["kind"] == "point"]
+    concept = next(card for card in work["concepts"] if card["id"] == "k1")
+    relation = next(card for card in work["relations"] if card["id"] == "rel2")
+    for time_id in [None, *remaining_points]:
+        assert project(work, concept, time_id)["state"] == "active"
+        assert project(work, relation, time_id)["state"] == "active"
+
+    with connect(seeded) as conn:
+        dangling = conn.execute(
+            """SELECT COUNT(*) FROM concept WHERE exists_from='t1' OR exists_until='t1'
+               UNION ALL SELECT COUNT(*) FROM relation WHERE exists_from='t1' OR exists_until='t1'"""
+        ).fetchall()
+    assert sum(row[0] for row in dangling) == 0
+
+
+def test_delete_time_node_clears_card_snapshots(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    card_id = "k1"
+    assert client.put(f"/cards/concept/{card_id}/text", json={"timePointId": "t1", "text": "已删除时刻的快照"}).status_code == 200
+
+    delete_time_node(seeded, "t1")
+    work = load_work(seeded)
+    with connect(seeded) as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) FROM card_snapshot WHERE time_point_id=?", ("t1",)
+        ).fetchone()[0] == 0
+    card = next(item for item in work["concepts"] if item["id"] == card_id)
+    remaining_points = [node["id"] for node in work["timeNodes"] if node["kind"] == "point"]
+    for time_id in [None, *remaining_points]:
+        assert project(work, card, time_id).get("text") != "已删除时刻的快照"
+
+
+def test_delete_time_node_does_not_clear_surviving_card_data(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    assert client.patch("/cards/concept/k5/existence", json={"existsFrom": "t3"}).status_code == 200
+    assert client.put(
+        "/cards/concept/k5/text", json={"timePointId": "t3", "text": "幸存时刻的快照"}
+    ).status_code == 200
+    delete_time_node(seeded, "t1")
+
+    work = load_work(seeded)
+    concept = next(card for card in work["concepts"] if card["id"] == "k5")
+    assert concept["existsFrom"] == "t3"
+    assert concept["snapshots"]["t3"] == "幸存时刻的快照"
+
+
+def test_uncovered_time_node_routes_round_trip(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    patched = client.patch("/time-nodes/t2", json={"title": "改过的点", "description": "保留描述"})
+    assert patched.status_code == 200
+    assert next(node for node in load_work(seeded)["timeNodes"] if node["id"] == "t2")["title"] == "改过的点"
+    moved = client.put("/time-nodes/t2/location", json={"parentId": "sf3", "orderedSiblingIds": ["t3", "t4", "t5", "t2"]})
+    assert moved.status_code == 200
+    dissolved = client.post("/time-nodes/sf3/dissolve")
+    assert dissolved.status_code == 200
+    assert "sf3" not in {node["id"] for node in load_work(seeded)["timeNodes"]}
+
+
+def test_new_empty_folder_survives_write_and_fresh_app_read(seeded: Path) -> None:
+    folder_id = "01J8Z3N6A7B8C9D0E1F2G3H4K7"
+    payload = {
+        "id": folder_id,
+        "kind": "folder",
+        "parentId": None,
+        "position": 0,
+        "title": "空目录",
+        "description": "",
+    }
+    writer = TestClient(create_app(seeded))
+    response = writer.post("/time-nodes", json=payload)
+    assert response.status_code == 200, response.text
+
+    reader = TestClient(create_app(seeded))
+    work = reader.get("/work").json()
+    folder = next(node for node in work["timeNodes"] if node["id"] == folder_id)
+    assert folder["kind"] == "folder"
+    assert [node for node in work["timeNodes"] if node["parentId"] == folder_id] == []
 
 
 def test_http_contract_and_duplicate_id(seeded: Path) -> None:

@@ -1,14 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 import { work } from "./fixture";
+import { manuscriptCharacterCount } from "./manuscript";
 import {
   buildCardEntry,
   buildContextList,
+  buildOutlineEntry,
   contextSections,
   renderContextList,
   type ContextEntry,
   type ContextList,
 } from "./contextList";
-import type { Work } from "./types";
+import type { Chapter, Tensed, Volume, Work } from "./types";
 
 const AT_C8 = { chapterId: "c8", beatId: null };
 const AT_C3_B5 = { chapterId: "c3", beatId: "b5" };
@@ -25,6 +27,36 @@ function idsOf(list: ContextList, id: string): string[] {
 /** Every entry in the list, in send order. */
 function allEntries(list: ContextList): ContextEntry[] {
   return list.sections.flatMap((section) => section.entries);
+}
+
+/** 计划那一段里的卷纲 / 章纲两行，按它们送出去的顺序。 */
+function outlineRows(list: ContextList): ContextEntry[] {
+  return sectionOf(list, "plan").entries.filter(
+    (entry) => entry.detail.kind === "outline",
+  );
+}
+
+const volumeOutline = (id: string) =>
+  work.volumes.find((volume) => volume.id === id)!.outline;
+const chapterOutline = (id: string) =>
+  work.chapters.find((chapter) => chapter.id === id)!.outline;
+/**
+ * 纲目的字数，用和产品代码一样的那把尺（`/\s/g`，不算空白）。
+ *
+ * 今天这几份纲目里一个空白都没有，所以这个值和 `.length` 一模一样——原来这里写的
+ * 就是 `.length`。换成同一把尺不是为了改数，是为了以后有人往纲目里敲一个换行时，
+ * 期望值跟着 `contextList.ts` 一起动，而不是留一条恰好还对着的巧合。
+ */
+const outlineWords = (text: string) =>
+  manuscriptCharacterCount(text, 0, text.length);
+
+/** 送出去的正文里，一个小标题底下到下一个小标题之前的那一段。 */
+function blockOf(sent: string, heading: string): string {
+  const at = sent.indexOf(heading);
+  expect(at).toBeGreaterThanOrEqual(0);
+  const rest = sent.slice(at + heading.length);
+  const next = rest.search(/\n【/);
+  return heading + (next === -1 ? rest : rest.slice(0, next));
 }
 
 describe("buildContextList · 五个区", () => {
@@ -96,17 +128,63 @@ describe("② 计划", () => {
     ).toBe(false);
   });
 
-  it("leaves 卷纲 and 章纲 as placeholders that are never sent", () => {
-    const list = buildContextList(work, { at: AT_C8 }, "t5");
-    const outline = sectionOf(list, "plan").entries.filter(
-      (entry) => entry.detail.kind === "outline",
-    );
+  it("gives 卷纲 and 章纲 a row each, and the id carries which 卷 / 章 it is", () => {
+    const list = buildContextList(work, { at: AT_C1 }, "t1");
+    const outline = outlineRows(list);
+    // 不是固定的 `plan:outline:chapter`：「＋ 添加大纲」要能加**别的**卷、别的章的
+    // 纲目，而手动加入整个是靠 id 认目标的，固定 id 会让第二条把第一条顶掉。
     expect(outline.map((entry) => entry.id)).toEqual([
-      "plan:outline:volume",
-      "plan:outline:chapter",
+      "plan:outline:volume:v1",
+      "plan:outline:chapter:c1",
     ]);
-    expect(outline.every((entry) => !entry.available)).toBe(true);
-    expect(renderContextList(list)).not.toContain("章纲");
+    expect(outline.map((entry) => entry.detail)).toEqual([
+      { kind: "outline", scope: "volume", volumeId: "v1", body: volumeOutline("v1") },
+      { kind: "outline", scope: "chapter", chapterId: "c1", body: chapterOutline("c1") },
+    ]);
+  });
+
+  it("keeps an unwritten 纲目 visible but unavailable", () => {
+    // 卷二与第八章都还没写纲目。清单仍显示「还没写」，但不能勾选发送空正文。
+    const empty = outlineRows(buildContextList(work, { at: AT_C8 }, "t5"));
+    expect(
+      empty.map((entry) => [entry.id, entry.badge, entry.included, entry.available]),
+    ).toEqual([
+      ["plan:outline:volume:v2", "还没写", false, false],
+      ["plan:outline:chapter:c8", "还没写", false, false],
+    ]);
+
+    const written = outlineRows(buildContextList(work, { at: AT_C1 }, "t1"));
+    expect(
+      written.map((entry) => [entry.badge, entry.included, entry.available]),
+    ).toEqual([
+      [`${outlineWords(volumeOutline("v1"))} 字`, true, true],
+      [`${outlineWords(chapterOutline("c1"))} 字`, true, true],
+    ]);
+
+    const manuallyExcluded = buildOutlineEntry(work, "chapter", "c1", { included: false });
+    expect(manuallyExcluded).toMatchObject({ included: false, available: true });
+  });
+
+  /**
+   * 08-21 的验收：纲目必须以「安排」的身份到模型手上，不是「已发生的正文」。
+   *
+   * 落在「这一段的安排」那一段、标题写着卷纲 / 章纲，就是那个标记；这条钉的是它
+   * **没有**同时漏进「正文」那一段——一旦漏了，模型会把作者的安排当成已经写完的字
+   * 接着往下写。
+   */
+  it("sends 纲目 as 安排, never inside 【正文】", () => {
+    const list = buildContextList(work, { at: AT_C1 }, "t1");
+    const sent = renderContextList(list);
+    const body = chapterOutline("c1");
+    // 空的纲目根本不发，那样这条测试是白绿的。
+    expect(body).not.toBe("");
+
+    const plan = blockOf(sent, "【这一段的安排");
+    const text = blockOf(sent, "【正文】");
+    expect(plan).toContain(`c1 · 章纲 · 第1章 入司 —— ${body}`);
+    expect(plan).toContain(`v1 · 卷纲 · 卷一 · 青绫 —— ${volumeOutline("v1")}`);
+    expect(text).not.toContain(body);
+    expect(text).not.toContain(volumeOutline("v1"));
   });
 });
 
@@ -116,8 +194,8 @@ describe("③ 关联正文", () => {
     const first = sectionOf(list, "text").entries[0];
     expect(first.id).toBe("text:c3");
     expect(first.included).toBe(true);
-    expect(first.badge).toBe("303 字");
-    expect(first.detail).toMatchObject({ kind: "chapter", current: true, words: 303 });
+    expect(first.badge).toBe("291 字");
+    expect(first.detail).toMatchObject({ kind: "chapter", current: true, words: 291 });
   });
 
   it("marks which 节拍 the selection fell in", () => {
@@ -126,23 +204,51 @@ describe("③ 关联正文", () => {
       beatTitle: "未拆的信",
     });
     expect(renderContextList(list)).toContain(
-      "第三章 青绫纸（当前章，选区在「未拆的信」）",
+      "第3章 青绫纸（当前章，选区在 b5「未拆的信」）",
     );
   });
 
+  it("uses the narrative number and 未命名 for an empty chapter title", () => {
+    const nameless: Work = {
+      ...work,
+      chapters: work.chapters.map((chapter) =>
+        chapter.id === "c3" ? { ...chapter, title: "" } : chapter,
+      ),
+    };
+    const entry = sectionOf(
+      buildContextList(nameless, { at: AT_C3_B5 }, "t3"),
+      "text",
+    ).entries[0];
+
+    expect(entry.title).toBe("第3章 未命名（当前章）");
+    expect(entry.sendTitle).toBe("第3章 未命名");
+  });
+
   it("fills backwards a chapter at a time and stops at the budget", () => {
-    // 第三章 303 字 fits under 310; 第二章 would take it to 316, which does not.
-    // The budget is spelled out here because a chapter's word count is derived
-    // from its text — the backend computes it and never stores it — and the
-    // sample book's text is far shorter than the book it stands for.
+    // 第三章 291 字进得来，第二章会把它推到 304，超了。
+    //
+    // ~~第三章 303 字 fits under 310; 第二章 would take it to 316, which does not.~~
+    // 2026-09-10 前后端把字数口径统一到「不数空白」（`/\s/g`，对上
+    // `backend/text_metrics.py` 的 `manuscript_character_count`）之后，这三章从
+    // 303 / 13 / 14 变成 291 / 13 / 14，累计从 303 / 316 / 330 变成 291 / 304 / 318。
+    // **原来那个 310 是挑在 303 和 316 中间的，换尺之后它落到了 291 和 304 的外面**：
+    // 291 + 13 = 304 ≤ 310，第二章会被悄悄收进来，底下「不入选 / 理由是超预算 /
+    // 还剩 1 章」三条会一起翻面。所以预算跟着挪进 [291, 303]，取 300。
+    // （实测：只改数字不改预算跑一次，这一条当场红在上面那句 `toEqual` 上——
+    // `expected [ 'text:c3', 'text:c2', 'text:c1' ] to deeply equal
+    // [ 'text:c3', 'text:c2' ]`；同一个 310 在「leaves out anything unticked」那条
+    // 里也红了。）
+    //
+    // 预算写死在这里的原因照旧：一章的字数是从正文推出来的——后端算，从不存——而
+    // 样书的正文比它代表的那本书短得多。
     const list = buildContextList(work, { at: AT_C3_B5 }, "t3", {
-      wordBudget: 310,
+      wordBudget: 300,
     });
     const text = sectionOf(list, "text");
     expect(text.entries.map((entry) => entry.id)).toEqual(["text:c3", "text:c2"]);
     expect(text.entries[1].included).toBe(false);
     expect(text.entries[1].reason).toBe("超出字数预算");
-    expect(text.hint).toBe("约 303 字");
+    expect(text.hint).toBe("约 291 字");
     expect(text.more).toBe(1);
   });
 
@@ -151,7 +257,7 @@ describe("③ 关联正文", () => {
     const text = sectionOf(list, "text");
     expect(text.entries.filter((entry) => entry.included).map((entry) => entry.id))
       .toEqual(["text:c3", "text:c2", "text:c1"]);
-    expect(text.hint).toBe("约 330 字");
+    expect(text.hint).toBe("约 318 字");
   });
 
   it("gives each chapter its own entry so one can be dropped alone", () => {
@@ -259,6 +365,33 @@ describe("⑤ 关联资料", () => {
     expect(idsOf(list, "material")).toEqual(["material:m2"]);
     expect(sectionOf(list, "material").more).toBe(1);
   });
+
+  it("同分的资料按 position 排，不按 materials 数组的下标", () => {
+    // 两张卡的标题都不沾正在写的这一段，「什么时候用」也空着，双双 0 分——排序落到
+    // 第二键上。它们**确实同分**由这条用例自己证：数组顺序一个字没动，只把 position
+    // 对调，出来的次序就跟着翻了个个儿；分数要是不一样，第一键早把结果定死了，翻不动。
+    //
+    // 数组下标和 position 分家在真实包里不难出现：后端删一张、重排一次
+    // （`materials.py` 会把 position 压回稠密唯一的 0..n-1），下标就跟 position 对不
+    // 上了。两端商量好看的是 position——后端 `context_list.py` 的第二键就是它。
+    const mA = { id: "m8", title: "魏博进奏院杂录", useWhen: "", body: "甲的正文" };
+    const mB = { id: "m9", title: "河朔驿路里程记", useWhen: "", body: "乙的正文" };
+    /** 数组顺序固定成 [mB, mA]，只有 position 在动。 */
+    const arranged = (positionOfA: number): Work => ({
+      ...work,
+      materials: [
+        { ...mB, position: 1 - positionOfA },
+        { ...mA, position: positionOfA },
+      ],
+    });
+
+    expect(
+      idsOf(buildContextList(arranged(0), { at: AT_C8 }, "t5"), "material"),
+    ).toEqual(["material:m8", "material:m9"]);
+    expect(
+      idsOf(buildContextList(arranged(1), { at: AT_C8 }, "t5"), "material"),
+    ).toEqual(["material:m9", "material:m8"]);
+  });
 });
 
 describe("送出文本", () => {
@@ -327,13 +460,19 @@ describe("送出文本", () => {
     });
   });
 
-  it("leaves out anything unticked or not yet supported", () => {
+  it("leaves out anything unticked", () => {
+    // 和「fills backwards a chapter at a time and stops at the budget」同一个预算，
+    // 同一条理由（写在那边）：291 进得来、304 超了，第二章因此落在预算外，不该出现在
+    // 送出去的正文里。~~310~~ 跟着换尺一起挪到 300。
+    //
+    // 认的是那一行的整个抬头 `c2 · 第2章 名册`，不是光秃秃一个「名册」：章名剥掉号之后，
+    // 「名册」两个字在计划那一段里也出现（节点「名册第三十七行」），只查章名会把
+    // 一条本来就该在的行当成漏网的正文。
     const list = buildContextList(work, { at: AT_C3_B5 }, "t3", {
-      wordBudget: 310,
+      wordBudget: 300,
     });
     const sent = renderContextList(list);
-    expect(sent).not.toContain("第二章 名册");
-    expect(sent).not.toContain("尚未支持");
+    expect(sent).not.toContain("c2 · 第2章 名册");
   });
 
   it("keeps a card that has not appeared yet out of the standing facts", () => {
@@ -370,6 +509,113 @@ describe("送出文本", () => {
     expect(sent.indexOf("【以下已经不再成立")).toBeGreaterThan(
       sent.indexOf("【设定与关系】"),
     );
+  });
+});
+
+/**
+ * 送出的清单里，每一条都带着工具吃得下的那个 id。
+ *
+ * 没有 id 的时候模型只能拿名字去调 `read_chapter`，回来是 `found:false`——同一份
+ * 回包里却写着 `candidates_matched:1`。所以这一组问的不是「有没有提到 id」，而是
+ * 「**那一行的开头是不是那个 id**」：`text:c1` 也含有 `c1`，含有不算数。
+ */
+describe("送出文本 · 每条都带上域内 id", () => {
+  const WITH_SELECTION = "他把那张纸举到灯下。";
+
+  it("每一章的首行都从它自己的章 id 起头", () => {
+    const sent = renderContextList(buildContextList(work, { at: AT_C3_B5 }, "t3"));
+    expect(sent).toContain("c3 · 第3章 青绫纸（当前章");
+    expect(sent).toContain("c2 · 第2章 名册");
+    expect(sent).toContain("c1 · 第1章 入司");
+  });
+
+  it("当前章那一格里，节拍连 id 一起说", () => {
+    const sent = renderContextList(buildContextList(work, { at: AT_C3_B5 }, "t3"));
+    expect(sent).toContain("c3 · 第3章 青绫纸（当前章，选区在 b5「未拆的信」）");
+  });
+
+  it("只有一版的卡，id 在名字前面", () => {
+    const sent = renderContextList(buildContextList(work, { at: AT_C1 }, "t1"));
+    expect(sent).toContain("k1 · 沈砚 —— 巡夜司夜官。三年前曾在北衙抄档，对外从不提起。");
+  });
+
+  it("多版的卡，id 在标题那一行，不在每一版上", () => {
+    const sent = renderContextList(buildContextList(work, { at: AT_C3_B5 }, "t3"));
+    expect(sent).toContain("k3 · 青绫纸\n  先前（初始）—— 北衙内库用纸，浆色难仿。");
+  });
+
+  it("资料和计划节点也各带各的 id", () => {
+    const sent = renderContextList(
+      buildContextList(work, { at: AT_C3_B5, selection: WITH_SELECTION }, "t3"),
+    );
+    expect(sent).toContain("n5 · 北衙旧案 · 1 北衙抄档旧事");
+    expect(sent).toContain("m1 · 唐代巡夜职掌摘录 —— 夜漏尽，街使巡行。");
+    expect(sent).toContain("m2 · 青绫与笺纸笔记 —— 青绫纸多用于内库档册与密笺。");
+  });
+
+  /**
+   * 选区自己没有 id，可是「在选区后面接着写」正是最需要落到 id 上的一句。两个 id
+   * 都要出现：章 id 早就在下一行的章名里露过脸了，只报章 id 等于什么也没多说，而
+   * `read_context_list` 要的恰恰是那个节拍 id。
+   */
+  it("选区那一格上面，把焦点的两个 id 都说出来", () => {
+    const sent = renderContextList(
+      buildContextList(work, { at: AT_C3_B5, selection: WITH_SELECTION }, "t3"),
+    );
+    expect(sent).toContain(
+      "【正在写的位置】\n章 c3 · 节拍 b5\n第3章 青绫纸 ·「未拆的信」这一节拍",
+    );
+    expect(sent).toContain("节拍 b5");
+  });
+
+  it("焦点没落在节拍上时，只说章 id，不编一个节拍出来", () => {
+    const sent = renderContextList(
+      buildContextList(work, { at: AT_C8, selection: WITH_SELECTION }, "t5"),
+    );
+    expect(sent).toContain("【正在写的位置】\n章 c8\n第8章 认纸\n选区：");
+    expect(sent).toContain("c8 · 第8章 认纸（当前章）");
+    expect(sent).not.toContain("节拍");
+  });
+
+  /**
+   * 节拍 id 走的是 `list.focus`，不是 `EntryDetail`——所以「有节拍名、却没有节拍
+   * id」这个组合，光靠 `buildContextList` 是拼不出来的（名字本来就是由 id 查出来
+   * 的）。这里手改 `focus` 把它拼出来，问的是那条兜底还在不在：**名字要留下，id
+   * 不许编。** 顺带也是 `renderContextList` 只认 `list` 的一个证据。
+   */
+  it("焦点丢了节拍 id 而节拍名还在时，名字留下，id 不补", () => {
+    const list = buildContextList(
+      work,
+      { at: AT_C3_B5, selection: WITH_SELECTION },
+      "t3",
+    );
+    list.focus = { chapterId: "c3", beatId: null };
+
+    const sent = renderContextList(list);
+    expect(sent).toContain("c3 · 第3章 青绫纸（当前章，选区在「未拆的信」）");
+    expect(sent).toContain("【正在写的位置】\n章 c3\n第3章 青绫纸 ·「未拆的信」这一节拍");
+    expect(sent).not.toContain("b5");
+  });
+
+  /**
+   * 用的是 `detail.*Id`，不是 `entry.id`。
+   *
+   * `entry.id` 是清单自己的复合键（`text:c1`、`card:k3`），**没有一个工具吃得下
+   * 它**：拿它顶上去，人眼看着完全正常，每一次调用都会失败。所以这一条把每一行钉
+   * 在行首，再把四个前缀全禁掉——只写「含有 `c1`」是拦不住 `text:c1` 的。
+   */
+  it("带的是工具吃得下的 id，不是清单自己的复合键", () => {
+    const sent = renderContextList(
+      buildContextList(work, { at: AT_C3_B5, selection: WITH_SELECTION }, "t3"),
+    );
+    expect(sent).toContain("\nc1 · 第1章 入司");
+    expect(sent).toContain("\nk3 · 青绫纸\n");
+    expect(sent).toContain("\nm1 · 唐代巡夜职掌摘录");
+    expect(sent).toContain("\nn5 · 北衙旧案");
+    expect(sent).not.toContain("text:");
+    expect(sent).not.toContain("card:");
+    expect(sent).not.toContain("material:");
+    expect(sent).not.toContain("plan:");
   });
 });
 
@@ -499,3 +745,57 @@ describe("清单与存在区间", () => {
     });
   });
 });
+
+/**
+ * 卷纲 / 章纲**不参与时态投影**：作者在时间轴上换一个此刻，卡片的描述会换成那一刻
+ * 那一份，纲目一个字都不变。
+ *
+ * 这个行为今天是对的，但在这一节写下来之前，它**只存在于「没有写那一行代码」里**
+ * ——`Chapter` / `Volume` 没 extend `Tensed`，`buildOutlineEntry` 连 `nowId` 这个
+ * 参数都没有。没人拦着下一个人「顺手加上」。
+ *
+ * 所以钉两道：下面这条问的是**行为**（换此刻，纲目是不是真的没动），
+ * 紧跟着的两行编译期断言问的是**类型**（纲目那两个壳子还是不是时态之外的东西）。
+ */
+describe("纲目 · 不进时态投影", () => {
+  const shenyan = work.concepts.find((concept) => concept.id === "k1")!;
+
+  it("moves the card's description to another moment and leaves 卷纲 / 章纲 untouched", () => {
+    // 同一个落点，只换此刻：t1 在沈砚那一版（t3）之前，t5 在它之后。
+    const early = buildContextList(work, { at: AT_C1 }, "t1", { cap: 20 });
+    const later = buildContextList(work, { at: AT_C1 }, "t5", { cap: 20 });
+
+    // 先证明这一对此刻**真的**让投影动了一下，否则下面那半条是白绿的。
+    const cardAt = (list: ContextList) => {
+      const entry = allEntries(list).find((one) => one.id === "card:k1")!;
+      expect(entry).toBeTruthy();
+      const detail = entry.detail;
+      expect(detail.kind).toBe("card");
+      return detail.kind === "card" ? detail.versions.map((one) => one.text) : [];
+    };
+    expect(cardAt(early)).toEqual([shenyan.description]);
+    expect(cardAt(later)).toContain(shenyan.snapshots.t3);
+    expect(cardAt(later)).not.toEqual(cardAt(early));
+
+    // 而纲目那两行两头一模一样——id、字数徽章、勾选、正文，全都是同一份。
+    expect(outlineRows(later)).toEqual(outlineRows(early));
+    // 并且那份正文就是库里存着的那一串，不是「两头同样错」。
+    expect(outlineRows(early).map((entry) => entry.detail)).toEqual([
+      { kind: "outline", scope: "volume", volumeId: "v1", body: volumeOutline("v1") },
+      { kind: "outline", scope: "chapter", chapterId: "c1", body: chapterOutline("c1") },
+    ]);
+  });
+});
+
+/*
+ * 编译期那一半。`tsc --noEmit` 跑 `src` 全域（含测试），所以这两行是真的会被检查的；
+ * 哪天有人给 `Chapter` 或 `Volume` 加上 `Tensed`，`npm run typecheck` 当场红在这里。
+ *
+ * 用最朴素的条件类型，不引任何依赖：`NotTensed<T>` 在 `T` 能赋给 `Tensed` 时算出
+ * `false`，而 `AssertTrue` 只收 `true`。
+ */
+type AssertTrue<T extends true> = T;
+type NotTensed<T> = T extends Tensed ? false : true;
+
+type ChapterIsNotTensed = AssertTrue<NotTensed<Chapter>>;
+type VolumeIsNotTensed = AssertTrue<NotTensed<Volume>>;

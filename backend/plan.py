@@ -6,7 +6,7 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from .storage import NotFoundError, PackageError, open_package
 
@@ -58,7 +58,7 @@ def _require(conn: sqlite3.Connection, table: str, entity_id: str, label: str) -
     row = conn.execute(f"SELECT * FROM {table} WHERE id=?", (entity_id,)).fetchone()
     if row is None:
         raise NotFoundError(f"no such {label}")
-    return row
+    return cast(sqlite3.Row, row)
 
 
 def _insert_unique(conn: sqlite3.Connection, sql: str, values: tuple[Any, ...]) -> None:
@@ -186,6 +186,19 @@ def reorder_story_lines(package: str | Path, line_ids: list[str]) -> dict[str, i
         _set_order(conn, "story_line", "1=1", (), line_ids)
         revision = _bump(conn)
     return {"revision": revision}
+
+
+def story_line_delete_impact(package: str | Path, line_id: str) -> dict[str, int]:
+    with open_package(package) as conn:
+        _require(conn, "story_line", line_id, "story line")
+        plan_nodes = conn.execute(
+            "SELECT COUNT(*) FROM plan_node WHERE line_id = ?", (line_id,)
+        ).fetchone()[0]
+        text_refs = conn.execute(
+            "SELECT COUNT(*) FROM text_ref r JOIN plan_node n ON n.id=r.node_id "
+            "WHERE n.line_id=?", (line_id,)
+        ).fetchone()[0]
+    return {"textRefs": int(text_refs), "planNodes": int(plan_nodes)}
 
 
 def delete_story_line(package: str | Path, line_id: str) -> dict[str, Any]:

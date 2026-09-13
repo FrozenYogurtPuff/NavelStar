@@ -1,0 +1,368 @@
+import { type ChildProcess, spawn, execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { assertConfigHome } from "./guards";
+import { FRONTEND_DIR, REPO_ROOT } from "./paths";
+import { freePort } from "./ports";
+import { resolvePython } from "./python";
+
+/**
+ * 每一次跑，自己起一套真实世界：一个空包、一个真后端、一个真前端。
+ *
+ * **一个用例一套。** 两条链共用一套的话，用例 A 打进去的字会躺在用例 B 的包里，
+ * 而用例 B 的整个要害是「还原之后正文回到哪一段」——被别人的字污染过的包，答案
+ * 是什么都说不清。起两次的代价是几秒，说不清的代价是这条 AC 再记一批。
+ *
+ * **临时目录放在系统的 temp 下，不放在仓库里。** 两个理由，第二个更硬：
+ * 一是它压根进不了 git；二是 vite dev 会盯着自己的 root 看，包放在 `frontend/`
+ * 里面，后端每写一次 `work.sqlite3` 都可能把页面刷掉——测试于是会以一种和它要问
+ * 的事毫无关系的方式变红。
+ */
+
+export type World = {
+  /** 本次的临时根目录，跑完整个删掉。 */
+  readonly dir: string;
+  /** `<tmp>/工作.navelstar` —— 这一次的那份磁盘产物。 */
+  readonly packagePath: string;
+  /** `<tmp>/config` —— 安全线：后端的全局设置只许落在这里。 */
+  readonly configHome: string;
+  readonly backendBase: string;
+  /** 浏览器要打开的地址。 */
+  readonly baseURL: string;
+  /**
+   * 把这一套世界的后端**真的停掉**，让 `/api` 那一端不在。
+   *
+   * **什么时候用它**：用例要问的是「一笔写入没存住之后会怎么样」。这一套不许拦网络
+   * （README 四件不许做的事第 1 条），所以「写不进去」不能靠替换请求造出来——只能让
+   * 那一端真的不在。停掉之后请求照旧走 vite 的反代，反代自己在 `vite.config.ts` 里
+   * 回 503 `backend_unreachable`（那是产品的配置，不是这一层写的），前端照
+   * `api/writes.ts` 把 502–504 翻成 `unreachable`，作者看到的是产品自己的那句「连不上
+   * 本机服务（后端没起来？）」。从头到尾没有一行测试代码站在请求路上。
+   *
+   * **停掉之后浏览器还活着**：页面是 vite 发的，vite 没停。作者照样打得了字，只是每
+   * 一笔写入都会失败——那正是这类用例要的那个状态。
+   *
+   * 停过一次再调是空操作，`dispose()` 里那一次也是。
+   */
+  stopBackend(): Promise<void>;
+  /**
+   * 把后端**原地起回来**：同一个端口、同一个包、同一份 env（`NAVELSTAR_CONFIG_HOME`
+   * 那条安全线原样带过去，重起的这一个也在临时目录里写设置）。
+   *
+   * **什么时候用它**：`stopBackend()` 之后，用例还要问「后端回来之后这件事怎么收场」
+   * ——还原点不点得动、那句失败的话收不收得起来、磁盘上最后躺着的是哪一份。
+   *
+   * 返回之前会一直等到它真的应答得了 `/work`，所以用例不必自己 sleep。等不到就抛，
+   * 不跳过。
+   *
+   * 它还活着的时候调会当场抛：同一个端口上再起一个，后起的那个绑不上，而
+   * `waitForHttp` 会去问那个**还没死的旧进程**，于是它「起回来了」——一条永远绿的路。
+   */
+  startBackend(): Promise<void>;
+  dispose(): Promise<void>;
+};
+
+/** 还活着的世界。`globalTeardown` 会再扫一遍，免得某次崩溃留下孤儿进程。 */
+const live = new Set<World>();
+
+type Child = { process: ChildProcess; readonly log: () => string };
+
+function trace(child: ChildProcess): Child {
+  const chunks: string[] = [];
+  const keep = (data: Buffer) => {
+    chunks.push(data.toString());
+    // 只留末尾，够说清「它为什么没起来」就行；vite 起步会打不少行。
+    if (chunks.length > 200) chunks.splice(0, chunks.length - 200);
+  };
+  child.stdout?.on("data", keep);
+  child.stderr?.on("data", keep);
+  return { process: child, log: () => chunks.join("") };
+}
+
+/**
+ * 起一个子进程时**自己造一份环境**，不是把 `process.env` 原样递下去。
+ *
+ * 这是安全线落地的那一行。`NAVELSTAR_CONFIG_HOME` 指向本次的临时目录；
+ * `XDG_CONFIG_HOME` 也指过去——`user_settings_path()` 有两道门，第一道没设时会走
+ * 第二道，而作者本机的 `XDG_CONFIG_HOME` 是真的。两道都堵上之后，判据 6 拆掉第一
+ * 行仍然会变红（后端报出来的 `configPath` 不再等于本次那条），**而拆的那一刻作者
+ * 的真文件也仍然是安全的**——守卫是用来发现错误的，不是用来兜住后果的，两件事都
+ * 要有人做。
+ */
+function childEnv(configHome: string, xdgHome: string): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    NAVELSTAR_CONFIG_HOME: configHome,
+    XDG_CONFIG_HOME: xdgHome,
+  };
+}
+
+async function waitForHttp(
+  url: string,
+  child: Child,
+  what: string,
+  timeoutMs: number,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  let lastError = "还没试过";
+  while (Date.now() < deadline) {
+    if (child.process.exitCode !== null || child.process.signalCode !== null) {
+      throw new Error(
+        [
+          `${what}自己退了（code=${child.process.exitCode} signal=${child.process.signalCode}），这一套跑不下去。`,
+          "它临死前说的话：",
+          child.log(),
+        ].join("\n"),
+      );
+    }
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(2_000) });
+      // 200 之外的码也算「它在听」——探针问的是「有没有人应答」，不是「这条路由对
+      // 不对」。把两件事混在一起，一条 404 会被读成「服务没起来」。
+      if (response.status > 0) return;
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(
+    [
+      `${what}在 ${timeoutMs}ms 内没有应答 ${url}，这一套跑不下去。`,
+      "**这里不跳过。** 起不来就是红的——一套会自己跳过的 e2e 永远是绿的，而它一条都没跑过。",
+      `最后一次的错：${lastError}`,
+      "它说过的话：",
+      child.log(),
+    ].join("\n"),
+  );
+}
+
+async function stop(child: Child): Promise<void> {
+  const { process: proc } = child;
+  if (proc.exitCode !== null || proc.signalCode !== null) return;
+  const ended = new Promise<void>((resolve) => proc.once("exit", () => resolve()));
+  // `detached` 起的，杀的是整个进程组：`vite` 会自己再拉起 esbuild 之类的孩子，
+  // 只杀父进程会留下一串还占着端口的孤儿。
+  try {
+    if (proc.pid !== undefined) process.kill(-proc.pid, "SIGTERM");
+  } catch {
+    proc.kill("SIGTERM");
+  }
+  const forced = new Promise<void>((resolve) => setTimeout(resolve, 5_000)).then(() => {
+    try {
+      if (proc.pid !== undefined) process.kill(-proc.pid, "SIGKILL");
+    } catch {
+      /* 已经走了 */
+    }
+  });
+  await Promise.race([ended, forced]);
+}
+
+export async function startWorld(): Promise<World> {
+  const python = resolvePython();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "navelstar-e2e-"));
+  const configHome = path.join(dir, "config");
+  const xdgHome = path.join(dir, "xdg");
+  const packagePath = path.join(dir, "工作.navelstar");
+  fs.mkdirSync(configHome, { recursive: true });
+  fs.mkdirSync(xdgHome, { recursive: true });
+  const env = childEnv(configHome, xdgHome);
+
+  // 空包。**不加 `--sample`**：AC-P2 要的就是「从起名开始」，一个已经有书名有章
+  // 的包会让「起名」这一步变成「改名」，而那是另一件事。
+  execFileSync(python, ["-m", "backend.seed", packagePath], {
+    cwd: REPO_ROOT,
+    env,
+    stdio: "pipe",
+  });
+
+  const backendPort = await freePort();
+  const backendBase = `http://127.0.0.1:${backendPort}`;
+  // 起后端这件事有两个调用点了（开场一次，`startBackend()` 每次一遍），所以那一串
+  // 参数只写一份：端口、包、env 里但凡有一样在重起的那一次悄悄换了，用例问的就不
+  // 再是同一个世界，而那种偏差不会红，只会让结论变得说不清。
+  const spawnBackend = () =>
+    trace(
+      spawn(python, ["-m", "backend", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)], {
+        cwd: REPO_ROOT,
+        env,
+        detached: true,
+        stdio: ["ignore", "pipe", "pipe"],
+      }),
+    );
+  let backend = spawnBackend();
+
+  const stopBackend = () => stop(backend);
+  const startBackend = async () => {
+    const { exitCode, signalCode } = backend.process;
+    if (exitCode === null && signalCode === null) {
+      throw new Error(
+        `后端还活着（端口 ${backendPort}）就调 startBackend()：先 stopBackend()。`,
+      );
+    }
+    backend = spawnBackend();
+    await waitForHttp(`${backendBase}/work`, backend, "后端（uvicorn · 起回来那一次）", 30_000);
+    // 安全线对**每一个**后端进程都成立，不是只对开场那一个。重起的这一个照样点得到
+    // 设置面板，照样会写那个文件。
+    await assertConfigHome(backendBase, path.join(configHome, "settings.json"));
+  };
+
+  let vite: Child | null = null;
+  const dispose = async () => {
+    live.delete(world);
+    if (vite !== null) await stop(vite);
+    // 用例可能已经自己停过一次了。`stop()` 开头那一句（`exitCode` / `signalCode`
+    // 有一个不是 null 就直接回）让这一次成为空操作——不报错，也没有第二个进程组
+    // 可留。要是用例停完又起回来了，这里杀的就是新那一个，`backend` 指的一直是当
+    // 下活着的那个。
+    await stop(backend);
+    fs.rmSync(dir, { recursive: true, force: true });
+  };
+  const world: World = {
+    dir,
+    packagePath,
+    configHome,
+    backendBase,
+    baseURL: "",
+    stopBackend,
+    startBackend,
+    dispose,
+  };
+
+  try {
+    await waitForHttp(`${backendBase}/work`, backend, "后端（uvicorn）", 30_000);
+
+    // **安全线，在浏览器打开之前。** 界面上点得到设置面板，而设置面板会写这个文件。
+    // 所以这一句必须在任何一个页面存在之前跑完；它红了，这个世界就不该有浏览器。
+    await assertConfigHome(backendBase, path.join(configHome, "settings.json"));
+
+    const vitePort = await freePort();
+    const baseURL = `http://127.0.0.1:${vitePort}`;
+    vite = trace(
+      spawn(
+        path.join(FRONTEND_DIR, "node_modules/.bin/vite"),
+        [
+          // 显式 `--host 127.0.0.1`：vite 缺省 `localhost` 在本机解析成 `::1`，
+          // 而这两个服务和 playwright 之间统一走 v4，省掉一整类「明明起来了却连不
+          // 上」。实测见 e2e/README.md。
+          "--host", "127.0.0.1",
+          "--port", String(vitePort),
+          // `vite.config.ts` 已经是 strictPort；再写一遍是为了把话说死：端口被别人
+          // 抢走时要当场失败，不许悄悄换一个然后让浏览器打开一个空白页。
+          "--strictPort",
+        ],
+        {
+          cwd: FRONTEND_DIR,
+          // `/api` 的反代目标从这里进去（`vite.config.ts` 读 `VITE_API_TARGET`）。
+          // 页面因此只看见一个源，和作者本机跑起来时是同一条路。
+          //
+          // `VITE_AGENTATION=off`：dev 下那条标注工具栏（`src/main.tsx`）一挂载就去敲
+          // `localhost:4747`，那不是这套世界的前后端，`no-outbound.spec.ts` 会把它记成外发。
+          // 只在这里关——作者本机默认照开，那是作者给页面留意见的工具；生产构建里它本来就被
+          // 摇掉，所以关掉之后这里看到的正是生产的样子。
+          env: { ...env, VITE_API_TARGET: backendBase, VITE_AGENTATION: "off" },
+          detached: true,
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      ),
+    );
+    await waitForHttp(baseURL, vite, "前端（vite）", 60_000);
+
+    const ready: World = { ...world, baseURL, dispose };
+    live.add(ready);
+    return ready;
+  } catch (error) {
+    await dispose();
+    throw error;
+  }
+}
+
+/** `globalTeardown` 的兜底：谁没关干净，在这里关掉。 */
+export async function disposeAllWorlds(): Promise<void> {
+  for (const world of [...live]) await world.dispose();
+}
+
+/**
+ * 判据 1 要的那个「另一个新建的空包」。**服务照旧起在正确那一个上**——这个包只是
+ * 一份新鲜的、没人写过的磁盘产物，用来问一句：那段 sqlite 断言到底钉在哪一份上。
+ */
+export function makeEmptyPackage(world: World, name: string): string {
+  const packagePath = path.join(world.dir, name);
+  execFileSync(resolvePython(), ["-m", "backend.seed", packagePath], {
+    cwd: REPO_ROOT,
+    env: childEnv(world.configHome, path.join(world.dir, "xdg")),
+    stdio: "pipe",
+  });
+  return packagePath;
+}
+
+/**
+ * 这一段 python 只做一件事：**照产品路径提一条描述修改的议**。
+ *
+ * 它 import 的是 `backend/e2e_fixture.py`（`create_change_set_fixture`），而那个
+ * 函数自己的 docstring 立了一条纪律：**必须调 agent 用的同一个提议函数，不许自己
+ * 拼 `collab.sqlite3` 的行或 SQL**。所以这里造出来的变更集，和真模型提出来的那一条
+ * 走的是同一条代码路径。
+ *
+ * **为什么不用它的 CLI**（`python3 -m backend.e2e_fixture <包> <target> <新描述>`）：
+ * 那个 `main()` 没有 `--thread-id`，`thread_id` 会落成一个随机的
+ * `e2e-fixture-<uuid4>`。而变更清单面板是**按脉络取的**——
+ * `listChangeSets(threadId)` → `GET /change-sets?threadId=…`，后端
+ * `list_change_sets` 直接 `WHERE thread_id=?`。脉络对不上，那条提议在界面上根本
+ * 不出现，「点应用」这一步就无从谈起。所以这里选的是 import 而不是那个 CLI。
+ */
+const PROPOSE_SCRIPT = `
+import json, sys
+
+# 这里一度补过一句 \`from backend import cards as _cards\`：\`load_work\` 的
+# \`concepts\` / \`relations\` 靠 import 副作用注册，少了它 \`proposal_base\` 找不到那张
+# 卡，提议一生下来就是死的，界面上连「应用」都不出现。那是补在调用方的绕行。
+# 现在那一行回到了它该在的地方——\`backend/e2e_fixture.py\` 自己写上了 \`app.py\` 顶上
+# 的同一句，守卫在 \`backend/tests/test_e2e_fixture.py\`（干净子进程里跑，因为
+# \`sys.modules\` 是整个 pytest 进程共享的）。调用方不替产品模块补注册。
+from backend.e2e_fixture import create_change_set_fixture
+
+package, target, description, thread_id = sys.argv[1:5]
+print(json.dumps(create_change_set_fixture(
+    package, target=json.loads(target), new_description=description,
+    thread_id=thread_id,
+), ensure_ascii=False))
+`;
+
+/**
+ * 在这一套世界的包里造一条真的「改描述」提议，落在指定脉络上。
+ *
+ * **这不是打桩。** 没有拦网络、没有替换任何模块、没有 skip：它是在造一个**真的
+ * 初始状态**，和 `python3 -m backend.seed` 造一个空包是同一类事。差别只在于这一条
+ * 状态平时由模型跑出来，而这一套里不许起模型（要 key、要网络、要钱，而且它每次
+ * 说的话都不一样）。
+ *
+ * `threadId` 要和界面上那一格算出来的那一条对上：面板的焦点是章，
+ * `threadIdForFocus(chapterFocus(id))` 拼出来的是 `chapter:<encodeURIComponent(id)>`。
+ */
+export function proposeDescriptionChange(
+  world: World,
+  options: {
+    readonly target: Record<string, string>;
+    readonly newDescription: string;
+    readonly threadId: string;
+  },
+): void {
+  execFileSync(
+    resolvePython(),
+    [
+      "-c",
+      PROPOSE_SCRIPT,
+      world.packagePath,
+      JSON.stringify(options.target),
+      options.newDescription,
+      options.threadId,
+    ],
+    {
+      cwd: REPO_ROOT,
+      env: childEnv(world.configHome, path.join(world.dir, "xdg")),
+      stdio: "pipe",
+    },
+  );
+}

@@ -1,8 +1,11 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Noto Sans SC", ui-sans-serif, system-ui, sans-serif;
-  --font-serif: "Noto Serif SC", "Songti SC", serif;
+  /* ~~"Noto Sans SC" / "Noto Serif SC"~~：那是 fonts.googleapis.com 注册的名字。字体改成自托管的可变字体
+     （`@fontsource-variable`，挂在 src/main.tsx 顶上，那里写了为什么选它）之后，包注册的名字带 " Variable"
+     后缀——字还是同一套字、同一个上游版本，只是名字多了一截（143-FE）。 */
+  --font-sans: "Noto Sans SC Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Noto Serif SC Variable", "Songti SC", serif;
 }
 
 html,

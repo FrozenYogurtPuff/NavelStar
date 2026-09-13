@@ -5,13 +5,16 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { work } from "../fixture";
 import { defaultMoments } from "../pickers";
 import { SessionProvider } from "../session";
 import type { Tensed } from "../types";
 import { PickerHost, usePicker } from "./PickerHost";
+import { recordScrolls, restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
+
+afterEach(restoreScrollProbe);
 
 function openChapterPicker() {
   render(
@@ -44,7 +47,9 @@ describe("chapter picker", () => {
     const dialog = openChapterPicker();
     const labels = rows(dialog).join("|");
     expect(labels).toContain("卷一 · 青绫");
-    expect(labels).toContain("第三章 青绫纸");
+    // 章那一行自己带号（`pickers.ts` 的 `chapterPickerRows` 走 `chapterLabel`）：
+    // 这棵树一行只有一个标签，没有号那一格；见下面「只管点名的那几行」里那段撞名。
+    expect(labels).toContain("第3章 青绫纸");
     expect(labels).toContain("未拆的信");
   });
 
@@ -55,14 +60,14 @@ describe("chapter picker", () => {
       within(dialog).queryByRole("button", { name: "选择 卷一 · 青绫" }),
     ).toBeNull();
     expect(
-      within(dialog).getByRole("button", { name: "选择 第三章 青绫纸" }),
+      within(dialog).getByRole("button", { name: "选择 第3章 青绫纸" }),
     ).toBeInTheDocument();
   });
 
   it("folds a chapter's beats away", () => {
     const dialog = openChapterPicker();
     fireEvent.click(
-      within(dialog).getByRole("button", { name: "展开 第三章 青绫纸" }),
+      within(dialog).getByRole("button", { name: "展开 第3章 青绫纸" }),
     );
     expect(
       within(dialog).queryByRole("button", { name: "选择 未拆的信" }),
@@ -78,9 +83,9 @@ describe("chapter picker", () => {
     const labels = rows(dialog).join("|");
     expect(labels).toContain("南市火光");
     // 没有祖先，「南市火光」会变成一行孤儿，看不出它在第三章里。
-    expect(labels).toContain("第三章 青绫纸");
+    expect(labels).toContain("第3章 青绫纸");
     expect(labels).toContain("卷一 · 青绫");
-    expect(labels).not.toContain("第一章 入司");
+    expect(labels).not.toContain("第1章 入司");
   });
 
   it("says so when a search matches nothing", () => {
@@ -169,6 +174,34 @@ describe("timeline picker", () => {
     const dialog = openTimePicker();
     fireEvent.click(dialog.parentElement!);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  /**
+   * **打开时滚到已选中那一行，滚的只有列表那一个容器。**
+   *
+   * ~~`selectedRef.current.scrollIntoView({ block: "center" })`~~ 是这里从前的写法。
+   * 它按规范滚的不是「那一个」容器，是目标**每一个**可滚的祖先，`overflow: hidden`
+   * 的也在内。这个对话框是浮在页面上的一层，底下压着 `App.tsx` 最外面那个
+   * `relative h-full overflow-hidden`（实测 `scrollHeight 1645 / clientHeight 1002`）
+   * ——浏览器实测：一打开选择器，那层没有滚动条的 hidden 就被推走 189.5px，关掉对话
+   * 框之后它**还停在那儿**，作者没有任何手势能把它推回去。作者报的那句「整个页面会
+   * 向上错误推动……无法还原」，说的就是这一族毛病。
+   *
+   * 所以这里断的不是「滚过」，是**只有它被滚过**，而且那一个是对话框里那条列表——
+   * 不是对话框本身（那里面还装着搜索框），更不是它下面的页面。
+   */
+  it("打开时只滚列表那一个容器，别的祖先一个都没动", () => {
+    const probe = recordScrolls();
+    const dialog = openTimePicker();
+
+    expect(probe.written).toHaveLength(1);
+    const list = probe.written[0] as HTMLElement;
+    const selected = within(dialog).getByRole("button", { name: "选择 入司夜" });
+    expect(list.contains(selected)).toBe(true);
+    // 搜索框在列表外面、对话框里面：滚的要是对话框本身，它会跟着一起走。
+    expect(list.contains(within(dialog).getByRole("textbox"))).toBe(false);
+    // 量的是选中那一行——只断「滚过」的话，滚到别处也绿。
+    expect(probe.measured).toContain(selected);
   });
 });
 
@@ -263,7 +296,7 @@ describe("picker · 不能选的行", () => {
   it("留在原地、变淡、点不动，并说出理由", () => {
     const dialog = openBlockedChapterPicker("不在存在区间内");
     const blocked = within(dialog).getByRole("button", {
-      name: "选择 第一章 入司 · 不在存在区间内",
+      name: "选择 第1章 入司 · 不在存在区间内",
     });
 
     // 藏起来会让作者去找一个他明明看得见的东西。
@@ -277,15 +310,20 @@ describe("picker · 不能选的行", () => {
 
   it("只管点名的那几行", () => {
     const dialog = openBlockedChapterPicker("不在存在区间内");
+    // ~~挑的是 c3「青绫纸」而不是 c2：章名剥掉号之后，c2 叫「名册」，而 c1 的第二
+    // 个节拍也叫「名册」——同一句可访问名指得到两行，`getByRole` 当场报 multiple。~~
+    // 号接上去之后那次撞名自己没了（c2 是「第2章 名册」，节拍还是光秃秃的「名册」）
+    // ——**这正是这棵树非要带号不可的理由**：撞名的两行作者也分不出来，而他要在这
+    // 棵树上挑一个位置。挑哪一章现在无所谓，留 c3 不动只是少改一行。
     expect(
-      within(dialog).getByRole("button", { name: "选择 第二章 名册" }),
+      within(dialog).getByRole("button", { name: "选择 第3章 青绫纸" }),
     ).toBeEnabled();
   });
 
   it("没给 unavailable 时谁也不禁", () => {
     const dialog = openChapterPicker();
     expect(
-      within(dialog).getByRole("button", { name: "选择 第一章 入司" }),
+      within(dialog).getByRole("button", { name: "选择 第1章 入司" }),
     ).toBeEnabled();
   });
 });
@@ -586,7 +624,7 @@ const momentOrder = (dialog: HTMLElement) =>
     )
     .map((node) => (node.getAttribute("aria-label") ?? "").replace("选择 ", ""));
 
-/** 文件夹行的「N 时刻」提示——一个时刻落进了哪个文件夹，这里看得出来。 */
+/** 文件夹行的「N 个时间点」提示——一个时刻落进了哪个文件夹，这里看得出来。 */
 const folderHint = (dialog: HTMLElement, title: string) =>
   within(dialog)
     .getAllByRole("button")
@@ -664,7 +702,7 @@ describe("inserting a moment from the picker", () => {
       "结案前夜",
     ]);
     // 故事顺序两种解释一样，差别在归属：它进了「入司之前」。
-    expect(folderHint(reopened, "入司之前")).toContain("2 时刻");
+    expect(folderHint(reopened, "入司之前")).toContain("2 个时间点");
   });
 
   it("puts one at the very front, ahead of every folder", () => {
@@ -676,7 +714,7 @@ describe("inserting a moment from the picker", () => {
     const reopened = reopenTimePicker();
     expect(momentOrder(reopened)[1]).toBe("开篇之前");
     // 根上，不在任何文件夹里。
-    expect(folderHint(reopened, "入司之前")).toContain("1 时刻");
+    expect(folderHint(reopened, "入司之前")).toContain("1 个时间点");
   });
 
   it("puts one inside an open folder when the gap sits under its header", () => {
@@ -687,7 +725,7 @@ describe("inserting a moment from the picker", () => {
 
     const reopened = reopenTimePicker();
     expect(momentOrder(reopened)).toContain("案发当日");
-    expect(folderHint(reopened, "青绫案发")).toContain("4 时刻");
+    expect(folderHint(reopened, "青绫案发")).toContain("4 个时间点");
   });
 
   it("edits the new moment's name in place and refuses an empty one", () => {
@@ -833,8 +871,8 @@ describe("inserting around a folded stretch", () => {
 
     const reopened = reopenTimePicker();
     // 折起来的时候，那条缝在它所有内容的下面——插进去就不再是「开头」。
-    expect(folderHint(reopened, "青绫案发")).toContain("3 时刻");
-    expect(folderHint(reopened, "卷一 · 青绫")).toContain("6 时刻");
+    expect(folderHint(reopened, "青绫案发")).toContain("3 个时间点");
+    expect(folderHint(reopened, "卷一 · 青绫")).toContain("6 个时间点");
     expect(momentOrder(reopened)).toEqual([
       "初始",
       "三年前",

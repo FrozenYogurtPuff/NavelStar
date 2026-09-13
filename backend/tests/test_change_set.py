@@ -1,0 +1,586 @@
+from __future__ import annotations
+
+import importlib
+import json
+import sqlite3
+from pathlib import Path
+from typing import Any, cast, get_args
+
+import pytest
+from fastapi.testclient import TestClient
+
+import backend.change_set as change_set_module
+from backend.agent_tools import (
+    propose_description_change,
+    propose_plan_node_add,
+    propose_plan_node_move,
+    propose_plan_node_remove,
+    propose_relation_add,
+    propose_relation_remove,
+    propose_text_change,
+)
+from backend.app import ChangeStatusBody, create_app
+from backend.change_set import (
+    STATUSES,
+    ChangeStatus,
+    append_item,
+    get_item,
+    list_change_sets,
+    list_items,
+    update_payload,
+    update_status,
+)
+from backend.storage import load_work
+
+
+def _work_revision(package: Path) -> tuple[int, dict[str, object]]:
+    work = load_work(package)
+    with sqlite3.connect(package / "work.sqlite3") as conn:
+        revision = int(conn.execute("SELECT revision FROM work WHERE id=1").fetchone()[0])
+    return revision, work
+
+
+def test_change_statuses_are_derived_from_one_literal_source() -> None:
+    assert STATUSES == frozenset(get_args(ChangeStatus))
+    assert isinstance(STATUSES, frozenset)
+
+
+def test_route_status_model_uses_the_same_runtime_status_values() -> None:
+    schema = ChangeStatusBody.model_json_schema()
+    route_values = frozenset(schema["properties"]["status"]["enum"])
+    assert route_values == STATUSES
+
+
+def test_change_status_source_has_no_second_status_literal_in_app() -> None:
+    app_module = importlib.import_module(ChangeStatusBody.__module__)
+    assert app_module.__file__ is not None
+    app_source = Path(app_module.__file__)
+    literal = 'Literal["pending", "adopted", "rejected", "superseded", "stale"]'
+    assert literal not in app_source.read_text()
+    source = Path(change_set_module.__file__).read_text()
+    assert "ChangeStatus = Literal[" in source
+    assert 'STATUSES: frozenset[str] = frozenset(get_args(ChangeStatus))' in source
+
+
+def test_old_change_tables_migrate_without_losing_rows(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = append_item(
+        seeded, thread_id="t", round_id="r", kind="text.replace",
+        target={"chapter_id": "c1", "anchor": "x"}, payload={"text": "y"},
+        rationale="why", base={"text": "x"},
+    )
+    before_set = list_change_sets(seeded, None)
+    assert len(before_set) == 1
+    conn = sqlite3.connect(seeded / "collab.sqlite3")
+    try:
+        conn.execute("PRAGMA foreign_keys=OFF")
+        conn.execute("ALTER TABLE change_item RENAME TO change_item_current")
+        conn.execute("ALTER TABLE change_set RENAME TO change_set_current")
+        conn.executescript("""
+          CREATE TABLE change_set (
+            id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, round_id TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            status TEXT NOT NULL CHECK(status IN ('pending','adopted','rejected','superseded','stale'))
+          );
+          CREATE TABLE change_item (
+            id TEXT PRIMARY KEY, set_id TEXT NOT NULL REFERENCES change_set(id) ON DELETE CASCADE,
+            position INTEGER NOT NULL, kind TEXT NOT NULL, target_json TEXT NOT NULL,
+            payload_json TEXT NOT NULL, rationale TEXT NOT NULL, base_json TEXT NOT NULL,
+            variant_group TEXT NOT NULL, variant_index INTEGER NOT NULL,
+            edited_by_author INTEGER NOT NULL DEFAULT 0 CHECK(edited_by_author IN (0,1)),
+            status TEXT NOT NULL CHECK(status IN ('pending','adopted','rejected','superseded','stale')),
+            UNIQUE(set_id, position)
+          );
+        """)
+        conn.execute("INSERT INTO change_set SELECT * FROM change_set_current")
+        conn.execute("INSERT INTO change_item SELECT * FROM change_item_current")
+        conn.execute("DROP TABLE change_item_current")
+        conn.execute("DROP TABLE change_set_current")
+        conn.commit()
+    finally:
+        conn.close()
+    monkeypatch.setattr(change_set_module, "STATUSES", set(STATUSES) | {"archived"})
+    migrated_sets = list_change_sets(seeded, None)
+    assert migrated_sets == before_set
+    migrated = get_item(seeded, first["id"])
+    assert migrated == first
+    with sqlite3.connect(seeded / "collab.sqlite3") as check:
+        sql_rows = check.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name IN ('change_set','change_item')"
+        ).fetchall()
+    assert len(sql_rows) == 2
+    assert all("pending" in row[0] and "archived" in row[0] for row in sql_rows)
+
+
+def test_proposal_tools_only_append_and_use_required_wording(seeded: Path) -> None:
+    before_revision, before_work = _work_revision(seeded)
+    text_result = propose_text_change(
+        str(seeded), "thread-1", "round-1", "c1", "原文锚点", "新文字", "理由",
+    )
+    description_result = propose_description_change(
+        str(seeded), "thread-1", "round-1", {"type": "concept", "kind": "concept", "id": "k1"},
+        "新描述", "理由", at="origin",
+    )
+    after_revision, after_work = _work_revision(seeded)
+    assert after_revision == before_revision
+    assert after_work == before_work
+    assert "已记入清单第 1 条" in text_result["message"]
+    assert "已修改" not in text_result["message"]
+    assert "已记入清单第 2 条" in description_result["message"]
+    assert len(list_items(seeded, "round-1")) == 2
+
+
+def test_card_description_at_is_stored_in_target_and_reports_range(seeded: Path) -> None:
+    result = propose_description_change(
+        str(seeded), "t", "r", {"kind": "concept", "id": "k1"},
+        "时点描述", "because", at="t3",
+    )
+    stored = get_item(seeded, result["item"]["id"])
+    assert stored is not None
+    assert stored["target"]["at"] == "t3"
+    assert "at" not in stored["payload"]
+    item = result["item"]
+    assert item is not None
+    assert item["effective_range"]["from"]["id"] == "t3"
+    assert item["covers"] == ["t3", "t4", "t5"]
+
+
+def test_card_description_requires_at_for_cards_but_not_plan_nodes(seeded: Path) -> None:
+    before = len(list_items(seeded))
+    with pytest.raises(change_set_module.InvalidTarget, match='请写明要改哪一刻'):
+        propose_description_change(
+            str(seeded), "t", "missing-at", {"kind": "concept", "id": "k1"},
+            "不应写入", "because",
+        )
+    assert len(list_items(seeded)) == before
+    plan = propose_description_change(
+        str(seeded), "t", "plan-no-at", {"type": "plan.node", "id": "n1"},
+        "计划正文", "because",
+    )
+    assert plan["item"]["kind"] == "plan.node.body"
+
+
+def test_card_description_at_origin_is_explicit_initial(seeded: Path) -> None:
+    explicit = propose_description_change(
+        str(seeded), "t", "origin", {"kind": "concept", "id": "k1"},
+        "初始明确", "because", at="origin",
+    )
+    explicit_item = get_item(seeded, explicit["item"]["id"])
+    assert explicit_item is not None
+    assert explicit_item["target"]["at"] is None
+
+
+def test_card_description_now_uses_current_projection_for_target_and_base(seeded: Path) -> None:
+    from backend.change_set import proposal_base
+
+    with sqlite3.connect(seeded / "work.sqlite3") as conn:
+        conn.execute("UPDATE concept SET description=? WHERE id='k1'", ("初始描述",))
+        conn.execute("DELETE FROM card_snapshot WHERE card_id='k1' AND card_kind='concept'")
+        conn.execute(
+            "INSERT INTO card_snapshot(card_id, card_kind, time_point_id, text) VALUES (?, ?, ?, ?)",
+            ("k1", "concept", "t3", "t3时刻描述"),
+        )
+        conn.commit()
+    result = propose_description_change(
+        str(seeded), "t", "now-t3", {"kind": "concept", "id": "k1"},
+        "新的 t3 描述", "because", at="now", now_time_id="t3",
+    )
+    stored = get_item(seeded, result["item"]["id"])
+    assert stored is not None
+    assert stored["target"]["at"] == "t3"
+    assert stored["base"]["description"] == "t3时刻描述"
+    assert stored["base"]["description"] != "初始描述"
+    assert proposal_base(seeded, "card.description", stored["target"])["description"] == "t3时刻描述"
+
+
+def test_card_description_now_without_current_time_targets_origin(seeded: Path) -> None:
+    result = propose_description_change(
+        str(seeded), "t", "now-origin", {"kind": "concept", "id": "k1"},
+        "新的初始描述", "because", at="now", now_time_id=None,
+    )
+    stored = get_item(seeded, result["item"]["id"])
+    assert stored is not None
+    assert stored["target"]["at"] is None
+    initial = next(card["description"] for card in load_work(seeded)["concepts"] if card["id"] == "k1")
+    assert stored["base"]["description"] == initial
+
+
+def test_card_description_rejects_unknown_at(seeded: Path) -> None:
+    with pytest.raises(ValueError, match="查不到要写入的时间点"):
+        propose_description_change(str(seeded), "t", "r", {"kind": "concept", "id": "k1"},
+                                  "x", "because", at="missing-time")
+
+
+def test_card_description_resolves_kind_from_id_and_rejects_mismatch_or_collision(seeded: Path) -> None:
+    with pytest.raises(ValueError, match="已知的设定卡和计划节点里都查不到这个 id"):
+        propose_description_change(str(seeded), "t", "missing", {"kind": "concept", "id": "missing"}, "x", "r")
+    with sqlite3.connect(seeded / "work.sqlite3") as conn:
+        conn.execute("INSERT INTO relation(id, a_id, b_id, type, directed, description) VALUES (?, ?, ?, ?, ?, ?)",
+                     ("k1", "k1", "k5", "撞名", 1, "x"))
+        conn.commit()
+    with pytest.raises(ValueError, match="不敢替你选"):
+        propose_description_change(str(seeded), "t", "collision", {"kind": "concept", "id": "k1"}, "x", "r")
+    with pytest.raises(ValueError, match="不一致"):
+        propose_description_change(str(seeded), "t", "mismatch", {"kind": "relation", "id": "k5"}, "x", "r")
+
+
+@pytest.mark.parametrize(
+    ("snapshots", "at", "expected"),
+    [
+        ({"t3": "三时描述"}, "t3", "三时描述"),
+        ({"t2": "二时描述", "t4": "四时描述"}, "t3", "二时描述"),
+        ({"t2": "二时描述", "t4": "四时描述"}, None, "初始描述"),
+    ],
+)
+def test_proposal_base_card_description_uses_description_at_target_time(
+    seeded: Path, snapshots: dict[str, str], at: str | None, expected: str,
+) -> None:
+    from backend.change_set import proposal_base
+
+    with sqlite3.connect(seeded / "work.sqlite3") as conn:
+        conn.execute("UPDATE concept SET description=? WHERE id='k1'", ("初始描述",))
+        conn.execute("DELETE FROM card_snapshot WHERE card_id='k1' AND card_kind='concept'")
+        conn.executemany(
+            "INSERT INTO card_snapshot(card_id, card_kind, time_point_id, text) VALUES (?, ?, ?, ?)",
+            [("k1", "concept", time_id, text) for time_id, text in snapshots.items()],
+        )
+    base = proposal_base(seeded, "card.description", {"kind": "concept", "id": "k1", "at": at})
+    assert base["description"] == expected
+    assert base["at"] == at
+
+
+def test_structural_add_remove_move_proposals_capture_base_and_merge(seeded: Path) -> None:
+    from backend.agent_tools import _merged_work
+    from backend.change_set import proposal_base
+
+    added = propose_plan_node_add(str(seeded), "struct", "r1", "l1", None, "n1", "新节点", "初稿", "r")
+    new_id = added["item"]["payload"]["id"]
+    append_item(
+        seeded, thread_id="struct", round_id="r2", kind="plan.node.body",
+        target={"id": new_id, "type": "plan.node"}, payload={"description": "后来补写"},
+        rationale="r", base={"exists": False},
+    )
+    propose_plan_node_move(str(seeded), "move", "move-round", "n6", "n1", "r")
+    propose_plan_node_remove(str(seeded), "remove", "remove-round", "n1", "r")
+    relation = propose_relation_add(str(seeded), "relation", "relation-round", "k1", "k5", "师徒", "旧日师徒", "r", True)
+    relation_id = relation["item"]["payload"]["id"]
+    propose_relation_remove(str(seeded), "relation-remove", "relation-remove-round", "rel1", "r")
+
+    merged, view = _merged_work(load_work(seeded), str(seeded), "struct")
+    created = next(node for node in merged["nodes"] if node["id"] == new_id)
+    assert created["body"] == "后来补写"
+    assert len(view["applied"]) == 2
+
+    removed, _ = _merged_work(load_work(seeded), str(seeded), "remove")
+    assert next(node for node in removed["nodes"] if node["id"] == "n1")["removed"] is True
+    assert next(node for node in removed["nodes"] if node["id"] == "n7")["removed"] is True
+
+    moved, _ = _merged_work(load_work(seeded), str(seeded), "move")
+    siblings = sorted((node for node in moved["nodes"] if node.get("lineId") == "l1" and node.get("parentId") is None), key=lambda node: node["position"])
+    assert [node["id"] for node in siblings][:3] == ["n1", "n6", "n3"]
+
+    relation_merged, _ = _merged_work(load_work(seeded), str(seeded), "relation")
+    created_relation = next(item for item in relation_merged["relations"] if item["id"] == relation_id)
+    assert created_relation["type"] == "师徒" and created_relation["directed"] is True
+    relation_removed, _ = _merged_work(load_work(seeded), str(seeded), "relation-remove")
+    assert next(item for item in relation_removed["relations"] if item["id"] == "rel1")["removed"] is True
+
+    remove_base = proposal_base(seeded, "plan.node.remove", {"id": "n1"})
+    assert remove_base["descendants"] == [
+        {"id": "n2", "title": "名册第三十七行"},
+        {"id": "n7", "title": "墨点是谁点的"},
+    ]
+    assert remove_base["text_ref_count"] == 3
+
+
+def test_time_point_move_base_captures_current_previous_sibling(seeded: Path) -> None:
+    from backend.change_set import proposal_base
+
+    assert proposal_base(seeded, "time.point.move", {"id": "sf2"}) == {
+        "exists": True,
+        "parent_id": None,
+        "after_id": "sf1",
+    }
+    assert proposal_base(seeded, "time.point.move", {"id": "sf1"})["after_id"] is None
+    assert proposal_base(seeded, "time.point.move", {"id": "t5"}) == {
+        "exists": True,
+        "parent_id": "sf3",
+        "after_id": "t4",
+    }
+    assert proposal_base(seeded, "time.point.move", {"id": "t3"}) == {
+        "exists": True,
+        "parent_id": "sf3",
+        "after_id": None,
+    }
+
+
+def test_plan_node_move_base_captures_current_previous_sibling_in_same_line(seeded: Path) -> None:
+    from backend.change_set import proposal_base
+
+    assert proposal_base(seeded, "plan.node.move", {"id": "n6", "after_id": "n1"}) == {
+        "exists": True,
+        "parent_id": None,
+        "after_id": "n3",
+    }
+    assert proposal_base(seeded, "plan.node.move", {"id": "n1", "after_id": "n6"})["after_id"] is None
+    assert proposal_base(seeded, "plan.node.move", {"id": "n2"}) == {
+        "exists": True,
+        "parent_id": "n1",
+        "after_id": None,
+    }
+    assert proposal_base(seeded, "plan.node.move", {"id": "n4"}) == {
+        "exists": True,
+        "parent_id": "n3",
+        "after_id": None,
+    }
+    assert proposal_base(seeded, "plan.node.move", {"id": "n8"}) == {
+        "exists": True,
+        "parent_id": None,
+        "after_id": "n5",
+    }
+
+
+def test_structural_merge_view_recognises_all_new_kinds(seeded: Path) -> None:
+    from backend.agent_tools import _merged_work
+
+    for kind, target, payload in [
+        ("plan.node.add", {"line_id": "l1", "parent_id": None, "after_id": None}, {"id": "01ARZ3NDEKTSV4RRFFQ69G5FAV", "title": "新", "body": ""}),
+        ("plan.node.remove", {"id": "n1"}, {}),
+        ("plan.node.move", {"id": "n6", "after_id": "wrong-target-value"}, {"after_id": "n1"}),
+        ("relation.add", {"a_id": "k1", "b_id": "k5"}, {"id": "01ARZ3NDEKTSV4RRFFQ69G5FAW", "type": "师徒", "description": "", "directed": False}),
+        ("relation.remove", {"id": "rel1"}, {}),
+    ]:
+        thread = f"recognise-{kind}"
+        append_item(seeded, thread_id=thread, round_id=f"round-{kind}", kind=kind,
+                    target=cast(dict[str, Any], target), payload=cast(dict[str, Any], payload), rationale="r", base={})
+        _merged, view = _merged_work(load_work(seeded), str(seeded), thread)
+        assert view["applied"], (kind, view)
+
+
+def test_relation_add_rejects_non_concept_and_same_endpoint_at_proposal_time(seeded: Path) -> None:
+    with pytest.raises(change_set_module.InvalidTarget, match="概念卡"):
+        propose_relation_add(str(seeded), "bad", "r", "r1", "k1", "师徒", "", "r")
+    with pytest.raises(change_set_module.InvalidTarget, match="不能是同一张"):
+        propose_relation_add(str(seeded), "same", "r", "k1", "k1", "师徒", "", "r")
+    assert list_items(seeded) == []
+
+
+def test_card_description_does_not_add_at_to_plan_target(seeded: Path) -> None:
+    result = propose_description_change(str(seeded), "t", "plan", {"type": "plan.node", "id": "n1"}, "x", "r", at="t3")
+    assert "at" not in result["item"]["target"]
+
+
+def test_card_description_merge_rechecks_kind_by_id_and_reports_three_reasons(seeded: Path) -> None:
+    from backend.agent_tools import _merged_work
+
+    def run(target: dict[str, object]) -> dict[str, object]:
+        append_item(package=seeded, thread_id="reasons", round_id=str(target), kind="card.description",
+                    target=cast(dict[str, Any], target), payload={"description": "合并"}, rationale="r", base={})
+        _merged, view = _merged_work(load_work(seeded), str(seeded), "reasons")
+        return cast(dict[str, object], view["skipped"][-1])
+
+    missing = run({"kind": "concept", "id": "does-not-exist"})
+    assert missing["reason"] == "missing"
+    assert missing["detail"] == "已知的卡片里查不到这个 id"
+
+    with sqlite3.connect(seeded / "work.sqlite3") as conn:
+        conn.execute("INSERT INTO relation(id, a_id, b_id, type, directed, description) VALUES (?, ?, ?, ?, ?, ?)",
+                     ("k1", "k1", "k5", "撞名", 1, "x"))
+        conn.commit()
+    ambiguous = run({"kind": "concept", "id": "k1"})
+    assert ambiguous["reason"] == "ambiguous"
+    assert ambiguous["detail"] == "这个 id 在概念卡和关系卡里都存在，不敢替你选"
+
+    mismatch = run({"kind": "relation", "id": "k5"})
+    assert mismatch["reason"] == "unrecognised"
+    assert mismatch["detail"] == "target.kind 与 id 不一致：k5 是概念卡，但你传的是 relation"
+
+
+def test_all_skip_details_are_pinned_by_kind_and_reason(seeded: Path) -> None:
+    from backend.agent_tools import _merged_work
+    cases = [
+        ("unknown.thing", {"id": "x"}, {}, "unrecognised", "这条提议的 kind（unknown.thing）我不认识"),
+        ("text.replace", {"chapter_id": "no-such", "anchor": "x"}, {"text": "y"}, "missing", "这一条要改的章节（no-such）在当前作品里找不到"),
+        ("text.replace", {"chapter_id": "c1", "anchor": ""}, {"text": "y"}, "unrecognised", "这一条没说要改哪一句（anchor 是空的）"),
+        ("text.replace", {"chapter_id": "c1", "anchor": 7}, {"text": "y"}, "unrecognised", "这一条的 anchor 或 text 不是文本，形状不认识"),
+        ("text.replace", {"chapter_id": "c1", "anchor": "x"}, {"text": 7}, "unrecognised", "这一条的 anchor 或 text 不是文本，形状不认识"),
+        ("text.replace", {"chapter_id": "c1", "anchor": "missing"}, {"text": "y"}, "missing", "要改的那一句，叠到这里的时候已经找不到了"),
+        ("text.replace", {"chapter_id": "c1", "anchor": "甲"}, {"text": "y"}, "ambiguous", "这一句在当前内容里不止一处，不敢替你挑"),
+        ("text.insert", {"chapter_id": "c1"}, {"text": 7}, "unrecognised", "这一条的 text 或 chapter_id 不是文本，形状不认识"),
+        ("text.insert", {"chapter_id": 7}, {"text": "y"}, "missing", "这一条要改的章节（7）在当前作品里找不到"),
+        ("plan.node.body", {"id": "no-node"}, {"description": "x"}, "missing", "这一条要改的计划节点（no-node）在当前作品里找不到"),
+        ("plan.node.body", {"id": "n1"}, {}, "unrecognised", "这一条的 payload 里没有 description，形状不认识"),
+        ("card.description", {"kind": "concept", "id": "k1"}, {}, "unrecognised", "这一条的 payload 里没有 description，形状不认识"),
+    ]
+    for index, (kind, target, payload, reason, detail) in enumerate(cases):
+        assert isinstance(target, dict) and isinstance(payload, dict)
+        thread = f"detail-{index}"
+        append_item(package=seeded, thread_id=thread, round_id=thread, kind=kind,
+                    target=target, payload=payload, rationale="r", base={})
+        work = load_work(seeded)
+        if kind == "text.replace":
+            work["chapters"] = [{"id": "c1", "text": "甲甲"}]
+        _merged, view = _merged_work(work, str(seeded), thread)
+        item = view["skipped"][-1]
+        assert (item["kind"], item["reason"], item["detail"]) == (kind, reason, detail)
+
+
+def test_card_description_collision_never_modifies_either_card(seeded: Path) -> None:
+    from backend.agent_tools import _merged_work
+
+    with sqlite3.connect(seeded / "work.sqlite3") as conn:
+        conn.execute("INSERT INTO relation(id, a_id, b_id, type, directed, description) VALUES (?, ?, ?, ?, ?, ?)",
+                     ("k1", "k1", "k5", "撞名", 1, "关系原文"))
+        conn.commit()
+    before = load_work(seeded)
+    append_item(package=seeded, thread_id="collision", round_id="r", kind="card.description",
+                target={"kind": "concept", "id": "k1"}, payload={"description": "不应写入"},
+                rationale="r", base={})
+    merged, view = _merged_work(before, str(seeded), "collision")
+    assert merged["concepts"][0]["description"] == before["concepts"][0]["description"]
+    assert next(item for item in merged["relations"] if item["id"] == "k1")["description"] == "关系原文"
+    assert view["skipped"][0]["reason"] == "ambiguous"
+
+
+def test_card_description_rechecks_kind_when_merging_pending_view(seeded: Path) -> None:
+    item = append_item(package=seeded, thread_id="merge-kind", round_id="round", kind="card.description",
+                       target={"kind": "concept", "id": "k1"}, payload={"description": "合并"},
+                       rationale="r", base={})
+    from backend.agent_tools import _merged_work
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        conn.execute("UPDATE change_item SET target_json=? WHERE id=?", (json.dumps({"kind": "relation", "id": "k1"}), item["id"]))
+        conn.commit()
+    merged, view = _merged_work(load_work(seeded), str(seeded), "merge-kind")
+    assert merged["concepts"][0]["description"] == load_work(seeded)["concepts"][0]["description"]
+    assert view["skipped"][0]["reason"] == "unrecognised"
+
+
+def test_card_description_rejects_unknown_kind_without_reading_relations(seeded: Path) -> None:
+    with sqlite3.connect(seeded / "work.sqlite3") as conn:
+        conn.execute("UPDATE concept SET description=? WHERE id='k1'", ("概念描述",))
+        conn.execute("UPDATE relation SET description=? WHERE id='k1'", ("关系描述",))
+        conn.commit()
+    try:
+        propose_description_change(
+            str(seeded), "t", "r", {"type": "concept", "kind": "材料卡", "id": "k1"},
+            "新描述", "because", at="origin",
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        error = str(exc)
+        assert "target.kind" in error and "concept" in error and "材料卡" in error
+        assert "概念描述" not in error and "关系描述" not in error
+    else:
+        pytest.fail("unknown target.kind must be rejected")
+    assert list_items(seeded) == []
+
+
+def test_id_only_targets_resolve_card_and_plan_node(seeded: Path) -> None:
+    card = propose_description_change(str(seeded), "t", "r1", {"id": "k1"}, "新描述", "r", at="origin")
+    plan = propose_description_change(str(seeded), "t", "r2", {"id": "n1"}, "新正文", "r")
+    assert card["item"]["kind"] == "card.description"
+    assert card["item"]["target"]["kind"] == "concept"
+    assert plan["item"]["kind"] == "plan.node.body"
+
+
+def test_card_description_allows_missing_kind(seeded: Path) -> None:
+    result = propose_description_change(
+        str(seeded), "t", "r", {"id": "k1"}, "新描述", "because", at="origin",
+    )
+    assert result["item"]["target"]["kind"] == "concept"
+
+
+def test_base_json_is_captured_before_target_changes(seeded: Path) -> None:
+    before = load_work(seeded)["chapters"][0]["text"]
+    result = propose_text_change(
+        str(seeded), "t", "r", "c1", "青绫", "替换", "because",
+    )
+    with sqlite3.connect(seeded / "work.sqlite3") as conn:
+        conn.execute("UPDATE chapter SET text=? WHERE id='c1'", ("作者后来改过",))
+        conn.commit()
+    stored = get_item(seeded, result["item"]["id"])
+    assert stored is not None
+    assert stored["base"]["text"] == before
+
+
+def test_adopting_variant_supersedes_only_pending_variants(seeded: Path) -> None:
+    common = {"chapter_id": "c1", "anchor": "same"}
+    first = append_item(seeded, thread_id="t", round_id="r1", kind="text.replace", target=common,
+                        payload={"text": "one"}, rationale="r", base={"text": "base"})
+    second = append_item(seeded, thread_id="t", round_id="r2", kind="text.replace", target=common,
+                         payload={"text": "two"}, rationale="r", base={"text": "base"})
+    third = append_item(seeded, thread_id="t", round_id="r3", kind="text.replace", target=common,
+                        payload={"text": "three"}, rationale="r", base={"text": "base"})
+    assert [item["variantIndex"] for item in list_items(seeded)] == [1, 2, 3]
+    update_status(seeded, first["id"], "rejected")
+    update_status(seeded, second["id"], "adopted")
+    first_stored = get_item(seeded, first["id"])
+    second_stored = get_item(seeded, second["id"])
+    third_stored = get_item(seeded, third["id"])
+    assert first_stored is not None and first_stored["status"] == "rejected"
+    assert second_stored is not None and second_stored["status"] == "adopted"
+    assert third_stored is not None and third_stored["status"] == "superseded"
+
+
+def test_payload_edit_sets_author_flag_but_status_change_does_not(seeded: Path) -> None:
+    item = append_item(seeded, thread_id="t", round_id="r", kind="card.description",
+                       target={"kind": "concept", "id": "k1"}, payload={"description": "x"},
+                       rationale="r", base={"description": "old"})
+    initial = get_item(seeded, item["id"])
+    assert initial is not None and initial["editedByAuthor"] is False
+    update_status(seeded, item["id"], "rejected")
+    after_status = get_item(seeded, item["id"])
+    assert after_status is not None and after_status["editedByAuthor"] is False
+    update_payload(seeded, item["id"], {"description": "author"})
+    edited = get_item(seeded, item["id"])
+    assert edited is not None and edited["editedByAuthor"] is True
+    assert edited["payload"] == {"description": "author"}
+
+
+def test_variant_group_crosses_change_sets_but_changes_with_target(seeded: Path) -> None:
+    target = {"chapter_id": "c1", "anchor": "same"}
+    first = append_item(seeded, thread_id="t", round_id="r1", kind="text.replace", target=target,
+                        payload={"text": "one"}, rationale="r", base={})
+    second = append_item(seeded, thread_id="t", round_id="r2", kind="text.replace", target=target,
+                         payload={"text": "two"}, rationale="r", base={})
+    other = append_item(seeded, thread_id="t", round_id="r3", kind="text.replace",
+                        target={"chapter_id": "c1", "anchor": "other"}, payload={"text": "x"},
+                        rationale="r", base={})
+    assert first["variantGroup"] == second["variantGroup"]
+    assert [first["variantIndex"], second["variantIndex"]] == [1, 2]
+    assert other["variantGroup"] != first["variantGroup"]
+
+
+def test_change_items_route_lists_all_statuses_across_threads(seeded: Path) -> None:
+    items = []
+    for thread_id, statuses in (("thread-a", ("pending", "adopted")), ("thread-b", ("pending", "rejected", "superseded"))):
+        for index, status in enumerate(statuses):
+            item = append_item(
+                seeded, thread_id=thread_id, round_id=f"round-{thread_id}-{index}",
+                kind="text.replace", target={"chapter_id": "c1", "anchor": f"{thread_id}-{index}"},
+                payload={"text": status}, rationale="why", base={"text": "x"},
+            )
+            if status != "pending":
+                update_status(seeded, item["id"], status)
+            items.append(item["id"])
+    client = TestClient(create_app(seeded))
+    response = client.get("/change-items", params={"status": "pending"})
+    assert response.status_code == 200
+    assert {item["id"] for item in response.json()} == {items[0], items[2]}
+    assert {item["setId"] for item in response.json()} == {"round-thread-a-0", "round-thread-b-0"}
+    assert {item["id"] for item in client.get("/change-items").json()} == set(items)
+    assert client.get("/change-items", params={"status": "bogus"}).status_code == 422
+    assert client.get(f"/change-items/{items[0]}").json()["id"] == items[0]
+
+
+def test_change_set_routes_have_minimal_shapes(seeded: Path) -> None:
+    item = append_item(seeded, thread_id="t", round_id="r", kind="text.replace",
+                       target={"chapter_id": "c1", "anchor": "x"}, payload={"text": "y"},
+                       rationale="why", base={"text": "x"})
+    client = TestClient(create_app(seeded))
+    assert client.get("/change-sets", params={"threadId": "t"}).status_code == 200
+    assert client.get("/change-sets/r/items").json()[0]["id"] == item["id"]
+    assert client.get(f"/change-items/{item['id']}").json()["id"] == item["id"]
+    assert client.patch(f"/change-items/{item['id']}/payload", json={"payload": {"text": "z"}}).status_code == 200
+    assert client.patch(f"/change-items/{item['id']}/status", json={"status": "rejected"}).status_code == 200
+    assert client.get(f"/change-items/{item['id']}").json()["status"] == "rejected"

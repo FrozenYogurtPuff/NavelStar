@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/guides/mutation-verification-guide.md", "reason": "复评第一件事:十条变异的红/绿记录在不在、是不是逐条真跑过。守卫存在不等于守卫守得住"}
+{"file": ".trellis/spec/guides/can-this-check-fail.md", "reason": "逐条核新断言能不能红。闸门 2 是这一波最特别的一条:AC5 的红态就是当前形态(那个按钮今天没有 onClick),评审员要能在不改实现的前提下把它单独跑出红"}
+{"file": ".trellis/spec/frontend/type-safety.md", "reason": "闸门 5:setLineId 的签名不该被顺手放宽(session.tsx:174,四个调用点传的都是真 id)。闸门 6:session.tsx / VariantA*.tsx 的每一处改动都要能指回一条 AC,指不回去的是顺手重构"}
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "闸门 7:卷外章的 NULL 唯一性缺口要有测试盯着(M6 把 `volume_id IS ?` 改回 `=` 必须让它红),不是只在注释里说一句"}

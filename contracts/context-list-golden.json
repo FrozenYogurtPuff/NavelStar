@@ -1,0 +1,4716 @@
+{
+ "why": "上下文清单的黄金合同。前端 frontend/src/contextList.ts 的 buildContextList()与后端的同名移植各自读这一份，断言同一批期望值。world 就是仓库里的样本《巡夜录》（GET /work 的原样导出），不是手捏的：它本身已经带着这一份合同要钉的两处难点——c1/b2 是 range 为 null 的命名节拍，c6 只被另一条线的引用盖住。唯一一处对样本的改动是多加了一个计划节点 n9：样本原样每一处 conflicts 都是空的（逐点探过），跑不出 planNodeAtCaret 的 several 分支，而那一支恰恰是最该守住的。n9 只在 c3/b5 上和既有的 n5 争同一段的时刻，除此之外 world 一字未改；已逐点核过它不改动其它任何一条用例的落点（c1/b1、c1/b2、c2/b3、c3、c3/b4、c3/b6、c4…c8）。期望值由前端实现产出（本仓库的既有做法：实现方只负责让它通过，不许自行增删用例语义）。章名不再带「第X章」，清单里的章号由前后端各自按叙事序合成。",
+ "work": {
+  "packageName": "巡夜录.navelstar",
+  "title": "巡夜录",
+  "revision": 0,
+  "volumes": [
+   {
+    "id": "v1",
+    "position": 0,
+    "title": "卷一 · 青绫",
+    "outline": "青绫卷的主线推进与收束。"
+   },
+   {
+    "id": "v2",
+    "position": 1,
+    "title": "卷二 · 未名",
+    "outline": ""
+   }
+  ],
+  "chapters": [
+   {
+    "id": "c1",
+    "volumeId": "v1",
+    "position": 0,
+    "title": "入司",
+    "wordCount": 14,
+    "version": 0,
+    "timePointId": "t1",
+    "beats": [
+     {
+      "id": "b1",
+      "position": 0,
+      "title": "夜试",
+      "range": {
+       "start": 0,
+       "end": 14
+      },
+      "color": "#5b8def",
+      "tailFollowing": false
+     },
+     {
+      "id": "b2",
+      "position": 1,
+      "title": "名册",
+      "range": null,
+      "color": "#3cb371",
+      "tailFollowing": true
+     }
+    ],
+    "text": "沈砚入司的那个晚上没有月亮。",
+    "outline": "沈砚在青绫案中确认关键线索。"
+   },
+   {
+    "id": "c2",
+    "volumeId": "v1",
+    "position": 1,
+    "title": "名册",
+    "wordCount": 13,
+    "version": 0,
+    "timePointId": "t2",
+    "beats": [
+     {
+      "id": "b3",
+      "position": 0,
+      "title": "旧档",
+      "range": {
+       "start": 0,
+       "end": 13
+      },
+      "color": "#5b8def",
+      "tailFollowing": true
+     }
+    ],
+    "text": "名册上第三十七行被墨点过。",
+    "outline": ""
+   },
+   {
+    "id": "c3",
+    "volumeId": "v1",
+    "position": 2,
+    "title": "青绫纸",
+    "wordCount": 291,
+    "version": 0,
+    "timePointId": "t3",
+    "beats": [
+     {
+      "id": "b4",
+      "position": 0,
+      "title": "雨停",
+      "range": {
+       "start": 0,
+       "end": 37
+      },
+      "color": "#5b8def",
+      "tailFollowing": false
+     },
+     {
+      "id": "b5",
+      "position": 1,
+      "title": "未拆的信",
+      "range": {
+       "start": 39,
+       "end": 103
+      },
+      "color": "#3cb371",
+      "tailFollowing": false
+     },
+     {
+      "id": "b6",
+      "position": 2,
+      "title": "南市火光",
+      "range": {
+       "start": 105,
+       "end": 242
+      },
+      "color": "#d49a18",
+      "tailFollowing": true
+     }
+    ],
+    "text": "雨落到第三更才停。沈砚站在巡夜司廊下，手里那封未拆的信已经被潮气浸透一角。\n\n信是用旧年的青绫纸封的。这种纸只在北衙内库里有，外面仿得再像，浆色也对不上。他本不该认得，可三年前他在北衙抄档时摸过同样的一批。\n\n「大人。」值夜的伍长把灯笼又举高了一寸，「南市方向有火光。按旧例，该报火班，不该报我们。」\n\n「报。」沈砚把信收进袖里，「先报火班，再报我。」\n\n伍长应声下去。廊下只剩雨后的滴水和远处隐约的铜铃声。沈砚没有立刻回值房。他在想那张纸——以及纸背后那个人为什么此刻才肯让他看见。\n\n巡夜司不查文官私信。这是北衙与南衙心照不宣的界限。越过这条线，不是立功，是把脖子伸进别人的刀把里。\n\n可火光已经亮了。",
+    "outline": ""
+   },
+   {
+    "id": "c4",
+    "volumeId": "v1",
+    "position": 3,
+    "title": "南市",
+    "wordCount": 0,
+    "version": 0,
+    "timePointId": null,
+    "beats": [],
+    "text": "",
+    "outline": ""
+   },
+   {
+    "id": "c5",
+    "volumeId": "v1",
+    "position": 4,
+    "title": "火班",
+    "wordCount": 0,
+    "version": 0,
+    "timePointId": null,
+    "beats": [],
+    "text": "",
+    "outline": ""
+   },
+   {
+    "id": "c6",
+    "volumeId": "v1",
+    "position": 5,
+    "title": "对质",
+    "wordCount": 0,
+    "version": 0,
+    "timePointId": null,
+    "beats": [],
+    "text": "",
+    "outline": ""
+   },
+   {
+    "id": "c7",
+    "volumeId": "v2",
+    "position": 0,
+    "title": "旧档重启",
+    "wordCount": 0,
+    "version": 0,
+    "timePointId": null,
+    "beats": [],
+    "text": "",
+    "outline": ""
+   },
+   {
+    "id": "c8",
+    "volumeId": "v2",
+    "position": 1,
+    "title": "认纸",
+    "wordCount": 0,
+    "version": 0,
+    "timePointId": null,
+    "beats": [],
+    "text": "",
+    "outline": ""
+   }
+  ],
+  "timeNodes": [
+   {
+    "id": "sf1",
+    "parentId": null,
+    "position": 0,
+    "kind": "folder",
+    "title": "入司之前",
+    "description": "沈砚还不在巡夜司的那些年。"
+   },
+   {
+    "id": "t0",
+    "parentId": "sf1",
+    "position": 0,
+    "kind": "point",
+    "title": "三年前",
+    "description": "北衙抄档。此时沈砚还不在巡夜司。"
+   },
+   {
+    "id": "sf2",
+    "parentId": null,
+    "position": 1,
+    "kind": "folder",
+    "title": "卷一 · 青绫",
+    "description": "从入司到结案前夜。"
+   },
+   {
+    "id": "t1",
+    "parentId": "sf2",
+    "position": 0,
+    "kind": "point",
+    "title": "入司夜",
+    "description": "沈砚第一次值夜。世界按旧例运转。"
+   },
+   {
+    "id": "t2",
+    "parentId": "sf2",
+    "position": 1,
+    "kind": "point",
+    "title": "名册被点",
+    "description": "他看见被墨点过的第三十七行，尚不知其人。"
+   },
+   {
+    "id": "sf3",
+    "parentId": "sf2",
+    "position": 2,
+    "kind": "folder",
+    "title": "青绫案发",
+    "description": "界限被试探之后的三个时刻。"
+   },
+   {
+    "id": "t3",
+    "parentId": "sf3",
+    "position": 0,
+    "kind": "point",
+    "title": "青绫抵司",
+    "description": "北衙旧纸出现在他手里。界限被第一次试探。"
+   },
+   {
+    "id": "t4",
+    "parentId": "sf3",
+    "position": 1,
+    "kind": "point",
+    "title": "南市火后",
+    "description": "火不是意外。信与火指向同一处。"
+   },
+   {
+    "id": "t5",
+    "parentId": "sf3",
+    "position": 2,
+    "kind": "point",
+    "title": "结案前夜",
+    "description": "该问的都问过了，只剩谁先开口。"
+   },
+   {
+    "id": "sf4",
+    "parentId": null,
+    "position": 2,
+    "kind": "folder",
+    "title": "卷二 · 未名",
+    "description": "还没想好。"
+   }
+  ],
+  "lines": [
+   {
+    "id": "l1",
+    "position": 0,
+    "title": "主线",
+    "color": "#b45309"
+   },
+   {
+    "id": "l2",
+    "position": 1,
+    "title": "北衙旧案",
+    "color": "#0f766e"
+   }
+  ],
+  "nodes": [
+   {
+    "id": "n1",
+    "lineId": "l1",
+    "parentId": null,
+    "position": 0,
+    "title": "沈砚入巡夜司",
+    "body": "以夜试入职，不提北衙旧事。",
+    "textRefs": [
+     {
+      "id": "ref-n1-1",
+      "position": 0,
+      "from": {
+       "chapterId": "c1",
+       "beatId": null
+      },
+      "to": {
+       "chapterId": "c1",
+       "beatId": null
+      },
+      "timePointId": null
+     }
+    ],
+    "timePointId": "t1"
+   },
+   {
+    "id": "n2",
+    "lineId": "l1",
+    "parentId": "n1",
+    "position": 0,
+    "title": "名册第三十七行",
+    "body": "让读者先看见墨点，不解释是谁。这一段本身要写足，不只是一个分组。",
+    "textRefs": [
+     {
+      "id": "ref-n2-1",
+      "position": 0,
+      "from": {
+       "chapterId": "c2",
+       "beatId": null
+      },
+      "to": {
+       "chapterId": "c2",
+       "beatId": null
+      },
+      "timePointId": null
+     }
+    ],
+    "timePointId": "t2"
+   },
+   {
+    "id": "n7",
+    "lineId": "l1",
+    "parentId": "n2",
+    "position": 0,
+    "title": "墨点是谁点的",
+    "body": "第三层：只留下痕迹，不给出手的人。",
+    "textRefs": [
+     {
+      "id": "ref-n7-1",
+      "position": 0,
+      "from": {
+       "chapterId": "c2",
+       "beatId": "b3"
+      },
+      "to": {
+       "chapterId": "c2",
+       "beatId": "b3"
+      },
+      "timePointId": null
+     }
+    ],
+    "timePointId": null
+   },
+   {
+    "id": "n3",
+    "lineId": "l1",
+    "parentId": null,
+    "position": 1,
+    "title": "青绫私信",
+    "body": "信只露纸，不露字。沈砚因纸识人。",
+    "textRefs": [
+     {
+      "id": "ref-n3-1",
+      "position": 0,
+      "from": {
+       "chapterId": "c3",
+       "beatId": null
+      },
+      "to": {
+       "chapterId": "c3",
+       "beatId": null
+      },
+      "timePointId": null
+     }
+    ],
+    "timePointId": "t3"
+   },
+   {
+    "id": "n4",
+    "lineId": "l1",
+    "parentId": "n3",
+    "position": 0,
+    "title": "南市放火",
+    "body": "火班先到，巡夜司后到。沈砚必须越界。",
+    "textRefs": [
+     {
+      "id": "ref-n4-1",
+      "position": 0,
+      "from": {
+       "chapterId": "c4",
+       "beatId": null
+      },
+      "to": {
+       "chapterId": "c4",
+       "beatId": null
+      },
+      "timePointId": null
+     }
+    ],
+    "timePointId": "t4"
+   },
+   {
+    "id": "n6",
+    "lineId": "l1",
+    "parentId": null,
+    "position": 2,
+    "title": "当众揭穿",
+    "body": "还没写到。放在结案前夜之后。",
+    "textRefs": [],
+    "timePointId": "t5"
+   },
+   {
+    "id": "n5",
+    "lineId": "l2",
+    "parentId": null,
+    "position": 0,
+    "title": "北衙抄档旧事",
+    "body": "三年前他不该摸到那批青绫纸。",
+    "textRefs": [
+     {
+      "id": "ref-n5-1",
+      "position": 0,
+      "from": {
+       "chapterId": "c3",
+       "beatId": "b5"
+      },
+      "to": {
+       "chapterId": "c3",
+       "beatId": "b5"
+      },
+      "timePointId": "t0"
+     }
+    ],
+    "timePointId": "t0"
+   },
+   {
+    "id": "n8",
+    "lineId": "l2",
+    "parentId": null,
+    "position": 1,
+    "title": "核心诡计 · 青绫辨伪",
+    "body": "同一手法要用五次，读者第五次才该看懂。",
+    "textRefs": [
+     {
+      "id": "ref-n8-1",
+      "position": 0,
+      "from": {
+       "chapterId": "c1",
+       "beatId": "b2"
+      },
+      "to": {
+       "chapterId": "c1",
+       "beatId": "b2"
+      },
+      "timePointId": "t1"
+     },
+     {
+      "id": "ref-n8-2",
+      "position": 1,
+      "from": {
+       "chapterId": "c2",
+       "beatId": "b3"
+      },
+      "to": {
+       "chapterId": "c2",
+       "beatId": "b3"
+      },
+      "timePointId": "t2"
+     },
+     {
+      "id": "ref-n8-3",
+      "position": 2,
+      "from": {
+       "chapterId": "c3",
+       "beatId": null
+      },
+      "to": {
+       "chapterId": "c4",
+       "beatId": null
+      },
+      "timePointId": "t3"
+     },
+     {
+      "id": "ref-n8-4",
+      "position": 3,
+      "from": {
+       "chapterId": "c6",
+       "beatId": null
+      },
+      "to": {
+       "chapterId": "c6",
+       "beatId": null
+      },
+      "timePointId": "t4"
+     },
+     {
+      "id": "ref-n8-5",
+      "position": 4,
+      "from": {
+       "chapterId": "c8",
+       "beatId": null
+      },
+      "to": {
+       "chapterId": "c8",
+       "beatId": null
+      },
+      "timePointId": null
+     }
+    ],
+    "timePointId": "t5"
+   },
+   {
+    "id": "n9",
+    "lineId": "l2",
+    "parentId": null,
+    "position": 2,
+    "title": "另有人先动过南市",
+    "body": "和「北衙抄档旧事」抢同一段：它说这段是三年前的旧事，这条说要到结案前夜才收口。",
+    "textRefs": [
+     {
+      "id": "ref-n9-1",
+      "position": 0,
+      "from": {
+       "chapterId": "c3",
+       "beatId": "b5"
+      },
+      "to": {
+       "chapterId": "c3",
+       "beatId": "b5"
+      },
+      "timePointId": "t5"
+     }
+    ],
+    "timePointId": "t5"
+   }
+  ],
+  "materials": [
+   {
+    "id": "m1",
+    "position": 0,
+    "title": "唐代巡夜职掌摘录",
+    "useWhen": "写值夜程序、报火旧例",
+    "body": "夜漏尽，街使巡行。火起则先告左右巡，再告金吾。文官私第，非诏不得入。"
+   },
+   {
+    "id": "m2",
+    "position": 1,
+    "title": "青绫与笺纸笔记",
+    "useWhen": "写纸色、封缄、辨伪",
+    "body": "青绫纸多用于内库档册与密笺。浆色偏青灰，潮后更显。市面仿纸偏白，易辨。"
+   }
+  ],
+  "concepts": [
+   {
+    "id": "k4",
+    "title": "北衙",
+    "type": "地点",
+    "description": "文官档案所在。与南衙、巡夜司有心照不宣的界限。",
+    "snapshots": {},
+    "existsFrom": null,
+    "existsUntil": null
+   },
+   {
+    "id": "k2",
+    "title": "巡夜司",
+    "type": "势力",
+    "description": "南衙下属，掌夜巡与火盗，明文不查文官私信。",
+    "snapshots": {},
+    "existsFrom": null,
+    "existsUntil": null
+   },
+   {
+    "id": "k1",
+    "title": "沈砚",
+    "type": "人物",
+    "description": "巡夜司夜官。三年前曾在北衙抄档，对外从不提起。",
+    "snapshots": {
+     "t3": "巡夜司夜官。已认出青绫纸来自北衙内库，仍未拆信。开始考虑是否越界。"
+    },
+    "existsFrom": null,
+    "existsUntil": null
+   },
+   {
+    "id": "k5",
+    "title": "程录事",
+    "type": "人物",
+    "description": "北衙录事。名册第三十七行的墨点出自他手。",
+    "snapshots": {},
+    "existsFrom": "t3",
+    "existsUntil": null
+   },
+   {
+    "id": "k3",
+    "title": "青绫纸",
+    "type": "物件",
+    "description": "北衙内库用纸，浆色难仿。",
+    "snapshots": {
+     "t3": "一封未拆的信，角已湿。出现在沈砚值夜时。"
+    },
+    "existsFrom": null,
+    "existsUntil": null
+   }
+  ],
+  "relations": [
+   {
+    "id": "rel2",
+    "aId": "k1",
+    "bId": "k2",
+    "type": "隶属",
+    "directed": true,
+    "description": "沈砚是巡夜司夜官，受其旧例约束。",
+    "snapshots": {},
+    "existsFrom": "t1",
+    "existsUntil": null
+   },
+   {
+    "id": "rel1",
+    "aId": "k1",
+    "bId": "k5",
+    "type": "怀疑",
+    "directed": true,
+    "description": "沈砚只见过墨点，还不知道有这个人。",
+    "snapshots": {
+     "t3": "沈砚由纸推出北衙内库，开始怀疑有人在名册上留了记号。",
+     "t5": "两人已当面交过手，沈砚确定是他，但拿不出能呈堂的东西。"
+    },
+    "existsFrom": "t3",
+    "existsUntil": null
+   }
+  ],
+  "revisions": [],
+  "context": [],
+  "candidates": [],
+  "analysis": [],
+  "thread": []
+ },
+ "cases": [
+  {
+   "id": "beat-without-range-falls-back-to-whole-chapter",
+   "why": "b2「名册」的 range 是 null。命名节拍没有区间时，关联正文取的是整章，不是空串。这一条是端口最容易写反的一处。",
+   "focus": {
+    "at": {
+     "chapterId": "c1",
+     "beatId": "b2"
+    },
+    "selection": "没有月亮"
+   },
+   "now": "t1",
+   "options": {},
+   "expect": {
+    "now": {
+     "id": "t1",
+     "title": "入司夜"
+    },
+    "focus": {
+     "chapterId": "c1",
+     "beatId": "b2"
+    },
+    "sections": [
+     {
+      "id": "selection",
+      "title": "当前选区",
+      "hint": "",
+      "more": 0,
+      "entries": [
+       {
+        "id": "selection",
+        "section": "selection",
+        "title": "第1章 入司 ·「名册」这一节拍",
+        "sendTitle": "第1章 入司 ·「名册」这一节拍",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "光标所在",
+        "detail": {
+         "kind": "selection",
+         "where": "第1章 入司 ·「名册」这一节拍",
+         "text": "没有月亮"
+        }
+       }
+      ]
+     },
+     {
+      "id": "plan",
+      "title": "计划",
+      "hint": "3 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "plan:n8",
+        "section": "plan",
+        "title": "北衙旧案 · 2 核心诡计 · 青绫辨伪",
+        "sendTitle": "北衙旧案 · 2 核心诡计 · 青绫辨伪",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前计划节点",
+        "detail": {
+         "kind": "plan",
+         "nodeId": "n8",
+         "body": "同一手法要用五次，读者第五次才该看懂。"
+        }
+       },
+       {
+        "id": "plan:outline:volume:v1",
+        "section": "plan",
+        "title": "卷纲 · 卷一 · 青绫",
+        "sendTitle": "卷纲 · 卷一 · 青绫",
+        "badge": "12 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章所属卷",
+        "detail": {
+         "kind": "outline",
+         "scope": "volume",
+         "volumeId": "v1",
+         "body": "青绫卷的主线推进与收束。"
+        }
+       },
+       {
+        "id": "plan:outline:chapter:c1",
+        "section": "plan",
+        "title": "章纲 · 第1章 入司",
+        "sendTitle": "章纲 · 第1章 入司",
+        "badge": "14 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章",
+        "detail": {
+         "kind": "outline",
+         "scope": "chapter",
+         "chapterId": "c1",
+         "body": "沈砚在青绫案中确认关键线索。"
+        }
+       }
+      ]
+     },
+     {
+      "id": "text",
+      "title": "关联正文",
+      "hint": "约 14 字",
+      "more": 0,
+      "entries": [
+       {
+        "id": "text:c1",
+        "section": "text",
+        "title": "第1章 入司（当前章）",
+        "sendTitle": "第1章 入司",
+        "badge": "14 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章",
+        "detail": {
+         "kind": "chapter",
+         "chapterId": "c1",
+         "words": 14,
+         "text": "沈砚入司的那个晚上没有月亮。",
+         "current": true,
+         "beatTitle": "名册"
+        }
+       }
+      ]
+     },
+     {
+      "id": "setting",
+      "title": "关联设定与关系",
+      "hint": "5 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "card:k1",
+        "section": "setting",
+        "title": "沈砚",
+        "sendTitle": "沈砚",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k1",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t1"
+         ],
+         "versions": [
+          {
+           "at": "t1",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "巡夜司夜官。三年前曾在北衙抄档，对外从不提起。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k2",
+        "section": "setting",
+        "title": "巡夜司",
+        "sendTitle": "巡夜司",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k2",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t1"
+         ],
+         "versions": [
+          {
+           "at": "t1",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "南衙下属，掌夜巡与火盗，明文不查文官私信。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:rel2",
+        "section": "setting",
+        "title": "沈砚 →隶属→ 巡夜司",
+        "sendTitle": "沈砚对巡夜司（隶属）",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "rel2",
+         "cardKind": "relation",
+         "standing": "active",
+         "moments": [
+          "t1"
+         ],
+         "versions": [
+          {
+           "at": "t1",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "沈砚是巡夜司夜官，受其旧例约束。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k4",
+        "section": "setting",
+        "title": "北衙",
+        "sendTitle": "北衙",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k4",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t1"
+         ],
+         "versions": [
+          {
+           "at": "t1",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "文官档案所在。与南衙、巡夜司有心照不宣的界限。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k3",
+        "section": "setting",
+        "title": "青绫纸",
+        "sendTitle": "青绫纸",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k3",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t1"
+         ],
+         "versions": [
+          {
+           "at": "t1",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "北衙内库用纸，浆色难仿。"
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "id": "material",
+      "title": "关联资料",
+      "hint": "2 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "material:m2",
+        "section": "material",
+        "title": "青绫与笺纸笔记",
+        "sendTitle": "青绫与笺纸笔记",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "用于写纸色、封缄、辨伪",
+        "detail": {
+         "kind": "material",
+         "materialId": "m2",
+         "useWhen": "写纸色、封缄、辨伪",
+         "body": "青绫纸多用于内库档册与密笺。浆色偏青灰，潮后更显。市面仿纸偏白，易辨。"
+        }
+       },
+       {
+        "id": "material:m1",
+        "section": "material",
+        "title": "唐代巡夜职掌摘录",
+        "sendTitle": "唐代巡夜职掌摘录",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "用于写值夜程序、报火旧例",
+        "detail": {
+         "kind": "material",
+         "materialId": "m1",
+         "useWhen": "写值夜程序、报火旧例",
+         "body": "夜漏尽，街使巡行。火起则先告左右巡，再告金吾。文官私第，非诏不得入。"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "no-selection-leaves-the-selection-section-empty",
+   "why": "同一个落点，只是没有选中文字。当前选区那一段必须是空的，而不是把整章塞进去。",
+   "focus": {
+    "at": {
+     "chapterId": "c1",
+     "beatId": "b2"
+    }
+   },
+   "now": "t1",
+   "options": {},
+   "expect": {
+    "now": {
+     "id": "t1",
+     "title": "入司夜"
+    },
+    "focus": {
+     "chapterId": "c1",
+     "beatId": "b2"
+    },
+    "sections": [
+     {
+      "id": "selection",
+      "title": "当前选区",
+      "hint": "",
+      "more": 0,
+      "entries": [
+       {
+        "id": "selection",
+        "section": "selection",
+        "title": "第1章 入司 ·「名册」这一节拍",
+        "sendTitle": "第1章 入司 ·「名册」这一节拍",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "光标所在",
+        "detail": {
+         "kind": "selection",
+         "where": "第1章 入司 ·「名册」这一节拍",
+         "text": ""
+        }
+       }
+      ]
+     },
+     {
+      "id": "plan",
+      "title": "计划",
+      "hint": "3 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "plan:n8",
+        "section": "plan",
+        "title": "北衙旧案 · 2 核心诡计 · 青绫辨伪",
+        "sendTitle": "北衙旧案 · 2 核心诡计 · 青绫辨伪",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前计划节点",
+        "detail": {
+         "kind": "plan",
+         "nodeId": "n8",
+         "body": "同一手法要用五次，读者第五次才该看懂。"
+        }
+       },
+       {
+        "id": "plan:outline:volume:v1",
+        "section": "plan",
+        "title": "卷纲 · 卷一 · 青绫",
+        "sendTitle": "卷纲 · 卷一 · 青绫",
+        "badge": "12 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章所属卷",
+        "detail": {
+         "kind": "outline",
+         "scope": "volume",
+         "volumeId": "v1",
+         "body": "青绫卷的主线推进与收束。"
+        }
+       },
+       {
+        "id": "plan:outline:chapter:c1",
+        "section": "plan",
+        "title": "章纲 · 第1章 入司",
+        "sendTitle": "章纲 · 第1章 入司",
+        "badge": "14 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章",
+        "detail": {
+         "kind": "outline",
+         "scope": "chapter",
+         "chapterId": "c1",
+         "body": "沈砚在青绫案中确认关键线索。"
+        }
+       }
+      ]
+     },
+     {
+      "id": "text",
+      "title": "关联正文",
+      "hint": "约 14 字",
+      "more": 0,
+      "entries": [
+       {
+        "id": "text:c1",
+        "section": "text",
+        "title": "第1章 入司（当前章）",
+        "sendTitle": "第1章 入司",
+        "badge": "14 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章",
+        "detail": {
+         "kind": "chapter",
+         "chapterId": "c1",
+         "words": 14,
+         "text": "沈砚入司的那个晚上没有月亮。",
+         "current": true,
+         "beatTitle": "名册"
+        }
+       }
+      ]
+     },
+     {
+      "id": "setting",
+      "title": "关联设定与关系",
+      "hint": "5 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "card:k1",
+        "section": "setting",
+        "title": "沈砚",
+        "sendTitle": "沈砚",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k1",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t1"
+         ],
+         "versions": [
+          {
+           "at": "t1",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "巡夜司夜官。三年前曾在北衙抄档，对外从不提起。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k2",
+        "section": "setting",
+        "title": "巡夜司",
+        "sendTitle": "巡夜司",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k2",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t1"
+         ],
+         "versions": [
+          {
+           "at": "t1",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "南衙下属，掌夜巡与火盗，明文不查文官私信。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:rel2",
+        "section": "setting",
+        "title": "沈砚 →隶属→ 巡夜司",
+        "sendTitle": "沈砚对巡夜司（隶属）",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "rel2",
+         "cardKind": "relation",
+         "standing": "active",
+         "moments": [
+          "t1"
+         ],
+         "versions": [
+          {
+           "at": "t1",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "沈砚是巡夜司夜官，受其旧例约束。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k4",
+        "section": "setting",
+        "title": "北衙",
+        "sendTitle": "北衙",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k4",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t1"
+         ],
+         "versions": [
+          {
+           "at": "t1",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "文官档案所在。与南衙、巡夜司有心照不宣的界限。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k3",
+        "section": "setting",
+        "title": "青绫纸",
+        "sendTitle": "青绫纸",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k3",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t1"
+         ],
+         "versions": [
+          {
+           "at": "t1",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "北衙内库用纸，浆色难仿。"
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "id": "material",
+      "title": "关联资料",
+      "hint": "2 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "material:m2",
+        "section": "material",
+        "title": "青绫与笺纸笔记",
+        "sendTitle": "青绫与笺纸笔记",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "用于写纸色、封缄、辨伪",
+        "detail": {
+         "kind": "material",
+         "materialId": "m2",
+         "useWhen": "写纸色、封缄、辨伪",
+         "body": "青绫纸多用于内库档册与密笺。浆色偏青灰，潮后更显。市面仿纸偏白，易辨。"
+        }
+       },
+       {
+        "id": "material:m1",
+        "section": "material",
+        "title": "唐代巡夜职掌摘录",
+        "sendTitle": "唐代巡夜职掌摘录",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "用于写值夜程序、报火旧例",
+        "detail": {
+         "kind": "material",
+         "materialId": "m1",
+         "useWhen": "写值夜程序、报火旧例",
+         "body": "夜漏尽，街使巡行。火起则先告左右巡，再告金吾。文官私第，非诏不得入。"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "several-plan-chains-disagree-about-when",
+   "why": "c3/b5 上两条 beat 级钉法打起来了：既有的 n5「北衙抄档旧事」说这段是三年前，样本外加的 n9 说是结案前夜。planNodeAtCaret 这时不给答案，给的是一个要作者去settle的问题——several。还要注意第二件事：冲突一旦出现，currentStoryTime 就不再在这一层收手，继承那一层的分歧（n3 说 t3、n8 说 t5）也一并收进 conflicts，所以链条上是四个 head，不是两个。端口若只收 explicit 那一层的冲突，这一条就会红。",
+   "focus": {
+    "at": {
+     "chapterId": "c3",
+     "beatId": "b5"
+    }
+   },
+   "now": "t3",
+   "options": {},
+   "expect": {
+    "now": {
+     "id": "t3",
+     "title": "青绫抵司"
+    },
+    "focus": {
+     "chapterId": "c3",
+     "beatId": "b5"
+    },
+    "sections": [
+     {
+      "id": "selection",
+      "title": "当前选区",
+      "hint": "",
+      "more": 0,
+      "entries": [
+       {
+        "id": "selection",
+        "section": "selection",
+        "title": "第3章 青绫纸 ·「未拆的信」这一节拍",
+        "sendTitle": "第3章 青绫纸 ·「未拆的信」这一节拍",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "光标所在",
+        "detail": {
+         "kind": "selection",
+         "where": "第3章 青绫纸 ·「未拆的信」这一节拍",
+         "text": ""
+        }
+       }
+      ]
+     },
+     {
+      "id": "plan",
+      "title": "计划",
+      "hint": "6 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "plan:n5",
+        "section": "plan",
+        "title": "北衙旧案 · 1 北衙抄档旧事",
+        "sendTitle": "北衙旧案 · 1 北衙抄档旧事",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前计划节点",
+        "detail": {
+         "kind": "plan",
+         "nodeId": "n5",
+         "body": "三年前他不该摸到那批青绫纸。"
+        }
+       },
+       {
+        "id": "plan:n9",
+        "section": "plan",
+        "title": "北衙旧案 · 3 另有人先动过南市",
+        "sendTitle": "北衙旧案 · 3 另有人先动过南市",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前计划节点",
+        "detail": {
+         "kind": "plan",
+         "nodeId": "n9",
+         "body": "和「北衙抄档旧事」抢同一段：它说这段是三年前的旧事，这条说要到结案前夜才收口。"
+        }
+       },
+       {
+        "id": "plan:n3",
+        "section": "plan",
+        "title": "主线 · 2 青绫私信",
+        "sendTitle": "主线 · 2 青绫私信",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前计划节点",
+        "detail": {
+         "kind": "plan",
+         "nodeId": "n3",
+         "body": "信只露纸，不露字。沈砚因纸识人。"
+        }
+       },
+       {
+        "id": "plan:n8",
+        "section": "plan",
+        "title": "北衙旧案 · 2 核心诡计 · 青绫辨伪",
+        "sendTitle": "北衙旧案 · 2 核心诡计 · 青绫辨伪",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前计划节点",
+        "detail": {
+         "kind": "plan",
+         "nodeId": "n8",
+         "body": "同一手法要用五次，读者第五次才该看懂。"
+        }
+       },
+       {
+        "id": "plan:outline:volume:v1",
+        "section": "plan",
+        "title": "卷纲 · 卷一 · 青绫",
+        "sendTitle": "卷纲 · 卷一 · 青绫",
+        "badge": "12 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章所属卷",
+        "detail": {
+         "kind": "outline",
+         "scope": "volume",
+         "volumeId": "v1",
+         "body": "青绫卷的主线推进与收束。"
+        }
+       },
+       {
+        "id": "plan:outline:chapter:c3",
+        "section": "plan",
+        "title": "章纲 · 第3章 青绫纸",
+        "sendTitle": "章纲 · 第3章 青绫纸",
+        "badge": "还没写",
+        "included": false,
+        "available": false,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章",
+        "detail": {
+         "kind": "outline",
+         "scope": "chapter",
+         "chapterId": "c3",
+         "body": ""
+        }
+       }
+      ]
+     },
+     {
+      "id": "text",
+      "title": "关联正文",
+      "hint": "约 318 字",
+      "more": 0,
+      "entries": [
+       {
+        "id": "text:c3",
+        "section": "text",
+        "title": "第3章 青绫纸（当前章）",
+        "sendTitle": "第3章 青绫纸",
+        "badge": "291 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章",
+        "detail": {
+         "kind": "chapter",
+         "chapterId": "c3",
+         "words": 291,
+         "text": "雨落到第三更才停。沈砚站在巡夜司廊下，手里那封未拆的信已经被潮气浸透一角。\n\n信是用旧年的青绫纸封的。这种纸只在北衙内库里有，外面仿得再像，浆色也对不上。他本不该认得，可三年前他在北衙抄档时摸过同样的一批。\n\n「大人。」值夜的伍长把灯笼又举高了一寸，「南市方向有火光。按旧例，该报火班，不该报我们。」\n\n「报。」沈砚把信收进袖里，「先报火班，再报我。」\n\n伍长应声下去。廊下只剩雨后的滴水和远处隐约的铜铃声。沈砚没有立刻回值房。他在想那张纸——以及纸背后那个人为什么此刻才肯让他看见。\n\n巡夜司不查文官私信。这是北衙与南衙心照不宣的界限。越过这条线，不是立功，是把脖子伸进别人的刀把里。\n\n可火光已经亮了。",
+         "current": true,
+         "beatTitle": "未拆的信"
+        }
+       },
+       {
+        "id": "text:c2",
+        "section": "text",
+        "title": "第2章 名册",
+        "sendTitle": "第2章 名册",
+        "badge": "13 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "往前补足字数预算",
+        "detail": {
+         "kind": "chapter",
+         "chapterId": "c2",
+         "words": 13,
+         "text": "名册上第三十七行被墨点过。",
+         "current": false,
+         "beatTitle": null
+        }
+       },
+       {
+        "id": "text:c1",
+        "section": "text",
+        "title": "第1章 入司",
+        "sendTitle": "第1章 入司",
+        "badge": "14 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "往前补足字数预算",
+        "detail": {
+         "kind": "chapter",
+         "chapterId": "c1",
+         "words": 14,
+         "text": "沈砚入司的那个晚上没有月亮。",
+         "current": false,
+         "beatTitle": null
+        }
+       }
+      ]
+     },
+     {
+      "id": "setting",
+      "title": "关联设定与关系",
+      "hint": "6 项",
+      "more": 1,
+      "entries": [
+       {
+        "id": "card:k4",
+        "section": "setting",
+        "title": "北衙",
+        "sendTitle": "北衙",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k4",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t3"
+         ],
+         "versions": [
+          {
+           "at": "t3",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "文官档案所在。与南衙、巡夜司有心照不宣的界限。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k3",
+        "section": "setting",
+        "title": "青绫纸",
+        "sendTitle": "青绫纸",
+        "badge": "◷ 初始+青绫抵司",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻正在改变",
+        "detail": {
+         "kind": "card",
+         "cardId": "k3",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          null,
+          "t3"
+         ],
+         "versions": [
+          {
+           "at": null,
+           "asOf": null,
+           "order": "先前",
+           "name": "初始",
+           "text": "北衙内库用纸，浆色难仿。"
+          },
+          {
+           "at": "t3",
+           "asOf": "t3",
+           "order": "此刻",
+           "name": "青绫抵司",
+           "text": "一封未拆的信，角已湿。出现在沈砚值夜时。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k1",
+        "section": "setting",
+        "title": "沈砚",
+        "sendTitle": "沈砚",
+        "badge": "◷ 初始+青绫抵司",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻正在改变",
+        "detail": {
+         "kind": "card",
+         "cardId": "k1",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          null,
+          "t3"
+         ],
+         "versions": [
+          {
+           "at": null,
+           "asOf": null,
+           "order": "先前",
+           "name": "初始",
+           "text": "巡夜司夜官。三年前曾在北衙抄档，对外从不提起。"
+          },
+          {
+           "at": "t3",
+           "asOf": "t3",
+           "order": "此刻",
+           "name": "青绫抵司",
+           "text": "巡夜司夜官。已认出青绫纸来自北衙内库，仍未拆信。开始考虑是否越界。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k2",
+        "section": "setting",
+        "title": "巡夜司",
+        "sendTitle": "巡夜司",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k2",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t3"
+         ],
+         "versions": [
+          {
+           "at": "t3",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "南衙下属，掌夜巡与火盗，明文不查文官私信。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k5",
+        "section": "setting",
+        "title": "程录事",
+        "sendTitle": "程录事",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k5",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t3"
+         ],
+         "versions": [
+          {
+           "at": "t3",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "北衙录事。名册第三十七行的墨点出自他手。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:rel1",
+        "section": "setting",
+        "title": "沈砚 →怀疑→ 程录事",
+        "sendTitle": "沈砚对程录事（怀疑）",
+        "badge": "◷ 初始+青绫抵司",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻正在改变",
+        "detail": {
+         "kind": "card",
+         "cardId": "rel1",
+         "cardKind": "relation",
+         "standing": "active",
+         "moments": [
+          null,
+          "t3"
+         ],
+         "versions": [
+          {
+           "at": null,
+           "asOf": null,
+           "order": "先前",
+           "name": "初始",
+           "text": "沈砚只见过墨点，还不知道有这个人。"
+          },
+          {
+           "at": "t3",
+           "asOf": "t3",
+           "order": "此刻",
+           "name": "青绫抵司",
+           "text": "沈砚由纸推出北衙内库，开始怀疑有人在名册上留了记号。"
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "id": "material",
+      "title": "关联资料",
+      "hint": "2 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "material:m2",
+        "section": "material",
+        "title": "青绫与笺纸笔记",
+        "sendTitle": "青绫与笺纸笔记",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "用于写纸色、封缄、辨伪",
+        "detail": {
+         "kind": "material",
+         "materialId": "m2",
+         "useWhen": "写纸色、封缄、辨伪",
+         "body": "青绫纸多用于内库档册与密笺。浆色偏青灰，潮后更显。市面仿纸偏白，易辨。"
+        }
+       },
+       {
+        "id": "material:m1",
+        "section": "material",
+        "title": "唐代巡夜职掌摘录",
+        "sendTitle": "唐代巡夜职掌摘录",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "用于写值夜程序、报火旧例",
+        "detail": {
+         "kind": "material",
+         "materialId": "m1",
+         "useWhen": "写值夜程序、报火旧例",
+         "body": "夜漏尽，街使巡行。火起则先告左右巡，再告金吾。文官私第，非诏不得入。"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "nested-plan-chain-picks-the-deepest-node",
+   "why": "c2/b3 上挂着 n7，它的祖先是 n2、n1。planNodeAtCaret 要挑最深的那个，链条按 n1 → n2 → n7 展开。",
+   "focus": {
+    "at": {
+     "chapterId": "c2",
+     "beatId": "b3"
+    }
+   },
+   "now": "t2",
+   "options": {},
+   "expect": {
+    "now": {
+     "id": "t2",
+     "title": "名册被点"
+    },
+    "focus": {
+     "chapterId": "c2",
+     "beatId": "b3"
+    },
+    "sections": [
+     {
+      "id": "selection",
+      "title": "当前选区",
+      "hint": "",
+      "more": 0,
+      "entries": [
+       {
+        "id": "selection",
+        "section": "selection",
+        "title": "第2章 名册 ·「旧档」这一节拍",
+        "sendTitle": "第2章 名册 ·「旧档」这一节拍",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "光标所在",
+        "detail": {
+         "kind": "selection",
+         "where": "第2章 名册 ·「旧档」这一节拍",
+         "text": ""
+        }
+       }
+      ]
+     },
+     {
+      "id": "plan",
+      "title": "计划",
+      "hint": "3 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "plan:n8",
+        "section": "plan",
+        "title": "北衙旧案 · 2 核心诡计 · 青绫辨伪",
+        "sendTitle": "北衙旧案 · 2 核心诡计 · 青绫辨伪",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前计划节点",
+        "detail": {
+         "kind": "plan",
+         "nodeId": "n8",
+         "body": "同一手法要用五次，读者第五次才该看懂。"
+        }
+       },
+       {
+        "id": "plan:outline:volume:v1",
+        "section": "plan",
+        "title": "卷纲 · 卷一 · 青绫",
+        "sendTitle": "卷纲 · 卷一 · 青绫",
+        "badge": "12 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章所属卷",
+        "detail": {
+         "kind": "outline",
+         "scope": "volume",
+         "volumeId": "v1",
+         "body": "青绫卷的主线推进与收束。"
+        }
+       },
+       {
+        "id": "plan:outline:chapter:c2",
+        "section": "plan",
+        "title": "章纲 · 第2章 名册",
+        "sendTitle": "章纲 · 第2章 名册",
+        "badge": "还没写",
+        "included": false,
+        "available": false,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章",
+        "detail": {
+         "kind": "outline",
+         "scope": "chapter",
+         "chapterId": "c2",
+         "body": ""
+        }
+       }
+      ]
+     },
+     {
+      "id": "text",
+      "title": "关联正文",
+      "hint": "约 27 字",
+      "more": 0,
+      "entries": [
+       {
+        "id": "text:c2",
+        "section": "text",
+        "title": "第2章 名册（当前章）",
+        "sendTitle": "第2章 名册",
+        "badge": "13 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章",
+        "detail": {
+         "kind": "chapter",
+         "chapterId": "c2",
+         "words": 13,
+         "text": "名册上第三十七行被墨点过。",
+         "current": true,
+         "beatTitle": "旧档"
+        }
+       },
+       {
+        "id": "text:c1",
+        "section": "text",
+        "title": "第1章 入司",
+        "sendTitle": "第1章 入司",
+        "badge": "14 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "往前补足字数预算",
+        "detail": {
+         "kind": "chapter",
+         "chapterId": "c1",
+         "words": 14,
+         "text": "沈砚入司的那个晚上没有月亮。",
+         "current": false,
+         "beatTitle": null
+        }
+       }
+      ]
+     },
+     {
+      "id": "setting",
+      "title": "关联设定与关系",
+      "hint": "5 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "card:k4",
+        "section": "setting",
+        "title": "北衙",
+        "sendTitle": "北衙",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k4",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t2"
+         ],
+         "versions": [
+          {
+           "at": "t2",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "文官档案所在。与南衙、巡夜司有心照不宣的界限。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k2",
+        "section": "setting",
+        "title": "巡夜司",
+        "sendTitle": "巡夜司",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k2",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t2"
+         ],
+         "versions": [
+          {
+           "at": "t2",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "南衙下属，掌夜巡与火盗，明文不查文官私信。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k1",
+        "section": "setting",
+        "title": "沈砚",
+        "sendTitle": "沈砚",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k1",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t2"
+         ],
+         "versions": [
+          {
+           "at": "t2",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "巡夜司夜官。三年前曾在北衙抄档，对外从不提起。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k3",
+        "section": "setting",
+        "title": "青绫纸",
+        "sendTitle": "青绫纸",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k3",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t2"
+         ],
+         "versions": [
+          {
+           "at": "t2",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "北衙内库用纸，浆色难仿。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:rel2",
+        "section": "setting",
+        "title": "沈砚 →隶属→ 巡夜司",
+        "sendTitle": "沈砚对巡夜司（隶属）",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "rel2",
+         "cardKind": "relation",
+         "standing": "active",
+         "moments": [
+          "t2"
+         ],
+         "versions": [
+          {
+           "at": "t2",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "沈砚是巡夜司夜官，受其旧例约束。"
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "id": "material",
+      "title": "关联资料",
+      "hint": "2 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "material:m2",
+        "section": "material",
+        "title": "青绫与笺纸笔记",
+        "sendTitle": "青绫与笺纸笔记",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "用于写纸色、封缄、辨伪",
+        "detail": {
+         "kind": "material",
+         "materialId": "m2",
+         "useWhen": "写纸色、封缄、辨伪",
+         "body": "青绫纸多用于内库档册与密笺。浆色偏青灰，潮后更显。市面仿纸偏白，易辨。"
+        }
+       },
+       {
+        "id": "material:m1",
+        "section": "material",
+        "title": "唐代巡夜职掌摘录",
+        "sendTitle": "唐代巡夜职掌摘录",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "用于写值夜程序、报火旧例",
+        "detail": {
+         "kind": "material",
+         "materialId": "m1",
+         "useWhen": "写值夜程序、报火旧例",
+         "body": "夜漏尽，街使巡行。火起则先告左右巡，再告金吾。文官私第，非诏不得入。"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "chapter-covered-only-by-a-cross-cutting-node",
+   "why": "c6 自己没有计划节点，只被 n8（另一条线上的核心诡计）的 ref-n8-4 盖到。跨线覆盖也要算数。",
+   "focus": {
+    "at": {
+     "chapterId": "c6",
+     "beatId": null
+    }
+   },
+   "now": "t4",
+   "options": {},
+   "expect": {
+    "now": {
+     "id": "t4",
+     "title": "南市火后"
+    },
+    "focus": {
+     "chapterId": "c6",
+     "beatId": null
+    },
+    "sections": [
+     {
+      "id": "selection",
+      "title": "当前选区",
+      "hint": "",
+      "more": 0,
+      "entries": [
+       {
+        "id": "selection",
+        "section": "selection",
+        "title": "第6章 对质",
+        "sendTitle": "第6章 对质",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "光标所在",
+        "detail": {
+         "kind": "selection",
+         "where": "第6章 对质",
+         "text": ""
+        }
+       }
+      ]
+     },
+     {
+      "id": "plan",
+      "title": "计划",
+      "hint": "3 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "plan:n8",
+        "section": "plan",
+        "title": "北衙旧案 · 2 核心诡计 · 青绫辨伪",
+        "sendTitle": "北衙旧案 · 2 核心诡计 · 青绫辨伪",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前计划节点",
+        "detail": {
+         "kind": "plan",
+         "nodeId": "n8",
+         "body": "同一手法要用五次，读者第五次才该看懂。"
+        }
+       },
+       {
+        "id": "plan:outline:volume:v1",
+        "section": "plan",
+        "title": "卷纲 · 卷一 · 青绫",
+        "sendTitle": "卷纲 · 卷一 · 青绫",
+        "badge": "12 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章所属卷",
+        "detail": {
+         "kind": "outline",
+         "scope": "volume",
+         "volumeId": "v1",
+         "body": "青绫卷的主线推进与收束。"
+        }
+       },
+       {
+        "id": "plan:outline:chapter:c6",
+        "section": "plan",
+        "title": "章纲 · 第6章 对质",
+        "sendTitle": "章纲 · 第6章 对质",
+        "badge": "还没写",
+        "included": false,
+        "available": false,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章",
+        "detail": {
+         "kind": "outline",
+         "scope": "chapter",
+         "chapterId": "c6",
+         "body": ""
+        }
+       }
+      ]
+     },
+     {
+      "id": "text",
+      "title": "关联正文",
+      "hint": "约 318 字",
+      "more": 0,
+      "entries": [
+       {
+        "id": "text:c6",
+        "section": "text",
+        "title": "第6章 对质（当前章）",
+        "sendTitle": "第6章 对质",
+        "badge": "0 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章",
+        "detail": {
+         "kind": "chapter",
+         "chapterId": "c6",
+         "words": 0,
+         "text": "",
+         "current": true,
+         "beatTitle": null
+        }
+       },
+       {
+        "id": "text:c3",
+        "section": "text",
+        "title": "第3章 青绫纸",
+        "sendTitle": "第3章 青绫纸",
+        "badge": "291 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "往前补足字数预算",
+        "detail": {
+         "kind": "chapter",
+         "chapterId": "c3",
+         "words": 291,
+         "text": "雨落到第三更才停。沈砚站在巡夜司廊下，手里那封未拆的信已经被潮气浸透一角。\n\n信是用旧年的青绫纸封的。这种纸只在北衙内库里有，外面仿得再像，浆色也对不上。他本不该认得，可三年前他在北衙抄档时摸过同样的一批。\n\n「大人。」值夜的伍长把灯笼又举高了一寸，「南市方向有火光。按旧例，该报火班，不该报我们。」\n\n「报。」沈砚把信收进袖里，「先报火班，再报我。」\n\n伍长应声下去。廊下只剩雨后的滴水和远处隐约的铜铃声。沈砚没有立刻回值房。他在想那张纸——以及纸背后那个人为什么此刻才肯让他看见。\n\n巡夜司不查文官私信。这是北衙与南衙心照不宣的界限。越过这条线，不是立功，是把脖子伸进别人的刀把里。\n\n可火光已经亮了。",
+         "current": false,
+         "beatTitle": null
+        }
+       },
+       {
+        "id": "text:c2",
+        "section": "text",
+        "title": "第2章 名册",
+        "sendTitle": "第2章 名册",
+        "badge": "13 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "往前补足字数预算",
+        "detail": {
+         "kind": "chapter",
+         "chapterId": "c2",
+         "words": 13,
+         "text": "名册上第三十七行被墨点过。",
+         "current": false,
+         "beatTitle": null
+        }
+       },
+       {
+        "id": "text:c1",
+        "section": "text",
+        "title": "第1章 入司",
+        "sendTitle": "第1章 入司",
+        "badge": "14 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "往前补足字数预算",
+        "detail": {
+         "kind": "chapter",
+         "chapterId": "c1",
+         "words": 14,
+         "text": "沈砚入司的那个晚上没有月亮。",
+         "current": false,
+         "beatTitle": null
+        }
+       }
+      ]
+     },
+     {
+      "id": "setting",
+      "title": "关联设定与关系",
+      "hint": "5 项",
+      "more": 2,
+      "entries": [
+       {
+        "id": "card:k4",
+        "section": "setting",
+        "title": "北衙",
+        "sendTitle": "北衙",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k4",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t4"
+         ],
+         "versions": [
+          {
+           "at": "t4",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "文官档案所在。与南衙、巡夜司有心照不宣的界限。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k2",
+        "section": "setting",
+        "title": "巡夜司",
+        "sendTitle": "巡夜司",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k2",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t4"
+         ],
+         "versions": [
+          {
+           "at": "t4",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "南衙下属，掌夜巡与火盗，明文不查文官私信。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k1",
+        "section": "setting",
+        "title": "沈砚",
+        "sendTitle": "沈砚",
+        "badge": "◷ 青绫抵司",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k1",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t4"
+         ],
+         "versions": [
+          {
+           "at": "t4",
+           "asOf": "t3",
+           "order": "",
+           "name": "",
+           "text": "巡夜司夜官。已认出青绫纸来自北衙内库，仍未拆信。开始考虑是否越界。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k5",
+        "section": "setting",
+        "title": "程录事",
+        "sendTitle": "程录事",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k5",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t4"
+         ],
+         "versions": [
+          {
+           "at": "t4",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "北衙录事。名册第三十七行的墨点出自他手。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k3",
+        "section": "setting",
+        "title": "青绫纸",
+        "sendTitle": "青绫纸",
+        "badge": "◷ 青绫抵司",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k3",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t4"
+         ],
+         "versions": [
+          {
+           "at": "t4",
+           "asOf": "t3",
+           "order": "",
+           "name": "",
+           "text": "一封未拆的信，角已湿。出现在沈砚值夜时。"
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "id": "material",
+      "title": "关联资料",
+      "hint": "2 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "material:m2",
+        "section": "material",
+        "title": "青绫与笺纸笔记",
+        "sendTitle": "青绫与笺纸笔记",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "用于写纸色、封缄、辨伪",
+        "detail": {
+         "kind": "material",
+         "materialId": "m2",
+         "useWhen": "写纸色、封缄、辨伪",
+         "body": "青绫纸多用于内库档册与密笺。浆色偏青灰，潮后更显。市面仿纸偏白，易辨。"
+        }
+       },
+       {
+        "id": "material:m1",
+        "section": "material",
+        "title": "唐代巡夜职掌摘录",
+        "sendTitle": "唐代巡夜职掌摘录",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "用于写值夜程序、报火旧例",
+        "detail": {
+         "kind": "material",
+         "materialId": "m1",
+         "useWhen": "写值夜程序、报火旧例",
+         "body": "夜漏尽，街使巡行。火起则先告左右巡，再告金吾。文官私第，非诏不得入。"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "now-is-null",
+   "why": "此刻可以是空的（作者还没选时刻）。timeTitle(work, null)、卡片投影、版本标签在这种情况下都不能崩，版本一律不带序数词。这是最容易在端口里被漏掉的合法退化情形。",
+   "focus": {
+    "at": {
+     "chapterId": "c8",
+     "beatId": null
+    }
+   },
+   "now": null,
+   "options": {},
+   "expect": {
+    "now": {
+     "id": null,
+     "title": "初始"
+    },
+    "focus": {
+     "chapterId": "c8",
+     "beatId": null
+    },
+    "sections": [
+     {
+      "id": "selection",
+      "title": "当前选区",
+      "hint": "",
+      "more": 0,
+      "entries": [
+       {
+        "id": "selection",
+        "section": "selection",
+        "title": "第8章 认纸",
+        "sendTitle": "第8章 认纸",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "光标所在",
+        "detail": {
+         "kind": "selection",
+         "where": "第8章 认纸",
+         "text": ""
+        }
+       }
+      ]
+     },
+     {
+      "id": "plan",
+      "title": "计划",
+      "hint": "3 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "plan:n8",
+        "section": "plan",
+        "title": "北衙旧案 · 2 核心诡计 · 青绫辨伪",
+        "sendTitle": "北衙旧案 · 2 核心诡计 · 青绫辨伪",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前计划节点",
+        "detail": {
+         "kind": "plan",
+         "nodeId": "n8",
+         "body": "同一手法要用五次，读者第五次才该看懂。"
+        }
+       },
+       {
+        "id": "plan:outline:volume:v2",
+        "section": "plan",
+        "title": "卷纲 · 卷二 · 未名",
+        "sendTitle": "卷纲 · 卷二 · 未名",
+        "badge": "还没写",
+        "included": false,
+        "available": false,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章所属卷",
+        "detail": {
+         "kind": "outline",
+         "scope": "volume",
+         "volumeId": "v2",
+         "body": ""
+        }
+       },
+       {
+        "id": "plan:outline:chapter:c8",
+        "section": "plan",
+        "title": "章纲 · 第8章 认纸",
+        "sendTitle": "章纲 · 第8章 认纸",
+        "badge": "还没写",
+        "included": false,
+        "available": false,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章",
+        "detail": {
+         "kind": "outline",
+         "scope": "chapter",
+         "chapterId": "c8",
+         "body": ""
+        }
+       }
+      ]
+     },
+     {
+      "id": "text",
+      "title": "关联正文",
+      "hint": "约 318 字",
+      "more": 0,
+      "entries": [
+       {
+        "id": "text:c8",
+        "section": "text",
+        "title": "第8章 认纸（当前章）",
+        "sendTitle": "第8章 认纸",
+        "badge": "0 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章",
+        "detail": {
+         "kind": "chapter",
+         "chapterId": "c8",
+         "words": 0,
+         "text": "",
+         "current": true,
+         "beatTitle": null
+        }
+       },
+       {
+        "id": "text:c3",
+        "section": "text",
+        "title": "第3章 青绫纸",
+        "sendTitle": "第3章 青绫纸",
+        "badge": "291 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "往前补足字数预算",
+        "detail": {
+         "kind": "chapter",
+         "chapterId": "c3",
+         "words": 291,
+         "text": "雨落到第三更才停。沈砚站在巡夜司廊下，手里那封未拆的信已经被潮气浸透一角。\n\n信是用旧年的青绫纸封的。这种纸只在北衙内库里有，外面仿得再像，浆色也对不上。他本不该认得，可三年前他在北衙抄档时摸过同样的一批。\n\n「大人。」值夜的伍长把灯笼又举高了一寸，「南市方向有火光。按旧例，该报火班，不该报我们。」\n\n「报。」沈砚把信收进袖里，「先报火班，再报我。」\n\n伍长应声下去。廊下只剩雨后的滴水和远处隐约的铜铃声。沈砚没有立刻回值房。他在想那张纸——以及纸背后那个人为什么此刻才肯让他看见。\n\n巡夜司不查文官私信。这是北衙与南衙心照不宣的界限。越过这条线，不是立功，是把脖子伸进别人的刀把里。\n\n可火光已经亮了。",
+         "current": false,
+         "beatTitle": null
+        }
+       },
+       {
+        "id": "text:c2",
+        "section": "text",
+        "title": "第2章 名册",
+        "sendTitle": "第2章 名册",
+        "badge": "13 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "往前补足字数预算",
+        "detail": {
+         "kind": "chapter",
+         "chapterId": "c2",
+         "words": 13,
+         "text": "名册上第三十七行被墨点过。",
+         "current": false,
+         "beatTitle": null
+        }
+       },
+       {
+        "id": "text:c1",
+        "section": "text",
+        "title": "第1章 入司",
+        "sendTitle": "第1章 入司",
+        "badge": "14 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "往前补足字数预算",
+        "detail": {
+         "kind": "chapter",
+         "chapterId": "c1",
+         "words": 14,
+         "text": "沈砚入司的那个晚上没有月亮。",
+         "current": false,
+         "beatTitle": null
+        }
+       }
+      ]
+     },
+     {
+      "id": "setting",
+      "title": "关联设定与关系",
+      "hint": "4 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "card:k4",
+        "section": "setting",
+        "title": "北衙",
+        "sendTitle": "北衙",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k4",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          null
+         ],
+         "versions": [
+          {
+           "at": null,
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "文官档案所在。与南衙、巡夜司有心照不宣的界限。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k2",
+        "section": "setting",
+        "title": "巡夜司",
+        "sendTitle": "巡夜司",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k2",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          null
+         ],
+         "versions": [
+          {
+           "at": null,
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "南衙下属，掌夜巡与火盗，明文不查文官私信。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k1",
+        "section": "setting",
+        "title": "沈砚",
+        "sendTitle": "沈砚",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k1",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          null
+         ],
+         "versions": [
+          {
+           "at": null,
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "巡夜司夜官。三年前曾在北衙抄档，对外从不提起。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k3",
+        "section": "setting",
+        "title": "青绫纸",
+        "sendTitle": "青绫纸",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k3",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          null
+         ],
+         "versions": [
+          {
+           "at": null,
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "北衙内库用纸，浆色难仿。"
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "id": "material",
+      "title": "关联资料",
+      "hint": "2 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "material:m2",
+        "section": "material",
+        "title": "青绫与笺纸笔记",
+        "sendTitle": "青绫与笺纸笔记",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "用于写纸色、封缄、辨伪",
+        "detail": {
+         "kind": "material",
+         "materialId": "m2",
+         "useWhen": "写纸色、封缄、辨伪",
+         "body": "青绫纸多用于内库档册与密笺。浆色偏青灰，潮后更显。市面仿纸偏白，易辨。"
+        }
+       },
+       {
+        "id": "material:m1",
+        "section": "material",
+        "title": "唐代巡夜职掌摘录",
+        "sendTitle": "唐代巡夜职掌摘录",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "用于写值夜程序、报火旧例",
+        "detail": {
+         "kind": "material",
+         "materialId": "m1",
+         "useWhen": "写值夜程序、报火旧例",
+         "body": "夜漏尽，街使巡行。火起则先告左右巡，再告金吾。文官私第，非诏不得入。"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "word-budget-cuts-the-text-section",
+   "why": "关联正文有字数预算。预算调小之后，进不去的章要落到 more 上，而不是悄悄不见。",
+   "focus": {
+    "at": {
+     "chapterId": "c3",
+     "beatId": null
+    }
+   },
+   "now": "t5",
+   "options": {
+    "wordBudget": 120
+   },
+   "expect": {
+    "now": {
+     "id": "t5",
+     "title": "结案前夜"
+    },
+    "focus": {
+     "chapterId": "c3",
+     "beatId": null
+    },
+    "sections": [
+     {
+      "id": "selection",
+      "title": "当前选区",
+      "hint": "",
+      "more": 0,
+      "entries": [
+       {
+        "id": "selection",
+        "section": "selection",
+        "title": "第3章 青绫纸",
+        "sendTitle": "第3章 青绫纸",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "光标所在",
+        "detail": {
+         "kind": "selection",
+         "where": "第3章 青绫纸",
+         "text": ""
+        }
+       }
+      ]
+     },
+     {
+      "id": "plan",
+      "title": "计划",
+      "hint": "3 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "plan:n8",
+        "section": "plan",
+        "title": "北衙旧案 · 2 核心诡计 · 青绫辨伪",
+        "sendTitle": "北衙旧案 · 2 核心诡计 · 青绫辨伪",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前计划节点",
+        "detail": {
+         "kind": "plan",
+         "nodeId": "n8",
+         "body": "同一手法要用五次，读者第五次才该看懂。"
+        }
+       },
+       {
+        "id": "plan:outline:volume:v1",
+        "section": "plan",
+        "title": "卷纲 · 卷一 · 青绫",
+        "sendTitle": "卷纲 · 卷一 · 青绫",
+        "badge": "12 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章所属卷",
+        "detail": {
+         "kind": "outline",
+         "scope": "volume",
+         "volumeId": "v1",
+         "body": "青绫卷的主线推进与收束。"
+        }
+       },
+       {
+        "id": "plan:outline:chapter:c3",
+        "section": "plan",
+        "title": "章纲 · 第3章 青绫纸",
+        "sendTitle": "章纲 · 第3章 青绫纸",
+        "badge": "还没写",
+        "included": false,
+        "available": false,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章",
+        "detail": {
+         "kind": "outline",
+         "scope": "chapter",
+         "chapterId": "c3",
+         "body": ""
+        }
+       }
+      ]
+     },
+     {
+      "id": "text",
+      "title": "关联正文",
+      "hint": "约 291 字",
+      "more": 1,
+      "entries": [
+       {
+        "id": "text:c3",
+        "section": "text",
+        "title": "第3章 青绫纸（当前章）",
+        "sendTitle": "第3章 青绫纸",
+        "badge": "291 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章",
+        "detail": {
+         "kind": "chapter",
+         "chapterId": "c3",
+         "words": 291,
+         "text": "雨落到第三更才停。沈砚站在巡夜司廊下，手里那封未拆的信已经被潮气浸透一角。\n\n信是用旧年的青绫纸封的。这种纸只在北衙内库里有，外面仿得再像，浆色也对不上。他本不该认得，可三年前他在北衙抄档时摸过同样的一批。\n\n「大人。」值夜的伍长把灯笼又举高了一寸，「南市方向有火光。按旧例，该报火班，不该报我们。」\n\n「报。」沈砚把信收进袖里，「先报火班，再报我。」\n\n伍长应声下去。廊下只剩雨后的滴水和远处隐约的铜铃声。沈砚没有立刻回值房。他在想那张纸——以及纸背后那个人为什么此刻才肯让他看见。\n\n巡夜司不查文官私信。这是北衙与南衙心照不宣的界限。越过这条线，不是立功，是把脖子伸进别人的刀把里。\n\n可火光已经亮了。",
+         "current": true,
+         "beatTitle": null
+        }
+       },
+       {
+        "id": "text:c2",
+        "section": "text",
+        "title": "第2章 名册",
+        "sendTitle": "第2章 名册",
+        "badge": "13 字",
+        "included": false,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "超出字数预算",
+        "detail": {
+         "kind": "chapter",
+         "chapterId": "c2",
+         "words": 13,
+         "text": "名册上第三十七行被墨点过。",
+         "current": false,
+         "beatTitle": null
+        }
+       }
+      ]
+     },
+     {
+      "id": "setting",
+      "title": "关联设定与关系",
+      "hint": "6 项",
+      "more": 1,
+      "entries": [
+       {
+        "id": "card:k1",
+        "section": "setting",
+        "title": "沈砚",
+        "sendTitle": "沈砚",
+        "badge": "◷ 青绫抵司",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k1",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t5"
+         ],
+         "versions": [
+          {
+           "at": "t5",
+           "asOf": "t3",
+           "order": "",
+           "name": "",
+           "text": "巡夜司夜官。已认出青绫纸来自北衙内库，仍未拆信。开始考虑是否越界。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k2",
+        "section": "setting",
+        "title": "巡夜司",
+        "sendTitle": "巡夜司",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k2",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t5"
+         ],
+         "versions": [
+          {
+           "at": "t5",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "南衙下属，掌夜巡与火盗，明文不查文官私信。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k4",
+        "section": "setting",
+        "title": "北衙",
+        "sendTitle": "北衙",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k4",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t5"
+         ],
+         "versions": [
+          {
+           "at": "t5",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "文官档案所在。与南衙、巡夜司有心照不宣的界限。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k5",
+        "section": "setting",
+        "title": "程录事",
+        "sendTitle": "程录事",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k5",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t5"
+         ],
+         "versions": [
+          {
+           "at": "t5",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "北衙录事。名册第三十七行的墨点出自他手。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:rel2",
+        "section": "setting",
+        "title": "沈砚 →隶属→ 巡夜司",
+        "sendTitle": "沈砚对巡夜司（隶属）",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "rel2",
+         "cardKind": "relation",
+         "standing": "active",
+         "moments": [
+          "t5"
+         ],
+         "versions": [
+          {
+           "at": "t5",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "沈砚是巡夜司夜官，受其旧例约束。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:rel1",
+        "section": "setting",
+        "title": "沈砚 →怀疑→ 程录事",
+        "sendTitle": "沈砚对程录事（怀疑）",
+        "badge": "◷ 青绫抵司+结案前夜",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻正在改变",
+        "detail": {
+         "kind": "card",
+         "cardId": "rel1",
+         "cardKind": "relation",
+         "standing": "active",
+         "moments": [
+          "t3",
+          "t5"
+         ],
+         "versions": [
+          {
+           "at": "t3",
+           "asOf": "t3",
+           "order": "先前",
+           "name": "青绫抵司",
+           "text": "沈砚由纸推出北衙内库，开始怀疑有人在名册上留了记号。"
+          },
+          {
+           "at": "t5",
+           "asOf": "t5",
+           "order": "此刻",
+           "name": "结案前夜",
+           "text": "两人已当面交过手，沈砚确定是他，但拿不出能呈堂的东西。"
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "id": "material",
+      "title": "关联资料",
+      "hint": "2 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "material:m2",
+        "section": "material",
+        "title": "青绫与笺纸笔记",
+        "sendTitle": "青绫与笺纸笔记",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "用于写纸色、封缄、辨伪",
+        "detail": {
+         "kind": "material",
+         "materialId": "m2",
+         "useWhen": "写纸色、封缄、辨伪",
+         "body": "青绫纸多用于内库档册与密笺。浆色偏青灰，潮后更显。市面仿纸偏白，易辨。"
+        }
+       },
+       {
+        "id": "material:m1",
+        "section": "material",
+        "title": "唐代巡夜职掌摘录",
+        "sendTitle": "唐代巡夜职掌摘录",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "用于写值夜程序、报火旧例",
+        "detail": {
+         "kind": "material",
+         "materialId": "m1",
+         "useWhen": "写值夜程序、报火旧例",
+         "body": "夜漏尽，街使巡行。火起则先告左右巡，再告金吾。文官私第，非诏不得入。"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "cap-limits-cards-and-materials",
+   "why": "设定与资料两段各有条数上限。cap=1 时每段只留一条，其余计进 more。",
+   "focus": {
+    "at": {
+     "chapterId": "c3",
+     "beatId": null
+    }
+   },
+   "now": "t3",
+   "options": {
+    "cap": 1
+   },
+   "expect": {
+    "now": {
+     "id": "t3",
+     "title": "青绫抵司"
+    },
+    "focus": {
+     "chapterId": "c3",
+     "beatId": null
+    },
+    "sections": [
+     {
+      "id": "selection",
+      "title": "当前选区",
+      "hint": "",
+      "more": 0,
+      "entries": [
+       {
+        "id": "selection",
+        "section": "selection",
+        "title": "第3章 青绫纸",
+        "sendTitle": "第3章 青绫纸",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "光标所在",
+        "detail": {
+         "kind": "selection",
+         "where": "第3章 青绫纸",
+         "text": ""
+        }
+       }
+      ]
+     },
+     {
+      "id": "plan",
+      "title": "计划",
+      "hint": "3 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "plan:n8",
+        "section": "plan",
+        "title": "北衙旧案 · 2 核心诡计 · 青绫辨伪",
+        "sendTitle": "北衙旧案 · 2 核心诡计 · 青绫辨伪",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前计划节点",
+        "detail": {
+         "kind": "plan",
+         "nodeId": "n8",
+         "body": "同一手法要用五次，读者第五次才该看懂。"
+        }
+       },
+       {
+        "id": "plan:outline:volume:v1",
+        "section": "plan",
+        "title": "卷纲 · 卷一 · 青绫",
+        "sendTitle": "卷纲 · 卷一 · 青绫",
+        "badge": "12 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章所属卷",
+        "detail": {
+         "kind": "outline",
+         "scope": "volume",
+         "volumeId": "v1",
+         "body": "青绫卷的主线推进与收束。"
+        }
+       },
+       {
+        "id": "plan:outline:chapter:c3",
+        "section": "plan",
+        "title": "章纲 · 第3章 青绫纸",
+        "sendTitle": "章纲 · 第3章 青绫纸",
+        "badge": "还没写",
+        "included": false,
+        "available": false,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章",
+        "detail": {
+         "kind": "outline",
+         "scope": "chapter",
+         "chapterId": "c3",
+         "body": ""
+        }
+       }
+      ]
+     },
+     {
+      "id": "text",
+      "title": "关联正文",
+      "hint": "约 318 字",
+      "more": 0,
+      "entries": [
+       {
+        "id": "text:c3",
+        "section": "text",
+        "title": "第3章 青绫纸（当前章）",
+        "sendTitle": "第3章 青绫纸",
+        "badge": "291 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章",
+        "detail": {
+         "kind": "chapter",
+         "chapterId": "c3",
+         "words": 291,
+         "text": "雨落到第三更才停。沈砚站在巡夜司廊下，手里那封未拆的信已经被潮气浸透一角。\n\n信是用旧年的青绫纸封的。这种纸只在北衙内库里有，外面仿得再像，浆色也对不上。他本不该认得，可三年前他在北衙抄档时摸过同样的一批。\n\n「大人。」值夜的伍长把灯笼又举高了一寸，「南市方向有火光。按旧例，该报火班，不该报我们。」\n\n「报。」沈砚把信收进袖里，「先报火班，再报我。」\n\n伍长应声下去。廊下只剩雨后的滴水和远处隐约的铜铃声。沈砚没有立刻回值房。他在想那张纸——以及纸背后那个人为什么此刻才肯让他看见。\n\n巡夜司不查文官私信。这是北衙与南衙心照不宣的界限。越过这条线，不是立功，是把脖子伸进别人的刀把里。\n\n可火光已经亮了。",
+         "current": true,
+         "beatTitle": null
+        }
+       },
+       {
+        "id": "text:c2",
+        "section": "text",
+        "title": "第2章 名册",
+        "sendTitle": "第2章 名册",
+        "badge": "13 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "往前补足字数预算",
+        "detail": {
+         "kind": "chapter",
+         "chapterId": "c2",
+         "words": 13,
+         "text": "名册上第三十七行被墨点过。",
+         "current": false,
+         "beatTitle": null
+        }
+       },
+       {
+        "id": "text:c1",
+        "section": "text",
+        "title": "第1章 入司",
+        "sendTitle": "第1章 入司",
+        "badge": "14 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "往前补足字数预算",
+        "detail": {
+         "kind": "chapter",
+         "chapterId": "c1",
+         "words": 14,
+         "text": "沈砚入司的那个晚上没有月亮。",
+         "current": false,
+         "beatTitle": null
+        }
+       }
+      ]
+     },
+     {
+      "id": "setting",
+      "title": "关联设定与关系",
+      "hint": "3 项",
+      "more": 4,
+      "entries": [
+       {
+        "id": "card:k1",
+        "section": "setting",
+        "title": "沈砚",
+        "sendTitle": "沈砚",
+        "badge": "◷ 初始+青绫抵司",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻正在改变",
+        "detail": {
+         "kind": "card",
+         "cardId": "k1",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          null,
+          "t3"
+         ],
+         "versions": [
+          {
+           "at": null,
+           "asOf": null,
+           "order": "先前",
+           "name": "初始",
+           "text": "巡夜司夜官。三年前曾在北衙抄档，对外从不提起。"
+          },
+          {
+           "at": "t3",
+           "asOf": "t3",
+           "order": "此刻",
+           "name": "青绫抵司",
+           "text": "巡夜司夜官。已认出青绫纸来自北衙内库，仍未拆信。开始考虑是否越界。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:rel1",
+        "section": "setting",
+        "title": "沈砚 →怀疑→ 程录事",
+        "sendTitle": "沈砚对程录事（怀疑）",
+        "badge": "◷ 初始+青绫抵司",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻正在改变",
+        "detail": {
+         "kind": "card",
+         "cardId": "rel1",
+         "cardKind": "relation",
+         "standing": "active",
+         "moments": [
+          null,
+          "t3"
+         ],
+         "versions": [
+          {
+           "at": null,
+           "asOf": null,
+           "order": "先前",
+           "name": "初始",
+           "text": "沈砚只见过墨点，还不知道有这个人。"
+          },
+          {
+           "at": "t3",
+           "asOf": "t3",
+           "order": "此刻",
+           "name": "青绫抵司",
+           "text": "沈砚由纸推出北衙内库，开始怀疑有人在名册上留了记号。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k3",
+        "section": "setting",
+        "title": "青绫纸",
+        "sendTitle": "青绫纸",
+        "badge": "◷ 初始+青绫抵司",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻正在改变",
+        "detail": {
+         "kind": "card",
+         "cardId": "k3",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          null,
+          "t3"
+         ],
+         "versions": [
+          {
+           "at": null,
+           "asOf": null,
+           "order": "先前",
+           "name": "初始",
+           "text": "北衙内库用纸，浆色难仿。"
+          },
+          {
+           "at": "t3",
+           "asOf": "t3",
+           "order": "此刻",
+           "name": "青绫抵司",
+           "text": "一封未拆的信，角已湿。出现在沈砚值夜时。"
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "id": "material",
+      "title": "关联资料",
+      "hint": "1 项",
+      "more": 1,
+      "entries": [
+       {
+        "id": "material:m2",
+        "section": "material",
+        "title": "青绫与笺纸笔记",
+        "sendTitle": "青绫与笺纸笔记",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "用于写纸色、封缄、辨伪",
+        "detail": {
+         "kind": "material",
+         "materialId": "m2",
+         "useWhen": "写纸色、封缄、辨伪",
+         "body": "青绫纸多用于内库档册与密笺。浆色偏青灰，潮后更显。市面仿纸偏白，易辨。"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "now-earlier-than-the-cards-drops-them-from-setting",
+   "why": "此刻取 t0（三年前），而 k5「程录事」的 existsFrom 是 t3、rel1 也是 t3。关键在于它们**根本不出现在这一段里**：settingSection 只收 project(...).state === 'active' 的卡，还没登场的卡是被筛掉的，不是带着 not-yet 标记发出去的。所以这一条钉的是「少了哪几张」，清单里 standing 只会是 active。端口若把未登场的卡也列出来（哪怕标成 not-yet），这一条就会红。",
+   "focus": {
+    "at": {
+     "chapterId": "c1",
+     "beatId": "b1"
+    }
+   },
+   "now": "t0",
+   "options": {},
+   "expect": {
+    "now": {
+     "id": "t0",
+     "title": "三年前"
+    },
+    "focus": {
+     "chapterId": "c1",
+     "beatId": "b1"
+    },
+    "sections": [
+     {
+      "id": "selection",
+      "title": "当前选区",
+      "hint": "",
+      "more": 0,
+      "entries": [
+       {
+        "id": "selection",
+        "section": "selection",
+        "title": "第1章 入司 ·「夜试」这一节拍",
+        "sendTitle": "第1章 入司 ·「夜试」这一节拍",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "光标所在",
+        "detail": {
+         "kind": "selection",
+         "where": "第1章 入司 ·「夜试」这一节拍",
+         "text": ""
+        }
+       }
+      ]
+     },
+     {
+      "id": "plan",
+      "title": "计划",
+      "hint": "2 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "plan:outline:volume:v1",
+        "section": "plan",
+        "title": "卷纲 · 卷一 · 青绫",
+        "sendTitle": "卷纲 · 卷一 · 青绫",
+        "badge": "12 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章所属卷",
+        "detail": {
+         "kind": "outline",
+         "scope": "volume",
+         "volumeId": "v1",
+         "body": "青绫卷的主线推进与收束。"
+        }
+       },
+       {
+        "id": "plan:outline:chapter:c1",
+        "section": "plan",
+        "title": "章纲 · 第1章 入司",
+        "sendTitle": "章纲 · 第1章 入司",
+        "badge": "14 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章",
+        "detail": {
+         "kind": "outline",
+         "scope": "chapter",
+         "chapterId": "c1",
+         "body": "沈砚在青绫案中确认关键线索。"
+        }
+       }
+      ]
+     },
+     {
+      "id": "text",
+      "title": "关联正文",
+      "hint": "约 14 字",
+      "more": 0,
+      "entries": [
+       {
+        "id": "text:c1",
+        "section": "text",
+        "title": "第1章 入司（当前章）",
+        "sendTitle": "第1章 入司",
+        "badge": "14 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章",
+        "detail": {
+         "kind": "chapter",
+         "chapterId": "c1",
+         "words": 14,
+         "text": "沈砚入司的那个晚上没有月亮。",
+         "current": true,
+         "beatTitle": "夜试"
+        }
+       }
+      ]
+     },
+     {
+      "id": "setting",
+      "title": "关联设定与关系",
+      "hint": "4 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "card:k1",
+        "section": "setting",
+        "title": "沈砚",
+        "sendTitle": "沈砚",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k1",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t0"
+         ],
+         "versions": [
+          {
+           "at": "t0",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "巡夜司夜官。三年前曾在北衙抄档，对外从不提起。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k4",
+        "section": "setting",
+        "title": "北衙",
+        "sendTitle": "北衙",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k4",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t0"
+         ],
+         "versions": [
+          {
+           "at": "t0",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "文官档案所在。与南衙、巡夜司有心照不宣的界限。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k2",
+        "section": "setting",
+        "title": "巡夜司",
+        "sendTitle": "巡夜司",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k2",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t0"
+         ],
+         "versions": [
+          {
+           "at": "t0",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "南衙下属，掌夜巡与火盗，明文不查文官私信。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k3",
+        "section": "setting",
+        "title": "青绫纸",
+        "sendTitle": "青绫纸",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k3",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t0"
+         ],
+         "versions": [
+          {
+           "at": "t0",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "北衙内库用纸，浆色难仿。"
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "id": "material",
+      "title": "关联资料",
+      "hint": "2 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "material:m1",
+        "section": "material",
+        "title": "唐代巡夜职掌摘录",
+        "sendTitle": "唐代巡夜职掌摘录",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "用于写值夜程序、报火旧例",
+        "detail": {
+         "kind": "material",
+         "materialId": "m1",
+         "useWhen": "写值夜程序、报火旧例",
+         "body": "夜漏尽，街使巡行。火起则先告左右巡，再告金吾。文官私第，非诏不得入。"
+        }
+       },
+       {
+        "id": "material:m2",
+        "section": "material",
+        "title": "青绫与笺纸笔记",
+        "sendTitle": "青绫与笺纸笔记",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "用于写纸色、封缄、辨伪",
+        "detail": {
+         "kind": "material",
+         "materialId": "m2",
+         "useWhen": "写纸色、封缄、辨伪",
+         "body": "青绫纸多用于内库档册与密笺。浆色偏青灰，潮后更显。市面仿纸偏白，易辨。"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "now-at-the-cards-brings-them-in-and-keeps-the-turning-one",
+   "why": "上一条的反面，同一个落点只把此刻挪到 t3。k5「程录事」与 rel1 这时登场了，清单里就该有它们——两条合起来才说清那道筛子筛的是什么。这一条另外还压着 settingSection 的第二支：默认 cap 是 5，排在第 6 位的 k3「青绫纸」本该被切掉，但它此刻正在转变，要被捞回来接在 top 后面（所以 entries 是 6 条而 more 是 1）。端口若只做 slice(0, cap)，这一条会红在 more 和末尾那一项上。注意 reason 不是这一支的标志：top 里的 k1、rel1 同样写着「此刻正在改变」。",
+   "focus": {
+    "at": {
+     "chapterId": "c1",
+     "beatId": "b1"
+    }
+   },
+   "now": "t3",
+   "options": {},
+   "expect": {
+    "now": {
+     "id": "t3",
+     "title": "青绫抵司"
+    },
+    "focus": {
+     "chapterId": "c1",
+     "beatId": "b1"
+    },
+    "sections": [
+     {
+      "id": "selection",
+      "title": "当前选区",
+      "hint": "",
+      "more": 0,
+      "entries": [
+       {
+        "id": "selection",
+        "section": "selection",
+        "title": "第1章 入司 ·「夜试」这一节拍",
+        "sendTitle": "第1章 入司 ·「夜试」这一节拍",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "光标所在",
+        "detail": {
+         "kind": "selection",
+         "where": "第1章 入司 ·「夜试」这一节拍",
+         "text": ""
+        }
+       }
+      ]
+     },
+     {
+      "id": "plan",
+      "title": "计划",
+      "hint": "2 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "plan:outline:volume:v1",
+        "section": "plan",
+        "title": "卷纲 · 卷一 · 青绫",
+        "sendTitle": "卷纲 · 卷一 · 青绫",
+        "badge": "12 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章所属卷",
+        "detail": {
+         "kind": "outline",
+         "scope": "volume",
+         "volumeId": "v1",
+         "body": "青绫卷的主线推进与收束。"
+        }
+       },
+       {
+        "id": "plan:outline:chapter:c1",
+        "section": "plan",
+        "title": "章纲 · 第1章 入司",
+        "sendTitle": "章纲 · 第1章 入司",
+        "badge": "14 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章",
+        "detail": {
+         "kind": "outline",
+         "scope": "chapter",
+         "chapterId": "c1",
+         "body": "沈砚在青绫案中确认关键线索。"
+        }
+       }
+      ]
+     },
+     {
+      "id": "text",
+      "title": "关联正文",
+      "hint": "约 14 字",
+      "more": 0,
+      "entries": [
+       {
+        "id": "text:c1",
+        "section": "text",
+        "title": "第1章 入司（当前章）",
+        "sendTitle": "第1章 入司",
+        "badge": "14 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章",
+        "detail": {
+         "kind": "chapter",
+         "chapterId": "c1",
+         "words": 14,
+         "text": "沈砚入司的那个晚上没有月亮。",
+         "current": true,
+         "beatTitle": "夜试"
+        }
+       }
+      ]
+     },
+     {
+      "id": "setting",
+      "title": "关联设定与关系",
+      "hint": "6 项",
+      "more": 1,
+      "entries": [
+       {
+        "id": "card:k1",
+        "section": "setting",
+        "title": "沈砚",
+        "sendTitle": "沈砚",
+        "badge": "◷ 初始+青绫抵司",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻正在改变",
+        "detail": {
+         "kind": "card",
+         "cardId": "k1",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          null,
+          "t3"
+         ],
+         "versions": [
+          {
+           "at": null,
+           "asOf": null,
+           "order": "先前",
+           "name": "初始",
+           "text": "巡夜司夜官。三年前曾在北衙抄档，对外从不提起。"
+          },
+          {
+           "at": "t3",
+           "asOf": "t3",
+           "order": "此刻",
+           "name": "青绫抵司",
+           "text": "巡夜司夜官。已认出青绫纸来自北衙内库，仍未拆信。开始考虑是否越界。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k2",
+        "section": "setting",
+        "title": "巡夜司",
+        "sendTitle": "巡夜司",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k2",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t3"
+         ],
+         "versions": [
+          {
+           "at": "t3",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "南衙下属，掌夜巡与火盗，明文不查文官私信。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k5",
+        "section": "setting",
+        "title": "程录事",
+        "sendTitle": "程录事",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k5",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t3"
+         ],
+         "versions": [
+          {
+           "at": "t3",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "北衙录事。名册第三十七行的墨点出自他手。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:rel2",
+        "section": "setting",
+        "title": "沈砚 →隶属→ 巡夜司",
+        "sendTitle": "沈砚对巡夜司（隶属）",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "rel2",
+         "cardKind": "relation",
+         "standing": "active",
+         "moments": [
+          "t3"
+         ],
+         "versions": [
+          {
+           "at": "t3",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "沈砚是巡夜司夜官，受其旧例约束。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:rel1",
+        "section": "setting",
+        "title": "沈砚 →怀疑→ 程录事",
+        "sendTitle": "沈砚对程录事（怀疑）",
+        "badge": "◷ 初始+青绫抵司",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻正在改变",
+        "detail": {
+         "kind": "card",
+         "cardId": "rel1",
+         "cardKind": "relation",
+         "standing": "active",
+         "moments": [
+          null,
+          "t3"
+         ],
+         "versions": [
+          {
+           "at": null,
+           "asOf": null,
+           "order": "先前",
+           "name": "初始",
+           "text": "沈砚只见过墨点，还不知道有这个人。"
+          },
+          {
+           "at": "t3",
+           "asOf": "t3",
+           "order": "此刻",
+           "name": "青绫抵司",
+           "text": "沈砚由纸推出北衙内库，开始怀疑有人在名册上留了记号。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k3",
+        "section": "setting",
+        "title": "青绫纸",
+        "sendTitle": "青绫纸",
+        "badge": "◷ 初始+青绫抵司",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻正在改变",
+        "detail": {
+         "kind": "card",
+         "cardId": "k3",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          null,
+          "t3"
+         ],
+         "versions": [
+          {
+           "at": null,
+           "asOf": null,
+           "order": "先前",
+           "name": "初始",
+           "text": "北衙内库用纸，浆色难仿。"
+          },
+          {
+           "at": "t3",
+           "asOf": "t3",
+           "order": "此刻",
+           "name": "青绫抵司",
+           "text": "一封未拆的信，角已湿。出现在沈砚值夜时。"
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "id": "material",
+      "title": "关联资料",
+      "hint": "2 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "material:m1",
+        "section": "material",
+        "title": "唐代巡夜职掌摘录",
+        "sendTitle": "唐代巡夜职掌摘录",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "用于写值夜程序、报火旧例",
+        "detail": {
+         "kind": "material",
+         "materialId": "m1",
+         "useWhen": "写值夜程序、报火旧例",
+         "body": "夜漏尽，街使巡行。火起则先告左右巡，再告金吾。文官私第，非诏不得入。"
+        }
+       },
+       {
+        "id": "material:m2",
+        "section": "material",
+        "title": "青绫与笺纸笔记",
+        "sendTitle": "青绫与笺纸笔记",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "用于写纸色、封缄、辨伪",
+        "detail": {
+         "kind": "material",
+         "materialId": "m2",
+         "useWhen": "写纸色、封缄、辨伪",
+         "body": "青绫纸多用于内库档册与密笺。浆色偏青灰，潮后更显。市面仿纸偏白，易辨。"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "empty-manuscript-chapter",
+   "why": "c5 的正文是空的。空正文不是错误，清单里该有这一章而它的字数是 0。",
+   "focus": {
+    "at": {
+     "chapterId": "c5",
+     "beatId": null
+    }
+   },
+   "now": "t4",
+   "options": {},
+   "expect": {
+    "now": {
+     "id": "t4",
+     "title": "南市火后"
+    },
+    "focus": {
+     "chapterId": "c5",
+     "beatId": null
+    },
+    "sections": [
+     {
+      "id": "selection",
+      "title": "当前选区",
+      "hint": "",
+      "more": 0,
+      "entries": [
+       {
+        "id": "selection",
+        "section": "selection",
+        "title": "第5章 火班",
+        "sendTitle": "第5章 火班",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "光标所在",
+        "detail": {
+         "kind": "selection",
+         "where": "第5章 火班",
+         "text": ""
+        }
+       }
+      ]
+     },
+     {
+      "id": "plan",
+      "title": "计划",
+      "hint": "2 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "plan:outline:volume:v1",
+        "section": "plan",
+        "title": "卷纲 · 卷一 · 青绫",
+        "sendTitle": "卷纲 · 卷一 · 青绫",
+        "badge": "12 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章所属卷",
+        "detail": {
+         "kind": "outline",
+         "scope": "volume",
+         "volumeId": "v1",
+         "body": "青绫卷的主线推进与收束。"
+        }
+       },
+       {
+        "id": "plan:outline:chapter:c5",
+        "section": "plan",
+        "title": "章纲 · 第5章 火班",
+        "sendTitle": "章纲 · 第5章 火班",
+        "badge": "还没写",
+        "included": false,
+        "available": false,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章",
+        "detail": {
+         "kind": "outline",
+         "scope": "chapter",
+         "chapterId": "c5",
+         "body": ""
+        }
+       }
+      ]
+     },
+     {
+      "id": "text",
+      "title": "关联正文",
+      "hint": "约 318 字",
+      "more": 0,
+      "entries": [
+       {
+        "id": "text:c5",
+        "section": "text",
+        "title": "第5章 火班（当前章）",
+        "sendTitle": "第5章 火班",
+        "badge": "0 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章",
+        "detail": {
+         "kind": "chapter",
+         "chapterId": "c5",
+         "words": 0,
+         "text": "",
+         "current": true,
+         "beatTitle": null
+        }
+       },
+       {
+        "id": "text:c3",
+        "section": "text",
+        "title": "第3章 青绫纸",
+        "sendTitle": "第3章 青绫纸",
+        "badge": "291 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "往前补足字数预算",
+        "detail": {
+         "kind": "chapter",
+         "chapterId": "c3",
+         "words": 291,
+         "text": "雨落到第三更才停。沈砚站在巡夜司廊下，手里那封未拆的信已经被潮气浸透一角。\n\n信是用旧年的青绫纸封的。这种纸只在北衙内库里有，外面仿得再像，浆色也对不上。他本不该认得，可三年前他在北衙抄档时摸过同样的一批。\n\n「大人。」值夜的伍长把灯笼又举高了一寸，「南市方向有火光。按旧例，该报火班，不该报我们。」\n\n「报。」沈砚把信收进袖里，「先报火班，再报我。」\n\n伍长应声下去。廊下只剩雨后的滴水和远处隐约的铜铃声。沈砚没有立刻回值房。他在想那张纸——以及纸背后那个人为什么此刻才肯让他看见。\n\n巡夜司不查文官私信。这是北衙与南衙心照不宣的界限。越过这条线，不是立功，是把脖子伸进别人的刀把里。\n\n可火光已经亮了。",
+         "current": false,
+         "beatTitle": null
+        }
+       },
+       {
+        "id": "text:c2",
+        "section": "text",
+        "title": "第2章 名册",
+        "sendTitle": "第2章 名册",
+        "badge": "13 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "往前补足字数预算",
+        "detail": {
+         "kind": "chapter",
+         "chapterId": "c2",
+         "words": 13,
+         "text": "名册上第三十七行被墨点过。",
+         "current": false,
+         "beatTitle": null
+        }
+       },
+       {
+        "id": "text:c1",
+        "section": "text",
+        "title": "第1章 入司",
+        "sendTitle": "第1章 入司",
+        "badge": "14 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "往前补足字数预算",
+        "detail": {
+         "kind": "chapter",
+         "chapterId": "c1",
+         "words": 14,
+         "text": "沈砚入司的那个晚上没有月亮。",
+         "current": false,
+         "beatTitle": null
+        }
+       }
+      ]
+     },
+     {
+      "id": "setting",
+      "title": "关联设定与关系",
+      "hint": "5 项",
+      "more": 2,
+      "entries": [
+       {
+        "id": "card:k4",
+        "section": "setting",
+        "title": "北衙",
+        "sendTitle": "北衙",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k4",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t4"
+         ],
+         "versions": [
+          {
+           "at": "t4",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "文官档案所在。与南衙、巡夜司有心照不宣的界限。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k2",
+        "section": "setting",
+        "title": "巡夜司",
+        "sendTitle": "巡夜司",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k2",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t4"
+         ],
+         "versions": [
+          {
+           "at": "t4",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "南衙下属，掌夜巡与火盗，明文不查文官私信。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k1",
+        "section": "setting",
+        "title": "沈砚",
+        "sendTitle": "沈砚",
+        "badge": "◷ 青绫抵司",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k1",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t4"
+         ],
+         "versions": [
+          {
+           "at": "t4",
+           "asOf": "t3",
+           "order": "",
+           "name": "",
+           "text": "巡夜司夜官。已认出青绫纸来自北衙内库，仍未拆信。开始考虑是否越界。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k5",
+        "section": "setting",
+        "title": "程录事",
+        "sendTitle": "程录事",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k5",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t4"
+         ],
+         "versions": [
+          {
+           "at": "t4",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "北衙录事。名册第三十七行的墨点出自他手。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k3",
+        "section": "setting",
+        "title": "青绫纸",
+        "sendTitle": "青绫纸",
+        "badge": "◷ 青绫抵司",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k3",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t4"
+         ],
+         "versions": [
+          {
+           "at": "t4",
+           "asOf": "t3",
+           "order": "",
+           "name": "",
+           "text": "一封未拆的信，角已湿。出现在沈砚值夜时。"
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "id": "material",
+      "title": "关联资料",
+      "hint": "2 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "material:m1",
+        "section": "material",
+        "title": "唐代巡夜职掌摘录",
+        "sendTitle": "唐代巡夜职掌摘录",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "用于写值夜程序、报火旧例",
+        "detail": {
+         "kind": "material",
+         "materialId": "m1",
+         "useWhen": "写值夜程序、报火旧例",
+         "body": "夜漏尽，街使巡行。火起则先告左右巡，再告金吾。文官私第，非诏不得入。"
+        }
+       },
+       {
+        "id": "material:m2",
+        "section": "material",
+        "title": "青绫与笺纸笔记",
+        "sendTitle": "青绫与笺纸笔记",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "用于写纸色、封缄、辨伪",
+        "detail": {
+         "kind": "material",
+         "materialId": "m2",
+         "useWhen": "写纸色、封缄、辨伪",
+         "body": "青绫纸多用于内库档册与密笺。浆色偏青灰，潮后更显。市面仿纸偏白，易辨。"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

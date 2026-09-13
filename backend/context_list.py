@@ -1,0 +1,236 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any, cast
+
+from .projection import project, version_at
+from .text_metrics import manuscript_character_count
+
+BUDGET = 4000
+CAP = 5
+
+Item = dict[str, Any]
+Work = Mapping[str, Any]
+
+
+def _items(work: Work, key: str) -> list[Item]:
+    return [cast(Item, item) for item in work.get(key, [])]
+
+
+def _time_nodes(work: Work) -> list[Item]:
+    nodes = _items(work, 'timeNodes')
+    children: dict[Any, list[Item]] = {}
+    for n in nodes: children.setdefault(n.get('parentId'),[]).append(n)
+    for xs in children.values(): xs.sort(key=lambda n:(n.get('position',0),n.get('id','')))
+    out=[]; seen=set()
+    def visit(parent: Any) -> None:
+        for n in children.get(parent,[]):
+            if n['id'] in seen: continue
+            seen.add(n['id']); out.append(n)
+            if n.get('kind')=='folder': visit(n['id'])
+    visit(None)
+    for n in nodes:
+        if n['id'] not in seen:
+            seen.add(n['id']); out.append(n)
+            if n.get('kind')=='folder': visit(n['id'])
+    return out
+
+def _point_ranks(work: Work) -> dict[str, int]:
+    return {n['id']: i for i, n in enumerate(n for n in _time_nodes(work) if n.get('kind') == 'point')}
+
+
+def _rank(work: Work, value: str | None) -> int:
+    return -1 if value is None else _point_ranks(work).get(value, -1)
+
+
+def _time_title(work: Work, value: str | None) -> str:
+    if value is None:return '初始'
+    return next((str(n.get('title','')) for n in _time_nodes(work) if n.get('id')==value and n.get('kind')=='point'),'未知时点')
+def _narrative(work: Work) -> tuple[dict[str, int], dict[str, tuple[int, int]], dict[str, int]]:
+    index={}; spans={}; order={}; known={v['id'] for v in _items(work,'volumes')}
+    cs=[c for v in _items(work,'volumes') for c in _items(work,'chapters') if c.get('volumeId')==v['id']]
+    cs += [c for c in _items(work,'chapters') if c.get('volumeId') is None or c.get('volumeId') not in known]
+    slot=0
+    for ordinal,c in enumerate(cs):
+        start=slot; order[c['id']]=ordinal; index[c['id']]=slot; slot+=1
+        for b in sorted(c.get('beats',[]),key=lambda b:b.get('position',0)): index[f"{c['id']}:{b['id']}"]=slot; slot+=1
+        spans[c['id']]=(start,slot-1)
+    return index,spans,order
+
+def _chapter_label(
+    work: Mapping[str, Any], chapter_id: str, order: Mapping[str, int]
+) -> str:
+    chapter = next(
+        (item for item in _items(work, 'chapters') if item.get('id') == chapter_id),
+        None,
+    )
+    if chapter is None:
+        return '已失效的章'
+    ordinal = order.get(chapter_id)
+    number = '' if ordinal is None else f'第{ordinal + 1}章'
+    name = chapter.get('title', '') or '未命名'
+    return ' '.join(part for part in (number, name) if part)
+
+def _nindex(work: Work, p: Mapping[str, Any]) -> int:
+    i,_,_=_narrative(work); return i.get(f"{p['chapterId']}:{p['beatId']}" if p.get('beatId') else p['chapterId'],-1)
+def _span_covers(work: Work, ref: Mapping[str, Any], p: Mapping[str, Any]) -> bool:
+    i,s,_=_narrative(work)
+    def endpoint(x: Mapping[str, Any]) -> tuple[int, int] | None:
+        if x.get('beatId'):
+            z=i.get(f"{x['chapterId']}:{x['beatId']}"); return None if z is None else (z,z)
+        chapter_id = x.get('chapterId')
+        return s.get(chapter_id) if isinstance(chapter_id, str) else None
+    a,b=endpoint(ref['from']),endpoint(ref['to']); at=_nindex(work,p)
+    return a is not None and b is not None and min(a[0],b[0])<=at<=max(a[1],b[1])
+def _node(work: Work, nid: str) -> Item | None: return next((n for n in _items(work,'nodes') if n.get('id')==nid),None)
+def _ancestors(work: Work, node: Mapping[str, Any]) -> list[Item]:
+    out=[]; seen={node.get('id')}; parent=node.get('parentId')
+    while parent and parent not in seen:
+        n=_node(work, cast(str, parent))
+        if not n:break
+        out.append(n); seen.add(parent); parent=n.get('parentId')
+    return out
+def _story_direct(work: Work, p: Mapping[str, Any]) -> str | None:
+    refs=[(n,r,'beat' if r['from'].get('beatId') or r['to'].get('beatId') else 'chapter') for n in _items(work,'nodes') for r in n.get('textRefs',[]) if _span_covers(work,r,p)]
+    for precision in ('beat','chapter'):
+        ids={r.get('timePointId') for n,r,q in refs if q==precision and r.get('timePointId')}
+        if len(ids)==1:
+            value = next(iter(ids))
+            return value if isinstance(value, str) else None
+        if len(ids)>1:return None
+    c=next((c for c in _items(work,'chapters') if c['id']==p['chapterId']),None)
+    if c and isinstance(c.get('timePointId'), str):return str(c['timePointId'])
+    owners={a.get('timePointId') for n,r,q in refs for a in ([n] if n.get('timePointId') else _ancestors(work,n) ) if a.get('timePointId')}
+    if len(owners) == 1:
+        value = next(iter(owners))
+        return value if isinstance(value, str) else None
+    return None
+def _current_story_time(work: Work, p: Mapping[str, Any]) -> dict[str, Any]:
+    refs=[(n,r,'beat' if r['from'].get('beatId') or r['to'].get('beatId') else 'chapter') for n in _items(work,'nodes') for r in n.get('textRefs',[]) if _span_covers(work,r,p)]
+    conflicts: list[dict[str, Any]] = []
+    beat_marked=[(n,r) for n,r,q in refs if q=='beat' and r.get('timePointId')]
+    beat_ids={r['timePointId'] for n,r in beat_marked}
+    if len(beat_ids)==1 and not conflicts:
+        return {'id':next(iter(beat_ids)),'sourceNodeId':beat_marked[0][0]['id'],'conflicts':[]}
+    if len(beat_ids)>1:
+        conflicts += [{'timePointId':r['timePointId'],'nodeId':n['id'],'refId':r['id']} for n,r in beat_marked]
+    c=next((c for c in _items(work,'chapters') if c['id']==p['chapterId']),None)
+    chapter_marked=[(n,r) for n,r,q in refs if q=='chapter' and r.get('timePointId')]
+    chapter_ids={r['timePointId'] for n,r in chapter_marked}
+    if not conflicts and len(chapter_ids)==1:
+        return {'id':next(iter(chapter_ids)),'sourceNodeId':chapter_marked[0][0]['id'],'conflicts':[]}
+    if len(chapter_ids)>1:
+        conflicts += [{'timePointId':r['timePointId'],'nodeId':n['id'],'refId':r['id']} for n,r in chapter_marked]
+    if not conflicts and c and c.get('timePointId'):
+        return {'id':c['timePointId'],'conflicts':[]}
+    owners=[]
+    for n,r,q in refs:
+        o=n if n.get('timePointId') else next((a for a in _ancestors(work,n) if a.get('timePointId')),None)
+        if o: owners.append((o,r))
+    owner_ids={o['timePointId'] for o,r in owners}
+    if not conflicts and len(owner_ids)==1:return {'id':next(iter(owner_ids)),'sourceNodeId':owners[0][0]['id'],'conflicts':[]}
+    if len(owner_ids)>1:
+        existing={(x['nodeId'],x['timePointId']) for x in conflicts}
+        conflicts += [{'timePointId':o['timePointId'],'nodeId':o['id'],'refId':r['id']} for o,r in owners if (o['id'],o['timePointId']) not in existing]
+    index,_,_=_narrative(work); slot=index.get(p['chapterId']+(':'+p['beatId'] if p.get('beatId') else ''),-1); carried=None
+    points=[{'chapterId':c['id'],'beatId':None} for c in _items(work,'chapters')]+[{'chapterId':c['id'],'beatId':b['id']} for c in _items(work,'chapters') for b in c.get('beats',[])]
+    for point in sorted((x for x in points if _nindex(work,x)<=slot),key=lambda x:_nindex(work,x)):
+        t=_story_direct(work,point)
+        if t is not None: carried=t
+    return {'id':carried,'conflicts':conflicts}
+def _node_label(work: Work, n: Mapping[str, Any]) -> str:
+    parts: list[str] = []
+    cur: Mapping[str, Any] | None = n
+    while cur:
+        sib = sorted([x for x in _items(work, 'nodes') if x.get('lineId') == cur.get('lineId') and x.get('parentId') == cur.get('parentId')], key=lambda x: x.get('position', 0))
+        parts.append(str(next((i + 1 for i, x in enumerate(sib) if x['id'] == cur['id']), 0)))
+        parent_id = cur.get('parentId')
+        cur = _node(work, parent_id) if isinstance(parent_id, str) else None
+    num='.'.join(reversed(parts)); line=next((l for l in _items(work,'lines') if l.get('id')==n.get('lineId')),None); return f'{line["title"]} · {num} {n.get("title","")}'.strip() if line else f'{num} {n.get("title","")}'.strip()
+def _relation_title(work: Work, c: Mapping[str, Any]) -> str:
+    cs={x.get('id'):x.get('title','') for x in _items(work,'concepts')}; arrow='→' if c.get('directed') else '—'; return f'{cs.get(c.get("aId"),"已失效的概念")} {arrow}{c.get("type","")}{arrow} {cs.get(c.get("bId"),"已失效的概念")}'
+def _relation_send_title(work: Work, c: Mapping[str, Any]) -> str:
+    cs={x.get('id'):x.get('title','') for x in _items(work,'concepts')}; join='对' if c.get('directed') else '与'; return f'{cs.get(c.get("aId"),"已失效的概念")}{join}{cs.get(c.get("bId"),"已失效的概念")}（{c.get("type","")}）'
+def _occ(t: str, n: str) -> int:
+    if not n:return 0
+    out=0; p=0
+    while out<3:
+        p=t.find(n,p)
+        if p<0:break
+        out+=1;p+=len(n)
+    return out
+def _hits(c: Mapping[str, str], t: str) -> int: return 0 if not t.strip() else _occ(c['selection'],t)*6+_occ(c['plan'],t)*4+_occ(c['passage'],t)*3
+def _card_entry(work: Work, c: Mapping[str, Any], kind: str, moments: list[str | None], now: str | None, reason: str) -> Item:
+    ordered=sorted(set(moments),key=lambda x:_rank(work,x)); past=[i for i,x in enumerate(ordered) if x!=now and _rank(work,x)<_rank(work,now)]; future=[i for i,x in enumerate(ordered) if x!=now and _rank(work,x)>=_rank(work,now)]; words=['']*len(ordered)
+    for p,i in enumerate(past):words[i]='先前' if len(past)==1 else ('稍后' if p==len(past)-1 else '更早')
+    for i,x in enumerate(ordered):
+        if x==now: words[i]='此刻'
+    for p,i in enumerate(future):
+        if ordered[i]!=now: words[i]='将来' if len(future)==1 or p==0 else '更远'
+    vs=[]
+    for i,at in enumerate(ordered):
+        v=version_at(work,c,at); labelled=len(ordered)>1 or at!=now; vs.append({'at':at,'asOf':v['as_of'],'order':words[i] if labelled else '','name':_time_title(work,at) if labelled else '','text':v['text']})
+    label=c.get('title','') if kind=='concept' else _relation_title(work,c)
+    send_label=label if kind=='concept' else _relation_send_title(work,c)
+    return {'id':f'card:{c["id"]}','section':'setting','title':label,'sendTitle':send_label,'badge':'◷ '+'+'.join(_time_title(work,v['asOf']) for v in vs),'included':True,'available':True,'pinned':False,'note':'','reason':reason,'detail':{'kind':'card','cardId':c['id'],'cardKind':kind,'standing':project(work,c,now).get('state'),'moments':ordered,'versions':vs}}
+def build_context_list(work: Work, focus: Mapping[str, Any], now_id: str | None, options: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    opt=options or {}; budget=opt.get('wordBudget',BUDGET); cap=opt.get('cap',CAP); at=focus['at']; ch=next((c for c in _items(work,'chapters') if c['id']==at.get('chapterId')),None); beat=next((b for b in (ch or {}).get('beats',[]) if b['id']==at.get('beatId')),None) if at.get('beatId') else None; sel=focus.get('selection',''); _,_,chapter_order=_narrative(work); chapter_label=_chapter_label(work,ch['id'],chapter_order) if ch else '未知章节'; where=f'{chapter_label} ·「{beat["title"]}」这一节拍' if ch and beat else chapter_label
+    story=_current_story_time(work,at); ids=[x['nodeId'] for x in story['conflicts']] if story['conflicts'] else ([story['sourceNodeId']] if story.get('sourceNodeId') else []); chain: list[Mapping[str, Any]]=[]
+    for nid in ids:
+        node = _node(work, nid)
+        if node is not None:
+            for ancestor in list(reversed(_ancestors(work, node))) + [node]:
+                if not any(y['id'] == ancestor['id'] for y in chain):
+                    chain.append(ancestor)
+    pe=[]
+    for chain_node in chain:
+        label = _node_label(work, chain_node)
+        pe.append({'id':f'plan:{chain_node["id"]}','section':'plan','title':label,'sendTitle':label,'badge':'','included':True,'available':True,'pinned':False,'note':'','reason':'当前计划节点' if chain_node['id'] in ids else '上级安排','detail':{'kind':'plan','nodeId':chain_node['id'],'body':chain_node.get('body','')}})
+    if ch:
+        v=next((x for x in _items(work,'volumes') if x['id']==ch.get('volumeId')),None)
+        if v:
+            outline = v.get('outline', '')
+            pe.append({'id':f'plan:outline:volume:{v["id"]}','section':'plan','title':f'卷纲 · {v["title"]}','sendTitle':f'卷纲 · {v["title"]}','badge':f'{manuscript_character_count(outline)} 字' if outline else '还没写','included':bool(outline),'available':bool(outline),'pinned':False,'note':'','reason':'当前章所属卷','detail':{'kind':'outline','scope':'volume','volumeId':v['id'],'body':outline}})
+        outline = ch.get('outline', '')
+        label = f'章纲 · {_chapter_label(work, ch["id"], chapter_order)}'
+        pe.append({'id':f'plan:outline:chapter:{ch["id"]}','section':'plan','title':label,'sendTitle':label,'badge':f'{manuscript_character_count(outline)} 字' if outline else '还没写','included':bool(outline),'available':bool(outline),'pinned':False,'note':'','reason':'当前章','detail':{'kind':'outline','scope':'chapter','chapterId':ch['id'],'body':outline}})
+    sections=[{'id':'selection','title':'当前选区','hint':'','more':0,'entries':[{'id':'selection','section':'selection','title':where,'sendTitle':where,'badge':'','included':True,'available':True,'pinned':False,'note':'','reason':'光标所在','detail':{'kind':'selection','where':where,'text':sel}}]},{'id':'plan','title':'计划','hint':f'{len(pe)} 项','more':0,'entries':pe}]
+    te=[]
+    def ce(c: Mapping[str, Any], inc: bool, current: bool, reason: str) -> Item:
+        words=c.get('wordCount',0) or manuscript_character_count(c.get('text','')); label=_chapter_label(work,c['id'],chapter_order); return {'id':f'text:{c["id"]}','section':'text','title':f'{label}（当前章）' if current else label,'sendTitle':label,'badge':f'{words} 字','included':inc,'available':True,'pinned':False,'note':'','reason':reason,'detail':{'kind':'chapter','chapterId':c['id'],'words':words,'text':c.get('text',''),'current':current,'beatTitle':beat.get('title') if current and beat else None}}
+    if ch:
+        te.append(ce(ch,True,True,'当前章')); spent=ch.get('wordCount',0) or manuscript_character_count(ch.get('text','')); here=_nindex(work,{'chapterId':ch['id'],'beatId':None}); earlier=sorted([( _nindex(work,{'chapterId':c['id'],'beatId':None}),c) for c in _items(work,'chapters') if 0<=_nindex(work,{'chapterId':c['id'],'beatId':None})<here and c.get('text','').strip()],reverse=True); listed=0
+        for _,c in earlier:
+            listed+=1; w=c.get('wordCount',0) or manuscript_character_count(c.get('text','')); ok=spent+w<=budget; te.append(ce(c,ok,False,'往前补足字数预算' if ok else '超出字数预算'))
+            if ok:spent+=w
+            else:break
+        inc=sum(x['detail']['words'] for x in te if x['included']); sections.append({'id':'text','title':'关联正文','hint':f'约 {inc} 字','more':max(0,len(earlier)-listed),'entries':te})
+    else:sections.append({'id':'text','title':'关联正文','hint':'约 0 字','more':0,'entries':[]})
+    beat_range = beat.get('range') if beat else None
+    passage = (ch or {}).get('text', '')
+    if beat_range and ch:
+        passage = ch['text'][beat_range['start']:beat_range['end']]
+    corpus: dict[str, str] = {'selection': str(sel), 'passage': str(passage), 'plan': '\n'.join(f'{chain_node.get("title","")}\n{chain_node.get("body","")}' for chain_node in chain)}
+    concepts = _items(work, 'concepts')
+    relations = _items(work, 'relations')
+    direct = {c['id']: _hits(corpus, str(c.get('title', ''))) for c in concepts}
+    scores = dict(direct)
+    cards: list[tuple[int, int, str, Mapping[str, Any]]] = []
+    for r in relations:
+        if project(work,r,now_id).get('state')!='active': scores[r['id']]=0; continue
+        a=direct.get(r.get('aId'),0); b=direct.get(r.get('bId'),0); scores[r['id']]=max(a,b)//2
+        if a>0:scores[r.get('bId')]=scores.get(r.get('bId'),0)+a//2
+        if b>0:scores[r.get('aId')]=scores.get(r.get('aId'),0)+b//2
+    for kind,key in (('concept','concepts'),('relation','relations')):
+        for c in _items(work,key):
+            if project(work,c,now_id).get('state')=='active': cards.append((scores.get(c['id'],0),len(cards),kind,c))
+    cards.sort(key=lambda x:(-x[0],x[1])); entries=[]
+    selected_cards=cards[:cap]
+    turning=[x for x in cards[cap:] if now_id is not None and now_id in x[3].get('snapshots',{}) and project(work,x[3],now_id).get('state')=='active']
+    for score, _, kind, card in selected_cards + turning:
+        own=(now_id is not None and now_id in card.get('snapshots',{}) and project(work,card,now_id).get('state')=='active'); moments=[now_id]
+        if own:
+            prior=[x for x in card.get('snapshots',{}) if _rank(work,x)<_rank(work,now_id)]
+            moments=[max(prior,key=lambda x:_rank(work,x)) if prior else None,now_id]
+        entries.append(_card_entry(work,card,kind,moments,now_id,'此刻正在改变' if len(moments)>1 else '此刻成立'))
+    sections.append({'id':'setting','title':'关联设定与关系','hint':f'{len(entries)} 项','more':max(0,len(cards)-len(entries)),'entries':entries}); ms=sorted(_items(work,'materials'),key=lambda x:x.get('position',0)); ms.sort(key=lambda m:(-(_hits(corpus,m.get('title',''))+sum(_hits(corpus,p) for p in __import__('re').split(r'[、,，/／\s]+',m.get('useWhen','')) if len(p)>=2)),m.get('position',0))); ms=ms[:cap]; me=[{'id':f'material:{m["id"]}','section':'material','title':m['title'],'sendTitle':m['title'],'badge':'','included':True,'available':True,'pinned':False,'note':'','reason':f'用于{m["useWhen"]}' if m.get('useWhen') else '','detail':{'kind':'material','materialId':m['id'],'useWhen':m.get('useWhen',''),'body':m.get('body','')}} for m in ms]; sections.append({'id':'material','title':'关联资料','hint':f'{len(me)} 项','more':max(0,len(_items(work,'materials'))-len(me)),'entries':me}); return {'now':{'id':now_id,'title':_time_title(work,now_id)},'focus':at,'sections':sections}

@@ -10,7 +10,8 @@ from typing import Any, Literal
 
 from .aggregate import aggregate_assembler, cascade_registry
 from .manuscript import DuplicateIdError
-from .storage import NotFoundError, PackageError, open_package
+from .projection import standing_at
+from .storage import NotFoundError, PackageError, load_work, open_package
 
 CardKind = Literal["concept", "relation"]
 
@@ -266,6 +267,22 @@ def set_card_existence(
         )
         revision = _bump_revision(conn)
     return {"revision": revision}
+
+
+def card_existence_impact(package_path: str | Path, kind: CardKind, card_id: str, exists_from: str | None, exists_until: str | None) -> dict[str, int]:
+    work = load_work(package_path)
+    card = next((c for c in work.get("concepts" if kind == "concept" else "relations", []) if c.get("id") == card_id), None)
+    if card is None:
+        raise NotFoundError("no such card")
+    for time_id in (exists_from, exists_until):
+        if time_id is not None and not any(n.get("id") == time_id and n.get("kind") == "point" for n in work.get("timeNodes", [])):
+            raise CardConstraintError("card time reference must name a time point")
+    proposed = dict(card)
+    proposed["existsFrom"] = exists_from
+    proposed["existsUntil"] = exists_until
+    snapshots = proposed.get("snapshots", {}) or {}
+    count = sum(standing_at(work, proposed, str(snapshot_id)) != "active" for snapshot_id in snapshots)
+    return {"snapshotsOutsideRange": count}
 
 
 def concept_delete_impact(package_path: str | Path, concept_id: str) -> dict[str, int]:

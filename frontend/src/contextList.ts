@@ -1,5 +1,6 @@
 import {
   ancestorsOf,
+  chapterLabel,
   conceptTitle,
   narrativeIndex,
   nodeById,
@@ -12,6 +13,7 @@ import {
   timeTitle,
   versionAt,
 } from "./model";
+import { manuscriptCharacterCount } from "./manuscript";
 import { defaultMoments } from "./pickers";
 import type {
   Chapter,
@@ -79,8 +81,13 @@ export type CardVersion = {
 export type EntryDetail =
   | { kind: "selection"; where: string; text: string }
   | { kind: "plan"; nodeId: string; body: string }
-  /** 卷纲 / 章纲 — the fields do not exist yet (`08-21-volume-chapter-outline`). */
-  | { kind: "outline"; scope: "volume" | "chapter" }
+  /**
+   * 卷纲 / 章纲。两支各带各的 id，而不是一支带一个 `scope` 加一个通用 `id`：
+   * 一个卷 id 和一个章 id 在别处不通用，合成一支就得靠读 `scope` 才知道手里那串
+   * 是什么，每个消费者都要重做一次这个判断。分开之后 `detail.volumeId` 只可能是卷。
+   */
+  | { kind: "outline"; scope: "volume"; volumeId: string; body: string }
+  | { kind: "outline"; scope: "chapter"; chapterId: string; body: string }
   | {
       kind: "chapter";
       chapterId: string;
@@ -109,10 +116,16 @@ export type ContextEntry = {
   title: string;
   /** What the sent text calls it — prose, where 「A →怀疑→ B」 is shorthand. */
   sendTitle: string;
-  /** 「◷ 青绫抵司」, 「1200 字」, 「—— 尚未支持 ——」. */
+  /** 「◷ 青绫抵司」, 「1200 字」, 「还没写」. */
   badge: string;
   included: boolean;
-  /** False for things there is no field for yet; never sent, whatever the tick. */
+  /**
+   * 勾不勾得动。False 的一条无论勾没勾都不发。
+   *
+   * 今天没有一条是 false —— 最后一处是卷纲章纲的占位行，字段落地之后它们成了真的一行。
+   * 字段留着不是为了对称：一条「有这一行、但现在给不出内容」的路随时会再出现，而它与
+   * `included`（作者的取舍）不是一回事，合成一个就分不清「作者不要」和「给不了」。
+   */
   available: boolean;
   /** 📌 — added by hand, fixed in place. Never true on an automatic entry. */
   pinned: boolean;
@@ -129,7 +142,7 @@ export type ContextSection = {
   /** 「6 项」/「约 3400 字」 — the count shown beside the section heading. */
   hint: string;
   entries: ContextEntry[];
-  /** 「还有 N 条」 — kept out by the cap, reachable through ＋加入其他. */
+  /** 「还有 N 条」 — kept out by the cap, reachable through ＋添加其他. */
   more: number;
 };
 
@@ -382,9 +395,27 @@ function materialScore(material: Material, corpus: Corpus): number {
 // The list
 // ---------------------------------------------------------------------------
 
-/** The author's own 字数 where there is one, the manuscript's length otherwise. */
-function chapterWords(chapter: Chapter): number {
-  return chapter.wordCount > 0 ? chapter.wordCount : chapter.text.length;
+/**
+ * 这一章的字数。
+ *
+ * ~~The author's own 字数 where there is one, the manuscript's length otherwise.~~
+ * **这句一直是假的**：`wordCount` 从来不是作者自己填的，它一路都是服务端按正文算出
+ * 来再回给前端的（`backend/text_metrics.py` 的 `manuscript_character_count`）。
+ *
+ * ~~**兜底那一支不能删。** …先读 `wordCount`，为 0 才数正文。~~ **2026-09-13 改成永远数正文（151-FE）。**
+ * `wordCount` 是服务端**载入那一刻**算好的数，作者打了字它不会跟着变：浏览器回归里在第 1 章末尾打一句，
+ * 抬头、左栏、大纲都跟上了，右栏「正在参考 → 关联正文」那一章还停在打字之前的数，退回书架重开才对上。
+ * 空包上新建的章不受影响，只是因为新章的 `wordCount` 起步是 0、恰好走了数正文那一支——看着像「有节拍的
+ * 章才不刷新」，其实是「服务端算过的章才不刷新」（151 在游离树里拆开量过：没节拍但 `wordCount > 0` 的
+ * 一章照样不刷新，有节拍但 `wordCount` 为 0 的一章照样刷新）。
+ *
+ * 所以只留一把尺：数这一刻清单里那一份正文（`useContextList` 已经把屏幕上的草稿拼进去），用抬头、左栏、
+ * 大纲同一个 `manuscriptCharacterCount`（`/\s/g`，和后端 `manuscript_character_count` 一字不差）。
+ * 正文载入时和 `wordCount` 是同一个数，打了字就跟着字走。`session.tsx` 手动加一章那一条也调这里，不再
+ * 自己抄一份。
+ */
+export function chapterWords(chapter: Chapter): number {
+  return manuscriptCharacterCount(chapter.text, 0, chapter.text.length);
 }
 
 /**
@@ -427,7 +458,7 @@ export function buildContextList(
     now: { id: nowId, title: timeTitle(work, nowId) },
     focus: focus.at,
     sections: [
-      selectionSection(chapter, beat?.title ?? null, selection),
+      selectionSection(work, chapter, beat?.title ?? null, selection),
       planSection(work, chain, chapter),
       textSection(work, chapter, beat?.title ?? null, budget),
       settingSection(work, corpus, nowId, cap),
@@ -470,15 +501,14 @@ function planChainAt(work: Work, at: NarrativePoint): PlanLink[] {
 type PlanLink = { node: PlanNode; head: boolean };
 
 function selectionSection(
+  work: Work,
   chapter: Chapter | undefined,
   beatTitle: string | null,
   selection: string,
 ): ContextSection {
-  const where = chapter
-    ? beatTitle
-      ? `${chapter.title} ·「${beatTitle}」这一节拍`
-      : chapter.title
-    : "未知章节";
+  const label = chapter ? chapterLabel(work, chapter.id) : "未知章节";
+  const where =
+    chapter && beatTitle ? `${label} ·「${beatTitle}」这一节拍` : label;
 
   return {
     id: "selection",
@@ -535,8 +565,12 @@ function planSection(
   const volume = chapter
     ? work.volumes.find((item) => item.id === chapter.volumeId)
     : undefined;
-  if (volume) entries.push(outlinePlaceholder("volume", `卷纲 · ${volume.title}`));
-  if (chapter) entries.push(outlinePlaceholder("chapter", `章纲 · ${chapter.title}`));
+  const volumeOutline =
+    volume && buildOutlineEntry(work, "volume", volume.id, { reason: "当前章所属卷" });
+  if (volumeOutline) entries.push(volumeOutline);
+  const chapterOutline =
+    chapter && buildOutlineEntry(work, "chapter", chapter.id, { reason: "当前章" });
+  if (chapterOutline) entries.push(chapterOutline);
 
   return {
     id: "plan",
@@ -547,23 +581,68 @@ function planSection(
   };
 }
 
-/** A row for a field that does not exist yet, so its absence is visible. */
-function outlinePlaceholder(
+/**
+ * 一条卷纲 / 章纲。自动摆上去的那两条和作者手动加进来的那些走的是这一个构造器 ——
+ * 手动加的和自动来的必须是同一行，两处各搭一遍迟早长成两行。
+ *
+ * id 里带上那个卷 / 章的 id（`plan:outline:chapter:c1`，不是 `plan:outline:chapter`），
+ * 因为它不只是「当前章那一条」：「＋ 添加大纲」要能把**别的**卷、别的章的纲目也加进来，
+ * 而手动加入这件事整个是靠 id 认目标的。固定 id 会让第二条把第一条顶掉。
+ *
+ * `available` 看写没写：空纲目仍留在清单里提示作者，但不能勾选发送一段空正文。
+ * `included` 仍接受稀疏 override；有正文时作者可以手动取消，不由 available 反向覆盖。
+ *
+ * 卷 / 章找不到时返回 null，跟 `manualEntry` 里别的几支一样：作者删掉一个卷之后，
+ * 那条手动加入的记录还留着，重建时应当悄悄落空，而不是造一行指向不存在的东西。
+ */
+export function buildOutlineEntry(
+  work: Work,
   scope: "volume" | "chapter",
-  title: string,
-): ContextEntry {
+  targetId: string,
+  overrides: {
+    included?: boolean;
+    note?: string;
+    pinned?: boolean;
+    reason?: string;
+  } = {},
+): ContextEntry | null {
+  const found =
+    scope === "volume"
+      ? work.volumes.find((item) => item.id === targetId)
+      : work.chapters.find((item) => item.id === targetId);
+  if (found === undefined) return null;
+  const body = found.outline;
+  const title =
+    scope === "volume"
+      ? `卷纲 · ${found.title}`
+      : `章纲 · ${chapterLabel(work, targetId)}`;
   return {
-    id: `plan:outline:${scope}`,
+    id: `plan:outline:${scope}:${targetId}`,
     section: "plan",
     title,
     sendTitle: title,
-    badge: "—— 尚未支持 ——",
-    included: false,
-    available: false,
-    pinned: false,
-    note: "",
-    reason: "等 08-21-volume-chapter-outline",
-    detail: { kind: "outline", scope },
+    // **这一行里故意有两把尺，不要统一。**
+    // 「有没有写过」用 `body.length > 0`：后端那边是 `if outline else '还没写'`
+    // （`backend/context_list.py`），判的是原始字符串的真假，不是字数。一份只敲了个
+    // 换行的纲目在后端算「写过」，这里也必须算「写过」——所以这个判断不能改成
+    // `manuscriptCharacterCount(...) > 0`，那会让同一份纲目在前后端一个说写过一个说
+    // 没写。
+    // 「写了多少字」才用统一的那把尺（`/\s/g`，不算空白），和后端
+    // `context_list.py` 里的 `manuscript_character_count(outline)` 对上。
+    // 这一处同时供卷纲和章纲用。
+    badge:
+      body.length > 0
+        ? `${manuscriptCharacterCount(body, 0, body.length)} 字`
+        : "还没写",
+    included: overrides.included ?? body.length > 0,
+    available: body.length > 0,
+    pinned: overrides.pinned ?? false,
+    note: overrides.note ?? "",
+    reason: overrides.reason ?? "手动加入",
+    detail:
+      scope === "volume"
+        ? { kind: "outline", scope, volumeId: targetId, body }
+        : { kind: "outline", scope, chapterId: targetId, body },
   };
 }
 
@@ -588,7 +667,7 @@ function textSection(
     return { id: "text", title: "关联正文", hint: "约 0 字", more: 0, entries };
   }
 
-  entries.push(chapterEntry(chapter, true, beatTitle, true, "当前章"));
+  entries.push(chapterEntry(work, chapter, true, beatTitle, true, "当前章"));
   let spent = chapterWords(chapter);
 
   const here = narrativeIndex(work, { chapterId: chapter.id, beatId: null });
@@ -609,11 +688,11 @@ function textSection(
     const words = chapterWords(item);
     listed += 1;
     if (spent + words <= budget) {
-      entries.push(chapterEntry(item, true, null, false, "往前补足字数预算"));
+      entries.push(chapterEntry(work, item, true, null, false, "往前补足字数预算"));
       spent += words;
       continue;
     }
-    entries.push(chapterEntry(item, false, null, false, "超出字数预算"));
+    entries.push(chapterEntry(work, item, false, null, false, "超出字数预算"));
     break;
   }
 
@@ -635,6 +714,7 @@ function textSection(
 }
 
 function chapterEntry(
+  work: Work,
   chapter: Chapter,
   included: boolean,
   beatTitle: string | null,
@@ -642,11 +722,12 @@ function chapterEntry(
   reason: string,
 ): ContextEntry {
   const words = chapterWords(chapter);
+  const label = chapterLabel(work, chapter.id);
   return {
     id: `text:${chapter.id}`,
     section: "text",
-    title: current ? `${chapter.title}（当前章）` : chapter.title,
-    sendTitle: chapter.title,
+    title: current ? `${label}（当前章）` : label,
+    sendTitle: label,
     badge: `${words} 字`,
     included,
     available: true,
@@ -724,13 +805,19 @@ function materialSection(
   corpus: Corpus,
   cap: number,
 ): ContextSection {
+  // 同分时按 `position` 排，不按 `work.materials` 的数组下标。
+  //
+  // 今天两者同解——`storage.py` 的 `_rows` 就是按 `position` 出的，`materials.py`
+  // 建 / 删 / 重排都会把 `position` 压回稠密唯一的 0..n-1——所以这一改一个字节的输出
+  // 都不动（`contracts/context-list-golden.json` 照旧全绿）。改的是**写下来的规则**：
+  // 后端 `context_list.py` 的第二键一直是 `position`，这边写成下标，等于同一份清单
+  // 在两端各写了一条规则，哪天数组顺序和 `position` 分了家，两边就会给出不同的次序，
+  // 而合同是拿今天这份数据钉的，钉不住那一天。
   const ranked = work.materials
-    .map((material, index) => ({
-      material,
-      index,
-      score: materialScore(material, corpus),
-    }))
-    .sort((a, b) => b.score - a.score || a.index - b.index);
+    .map((material) => ({ material, score: materialScore(material, corpus) }))
+    .sort(
+      (a, b) => b.score - a.score || a.material.position - b.material.position,
+    );
 
   const entries: ContextEntry[] = ranked.slice(0, cap).map(({ material }) => ({
     id: `material:${material.id}`,
@@ -789,6 +876,13 @@ const endedHeading =
  *
  * Pure in `list` alone — no `work` — so the panel can render exactly what it is
  * about to send after applying its overrides.
+ *
+ * Every line carries the id the tools eat, because the model has nothing else to
+ * go on: without it, `read_chapter` gets called by chapter *name* and comes back
+ * `found:false`, and every `propose_*` write tool takes an id and nothing but an
+ * id. The author sees the ids too — this is the same string the 「正在参考」 panel
+ * shows, and that identity is the whole point of the function being pure in
+ * `list`.
  */
 export function renderContextList(list: ContextList): string {
   const blocks = list.sections.flatMap((section) => {
@@ -797,10 +891,17 @@ export function renderContextList(list: ContextList): string {
     );
     if (entries.length === 0) return [];
     if (section.id !== "setting") {
-      return [`${sendHeading[section.id]}\n${joinBlocks(entries.map(renderEntry))}`];
+      return [
+        `${sendHeading[section.id]}\n${joinBlocks(
+          entries.map((entry) => renderEntry(entry, list.focus)),
+        )}`,
+      ];
     }
     return settingGroups(entries).map(
-      ([heading, group]) => `${heading}\n${joinBlocks(group.map(renderEntry))}`,
+      ([heading, group]) =>
+        `${heading}\n${joinBlocks(
+          group.map((entry) => renderEntry(entry, list.focus)),
+        )}`,
     );
   });
   return blocks.join("\n\n");
@@ -834,48 +935,107 @@ function joinBlocks(blocks: string[]): string {
   }, "");
 }
 
-function renderEntry(entry: ContextEntry): string {
+/**
+ * The two ids the focus is made of, said once, above the selection block.
+ *
+ * The selection is the one entry with no id of its own, and it is also the one
+ * the model needs most: 「在选区后面接着写」 has to become a chapter id and a beat
+ * id before any tool can act on it. Labelled rather than a bare `c3 · b5` pair
+ * because real ids are ULIDs (`ids.ts`) — an unlabelled pair does not say which
+ * half is the chapter and which the beat.
+ */
+function focusIds(focus: NarrativePoint): string {
+  return focus.beatId === null
+    ? `章 ${focus.chapterId}`
+    : `章 ${focus.chapterId} · 节拍 ${focus.beatId}`;
+}
+
+/**
+ * One entry, as the model reads it.
+ *
+ * The first line of every block starts with the id the tools eat, then ` · `,
+ * then the sentence that was already there. That id is **`detail.*Id`, never
+ * `entry.id`**: `entry.id` is the list's own compound key (`text:c1`, `card:k3`)
+ * and no tool accepts it — printing it would look right and read right and fail
+ * on every call.
+ *
+ * `focus` is passed in rather than defaulted, deliberately: the beat id lives on
+ * `ContextList.focus`, and a default would let a caller that forgot to wire it
+ * through print a list with the beat id silently missing.
+ */
+function renderEntry(entry: ContextEntry, focus: NarrativePoint): string {
   const lines: string[] = [];
   const detail = entry.detail;
 
   switch (detail.kind) {
     case "selection":
+      lines.push(focusIds(focus));
       lines.push(detail.where);
       if (detail.text.trim()) lines.push(`选区：${detail.text}`);
       break;
     case "plan":
-      lines.push(entry.sendTitle);
+      lines.push(`${detail.nodeId} · ${entry.sendTitle}`);
       if (detail.body.trim()) lines.push(detail.body);
       break;
     case "chapter": {
+      // The beat id comes from `focus`, not from `detail`: `EntryDetail` is the
+      // shape the golden contract captures whole, and a new field there moves
+      // all eleven cases.
       const mark = detail.current
         ? detail.beatTitle
-          ? `（当前章，选区在「${detail.beatTitle}」）`
+          ? focus.beatId
+            ? `（当前章，选区在 ${focus.beatId}「${detail.beatTitle}」）`
+            : `（当前章，选区在「${detail.beatTitle}」）`
           : "（当前章）"
         : "";
-      lines.push(`${entry.sendTitle}${mark}`);
+      lines.push(`${detail.chapterId} · ${entry.sendTitle}${mark}`);
       if (detail.text.trim()) lines.push(detail.text);
       break;
     }
     case "card": {
       const labelled = detail.versions.some((version) => version.order !== "");
       if (!labelled) {
-        lines.push(`${entry.sendTitle} —— ${detail.versions[0]?.text ?? ""}`);
+        lines.push(
+          `${detail.cardId} · ${entry.sendTitle} —— ${detail.versions[0]?.text ?? ""}`,
+        );
         break;
       }
-      lines.push(entry.sendTitle);
+      lines.push(`${detail.cardId} · ${entry.sendTitle}`);
       detail.versions.forEach((version) =>
         lines.push(`  ${version.order}（${version.name}）—— ${version.text}`),
       );
       break;
     }
     case "material":
-      lines.push(`${entry.sendTitle} —— ${detail.body}`);
+      lines.push(`${detail.materialId} · ${entry.sendTitle} —— ${detail.body}`);
       break;
     case "outline":
+      // 带 id：作者的原话是「清单原文带上 id，另外所有工具调用的时候，指定的内容
+      // 能是 id 就是 id」。纲目现在是一个卷 / 一个章身上的字段，指得着，就报 id。
+      lines.push(
+        `${detail.scope === "volume" ? detail.volumeId : detail.chapterId} · ` +
+          `${entry.sendTitle} —— ${detail.body}`,
+      );
       break;
   }
 
   if (entry.note.trim()) lines.push(`  作者说明：${entry.note}`);
   return lines.join("\n");
+}
+
+/**
+ * 这一轮「当前选区」那一段送出去的是哪一段字。
+ *
+ * 底栏输入框上方那条引用（作者 2026-09-12）印的就是它：**从清单里原样读回来**，不另算一份。
+ * 清单那一格的字由 `manuscript.ts` 的 `quotedText` 填（选中的那段，或者光标所在那一段），
+ * `renderEntry` 把同一格印成 `选区：…` 送出去——所以屏幕上那一条和请求体里那一段是同一个值。
+ * 读不到（清单里没有这一格）就是空串，引用条不挂。
+ */
+export function selectionQuote(list: ContextList): string {
+  for (const section of list.sections) {
+    for (const entry of section.entries) {
+      if (entry.detail.kind === "selection") return entry.detail.text;
+    }
+  }
+  return "";
 }

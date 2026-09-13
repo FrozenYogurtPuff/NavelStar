@@ -346,3 +346,313 @@ conn.executemany("UPDATE beat SET position = ? WHERE id = ?", [(i, bid) for i, b
 | 11 | 重排读兄弟在事务外 → 200 谎报成功 + 破洞（(b) 不命中） | 小问题 | ~4 行 + 1 测试 |
 
 **全部是「小问题」，就地返修，不需要 `-r2`。** 模块划分、单点、契约形状、重叠校验、revision 全对，一处都不用重做；返修合计约 40 行实现 + 约 150 行测试。改完请交回**同一个评审人**复审。
+
+---
+
+# 四、第二轮复审（返修 `f50ef69`）
+
+2026-08-24，同一评审人。仍未改动任何代码；证伪时对 scratchpad 副本的临时改动全部还原并逐字节比对确认。
+
+## 结论：**还有一条，不通过**
+
+上一轮 11 条**全部修好并有测试守着**，变异存活数从 **6/11 降到 0/26**。但返修把 `BEGIN IMMEDIATE` **只加在了 `reorder_beats`**，`create_beat` / `update_beat` 的校验读仍在事务外——于是 PRD 那条硬要求「同一章内已标定范围互不重叠，服务端校验」**在并发下被击穿**，两个标签页同时拖范围 **19/40 轮**落库出现重叠。
+
+修法就是它自己刚在 `reorder_beats` 用过的那一招，约 8 行 + 1 条测试。**判「小问题」，就地返修，仍不需要 `-r2`。**
+
+## 逐条复核
+
+### ✅ 复审点 1 —— 删除重编号 + 中间插入
+
+```
+c3 初始 : b4@0  b5@1  b6@2
+DELETE b5 -> {"revision":1,"deleted":["b5"]}
+删后    : b4@0  b6@1            ← 连续了（上一轮是 0, 2 破洞）
+按 length=2 追加 -> 200          ← 上一轮这里必 500
+```
+
+「在中间插入一条节拍」：**20 次全部 422**（上一轮 80 次全部 500），消息是固定文案 `beat position or reference is already used`，不带约束原文。且正确流程可用——追加到末尾再整组重排，新节拍准确落在第 2 位，位置 `[0,1,2,3,4,5]`。
+
+### ✅ 复审点 2 —— 并发，亲手重跑
+
+上一轮那套确定性复现，同样的 0.6 秒窗口、同样在窗口里落一条 `DELETE`：
+
+| | 上一轮 | 本轮 |
+| --- | --- | --- |
+| 窗口里的 DELETE | 200，立即穿插 | **200，阻塞 0.39 秒等写锁** |
+| 重排返回 | 200（谎报成功） | 200（真成功，先提交） |
+| 落库 positions | `[0, 1, 3, 4]` 破洞 | **`[0, 1, 2, 3]` 连续** |
+
+`BEGIN IMMEDIATE` 在读之前拿到写锁，窗口关上了。
+
+再跑 6 线程混合负载（2 建 / 2 重排 / 2 删，约 240 次真实 HTTP 请求）：
+
+```
+create 200:37  create 422:43   delete 200:43  delete 404:3   order 200:37  order 422:43
+negative=0  dup=0  contiguous=True   未捕获异常=0   500=0
+```
+
+**每一种失败都是有类型的 4xx**，没有一个 500，没有负 position，没有重复 position。
+
+### ✅ 复审点 3 —— trace callback 那条测试确实能证伪
+
+那条测试用 sqlite 的 `set_trace_callback` 抓真实语句流，断言 `begin < chapter_read` 且 `begin < sibling_read`。三种拆法都让它变红：
+
+| 把实现改成 | 结果 |
+| --- | --- |
+| 拿掉 `BEGIN IMMEDIATE` | 🔴 变红 |
+| 降级成普通 `BEGIN`（deferred） | 🔴 变红 |
+| `BEGIN` 挪到读兄弟之后（回到旧顺序） | 🔴 变红 |
+
+不只锁住了「有没有 BEGIN」，连**锁模式**和**顺序**都锁住了。这条测试是真的。
+
+### ✅ 复审点 5 —— 承重注释
+
+composition-root 那段四行**逐字恢复**，`# noqa: F401  (imported for its registrations)` 的后缀也回来了。no-content 那段恢复（引文改成只留 `08-14-first-version-scope/prd.md:300` 出处），并新增一行 `# The write routes below follow the same no-content response constraint.` 把新增的五条写入路由纳进来。上一轮的格式噪音也回滚了。
+
+顺带一处好的：新加的 `sqlite3.IntegrityError` handler 里写了 `del exc`，固定文案，**约束原文进不了响应体**。
+
+### ✅ 复审点 6 —— 文件范围与共享文件
+
+`git diff --name-only 20e6952..f50ef69` 正好四个文件，没有越界。整个 diff 里搜不到 `plan_node` / `text_ref` / `time_node` / `story_line`。
+
+`storage.py` 只有 **+4 行**，是纯新增：
+
+```python
+class NotFoundError(PackageError):
+    """A requested entity does not exist in an otherwise valid package."""
+```
+
+不改任何既有行为，放的位置也对（紧挨 `PackageNotFoundError`）。**对另两条线无功能影响。**
+
+> 给协调端的合并提醒（不是缺陷）：这是共享文件上的新增。计划树线和时间轴线大概率也需要同一个 `NotFoundError`，三条线各加一份就会在同一处产生文本冲突。合并时挑一条先落，另两条改成直接用。
+
+### ✅ 复审点 7 —— 既有测试
+
+7 个既有测试文件 + `conftest.py` 的 diff 仍是 **0 行**。53 → 67，新增 14 条，纯加法。
+
+### ✅ 变异矩阵：6/11 存活 → **0/26 存活**
+
+上一轮存活的 6 个，全部变红：
+
+| 上一轮存活的 | 本轮 |
+| --- | --- |
+| `reorder_beats` 整个掏空 | 🔴 3 failed |
+| ULID 校验删除 | 🔴 变红 |
+| PATCH 丢 title/color/tailFollowing | 🔴 变红 |
+| `chapter.version` 不自增 | 🔴 变红 |
+| 范围边界校验删除 | 🔴 变红 |
+| PATCH `range=None` 不清空 | 🔴 变红 |
+
+上一轮已红的 5 个无退化，另加 15 个针对返修新代码的变异（`BEGIN IMMEDIATE` 三种拆法、删除重编号三种拆法、`position` 恢复默认值、`IntegrityError` 不转 422、`NotFoundError` 降级、两个 `extra=forbid` 各拆一次、重排翻负跳过、集合校验删除、重叠只比 start、边界差一）——**全部变红**。
+
+`ruff check backend` / `mypy backend`（17 files）/ `pytest`（**67 passed**）三条全绿。
+
+## 🔴 唯一遗留：问题 12【小问题】`BEGIN IMMEDIATE` 只加了 `reorder_beats` 一处
+
+`create_beat` 和 `update_beat` 的校验读仍在 `with conn:` **之前**：
+
+```python
+def update_beat(package_path, beat_id, changes):
+    with open_package(package_path) as conn:
+        row = conn.execute("SELECT b.chapter_id, c.text FROM beat b JOIN chapter c …").fetchone()
+        if "range" in changes:
+            _validate_range(rng, len(row["text"]))
+            _validate_no_overlap(conn, row["chapter_id"], beat_id, rng)   # ← 事务外，过期快照
+        …
+        with conn:                                                        # ← 事务从这里才开始
+```
+
+这正是问题 11 的 (a)，只是换了个函数。后果比重排那次更直接：**PRD 的硬要求「同一章内已标定范围互不重叠——服务端校验，不只靠前端」在并发下不成立。**
+
+实测，而且用的就是 PRD 自己写的那个场景（两个标签页；前端 `setBeatRanges` 走的正是 PATCH）：
+
+```
+两个标签页同时把各自的节拍拖到同一段，40 轮
+  HTTP: {200: 59, 422: 21}
+  >>> 落库出现重叠的轮次: 19/40      ← 首次击穿在第 2 轮
+  例: 落库并存 (150,200) 与 (160,210)
+```
+
+**只要两个并发请求就能击穿，命中率接近一半。** 这不是要几十个线程压出来的边角情况。
+
+`create_beat` 同样：6 线程抢同一段范围 150 次，**3 对重叠范围落库共存**（`(100,150)` / `(101,151)` / `(103,153)` 互相重叠）。
+
+**建议**：照搬它自己刚在 `reorder_beats` 用过的写法——`with conn:` 里先 `conn.execute("BEGIN IMMEDIATE")`，再做 `_chapter` / 重复 id 检查 / `_validate_range` / `_validate_no_overlap`，然后写。`create_beat` 与 `update_beat` 各约 4 行。测试可以复用现成的 trace callback 手法（断言 `begin < 重叠校验的那次 SELECT`），也可以直接写并发断言。
+
+> 附带一条**不要求改**的观察：重复 id 的检查同样在事务外，所以并发下理论上会走到 `INSERT` 的 `IntegrityError` 分支，返回 422 而不是契约要求的 409。我实测 8 线程同 id 并发创建是 **1×200 + 7×409**，没有复现——赢家先提交，其余都被事务外那次检查挡住了。修了上面那条之后这个理论窗口一并消失，不必单独处理。
+
+## 分流
+
+| # | 问题 | 判定 | 工作量 |
+| --- | --- | --- | --- |
+| 1–11 | 上一轮全部 | ✅ **已修，且有能证伪的测试守着** | — |
+| 12 | `create_beat` / `update_beat` 的校验读仍在事务外，重叠保证被并发击穿 | 小问题 | ~8 行 + 1 测试 |
+
+**就地返修，仍不需要 `-r2`。** 改完交回我，我只需重跑变异矩阵 + 那个两标签页拖范围的复现。
+
+---
+
+# 五、第三轮复审（返修 `c3dc8f6`）
+
+同一评审人，仍未改动任何代码。scratchpad 副本上的临时改动全部还原并逐字节比对。
+
+## 结论：**实现修好了，但两条新测试守不住它——不通过**
+
+问题 12 的**实现**是真修好的，我用第二轮那两个复现逐字重跑确认。但新加的两条测试**拿掉 `BEGIN IMMEDIATE` 也不变红**，等于给这个修复配了一个假的护栏。差一行就对，见下。
+
+## ✅ 实现确实修好了
+
+第二轮那两个复现，逐字照搬重跑：
+
+| 复现 | 第二轮 | 本轮 |
+| --- | --- | --- |
+| 两标签页同时拖范围，40 轮 | **19/40 落库重叠**（第 2 轮就中） | **0/40**，40×200 + 40×422 一胜一负完全串行 |
+| 6 线程抢同一段范围，150 次 | **3 对重叠范围共存** | **0 对**，149 拒 1 过 |
+
+再加一个第二轮没跑过的混合负载——8 线程建 / 改范围 / 重排 / 删，约 240 次请求：
+
+```
+create 200:48  create 422:12   patch 200:39  patch 404:13  patch 422:8
+order 200:5    order 422:55    delete 200:47 delete 404:4
+negative=0  dup=0  contiguous=True  重叠对数=0  未捕获异常=0  500=0
+```
+
+### ✅ 两个函数都改了（additional 1）
+
+`create_beat` 与 `update_beat` **各自**都把 `_chapter` / 重复 id 检查 / `_validate_range` / `_validate_no_overlap` 关进了 `BEGIN IMMEDIATE`。不是又只改一个。
+
+### ✅ 没有越界（additional 3）
+
+`git diff --name-only f50ef69..c3dc8f6` 只有 `backend/manuscript.py` 和 `backend/tests/test_manuscript.py`。全分支 diff 里仍搜不到 `plan_node` / `text_ref` / `time_node` / `story_line`。既有 7 个测试文件 + `conftest.py` 的 diff 仍是 **0 行**，67 → 69。
+
+`ruff` / `mypy`（17 files）/ `pytest`（**69 passed**）三条全绿。
+
+### ✅ 无退化
+
+第二轮 26 条变异里挑了 13 条关键项重跑（重叠校验、重复 id 409、ULID、PATCH 字段、`chapter.version`、`work.revision`、范围边界、`range=None` 清空、delete 重编号、边界差一、`NotFoundError`、重排集合校验、`position` 默认值）——**全部仍然变红**。换事务写法没弄坏任何既有保证。
+
+## 🔴 问题 13【小问题】两条新测试不能证伪——差一行
+
+**additional 2 的答案是否定的。** 逐个拆：
+
+| 把实现改成 | 结果 |
+| --- | --- |
+| 只从 `create_beat` 拿掉 `BEGIN IMMEDIATE` | 🟢 **69 passed** |
+| 只从 `update_beat` 拿掉 | 🟢 **69 passed** |
+| **两个都拿掉** | 🟢 **69 passed** |
+| `create_beat` 降级成 deferred `BEGIN` | 🟢 **69 passed** |
+| `update_beat` 降级成 deferred `BEGIN` | 🟢 **69 passed** |
+| `create_beat` 的 `BEGIN` 挪到校验之后 | 🟢 **69 passed** |
+| （对照）`reorder_beats` 的 `BEGIN` 拿掉 | 🔴 变红，第二轮那条 trace 测试咬住了 |
+
+也就是说：**问题 12 的修复可以从代码里整个删掉，69 个测试还是全绿。** 下一次有人重构这两个函数，护栏不会响——而这条线上一轮栽的正是这个跟头（`reorder` 改了、`create`/`update` 忘了）。
+
+### 病灶：断言是对的，检查时机太早
+
+```python
+        second = pool.submit(second_client.post, ...)
+        assert not second.done()          # ← 刚 submit 微秒级，必然 not done，恒真
+        with calls_lock:
+            assert validation_calls == 1  # ← 第二个线程还没来得及跑到校验
+```
+
+`validation_calls == 1` 正是该断言的东西——有锁时第二个请求会卡在自己的 `BEGIN IMMEDIATE` 上，永远进不了 `_validate_no_overlap`。但断言紧跟着 `submit` 就执行了，第二个线程连启动都未必来得及，所以有锁没锁都是 1。
+
+而末尾那两条 `[200, 422]` 和「只落一条范围」也不解决问题：monkeypatch 的 `blocked_validate` **自己就制造了串行**（第一个调用者阻塞在调用 `original_validate` 之前），于是即使没有锁，第二个请求先校验先插入、第一个被放行后再校验就撞上——结果照样是一胜一负。**测试观察到的是自己那个桩的时序，不是数据库锁。**
+
+### 证据：补上一个等待，它就立刻能证伪
+
+我在两条断言前插入 0.3 秒（只改副本里的测试，已还原）：
+
+| | 结果 |
+| --- | --- |
+| 实现不动 + 断言前等 0.3s | 🟢 **16 passed**（不抖，锁真的挡住了第二个请求） |
+| 两个 `BEGIN IMMEDIATE` 都拿掉 + 等 0.3s | 🔴 **两条都失败** |
+
+**建议**：把 `assert not second.done()` 换成一个有界等待，确认第二个请求在这段时间里**始终**没能进入校验，再断言 `validation_calls == 1`。轮询比 `sleep` 更稳，例如在 0.3–0.5 秒内反复确认 `validation_calls` 恒为 1（或用 `second.result(timeout=0.3)` 期待超时）。两条测试各改一行。
+
+> 顺带一条**不是缺陷**的说明，免得下一轮误判：我拿掉 `create_beat` / `update_beat` 里的 `conn.rollback()` 时测试也不变红，但那是我的变异本身接近空操作——`open_package` 的 `finally: conn.close()` 会隐式回滚未提交事务（我实测确认：`BEGIN IMMEDIATE` + `INSERT` 后直接 `close()`，行数为 0）。所以那两行 `rollback()` 是防御性的冗余，**不需要为它补测试**。
+
+## 分流
+
+| # | 问题 | 判定 | 工作量 |
+| --- | --- | --- | --- |
+| 12 | `create_beat` / `update_beat` 的校验读在事务外 | ✅ **实现已修，实测 19/40 → 0/40** | — |
+| 13 | 守它的两条新测试不能证伪 | 小问题 | 每条 1 行 |
+
+**就地返修，不需要 `-r2`。** 改完交回我，我只需重跑那 6 条拆 `BEGIN IMMEDIATE` 的变异——它们必须变红。
+
+---
+
+# 六、第四轮复审（返修 `d8a9f7b`）—— **通过**
+
+同一评审人，未改动任何代码；副本上的临时变异全部还原并逐字节比对。
+
+## 结论：**通过，可以合。**
+
+那 6 条拆 `BEGIN IMMEDIATE` 的变异，**5 条变红**；第 6 条存活，但我用对照实验确认它是**空操作变异**（我自己写坏的），不是覆盖缺口。详见下。
+
+## 那 6 条变异
+
+| 把实现改成 | 第三轮 | 本轮 |
+| --- | --- | --- |
+| 只从 `create_beat` 拿掉 `BEGIN IMMEDIATE` | 🟢 69 passed | 🔴 **1 failed**（posts） |
+| 只从 `update_beat` 拿掉 | 🟢 69 passed | 🔴 **1 failed**（patches） |
+| 两个都拿掉 | 🟢 69 passed | 🔴 **2 failed**（两条都红） |
+| `create_beat` 降级成 deferred `BEGIN` | 🟢 69 passed | 🔴 **1 failed** |
+| `update_beat` 降级成 deferred `BEGIN` | 🟢 69 passed | 🔴 **1 failed** |
+| `create_beat` 的 `BEGIN` 挪到校验之后 | 🟢 69 passed | 🟢 69 passed ← 见下 |
+
+**每条测试各自咬住各自那个函数**——只拆 create 只红 posts，只拆 update 只红 patches。不是两条测试重复守着同一处。
+
+## 第 6 条为什么不算数
+
+变异 6 只把 `_chapter(conn, chapter_id)` 那一次读移到锁外，**重叠校验仍在锁内**。所以：
+
+- **变异 6 之下，重叠不变量仍然守住**：6 线程抢同一段范围 150 次 → **0 对重叠**（149 拒 1 过）。两条测试断言的正是重叠串行化，它没被破坏，测试保持绿是**正确行为**，不是漏网。
+- 变异 6 唯一动到的是「`_validate_range` 用的 text 长度来自未加锁的读」。我做了对照实验——并发缩短正文 + 建带范围节拍，各 60 轮：
+
+  | | 落库越界范围的轮次 |
+  | --- | --- |
+  | 变异 6 | 41/60 |
+  | **未变异实现（对照）** | **37/60** |
+
+  **两者没有差别。** 因为「节拍范围 ⊆ 章正文」这条性质本来就不跨正文写入维持——纯顺序对照即可证明：建好 `[300,390)` 再把正文缩到 10 字，范围原样留在那里，越界。这正是第一轮的**观察 10**，PRD 已明确把重对齐交给客户端的 `remapBeatRangesAfterTextChange`，我当时也明确建议**不要**加服务端夹取。
+
+  既然这条性质本就不是持久不变量，那么给它喂数的那次读在锁内还是锁外，观察不到差别。变异 6 因此是空操作变异，与我第一轮写坏的 M11、第三轮的 R1/R2 同类。
+
+## ✅ 确认点 1 —— 只改了断言，没顺手动实现
+
+`git diff --name-only c3dc8f6..d8a9f7b` → 只有 `backend/tests/test_manuscript.py`。
+`git diff` 对 `manuscript.py` / `app.py` / `storage.py` → **0 行**。实现逐字节未动。
+
+改的就是两条断言各一行：
+
+```python
+-        assert not second.done()
++        assert all(validation_calls == 1 and not release_first_validation.wait(0.01) for _ in range(40))
+```
+
+## ✅ 确认点 2 —— 窗口既不脆也不慢
+
+**绿的一侧连跑 12 次：12/12 通过**，耗时 1.21–1.36s，分布很紧。
+
+而且它**结构上就不会抖**：第二个请求被锁挡在自己的 `BEGIN IMMEDIATE` 上，直到 `release_first_validation.set()` 才可能推进，所以 `validation_calls` 在这 0.4 秒里不可能变成 2。这不是赌时序，是等一个必然不发生的事件。
+
+**红的一侧连跑 6 次：6/6 抓到**，每次两条都失败。窗口 0.4 秒对「无锁时第二个请求毫秒级就到校验」有约 100 倍余量。
+
+代价：40 × 10ms × 2 条 = **0.8 秒**，全套从约 1.19s 涨到约 2.0s。这 0.4 秒是**必须烧掉**的——要证明「一段时间内始终没发生」就得等满这段时间，没有提前退出的余地。为一个真实并发缺陷的护栏花 0.8 秒，我认为划算，**不提意见**。
+
+（失败路径慢，约 6–11 秒，来自 `wait(5)` / `result(timeout=5)` 那几个超时。那是失败路径，不影响日常。）
+
+## 全线结论
+
+| 轮次 | 结果 |
+| --- | --- |
+| 第一轮 | 10 个小问题 + 1 个观察；变异 6/11 存活 |
+| 跨线复查 | `(a)` 命中并确定性复现，`(b)` 本线不命中 |
+| 第二轮 | 前 11 条全修；变异 0/26 存活；新发现问题 12 |
+| 第三轮 | 问题 12 实现已修（19/40 → 0/40）；但护栏不能证伪 = 问题 13 |
+| **第四轮** | **护栏能证伪了，5/6 变红，第 6 条经对照实验确认是空操作变异** |
+
+**通过。** 五条硬要求（契约、design 1.5 单点、服务端重叠校验、`work.revision`、正文不泄露）全部成立且都有能证伪的测试守着；不越界；既有 53 个测试全程一行未改，现 69 个。

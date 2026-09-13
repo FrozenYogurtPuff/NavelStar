@@ -48,6 +48,23 @@ those two answers drift, and the drift is invisible — both look right in
 isolation. If you need projection somewhere new, call it; do not inline the
 three-way test.
 
+**One write queue, not one per slice.** Every mutation that reaches disk goes through
+`api/writeQueue.ts`: one serial chain, one epoch, one confirmed-state slot per slice.
+Do not build a second chain, a second debounce, or a second confirmed snapshot for your
+slice — extend the queue instead, and ask first.
+
+Why it matters: the rollback is shared. Deleting a time node cascades across time nodes,
+plan nodes, text refs, chapter pins and cards, so its rollback spans slices that a
+per-slice snapshot could not restore. A second mechanism also means a second set of
+failure wordings, and the author would meet two different vocabularies for one event.
+
+**A slot registered for a later stage must be `live: false`.** It then hands back a
+`ReservedSlot` with no `write` / `patch` / `commit`, so the stage that adopts it cannot
+skip flipping it — that is a compile error, not a thing to remember. A live-but-unwired
+slot is worse than no slot: its confirmed value never advances, so any unrelated write
+failure rolls that whole slice back to load time. 637 tests were green while that was
+true; see `../guides/can-this-check-fail.md` case 4.
+
 **Never assemble the sent wording a second time.** `contextList.ts` owns how a
 card is written out — whether it carries a moment name at all, the ordering
 words (「先前（青绫抵司）」/「此刻（结案前夜）」), the `◷` badge, and the group
@@ -98,6 +115,70 @@ Conventions:
 - Tests are excluded from the production bundle automatically because nothing in the `main.tsx`
   entry graph imports them. Do not add them to `tsconfig` excludes — `tsc --noEmit` must keep
   type-checking them.
+
+### Browser E2E is outside `npm run verify` — run it before integration
+
+`frontend/e2e/**` starts a real seed, uvicorn, Vite, and Chromium. It is not part of
+`npm run verify`, so a broken browser contract can stay red unnoticed: after the 2026-09-12
+「+ 新增卷」redesign removed 「新建章」, five of six E2E cases remained red until 2026-09-13;
+`596b86d` brought them up to date.
+
+Run E2E in a detached tree. Clone `frontend/node_modules` with `cp -c -R`; never symlink it,
+because a symlink makes the E2E Vite process and the author's live dev server contend for
+`node_modules/.vite`. Set `NAVELSTAR_PYTHON`, `PYTHONUSERBASE`, and
+`NAVELSTAR_WORKS_HOME=<temporary directory>`, then verify that the author's settings-file
+sha256 is unchanged after the run.
+
+`no-outbound.spec.ts` observes requests without blocking them and asserts that every request
+stays on the two ports owned by that test world (`58afade`). Fonts must remain self-hosted via
+`@fontsource-variable`; do not reintroduce an external font request. Agentation remains enabled
+by default for the author's development server and is disabled only in E2E with
+`VITE_AGENTATION=off`.
+
+### The empty package is the discriminating fixture, not the sample one
+
+Every affordance in this app used to be a local mutation. Once the write chain
+went in, each one became a request that a real service can refuse — and the
+sample package hides that, because in it every entity the UI points at happens
+to exist.
+
+Regress the **empty** package too. Found this way, in one pass:
+
+- 故事计划 renders a root layer and an 「在第 1 个位置插入节点」 slot even when the
+  package has zero story lines. `lineId` falls back to `""` (`session.tsx`
+  `useState(initial.lineId ?? "")`, fed by `work.lines[0]?.id ?? null`), so the
+  insert posts `lineId: ""` and the service answers `404 no such story line`.
+  The fallback predates the write chain; before it, the insert "worked" in
+  memory and nobody could see the hole.
+- 创作's 「+新建章」 has no `onClick` at all (`VariantAWrite.tsx`) — an unwired
+  stub since `1427d33`. Clicking it is silent, which reads exactly like a write
+  that failed quietly.
+
+The rule that falls out: **an affordance is only honest if the entity it writes
+into is guaranteed to exist.** When a slice moves from local state to the write
+chain, walk its empty case and either create the parent first, hide the
+affordance, or wire the create endpoint that already exists
+(`POST /story-lines` does).
+
+### The failure sentence is a promise; test that the promise is kept
+
+`failureSentence()` in `api/writeQueue.ts` assembles one sentence: **which
+thing · what state it is in now · why.** The middle clause is a claim about the
+DOM, and it differs by `failureMode`:
+
+| mode | what the sentence promises | what must actually be true |
+| --- | --- | --- |
+| `keep` | 「你写的字还在，没有丢。」 | the characters the author typed are still in the editor |
+| `rollback` | 「刚才的改动已经还原。」 | the optimistic insert is gone from the tree |
+
+A test that only asserts the wording passes even when the behaviour behind it is
+backwards. Assert the sentence **and** the state it claims, in the same test.
+Verified by pulling the backend out mid-write on all three slices; both promises
+held.
+
+Note the reason clause has one case with no `服务说：…` suffix — `unreachable`,
+「连不上本机服务（后端没起来？）」 — because there is no service to quote. That is
+also the branch a power-cut takes, so it is the one worth exercising by hand.
 
 ### The fixture stays coherent; bad states are seeded per test
 

@@ -1,0 +1,567 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { PACKAGE_GENERATION_HEADER, rememberPackageGeneration } from "../api/client";
+import { storedThreadWithProposals } from "../test-setup";
+import { BOOK_BOUND_ON_HOME, GENERAL_SETTINGS_TITLE } from "../settings/panel";
+import { BOOK_UNREADABLE } from "./bookshelf";
+import { work } from "../fixture";
+import { SessionProvider } from "../session";
+import { VariantA } from "../variants/VariantA";
+import {
+  CREATE_ACTION,
+  CREATE_LABEL,
+  displayPackageName,
+  EXIT_ACTION,
+  EXIT_BLOCKED,
+  EXIT_SAVING,
+  HOME_SETTINGS_LABEL,
+  HOME_TITLE,
+  NEW_WORK_LABEL,
+  packageNameProblem,
+  RETRY_SAVE_ACTION,
+  ROSTER_LABEL,
+  rosterEmptySentence,
+  SWITCH_ACTION,
+  SWITCH_BLOCKED,
+} from "./library";
+import { TRANSFER_TITLE } from "./transfer";
+
+/**
+ * 作品选择主页 +「退出作品」（作者 2026-09-12）：
+ *
+ * > 「启动时默认加载上次选择，但也可以选择退出回到主页的作品选择界面。若未保存完成的作品退出时
+ * > 会loading等待保存完成后退出到主界面。」
+ *
+ * 这里走的是**真的载入那一条路**（`SessionProvider` 不给 `work`，由 `LoadedSessionProvider` 去
+ * 读 `/work`），桩是一个很小的后端：它记着「现在开着哪一部」，和 133-BE 的契约一样——
+ *
+ * - 一部都没开着，`GET /work` 回 409 `{"error":"no_package_selected",...}`；
+ * - `POST /packages/select` 换掉「现在开着」（真后端顺带记下 `lastPackage`）；
+ * - `GET /packages` 回 `{packages, current}`。
+ *
+ * 另外认一条 `PUT /api/settings`，body 里带 `lastPackage: null` 就把「现在开着」清掉——**这一条
+ * 前端不该发**，桩认它只是为了让「退出时顺手清了上次那本」这种写法在「刷新之后回不回得去」上
+ * 也红，而不只红在「不许发写入」那一句上。
+ */
+
+const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json", ...headers },
+  });
+
+type Call = { method: string; url: string; body: Record<string, unknown> | null };
+
+const OTHER = "第二部.navelstar";
+const GENERATION = "7";
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+function stubBackend(start: {
+  current: string | null;
+  /** 那一笔设定卡改动回什么。缺省落库成功。设定卡标题失败是**回滚**的——没有可重发的。 */
+  onPatch?: () => Response | Promise<Response>;
+  /** 正文那一笔（`PUT /chapters/{id}/text`）回什么。缺省落库成功。正文失败是 **keep**——留着等重发。 */
+  onText?: () => Response | Promise<Response>;
+  /** `GET /packages` 的 `details`（136-BE 给书架的每本概况）。不给就不带这个键——136-BE 之前的样子。 */
+  details?: unknown[];
+  /** 作品文件夹里有哪几部。缺省两部。 */
+  packages?: string[];
+}) {
+  const state = { current: start.current };
+  let revision = work.revision;
+  const calls: Call[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      const body =
+        typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : null;
+      calls.push({ method, url, body });
+      const path = url.split("?")[0];
+      if (method === "GET" && path === "/api/work") {
+        if (state.current === null) {
+          return json(409, { error: "no_package_selected", detail: "还没有选择作品" });
+        }
+        return json(
+          200,
+          { ...work, packageName: state.current },
+          { [PACKAGE_GENERATION_HEADER]: GENERATION },
+        );
+      }
+      if (method === "GET" && path === "/api/packages") {
+        return json(200, {
+          packages: start.packages ?? [work.packageName, OTHER],
+          current: state.current,
+          ...(start.details === undefined ? {} : { details: start.details }),
+        });
+      }
+      if (method === "POST" && path === "/api/packages/select") {
+        state.current = String(body?.name ?? "");
+        return json(200, { name: state.current, generation: Number(GENERATION) });
+      }
+      if (method === "POST" && path === "/api/packages") {
+        return json(200, { name: `${String(body?.name ?? "")}.navelstar` });
+      }
+      if (method === "PUT" && path === "/api/settings") {
+        if (body !== null && "lastPackage" in body) {
+          state.current = (body.lastPackage as string | null) ?? null;
+        }
+        return json(200, {});
+      }
+      if (method === "GET" && path.endsWith("/history")) return json(200, []);
+      // 协作那一格一打开就发的模型探测：空请求体的 `POST /agent/chat`。回 400 = 「配过了」
+      // （同 `VariantAWrite.test.tsx` 的 `stubChangeList` 缺省）。
+      if (method === "POST" && path === "/api/agent/chat" && body === null) return json(400, {});
+      if (method === "PATCH" && path.startsWith("/api/concepts/")) {
+        return await (start.onPatch ?? (() => json(200, { revision: work.revision + 1 })))();
+      }
+      if (method === "PUT" && /^\/api\/chapters\/[^/]+\/text$/.test(path)) {
+        return await (start.onText ?? (() => json(200, { revision: (revision += 1) })))();
+      }
+      // 创作页那一格对话开口要读的两样，形状照 `VariantAWrite.test.tsx` 的 `stubChangeList`。
+      if (path.startsWith("/api/agent/threads/")) return json(200, storedThreadWithProposals([]));
+      if (path.includes("/change-sets") || path.includes("/items")) return json(200, []);
+      // 其余照 `stubChangeList` 的兜底回一个 revision：这几条问的不是它们。
+      revision += 1;
+      return json(200, { revision });
+    }),
+  );
+  return { calls, state };
+}
+
+afterEach(() => {
+  // 代次是模块级的，活得比一条测试长（同 `entry.test.tsx`）。
+  rememberPackageGeneration(null);
+});
+
+/**
+ * 真的载入那一条路：不给 `work`。缺省停在世界观页——那一页一打开就有一张设定卡可改（设定卡失败是回滚
+ * 的）；要一笔失败后还等着重发的，就去创作页改正文（正文失败是 keep）。
+ */
+function openApp(surface: "world" | "write" = "world") {
+  return render(
+    <SessionProvider initialSurface={surface}>
+      <VariantA />
+    </SessionProvider>,
+  );
+}
+
+const home = () => screen.queryByText(HOME_TITLE);
+/** 进了那一本：世界观页正中那张卡的标题框在。 */
+const cardTitle = () => screen.findByLabelText("设定标题");
+/**
+ * 会改后端状态的那几类请求：动作品、切作品、改设置。协作那一格载入后自己排时间发的模型探测
+ * （空请求体的 `POST /agent/chat`）不算——它什么都不写，也不是退出发的。
+ */
+const isWrite = (call: Call) =>
+  call.method !== "GET" && !(call.url.endsWith("/agent/chat") && call.body === null);
+const selects = (calls: Call[]) =>
+  calls.filter((call) => call.method === "POST" && call.url.endsWith("/packages/select"));
+
+const textPuts = (calls: Call[]) =>
+  calls.filter(
+    (call) => call.method === "PUT" && /^\/api\/chapters\/[^/]+\/text$/.test(call.url.split("?")[0]),
+  );
+
+/** 在正文末尾添一句，走作者打字那条路（`input`）。 */
+async function typeIntoManuscript(extra: string) {
+  const editor = await screen.findByRole("textbox", { name: "章节正文" });
+  editor.textContent = `${editor.textContent ?? ""}${extra}`;
+  fireEvent.input(editor);
+}
+
+/** 被拦下时那一句所在的那一格（屏幕上可能同时还有失败横条那一格 `alert`）。 */
+async function blockedNotice(message: string): Promise<HTMLElement> {
+  const text = await screen.findByText(message);
+  const box = text.closest<HTMLElement>('[role="alert"]');
+  if (box === null) throw new Error(`「${message}」不在一个 alert 里`);
+  return box;
+}
+
+const diskFull = () => json(500, { error: "disk_full", detail: "磁盘满了" });
+
+/** 点书架最后一格那本空书，等起名小窗开出来，交回小窗里那一格名字框。 */
+async function openNewWorkDialog(): Promise<HTMLElement> {
+  fireEvent.click(await screen.findByRole("button", { name: NEW_WORK_LABEL }));
+  const dialog = await screen.findByRole("dialog", { name: NEW_WORK_LABEL });
+  return within(dialog).getByLabelText(CREATE_LABEL);
+}
+
+/** 书架上每一本书的封面底色，按书架上的顺序。 */
+function coverTones(): string[] {
+  return Array.from(document.querySelectorAll<HTMLElement>("[data-cover-tone]")).map(
+    (cover) => cover.dataset.coverTone ?? "",
+  );
+}
+
+async function exitFromMenu() {
+  fireEvent.click(screen.getByRole("button", { name: "作品菜单" }));
+  fireEvent.click(screen.getByRole("button", { name: EXIT_ACTION }));
+}
+
+describe("启动", () => {
+  it("后端一部都没开着（409 no_package_selected）：是作品选择主页，不是报错页", async () => {
+    stubBackend({ current: null });
+    openApp();
+
+    expect(await screen.findByText(HOME_TITLE)).toBeInTheDocument();
+    const roster = await screen.findByRole("list", { name: ROSTER_LABEL });
+    expect(
+      within(roster).getByRole("button", { name: displayPackageName(work.packageName) }),
+    ).toBeInTheDocument();
+    expect(within(roster).getByRole("button", { name: "第二部" })).toBeInTheDocument();
+    // 报错页那颗「重试」和它那几句说明都不在。
+    expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+    // 标题下面那一行说明作者 2026-09-12 说「删除」——书架本身已经说明了点书就打开。标题照留。
+    expect(screen.getByRole("heading", { name: HOME_TITLE })).toBeInTheDocument();
+    expect(screen.queryByText("点一本就打开它。")).toBeNull();
+    expect(screen.queryByText("这个包比本程序新")).toBeNull();
+  });
+
+  it("后端开着一部：直接进去，不经过主页，也不替它 select", async () => {
+    const { calls } = stubBackend({ current: work.packageName });
+    openApp();
+
+    expect(await cardTitle()).toBeInTheDocument();
+    expect(home()).toBeNull();
+    expect(selects(calls)).toEqual([]);
+  });
+});
+
+describe("主页上点一本", () => {
+  it("先 select、后端点了头才进；进去读的那一次 /work 排在 select 后面，读回来的就是那一本", async () => {
+    const { calls } = stubBackend({ current: null });
+    openApp();
+
+    fireEvent.click(await screen.findByRole("button", { name: "第二部" }));
+    expect(await cardTitle()).toBeInTheDocument();
+
+    expect(selects(calls)).toHaveLength(1);
+    expect(selects(calls)[0].body).toEqual({ name: OTHER });
+    const selectAt = calls.indexOf(selects(calls)[0]);
+    const lastWorkAt = calls.map((call) => `${call.method} ${call.url}`).lastIndexOf("GET /api/work");
+    expect(lastWorkAt).toBeGreaterThan(selectAt);
+    expect(home()).toBeNull();
+  });
+});
+
+/**
+ * ~~主页上的新建：页面上那一格名字框~~ 2026-09-12 起主页是书架（136），新建是书架最后一格那本空书，点开
+ * 一个起名小窗（`NewPackageDialog`：外壳和「+ 新增卷」同一份，校验是 `packageNameProblem`）。问的事一个
+ * 没变：名字有毛病按不动、说的是那一句；没毛病就建好直接打开。
+ */
+describe("主页上的新建：书架最后一格，和「作品包」对话框同一套名字校验", () => {
+  it("名字有毛病时按不动，当场说的就是 packageNameProblem 那一句，回车也不算，一个请求都不发", async () => {
+    const { calls } = stubBackend({ current: null });
+    openApp();
+
+    const field = await openNewWorkDialog();
+    fireEvent.change(field, { target: { value: "上卷/下卷" } });
+    const create = screen.getByRole("button", { name: CREATE_ACTION });
+
+    expect(create).toBeDisabled();
+    // 尺是 `library.ts` 那一个函数本身，不抄它的字。
+    expect(screen.getByText(packageNameProblem("上卷/下卷") ?? "")).toBeInTheDocument();
+    fireEvent.click(create);
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(calls.filter((call) => call.method === "POST")).toEqual([]);
+  });
+
+  it("名字没毛病：回车就建、建好就打开——select 的是后端回来那个带后缀的名字", async () => {
+    const { calls } = stubBackend({ current: null });
+    openApp();
+
+    const field = await openNewWorkDialog();
+    fireEvent.change(field, { target: { value: "第三部" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(await cardTitle()).toBeInTheDocument();
+
+    const created = calls.filter((call) => call.method === "POST" && call.url.endsWith("/api/packages"));
+    expect(created.map((call) => call.body)).toEqual([{ name: "第三部" }]);
+    expect(selects(calls).map((call) => call.body)).toEqual([{ name: "第三部.navelstar" }]);
+  });
+});
+
+/**
+ * 书架（作者 2026-09-12：「换成一个轻度拟物的书架，上面的作品就是书，然后书架最后一个空元素是添加
+ * 按钮，点击可以新建作品。」）。长相由浏览器看；这里钉的是它**说什么、在哪、点了做什么**。
+ */
+describe("书架", () => {
+  it("每一本书都在，可访问名里有书名；最后一格是「新建作品」", async () => {
+    stubBackend({ current: null });
+    openApp();
+
+    const shelf = await screen.findByRole("list", { name: ROSTER_LABEL });
+    const items = await within(shelf).findAllByRole("listitem");
+    expect(items).toHaveLength(3);
+    expect(within(items[0]).getByRole("button").getAttribute("aria-label")).toContain(
+      displayPackageName(work.packageName),
+    );
+    expect(within(items[1]).getByRole("button").getAttribute("aria-label")).toContain("第二部");
+    // 新建那一格永远是最后一格。
+    expect(within(items[items.length - 1]).getByRole("button", { name: NEW_WORK_LABEL })).toBeInTheDocument();
+  });
+
+  it("有概况时，书下面是「N 章 · M 字」和「x 天前改过」，可访问名里也有；封面上印的是作品的书名", async () => {
+    const twoDaysAgo = new Date(Date.now() - 2 * 86_400_000).toISOString();
+    stubBackend({
+      current: null,
+      details: [
+        { name: work.packageName, title: "巡夜录·卷一", chapterCount: 15, wordCount: 1234, updatedAt: twoDaysAgo },
+        // 坏掉的那一本（136-BE 的形状）：书名是名字去掉后缀，章数、字数、时间都是 null。
+        { name: OTHER, title: "第二部", chapterCount: null, wordCount: null, updatedAt: null },
+      ],
+    });
+    openApp();
+
+    expect(
+      await screen.findByRole("button", { name: "巡夜录·卷一，15 章 · 1234 字，2 天前改过" }),
+    ).toBeInTheDocument();
+    // 坏掉的那一本照样在书架上；下面那一行说「读不出」，不画成空白；读不到时间，那一行就不说。
+    expect(screen.getByRole("button", { name: `第二部，${BOOK_UNREADABLE}` })).toBeInTheDocument();
+  });
+
+  it("起名小窗：空名按不下去；Esc 取消，什么都不发", async () => {
+    const { calls } = stubBackend({ current: null });
+    openApp();
+
+    const field = await openNewWorkDialog();
+    expect(screen.getByRole("button", { name: CREATE_ACTION })).toBeDisabled();
+    fireEvent.keyDown(field, { key: "Enter" });
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    expect(screen.queryByRole("dialog", { name: NEW_WORK_LABEL })).toBeNull();
+    expect(calls.filter((call) => call.method === "POST")).toEqual([]);
+  });
+
+  /**
+   * 作者 2026-09-12 对着主页上那颗「⚙ 项目设置」：「这个不应该是项目设置，应该是通用的吧？修改为设置
+   * 即可」。只改主页这一颗；空名单那句指路话跟着指去「设置」——主页上没有叫「项目设置」的东西了。
+   */
+  it("主页上那颗叫「设置」，不叫「项目设置」；名单空时那句话指去的也是「设置」", async () => {
+    stubBackend({ current: null, packages: [] });
+    openApp();
+
+    expect(await screen.findByRole("button", { name: HOME_SETTINGS_LABEL })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "项目设置" })).toBeNull();
+    expect(await screen.findByText(rosterEmptySentence(HOME_SETTINGS_LABEL))).toBeInTheDocument();
+    // 空书架上仍然有新建那一格。
+    expect(screen.getByRole("button", { name: NEW_WORK_LABEL })).toBeInTheDocument();
+
+    // 137：从主页打开的框也叫「设置」；跟某一本书绑定的向量检索那一节不在，换成一句什么时候能设。
+    fireEvent.click(screen.getByRole("button", { name: HOME_SETTINGS_LABEL }));
+    const dialog = await screen.findByRole("dialog", { name: GENERAL_SETTINGS_TITLE });
+    fireEvent.click(within(dialog).getByRole("button", { name: "模型" }));
+    expect(await within(dialog).findByText(BOOK_BOUND_ON_HOME)).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText("嵌入模型")).toBeNull();
+  });
+
+  /**
+   * 封面颜色认的是**这一本书**（包名），不是书名——调度端写的是「从书名稳定地算出来」，这里改了一处：
+   * 书名作者随时会改，按它算，改一次名封面就换一次颜色，作者会以为那是另一本。
+   *
+   * 两个书名是挑过的：按 `coverTone` 的算法，「夜巡录」和「改过的书名」落在两种不同的颜色上——拿书名
+   * 去算的话，这一条一定红（挑两个碰巧同色的名字，这一条就测不到它要测的东西）。
+   */
+  it("作者改了书名，封面不换色：颜色认的是包名", async () => {
+    const detail = (title: string) => [
+      { name: work.packageName, title, chapterCount: 1, wordCount: 1, updatedAt: null },
+    ];
+    stubBackend({ current: null, details: detail("夜巡录") });
+    const first = openApp();
+    await screen.findByRole("button", { name: /^夜巡录/ });
+    const before = coverTones();
+    first.unmount();
+
+    stubBackend({ current: null, details: detail("改过的书名") });
+    openApp();
+    await screen.findByRole("button", { name: /^改过的书名/ });
+    expect(coverTones()).toEqual(before);
+  });
+
+  it("封面颜色稳定：同一本书渲染两次，颜色一模一样（钉住「别用随机数」）", async () => {
+    stubBackend({ current: null });
+    const first = openApp();
+    await screen.findByRole("list", { name: ROSTER_LABEL });
+    const before = coverTones();
+    expect(before).toHaveLength(2);
+    first.unmount();
+
+    openApp();
+    await screen.findByRole("list", { name: ROSTER_LABEL });
+    expect(coverTones()).toEqual(before);
+  });
+});
+
+describe("退出作品", () => {
+  it("没有待写入：直接回主页，一笔写入都不发（不 select、不动 lastPackage）", async () => {
+    const { calls } = stubBackend({ current: work.packageName });
+    openApp();
+    await cardTitle();
+    const before = calls.length;
+
+    await exitFromMenu();
+
+    expect(await screen.findByText(HOME_TITLE)).toBeInTheDocument();
+    expect(calls.slice(before).filter(isWrite)).toEqual([]);
+  });
+
+  it("退出之后刷新页面：打开的还是刚才那一本（后端的 lastPackage 没被清）", async () => {
+    stubBackend({ current: work.packageName });
+    const view = openApp();
+    await cardTitle();
+    await exitFromMenu();
+    await screen.findByText(HOME_TITLE);
+
+    // 刷新：整棵树卸掉重挂，从头读一次 /work。
+    view.unmount();
+    openApp();
+
+    expect(await cardTitle()).toBeInTheDocument();
+    expect(home()).toBeNull();
+  });
+
+  it("正在保存：先盖一层「正在保存…」，那一笔落了地才回主页", async () => {
+    const landed = deferred<Response>();
+    const { calls } = stubBackend({ current: work.packageName, onPatch: () => landed.promise });
+    openApp();
+    fireEvent.change(await cardTitle(), { target: { value: "沈砚之" } });
+
+    await exitFromMenu();
+
+    // 退出那一下把合并器推了出去：那一笔已经在飞，还没回来。
+    await waitFor(() => expect(calls.some((call) => call.method === "PATCH")).toBe(true));
+    expect(screen.getByText(EXIT_SAVING)).toBeInTheDocument();
+    expect(home()).toBeNull();
+
+    await act(async () => {
+      landed.resolve(json(200, { revision: work.revision + 1 }));
+    });
+    expect(await screen.findByText(HOME_TITLE)).toBeInTheDocument();
+    expect(screen.queryByText(EXIT_SAVING)).toBeNull();
+  });
+
+  it("保存失败：停下，留在这本书里，现成的保存失败横条还在，另说一句为什么没退", async () => {
+    stubBackend({
+      current: work.packageName,
+      onPatch: () => json(500, { error: "disk_full", detail: "磁盘满了" }),
+    });
+    openApp();
+    fireEvent.change(await cardTitle(), { target: { value: "沈砚之" } });
+
+    await exitFromMenu();
+
+    expect(await screen.findByText(EXIT_BLOCKED)).toBeInTheDocument();
+    expect(home()).toBeNull();
+    expect(screen.getByLabelText("设定标题")).toBeInTheDocument();
+    // 现成那条横条（`VariantA` 的 `WriteErrorNotice`）仍在屏幕上，它说清退回了什么。
+    expect(document.getElementById("write-error-notice")).not.toBeNull();
+    // 设定卡标题失败是回滚：没有可重发的，这一句里也就没有「重试保存」。
+    expect(screen.queryByRole("button", { name: RETRY_SAVE_ACTION })).toBeNull();
+
+    // 135：那一笔已经退回、作者也看见那句话了——再按一次就走，不关在书里（见 `leaveGate`）。
+    await exitFromMenu();
+    expect(await screen.findByText(HOME_TITLE)).toBeInTheDocument();
+  });
+
+  /**
+   * 135：正文失败是 keep——那几个字还在屏幕上、等着重发。这时停下，句子里自带一颗「重试保存」，走的是
+   * 会话上那一个 `retryWrite`（按了，那一笔真的再发一次）；存好了那一句自己消失，**不自动接着退出**。
+   */
+  it("途中存失败、那几个字还等着重发：停下，给「重试保存」；重试存好了也不自动走", async () => {
+    // 一直失败，直到作者按「重试保存」为止。**不按次数数**：防抖那 300ms 可能先到点、先失败一次，
+    // 满负载下「只让第一次失败」会让离开那一下的重发恰好成了成功的那一次——那样就测不到被拦下。
+    const disk = { full: true };
+    const { calls } = stubBackend({
+      current: work.packageName,
+      onText: () => (disk.full ? diskFull() : json(200, { revision: work.revision + 1 })),
+    });
+    openApp("write");
+    await typeIntoManuscript("又添了一句。");
+
+    await exitFromMenu();
+
+    const blocked = await blockedNotice(EXIT_BLOCKED);
+    expect(home()).toBeNull();
+    disk.full = false;
+    const before = textPuts(calls).length;
+    fireEvent.click(within(blocked).getByRole("button", { name: RETRY_SAVE_ACTION }));
+
+    await waitFor(() => expect(textPuts(calls).length).toBe(before + 1));
+    await waitFor(() => expect(screen.queryByText(EXIT_BLOCKED)).toBeNull());
+    expect(home()).toBeNull();
+
+    await exitFromMenu();
+    expect(await screen.findByText(HOME_TITLE)).toBeInTheDocument();
+  });
+
+  /**
+   * 调度端 135 报的那个死角，量下来的样子：
+   *
+   * - 作者**先**点掉失败横条上的「知道了」、**再**退出——走不到死角：正文失败是 keep，那一笔还压在合并器
+   *   里，退出那一下的 `flushAllWrites()` 就是重发（`flush` 与 `retry` 是同一个函数），又失败了，横条连同
+   *   它那颗「重试保存」重新挂出来。
+   * - 真正会只剩一颗的是这一幕：**被拦下之后**，作者去点掉了横条上的「知道了」。这时被拦下那一句里的
+   *   「重试保存」就是他手边唯一一颗，按下去重发的还是同一笔。
+   */
+  it("被拦下之后作者点掉了失败横条：那一句里的「重试保存」是唯一一颗，按它重发的是同一笔，也不自动走", async () => {
+    const { calls } = stubBackend({ current: work.packageName, onText: diskFull });
+    openApp("write");
+    await typeIntoManuscript("又添了一句。");
+
+    await exitFromMenu();
+    const blocked = await blockedNotice(EXIT_BLOCKED);
+
+    const banner = document.getElementById("write-error-notice");
+    if (banner === null) throw new Error("失败横条应该在屏幕上");
+    fireEvent.click(within(banner).getByRole("button", { name: "知道了" }));
+    expect(document.getElementById("write-error-notice")).toBeNull();
+
+    expect(screen.getAllByRole("button", { name: RETRY_SAVE_ACTION })).toHaveLength(1);
+    const before = textPuts(calls).length;
+    fireEvent.click(within(blocked).getByRole("button", { name: RETRY_SAVE_ACTION }));
+
+    await waitFor(() => expect(textPuts(calls).length).toBe(before + 1));
+    expect(home()).toBeNull();
+  });
+});
+
+describe("在「作品包」里切到另一部（135：和退出一样，等存完再走）", () => {
+  it("存失败被拦下时，那句话里的「重试保存」接的就是会话上那一个 retryWrite；不自动接着切", async () => {
+    // 一直失败，直到作者按「重试保存」为止。**不按次数数**：防抖那 300ms 可能先到点、先失败一次，
+    // 满负载下「只让第一次失败」会让离开那一下的重发恰好成了成功的那一次——那样就测不到被拦下。
+    const disk = { full: true };
+    const { calls } = stubBackend({
+      current: work.packageName,
+      onText: () => (disk.full ? diskFull() : json(200, { revision: work.revision + 1 })),
+    });
+    openApp("write");
+    await typeIntoManuscript("又添了一句。");
+
+    fireEvent.click(screen.getByRole("button", { name: "作品菜单" }));
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(TRANSFER_TITLE) }));
+    const panel = await screen.findByRole("dialog", { name: TRANSFER_TITLE });
+    fireEvent.click(await within(panel).findByRole("radio", { name: "第二部" }));
+    fireEvent.click(within(panel).getByRole("button", { name: SWITCH_ACTION }));
+    const confirm = await screen.findByRole("dialog", { name: "切换确认" });
+    fireEvent.click(within(confirm).getByRole("button", { name: SWITCH_ACTION }));
+
+    const blocked = await blockedNotice(SWITCH_BLOCKED);
+    expect(selects(calls)).toEqual([]);
+    disk.full = false;
+    const before = textPuts(calls).length;
+    fireEvent.click(within(blocked).getByRole("button", { name: RETRY_SAVE_ACTION }));
+
+    await waitFor(() => expect(textPuts(calls).length).toBe(before + 1));
+    await waitFor(() => expect(screen.queryByText(SWITCH_BLOCKED)).toBeNull());
+    expect(selects(calls)).toEqual([]);
+  });
+});
