@@ -379,9 +379,12 @@ function NewBookOnShelf({ disabled, onNew }: { disabled: boolean; onNew: () => v
         onClick={onNew}
         className="group block w-full rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-[#b99a6f] focus-visible:ring-offset-4 focus-visible:ring-offset-[#f7f3ec] disabled:cursor-not-allowed"
       >
+        {/* ~~`font-light`~~ → `font-normal`（143-FE）：字体还从 Google 拿的时候样式表只声明了 400–700，
+            `font-light`（300）找不到就退回 400，作者一直看到的就是 400 的「＋」。字体改成自托管的可变字体之后
+            300 真的画得出来，这个「＋」会变细——所以照作者一直看到的那一档写，代码也照实说。 */}
         <div
           aria-hidden="true"
-          className="grid place-items-center rounded-[2px_5px_5px_2px] border-2 border-dashed border-[#cdbfae] bg-[#fbf8f3]/70 text-[34px] font-light text-[#b2a595] transition group-hover:border-[#b99a6f] group-hover:text-[#8b6a3e]"
+          className="grid place-items-center rounded-[2px_5px_5px_2px] border-2 border-dashed border-[#cdbfae] bg-[#fbf8f3]/70 text-[34px] font-normal text-[#b2a595] transition group-hover:border-[#b99a6f] group-hover:text-[#8b6a3e]"
           style={{ height: COVER_HEIGHT }}
         >
           ＋

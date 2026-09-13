@@ -256,7 +256,12 @@ export async function startWorld(): Promise<World> {
           cwd: FRONTEND_DIR,
           // `/api` 的反代目标从这里进去（`vite.config.ts` 读 `VITE_API_TARGET`）。
           // 页面因此只看见一个源，和作者本机跑起来时是同一条路。
-          env: { ...env, VITE_API_TARGET: backendBase },
+          //
+          // `VITE_AGENTATION=off`：dev 下那条标注工具栏（`src/main.tsx`）一挂载就去敲
+          // `localhost:4747`，那不是这套世界的前后端，`no-outbound.spec.ts` 会把它记成外发。
+          // 只在这里关——作者本机默认照开，那是作者给页面留意见的工具；生产构建里它本来就被
+          // 摇掉，所以关掉之后这里看到的正是生产的样子。
+          env: { ...env, VITE_API_TARGET: backendBase, VITE_AGENTATION: "off" },
           detached: true,
           stdio: ["ignore", "pipe", "pipe"],
         },

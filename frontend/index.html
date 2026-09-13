@@ -4,12 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>NavelStar</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700&family=Noto+Serif+SC:wght@400;600;700&display=swap"
-      rel="stylesheet"
-    />
+    <!-- 字体自托管，挂在 src/main.tsx 顶上那几行 import 里。这里原来是 fonts.googleapis.com 的 preconnect 和样式表，
+         每开一次页面都往外网发请求（143-FE），见那段注释。 -->
   </head>
   <body>
     <div id="root"></div>
