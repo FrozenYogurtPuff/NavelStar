@@ -95,8 +95,8 @@
 
 ### 对话与工具
 
-- [ ] 在正文里选一段发起协作，得到的是一条**能继续说下去**的对话，不是一次性回答。
-- [ ] 关掉浏览器重开同一个包，那条脉络还在，能接着说。
+- [x] 在正文里选一段发起协作，得到的是一条**能继续说下去**的对话，不是一次性回答。（2026-09-13 核过勾上：`backend/tests/test_e2e_agent.py::test_three_round_history_survives_reopen_and_reaches_fourth_model`，直接断言三轮连续对话与第四轮续接，出处 `backend/tests/test_e2e_agent.py:143-174`。）
+- [x] 关掉浏览器重开同一个包，那条脉络还在，能接着说。（同一真实 e2e 测试重建 app 后继续使用同一 thread，出处 `backend/tests/test_e2e_agent.py:143-174`。）
 - [x] 对话面始终显示本条脉络钉住的焦点；换焦点是另一条脉络，不混。（证据：`.trellis/tasks/08-25-agent-conversation-tools/research/review-fe-chat.md:13-16`；真实请求比较 `x-agent-focus` 与 `x-agent-thread-id`，并以反向变异证明 focus 写死会红。）
 - [x] 每一轮能展开看到：本轮的上下文清单 + agent 自己调过哪些工具、取到了什么。（2026-09-13 核过勾上：`backend/tests/test_agent.py::test_get_agent_thread_projects_rounds_without_changing_context_text`，直接断言 `backend/tests/test_agent.py:35-70`；该测试文件的真实变异红由有序流守卫证明。）
 - [x] 问一张**此刻尚未出现**的卡，agent 拿到的是带标注的结果，不是剧透（把卡的存在区间改到更晚，同一个问题的答案随之改变）。（2026-09-13 核过勾上：`backend/tests/test_agent_tools.py::test_setting_card_projects_and_exposes_not_yet_context`，直接断言 `backend/tests/test_agent_tools.py:594-610`；该测试文件的真实变异红由当前时间投影守卫证明。）
@@ -106,26 +106,26 @@
 ### 变更清单
 
 - [x] 一轮对话提出 N 条改动，**一条都没有落到作品上**，直到作者逐条确认。（2026-09-13 核过勾上：`backend/tests/test_agent.py::test_registered_propose_tool_does_not_change_work`，直接断言 `backend/tests/test_agent.py:738-753`；该测试文件已有真实变异红。）
-- [ ] 提 8 条只采纳 6 条，另外 2 条不生效且仍留在清单里可回看。
-- [ ] 文本类条目能就地编辑后再采纳，采纳的是编辑后的文字。
-- [ ] 文本类条目的预览是**字符级 diff**（与设定卡版本对照用的是同一套 `diff.ts`）。
-- [ ] 结构类条目的预览是一句话 + 跳转链接，**没有**任何形式的假树。
-- [ ] 对同一处「再要一版」，两版能逐次对照，只有被选中的那版生效。
-- [ ] **正文类**：提议之后作者自己改了那段原文，再采纳 —— 明确告知「原文已变」，作者后来写的字**没有被覆盖**。
-- [ ] **结构类**：提议之后作者自己改了那个节点 / 卡 / 时间点，再采纳 —— 同样明确告知，**没有静默覆盖**。
-- [ ] 目标已被删除时采纳 —— 明确告知「目标已经找不到」，不报错崩溃。
-- [ ] 采纳后刷新页面，改动还在（走的是与手工编辑同一条写入路径）。
-- [ ] 关掉浏览器重开，未采纳的清单还在。
+- [x] 提 8 条只采纳 6 条，另外 2 条不生效且仍留在清单里可回看。（证据：`08-25-change-list` 已于 `6bba396` 逐格勾选并记录直接出处。）
+- [x] 文本类条目能就地编辑后再采纳，采纳的是编辑后的文字。（证据：同一 child `6bba396` 的对应条款与测试出处。）
+- [x] 文本类条目的预览是**字符级 diff**（与设定卡版本对照用的是同一套 `diff.ts`）。（证据：同一 child `6bba396` 的对应条款与测试出处。）
+- [ ] 结构类条目的预览是一句话 + 跳转链接，**没有**任何形式的假树。（按分诊单留空，当前仍在查。）
+- [x] 对同一处「再要一版」，两版能逐次对照，只有被选中的那版生效。（证据：同一 child `6bba396` 的对应条款与测试出处。）
+- [x] **正文类**：提议之后作者自己改了那段原文，再采纳 —— 明确告知「原文已变」，作者后来写的字**没有被覆盖**。（证据：同一 child `6bba396` 的对应条款与测试出处。）
+- [x] **结构类**：提议之后作者自己改了那个节点 / 卡 / 时间点，再采纳 —— 同样明确告知，**没有静默覆盖**。（证据：同一 child `6bba396` 的对应条款与测试出处。）
+- [x] 目标已被删除时采纳 —— 明确告知「目标已经找不到」，不报错崩溃。（证据：同一 child `6bba396` 的对应条款与测试出处。）
+- [x] 采纳后刷新页面，改动还在（走的是与手工编辑同一条写入路径）。（证据：同一 child `6bba396` 的对应条款与测试出处。）
+- [x] 关掉浏览器重开，未采纳的清单还在。（证据：同一 child `6bba396` 的对应条款与测试出处。）
 
 ### 历史版本
 
-- [ ] 手动存一份并起名，列表里看得到。
-- [ ] 应用一份变更清单之前，自动存了一份；还原之前，也自动存了一份。
+- [x] 手动存一份并起名，列表里看得到。（证据：`08-25-history-versions` 的 `backend/tests/test_history.py::test_uncovered_history_routes_round_trip` 与 `frontend/src/history/HistoryPanel.test.tsx:145-171`。）
+- [x] 应用一份变更清单之前，自动存了一份；还原之前，也自动存了一份。（证据：`backend/tests/test_history.py:133-144,193-200`；应用变更前的浏览器闭环见 `frontend/e2e/apply-change-set.spec.ts`。）
 - [x] 还原到某一版：正文、计划、时间轴、设定、资料**全部**回到那一版。（2026-09-13 核过勾上：`backend/tests/test_history.py::test_restore_returns_all_five_content_categories_to_snapshot`，直接断言 `backend/tests/test_history.py:217-245`；该测试文件变异红在 `backend/tests/test_history.py:60`。）
 - [x] 还原之后**协作记录仍在**（讨论脉络、上下文清单、变更清单一条不少）。（2026-09-13 核过勾上：`backend/tests/test_history.py::test_restore_preserves_collab_and_history_and_clears_derived`，直接断言 `backend/tests/test_history.py:271-284`；该测试文件变异红在 `backend/tests/test_history.py:60`。）
 - [x] 还原之后**历史版本列表仍然完整**，且能再还原回还原前的状态（完整撤销）。（2026-09-13 核过勾上：`backend/tests/test_history.py::test_restore_can_be_undone_by_restoring_before_restore_version`，直接断言 `backend/tests/test_history.py:248-268`；该测试文件变异红在 `backend/tests/test_history.py:60`。）
 - [ ] 200 万字量级的包上，存一份不卡（实测口径见 [`research/snapshot-cost.md`](research/snapshot-cost.md)）。
-- [ ] 界面上「历史版本」与设定卡的「版本轴」**不会被并排误读**（防混规则见 design 第 6 节，逐条核对）。
+- [x] 界面上「历史版本」与设定卡的「版本轴」**不会被并排误读**（防混规则见 design 第 6 节，逐条核对）。（证据：`08-25-history-versions/research/w4-fe-mutation-log.md:11-19,39-76` 的五条防混变异记录。）
 - [x] 删掉 `derived/` 后打开包，历史版本功能不受影响。（2026-09-13 核过勾上：`backend/tests/test_history.py::test_history_survives_removing_derived_directory`，直接断言 `backend/tests/test_history.py:287-292`；该测试文件变异红在 `backend/tests/test_history.py:60`。）
 
 ### 收尾
