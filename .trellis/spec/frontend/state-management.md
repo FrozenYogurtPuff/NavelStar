@@ -11,7 +11,7 @@ plain `useState`. There is no store library.
 
 **State is persisted.** The work is read once at startup from `GET /work`, and every
 mutation writes back through one shared queue (`api/writeQueue.ts`) — see
-`.trellis/tasks/08-25-wire-the-writes/research/write-path-contract.md`
+`.trellis/tasks/archive/2026-09/08-25-wire-the-writes/research/write-path-contract.md`
 for its shape and the rules that keep it honest. Reloading the page returns to what is
 on disk, not to a fixture. `SessionProvider` also
 assembles `planWork`, a `useMemo` that overlays every edited collection onto

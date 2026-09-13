@@ -38,7 +38,7 @@ import type {
  * （油墨只剩 2.71px），下沿贴死自己这行的字顶。作者看到的「压着上一行」就是它。
  *
  * 量法与原始数据在
- * `.trellis/tasks/08-30-beat-range-drag-in-adjust/research/label-gap-measure.md`。
+ * `.trellis/tasks/archive/2026-09/08-30-beat-range-drag-in-adjust/research/label-gap-measure.md`。
  */
 const MANUSCRIPT_LINE_GAP = 14;
 const BEAT_LABEL_HEIGHT = 12;

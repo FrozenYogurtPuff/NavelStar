@@ -38,4 +38,4 @@
 
 ## 连带已回写的文档
 
-`.trellis/tasks/08-14-first-version-scope/prd.md` 两处已按本次变更回写（第 17 行的范围段、「作品与项目包」一节），并保留了被推翻的原文与日期。
+`.trellis/tasks/archive/2026-09/08-14-first-version-scope/prd.md` 两处已按本次变更回写（第 17 行的范围段、「作品与项目包」一节），并保留了被推翻的原文与日期。

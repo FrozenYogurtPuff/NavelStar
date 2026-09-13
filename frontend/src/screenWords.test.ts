@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 /**
  * 屏幕上不出现「时刻」——整族守卫。
  *
- * 出处：`.trellis/tasks/08-15-story-structure-unification/prd.md:88`「界面上不再出现『基线』
+ * 出处：`.trellis/tasks/archive/2026-09/08-15-story-structure-unification/prd.md:88`「界面上不再出现『基线』
  * 『有效时点』『落点』『时刻』，统一为『初始』『当前故事时间』『对应正文』『对应时间』。」
  * 作者 2026-09-12 裁决「按文档，23 处都改掉」（调度端推荐的是「允许『时刻』、划掉禁令」，作者
  * 没采纳）。其余三个词量过已经是 0 处（「落点」只剩开发者报错里的两句），这一条只守「时刻」。

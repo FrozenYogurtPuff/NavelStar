@@ -83,8 +83,8 @@ derived/          派生数据，可从权威状态重建
 
 | 想知道 | 去读 |
 | --- | --- |
-| 第一版做到哪为止、验收条 | `.trellis/tasks/08-14-first-version-scope/prd.md` |
-| 计划树 / 时间轴 / 当前故事时间 / 时态投影的合同 | `.trellis/tasks/08-15-story-structure-unification/design.md` |
+| 第一版做到哪为止、验收条 | `.trellis/tasks/archive/2026-09/08-14-first-version-scope/prd.md` |
+| 计划树 / 时间轴 / 当前故事时间 / 时态投影的合同 | `.trellis/tasks/archive/2026-09/08-15-story-structure-unification/design.md` |
 | 写代码前的分层规矩 | `.trellis/spec/backend/index.md`、`.trellis/spec/frontend/index.md` |
 | 通用的思考方法 | `.trellis/spec/guides/`（**先读 `can-this-check-fail.md`**） |
 | 多智能体怎么协作 | `ORCHESTRATION.md` |
