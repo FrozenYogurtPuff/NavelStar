@@ -125,6 +125,29 @@ describe("timeline page", () => {
     expect(rowStates()).toContain("open:青绫案发");
   });
 
+  /**
+   * PRD（`08-14-first-version-scope`）：「页内筛选框可按**标题与描述**过滤」。上面那条只筛标题；南市火后的描述是
+   * 「火不是意外。信与火指向同一处。」，筛「意外」只能靠描述命中它。
+   */
+  it("filters by description too, not only by title", () => {
+    openTimeline();
+    fireEvent.change(screen.getByLabelText("筛选时间点"), {
+      target: { value: "意外" },
+    });
+    expect(screen.getByRole("button", { name: /南市火后/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /入司夜/ })).toBeNull();
+  });
+
+  /**
+   * PRD（`08-14-first-version-scope`）：「引用计数可见」。每一行尾巴上写着这一刻被多少节点 / 对应正文、多少张快照引用；
+   * 登场 / 退场落在这里的卡也写出来——「无引用」不收这样的时刻，行上得看得出为什么（149-FE）。青绫抵司：计划节点 n3 与
+   * 对应正文 ref-n8-3 两处、快照三张（k1 / k3 / rel1）、登场两张（k5 / rel1）。
+   */
+  it("shows on each row how much points at the moment", () => {
+    openTimeline();
+    expect(listRow(/青绫抵司/)).toHaveTextContent("2节点·3快照·2登场/退场");
+  });
+
   it("says so plainly when a filter matches nothing", () => {
     openTimeline();
     fireEvent.click(screen.getByRole("button", { name: "无引用" }));
@@ -216,6 +239,19 @@ describe("timeline page", () => {
     expect(
       screen.getByRole("button", { name: /沈砚 →怀疑→ 程录事/ }),
     ).toBeInTheDocument();
+  });
+
+  /**
+   * PRD（`08-14-first-version-scope`）：时间轴「能列出某一时间点上的计划节点……**并可跳转**」。卡片那三组的跳转由
+   * 「opens the card at that moment from any of the three groups」钉着；计划节点这一组点下去该落到故事线上、
+   * 选中的就是它——之前没有一条测试点过它。
+   */
+  it("jumps from a plan node listed at the moment to that node on the story line", () => {
+    openTimeline();
+    fireEvent.click(screen.getByRole("button", { name: /青绫抵司/ }));
+    fireEvent.click(screen.getByRole("button", { name: /青绫私信/ }));
+
+    expect(screen.getByLabelText("节点标题")).toHaveValue("青绫私信");
   });
 
   it("names the line on a node number, since each line numbers from one", () => {

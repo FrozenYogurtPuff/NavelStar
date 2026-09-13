@@ -578,6 +578,8 @@ function TimelineList({
                 </span>
                 <span className="shrink-0 text-[12px] text-[#b0a498]">
                   {usage.nodes + usage.textRefs}节点·{usage.snapshots}快照
+                  {/* 只有登场 / 退场落在这里的时刻也有人引用（「无引用」不收它），行上得看得出为什么。 */}
+                  {usage.bounds > 0 ? `·${usage.bounds}登场/退场` : ""}
                 </span>
               </button>
               </div>
