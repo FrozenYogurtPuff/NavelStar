@@ -173,6 +173,20 @@ export type WriteQueue = {
   /** 把等在防抖里的全部立刻发出去。 */
   flush: () => void;
   /**
+   * **推出去，并且等它落定。** 和 `flush()` 一样先把等在防抖里的全部立刻发出去，再交回一个承诺：
+   * 调用这一刻链上挂着的那几笔（刚推出去的，加上还在飞的）全部落定时兑现。兑现值说的是这几笔有没有
+   * 全部进包——期间**一次失败都没有**、而且**没有哪一槽还压着 keep 失败**，才是 `true`。承诺不会
+   * reject：链本身不 reject（见 `submit` 的 `catch`）。
+   *
+   * **没东西可等时同步交回 `null`**：合并器是空的、链上没有在飞的、也没有哪一槽压着 keep 失败——
+   * 屏幕上的每一个字都已经在包里了。这时候不许凭空多等一拍。
+   *
+   * 只给「下一步要读包」的调用点用：发起协作之前（`CollabThread` 的 `onFlushWrites`，145-FE）。
+   * **`flush()` 的签名没改**：它的调用点有的在失焦里、有的在测试的 `act(() => …)` 里，交回一个承诺
+   * 在那里反而改了语义（`act` 拿到承诺就当成异步那一种），而它们想说的本来就是「我写完了」，不等。
+   */
+  settle: () => Promise<boolean> | null;
+  /**
    * 把 keep 状态下待发的那些立刻发出去（横条上〔重试保存〕调它）。
    *
    * 与 `flush()` 实现是同一条路径，**但导出两个名字**：调用点想说的是两件事
@@ -492,6 +506,12 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
    * 是「屏幕上的东西和磁盘上的不一样」。
    */
   let failed = false;
+  /**
+   * 到现在一共失败过几次。只增不减，`settle` 拿它前后一比，就知道「它等的那几笔里有没有失败的」——
+   * `failed` 答不了这个：一次成功就可能把它清掉（别人没挂着 keep 失败时），而等的那几笔里前一笔失败、
+   * 后一笔成功，`failed` 最后是假的。
+   */
+  let failures = 0;
 
   const handleFailure = (
     failure: WriteFailure,
@@ -500,6 +520,7 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
     slot: SlotState<unknown> | null,
     keepPending?: () => void,
   ) => {
+    failures += 1;
     /**
      * 本地状态留在原地的只有两种，理由**不是同一条**：
      *
@@ -737,6 +758,21 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
     };
   };
 
+  /**
+   * 见 `WriteQueue.settle`。
+   *
+   * 等的是**这一刻**的 `chain`：`flushPending()` 把合并器里的推上链之后，`chain` 的尾巴就是这一刻挂着的
+   * 最后一笔，`then` 在它（以及排在它前面、还在飞的每一笔）落定之后才跑。之后再排进来的不等——那是
+   * 作者等的这一下之后又做的事，不在这次要问的范围里。
+   */
+  const settle = (): Promise<boolean> | null => {
+    const keeping = () => slots.some((slot) => slot.keepFailed);
+    if (pending.size === 0 && outstanding === 0 && !keeping()) return null;
+    const before = failures;
+    flushPending();
+    return chain.then(() => failures === before && !keeping());
+  };
+
   const queue: WriteQueue = {
     register: register as WriteQueue["register"],
     write: (job) => {
@@ -744,6 +780,7 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
       submit(job.describe, "rollback", null, job.send, () => job.confirm());
     },
     flush: flushPending,
+    settle,
     retry: flushPending,
     /**
      * 四件一起做，一个请求都不发。每一件为什么缺不得，见 `WriteQueue.resetConfirmed`。

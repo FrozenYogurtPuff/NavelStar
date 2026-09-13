@@ -575,6 +575,15 @@ export type Session = {
    */
   flushAllWrites: () => void;
   /**
+   * 把全应用等着的写入推出去，**并且等它们落定**（`api/writeQueue.ts` 的 `settle`）。兑现 `true` 就是屏幕
+   * 上的东西都进了包；没东西可等时同步交回 `null`。
+   *
+   * 第五个名字，给「下一步要读包」的地方用：发起协作之前（`VariantAWrite` → `CollabThread` 的
+   * `onFlushWrites`，145-FE）——工具读的是作品包，包里还不是屏幕上的样子就不该问。上面那几个照旧只发
+   * 不等：它们想说的是「我这一栏写完了」。
+   */
+  settleWrites: () => Promise<boolean> | null;
+  /**
    * 「退出作品」：合上这一部，回到作品选择主页（作者 2026-09-12：「可以选择退出回到主页的作品
    * 选择界面。若未保存完成的作品退出时会loading等待保存完成后退出到主界面」）。
    *
@@ -4052,6 +4061,7 @@ function SessionState({
       writeCardText,
       flushCardWrites,
       flushAllWrites: queue.flush,
+      settleWrites: queue.settle,
       exitWork: onExitWork ?? null,
       clearCardVersion,
       setCardExistence,

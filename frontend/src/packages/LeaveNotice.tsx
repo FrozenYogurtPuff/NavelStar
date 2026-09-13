@@ -48,6 +48,10 @@ export function LeaveSavingOverlay({
  *
  * 按了重试**不自动接着退出 / 切换**：存好之后这一句自己消失（调用方只在保存状态还是 `error`
  * 时画它），作者看见存好了再自己点一次。
+ *
+ * 第三个用它的地方（145-FE）：发起协作时写入没存上、这一句先不发——协作输入框上面那一句
+ * （`agent/CollabThread.tsx` 的 `UNSAVED_BEFORE_ASK`）。同一个方向（「等存完再走」）、同一颗重试、同一个
+ * 「存好了自己消失」，所以是同一个组件，不另写一份。
  */
 export function LeaveBlockedNotice({
   message,

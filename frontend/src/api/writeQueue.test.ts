@@ -281,6 +281,129 @@ describe("写入链 · 合并器", () => {
 });
 
 /**
+ * `settle()`：推出去，并且等它落定（145-FE）。
+ *
+ * 发起协作之前靠它：工具读的是包，包里还不是屏幕上的样子就不该问。这一节问的是它交回的那个承诺
+ * **什么时候兑现、兑现什么**——兑现早了（没等还在飞的那一笔）、兑现错了（失败了还说 `true`）、或者
+ * 没东西可等时还凭空等一拍，协作那一头都会照着它犯错。真计时器：`settle` 自己把防抖里的推出去，
+ * 用不着推进 300 毫秒。
+ */
+describe("写入链 · settle：推出去，并且等它落定", () => {
+  type PatchSlot = ReturnType<typeof slotOf>["slot"];
+  const patch = (
+    slot: PatchSlot,
+    send: (text: string) => Promise<WriteResult>,
+    failureMode?: "keep",
+  ) =>
+    slot.patch<{ text: string }>({
+      key: "k1",
+      merge: () => ({ text: "还没存的字" }),
+      send: (merged) => send(merged.text),
+      confirm: (held) => held,
+      describe: { scope: "正文", subject: "第1章", action: "update" },
+      ...(failureMode === undefined ? {} : { failureMode }),
+    });
+
+  /** 一个自己决定什么时候回话的服务端。 */
+  function heldAnswer() {
+    let answer: (result: WriteResult) => void = () => {};
+    const answered = new Promise<WriteResult>((resolve) => {
+      answer = resolve;
+    });
+    return { answered, answer: (result: WriteResult) => answer(result) };
+  }
+
+  it("没东西可等：同步交回 null，不凭空多等一拍", () => {
+    const { queue } = harness();
+    slotOf(queue);
+    expect(queue.settle()).toBeNull();
+  });
+
+  it("合并器里压着一笔：当场推出去，服务端点头之前不兑现，点头之后兑现 true", async () => {
+    const { queue } = harness();
+    const { slot } = slotOf(queue);
+    const server = heldAnswer();
+    const sent: string[] = [];
+    patch(slot, async (text) => {
+      sent.push(text);
+      return server.answered;
+    });
+
+    const waiting = queue.settle();
+    expect(waiting).not.toBeNull();
+    let landed: boolean | null = null;
+    void waiting?.then((value) => {
+      landed = value;
+    });
+    await settle();
+    // 没等 300 毫秒的防抖：是 settle 自己把它推出去的。
+    expect(sent).toEqual(["还没存的字"]);
+    expect(landed).toBeNull();
+
+    server.answer(ok(2));
+    await settle();
+    expect(landed).toBe(true);
+  });
+
+  it("立刻发出去、还在飞的那一笔也等：它回来之前不兑现", async () => {
+    const { queue } = harness();
+    const { slot } = slotOf(queue);
+    const server = heldAnswer();
+    slot.write({
+      send: () => server.answered,
+      confirm: (held) => held,
+      describe: { scope: "设定卡", action: "create" },
+    });
+
+    const waiting = queue.settle();
+    expect(waiting).not.toBeNull();
+    let landed: boolean | null = null;
+    void waiting?.then((value) => {
+      landed = value;
+    });
+    await settle();
+    expect(landed).toBeNull();
+
+    server.answer(ok(3));
+    await settle();
+    expect(landed).toBe(true);
+  });
+
+  it("等的那几笔里有一笔没存上（回滚那一种）：兑现 false", async () => {
+    const { queue } = harness();
+    const { slot } = slotOf(queue);
+    patch(slot, async () => fail());
+
+    let landed: boolean | null = null;
+    await act(async () => {
+      landed = await queue.settle();
+    });
+    expect(landed).toBe(false);
+  });
+
+  it("没存上、字留在屏幕上等重发（keep 那一种）：兑现 false；重发成功之后再问才是 true", async () => {
+    const { queue } = harness();
+    const { slot } = slotOf(queue);
+    let refuse = true;
+    patch(slot, async () => (refuse ? fail() : ok(4)), "keep");
+
+    let first: boolean | null = null;
+    await act(async () => {
+      first = await queue.settle();
+    });
+    expect(first).toBe(false);
+
+    // keep 失败把那一笔放回了合并器，再 settle 一次就是重发；这一次服务端点头了。
+    refuse = false;
+    let second: boolean | null = null;
+    await act(async () => {
+      second = await queue.settle();
+    });
+    expect(second).toBe(true);
+  });
+});
+
+/**
  * 卸载之后那条链还会不会自己动。
  *
  * 病是实测出来的，不是推的：`variants/TimelineWorkbench.test.tsx` 里有一条演完

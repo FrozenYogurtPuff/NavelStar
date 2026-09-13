@@ -13,6 +13,7 @@ import { AssistantRuntimeProvider, type ThreadMessage } from "@assistant-ui/reac
 import { useAgUiRuntime } from "@assistant-ui/react-ag-ui";
 import { AgentPicker } from "../settings/AgentPicker";
 import { useComposerSlot } from "./composerSlot";
+import { LeaveBlockedNotice } from "../packages/LeaveNotice";
 import { SettingsModal } from "../settings/SettingsModal";
 import { useModelSettings } from "../settings/store";
 import { DISCLOSURE_MARK, Glyph } from "../ui";
@@ -152,10 +153,28 @@ export type CollabThreadProps = {
   lookupBeatTitle: LookupBeatTitle;
   lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount;
   /**
-   * 发起一轮之前把等在防抖里的写入立刻发出去。不先发，工具读到的是还没落盘的
+   * 发起一轮之前把等在防抖里的写入推出去，**并且等它们落定**。不先落定，工具读到的是还没落盘的
    * 旧状态——而作者看到的是新的，两边对不上却没有任何一处会报错。
+   *
+   * 交回一个承诺就等：兑现 `false` 或者 reject 都算「没存上」，这一句**不发**，字留在输入框里（见
+   * `send`）。交回 `void` / `null` 就是没东西可等，照旧当场发——不许凭空多等一拍。
+   *
+   * ~~`() => void`：只能发，不能等~~。那时的判断是「竞态存在，但量级差很远，判为可接受」；142-FE 的探针
+   * 量出来它真的会发生（flush 没落定时对话请求已经出去 1 条），作者 2026-09-13 定了「全补完再合」，
+   * 145-FE 改成等。
    */
-  onFlushWrites: () => void;
+  onFlushWrites: () => void | null | Promise<boolean | void>;
+  /**
+   * 「重试保存」按下去调的东西（`session.retryWrite`）；没得重试时是 `null`。「还没存上、这句先不发」
+   * 那一句旁边摆的就是它——和失败横条、退出拦截里是同一颗（`LeaveBlockedNotice`）。缺省 `null`。
+   */
+  retryWrite?: (() => void) | null;
+  /**
+   * 写入链这会儿是不是挂着失败（`session.saveStatus === "error"`）。「还没存上」那一句只在它为真时挂着：
+   * 重试存好了，那句话自己收起来，字还在框里，作者再按一次发送。缺省 `true`——不知道就当还没存上，
+   * 那一句宁可多挂一会儿，也不能在没存上的时候先收起来。
+   */
+  saveFailing?: boolean;
   /**
    * 别处拟好、等着送出去的一句话；`null` / 不传表示没有。
    *
@@ -287,6 +306,8 @@ function PinnedThread({
   lookupBeatTitle,
   lookupPlanNodeDescendantCount,
   onFlushWrites,
+  retryWrite = null,
+  saveFailing = true,
   pendingAsk = null,
   onPendingAskSent,
   onCollabActivity,
@@ -304,6 +325,28 @@ function PinnedThread({
   const [probe, setProbe] = useState<ModelProbe | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [stored, setStored] = useState<StoredThread | null>(null);
+  /**
+   * 输入框里的字。**提到这一层来管**（从前在 `Composer` 里）：写入没存上、这一句先不发的时候，别处
+   * 拟好的那句话（`pendingAsk`）也要落回框里，不许丢——那只有拿着框的这一层做得到。
+   */
+  const [draft, setDraft] = useState("");
+  /** 正在等写入落定。等的这一下，发送键说「正在保存…」、按不下去，框也不许改。 */
+  const [waiting, setWaiting] = useState(false);
+  /** 同一件事的同步那一份：两次点击落在同一拍里时，state 还没来得及变，靠它挡住第二次。 */
+  const waitingRef = useRef(false);
+  /** 上一次发送被拦下了：写入没存上，这一句没发。 */
+  const [blocked, setBlocked] = useState(false);
+  /**
+   * 这一格还在不在。等写入落定的那一下作者可能切走了；回来的那个承诺不该替一个已经不在的界面把话
+   * 发出去（同 `pendingAsk` 那个定时器的清理，理由见那一段）。
+   */
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
 
   /**
    * 每一轮发出去时的焦点 / 此刻 / 清单。是一个活的对象而不是 props 的快照：
@@ -428,13 +471,45 @@ function PinnedThread({
   const sentContexts = useRef<string[]>([]);
   const [contextRevision, setContextRevision] = useState(0);
 
+  /**
+   * 发一句话。**先等写入落定，再发**（145-FE；~~只能发、不能等~~ 见 `onFlushWrites`）。
+   *
+   * 交回 `true` = 发出去了；`false` = 这一次没发（正在等上一次，或者写入没存上）。**没东西可等时同步交回
+   * `true`**，和从前一样当场就发；要等时交回一个承诺，落定之后兑现同样的两种结果。
+   *
+   * 没存上时不发，照作者在「退出作品 / 切换作品」上裁过两次的方向（「都改成『等存完再走』」）：字留在
+   * 框里（`Composer` 发出去了才清框），框上面挂一句为什么、旁边一颗「重试保存」。
+   */
   const send = useCallback(
-    (text: string) => {
-      onFlushWrites();
-      sentContexts.current = [...sentContexts.current, params.current.contextText];
-      setContextRevision((value) => value + 1);
-      setFailure(null);
-      runtime.thread.append(text);
+    (text: string): boolean | Promise<boolean> => {
+      if (waitingRef.current) return false;
+      const deliver = () => {
+        setBlocked(false);
+        sentContexts.current = [...sentContexts.current, params.current.contextText];
+        setContextRevision((value) => value + 1);
+        setFailure(null);
+        runtime.thread.append(text);
+        return true;
+      };
+      const flushed = onFlushWrites();
+      if (!isThenable(flushed)) return deliver();
+      waitingRef.current = true;
+      setWaiting(true);
+      return Promise.resolve(flushed)
+        .then(
+          (landed) => landed !== false,
+          () => false,
+        )
+        .then((landed) => {
+          waitingRef.current = false;
+          if (!alive.current) return false;
+          setWaiting(false);
+          if (!landed) {
+            setBlocked(true);
+            return false;
+          }
+          return deliver();
+        });
     },
     [onFlushWrites, runtime],
   );
@@ -520,8 +595,14 @@ function PinnedThread({
       // 记账和发送同一拍。见上面那段：分开写会一次都发不出去。
       if (sentAskId.current === ask.id) return;
       sentAskId.current = ask.id;
-      send(ask.text);
+      const result = send(ask.text);
       onPendingAskSent?.();
+      // 没发出去（写入没存上，或者正卡在上一次的等待里）：这句话落回输入框，不许丢。上层那一份已经
+      // 清掉了（上一行），框就是它唯一还在的地方。框里本来有字就接在后面，不盖掉作者自己打的。
+      void Promise.resolve(result).then((sent) => {
+        if (sent || !alive.current) return;
+        setDraft((current) => (current.trim() === "" ? ask.text : `${current}\n${ask.text}`));
+      });
     }, 0);
     return () => clearTimeout(timer);
   }, [pendingAsk, threadId, send, onPendingAskSent]);
@@ -581,10 +662,29 @@ function PinnedThread({
    * 输入框那一条路：发，再告诉上层「是从输入框发的」（见 `onComposerSend`）。输入框的两种
    * 摆法——portal 到正文底栏、画在侧栏原地——用的是这同一个，所以三页是一条规矩。
    */
-  const sendFromComposer = (text: string) => {
-    send(text);
-    onComposerSend?.();
+  const sendFromComposer = (text: string): boolean | Promise<boolean> => {
+    const result = send(text);
+    // 「是从输入框发的」只在真发出去时才说：被拦下的那一句还在框里，上层不该当它发过了（收历史、
+    // 亮出协作那一格）。
+    if (result === true) onComposerSend?.();
+    else if (result !== false) {
+      void result.then((sent) => {
+        if (sent) onComposerSend?.();
+      });
+    }
+    return result;
   };
+  /** 「还没存上、这句先不发」。只在写入链还挂着失败时挂着（`saveFailing`，理由见那一格）。 */
+  const unsavedNotice =
+    blocked && saveFailing ? (
+      <LeaveBlockedNotice
+        className="mb-2"
+        message={UNSAVED_BEFORE_ASK}
+        retryWrite={retryWrite}
+        onDismiss={() => setBlocked(false)}
+      />
+    ) : null;
+  const composerProps = { text: draft, onTextChange: setDraft, waiting, notice: unsavedNotice };
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
@@ -665,6 +765,7 @@ function PinnedThread({
               画成一行字，不是按钮。× 照旧能取消。判断落在「有没有挂点」上，同上面那段。
             */
             <Composer
+              {...composerProps}
               onSend={sendFromComposer}
               running={running}
               quote={quote}
@@ -673,6 +774,7 @@ function PinnedThread({
           ) : (
             createPortal(
               <Composer
+                {...composerProps}
                 onSend={sendFromComposer}
                 running={running}
                 floating
@@ -1359,16 +1461,50 @@ function BasisBlock({
 const COMPOSER_LINE_HEIGHT = 20;
 const COMPOSER_MAX_LINES = 5;
 
+/**
+ * 写入没存上、这一句先不发时，输入框上面那一句（145-FE）。
+ *
+ * 说三件事：刚才的改动还没进包；所以这一句没发；为什么不发——agent 读的是包，现在问它读到的是改动之前
+ * 的样子。旁边那颗「重试保存」由 `LeaveBlockedNotice` 画，不在这句话里。不说「正文」：没存上的可能是
+ * 任何一片（资料、卡片、计划节点……），一律「刚才的改动」。
+ */
+export const UNSAVED_BEFORE_ASK =
+  "刚才的改动还没存进包里，这句话先没发——现在问，agent 读到的是改动之前的样子。存好了再发一次。";
+
+/** `onFlushWrites` 交回的是不是一个要等的东西。`void` / `null` 就是没东西可等。 */
+function isThenable(value: unknown): value is PromiseLike<boolean | void> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { then?: unknown }).then === "function"
+  );
+}
+
 function Composer({
+  text,
+  onTextChange,
   onSend,
   running,
+  waiting = false,
+  notice = null,
   floating = false,
   quote = "",
   onQuoteDismiss,
   onQuoteReveal,
 }: {
-  onSend: (text: string) => void;
+  /** 框里的字。由 `CollabThread` 拿着——没发出去的那句话也要能落回框里（见那边的 `draft`）。 */
+  text: string;
+  onTextChange: (next: string) => void;
+  /**
+   * 交回 `true` = 发出去了，框清空；`false` = 没发，字留着；承诺 = 正在等写入落定，兑现 `true` 才清空
+   * （见 `CollabThread` 的 `send`）。
+   */
+  onSend: (text: string) => boolean | Promise<boolean>;
   running: boolean;
+  /** 正在等写入落定：发送键说「正在保存…」、按不下去，框也不许改。 */
+  waiting?: boolean;
+  /** 挂在框上面的那一句（「还没存上，这句先没发」）。`null` 不挂。 */
+  notice?: ReactNode;
   /** 浮在正文底栏上那一支。缺省是侧边栏里原来那个白盒子。 */
   floating?: boolean;
   /** 输入框上方那条引用；空串不挂。见 `CollabThreadProps.quote`。 */
@@ -1376,17 +1512,30 @@ function Composer({
   onQuoteDismiss?: () => void;
   onQuoteReveal?: () => void;
 }) {
-  const [text, setText] = useState("");
   /**
    * 这一下送不送得出去。**只此一条**：发送按钮的 `disabled` 和 Enter 读的是同一个
    * 它。两处各写一份迟早会分家——按钮灰着、Enter 还能发，或者反过来。
+   *
+   * 等写入落定的那一下（`waiting`）也送不出去：连按两下不许变成两条请求（145-FE）。
    */
-  const sendable = !running && text.trim() !== "";
+  const sendable = !running && !waiting && text.trim() !== "";
   const submit = () => {
     if (!sendable) return;
     const trimmed = text.trim();
-    setText("");
-    onSend(trimmed);
+    /*
+      ~~先清框、再 `onSend`~~：那时发送一定成功。现在它可能被拦下（写入没存上，这一句不发），先清框
+      的话作者刚打的字就没了——所以**发出去了才清**。没东西可等时 `onSend` 同步交回 `true`，框和从前
+      一样当场就空。
+    */
+    const result = onSend(trimmed);
+    if (result === true) {
+      onTextChange("");
+      return;
+    }
+    if (result === false) return;
+    void result.then((sent) => {
+      if (sent) onTextChange("");
+    });
   };
   /**
    * 一行起步、长到五行封顶。只在浮动那一支里量：侧边栏那一支是固定 `rows={3}` 的
@@ -1434,6 +1583,7 @@ function Composer({
         `quote.trim()` 为空就整条不挂——和清单那一格（`renderEntry` 只在 `text.trim()` 有字时
         才印 `选区：…`）是同一个条件，所以「屏幕上没有引用条」和「请求体里没有那一行」一起成立。
       */}
+      {notice}
       {quote.trim() !== "" && (
         <div
           role="group"
@@ -1470,7 +1620,8 @@ function Composer({
         ref={boxRef}
         aria-label="对这一章说点什么"
         value={text}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => onTextChange(event.target.value)}
+        readOnly={waiting}
         onKeyDown={(event) => {
           if (event.key !== "Enter" || event.shiftKey) return;
           /*
@@ -1536,10 +1687,13 @@ function Composer({
           type="button"
           onClick={submit}
           disabled={!sendable}
-          aria-label={running ? "正在回答…" : "发送"}
+          // 等写入落定的那一下叫「正在保存…」（145-FE）：有待写入时按下去，屏幕上得有反应，
+          // 而这一下按钮是灰的——不说一声，作者会以为没按上、再按一次。
+          aria-label={waiting ? "正在保存…" : running ? "正在回答…" : "发送"}
+          title={waiting ? "正在保存…" : undefined}
           className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#172c2a] text-[15px] text-[#f6e7b0] disabled:opacity-40"
         >
-          <Glyph name="send" className={running ? "animate-pulse" : ""} />
+          <Glyph name="send" className={running || waiting ? "animate-pulse" : ""} />
         </button>
       </div>
     </div>

@@ -16,6 +16,8 @@ import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import type { ContextEntry } from "../contextList";
 import type { Chapter, PlanNode, Work } from "../types";
 import { storedThreadWithProposals } from "../test-setup";
+import { UNSAVED_BEFORE_ASK } from "../agent/CollabThread";
+import { RETRY_SAVE_ACTION } from "../packages/library";
 import { recordScrolls, restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 
@@ -3674,6 +3676,130 @@ describe("协作输入框 · 浮在正文底栏上", () => {
         name: "对这一章说点什么",
       }),
     ).toBeNull();
+  });
+});
+
+/**
+ * 发起协作之前，等正文真的存进包里（145-FE）——整机那一头。
+ *
+ * `agent/CollabThread.test.tsx` 那一族把 `onFlushWrites` 直接给成一个承诺，问的是「拿到承诺就等」；这一条问
+ * 的是**会话真的交出了那个承诺**：作者在正文里打完字、那一笔还压在 300 毫秒的防抖里，就按了发送——
+ * `session.settleWrites()` 当场把它推出去，对话请求要等这一笔 PUT 回来之后才出门。
+ *
+ * 正文那一笔 PUT 在这里被截下来、由测试决定什么时候回；别的请求照旧交给 `stubChangeList` 那一份。
+ * 把 `onFlushWrites` 改回只发不等（`session.flushCardWrites()`，不交回东西），这一条红。
+ */
+describe("发起协作之前，等正文真的存进包里", () => {
+  const composer = () => screen.getByLabelText("对这一章说点什么");
+  const chatCalls = (calls: ChangeCall[]) =>
+    calls.filter((call) => call.url.includes("/agent/chat") && call.body !== null);
+
+  it("正文刚打完、还压在防抖里就按发送：先等那一笔 PUT 回来，再发对话", async () => {
+    const calls = stubChangeList([]);
+    const base = vi.mocked(fetch).getMockImplementation();
+    if (base === undefined) throw new Error("stubChangeList 没装上 fetch");
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const order: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input instanceof Request ? input.url : input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (method === "PUT" && /\/chapters\/[^/]+\/text$/.test(url)) {
+          order.push("正文 PUT 发出");
+          await held;
+          order.push("正文 PUT 回来");
+        }
+        if (url.includes("/agent/chat") && init?.body !== undefined && init.body !== null) {
+          order.push("对话请求");
+        }
+        return base(input, init);
+      }),
+    );
+
+    openWrite();
+    await waitFor(() => expect(composer()).toBeInTheDocument());
+
+    const editor = screen.getByRole("textbox", { name: "章节正文" });
+    editor.textContent = "落款那一行刚打完。";
+    fireEvent.input(editor);
+    fireEvent.change(composer(), { target: { value: "这一章还缺什么？" } });
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+
+    // 那一笔被当场推了出去（没等防抖），卡在服务端；这时候一条对话请求都不该有。
+    await waitFor(() => expect(order).toContain("正文 PUT 发出"));
+    expect(screen.getByRole("button", { name: "正在保存…" })).toBeDisabled();
+    expect(chatCalls(calls)).toHaveLength(0);
+
+    await act(async () => {
+      release();
+    });
+    await waitFor(() => expect(chatCalls(calls)).toHaveLength(1));
+    expect(order.indexOf("正文 PUT 回来")).toBeLessThan(order.indexOf("对话请求"));
+    expect(composer()).toHaveValue("");
+  });
+
+  /**
+   * 没存上那一头，同样走真会话：正文那一笔 PUT 回 503（后端没起来），按发送——对话不发，字留在框里，
+   * 框上面挂那一句；点**这一格里**那颗「重试保存」（失败横条上另有一颗，这里认的是框旁边这一颗），重发
+   * 成功之后那一句自己收起来，字还在，再按一次发送才真的发出去。
+   *
+   * 钉的是 `VariantAWrite` 交给 `CollabThread` 的那两根线：`retryWrite`（不接，框旁边就没有重试）和
+   * `saveFailing`（不接，存好了那一句也不收）——`CollabThread.test.tsx` 那一族是直接把它们塞进去的，
+   * 这两根线断了它们看不见。
+   */
+  it("正文那一笔没存上：对话不发，字留在框里；框旁边那颗「重试保存」存好之后，那一句自己收起来", async () => {
+    const calls = stubChangeList([]);
+    const base = vi.mocked(fetch).getMockImplementation();
+    if (base === undefined) throw new Error("stubChangeList 没装上 fetch");
+    let refuse = true;
+    const textPuts: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input instanceof Request ? input.url : input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (method === "PUT" && /\/chapters\/[^/]+\/text$/.test(url)) {
+          textPuts.push(url);
+          if (refuse) {
+            return new Response(
+              JSON.stringify({ error: "backend_unreachable", detail: "后端没起来" }),
+              { status: 503, headers: { "Content-Type": "application/json" } },
+            );
+          }
+        }
+        return base(input, init);
+      }),
+    );
+
+    openWrite();
+    await waitFor(() => expect(composer()).toBeInTheDocument());
+
+    const editor = screen.getByRole("textbox", { name: "章节正文" });
+    editor.textContent = "落款那一行刚打完。";
+    fireEvent.input(editor);
+    fireEvent.change(composer(), { target: { value: "这一章还缺什么？" } });
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+
+    const said = await screen.findByText(UNSAVED_BEFORE_ASK);
+    expect(chatCalls(calls)).toHaveLength(0);
+    expect(composer()).toHaveValue("这一章还缺什么？");
+
+    const notice = said.closest('[role="alert"]');
+    if (notice === null) throw new Error("那一句不在一个 alert 里");
+    refuse = false;
+    fireEvent.click(within(notice as HTMLElement).getByRole("button", { name: RETRY_SAVE_ACTION }));
+
+    await waitFor(() => expect(screen.queryByText(UNSAVED_BEFORE_ASK)).toBeNull());
+    expect(textPuts.length).toBeGreaterThanOrEqual(2);
+    expect(composer()).toHaveValue("这一章还缺什么？");
+
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+    await waitFor(() => expect(chatCalls(calls)).toHaveLength(1));
+    expect(composer()).toHaveValue("");
   });
 });
 

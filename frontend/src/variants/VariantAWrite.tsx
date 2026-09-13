@@ -1669,9 +1669,11 @@ function CollabTab({
           // 两处待写入各有各的防抖：卡片正文压在写入队列里，资料压在自己的待发
           // 表里。工具读的是作品包，两边都得先发。
           //
-          // **只能发，不能等。** 这两个函数都不返回 Promise（两个都通到
+          // ~~**只能发，不能等。** 这两个函数都不返回 Promise（两个都通到
           // `queue.flush()`，签名就是 `() => void`），所以这一侧拿不到「这一笔
-          // 落盘了」这个信号。
+          // 落盘了」这个信号。~~ 145-FE 起**等**：链上多了一个 `settle()`（会话上是
+          // `settleWrites`），推出去之后交回一个在「这一刻挂着的那几笔」落定时兑现的承诺。
+          // 下面那段「为什么不能拿 `saveStatus` 当信号」照旧成立——`settle` 就是为此另开的。
           //
           // 写入队列的 `onStatus` **是接出来的**——`session.tsx` 挂的是
           // `setSaveStatus`，会话对外也暴露 `saveStatus`（变更清单面板用的就是
@@ -1682,20 +1684,29 @@ function CollabTab({
           // 而那需要跨几次 render 去看档位跳变——这个回调是在 `send` 里同步调的，
           // 没有那个余地。改掉的只是这一句依据，下面这个判断照旧：
           //
-          // **这里有一个竞态，不是没有**：flush 发出去的 PUT 与下面这一轮
+          // ~~**这里有一个竞态，不是没有**：flush 发出去的 PUT 与下面这一轮
           // 协作请求是两条并行的路，服务端先处理哪一条没有保证。极端情况下工具
           // 会读到没落盘的旧状态，而「工具读到的世界与作者屏幕上的世界必须是同
           // 一个」是 design 的要求。本轮判为可接受（写入链串行、防抖窗口几百毫
           // 秒，而一轮协作要等模型往返，量级差很远），但它是被接受的风险，
-          // **不是已经解决的问题**。
+          // **不是已经解决的问题**。~~
+          // 2026-09-13 改掉（145-FE）：「判为可接受」是当时写代码的人自己的判断，不是作者的
+          // 裁决；作者定了「全补完再合」，142-FE 的探针又量出这个竞态真的会发生（flush 还没
+          // 落定，对话请求已经出去 1 条）。现在是：等落定再发；没存上就不发，那句话留在输入框
+          // 里，旁边一颗「重试保存」（`CollabThread` 的 `send`）。
           //
-          // 将来 `flush()` 返回 Promise 之后要改的就是这一处：把这个回调改成
+          // ~~将来 `flush()` 返回 Promise 之后要改的就是这一处：把这个回调改成
           // async、`await` 这两句，并把 `CollabThread` 的 `onFlushWrites`
           // 类型从 `() => void` 改成 `() => void | Promise<void>`，在 `send`
-          // 里 await 它之后再 `runtime.thread.append(text)`。
-          session.flushCardWrites();
-          session.flushMaterialWrites();
+          // 里 await 它之后再 `runtime.thread.append(text)`。~~ 照这个改了，改法有一处不同：
+          // 没让 `flush()` 本身返回 Promise，而是另开 `settleWrites()`——`flush` 的调用点有的在
+          // 测试的 `act(() => …)` 里，交回承诺会把那些 `act` 变成异步的那一种。两片（卡片正文、
+          // 资料）早就在同一条链上了，所以一次 `settleWrites()` 就等全了。没东西可等时它同步
+          // 交回 `null`，发送照旧即时。
+          return session.settleWrites();
         }}
+        retryWrite={session.retryWrite}
+        saveFailing={session.saveStatus === "error"}
         pendingAsk={pendingAsk}
         onPendingAskSent={onPendingAskSent}
         /*

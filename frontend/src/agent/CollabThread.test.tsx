@@ -1,7 +1,8 @@
 import { StrictMode, useState, type ReactNode } from "react";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { CollabThread, type PendingAsk } from "./CollabThread";
+import { RETRY_SAVE_ACTION } from "../packages/library";
+import { CollabThread, UNSAVED_BEFORE_ASK, type PendingAsk } from "./CollabThread";
 import { MODEL_NOT_CONFIGURED_SENTENCE } from "./errors";
 import { threadIdForFocus, type AgentFocus } from "./focus";
 import { indexStatus } from "../settings/indexStatus.fixture";
@@ -306,6 +307,157 @@ async function send(text: string) {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
 }
+
+/**
+ * 发起一轮之前，**等**没存的写入真落盘了再发（145-FE）。
+ *
+ * 142-FE 的一次性探针量出来的：从前 `onFlushWrites` 是 `() => void`，`send` 调完它下一句就发——flush 还没
+ * 落定，对话请求已经出去 1 条，工具读到的是改动之前的包。这一族把那条探针转正，再补上「没存上怎么办」
+ * 「等的时候连点」「没东西可等时不许多等」三件。每一条都在自己头上写着它钉的是哪一个变异。
+ *
+ * `onFlushWrites` 在这里直接给：交回一个由测试决定什么时候落定的承诺，就是「有待写入」；交回 `undefined`
+ * 就是「没东西可等」。整机那一头（会话的 `settleWrites` 真的等到正文那一笔 PUT 回来）在
+ * `variants/VariantAWrite.test.tsx` 那一条里。
+ */
+describe("发起一轮之前，等写入真落盘了再发", () => {
+  const box = () => screen.getByLabelText("对这一章说点什么");
+  const sendButton = () => screen.getByRole("button", { name: "发送" });
+  /** 真出到线上的那几次对话。空请求体那一发是探测，不算。 */
+  const chats = (calls: Call[]) =>
+    calls.filter((call) => call.url.includes("/agent/chat") && (call.init?.body ?? null) !== null);
+
+  /** 一次由这条测试决定什么时候落定、落成什么的「等写入」。 */
+  function heldFlush() {
+    let settle: (landed: boolean) => void = () => {};
+    const promise = new Promise<boolean>((resolve) => {
+      settle = resolve;
+    });
+    return { promise, settle: (landed: boolean) => settle(landed) };
+  }
+
+  /** 让一段真计时器过去：够 runtime 把请求发出去——要是它会发的话。 */
+  const pass = () =>
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+
+  async function ready() {
+    await waitFor(() => expect(box()).toBeInTheDocument());
+  }
+
+  function ask(text: string) {
+    fireEvent.change(box(), { target: { value: text } });
+    fireEvent.click(sendButton());
+  }
+
+  // H1：`send` 里调了 `onFlushWrites` 却不等它 → 落定之前那一句就出去了，这一条红。
+  it("写入还没落定，一条对话请求都不发；落定之后才发，框这时才清空", async () => {
+    const calls = stubBackend();
+    const flush = heldFlush();
+    renderThread({ onFlushWrites: () => flush.promise });
+    await ready();
+
+    ask("沈砚是谁？");
+    await pass();
+    expect(chats(calls)).toHaveLength(0);
+    // 等的这一下屏幕上有反应：发送键说「正在保存…」、按不下去；字还在框里。
+    expect(screen.getByRole("button", { name: "正在保存…" })).toBeDisabled();
+    expect(box()).toHaveValue("沈砚是谁？");
+
+    await act(async () => {
+      flush.settle(true);
+    });
+    await waitFor(() => expect(chats(calls)).toHaveLength(1));
+    expect(box()).toHaveValue("");
+  });
+
+  // H2：flush 没存上照样发 → 这一条红。
+  it("写入没存上：不发，字留在框里，框上面说为什么，旁边是那颗「重试保存」", async () => {
+    const calls = stubBackend();
+    const retryWrite = vi.fn();
+    renderThread({ onFlushWrites: () => Promise.resolve(false), retryWrite });
+    await ready();
+
+    ask("沈砚是谁？");
+    await pass();
+    expect(chats(calls)).toHaveLength(0);
+    expect(box()).toHaveValue("沈砚是谁？");
+    expect(screen.getByText(UNSAVED_BEFORE_ASK)).toBeInTheDocument();
+    // 和失败横条、退出拦截里是同一颗：同一个名字，按下去调的是同一个 `retryWrite`。
+    fireEvent.click(screen.getByRole("button", { name: RETRY_SAVE_ACTION }));
+    expect(retryWrite).toHaveBeenCalledTimes(1);
+    // 发送键回来了——存好之后作者再按一次就行，不用重打一遍。
+    expect(sendButton()).toBeEnabled();
+  });
+
+  // H2 的另一种样子：等的那个承诺 reject 了。
+  it("等的那个承诺 reject 了，也算没存上：同样不发、字同样留着", async () => {
+    const calls = stubBackend();
+    renderThread({ onFlushWrites: () => Promise.reject(new Error("链断了")), retryWrite: vi.fn() });
+    await ready();
+
+    ask("沈砚是谁？");
+    await pass();
+    expect(chats(calls)).toHaveLength(0);
+    expect(box()).toHaveValue("沈砚是谁？");
+    expect(screen.getByText(UNSAVED_BEFORE_ASK)).toBeInTheDocument();
+  });
+
+  // H3：等的时候再点一次发送（按钮和回车两道闸一起拆），发出两条 → 这一条红。
+  it("等的时候再点一次发送、再敲一次回车，最后也只发出一条", async () => {
+    const calls = stubBackend();
+    const flush = heldFlush();
+    const onFlushWrites = vi.fn(() => flush.promise);
+    renderThread({ onFlushWrites });
+    await ready();
+
+    ask("沈砚是谁？");
+    await pass();
+    fireEvent.click(screen.getByRole("button", { name: "正在保存…" }));
+    fireEvent.keyDown(box(), { key: "Enter" });
+    await pass();
+
+    await act(async () => {
+      flush.settle(true);
+    });
+    await waitFor(() => expect(chats(calls)).toHaveLength(1));
+    await pass();
+    expect(chats(calls)).toHaveLength(1);
+    expect(onFlushWrites).toHaveBeenCalledTimes(1);
+  });
+
+  // H4：没有待写入时也先等一拍（比如先 await 一个 setTimeout）→ 同步那一拍之后框还没空，这一条红。
+  it("没有待写入时照旧当场发：同一拍里框就清空，从头到尾不出现「正在保存…」", async () => {
+    stubBackend();
+    const onFlushWrites = vi.fn(() => undefined);
+    renderThread({ onFlushWrites });
+    await ready();
+
+    fireEvent.change(box(), { target: { value: "沈砚是谁？" } });
+    fireEvent.click(sendButton());
+    // 这里一个 await 都没有：点下去那一拍之后，框就已经空了。
+    expect(box()).toHaveValue("");
+    expect(screen.queryByRole("button", { name: "正在保存…" })).toBeNull();
+    expect(onFlushWrites).toHaveBeenCalledTimes(1);
+  });
+
+  it("别处拟好的那句话遇上没存上：落回输入框，不丢", async () => {
+    const calls = stubBackend();
+    const onPendingAskSent = vi.fn();
+    renderThread({
+      pendingAsk: { id: 7, threadId: threadIdForFocus(FOCUS), text: "按新原文再出一版。" },
+      onPendingAskSent,
+      onFlushWrites: () => Promise.resolve(false),
+    });
+
+    await waitFor(() => expect(box()).toHaveValue("按新原文再出一版。"));
+    await pass();
+    expect(chats(calls)).toHaveLength(0);
+    // 上层那一份照旧清掉了——框就是它现在唯一在的地方。
+    expect(onPendingAskSent).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(UNSAVED_BEFORE_ASK)).toBeInTheDocument();
+  });
+});
 
 describe("焦点始终钉住可见", () => {
   beforeEach(() => stubBackend());
