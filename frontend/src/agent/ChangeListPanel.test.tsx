@@ -1369,6 +1369,39 @@ describe("面板 · 改一改不产生新版本", () => {
     expect(rowText()).toContain("庚辛壬");
     expect(rowText()).not.toContain("丁戊己");
   });
+
+  /**
+   * PRD（`08-25-change-list`）：「文本类条目就地编辑后采纳，进作品的是**编辑后**的文字」。
+   *
+   * 上面那条只问到「改完之后屏幕上是改后那一句」，停在采纳之前。屏幕上是新的、采纳时却拿 agent 原样提的那一版
+   * 去算写入，这两件事可以同时成立——所以这里接着点「应用」，盯着写进作品的那一串字。
+   */
+  it("改过再应用：写进作品的是改过的那一句，不是 agent 原样提的那一句", async () => {
+    stub([
+      item({
+        base: { exists: true, chapter_id: "c1", text: "开头甲乙丙结尾。" },
+        target: { chapter_id: "c1", anchor: "甲乙丙" },
+        payload: { text: "丁戊己" },
+      }),
+    ]);
+    const { seen } = mount({ c1: "开头甲乙丙结尾。" });
+
+    fireEvent.click(await screen.findByRole("button", { name: "改一改" }));
+    fireEvent.change(screen.getByLabelText("改写这一条提议"), {
+      target: { value: "庚辛壬" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "存下改动" }));
+    expect(await screen.findByText("作者已改")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "应用" }));
+
+    await waitFor(() =>
+      expect(seen.applied).toEqual([
+        { to: "chapter", chapterId: "c1", text: "开头庚辛壬结尾。" },
+      ]),
+    );
+    expect(JSON.stringify(seen.applied)).not.toContain("丁戊己");
+  });
 });
 
 describe("面板 · 什么都没改就不要发那一条 PATCH", () => {
@@ -1445,6 +1478,32 @@ describe("面板 · 把判定说出来", () => {
 
     expect(await screen.findByText("目标不止一处")).toBeTruthy();
     expect(screen.getAllByText("锚点在这里")).toHaveLength(2);
+  });
+
+  /**
+   * PRD（`08-25-change-list`）：「找到 >1 处 → 列出各处位置**让作者选**，不猜」。上面那条只问到「列出来了」；
+   * 这一条问「选了算数」：点第二处的「就用这一处」，换掉的就是第二处，第一处一个字不动。落点要是被算成
+   * 「第一处」（猜），写进作品的那串字当场不一样。
+   */
+  it("点第二处的「就用这一处」：换掉的是第二处，第一处原样", async () => {
+    const twice = "第一段有锚点在这里，收尾。\n第二段又有锚点在这里，也收尾。";
+    stub([item({ base: { exists: true, chapter_id: "c1", text: twice } })]);
+    const { seen } = mount({ c1: twice });
+
+    expect(await screen.findByText("目标不止一处")).toBeTruthy();
+    const picks = screen.getAllByRole("button", { name: "就用这一处" });
+    expect(picks).toHaveLength(2);
+    fireEvent.click(picks[1]);
+
+    await waitFor(() =>
+      expect(seen.applied).toEqual([
+        {
+          to: "chapter",
+          chapterId: "c1",
+          text: "第一段有锚点在这里，收尾。\n第二段又有换成这一句，也收尾。",
+        },
+      ]),
+    );
   });
 
   it("hands back the proposed wording when the target is gone", async () => {
