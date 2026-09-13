@@ -1588,6 +1588,37 @@ describe("上下文清单 · 手动添加", () => {
     expect(await sentContextText(calls)).toContain("沈砚入司的那个晚上没有月亮。");
   });
 
+  /**
+   * 152-FE：手动加进来的那一章，字数跟着正文走，不是停在载入时服务端算好的 `wordCount` 上。
+   *
+   * 151 把 `contextList.ts` 的 `chapterWords` 改成数正文，`session.tsx` 手动加一章那一条（`case "text"`）改成调它；
+   * 自动带出那一半有测试守着，手动这一半没有——把那一句抄回 `chapter.wordCount`，三个文件一条都不红（调度员复核量到）。
+   *
+   * 走法：先在青绫纸里打几个字，让它的 `wordCount` 过期；再把光标挪到入司——自动那一半只往前补，入司前面没有章，
+   * 所以青绫纸不在清单上——用「＋ 添加正文」把青绫纸加进来，那一行的「N 字」必须是打过字之后抬头那个数。
+   */
+  it("手动加进来的那一章，字数是打过字之后的数，不是载入时的 wordCount", () => {
+    const loaded = work.chapters.find((chapter) => chapter.title === "青绫纸")?.wordCount;
+    if (loaded === undefined) throw new Error("样例书里没有青绫纸");
+
+    openWrite();
+    const editor = screen.getByRole("textbox", { name: "章节正文" });
+    editor.textContent = `${editor.textContent ?? ""}\n\n回归测试补一句。`;
+    fireEvent.input(editor);
+    const after = headerWordCount("青绫纸");
+    // 前提：这一章的 `wordCount` 真的过期了——否则两把尺算出来一样，这一条恒绿。
+    expect(after).toBe(loaded + "回归测试补一句。".length);
+
+    goToChapter("入司");
+    expect(titlesIn("关联正文")).not.toContain("第3章 青绫纸");
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加正文" }));
+    const picker = screen.getByRole("dialog", { name: "添加哪一章正文" });
+    fireEvent.click(within(picker).getByRole("button", { name: "选择 第3章 青绫纸" }));
+
+    expect(titlesIn("关联正文").at(-1)).toBe("第3章 青绫纸");
+    expect(within(row("第3章 青绫纸")).getByText(`${after} 字`)).toBeInTheDocument();
+  });
+
   it("adds a plan node and a 资料 by hand", () => {
     openWrite();
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加计划节点" }));
