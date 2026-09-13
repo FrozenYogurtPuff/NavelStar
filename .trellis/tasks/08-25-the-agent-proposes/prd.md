@@ -109,7 +109,7 @@
 - [x] 提 8 条只采纳 6 条，另外 2 条不生效且仍留在清单里可回看。（证据：`08-25-change-list` 已于 `6bba396` 逐格勾选并记录直接出处。）
 - [x] 文本类条目能就地编辑后再采纳，采纳的是编辑后的文字。（证据：同一 child `6bba396` 的对应条款与测试出处。）
 - [x] 文本类条目的预览是**字符级 diff**（与设定卡版本对照用的是同一套 `diff.ts`）。（证据：同一 child `6bba396` 的对应条款与测试出处。）
-- [ ] 结构类条目的预览是一句话 + 跳转链接，**没有**任何形式的假树。（按分诊单留空，当前仍在查。）
+- [ ] 结构类条目的预览是一句话 + 跳转链接，**没有**任何形式的假树。（2026-09-13 作者裁：结构类预览保持今天的「逐字段一行：旧值 → 新值」，不加跳转链接；作者原话「不需要加删除线，其它保持不变」，所以这一句不删线、这一格不勾。）
 - [x] 对同一处「再要一版」，两版能逐次对照，只有被选中的那版生效。（证据：同一 child `6bba396` 的对应条款与测试出处。）
 - [x] **正文类**：提议之后作者自己改了那段原文，再采纳 —— 明确告知「原文已变」，作者后来写的字**没有被覆盖**。（证据：同一 child `6bba396` 的对应条款与测试出处。）
 - [x] **结构类**：提议之后作者自己改了那个节点 / 卡 / 时间点，再采纳 —— 同样明确告知，**没有静默覆盖**。（证据：同一 child `6bba396` 的对应条款与测试出处。）
@@ -124,14 +124,14 @@
 - [x] 还原到某一版：正文、计划、时间轴、设定、资料**全部**回到那一版。（2026-09-13 核过勾上：`backend/tests/test_history.py::test_restore_returns_all_five_content_categories_to_snapshot`，直接断言 `backend/tests/test_history.py:217-245`；该测试文件变异红在 `backend/tests/test_history.py:60`。）
 - [x] 还原之后**协作记录仍在**（讨论脉络、上下文清单、变更清单一条不少）。（2026-09-13 核过勾上：`backend/tests/test_history.py::test_restore_preserves_collab_and_history_and_clears_derived`，直接断言 `backend/tests/test_history.py:271-284`；该测试文件变异红在 `backend/tests/test_history.py:60`。）
 - [x] 还原之后**历史版本列表仍然完整**，且能再还原回还原前的状态（完整撤销）。（2026-09-13 核过勾上：`backend/tests/test_history.py::test_restore_can_be_undone_by_restoring_before_restore_version`，直接断言 `backend/tests/test_history.py:248-268`；该测试文件变异红在 `backend/tests/test_history.py:60`。）
-- [ ] 200 万字量级的包上，存一份不卡（实测口径见 [`research/snapshot-cost.md`](research/snapshot-cost.md)）。
+- [ ] 200 万字量级的包上，存一份不卡（实测口径见 [`research/snapshot-cost.md`](research/snapshot-cost.md)）。（作废：作者已撤销该性能门禁——「#8，这个性能门禁可以先不用测哈，这条废除」，见 `overturned.md` §一第 2 条；与 `08-25-history-versions:35` 同一条。）
 - [x] 界面上「历史版本」与设定卡的「版本轴」**不会被并排误读**（防混规则见 design 第 6 节，逐条核对）。（证据：`08-25-history-versions/research/w4-fe-mutation-log.md:11-19,39-76` 的五条防混变异记录。）
 - [x] 删掉 `derived/` 后打开包，历史版本功能不受影响。（2026-09-13 核过勾上：`backend/tests/test_history.py::test_history_survives_removing_derived_directory`，直接断言 `backend/tests/test_history.py:287-292`；该测试文件变异红在 `backend/tests/test_history.py:60`。）
 
 ### 收尾
 
-- [ ] `cd frontend && npm run verify` 全绿；`backend/` 验证四步全绿。
-- [ ] 浏览器回归：样例包（`python3 -m backend.seed --sample`）+ 空包 + 压力包（`--stress`）各走一遍。
+- [x] `cd frontend && npm run verify` 全绿；`backend/` 验证四步全绿。（2026-09-13 核过勾上：调度员在游离树里对 `2d478ff` 串行跑——后端 `ruff check backend` 全过、`python3 -m pytest backend/tests`（HOME / 配置 / 作品目录全隔离）646 passed、`mypy` 0 错；前端 `npm run verify` 89 个文件 / 2495 条全过、typecheck 与 build 通过；浏览器整链 `npm run e2e` 两遍各 7 过。过程性条款，无代码可变异。）
+- [x] 浏览器回归：样例包（`python3 -m backend.seed --sample`）+ 空包 + 压力包（`--stress`）各走一遍。（2026-09-13 核过勾上：调度员在 `cfc90c8` 上起隔离后端 + vite（端口、配置、作品目录都与作者分开），样例包 / 空包 / 压力包各走一遍：写正文存上、故事计划四页、时序图两种排法、世界观、项目设置、历史版本、退出回书架，控制台 0 个错误；压力包 240 点时间轴筛选与折叠正常。查出一处：当前章挂着节拍时右栏「关联正文」字数不跟着打字刷新——已由 151-FE 在 `2d478ff` 修掉（发给 AI 的正文一直是新的，只是右栏那个数停在载入时）。）
 - [x] `.trellis/spec/` 记录本轮学到的东西。（2026-09-13 核过勾上：写进 `.trellis/spec/backend/quality-guidelines.md` 与 `.trellis/spec/frontend/quality-guidelines.md` 的 Testing Requirements，提交本提交；文档条款，无代码可变异。）
 
 ---

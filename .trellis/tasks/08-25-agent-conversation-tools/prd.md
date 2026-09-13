@@ -51,7 +51,7 @@
 - [x] 断网启动应用：除本机后端外**没有任何外发请求**。（2026-09-13 核过勾上：`frontend/e2e/no-outbound.spec.ts:27-80` 直接记录浏览器请求/WebSocket 并断言外域集合为空；调度员指定的 `58afade` 变异为 Google 字体外发，真实红。）
 - [x] 批 1 之后跑一次回归剧本（10 条固定提问），记录每条的工具调用序列并留档。（批 4 的验收随它一起延后。）
       （2026-09-13 核过勾上：`.trellis/tasks/09-02-roundcard-thinking-and-tools/research/regression-10-thirteen-tools.md:1-17` 记录 `f5b7df7`、2026-09-06、原 10 条剧本、10 条均 `status=200`；`:18-35` 给出逐条调用/结果。该格是回归剧本的规划验收，不是逐守卫代码变异，故不适用代码变异；同文档 `:52-55` 明确五个结构族提议工具未被该剧本触发。）
-- [ ] `npm run verify` / `backend/` 四步全绿。
+- [x] `npm run verify` / `backend/` 四步全绿。（2026-09-13 核过勾上：调度员在游离树里对 `2d478ff` 串行跑——后端 `ruff check backend` 全过、`python3 -m pytest backend/tests`（HOME / 配置 / 作品目录全隔离）646 passed、`mypy` 0 错；前端 `npm run verify` 89 个文件 / 2495 条全过、typecheck 与 build 通过；浏览器整链 `npm run e2e` 两遍各 7 过。过程性条款，无代码可变异。）
 
 ## Out of Scope
 
