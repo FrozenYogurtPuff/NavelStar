@@ -1638,27 +1638,73 @@ export function removeTimeSubtree(
   );
 }
 
+/**
+ * 删掉 `doomed` 这几个时刻，会清掉哪些行——**全项目只有这一把尺**。
+ *
+ * 删除之前的确认框（`timePointUsage`）、「无引用」那一格（`TimelineWorkbench.tsx` 的 `matchesFilter`）、
+ * 删除之后和服务端对账的那一份（`session.tsx` 的 `clearedAccount`）都从这里数。三处各写一份的时候，确认框
+ * 只数「这一刻有快照的卡」，删的时候却连「登场 / 退场时间就是这一刻」的卡一起清：样例书删「青绫抵司」，
+ * 确认框说 3 张，实际清了 4 张，程录事的登场时间被清空、一个字没提（144-FE 量到，`08-25-wire-the-writes:78`）。
+ *
+ * 卡片分两组给：`snapshotCards` 是这几个时刻上有快照的，`boundCards` 是登场或退场时间落在这几个时刻上的；
+ * 一张卡可以两组都在（rel1 在青绫抵司既有快照、又从那一刻登场）。`cards` 是两组的并集，键是 `kind:id`，
+ * 就是服务端 `cleared.cards` 的形状（`backend/cards.py:364`）。
+ */
+export type TimeDeleteAccount = {
+  planNodes: string[];
+  textRefs: string[];
+  chapters: string[];
+  snapshotCards: string[];
+  boundCards: string[];
+  cards: string[];
+};
+
+export function timeDeleteAccount(
+  work: Pick<Work, "nodes" | "chapters" | "concepts" | "relations">,
+  doomed: ReadonlySet<string>,
+): TimeDeleteAccount {
+  const hit = (at: string | null): boolean => at !== null && doomed.has(at);
+  const bySnapshot = (card: Tensed): boolean =>
+    Object.keys(card.snapshots).some((at) => doomed.has(at));
+  const byBound = (card: Tensed): boolean => hit(card.existsFrom) || hit(card.existsUntil);
+  const keyed = (test: (card: Tensed) => boolean): string[] => [
+    ...work.concepts.filter(test).map((card) => `concept:${card.id}`),
+    ...work.relations.filter(test).map((card) => `relation:${card.id}`),
+  ];
+  return {
+    planNodes: work.nodes.filter((node) => hit(node.timePointId)).map((node) => node.id),
+    textRefs: work.nodes.flatMap((node) =>
+      node.textRefs.filter((ref) => hit(ref.timePointId)).map((ref) => ref.id),
+    ),
+    chapters: work.chapters
+      .filter((chapter) => hit(chapter.timePointId))
+      .map((chapter) => chapter.id),
+    snapshotCards: keyed(bySnapshot),
+    boundCards: keyed(byBound),
+    cards: keyed((card) => bySnapshot(card) || byBound(card)),
+  };
+}
+
 /** Everything that points at a time point, for the delete confirmation. */
 export type TimePointUsage = {
   nodes: number;
   textRefs: number;
   chapters: number;
+  /** 这一刻上有快照的卡——删掉时这些快照会被删除。 */
   snapshots: number;
+  /** 登场或退场时间就是这一刻的卡——删掉时这一端会被清空，那张卡就当作从头就在 / 一直都在。 */
+  bounds: number;
 };
 
+/** 数的是 `timeDeleteAccount` 那一份，不另写规则。 */
 export function timePointUsage(work: Work, id: string): TimePointUsage {
+  const account = timeDeleteAccount(work, new Set([id]));
   return {
-    nodes: work.nodes.filter((node) => node.timePointId === id).length,
-    textRefs: work.nodes.reduce(
-      (count, node) =>
-        count + node.textRefs.filter((ref) => ref.timePointId === id).length,
-      0,
-    ),
-    chapters: work.chapters.filter((chapter) => chapter.timePointId === id)
-      .length,
-    snapshots:
-      work.concepts.filter((card) => id in card.snapshots).length +
-      work.relations.filter((card) => id in card.snapshots).length,
+    nodes: account.planNodes.length,
+    textRefs: account.textRefs.length,
+    chapters: account.chapters.length,
+    snapshots: account.snapshotCards.length,
+    bounds: account.boundCards.length,
   };
 }
 

@@ -969,6 +969,42 @@ describe("计划树 · 失败之后屏幕不许撒谎", () => {
     expect(session().saveStatus).toBe("error");
   });
 
+  /**
+   * PRD（`08-25-wire-the-writes:71`）：「断开后端时新建节点：节点消失、**选中回到原处**、横条说明原因」。
+   * 上面那条问了前后两半；中间这一半——建的时候选中跳到了新节点上，节点撤掉之后选中得回到建之前那一个，
+   * 不能停在一个已经不存在的 id 上——144-FE 用这一条量出来是红的（选中停在撤掉的那个 ULID 上）。
+   */
+  it("新建没存住：选中回到建之前那一个，不停在已经撤掉的节点上", async () => {
+    stubPackage({
+      fail: (call) => (call.method === "POST" ? refused("nope") : null),
+    });
+    const session = open();
+    act(() => session().setNodeId("n3"));
+    let id = "";
+    act(() => {
+      id = session().insertPlanNode("l1", null, 1);
+    });
+    expect(session().nodeId).toBe(id);
+    await waitFor(() => expect(session().writeError).not.toBeNull());
+
+    expect(nodeOf(session, id)).toBeUndefined();
+    expect(session().nodeId).toBe("n3");
+  });
+
+  it("什么都没选的时候新建没存住：回到什么都没选", async () => {
+    stubPackage({
+      fail: (call) => (call.method === "POST" ? refused("nope") : null),
+    });
+    const session = open();
+    act(() => session().setNodeId(null));
+    act(() => {
+      session().insertPlanNode("l1", null, 1);
+    });
+    await waitFor(() => expect(session().writeError).not.toBeNull());
+
+    expect(session().nodeId).toBeNull();
+  });
+
   it("重排没存住，兄弟顺序整组回到原样", async () => {
     const calls = stubPackage({
       fail: (call) => (call.method === "PUT" ? refused("nope") : null),

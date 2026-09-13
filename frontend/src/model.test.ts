@@ -23,6 +23,7 @@ import {
   relationFacing,
   relationLabel,
   relationsOf,
+  timeDeleteAccount,
   timePointUsage,
   removeTimeSubtree,
   moveTimeNode,
@@ -1451,7 +1452,26 @@ describe("timePointUsage", () => {
       textRefs: 0,
       chapters: 0,
       snapshots: 0,
+      bounds: 0,
     });
+  });
+
+  /**
+   * 确认框（`timePointUsage`）和删除之后的对账（`session.tsx` 的 `clearedAccount`）数的是同一份：
+   * `timeDeleteAccount`。青绫抵司上：快照 k1 / k3 / rel1，登场 k5 / rel1——rel1 两样都占，并起来就是
+   * 删除真正清掉的那 4 张卡（服务端 `cleared.cards` 的形状）。
+   */
+  it("counts the cards a deletion clears the way the reconciliation does: snapshots and 登场 / 退场 ends", () => {
+    const account = timeDeleteAccount(work, new Set(["t3"]));
+    expect(account.snapshotCards).toEqual(["concept:k1", "concept:k3", "relation:rel1"]);
+    expect(account.boundCards).toEqual(["concept:k5", "relation:rel1"]);
+    expect(account.cards).toEqual([
+      "concept:k1",
+      "concept:k3",
+      "concept:k5",
+      "relation:rel1",
+    ]);
+    expect(timePointUsage(work, "t3")).toMatchObject({ snapshots: 3, bounds: 2 });
   });
 });
 

@@ -580,6 +580,26 @@ describe("时间轴 · 删掉一个时刻", () => {
     expect(session().writeError).toBeNull();
   });
 
+  /**
+   * PRD（`08-25-wire-the-writes:78`）：删一个被引用的时间点，「卡片初始描述一字未动」。上面那条问的是六样
+   * 都清掉了；初始描述不属于任何时刻，删谁都不该碰它——k1 在青绫抵司有一份快照，快照要没、初始那一份原样。
+   */
+  it("删掉一个时刻：那一刻的快照清掉，卡片的初始描述一字不动", async () => {
+    const calls = stubPackage();
+    const session = open();
+    const initial = conceptOf(session, "k1")?.description;
+    expect(initial).toBeTruthy();
+    expect(conceptOf(session, "k1")?.snapshots.t3).toBeDefined();
+
+    act(() => session().deleteTimeNode("sf3"));
+    await waitFor(() => expect(of(calls, "DELETE")).toHaveLength(1));
+    await settle();
+
+    expect(conceptOf(session, "k1")?.snapshots.t3).toBeUndefined();
+    expect(conceptOf(session, "k1")?.description).toBe(initial);
+    expect(session().writeError).toBeNull();
+  });
+
   it("删之前先把压在这棵子树上的编辑发出去，PATCH 排在 DELETE 前面", async () => {
     const calls = stubPackage();
     const session = open();

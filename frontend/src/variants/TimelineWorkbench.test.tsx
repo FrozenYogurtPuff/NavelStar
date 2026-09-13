@@ -301,6 +301,89 @@ describe("timeline page", () => {
     confirm.mockRestore();
   });
 
+  /**
+   * PRD（`08-25-wire-the-writes:78`）：「确认框里的影响面数字与实际清掉的一致」。
+   *
+   * 删一个时刻，被清掉的卡有两种：这一刻上有快照的（快照删除），登场或退场时间就是这一刻的（那一端清空）。
+   * 144-FE 量到确认框只数前一种：删青绫抵司说 3 张，实际清了 4 张——程录事从青绫抵司登场，那一端被清空，
+   * 框里一个字没有。现在两行都从 `timeDeleteAccount` 数，和删除之后对账的 `clearedAccount` 同一把尺：
+   * 快照 k1 / k3 / rel1 三张，登场 k5 / rel1 两张（rel1 两样都占，并起来正好是清掉的 4 张）。
+   */
+  it("确认框把登场 / 退场时间也数上：删青绫抵司，快照 3 张、登场或退场 2 张", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    openTimeline();
+    fireEvent.click(screen.getByRole("button", { name: /青绫抵司/ }));
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+
+    const prompt = confirm.mock.calls[0][0] as string;
+    expect(prompt).toContain("3 张设定/关系卡在这一刻的快照会被删除");
+    expect(prompt).toContain("2 张设定/关系卡的登场或退场时间会被清空");
+    confirm.mockRestore();
+  });
+
+  /**
+   * 退场那一端同样算。夹具里没有哪张卡在青绫抵司退场，所以就地让巡夜司在那一刻退场：那一行变成 3 张。
+   * 确认框要是另写一把只认登场的尺，这一条当场红。
+   */
+  it("退场时间落在这一刻的卡也算进那一行，不是只数登场", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const ending = {
+      ...work,
+      concepts: work.concepts.map((card) =>
+        card.id === "k2" ? { ...card, existsUntil: "t3" } : card,
+      ),
+    };
+    render(
+      <SessionProvider work={ending} initialSurface="plan">
+        <VariantA />
+      </SessionProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "时间轴" }));
+    fireEvent.click(screen.getByRole("button", { name: /青绫抵司/ }));
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+
+    expect(confirm.mock.calls[0][0] as string).toContain(
+      "3 张设定/关系卡的登场或退场时间会被清空",
+    );
+    confirm.mockRestore();
+  });
+
+  /**
+   * 「无引用」那一格底下就是「全部删除」。一个时刻只被某张卡当作退场时间，它就不是没人引用——列进去、
+   * 一键删掉，那张卡的退场时间就悄悄没了，而那句确认说的是「没有任何引用的时间点」。和确认框同一把尺。
+   */
+  it("「无引用」不把谁的登场 / 退场时间当成没人引用", () => {
+    const lone = {
+      id: "t9",
+      parentId: null,
+      position: 99,
+      kind: "point" as const,
+      title: "只有退场的一刻",
+      description: "",
+    };
+    const bound = {
+      ...work,
+      timeNodes: [...work.timeNodes, lone],
+      concepts: work.concepts.map((card) =>
+        card.id === "k2" ? { ...card, existsUntil: "t9" } : card,
+      ),
+    };
+    render(
+      <SessionProvider work={bound} initialSurface="plan">
+        <VariantA />
+      </SessionProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "时间轴" }));
+    // 它确实在列表上……
+    expect(listRow(/只有退场的一刻/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "无引用" }));
+    // ……但不在「无引用」里。
+    expect(
+      within(listPanel()).queryByRole("button", { name: /只有退场的一刻/ }),
+    ).toBeNull();
+  });
+
   it("clears the references a deleted moment leaves behind", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     openTimeline();

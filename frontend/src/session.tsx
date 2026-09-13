@@ -90,6 +90,7 @@ import {
   removeNodeSubtree,
   removeTimeSubtree,
   tensedCardById,
+  timeDeleteAccount,
   timeSubtreeIds,
   type StoryTime,
 } from "./model";
@@ -1126,6 +1127,11 @@ function SessionState({
   const [planPane, setPlanPane] = useState<PlanPane>("tree");
   const [lineId, setLineId] = useState<string | null>(initial.lineId);
   const [nodeId, setNodeId] = useState<string | null>(initial.nodeId);
+  /**
+   * 新建的节点 → 建它之前选中的那一个。`insertPlanNode` 写，planNodes 那一槽的 `restore` 读：
+   * 那一笔没存住、回滚把新节点撤掉时，选中顺着它回到原处。
+   */
+  const selectionBeforeInsertRef = useRef(new Map<string, string | null>());
   const [worldPane, setWorldPane] = useState<WorldPane>("setting");
   const [settingView, setSettingView] = useState<SettingView>("concept");
   const [relationId, setRelationId] = useState<string | null>(initial.relationId);
@@ -2079,7 +2085,24 @@ function SessionState({
         read: () => nodesRef.current,
         // 节点自带 `textRefs`，里面的 `from` / `to` 是对象——照 `copyTensed` 的
         // 理由连它们一起拷，否则一次本地编辑会改到「磁盘上那份」。
-        restore: (confirmed) => setPlanNodes(confirmed.map(copyPlanNode)),
+        restore: (confirmed) => {
+          setPlanNodes(confirmed.map(copyPlanNode));
+          /**
+           * 回滚撤掉了刚建的节点：选中要是正停在它上面，就回到建它之前那一个（原来什么都
+           * 没选，就回到什么都没选）。不放回去，选中会停在一个已经不存在的 id 上——144-FE
+           * 量过（`08-25-wire-the-writes:71`「节点消失、选中回到原处」）。连着建了几个都没
+           * 存住时顺着记录一路往回走。
+           */
+          const kept = new Set(confirmed.map((node) => node.id));
+          const before = selectionBeforeInsertRef.current;
+          setNodeId((current) => {
+            let next = current;
+            while (next !== null && !kept.has(next) && before.has(next)) {
+              next = before.get(next) ?? null;
+            }
+            return next;
+          });
+        },
         initial: (initialNodes ?? work.nodes).map(copyPlanNode),
       }),
       /**
@@ -2219,6 +2242,8 @@ function SessionState({
     };
     const placed = insertNodeAt(nodesRef.current, nextNode, position);
     setPlanNodes(placed);
+    // 记下建它之前选中的是谁：这一笔没存住、回滚把它撤掉时，选中回到那里（见 planNodes 那一槽的 `restore`）。
+    selectionBeforeInsertRef.current.set(id, nodeId);
     setNodeId(id);
     /**
      * 发出去的是**落定之后**的 position，不是调用方给的那个数。
@@ -3537,38 +3562,29 @@ function SessionState({
    * **从删除之前的状态数**——调用点负责这一点，见 `deleteTimeNode`。
    */
   const clearedAccount = (doomed: ReadonlySet<string>): ClearedRefs => {
-    const hit = (at: string | null): boolean => at !== null && doomed.has(at);
-    // 快照的键、登场时间、退场时间——三者任意一样指向被删的时刻，这张卡就在账上。
-    const touched = (card: Tensed): boolean =>
-      Object.keys(card.snapshots).some((at) => doomed.has(at)) ||
-      hit(card.existsFrom) ||
-      hit(card.existsUntil);
-    return {
-      planNodes: nodesRef.current
-        .filter((node) => hit(node.timePointId))
-        .map((node) => node.id),
-      textRefs: nodesRef.current.flatMap((node) =>
-        node.textRefs.filter((ref) => hit(ref.timePointId)).map((ref) => ref.id),
-      ),
-      chapters: chaptersRef.current
-        .filter((chapter) =>
-          hit(
+    // 规则只有一份，在 `model.ts` 的 `timeDeleteAccount`：删除之前的确认框数的也是它。
+    // 这里只负责把「此刻」拼出来——章的钉住以作者重新钉过的那一份为准，同 `currentWork`。
+    const account = timeDeleteAccount(
+      {
+        nodes: nodesRef.current,
+        chapters: chaptersRef.current.map((chapter) => ({
+          ...chapter,
+          timePointId:
             chapter.id in chapterTimePointsRef.current
               ? chapterTimePointsRef.current[chapter.id]
               : chapter.timePointId,
-          ),
-        )
-        .map((chapter) => chapter.id),
-      // 服务端把两张卡表并成一列，键是 `kind:id`（`backend/cards.py:364`）——照它
-      // 的形状数，否则两份账连比都比不了。
-      cards: [
-        ...conceptsRef.current
-          .filter(touched)
-          .map((card) => `concept:${card.id}`),
-        ...relationsRef.current
-          .filter(touched)
-          .map((card) => `relation:${card.id}`),
-      ],
+        })),
+        concepts: conceptsRef.current,
+        relations: relationsRef.current,
+      },
+      doomed,
+    );
+    return {
+      planNodes: account.planNodes,
+      textRefs: account.textRefs,
+      chapters: account.chapters,
+      // 服务端把两张卡表并成一列，键是 `kind:id`（`backend/cards.py:364`）。
+      cards: account.cards,
     };
   };
 

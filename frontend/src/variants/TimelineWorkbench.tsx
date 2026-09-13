@@ -101,7 +101,8 @@ function matchesFilter(work: Work, node: TimeNode, filter: Filter): boolean {
     case "snapshots":
       return usage.snapshots > 0;
     case "unused":
-      return referenced === 0 && usage.snapshots === 0;
+      // 「无引用」下面就是「全部删除」：一张卡的登场 / 退场时间也是引用，删了它那一端会被清空。
+      return referenced === 0 && usage.snapshots === 0 && usage.bounds === 0;
     default:
       return true;
   }
@@ -727,6 +728,8 @@ function TimelineDetail({
       `  ${usage.textRefs} 处对应正文的对应时间会被清空`,
       `  ${usage.chapters} 个章节钉住的时间点会被清空`,
       `  ${usage.snapshots} 张设定/关系卡在这一刻的快照会被删除`,
+      // 同一把尺（`timeDeleteAccount`）数出来的另一组：删的时候这些卡的登场 / 退场时间一起清空。
+      `  ${usage.bounds} 张设定/关系卡的登场或退场时间会被清空（之后它就当作从头就在 / 一直都在）`,
       "",
       "初始描述不受影响。",
     ];
