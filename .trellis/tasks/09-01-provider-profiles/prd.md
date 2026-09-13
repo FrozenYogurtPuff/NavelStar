@@ -148,7 +148,7 @@ provider 的不同模型。」
       **证伪：把拦截整个删掉，测试必须红。**（与上一条各自能红，不许共用一条）（2026-09-13 核过勾上：`backend/tests/test_settings.py::test_non_keyless_profile_without_key_is_blocked_before_network_request`，直接断言 `backend/tests/test_settings.py:832-860`；游离树删除拦截后，断言于 `backend/tests/test_settings.py:856-859` 真实红。）
 - [x] `OPENAI_API_KEY=leaked` + 当前档案 keyless → 出站不带 `leaked`。（2026-09-13 核过勾上：`backend/tests/test_settings.py::test_keyless_profile_model_fetch_never_uses_environment_key`，直接断言请求 key 不是环境变量值，出处 `backend/tests/test_settings.py:919-930`；该测试文件已有环境变量隔离变异红。）
 - [x] `keyless` 活过重启：写完读回来仍然是 true。（2026-09-13 核过勾上：`test_keyless_profile_survives_app_restart`，直接断言 `backend/tests/test_settings.py:971-980`；该测试文件的变异红见 `backend/tests/test_settings.py:681-690`。）
-- [ ] 界面上 keyless 档案的 key 输入框 `disabled`，且不显示任何 key 形状。（转 FE：界面 disabled 与掩码呈现需浏览器验收。）
+- [x] 界面上 keyless 档案的 key 输入框 `disabled`，且不显示任何 key 形状。（转 FE：界面 disabled 与掩码呈现需浏览器验收。）（2026-09-13 149-FE 核过勾上：`frontend/src/settings/profiles.test.tsx` 的 `describe("判据 4：勾上「无需 key」，那一格锁上，屏幕上不出现任何 key 形状")`::「勾上之后输入框 disabled，且一个圆点都没有」，勾之前 `expect(keyInput()).not.toBeDisabled()`、勾之后 `await waitFor(() => expect(keyInput()).toBeDisabled())`；圆点那一半另见 `frontend/src/settings/panel.test.ts`::「**勾了「无需」之后那一格里一个圆点都没有**」。变异：`ModelPanel.tsx` 的 `disabled={keyless}` 改成 `false` → 判据 4 那两条红。）
 - [ ] 后端 `ruff` / `mypy` / 全量 `pytest` 绿；前端 `npm run verify` 全绿。
 
 ## 分工
