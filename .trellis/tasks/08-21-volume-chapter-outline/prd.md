@@ -24,12 +24,12 @@
 
 ## Acceptance Criteria
 
-- [ ] 卷与章都能写纲目并保存。
-- [ ] 在故事计划页就地编辑，无需跳转。
-- [ ] 上下文清单「计划」区自动带出当前章的章纲与所属卷的卷纲。
-- [ ] 「＋ 添加大纲」可追加别的卷 / 章的纲目。（按钮的字：~~「加入」~~ →「添加」，作者 2026-09-11 裁决，见上节同一条。）
-- [ ] 送出文本中纲目与计划节点同区，标注为安排而非已发生的正文。
-- [ ] `npm run typecheck`、`npm run test:run`、`npm run build` 通过。
+- [x] 卷与章都能写纲目并保存。 （2026-09-13 核过勾上：`frontend/src/session.test.tsx` 的 `describe("SessionProvider · 纲目的写入")`——「puts 章纲 at its own route and does not bump the chapter's version」`expect(put?.url).toBe("/api/chapters/c1/outline")`、「puts 卷纲 at the volume's own route」`expect(put?.url).toBe("/api/volumes/v2/outline")`；落库那一半是后端 `backend/tests/test_manuscript.py::test_outline_writes_persist_without_changing_chapter_version`。在 `73b009a` 的游离树里把章纲的写入地址改掉 → 章纲那两条和 `chapter-delete.test.tsx` 那条红；`test_manuscript.py` 由 `PUT /chapters/{id}/text` 不落库那条变异证过会红（红 8 条）。）
+- [x] 在故事计划页就地编辑，无需跳转。 （2026-09-13 核过勾上：`frontend/src/variants/chapter-delete.test.tsx`::「防抖里还压着一笔章纲，DELETE 之前先把它发出去」——在故事计划「卷与章」那一格上直接往 `outlineBox("第3章 青绫纸")` 里打字，`expect(outline).toBeGreaterThanOrEqual(0)`（`PUT /api/chapters/c3/outline` 真的发出去了）；同一个变异（章纲写入地址改掉）让它红。）
+- [x] 上下文清单「计划」区自动带出当前章的章纲与所属卷的卷纲。 （2026-09-13 核过勾上：`frontend/src/contextList.test.ts`::「gives 卷纲 and 章纲 a row each, and the id carries which 卷 / 章 it is」，站在第一章 `expect(outline.map((entry) => entry.id)).toEqual(["plan:outline:volume:v1", "plan:outline:chapter:c1"])`。这个文件由下两格的变异证过会红。）
+- [x] 「＋ 添加大纲」可追加别的卷 / 章的纲目。（按钮的字：~~「加入」~~ →「添加」，作者 2026-09-11 裁决，见上节同一条。） （2026-09-13 核过勾上：`frontend/src/variants/volumes.test.tsx`::「加进去的那一条出现在清单里」，从「＋ 添加大纲」选第5章之后 `screen.getByRole("group", { name: "章纲 · 第5章 火班" })` 在，且 `getByLabelText("手动添加")`。把章纲那一格的标题改成不带「章纲」→ 这条和下一格那条红。）
+- [x] 送出文本中纲目与计划节点同区，标注为安排而非已发生的正文。 （2026-09-13 核过勾上：`contextList.test.ts`::「sends 纲目 as 安排, never inside 【正文】」，`expect(plan).toContain(`c1 · 章纲 · 第1章 入司 —— ${body}`)`（`plan` 是「【这一段的安排」那一段）与 `expect(text).not.toContain(body)`（`text` 是「【正文】」那一段）。同上一格那条变异让它红。）
+- [x] `npm run typecheck`、`npm run test:run`、`npm run build` 通过。 （2026-09-13 在 `73b009a` 上真跑：导出树原样 `npm run verify`（它就是 `api:check && typecheck && test:run && build`）→ 全过，vitest **89 个文件 / 2476 条**。）
 
 ## Out of Scope
 
