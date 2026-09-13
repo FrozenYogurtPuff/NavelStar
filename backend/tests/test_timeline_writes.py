@@ -217,6 +217,27 @@ def test_uncovered_time_node_routes_round_trip(seeded: Path) -> None:
     assert "sf3" not in {node["id"] for node in load_work(seeded)["timeNodes"]}
 
 
+def test_new_empty_folder_survives_write_and_fresh_app_read(seeded: Path) -> None:
+    folder_id = "01J8Z3N6A7B8C9D0E1F2G3H4K7"
+    payload = {
+        "id": folder_id,
+        "kind": "folder",
+        "parentId": None,
+        "position": 0,
+        "title": "空目录",
+        "description": "",
+    }
+    writer = TestClient(create_app(seeded))
+    response = writer.post("/time-nodes", json=payload)
+    assert response.status_code == 200, response.text
+
+    reader = TestClient(create_app(seeded))
+    work = reader.get("/work").json()
+    folder = next(node for node in work["timeNodes"] if node["id"] == folder_id)
+    assert folder["kind"] == "folder"
+    assert [node for node in work["timeNodes"] if node["parentId"] == folder_id] == []
+
+
 def test_http_contract_and_duplicate_id(seeded: Path) -> None:
     client = TestClient(create_app(seeded))
     payload = {

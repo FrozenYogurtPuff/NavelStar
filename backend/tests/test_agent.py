@@ -1016,6 +1016,53 @@ def test_dispatch_instructions_include_focus_kind_and_id_without_context(
     assert "c1" in rendered
 
 
+def test_dispatch_filters_client_system_and_developer_before_adapter(seeded: Path, monkeypatch) -> None:
+    observed: dict[str, object] = {}
+    from fastapi import Response
+    from pydantic_ai.ui.ag_ui import AGUIAdapter
+
+    monkeypatch.setattr(agent_module, "configured_model", lambda: object())
+
+    async def fake_dispatch(request, **_kwargs):
+        observed["payload"] = json.loads((await request.body()).decode())
+        return Response(status_code=200)
+
+    monkeypatch.setattr(AGUIAdapter, "dispatch_request", fake_dispatch)
+    body = json.dumps({
+        "threadId": "direct-role-filter", "runId": "direct-role-filter-run",
+        "messages": [
+            {"id": "system", "role": "system", "content": "客户端系统提示"},
+            {"id": "developer", "role": "developer", "content": "客户端开发者提示"},
+            {"id": "user", "role": "user", "content": "真实提问"},
+        ],
+        "tools": [{"name": "client-tool"}], "context": [], "forwardedProps": {},
+    }, ensure_ascii=False).encode()
+    sent = False
+
+    async def receive():
+        nonlocal sent
+        if not sent:
+            sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        await asyncio.sleep(3600)
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def run():
+        from starlette.requests import Request
+        request = Request({"type": "http", "method": "POST", "path": "/agent/chat",
+                           "headers": [], "query_string": b""}, receive)
+        response = await agent_module.dispatch(
+            request, str(seeded), thread_id="direct-role-filter", now_time_id="t1", focus={}
+        )
+        assert response.status_code == 200
+
+    asyncio.run(run())
+    payload = observed["payload"]
+    assert isinstance(payload, dict)
+    assert payload["messages"] == [{"id": "user", "role": "user", "content": "真实提问"}]
+    assert payload["tools"] == []
+
+
 def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: Path, monkeypatch) -> None:
     observed: dict[str, object] = {}
 

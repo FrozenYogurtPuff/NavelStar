@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import re
 import sqlite3
 import zipfile
@@ -23,6 +24,37 @@ def _create_wal_only_row(database: Path) -> sqlite3.Connection:
     connection.execute("INSERT INTO export_probe(value) VALUES ('wal-only')")
     connection.commit()
     return connection
+
+
+def test_export_and_history_never_contain_any_provider_profile_key(tmp_path: Path, monkeypatch) -> None:
+    """B3: every configured profile key stays outside package/export/history bytes."""
+    from backend.settings import user_settings_path, write_provider
+
+    config = tmp_path / "user-config"
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
+    key_a = "test-key-a-000"
+    key_b = "test-key-b-111"
+    write_provider("http://provider-a", key_a, ["model-a"], "profile-a", name="档案 A")
+    write_provider("http://provider-b", key_b, ["model-b"], "profile-b", name="档案 B")
+    settings = user_settings_path().read_bytes()
+    assert key_a in settings.decode("utf-8")
+    assert key_b in settings.decode("utf-8")
+
+    package = tmp_path / "sample.navelstar"
+    seed_package(package)
+    version = create_version(package, label="B3 key isolation")
+    snapshot = package / "history" / f"{version['id']}.sqlite3"
+    assert snapshot.is_file()
+
+    exported = _export_bytes(package)
+    with zipfile.ZipFile(io.BytesIO(exported)) as archive:
+        exported_files = [archive.read(name) for name in archive.namelist()]
+
+    package_files = [path.read_bytes() for path in package.rglob("*") if path.is_file()]
+    for key in (key_a.encode("utf-8"), key_b.encode("utf-8")):
+        assert all(key not in content for content in package_files)
+        assert all(key not in content for content in exported_files)
+        assert key not in snapshot.read_bytes()
 
 
 def test_export_uses_sqlite_snapshot_and_preserves_package_assets(tmp_path: Path) -> None:

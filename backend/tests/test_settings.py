@@ -829,6 +829,67 @@ def test_model_settings_masks_every_profile_key_in_response(monkeypatch, tmp_pat
     assert profiles["b"]["apiKey"] == {"configured": True, "hint": "…-key"}
 
 
+def test_non_keyless_profile_without_key_is_blocked_before_network_request(monkeypatch, tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    import openai
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = tmp_path / "book.navelstar"; seed_package(package)
+    client = TestClient(create_app(package))
+    client.put("/settings/provider", json={"profileId": "plain", "baseUrl": "http://fake/v1", "enabledModels": []})
+    seen = {"factory": 0, "list": 0}
+
+    class Models:
+        async def list(self):
+            seen["list"] += 1
+            return SimpleNamespace(data=[])
+
+    def factory(**_kwargs):
+        seen["factory"] += 1
+        return type("Client", (), {"models": Models()})()
+
+    monkeypatch.setattr(openai, "AsyncOpenAI", factory)
+    response = client.post(
+        "/settings/provider/models",
+        json={"profileId": "plain", "baseUrl": "http://other/v1"},
+    )
+    assert response.json() == {
+        "models": [], "error": "model_list_failed", "reason": "这个地址还没有密钥，请先填写",
+    }
+    assert seen == {"factory": 0, "list": 0}
+
+
+def test_keyless_profile_without_key_still_fetches_models(monkeypatch, tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    import openai
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = tmp_path / "book.navelstar"; seed_package(package)
+    client = TestClient(create_app(package))
+    client.put("/settings/provider", json={"profileId": "keyless", "baseUrl": "http://fake/v1", "enabledModels": [], "keyless": True})
+    seen: dict[str, Any] = {"factory": 0, "list": 0}
+
+    class Models:
+        async def list(self):
+            seen["list"] += 1
+            return SimpleNamespace(data=[SimpleNamespace(id="local")])
+
+    def factory(**kwargs):
+        seen["factory"] += 1
+        seen.update(kwargs)
+        return type("Client", (), {"models": Models()})()
+
+    monkeypatch.setattr(openai, "AsyncOpenAI", factory)
+    response = client.post(
+        "/settings/provider/models",
+        json={"profileId": "keyless", "baseUrl": "http://other/v1"},
+    )
+    assert response.json() == {"models": ["local"]}
+    assert seen["api_key"] == "-"
+    assert seen["factory"] == 1
+    assert seen["list"] == 1
+
+
 def test_keyless_profile_can_fetch_models_without_key(monkeypatch, tmp_path: Path) -> None:
     from types import SimpleNamespace
 
@@ -838,13 +899,16 @@ def test_keyless_profile_can_fetch_models_without_key(monkeypatch, tmp_path: Pat
     client = TestClient(create_app(package))
     client.put("/settings/provider", json={"profileId": "ollama", "baseUrl": "http://ollama/v1", "apiKey": "secret", "enabledModels": [], "keyless": True})
     seen: dict[str, Any] = {"count": 0}
+
     class Models:
         async def list(self):
             seen["count"] += 1
             return SimpleNamespace(data=[SimpleNamespace(id="local")])
+
     def factory(**kwargs):
         seen.update(kwargs)
         return type("Client", (), {"models": Models()})()
+
     monkeypatch.setattr(openai, "AsyncOpenAI", factory)
     response = client.post("/settings/provider/models", json={"profileId": "ollama", "baseUrl": "http://new-ollama/v1"})
     assert response.json() == {"models": ["local"]}
