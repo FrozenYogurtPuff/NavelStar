@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
+import os
 import re
 from collections.abc import Generator
 from pathlib import Path
@@ -15,11 +17,39 @@ RUNTIME_RESPONSE_SHAPE_CHECKS = 0
 RUNTIME_AUDITED_ROUTES: set[str] = set()
 RUNTIME_TYPED_ROUTES: set[str] = set()
 CURRENT_SESSION: pytest.Session | None = None
+_SETTINGS_GUARD_PATH: Path | None = None
+_SETTINGS_GUARD_SHA256: str | None = None
+
+
+def _unoverridden_user_settings_path() -> Path:
+    """Ask the production resolver for its path with config overrides removed."""
+    from backend.settings import user_settings_path
+
+    saved = {name: os.environ.pop(name, None) for name in ("NAVELSTAR_CONFIG_HOME", "XDG_CONFIG_HOME")}
+    try:
+        return user_settings_path()
+    finally:
+        for name, value in saved.items():
+            if value is not None:
+                os.environ[name] = value
+
+
+def _settings_sha256(path: Path) -> str | None:
+    if not path.is_file():
+        return None
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _settings_guard_failure(path: Path, before: str | None, after: str | None) -> str:
+    """Describe a settings mutation without reading or printing its contents."""
+    return f"作者设置文件被测试修改：{path}（sha256 {before!r} -> {after!r}）"
 
 
 def pytest_sessionstart(session: pytest.Session) -> None:
-    global CURRENT_SESSION
+    global CURRENT_SESSION, _SETTINGS_GUARD_PATH, _SETTINGS_GUARD_SHA256
     CURRENT_SESSION = session
+    _SETTINGS_GUARD_PATH = _unoverridden_user_settings_path()
+    _SETTINGS_GUARD_SHA256 = _settings_sha256(_SETTINGS_GUARD_PATH)
 
 
 def _coverage_gate_state(session: pytest.Session) -> tuple[bool, str]:
@@ -39,6 +69,16 @@ def _coverage_gate_state(session: pytest.Session) -> tuple[bool, str]:
     if deselected:
         return False, f"有 {deselected} 条测试被筛掉了"
     return True, ""
+
+
+@pytest.fixture(autouse=True)
+def isolate_user_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
+    """Make even tests that forget their own settings override harmless."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("NAVELSTAR_WORKS_HOME", str(tmp_path / "works"))
+    yield
 
 
 @pytest.fixture(autouse=True)
@@ -120,6 +160,16 @@ def runtime_response_shape_guard(monkeypatch: pytest.MonkeyPatch) -> Generator[N
 
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    if _SETTINGS_GUARD_PATH is not None:
+        after = _settings_sha256(_SETTINGS_GUARD_PATH)
+        if after != _SETTINGS_GUARD_SHA256:
+            session.exitstatus = 1
+            terminalreporter = session.config.pluginmanager.get_plugin("terminalreporter")
+            if terminalreporter is not None:
+                terminalreporter.write_sep("!", _settings_guard_failure(
+                    _SETTINGS_GUARD_PATH, _SETTINGS_GUARD_SHA256, after
+                ))
+
     enabled, _ = _coverage_gate_state(session)
     if not enabled or not RUNTIME_TYPED_ROUTES:
         return

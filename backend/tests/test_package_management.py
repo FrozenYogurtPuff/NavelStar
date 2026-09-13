@@ -268,7 +268,7 @@ def test_generation_blocks_stale_writes_and_allows_current(tmp_path: Path, monke
     one = root / "one.navelstar"; two = root / "two.navelstar"
     create_package(one, {**sample_seed(), "title": "第一部"})
     create_package(two, {**sample_seed(), "title": "第二部"})
-    app = create_app(one); monkeypatch.setenv("NAVELSTAR_WORKS_HOME", str(root)); client = TestClient(app)
+    app = create_app(one); monkeypatch.setenv("NAVELSTAR_WORKS_HOME", str(root)); monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config")); client = TestClient(app)
     generation = int(client.get("/work").headers["X-NavelStar-Package-Generation"])
     assert client.post("/packages/select", json={"name": "two.navelstar"}).headers["X-NavelStar-Package-Generation"] == "1"
     before_one = load_work(one)["title"]; before_two = load_work(two)["title"]
