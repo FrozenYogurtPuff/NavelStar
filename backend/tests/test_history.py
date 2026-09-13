@@ -60,6 +60,20 @@ def test_uncovered_history_routes_round_trip(tmp_path: Path) -> None:
     assert restored.json()["packageTitle"] == "初稿"
 
 
+def test_manual_history_survives_reopening_the_app(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    first_client = TestClient(create_app(path))
+
+    response = first_client.post("/history", json={"source": "manual", "label": "重开仍在"})
+
+    assert response.status_code == 200
+    reopened_client = TestClient(create_app(path))
+    listed = reopened_client.get("/history")
+
+    assert listed.status_code == 200
+    assert any(row["label"] == "重开仍在" for row in listed.json())
+
+
 def test_history_source_models_share_one_runtime_type() -> None:
     create_source = get_type_hints(HistoryCreate)["source"]
     version_source = get_type_hints(HistoryVersion)["source"]
@@ -315,6 +329,19 @@ def test_session_snapshot_is_once_per_day(tmp_path: Path) -> None:
     assert ensure_session_snapshot(path, now=now) is not None
     assert ensure_session_snapshot(path, now=now + timedelta(hours=2)) is None
     assert ensure_session_snapshot(path, now=now + timedelta(days=1)) is not None
+
+
+def test_first_real_write_creates_the_session_fallback_snapshot(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    client = TestClient(create_app(path))
+
+    response = client.patch("/work", json={"title": "第一笔写入"})
+
+    assert response.status_code == 200
+    rows = list_versions(path)
+    session_rows = [row for row in rows if row["source"] == "session"]
+    assert len(session_rows) == 1
+    assert session_rows[0]["label"] == "当天第一次改动前"
 
 
 def test_automatic_snapshot_labels_match_their_sources(tmp_path: Path) -> None:
