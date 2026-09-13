@@ -107,26 +107,26 @@ if (!initialBeatSelection || initialDragging !== null) return;
 判据写成**可证伪**的形状。每一条 = 一个断言 + 一个**必须让它变红**的变异。
 守卫存在不等于守卫守得住；下面每个 M 都要真的跑一遍、真的看见红。
 
-- [ ] **AC1 拖动改范围**：调整模式下跨段按下拖动松手 → `onBeatRangesCommit` 被调用，
-      当前节拍范围变成拖过的那几段。
+- [x] **AC1 拖动改范围**：调整模式下跨段按下拖动松手 → `onBeatRangesCommit` 被调用，
+      当前节拍范围变成拖过的那几段。 （2026-09-13 核过勾上：`frontend/src/beatRangeDrag.test.tsx`::「AC1 · 正文里按下并跨段拖动,落定的是这个节拍的新范围」，`expect(commits).toHaveLength(1)`。M1 照原文在 `73b009a` 的游离树里跑过——守卫改回只认初始选区（`takeoverActive = initialBeatSelection`）→ AC1 红，同一次共红 8 条。）
       **M1**：把 `:1048` 的早退条件改回 `if (!initialBeatSelection || ...)` → AC1 必红。
-- [ ] **AC2 两端整段吸附**：从第 2 行中间拖到第 3 行中间 → 提交的范围是第 2 段行首 ~ 第 3 段行尾。
+- [x] **AC2 两端整段吸附**：从第 2 行中间拖到第 3 行中间 → 提交的范围是第 2 段行首 ~ 第 3 段行尾。 （2026-09-13 核过勾上：`beatRangeDrag.test.tsx`::「AC2 · 范围按整段吸附:松手在第 3 段的段首,范围也补齐到段尾」，`expect(latest().B).toEqual({ start: 6, end: 17 })`。M2 照原文跑过——`rangeFromParagraphs` 的 `end` 取段首 `.from`，即指针处的原始偏移 → AC2 红，另红波4 的两条。）
       **M2**：把 `rangeFromParagraphs` 换成指针处的原始字符偏移 → AC2 必红。
-- [ ] **AC3 不越过隔壁的隔壁**：拖过头时范围被 clamp 在 `previousPrevious.end + 1` ~ `nextNext.start - 1`。
+- [x] **AC3 不越过隔壁的隔壁**：拖过头时范围被 clamp 在 `previousPrevious.end + 1` ~ `nextNext.start - 1`。 （2026-09-13 核过勾上：`beatRangeDrag.test.tsx` 拆成上下两条——「AC3 上界 · 往下拖过头,止步于 nextNext 的外沿,不吃掉 D」`expect(latest().B?.end).toBeLessThan(18)`、「AC3 下界 · 往上拖过头,止步于 previousPrevious 的外沿,不吃掉 A」`expect(latest().C?.start).toBeGreaterThanOrEqual(6)`。M3 照 `implement.md` 第 4 节的回写版跑（`minimum` / `maximum` 两个常量本身放开；原文那一版夹的是锚点，咬不住上界）→ 两条都红。）
       **M3**：放开 clamp 的上下界 → AC3 必红。
-- [ ] **AC4 原地按下只切节拍、不写范围**：当前是节拍 2，在节拍 1 覆盖的段落里按下松开（不跨段）
+- [x] **AC4 原地按下只切节拍、不写范围**：当前是节拍 2，在节拍 1 覆盖的段落里按下松开（不跨段） （2026-09-13 核过勾上：`beatRangeDrag.test.tsx`::「AC4 · 按下即松开、没跨段,是切换节拍,一个字的范围都不写」，`expect(switched).toEqual(["A"])` 与 `expect(commits).toHaveLength(0)`；另一条「AC4 · 切换认的是按下点那一段,不是被夹过的锚点」。M4 照原文跑过——没跨段时退回读 `window.getSelection()` 的锚点折成段落再切 → 两条 AC4 都红；M5 照原文——删掉跨段判定、调整模式一律落定 → 同样两条红。）
       → `onBeatAtCaret` 收到节拍 1 的 id，且 `onBeatRangesCommit` **一次都没被调用**。
       **M4**：删掉坐标切换路径、退回 `switchBeatAtCaret` 的光标判断 → 「收到节拍 1 的 id」必红
       （桩里 `caretPositionFromPoint` 与 `getSelection()` 是分开控制的，接管后者不会跟着走）。
       **M5**：把跨段判定删掉、让原地按下也提交 → 「一次都没被调用」必红。
-- [ ] **AC5 提交带 `"drag"` 且清掉尾随跟随**：拖最后一个节拍 → commit 的 `reason` 是 `"drag"`。
+- [x] **AC5 提交带 `"drag"` 且清掉尾随跟随**：拖最后一个节拍 → commit 的 `reason` 是 `"drag"`。 （2026-09-13 核过勾上：`beatRangeDrag.test.tsx`::「AC5 · 调整模式落定的理由是 drag,不是 initial」，`expect(commits.at(-1)?.reason).toBe("drag")`。M6 照原文跑过——reason 改回 `"initial"` → AC5 红，另红 F1 一条。「清掉尾随跟随」这一半靠的是 R7 说的消费端 `reason !== "start"` 分支，本条原文的判据只要求 reason。）
       **M6**：把 reason 改回 `"initial"` → AC5 必红。
-- [ ] **AC6 拖动中 Escape**：草稿回滚成 `originalUpdates`，且**没有**触发退出调整模式的回调。
+- [x] **AC6 拖动中 Escape**：草稿回滚成 `originalUpdates`，且**没有**触发退出调整模式的回调。 （2026-09-13 核过勾上：`beatRangeDrag.test.tsx`::「AC6 · 拖到一半按 Escape:范围回到原样,人留在调整模式里」，`expect(current()).toEqual(FOUR_BEATS)` 与 `expect(cancels).toHaveLength(0)`。M7 照原文跑过——Escape 分叉里调整模式也调 `onInitialBeatSelectionCancel` → AC6 红，只红这一条。）
       **M7**：让 Escape 分支照初始模式那样调 `onInitialBeatSelectionCancel` → 「没有退出」必红。
-- [ ] **AC7 退出后原生选区恢复**：调整模式下 editor 的 pointerdown `defaultPrevented === true`；
+- [x] **AC7 退出后原生选区恢复**：调整模式下 editor 的 pointerdown `defaultPrevented === true`； （2026-09-13 核过勾上：`beatRangeDrag.test.tsx`::「AC7 · 接管只在调整模式里发生:退出之后按下不再被拦」，`expect(tap(editor, 1, 1).defaultPrevented).toBe(true)` 与 `expect(tap(editor, 2, 1).defaultPrevented).toBe(false)`。M8 照 `implement.md` 回写版跑（`takeoverActive = true` 并且 `beatBands[activeIndex] ?? beatBands[0]`；只改前一半是永远绿的那一版）→ AC7 红，只红这一条。）
       退出调整模式后同一个 pointerdown `defaultPrevented === false`。
       **M8**：把守卫里的模式判断删掉（退出后仍然接管）→ 后半条必红。
-- [ ] **AC7b 退出后「划词」这条链真的还活着**（CONTROL 加的一条，2026-08-30）：
+- [x] **AC7b 退出后「划词」这条链真的还活着**（CONTROL 加的一条，2026-08-30）： （2026-09-13 核过勾上：`beatRangeDrag.test.tsx`::「AC7b · 退出之后浏览器自己的划词还能把选区交出来」，`expect(last).not.toBeNull()` 与 `expect(last?.text ?? "").toContain("\n")`。M10 用 `implement.md` 第 4 节的第一种写法（editor 的 `onMouseUp` 里、`syncSelection()` 之前先 `resetFocus()`）→ **只红 AC7b、AC7 仍绿**（19 条里红 1 条），「AC7 仍绿而 AC7b 红」这个组合跑出来了。）
       `defaultPrevented === false` 是那句承诺的**必要条件，不是充分条件**——接管代码可以在
       `resetFocus` / `syncSelection` / 草稿清理里把选区弄坏，而 `defaultPrevented` 照样是 false，
       AC7 照样绿。那就是「守卫存在但守不住」。
@@ -151,11 +151,11 @@ if (!initialBeatSelection || initialDragging !== null) return;
       `rects.at(-1)` 有值；`getComputedStyle(editor).lineHeight` 在 jsdom 里是空串，
       `Number.parseFloat("") || 34` 兜住。整条 `syncSelection` 能走到 `:617`。
       用 `TYPED_LINES` 时，`setStart(node, 2)` / `setEnd(node, 9)` 就跨了段（`\n` 在 offset 5）。
-- [ ] **AC8 可发现**：调整模式提示语里能查到新手势的关键词，且**查不到**旧句。两个方向都断言。
+- [x] **AC8 可发现**：调整模式提示语里能查到新手势的关键词，且**查不到**旧句。两个方向都断言。 （2026-09-13 核过勾上：`frontend/src/variants/VariantAWrite.test.tsx`::「提示语讲清了新手势:正文里拖=改范围、点一下=切节拍、按整段吸附」，`expect(hint).toContain("在正文里上下拖动就改这个节拍的范围")` 与 `expect(hint).not.toContain("上下拖动正文中的横向起止控制柄；范围按整段吸附")`。M9 照原文跑过——提示语改回旧句 → 这条和「选中节拍后,提示语点明一次回车就是一段」红。）
       **M9**：把提示语改回旧句 → AC8 必红。
-- [ ] **AC9 影响面**：`git diff --stat` 里**没有** `frontend/src/api/writes.ts`；
+- [x] **AC9 影响面**：`git diff --stat` 里**没有** `frontend/src/api/writes.ts`； （2026-09-13 核过勾上，人工闸门：波5 那一个提交 `d81bd44`「调整模式下正文按下拖动接管为改节拍范围」`git show --stat` 只有四个文件——`PlainTextManuscript.tsx`、`beatRangeDrag.test.tsx`、`VariantAWrite.test.tsx`、`VariantAWrite.tsx`，没有 `api/writes.ts`；`VariantAWrite.tsx` 只有 1 个 hunk、+1/−1，就是提示语那一行。）
       `VariantAWrite.tsx` 的 diff **只有提示语那一处**。（人工闸门，不是测试。）
-- [ ] **AC10 全量绿**：`cd frontend && npm run verify` 全过（api:check / typecheck / test / build）。
+- [x] **AC10 全量绿**：`cd frontend && npm run verify` 全过（api:check / typecheck / test / build）。 （2026-09-13 在 `73b009a` 上真跑：`git archive` 出来的导出树原样跑 `npm run verify`（`api:check` 的 `NAVELSTAR_CONFIG_HOME` 指到临时目录）→ api:check / typecheck / build 都过，vitest **89 个文件 / 2476 条全绿**。）
 
 ## Out of scope
 
