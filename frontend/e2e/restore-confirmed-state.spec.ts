@@ -32,14 +32,23 @@ import type { World } from "./lib/world";
  * 两个动作在 `lib/world.ts` 的 `stopBackend()` / `startBackend()`，那里写了为什么。
  */
 
-const CHAPTER_TITLE = "新的一章"; // 〔＋新建章〕给的默认名。
+// ~~〔＋新建章〕给的默认名~~——那颗按钮 2026-09-12（129-FE）撤了；今天空包上的「建第一章」
+// 建出来的就叫这个（和卷上〔＋〕同一个 `createChapterIn`）。
+const CHAPTER_TITLE = "新的一章";
 const LABEL = "开工那一版";
 const FIRST = "他推开门，海风把桌上的纸吹得翻了个身。";
 const SECOND = "后来他把门关上了，风就停在窗外。";
 const THIRD = "这一段是后端关掉之后打的，它一次都没能进包。";
 
-/** 作者读到的那两句，产品自己拼的（`api/writeQueue.ts` 的 `failureSentence`）。 */
-const MANUSCRIPT_KEPT = `正文「${CHAPTER_TITLE}」还没存进包里——你写的字还在，没有丢。原因：连不上本机服务（后端没起来？）`;
+/**
+ * 作者读到的那两句，产品自己拼的（`api/writeQueue.ts` 的 `failureSentence`）。
+ *
+ * 正文那一句里章的名字带号：主语是 `chapterLabel` 拼的（`session.tsx` 正文槽的 `describe`，
+ * 那里写了为什么——横条上一个孤零零的章名，作者不知道丢的是哪一章）。~~从前写的是
+ * 「正文「新的一章」…」~~，那是章号还不上屏的时候；2026-09-10 起章号是系统管的派生字段
+ * （作者：「就不允许章名写第几章。直接替章名做主。」），空包上建出来的第一章就是「第1章」。
+ */
+const MANUSCRIPT_KEPT = `正文「第1章 ${CHAPTER_TITLE}」还没存进包里——你写的字还在，没有丢。原因：连不上本机服务（后端没起来？）`;
 const titleRolledBack = (title: string) =>
   `作品「${title}」的改动没能存进包里，刚才的改动已经还原。原因：连不上本机服务（后端没起来？）`;
 
@@ -74,7 +83,9 @@ async function openHistory(page: Page) {
 async function parkAFailedParagraph(page: Page, world: World) {
   await page.goto("/");
 
-  await page.getByRole("button", { name: "新建章" }).click();
+  // 空包上唯一的建章入口：结构树里那颗「建第一章」（~~〔＋新建章〕~~ 2026-09-12 撤了；
+  // 卷上的〔＋〕要先有卷或「未分卷」那一行，空包上两样都没有）。
+  await page.getByRole("button", { name: "建第一章" }).click();
   const manuscript = page.getByRole("textbox", { name: "章节正文" });
   await expect(manuscript).toBeVisible();
 

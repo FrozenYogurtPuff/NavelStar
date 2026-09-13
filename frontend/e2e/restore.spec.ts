@@ -13,7 +13,9 @@ import { readChapterTextFromDisk } from "./lib/db";
  * 数据丢失，所以收尾那一句必须问磁盘，不能问屏幕。
  */
 
-const CHAPTER_TITLE = "新的一章"; // 〔＋新建章〕给的默认名。
+// ~~〔＋新建章〕给的默认名~~——那颗按钮 2026-09-12（129-FE）撤了；今天空包上的「建第一章」
+// 建出来的就叫这个（和卷上〔＋〕同一个 `createChapterIn`）。
+const CHAPTER_TITLE = "新的一章";
 
 function saveStatus(page: Page) {
   return page.getByRole("banner").getByText(/^(已保存|保存中|未保存)$/);
@@ -37,8 +39,9 @@ test("存一份、再改、还原回去，屏幕和库里都停在还原出来�
 
   await page.goto("/");
 
-  // 先有一章可写。
-  await page.getByRole("button", { name: "新建章" }).click();
+  // 先有一章可写。空包上唯一的建章入口是结构树里那颗「建第一章」（~~〔＋新建章〕~~
+  // 2026-09-12 撤了；卷上的〔＋〕要先有卷或「未分卷」那一行，空包上两样都没有）。
+  await page.getByRole("button", { name: "建第一章" }).click();
   const manuscript = page.getByRole("textbox", { name: "章节正文" });
   await expect(manuscript).toBeVisible();
 

@@ -41,7 +41,9 @@ async function waitSaved(page: Page) {
 test("空包上起名、建线、建章、打字，四样都进了磁盘上的库", async ({ page, world }) => {
   const workTitle = "山那边的灯";
   const lineTitle = "灯塔看守人";
-  const chapterTitle = "新的一章"; // 〔＋新建章〕给的默认名。
+  // ~~〔＋新建章〕给的默认名~~——那颗按钮 2026-09-12（129-FE）撤了。今天空包上建出来的第一章
+  // 叫这个名字，给名字的是「建第一章」和卷上〔＋〕共用的那一个 `createChapterIn`。
+  const chapterTitle = "新的一章";
   const prose = "他推开门，海风把桌上的纸吹得翻了个身。";
 
   await page.goto("/");
@@ -62,8 +64,14 @@ test("空包上起名、建线、建章、打字，四样都进了磁盘上的�
   await lineInput.fill(lineTitle);
   await page.getByRole("button", { name: "确认新建故事线" }).click();
 
-  // ③ 建第一章。按钮上那三个字，不按位置。
-  await page.getByRole("button", { name: "新建章" }).click();
+  // ③ 建第一章。按钮上那几个字，不按位置。
+  //
+  // ~~〔＋新建章〕~~ 2026-09-12（129-FE「卷与章」入口改版）撤了：「卷与章」右边那颗成了
+  // 「+ 新增卷」，建章挪到每一卷那一行最右边的〔＋〕。空包上一个卷都没有、一章都没有，
+  // 「未分卷」那一行也还没长出来（`volumeBuckets` 桶空就不出），所以卷上那颗〔＋〕在这里
+  // 无处可点。作者在空包上看得见的建章入口只有一个：结构树上那三件事的第三件自带的
+  // 「建第一章」（章落进「未分卷」）。起名、建线走的也是那三件事，这一步和它们同一处。
+  await page.getByRole("button", { name: "建第一章" }).click();
 
   // ④ 在正文里打字。`pressSequentially` 一个字一个字地敲，走的是真的键盘事件——
   // 正文是 contenteditable，一次性灌进去和作者打字不是同一条路。

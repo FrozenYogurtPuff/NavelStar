@@ -43,7 +43,8 @@ export default defineConfig({
     // 不写 `devices["Desktop Chrome"]`：那个描述符会带上 `channel: "chrome"`，要求
     // 本机装着正式版 Chrome——装的不是它，跑起来会以「找不到浏览器」的样子失败。
     browserName: "chromium",
-    // 写作界面左右都有侧栏，视口太窄会把「新建章」之类挤没；给一个像样的桌面尺寸。
+    // 写作界面左右都有侧栏，视口太窄会把「+ 新增卷」「建第一章」之类挤没；给一个像样的
+    // 桌面尺寸。（~~「新建章」~~ 那颗按钮 2026-09-12 撤了。）
     viewport: { width: 1440, height: 900 },
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
