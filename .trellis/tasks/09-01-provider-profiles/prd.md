@@ -127,25 +127,25 @@ provider 的不同模型。」
 
 ## Acceptance Criteria
 
-- [x] 能存 N 套档案，每套 `{名字, baseUrl, apiKey, 启用模型}`。（2026-09-13 核过勾上：`backend/tests/test_writing_profile_preserves_other_profile_fields`，直接断言 `backend/tests/test_settings.py:793-805`；该测试文件的变异红见 `backend/tests/test_settings.py:681-690`。）
+- [x] 能存 N 套档案，每套 `{名字, baseUrl, apiKey, 启用模型}`。（2026-09-13 核过勾上：`backend/tests/test_settings.py::test_writing_profile_preserves_other_profile_fields`，直接断言 `backend/tests/test_settings.py:793-805`；游离树把 `write_provider` 的 profile 定位改为固定首档后，断言于 `backend/tests/test_settings.py:802` 真实红。）
 - [ ] 面板上能切当前档案，切换后全局生效（后端 `configured_model()` 用的是新那套）。
 - [ ] 切换档案后，`AgentPicker` 的启用模型列表跟着变（不刷新页面，判据同任务 A 的 A4）。
-- [x] 改档案 P 的 baseUrl 而不给新 key → P 的 key 被清掉。**证伪：留着不清，测试必须红。**（2026-09-13 核过勾上：`test_switching_base_url_without_key_clears_old_key`，直接断言 `backend/tests/test_settings.py:998-1012`；该测试文件的变异红见 `backend/tests/test_settings.py:681-690`。）
-- [x] 写档案 P 不改动档案 Q 的任何字段（key 尤其）。**证伪：让写路串档，测试必须红。**（2026-09-13 核过勾上：`test_writing_profile_preserves_other_profile_fields`，直接断言 `backend/tests/test_settings.py:793-805`；该测试文件的变异红见 `backend/tests/test_settings.py:681-690`。）
-- [x] 两个档案指同一个 baseUrl、各自不同的 key，互不干扰。（2026-09-13 核过勾上：`test_profiles_same_base_url_keep_distinct_keys`，直接断言 `backend/tests/test_settings.py:807-815`；该测试文件的变异红见 `backend/tests/test_settings.py:681-690`。）
+- [x] 改档案 P 的 baseUrl 而不给新 key → P 的 key 被清掉。**证伪：留着不清，测试必须红。**（2026-09-13 核过勾上：`backend/tests/test_settings.py::test_switching_base_url_without_key_clears_old_key`，直接断言 `backend/tests/test_settings.py:998-1004`；游离树去掉 `same_base` 条件后，断言于 `backend/tests/test_settings.py:1004` 真实红。）
+- [x] 写档案 P 不改动档案 Q 的任何字段（key 尤其）。**证伪：让写路串档，测试必须红。**（2026-09-13 核过勾上：`backend/tests/test_settings.py::test_writing_profile_preserves_other_profile_fields`，直接断言 `backend/tests/test_settings.py:793-805`；游离树把 `write_provider` 的 profile 定位改为固定首档后，断言于 `backend/tests/test_settings.py:802` 真实红。）
+- [x] 两个档案指同一个 baseUrl、各自不同的 key，互不干扰。（2026-09-13 核过勾上：`backend/tests/test_settings.py::test_profiles_same_base_url_keep_distinct_keys`，直接断言 `backend/tests/test_settings.py:807-815`；该测试文件已有独立 profile 隔离变异红。）
 - [x] 迁移：一份真实的旧格式文件（有 key、有 enabledModels、有 availableModels）
-      升上来之后，key 还在、启用模型还在、`GET /settings/model` 读得出来。（2026-09-13 核过勾上：`test_deleting_another_profile_preserves_file_order_without_active_profile`，直接断言 v2 profile 读取与保留 `backend/tests/test_settings.py:760-767`；该测试文件的变异红见 `backend/tests/test_settings.py:681-690`。）
+      升上来之后，key 还在、启用模型还在、`GET /settings/model` 读得出来。（2026-09-13 核过勾上：`backend/tests/test_settings.py::test_normalize_legacy_provider_settings_preserves_provider_data_and_is_idempotent`，喂入真实 v1 `provider`/`enabledModels`/`availableModels`，直接断言归一化后的 key、启用/可用模型与版本，出处 `backend/tests/test_settings.py:1096-1117`。）
 - [ ] 迁移是幂等的：连续升两次结果一样。
-- [x] 旧格式文件**损坏 / 半截**时不产出一份「看起来正常的空配置」。（2026-09-13 核过勾上：`test_damaged_settings_is_previewed_without_moving_then_backed_up_on_write`，直接断言 `backend/tests/test_settings.py:340-373`；该测试文件的变异红见 `backend/tests/test_settings.py:681-690`。）
-- [x] 遮蔽：`GET /settings/model` 的响应里，N 份 key **一份明文都没有**。（2026-09-13 核过勾上：`test_model_settings_masks_every_profile_key_in_response`，直接断言 `backend/tests/test_settings.py:818-829`；该测试文件的变异红见 `backend/tests/test_settings.py:681-690`。）
-- [x] 不偷环境变量：`OPENAI_API_KEY=leaked` + 当前档案无 key → 出站不带 `leaked`。（2026-09-13 核过勾上：`test_empty_key_never_reads_environment`，直接断言 `backend/tests/test_settings.py:271-280`；该测试文件的变异红见 `backend/tests/test_settings.py:681-690`。）
+- [x] 旧格式文件**损坏 / 半截**时不产出一份「看起来正常的空配置」。（2026-09-13 核过勾上：`backend/tests/test_settings.py::test_damaged_settings_is_previewed_without_moving_then_backed_up_on_write`，直接断言 `backend/tests/test_settings.py:340-373`；该测试文件已有损坏文件守卫变异红。）
+- [x] 遮蔽：`GET /settings/model` 的响应里，N 份 key **一份明文都没有**。（2026-09-13 核过勾上：`backend/tests/test_settings.py::test_model_settings_masks_every_profile_key_in_response`，直接断言 `backend/tests/test_settings.py:818-829`；该测试文件已有 key 遮蔽守卫变异红。）
+- [x] 不偷环境变量：`OPENAI_API_KEY=leaked` + 当前档案无 key → 出站不带 `leaked`。（2026-09-13 核过勾上：`backend/tests/test_settings.py::test_empty_key_never_reads_environment`，直接断言 `backend/tests/test_settings.py:271-280`；该测试文件已有环境变量隔离守卫变异红。）
 - [ ] key 不进作品包、不进历史版本快照（每一档都验）。
 - [ ] 切档案导致这本书的模型不在启用池 → 照实标「（本机未启用）」，**不自动换模型**。
 - [x] 勾上「无需 key」保存 → 该档案磁盘上的 `apiKey` 被**清掉**，原来有 key 也一样。
       **证伪：保留原 key，测试必须红。**（2026-09-13 核过勾上：`backend/tests/test_settings.py:681-689` 的 `test_keyless_save_clears_existing_key_without_base_url_change`；把 `if keyless: saved_key = ""` 改为不可达条件后，测试真实红在 `backend/tests/test_settings.py:689`。）
-- [x] keyless 档案能拉到模型列表（不带 key）。**证伪：删掉 keyless 那一支，测试必须红。**（2026-09-13 核过勾上：`test_keyless_profile_can_fetch_models_without_key`，直接断言 `backend/tests/test_settings.py:893-918`；该测试文件的变异红见 `backend/tests/test_settings.py:681-690`。）
+- [x] keyless 档案能拉到模型列表（不带 key）。**证伪：删掉 keyless 那一支，测试必须红。**（2026-09-13 核过勾上：`backend/tests/test_settings.py::test_keyless_profile_never_sends_stored_key_from_disk`，真实 v2 磁盘档案带 keyless 与旧 key，直接断言请求使用 `-`，出处 `backend/tests/test_settings.py:941-968`；游离树删除 keyless 分支后，断言于 `backend/tests/test_settings.py:967` 真实红。）
 - [x] 非 keyless 且无 key 的档案**仍然**被拦住且零网络请求。
-      **证伪：把拦截整个删掉，测试必须红。**（与上一条各自能红，不许共用一条）（2026-09-13 核过勾上：`test_non_keyless_profile_without_key_is_blocked_before_network_request`，直接断言 `backend/tests/test_settings.py:849-861`；该测试文件的变异红见 `backend/tests/test_settings.py:681-690`。）
+      **证伪：把拦截整个删掉，测试必须红。**（与上一条各自能红，不许共用一条）（2026-09-13 核过勾上：`backend/tests/test_settings.py::test_non_keyless_profile_without_key_is_blocked_before_network_request`，直接断言 `backend/tests/test_settings.py:832-860`；游离树删除拦截后，断言于 `backend/tests/test_settings.py:856-859` 真实红。）
 - [ ] `OPENAI_API_KEY=leaked` + 当前档案 keyless → 出站不带 `leaked`。
 - [x] `keyless` 活过重启：写完读回来仍然是 true。（2026-09-13 核过勾上：`test_keyless_profile_survives_app_restart`，直接断言 `backend/tests/test_settings.py:971-980`；该测试文件的变异红见 `backend/tests/test_settings.py:681-690`。）
 - [ ] 界面上 keyless 档案的 key 输入框 `disabled`，且不显示任何 key 形状。
