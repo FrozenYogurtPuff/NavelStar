@@ -87,7 +87,9 @@ test("在浏览器里点「应用」，磁盘上多出的那个点存的是应�
   await lineInput.fill(lineTitle);
   await page.getByRole("button", { name: "确认新建故事线" }).click();
 
-  await page.getByRole("button", { name: "新建章" }).click();
+  // 空包上唯一的建章入口：那三件事的第三件自带的「建第一章」（~~〔＋新建章〕~~
+  // 2026-09-12 撤了；卷上的〔＋〕要先有卷或「未分卷」那一行，空包上两样都没有）。
+  await page.getByRole("button", { name: "建第一章" }).click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   await expect
     .poll(() => readWorkFromDisk(world.packagePath).chapters.length, TILL_ON_DISK)
@@ -128,17 +130,26 @@ test("在浏览器里点「应用」，磁盘上多出的那个点存的是应�
     threadId: `chapter:${encodeURIComponent(chapter.id)}`,
   });
 
-  // ⑤ 回到创作。侧边栏的三格页签换成折叠段落之后，「变更清单」默认就是摊开的，
-  //    那个标题条是 toggle 而不是选中——照旧点它一下等于把这一格收起来。这里改成
-  //    先确认它本来就摊着，再收一次、摊一次：这一格靠重挂才会重新去拉（裁决 Q3），
-  //    走完这一趟才算真的确认「重新摊开」把清单又拉了回来。
+  // ⑤ 回到创作，在「协作」里找到那条提议。
+  //
+  //    ~~侧边栏「变更清单」那一格：先确认它摊着，再收一次、摊一次（这一格靠重挂才会重新去拉，裁决 Q3）~~——
+  //    那一格 2026-09-09 撤了（作者：「现在三个页面上共享页边协作的内容，协作清单都撤掉」）。今天一条提议唯一
+  //    的入口，是「协作」里提出它的那一轮底下那张提议卡（`CollabThread` 的 `renderProposedItem`）。卡要长得
+  //    出来，这条脉络上得真有那一轮：be 的 147（`backend/e2e_fixture.py`）让 fixture 用一个按剧本回话的假模型
+  //    走一次真的 agent 调用，由 agent 自己调提议工具、自己存下那一轮。
+  //
+  //    本意不变，走法换成今天的：「协作」那一段默认摊着，先确认，再收一次、摊一次——折起来的「协作」照旧挂着，
+  //    摊开时提议卡**重新读一遍清单**（`agent/multi-thread.test.tsx` 的 B3 守的就是这件事）。走完这一趟才算真的
+  //    确认「重新摊开」把那条提议又拉了回来。
   await page.getByRole("button", { name: "创作" }).click();
-  const changeList = page.getByRole("button", { name: "变更清单" });
-  await expect(changeList).toHaveAttribute("aria-expanded", "true");
-  await changeList.click();
-  await expect(changeList).toHaveAttribute("aria-expanded", "false");
-  await changeList.click();
-  await expect(changeList).toHaveAttribute("aria-expanded", "true");
+  const collab = page
+    .getByRole("complementary", { name: "统一侧边栏" })
+    .getByRole("button", { name: /^协作/ });
+  await expect(collab).toHaveAttribute("aria-expanded", "true");
+  await collab.click();
+  await expect(collab).toHaveAttribute("aria-expanded", "false");
+  await collab.click();
+  await expect(collab).toHaveAttribute("aria-expanded", "true");
   const apply = page.getByRole("button", { name: "应用", exact: true });
   await expect(apply).toBeVisible();
   await apply.click();
