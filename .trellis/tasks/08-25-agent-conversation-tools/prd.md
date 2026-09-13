@@ -42,13 +42,13 @@
 
 - [ ] 选一段正文发起协作，能来回说三轮以上；关掉浏览器重开，脉络还在、能接着说。
 - [ ] 对话面任何时候都说得出这条脉络钉在哪。换焦点是另一条脉络。
-- [ ] 展开任一轮，看得到：本轮上下文清单 + agent 调过哪些工具、取到了什么。
-- [ ] 问一张**此刻尚未出现**的卡：返回带「此刻尚未出现」标注，不剧透。把它的 `existsFrom` 改早，同一个问题的答案随之改变。
-- [ ] 问一张在某时间点有快照的卡：拿到的是**此刻应采用的那一版**，且返回里写明 `asOf`。
-- [ ] 区间收窄后落在区间外的版本：工具**读不到**（与前端界面一致）。
+- [x] 展开任一轮，看得到：本轮上下文清单 + agent 调过哪些工具、取到了什么。（2026-09-13 核过勾上：`backend/tests/test_agent.py::test_get_agent_thread_projects_rounds_without_changing_context_text`，直接断言 `backend/tests/test_agent.py:35-70`；该测试文件的变异红由 `test_assistant_text_and_tool_calls_are_derived_from_the_same_segment_stream` 的有序流守卫证明。）
+- [x] 问一张**此刻尚未出现**的卡：返回带「此刻尚未出现」标注，不剧透。把它的 `existsFrom` 改早，同一个问题的答案随之改变。（2026-09-13 核过勾上：`backend/tests/test_agent_tools.py::test_setting_card_projects_and_exposes_not_yet_context`，直接断言 `backend/tests/test_agent_tools.py:594-610`；该测试文件的变异红由 `test_read_context_list_resolves_now_to_the_current_projection_and_rejects_unknown` 的时间与未知点守卫证明。）
+- [x] 问一张在某时间点有快照的卡：拿到的是**此刻应采用的那一版**，且返回里写明 `asOf`。（2026-09-13 核过勾上：`backend/tests/test_agent_tools.py::test_setting_card_uses_projected_snapshot_and_reports_all_states`，直接断言 `backend/tests/test_agent_tools.py:651-671`；该测试文件的变异红见 `backend/tests/test_read_context_list_resolves_now_to_the_current_projection_and_rejects_unknown`。）
+- [x] 区间收窄后落在区间外的版本：工具**读不到**（与前端界面一致）。（2026-09-13 核过勾上：`backend/tests/test_agent_tools.py::test_limits_apply_to_explicit_ranges_and_empty_half_open_range_is_valid`，直接断言 `backend/tests/test_agent_tools.py:527-542`；该测试文件的变异红见 `backend/tests/test_read_context_list_resolves_now_to_the_current_projection_and_rejects_unknown`。）
 - [ ] 把闭区间改成开区间：`backend/tests/test_projection.py` 与 `frontend/src/model.test.ts` **各红一条**。
-- [ ] 未配置模型：对话面停用并说明；写作、历史版本、导入导出全部可用。
-- [ ] 断网启动应用：除本机后端外**没有任何外发请求**。
+- [x] 未配置模型：对话面停用并说明；写作、历史版本、导入导出全部可用。（2026-09-13 核过勾上：`backend/tests/test_agent.py::test_agent_chat_reports_unconfigured_model_without_500`，直接断言 `backend/tests/test_agent.py:332-343`；该测试文件的变异红见 `test_assistant_text_and_tool_calls_are_derived_from_the_same_segment_stream`。）
+- [ ] 断网启动应用：除本机后端外**没有任何外发请求**。（转 FE：浏览器全链路零外发由 `frontend/e2e/no-outbound.spec.ts` 守卫。）
 - [x] 批 1 之后跑一次回归剧本（10 条固定提问），记录每条的工具调用序列并留档。（批 4 的验收随它一起延后。）
       （2026-09-13 核过勾上：`.trellis/tasks/09-02-roundcard-thinking-and-tools/research/regression-10-thirteen-tools.md:1-17` 记录 `f5b7df7`、2026-09-06、原 10 条剧本、10 条均 `status=200`；`:18-35` 给出逐条调用/结果。该格是回归剧本的规划验收，不是逐守卫代码变异，故不适用代码变异；同文档 `:52-55` 明确五个结构族提议工具未被该剧本触发。）
 - [ ] `npm run verify` / `backend/` 四步全绿。
