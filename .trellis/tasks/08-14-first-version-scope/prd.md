@@ -485,7 +485,7 @@ NavelStar 帮助网文作者在自己的正文里写长篇，并在需要时与 
 - [x] 作者可以创建项目包、打开已有项目包；包内权威状态在重开后一致。（2026-09-13 核过勾上：`backend/tests/test_package_management.py::test_create_and_list_packages_are_root_bounded` 与 `test_select_changes_default_and_does_not_create_missing`，直接断言 `backend/tests/test_package_management.py:35-53`、`:204-216`；该测试文件的真实变异红由路径边界守卫证明。）
 - [x] 作者可以预览并导入简体中文 TXT，得到卷章结构与正文。（2026-09-13 核过勾上：`backend/tests/test_txt_import.py::test_preview_and_import_share_split_result_and_import_appends`，直接断言 `backend/tests/test_txt_import.py:179-190`；该测试文件的真实变异红由导入原子性守卫证明。）
 - [x] 作者可以建立卷与章，在纯文本编辑器中写作；自动保存生效。（「保存冲突不覆盖更新正文」2026-08-23 判定为过度设计，本机单用户单端不做，见本文「写作」一段）
-- [x] 作者可以建立节拍、标定或用选区设置正文范围，并在正文中看到分区；改稿后范围仍可理解，重叠范围被拒绝。（2026-09-13 核过勾上：`backend/tests/test_timeline_writes.py::test_create_patch_and_root_reorder_round_trip`，直接断言 `backend/tests/test_timeline_writes.py:25-52`；该测试文件的真实变异红由 `test_location_requires_explicit_parent_id` 守卫证明。）
+- [x] 作者可以建立节拍、标定或用选区设置正文范围，并在正文中看到分区；改稿后范围仍可理解，重叠范围被拒绝。（2026-09-13 核过勾上：界面直接断言 `frontend/src/beatRangeDrag.test.tsx:377-438`（跨段拖动、整段吸附、边界与切换）及 `frontend/src/manuscript.test.tsx:257-278,550-590`（正文改稿后同步保存范围）；后端直接断言 `backend/tests/test_manuscript.py:420-432,492-505,532-548`（重叠拒绝、边界校验、已有范围保留）。）
 - [x] 作者可以使用查找替换与全书正文搜索。
 - [x] 作者可以给某一版历史起名保存、在危险操作前自动留下一版、还原到某一版；还原之后历史仍在，且还原本身可以再还原回去。（逐字差异视图 2026-08-25 决定不做）
 - [ ] 作者可以对选区或插入点发起协作；发送前看到并可剔除上下文清单。
@@ -493,16 +493,16 @@ NavelStar 帮助网文作者在自己的正文里写长篇，并在需要时与 
 - [x] 作者可以对同一处再要一版并选择其中一版采纳。
 - [x] 作者可以从已采纳正文回到对应候选、讨论与上下文清单。
 - [x] 作者可以通过今天的协作看到带依据的判断；分析提出的改动先进变更清单，作者不采纳就什么也没有发生。（「分析不改动正文、计划或设定」2026-08-25 推翻，推翻的是「协作不能提议改动」，作者仍是唯一决定者；2026-09-11 作者裁决不另做「发起分析」入口，协作回答带依据；「根据」块 2026-09-11 由 `5308251` 交付）
-- [x] 作者可以维护计划线与节点；每个节点只属于一条线；任何节点都能被选中编辑并继续分解成子线，逐层下钻与返回可用；节点编号自动推导。（2026-09-13 核过勾上：`backend/tests/test_plan.py::test_three_level_subtree_delete_leaves_no_orphans` 与 `test_plan_node_reorder_persists_root_and_multi_child_order`，直接断言 `backend/tests/test_plan.py:38-48`、`:113-136`；该测试文件的真实变异红由父线约束守卫证明。）
+- [x] 作者可以维护计划线与节点；每个节点只属于一条线；任何节点都能被选中编辑并继续分解成子线，逐层下钻与返回可用；节点编号自动推导。（2026-09-13 核过勾上：界面直接断言 `frontend/src/variants/VariantA.test.tsx:93-172`（建子节点即下钻、逐层祖先、返回、下钻层标题）及 `frontend/src/variants/ChronologyWorkbench.test.tsx:79-95`（节点层级切换）；编号/同线顺序的后端行为由 `backend/tests/test_plan.py:38-48,113-136` 旁证。）
 - [x] 作者可以给一个节点指定多处互不相邻的对应正文，含单章、章范围、单节拍与节拍范围；在正文一侧看得到「第 N / M 处」；章删除后对应处消失。
-- [x] 父节点未自行指定时，显示子树对应正文与对应时间的推导值；作者覆盖后与子树不符时得到提示但仍可保存。（2026-09-13 核过勾上：`backend/tests/test_agent_tools.py::test_read_plan_node_returns_none_for_missing_parent` 与 `test_plan_node_is_marked_as_future_arrangement`，直接断言 `backend/tests/test_agent_tools.py:613-634`；该测试文件的真实变异红由时间投影守卫证明。）
-- [x] 作者可以维护一条时间轴；时间轴只有一套顺序，即文件夹树从上往下摊平的先后。（2026-09-13 核过勾上：`backend/tests/test_timeline_writes.py::test_cross_parent_relocation_repairs_source_group` 与 `test_dissolve_promotes_children_at_folder_position`，直接断言 `backend/tests/test_timeline_writes.py:69-98`；该测试文件的真实变异红由显式 parent 守卫证明。）
+- [x] 父节点未自行指定时，显示子树对应正文与对应时间的推导值；作者覆盖后与子树不符时得到提示但仍可保存。（2026-09-13 核过勾上：`frontend/src/model.test.ts:385-409,428-466` 直接断言子树正文/时间推导，`frontend/src/variants/VariantA.test.tsx:320-335` 直接断言覆盖不一致时提示且 PATCH 仍发出；不再引用无关的 agent 读工具测试。）
+- [x] 作者可以维护一条时间轴；时间轴只有一套顺序，即文件夹树从上往下摊平的先后。（2026-09-13 核过勾上：`frontend/src/model.test.ts:999-1015` 直接断言树自上而下得到唯一顺序且不存在独立 rank；后端 `backend/tests/test_timeline_writes.py:69-98` 的跨父移动/解散测试作为写入旁证。）
 - [ ] 时间轴在数百个时间点下仍可用：引用计数可见、可按有节点 / 有快照 / 无引用筛选、可批量清理无引用者、页内筛选框可按标题与描述过滤；各处时间选择器都能就地新建时间点。
 - [ ] 时间轴以文件夹树组织：可建空文件夹、可嵌套、可折叠、可把时间点与文件夹拖进拖出；从上往下读即故事先后。
 - [x] 删除文件夹默认只解散分组，其中的时间点、快照与引用不受影响。（2026-09-13 核过勾上：`backend/tests/test_timeline_writes.py::test_dissolve_preserves_references`，直接断言 `backend/tests/test_timeline_writes.py:127-139`；该测试文件的真实变异红由文件夹类型守卫证明。）
 - [ ] 文件夹不出现在任何时间选择器中。
 - [ ] 计划节点、节点的每一处对应正文、章各自最多挂一个时间点；时间轴能列出某一时间点上的计划节点与发生变化的设定和关系，并可跳转。
-- [x] 作者可以维护设定卡的标题、类型与描述，以及概念之间的关系卡；两者用同一套控件在初始与某一时间点上保存不同描述，并按当前故事时间看到对应描述。（2026-09-13 核过勾上：`backend/tests/test_agent_tools.py::test_setting_card_uses_projected_snapshot_and_reports_all_states`，直接断言 `backend/tests/test_agent_tools.py:651-671`；该测试文件的真实变异红由未知时间点/投影守卫证明。）
+- [x] 作者可以维护设定卡的标题、类型与描述，以及概念之间的关系卡；两者用同一套控件在初始与某一时间点上保存不同描述，并按当前故事时间看到对应描述。（2026-09-13 核过勾上：`frontend/src/variants/WorldWorkbench.test.tsx:65-89,105-175,476-498` 直接断言概念卡编辑、版本轨/当前时间投影，以及关系卡打开后复用同一版本轴、描述框和存在区间；后端 `backend/tests/test_agent_tools.py:651-671` 仅作投影旁证。）
 - [ ] 作者可以给概念与关系设置存在区间；删除概念前看得到将连带失效的关系数量。（转 FE：删除前可见的交互提示与数量呈现需浏览器验收；后端现有 `backend/tests/test_timeline_writes.py::test_delete_time_node_clears_card_existence_bounds` 只证明删除时间点后的清理。）
 - [x] 作者可以维护资料卡；「何时参考」参与自动带出资料卡的排序，并在带出的条目上显示依据。
 - [ ] 选中正文后，作者看得到自动提出的设定与资料工作集，可以改，并在发送后于该轮清单中看到结果。（转 FE：工作集面板、编辑与发送后的 UI 展示不能由后端单测推出。）
