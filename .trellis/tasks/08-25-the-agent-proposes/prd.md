@@ -132,7 +132,7 @@
 
 - [ ] `cd frontend && npm run verify` 全绿；`backend/` 验证四步全绿。
 - [ ] 浏览器回归：样例包（`python3 -m backend.seed --sample`）+ 空包 + 压力包（`--stress`）各走一遍。
-- [ ] `.trellis/spec/` 记录本轮学到的东西。
+- [x] `.trellis/spec/` 记录本轮学到的东西。（2026-09-13 核过勾上：写进 `.trellis/spec/backend/quality-guidelines.md` 与 `.trellis/spec/frontend/quality-guidelines.md` 的 Testing Requirements，提交本提交；文档条款，无代码可变异。）
 
 ---
 

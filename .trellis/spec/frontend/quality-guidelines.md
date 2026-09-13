@@ -116,6 +116,25 @@ Conventions:
   entry graph imports them. Do not add them to `tsconfig` excludes — `tsc --noEmit` must keep
   type-checking them.
 
+### Browser E2E is outside `npm run verify` — run it before integration
+
+`frontend/e2e/**` starts a real seed, uvicorn, Vite, and Chromium. It is not part of
+`npm run verify`, so a broken browser contract can stay red unnoticed: after the 2026-09-12
+「+ 新增卷」redesign removed 「新建章」, five of six E2E cases remained red until 2026-09-13;
+`596b86d` brought them up to date.
+
+Run E2E in a detached tree. Clone `frontend/node_modules` with `cp -c -R`; never symlink it,
+because a symlink makes the E2E Vite process and the author's live dev server contend for
+`node_modules/.vite`. Set `NAVELSTAR_PYTHON`, `PYTHONUSERBASE`, and
+`NAVELSTAR_WORKS_HOME=<temporary directory>`, then verify that the author's settings-file
+sha256 is unchanged after the run.
+
+`no-outbound.spec.ts` observes requests without blocking them and asserts that every request
+stays on the two ports owned by that test world (`58afade`). Fonts must remain self-hosted via
+`@fontsource-variable`; do not reintroduce an external font request. Agentation remains enabled
+by default for the author's development server and is disabled only in E2E with
+`VITE_AGENTATION=off`.
+
 ### The empty package is the discriminating fixture, not the sample one
 
 Every affordance in this app used to be a local mutation. Once the write chain

@@ -30,6 +30,13 @@ python3 -m pytest backend/tests
 
 新增测试必须能证伪实现：删除重叠范围校验后，重叠请求测试必须失败；写入、唯一 ID、范围边界、重排、revision、自增和失败事务均需覆盖。不得修改或放松既有 53 个测试。
 
+### 测试默认隔离作者的环境，不靠记得
+
+- `backend/tests/conftest.py` 的 autouse fixture 必须在每条测试前把 `HOME`、`XDG_CONFIG_HOME`、`NAVELSTAR_CONFIG_HOME`、`NAVELSTAR_WORKS_HOME` 指向该测试自己的 `tmp_path`。新测试可以再用 `monkeypatch.setenv` 收窄环境，但不得依赖作者真实 `HOME`。
+- 测试会话开始前，去掉环境覆盖并按生产 `user_settings_path()` 求出作者真实设置路径；结束后比较该文件的 sha256。摘要变化必须令整轮失败，失败信息只报告路径与摘要变化，绝不打印可能含密钥的文件内容（`9e8d5c3`）。
+- 这不是多余保险：2026-09-13 13:21，一次未统一隔离环境的整套裸跑中，`test_package_management.py:266` 只隔离作品目录、未隔离配置目录，最后的 `POST /packages/select` 把作者真实设置里的 `lastPackage` 写成一本不存在的书。每张单子都写“要隔离”仍没守住，说明隔离必须由 fixture 自动执行。
+- 变异和探针同样只能在自己的游离树运行；外层 `HOME` 指向一个含假设置、假 key 的临时目录。不得在共用工作树里改产品代码做变异。
+
 ## Code Review Checklist
 
 - [ ] 路由没有 SQL，包路径仍是运行时参数。
