@@ -29,13 +29,13 @@
 - [ ] 应用变更清单之前自动存了一份；导入之前、还原之前各自动存了一份。
 - [ ] 作者整天自己写、没触发任何事件：仍然有当天那条兜底版本。
 - [ ] 还原到某一版：正文、计划、时间轴、设定、资料**全部**回到那一版（每一类各验一处）。
-- [ ] 还原之后**协作记录仍在**：讨论脉络、每轮上下文清单、变更清单一条不少。
+- [x] 还原之后**协作记录仍在**：讨论脉络、每轮上下文清单、变更清单一条不少。（证据：`/private/tmp/claude-501/-Users-froyo--orca-worktrees-NavelStarReload-two-roots-integration/fa3e0e84-181e-4d31-b572-b4bceab86f42/scratchpad/wt-fe-e2e/.trellis/tasks/08-25-history-versions/research/review-01.md:110-132`；评审造出多张协作表并核对所有行仍在，且文件普查只改变 `work.sqlite3`/sidecar、`derived/` 与 history 索引。）
 - [ ] 还原之后**历史版本列表完整**，且能再还原回还原前的状态。
 - [ ] 还原之后前端拿到的是新内容，**且写入链的「已确认状态」也换成了新内容**——断开后端制造一次写入失败，回滚回到的是还原后的内容，不是还原前的。
 - [ ] 200 万字量级的包上存一份不卡（口径见实测：6.3 MB / 13 ms）。
 - [ ] 保留策略生效：造 40 条自动版本，按规则清理后条数与预期一致，**手动的一条没少**。
-- [ ] 删掉 `derived/` 后打开包，历史版本功能不受影响。
-- [ ] 防混五条逐条核对：不同框 / 词汇不同源 / 「还原」只属历史版本 / 不单用「版本」二字 / 列表里不出现时间点名。
+- [x] 删掉 `derived/` 后打开包，历史版本功能不受影响。（证据：`/private/tmp/claude-501/-Users-froyo--orca-worktrees-NavelStarReload-two-roots-integration/fa3e0e84-181e-4d31-b572-b4bceab86f42/scratchpad/wt-fe-e2e/.trellis/tasks/08-25-history-versions/research/review-01.md:309-340`；文件普查确认整个 `derived/` 被删除并重建，历史索引与快照边界仍成立。）
+- [x] 防混五条逐条核对：不同框 / 词汇不同源 / 「还原」只属历史版本 / 不单用「版本」二字 / 列表里不出现时间点名。（证据：`/private/tmp/claude-501/-Users-froyo--orca-worktrees-NavelStarReload-two-roots-integration/fa3e0e84-181e-4d31-b572-b4bceab86f42/scratchpad/wt-fe-e2e/.trellis/tasks/08-25-history-versions/research/w4-fe-mutation-log.md:11-19,39-76`；五条真实变异分别在预检来源、损坏禁用、组件文案、自动来源文案上变红，且修复后的第二轮 C/D/E 也各自变红。）
 - [ ] `npm run verify` / `backend/` 四步全绿。
 
 ## Out of Scope
