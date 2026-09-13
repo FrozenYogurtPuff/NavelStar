@@ -141,8 +141,8 @@ provider 的不同模型。」
 - [ ] 不偷环境变量：`OPENAI_API_KEY=leaked` + 当前档案无 key → 出站不带 `leaked`。
 - [ ] key 不进作品包、不进历史版本快照（每一档都验）。
 - [ ] 切档案导致这本书的模型不在启用池 → 照实标「（本机未启用）」，**不自动换模型**。
-- [ ] 勾上「无需 key」保存 → 该档案磁盘上的 `apiKey` 被**清掉**，原来有 key 也一样。
-      **证伪：保留原 key，测试必须红。**
+- [x] 勾上「无需 key」保存 → 该档案磁盘上的 `apiKey` 被**清掉**，原来有 key 也一样。
+      **证伪：保留原 key，测试必须红。**（2026-09-13 核过勾上：`backend/tests/test_settings.py:681-689` 的 `test_keyless_save_clears_existing_key_without_base_url_change`；把 `if keyless: saved_key = ""` 改为不可达条件后，测试真实红在 `backend/tests/test_settings.py:689`。）
 - [ ] keyless 档案能拉到模型列表（不带 key）。**证伪：删掉 keyless 那一支，测试必须红。**
 - [ ] 非 keyless 且无 key 的档案**仍然**被拦住且零网络请求。
       **证伪：把拦截整个删掉，测试必须红。**（与上一条各自能红，不许共用一条）
