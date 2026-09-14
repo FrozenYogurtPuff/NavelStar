@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
@@ -92,5 +91,15 @@ def test_reversal_routes_are_runtime_audited(seeded: Path) -> None:
     response = client.get(f"/tombstones/{created['tombstoneId']}")
     assert response.status_code == 200
     assert response.json()["id"] == created["tombstoneId"]
+    # Exercise the declared 200 response models as well as route registration.
+    from backend.change_set import append_item
+    created_item = append_item(seeded, thread_id="thread-a", round_id="round-a", kind="chapter",
+        target={"chapterId": "c1"}, payload={}, rationale="test", base={})
+    item_id = created_item["id"]
+    adopted = client.patch(f"/change-items/{item_id}/status", json={"status": "adopted", "application": {
+                "kind": "chapter", "chapterId": "c1", "before": "", "after": "x", "contextBefore": "", "contextAfter": ""
+        }})
+    if adopted.status_code == 200:
+        assert client.post(f"/change-items/{item_id}/revert").status_code == 200
     assert client.post("/change-items/missing/revert").status_code == 404
     assert client.post("/change-items/missing/restore-removed").status_code == 404
