@@ -560,6 +560,57 @@ export interface paths {
         patch: operations["patch_change_item_status_change_items__item_id__status_patch"];
         trace?: never;
     };
+    "/change-items/{item_id}/revert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Change Item Revert */
+        post: operations["post_change_item_revert_change_items__item_id__revert_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tombstones/{tombstone_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Tombstone */
+        get: operations["get_tombstone_tombstones__tombstone_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/change-items/{item_id}/restore-removed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Restore Removed */
+        post: operations["post_restore_removed_change_items__item_id__restore_removed_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/change-items/{item_id}/payload": {
         parameters: {
             query?: never;
@@ -1499,7 +1550,15 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "pending" | "adopted" | "rejected" | "superseded" | "stale";
+            status: "pending" | "adopted" | "rejected" | "superseded" | "stale" | "reverted";
+            /** Application */
+            application?: {
+                [key: string]: unknown;
+            } | null;
+            /** Adoptedat */
+            adoptedAt?: string | null;
+            /** Revertedat */
+            revertedAt?: string | null;
         };
         /** ChangePayloadBody */
         ChangePayloadBody: {
@@ -1522,7 +1581,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "pending" | "adopted" | "rejected" | "superseded" | "stale";
+            status: "pending" | "adopted" | "rejected" | "superseded" | "stale" | "reverted";
         };
         /** ChangeStatusBody */
         ChangeStatusBody: {
@@ -1530,7 +1589,11 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "pending" | "adopted" | "rejected" | "superseded" | "stale";
+            status: "pending" | "adopted" | "rejected" | "superseded" | "stale" | "reverted";
+            /** Application */
+            application?: {
+                [key: string]: unknown;
+            } | null;
         };
         /** Chapter */
         Chapter: {
@@ -2161,6 +2224,15 @@ export interface components {
             /** Directed */
             directed?: boolean | null;
         };
+        /** RestoreRemovedResponse */
+        RestoreRemovedResponse: {
+            /** Revision */
+            revision: number;
+            /** Restored */
+            restored: {
+                [key: string]: unknown;
+            }[];
+        };
         /** Revision */
         Revision: {
             /** Id */
@@ -2400,6 +2472,21 @@ export interface components {
             title?: string | null;
             /** Description */
             description?: string | null;
+        };
+        /** TombstoneView */
+        TombstoneView: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Targetid */
+            targetId: string;
+            /** Createdat */
+            createdAt: string;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
         };
         /** TxtImportResponse */
         TxtImportResponse: {
@@ -3585,7 +3672,7 @@ export interface operations {
     get_change_items_change_items_get: {
         parameters: {
             query?: {
-                status?: ("pending" | "adopted" | "rejected" | "superseded" | "stale") | null;
+                status?: ("pending" | "adopted" | "rejected" | "superseded" | "stale" | "reverted") | null;
                 package?: string | null;
             };
             header?: never;
@@ -3671,6 +3758,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChangeItemView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_change_item_revert_change_items__item_id__revert_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeItemView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_tombstone_tombstones__tombstone_id__get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                tombstone_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TombstoneView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_restore_removed_change_items__item_id__restore_removed_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestoreRemovedResponse"];
                 };
             };
             /** @description Validation Error */
@@ -3964,6 +4150,7 @@ export interface operations {
     remove_relation_relations__relation_id__delete: {
         parameters: {
             query?: {
+                tombstone?: number;
                 package?: string | null;
             };
             header?: never;
@@ -4994,6 +5181,7 @@ export interface operations {
     remove_plan_node_plan_nodes__node_id__delete: {
         parameters: {
             query?: {
+                tombstone?: number;
                 package?: string | null;
             };
             header?: never;
@@ -5280,6 +5468,7 @@ export interface operations {
     remove_time_node_time_nodes__node_id__delete: {
         parameters: {
             query?: {
+                tombstone?: number;
                 package?: string | null;
             };
             header?: never;
