@@ -94,7 +94,11 @@ def test_old_change_tables_migrate_without_losing_rows(
           );
         """)
         conn.execute("INSERT INTO change_set SELECT * FROM change_set_current")
-        conn.execute("INSERT INTO change_item SELECT * FROM change_item_current")
+        conn.execute(
+            "INSERT INTO change_item SELECT id,set_id,position,kind,target_json,payload_json,"
+            "rationale,base_json,variant_group,variant_index,edited_by_author,status "
+            "FROM change_item_current"
+        )
         conn.execute("DROP TABLE change_item_current")
         conn.execute("DROP TABLE change_set_current")
         conn.commit()

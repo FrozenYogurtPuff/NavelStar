@@ -15,7 +15,7 @@ from .collab import _connect
 from .projection import version_at
 from .storage import load_work
 
-ChangeStatus = Literal["pending", "adopted", "rejected", "superseded", "stale"]
+ChangeStatus = Literal["pending", "adopted", "rejected", "superseded", "stale", "reverted"]
 
 
 def resolve_target(work: Mapping[str, Any], card_id: Any) -> tuple[str, dict[str, Any]]:
@@ -70,6 +70,9 @@ def _create_tables(conn: sqlite3.Connection) -> None:
           variant_index INTEGER NOT NULL,
           edited_by_author INTEGER NOT NULL DEFAULT 0 CHECK(edited_by_author IN (0,1)),
           status TEXT NOT NULL {check},
+          application_json TEXT,
+          adopted_at TEXT,
+          reverted_at TEXT,
           UNIQUE(set_id, position)
         );
         CREATE INDEX IF NOT EXISTS ix_change_set_thread ON change_set(thread_id, created_at);
@@ -105,12 +108,18 @@ def _migrate_status_checks(conn: sqlite3.Connection) -> None:
            SELECT id, thread_id, round_id, created_at, status
            FROM change_set_before_status_migration"""
     )
+    old_columns = {row[1] for row in conn.execute("PRAGMA table_info(change_item_before_status_migration)")}
+    application = "application_json" if "application_json" in old_columns else "NULL"
+    adopted_at = "adopted_at" if "adopted_at" in old_columns else "NULL"
+    reverted_at = "reverted_at" if "reverted_at" in old_columns else "NULL"
     conn.execute(
-        """INSERT INTO change_item(
+        f"""INSERT INTO change_item(
              id, set_id, position, kind, target_json, payload_json, rationale,
-             base_json, variant_group, variant_index, edited_by_author, status
+             base_json, variant_group, variant_index, edited_by_author, status,
+             application_json, adopted_at, reverted_at
            ) SELECT id, set_id, position, kind, target_json, payload_json, rationale,
-                    base_json, variant_group, variant_index, edited_by_author, status
+                    base_json, variant_group, variant_index, edited_by_author, status,
+                    {application}, {adopted_at}, {reverted_at}
            FROM change_item_before_status_migration"""
     )
     conn.execute("DROP TABLE change_item_before_status_migration")
@@ -121,6 +130,10 @@ def _migrate_status_checks(conn: sqlite3.Connection) -> None:
 def _ensure_schema(conn: sqlite3.Connection) -> None:
     _create_tables(conn)
     _migrate_status_checks(conn)
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(change_item)")}
+    for column, definition in (("application_json", "TEXT"), ("adopted_at", "TEXT"), ("reverted_at", "TEXT")):
+        if column not in columns:
+            conn.execute(f"ALTER TABLE change_item ADD COLUMN {column} {definition}")
 
 
 def _open(package: str | Path) -> sqlite3.Connection:
@@ -154,6 +167,10 @@ def _row(row: sqlite3.Row) -> dict[str, Any]:
     for key in ("target_json", "payload_json", "base_json"):
         result[key.removesuffix("_json")] = json.loads(result.pop(key))
     result["edited_by_author"] = bool(result["edited_by_author"])
+    raw_application = result.pop("application_json")
+    result["application"] = json.loads(raw_application) if raw_application else None
+    result["adopted_at"] = result.pop("adopted_at")
+    result["reverted_at"] = result.pop("reverted_at")
     return _camel_keys(result)
 
 
@@ -289,23 +306,105 @@ def get_item(package: str | Path, item_id: str) -> dict[str, Any] | None:
         conn.close()
 
 
-def update_status(package: str | Path, item_id: str, status: str) -> dict[str, Any]:
-    if status not in STATUSES:
+class ChangeApplicationError(ValueError):
+    """The reversible application record does not match the closed contract."""
+
+
+_APPLICATION_KINDS = {
+    "chapter", "node", "card", "timePointEdit", "cardExistence", "timePointAdd",
+    "planNodeAdd", "relationAdd", "timePointMove", "planNodeMove",
+    "timePointRemove", "planNodeRemove", "relationRemove",
+}
+
+
+def _is_str(value: Any) -> bool:
+    return isinstance(value, str)
+
+
+def _validate_application(application: Any) -> dict[str, Any]:
+    if not isinstance(application, dict) or not isinstance(application.get("kind"), str):
+        raise ChangeApplicationError("bad_application")
+    kind = application["kind"]
+    if kind not in _APPLICATION_KINDS:
+        raise ChangeApplicationError("bad_application")
+    required: dict[str, tuple[str, ...]] = {
+        "chapter": ("chapterId", "before", "after", "contextBefore", "contextAfter"),
+        "node": ("nodeId", "before", "after"),
+        "card": ("cardKind", "cardId", "at", "hadOwnVersion", "before", "after"),
+        "timePointEdit": ("timeNodeId", "before", "after"),
+        "cardExistence": ("cardKind", "cardId", "before", "after"),
+        "timePointAdd": ("timeNodeId", "parentId", "afterId", "title", "description"),
+        "planNodeAdd": ("planNodeId", "lineId", "parentId", "afterId", "title", "body"),
+        "relationAdd": ("relationId", "aId", "bId", "type", "directed", "description"),
+        "timePointMove": ("timeNodeId", "before", "after"),
+        "planNodeMove": ("planNodeId", "parentId", "before", "after"),
+        "timePointRemove": ("targetId", "tombstoneId"),
+        "planNodeRemove": ("targetId", "tombstoneId"),
+        "relationRemove": ("targetId", "tombstoneId"),
+    }
+    if any(field not in application for field in required[kind]):
+        raise ChangeApplicationError("bad_application")
+    if any(not _is_str(application[field]) for field in required[kind] if field not in {"at", "parentId", "afterId", "before", "after", "directed", "hadOwnVersion"}):
+        raise ChangeApplicationError("bad_application")
+    if kind in {"card", "cardExistence"} and application.get("cardKind") not in {"concept", "relation"}:
+        raise ChangeApplicationError("bad_application")
+    if kind == "card" and (not isinstance(application["hadOwnVersion"], bool) or (application["at"] is not None and not _is_str(application["at"]))):
+        raise ChangeApplicationError("bad_application")
+    if kind == "relationAdd" and not isinstance(application["directed"], bool):
+        raise ChangeApplicationError("bad_application")
+    if kind in {"timePointEdit", "cardExistence"} and any(not isinstance(application[field], dict) for field in ("before", "after")):
+        raise ChangeApplicationError("bad_application")
+    if kind in {"timePointMove", "planNodeMove"} and any(not isinstance(application[field], dict) for field in ("before", "after")):
+        raise ChangeApplicationError("bad_application")
+    if kind in {"timePointRemove", "planNodeRemove", "relationRemove"} and not application["tombstoneId"]:
+        raise ChangeApplicationError("bad_application")
+    return application
+
+
+def update_status(package: str | Path, item_id: str, status: str, application: Any = None) -> dict[str, Any]:
+    if status not in STATUSES or status == "reverted":
         raise ValueError("invalid change item status")
+    if application is not None:
+        if status != "adopted":
+            raise ChangeApplicationError("bad_application")
+        application = _validate_application(application)
     conn = _open(package)
     try:
         row = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
         if row is None:
             raise KeyError("change item not found")
-        conn.execute("UPDATE change_item SET status=? WHERE id=?", (status, item_id))
         if status == "adopted":
-            # Content application is deliberately a separate frontend write;
-            # this status write is intentionally not a cross-database transaction.
-            conn.execute(
-                "UPDATE change_item SET status='superseded' WHERE variant_group=? AND id<>? "
-                "AND status NOT IN ('adopted','rejected')",
-                (row["variant_group"], item_id),
-            )
+            if application is not None and application["kind"] in {"timePointRemove", "planNodeRemove", "relationRemove"}:
+                from .tombstone import get
+                tombstone = get(str(package), application["tombstoneId"])
+                if tombstone is None or tombstone["kind"] != application["kind"] or tombstone["targetId"] != application["targetId"]:
+                    raise ChangeApplicationError("bad_application")
+            conn.execute("UPDATE change_item SET status=?, application_json=?, adopted_at=? WHERE id=?", (status, _json(application) if application is not None else None, _now(), item_id))
+        else:
+            conn.execute("UPDATE change_item SET status=? WHERE id=?", (status, item_id))
+        if status == "adopted":
+            conn.execute("UPDATE change_item SET status='superseded' WHERE variant_group=? AND id<>? AND status NOT IN ('adopted','rejected','reverted')", (row["variant_group"], item_id))
+        conn.commit()
+        updated = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
+        assert updated is not None
+        return _row(updated)
+    finally:
+        conn.close()
+
+
+def revert_status(package: str | Path, item_id: str) -> dict[str, Any]:
+    conn = _open(package)
+    try:
+        row = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
+        if row is None:
+            raise KeyError("change item not found")
+        if row["status"] == "reverted":
+            raise RuntimeError("already_reverted")
+        if row["status"] != "adopted":
+            raise RuntimeError("not_adopted")
+        if not row["application_json"]:
+            raise RuntimeError("no_application")
+        conn.execute("UPDATE change_item SET status='reverted', reverted_at=? WHERE id=?", (_now(), item_id))
         conn.commit()
         updated = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
         assert updated is not None

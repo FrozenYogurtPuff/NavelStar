@@ -222,7 +222,7 @@ class ChangeSetView(ResponseModel):
     thread_id: str
     round_id: str
     created_at: str
-    status: Literal["pending", "adopted", "rejected", "superseded", "stale"]
+    status: Literal["pending", "adopted", "rejected", "superseded", "stale", "reverted"]
 
 
 class ChangeItemView(ResponseModel):
@@ -237,7 +237,10 @@ class ChangeItemView(ResponseModel):
     variant_group: str
     variant_index: int
     edited_by_author: bool
-    status: Literal["pending", "adopted", "rejected", "superseded", "stale"]
+    status: Literal["pending", "adopted", "rejected", "superseded", "stale", "reverted"]
+    application: dict[str, object] | None = None
+    adopted_at: str | None = None
+    reverted_at: str | None = None
 
 
 class MaskedApiKey(ResponseModel):
@@ -351,6 +354,19 @@ class ProviderModelsResponse(ResponseModel):
 
 class DeletionResponse(RevisionResponse):
     deleted: list[str]
+
+
+class TombstoneView(ResponseModel):
+    id: str
+    kind: str
+    target_id: str
+    created_at: str
+    payload: dict[str, object]
+
+
+class RestoreRemovedResponse(ResponseModel):
+    revision: int
+    restored: list[dict[str, object]]
 
 
 class Cleared(ResponseModel):
