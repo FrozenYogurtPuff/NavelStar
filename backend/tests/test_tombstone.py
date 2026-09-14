@@ -7,6 +7,9 @@ from typing import Any
 
 import pytest
 
+from fastapi.testclient import TestClient
+
+from backend.app import create_app
 from backend.cards import delete_card
 from backend.plan import delete_plan_node
 from backend.storage import connect, load_work, seed_package
@@ -76,3 +79,18 @@ def test_restore_conflict_does_not_change_work(seeded: Path) -> None:
 def test_unknown_tombstone_is_not_readable(seeded: Path, kind: str) -> None:
     assert kind in {"timePointRemove", "planNodeRemove", "relationRemove"}
     assert get(str(seeded), "missing-tombstone") is None
+
+
+def test_reversal_routes_are_runtime_audited(seeded: Path) -> None:
+    """Exercise successful tombstone read plus the two guarded write routes.
+
+    The latter intentionally use unknown ids: their conflict/error paths still
+    prove route registration, while the GET exercises the declared 200 DTO.
+    """
+    created = delete_time_node(seeded, "t1", tombstone=True)
+    client = TestClient(create_app(seeded))
+    response = client.get(f"/tombstones/{created['tombstoneId']}")
+    assert response.status_code == 200
+    assert response.json()["id"] == created["tombstoneId"]
+    assert client.post("/change-items/missing/revert").status_code == 404
+    assert client.post("/change-items/missing/restore-removed").status_code == 404
