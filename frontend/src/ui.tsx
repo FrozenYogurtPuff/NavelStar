@@ -4,7 +4,6 @@ const glyphs: Record<string, string> = {
   book: "▥",
   write: "✎",
   plan: "⌘",
-  world: "◌",
   search: "⌕",
   settings: "⚙",
   plus: "+",
@@ -58,6 +57,31 @@ const glyphs: Record<string, string> = {
   quote: "↳",
 };
 
+/*
+ * 画出来的那几个，不是字。
+ *
+ * `world` 从前是 `◌`（虚线圆）——作者 2026-09-14 在顶栏上点名：「「世界观」的图标 ◌ 换成地球，
+ * 或别的更像世界观的图标，和旁边几个图标同一风格。」字符里没有能用的地球：🌐🌍 是彩色 emoji，
+ * 和旁边单色的 ✎ ⌘ 不是一家；`♁` / `⊕` 是天文符号，读起来是「加号」或「十字架」。所以画一个：
+ * 一个圆、一道经线椭圆、一道赤道——描边、`currentColor`、`1em` 见方，跟着同一个 `className`
+ * 走字号和颜色，站在 ✎ ⌘ 旁边笔画粗细差不多。
+ */
+const drawnGlyphs: Record<string, ReactNode> = {
+  world: (
+    <svg
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      className="h-[1em] w-[1em]"
+    >
+      <circle cx="8" cy="8" r="6.4" />
+      <ellipse cx="8" cy="8" rx="2.7" ry="6.4" />
+      <path d="M1.6 8h12.8" />
+    </svg>
+  ),
+};
+
 export function Glyph({
   name,
   className = "",
@@ -67,7 +91,7 @@ export function Glyph({
 }) {
   return (
     <span aria-hidden="true" className={`inline-flex leading-none ${className}`}>
-      {glyphs[name] ?? "·"}
+      {drawnGlyphs[name] ?? glyphs[name] ?? "·"}
     </span>
   );
 }
@@ -122,12 +146,18 @@ export const CARET_DOWN = "M0 0.75h12L6 11.25Z";
 export const CARET_RIGHT = "M1 0.75v10.5L11 6Z";
 
 /**
- * Still a character, and not a fold mark: the write page uses it to say which
+ * Still a character, ~~and not a fold mark~~: the write page uses it to say which
  * chapter the caret is in, opposite a `·` on every other row. Left alone here
  * pending a ruling — the arrow family that moved to SVG is the one that folds
  * a tree.
+ *
+ * 2026-09-14 起它**也是**折叠记号了：作者「章旁边的 ▼ 开关，点了收不起节拍。要能点一下收起、再点
+ * 展开」。当前章那一行点一下，节拍收起，这一格换成 `CARET_CLOSED`。仍是字符不是 SVG——那一行的
+ * 测试和读屏文本都认这个字（`/^[▼·]/`），换成 `Caret` 是另一件事。
  */
 export const CARET_OPEN = "▼";
+/** `CARET_OPEN` 收起来的那一面。► 是 pointer 那一族（U+25BA），和 ▼ 一样没有 emoji 形态。 */
+export const CARET_CLOSED = "►";
 
 /**
  * Sized well below the text it sits beside. A solid triangle carries far more

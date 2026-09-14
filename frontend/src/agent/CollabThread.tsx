@@ -101,8 +101,6 @@ export type CollabThreadProps = {
    * 同正在跑的那一轮一起卸掉），一轮都没有时也按不下去（这一条本来就是新的）。
    */
   onConversationState?: (state: { running: boolean; roundCount: number }) => void;
-  /** 给作者读的那句「钉在哪」，例如「第三章 · 雨夜」。 */
-  focusLabel: string;
   /** 本轮要送出的清单原文（`renderContextList()` 的结果）。 */
   contextText: string;
   /** 已经确认还活着的时间点 id；「初始」是 `null`。 */
@@ -297,7 +295,6 @@ export function CollabThread(props: CollabThreadProps) {
 
 function PinnedThread({
   focus,
-  focusLabel,
   contextText,
   nowTimeId,
   lookupChapterName,
@@ -688,14 +685,19 @@ function PinnedThread({
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
-      <div className="flex min-h-0 flex-col gap-3">
+      {/* `data-testid`：「不重挂」那条守卫（`modelHotRefresh.test.tsx`）比的是这个节点的引用——换
+          `key` 重挂会换掉它，重渲染不会。从前比的是横幅上那个写着章名的 `<span>`，横幅 2026-09-14
+          删了，改认这一层：停用、能说话两支都在它里面。 */}
+      <div data-testid="collab-thread" className="flex min-h-0 flex-col gap-3">
         {/*
           对话那一片。摊开「历史」时藏起来（`transcriptHidden`），下面的输入框和停用那
           一支都不在这一片里——见 `transcriptHidden` 头上那一段。
         */}
         {transcriptMounted && (
           <div hidden={transcriptHidden} className="flex min-h-0 flex-col gap-3">
-            <FocusBanner label={focusLabel} />
+            {/* ~~`FocusBanner`：「本条脉络钉在：X」~~ 作者 2026-09-14 点名删掉整个圆角框。它上面
+                没有别的功能（没有解钉按钮），而它说的永远是光标所在那一章——`activeThreadFor`
+                只认章 id 对得上的那枚钉子——正文抬头上已经写着同一章。 */}
             <StoredNotice stored={stored} storedCount={storedRounds.length} />
             {/*
               「还没说过话」只有在**服务端确认过**这条脉络是空的时候才成立。历史还
@@ -706,9 +708,10 @@ function PinnedThread({
             {rounds.length === 0 &&
               disabledMessage === null &&
               (stored?.kind === "absent" || stored?.kind === "ok") && (
-                <p className="text-[13px] leading-5 text-[#a0958a]">
-                  这条脉络还没有说过话。写下想问的，agent 会照本轮的上下文清单去读作品。
-                </p>
+                /* ~~「这条脉络还没有说过话。写下想问的，agent 会照本轮的上下文清单去读作品。」~~
+                   作者 2026-09-14：「太啰嗦」，改成下面这一句。「服务端确认过是空的才说」那条
+                   规矩不变，换的只是字。 */
+                <p className="text-[13px] leading-5 text-[#a0958a]">当前无协作记录</p>
               )}
             <div className="space-y-3">
               {rounds.map((round) => (
@@ -810,14 +813,6 @@ function PinnedThread({
         )}
       </div>
     </AssistantRuntimeProvider>
-  );
-}
-
-function FocusBanner({ label }: { label: string }) {
-  return (
-    <div className="rounded-xl border border-[#e1d8ce] bg-[#efe9e0] px-3 py-2 text-[12px] leading-5 text-[#75695f]">
-      本条脉络钉在：<span className="font-medium text-[#3f4844]">{label}</span>
-    </div>
   );
 }
 

@@ -259,7 +259,7 @@ describe("一章多条对话", () => {
     fireEvent.click(newThreadButton());
 
     await waitFor(() =>
-      expect(within(sidebar()).getByText(/这条脉络还没有说过话/)).toBeInTheDocument(),
+      expect(within(sidebar()).getByText("当前无协作记录")).toBeInTheDocument(),
     );
     expect(within(sidebar()).queryByText(OLD.answer)).toBeNull();
 
@@ -279,7 +279,7 @@ describe("一章多条对话", () => {
     await waitFor(() => expect(newThreadButton()).toBeEnabled());
     fireEvent.click(newThreadButton());
     await waitFor(() =>
-      expect(within(sidebar()).getByText(/这条脉络还没有说过话/)).toBeInTheDocument(),
+      expect(within(sidebar()).getByText("当前无协作记录")).toBeInTheDocument(),
     );
     await ask("再换一个。");
     const second = lastThreadId(sent);
@@ -298,7 +298,7 @@ describe("一章多条对话", () => {
     await waitFor(() => expect(newThreadButton()).toBeEnabled());
     fireEvent.click(newThreadButton());
     await waitFor(() =>
-      expect(within(sidebar()).getByText(/这条脉络还没有说过话/)).toBeInTheDocument(),
+      expect(within(sidebar()).getByText("当前无协作记录")).toBeInTheDocument(),
     );
 
     goToChapter("名册");
@@ -316,7 +316,7 @@ describe("一章多条对话", () => {
     goToChapter("青绫纸");
     await waitFor(() => expect(composer()).toBeInTheDocument());
     await waitFor(() =>
-      expect(within(sidebar()).getByText(/这条脉络还没有说过话/)).toBeInTheDocument(),
+      expect(within(sidebar()).getByText("当前无协作记录")).toBeInTheDocument(),
     );
 
     expect(newThreadButton()).toBeDisabled();

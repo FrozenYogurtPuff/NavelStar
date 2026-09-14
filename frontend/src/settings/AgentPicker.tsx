@@ -133,9 +133,17 @@ export function AgentPicker({
     创作页那条浮在正文底下的底栏宽 614，碰不到这个上限）：侧栏 316 → 底栏 254 → 减去
     发送按钮 32 和 `gap-2` 的 8 = 两个下拉那个外壳 214；思考深度那一格 64，中间
     `gap-x-2` 8——剩给模型的正好 142。同一处把模型那一格硬撑到 142，思考深度还在同一
-    行；撑到 143 就折下去。**不收的话**它按最长那一条模型名撑开，
+    行；撑到 143 就折下去。~~**不收的话**它按最长那一条模型名撑开，
     `flex-wrap` 就把思考深度挤到第二行去，底栏白长一截。名字被截掉的那半截在原生
-    下拉展开时是全的，而 `bar` 那一边本来也一直有个 180px 的上限。
+    下拉展开时是全的，而 `bar` 那一边本来也一直有个 180px 的上限。~~
+
+    **2026-09-14 作者把 142 这个上限推翻了**：「协作输入框里的模型选择框宽度随内容自适应，保证
+    模型名能显示全。」——截掉半截的模型名比底栏多长一行更贵：作者看不出这本书钉在哪个模型上。
+    所以 `inline` 下改成 `field-sizing: content`：下拉按**当前选中那一项**的字宽撑开，不是按
+    列表里最长那一项（原生 `<select>` 的默认量法）。不认 `field-sizing` 的浏览器退回默认量法，
+    按最长那一项撑——仍然显示得全，只是宽一点。`max-w-full` 只在一个名字比整条底栏还宽时才起
+    作用，那时截断是唯一不把发送按钮顶出侧栏的办法。代价照旧：名字长到剩下的宽度放不下思考深
+    度时，`flex-wrap` 把它折到第二行。`bar` 那一边作者没提，180px 的上限不动。
   */
   const shell = inline
     ? "flex min-w-0 flex-1 flex-wrap items-center justify-end gap-x-2 gap-y-1 text-[12px] text-[#8d8277]"
@@ -169,7 +177,7 @@ export function AgentPicker({
               reasoningEffort: effort,
             })
           }
-          className={`${inline ? "max-w-[142px]" : "max-w-[180px]"} ${field}`}
+          className={`${inline ? "max-w-full [field-sizing:content]" : "max-w-[180px]"} ${field}`}
         >
           <option value="">未指定模型</option>
           {settings.models.map((one) => (

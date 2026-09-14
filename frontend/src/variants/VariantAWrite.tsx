@@ -27,7 +27,12 @@ import {
   volumeBuckets,
   UNNAMED_CHAPTER,
 } from "../model";
-import { applyContextOverrides, useChapter, useSession } from "../session";
+import {
+  applyContextOverrides,
+  manualChangeCount,
+  useChapter,
+  useSession,
+} from "../session";
 import { NewStoryLineField, WorkTitleField } from "./Onboarding";
 import { useExistenceGate } from "./ExistenceHost";
 import { usePicker } from "./PickerHost";
@@ -54,7 +59,9 @@ import {
   type ManuscriptReveal,
 } from "../PlainTextManuscript";
 import {
+  CARET_CLOSED,
   CARET_OPEN,
+  Caret,
   Chevron,
   DISCLOSURE_MARK,
   Glyph,
@@ -285,6 +292,118 @@ function NewVolumeDialog({
   );
 }
 
+/**
+ * 树里那一行虚线框：节拍底下的「＋ 添加节奏」和每一卷末尾的「＋ 添加章」是**同一个**它。
+ *
+ * 作者 2026-09-14：「删掉卷标题旁的新建章按钮。改成每卷末尾一行「+ 添加章」，交互照抄「+ 添加
+ * 节奏」：点上去输入章名，有字时右侧出现 ✓，点 ✓ 建新章。」调度那一头加了一句「复用添加节奏那
+ * 套，不要另写一份」——所以从前长在节拍那一处的输入框、✓、回车、Esc 整个搬到了这里，两处各递
+ * 自己的名字和「按下去建什么」。
+ *
+ * 框里敲了一半的字存在**这一格自己身上**：每一卷各一格，互不串。节拍那一格因此跟着那一章走
+ * ——从前它存在树上，换一章，敲了一半的字会跟过去。
+ *
+ * `onAdd` 回 `false` 是「没建成」（节拍那边会话拒了），字留在框里给作者再试；别的都算建成，
+ * 框清空。
+ */
+function AddRowField({
+  label,
+  placeholder,
+  confirmLabel,
+  onAdd,
+}: {
+  /** 输入框的可访问名。 */
+  label: string;
+  placeholder: string;
+  /** ✓ 的可访问名。 */
+  confirmLabel: string;
+  onAdd: (title: string) => boolean | void;
+}) {
+  const [title, setTitle] = useState("");
+  // 那颗 ✓ 看不看得见、按不按得下，读的是**同一个**它。见那颗按钮里的注释。
+  const addable = title.trim() !== "";
+  const add = () => {
+    // 空的不往下递。节拍那边会话自己也挡（`addBeat` 先 trim），章那边不挡——`createChapter`
+    // 得还一个 id，「真要挡得由调用方在按下去之前挡」（见它头上）。挡在这一处，两边一样。
+    if (!addable) return;
+    if (onAdd(title) === false) return;
+    setTitle("");
+  };
+  return (
+    <div className="mt-1 flex w-full items-center gap-2 rounded-md border border-dashed border-[#cfc4b8] px-2 py-1.5 transition">
+      <span className="w-2.5 text-center text-[14px] text-[#b29f89]">＋</span>
+      <input
+        aria-label={label}
+        value={title}
+        onChange={(event) => setTitle(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            add();
+          }
+          if (event.key === "Escape") setTitle("");
+        }}
+        placeholder={placeholder}
+        className="min-w-0 flex-1 bg-transparent font-mono text-[12px] text-[#6f655c] outline-none placeholder:text-[#aa9e92]"
+      />
+      <button
+        type="button"
+        aria-label={confirmLabel}
+        disabled={!addable}
+        onClick={add}
+        className={`${
+          addable ? "" : "invisible "
+        }grid h-5 w-5 place-items-center rounded-md text-[14px] text-[#8e651f]`}
+      >
+        {/*
+          从前没输入的时候这里印的是一根「—」。作者 2026-09-09 已经
+          为侧栏字数裁过一次：「没有字数的时候不显示 -」——一根旁边
+          没有任何字说明它在说什么的破折号，读不出意思。这一颗是同一
+          件事：它旁边那个输入框是空的，破折号不比 ✓ 多说明任何东西。
+
+          按钮本身不撤（撤了这一行会左右跳），改成**一直是 ✓**。
+
+          ~~空的时候 `disabled` 淡着：能不能按看颜色和光标。~~ ~~同一天
+          作者又往前推了一步：「当且仅当添加节奏hover，并且上方输入文
+          字后，对勾符号才可见。」——所以四格里只有「悬停 + 有字」那
+          一格看得见，其余三格 `invisible`。~~ 淡色那一条是被那一步带着
+          作废的，这一半今天仍然成立：`disabled` 的时候它根本不显形，
+          `disabled:text-` 是一条永远看不到的样式，撤掉了就别加回来。
+
+          **2026-09-11 作者把悬停那一半推翻了**：「只要添加节拍这里有
+          字，右侧就要显示对勾。去掉hover判断机制。」——四格塌成两格：
+          **有字就看得见，没字就 `invisible`，悬停不管。** 这一行原来带
+          着一个 `group` 类，只为让这里的 `group-hover:` 认得祖先；那一
+          支拆掉之后它没有别的用户（这一行的子树里只有 ＋、输入框和这颗
+          按钮），跟着一起撤了。
+
+          **是 `invisible` 不是不渲染**——撤掉这颗按钮，这一行的宽度
+          会跟着输入框里有没有字左右跳，那正是上面刚为「一直是 ✓」付
+          过的学费。
+
+          「有字」是 `addable`（`title.trim() !== ""`），
+          `disabled` 读的也是它——**同一句判断**：分成两句的话，敲三个
+          空格就会有一颗看得见、按下去没反应的 ✓。
+
+          ~~`visibility: hidden` 的元素不在 Tab 序里，所以藏起来的这几格
+          键盘走不到这颗按钮（这一点和 `:230` 那颗删除按钮不同，那颗
+          用的是 `opacity-0`，藏着还能聚焦）。加节奏于是全靠输入框里
+          那一下回车，它自己有一条判据钉着。~~ 2026-09-11 之后这句不对
+          了：有字的时候 ✓ 看得见、在 Tab 序里，键盘**走得到**它。没字
+          的时候它仍是 `invisible`、不在 Tab 序里——但那时它本来就
+          `disabled`，走到了也按不下去，没少一条路。输入框里那一下回车
+          照旧是最短的那一条，它自己有一条判据钉着。
+
+          `disabled` 留着不动，它不是装饰：**看不看得见是样式那一侧的
+          事，能不能按是行为这一侧的事**，两侧各挡一次。哪天有人把上
+          面那个三元条件改松了，这一句还在原地拦着。
+        */}
+        ✓
+      </button>
+    </div>
+  );
+}
+
 function StructureTree({
   dimmed = false,
   onBeatSelect,
@@ -317,9 +436,7 @@ function StructureTree({
   const currentChapterId = chapter?.id ?? null;
   const [editingBeatId, setEditingBeatId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
-  const [newBeatTitle, setNewBeatTitle] = useState("");
-  // 「添加节奏」那颗 ✓ 看不看得见、按不按得下，读的是**同一个**它。见那颗按钮里的注释。
-  const beatAddable = newBeatTitle.trim() !== "";
+  // ~~`newBeatTitle` / `beatAddable`~~ 搬进了 `AddRowField`：「＋ 添加章」要同一套（2026-09-14）。
   const [colorBeatId, setColorBeatId] = useState<string | null>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const treeRef = useRef<HTMLDivElement | null>(null);
@@ -345,6 +462,32 @@ function StructureTree({
   const [justCreated, setJustCreated] = useState<{ id: string } | null>(null);
   /** 「+ 新增卷」那个小窗开着没有。 */
   const [creatingVolume, setCreatingVolume] = useState(false);
+  /**
+   * 折起来的是哪几卷（认 `bucket.key`：真的卷是卷 id，「未分卷」那一组是它那三个字）。
+   *
+   * 作者 2026-09-14：「结构树：卷也要能折叠（和章一样）。」默认全开——这棵树一直是全开的，打开
+   * 一本书先看见一排折着的卷，是悄悄换了一种样子。存在这棵树上、不进 session：折不折是这一格的
+   * 看法，别的页面用不着知道（component-guidelines「Per-view state should be per view」）。
+   */
+  const [foldedVolumes, setFoldedVolumes] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleVolume = (key: string) =>
+    setFoldedVolumes((held) => {
+      const next = new Set(held);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  /**
+   * 当前那一章的节拍收起来没有。存的是**收起来的那一章的 id**，不是一个布尔。
+   *
+   * 作者 2026-09-14：「结构树里章旁边的 ▼ 开关，点了收不起节拍。要能点一下收起、再点展开。」——这里
+   * **本来就没有**收起这回事：节拍只看「是不是当前章」，章那一行点下去只会切章（`ui.tsx` 的
+   * `CARET_OPEN` 头上当时写着它「not a fold mark」）。现在点当前章那一行就是收 / 开——▼ 和章名是
+   * 同一颗按钮，同卷那一行（component-guidelines「Putting a caret and its title in two separate
+   * buttons」）；点别的章是切过去、展开着。
+   *
+   * 存 id 的理由：换了章，这个 id 对不上新的当前章，那一章自己就是展开的，不用再写一个 effect 去清。
+   */
+  const [beatsFoldedFor, setBeatsFoldedFor] = useState<string | null>(null);
 
   /**
    * ~~建完把树滚到最后——新的一章就在那儿（落点是全书最后一格，见 `session.tsx` 的
@@ -393,6 +536,11 @@ function StructureTree({
     setColorBeatId(null);
   }, [session.beatId]);
 
+  // 从正文那一边挑中了一拍（点节拍色带、搜索跳过来）：那一拍得在树上看得见，收着就打开。
+  useEffect(() => {
+    if (session.beatId !== null) setBeatsFoldedFor(null);
+  }, [session.beatId]);
+
   const confirmRename = (beatId: string) => {
     if (chapter === null) return;
     session.renameBeat(chapter.id, beatId, editingTitle);
@@ -400,13 +548,13 @@ function StructureTree({
     onBeatTitleConfirm?.(beatId);
   };
 
-  const addBeat = () => {
-    if (chapter === null) return;
-    const id = session.addBeat(chapter.id, newBeatTitle);
-    if (id === null) return;
-    setNewBeatTitle("");
+  const addBeat = (title: string): boolean => {
+    if (chapter === null) return false;
+    const id = session.addBeat(chapter.id, title);
+    if (id === null) return false;
     session.setBeatId(null);
     setEditingBeatId(null);
+    return true;
   };
 
   /**
@@ -421,14 +569,19 @@ function StructureTree({
    */
   const noVolumes = session.planWork.volumes.length === 0;
   /**
-   * 在某一卷（`null` = 「未分卷」那一组）的末尾建一章。三处入口共用：卷那一行的〔＋〕、书里还
-   * 没有卷时「未分卷」那一行的〔＋〕、空书引导那颗「建第一章」。其余跟从前抬头那颗〔＋〕一样：
-   * 树滚过去、正文那边的标题同时进编辑态——两件事一次点击里发生，所以并排写在这里。
+   * 在某一卷（`null` = 「未分卷」那一组）的末尾建一章，把树滚过去。~~三处入口共用：卷那一行的
+   * 〔＋〕、书里还没有卷时「未分卷」那一行的〔＋〕、空书引导那颗「建第一章」。~~ 2026-09-14 起
+   * 入口是每一卷末尾那一行「＋ 添加章」（书里还没有卷时是「未分卷」那一组末尾那一行）和空书引导
+   * 那颗「建第一章」。
+   *
+   * **「正文那边的标题同时进编辑态」只留给「建第一章」**：那一颗建出来叫「新的一章」，作者得马上
+   * 改。「＋ 添加章」照抄「＋ 添加节奏」，名字已经在框里敲好了——建完再把正文抬头打开成编辑态、
+   * 把光标从框里抢走，是让作者把刚敲的名字再确认一遍。所以 `onChapterCreate` 由调用点决定递不递。
    */
-  const createChapterIn = (volumeId: string | null) => {
-    const id = session.createChapter("新的一章", volumeId);
+  const createChapterIn = (volumeId: string | null, title: string): string => {
+    const id = session.createChapter(title, volumeId);
     setJustCreated({ id });
-    onChapterCreate?.(id);
+    return id;
   };
 
   return (
@@ -461,10 +614,9 @@ function StructureTree({
           dimmed ? "pointer-events-none opacity-35" : ""
         }`}
       >
-        <div>
-          <Kicker className="text-[#988d82]">作品结构</Kicker>
-          <div className="mt-1 text-[14px] font-medium text-[#4f4842]">卷与章</div>
-        </div>
+        {/* ~~小号 `Kicker`「作品结构」+ 底下一行「卷与章」~~ 作者 2026-09-14：「结构树顶部只留「作品
+            结构」四个字并放大；下面「卷与章」那行删掉。」 */}
+        <div className="text-[16px] font-semibold tracking-[0.04em] text-[#4f4842]">作品结构</div>
         {/*
           ~~新建章从前是树底下那一颗常驻按钮。作者 2026-09-09 实测把它挪到了这里
           （原话：「最后，删掉这里的新建章，取而代之使用目前左侧右上角的 + 按钮实现
@@ -529,7 +681,7 @@ function StructureTree({
                     〔＋〕」~~ 2026-09-12 那一颗成了「+ 新增卷」，这里改成自带一颗。 */}
                 <button
                   type="button"
-                  onClick={() => createChapterIn(null)}
+                  onClick={() => onChapterCreate?.(createChapterIn(null, "新的一章"))}
                   className="mt-1 w-full rounded-md border border-dashed border-[#cfc4b8] px-2 py-1.5 text-left text-[13px] text-[#645b53] transition hover:bg-white"
                 >
                   建第一章
@@ -561,35 +713,34 @@ function StructureTree({
                 dimmed ? "pointer-events-none opacity-35" : ""
               }`}
             >
-              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#d79a35]" />
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate text-[13px] font-semibold text-[#766b60]">
-                  {bucket.title}
+              {/*
+                ~~卷名左边那颗金色小圆点~~ 换成了折叠的 ► / ▼（作者 2026-09-14：「卷也要能折叠（和章
+                一样）」）。三角、卷名、纲目预览是**一颗按钮**：点哪儿都是折 / 开，一件事一个靶子
+                （component-guidelines「Putting a caret and its title in two separate buttons」）。三角
+                用 `Caret`——树上折叠的记号只有这一个；颜色留着原来那颗圆点的金色。
+              */}
+              <button
+                type="button"
+                aria-expanded={!foldedVolumes.has(bucket.key)}
+                onClick={() => toggleVolume(bucket.key)}
+                className="flex min-w-0 flex-1 items-center gap-2 self-stretch text-left"
+              >
+                <Caret open={!foldedVolumes.has(bucket.key)} className="text-[#d79a35]" />
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate text-[13px] font-semibold text-[#766b60]">
+                    {bucket.title}
+                  </span>
+                  <OutlinePreview outline={bucket.volume?.outline ?? ""} />
                 </span>
-                <OutlinePreview outline={bucket.volume?.outline ?? ""} />
-              </span>
+              </button>
               {/* 「未分卷」是一个虚构的分组、不是一个卷：它没有大纲，也就没有
                   「去改它的大纲」这个地方可以跳。这里判的是 `bucket.volume`，
                   不是标题里那三个字——真的卷也可以叫「未分卷」。 */}
               {/*
-                作者 2026-09-12：「在卷上最右侧添加+号，点击+号后在该卷结尾新增章节。原本的卷上
-                hover出现的跳转符号在+号右边」。所以这一行最右边是〔＋〕在左、↗ 在右，两颗都
-                常显；↗ 仍旧是这一行最后一个孩子、贴着右缘，卷、章两行 ↗ 的右缘对齐（上面
-                `pr-1` 那段）不受〔＋〕影响。
-
-                「未分卷」那一行**只在书里一个卷都没有时**挂〔＋〕（作者同一天：「一个卷都没有
-                时，章建进「未分卷」；有了卷以后只建进卷里。」）。判的是 `noVolumes`，不是标题。
+                ~~作者 2026-09-12：「在卷上最右侧添加+号，点击+号后在该卷结尾新增章节。……」~~ 作者
+                2026-09-14 把这颗〔＋〕删了：「删掉卷标题旁的新建章按钮。改成每卷末尾一行「+ 添加
+                章」」——见这一卷最后一章下面那一行。↗ 仍旧是这一行最后一个孩子、贴着右缘。
               */}
-              {(bucket.volume !== null || noVolumes) && (
-                <button
-                  type="button"
-                  aria-label={`在「${bucket.title}」末尾新建一章`}
-                  onClick={() => createChapterIn(bucket.volume?.id ?? null)}
-                  className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-[#b3a89c] transition hover:bg-white hover:text-[#9a5a00]"
-                >
-                  <Glyph name="plus" />
-                </button>
-              )}
               {bucket.volume !== null && (
                 <OutlineJump
                   scope="volume"
@@ -598,7 +749,8 @@ function StructureTree({
                 />
               )}
             </div>
-            {bucket.chapters.map((item) => {
+            {!foldedVolumes.has(bucket.key) &&
+              bucket.chapters.map((item) => {
               /**
                * 章那一行报的字数，和它底下节拍那一行报的，必须是同一份文本、同一把尺。
                *
@@ -631,7 +783,14 @@ function StructureTree({
                   >
                     <button
                       type="button"
+                      aria-expanded={
+                        item.id === currentChapterId ? beatsFoldedFor !== item.id : undefined
+                      }
                       onClick={() => {
+                        // 点当前章：收 / 开它的节拍（作者 2026-09-14）。点别的章：切过去，展开着。
+                        setBeatsFoldedFor((held) =>
+                          item.id === currentChapterId && held !== item.id ? item.id : null,
+                        );
                         session.setChapterId(item.id);
                         session.setParagraph(null);
                         session.setBeatId(null);
@@ -648,14 +807,21 @@ function StructureTree({
                        */
                       className="flex min-w-0 flex-1 items-center gap-2 self-stretch rounded-lg px-2.5 py-1 text-left"
                     >
+                      {/* ▼ 从 13px 收到 11px（作者 2026-09-14：「那个 ▼ 开关图标，小一到两号」）。只收
+                          ▼ 那一支：「·」本来就只是一个点，跟着收会淡得看不见。节拍收起来时换成 ►，
+                          同一个字号（见上面 `beatsFoldedFor`）。 */}
                       <span
-                        className={`text-[13px] ${
+                        className={
                           item.id === currentChapterId
-                            ? "text-[#b87819]"
-                            : "text-[#a79b8d]"
-                        }`}
+                            ? "text-[11px] text-[#b87819]"
+                            : "text-[13px] text-[#a79b8d]"
+                        }
                       >
-                        {item.id === currentChapterId ? CARET_OPEN : "·"}
+                        {item.id !== currentChapterId
+                          ? "·"
+                          : beatsFoldedFor === item.id
+                            ? CARET_CLOSED
+                            : CARET_OPEN}
                       </span>
                       {/* 编号与章名是两个 part，所以两个 span：编号走
                           等宽数字 + 字距，章名走正文字号。同一个 <span> 里
@@ -734,7 +900,7 @@ function StructureTree({
                       }}
                     />
                   </div>
-                  {chapter !== null && item.id === chapter.id && (
+                  {chapter !== null && item.id === chapter.id && beatsFoldedFor !== item.id && (
                     <div className="mb-2 ml-5 border-l border-[#d8cfc4] pl-2">
                       {chapter.beats.map((beat, beatIndex) => {
                         const active = session.beatId === beat.id;
@@ -940,82 +1106,35 @@ function StructureTree({
                           </div>
                         );
                       })}
-                      <div className="mt-1 flex w-full items-center gap-2 rounded-md border border-dashed border-[#cfc4b8] px-2 py-1.5 transition">
-                        <span className="w-2.5 text-center text-[14px] text-[#b29f89]">＋</span>
-                        <input
-                          aria-label="添加节奏"
-                          value={newBeatTitle}
-                          onChange={(event) => setNewBeatTitle(event.target.value)}
-                          onKeyDown={(event) => {
-                            if (event.key === "Enter") {
-                              event.preventDefault();
-                              addBeat();
-                            }
-                            if (event.key === "Escape") setNewBeatTitle("");
-                          }}
-                          placeholder="添加节奏"
-                          className="min-w-0 flex-1 bg-transparent font-mono text-[12px] text-[#6f655c] outline-none placeholder:text-[#aa9e92]"
-                        />
-                        <button
-                          type="button"
-                          aria-label="确认添加节奏"
-                          disabled={!beatAddable}
-                          onClick={addBeat}
-                          className={`${
-                            beatAddable ? "" : "invisible "
-                          }grid h-5 w-5 place-items-center rounded-md text-[14px] text-[#8e651f]`}
-                        >
-                          {/*
-                            从前没输入的时候这里印的是一根「—」。作者 2026-09-09 已经
-                            为侧栏字数裁过一次：「没有字数的时候不显示 -」——一根旁边
-                            没有任何字说明它在说什么的破折号，读不出意思。这一颗是同一
-                            件事：它旁边那个输入框是空的，破折号不比 ✓ 多说明任何东西。
-
-                            按钮本身不撤（撤了这一行会左右跳），改成**一直是 ✓**。
-
-                            ~~空的时候 `disabled` 淡着：能不能按看颜色和光标。~~ ~~同一天
-                            作者又往前推了一步：「当且仅当添加节奏hover，并且上方输入文
-                            字后，对勾符号才可见。」——所以四格里只有「悬停 + 有字」那
-                            一格看得见，其余三格 `invisible`。~~ 淡色那一条是被那一步带着
-                            作废的，这一半今天仍然成立：`disabled` 的时候它根本不显形，
-                            `disabled:text-` 是一条永远看不到的样式，撤掉了就别加回来。
-
-                            **2026-09-11 作者把悬停那一半推翻了**：「只要添加节拍这里有
-                            字，右侧就要显示对勾。去掉hover判断机制。」——四格塌成两格：
-                            **有字就看得见，没字就 `invisible`，悬停不管。** 这一行原来带
-                            着一个 `group` 类，只为让这里的 `group-hover:` 认得祖先；那一
-                            支拆掉之后它没有别的用户（这一行的子树里只有 ＋、输入框和这颗
-                            按钮），跟着一起撤了。
-
-                            **是 `invisible` 不是不渲染**——撤掉这颗按钮，这一行的宽度
-                            会跟着输入框里有没有字左右跳，那正是上面刚为「一直是 ✓」付
-                            过的学费。
-
-                            「有字」是 `beatAddable`（`newBeatTitle.trim() !== ""`），
-                            `disabled` 读的也是它——**同一句判断**：分成两句的话，敲三个
-                            空格就会有一颗看得见、按下去没反应的 ✓。
-
-                            ~~`visibility: hidden` 的元素不在 Tab 序里，所以藏起来的这几格
-                            键盘走不到这颗按钮（这一点和 `:230` 那颗删除按钮不同，那颗
-                            用的是 `opacity-0`，藏着还能聚焦）。加节奏于是全靠输入框里
-                            那一下回车，它自己有一条判据钉着。~~ 2026-09-11 之后这句不对
-                            了：有字的时候 ✓ 看得见、在 Tab 序里，键盘**走得到**它。没字
-                            的时候它仍是 `invisible`、不在 Tab 序里——但那时它本来就
-                            `disabled`，走到了也按不下去，没少一条路。输入框里那一下回车
-                            照旧是最短的那一条，它自己有一条判据钉着。
-
-                            `disabled` 留着不动，它不是装饰：**看不看得见是样式那一侧的
-                            事，能不能按是行为这一侧的事**，两侧各挡一次。哪天有人把上
-                            面那个三元条件改松了，这一句还在原地拦着。
-                          */}
-                          ✓
-                        </button>
-                      </div>
+                      <AddRowField
+                        label="添加节奏"
+                        placeholder="添加节奏"
+                        confirmLabel="确认添加节奏"
+                        onAdd={addBeat}
+                      />
                     </div>
                   )}
                 </div>
               );
             })}
+            {/*
+              每一卷末尾那一行「＋ 添加章」（作者 2026-09-14），和节拍底下那一行是同一个 `AddRowField`。
+              挂不挂照旧是 09-12 那一条：真的卷都挂；「未分卷」那一组**只在书里一个卷都没有时**挂
+              （「一个卷都没有时，章建进「未分卷」；有了卷以后只建进卷里。」）——判的是 `noVolumes`，
+              不是标题。卷折起来时它跟着这一卷的章一起收；`dimmed` 时和章那几行一起淡、一起点不着。
+            */}
+            {!foldedVolumes.has(bucket.key) && (bucket.volume !== null || noVolumes) && (
+              <div className={dimmed ? "pointer-events-none opacity-35" : ""}>
+                <AddRowField
+                  label={`在「${bucket.title}」末尾添加章`}
+                  placeholder="添加章"
+                  confirmLabel={`确认在「${bucket.title}」末尾添加章`}
+                  onAdd={(title) => {
+                    createChapterIn(bucket.volume?.id ?? null, title);
+                  }}
+                />
+              </div>
+            )}
           </div>
         ))}
         {/*
@@ -1029,6 +1148,8 @@ function StructureTree({
 
           2026-09-12 又挪了一次：抬头那一颗成了「+ 新增卷」，建章落到每一卷那一行最右边的
           〔＋〕上（书里还没有卷时是「未分卷」那一行、以及空书引导那颗「建第一章」）。
+
+          2026-09-14 再挪一次：卷那一行的〔＋〕撤了，改成每一卷末尾一行「＋ 添加章」。
         */}
       </div>
       {creatingVolume && (
@@ -1439,18 +1560,8 @@ function CollabTab({
     () => liveNowTimeId(session.planWork.timeNodes, session.nowTimeId),
     [session.planWork.timeNodes, session.nowTimeId],
   );
-  // 标签从**焦点**里查，不从光标那一章直接读。两边各算各的，焦点错了标签还是
-  // 对的——屏幕上说钉在第三章，实际钉在第一章，而两处都不会报错。
-  const pinned =
-    focus === null
-      ? undefined
-      : session.planWork.chapters.find((item) => item.id === focus.id);
-  // 印成「本条脉络钉在：X」一句话（`CollabThread` 的 `FocusBanner`），旁边没有号
-  // 那一格，所以 X 自己带号。名字为空时裸 `title` 会让这句话在冒号后面断掉。
-  const focusLabel =
-    pinned === undefined
-      ? "（未落在任何一章）"
-      : modelChapterLabel(session.planWork, pinned.id);
+  // ~~`focusLabel`：「本条脉络钉在：X」那一句的 X~~ —— 那个横幅作者 2026-09-14 删掉了，这里
+  // 跟着不再算它（见 `CollabThread` 里原来挂 `FocusBanner` 的那一处）。
   // 工具摘要里的 `{章节名}`。查的是**已加载的作品树**，所以显示的是「现在」的
   // 章节名——作者改过章名之后回看历史轮次看到的是新名字（`design.md` §4.3 记着
   // 这么做的代价，别当成 bug 去「修」）。
@@ -1657,7 +1768,6 @@ function CollabTab({
         onQuoteDismiss={() => session.requestSelection("dismiss")}
         onQuoteReveal={() => session.requestSelection("reveal")}
         focus={focus}
-        focusLabel={focusLabel}
         contextText={renderContextList(list)}
         nowTimeId={nowTimeId}
         lookupChapterName={lookupChapterName}
@@ -2571,9 +2681,13 @@ function ContextPanel({ list }: { list: ContextList }) {
   const [noting, setNoting] = useState<string | null>(null);
   const [adding, setAdding] = useState<AddSection | null>(null);
 
-  const touched =
-    Object.keys(session.contextOverrides).length +
-    session.contextAdditions.length;
+  // ~~两本账的总条数~~——换章不跟着变（作者 2026-09-14）。数的是这一份清单上动过的行，见
+  // `manualChangeCount` 头上。
+  const touched = manualChangeCount(
+    list,
+    session.contextOverrides,
+    session.contextAdditions,
+  );
 
   return (
     <>

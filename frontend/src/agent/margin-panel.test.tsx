@@ -199,14 +199,13 @@ async function askWithTool(toolCallName: string, args: Record<string, unknown>) 
 
 describe("页边协作接进 MarginPanel", () => {
   it("钉住的是光标所在那一章，换一章就是另一条脉络", async () => {
-    // 光看顶上那条横幅是不够的：横幅只要跟着章名走就变了，而**脉络**可能一直
-    // 是同一条。实测过——把焦点写死成第一章，只比横幅的那一版照样绿。所以这里
-    // 比的是真正送出去的 `x-agent-thread-id`，横幅只作为它的说明。
+    // 比的是真正送出去的 `x-agent-thread-id`。~~横幅只作为它的说明~~——「本条脉络钉在：X」
+    // 那个横幅作者 2026-09-14 删掉了，这一条从来就不靠它（「把焦点写死成第一章，只比横幅的
+    // 那一版照样绿」），拿掉的只是说明那一半。
     const sent = stubBackend();
     openWrite();
     goToChapter("青绫纸");
     await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
-    const firstLabel = screen.getByText(/本条脉络钉在/).textContent;
     await ask("一");
 
     // 这里原来先切到「正在参考」再切回来，为的是逼「协作」那一格重挂一次。折叠段落
@@ -220,12 +219,8 @@ describe("页边协作接进 MarginPanel", () => {
     expect(sent[0].headers["x-agent-thread-id"]).not.toBe(
       sent[1].headers["x-agent-thread-id"],
     );
-    // 横幅说的和真的钉住的是同一章。**连号一起钉**：这一句是「本条脉络钉在：X」，
-    // 一行字，旁边没有另画号的格子，所以 X 自己得带号。只写「名册」的话，把
-    // `focusLabel` 换回裸 `chapter.title` 这一条照样绿——「名册」是「第2章 名册」
-    // 的子串。
-    expect(firstLabel).toContain("第3章 青绫纸");
-    expect(screen.getByText(/本条脉络钉在/).textContent).toContain("第2章 名册");
+    // ~~横幅说的和真的钉住的是同一章（连号一起钉）~~ —— 横幅没了，只断它不回来。
+    expect(screen.queryByText(/本条脉络钉在/)).toBeNull();
   });
 
   it("送出去的清单和屏幕上那一段，一个字不差", async () => {

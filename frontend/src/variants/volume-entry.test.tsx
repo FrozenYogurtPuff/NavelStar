@@ -151,7 +151,7 @@ describe("「+ 新增卷」", () => {
  * CSS 规则都没有，`toBeVisible()` 对它们永远说「看得见」。所以问的是「这一格该带哪几个类」，
  * 理由同 `VariantAWrite.test.tsx`「添加节奏那颗 ✓」那一族。
  */
-describe("卷那一行：〔＋〕和 ↗ 常显，章那一行不动", () => {
+describe("卷那一行：↗ 常显，章那一行不动", () => {
   const volume = work.volumes[0];
   const classes = (element: HTMLElement) => element.className.split(/\s+/);
 
@@ -178,13 +178,17 @@ describe("卷那一行：〔＋〕和 ↗ 常显，章那一行不动", () => {
     expect(classes(jump)).toContain("group-hover:opacity-100");
   });
 
-  it("〔＋〕在 ↗ 的左边，↗ 仍是这一行最后一个、贴着右缘", () => {
+  /**
+   * ~~〔＋〕在 ↗ 的左边~~——作者 2026-09-14：「删掉卷标题旁的新建章按钮。改成每卷末尾一行「+ 添加
+   * 章」」。卷那一行上只剩折叠那一颗和 ↗，↗ 仍是最后一个、贴着右缘。
+   */
+  it("卷那一行上没有建章的按钮了，↗ 仍是这一行最后一个、贴着右缘", () => {
     openWrite();
     const row = volumeRow(volume.title);
-    const add = within(row).getByRole("button", { name: `在「${volume.title}」末尾新建一章` });
     const jump = within(row).getByRole("button", { name: `去故事计划改「${volume.title}」的卷纲` });
 
-    expect(add.compareDocumentPosition(jump) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(row).queryByRole("button", { name: /新建一章|添加章/ })).toBeNull();
+    expect(within(row).queryByRole("textbox")).toBeNull();
     expect(row.lastElementChild).toBe(jump);
   });
 });
@@ -206,11 +210,15 @@ describe("书里一个卷都没有时，「未分卷」那一行挂〔＋〕", (
     })),
   };
 
-  it("点它：建进「未分卷」、排在那一组的末尾", async () => {
+  it("在那一行建：建进「未分卷」、排在那一组的末尾", async () => {
     openWrite(noVolumes);
 
+    fireEvent.change(
+      within(structure()).getByRole("textbox", { name: "在「未分卷」末尾添加章" }),
+      { target: { value: "新的一章" } },
+    );
     fireEvent.click(
-      within(structure()).getByRole("button", { name: "在「未分卷」末尾新建一章" }),
+      within(structure()).getByRole("button", { name: "确认在「未分卷」末尾添加章" }),
     );
     await settleWrites();
 
@@ -218,5 +226,128 @@ describe("书里一个卷都没有时，「未分卷」那一行挂〔＋〕", (
     expect(sent).toHaveLength(1);
     expect(sent[0].body.volumeId).toBeNull();
     expect(sent[0].body.position).toBe(noVolumes.chapters.length);
+  });
+});
+
+/** 卷那一行上折 / 开的那一颗：三角、卷名、纲目预览是同一颗按钮。 */
+function foldOf(title: string): HTMLElement {
+  const fold = volumeRow(title).querySelector<HTMLElement>("button[aria-expanded]");
+  if (fold === null) throw new Error(`卷「${title}」那一行上没有折叠的按钮`);
+  return fold;
+}
+
+/**
+ * 作者 2026-09-14：「结构树：卷也要能折叠（和章一样）。」
+ *
+ * 默认全开；点卷名（和它左边那个三角是同一颗）收起这一卷的章连同末尾那一行「＋ 添加章」，再点一下
+ * 回来。卷那一行自己不走——收起来之后还得有地方点开它（component-guidelines「Removing an expanded
+ * item's own row … without checking that something else can fold it back」）。
+ */
+describe("卷能折叠", () => {
+  const [first, second] = work.volumes;
+  const chaptersOf = (id: string) => work.chapters.filter((chapter) => chapter.volumeId === id);
+  /**
+   * 那一章那一行在不在树上。认 `data-tree-row`（章 id），不认章名：章名在树上不止出现一处——卷纲、
+   * 章纲那一行预览里完全可以写着别的章的名字（样例书里「名册」就是）。
+   */
+  const shown = (chapterId: string) =>
+    structure().querySelector(`[data-tree-row="${chapterId}"]`) !== null;
+
+  it("点卷名：这一卷的章和「＋ 添加章」一起收起来，别的卷不动；再点一下回来", () => {
+    // 地基：两卷各有章，不然「别的卷不动」问不出来。
+    expect(chaptersOf(first.id).length).toBeGreaterThan(0);
+    expect(chaptersOf(second.id).length).toBeGreaterThan(0);
+    openWrite();
+    const fold = foldOf(first.title);
+    expect(fold).toHaveAttribute("aria-expanded", "true");
+    expect(fold.querySelector("[data-caret]")).toHaveAttribute("data-caret", "open");
+    for (const chapter of chaptersOf(first.id)) expect(shown(chapter.id)).toBe(true);
+
+    fireEvent.click(fold);
+
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    expect(fold.querySelector("[data-caret]")).toHaveAttribute("data-caret", "closed");
+    for (const chapter of chaptersOf(first.id)) expect(shown(chapter.id)).toBe(false);
+    expect(
+      within(structure()).queryByRole("textbox", { name: `在「${first.title}」末尾添加章` }),
+    ).toBeNull();
+    for (const chapter of chaptersOf(second.id)) expect(shown(chapter.id)).toBe(true);
+    // 卷那一行还在，↗ 也在。
+    expect(
+      within(volumeRow(first.title)).getByRole("button", {
+        name: `去故事计划改「${first.title}」的卷纲`,
+      }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(fold);
+
+    expect(fold).toHaveAttribute("aria-expanded", "true");
+    for (const chapter of chaptersOf(first.id)) expect(shown(chapter.id)).toBe(true);
+  });
+});
+
+/**
+ * 作者 2026-09-14：「改成每卷末尾一行「+ 添加章」，交互照抄「+ 添加节奏」：点上去输入章名，有字时右侧
+ * 出现 ✓，点 ✓ 建新章。」调度：「复用添加节奏那套，不要另写一份。」
+ *
+ * 判据钉 class 的理由同 `VariantAWrite.test.tsx`「添加节奏那颗 ✓」那一族：jsdom 不跑 Tailwind，
+ * `invisible` 在这里没有 CSS，`toBeVisible()` 对它永远说「看得见」。
+ */
+describe("每卷末尾那一行「＋ 添加章」：照抄「＋ 添加节奏」", () => {
+  const volume = work.volumes[0];
+  const field = () =>
+    within(structure()).getByRole("textbox", { name: `在「${volume.title}」末尾添加章` });
+  const confirm = () =>
+    within(structure()).getByRole("button", { name: `确认在「${volume.title}」末尾添加章` });
+
+  it("没字（含全是空格）：✓ 藏着、按不下去；有字：看得见、按得下", () => {
+    openWrite();
+    expect(confirm().className.split(" ")).toContain("invisible");
+    expect(confirm()).toBeDisabled();
+
+    fireEvent.change(field(), { target: { value: "   " } });
+    expect(confirm().className.split(" ")).toContain("invisible");
+    expect(confirm()).toBeDisabled();
+
+    fireEvent.change(field(), { target: { value: "夜巡" } });
+    expect(confirm().className.split(" ")).not.toContain("invisible");
+    expect(confirm()).toBeEnabled();
+  });
+
+  it("点 ✓：在这一卷末尾建一章，名字是敲的那个，框清空", async () => {
+    openWrite();
+    fireEvent.change(field(), { target: { value: "夜巡" } });
+    fireEvent.click(confirm());
+    await settleWrites();
+
+    const sent = posts("/chapters");
+    expect(sent).toHaveLength(1);
+    expect(sent[0].body.volumeId).toBe(volume.id);
+    expect(sent[0].body.title).toBe("夜巡");
+    expect(field()).toHaveValue("");
+    expect(within(structure()).getByText("夜巡")).toBeInTheDocument();
+  });
+
+  it("回车等于点 ✓；空着回车什么都不建", async () => {
+    openWrite();
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await settleWrites();
+    expect(posts("/chapters")).toHaveLength(0);
+
+    fireEvent.change(field(), { target: { value: "夜巡" } });
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await settleWrites();
+    expect(posts("/chapters")).toHaveLength(1);
+  });
+
+  it("和节奏那一行是同一个东西：外框、输入框、✓ 的样子一模一样", () => {
+    openWrite();
+    const beatField = within(structure()).getByRole("textbox", { name: "添加节奏" });
+    const beatConfirm = within(structure()).getByRole("button", { name: "确认添加节奏" });
+
+    expect(field().className).toBe(beatField.className);
+    expect(field().parentElement?.className).toBe(beatField.parentElement?.className);
+    expect(confirm().className).toBe(beatConfirm.className);
+    expect(field()).toHaveAttribute("placeholder", "添加章");
   });
 });

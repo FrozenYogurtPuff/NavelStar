@@ -473,7 +473,11 @@ describe("协作底栏 · 摊开历史也还在", () => {
     await waitFor(() => expect(within(sidebar()).getByText("这一处再压一压。")).toBeVisible());
   });
 
-  it("C：摊开历史时侧边栏里只有历史——活脉络那几轮和「钉在哪一章」都不画", async () => {
+  /**
+   * ~~「钉在哪一章」也不画~~——那个「本条脉络钉在：」横幅作者 2026-09-14 整个删了，这一条里只剩活脉络
+   * 那几轮要断。
+   */
+  it("C：摊开历史时侧边栏里只有历史——活脉络那几轮都不画", async () => {
     stubBackend();
     openWrite();
     goToChapter("青绫纸");
@@ -481,12 +485,10 @@ describe("协作底栏 · 摊开历史也还在", () => {
     await ask("这一章还缺什么？");
     // 前提：这一轮真的画在活脉络里、看得见。不然下面那几句「看不见」是白断。
     await waitFor(() => expect(within(sidebar()).getByText("这一章还缺什么？")).toBeVisible());
-    expect(within(sidebar()).getByText(/本条脉络钉在/)).toBeVisible();
 
     await openHistory();
 
     expectNotDrawn(within(sidebar()).queryByText("这一章还缺什么？"));
-    expectNotDrawn(within(sidebar()).queryByText(/本条脉络钉在/));
     // 历史自己是看得见的。
     expect(row(/入司这一场再紧一点/)).toBeVisible();
   });

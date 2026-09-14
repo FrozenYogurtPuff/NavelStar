@@ -202,9 +202,14 @@ function coverTones(): string[] {
   );
 }
 
-async function exitFromMenu() {
-  fireEvent.click(screen.getByRole("button", { name: "作品菜单" }));
-  fireEvent.click(screen.getByRole("button", { name: EXIT_ACTION }));
+/**
+ * ~~从作品菜单里点「退出作品」~~——菜单里那一项作者 2026-09-14 删了，顶栏左边那颗「回到书架」是唯一
+ * 入口，走的是同一个 `beginExit`。所以下面「退出作品」那一族问的事一件没变，只换了按哪一颗。
+ */
+async function exitToShelf() {
+  fireEvent.click(
+    within(screen.getAllByRole("banner")[0]).getByRole("button", { name: "回到书架" }),
+  );
 }
 
 describe("启动", () => {
@@ -408,17 +413,37 @@ describe("退出作品", () => {
     await cardTitle();
     const before = calls.length;
 
-    await exitFromMenu();
+    await exitToShelf();
 
     expect(await screen.findByText(HOME_TITLE)).toBeInTheDocument();
     expect(calls.slice(before).filter(isWrite)).toEqual([]);
+  });
+
+  /**
+   * 作者 2026-09-14：「TopBar 左侧那个图标删掉，换成一个退出按钮（← 一类的图标），点了回到书架。」
+   * 走的是菜单里那一项同一个 `beginExit`（等保存那几条下面用菜单那条路钉着，这里只钉「这一颗也通」）。
+   * 同一处还钉「书名底下那一行包名没了」（作者同一天：「下面那行「xxx.navelstar」删掉」）。
+   */
+  it("顶栏左边那颗「回到书架」是唯一的退出入口：直接回主页；书名底下不再印包名", async () => {
+    stubBackend({ current: work.packageName });
+    openApp();
+    await cardTitle();
+    const topBar = screen.getAllByRole("banner")[0];
+    expect(within(topBar).queryByText(work.packageName)).toBeNull();
+    // 作品菜单里不再有「退出作品」（作者 2026-09-14：「「回到书架」按钮就是它的唯一入口」）。
+    fireEvent.click(within(topBar).getByRole("button", { name: "作品菜单" }));
+    expect(screen.queryByRole("button", { name: EXIT_ACTION })).toBeNull();
+
+    fireEvent.click(within(topBar).getByRole("button", { name: "回到书架" }));
+
+    expect(await screen.findByText(HOME_TITLE)).toBeInTheDocument();
   });
 
   it("退出之后刷新页面：打开的还是刚才那一本（后端的 lastPackage 没被清）", async () => {
     stubBackend({ current: work.packageName });
     const view = openApp();
     await cardTitle();
-    await exitFromMenu();
+    await exitToShelf();
     await screen.findByText(HOME_TITLE);
 
     // 刷新：整棵树卸掉重挂，从头读一次 /work。
@@ -435,7 +460,7 @@ describe("退出作品", () => {
     openApp();
     fireEvent.change(await cardTitle(), { target: { value: "沈砚之" } });
 
-    await exitFromMenu();
+    await exitToShelf();
 
     // 退出那一下把合并器推了出去：那一笔已经在飞，还没回来。
     await waitFor(() => expect(calls.some((call) => call.method === "PATCH")).toBe(true));
@@ -457,7 +482,7 @@ describe("退出作品", () => {
     openApp();
     fireEvent.change(await cardTitle(), { target: { value: "沈砚之" } });
 
-    await exitFromMenu();
+    await exitToShelf();
 
     expect(await screen.findByText(EXIT_BLOCKED)).toBeInTheDocument();
     expect(home()).toBeNull();
@@ -468,7 +493,7 @@ describe("退出作品", () => {
     expect(screen.queryByRole("button", { name: RETRY_SAVE_ACTION })).toBeNull();
 
     // 135：那一笔已经退回、作者也看见那句话了——再按一次就走，不关在书里（见 `leaveGate`）。
-    await exitFromMenu();
+    await exitToShelf();
     expect(await screen.findByText(HOME_TITLE)).toBeInTheDocument();
   });
 
@@ -487,7 +512,7 @@ describe("退出作品", () => {
     openApp("write");
     await typeIntoManuscript("又添了一句。");
 
-    await exitFromMenu();
+    await exitToShelf();
 
     const blocked = await blockedNotice(EXIT_BLOCKED);
     expect(home()).toBeNull();
@@ -499,7 +524,7 @@ describe("退出作品", () => {
     await waitFor(() => expect(screen.queryByText(EXIT_BLOCKED)).toBeNull());
     expect(home()).toBeNull();
 
-    await exitFromMenu();
+    await exitToShelf();
     expect(await screen.findByText(HOME_TITLE)).toBeInTheDocument();
   });
 
@@ -517,7 +542,7 @@ describe("退出作品", () => {
     openApp("write");
     await typeIntoManuscript("又添了一句。");
 
-    await exitFromMenu();
+    await exitToShelf();
     const blocked = await blockedNotice(EXIT_BLOCKED);
 
     const banner = document.getElementById("write-error-notice");

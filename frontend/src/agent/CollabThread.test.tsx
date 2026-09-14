@@ -283,7 +283,6 @@ function renderThread(
       <CollabThread
         focus={FOCUS}
         threadId={threadIdForFocus(FOCUS)}
-        focusLabel="第三章 · 雨夜"
         contextText={"【正在参考】\n- 设定卡 · 沈砚"}
         nowTimeId="t3"
         lookupChapterName={lookupChapterName}
@@ -462,10 +461,14 @@ describe("发起一轮之前，等写入真落盘了再发", () => {
 describe("焦点始终钉住可见", () => {
   beforeEach(() => stubBackend());
 
-  it("任何时候都说得出这条脉络钉在哪", async () => {
+  /**
+   * ~~任何时候都说得出这条脉络钉在哪~~——「本条脉络钉在：X」那个横幅作者 2026-09-14 点名删了：它说的
+   * 永远是光标所在那一章（`activeThreadFor` 只认章 id 对得上的钉子），正文抬头上已经写着。留下的是另
+   * 一半：钉住了就有输入框；再断一句横幅不回来。
+   */
+  it("钉住了就能说话；「本条脉络钉在：」那个横幅不在了", async () => {
     renderThread();
-    expect(screen.getByText(/本条脉络钉在/)).toBeInTheDocument();
-    expect(screen.getByText("第三章 · 雨夜")).toBeInTheDocument();
+    expect(screen.queryByText(/本条脉络钉在/)).toBeNull();
     await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
   });
 
@@ -631,8 +634,9 @@ describe("别处拟好的那句话进这条脉络", () => {
 
     expect(onFlushWrites).toHaveBeenCalledTimes(1);
     expect(onPendingAskSent).toHaveBeenCalledTimes(1);
-    // 前提：这一格确实在 `StrictMode` 里挂起来了，不是渲染成了空壳。
-    expect(screen.getByText("第三章 · 雨夜")).toBeInTheDocument();
+    // 前提：这一格确实在 `StrictMode` 里挂起来了，不是渲染成了空壳。~~认的是横幅上的章名~~
+    // （横幅 2026-09-14 删了），改认输入框。
+    expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument();
     // 恰好一条：不是两条（那是 `sentAskId` 那本账管的），也不是零条（零条曾经是
     // 这里的实况——第一遍那次 append 被 runtime 吞了，而账已经记上，没人补发）。
     expect(chats(calls)).toHaveLength(1);
@@ -697,8 +701,7 @@ describe("别处拟好的那句话进这条脉络", () => {
             key={mounting}
             focus={FOCUS}
             threadId={threadIdForFocus(FOCUS)}
-            focusLabel="第三章 · 雨夜"
-            contextText={"【正在参考】\n- 设定卡 · 沈砚"}
+                contextText={"【正在参考】\n- 设定卡 · 沈砚"}
             nowTimeId="t3"
             lookupChapterName={lookupChapterName}
             lookupTimePointTitle={lookupTimePointTitle}
@@ -1387,8 +1390,8 @@ describe("没配模型时优雅停用", () => {
     // 后端那句已经过时的话（它指的是两个环境变量）一个字都不许上屏。
     expect(screen.queryByText(STALE_MODEL_SENTENCE)).not.toBeInTheDocument();
     expect(document.body.textContent).not.toContain("NAVELSTAR_AGENT_MODEL");
-    // 不是空白也不是报错：焦点照样钉在那儿。
-    expect(screen.getByText("第三章 · 雨夜")).toBeInTheDocument();
+    // 不是空白也不是报错：~~焦点照样钉在那儿~~（那个横幅 2026-09-14 删了）去配的那条路在。
+    expect(screen.getByRole("button", { name: "去设置里配" })).toBeInTheDocument();
     expect(screen.queryByLabelText("对这一章说点什么")).not.toBeInTheDocument();
   });
 
@@ -1511,7 +1514,7 @@ describe("重开之后", () => {
       expect(screen.getByText("这条脉络的历史没能读回来")).toBeInTheDocument(),
     );
     // 「还没说过话」是另一句话，说错了作者会去找记录。
-    expect(screen.queryByText(/这条脉络还没有说过话/)).not.toBeInTheDocument();
+    expect(screen.queryByText("当前无协作记录")).not.toBeInTheDocument();
   });
 
   it("读不出来的那一轮明说，不画成一片空白", async () => {
@@ -1543,7 +1546,8 @@ describe("重开之后", () => {
   it("404 才是真的还没说过话", async () => {
     stubBackend({ stored: () => json(404, { detail: "Not Found" }) });
     renderThread();
-    await waitFor(() => expect(screen.getByText(/这条脉络还没有说过话/)).toBeInTheDocument());
+    // ~~「这条脉络还没有说过话。……」~~ 作者 2026-09-14：「太啰嗦」。
+    await waitFor(() => expect(screen.getByText("当前无协作记录")).toBeInTheDocument());
   });
 });
 

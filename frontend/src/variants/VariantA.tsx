@@ -32,7 +32,7 @@ import {
   manuscriptExportMessage,
 } from "../manuscriptExport";
 import { saveBlob } from "../packages/download";
-import { EXIT_ACTION, EXIT_BLOCKED, EXIT_SAVING, leaveGate, RETRY_SAVE_ACTION } from "../packages/library";
+import { EXIT_BLOCKED, EXIT_SAVING, leaveGate, RETRY_SAVE_ACTION } from "../packages/library";
 import { LeaveBlockedNotice, LeaveSavingOverlay } from "../packages/LeaveNotice";
 import { PackagePanel } from "../packages/PackagePanel";
 import { TRANSFER_TITLE } from "../packages/transfer";
@@ -691,19 +691,41 @@ function TopBar() {
       */}
       <div className="grid h-[68px] grid-cols-[1fr_auto_1fr] items-center px-6">
         <div className="flex items-center gap-3">
-          <div className="grid h-9 w-9 place-items-center rounded-xl bg-[#172c2a] text-[20px] text-[#f6e7b0] shadow-sm">
-            <Glyph name="book" />
-          </div>
-          <div>
-            {/* 书名点一下就能改（AC2）。**常驻**——岔路 C-甲 点名要避开的洞
-                就是「起名只在向导里，非空包改不了名」。空包的结构树里摆的是同
-                一个控件，不是它的复制品。 */}
-            <WorkTitleField className="font-serif text-[19px] font-semibold tracking-tight text-[#273331]" inputClassName="w-[220px] border-b border-[#c9bcae] font-serif text-[19px] font-semibold tracking-tight text-[#273331]" />
-            {/* 「本机项目 · 」那个前缀作者 2026-09-09 点名去掉了，包名留着。这个
-                `<div>` 不能跟着删：它撑着左块的下半截，删了书名在 68px 里的垂直位置
-                会往下掉一截。 */}
-            <div className="mt-0.5 text-[12px] text-[#8d8277]">{session.planWork.packageName}</div>
-          </div>
+          {/*
+            ~~左边那一格是个装饰：深底方块里一个 ▥（`book`）。~~ 作者 2026-09-14：「TopBar 左侧那个
+            图标删掉，换成一个退出按钮（← 一类的图标），点了回到书架。」
+
+            走的是~~作品菜单里「退出作品」~~那一条 `beginExit`：先把合并器推出去，等保存落了地才走，
+            保存失败就停在这本书里（理由写在 `beginExit` 上面）。另写一条直接 `exitWork()` 的路，就是
+            带着没存上的字退出。~~菜单里那一项没撤——作者只说换掉这个图标。~~ 作者 2026-09-14 又把菜单
+            里那一项删了：「「回到书架」按钮就是它的唯一入口」。
+
+            ~~白底带框的方块~~ 作者同一天：「去掉边框，和头栏融为一体（悬停可以有轻微反馈，但静止时不要
+            框）」——静止时没有框、没有底、没有阴影，悬停铺一层页签那一条的浅底。
+
+            可访问名是「回到书架」。~~不是 `EXIT_ACTION`：两处同名……~~ 菜单那一项撤了之后不再撞名；名字
+            留着，它说的是按下去去哪儿。`exitWork` 是 `null`（外面没挂书架，比如单独挂 `VariantA` 的测试）
+            时没有地方可回，这一格不画。
+          */}
+          {exitWork !== null && (
+            <button
+              type="button"
+              aria-label="回到书架"
+              title="退出作品，回到书架"
+              onClick={beginExit}
+              className="grid h-9 w-9 shrink-0 place-items-center rounded-xl text-[18px] text-[#5c554e] transition hover:bg-[#f0ece6] hover:text-[#172c2a]"
+            >
+              <Glyph name="back" />
+            </button>
+          )}
+          {/* 书名点一下就能改（AC2）。**常驻**——岔路 C-甲 点名要避开的洞
+              就是「起名只在向导里，非空包改不了名」。空包的结构树里摆的是同
+              一个控件，不是它的复制品。
+
+              ~~书名底下那一行包名（`xxx.navelstar`）~~ 作者 2026-09-14 点名删掉，书名同时放大、
+              垂直居中。从前那一行不能删的理由是「它撑着左块的下半截」——现在左块只剩一行，外层
+              `items-center` 把它摆在 68px 的正中，那条理由跟着没了。 */}
+          <WorkTitleField className="font-serif text-[22px] font-semibold leading-tight tracking-tight text-[#273331]" inputClassName="w-[260px] border-b border-[#c9bcae] font-serif text-[22px] font-semibold leading-tight tracking-tight text-[#273331]" />
         </div>
         <nav className="flex items-center gap-1 rounded-xl bg-[#f0ece6] p-1">
           {nav.map((item) => (
@@ -793,21 +815,8 @@ function TopBar() {
                     的时候它本来就在遮罩底下；关掉之后作者回到的正是他点下去的那一行。
                     `focus()` 一句是补浏览器的差：Safari 点按钮不给它焦点。 */}
                 <button type="button" onClick={(event) => { event.currentTarget.focus(); setSettingsOpen(true); }} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="settings" />项目设置</button>
-                {/* 最后一项、隔一条线：它不改这部作品的任何东西，是把这一部合上。名字不叫「切换
-                    作品」——切换在「作品包」里，那边保存没完成是拦着，这边是等着。 */}
-                {exitWork !== null && (
-                  <>
-                    <Rule className="my-1" />
-                    <button
-                      type="button"
-                      onClick={beginExit}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"
-                    >
-                      <Glyph name="back" />
-                      {EXIT_ACTION}
-                    </button>
-                  </>
-                )}
+                {/* ~~最后一项、隔一条线：「退出作品」~~ 作者 2026-09-14 删了：「「回到书架」按钮就是它的
+                    唯一入口」——见顶栏左边那一颗，同一个 `beginExit`。 */}
               </div>
             )}
           </div>

@@ -172,7 +172,6 @@ function renderBoth() {
       <CollabThread
         focus={FOCUS}
         threadId={threadIdForFocus(FOCUS)}
-        focusLabel="第三章 · 雨夜"
         contextText={"【正在参考】\n- 设定卡 · 沈砚"}
         nowTimeId={null}
         lookupChapterName={() => null}
@@ -206,11 +205,12 @@ describe("D-2b 配好模型之后，对话面板当场活过来", () => {
     expect(screen.queryByLabelText("对这一章说点什么")).toBeNull();
 
     /*
-      「不重挂」得是可断言的，不能只靠「我没写 rerender」。这个节点是
-      `FocusBanner` 里那个写着章名的 `<span>`：重挂（换 `key`、上层换 `key` 把整棵
+      「不重挂」得是可断言的，不能只靠「我没写 rerender」。这个节点是~~
+      `FocusBanner` 里那个写着章名的 `<span>`~~（横幅作者 2026-09-14 删了）这一格最外
+      那一层 `data-testid="collab-thread"`：重挂（换 `key`、上层换 `key` 把整棵
       子树扔掉重建）会换掉这个 DOM 节点，重渲染不会。最后再比一次同一个引用。
     */
-    const banner = screen.getByText("第三章 · 雨夜");
+    const thread = screen.getByTestId("collab-thread");
 
     configureAModel();
     await waitFor(() => expect(screen.getByText("已保存。")).toBeInTheDocument());
@@ -221,7 +221,7 @@ describe("D-2b 配好模型之后，对话面板当场活过来", () => {
     expect(screen.queryByText(MODEL_NOT_CONFIGURED_SENTENCE)).toBeNull();
 
     // 同一个节点，没被换掉：中间没有重挂，也没有整页刷新。
-    expect(screen.getByText("第三章 · 雨夜")).toBe(banner);
+    expect(screen.getByTestId("collab-thread")).toBe(thread);
   });
 
   it("恢复之后「去设置里配」那个入口也跟着走了", async () => {

@@ -18,6 +18,7 @@ import type { Chapter, PlanNode, Work } from "../types";
 import { storedThreadWithProposals } from "../test-setup";
 import { UNSAVED_BEFORE_ASK } from "../agent/CollabThread";
 import { RETRY_SAVE_ACTION } from "../packages/library";
+import { CARET_CLOSED, CARET_OPEN } from "../ui";
 import { recordScrolls, restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 
@@ -381,6 +382,67 @@ describe("字数 · 没有字数就不出现那一格", () => {
 });
 
 // ---------------------------------------------------------------------------
+// 章那一行的 ▼：收起 / 展开节拍
+// ---------------------------------------------------------------------------
+
+/**
+ * 作者 2026-09-14：「结构树里章旁边的 ▼ 开关，点了收不起节拍。要能点一下收起、再点展开。」
+ *
+ * **本来就坏，不是 fe-feedback-01 把 ▼ 改小弄坏的**：那一次只动了 ▼ 的字号；HEAD（bef9f08）里章那
+ * 一行点下去只切章，节拍只看「是不是当前章」，从来没有收起这回事（`ui.tsx` 的 `CARET_OPEN` 头上当
+ * 时写着它「not a fold mark」）。
+ *
+ * 变异：`StructureTree` 里节拍那一块的条件去掉 `beatsFoldedFor !== item.id`（= 回到 HEAD 的形态）
+ * → 第一下点完节拍还在，这一条红。
+ */
+describe("章那一行的 ▼：点一下收起节拍，再点展开", () => {
+  const structure = () => screen.getAllByRole("complementary")[0];
+  const currentRow = () => {
+    const found = within(structure()).getByText("青绫纸").closest("button");
+    if (found === null) throw new Error("「青绫纸」那一行不在一颗按钮里");
+    return found;
+  };
+  const beatControls = () =>
+    within(structure()).queryAllByRole("button", { name: /^更改节拍「/ });
+  const addBeatField = () => within(structure()).queryByRole("textbox", { name: "添加节奏" });
+
+  it("点当前章那一行：节拍收起、▼ 变 ►；再点一下回来——章一直是这一章", () => {
+    openWrite();
+    // 地基：光标在青绫纸，它底下有节拍。
+    expect(beatControls().length).toBeGreaterThan(0);
+    expect(currentRow()).toHaveAttribute("aria-expanded", "true");
+    expect(currentRow().textContent).toContain(CARET_OPEN);
+
+    fireEvent.click(currentRow());
+
+    expect(beatControls()).toHaveLength(0);
+    expect(addBeatField()).toBeNull();
+    expect(currentRow()).toHaveAttribute("aria-expanded", "false");
+    expect(currentRow().textContent).toContain(CARET_CLOSED);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("青绫纸");
+
+    fireEvent.click(currentRow());
+
+    expect(beatControls().length).toBeGreaterThan(0);
+    expect(addBeatField()).not.toBeNull();
+    expect(currentRow()).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("收着切到别的章：那一章是展开的；切回来也是展开的", () => {
+    openWrite();
+    fireEvent.click(currentRow());
+    expect(addBeatField()).toBeNull();
+
+    goToChapter("入司");
+    expect(addBeatField()).not.toBeNull();
+
+    goToChapter("青绫纸");
+    expect(addBeatField()).not.toBeNull();
+    expect(currentRow()).toHaveAttribute("aria-expanded", "true");
+  });
+});
+
+// ---------------------------------------------------------------------------
 // 添加节奏那颗 ✓ 什么时候看得见
 // ---------------------------------------------------------------------------
 
@@ -719,25 +781,23 @@ describe("正文抬头 · 标题点一下就地改名", () => {
   });
 
   /**
-   * 作者原话的最后一句：「在点击右上角 + 按钮后，左侧栏自动滚动到最后，此时已经
-   * 添加了新的章节槽位。此时正文章节部分标题区域focus，可以更改标题。」
+   * ~~作者原话的最后一句：「在点击右上角 + 按钮后，左侧栏自动滚动到最后，此时已经
+   * 添加了新的章节槽位。此时正文章节部分标题区域focus，可以更改标题。」~~（2026-09-09；
+   * 09-12 跟着挪到卷上那颗〔＋〕）
    *
-   * 2026-09-12 起建章的那一颗挪到了卷那一行最右边（抬头那颗成了「+ 新增卷」），这句话的后半
-   * 句照旧成立、跟着挪：前半句（树滚过去）由「抬头那颗是「+ 新增卷」」那一族钉；这一条钉后半
-   * 句：**不用再点一下标题**，建完手就在标题上，直接打字就是新名字。
+   * 作者 2026-09-14 把入口换成每一卷末尾那一行「＋ 添加章」，交互照抄「＋ 添加节奏」：名字在框
+   * 里就敲好了。所以这一条反过来钉：建完**不**再把正文标题打开成编辑态、不把光标从框里抢走，抬头
+   * 直接就是敲的那个名字。空书引导那颗「建第一章」建出来叫「新的一章」，那一颗仍旧打开标题（见
+   * `createChapterIn` 头上那一段）。
    */
-  it("卷上那颗〔＋〕建完一章，正文标题当场是编辑态而且拿到了焦点", async () => {
+  it("「＋ 添加章」建完一章：抬头就是敲的名字，标题不进编辑态", async () => {
     openWrite();
-    const structure = screen.getAllByRole("complementary")[0];
 
-    fireEvent.click(
-      within(structure).getByRole("button", { name: `在「${work.volumes[0].title}」末尾新建一章` }),
-    );
+    addChapterIn(work.volumes[0].title, "夜巡");
     await settleWrites();
 
-    const field = titleField();
-    expect(field).toHaveValue("新的一章");
-    expect(document.activeElement).toBe(field);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("夜巡");
+    expect(screen.queryByRole("textbox", { name: "章标题" })).toBeNull();
   });
 });
 
@@ -1984,6 +2044,33 @@ describe("上下文清单 · 稀疏覆盖", () => {
     expect(screen.getByRole("button", { name: "重置上下文清单" })).toBeDisabled();
   });
 
+  /**
+   * 作者 2026-09-14：「右栏上下文面板「已手动改动 N 处」换章后不更新，停在旧章的数。」
+   *
+   * 数的是**这一份清单上**动过的行（`session.tsx` 的 `manualChangeCount`），不是两本账的总条数：在
+   * 第三章勾掉一个只有第三章清单上才有的计划节点，切到第一章，那一行不在清单上，顶上就该回到「基于
+   * 当前选区自动计算」；切回来，那一处还在——账换章不清（上面「keeps a tick the same way」钉着）。
+   *
+   * 变异：`ContextPanel` 的 `touched` 换回 `Object.keys(overrides).length + additions.length`
+   * → 切到第一章那一步还说「已手动改动 1 处」，这一条红。
+   */
+  it("「已手动改动 N 处」跟着换章走：数的是这一章清单上动过的行", () => {
+    openWrite();
+    const node = "北衙旧案 · 2 核心诡计 · 青绫辨伪";
+    fireEvent.click(screen.getByLabelText(`选中 ${node}`));
+    expect(screen.getByText("已手动改动 1 处")).toBeInTheDocument();
+
+    goToChapter("入司");
+    // 地基：那一行确实不在第一章的清单上——不然这一条问的不是这件事。
+    expect(screen.queryByRole("group", { name: node })).toBeNull();
+    expect(screen.getByText("基于当前选区自动计算")).toBeInTheDocument();
+    expect(screen.queryByText(/已手动改动/)).toBeNull();
+
+    goToChapter("青绫纸");
+    expect(screen.getByLabelText(`选中 ${node}`)).not.toBeChecked();
+    expect(screen.getByText("已手动改动 1 处")).toBeInTheDocument();
+  });
+
   it("drops a hand-added entry on reset too", () => {
     openWrite();
     goToChapter("入司");
@@ -2247,24 +2334,39 @@ const workWithLooseChapters: Work = {
   ],
 };
 
-/** 卷那一行最右边那颗〔＋〕。可访问名里带着卷名：一行一颗，认的就是这一卷。 */
-function addChapterIn(title: string) {
+/**
+ * ~~卷那一行最右边那颗〔＋〕~~——2026-09-14 起是这一卷末尾那一行「＋ 添加章」（作者：「删掉卷标题
+ * 旁的新建章按钮。改成每卷末尾一行「+ 添加章」」）。可访问名里带着卷名：一卷一行，认的就是这一卷。
+ */
+function addChapterField(title: string) {
   const structure = screen.getAllByRole("complementary")[0];
-  return within(structure).getByRole("button", { name: `在「${title}」末尾新建一章` });
+  return within(structure).getByRole("textbox", { name: `在「${title}」末尾添加章` });
 }
 
-describe("卷上那颗〔＋〕：在这一卷末尾建章", () => {
+/**
+ * 在那一行里敲名字、按 ✓。名字默认敲「新的一章」——下面几条问的是落点和号，名字照旧用从前那颗
+ * 〔＋〕写死的那一个，断言不必跟着改。
+ */
+function addChapterIn(title: string, name = "新的一章") {
+  const structure = screen.getAllByRole("complementary")[0];
+  fireEvent.change(addChapterField(title), { target: { value: name } });
+  fireEvent.click(
+    within(structure).getByRole("button", { name: `确认在「${title}」末尾添加章` }),
+  );
+}
+
+describe("每卷末尾那一行「＋ 添加章」：在这一卷末尾建章", () => {
   const first = work.volumes[0];
   const inFirst = work.chapters.filter((chapter) => chapter.volumeId === first.id);
 
-  it("点第一卷的〔＋〕，落在第一卷的末尾——不是全书最后一桶，也不是这一卷开头", async () => {
+  it("在第一卷末尾那一行建章，落在第一卷的末尾——不是全书最后一桶，也不是这一卷开头", async () => {
     // 地基：样例书有两卷，第一卷不是最后一桶，而且第一卷里不止一章——不然「末尾」和
     // 「开头」分不开。
     expect(work.volumes.length).toBeGreaterThanOrEqual(2);
     expect(inFirst.length).toBeGreaterThan(1);
     openWrite();
 
-    fireEvent.click(addChapterIn(first.title));
+    addChapterIn(first.title);
     await settleWrites();
 
     const sent = chapterCreations();
@@ -2279,7 +2381,7 @@ describe("卷上那颗〔＋〕：在这一卷末尾建章", () => {
    * 有卷的时候，「未分卷」那一行**不挂**〔＋〕：作者「有了卷以后只建进卷里」。卷外那两章照旧
    * 在那一桶里、照旧点得到——拿走的只是往那一桶里再建一章的入口。
    */
-  it("书里有卷时，「未分卷」那一行不挂〔＋〕", () => {
+  it("书里有卷时，「未分卷」那一组末尾不挂「＋ 添加章」", () => {
     render(
       <SessionProvider work={workWithLooseChapters} initialSurface="write">
         <VariantA />
@@ -2289,10 +2391,10 @@ describe("卷上那颗〔＋〕：在这一卷末尾建章", () => {
 
     expect(within(structure).getByText("未分卷")).toBeInTheDocument();
     expect(
-      within(structure).queryByRole("button", { name: "在「未分卷」末尾新建一章" }),
+      within(structure).queryByRole("textbox", { name: "在「未分卷」末尾添加章" }),
     ).toBeNull();
-    // 真的卷那两行都挂着。
-    for (const volume of work.volumes) expect(addChapterIn(volume.title)).toBeInTheDocument();
+    // 真的卷那两卷都挂着。
+    for (const volume of work.volumes) expect(addChapterField(volume.title)).toBeInTheDocument();
   });
 
   /**
@@ -2311,7 +2413,7 @@ describe("卷上那颗〔＋〕：在这一卷末尾建章", () => {
       paper: chapterNumber("认纸"),
     };
 
-    fireEvent.click(addChapterIn(first.title));
+    addChapterIn(first.title);
     await settleWrites();
 
     // 新的一章接在卷一最后那一章后面。
@@ -2341,23 +2443,25 @@ describe("卷上那颗〔＋〕：在这一卷末尾建章", () => {
  *     再是全书最后，「滚到底」不再对），而且**只在「刚建了」这一下滚**。
  */
 describe("抬头那颗是「+ 新增卷」", () => {
-  it("抬头那一行上是「+ 新增卷」，侧栏里没有叫「新建章」的按钮", () => {
+  it("抬头那一行上是「作品结构」和「+ 新增卷」，「卷与章」那行没了，侧栏里没有叫「新建章」的按钮", () => {
     openWrite();
     const structure = screen.getAllByRole("complementary")[0];
 
     const buttons = within(structure).getAllByRole("button", { name: "+ 新增卷" });
     expect(buttons).toHaveLength(1);
-    // 认「在抬头那一行上」，不认 class：那一行上还站着「卷与章」。
-    expect(buttons[0].parentElement?.textContent).toContain("卷与章");
+    // 认「在抬头那一行上」，不认 class：~~那一行上还站着「卷与章」~~ 那一行上只剩「作品结构」四个
+    // 字（作者 2026-09-14：「结构树顶部只留「作品结构」四个字并放大；下面「卷与章」那行删掉」）。
+    expect(buttons[0].parentElement?.textContent).toContain("作品结构");
+    expect(within(structure).queryByText("卷与章")).toBeNull();
     expect(within(structure).queryAllByRole("button", { name: /新建章/ })).toHaveLength(0);
   });
 
-  it("卷上〔＋〕建完之后，树把新的那一行滚到正中，而且只滚了树那一个容器", async () => {
+  it("「＋ 添加章」建完之后，树把新的那一行滚到正中，而且只滚了树那一个容器", async () => {
     const probe = recordScrolls();
     openWrite();
     const structure = screen.getAllByRole("complementary")[0];
 
-    fireEvent.click(addChapterIn(work.volumes[0].title));
+    addChapterIn(work.volumes[0].title);
     await settleWrites();
 
     // jsdom 没有排版，钉不了「滚到了第几像素」——真数字在浏览器里量。钉得住的是**写的是哪个
@@ -2369,8 +2473,8 @@ describe("抬头那颗是「+ 新增卷」", () => {
     const row = within(tree).getByText("新的一章").closest("[data-tree-row]");
     if (row === null) throw new Error("新的一章那一行不在树上");
     expect(probe.measured).toContain(row);
-    // 抬头（「卷与章」和「+ 新增卷」本身）在树**外面**：滚的要是整条侧栏，抬头会跟着走。
-    expect(tree.contains(within(structure).getByText("卷与章"))).toBe(false);
+    // 抬头（「作品结构」和「+ 新增卷」本身）在树**外面**：滚的要是整条侧栏，抬头会跟着走。
+    expect(tree.contains(within(structure).getByText("作品结构"))).toBe(false);
   });
 
   /**

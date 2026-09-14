@@ -4531,6 +4531,34 @@ export function applyContextOverrides(
 }
 
 /**
+ * 「已手动改动 N 处」的那个 N：**这一份清单上**被作者动过的行数。
+ *
+ * ~~从前数的是两本账的总条数（`overrides` 的键数 + `additions` 的条数）。~~ 两本账按条目 id
+ * 记、换章不清——换了章，两章都在的那一行改过的样子要跟过去（`VariantAWrite.test.tsx` 的
+ * 「keeps a tick the same way」钉着）。于是在第三章改了一行只有第三章才有的东西，切到第一章，
+ * 那一行根本不在清单上，顶上还说「已手动改动 1 处」。作者 2026-09-14：「换章后不更新，停在旧章
+ * 的数」。
+ *
+ * 所以从**算完的清单**里数：一行有覆盖、或是手动加进来的，算一处。账本身不动——切回第三章，
+ * 那一处照旧在、照旧数得到。纯函数，前端自己的事，后端不经手。
+ */
+export function manualChangeCount(
+  list: ContextList,
+  overrides: Record<string, ContextOverride>,
+  additions: readonly ContextAddition[],
+): number {
+  const added = new Set(additions.map((entry) => entry.id));
+  return list.sections.reduce(
+    (count, section) =>
+      count +
+      section.entries.filter(
+        (entry) => overrides[entry.id] !== undefined || added.has(entry.id),
+      ).length,
+    0,
+  );
+}
+
+/**
  * One automatic entry, as the author left it.
  *
  * A changed version choice goes back through `buildCardEntry` rather than being
