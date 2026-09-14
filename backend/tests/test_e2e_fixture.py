@@ -65,7 +65,9 @@ print(json.dumps({
 
 
 def test_e2e_fixture_registers_cards_without_the_composition_root(seeded: Path) -> None:
-    environment = {**os.environ, "PYTHONPATH": str(REPO_ROOT)}
+    inherited_pythonpath = os.environ.get("PYTHONPATH")
+    pythonpath = str(REPO_ROOT) if not inherited_pythonpath else os.pathsep.join((str(REPO_ROOT), inherited_pythonpath))
+    environment = {**os.environ, "PYTHONPATH": pythonpath}
     finished = subprocess.run(
         [sys.executable, "-c", CHILD, str(seeded)],
         cwd=REPO_ROOT, env=environment, capture_output=True, text=True, check=False,

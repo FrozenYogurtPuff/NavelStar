@@ -103,3 +103,14 @@ def test_reversal_routes_are_runtime_audited(seeded: Path) -> None:
         assert client.post(f"/change-items/{item_id}/revert").status_code == 200
     assert client.post("/change-items/missing/revert").status_code == 404
     assert client.post("/change-items/missing/restore-removed").status_code == 404
+    # Exercise the successful restore response shape so the runtime audit sees
+    # the declared 200 route, not only its error branch.
+    restore_item = append_item(seeded, thread_id="thread-a", round_id="round-a", kind="timePointRemove",
+        target={"timeNodeId": "t1"}, payload={}, rationale="restore", base={})
+    restore_adopted = client.patch(f"/change-items/{restore_item['id']}/status", json={"status": "adopted", "application": {
+        "kind": "timePointRemove", "targetId": "t1", "tombstoneId": created["tombstoneId"]
+    }})
+    assert restore_adopted.status_code == 200
+    restored_response = client.post(f"/change-items/{restore_item['id']}/restore-removed")
+    assert restored_response.status_code == 200
+    assert set(restored_response.json()) == {"revision", "restored"}
