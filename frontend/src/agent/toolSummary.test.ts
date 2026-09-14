@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { basisLine, basisLines, toolSummary } from "./toolSummary";
+import { basisLine, basisLines, basisSources, toolSummary } from "./toolSummary";
 // 合同正文，不是 fixture：仓库根 `contracts/` 下那一份由**后端生成**（它 introspect
 // pydantic-ai 的注册表），前后端读的是同一个文件。`?raw` 而非 JSON import —— tsconfig
 // 没开 resolveJsonModule，先例是 `model.test.ts` 读 `projection-golden.json` 那处。
@@ -3141,6 +3141,65 @@ describe("根据 · 提议不是根据", () => {
       提议照旧流进变更清单那一格（`proposedItemId` 那条路），这一块不碰它。
     */
     expect(basis(name, EVERY_PROPOSE_ARG)).toBeNull();
+  });
+});
+
+describe("参考了 · 拆开的「根据」（basisSources）", () => {
+  /** 一条工具调用：`basisSources` 比 `basisLines` 多要一个 `id`。 */
+  const call = (id: string, name: string, args: unknown, missed = false) => ({
+    id,
+    name,
+    args: JSON.stringify(args),
+    missed,
+  });
+
+  const sourcesOf = (tools: readonly { id: string; name: string; args: string; missed: boolean }[]) =>
+    basisSources(tools, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow);
+
+  const mixed = [
+    call("t1", "search_text", { keyword: "喝酒" }),
+    call("t2", "read_chapter", { chapter_id: "c1", paragraph_start: 11, paragraph_end: 12 }),
+    call("t3", "read_setting_card", { title_or_id: "k1" }),
+  ];
+
+  it("和 basisLines 是同一批行、同一个顺序", () => {
+    expect(sourcesOf(mixed).map((source) => source.line)).toEqual(
+      basisLines(mixed, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow),
+    );
+  });
+
+  it("卡那几支拆成名字和类别；章、搜索没有类别", () => {
+    expect(sourcesOf(mixed).map((source) => [source.main, source.kind])).toEqual([
+      ["搜索「喝酒」", null],
+      ["第三章 · 第 12 段", null],
+      ["沈砚", "设定卡"],
+    ]);
+  });
+
+  it("每一项指回它来自哪一次调用；重复的行留第一次那一次", () => {
+    expect(
+      sourcesOf([
+        call("t1", "read_chapter", { chapter_id: "c1" }),
+        call("t2", "read_setting_card", { title_or_id: "k1" }),
+        call("t3", "read_chapter", { chapter_id: "c1" }),
+      ]).map((source) => source.toolId),
+    ).toEqual(["t1", "t2"]);
+  });
+
+  it("查不到的那次、解不开的、提议都不进", () => {
+    expect(
+      sourcesOf([
+        call("t1", "read_setting_card", { title_or_id: "k1" }, true),
+        { id: "t2", name: "read_chapter", args: "{不是 JSON", missed: false },
+        call("t3", "propose_text_change", {
+          chapter_id: "c1",
+          anchored_text: "自斟自饮",
+          new_text: "他没有碰那只杯子。",
+          rationale: "对不上",
+        }),
+        call("t4", "read_chapter", { chapter_id: "c1" }),
+      ]).map((source) => source.toolId),
+    ).toEqual(["t4"]);
   });
 });
 

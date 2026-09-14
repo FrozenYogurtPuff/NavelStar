@@ -96,3 +96,216 @@ export function markClass(kind: DiffPart["kind"]): string {
       return "";
   }
 }
+
+// ---------------------------------------------------------------------------
+// 逐字还是上下对照
+// ---------------------------------------------------------------------------
+
+/**
+ * 改动卡上原文和改后怎么摆：逐字交错，还是上下对照。
+ *
+ * 作者 2026-09-14：「如果 diff 混乱到一定程度，字数交错太多，看不明白，就改回到上下比对显示：原文、
+ * 修改后。」他给的反例是「~~北衙与南~~两衙~~心照~~之间谁都不~~宣~~提的~~界限~~那条线」——删掉的字和
+ * 新字一个挨一个地挤在一起，读的人得在脑子里把两句话拆开再拼回去。
+ *
+ * 判据是一个纯函数，吃 `diffChars(原文, 改后)` 的结果，吐「逐字」或「对照」。它先在协作侧栏原型 D 上调好
+ * （作者在原型上看过），协作栏换成 D 的那一单把它搬到这里。
+ *
+ * - **改动处**：连续的非「same」片段算一处（相邻的删 + 增是同一处）。
+ * - **夹缝**：第一处和最后一处改动之间，那些保留下来的「same」片段（两头的不算：它们不夹着什么）。
+ *
+ * 纯追加、纯删除（整个 diff 只有增、或只有删）一律逐字（CONTROL 2026-09-14 定、同日修正）。交错是删和增
+ * 挤在一起才有的：只有一种颜色时，逐字显示就是「改后的句子 + 几块绿」或「原句 + 几块红」，照着读下去就是
+ * 一句话。其余的满足任一条就改成上下对照，否则保持逐字：
+ *
+ * 1. 改动处 ≥ `STACK_MIN_HUNKS`，且夹缝平均不到 `STACK_MAX_AVG_GAP` 个字；
+ * 2. 改动的字数（删 + 增）超过原文与改后总字数的 `STACK_CHANGED_RATIO`——一处改动里既有删又有增的（整句
+ *    换掉）也照样按这一条判；
+ * 3. 改动处 ≥ `STACK_HUNKS_ALWAYS`。
+ *
+ * 被推翻的第一版：「改动处 ≥ 2 才看判据二」。它挡住了原型样例里三段大段续写（因「新增的字比原文多」被翻成
+ * 对照），却也把整句换掉——一处改动、跟原句一个字都对不上——挡在了逐字：一长串删除线紧挨一长串新字，读的人
+ * 得自己找旧句在哪结束、新句从哪开始。该挡的是「只有一种颜色」，不是「只有一处」。
+ *
+ * 字数按码点数（`[...text].length`），和 `diffChars` 拆字的口径一样。
+ */
+export type DiffLayout = "inline" | "stacked";
+
+/**
+ * 判据一：至少这么多处改动。两处改动交错，读的人还能一眼对上；三处起，眼睛得在删和增之间来回跳。
+ * 作者那个反例是 4 处。
+ */
+export const STACK_MIN_HUNKS = 3;
+
+/**
+ * 判据一：夹缝平均不到这么多字。夹缝就是两处改动之间留下来的原字，它是读的人拼句子时的「锚」；
+ * 锚短到三个字以内（反例里是「衙」「谁都不」「的」，平均 1.7），就锚不住了。四个字以上的夹缝已经是
+ * 一个能自己读的词组，交错着也看得懂。
+ */
+export const STACK_MAX_AVG_GAP = 4;
+
+/**
+ * 判据二：改动的字数超过总字数的这个比例。过半就是「改掉的比留下的多」，逐字显示里删除线和新字占了
+ * 大半，保留下来的那点字撑不起一句话。
+ */
+export const STACK_CHANGED_RATIO = 0.5;
+
+/**
+ * 判据三：改动处到这么多，不管夹缝多宽都对照。六处改动的逐字显示，就算每处都隔得开，也已经是满屏
+ * 的红绿斑点，读的人找不到哪句是哪句。
+ */
+export const STACK_HUNKS_ALWAYS = 6;
+
+/** `diffChars` 结果的形状：判据要的几个数。单独导出，测试用它说明「只有哪一条成立」。 */
+export type DiffShape = {
+  /** 改动处的个数。 */
+  readonly hunks: number;
+  /** 夹缝各自的字数，按先后。 */
+  readonly gaps: readonly number[];
+  /** 删掉的字数。 */
+  readonly removed: number;
+  /** 新增的字数。 */
+  readonly added: number;
+  /** 改动的字数：删 + 增。 */
+  readonly changed: number;
+  /** 原文与改后的总字数：保留的字两边各算一次，再加上改动的。 */
+  readonly total: number;
+};
+
+const codePoints = (text: string) => [...text].length;
+
+export function diffShape(parts: readonly DiffPart[]): DiffShape {
+  let hunks = 0;
+  let removed = 0;
+  let added = 0;
+  let same = 0;
+  let inHunk = false;
+  /** 上一处改动之后攒下的保留字数；再遇到一处改动才算夹缝，走到头就扔掉。 */
+  let pendingGap: number | null = null;
+  const gaps: number[] = [];
+  for (const part of parts) {
+    const size = codePoints(part.text);
+    if (part.kind === "same") {
+      same += size;
+      if (inHunk) {
+        pendingGap = size;
+        inHunk = false;
+      } else if (pendingGap !== null) {
+        pendingGap += size;
+      }
+      continue;
+    }
+    if (part.kind === "removed") removed += size;
+    else added += size;
+    if (!inHunk) {
+      if (pendingGap !== null) {
+        gaps.push(pendingGap);
+        pendingGap = null;
+      }
+      hunks += 1;
+      inHunk = true;
+    }
+  }
+  const changed = removed + added;
+  return { hunks, gaps, removed, added, changed, total: 2 * same + changed };
+}
+
+export function diffLayout(parts: readonly DiffPart[]): DiffLayout {
+  const { hunks, gaps, removed, added, changed, total } = diffShape(parts);
+  // 纯追加、纯删除，以及一处都没改的：只有一种颜色（或没有颜色），一律逐字。
+  if (removed === 0 || added === 0) return "inline";
+  const averageGap =
+    gaps.length === 0 ? Number.POSITIVE_INFINITY : gaps.reduce((sum, gap) => sum + gap, 0) / gaps.length;
+  if (hunks >= STACK_MIN_HUNKS && averageGap < STACK_MAX_AVG_GAP) return "stacked";
+  if (changed > total * STACK_CHANGED_RATIO) return "stacked";
+  if (hunks >= STACK_HUNKS_ALWAYS) return "stacked";
+  return "inline";
+}
+
+// ---------------------------------------------------------------------------
+// 长改动
+// ---------------------------------------------------------------------------
+
+/**
+ * 长改动怎么显示（作者 2026-09-14 批准）。
+ *
+ * 作者问：「改正文如果修改了 500 多字呢，怎么显示？」原来的卡不折叠，500 多字的重写在 316px 里原文、
+ * 修改后各排 30 行上下，一张卡将近两屏。
+ *
+ * 一张改动卡要么是**长改动**（`isLongChange`：改动超过 `LONG_CHANGED_CHARS` 字，或排出来超过
+ * `LONG_LINES` 行），要么不是：
+ *
+ * - **不是**：整张原样显示，什么都不加。
+ * - **是**：限高——原文、修改后（逐字模式就是那一段）各露前 `CLAMP_SHOW_LINES` 行、末尾渐隐；顶上一行
+ *   字数摘要（`longChangeSummary`）；主按钮「在正文里看」和「展开全文」；逐字模式里没改的长段收成
+ *   「…未改 N 字…」（`foldUnchanged`），点一下原地展开。
+ *
+ * ~~第一版分三档：超过 10 行只限高，超过 12 行才给「在正文里看」。~~ CONTROL 2026-09-14：「约 10 行」「约
+ * 12 行」是写岔了，本意是一条线。中间那一档去掉，只留 12 行和 200 字两个界线。
+ *
+ * 「排出来几行」要在屏幕上量（同一段在不同宽度下行数不同），由改动卡量好了传进来；这里只管判。
+ * 字数按码点数，和 `diffChars` 拆字的口径一样。
+ */
+
+/** 长改动：改动的字数（删 + 增）超过这么多。 */
+export const LONG_CHANGED_CHARS = 200;
+
+/** 长改动：卡里的正文全部摊开排出来超过这么多行。 */
+export const LONG_LINES = 12;
+
+/** 长改动收起来时，每一段（原文、修改后；逐字模式就是那一段）露几行。 */
+export const CLAMP_SHOW_LINES = 4;
+
+/** 逐字模式里，每处改动前后各留几个没改的字当上下文。 */
+export const FOLD_CONTEXT = 12;
+
+/** 没改的一段，留完上下文之后还藏得下这么多字，才收起来——只省几个字的「…未改 5 字…」比原文还碍眼。 */
+export const FOLD_MIN_HIDDEN = 20;
+
+export function isLongChange({ changed, lines }: { changed: number; lines: number }): boolean {
+  return changed > LONG_CHANGED_CHARS || lines > LONG_LINES;
+}
+
+/** 收起来的一段没改的字：`text` 是藏起来的原字，点开就原样放回去。 */
+export type FoldedPart = { readonly kind: "folded"; readonly text: string; readonly chars: number };
+export type DiffPiece = DiffPart | FoldedPart;
+
+/**
+ * 逐字模式只留改动附近：没改的一段，靠着改动的那一边留 `FOLD_CONTEXT` 个字，其余收成一块。夹在两处改动
+ * 中间的两边都留；开头那段只留末尾（它后面才是改动），结尾那段只留开头。一处都没改的，原样。
+ *
+ * 收起来的原字都在 `FoldedPart.text` 里，拼回去和原来一字不差。
+ */
+export function foldUnchanged(parts: readonly DiffPart[]): DiffPiece[] {
+  if (parts.every((part) => part.kind === "same")) return [...parts];
+  const pieces: DiffPiece[] = [];
+  parts.forEach((part, index) => {
+    if (part.kind !== "same") {
+      pieces.push(part);
+      return;
+    }
+    const chars = [...part.text];
+    const keepHead = index === 0 ? 0 : FOLD_CONTEXT;
+    const keepTail = index === parts.length - 1 ? 0 : FOLD_CONTEXT;
+    const hidden = chars.length - keepHead - keepTail;
+    if (hidden < FOLD_MIN_HIDDEN) {
+      pieces.push(part);
+      return;
+    }
+    if (keepHead > 0) pieces.push({ kind: "same", text: chars.slice(0, keepHead).join("") });
+    pieces.push({ kind: "folded", text: chars.slice(keepHead, chars.length - keepTail).join(""), chars: hidden });
+    if (keepTail > 0) pieces.push({ kind: "same", text: chars.slice(chars.length - keepTail).join("") });
+  });
+  return pieces;
+}
+
+/**
+ * 长改动的卡顶上那一行：「改动 523 字 · 原文 480 字 → 修改后 610 字」；新建的没有原文，只说新增多少。
+ *
+ * 不叫 `changeSummary`：变更清单那一格里已经有一个（`agent/ChangeListPanel.tsx`，那一句是「删 N 字 · 增
+ * M 字」），两个同名的函数说的是两件事。
+ */
+export function longChangeSummary(before: string | null, after: string, changed: number): string {
+  if (before === null) return `新增 ${codePoints(after)} 字`;
+  return `改动 ${changed} 字 · 原文 ${codePoints(before)} 字 → 修改后 ${codePoints(after)} 字`;
+}

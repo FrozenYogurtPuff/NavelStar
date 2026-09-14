@@ -218,6 +218,45 @@ export function basisLine(
   lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount,
   nowTimeId: string | null,
 ): string | null {
+  return lineOf(
+    basisPart(
+      name,
+      rawArgs,
+      lookupChapterName,
+      lookupTimePointTitle,
+      lookupCardLabel,
+      lookupBeatTitle,
+      lookupPlanNodeDescendantCount,
+      nowTimeId,
+    ),
+  );
+}
+
+/**
+ * 「根据」那一行拆开的两半：`main` 是那一样东西叫什么，`kind` 是它是哪一类（`设定卡` / `计划节点` /
+ * `资料` / `设定卡 · 历次改动`）。章、时间轴、搜索、清单这几支没有类别，`kind` 是 `null`。
+ *
+ * 拼回一行的规矩只有一处（`lineOf`）：`沈砚（设定卡）`。`basisLine` / `basisLines` 印的字和拆开之前一个字
+ * 不差；拆开是为了协作栏的「参考了」标签（`basisSources`）能把类别画成名字后面一个小一号的字。
+ */
+type BasisPart = { readonly main: string; readonly kind: string | null };
+
+const lineOf = (part: BasisPart | null): string | null =>
+  part === null ? null : part.kind === null ? part.main : `${part.main}（${part.kind}）`;
+
+const plain = (main: string | null): BasisPart | null => (main === null ? null : { main, kind: null });
+
+/** `basisLine` 的本体，交回拆开的两半。参数与 `basisLine` 一模一样、顺序也一样，理由见那一段。 */
+function basisPart(
+  name: string,
+  rawArgs: unknown,
+  lookupChapterName: LookupChapterName,
+  lookupTimePointTitle: LookupTimePointTitle,
+  lookupCardLabel: LookupCardLabel,
+  _lookupBeatTitle: LookupBeatTitle,
+  _lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount,
+  nowTimeId: string | null,
+): BasisPart | null {
   if (!isDict(rawArgs)) return null;
 
   // 同 `toolSummary`：`now` 在进 switch 之前就换成真的时刻 id，一条规矩一个地方。
@@ -225,7 +264,7 @@ export function basisLine(
 
   switch (name) {
     case "read_chapter":
-      return chapterBasis(args, lookupChapterName);
+      return plain(chapterBasis(args, lookupChapterName));
     case "read_setting_card":
       return cardBasis(args, lookupCardLabel, "设定卡", SETTING_CARD_KINDS);
     case "read_card_versions":
@@ -235,14 +274,14 @@ export function basisLine(
     case "read_material":
       return cardBasis(args, lookupCardLabel, "资料", MATERIAL_KINDS);
     case "read_timeline":
-      return timelineBasis(args, lookupTimePointTitle);
+      return plain(timelineBasis(args, lookupTimePointTitle));
     case "search_text":
-      return searchBasis(args);
+      return plain(searchBasis(args));
     case "read_context_list":
       // 清单那一份**整份就是一样东西**，不按焦点拆：作者要核的是「这一轮送出去的
       // 是哪一份」，而那一份原文就摆在下面的抽屉里（`本轮上下文清单`），这一行只
       // 负责说它在场。焦点进这一行会和 `toolSummary` 那句重复，而且长得多。
-      return "本轮上下文清单";
+      return { main: "本轮上下文清单", kind: null };
     default:
       // 十二个 `propose_*` 和所有未登记的工具都落在这里。**这一支永远只返回 null。**
       return null;
@@ -311,16 +350,19 @@ function paragraphClause(first: number, last: number): string {
  *
  * `kinds` 是这一支认哪一族（见 `SETTING_CARD_KINDS` 那一段）。**四支各传各的，不许
  * 缺省**：缺省意味着「哪一族都认」，而那正是这一单要治的那个错位。
+ *
+ * 交回的是拆开的两半（名字、类别），拼成 `沈砚（设定卡）` 那一行是 `basisLine` 的事——协作栏的「参考了」标签
+ * 要把类别画成名字后面一个小一号的字（`basisSources`），不该从拼好的那一行里再用正则拆回去。
  */
 function cardBasis(
   args: Dict,
   lookupCardLabel: LookupCardLabel,
   kindWord: string,
   kinds: readonly CardKind[],
-): string | null {
+): BasisPart | null {
   const titleOrId = requiredString(args, "title_or_id");
   if (titleOrId === null) return null;
-  return `${cardLabel(titleOrId, lookupCardLabel, kinds)}（${kindWord}）`;
+  return { main: cardLabel(titleOrId, lookupCardLabel, kinds), kind: kindWord };
 }
 
 /**
@@ -402,18 +444,92 @@ export function basisLines<
   lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount,
   nowTimeId: string | null,
 ): string[] {
-  const lines: string[] = [];
-  for (const tool of tools) {
-    if (tool.missed) continue;
+  return collectBasis(
+    tools,
+    lookupChapterName,
+    lookupTimePointTitle,
+    lookupCardLabel,
+    lookupBeatTitle,
+    lookupPlanNodeDescendantCount,
+    nowTimeId,
+  ).map((entry) => entry.line);
+}
+
+/**
+ * 协作栏「参考了」那一排标签的一项：`basisLines` 同一行，拆开成名字和类别，再指回它来自哪一次调用（点标签
+ * 就是跳到「过程」里那一步，`toolId` 是那一步的锚）。
+ */
+export type BasisSource = {
+  /** 拼好的那一行，和 `basisLines` 印的字一模一样。 */
+  readonly line: string;
+  readonly main: string;
+  /** `设定卡` / `计划节点` / `资料` / `设定卡 · 历次改动`；章、时间轴、搜索、清单是 `null`。 */
+  readonly kind: string | null;
+  /** 这一项来自哪一次调用。重复的行只留第一次，`toolId` 也是第一次那一次的。 */
+  readonly toolId: string;
+};
+
+/**
+ * 同 `basisLines`，每一行拆开、带着来源。**两者走同一个 `collectBasis`**：五步闸门、去重、顺序只写一次，
+ * 同一轮在「根据」口径下说的东西，两边永远是同一批。
+ */
+export function basisSources<
+  T extends {
+    readonly id: string;
+    readonly name: string;
+    readonly args: string;
+    readonly missed: boolean;
+  },
+>(
+  tools: readonly T[],
+  lookupChapterName: LookupChapterName,
+  lookupTimePointTitle: LookupTimePointTitle,
+  lookupCardLabel: LookupCardLabel,
+  lookupBeatTitle: LookupBeatTitle,
+  lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount,
+  nowTimeId: string | null,
+): BasisSource[] {
+  return collectBasis(
+    tools,
+    lookupChapterName,
+    lookupTimePointTitle,
+    lookupCardLabel,
+    lookupBeatTitle,
+    lookupPlanNodeDescendantCount,
+    nowTimeId,
+  ).map((entry) => ({
+    line: entry.line,
+    main: entry.part.main,
+    kind: entry.part.kind,
+    toolId: tools[entry.index].id,
+  }));
+}
+
+/** `basisLines` 抬头那五步的本体。`index` 是那一行来自第几次调用。 */
+function collectBasis<
+  T extends { readonly name: string; readonly args: string; readonly missed: boolean },
+>(
+  tools: readonly T[],
+  lookupChapterName: LookupChapterName,
+  lookupTimePointTitle: LookupTimePointTitle,
+  lookupCardLabel: LookupCardLabel,
+  lookupBeatTitle: LookupBeatTitle,
+  lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount,
+  nowTimeId: string | null,
+): { line: string; part: BasisPart; index: number }[] {
+  const entries: { line: string; part: BasisPart; index: number }[] = [];
+  const seen = new Set<string>();
+  tools.forEach((tool, index) => {
+    if (tool.missed) return;
 
     let parsed: unknown;
     try {
       parsed = JSON.parse(tool.args);
     } catch {
-      continue;
+      return;
     }
 
-    const line = basisLine(
+    const part = basisPart(
       tool.name,
       parsed,
       lookupChapterName,
@@ -423,11 +539,13 @@ export function basisLines<
       lookupPlanNodeDescendantCount,
       nowTimeId,
     );
-    if (line === null) continue;
-    if (lines.includes(line)) continue;
-    lines.push(line);
-  }
-  return lines;
+    const line = lineOf(part);
+    if (part === null || line === null) return;
+    if (seen.has(line)) return;
+    seen.add(line);
+    entries.push({ line, part, index });
+  });
+  return entries;
 }
 
 function searchTextSummary(args: Dict): string | null {
