@@ -710,14 +710,23 @@ def check_draft(work: Mapping[str, Any], chapter_id: str, draft_text: str, at: s
     for match in re.finditer(r"[“\"](?P<body>[^”\"]+)[”\"]|[「](?P<jbody>[^」]+)[」]", draft_text):
         body = match.group("body") or match.group("jbody")
         if not re.match(r"(?:" + "|".join(re.escape(n) for n, _ in names if n) + r")[，。！？、…]+", body): continue
-        before = draft_text[max(0, match.start()-40):match.start()]
+        start = max(draft_text.rfind(x, 0, match.start()) for x in "。！？\n」”") + 1
+        before = draft_text[start:match.start()]
         speaker = None
-        for name, card in names:
-            if re.search(re.escape(name) + r"[^。！？\n]{0,8}(?:说|道|问|叫)", before): speaker = card
-        if speaker is None:
-            after = draft_text[match.end():match.end()+40]
-            for name, card in names:
-                if name in after: speaker = card; break
+        verbs = list(re.finditer(r"说|道|问|叫", before))
+        if verbs:
+            verb = verbs[-1]; clause = re.split(r"[,，；、：:]", before[:verb.start()])[-1]
+            candidates = [(m.start(), len(name), card) for name, card in names if name and (m := re.search(re.escape(name), clause))]
+            if not candidates: candidates = [(m.start(), len(name), card) for name, card in names if name and (m := re.search(re.escape(name), before[:verb.start()]))]
+            if candidates: speaker = min(candidates, key=lambda x: (x[0], -x[1]))[2]
+        else:
+            after_end = len(draft_text)
+            for marker in ('「', '“', '。', '！', '？'):
+                found = draft_text.find(marker, match.end())
+                if found >= 0: after_end = min(after_end, found)
+            after = draft_text[match.end():after_end]
+            candidates = [(m.start(), len(name), card) for name, card in names if name and (m := re.search(re.escape(name), after))]
+            if candidates: speaker = min(candidates, key=lambda x: (x[0], -x[1]))[2]
         if not speaker or str(speaker.get("id")) not in allowed: continue
         called = next((card for name, card in names if body.startswith(name)), None)
         if not called or str(called.get("id")) not in allowed: continue

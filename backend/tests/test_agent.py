@@ -1682,26 +1682,18 @@ def test_material_add_variant_groups_normalize_title_and_separate_titles(seeded:
 
 
 
-@pytest.fixture
-def address_check_work() -> dict[str, Any]:
-    return {"chapters": [{"id": "c3", "text": "正文"}], "concepts": [
-        {"id": "shen", "title": "沈砚", "aliases": [], "addressForms": [{"speakerCardId": "wu", "addresseeCardId": "shen", "form": "大人"}, {"speakerCardId": "shen", "addresseeCardId": "wu", "form": "伍长"}], "existsFrom": None, "existsUntil": None},
-        {"id": "wu", "title": "伍长", "aliases": [], "addressForms": [], "existsFrom": None, "existsUntil": None},
-    ]}
-
+@pytest.fixture(params=[False, True])
+def address_check_work(request: pytest.FixtureRequest) -> dict[str, Any]:
+    shen = {"id": "shen", "title": "沈砚", "aliases": [], "addressForms": [{"speakerCardId": "wu", "addresseeCardId": "shen", "form": "大人"}, {"speakerCardId": "shen", "addresseeCardId": "wu", "form": "伍长"}], "existsFrom": None, "existsUntil": None}
+    wu: dict[str, Any] = {"id": "wu", "title": "伍长", "aliases": [], "addressForms": [], "existsFrom": None, "existsUntil": None}
+    cheng: dict[str, Any] = {"id": "cheng", "title": "程录事", "aliases": [], "addressForms": [], "existsFrom": None, "existsUntil": None}
+    return {"chapters": [{"id": "c3", "text": "正文"}], "concepts": [cheng, wu, shen] if request.param else [shen, wu, cheng]}
 
 @pytest.mark.parametrize(("draft", "reports"), [
-    ("「大人。」值夜的伍长把灯笼又举高了一寸，「南市方向有火光……」", 0),
-    ("「报。」沈砚把信收进袖里，「先报火班，再报我。」", 0),
-    ("「沈砚。」值夜的伍长把灯笼又举高了一寸。", 1),
-    ("伍长低声说：“沈砚，……”", 1),
-    ("伍长说道：“沈砚，……”", 1),
-    ("伍长问：“沈砚，要不要报？”", 1),
-    ("沈砚说：“今天雨真大。”", 0),
-    ("「大人。」伍长说：「南市方向有火光。」", 0),
-    ("「沈砚。」伍长说：「南市方向有火光。」", 1),
-    ("雨停了，伍长说：“沈砚，……”", 1),
-    ("沈砚说：“伍长，今天雨真大。”", 0),
+    ("「大人。」值夜的伍长把灯笼又举高了一寸，「南市方向有火光……」", 0), ("「报。」沈砚把信收进袖里，「先报火班，再报我。」", 0),
+    ("「沈砚。」值夜的伍长把灯笼又举高了一寸。", 1), ("伍长低声说：“沈砚，……”", 1), ("伍长说道：“沈砚，……”", 1), ("伍长问：“沈砚，要不要报？”", 1),
+    ("沈砚说：“今天雨真大。”", 0), ("「大人。」伍长说：「南市方向有火光。」", 0), ("「沈砚。」伍长说：「南市方向有火光。」", 1), ("雨停了，伍长说：“沈砚，……”", 1), ("沈砚说：“伍长，今天雨真大。”", 0),
+    ("伍长对沈砚说：“沈砚，……”", 1), ("「沈砚。」伍长看了沈砚一眼。", 1), ("伍长说完就走了。程录事：“沈砚，快追。”", 0), ("「沈砚。」「伍长？」", 0), ("「伍长说：“沈砚来了没有？”」", 0), ("沈砚看着伍长，伍长低声说：“沈砚，……”", 1),
 ])
 def test_check_draft_address_forms_follow_dialogue_rules(address_check_work: dict[str, Any], draft: str, reports: int) -> None:
     result = agent_tools_module.check_draft(address_check_work, "c3", draft, at="origin")
