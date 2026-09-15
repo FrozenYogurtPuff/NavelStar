@@ -165,12 +165,37 @@ def _update_card_fields(
     package_path: str | Path, kind: CardKind, card_id: str, changes: dict[str, Any]
 ) -> dict[str, int]:
     columns = (
-        {"title": "title", "type": "type"}
+        {"title": "title", "type": "type", "aliases": "aliases_json", "addressForms": "address_forms_json"}
         if kind == "concept"
-        else {"aId": "a_id", "bId": "b_id", "type": "type", "directed": "directed"}
+        else {"aId": "a_id", "bId": "b_id", "type": "type", "directed": "directed", "aliases": "aliases_json"}
     )
+    if "aliases" in changes:
+        aliases = changes["aliases"]
+        if any(not isinstance(alias, str) or not alias.strip() for alias in aliases):
+            raise CardConstraintError("aliases must be non-empty strings")
+        changes["aliases"] = list(dict.fromkeys(alias.strip() for alias in aliases))
+    if "addressForms" in changes:
+        forms = changes["addressForms"]
+        with open_package(package_path) as conn:
+            for form in forms:
+                if not isinstance(form["form"], str) or not form["form"].strip():
+                    raise CardConstraintError("address form must be non-empty")
+                for key in ("speakerCardId", "addresseeCardId"):
+                    value = form[key]
+                    if value is not None:
+                        _require_concept(conn, value)
+        changes["addressForms"] = [form.model_dump(by_alias=False) if hasattr(form, "model_dump") else form for form in forms]
     assignments = [f"{column}=?" for key, column in columns.items() if key in changes]
-    values = [int(changes[key]) if key == "directed" else changes[key] for key in columns if key in changes]
+    values = []
+    for key in columns:
+        if key not in changes:
+            continue
+        value = changes[key]
+        if key in {"aliases", "addressForms"}:
+            value = json.dumps(value, ensure_ascii=False)
+        elif key == "directed":
+            value = int(value)
+        values.append(value)
     if not assignments:
         raise CardConstraintError("card update is empty")
     with _write_package(package_path) as conn:

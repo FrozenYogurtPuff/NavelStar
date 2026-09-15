@@ -1265,6 +1265,20 @@ export interface components {
             /** Note */
             note: string;
         };
+        /** AddressFormPatch */
+        AddressFormPatch: {
+            /** Speakercardid */
+            speakerCardId?: string | null;
+            /** Addresseecardid */
+            addresseeCardId?: string | null;
+            /** Form */
+            form: string;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+        };
         /** AgentRound */
         AgentRound: {
             /** Id */
@@ -1728,6 +1742,10 @@ export interface components {
             title?: string | null;
             /** Type */
             type?: string | null;
+            /** Aliases */
+            aliases?: string[] | null;
+            /** Addressforms */
+            addressForms?: components["schemas"]["AddressFormPatch"][] | null;
         };
         /** ContextItem */
         ContextItem: {
@@ -2186,6 +2204,8 @@ export interface components {
             type?: string | null;
             /** Directed */
             directed?: boolean | null;
+            /** Aliases */
+            aliases?: string[] | null;
         };
         /** Revision */
         Revision: {

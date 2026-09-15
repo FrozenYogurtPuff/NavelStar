@@ -307,9 +307,18 @@ class ConceptCreate(StrictRequest):
     description: str = ""
 
 
+class AddressFormPatch(StrictRequest):
+    speakerCardId: str | None = None
+    addresseeCardId: str | None = None
+    form: str
+    note: str = ""
+
+
 class ConceptPatch(StrictRequest):
     title: str | None = None
     type: str | None = None
+    aliases: list[str] | None = None
+    addressForms: list[AddressFormPatch] | None = None
 
 
 class RelationCreate(StrictRequest):
@@ -326,6 +335,7 @@ class RelationPatch(StrictRequest):
     bId: str | None = None
     type: str | None = None
     directed: bool | None = None
+    aliases: list[str] | None = None
 
 
 class CardTextBody(StrictRequest):
