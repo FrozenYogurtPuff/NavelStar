@@ -1488,3 +1488,34 @@ def test_find_style_examples_filters_stale_changed_hits_by_viewpoint(monkeypatch
     assert len(result["hits"]) == 1
     assert result["hits"][0]["position"] == "changed"
     assert "北衙" in result["hits"][0]["excerpt"]
+
+
+def test_writing_rule_proposal_stays_out_of_work_and_is_listed(seeded: Path) -> None:
+    from backend.storage import load_work
+    before = load_work(seeded)
+    deps = agent_module.AgentDeps(work=before, now_time_id="t1", focus={}, package=str(seeded), thread_id="wr", round_id="r1")
+    result = agent_module.propose_writing_rule_tool(cast(Any, SimpleNamespace(deps=deps)), "  守则一  ", "因为")
+    assert load_work(seeded) == before
+    assert result["item"]["kind"] == "writing_rule_add"
+    assert list_items(seeded)[0]["target"]["text"] == "守则一"
+
+
+def test_writing_rule_application_is_recorded_and_malformed_is_rejected(seeded: Path) -> None:
+    from backend.change_set import append_item
+    created = append_item(seeded, thread_id="wr", round_id="r1", kind="writing_rule_add", target={"ruleId": "r1", "text": "守则"}, payload={"ruleId": "r1", "text": "守则"}, rationale="r", base={"exists": False, "ruleId": "r1"})
+    client = TestClient(create_app(seeded))
+    bad = client.patch(f"/change-items/{created['id']}/status", json={"status": "adopted", "application": {"kind": "writing_rule_add", "ruleId": "r1"}})
+    assert bad.status_code == 422
+    good = client.patch(f"/change-items/{created['id']}/status", json={"status": "adopted", "application": {"kind": "writing_rule_add", "ruleId": "r1", "text": "守则"}})
+    assert good.status_code == 200
+    assert good.json()["status"] == "adopted"
+    assert good.json()["application"] == {"kind": "writing_rule_add", "ruleId": "r1", "text": "守则"}
+
+
+def test_identical_writing_rule_text_shares_variant_group(seeded: Path) -> None:
+    for round_id in ("r1", "r2"):
+        deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t1", focus={}, package=str(seeded), thread_id="wr", round_id=round_id)
+        agent_module.propose_writing_rule_tool(cast(Any, SimpleNamespace(deps=deps)), "守则", "因为")
+    items = list_items(seeded)
+    assert len(items) == 2
+    assert items[0]["variantGroup"] == items[1]["variantGroup"]
