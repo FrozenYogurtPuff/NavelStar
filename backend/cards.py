@@ -1,6 +1,7 @@
 """Persistence and shared temporal writes for concept and relation cards."""
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from collections.abc import Iterator
@@ -335,6 +336,8 @@ def _load_cards(conn: sqlite3.Connection) -> dict[str, Any]:
             "title": row["title"],
             "type": row["type"],
             "description": row["description"],
+            "aliases": json.loads(row["aliases_json"]),
+            "addressForms": json.loads(row["address_forms_json"]),
             "snapshots": snapshots.get(("concept", row["id"]), {}),
             "existsFrom": row["exists_from"],
             "existsUntil": row["exists_until"],
@@ -351,6 +354,7 @@ def _load_cards(conn: sqlite3.Connection) -> dict[str, Any]:
             "type": row["type"],
             "directed": bool(row["directed"]),
             "description": row["description"],
+            "aliases": json.loads(row["aliases_json"]),
             "snapshots": snapshots.get(("relation", row["id"]), {}),
             "existsFrom": row["exists_from"],
             "existsUntil": row["exists_until"],
