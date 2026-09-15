@@ -258,6 +258,8 @@ class ChangeItemView(ResponseModel):
     edited_by_author: bool
     status: Literal["pending", "adopted", "rejected", "superseded", "stale", "reverted"]
     application: dict[str, object] | None = None
+    adopted_at: str | None = None
+    reverted_at: str | None = None
 
 
 class MaskedApiKey(ResponseModel):
@@ -373,6 +375,52 @@ class DeletionResponse(RevisionResponse):
     deleted: list[str]
 
 
+class TombstoneView(ResponseModel):
+    id: str
+    kind: str
+    target_id: str
+    created_at: str
+    payload: dict[str, object]
+
+
+class RestoredSnapshot(ResponseModel):
+    card_id: str
+    card_kind: Literal["concept", "relation"]
+    time_point_id: str | None
+    text: str
+
+
+class RestoredTimeLink(ResponseModel):
+    kind: Literal["planNode", "textRef", "chapter"]
+    id: str
+    time_point_id: str | None
+
+
+class RestoredExistenceFields(ResponseModel):
+    exists_from: str | None = None
+    exists_until: str | None = None
+
+
+class RestoredExistence(ResponseModel):
+    card_kind: Literal["concept", "relation"]
+    id: str
+    fields: RestoredExistenceFields
+
+
+class RestoredRows(ResponseModel):
+    time_nodes: list[TimeNode]
+    plan_nodes: list[PlanNode]
+    relations: list[Relation]
+    snapshots: list[RestoredSnapshot]
+    time_links: list[RestoredTimeLink]
+    existence: list[RestoredExistence]
+
+
+class RestoreRemovedResponse(ResponseModel):
+    revision: int
+    restored: RestoredRows
+
+
 class Cleared(ResponseModel):
     plan_nodes: list[str]
     text_refs: list[str]
@@ -385,6 +433,15 @@ class Cleared(ResponseModel):
 
 class CascadeDeletionResponse(DeletionResponse):
     cleared: Cleared
+    tombstoneId: str | None = None
+
+
+class PlanDeletionResponse(DeletionResponse):
+    tombstoneId: str | None = None
+
+
+class RelationDeletionResponse(DeletionResponse):
+    tombstoneId: str | None = None
 
 
 class ChapterCleared(ResponseModel):

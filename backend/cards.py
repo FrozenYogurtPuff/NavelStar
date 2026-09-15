@@ -321,10 +321,15 @@ def concept_delete_impact(package_path: str | Path, concept_id: str) -> dict[str
 
 
 def delete_card(
-    package_path: str | Path, kind: CardKind, card_id: str
+    package_path: str | Path, kind: CardKind, card_id: str, *, tombstone: bool = False
 ) -> dict[str, Any]:
+    tombstone_id: str | None = None
+    tombstone_payload: dict[str, Any] | None = None
     with _write_package(package_path) as conn:
         _require_card(conn, kind, card_id)
+        if tombstone and kind == "relation":
+            from .tombstone import capture
+            tombstone_payload = capture(conn, "relationRemove", card_id)
         related = (
             [
                 row["id"]
@@ -344,7 +349,16 @@ def delete_card(
         )
         conn.execute(f"DELETE FROM {_table(kind)} WHERE id=?", (card_id,))
         revision = _bump_revision(conn)
-    return {"revision": revision, "deleted": [card_id, *related]}
+        if tombstone_payload is not None:
+            from .collab import _connect
+            from .tombstone import save
+            with _connect(package_path) as collab_conn:
+                tombstone_id = save(collab_conn, kind="relationRemove", target_id=card_id, payload=tombstone_payload)
+                collab_conn.commit()
+    result = {"revision": revision, "deleted": [card_id, *related]}
+    if tombstone_id is not None:
+        result["tombstoneId"] = tombstone_id
+    return result
 
 
 def _load_cards(conn: sqlite3.Connection) -> dict[str, Any]:

@@ -110,20 +110,14 @@ function goToChapter(shortTitle: string) {
 /**
  * 这一轮送出去的那一段清单原文，**从屏幕上读**。
  *
- * 原来读的是「预览实际上下文清单」那颗按钮摊开的 `<pre aria-label="实际送出内容">`。
- * 作者 2026-09-09 实测之后点名把那颗按钮删了（他的话：这一屏上「现在如果发会是什么」
- * 没人看），那扇窗户就没有了。剩下的这一扇更晚也更硬：**一轮发完之后**，「展开本轮
- * 明细 → 本轮上下文清单」摆的是那一轮真的送出去的那一份（`round.contextText`）。
- *
- * 认的是标题那一个节点再回到它的 `<section>`：同一块「本轮明细」里还并排着「agent
- * 调过的工具」，泛筛 `pre` 会两段一起捞到。
+ * 原来读的是「预览实际上下文清单」那颗按钮摊开的 `<pre aria-label="实际送出内容">`（作者 2026-09-09 删了那颗按钮），后来
+ * 读「展开本轮明细 → 本轮上下文清单」（作者 2026-09-15 删了那一块，D61）。现在是「过程」第 1 步「带上了这一轮的材料」
+ * 底下那一段：摆的是那一轮真的送出去的那一份（`round.contextText`）。有好几轮时取最后一轮。
  */
 function shownContextList(): string {
-  const heading = screen.getByRole("heading", { name: "本轮上下文清单" });
-  const block = heading.closest("section");
-  if (block === null) throw new Error("「本轮上下文清单」不在一个 section 里");
-  const body = block.querySelector("pre");
-  if (body === null) throw new Error("「本轮上下文清单」底下没有那一段原文");
+  const bodies = document.querySelectorAll<HTMLElement>('li[data-step-kind="context"] [data-step-description]');
+  const body = bodies[bodies.length - 1];
+  if (body === undefined) throw new Error("「过程」里没有带上的材料那一步");
   return body.textContent ?? "";
 }
 
@@ -155,21 +149,20 @@ async function ask(text: string) {
 }
 
 /**
- * 把屏幕上的工具块挨个点开。
+ * 把屏幕上每一轮都切到「过程」页签。
  *
- * 工具块默认是折叠的，折叠时标题只说得出**调了什么**（`工具 · 读取时间点`），
- * 摘要那一行要展开才在屏幕上。下面几条问的还是原来那件事——「这四个查表分别接上
- * 了没有」——只是读摘要之前先得把块打开。
+ * ~~把工具块挨个点开~~——协作栏换成原型 D 之后，工具调用那一步住在每一轮的「过程 · N 步」页签里，默认在
+ * 「回复」（`CollabRound`）。下面几条问的还是原来那件事——「这四个查表分别接上了没有」——只是读摘要之前先得
+ * 切过去。
  */
-async function openToolBlocks() {
+async function openProcessTabs() {
   await waitFor(() =>
-    expect(screen.getAllByRole("button", { name: /^工具 · / }).length).toBeGreaterThan(0),
+    expect(screen.getAllByRole("tab", { name: /^过程 · / }).length).toBeGreaterThan(0),
   );
-  for (const toggle of screen.getAllByRole("button", { name: /^工具 · / })) {
-    // 只点还关着的那些。无条件点的话「默认折叠」就被这九条一起守着了，而它们问的
-    // 不是那件事——那是 `CollabThread.test.tsx` 里判据 C-2 的活。这一句让默认哪天
-    // 换了，红的还是该红的那一条。
-    if (toggle.getAttribute("aria-expanded") === "false") fireEvent.click(toggle);
+  for (const tab of screen.getAllByRole("tab", { name: /^过程 · / })) {
+    // 只切还没切过去的那些。「默认在回复」归 `CollabThread.test.tsx` / `CollabRound.test.tsx` 守，这一句让默认
+    // 哪天换了，红的还是该红的那一条。
+    if (tab.getAttribute("aria-selected") !== "true") fireEvent.click(tab);
   }
 }
 
@@ -194,7 +187,7 @@ async function askWithTool(toolCallName: string, args: Record<string, unknown>) 
   goToChapter("青绫纸");
   await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
   await ask("这一处改一下。");
-  await openToolBlocks();
+  await openProcessTabs();
 }
 
 describe("页边协作接进 MarginPanel", () => {
@@ -228,7 +221,7 @@ describe("页边协作接进 MarginPanel", () => {
     // `renderContextList(list)`。照着它再拼一份，就变成了两份说法。
     //
     // 换了一扇窗户：原来读的是发送**之前**侧栏里那颗预览按钮摊开的一段，那颗按钮
-    // 作者点名删了。现在读的是发完之后「展开本轮明细」里那一段。问的还是同一件事。
+    // 作者点名删了。现在读的是发完之后「过程」第 1 步底下那一段（D61）。问的还是同一件事。
     //
     // **这一条咬不住 `params` 那个引用陷阱，别指望它。** 实测过：把
     // `CollabThread.tsx` 里那四行改回 `params.current = { … }`（agent 手里从此是挂载
@@ -248,7 +241,8 @@ describe("页边协作接进 MarginPanel", () => {
     const forwarded = JSON.parse(sent[0].body).forwardedProps.contextText;
     expect(forwarded.length).toBeGreaterThan(0);
 
-    fireEvent.click(screen.getByRole("button", { name: /^展开本轮明细/ }));
+    const processTabs = screen.getAllByRole("tab", { name: /^过程 · / });
+    fireEvent.click(processTabs[processTabs.length - 1]);
     expect(shownContextList()).toBe(forwarded);
 
     // 屏幕上那一段和请求体一致还不够：那两份都在「协作」那一格里，一起错了就一起绿。
@@ -300,7 +294,7 @@ describe("页边协作接进 MarginPanel", () => {
     goToChapter("青绫纸");
     await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
     await ask("那个时刻发生了什么？");
-    await openToolBlocks();
+    await openProcessTabs();
 
     await waitFor(() =>
       expect(screen.getByText(`读取时间点 · ${point.title}`)).toBeInTheDocument(),

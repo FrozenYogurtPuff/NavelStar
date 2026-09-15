@@ -1,0 +1,329 @@
+import { describe, expect, it } from "vitest";
+import {
+  diffChars,
+  diffLayout,
+  diffShape,
+  foldUnchanged,
+  isLongChange,
+  longChangeSummary,
+  STACK_CHANGED_RATIO,
+  STACK_HUNKS_ALWAYS,
+  STACK_MAX_AVG_GAP,
+  STACK_MIN_HUNKS,
+  type DiffPart,
+  type DiffPiece,
+} from "./diff";
+
+/*
+ * 改动卡的两条判据：逐字还是上下对照、多长算长改动。用例从协作侧栏原型 D 那两份测试搬来（作者在原型上
+ * 看过这些判据），原型里读 fixture 的那几条改成直接给原文 / 改后。
+ *
+ * 逐字 / 对照那三条判据各有一条「只有它成立」的用例：另外两条用 `diffShape` 的数明确算成不成立。这样把哪一个
+ * 阈值改错，红的就是那一条——而不是被另一条判据顺手接住、照样绿。
+ *
+ * 长改动的界线写的是作者批的那两个数（200 字、12 行），不是常量名：常量改错了，这里就对不上、就红——拿常量
+ * 名写，改错的常量会带着测试一起挪，照样绿。
+ */
+
+const same = (text: string): DiffPart => ({ text, kind: "same" });
+const removed = (text: string): DiffPart => ({ text, kind: "removed" });
+const added = (text: string): DiffPart => ({ text, kind: "added" });
+
+function average(values: readonly number[]): number {
+  return values.reduce((sum, value) => sum + value, 0) / values.length;
+}
+
+/** 这么多个互不相同的字（码点），拿来凑长度。 */
+const run = (count: number, from = 0x4e00) =>
+  Array.from({ length: count }, (_, index) => String.fromCodePoint(from + index)).join("");
+
+const textOf = (pieces: readonly DiffPiece[]) => pieces.map((piece) => piece.text).join("");
+
+describe("改动卡：逐字还是上下对照", () => {
+  it("作者给的反例 → 上下对照", () => {
+    const parts = diffChars("北衙与南衙心照谁都不宣的界限", "两衙之间谁都不提的那条线");
+    const shape = diffShape(parts);
+    // 4 处改动，夹缝「衙」「谁都不」「的」。
+    expect(shape.hunks).toBe(4);
+    expect(shape.gaps).toEqual([1, 3, 1]);
+    expect(diffLayout(parts)).toBe("stacked");
+  });
+
+  it("只换一个词 → 逐字", () => {
+    expect(diffLayout(diffChars("伍长应声下去。", "伍长应声退下。"))).toBe("inline");
+  });
+
+  it("两处改动隔得很远 → 逐字", () => {
+    const before = "沈砚说：今夜的雨一直没有停，廊下的灯也没有人去点，巡夜司里安静得只剩下铜铃。";
+    const after = before.replace("沈砚", "伍长").replace("铜铃", "风铃");
+    const parts = diffChars(before, after);
+    expect(diffShape(parts).hunks).toBe(2);
+    expect(diffLayout(parts)).toBe("inline");
+  });
+
+  it("改掉一半以上 → 上下对照（只有判据二成立）", () => {
+    const parts = [removed("今天天气"), added("明日"), same("很好的"), removed("日子"), added("恐有大雨将至")];
+    const shape = diffShape(parts);
+    expect(shape.hunks).toBeLessThan(STACK_MIN_HUNKS); // 判据一不成立
+    expect(shape.hunks).toBeLessThan(STACK_HUNKS_ALWAYS); // 判据三不成立
+    expect(shape.changed).toBeGreaterThan(shape.total * STACK_CHANGED_RATIO);
+    expect(diffLayout(parts)).toBe("stacked");
+  });
+
+  /**
+   * 判据二的界线：「超过一半」。上面那条改掉七成，阈值挪到六成照样绿，问不到界线在哪；这一对只有一处改动
+   * （判据一、三都不成立），字数写死：保留 4 字，总字数 = 2 × 4 + 改动字数。
+   */
+  it("改动正好一半 → 逐字；多一个字 → 上下对照", () => {
+    const half = diffShape([same("两衙之间"), removed("甲乙丙丁"), added("戊己庚辛")]);
+    expect([half.hunks, half.changed, half.total]).toEqual([1, 8, 16]);
+    expect(diffLayout([same("两衙之间"), removed("甲乙丙丁"), added("戊己庚辛")])).toBe("inline");
+
+    const overHalf = [same("两衙之间"), removed("甲乙丙丁"), added("戊己庚辛壬")];
+    const over = diffShape(overHalf);
+    expect([over.hunks, over.changed, over.total]).toEqual([1, 9, 17]);
+    expect(diffLayout(overHalf)).toBe("stacked");
+  });
+
+  /**
+   * 纯追加、纯删除一律逐字（CONTROL 2026-09-14 定、同日修正）：只有一种颜色，「原文 + 一块绿」一眼就看得
+   * 懂。这两条特意挑了新增 / 删掉的字**超过一半**的：不先把纯追加 / 纯删除放过去，判据二就会把它们翻成对照。
+   */
+  it("纯追加一大段 → 逐字", () => {
+    const parts = diffChars("火班先到", "火班先到，水车轧过青石，一路响到巷口");
+    const shape = diffShape(parts);
+    expect(shape.removed).toBe(0);
+    expect(shape.changed).toBeGreaterThan(shape.total * STACK_CHANGED_RATIO);
+    expect(diffLayout(parts)).toBe("inline");
+  });
+
+  it("纯删除一大段 → 逐字", () => {
+    // 删掉的字要**超过总字数的一半**（这里 14 / 22），不然判据二本来就不成立，这一条问不到「纯删除放过去」。
+    const parts = diffChars("火班先到，水车轧过青石，一路响到巷口", "火班先到");
+    const shape = diffShape(parts);
+    expect(shape.added).toBe(0);
+    expect(shape.changed).toBeGreaterThan(shape.total * STACK_CHANGED_RATIO);
+    expect(diffLayout(parts)).toBe("inline");
+  });
+
+  it("几处零散的纯插入挤在一起 → 还是逐字（「一律」连判据一也不看）", () => {
+    // 形状跟下面「只有判据一成立」那条一样，只是没有删：逐字显示就是改后的句子加三小块绿，照着读就是一句话。
+    const parts = [
+      same("开头很长的一段保留"),
+      added("甲"),
+      same("两字"),
+      added("丙"),
+      same("三个"),
+      added("戊"),
+      same("结尾也很长的一段"),
+    ];
+    const shape = diffShape(parts);
+    expect(shape.hunks).toBeGreaterThanOrEqual(STACK_MIN_HUNKS);
+    expect(average(shape.gaps)).toBeLessThan(STACK_MAX_AVG_GAP); // 判据一的形状成立
+    expect(shape.removed).toBe(0);
+    expect(diffLayout(parts)).toBe("inline");
+  });
+
+  it("整句换掉 → 上下对照（只有一处改动，但既删又增）", () => {
+    // 两句一个字都对不上，`diffChars` 给的是一整块删紧接一整块增：只有一处改动。被推翻的第一版拿「改动处
+    // ≥ 2」挡纯追加，把这一句也挡在了逐字（CONTROL 2026-09-14 修正）。
+    const parts = diffChars("北衙今晚无人值守", "巡夜司灯火通明");
+    const shape = diffShape(parts);
+    expect(shape.hunks).toBe(1);
+    expect(shape.removed).toBeGreaterThan(0);
+    expect(shape.added).toBeGreaterThan(0);
+    expect(diffLayout(parts)).toBe("stacked");
+  });
+
+  it("三处挤在一起、改得不多 → 上下对照（只有判据一成立）", () => {
+    const parts = [
+      same("开头很长的一段保留"),
+      removed("甲"),
+      added("乙"),
+      same("两字"),
+      removed("丙"),
+      added("丁"),
+      same("三个"),
+      removed("戊"),
+      added("己"),
+      same("结尾也很长的一段"),
+    ];
+    const shape = diffShape(parts);
+    expect(shape.hunks).toBe(3);
+    expect(average(shape.gaps)).toBeLessThan(STACK_MAX_AVG_GAP);
+    expect(shape.changed).toBeLessThanOrEqual(shape.total * STACK_CHANGED_RATIO); // 判据二不成立
+    expect(shape.hunks).toBeLessThan(STACK_HUNKS_ALWAYS); // 判据三不成立
+    expect(diffLayout(parts)).toBe("stacked");
+  });
+
+  it("六处改动、夹缝都够宽 → 上下对照（只有判据三成立）", () => {
+    const parts: DiffPart[] = [same("开头")];
+    for (let index = 0; index < 6; index += 1) {
+      if (index > 0) parts.push(same("中间四字"));
+      parts.push(removed("甲"), added("乙"));
+    }
+    parts.push(same("结尾"));
+    const shape = diffShape(parts);
+    expect(shape.hunks).toBe(6);
+    expect(average(shape.gaps)).toBeGreaterThanOrEqual(STACK_MAX_AVG_GAP); // 判据一不成立
+    expect(shape.changed).toBeLessThanOrEqual(shape.total * STACK_CHANGED_RATIO); // 判据二不成立
+    expect(diffLayout(parts)).toBe("stacked");
+  });
+
+  it("三处改动但夹缝都宽、改得也少 → 逐字", () => {
+    const parts = [
+      same("开头"),
+      removed("甲"),
+      added("乙"),
+      same("这里隔着很多个字"),
+      removed("丙"),
+      added("丁"),
+      same("这里也隔着很多字"),
+      removed("戊"),
+      added("己"),
+      same("结尾"),
+    ];
+    expect(diffLayout(parts)).toBe("inline");
+  });
+
+  it("原文和改后一样 → 逐字", () => {
+    expect(diffLayout(diffChars("一字不改", "一字不改"))).toBe("inline");
+  });
+
+  it("两头的保留字不算夹缝", () => {
+    const shape = diffShape([same("前面"), removed("甲"), added("乙"), same("后面")]);
+    expect(shape.gaps).toEqual([]);
+  });
+});
+
+describe("多长算长改动", () => {
+  it("改动 201 字，排出来只有 3 行 → 长", () => {
+    expect(isLongChange({ changed: 201, lines: 3 })).toBe(true);
+  });
+
+  it("改动正好 200 字 → 不长（界线本身不算）", () => {
+    expect(isLongChange({ changed: 200, lines: 3 })).toBe(false);
+  });
+
+  it("改得少，但排出来 13 行 → 长", () => {
+    expect(isLongChange({ changed: 20, lines: 13 })).toBe(true);
+  });
+
+  it("排出来正好 12 行 → 不长（界线本身不算）", () => {
+    expect(isLongChange({ changed: 20, lines: 12 })).toBe(false);
+  });
+
+  it("排出来 11 行 → 不长：没有「只限高」的中间档（CONTROL 2026-09-14）", () => {
+    expect(isLongChange({ changed: 20, lines: 11 })).toBe(false);
+  });
+});
+
+describe("逐字模式只留改动附近", () => {
+  it("纯追加、原文很长：原文收起来，只留紧挨着续写的 12 个字", () => {
+    const original = run(60);
+    const pieces = foldUnchanged([same(original), added("续写的一段")]);
+    expect(pieces).toEqual([
+      { kind: "folded", text: original.slice(0, 48), chars: 48 },
+      { kind: "same", text: original.slice(48) },
+      { kind: "added", text: "续写的一段" },
+    ]);
+  });
+
+  it("结尾那段没改的：只留开头 12 个字", () => {
+    const tail = run(60);
+    const pieces = foldUnchanged([removed("甲"), added("乙"), same(tail)]);
+    expect(pieces.slice(2)).toEqual([
+      { kind: "same", text: tail.slice(0, 12) },
+      { kind: "folded", text: tail.slice(12), chars: 48 },
+    ]);
+  });
+
+  it("夹在两处改动中间的：两边各留 12 个字", () => {
+    const middle = run(60);
+    const pieces = foldUnchanged([removed("甲"), same(middle), added("乙")]);
+    expect(pieces).toEqual([
+      { kind: "removed", text: "甲" },
+      { kind: "same", text: middle.slice(0, 12) },
+      { kind: "folded", text: middle.slice(12, 48), chars: 36 },
+      { kind: "same", text: middle.slice(48) },
+      { kind: "added", text: "乙" },
+    ]);
+  });
+
+  it("留完上下文还藏得下 20 字才收，19 字不收", () => {
+    const fold = foldUnchanged([removed("甲"), same(run(12 + 20 + 12)), added("乙")]);
+    expect(fold.some((piece) => piece.kind === "folded")).toBe(true);
+    const keep = foldUnchanged([removed("甲"), same(run(12 + 19 + 12)), added("乙")]);
+    expect(keep.some((piece) => piece.kind === "folded")).toBe(false);
+  });
+
+  it("收起来再拼回去，和原来一字不差（按码点切，不切坏生僻字）", () => {
+    const parts = [same(run(40, 0x20000)), removed("甲"), added("乙"), same(run(50, 0x20100))];
+    const pieces = foldUnchanged(parts);
+    expect(pieces.some((piece) => piece.kind === "folded")).toBe(true);
+    expect(textOf(pieces)).toBe(textOf(parts));
+  });
+
+  it("一处都没改的 → 原样", () => {
+    const parts = [same(run(80))];
+    expect(foldUnchanged(parts)).toEqual(parts);
+  });
+});
+
+describe("长改动的卡顶上那一行", () => {
+  it("改动字数 · 原文字数 → 修改后字数", () => {
+    expect(longChangeSummary(run(480), run(610), 523)).toBe("改动 523 字 · 原文 480 字 → 修改后 610 字");
+  });
+
+  it("新建的没有原文，只说新增多少", () => {
+    expect(longChangeSummary(null, run(35), 35)).toBe("新增 35 字");
+  });
+});
+
+/*
+ * 原型 D 的样例里、作者在原型上看过的那几张卡，原文 / 改后原样抄在这里，守的是「这几张卡在正式界面上还是
+ * 作者看过的那个样子」。
+ */
+const WHOLE_SENTENCE = {
+  before: "沈砚心里一遍遍问自己：该不该拆？",
+  after: "他把青绫纸翻过来，又翻回去，指腹压着封口没动。",
+};
+
+const LONG_REWRITE = {
+  before:
+    "雨是后半夜停的。先是檐角的水线断了，接着瓦沟里的水声也稀了下去，一滴，隔很久，又一滴，落在廊下那口积了半缸雨水的石缸里，声音圆而钝，像有人在很远的地方敲一只空碗。巡夜司的廊子很长，从东头的签房一直通到西头的档房，中间隔着七根柱子，每根柱子上挂一盏风灯，灯罩是入秋才新糊的纸，被雨气洇得发软，光也跟着软下来，只照得见柱脚那一小片青砖，再往外就是黑的。院子里的积水映着一点灯影，谁走过去都会把它踩碎，可今夜没有人走过去，签房里的人都睡了，只剩档房还亮着一盏灯。铜铃是在这时候响的。那串铃挂在档房的门楣上，平日里只有风大的时候才动，今夜一丝风也没有，它却自己响了两声，很轻，停一停，又响了一声，像是有人在门里头轻轻碰了它一下。沈砚没有回头。他站在第四根柱子和第五根柱子之间，背对着院子，面朝档房那扇关着的门，手里捏着那封信。信封是青绫纸的，角上已经湿了一块，颜色比别处深。他没有去擦，也没有把它收进袖子里，就那样拿着，好像拿的不是一封信，而是一件迟早要交还给谁的东西。他站的地方正好是两盏灯都照不到的空当，影子落在身后，拖得很长，一直拖到廊沿外面的雨水里。他就这样站了很久，久到石缸里的水声又滴了七八下，久到档房门楣上的铜铃不再响了，久到签房那边换班的伍长咳嗽了一声又走远，他才把信翻过来，看了一眼封口，又翻回去。",
+  after:
+    "雨是后半夜停的。瓦沟里的水声稀下去，一滴，隔很久，又一滴，落进廊下的石缸，像有人在很远的地方敲一只空碗。七盏风灯新糊了纸，被雨气洇得发软，只照得见柱脚那一小片青砖。档房门楣上的铜铃响了两声，停一停，又响了一声——今夜一丝风也没有。沈砚没有回头。他站在两盏灯都照不到的空当里，背对着院子，手里那封信是青绫纸的，角上湿了一块。签房那边换班的伍长咳嗽了一声，又走远了。他把信翻过来，看了一眼封口，又翻回去。",
+};
+
+const SOUTH_MARKET =
+  "南市那头的火是从一家纸铺烧起来的。火班到的时候，铺面已经塌了半边，剩下的半边还在烧，火舌从窗棂里一股一股往外舔，把对街的墙照得通红。围观的人站得很远，有人在喊水，有人在喊邻家的名字，更多的人什么也不喊，只是看。沈砚到的时候，水车刚轧过青石，一路响到巷口。他在巷口停下来，没有再往前走。";
+
+const LONG_CONTINUATION = {
+  before: SOUTH_MARKET,
+  after: `${SOUTH_MARKET}火是天快亮时才压住的。纸铺只剩一副焦黑的架子，地上的灰积了一寸来厚，风一过就卷起一层，扑在脸上还是热的。沈砚蹲下去，用刀鞘拨开灰堆的边，底下压着一角没有烧透的纸，颜色发青，边上有一道细细的暗纹。他见过这种纹路，就在他袖子里那封信的封口上。他没有把那角纸捡起来，只看了一会儿，又用刀鞘把灰拨回去，盖住了。身后伍长问他看见了什么。他站起来，拍掉衣摆上的灰，说没什么，是纸铺的纸。伍长没有再问。两个人一前一后往巷口走，天边这时才透出一点灰白，谁也没有回头去看那堆灰。`,
+};
+
+describe("原型样例里作者看过的那几张卡", () => {
+  it("整句换掉那一张：只有一处改动，自动对照", () => {
+    const parts = diffChars(WHOLE_SENTENCE.before, WHOLE_SENTENCE.after);
+    expect(diffShape(parts).hunks).toBe(1);
+    expect(diffLayout(parts)).toBe("stacked");
+  });
+
+  it("500 多字的重写：光看字数就是长改动，自动对照", () => {
+    expect([...LONG_REWRITE.before].length).toBeGreaterThan(500);
+    const parts = diffChars(LONG_REWRITE.before, LONG_REWRITE.after);
+    expect(isLongChange({ changed: diffShape(parts).changed, lines: 0 })).toBe(true);
+    expect(diffLayout(parts)).toBe("stacked");
+  });
+
+  it("大段续写：纯追加、逐字，也是长改动，原文收成「…未改 N 字…」", () => {
+    const parts = diffChars(LONG_CONTINUATION.before, LONG_CONTINUATION.after);
+    const shape = diffShape(parts);
+    expect(shape.removed).toBe(0);
+    expect(isLongChange({ changed: shape.changed, lines: 0 })).toBe(true);
+    expect(diffLayout(parts)).toBe("inline");
+    expect(foldUnchanged(parts)[0]?.kind).toBe("folded");
+  });
+});

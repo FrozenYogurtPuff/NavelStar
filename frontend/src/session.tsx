@@ -50,6 +50,8 @@ import {
   saveChapterText,
   saveChapterOutline,
   saveVolumeOutline,
+  restoreRemovedChange,
+  type RestoredRows,
   type BeatPatchBody,
   type ChapterClearedRefs,
   type ChapterDeleteImpact,
@@ -91,6 +93,10 @@ import {
   tensedCardById,
   timeDeleteAccount,
   timeSubtreeIds,
+  planSiblings,
+  timeSiblings,
+  withSiblingOrder,
+  withTimeOrderApplied,
   type StoryTime,
 } from "./model";
 import { defaultMoments } from "./pickers";
@@ -199,6 +205,14 @@ export type Session = {
    * 一次。
    */
   collabActivity: number;
+  /**
+   * 作者对一条提议做了决定的次数：应用落定、放弃落定、一起采纳的每一步（BU-F 起撤回也算）。和 `collabActivity`
+   * 同一个形状、同一条理由——单调计数，收话那一头只认「涨了」。
+   *
+   * 导航条的琥珀点靠它重读（B4，D25）：作者在卡上点了应用，那一轮的点要跟着灭，而这件事协作那一侧的活动计数一次
+   * 都不会报——那一侧只报 agent 的动静。
+   */
+  changeDecisionCount: number;
   /**
    * 这一章此刻正在说哪一条对话（作者 2026-09-12：「一章可有多条，手动开新的」）。
    *
@@ -336,6 +350,8 @@ export type Session = {
    * 知道。谁在听、听到了做什么，是听的那一头自己的事。
    */
   noteCollabActivity: () => void;
+  /** 作者刚对一条提议做了决定（决定已经记上）。见 `changeDecisionCount`。 */
+  noteChangeDecision: () => void;
   /**
    * 引用条的 ×（`"dismiss"`）或者点引用条（`"reveal"`）。`"dismiss"` 当场把会话上这一份选区
    * 清掉——引用条三页都挂，而正文只在创作页上；创作页再照现成那条路把正文里的原生选区也清掉。
@@ -444,7 +460,7 @@ export type Session = {
   ) => string;
   ensureChildAndDrill: (nodeId: string) => string;
   reorderPlanNode: (nodeId: string, targetSlot: number) => void;
-  deletePlanNode: (nodeId: string) => void;
+  deletePlanNode: (nodeId: string, option?: TombstoneWrite) => void;
   updateNode: (nodeId: string, patch: Partial<Pick<PlanNode, "title" | "body" | "timePointId">>) => void;
   addTextRef: (nodeId: string, span: NarrativeSpan) => string;
   updateTextRef: (nodeId: string, refId: string, patch: Partial<Pick<TextRef, "from" | "to" | "timePointId">>) => void;
@@ -489,7 +505,7 @@ export type Session = {
   updateTimeNode: (id: string, patch: Partial<Pick<TimeNode, "title" | "description">>) => void;
   relocateTimeNode: (id: string, targetParentId: string | null, targetPosition: number) => void;
   dissolveFolder: (id: string) => void;
-  deleteTimeNode: (id: string) => void;
+  deleteTimeNode: (id: string, option?: TombstoneWrite) => void;
 
   /**
    * Concepts and relations share one set of writes. `project()` exists once in
@@ -502,7 +518,13 @@ export type Session = {
   /** 末位那个 `id` 的理由与 `insertPlanNode` 一字不差。 */
   insertRelation: (aId: string, bId: string, id?: string) => string;
   updateRelation: (id: string, patch: Partial<Pick<Relation, "type" | "directed">>) => void;
-  deleteRelation: (id: string) => void;
+  deleteRelation: (id: string, option?: TombstoneWrite) => void;
+  /**
+   * 删除三类的撤回：经写入链发复原接口（D55），落定后把复原回来的东西放回作品。`onOutcome("restored")` 在放回之后说；
+   * 判定之后作品又被动过（后端 409 `already_modified`）是 `onOutcome("modified")`，不算保存失败。其余失败照写入链
+   * 的规矩挂横条，调用方看 `saveStatus`。
+   */
+  restoreRemoved: (itemId: string, onOutcome: (outcome: "restored" | "modified") => void) => void;
 
   /**
    * 资料 — the first slice that actually reached disk (parent design 3.4
@@ -622,6 +644,12 @@ type CardState = { concepts: Concept[]; relations: Relation[] };
  * `snapshots` 对象的话，一次本地编辑会顺手改掉那份「磁盘上的样子」，回滚就回
  * 到了它本来要撤销的那个值上。
  */
+/**
+ * 三类删除（时刻、计划节点、关系）可要墓碑——撤回用（BU-F，D54）。带上 `tombstone: true`，这一笔写落定、对账过了之后
+ * 把后端记下的墓碑 id 交给 `onTombstone`（回包里没有就是 `null`）。不传就和从前一模一样。
+ */
+export type TombstoneWrite = { tombstone?: boolean; onTombstone?: (tombstoneId: string | null) => void };
+
 const copyTensed = <T extends Tensed>(card: T): T => ({
   ...card,
   snapshots: { ...card.snapshots },
@@ -1099,6 +1127,7 @@ function SessionState({
   const [pendingAsk, setPendingAsk] = useState<PendingAskTarget | null>(null);
   const pendingAskSequenceRef = useRef(0);
   const [collabActivity, setCollabActivity] = useState(0);
+  const [changeDecisionCount, setChangeDecisionCount] = useState(0);
   const [threadPin, setThreadPin] = useState<ThreadPin | null>(null);
   const [collabRevealToken, setCollabRevealToken] = useState(0);
   // 这三个要身份稳定：`useResolveThreadPin` 把 `pinThreadIfUnpinned` 写在依赖里，身份一换
@@ -1203,6 +1232,9 @@ function SessionState({
    * nothing is blocked by it (parent design 3.2).
    */
   const [revision, setRevision] = useState(work.revision);
+  /** 写入链里「什么都没写」的那种收场要报一个 revision（撤回复原回 409 时，见 `restoreRemoved`）：报当下这一个。 */
+  const revisionRef = useRef(revision);
+  revisionRef.current = revision;
   const [writeError, setWriteError] = useState<string | null>(null);
   /**
    * 上面那句话配不配一颗「重试保存」。**链算的，这里只是接着**——和
@@ -1842,7 +1874,7 @@ function SessionState({
     });
   };
 
-  const deleteRelation = (id: string) => {
+  const deleteRelation = (id: string, option: TombstoneWrite = {}) => {
     // 同 `deleteConcept`：先把压在这张卡上的正文编辑发出去，再删。
     queue.flush();
     const name = cardLabel("relation", id);
@@ -1854,7 +1886,7 @@ function SessionState({
        * 就等于「有级联的对账、没级联的不对账」，而两者的响应是同一个形状。
        */
       send: async () => {
-        const result = await deleteRelationWrite(id);
+        const result = await deleteRelationWrite(id, { tombstone: option.tombstone });
         if (!result.ok) return result;
         if (result.deleted.length !== 1 || result.deleted[0] !== id) {
           return {
@@ -1865,6 +1897,7 @@ function SessionState({
             },
           };
         }
+        if (option.tombstone === true) option.onTombstone?.(result.tombstoneId ?? null);
         return { ok: true, revision: result.revision };
       },
       confirm: (held) => ({
@@ -2882,7 +2915,7 @@ function SessionState({
     });
   };
 
-  const deletePlanNode = (targetNodeId: string) => {
+  const deletePlanNode = (targetNodeId: string, option: TombstoneWrite = {}) => {
     const target = nodesRef.current.find((node) => node.id === targetNodeId);
     if (!target) return;
     // 这棵子树上可能还压着没发出去的标题 / 正文编辑。不先发就成了「先删后写」，
@@ -2932,7 +2965,7 @@ function SessionState({
        * 才能发现两边对「这棵子树到哪为止」的理解已经分家。
        */
       send: async () => {
-        const answered = await deletePlanNodeWrite(targetNodeId);
+        const answered = await deletePlanNodeWrite(targetNodeId, { tombstone: option.tombstone });
         if (!answered.ok) return answered;
         const got = [...answered.deleted].sort();
         const want = [...expected].sort();
@@ -2945,6 +2978,7 @@ function SessionState({
             },
           };
         }
+        if (option.tombstone === true) option.onTombstone?.(answered.tombstoneId ?? null);
         return { ok: true, revision: answered.revision };
       },
       confirm: (held) => removeNodeSubtree(held, targetNodeId).nodes,
@@ -3601,7 +3635,7 @@ function SessionState({
    * see, open, nor delete — and one that would come back to life if the id
    * were ever handed out again.
    */
-  const deleteTimeNode = (id: string) => {
+  const deleteTimeNode = (id: string, option: TombstoneWrite = {}) => {
     const held = timeNodesRef.current;
     if (!held.some((node) => node.id === id)) return;
     /**
@@ -3683,7 +3717,7 @@ function SessionState({
      */
     queue.write({
       send: async () => {
-        const answered = await deleteTimeNodeWrite(id);
+        const answered = await deleteTimeNodeWrite(id, { tombstone: option.tombstone });
         if (!answered.ok) return answered;
         /**
          * 两份账各对一次，**不一致就报错，不要吞掉**。
@@ -3709,6 +3743,7 @@ function SessionState({
             failure: { kind: "cascade_mismatch", detail: mismatch },
           };
         }
+        if (option.tombstone === true) option.onTombstone?.(answered.tombstoneId ?? null);
         return { ok: true, revision: answered.revision };
       },
       confirm: () => {
@@ -3730,6 +3765,144 @@ function SessionState({
       setWorldTimeOverride(undefined);
     if (timelineNodeOverride && doomed.has(timelineNodeOverride))
       setTimelineNodeOverride(undefined);
+  };
+
+  /**
+   * 复原回来的整批放回作品，并推进各槽的已确认值（`restoreRemoved` 的 `confirm`）。
+   *
+   * **兄弟重排由前端做**（CONTROL 2026-09-15）：回包只列复原的行，不列兄弟的新位置；而删除对账时那一组已经被压实
+   * （`removeTimeSubtree` / `removeNodeSubtree`），只把根插回去，它会和后一个兄弟同号。所以照后端
+   * `_restore_sibling_order`（`backend/tombstone.py`）重排：现在那一组按先后，在根原来的 `position` 处插回根，再从 0
+   * 连续编号。时刻一层按上级，计划节点一层按「线 + 上级」。子树里别的那几层是整层一起回来的，位置照回包。
+   */
+  const applyRestored = (rows: RestoredRows) => {
+    const timeIds = new Set(rows.timeNodes.map((node) => node.id));
+    let nextTimeNodes: TimeNode[] = [
+      ...timeNodesRef.current.filter((node) => !timeIds.has(node.id)),
+      ...rows.timeNodes.map((node) => ({ ...node })),
+    ];
+    for (const root of rows.timeNodes.filter((node) => node.parentId === null || !timeIds.has(node.parentId))) {
+      const ordered = timeSiblings(nextTimeNodes, root.parentId).filter((node) => node.id !== root.id);
+      ordered.splice(Math.min(root.position, ordered.length), 0, { ...root });
+      nextTimeNodes = withTimeOrderApplied(nextTimeNodes, root.parentId, ordered);
+    }
+
+    const planIds = new Set(rows.planNodes.map((node) => node.id));
+    let nextNodes: PlanNode[] = [
+      ...nodesRef.current.filter((node) => !planIds.has(node.id)),
+      ...rows.planNodes.map((node) => copyPlanNode(node as PlanNode)),
+    ];
+    for (const root of rows.planNodes.filter((node) => node.parentId === null || !planIds.has(node.parentId))) {
+      const ordered = planSiblings(nextNodes, root.lineId, root.parentId).filter((node) => node.id !== root.id);
+      ordered.splice(Math.min(root.position, ordered.length), 0, root as PlanNode);
+      nextNodes = withSiblingOrder(nextNodes, root.lineId, root.parentId, ordered);
+    }
+
+    // 删时刻时被清空的对应时间：计划节点、对应正文、章的钉。
+    const nextPins = { ...chapterTimePointsRef.current };
+    for (const link of rows.timeLinks) {
+      if (link.kind === "planNode") {
+        nextNodes = nextNodes.map((node) => (node.id === link.id ? { ...node, timePointId: link.timePointId } : node));
+      } else if (link.kind === "textRef") {
+        nextNodes = nextNodes.map((node) =>
+          node.textRefs.some((ref) => ref.id === link.id)
+            ? {
+                ...node,
+                textRefs: node.textRefs.map((ref) =>
+                  ref.id === link.id ? { ...ref, timePointId: link.timePointId } : ref,
+                ),
+              }
+            : node,
+        );
+      } else {
+        nextPins[link.id] = link.timePointId;
+      }
+    }
+
+    // 卡片：复原的关系、各卡在那几刻的版本、被清空的那一端登场 / 退场（只写回给了的那一端）。
+    const relationIds = new Set(rows.relations.map((card) => card.id));
+    let nextConcepts: Concept[] = conceptsRef.current;
+    let nextRelations: Relation[] = [
+      ...relationsRef.current.filter((card) => !relationIds.has(card.id)),
+      ...rows.relations.map((card) => copyTensed(card as Relation)),
+    ];
+    const mapCards = <T extends Tensed & { id: string }>(
+      list: T[],
+      cardId: string,
+      change: (card: T) => T,
+    ): T[] => list.map((card) => (card.id === cardId ? change(card) : card));
+    for (const snapshot of rows.snapshots) {
+      if (snapshot.timePointId === null) continue;
+      const at = snapshot.timePointId;
+      const withVersion = <T extends Tensed>(card: T): T => ({
+        ...card,
+        snapshots: { ...card.snapshots, [at]: snapshot.text },
+      });
+      if (snapshot.cardKind === "concept") nextConcepts = mapCards(nextConcepts, snapshot.cardId, withVersion);
+      else nextRelations = mapCards(nextRelations, snapshot.cardId, withVersion);
+    }
+    for (const entry of rows.existence) {
+      const { existsFrom, existsUntil } = entry.fields;
+      const withEnds = <T extends Tensed>(card: T): T => ({
+        ...card,
+        ...(existsFrom !== undefined ? { existsFrom } : {}),
+        ...(existsUntil !== undefined ? { existsUntil } : {}),
+      });
+      if (entry.cardKind === "concept") nextConcepts = mapCards(nextConcepts, entry.id, withEnds);
+      else nextRelations = mapCards(nextRelations, entry.id, withEnds);
+    }
+
+    setTimeNodes(nextTimeNodes);
+    setPlanNodes(nextNodes);
+    chapterTimePointsRef.current = nextPins;
+    setChapterTimePoints(nextPins);
+    setConcepts(nextConcepts);
+    setRelations(nextRelations);
+    timeSlot.commit(nextTimeNodes.map((node) => ({ ...node })));
+    planSlot.commit(nextNodes.map(copyPlanNode));
+    chapterTimePointSlot.commit(
+      Object.fromEntries(
+        chaptersRef.current.map((chapter) => [
+          chapter.id,
+          chapter.id in nextPins ? nextPins[chapter.id] : chapter.timePointId,
+        ]),
+      ),
+    );
+    cards.commit({
+      concepts: nextConcepts.map(copyTensed),
+      relations: nextRelations.map(copyTensed),
+    });
+  };
+
+  /**
+   * 删除三类的撤回（BU-F，D55）：经写入链发复原接口，落定后把复原回来的东西放回作品（`applyRestored`）。
+   *
+   * - **不先乐观地放**：复原回来什么只有后端知道（墓碑是它记的），回包到了才放；于是失败时也没有东西要回滚。
+   * - **409 `already_modified` 不是保存失败**：判定之后作品又被动过，后端一行没写。链上照「成功、什么都没变」收场
+   *   （不回滚、不挂失败横条，revision 报当下这一个），`onOutcome("modified")` 交给面板说「已经修改，无法撤回」。
+   *   其余失败照链的规矩回滚并挂横条，面板据 `saveStatus` 说「撤回没写进去」。
+   */
+  const restoreRemoved = (itemId: string, onOutcome: (outcome: "restored" | "modified") => void) => {
+    queue.flush();
+    let restored: RestoredRows | null = null;
+    queue.write({
+      send: async () => {
+        const answered = await restoreRemovedChange(itemId);
+        if (!answered.ok) {
+          if (answered.failure.kind !== "already_modified") return answered;
+          onOutcome("modified");
+          return { ok: true, revision: revisionRef.current };
+        }
+        restored = answered.value.restored;
+        return { ok: true, revision: answered.value.revision };
+      },
+      confirm: () => {
+        if (restored === null) return;
+        applyRestored(restored);
+        onOutcome("restored");
+      },
+      describe: { scope: "变更清单", subject: "撤回", action: "update" },
+    });
   };
 
   /**
@@ -3843,6 +4016,7 @@ function SessionState({
       changePreview,
       pendingAsk,
       collabActivity,
+      changeDecisionCount,
       threadPin,
       collabRevealToken,
       selectionRequest,
@@ -3977,6 +4151,7 @@ function SessionState({
       },
       clearPendingAsk: () => setPendingAsk(null),
       noteCollabActivity: () => setCollabActivity((seen) => seen + 1),
+      noteChangeDecision: () => setChangeDecisionCount((seen) => seen + 1),
       requestSelection,
       pinThread,
       pinThreadIfUnpinned,
@@ -4060,6 +4235,7 @@ function SessionState({
       insertRelation,
       updateRelation,
       deleteRelation,
+      restoreRemoved,
       insertMaterial,
       updateMaterial,
       deleteMaterial,
@@ -4358,6 +4534,7 @@ function SessionState({
       changePreview,
       pendingAsk,
       collabActivity,
+      changeDecisionCount,
       threadPin,
       collabRevealToken,
       selectionRequest,

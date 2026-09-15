@@ -1,4 +1,4 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, useMemo } from "react";
 import type { ReactNode } from "react";
 
 /**
@@ -22,11 +22,15 @@ import type { ReactNode } from "react";
  * - ~~把 assistant runtime 提到上层~~ ——它今天挂在脉络上（`threadId` 变就换一
  *   条），提上去等于把「这条脉络是哪一条」也一起提上去。
  *
- * 值是 `HTMLElement | null`，`null` 就是「这一页没有这么个位置」。故事计划页和世界
- * 观页根本不提供它（那两页没有正文那一列），于是它们上头的输入框照旧留在侧边栏
- * 里——不是加了一条判断，是没人给挂点。
+ * 值是 `HTMLElement | null`，`null` 就是「这一页没有这么个位置」。
+ *
+ * **B8-3 起还有第二种挂点**（`design.md` §13.2、D69）：故事计划页和世界观页没有正文那一列，协作那一格（`CollabPane`）
+ * 在自己最底下留一个，这样输入框在目录、只读那一条里也照旧在（作者 2026-09-11：「底栏总是出现」）。那一个**不浮**：
+ * 它就是侧栏最底下一条，不是盖在正文上的浮层；也没有正文可滚，引用条画成一行字（`floating` 为 `false`）。
  */
-const ComposerSlotContext = createContext<HTMLElement | null>(null);
+type Slot = { readonly element: HTMLElement | null; readonly floating: boolean };
+
+const ComposerSlotContext = createContext<Slot>({ element: null, floating: true });
 
 /**
  * 把挂点交给底下的 `CollabThread`。
@@ -35,22 +39,28 @@ const ComposerSlotContext = createContext<HTMLElement | null>(null);
  * portal 要在渲染时就读到那个节点，而 `useRef` 是在这一遍渲染之后才填上的，第一遍
  * 读到的永远是 `null`，输入框会先在侧边栏里闪一下再跳过去。`useState` 那一支填上
  * 就重渲染一次，第二遍就是对的。
+ *
+ * `floating`：缺省 `true`（正文底下那一个）。协作那一格底下那一个给 `false`。
  */
 export function ComposerSlotProvider({
   slot,
+  floating = true,
   children,
 }: {
   slot: HTMLElement | null;
+  floating?: boolean;
   children: ReactNode;
 }) {
-  return (
-    <ComposerSlotContext.Provider value={slot}>
-      {children}
-    </ComposerSlotContext.Provider>
-  );
+  const value = useMemo(() => ({ element: slot, floating }), [slot, floating]);
+  return <ComposerSlotContext.Provider value={value}>{children}</ComposerSlotContext.Provider>;
 }
 
 /** 这一页给协作输入框留的位置；`null` 表示没有，照旧画在原地。 */
 export function useComposerSlot(): HTMLElement | null {
-  return useContext(ComposerSlotContext);
+  return useContext(ComposerSlotContext).element;
+}
+
+/** 那个位置是不是正文底下那种浮着的（可以点引用条滚正文）。没有挂点时无意义。 */
+export function useComposerSlotFloating(): boolean {
+  return useContext(ComposerSlotContext).floating;
 }

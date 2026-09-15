@@ -99,7 +99,13 @@ function planCascadeFor(rootId: string): string[] {
  * 三个页面上共享页边协作的内容，协作清单都撤掉」），面板跟着提议卡长在「协作」身体
  * 里，请求一条没变。
  */
-function stubChangeList(items: ChangeItemView[]): Wire[] {
+function stubChangeList(
+  items: ChangeItemView[],
+  extra: {
+    /** 墓碑 id → `GET /tombstones/{id}` 的回包（撤回删除类要先读它）。不在表里的是 404。 */
+    tombstones?: Record<string, unknown>;
+  } = {},
+): Wire[] {
   const wire: Wire[] = [];
   vi.stubGlobal(
     "fetch",
@@ -129,17 +135,45 @@ function stubChangeList(items: ChangeItemView[]): Wire[] {
       // 那道门自己的行为（弹框、取消、算不出来）在 `card-existence-gate.test.tsx`。
       if (url.includes("/existence-impact")) return json({ snapshotsOutsideRange: 0 });
       if (url.includes("/history")) {
+        // 撤回前那一份是 `before-revert`（「撤回变更前」）；回包照请求里的 source 回。
+        const source = JSON.parse(body ?? "{}")["source"] ?? "before-apply";
         return json({
           id: "h1",
           createdAt: "2026-09-06T00:00:00Z",
-          label: "应用变更前",
+          label: source === "before-revert" ? "撤回变更前" : "应用变更前",
           packageTitle: "某本书",
-          source: "before-apply",
+          source,
         });
+      }
+      if (url.includes("/tombstones/")) {
+        const found = Object.entries(extra.tombstones ?? {}).find(([key]) => url.endsWith(`/tombstones/${key}`));
+        if (found === undefined) {
+          return new Response(JSON.stringify({ error: "not_found", detail: "没有这张墓碑" }), {
+            status: 404,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return json(found[1]);
       }
       if (url.includes("/change-items/")) {
         const target = items.find((entry) => url.includes(entry.id));
-        if (target !== undefined) target.status = JSON.parse(body ?? "{}")["status"];
+        if (url.endsWith("/restore-removed")) {
+          // 复原放回了什么由后端说；这几条问的是「路由到了没有」，六组都空着。
+          return json({
+            revision: 1,
+            restored: { timeNodes: [], planNodes: [], relations: [], snapshots: [], timeLinks: [], existence: [] },
+          });
+        }
+        if (url.endsWith("/revert")) {
+          if (target !== undefined) target.status = "reverted";
+          return json(target);
+        }
+        if (target !== undefined) {
+          const patch = JSON.parse(body ?? "{}");
+          target.status = patch["status"];
+          // 采纳记录后端原样存、原样带回（§4.4.2）。
+          if (patch["application"] !== undefined) target.application = patch["application"];
+        }
         return json(target);
       }
       if (url.includes("/items")) return json(items);
@@ -159,17 +193,23 @@ function stubChangeList(items: ChangeItemView[]): Wire[] {
         // 三条删除路由**各回各的那一份账**。`deletePlanNode` 与 `deleteRelation` 也逐条
         // 对账（`cascadeMismatch`），拿时刻那一份去回它们，对不上就是整笔回滚外加一条
         // 和这几条测试无关的横条。
-        if (url.includes("/plan-nodes/")) {
-          const which = url.split("/plan-nodes/")[1] ?? "";
-          return json({ revision: 1, deleted: planCascadeFor(which) });
+        //
+        // id 只从路径上取：采纳的删除带 `?tombstone=1`（BU-F，D54），带了就照后端回一个墓碑 id。
+        const parsed = new URL(url, "http://x");
+        const path = parsed.pathname;
+        const stone = (which: string) =>
+          parsed.searchParams.get("tombstone") === "1" ? { tombstoneId: `stone-${which}` } : {};
+        if (path.includes("/plan-nodes/")) {
+          const which = path.split("/plan-nodes/")[1] ?? "";
+          return json({ revision: 1, deleted: planCascadeFor(which), ...stone(which) });
         }
-        if (url.includes("/relations/")) {
+        if (path.includes("/relations/")) {
           // 关系没有级联，`deleted` 里就它自己一条——服务端也是这么回的。
-          const which = url.split("/relations/")[1] ?? "";
-          return json({ revision: 1, deleted: [which] });
+          const which = path.split("/relations/")[1] ?? "";
+          return json({ revision: 1, deleted: [which], ...stone(which) });
         }
-        const which = url.split("/time-nodes/")[1] ?? "";
-        return json(cascadeFor(which));
+        const which = path.split("/time-nodes/")[1] ?? "";
+        return json({ ...cascadeFor(which), ...stone(which) });
       }
       return json({ revision: 1 });
     }),
@@ -233,8 +273,11 @@ async function adopted(wire: Wire[], itemId: string): Promise<void> {
  * 折叠段落之后段落默认全摊开，那一下变成**收起**；再是那一格 2026-09-09 整个撤了，
  * 连收起的对象都没有了。见 `storedThreadWithProposals`。
  */
-function openChangeList(items: ChangeItemView[]): Wire[] {
-  const wire = stubChangeList(items);
+function openChangeList(
+  items: ChangeItemView[],
+  extra: Parameters<typeof stubChangeList>[1] = {},
+): Wire[] {
+  const wire = stubChangeList(items, extra);
   render(
     <SessionProvider work={work} initialSurface="write">
       <VariantA />
@@ -356,6 +399,8 @@ describe("采纳 · 结构族五条路由各自落到哪条 session.* 上", () =
         "DELETE /time-nodes/t4 没有发出去",
       ).toBe(true),
     );
+    // 采纳的删除要墓碑（BU-F，D54）：撤回这一条时靠它复原。
+    expect(wire.find((one) => one.method === "DELETE")?.url).toMatch(/\/time-nodes\/t4\?tombstone=1$/);
     // 删一条时刻不是「把它的标题清空」：那会在树上留下一条没有名字的时刻。
     expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/time-nodes/t4"))).toBe(
       false,
@@ -405,6 +450,12 @@ describe("采纳 · 结构族五条路由各自落到哪条 session.* 上", () =
     // 的空时刻，而屏幕上这一条已经记成采纳了。
     const patched = await sentBody(wire, "PATCH", `/time-nodes/${String(newId)}`);
     expect(patched).toEqual({ title: "卷二第一刻", description: "卷二从这里起头。" });
+
+    // 采纳记录记的是**实际建出来的那个 id**（BU-F，§4.4.2）：提议里没铸，是这一层现铸的，经 `echo.created` 交回面板。
+    // 记成别的，撤回时就去删一条不存在的时刻。
+    await adopted(wire, "i1");
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    expect(status["application"]).toMatchObject({ kind: "timePointAdd", timeNodeId: newId });
   });
 
   it("builds that 时刻 on the id the proposal already minted —— 不现铸一个", async () => {
@@ -428,6 +479,125 @@ describe("采纳 · 结构族五条路由各自落到哪条 session.* 上", () =
     // 的空时刻，而这一条在屏幕上已经记成采纳了。
     const patched = await sentBody(wire, "PATCH", `/time-nodes/${minted}`);
     expect(patched).toEqual({ title: "卷二第一刻", description: "" });
+  });
+});
+
+/**
+ * BU-F：撤回那一笔从 `VariantAWrite` 的 `applyToWork` 落到哪条 `session.*` 上。和上面采纳那几组同一个道理——
+ * `ChangeListPanel.test.tsx` 喂的是自己写的口子，这里跑真的 `SessionProvider`，断真的发出去的那条 HTTP。
+ */
+describe("撤回 · 撤回那一笔落到哪条 session.* 上", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** 挂起来、点「撤回」、确认框上点「确定」。回的是这一路上真的发出去的每一条请求。 */
+  async function undoOne(item: ChangeItemView, extra: Parameters<typeof stubChangeList>[1] = {}): Promise<Wire[]> {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const wire = openChangeList([item], extra);
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }));
+    return wire;
+  }
+
+  const isRevert = (one: Wire) => one.method === "POST" && one.url.endsWith("/change-items/i1/revert");
+
+  /** 等到记账那一条出门：第 4 步那一笔落定了，面板才会发它。 */
+  async function reverted(wire: Wire[]): Promise<void> {
+    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true), { timeout: 3000 });
+  }
+
+  it("卡片描述写的那一刻原来没有自己的版本：删掉那一份快照，不是把初始那一份写进去（D44）", async () => {
+    const own = work.concepts.find((card) => card.id === "k1")?.snapshots["t3"];
+    const wire = await undoOne(
+      structuralItem({
+        kind: "card.description",
+        status: "adopted",
+        application: {
+          kind: "card",
+          cardKind: "concept",
+          cardId: "k1",
+          at: "t3",
+          hadOwnVersion: false,
+          before: null,
+          after: own,
+        },
+      }),
+    );
+
+    await reverted(wire);
+    const removed = wire.findIndex(
+      (one) => one.method === "DELETE" && one.url.endsWith("/cards/concept/k1/snapshots/t3"),
+    );
+    expect(removed, "DELETE /cards/concept/k1/snapshots/t3 没有发出去").toBeGreaterThan(-1);
+    expect(removed).toBeLessThan(wire.findIndex(isRevert));
+    expect(wire.some((one) => one.url.includes("/cards/concept/k1/text"))).toBe(false);
+    const point = wire.find((one) => one.method === "POST" && one.url.includes("/history"));
+    expect(JSON.parse(String(point?.body))).toEqual({ source: "before-revert" });
+  });
+
+  it("删除类交给复原接口：POST …/restore-removed，落定之后才记账；前端不自己去建那条关系", async () => {
+    const wire = await undoOne(
+      structuralItem({
+        kind: "relation.remove",
+        status: "adopted",
+        application: { kind: "relationRemove", targetId: "rX", tombstoneId: "stone-x" },
+      }),
+      {
+        tombstones: {
+          "stone-x": {
+            id: "stone-x",
+            kind: "relationRemove",
+            targetId: "rX",
+            createdAt: "2026-09-15T00:00:00Z",
+            payload: {
+              relation: { id: "rX", a_id: "k1", b_id: "k2", exists_from: null, exists_until: null },
+              snapshots: [],
+            },
+          },
+        },
+      },
+    );
+
+    await reverted(wire);
+    const restoredAt = wire.findIndex(
+      (one) => one.method === "POST" && one.url.endsWith("/change-items/i1/restore-removed"),
+    );
+    expect(restoredAt, "复原接口没有调").toBeGreaterThan(-1);
+    expect(restoredAt).toBeLessThan(wire.findIndex(isRevert));
+    expect(wire.some((one) => one.method === "POST" && one.url.includes("/relations"))).toBe(false);
+  });
+
+  it("撤回一条「新增」就是删它，但**不要墓碑**：那一笔以后没有人会去复原", async () => {
+    // 夹具里两条关系都有登场时刻，撤不回（D58：挂着东西就不删）；这里另放一条什么都没挂的，照 rel2 的样子。
+    const like = work.relations.find((card) => card.id === "rel2");
+    if (like === undefined) throw new Error("fixture broken: 没有 rel2");
+    const fresh = { ...like, id: "rNew", snapshots: {}, existsFrom: null, existsUntil: null };
+    const item = structuralItem({
+      kind: "relation.add",
+      status: "adopted",
+      application: {
+        kind: "relationAdd",
+        relationId: "rNew",
+        aId: fresh.aId,
+        bId: fresh.bId,
+        type: fresh.type,
+        directed: fresh.directed,
+        description: fresh.description,
+      },
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const wire = stubChangeList([item]);
+    render(
+      <SessionProvider work={{ ...work, relations: [...work.relations, fresh] }} initialSurface="write">
+        <VariantA />
+      </SessionProvider>,
+    );
+    goToChapter("青绫纸");
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }));
+
+    await reverted(wire);
+    const removed = wire.find((one) => one.method === "DELETE" && one.url.includes("/relations/rNew"));
+    expect(removed?.url, "DELETE /relations/rNew 没有发出去").toMatch(/\/relations\/rNew$/);
   });
 });
 
@@ -599,6 +769,8 @@ describe("采纳 · 计划树与关系那五条路由各自落到哪条 session.
         "DELETE /plan-nodes/n6 没有发出去",
       ).toBe(true),
     );
+    // 采纳的删除要墓碑（BU-F，D54）。
+    expect(wire.find((one) => one.method === "DELETE")?.url).toMatch(/\/plan-nodes\/n6\?tombstone=1$/);
     // 删一条节点不是「把它的标题和正文清空」：那会在树上留下一条没有名字的节点。
     expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/plan-nodes/n6"))).toBe(
       false,
@@ -677,6 +849,8 @@ describe("采纳 · 计划树与关系那五条路由各自落到哪条 session.
         "DELETE /relations/rel1 没有发出去",
       ).toBe(true),
     );
+    // 采纳的删除要墓碑（BU-F，D54）。
+    expect(wire.find((one) => one.method === "DELETE")?.url).toMatch(/\/relations\/rel1\?tombstone=1$/);
     expect(screen.queryByText(/服务端删掉的是/)).toBeNull();
   });
 });

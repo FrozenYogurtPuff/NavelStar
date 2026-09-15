@@ -91,6 +91,9 @@ export function VolumesSurface() {
    *
    * 改成照 `PlainTextManuscript` 那处的写法：拿到想滚的那**一个**容器，自己算
    * `scrollTop`。别的祖先一个字节都不会动。
+   *
+   * B6 起 `App.tsx` 最外面那层改成了 `overflow-clip`，不再能被滚；本文件那一层 hidden 还在，
+   * 所以这里只滚一个容器的写法照旧。
    */
   const paneRef = useRef<HTMLDivElement | null>(null);
   /**

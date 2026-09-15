@@ -271,9 +271,14 @@ def time_node_impact(package_path: str | Path, time_node_id: str) -> dict[str, i
         }
 
 
-def delete_time_node(package_path: str | Path, time_node_id: str) -> dict[str, Any]:
+def delete_time_node(package_path: str | Path, time_node_id: str, *, tombstone: bool = False) -> dict[str, Any]:
+    tombstone_id: str | None = None
+    tombstone_payload: dict[str, Any] | None = None
     with _write_package(package_path) as conn:
         doomed = time_subtree_ids(conn, time_node_id)
+        if tombstone:
+            from .tombstone import capture
+            tombstone_payload = capture(conn, "timePointRemove", time_node_id)
         cleared = {
             "planNodes": _referencing_ids(conn, "plan_node", doomed),
             "textRefs": _referencing_ids(conn, "text_ref", doomed),
@@ -292,4 +297,13 @@ def delete_time_node(package_path: str | Path, time_node_id: str) -> dict[str, A
         _park(conn, survivors)
         _write_order(conn, root["parent_id"], survivors)
         revision = _bump_revision(conn)
-    return {"revision": revision, "deleted": doomed, "cleared": cleared}
+        if tombstone_payload is not None:
+            from .collab import _connect
+            from .tombstone import save
+            with _connect(package_path) as collab_conn:
+                tombstone_id = save(collab_conn, kind="timePointRemove", target_id=time_node_id, payload=tombstone_payload)
+                collab_conn.commit()
+    result = {"revision": revision, "deleted": doomed, "cleared": cleared}
+    if tombstone_id is not None:
+        result["tombstoneId"] = tombstone_id
+    return result

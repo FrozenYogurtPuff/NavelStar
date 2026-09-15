@@ -1,14 +1,16 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WriteStatus } from "../api/writeQueue";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
-import type { ChangeApply, WorkText } from "../changeList";
+import type { UndoApply, UndoWork, WorkText } from "../changeList";
 import { markClass } from "../diff";
 import { emptyWork } from "../fixture";
+import type { Concept } from "../types";
 import { VersionDiff } from "../variants/VersionDiff";
 import {
   ChangeListPanel,
+  type ApplyEcho,
   type ChangeListPanelProps,
   type ChangePreview,
   type ChapterApply,
@@ -27,7 +29,13 @@ type Sent = { url: string; method: string; body: string | null };
 function stub(
   items: ChangeItemView[],
   sets?: ChangeSetView[],
-  options: { historyFails?: boolean } = {},
+  options: {
+    historyFails?: boolean;
+    /** 墓碑 id → `GET /tombstones/{id}` 的回包。不在表里的是 404。 */
+    tombstones?: Record<string, unknown>;
+    /** 记账（`POST …/revert`）回 409。 */
+    revertFails?: boolean;
+  } = {},
 ): Sent[] {
   const sent: Sent[] = [];
   const list: ChangeSetView[] = sets ?? [
@@ -55,19 +63,40 @@ function stub(
             { status: 500, headers: { "Content-Type": "application/json" } },
           );
         }
-        // 文案归后端：`before-apply` 那一档它自己写 label（`history.py:322`）。
+        // 文案归后端：`before-apply` / `before-revert` 这两档它自己写 label（`history.py`）。回包照请求里的 source 回。
+        const source = JSON.parse(String(init?.body ?? "{}"))["source"] ?? "before-apply";
         return json({
           id: "h1",
           createdAt: "2026-09-04T00:00:00Z",
-          label: "应用变更前",
+          label: source === "before-revert" ? "撤回变更前" : "应用变更前",
           packageTitle: "某本书",
-          source: "before-apply",
+          source,
         });
+      }
+      if (url.includes("/tombstones/")) {
+        const found = Object.entries(options.tombstones ?? {}).find(([key]) => url.endsWith(`/tombstones/${key}`));
+        if (found === undefined) {
+          return new Response(JSON.stringify({ error: "not_found", detail: "没有这张墓碑" }), {
+            status: 404,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return json(found[1]);
       }
       if (url.includes("/change-items/")) {
         // 真的记下来：条目的状态是**服务端的事实**，重读回来必须能看见它变了，
         // 否则「记上了没有」这件事在测试里根本无从分辨。
         const target = items.find((entry) => url.includes(entry.id));
+        if (url.endsWith("/revert")) {
+          if (options.revertFails === true) {
+            return new Response(JSON.stringify({ error: "already_reverted", detail: "已经撤回过了" }), {
+              status: 409,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+          if (target !== undefined) target.status = "reverted";
+          return json(target);
+        }
         const patch = JSON.parse(String(init?.body ?? "{}"));
         if (target !== undefined && url.endsWith("/payload")) {
           // 后端就地改这一条（`change_set.py` 的 payload PATCH）：不新建条目、
@@ -76,6 +105,8 @@ function stub(
           target.editedByAuthor = true;
         } else if (target !== undefined) {
           target.status = patch["status"];
+          // 采纳记录后端原样存、原样带回（§4.4.2）。
+          if (patch["application"] !== undefined) target.application = patch["application"];
           if (patch["status"] === "adopted") {
             // 后端采纳那一支就是这么做的（`change_set.py` 的那条 UPDATE）：同组里其余
             // 还没收口的条目当场被顶成 `superseded`。少了这一句，「预览着 A、采纳了同组
@@ -146,15 +177,31 @@ const NO_TIME: ChangeListPanelProps["timePoint"] = {
   titleOf: () => null,
 };
 
+/**
+ * 撤回判定那一侧的作品（`UndoWork`），默认是空的：绝大多数测试问的是待定那一档，不碰撤回。空着的时候采纳记录也算
+ * 不出来（章正文查不到），状态 PATCH 于是照旧只有 `status` 一个键。
+ */
+const NO_UNDO_WORK: UndoWork = {
+  chapterTexts: {},
+  chapters: [],
+  timeNodes: [],
+  lines: [],
+  nodes: [],
+  concepts: [],
+  relations: [],
+};
+
 type Harness = {
-  applied: ChangeApply[];
+  applied: UndoApply[];
+  /** 每一笔递下来的 `echo`，和 `applied` 一一对应。 */
+  echoes: ApplyEcho[];
   /**
    * 递到门上、但被作者按了取消的那几笔（`applyToWork` 回 `false`）。
    *
    * 单独一格而不是记进 `applied`：`applied` 通篇的意思是**作品真的被改了**，
    * 取消掉的那一笔一个字都没写进去，混进同一格会让「作品没动」在测试里问不出来。
    */
-  refused: ChangeApply[];
+  refused: UndoApply[];
   flushes: number;
   asked: string[];
   /** 面板每递上来一次「点了这一条」就记一笔，含它交出去的那份整章文本。 */
@@ -206,10 +253,17 @@ function mount(
      * 没动**。这一支记的是 `seen.refused`，不是 `seen.applied`。
      */
     applyRefused?: boolean;
+    /** 作者做了决定且记上了（导航条的琥珀点靠它重读，B4 / D25）。 */
+    onDecision?: () => void;
+    /** 撤回判定那一侧的作品。不给就是 `NO_UNDO_WORK`。 */
+    undoWork?: UndoWork;
+    /** 接线层替身：写进作品之后要交回什么（`ApplyEcho`），由各条测试自己说。 */
+    onApply?: (apply: UndoApply, echo: ApplyEcho) => void;
   } = {},
 ) {
   const seen: Harness = {
     applied: [],
+    echoes: [],
     refused: [],
     flushes: 0,
     asked: [],
@@ -224,13 +278,16 @@ function mount(
         threadId="t1"
         onlyItemId={options.onlyItemId}
         work={work({ chapters, ...options.work })}
+        undoWork={options.undoWork ?? NO_UNDO_WORK}
         timePoint={options.timePoint ?? NO_TIME}
-        applyToWork={async (apply) => {
+        applyToWork={async (apply, echo) => {
           if (options.applyRefused === true) {
             seen.refused.push(apply);
             return false;
           }
           seen.applied.push(apply);
+          seen.echoes.push(echo);
+          options.onApply?.(apply, echo);
           return true;
         }}
         flushWork={() => {
@@ -240,6 +297,7 @@ function mount(
         onAskAgain={(text) => seen.asked.push(text)}
         preview={preview}
         activity={activity}
+        onDecision={options.onDecision}
       />
     );
   };
@@ -436,19 +494,23 @@ describe("面板 · 点这一条就在正文上看", () => {
     );
   });
 
-  it("leaves only a one-line summary in the sidebar, never the per-character diff", async () => {
-    // 作者的原话：「侧边栏实际 diff 的部分仅显示修改的基本摘要」。逐字那一份现在
-    // 在正文上；两处都摆着，作者会以为它们说的是两件不同的事。
+  /*
+   * ~~「侧栏只留一句摘要，逐字那一份只在正文上」~~（作者 2026-09-09：「侧边栏实际 diff 的部分仅显示修改的基本
+   * 摘要」）——B3 推翻（D4）：作者 2026-09-14 批的原型 D 在侧栏卡上就画整段「前→后」，长改动另给「在正文里看」。
+   */
+  it("章节那一条在侧栏也画整段「前→后」：逐字着色，不再退成一句摘要（D4）", async () => {
     onChapter();
     mount({ c1: "开头甲乙丙结尾。" });
 
-    await waitFor(() => expect(rowText()).toContain("删 3 字 · 增 3 字 · 「丁戊己」"));
+    await waitFor(() => expect(rowText()).toContain("丁戊己"));
+    expect(rowText()).not.toContain("删 3 字");
 
     const row = screen.getAllByRole("listitem")[0];
-    const coloured = [...row.querySelectorAll("span")].filter(
-      (one) => one.className === markClass("added") || one.className === markClass("removed"),
-    );
-    expect(coloured).toEqual([]);
+    const coloured = [...row.querySelectorAll("span")]
+      .filter((one) => one.className === markClass("added") || one.className === markClass("removed"))
+      .map((one) => one.textContent);
+    expect(coloured).toHaveLength(2);
+    expect(coloured).toEqual(expect.arrayContaining(["甲乙丙", "丁戊己"]));
   });
 
   it("says so out loud when the two ends are the same, instead of leaving the line blank", async () => {
@@ -1624,6 +1686,31 @@ describe("面板 · 同一处只占一行", () => {
     expect(screen.queryByText("先换掉这一句")).toBeNull();
   });
 
+  it("收起这几次单独修改：这一行的顶端已在可视顶端之上，回到它开头（D59）", async () => {
+    chain();
+    mount({ c1: CHAPTER });
+    fireEvent.click(await screen.findByRole("button", { name: "展开这 2 次单独修改" }));
+    const fold = screen.getByRole("button", { name: "收起这 2 次单独修改" });
+    const merged = fold.closest("[data-fold-block]") as HTMLElement;
+    expect(merged.textContent).toContain("这一处被连着改了 2 次");
+    // jsdom 不排版：这一行外面那一层当滚动区，位置由这里给。
+    const pane = merged.parentElement as HTMLElement;
+    pane.style.overflowY = "auto";
+    let scrollTop = 800;
+    Object.defineProperty(pane, "scrollTop", {
+      configurable: true,
+      get: () => scrollTop,
+      set: (value: number) => {
+        scrollTop = value;
+      },
+    });
+    pane.getBoundingClientRect = () => ({ top: 100 }) as DOMRect;
+    merged.getBoundingClientRect = () => ({ top: 40 }) as DOMRect;
+    fireEvent.click(fold);
+    expect(screen.getByRole("button", { name: "展开这 2 次单独修改" })).toBeInTheDocument();
+    expect(scrollTop).toBe(800 - 70);
+  });
+
   it("feeds each expanded step the state the step before it left behind", async () => {
     // §4.4。展开里第二条的「前」是**上一步之后的中间态**（「丁戊己」），不是作者
     // 当前作品里的那一句。喂错了它就只剩一片「全是新增」——等于什么都没说。
@@ -1783,6 +1870,7 @@ describe("面板 · 同一处只占一行", () => {
       <ChangeListPanel
         threadId="t1"
         work={work({ chapters: text })}
+        undoWork={NO_UNDO_WORK}
         timePoint={NO_TIME}
         applyToWork={async (apply) => {
           seen.applied.push(apply);
@@ -1808,6 +1896,7 @@ describe("面板 · 同一处只占一行", () => {
     // `Live` 那一头没有「按取消」的支线，`refused` 从头到尾是空的。
     const seen: Harness = {
       applied: [],
+      echoes: [],
       refused: [],
       flushes: 0,
       asked: [],
@@ -2392,5 +2481,639 @@ describe("面板 · 只画一条（页边协作里那张卡）", () => {
 
     expect(await screen.findByText("第一条的理由")).toBeTruthy();
     expect(screen.getByText("第二条的理由")).toBeTruthy();
+  });
+});
+
+/**
+ * B3：文本族的「前→后」照原型 D 画（`changeText.tsx`；design §4.1，D4–D9、D37）。判定、按钮、写入口径一概没动——
+ * 这里只问画出来的样子，以及这一块里的按钮不许顺手把正文预览点亮。
+ *
+ * 每条用自己的条目 id：「逐字 / 对照」的手动选择记在模块级的表里（D7），同一个 id 会把上一条测试切过的带过来。
+ */
+describe("面板 · 「前→后」照原型 D 画", () => {
+  /** 这么多个互不相同的字（码点）。两段取不同的起点，逐字 diff 就对不上任何一个字。 */
+  const run = (count: number, from: number) =>
+    Array.from({ length: count }, (_, index) => String.fromCodePoint(from + index)).join("");
+
+  /** 章里那一段整段换掉：`anchor` → `text`。章是「开头…结尾。」，前后各有几个没改的字。 */
+  function replaceInChapter(id: string, anchor: string, text: string) {
+    const chapter = `开头${anchor}结尾。`;
+    stub([
+      item({
+        id,
+        base: { exists: true, chapter_id: "c1", text: chapter },
+        target: { chapter_id: "c1", anchor },
+        payload: { text },
+      }),
+    ]);
+    return mount({ c1: chapter });
+  }
+
+  /** 计划节点正文：够不到正文，没有「在正文里看」（D5）。 */
+  function replaceNodeBody(id: string, before: string, after: string) {
+    stub([
+      item({
+        id,
+        kind: "plan.node.body",
+        target: { id: "n1" },
+        payload: { description: after },
+        base: { exists: true, body: before },
+      }),
+    ]);
+    return mount({}, "idle", { work: { nodeBodies: { n1: before } } });
+  }
+
+  const layoutGroup = () => screen.getByRole("group", { name: "显示方式" });
+  const pressedLayout = () => within(layoutGroup()).getByRole("button", { pressed: true }).textContent;
+
+  it("只换一个词 → 逐字；作者给的反例 → 上下对照（判据接到了侧栏卡上）", async () => {
+    replaceInChapter("b3-one-word", "应声下去", "应声退下");
+    await waitFor(() => expect(pressedLayout()).toBe("逐字"));
+    expect(screen.queryByText("原文")).toBeNull();
+    cleanup();
+
+    replaceInChapter("b3-counterexample", "北衙与南衙心照谁都不宣的界限", "两衙之间谁都不提的那条线");
+    await waitFor(() => expect(pressedLayout()).toBe("对照"));
+    expect(screen.getByText("原文")).toBeInTheDocument();
+    expect(screen.getByText("修改后")).toBeInTheDocument();
+  });
+
+  it("切过「逐字 / 对照」的那张卡，重挂之后还是作者选的那个（D7）；切的那一下不点亮正文预览", async () => {
+    const { seen } = replaceInChapter("b3-remember", "应声下去", "应声退下");
+    await waitFor(() => expect(pressedLayout()).toBe("逐字"));
+
+    fireEvent.click(within(layoutGroup()).getByRole("button", { name: "对照" }));
+    expect(pressedLayout()).toBe("对照");
+    expect(seen.previewed).toEqual([]);
+    cleanup();
+
+    replaceInChapter("b3-remember", "应声下去", "应声退下");
+    await waitFor(() => expect(pressedLayout()).toBe("对照"));
+  });
+
+  it("不是长改动：整张摊开，什么都不加", async () => {
+    replaceInChapter("b3-short", "应声下去", "应声退下");
+    await waitFor(() => expect(pressedLayout()).toBe("逐字"));
+    expect(screen.queryByRole("button", { name: "展开全文" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "在正文里看" })).toBeNull();
+    expect(rowText()).not.toMatch(/改动 \d+ 字/);
+  });
+
+  it("改动正好 200 字不算长，201 字算长——界线从判定一路接到了卡上", async () => {
+    replaceInChapter("b3-edge-200", run(100, 0x4e00), run(100, 0x5e00));
+    await waitFor(() => expect(rowText()).toContain(run(100, 0x5e00)));
+    expect(screen.queryByRole("button", { name: "展开全文" })).toBeNull();
+    cleanup();
+
+    replaceInChapter("b3-edge-201", run(100, 0x4e00), run(101, 0x5e00));
+    expect(await screen.findByRole("button", { name: "展开全文" })).toBeInTheDocument();
+  });
+
+  it("长改动：顶上一行摘要；「在正文里看」点一下递一次预览（不连带整行再点一次）；「展开全文」能来回", async () => {
+    const { seen } = replaceInChapter("b3-long", run(150, 0x4e00), run(150, 0x5e00));
+
+    expect(await screen.findByText("改动 300 字 · 原文 155 字 → 修改后 155 字")).toBeInTheDocument();
+
+    const look = screen.getByRole("button", { name: "在正文里看" });
+    fireEvent.click(look);
+    expect(seen.previewed).toHaveLength(1);
+    expect(seen.previewed[0].itemId).toBe("b3-long");
+    expect(look).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(screen.getByRole("button", { name: "展开全文" }));
+    expect(screen.getByRole("button", { name: "收回" })).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(screen.getByRole("button", { name: "收回" }));
+    expect(screen.getByRole("button", { name: "展开全文" })).toHaveAttribute("aria-expanded", "false");
+    expect(seen.previewed).toHaveLength(1);
+  });
+
+  it("长改动「收回」：卡顶已在可视顶端之上，放回可视顶端下方 10px（D59）", async () => {
+    replaceInChapter("b3-long-fold", run(150, 0x4e00), run(150, 0x5e00));
+    fireEvent.click(await screen.findByRole("button", { name: "展开全文" }));
+    const back = screen.getByRole("button", { name: "收回" });
+    // 回到的是整张卡的开头，不是正文那一截：卡自己标了 data-fold-block。
+    const card = back.closest("[data-fold-block]") as HTMLElement;
+    expect(card.tagName).toBe("LI");
+    // jsdom 不排版：卡外面那一层当滚动区，位置由这里给。
+    const pane = card.parentElement as HTMLElement;
+    pane.style.overflowY = "auto";
+    let scrollTop = 3767;
+    Object.defineProperty(pane, "scrollTop", {
+      configurable: true,
+      get: () => scrollTop,
+      set: (value: number) => {
+        scrollTop = value;
+      },
+    });
+    pane.getBoundingClientRect = () => ({ top: 100 }) as DOMRect;
+    // 副本上量到的那一次：卡顶离可视顶端 −1824.5。
+    card.getBoundingClientRect = () => ({ top: 100 - 1824.5 }) as DOMRect;
+    fireEvent.click(back);
+    expect(screen.getByRole("button", { name: "展开全文" })).toBeInTheDocument();
+    expect(scrollTop).toBe(3767 - 1834.5);
+  });
+
+  it("够不到正文的长改动（计划节点正文）只有「展开全文」，没有「在正文里看」（D5）", async () => {
+    replaceNodeBody("b3-node-long", run(150, 0x4e00), run(150, 0x5e00));
+    expect(await screen.findByRole("button", { name: "展开全文" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "在正文里看" })).toBeNull();
+  });
+
+  it("长的纯续写：没改的长段收成「…未改 N 字…」，点一下原地放回去，也不点亮正文预览", async () => {
+    const kept = run(60, 0x4e00);
+    const { seen } = replaceInChapter("b3-fold", kept, `${kept}${run(250, 0x5e00)}`);
+
+    // 改动前面那一段没改的是「开头」+ 60 字 = 62 字，靠着改动留 12 字，收起 50 字。
+    const folded = await screen.findByRole("button", { name: "展开没改的 50 字" });
+    expect(rowText()).not.toContain("开头");
+    fireEvent.click(folded);
+    expect(rowText()).toContain("开头");
+    expect(seen.previewed).toEqual([]);
+  });
+
+  it("字不多、全部摊开排出来超过 12 行也算长；正好 12 行不算（量的是摊开的那份）", async () => {
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
+    let height = 13 * 28;
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => height });
+    try {
+      replaceInChapter("b3-lines-13", "应声下去", "应声退下");
+      expect(await screen.findByRole("button", { name: "展开全文" })).toBeInTheDocument();
+      cleanup();
+
+      height = 12 * 28;
+      replaceInChapter("b3-lines-12", "应声下去", "应声退下");
+      await waitFor(() => expect(pressedLayout()).toBe("逐字"));
+      expect(screen.queryByRole("button", { name: "展开全文" })).toBeNull();
+    } finally {
+      if (original !== undefined) Object.defineProperty(HTMLElement.prototype, "offsetHeight", original);
+    }
+  });
+
+  /**
+   * 「露 4 行」（B1 评审第 1 条：`CLAMP_SHOW_LINES` 要在真正用它的地方钉住）。jsdom 不排版：这里让每一段量出来都是
+   * 10 行高（280px），行高读不出来按 `leading-7` 的 28px 算，所以收着的那一格是 4 × 28 = 112px。
+   */
+  it("长改动收着时原文、修改后各露 4 行，裁切用 clip；展开全文后不再收", async () => {
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => 280 });
+    try {
+      replaceInChapter("b3-clamp", run(150, 0x4e00), run(150, 0x5e00));
+      await screen.findByRole("button", { name: "展开全文" });
+
+      const row = screen.getAllByRole("listitem")[0];
+      const clamped = [...row.querySelectorAll<HTMLElement>("[data-clamp]")];
+      expect(clamped).toHaveLength(2);
+      for (const box of clamped) {
+        expect(box.style.maxHeight).toBe("112px");
+        expect(box.style.overflow).toBe("clip");
+      }
+
+      fireEvent.click(screen.getByRole("button", { name: "展开全文" }));
+      expect(row.querySelectorAll("[data-clamp]")).toHaveLength(0);
+    } finally {
+      if (original !== undefined) Object.defineProperty(HTMLElement.prototype, "offsetHeight", original);
+    }
+  });
+
+  it("待定的卡抬头挂「待你处理」；收了口的就不挂", async () => {
+    replaceInChapter("b3-badge", "应声下去", "应声退下");
+    const row = () => screen.getAllByRole("listitem")[0];
+    await waitFor(() => expect(within(row()).getByText("待你处理")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: "放弃" }));
+    await waitFor(() => expect(within(row()).getByText("已放弃")).toBeInTheDocument());
+    expect(within(row()).queryByText("待你处理")).toBeNull();
+  });
+});
+
+/**
+ * 做了决定报一声（B4，D25）：导航条的琥珀点靠它重读。**只在决定真的记上了之后喊**——状态那条 PATCH 回来是好的；
+ * 按下去那一刻不喊，写进作品了但状态没记上也不喊。
+ */
+describe("面板 · 做了决定报一声", () => {
+  const CHAPTER = "开头甲乙丙结尾。";
+  const one = (id: string) =>
+    item({
+      id,
+      base: { exists: true, chapter_id: "c1", text: CHAPTER },
+      target: { chapter_id: "c1", anchor: "甲乙丙" },
+      payload: { text: "丁戊己" },
+    });
+
+  it("放弃记上了就喊一次", async () => {
+    stub([one("d-discard")]);
+    const onDecision = vi.fn();
+    mount({ c1: CHAPTER }, "idle", { onDecision });
+
+    fireEvent.click(await screen.findByRole("button", { name: "放弃" }));
+    await waitFor(() => expect(onDecision).toHaveBeenCalledTimes(1));
+  });
+
+  it("应用：写进作品、存上、状态记上之后才喊一次；按下去那一刻不喊", async () => {
+    stub([one("d-adopt")]);
+    const onDecision = vi.fn();
+    const { seen, setSaveStatus } = mount({ c1: CHAPTER }, "idle", { onDecision });
+
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    await waitFor(() => expect(seen.applied).toHaveLength(1));
+    expect(onDecision).not.toHaveBeenCalled();
+
+    setSaveStatus("saving");
+    setSaveStatus("saved");
+    expect(await screen.findByText("已采纳")).toBeTruthy();
+    await waitFor(() => expect(onDecision).toHaveBeenCalledTimes(1));
+  });
+
+  it("状态没记上（那条 PATCH 失败）就不喊", async () => {
+    stub([one("d-fail")]);
+    const inner = vi.mocked(fetch);
+    let patched = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input instanceof Request ? input.url : input);
+        if (url.includes("/change-items/") && url.endsWith("/status")) {
+          patched += 1;
+          return new Response(JSON.stringify({ error: "boom", detail: "写不进去" }), {
+            status: 500,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return inner(input, init);
+      }),
+    );
+    const onDecision = vi.fn();
+    mount({ c1: CHAPTER }, "idle", { onDecision });
+
+    fireEvent.click(await screen.findByRole("button", { name: "放弃" }));
+    await waitFor(() => expect(patched).toBe(1));
+    // 失败那一支之后还有一次重读；等它走完再看。
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(onDecision).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * BU-F：撤回（design §4.2.3 那五步、§4.2.5 两种长相）。判定本身在 `changeList.undo.test.ts` 里测；这里问的是每一步的
+ * 先后、每一步停下时作品与清单各是什么样子、以及屏幕上说的话。
+ *
+ * 大多数条用一章正文：「开头丁戊己结尾。」是采纳之后的样子，采纳记录说那一处原来是「甲乙丙」。
+ */
+describe("面板 · 撤回", () => {
+  const AFTER = "开头丁戊己结尾。";
+  const BEFORE = "开头甲乙丙结尾。";
+  const RECORD = {
+    kind: "chapter",
+    chapterId: "c1",
+    before: "甲乙丙",
+    after: "丁戊己",
+    contextBefore: "开头",
+    contextAfter: "结尾。",
+  };
+  const adopted = (overrides: Partial<ChangeItemView> = {}) =>
+    item({ id: "u1", status: "adopted", application: { ...RECORD }, ...overrides });
+  const undoWorkOf = (chapterTexts: Record<string, string>): UndoWork => ({ ...NO_UNDO_WORK, chapterTexts });
+  const isPoint = (one: Sent) => one.method === "POST" && one.url.includes("/history");
+  const isRevert = (one: Sent) => one.method === "POST" && one.url.endsWith("/revert");
+  const settle = async () => {
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 0));
+    });
+  };
+  const confirmWith = (answer: boolean) => vi.spyOn(window, "confirm").mockReturnValue(answer);
+
+  // 关系删除的撤回只问两端还在不在：概念卡上被读到的只有 id。
+  const CONCEPTS = [{ id: "k1" }, { id: "k2" }] as unknown as Concept[];
+  const RELATION_GONE = { kind: "relationRemove", targetId: "r1", tombstoneId: "stone-1" };
+  const TOMBSTONE = {
+    id: "stone-1",
+    kind: "relationRemove",
+    targetId: "r1",
+    createdAt: "2026-09-15T00:00:00Z",
+    payload: {
+      relation: { id: "r1", a_id: "k1", b_id: "k2", exists_from: null, exists_until: null },
+      snapshots: [],
+    },
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("已采纳那一行：撤得回是一颗「撤回」；旧条目（没有采纳记录）写「已经修改，无法撤回」，没有按钮", async () => {
+    stub([adopted(), adopted({ id: "u2", variantGroup: "g2", position: 1, application: undefined })]);
+    mount({ c1: AFTER }, "idle", { undoWork: undoWorkOf({ c1: AFTER }) });
+
+    expect(await screen.findByRole("button", { name: "撤回" })).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "撤回" })).toHaveLength(1);
+    expect(screen.getByText("已经修改，无法撤回")).toBeTruthy();
+    expect(screen.getAllByText("已采纳")).toHaveLength(2);
+  });
+
+  it("采纳之后那一处又改过：「已经修改，无法撤回」，没有按钮", async () => {
+    stub([adopted()]);
+    mount({ c1: "开头丁戊庚结尾。" }, "idle", { undoWork: undoWorkOf({ c1: "开头丁戊庚结尾。" }) });
+
+    expect(await screen.findByText("已经修改，无法撤回")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "撤回" })).toBeNull();
+  });
+
+  it("撤回成功：先确认、再打「撤回变更前」的点、再写回，落定之后才记账；卡变「已撤回」、没有按钮、报一声", async () => {
+    const sent = stub([adopted()]);
+    const asked = confirmWith(true);
+    const onDecision = vi.fn();
+    const { seen, setSaveStatus } = mount({ c1: AFTER }, "idle", {
+      undoWork: undoWorkOf({ c1: AFTER }),
+      onDecision,
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+    await waitFor(() => expect(seen.applied).toEqual([{ to: "chapter", chapterId: "c1", text: BEFORE }]));
+    expect(asked).toHaveBeenCalledWith("撤回这一条？作品会改回采纳之前的样子。");
+    // 撤回那一笔不要墓碑、不要新 id：`echo` 一格都不给。
+    expect(Object.keys(seen.echoes[0])).toEqual([]);
+    expect(seen.flushes).toBe(1);
+    // body 是 `{ source: "before-revert" }`：不带 label，文案归后端；也不是「应用变更前」那一种。
+    expect(sent.filter(isPoint).map((one) => JSON.parse(String(one.body)))).toEqual([{ source: "before-revert" }]);
+    // 写还在半空：这时候记账就是替它打包票。
+    expect(sent.filter(isRevert)).toHaveLength(0);
+
+    setSaveStatus("saving");
+    setSaveStatus("saved");
+    expect(await screen.findByText("已撤回")).toBeTruthy();
+    expect(sent.filter(isRevert).map((one) => one.url)).toEqual(["/api/change-items/u1/revert"]);
+    expect(sent.findIndex(isPoint)).toBeLessThan(sent.findIndex(isRevert));
+    expect(screen.queryByRole("button", { name: "撤回" })).toBeNull();
+    await waitFor(() => expect(onDecision).toHaveBeenCalledTimes(1));
+  });
+
+  it("确认框按了取消：不打点、不写、不记账，还是「已采纳」，按钮还在", async () => {
+    const sent = stub([adopted()]);
+    const asked = confirmWith(false);
+    const { seen } = mount({ c1: AFTER }, "idle", { undoWork: undoWorkOf({ c1: AFTER }) });
+
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+    await waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
+    await settle();
+
+    expect(sent.filter(isPoint)).toHaveLength(0);
+    expect(seen.applied).toHaveLength(0);
+    expect(seen.flushes).toBe(0);
+    expect(sent.filter(isRevert)).toHaveLength(0);
+    expect(screen.getByText("已采纳")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "撤回" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("第 1 步重读判定不过（清单上那条的记录已经对不上作品）：不问、不打点、不写，写「已经修改，无法撤回」", async () => {
+    const items = [adopted()];
+    const sent = stub(items);
+    const asked = confirmWith(true);
+    const { seen } = mount({ c1: AFTER }, "idle", { undoWork: undoWorkOf({ c1: AFTER }) });
+
+    const button = await screen.findByRole("button", { name: "撤回" });
+    // 按下去之前服务端那一条变了：重读回来的才是要判的那一份，不是屏幕上那一份。
+    items[0].application = { ...RECORD, after: "别的字" };
+    fireEvent.click(button);
+
+    expect(await screen.findByText("已经修改，无法撤回")).toBeTruthy();
+    await settle();
+    expect(asked).not.toHaveBeenCalled();
+    expect(sent.filter(isPoint)).toHaveLength(0);
+    expect(seen.applied).toHaveLength(0);
+    expect(sent.filter(isRevert)).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: "撤回" })).toBeNull();
+  });
+
+  it("第 3 步打点失败：一个字不写、不记账，写「撤回没写进去，可以再点一次」，按钮还在", async () => {
+    const sent = stub([adopted()], undefined, { historyFails: true });
+    confirmWith(true);
+    const { seen } = mount({ c1: AFTER }, "idle", { undoWork: undoWorkOf({ c1: AFTER }) });
+
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+    expect(await screen.findByText("撤回没写进去，可以再点一次")).toBeTruthy();
+    expect(sent.filter(isPoint)).toHaveLength(1);
+    expect(seen.applied).toHaveLength(0);
+    expect(seen.flushes).toBe(0);
+    expect(sent.filter(isRevert)).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "撤回" })).toBeTruthy();
+  });
+
+  it("第 4 步登场区间那道门被取消：到此为止，不记账、不添话，还是「已采纳」", async () => {
+    const sent = stub([adopted()]);
+    confirmWith(true);
+    const { seen } = mount({ c1: AFTER }, "idle", { undoWork: undoWorkOf({ c1: AFTER }), applyRefused: true });
+
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+    await waitFor(() => expect(seen.refused).toHaveLength(1));
+    await settle();
+
+    expect(seen.flushes).toBe(0);
+    expect(sent.filter(isRevert)).toHaveLength(0);
+    expect(screen.queryByText("撤回没写进去，可以再点一次")).toBeNull();
+    expect((screen.getByRole("button", { name: "撤回" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("第 4 步写没落盘：不记账，写「撤回没写进去，可以再点一次」；再点一次凭指纹沿用同一个点", async () => {
+    const sent = stub([adopted()]);
+    confirmWith(true);
+    const { seen, setSaveStatus } = mount({ c1: AFTER }, "idle", { undoWork: undoWorkOf({ c1: AFTER }) });
+
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+    await waitFor(() => expect(seen.applied).toHaveLength(1));
+    setSaveStatus("saving");
+    setSaveStatus("error");
+    expect(await screen.findByText("撤回没写进去，可以再点一次")).toBeTruthy();
+    expect(sent.filter(isRevert)).toHaveLength(0);
+    expect(sent.filter(isPoint)).toHaveLength(1);
+
+    // 链好了，作者再点一次：正文没动过，沿用刚才那个点。
+    setSaveStatus("idle");
+    fireEvent.click(screen.getByRole("button", { name: "撤回" }));
+    await waitFor(() => expect(seen.applied).toHaveLength(2));
+    expect(sent.filter(isPoint)).toHaveLength(1);
+    expect(screen.queryByText("撤回没写进去，可以再点一次")).toBeNull();
+
+    setSaveStatus("saving");
+    setSaveStatus("saved");
+    expect(await screen.findByText("已撤回")).toBeTruthy();
+    expect(sent.filter(isRevert)).toHaveLength(1);
+  });
+
+  it("按下去那一刻链上已经挂着失败：那一笔照发，但不记账，说「作品已经改回去了，但清单上没记成已撤回」", async () => {
+    const sent = stub([adopted()]);
+    confirmWith(true);
+    const { seen, setSaveStatus } = mount({ c1: AFTER }, "error", { undoWork: undoWorkOf({ c1: AFTER }) });
+
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+    await waitFor(() => expect(seen.applied).toHaveLength(1));
+    expect(await screen.findByText("作品已经改回去了，但清单上没记成已撤回")).toBeTruthy();
+
+    // 链自愈了也不骑着它记账（同采纳，`STRANDED`）。
+    setSaveStatus("saving");
+    setSaveStatus("saved");
+    await settle();
+    expect(sent.filter(isRevert)).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: "撤回" })).toBeNull();
+  });
+
+  it("第 5 步记账回 409：「作品已经改回去了，但清单上没记成已撤回」，不再给「撤回」，也不报决定", async () => {
+    const sent = stub([adopted()], undefined, { revertFails: true });
+    confirmWith(true);
+    const onDecision = vi.fn();
+    const { seen, setSaveStatus } = mount({ c1: AFTER }, "idle", {
+      undoWork: undoWorkOf({ c1: AFTER }),
+      onDecision,
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+    await waitFor(() => expect(seen.applied).toHaveLength(1));
+    setSaveStatus("saving");
+    setSaveStatus("saved");
+
+    expect(await screen.findByText("作品已经改回去了，但清单上没记成已撤回")).toBeTruthy();
+    await settle();
+    expect(sent.filter(isRevert)).toHaveLength(1);
+    expect(screen.getByText("已采纳")).toBeTruthy();
+    // 这一行的判定照旧会说「撤得回」（测试里的作品没跟着变）——按钮也不许出来：再点就是把作品再改一遍。
+    expect(screen.queryByRole("button", { name: "撤回" })).toBeNull();
+    expect(onDecision).not.toHaveBeenCalled();
+  });
+
+  it("撤回的点按条目记：同一个变更集里撤回第二条，照样再打一个点", async () => {
+    const sent = stub([
+      adopted(),
+      adopted({
+        id: "u2",
+        variantGroup: "g2",
+        position: 1,
+        application: { kind: "chapter", chapterId: "c2", before: "天黑", after: "天亮", contextBefore: "", contextAfter: "了。" },
+      }),
+    ]);
+    confirmWith(true);
+    const chapters = { c1: AFTER, c2: "天亮了。" };
+    const { seen, setSaveStatus } = mount(chapters, "idle", { undoWork: undoWorkOf(chapters) });
+
+    fireEvent.click((await screen.findAllByRole("button", { name: "撤回" }))[0]);
+    await waitFor(() => expect(seen.applied).toHaveLength(1));
+    setSaveStatus("saving");
+    setSaveStatus("saved");
+    expect(await screen.findByText("已撤回")).toBeTruthy();
+
+    // 测试里正文一个字没变——键要是按变更集，这一下就会沿用上一条的点。
+    setSaveStatus("idle");
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+    await waitFor(() => expect(seen.applied).toHaveLength(2));
+    expect(seen.applied[1]).toEqual({ to: "chapter", chapterId: "c2", text: "天黑了。" });
+    expect(sent.filter(isPoint)).toHaveLength(2);
+  });
+
+  it("删除类先读墓碑再判；复原成功：记账、「已撤回」", async () => {
+    const sent = stub([adopted({ application: { ...RELATION_GONE } })], undefined, {
+      tombstones: { "stone-1": TOMBSTONE },
+    });
+    confirmWith(true);
+    const { seen, setSaveStatus } = mount({}, "idle", {
+      undoWork: { ...NO_UNDO_WORK, concepts: CONCEPTS },
+      onApply: (apply, echo) => {
+        if (apply.to === "restoreRemoved") echo.restored?.("restored");
+      },
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+    await waitFor(() => expect(seen.applied).toEqual([{ to: "restoreRemoved", itemId: "u1" }]));
+    expect(sent.some((one) => one.method === "GET" && one.url.endsWith("/tombstones/stone-1"))).toBe(true);
+    setSaveStatus("saving");
+    setSaveStatus("saved");
+
+    expect(await screen.findByText("已撤回")).toBeTruthy();
+    expect(sent.filter(isRevert)).toHaveLength(1);
+  });
+
+  it("复原回 409 already_modified：「已经修改，无法撤回」，不记账，仍是「已采纳」", async () => {
+    const sent = stub([adopted({ application: { ...RELATION_GONE } })], undefined, {
+      tombstones: { "stone-1": TOMBSTONE },
+    });
+    confirmWith(true);
+    const { seen, setSaveStatus } = mount({}, "idle", {
+      undoWork: { ...NO_UNDO_WORK, concepts: CONCEPTS },
+      onApply: (apply, echo) => {
+        if (apply.to === "restoreRemoved") echo.restored?.("modified");
+      },
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+    await waitFor(() => expect(seen.applied).toHaveLength(1));
+    setSaveStatus("saving");
+    setSaveStatus("saved");
+
+    expect(await screen.findByText("已经修改，无法撤回")).toBeTruthy();
+    await settle();
+    expect(sent.filter(isRevert)).toHaveLength(0);
+    expect(screen.getByText("已采纳")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "撤回" })).toBeNull();
+  });
+
+  it("删除类的墓碑读不回来（被复原用掉了、或根本没有）：「已经修改，无法撤回」，没有按钮", async () => {
+    stub([adopted({ application: { ...RELATION_GONE, tombstoneId: "gone" } })]);
+    mount({}, "idle", { undoWork: { ...NO_UNDO_WORK, concepts: CONCEPTS } });
+
+    expect(await screen.findByText("已经修改，无法撤回")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "撤回" })).toBeNull();
+  });
+
+  it("采纳的状态 PATCH 带上采纳记录：原文、新文、前后文", async () => {
+    const sent = stub([
+      item({
+        base: { exists: true, chapter_id: "c1", text: BEFORE },
+        target: { chapter_id: "c1", anchor: "甲乙丙" },
+        payload: { text: "丁戊己" },
+      }),
+    ]);
+    const { seen, setSaveStatus } = mount({ c1: BEFORE }, "idle", { undoWork: undoWorkOf({ c1: BEFORE }) });
+
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    await waitFor(() => expect(seen.applied).toHaveLength(1));
+    setSaveStatus("saving");
+    setSaveStatus("saved");
+    expect(await screen.findByText("已采纳")).toBeTruthy();
+
+    const patched = sent.filter((one) => one.method === "PATCH").map((one) => JSON.parse(String(one.body)));
+    expect(patched).toEqual([{ status: "adopted", application: RECORD }]);
+  });
+
+  it("删除类采纳：要墓碑，接线层交回的墓碑 id 记进采纳记录", async () => {
+    const sent = stub([
+      item({
+        kind: "relation.remove",
+        target: { id: "r1" },
+        payload: {},
+        base: { exists: true, id: "r1", a_id: "k1", b_id: "k2", type: "怀疑", description: "旧怨" },
+      }),
+    ]);
+    const { seen, setSaveStatus } = mount({}, "idle", {
+      work: {
+        relation: (id) =>
+          id === "r1"
+            ? { id: "r1", aId: "k1", bId: "k2", type: "怀疑", directed: false, description: "旧怨" }
+            : undefined,
+      },
+      onApply: (apply, echo) => {
+        if (apply.to === "relationRemove") echo.tombstone?.("stone-9");
+      },
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    await waitFor(() => expect(seen.applied).toEqual([{ to: "relationRemove", id: "r1" }]));
+    expect(seen.echoes[0].tombstone).toBeDefined();
+    setSaveStatus("saving");
+    setSaveStatus("saved");
+    expect(await screen.findByText("已采纳")).toBeTruthy();
+
+    const patched = sent.filter((one) => one.method === "PATCH").map((one) => JSON.parse(String(one.body)));
+    expect(patched).toEqual([
+      { status: "adopted", application: { kind: "relationRemove", targetId: "r1", tombstoneId: "stone-9" } },
+    ]);
   });
 });

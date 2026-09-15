@@ -216,6 +216,48 @@ describe("分轮", () => {
   });
 });
 
+describe("每一轮的时间", () => {
+  it("库里读回来的轮次带着服务端给的 createdAt", () => {
+    const parsed = parseStoredThread({
+      rounds: [{ id: "r1", createdAt: "2026-09-14T00:05:00+00:00", userMessage: "问", assistantText: "答" }],
+    });
+    expect(parsed.kind).toBe("ok");
+    if (parsed.kind !== "ok") return;
+    expect(parsed.rounds[0].createdAt).toBe("2026-09-14T00:05:00+00:00");
+  });
+
+  it("服务端没给、或者给的不是字符串，就是 null——不编一个时间", () => {
+    const parsed = parseStoredThread({
+      rounds: [
+        { id: "r1", userMessage: "问" },
+        { id: "r2", createdAt: 1757808300, userMessage: "问" },
+        { id: "r3", createdAt: "", userMessage: "问" },
+      ],
+    });
+    expect(parsed.kind).toBe("ok");
+    if (parsed.kind !== "ok") return;
+    expect(parsed.rounds.map((round) => round.createdAt)).toEqual([null, null, null]);
+  });
+
+  it("本次会话里的轮次按发送顺序配回发送那一刻", () => {
+    const rounds = buildRounds(
+      [user("一"), assistant([text("甲")]), user("二"), assistant([text("乙")])],
+      [],
+      ["2026-09-15T01:00:00.000Z", "2026-09-15T01:05:00.000Z"],
+    );
+    expect(rounds.map((round) => round.createdAt)).toEqual([
+      "2026-09-15T01:00:00.000Z",
+      "2026-09-15T01:05:00.000Z",
+    ]);
+  });
+
+  it("发送时刻比轮数少时，多出来的那些轮是 null；不传就全是 null", () => {
+    const rounds = buildRounds([user("一"), user("二")], [], ["2026-09-15T01:00:00.000Z"]);
+    expect(rounds.map((round) => round.createdAt)).toEqual(["2026-09-15T01:00:00.000Z", null]);
+    expect(buildRounds([user("一")]).map((round) => round.createdAt)).toEqual([null]);
+  });
+});
+
 describe("库里读回来的轮次", () => {
   it("按协调端给定的形状解析", () => {
     const parsed = parseStoredThread({

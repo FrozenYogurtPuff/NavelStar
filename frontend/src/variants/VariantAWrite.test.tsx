@@ -157,7 +157,8 @@ function overrideWith(title: string) {
 }
 
 /**
- * 创作页侧边栏两段自上而下的次序：协作 → 正在参考。
+ * 创作页侧边栏两段自上而下的次序：协作 → 正在参考。B8-3 起「协作」不是一段了，是占满这一栏的那一格，没有标题条、
+ * 不能折（作者 2026-09-15 第 4 条，D63）；「正在参考」一段在它下面（B8-4 之前）。
  *
  * **这是个决定，不是巧合。** 次序是作者定的（原话：「协作放在上面，正在参考放在
  * 下面」）。中间原来还夹着「变更清单」那一格，理由是三段连起来读成一句话——说了什么
@@ -176,7 +177,7 @@ function overrideWith(title: string) {
  * 那一族各自钉；这一条只管创作页。
  */
 describe("创作页侧边栏 · 段落次序", () => {
-  it("自上而下是协作、正在参考", () => {
+  it("自上而下是协作那一格、正在参考；协作那一格没有能折的标题条", () => {
     openWrite();
 
     const sidebar = screen.getByRole("complementary", { name: "统一侧边栏" });
@@ -193,7 +194,13 @@ describe("创作页侧边栏 · 段落次序", () => {
       (header) => within(header).getByText(/^(协作|正在参考)$/).textContent,
     );
 
-    expect(titles).toEqual(["协作", "正在参考"]);
+    // ~~["协作", "正在参考"]~~——B8-3（D63）：「协作」没有标题条了，段落只剩「正在参考」。
+    expect(titles).toEqual(["正在参考"]);
+    expect(within(sidebar).queryByRole("button", { name: /^协作/ })).toBeNull();
+    // 协作那一格（正在说的那一条）在它上面。
+    const pane = sidebar.querySelector('[data-collab-view="live"]');
+    if (pane === null) throw new Error("协作那一格不在");
+    expect(pane.compareDocumentPosition(headers[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
 
@@ -2678,12 +2685,13 @@ function openWriteWithSession(): () => Session {
 }
 
 /**
- * 「协作」那一段的标题条。
- *
- * 名字是标题 + 提示 + 角标连起来的一整串，所以只能按开头认。
+ * ~~「协作」那一段的标题条~~——B8-3 起「协作」不是一段了，没有标题条可折（作者 2026-09-15 第 4 条，D63）。离开正在说的
+ * 那一条的动作换成左上「‹ 历史」进目录；正在说的那一条在目录里只是藏起来，不卸（§13.2）。
  */
-function threadHeader() {
-  return screen.getByRole("button", { name: /^协作/ });
+function enterDirectory() {
+  fireEvent.click(
+    within(screen.getByRole("complementary", { name: "统一侧边栏" })).getByRole("button", { name: "历史" }),
+  );
 }
 
 /**
@@ -3319,15 +3327,14 @@ describe("变更清单 · 这一条选择比创作页活得久", () => {
     expect(screen.queryByLabelText("章节正文")).toBeNull();
   });
 
-  it("把「协作」这一段收起来再摊开，预览也还在", async () => {
+  it("进目录再回到正在说的那一条，预览也还在", async () => {
     /*
-     * 收起是**卸掉**（裁决 Q3），所以这一条和上一条撞的是同一层：面板重挂之后手上
-     * 那份清单是空的。区别在于这一次创作页一直站着——它证明「熄灯」那一层得分清
-     * 「还没读回来」和「读回来了但它不在了」，光把状态搬到 session 上并不够。
+     * ~~把「协作」这一段收起来再摊开：收起是**卸掉**（裁决 Q3），面板重挂之后手上那份清单是空的，这一条证明「熄灯」那一层
+     * 得分清「还没读回来」和「读回来了但它不在了」~~——B8-3 起没有「收起协作」了（作者 2026-09-15 第 4 条，D63），
+     * 「创作页一直站着、只有面板重挂」这种情形造不出来了；重挂那一层由上一条（换页）守。
      *
-     * 收的是「协作」：那一条提议今天长在它身体里（右栏「变更清单」那一格 2026-09-09
-     * 撤了），收起来连着对话一起卸掉，重挂那一下和从前一模一样。作者这一下点的是
-     * **段落的标题条**，跟他正在看的那份预览毫无关系。
+     * 留下的是作者今天离开正在说的那一条的动作：进目录（「‹ 历史」），再回来。面板在目录里只是藏起来
+     * （§13.2），回来那一条提议还亮着、正文上的预览还在。这一下同样点在侧栏上，跟他正在看的那份预览毫无关系。
      */
     stubChangeList([changeItem()]);
     openWrite();
@@ -3335,9 +3342,18 @@ describe("变更清单 · 这一条选择比创作页活得久", () => {
     fireEvent.click(await screen.findByRole("button", { name: "这一段可以照原样替换" }));
     await screen.findByLabelText("正文预览");
 
-    fireEvent.click(threadHeader());
+    enterDirectory();
     expect(screen.queryByRole("button", { name: "这一段可以照原样替换" })).toBeNull();
-    fireEvent.click(threadHeader());
+    expect(screen.getByLabelText("正文预览")).toBeInTheDocument();
+    // 这一份桩不回目录（`/agent/threads` 答的是一个写入回音，读回来是一条都没有）：目录照样画，「当前」那一行是补上的。
+    const current = await waitFor(() => {
+      const found = screen
+        .getByRole("complementary", { name: "统一侧边栏" })
+        .querySelector<HTMLElement>('[data-collab-scroll="index"] button[aria-current="true"]');
+      if (found === null) throw new Error("目录里标「当前」的那一行还没出来");
+      return found;
+    });
+    fireEvent.click(current);
 
     await waitFor(() => expect(row()).toHaveAttribute("aria-pressed", "true"));
     expect(screen.getByLabelText("正文预览")).toBeInTheDocument();
@@ -3348,11 +3364,11 @@ describe("变更清单 · 这一条选择比创作页活得久", () => {
      * 「换章就熄掉」这一条**跟着状态一起挪到了 session 上**。留在创作页里的话，作者在
      * 别的页面上换章就没人管了——那一屏一切走，effect 跟着卸掉。
      *
-     * **点这一下之前先把「协作」收起来**，让开面板那一道闸——那一条提议今天长在
-     * 「协作」身体里（右栏「变更清单」那一格 2026-09-09 撤了），收它就是收面板。面板
-     * 自己也会熄灯（换了章就是换了一根脉络，重读回来那一条不在新清单里），两道闸都
-     * 在的时候，这一条问的就变成了「新那一章的清单里有没有它」，而不是「换章」这件
-     * 事本身。收起之后面板是卸掉的（裁决 Q3），只剩 session 那一条路。
+     * ~~**点这一下之前先把「协作」收起来**，让开面板那一道闸——收起之后面板是卸掉的（裁决
+     * Q3），只剩 session 那一条路。~~ B8-3 起「协作」收不起来了（D63），面板一直挂着。面板
+     * 自己也会熄灯（换了章就是换了一根脉络，重读回来那一条不在新清单里），可那一道要等新那
+     * 一章的清单**读回来**才动；下面两次换章之间一个 `await` 都没有，挡在前面的只能是
+     * session 那一道。变异核过：拿掉 session 那一道，这一条红（`research/b8-notes.md` B8-3）。
      *
      * 断言落在**换回来**那一格上：走开的那一格屏幕上本来就看不出区别（正文那一层
      * 拿 `preview.chapterId === chapter.id` 挡着，不是同一章就不铺）。留着不熄，作者
@@ -3363,9 +3379,6 @@ describe("变更清单 · 这一条选择比创作页活得久", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "这一段可以照原样替换" }));
     await screen.findByLabelText("正文预览");
-
-    fireEvent.click(threadHeader());
-    expect(screen.queryByRole("button", { name: "这一段可以照原样替换" })).toBeNull();
 
     goToChapter("入司");
     expect(screen.queryByLabelText("正文预览")).toBeNull();
@@ -3506,11 +3519,24 @@ describe("协作与正在参考 · 三个页面都挂", () => {
         .querySelectorAll<HTMLElement>(":scope > div > section > button[aria-expanded]"),
     ).filter((header) => within(header).queryByText(/^变更清单$/) !== null);
 
-  it("三个页面的侧边栏上都是这两段，上下次序一样，摆的是同一条提议", async () => {
+  /** 协作那一格（正在说的那一条）在某一段标题条的上面还是下面（B8-3：它不是一段，没有标题条，D63、D70）。 */
+  const collabPaneOrder = (title: string) => {
+    const aside = screen.getByRole("complementary", { name: "统一侧边栏" });
+    const pane = aside.querySelector('[data-collab-view="live"]');
+    const header = Array.from(
+      aside.querySelectorAll<HTMLElement>(":scope > div > section > button[aria-expanded]"),
+    ).find((item) => within(item).queryByText(title) !== null);
+    if (pane === null || header === undefined) throw new Error(`协作那一格或「${title}」不在`);
+    return pane.compareDocumentPosition(header) & Node.DOCUMENT_POSITION_FOLLOWING ? "above" : "below";
+  };
+
+  it("三个页面的侧边栏上都是协作那一格加「正在参考」一段，上下次序一样，摆的是同一条提议", async () => {
     stubChangeList([changeItem()]);
     openWrite();
     await screen.findByRole("button", { name: "这一段可以照原样替换" });
-    expect(sectionTitles(/^(协作|正在参考)$/)).toEqual(["协作", "正在参考"]);
+    // B8-3（D63）：协作那一格没有标题条，段落只剩「正在参考」，协作在它上面。
+    expect(sectionTitles(/^(协作|正在参考)$/)).toEqual(["正在参考"]);
+    expect(collabPaneOrder("正在参考")).toBe("above");
     expect(listSectionHeader()).toEqual([]);
 
     /*
@@ -3521,20 +3547,19 @@ describe("协作与正在参考 · 三个页面都挂", () => {
      * 页上出现的是第三章那一条，跟创作页上那一条逐字同一句。
      */
     goToSurface("故事计划");
-    // 「视图」那一段随版图切换搬上顶栏一起撤了，计划页这一栏现在只剩这两段。
-    expect(sectionTitles(/^(协作|正在参考)$/)).toEqual(["协作", "正在参考"]);
+    // 「视图」那一段随版图切换搬上顶栏一起撤了，计划页这一栏现在只剩协作那一格和「正在参考」。
+    expect(sectionTitles(/^(协作|正在参考)$/)).toEqual(["正在参考"]);
+    expect(collabPaneOrder("正在参考")).toBe("above");
     expect(listSectionHeader()).toEqual([]);
     expect(
       await screen.findByRole("button", { name: "这一段可以照原样替换" }),
     ).toBeInTheDocument();
 
     goToSurface("世界观");
-    expect(sectionTitles(/^(条目|关系|协作|正在参考)$/)).toEqual([
-      "条目",
-      "关系",
-      "协作",
-      "正在参考",
-    ]);
+    // D70：世界观页自己那几段照旧在上面、照旧能折，协作那一格在它们下面，「正在参考」再下面。
+    expect(sectionTitles(/^(条目|关系|协作|正在参考)$/)).toEqual(["条目", "关系", "正在参考"]);
+    expect(collabPaneOrder("关系")).toBe("below");
+    expect(collabPaneOrder("正在参考")).toBe("above");
     expect(listSectionHeader()).toEqual([]);
     expect(
       await screen.findByRole("button", { name: "这一段可以照原样替换" }),

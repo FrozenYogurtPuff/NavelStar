@@ -1,4 +1,6 @@
 import type { ChangeItemView } from "./api/writes";
+import { planSiblings, timeSiblings } from "./model";
+import type { Chapter, Concept, PlanNode, Relation, StoryLine, TimeNode } from "./types";
 
 /**
  * 变更清单的**判定层**：拿条目暂存下来的 `base` 和作者手上的当前作品比一比，
@@ -2862,4 +2864,710 @@ export function foldChanges(items: ChangeItemView[], work: WorkText): Fold {
  */
 export function awaitsDecision(status: ChangeItemView["status"]): status is "pending" {
   return status === "pending";
+}
+
+// ---------------------------------------------------------------------------
+// 撤回（BU-F，`design.md` §4.2；后端合同 §4.4）
+// ---------------------------------------------------------------------------
+
+/**
+ * 撤回判定读的「作者现在的作品」。
+ *
+ * 和 `WorkText` 分开：`assess` 只问「这一条落不落得下去」，逐个对象查一眼就够；撤回要问的是「采纳之后这一处 / 这一组
+ * 有没有被动过」——整组兄弟的先后、有没有孩子、有没有东西钉在一个时刻上、卡片在那一刻有没有自己的版本——这些都得
+ * 看整张表（§4.2.4 末段：「前端判定所需的『现在』都在 session 上」）。接线层从 `planWork` 与各章屏幕上的正文拼它。
+ */
+export type UndoWork = {
+  /** chapterId → 屏幕上的正文（`drafts[id] ?? chapter.text`，同 `WorkText.chapters`）。 */
+  chapterTexts: Record<string, string>;
+  /** 章与它现在钉的时刻。`planWork.chapters` 已经合并了作者重新钉过的那一份（`session.tsx` 的 `planWork`）。 */
+  chapters: readonly Pick<Chapter, "id" | "timePointId">[];
+  timeNodes: readonly TimeNode[];
+  lines: readonly Pick<StoryLine, "id">[];
+  nodes: readonly PlanNode[];
+  concepts: readonly Concept[];
+  relations: readonly Relation[];
+};
+
+type TimeEditFields = { title?: string; description?: string };
+type ExistenceFields = { existsFrom?: string | null; existsUntil?: string | null };
+
+/**
+ * 采纳记录（`ChangeItemView.application`，§4.4.2）。`kind` 与 `ChangeApply.to` 同名；id 都是字符串，`null` 是根 / 初始 /
+ * 不设限。后端只校验形状、存、原样带回，**判定全在前端**（D40）。
+ */
+export type Application =
+  | {
+      kind: "chapter";
+      chapterId: string;
+      before: string;
+      after: string;
+      contextBefore: string;
+      contextAfter: string;
+    }
+  | { kind: "node"; nodeId: string; before: string; after: string }
+  | {
+      kind: "card";
+      cardKind: CardKind;
+      cardId: string;
+      at: string | null;
+      hadOwnVersion: boolean;
+      before: string | null;
+      after: string;
+    }
+  | { kind: "timePointEdit"; timeNodeId: string; before: TimeEditFields; after: TimeEditFields }
+  | {
+      kind: "cardExistence";
+      cardKind: CardKind;
+      cardId: string;
+      before: ExistenceFields;
+      after: ExistenceFields;
+    }
+  | {
+      kind: "timePointAdd";
+      timeNodeId: string;
+      parentId: string | null;
+      afterId: string | null;
+      title: string;
+      description: string;
+    }
+  | {
+      kind: "planNodeAdd";
+      planNodeId: string;
+      lineId: string;
+      parentId: string | null;
+      afterId: string | null;
+      title: string;
+      body: string;
+    }
+  | {
+      kind: "relationAdd";
+      relationId: string;
+      aId: string;
+      bId: string;
+      type: string;
+      directed: boolean;
+      description: string;
+    }
+  | {
+      kind: "timePointMove";
+      timeNodeId: string;
+      before: { parentId: string | null; siblings: string[] };
+      after: { parentId: string | null; siblings: string[] };
+    }
+  | {
+      kind: "planNodeMove";
+      planNodeId: string;
+      parentId: string | null;
+      before: { siblings: string[] };
+      after: { siblings: string[] };
+    }
+  | { kind: "timePointRemove" | "planNodeRemove" | "relationRemove"; targetId: string; tombstoneId: string };
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const isString = (value: unknown): value is string => typeof value === "string";
+const isStringOrNull = (value: unknown): value is string | null => value === null || typeof value === "string";
+const isStringList = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((one) => typeof one === "string");
+const isCardKind = (value: unknown): value is CardKind => value === "concept" || value === "relation";
+
+/** 一个只许出现这几个键、每个值都过 `ok` 的补丁。键可以缺，不能多。 */
+function isPatch(value: unknown, keys: readonly string[], ok: (one: unknown) => boolean): boolean {
+  return isRecord(value) && Object.entries(value).every(([key, one]) => keys.includes(key) && ok(one));
+}
+
+/**
+ * 把条目上带回来的采纳记录读成 `Application`。形状不对、`kind` 不认识、没有记录（这一版之前采纳的旧条目）都是 `null`
+ * ——`assessUndo` 据此判「已经修改，无法撤回」（作者选，推翻 D51），不猜。
+ */
+export function parseApplication(value: unknown): Application | null {
+  if (!isRecord(value)) return null;
+  const v = value;
+  switch (v.kind) {
+    case "chapter":
+      return isString(v.chapterId) &&
+        isString(v.before) &&
+        isString(v.after) &&
+        isString(v.contextBefore) &&
+        isString(v.contextAfter)
+        ? (v as Application)
+        : null;
+    case "node":
+      return isString(v.nodeId) && isString(v.before) && isString(v.after) ? (v as Application) : null;
+    case "card":
+      return isCardKind(v.cardKind) &&
+        isString(v.cardId) &&
+        isStringOrNull(v.at) &&
+        typeof v.hadOwnVersion === "boolean" &&
+        isStringOrNull(v.before) &&
+        isString(v.after)
+        ? (v as Application)
+        : null;
+    case "timePointEdit":
+      return isString(v.timeNodeId) &&
+        isPatch(v.before, ["title", "description"], isString) &&
+        isPatch(v.after, ["title", "description"], isString)
+        ? (v as Application)
+        : null;
+    case "cardExistence":
+      return isCardKind(v.cardKind) &&
+        isString(v.cardId) &&
+        isPatch(v.before, ["existsFrom", "existsUntil"], isStringOrNull) &&
+        isPatch(v.after, ["existsFrom", "existsUntil"], isStringOrNull)
+        ? (v as Application)
+        : null;
+    case "timePointAdd":
+      return isString(v.timeNodeId) &&
+        isStringOrNull(v.parentId) &&
+        isStringOrNull(v.afterId) &&
+        isString(v.title) &&
+        isString(v.description)
+        ? (v as Application)
+        : null;
+    case "planNodeAdd":
+      return isString(v.planNodeId) &&
+        isString(v.lineId) &&
+        isStringOrNull(v.parentId) &&
+        isStringOrNull(v.afterId) &&
+        isString(v.title) &&
+        isString(v.body)
+        ? (v as Application)
+        : null;
+    case "relationAdd":
+      return isString(v.relationId) &&
+        isString(v.aId) &&
+        isString(v.bId) &&
+        isString(v.type) &&
+        typeof v.directed === "boolean" &&
+        isString(v.description)
+        ? (v as Application)
+        : null;
+    case "timePointMove":
+      return isString(v.timeNodeId) &&
+        isRecord(v.before) &&
+        isStringOrNull(v.before.parentId) &&
+        isStringList(v.before.siblings) &&
+        isRecord(v.after) &&
+        isStringOrNull(v.after.parentId) &&
+        isStringList(v.after.siblings)
+        ? (v as Application)
+        : null;
+    case "planNodeMove":
+      return isString(v.planNodeId) &&
+        isStringOrNull(v.parentId) &&
+        isRecord(v.before) &&
+        isStringList(v.before.siblings) &&
+        isRecord(v.after) &&
+        isStringList(v.after.siblings)
+        ? (v as Application)
+        : null;
+    case "timePointRemove":
+    case "planNodeRemove":
+    case "relationRemove":
+      return isString(v.targetId) && isString(v.tombstoneId) ? (v as Application) : null;
+    default:
+      return null;
+  }
+}
+
+/**
+ * 采纳写进作品之后，接线层交回来的两样东西：新增类实际建出来的 id（提议里没铸、由接线层铸的那一个），删除类后端记下的
+ * 墓碑 id（带 `?tombstone=1` 的删除落定后才有，D54）。拿不到就是 `null`。
+ */
+export type ApplyReceipt = { createdId: string | null; tombstoneId: string | null };
+
+/** D42：改正文记「前文 + 新文 + 后文」，前后各最多这么多字。 */
+export const UNDO_CONTEXT = 8;
+
+const ids = (rows: readonly { id: string }[]): string[] => rows.map((row) => row.id);
+
+function cardIn(work: UndoWork, kind: CardKind, id: string): Concept | Relation | undefined {
+  return (kind === "concept" ? work.concepts : work.relations).find((card) => card.id === id);
+}
+
+function pick<T extends object>(source: T, keys: readonly string[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  keys.forEach((key) => {
+    out[key] = (source as Record<string, unknown>)[key];
+  });
+  return out;
+}
+
+/**
+ * 采纳这一条的记录（§4.4.2），在**写入落定、记 `adopted` 的那一刻**算：`before` 是按下采纳时的作品，`after` 是写完之后的
+ * 作品（挪动那两类要写完之后那一组兄弟的先后）。
+ *
+ * 记不下来就回 `null`：目标在按下采纳时就不在了、新增类拿不到建出来的 id、删除类没拿到墓碑 id。那一条照样记
+ * `adopted`，只是没有记录——撤回时和旧条目一样写「已经修改，无法撤回」，不编一份记录出来。
+ */
+export function applicationOf(
+  apply: ChangeApply,
+  before: UndoWork,
+  after: UndoWork,
+  receipt: ApplyReceipt,
+): Application | null {
+  switch (apply.to) {
+    case "chapter": {
+      const was = before.chapterTexts[apply.chapterId];
+      if (was === undefined) return null;
+      const now = apply.text;
+      let head = 0;
+      while (head < was.length && head < now.length && was[head] === now[head]) head += 1;
+      let tail = 0;
+      while (
+        tail < was.length - head &&
+        tail < now.length - head &&
+        was[was.length - 1 - tail] === now[now.length - 1 - tail]
+      ) {
+        tail += 1;
+      }
+      return {
+        kind: "chapter",
+        chapterId: apply.chapterId,
+        before: was.slice(head, was.length - tail),
+        after: now.slice(head, now.length - tail),
+        contextBefore: now.slice(Math.max(0, head - UNDO_CONTEXT), head),
+        contextAfter: now.slice(now.length - tail, now.length - tail + UNDO_CONTEXT),
+      };
+    }
+    case "node": {
+      const node = before.nodes.find((one) => one.id === apply.nodeId);
+      return node === undefined ? null : { kind: "node", nodeId: apply.nodeId, before: node.body, after: apply.body };
+    }
+    case "card": {
+      const card = cardIn(before, apply.cardKind, apply.id);
+      if (card === undefined) return null;
+      const own = apply.at === null ? card.description : card.snapshots[apply.at];
+      return {
+        kind: "card",
+        cardKind: apply.cardKind,
+        cardId: apply.id,
+        at: apply.at,
+        // 初始那一份永远在；某一刻的那一份，这一刻原来有没有自己的版本（D44：原来没有，撤回就删掉那份快照）。
+        hadOwnVersion: own !== undefined,
+        before: own ?? null,
+        after: apply.description,
+      };
+    }
+    case "timePointEdit": {
+      const node = before.timeNodes.find((one) => one.id === apply.id);
+      if (node === undefined) return null;
+      const keys = Object.keys(apply.patch);
+      return {
+        kind: "timePointEdit",
+        timeNodeId: apply.id,
+        before: pick(node, keys) as TimeEditFields,
+        after: { ...apply.patch },
+      };
+    }
+    case "cardExistence": {
+      const card = cardIn(before, apply.cardKind, apply.id);
+      if (card === undefined) return null;
+      const keys = Object.keys(apply.patch);
+      return {
+        kind: "cardExistence",
+        cardKind: apply.cardKind,
+        cardId: apply.id,
+        before: pick(card, keys) as ExistenceFields,
+        after: { ...apply.patch },
+      };
+    }
+    case "timePointAdd": {
+      const id = receipt.createdId ?? apply.id;
+      if (id === null) return null;
+      return {
+        kind: "timePointAdd",
+        timeNodeId: id,
+        parentId: apply.parentId,
+        afterId: apply.afterId,
+        title: apply.title,
+        description: apply.description,
+      };
+    }
+    case "planNodeAdd":
+      return {
+        kind: "planNodeAdd",
+        planNodeId: receipt.createdId ?? apply.id,
+        lineId: apply.lineId,
+        parentId: apply.parentId,
+        afterId: apply.afterId,
+        title: apply.title,
+        body: apply.body,
+      };
+    case "relationAdd":
+      return {
+        kind: "relationAdd",
+        relationId: receipt.createdId ?? apply.id,
+        aId: apply.aId,
+        bId: apply.bId,
+        type: apply.type,
+        directed: apply.directed,
+        description: apply.description,
+      };
+    case "timePointMove": {
+      const node = before.timeNodes.find((one) => one.id === apply.id);
+      if (node === undefined) return null;
+      return {
+        kind: "timePointMove",
+        timeNodeId: apply.id,
+        before: { parentId: node.parentId, siblings: ids(timeSiblings(before.timeNodes, node.parentId)) },
+        after: { parentId: apply.parentId, siblings: ids(timeSiblings(after.timeNodes, apply.parentId)) },
+      };
+    }
+    case "planNodeMove": {
+      const node = before.nodes.find((one) => one.id === apply.id);
+      if (node === undefined) return null;
+      return {
+        kind: "planNodeMove",
+        planNodeId: apply.id,
+        parentId: node.parentId,
+        before: { siblings: ids(planSiblings(before.nodes, node.lineId, node.parentId)) },
+        after: { siblings: ids(planSiblings(after.nodes, node.lineId, node.parentId)) },
+      };
+    }
+    case "timePointRemove":
+    case "planNodeRemove":
+    case "relationRemove":
+      return receipt.tombstoneId === null
+        ? null
+        : { kind: apply.to, targetId: apply.id, tombstoneId: receipt.tombstoneId };
+  }
+}
+
+/**
+ * 撤回要往作品里写的那一笔。多出来的两支只在撤回里出现：
+ *
+ * - `cardSnapshotRemove`：卡片描述写的那一刻原来没有自己的版本，撤回就删掉那一份快照（D44），而不是把初始那一份写进去。
+ * - `restoreRemoved`：删除三类交给后端复原接口在一个事务里复原（D55），前端经 `session.restoreRemoved` 发、对账。
+ */
+export type UndoApply =
+  | ChangeApply
+  | { to: "cardSnapshotRemove"; cardKind: CardKind; id: string; at: string }
+  | { to: "restoreRemoved"; itemId: string };
+
+/** `GET /tombstones/{id}` 带回来的那一份（`api/writes.ts` 的 `getTombstone`）。内容由后端定义、后端解读，这里只读。 */
+export type TombstoneRead = { kind: string; targetId: string; payload: Record<string, unknown> };
+
+export type UndoVerdict = { outcome: "revertible"; apply: UndoApply } | { outcome: "modified" };
+
+const MODIFIED: UndoVerdict = { outcome: "modified" };
+const revertible = (apply: UndoApply): UndoVerdict => ({ outcome: "revertible", apply });
+
+function sameList(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((one, index) => one === b[index]);
+}
+
+/** 排在 `id` 前面的那一个；它排第一就是 `null`（「排在最前」）。 */
+function previousOf(list: readonly string[], id: string): string | null {
+  const index = list.indexOf(id);
+  return index <= 0 ? null : list[index - 1];
+}
+
+/**
+ * `needle` 在 `haystack` 里出现在哪些位置，**重叠的也算**。D42 要的是「整串全章恰好一处」：两次出现只要有一次重叠，
+ * 就已经说不清是哪一处，`countOccurrences`（不重叠地找）会把它数成一处。
+ */
+function positionsOf(haystack: string, needle: string): number[] {
+  const found: number[] = [];
+  if (needle === "") return found;
+  for (let from = haystack.indexOf(needle); from !== -1; from = haystack.indexOf(needle, from + 1)) {
+    found.push(from);
+  }
+  return found;
+}
+
+const rowsOf = (value: unknown): Record<string, unknown>[] =>
+  Array.isArray(value) ? value.filter(isRecord) : [];
+
+/** 墓碑里一行的某一格：字符串或 `null`；别的一律当成读不懂，交给调用方判「已经修改，无法撤回」。 */
+function cell(row: Record<string, unknown>, key: string): string | null | undefined {
+  const value = row[key];
+  return value === null || typeof value === "string" ? value : undefined;
+}
+
+function undoTimePointRemove(now: UndoWork, payload: Record<string, unknown>): boolean {
+  const nodes = rowsOf(payload.nodes);
+  const nodeIds = nodes.map((row) => cell(row, "id"));
+  if (nodeIds.length === 0 || nodeIds.some((id) => typeof id !== "string")) return false;
+  // 子树里的 id 现在都不存在。
+  if (nodeIds.some((id) => now.timeNodes.some((node) => node.id === id))) return false;
+  const parentId = payload.rootParentId;
+  if (!isStringOrNull(parentId)) return false;
+  if (parentId !== null && !now.timeNodes.some((node) => node.id === parentId)) return false;
+  // 原父级下那一组兄弟现在的先后 = 墓碑里记的删掉之后那一组。
+  if (!isStringList(payload.siblingsAfter)) return false;
+  if (!sameList(ids(timeSiblings(now.timeNodes, parentId)), payload.siblingsAfter)) return false;
+  // 每一处被清空的引用：目标还在，且那个字段现在仍是空的。
+  if (!isRecord(payload.references)) return false;
+  const refs = payload.references;
+  const planPinsEmpty = rowsOf(refs.planNodes).every((row) => {
+    const node = now.nodes.find((one) => one.id === cell(row, "id"));
+    return node !== undefined && node.timePointId === null;
+  });
+  const textRefs = now.nodes.flatMap((node) => node.textRefs);
+  const textPinsEmpty = rowsOf(refs.textRefs).every((row) => {
+    const ref = textRefs.find((one) => one.id === cell(row, "id"));
+    return ref !== undefined && ref.timePointId === null;
+  });
+  const chapterPinsEmpty = rowsOf(refs.chapters).every((row) => {
+    const chapter = now.chapters.find((one) => one.id === cell(row, "id"));
+    return chapter !== undefined && chapter.timePointId === null;
+  });
+  const snapshotsFree = rowsOf(refs.snapshots).every((row) => {
+    const kind = cell(row, "card_kind");
+    const cardId = cell(row, "card_id");
+    const at = cell(row, "time_point_id");
+    if (!isCardKind(kind) || typeof cardId !== "string" || typeof at !== "string") return false;
+    const card = cardIn(now, kind, cardId);
+    return card !== undefined && card.snapshots[at] === undefined;
+  });
+  const existenceEmpty = rowsOf(refs.existence).every((row) => {
+    const kind = row.cardKind;
+    const cardId = cell(row, "id");
+    if (!isCardKind(kind) || typeof cardId !== "string" || !Array.isArray(row.fields)) return false;
+    const card = cardIn(now, kind, cardId);
+    if (card === undefined) return false;
+    // 墓碑按字段记被清空的那一端（`[列名, 原值]`）；只看那一端现在是不是仍空。
+    return row.fields.every((entry: unknown) => {
+      if (!Array.isArray(entry)) return false;
+      if (entry[0] === "exists_from") return card.existsFrom === null;
+      if (entry[0] === "exists_until") return card.existsUntil === null;
+      return false;
+    });
+  });
+  return planPinsEmpty && textPinsEmpty && chapterPinsEmpty && snapshotsFree && existenceEmpty;
+}
+
+function undoPlanNodeRemove(now: UndoWork, payload: Record<string, unknown>): boolean {
+  const nodes = rowsOf(payload.nodes);
+  const nodeIds = nodes.map((row) => cell(row, "id"));
+  if (nodeIds.length === 0 || nodeIds.some((id) => typeof id !== "string")) return false;
+  if (nodeIds.some((id) => now.nodes.some((node) => node.id === id))) return false;
+  const root =
+    nodes.find((row) => row.id === payload.rootId) ??
+    nodes.find((row) => !nodeIds.includes(cell(row, "parent_id") ?? null));
+  if (root === undefined) return false;
+  const lineId = cell(root, "line_id");
+  const parentId = cell(root, "parent_id");
+  if (typeof lineId !== "string" || parentId === undefined) return false;
+  if (!now.lines.some((line) => line.id === lineId)) return false;
+  if (parentId !== null && !now.nodes.some((node) => node.id === parentId)) return false;
+  if (!isStringList(payload.siblingsAfter)) return false;
+  if (!sameList(ids(planSiblings(now.nodes, lineId, parentId)), payload.siblingsAfter)) return false;
+  const chapterIds = new Set(now.chapters.map((chapter) => chapter.id));
+  return rowsOf(payload.textRefs).every((row) => {
+    const from = cell(row, "from_chapter_id");
+    const to = cell(row, "to_chapter_id");
+    return typeof from === "string" && typeof to === "string" && chapterIds.has(from) && chapterIds.has(to);
+  });
+}
+
+function undoRelationRemove(now: UndoWork, payload: Record<string, unknown>): boolean {
+  if (!isRecord(payload.relation)) return false;
+  const row = payload.relation;
+  const id = cell(row, "id");
+  const aId = cell(row, "a_id");
+  const bId = cell(row, "b_id");
+  if (typeof id !== "string" || typeof aId !== "string" || typeof bId !== "string") return false;
+  if (now.relations.some((relation) => relation.id === id)) return false;
+  if (![aId, bId].every((end) => now.concepts.some((concept) => concept.id === end))) return false;
+  const pointExists = (at: string | null | undefined) =>
+    at === null || (typeof at === "string" && now.timeNodes.some((node) => node.id === at));
+  if (!pointExists(cell(row, "exists_from")) || !pointExists(cell(row, "exists_until"))) return false;
+  return rowsOf(payload.snapshots).every((snapshot) => {
+    const at = cell(snapshot, "time_point_id");
+    return typeof at === "string" && pointExists(at);
+  });
+}
+
+/**
+ * 这一条已采纳的提议现在撤不撤得回（§4.2.4 那张表），撤得回就给出要写的那一笔。**不写任何东西。**
+ *
+ * 一律「严格没变」才撤（D56）：采纳之后那一处 / 那一组动过一点就回 `modified`，界面写「已经修改，无法撤回」，不做部分
+ * 复原。不是 `adopted`、没有采纳记录（旧条目）、记录读不懂、删除类没拿到墓碑，都一样回 `modified`。
+ *
+ * 删除三类在前端判一遍（读墓碑），后端复原接口在自己的事务里再判一遍——两道，后端那道是准的（§4.2.4 末段）。
+ */
+export function assessUndo(
+  item: ChangeItemView,
+  now: UndoWork,
+  tombstone: TombstoneRead | null = null,
+): UndoVerdict {
+  if (item.status !== "adopted") return MODIFIED;
+  const application = parseApplication(item.application);
+  if (application === null) return MODIFIED;
+  switch (application.kind) {
+    case "chapter": {
+      const text = now.chapterTexts[application.chapterId];
+      if (text === undefined) return MODIFIED;
+      // D42：找「前文 + 新文 + 后文」整串，全章恰好一处。只找新文会在同章另一处有同样一句时写错地方。
+      const needle = application.contextBefore + application.after + application.contextAfter;
+      if (needle === "") {
+        return text === ""
+          ? revertible({ to: "chapter", chapterId: application.chapterId, text: application.before })
+          : MODIFIED;
+      }
+      const found = positionsOf(text, needle);
+      if (found.length !== 1) return MODIFIED;
+      const start = found[0] + application.contextBefore.length;
+      return revertible({
+        to: "chapter",
+        chapterId: application.chapterId,
+        text: text.slice(0, start) + application.before + text.slice(start + application.after.length),
+      });
+    }
+    case "node": {
+      const node = now.nodes.find((one) => one.id === application.nodeId);
+      return node !== undefined && node.body === application.after
+        ? revertible({ to: "node", nodeId: application.nodeId, body: application.before })
+        : MODIFIED;
+    }
+    case "card": {
+      const card = cardIn(now, application.cardKind, application.cardId);
+      if (card === undefined) return MODIFIED;
+      const current = application.at === null ? card.description : card.snapshots[application.at];
+      if (current !== application.after) return MODIFIED;
+      if (!application.hadOwnVersion && application.at !== null) {
+        return revertible({
+          to: "cardSnapshotRemove",
+          cardKind: application.cardKind,
+          id: application.cardId,
+          at: application.at,
+        });
+      }
+      return revertible({
+        to: "card",
+        cardKind: application.cardKind,
+        id: application.cardId,
+        at: application.at,
+        description: application.before ?? "",
+      });
+    }
+    case "timePointEdit": {
+      const node = now.timeNodes.find((one) => one.id === application.timeNodeId);
+      if (node === undefined) return MODIFIED;
+      const unchanged = Object.entries(application.after).every(
+        ([key, value]) => (node as Record<string, unknown>)[key] === value,
+      );
+      return unchanged
+        ? revertible({ to: "timePointEdit", id: application.timeNodeId, patch: application.before })
+        : MODIFIED;
+    }
+    case "cardExistence": {
+      const card = cardIn(now, application.cardKind, application.cardId);
+      if (card === undefined) return MODIFIED;
+      const unchanged = Object.entries(application.after).every(
+        ([key, value]) => (card as Record<string, unknown>)[key] === value,
+      );
+      return unchanged
+        ? revertible({
+            to: "cardExistence",
+            cardKind: application.cardKind,
+            id: application.cardId,
+            patch: application.before,
+          })
+        : MODIFIED;
+    }
+    case "timePointAdd": {
+      const id = application.timeNodeId;
+      const node = now.timeNodes.find((one) => one.id === id);
+      if (
+        node === undefined ||
+        node.title !== application.title ||
+        node.description !== application.description ||
+        node.parentId !== application.parentId
+      ) {
+        return MODIFIED;
+      }
+      // 删掉它时级联必须为空（D58）：没有子时刻，也没有任何东西挂在它上面。
+      const attached =
+        now.timeNodes.some((one) => one.parentId === id) ||
+        now.nodes.some((one) => one.timePointId === id || one.textRefs.some((ref) => ref.timePointId === id)) ||
+        now.chapters.some((one) => one.timePointId === id) ||
+        [...now.concepts, ...now.relations].some(
+          (card) => card.snapshots[id] !== undefined || card.existsFrom === id || card.existsUntil === id,
+        );
+      return attached ? MODIFIED : revertible({ to: "timePointRemove", id });
+    }
+    case "planNodeAdd": {
+      const id = application.planNodeId;
+      const node = now.nodes.find((one) => one.id === id);
+      if (
+        node === undefined ||
+        node.title !== application.title ||
+        node.body !== application.body ||
+        node.lineId !== application.lineId ||
+        node.parentId !== application.parentId ||
+        node.timePointId !== null
+      ) {
+        return MODIFIED;
+      }
+      const attached = now.nodes.some((one) => one.parentId === id) || node.textRefs.length > 0;
+      return attached ? MODIFIED : revertible({ to: "planNodeRemove", id });
+    }
+    case "relationAdd": {
+      const relation = now.relations.find((one) => one.id === application.relationId);
+      if (
+        relation === undefined ||
+        relation.aId !== application.aId ||
+        relation.bId !== application.bId ||
+        relation.type !== application.type ||
+        relation.directed !== application.directed ||
+        relation.description !== application.description ||
+        Object.keys(relation.snapshots).length > 0 ||
+        relation.existsFrom !== null ||
+        relation.existsUntil !== null
+      ) {
+        return MODIFIED;
+      }
+      return revertible({ to: "relationRemove", id: application.relationId });
+    }
+    case "timePointMove": {
+      const id = application.timeNodeId;
+      if (!now.timeNodes.some((one) => one.id === id)) return MODIFIED;
+      const { before, after } = application;
+      if (before.parentId !== null && !now.timeNodes.some((one) => one.id === before.parentId)) return MODIFIED;
+      // 新组现在的先后 = 挪之后那组；换了上级的话，原组现在的先后 = 挪之前那组去掉它。
+      if (!sameList(ids(timeSiblings(now.timeNodes, after.parentId)), after.siblings)) return MODIFIED;
+      if (
+        before.parentId !== after.parentId &&
+        !sameList(
+          ids(timeSiblings(now.timeNodes, before.parentId)),
+          before.siblings.filter((one) => one !== id),
+        )
+      ) {
+        return MODIFIED;
+      }
+      return revertible({
+        to: "timePointMove",
+        id,
+        parentId: before.parentId,
+        afterId: previousOf(before.siblings, id),
+      });
+    }
+    case "planNodeMove": {
+      const id = application.planNodeId;
+      const node = now.nodes.find((one) => one.id === id);
+      if (node === undefined || node.parentId !== application.parentId) return MODIFIED;
+      if (!sameList(ids(planSiblings(now.nodes, node.lineId, node.parentId)), application.after.siblings)) {
+        return MODIFIED;
+      }
+      return revertible({ to: "planNodeMove", id, afterId: previousOf(application.before.siblings, id) });
+    }
+    case "timePointRemove":
+    case "planNodeRemove":
+    case "relationRemove": {
+      if (tombstone === null || tombstone.kind !== application.kind || tombstone.targetId !== application.targetId) {
+        return MODIFIED;
+      }
+      const ok =
+        application.kind === "timePointRemove"
+          ? undoTimePointRemove(now, tombstone.payload)
+          : application.kind === "planNodeRemove"
+            ? undoPlanNodeRemove(now, tombstone.payload)
+            : undoRelationRemove(now, tombstone.payload);
+      return ok ? revertible({ to: "restoreRemoved", itemId: item.id }) : MODIFIED;
+    }
+  }
 }

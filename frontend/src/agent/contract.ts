@@ -81,6 +81,7 @@ export type _ThreadMessageFits = Assert<ThreadMessage extends RoundMessage ? tru
 type StoredThreadShape = {
   readonly rounds: readonly {
     readonly id: string;
+    readonly createdAt: string;
     readonly userMessage: string;
     readonly contextText: string;
     readonly assistantText: string;

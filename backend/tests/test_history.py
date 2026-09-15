@@ -20,6 +20,7 @@ from backend.history import (
     before_apply,
     before_import,
     before_restore,
+    before_revert,
     create_version,
     ensure_session_snapshot,
     list_chapter_history,
@@ -199,7 +200,7 @@ def test_manual_history_requires_non_empty_label(tmp_path: Path) -> None:
 def test_automatic_history_sources_reject_client_labels(tmp_path: Path) -> None:
     path = package(tmp_path)
     client = TestClient(create_app(path))
-    for source in ("before-apply", "before-import", "before-restore"):
+    for source in ("before-apply", "before-import", "before-restore", "before-revert"):
         response = client.post("/history", json={"source": source, "label": "自编"})
         assert response.status_code == 422
 
@@ -212,6 +213,16 @@ def test_history_endpoint_routes_before_restore_to_server_label(tmp_path: Path) 
     assert response.status_code == 200
     assert response.json()["label"] == "还原前"
     assert response.json()["source"] == "before-restore"
+
+
+def test_history_endpoint_routes_before_revert_to_server_label(tmp_path: Path) -> None:
+    path = package(tmp_path)
+    response = TestClient(create_app(path)).post(
+        "/history", json={"source": "before-revert"}
+    )
+    assert response.status_code == 200
+    assert response.json()["label"] == "撤回变更前"
+    assert response.json()["source"] == "before-revert"
 
 
 def test_vacuum_snapshot_includes_uncheckpointed_wal_and_restore(tmp_path: Path) -> None:
@@ -351,6 +362,7 @@ def test_automatic_snapshot_labels_match_their_sources(tmp_path: Path) -> None:
         "before-apply": (lambda: before_apply(path), "应用变更前"),
         "before-import": (lambda: before_import(path), "导入前"),
         "before-restore": (lambda: before_restore(path), "还原前"),
+        "before-revert": (lambda: before_revert(path), "撤回变更前"),
     }
     assert set(expected) == set(AUTOMATIC_SOURCES)
     for source, (create, label) in expected.items():

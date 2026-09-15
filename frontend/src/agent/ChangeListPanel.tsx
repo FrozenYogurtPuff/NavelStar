@@ -3,8 +3,10 @@ import type { MouseEvent as ReactMouseEvent } from "react";
 import type { WriteStatus } from "../api/writeQueue";
 import {
   createHistoryVersion,
+  getTombstone,
   listChangeItems,
   listChangeSets,
+  revertChangeItem,
   setChangeItemPayload,
   setChangeItemStatus,
   type ChangeItemView,
@@ -12,8 +14,10 @@ import {
   type ChangeStatus,
 } from "../api/writes";
 import {
+  applicationOf,
   applyAtOccurrence,
   assess,
+  assessUndo,
   awaitsDecision,
   cardDescriptionKey,
   type ChangeApply,
@@ -23,11 +27,16 @@ import {
   foldChanges,
   type FoldSpot,
   type FoldStep,
+  parseApplication,
   proposedText,
+  type TombstoneRead,
+  type UndoApply,
+  type UndoWork,
   withProposedText,
   type WorkText,
 } from "../changeList";
-import { diffChars, markClass } from "../diff";
+import { TextChange, type TextPreview } from "./changeText";
+import { useFoldAnchor } from "./foldAnchor";
 import { Chevron } from "../ui";
 import { pointStillFits, rememberPoint, workFingerprint } from "./pointMemory";
 
@@ -67,6 +76,21 @@ export type ChangePreview = {
   clear: () => void;
 };
 
+/**
+ * 写进作品之后才知道、由接线层在它出现那一刻交回来的东西（BU-F）。**面板给了哪一格，就是要哪一样**；没给的那一格
+ * 接线层不去要。
+ *
+ * - `created`：新增类实际建出来的 id（提议里没铸、由接线层铸的那一个）。写之前就知道，同步交。
+ * - `tombstone`：删除类要墓碑（`?tombstone=1`，D54）；写落定、对账过了之后交回墓碑 id，拿不到是 `null`。**只有采纳
+ *   给这一格**——撤回一条「新增」也是删，但那一笔以后没有人会去复原，不必留墓碑。
+ * - `restored`：复原删除（`restoreRemoved`）落定之后是放回去了，还是后端判「已经修改」（409 `already_modified`）。
+ */
+export type ApplyEcho = {
+  created?: (id: string) => void;
+  tombstone?: (tombstoneId: string | null) => void;
+  restored?: (outcome: "restored" | "modified") => void;
+};
+
 export type ChangeListPanelProps = {
   /** 当前钉住的那根脉络。换一根就是另一份清单。 */
   threadId: string;
@@ -103,8 +127,18 @@ export type ChangeListPanelProps = {
    * 回 `false` = **这一笔没有写进去**，采纳到此为止。目前只有一种情形会回它：
    * 收窄登场区间那道门上作者按了取消（`ExistenceHost`）。回 `true` 不代表已经
    * 落盘——落没落盘看的还是 `saveStatus`，见 `adopt`。
+   *
+   * BU-F 起撤回那一笔也走它（`UndoApply`：多出「删掉那一刻的快照」「复原删除」两支），并多收一个 `echo`：写进去之后
+   * 才知道的东西由接线层交回来，见 `ApplyEcho`。
    */
-  applyToWork: (apply: ChangeApply) => Promise<boolean>;
+  applyToWork: (apply: UndoApply, echo: ApplyEcho) => Promise<boolean>;
+  /**
+   * 撤回判定要看的整张作品（`changeList.ts` 的 `UndoWork`）：整组兄弟的先后、有没有孩子、钉在时刻上的东西——`work`
+   * 是逐个对象查一眼的那一份，回答不了这些。采纳也拿它算采纳记录：按下那一刻一份、写落定之后一份（§4.4.2）。
+   *
+   * 和 `work` 一样由外面传进来：这一格不该知道作品树长什么样。
+   */
+  undoWork: UndoWork;
   /**
    * 让上面那一笔立刻发出去。`flushCardWrites` 与 `flushMaterialWrites` 是同一个
    * `queue.flush`，选定一个就够（裁决 Q8）。
@@ -136,6 +170,13 @@ export type ChangeListPanelProps = {
    * （重挂那条路自己会读一遍）。
    */
   activity: number;
+  /**
+   * 作者刚做了一个决定，**而且记上了**（状态那条 PATCH 回来是好的）：应用落定、放弃；一起采纳走的每一步各算一次
+   * （每一步走的都是同一条采纳通路）。BU-F 起撤回成功也算。不传 = 没人在听。
+   *
+   * 导航条的琥珀点靠它重读（B4，D25）：没记上就不喊——喊了，导航条重读回来的还是 `pending`，白读一趟。
+   */
+  onDecision?: () => void;
   /**
    * 只画这一条。不传 = 画整份清单（「变更清单」那一格的老样子，一个字没变）。
    *
@@ -230,84 +271,12 @@ function askAgainMessage(current: string): string {
   return `这一段我已经改过了，你那条提议按的是旧原文。现在是：\n\n${current}\n\n请照现在这一段重新提一次。`;
 }
 
-/**
- * 逐字着色。长相走 `diff.ts` 的 `markClass`——**和版本对照是同一处**，不是照它抄
- * 一份：同一个应用里「加了什么、删了什么」只该有一种长相，作者不必在两处各学一
- * 遍，改色的人也不必记得还有另一处。
- *
- * 外面这个 `<p>` 是这一格自己的：清单里是一小块，比版本对照那段正文小一号。
+/*
+ * ~~`Marks`（逐字着色）、`Summary` / `changeSummary`（「删 N 字 · 增 M 字 · 「…」」那一句）~~——B3 换成原型 D 的
+ * 画法（`changeText.tsx` 的 `TextChange`）：文本族一律整段「前→后」，逐字还是上下对照按判据自动选（D6、D9）。
+ * 「能加载到正文上就在侧栏退成一句摘要」那条推翻（D4）：作者 2026-09-14 批的 D 在侧栏卡上就要看得见改了什么；
+ * 长的那种另给「在正文里看」（D5）。逐字那一档的颜色仍然走 `markClass`，和版本对照同一处。
  */
-function Marks({ before, after }: { before: string; after: string }) {
-  return (
-    <p className="font-serif text-[15px] leading-7 text-[#5a5149]">
-      {diffChars(before, after).map((part, index) => (
-        <span key={index} className={markClass(part.kind)}>
-          {part.text}
-        </span>
-      ))}
-    </p>
-  );
-}
-
-/** 摘要里那句原话最多留几个字。再长就挤掉前面的字数，一行看不完。 */
-const SUMMARY_HEAD = 12;
-
-/**
- * 摘要里那一小段原话。
- *
- * 换行先折成一个空格：这一句要占**一行**，原文里的段落分隔搬进来只会把侧边栏那一格
- * 撑成两截。真正的分段留在正文预览里，那边才有地方摆。
- *
- * 数长度、切长度都走 `[...text]` 而不是 `.length`：`.length` 数的是 UTF-16 码元，
- * 一个不在基本平面里的字（生僻字、emoji）会被算成两个，切的时候还可能切在一半上，
- * 屏幕上就是一个乱码方块。
- */
-function quoted(text: string): string {
-  const flat = text.replace(/\s+/g, " ").trim();
-  const chars = [...flat];
-  return chars.length > SUMMARY_HEAD
-    ? `「${chars.slice(0, SUMMARY_HEAD).join("")}…」`
-    : `「${flat}」`;
-}
-
-/**
- * 这一处改了多少字、往哪个方向改 —— 一句话。
- *
- * 侧边栏那一格从「整段逐字着色」退成这一句，是因为逐字 diff 现在有地方看了（点开
- * 这一条，它加载到正文上）。同一份 diff 在两处各摆一遍，作者读的还是侧边栏那份小字，
- * 正文那块就白换了。
- *
- * 哪一边是零就不摆那一格：「删 0 字」是一句正确但没有信息的话，摆出来只会让真正
- * 有意义的那个数字更难被看见。两边都是零要说「没有实际改动」——**不能空着**：
- * 空白在屏幕上和「还没算出来」长得一模一样。
- */
-function changeSummary(before: string, after: string): string {
-  const parts = diffChars(before, after);
-  let removed = 0;
-  let added = 0;
-  for (const part of parts) {
-    if (part.kind === "removed") removed += [...part.text].length;
-    if (part.kind === "added") added += [...part.text].length;
-  }
-  if (removed === 0 && added === 0) return "没有实际改动";
-
-  const cells: string[] = [];
-  if (removed > 0) cells.push(`删 ${removed} 字`);
-  if (added > 0) cells.push(`增 ${added} 字`);
-  // 先取「增」的那一段：作者最想先看见的是改成了什么。纯删除那一条没有「增」，
-  // 那就摆被删掉的那一段——总得让他认出这是哪一处。
-  const sample =
-    parts.find((part) => part.kind === "added") ?? parts.find((part) => part.kind === "removed");
-  if (sample !== undefined) cells.push(quoted(sample.text));
-  return cells.join(" · ");
-}
-
-/** 摘要那一行。整句由 `changeSummary` 组装，这里只负责摆。 */
-function Summary({ before, after }: { before: string; after: string }) {
-  return (
-    <p className="text-[13px] leading-6 text-[#5a5149]">{changeSummary(before, after)}</p>
-  );
-}
 
 /** 值那一头是「没有」：顶层、排在最前、不设限——三种都不是空字符串，得说出来。 */
 const NO_VALUE = "（无）";
@@ -353,8 +322,20 @@ type FacesView =
   | { of: "text"; before: string; after: string }
   | { of: "structural"; before: Fields; after: Fields };
 
-function Faces({ view }: { view: FacesView }) {
-  if (view.of === "text") return <Marks before={view.before} after={view.after} />;
+function Faces({
+  view,
+  layoutKey,
+  preview = null,
+}: {
+  view: FacesView;
+  /** 手动切过「逐字 / 对照」记在哪个键上（D7）。 */
+  layoutKey: string;
+  /** 「在正文里看」那条路；够不到正文的传 `null`（D5）。 */
+  preview?: TextPreview | null;
+}) {
+  if (view.of === "text") {
+    return <TextChange before={view.before} after={view.after} layoutKey={layoutKey} preview={preview} />;
+  }
   return <FieldRows before={view.before} after={view.after} />;
 }
 
@@ -463,7 +444,29 @@ const SETTLED: Record<Exclude<ChangeStatus, "pending">, string> = {
   rejected: "已放弃",
   superseded: "已被同组另一条顶掉",
   stale: "已过期",
+  // 撤回之后的终态（D45）：不能再应用，也没有任何按钮。
+  reverted: "已撤回",
 };
+
+/**
+ * 撤回的几句话（design D3 修订那一串，§4.2.3、§4.2.5）。**措辞只在这里组装。**
+ *
+ * 打「撤回变更前」那个点没成功，说的也是 `UNDO_UNWRITTEN`：那时作品一个字没动、清单也没动，「没写进去，可以再点一次」
+ * 句句属实，不另造一句作者没见过的话。
+ */
+const UNDO_MODIFIED = "已经修改，无法撤回";
+const UNDO_CONFIRM = "撤回这一条？作品会改回采纳之前的样子。";
+const UNDO_UNWRITTEN = "撤回没写进去，可以再点一次";
+const UNDO_UNRECORDED = "作品已经改回去了，但清单上没记成已撤回";
+
+/**
+ * 一条已采纳的条目上，撤回走到一半停下时留的那句话。
+ *
+ * - `modified`：判定不过、或复原接口回 409——「已经修改，无法撤回」，没有按钮；
+ * - `unwritten`：点没打成、或写没落盘——作品没动，按钮还在，再点一次；
+ * - `unrecorded`：作品已经改回去了、记账没成（D52）——**不再给按钮**，再点就是把作品再改一遍。
+ */
+type UndoNote = "modified" | "unwritten" | "unrecorded";
 
 /**
  * 就地改写一条提议。
@@ -504,6 +507,17 @@ type ItemActions = {
   edit: ItemEdit;
   /** 「在正文上看这一条」。挂在这里，`Item` 就不必比别人多收一个 prop。 */
   preview: ChangePreview;
+  /** 已采纳那一档的撤回（BU-F）。 */
+  undo: {
+    /**
+     * 这一条现在是哪种长相（§4.2.5）。判定是 `assessUndo` 现算的，这里不再算第二遍。
+     * `null` = 还不知道：删除类的墓碑还没读回来，先什么都不摆——摆「已经修改」是瞎说，摆按钮是替它打包票。
+     */
+    look: (item: ChangeItemView) => "revertible" | "modified" | null;
+    /** 撤回走到一半停下时留的那句话。 */
+    note: (itemId: string) => UndoNote | null;
+    run: (item: ChangeItemView) => void;
+  };
 };
 
 /**
@@ -641,9 +655,28 @@ function Item({
   // 「还等着拿主意」读的是 `awaitsDecision`——历史里那几颗小红点数的是同一句，红点上的
   // 数就是这里画成能点的卡有几张（2026-09-12）。
   if (!awaitsDecision(item.status)) {
+    // 只有「已采纳」有撤回（D2）。「作品已经改回去了、清单没记上」那一档不再问判定：按钮一摆出来，再点就是把作品
+    // 再改一遍。
+    const note = item.status === "adopted" ? actions.undo.note(item.id) : null;
+    const look = item.status === "adopted" && note !== "unrecorded" ? actions.undo.look(item) : null;
     return (
-      <li className="rounded-xl border border-[#e8e1d9] bg-[#f4f1ea] px-4 py-3">
-        <p className="text-[13px] font-medium text-[#81766d]">{SETTLED[item.status]}</p>
+      <li data-fold-block="" className="rounded-xl border border-[#e8e1d9] bg-[#f4f1ea] px-4 py-3">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <p className="text-[13px] font-medium text-[#81766d]">{SETTLED[item.status]}</p>
+          {look === "revertible" && (
+            <button
+              type="button"
+              className={BUTTON}
+              disabled={actions.busyId !== null}
+              onClick={stopRow(() => actions.undo.run(item))}
+            >
+              撤回
+            </button>
+          )}
+          {look === "modified" && <p className="text-[12px] text-[#8f867d]">{UNDO_MODIFIED}</p>}
+        </div>
+        {note === "unwritten" && <p className={WARN_NOTE}>{UNDO_UNWRITTEN}</p>}
+        {note === "unrecorded" && <p className={WARN_NOTE}>{UNDO_UNRECORDED}</p>}
         {item.rationale !== "" && (
           <p className="mt-1 text-[12px] leading-5 text-[#8f867d]">{item.rationale}</p>
         )}
@@ -712,22 +745,29 @@ function Item({
 
   return (
     <li
-      className={`rounded-xl border px-4 py-3 ${
+      data-fold-block=""
+      className={`overflow-clip rounded-xl border px-4 py-3 ${
         previewing ? "border-[#d8b775] bg-[#fdf7ec]" : "border-[#e8e1d9] bg-[#faf7f1]"
       }`}
       onClick={onScreen === null ? undefined : () => actions.preview.toggle(item.id, onScreen)}
     >
-      {onScreen === null ? (
-        <p className="text-[13px] font-medium text-[#3f4844]">{title}</p>
-      ) : (
-        <button
-          type="button"
-          aria-pressed={previewing}
-          className="w-full text-left text-[13px] font-medium text-[#3f4844]"
-        >
-          {title}
-        </button>
-      )}
+      <div className="flex items-start gap-2">
+        {onScreen === null ? (
+          <p className="min-w-0 flex-1 text-[13px] font-medium text-[#3f4844]">{title}</p>
+        ) : (
+          <button
+            type="button"
+            aria-pressed={previewing}
+            className="min-w-0 flex-1 text-left text-[13px] font-medium text-[#3f4844]"
+          >
+            {title}
+          </button>
+        )}
+        {/* 待定的卡抬头挂「待你处理」（prd「提议卡」）：和导航条上的琥珀色小点、历史里的红点说的是同一件事。 */}
+        <span className="shrink-0 whitespace-nowrap rounded-full bg-[#f6ead6] px-2 py-0.5 text-[11px] font-medium text-[#8b5716]">
+          待你处理
+        </span>
+      </div>
       {item.rationale !== "" && (
         <p className="mt-1 text-[12px] leading-5 text-[#81766d]">{item.rationale}</p>
       )}
@@ -780,26 +820,26 @@ function Item({
              * 是一次决定。显示可以合并，决定不合并（§4.6）。
              */}
             {place !== undefined && verdict.outcome !== "ambiguous" ? (
-              <Faces view={place.step} />
+              <Faces view={place.step} layoutKey={item.id} />
             ) : (
               <>
-                {(verdict.outcome === "ready" || verdict.outcome === "drifted") &&
+                {(verdict.outcome === "ready" || verdict.outcome === "drifted") && (
                   /*
-                   * 逐字 diff 有地方看了，这里就只留一句摘要（§六）。
-                   *
-                   * **只在能预览的那一档退成摘要**：`onScreen` 不为 `null` 才意味着
-                   * 点开它正文上真的会出现那份 diff。够不到正文的那几支（结构族、
-                   * 计划节点、卡片描述）照旧摆整段着色——它们的「相关页面」是第二阶段
-                   * 的事，现在把 diff 收走，作者就没有任何地方看得见改了什么了。
-                   *
-                   * 摘要的两个数是拿**这一段**的 `current`/`proposed` 算的，不是拿
-                   * `apply.text` 那份整章。整章比出来会把作者自己写的别处一起算进去。
+                   * ~~逐字 diff 有地方看了，这里就只留一句摘要（§六）；只在能预览的那一档退成摘要~~——B3 推翻
+                   * （D4）：侧栏卡上一律整段「前→后」。能加载到正文上的那一档（`onScreen`）另给「在正文里看」，
+                   * 只在长改动上出（D5）。「前→后」用的是**这一段**的 `current` / `proposed`，不是 `apply.text`
+                   * 那份整章：整章比出来会把作者自己写的别处一起算进去。
                    */
-                  (onScreen !== null && verdict.detail.of === "text" ? (
-                    <Summary before={verdict.detail.current} after={verdict.detail.proposed} />
-                  ) : (
-                    <Faces view={facesFromDetail(verdict.detail)} />
-                  ))}
+                  <Faces
+                    view={facesFromDetail(verdict.detail)}
+                    layoutKey={item.id}
+                    preview={
+                      onScreen === null
+                        ? null
+                        : { previewing, toggle: () => actions.preview.toggle(item.id, onScreen) }
+                    }
+                  />
+                )}
                 {verdict.outcome === "missing" &&
                   (verdict.detail.of === "text" ? (
                     <p className="font-serif text-[15px] leading-7 text-[#5a5149]">
@@ -1026,9 +1066,11 @@ function MergedRow({
 }) {
   const [open, setOpen] = useState(false);
   const count = row.parts.length;
+  // 收起这几次单独修改时回到这一行的开头（D59）。
+  const { ref: foldRef, willCollapse } = useFoldAnchor<HTMLLIElement>(open);
 
   return (
-    <li className="rounded-xl border border-[#e8e1d9] bg-[#faf7f1] px-4 py-3">
+    <li ref={foldRef} data-fold-block="" className="rounded-xl border border-[#e8e1d9] bg-[#faf7f1] px-4 py-3">
       <p className="text-[13px] font-medium text-[#3f4844]">
         这一处被连着改了 {count} 次
       </p>
@@ -1048,12 +1090,15 @@ function MergedRow({
          * 中间态，不是这一整段的「前→后」。把它换成一句「删 3 字 · 增 3 字」，
          * 作者就再没有任何地方能看到这一处最后长什么样了。
          */}
-        <Faces view={row.spot} />
+        <Faces view={row.spot} layoutKey={`merged:${row.parts[0].item.id}`} />
       </div>
 
       <button
         type="button"
-        onClick={() => setOpen(!open)}
+        onClick={() => {
+          if (open) willCollapse();
+          setOpen(!open);
+        }}
         className="mt-2 flex items-center gap-2 text-[12px] text-[#8b8177] transition hover:text-[#5a5149]"
       >
         <Chevron open={open} className="text-[#a79b8d]" />
@@ -1134,8 +1179,24 @@ function SetRows({
   );
 }
 
-/** 正在等一次写入落地的那一条。`started` = 这一笔已经进链了。 */
-type Awaiting = { itemId: string; started: boolean };
+/**
+ * 正在等一次写入落地的那一条。`started` = 这一笔已经进链了。
+ *
+ * 两种：采纳（落定之后记 `adopted` 并带上采纳记录——`before` 是按下那一刻的作品，`apply` 是写的那一笔）；撤回（落定
+ * 之后记 `reverted`；`restoring` = 这一笔是复原删除，落定之后还要看后端判的是放回去了还是「已经修改」）。
+ */
+type Awaiting =
+  | { mode: "adopt"; itemId: string; started: boolean; apply: ChangeApply; before: UndoWork }
+  | { mode: "undo"; itemId: string; started: boolean; restoring: boolean };
+
+/** 接线层经 `ApplyEcho` 交回来的那几样。每一笔开头清空。 */
+type Echoed = {
+  created: string | null;
+  tombstone: string | null;
+  restored: "restored" | "modified" | null;
+};
+
+const NO_ECHO: Echoed = { created: null, tombstone: null, restored: null };
 
 /**
  * 这一份 payload 送出去，会不会真的改到什么。
@@ -1163,6 +1224,7 @@ function samePayload(
 export function ChangeListPanel({
   threadId,
   work,
+  undoWork,
   timePoint,
   applyToWork,
   flushWork,
@@ -1171,6 +1233,7 @@ export function ChangeListPanel({
   preview,
   activity,
   onlyItemId,
+  onDecision,
 }: ChangeListPanelProps) {
   const [sets, setSets] = useState<ChangeSetView[] | null>(null);
   const [itemsBySet, setItemsBySet] = useState<Record<string, ChangeItemView[]>>({});
@@ -1179,7 +1242,18 @@ export function ChangeListPanel({
   const [stranded, setStranded] = useState<string[]>([]);
   const [noPoint, setNoPoint] = useState<string[]>([]);
   const [editing, setEditing] = useState<{ itemId: string; text: string } | null>(null);
-  /** 本次挂载里已经打过点的那几个 set。见 `ensurePoint` 抬头里的凭据一。 */
+  /** 撤回走到一半停下时各条留的那句话。见 `UndoNote`。 */
+  const [undoNotes, setUndoNotes] = useState<Record<string, UndoNote>>({});
+  /** 正在撤回的那一条（五步里的任何一步，含等写入落地那一段）。 */
+  const [undoingId, setUndoingId] = useState<string | null>(null);
+  /**
+   * 删除类已采纳条目的墓碑，按墓碑 id。`null` = 读不回来（已经被复原用掉、或根本没有）——撤不回。
+   * 不在表里 = 还没读，那一条先什么都不摆（`ItemActions.undo.look`）。
+   */
+  const [tombstones, setTombstones] = useState<Record<string, TombstoneRead | null>>({});
+  /** 这一笔写进去之后接线层交回来的东西（`ApplyEcho`）。同一时刻只有一笔在等（`busyId`），一格就够。 */
+  const echoed = useRef<Echoed>({ ...NO_ECHO });
+  /** 本次挂载里已经打过点的那几把键（变更集 id；撤回是 `undo:<条目 id>`）。见 `ensurePoint` 抬头里的凭据一。 */
   const pointed = useRef<Set<string>>(new Set());
   /**
    * 「一起采纳」那条链正等着的那一条走完了没有（§4.7）。`null` = 没有人在等。
@@ -1209,7 +1283,14 @@ export function ChangeListPanel({
    * 这个 ref 也就跟着换新了。`itemsBySet` 那一份可能还差一次重读——不要紧，链只拿它认**下一条**，
    * 而下一条本来就还是 `pending`。
    */
-  const latest = useRef({ work, itemsBySet, adopt: (_i: ChangeItemView, _a: ChangeApply) => {} });
+  const latest = useRef({
+    work,
+    undoWork,
+    itemsBySet,
+    saveStatus,
+    applyToWork,
+    adopt: (_i: ChangeItemView, _a: ChangeApply) => {},
+  });
 
   const load = useCallback(async () => {
     const listed = await listChangeSets(threadId);
@@ -1236,6 +1317,9 @@ export function ChangeListPanel({
     setStranded([]);
     setNoPoint([]);
     setEditing(null);
+    setUndoNotes({});
+    setUndoingId(null);
+    setTombstones({});
     pointed.current = new Set();
     void (async () => {
       const result = await load();
@@ -1285,6 +1369,45 @@ export function ChangeListPanel({
     seenActivity.current = activity;
     void reload();
   }, [activity]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /**
+   * 删除类已采纳条目先读墓碑，再判撤不撤得回（§4.2.5）：删掉的东西不在作品里，「原来那一组兄弟、那几处引用」只有墓碑
+   * 里有。每张墓碑读一次；撤回第 1 步会再读一次最新的（`undo`）。
+   *
+   * 读不回来记 `null`，那一条就是「已经修改，无法撤回」——墓碑被复原用掉了、或根本没有，都复原不了。
+   *
+   * 依赖里只有 `itemsBySet`：`tombstones` 进依赖表，读回来一张就再跑一遍，白算一趟。
+   */
+  useEffect(() => {
+    const wanted = new Set<string>();
+    Object.values(itemsBySet)
+      .flat()
+      .forEach((one) => {
+        if (one.status !== "adopted") return;
+        const application = parseApplication(one.application);
+        if (application !== null && "tombstoneId" in application && !(application.tombstoneId in tombstones)) {
+          wanted.add(application.tombstoneId);
+        }
+      });
+    if (wanted.size === 0) return;
+    let live = true;
+    void (async () => {
+      const read = await Promise.all(
+        [...wanted].map(async (tombstoneId) => [tombstoneId, await getTombstone(tombstoneId)] as const),
+      );
+      if (!live) return;
+      setTombstones((prev) => {
+        const next = { ...prev };
+        read.forEach(([tombstoneId, result]) => {
+          next[tombstoneId] = result.ok ? result.value : null;
+        });
+        return next;
+      });
+    })();
+    return () => {
+      live = false;
+    };
+  }, [itemsBySet]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /**
    * 采纳之前先打一个「应用变更前」的历史点。**一个变更集只打一个，不是一条一个。**
@@ -1366,18 +1489,34 @@ export function ChangeListPanel({
       pointed.current.has(item.setId) ||
       (itemsBySet[item.setId] ?? []).some((one) => one.status === "adopted");
     if (already) return true;
-    // 凭据三。指纹现算，而且只算到这里——前两道答得出来就不该白算一遍。
-    const fingerprint = workFingerprint(work);
-    if (pointStillFits(item.setId, fingerprint)) return true;
-    // body 是 `{ source: "before-apply" }`——不带 label，文案归后端。
-    const saved = await createHistoryVersion(null, "before-apply");
-    if (!saved.ok) {
-      setNoPoint((prev) => (prev.includes(item.id) ? prev : [...prev, item.id]));
-      return false;
-    }
-    pointed.current.add(item.setId);
+    if (await pointOnce(item.setId, "before-apply", work)) return true;
+    setNoPoint((prev) => (prev.includes(item.id) ? prev : [...prev, item.id]));
+    return false;
+  };
+
+  /**
+   * 凭据三（记忆 + 正文指纹）与打点本身。采纳与撤回共用这一段（§4.2.3 第 3 步：「走采纳前 `ensurePoint` 那条路」），
+   * 两边不同的只有**键**与 **source**：
+   *
+   * - 采纳：键是变更集 id，`before-apply`（「应用变更前」）；前面还有凭据一、二，见 `ensurePoint`。
+   * - 撤回：键是 `undo:<条目 id>`，**按条目、不按变更集**（D47）——同一个变更集里撤回第二条，那是另一次改动，要另一个
+   *   点；`before-revert`（「撤回变更前」，CONTROL 2026-09-15 定的 (a)）。
+   *
+   * body 是 `{ source }`——不带 label，文案归后端（这两种 source 的 label 都由服务端定，带了是 422）。
+   */
+  const pointOnce = async (
+    key: string,
+    source: "before-apply" | "before-revert",
+    seen: WorkText,
+  ): Promise<boolean> => {
+    // 指纹现算，而且只算到这里——前面的凭据答得出来就不该白算一遍。
+    const fingerprint = workFingerprint(seen);
+    if (pointStillFits(key, fingerprint)) return true;
+    const saved = await createHistoryVersion(null, source);
+    if (!saved.ok) return false;
+    pointed.current.add(key);
     // 记的是**打这个点的时候**正文长什么样，不是等会儿写完的样子。
-    rememberPoint(item.setId, fingerprint);
+    rememberPoint(key, fingerprint);
     return true;
   };
 
@@ -1399,10 +1538,21 @@ export function ChangeListPanel({
         finish(false);
         return;
       }
+      // 采纳记录的「前」：按下那一刻的作品（这一次渲染的 `undoWork`）。「后」等写落定之后再取，见下面那个 effect。
+      const before = undoWork;
+      echoed.current = { ...NO_ECHO };
+      const echo: ApplyEcho = {
+        created: (id) => {
+          echoed.current.created = id;
+        },
+        tombstone: (tombstoneId) => {
+          echoed.current.tombstone = tombstoneId;
+        },
+      };
       // 写进作品这一步现在可能要问作者一句（收窄登场区间那道门）。作者按取消，
       // 作品一个字没动，采纳就该当场停下：不 flush、不记 `adopted`、条目留
       // `pending`。**点已经打过了**——见 `ensurePoint` 抬头里那个说明白的洞。
-      if (!(await applyToWork(apply))) {
+      if (!(await applyToWork(apply, echo))) {
         finish(false);
         return;
       }
@@ -1412,7 +1562,7 @@ export function ChangeListPanel({
         finish(false);
         return;
       }
-      setAwaiting({ itemId: item.id, started: false });
+      setAwaiting({ mode: "adopt", itemId: item.id, started: false, apply, before });
     })();
   };
 
@@ -1425,16 +1575,28 @@ export function ChangeListPanel({
     }
     if (!awaiting.started) return;
     setAwaiting(null);
+    if (awaiting.mode === "undo") {
+      void settleUndo(awaiting.itemId, awaiting.restoring, saveStatus === "saved");
+      return;
+    }
     if (saveStatus !== "saved") {
       // 写失败：不发 PATCH，条目留在 `pending`。横条已经把原因说清楚了，
       // 这里不再拼第二句（规格 §4.1：措辞只在一处组装）。
       finish(false);
       return;
     }
+    // 采纳记录（§4.4.2）：按下那一刻的作品、写完之后的作品（这一次渲染的 `undoWork`——乐观链上作品在写的那一刻
+    // 就改了）、接线层交回来的 id。记不下来（`null`）也照样记 `adopted`，只是不带记录：撤回时它和旧条目一样是
+    // 「已经修改，无法撤回」，不编一份记录出来。
+    const application = applicationOf(awaiting.apply, awaiting.before, undoWork, {
+      createdId: echoed.current.created,
+      tombstoneId: echoed.current.tombstone,
+    });
     void (async () => {
-      const patched = await setChangeItemStatus(awaiting.itemId, "adopted");
+      const patched = await setChangeItemStatus(awaiting.itemId, "adopted", application ?? undefined);
       if (!patched.ok) setFailure(patched.failure.detail);
       await reload();
+      if (patched.ok) onDecision?.();
       // 状态没记上也算没走成：作品是改了，可这一条还挂在 `pending`，链再往下走
       // 只会把这一处越描越花。停在这里，作者手上的东西是可解释的。
       finish(patched.ok);
@@ -1446,6 +1608,7 @@ export function ChangeListPanel({
       const patched = await setChangeItemStatus(item.id, "rejected");
       if (!patched.ok) setFailure(patched.failure.detail);
       await reload();
+      if (patched.ok) onDecision?.();
     })();
   };
 
@@ -1506,8 +1669,139 @@ export function ChangeListPanel({
   };
 
   useEffect(() => {
-    latest.current = { work, itemsBySet, adopt };
+    latest.current = { work, undoWork, itemsBySet, saveStatus, applyToWork, adopt };
   });
+
+  const noteUndo = (itemId: string, note: UndoNote | null) =>
+    setUndoNotes((prev) => {
+      const next = { ...prev };
+      if (note === null) delete next[itemId];
+      else next[itemId] = note;
+      return next;
+    });
+
+  /**
+   * 撤回一条已采纳的提议（§4.2.3 那五步）。每一步不成就停在那一步，停下时说清楚作品和清单各是什么样子。
+   *
+   * 1. **重读并判定**，不写任何东西：清单重读一遍（仍是 `adopted`、带着采纳记录），删除类重读墓碑，再对着作者现在
+   *    的作品判（`assessUndo`，读的是 `latest`——前面那几次往返期间作者可能又动过）。不成立 →「已经修改，无法撤回」。
+   * 2. **确认**（D57）。取消 → 什么都不发生。
+   * 3. **打「撤回变更前」的点**：`pointOnce`，键按条目。打不成 → 停，一个字不写。
+   * 4. **反向写回**（删除类是复原）：`applyToWork`；然后和采纳一样等 `saveStatus` 先见 `saving` 再见落定。登场区间
+   *    那道门被取消 → 到此为止，仍是「已采纳」。
+   * 5. **记账** `revert`：见 `settleUndo`。
+   *
+   * 按下去那一刻链上已经挂着一次没收场的失败：和采纳同一条路（`adopt` 抬头、`STRANDED`）——那一笔照发，但落没落盘
+   * 不可知，不记账；说「作品已经改回去了，但清单上没记成已撤回」，也不再给「撤回」。
+   */
+  const undo = (item: ChangeItemView) => {
+    void (async () => {
+      setUndoingId(item.id);
+      noteUndo(item.id, null);
+      const stop = (note: UndoNote | null) => {
+        if (note !== null) noteUndo(item.id, note);
+        setUndoingId(null);
+      };
+
+      const fresh = await load();
+      if (!fresh.ok) {
+        setFailure(fresh.detail);
+        stop(null);
+        return;
+      }
+      setSets(fresh.sets);
+      setItemsBySet(fresh.items);
+      setFailure(fresh.detail);
+      const now = (fresh.items[item.setId] ?? []).find((one) => one.id === item.id);
+      // 读回来的清单上没有它：那一格自己会说（「不在了」或「清单没读出来」），这里不再添一句。
+      if (now === undefined) {
+        stop(null);
+        return;
+      }
+      const application = parseApplication(now.application);
+      let tombstone: TombstoneRead | null = null;
+      if (application !== null && "tombstoneId" in application) {
+        const read = await getTombstone(application.tombstoneId);
+        const seen = read.ok ? read.value : null;
+        tombstone = seen;
+        setTombstones((prev) => ({ ...prev, [application.tombstoneId]: seen }));
+      }
+      const verdict = assessUndo(now, latest.current.undoWork, tombstone);
+      if (verdict.outcome !== "revertible") {
+        stop("modified");
+        return;
+      }
+
+      if (!window.confirm(UNDO_CONFIRM)) {
+        stop(null);
+        return;
+      }
+
+      if (!(await pointOnce(`undo:${item.id}`, "before-revert", latest.current.work))) {
+        stop("unwritten");
+        return;
+      }
+
+      const restoring = verdict.apply.to === "restoreRemoved";
+      echoed.current = { ...NO_ECHO };
+      const echo: ApplyEcho = restoring
+        ? {
+            restored: (outcome) => {
+              echoed.current.restored = outcome;
+            },
+          }
+        : {};
+      const chainFailed = latest.current.saveStatus === "error";
+      if (!(await latest.current.applyToWork(verdict.apply, echo))) {
+        stop(null);
+        return;
+      }
+      flushWork();
+      if (chainFailed) {
+        stop("unrecorded");
+        return;
+      }
+      setAwaiting({ mode: "undo", itemId: item.id, started: false, restoring });
+    })();
+  };
+
+  /**
+   * 撤回第 4 步落定之后（上面那个 effect 叫它）与第 5 步。
+   *
+   * - 没落盘：点已经打了，是真快照不是空版本；「撤回没写进去，可以再点一次」，再点凭指纹沿用同一个点（`pointOnce`）。
+   * - 复原接口回 409 `already_modified`（判定之后作品又变了）：后端一处没动，仍是「已采纳」，「已经修改，无法撤回」。
+   *   落定了却没听到它回话不该发生；真发生了也不记账——没把握放回去了，就不说已撤回。
+   * - 记账没成（409 或别的）：作品已经改回去了，清单上还是「已采纳」——说出来（D52）。
+   */
+  const settleUndo = async (itemId: string, restoring: boolean, landed: boolean) => {
+    if (!landed) {
+      noteUndo(itemId, "unwritten");
+      setUndoingId(null);
+      return;
+    }
+    if (restoring && echoed.current.restored !== "restored") {
+      noteUndo(itemId, echoed.current.restored === "modified" ? "modified" : "unwritten");
+      setUndoingId(null);
+      return;
+    }
+    const recorded = await revertChangeItem(itemId);
+    if (!recorded.ok) noteUndo(itemId, "unrecorded");
+    await reload();
+    if (recorded.ok) onDecision?.();
+    setUndoingId(null);
+  };
+
+  const undoLook = (item: ChangeItemView): "revertible" | "modified" | null => {
+    if (undoNotes[item.id] === "modified") return "modified";
+    const application = parseApplication(item.application);
+    let tombstone: TombstoneRead | null = null;
+    if (application !== null && "tombstoneId" in application) {
+      const read = tombstones[application.tombstoneId];
+      if (read === undefined) return null;
+      tombstone = read;
+    }
+    return assessUndo(item, undoWork, tombstone).outcome;
+  };
 
   /**
    * 预览只能亮在**还是 `pending` 的那一条**上。不在清单上了要熄，还在清单上但已经
@@ -1619,11 +1913,16 @@ export function ChangeListPanel({
       onAskAgain(text);
       void reload();
     },
-    busyId: awaiting === null ? null : awaiting.itemId,
+    busyId: awaiting === null ? undoingId : awaiting.itemId,
     stranded,
     noPoint,
     edit,
     preview,
+    undo: {
+      look: undoLook,
+      note: (itemId) => undoNotes[itemId] ?? null,
+      run: undo,
+    },
   };
 
   if (failure !== null) {

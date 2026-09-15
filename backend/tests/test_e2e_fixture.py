@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+import site
 import subprocess
 import sys
 from pathlib import Path
@@ -65,7 +66,16 @@ print(json.dumps({
 
 
 def test_e2e_fixture_registers_cards_without_the_composition_root(seeded: Path) -> None:
-    environment = {**os.environ, "PYTHONPATH": str(REPO_ROOT)}
+    inherited_pythonpath = os.environ.get("PYTHONPATH")
+    # The fixture deliberately runs with the test's isolated HOME.  Preserve
+    # the interpreter's already-installed user packages explicitly; otherwise
+    # openai is found in the interpreter site while its typing_extensions
+    # dependency disappears when Python recomputes the user-site path.
+    user_site = site.getusersitepackages()
+    paths = [str(REPO_ROOT), user_site]
+    if inherited_pythonpath:
+        paths.append(inherited_pythonpath)
+    environment = {**os.environ, "PYTHONPATH": os.pathsep.join(paths)}
     finished = subprocess.run(
         [sys.executable, "-c", CHILD, str(seeded)],
         cwd=REPO_ROOT, env=environment, capture_output=True, text=True, check=False,

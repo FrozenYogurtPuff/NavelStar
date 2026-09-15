@@ -94,7 +94,11 @@ def test_old_change_tables_migrate_without_losing_rows(
           );
         """)
         conn.execute("INSERT INTO change_set SELECT * FROM change_set_current")
-        conn.execute("INSERT INTO change_item SELECT id,set_id,position,kind,target_json,payload_json,rationale,base_json,variant_group,variant_index,edited_by_author,status FROM change_item_current")
+        conn.execute(
+            "INSERT INTO change_item SELECT id,set_id,position,kind,target_json,payload_json,"
+            "rationale,base_json,variant_group,variant_index,edited_by_author,status "
+            "FROM change_item_current"
+        )
         conn.execute("DROP TABLE change_item_current")
         conn.execute("DROP TABLE change_set_current")
         conn.commit()
@@ -105,6 +109,11 @@ def test_old_change_tables_migrate_without_losing_rows(
     assert migrated_sets == before_set
     migrated = get_item(seeded, first["id"])
     assert migrated == first
+    with sqlite3.connect(seeded / "collab.sqlite3") as check:
+        check.execute("UPDATE change_item SET status='reverted' WHERE id=?", (first["id"],))
+        check.commit()
+        assert check.execute("SELECT status FROM change_item WHERE id=?", (first["id"],)).fetchone()[0] == "reverted"
+        assert check.execute("SELECT application_json FROM change_item WHERE id=?", (first["id"],)).fetchone()[0] is None
     with sqlite3.connect(seeded / "collab.sqlite3") as check:
         sql_rows = check.execute(
             "SELECT sql FROM sqlite_master WHERE type='table' AND name IN ('change_set','change_item')"
@@ -520,6 +529,75 @@ def test_adopting_variant_supersedes_only_pending_variants(seeded: Path) -> None
     assert first_stored is not None and first_stored["status"] == "rejected"
     assert second_stored is not None and second_stored["status"] == "adopted"
     assert third_stored is not None and third_stored["status"] == "superseded"
+
+
+@pytest.mark.parametrize(
+    "application",
+    [
+        {"kind": "chapter", "chapterId": "c1", "before": "a", "after": "b", "contextBefore": "", "contextAfter": ""},
+        {"kind": "node", "nodeId": "n1", "before": "a", "after": "b"},
+        {"kind": "card", "cardKind": "concept", "cardId": "k1", "at": None, "hadOwnVersion": False, "before": None, "after": "b"},
+        {"kind": "timePointEdit", "timeNodeId": "t1", "before": {"title": "a"}, "after": {"title": "b"}},
+        {"kind": "cardExistence", "cardKind": "relation", "cardId": "rel1", "before": {"existsFrom": None}, "after": {"existsFrom": "t1"}},
+        {"kind": "timePointAdd", "timeNodeId": "t9", "parentId": None, "afterId": "t1", "title": "x", "description": "y"},
+        {"kind": "planNodeAdd", "planNodeId": "n9", "lineId": "l1", "parentId": None, "afterId": "n1", "title": "x", "body": "y"},
+        {"kind": "relationAdd", "relationId": "r9", "aId": "k1", "bId": "k2", "type": "x", "directed": True, "description": "y"},
+        {"kind": "timePointMove", "timeNodeId": "t1", "before": {"parentId": None, "siblings": ["t1"]}, "after": {"parentId": "t2", "siblings": ["t1"]}},
+        {"kind": "planNodeMove", "planNodeId": "n1", "parentId": None, "before": {"siblings": ["n1", "n2"]}, "after": {"siblings": ["n2", "n1"]}},
+        {"kind": "timePointRemove", "targetId": "t1", "tombstoneId": "stone"},
+        {"kind": "planNodeRemove", "targetId": "n1", "tombstoneId": "stone"},
+        {"kind": "relationRemove", "targetId": "rel1", "tombstoneId": "stone"},
+    ],
+)
+def test_application_union_accepts_each_exact_kind_and_rejects_extra_or_bad_types(
+    application: dict[str, object],
+) -> None:
+    assert change_set_module._validate_application(application) == application
+    with pytest.raises(change_set_module.ChangeApplicationError, match="bad_application"):
+        change_set_module._validate_application({**application, "unexpected": True})
+    broken = dict(application)
+    string_key = next(
+        key for key, value in application.items() if key != "kind" and isinstance(value, str)
+    )
+    broken[string_key] = 7
+    with pytest.raises(change_set_module.ChangeApplicationError, match="bad_application"):
+        change_set_module._validate_application(broken)
+
+
+def test_non_adopted_status_rejects_application(seeded: Path) -> None:
+    item = append_item(
+        seeded, thread_id="t", round_id="r", kind="chapter",
+        target={"chapterId": "c1"}, payload={}, rationale="r", base={},
+    )
+    with pytest.raises(change_set_module.ChangeApplicationError, match="bad_application"):
+        update_status(
+            seeded, item["id"], "rejected",
+            {"kind": "chapter", "chapterId": "c1", "before": "a", "after": "b", "contextBefore": "", "contextAfter": ""},
+        )
+
+
+def test_reverted_is_terminal_and_cannot_be_reopened(seeded: Path) -> None:
+    item = append_item(
+        seeded, thread_id="t", round_id="r", kind="chapter",
+        target={"chapterId": "c1"}, payload={}, rationale="r", base={},
+    )
+    application = {
+        "kind": "chapter", "chapterId": "c1", "before": "old", "after": "new",
+        "contextBefore": "", "contextAfter": "",
+    }
+    update_status(seeded, item["id"], "adopted", application)
+    from backend.change_set import revert_status
+    revert_status(seeded, item["id"])
+    with pytest.raises(RuntimeError, match="already_reverted"):
+        update_status(seeded, item["id"], "pending")
+    with pytest.raises(RuntimeError, match="already_reverted"):
+        update_status(seeded, item["id"], "adopted", application)
+    client = TestClient(create_app(seeded))
+    response = client.patch(
+        f"/change-items/{item['id']}/status", json={"status": "pending"}
+    )
+    assert response.status_code == 409
+    assert response.json()["error"] == "already_reverted"
 
 
 def test_payload_edit_sets_author_flag_but_status_change_does_not(seeded: Path) -> None:

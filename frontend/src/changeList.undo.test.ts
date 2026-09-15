@@ -1,0 +1,555 @@
+import { describe, expect, it } from "vitest";
+import type { ChangeItemView } from "./api/writes";
+import {
+  applicationOf,
+  assessUndo,
+  parseApplication,
+  type Application,
+  type ApplyReceipt,
+  type ChangeApply,
+  type TombstoneRead,
+  type UndoWork,
+} from "./changeList";
+import type { Concept, PlanNode, Relation, TimeNode } from "./types";
+
+/**
+ * 撤回判定（BU-F，`design.md` §4.2.4）。纯函数，喂的全是字面量。
+ *
+ * 每一类：一组撤得回（给出的那一笔写回去就是采纳之前的样子），外加那一类「撤得回的条件」每一条各一条撤不回。
+ */
+
+function item(application: Application | null, overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return {
+    id: "i1",
+    setId: "s1",
+    position: 0,
+    kind: "text.replace",
+    target: {},
+    payload: {},
+    rationale: "",
+    base: {},
+    variantGroup: "g1",
+    variantIndex: 1,
+    editedByAuthor: false,
+    status: "adopted",
+    application: application as ChangeItemView["application"],
+    ...overrides,
+  };
+}
+
+const time = (id: string, parentId: string | null, position: number, extra: Partial<TimeNode> = {}): TimeNode => ({
+  id,
+  parentId,
+  position,
+  kind: "point",
+  title: id,
+  description: "",
+  ...extra,
+});
+
+const plan = (id: string, parentId: string | null, position: number, extra: Partial<PlanNode> = {}): PlanNode => ({
+  id,
+  lineId: "l1",
+  parentId,
+  position,
+  title: id,
+  body: "",
+  textRefs: [],
+  timePointId: null,
+  ...extra,
+});
+
+const concept = (id: string, extra: Partial<Concept> = {}): Concept => ({
+  id,
+  title: id,
+  type: "person",
+  description: "",
+  snapshots: {},
+  existsFrom: null,
+  existsUntil: null,
+  ...extra,
+});
+
+const relation = (id: string, extra: Partial<Relation> = {}): Relation => ({
+  id,
+  aId: "k1",
+  bId: "k2",
+  type: "认识",
+  directed: false,
+  description: "",
+  snapshots: {},
+  existsFrom: null,
+  existsUntil: null,
+  ...extra,
+});
+
+function work(overrides: Partial<UndoWork> = {}): UndoWork {
+  return {
+    chapterTexts: {},
+    chapters: [{ id: "c1", timePointId: null }],
+    timeNodes: [],
+    lines: [{ id: "l1" }],
+    nodes: [],
+    concepts: [concept("k1"), concept("k2")],
+    relations: [],
+    ...overrides,
+  };
+}
+
+const NO_RECEIPT: ApplyReceipt = { createdId: null, tombstoneId: null };
+
+/** 采纳：对着 `before` 记下记录，再把 `after` 当成写完之后的作品。 */
+function adopt(
+  apply: ChangeApply,
+  before: UndoWork,
+  after: UndoWork,
+  receipt: ApplyReceipt = NO_RECEIPT,
+): ChangeItemView {
+  const application = applicationOf(apply, before, after, receipt);
+  expect(application).not.toBeNull();
+  return item(application);
+}
+
+describe("采纳记录 · 读回来", () => {
+  it("形状对的读得回；缺字段、类型不对、kind 不认识、旧条目都是 null", () => {
+    const good: Application = { kind: "node", nodeId: "n1", before: "旧", after: "新" };
+    expect(parseApplication(good)).toEqual(good);
+    expect(parseApplication({ kind: "node", nodeId: "n1", before: "旧" })).toBeNull();
+    expect(parseApplication({ kind: "node", nodeId: 1, before: "旧", after: "新" })).toBeNull();
+    expect(parseApplication({ kind: "whatever" })).toBeNull();
+    expect(parseApplication(null)).toBeNull();
+    expect(parseApplication(undefined)).toBeNull();
+    // 补丁只许那两个键。
+    expect(
+      parseApplication({ kind: "timePointEdit", timeNodeId: "t1", before: { title: "a", other: "x" }, after: {} }),
+    ).toBeNull();
+  });
+
+  it("旧条目（没有采纳记录）、不是 adopted 的，一律撤不回", () => {
+    expect(assessUndo(item(null), work())).toEqual({ outcome: "modified" });
+    const good: Application = { kind: "node", nodeId: "n1", before: "旧", after: "新" };
+    const now = work({ nodes: [plan("n1", null, 0, { body: "新" })] });
+    expect(assessUndo(item(good), now).outcome).toBe("revertible");
+    for (const status of ["pending", "rejected", "superseded", "stale", "reverted"] as const) {
+      expect(assessUndo(item(good, { status }), now)).toEqual({ outcome: "modified" });
+    }
+  });
+});
+
+describe("撤回 · 改正文（D42：前文 + 新文 + 后文，全章恰好一处）", () => {
+  const was = "第一段写得很平。\n第二段他没有开口，只是看着。\n第三段收尾。";
+  const now = "第一段写得很平。\n第二段他没有声张，只是看着。\n第三段收尾。";
+
+  it("记下的是那一处的旧文、新文和前后各至多 8 字", () => {
+    const application = applicationOf(
+      { to: "chapter", chapterId: "c1", text: now },
+      work({ chapterTexts: { c1: was } }),
+      work({ chapterTexts: { c1: now } }),
+      NO_RECEIPT,
+    );
+    expect(application).toEqual({
+      kind: "chapter",
+      chapterId: "c1",
+      before: "开口",
+      after: "声张",
+      contextBefore: "。\n第二段他没有",
+      contextAfter: "，只是看着。\n第",
+    });
+  });
+
+  it("撤得回：写回的整章就是采纳之前那一份", () => {
+    const adopted = adopt({ to: "chapter", chapterId: "c1", text: now }, work({ chapterTexts: { c1: was } }), work());
+    const verdict = assessUndo(adopted, work({ chapterTexts: { c1: now } }));
+    expect(verdict).toEqual({ outcome: "revertible", apply: { to: "chapter", chapterId: "c1", text: was } });
+  });
+
+  it("同章别处改了一个字，仍能撤（C1），而且只改那一处", () => {
+    const adopted = adopt({ to: "chapter", chapterId: "c1", text: now }, work({ chapterTexts: { c1: was } }), work());
+    const elsewhere = now.replace("第三段收尾", "第三段就此收尾");
+    const verdict = assessUndo(adopted, work({ chapterTexts: { c1: elsewhere } }));
+    expect(verdict).toEqual({
+      outcome: "revertible",
+      apply: { to: "chapter", chapterId: "c1", text: was.replace("第三段收尾", "第三段就此收尾") },
+    });
+  });
+
+  it("那一段里改了一个字：撤不回", () => {
+    const adopted = adopt({ to: "chapter", chapterId: "c1", text: now }, work({ chapterTexts: { c1: was } }), work());
+    const touched = now.replace("没有声张", "没再声张");
+    expect(assessUndo(adopted, work({ chapterTexts: { c1: touched } }))).toEqual({ outcome: "modified" });
+  });
+
+  it("新文在同章另一处也出现过：带上前后文仍只认得这一处，写回的是这一处（只找新文会找到两处）", () => {
+    const tail = "\n尾声里他也没有声张。";
+    const adopted = adopt(
+      { to: "chapter", chapterId: "c1", text: now + tail },
+      work({ chapterTexts: { c1: was + tail } }),
+      work(),
+    );
+    const verdict = assessUndo(adopted, work({ chapterTexts: { c1: now + tail } }));
+    expect(verdict).toEqual({ outcome: "revertible", apply: { to: "chapter", chapterId: "c1", text: was + tail } });
+  });
+
+  it("整串在全章出现两次（有人把这一段复制了一份）：撤不回，不猜", () => {
+    const adopted = adopt({ to: "chapter", chapterId: "c1", text: now }, work({ chapterTexts: { c1: was } }), work());
+    const copied = now + "\n" + "第二段他没有声张，只是看着。\n第三";
+    expect(assessUndo(adopted, work({ chapterTexts: { c1: copied } }))).toEqual({ outcome: "modified" });
+  });
+
+  it("纯删除：找「前文 + 后文」，把删掉的放回去", () => {
+    const deleted = "第一段写得很平。\n第二段只是看着。\n第三段收尾。";
+    const adopted = adopt(
+      { to: "chapter", chapterId: "c1", text: deleted },
+      work({ chapterTexts: { c1: was } }),
+      work(),
+    );
+    expect(assessUndo(adopted, work({ chapterTexts: { c1: deleted } }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "chapter", chapterId: "c1", text: was },
+    });
+  });
+
+  it("追加到章末：找「前文 + 新文」，拿掉追加的那一段", () => {
+    const appended = was + "\n新写的一段。";
+    const adopted = adopt({ to: "chapter", chapterId: "c1", text: appended }, work({ chapterTexts: { c1: was } }), work());
+    expect(assessUndo(adopted, work({ chapterTexts: { c1: appended } }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "chapter", chapterId: "c1", text: was },
+    });
+  });
+
+  it("章不在了：撤不回", () => {
+    const adopted = adopt({ to: "chapter", chapterId: "c1", text: now }, work({ chapterTexts: { c1: was } }), work());
+    expect(assessUndo(adopted, work({ chapterTexts: {} }))).toEqual({ outcome: "modified" });
+  });
+
+  it("C2 逆序：同一处连着采纳两条——先撤前一条撤不回，先撤后一条再撤前一条能撤", () => {
+    const first = "第一段写得很平。\n第二段他没有声张，只是看着。\n第三段收尾。";
+    const second = "第一段写得很平。\n第二段他始终没有声张，只是看着。\n第三段收尾。";
+    const a = adopt({ to: "chapter", chapterId: "c1", text: first }, work({ chapterTexts: { c1: was } }), work());
+    const b = adopt({ to: "chapter", chapterId: "c1", text: second }, work({ chapterTexts: { c1: first } }), work());
+
+    expect(assessUndo(a, work({ chapterTexts: { c1: second } }))).toEqual({ outcome: "modified" });
+    const undoB = assessUndo(b, work({ chapterTexts: { c1: second } }));
+    expect(undoB).toEqual({ outcome: "revertible", apply: { to: "chapter", chapterId: "c1", text: first } });
+    expect(assessUndo(a, work({ chapterTexts: { c1: first } }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "chapter", chapterId: "c1", text: was },
+    });
+  });
+});
+
+describe("撤回 · 改值那几类", () => {
+  it("计划节点正文：正文还是新正文就写回原正文；改过就撤不回", () => {
+    const before = work({ nodes: [plan("n1", null, 0, { body: "旧" })] });
+    const adopted = adopt({ to: "node", nodeId: "n1", body: "新" }, before, work());
+    expect(assessUndo(adopted, work({ nodes: [plan("n1", null, 0, { body: "新" })] }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "node", nodeId: "n1", body: "旧" },
+    });
+    expect(assessUndo(adopted, work({ nodes: [plan("n1", null, 0, { body: "新，又改了" })] })).outcome).toBe("modified");
+    expect(assessUndo(adopted, work({ nodes: [] })).outcome).toBe("modified");
+  });
+
+  it("卡片描述：那一刻原来有自己的版本 → 写回原值；原来没有 → 删掉那一份快照（D44）", () => {
+    const hadOwn = work({ concepts: [concept("k1", { snapshots: { t1: "那一刻旧的" } }), concept("k2")] });
+    const a = adopt({ to: "card", cardKind: "concept", id: "k1", at: "t1", description: "那一刻新的" }, hadOwn, work());
+    const nowA = work({ concepts: [concept("k1", { snapshots: { t1: "那一刻新的" } }), concept("k2")] });
+    expect(assessUndo(a, nowA)).toEqual({
+      outcome: "revertible",
+      apply: { to: "card", cardKind: "concept", id: "k1", at: "t1", description: "那一刻旧的" },
+    });
+
+    const noOwn = work({ concepts: [concept("k1", { description: "初始" }), concept("k2")] });
+    const b = adopt({ to: "card", cardKind: "concept", id: "k1", at: "t1", description: "那一刻新的" }, noOwn, work());
+    expect(assessUndo(b, nowA)).toEqual({
+      outcome: "revertible",
+      apply: { to: "cardSnapshotRemove", cardKind: "concept", id: "k1", at: "t1" },
+    });
+    const edited = work({ concepts: [concept("k1", { snapshots: { t1: "作者又改了" } }), concept("k2")] });
+    expect(assessUndo(b, edited).outcome).toBe("modified");
+  });
+
+  it("时刻标题 / 描述：各键还是新值才撤；卡片登场区间同理", () => {
+    const before = work({ timeNodes: [time("t1", null, 0, { title: "旧名" })] });
+    const adopted = adopt({ to: "timePointEdit", id: "t1", patch: { title: "新名" } }, before, work());
+    expect(assessUndo(adopted, work({ timeNodes: [time("t1", null, 0, { title: "新名" })] }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "timePointEdit", id: "t1", patch: { title: "旧名" } },
+    });
+    expect(assessUndo(adopted, work({ timeNodes: [time("t1", null, 0, { title: "又改" })] })).outcome).toBe("modified");
+
+    const cardBefore = work({ concepts: [concept("k1", { existsFrom: null }), concept("k2")] });
+    const existence = adopt(
+      { to: "cardExistence", cardKind: "concept", id: "k1", patch: { existsFrom: "t1" } },
+      cardBefore,
+      work(),
+    );
+    const cardNow = work({ concepts: [concept("k1", { existsFrom: "t1" }), concept("k2")] });
+    expect(assessUndo(existence, cardNow)).toEqual({
+      outcome: "revertible",
+      apply: { to: "cardExistence", cardKind: "concept", id: "k1", patch: { existsFrom: null } },
+    });
+    const moved = work({ concepts: [concept("k1", { existsFrom: "t2" }), concept("k2")] });
+    expect(assessUndo(existence, moved).outcome).toBe("modified");
+  });
+});
+
+describe("撤回 · 新增那三类（级联必须为空，D58）", () => {
+  const added = time("t9", "f1", 1, { title: "新时刻", description: "描述" });
+  const folder = time("f1", null, 0, { kind: "folder" });
+  const addApply: ChangeApply = {
+    to: "timePointAdd",
+    id: null,
+    parentId: "f1",
+    afterId: "t1",
+    title: "新时刻",
+    description: "描述",
+  };
+  const base = { timeNodes: [folder, time("t1", "f1", 0), added] };
+  const adoptedTime = adopt(addApply, work(), work(), { createdId: "t9", tombstoneId: null });
+
+  it("新增时刻：没被动过、没挂东西 → 删掉它", () => {
+    expect(assessUndo(adoptedTime, work(base))).toEqual({
+      outcome: "revertible",
+      apply: { to: "timePointRemove", id: "t9" },
+    });
+  });
+
+  it("新增时刻撤不回：底下挂了子时刻 / 计划节点钉着 / 对应正文钉着 / 章钉着 / 卡片在这一刻有版本 / 登场指着它 / 改了名", () => {
+    const cases: UndoWork[] = [
+      work({ timeNodes: [...base.timeNodes, time("t10", "t9", 0)] }),
+      work({ ...base, nodes: [plan("n1", null, 0, { timePointId: "t9" })] }),
+      work({
+        ...base,
+        nodes: [
+          plan("n1", null, 0, {
+            textRefs: [
+              {
+                id: "r1",
+                position: 0,
+                timePointId: "t9",
+                from: { chapterId: "c1", beatId: null },
+                to: { chapterId: "c1", beatId: null },
+              } as PlanNode["textRefs"][number],
+            ],
+          }),
+        ],
+      }),
+      work({ ...base, chapters: [{ id: "c1", timePointId: "t9" }] }),
+      work({ ...base, concepts: [concept("k1", { snapshots: { t9: "这一刻的" } }), concept("k2")] }),
+      work({ ...base, concepts: [concept("k1", { existsUntil: "t9" }), concept("k2")] }),
+      work({ timeNodes: [folder, time("t1", "f1", 0), { ...added, title: "作者改了名" }] }),
+    ];
+    cases.forEach((now) => expect(assessUndo(adoptedTime, now)).toEqual({ outcome: "modified" }));
+  });
+
+  it("新增计划节点：没被动过 → 删掉；有了子节点 / 对应正文 / 对应时间 → 撤不回", () => {
+    const adopted = adopt(
+      { to: "planNodeAdd", id: "n9", lineId: "l1", parentId: null, afterId: null, title: "新节点", body: "正文" },
+      work(),
+      work(),
+    );
+    const node = plan("n9", null, 0, { title: "新节点", body: "正文" });
+    expect(assessUndo(adopted, work({ nodes: [node] }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "planNodeRemove", id: "n9" },
+    });
+    expect(assessUndo(adopted, work({ nodes: [node, plan("n10", "n9", 0)] })).outcome).toBe("modified");
+    expect(assessUndo(adopted, work({ nodes: [{ ...node, timePointId: "t1" }] })).outcome).toBe("modified");
+    expect(
+      assessUndo(
+        adopted,
+        work({ nodes: [{ ...node, textRefs: [{ id: "r1" } as PlanNode["textRefs"][number]] }] }),
+      ).outcome,
+    ).toBe("modified");
+  });
+
+  it("新增关系：没被动过 → 删掉；有了某一刻的版本 / 设了登场 → 撤不回", () => {
+    const adopted = adopt(
+      { to: "relationAdd", id: "rel9", aId: "k1", bId: "k2", type: "怀疑", directed: true, description: "起疑" },
+      work(),
+      work(),
+    );
+    const card = relation("rel9", { type: "怀疑", directed: true, description: "起疑" });
+    expect(assessUndo(adopted, work({ relations: [card] }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "relationRemove", id: "rel9" },
+    });
+    expect(assessUndo(adopted, work({ relations: [{ ...card, snapshots: { t1: "x" } }] })).outcome).toBe("modified");
+    expect(assessUndo(adopted, work({ relations: [{ ...card, existsFrom: "t1" }] })).outcome).toBe("modified");
+  });
+
+  it("C2 逆序（结构）：先加一个时刻、再在它下面加一个——先撤父撤不回，先撤子再撤父能撤", () => {
+    const parent = time("p1", null, 0, { title: "父", description: "" });
+    const child = time("c9", "p1", 0, { title: "子", description: "" });
+    const parentItem = adopt(
+      { to: "timePointAdd", id: "p1", parentId: null, afterId: null, title: "父", description: "" },
+      work(),
+      work(),
+    );
+    const childItem = adopt(
+      { to: "timePointAdd", id: "c9", parentId: "p1", afterId: null, title: "子", description: "" },
+      work(),
+      work(),
+    );
+    const both = work({ timeNodes: [parent, child] });
+    expect(assessUndo(parentItem, both).outcome).toBe("modified");
+    expect(assessUndo(childItem, both).outcome).toBe("revertible");
+    expect(assessUndo(parentItem, work({ timeNodes: [parent] })).outcome).toBe("revertible");
+  });
+});
+
+describe("撤回 · 挪动那两类（两组兄弟先后严格没变）", () => {
+  const before = work({
+    timeNodes: [time("f1", null, 0), time("f2", null, 1), time("a", "f1", 0), time("x", "f1", 1), time("b", "f1", 2)],
+  });
+  const after = work({
+    timeNodes: [time("f1", null, 0), time("f2", null, 1), time("a", "f1", 0), time("b", "f1", 1), time("x", "f2", 0)],
+  });
+  const adopted = adopt({ to: "timePointMove", id: "x", parentId: "f2", afterId: null }, before, after);
+
+  it("记下挪前挪后两组；撤得回就挪回原上级、排在原先的前一个后面", () => {
+    expect(adopted.application).toMatchObject({
+      before: { parentId: "f1", siblings: ["a", "x", "b"] },
+      after: { parentId: "f2", siblings: ["x"] },
+    });
+    expect(assessUndo(adopted, after)).toEqual({
+      outcome: "revertible",
+      apply: { to: "timePointMove", id: "x", parentId: "f1", afterId: "a" },
+    });
+  });
+
+  it("原组多了一个兄弟 / 新组多了一个兄弟 / 原上级没了：撤不回", () => {
+    expect(assessUndo(adopted, work({ timeNodes: [...after.timeNodes, time("c", "f1", 2)] })).outcome).toBe("modified");
+    expect(assessUndo(adopted, work({ timeNodes: [...after.timeNodes, time("y", "f2", 1)] })).outcome).toBe("modified");
+    expect(
+      assessUndo(adopted, work({ timeNodes: after.timeNodes.filter((node) => !["f1", "a", "b"].includes(node.id)) }))
+        .outcome,
+    ).toBe("modified");
+  });
+
+  it("计划节点同级挪动：那一组现在的先后 = 挪之后那组才撤，挪回原先的前一个后面", () => {
+    const planBefore = work({ nodes: [plan("n1", null, 0), plan("n2", null, 1), plan("n3", null, 2)] });
+    const planAfter = work({ nodes: [plan("n2", null, 0), plan("n3", null, 1), plan("n1", null, 2)] });
+    const moved = adopt({ to: "planNodeMove", id: "n1", afterId: "n3" }, planBefore, planAfter);
+    expect(assessUndo(moved, planAfter)).toEqual({
+      outcome: "revertible",
+      apply: { to: "planNodeMove", id: "n1", afterId: null },
+    });
+    const reordered = work({ nodes: [plan("n3", null, 0), plan("n2", null, 1), plan("n1", null, 2)] });
+    expect(assessUndo(moved, reordered).outcome).toBe("modified");
+  });
+});
+
+describe("撤回 · 删除那三类（读墓碑；后端复原接口再判一遍）", () => {
+  const timeStone = (payload: Record<string, unknown>): TombstoneRead => ({
+    kind: "timePointRemove",
+    targetId: "t2",
+    payload,
+  });
+  const timePayload = {
+    v: 1,
+    rootId: "t2",
+    rootParentId: null,
+    siblingsAfter: ["t1", "t3"],
+    nodes: [
+      { id: "t2", parent_id: null, position: 1, kind: "point", title: "二", description: "" },
+      { id: "t2a", parent_id: "t2", position: 0, kind: "point", title: "二下", description: "" },
+    ],
+    references: {
+      planNodes: [{ id: "n1", time_point_id: "t2" }],
+      textRefs: [],
+      chapters: [{ id: "c1", time_point_id: "t2a" }],
+      snapshots: [{ card_id: "k1", card_kind: "concept", time_point_id: "t2", text: "那一刻" }],
+      existence: [{ cardKind: "concept", id: "k2", fields: [["exists_until", "t2"]] }],
+    },
+  };
+  const removed = item({ kind: "timePointRemove", targetId: "t2", tombstoneId: "stone" });
+  const nowTime = work({
+    timeNodes: [time("t1", null, 0), time("t3", null, 1)],
+    nodes: [plan("n1", null, 0)],
+    chapters: [{ id: "c1", timePointId: null }],
+    concepts: [concept("k1"), concept("k2", { existsFrom: "t1", existsUntil: null })],
+  });
+
+  it("删除时刻：前提都在 → 交给后端复原", () => {
+    expect(assessUndo(removed, nowTime, timeStone(timePayload))).toEqual({
+      outcome: "revertible",
+      apply: { to: "restoreRemoved", itemId: "i1" },
+    });
+  });
+
+  it("删除时刻撤不回：id 又有了 / 兄弟先后变了 / 被清空的钉又钉上 / 那一格快照又有了 / 那一端登场又设了 / 卡没了 / 没拿到墓碑", () => {
+    const stone = timeStone(timePayload);
+    const cases: UndoWork[] = [
+      work({ ...nowTime, timeNodes: [...nowTime.timeNodes, time("t2", null, 2)] }),
+      work({ ...nowTime, timeNodes: [time("t3", null, 0), time("t1", null, 1)] }),
+      work({ ...nowTime, nodes: [plan("n1", null, 0, { timePointId: "t1" })] }),
+      work({ ...nowTime, chapters: [{ id: "c1", timePointId: "t1" }] }),
+      work({ ...nowTime, concepts: [concept("k1", { snapshots: { t2: "又有了" } }), concept("k2")] }),
+      work({ ...nowTime, concepts: [concept("k1"), concept("k2", { existsUntil: "t3" })] }),
+      work({ ...nowTime, concepts: [concept("k1")] }),
+    ];
+    cases.forEach((now) => expect(assessUndo(removed, now, stone)).toEqual({ outcome: "modified" }));
+    expect(assessUndo(removed, nowTime, null)).toEqual({ outcome: "modified" });
+    expect(assessUndo(removed, nowTime, { ...stone, targetId: "别的" })).toEqual({ outcome: "modified" });
+  });
+
+  it("删除时刻：另一端（没被清空的那一端）作者后来改过，不影响撤回", () => {
+    const now = work({ ...nowTime, concepts: [concept("k1"), concept("k2", { existsFrom: "t3", existsUntil: null })] });
+    expect(assessUndo(removed, now, timeStone(timePayload)).outcome).toBe("revertible");
+  });
+
+  it("删除计划节点：前提都在才撤；线没了 / 兄弟先后变了 / 对应正文指的章没了 → 撤不回", () => {
+    const stone: TombstoneRead = {
+      kind: "planNodeRemove",
+      targetId: "n2",
+      payload: {
+        rootId: "n2",
+        rootParentId: null,
+        siblingsAfter: ["n1", "n3"],
+        nodes: [{ id: "n2", line_id: "l1", parent_id: null, position: 1, title: "二", body: "", time_point_id: null }],
+        textRefs: [{ id: "r1", node_id: "n2", from_chapter_id: "c1", to_chapter_id: "c1" }],
+      },
+    };
+    const planItem = item({ kind: "planNodeRemove", targetId: "n2", tombstoneId: "stone" });
+    const now = work({ nodes: [plan("n1", null, 0), plan("n3", null, 1)] });
+    expect(assessUndo(planItem, now, stone)).toEqual({
+      outcome: "revertible",
+      apply: { to: "restoreRemoved", itemId: "i1" },
+    });
+    expect(assessUndo(planItem, work({ ...now, lines: [] }), stone).outcome).toBe("modified");
+    expect(assessUndo(planItem, work({ nodes: [plan("n3", null, 0), plan("n1", null, 1)] }), stone).outcome).toBe(
+      "modified",
+    );
+    expect(assessUndo(planItem, work({ ...now, chapters: [] }), stone).outcome).toBe("modified");
+  });
+
+  it("删除关系：前提都在才撤；一端卡没了 / 快照那一刻没了 / 关系 id 又有了 → 撤不回", () => {
+    const stone: TombstoneRead = {
+      kind: "relationRemove",
+      targetId: "rel1",
+      payload: {
+        relation: { id: "rel1", a_id: "k1", b_id: "k2", type: "认识", directed: 0, description: "", exists_from: null, exists_until: null },
+        snapshots: [{ card_id: "rel1", card_kind: "relation", time_point_id: "t1", text: "那一刻" }],
+      },
+    };
+    const relationItem = item({ kind: "relationRemove", targetId: "rel1", tombstoneId: "stone" });
+    const now = work({ timeNodes: [time("t1", null, 0)] });
+    expect(assessUndo(relationItem, now, stone)).toEqual({
+      outcome: "revertible",
+      apply: { to: "restoreRemoved", itemId: "i1" },
+    });
+    expect(assessUndo(relationItem, work({ ...now, concepts: [concept("k1")] }), stone).outcome).toBe("modified");
+    expect(assessUndo(relationItem, work({ ...now, timeNodes: [] }), stone).outcome).toBe("modified");
+    expect(assessUndo(relationItem, work({ ...now, relations: [relation("rel1")] }), stone).outcome).toBe("modified");
+  });
+
+  it("删除类的记录要有墓碑 id：没拿到就记不下来（撤回时和旧条目一样撤不回）", () => {
+    expect(applicationOf({ to: "timePointRemove", id: "t2" }, work(), work(), NO_RECEIPT)).toBeNull();
+    expect(
+      applicationOf({ to: "relationRemove", id: "rel1" }, work(), work(), { createdId: null, tombstoneId: "stone" }),
+    ).toEqual({ kind: "relationRemove", targetId: "rel1", tombstoneId: "stone" });
+  });
+});

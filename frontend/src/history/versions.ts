@@ -46,6 +46,8 @@ const AUTOMATIC_REASON: Record<Exclude<HistorySource, "manual">, string> = {
   "before-apply": "应用变更前",
   "before-import": "导入前",
   "before-restore": "还原前",
+  // 撤回一条已采纳的提议之前打的那一份（D47；CONTROL 2026-09-15 定走服务端定标签的 source，不走 label）。
+  "before-revert": "撤回变更前",
   session: "当天第一次改动前",
 };
 

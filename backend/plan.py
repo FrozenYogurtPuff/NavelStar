@@ -266,9 +266,14 @@ def reorder_plan_nodes(
     return {"revision": revision}
 
 
-def delete_plan_node(package: str | Path, node_id: str) -> dict[str, Any]:
+def delete_plan_node(package: str | Path, node_id: str, *, tombstone: bool = False) -> dict[str, Any]:
+    tombstone_id: str | None = None
+    tombstone_payload: dict[str, Any] | None = None
     with _write_package(package) as conn:
         node = _require(conn, "plan_node", node_id, "plan node")
+        if tombstone:
+            from .tombstone import capture
+            tombstone_payload = capture(conn, "planNodeRemove", node_id)
         doomed = [str(row[0]) for row in conn.execute(
             "WITH RECURSIVE doomed(id) AS (SELECT id FROM plan_node WHERE id=? "
             "UNION ALL SELECT n.id FROM plan_node n JOIN doomed d ON n.parent_id=d.id) "
@@ -286,7 +291,16 @@ def delete_plan_node(package: str | Path, node_id: str) -> dict[str, Any]:
         )
         _set_order(conn, "plan_node", "line_id=? AND parent_id IS ?", (node["line_id"], node["parent_id"]), siblings)
         revision = _bump(conn)
-    return {"revision": revision, "deleted": [*doomed, *refs]}
+        if tombstone_payload is not None:
+            from .collab import _connect
+            from .tombstone import save
+            with _connect(package) as collab_conn:
+                tombstone_id = save(collab_conn, kind="planNodeRemove", target_id=node_id, payload=tombstone_payload)
+                collab_conn.commit()
+    result = {"revision": revision, "deleted": [*doomed, *refs]}
+    if tombstone_id is not None:
+        result["tombstoneId"] = tombstone_id
+    return result
 
 
 def create_text_ref(package: str | Path, node_id: str, data: dict[str, Any]) -> dict[str, int]:

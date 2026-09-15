@@ -1,0 +1,9 @@
+{"file": ".trellis/tasks/09-14-collab-sidebar-d/research/gap-analysis.md", "reason": "对照现状核实现是否漏了正式能力（runtime、probe、pendingAsk、写入口径、只读隔离）"}
+{"file": ".trellis/tasks/09-14-collab-sidebar-d/research/gap-analysis-fe-review.md", "reason": "逐条核更正与补漏项是否都落实（尤其删掉的旧测试是否有理由、只读边界、滚动容器）"}
+{"file": ".trellis/tasks/09-14-collab-sidebar-d/research/undo-backend.md", "reason": "评审撤回两块时对照：状态流转、判撤不回的每种情形、历史版本与写入守卫的顺序"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "检查代码规矩与禁止写法"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "检查组件结构是否合规"}
+{"file": ".trellis/spec/guides/mutation-verification-guide.md", "reason": "每条新守卫都要变异验证：让它守的事发生，测试必须红"}
+{"file": ".trellis/spec/guides/can-this-check-fail.md", "reason": "判断一条测试 / 检查是不是永远绿"}
+{"file": ".trellis/spec/guides/build-it-to-find-out-if-it-is-noise.md", "reason": "长改动、逐字/对照这类按真实内容判断的规则，用真书内容核它是否噪音"}
+{"file": ".trellis/spec/guides/verify-the-call-succeeded.md", "reason": "评审与派工里的 CLI 调用要核真的成功"}

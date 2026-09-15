@@ -112,6 +112,15 @@ export type Round = {
   readonly answerUnavailable: boolean;
   /** 这一轮还在跑。 */
   readonly running: boolean;
+  /**
+   * 作者说这一句是什么时候（ISO 时刻串）。协作栏每一轮顶上那一行「第 N 轮 · 3 小时前」、导航条小卡上的时间
+   * 都读它。
+   *
+   * 库里读回来的轮次用服务端给的 `createdAt`（后端一直在给，从前这里没收）；本次会话里的轮次用发送那一刻的
+   * 本机时间（`buildRounds` 的 `sentAt`，和清单原文同一种按发送顺序配回的办法）。**不知道就是 `null`**：服务端
+   * 没给、或者这一轮的发送时刻没记下来，界面上就只写「第 N 轮」，不编一个时间。
+   */
+  readonly createdAt: string | null;
   /** 本次会话里发生的，还是重开之后从作品包里读回来的。 */
   readonly source: "live" | "stored";
 };
@@ -309,10 +318,13 @@ function toolsOfSegments(segments: readonly RoundSegment[]): ToolTrace[] {
  * @param contextTexts 第 n 次发送时送出的清单原文，按发送顺序。少于轮数时，
  *                     多出来的那些轮的 `contextText` 是 `null`（不知道），不是
  *                     空串（没带）。
+ * @param sentAt       第 n 次发送的时刻（ISO 串），按发送顺序，和 `contextTexts` 同一种
+ *                     按位置配回的办法。少于轮数时，多出来的那些轮的 `createdAt` 是 `null`。
  */
 export function buildRounds(
   messages: readonly RoundMessage[],
   contextTexts: readonly string[] = [],
+  sentAt: readonly string[] = [],
 ): Round[] {
   const rounds: Round[] = [];
   let question = "";
@@ -327,6 +339,7 @@ export function buildRounds(
       id: `live-${index}`,
       question,
       contextText: index < contextTexts.length ? contextTexts[index] : null,
+      createdAt: index < sentAt.length ? sentAt[index] : null,
       segments,
       tools: toolsOfSegments(segments),
       answer: textOfSegments(segments),
@@ -485,6 +498,7 @@ export function parseStoredThread(payload: unknown): StoredThread {
     rounds: rounds.map((entry, index): Round => {
       const record = (typeof entry === "object" && entry !== null ? entry : {}) as {
         id?: unknown;
+        createdAt?: unknown;
         userMessage?: unknown;
         contextText?: unknown;
         assistantText?: unknown;
@@ -515,6 +529,9 @@ export function parseStoredThread(payload: unknown): StoredThread {
         // 个根本不存在的损坏。
         answerUnavailable: record.assistantTextUnavailable === true,
         running: false,
+        // 空串和非字符串都当没给：界面上宁可只写「第 N 轮」，也不印一个读不出来的时间。
+        createdAt:
+          typeof record.createdAt === "string" && record.createdAt !== "" ? record.createdAt : null,
         source: "stored",
       };
     }),
