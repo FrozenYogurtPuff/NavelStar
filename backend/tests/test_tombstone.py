@@ -3,7 +3,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, cast
 
 import pytest
 from fastapi.testclient import TestClient
@@ -164,3 +164,89 @@ def test_reversal_routes_are_runtime_audited(seeded: Path) -> None:
     restored_response = client.post(f"/change-items/{restore_item['id']}/restore-removed")
     assert restored_response.status_code == 200
     assert set(restored_response.json()) == {"revision", "restored"}
+
+
+@pytest.mark.parametrize("card_kind", ["concept", "relation"])
+def test_missing_snapshot_card_blocks_restore_route(seeded: Path, card_kind: str) -> None:
+    from backend.change_set import append_item
+
+    # 专用卡没有登场区间，避免另一道存在区间守卫遮住快照卡守卫。
+    with connect(seeded) as conn:
+        conn.execute("INSERT INTO time_node VALUES ('snapshot-time', NULL, 20, 'point', 't', '')")
+        if card_kind == "concept":
+            conn.execute("INSERT INTO concept VALUES ('snapshot-card', 'person', 'c', '', NULL, NULL)")
+        else:
+            source = conn.execute("SELECT * FROM relation LIMIT 1").fetchone()
+            assert source is not None
+            columns = list(source.keys())
+            values = dict(source)
+            values.update(id="snapshot-card", exists_from=None, exists_until=None)
+            conn.execute(f"INSERT INTO relation({','.join(columns)}) VALUES({','.join('?' for _ in columns)})", list(values.values()))
+        conn.execute("INSERT INTO card_snapshot VALUES ('snapshot-card', ?, 'snapshot-time', 'snapshot')", (card_kind,))
+        conn.commit()
+    client = TestClient(create_app(seeded))
+    deleted = delete_time_node(seeded, "snapshot-time", tombstone=True)
+    assert deleted["tombstoneId"]
+    item = append_item(seeded, thread_id="snapshot-thread", round_id="snapshot-round", kind="timePointRemove",
+        target={"timeNodeId": "snapshot-time"}, payload={}, rationale="test", base={})
+    adopted = client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": {
+        "kind": "timePointRemove", "targetId": "snapshot-time", "tombstoneId": deleted["tombstoneId"]}})
+    assert adopted.status_code == 200
+    delete_card(seeded, cast(Literal["concept", "relation"], card_kind), "snapshot-card")
+    before = {table: _rows(seeded, table, "1,2,3") for table in ("time_node", "card_snapshot")}
+    response = client.post(f"/change-items/{item['id']}/restore-removed")
+    assert response.status_code == 409
+    assert response.json()["error"] == "already_modified"
+    assert {table: _rows(seeded, table, "1,2,3") for table in before} == before
+
+
+@pytest.mark.parametrize("kind,table", [("timePointRemove", "time_node"), ("planNodeRemove", "plan_node")])
+def test_legacy_tombstone_without_root_id_restores_each_row(seeded: Path, kind: str, table: str) -> None:
+    # 根 tz 排在子孙之后；tm 的孩子 ta 又排在 tm 之前。
+    with connect(seeded) as conn:
+        for node, parent, position in [("tz", None, 20), ("tp", "tz", 0), ("tm", "tz", 1), ("tn", "tz", 2), ("ta", "tm", 0)]:
+            if table == "time_node":
+                conn.execute("INSERT INTO time_node VALUES (?, ?, ?, 'point', ?, 'body')", (node, parent, position, node))
+            else:
+                conn.execute("INSERT INTO plan_node VALUES (?, 'l1', ?, ?, ?, 'body', NULL)", (node, parent, position, node))
+        # 使用连续根位置，复原不应顺便改变原来的位置。
+        count = conn.execute(
+            f"SELECT COUNT(*) FROM {table} WHERE parent_id IS NULL"
+            + (" AND line_id='l1'" if table == "plan_node" else "")
+        ).fetchone()[0]
+        conn.execute(f"UPDATE {table} SET position=? WHERE id='tz'", (count - 1,))
+        conn.commit()
+    before = _rows(seeded, table)
+    deleted = (delete_time_node if table == "time_node" else delete_plan_node)(seeded, "tz", tombstone=True)
+    tombstone = get(str(seeded), deleted["tombstoneId"])
+    assert tombstone is not None
+    payload = tombstone["payload"]
+    del payload["rootId"]
+    payload["nodes"].sort(key=lambda row: row["id"])
+    assert [row["id"] for row in payload["nodes"]] == ["ta", "tm", "tn", "tp", "tz"]
+    with connect(seeded) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        restore(conn, kind, payload)
+        conn.commit()
+    restored_rows = _rows(seeded, table)
+    assert {row[0] for row in restored_rows} == {row[0] for row in before}
+    assert sorted(restored_rows, key=lambda row: str(row[0])) == sorted(before, key=lambda row: str(row[0]))
+
+
+@pytest.mark.parametrize("side", ["before", "after"])
+@pytest.mark.parametrize("field", ["title", "description"])
+def test_time_edit_application_rejects_null_accepts_string(seeded: Path, side: str, field: str) -> None:
+    from backend.change_set import append_item
+
+    client = TestClient(create_app(seeded))
+    item = append_item(seeded, thread_id="edit-thread", round_id="edit-round", kind="timePointEdit",
+        target={"timeNodeId": "t1"}, payload={}, rationale="test", base={})
+    application: dict[str, Any] = {"kind": "timePointEdit", "timeNodeId": "t1", "before": {field: "old"}, "after": {field: "new"}}
+    application[side][field] = None
+    rejected = client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
+    assert rejected.status_code == 422
+    assert rejected.json()["error"] == "bad_application"
+    application[side][field] = "valid"
+    accepted = client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
+    assert accepted.status_code == 200
+    assert accepted.json()["application"] == application

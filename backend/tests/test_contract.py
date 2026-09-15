@@ -218,7 +218,7 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("put", "/story-lines/order"): ("RevisionResponse", {"revision"}),
         ("post", "/plan-nodes"): ("RevisionResponse", {"revision"}),
         ("patch", "/plan-nodes/{node_id}"): ("RevisionResponse", {"revision"}),
-        ("delete", "/plan-nodes/{node_id}"): ("DeletionResponse", {"revision", "deleted"}),
+        ("delete", "/plan-nodes/{node_id}"): ("PlanDeletionResponse", {"revision", "deleted"}),
         ("put", "/story-lines/{line_id}/node-order"): ("RevisionResponse", {"revision"}),
         ("post", "/plan-nodes/{node_id}/text-refs"): ("RevisionResponse", {"revision"}),
         ("patch", "/text-refs/{ref_id}"): ("RevisionResponse", {"revision"}),

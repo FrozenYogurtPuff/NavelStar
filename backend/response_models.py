@@ -381,6 +381,11 @@ class Cleared(ResponseModel):
 
 class CascadeDeletionResponse(DeletionResponse):
     cleared: Cleared
+    tombstoneId: str | None = None
+
+
+class PlanDeletionResponse(DeletionResponse):
+    tombstoneId: str | None = None
 
 
 class ChapterCleared(ResponseModel):

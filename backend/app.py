@@ -121,6 +121,7 @@ from .response_models import (
     PackageListResponse,
     PackageNameResponse,
     PackageSelectionResponse,
+    PlanDeletionResponse,
     ProfileDeletedResponse,
     ProviderModelsResponse,
     ResponseModel,
@@ -1265,7 +1266,7 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             selected_package(package), node_id, data.model_dump(exclude_unset=True)
         )
 
-    @app.delete("/plan-nodes/{node_id}", response_model=None, responses={200: {"model": DeletionResponse}})
+    @app.delete("/plan-nodes/{node_id}", response_model=None, responses={200: {"model": PlanDeletionResponse}})
     def remove_plan_node(node_id: str, tombstone: int = Query(0, ge=0, le=1), package: str | None = None) -> dict[str, Any]:
         return delete_plan_node(selected_package(package), node_id, tombstone=bool(tombstone))
 

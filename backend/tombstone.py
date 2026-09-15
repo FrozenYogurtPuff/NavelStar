@@ -260,6 +260,15 @@ def _restore_sibling_order(
         conn.execute(f"UPDATE {table} SET position=? WHERE id=?", (position, entity_id))
 
 
+def _root_node(payload: dict[str, Any]) -> dict[str, Any]:
+    nodes = payload["nodes"]
+    root_id = payload.get("rootId")
+    if root_id is not None:
+        return next(row for row in nodes if str(row["id"]) == str(root_id))
+    node_ids = {str(row["id"]) for row in nodes}
+    return next(row for row in nodes if row.get("parent_id") is None or str(row.get("parent_id")) not in node_ids)
+
+
 def restore(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> list[dict[str, Any]]:
     reasons = validate(conn, kind, payload)
     if reasons:
@@ -267,7 +276,7 @@ def restore(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> lis
     restored: list[dict[str, Any]] = []
     if kind == "timePointRemove":
         nodes = payload["nodes"]
-        root = next(row for row in nodes if str(row["id"]) == str(payload["rootId"]))
+        root = _root_node(payload)
         parent = payload["rootParentId"]
         _park_siblings(conn, "time_node", "parent_id IS ?", (parent,))
         # Parents must exist before their children.  A flat position sort is
@@ -299,7 +308,7 @@ def restore(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> lis
             restored.append({"kind": "cardExistence", "cardKind": row["cardKind"], "id": row["id"]})
     elif kind == "planNodeRemove":
         nodes = payload["nodes"]
-        root = next(row for row in nodes if str(row["id"]) == str(payload["rootId"]))
+        root = _root_node(payload)
         _park_siblings(conn, "plan_node", "line_id=? AND parent_id IS ?", (root["line_id"], root["parent_id"]))
         remaining = {str(row["id"]): row for row in nodes}
         while remaining:
