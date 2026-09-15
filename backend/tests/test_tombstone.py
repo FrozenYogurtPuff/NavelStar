@@ -300,6 +300,24 @@ def _adopt_for_restore(package: Path, kind: str, target_id: str, tombstone_id: s
     return item["id"]
 
 
+def test_restore_removed_time_rejects_missing_card(seeded: Path) -> None:
+    with connect(seeded) as conn:
+        conn.execute("UPDATE concept SET exists_from='t1' WHERE id='k1'")
+        conn.commit()
+    deleted = delete_time_node(seeded, "t1", tombstone=True)
+    item_id = _adopt_for_restore(seeded, "timePointRemove", "t1", str(deleted["tombstoneId"]))
+    delete_card(seeded, "concept", "k1")
+    before_work = load_work(seeded)
+    before_versions = len(list_versions(seeded))
+    with TestClient(create_app(seeded)) as client:
+        response = client.post(f"/change-items/{item_id}/restore-removed")
+    assert response.status_code == 409
+    assert response.json()["error"] == "already_modified"
+    assert "card is missing" in str(response.json()["detail"])
+    assert load_work(seeded) == before_work
+    assert len(list_versions(seeded)) == before_versions
+
+
 def test_restore_removed_route_time_shape(seeded: Path) -> None:
     with connect(seeded) as conn:
         conn.execute("INSERT INTO card_snapshot(card_id, card_kind, time_point_id, text) VALUES (?, ?, ?, ?)", ("k1", "concept", "t1", "t1 snapshot"))
@@ -350,6 +368,45 @@ def test_restore_removed_route_relation_shape(seeded: Path) -> None:
     assert restored["relations"][0]["id"] == "rel1"
     assert isinstance(restored["relations"][0]["directed"], bool)
     assert len(restored["snapshots"]) == expected_snapshot_count
+
+
+def _restore_relation_after_deleting_time(seeded: Path, time_id: str) -> tuple[Any, dict[str, Any], dict[str, Any], int]:
+    deleted = delete_card(seeded, "relation", "rel1", tombstone=True)
+    tombstone = get(str(seeded), deleted["tombstoneId"])
+    assert tombstone is not None
+    item_id = _adopt_for_restore(seeded, "relationRemove", "rel1", str(deleted["tombstoneId"]))
+    delete_time_node(seeded, time_id)
+    before_work = load_work(seeded)
+    before_versions = len(list_versions(seeded))
+    with TestClient(create_app(seeded)) as client:
+        response = client.post(f"/change-items/{item_id}/restore-removed")
+    return response, tombstone, before_work, before_versions
+
+
+def test_restore_removed_relation_rejects_missing_snapshot_time_point(seeded: Path) -> None:
+    response, tombstone, before_work, before_versions = _restore_relation_after_deleting_time(seeded, "t5")
+    assert any(row["time_point_id"] == "t5" for row in tombstone["payload"]["snapshots"])
+    assert response.status_code == 409
+    detail = str(response.json()["detail"])
+    assert "snapshot time point is missing" in detail
+    assert "relation existence time point is missing" not in detail
+    assert load_work(seeded) == before_work
+    assert len(list_versions(seeded)) == before_versions
+
+
+def test_restore_removed_relation_rejects_missing_existence_time_point(seeded: Path) -> None:
+    with connect(seeded) as conn:
+        conn.execute("UPDATE relation SET exists_from='t2' WHERE id='rel1'")
+        conn.commit()
+    response, tombstone, before_work, before_versions = _restore_relation_after_deleting_time(seeded, "t2")
+    assert tombstone["payload"]["relation"]["exists_from"] == "t2"
+    assert all(row["time_point_id"] != "t2" for row in tombstone["payload"]["snapshots"])
+    assert response.status_code == 409
+    detail = str(response.json()["detail"])
+    assert "relation existence time point is missing" in detail
+    assert "snapshot time point is missing" not in detail
+    assert load_work(seeded) == before_work
+    assert len(list_versions(seeded)) == before_versions
 
 
 def test_patch_reverted_rejected_and_unchanged(seeded: Path) -> None:
