@@ -291,12 +291,12 @@ def delete_plan_node(package: str | Path, node_id: str, *, tombstone: bool = Fal
         )
         _set_order(conn, "plan_node", "line_id=? AND parent_id IS ?", (node["line_id"], node["parent_id"]), siblings)
         revision = _bump(conn)
-    if tombstone_payload is not None:
-        from .collab import _connect
-        from .tombstone import save
-        with _connect(package) as collab_conn:
-            tombstone_id = save(collab_conn, kind="planNodeRemove", target_id=node_id, payload=tombstone_payload)
-            collab_conn.commit()
+        if tombstone_payload is not None:
+            from .collab import _connect
+            from .tombstone import save
+            with _connect(package) as collab_conn:
+                tombstone_id = save(collab_conn, kind="planNodeRemove", target_id=node_id, payload=tombstone_payload)
+                collab_conn.commit()
     result = {"revision": revision, "deleted": [*doomed, *refs]}
     if tombstone_id is not None:
         result["tombstoneId"] = tombstone_id

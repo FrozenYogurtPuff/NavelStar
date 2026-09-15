@@ -323,12 +323,12 @@ def delete_card(
         )
         conn.execute(f"DELETE FROM {_table(kind)} WHERE id=?", (card_id,))
         revision = _bump_revision(conn)
-    if tombstone_payload is not None:
-        from .collab import _connect
-        from .tombstone import save
-        with _connect(package_path) as collab_conn:
-            tombstone_id = save(collab_conn, kind="relationRemove", target_id=card_id, payload=tombstone_payload)
-            collab_conn.commit()
+        if tombstone_payload is not None:
+            from .collab import _connect
+            from .tombstone import save
+            with _connect(package_path) as collab_conn:
+                tombstone_id = save(collab_conn, kind="relationRemove", target_id=card_id, payload=tombstone_payload)
+                collab_conn.commit()
     result = {"revision": revision, "deleted": [card_id, *related]}
     if tombstone_id is not None:
         result["tombstoneId"] = tombstone_id

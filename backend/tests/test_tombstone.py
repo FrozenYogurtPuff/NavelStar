@@ -328,3 +328,17 @@ def test_patch_bad_application_uses_stable_error(seeded: Path) -> None:
     assert response.status_code == 422
     assert response.json()["error"] == "bad_application"
     assert response.json()["detail"]
+
+@pytest.mark.parametrize("operation,table,target", [
+    (lambda p: delete_time_node(p, "t1", tombstone=True), "time_node", "t1"),
+    (lambda p: delete_plan_node(p, "n1", tombstone=True), "plan_node", "n1"),
+    (lambda p: delete_card(p, "relation", "rel1", tombstone=True), "relation", "rel1"),
+])
+def test_tombstone_save_failure_rolls_back_delete(seeded: Path, operation: Callable[[Path], Any], table: str, target: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("tombstone save failed")
+    monkeypatch.setattr("backend.tombstone.save", fail)
+    with pytest.raises(RuntimeError, match="tombstone save failed"):
+        operation(seeded)
+    with connect(seeded) as conn:
+        assert conn.execute(f"SELECT 1 FROM {table} WHERE id=?", (target,)).fetchone() is not None

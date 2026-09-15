@@ -297,12 +297,12 @@ def delete_time_node(package_path: str | Path, time_node_id: str, *, tombstone: 
         _park(conn, survivors)
         _write_order(conn, root["parent_id"], survivors)
         revision = _bump_revision(conn)
-    if tombstone_payload is not None:
-        from .collab import _connect
-        from .tombstone import save
-        with _connect(package_path) as collab_conn:
-            tombstone_id = save(collab_conn, kind="timePointRemove", target_id=time_node_id, payload=tombstone_payload)
-            collab_conn.commit()
+        if tombstone_payload is not None:
+            from .collab import _connect
+            from .tombstone import save
+            with _connect(package_path) as collab_conn:
+                tombstone_id = save(collab_conn, kind="timePointRemove", target_id=time_node_id, payload=tombstone_payload)
+                collab_conn.commit()
     result = {"revision": revision, "deleted": doomed, "cleared": cleared}
     if tombstone_id is not None:
         result["tombstoneId"] = tombstone_id
