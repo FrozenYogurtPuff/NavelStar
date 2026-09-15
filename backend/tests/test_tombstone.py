@@ -755,3 +755,23 @@ def test_restore_removed_error_codes(seeded: Path, case: str) -> None:
     response = client.post(f"/change-items/{item['id']}/restore-removed")
     assert response.status_code == (422 if case == 'bad_application' else 409)
     assert response.json()['error'] == case
+
+@pytest.mark.parametrize('case', ['missing', 'kind', 'target'])
+def test_patch_remove_application_rejects_bad_tombstone(seeded: Path, case: str) -> None:
+    client = TestClient(create_app(seeded))
+    deleted = delete_time_node(seeded, 't1', tombstone=True)
+    if case == 'missing':
+        tombstone_id = 'missing'
+        kind, target = 'timePointRemove', 't1'
+    elif case == 'kind':
+        tombstone_id = deleted['tombstoneId']
+        kind, target = 'planNodeRemove', 'n1'
+    else:
+        tombstone_id = deleted['tombstoneId']
+        kind, target = 'timePointRemove', 't2'
+    item = append_item(seeded, thread_id='patch-errors', round_id=case, kind=kind, target={}, payload={}, rationale='x', base={})
+    response = client.patch(f"/change-items/{item['id']}/status", json={'status':'adopted','application': {'kind':kind, 'targetId':target, 'tombstoneId':tombstone_id}})
+    assert response.status_code == 422
+    assert response.json()['error'] == 'bad_application'
+    with open_collab(seeded) as conn:
+        assert conn.execute('SELECT status FROM change_item WHERE id=?', (item['id'],)).fetchone()['status'] == 'pending'
