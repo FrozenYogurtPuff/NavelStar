@@ -1468,3 +1468,19 @@ def test_find_style_examples_stale_mode_is_explicit(monkeypatch: Any, tmp_path: 
     monkeypatch.setattr(agent_module, "semantic_search", stale)
     result = agent_module.find_style_examples_tool(cast(Any, SimpleNamespace(deps=deps)), "场面")
     assert result["mode"] == "stale" and "过期" in result["reason"]
+
+def test_find_style_examples_filters_stale_changed_hits_by_viewpoint(monkeypatch: Any, tmp_path: Path) -> None:
+    deps = agent_module.AgentDeps(work={
+        "concepts": [{"id": "c-view", "title": "北衙", "aliases": ["玄司府"]}],
+        "chapters": [{"id": "ch", "text": "当前正文里没有旧摘录对应的段落。"}],
+    }, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
+    async def stale(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"available": True, "stale": True, "hits": [
+            {"kind": "chapter", "id": "ch", "field": "text", "score": .9, "excerpt": "旧摘录北衙"},
+            {"kind": "chapter", "id": "ch", "field": "text", "score": .8, "excerpt": "旧摘录无关人物"},
+        ]}
+    monkeypatch.setattr(agent_module, "semantic_search", stale)
+    result = agent_module.find_style_examples_tool(cast(Any, SimpleNamespace(deps=deps)), "场面", viewpoint_card_id="c-view")
+    assert len(result["hits"]) == 1
+    assert result["hits"][0]["position"] == "changed"
+    assert "北衙" in result["hits"][0]["excerpt"]
