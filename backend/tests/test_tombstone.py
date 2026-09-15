@@ -798,3 +798,4 @@ def test_old_generation_blocks_restore_removed_and_revert(tmp_path: Path, monkey
         assert conn.execute("SELECT status FROM change_item WHERE id=?", (item_id,)).fetchone()["status"] == "adopted"
     revert = client.post(f"/change-items/{item_id}/revert", headers=headers)
     assert revert.status_code == 409 and revert.json()["error"] == "package_switched"
+
