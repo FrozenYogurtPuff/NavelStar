@@ -14,8 +14,11 @@ import {
   deleteTextRef,
   deleteTimeNode,
   dissolveTimeNode,
+  getTombstone,
   listChangeItems,
   listChangeSets,
+  restoreRemovedChange,
+  revertChangeItem,
   patchBeat,
   patchCardExistence,
   patchChapter,
@@ -759,5 +762,189 @@ describe("变更清单 · 发出去的是哪一个请求", () => {
       ok: false,
       failure: { kind: "not_found", detail: "条目不存在" },
     });
+  });
+
+  it("一整份清单里有一条已撤回的，照样读得回（CHANGE_STATUSES 认 reverted）", async () => {
+    capture(200, [changeItem(), changeItem({ id: "i2", status: "reverted" })]);
+    const result = await listChangeItems("s1");
+
+    expect(result).toMatchObject({ ok: true });
+  });
+});
+
+/**
+ * 撤回那几条（BU-F，后端合同 design §4.4）。同文件抬头的口径：请求体断完整键集合，回包形状不对就不当成功。
+ */
+describe("撤回 · 发出去的是哪一个请求", () => {
+  function changeItem(overrides: Record<string, unknown> = {}) {
+    return {
+      id: "i1",
+      setId: "s1",
+      position: 1,
+      kind: "text.replace",
+      target: { chapter_id: "c1", anchor: "锚" },
+      payload: { text: "新的一段" },
+      rationale: "因为",
+      base: { exists: true, chapter_id: "c1", text: "整章" },
+      variantGroup: "g1",
+      variantIndex: 1,
+      editedByAuthor: false,
+      status: "adopted",
+      ...overrides,
+    };
+  }
+
+  it("采纳带上采纳记录：body 是 status + application 两个键", async () => {
+    const application = { kind: "node", nodeId: "n1", before: "旧", after: "新" };
+    const spy = capture(200, changeItem({ application }));
+    await setChangeItemStatus("i1", "adopted", application);
+
+    expect(sent(spy)).toEqual({
+      url: "/api/change-items/i1/status",
+      method: "PATCH",
+      body: { status: "adopted", application },
+      contentType: "application/json",
+    });
+  });
+
+  it("时刻删除要墓碑：URL 带 ?tombstone=1，回包的 tombstoneId 交回；对账那两份照旧", async () => {
+    const cleared = { planNodes: [], textRefs: [], chapters: [], cards: [] };
+    const spy = capture(200, { revision: 61, deleted: ["t1"], cleared, tombstoneId: "stone" });
+    const result = await deleteTimeNode("t1", { tombstone: true });
+
+    expect(sent(spy).url).toBe("/api/time-nodes/t1?tombstone=1");
+    expect(sent(spy).method).toBe("DELETE");
+    expect(result).toEqual({ ok: true, revision: 61, deleted: ["t1"], cleared, tombstoneId: "stone" });
+  });
+
+  it("计划节点、关系删除要墓碑，同样交回；要了但回包没有，是 null——删除照样算落了地", async () => {
+    const plan = capture(200, { revision: 62, deleted: ["n1"], tombstoneId: "stone-n" });
+    expect(await deletePlanNode("n1", { tombstone: true })).toEqual({
+      ok: true,
+      revision: 62,
+      deleted: ["n1"],
+      tombstoneId: "stone-n",
+    });
+    expect(sent(plan).url).toBe("/api/plan-nodes/n1?tombstone=1");
+
+    const relation = capture(200, { revision: 63, deleted: ["rel1"] });
+    expect(await deleteRelation("rel1", { tombstone: true })).toEqual({
+      ok: true,
+      revision: 63,
+      deleted: ["rel1"],
+      tombstoneId: null,
+    });
+    expect(sent(relation).url).toBe("/api/relations/rel1?tombstone=1");
+  });
+
+  it("不要墓碑时 URL 与结果一字不差：没有 ?tombstone，结果上没有 tombstoneId 这个键", async () => {
+    const spy = capture(200, { revision: 64, deleted: ["n1"], tombstoneId: "不该被读" });
+    const result = await deletePlanNode("n1");
+
+    expect(sent(spy).url).toBe("/api/plan-nodes/n1");
+    expect(result).toEqual({ ok: true, revision: 64, deleted: ["n1"] });
+    expect("tombstoneId" in result).toBe(false);
+  });
+
+  it("墓碑：GET /tombstones/{id}；形状不对不当成功", async () => {
+    const stone = { id: "s 1", kind: "timePointRemove", targetId: "t1", createdAt: "2026-09-15T00:00:00Z", payload: { v: 1 } };
+    const spy = capture(200, stone);
+    expect(await getTombstone("s 1")).toEqual({ ok: true, value: stone });
+    expect(sent(spy)).toEqual({ url: "/api/tombstones/s%201", method: "GET", body: undefined, contentType: undefined });
+
+    capture(200, { ...stone, payload: "不是对象" });
+    expect(await getTombstone("s 1")).toMatchObject({ ok: false, failure: { kind: "invalid_response" } });
+  });
+
+  it("记账：POST /change-items/{id}/revert；409 的错误码原样交回", async () => {
+    const spy = capture(200, changeItem({ status: "reverted" }));
+    expect(await revertChangeItem("i1")).toMatchObject({ ok: true, value: { status: "reverted" } });
+    expect(sent(spy)).toEqual({
+      url: "/api/change-items/i1/revert",
+      method: "POST",
+      body: undefined,
+      contentType: undefined,
+    });
+
+    capture(409, { error: "already_reverted", detail: "already_reverted" });
+    expect(await revertChangeItem("i1")).toEqual({
+      ok: false,
+      failure: { kind: "already_reverted", detail: "already_reverted" },
+    });
+  });
+
+  const restored = {
+    timeNodes: [{ id: "t2", parentId: null, position: 1, kind: "point", title: "二", description: "" }],
+    planNodes: [
+      { id: "n1", lineId: "l1", parentId: null, position: 0, title: "节点", body: "", textRefs: [], timePointId: "t2" },
+    ],
+    relations: [
+      {
+        id: "rel1",
+        aId: "k1",
+        bId: "k2",
+        type: "认识",
+        directed: false,
+        description: "",
+        snapshots: {},
+        existsFrom: null,
+        existsUntil: null,
+      },
+    ],
+    snapshots: [{ cardId: "k1", cardKind: "concept", timePointId: "t2", text: "那一刻" }],
+    timeLinks: [{ kind: "chapter", id: "c1", timePointId: "t2" }],
+    existence: [{ cardKind: "concept", id: "k2", fields: { existsUntil: "t2" } }],
+  };
+
+  it("复原：POST …/restore-removed；六组都在才算读得回", async () => {
+    const spy = capture(200, { revision: 70, restored });
+    expect(await restoreRemovedChange("i1")).toEqual({ ok: true, value: { revision: 70, restored } });
+    expect(sent(spy)).toEqual({
+      url: "/api/change-items/i1/restore-removed",
+      method: "POST",
+      body: undefined,
+      contentType: undefined,
+    });
+  });
+
+  it("复原：少一组就是回包坏了，不当成空（六组必填）", async () => {
+    for (const group of Object.keys(restored)) {
+      const { [group]: _dropped, ...rest } = restored as Record<string, unknown>;
+      capture(200, { revision: 71, restored: rest });
+      expect(await restoreRemovedChange("i1"), group).toMatchObject({
+        ok: false,
+        failure: { kind: "invalid_response" },
+      });
+    }
+  });
+
+  it("复原：existence 的 fields 只认 existsFrom / existsUntil，认出列名（snake）就是合同回退了", async () => {
+    capture(200, {
+      revision: 72,
+      restored: { ...restored, existence: [{ cardKind: "concept", id: "k2", fields: { exists_until: "t2" } }] },
+    });
+    expect(await restoreRemovedChange("i1")).toMatchObject({ ok: false, failure: { kind: "invalid_response" } });
+  });
+
+  it("复原：409 already_modified 的错误码交回（detail 是原因表，调用方只认 kind）", async () => {
+    capture(409, { error: "already_modified", detail: ["sibling order changed"] });
+    const result = await restoreRemovedChange("i1");
+
+    expect(result).toMatchObject({ ok: false, failure: { kind: "already_modified" } });
+  });
+
+  it("撤回之前那一份历史点：source 是 before-revert、不带 label；回包里的 before-revert 读得回", async () => {
+    const version = {
+      id: "v1",
+      createdAt: "2026-09-15T00:00:00Z",
+      label: "撤回变更前",
+      packageTitle: "某本书",
+      source: "before-revert",
+    };
+    const spy = capture(200, version);
+    const result = await createHistoryVersion(null, "before-revert");
+
+    expect(sent(spy).body).toEqual({ source: "before-revert" });
+    expect(result).toEqual({ ok: true, value: version });
   });
 });

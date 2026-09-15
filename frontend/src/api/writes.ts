@@ -338,8 +338,23 @@ async function send(
  * `invalid_response` is the part an author reads, and two copies of it drift.
  */
 export type DeletionResult<Extra = unknown> =
-  | ({ ok: true; revision: number; deleted: string[] } & Extra)
+  | ({
+      ok: true;
+      revision: number;
+      deleted: string[];
+      /**
+       * 带 `?tombstone=1` 删的那三类（时刻、计划节点、关系）才有这一格：后端把这一次删掉和清空的整批记成的墓碑
+       * （D54）。**没要墓碑时这个键根本不在结果上**，从前的调用方拿到的结果一字不差；要了但回包里没有，是 `null`
+       * ——删除照样落了地，只是这一条以后撤不回，不能因为少一格就把一次真删了的东西报成失败。
+       */
+      tombstoneId?: string | null;
+    } & Extra)
   | { ok: false; failure: WriteFailure };
+
+/** 三类可以记墓碑的删除收的那一个开关（撤回用，BU-F）。 */
+export type TombstoneOption = { tombstone?: boolean };
+
+const tombstoneQuery = (option: TombstoneOption): string => (option.tombstone === true ? "?tombstone=1" : "");
 
 /**
  * The reference groups a cascading delete emptied but did not delete: rows that
@@ -424,14 +439,20 @@ function chapterClearedOf(value: unknown): ChapterClearedRefs | null {
  * 时刻和章分的组不一样，开关只能挑中其中一种。「哪几组」留在调用点，「少了就是
  * 没对上账」这句话仍然只写在下面这一处。
  */
-async function sendDeletion(path: string): Promise<DeletionResult>;
+async function sendDeletion(
+  path: string,
+  readCleared?: undefined,
+  tombstone?: boolean,
+): Promise<DeletionResult>;
 async function sendDeletion<C>(
   path: string,
   readCleared: (value: unknown) => C | null,
+  tombstone?: boolean,
 ): Promise<DeletionResult<{ cleared: C }>>;
 async function sendDeletion<C>(
   path: string,
   readCleared?: (value: unknown) => C | null,
+  tombstone = false,
 ): Promise<DeletionResult | DeletionResult<{ cleared: C }>> {
   const answered = await request(path, "DELETE");
   if (!answered.ok) return answered;
@@ -447,16 +468,20 @@ async function sendDeletion<C>(
   });
 
   const payload = answered.payload as
-    | { deleted?: unknown; cleared?: unknown }
+    | { deleted?: unknown; cleared?: unknown; tombstoneId?: unknown }
     | null;
   const revision = revisionOf(answered.payload);
   const deleted = idList(payload?.deleted);
   if (revision === null || deleted === null) return incomplete(" revision 与 deleted");
-  if (readCleared === undefined) return { ok: true, revision, deleted };
+  // 要了墓碑才往结果上加这一格；没要就一个键都不多（见 `DeletionResult.tombstoneId`）。
+  const tombstoned = tombstone
+    ? { tombstoneId: typeof payload?.tombstoneId === "string" ? payload.tombstoneId : null }
+    : {};
+  if (readCleared === undefined) return { ok: true, revision, deleted, ...tombstoned };
 
   const cleared = readCleared(payload?.cleared);
   if (cleared === null) return incomplete("级联清空的那份账 cleared");
-  return { ok: true, revision, deleted, cleared };
+  return { ok: true, revision, deleted, cleared, ...tombstoned };
 }
 
 const id = encodeURIComponent;
@@ -547,8 +572,15 @@ export function patchRelation(
   return send(`/relations/${id(relationId)}`, "PATCH", body);
 }
 
-export function deleteRelation(relationId: string): Promise<DeletionResult> {
-  return sendDeletion(`/relations/${id(relationId)}`);
+export function deleteRelation(
+  relationId: string,
+  option: TombstoneOption = {},
+): Promise<DeletionResult> {
+  return sendDeletion(
+    `/relations/${id(relationId)}${tombstoneQuery(option)}`,
+    undefined,
+    option.tombstone === true,
+  );
 }
 
 /**
@@ -1425,8 +1457,15 @@ export function patchPlanNode(
 }
 
 /** Takes the whole subtree with it; `deleted` is how far it actually reached. */
-export function deletePlanNode(nodeId: string): Promise<DeletionResult> {
-  return sendDeletion(`/plan-nodes/${id(nodeId)}`);
+export function deletePlanNode(
+  nodeId: string,
+  option: TombstoneOption = {},
+): Promise<DeletionResult> {
+  return sendDeletion(
+    `/plan-nodes/${id(nodeId)}${tombstoneQuery(option)}`,
+    undefined,
+    option.tombstone === true,
+  );
 }
 
 /**
@@ -1523,8 +1562,15 @@ export function dissolveTimeNode(nodeId: string): Promise<WriteResult> {
  * snapshots. The client clears the same six things optimistically, so both
  * lists are there to be compared against what it already did.
  */
-export function deleteTimeNode(nodeId: string): Promise<CascadeResult> {
-  return sendDeletion(`/time-nodes/${id(nodeId)}`, clearedOf);
+export function deleteTimeNode(
+  nodeId: string,
+  option: TombstoneOption = {},
+): Promise<CascadeResult> {
+  return sendDeletion(
+    `/time-nodes/${id(nodeId)}${tombstoneQuery(option)}`,
+    clearedOf,
+    option.tombstone === true,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -1659,8 +1705,14 @@ export async function listAllChangeItems(): Promise<Fetched<ChangeItemView[]>> {
 export async function setChangeItemStatus(
   itemId: string,
   status: ChangeStatus,
+  /**
+   * 采纳那一次带上的采纳记录（§4.4.2，形状见 `changeList.ts` 的 `Application`）。后端只校验形状、存、原样带回；
+   * 不是 `adopted` 带了它是 422。**没给就不往 body 里放这个键**：别的状态、以及没有记录可带的采纳，body 仍然只有
+   * `status` 一个键。
+   */
+  application?: Record<string, unknown>,
 ): Promise<Fetched<ChangeItemView>> {
-  const body: ChangeStatusBody = { status };
+  const body: ChangeStatusBody = application === undefined ? { status } : { status, application };
   const answered = await request(
     `/change-items/${id(itemId)}/status`,
     "PATCH",
@@ -1684,6 +1736,124 @@ export async function setChangeItemPayload(
     body,
   );
   return checked(answered, isChangeItemView, "变更条目内容");
+}
+
+// ---------------------------------------------------------------------------
+// 撤回（BU-F；后端合同 design §4.4）
+//
+// 三条都不进写入链的理由各不相同：墓碑是读；`revert` 只改协作库（同 `setChangeItemStatus`）；复原**是**作品写，
+// 但它由 `session.restoreRemoved` 包进写入链再调这里——这一层只发一次请求、如实报回来，同文件抬头那条规矩。
+// 409 / 422 的错误码（`already_modified` / `already_reverted` / `not_adopted` / `no_application` /
+// `unsupported_kind` / `bad_application`）原样放在 `failure.kind` 上交给调用方；`already_modified` 的
+// `detail` 是一张原因表（给日志和测试，不给作者看），这里读成字符串时退回 HTTP 状态字，调用方只认 `kind`。
+// ---------------------------------------------------------------------------
+
+export type TombstoneView = components["schemas"]["TombstoneView"];
+export type RestoreRemovedResponse = components["schemas"]["RestoreRemovedResponse"];
+export type RestoredRows = RestoreRemovedResponse["restored"];
+
+function isTombstoneView(value: unknown): value is TombstoneView {
+  return (
+    typeof field(value, "id") === "string" &&
+    typeof field(value, "kind") === "string" &&
+    typeof field(value, "targetId") === "string" &&
+    typeof field(value, "createdAt") === "string" &&
+    isObject(field(value, "payload"))
+  );
+}
+
+/** 撤回前判定删除三类要读的墓碑内容（§4.2.4 末段）。只读，不过写入守卫。 */
+export async function getTombstone(tombstoneId: string): Promise<Fetched<TombstoneView>> {
+  const answered = await request(`/tombstones/${id(tombstoneId)}`, "GET");
+  return checked(answered, isTombstoneView, "墓碑");
+}
+
+/** 记账：`adopted → reverted`（D49）。作品已经由前端写回（或复原接口复原）之后才调。 */
+export async function revertChangeItem(itemId: string): Promise<Fetched<ChangeItemView>> {
+  const answered = await request(`/change-items/${id(itemId)}/revert`, "POST");
+  return checked(answered, isChangeItemView, "撤回记账");
+}
+
+const isStringOrNullValue = (value: unknown): boolean => value === null || typeof value === "string";
+const listOf = (value: unknown, each: (one: unknown) => boolean): boolean =>
+  Array.isArray(value) && value.every(each);
+
+const RESTORED_TIME_LINK_KINDS: readonly unknown[] = ["planNode", "textRef", "chapter"];
+const CARD_KINDS: readonly unknown[] = ["concept", "relation"];
+
+/**
+ * 复原回包逐组验型。**六组一组都不许缺**（CONTROL 2026-09-15 定：六组必填）——少一组是两端对不上，不是「这一组
+ * 没有」，当成空数组放回 `planWork` 就是在对账前先把账撕掉一页。`existence.fields` 只认 `existsFrom` /
+ * `existsUntil` 两个键（后端在源头就给 camelCase、只放记过的那一端）；认出列名（`exists_from`）就是合同回退了。
+ */
+function isRestoreRemovedResponse(value: unknown): value is RestoreRemovedResponse {
+  const restored = field(value, "restored");
+  if (typeof field(value, "revision") !== "number" || !isObject(restored)) return false;
+  return (
+    listOf(
+      field(restored, "timeNodes"),
+      (one) =>
+        typeof field(one, "id") === "string" &&
+        isStringOrNullValue(field(one, "parentId")) &&
+        typeof field(one, "position") === "number" &&
+        typeof field(one, "kind") === "string" &&
+        typeof field(one, "title") === "string" &&
+        typeof field(one, "description") === "string",
+    ) &&
+    listOf(
+      field(restored, "planNodes"),
+      (one) =>
+        typeof field(one, "id") === "string" &&
+        typeof field(one, "lineId") === "string" &&
+        isStringOrNullValue(field(one, "parentId")) &&
+        typeof field(one, "position") === "number" &&
+        Array.isArray(field(one, "textRefs")) &&
+        isStringOrNullValue(field(one, "timePointId")),
+    ) &&
+    listOf(
+      field(restored, "relations"),
+      (one) =>
+        typeof field(one, "id") === "string" &&
+        typeof field(one, "aId") === "string" &&
+        typeof field(one, "bId") === "string" &&
+        typeof field(one, "directed") === "boolean",
+    ) &&
+    listOf(
+      field(restored, "snapshots"),
+      (one) =>
+        typeof field(one, "cardId") === "string" &&
+        CARD_KINDS.includes(field(one, "cardKind")) &&
+        isStringOrNullValue(field(one, "timePointId")) &&
+        typeof field(one, "text") === "string",
+    ) &&
+    listOf(
+      field(restored, "timeLinks"),
+      (one) =>
+        RESTORED_TIME_LINK_KINDS.includes(field(one, "kind")) &&
+        typeof field(one, "id") === "string" &&
+        isStringOrNullValue(field(one, "timePointId")),
+    ) &&
+    listOf(field(restored, "existence"), (one) => {
+      const fields = field(one, "fields");
+      return (
+        CARD_KINDS.includes(field(one, "cardKind")) &&
+        typeof field(one, "id") === "string" &&
+        isObject(fields) &&
+        Object.entries(fields as Record<string, unknown>).every(
+          ([key, held]) => (key === "existsFrom" || key === "existsUntil") && isStringOrNullValue(held),
+        )
+      );
+    })
+  );
+}
+
+/**
+ * 删除三类的撤回：后端在一个事务里按原 id、原位置复原墓碑里的整批（D55）。**先校验、后写**：前提不满足回 409
+ * `already_modified`，作品一行不动。条目状态不在这里改（仍是 `adopted`），落定之后调用方再调 `revertChangeItem`。
+ */
+export async function restoreRemovedChange(itemId: string): Promise<Fetched<RestoreRemovedResponse>> {
+  const answered = await request(`/change-items/${id(itemId)}/restore-removed`, "POST");
+  return checked(answered, isRestoreRemovedResponse, "复原删除");
 }
 
 // ---------------------------------------------------------------------------
