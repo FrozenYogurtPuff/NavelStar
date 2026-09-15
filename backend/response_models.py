@@ -364,9 +364,13 @@ class TombstoneView(ResponseModel):
     payload: dict[str, object]
 
 
+class RestoreGroup(ResponseModel):
+    items: list[dict[str, object]] = Field(default_factory=list)
+
+
 class RestoreRemovedResponse(ResponseModel):
     revision: int
-    restored: list[dict[str, object]]
+    restored: dict[str, list[dict[str, object]]]
 
 
 class Cleared(ResponseModel):

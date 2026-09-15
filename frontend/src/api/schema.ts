@@ -1515,6 +1515,8 @@ export interface components {
             /** Deleted */
             deleted: string[];
             cleared: components["schemas"]["Cleared"];
+            /** Tombstoneid */
+            tombstoneId?: string | null;
         };
         /** ChangeItemView */
         ChangeItemView: {
@@ -2052,6 +2054,15 @@ export interface components {
             /** Generation */
             generation: number;
         };
+        /** PlanDeletionResponse */
+        PlanDeletionResponse: {
+            /** Revision */
+            revision: number;
+            /** Deleted */
+            deleted: string[];
+            /** Tombstoneid */
+            tombstoneId?: string | null;
+        };
         /** PlanNode */
         PlanNode: {
             /** Id */
@@ -2230,8 +2241,10 @@ export interface components {
             revision: number;
             /** Restored */
             restored: {
-                [key: string]: unknown;
-            }[];
+                [key: string]: {
+                    [key: string]: unknown;
+                }[];
+            };
         };
         /** Revision */
         Revision: {
@@ -5198,7 +5211,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeletionResponse"];
+                    "application/json": components["schemas"]["PlanDeletionResponse"];
                 };
             };
             /** @description Validation Error */
