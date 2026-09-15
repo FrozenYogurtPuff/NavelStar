@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from backend.app import create_app
 from backend.cards import delete_card
 from backend.change_set import append_item
+from backend.history import list_versions
 from backend.plan import delete_plan_node
 from backend.storage import connect, load_work, seed_package
 from backend.timeline import delete_time_node
@@ -329,6 +330,120 @@ def test_patch_bad_application_uses_stable_error(seeded: Path) -> None:
     assert response.json()["error"] == "bad_application"
     assert response.json()["detail"]
 
+def _restore_conflict_mutators() -> dict[str, Callable[[Path, dict[str, Any]], None]]:
+    def time_reoccupy(package: Path, payload: dict[str, Any]) -> None:
+        node = payload["nodes"][0]
+        with connect(package) as conn:
+            max_position = conn.execute("SELECT COALESCE(MAX(position), -1) FROM time_node WHERE parent_id IS NULL").fetchone()[0]
+            conn.execute("INSERT INTO time_node(id, parent_id, position, kind, title, description) VALUES (?, NULL, ?, ?, ?, ?)", (node["id"], max_position + 1, node["kind"], node["title"], node["description"]))
+            conn.commit()
+
+    def time_order(package: Path, payload: dict[str, Any]) -> None:
+        siblings = payload["siblingsAfter"]
+        with connect(package) as conn:
+            if len(siblings) < 2:
+                pytest.fail("time fixture needs two siblings")
+            conn.execute("DELETE FROM time_node WHERE id=?", (siblings[0],))
+            conn.commit()
+
+    def time_parent(package: Path, payload: dict[str, Any]) -> None:
+        parent = payload["rootParentId"]
+        if parent is None:
+            pytest.fail("time fixture needs a parent")
+        with connect(package) as conn:
+            conn.execute("DELETE FROM time_node WHERE id=?", (parent,))
+            conn.commit()
+
+    def time_snapshot(package: Path, payload: dict[str, Any]) -> None:
+        with connect(package) as conn:
+            conn.execute("INSERT INTO card_snapshot(card_id, card_kind, time_point_id, text) VALUES ('k1', 'concept', 't1', 'occupied')")
+            conn.commit()
+
+    def plan_line(package: Path, payload: dict[str, Any]) -> None:
+        with connect(package) as conn:
+            conn.execute("DELETE FROM story_line WHERE id=?", (payload["nodes"][0]["line_id"],))
+            conn.commit()
+
+    def plan_order(package: Path, payload: dict[str, Any]) -> None:
+        siblings = payload["siblingsAfter"]
+        with connect(package) as conn:
+            if len(siblings) < 2:
+                pytest.fail("plan fixture needs two siblings")
+            conn.execute("DELETE FROM plan_node WHERE id=?", (siblings[0],))
+            conn.commit()
+
+    def plan_chapter(package: Path, payload: dict[str, Any]) -> None:
+        ref = payload["textRefs"][0]
+        with connect(package) as conn:
+            conn.execute("DELETE FROM chapter WHERE id=?", (ref["from_chapter_id"],))
+            conn.commit()
+
+    def relation_exists(package: Path, payload: dict[str, Any]) -> None:
+        row = payload["relation"]
+        with connect(package) as conn:
+            conn.execute("INSERT INTO relation(id, a_id, b_id, type, directed, description, exists_from, exists_until) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (row["id"], row["a_id"], row["b_id"], row["type"], 0, row["description"], row.get("exists_from"), row.get("exists_until")))
+            conn.commit()
+
+    def relation_endpoint(package: Path, payload: dict[str, Any]) -> None:
+        row = payload["relation"]
+        with connect(package) as conn:
+            conn.execute("DELETE FROM concept WHERE id=?", (row["a_id"],))
+            conn.commit()
+
+    return {
+        "time-id-reused": time_reoccupy, "time-order-changed": time_order,
+        "time-parent-missing": time_parent, "time-snapshot-occupied": time_snapshot,
+        "plan-line-missing": plan_line, "plan-order-changed": plan_order,
+        "plan-chapter-missing": plan_chapter, "relation-id-reused": relation_exists,
+        "relation-endpoint-missing": relation_endpoint,
+    }
+
+
+@pytest.mark.parametrize("case_id,kind,delete,target,mutator,prepare", [
+    ("time-id-reused", "timePointRemove", delete_time_node, "t1", "time-id-reused", None),
+    ("time-order-changed", "timePointRemove", delete_time_node, "t1", "time-order-changed", None),
+    ("time-snapshot-occupied", "timePointRemove", delete_time_node, "t1", "time-snapshot-occupied", "snapshot"),
+    ("plan-order-changed", "planNodeRemove", delete_plan_node, "n1", "plan-order-changed", None),
+    ("plan-chapter-missing", "planNodeRemove", delete_plan_node, "n1", "plan-chapter-missing", None),
+    ("relation-id-reused", "relationRemove", delete_card, "rel1", "relation-id-reused", None),
+    ("relation-endpoint-missing", "relationRemove", delete_card, "rel1", "relation-endpoint-missing", None),
+])
+def test_restore_removed_route_rejects_every_modified_precondition(seeded: Path, case_id: str, kind: str, delete: Callable[..., dict[str, Any]], target: str, mutator: str, prepare: str | None) -> None:
+    if prepare == "snapshot":
+        with connect(seeded) as conn:
+            conn.execute("INSERT INTO card_snapshot(card_id, card_kind, time_point_id, text) VALUES ('k1', 'concept', 't1', 'original')")
+            conn.commit()
+    args: tuple[Any, ...] = (target,) if kind != "relationRemove" else ("relation", target)
+    deleted = delete(seeded, *args, tombstone=True)
+    stone = get(str(seeded), deleted["tombstoneId"])
+    assert stone is not None
+    if prepare == "snapshot":
+        assert stone["payload"]["references"]["snapshots"]
+    item_id = _adopt_for_restore(seeded, kind, target, str(deleted["tombstoneId"]))
+    _restore_conflict_mutators()[mutator](seeded, stone["payload"])
+    changed = load_work(seeded)
+    history_before = len(list_versions(seeded))
+    with TestClient(create_app(seeded)) as client:
+        response = client.post(f"/change-items/{item_id}/restore-removed")
+    assert response.status_code == 409, case_id
+    assert response.json()["error"] == "already_modified"
+    assert load_work(seeded) == changed
+    assert len(list_versions(seeded)) == history_before
+
+
+def test_restore_route_does_not_create_history_before_validation(seeded: Path) -> None:
+    deleted = delete_time_node(seeded, "t1", tombstone=True)
+    item_id = _adopt_for_restore(seeded, "timePointRemove", "t1", str(deleted["tombstoneId"]))
+    stone = get(str(seeded), deleted["tombstoneId"])
+    assert stone is not None
+    _restore_conflict_mutators()["time-id-reused"](seeded, stone["payload"])
+    before = len(list_versions(seeded))
+    with TestClient(create_app(seeded)) as client:
+        response = client.post(f"/change-items/{item_id}/restore-removed")
+    assert response.status_code == 409
+    assert len(list_versions(seeded)) == before
+
+
 @pytest.mark.parametrize("operation,table,target", [
     (lambda p: delete_time_node(p, "t1", tombstone=True), "time_node", "t1"),
     (lambda p: delete_plan_node(p, "n1", tombstone=True), "plan_node", "n1"),
@@ -342,3 +457,86 @@ def test_tombstone_save_failure_rolls_back_delete(seeded: Path, operation: Calla
         operation(seeded)
     with connect(seeded) as conn:
         assert conn.execute(f"SELECT 1 FROM {table} WHERE id=?", (target,)).fetchone() is not None
+
+
+def _assert_restore_conflict(
+    package: Path, kind: str, target: str, tombstone_id: str,
+    mutate: Callable[[sqlite3.Connection], None], expected_reason: str,
+) -> None:
+    stone = get(str(package), tombstone_id)
+    assert stone is not None
+    assert stone["payload"]["siblingsAfter"] == []
+    item_id = _adopt_for_restore(package, kind, target, tombstone_id)
+    with connect(package) as conn:
+        mutate(conn)
+        conn.commit()
+    before = load_work(package)
+    history_before = len(list_versions(package))
+    with TestClient(create_app(package)) as client:
+        response = client.post(f"/change-items/{item_id}/restore-removed")
+    assert response.status_code == 409
+    assert response.json()["error"] == "already_modified"
+    assert response.json()["detail"] == [expected_reason]
+    assert load_work(package) == before
+    assert len(list_versions(package)) == history_before
+
+
+def test_restore_time_parent_missing(seeded: Path) -> None:
+    with connect(seeded) as conn:
+        position = conn.execute("SELECT COALESCE(MAX(position), -1)+1 FROM time_node WHERE parent_id IS NULL").fetchone()[0]
+        conn.execute("INSERT INTO time_node(id,parent_id,position,kind,title,description) VALUES ('F',NULL,?,'folder','F','')", (position,))
+        conn.execute("INSERT INTO time_node(id,parent_id,position,kind,title,description) VALUES ('P','F',0,'point','P','')")
+        conn.commit()
+    deleted = delete_time_node(seeded, "P", tombstone=True)
+
+    def mutate(conn: sqlite3.Connection) -> None:
+        conn.execute("DELETE FROM time_node WHERE id='F'")
+
+    _assert_restore_conflict(seeded, "timePointRemove", "P", deleted["tombstoneId"], mutate, "time parent is missing")
+
+
+def test_restore_plan_line_missing(seeded: Path) -> None:
+    with connect(seeded) as conn:
+        position = conn.execute("SELECT COALESCE(MAX(position), -1)+1 FROM story_line").fetchone()[0]
+        conn.execute("INSERT INTO story_line(id,position,title,color) VALUES ('L',?,'L','#000000')", (position,))
+        conn.execute("INSERT INTO plan_node(id,line_id,parent_id,position,title,body,time_point_id) VALUES ('N','L',NULL,0,'N','',NULL)")
+        conn.commit()
+    deleted = delete_plan_node(seeded, "N", tombstone=True)
+
+    def mutate(conn: sqlite3.Connection) -> None:
+        conn.execute("DELETE FROM story_line WHERE id='L'")
+
+    _assert_restore_conflict(seeded, "planNodeRemove", "N", deleted["tombstoneId"], mutate, "story line is missing")
+
+
+def test_restore_plan_id_reused(seeded: Path) -> None:
+    # 同 id 放在另一条线上，原兄弟顺序不变，只有 id 闸门会拒绝。
+    deleted = delete_plan_node(seeded, "n1", tombstone=True)
+    item_id = _adopt_for_restore(seeded, "planNodeRemove", "n1", deleted["tombstoneId"])
+    with connect(seeded) as conn:
+        position = conn.execute("SELECT COALESCE(MAX(position), -1)+1 FROM story_line").fetchone()[0]
+        conn.execute("INSERT INTO story_line(id,position,title,color) VALUES ('reuse-line',?,'reuse','#000000')", (position,))
+        conn.execute("INSERT INTO plan_node(id,line_id,parent_id,position,title,body,time_point_id) VALUES ('n1','reuse-line',NULL,0,'reused','',NULL)")
+        conn.commit()
+    before = load_work(seeded)
+    history_before = len(list_versions(seeded))
+    with TestClient(create_app(seeded)) as client:
+        response = client.post(f"/change-items/{item_id}/restore-removed")
+    assert response.status_code == 409
+    assert response.json()["error"] == "already_modified"
+    assert load_work(seeded) == before
+    assert len(list_versions(seeded)) == history_before
+
+
+def test_restore_plan_parent_missing(seeded: Path) -> None:
+    with connect(seeded) as conn:
+        position = conn.execute("SELECT COALESCE(MAX(position), -1)+1 FROM plan_node WHERE line_id='l1' AND parent_id IS NULL").fetchone()[0]
+        conn.execute("INSERT INTO plan_node(id,line_id,parent_id,position,title,body,time_point_id) VALUES ('PP','l1',NULL,?,'PP','',NULL)", (position,))
+        conn.execute("INSERT INTO plan_node(id,line_id,parent_id,position,title,body,time_point_id) VALUES ('PC','l1','PP',0,'PC','',NULL)")
+        conn.commit()
+    deleted = delete_plan_node(seeded, "PC", tombstone=True)
+
+    def mutate(conn: sqlite3.Connection) -> None:
+        conn.execute("DELETE FROM plan_node WHERE id='PP'")
+
+    _assert_restore_conflict(seeded, "planNodeRemove", "PC", deleted["tombstoneId"], mutate, "plan parent is missing")
