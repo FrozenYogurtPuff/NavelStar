@@ -54,6 +54,28 @@ def test_card_writes_round_trip_and_overwrite_snapshots(seeded: Path) -> None:
     assert next(item for item in load_work(seeded)["concepts"] if item["id"] == CONCEPT_ID)["snapshots"] == {}
 
 
+def test_concept_patch_rejects_unknown_address_form_cards_and_empty_aliases(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    before = client.get("/work").json()
+    for key in ("speakerCardId", "addresseeCardId"):
+        response = client.patch(f"/concepts/{CONCEPT_ID}", json={"addressForms": [{"speakerCardId": "missing" if key == "speakerCardId" else None, "addresseeCardId": "missing" if key == "addresseeCardId" else None, "form": "称呼", "note": ""}]})
+        assert response.status_code == 422
+        assert client.get("/work").json() == before
+    for aliases in ([""], ["   "]):
+        response = client.patch(f"/concepts/{CONCEPT_ID}", json={"aliases": aliases})
+        assert response.status_code == 422
+        assert client.get("/work").json() == before
+
+
+def test_relation_aliases_round_trip_and_address_forms_are_rejected(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    assert client.patch("/relations/rel2", json={"aliases": ["旧称", "旧称"]}).status_code == 200
+    relation = next(item for item in load_work(seeded)["relations"] if item["id"] == "rel2")
+    assert relation["aliases"] == ["旧称"]
+    response = client.patch("/relations/rel2", json={"addressForms": []})
+    assert response.status_code == 422
+
+
 def test_relation_update_delete_and_initial_text_round_trip(seeded: Path) -> None:
     client = TestClient(create_app(seeded))
     assert client.patch("/relations/rel2", json={"type": "更新关系", "directed": True}).json() == {"revision": 1}
