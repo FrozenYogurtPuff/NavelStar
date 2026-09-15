@@ -1562,7 +1562,7 @@ def test_material_edit_proposal_captures_before_and_does_not_write(seeded: Path)
 
 def test_material_edit_application_and_invalid_shapes(seeded: Path) -> None:
     from backend.change_set import append_item
-    created = append_item(seeded, thread_id="mat", round_id="r1", kind="materialEdit", target={"materialId": "m1"}, payload={}, rationale="r", base={})
+    created = append_item(seeded, thread_id="mat", round_id="r1", kind="materialEdit", target={"materialId": "m1"}, payload={"materialId": "m1", "after": {"body": "新"}}, rationale="r", base={})
     client = TestClient(create_app(seeded))
     valid = {"kind": "materialEdit", "materialId": "m1", "before": {"body": "旧"}, "after": {"body": "新"}}
     adopted = client.patch(f"/change-items/{created['id']}/status", json={"status": "adopted", "application": valid})
@@ -1630,7 +1630,7 @@ def test_material_add_payload_is_persisted_without_writing_work(seeded: Path, mo
 def test_material_add_application_is_recorded(seeded: Path, after_id: str | None) -> None:
     from backend.change_set import append_item
 
-    item = append_item(seeded, thread_id="add", round_id="a1", kind="materialAdd", target={}, payload={}, rationale="r", base={})
+    item = append_item(seeded, thread_id="add", round_id="a1", kind="materialAdd", target={"materialId": "m-new", "title": "标题", "body": "正文", "useWhen": "提示", "afterId": after_id}, payload={"materialId": "m-new", "title": "标题", "body": "正文", "useWhen": "提示", "afterId": after_id}, rationale="r", base={})
     application = {"kind": "materialAdd", "materialId": "m-new", "title": "标题", "body": "正文", "useWhen": "提示", "afterId": after_id}
     with TestClient(create_app(seeded)) as client:
         response = client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})

@@ -472,6 +472,21 @@ def update_status(package: str | Path, item_id: str, status: str, application: A
         # adopted -> reverted transition.
         if row["status"] == "reverted":
             raise RuntimeError("already_reverted")
+        if status == "adopted" and application is not None:
+            payload = json.loads(row["payload_json"])
+            if application["kind"] != row["kind"]:
+                raise ChangeApplicationError("bad_application")
+            if application["kind"] == "writing_rule_add":
+                if application["ruleId"] != payload.get("ruleId") or " ".join(application["text"].split()) != " ".join(str(payload.get("text", "")).split()):
+                    raise ChangeApplicationError("bad_application")
+            elif application["kind"] == "materialAdd":
+                if any(application[key] != payload.get(key) for key in ("materialId", "title", "body", "useWhen", "afterId")):
+                    raise ChangeApplicationError("bad_application")
+            elif application["kind"] == "materialEdit" and (
+                application["materialId"] != payload.get("materialId")
+                or application["after"] != payload.get("after")
+            ):
+                raise ChangeApplicationError("bad_application")
         if status == "adopted":
             if application is not None and application["kind"] in {"timePointRemove", "planNodeRemove", "relationRemove"}:
                 from .tombstone import get

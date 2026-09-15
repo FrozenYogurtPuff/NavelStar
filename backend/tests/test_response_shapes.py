@@ -100,8 +100,8 @@ def test_change_set_bodies_carry_the_keys_their_contract_model_promises(
     call: Callable[[TestClient, str], Any],
 ) -> None:
     item = append_item(
-        seeded, thread_id="t", round_id="r", kind="text.replace",
-        target={"chapter_id": "c1", "anchor": "x"}, payload={"text": "y"},
+        seeded, thread_id="t", round_id="r", kind="writing_rule_add",
+        target={"ruleId": "r1", "text": "守则"}, payload={"ruleId": "r1", "text": "守则"},
         rationale="why", base={"text": "x"},
     )
     client = TestClient(create_app(seeded))
