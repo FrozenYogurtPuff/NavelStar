@@ -710,8 +710,9 @@ def test_read_appearances_returns_every_occurrence_in_story_time_order_and_alias
     assert result["hits"][2]["excerpt"] == late_text[max(0, late_pos - 40):late_pos + len("玄司府") + 40]
 
 
-def test_semantic_search_tool_modes_and_hit_shape(monkeypatch: Any) -> None:
-    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "命中正文"}]}, now_time_id=None, focus={}, package="pkg", thread_id="t", round_id="r")
+def test_semantic_search_tool_modes_and_hit_shape(monkeypatch: Any, tmp_path: Path) -> None:
+    package = str(tmp_path / "book")
+    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "命中正文"}]}, now_time_id=None, focus={}, package=package, thread_id="t", round_id="r")
     async def fresh(*args: Any, **kwargs: Any) -> dict[str, Any]:
         return {"available": True, "stale": False, "hits": [{"kind": "chapter", "id": "c1", "score": 0.9, "excerpt": "命中正文"}]}
     monkeypatch.setattr(agent_module, "semantic_search", fresh)
@@ -720,34 +721,38 @@ def test_semantic_search_tool_modes_and_hit_shape(monkeypatch: Any) -> None:
     assert set(result["hits"][0]) == {"chapter_id", "paragraph_start", "paragraph_end", "score", "excerpt"}
 
 
-def test_semantic_search_keyword_fallback_matches_search_text(monkeypatch: Any) -> None:
-    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "命中正文"}]}, now_time_id=None, focus={}, package="pkg", thread_id="t", round_id="r")
+def test_semantic_search_keyword_fallback_matches_search_text(monkeypatch: Any, tmp_path: Path) -> None:
+    package = str(tmp_path / "book")
+    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "命中正文"}]}, now_time_id=None, focus={}, package=package, thread_id="t", round_id="r")
     async def absent(*args: Any, **kwargs: Any) -> dict[str, Any]: return {"available": False, "stale": False, "hits": []}
     monkeypatch.setattr(agent_module, "semantic_search", absent)
     result = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "命中")
-    direct = agent_module.search_text(deps.work, "命中", None, package="pkg", thread_id="t")
+    direct = agent_module.search_text(deps.work, "命中", None, package=package, thread_id="t")
     assert result["mode"] == "keyword_fallback" and result["reason"]
     assert [h["chapter_id"] for h in result["hits"]] == [h["chapter_id"] for h in direct["hits"]]
 
 
-def test_semantic_search_stale_uses_stale_mode(monkeypatch: Any) -> None:
-    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "命中正文"}]}, now_time_id=None, focus={}, package="pkg", thread_id="t", round_id="r")
+def test_semantic_search_stale_uses_stale_mode(monkeypatch: Any, tmp_path: Path) -> None:
+    package = str(tmp_path / "book")
+    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "命中正文"}]}, now_time_id=None, focus={}, package=package, thread_id="t", round_id="r")
     async def stale(*args: Any, **kwargs: Any) -> dict[str, Any]: return {"available": True, "stale": True, "hits": [{"kind": "chapter", "id": "c1", "score": 0.9, "excerpt": "命中正文"}]}
     monkeypatch.setattr(agent_module, "semantic_search", stale)
     result = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "命中")
     assert result["mode"] == "stale" and "索引过期" in result["reason"]
 
 
-def test_semantic_search_empty_is_unavailable(monkeypatch: Any) -> None:
-    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "命中正文"}]}, now_time_id=None, focus={}, package="pkg", thread_id="t", round_id="r")
+def test_semantic_search_empty_is_unavailable(monkeypatch: Any, tmp_path: Path) -> None:
+    package = str(tmp_path / "book")
+    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "命中正文"}]}, now_time_id=None, focus={}, package=package, thread_id="t", round_id="r")
     async def absent(*args: Any, **kwargs: Any) -> dict[str, Any]: return {"available": False, "stale": False, "hits": []}
     monkeypatch.setattr(agent_module, "semantic_search", absent)
     result = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "")
     assert result["mode"] == "unavailable" and result["reason"] and result["hits"] == []
 
 
-def test_semantic_search_tool_returns_only_chapter_paragraph_hits_and_filters_chapters(monkeypatch: Any) -> None:
-    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "甲乙\n\n命中正文"}, {"id": "c2", "text": "另一段"}]}, now_time_id=None, focus={}, package="pkg", thread_id="t", round_id="r")
+def test_semantic_search_tool_returns_only_chapter_paragraph_hits_and_filters_chapters(monkeypatch: Any, tmp_path: Path) -> None:
+    package = str(tmp_path / "book")
+    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "甲乙\n\n命中正文"}, {"id": "c2", "text": "另一段"}]}, now_time_id=None, focus={}, package=package, thread_id="t", round_id="r")
     async def fake_semantic_search(*args: Any, **kwargs: Any) -> dict[str, Any]:
         return {"available": True, "hits": [
         {"kind": "chapter", "id": "c1", "score": 0.9, "excerpt": "命中正文"},
@@ -1029,7 +1034,8 @@ def test_agent_system_prompt_pins_safe_proposal_guidance(seeded: Path) -> None:
     assert "semantic_search" in prompt and "按意思找正文" in prompt
     assert "read_appearances" in prompt and "哪几章出现过" in prompt
     assert "find_style_examples" in prompt and "同类场面当样子" in prompt
-    assert "不可用或索引过期时，照实说，改用 search_text" in prompt
+    assert "semantic_search 会返回 mode；mode 不是 semantic 时，照实告诉作者实际使用的是哪一种，不许装作按意思找过" in prompt
+    assert "不可用或索引过期时，照实说，改用 search_text" not in prompt
     assert "有自检工具时先调" in prompt
     assert "先做自检；" not in prompt
 
