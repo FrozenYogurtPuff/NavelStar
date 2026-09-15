@@ -20,16 +20,19 @@ import { awaitsDecision } from "../changeList";
  * - `pending`：还有等着作者拿主意的。
  * - `unknown`：有提议，但其中几条的状态还没读回来——不猜成待定，也不猜成收了口。
  * - `adopted`：全部采纳。
- * - `partial`：采纳了一部分，其余收了口没采纳。
+ * - `reverted`：全部采纳过、又全部撤回了（D46）。
+ * - `partial`：采纳了一部分，其余收了口没采纳。采纳与撤回混着也是这一种（D46）。
  * - `rejected`：全部是作者放弃的。
  * - `notAdopted`：一条都没采纳，但不全是作者放弃的（有被同组顶掉的、过期的）——说「已放弃」就替作者认下了
- *   他没做过的决定，所以另说「未采纳」。
+ *   他没做过的决定，所以另说「未采纳」。撤回与放弃混着、一条采纳都没留下的也是这一种：D46 只定了「混着采纳」
+ *   与「全撤回」，这一种手上一条采纳都没有，说「部分采纳」就不对了。
  */
 export type RoundOutcomeState =
   | "none"
   | "pending"
   | "unknown"
   | "adopted"
+  | "reverted"
   | "partial"
   | "rejected"
   | "notAdopted";
@@ -54,6 +57,7 @@ export function roundOutcome(
   let pending = 0;
   let adopted = 0;
   let rejected = 0;
+  let reverted = 0;
   let unknown = 0;
   for (const itemId of itemIds) {
     const status = statusOf(itemId);
@@ -61,6 +65,7 @@ export function roundOutcome(
     else if (awaitsDecision(status)) pending += 1;
     else if (status === "adopted") adopted += 1;
     else if (status === "rejected") rejected += 1;
+    else if (status === "reverted") reverted += 1;
   }
   const state: RoundOutcomeState =
     proposals === 0
@@ -71,11 +76,13 @@ export function roundOutcome(
           ? "unknown"
           : adopted === proposals
             ? "adopted"
-            : adopted > 0
-              ? "partial"
-              : rejected === proposals
-                ? "rejected"
-                : "notAdopted";
+            : reverted === proposals
+              ? "reverted"
+              : adopted > 0
+                ? "partial"
+                : rejected === proposals
+                  ? "rejected"
+                  : "notAdopted";
   return { state, proposals, pending };
 }
 
@@ -84,6 +91,7 @@ export const SETTLED_OUTCOME_LABEL: Readonly<
   Record<Exclude<RoundOutcomeState, "none" | "pending" | "unknown">, string>
 > = {
   adopted: "已采纳",
+  reverted: "已撤回",
   partial: "部分采纳",
   rejected: "已放弃",
   notAdopted: "未采纳",
@@ -162,6 +170,9 @@ function groupStatuses(
  * - 只讨论：一条提议都没有。
  *
  * 三个筛选不互斥：一条对话可以既有待处理、又有已采纳。
+ *
+ * 「已撤回」算收了口，三个都不算（D46）：不是待定，不是采纳，也不是「一条提议都没有」。只剩已撤回的那一条对话
+ * 三个筛选里都不出现——下面三句的写法本来就是这样，由测试钉住。
  */
 export function inThreadFilter(filter: ThreadFilter, statuses: readonly ChangeStatus[]): boolean {
   switch (filter) {

@@ -62,6 +62,30 @@ describe("一轮的提议结果", () => {
   it("失败的那一轮先说「无响应」", () => {
     expect(railResultLine(roundOutcome([], statuses({})), true)).toBe("无响应");
   });
+
+  it("全撤回 → 已撤回（D46）", () => {
+    const outcome = roundOutcome(["a", "b"], statuses({ a: "reverted", b: "reverted" }));
+    expect(outcome).toEqual({ state: "reverted", proposals: 2, pending: 0 });
+    expect(railResultLine(outcome, false)).toBe("提议 2 处 · 已撤回");
+  });
+
+  it("采纳与撤回混着 → 部分采纳（D46）", () => {
+    const outcome = roundOutcome(["a", "b"], statuses({ a: "adopted", b: "reverted" }));
+    expect(outcome.state).toBe("partial");
+    expect(railResultLine(outcome, false)).toBe("提议 2 处 · 部分采纳");
+  });
+
+  it("撤回的不算待定：琥珀点只数还等着拿主意的那几条", () => {
+    expect(roundOutcome(["a", "b"], statuses({ a: "reverted", b: "pending" }))).toEqual({
+      state: "pending",
+      proposals: 2,
+      pending: 1,
+    });
+  });
+
+  it("撤回与放弃混着、一条采纳都没留下 → 未采纳，不说「部分采纳」", () => {
+    expect(roundOutcome(["a", "b"], statuses({ a: "reverted", b: "rejected" })).state).toBe("notAdopted");
+  });
 });
 
 describe("历史的三个筛选", () => {
@@ -108,6 +132,14 @@ describe("历史的三个筛选", () => {
   it("三个筛选不互斥", () => {
     const mixed: ChangeStatus[] = ["pending", "adopted"];
     expect(inThreadFilter("pending", mixed) && inThreadFilter("adopted", mixed)).toBe(true);
+  });
+
+  it("只剩已撤回的对话，三个筛选都不收（D46）", () => {
+    expect(inThreadFilter("pending", ["reverted"])).toBe(false);
+    expect(inThreadFilter("adopted", ["reverted"])).toBe(false);
+    expect(inThreadFilter("discuss", ["reverted"])).toBe(false);
+    // 另一条还采纳着，那是「已采纳」那一条收的，不是撤回的那一条。
+    expect(inThreadFilter("adopted", ["reverted", "adopted"])).toBe(true);
   });
 });
 

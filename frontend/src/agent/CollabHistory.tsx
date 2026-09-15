@@ -203,6 +203,7 @@ type MarkState = Exclude<RoundOutcomeState, "none">;
 const MARK_COLOR: Readonly<Record<MarkState, string>> = {
   pending: "bg-[#d08a2c]",
   adopted: "bg-[#5d9a6c]",
+  reverted: "bg-[#c4b8aa]",
   partial: "bg-[#b59a3c]",
   rejected: "bg-[#c4b8aa]",
   notAdopted: "bg-[#c4b8aa]",
