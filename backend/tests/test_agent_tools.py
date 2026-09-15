@@ -941,3 +941,23 @@ def test_each_neighbour_list_is_bounded(surface: str) -> None:
     assert len(result[surface]) == 20
     assert result[f"{surface}_total"] == 21
     assert result[f"{surface}_note"] == "共 21 项，仅显示前 20 项，已截断"
+
+
+def test_read_writing_rules_returns_enabled_rules_only_across_threads() -> None:
+    work = {"writingRules": [
+        {"id": "r1", "text": "短句", "enabled": True, "source_change_item_id": None, "updated_at": "2"},
+        {"id": "r2", "text": "停用", "enabled": False, "source_change_item_id": "x", "updated_at": "3"},
+    ]}
+    from backend.agent_tools import read_writing_rules
+    assert read_writing_rules(work, "t9")["rules"] == [{"id": "r1", "text": "短句", "enabled": True, "source": None, "updated_at": "2"}]
+
+
+def test_read_writing_rules_is_not_thread_scoped() -> None:
+    from backend.agent_tools import read_writing_rules
+    work = {"writingRules": [{"id": "r1", "text": "规则", "enabled": True}]}
+    assert read_writing_rules(work, "thread-a")["rules"] == read_writing_rules(work, "thread-b")["rules"]
+
+
+def test_read_writing_rules_empty_is_honest() -> None:
+    from backend.agent_tools import read_writing_rules
+    assert read_writing_rules({"writingRules": []})["rules"] == []

@@ -685,6 +685,15 @@ def read_aliases_terms(work: Mapping[str, Any], card_id_or_title: str, at: str |
     elif state == "ended": result["message"] = "此刻已经结束"
     return result
 
+def read_writing_rules(work: Mapping[str, Any], at: str | None = None) -> dict[str, Any]:
+    """读取全书启用的写作守则；at 只为工具合同保留，不参与筛选。"""
+    rules = [
+        {"id": str(rule.get("id")), "text": str(rule.get("text", "")), "enabled": True,
+         "source": rule.get("source_change_item_id"), "updated_at": rule.get("updated_at")}
+        for rule in work.get("writingRules", []) or [] if rule.get("enabled")
+    ]
+    return {"rules": rules, "at": at, "version": max((r.get("updated_at") or "" for r in rules), default=None)}
+
 def read_setting_card(
     work: Mapping[str, Any], title_or_id: str, now_time_id: str | None,
     package: str | None = None, thread_id: str | None = None,

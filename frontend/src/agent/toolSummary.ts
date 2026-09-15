@@ -142,6 +142,8 @@ export function toolSummary(
       return searchTextSummary(args);
     case "semantic_search":
       return typeof args.query === "string" && args.query ? `按意思找了「${args.query}」` : "按意思找正文";
+    case "read_writing_rules":
+      return `读了全书写作守则（${args.at || "此刻"}）`;
     case "read_aliases_terms":
       return typeof args.card_id_or_title === "string" && args.card_id_or_title ? `查了「${args.card_id_or_title}」在${args.at || "此刻"}的别名和称谓` : `查别名和称谓（${args.at || "此刻"}）`;
     case "read_appearances":

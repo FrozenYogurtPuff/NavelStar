@@ -117,5 +117,8 @@
   "read_aliases_terms": [
     "card_id_or_title",
     "at"
+  ],
+  "read_writing_rules": [
+    "at"
   ]
 }
