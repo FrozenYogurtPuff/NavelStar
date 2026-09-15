@@ -1686,6 +1686,31 @@ describe("面板 · 同一处只占一行", () => {
     expect(screen.queryByText("先换掉这一句")).toBeNull();
   });
 
+  it("收起这几次单独修改：这一行的顶端已在可视顶端之上，回到它开头（D59）", async () => {
+    chain();
+    mount({ c1: CHAPTER });
+    fireEvent.click(await screen.findByRole("button", { name: "展开这 2 次单独修改" }));
+    const fold = screen.getByRole("button", { name: "收起这 2 次单独修改" });
+    const merged = fold.closest("[data-fold-block]") as HTMLElement;
+    expect(merged.textContent).toContain("这一处被连着改了 2 次");
+    // jsdom 不排版：这一行外面那一层当滚动区，位置由这里给。
+    const pane = merged.parentElement as HTMLElement;
+    pane.style.overflowY = "auto";
+    let scrollTop = 800;
+    Object.defineProperty(pane, "scrollTop", {
+      configurable: true,
+      get: () => scrollTop,
+      set: (value: number) => {
+        scrollTop = value;
+      },
+    });
+    pane.getBoundingClientRect = () => ({ top: 100 }) as DOMRect;
+    merged.getBoundingClientRect = () => ({ top: 40 }) as DOMRect;
+    fireEvent.click(fold);
+    expect(screen.getByRole("button", { name: "展开这 2 次单独修改" })).toBeInTheDocument();
+    expect(scrollTop).toBe(800 - 70);
+  });
+
   it("feeds each expanded step the state the step before it left behind", async () => {
     // §4.4。展开里第二条的「前」是**上一步之后的中间态**（「丁戊己」），不是作者
     // 当前作品里的那一句。喂错了它就只剩一片「全是新增」——等于什么都没说。
@@ -2560,6 +2585,32 @@ describe("面板 · 「前→后」照原型 D 画", () => {
     fireEvent.click(screen.getByRole("button", { name: "收回" }));
     expect(screen.getByRole("button", { name: "展开全文" })).toHaveAttribute("aria-expanded", "false");
     expect(seen.previewed).toHaveLength(1);
+  });
+
+  it("长改动「收回」：卡顶已在可视顶端之上，放回可视顶端下方 10px（D59）", async () => {
+    replaceInChapter("b3-long-fold", run(150, 0x4e00), run(150, 0x5e00));
+    fireEvent.click(await screen.findByRole("button", { name: "展开全文" }));
+    const back = screen.getByRole("button", { name: "收回" });
+    // 回到的是整张卡的开头，不是正文那一截：卡自己标了 data-fold-block。
+    const card = back.closest("[data-fold-block]") as HTMLElement;
+    expect(card.tagName).toBe("LI");
+    // jsdom 不排版：卡外面那一层当滚动区，位置由这里给。
+    const pane = card.parentElement as HTMLElement;
+    pane.style.overflowY = "auto";
+    let scrollTop = 3767;
+    Object.defineProperty(pane, "scrollTop", {
+      configurable: true,
+      get: () => scrollTop,
+      set: (value: number) => {
+        scrollTop = value;
+      },
+    });
+    pane.getBoundingClientRect = () => ({ top: 100 }) as DOMRect;
+    // 副本上量到的那一次：卡顶离可视顶端 −1824.5。
+    card.getBoundingClientRect = () => ({ top: 100 - 1824.5 }) as DOMRect;
+    fireEvent.click(back);
+    expect(screen.getByRole("button", { name: "展开全文" })).toBeInTheDocument();
+    expect(scrollTop).toBe(3767 - 1834.5);
   });
 
   it("够不到正文的长改动（计划节点正文）只有「展开全文」，没有「在正文里看」（D5）", async () => {

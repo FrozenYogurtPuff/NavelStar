@@ -95,6 +95,7 @@ export function ReadOnlyProposal({
   return (
     <div
       data-read-only-proposal={item.id}
+      data-fold-block=""
       className="overflow-clip rounded-xl border border-[#e8e1d9] bg-[#faf7f1] px-4 py-3"
     >
       <div className="flex items-start gap-2">

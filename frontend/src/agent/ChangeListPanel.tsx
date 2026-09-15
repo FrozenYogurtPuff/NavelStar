@@ -36,6 +36,7 @@ import {
   type WorkText,
 } from "../changeList";
 import { TextChange, type TextPreview } from "./changeText";
+import { useFoldAnchor } from "./foldAnchor";
 import { Chevron } from "../ui";
 import { pointStillFits, rememberPoint, workFingerprint } from "./pointMemory";
 
@@ -659,7 +660,7 @@ function Item({
     const note = item.status === "adopted" ? actions.undo.note(item.id) : null;
     const look = item.status === "adopted" && note !== "unrecorded" ? actions.undo.look(item) : null;
     return (
-      <li className="rounded-xl border border-[#e8e1d9] bg-[#f4f1ea] px-4 py-3">
+      <li data-fold-block="" className="rounded-xl border border-[#e8e1d9] bg-[#f4f1ea] px-4 py-3">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <p className="text-[13px] font-medium text-[#81766d]">{SETTLED[item.status]}</p>
           {look === "revertible" && (
@@ -744,6 +745,7 @@ function Item({
 
   return (
     <li
+      data-fold-block=""
       className={`overflow-clip rounded-xl border px-4 py-3 ${
         previewing ? "border-[#d8b775] bg-[#fdf7ec]" : "border-[#e8e1d9] bg-[#faf7f1]"
       }`}
@@ -1064,9 +1066,11 @@ function MergedRow({
 }) {
   const [open, setOpen] = useState(false);
   const count = row.parts.length;
+  // 收起这几次单独修改时回到这一行的开头（D59）。
+  const { ref: foldRef, willCollapse } = useFoldAnchor<HTMLLIElement>(open);
 
   return (
-    <li className="rounded-xl border border-[#e8e1d9] bg-[#faf7f1] px-4 py-3">
+    <li ref={foldRef} data-fold-block="" className="rounded-xl border border-[#e8e1d9] bg-[#faf7f1] px-4 py-3">
       <p className="text-[13px] font-medium text-[#3f4844]">
         这一处被连着改了 {count} 次
       </p>
@@ -1091,7 +1095,10 @@ function MergedRow({
 
       <button
         type="button"
-        onClick={() => setOpen(!open)}
+        onClick={() => {
+          if (open) willCollapse();
+          setOpen(!open);
+        }}
         className="mt-2 flex items-center gap-2 text-[12px] text-[#8b8177] transition hover:text-[#5a5149]"
       >
         <Chevron open={open} className="text-[#a79b8d]" />

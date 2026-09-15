@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { Glyph } from "../ui";
 import { relativeTime } from "./collabOutcome";
 import type { ChatFailure } from "./errors";
+import { useFoldAnchor } from "./foldAnchor";
 import { Markdown } from "./markdown";
 import type { Round, RoundSegment, ToolTrace } from "./rounds";
 import { toolDisplayName } from "./toolNames";
@@ -494,10 +495,15 @@ function ThinkingStep({ texts }: { texts: readonly string[] }) {
   }, [joined]);
 
   const clamped = overflows && !open;
-  const toggle = () => setOpen((was) => !was);
+  // 读到底点收起，这一步的顶端早在视口上方：回到它开头（D59，作者 2026-09-15 第 1 条）。
+  const { ref: foldRef, willCollapse } = useFoldAnchor<HTMLDivElement>(open);
+  const toggle = () => {
+    if (open) willCollapse();
+    setOpen(!open);
+  };
 
   return (
-    <div className="min-w-0 flex-1 text-[12px] leading-5">
+    <div ref={foldRef} data-fold-block="" className="min-w-0 flex-1 text-[12px] leading-5">
       <div className="text-[#8c8176]">想了想</div>
       <div
         ref={bodyRef}

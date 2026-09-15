@@ -248,6 +248,95 @@ describe("一轮 · 思考 5 行", () => {
   });
 });
 
+describe("一轮 · 收起回位（D59）", () => {
+  /** jsdom 不排版：思考量出来多高、滚动区与那一块在哪、`scrollTop` 读写，都由这里给。 */
+  function stubScrollHeight(px: number) {
+    Object.defineProperty(HTMLElement.prototype, "scrollHeight", { configurable: true, get: () => px });
+  }
+  afterEach(() => {
+    Reflect.deleteProperty(HTMLElement.prototype, "scrollHeight");
+  });
+
+  function mountInPane(round: Round) {
+    render(
+      <div data-testid="pane" style={{ overflowY: "auto" }}>
+        <CollabRound round={round} ordinal={2} nowTimeId="t3" lookups={LOOKUPS} />
+      </div>,
+    );
+    const pane = screen.getByTestId("pane");
+    let scrollTop = 561.5;
+    const writes: number[] = [];
+    Object.defineProperty(pane, "scrollTop", {
+      configurable: true,
+      get: () => scrollTop,
+      set: (value: number) => {
+        scrollTop = value;
+        writes.push(value);
+      },
+    });
+    pane.getBoundingClientRect = () => ({ top: 100 }) as DOMRect;
+    return { writes, scrollTop: () => scrollTop };
+  }
+
+  function expandLongThinking() {
+    fireEvent.click(processTab());
+    const body = screen.getByText("很长的一段思考").closest('[role="button"]') as HTMLElement;
+    fireEvent.click(body);
+    return body.closest("[data-fold-block]") as HTMLElement;
+  }
+
+  it("读到底点「收起」：那一步的顶端已在可视顶端之上，放回可视顶端下方 10px；展开不动", () => {
+    stubScrollHeight(200);
+    const { scrollTop, writes } = mountInPane(makeRound([thinking("很长的一段思考"), text("答")]));
+    const block = expandLongThinking();
+    expect(writes).toEqual([]);
+    // 副本上量到的那一次：块顶离可视顶端 −224。
+    block.getBoundingClientRect = () => ({ top: 100 - 224 }) as DOMRect;
+    fireEvent.click(screen.getByText("收起"));
+    expect(scrollTop()).toBe(327.5);
+  });
+
+  it("顶端还在可视区里：收起不动滚动区", () => {
+    stubScrollHeight(200);
+    const { writes } = mountInPane(makeRound([thinking("很长的一段思考"), text("答")]));
+    const block = expandLongThinking();
+    block.getBoundingClientRect = () => ({ top: 180 }) as DOMRect;
+    fireEvent.click(screen.getByText("收起"));
+    expect(writes).toEqual([]);
+  });
+
+  it("挂上去的时候不回位：作者没点「收起」，滚动区一下都不动", () => {
+    // 打开一条对话时，视口上方那些轮里的思考步是收着挂上去的。只认「点了收起」那一次，
+    // 否则每挂一步就把作者往回拽一下。
+    stubScrollHeight(200);
+    const writes: number[] = [];
+    Object.defineProperty(HTMLElement.prototype, "scrollTop", {
+      configurable: true,
+      get: () => 900,
+      set: (value: number) => {
+        writes.push(value);
+      },
+    });
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      return { top: this.hasAttribute("data-fold-block") ? -500 : 100 } as DOMRect;
+    };
+    try {
+      render(
+        <div style={{ overflowY: "auto" }}>
+          <CollabRound round={makeRound([thinking("很长的一段思考"), text("答")])} ordinal={2} nowTimeId="t3" lookups={LOOKUPS} />
+        </div>,
+      );
+      // 思考步这时才挂上，收着。
+      fireEvent.click(processTab());
+      expect(screen.getByText("很长的一段思考").closest('[role="button"]')).toHaveAttribute("aria-expanded", "false");
+      expect(writes).toEqual([]);
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, "scrollTop");
+      Reflect.deleteProperty(HTMLElement.prototype, "getBoundingClientRect");
+    }
+  });
+});
+
 describe("一轮 · 参考了", () => {
   it("列的是读到手的东西：没找到的、提议都不进；点一个切到过程并标出那一步", () => {
     renderRound(

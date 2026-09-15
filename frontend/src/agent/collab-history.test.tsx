@@ -10,6 +10,7 @@ import { storedThreadWithProposals } from "../test-setup";
 import type { Work } from "../types";
 import { VariantA } from "../variants/VariantA";
 import { CollabHistory, type HistoryGroupBy } from "./CollabHistory";
+import { ReadOnlyProposal } from "./ReadOnlyProposal";
 import type { ThreadFilter } from "./collabOutcome";
 
 /**
@@ -571,6 +572,40 @@ describe("历史卷宗（B5）：按章 / 按时间 / 三个筛选", () => {
     expect(marksOf(/点卯那一段先放着/)).toEqual([]);
     expect(row(/青绫纸这一段的浆色对不上/)).toHaveAccessibleName(expect.stringContaining("3 轮"));
     expect(row(/青绫纸这一段的浆色对不上/)).toHaveAccessibleName(expect.stringMatching(/1\s*条提议没处理/));
+  });
+});
+
+describe("只读卡 · 长改动「收回」回位（D59）", () => {
+  it("回到的是整张只读卡的开头，不是正文那一截", () => {
+    const run = (count: number, start: number) =>
+      Array.from({ length: count }, (_, index) => String.fromCodePoint(start + index)).join("");
+    const item = bookItem("ro-long", "sa", "adopted", {
+      target: { chapter_id: "c3", anchor: run(150, 0x4e00) },
+      payload: { text: run(150, 0x5e00) },
+    });
+    render(
+      <div style={{ overflowY: "auto" }}>
+        <ReadOnlyProposal item={item} summary="提议改 第3章 青绫纸" />
+      </div>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "展开全文" }));
+    const back = screen.getByRole("button", { name: "收回" });
+    const card = back.closest("[data-fold-block]") as HTMLElement;
+    expect(card).toHaveAttribute("data-read-only-proposal", "ro-long");
+    // jsdom 不排版：位置由这里给。副本上量到的那一次：卡顶离可视顶端 −2240.5。
+    const pane = card.parentElement as HTMLElement;
+    let scrollTop = 2395;
+    Object.defineProperty(pane, "scrollTop", {
+      configurable: true,
+      get: () => scrollTop,
+      set: (value: number) => {
+        scrollTop = value;
+      },
+    });
+    pane.getBoundingClientRect = () => ({ top: 100 }) as DOMRect;
+    card.getBoundingClientRect = () => ({ top: 100 - 2240.5 }) as DOMRect;
+    fireEvent.click(back);
+    expect(scrollTop).toBe(2395 - 2250.5);
   });
 });
 

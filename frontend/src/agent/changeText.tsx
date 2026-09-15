@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useFoldAnchor } from "./foldAnchor";
 import type { MouseEvent as ReactMouseEvent, ReactNode, RefObject } from "react";
 import {
   CLAMP_SHOW_LINES,
@@ -224,6 +225,8 @@ export function TextChange({
   };
 
   const [full, setFull] = useState(false);
+  // 「收回」回到整张卡的开头（D59）：卡在外面标了 `data-fold-block`，这里只管报一声。
+  const { ref: foldRef, willCollapse } = useFoldAnchor<HTMLDivElement>(full);
   const bodyRef = useRef<HTMLDivElement>(null);
   // 当前是逐字就量逐字那一段，是对照就量原文 + 修改后两段。
   const lines = useMeasuredLines(
@@ -243,7 +246,7 @@ export function TextChange({
   const unchanged = shape.changed === 0;
 
   return (
-    <div>
+    <div ref={foldRef}>
       <div className="mb-1 flex items-center gap-2">
         <span className="min-w-0 flex-1 text-[11px] text-[#a0958a]">
           {long ? longChangeSummary(before, after, shape.changed) : null}
@@ -289,7 +292,10 @@ export function TextChange({
           <button
             type="button"
             aria-expanded={full}
-            onClick={stop(() => setFull(!full))}
+            onClick={stop(() => {
+              if (full) willCollapse();
+              setFull(!full);
+            })}
             className="text-[12px] text-[#a0958a] underline underline-offset-2 hover:text-[#75695f]"
           >
             {full ? "收回" : "展开全文"}
