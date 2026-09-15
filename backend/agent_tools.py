@@ -689,7 +689,7 @@ def check_draft(work: Mapping[str, Any], chapter_id: str, draft_text: str, at: s
     """写作前只读自检；证据位置使用 Python 字符偏移，无法确定称谓说话人时不报告。"""
     chapter = next((c for c in _items(work, "chapters") if str(c.get("id")) == chapter_id), None)
     if chapter is None:
-        return {"issues": [], "chapter_id": chapter_id, "at": at}
+        return {"found": False, "reason": f"找不到章「{chapter_id}」"}
     effective_at = at if at is not None else (chapter.get("timePointId") or now_time_id)
     selected = set(card_ids or [])
     issues = []
@@ -704,22 +704,29 @@ def check_draft(work: Mapping[str, Any], chapter_id: str, draft_text: str, at: s
         if kind:
             term, pos = hit
             issues.append({"kind": kind, "target": {"id": cid, "name": title}, "message": "此刻尚未登场" if kind == "not_yet_present" else "此刻已经退场", "evidence": {"text": term, "start": pos, "end": pos + len(term)}})
-    # Conservative dialogue form: only “A 道/说/叫：……B……” identifies speaker A and addressee B.
     cards = {str(c.get("id")): c for c in _items(work, "concepts")}
     allowed = set(card_ids or cards)
-    for match in re.finditer(r"(?P<speaker>[\u4e00-\u9fff]{1,8})\s*(?:道|说|叫)[:：]?[“\"](?P<body>[^”\"]+)[”\"]", draft_text):
-        speaker_name, body = match.group("speaker"), match.group("body")
-        speaker = next((c for c in cards.values() if speaker_name == c.get("title") or speaker_name in (c.get("aliases") or [])), None)
-        if not speaker: continue
-        for addressee in cards.values():
-            if str(speaker.get("id")) == str(addressee.get("id")) or str(addressee.get("id")) not in allowed or str(speaker.get("id")) not in allowed: continue
-            for owner in cards.values():
-                for rule in owner.get("addressForms", []) or []:
-                    if str(rule.get("speakerCardId")) != str(speaker.get("id")) or str(rule.get("addresseeCardId")) != str(addressee.get("id")): continue
-                    form = str(rule.get("form", ""))
-                    if form and form not in body:
-                        pos = match.start()
-                        issues.append({"kind": "address_mismatch", "target": {"id": addressee.get("id"), "name": addressee.get("title")}, "message": f"称谓应为「{form}」", "evidence": {"text": match.group(0), "start": pos, "end": match.end(), "speaker": speaker.get("title"), "addressee": addressee.get("title"), "expected": form, "source_card_id": owner.get("id")}})
+    names = [(str(c.get("title", "")), c) for c in cards.values()] + [(str(a), c) for c in cards.values() for a in c.get("aliases", [])]
+    for match in re.finditer(r"[“\"](?P<body>[^”\"]+)[”\"]|[「](?P<jbody>[^」]+)[」]", draft_text):
+        body = match.group("body") or match.group("jbody")
+        if not re.match(r"(?:" + "|".join(re.escape(n) for n, _ in names if n) + r")[，。！？、…]+", body): continue
+        before = draft_text[max(0, match.start()-40):match.start()]
+        speaker = None
+        for name, card in names:
+            if re.search(re.escape(name) + r"[^。！？\n]{0,8}(?:说|道|问|叫)", before): speaker = card
+        if speaker is None:
+            after = draft_text[match.end():match.end()+40]
+            for name, card in names:
+                if name in after: speaker = card; break
+        if not speaker or str(speaker.get("id")) not in allowed: continue
+        called = next((card for name, card in names if body.startswith(name)), None)
+        if not called or str(called.get("id")) not in allowed: continue
+        for owner in cards.values():
+            for rule in owner.get("addressForms", []) or []:
+                if str(rule.get("speakerCardId")) != str(speaker.get("id")) or str(rule.get("addresseeCardId")) != str(called.get("id")): continue
+                form = str(rule.get("form", ""))
+                if body.startswith(form): continue
+                issues.append({"kind": "address_mismatch", "target": {"id": called.get("id"), "name": called.get("title")}, "message": f"称谓应为「{form}」", "evidence": {"text": match.group(0), "start": match.start(), "end": match.end(), "speaker": speaker.get("title"), "addressee": called.get("title"), "expected": form, "source_card_id": owner.get("id")}})
     return {"chapter_id": chapter_id, "at": effective_at, "issues": issues}
 
 def read_writing_rules(work: Mapping[str, Any], at: str | None = None) -> dict[str, Any]:

@@ -1681,6 +1681,37 @@ def test_material_add_variant_groups_normalize_title_and_separate_titles(seeded:
     assert groups[0] != groups[3]
 
 
+
+@pytest.fixture
+def address_check_work() -> dict[str, Any]:
+    return {"chapters": [{"id": "c3", "text": "正文"}], "concepts": [
+        {"id": "shen", "title": "沈砚", "aliases": [], "addressForms": [{"speakerCardId": "wu", "addresseeCardId": "shen", "form": "大人"}, {"speakerCardId": "shen", "addresseeCardId": "wu", "form": "伍长"}], "existsFrom": None, "existsUntil": None},
+        {"id": "wu", "title": "伍长", "aliases": [], "addressForms": [], "existsFrom": None, "existsUntil": None},
+    ]}
+
+
+@pytest.mark.parametrize(("draft", "reports"), [
+    ("「大人。」值夜的伍长把灯笼又举高了一寸，「南市方向有火光……」", 0),
+    ("「报。」沈砚把信收进袖里，「先报火班，再报我。」", 0),
+    ("「沈砚。」值夜的伍长把灯笼又举高了一寸。", 1),
+    ("伍长低声说：“沈砚，……”", 1),
+    ("伍长说道：“沈砚，……”", 1),
+    ("伍长问：“沈砚，要不要报？”", 1),
+    ("沈砚说：“今天雨真大。”", 0),
+    ("「大人。」伍长说：「南市方向有火光。」", 0),
+    ("「沈砚。」伍长说：「南市方向有火光。」", 1),
+    ("雨停了，伍长说：“沈砚，……”", 1),
+    ("沈砚说：“伍长，今天雨真大。”", 0),
+])
+def test_check_draft_address_forms_follow_dialogue_rules(address_check_work: dict[str, Any], draft: str, reports: int) -> None:
+    result = agent_tools_module.check_draft(address_check_work, "c3", draft, at="origin")
+    assert sum(issue["kind"] == "address_mismatch" for issue in result["issues"]) == reports
+
+
+def test_check_draft_missing_chapter_is_not_a_fake_empty_check(address_check_work: dict[str, Any]) -> None:
+    result = agent_tools_module.check_draft(address_check_work, "missing", "「沈砚。」", at="origin")
+    assert result == {"found": False, "reason": "找不到章「missing」"}
+
 def test_read_writing_rules_uses_loaded_camel_case_metadata(seeded: Path) -> None:
     client = TestClient(create_app(seeded))
     client.post('/writing-rules', json={'text': '只写已确认事实'})
