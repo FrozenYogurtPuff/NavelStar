@@ -34,6 +34,9 @@
 export const TOOL_NAMES_IN_CHINESE: Readonly<Record<string, string>> = {
   // 读的那几个。
   search_text: "搜索正文",
+  semantic_search: "按意思找正文",
+  read_appearances: "查出场",
+  find_style_examples: "找文风样本",
   read_chapter: "读取章节",
   read_setting_card: "读取设定卡",
   read_plan_node: "读取计划节点",

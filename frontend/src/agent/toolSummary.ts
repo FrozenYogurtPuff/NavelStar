@@ -140,6 +140,12 @@ export function toolSummary(
   switch (name) {
     case "search_text":
       return searchTextSummary(args);
+    case "semantic_search":
+      return typeof args.query === "string" && args.query ? `按意思找了「${args.query}」` : "按意思找正文";
+    case "read_appearances":
+      return typeof args.card_id_or_title === "string" && args.card_id_or_title ? `查了「${args.card_id_or_title}」的出场` : "查了出场";
+    case "find_style_examples":
+      return typeof args.query === "string" && args.query ? `找了「${args.query}」的文风样本` : "找了同类场面的样子";
     case "read_chapter":
       return readChapterSummary(args, lookupChapterName);
     case "read_setting_card":
