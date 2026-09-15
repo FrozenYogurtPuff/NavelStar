@@ -313,3 +313,106 @@
 - `awtr-verify.log`：前端 `npm run verify`；
 - `awtr-mut.py`、`awtr-mut.log`，以及 `awtr-mut-<名>-{gate,agent,full}.log`：变异；
 - `awtr-probe.py`、`awtr-probe-r.log`：探针 A–F 与 #5 回归。
+
+## 第二轮复审 b4acc43
+
+结论：**需返修**，问题 2 条，都是这一轮新打出来的。上一轮 7 条全部闭合，门槛命令的洞也补上了。
+
+- **基线：** 分支 `ai-writing-tools` 的 `b4acc43`，对照上一轮报告 `b233764`。
+  - 上一轮 7 条的返修在 `ead059a`、`6ec683b`、`35215ea`、`de0c2f8`、`a4d2771`、`e8e4021`、`3b87b2b`，只改了 `backend/agent.py` 和 `backend/tests/test_agent.py`；
+  - `ead059a` 另把 T2 门槛命令补上了 `test_agent.py`（`implement.md:34`）。
+- **评审树：** `git worktree add --detach <会话临时目录>/awt-review b4acc43`，在里面开 `awt-fe-batch-review`，只读；前端 `node_modules` 从主检出软链。变异在 rsync 副本里做，探针只写临时目录。
+- **隔离：**
+  - `HOME`、`NAVELSTAR_CONFIG_HOME`、`NAVELSTAR_WORKS_HOME`、`XDG_CONFIG_HOME` 指到 `/tmp/awtb-*`，`PYTHONUSERBASE=/Users/froyo/.local`；
+  - 探针用真索引（`rebuild_index`）加假 embedder，没有外呼；
+  - 没读作者设置，没碰真书，没开浏览器；
+  - 事后隔离目录里只有探针自己建的那个包。
+
+### 跑门槛命令
+
+| 命令（评审树，隔离） | 结果 |
+| --- | --- |
+| T1：`pytest backend/tests/test_agent.py -q` | 73 passed |
+| T2：`pytest backend/tests/test_agent_tools.py backend/tests/test_semantic_search.py backend/tests/test_agent.py -q` | 156 passed |
+| 整套后端 `pytest backend/tests -q` | 692 passed |
+| 前端 `npm run verify` | typecheck 红 2 处，都是 CONTROL 列过的已知项：`ChangeListPanel.tsx:461` 缺 `reverted`；`contract.ts:64`。typecheck 一红，后面就不跑了，所以单跑：`test:run` 89 个文件 2506 条全过，`vite build` 通过。已知的两处之外没有红 |
+
+### 变异（全部自己重跑）
+
+每个变异先跑 T2 门槛命令（已含 `test_agent.py`），绿的再跑整套。
+
+| 变异 | 改哪儿（`backend/agent.py`） | 结果 | 红在哪 |
+| --- | --- | --- | --- |
+| r1-contains | 认段从「以摘录开头」改回「包含摘录」 | 红 | `test_tools_resolve_contained_excerpt_to_exact_paragraph_and_ignore_title` |
+| r1-first-of-many | 有多段对得上时取第一段（不再要求唯一） | **绿**（整套 691 passed / 1 skipped） | 没有测试，见问题 1 |
+| r2-a1-drop-changed | `semantic_search_tool` 拆掉「过期时认不出段落的正文命中照样留下」 | 红 | `test_stale_changed_paragraph_is_not_silently_dropped[semantic]` |
+| r2-c2-drop-changed | `find_style_examples_tool` 拆掉同一支 | 红 | 同上 `[style]`，以及 `…filters_stale_changed_hits_by_viewpoint` |
+| r2-c2-changed-no-viewpoint | 过期留下的命中不再按视角筛 | 红 | `test_find_style_examples_filters_stale_changed_hits_by_viewpoint` |
+| r3-no-field-gate | 拆掉 `field != "text"` 那一道 | 红 | `test_tools_resolve_contained_excerpt_to_exact_paragraph_and_ignore_title` |
+| r4-a1-empty-unavailable | 可用又没命中时改回走「不可用」那一支 | 红 | `test_available_empty_semantic_index_is_not_unavailable[semantic]` |
+| r4-c2-no-empty-reason | C2 的「没有和这句话意思相近的内容」去掉 | **绿**（整套同上） | 见「其余核对」 |
+| r5-a1-no-headroom | A1 向核心要的条数改回 `min(limit, 20)` | 红 | `test_search_tools_request_headroom_before_filtering` |
+| r5-c2-no-headroom | C2 改回 `min(limit, 3)` | 红 | 同上 |
+| r5-multiplier-1 | `SEMANTIC_CORE_LIMIT_MULTIPLIER` 5 → 1 | **绿**（整套同上） | 见「其余核对」 |
+| r6-c2-drop-stale | C2 过期也标 `semantic` | 红 | `test_find_style_examples_stale_mode_is_explicit` 等 3 条 |
+| r7-excerpt-title-width | 摘录宽度改回按标题长度 | 红 | `test_read_appearances_returns_every_occurrence_in_story_time_order_and_alias_excerpt` |
+
+### 上一轮 7 条逐条
+
+| # | 结论 | 依据 |
+| --- | --- | --- |
+| 1 短段被认成前面那段 | 闭合 | 认段改成「以摘录开头，而且只有一段对得上」（`agent.py:112`）。真索引探针 A 报第 1 段、摘录「寻灯。」；r1-contains 红。**唯一**那半句带出了新问题 1 |
+| 2 过期后改过开头的那段被丢掉 | 闭合 | 过期时认不出段落的正文命中留下，标 `position: "changed"`。探针 C 两个工具都把「巡夜的更鼓敲了三下。」留下了；r2 那两条红，C2 那一支也按视角筛过 |
+| 3 标题、章纲被当成正文 | 闭合 | `_hit_paragraph` 先挡掉 `field` 不是 `text` 的块；探针 B 的标题块命中不再返回；r3 红 |
+| 4 可用但没找到时说「不可用」 | 闭合 | 可用又没过期时一律 `semantic`，没命中就写核心那句。探针 D 两问都是 `semantic` 加「没有和这句话意思相近的内容」；r4-a1 红。C2 那半边的说法没有测试守，见「其余核对」 |
+| 5 先截后筛 | 闭合 | 向核心要 `max(20, limit×5)` 条；探针 E（前三条都是设定卡）两个工具都找到了正文那一段；r5 两条红 |
+| 6 C2 的 stale 分支没人守 | 闭合 | r6 红 3 条 |
+| 7 别名摘录断言形同虚设 | 闭合 | 测试样例改成别名前后各 45 字、别名与标题不等长；r7 红 |
+| 上一轮请 CONTROL 定的门槛命令的洞 | 已补 | T2 命令含 `test_agent.py`，上表全在门槛命令里红 |
+
+### 问题
+
+#### 1. 两段一模一样的短段：索引新鲜时这一处命中被悄悄丢掉，过期时又被错标成「位置已变」
+
+- **位置：**
+  - `backend/agent.py:120`：`return matches[0] if len(matches) == 1 else None`；
+  - 两个工具认不出段落时，新鲜索引下直接 `continue`，`find_style_examples_tool` 在 `:241` 同样。
+- **探针 G**：c1 正文三段，「「是。」」「沈砚点头。」「「是。」」，核心命中「「是。」」这一块：
+  - `semantic_search_tool`：mode `semantic`、reason「使用新鲜的语义索引」、`hits: []`；
+  - `find_style_examples_tool`：`found: false`；
+  - 索引过期时，这一条倒是留下了，但标 `position: "changed"`、段号为 null，可那一段根本没改过。
+- **后果：**
+  - 小说里一模一样的短对白（「是。」「……」「嗯。」）很常见，命中恰好落在它们身上时，AI 拿到的是「按意思找过，没有」，和「不装作找过」正好反着来；
+  - 过期时那句「位置已变」也是错话；
+  - r1-first-of-many 在门槛和整套里都是绿的：这一路没有测试。
+- **怎么验：**
+  - 认不出唯一一段时不能丢。可以让索引记下这一块是第几段：向量索引切块本来就用 `_paragraphs`，按序号记下即可。`_hit_paragraph` 里读 `paragraph_start` 的那一支（`:115`）现在永远走不到，正好接上；
+  - 或者把开头相同的几段都列出来，并说明这一处对应哪几段；
+  - 加测试：两段相同的短段、核心命中其中一块，新鲜索引下这一条要在；过期时不许标 `changed`。
+
+#### 2. `truncated` 只照抄核心那一侧，工具自己截断了也报没截断
+
+- **位置：** `backend/agent.py:164`：`"truncated": bool(result.get("truncated"))`。返修前是 `len(hits) > limit`。
+- **探针 H**：5 段正文都命中，`limit=2`，工具回了 2 段，`truncated: false`。核心那一侧要了 20 条，自己没截。
+- **后果：** AI 会以为相关的就这两段，不会再去要更多。design 里没写 `truncated`，但既然返回了，就得是真的。
+- **怎么验：**
+  - `truncated` = 核心截断，或者筛完之后多于 `limit`；
+  - 加测试：5 段命中、`limit=2` 时 `truncated` 为真；
+  - 改回只照抄核心，必须红。
+
+### 其余核对（不计入问题）
+
+- **C2 的「没找到」说法：** 可用又没命中时写「没有和这句话意思相近的内容」，说法对。但没有测试守（r4-c2-no-empty-reason 门槛与整套都绿）：`test_available_empty_semantic_index_is_not_unavailable[style]` 只断言 reason 里不含「不可用」，旧的「使用语义索引」也满足。
+- **倍数 5 没人守**（r5-multiplier-1 绿）：测试用的是 `limit=1`，只量得出下限 20。缺省 `limit=8` 时本该要 40 条，改成 1 就只要 20 条。
+- **按意思没找到时不再降级到关键词：** 探针 D 里「其余」按关键词能搜到，工具只回了 `semantic` 的空结果。这是问题 4 两种修法里的前一种，reason 如实；A1 要求「改用关键词」本来也只针对不可用和过期两种情况。记一笔。
+- 上一轮「其余核对」里那三条这一轮没动，照旧：核心每章只留一块、`read_appearances` 线性去重、别名与标题重叠。
+- A1 与 HTTP 搜索共用同一份索引、工具路径上没有自调 HTTP：仍然成立。
+
+### 原始输出（第二轮）
+
+在前端 agent 会话临时目录 `…/scratchpad/`：
+
+- `awtb-base.sh`、`awtb-base.log`，以及 `awtb-t1.log`、`awtb-t2.log`、`awtb-full.log`、`awtb-verify.log`、`awtb-fe-test.log`、`awtb-fe-build.log`：门槛与前端；
+- `awtb-mut.py`、`awtb-mut.log`，以及 `awtb-mut-<名>-{gate,full}.log`：变异（和 T3 / T4 同一份脚本）；
+- `awtr-probe.py` → `awtb-probe-old.log`：上一轮探针 A–F 与 #5 在新代码上重跑；
+- `awtb-probe.py` → `awtb-probe.log`：探针 G、H。
