@@ -726,7 +726,7 @@ def read_writing_rules(work: Mapping[str, Any], at: str | None = None) -> dict[s
     """读取全书启用的写作守则；at 只为工具合同保留，不参与筛选。"""
     rules = [
         {"id": str(rule.get("id")), "text": str(rule.get("text", "")), "enabled": True,
-         "source": rule.get("source_change_item_id"), "updated_at": rule.get("updated_at")}
+         "source": rule.get("sourceChangeItemId"), "updated_at": rule.get("updatedAt")}
         for rule in work.get("writingRules", []) or [] if rule.get("enabled")
     ]
     return {"rules": rules, "at": at, "version": max((r.get("updated_at") or "" for r in rules), default=None)}

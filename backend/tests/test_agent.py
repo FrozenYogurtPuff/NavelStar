@@ -1679,3 +1679,27 @@ def test_material_add_variant_groups_normalize_title_and_separate_titles(seeded:
         groups.append(result["item"]["variantGroup"])
     assert groups[0] == groups[1] == groups[2]
     assert groups[0] != groups[3]
+
+
+def test_read_writing_rules_uses_loaded_camel_case_metadata(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    client.post('/writing-rules', json={'text': '只写已确认事实'})
+    work = load_work(seeded)
+    deps = agent_module.AgentDeps(work=work, now_time_id=None, focus={}, package=str(seeded), thread_id='metadata', round_id='r')
+    result = agent_module.read_writing_rules_tool(cast(Any, SimpleNamespace(deps=deps)), at=None)
+    rule = next(item for item in result['rules'] if item['text'] == '只写已确认事实')
+    stored = next(item for item in work['writingRules'] if item['text'] == '只写已确认事实')
+    assert rule['source'] is None
+    assert rule['updated_at'] == stored['updatedAt']
+    assert result['version'] == stored['updatedAt']
+
+
+def test_read_writing_rules_tool_is_shared_across_threads(seeded: Path) -> None:
+    TestClient(create_app(seeded)).post('/writing-rules', json={'text': '跨对话可见'})
+    work = load_work(seeded)
+    results = []
+    for thread_id in ('thread-A', 'thread-B'):
+        deps = agent_module.AgentDeps(work=work, now_time_id=None, focus={}, package=str(seeded), thread_id=thread_id, round_id=f'{thread_id}-r')
+        results.append(agent_module.read_writing_rules_tool(cast(Any, SimpleNamespace(deps=deps)), at=thread_id))
+    assert all(item['text'] for result in results for item in result['rules'])
+    assert [result['rules'][0]['text'] for result in results] == ['跨对话可见', '跨对话可见']

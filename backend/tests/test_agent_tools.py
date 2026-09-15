@@ -945,8 +945,8 @@ def test_each_neighbour_list_is_bounded(surface: str) -> None:
 
 def test_read_writing_rules_returns_enabled_rules_only_across_threads() -> None:
     work = {"writingRules": [
-        {"id": "r1", "text": "短句", "enabled": True, "source_change_item_id": None, "updated_at": "2"},
-        {"id": "r2", "text": "停用", "enabled": False, "source_change_item_id": "x", "updated_at": "3"},
+        {"id": "r1", "text": "短句", "enabled": True, "sourceChangeItemId": None, "updatedAt": "2"},
+        {"id": "r2", "text": "停用", "enabled": False, "sourceChangeItemId": "x", "updatedAt": "3"},
     ]}
     from backend.agent_tools import read_writing_rules
     assert read_writing_rules(work, "t9")["rules"] == [{"id": "r1", "text": "短句", "enabled": True, "source": None, "updated_at": "2"}]
