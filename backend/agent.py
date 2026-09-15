@@ -30,7 +30,7 @@ from .agent_tools import (
 )
 from .change_set import InvalidTarget
 from .collab import load_history, save_round, validate_thread_focus
-from .projection import point_rank
+from .projection import point_ranks
 from .semantic_search import semantic_search
 from .settings import configured_model as _configured_model
 from .settings import reasoning_effort
@@ -63,7 +63,7 @@ def _get_agent() -> Any:
         _agent = Agent(defer_model_check=True, deps_type=AgentDeps, system_prompt=(
             "你是 NavelStar 写作协作助手。你可以使用 propose 工具把改动记进变更清单；"
             "清单里的东西要作者逐条采纳才会落进作品，不许声称已经修改作品（如‘我已经改好了’）。"
-            "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。semantic_search：按意思找正文；read_appearances：查某张卡在哪几章出现过；find_style_examples：找作者自己写过的同类场面当样子。semantic_search 不可用或索引过期时，照实说，改用 search_text，不装作找过。"
+            "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。semantic_search：按意思找正文；read_appearances：查某张卡在哪几章出现过，返回每次出现及按故事时间标记的 first/latest；此刻之后不列出，避免把未来内容当作已发生；find_style_examples：找作者自己写过的同类场面当样子。semantic_search 不可用或索引过期时，照实说，改用 search_text，不装作找过。"
             "动笔前先读要改之处的前后几段；按‘此刻’查一遍会出场的人和物；"
             "看这一章对应的计划节点；理由写一句话。涉及事实、范围不明或上下文不足时必须调工具，"
             "但开场清单已经给出充分证据时可以不重复调用。"
@@ -107,23 +107,20 @@ def semantic_search_tool(ctx: RunContext[AgentDeps], query: str, limit: int = 8)
 
 
 def read_appearances_tool(ctx: RunContext[AgentDeps], card_id_or_title: str, at: str | None = None) -> dict[str, Any]:
-    """按故事时间列出设定卡在章节正文中的出场；需要查某张卡在哪几章出现过时使用。"""
+    """按故事时间列出设定卡的每次出场；此刻之后不列出，避免把未来内容当作已发生。"""
     at = resolve_at_alias(ctx.deps.now_time_id if at is None else at, ctx.deps.now_time_id)
     card = next((c for c in ctx.deps.work.get("concepts", []) if str(c.get("id")) == card_id_or_title or str(c.get("title", "")) == card_id_or_title), None)
     if card is None:
         return ctx.deps.call("read_appearances", {"card_id_or_title": card_id_or_title, "at": at}, {"found": False, "reason": "找不到这张设定卡"})
     terms = [str(card.get("title", ""))] + [str(x) for x in card.get("aliases", [])]
     selected_time = None if at == "origin" else at
-    selected_rank = point_rank(ctx.deps.work, selected_time)
+    ranks = point_ranks(ctx.deps.work)
+    selected_rank = -1 if selected_time is None else ranks.get(str(selected_time), -1)
     hits: list[dict[str, Any]] = []
-    # Compute the selected-time rank once; doing this inside the chapter loop made
-    # a large book repeatedly rebuild the same time projection.
-    chapter_ranks = {str(node.get("id")): point_rank(ctx.deps.work, str(node.get("id"))) for node in ctx.deps.work.get("timeNodes", [])}
+    chapter_ranks = {str(node.get("id")): ranks.get(str(node.get("id")), -1) for node in ctx.deps.work.get("timeNodes", [])}
     for chapter in ctx.deps.work.get("chapters", []):
         chapter_time = chapter.get("timePointId", chapter.get("time_point_id"))
-        chapter_rank = point_rank(ctx.deps.work, None if chapter_time is None else str(chapter_time))
-        if chapter_time is not None and str(chapter_time) in chapter_ranks:
-            chapter_rank = chapter_ranks[str(chapter_time)]
+        chapter_rank = -1 if chapter_time is None else chapter_ranks.get(str(chapter_time), -1)
         if chapter_rank > selected_rank:
             continue
         text = str(chapter.get("text", ""))
@@ -141,8 +138,12 @@ def read_appearances_tool(ctx: RunContext[AgentDeps], card_id_or_title: str, at:
                 if not any((existing["chapter_id"], existing["position"]) == hit_key for existing in hits):
                     hits.append({"chapter_id": str(chapter.get("id")), "chapter_title": chapter.get("title", ""), "position": pos, "occurrence": occurrence, "term": term, "excerpt": text[max(0, pos-40):pos+len(term)+40]})
                 start = pos + len(term)
-    chapter_order = {str(c.get("id")): i for i, c in enumerate(sorted(ctx.deps.work.get("chapters", []), key=lambda c: point_rank(ctx.deps.work, c.get("timePointId", c.get("time_point_id"))))) }
+    chapter_order = {str(c.get("id")): i for i, c in enumerate(sorted(ctx.deps.work.get("chapters", []), key=lambda c: -1 if c.get("timePointId", c.get("time_point_id")) is None else ranks.get(str(c.get("timePointId", c.get("time_point_id"))), -1))) }
     hits.sort(key=lambda hit: (chapter_order.get(hit["chapter_id"], 0), hit["position"]))
+    if hits:
+        for index, hit in enumerate(hits):
+            hit["first"] = index == 0
+            hit["latest"] = index == len(hits) - 1
     return ctx.deps.call("read_appearances", {"card_id_or_title": card_id_or_title, "at": at}, {"found": bool(hits), "card_id": str(card.get("id")), "title": card.get("title", ""), "hits": hits})
 
 

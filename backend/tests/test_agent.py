@@ -691,6 +691,10 @@ def test_read_appearances_returns_every_occurrence_in_story_time_order_and_alias
     assert [hit["chapter_id"] for hit in result["hits"]] == ["early", "early", "late", "late"]
     assert result["hits"][0]["occurrence"] == 1
     assert result["hits"][1]["occurrence"] == 2
+    assert [hit["first"] for hit in result["hits"]].count(True) == 1
+    assert [hit["latest"] for hit in result["hits"]].count(True) == 1
+    assert result["hits"][0]["first"] is True
+    assert result["hits"][-1]["latest"] is True
     assert result["hits"][1]["excerpt"].count("北衙") >= 1
     assert "玄司府" in result["hits"][2]["excerpt"]
     late_text = deps.work["chapters"][0]["text"]
