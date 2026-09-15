@@ -1729,7 +1729,13 @@ function CollabTab({
             // 把侧栏拽走。
             land("bottom", continued);
           }}
-          onBackToLive={() => setView({ kind: "live" })}
+          onBackToLive={() => {
+            setView({ kind: "live" });
+            // 回来那一下重读一遍页边提议卡的清单（CONTROL 2026-09-16）：离开的这段时间里，别处可能已经处理掉了那一条（另一个
+            // 标签页里放弃、正文上的预览里采纳）。~~原来靠「协作」折起再摊开那一下（`reveal`，B3）~~——B8-3 起没有那一下了，
+            // 回来就是它。「接着这条说」「＋ 新对话」换了一条，自己会读，不用管。
+            session.noteCollabActivity();
+          }}
         />
         )
       }

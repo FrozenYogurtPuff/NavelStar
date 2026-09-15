@@ -441,8 +441,9 @@ function pendingCardItem(): ChangeItemView {
  * 还在：离开正在说的那一条（进目录、点进只读的一条）时，它**藏着不卸**，底栏还在正文那一列里，正在跑的那一轮不断，发一句
  * 就回到它（§13.2）。
  *
- * ~~B3「折起再摊开，页边提议卡重新读了一遍清单」~~ 删了：它问的是「重新摊开是一次重挂，重挂才重新去拉清单」，而 B8-3
- * 之后没有一个动作会只把对话那一片卸掉再挂上（进目录只是藏起来）。换页、换章、换一条对话照旧是重挂、照旧重读。
+ * B3「折起再摊开，页边提议卡重新读了一遍清单」改写成「回到正在说的那一条时重读一遍」。~~删了，理由是「没有一个动作会只
+ * 把对话那一片卸掉再挂上」~~——那句只说了卸载，B3 守的是**重新看见的时候重读**（CONTROL 2026-09-16 读 `74d7776` 时指出）。
+ * 进目录只是藏起来；回来那一下由 `onBackToLive` 涨一次 `collabActivity`，页边那张卡重读清单。
  */
 describe("离开正在说的那一条时它也在（B8-3）", () => {
   it("进目录：底栏还在正文那一列里，看得见；侧栏上没有「协作」那条能折的标题条", async () => {
@@ -526,6 +527,22 @@ describe("离开正在说的那一条时它也在（B8-3）", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     await waitFor(() => expect(within(live()).getByText("前半句，后半句。")).toBeVisible());
+  });
+
+  it("B3：进目录的时候那一条在别处被放弃了——点「当前」回来，页边提议卡重读了清单，看到的是「已放弃」", async () => {
+    const items = [pendingCardItem()];
+    stubBackend({ stored: { "chapter:c3": { proposals: ["i1"] } }, items });
+    openWrite();
+    goToChapter("青绫纸");
+    await screen.findByRole("button", { name: "应用" });
+
+    fireEvent.click(within(sidebar()).getByRole("button", { name: "历史" }));
+    // 服务端那一侧改 `status`，不经过这一格的任何一个动作：只有回来时重读一遍才看得见。
+    items[0].status = "rejected";
+    fireEvent.click(await waitFor(() => currentRow()));
+
+    await waitFor(() => expect(within(live()).getByText("已放弃")).toBeInTheDocument());
+    expect(within(live()).queryByRole("button", { name: "应用" })).toBeNull();
   });
 
   it("「下一轮」卡跟着正在说的那一条：进目录就看不见，点「当前」回来还在（B8-4）", async () => {
