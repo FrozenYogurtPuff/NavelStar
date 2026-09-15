@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Callable
 from pathlib import Path
@@ -232,7 +233,6 @@ def test_legacy_tombstone_without_root_id_restores_each_row(seeded: Path, kind: 
     tombstone = get(str(seeded), deleted["tombstoneId"])
     assert tombstone is not None
     payload = tombstone["payload"]
-    del payload["rootId"]
     payload["nodes"].sort(key=lambda row: row["id"])
     assert [row["id"] for row in payload["nodes"]] == ["ta", "tm", "tn", "tp", "tz"]
     with connect(seeded) as conn:
@@ -261,6 +261,33 @@ def test_time_edit_application_rejects_null_accepts_string(seeded: Path, side: s
     accepted = client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
     assert accepted.status_code == 200
     assert accepted.json()["application"] == application
+
+
+@pytest.mark.parametrize("kind", ["timePointRemove", "planNodeRemove"])
+def test_restore_route_root_id_preserves_deep_tree(seeded: Path, kind: str) -> None:
+    table = "time_node" if kind == "timePointRemove" else "plan_node"
+    with connect(seeded) as conn:
+        for node, parent, position in [("tz", None, 20), ("tp", "tz", 0), ("tm", "tz", 1), ("tn", "tz", 2), ("ta", "tm", 0)]:
+            if kind == "timePointRemove":
+                conn.execute("INSERT INTO time_node VALUES (?, ?, ?, 'point', ?, 'body')", (node, parent, position, node))
+            else:
+                conn.execute("INSERT INTO plan_node VALUES (?, 'l1', ?, ?, ?, 'body', NULL)", (node, parent, position, node))
+        count = conn.execute(f"SELECT COUNT(*) FROM {table} WHERE parent_id IS NULL" + (" AND line_id='l1'" if kind == "planNodeRemove" else "")).fetchone()[0]
+        conn.execute(f"UPDATE {table} SET position=? WHERE id='tz'", (count - 1,))
+        conn.commit()
+    before = _rows(seeded, table)
+    delete = delete_time_node if kind == "timePointRemove" else delete_plan_node
+    deleted = delete(seeded, "tz", tombstone=True)
+    tombstone = get(str(seeded), deleted["tombstoneId"]); assert tombstone is not None
+    tombstone["payload"]["nodes"].sort(key=lambda row: row["id"])
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        conn.execute("UPDATE tombstone SET payload_json=? WHERE id=?", (json.dumps(tombstone["payload"], ensure_ascii=False), deleted["tombstoneId"])); conn.commit()
+    client = TestClient(create_app(seeded))
+    item = append_item(seeded, thread_id="root-thread", round_id="root-round", kind=kind, target={}, payload={}, rationale="r", base={})
+    application = {"kind": kind, "targetId": "tz", "tombstoneId": deleted["tombstoneId"]}
+    assert client.patch(f"/change-items/{item['id']}/status", json={"status":"adopted", "application":application}).status_code == 200
+    assert client.post(f"/change-items/{item['id']}/restore-removed").status_code == 200
+    assert sorted(_rows(seeded, table), key=str) == sorted(before, key=str)
 
 
 def _adopt_for_restore(package: Path, kind: str, target_id: str, tombstone_id: str) -> str:
