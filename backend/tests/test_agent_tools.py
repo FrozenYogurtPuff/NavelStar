@@ -9,6 +9,7 @@ import pytest
 # Importing the card module registers its aggregate loader, as the application does.
 from backend import cards as _cards  # noqa: F401
 from backend.agent_tools import (
+    proposal_base,
     propose_card_existence,
     propose_description_change,
     read_aliases_terms,
@@ -94,6 +95,52 @@ def test_read_aliases_terms_marks_card_not_yet_and_reports_missing() -> None:
     missing = read_aliases_terms(work, "不存在", "t1")
     assert missing["found"] is False
     assert "找不到" in missing["reason"]
+
+
+def test_read_aliases_terms_uses_asymmetric_direction() -> None:
+    work = _aliases_terms_work(); work["concepts"] = [{"id":"k1","title":"甲","aliases":[],"addressForms":[]},{"id":"k2","title":"乙","aliases":[],"addressForms":[{"speakerCardId":"k2","addresseeCardId":"k1","form":"尊称"}]}]
+    result = read_aliases_terms(work, "k1", "t1")
+    assert result["terms"] == [{"speaker":{"id":"k2","title":"乙"},"addressee":{"id":"k1","title":"甲"},"form":"尊称","note":"","source_card_id":"k2"}]
+
+
+def test_read_aliases_terms_relation_alias_lookup() -> None:
+    work = _aliases_terms_work(); work["relations"] = [{"id":"r1","title":"甲乙关系","aliases":["旧称"]}]
+    for query in ("r1", "旧称"):
+        result = read_aliases_terms(work, query, "t1")
+        assert result["found"] and result["kind"] == "relation" and result["aliases"] == ["旧称"] and result["terms"] == []
+
+
+def test_read_aliases_terms_omitted_at_uses_now() -> None:
+    work = _aliases_terms_work()
+    concepts = work["concepts"]
+    assert isinstance(concepts, list)
+    concepts[0]["existsFrom"] = "t2"
+    result = read_aliases_terms(work, "k1", None, "t2")
+    assert result["state"] == "active"
+
+
+def test_setting_card_kind_round_trips_into_description_proposal_base(seeded) -> None:
+    work = load_work(seeded)
+    checked = 0
+    not_found = 0
+    for collection in ("concepts", "relations", "nodes"):
+        for item in work.get(collection, []):
+            result = read_setting_card(work, item["id"], "t3")
+            if collection == "nodes":
+                assert result["found"] is False
+                assert "kind" not in result
+                not_found += 1
+                continue
+            assert result["found"] is True
+            read_kind = result["kind"]
+            base = proposal_base(
+                seeded, "card.description",
+                {"id": item["id"], "kind": read_kind, "at": "t3"},
+            )
+            assert base["kind"] == read_kind
+            checked += 1
+    assert checked == 7
+    assert not_found == 8
 
 
 def test_card_existence_proposal_does_not_cache_impact_counts(seeded) -> None:

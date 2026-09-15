@@ -662,7 +662,7 @@ def read_card_versions(
 
 def read_aliases_terms(work: Mapping[str, Any], card_id_or_title: str, at: str | None = None, now_time_id: str | None = None) -> dict[str, Any]:
     """查设定卡别名、称谓规则及涉及该卡的反向称谓。"""
-    cards = [("concept", c) for c in _items(work, "concepts")]
+    cards = [("concept", c) for c in _items(work, "concepts")] + [("relation", c) for c in _items(work, "relations")]
     matches = [(kind, c) for kind, c in cards if str(c.get("id")) == card_id_or_title or str(c.get("title", "")) == card_id_or_title or card_id_or_title in [str(x) for x in c.get("aliases", [])]]
     if not matches:
         return {**_now(work, now_time_id), "found": False, "reason": "找不到这张设定卡"}
@@ -680,7 +680,7 @@ def read_aliases_terms(work: Mapping[str, Any], card_id_or_title: str, at: str |
             speaker, addressee = rule.get("speakerCardId", rule.get("speaker_card_id")), rule.get("addresseeCardId", rule.get("addressee_card_id"))
             if str(owner.get("id")) == str(card.get("id")) or str(speaker) == str(card.get("id")) or str(addressee) == str(card.get("id")):
                 terms.append({"speaker": ref(speaker), "addressee": ref(addressee), "form": rule.get("form", ""), "note": rule.get("note", ""), "source_card_id": owner.get("id")})
-    result = {**_now(work, now_time_id), "found": True, "card_id": card.get("id"), "title": card.get("title", ""), "aliases": card.get("aliases", []), "terms": terms, "state": state}
+    result = {**_now(work, now_time_id), "found": True, "card_id": card.get("id"), "title": card.get("title", ""), "kind": _kind, "aliases": card.get("aliases", []), "terms": terms, "state": state}
     if state == "not-yet": result["message"] = "此刻尚未出现"
     elif state == "ended": result["message"] = "此刻已经结束"
     return result
