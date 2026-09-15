@@ -224,6 +224,8 @@ def append_item(
         group_target = target
         if kind == "writing_rule_add":
             group_target = {"text": " ".join(str(payload.get("text", "")).split())}
+        elif kind == "materialAdd":
+            group_target = {"title": " ".join(str(payload.get("title", "")).split())}
         elif kind == "materialEdit":
             group_target = {"materialId": target.get("materialId")}
         group = _group(thread_id, kind, group_target)
@@ -318,7 +320,7 @@ class ChangeApplicationError(ValueError):
 _APPLICATION_KINDS = {
     "chapter", "node", "card", "timePointEdit", "cardExistence", "timePointAdd",
     "planNodeAdd", "relationAdd", "timePointMove", "planNodeMove",
-    "timePointRemove", "planNodeRemove", "relationRemove", "writing_rule_add", "materialEdit",
+    "timePointRemove", "planNodeRemove", "relationRemove", "writing_rule_add", "materialEdit", "materialAdd",
 }
 
 
@@ -381,6 +383,7 @@ def _validate_application(application: Any) -> dict[str, Any]:
         "relationRemove": {"kind", "targetId", "tombstoneId"},
         "writing_rule_add": {"kind", "ruleId", "text"},
         "materialEdit": {"kind", "materialId", "before", "after"},
+        "materialAdd": {"kind", "materialId", "title", "body", "useWhen", "afterId"},
     }
     if set(application) != fields[kind]:
         raise ChangeApplicationError("bad_application")
@@ -393,6 +396,9 @@ def _validate_application(application: Any) -> dict[str, Any]:
         raise ChangeApplicationError("bad_application")
     if kind == "writing_rule_add":
         if not application["text"].strip():
+            raise ChangeApplicationError("bad_application")
+    elif kind == "materialAdd":
+        if not application["title"].strip():
             raise ChangeApplicationError("bad_application")
     elif kind == "materialEdit":
         valid = (

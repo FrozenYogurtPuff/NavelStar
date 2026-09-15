@@ -879,6 +879,26 @@ def read_material(
             "time_behavior": "不随时间变化"}
 
 
+def propose_material_add(
+    package: str, thread_id: str, round_id: str, title: str, body: str,
+    use_when: str, after_id: str | None, rationale: str,
+) -> dict[str, Any]:
+    """只暂存新资料卡；采纳时使用这里铸好的 id，不由前端重铸。"""
+    if not title.strip():
+        raise InvalidTarget("资料卡标题不能为空")
+    work = load_work(package)
+    if after_id is not None and not any(item.get("id") == after_id for item in _items(work, "materials")):
+        raise InvalidTarget("找不到指定的前一张资料卡")
+    material_id = _new_ulid()
+    payload = {"materialId": material_id, "title": title, "body": body, "useWhen": use_when, "afterId": after_id}
+    item = append_item(
+        package, thread_id=thread_id, round_id=round_id, kind="materialAdd",
+        target={"materialId": material_id}, payload=payload, rationale=rationale,
+        base={"exists": False, "materialId": material_id},
+    )
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
 def propose_material_edit(package: str, thread_id: str, round_id: str, id: str, body: str | None, use_when: str | None, rationale: str) -> dict[str, Any]:
     if body is None and use_when is None:
         raise InvalidTarget("至少要改正文或使用提示")

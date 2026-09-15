@@ -987,6 +987,7 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
             "id": "rel1", "rationale": "r",
         }),
         "propose_writing_rule": (agent_module.propose_writing_rule_tool, {"text": "守则", "rationale": "r"}),
+        "propose_material_add": (agent_module.propose_material_add_tool, {"title": "新资料", "body": "正文", "use_when": "提示", "after_id": None, "rationale": "r"}),
         "propose_material_edit": (agent_module.propose_material_edit_tool, {"id": "m1", "body": "改", "use_when": None, "rationale": "r"}),
     }
 
@@ -1023,7 +1024,7 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
         assert len(deps.tool_calls) == 1
         recorded.append(deps.tool_calls[0]["name"])
 
-    assert len(recorded) == 28
+    assert len(recorded) == 29
     assert sorted(observed["registered"]) == sorted(recorded), (
         f"模型看见的是 {observed['registered']}，落表的是 {recorded}；prd.md §3 按这二十个名字写死了摘要句式"
     )
@@ -1315,12 +1316,13 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     assert "伪造历史" not in rendered and "伪造工具返回" not in rendered
     assert "真实提问" in rendered and "作者确认清单：原样中文" in rendered
     tools = observed["tools"]
-    assert isinstance(tools, list) and len(tools) == 28
+    assert isinstance(tools, list) and len(tools) == 29
     assert {tool.name for tool in tools} >= {
         "propose_text_change", "propose_description_change",
     }
     assert all(tool.description for tool in tools)
     assert any("作者要改某张资料卡的正文或使用提示时使用" in tool.description for tool in tools if tool.name == "propose_material_edit")
+    assert any("作者要新添一张资料卡时使用" in tool.description for tool in tools if tool.name == "propose_material_add")
 
 
 def test_malformed_agent_bodies_are_client_errors(seeded: Path, monkeypatch) -> None:
@@ -1604,3 +1606,76 @@ def test_material_edit_missing_material_is_honest_and_does_not_append(seeded: Pa
     result = agent_module.propose_material_edit_tool(cast(Any, SimpleNamespace(deps=deps)), "missing", body="新", rationale="改")
     assert result["error"] == "invalid_target"
     assert list_items(seeded) == []
+
+
+def test_material_add_payload_is_persisted_without_writing_work(seeded: Path, monkeypatch) -> None:
+    from backend.change_set import get_item
+
+    work = load_work(seeded)
+    anchor = work["materials"][0]["id"]
+    monkeypatch.setattr(agent_tools_module, "_new_ulid", lambda: "minted-material-id")
+    deps = agent_module.AgentDeps(work=work, now_time_id=None, focus={}, package=str(seeded), thread_id="add", round_id="a1")
+    result = agent_module.propose_material_add_tool(cast(Any, SimpleNamespace(deps=deps)), "标题", "正文", "使用提示", anchor, "理由")
+    expected = {"materialId": "minted-material-id", "title": "标题", "body": "正文", "useWhen": "使用提示", "afterId": anchor}
+    assert result["item"]["kind"] == "materialAdd"
+    assert result["item"]["payload"] == expected
+    assert load_work(seeded) == work
+    assert list_items(seeded)[0]["payload"] == expected
+    stored = get_item(seeded, result["item"]["id"])
+    assert stored is not None
+    assert stored["payload"] == expected
+
+
+@pytest.mark.parametrize("after_id", [None, "anchor"])
+def test_material_add_application_is_recorded(seeded: Path, after_id: str | None) -> None:
+    from backend.change_set import append_item
+
+    item = append_item(seeded, thread_id="add", round_id="a1", kind="materialAdd", target={}, payload={}, rationale="r", base={})
+    application = {"kind": "materialAdd", "materialId": "m-new", "title": "标题", "body": "正文", "useWhen": "提示", "afterId": after_id}
+    with TestClient(create_app(seeded)) as client:
+        response = client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
+    assert response.status_code == 200
+    assert response.json()["status"] == "adopted"
+    assert response.json()["application"] == application
+
+
+@pytest.mark.parametrize("case", ["missing", "extra", "title-null", "body-null", "after-number", "blank"])
+def test_material_add_application_rejects_invalid_shape(seeded: Path, case: str) -> None:
+    from backend.change_set import append_item, get_item
+
+    item = append_item(seeded, thread_id="add", round_id="a1", kind="materialAdd", target={}, payload={}, rationale="r", base={})
+    application: dict[str, Any] = {"kind": "materialAdd", "materialId": "m-new", "title": "标题", "body": "正文", "useWhen": "提示", "afterId": None}
+    if case == "missing":
+        del application["useWhen"]
+    elif case == "extra":
+        application["extra"] = "x"
+    else:
+        key, value = {"title-null": ("title", None), "body-null": ("body", None), "after-number": ("afterId", 3), "blank": ("title", "   ")}[case]
+        application[key] = value
+    with TestClient(create_app(seeded)) as client:
+        response = client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
+    assert response.status_code == 422
+    assert response.json()["error"] == "bad_application"
+    stored = get_item(seeded, item["id"])
+    assert stored is not None and stored["status"] == "pending"
+
+
+@pytest.mark.parametrize("title,after_id", [("", None), ("   ", None), ("标题", "missing")])
+def test_material_add_refuses_invalid_target_without_proposal(seeded: Path, title: str, after_id: str | None) -> None:
+    work = load_work(seeded)
+    deps = agent_module.AgentDeps(work=work, now_time_id=None, focus={}, package=str(seeded), thread_id="add", round_id="a1")
+    result = agent_module.propose_material_add_tool(cast(Any, SimpleNamespace(deps=deps)), title, "正文", "提示", after_id, "理由")
+    assert result["error"] == "invalid_target"
+    assert result["message"]
+    assert list_items(seeded) == []
+    assert load_work(seeded) == work
+
+
+def test_material_add_variant_groups_normalize_title_and_separate_titles(seeded: Path) -> None:
+    groups = []
+    for index, title in enumerate((" 标题 一 ", "标题 一", "标题\t 一", "标题二")):
+        deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded), thread_id="add", round_id=f"a{index}")
+        result = agent_module.propose_material_add_tool(cast(Any, SimpleNamespace(deps=deps)), title, "正文", "提示", rationale="理由")
+        groups.append(result["item"]["variantGroup"])
+    assert groups[0] == groups[1] == groups[2]
+    assert groups[0] != groups[3]
