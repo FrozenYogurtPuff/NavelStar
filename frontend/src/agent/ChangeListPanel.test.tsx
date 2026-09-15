@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WriteStatus } from "../api/writeQueue";
@@ -436,19 +436,23 @@ describe("面板 · 点这一条就在正文上看", () => {
     );
   });
 
-  it("leaves only a one-line summary in the sidebar, never the per-character diff", async () => {
-    // 作者的原话：「侧边栏实际 diff 的部分仅显示修改的基本摘要」。逐字那一份现在
-    // 在正文上；两处都摆着，作者会以为它们说的是两件不同的事。
+  /*
+   * ~~「侧栏只留一句摘要，逐字那一份只在正文上」~~（作者 2026-09-09：「侧边栏实际 diff 的部分仅显示修改的基本
+   * 摘要」）——B3 推翻（D4）：作者 2026-09-14 批的原型 D 在侧栏卡上就画整段「前→后」，长改动另给「在正文里看」。
+   */
+  it("章节那一条在侧栏也画整段「前→后」：逐字着色，不再退成一句摘要（D4）", async () => {
     onChapter();
     mount({ c1: "开头甲乙丙结尾。" });
 
-    await waitFor(() => expect(rowText()).toContain("删 3 字 · 增 3 字 · 「丁戊己」"));
+    await waitFor(() => expect(rowText()).toContain("丁戊己"));
+    expect(rowText()).not.toContain("删 3 字");
 
     const row = screen.getAllByRole("listitem")[0];
-    const coloured = [...row.querySelectorAll("span")].filter(
-      (one) => one.className === markClass("added") || one.className === markClass("removed"),
-    );
-    expect(coloured).toEqual([]);
+    const coloured = [...row.querySelectorAll("span")]
+      .filter((one) => one.className === markClass("added") || one.className === markClass("removed"))
+      .map((one) => one.textContent);
+    expect(coloured).toHaveLength(2);
+    expect(coloured).toEqual(expect.arrayContaining(["甲乙丙", "丁戊己"]));
   });
 
   it("says so out loud when the two ends are the same, instead of leaving the line blank", async () => {
@@ -2392,5 +2396,181 @@ describe("面板 · 只画一条（页边协作里那张卡）", () => {
 
     expect(await screen.findByText("第一条的理由")).toBeTruthy();
     expect(screen.getByText("第二条的理由")).toBeTruthy();
+  });
+});
+
+/**
+ * B3：文本族的「前→后」照原型 D 画（`changeText.tsx`；design §4.1，D4–D9、D37）。判定、按钮、写入口径一概没动——
+ * 这里只问画出来的样子，以及这一块里的按钮不许顺手把正文预览点亮。
+ *
+ * 每条用自己的条目 id：「逐字 / 对照」的手动选择记在模块级的表里（D7），同一个 id 会把上一条测试切过的带过来。
+ */
+describe("面板 · 「前→后」照原型 D 画", () => {
+  /** 这么多个互不相同的字（码点）。两段取不同的起点，逐字 diff 就对不上任何一个字。 */
+  const run = (count: number, from: number) =>
+    Array.from({ length: count }, (_, index) => String.fromCodePoint(from + index)).join("");
+
+  /** 章里那一段整段换掉：`anchor` → `text`。章是「开头…结尾。」，前后各有几个没改的字。 */
+  function replaceInChapter(id: string, anchor: string, text: string) {
+    const chapter = `开头${anchor}结尾。`;
+    stub([
+      item({
+        id,
+        base: { exists: true, chapter_id: "c1", text: chapter },
+        target: { chapter_id: "c1", anchor },
+        payload: { text },
+      }),
+    ]);
+    return mount({ c1: chapter });
+  }
+
+  /** 计划节点正文：够不到正文，没有「在正文里看」（D5）。 */
+  function replaceNodeBody(id: string, before: string, after: string) {
+    stub([
+      item({
+        id,
+        kind: "plan.node.body",
+        target: { id: "n1" },
+        payload: { description: after },
+        base: { exists: true, body: before },
+      }),
+    ]);
+    return mount({}, "idle", { work: { nodeBodies: { n1: before } } });
+  }
+
+  const layoutGroup = () => screen.getByRole("group", { name: "显示方式" });
+  const pressedLayout = () => within(layoutGroup()).getByRole("button", { pressed: true }).textContent;
+
+  it("只换一个词 → 逐字；作者给的反例 → 上下对照（判据接到了侧栏卡上）", async () => {
+    replaceInChapter("b3-one-word", "应声下去", "应声退下");
+    await waitFor(() => expect(pressedLayout()).toBe("逐字"));
+    expect(screen.queryByText("原文")).toBeNull();
+    cleanup();
+
+    replaceInChapter("b3-counterexample", "北衙与南衙心照谁都不宣的界限", "两衙之间谁都不提的那条线");
+    await waitFor(() => expect(pressedLayout()).toBe("对照"));
+    expect(screen.getByText("原文")).toBeInTheDocument();
+    expect(screen.getByText("修改后")).toBeInTheDocument();
+  });
+
+  it("切过「逐字 / 对照」的那张卡，重挂之后还是作者选的那个（D7）；切的那一下不点亮正文预览", async () => {
+    const { seen } = replaceInChapter("b3-remember", "应声下去", "应声退下");
+    await waitFor(() => expect(pressedLayout()).toBe("逐字"));
+
+    fireEvent.click(within(layoutGroup()).getByRole("button", { name: "对照" }));
+    expect(pressedLayout()).toBe("对照");
+    expect(seen.previewed).toEqual([]);
+    cleanup();
+
+    replaceInChapter("b3-remember", "应声下去", "应声退下");
+    await waitFor(() => expect(pressedLayout()).toBe("对照"));
+  });
+
+  it("不是长改动：整张摊开，什么都不加", async () => {
+    replaceInChapter("b3-short", "应声下去", "应声退下");
+    await waitFor(() => expect(pressedLayout()).toBe("逐字"));
+    expect(screen.queryByRole("button", { name: "展开全文" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "在正文里看" })).toBeNull();
+    expect(rowText()).not.toMatch(/改动 \d+ 字/);
+  });
+
+  it("改动正好 200 字不算长，201 字算长——界线从判定一路接到了卡上", async () => {
+    replaceInChapter("b3-edge-200", run(100, 0x4e00), run(100, 0x5e00));
+    await waitFor(() => expect(rowText()).toContain(run(100, 0x5e00)));
+    expect(screen.queryByRole("button", { name: "展开全文" })).toBeNull();
+    cleanup();
+
+    replaceInChapter("b3-edge-201", run(100, 0x4e00), run(101, 0x5e00));
+    expect(await screen.findByRole("button", { name: "展开全文" })).toBeInTheDocument();
+  });
+
+  it("长改动：顶上一行摘要；「在正文里看」点一下递一次预览（不连带整行再点一次）；「展开全文」能来回", async () => {
+    const { seen } = replaceInChapter("b3-long", run(150, 0x4e00), run(150, 0x5e00));
+
+    expect(await screen.findByText("改动 300 字 · 原文 155 字 → 修改后 155 字")).toBeInTheDocument();
+
+    const look = screen.getByRole("button", { name: "在正文里看" });
+    fireEvent.click(look);
+    expect(seen.previewed).toHaveLength(1);
+    expect(seen.previewed[0].itemId).toBe("b3-long");
+    expect(look).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(screen.getByRole("button", { name: "展开全文" }));
+    expect(screen.getByRole("button", { name: "收回" })).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(screen.getByRole("button", { name: "收回" }));
+    expect(screen.getByRole("button", { name: "展开全文" })).toHaveAttribute("aria-expanded", "false");
+    expect(seen.previewed).toHaveLength(1);
+  });
+
+  it("够不到正文的长改动（计划节点正文）只有「展开全文」，没有「在正文里看」（D5）", async () => {
+    replaceNodeBody("b3-node-long", run(150, 0x4e00), run(150, 0x5e00));
+    expect(await screen.findByRole("button", { name: "展开全文" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "在正文里看" })).toBeNull();
+  });
+
+  it("长的纯续写：没改的长段收成「…未改 N 字…」，点一下原地放回去，也不点亮正文预览", async () => {
+    const kept = run(60, 0x4e00);
+    const { seen } = replaceInChapter("b3-fold", kept, `${kept}${run(250, 0x5e00)}`);
+
+    // 改动前面那一段没改的是「开头」+ 60 字 = 62 字，靠着改动留 12 字，收起 50 字。
+    const folded = await screen.findByRole("button", { name: "展开没改的 50 字" });
+    expect(rowText()).not.toContain("开头");
+    fireEvent.click(folded);
+    expect(rowText()).toContain("开头");
+    expect(seen.previewed).toEqual([]);
+  });
+
+  it("字不多、全部摊开排出来超过 12 行也算长；正好 12 行不算（量的是摊开的那份）", async () => {
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
+    let height = 13 * 28;
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => height });
+    try {
+      replaceInChapter("b3-lines-13", "应声下去", "应声退下");
+      expect(await screen.findByRole("button", { name: "展开全文" })).toBeInTheDocument();
+      cleanup();
+
+      height = 12 * 28;
+      replaceInChapter("b3-lines-12", "应声下去", "应声退下");
+      await waitFor(() => expect(pressedLayout()).toBe("逐字"));
+      expect(screen.queryByRole("button", { name: "展开全文" })).toBeNull();
+    } finally {
+      if (original !== undefined) Object.defineProperty(HTMLElement.prototype, "offsetHeight", original);
+    }
+  });
+
+  /**
+   * 「露 4 行」（B1 评审第 1 条：`CLAMP_SHOW_LINES` 要在真正用它的地方钉住）。jsdom 不排版：这里让每一段量出来都是
+   * 10 行高（280px），行高读不出来按 `leading-7` 的 28px 算，所以收着的那一格是 4 × 28 = 112px。
+   */
+  it("长改动收着时原文、修改后各露 4 行，裁切用 clip；展开全文后不再收", async () => {
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => 280 });
+    try {
+      replaceInChapter("b3-clamp", run(150, 0x4e00), run(150, 0x5e00));
+      await screen.findByRole("button", { name: "展开全文" });
+
+      const row = screen.getAllByRole("listitem")[0];
+      const clamped = [...row.querySelectorAll<HTMLElement>("[data-clamp]")];
+      expect(clamped).toHaveLength(2);
+      for (const box of clamped) {
+        expect(box.style.maxHeight).toBe("112px");
+        expect(box.style.overflow).toBe("clip");
+      }
+
+      fireEvent.click(screen.getByRole("button", { name: "展开全文" }));
+      expect(row.querySelectorAll("[data-clamp]")).toHaveLength(0);
+    } finally {
+      if (original !== undefined) Object.defineProperty(HTMLElement.prototype, "offsetHeight", original);
+    }
+  });
+
+  it("待定的卡抬头挂「待你处理」；收了口的就不挂", async () => {
+    replaceInChapter("b3-badge", "应声下去", "应声退下");
+    const row = () => screen.getAllByRole("listitem")[0];
+    await waitFor(() => expect(within(row()).getByText("待你处理")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: "放弃" }));
+    await waitFor(() => expect(within(row()).getByText("已放弃")).toBeInTheDocument());
+    expect(within(row()).queryByText("待你处理")).toBeNull();
   });
 });

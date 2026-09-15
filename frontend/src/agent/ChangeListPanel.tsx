@@ -27,7 +27,7 @@ import {
   withProposedText,
   type WorkText,
 } from "../changeList";
-import { diffChars, markClass } from "../diff";
+import { TextChange, type TextPreview } from "./changeText";
 import { Chevron } from "../ui";
 import { pointStillFits, rememberPoint, workFingerprint } from "./pointMemory";
 
@@ -230,84 +230,12 @@ function askAgainMessage(current: string): string {
   return `这一段我已经改过了，你那条提议按的是旧原文。现在是：\n\n${current}\n\n请照现在这一段重新提一次。`;
 }
 
-/**
- * 逐字着色。长相走 `diff.ts` 的 `markClass`——**和版本对照是同一处**，不是照它抄
- * 一份：同一个应用里「加了什么、删了什么」只该有一种长相，作者不必在两处各学一
- * 遍，改色的人也不必记得还有另一处。
- *
- * 外面这个 `<p>` 是这一格自己的：清单里是一小块，比版本对照那段正文小一号。
+/*
+ * ~~`Marks`（逐字着色）、`Summary` / `changeSummary`（「删 N 字 · 增 M 字 · 「…」」那一句）~~——B3 换成原型 D 的
+ * 画法（`changeText.tsx` 的 `TextChange`）：文本族一律整段「前→后」，逐字还是上下对照按判据自动选（D6、D9）。
+ * 「能加载到正文上就在侧栏退成一句摘要」那条推翻（D4）：作者 2026-09-14 批的 D 在侧栏卡上就要看得见改了什么；
+ * 长的那种另给「在正文里看」（D5）。逐字那一档的颜色仍然走 `markClass`，和版本对照同一处。
  */
-function Marks({ before, after }: { before: string; after: string }) {
-  return (
-    <p className="font-serif text-[15px] leading-7 text-[#5a5149]">
-      {diffChars(before, after).map((part, index) => (
-        <span key={index} className={markClass(part.kind)}>
-          {part.text}
-        </span>
-      ))}
-    </p>
-  );
-}
-
-/** 摘要里那句原话最多留几个字。再长就挤掉前面的字数，一行看不完。 */
-const SUMMARY_HEAD = 12;
-
-/**
- * 摘要里那一小段原话。
- *
- * 换行先折成一个空格：这一句要占**一行**，原文里的段落分隔搬进来只会把侧边栏那一格
- * 撑成两截。真正的分段留在正文预览里，那边才有地方摆。
- *
- * 数长度、切长度都走 `[...text]` 而不是 `.length`：`.length` 数的是 UTF-16 码元，
- * 一个不在基本平面里的字（生僻字、emoji）会被算成两个，切的时候还可能切在一半上，
- * 屏幕上就是一个乱码方块。
- */
-function quoted(text: string): string {
-  const flat = text.replace(/\s+/g, " ").trim();
-  const chars = [...flat];
-  return chars.length > SUMMARY_HEAD
-    ? `「${chars.slice(0, SUMMARY_HEAD).join("")}…」`
-    : `「${flat}」`;
-}
-
-/**
- * 这一处改了多少字、往哪个方向改 —— 一句话。
- *
- * 侧边栏那一格从「整段逐字着色」退成这一句，是因为逐字 diff 现在有地方看了（点开
- * 这一条，它加载到正文上）。同一份 diff 在两处各摆一遍，作者读的还是侧边栏那份小字，
- * 正文那块就白换了。
- *
- * 哪一边是零就不摆那一格：「删 0 字」是一句正确但没有信息的话，摆出来只会让真正
- * 有意义的那个数字更难被看见。两边都是零要说「没有实际改动」——**不能空着**：
- * 空白在屏幕上和「还没算出来」长得一模一样。
- */
-function changeSummary(before: string, after: string): string {
-  const parts = diffChars(before, after);
-  let removed = 0;
-  let added = 0;
-  for (const part of parts) {
-    if (part.kind === "removed") removed += [...part.text].length;
-    if (part.kind === "added") added += [...part.text].length;
-  }
-  if (removed === 0 && added === 0) return "没有实际改动";
-
-  const cells: string[] = [];
-  if (removed > 0) cells.push(`删 ${removed} 字`);
-  if (added > 0) cells.push(`增 ${added} 字`);
-  // 先取「增」的那一段：作者最想先看见的是改成了什么。纯删除那一条没有「增」，
-  // 那就摆被删掉的那一段——总得让他认出这是哪一处。
-  const sample =
-    parts.find((part) => part.kind === "added") ?? parts.find((part) => part.kind === "removed");
-  if (sample !== undefined) cells.push(quoted(sample.text));
-  return cells.join(" · ");
-}
-
-/** 摘要那一行。整句由 `changeSummary` 组装，这里只负责摆。 */
-function Summary({ before, after }: { before: string; after: string }) {
-  return (
-    <p className="text-[13px] leading-6 text-[#5a5149]">{changeSummary(before, after)}</p>
-  );
-}
 
 /** 值那一头是「没有」：顶层、排在最前、不设限——三种都不是空字符串，得说出来。 */
 const NO_VALUE = "（无）";
@@ -353,8 +281,20 @@ type FacesView =
   | { of: "text"; before: string; after: string }
   | { of: "structural"; before: Fields; after: Fields };
 
-function Faces({ view }: { view: FacesView }) {
-  if (view.of === "text") return <Marks before={view.before} after={view.after} />;
+function Faces({
+  view,
+  layoutKey,
+  preview = null,
+}: {
+  view: FacesView;
+  /** 手动切过「逐字 / 对照」记在哪个键上（D7）。 */
+  layoutKey: string;
+  /** 「在正文里看」那条路；够不到正文的传 `null`（D5）。 */
+  preview?: TextPreview | null;
+}) {
+  if (view.of === "text") {
+    return <TextChange before={view.before} after={view.after} layoutKey={layoutKey} preview={preview} />;
+  }
   return <FieldRows before={view.before} after={view.after} />;
 }
 
@@ -712,22 +652,28 @@ function Item({
 
   return (
     <li
-      className={`rounded-xl border px-4 py-3 ${
+      className={`overflow-clip rounded-xl border px-4 py-3 ${
         previewing ? "border-[#d8b775] bg-[#fdf7ec]" : "border-[#e8e1d9] bg-[#faf7f1]"
       }`}
       onClick={onScreen === null ? undefined : () => actions.preview.toggle(item.id, onScreen)}
     >
-      {onScreen === null ? (
-        <p className="text-[13px] font-medium text-[#3f4844]">{title}</p>
-      ) : (
-        <button
-          type="button"
-          aria-pressed={previewing}
-          className="w-full text-left text-[13px] font-medium text-[#3f4844]"
-        >
-          {title}
-        </button>
-      )}
+      <div className="flex items-start gap-2">
+        {onScreen === null ? (
+          <p className="min-w-0 flex-1 text-[13px] font-medium text-[#3f4844]">{title}</p>
+        ) : (
+          <button
+            type="button"
+            aria-pressed={previewing}
+            className="min-w-0 flex-1 text-left text-[13px] font-medium text-[#3f4844]"
+          >
+            {title}
+          </button>
+        )}
+        {/* 待定的卡抬头挂「待你处理」（prd「提议卡」）：和导航条上的琥珀色小点、历史里的红点说的是同一件事。 */}
+        <span className="shrink-0 whitespace-nowrap rounded-full bg-[#f6ead6] px-2 py-0.5 text-[11px] font-medium text-[#8b5716]">
+          待你处理
+        </span>
+      </div>
       {item.rationale !== "" && (
         <p className="mt-1 text-[12px] leading-5 text-[#81766d]">{item.rationale}</p>
       )}
@@ -780,26 +726,26 @@ function Item({
              * 是一次决定。显示可以合并，决定不合并（§4.6）。
              */}
             {place !== undefined && verdict.outcome !== "ambiguous" ? (
-              <Faces view={place.step} />
+              <Faces view={place.step} layoutKey={item.id} />
             ) : (
               <>
-                {(verdict.outcome === "ready" || verdict.outcome === "drifted") &&
+                {(verdict.outcome === "ready" || verdict.outcome === "drifted") && (
                   /*
-                   * 逐字 diff 有地方看了，这里就只留一句摘要（§六）。
-                   *
-                   * **只在能预览的那一档退成摘要**：`onScreen` 不为 `null` 才意味着
-                   * 点开它正文上真的会出现那份 diff。够不到正文的那几支（结构族、
-                   * 计划节点、卡片描述）照旧摆整段着色——它们的「相关页面」是第二阶段
-                   * 的事，现在把 diff 收走，作者就没有任何地方看得见改了什么了。
-                   *
-                   * 摘要的两个数是拿**这一段**的 `current`/`proposed` 算的，不是拿
-                   * `apply.text` 那份整章。整章比出来会把作者自己写的别处一起算进去。
+                   * ~~逐字 diff 有地方看了，这里就只留一句摘要（§六）；只在能预览的那一档退成摘要~~——B3 推翻
+                   * （D4）：侧栏卡上一律整段「前→后」。能加载到正文上的那一档（`onScreen`）另给「在正文里看」，
+                   * 只在长改动上出（D5）。「前→后」用的是**这一段**的 `current` / `proposed`，不是 `apply.text`
+                   * 那份整章：整章比出来会把作者自己写的别处一起算进去。
                    */
-                  (onScreen !== null && verdict.detail.of === "text" ? (
-                    <Summary before={verdict.detail.current} after={verdict.detail.proposed} />
-                  ) : (
-                    <Faces view={facesFromDetail(verdict.detail)} />
-                  ))}
+                  <Faces
+                    view={facesFromDetail(verdict.detail)}
+                    layoutKey={item.id}
+                    preview={
+                      onScreen === null
+                        ? null
+                        : { previewing, toggle: () => actions.preview.toggle(item.id, onScreen) }
+                    }
+                  />
+                )}
                 {verdict.outcome === "missing" &&
                   (verdict.detail.of === "text" ? (
                     <p className="font-serif text-[15px] leading-7 text-[#5a5149]">
@@ -1048,7 +994,7 @@ function MergedRow({
          * 中间态，不是这一整段的「前→后」。把它换成一句「删 3 字 · 增 3 字」，
          * 作者就再没有任何地方能看到这一处最后长什么样了。
          */}
-        <Faces view={row.spot} />
+        <Faces view={row.spot} layoutKey={`merged:${row.parts[0].item.id}`} />
       </div>
 
       <button
