@@ -1753,7 +1753,8 @@ def test_revert_rejects_item_changed_from_adopted_to_rejected(seeded: Path) -> N
         response = client.post(f"/change-items/{item['id']}/revert")
     assert response.status_code == 409
     assert response.json()["error"] == "not_adopted"
-    assert get_item(seeded, item["id"])["status"] == "rejected"
+    stored = get_item(seeded, item["id"])
+    assert stored is not None and stored["status"] == "rejected"
 
 
 def test_material_add_variant_groups_normalize_title_and_separate_titles(seeded: Path) -> None:
