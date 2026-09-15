@@ -42,16 +42,239 @@
 
 ## 2.1 T5 小步执行与门槛
 
-每一步补跨层回归：点号 proposal kind + 驼峰 application kind 的采纳，以及协作栏 13 类、T6 三类照旧能采纳。
+> 合同在 design §6.1。一步一个提交，每一步都能单独回退；一步没过门槛，不开下一步。代码位置以 `231e430` 为准。
 
-每一步跑 `ruff`、`mypy`、隔离后端全量 pytest 与 `cd frontend && npm run verify`；DTO 变化先补 `frontend/src/types.ts`，`contract.ts` 精确断言只增加合同键。组合入口正常过 generation/每日 history guard；restore-removed、restore-structure、revert 跳过自动存档，前端先建 `source:"before-revert"`。
+### 每一步的门槛（照抄可跑）
 
-- **T5-1**：chapter.rename/move；新增 `PUT /chapters/{id}/location`，校验目标卷完整顺序、跨卷顺序并更新 types。变异：不校验完整顺序；映射错；撤回跳过 siblings，均须红。
-- **T5-2**：chapter.add/beat.add；ChapterCreate 增 text/outline，contract.ts 两条断言增加这两个键；chapter 一次 POST，beat 无 body。变异：group_target 标题不规整；chapter.add 撤回不比正文；采纳重铸 id，均须红。
-- **T5-3**：beat.move/beat.range；同章完整 beatIds、完整 start/end。变异：只比 start；只比目标 id，均须红。
-- **T5-4**：chapter/beat remove 与墓碑，统一 `{kind,targetId,tombstoneId}`，补 capture/GET/restore 白名单。变异：漏 textRefs；sibling 恒真；白名单不加 chapterRemove；beat 不校验所属章，均须红。
-- **T5-5**：chapter/beat split 与 `restore-structure`；不收新 id，后端铸 id，严格三种行形状。变异：删结构键校验；前端生成 id；跳过现状==after；从 app.py:524 移除 restore-structure；中间异常不 rollback，均须红。
-- **T5-6**：chapter/beat merge、相邻/范围/引用与复原。变异：忽略 keepId；跳过 after 比对；chapterIds 转 set；移除 restore-structure 跳过项，均须红。
+```bash
+T=<T5 工作树绝对路径>
+PY=/Users/froyo/.local/share/mise/installs/python/3.11.15/bin
+ISO=$(mktemp -d /tmp/t5-iso.XXXXXX); mkdir -p $ISO/home $ISO/config $ISO/works $ISO/xdg
+cd $T && $PY/ruff check backend
+cd $T && $PY/mypy backend
+cd $T && env HOME=$ISO/home NAVELSTAR_CONFIG_HOME=$ISO/config NAVELSTAR_WORKS_HOME=$ISO/works \
+  XDG_CONFIG_HOME=$ISO/xdg PYTHONUSERBASE=/Users/froyo/.local \
+  $PY/pytest backend/tests -q -p no:cacheprovider
+cd $T/frontend && PYTHON=$PY/python3 npm run verify
+```
+
+- **全量后端**：跑完 `$ISO` 里一个文件都不许有。
+- **回包形状一改**：
+  - 在这棵干净的树里 `cd frontend && PYTHON=$PY/python3 npm run api:generate`，重新生成 `schema.ts`；
+  - `types.ts` 补对应的领域字段；
+  - 以 `api:check` 绿为准，不手改 `schema.ts`。
+- **`contract.ts` 只许动一处**：T5-2 给 `_ChapterCreateBodyKeys` 加 `"text" | "outline"`；别的断言一字不动。
+- **登记工具**：同一个提交带上 `contracts/agent-tools.json`、`toolNames.ts`、`toolSummary.ts`（design §6.1.7）。
+- **`npm run verify` 满负载时组件测试会假红**：红在没碰过的文件上，先单跑那几个文件，再复跑一次全量；两次都红才算真的。报告里两次都写。
+- **交活**：写明基线 sha、显式文件清单、四条门槛的原始输出路径、变异日志。
+
+### 每一步都补的跨层回归
+
+放在 `backend/tests/test_change_set.py`，一步加一段，名字固定：
+
+- **`test_t5_<kind>_dotted_proposal_adopts_with_camel_application`**（这一步的每一类各一条）：
+  1. 用工具提一条点号 kind 的提议；
+  2. 照 design §6.1.1 ⑥ 真的调写入口写进作品；
+  3. 照 ⑥ 拼出 application；
+  4. `PATCH /change-items/{item_id}/status` adopted → 200，回包的 application 原样。
+- **`test_t5_<kind>_application_on_wrong_proposal_kind_is_rejected`**：这一类的 application 配到别的点号 kind 的提议上 → 422 `bad_application`，条目仍是 pending。
+- **`test_collab_and_t6_kinds_still_adopt`**：协作栏 13 类、T6 三类，各一条最小可采纳样例，都回 200。T5-1 建，之后每一步都跑，不许改它的样例。
+- **坏样例的造法**：只改被测的那一个字段，其余字段都和提议对得上、形状全合法。这样拦住它的只能是被测的那一道闸门。
+
+### 变异的做法
+
+- 在 rsync 副本里改一处，锚点必须恰好命中一次（命中 0 次或多次都记 ANCHOR-MISS，不算数）。
+- 先跑这一步相关的测试，绿了再跑全量。
+- 每条记：改哪一处、改成什么、红在哪条测试（`file:line` 原文）。
+- 下面每一条都写到「改哪一处 → 改成什么 → 哪条测试必须红」。测试名是这一步要新写的，写完才能拿来判。
+
+### T5-1：chapter.rename / chapter.move
+
+- **文件**：
+  - `backend/agent.py`、`agent_tools.py`、`change_set.py`；
+  - `manuscript.py`（`relocate_chapter`）；
+  - `app.py`（`ChapterLocation`、`PUT /chapters/{chapter_id}/location`）；
+  - `contracts/agent-tools.json`；
+  - `frontend/src/agent/toolNames.ts`、`toolSummary.ts`、`variants/VariantAWrite.tsx`（`lookupChapterName` 认卷 id）；
+  - 生成的 `frontend/src/api/schema.ts`；
+  - 测试。
+- **做**：
+  - design §6.1.1 的 1、2；
+  - §6.1.2 里这两类的闭集、校验、映射、绑定、分组；
+  - §6.1.7 这两个工具；
+  - 跨层回归里的 `test_collab_and_t6_kinds_still_adopt`。
+- **新写的测试**：
+  - `test_chapter_location_requires_complete_target_order`：缺一个、多一个、有重复 → 422；完整 → 200。
+  - `test_chapter_location_across_volumes_rewrites_both_groups`：跨卷时旧卷压实、新卷照给的顺序；挪进、挪出卷外那一组各一次。
+  - `test_chapter_rename_title_is_normalized_at_proposal`：「第一章 第二章」→ `invalid_target`；普通标题的 payload == 规整后的。
+  - `test_chapter_rename_adoption_binds_title`。
+  - `test_chapter_move_adoption_binds_placement`：坏样例的 `after.siblings` 里这一章不紧跟 `payload.afterId`，其余全对。
+  - `test_application_to_proposal_kind_chapter_pairs`：`chapterRename` 的 application 配 `chapter.rename` 过、配 `chapter.move` 拒。
+  - `test_chapter_kinds_group_by_chapter`：同一章两条 rename 同组，两章各一条不同组。
+- **变异**（每条都必须红）：
+
+  | 变异 | 改哪一处 → 改成什么 | 必须红 |
+  |---|---|---|
+  | m1-1 location 不校验目标卷的完整顺序 | `relocate_chapter` 里「`orderedSiblingIds` 必须恰好是目标组现有 ∪ {它}」那一句 `raise` 删掉 | `test_chapter_location_requires_complete_target_order` |
+  | m1-2 映射错 | `APPLICATION_TO_PROPOSAL_KIND["chapterRename"]` 的值改成 `"chapter.move"` | `test_application_to_proposal_kind_chapter_pairs` |
+  | m1-3 跨组不重排旧组 | `relocate_chapter` 里「旧组去掉它后压实」那一句删掉 | `test_chapter_location_across_volumes_rewrites_both_groups` |
+  | m1-4 挪章绑定只比 chapterId | chapterMove 绑定里「`after.siblings` 里紧跟 `payload.afterId`」那一句删掉 | `test_chapter_move_adoption_binds_placement` |
+  | m1-5 分组键丢了 | `chapter.rename` 的 `group_target` 换成 `{}` | `test_chapter_kinds_group_by_chapter` |
+
+- 派单点名的「撤回跳过 siblings 比对」：非删除类的撤回判定在前端（design §6.1.1 ⑦、`changeList.ts:3392` `assessUndo`），后端没有这道闸门可拆。这条移到下面「T10 继承的变异」，不在 T5-1 造一个假变异顶上。
+
+### T5-2：chapter.add / beat.add
+
+- **文件**：`backend/agent.py`、`agent_tools.py`、`change_set.py`、`manuscript.py`（`create_chapter` 写 text / outline；`create_beat` 插入并顺延）、`app.py`（`ChapterCreate`）、`contracts/agent-tools.json`、`frontend/src/api/contract.ts`（只加两个键）、`toolNames.ts`、`toolSummary.ts`、生成的 `schema.ts`、测试。
+- **做**：design §6.1.1 的 3、7，§6.1.2 这两类，§6.1.7 这两个工具。
+- **新写的测试**：
+  - `test_chapter_add_writes_text_and_outline_in_one_post`：一次 POST 之后正文、章纲都在，`version` 为 0，revision 只 +1。
+  - `test_create_beat_inserts_and_shifts`：插中间，后面的顺延；插末尾；越界 → 422。
+  - `test_chapter_add_group_normalizes_title`：「 夜 雨 」和「夜  雨」同组；「夜雨」不同组。
+  - `test_beat_add_group_normalizes_title`：同上。
+  - `test_chapter_add_adoption_binds_all_fields`：六个字段各一个坏样例，只改那一个。
+  - `test_beat_add_adoption_binds_all_fields`：八个字段各一个坏样例。
+  - `test_add_ids_are_minted_at_proposal`：`_new_ulid` 桩成**计数器**（每次不同）；target 里没有 id，payload 的 id == 第一次铸的；照 ⑥ 采纳后作品里的 id 就是它。
+  - `test_beat_add_range_text_must_be_paragraph_aligned`。
+- **变异**：
+
+  | 变异 | 改哪一处 → 改成什么 | 必须红 |
+  |---|---|---|
+  | m2-1 group_target 里的标题不做规整 | `chapter.add` 分支里的 `" ".join(title.split())` 换成原样 `title` | `test_chapter_add_group_normalizes_title` |
+  | m2-1b 同上，节拍 | `beat.add` 分支同样换 | `test_beat_add_group_normalizes_title` |
+  | m2-2 采纳绑定不比 id（后端这一半的「重铸 id」） | chapterAdd 绑定比较的键里去掉 `chapterId` | `test_chapter_add_adoption_binds_all_fields` 的 chapterId 那一例 |
+  | m2-3 采纳绑定不比正文（后端这一半的「新增不比正文」） | chapterAdd 绑定比较的键里去掉 `text` | `test_chapter_add_adoption_binds_all_fields` 的 text 那一例 |
+  | m2-4 `create_beat` 回到直接 INSERT | 去掉顺延，照原来按 `position` 直接插 | `test_create_beat_inserts_and_shifts` |
+  | m2-5 建章不写正文 | `create_chapter` 的 INSERT 里去掉 text | `test_chapter_add_writes_text_and_outline_in_one_post` |
+  | m2-6 提议时不铸 id | `propose_chapter_add` 的 payload 里 `chapterId` 换成 `None` | `test_add_ids_are_minted_at_proposal` |
+
+- 派单点名的另外三条都在前端，移到「T10 继承的变异」：「采纳时重铸 id」（接线层另铸一个）、「撤回新增不比正文」、「撤回新增时去掉『没挂节拍 / 引用』那道检查」。
+
+### T5-3：beat.move / beat.range
+
+- **文件**：`backend/agent.py`、`agent_tools.py`、`change_set.py`、`contracts/agent-tools.json`、`toolNames.ts`、`toolSummary.ts`、测试。写入口都是现成的，不动路由。
+- **做**：design §6.1.1 的 9、10，§6.1.2 这两类，§6.1.7 这两个工具。
+- **新写的测试**：
+  - `test_beat_move_adoption_binds_placement`。
+  - `test_beat_move_rejects_after_id_in_other_chapter`。
+  - `test_beat_range_adoption_binds_both_ends`：坏样例只有 `after.rangeEnd` 不同。
+  - `test_beat_range_application_shape`：before 多一个键 → 422。
+  - `test_beat_range_tool_requires_paragraph_aligned_unique_text`：不唯一、起点不在段首、终点不在段尾各一例。
+- **变异**：
+
+  | 变异 | 改哪一处 → 改成什么 | 必须红 |
+  |---|---|---|
+  | m3-1 beatRange 只比 start | beatRange 绑定里 `rangeEnd` 那一半删掉 | `test_beat_range_adoption_binds_both_ends` |
+  | m3-2 beatMove 只比目标 id | beatMove 绑定里「`after.siblings` 里紧跟 `payload.afterId`」那一句删掉 | `test_beat_move_adoption_binds_placement` |
+  | m3-3 beatRange 的前后键不查 | `_exact_keys(…, {"rangeStart", "rangeEnd"})` 换成 `isinstance(…, dict)` | `test_beat_range_application_shape` |
+  | m3-4 range_text 不查段首 | 工具里段首那一句删掉 | `test_beat_range_tool_requires_paragraph_aligned_unique_text` |
+
+### T5-4：chapter.remove / beat.remove 与墓碑
+
+- **文件**：
+  - `backend/tombstone.py`（capture / validate / restore 分派）、`manuscript.py`（两个删除加 `tombstone`）、`manuscript_structure.py`（三个行转换）；
+  - `app.py`（两个 DELETE 加 Query、restore-removed 白名单）、`change_set.py`（`:497` 的墓碑集合）、`response_models.py`（`BeatDeletionResponse`、`ChapterCascadeDeletionResponse.tombstoneId`、`RestoredRows` 三格）；
+  - `agent.py`、`agent_tools.py`、`contracts/agent-tools.json`、`toolNames.ts`、`toolSummary.ts`、生成的 `schema.ts`、`types.ts`；
+  - 测试。
+- **做**：design §6.1.6 全部，§6.1.1 的 4、8，§6.1.2 这两类，§6.1.7 这两个工具。
+- **新写的测试**：
+  - `test_chapter_tombstone_captures_rows_beats_and_text_refs`：payload 键恰好 `{v, chapter, beats, textRefs, siblingsAfter}`；`textRefs` 恰好是删章时被删掉的那些。
+  - `test_chapter_remove_restore_round_trip`：删 → 采纳 → restore-removed → 章、节拍、引用逐行回到删前；`restored` 的三格有内容。
+  - `test_chapter_restore_blocked_when_siblings_changed`：删后在同卷新建一章 → 409 `already_modified`，作品不动。
+  - `test_chapter_restore_blocked_when_ref_position_taken`、`test_chapter_restore_blocked_when_time_point_gone`、`test_chapter_restore_blocked_when_other_end_beat_gone`。
+  - `test_beat_restore_blocked_when_chapter_gone`：断言 409，不许是外键错或 500。
+  - `test_beat_restore_blocked_when_range_overlaps`。
+  - `test_restore_removed_accepts_chapter_and_beat_kinds`。
+  - `test_chapter_remove_adoption_requires_matching_tombstone`。
+  - `test_beat_remove_tombstone_keeps_refs_untouched`。
+  - `test_delete_without_tombstone_is_unchanged`：不带参数时回包键和今天一样。
+- **变异**：
+
+  | 变异 | 改哪一处 → 改成什么 | 必须红 |
+  |---|---|---|
+  | m4-1 chapterRemove 的 capture 漏掉 textRefs | capture 里 `textRefs` 恒为 `[]` | `test_chapter_remove_restore_round_trip`（引用没回来） |
+  | m4-2 复原时兄弟顺序校验恒真 | `validate` 章那一支的 siblings 比对换成 `pass` | `test_chapter_restore_blocked_when_siblings_changed` |
+  | m4-3 restore-removed 白名单不加 chapterRemove | `app.py` 白名单去掉 `chapterRemove` | `test_restore_removed_accepts_chapter_and_beat_kinds`（回 409 `unsupported_kind`） |
+  | m4-4 beatRemove 不校验所属章 | `validate` 节拍那一支「章在」那一句删掉 | `test_beat_restore_blocked_when_chapter_gone` |
+  | m4-5 采纳不核章的墓碑 | `change_set.py:497` 的集合不加 `chapterRemove` | `test_chapter_remove_adoption_requires_matching_tombstone` |
+  | m4-6 节拍复原不查范围 | `validate` 节拍那一支的范围检查删掉 | `test_beat_restore_blocked_when_range_overlaps` |
+  | m4-7 引用空位不查 | `validate` 章那一支 `(nodeId, position)` 检查删掉 | `test_chapter_restore_blocked_when_ref_position_taken` |
+
+### T5-5：chapter.split / beat.split 与 restore-structure
+
+- **文件**：
+  - `backend/manuscript_structure.py`：capture、两个拆分规划、写库、restore-structure 的逆写；
+  - `manuscript.py`：`utf16_len`，`_validate_range` 改按 UTF-16；
+  - `app.py`：两个 split 路由、restore-structure 路由、`:524` 跳过列表；
+  - `change_set.py`、`response_models.py`、`agent.py`、`agent_tools.py`、`contracts/agent-tools.json`、`toolNames.ts`、`toolSummary.ts`、生成的 `schema.ts`、`types.ts`；
+  - 测试。
+- **做**：
+  - design §6.1.1 的 5、11；
+  - §6.1.3 的拆章、拆节拍；
+  - §6.1.4 的两个拆分入口；
+  - §6.1.5 的 restore-structure；
+  - §6.1.2 这两类；
+  - §6.1.0 的 UTF-16。
+- **新写的测试**：
+  - `test_chapter_split_moves_text_beats_and_refs`：§6.1.3 拆章每一条规则各一处断言。
+  - `test_chapter_split_response_equals_preview`：同一作品上，提议的 preview == 采纳回包的 before / after。
+  - `test_chapter_split_rejects_beat_crossing_offset`：422，且 revision 不变、作品不动。
+  - `test_chapter_split_application_after_shape`：after 多一个键、少一个键、行里多一个键，各一例，其余全对 → 422。
+  - `test_beat_split_moves_to_end_refs`：`toBeatId` 改到新节拍，`fromBeatId` 不动。
+  - `test_restore_structure_undoes_split`：采纳 → restore-structure → 结构逐字回到 before，新章不在。
+  - `test_restore_structure_blocked_when_changed`：采纳后改一字新章正文 → 409 `already_modified`，作品不动。
+  - `test_restore_structure_precondition_order`：404、`already_reverted`、`not_adopted`、`no_application`、`unsupported_kind` 各一例。
+  - `test_restore_structure_skips_history_guard`：调用前后，当天会话存档点的个数不变。
+  - `test_split_transaction_rolls_back`：桩在写引用那一步抛错 → revision 不变、原章正文不变、没有新章。
+  - `test_offsets_use_utf16`：正文含「𠀀」时，拆分点和合并平移都按 UTF-16。
+- **变异**：
+
+  | 变异 | 改哪一处 → 改成什么 | 必须红 |
+  |---|---|---|
+  | m5-1 chapterSplit 的 after 只判是不是 dict、不判键 | `_validate_application` 里 `_chapter_structure(application["after"])` 换成 `isinstance(application["after"], dict)` | `test_chapter_split_application_after_shape` |
+  | m5-2 回包的 after 少了挪走的节拍 | split 路由取 after 时，参与的章只给 `[chapter_id]` | `test_chapter_split_response_equals_preview` |
+  | m5-3 restore-structure 跳过「现状 == after」 | 那一句比对换成 `pass` | `test_restore_structure_blocked_when_changed` |
+  | m5-4 restore-structure 从跳过列表里拿掉 | `app.py:524` 的元组去掉 `"/restore-structure"` | `test_restore_structure_skips_history_guard` |
+  | m5-5 事务中途抛错不回滚 | split 的 `except: conn.rollback(); raise` 换成 `except: conn.commit(); raise` | `test_split_transaction_rolls_back` |
+  | m5-6 偏移回到码点 | `utf16_len` 换成 `len` | `test_offsets_use_utf16` |
+  | m5-7 拆节拍不改 to 端 | `plan_beat_split` 里 `toBeatId` 那一句删掉 | `test_beat_split_moves_to_end_refs` |
+
+### T5-6：chapter.merge / beat.merge
+
+- **文件**：`backend/manuscript_structure.py`（两个合并规划与写库）、`app.py`（两个 merge 路由）、`change_set.py`、`response_models.py`、`agent.py`、`agent_tools.py`、`contracts/agent-tools.json`、`toolNames.ts`、`toolSummary.ts`、生成的 `schema.ts`、测试。
+- **做**：design §6.1.1 的 6、12，§6.1.3 的合章、合节拍，§6.1.4 的两个合并入口，§6.1.2 这两类。restore-structure 已在 T5-5，这一步只补合并的逆写与测试。
+- **新写的测试**：
+  - `test_chapter_merge_keeps_requested_chapter`：keep 取组里第二个。
+  - `test_chapter_merge_requires_given_order`：倒序给 → 422。
+  - `test_chapter_merge_adoption_binds_order`：application 的 `chapterIds` 顺序和 payload 不同、集合相同 → 422。
+  - `test_chapter_merge_response_equals_preview`。
+  - `test_chapter_merge_shifts_beat_ranges_and_refs`：§6.1.3 合章每一条规则各一处。
+  - `test_restore_structure_undoes_merge`：被并的章连同节拍、引用逐行回来。
+  - `test_restore_structure_blocked_after_merge_when_changed`：合并后在保留章加一个节拍 → 409。
+  - `test_beat_merge_rejects_overlap_outside_group`、`test_beat_merge_rejects_descending_ranges`。
+- **变异**：
+
+  | 变异 | 改哪一处 → 改成什么 | 必须红 |
+  |---|---|---|
+  | m6-1 merge 忽略 keepChapterId | `plan_chapter_merge` 里保留章一律取 `chapter_ids[0]` | `test_chapter_merge_keeps_requested_chapter` |
+  | m6-2 chapterIds 当成无序集合（规划） | 规划前按库里的顺序重排 `chapter_ids` | `test_chapter_merge_requires_given_order` |
+  | m6-2b chapterIds 当成无序集合（绑定） | 绑定里 `==` 换成 `set(…) == set(…)` | `test_chapter_merge_adoption_binds_order` |
+  | m6-3 回包的 after 少了挪走的节拍 | merge 路由取 after 时只取保留章原有的节拍 | `test_chapter_merge_response_equals_preview` |
+  | m6-4 合并后撤回跳过 after 比对 | restore-structure 在 chapterMerge 上的比对换成 `pass` | `test_restore_structure_blocked_after_merge_when_changed` |
+  | m6-5 合节拍不查组外重叠 | `plan_beat_merge` 里重叠检查删掉 | `test_beat_merge_rejects_overlap_outside_group` |
+  | m6-6 合章平移量用码点 | `off_i` 里 `utf16_len` 换成 `len` | `test_offsets_use_utf16`（合章那一例） |
+
+### T10 继承的变异
+
+非删除类的撤回判定在前端。T10 写 `assessUndo` / `applicationOf` 时照做，不许丢（延后，不是取消）：
+
+| 原派在 | 变异 | 改哪一处 → 改成什么 | 必须红 |
+|---|---|---|---|
+| T5-1 | 撤回跳过 siblings 比对 | `assessUndo` 的 chapterMove 分支里「目标组现在的顺序 == `after.siblings`」换成 `true` | T10 的 chapterMove 撤回测试（采纳后再挪一次别的章 → 必须 `MODIFIED`） |
+| T5-2 | 采纳时重铸 id | 接线层写 `POST /chapters` 时用新铸的 id | T10 的 chapterAdd 采纳测试（断言写入口收到的 id == payload 的） |
+| T5-2 | 撤回新增不比正文 | `assessUndo` 的 chapterAdd 分支里 `text` 比较删掉 | T10 的 chapterAdd 撤回测试（采纳后改一字 → `MODIFIED`） |
+| T5-2 | 撤回新增时去掉「没挂节拍 / 引用」 | chapterAdd、beatAdd 分支里那道检查删掉 | T10 的撤回测试（采纳后给新章加一个节拍 → `MODIFIED`） |
+| T5-3 | beatMove / beatRange 撤回只比一半 | 分支里只比目标 id / 只比 start | T10 的对应撤回测试 |
 
 ## 3. 回退点
 
