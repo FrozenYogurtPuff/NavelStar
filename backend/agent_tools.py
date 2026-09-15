@@ -23,7 +23,7 @@ from .change_set import (
 from .change_transform import TransformSkip, transform
 from .context_list import build_context_list
 from .projection import _time_nodes, point_rank, point_ranks, project, standing_at, version_at
-from .storage import load_work
+from .storage import load_work, normalize_chapter_title
 from .structural_change import merge as merge_structural
 
 
@@ -894,6 +894,38 @@ def read_material(
             "body": material.get("body", ""), "use_when": material.get("useWhen", material.get("use_when", "")),
             "time_behavior": "不随时间变化"}
 
+
+
+def _chapter(package: str, chapter_id: str) -> dict[str, Any]:
+    work = load_work(package)
+    chapter = next((c for c in work.get("chapters", []) if c.get("id") == chapter_id), None)
+    if chapter is None:
+        raise InvalidTarget(f"找不到章节「{chapter_id}」")
+    return chapter
+
+def _chapter_siblings(work: Mapping[str, Any], volume_id: str | None) -> list[str]:
+    return [c["id"] for c in work.get("chapters", []) if c.get("volumeId") == volume_id]
+
+def propose_chapter_rename(package: str, thread_id: str, round_id: str, chapter_id: str, title: str, rationale: str) -> dict[str, Any]:
+    chapter = _chapter(package, chapter_id)
+    normalized = normalize_chapter_title(title)
+    if not normalized or normalize_chapter_title(normalized) != normalized or normalized == chapter.get("title"):
+        raise InvalidTarget("章标题无效或没有改动")
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="chapter.rename", target={"chapterId": chapter_id}, payload={"chapterId": chapter_id, "title": normalized}, rationale=rationale, base={"title": chapter.get("title", "")})
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+def propose_chapter_move(package: str, thread_id: str, round_id: str, chapter_id: str, volume_id: str | None, after_id: str | None, rationale: str) -> dict[str, Any]:
+    work = load_work(package); chapter = _chapter(package, chapter_id)
+    if volume_id is not None and not any(v.get("id") == volume_id for v in work.get("volumes", [])):
+        raise InvalidTarget("找不到目标卷")
+    siblings = _chapter_siblings(work, volume_id)
+    if after_id is not None and (after_id not in siblings or after_id == chapter_id): raise InvalidTarget("落点不在目标卷")
+    old = _chapter_siblings(work, chapter.get("volumeId")); current = old.copy(); current.remove(chapter_id)
+    dest = [x for x in siblings if x != chapter_id]; index = 0 if after_id is None else dest.index(after_id) + 1; dest.insert(index, chapter_id)
+    if chapter.get("volumeId") == volume_id and dest == old: raise InvalidTarget("挪完顺序没有变化")
+    payload={"chapterId": chapter_id, "volumeId": volume_id, "afterId": after_id}
+    item=append_item(package, thread_id=thread_id, round_id=round_id, kind="chapter.move", target={"chapterId": chapter_id}, payload=payload, rationale=rationale, base={"volumeId": chapter.get("volumeId"), "siblings": old})
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
 
 def propose_material_add(
     package: str, thread_id: str, round_id: str, title: str, body: str,

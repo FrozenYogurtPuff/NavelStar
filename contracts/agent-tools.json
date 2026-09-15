@@ -36,6 +36,17 @@
     "new_text",
     "rationale"
   ],
+  "propose_chapter_rename": [
+    "chapter_id",
+    "title",
+    "rationale"
+  ],
+  "propose_chapter_move": [
+    "chapter_id",
+    "volume_id",
+    "after_id",
+    "rationale"
+  ],
   "propose_description_change": [
     "target",
     "new_description",

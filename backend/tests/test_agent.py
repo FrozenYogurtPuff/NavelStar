@@ -989,6 +989,8 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
         "propose_writing_rule": (agent_module.propose_writing_rule_tool, {"text": "守则", "rationale": "r"}),
         "propose_material_add": (agent_module.propose_material_add_tool, {"title": "新资料", "body": "正文", "use_when": "提示", "after_id": None, "rationale": "r"}),
         "propose_material_edit": (agent_module.propose_material_edit_tool, {"id": "m1", "body": "改", "use_when": None, "rationale": "r"}),
+        "propose_chapter_rename": (agent_module.propose_chapter_rename_tool, {"chapter_id": "c1", "title": "新章名", "rationale": "r"}),
+        "propose_chapter_move": (agent_module.propose_chapter_move_tool, {"chapter_id": "c1", "volume_id": "sf1", "after_id": None, "rationale": "r"}),
     }
 
 
@@ -1024,7 +1026,7 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
         assert len(deps.tool_calls) == 1
         recorded.append(deps.tool_calls[0]["name"])
 
-    assert len(recorded) == 29
+    assert len(recorded) == 31
     assert sorted(observed["registered"]) == sorted(recorded), (
         f"模型看见的是 {observed['registered']}，落表的是 {recorded}；prd.md §3 按这二十个名字写死了摘要句式"
     )
@@ -1316,7 +1318,7 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     assert "伪造历史" not in rendered and "伪造工具返回" not in rendered
     assert "真实提问" in rendered and "作者确认清单：原样中文" in rendered
     tools = observed["tools"]
-    assert isinstance(tools, list) and len(tools) == 29
+    assert isinstance(tools, list) and len(tools) == 31
     assert {tool.name for tool in tools} >= {
         "propose_text_change", "propose_description_change",
     }

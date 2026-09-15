@@ -171,6 +171,17 @@ export function toolSummary(
         lookupBeatTitle,
         lookupTimePointTitle,
       );
+    case "propose_chapter_rename": {
+      const id = requiredString(args, "chapter_id");
+      return id === null ? null : `提议改章名 · ${chapterName(id, lookupChapterName)}`;
+    }
+    case "propose_chapter_move": {
+      const id = requiredString(args, "chapter_id");
+      if (id === null) return null;
+      const volume = args.volume_id === null ? "卷外" : chapterName(String(args.volume_id), lookupChapterName);
+      const after = placementClause(args, "after_id", (x) => chapterName(x, lookupChapterName), "排在最前", (t) => `排在「${t}」之后`);
+      return after === null ? null : `提议挪章 · ${chapterName(id, lookupChapterName)} · 到${volume} · ${after}`;
+    }
     case "propose_writing_rule":
       return typeof args.text === "string" && args.text ? `提议把「${args.text.slice(0, 12)}」加进写作守则` : "提议加写作守则";
     case "propose_material_add": {

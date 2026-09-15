@@ -13,6 +13,8 @@ if TYPE_CHECKING:
 from .agent_tools import (
     _paragraphs,
     check_draft,
+    propose_chapter_move,
+    propose_chapter_rename,
     propose_description_change,
     propose_material_add,
     propose_material_edit,
@@ -107,6 +109,8 @@ def _register_tools(target: Any) -> None:
     target.tool(propose_text_change_tool, name="propose_text_change")
     target.tool(propose_writing_rule_tool, name="propose_writing_rule")
     target.tool(propose_material_add_tool, name="propose_material_add")
+    target.tool(propose_chapter_rename_tool, name="propose_chapter_rename")
+    target.tool(propose_chapter_move_tool, name="propose_chapter_move")
     target.tool(propose_material_edit_tool, name="propose_material_edit")
     target.tool(propose_description_change_tool, name="propose_description_change")
     for tool, name in ((propose_time_point_add_tool, "propose_time_point_add"), (propose_time_point_move_tool, "propose_time_point_move"), (propose_time_point_rename_tool, "propose_time_point_rename"), (propose_time_point_remove_tool, "propose_time_point_remove"), (propose_card_existence_tool, "propose_card_existence"), (propose_plan_node_add_tool, "propose_plan_node_add"), (propose_plan_node_remove_tool, "propose_plan_node_remove"), (propose_plan_node_move_tool, "propose_plan_node_move"), (propose_relation_add_tool, "propose_relation_add"), (propose_relation_remove_tool, "propose_relation_remove")):
@@ -330,6 +334,31 @@ def propose_writing_rule_tool(ctx: RunContext[AgentDeps], text: str, rationale: 
     args = {"text": text, "rationale": rationale}
     return ctx.deps.call("propose_writing_rule", args, propose_writing_rule(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, text, rationale))
 
+
+def propose_chapter_rename_tool(ctx: RunContext[AgentDeps], chapter_id: str, title: str, rationale: str) -> dict[str, Any]:
+    """作者要给已有章节换标题时使用；提供章节 id、新标题和理由。
+
+    标题会先规范化；章节不存在、标题为空或标题没有实际变化时会被拒绝。
+    """
+    args = {"chapter_id": chapter_id, "title": title, "rationale": rationale}
+    try:
+        result = propose_chapter_rename(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, chapter_id, title, rationale)
+    except InvalidTarget as exc:
+        result = {"error": "invalid_target", "message": str(exc)}
+    return ctx.deps.call("propose_chapter_rename", args, result)
+
+
+def propose_chapter_move_tool(ctx: RunContext[AgentDeps], chapter_id: str, volume_id: str | None, after_id: str | None, rationale: str) -> dict[str, Any]:
+    """作者要调整章节顺序或换卷时使用；给章节 id、目标卷和锚点。
+
+    volume_id 为 null 表示卷外章节组，after_id 为 null 表示排在目标组最前；目标卷或锚点不存在、或位置没有变化时会被拒绝。
+    """
+    args = {"chapter_id": chapter_id, "volume_id": volume_id, "after_id": after_id, "rationale": rationale}
+    try:
+        result = propose_chapter_move(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, chapter_id, volume_id, after_id, rationale)
+    except InvalidTarget as exc:
+        result = {"error": "invalid_target", "message": str(exc)}
+    return ctx.deps.call("propose_chapter_move", args, result)
 
 def propose_material_add_tool(
     ctx: RunContext[AgentDeps], title: str, body: str, use_when: str,

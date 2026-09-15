@@ -226,6 +226,8 @@ def append_item(
             group_target = {"text": " ".join(str(payload.get("text", "")).split())}
         elif kind == "material.add":
             group_target = {"title": " ".join(str(payload.get("title", "")).split())}
+        elif kind in {"chapter.rename", "chapter.move"}:
+            group_target = {"chapterId": target.get("chapterId")}
         elif kind == "material.edit":
             group_target = {"materialId": target.get("materialId"), "fields": target.get("fields", ())}
         group = _group(thread_id, kind, group_target)
@@ -320,7 +322,7 @@ class ChangeApplicationError(ValueError):
 _APPLICATION_KINDS = {
     "chapter", "node", "card", "timePointEdit", "cardExistence", "timePointAdd",
     "planNodeAdd", "relationAdd", "timePointMove", "planNodeMove",
-    "timePointRemove", "planNodeRemove", "relationRemove", "writingRuleAdd", "materialEdit", "materialAdd",
+    "timePointRemove", "planNodeRemove", "relationRemove", "writingRuleAdd", "materialEdit", "materialAdd", "chapterRename", "chapterMove",
 }
 
 
@@ -343,6 +345,9 @@ def _patch(value: Any, allowed: set[str]) -> bool:
         and all(_is_optional_str(item) for item in value.values())
     )
 
+
+def _volume_siblings(value: Any, chapter_id: str) -> bool:
+    return _exact_keys(value, {"volumeId", "siblings"}) and _is_optional_str(value["volumeId"]) and isinstance(value["siblings"], list) and len(value["siblings"]) == len(set(value["siblings"])) and all(_is_str(x) for x in value["siblings"]) and chapter_id in value["siblings"]
 
 def _siblings(value: Any, *, parent: bool) -> bool:
     keys = {"siblings", "parentId"} if parent else {"siblings"}
@@ -384,6 +389,8 @@ def _validate_application(application: Any) -> dict[str, Any]:
         "writingRuleAdd": {"kind", "ruleId", "text"},
         "materialEdit": {"kind", "materialId", "before", "after"},
         "materialAdd": {"kind", "materialId", "title", "body", "useWhen", "afterId"},
+        "chapterRename": {"kind", "chapterId", "before", "after"},
+        "chapterMove": {"kind", "chapterId", "before", "after"},
     }
     if set(application) != fields[kind]:
         raise ChangeApplicationError("bad_application")
@@ -448,6 +455,10 @@ def _validate_application(application: Any) -> dict[str, Any]:
         valid = _siblings(application["before"], parent=False) and _siblings(
             application["after"], parent=False
         )
+    elif kind == "chapterRename":
+        valid = _exact_keys(application["before"], {"title"}) and _exact_keys(application["after"], {"title"}) and _is_str(application["before"]["title"]) and _is_str(application["after"]["title"])
+    elif kind == "chapterMove":
+        valid = _volume_siblings(application["before"], application["chapterId"]) and _volume_siblings(application["after"], application["chapterId"])
     elif kind in {"timePointRemove", "planNodeRemove", "relationRemove"}:
         valid = bool(application["tombstoneId"])
     if not valid:
@@ -455,7 +466,7 @@ def _validate_application(application: Any) -> dict[str, Any]:
     return application
 
 
-APPLICATION_TO_PROPOSAL_KIND = {"writingRuleAdd": "writing.rule.add", "materialEdit": "material.edit", "materialAdd": "material.add"}
+APPLICATION_TO_PROPOSAL_KIND = {"writingRuleAdd": "writing.rule.add", "materialEdit": "material.edit", "materialAdd": "material.add", "chapterRename": "chapter.rename", "chapterMove": "chapter.move"}
 
 
 def update_status(package: str | Path, item_id: str, status: str, application: Any = None) -> dict[str, Any]:
@@ -482,7 +493,19 @@ def update_status(package: str | Path, item_id: str, status: str, application: A
                 raise ChangeApplicationError("bad_application")
             if row["kind"] in APPLICATION_TO_PROPOSAL_KIND.values() and APPLICATION_TO_PROPOSAL_KIND.get(application["kind"]) != row["kind"]:
                 raise ChangeApplicationError("bad_application")
-            if application["kind"] == "writingRuleAdd":
+            if application["kind"] == "chapterRename":
+                if application["chapterId"] != payload.get("chapterId") or application["after"]["title"] != payload.get("title"): raise ChangeApplicationError("bad_application")
+            elif application["kind"] == "chapterMove":
+                if application["chapterId"] != payload.get("chapterId"):
+                    raise ChangeApplicationError("bad_application")
+                after = application["after"]["siblings"]
+                if payload["chapterId"] not in after:
+                    raise ChangeApplicationError("bad_application")
+                aid = payload.get("afterId")
+                idx = after.index(payload["chapterId"])
+                if application["after"]["volumeId"] != payload.get("volumeId") or (idx != 0 if aid is None else idx == 0 or after[idx - 1] != aid):
+                    raise ChangeApplicationError("bad_application")
+            elif application["kind"] == "writingRuleAdd":
                 if application["ruleId"] != payload.get("ruleId") or " ".join(application["text"].split()) != " ".join(str(payload.get("text", "")).split()):
                     raise ChangeApplicationError("bad_application")
             elif application["kind"] == "materialAdd":

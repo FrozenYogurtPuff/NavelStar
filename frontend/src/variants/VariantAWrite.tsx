@@ -1584,7 +1584,7 @@ function CollabTab({
     (chapterId: string) =>
       chapters.some((item) => item.id === chapterId)
         ? modelChapterLabel(session.planWork, chapterId)
-        : null,
+        : session.planWork.volumes.find((item) => item.id === chapterId)?.title ?? null,
     [chapters, session.planWork],
   );
   // 工具摘要里的 `{节拍标题}`。上面那三段话——查已加载的树、显示的是「现在」的
