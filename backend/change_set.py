@@ -455,6 +455,9 @@ def _validate_application(application: Any) -> dict[str, Any]:
     return application
 
 
+APPLICATION_TO_PROPOSAL_KIND = {"writing_rule_add": "writing_rule_add", "materialEdit": "materialEdit", "materialAdd": "materialAdd"}
+
+
 def update_status(package: str | Path, item_id: str, status: str, application: Any = None) -> dict[str, Any]:
     if status not in STATUSES or status == "reverted":
         raise ValueError("invalid change item status")
@@ -474,7 +477,10 @@ def update_status(package: str | Path, item_id: str, status: str, application: A
             raise RuntimeError("already_reverted")
         if status == "adopted" and application is not None:
             payload = json.loads(row["payload_json"])
-            if application["kind"] != row["kind"]:
+            expected_kind = APPLICATION_TO_PROPOSAL_KIND.get(application["kind"])
+            if expected_kind is not None and row["kind"] != expected_kind:
+                raise ChangeApplicationError("bad_application")
+            if row["kind"] in APPLICATION_TO_PROPOSAL_KIND.values() and APPLICATION_TO_PROPOSAL_KIND.get(application["kind"]) != row["kind"]:
                 raise ChangeApplicationError("bad_application")
             if application["kind"] == "writing_rule_add":
                 if application["ruleId"] != payload.get("ruleId") or " ".join(application["text"].split()) != " ".join(str(payload.get("text", "")).split()):

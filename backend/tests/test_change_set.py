@@ -564,6 +564,17 @@ def test_application_union_accepts_each_exact_kind_and_rejects_extra_or_bad_type
         change_set_module._validate_application(broken)
 
 
+
+def test_tool_application_binding_does_not_reject_collaboration_kinds(seeded: Path) -> None:
+    cases = [
+        ("time.point.add", {"kind": "timePointAdd", "timeNodeId": "t9", "parentId": None, "afterId": None, "title": "x", "description": "y"}),
+        ("text.replace", {"kind": "chapter", "chapterId": "c1", "before": "a", "after": "b", "contextBefore": "", "contextAfter": ""}),
+    ]
+    for index, (kind, application) in enumerate(cases):
+        item = append_item(seeded, thread_id="t", round_id=f"r{index}", kind=kind, target={}, payload={}, rationale="r", base={})
+        result = update_status(seeded, item["id"], "adopted", application)
+        assert result["status"] == "adopted"
+
 def test_non_adopted_status_rejects_application(seeded: Path) -> None:
     item = append_item(
         seeded, thread_id="t", round_id="r", kind="chapter",
