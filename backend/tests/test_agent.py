@@ -890,6 +890,12 @@ def test_agent_system_prompt_pins_safe_proposal_guidance(seeded: Path) -> None:
     assert "动笔前先读要改之处的前后几段" in prompt
     assert "不许声称已经修改作品" in prompt
     assert "两到三个候选，最多三个" in prompt
+    assert "semantic_search" in prompt and "按意思找正文" in prompt
+    assert "read_appearances" in prompt and "哪几章出现过" in prompt
+    assert "find_style_examples" in prompt and "同类场面当样子" in prompt
+    assert "不可用或索引过期时，照实说，改用 search_text" in prompt
+    assert "有自检工具时先调" in prompt
+    assert "先做自检；" not in prompt
 
 
 def test_agent_tool_parameter_contract_comes_from_model_schema(seeded: Path, monkeypatch) -> None:

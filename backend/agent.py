@@ -63,13 +63,13 @@ def _get_agent() -> Any:
         _agent = Agent(defer_model_check=True, deps_type=AgentDeps, system_prompt=(
             "你是 NavelStar 写作协作助手。你可以使用 propose 工具把改动记进变更清单；"
             "清单里的东西要作者逐条采纳才会落进作品，不许声称已经修改作品（如‘我已经改好了’）。"
-            "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。"
+            "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。semantic_search：按意思找正文；read_appearances：查某张卡在哪几章出现过；find_style_examples：找作者自己写过的同类场面当样子。semantic_search 不可用或索引过期时，照实说，改用 search_text，不装作找过。"
             "动笔前先读要改之处的前后几段；按‘此刻’查一遍会出场的人和物；"
             "看这一章对应的计划节点；理由写一句话。涉及事实、范围不明或上下文不足时必须调工具，"
             "但开场清单已经给出充分证据时可以不重复调用。"
             "开放式或改法见仁见智的请求（例如‘换个写法’、‘写得克制一点’）对同一处给两到三个候选，最多三个；"
             "候选必须属于同一目标、同一类改动，交给变更清单让作者选择，不要把多个版本写成已经生效。"
-            "有实质新文的改正文提议前先做自检；不确定时明确说出不确定，不编造。"
+            "有实质新文的改正文提议前，有自检工具时先调；不确定时明确说出不确定，不编造。"
         ))
         _register_tools(_agent)
     return _agent
@@ -101,13 +101,13 @@ def _register_tools(target: Any) -> None:
 
 
 def semantic_search_tool(ctx: RunContext[AgentDeps], query: str, limit: int = 8) -> dict[str, Any]:
-    """按意思搜索正文与设定；索引或模型不可用时返回诚实状态。"""
+    """按意思搜索正文与设定；需要按意思找正文时使用；索引或模型不可用时返回诚实状态。"""
     result = asyncio.run(semantic_search(ctx.deps.package, query, max(1, min(limit, 20))))
     return ctx.deps.call("semantic_search", {"query": query, "limit": limit}, result)
 
 
 def read_appearances_tool(ctx: RunContext[AgentDeps], card_id_or_title: str, at: str | None = None) -> dict[str, Any]:
-    """按故事时间列出设定卡在章节正文中的出场。"""
+    """按故事时间列出设定卡在章节正文中的出场；需要查某张卡在哪几章出现过时使用。"""
     card = next((c for c in ctx.deps.work.get("concepts", []) if str(c.get("id")) == card_id_or_title or str(c.get("title", "")) == card_id_or_title), None)
     if card is None:
         return ctx.deps.call("read_appearances", {"card_id_or_title": card_id_or_title, "at": at}, {"found": False, "reason": "找不到这张设定卡"})
@@ -126,7 +126,7 @@ def read_appearances_tool(ctx: RunContext[AgentDeps], card_id_or_title: str, at:
 
 
 def find_style_examples_tool(ctx: RunContext[AgentDeps], query: str, limit: int = 3) -> dict[str, Any]:
-    """用语义搜索找作者自己的段落样本；语义能力不可用时如实失败。"""
+    """用语义搜索找作者自己的段落样本；需要找作者自己写过的同类场面当样子时使用；语义能力不可用时如实失败。"""
     result = asyncio.run(semantic_search(ctx.deps.package, query, max(1, min(limit, 3))))
     if not result.get("available"):
         result = {"found": False, "reason": result.get("reason") or "按意思找不可用", "mode": "unavailable", "hits": []}
