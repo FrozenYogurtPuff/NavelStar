@@ -677,3 +677,59 @@ def test_change_set_routes_have_minimal_shapes(seeded: Path) -> None:
     assert client.patch(f"/change-items/{item['id']}/payload", json={"payload": {"text": "z"}}).status_code == 200
     assert client.patch(f"/change-items/{item['id']}/status", json={"status": "rejected"}).status_code == 200
     assert client.get(f"/change-items/{item['id']}").json()["status"] == "rejected"
+
+@pytest.mark.parametrize("application, expected", [
+    ({"kind":"writing_rule_add","ruleId":"r1","text":"少写心理独白"}, 200),
+    ({"kind":"writing_rule_add","ruleId":"r2","text":"少写心理独白"}, 422),
+    ({"kind":"writing_rule_add","ruleId":"r1","text":"另一句话"}, 422),
+    ({"kind":"writing_rule_add","ruleId":"r1","text":"  少写心理独白  "}, 200),
+])
+def test_writing_rule_application_must_match_proposal(seeded: Path, application: dict[str, Any], expected: int) -> None:
+    item = append_item(seeded, thread_id="t", round_id="r", kind="writing_rule_add", target={}, payload={"ruleId":"r1","text":"少写心理独白"}, rationale="r", base={})
+    response = TestClient(create_app(seeded)).patch(f"/change-items/{item['id']}/status", json={"status":"adopted","application":application})
+    assert response.status_code == expected
+    if expected == 422:
+        stored = get_item(seeded, item["id"])
+        assert stored is not None and stored["status"] == "pending"
+
+@pytest.mark.parametrize("application, expected", [
+    ({"kind":"materialAdd","materialId":"m-new","title":"标题","body":"正文","useWhen":"提示","afterId":None}, 200),
+    ({"kind":"materialAdd","materialId":"other","title":"标题","body":"正文","useWhen":"提示","afterId":None}, 422),
+    ({"kind":"materialAdd","materialId":"m-new","title":"别的","body":"正文","useWhen":"提示","afterId":None}, 422),
+])
+def test_material_add_application_must_match_proposal(seeded: Path, application: dict[str, Any], expected: int) -> None:
+    item = append_item(seeded, thread_id="t", round_id="r", kind="materialAdd", target={}, payload={"materialId":"m-new","title":"标题","body":"正文","useWhen":"提示","afterId":None}, rationale="r", base={})
+    response = TestClient(create_app(seeded)).patch(f"/change-items/{item['id']}/status", json={"status":"adopted","application":application})
+    assert response.status_code == expected
+    if expected == 422:
+        stored = get_item(seeded, item["id"])
+        assert stored is not None and stored["status"] == "pending"
+
+@pytest.mark.parametrize("application, expected", [
+    ({"kind":"materialEdit","materialId":"m1","before":{"body":"旧"},"after":{"body":"新"}}, 200),
+    ({"kind":"materialEdit","materialId":"other","before":{"body":"旧"},"after":{"body":"新"}}, 422),
+    ({"kind":"materialEdit","materialId":"m1","before":{"body":"旧"},"after":{"body":"别的"}}, 422),
+])
+def test_material_edit_application_must_match_proposal(seeded: Path, application: dict[str, Any], expected: int) -> None:
+    item = append_item(seeded, thread_id="t", round_id="r", kind="materialEdit", target={}, payload={"materialId":"m1","after":{"body":"新"}}, rationale="r", base={})
+    response = TestClient(create_app(seeded)).patch(f"/change-items/{item['id']}/status", json={"status":"adopted","application":application})
+    assert response.status_code == expected
+    if expected == 422:
+        stored = get_item(seeded, item["id"])
+        assert stored is not None and stored["status"] == "pending"
+
+def test_adoption_matches_the_payload_the_author_edited(seeded: Path) -> None:
+    item = append_item(seeded, thread_id="t", round_id="r", kind="writing_rule_add", target={}, payload={"ruleId":"r1","text":"原句"}, rationale="r", base={})
+    update_payload(seeded, item["id"], {"ruleId":"r1","text":"改过的句子"})
+    client = TestClient(create_app(seeded))
+    assert client.patch(f"/change-items/{item['id']}/status", json={"status":"adopted","application":{"kind":"writing_rule_add","ruleId":"r1","text":"原句"}}).status_code == 422
+    assert client.patch(f"/change-items/{item['id']}/status", json={"status":"adopted","application":{"kind":"writing_rule_add","ruleId":"r1","text":"改过的句子"}}).status_code == 200
+
+@pytest.mark.parametrize("kind, application", [
+    ("materialAdd", {"kind":"writing_rule_add","ruleId":"r1","text":"x"}),
+    ("writing_rule_add", {"kind":"materialEdit","materialId":"m1","before":{"body":"旧"},"after":{"body":"新"}}),
+])
+def test_tool_application_on_the_wrong_proposal_kind_is_rejected(seeded: Path, kind: str, application: dict[str, Any]) -> None:
+    item = append_item(seeded, thread_id="t", round_id="r", kind=kind, target={}, payload={}, rationale="r", base={})
+    response = TestClient(create_app(seeded)).patch(f"/change-items/{item['id']}/status", json={"status":"adopted","application":application})
+    assert response.status_code == 422
