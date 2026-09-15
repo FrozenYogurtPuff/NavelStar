@@ -32,7 +32,7 @@
 
 - T1：`cd <树> && pytest backend/tests/test_agent.py -q`；变异删掉“先读前后文”、删掉“不许声称已改”、把候选上限改为 4，固定样例必须红。评审核提示原句保留且新工具时机明确。
 - T2：`cd <树> && pytest backend/tests/test_agent_tools.py backend/tests/test_semantic_search.py backend/tests/test_agent.py -q`；变异强制 semantic 命中、移除 stale/unavailable 分支、把故事时间过滤反转，均须红。评审核 A1 与 HTTP 搜索共用索引且无自 HTTP 请求。
-- T3：`cd <树> && pytest backend/tests/test_storage.py backend/tests/test_agent_tools.py -q`；变异丢弃 aliases、错配 speaker/addressee、旧库迁移不补空数组，均须红。评审核所有 HOME/config/work 路径隔离。
+- T3：`cd <树> && pytest backend/tests/test_schema.py backend/tests/test_cards.py backend/tests/test_agent_tools.py -q`；变异丢弃 aliases、错配 speaker/addressee、旧库迁移不补空数组，均须红。评审核所有 HOME/config/work 路径隔离。
 - T4：后端全套相关测试；变异不把守则加入开场清单、跨 thread 不读取、采纳前直接写入，均须红。评审核 C1 不进 settings、历史守卫与撤回 application 完整。
 - T5/T6：后端 contract/response-shape、各写入模块和 change-set 全套；变异遗漏 split/merge 映射、错误 sibling 校验、绕过墓碑，必须红。评审核既有 kind 不变、稳定 id、撤回先判定后写。
 - T7–T10：`cd frontend && npm run verify`；每个新工具名缺登记、摘要参数错位、E2/E3 状态绕过真实 `ChangeListPanel`、live target 按标题猜目标的变异必须红。评审核不读原型、不复制协作卡、不与 live mode 另造 proposal 状态。
