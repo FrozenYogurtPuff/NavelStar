@@ -72,7 +72,8 @@ import {
 import { CollabThread, type PendingAsk } from "../agent/CollabThread";
 import { ComposerSlotProvider } from "../agent/composerSlot";
 import { NameDialog } from "../NameDialog";
-import { CollabHistory } from "../agent/CollabHistory";
+import { CollabHistory, type HistoryGroupBy } from "../agent/CollabHistory";
+import type { ThreadFilter } from "../agent/collabOutcome";
 import type {
   LookupCardLabel,
   LookupPlanNodeDescendantCount,
@@ -1528,6 +1529,12 @@ function CollabTab({
    */
   const [historyOpen, setHistoryOpen] = useState(false);
   /**
+   * 历史的排法（按章 / 按时间）与三个筛选（B5，D24）。放在这一层、不放进 `CollabHistory`：历史一收起那一格整个卸掉，
+   * 而作者切到按时间、关掉历史，下次打开还得是按时间（prd「历史」：本页内记住）。
+   */
+  const [historyGroupBy, setHistoryGroupBy] = useState<HistoryGroupBy>("chapter");
+  const [historyFilter, setHistoryFilter] = useState<ThreadFilter | null>(null);
+  /**
    * 提议卡拟好一句话送过来时，历史让位。
    *
    * ~~这是 `SidebarReveal` 那个洞的同一形状：那一句是发给活脉络的，而摊开历史时活
@@ -1711,6 +1718,12 @@ function CollabTab({
       {historyOpen && sectionOpen && (
         <CollabHistory
           currentThreadId={threadId}
+          currentChapterId={focus?.id ?? null}
+          chapterOrder={chapters.map((item) => item.id)}
+          groupBy={historyGroupBy}
+          onGroupBy={setHistoryGroupBy}
+          filter={historyFilter}
+          onFilter={setHistoryFilter}
           nowTimeId={nowTimeId}
           lookupChapterName={lookupChapterName}
           lookupTimePointTitle={lookupTimePointTitle}

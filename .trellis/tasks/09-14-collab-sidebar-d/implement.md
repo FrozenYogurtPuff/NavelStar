@@ -165,7 +165,7 @@ cp "${XDG_CONFIG_HOME:-$HOME/.config}/navelstar/settings.json" "$SC/config/"  # 
   1. 导航条横线的间距与竖向居中（轨道高度靠 `ResizeObserver` 量，后台不回调）。
   2. 点横线跳过去，卡片顶端落在侧栏可视区顶端下方 10px。
   3. 最后几轮滚不到顶时，跳过去之后「当前」仍是跳去的那一轮。
-  4. 后台标签页里点了跳转，切回前台后落点被校正到位（`visibilitychange` / `scrollend`）。
+  4. 后台标签页里点了跳转，切回前台后落点被校正到位（`visibilitychange` / `scrollend`）。**历史里只读那一条的导航条也要看这一项**：B5 自查（标签页同样在后台）点最后一根横线，「当前」钉住了第 4 轮，但平滑滚动停在半路（`scrollTop` 107 → 目标约 1161），同一个原因。
 
 ### B7 · 删原型
 

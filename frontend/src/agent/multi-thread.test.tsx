@@ -656,6 +656,9 @@ describe("没处理的提议：历史里的小红点 + 数字", () => {
     // 那颗红点里「2」和读屏那半句是两个节点，`getByText` 只认一个节点自己的字，所以问
     // 整片的 `textContent`——这一片里除了红点，没有别的东西会说「条提议没处理」。
     await waitFor(() => expect(readOnly().textContent ?? "").toMatch(/2\s*条提议没处理/));
+    // 只读那一片里是两张只读卡（B5，D21）：同样说「待你处理」，但一颗能点的都没有——点得动的只在接着说之后的页边。
+    await waitFor(() => expect(within(readOnly()).getAllByText("待你处理")).toHaveLength(2));
+    expect(within(readOnly()).queryAllByRole("button", { name: "放弃" })).toHaveLength(0);
 
     // 数的是作者会看到的卡：接着这条说，页边就是两张还能点的卡。
     fireEvent.click(within(readOnly()).getByRole("button", { name: "接着这条说" }));
