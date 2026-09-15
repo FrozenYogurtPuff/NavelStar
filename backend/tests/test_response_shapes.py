@@ -25,9 +25,16 @@ from fastapi.testclient import TestClient
 from backend.app import create_app
 from backend.change_set import append_item
 
+
 # (label, method, openapi path, how to call it with a seeded item in hand).
 # Every change-set route is `response_model=None`, so nothing renames these
 # bodies between the module and the browser.
+def _revert(client: TestClient, item_id: str):
+    adopted = client.patch(f"/change-items/{item_id}/status", json={"status": "adopted", "application": {"kind": "writing_rule_add", "ruleId": "r1", "text": "守则"}})
+    assert adopted.status_code == 200
+    return client.post(f"/change-items/{item_id}/revert")
+
+
 CHANGE_SET_CALLS: list[Any] = [
     ("list-sets", "get", "/change-sets",
      lambda client, item_id: client.get("/change-sets", params={"threadId": "t"})),
@@ -40,6 +47,7 @@ CHANGE_SET_CALLS: list[Any] = [
     ("edit-payload", "patch", "/change-items/{item_id}/payload",
      lambda client, item_id: client.patch(
          f"/change-items/{item_id}/payload", json={"payload": {"text": "z"}})),
+    ("revert", "post", "/change-items/{item_id}/revert", _revert),
     ("set-status", "patch", "/change-items/{item_id}/status",
      lambda client, item_id: client.patch(
          f"/change-items/{item_id}/status", json={"status": "rejected"})),
