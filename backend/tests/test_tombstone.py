@@ -48,29 +48,37 @@ def test_restore_handles_deep_nested_time_and_plan_trees(seeded: Path) -> None:
 
 
 def test_three_delete_kinds_capture_and_restore_every_persisted_row(tmp_path: Path) -> None:
-    cases: list[tuple[str, Callable[..., dict[str, Any]], tuple[str, ...], str, str]] = [
-        ("timePointRemove", delete_time_node, ("t1",), "time_node", "id"),
-        ("planNodeRemove", delete_plan_node, ("n1",), "plan_node", "id"),
-        ("relationRemove", delete_card, ("relation", "rel1"), "relation", "id"),
+    cases: list[tuple[str, Any, tuple[str, ...], tuple[str, ...]]] = [
+        ("timePointRemove", delete_time_node, ("t1",), ("time_node", "plan_node", "text_ref", "chapter", "card_snapshot", "concept", "relation")),
+        ("planNodeRemove", delete_plan_node, ("n1",), ("plan_node", "text_ref")),
+        ("relationRemove", delete_card, ("relation", "rel1"), ("relation", "card_snapshot")),
     ]
-    for index, (kind, delete, args, table, order) in enumerate(cases):
+    for index, (kind, delete, args, tables) in enumerate(cases):
         package = tmp_path / f"case-{index}.navelstar"
         seed_package(package)
-        before = _rows(package, table, order)
+        with connect(package) as conn:
+            if kind == "timePointRemove":
+                conn.execute("UPDATE plan_node SET time_point_id='t1' WHERE id='n1'")
+                conn.execute("UPDATE text_ref SET time_point_id='t1' WHERE id='r1'")
+                conn.execute("UPDATE chapter SET time_point_id='t1' WHERE id='c1'")
+                conn.execute("INSERT INTO card_snapshot(card_id,card_kind,time_point_id,text) VALUES ('k1','concept','t1','before')")
+                conn.execute("UPDATE concept SET exists_from='t1' WHERE id='k1'")
+                conn.execute("UPDATE relation SET exists_until='t1' WHERE id='rel1'")
+            elif kind == "planNodeRemove":
+                conn.execute("UPDATE text_ref SET node_id='n1' WHERE id='r1'")
+            else:
+                conn.execute("INSERT INTO card_snapshot(card_id,card_kind,time_point_id,text) VALUES ('rel1','relation','t1','before')")
+            conn.commit()
+        before = {table: _rows(package, table, "card_kind, card_id, time_point_id" if table == "card_snapshot" else "id") for table in tables}
         result = delete(package, *args, tombstone=True)
-        tombstone_id = result["tombstoneId"]
-        tombstone = get(str(package), tombstone_id)
+        tombstone = get(str(package), result["tombstoneId"])
         assert tombstone is not None
-        assert tombstone["kind"] == kind
-        assert tombstone["targetId"] == args[-1]
-        assert tombstone["payload"]
         with connect(package) as conn:
             conn.execute("BEGIN IMMEDIATE")
             assert validate(conn, kind, tombstone["payload"]) == []
-            restored = restore(conn, kind, tombstone["payload"])
+            assert restore(conn, kind, tombstone["payload"])
             conn.commit()
-        assert restored
-        assert _rows(package, table, order) == before
+        assert {table: _rows(package, table, "card_kind, card_id, time_point_id" if table == "card_snapshot" else "id") for table in tables} == before
 
 
 def test_delete_without_tombstone_keeps_legacy_response_shape(seeded: Path) -> None:
