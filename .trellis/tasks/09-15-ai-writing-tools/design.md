@@ -127,6 +127,12 @@ live overlay 只认 change item 的稳定 `itemId`、kind、target，不直接�
 
 ### 6.1 E2 后端合同细则
 
+两层名字、闭集、三种行形状：提议 kind 用点号，application kind 用驼峰；`_validate_application` 只看 application kind，`group_target` 只看 proposal kind；`ChapterRow`、`BeatRow`、`TextRefRow` 逐列固定，text_ref 无字符偏移，偏移只在 beat range。
+
+#### 6.1.1 十二类总表
+
+工具名依次为 `propose_chapter_rename`、`propose_chapter_move`、`propose_chapter_add`、`propose_chapter_remove`、`propose_chapter_split`、`propose_chapter_merge`、`propose_beat_add`、`propose_beat_remove`、`propose_beat_move`、`propose_beat_range`、`propose_beat_split`、`propose_beat_merge`；application kind 依次为 `chapterRename`、`chapterMove`、`chapterAdd`、`chapterRemove`、`chapterSplit`、`chapterMerge`、`beatAdd`、`beatRemove`、`beatMove`、`beatRange`、`beatSplit`、`beatMerge`。chapter.add、beat.add application 均含 `afterId:string|null`。
+
 提议 kind 使用点号，application kind 使用驼峰；`_validate_application` 只校验 application kind，`group_target` 只使用 proposal kind。键集合逐类严格相等，`before` 由采纳时从作品读取。唯一行形状：`ChapterRow={id,volumeId,position,title,text,outline,timePointId}`、`BeatRow={id,chapterId,position,title,rangeStart,rangeEnd,color,tailFollowing}`、`TextRefRow={id,nodeId,position,fromChapterId,fromBeatId,toChapterId,toBeatId,timePointId}`；text_ref 没有字符偏移，偏移只在 beat range。
 
 | 提议 kind | application（键恰好如下） | 写入与分组 | 撤回 |
@@ -149,3 +155,13 @@ live overlay 只认 change item 的稳定 `itemId`、kind、target，不直接�
 四个组合入口只管采纳，不带 mode；正常过 generation 与每日一次 history_write_guard，不另建版本。新增 `POST /change-items/{id}/restore-structure`：服务端读取已采纳 application，不接收客户端 before；事务内先严格现状==after，再写 before 并 bump 一次 revision，回 `{revision,restored}`；失败 409 `already_modified`、作品不动。该路由与 restore-removed/revert 一样加入 app.py:524 跳过自动存档，前端先建 `source:"before-revert"`，成功后再 `/revert`。
 
 `tombstone.py` 的 capture/validate/restore 增加 chapterRemove、beatRemove；restore-removed 白名单增加这两类，其他仍 409 unsupported_kind；严格校验 target、所属容器、完整兄弟序列和无同 id 重建。
+#### 6.1.2 采纳一致性
+`APPLICATION_TO_PROPOSAL_KIND`、`update_status`、`variant_group`：逐类映射与 after 内容核对，真实 before 不比；协作栏 13 类与 T6 三类照旧可采纳。
+#### 6.1.3 拆、合的规则
+拆章章纲为空；拆节拍含 offset/newTitle 且 to 引用迁新 beat；合并至少两个相邻且 keep 在组内，合节拍属性取 keep、position 重编，全部挪动进入 after。
+#### 6.1.4 四个组合入口
+请求：`PUT /chapters/{chapter_id}/location`；`POST /chapters/{chapter_id}/split` `{offset,newChapterId,newTitle}`；`POST /chapters/merge` `{chapterIds,keepChapterId}`；`POST /beats/{beat_id}/split` `{offset,newBeatId,newTitle}`；`POST /beats/merge` `{beatIds,keepBeatId}`。回包：四者均 `{revision,before,after}`；404/422 明确，事务回滚。
+#### 6.1.5 撤回
+restore-structure 依次 404、`already_reverted`、`not_adopted`、`no_application`、`unsupported_kind`、`already_modified`；拆合 before-revert→restore-structure→revert，撤回接口跳过自动历史守卫。
+#### 6.1.6 墓碑
+`{v:1,chapter,beats,textRefs,siblingsAfter}` 与 `{v:1,beat,siblingsAfter}`；restore-removed 白名单含两类，条件失败 409 `already_modified`。

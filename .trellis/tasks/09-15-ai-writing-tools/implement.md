@@ -42,6 +42,8 @@
 
 ## 2.1 T5 小步执行与门槛
 
+每一步补跨层回归：点号 proposal kind + 驼峰 application kind 的采纳，以及协作栏 13 类、T6 三类照旧能采纳。
+
 每一步跑 `ruff`、`mypy`、隔离后端全量 pytest 与 `cd frontend && npm run verify`；DTO 变化先补 `frontend/src/types.ts`，`contract.ts` 精确断言只增加合同键。组合入口正常过 generation/每日 history guard；restore-removed、restore-structure、revert 跳过自动存档，前端先建 `source:"before-revert"`。
 
 - **T5-1**：chapter.rename/move；新增 `PUT /chapters/{id}/location`，校验目标卷完整顺序、跨卷顺序并更新 types。变异：不校验完整顺序；映射错；撤回跳过 siblings，均须红。
