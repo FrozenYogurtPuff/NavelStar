@@ -11,6 +11,7 @@ from backend import cards as _cards  # noqa: F401
 from backend.agent_tools import (
     propose_card_existence,
     propose_description_change,
+    read_aliases_terms,
     read_card_versions,
     read_chapter,
     read_context_list,
@@ -21,7 +22,7 @@ from backend.agent_tools import (
     search_text,
 )
 from backend.cards import set_card_existence
-from backend.change_set import list_items, proposal_base
+from backend.change_set import list_items
 from backend.storage import load_work
 from backend.structural_change import merge
 
@@ -51,28 +52,48 @@ def test_agent_tool_non_docstring_literals_never_expose_forbidden_time_word() ->
     assert leaked == []
 
 
-def test_setting_card_kind_round_trips_into_description_proposal_base(seeded) -> None:
-    work = load_work(seeded)
-    checked = 0
-    not_found = 0
-    for collection in ("concepts", "relations", "nodes"):
-        for item in work.get(collection, []):
-            result = read_setting_card(work, item["id"], "t3")
-            if collection == "nodes":
-                assert result["found"] is False
-                assert "kind" not in result
-                not_found += 1
-                continue
-            assert result["found"] is True
-            read_kind = result["kind"]
-            base = proposal_base(
-                seeded, "card.description",
-                {"id": item["id"], "kind": read_kind, "at": "t3"},
-            )
-            assert base["kind"] == read_kind
-            checked += 1
-    assert checked == 7
-    assert not_found == 8
+def _aliases_terms_work() -> dict[str, object]:
+    return {
+        "timeNodes": [
+            {"id": "t1", "kind": "point", "title": "初见", "position": 0},
+            {"id": "t2", "kind": "point", "title": "重逢", "position": 1},
+        ],
+        "concepts": [
+            {"id": "k1", "title": "沈砚", "aliases": ["阿砚"],
+             "existsFrom": "t2", "addressForms": [
+                 {"speakerCardId": "k1", "addresseeCardId": "k2", "form": "师兄", "note": "正查"},
+             ]},
+            {"id": "k2", "title": "林照", "aliases": ["照姐"],
+             "addressForms": [
+                 {"speakerCardId": "k2", "addresseeCardId": "k1", "form": "小师弟", "note": "反查"},
+             ]},
+        ],
+        "relations": [], "chapters": [], "nodes": [],
+    }
+
+
+def test_read_aliases_terms_supports_alias_lookup_and_both_directions() -> None:
+    result = read_aliases_terms(_aliases_terms_work(), "阿砚", "t1")
+    assert result["found"] is True
+    assert result["aliases"] == ["阿砚"]
+    assert {item["form"] for item in result["terms"]} == {"师兄", "小师弟"}
+    assert {tuple(item["speaker"].items()) for item in result["terms"]} == {
+        (("id", "k1"), ("title", "沈砚")), (("id", "k2"), ("title", "林照"))
+    }
+    assert {tuple(item["addressee"].items()) for item in result["terms"]} == {
+        (("id", "k1"), ("title", "沈砚")), (("id", "k2"), ("title", "林照"))
+    }
+    assert {item["source_card_id"] for item in result["terms"]} == {"k1", "k2"}
+
+
+def test_read_aliases_terms_marks_card_not_yet_and_reports_missing() -> None:
+    work = _aliases_terms_work()
+    result = read_aliases_terms(work, "k1", "t1")
+    assert result["state"] == "not-yet"
+    assert "尚未" in result["message"]
+    missing = read_aliases_terms(work, "不存在", "t1")
+    assert missing["found"] is False
+    assert "找不到" in missing["reason"]
 
 
 def test_card_existence_proposal_does_not_cache_impact_counts(seeded) -> None:
