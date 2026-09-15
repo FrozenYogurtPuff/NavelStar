@@ -146,6 +146,8 @@ def semantic_search_tool(ctx: RunContext[AgentDeps], query: str, chapter_ids: li
         paragraphs = _paragraphs(str(chapter.get("text", "")))
         paragraph_index = _hit_paragraph(hit, paragraphs)
         if paragraph_index is None:
+            if stale and hit.get("field") == "text":
+                hits.append({"chapter_id": chapter_id, "paragraph_start": None, "paragraph_end": None, "score": hit.get("score"), "excerpt": hit.get("excerpt", ""), "position": "changed"})
             continue
         hits.append({"chapter_id": chapter_id, "paragraph_start": paragraph_index, "paragraph_end": paragraph_index + 1, "score": hit.get("score"), "excerpt": paragraphs[paragraph_index]})
     filtered = {**result, "hits": hits[:max(0, limit)], "truncated": len(hits) > limit}
@@ -208,7 +210,11 @@ def find_style_examples_tool(ctx: RunContext[AgentDeps], query: str, viewpoint_c
             continue
         paragraphs = _paragraphs(str(chapter.get("text", "")))
         paragraph_index = _hit_paragraph(hit, paragraphs)
-        if paragraph_index is None or (terms and not any(term and term in paragraphs[paragraph_index] for term in terms)):
+        if paragraph_index is None:
+            if mode == "stale" and hit.get("field") == "text":
+                hits.append({"chapter_id": str(hit["id"]), "paragraph_start": None, "paragraph_end": None, "score": hit.get("score"), "excerpt": hit.get("excerpt", ""), "position": "changed"})
+            continue
+        if terms and not any(term and term in paragraphs[paragraph_index] for term in terms):
             continue
         hits.append({"chapter_id": str(hit["id"]), "paragraph_start": paragraph_index, "paragraph_end": paragraph_index + 1, "score": hit.get("score"), "excerpt": paragraphs[paragraph_index]})
     if mode == "unavailable":

@@ -1431,3 +1431,14 @@ def test_collaboration_records_are_outside_work_database(tmp_path: Path) -> None
         assert {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")} >= {
             "thread", "round", "context_snapshot", "tool_call",
         }
+
+@pytest.mark.parametrize("tool", ["semantic", "style"])
+def test_stale_changed_paragraph_is_not_silently_dropped(monkeypatch: Any, tmp_path: Path, tool: str) -> None:
+    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "新开头内容"}]}, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
+    async def stale(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"available": True, "stale": True, "hits": [{"kind": "chapter", "id": "c1", "field": "text", "score": .8, "excerpt": "旧开头内容"}]}
+    monkeypatch.setattr(agent_module, "semantic_search", stale)
+    fn = agent_module.semantic_search_tool if tool == "semantic" else agent_module.find_style_examples_tool
+    result = fn(cast(Any, SimpleNamespace(deps=deps)), "内容")
+    assert result["mode"] == "stale" and result["hits"]
+    assert result["hits"][0]["position"] == "changed"
