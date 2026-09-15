@@ -146,6 +146,23 @@ live overlay 只认 change item 的稳定 `itemId`、kind、target，不直接�
 
 上表的 12 行为 `chapter.add/remove/move/rename/split/merge` 与 `beat.add/remove/move/range/split/merge`；实施时不得登记任何 `beat.rename` kind。每个新增或 split 产生的 id 必须由后端在提议时预铸并贯穿 payload、application、写入口和回包，前端不得重铸。
 
+#### 6.1 修订：严格 schema、历史守卫与组合撤回
+
+以下规则覆盖上表中原先写作 `object`、只记 `afterId` 或“调用合回复原入口”的简写。
+
+- `chapterSplit` 的 application 顶层键**恰好**为 `kind, chapterId, newChapterId, offset, beatMapping, before, after`；`chapterId/newChapterId` 为 string，`offset` 为非负 integer，`beatMapping` 为数组且每项顶层键恰好为 `oldBeatId,newBeatId,oldChapterId,newChapterId,oldOffset,newOffset`，其中四个 id 为 string、`newChapterId` 可为 null、偏移为非负 integer；`before/after` 顶层键恰好为 `chapter, volumeId, timePointId, position, text, outline, beats, textRefs`。两者均为对象：`chapter` 是 string，`volumeId/timePointId` 可为 string 或 null，`position` 为 integer，`text/outline` 为 string，`beats/textRefs` 为完整数组；每个 beat 和 text_ref 的键集合、字段类型按对应持久化 DTO 闭集定义。`after` 还必须含新章 id、切分后的 beat 列表和引用归属。
+- `chapterMerge` 的 application 顶层键恰好为 `kind, chapterIds, keepChapterId, before, after`；`chapterIds` 为至少两个、顺序不可变的 string 数组，`keepChapterId` 为其中一个 string；`before/after` 顶层键均恰好为 `chapters, beats, textRefs, order`，四项均为完整数组，其中 `order` 为 string id 数组。`before` 保存每章整行、所有 beats、所有 text_refs 与兄弟顺序；`after` 保存合并后保留章整行、删除章 id、重映射后的 beats/text_refs 与顺序。
+- `beatSplit` 的 application 顶层键恰好为 `kind, beatId, newBeatId, offset, before, after`；id 为 string，offset 为非负 integer；`before/after` 顶层键恰好为 `beat, chapterId, position, textRefs`，`chapterId` 为 string，position 为 integer，`beat` 为完整 beat 行，`textRefs` 为完整 text_ref 数组；`after` 必须包含原 beat 与新 beat 的完整行及引用归属。
+- `beatMerge` 的 application 顶层键恰好为 `kind, beatIds, keepBeatId, before, after`；`beatIds` 为至少两个、顺序不可变的 string 数组，`keepBeatId` 为其中一个 string；`before/after` 顶层键均恰好为 `beats, chapterId, textRefs, order`，均为完整数组/字段，`order` 为 string id 数组；`before` 保存所有原 beat 与引用，`after` 保存保留 beat、被移除 id、合并正文与重映射引用。
+- `chapterMove` application 改为 `{kind,chapterId,before:{volumeId:string|null,siblings:string[]},after:{volumeId:string|null,siblings:string[]}}`；`beatMove` 改为 `{kind,beatId,before:{chapterId:string,siblings:string[]},after:{chapterId:string,siblings:string[]}}`。这两个列表是完整同容器兄弟 id 顺序，不是单一 `afterId`；若产品允许跨章移动，before/after 的 `chapterId` 分别保存原章与新章。
+- `chapterRemove` 与 `beatRemove` application 统一为 `{kind,targetId:string,tombstoneId:string}`。`restore-removed` 用 `targetId` 与墓碑 `targetId`、kind 三方核对；`tombstone.py` 的 `capture`、`validate`、`restore` 增加 `chapterRemove` 与 `beatRemove` 分派。章节墓碑继续保存章节整行、全部 beat、级联 text_ref 与删除后兄弟顺序；节拍墓碑保存节拍整行与删除后兄弟顺序。复原条件逐条为：目标 id 仍不存在；所属卷/章仍存在；兄弟顺序完全等于墓碑的 `siblingsAfter`；章节墓碑每个 text_ref 仍不存在且另一端章节存在、其所属计划节点也存在；没有同 id 重建对象。任一不满足均 409 `already_modified`，不写作品、不留历史版本。
+
+提议工具 `propose_chapter_split` 和 `propose_beat_split` 不接受 `new_id`；后端在提议阶段铸造 `newChapterId/newBeatId`，模型只提供切分位置与内容，两个 id 进入 payload、application 和组合入口请求体。拆章的新章继承原章的 `volumeId`、`timePointId`，插在原章之后；切分点之后的 beats 与 text_refs 归新章，text_ref 的章内偏移减去切分偏移。合章按 `chapterIds` 顺序把被并章的 text_refs 迁到保留章，偏移加上各前置章正文长度；before/after 必须记录卷、钉点、位置、正文、章纲、beats、text_refs 与映射。
+
+四个组合入口的 split/merge 请求增加 `mode`：正常采纳用 `mode:"apply"`，撤回用 `mode:"restore"` 并携带完整 `before`。撤回先在同一事务内严格比较当前作品逐字段等于 application 的 `after`，再按 `before` 原样恢复原 id、位置、正文、章纲、beats、text_refs 与引用归属，只 bump 一次 revision；回包统一为 `{revision,mode,restored,chapters,beats,textRefs}`。失败 rollback，返回 409 `already_modified`。
+
+组合入口是正常作品写入，照常经过 generation guard 与 history guard，一个组合动作只存一个历史版本。`POST /change-items/{id}/revert` 与 `/restore-removed` 按 `app.py` 当前路径跳过自动存档；“撤回变更前”存档由前端调用撤回接口前以 `source:"before-revert"` 先建。非删除类写回后调用 `/revert`；删除类调用 `/restore-removed`，成功后再调用 `/revert`。
+
 #### application 闭集与逐类采纳一致性
 
 `_APPLICATION_KINDS` 新增 `chapterAdd`、`chapterRemove`、`chapterMove`、`chapterRename`、`chapterSplit`、`chapterMerge`、`beatAdd`、`beatRemove`、`beatMove`、`beatRange`、`beatSplit`、`beatMerge`。`APPLICATION_TO_PROPOSAL_KIND` 必须逐项映射到上表点号 kind。`_validate_application` 的分支只看驼峰 application kind；`append_item` 的 `group_target` 只看点号 proposal kind。每一类都必须有“点号提议 + 驼峰 application”采纳回归，且协作栏既有 13 类仍能采纳。

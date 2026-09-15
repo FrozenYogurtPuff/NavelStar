@@ -45,7 +45,7 @@
 每一步均必须跑 `ruff`、`mypy`、隔离后端全量 pytest，以及前端 `cd frontend && npm run verify`；回包或 DTO 增字段时先同步 `frontend/src/types.ts`，不得修改 `contract.ts` 断言。每一步均补跨层回归：点号 proposal kind + 驼峰 application kind 的采纳，以及协作栏 13 类照旧可采纳。
 
 - **T5-1：chapter.rename / chapter.move**。补工具、payload、分组、application 映射和现有写入口。变异：`group_target` 改成 `{}`；`APPLICATION_TO_PROPOSAL_KIND["chapterRename"]` 改成 `"material.edit"`；move 撤回时跳过 sibling 顺序校验；三项测试必须分别红。
-- **T5-2：chapter.add / beat.add**。后端预铸 id，补采纳与空级联撤回。变异：把 `chapterId`/`beatId` 改为采纳时重新 `_new_ulid()`；删除新增对象时去掉“无子项/引用”校验；新增标题规范化前后分组不一致；均须红。
+- **T5-2：chapter.add / beat.add**。后端预铸 id，补采纳与空级联撤回。变异：把 `chapterId`/`beatId` 改为采纳时重新 `_new_ulid()`；删除新增对象时去掉“无子项/引用”校验；`group_target` 里的标题不做规范化，直接使用未 trim / 未合并空白的原值；均须红。
 - **T5-3：beat.move / beat.range**。补严格范围和顺序校验。变异：`beatRange` 的 before/after 校验改成只比较 start；`beatMove` 的 sibling 组改成只比较目标 id；均须红。
 - **T5-4：chapter.remove / beat.remove 和墓碑**。补 tombstone capture、带参数删除、GET、restore-removed 章节/节拍级联。变异：`chapterRemove` capture 漏掉 `textRefs`；restore 校验删除后的 sibling 顺序改成恒真；`beatRemove` 不校验所属 chapter；每项必须红且失败不留历史。
 - **T5-5：chapter.split / beat.split 组合入口和提议**。四个组合入口先实现 split 两个。变异：split 事务中间抛错后去掉 rollback；application 删除 `beatMapping`；new id 改由前端生成；均须红。
