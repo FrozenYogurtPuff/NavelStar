@@ -1008,3 +1008,14 @@ def test_read_writing_rules_is_not_thread_scoped() -> None:
 def test_read_writing_rules_empty_is_honest() -> None:
     from backend.agent_tools import read_writing_rules
     assert read_writing_rules({"writingRules": []})["rules"] == []
+
+
+def test_chapter_rename_title_is_normalized_at_proposal(seeded: Path) -> None:
+    from backend.agent_tools import InvalidTarget, propose_chapter_rename
+    before = load_work(seeded)
+    with pytest.raises(InvalidTarget):
+        propose_chapter_rename(str(seeded), "t", "r0", "c1", "第一章 第二章", "r")
+    assert list_items(seeded) == []
+    result = propose_chapter_rename(str(seeded), "t", "r1", "c1", "  新章  ", "r")
+    assert result["item"]["payload"]["title"] == "新章"
+    assert load_work(seeded) == before

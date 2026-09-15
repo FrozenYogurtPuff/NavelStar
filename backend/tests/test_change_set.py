@@ -786,3 +786,20 @@ def test_chapter_move_application_chapter_id_mismatch_is_bad_application(seeded:
     row = get_item(seeded, item["id"])
     assert row is not None
     assert row["status"] == "pending"
+
+
+def test_application_to_proposal_kind_chapter_pairs(seeded: Path) -> None:
+    valid = {"kind": "chapterRename", "chapterId": "c1", "before": {"title": "旧"}, "after": {"title": "新章名"}}
+    item = append_item(seeded, thread_id="kind", round_id="r1", kind="chapter.rename", target={"chapterId": "c1"}, payload={"chapterId": "c1", "title": "新章名"}, rationale="r", base={})
+    assert update_status(seeded, item["id"], "adopted", valid)["status"] == "adopted"
+    other = append_item(seeded, thread_id="kind", round_id="r2", kind="chapter.move", target={"chapterId": "c1"}, payload={"chapterId": "c1", "volumeId": "v1", "afterId": None}, rationale="r", base={})
+    with pytest.raises(change_set_module.ChangeApplicationError, match="bad_application"):
+        update_status(seeded, other["id"], "adopted", valid)
+
+
+def test_chapter_kinds_group_by_chapter(seeded: Path) -> None:
+    one = append_item(seeded, thread_id="g", round_id="1", kind="chapter.rename", target={"chapterId": "c1"}, payload={"chapterId": "c1", "title": "a"}, rationale="r", base={})
+    two = append_item(seeded, thread_id="g", round_id="2", kind="chapter.rename", target={"chapterId": "c1"}, payload={"chapterId": "c1", "title": "b"}, rationale="r", base={})
+    three = append_item(seeded, thread_id="g", round_id="3", kind="chapter.rename", target={"chapterId": "c2"}, payload={"chapterId": "c2", "title": "c"}, rationale="r", base={})
+    assert one["variantGroup"] == two["variantGroup"]
+    assert one["variantGroup"] != three["variantGroup"]

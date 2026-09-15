@@ -800,6 +800,11 @@ def test_chapter_location_rejects_incomplete_order_atomically(seeded: Path) -> N
     after = load_work(seeded)
     assert after["revision"] == before["revision"]
     assert [(c["id"], c["position"], c["volumeId"]) for c in after["chapters"]] == [(c["id"], c["position"], c["volumeId"]) for c in before["chapters"]]
+    for ordered in (["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"], ["c1", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"]):
+        before = load_work(seeded)
+        response = client.put("/chapters/c1/location", json={"volumeId": "v1", "orderedSiblingIds": ordered})
+        assert response.status_code == 422
+        assert load_work(seeded) == before
 
 
 def test_chapter_location_moves_across_volumes(seeded: Path) -> None:
