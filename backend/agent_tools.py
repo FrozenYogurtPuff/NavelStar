@@ -690,7 +690,7 @@ def check_draft(work: Mapping[str, Any], chapter_id: str, draft_text: str, at: s
     chapter = next((c for c in _items(work, "chapters") if str(c.get("id")) == chapter_id), None)
     if chapter is None:
         return {"issues": [], "chapter_id": chapter_id, "at": at}
-    effective_at = at if at is not None else chapter.get("timePointId", now_time_id)
+    effective_at = at if at is not None else (chapter.get("timePointId") or now_time_id)
     selected = set(card_ids or [])
     issues = []
     for card in _items(work, "concepts"):

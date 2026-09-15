@@ -164,6 +164,7 @@ def semantic_search_tool(ctx: RunContext[AgentDeps], query: str, chapter_ids: li
 
 
 def check_draft_tool(ctx: RunContext[AgentDeps], chapter_id: str, draft_text: str, at: str | None = None, card_ids: list[str] | None = None) -> dict[str, Any]:
+    """写作前检查草稿中的出场时间与称谓风险；只读，不修改作品。"""
     result = check_draft(ctx.deps.work, chapter_id, draft_text, at, card_ids, ctx.deps.now_time_id)
     return ctx.deps.call("check_draft", {"chapter_id": chapter_id, "draft_text": draft_text, "at": at, "card_ids": card_ids}, result)
 
