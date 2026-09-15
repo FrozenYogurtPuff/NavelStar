@@ -227,7 +227,7 @@ def append_item(
         elif kind == "materialAdd":
             group_target = {"title": " ".join(str(payload.get("title", "")).split())}
         elif kind == "materialEdit":
-            group_target = {"materialId": target.get("materialId")}
+            group_target = {"materialId": target.get("materialId"), "fields": target.get("fields", ())}
         group = _group(thread_id, kind, group_target)
         index = int(conn.execute(
             "SELECT COALESCE(MAX(variant_index),0)+1 FROM change_item WHERE variant_group=?", (group,)

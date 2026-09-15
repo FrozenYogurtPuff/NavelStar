@@ -1222,6 +1222,17 @@ describe("工具摘要 · propose_description_change 的前缀由反查决定", 
  * 一样的字。那正是当初把两个 `propose_*` 从 `NO_SENTENCE_ON_PURPOSE` 上拿掉的理由，
  * 所以这五个也一个都不许进那张表。
  */
+describe("工具摘要 · propose_material_edit 资料卡标题", () => {
+  it("印标题，查不到时退回 id，不出现对象或 null", () => {
+    for (const [id, expected] of [["m1", "唐代官制"], ["missing", "missing"]]) {
+      const summary = toolSummary("propose_material_edit", { id, body: "新正文", rationale: "改" }, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, null);
+      expect(summary).toContain(expected);
+      expect(summary).not.toContain("[object Object]");
+      expect(summary).not.toContain("null");
+    }
+  });
+});
+
 describe("工具摘要 · propose_time_point_add 印的是「加在哪儿」", () => {
   const propose = (extra: Record<string, unknown> = {}): string | null =>
     toolSummary(

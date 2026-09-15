@@ -1560,6 +1560,34 @@ def test_material_edit_proposal_captures_before_and_does_not_write(seeded: Path)
     assert item["payload"]["before"] == {"body": material.get("body", ""), "useWhen": material.get("useWhen", "")}
 
 
+def test_material_edit_payload_after_preserves_selected_fields_and_rejects_empty(seeded: Path) -> None:
+    material = load_work(seeded)["materials"][0]
+    cases = [({"body": "新正文"}, "新正文", None), ({"useWhen": "新提示"}, None, "新提示"), ({"body": "新正文", "useWhen": "新提示"}, "新正文", "新提示")]
+    for index, (expected, body, use_when) in enumerate(cases):
+        deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded), thread_id="after", round_id=f"r{index}")
+        result = agent_module.propose_material_edit_tool(cast(Any, SimpleNamespace(deps=deps)), material["id"], body=body, use_when=use_when, rationale="改")
+        assert result["item"]["payload"]["after"] == expected
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded), thread_id="after", round_id="empty")
+    result = agent_module.propose_material_edit_tool(cast(Any, SimpleNamespace(deps=deps)), material["id"], rationale="改")
+    assert result["error"] == "invalid_target"
+    assert len(list_items(seeded)) == 3
+
+
+def test_material_edit_variant_groups_include_changed_fields(seeded: Path) -> None:
+    work = load_work(seeded)
+    material = work["materials"][0]
+    def propose(round_id: str, body: str | None, use_when: str | None) -> str:
+        deps = agent_module.AgentDeps(work=work, now_time_id=None, focus={}, package=str(seeded), thread_id="fields", round_id=round_id)
+        return agent_module.propose_material_edit_tool(cast(Any, SimpleNamespace(deps=deps)), material["id"], body=body, use_when=use_when, rationale="改")["item"]["variantGroup"]
+    body_only = propose("b1", "正文", None)
+    use_only = propose("u1", None, "提示")
+    body_only_again = propose("b2", "正文2", None)
+    both = propose("both", "正文3", "提示3")
+    assert body_only != use_only
+    assert body_only == body_only_again
+    assert both != body_only
+
+
 def test_material_edit_application_and_invalid_shapes(seeded: Path) -> None:
     from backend.change_set import append_item
     created = append_item(seeded, thread_id="mat", round_id="r1", kind="materialEdit", target={"materialId": "m1"}, payload={"materialId": "m1", "after": {"body": "新"}}, rationale="r", base={})
@@ -1606,6 +1634,17 @@ def test_material_edit_missing_material_is_honest_and_does_not_append(seeded: Pa
     result = agent_module.propose_material_edit_tool(cast(Any, SimpleNamespace(deps=deps)), "missing", body="新", rationale="改")
     assert result["error"] == "invalid_target"
     assert list_items(seeded) == []
+
+
+def test_material_add_uses_one_minted_id_everywhere(seeded: Path, monkeypatch) -> None:
+    values = iter(("m-1", "m-2"))
+    monkeypatch.setattr(agent_tools_module, "_new_ulid", lambda: next(values))
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded), thread_id="add", round_id="r1")
+    first = agent_module.propose_material_add_tool(cast(Any, SimpleNamespace(deps=deps)), "标题", "正文", "提示", rationale="r")
+    item = first["item"]
+    assert item["target"]["materialId"] == item["payload"]["materialId"] == item["base"]["materialId"] == "m-1"
+    second = agent_module.propose_material_add_tool(cast(Any, SimpleNamespace(deps=deps)), "标题2", "正文", "提示", rationale="r")
+    assert second["item"]["payload"]["materialId"] == "m-2"
 
 
 def test_material_add_payload_is_persisted_without_writing_work(seeded: Path, monkeypatch) -> None:

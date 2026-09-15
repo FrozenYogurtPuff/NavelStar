@@ -924,7 +924,8 @@ def propose_material_edit(package: str, thread_id: str, round_id: str, id: str, 
         raise InvalidTarget(f"找不到资料卡「{id}」")
     before = {"body": material.get("body", ""), "useWhen": material.get("useWhen", material.get("use_when", ""))}
     after = {key: value for key, value in (("body", body), ("useWhen", use_when)) if value is not None}
-    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="materialEdit", target={"materialId": id}, payload={"materialId": id, "before": before, "after": after}, rationale=rationale, base={"materialId": id, "before": before})
+    fields = tuple(sorted(after))
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="materialEdit", target={"materialId": id, "fields": fields}, payload={"materialId": id, "before": before, "after": after}, rationale=rationale, base={"materialId": id, "before": before})
     return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
 
 
