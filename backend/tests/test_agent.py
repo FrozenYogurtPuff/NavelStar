@@ -1494,6 +1494,15 @@ def test_find_style_examples_filters_stale_changed_hits_by_viewpoint(monkeypatch
     assert "北衙" in result["hits"][0]["excerpt"]
 
 
+def test_writing_rule_proposal_rejects_blank_text(seeded: Path) -> None:
+    before = list_items(seeded)
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t1", focus={}, package=str(seeded), thread_id="wr", round_id="r")
+    for text in ("", "   "):
+        result = agent_module.propose_writing_rule_tool(cast(Any, SimpleNamespace(deps=deps)), text, "因为")
+        assert result["error"] == "invalid_target"
+    assert list_items(seeded) == before
+
+
 def test_writing_rule_proposal_stays_out_of_work_and_is_listed(seeded: Path) -> None:
     from backend.storage import load_work
     before = load_work(seeded)
@@ -1735,6 +1744,18 @@ def test_material_add_refuses_invalid_target_without_proposal(seeded: Path, titl
     assert load_work(seeded) == work
 
 
+def test_revert_rejects_item_changed_from_adopted_to_rejected(seeded: Path) -> None:
+    from backend.change_set import append_item, get_item
+    item = append_item(seeded, thread_id="wr", round_id="r", kind="writing.rule.add", target={"ruleId": "r", "text": "守则"}, payload={"ruleId": "r", "text": "守则"}, rationale="r", base={})
+    with TestClient(create_app(seeded)) as client:
+        assert client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": {"kind": "writingRuleAdd", "ruleId": "r", "text": "守则"}}).status_code == 200
+        assert client.patch(f"/change-items/{item['id']}/status", json={"status": "rejected"}).status_code == 200
+        response = client.post(f"/change-items/{item['id']}/revert")
+    assert response.status_code == 409
+    assert response.json()["error"] == "not_adopted"
+    assert get_item(seeded, item["id"])["status"] == "rejected"
+
+
 def test_material_add_variant_groups_normalize_title_and_separate_titles(seeded: Path) -> None:
     groups = []
     for index, title in enumerate((" 标题 一 ", "标题 一", "标题\t 一", "标题二")):
@@ -1753,11 +1774,23 @@ def address_check_work(request: pytest.FixtureRequest) -> dict[str, Any]:
     cheng: dict[str, Any] = {"id": "cheng", "title": "程录事", "aliases": [], "addressForms": [], "existsFrom": None, "existsUntil": None}
     return {"chapters": [{"id": "c3", "text": "正文"}], "concepts": [cheng, wu, shen] if request.param else [shen, wu, cheng]}
 
+def test_check_draft_default_at_prefers_chapter_pin(address_check_work: dict[str, Any]) -> None:
+    work = {**address_check_work, "timeNodes": [{"id": "t1", "kind": "point", "position": 0}, {"id": "t2", "kind": "point", "position": 1}], "chapters": [{"id": "c3", "timePointId": "t1", "text": ""}], "concepts": [{"id": "shen", "title": "沈砚", "aliases": [], "existsFrom": "t2", "existsUntil": None}]}
+    result = agent_tools_module.check_draft(work, "c3", "沈砚", at=None, now_time_id="t2")
+    assert any(issue["kind"] == "not_yet_present" for issue in result["issues"])
+
+
+def test_check_draft_not_yet_present_is_not_reported_at_entry_time(address_check_work: dict[str, Any]) -> None:
+    work = {**address_check_work, "concepts": [{**address_check_work["concepts"][0], "existsFrom": "t2"}]}
+    result = agent_tools_module.check_draft(work, "c3", "沈砚", at="t2")
+    assert all(issue["kind"] != "not_yet_present" for issue in result["issues"])
+
+
 @pytest.mark.parametrize(("draft", "reports"), [
     ("「大人。」值夜的伍长把灯笼又举高了一寸，「南市方向有火光……」", 0), ("「报。」沈砚把信收进袖里，「先报火班，再报我。」", 0),
     ("「沈砚。」值夜的伍长把灯笼又举高了一寸。", 1), ("伍长低声说：“沈砚，……”", 1), ("伍长说道：“沈砚，……”", 1), ("伍长问：“沈砚，要不要报？”", 1),
     ("沈砚说：“今天雨真大。”", 0), ("「大人。」伍长说：「南市方向有火光。」", 0), ("「沈砚。」伍长说：「南市方向有火光。」", 1), ("雨停了，伍长说：“沈砚，……”", 1), ("沈砚说：“伍长，今天雨真大。”", 0),
-    ("伍长对沈砚说：“沈砚，……”", 1), ("「沈砚。」伍长看了沈砚一眼。", 1), ("伍长说完就走了。程录事：“沈砚，快追。”", 0), ("「沈砚。」「伍长？」", 0), ("伍长说：“沈砚来了没有？”", 0), ("伍长看着沈砚，说：“沈砚，……”", 1), ("沈砚看着伍长，伍长低声说：“沈砚，……”", 1),
+    ("伍长对沈砚说：“沈砚，……”", 1), ("「沈砚。」伍长看了沈砚一眼。", 1), ("伍长说完就走了。程录事：“沈砚，快追。", 0), ("「沈砚。」「伍长？」", 0), ("伍长说：“沈砚来了没有？”", 0), ("伍长看着沈砚，说：“沈砚，……”", 1), ("沈砚看着伍长，伍长低声说：“沈砚，……”", 1),
 ])
 def test_check_draft_address_forms_follow_dialogue_rules(address_check_work: dict[str, Any], draft: str, reports: int) -> None:
     result = agent_tools_module.check_draft(address_check_work, "c3", draft, at="origin")

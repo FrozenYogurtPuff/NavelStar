@@ -931,8 +931,10 @@ def propose_material_edit(package: str, thread_id: str, round_id: str, id: str, 
 
 def propose_writing_rule(package: str, thread_id: str, round_id: str, text: str, rationale: str) -> dict[str, Any]:
     """提议新增写作守则，只写入变更清单，不修改作品。"""
-    rule_id = _new_ulid()
     normalized = " ".join(text.split())
+    if not normalized:
+        return {"error": "invalid_target", "reason": "守则正文不能为空"}
+    rule_id = _new_ulid()
     item = append_item(package, thread_id=thread_id, round_id=round_id, kind="writing.rule.add", target={"ruleId": rule_id, "text": normalized}, payload={"ruleId": rule_id, "text": text}, rationale=rationale, base={"exists": False, "ruleId": rule_id})
     return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
 
