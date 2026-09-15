@@ -15,7 +15,7 @@ from backend.change_set import _open as open_collab
 from backend.change_set import append_item
 from backend.history import list_versions
 from backend.plan import delete_plan_node
-from backend.storage import connect, load_work, seed_package
+from backend.storage import connect, create_package, load_work, sample_seed, seed_package
 from backend.timeline import delete_time_node
 from backend.tombstone import get, restore, validate
 
@@ -776,3 +776,24 @@ def test_patch_remove_application_rejects_bad_tombstone(seeded: Path, case: str)
     assert response.json()['error'] == 'bad_application'
     with open_collab(seeded) as conn:
         assert conn.execute('SELECT status FROM change_item WHERE id=?', (item['id'],)).fetchone()['status'] == 'pending'
+
+
+def test_old_generation_blocks_restore_removed_and_revert(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "works"; root.mkdir()
+    one, two = root / "one.navelstar", root / "two.navelstar"
+    create_package(one, sample_seed()); create_package(two, sample_seed())
+    monkeypatch.setenv("NAVELSTAR_WORKS_HOME", str(root))
+    app = create_app(one); client = TestClient(app)
+    deleted = delete_time_node(one, "t1", tombstone=True)
+    item_id = _adopt_for_restore(one, "timePointRemove", "t1", str(deleted["tombstoneId"]))
+    generation = client.get("/work").headers["X-NavelStar-Package-Generation"]
+    assert client.post("/packages/select", json={"name":"two.navelstar"}).status_code == 200
+    before_one, before_two = load_work(one), load_work(two)
+    headers = {"X-NavelStar-Package-Generation": generation}
+    response = client.post(f"/change-items/{item_id}/restore-removed", headers=headers)
+    assert response.status_code == 409 and response.json()["error"] == "package_switched"
+    assert load_work(one) == before_one and load_work(two) == before_two
+    with open_collab(one) as conn:
+        assert conn.execute("SELECT status FROM change_item WHERE id=?", (item_id,)).fetchone()["status"] == "adopted"
+    revert = client.post(f"/change-items/{item_id}/revert", headers=headers)
+    assert revert.status_code == 409 and revert.json()["error"] == "package_switched"
