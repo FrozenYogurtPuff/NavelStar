@@ -987,6 +987,7 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
             "id": "rel1", "rationale": "r",
         }),
         "propose_writing_rule": (agent_module.propose_writing_rule_tool, {"text": "守则", "rationale": "r"}),
+        "propose_material_edit": (agent_module.propose_material_edit_tool, {"id": "m1", "body": "改", "use_when": None, "rationale": "r"}),
     }
 
 
@@ -1022,7 +1023,7 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
         assert len(deps.tool_calls) == 1
         recorded.append(deps.tool_calls[0]["name"])
 
-    assert len(recorded) == 27
+    assert len(recorded) == 28
     assert sorted(observed["registered"]) == sorted(recorded), (
         f"模型看见的是 {observed['registered']}，落表的是 {recorded}；prd.md §3 按这二十个名字写死了摘要句式"
     )
@@ -1314,7 +1315,7 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     assert "伪造历史" not in rendered and "伪造工具返回" not in rendered
     assert "真实提问" in rendered and "作者确认清单：原样中文" in rendered
     tools = observed["tools"]
-    assert isinstance(tools, list) and len(tools) == 27
+    assert isinstance(tools, list) and len(tools) == 28
     assert {tool.name for tool in tools} >= {
         "propose_text_change", "propose_description_change",
     }
@@ -1519,3 +1520,43 @@ def test_identical_writing_rule_text_shares_variant_group(seeded: Path) -> None:
     items = list_items(seeded)
     assert len(items) == 2
     assert items[0]["variantGroup"] == items[1]["variantGroup"]
+
+
+def test_material_edit_proposal_captures_before_and_does_not_write(seeded: Path) -> None:
+    work = load_work(seeded)
+    material = work["materials"][0]
+    deps = agent_module.AgentDeps(work=work, now_time_id=None, focus={}, package=str(seeded), thread_id="mat", round_id="r1")
+    result = agent_module.propose_material_edit_tool(cast(Any, SimpleNamespace(deps=deps)), material["id"], body="新正文", rationale="改")
+    assert load_work(seeded) == work
+    item = result["item"]
+    assert item["kind"] == "materialEdit"
+    assert item["payload"]["before"]["body"] == material.get("body", "")
+
+
+def test_material_edit_application_and_invalid_shapes(seeded: Path) -> None:
+    from backend.change_set import append_item
+    created = append_item(seeded, thread_id="mat", round_id="r1", kind="materialEdit", target={"materialId": "m1"}, payload={}, rationale="r", base={})
+    client = TestClient(create_app(seeded))
+    valid = {"kind": "materialEdit", "materialId": "m1", "before": {"body": "旧"}, "after": {"body": "新"}}
+    assert client.patch(f"/change-items/{created['id']}/status", json={"status": "adopted", "application": valid}).status_code == 200
+    created2 = append_item(seeded, thread_id="mat", round_id="r2", kind="materialEdit", target={"materialId": "m1"}, payload={}, rationale="r", base={})
+    for bad in [{**valid, "before": {"body": None}}, {**valid, "before": {"body": "旧", "extra": "x"}}]:
+        response = client.patch(f"/change-items/{created2['id']}/status", json={"status": "adopted", "application": bad})
+        assert response.status_code == 422
+
+
+def test_material_edit_same_material_shares_variant_group(seeded: Path) -> None:
+    work = load_work(seeded)
+    material = work["materials"][0]
+    for round_id, body in (("r1", "甲"), ("r2", "乙")):
+        deps = agent_module.AgentDeps(work=work, now_time_id=None, focus={}, package=str(seeded), thread_id="mat", round_id=round_id)
+        agent_module.propose_material_edit_tool(cast(Any, SimpleNamespace(deps=deps)), material["id"], body=body, rationale="改")
+    items = list_items(seeded)
+    assert items[-1]["variantGroup"] == items[-2]["variantGroup"]
+
+
+def test_material_edit_missing_material_is_honest_and_does_not_append(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded), thread_id="mat", round_id="r1")
+    result = agent_module.propose_material_edit_tool(cast(Any, SimpleNamespace(deps=deps)), "missing", body="新", rationale="改")
+    assert result["error"] == "invalid_target"
+    assert list_items(seeded) == []

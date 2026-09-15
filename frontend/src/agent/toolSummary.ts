@@ -173,6 +173,13 @@ export function toolSummary(
       );
     case "propose_writing_rule":
       return typeof args.text === "string" && args.text ? `提议把「${args.text.slice(0, 12)}」加进写作守则` : "提议加写作守则";
+    case "propose_material_edit": {
+      const id = typeof args.id === "string" ? args.id : "资料卡";
+      const label = typeof args.id === "string" ? lookupCardLabel(args.id) : "资料卡";
+      const fields = [typeof args.body === "string" ? `正文「${args.body.slice(0, 8)}」` : "", typeof args.use_when === "string" ? `使用提示「${args.use_when.slice(0, 8)}」` : ""].filter(Boolean).join("、") || "内容";
+      const rationale = typeof args.rationale === "string" ? ` · 理由「${args.rationale.slice(0, 12)}」` : "";
+      return `提议改资料卡 · ${label}（${id}） · ${fields}${rationale}`;
+    }
     case "propose_text_change":
       return proposeTextChangeSummary(args, lookupChapterName);
     case "propose_description_change":

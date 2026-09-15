@@ -879,6 +879,19 @@ def read_material(
             "time_behavior": "不随时间变化"}
 
 
+def propose_material_edit(package: str, thread_id: str, round_id: str, id: str, body: str | None, use_when: str | None, rationale: str) -> dict[str, Any]:
+    if body is None and use_when is None:
+        raise InvalidTarget("至少要改正文或使用提示")
+    work = load_work(package)
+    material = next((item for item in _items(work, "materials") if item.get("id") == id), None)
+    if material is None:
+        raise InvalidTarget(f"找不到资料卡「{id}」")
+    before = {"body": material.get("body", ""), "useWhen": material.get("useWhen", material.get("use_when", ""))}
+    after = {key: value for key, value in (("body", body), ("useWhen", use_when)) if value is not None}
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="materialEdit", target={"materialId": id}, payload={"materialId": id, "before": before, "after": after}, rationale=rationale, base={"materialId": id, "before": before})
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
 def propose_writing_rule(package: str, thread_id: str, round_id: str, text: str, rationale: str) -> dict[str, Any]:
     """提议新增写作守则，只写入变更清单，不修改作品。"""
     rule_id = _new_ulid()

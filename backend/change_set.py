@@ -210,6 +210,8 @@ def append_item(
         group_target = target
         if kind == "writing_rule_add":
             group_target = {"text": " ".join(str(payload.get("text", "")).split())}
+        elif kind == "materialEdit":
+            group_target = {"materialId": target.get("materialId")}
         group = _group(thread_id, kind, group_target)
         index = int(conn.execute(
             "SELECT COALESCE(MAX(variant_index),0)+1 FROM change_item WHERE variant_group=?", (group,)
@@ -298,8 +300,24 @@ def get_item(package: str | Path, item_id: str) -> dict[str, Any] | None:
 def update_status(package: str | Path, item_id: str, status: str, application: Mapping[str, Any] | None = None) -> dict[str, Any]:
     if status not in STATUSES:
         raise ValueError("invalid change item status")
-    if status == "adopted" and application is not None and (set(application) != {"kind", "ruleId", "text"} or application.get("kind") != "writing_rule_add" or not isinstance(application.get("ruleId"), str) or not isinstance(application.get("text"), str) or not application["text"].strip()):
-        raise ValueError("bad_application")
+    if status == "adopted" and application is not None:
+        valid = (
+            (set(application) == {"kind", "ruleId", "text"}
+             and application.get("kind") == "writing_rule_add"
+             and isinstance(application.get("ruleId"), str)
+             and isinstance(application.get("text"), str)
+             and bool(application["text"].strip()))
+            or (set(application) == {"kind", "materialId", "before", "after"}
+                and application.get("kind") == "materialEdit"
+                and isinstance(application.get("materialId"), str)
+                and isinstance(application.get("before"), dict)
+                and isinstance(application.get("after"), dict)
+                and set(application["before"]).issubset({"body", "useWhen"})
+                and set(application["after"]).issubset({"body", "useWhen"})
+                and all(isinstance(value, str) for side in (application["before"], application["after"]) for value in side.values()))
+        )
+        if not valid:
+            raise ValueError("bad_application")
     conn = _open(package)
     try:
         row = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()

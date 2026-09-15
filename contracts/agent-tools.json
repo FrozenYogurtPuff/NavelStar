@@ -130,5 +130,11 @@
   "propose_writing_rule": [
     "text",
     "rationale"
+  ],
+  "propose_material_edit": [
+    "id",
+    "body",
+    "use_when",
+    "rationale"
   ]
 }

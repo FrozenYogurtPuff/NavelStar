@@ -14,6 +14,7 @@ from .agent_tools import (
     _paragraphs,
     check_draft,
     propose_description_change,
+    propose_material_edit,
     propose_plan_node_add,
     propose_plan_node_move,
     propose_plan_node_remove,
@@ -104,6 +105,7 @@ def _register_tools(target: Any) -> None:
     target.tool(find_style_examples_tool, name="find_style_examples")
     target.tool(propose_text_change_tool, name="propose_text_change")
     target.tool(propose_writing_rule_tool, name="propose_writing_rule")
+    target.tool(propose_material_edit_tool, name="propose_material_edit")
     target.tool(propose_description_change_tool, name="propose_description_change")
     for tool, name in ((propose_time_point_add_tool, "propose_time_point_add"), (propose_time_point_move_tool, "propose_time_point_move"), (propose_time_point_rename_tool, "propose_time_point_rename"), (propose_time_point_remove_tool, "propose_time_point_remove"), (propose_card_existence_tool, "propose_card_existence"), (propose_plan_node_add_tool, "propose_plan_node_add"), (propose_plan_node_remove_tool, "propose_plan_node_remove"), (propose_plan_node_move_tool, "propose_plan_node_move"), (propose_relation_add_tool, "propose_relation_add"), (propose_relation_remove_tool, "propose_relation_remove")):
         target.tool(tool, name=name)
@@ -321,6 +323,16 @@ def propose_writing_rule_tool(ctx: RunContext[AgentDeps], text: str, rationale: 
     """提议新增全书写作守则；只写入变更清单，不修改作品。"""
     args = {"text": text, "rationale": rationale}
     return ctx.deps.call("propose_writing_rule", args, propose_writing_rule(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, text, rationale))
+
+
+def propose_material_edit_tool(ctx: RunContext[AgentDeps], id: str, body: str | None = None, use_when: str | None = None, rationale: str = "") -> dict[str, Any]:
+    """提议修改资料卡正文或使用提示；只写入变更清单，不修改作品。"""
+    args = {"id": id, "body": body, "use_when": use_when, "rationale": rationale}
+    try:
+        result = propose_material_edit(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, body, use_when, rationale)
+    except InvalidTarget as exc:
+        result = {"error": "invalid_target", "message": str(exc)}
+    return ctx.deps.call("propose_material_edit", args, result)
 
 
 def propose_text_change_tool(
