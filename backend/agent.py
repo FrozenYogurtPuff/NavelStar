@@ -117,8 +117,8 @@ def semantic_search_tool(ctx: RunContext[AgentDeps], query: str, chapter_ids: li
     result = asyncio.run(semantic_search(ctx.deps.package, query, max(1, min(limit, 20))))
     semantic_hits = result.get("hits", [])
     stale = bool(result.get("stale"))
-    if result.get("available") and semantic_hits and not stale:
-        mode, reason = "semantic", "使用新鲜的语义索引"
+    if result.get("available") and not stale:
+        mode, reason = "semantic", ("没有和这句话意思相近的内容" if not semantic_hits else "使用新鲜的语义索引")
     elif result.get("available") and semantic_hits and stale:
         mode, reason = "stale", "索引过期，以下结果来自旧索引；不许当成最近改动的完整结果"
     else:
@@ -198,6 +198,7 @@ def find_style_examples_tool(ctx: RunContext[AgentDeps], query: str, viewpoint_c
     """只返回正文段落；设定卡视角筛选不足时少给，不拿设定说明凑数。"""
     result = asyncio.run(semantic_search(ctx.deps.package, query, max(1, min(limit, 3))))
     mode = "stale" if result.get("stale") and result.get("available") else ("semantic" if result.get("available") else "unavailable")
+    semantic_reason = "没有和这句话意思相近的内容" if mode == "semantic" and not result.get("hits") else None
     hits: list[dict[str, Any]] = []
     cards = {str(c.get("id")): c for c in ctx.deps.work.get("concepts", [])}
     card = cards.get(str(viewpoint_card_id)) if viewpoint_card_id else None
@@ -219,7 +220,7 @@ def find_style_examples_tool(ctx: RunContext[AgentDeps], query: str, viewpoint_c
         hits.append({"chapter_id": str(hit["id"]), "paragraph_start": paragraph_index, "paragraph_end": paragraph_index + 1, "score": hit.get("score"), "excerpt": paragraphs[paragraph_index]})
     if mode == "unavailable":
         hits = []
-    output = {"found": bool(hits), "mode": mode, "hits": hits[:limit], "reason": result.get("reason") or ("按意思搜索不可用" if mode == "unavailable" else "使用语义索引")}
+    output = {"found": bool(hits), "mode": mode, "hits": hits[:limit], "reason": semantic_reason or result.get("reason") or ("按意思搜索不可用" if mode == "unavailable" else "使用语义索引")}
     return ctx.deps.call("find_style_examples", {"query": query, "viewpoint_card_id": viewpoint_card_id, "limit": limit}, output)
 
 
