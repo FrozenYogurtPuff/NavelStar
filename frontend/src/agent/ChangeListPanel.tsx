@@ -137,6 +137,13 @@ export type ChangeListPanelProps = {
    */
   activity: number;
   /**
+   * 作者刚做了一个决定，**而且记上了**（状态那条 PATCH 回来是好的）：应用落定、放弃；一起采纳走的每一步各算一次
+   * （每一步走的都是同一条采纳通路）。BU-F 起撤回成功也算。不传 = 没人在听。
+   *
+   * 导航条的琥珀点靠它重读（B4，D25）：没记上就不喊——喊了，导航条重读回来的还是 `pending`，白读一趟。
+   */
+  onDecision?: () => void;
+  /**
    * 只画这一条。不传 = 画整份清单（「变更清单」那一格的老样子，一个字没变）。
    *
    * 作者 2026-09-09 实测提的第 12 条：「当工具使用了 propose* 后，直接在下方渲染卡片
@@ -1117,6 +1124,7 @@ export function ChangeListPanel({
   preview,
   activity,
   onlyItemId,
+  onDecision,
 }: ChangeListPanelProps) {
   const [sets, setSets] = useState<ChangeSetView[] | null>(null);
   const [itemsBySet, setItemsBySet] = useState<Record<string, ChangeItemView[]>>({});
@@ -1381,6 +1389,7 @@ export function ChangeListPanel({
       const patched = await setChangeItemStatus(awaiting.itemId, "adopted");
       if (!patched.ok) setFailure(patched.failure.detail);
       await reload();
+      if (patched.ok) onDecision?.();
       // 状态没记上也算没走成：作品是改了，可这一条还挂在 `pending`，链再往下走
       // 只会把这一处越描越花。停在这里，作者手上的东西是可解释的。
       finish(patched.ok);
@@ -1392,6 +1401,7 @@ export function ChangeListPanel({
       const patched = await setChangeItemStatus(item.id, "rejected");
       if (!patched.ok) setFailure(patched.failure.detail);
       await reload();
+      if (patched.ok) onDecision?.();
     })();
   };
 

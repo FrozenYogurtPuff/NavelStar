@@ -206,6 +206,8 @@ function mount(
      * 没动**。这一支记的是 `seen.refused`，不是 `seen.applied`。
      */
     applyRefused?: boolean;
+    /** 作者做了决定且记上了（导航条的琥珀点靠它重读，B4 / D25）。 */
+    onDecision?: () => void;
   } = {},
 ) {
   const seen: Harness = {
@@ -240,6 +242,7 @@ function mount(
         onAskAgain={(text) => seen.asked.push(text)}
         preview={preview}
         activity={activity}
+        onDecision={options.onDecision}
       />
     );
   };
@@ -2572,5 +2575,74 @@ describe("面板 · 「前→后」照原型 D 画", () => {
     fireEvent.click(screen.getByRole("button", { name: "放弃" }));
     await waitFor(() => expect(within(row()).getByText("已放弃")).toBeInTheDocument());
     expect(within(row()).queryByText("待你处理")).toBeNull();
+  });
+});
+
+/**
+ * 做了决定报一声（B4，D25）：导航条的琥珀点靠它重读。**只在决定真的记上了之后喊**——状态那条 PATCH 回来是好的；
+ * 按下去那一刻不喊，写进作品了但状态没记上也不喊。
+ */
+describe("面板 · 做了决定报一声", () => {
+  const CHAPTER = "开头甲乙丙结尾。";
+  const one = (id: string) =>
+    item({
+      id,
+      base: { exists: true, chapter_id: "c1", text: CHAPTER },
+      target: { chapter_id: "c1", anchor: "甲乙丙" },
+      payload: { text: "丁戊己" },
+    });
+
+  it("放弃记上了就喊一次", async () => {
+    stub([one("d-discard")]);
+    const onDecision = vi.fn();
+    mount({ c1: CHAPTER }, "idle", { onDecision });
+
+    fireEvent.click(await screen.findByRole("button", { name: "放弃" }));
+    await waitFor(() => expect(onDecision).toHaveBeenCalledTimes(1));
+  });
+
+  it("应用：写进作品、存上、状态记上之后才喊一次；按下去那一刻不喊", async () => {
+    stub([one("d-adopt")]);
+    const onDecision = vi.fn();
+    const { seen, setSaveStatus } = mount({ c1: CHAPTER }, "idle", { onDecision });
+
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    await waitFor(() => expect(seen.applied).toHaveLength(1));
+    expect(onDecision).not.toHaveBeenCalled();
+
+    setSaveStatus("saving");
+    setSaveStatus("saved");
+    expect(await screen.findByText("已采纳")).toBeTruthy();
+    await waitFor(() => expect(onDecision).toHaveBeenCalledTimes(1));
+  });
+
+  it("状态没记上（那条 PATCH 失败）就不喊", async () => {
+    stub([one("d-fail")]);
+    const inner = vi.mocked(fetch);
+    let patched = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input instanceof Request ? input.url : input);
+        if (url.includes("/change-items/") && url.endsWith("/status")) {
+          patched += 1;
+          return new Response(JSON.stringify({ error: "boom", detail: "写不进去" }), {
+            status: 500,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return inner(input, init);
+      }),
+    );
+    const onDecision = vi.fn();
+    mount({ c1: CHAPTER }, "idle", { onDecision });
+
+    fireEvent.click(await screen.findByRole("button", { name: "放弃" }));
+    await waitFor(() => expect(patched).toBe(1));
+    // 失败那一支之后还有一次重读；等它走完再看。
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(onDecision).not.toHaveBeenCalled();
   });
 });

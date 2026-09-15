@@ -1347,6 +1347,125 @@ describe("每一轮顶上的号与时间", () => {
   });
 });
 
+/**
+ * 快速跳转导航条的挂载与数据（B4，design §5.3、§5.4；D18、D25）。长相和键盘在 `JumpRail.test.tsx`，落点在
+ * `roundTracking.test.ts`；这里只问这一格接得对不对：几轮才挂、历史开着不挂、提议状态从服务端读、版本涨了重读。
+ */
+describe("快速跳转导航条接进来", () => {
+  /** 库里的 n 轮。`proposal` 给了就在第一轮里记一条提议（id 是它）。 */
+  function storedRounds(count: number, proposal?: string) {
+    return Array.from({ length: count }, (_, index) => ({
+      id: `r-${index}`,
+      userMessage: `第 ${index + 1} 次问的`,
+      contextText: "清单",
+      toolCalls:
+        index === 0 && proposal !== undefined
+          ? [
+              {
+                name: "propose_text_change",
+                args: { chapter_id: "c3" },
+                result: { message: "已记入清单第 1 条", item: { id: proposal, status: "pending" } },
+              },
+            ]
+          : [],
+      assistantText: `第 ${index + 1} 次的回答`,
+    }));
+  }
+
+  const rail = () => screen.queryByRole("listbox", { name: "快速跳转" });
+
+  it("两轮才挂；一轮不挂（D18）", async () => {
+    stubBackend({ stored: () => json(200, { rounds: storedRounds(2) }) });
+    const view = renderThread();
+    await waitFor(() => expect(screen.getByText("第 2 次问的")).toBeInTheDocument());
+    expect(rail()).not.toBeNull();
+    expect(within(rail() as HTMLElement).getAllByRole("option")).toHaveLength(2);
+    view.unmount();
+
+    stubBackend({ stored: () => json(200, { rounds: storedRounds(1) }) });
+    renderThread();
+    await waitFor(() => expect(screen.getByText("第 1 次问的")).toBeInTheDocument());
+    expect(rail()).toBeNull();
+  });
+
+  it("历史开着（对话那一片藏着）不挂；「协作」折着（对话那一片卸了）也不挂", async () => {
+    stubBackend({ stored: () => json(200, { rounds: storedRounds(3) }) });
+    const view = renderThread({ transcriptHidden: true });
+    await waitFor(() => expect(screen.getByText("第 3 次问的", { exact: true })).toBeInTheDocument());
+    // 藏着也不许挂（D18）：挂着只是看不见的话，它照样在听滚动、在读提议状态。按 role 找默认跳过 `hidden`
+    // 里的东西，所以这里把藏着的也算上，不然「挂着但藏起来」和「没挂」在这条测试里分不出来。
+    expect(screen.queryByRole("listbox", { name: "快速跳转", hidden: true })).toBeNull();
+    view.unmount();
+
+    stubBackend({ stored: () => json(200, { rounds: storedRounds(3) }) });
+    renderThread({ transcriptMounted: false });
+    await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
+    expect(rail()).toBeNull();
+  });
+
+  it("琥珀点照服务端的条目状态画；`proposalVersion` 涨了就重读，作者采纳之后点跟着灭", async () => {
+    const calls = stubBackend({ stored: () => json(200, { rounds: storedRounds(2, "item-9") }) });
+    // 变更集与条目：由这条测试随时改那一条的状态。
+    const state = { status: "pending" };
+    const inner = vi.mocked(fetch);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input instanceof Request ? input.url : input);
+        if (url.includes("/items")) {
+          calls.push({ url, init });
+          return json(200, [
+            {
+              id: "item-9",
+              setId: "s1",
+              position: 0,
+              kind: "text.replace",
+              target: { chapter_id: "c3", anchor: "雨停了" },
+              payload: { text: "雨没有停" },
+              rationale: "",
+              base: { exists: true, chapter_id: "c3", text: "雨停了" },
+              variantGroup: "g1",
+              variantIndex: 1,
+              editedByAuthor: false,
+              status: state.status,
+            },
+          ]);
+        }
+        if (url.includes("/change-sets")) {
+          calls.push({ url, init });
+          return json(200, [
+            { id: "s1", threadId: threadIdForFocus(FOCUS), roundId: "r-0", createdAt: "2026-09-15T00:00:00Z", status: "pending" },
+          ]);
+        }
+        return inner(input, init);
+      }),
+    );
+    const view = renderThread({ proposalVersion: 0 });
+    const dot = () => within(rail() as HTMLElement).getAllByRole("option")[0].querySelector("[data-pending-dot]");
+    await waitFor(() => expect(dot()).not.toBeNull());
+
+    state.status = "adopted";
+    const readsBefore = calls.filter((call) => call.url.includes("/items")).length;
+    view.rerender(
+      <CollabThread
+        focus={FOCUS}
+        threadId={threadIdForFocus(FOCUS)}
+        contextText={"【正在参考】\n- 设定卡 · 沈砚"}
+        nowTimeId="t3"
+        lookupChapterName={lookupChapterName}
+        lookupTimePointTitle={lookupTimePointTitle}
+        lookupCardLabel={lookupCardLabel}
+        lookupBeatTitle={lookupBeatTitle}
+        lookupPlanNodeDescendantCount={lookupPlanNodeDescendantCount}
+        onFlushWrites={view.onFlushWrites}
+        proposalVersion={1}
+      />,
+    );
+    await waitFor(() => expect(dot()).toBeNull());
+    expect(calls.filter((call) => call.url.includes("/items")).length).toBeGreaterThan(readsBefore);
+  });
+});
+
 describe("没配模型时优雅停用", () => {
   it("停用对话区并说清楚现在该去哪儿配", async () => {
     stubBackend({

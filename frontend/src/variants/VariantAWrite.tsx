@@ -1841,6 +1841,11 @@ function CollabTab({
          */
         onCollabActivity={session.noteCollabActivity}
         /*
+         * 导航条读提议状态的重读时机（B4，D25）：agent 刚有动静（上面那根线）或作者刚在卡上做了决定（下面
+         * `ChangeListTab` 的 `onDecision`），两个数加起来一涨就重读。
+         */
+        proposalVersion={session.collabActivity + session.changeDecisionCount}
+        /*
          * 作者实测第 12 条：「当工具使用了 propose* 后，直接在下方渲染卡片显示
          * 变更清单」。画的人是这里，不是 `CollabThread`——那张卡就是**这一格
          * 下面那个 `ChangeListTab`**，一个字都没另画（作者原话「复用现成的卡片
@@ -2319,6 +2324,7 @@ function ChangeListTab({ onlyItemId }: ChangeListTabProps) {
        * 时刻可以听——不必每三秒赌一次。
        */
       activity={session.collabActivity}
+      onDecision={session.noteChangeDecision}
     />
   );
 }

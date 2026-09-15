@@ -161,6 +161,11 @@ cp "${XDG_CONFIG_HOME:-$HOME/.config}/navelstar/settings.json" "$SC/config/"  # 
 
 - `npm run verify` 绿、后端测试绿；`grep -rn "prototypes/collab-history" frontend/src --include="*.ts" --include="*.tsx"` 只剩原型与 `App.tsx` 路由。
 - 前端先在副本环境照 `prd.md`「验收」逐条过，附截图；再交 CONTROL 请作者在 5174 → 8000 上验收（撤回一项提醒作者先存一个历史版本或在副本上试，由 CONTROL 转告）。
+- **B4 留下、必须在可见窗口里看**（B4 自查时标签页在后台：`visibilityState=hidden`、没有渲染帧，这四项量不到，只有单测与变异守着——CONTROL 2026-09-15 定）：
+  1. 导航条横线的间距与竖向居中（轨道高度靠 `ResizeObserver` 量，后台不回调）。
+  2. 点横线跳过去，卡片顶端落在侧栏可视区顶端下方 10px。
+  3. 最后几轮滚不到顶时，跳过去之后「当前」仍是跳去的那一轮。
+  4. 后台标签页里点了跳转，切回前台后落点被校正到位（`visibilitychange` / `scrollend`）。
 
 ### B7 · 删原型
 

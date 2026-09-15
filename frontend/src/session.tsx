@@ -200,6 +200,14 @@ export type Session = {
    */
   collabActivity: number;
   /**
+   * 作者对一条提议做了决定的次数：应用落定、放弃落定、一起采纳的每一步（BU-F 起撤回也算）。和 `collabActivity`
+   * 同一个形状、同一条理由——单调计数，收话那一头只认「涨了」。
+   *
+   * 导航条的琥珀点靠它重读（B4，D25）：作者在卡上点了应用，那一轮的点要跟着灭，而这件事协作那一侧的活动计数一次
+   * 都不会报——那一侧只报 agent 的动静。
+   */
+  changeDecisionCount: number;
+  /**
    * 这一章此刻正在说哪一条对话（作者 2026-09-12：「一章可有多条，手动开新的」）。
    *
    * 住在这一层的理由、为什么一枚钉子只管一次到访，写在 `agent/activeThread.ts` 头上。
@@ -336,6 +344,8 @@ export type Session = {
    * 知道。谁在听、听到了做什么，是听的那一头自己的事。
    */
   noteCollabActivity: () => void;
+  /** 作者刚对一条提议做了决定（决定已经记上）。见 `changeDecisionCount`。 */
+  noteChangeDecision: () => void;
   /**
    * 引用条的 ×（`"dismiss"`）或者点引用条（`"reveal"`）。`"dismiss"` 当场把会话上这一份选区
    * 清掉——引用条三页都挂，而正文只在创作页上；创作页再照现成那条路把正文里的原生选区也清掉。
@@ -1099,6 +1109,7 @@ function SessionState({
   const [pendingAsk, setPendingAsk] = useState<PendingAskTarget | null>(null);
   const pendingAskSequenceRef = useRef(0);
   const [collabActivity, setCollabActivity] = useState(0);
+  const [changeDecisionCount, setChangeDecisionCount] = useState(0);
   const [threadPin, setThreadPin] = useState<ThreadPin | null>(null);
   const [collabRevealToken, setCollabRevealToken] = useState(0);
   // 这三个要身份稳定：`useResolveThreadPin` 把 `pinThreadIfUnpinned` 写在依赖里，身份一换
@@ -3843,6 +3854,7 @@ function SessionState({
       changePreview,
       pendingAsk,
       collabActivity,
+      changeDecisionCount,
       threadPin,
       collabRevealToken,
       selectionRequest,
@@ -3977,6 +3989,7 @@ function SessionState({
       },
       clearPendingAsk: () => setPendingAsk(null),
       noteCollabActivity: () => setCollabActivity((seen) => seen + 1),
+      noteChangeDecision: () => setChangeDecisionCount((seen) => seen + 1),
       requestSelection,
       pinThread,
       pinThreadIfUnpinned,
@@ -4358,6 +4371,7 @@ function SessionState({
       changePreview,
       pendingAsk,
       collabActivity,
+      changeDecisionCount,
       threadPin,
       collabRevealToken,
       selectionRequest,

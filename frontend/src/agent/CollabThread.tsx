@@ -16,8 +16,10 @@ import { LeaveBlockedNotice } from "../packages/LeaveNotice";
 import { SettingsModal } from "../settings/SettingsModal";
 import { useModelSettings } from "../settings/store";
 import { Glyph } from "../ui";
-import { CollabRound, type RoundLookups } from "./CollabRound";
+import { CollabRound, processSteps, type RoundLookups } from "./CollabRound";
+import { railResultLine, roundOutcome } from "./collabOutcome";
 import type { ChatFailure } from "./errors";
+import { JumpRail, useRoundJumps, type RailRound } from "./JumpRail";
 import { type AgentFocus } from "./focus";
 import {
   buildRounds,
@@ -32,6 +34,7 @@ import {
   type LookupPlanNodeDescendantCount,
   type LookupTimePointTitle,
 } from "./toolSummary";
+import { useThreadProposals } from "./useThreadProposals";
 import {
   AGENT_CHAT_URL,
   loadStoredThread,
@@ -202,6 +205,11 @@ export type CollabThreadProps = {
    */
   onCollabActivity?: () => void;
   /**
+   * 提议状态该重读的时刻（B4，D25）：外面把「协作活动计数 + 做了决定的计数」加起来传进来，涨了导航条就重读一遍
+   * 这一条的提议状态（琥珀点、小卡上的结果行）。不传 = 0，只在挂载时读一次。
+   */
+  proposalVersion?: number;
+  /**
    * 一次 `propose_*` 调用记下的那一条，长什么样。不传 = 不画（历史那一格就不传）。
    *
    * 作者 2026-09-09 实测提的第 12 条：「当工具使用了 propose* 后，直接在下方渲染卡片
@@ -302,6 +310,7 @@ function PinnedThread({
   pendingAsk = null,
   onPendingAskSent,
   onCollabActivity,
+  proposalVersion = 0,
   renderProposedItem,
   transcriptHidden = false,
   transcriptMounted = true,
@@ -666,6 +675,37 @@ function PinnedThread({
     lookupPlanNodeDescendantCount,
   };
 
+  /*
+   * 快速跳转导航条（B4，design §5；D17–D19、D25、D26）。只在对话那一片摊着、历史没开、至少两轮时挂（D18）：「协作」
+   * 折着的时候对话那一片是卸掉的，历史开着的时候是藏着的——那时它量的是一片看不见的东西。
+   */
+  const railShown = transcriptMounted && !transcriptHidden && rounds.length >= 2;
+  const proposedIds = rounds.map((round) =>
+    round.tools.flatMap((tool) => (tool.proposedItemId === null ? [] : [tool.proposedItemId])),
+  );
+  const statuses = useThreadProposals(
+    threadId,
+    proposalVersion,
+    railShown && proposedIds.some((ids) => ids.length > 0),
+  );
+  const railRounds: RailRound[] = rounds.map((round, index) => {
+    const failed = index === rounds.length - 1 && roundFailure !== null;
+    const outcome = roundOutcome(proposedIds[index], (itemId) => statuses?.get(itemId));
+    return {
+      ordinal: index + 1,
+      createdAt: round.createdAt,
+      question: round.question,
+      result: railResultLine(outcome, failed),
+      steps: processSteps(round.segments).length,
+      pending: outcome.pending > 0,
+      failed,
+    };
+  });
+  const roundListRef = useRef<HTMLDivElement>(null);
+  const jumps = useRoundJumps(roundListRef, railShown);
+  /** 小卡上点「过程 · N 步」：跳过去并切到「过程」。一次点击一个新令牌，同一轮连点两次也切得动。 */
+  const [processRequest, setProcessRequest] = useState<{ index: number; token: number } | null>(null);
+
   /** 正文那一列给输入框留的位置。`null` 就是这一页没有，照旧画在原地。 */
   const composerSlot = useComposerSlot();
   /**
@@ -726,7 +766,8 @@ function PinnedThread({
                    规矩不变，换的只是字。 */
                 <p className="text-[13px] leading-5 text-[#a0958a]">当前无协作记录</p>
               )}
-            <div className="space-y-3">
+            <div className="flex items-start gap-1">
+              <div ref={roundListRef} className="min-w-0 flex-1 space-y-3">
               {rounds.map((round, index) => {
                 const last = index === rounds.length - 1;
                 return (
@@ -738,6 +779,7 @@ function PinnedThread({
                     lookups={lookups}
                     renderProposedItem={renderProposedItem}
                     failure={last ? roundFailure : null}
+                    processRequest={processRequest?.index === index ? processRequest.token : null}
                     onRetry={
                       last && roundFailure !== null
                         ? () => {
@@ -748,6 +790,27 @@ function PinnedThread({
                   />
                 );
               })}
+              </div>
+              {railShown && (
+                /*
+                  轨道单独一栏，不盖在正文和卡片的按钮上；sticky 在侧栏那一个滚动容器里（D17），高度是侧栏可视高度与
+                  对话这一片取小的那个，横线在里面竖向居中。`data-jump-rail`：在它上面按指针、按键不算「作者自己在滚」。
+                */
+                <div
+                  data-jump-rail
+                  className="sticky top-0 shrink-0 self-start"
+                  style={{ height: jumps.railHeight }}
+                >
+                  <JumpRail
+                    rounds={railRounds}
+                    current={jumps.current}
+                    onJump={(index, { process }) => {
+                      if (process) setProcessRequest((was) => ({ index, token: (was?.token ?? 0) + 1 }));
+                      jumps.jump(index);
+                    }}
+                  />
+                </div>
+              )}
             </div>
             {/* 一轮都还没画出来时的失败没有最后一轮可挂：照旧画在这里，不吞掉。 */}
             {roundFailure !== null && rounds.length === 0 && <FailureNote failure={roundFailure} />}
