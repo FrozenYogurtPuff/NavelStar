@@ -175,6 +175,9 @@ def validate_time(conn: sqlite3.Connection, payload: dict[str, Any]) -> list[str
     for row in refs["snapshots"]:
         if conn.execute("SELECT 1 FROM card_snapshot WHERE card_id=? AND card_kind=? AND time_point_id=?", (row["card_id"], row["card_kind"], row["time_point_id"])).fetchone():
             reasons.append("card snapshot reference changed")
+        card_table = row["card_kind"]
+        if conn.execute(f"SELECT 1 FROM {card_table} WHERE id=?", (row["card_id"],)).fetchone() is None:
+            reasons.append("card snapshot card is missing")
     for row in refs["existence"]:
         current = conn.execute(f"SELECT exists_from,exists_until FROM {row['cardKind']} WHERE id=?", (row["id"],)).fetchone()
         # The deletion cleared these fields.  Any later non-empty value is a
@@ -192,7 +195,12 @@ def validate_plan(conn: sqlite3.Connection, payload: dict[str, Any]) -> list[str
     nodes = payload["nodes"]
     ids = [str(row["id"]) for row in nodes]
     _check_ids_absent(conn, "plan_node", ids, reasons)
-    root = next(row for row in nodes if str(row["id"]) == str(payload["rootId"]))
+    root_id = payload.get("rootId")
+    if root_id is None:
+        node_ids = {str(row["id"]) for row in nodes}
+        root = next(row for row in nodes if str(row.get("parent_id")) not in node_ids)
+    else:
+        root = next(row for row in nodes if str(row["id"]) == str(root_id))
     if conn.execute("SELECT 1 FROM story_line WHERE id=?", (root["line_id"],)).fetchone() is None:
         reasons.append("story line is missing")
     if root["parent_id"] is not None and conn.execute("SELECT 1 FROM plan_node WHERE id=?", (root["parent_id"],)).fetchone() is None:
