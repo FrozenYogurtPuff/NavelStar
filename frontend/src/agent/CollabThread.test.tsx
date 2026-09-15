@@ -308,13 +308,11 @@ async function send(text: string) {
 }
 
 /**
- * 打开「本轮明细」。它在「过程」页签最底下（D13）；这一轮没有过程就在回复底下——所以有「过程」页签就先切过去。
- * 屏幕上只有一轮时用。
+ * 切到「过程」。~~打开「本轮明细」~~——那一块作者 2026-09-15 删了（D61）：这一轮带上的材料是「过程」第 1 步，每次读取
+ * 读到的内容写在那一步底下。屏幕上只有一轮时用。
  */
-function openRoundDetail() {
-  const process = screen.queryByRole("tab", { name: /^过程 · / });
-  if (process !== null) fireEvent.click(process);
-  fireEvent.click(screen.getByRole("button", { name: /展开本轮明细/ }));
+function openRoundProcess() {
+  fireEvent.click(screen.getByRole("tab", { name: /^过程 · / }));
 }
 
 /**
@@ -517,39 +515,32 @@ describe("一轮对话", () => {
     await waitFor(() => expect(screen.getByText("沈砚是少年剑客。")).toBeInTheDocument());
   });
 
-  it("切到「过程」、展开本轮明细，看得到本轮上下文清单和 agent 调过的工具", async () => {
+  it("切到「过程」：第 1 步是这一轮带上的材料，清单原文在它底下；读设定卡那一步底下是它读到的内容（D61）", async () => {
     stubBackend();
     renderThread();
     await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
     await send("沈砚是谁？");
     await waitFor(() => expect(screen.getByText("沈砚是少年剑客。")).toBeInTheDocument());
 
-    // 收起时不该已经看得到——否则「可展开」这件事本身没有被测到。
-    expect(screen.queryByText("read_setting_card")).not.toBeInTheDocument();
-    // 原始 args/result 同样收起时不可见。摘要句进正文之后，这一条是「原始返回还
-    // 留在展开区里」的守卫——C-U1（把 `<pre>` 挪到「看原始返回」后面）本任务不做，
-    // 真去做的那天这里要跟着改，而不是悄悄失效。
+    // 还在「回复」页：清单和读到的内容都不在屏幕上——「过程」要切过去才看得到。
+    expect(screen.queryByText(/【正在参考】/)).not.toBeInTheDocument();
+    // 原始参数任何时候都不上屏（原来的「本轮明细」印原样 JSON，删了）。
     expect(screen.queryByText(/"title_or_id"/)).not.toBeInTheDocument();
 
-    openRoundDetail();
+    openRoundProcess();
 
-    expect(screen.getByText("本轮上下文清单")).toBeInTheDocument();
-    // 原来是 `/设定卡 · 沈砚/`。工具摘要句（`读取设定卡 · 沈砚`）进正文之后这个
-    // 正则同时命中两处，`getByText` 直接报「找到多个」。钉的还是同一件事——展开
-    // 后看得到本轮清单**原文**——只是说清楚要的是清单里那一项，不是摘要句。
-    expect(screen.getByText(/【正在参考】.*设定卡 · 沈砚/)).toBeInTheDocument();
-    // C1 的第三个渲染口和上面两处规矩不同：**中文名在前，英文原名跟在后面，两个都在**。
-    // 这一块是凭据——它底下那两个 `<pre>` 印的是原样 args / result，里面出现的词就是
-    // `read_setting_card`。只留中文，作者没法把这一行和底下那坨原文对上；只留英文，
-    // 就是作者实测第 11 条要改掉的那件事。所以连顺序一起钉住。
-    expect(screen.getByText("read_setting_card")).toBeInTheDocument();
-    expect(
-      screen.getByText("read_setting_card").parentElement?.textContent?.trim(),
-    ).toBe("读取设定卡 read_setting_card");
-    // 工具返回原样画出来了。~~两处：回答里一处，工具返回里一处~~——回答在「回复」那一页，这一页（过程）上只剩
-    // 工具返回那一处；它没画出来的话这里是 0。
+    const context = document.querySelector<HTMLElement>('li[data-step-kind="context"]');
+    if (context === null) throw new Error("「过程」里没有带上的材料那一步");
+    expect(within(context).getByText("带上了这一轮的材料")).toBeInTheDocument();
+    expect(within(context).getByText(/【正在参考】.*设定卡 · 沈砚/)).toBeInTheDocument();
+    // 英文原名不上屏，只在那一步的提示里（作者 2026-09-09 实测第 11 条）。
+    expect(screen.queryByText("read_setting_card")).not.toBeInTheDocument();
+    expect(screen.queryByText(/"title_or_id"/)).not.toBeInTheDocument();
+    // 读到的内容写在读设定卡那一步底下：回答在「回复」那一页，这一页上只有这一处。
     expect(screen.getAllByText(/少年剑客/)).toHaveLength(1);
-    expect(screen.getByText(/少年剑客/).tagName).toBe("PRE");
+    const read = screen.getByText(/少年剑客/).closest("li");
+    expect(read?.querySelector("[data-step-description]")?.textContent).toBe("少年剑客");
+    expect(read?.querySelector('[title="read_setting_card"]')).not.toBeNull();
   });
 });
 
@@ -623,7 +614,7 @@ describe("别处拟好的那句话进这条脉络", () => {
       上层救不了场。
 
       断言落在 `onFlushWrites` 上，因为 `send` 没有返回值，而它是 `send` 的第一句：
-      进去两次，`sentContexts` 也就按发送顺序压了两笔，从此每一轮「展开本轮明细」拿
+      进去两次，`sentContexts` 也就按发送顺序压了两笔，从此每一轮「过程」第 1 步拿
       到的都是**别人那一轮**的清单——错位一格，且屏幕上看不出来。
 
       「出到线上恰好 1 条」这一条现在也断得住了，而且它断的是**另一件事**：
@@ -785,13 +776,12 @@ describe("一轮按发生顺序摊开：回复一页，过程一页", () => {
   }
 
   /**
-   * 这一轮在屏幕上的全部文字，**减去**「展开本轮明细 · 工具 N」那一句：它自己带着这一轮的工具条数，两遍渲染一遍
-   * 0 条、一遍 1 条，差就成了两处。按作者看得见的名字找出来，不是按结构找。
+   * 这一轮在屏幕上的全部文字。~~减去「展开本轮明细 · 工具 N」那一句~~——那一块删了（D61），剩下的字里没有再带
+   * 工具条数的那一处（「过程 · N 步」数的是真上屏的步，被退回的那次不算）。
    */
   async function roundText(middle: Record<string, unknown>[]): Promise<string> {
     const { container } = await runOneRound(middle);
-    const detail = screen.getByRole("button", { name: /展开本轮明细/ });
-    return (container.textContent ?? "").replace(detail.textContent ?? "", "");
+    return container.textContent ?? "";
   }
 
   /** 这几个节点按它们在 DOM 里的先后排，返回标签序。传进来的顺序不影响结果。 */
@@ -812,7 +802,7 @@ describe("一轮按发生顺序摊开：回复一页，过程一页", () => {
       ...answerEvents(),
     ]);
 
-    expect(processTab()).toHaveTextContent("过程 · 3 步");
+    expect(processTab()).toHaveTextContent("过程 · 4 步");
     openProcess();
     expect(screen.getAllByText("想了想")).toHaveLength(2);
     expect(stepOf("先看看第三章写到哪了")).not.toBe(stepOf("看完了，这一章缺一个转折"));
@@ -828,7 +818,7 @@ describe("一轮按发生顺序摊开：回复一页，过程一页", () => {
       ...answerEvents(),
     ]);
 
-    expect(processTab()).toHaveTextContent("过程 · 3 步");
+    expect(processTab()).toHaveTextContent("过程 · 4 步");
     openProcess();
     expect(screen.getAllByText("想了想")).toHaveLength(2);
     const merged = stepOf("先看看第三章写到哪了");
@@ -856,7 +846,7 @@ describe("一轮按发生顺序摊开：回复一页，过程一页", () => {
     expect(screen.queryByText("看完了，这一章缺一个转折")).not.toBeInTheDocument();
     expect(screen.queryByText("读取 第三章 · 雨夜 第 6–105 段")).not.toBeInTheDocument();
     // 也不能藏得没有痕迹：页签上写着这一轮有几步。
-    expect(processTab()).toHaveTextContent("过程 · 3 步");
+    expect(processTab()).toHaveTextContent("过程 · 4 步");
 
     openProcess();
     expect(screen.getByText("先看看第三章写到哪了")).toBeInTheDocument();
@@ -871,7 +861,7 @@ describe("一轮按发生顺序摊开：回复一页，过程一页", () => {
       ...answerEvents(),
       ...readTimelineEvents(),
     ]);
-    await waitFor(() => expect(processTab()).toHaveTextContent("过程 · 3 步"));
+    await waitFor(() => expect(processTab()).toHaveTextContent("过程 · 4 步"));
 
     openProcess();
     const read = stepOf("读取 第三章 · 雨夜 第 6–105 段");
@@ -896,7 +886,7 @@ describe("一轮按发生顺序摊开：回复一页，过程一页", () => {
     openProcess();
 
     expect(screen.getByText("读取 第三章 · 雨夜 第 6–105 段")).toBeInTheDocument();
-    // 「本轮明细」收着时屏幕上没有原始参数。
+    // 原始参数不上屏（D61）。
     expect(screen.queryByText(/paragraph_start/)).not.toBeInTheDocument();
   });
 
@@ -940,8 +930,8 @@ describe("一轮按发生顺序摊开：回复一页，过程一页", () => {
 
   /**
    * 作者 2026-09-09 实测：「前端显示工具调用时应渲染对应工具中文名，并且更人性化显示」。他看见的是
-   * `read_plan_node` 这种后端函数名。「过程」那一步写人话（摘要句，认不出来时是中文名）；英文原名只在「本轮明细」
-   * 那一行凭据里（见「一轮对话」那一条）。名字齐不齐由 `toolNames.test.ts` 拿合同去数。
+   * `read_plan_node` 这种后端函数名。「过程」那一步写人话（摘要句，认不出来时是中文名）；英文原名只在那一步的提示
+   * （`title`）里（D61）。名字齐不齐由 `toolNames.test.ts` 拿合同去数。
    */
   it("工具那一步写人话，英文函数名不上屏", async () => {
     await runOneRound([...readChapterEvents(), ...answerEvents()]);
@@ -962,10 +952,14 @@ describe("一轮按发生顺序摊开：回复一页，过程一页", () => {
     ]);
     openProcess();
 
-    // 这一步上的字：序号、记号、工具名，别的一个字都没有——兜底句一旦被编出来，它就挂在这串后面。
+    // 那一行：只有工具名——兜底句一旦被编出来，它就挂在这一行后面。
     const step = stepOf("some_new_tool");
+    expect(screen.getByText("some_new_tool").textContent).toBe("some_new_tool");
+    // 底下原样印它的返回，不藏（D61）；序号是 2：第 1 步是这一轮带上的材料。
     const glyph = step.querySelector('[aria-hidden="true"]')?.textContent ?? "";
-    expect(step.textContent).toBe(`1${glyph}some_new_tool`);
+    const description = step.querySelector("[data-step-description]")?.textContent ?? "";
+    expect(description).toBe("{}");
+    expect(step.textContent).toBe(`2${glyph}some_new_tool{}`);
   });
 
   it("三种段一律按发生序：回复里的正文按序，过程里的思考与工具按序", async () => {
@@ -981,8 +975,8 @@ describe("一轮按发生顺序摊开：回复一页，过程一页", () => {
       ...searchTextEvents(),
       ...reasoningEvents("rm3", "搜完了，转折点在这儿"),
     ]);
-    // `runOneRound` 等到的是中间那句正文，它后面还有两段没落地。
-    await waitFor(() => expect(processTab()).toHaveTextContent("过程 · 4 步"));
+    // `runOneRound` 等到的是中间那句正文，它后面还有两段没落地。带上的材料 + 四步。
+    await waitFor(() => expect(processTab()).toHaveTextContent("过程 · 5 步"));
 
     expect(
       domOrder([
@@ -1108,9 +1102,9 @@ describe("「参考了」跟着回答一起出现", () => {
       ...answerEvents(),
     ]);
 
-    // 一下都没点：还在「回复」页，本轮明细没打开。
+    // 一下都没点：还在「回复」页，「过程」没切过去。
     expect(screen.getByRole("tab", { name: "回复" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.queryByText("本轮上下文清单")).not.toBeInTheDocument();
+    expect(document.querySelector('li[data-step-kind="context"]')).toBeNull();
     expect(sourcesText()).toEqual(["第三章 · 雨夜 · 第 6–105 段"]);
   });
 
@@ -1119,7 +1113,7 @@ describe("「参考了」跟着回答一起出现", () => {
     expect(sourcesText()).toBeNull();
   });
 
-  it("读了、但一样都没查着 —— 整排照样不出现，那次尝试留在明细里", async () => {
+  it("读了、但一样都没查着 —— 整排照样不出现，那次尝试留在「过程」里", async () => {
     // 出现条件是「有没有读到手的东西」，不是「有没有调过工具」。
     await runRound([
       ...readEvents("1", "read_setting_card", { title_or_id: "k9" }, false),
@@ -1127,10 +1121,11 @@ describe("「参考了」跟着回答一起出现", () => {
     ]);
     expect(sourcesText()).toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: /^过程 · / }));
-    expect(screen.getByRole("button", { name: "展开本轮明细 · 工具 1" })).toBeInTheDocument();
+    const tried = document.querySelector<HTMLElement>("li[data-step]");
+    expect(tried?.textContent).toContain("没找到");
   });
 
-  it("**查不到的那一次不进「参考了」，可它照旧留在明细里**", async () => {
+  it("**查不到的那一次不进「参考了」，可它照旧留在「过程」里**", async () => {
     await runRound([
       ...readEvents("1", "read_setting_card", { title_or_id: "k9" }, false),
       ...readEvents("2", "read_chapter", { chapter_id: "c3" }),
@@ -1138,8 +1133,8 @@ describe("「参考了」跟着回答一起出现", () => {
     ]);
 
     expect(sourcesText()).toEqual(["第三章 · 雨夜"]);
-    openRoundDetail();
-    expect(screen.getByText("agent 调过的工具 · 2")).toBeInTheDocument();
+    openRoundProcess();
+    expect(document.querySelectorAll("li[data-step]")).toHaveLength(2);
   });
 
   it("同一处读两遍只说一遍，两处读到的各留各的", async () => {
@@ -1388,6 +1383,18 @@ describe("快速跳转导航条接进来", () => {
     expect(rail()).toBeNull();
   });
 
+  it("小卡上的「过程 · N 步」与那一轮页签上的同一个数：带上的材料也算一步（D61）", async () => {
+    // 两处数的得是同一个数（`roundSteps`）。只数 `processSteps` 的话，没调工具、只带了清单的一轮在页签上是
+    // 「过程 · 1 步」，小卡上却连「过程」都没有——点进去看得到的东西，小卡说没有。
+    stubBackend({ stored: () => json(200, { rounds: storedRounds(2) }) });
+    renderThread();
+    await waitFor(() => expect(screen.getByText("第 2 次问的")).toBeInTheDocument());
+    expect(screen.getAllByRole("tab", { name: "过程 · 1 步" })).toHaveLength(2);
+
+    fireEvent.keyDown(rail() as HTMLElement, { key: "ArrowUp" });
+    expect(screen.getByRole("button", { name: "过程 · 1 步" })).toBeInTheDocument();
+  });
+
   it("历史开着（对话那一片藏着）不挂；「协作」折着（对话那一片卸了）也不挂", async () => {
     stubBackend({ stored: () => json(200, { rounds: storedRounds(3) }) });
     const view = renderThread({ transcriptHidden: true });
@@ -1588,9 +1595,10 @@ describe("重开之后", () => {
     expect(screen.getByText("上一次的回答")).toBeInTheDocument();
     expect(screen.getByText(/来自作品包里的协作记录/)).toBeInTheDocument();
 
-    openRoundDetail();
+    openRoundProcess();
     expect(screen.getByText("上一次的清单")).toBeInTheDocument();
-    expect(screen.getByText("search_text")).toBeInTheDocument();
+    // 那一次搜索还在「过程」里；英文原名只在那一步的提示里（D61）。
+    expect(document.querySelector('[title="search_text"]')).not.toBeNull();
   });
 
   it("历史没能读回来时照实说，不画成空脉络", async () => {
@@ -1624,9 +1632,10 @@ describe("重开之后", () => {
 
     await waitFor(() => expect(screen.getByText(/这一轮的回答读不出来/)).toBeInTheDocument());
     // 这一轮的其余部分照常能展开 —— 回答缺一块不该让整轮变得没用。
-    openRoundDetail();
+    openRoundProcess();
     expect(screen.getByText("上一次的清单")).toBeInTheDocument();
-    expect(screen.getByText("search_text")).toBeInTheDocument();
+    // 那一次搜索还在「过程」里；英文原名只在那一步的提示里（D61）。
+    expect(document.querySelector('[title="search_text"]')).not.toBeNull();
   });
 
   it("404 才是真的还没说过话", async () => {
@@ -1699,9 +1708,9 @@ describe("提议之后，下面那张卡", () => {
     await send("把这一段改一改");
 
     await waitFor(() => expect(screen.getByText(/清单卡 · item-9/)).toBeInTheDocument());
-    // 卡在「回复」这一页上；那一次调用在「过程」里照旧算一步。
+    // 卡在「回复」这一页上；那一次调用在「过程」里照旧算一步（第 1 步是这一轮带上的材料，D61）。
     expect(screen.getByRole("tab", { name: "回复" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tab", { name: "过程 · 1 步" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "过程 · 2 步" })).toBeInTheDocument();
   });
 
   /**
@@ -1821,7 +1830,7 @@ describe("提议之后，下面那张卡", () => {
     await send("把这一段改一改");
 
     await waitFor(() => expect(screen.getByText("我看了第三章……")).toBeInTheDocument());
-    expect(screen.getByRole("tab", { name: "过程 · 1 步" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "过程 · 2 步" })).toBeInTheDocument();
     expect(screen.queryByText(/清单卡/)).not.toBeInTheDocument();
   });
 });

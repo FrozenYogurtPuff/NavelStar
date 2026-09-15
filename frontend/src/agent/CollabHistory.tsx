@@ -18,7 +18,7 @@ import {
   type RoundOutcomeState,
   type ThreadFilter,
 } from "./collabOutcome";
-import { CollabRound, processSteps, type RoundLookups } from "./CollabRound";
+import { CollabRound, roundSteps, type RoundLookups } from "./CollabRound";
 import { Notice } from "./CollabThread";
 import { JumpRail, useRoundJumps, type RailRound } from "./JumpRail";
 import { ReadOnlyProposal } from "./ReadOnlyProposal";
@@ -801,7 +801,7 @@ function ReadOnlyThread({
       createdAt: round.createdAt,
       question: round.question,
       result: railResultLine(outcome, false),
-      steps: processSteps(round.segments).length,
+      steps: roundSteps(round).length,
       pending: outcome.pending > 0,
       failed: false,
     };

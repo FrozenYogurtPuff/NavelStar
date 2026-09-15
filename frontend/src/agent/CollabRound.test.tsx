@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CollabRound, processSteps, type RoundLookups } from "./CollabRound";
+import { CollabRound, processSteps, roundSteps, type RoundLookups } from "./CollabRound";
 import type { ChatFailure } from "./errors";
 import type { Round, RoundSegment, ToolTrace } from "./rounds";
 
@@ -103,32 +103,48 @@ describe("一轮 · 抬头与气泡", () => {
 });
 
 describe("一轮 · 两个页签", () => {
-  it("纯讨论的一轮不出页签；本轮明细留在回复底下", () => {
+  it("纯讨论、带了清单的一轮：有「过程 · 1 步」，那一步是带上的材料，清单原文在它底下（D61、D62）", () => {
     renderRound(makeRound([text("我看了第三章……")]));
-    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(replyTab()).toHaveAttribute("aria-selected", "true");
+    expect(processTab()).toHaveTextContent("过程 · 1 步");
     expect(screen.getByText("我看了第三章……")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "展开本轮明细 · 工具 0" }));
-    expect(screen.getByText("本轮上下文清单")).toBeInTheDocument();
-    expect(screen.getByText(/【正在参考】/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /本轮明细/ })).toBeNull();
+
+    fireEvent.click(processTab());
+    const step = screen.getByText("带上了这一轮的材料").closest("li") as HTMLElement;
+    expect(step).toHaveAttribute("data-step-kind", "context");
+    expect(step.querySelector("[data-step-description]")?.textContent).toBe("【正在参考】\n- 第三章");
   });
 
-  it("有过程的一轮默认在回复；过程要切过去才看得到，本轮明细在过程最底下", () => {
+  it("纯讨论、没有清单的一轮（旧记录）不出页签", () => {
+    renderRound(makeRound([text("我看了第三章……")], { contextText: null }));
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.getByText("我看了第三章……")).toBeInTheDocument();
+  });
+
+  it("有过程的一轮默认在回复；过程要切过去才看得到；没有「本轮明细」（D61）", () => {
     renderRound(makeRound([thinking("先看看第三章"), call(READ_CHAPTER), text("我看了第三章……")]));
 
     expect(replyTab()).toHaveAttribute("aria-selected", "true");
-    expect(processTab()).toHaveTextContent("过程 · 2 步");
+    // 带上的材料 + 想了想 + 读章节。
+    expect(processTab()).toHaveTextContent("过程 · 3 步");
     expect(screen.getByText("我看了第三章……")).toBeInTheDocument();
     expect(screen.queryByText("读取 第三章 · 雨夜 第 6–105 段")).toBeNull();
-    expect(screen.queryByRole("button", { name: /展开本轮明细/ })).toBeNull();
 
     fireEvent.click(processTab());
     expect(processTab()).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("读取 第三章 · 雨夜 第 6–105 段")).toBeInTheDocument();
     expect(screen.queryByText("我看了第三章……")).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "展开本轮明细 · 工具 1" }));
-    // 凭据那一行：中文名在前、英文原名在后，两个都在。
-    expect(screen.getByText("read_chapter").parentElement?.textContent?.trim()).toBe("读取章节 read_chapter");
+    expect(screen.queryByRole("button", { name: /本轮明细/ })).toBeNull();
+    // 英文原名不上屏，只在那一步的提示里。
+    expect(screen.queryByText("read_chapter")).toBeNull();
+    expect(screen.getByText("读取 第三章 · 雨夜 第 6–105 段")).toHaveAttribute("title", "read_chapter");
+    expect(
+      domOrder([
+        ["读章节", screen.getByText("读取 第三章 · 雨夜 第 6–105 段")],
+        ["带上的材料", screen.getByText("带上了这一轮的材料")],
+      ]),
+    ).toEqual(["带上的材料", "读章节"]);
   });
 
   it("相邻的思考并成一步；被工具或正文隔开的另起一步（D14、判据 2-bis）", () => {
@@ -141,8 +157,8 @@ describe("一轮 · 两个页签", () => {
       thinking("再想想要不要改"),
     ]);
     renderRound(round);
-    // 两段并一步 + 工具 + 隔着工具的一步 + 隔着正文的一步。
-    expect(processTab()).toHaveTextContent("过程 · 4 步");
+    // 带上的材料 + 两段并一步 + 工具 + 隔着工具的一步 + 隔着正文的一步。
+    expect(processTab()).toHaveTextContent("过程 · 5 步");
 
     fireEvent.click(processTab());
     const steps = screen.getAllByText("想了想").map((label) => label.closest("li") as HTMLElement);
@@ -158,6 +174,15 @@ describe("一轮 · 两个页签", () => {
     expect(processSteps(segments).map((step) => step.kind)).toEqual(["thinking", "tool", "tool"]);
   });
 
+  it("roundSteps：带了清单就把它排在第 1 步；旧记录没有清单就没有这一步（D61、D62）", () => {
+    const segments = [thinking("a"), call(READ_CHAPTER)];
+    expect(roundSteps(makeRound(segments)).map((step) => step.kind)).toEqual(["context", "thinking", "tool"]);
+    expect(roundSteps(makeRound(segments, { contextText: null })).map((step) => step.kind)).toEqual([
+      "thinking",
+      "tool",
+    ]);
+  });
+
   it("导航条要「过程」：换一个令牌就切过去；没有过程的一轮不切", () => {
     const round = makeRound([call(READ_CHAPTER), text("我看了第三章……")]);
     const { rerender } = renderRound(round);
@@ -170,7 +195,8 @@ describe("一轮 · 两个页签", () => {
     rerender(<CollabRound round={round} ordinal={2} nowTimeId="t3" lookups={LOOKUPS} processRequest={2} />);
     expect(processTab()).toHaveAttribute("aria-selected", "true");
 
-    const discussion = makeRound([text("只是聊聊。")], { id: "r2" });
+    // 没有清单的纯讨论（旧记录）才没有「过程」（D62）。
+    const discussion = makeRound([text("只是聊聊。")], { id: "r2", contextText: null });
     rerender(<CollabRound round={discussion} ordinal={3} nowTimeId="t3" lookups={LOOKUPS} processRequest={3} />);
     expect(screen.queryByRole("tablist")).toBeNull();
     expect(screen.getByText("只是聊聊。")).toBeInTheDocument();
@@ -184,18 +210,58 @@ describe("一轮 · 过程里的一步", () => {
     expect(screen.getByText("读取 第三章 · 雨夜 第 6–105 段")).toBeInTheDocument();
     expect(screen.getByText(/没找到/).closest("li")?.getAttribute("data-step")).toBe("t-miss");
     expect(screen.getByText(/记入清单/).closest("li")?.getAttribute("data-step")).toBe("t-prop");
-    // 英文函数名不上屏（本轮明细收着）。
+    // 英文函数名不上屏：只在那一步的提示（title）里（D61）。
     expect(screen.queryByText(/read_chapter/)).toBeNull();
   });
 
-  it("未登记的工具只显示名字，不编后半句", () => {
+  it("未登记的工具：那一行只显示名字，不编后半句；底下原样印它的返回，不藏（D61）", () => {
     const unknown = tool("t-new", "some_new_tool", { whatever: 1 });
-    renderRound(makeRound([call(unknown), text("答")]));
+    renderRound(makeRound([call(unknown), text("答")], { contextText: null }));
     fireEvent.click(processTab());
-    const step = screen.getByText("some_new_tool").closest("li") as HTMLElement;
-    // 这一步上的字：序号、记号、工具名，别的一个字都没有。
+    const line = screen.getByText("some_new_tool");
+    const step = line.closest("li") as HTMLElement;
+    // 那一行：只有工具名，一个编出来的字都没有。
+    expect(line.textContent).toBe("some_new_tool");
     const glyph = step.querySelector('[aria-hidden="true"]')?.textContent ?? "";
-    expect(step.textContent).toBe(`1${glyph}some_new_tool`);
+    const description = step.querySelector("[data-step-description]")?.textContent ?? "";
+    expect(description).toBe('{\n  "found": true\n}');
+    expect(step.textContent).toBe(`1${glyph}some_new_tool${description}`);
+  });
+
+  it("读到的内容写在那一步底下；读章节写「id · 章名」和那几段（D61）", () => {
+    const read = tool("t-read2", "read_chapter", { chapter_id: "c1" }, {
+      result: JSON.stringify({ found: true, chapter_id: "c1", chapter_title: "第一章 入司", paragraphs: ["沈砚入司的那个晚上没有月亮。"] }),
+    });
+    renderRound(makeRound([call(read), text("答")], { contextText: null }));
+    fireEvent.click(processTab());
+    const step = document.querySelector('[data-step="t-read2"]') as HTMLElement;
+    expect(step.querySelector("[data-step-description]")?.textContent).toBe("c1 · 第一章 入司\n沈砚入司的那个晚上没有月亮。");
+  });
+
+  it("提议那一步不写描述：卡就在「回复」里", () => {
+    renderRound(makeRound([call(PROPOSAL), text("答")], { contextText: null }));
+    fireEvent.click(processTab());
+    const step = document.querySelector('[data-step="t-prop"]') as HTMLElement;
+    expect(step.querySelector("[data-step-description]")).toBeNull();
+  });
+
+  it("描述超过 5 行：截住、默认收着，能展开 / 收起（同「想了想」）", () => {
+    Object.defineProperty(HTMLElement.prototype, "scrollHeight", { configurable: true, get: () => 200 });
+    try {
+      const read = tool("t-long", "read_chapter", { chapter_id: "c1" }, {
+        result: JSON.stringify({ found: true, chapter_id: "c1", chapter_title: "入司", paragraphs: ["一", "二", "三", "四", "五", "六"] }),
+      });
+      renderRound(makeRound([call(read), text("答")], { contextText: null }));
+      fireEvent.click(processTab());
+      const body = document.querySelector('[data-step="t-long"] [data-step-description]') as HTMLElement;
+      expect(body).toHaveAttribute("aria-expanded", "false");
+      expect(body.style.maxHeight).toBe("100px");
+      fireEvent.click(body);
+      expect(body).toHaveAttribute("aria-expanded", "true");
+      expect(body.style.maxHeight).toBe("");
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, "scrollHeight");
+    }
   });
 
   it("「没找到」只挂在 missed 的那一步上（同一个工具成对看）", () => {
@@ -221,7 +287,7 @@ describe("一轮 · 思考 5 行", () => {
 
   it("超过 5 行：截住，点正文展开、再点收回，旁边一个「展开 / 收起」", () => {
     stubScrollHeight(200);
-    renderRound(makeRound([thinking("很长的一段思考"), text("答")]));
+    renderRound(makeRound([thinking("很长的一段思考"), text("答")], { contextText: null }));
     fireEvent.click(processTab());
 
     const body = screen.getByText("很长的一段思考").closest('[role="button"]') as HTMLElement;
@@ -240,7 +306,7 @@ describe("一轮 · 思考 5 行", () => {
 
   it("不超过 5 行：原样全显示，没有任何入口", () => {
     stubScrollHeight(60);
-    renderRound(makeRound([thinking("短短一段"), text("答")]));
+    renderRound(makeRound([thinking("短短一段"), text("答")], { contextText: null }));
     fireEvent.click(processTab());
 
     expect(screen.getByText("短短一段").closest('[role="button"]')).toBeNull();
@@ -287,7 +353,7 @@ describe("一轮 · 收起回位（D59）", () => {
 
   it("读到底点「收起」：那一步的顶端已在可视顶端之上，放回可视顶端下方 10px；展开不动", () => {
     stubScrollHeight(200);
-    const { scrollTop, writes } = mountInPane(makeRound([thinking("很长的一段思考"), text("答")]));
+    const { scrollTop, writes } = mountInPane(makeRound([thinking("很长的一段思考"), text("答")], { contextText: null }));
     const block = expandLongThinking();
     expect(writes).toEqual([]);
     // 副本上量到的那一次：块顶离可视顶端 −224。
@@ -298,7 +364,7 @@ describe("一轮 · 收起回位（D59）", () => {
 
   it("顶端还在可视区里：收起不动滚动区", () => {
     stubScrollHeight(200);
-    const { writes } = mountInPane(makeRound([thinking("很长的一段思考"), text("答")]));
+    const { writes } = mountInPane(makeRound([thinking("很长的一段思考"), text("答")], { contextText: null }));
     const block = expandLongThinking();
     block.getBoundingClientRect = () => ({ top: 180 }) as DOMRect;
     fireEvent.click(screen.getByText("收起"));
@@ -323,7 +389,7 @@ describe("一轮 · 收起回位（D59）", () => {
     try {
       render(
         <div style={{ overflowY: "auto" }}>
-          <CollabRound round={makeRound([thinking("很长的一段思考"), text("答")])} ordinal={2} nowTimeId="t3" lookups={LOOKUPS} />
+          <CollabRound round={makeRound([thinking("很长的一段思考"), text("答")], { contextText: null })} ordinal={2} nowTimeId="t3" lookups={LOOKUPS} />
         </div>,
       );
       // 思考步这时才挂上，收着。

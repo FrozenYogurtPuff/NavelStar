@@ -16,7 +16,7 @@ import { LeaveBlockedNotice } from "../packages/LeaveNotice";
 import { SettingsModal } from "../settings/SettingsModal";
 import { useModelSettings } from "../settings/store";
 import { Glyph } from "../ui";
-import { CollabRound, processSteps, type RoundLookups } from "./CollabRound";
+import { CollabRound, roundSteps, type RoundLookups } from "./CollabRound";
 import { railResultLine, roundOutcome } from "./collabOutcome";
 import type { ChatFailure } from "./errors";
 import { JumpRail, useRoundJumps, type RailRound } from "./JumpRail";
@@ -696,7 +696,7 @@ function PinnedThread({
       createdAt: round.createdAt,
       question: round.question,
       result: railResultLine(outcome, failed),
-      steps: processSteps(round.segments).length,
+      steps: roundSteps(round).length,
       pending: outcome.pending > 0,
       failed,
     };

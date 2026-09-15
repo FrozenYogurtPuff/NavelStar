@@ -5,6 +5,7 @@ import type { ChatFailure } from "./errors";
 import { useFoldAnchor } from "./foldAnchor";
 import { Markdown } from "./markdown";
 import type { Round, RoundSegment, ToolTrace } from "./rounds";
+import { stepDescription } from "./stepDescription";
 import { toolDisplayName } from "./toolNames";
 import {
   basisSources,
@@ -74,7 +75,9 @@ export type CollabRoundProps = {
 /** 「过程」页签里的一步：相邻的几段思考算一步（D14），工具一次一步。 */
 export type ProcessStep =
   | { readonly kind: "thinking"; readonly texts: readonly string[] }
-  | { readonly kind: "tool"; readonly tool: ToolTrace };
+  | { readonly kind: "tool"; readonly tool: ToolTrace }
+  /** 这一轮带上的材料（本轮上下文清单原文）。只由 `roundSteps` 放在第 1 步（D61）。 */
+  | { readonly kind: "context"; readonly text: string };
 
 /**
  * 段流 → 「过程」里的步骤，按发生序。
@@ -104,6 +107,19 @@ export function processSteps(segments: readonly RoundSegment[]): ProcessStep[] {
   return steps;
 }
 
+/**
+ * 一轮在「过程」里的全部步骤（B8-2，D61、D62）：这一轮带上的材料（本轮上下文清单）排第 1 步，后面是 `processSteps`。
+ *
+ * 「本轮明细」删掉之后（作者 2026-09-15 第 2 条），清单原文唯一的去处就是这一步；所以纯讨论的一轮只要带了清单，也有
+ * 「过程 · 1 步」。页签、导航条小卡上的「过程 · N 步」都数这个，不数 `processSteps`——两处数的得是同一个数。
+ * 旧记录没有清单（`contextText` 为 `null`）就没有这一步。
+ */
+export function roundSteps(round: Round): ProcessStep[] {
+  const steps = processSteps(round.segments);
+  if (round.contextText === null || round.contextText.trim() === "") return steps;
+  return [{ kind: "context", text: round.contextText }, ...steps];
+}
+
 type RoundTab = "reply" | "process";
 
 export function CollabRound({
@@ -122,7 +138,7 @@ export function CollabRound({
   const [focusedTool, setFocusedTool] = useState<string | null>(null);
   const shellRef = useRef<HTMLElement>(null);
 
-  const steps = processSteps(round.segments);
+  const steps = roundSteps(round);
   const hasProcess = steps.length > 0;
   const sources = basisSources(
     round.tools,
@@ -186,20 +202,14 @@ export function CollabRound({
       />
       {hasProcess && <RoundTabs tab={tab} steps={steps.length} onTab={setTab} />}
       <div className="mt-2.5">
+        {/*
+          ~~「本轮明细」挪到了「过程」页签底部（D13）~~——作者 2026-09-15 第 2 条把那一块删了（D61）：这一轮带上的材料是
+          「过程」第 1 步，每次读取读到的内容写在那一步底下。
+        */}
         {showProcess ? (
-          <>
-            <ProcessList steps={steps} focusedToolId={focusedTool} nowTimeId={nowTimeId} lookups={lookups} />
-            <RoundDetail round={round} />
-          </>
+          <ProcessList steps={steps} focusedToolId={focusedTool} nowTimeId={nowTimeId} lookups={lookups} />
         ) : (
-          <>
-            <Reply round={round} renderProposedItem={renderProposedItem} failure={failure} onRetry={onRetry} />
-            {/*
-              「本轮明细」挪到了「过程」页签底部（D13）。没有过程的一轮不出页签，明细就留在回复底下——不然纯讨论
-              那一轮送出去的清单原文就没有地方看了，而「每一轮可展开」是 08-14 PRD 的承诺。
-            */}
-            {!hasProcess && <RoundDetail round={round} />}
-          </>
+          <Reply round={round} renderProposedItem={renderProposedItem} failure={failure} onRetry={onRetry} />
         )}
       </div>
     </article>
@@ -357,7 +367,7 @@ function Reply({
       */}
       {round.answerUnavailable && (
         <p className="rounded-lg bg-[#f7f4ef] px-2 py-1.5 text-[13px] leading-5 text-[#8b5716]">
-          这一轮的回答读不出来 —— 记录是更新的版本写下的。本轮的上下文清单与工具调用仍在「本轮明细」里。
+          这一轮的回答读不出来 —— 记录是更新的版本写下的。这一轮带上的材料与工具调用仍在「过程」里。
         </p>
       )}
       {round.segments.map((segment, index) =>
@@ -412,7 +422,8 @@ function FailedReply({ failure, onRetry }: { failure: ChatFailure; onRetry: (() 
 // ---------------------------------------------------------------------------
 
 /**
- * 按发生序的步骤清单：思考一步「想了想」，工具一次一行（记号 + 人话摘要）。工具那一行带 `data-step`（工具调用
+ * 按发生序的步骤清单：第 1 步是这一轮带上的材料（有清单时，D61），思考一步「想了想」，工具一次一行（记号 + 人话摘要，底下
+ * 一行读到的内容）。每一步标 `data-fold-block`：它里面的收起回到这一步的开头（D59）。工具那一行带 `data-step`（工具调用
  * 的 id）；「参考了」点中的那一行高亮，并标 `aria-current="step"`。
  */
 function ProcessList({
@@ -435,6 +446,8 @@ function ProcessList({
           <li
             key={index}
             data-step={toolId}
+            data-step-kind={step.kind}
+            data-fold-block=""
             aria-current={focused ? "step" : undefined}
             className={`flex items-start gap-2 rounded-md px-1 py-0.5 transition ${
               focused ? "bg-[#fbf1dc] ring-1 ring-[#e8cf9f]" : ""
@@ -445,6 +458,8 @@ function ProcessList({
             </span>
             {step.kind === "thinking" ? (
               <ThinkingStep texts={step.texts} />
+            ) : step.kind === "context" ? (
+              <ContextStep text={step.text} />
             ) : (
               <ToolStep tool={step.tool} nowTimeId={nowTimeId} lookups={lookups} />
             )}
@@ -459,25 +474,34 @@ function ProcessList({
 const THINKING_LINES = 5;
 
 /**
- * 一步思考（作者 2026-09-14）：「「想了想」三个字单起一行，思考内容从下面开始。思考内容显示 5 行。5 行内的直接
- * 不提供展开收缩选项。5 行以上的可以点击展开、再点击收缩。」
+ * 超过 5 行就截住的一段。作者 2026-09-14：「思考内容显示 5 行。5 行内的直接不提供展开收缩选项。5 行以上的可以点击
+ * 展开、再点击收缩。」作者 2026-09-15 第 2 条说每一步底下的描述「过长的描述参考想了想，一样可以折叠和展开（默认折叠）」
+ * ——所以思考正文和描述共用这一个件（D61）。
  *
  * **「5 行」是屏幕上实际排出来的行数**，不是原文里的换行数：同一段在不同宽度下行数不同，有没有展开入口也跟着变。
  * 所以量的是正文排出来的高度（`scrollHeight`，收着的时候也是全文的高）对比 5 倍行高，宽度一变就重判。
  *
  * 超过 5 行：截在第 5 行，末尾一道渐隐（遮罩，不是盖一层底色——这一步有时在白卡里、有时在纸色上）；点正文本身
  * 展开 / 收回，键盘聚焦后 Enter / 空格也行；底下一个很轻的「展开 / 收起」只是提示。不超过 5 行：原样全显示，
- * 没有任何入口。
+ * 没有任何入口。收起的那一下回到这一步的开头（D59）。
  *
- * 思考正文也走 markdown：模型在思考里列点、打粗体和在回答里一样多，那边渲染这边不渲染，同一段文字换个位置就换了
- * 个长相。
+ * `marked`：描述那一段标 `data-step-description`，测试从屏幕上读「带上的材料」原文靠它。
  */
-function ThinkingStep({ texts }: { texts: readonly string[] }) {
+function FoldText({
+  measureKey,
+  className,
+  marked = false,
+  children,
+}: {
+  measureKey: string;
+  className: string;
+  marked?: boolean;
+  children: ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   const [overflows, setOverflows] = useState(false);
   const [lineHeight, setLineHeight] = useState(20);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const joined = texts.join("\n\n");
 
   useLayoutEffect(() => {
     const body = bodyRef.current;
@@ -492,7 +516,7 @@ function ThinkingStep({ texts }: { texts: readonly string[] }) {
     const observer = new ResizeObserver(measure);
     observer.observe(body);
     return () => observer.disconnect();
-  }, [joined]);
+  }, [measureKey]);
 
   const clamped = overflows && !open;
   // 读到底点收起，这一步的顶端早在视口上方：回到它开头（D59，作者 2026-09-15 第 1 条）。
@@ -503,10 +527,10 @@ function ThinkingStep({ texts }: { texts: readonly string[] }) {
   };
 
   return (
-    <div ref={foldRef} data-fold-block="" className="min-w-0 flex-1 text-[12px] leading-5">
-      <div className="text-[#8c8176]">想了想</div>
+    <div ref={foldRef}>
       <div
         ref={bodyRef}
+        data-step-description={marked ? "" : undefined}
         role={overflows ? "button" : undefined}
         tabIndex={overflows ? 0 : undefined}
         aria-expanded={overflows ? open : undefined}
@@ -521,7 +545,7 @@ function ThinkingStep({ texts }: { texts: readonly string[] }) {
               }
             : undefined
         }
-        className={`break-words text-[#a0958a] ${overflows ? "cursor-pointer hover:text-[#8c8176]" : ""}`}
+        className={`break-words ${className} ${overflows ? "cursor-pointer hover:text-[#8c8176]" : ""}`}
         style={
           clamped
             ? {
@@ -533,11 +557,7 @@ function ThinkingStep({ texts }: { texts: readonly string[] }) {
             : undefined
         }
       >
-        <div className="space-y-1">
-          {texts.map((text, index) => (
-            <Markdown key={index} text={text} />
-          ))}
-        </div>
+        {children}
       </div>
       {overflows && (
         <button
@@ -550,6 +570,46 @@ function ThinkingStep({ texts }: { texts: readonly string[] }) {
         </button>
       )}
     </div>
+  );
+}
+
+/**
+ * 一步思考（作者 2026-09-14）：「「想了想」三个字单起一行，思考内容从下面开始。」正文 5 行截住，见 `FoldText`。
+ *
+ * 思考正文也走 markdown：模型在思考里列点、打粗体和在回答里一样多，那边渲染这边不渲染，同一段文字换个位置就换了
+ * 个长相。
+ */
+function ThinkingStep({ texts }: { texts: readonly string[] }) {
+  return (
+    <div className="min-w-0 flex-1 text-[12px] leading-5">
+      <div className="text-[#8c8176]">想了想</div>
+      <FoldText measureKey={texts.join("\n\n")} className="text-[#a0958a]">
+        <div className="space-y-1">
+          {texts.map((text, index) => (
+            <Markdown key={index} text={text} />
+          ))}
+        </div>
+      </FoldText>
+    </div>
+  );
+}
+
+/**
+ * 第 1 步：这一轮带上的材料（B8-2，D61）。描述就是那一轮真的送出去的清单原文（`round.contextText`），一个字不改——
+ * 「作者确认的就是送出的」字面成立（`margin-panel.test.tsx`「送出去的清单和屏幕上那一段，一个字不差」读的就是这一段）。
+ * ~~「带上了 N 项材料」~~：原文里一条可能占好几行，数不准，不印一个猜的数。
+ */
+function ContextStep({ text }: { text: string }) {
+  return (
+    <>
+      <Glyph name="filter" className="mt-[3px] w-3.5 shrink-0 justify-center text-[12px] text-[#b08a55]" />
+      <div className="min-w-0 flex-1 text-[12px] leading-5">
+        <div className="text-[#75695f]">带上了这一轮的材料</div>
+        <FoldText measureKey={text} className="whitespace-pre-wrap text-[#a0958a]" marked>
+          {text}
+        </FoldText>
+      </div>
+    </>
   );
 }
 
@@ -603,89 +663,27 @@ function ToolStep({
     lookups.lookupPlanNodeDescendantCount,
     nowTimeId,
   );
+  // 这一次读到了什么（D61，作者 2026-09-15 第 2 条）：摘要那一行底下再开一行。英文原名只留在提示里（`title`），不上屏。
+  const description = stepDescription(tool.name, tool.result);
   return (
     <>
       <Glyph
         name={glyphFor(tool.name)}
         className="mt-[3px] w-3.5 shrink-0 justify-center text-[12px] text-[#b08a55]"
       />
-      <span className="min-w-0 flex-1 break-words text-[12px] leading-5 text-[#75695f]">
-        {summary ?? toolDisplayName(tool.name)}
-        {tool.missed && <span className="text-[#b3a89c]"> · 没找到</span>}
-        {tool.proposedItemId !== null && <span className="text-[#b3a89c]"> · 记入清单</span>}
-      </span>
+      <div className="min-w-0 flex-1 text-[12px] leading-5">
+        <span title={tool.name} className="block break-words text-[#75695f]">
+          {summary ?? toolDisplayName(tool.name)}
+          {tool.missed && <span className="text-[#b3a89c]"> · 没找到</span>}
+          {tool.proposedItemId !== null && <span className="text-[#b3a89c]"> · 记入清单</span>}
+        </span>
+        {description !== null && (
+          <FoldText measureKey={description} className="whitespace-pre-wrap text-[#a0958a]" marked>
+            {description}
+          </FoldText>
+        )}
+      </div>
     </>
-  );
-}
-
-/**
- * 「本轮明细」：本轮上下文清单原文 + 每次工具调用的原样参数与结果。默认收着（D13）。
- *
- * 它和「参考了」列的是**同一批调用的两件事**：这里按调用逐条列，一次读不到东西的调用也在（作者要看见 agent 试过
- * 什么）；「参考了」列的是读到手的东西。两处条数经常对不上，那是对的。
- */
-function RoundDetail({ round }: { round: Round }) {
-  const [open, setOpen] = useState(false);
-  const detailId = `round-detail-${round.id}`;
-  return (
-    <div className="mt-2">
-      <button
-        type="button"
-        onClick={() => setOpen(!open)}
-        aria-expanded={open}
-        aria-controls={detailId}
-        className="text-[12px] text-[#8b5716] underline underline-offset-2"
-      >
-        {open ? "收起本轮明细" : `展开本轮明细 · 工具 ${round.tools.length}`}
-      </button>
-      {open && (
-        <div id={detailId} className="mt-2 space-y-2 border-t border-[#ece5dc] pt-2">
-          <section>
-            <h4 className="text-[12px] font-medium text-[#75695f]">本轮上下文清单</h4>
-            {round.contextText === null ? (
-              <p className="mt-1 text-[12px] leading-5 text-[#a0958a]">这一轮的清单不在手上。</p>
-            ) : (
-              <pre className="mt-1 whitespace-pre-wrap break-words text-[12px] leading-5 text-[#81766d]">
-                {round.contextText}
-              </pre>
-            )}
-          </section>
-          <section>
-            <h4 className="text-[12px] font-medium text-[#75695f]">agent 调过的工具 · {round.tools.length}</h4>
-            {round.tools.length === 0 ? (
-              <p className="mt-1 text-[12px] leading-5 text-[#a0958a]">这一轮没有调用工具。</p>
-            ) : (
-              <ul className="mt-1 space-y-1.5">
-                {round.tools.map((tool) => (
-                  <li key={tool.id} className="rounded-lg bg-[#f7f4ef] p-2">
-                    {/*
-                      这一块是**凭据**：中文名打头，**英文原名跟在后面**，两个都留。底下两个 `<pre>` 印的是原样的
-                      args / result，那份 JSON 里出现的是后端的英文函数名；把英文换掉，作者就没有东西能把这一行和
-                      底下那坨原文对上。认不出的名字 `toolDisplayName` 原样退回英文，于是会印两遍——留着，要的是
-                      「原名一定在」。
-                    */}
-                    <div className="text-[12px] font-medium text-[#3f4844]">
-                      {toolDisplayName(tool.name)}{" "}
-                      <span className="text-[11px] font-normal text-[#a0958a]">{tool.name}</span>
-                    </div>
-                    <pre className="mt-0.5 whitespace-pre-wrap break-words text-[11px] leading-4 text-[#a0958a]">
-                      {tool.args}
-                    </pre>
-                    {/*
-                      `（还没有返回）` 现在走不到：三条造段的路都不放「结果还没回来」的工具段进段流（`rounds.ts` 的
-                      `hiddenFromAuthor`）。留着是因为 `ToolTrace.result` 的类型仍旧允许 `null`。
-                    */}
-                    <pre className="mt-1 whitespace-pre-wrap break-words text-[11px] leading-4 text-[#81766d]">
-                      {tool.result ?? "（还没有返回）"}
-                    </pre>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        </div>
-      )}
-    </div>
   );
 }
 

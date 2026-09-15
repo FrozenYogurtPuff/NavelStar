@@ -110,20 +110,14 @@ function goToChapter(shortTitle: string) {
 /**
  * 这一轮送出去的那一段清单原文，**从屏幕上读**。
  *
- * 原来读的是「预览实际上下文清单」那颗按钮摊开的 `<pre aria-label="实际送出内容">`。
- * 作者 2026-09-09 实测之后点名把那颗按钮删了（他的话：这一屏上「现在如果发会是什么」
- * 没人看），那扇窗户就没有了。剩下的这一扇更晚也更硬：**一轮发完之后**，「展开本轮
- * 明细 → 本轮上下文清单」摆的是那一轮真的送出去的那一份（`round.contextText`）。
- *
- * 认的是标题那一个节点再回到它的 `<section>`：同一块「本轮明细」里还并排着「agent
- * 调过的工具」，泛筛 `pre` 会两段一起捞到。
+ * 原来读的是「预览实际上下文清单」那颗按钮摊开的 `<pre aria-label="实际送出内容">`（作者 2026-09-09 删了那颗按钮），后来
+ * 读「展开本轮明细 → 本轮上下文清单」（作者 2026-09-15 删了那一块，D61）。现在是「过程」第 1 步「带上了这一轮的材料」
+ * 底下那一段：摆的是那一轮真的送出去的那一份（`round.contextText`）。有好几轮时取最后一轮。
  */
 function shownContextList(): string {
-  const heading = screen.getByRole("heading", { name: "本轮上下文清单" });
-  const block = heading.closest("section");
-  if (block === null) throw new Error("「本轮上下文清单」不在一个 section 里");
-  const body = block.querySelector("pre");
-  if (body === null) throw new Error("「本轮上下文清单」底下没有那一段原文");
+  const bodies = document.querySelectorAll<HTMLElement>('li[data-step-kind="context"] [data-step-description]');
+  const body = bodies[bodies.length - 1];
+  if (body === undefined) throw new Error("「过程」里没有带上的材料那一步");
   return body.textContent ?? "";
 }
 
@@ -227,7 +221,7 @@ describe("页边协作接进 MarginPanel", () => {
     // `renderContextList(list)`。照着它再拼一份，就变成了两份说法。
     //
     // 换了一扇窗户：原来读的是发送**之前**侧栏里那颗预览按钮摊开的一段，那颗按钮
-    // 作者点名删了。现在读的是发完之后「展开本轮明细」里那一段。问的还是同一件事。
+    // 作者点名删了。现在读的是发完之后「过程」第 1 步底下那一段（D61）。问的还是同一件事。
     //
     // **这一条咬不住 `params` 那个引用陷阱，别指望它。** 实测过：把
     // `CollabThread.tsx` 里那四行改回 `params.current = { … }`（agent 手里从此是挂载
@@ -247,7 +241,8 @@ describe("页边协作接进 MarginPanel", () => {
     const forwarded = JSON.parse(sent[0].body).forwardedProps.contextText;
     expect(forwarded.length).toBeGreaterThan(0);
 
-    fireEvent.click(screen.getByRole("button", { name: /^展开本轮明细/ }));
+    const processTabs = screen.getAllByRole("tab", { name: /^过程 · / });
+    fireEvent.click(processTabs[processTabs.length - 1]);
     expect(shownContextList()).toBe(forwarded);
 
     // 屏幕上那一段和请求体一致还不够：那两份都在「协作」那一格里，一起错了就一起绿。
