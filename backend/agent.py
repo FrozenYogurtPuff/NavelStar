@@ -30,6 +30,8 @@ from .agent_tools import (
 )
 from .change_set import InvalidTarget
 from .collab import load_history, save_round, validate_thread_focus
+from .projection import point_ranks
+from .semantic_search import semantic_search
 from .settings import configured_model as _configured_model
 from .settings import reasoning_effort
 from .storage import load_work
@@ -89,10 +91,48 @@ def _register_tools(target: Any) -> None:
     target.tool(read_material_tool, name="read_material")
     target.tool(read_card_versions_tool, name="read_card_versions")
     target.tool(read_context_list_tool, name="read_context_list")
+    target.tool(semantic_search_tool, name="semantic_search")
+    target.tool(read_appearances_tool, name="read_appearances")
+    target.tool(find_style_examples_tool, name="find_style_examples")
     target.tool(propose_text_change_tool, name="propose_text_change")
     target.tool(propose_description_change_tool, name="propose_description_change")
     for tool, name in ((propose_time_point_add_tool, "propose_time_point_add"), (propose_time_point_move_tool, "propose_time_point_move"), (propose_time_point_rename_tool, "propose_time_point_rename"), (propose_time_point_remove_tool, "propose_time_point_remove"), (propose_card_existence_tool, "propose_card_existence"), (propose_plan_node_add_tool, "propose_plan_node_add"), (propose_plan_node_remove_tool, "propose_plan_node_remove"), (propose_plan_node_move_tool, "propose_plan_node_move"), (propose_relation_add_tool, "propose_relation_add"), (propose_relation_remove_tool, "propose_relation_remove")):
         target.tool(tool, name=name)
+
+
+def semantic_search_tool(ctx: RunContext[AgentDeps], query: str, limit: int = 8) -> dict[str, Any]:
+    """按意思搜索正文与设定；索引或模型不可用时返回诚实状态。"""
+    result = asyncio.run(semantic_search(ctx.deps.package, query, max(1, min(limit, 20))))
+    return ctx.deps.call("semantic_search", {"query": query, "limit": limit}, result)
+
+
+def read_appearances_tool(ctx: RunContext[AgentDeps], card_id_or_title: str, at: str | None = None) -> dict[str, Any]:
+    """按故事时间列出设定卡在章节正文中的出场。"""
+    card = next((c for c in ctx.deps.work.get("concepts", []) if str(c.get("id")) == card_id_or_title or str(c.get("title", "")) == card_id_or_title), None)
+    if card is None:
+        return ctx.deps.call("read_appearances", {"card_id_or_title": card_id_or_title, "at": at}, {"found": False, "reason": "找不到这张设定卡"})
+    terms = [str(card.get("title", ""))] + [str(x) for x in card.get("aliases", [])]
+    now = resolve_at_alias(at, ctx.deps.now_time_id)
+    hits = []
+    for chapter in ctx.deps.work.get("chapters", []):
+        text = str(chapter.get("text", "")); positions = [text.find(t) for t in terms if t and text.find(t) >= 0]
+        if not positions: continue
+        chapter_time = chapter.get("timePointId", chapter.get("time_point_id"))
+        if now is not None and chapter_time is not None:
+            ranks = point_ranks(ctx.deps.work); nr = ranks.get(now, float("inf")); cr = ranks.get(str(chapter_time), float("inf"))
+            if cr > nr: continue
+        pos = min(positions); hits.append({"chapter_id": str(chapter.get("id")), "chapter_title": chapter.get("title", ""), "position": pos, "excerpt": text[max(0, pos-40):pos+len(terms[0])+40]})
+    return ctx.deps.call("read_appearances", {"card_id_or_title": card_id_or_title, "at": at}, {"found": bool(hits), "card_id": str(card.get("id")), "title": card.get("title", ""), "hits": hits})
+
+
+def find_style_examples_tool(ctx: RunContext[AgentDeps], query: str, limit: int = 3) -> dict[str, Any]:
+    """用语义搜索找作者自己的段落样本；语义能力不可用时如实失败。"""
+    result = asyncio.run(semantic_search(ctx.deps.package, query, max(1, min(limit, 3))))
+    if not result.get("available"):
+        result = {"found": False, "reason": result.get("reason") or "按意思找不可用", "mode": "unavailable", "hits": []}
+    else:
+        result = {"found": bool(result.get("hits")), "mode": "semantic", "hits": result.get("hits", []), "reason": result.get("reason")}
+    return ctx.deps.call("find_style_examples", {"query": query, "limit": limit}, result)
 
 
 def read_timeline_tool(

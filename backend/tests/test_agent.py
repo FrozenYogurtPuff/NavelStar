@@ -756,6 +756,9 @@ def test_registered_propose_tool_does_not_change_work(seeded: Path) -> None:
 def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
     return {
         "search_text": (agent_module.search_text_tool, {"keyword": "夜"}),
+        "semantic_search": (agent_module.semantic_search_tool, {"query": "夜", "limit": 3}),
+        "read_appearances": (agent_module.read_appearances_tool, {"card_id_or_title": "k1", "at": None}),
+        "find_style_examples": (agent_module.find_style_examples_tool, {"query": "夜", "limit": 3}),
         "read_chapter": (agent_module.read_chapter_tool, {"chapter_id": "c1"}),
         "read_setting_card": (agent_module.read_setting_card_tool, {"title_or_id": "k1"}),
         "read_plan_node": (agent_module.read_plan_node_tool, {"title_or_id": "n1"}),
@@ -838,7 +841,7 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
         assert len(deps.tool_calls) == 1
         recorded.append(deps.tool_calls[0]["name"])
 
-    assert len(recorded) == 20
+    assert len(recorded) == 23
     assert sorted(observed["registered"]) == sorted(recorded), (
         f"模型看见的是 {observed['registered']}，落表的是 {recorded}；prd.md §3 按这二十个名字写死了摘要句式"
     )
@@ -1113,7 +1116,7 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     assert "伪造历史" not in rendered and "伪造工具返回" not in rendered
     assert "真实提问" in rendered and "作者确认清单：原样中文" in rendered
     tools = observed["tools"]
-    assert isinstance(tools, list) and len(tools) == 20
+    assert isinstance(tools, list) and len(tools) == 23
     assert {tool.name for tool in tools} >= {
         "propose_text_change", "propose_description_change",
     }

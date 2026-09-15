@@ -99,5 +99,17 @@
   "propose_relation_remove": [
     "id",
     "rationale"
+  ],
+  "semantic_search": [
+    "query",
+    "limit"
+  ],
+  "read_appearances": [
+    "card_id_or_title",
+    "at"
+  ],
+  "find_style_examples": [
+    "query",
+    "limit"
   ]
 }
