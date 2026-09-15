@@ -690,13 +690,13 @@ def test_read_appearances_returns_every_occurrence_in_story_time_order_and_alias
             "timeNodes": [{"id": "t1", "kind": "point", "position": 0}, {"id": "t2", "kind": "point", "position": 1}],
             "concepts": [{"id": "card", "title": "北衙", "aliases": ["玄司府"]}],
             "chapters": [
-                {"id": "late", "title": "后章", "text": "甲乙丙丁戊己庚辛壬癸子丑寅卯玄司府甲乙丙丁戊己庚辛壬癸子丑寅卯玄司府乙",  "timePointId": "t2"},
-                {"id": "early", "title": "前章", "text": "北衙甲……北衙乙", "timePointId": "t1"},
+                {"id": "late", "title": "后章", "text": "前" * 45 + "玄司府" + "后" * 45 + "前" * 45 + "玄司府" + "后" * 45,  "timePointId": "t2"},
+                {"id": "early", "title": "前章", "text": "前" * 45 + "北衙" + "后" * 45, "timePointId": "t1"},
             ],
         }, now_time_id="t2", focus={}, package="unused", thread_id="appearances", round_id="appearances",
     )
     result = agent_module.read_appearances_tool(cast(Any, SimpleNamespace(deps=deps)), "card")
-    assert [hit["chapter_id"] for hit in result["hits"]] == ["early", "early", "late", "late"]
+    assert [hit["chapter_id"] for hit in result["hits"]] == ["early", "late", "late"]
     assert result["hits"][0]["occurrence"] == 1
     assert result["hits"][1]["occurrence"] == 2
     assert sum(hit.get("first", False) for hit in result["hits"]) == 1
@@ -704,7 +704,7 @@ def test_read_appearances_returns_every_occurrence_in_story_time_order_and_alias
     assert result["hits"][0]["first"] is True
     assert result["hits"][-1]["latest"] is True
     assert result["hits"][1]["excerpt"].count("北衙") >= 1
-    assert "玄司府" in result["hits"][2]["excerpt"]
+    assert result["hits"][2]["excerpt"] == late_text[late_pos - 40:late_pos + len("玄司府") + 40]
     late_text = deps.work["chapters"][0]["text"]
     late_pos = result["hits"][2]["position"]
     assert result["hits"][2]["excerpt"] == late_text[max(0, late_pos - 40):late_pos + len("玄司府") + 40]
@@ -1462,3 +1462,10 @@ def test_search_tools_request_headroom_before_filtering(monkeypatch: Any, tmp_pa
         result = fn(cast(Any, SimpleNamespace(deps=deps)), "正文", limit=1)
         assert result["hits"] and result["hits"][0]["chapter_id"] == "c1"
     assert calls == [20, 20]
+
+def test_find_style_examples_stale_mode_is_explicit(monkeypatch: Any, tmp_path: Path) -> None:
+    deps = agent_module.AgentDeps(work={"chapters": []}, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
+    async def stale(*args: Any, **kwargs: Any) -> dict[str, Any]: return {"available": True, "stale": True, "hits": []}
+    monkeypatch.setattr(agent_module, "semantic_search", stale)
+    result = agent_module.find_style_examples_tool(cast(Any, SimpleNamespace(deps=deps)), "场面")
+    assert result["mode"] == "stale" and "过期" in result["reason"]

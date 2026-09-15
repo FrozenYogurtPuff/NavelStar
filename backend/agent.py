@@ -153,7 +153,7 @@ def semantic_search_tool(ctx: RunContext[AgentDeps], query: str, chapter_ids: li
                 hits.append({"chapter_id": chapter_id, "paragraph_start": None, "paragraph_end": None, "score": hit.get("score"), "excerpt": hit.get("excerpt", ""), "position": "changed"})
             continue
         hits.append({"chapter_id": chapter_id, "paragraph_start": paragraph_index, "paragraph_end": paragraph_index + 1, "score": hit.get("score"), "excerpt": paragraphs[paragraph_index]})
-    filtered = {**result, "hits": hits[:max(0, limit)], "truncated": len(hits) > limit}
+    filtered = {**result, "hits": hits[:max(0, limit)], "truncated": bool(result.get("truncated"))}
     return ctx.deps.call("semantic_search", {"query": query, "chapter_ids": chapter_ids, "limit": limit}, filtered)
 
 
@@ -225,7 +225,7 @@ def find_style_examples_tool(ctx: RunContext[AgentDeps], query: str, viewpoint_c
         hits.append({"chapter_id": str(hit["id"]), "paragraph_start": paragraph_index, "paragraph_end": paragraph_index + 1, "score": hit.get("score"), "excerpt": paragraphs[paragraph_index]})
     if mode == "unavailable":
         hits = []
-    output = {"found": bool(hits), "mode": mode, "hits": hits[:limit], "reason": semantic_reason or result.get("reason") or ("按意思搜索不可用" if mode == "unavailable" else "使用语义索引")}
+    output = {"found": bool(hits), "mode": mode, "hits": hits[:limit], "reason": semantic_reason or result.get("reason") or ("索引过期，以下结果来自旧索引" if mode == "stale" else ("按意思搜索不可用" if mode == "unavailable" else "使用语义索引"))}
     return ctx.deps.call("find_style_examples", {"query": query, "viewpoint_card_id": viewpoint_card_id, "limit": limit}, output)
 
 
