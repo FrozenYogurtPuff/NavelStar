@@ -102,12 +102,14 @@ def _register_tools(target: Any) -> None:
 
 
 def semantic_search_tool(ctx: RunContext[AgentDeps], query: str, chapter_ids: list[str] | None = None, limit: int = 8) -> dict[str, Any]:
-    """按意思搜索正文；不可用或过期时自动改用关键词，mode 说明实际路径。"""
+    """按意思搜索正文；索引过期时保留旧索引结果并标记 stale，不假装它包含最近改动。"""
     result = asyncio.run(semantic_search(ctx.deps.package, query, max(1, min(limit, 20))))
     semantic_hits = result.get("hits", [])
     stale = bool(result.get("stale"))
     if result.get("available") and semantic_hits and not stale:
         mode, reason = "semantic", "使用新鲜的语义索引"
+    elif result.get("available") and semantic_hits and stale:
+        mode, reason = "stale", "索引过期，以下结果来自旧索引；不许当成最近改动的完整结果"
     else:
         keyword = search_text(ctx.deps.work, query, ctx.deps.now_time_id, chapter_ids, package=ctx.deps.package, thread_id=ctx.deps.thread_id, limit=limit)
         if not query or not keyword.get("found"):
