@@ -192,6 +192,31 @@ def delete_chapter(package_path: str, chapter_id: str) -> dict[str, Any]:
     return {"revision": revision, "deleted": [chapter_id], "cleared": {"textRefs": refs, "beats": beats}}
 
 
+def relocate_chapter(package_path: str | Path, chapter_id: str, *, volume_id: str | None, ordered_sibling_ids: list[str]) -> dict[str, int]:
+    if len(ordered_sibling_ids) != len(set(ordered_sibling_ids)):
+        raise PlanConstraintError("ordered sibling ids must be unique")
+    with _write_package(package_path) as conn:
+        chapter = conn.execute("SELECT id, volume_id FROM chapter WHERE id = ?", (chapter_id,)).fetchone()
+        if chapter is None:
+            raise NotFoundError("no such chapter")
+        if volume_id is not None:
+            _volume(conn, volume_id)
+        old_volume = chapter["volume_id"]
+        old_order = [r[0] for r in conn.execute("SELECT id FROM chapter WHERE volume_id IS ? ORDER BY position", (old_volume,)) if r[0] != chapter_id]
+        target_existing = [r[0] for r in conn.execute("SELECT id FROM chapter WHERE volume_id IS ? ORDER BY position", (volume_id,)) if r[0] != chapter_id]
+        expected = set(target_existing) | {chapter_id}
+        if len(ordered_sibling_ids) != len(expected) or set(ordered_sibling_ids) != expected:
+            raise PlanConstraintError("ordered sibling ids must be the complete target sibling group")
+        affected = list(dict.fromkeys([*old_order, *target_existing, chapter_id]))
+        conn.executemany("UPDATE chapter SET position = ? WHERE id = ?", [(-1000000000-i, x) for i,x in enumerate(affected)])
+        if old_volume != volume_id:
+            conn.execute("UPDATE chapter SET volume_id = ? WHERE id = ?", (volume_id, chapter_id))
+        if old_volume != volume_id:
+            conn.executemany("UPDATE chapter SET position = ? WHERE id = ?", [(i,x) for i,x in enumerate(old_order)])
+        conn.executemany("UPDATE chapter SET position = ? WHERE id = ?", [(i,x) for i,x in enumerate(ordered_sibling_ids)])
+        revision = _bump_revision(conn)
+    return {"revision": revision}
+
 def create_volume(package_path: str, data: dict[str, Any]) -> dict[str, int]:
     """Create a volume, appending positions beyond the current end."""
     volume_id = _validate_id(str(data["id"]))

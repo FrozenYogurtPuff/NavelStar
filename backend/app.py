@@ -67,6 +67,7 @@ from .manuscript import (
     create_chapter,
     create_volume,
     delete_chapter,
+    relocate_chapter,
     update_chapter,
 )
 from .manuscript_export import export_manuscript_text
@@ -246,6 +247,11 @@ class TimeNodeCreate(StrictRequest):
 class TimeNodePatch(StrictRequest):
     title: str | None = None
     description: str | None = None
+
+
+class ChapterLocation(StrictRequest):
+    volumeId: str | None
+    orderedSiblingIds: list[str]
 
 
 class TimeNodeLocation(StrictRequest):
@@ -1218,6 +1224,10 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         return update_chapter(
             str(selected_package(package)), chapter_id, body.model_dump(exclude_unset=True)
         )
+
+    @app.put("/chapters/{chapter_id}/location", response_model=None, responses={200: {"model": RevisionResponse}})
+    def put_chapter_location(chapter_id: str, body: ChapterLocation, package: str | None = None) -> dict[str, int]:
+        return relocate_chapter(str(selected_package(package)), chapter_id, volume_id=body.volumeId, ordered_sibling_ids=body.orderedSiblingIds)
 
     @app.put("/chapters/{chapter_id}/text", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_chapter_text(

@@ -196,6 +196,7 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("post", "/volumes"): ("RevisionResponse", {"revision"}),
         ("post", "/chapters"): ("RevisionResponse", {"revision"}),
         ("patch", "/chapters/{chapter_id}"): ("RevisionResponse", {"revision"}),
+        ("put", "/chapters/{chapter_id}/location"): ("RevisionResponse", {"revision"}),
         ("get", "/chapters/{chapter_id}/delete-impact"): (
             "ChapterDeleteImpact", {"textRefs", "planNodes", "beats", "threads"}
         ),

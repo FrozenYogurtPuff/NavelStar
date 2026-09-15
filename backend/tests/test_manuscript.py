@@ -779,3 +779,24 @@ def test_missing_entities_are_404(seeded: Path) -> None:
     assert client.patch(f"/beats/{ULID_A}", json={"title": "一"}).status_code == 404
     assert client.delete(f"/beats/{ULID_A}").status_code == 404
     assert client.put("/chapters/nope/beats/order", json={"beatIds": []}).status_code == 404
+
+
+def test_chapter_location_moves_and_reindexes(seeded: Path) -> None:
+    client = _client(seeded)
+    before = load_work(seeded)["revision"]
+    response = client.put("/chapters/c1/location", json={"volumeId": "v1", "orderedSiblingIds": ["c2", "c1", "c3", "c4", "c5", "c6"]})
+    assert response.status_code == 200 and response.json()["revision"] == before + 1
+    chapters = load_work(seeded)["chapters"]
+    v1 = [c for c in chapters if c["volumeId"] == "v1"]
+    assert [c["id"] for c in v1] == ["c2", "c1", "c3", "c4", "c5", "c6"]
+    assert [c["position"] for c in v1] == [0, 1, 2, 3, 4, 5]
+
+
+def test_chapter_location_rejects_incomplete_order_atomically(seeded: Path) -> None:
+    client = _client(seeded)
+    before = load_work(seeded)
+    response = client.put("/chapters/c1/location", json={"volumeId": "v1", "orderedSiblingIds": ["c1"]})
+    assert response.status_code == 422
+    after = load_work(seeded)
+    assert after["revision"] == before["revision"]
+    assert [(c["id"], c["position"], c["volumeId"]) for c in after["chapters"]] == [(c["id"], c["position"], c["volumeId"]) for c in before["chapters"]]

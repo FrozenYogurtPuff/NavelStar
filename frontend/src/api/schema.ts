@@ -957,6 +957,23 @@ export interface paths {
         patch: operations["patch_chapter_chapters__chapter_id__patch"];
         trace?: never;
     };
+    "/chapters/{chapter_id}/location": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Chapter Location */
+        put: operations["put_chapter_location_chapters__chapter_id__location_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/chapters/{chapter_id}/text": {
         parameters: {
             query?: never;
@@ -1768,6 +1785,13 @@ export interface components {
             length: number | null;
             /** Readable */
             readable: boolean;
+        };
+        /** ChapterLocation */
+        ChapterLocation: {
+            /** Volumeid */
+            volumeId: string | null;
+            /** Orderedsiblingids */
+            orderedSiblingIds: string[];
         };
         /** ChapterPatch */
         ChapterPatch: {
@@ -4953,6 +4977,43 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ChapterPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_chapter_location_chapters__chapter_id__location_put: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                chapter_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChapterLocation"];
             };
         };
         responses: {
