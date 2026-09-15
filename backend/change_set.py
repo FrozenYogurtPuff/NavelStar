@@ -402,7 +402,7 @@ def _validate_application(application: Any) -> dict[str, Any]:
             and _is_str(application["after"])
         )
     elif kind == "timePointEdit":
-        valid = _patch(application["before"], {"title", "description"}) and _patch(
+        valid = _patch(application["before"], {"title", "description"}) and all(v is None or isinstance(v, str) for v in application["before"].values()) and _patch(
             application["after"], {"title", "description"}
         )
     elif kind == "cardExistence":

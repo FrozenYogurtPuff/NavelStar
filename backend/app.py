@@ -55,7 +55,6 @@ from .history import (
     get_chapter_history,
     list_chapter_history,
     list_versions,
-    remove_version,
     restore_impact,
     restore_version,
 )
@@ -1053,9 +1052,7 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             conn.rollback()
         if reasons:
             return JSONResponse(status_code=409, content={"error": "already_modified", "detail": reasons})
-        history_point = create_version(selected, source="before-apply", label="撤回变更前")
-        try:
-            with open_package(selected) as conn:
+        with open_package(selected) as conn:
                 conn.execute("BEGIN IMMEDIATE")
                 try:
                     restored = restore(conn, kind, tombstone["payload"])
@@ -1066,11 +1063,7 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
                 except RestoreConflict as exc:
                     conn.rollback()
                     conflict = JSONResponse(status_code=409, content={"error": "already_modified", "detail": exc.reasons})
-        except Exception:
-            remove_version(selected, history_point["id"])
-            raise
         if conflict is not None:
-            remove_version(selected, history_point["id"])
             return conflict
         return {"revision": revision, "restored": restored}
 

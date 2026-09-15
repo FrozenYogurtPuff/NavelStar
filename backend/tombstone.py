@@ -60,9 +60,13 @@ def get(package: str, tombstone_id: str) -> dict[str, Any] | None:
     from .collab import _connect
 
     with _connect(package) as conn:
-        ensure_table(conn)
-        conn.commit()
-        row = conn.execute("SELECT * FROM tombstone WHERE id=?", (tombstone_id,)).fetchone()
+        # Read-only lookup must not create schema or commit.
+        try:
+            row = conn.execute("SELECT * FROM tombstone WHERE id=?", (tombstone_id,)).fetchone()
+        except sqlite3.OperationalError as exc:
+            if "no such table" in str(exc):
+                return None
+            raise
     if row is None:
         return None
     result = _row(row)
@@ -99,8 +103,13 @@ def capture_time(conn: sqlite3.Connection, target_id: str) -> dict[str, Any]:
         references["snapshots"].append(_row(row))
     for table, card_kind in (("concept", "concept"), ("relation", "relation")):
         for row in conn.execute(f"SELECT id,exists_from,exists_until FROM {table} WHERE exists_from IN ({marks}) OR exists_until IN ({marks})", [*doomed, *doomed]):
-            references["existence"].append({"cardKind": card_kind, **_row(row)})
-    return {"rootParentId": parent_id, "siblingsAfter": siblings_after, "nodes": [_row(row) for row in rows], "references": references}
+            
+            data = _row(row)
+            fields = []
+            if data["exists_from"] in doomed: fields.append(("exists_from", data["exists_from"]))
+            if data["exists_until"] in doomed: fields.append(("exists_until", data["exists_until"]))
+            references["existence"].append({"cardKind": card_kind, "id": data["id"], "fields": fields})
+    return {"rootId": target_id, "rootParentId": parent_id, "siblingsAfter": siblings_after, "nodes": [_row(row) for row in rows], "references": references}
 
 
 def capture_plan(conn: sqlite3.Connection, target_id: str) -> dict[str, Any]:
@@ -116,7 +125,7 @@ def capture_plan(conn: sqlite3.Connection, target_id: str) -> dict[str, Any]:
     ids = [str(row["id"]) for row in rows]
     marks = ",".join("?" for _ in ids)
     refs = [_row(row) for row in conn.execute(f"SELECT * FROM text_ref WHERE node_id IN ({marks}) ORDER BY node_id,position,id", ids)]
-    return {"rootParentId": parent_id, "siblingsAfter": siblings_after, "nodes": [_row(row) for row in rows], "textRefs": refs}
+    return {"rootId": target_id, "rootParentId": parent_id, "siblingsAfter": siblings_after, "nodes": [_row(row) for row in rows], "textRefs": refs}
 
 
 def capture_relation(conn: sqlite3.Connection, target_id: str) -> dict[str, Any]:
@@ -170,7 +179,7 @@ def validate_time(conn: sqlite3.Connection, payload: dict[str, Any]) -> list[str
         current = conn.execute(f"SELECT exists_from,exists_until FROM {row['cardKind']} WHERE id=?", (row["id"],)).fetchone()
         # The deletion cleared these fields.  Any later non-empty value is a
         # modification, even when it points at a different surviving moment.
-        if current is None or current[0] is not None or current[1] is not None:
+        if current is None or any(current[0 if field == "exists_from" else 1] is not None for field, _ in row["fields"]):
             reasons.append("card existence reference changed")
     for row in refs["existence"]:
         if conn.execute(f"SELECT 1 FROM {row['cardKind']} WHERE id=?", (row["id"],)).fetchone() is None:
@@ -183,7 +192,7 @@ def validate_plan(conn: sqlite3.Connection, payload: dict[str, Any]) -> list[str
     nodes = payload["nodes"]
     ids = [str(row["id"]) for row in nodes]
     _check_ids_absent(conn, "plan_node", ids, reasons)
-    root = nodes[0]
+    root = next(row for row in nodes if str(row["id"]) == str(payload["rootId"]))
     if conn.execute("SELECT 1 FROM story_line WHERE id=?", (root["line_id"],)).fetchone() is None:
         reasons.append("story line is missing")
     if root["parent_id"] is not None and conn.execute("SELECT 1 FROM plan_node WHERE id=?", (root["parent_id"],)).fetchone() is None:
@@ -250,7 +259,7 @@ def restore(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> lis
     restored: list[dict[str, Any]] = []
     if kind == "timePointRemove":
         nodes = payload["nodes"]
-        root = nodes[0]
+        root = next(row for row in nodes if str(row["id"]) == str(payload["rootId"]))
         parent = payload["rootParentId"]
         _park_siblings(conn, "time_node", "parent_id IS ?", (parent,))
         # Parents must exist before their children.  A flat position sort is
@@ -277,11 +286,12 @@ def restore(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> lis
         _insert_rows(conn, "card_snapshot", payload["references"]["snapshots"])
         restored.extend({"kind": "cardSnapshot", **row} for row in payload["references"]["snapshots"])
         for row in payload["references"]["existence"]:
-            conn.execute(f"UPDATE {row['cardKind']} SET exists_from=?,exists_until=? WHERE id=?", (row["exists_from"], row["exists_until"], row["id"]))
+            sets = ",".join(f"{field}=?" for field, _ in row["fields"])
+            conn.execute(f"UPDATE {row['cardKind']} SET {sets} WHERE id=?", [value for _, value in row["fields"]] + [row["id"]])
             restored.append({"kind": "cardExistence", "cardKind": row["cardKind"], "id": row["id"]})
     elif kind == "planNodeRemove":
         nodes = payload["nodes"]
-        root = nodes[0]
+        root = next(row for row in nodes if str(row["id"]) == str(payload["rootId"]))
         _park_siblings(conn, "plan_node", "line_id=? AND parent_id IS ?", (root["line_id"], root["parent_id"]))
         remaining = {str(row["id"]): row for row in nodes}
         while remaining:

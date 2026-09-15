@@ -435,20 +435,6 @@ def before_apply(package: str | Path) -> dict[str, str]:
     return create_version(package, source="before-apply", label="应用变更前")
 
 
-def remove_version(package: str | Path, version_id: str) -> None:
-    """Remove one just-created history point after an atomic operation fails."""
-    conn = _index(package)
-    try:
-        row = conn.execute("SELECT id FROM version WHERE id=?", (version_id,)).fetchone()
-        if row is None:
-            return
-        conn.execute("DELETE FROM version WHERE id=?", (version_id,))
-        conn.commit()
-    finally:
-        conn.close()
-    (_history_dir(package) / f"{version_id}.sqlite3").unlink(missing_ok=True)
-
-
 def before_import(package: str | Path) -> dict[str, str]:
     return create_version(package, source="before-import", label="导入前")
 
