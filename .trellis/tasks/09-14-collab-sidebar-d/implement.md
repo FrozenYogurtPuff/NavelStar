@@ -1,6 +1,6 @@
 # 协作栏换成原型 D · 执行计划
 
-需求：`prd.md`；设计与决策清单（D1–D58）：`design.md`；**后端块照 `design.md` §4.4「BU-B 合同」做**；现状：`research/gap-analysis.md` + `research/gap-analysis-fe-review.md`；撤回的后端调研：`research/undo-backend.md`。
+需求：`prd.md`；设计与决策清单（D1–D71；B8 那几条在 §13）：`design.md`；**后端块照 `design.md` §4.4「BU-B 合同」做**；现状：`research/gap-analysis.md` + `research/gap-analysis-fe-review.md`；撤回的后端调研：`research/undo-backend.md`。
 
 **进度**：CONTROL 2026-09-14 放行；`task.py start` 已跑；B0 已提交（`2d53245`）。作者对五条【问作者】已回话（`design.md` §4.2.1），撤回定稿，没有待定项。
 
@@ -58,9 +58,10 @@ cp "${XDG_CONFIG_HOME:-$HOME/.config}/navelstar/settings.json" "$SC/config/"  # 
 | BU-F | 撤回 · 前端 | `changeList.ts`(+test)、`api/writes.ts`(+test)、`agent/ChangeListPanel.tsx`、`ChangeListPanel.test.tsx`、`variants/VariantAWrite.tsx` 的 `ChangeListTab`、`agent/collabOutcome.ts`(+test)、`session.tsx` | 前端 / 后端 agent | B4、BU-B 评审过 | 不与 B5 同时 |
 | B5 | 历史卷宗 + 只读那一条 | `agent/CollabHistory.tsx`、`agent/ReadOnlyProposal.tsx`（新）、`collab-history.test.tsx`、`multi-thread.test.tsx`、`variants/VariantAWrite.tsx` 的 `CollabTab` | 前端 / 后端 agent | B2、B4 | 与 BU-B |
 | B6 | 全量回归与验收 | 不改功能 | 前端 / 后端 agent | B5、BU-F | — |
-| B7 | 删原型与 `/proto` | `prototypes/**`、`App.tsx` | 前端 / 后端 agent | 作者验收通过 | — |
+| B8 | 验收返修（作者 2026-09-15 五条） | `agent/foldAnchor.ts`(+test，新)、`agent/stepDescription.ts`(+test，新)、`agent/CollabPane.tsx`（新）、`agent/CollabRound.tsx`、`agent/CollabThread.tsx`、`agent/CollabHistory.tsx`、`agent/JumpRail.tsx`（只动滚动区的取法，若要）、`agent/changeText.tsx`、`agent/ChangeListPanel.tsx`（只动折叠回位）、`variants/VariantAWrite.tsx`、`variants/VariantA.tsx`、`variants/UnifiedSidebar.tsx`、各自的测试 | 前端 / 评审由 CONTROL 定 | B6 | — |
+| B7 | 删原型与 `/proto` | `prototypes/**`、`App.tsx` | 前端 / 后端 agent | B8 做完、作者验收通过 | — |
 
-**默认顺序**：B1 → B2 →（B3）→ B4 → BU-F（若 BU-B 已评审过）→ B5 → B6 → B7；BU-B 由 CONTROL 派后端 agent 从规划补丁提交开独立工作树，全程并行。B5 开工时 BU-B 还没评审过就先做 B5，BU-F 挪到 B5 之后。
+**默认顺序**：B1 → B2 →（B3）→ B4 → BU-F（若 BU-B 已评审过）→ B5 → B6 → B8 → B7（D71：原型 B8 要照着做，B7 挪到它后面）；BU-B 由 CONTROL 派后端 agent 从规划补丁提交开独立工作树，全程并行。B5 开工时 BU-B 还没评审过就先做 B5，BU-F 挪到 B5 之后。
 
 **同一文件的先后**：`ChangeListPanel.tsx`：B3 → B4 → BU-F；`VariantAWrite.tsx`：B5 与 BU-F 不同时；`CollabThread.tsx`：B2 → B4；`session.tsx`：B4 → BU-F；`collabOutcome.ts`：B1 → BU-F。
 
@@ -174,9 +175,45 @@ cp "${XDG_CONFIG_HOME:-$HOME/.config}/navelstar/settings.json" "$SC/config/"  # 
   5. **页边那一栏里的「Webhook URL」输入框不是产品的**：是开发环境里 Agentation 标注工具栏的设置面板（`frontend/src/main.tsx:38` 只在 dev 挂 `<Agentation endpoint="http://localhost:4747" />`；这串字在 `node_modules/agentation/dist/index.js` 里）。只读历史那一栏本身没有输入框。作者在 5174 上看到它不必当成协作栏的东西；不用改。
   6. **`VariantAWrite.test.tsx` 满负载下的假红从 1 条涨到 3 条**（2026-09-15，`abb9ce2` 那次全量）：三条都是等页边卡上的按钮（「这一段可以照原样替换」×2、「让 agent 按新原文重出」×1）`findBy` 超时，单跑两次 150/150。B6 全量回归时留意是不是还在涨；要治的话是这一个文件里那几处等待的时限，不是撤回。
 
+### B8 · 验收返修（作者 2026-09-15；`prd.md`「作者验收反馈」；`design.md` §13、D59–D71）
+
+- 规矩同 §0：每一步 `npm run verify` 绿 → 提交（`-F`，显式路径）→ 报 CONTROL sha；变异照旧（守卫拆掉必须红）；删改的旧测试逐条写理由。
+- 5174 跑的就是主检出：每一步开工前在报告里说一句「这一步做完 5174 上会看到什么」（下面每步都写了）。
+- 自查只用副本（5180 → 8011，假 key，§0.2 的隔离）；5174 / 8000 与作者的书不碰；Chrome 只有前端一个在驱动。
+
+1. **B8-1 收起回位（第 1、3 条，D59）**
+   - 先在副本上复现第 3 条的两种读法（§13.1），量出差多少、是不是浏览器自己的 scroll anchoring，写进报告。
+   - 新 `agent/foldAnchor.ts`(+test)：`foldScrollTarget` 纯函数 + `useFoldAnchor`；接到 `CollabRound.tsx` 的思考步、`changeText.tsx` 的「展开全文 / 收回」、`ChangeListPanel.tsx` 的「展开这 N 次单独修改」。
+   - 测试：纯函数边界（顶端在上方 / 在可视区里 / 刚好齐）；组件测试给矩形与 `scrollTop` 打桩，断言收起后的 `scrollTop`、展开时不动。
+   - 变异：拿掉回位；顶端在可视区里也回位；留白改 0——必须红。
+   - 5174 上会看到：展开很长的「想了想」或长改动，滚到底点收起，那一块的顶端回到侧栏顶下方一点。
+2. **B8-2 删「本轮明细」，描述并进「过程」（第 2 条，D61、D62）**
+   - 先列表：每个读工具存下来的 `result` 长什么样，写进 `research/b8-step-descriptions.md`。
+   - 新 `agent/stepDescription.ts`(+test)；`CollabRound.tsx` 删 `RoundDetail`、加第 1 步「带上了 N 项材料」、`ToolStep` 下一行描述；从思考步抽出共用折叠件（收起走 B8-1）；`answerUnavailable` 那句改指「过程」。
+   - 测试：`CollabRound.test.tsx`、`CollabThread.test.tsx`、`margin-panel.test.tsx`、`screenWords.test.ts` 里认「本轮明细」的 20 处逐条改或删；新：描述在对应那一步下面、长的默认收着、纯讨论带清单的一轮有「过程 · 1 步」、提议那一步不写描述。
+   - 变异：描述印原始 JSON；长描述默认摊开；清单那一步没了；没找到那一步不写「没找到」——必须红。
+   - 5174：「过程」里每次读取下面多一行读到的内容；「展开本轮明细」没了。
+3. **B8-3 侧栏只留协作，改成「目录 / 一条」（第 4、5 条，D60、D63、D65–D70）**
+   - 新 `agent/CollabPane.tsx`：视图状态、三种抬头、只读底栏、各视图位置的记与还（§13.2）。
+   - `CollabHistory.tsx` 拆成目录与只读那一条；`returnTo` 留着改由 `CollabPane` 管。
+   - `CollabThread.tsx` 自带滚动区，导航条跟着它；离开记 `scrollTop`、回来还原。
+   - `VariantAWrite.tsx`：`WriteSidebar` 只挂协作；`collabSection` / `useCollabReveal` / `historyOpen` 那一套换成 `CollabPane`。`VariantA.tsx` 故事计划页同样；世界观页照 D70。`UnifiedSidebar.tsx` 的 `keepMounted` / `reveal` 没人用了就删。
+   - 测试：`collab-history.test.tsx`、`multi-thread.test.tsx`、`VariantAWrite.test.tsx`（`threadHeader` 那一类）、`margin-panel.test.tsx`、`modelHotRefresh.test.tsx`、`offline.test.tsx`、`saveStatus.test.tsx`、`materials.test.tsx`、`manuscript.test.tsx` 里认「协作」段落标头的逐条改；新：§13.2 那张表一行一条。
+   - 变异：只读那一条的「‹ 历史」回到正在说的那一条；退回目录不还原位置；「当前」那一行走只读；发了不回到正在说的那一条；回来不还原位置；只读文件 import `Composer`——必须红。
+   - 5174：侧栏没有「协作」那条可折叠的标头；打开就是正在说的这一条，左上「‹ 历史」进目录。
+4. **B8-4 「正在参考」嵌进协作（第 4 条，D64）**
+   - 三页上的 `contextSection` 拿掉；`ContextPanel` 挪进正在说的那一条末尾的「下一轮」卡（放哪个文件看依赖定，报告里说）；默认收着，摊开就是今天那一格；目录、只读那一条里没有。
+   - 测试：认「正在参考」段落的测试改成认卡；新：条数与今天角标同一算法、只读里没有卡、收起走 B8-1、改了勾选下一轮送出去的清单跟着变。
+   - 变异：只读里也画卡；默认摊开；条数把此刻还没出现的也算上——必须红。
+   - 5174：侧栏里单独那一段「正在参考」没了，正在说的那一条最后多一张「下一轮会带上 · N 项」。
+5. **B8-5 副本自查（真浏览器）**
+   - 照 `prd.md`「B8 验收」逐条过（含 §13.2 那张表每一行），加回归：导航条落点与慢滚、撤回一条、只读那一条没有按钮、316px；每条截图。
+   - 需要可见窗口的项先读 `document.visibilityState`；`hidden` 就停下找 CONTROL，请作者把 Chrome 切到前台。
+   - 报告 `research/b8-selfcheck.md`（含给作者在 5174 上看的清单，用屏幕上的词），关标签页、停副本、删临时目录；最后一行 `BLOCK-DONE B8 sha=<…> verify=<…>`。
+
 ### B7 · 删原型
 
-- 作者验收通过后：删 `frontend/src/prototypes/` 与 `App.tsx` 的 `/proto` 分发；`grep -rn "prototypes/\|/proto/" frontend/src` 为零；`npm run verify` 绿；提交；等作者点头合 main。
+- B8 做完、作者验收通过后：删 `frontend/src/prototypes/` 与 `App.tsx` 的 `/proto` 分发；`grep -rn "prototypes/\|/proto/" frontend/src` 为零；`npm run verify` 绿；提交；等作者点头合 main。
 
 ## 3. 回退点
 
