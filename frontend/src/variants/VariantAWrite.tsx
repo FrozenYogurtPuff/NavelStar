@@ -80,6 +80,7 @@ import type {
 } from "../agent/toolSummary";
 import {
   ChangeListPanel,
+  type ApplyEcho,
   type ChangeListPanelProps,
   type ChangePreview,
 } from "../agent/ChangeListPanel";
@@ -88,7 +89,7 @@ import { PreviewManuscript } from "./PreviewManuscript";
 import { chapterFocus, liveNowTimeId } from "../agent/focus";
 import { activeThreadFor, newThreadId, useResolveThreadPin } from "../agent/activeThread";
 import { cardDescriptionKey } from "../changeList";
-import type { ChangeApply, WorkText } from "../changeList";
+import type { UndoApply, UndoWork, WorkText } from "../changeList";
 import {
   SidebarBanner,
   SidebarHeader,
@@ -2044,6 +2045,21 @@ function ChangeListTab({ onlyItemId }: ChangeListTabProps) {
     };
   }, [planWork, drafts]);
 
+  // 撤回判定（与采纳记录）要看的整张表（BU-F，`changeList.ts` 的 `UndoWork`）。章正文就是上面那一份——屏幕上的字，
+  // 含还没存下去的草稿；其余几张表直接是 `planWork` 上的（章钉的时刻已经合并了作者重新钉过的那一份）。
+  const undoWork = useMemo<UndoWork>(
+    () => ({
+      chapterTexts: work.chapters,
+      chapters: planWork.chapters,
+      timeNodes: planWork.timeNodes,
+      lines: planWork.lines,
+      nodes: planWork.nodes,
+      concepts: planWork.concepts,
+      relations: planWork.relations,
+    }),
+    [work, planWork],
+  );
+
   // 和 `CollabTab` 同一道校验：服务端不校验这个 id，一个已删的时间点不会报错，只会
   // 让下面那句落差提醒指着一个不存在的时刻。
   const nowTimeId = useMemo(
@@ -2162,14 +2178,20 @@ function ChangeListTab({ onlyItemId }: ChangeListTabProps) {
       threadId={threadId}
       onlyItemId={onlyItemId}
       work={work}
+      undoWork={undoWork}
       timePoint={timePoint}
-      applyToWork={async (apply: ChangeApply) => {
+      applyToWork={async (apply: UndoApply, echo: ApplyEcho) => {
         // 三条路都走 `session.*`，一条都不许绕过它直接调 `writes.ts`（规格 §6.7）：
         // 绕过去写的那一笔不进乐观链，屏幕上的字和链手上的已确认值就分了叉。
         //
         // 回的是 `Promise<boolean>`：只有 `cardExistence` 那一支真的会等——它要
         // 先问一句「改完之后有几份版本落在登场区间外」，作者可能在那道门上按取消。
         // 其余各支立刻 `true`，没有等待可言。
+        //
+        // BU-F：写进去之后才知道的东西经 `echo` 交回面板（新增类建出来的 id、删除类的墓碑 id、复原的结局）。面板
+        // 给了 `echo.tombstone` 才要墓碑——采纳的删除要，撤回一条「新增」时的删除不要（`ApplyEcho` 的注释）。
+        const tombstoneWrite = () =>
+          echo.tombstone === undefined ? {} : { tombstone: true, onTombstone: echo.tombstone };
         if (apply.to === "chapter") {
           session.setDraftText(apply.chapterId, apply.text);
           return true;
@@ -2190,6 +2212,16 @@ function ChangeListTab({ onlyItemId }: ChangeListTabProps) {
           session.writeCardText(apply.cardKind, apply.id, apply.at, apply.description);
           return true;
         }
+        // 撤回才有的两支。卡片描述写的那一刻原来没有自己的版本：撤回就删掉那一份快照（D44），走作者自己在卡上删
+        // 某一刻版本的同一条路。删除三类的撤回交给复原接口，一个事务放回去（D55），结局经 `echo.restored` 交回。
+        if (apply.to === "cardSnapshotRemove") {
+          session.clearCardVersion(apply.cardKind, apply.id, apply.at);
+          return true;
+        }
+        if (apply.to === "restoreRemoved") {
+          session.restoreRemoved(apply.itemId, (outcome) => echo.restored?.(outcome));
+          return true;
+        }
 
         // 结构族那五条，走的还是 `session.*`——理由和上面三条一模一样。
         // **`afterId` → 槽号的换算只有 `model.ts` 的 `positionAfter` 一处**：
@@ -2200,7 +2232,7 @@ function ChangeListTab({ onlyItemId }: ChangeListTabProps) {
           return true;
         }
         if (apply.to === "timePointRemove") {
-          session.deleteTimeNode(apply.id);
+          session.deleteTimeNode(apply.id, tombstoneWrite());
           return true;
         }
         // 落点二：从变更清单采纳 agent 提的那一笔。**和作者自己去点卡片上那颗
@@ -2243,6 +2275,7 @@ function ChangeListTab({ onlyItemId }: ChangeListTabProps) {
             title: apply.title,
             description: apply.description,
           });
+          echo.created?.(created);
           return true;
         }
 
@@ -2260,13 +2293,14 @@ function ChangeListTab({ onlyItemId }: ChangeListTabProps) {
             apply.id,
           );
           session.updateNode(created, { title: apply.title, body: apply.body });
+          echo.created?.(created);
           return true;
         }
         if (apply.to === "planNodeRemove") {
           // **走 `deletePlanNode`，不自己发 DELETE。** 它先 `queue.flush()`：这棵子树上
           // 可能还压着没发出去的标题 / 正文编辑，不先发就成了「先删后写」，那一笔回来
           // 是 404——顺序不对，不是内容不对。
-          session.deletePlanNode(apply.id);
+          session.deletePlanNode(apply.id, tombstoneWrite());
           return true;
         }
         if (apply.to === "planNodeMove") {
@@ -2300,9 +2334,10 @@ function ChangeListTab({ onlyItemId }: ChangeListTabProps) {
             directed: apply.directed,
           });
           session.writeCardText("relation", created, null, apply.description);
+          echo.created?.(created);
           return true;
         }
-        session.deleteRelation(apply.id);
+        session.deleteRelation(apply.id, tombstoneWrite());
         return true;
       }}
       flushWork={() => {
