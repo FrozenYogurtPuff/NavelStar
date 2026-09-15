@@ -830,3 +830,79 @@ def test_chapter_move_adoption_binds_placement(seeded: Path, after_id: str | Non
     row = get_item(seeded, item["id"])
     assert row is not None
     assert row["status"] == "pending"
+
+
+def test_t5_chapter_rename_dotted_proposal_adopts_with_camel_application(seeded: Path) -> None:
+    from backend.agent_tools import propose_chapter_rename
+    result = propose_chapter_rename(str(seeded), "t5", "r1", "c1", "跨层新章", "r")
+    item = result["item"]
+    client = TestClient(create_app(seeded))
+    assert client.patch("/chapters/c1", json={"title": item["payload"]["title"]}).status_code == 200
+    application = {"kind": "chapterRename", "chapterId": "c1", "before": {"title": item["base"]["title"]}, "after": {"title": item["payload"]["title"]}}
+    response = client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
+    assert response.status_code == 200
+    assert response.json()["application"] == application
+
+
+def test_t5_chapter_rename_application_on_wrong_proposal_kind_is_rejected(seeded: Path) -> None:
+    item = append_item(seeded, thread_id="t5", round_id="r", kind="chapter.move", target={"chapterId": "c1"}, payload={"chapterId": "c1", "volumeId": "v1", "afterId": None}, rationale="r", base={})
+    application = {"kind": "chapterRename", "chapterId": "c1", "before": {"title": "旧"}, "after": {"title": "新"}}
+    response = TestClient(create_app(seeded)).patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
+    assert response.status_code == 422
+    row = get_item(seeded, item["id"])
+    assert row is not None
+    assert row["status"] == "pending"
+
+
+@pytest.mark.parametrize(("volume_id", "after_id"), [("v1", "c2"), ("v2", None)])
+def test_t5_chapter_move_dotted_proposal_adopts_with_camel_application(seeded: Path, volume_id: str, after_id: str | None) -> None:
+    from backend.agent_tools import propose_chapter_move
+    result = propose_chapter_move(str(seeded), "t5", f"r-{volume_id}", "c1", volume_id, after_id, "r")
+    item = result["item"]
+    work = load_work(seeded)
+    siblings = [c["id"] for c in work["chapters"] if c.get("volumeId") == volume_id and c["id"] != "c1"]
+    index = 0 if after_id is None else siblings.index(after_id) + 1
+    ordered = [*siblings[:index], "c1", *siblings[index:]]
+    client = TestClient(create_app(seeded))
+    assert client.put("/chapters/c1/location", json={"volumeId": volume_id, "orderedSiblingIds": ordered}).status_code == 200
+    application = {"kind": "chapterMove", "chapterId": "c1", "before": item["base"], "after": {"volumeId": volume_id, "siblings": ordered}}
+    response = client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
+    assert response.status_code == 200
+    assert response.json()["application"] == application
+
+
+def test_t5_chapter_move_application_on_wrong_proposal_kind_is_rejected(seeded: Path) -> None:
+    item = append_item(seeded, thread_id="t5", round_id="r", kind="chapter.rename", target={"chapterId": "c1"}, payload={"chapterId": "c1", "title": "新"}, rationale="r", base={})
+    application = {"kind": "chapterMove", "chapterId": "c1", "before": {"volumeId": "v1", "siblings": ["c1"]}, "after": {"volumeId": "v1", "siblings": ["c1"]}}
+    response = TestClient(create_app(seeded)).patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
+    assert response.status_code == 422
+    row = get_item(seeded, item["id"])
+    assert row is not None
+    assert row["status"] == "pending"
+
+
+@pytest.mark.parametrize(("kind", "application"), [
+    ("text.replace", {"kind": "chapter", "chapterId": "c1", "before": "旧", "after": "新", "contextBefore": "", "contextAfter": ""}),
+    ("text.insert", {"kind": "chapter", "chapterId": "c1", "before": "", "after": "插入", "contextBefore": "", "contextAfter": ""}),
+    ("plan.node.body", {"kind": "node", "nodeId": "n1", "before": "旧", "after": "新"}),
+    ("card.description", {"kind": "card", "cardKind": "concept", "cardId": "k1", "at": None, "hadOwnVersion": False, "before": None, "after": "新描述"}),
+    ("card.existence", {"kind": "cardExistence", "cardKind": "concept", "cardId": "k1", "before": {"existsFrom": None}, "after": {"existsFrom": "t1"}}),
+    ("time.point.add", {"kind": "timePointAdd", "timeNodeId": "t-new", "parentId": None, "afterId": None, "title": "新时刻", "description": ""}),
+    ("time.point.rename", {"kind": "timePointEdit", "timeNodeId": "t1", "before": {"title": "旧"}, "after": {"title": "新"}}),
+    ("time.point.move", {"kind": "timePointMove", "timeNodeId": "t1", "before": {"siblings": ["t1", "t2"], "parentId": None}, "after": {"siblings": ["t2", "t1"], "parentId": None}}),
+    ("plan.node.add", {"kind": "planNodeAdd", "planNodeId": "n-new", "lineId": "l1", "parentId": None, "afterId": None, "title": "新节点", "body": ""}),
+    ("plan.node.move", {"kind": "planNodeMove", "planNodeId": "n1", "parentId": None, "before": {"siblings": ["n1", "n2"]}, "after": {"siblings": ["n2", "n1"]}}),
+    ("relation.add", {"kind": "relationAdd", "relationId": "r-new", "aId": "k1", "bId": "k2", "type": "师徒", "directed": True, "description": ""}),
+    ("writing.rule.add", {"kind": "writingRuleAdd", "ruleId": "r1", "text": "守则"}),
+    ("material.edit", {"kind": "materialEdit", "materialId": "m1", "before": {"body": "旧"}, "after": {"body": "新"}}),
+    ("material.add", {"kind": "materialAdd", "materialId": "m-new", "title": "标题", "body": "正文", "useWhen": "提示", "afterId": None}),
+])
+def test_collab_and_t6_kinds_still_adopt(seeded: Path, kind: str, application: dict[str, Any]) -> None:
+    payload = application.copy()
+    if kind == "writing.rule.add":
+        payload = {"ruleId": application["ruleId"], "text": application["text"]}
+    elif kind == "material.edit":
+        payload = {"materialId": application["materialId"], "after": application["after"]}
+    item = append_item(seeded, thread_id="cross", round_id=kind, kind=kind, target={}, payload=payload, rationale="r", base={})
+    response = TestClient(create_app(seeded)).patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
+    assert response.status_code == 200
