@@ -110,6 +110,11 @@ def test_old_change_tables_migrate_without_losing_rows(
     migrated = get_item(seeded, first["id"])
     assert migrated == first
     with sqlite3.connect(seeded / "collab.sqlite3") as check:
+        check.execute("UPDATE change_item SET status='reverted' WHERE id=?", (first["id"],))
+        check.commit()
+        assert check.execute("SELECT status FROM change_item WHERE id=?", (first["id"],)).fetchone()[0] == "reverted"
+        assert check.execute("SELECT application_json FROM change_item WHERE id=?", (first["id"],)).fetchone()[0] is None
+    with sqlite3.connect(seeded / "collab.sqlite3") as check:
         sql_rows = check.execute(
             "SELECT sql FROM sqlite_master WHERE type='table' AND name IN ('change_set','change_item')"
         ).fetchall()
