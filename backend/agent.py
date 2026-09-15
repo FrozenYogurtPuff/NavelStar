@@ -30,7 +30,7 @@ from .agent_tools import (
 )
 from .change_set import InvalidTarget
 from .collab import load_history, save_round, validate_thread_focus
-from .projection import point_ranks
+from .projection import point_rank
 from .semantic_search import semantic_search
 from .settings import configured_model as _configured_model
 from .settings import reasoning_effort
@@ -108,19 +108,20 @@ def semantic_search_tool(ctx: RunContext[AgentDeps], query: str, limit: int = 8)
 
 def read_appearances_tool(ctx: RunContext[AgentDeps], card_id_or_title: str, at: str | None = None) -> dict[str, Any]:
     """按故事时间列出设定卡在章节正文中的出场；需要查某张卡在哪几章出现过时使用。"""
+    at = resolve_at_alias(ctx.deps.now_time_id if at is None else at, ctx.deps.now_time_id)
     card = next((c for c in ctx.deps.work.get("concepts", []) if str(c.get("id")) == card_id_or_title or str(c.get("title", "")) == card_id_or_title), None)
     if card is None:
         return ctx.deps.call("read_appearances", {"card_id_or_title": card_id_or_title, "at": at}, {"found": False, "reason": "找不到这张设定卡"})
     terms = [str(card.get("title", ""))] + [str(x) for x in card.get("aliases", [])]
-    now = resolve_at_alias(at, ctx.deps.now_time_id)
+    selected_time = None if at == "origin" else at
+    selected_rank = point_rank(ctx.deps.work, selected_time)
     hits = []
     for chapter in ctx.deps.work.get("chapters", []):
         text = str(chapter.get("text", "")); positions = [text.find(t) for t in terms if t and text.find(t) >= 0]
         if not positions: continue
         chapter_time = chapter.get("timePointId", chapter.get("time_point_id"))
-        if now is not None and chapter_time is not None:
-            ranks = point_ranks(ctx.deps.work); nr = ranks.get(now, float("inf")); cr = ranks.get(str(chapter_time), float("inf"))
-            if cr > nr: continue
+        if point_rank(ctx.deps.work, None if chapter_time is None else str(chapter_time)) > selected_rank:
+            continue
         pos = min(positions); hits.append({"chapter_id": str(chapter.get("id")), "chapter_title": chapter.get("title", ""), "position": pos, "excerpt": text[max(0, pos-40):pos+len(terms[0])+40]})
     return ctx.deps.call("read_appearances", {"card_id_or_title": card_id_or_title, "at": at}, {"found": bool(hits), "card_id": str(card.get("id")), "title": card.get("title", ""), "hits": hits})
 

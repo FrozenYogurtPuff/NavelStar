@@ -625,6 +625,57 @@ def test_temporal_wrappers_record_resolved_now_arguments(seeded: Path) -> None:
     assert "now" not in origin_deps.tool_calls[-1]["arguments"].values()
 
 
+def _appearance_deps(*, at: str | None = "t2") -> agent_module.AgentDeps:
+    work = {
+        "timeNodes": [
+            {"id": "t1", "kind": "point", "position": 0},
+            {"id": "t2", "kind": "point", "position": 1},
+            {"id": "t3", "kind": "point", "position": 2},
+        ],
+        "concepts": [{"id": "card", "title": "目标", "aliases": []}],
+        "chapters": [
+            {"id": "origin", "title": "初始章", "text": "目标", "timePointId": None},
+            {"id": "past", "title": "过去章", "text": "目标", "timePointId": "t1"},
+            {"id": "current", "title": "当前章", "text": "目标", "timePointId": "t2"},
+            {"id": "future", "title": "未来章", "text": "目标", "timePointId": "t3"},
+        ],
+    }
+    return agent_module.AgentDeps(
+        work=work, now_time_id=at, focus={}, package="unused",
+        thread_id="appearances", round_id="appearances",
+    )
+
+
+def _appearance_ids(deps: agent_module.AgentDeps, at: str | None) -> list[str]:
+    result = agent_module.read_appearances_tool(
+        cast(Any, SimpleNamespace(deps=deps)), "card", at=at,
+    )
+    return [hit["chapter_id"] for hit in result["hits"]]
+
+
+def test_read_appearances_keeps_past_and_current_for_selected_time() -> None:
+    ids = _appearance_ids(_appearance_deps(), "t2")
+    assert ids[:3] == ["origin", "past", "current"]
+
+
+def test_read_appearances_does_not_list_future_for_selected_time() -> None:
+    ids = _appearance_ids(_appearance_deps(), "t2")
+    assert "future" not in ids, "选择 t2 时不能把 t3 的未来出场列给模型"
+
+
+def test_read_appearances_omitted_at_uses_and_records_current_time() -> None:
+    deps = _appearance_deps()
+    omitted = _appearance_ids(deps, None)
+    explicit = _appearance_ids(_appearance_deps(), "t2")
+    assert omitted == explicit
+    assert deps.tool_calls[-1]["arguments"]["at"] == "t2"
+
+
+def test_read_appearances_origin_uses_point_rank_and_only_lists_initial() -> None:
+    ids = _appearance_ids(_appearance_deps(), "origin")
+    assert ids == ["origin"]
+
+
 def test_existence_wrapper_accepts_now_and_origin_but_rejects_unknown_without_appending(seeded: Path) -> None:
     deps = agent_module.AgentDeps(
         work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
