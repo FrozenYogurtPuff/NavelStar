@@ -3,7 +3,7 @@
   "name": "ai-writing-tools",
   "title": "AI 写作工具（作者选定的 10 条）",
   "description": "作者 2026-09-15 在工具提案页选「要」的 10 条：F1 系统提示、E1 候选版本、A1 按意思找、A2 出场索引、B1 动笔后自检、B2 称谓与术语表、C1 写作守则、C2 以作者段落为样、E2 章节与节拍的提议、E3 资料卡的提议；D1/D2 不要，D3 再说。",
-  "status": "planning",
+  "status": "in_progress",
   "dev_type": null,
   "scope": null,
   "package": null,
