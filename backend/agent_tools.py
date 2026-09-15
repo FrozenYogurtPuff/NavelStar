@@ -908,7 +908,7 @@ def propose_material_add(
     material_id = _new_ulid()
     payload = {"materialId": material_id, "title": title, "body": body, "useWhen": use_when, "afterId": after_id}
     item = append_item(
-        package, thread_id=thread_id, round_id=round_id, kind="materialAdd",
+        package, thread_id=thread_id, round_id=round_id, kind="material.add",
         target={"materialId": material_id}, payload=payload, rationale=rationale,
         base={"exists": False, "materialId": material_id},
     )
@@ -925,7 +925,7 @@ def propose_material_edit(package: str, thread_id: str, round_id: str, id: str, 
     before = {"body": material.get("body", ""), "useWhen": material.get("useWhen", material.get("use_when", ""))}
     after = {key: value for key, value in (("body", body), ("useWhen", use_when)) if value is not None}
     fields = tuple(sorted(after))
-    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="materialEdit", target={"materialId": id, "fields": fields}, payload={"materialId": id, "before": before, "after": after}, rationale=rationale, base={"materialId": id, "before": before})
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="material.edit", target={"materialId": id, "fields": fields}, payload={"materialId": id, "before": before, "after": after}, rationale=rationale, base={"materialId": id, "before": before})
     return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
 
 
@@ -933,7 +933,7 @@ def propose_writing_rule(package: str, thread_id: str, round_id: str, text: str,
     """提议新增写作守则，只写入变更清单，不修改作品。"""
     rule_id = _new_ulid()
     normalized = " ".join(text.split())
-    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="writing_rule_add", target={"ruleId": rule_id, "text": normalized}, payload={"ruleId": rule_id, "text": text}, rationale=rationale, base={"exists": False, "ruleId": rule_id})
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="writing.rule.add", target={"ruleId": rule_id, "text": normalized}, payload={"ruleId": rule_id, "text": text}, rationale=rationale, base={"exists": False, "ruleId": rule_id})
     return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
 
 def propose_text_change(

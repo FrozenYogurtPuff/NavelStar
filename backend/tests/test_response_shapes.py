@@ -37,7 +37,7 @@ from backend.response_models import (
 # Every change-set route is `response_model=None`, so nothing renames these
 # bodies between the module and the browser.
 def _revert(client: TestClient, item_id: str):
-    adopted = client.patch(f"/change-items/{item_id}/status", json={"status": "adopted", "application": {"kind": "writing_rule_add", "ruleId": "r1", "text": "守则"}})
+    adopted = client.patch(f"/change-items/{item_id}/status", json={"status": "adopted", "application": {"kind": "writingRuleAdd", "ruleId": "r1", "text": "守则"}})
     assert adopted.status_code == 200
     return client.post(f"/change-items/{item_id}/revert")
 
@@ -100,7 +100,7 @@ def test_change_set_bodies_carry_the_keys_their_contract_model_promises(
     call: Callable[[TestClient, str], Any],
 ) -> None:
     item = append_item(
-        seeded, thread_id="t", round_id="r", kind="writing_rule_add",
+        seeded, thread_id="t", round_id="r", kind="writing.rule.add",
         target={"ruleId": "r1", "text": "守则"}, payload={"ruleId": "r1", "text": "守则"},
         rationale="why", base={"text": "x"},
     )

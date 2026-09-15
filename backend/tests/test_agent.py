@@ -1500,27 +1500,27 @@ def test_writing_rule_proposal_stays_out_of_work_and_is_listed(seeded: Path) -> 
     deps = agent_module.AgentDeps(work=before, now_time_id="t1", focus={}, package=str(seeded), thread_id="wr", round_id="r1")
     result = agent_module.propose_writing_rule_tool(cast(Any, SimpleNamespace(deps=deps)), "  守则一  ", "因为")
     assert load_work(seeded) == before
-    assert result["item"]["kind"] == "writing_rule_add"
+    assert result["item"]["kind"] == "writing.rule.add"
     assert list_items(seeded)[0]["target"]["text"] == "守则一"
 
 
 def test_writing_rule_application_is_recorded_and_malformed_is_rejected(seeded: Path) -> None:
     from backend.change_set import append_item
-    created = append_item(seeded, thread_id="wr", round_id="r1", kind="writing_rule_add", target={"ruleId": "r1", "text": "守则"}, payload={"ruleId": "r1", "text": "守则"}, rationale="r", base={"exists": False, "ruleId": "r1"})
+    created = append_item(seeded, thread_id="wr", round_id="r1", kind="writing.rule.add", target={"ruleId": "r1", "text": "守则"}, payload={"ruleId": "r1", "text": "守则"}, rationale="r", base={"exists": False, "ruleId": "r1"})
     client = TestClient(create_app(seeded))
-    bad = client.patch(f"/change-items/{created['id']}/status", json={"status": "adopted", "application": {"kind": "writing_rule_add", "ruleId": "r1"}})
+    bad = client.patch(f"/change-items/{created['id']}/status", json={"status": "adopted", "application": {"kind": "writingRuleAdd", "ruleId": "r1"}})
     assert bad.status_code == 422
-    good = client.patch(f"/change-items/{created['id']}/status", json={"status": "adopted", "application": {"kind": "writing_rule_add", "ruleId": "r1", "text": "守则"}})
+    good = client.patch(f"/change-items/{created['id']}/status", json={"status": "adopted", "application": {"kind": "writingRuleAdd", "ruleId": "r1", "text": "守则"}})
     assert good.status_code == 200
     assert good.json()["status"] == "adopted"
-    assert good.json()["application"] == {"kind": "writing_rule_add", "ruleId": "r1", "text": "守则"}
+    assert good.json()["application"] == {"kind": "writingRuleAdd", "ruleId": "r1", "text": "守则"}
 
 
 def test_writing_rule_application_rejects_blank_text_and_stays_pending(seeded: Path) -> None:
     from backend.change_set import append_item, get_item
 
     created = append_item(
-        seeded, thread_id="wr", round_id="r1", kind="writing_rule_add",
+        seeded, thread_id="wr", round_id="r1", kind="writing.rule.add",
         target={"ruleId": "r1", "text": "守则"},
         payload={"ruleId": "r1", "text": "守则"},
         rationale="r", base={"exists": False, "ruleId": "r1"},
@@ -1530,7 +1530,7 @@ def test_writing_rule_application_rejects_blank_text_and_stays_pending(seeded: P
             response = client.patch(
                 f"/change-items/{created['id']}/status",
                 json={"status": "adopted", "application": {
-                    "kind": "writing_rule_add", "ruleId": "r1", "text": text,
+                    "kind": "writingRuleAdd", "ruleId": "r1", "text": text,
                 }},
             )
             assert response.status_code == 422
@@ -1556,7 +1556,7 @@ def test_material_edit_proposal_captures_before_and_does_not_write(seeded: Path)
     result = agent_module.propose_material_edit_tool(cast(Any, SimpleNamespace(deps=deps)), material["id"], body="新正文", use_when="新提示", rationale="改")
     assert load_work(seeded) == work
     item = result["item"]
-    assert item["kind"] == "materialEdit"
+    assert item["kind"] == "material.edit"
     assert item["payload"]["before"] == {"body": material.get("body", ""), "useWhen": material.get("useWhen", "")}
 
 
@@ -1590,14 +1590,14 @@ def test_material_edit_variant_groups_include_changed_fields(seeded: Path) -> No
 
 def test_material_edit_application_and_invalid_shapes(seeded: Path) -> None:
     from backend.change_set import append_item
-    created = append_item(seeded, thread_id="mat", round_id="r1", kind="materialEdit", target={"materialId": "m1"}, payload={"materialId": "m1", "after": {"body": "新"}}, rationale="r", base={})
+    created = append_item(seeded, thread_id="mat", round_id="r1", kind="material.edit", target={"materialId": "m1"}, payload={"materialId": "m1", "after": {"body": "新"}}, rationale="r", base={})
     client = TestClient(create_app(seeded))
     valid = {"kind": "materialEdit", "materialId": "m1", "before": {"body": "旧"}, "after": {"body": "新"}}
     adopted = client.patch(f"/change-items/{created['id']}/status", json={"status": "adopted", "application": valid})
     assert adopted.status_code == 200
     assert adopted.json()["status"] == "adopted"
     assert adopted.json()["application"] == valid
-    created2 = append_item(seeded, thread_id="mat", round_id="r2", kind="materialEdit", target={"materialId": "m1"}, payload={}, rationale="r", base={})
+    created2 = append_item(seeded, thread_id="mat", round_id="r2", kind="material.edit", target={"materialId": "m1"}, payload={}, rationale="r", base={})
     for bad in [
         {**valid, "unexpected": True},
         {**valid, "after": {"body": None}},
@@ -1656,7 +1656,7 @@ def test_material_add_payload_is_persisted_without_writing_work(seeded: Path, mo
     deps = agent_module.AgentDeps(work=work, now_time_id=None, focus={}, package=str(seeded), thread_id="add", round_id="a1")
     result = agent_module.propose_material_add_tool(cast(Any, SimpleNamespace(deps=deps)), "标题", "正文", "使用提示", anchor, "理由")
     expected = {"materialId": "minted-material-id", "title": "标题", "body": "正文", "useWhen": "使用提示", "afterId": anchor}
-    assert result["item"]["kind"] == "materialAdd"
+    assert result["item"]["kind"] == "material.add"
     assert result["item"]["payload"] == expected
     assert load_work(seeded) == work
     assert list_items(seeded)[0]["payload"] == expected
@@ -1669,7 +1669,7 @@ def test_material_add_payload_is_persisted_without_writing_work(seeded: Path, mo
 def test_material_add_application_is_recorded(seeded: Path, after_id: str | None) -> None:
     from backend.change_set import append_item
 
-    item = append_item(seeded, thread_id="add", round_id="a1", kind="materialAdd", target={"materialId": "m-new", "title": "标题", "body": "正文", "useWhen": "提示", "afterId": after_id}, payload={"materialId": "m-new", "title": "标题", "body": "正文", "useWhen": "提示", "afterId": after_id}, rationale="r", base={})
+    item = append_item(seeded, thread_id="add", round_id="a1", kind="material.add", target={"materialId": "m-new", "title": "标题", "body": "正文", "useWhen": "提示", "afterId": after_id}, payload={"materialId": "m-new", "title": "标题", "body": "正文", "useWhen": "提示", "afterId": after_id}, rationale="r", base={})
     application = {"kind": "materialAdd", "materialId": "m-new", "title": "标题", "body": "正文", "useWhen": "提示", "afterId": after_id}
     with TestClient(create_app(seeded)) as client:
         response = client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
@@ -1682,7 +1682,7 @@ def test_material_add_application_is_recorded(seeded: Path, after_id: str | None
 def test_material_add_application_rejects_invalid_shape(seeded: Path, case: str) -> None:
     from backend.change_set import append_item, get_item
 
-    item = append_item(seeded, thread_id="add", round_id="a1", kind="materialAdd", target={}, payload={}, rationale="r", base={})
+    item = append_item(seeded, thread_id="add", round_id="a1", kind="material.add", target={}, payload={}, rationale="r", base={})
     application: dict[str, Any] = {"kind": "materialAdd", "materialId": "m-new", "title": "标题", "body": "正文", "useWhen": "提示", "afterId": None}
     if case == "missing":
         del application["useWhen"]
