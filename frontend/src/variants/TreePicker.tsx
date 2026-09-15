@@ -132,7 +132,9 @@ export function TreePicker(props: TreePickerProps) {
    * 的遮罩 + `overflow-hidden` 的框），底下压着 `App.tsx` 最外面那层
    * `relative h-full overflow-hidden`，实测 `scrollHeight 1645 / clientHeight 1002`
    * ——真的能滚 643px，**但它没有滚动条**。浏览器实测：一打开选择器，那一层就被推走
-   * 189.5px，**关掉对话框之后它还停在那儿**，作者推不回去。
+   * 189.5px，**关掉对话框之后它还停在那儿**，作者推不回去。（B6 起那一层是
+   * `overflow-clip`，不再能被推走；对话框自己那个 `overflow-hidden` 的框还在，所以这里照旧
+   * 只滚列表。）
    *
    * 要滚的那一个是列表本身，**不是这个对话框的框**：框上是 `overflow-hidden`，能滚
    * 但没有滚动条，滚它等于把标题栏和搜索框推出视野而且推不回来。

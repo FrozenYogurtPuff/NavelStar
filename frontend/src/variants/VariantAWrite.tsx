@@ -504,7 +504,8 @@ function StructureTree({
    * **只滚 `treeRef` 这一个容器，`scrollTop` 自己写。** 不用 `scrollIntoView`：它按
    * 规范会把目标每一个可滚的祖先都滚一遍、`overflow: hidden` 的也在内，这一页上就
    * 压着 `App.tsx` 最外面那层没有滚动条的 `relative h-full overflow-hidden`（同一个
-   * 毛病作者 2026-09-09 已经在时间轴和时间点选择器上撞过两次）。
+   * 毛病作者 2026-09-09 已经在时间轴和时间点选择器上撞过两次）。B6 起那一层是
+   * `overflow-clip`，滚不动了；这里照旧只写树这一个容器，不把指望放在外面那一层身上。
    *
    * ~~递一个**必定越界**的 `scrollHeight` 进去，意思就是「到底」：浏览器把它夹到
    * `scrollHeight - clientHeight`。这里不自己减一遍 `clientHeight`——夹的规则只该有

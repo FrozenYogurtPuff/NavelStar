@@ -164,9 +164,10 @@ function TimelineList({
    * 「滚动到此刻」，列表滚对了，那一层同时被推走 71.5px，作者没有任何手势能把它推
    * 回去。
    *
-   * 那一层这一轮不动（它是三页共用的，谁该能滚是另一件事）；这里改成拿到想滚的
-   * **那一个**容器自己算，别的祖先一个字节都不会动。写法照 `VolumesWorkbench` 的
-   * `scrollRowIntoPane`。
+   * ~~那一层这一轮不动（它是三页共用的，谁该能滚是另一件事）~~——B6 把它改成了
+   * `overflow-clip`，不再能被滚。这里照旧拿到想滚的**那一个**容器自己算，别的祖先一个字节
+   * 都不会动：外面那一层滚不动了，不等于这一页上再没有别的 hidden 层。写法照
+   * `VolumesWorkbench` 的 `scrollRowIntoPane`。
    */
   const scrollRowIntoList = (row: HTMLElement) => {
     const list = listRef.current;
