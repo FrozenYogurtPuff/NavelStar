@@ -61,3 +61,13 @@
 ## 评审建议
 
 先补 `missed` 的直接回归测试，并完成失败绑定 / 重试路径的独立红变异，再重新评审。其余已核项目目前可接受。
+
+## 复审 B2-r1（0541348）
+
+结论：**通过**。
+
+- **missed 闸门已在组件层成对钉住。** `CollabRound.test.tsx:251-290` 的「参考了」测试同时渲染同一工具的 `missed: true/false` 两种输入，并断言前者不进入来源、后者进入；`CollabRound.test.tsx:201-210` 另断言「没找到」只挂在 missed 步骤。该门槛不再只有 `toolSummary` 纯函数层覆盖。
+- **提议混进「参考了」的变异会红。** 变异日志 `scratchpad/mut-b2r1-proposal-in-sources.log`（若以聚合日志记录，则 `mut-b2r1.log` 对应 proposal-in-sources 段）显示变异测试失败；对应组件断言位于 `CollabThread.test.tsx:1148-1172`，并由 `CollabRound.test.tsx:251-268` 的来源投影断言共同覆盖。
+- **失败挂第一轮的变异会红。** `CollabThread.test.tsx:1245-1265` 明确要求失败落在最后一轮；`scratchpad/mut-b2r1-failure-on-first-round.log` 记录该变异退出码 1，1 项测试失败。
+- **重试改成 `runtime.thread.append` 的变异会红。** `CollabThread.test.tsx:1270-1304` 断言重试先等待写入落定并通过同一 `send` 路径新起一轮；`scratchpad/mut-b2r1-retry-append.log` 记录该变异退出码 1，1 项测试失败。
+- **基线回归。** 在 `/Volumes/YumePower/Projects/csd-review-b2r1/frontend` 执行 `npm exec vitest run src/agent/CollabRound.test.tsx src/agent/CollabThread.test.tsx`，结果 `PASS (89) FAIL (0)`。
