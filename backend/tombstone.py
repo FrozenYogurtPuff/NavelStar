@@ -270,46 +270,62 @@ def _root_node(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def restore(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> dict[str, Any]:
+    from .cards import _load_cards
+    from .storage import _load_plan_nodes, _load_time_nodes
+
     reasons = validate(conn, kind, payload)
     if reasons:
         raise RestoreConflict(reasons)
-    restored: dict[str, Any] = {"timeNodes": [], "planNodes": [], "relations": [], "snapshots": [], "timeLinks": [], "existence": []}
-    if kind == "timePointRemove":
-        nodes = payload["nodes"]
+    time_ids: set[str] = set()
+    plan_ids: set[str] = set()
+    relation_ids: set[str] = set()
+    restored: dict[str, Any] = {"snapshots": [], "timeLinks": [], "existence": []}
+    if kind in ("timePointRemove", "planNodeRemove"):
         root = _root_node(payload)
-        parent = payload["rootParentId"]
-        _park_siblings(conn, "time_node", "parent_id IS ?", (parent,))
-        remaining = {str(row["id"]): row for row in nodes}
+        is_time = kind == "timePointRemove"
+        table = "time_node" if is_time else "plan_node"
+        where = "parent_id IS ?" if is_time else "line_id=? AND parent_id IS ?"
+        args = (root["parent_id"],) if is_time else (root["line_id"], root["parent_id"])
+        _park_siblings(conn, table, where, args)
+        remaining = {str(row["id"]): row for row in payload["nodes"]}
+        # 父节点先插：墓碑的序列化顺序不保证拓扑顺序，不能依赖 id 排序满足外键。
         while remaining:
             inserted = False
             for entity_id, row in list(remaining.items()):
-                if row["parent_id"] is not None and str(row["parent_id"]) in remaining: continue
-                _insert_rows(conn, "time_node", [row]); restored["timeNodes"].append(row); del remaining[entity_id]; inserted = True
-            if not inserted: raise RestoreConflict(["time node parent cycle"])
-        _restore_sibling_order(conn, "time_node", "parent_id IS ?", (parent,), root["id"], int(root["position"]), payload["siblingsAfter"])
+                if row["parent_id"] is not None and str(row["parent_id"]) in remaining:
+                    continue
+                _insert_rows(conn, table, [row])
+                (time_ids if is_time else plan_ids).add(entity_id)
+                del remaining[entity_id]
+                inserted = True
+            if not inserted:
+                raise RestoreConflict(["node parent cycle"])
+        _restore_sibling_order(conn, table, where, args, root["id"], int(root["position"]), payload["siblingsAfter"])
+    if kind == "timePointRemove":
+        refs = payload["references"]
         for key, label, table in (("planNodes", "planNode", "plan_node"), ("textRefs", "textRef", "text_ref"), ("chapters", "chapter", "chapter")):
-            for row in payload["references"][key]:
+            for row in refs[key]:
                 conn.execute(f"UPDATE {table} SET time_point_id=? WHERE id=?", (row["time_point_id"], row["id"]))
-                restored["timeLinks"].append({"kind": label, "id": row["id"], "time_point_id": row["time_point_id"]})
-        for row in payload["references"]["snapshots"]:
-            _insert_rows(conn, "card_snapshot", [row]); restored["snapshots"].append({"card_id": row["card_id"], "card_kind": row["card_kind"], "time_point_id": row["time_point_id"], "text": row["text"]})
-        for row in payload["references"]["existence"]:
-            sets=",".join(f"{field}=?" for field,_ in row["fields"]); conn.execute(f"UPDATE {row['cardKind']} SET {sets} WHERE id=?", [v for _,v in row["fields"]]+[row["id"]]); restored["existence"].append({"card_kind": row["cardKind"], "id": row["id"], "fields": dict(row["fields"])})
+                restored["timeLinks"].append({"kind": label, "id": row["id"], "timePointId": row["time_point_id"]})
+        snapshots = refs["snapshots"]
+        for row in refs["existence"]:
+            sets = ",".join(f"{field}=?" for field, _ in row["fields"])
+            conn.execute(f"UPDATE {row['cardKind']} SET {sets} WHERE id=?", [v for _, v in row["fields"]] + [row["id"]])
+            restored["existence"].append({"cardKind": row["cardKind"], "id": row["id"], "fields": dict(row["fields"])})
     elif kind == "planNodeRemove":
-        nodes=payload["nodes"]; root=_root_node(payload); _park_siblings(conn,"plan_node","line_id=? AND parent_id IS ?",(root["line_id"],root["parent_id"]))
-        remaining={str(row["id"]):row for row in nodes}
-        while remaining:
-            inserted=False
-            for entity_id,row in list(remaining.items()):
-                if row["parent_id"] is not None and str(row["parent_id"]) in remaining: continue
-                _insert_rows(conn,"plan_node",[row]); restored["planNodes"].append({**row,"text_refs": []}); del remaining[entity_id]; inserted=True
-            if not inserted: raise RestoreConflict(["plan node parent cycle"])
-        _restore_sibling_order(conn,"plan_node","line_id=? AND parent_id IS ?",(root["line_id"],root["parent_id"]),root["id"],int(root["position"]),payload["siblingsAfter"])
-        for row in payload["textRefs"]: _insert_rows(conn,"text_ref",[row])
-        for node in restored["planNodes"]: node["text_refs"]=[row for row in payload["textRefs"] if row.get("plan_node_id")==node["id"]]
+        for row in payload["textRefs"]:
+            _insert_rows(conn, "text_ref", [row])
+        snapshots = []
     else:
-        row=payload["relation"]; _insert_rows(conn,"relation",[row]); restored["relations"].append(row)
-        for row in payload["snapshots"]: _insert_rows(conn,"card_snapshot",[row]); restored["snapshots"].append({"card_id": row["card_id"], "card_kind": row["card_kind"], "time_point_id": row["time_point_id"], "text": row["text"]})
-
-
+        row = payload["relation"]
+        _insert_rows(conn, "relation", [row])
+        relation_ids.add(row["id"])
+        snapshots = payload["snapshots"]
+    for row in snapshots:
+        _insert_rows(conn, "card_snapshot", [row])
+        restored["snapshots"].append({"cardId": row["card_id"], "cardKind": row["card_kind"], "timePointId": row["time_point_id"], "text": row["text"]})
+    # 与 GET /work 共用转换，并在写入的同一连接上读取，避免另开连接造成快照漂移。
+    restored["timeNodes"] = [row for row in _load_time_nodes(conn)["timeNodes"] if row["id"] in time_ids]
+    restored["planNodes"] = [row for row in _load_plan_nodes(conn)["nodes"] if row["id"] in plan_ids]
+    restored["relations"] = [row for row in _load_cards(conn)["relations"] if row["id"] in relation_ids]
     return restored

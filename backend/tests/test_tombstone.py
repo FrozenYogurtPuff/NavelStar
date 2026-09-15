@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from backend.app import create_app
 from backend.cards import delete_card
+from backend.change_set import append_item
 from backend.plan import delete_plan_node
 from backend.storage import connect, load_work, seed_package
 from backend.timeline import delete_time_node
@@ -250,3 +251,61 @@ def test_time_edit_application_rejects_null_accepts_string(seeded: Path, side: s
     accepted = client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
     assert accepted.status_code == 200
     assert accepted.json()["application"] == application
+
+
+def _adopt_for_restore(package: Path, kind: str, target_id: str, tombstone_id: str) -> str:
+    item = append_item(package, thread_id="restore-test", round_id=f"round-{kind}", kind=kind,
+                       target={"id": target_id}, payload={}, rationale="r", base={})
+    from backend.change_set import update_status
+    update_status(package, item["id"], "adopted", {"kind": kind, "targetId": target_id, "tombstoneId": tombstone_id})
+    return item["id"]
+
+
+def test_restore_removed_route_time_shape(seeded: Path) -> None:
+    with connect(seeded) as conn:
+        conn.execute("INSERT INTO card_snapshot(card_id, card_kind, time_point_id, text) VALUES (?, ?, ?, ?)", ("k1", "concept", "t1", "t1 snapshot"))
+        conn.execute("UPDATE concept SET exists_from='t1' WHERE id='k1'")
+        conn.commit()
+    deleted = delete_time_node(seeded, "t1", tombstone=True)
+    stone = str(deleted["tombstoneId"])
+    item_id = _adopt_for_restore(seeded, "timePointRemove", "t1", stone)
+    with TestClient(create_app(seeded)) as client:
+        response = client.post(f"/change-items/{item_id}/restore-removed")
+    assert response.status_code == 200
+    restored = response.json()["restored"]
+    assert {row["id"]: row["kind"] for row in restored["timeNodes"]} == {"t1": "point"}
+    assert {row["kind"] for row in restored["timeLinks"]} == {"planNode", "textRef", "chapter"}
+    assert len(restored["snapshots"]) == 1
+    assert {entry["id"] for entry in restored["existence"]} >= {"k1"}
+    assert next(entry for entry in restored["existence"] if entry["id"] == "k1")["fields"]["exists_from"] == "t1"
+
+
+def test_restore_removed_route_plan_shape(seeded: Path) -> None:
+    with connect(seeded) as conn:
+        expected_refs = {(row["id"], row["node_id"], row["from_chapter_id"]) for row in conn.execute("SELECT id, node_id, from_chapter_id FROM text_ref WHERE node_id IN ('n1', 'n2', 'n7')").fetchall()}
+    deleted = delete_plan_node(seeded, "n1", tombstone=True)
+    stone = str(deleted["tombstoneId"])
+    item_id = _adopt_for_restore(seeded, "planNodeRemove", "n1", stone)
+    with TestClient(create_app(seeded)) as client:
+        response = client.post(f"/change-items/{item_id}/restore-removed")
+    assert response.status_code == 200
+    restored = response.json()["restored"]
+    assert {row["id"] for row in restored["planNodes"]} == {"n1", "n2", "n7"}
+    actual_refs = {(ref["id"], node["id"], ref["from"]["chapterId"]) for node in restored["planNodes"] for ref in node["textRefs"]}
+    assert actual_refs == expected_refs
+
+
+def test_restore_removed_route_relation_shape(seeded: Path) -> None:
+    with connect(seeded) as conn:
+        expected_snapshot_count = conn.execute("SELECT COUNT(*) FROM card_snapshot WHERE card_kind='relation' AND card_id='rel1'").fetchone()[0]
+    deleted = delete_card(seeded, "relation", "rel1", tombstone=True)
+    stone = str(deleted["tombstoneId"])
+    item_id = _adopt_for_restore(seeded, "relationRemove", "rel1", stone)
+    with TestClient(create_app(seeded)) as client:
+        response = client.post(f"/change-items/{item_id}/restore-removed")
+    assert response.status_code == 200
+    restored = response.json()["restored"]
+    assert len(restored["relations"]) == 1
+    assert restored["relations"][0]["id"] == "rel1"
+    assert isinstance(restored["relations"][0]["directed"], bool)
+    assert len(restored["snapshots"]) == expected_snapshot_count
