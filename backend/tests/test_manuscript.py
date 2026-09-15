@@ -800,3 +800,79 @@ def test_chapter_location_rejects_incomplete_order_atomically(seeded: Path) -> N
     after = load_work(seeded)
     assert after["revision"] == before["revision"]
     assert [(c["id"], c["position"], c["volumeId"]) for c in after["chapters"]] == [(c["id"], c["position"], c["volumeId"]) for c in before["chapters"]]
+
+
+def test_chapter_location_moves_across_volumes(seeded: Path) -> None:
+    client = _client(seeded)
+    before_revision = load_work(seeded)["revision"]
+    response = client.put(
+        "/chapters/c1/location",
+        json={"volumeId": "v2", "orderedSiblingIds": ["c7", "c1", "c8"]},
+    )
+    assert response.status_code == 200
+    assert response.json()["revision"] == before_revision + 1
+    assert load_work(seeded)["revision"] == before_revision + 1
+    chapters = load_work(seeded)["chapters"]
+    v1 = [c for c in chapters if c["volumeId"] == "v1"]
+    v2 = [c for c in chapters if c["volumeId"] == "v2"]
+    assert [c["id"] for c in v1] == ["c2", "c3", "c4", "c5", "c6"]
+    assert [c["position"] for c in v1] == list(range(5))
+    assert [c["id"] for c in v2] == ["c7", "c1", "c8"]
+    assert [c["position"] for c in v2] == [0, 1, 2]
+    assert next(c for c in v2 if c["id"] == "c1")["volumeId"] == "v2"
+
+
+def test_chapter_location_into_and_out_of_no_volume(seeded: Path) -> None:
+    client = _client(seeded)
+    created = client.post(
+        "/chapters", json={"id": ULID_A, "volumeId": None, "position": 0, "title": "无卷章"}
+    )
+    assert created.status_code == 200
+    into = client.put(
+        "/chapters/c1/location",
+        json={"volumeId": None, "orderedSiblingIds": ["c1", ULID_A]},
+    )
+    assert into.status_code == 200
+    chapters = load_work(seeded)["chapters"]
+    no_volume = [c for c in chapters if c["volumeId"] is None]
+    assert [c["id"] for c in no_volume] == ["c1", ULID_A]
+    assert [c["position"] for c in no_volume] == [0, 1]
+    assert next(c for c in no_volume if c["id"] == "c1")["volumeId"] is None
+    v1 = [c for c in chapters if c["volumeId"] == "v1"]
+    assert [c["id"] for c in v1] == ["c2", "c3", "c4", "c5", "c6"]
+    assert [c["position"] for c in v1] == list(range(5))
+
+    out = client.put(
+        "/chapters/c1/location",
+        json={"volumeId": "v1", "orderedSiblingIds": ["c1", "c2", "c3", "c4", "c5", "c6"]},
+    )
+    assert out.status_code == 200
+    chapters = load_work(seeded)["chapters"]
+    no_volume = [c for c in chapters if c["volumeId"] is None]
+    v1 = [c for c in chapters if c["volumeId"] == "v1"]
+    assert [c["id"] for c in no_volume] == [ULID_A]
+    assert [c["position"] for c in no_volume] == [0]
+    assert [c["id"] for c in v1] == ["c1", "c2", "c3", "c4", "c5", "c6"]
+    assert [c["position"] for c in v1] == list(range(6))
+    assert next(c for c in v1 if c["id"] == "c1")["volumeId"] == "v1"
+
+
+def test_chapter_location_missing_chapter_or_volume_is_404(seeded: Path) -> None:
+    client = _client(seeded)
+    before = load_work(seeded)
+    snapshot = [(c["id"], c["position"], c["volumeId"]) for c in before["chapters"]]
+    missing_chapter = client.put(
+        "/chapters/nope/location",
+        json={"volumeId": "v1", "orderedSiblingIds": ["nope"]},
+    )
+    assert missing_chapter.status_code == 404
+    after_missing_chapter = load_work(seeded)
+    assert after_missing_chapter == before
+    missing_volume = client.put(
+        "/chapters/c1/location",
+        json={"volumeId": "nope", "orderedSiblingIds": ["c1"]},
+    )
+    assert missing_volume.status_code == 404
+    after = load_work(seeded)
+    assert after["revision"] == before["revision"]
+    assert [(c["id"], c["position"], c["volumeId"]) for c in after["chapters"]] == snapshot
