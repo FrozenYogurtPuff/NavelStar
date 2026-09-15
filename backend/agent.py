@@ -102,8 +102,22 @@ def _register_tools(target: Any) -> None:
 
 
 def semantic_search_tool(ctx: RunContext[AgentDeps], query: str, chapter_ids: list[str] | None = None, limit: int = 8) -> dict[str, Any]:
-    """按意思搜索正文；命中带 chapter_id 与半开段落范围 [paragraph_start, paragraph_end)。"""
+    """按意思搜索正文；不可用或过期时自动改用关键词，mode 说明实际路径。"""
     result = asyncio.run(semantic_search(ctx.deps.package, query, max(1, min(limit, 20))))
+    semantic_hits = result.get("hits", [])
+    stale = bool(result.get("stale"))
+    if result.get("available") and semantic_hits and not stale:
+        mode, reason = "semantic", "使用新鲜的语义索引"
+    else:
+        keyword = search_text(ctx.deps.work, query, ctx.deps.now_time_id, chapter_ids, package=ctx.deps.package, thread_id=ctx.deps.thread_id, limit=limit)
+        if not query or not keyword.get("found"):
+            mode, reason, semantic_hits = "unavailable", "语义索引不可用，关键词搜索也没有命中", []
+        else:
+            mode, reason, semantic_hits = "keyword_fallback", ("语义索引已过期，改用关键词搜索" if stale else "语义索引不可用，改用关键词搜索"), [
+                {"kind": "chapter", "id": hit["chapter_id"], "score": None, "excerpt": hit["paragraph"]}
+                for hit in keyword.get("hits", [])
+            ]
+    result = {**result, "mode": mode, "reason": reason, "hits": semantic_hits}
     allowed = set(chapter_ids) if chapter_ids is not None else None
     chapters = {str(ch.get("id")): ch for ch in ctx.deps.work.get("chapters", [])}
     hits: list[dict[str, Any]] = []
