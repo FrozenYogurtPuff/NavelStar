@@ -2132,8 +2132,8 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     read_appearances: { at: "查询时刻不放进一句短摘要。" },
     find_style_examples: { viewpoint_card_id: "视角卡由工具内部筛选，不在短摘要中重复。", limit: "限制数量不是作者要读的定位。" },
     propose_writing_rule: { rationale: "理由是内容，不放进短摘要。" },
-    propose_chapter_rename: { title: "内容", rationale: "理由" },
-    propose_chapter_move: { rationale: "理由" },
+    propose_chapter_rename: { title: "新章名尚未落地，写进摘要后作者会在屏幕上找不到它。", rationale: "理由是内容，不放进短摘要。" },
+    propose_chapter_move: { rationale: "理由是内容，不放进短摘要。" },
     propose_material_add: { title: "新资料", body: "正文", use_when: "提示", after_id: "m1", rationale: "理由" },
     propose_text_change: {
       new_text:

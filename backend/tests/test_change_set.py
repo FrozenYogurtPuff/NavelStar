@@ -733,3 +733,41 @@ def test_tool_application_on_the_wrong_proposal_kind_is_rejected(seeded: Path, k
     item = append_item(seeded, thread_id="t", round_id="r", kind=kind, target={}, payload={}, rationale="r", base={})
     response = TestClient(create_app(seeded)).patch(f"/change-items/{item['id']}/status", json={"status":"adopted","application":application})
     assert response.status_code == 422
+
+@pytest.mark.parametrize(
+    ("kind", "application"),
+    [
+        ("chapter.rename", {"kind": "chapterRename", "chapterId": "c1", "before": {}, "after": {"title": "新"}}),
+        ("chapter.rename", {"kind": "chapterRename", "chapterId": "c1", "before": {"title": "旧"}, "after": {"title": 7}}),
+        ("chapter.move", {"kind": "chapterMove", "chapterId": "c1", "before": {"volumeId": "v1", "siblings": ["c1"]}, "after": {"volumeId": "v1"}}),
+        ("chapter.move", {"kind": "chapterMove", "chapterId": "c1", "before": {"volumeId": "v1", "siblings": ["c1"]}, "after": {"volumeId": "v1", "siblings": ["c2"]}}),
+        ("chapter.move", {"kind": "chapterMove", "chapterId": "c1", "before": {"volumeId": "v1", "siblings": ["c1"]}, "after": {"volumeId": "v1", "siblings": ["c1", "c1"]}}),
+        ("chapter.move", {"kind": "chapterMove", "chapterId": "c1", "before": {"volumeId": 7, "siblings": ["c1"]}, "after": {"volumeId": "v1", "siblings": ["c1"]}}),
+    ],
+)
+def test_chapter_applications_reject_one_shape_error_and_remain_pending(
+    seeded: Path, kind: str, application: dict[str, Any],
+) -> None:
+    item = append_item(
+        seeded, thread_id="chapter-shapes", round_id="round", kind=kind,
+        target={"chapterId": "c1"}, payload={"chapterId": "c1"}, rationale="r", base={},
+    )
+    with pytest.raises(change_set_module.ChangeApplicationError, match="bad_application"):
+        update_status(seeded, item["id"], "adopted", application)
+    assert get_item(seeded, item["id"])["status"] == "pending"
+
+
+def test_chapter_move_application_chapter_id_mismatch_is_bad_application(seeded: Path) -> None:
+    application = {
+        "kind": "chapterMove", "chapterId": "c2",
+        "before": {"volumeId": "v1", "siblings": ["c1", "c2"]},
+        "after": {"volumeId": "v1", "siblings": ["c2", "c1"]},
+    }
+    item = append_item(
+        seeded, thread_id="chapter-bind", round_id="round", kind="chapter.move",
+        target={"chapterId": "c1"}, payload={"chapterId": "c1", "volumeId": "v1", "afterId": None},
+        rationale="r", base={},
+    )
+    with pytest.raises(change_set_module.ChangeApplicationError, match="bad_application"):
+        update_status(seeded, item["id"], "adopted", application)
+    assert get_item(seeded, item["id"])["status"] == "pending"
