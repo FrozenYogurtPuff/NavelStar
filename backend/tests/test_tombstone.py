@@ -11,7 +11,8 @@ from fastapi.testclient import TestClient
 
 from backend.app import create_app
 from backend.cards import delete_card
-from backend.change_set import _open as open_collab, append_item
+from backend.change_set import _open as open_collab
+from backend.change_set import append_item
 from backend.history import list_versions
 from backend.plan import delete_plan_node
 from backend.storage import connect, load_work, seed_package
@@ -765,7 +766,7 @@ def test_patch_remove_application_rejects_bad_tombstone(seeded: Path, case: str)
         kind, target = 'timePointRemove', 't1'
     elif case == 'kind':
         tombstone_id = deleted['tombstoneId']
-        kind, target = 'planNodeRemove', 'n1'
+        kind, target = 'planNodeRemove', 't1'
     else:
         tombstone_id = deleted['tombstoneId']
         kind, target = 'timePointRemove', 't2'
