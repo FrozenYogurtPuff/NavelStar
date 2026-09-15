@@ -64,7 +64,7 @@ def _get_agent() -> Any:
         _agent = Agent(defer_model_check=True, deps_type=AgentDeps, system_prompt=(
             "你是 NavelStar 写作协作助手。你可以使用 propose 工具把改动记进变更清单；"
             "清单里的东西要作者逐条采纳才会落进作品，不许声称已经修改作品（如‘我已经改好了’）。"
-            "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。semantic_search：按意思找正文；read_appearances：查某张卡在哪几章出现过，返回每次出现及按故事时间标记的 first/latest；此刻之后不列出，避免把未来内容当作已发生；find_style_examples：找作者自己写过的同类场面当样子。semantic_search 会返回 mode；mode 不是 semantic 时，照实告诉作者实际使用的是哪一种，不许装作按意思找过。"
+            "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。semantic_search：按意思找正文；read_appearances：查某张卡在哪几章出现过，返回每次出现及按故事时间标记的 first/latest；此刻之后的出场会标 after_now，不许当成已经发生的事；find_style_examples：找作者自己写过的同类场面当样子。semantic_search 会返回 mode；mode 不是 semantic 时，照实告诉作者实际使用的是哪一种，不许装作按意思找过。"
             "动笔前先读要改之处的前后几段；按‘此刻’查一遍会出场的人和物；"
             "看这一章对应的计划节点；理由写一句话。涉及事实、范围不明或上下文不足时必须调工具，"
             "但开场清单已经给出充分证据时可以不重复调用。"
@@ -181,14 +181,29 @@ def read_appearances_tool(ctx: RunContext[AgentDeps], card_id_or_title: str, at:
     return ctx.deps.call("read_appearances", {"card_id_or_title": card_id_or_title, "at": at}, {"found": bool(hits), "card_id": str(card.get("id")), "title": card.get("title", ""), "hits": hits})
 
 
-def find_style_examples_tool(ctx: RunContext[AgentDeps], query: str, limit: int = 3) -> dict[str, Any]:
-    """用语义搜索找作者自己的段落样本；需要找作者自己写过的同类场面当样子时使用；语义能力不可用时如实失败。"""
+def find_style_examples_tool(ctx: RunContext[AgentDeps], query: str, viewpoint_card_id: str | None = None, limit: int = 3) -> dict[str, Any]:
+    """只返回正文段落；设定卡视角筛选不足时少给，不拿设定说明凑数。"""
     result = asyncio.run(semantic_search(ctx.deps.package, query, max(1, min(limit, 3))))
-    if not result.get("available"):
-        result = {"found": False, "reason": result.get("reason") or "按意思找不可用", "mode": "unavailable", "hits": []}
-    else:
-        result = {"found": bool(result.get("hits")), "mode": "semantic", "hits": result.get("hits", []), "reason": result.get("reason")}
-    return ctx.deps.call("find_style_examples", {"query": query, "limit": limit}, result)
+    mode = "stale" if result.get("stale") and result.get("available") else ("semantic" if result.get("available") else "unavailable")
+    hits: list[dict[str, Any]] = []
+    cards = {str(c.get("id")): c for c in ctx.deps.work.get("concepts", [])}
+    card = cards.get(str(viewpoint_card_id)) if viewpoint_card_id else None
+    terms = ([str(card.get("title", ""))] + [str(x) for x in card.get("aliases", [])]) if card else []
+    for hit in result.get("hits", []):
+        if hit.get("kind") != "chapter":
+            continue
+        chapter = next((c for c in ctx.deps.work.get("chapters", []) if str(c.get("id")) == str(hit.get("id"))), None)
+        if chapter is None:
+            continue
+        paragraphs = _paragraphs(str(chapter.get("text", "")))
+        paragraph_index = next((i for i, p in enumerate(paragraphs) if str(hit.get("excerpt", "")).rstrip("…") in p), None)
+        if paragraph_index is None or (terms and not any(term and term in paragraphs[paragraph_index] for term in terms)):
+            continue
+        hits.append({"chapter_id": str(hit["id"]), "paragraph_start": paragraph_index, "paragraph_end": paragraph_index + 1, "score": hit.get("score"), "excerpt": paragraphs[paragraph_index]})
+    if mode == "unavailable":
+        hits = []
+    output = {"found": bool(hits), "mode": mode, "hits": hits[:limit], "reason": result.get("reason") or ("按意思搜索不可用" if mode == "unavailable" else "使用语义索引")}
+    return ctx.deps.call("find_style_examples", {"query": query, "viewpoint_card_id": viewpoint_card_id, "limit": limit}, output)
 
 
 def read_timeline_tool(

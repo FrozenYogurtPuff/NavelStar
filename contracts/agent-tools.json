@@ -111,6 +111,7 @@
   ],
   "find_style_examples": [
     "query",
+    "viewpoint_card_id",
     "limit"
   ]
 }
