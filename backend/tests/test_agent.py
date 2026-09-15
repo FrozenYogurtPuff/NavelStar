@@ -884,6 +884,14 @@ def test_every_registered_tool_has_a_distinct_description() -> None:
     )
 
 
+def test_agent_system_prompt_pins_safe_proposal_guidance(seeded: Path) -> None:
+    agent_module._agent = None
+    prompt = "\n".join(agent_module._get_agent()._system_prompts)
+    assert "动笔前先读要改之处的前后几段" in prompt
+    assert "不许声称已经修改作品" in prompt
+    assert "两到三个候选，最多三个" in prompt
+
+
 def test_agent_tool_parameter_contract_comes_from_model_schema(seeded: Path, monkeypatch) -> None:
     contract = json.loads((Path(__file__).parents[2] / "contracts" / "agent-tools.json").read_text())
     agent_module._agent = None
