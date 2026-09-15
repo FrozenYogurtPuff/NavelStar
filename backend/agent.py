@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from pydantic_ai import RunContext
 
 from .agent_tools import (
+    _paragraphs,
     propose_description_change,
     propose_plan_node_add,
     propose_plan_node_move,
@@ -100,10 +101,28 @@ def _register_tools(target: Any) -> None:
         target.tool(tool, name=name)
 
 
-def semantic_search_tool(ctx: RunContext[AgentDeps], query: str, limit: int = 8) -> dict[str, Any]:
-    """按意思搜索正文与设定；需要按意思找正文时使用；索引或模型不可用时返回诚实状态。"""
+def semantic_search_tool(ctx: RunContext[AgentDeps], query: str, chapter_ids: list[str] | None = None, limit: int = 8) -> dict[str, Any]:
+    """按意思搜索正文；命中带 chapter_id 与半开段落范围 [paragraph_start, paragraph_end)。"""
     result = asyncio.run(semantic_search(ctx.deps.package, query, max(1, min(limit, 20))))
-    return ctx.deps.call("semantic_search", {"query": query, "limit": limit}, result)
+    allowed = set(chapter_ids) if chapter_ids is not None else None
+    chapters = {str(ch.get("id")): ch for ch in ctx.deps.work.get("chapters", [])}
+    hits: list[dict[str, Any]] = []
+    for hit in result.get("hits", []):
+        if hit.get("kind") != "chapter":
+            continue
+        chapter_id = str(hit.get("id"))
+        if allowed is not None and chapter_id not in allowed:
+            continue
+        chapter = chapters.get(chapter_id)
+        if chapter is None:
+            continue
+        paragraphs = _paragraphs(str(chapter.get("text", "")))
+        paragraph_index = next((i for i, paragraph in enumerate(paragraphs) if str(hit.get("excerpt", "")).rstrip("…") in paragraph), None)
+        if paragraph_index is None:
+            continue
+        hits.append({"chapter_id": chapter_id, "paragraph_start": paragraph_index, "paragraph_end": paragraph_index + 1, "score": hit.get("score"), "excerpt": paragraphs[paragraph_index]})
+    filtered = {**result, "hits": hits[:max(0, limit)], "truncated": len(hits) > limit}
+    return ctx.deps.call("semantic_search", {"query": query, "chapter_ids": chapter_ids, "limit": limit}, filtered)
 
 
 def read_appearances_tool(ctx: RunContext[AgentDeps], card_id_or_title: str, at: str | None = None) -> dict[str, Any]:

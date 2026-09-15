@@ -702,6 +702,21 @@ def test_read_appearances_returns_every_occurrence_in_story_time_order_and_alias
     assert result["hits"][2]["excerpt"] == late_text[max(0, late_pos - 40):late_pos + len("玄司府") + 40]
 
 
+def test_semantic_search_tool_returns_only_chapter_paragraph_hits_and_filters_chapters(monkeypatch: Any) -> None:
+    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "甲乙\n\n命中正文"}, {"id": "c2", "text": "另一段"}]}, now_time_id=None, focus={}, package="pkg", thread_id="t", round_id="r")
+    async def fake_semantic_search(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"available": True, "hits": [
+        {"kind": "chapter", "id": "c1", "score": 0.9, "excerpt": "命中正文"},
+        {"kind": "concept", "id": "k1", "score": 0.8, "excerpt": "命中正文"},
+        {"kind": "planNode", "id": "n1", "score": 0.7, "excerpt": "计划"},
+        {"kind": "chapter", "id": "c2", "score": 0.6, "excerpt": "另一段"},
+        ]}
+    monkeypatch.setattr(agent_module, "semantic_search", fake_semantic_search)
+    result = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "命中", ["c1"])
+    assert set(result["hits"][0]) == {"chapter_id", "paragraph_start", "paragraph_end", "score", "excerpt"}
+    assert result["hits"] == [{"chapter_id": "c1", "paragraph_start": 1, "paragraph_end": 2, "score": 0.9, "excerpt": "命中正文"}]
+
+
 def test_existence_wrapper_accepts_now_and_origin_but_rejects_unknown_without_appending(seeded: Path) -> None:
     deps = agent_module.AgentDeps(
         work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),

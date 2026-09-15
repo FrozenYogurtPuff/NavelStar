@@ -102,6 +102,7 @@
   ],
   "semantic_search": [
     "query",
+    "chapter_ids",
     "limit"
   ],
   "read_appearances": [
