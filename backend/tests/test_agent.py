@@ -1514,6 +1514,30 @@ def test_writing_rule_application_is_recorded_and_malformed_is_rejected(seeded: 
     assert good.json()["application"] == {"kind": "writing_rule_add", "ruleId": "r1", "text": "守则"}
 
 
+def test_writing_rule_application_rejects_blank_text_and_stays_pending(seeded: Path) -> None:
+    from backend.change_set import append_item, get_item
+
+    created = append_item(
+        seeded, thread_id="wr", round_id="r1", kind="writing_rule_add",
+        target={"ruleId": "r1", "text": "守则"},
+        payload={"ruleId": "r1", "text": "守则"},
+        rationale="r", base={"exists": False, "ruleId": "r1"},
+    )
+    with TestClient(create_app(seeded)) as client:
+        for text in ("   ", ""):
+            response = client.patch(
+                f"/change-items/{created['id']}/status",
+                json={"status": "adopted", "application": {
+                    "kind": "writing_rule_add", "ruleId": "r1", "text": text,
+                }},
+            )
+            assert response.status_code == 422
+            assert response.json()["error"] == "bad_application"
+    item = get_item(seeded, created["id"])
+    assert item is not None
+    assert item["status"] == "pending"
+
+
 def test_identical_writing_rule_text_shares_variant_group(seeded: Path) -> None:
     for round_id in ("r1", "r2"):
         deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t1", focus={}, package=str(seeded), thread_id="wr", round_id=round_id)
