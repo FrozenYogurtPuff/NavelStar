@@ -685,6 +685,27 @@ def read_aliases_terms(work: Mapping[str, Any], card_id_or_title: str, at: str |
     elif state == "ended": result["message"] = "此刻已经结束"
     return result
 
+def check_draft(work: Mapping[str, Any], chapter_id: str, draft_text: str, at: str | None = None, card_ids: list[str] | None = None, now_time_id: str | None = None) -> dict[str, Any]:
+    """写作前只读自检；证据位置使用 Python 字符偏移，无法确定称谓说话人时不报告。"""
+    chapter = next((c for c in _items(work, "chapters") if str(c.get("id")) == chapter_id), None)
+    if chapter is None:
+        return {"issues": [], "chapter_id": chapter_id, "at": at}
+    effective_at = at if at is not None else chapter.get("timePointId", now_time_id)
+    selected = set(card_ids or [])
+    issues = []
+    for card in _items(work, "concepts"):
+        cid, title = str(card.get("id")), str(card.get("title", ""))
+        if selected and cid not in selected: continue
+        terms = [title] + [str(x) for x in card.get("aliases", [])]
+        hit = next(((term, draft_text.find(term)) for term in terms if term and draft_text.find(term) >= 0), None)
+        if not hit: continue
+        state = project(work, card, None if effective_at in (None, "origin") else str(effective_at))["state"]
+        kind = "not_yet_present" if state == "not-yet" else "already_gone" if state == "ended" else None
+        if kind:
+            term, pos = hit
+            issues.append({"kind": kind, "target": {"id": cid, "name": title}, "message": "此刻尚未登场" if kind == "not_yet_present" else "此刻已经退场", "evidence": {"text": term, "start": pos, "end": pos + len(term)}})
+    return {"chapter_id": chapter_id, "at": effective_at, "issues": issues}
+
 def read_writing_rules(work: Mapping[str, Any], at: str | None = None) -> dict[str, Any]:
     """读取全书启用的写作守则；at 只为工具合同保留，不参与筛选。"""
     rules = [

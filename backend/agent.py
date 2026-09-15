@@ -12,6 +12,7 @@ if TYPE_CHECKING:
 
 from .agent_tools import (
     _paragraphs,
+    check_draft,
     propose_description_change,
     propose_plan_node_add,
     propose_plan_node_move,
@@ -66,7 +67,7 @@ def _get_agent() -> Any:
         _agent = Agent(defer_model_check=True, deps_type=AgentDeps, system_prompt=(
             "你是 NavelStar 写作协作助手。你可以使用 propose 工具把改动记进变更清单；"
             "清单里的东西要作者逐条采纳才会落进作品，不许声称已经修改作品（如‘我已经改好了’）。"
-            "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。semantic_search：按意思找正文；read_appearances：查某张卡在哪几章出现过，返回每次出现及按故事时间标记的 first/latest；read_aliases_terms：写对白或称呼前，先查卡的别名和称谓规则；read_writing_rules：动笔之前先查全书写作守则，守则与作者这一轮的话冲突时以作者为准并说明冲突；此刻之后的出场会标 after_now，不许当成已经发生的事；find_style_examples：找作者自己写过的同类场面当样子。semantic_search 会返回 mode；mode 不是 semantic 时，照实告诉作者实际使用的是哪一种，不许装作按意思找过。"
+            "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。semantic_search：按意思找正文；read_appearances：查某张卡在哪几章出现过，返回每次出现及按故事时间标记的 first/latest；read_aliases_terms：写对白或称呼前，先查卡的别名和称谓规则；read_writing_rules：动笔之前先查全书写作守则，守则与作者这一轮的话冲突时以作者为准并说明冲突；check_draft：有实质新文的改正文提议之前先调，有问题先改再提议；此刻之后的出场会标 after_now，不许当成已经发生的事；find_style_examples：找作者自己写过的同类场面当样子。semantic_search 会返回 mode；mode 不是 semantic 时，照实告诉作者实际使用的是哪一种，不许装作按意思找过。"
             "动笔前先读要改之处的前后几段；按‘此刻’查一遍会出场的人和物；"
             "看这一章对应的计划节点；理由写一句话。涉及事实、范围不明或上下文不足时必须调工具，"
             "但开场清单已经给出充分证据时可以不重复调用。"
@@ -95,6 +96,7 @@ def _register_tools(target: Any) -> None:
     target.tool(read_card_versions_tool, name="read_card_versions")
     target.tool(read_context_list_tool, name="read_context_list")
     target.tool(read_writing_rules_tool, name="read_writing_rules")
+    target.tool(check_draft_tool, name="check_draft")
     target.tool(semantic_search_tool, name="semantic_search")
     target.tool(read_appearances_tool, name="read_appearances")
     target.tool(read_aliases_terms_tool, name="read_aliases_terms")
@@ -159,6 +161,11 @@ def semantic_search_tool(ctx: RunContext[AgentDeps], query: str, chapter_ids: li
         hits.append({"chapter_id": chapter_id, "paragraph_start": paragraph_index, "paragraph_end": paragraph_index + 1, "score": hit.get("score"), "excerpt": paragraphs[paragraph_index]})
     filtered = {**result, "hits": hits[:max(0, limit)], "truncated": bool(result.get("truncated"))}
     return ctx.deps.call("semantic_search", {"query": query, "chapter_ids": chapter_ids, "limit": limit}, filtered)
+
+
+def check_draft_tool(ctx: RunContext[AgentDeps], chapter_id: str, draft_text: str, at: str | None = None, card_ids: list[str] | None = None) -> dict[str, Any]:
+    result = check_draft(ctx.deps.work, chapter_id, draft_text, at, card_ids, ctx.deps.now_time_id)
+    return ctx.deps.call("check_draft", {"chapter_id": chapter_id, "draft_text": draft_text, "at": at, "card_ids": card_ids}, result)
 
 
 def read_writing_rules_tool(ctx: RunContext[AgentDeps], at: str | None = None) -> dict[str, Any]:

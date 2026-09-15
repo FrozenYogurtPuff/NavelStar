@@ -120,5 +120,11 @@
   ],
   "read_writing_rules": [
     "at"
+  ],
+  "check_draft": [
+    "chapter_id",
+    "draft_text",
+    "at",
+    "card_ids"
   ]
 }
