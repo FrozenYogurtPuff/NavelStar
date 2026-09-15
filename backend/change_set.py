@@ -394,13 +394,13 @@ def _validate_application(application: Any) -> dict[str, Any]:
     }
     if any(not _is_str(application[field]) for field in string_fields):
         raise ChangeApplicationError("bad_application")
-    if kind == "writing.rule.add":
+    if kind == "writingRuleAdd":
         if not application["text"].strip():
             raise ChangeApplicationError("bad_application")
-    elif kind == "material.add":
+    elif kind == "materialAdd":
         if not application["title"].strip():
             raise ChangeApplicationError("bad_application")
-    elif kind == "material.edit":
+    elif kind == "materialEdit":
         valid = (
             _is_str(application["materialId"])
             and isinstance(application["before"], dict)

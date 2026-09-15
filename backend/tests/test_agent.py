@@ -1516,6 +1516,31 @@ def test_writing_rule_application_is_recorded_and_malformed_is_rejected(seeded: 
     assert good.json()["application"] == {"kind": "writingRuleAdd", "ruleId": "r1", "text": "守则"}
 
 
+def test_writing_rule_application_rejects_blank_proposal_text(seeded: Path) -> None:
+    from backend.change_set import append_item, get_item
+    created = append_item(seeded, thread_id="wr", round_id="r", kind="writing.rule.add", target={"ruleId": "r", "text": "   "}, payload={"ruleId": "r", "text": "   "}, rationale="r", base={})
+    response = TestClient(create_app(seeded)).patch(f"/change-items/{created['id']}/status", json={"status": "adopted", "application": {"kind": "writingRuleAdd", "ruleId": "r", "text": "   "}})
+    assert response.status_code == 422
+    item = get_item(seeded, created["id"]); assert item is not None and item["status"] == "pending"
+
+
+def test_material_add_application_rejects_blank_proposal_title(seeded: Path) -> None:
+    from backend.change_set import append_item, get_item
+    payload = {"materialId": "m", "title": "   ", "body": "正文", "useWhen": "提示", "afterId": None}
+    created = append_item(seeded, thread_id="mat", round_id="r", kind="material.add", target=payload, payload=payload, rationale="r", base={})
+    response = TestClient(create_app(seeded)).patch(f"/change-items/{created['id']}/status", json={"status": "adopted", "application": {"kind": "materialAdd", **payload}})
+    assert response.status_code == 422
+    item = get_item(seeded, created["id"]); assert item is not None and item["status"] == "pending"
+
+
+def test_material_edit_application_rejects_null_before_value(seeded: Path) -> None:
+    from backend.change_set import append_item, get_item
+    created = append_item(seeded, thread_id="mat", round_id="r", kind="material.edit", target={"materialId": "m"}, payload={"materialId": "m", "after": {"body": "新"}}, rationale="r", base={})
+    response = TestClient(create_app(seeded)).patch(f"/change-items/{created['id']}/status", json={"status": "adopted", "application": {"kind": "materialEdit", "materialId": "m", "before": {"body": None}, "after": {"body": "新"}}})
+    assert response.status_code == 422
+    item = get_item(seeded, created["id"]); assert item is not None and item["status"] == "pending"
+
+
 def test_writing_rule_application_rejects_blank_text_and_stays_pending(seeded: Path) -> None:
     from backend.change_set import append_item, get_item
 
@@ -1597,7 +1622,7 @@ def test_material_edit_application_and_invalid_shapes(seeded: Path) -> None:
     assert adopted.status_code == 200
     assert adopted.json()["status"] == "adopted"
     assert adopted.json()["application"] == valid
-    created2 = append_item(seeded, thread_id="mat", round_id="r2", kind="material.edit", target={"materialId": "m1"}, payload={}, rationale="r", base={})
+    created2 = append_item(seeded, thread_id="mat", round_id="r2", kind="material.edit", target={"materialId": "m1"}, payload={"materialId": "m1", "after": {"body": "新"}}, rationale="r", base={})
     for bad in [
         {**valid, "unexpected": True},
         {**valid, "after": {"body": None}},
