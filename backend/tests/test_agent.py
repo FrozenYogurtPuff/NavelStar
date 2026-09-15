@@ -1320,6 +1320,7 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
         "propose_text_change", "propose_description_change",
     }
     assert all(tool.description for tool in tools)
+    assert any("作者要改某张资料卡的正文或使用提示时使用" in tool.description for tool in tools if tool.name == "propose_material_edit")
 
 
 def test_malformed_agent_bodies_are_client_errors(seeded: Path, monkeypatch) -> None:
@@ -1526,11 +1527,11 @@ def test_material_edit_proposal_captures_before_and_does_not_write(seeded: Path)
     work = load_work(seeded)
     material = work["materials"][0]
     deps = agent_module.AgentDeps(work=work, now_time_id=None, focus={}, package=str(seeded), thread_id="mat", round_id="r1")
-    result = agent_module.propose_material_edit_tool(cast(Any, SimpleNamespace(deps=deps)), material["id"], body="新正文", rationale="改")
+    result = agent_module.propose_material_edit_tool(cast(Any, SimpleNamespace(deps=deps)), material["id"], body="新正文", use_when="新提示", rationale="改")
     assert load_work(seeded) == work
     item = result["item"]
     assert item["kind"] == "materialEdit"
-    assert item["payload"]["before"]["body"] == material.get("body", "")
+    assert item["payload"]["before"] == {"body": material.get("body", ""), "useWhen": material.get("useWhen", "")}
 
 
 def test_material_edit_application_and_invalid_shapes(seeded: Path) -> None:
@@ -1538,11 +1539,30 @@ def test_material_edit_application_and_invalid_shapes(seeded: Path) -> None:
     created = append_item(seeded, thread_id="mat", round_id="r1", kind="materialEdit", target={"materialId": "m1"}, payload={}, rationale="r", base={})
     client = TestClient(create_app(seeded))
     valid = {"kind": "materialEdit", "materialId": "m1", "before": {"body": "旧"}, "after": {"body": "新"}}
-    assert client.patch(f"/change-items/{created['id']}/status", json={"status": "adopted", "application": valid}).status_code == 200
+    adopted = client.patch(f"/change-items/{created['id']}/status", json={"status": "adopted", "application": valid})
+    assert adopted.status_code == 200
+    assert adopted.json()["status"] == "adopted"
+    assert adopted.json()["application"] == valid
     created2 = append_item(seeded, thread_id="mat", round_id="r2", kind="materialEdit", target={"materialId": "m1"}, payload={}, rationale="r", base={})
-    for bad in [{**valid, "before": {"body": None}}, {**valid, "before": {"body": "旧", "extra": "x"}}]:
+    for bad in [
+        {**valid, "unexpected": True},
+        {**valid, "after": {"body": None}},
+        {**valid, "after": {"body": "新", "extra": "x"}},
+        {**valid, "before": {"body": None}},
+        {**valid, "before": {"body": "旧", "extra": "x"}},
+    ]:
         response = client.patch(f"/change-items/{created2['id']}/status", json={"status": "adopted", "application": bad})
         assert response.status_code == 422
+
+
+def test_material_edit_different_materials_do_not_share_variant_group(seeded: Path) -> None:
+    work = load_work(seeded)
+    materials = work["materials"][:2]
+    groups = []
+    for material in materials:
+        deps = agent_module.AgentDeps(work=work, now_time_id=None, focus={}, package=str(seeded), thread_id="mat", round_id=material["id"])
+        groups.append(agent_module.propose_material_edit_tool(cast(Any, SimpleNamespace(deps=deps)), material["id"], body="改", rationale="改")["item"]["variantGroup"])
+    assert groups[0] != groups[1]
 
 
 def test_material_edit_same_material_shares_variant_group(seeded: Path) -> None:

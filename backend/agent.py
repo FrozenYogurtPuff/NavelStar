@@ -326,7 +326,7 @@ def propose_writing_rule_tool(ctx: RunContext[AgentDeps], text: str, rationale: 
 
 
 def propose_material_edit_tool(ctx: RunContext[AgentDeps], id: str, body: str | None = None, use_when: str | None = None, rationale: str = "") -> dict[str, Any]:
-    """提议修改资料卡正文或使用提示；只写入变更清单，不修改作品。"""
+    """作者要改某张资料卡的正文或使用提示时使用；只写入变更清单，不修改作品。"""
     args = {"id": id, "body": body, "use_when": use_when, "rationale": rationale}
     try:
         result = propose_material_edit(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, body, use_when, rationale)
