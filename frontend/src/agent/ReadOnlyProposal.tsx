@@ -37,6 +37,7 @@ const STATUS_LABEL: Readonly<Record<ChangeStatus, string>> = {
   rejected: "已放弃",
   superseded: "已被同组另一条顶掉",
   stale: "已过期",
+  reverted: "已撤回",
 };
 
 const STATUS_TONE: Readonly<Record<ChangeStatus, string>> = {
@@ -45,6 +46,7 @@ const STATUS_TONE: Readonly<Record<ChangeStatus, string>> = {
   rejected: "bg-[#eee8e0] text-[#8f8378]",
   superseded: "bg-[#eee8e0] text-[#8f8378]",
   stale: "bg-[#eee8e0] text-[#8f8378]",
+  reverted: "bg-[#eee8e0] text-[#8f8378]",
 };
 
 function textField(record: unknown, key: string): string | null {

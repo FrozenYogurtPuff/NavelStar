@@ -624,11 +624,16 @@ export type HistoryCreateBody = components["schemas"]["HistoryCreate"];
  */
 export type Fetched<T> = { ok: true; value: T } | { ok: false; failure: WriteFailure };
 
+/**
+ * 回包里认得的 source。**不是编译期的清单**：`isHistoryVersion` 靠它判回包，漏一种，那一种版本的回包整条读不回来
+ * （撤回之前打的那一份点 `before-revert` 漏了的话，每一次撤回都会停在「打不成点」那一步）。
+ */
 const HISTORY_SOURCES: readonly HistorySource[] = [
   "manual",
   "before-apply",
   "before-import",
   "before-restore",
+  "before-revert",
   "session",
 ];
 
@@ -1532,12 +1537,16 @@ export type ChangeStatus = ChangeItemView["status"];
 export type ChangeStatusBody = components["schemas"]["ChangeStatusBody"];
 export type ChangePayloadBody = components["schemas"]["ChangePayloadBody"];
 
+/**
+ * 回包里认得的条目状态。同 `HISTORY_SOURCES`：这是运行时的判别，漏一种，清单里只要有一条那种状态，整份就读不回来。
+ */
 const CHANGE_STATUSES: readonly ChangeStatus[] = [
   "pending",
   "adopted",
   "rejected",
   "superseded",
   "stale",
+  "reverted",
 ];
 
 function isObject(value: unknown): boolean {

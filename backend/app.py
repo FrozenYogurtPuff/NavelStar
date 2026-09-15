@@ -41,7 +41,7 @@ from .cards import (
     update_relation,
     write_card_text,
 )
-from .change_set import ChangeStatus
+from .change_set import ChangeApplicationError, ChangeStatus, revert_status
 from .collab import InvalidCollaborationHistoryError, ThreadFocusConflictError, load_thread
 from .history import (
     SERVER_LABEL_SOURCES,
@@ -50,6 +50,7 @@ from .history import (
     before_apply,
     before_import,
     before_restore,
+    before_revert,
     create_version,
     ensure_session_snapshot,
     get_chapter_history,
@@ -121,14 +122,18 @@ from .response_models import (
     PackageListResponse,
     PackageNameResponse,
     PackageSelectionResponse,
+    PlanDeletionResponse,
     ProfileDeletedResponse,
     ProviderModelsResponse,
+    RelationDeletionResponse,
     ResponseModel,
+    RestoreRemovedResponse,
     RevisionResponse,
     SearchResults,
     SemanticSearchResults,
     SettingsSavedResponse,
     StoryLineDeleteImpact,
+    TombstoneView,
     TxtImportResponse,
     TxtPreviewResponse,
     Work,
@@ -431,6 +436,7 @@ class AgentThreadSummary(ResponseModel):
 
 class ChangeStatusBody(StrictRequest):
     status: ChangeStatus
+    application: dict[str, Any] | None = None
 
 
 class ChangePayloadBody(StrictRequest):
@@ -492,6 +498,10 @@ async def history_write_guard(request: Request) -> None:
     timezone and travel can produce surprising duplicate/missing local days.
     History endpoints themselves are excluded because they are metadata actions.
     """
+    if request.url.path.endswith(("/restore-removed", "/revert")):
+        # These collaboration-only actions must not create work history.
+        # The frontend creates the 「撤回变更前」 point before reverting; these routes do not.
+        return
     if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not request.url.path.startswith("/history"):
         package = request.query_params.get("package") or request.app.state.default_package
         if package is not None:
@@ -625,6 +635,10 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     @app.exception_handler(PackageGenerationConflict)
     async def package_generation_handler(_: Any, exc: PackageGenerationConflict) -> JSONResponse:
         return JSONResponse(status_code=exc.status_code, content={"error": exc.error, "detail": exc.detail})
+
+    @app.exception_handler(ChangeApplicationError)
+    async def change_application_handler(_: Any, exc: ChangeApplicationError) -> JSONResponse:
+        return JSONResponse(status_code=422, content={"error": "bad_application", "detail": str(exc)})
 
     @app.get(
         "/search", response_model=None, responses={200: {"model": SearchResults}}
@@ -940,6 +954,8 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             return before_import(pkg)
         if body.source == "before-restore":
             return before_restore(pkg)
+        if body.source == "before-revert":
+            return before_revert(pkg)
         if body.label is None:
             raise HTTPException(status_code=422, detail="history label is required for this source")
         return create_version(pkg, label=body.label, source=body.source)
@@ -980,12 +996,83 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     @app.patch("/change-items/{item_id}/status", response_model=None, responses={200: {"model": ChangeItemView}})
     def patch_change_item_status(
         item_id: str, body: ChangeStatusBody, package: str | None = None
-    ) -> dict[str, Any]:
+    ) -> dict[str, Any] | JSONResponse:
         from .change_set import update_status
         try:
-            return update_status(str(selected_package(package)), item_id, body.status)
+            return update_status(str(selected_package(package)), item_id, body.status, body.application)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="change item not found") from exc
+        except ChangeApplicationError as exc:
+            return JSONResponse(status_code=422, content={"error": str(exc), "detail": str(exc)})
+        except ValueError as exc:
+            return JSONResponse(status_code=422, content={"error": "bad_application", "detail": str(exc)})
+        except RuntimeError as exc:
+            if str(exc) == "already_reverted":
+                return JSONResponse(
+                    status_code=409,
+                    content={"error": "already_reverted", "detail": "already_reverted"},
+                )
+            raise
+
+    @app.post("/change-items/{item_id}/revert", response_model=None, responses={200: {"model": ChangeItemView}})
+    def post_change_item_revert(item_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
+        try:
+            return revert_status(str(selected_package(package)), item_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="change item not found") from exc
+        except RuntimeError as exc:
+            return JSONResponse(status_code=409, content={"error": str(exc), "detail": str(exc)})
+
+    @app.get("/tombstones/{tombstone_id}", response_model=None, responses={200: {"model": TombstoneView}})
+    def get_tombstone(tombstone_id: str, package: str | None = None) -> dict[str, Any]:
+        from .tombstone import get
+        tombstone = get(str(selected_package(package)), tombstone_id)
+        if tombstone is None:
+            raise HTTPException(status_code=404, detail="tombstone not found")
+        return tombstone
+
+    @app.post("/change-items/{item_id}/restore-removed", response_model=None, responses={200: {"model": RestoreRemovedResponse}})
+    def post_restore_removed(item_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
+        from .change_set import get_item
+        from .storage import open_package
+        from .tombstone import RestoreConflict, get, restore, validate
+        selected = str(selected_package(package))
+        item = get_item(selected, item_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail="change item not found")
+        if item["status"] == "reverted":
+            return JSONResponse(status_code=409, content={"error":"already_reverted", "detail":"already_reverted"})
+        if item["status"] != "adopted":
+            return JSONResponse(status_code=409, content={"error":"not_adopted", "detail":"not_adopted"})
+        application = item.get("application")
+        if not isinstance(application, dict):
+            return JSONResponse(status_code=409, content={"error":"no_application", "detail":"no_application"})
+        kind = application.get("kind")
+        if kind not in {"timePointRemove", "planNodeRemove", "relationRemove"}:
+            return JSONResponse(status_code=409, content={"error":"unsupported_kind", "detail":"unsupported_kind"})
+        tombstone = get(selected, str(application.get("tombstoneId")))
+        if tombstone is None or tombstone["kind"] != kind or tombstone["targetId"] != application.get("targetId"):
+            return JSONResponse(status_code=422, content={"error":"bad_application", "detail":"bad_application"})
+        with open_package(selected) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            reasons = validate(conn, kind, tombstone["payload"])
+            conn.rollback()
+        if reasons:
+            return JSONResponse(status_code=409, content={"error": "already_modified", "detail": reasons})
+        with open_package(selected) as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                try:
+                    restored = restore(conn, kind, tombstone["payload"])
+                    conn.execute("UPDATE work SET revision=revision+1 WHERE id=1")
+                    revision = int(conn.execute("SELECT revision FROM work WHERE id=1").fetchone()[0])
+                    conn.commit()
+                    conflict: JSONResponse | None = None
+                except RestoreConflict as exc:
+                    conn.rollback()
+                    conflict = JSONResponse(status_code=409, content={"error": "already_modified", "detail": exc.reasons})
+        if conflict is not None:
+            return conflict
+        return {"revision": revision, "restored": restored}
 
     @app.patch("/change-items/{item_id}/payload", response_model=None, responses={200: {"model": ChangeItemView}})
     def patch_change_item_payload(
@@ -1033,9 +1120,9 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     def patch_relation(relation_id: str, body: RelationPatch, package: str | None = None) -> dict[str, int]:
         return update_relation(str(selected_package(package)), relation_id, body.model_dump(exclude_unset=True))
 
-    @app.delete("/relations/{relation_id}", response_model=None, responses={200: {"model": DeletionResponse}})
-    def remove_relation(relation_id: str, package: str | None = None) -> dict[str, Any]:
-        return delete_card(str(selected_package(package)), "relation", relation_id)
+    @app.delete("/relations/{relation_id}", response_model=None, responses={200: {"model": RelationDeletionResponse}})
+    def remove_relation(relation_id: str, tombstone: int = Query(0, ge=0, le=1), package: str | None = None) -> dict[str, Any]:
+        return delete_card(str(selected_package(package)), "relation", relation_id, tombstone=bool(tombstone))
 
     @app.put("/cards/{kind}/{card_id}/text", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_card_text(kind: CardKind, card_id: str, body: CardTextBody, package: str | None = None) -> dict[str, int]:
@@ -1183,9 +1270,9 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             selected_package(package), node_id, data.model_dump(exclude_unset=True)
         )
 
-    @app.delete("/plan-nodes/{node_id}", response_model=None, responses={200: {"model": DeletionResponse}})
-    def remove_plan_node(node_id: str, package: str | None = None) -> dict[str, Any]:
-        return delete_plan_node(selected_package(package), node_id)
+    @app.delete("/plan-nodes/{node_id}", response_model=None, responses={200: {"model": PlanDeletionResponse}})
+    def remove_plan_node(node_id: str, tombstone: int = Query(0, ge=0, le=1), package: str | None = None) -> dict[str, Any]:
+        return delete_plan_node(selected_package(package), node_id, tombstone=bool(tombstone))
 
     @app.put("/story-lines/{line_id}/node-order", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_node_order(
@@ -1256,8 +1343,8 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         return time_node_impact(selected_package(package), node_id)
 
     @app.delete("/time-nodes/{node_id}", response_model=None, responses={200: {"model": CascadeDeletionResponse}})
-    def remove_time_node(node_id: str, package: str | None = None) -> dict[str, Any]:
-        return delete_time_node(selected_package(package), node_id)
+    def remove_time_node(node_id: str, tombstone: int = Query(0, ge=0, le=1), package: str | None = None) -> dict[str, Any]:
+        return delete_time_node(selected_package(package), node_id, tombstone=bool(tombstone))
 
     return app
 

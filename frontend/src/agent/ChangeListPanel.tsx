@@ -410,6 +410,8 @@ const SETTLED: Record<Exclude<ChangeStatus, "pending">, string> = {
   rejected: "已放弃",
   superseded: "已被同组另一条顶掉",
   stale: "已过期",
+  // 撤回之后的终态（D45）：不能再应用，也没有任何按钮。撤回那一档本身在 BU-F 第 4 步接上。
+  reverted: "已撤回",
 };
 
 /**
