@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from backend.app import create_app
 from backend.cards import delete_card
-from backend.change_set import append_item
+from backend.change_set import _open as open_collab, append_item
 from backend.history import list_versions
 from backend.plan import delete_plan_node
 from backend.storage import connect, load_work, seed_package
@@ -698,3 +698,60 @@ def test_successful_restore_removed_does_not_create_history(
         response = client.post(f"/change-items/{item_id}/restore-removed")
     assert response.status_code == 200
     assert len(list_versions(seeded)) == before
+
+
+def test_restore_error_codes_and_no_application(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    item = append_item(seeded, thread_id='err', round_id='r', kind='chapter', target={}, payload={}, rationale='x', base={})
+    with open_collab(seeded) as conn:
+        conn.execute("UPDATE change_item SET status='adopted', application_json=NULL WHERE id=?", (item['id'],))
+        conn.commit()
+    for route in ('revert', 'restore-removed'):
+        response = client.post(f"/change-items/{item['id']}/{route}")
+        assert response.status_code == 409
+        assert response.json()['error'] == 'no_application'
+
+
+def test_restore_unsupported_kind_and_bad_application(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    item = append_item(seeded, thread_id='err', round_id='r2', kind='chapter', target={}, payload={}, rationale='x', base={})
+    assert client.patch(f"/change-items/{item['id']}/status", json={'status':'adopted', 'application': {'kind':'chapter','chapterId':'c1','before':'','after':'x','contextBefore':'','contextAfter':''}}).status_code == 200
+    response = client.post(f"/change-items/{item['id']}/restore-removed")
+    assert response.status_code == 409 and response.json()['error'] == 'unsupported_kind'
+    bad = append_item(seeded, thread_id='err', round_id='r3', kind='timePointRemove', target={}, payload={}, rationale='x', base={})
+    for application in (
+        {'kind':'timePointRemove','targetId':'t1','tombstoneId':'missing'},
+        {'kind':'planNodeRemove','targetId':'n1','tombstoneId':'missing'},
+        {'kind':'timePointRemove','targetId':'other','tombstoneId':'missing'},
+    ):
+        response = client.patch(f"/change-items/{bad['id']}/status", json={'status':'adopted','application':application})
+        assert response.status_code == 422 and response.json()['error'] == 'bad_application'
+
+@pytest.mark.parametrize('case', ['already_reverted','not_adopted','no_application','unsupported_kind','bad_application'])
+def test_restore_removed_error_codes(seeded: Path, case: str) -> None:
+    client = TestClient(create_app(seeded))
+    item = append_item(seeded, thread_id='codes', round_id=case, kind='chapter', target={}, payload={}, rationale='x', base={})
+    if case == 'not_adopted':
+        application = None
+        status = 'pending'
+    elif case == 'no_application':
+        application = None
+        status = 'adopted'
+    elif case == 'unsupported_kind':
+        application = {'kind':'chapter','chapterId':'c1','before':'','after':'x','contextBefore':'','contextAfter':''}
+        status = 'adopted'
+    elif case == 'bad_application':
+        application = {'kind':'timePointRemove','targetId':'t1','tombstoneId':'missing'}
+        status = 'adopted'
+    else:
+        application = {'kind':'chapter','chapterId':'c1','before':'','after':'x','contextBefore':'','contextAfter':''}
+        status = 'adopted'
+    with open_collab(seeded) as conn:
+        conn.execute('UPDATE change_item SET status=?, application_json=? WHERE id=?', (status, json.dumps(application) if application is not None else None, item['id']))
+        conn.commit()
+    if case == 'already_reverted':
+        with open_collab(seeded) as conn:
+            conn.execute("UPDATE change_item SET status='reverted' WHERE id=?", (item['id'],)); conn.commit()
+    response = client.post(f"/change-items/{item['id']}/restore-removed")
+    assert response.status_code == (422 if case == 'bad_application' else 409)
+    assert response.json()['error'] == case
