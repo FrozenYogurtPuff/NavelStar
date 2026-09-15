@@ -128,3 +128,143 @@
   - `GET /tombstones/{id}` 走 `get()` 会建表并 commit，读接口有写副作用；
   - `timePointEdit` 的 `title` / `description` 放行了 `null`（合同是 `string`）；
   - 6 个提交里有重复标题，两个带占位邮箱的尾注（`froyo@example.com`、`froyo@users.noreply.github.com`），合回前建议压成一个。
+
+## 部分复审 c4ea725
+
+- **基线**：`c4ea725`（`csd-be-w1-undo`，`524305e` 之后 7 个提交）。
+- **评审树**：游离检出 `/Volumes/YumePower/Projects/csd-review-bub-p`，只读，评完已删。
+- **范围**：只复审第 1、2、3、5、6、7 条。第 4、8、9 条与提交整理后端在做（2c–2g），这次跳过、不计。
+- **隔离**：`HOME`、`NAVELSTAR_CONFIG_HOME`、`NAVELSTAR_WORKS_HOME`、`XDG_CONFIG_HOME` 指到临时目录，`PYTHONUSERBASE=/Users/froyo/.local`，pytest 用绝对路径，输出落盘再读。没碰 8000 与真书，没开浏览器。
+
+### 结论
+
+**需返修，问题 7 条。**
+
+- 六条的代码修法都对，第 3 条通过。
+- 第 1、2、5、7 条的修法有一部分拿掉也没有测试红。
+- 第 6 条的回包还有一处和合同的「读 DTO 形状」对不上。
+- 第 7 条留了一句过时的注释。
+
+**测试缺口与第 8 条是同一批**：下面凡是「没有测试守」的，都可以并进后端正在做的第 8 条一起补。
+
+### 跑过的东西
+
+- **后端全量**：682 passed。
+- **聚焦**：`test_tombstone.py`、`test_change_set.py`、`test_contract.py`、`test_response_shapes.py`，88 passed / 1 skipped。
+- **`npm run api:check`**：绿。`schema.ts` 里 `RestoredRows` 等六个模型都有类型。
+- **变异**：24 个，临时副本里一处一处改；聚焦绿的再跑全量确认。
+  - 红 13：1c、1d、3、5f、5g、6a–6e。
+  - 绿 11：1a、1b、2a、2b、2c、5a–5e、6f、7a、7b。
+  - 绿的那些全量也是绿（681 passed / 1 skipped）。
+
+### 第 1 条（按 id 认根）：代码通过；问题 1 条
+
+**修法**
+
+- 捕获时记 `rootId`（`backend/tombstone.py:112`、`:128`）。
+- 复原与计划校验按 id 认根（`:267`、`:203`）。
+- 没有 `rootId` 的旧墓碑，按「父不在子树里」找根（`:268-269`、`:199-201`）。
+
+**问题 1-1：`rootId` 这条主路径没有测试守**
+
+- 位置：`backend/tombstone.py:267`、`:203`。
+- 把这两处换成 `nodes[0]`（变异 1a、1b），聚焦、全量都绿。
+- 唯一测这个形状的是 `backend/tests/test_tombstone.py:205`，它先 `del payload["rootId"]`（`:225`），测的是旧墓碑那条退路（1c、1d 红）。每一份新墓碑走的都是 `rootId`，没人守。
+- **怎么验**：用同一形状（`tz` 下 `tp / tm / tn`，`tm` 下 `ta`），**不删 `rootId`**，最好经路由再测一遍，逐行比；1a、1b 必须红。
+
+### 第 2 条（登场 / 退场按字段）：代码通过；问题 1 条
+
+**修法**
+
+- 墓碑只记被清空的那一端（`backend/tombstone.py:109-110`）。
+- 校验只看这些字段是否仍空（`:185`）。
+- 复原只写这些字段（`:312-313`）。
+
+这与 §4.2.4「那个字段现在仍是空的」对上，也不会再覆盖作者后来改过的另一端。
+
+**问题 2-1：三处都没有测试守**
+
+- 变异 2a（校验改回「两端都要空」）、2b（捕获两端都记）、2c（复原不写回库），聚焦、全量都绿。
+- 现有 `test_restore_removed_route_time_shape`（`backend/tests/test_tombstone.py:264`）只断**回包**里 `exists_from == "t1"`（`:280`）。它不查库，也没有「另一端有值」的形状。
+- **怎么验**：
+  1. `k1` 设 `exists_from=t1`、`exists_until=t2`。删 `t1` 并记墓碑，之后把 `exists_until` 改成 `t3`。
+  2. 复原应回 200，库里 `exists_from=t1`，`exists_until` 仍是 `t3`。
+  3. 另造一张两端都指向被删子树的卡，复原后两端都回来。
+  4. 2a–2c 必须红。
+
+**附注（不计）**：`:185`、`:312` 直接取 `row["fields"]`。这一版之前记下的墓碑（登场 / 退场那一行只有 `exists_from` / `exists_until` 两列）会 `KeyError`，路由上就是 500。`rootId` 做了旧墓碑退路，这里没做，前后不一。BU-B 没上过真书，真书里没有旧墓碑，影响只在开发库。
+
+### 第 3 条（快照的卡还在）：通过
+
+- `validate_time` 对每一格快照查卡还在（`backend/tombstone.py:178-180`）。
+- `test_missing_snapshot_card_blocks_restore_route`（`backend/tests/test_tombstone.py:171`，concept / relation 两组）经路由断 409 `already_modified`，作品两张表不变。
+- 拿掉这道检查（变异 3），两组都红。
+
+### 第 5 条（错误码回包形状）：代码通过；问题 1 条
+
+**修法**
+
+- `restore-removed` 各路都回 `{"error": 码, "detail": …}`（`backend/app.py:1040-1051`，`already_modified` 在 `:1057`）。
+- PATCH 的 `ChangeApplicationError` 一律是 `"bad_application"`（`backend/change_set.py` 各 `raise` 点），`ValueError` 也回 `bad_application`。
+
+**问题 5-1：`restore-removed` 那五个码的回包没有测试**
+
+- `already_reverted` / `not_adopted` / `no_application` / `unsupported_kind` / `bad_application`（`backend/app.py:1040`、`:1042`、`:1045`、`:1048`、`:1051`）。
+- 任一条换回 `HTTPException(detail=…)`（变异 5a–5e），聚焦、全量都绿。
+- PATCH 那条（5f）与 `already_modified`（5g）会红。
+- **怎么验**：五个码各一条经路由的用例，断 `status_code` 与 `json()["error"]`；5a–5e 必须红。与第 8 条的错误码测试同一批。
+
+### 第 6 条（`restored` 的形状）：合同对得上大部分，类型已生成；问题 2 条
+
+**现在的形状**：`RestoredRows`（`backend/response_models.py:386`）六组。
+
+- `timeNodes`（`TimeNode`）、`planNodes`（`PlanNode`，含 `textRefs`）、`relations`（`Relation`，含登场 / 退场与快照）是现有读 DTO：由 `_load_time_nodes` / `_load_plan_nodes` / `_load_cards` 在写的同一个连接上转换，按 id 过滤（`backend/tombstone.py:328-330`）。
+- `snapshots`、`timeLinks`、`existence` 是新模型。
+- 上次那个「时刻行的 `kind` 被盖掉」没了（`test_tombstone.py:276` 断 `kind == "point"`）。
+
+**对 §4.4.4**：时刻、计划节点、对应正文、关系、快照、被恢复的引用字段，每一样都有一处可取——对得上。
+
+**问题 6-1：`existence.fields` 的键是列名，不是读 DTO 的字段名**
+
+- 键是 `exists_from` / `exists_until`（`backend/tombstone.py:314`；模型 `backend/response_models.py:383` 是 `dict[str, str | None]`）。读 DTO 里是 `existsFrom` / `existsUntil`。
+- 合同要「现有读 DTO 的形状」，整个回包别处都是 camelCase，BU-F 只为这一处得另写一层翻译。
+- **怎么验**：改成具名模型 `{ existsFrom?: string | null, existsUntil?: string | null }`；测试断 camelCase 键，并断旧键不在。
+
+**问题 6-2：`snapshots` 的形状没人守**
+
+- 把它换成原始行（snake_case，变异 6f），聚焦、全量都绿。测试只断条数（`backend/tests/test_tombstone.py:278`、`:311`）。
+- **怎么验**：断一条快照的 `cardId` / `cardKind` / `timePointId` / `text`；6f 必须红。
+
+**BU-F 对账够不够用**（记给 BU-F，不计入问题）
+
+- **够用**：
+  - `timeNodes` / `planNodes` / `relations` 直接放回 `planWork`；
+  - `timeLinks` 按 `kind` 把章、计划节点、对应正文的 `timePointId` 写回；
+  - `snapshots` 按 `(cardKind, cardId, timePointId)` 写回卡的 `snapshots`；
+  - `existence` 写回卡的登场 / 退场（先翻字段名，见 6-1）。
+- **要注意①：兄弟的新位置不在回包里。** 前端删除对账会把兄弟重排（`frontend/src/model.ts:396` `removeNodeSubtree` → `:418` `withSiblingOrder`）。复原后只插回根的话，根与它后一个兄弟 `position` 相同。BU-F 放回根之后，要照后端 `_restore_sibling_order`（`backend/tombstone.py:253-260`）同样重排那一组；时刻那一边（`frontend/src/model.ts:1626` `removeTimeSubtree`）也要核一次是否同样重排。
+- **要注意②：六组在 `schema.ts` 里都是可选（`default_factory` → `?:`）。** 前端按 `?? []` 读，或者后端去掉默认值让它们必填。
+
+### 第 7 条（不留两条「撤回变更前」）：代码通过；问题 2 条
+
+**修法**：路由不再自建「撤回变更前」，`remove_version` 一并删掉；历史守卫对 `/restore-removed`、`/revert` 跳过（`backend/app.py:499`）。删除类撤回只剩前端 `ensurePoint` 那一条，与 CONTROL 定的做法一致。
+
+**问题 7-1：没有测试守「不留历史版本」**
+
+- 在校验之后补一次 `create_version`（变异 7a），或让守卫对 `restore-removed` 照常执行（变异 7b），聚焦、全量都绿。
+- `test_tombstone.py` / `test_change_set.py` 里没有一处查历史版本。
+- **怎么验**：成功与冲突各一条经路由的用例，前后 `list_versions` 条数不变；7a、7b 必须红。与第 8 条「前提失败用例不留历史版本」同一批。
+
+**问题 7-2：守卫里的注释过时**
+
+- `backend/app.py:500-501` 还写着「Restore also performs its own conditional snapshot after validation」，代码已经不打了。
+- **怎么验**：改成「前端撤回前自己打『撤回变更前』，这两条路由不建历史版本」；grep 那句英文为零。
+
+### 变异原始记录
+
+在前端 agent 会话临时目录 `…/scratchpad/`：
+
+- `bub-mut.sh`：变异清单与锚点；
+- `bub-mut.log`：汇总；
+- `bub-mut-<名>.log` / `bub-mut-<名>-full.log`：每个变异聚焦 / 全量的原始输出；
+- `bub-base-full.log`、`bub-apicheck2.log`：基线全量与 `api:check`。
