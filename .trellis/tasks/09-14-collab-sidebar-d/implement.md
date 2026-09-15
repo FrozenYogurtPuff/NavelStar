@@ -171,6 +171,8 @@ cp "${XDG_CONFIG_HOME:-$HOME/.config}/navelstar/settings.json" "$SC/config/"  # 
   2. **左边作品结构树里点章那一行（「青绫纸」），真实点击两次没换章**：一次按元素引用、一次按坐标（坐标命中的正是那一行）；脚本点击一下就换了。结构树不是 BU-F 的文件，要在可见窗口里核一次是不是只有后台标签页才这样。
   3. **应用外壳那个 `overflow-hidden` 的容器会被滚动**：自查时对页边按钮调了 `scrollIntoView`，外壳（`relative h-full overflow-hidden`）被滚了 57px，顶栏整条推出视口，点「故事计划」落空。真人用键盘 Tab 进页边按钮也可能触发同一件事（同 D37 的道理）。不是 BU-F 的文件，看一眼要不要改 `overflow: clip`。
   4. **两条只有单测守着、浏览器里没走到的**：只剩已撤回的对话在三个筛选里都不出现（D46；这次每条对话都还留着一条已采纳，`collabOutcome.test.ts` 钉着）；旧条目（没有采纳记录）写「已经修改，无法撤回」（副本里那一条旧条目在一条不是当前的对话里，`ChangeListPanel.test.tsx` 钉着）。
+  5. **页边那一栏里的「Webhook URL」输入框不是产品的**：是开发环境里 Agentation 标注工具栏的设置面板（`frontend/src/main.tsx:38` 只在 dev 挂 `<Agentation endpoint="http://localhost:4747" />`；这串字在 `node_modules/agentation/dist/index.js` 里）。只读历史那一栏本身没有输入框。作者在 5174 上看到它不必当成协作栏的东西；不用改。
+  6. **`VariantAWrite.test.tsx` 满负载下的假红从 1 条涨到 3 条**（2026-09-15，`abb9ce2` 那次全量）：三条都是等页边卡上的按钮（「这一段可以照原样替换」×2、「让 agent 按新原文重出」×1）`findBy` 超时，单跑两次 150/150。B6 全量回归时留意是不是还在涨；要治的话是这一个文件里那几处等待的时限，不是撤回。
 
 ### B7 · 删原型
 

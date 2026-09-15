@@ -268,3 +268,126 @@
 - `bub-mut.log`：汇总；
 - `bub-mut-<名>.log` / `bub-mut-<名>-full.log`：每个变异聚焦 / 全量的原始输出；
 - `bub-base-full.log`、`bub-apicheck2.log`：基线全量与 `api:check`。
+
+## 整单复审 205553e
+
+- **基线**：`205553e`（`csd-be-w1-undo`）。同一个 sha 已合进 `collab-sidebar-d`（合并提交 `2b133eb`）。`1d48654..205553e` 只动 `backend/tests` 三个文件，生产代码一行没改。
+- **评审树**：游离检出 `/Volumes/YumePower/Projects/csd-review-bub-final`，只读，评完已删。变异在它的 rsync 副本里做（副本不带 `frontend/`）。
+- **范围**：review-BU-B.md 里还没闭合的全部条目，即首轮第 4、8、9 条，以及部分复审的 1-1、2-1、5-1、6-1、6-2、7-1、7-2。1d48654 里关系删除的 `tombstoneId`、`before-revert` 一并核。CONTROL 定了不修的两件（旧墓碑 `fields` 的 `KeyError` 只影响开发库；2h 取消）不在范围内。
+- **隔离**：`HOME`、`NAVELSTAR_CONFIG_HOME`、`NAVELSTAR_WORKS_HOME`、`XDG_CONFIG_HOME` 指到临时目录，`PYTHONUSERBASE=/Users/froyo/.local`，pytest 用绝对路径，输出落盘再读。没碰 8000 与真书，没开浏览器。
+- CONTROL 附的逐条核对我没有照抄，每一条都自己变异过。
+
+### 结论
+
+**需返修，问题 3 条。** 三条都是测试缺口，生产代码没有发现错：
+
+- 两条属于第 8 条（§4.4.4 的前提用例还差两类）；
+- 一条属于 1d48654（`before-revert` 这个历史点在路由上没人守）。
+
+其余条目全部闭合：首轮第 4、9 条，第 8 条的其余各项，部分复审的 1-1、2-1、5-1、6-1、6-2、7-1、7-2。每一条的修法拿掉之后都有测试红。
+
+### 跑过的东西
+
+- **后端全量**（评审树，205553e）：721 passed。
+- **聚焦**：`test_tombstone.py`、`test_change_set.py`、`test_contract.py`、`test_response_shapes.py`、`test_history.py`。
+  - 评审树：172 passed。
+  - 变异副本：171 passed / 1 skipped（副本不带 `frontend/`，要读前端的那一条跳过）。
+- **`npm run api:check`**（评审树）：绿。
+- **合并**：`collab-sidebar-d` 上合 205553e 后 `npm run verify` 全绿（api:check：`schema.ts` 与后端一致；99 个测试文件，2746 条；build 绿）。提交为 `2b133eb`，同一次带上 `research/review-B5.md`。
+- **变异**：56 个单点，外加 1 个成对。
+  - 每个先跑聚焦；聚焦绿的再跑全量。
+  - 56 个里红 52、绿 4。绿的 4 个全量也是绿，逐个分析见下。
+
+### 已闭合（逐条的变异证据）
+
+| 条目 | 变异（拿掉或改回修法） | 红在哪条测试 |
+| --- | --- | --- |
+| 首轮 4：PATCH `reverted` → 422 | 4a `update_status` 放行 `reverted`；4b 路由不接 `ValueError`（变 500） | `test_patch_reverted_rejected_and_unchanged` |
+| 首轮 9：墓碑与删除一起落定 | 9a–9c 时刻 / 计划 / 关系三处把墓碑写入挪回作品事务之外 | `test_tombstone_save_failure_rolls_back_delete` 三组各红一组 |
+| 首轮 8：经路由的前提用例 | 8p01–8p11 逐条拿掉（时刻 id 仍在 / 兄弟先后 / 原父级 / 快照那一格已被占；计划 id / 线 / 父级 / 兄弟先后 / 对应正文的章；关系仍在 / 一端的卡）；8p12 引用字段非空；8p13 快照的卡不在 | 前提那一组参数化用例，以及 `test_restore_time_parent_missing`、`test_restore_plan_line_missing`、`test_restore_plan_id_reused`、`test_restore_plan_parent_missing`、`test_missing_snapshot_card_blocks_restore_route`、`test_restore_conflict_does_not_change_work`。13 个全红，每个红在对应那一条 |
+| 首轮 8：路由级「先建历史点」 | 8h1 校验之前先打一个 `before-revert` | 前提用例各条的历史条数断言 + `test_restore_route_does_not_create_history_before_validation`（15 条红） |
+| 首轮 8：逐表逐行比对 | 8r1–8r3 计划节点 / 对应正文 / 章的时刻引用不写回；8r4 时刻那一边的快照不写回；8r5 计划的对应正文不写回；8r6 关系的快照不写回；8r7 不重排兄弟 | `test_three_delete_kinds_capture_and_restore_every_persisted_row`，另加各类形状用例；8r7 还红在深树与旧墓碑那几条 |
+| 首轮 8：错误码 | 8e1–8e5 `restore-removed` 那五个码换回无 `error` 的 `HTTPException`；8e6 `revert` 不查 `no_application` | `test_restore_removed_error_codes` 五组各红一组；`test_restore_error_codes_and_no_application` |
+| 首轮 8：墓碑对不上 a/b/c | 8t1–8t3 PATCH 上墓碑缺失 / kind / targetId 三道各拿掉一道 | `test_patch_remove_application_rejects_bad_tombstone` 三组各红一组 |
+| 首轮 8：旧 generation | 8g 让 `package_generation_guard` 放过 `restore-removed` / `revert` | `test_old_generation_blocks_restore_removed_and_revert` |
+| 首轮 8：迁移后能写 `reverted` | 8m 跳过 CHECK 重建 | `test_old_change_tables_migrate_without_losing_rows` |
+| 首轮 8：运行时形状登记 | 8s1 复原回包多一个没声明的键；8s2 墓碑回包的 `createdAt` 退回 `created_at` | `test_undo_and_tombstone_routes_match_runtime_shapes`、`test_reversal_routes_are_runtime_audited` 等 |
+| 首轮 8：写得太松的三条 | 8l1 读不到的墓碑回 200；8r7（深树逐行）；8s1 / 8s2（原来那个 `if adopted.status_code == 200` 已拿掉，断言不再能整段跳过） | `test_unknown_tombstone_is_not_readable`、`test_restore_handles_deep_nested_time_and_plan_trees`、`test_reversal_routes_are_runtime_audited` |
+| 1-1 `rootId` 主路径 | 1a 复原按 `nodes[0]` 认根；1b 计划校验按 `nodes[0]` 认根 | `test_restore_route_root_id_preserves_deep_tree`：不删 `rootId`、按 id 排序让 `nodes[0]` 是子孙、经路由逐行比 |
+| 2-1 登场 / 退场按字段 | 2a 校验改回「两端都要空」；2b 捕获两端都记；2c 复原不写库 | `test_restore_time_existence_restores_only_deleted_endpoint`（另一端改成 `t3` 之后复原仍是 `('t1','t3')`）、`…_both_deleted_endpoints` |
+| 5-1 五个码的回包 | 同上 8e1–8e5 | 同上 |
+| 6-1 `existence.fields` 用 camelCase | 6-1a 回包退回列名；6-1b 模型退回 `dict` | `test_restore_removed_route_time_shape`（断 `{"existsFrom": "t1"}`、断旧键不在）、`test_restored_existence_fields_contract` |
+| 6-2 `snapshots` 的形状 | 6f 退回原始行 | `test_restore_removed_route_time_shape` 逐字段断言那一条 |
+| 7-1 成功时不留历史 | 7a 校验之后补一个点；7b 历史守卫不再跳过这两条路由 | `test_successful_restore_removed_does_not_create_history` 三组；7b 另红 15 条 |
+| 7-2 过时的注释 | —— | `grep -rn "performs its own conditional snapshot" backend` 为 0；守卫注释改成「前端撤回前自己打『撤回变更前』，这两条路由不建历史版本」（英文原句） |
+| 1d48654 关系删除的 `tombstoneId` | x2 `RelationDeletionResponse` 去掉 `tombstoneId` | `test_relation_delete_declared_shape[True]`、`test_relation_delete_route_declares_tombstone_shape`、`test_contract.py`、`test_response_shapes.py` |
+
+### 问题
+
+#### 8-A：关系复原的两条前提没有经路由的失败用例，其中一条完全没人守
+
+- **位置**：`backend/tombstone.py` 的 `validate_relation`。
+- §4.4.4 `relationRemove` 列的是「任一快照 / 登场 / 退场指向的时刻不存在 → 不满足」。
+- **快照指向的时刻不在**（`reasons.append("snapshot time point is missing")`，`tombstone.py:228`）：拿掉（变异 8p16），聚焦、全量都绿（720 passed / 1 skipped）。
+  - 这道门拿掉的后果：复原会往 `card_snapshot` 里插指向已删时刻的行。`card_snapshot` 没有外键，这一条和首轮第 3 条是同一类孤行。
+- **登场 / 退场指向的时刻不在**（`tombstone.py:225`）：变异 8p15 会红，但红的只是 `test_restore_rejects_relation_existence_point_that_was_deleted`。
+  - 那条是 `validate()` 单测，喂的是手改过的墓碑内容。它不经路由，也不查作品不变、历史不留。首轮第 8 条要的是「经路由，409 `already_modified`，作品不变，不留历史版本」。
+- **怎么验**：各补一条经路由的用例：
+  1. 删一条带快照 / 带登场的关系，并记墓碑；
+  2. 采纳之后，把快照或登场指向的那个时刻删掉；
+  3. `restore-removed` 应回 409 `already_modified`，`detail` 含对应原因，作品不变，历史条数不变；
+  4. 8p15、8p16 必须红。
+
+#### 8-B：时刻复原前提「任一卡不存在」（登场 / 退场那一侧）没有测试
+
+- **位置**：`backend/tombstone.py` 的 `validate_time`。
+- §4.4.4 `timePointRemove` 末条是「任一卡不存在 → 不满足」。
+  - 快照那一侧已经有 `test_missing_snapshot_card_blocks_restore_route`（首轮第 3 条，8p13 红）。
+  - 登场 / 退场那一侧有两道门：引用检查里的 `current is None`（`tombstone.py:185`）和「card is missing」那一圈（`:187-189`）。
+- **变异结果**：
+  - 单拿掉后一道（8p14）是绿的。那是冗余闸门：前一道已经挡住了。
+  - **两道一起拿掉（成对变异），聚焦、全量仍然全绿**。「登场被清空的那张卡后来被删了」这一种，没有任何测试。
+- 后果比 8-A 轻：复原的 `UPDATE` 落空（0 行），回包里却列出这张卡「登场已恢复」，前端对账会去找一张不存在的卡。
+- **怎么验**：
+  1. 一张卡的登场指向被删的时刻，删这个时刻并记墓碑；
+  2. 采纳之后删掉这张卡；
+  3. 经路由应回 409 `already_modified`，作品不变、历史不留；
+  4. 成对变异必须红。
+
+#### 1d48654-A：`POST /history {"source": "before-revert"}` 在路由上没人守
+
+这正是前端撤回第 3 步发的那一笔（`createHistoryVersion(null, "before-revert")`）。
+
+- **变异 x1**：把 `before-revert` 从 `SERVER_LABEL_SOURCES`（`backend/history.py:26`）拿掉，聚焦、全量都绿。
+- 拿掉的后果：`HistoryCreate` 对不带 label 的 `{"source": "before-revert"}` 回 422（`backend/app.py:352`），前端每一次撤回都停在打点那一步，卡上是「撤回没写进去，可以再点一次」。
+- **为什么全绿**：
+  - `test_every_runtime_source_can_actually_create_a_version`（`backend/tests/test_history.py:148`）只要求「带 label」「不带 label」任一能成。变异后带 label 的那一笔照样 200。
+  - `test_automatic_history_sources_reject_client_labels`（`:200`）的清单还是 `before-apply` / `before-import` / `before-restore` 三个，1d48654 加 source 时没跟着加。
+  - `before-apply`、`before-restore` 各有一条「不带 label → 200、label 由服务端给」的路由用例（`:183`、`:208`），`before-revert` 没有。
+  - `:355` 那条直接调 `before_revert()` 函数，不经路由。
+- 今天的代码是对的：BU-F 真浏览器自查在副本后端上打出了 `before-revert`「撤回变更前」。缺的只是守它的测试。
+- **怎么验**：
+  1. 照 `:208` 补一条 `{"source": "before-revert"}` → 200、`label == "撤回变更前"`、`source == "before-revert"`；
+  2. `:203` 的清单加上 `before-revert`；
+  3. x1 必须红。
+
+### 其余核对（不计入问题）
+
+- **绿的另一个是冗余闸门，不采纳**：8t4，复原路由上再核一次墓碑的 kind / targetId（`backend/app.py:1054`）。
+  - PATCH 采纳时已经核过（`change_set.py:452`，8t1–8t3 各自红），墓碑 id 之后不会变。
+  - 路由上那半道只剩「墓碑不存在」还有用，且由 `test_restore_removed_error_codes[bad_application]` 守着。
+- **首轮 9 的落定顺序**：墓碑写进协作库并先提交，然后作品事务才提交。若作品那一步提交失败，会多一份没人引用的墓碑，无害。这与首轮建议的修法一致。
+- **首轮 4 的错误码**：PATCH `reverted` 回的是 422 `bad_application`。§4.4.5 的 `bad_application` 写的是「`application` 形状不对」一类，严格说状态不对不在其中。首轮只要求「4xx，422 最顺」，这里照首轮算通过，措辞留给后端顺手时对齐。
+- **首轮轻微那条「`GET /tombstones/{id}` 读接口有写副作用」**：已改。`get()` 查不到表就回 `None`，不建表、不 commit（`tombstone.py:59-69`）；`test_unknown_tombstone_is_not_readable` 断言墓碑表前后一致。
+- **CONTROL 定的不修**：旧墓碑 `fields` 的 `KeyError`（开发库才有）；2h 取消。照定，不计。
+
+### 变异原始记录
+
+在前端 agent 会话临时目录 `…/scratchpad/`：
+
+- `bubf-mut.sh`：56 个变异的清单与锚点；
+- `bubf-mut.log`：汇总；
+- `bubf-mut-<名>.log` / `bubf-mut-<名>-full.log`：每个变异聚焦 / 全量的原始输出；
+- `bubf-pair-focus.log` / `bubf-pair-full.log`：8-B 那个成对变异；
+- `bubf-base-full.log`、`bubf-base-focus.log`、`bubf-apicheck.log`：评审树基线；
+- `buf-verify8.log`：合并后的 `npm run verify`。
