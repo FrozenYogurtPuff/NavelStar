@@ -364,13 +364,37 @@ class TombstoneView(ResponseModel):
     payload: dict[str, object]
 
 
-class RestoreGroup(ResponseModel):
-    items: list[dict[str, object]] = Field(default_factory=list)
+class RestoredSnapshot(ResponseModel):
+    card_id: str
+    card_kind: Literal["concept", "relation"]
+    time_point_id: str | None
+    text: str
+
+
+class RestoredTimeLink(ResponseModel):
+    kind: Literal["planNode", "textRef", "chapter"]
+    id: str
+    time_point_id: str | None
+
+
+class RestoredExistence(ResponseModel):
+    card_kind: Literal["concept", "relation"]
+    id: str
+    fields: dict[str, str | None]
+
+
+class RestoredRows(ResponseModel):
+    time_nodes: list[TimeNode] = Field(default_factory=list)
+    plan_nodes: list[PlanNode] = Field(default_factory=list)
+    relations: list[Relation] = Field(default_factory=list)
+    snapshots: list[RestoredSnapshot] = Field(default_factory=list)
+    time_links: list[RestoredTimeLink] = Field(default_factory=list)
+    existence: list[RestoredExistence] = Field(default_factory=list)
 
 
 class RestoreRemovedResponse(ResponseModel):
     revision: int
-    restored: dict[str, list[dict[str, object]]]
+    restored: RestoredRows
 
 
 class Cleared(ResponseModel):

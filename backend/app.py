@@ -1068,12 +1068,7 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
                     conflict = JSONResponse(status_code=409, content={"error": "already_modified", "detail": exc.reasons})
         if conflict is not None:
             return conflict
-        groups: dict[str, list[dict[str, Any]]] = {"timeNodes": [], "planNodes": [], "textRefs": [], "snapshots": [], "references": []}
-        for row in restored:
-            name = str(row.get("kind"))
-            key = {"timeNode": "timeNodes", "planNode": "planNodes", "textRef": "textRefs", "cardSnapshot": "snapshots", "cardExistence": "references", "relation": "references"}.get(name, "references")
-            groups[key].append({k: v for k, v in row.items() if k != "kind"})
-        return {"revision": revision, "restored": groups}
+        return {"revision": revision, "restored": restored}
 
     @app.patch("/change-items/{item_id}/payload", response_model=None, responses={200: {"model": ChangeItemView}})
     def patch_change_item_payload(

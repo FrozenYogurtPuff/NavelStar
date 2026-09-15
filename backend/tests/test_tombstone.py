@@ -39,7 +39,7 @@ def test_restore_handles_deep_nested_time_and_plan_trees(seeded: Path) -> None:
             conn.execute("BEGIN IMMEDIATE")
             restored = restore(conn, kind, tombstone["payload"])
             conn.commit()
-        assert {row["id"] for row in restored if "id" in row} >= {target}
+        assert any(target in group_ids for group_ids in ({row["id"] for row in rows} for rows in restored.values()))
         with connect(seeded) as conn:
             assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] >= 3
 

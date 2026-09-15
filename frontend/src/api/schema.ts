@@ -2239,12 +2239,62 @@ export interface components {
         RestoreRemovedResponse: {
             /** Revision */
             revision: number;
-            /** Restored */
-            restored: {
-                [key: string]: {
-                    [key: string]: unknown;
-                }[];
+            restored: components["schemas"]["RestoredRows"];
+        };
+        /** RestoredExistence */
+        RestoredExistence: {
+            /**
+             * Cardkind
+             * @enum {string}
+             */
+            cardKind: "concept" | "relation";
+            /** Id */
+            id: string;
+            /** Fields */
+            fields: {
+                [key: string]: string | null;
             };
+        };
+        /** RestoredRows */
+        RestoredRows: {
+            /** Timenodes */
+            timeNodes?: components["schemas"]["TimeNode"][];
+            /** Plannodes */
+            planNodes?: components["schemas"]["PlanNode"][];
+            /** Relations */
+            relations?: components["schemas"]["Relation"][];
+            /** Snapshots */
+            snapshots?: components["schemas"]["RestoredSnapshot"][];
+            /** Timelinks */
+            timeLinks?: components["schemas"]["RestoredTimeLink"][];
+            /** Existence */
+            existence?: components["schemas"]["RestoredExistence"][];
+        };
+        /** RestoredSnapshot */
+        RestoredSnapshot: {
+            /** Cardid */
+            cardId: string;
+            /**
+             * Cardkind
+             * @enum {string}
+             */
+            cardKind: "concept" | "relation";
+            /** Timepointid */
+            timePointId: string | null;
+            /** Text */
+            text: string;
+        };
+        /** RestoredTimeLink */
+        RestoredTimeLink: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "planNode" | "textRef" | "chapter";
+            /** Id */
+            id: string;
+            /** Timepointid */
+            timePointId: string | null;
         };
         /** Revision */
         Revision: {
