@@ -23,7 +23,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
-from backend.change_set import append_item
+from backend.change_set import append_item, update_status
+from backend.response_models import (
+    CascadeDeletionResponse,
+    PlanDeletionResponse,
+    RelationDeletionResponse,
+    RestoreRemovedResponse,
+    TombstoneView,
+)
 
 # (label, method, openapi path, how to call it with a seeded item in hand).
 # Every change-set route is `response_model=None`, so nothing renames these
@@ -102,3 +109,24 @@ def test_change_set_bodies_carry_the_keys_their_contract_model_promises(
     promised = _promised_keys(schema, method, path)
     for row in rows:
         assert set(row) == promised, (method, path, sorted(set(row) ^ promised))
+
+
+def test_undo_and_tombstone_routes_match_runtime_shapes(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    schema = client.get("/openapi.json").json()
+    deleted = client.delete("/time-nodes/t1", params={"tombstone": 1})
+    assert deleted.status_code == 200
+    tombstone_id = deleted.json()["tombstoneId"]
+    item = append_item(seeded, thread_id="t", round_id="r", kind="timePointRemove",
+                       target={"id": "t1"}, payload={}, rationale="why", base={})
+    update_status(seeded, item["id"], "adopted", {"kind": "timePointRemove", "targetId": "t1", "tombstoneId": tombstone_id})
+    response = client.get(f"/tombstones/{tombstone_id}")
+    assert response.status_code == 200; assert set(response.json()) == _promised_keys(schema, "get", "/tombstones/{tombstone_id}"); TombstoneView.model_validate(response.json())
+    response = client.post(f"/change-items/{item['id']}/restore-removed")
+    assert response.status_code == 200; assert set(response.json()) == _promised_keys(schema, "post", "/change-items/{item_id}/restore-removed"); RestoreRemovedResponse.model_validate(response.json())
+    response = client.post(f"/change-items/{item['id']}/revert")
+    assert response.status_code == 200; assert set(response.json()) == _promised_keys(schema, "post", "/change-items/{item_id}/revert")
+    for route, model in (("/time-nodes/t2", CascadeDeletionResponse), ("/plan-nodes/n1", PlanDeletionResponse), ("/relations/rel1", RelationDeletionResponse)):
+        response = client.delete(route, params={"tombstone": 1})
+        assert response.status_code == 200 and response.json()["tombstoneId"]
+        model.model_validate(response.json())

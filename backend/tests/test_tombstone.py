@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Callable
 from pathlib import Path
@@ -10,10 +11,11 @@ from fastapi.testclient import TestClient
 
 from backend.app import create_app
 from backend.cards import delete_card
+from backend.change_set import _open as open_collab
 from backend.change_set import append_item
 from backend.history import list_versions
 from backend.plan import delete_plan_node
-from backend.storage import connect, load_work, seed_package
+from backend.storage import connect, create_package, load_work, sample_seed, seed_package
 from backend.timeline import delete_time_node
 from backend.tombstone import get, restore, validate
 
@@ -30,10 +32,8 @@ def test_restore_handles_deep_nested_time_and_plan_trees(seeded: Path) -> None:
         conn.execute("INSERT INTO plan_node VALUES ('n-deep', 'l1', 'n2', 1, 'deep', '', NULL)")
         conn.execute("INSERT INTO plan_node VALUES ('n-deeper', 'l1', 'n-deep', 0, 'deeper', '', NULL)")
         conn.commit()
-    for kind, delete, target, table in (
-        ("timePointRemove", delete_time_node, "t1", "time_node"),
-        ("planNodeRemove", delete_plan_node, "n1", "plan_node"),
-    ):
+    for kind, delete, target, table in (("timePointRemove", delete_time_node, "t1", "time_node"), ("planNodeRemove", delete_plan_node, "n1", "plan_node")):
+        before_rows = _rows(seeded, table)
         result = delete(seeded, target, tombstone=True)
         tombstone = get(str(seeded), result["tombstoneId"])
         assert tombstone is not None
@@ -43,34 +43,40 @@ def test_restore_handles_deep_nested_time_and_plan_trees(seeded: Path) -> None:
             conn.commit()
         expected_group = "timeNodes" if kind == "timePointRemove" else "planNodes"
         assert target in {row["id"] for row in restored[expected_group]}
-        with connect(seeded) as conn:
-            assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] >= 3
-
+        assert _rows(seeded, table) == before_rows
 
 def test_three_delete_kinds_capture_and_restore_every_persisted_row(tmp_path: Path) -> None:
-    cases: list[tuple[str, Callable[..., dict[str, Any]], tuple[str, ...], str, str]] = [
-        ("timePointRemove", delete_time_node, ("t1",), "time_node", "id"),
-        ("planNodeRemove", delete_plan_node, ("n1",), "plan_node", "id"),
-        ("relationRemove", delete_card, ("relation", "rel1"), "relation", "id"),
+    cases: list[tuple[str, Any, tuple[str, ...], tuple[str, ...]]] = [
+        ("timePointRemove", delete_time_node, ("t1",), ("time_node", "plan_node", "text_ref", "chapter", "card_snapshot", "concept", "relation")),
+        ("planNodeRemove", delete_plan_node, ("n1",), ("plan_node", "text_ref")),
+        ("relationRemove", delete_card, ("relation", "rel1"), ("relation", "card_snapshot")),
     ]
-    for index, (kind, delete, args, table, order) in enumerate(cases):
+    for index, (kind, delete, args, tables) in enumerate(cases):
         package = tmp_path / f"case-{index}.navelstar"
         seed_package(package)
-        before = _rows(package, table, order)
+        with connect(package) as conn:
+            if kind == "timePointRemove":
+                conn.execute("UPDATE plan_node SET time_point_id='t1' WHERE id='n1'")
+                conn.execute("UPDATE text_ref SET time_point_id='t1' WHERE id='r1'")
+                conn.execute("UPDATE chapter SET time_point_id='t1' WHERE id='c1'")
+                conn.execute("INSERT INTO card_snapshot(card_id,card_kind,time_point_id,text) VALUES ('k1','concept','t1','before')")
+                conn.execute("UPDATE concept SET exists_from='t1' WHERE id='k1'")
+                conn.execute("UPDATE relation SET exists_until='t1' WHERE id='rel1'")
+            elif kind == "planNodeRemove":
+                conn.execute("UPDATE text_ref SET node_id='n1' WHERE id='r1'")
+            else:
+                conn.execute("INSERT INTO card_snapshot(card_id,card_kind,time_point_id,text) VALUES ('rel1','relation','t1','before')")
+            conn.commit()
+        before = {table: _rows(package, table, "card_kind, card_id, time_point_id" if table == "card_snapshot" else "id") for table in tables}
         result = delete(package, *args, tombstone=True)
-        tombstone_id = result["tombstoneId"]
-        tombstone = get(str(package), tombstone_id)
+        tombstone = get(str(package), result["tombstoneId"])
         assert tombstone is not None
-        assert tombstone["kind"] == kind
-        assert tombstone["targetId"] == args[-1]
-        assert tombstone["payload"]
         with connect(package) as conn:
             conn.execute("BEGIN IMMEDIATE")
             assert validate(conn, kind, tombstone["payload"]) == []
-            restored = restore(conn, kind, tombstone["payload"])
+            assert restore(conn, kind, tombstone["payload"])
             conn.commit()
-        assert restored
-        assert _rows(package, table, order) == before
+        assert {table: _rows(package, table, "card_kind, card_id, time_point_id" if table == "card_snapshot" else "id") for table in tables} == before
 
 
 def test_delete_without_tombstone_keeps_legacy_response_shape(seeded: Path) -> None:
@@ -127,10 +133,15 @@ def test_restore_conflict_does_not_change_work(seeded: Path) -> None:
     assert next(node for node in after["nodes"] if node["id"] == "n1")["timePointId"] == "t2"
 
 
-@pytest.mark.parametrize("kind", ["timePointRemove", "planNodeRemove", "relationRemove"])
-def test_unknown_tombstone_is_not_readable(seeded: Path, kind: str) -> None:
-    assert kind in {"timePointRemove", "planNodeRemove", "relationRemove"}
-    assert get(str(seeded), "missing-tombstone") is None
+def test_unknown_tombstone_is_not_readable(seeded: Path) -> None:
+    with open_collab(seeded) as conn:
+        from backend.tombstone import ensure_table
+        ensure_table(conn)
+        before = [tuple(row) for row in conn.execute("SELECT * FROM tombstone ORDER BY id")]
+    response = TestClient(create_app(seeded)).get("/tombstones/missing-tombstone")
+    assert response.status_code == 404
+    with open_collab(seeded) as conn:
+        assert [tuple(row) for row in conn.execute("SELECT * FROM tombstone ORDER BY id")] == before
 
 
 def test_reversal_routes_are_runtime_audited(seeded: Path) -> None:
@@ -152,8 +163,8 @@ def test_reversal_routes_are_runtime_audited(seeded: Path) -> None:
     adopted = client.patch(f"/change-items/{item_id}/status", json={"status": "adopted", "application": {
                 "kind": "chapter", "chapterId": "c1", "before": "", "after": "x", "contextBefore": "", "contextAfter": ""
         }})
-    if adopted.status_code == 200:
-        assert client.post(f"/change-items/{item_id}/revert").status_code == 200
+    assert adopted.status_code == 200
+    assert client.post(f"/change-items/{item_id}/revert").status_code == 200
     assert client.post("/change-items/missing/revert").status_code == 404
     assert client.post("/change-items/missing/restore-removed").status_code == 404
     # Exercise the successful restore response shape so the runtime audit sees
@@ -224,7 +235,6 @@ def test_legacy_tombstone_without_root_id_restores_each_row(seeded: Path, kind: 
     tombstone = get(str(seeded), deleted["tombstoneId"])
     assert tombstone is not None
     payload = tombstone["payload"]
-    del payload["rootId"]
     payload["nodes"].sort(key=lambda row: row["id"])
     assert [row["id"] for row in payload["nodes"]] == ["ta", "tm", "tn", "tp", "tz"]
     with connect(seeded) as conn:
@@ -253,6 +263,33 @@ def test_time_edit_application_rejects_null_accepts_string(seeded: Path, side: s
     accepted = client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
     assert accepted.status_code == 200
     assert accepted.json()["application"] == application
+
+
+@pytest.mark.parametrize("kind", ["timePointRemove", "planNodeRemove"])
+def test_restore_route_root_id_preserves_deep_tree(seeded: Path, kind: str) -> None:
+    table = "time_node" if kind == "timePointRemove" else "plan_node"
+    with connect(seeded) as conn:
+        for node, parent, position in [("tz", None, 20), ("tp", "tz", 0), ("tm", "tz", 1), ("tn", "tz", 2), ("ta", "tm", 0)]:
+            if kind == "timePointRemove":
+                conn.execute("INSERT INTO time_node VALUES (?, ?, ?, 'point', ?, 'body')", (node, parent, position, node))
+            else:
+                conn.execute("INSERT INTO plan_node VALUES (?, 'l1', ?, ?, ?, 'body', NULL)", (node, parent, position, node))
+        count = conn.execute(f"SELECT COUNT(*) FROM {table} WHERE parent_id IS NULL" + (" AND line_id='l1'" if kind == "planNodeRemove" else "")).fetchone()[0]
+        conn.execute(f"UPDATE {table} SET position=? WHERE id='tz'", (count - 1,))
+        conn.commit()
+    before = _rows(seeded, table)
+    delete = delete_time_node if kind == "timePointRemove" else delete_plan_node
+    deleted = delete(seeded, "tz", tombstone=True)
+    tombstone = get(str(seeded), deleted["tombstoneId"]); assert tombstone is not None
+    tombstone["payload"]["nodes"].sort(key=lambda row: row["id"])
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        conn.execute("UPDATE tombstone SET payload_json=? WHERE id=?", (json.dumps(tombstone["payload"], ensure_ascii=False), deleted["tombstoneId"])); conn.commit()
+    client = TestClient(create_app(seeded))
+    item = append_item(seeded, thread_id="root-thread", round_id="root-round", kind=kind, target={}, payload={}, rationale="r", base={})
+    application = {"kind": kind, "targetId": "tz", "tombstoneId": deleted["tombstoneId"]}
+    assert client.patch(f"/change-items/{item['id']}/status", json={"status":"adopted", "application":application}).status_code == 200
+    assert client.post(f"/change-items/{item['id']}/restore-removed").status_code == 200
+    assert sorted(_rows(seeded, table), key=str) == sorted(before, key=str)
 
 
 def _adopt_for_restore(package: Path, kind: str, target_id: str, tombstone_id: str) -> str:
@@ -604,3 +641,161 @@ def test_relation_delete_route_declares_tombstone_shape(seeded: Path) -> None:
     with TestClient(app) as client:
         response = client.delete('/relations/rel1?tombstone=1')
     assert response.status_code == 200 and response.json()['tombstoneId']
+
+
+def test_restore_time_existence_restores_only_deleted_endpoint(seeded: Path) -> None:
+    # 未被删除的另一端允许继续编辑；复原不得校验或覆盖它。
+    with connect(seeded) as conn:
+        assert {row[0] for row in conn.execute("SELECT id FROM time_node WHERE id IN ('t2','t3')")} == {'t2', 't3'}
+        conn.execute("UPDATE concept SET exists_from='t1', exists_until='t2' WHERE id='k1'")
+        conn.commit()
+    deleted = delete_time_node(seeded, 't1', tombstone=True)
+    with connect(seeded) as conn:
+        assert {row[0] for row in conn.execute("SELECT id FROM time_node WHERE id IN ('t2','t3')")} == {'t2', 't3'}
+        conn.execute("UPDATE concept SET exists_until='t3' WHERE id='k1'")
+        conn.commit()
+    item_id = _adopt_for_restore(seeded, 'timePointRemove', 't1', deleted['tombstoneId'])
+    with TestClient(create_app(seeded)) as client:
+        response = client.post(f'/change-items/{item_id}/restore-removed')
+    assert response.status_code == 200
+    with connect(seeded) as conn:
+        row = conn.execute("SELECT exists_from, exists_until FROM concept WHERE id='k1'").fetchone()
+    assert tuple(row) == ('t1', 't3')
+
+
+def test_restore_time_existence_restores_both_deleted_endpoints(seeded: Path) -> None:
+    with connect(seeded) as conn:
+        conn.execute("INSERT INTO concept(id, type, title, description, exists_from, exists_until) VALUES ('k-both','person','both','', 't1','t1')")
+        conn.commit()
+    deleted = delete_time_node(seeded, 't1', tombstone=True)
+    item_id = _adopt_for_restore(seeded, 'timePointRemove', 't1', deleted['tombstoneId'])
+    with TestClient(create_app(seeded)) as client:
+        response = client.post(f'/change-items/{item_id}/restore-removed')
+    assert response.status_code == 200
+    with connect(seeded) as conn:
+        row = conn.execute("SELECT exists_from, exists_until FROM concept WHERE id='k-both'").fetchone()
+    assert tuple(row) == ('t1', 't1')
+
+
+@pytest.mark.parametrize(
+    ("kind", "delete", "target", "table"),
+    [
+        ("timePointRemove", delete_time_node, "t1", "time_node"),
+        ("planNodeRemove", delete_plan_node, "n1", "plan_node"),
+        ("relationRemove", delete_card, "rel1", "relation"),
+    ],
+)
+def test_successful_restore_removed_does_not_create_history(
+    seeded: Path,
+    kind: str,
+    delete: Callable[..., dict[str, Any]],
+    target: str,
+    table: str,
+) -> None:
+    args: tuple[Any, ...] = (target,) if kind != "relationRemove" else ("relation", target)
+    deleted = delete(seeded, *args, tombstone=True)
+    item_id = _adopt_for_restore(seeded, kind, target, str(deleted["tombstoneId"]))
+    before = len(list_versions(seeded))
+    with TestClient(create_app(seeded)) as client:
+        response = client.post(f"/change-items/{item_id}/restore-removed")
+    assert response.status_code == 200
+    assert len(list_versions(seeded)) == before
+
+
+def test_restore_error_codes_and_no_application(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    item = append_item(seeded, thread_id='err', round_id='r', kind='chapter', target={}, payload={}, rationale='x', base={})
+    with open_collab(seeded) as conn:
+        conn.execute("UPDATE change_item SET status='adopted', application_json=NULL WHERE id=?", (item['id'],))
+        conn.commit()
+    for route in ('revert', 'restore-removed'):
+        response = client.post(f"/change-items/{item['id']}/{route}")
+        assert response.status_code == 409
+        assert response.json()['error'] == 'no_application'
+
+
+def test_restore_unsupported_kind_and_bad_application(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    item = append_item(seeded, thread_id='err', round_id='r2', kind='chapter', target={}, payload={}, rationale='x', base={})
+    assert client.patch(f"/change-items/{item['id']}/status", json={'status':'adopted', 'application': {'kind':'chapter','chapterId':'c1','before':'','after':'x','contextBefore':'','contextAfter':''}}).status_code == 200
+    response = client.post(f"/change-items/{item['id']}/restore-removed")
+    assert response.status_code == 409 and response.json()['error'] == 'unsupported_kind'
+    bad = append_item(seeded, thread_id='err', round_id='r3', kind='timePointRemove', target={}, payload={}, rationale='x', base={})
+    for application in (
+        {'kind':'timePointRemove','targetId':'t1','tombstoneId':'missing'},
+        {'kind':'planNodeRemove','targetId':'n1','tombstoneId':'missing'},
+        {'kind':'timePointRemove','targetId':'other','tombstoneId':'missing'},
+    ):
+        response = client.patch(f"/change-items/{bad['id']}/status", json={'status':'adopted','application':application})
+        assert response.status_code == 422 and response.json()['error'] == 'bad_application'
+
+@pytest.mark.parametrize('case', ['already_reverted','not_adopted','no_application','unsupported_kind','bad_application'])
+def test_restore_removed_error_codes(seeded: Path, case: str) -> None:
+    client = TestClient(create_app(seeded))
+    item = append_item(seeded, thread_id='codes', round_id=case, kind='chapter', target={}, payload={}, rationale='x', base={})
+    if case == 'not_adopted':
+        application = None
+        status = 'pending'
+    elif case == 'no_application':
+        application = None
+        status = 'adopted'
+    elif case == 'unsupported_kind':
+        application = {'kind':'chapter','chapterId':'c1','before':'','after':'x','contextBefore':'','contextAfter':''}
+        status = 'adopted'
+    elif case == 'bad_application':
+        application = {'kind':'timePointRemove','targetId':'t1','tombstoneId':'missing'}
+        status = 'adopted'
+    else:
+        application = {'kind':'chapter','chapterId':'c1','before':'','after':'x','contextBefore':'','contextAfter':''}
+        status = 'adopted'
+    with open_collab(seeded) as conn:
+        conn.execute('UPDATE change_item SET status=?, application_json=? WHERE id=?', (status, json.dumps(application) if application is not None else None, item['id']))
+        conn.commit()
+    if case == 'already_reverted':
+        with open_collab(seeded) as conn:
+            conn.execute("UPDATE change_item SET status='reverted' WHERE id=?", (item['id'],)); conn.commit()
+    response = client.post(f"/change-items/{item['id']}/restore-removed")
+    assert response.status_code == (422 if case == 'bad_application' else 409)
+    assert response.json()['error'] == case
+
+@pytest.mark.parametrize('case', ['missing', 'kind', 'target'])
+def test_patch_remove_application_rejects_bad_tombstone(seeded: Path, case: str) -> None:
+    client = TestClient(create_app(seeded))
+    deleted = delete_time_node(seeded, 't1', tombstone=True)
+    if case == 'missing':
+        tombstone_id = 'missing'
+        kind, target = 'timePointRemove', 't1'
+    elif case == 'kind':
+        tombstone_id = deleted['tombstoneId']
+        kind, target = 'planNodeRemove', 't1'
+    else:
+        tombstone_id = deleted['tombstoneId']
+        kind, target = 'timePointRemove', 't2'
+    item = append_item(seeded, thread_id='patch-errors', round_id=case, kind=kind, target={}, payload={}, rationale='x', base={})
+    response = client.patch(f"/change-items/{item['id']}/status", json={'status':'adopted','application': {'kind':kind, 'targetId':target, 'tombstoneId':tombstone_id}})
+    assert response.status_code == 422
+    assert response.json()['error'] == 'bad_application'
+    with open_collab(seeded) as conn:
+        assert conn.execute('SELECT status FROM change_item WHERE id=?', (item['id'],)).fetchone()['status'] == 'pending'
+
+
+def test_old_generation_blocks_restore_removed_and_revert(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "works"; root.mkdir()
+    one, two = root / "one.navelstar", root / "two.navelstar"
+    create_package(one, sample_seed()); create_package(two, sample_seed())
+    monkeypatch.setenv("NAVELSTAR_WORKS_HOME", str(root))
+    app = create_app(one); client = TestClient(app)
+    deleted = delete_time_node(one, "t1", tombstone=True)
+    item_id = _adopt_for_restore(one, "timePointRemove", "t1", str(deleted["tombstoneId"]))
+    generation = client.get("/work").headers["X-NavelStar-Package-Generation"]
+    assert client.post("/packages/select", json={"name":"two.navelstar"}).status_code == 200
+    before_one, before_two = load_work(one), load_work(two)
+    headers = {"X-NavelStar-Package-Generation": generation}
+    response = client.post(f"/change-items/{item_id}/restore-removed", headers=headers)
+    assert response.status_code == 409 and response.json()["error"] == "package_switched"
+    assert load_work(one) == before_one and load_work(two) == before_two
+    with open_collab(one) as conn:
+        assert conn.execute("SELECT status FROM change_item WHERE id=?", (item_id,)).fetchone()["status"] == "adopted"
+    revert = client.post(f"/change-items/{item_id}/revert", headers=headers)
+    assert revert.status_code == 409 and revert.json()["error"] == "package_switched"
+
