@@ -906,3 +906,31 @@ def test_collab_and_t6_kinds_still_adopt(seeded: Path, kind: str, application: d
     item = append_item(seeded, thread_id="cross", round_id=kind, kind=kind, target={}, payload=payload, rationale="r", base={})
     response = TestClient(create_app(seeded)).patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
     assert response.status_code == 200
+
+@pytest.mark.parametrize(("kind", "path", "target_id"), [
+    ("timePointRemove", "/time-nodes/sf2", "sf2"),
+    ("planNodeRemove", "/plan-nodes/n1", "n1"),
+    ("relationRemove", "/relations/rel1", "rel1"),
+])
+def test_collab_delete_kinds_adopt_with_real_tombstone(
+    seeded: Path, kind: str, path: str, target_id: str,
+) -> None:
+    client = TestClient(create_app(seeded))
+    deleted = client.delete(f"{path}?tombstone=1")
+    assert deleted.status_code == 200
+    tombstone_id = deleted.json().get("tombstoneId")
+    assert tombstone_id
+
+    item = append_item(
+        seeded, thread_id="cross-delete", round_id=kind, kind={
+            "timePointRemove": "time.point.remove",
+            "planNodeRemove": "plan.node.remove",
+            "relationRemove": "relation.remove",
+        }[kind], target={"id": target_id}, payload={}, rationale="r", base={},
+    )
+    application = {"kind": kind, "targetId": target_id, "tombstoneId": tombstone_id}
+    response = client.patch(
+        f"/change-items/{item['id']}/status",
+        json={"status": "adopted", "application": application},
+    )
+    assert response.status_code == 200
