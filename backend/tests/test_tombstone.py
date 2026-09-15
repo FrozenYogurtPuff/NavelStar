@@ -673,3 +673,28 @@ def test_restore_time_existence_restores_both_deleted_endpoints(seeded: Path) ->
     with connect(seeded) as conn:
         row = conn.execute("SELECT exists_from, exists_until FROM concept WHERE id='k-both'").fetchone()
     assert tuple(row) == ('t1', 't1')
+
+
+@pytest.mark.parametrize(
+    ("kind", "delete", "target", "table"),
+    [
+        ("timePointRemove", delete_time_node, "t1", "time_node"),
+        ("planNodeRemove", delete_plan_node, "n1", "plan_node"),
+        ("relationRemove", delete_card, "rel1", "relation"),
+    ],
+)
+def test_successful_restore_removed_does_not_create_history(
+    seeded: Path,
+    kind: str,
+    delete: Callable[..., dict[str, Any]],
+    target: str,
+    table: str,
+) -> None:
+    args: tuple[Any, ...] = (target,) if kind != "relationRemove" else ("relation", target)
+    deleted = delete(seeded, *args, tombstone=True)
+    item_id = _adopt_for_restore(seeded, kind, target, str(deleted["tombstoneId"]))
+    before = len(list_versions(seeded))
+    with TestClient(create_app(seeded)) as client:
+        response = client.post(f"/change-items/{item_id}/restore-removed")
+    assert response.status_code == 200
+    assert len(list_versions(seeded)) == before
