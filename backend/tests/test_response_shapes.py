@@ -102,3 +102,26 @@ def test_change_set_bodies_carry_the_keys_their_contract_model_promises(
     promised = _promised_keys(schema, method, path)
     for row in rows:
         assert set(row) == promised, (method, path, sorted(set(row) ^ promised))
+
+
+def test_undo_and_tombstone_routes_match_runtime_shapes(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    schema = client.get("/openapi.json").json()
+    deleted = client.delete("/time-nodes/t1", params={"tombstone": 1})
+    assert deleted.status_code == 200
+    tombstone_id = deleted.json()["tombstoneId"]
+    item = append_item(seeded, thread_id="t", round_id="r", kind="time.point.remove",
+                       target={"id": "t1"}, payload={}, rationale="why", base={})
+    for path, method, response in [
+        ("/tombstones/{tombstone_id}", "get", client.get(f"/tombstones/{tombstone_id}")),
+        ("/change-items/{item_id}/revert", "post", client.post(f"/change-items/{item['id']}/revert")),
+        ("/change-items/{item_id}/restore-removed", "post", client.post(f"/change-items/{item['id']}/restore-removed")),
+    ]:
+        promised = _promised_keys(schema, method, path)
+        assert response.status_code != 500
+        if response.status_code == 200:
+            assert set(response.json()) == promised
+    for route, identifier in (("/time-nodes/t1", "t1"), ("/plan-nodes/n1", "n1"), ("/relations/r1", "r1")):
+        response = client.delete(route, params={"tombstone": 1})
+        if response.status_code == 200:
+            assert "tombstoneId" in response.json()
