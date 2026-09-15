@@ -586,13 +586,17 @@ def test_reverted_is_terminal_and_cannot_be_reopened(seeded: Path) -> None:
         "contextBefore": "", "contextAfter": "",
     }
     update_status(seeded, item["id"], "adopted", application)
+    client = TestClient(create_app(seeded))
+    direct = client.patch(f"/change-items/{item['id']}/status", json={"status": "reverted"})
+    assert direct.status_code == 422
     from backend.change_set import revert_status
     revert_status(seeded, item["id"])
+    reverted = get_item(seeded, item["id"])
+    assert reverted is not None and reverted["application"] == application
     with pytest.raises(RuntimeError, match="already_reverted"):
         update_status(seeded, item["id"], "pending")
     with pytest.raises(RuntimeError, match="already_reverted"):
         update_status(seeded, item["id"], "adopted", application)
-    client = TestClient(create_app(seeded))
     response = client.patch(
         f"/change-items/{item['id']}/status", json={"status": "pending"}
     )
