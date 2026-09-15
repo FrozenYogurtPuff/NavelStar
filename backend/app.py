@@ -998,7 +998,9 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="change item not found") from exc
         except ChangeApplicationError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+            return JSONResponse(status_code=422, content={"error": str(exc), "detail": str(exc)})
+        except ValueError as exc:
+            return JSONResponse(status_code=422, content={"error": "bad_application", "detail": str(exc)})
         except RuntimeError as exc:
             if str(exc) == "already_reverted":
                 return JSONResponse(
@@ -1034,18 +1036,18 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         if item is None:
             raise HTTPException(status_code=404, detail="change item not found")
         if item["status"] == "reverted":
-            raise HTTPException(status_code=409, detail="already_reverted")
+            return JSONResponse(status_code=409, content={"error":"already_reverted", "detail":"already_reverted"})
         if item["status"] != "adopted":
-            raise HTTPException(status_code=409, detail="not_adopted")
+            return JSONResponse(status_code=409, content={"error":"not_adopted", "detail":"not_adopted"})
         application = item.get("application")
         if not isinstance(application, dict):
-            raise HTTPException(status_code=409, detail="no_application")
+            return JSONResponse(status_code=409, content={"error":"no_application", "detail":"no_application"})
         kind = application.get("kind")
         if kind not in {"timePointRemove", "planNodeRemove", "relationRemove"}:
-            raise HTTPException(status_code=409, detail="unsupported_kind")
+            return JSONResponse(status_code=409, content={"error":"unsupported_kind", "detail":"unsupported_kind"})
         tombstone = get(selected, str(application.get("tombstoneId")))
         if tombstone is None or tombstone["kind"] != kind or tombstone["targetId"] != application.get("targetId"):
-            raise HTTPException(status_code=422, detail="bad_application")
+            return JSONResponse(status_code=422, content={"error":"bad_application", "detail":"bad_application"})
         with open_package(selected) as conn:
             conn.execute("BEGIN IMMEDIATE")
             reasons = validate(conn, kind, tombstone["payload"])
