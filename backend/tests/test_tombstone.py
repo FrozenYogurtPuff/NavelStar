@@ -32,10 +32,8 @@ def test_restore_handles_deep_nested_time_and_plan_trees(seeded: Path) -> None:
         conn.execute("INSERT INTO plan_node VALUES ('n-deep', 'l1', 'n2', 1, 'deep', '', NULL)")
         conn.execute("INSERT INTO plan_node VALUES ('n-deeper', 'l1', 'n-deep', 0, 'deeper', '', NULL)")
         conn.commit()
-    for kind, delete, target, table in (
-        ("timePointRemove", delete_time_node, "t1", "time_node"),
-        ("planNodeRemove", delete_plan_node, "n1", "plan_node"),
-    ):
+    for kind, delete, target, table in (("timePointRemove", delete_time_node, "t1", "time_node"), ("planNodeRemove", delete_plan_node, "n1", "plan_node")):
+        before_rows = _rows(seeded, table)
         result = delete(seeded, target, tombstone=True)
         tombstone = get(str(seeded), result["tombstoneId"])
         assert tombstone is not None
@@ -45,9 +43,7 @@ def test_restore_handles_deep_nested_time_and_plan_trees(seeded: Path) -> None:
             conn.commit()
         expected_group = "timeNodes" if kind == "timePointRemove" else "planNodes"
         assert target in {row["id"] for row in restored[expected_group]}
-        with connect(seeded) as conn:
-            assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] >= 3
-
+        assert _rows(seeded, table) == before_rows
 
 def test_three_delete_kinds_capture_and_restore_every_persisted_row(tmp_path: Path) -> None:
     cases: list[tuple[str, Any, tuple[str, ...], tuple[str, ...]]] = [
@@ -137,10 +133,15 @@ def test_restore_conflict_does_not_change_work(seeded: Path) -> None:
     assert next(node for node in after["nodes"] if node["id"] == "n1")["timePointId"] == "t2"
 
 
-@pytest.mark.parametrize("kind", ["timePointRemove", "planNodeRemove", "relationRemove"])
-def test_unknown_tombstone_is_not_readable(seeded: Path, kind: str) -> None:
-    assert kind in {"timePointRemove", "planNodeRemove", "relationRemove"}
-    assert get(str(seeded), "missing-tombstone") is None
+def test_unknown_tombstone_is_not_readable(seeded: Path) -> None:
+    with open_collab(seeded) as conn:
+        from backend.tombstone import ensure_table
+        ensure_table(conn)
+        before = [tuple(row) for row in conn.execute("SELECT * FROM tombstone ORDER BY id")]
+    response = TestClient(create_app(seeded)).get("/tombstones/missing-tombstone")
+    assert response.status_code == 404
+    with open_collab(seeded) as conn:
+        assert [tuple(row) for row in conn.execute("SELECT * FROM tombstone ORDER BY id")] == before
 
 
 def test_reversal_routes_are_runtime_audited(seeded: Path) -> None:
@@ -162,8 +163,8 @@ def test_reversal_routes_are_runtime_audited(seeded: Path) -> None:
     adopted = client.patch(f"/change-items/{item_id}/status", json={"status": "adopted", "application": {
                 "kind": "chapter", "chapterId": "c1", "before": "", "after": "x", "contextBefore": "", "contextAfter": ""
         }})
-    if adopted.status_code == 200:
-        assert client.post(f"/change-items/{item_id}/revert").status_code == 200
+    assert adopted.status_code == 200
+    assert client.post(f"/change-items/{item_id}/revert").status_code == 200
     assert client.post("/change-items/missing/revert").status_code == 404
     assert client.post("/change-items/missing/restore-removed").status_code == 404
     # Exercise the successful restore response shape so the runtime audit sees
