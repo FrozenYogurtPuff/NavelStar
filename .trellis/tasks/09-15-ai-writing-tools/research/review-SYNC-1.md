@@ -28,15 +28,15 @@
 `append_item` 的两处改动：
 
 - **分组：** 原来是 `_group(thread_id, kind, target)`，现在先算 `group_target`，默认仍是 `target`。只有三类新 kind 换键：
-  - `writing.rule.add` 按规整后的正文（T4 就有，合并时并进同一段）；
+  - `writing_rule_add` 按规整后的正文（T4 就有，合并时并进同一段）；
   - `materialAdd` 按规整后的标题；
   - `materialEdit` 按资料卡 id。
 - **INSERT** 显式写 `application_json = None`。协作栏那边省略这一列，默认也是 NULL，两者等价。
 
 工具加进来的：
 
-- application 三类：`writing.rule.add`、`materialEdit`、`materialAdd`；
-- 分组分支三个，不是两个：派单说的两个之外，还有 T4 带来的 `writing.rule.add` 那一支。
+- application 三类：`writing_rule_add`、`materialEdit`、`materialAdd`；
+- 分组分支三个，不是两个：派单说的两个之外，还有 T4 带来的 `writing_rule_add` 那一支。
 
 ## 二、13 类的采纳、撤回、复原，行为是不是完全一样
 
@@ -108,7 +108,7 @@
 | --- | --- | --- | --- |
 | s-a | 拿掉 `materialEdit` 这一类 | 红 | `test_agent.py::test_material_edit_application_and_invalid_shapes` |
 | s-b | `materialEdit` 的 before / after 放过 null | 红 | 同上 |
-| s-c | `writing.rule.add` 放过全是空白的正文（整句换成 `if False:`） | 红 | `test_agent.py::test_writing_rule_application_rejects_blank_text_and_stays_pending` |
+| s-c | `writing_rule_add` 放过全是空白的正文（整句换成 `if False:`） | 红 | `test_agent.py::test_writing_rule_application_rejects_blank_text_and_stays_pending` |
 | s-d | 撤回时把 application 清空 | 红 | `test_change_set.py::test_reverted_is_terminal_and_cannot_be_reopened` |
 | s-e | PATCH 放行 `reverted` | 红 | 同上，另加协作栏自己的 `test_tombstone.py::test_patch_reverted_rejected_and_unchanged` |
 | s-f | 默认分组键从 `target` 换成 `{}` | 红 | 协作栏自己的三条：`test_change_set.py` 的 `test_card_description_merge_rechecks_kind_by_id_and_reports_three_reasons`、`test_variant_group_crosses_change_sets_but_changes_with_target`、`test_change_items_route_lists_all_statuses_across_threads` |
@@ -129,9 +129,9 @@
 2. **`test_tombstone.py:191` 顺手换了值。** 这一处改成具名列之外，值也换了：`type` 从 `'c'` 变成 `'person'`，`description` 从 `''` 变成 `'c'`。这条测试守的是快照卡不在，不读这两个值，不影响。
 3. **请写进 R3 的派单：`9eb64c1` 加的 `_revert` 帮手在 R3 之后会红。**
    - 位置：`test_response_shapes.py:39` 的 `_revert`。
-   - 它拿一条 `text.replace` 的提议，配上 `writing.rule.add` 的 application 去采纳。
+   - 它拿一条 `text.replace` 的提议，配上 `writing_rule_add` 的 application 去采纳。
    - 今天能过，是因为 application 不跟提议核对。R3 一加核对，`test_change_set_bodies_carry_the_keys_their_contract_model_promises[revert]` 就红。
-   - R3 派单里写上：这个帮手改成先建一条 `writing.rule.add` 的提议。
+   - R3 派单里写上：这个帮手改成先建一条 `writing_rule_add` 的提议。
 
 ## 原始输出
 

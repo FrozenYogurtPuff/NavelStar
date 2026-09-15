@@ -148,12 +148,12 @@
   - design §6 E3 写的是 `material.edit` / `material.add`。
 - **别的提议都是点号写法：** `text.replace`、`card.description`、`time.point.rename`……前端 `CHANGE_KINDS`（`changeList.ts:1723`）的键也是这种写法。
   - application 那一层才用驼峰（`timePointAdd` 等）。
-  - T4 的 `writing.rule.add` 两层都用下划线，也不合这个规矩。
+  - T4 的 `writing_rule_add` 两层都用下划线，也不合这个规矩。
 - **为什么现在定：**
   - T10 要把这几个 kind 登记进 `CHANGE_KINDS`；
   - 工具分支还没合 main，作者的书里没有这些提议，现在改名不用迁移。登记之后再改，就要连已存的提议一起改。
 - **两条路：**
-  - 改成 `material.edit` / `material.add`（`writing.rule.add` 顺带改成 `writing_rule.add`）；
+  - 改成 `material.edit` / `material.add`（`writing_rule_add` 顺带改成 `writing_rule.add`）；
   - 或者保持现状，把 design §6 改成实际的名字。
 
 ## 其余核对（不计入问题）
