@@ -676,6 +676,28 @@ def test_read_appearances_origin_uses_point_rank_and_only_lists_initial() -> Non
     assert ids == ["origin"]
 
 
+def test_read_appearances_returns_every_occurrence_in_story_time_order_and_alias_excerpt() -> None:
+    deps = agent_module.AgentDeps(
+        work={
+            "timeNodes": [{"id": "t1", "kind": "point", "position": 0}, {"id": "t2", "kind": "point", "position": 1}],
+            "concepts": [{"id": "card", "title": "北衙", "aliases": ["玄司府"]}],
+            "chapters": [
+                {"id": "late", "title": "后章", "text": "甲乙丙丁戊己庚辛壬癸子丑寅卯玄司府甲乙丙丁戊己庚辛壬癸子丑寅卯玄司府乙",  "timePointId": "t2"},
+                {"id": "early", "title": "前章", "text": "北衙甲……北衙乙", "timePointId": "t1"},
+            ],
+        }, now_time_id="t2", focus={}, package="unused", thread_id="appearances", round_id="appearances",
+    )
+    result = agent_module.read_appearances_tool(cast(Any, SimpleNamespace(deps=deps)), "card")
+    assert [hit["chapter_id"] for hit in result["hits"]] == ["early", "early", "late", "late"]
+    assert result["hits"][0]["occurrence"] == 1
+    assert result["hits"][1]["occurrence"] == 2
+    assert result["hits"][1]["excerpt"].count("北衙") >= 1
+    assert "玄司府" in result["hits"][2]["excerpt"]
+    late_text = deps.work["chapters"][0]["text"]
+    late_pos = result["hits"][2]["position"]
+    assert result["hits"][2]["excerpt"] == late_text[max(0, late_pos - 40):late_pos + len("玄司府") + 40]
+
+
 def test_existence_wrapper_accepts_now_and_origin_but_rejects_unknown_without_appending(seeded: Path) -> None:
     deps = agent_module.AgentDeps(
         work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),

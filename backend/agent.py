@@ -115,14 +115,34 @@ def read_appearances_tool(ctx: RunContext[AgentDeps], card_id_or_title: str, at:
     terms = [str(card.get("title", ""))] + [str(x) for x in card.get("aliases", [])]
     selected_time = None if at == "origin" else at
     selected_rank = point_rank(ctx.deps.work, selected_time)
-    hits = []
+    hits: list[dict[str, Any]] = []
+    # Compute the selected-time rank once; doing this inside the chapter loop made
+    # a large book repeatedly rebuild the same time projection.
+    chapter_ranks = {str(node.get("id")): point_rank(ctx.deps.work, str(node.get("id"))) for node in ctx.deps.work.get("timeNodes", [])}
     for chapter in ctx.deps.work.get("chapters", []):
-        text = str(chapter.get("text", "")); positions = [text.find(t) for t in terms if t and text.find(t) >= 0]
-        if not positions: continue
         chapter_time = chapter.get("timePointId", chapter.get("time_point_id"))
-        if point_rank(ctx.deps.work, None if chapter_time is None else str(chapter_time)) > selected_rank:
+        chapter_rank = point_rank(ctx.deps.work, None if chapter_time is None else str(chapter_time))
+        if chapter_time is not None and str(chapter_time) in chapter_ranks:
+            chapter_rank = chapter_ranks[str(chapter_time)]
+        if chapter_rank > selected_rank:
             continue
-        pos = min(positions); hits.append({"chapter_id": str(chapter.get("id")), "chapter_title": chapter.get("title", ""), "position": pos, "excerpt": text[max(0, pos-40):pos+len(terms[0])+40]})
+        text = str(chapter.get("text", ""))
+        for term in terms:
+            if not term:
+                continue
+            start = 0
+            occurrence = 0
+            while True:
+                pos = text.find(term, start)
+                if pos < 0:
+                    break
+                occurrence += 1
+                hit_key = (str(chapter.get("id")), pos)
+                if not any((existing["chapter_id"], existing["position"]) == hit_key for existing in hits):
+                    hits.append({"chapter_id": str(chapter.get("id")), "chapter_title": chapter.get("title", ""), "position": pos, "occurrence": occurrence, "term": term, "excerpt": text[max(0, pos-40):pos+len(term)+40]})
+                start = pos + len(term)
+    chapter_order = {str(c.get("id")): i for i, c in enumerate(sorted(ctx.deps.work.get("chapters", []), key=lambda c: point_rank(ctx.deps.work, c.get("timePointId", c.get("time_point_id"))))) }
+    hits.sort(key=lambda hit: (chapter_order.get(hit["chapter_id"], 0), hit["position"]))
     return ctx.deps.call("read_appearances", {"card_id_or_title": card_id_or_title, "at": at}, {"found": bool(hits), "card_id": str(card.get("id")), "title": card.get("title", ""), "hits": hits})
 
 
