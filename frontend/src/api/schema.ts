@@ -1669,7 +1669,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "manual" | "before-apply" | "before-import" | "before-restore" | "session";
+            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session";
             /**
              * Presence
              * @enum {string}
@@ -1696,7 +1696,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "manual" | "before-apply" | "before-import" | "before-restore" | "session";
+            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session";
             /**
              * Presence
              * @enum {string}
@@ -1828,7 +1828,7 @@ export interface components {
              * @default manual
              * @enum {string}
              */
-            source: "manual" | "before-apply" | "before-import" | "before-restore" | "session";
+            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session";
         };
         /** HistoryRestoreImpact */
         HistoryRestoreImpact: {
@@ -1862,7 +1862,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "manual" | "before-apply" | "before-import" | "before-restore" | "session";
+            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session";
         };
         /** IndexRebuildResponse */
         IndexRebuildResponse: {
@@ -2224,6 +2224,15 @@ export interface components {
              */
             description: string;
         };
+        /** RelationDeletionResponse */
+        RelationDeletionResponse: {
+            /** Revision */
+            revision: number;
+            /** Deleted */
+            deleted: string[];
+            /** Tombstoneid */
+            tombstoneId?: string | null;
+        };
         /** RelationPatch */
         RelationPatch: {
             /** Aid */
@@ -2250,25 +2259,29 @@ export interface components {
             cardKind: "concept" | "relation";
             /** Id */
             id: string;
-            /** Fields */
-            fields: {
-                [key: string]: string | null;
-            };
+            fields: components["schemas"]["RestoredExistenceFields"];
+        };
+        /** RestoredExistenceFields */
+        RestoredExistenceFields: {
+            /** Existsfrom */
+            existsFrom?: string | null;
+            /** Existsuntil */
+            existsUntil?: string | null;
         };
         /** RestoredRows */
         RestoredRows: {
             /** Timenodes */
-            timeNodes?: components["schemas"]["TimeNode"][];
+            timeNodes: components["schemas"]["TimeNode"][];
             /** Plannodes */
-            planNodes?: components["schemas"]["PlanNode"][];
+            planNodes: components["schemas"]["PlanNode"][];
             /** Relations */
-            relations?: components["schemas"]["Relation"][];
+            relations: components["schemas"]["Relation"][];
             /** Snapshots */
-            snapshots?: components["schemas"]["RestoredSnapshot"][];
+            snapshots: components["schemas"]["RestoredSnapshot"][];
             /** Timelinks */
-            timeLinks?: components["schemas"]["RestoredTimeLink"][];
+            timeLinks: components["schemas"]["RestoredTimeLink"][];
             /** Existence */
-            existence?: components["schemas"]["RestoredExistence"][];
+            existence: components["schemas"]["RestoredExistence"][];
         };
         /** RestoredSnapshot */
         RestoredSnapshot: {
@@ -4230,7 +4243,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeletionResponse"];
+                    "application/json": components["schemas"]["RelationDeletionResponse"];
                 };
             };
             /** @description Validation Error */

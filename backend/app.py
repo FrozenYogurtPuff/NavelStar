@@ -50,6 +50,7 @@ from .history import (
     before_apply,
     before_import,
     before_restore,
+    before_revert,
     create_version,
     ensure_session_snapshot,
     get_chapter_history,
@@ -124,6 +125,7 @@ from .response_models import (
     PlanDeletionResponse,
     ProfileDeletedResponse,
     ProviderModelsResponse,
+    RelationDeletionResponse,
     ResponseModel,
     RestoreRemovedResponse,
     RevisionResponse,
@@ -497,8 +499,8 @@ async def history_write_guard(request: Request) -> None:
     History endpoints themselves are excluded because they are metadata actions.
     """
     if request.url.path.endswith(("/restore-removed", "/revert")):
-        # These collaboration-only actions must not create work history. Restore
-        # also performs its own conditional snapshot after validation.
+        # These collaboration-only actions must not create work history.
+        # The frontend creates the 「撤回变更前」 point before reverting; these routes do not.
         return
     if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not request.url.path.startswith("/history"):
         package = request.query_params.get("package") or request.app.state.default_package
@@ -952,6 +954,8 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             return before_import(pkg)
         if body.source == "before-restore":
             return before_restore(pkg)
+        if body.source == "before-revert":
+            return before_revert(pkg)
         if body.label is None:
             raise HTTPException(status_code=422, detail="history label is required for this source")
         return create_version(pkg, label=body.label, source=body.source)
@@ -1116,7 +1120,7 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     def patch_relation(relation_id: str, body: RelationPatch, package: str | None = None) -> dict[str, int]:
         return update_relation(str(selected_package(package)), relation_id, body.model_dump(exclude_unset=True))
 
-    @app.delete("/relations/{relation_id}", response_model=None, responses={200: {"model": DeletionResponse}})
+    @app.delete("/relations/{relation_id}", response_model=None, responses={200: {"model": RelationDeletionResponse}})
     def remove_relation(relation_id: str, tombstone: int = Query(0, ge=0, le=1), package: str | None = None) -> dict[str, Any]:
         return delete_card(str(selected_package(package)), "relation", relation_id, tombstone=bool(tombstone))
 

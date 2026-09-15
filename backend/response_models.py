@@ -377,19 +377,24 @@ class RestoredTimeLink(ResponseModel):
     time_point_id: str | None
 
 
+class RestoredExistenceFields(ResponseModel):
+    exists_from: str | None = None
+    exists_until: str | None = None
+
+
 class RestoredExistence(ResponseModel):
     card_kind: Literal["concept", "relation"]
     id: str
-    fields: dict[str, str | None]
+    fields: RestoredExistenceFields
 
 
 class RestoredRows(ResponseModel):
-    time_nodes: list[TimeNode] = Field(default_factory=list)
-    plan_nodes: list[PlanNode] = Field(default_factory=list)
-    relations: list[Relation] = Field(default_factory=list)
-    snapshots: list[RestoredSnapshot] = Field(default_factory=list)
-    time_links: list[RestoredTimeLink] = Field(default_factory=list)
-    existence: list[RestoredExistence] = Field(default_factory=list)
+    time_nodes: list[TimeNode]
+    plan_nodes: list[PlanNode]
+    relations: list[Relation]
+    snapshots: list[RestoredSnapshot]
+    time_links: list[RestoredTimeLink]
+    existence: list[RestoredExistence]
 
 
 class RestoreRemovedResponse(ResponseModel):
@@ -413,6 +418,10 @@ class CascadeDeletionResponse(DeletionResponse):
 
 
 class PlanDeletionResponse(DeletionResponse):
+    tombstoneId: str | None = None
+
+
+class RelationDeletionResponse(DeletionResponse):
     tombstoneId: str | None = None
 
 

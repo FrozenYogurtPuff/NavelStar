@@ -277,9 +277,11 @@ def test_restore_removed_route_time_shape(seeded: Path) -> None:
     restored = response.json()["restored"]
     assert {row["id"]: row["kind"] for row in restored["timeNodes"]} == {"t1": "point"}
     assert {row["kind"] for row in restored["timeLinks"]} == {"planNode", "textRef", "chapter"}
-    assert len(restored["snapshots"]) == 1
+    assert restored["snapshots"] == [{"cardId": "k1", "cardKind": "concept", "timePointId": "t1", "text": "t1 snapshot"}]
     assert {entry["id"] for entry in restored["existence"]} >= {"k1"}
-    assert next(entry for entry in restored["existence"] if entry["id"] == "k1")["fields"]["exists_from"] == "t1"
+    fields = next(entry for entry in restored["existence"] if entry["id"] == "k1")["fields"]
+    assert fields == {"existsFrom": "t1"}
+    assert "exists_from" not in fields and "exists_until" not in fields
 
 
 def test_restore_removed_route_plan_shape(seeded: Path) -> None:
@@ -540,3 +542,65 @@ def test_restore_plan_parent_missing(seeded: Path) -> None:
         conn.execute("DELETE FROM plan_node WHERE id='PP'")
 
     _assert_restore_conflict(seeded, "planNodeRemove", "PC", deleted["tombstoneId"], mutate, "plan parent is missing")
+
+
+def test_restored_rows_required_groups() -> None:
+    from backend.response_models import RestoredRows
+
+    schema = RestoredRows.model_json_schema(by_alias=True)
+    groups = {"timeNodes", "planNodes", "relations", "snapshots", "timeLinks", "existence"}
+    assert set(schema.get("required", [])) == groups
+
+
+def test_restored_existence_fields_contract() -> None:
+    from backend.response_models import RestoredExistence
+
+    schema = RestoredExistence.model_json_schema(by_alias=True)
+    fields = schema["$defs"]["RestoredExistenceFields"]
+    assert set(fields["properties"]) == {"existsFrom", "existsUntil"}
+    assert not fields.get("required")
+    for name in ("existsFrom", "existsUntil"):
+        for value in (None, "t1"):
+            parsed = RestoredExistence.model_validate({"cardKind": "concept", "id": "k1", "fields": {name: value}})
+            assert parsed.model_dump(by_alias=True, exclude_unset=True)["fields"] == {name: value}
+
+
+@pytest.mark.parametrize("with_tombstone", [False, True])
+def test_relation_delete_declared_shape(seeded: Path, with_tombstone: bool) -> None:
+    app = create_app(seeded)
+    from fastapi.routing import APIRoute
+
+    route = next(route for route in app.routes if isinstance(route, APIRoute) and route.path == "/relations/{relation_id}" and "DELETE" in (route.methods or set()))
+    assert isinstance(route, APIRoute)
+    assert route.responses is not None
+    model = route.responses[200]["model"]
+    before_revision = load_work(seeded)["revision"]
+    with TestClient(app) as client:
+        response = client.delete("/relations/rel1" + ("?tombstone=1" if with_tombstone else ""))
+    assert response.status_code == 200
+    body = response.json()
+    if with_tombstone:
+        assert isinstance(body["tombstoneId"], str) and body["tombstoneId"]
+        tombstone_id = body["tombstoneId"]
+        assert isinstance(tombstone_id, str)
+        stone = get(str(seeded), tombstone_id)
+        assert stone is not None
+        assert stone["targetId"] == "rel1"
+    else:
+        assert body == {"revision": before_revision + 1, "deleted": ["rel1"]}
+    # 路由关闭过滤；检查声明模型确实认识全部实发键，不能靠忽略 extra 假通过。
+    parsed = model.model_validate(body)
+    assert parsed.model_dump(by_alias=True, exclude_unset=True) == body
+
+
+def test_relation_delete_route_declares_tombstone_shape(seeded: Path) -> None:
+    app = create_app(seeded)
+    from fastapi.routing import APIRoute
+
+    route = next(r for r in app.routes if isinstance(r, APIRoute) and r.path == '/relations/{relation_id}' and 'DELETE' in (r.methods or set()))
+    assert isinstance(route, APIRoute)
+    assert route.responses is not None
+    assert 'tombstoneId' in route.responses[200]['model'].model_json_schema()['properties']
+    with TestClient(app) as client:
+        response = client.delete('/relations/rel1?tombstone=1')
+    assert response.status_code == 200 and response.json()['tombstoneId']

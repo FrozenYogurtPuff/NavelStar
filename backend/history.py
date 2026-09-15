@@ -18,12 +18,12 @@ from typing import Any, Literal, get_args
 from .storage import DERIVED_DIRNAME, NotFoundError, PackageError, package_db_path
 from .text_metrics import manuscript_character_count
 
-HistorySource = Literal["manual", "before-apply", "before-import", "before-restore", "session"]
+HistorySource = Literal["manual", "before-apply", "before-import", "before-restore", "before-revert", "session"]
 HISTORY_DIRNAME = "history"
 INDEX_FILENAME = "index.sqlite3"
 SOURCES = set(get_args(HistorySource))
 AUTOMATIC_SOURCES = SOURCES - {"manual"}
-SERVER_LABEL_SOURCES = {"before-apply", "before-import", "before-restore"}
+SERVER_LABEL_SOURCES = {"before-apply", "before-import", "before-restore", "before-revert"}
 _SESSION_LOCK = threading.Lock()
 _LOG = logging.getLogger(__name__)
 
@@ -441,3 +441,7 @@ def before_import(package: str | Path) -> dict[str, str]:
 
 def before_restore(package: str | Path) -> dict[str, Any]:
     return create_version(package, source="before-restore", label="还原前")
+
+
+def before_revert(package: str | Path) -> dict[str, str]:
+    return create_version(package, source="before-revert", label="撤回变更前")

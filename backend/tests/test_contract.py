@@ -250,7 +250,7 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
             "HistoryRestoreResponse", {"revision", "beforeRestoreId"}
         ),
         ("patch", "/relations/{relation_id}"): ("RevisionResponse", {"revision"}),
-        ("delete", "/relations/{relation_id}"): ("DeletionResponse", {"revision", "deleted"}),
+        ("delete", "/relations/{relation_id}"): ("RelationDeletionResponse", {"revision", "deleted", "tombstoneId"}),
         ("get", "/tombstones/{tombstone_id}"): ("TombstoneView", {"id", "kind", "targetId", "createdAt", "payload"}),
         ("post", "/change-items/{item_id}/revert"): ("ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "application", "adoptedAt", "revertedAt"}),
         ("post", "/change-items/{item_id}/restore-removed"): ("RestoreRemovedResponse", {"revision", "restored"}),

@@ -311,7 +311,10 @@ def restore(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> dic
         for row in refs["existence"]:
             sets = ",".join(f"{field}=?" for field, _ in row["fields"])
             conn.execute(f"UPDATE {row['cardKind']} SET {sets} WHERE id=?", [v for _, v in row["fields"]] + [row["id"]])
-            restored["existence"].append({"cardKind": row["cardKind"], "id": row["id"], "fields": dict(row["fields"])})
+            fields = {"existsFrom": None, "existsUntil": None}
+            for field, value in row["fields"]:
+                fields[{"exists_from": "existsFrom", "exists_until": "existsUntil"}[field]] = value
+            restored["existence"].append({"cardKind": row["cardKind"], "id": row["id"], "fields": {key: value for key, value in fields.items() if value is not None}})
     elif kind == "planNodeRemove":
         for row in payload["textRefs"]:
             _insert_rows(conn, "text_ref", [row])

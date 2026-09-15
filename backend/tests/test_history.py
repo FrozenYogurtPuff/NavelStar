@@ -20,6 +20,7 @@ from backend.history import (
     before_apply,
     before_import,
     before_restore,
+    before_revert,
     create_version,
     ensure_session_snapshot,
     list_chapter_history,
@@ -351,6 +352,7 @@ def test_automatic_snapshot_labels_match_their_sources(tmp_path: Path) -> None:
         "before-apply": (lambda: before_apply(path), "应用变更前"),
         "before-import": (lambda: before_import(path), "导入前"),
         "before-restore": (lambda: before_restore(path), "还原前"),
+        "before-revert": (lambda: before_revert(path), "撤回变更前"),
     }
     assert set(expected) == set(AUTOMATIC_SOURCES)
     for source, (create, label) in expected.items():
