@@ -281,8 +281,10 @@ function sameSiblingGroup(
  * 一层由**脉络 + 上级**两件事一起说定，比时间轴多一维——`timeSiblings` 只要一个
  * `parentId`，这一个要两个。两根脉络的顶层 `parentId` 都是 `null`，只按上级取会把它们
  * 当成同一层。
+ *
+ * 导出给撤回判定（`changeList.ts` 的 `assessUndo`）读兄弟先后用：「这一组现在的先后」全仓只按这一处排。
  */
-function planSiblings(
+export function planSiblings(
   nodes: readonly PlanNode[],
   lineId: string,
   parentId: string | null,
@@ -1500,7 +1502,8 @@ export const contextTone: Record<ContextItem["kind"], string> = {
 // Timeline tree edits
 // ---------------------------------------------------------------------------
 
-function timeSiblings(
+/** 时间轴上同一个上级底下的那一组，按 `position` 排好。导出理由同 `planSiblings`。 */
+export function timeSiblings(
   nodes: readonly TimeNode[],
   parentId: string | null,
 ): TimeNode[] {
