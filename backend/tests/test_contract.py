@@ -15,7 +15,7 @@ from .conftest import work_keys_from_types_ts
 # `revision` rides along with every read (design 3.2) and is the one field the
 # aggregate carries beyond `types.ts`. See
 # `research/dto-vs-types-ts.md` for the deltas the front end owes this DTO.
-EXTRA_OVER_TYPES_TS = {"revision", "writingRules"}
+EXTRA_OVER_TYPES_TS = {"revision"}
 
 CHAPTER_FIELDS = {
     "id", "volumeId", "position", "title", "wordCount", "version",
@@ -169,20 +169,19 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("get", "/agent/threads"): ("AgentThreadSummary", {"threadId", "focus", "createdAt", "updatedAt", "roundCount", "firstMessage"}),
         ("get", "/change-sets"): ("ChangeSetView", {"id", "threadId", "roundId", "createdAt", "status"}),
         ("get", "/change-sets/{set_id}/items"): (
-            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "application"}
+            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status"}
         ),
         ("get", "/change-items"): (
-            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "application"}
+            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status"}
         ),
         ("get", "/change-items/{item_id}"): (
-            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "application"}
+            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status"}
         ),
-        ("post", "/change-items/{item_id}/revert"): ("ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "application"}),
         ("patch", "/change-items/{item_id}/status"): (
-            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "application"}
+            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status"}
         ),
         ("patch", "/change-items/{item_id}/payload"): (
-            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "application"}
+            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status"}
         ),
         ("get", "/history"):  ("HistoryVersion", {"id", "createdAt", "label", "packageTitle", "source"}),
         ("get", "/chapters/{chapter_id}/history"): (

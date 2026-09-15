@@ -138,3 +138,16 @@ def test_undo_and_tombstone_routes_match_runtime_shapes(seeded: Path) -> None:
         response = client.delete(route, params={"tombstone": 1})
         assert response.status_code == 200 and response.json()["tombstoneId"]
         model.model_validate(response.json())
+
+
+def test_writing_rule_routes_runtime_shapes(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    created = client.post('/writing-rules', json={'text': 'rule'})
+    assert created.status_code == 200
+    import sqlite3
+
+    from backend.storage import package_db_path
+    with sqlite3.connect(package_db_path(seeded)) as conn:
+        rule_id = conn.execute('SELECT id FROM writing_rule').fetchone()[0]
+    assert client.patch(f'/writing-rules/{rule_id}', json={'enabled': False}).status_code == 200
+    assert client.delete(f'/writing-rules/{rule_id}').status_code == 200

@@ -188,7 +188,7 @@ def test_missing_snapshot_card_blocks_restore_route(seeded: Path, card_kind: str
     with connect(seeded) as conn:
         conn.execute("INSERT INTO time_node VALUES ('snapshot-time', NULL, 20, 'point', 't', '')")
         if card_kind == "concept":
-            conn.execute("INSERT INTO concept VALUES ('snapshot-card', 'person', 'c', '', NULL, NULL)")
+            conn.execute("INSERT INTO concept(id, title, type, description) VALUES ('snapshot-card', 'person', 'person', 'c')")
         else:
             source = conn.execute("SELECT * FROM relation LIMIT 1").fetchone()
             assert source is not None
