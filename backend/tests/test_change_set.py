@@ -803,3 +803,30 @@ def test_chapter_kinds_group_by_chapter(seeded: Path) -> None:
     three = append_item(seeded, thread_id="g", round_id="3", kind="chapter.rename", target={"chapterId": "c2"}, payload={"chapterId": "c2", "title": "c"}, rationale="r", base={})
     assert one["variantGroup"] == two["variantGroup"]
     assert one["variantGroup"] != three["variantGroup"]
+
+
+def test_chapter_rename_adoption_binds_title(seeded: Path) -> None:
+    item = append_item(seeded, thread_id="rename-bind", round_id="r", kind="chapter.rename",
+        target={"chapterId": "c1"}, payload={"chapterId": "c1", "title": "新章名"}, rationale="r", base={})
+    application = {"kind": "chapterRename", "chapterId": "c1", "before": {"title": "旧章名"}, "after": {"title": "别的名"}}
+    with pytest.raises(change_set_module.ChangeApplicationError, match="bad_application"):
+        update_status(seeded, item["id"], "adopted", application)
+    row = get_item(seeded, item["id"])
+    assert row is not None
+    assert row["status"] == "pending"
+
+
+@pytest.mark.parametrize(
+    ("after_id", "siblings"),
+    [("c2", ["c1", "c2"]), (None, ["c2", "c1"])],
+)
+def test_chapter_move_adoption_binds_placement(seeded: Path, after_id: str | None, siblings: list[str]) -> None:
+    payload = {"chapterId": "c1", "volumeId": "v1", "afterId": after_id}
+    item = append_item(seeded, thread_id="move-bind", round_id=str(after_id), kind="chapter.move",
+        target={"chapterId": "c1"}, payload=payload, rationale="r", base={})
+    application = {"kind": "chapterMove", "chapterId": "c1", "before": {"volumeId": "v1", "siblings": ["c2", "c1"]}, "after": {"volumeId": "v1", "siblings": siblings}}
+    with pytest.raises(change_set_module.ChangeApplicationError, match="bad_application"):
+        update_status(seeded, item["id"], "adopted", application)
+    row = get_item(seeded, item["id"])
+    assert row is not None
+    assert row["status"] == "pending"
