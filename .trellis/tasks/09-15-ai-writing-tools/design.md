@@ -54,7 +54,7 @@
 - `read_writing_rules` 每轮读取当前启用条目。
 - `contextList.ts` 新增固定 section「写作守则」，放在设定/资料之后、正文上下文之前；`renderContextList()` 自动包含它，所以所有对话同享。
 - 作品界面在协作设置/写作辅助区域提供「写作守则」入口，可直接编辑、启用/停用、删除；直接编辑通过普通写入队列。
-- 「加进守则」是 proposal kind `writing_rule_add`，采纳才插入；提议卡显示全文与来源轮次。撤回按协作栏 adopted application 机制，严格未变才撤，失败写「已经修改，无法撤回」。删除/修改同样记录 application。
+- 「加进守则」是 proposal kind `writing.rule.add`，采纳才插入；提议卡显示全文与来源轮次。撤回按协作栏 adopted application 机制，严格未变才撤，失败写「已经修改，无法撤回」。删除/修改同样记录 application。
 
 ## 6. E2 / E3 结构提议合同
 

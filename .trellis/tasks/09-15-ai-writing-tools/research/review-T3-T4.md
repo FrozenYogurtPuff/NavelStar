@@ -12,7 +12,7 @@
 
 - **基线：** 分支 `ai-writing-tools` 的 `b4acc43`。
   - T3 = `fe7f0d4`、`096ad39`、`bf9e6e6`、`1507c44`（存储、接口、校验），加上 `214367b`、`dbb3451`（读工具）；
-  - T4 = `901b0b7`、`b363647`、`dccc500`（守则存储与路由）、`87e7e78`（读守则）、`7b082ba`、`de61116`、`1f1b7c8`（自检）、`4757b64`、`aabd328`、`b4acc43`（`writing_rule_add` 提议与撤回）。
+  - T4 = `901b0b7`、`b363647`、`dccc500`（守则存储与路由）、`87e7e78`（读守则）、`7b082ba`、`de61116`、`1f1b7c8`（自检）、`4757b64`、`aabd328`、`b4acc43`（`writing.rule.add` 提议与撤回）。
 - **评审树：** `git worktree add --detach <会话临时目录>/awt-review b4acc43`，在里面开 `awt-fe-batch-review`，只读；前端 `node_modules` 从主检出软链。变异在 rsync 副本里做，探针只写临时目录。
 - **隔离：**
   - `HOME`、`NAVELSTAR_CONFIG_HOME`、`NAVELSTAR_WORKS_HOME`、`XDG_CONFIG_HOME` 指到 `/tmp/awtb-*`，`PYTHONUSERBASE=/Users/froyo/.local`，pytest 用绝对路径；
@@ -123,7 +123,7 @@
   - **守则存储：** 迁移 7 建 `writing_rule` 表，`load_work` 带出 `writingRules`（`storage.py:838`）；`POST` / `PATCH` / `DELETE /writing-rules`（`writing_rules.py`）。
   - **读守则：** `read_writing_rules`（`agent_tools.py:725`），`at` 不参与筛选。
   - **自检：** `check_draft`（`agent_tools.py:688`），查此刻还没登场 / 已经退场的卡，查称谓（`:707` 起）。
-  - **加守则的提议：** `writing_rule_add`，只进变更清单（`agent_tools.py:882`）。
+  - **加守则的提议：** `writing.rule.add`，只进变更清单（`agent_tools.py:882`）。
   - **撤回：** `change_item` 加 `application_json`，状态加 `reverted`，新路由 `POST /change-items/{id}/revert`（`app.py:1015`）。
   - 提示加两句：先读守则、提议前先调 `check_draft`；前端 `toolNames` / `toolSummary` 登记。
 - **门槛：** 后端全套 692 passed；本块相关的 8 份测试（`test_agent`、`test_agent_tools`、`test_check_draft`、`test_writing_rules`、`test_schema`、`test_change_set`、`test_response_shapes`、`test_contract`）222 passed / 1 skipped。
@@ -173,7 +173,7 @@
   - **真正没人守的是缺省时刻的先后。** 不传 `at` 时应当是「章的钉点优先，没有才用此刻」；w12 把两者对调，全绿（问题 11）。测试里此刻和章的钉点都是 t1，分不出来。
 - **`check_draft` 认说话人有多保守**：见问题 8 的探针表。在这本书上一句都认不出，还会误报。
 - **`read_writing_rules` 的摘要写成「读了全书写作守则（此刻）」**：守则不分时间，这个「此刻」是错的（`toolSummary.ts:148`）。按 CONTROL 说的归 T7，这里只记下。
-- **`writing_rule_add` 的采纳和撤回，真正写进作品归 T10**：这一轮只核后端的 schema、校验和撤回那条路：
+- **`writing.rule.add` 的采纳和撤回，真正写进作品归 T10**：这一轮只核后端的 schema、校验和撤回那条路：
   - 路是通的：采纳要求 application 键齐、正文不空，撤回要求已采纳且有 application；
   - 但 schema 这一层有四处接不上，见问题 2–5。
 
@@ -182,14 +182,14 @@
 #### 1. 撤回另起了一套，和协作栏已经做好的那套在同一处冲突
 
 - **位置：**
-  - `change_set.py:298` 起，`update_status` 的 application 校验只认 `writing_rule_add`，别的一律 `bad_application`（`:302`）；
+  - `change_set.py:298` 起，`update_status` 的 application 校验只认 `writing.rule.add`，别的一律 `bad_application`（`:302`）；
   - `app.py:1015` 新加 `/change-items/{id}/revert`；
   - `change_item` 表加 `application_json`，状态加 `reverted`。
 - **协作栏分支已经有一整套：** `collab-sidebar-d` 那边有 `application_json`、`adopted_at`、`reverted_at` 三列，`ChangeApplicationError` 按 13 类校验（`change_set.py:309`、`:313`），`/revert` 按墓碑判定（`app.py:1017`）。这个分支分叉于 `d73f981`，在那一套之前。
 - **探针：** 给一条正文提议带上协作栏那种 application 去采纳，回 422 `bad_application`。
 - **后果：** 合进 main 时，同一张表、同一个路由、同一个校验函数正面冲突；照这边的写法合，协作栏那 13 类的采纳全都会被拒。design §5 写的是「撤回按协作栏 adopted application 机制」，§1 写的是「AI 工具不另造状态机」。
 - **怎么验：**
-  - 协作栏合进 main 之后，把 `writing_rule_add` 作为一类加进协作栏的 `_APPLICATION_KINDS` 和撤回判定，删掉这边自己的撤回路由和校验；
+  - 协作栏合进 main 之后，把 `writing.rule.add` 作为一类加进协作栏的 `_APPLICATION_KINDS` 和撤回判定，删掉这边自己的撤回路由和校验；
   - 加测试：别的类的 application 照协作栏的规则收。
   - 先后请 CONTROL 定。
 
@@ -230,7 +230,7 @@
 - **位置：** `change_set.py:298` 起，只查键齐不齐、`text` 是不是空的。
 - **探针：** 一条目标是「少写心理独白」的提议，采纳时 application 填 `ruleId`「别的id」、`text`「完全不同的一句」，回 200，原样记下。
 - **后果：** 写进作品的和提议的不是一回事；撤回时照 application 去逆写，会动错一条。
-- **怎么验：** `writing_rule_add` 的 application 必须和 target 的 `ruleId`、`text` 一致，`text` 按同样的规整方式比；加测试。
+- **怎么验：** `writing.rule.add` 的 application 必须和 target 的 `ruleId`、`text` 一致，`text` 按同样的规整方式比；加测试。
 
 #### 6. `read_writing_rules` 取错字段名：来源和版本在真包上永远是空的
 
