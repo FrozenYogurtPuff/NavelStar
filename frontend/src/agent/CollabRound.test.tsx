@@ -197,6 +197,17 @@ describe("一轮 · 过程里的一步", () => {
     const glyph = step.querySelector('[aria-hidden="true"]')?.textContent ?? "";
     expect(step.textContent).toBe(`1${glyph}some_new_tool`);
   });
+
+  it("「没找到」只挂在 missed 的那一步上（同一个工具成对看）", () => {
+    renderRound(
+      makeRound([call(READ_CHAPTER), call({ ...READ_CHAPTER, id: "t-read-miss", missed: true }), text("答")]),
+    );
+    fireEvent.click(processTab());
+    const found = document.querySelector('[data-step="t-read"]') as HTMLElement;
+    const missed = document.querySelector('[data-step="t-read-miss"]') as HTMLElement;
+    expect(found.textContent).not.toContain("没找到");
+    expect(missed.textContent).toContain("没找到");
+  });
 });
 
 describe("一轮 · 思考 5 行", () => {
@@ -262,6 +273,22 @@ describe("一轮 · 参考了", () => {
   it("没调工具：整排不出", () => {
     renderRound(makeRound([text("答")]));
     expect(screen.queryByText("参考了")).toBeNull();
+  });
+
+  /*
+   * 成对看同一个工具（B2 评审第 6 条）：只改 `missed` 一个字段，「参考了」这一排从无到有。单看「没有」的那一半，
+   * 整排因为别的原因（查表断了、组件不画了）不出现也能绿；单看「有」的那一半，闸门拆了也能绿。
+   */
+  it("同一个工具成对看：missed 就不进「参考了」，没 missed 就进", () => {
+    const { unmount } = renderRound(makeRound([call({ ...READ_CHAPTER, missed: true }), text("答")]));
+    expect(screen.queryByText("参考了")).toBeNull();
+    unmount();
+
+    renderRound(makeRound([call(READ_CHAPTER), text("答")]));
+    const sources = screen.getByText("参考了").parentElement as HTMLElement;
+    expect(within(sources).getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "第三章 · 雨夜 · 第 6–105 段",
+    ]);
   });
 });
 
