@@ -370,7 +370,7 @@ def test_restore_removed_route_relation_shape(seeded: Path) -> None:
     assert len(restored["snapshots"]) == expected_snapshot_count
 
 
-def _restore_relation_after_deleting_time(seeded: Path, time_id: str) -> tuple[Any, dict[str, Any], list[dict[str, Any]], int]:
+def _restore_relation_after_deleting_time(seeded: Path, time_id: str) -> tuple[Any, dict[str, Any], dict[str, Any], int]:
     deleted = delete_card(seeded, "relation", "rel1", tombstone=True)
     tombstone = get(str(seeded), deleted["tombstoneId"])
     assert tombstone is not None
