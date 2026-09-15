@@ -727,7 +727,7 @@ def test_adoption_matches_the_payload_the_author_edited(seeded: Path) -> None:
 
 @pytest.mark.parametrize("kind, application", [
     ("materialAdd", {"kind":"writingRuleAdd","ruleId":"r1","text":"x"}),
-    ("writing_rule_add", {"kind":"materialEdit","materialId":"m1","before":{"body":"旧"},"after":{"body":"新"}}),
+    ("writing.rule.add", {"kind":"materialEdit","materialId":"m1","before":{"body":"旧"},"after":{"body":"新"}}),
 ])
 def test_tool_application_on_the_wrong_proposal_kind_is_rejected(seeded: Path, kind: str, application: dict[str, Any]) -> None:
     item = append_item(seeded, thread_id="t", round_id="r", kind=kind, target={}, payload={}, rationale="r", base={})
