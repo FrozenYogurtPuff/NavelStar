@@ -1254,6 +1254,17 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AddressForm */
+        AddressForm: {
+            /** Speakercardid */
+            speakerCardId: string | null;
+            /** Addresseecardid */
+            addresseeCardId: string | null;
+            /** Form */
+            form: string;
+            /** Note */
+            note: string;
+        };
         /** AgentRound */
         AgentRound: {
             /** Id */
@@ -1681,6 +1692,16 @@ export interface components {
             title: string;
             /** Type */
             type: string;
+            /**
+             * Aliases
+             * @default []
+             */
+            aliases: string[];
+            /**
+             * Addressforms
+             * @default []
+             */
+            addressForms: components["schemas"]["AddressForm"][];
         };
         /** ConceptCreate */
         ConceptCreate: {
@@ -2128,6 +2149,11 @@ export interface components {
             type: string;
             /** Directed */
             directed: boolean;
+            /**
+             * Aliases
+             * @default []
+             */
+            aliases: string[];
         };
         /** RelationCreate */
         RelationCreate: {

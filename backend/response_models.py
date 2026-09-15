@@ -116,10 +116,19 @@ class Tensed(ResponseModel):
     exists_until: str | None
 
 
+class AddressForm(ResponseModel):
+    speaker_card_id: str | None
+    addressee_card_id: str | None
+    form: str
+    note: str
+
+
 class Concept(Tensed):
     id: str
     title: str
     type: str
+    aliases: list[str] = []
+    address_forms: list[AddressForm] = []
 
 
 class Relation(Tensed):
@@ -128,6 +137,7 @@ class Relation(Tensed):
     b_id: str
     type: str
     directed: bool
+    aliases: list[str] = []
 
 
 class Material(ResponseModel):
