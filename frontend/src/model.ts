@@ -294,7 +294,8 @@ export function planSiblings(
     .sort((a, b) => a.position - b.position);
 }
 
-function withSiblingOrder(
+/** 一组计划节点照给定的先后从 0 连续编号。导出给撤回复原之后的重排（`session.tsx` 的 `restoreRemoved`）。 */
+export function withSiblingOrder(
   nodes: readonly PlanNode[],
   lineId: string,
   parentId: string | null,
@@ -1512,8 +1513,8 @@ export function timeSiblings(
     .sort((a, b) => a.position - b.position);
 }
 
-/** Rewrites one sibling group so positions run 0,1,2… in the given order. */
-function withTimeOrderApplied(
+/** Rewrites one sibling group so positions run 0,1,2… in the given order. 导出理由同 `withSiblingOrder`。 */
+export function withTimeOrderApplied(
   nodes: readonly TimeNode[],
   parentId: string | null,
   ordered: readonly TimeNode[],

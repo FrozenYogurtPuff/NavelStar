@@ -11,6 +11,7 @@ import type {
   Work,
 } from "./types";
 import { VariantA } from "./variants/VariantA";
+import { planSiblings, timeSiblings } from "./model";
 
 function TimeNodeCount() {
   const session = useSession();
@@ -954,5 +955,139 @@ describe("SessionProvider · 改一章的名字", () => {
 
     await waitFor(() => expect(patches(spy)).toHaveLength(1));
     expect(patches(spy)[0].body).toEqual({ title: "入司那一天" });
+  });
+});
+
+/**
+ * 撤回（BU-F 第 3 步）：三类删除可要墓碑、删除三类的复原接到写入链上并放回作品。
+ */
+describe("SessionProvider · 撤回：墓碑与复原", () => {
+  /** 按请求给回包：`status` 不是 200 的就是失败。 */
+  function stub(answer: (url: string, method: string) => { status: number; body: unknown }) {
+    const spy = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      const { status, body } = answer(url, method);
+      return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+    });
+    vi.stubGlobal("fetch", spy);
+    return spy;
+  }
+
+  it("删关系要墓碑：URL 带 ?tombstone=1，对账过了之后 onTombstone 拿到墓碑 id；不要就一样都没有", async () => {
+    const relationId = work.relations[0].id;
+    const spy = stub((url, method) =>
+      method === "DELETE"
+        ? { status: 200, body: { revision: 2, deleted: [relationId], tombstoneId: "stone-r" } }
+        : { status: 200, body: { revision: 2 } },
+    );
+    const session = liveHeld(work);
+    const got: (string | null)[] = [];
+    act(() => session().deleteRelation(relationId, { tombstone: true, onTombstone: (id) => got.push(id) }));
+    await waitFor(() => expect(got).toEqual(["stone-r"]));
+    expect(traffic(spy).find((call) => call.method === "DELETE")?.url).toBe(
+      `/api/relations/${relationId}?tombstone=1`,
+    );
+  });
+
+  it("删关系不要墓碑：URL 没有 ?tombstone；给了回调也不叫——回包里就算有 tombstoneId 也不交出去", async () => {
+    const relationId = work.relations[0].id;
+    const spy = stub(() => ({
+      status: 200,
+      body: { revision: 2, deleted: [relationId], tombstoneId: "不该交出去" },
+    }));
+    const session = liveHeld(work);
+    const got: (string | null)[] = [];
+    act(() => session().deleteRelation(relationId, { onTombstone: (id) => got.push(id) }));
+    await waitFor(() => expect(traffic(spy).some((call) => call.method === "DELETE")).toBe(true));
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+    expect(traffic(spy).find((call) => call.method === "DELETE")?.url).toBe(`/api/relations/${relationId}`);
+    expect(got).toEqual([]);
+  });
+
+  const lineId = work.lines[0].id;
+  const chapterId = work.chapters[0].id;
+  const conceptId = work.concepts[0].id;
+  const restored = {
+    timeNodes: [{ id: "tz", parentId: null, position: 1, kind: "point", title: "复原的时刻", description: "" }],
+    planNodes: [
+      { id: "nz", lineId, parentId: null, position: 0, title: "复原的节点", body: "", textRefs: [], timePointId: "tz" },
+    ],
+    relations: [],
+    snapshots: [{ cardId: conceptId, cardKind: "concept", timePointId: "tz", text: "复原的版本" }],
+    timeLinks: [{ kind: "chapter", id: chapterId, timePointId: "tz" }],
+    existence: [{ cardKind: "concept", id: conceptId, fields: { existsUntil: "tz" } }],
+  };
+
+  it("复原成功：放回作品，根按原位置插回、那一组兄弟从 0 连续编号（时刻、计划两边）；引用、版本、登场都回来", async () => {
+    const spy = stub((url) =>
+      url.endsWith("/restore-removed")
+        ? { status: 200, body: { revision: 9, restored } }
+        : { status: 200, body: { revision: 9 } },
+    );
+    // 那张概念卡的登场先设成一个真的时刻：复原只写回退场那一端，登场这一端不许被顺手清成 null。
+    const pointId = work.timeNodes.find((node) => node.kind === "point")?.id;
+    if (pointId === undefined) throw new Error("fixture broken: 时间轴上没有时刻");
+    const source: Work = {
+      ...work,
+      concepts: work.concepts.map((card) => (card.id === conceptId ? { ...card, existsFrom: pointId } : card)),
+    };
+    const session = liveHeld(source);
+    const outcomes: string[] = [];
+    act(() => session().restoreRemoved("i1", (outcome) => outcomes.push(outcome)));
+    await waitFor(() => expect(outcomes).toEqual(["restored"]));
+    expect(traffic(spy).find((call) => call.url.endsWith("/restore-removed"))).toMatchObject({
+      url: "/api/change-items/i1/restore-removed",
+      method: "POST",
+    });
+
+    const planWork = session().planWork;
+    const timeRoots = timeSiblings(planWork.timeNodes, null);
+    const expectedTime = timeSiblings(work.timeNodes, null).map((node) => node.id);
+    expectedTime.splice(1, 0, "tz");
+    expect(timeRoots.map((node) => node.id)).toEqual(expectedTime);
+    expect(timeRoots.map((node) => node.position)).toEqual(expectedTime.map((_, index) => index));
+
+    const planRoots = planSiblings(planWork.nodes, lineId, null);
+    const expectedPlan = ["nz", ...planSiblings(work.nodes, lineId, null).map((node) => node.id)];
+    expect(planRoots.map((node) => node.id)).toEqual(expectedPlan);
+    expect(planRoots.map((node) => node.position)).toEqual(expectedPlan.map((_, index) => index));
+
+    expect(planWork.chapters.find((chapter) => chapter.id === chapterId)?.timePointId).toBe("tz");
+    const concept = planWork.concepts.find((card) => card.id === conceptId);
+    expect(concept?.snapshots.tz).toBe("复原的版本");
+    expect(concept?.existsUntil).toBe("tz");
+    expect(concept?.existsFrom).toBe(pointId);
+    expect(session().saveStatus).not.toBe("error");
+  });
+
+  it("复原回 409 already_modified：说「modified」，作品一处不动，也不算保存失败", async () => {
+    stub((url) =>
+      url.endsWith("/restore-removed")
+        ? { status: 409, body: { error: "already_modified", detail: ["sibling order changed"] } }
+        : { status: 200, body: { revision: 1 } },
+    );
+    const session = liveHeld(work);
+    const before = session().planWork;
+    const outcomes: string[] = [];
+    act(() => session().restoreRemoved("i1", (outcome) => outcomes.push(outcome)));
+    await waitFor(() => expect(outcomes).toEqual(["modified"]));
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+    expect(session().planWork.timeNodes).toEqual(before.timeNodes);
+    expect(session().planWork.nodes).toEqual(before.nodes);
+    expect(session().writeError).toBeNull();
+  });
+
+  it("复原别的失败（500）：照写入链的规矩挂失败，不说复原了", async () => {
+    stub((url) =>
+      url.endsWith("/restore-removed")
+        ? { status: 500, body: { error: "boom", detail: "坏了" } }
+        : { status: 200, body: { revision: 1 } },
+    );
+    const session = liveHeld(work);
+    const outcomes: string[] = [];
+    act(() => session().restoreRemoved("i1", (outcome) => outcomes.push(outcome)));
+    await waitFor(() => expect(session().saveStatus).toBe("error"));
+    expect(outcomes).toEqual([]);
   });
 });
