@@ -1865,3 +1865,36 @@ def test_semantic_core_request_uses_five_times_default_limit(monkeypatch: Any, t
     monkeypatch.setattr(agent_module, "semantic_search", fake)
     agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "场面")
     assert seen == [40]
+
+
+def test_duplicate_paragraphs_without_index_list_both_in_semantic_search(monkeypatch: Any, tmp_path: Path) -> None:
+    deps = agent_module.AgentDeps(
+        work={"chapters": [{"id": "c1", "text": "「是。」\n\n沈砚点头。\n\n「是。」"}]},
+        now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r",
+    )
+    async def fresh(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"available": True, "stale": False, "hits": [{"kind": "chapter", "id": "c1", "field": "text", "score": .9, "excerpt": "「是。」"}]}
+    monkeypatch.setattr(agent_module, "semantic_search", fresh)
+    result = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "是")
+    assert [hit["paragraph_start"] for hit in result["hits"]] == [0, 2]
+    assert all(hit.get("position") != "changed" for hit in result["hits"])
+
+    async def stale(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"available": True, "stale": True, "hits": [{"kind": "chapter", "id": "c1", "field": "text", "score": .9, "excerpt": "「是。」"}]}
+    monkeypatch.setattr(agent_module, "semantic_search", stale)
+    result = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "是")
+    assert [hit["paragraph_start"] for hit in result["hits"]] == [0, 2]
+    assert all(hit.get("position") != "changed" for hit in result["hits"])
+
+
+def test_duplicate_paragraphs_without_index_list_both_in_style_examples(monkeypatch: Any, tmp_path: Path) -> None:
+    deps = agent_module.AgentDeps(
+        work={"chapters": [{"id": "c1", "text": "「是。」\n\n沈砚点头。\n\n「是。」"}]},
+        now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r",
+    )
+    async def fake(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"available": True, "stale": False, "hits": [{"kind": "chapter", "id": "c1", "field": "text", "score": .9, "excerpt": "「是。」"}]}
+    monkeypatch.setattr(agent_module, "semantic_search", fake)
+    result = agent_module.find_style_examples_tool(cast(Any, SimpleNamespace(deps=deps)), "是")
+    assert [hit["paragraph_start"] for hit in result["hits"]] == [0, 2]
+    assert all(hit.get("position") != "changed" for hit in result["hits"])
