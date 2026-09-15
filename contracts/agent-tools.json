@@ -113,5 +113,9 @@
     "query",
     "viewpoint_card_id",
     "limit"
+  ],
+  "read_aliases_terms": [
+    "card_id_or_title",
+    "at"
   ]
 }

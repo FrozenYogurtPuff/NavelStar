@@ -660,6 +660,31 @@ def read_card_versions(
     return {"found": True, "kind": kind, "id": card.get("id"), "title": card.get("title", ""), "versions": versions}
 
 
+def read_aliases_terms(work: Mapping[str, Any], card_id_or_title: str, at: str | None = None, now_time_id: str | None = None) -> dict[str, Any]:
+    """查设定卡别名、称谓规则及涉及该卡的反向称谓。"""
+    cards = [("concept", c) for c in _items(work, "concepts")]
+    matches = [(kind, c) for kind, c in cards if str(c.get("id")) == card_id_or_title or str(c.get("title", "")) == card_id_or_title or card_id_or_title in [str(x) for x in c.get("aliases", [])]]
+    if not matches:
+        return {**_now(work, now_time_id), "found": False, "reason": "找不到这张设定卡"}
+    _kind, card = matches[0]
+    at_id = resolve_at_alias(at, now_time_id) if at is not None else now_time_id
+    state = project(work, card, None if at_id in (None, "origin") else at_id)["state"]
+    concepts = {str(c.get("id")): c for c in _items(work, "concepts")}
+    def ref(value: Any) -> dict[str, Any] | None:
+        if value is None: return None
+        obj = concepts.get(str(value))
+        return {"id": str(value), "title": str(obj.get("title", ""))} if obj else {"id": str(value), "title": "已失效的概念"}
+    terms = []
+    for owner in _items(work, "concepts"):
+        for rule in owner.get("addressForms", owner.get("address_forms", [])) or []:
+            speaker, addressee = rule.get("speakerCardId", rule.get("speaker_card_id")), rule.get("addresseeCardId", rule.get("addressee_card_id"))
+            if str(owner.get("id")) == str(card.get("id")) or str(speaker) == str(card.get("id")) or str(addressee) == str(card.get("id")):
+                terms.append({"speaker": ref(speaker), "addressee": ref(addressee), "form": rule.get("form", ""), "note": rule.get("note", ""), "source_card_id": owner.get("id")})
+    result = {**_now(work, now_time_id), "found": True, "card_id": card.get("id"), "title": card.get("title", ""), "aliases": card.get("aliases", []), "terms": terms, "state": state}
+    if state == "not-yet": result["message"] = "此刻尚未出现"
+    elif state == "ended": result["message"] = "此刻已经结束"
+    return result
+
 def read_setting_card(
     work: Mapping[str, Any], title_or_id: str, now_time_id: str | None,
     package: str | None = None, thread_id: str | None = None,
