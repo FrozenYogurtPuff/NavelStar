@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { clockLabel } from "../history/versions";
 import { listAllChangeItems, listAllChangeSets } from "../api/writes";
 import { awaitingByThread } from "./awaiting";
-import { Notice, RoundCard } from "./CollabThread";
+import { CollabRound } from "./CollabRound";
+import { Notice } from "./CollabThread";
 import type { Round, StoredThread } from "./rounds";
 import {
   loadStoredThread,
@@ -42,7 +43,7 @@ import type {
  *
  * 这里换成**结构上就没有发送这回事**：这个文件不 import `Composer`，不建
  * runtime，不 probe，不认 `pendingAsk`。要让它能发送，得先在这里写出发送来——
- * 那是一次显眼的改动，不是一次漏看。复用的只有 `RoundCard`：一轮长什么样，历史
+ * 那是一次显眼的改动，不是一次漏看。复用的只有 `CollabRound`：一轮长什么样，历史
  * 里和活脉络里本来就该是同一张卡。
  *
  * 守卫见 `collab-history.test.tsx`「只读那一片里没有任何可提交的输入」。
@@ -57,7 +58,7 @@ export type CollabHistoryProps = {
    */
   currentThreadId: string | null;
   /**
-   * 已经确认还活着的时间点 id；「初始」是 `null`。一路传到 `RoundCard`，摘要句拿它
+   * 已经确认还活着的时间点 id；「初始」是 `null`。一路传到 `CollabRound`，摘要句拿它
    * 把模型写的 `at: "now"` 换成一个作者读得懂的时刻（见 `toolSummary`）。
    *
    * **这里传的是「现在的此刻」，不是那一轮发生时的此刻**——库里存的是模型原样吐出
@@ -340,16 +341,20 @@ function ReadOnlyThread({
       {(stored?.kind === "absent" || (stored?.kind === "ok" && rounds.length === 0)) && (
         <p className="text-[12px] leading-5 text-[#a0958a]">这条脉络还没有说过话。</p>
       )}
-      {rounds.map((round) => (
-        <RoundCard
+      {rounds.map((round, index) => (
+        // 不传 `renderProposedItem`、不传 `onRetry`：只读那一片没有提议卡，也没有「重试」。
+        <CollabRound
           key={round.id}
           round={round}
+          ordinal={index + 1}
           nowTimeId={nowTimeId}
-          lookupChapterName={lookupChapterName}
-          lookupTimePointTitle={lookupTimePointTitle}
-          lookupCardLabel={lookupCardLabel}
-          lookupBeatTitle={lookupBeatTitle}
-          lookupPlanNodeDescendantCount={lookupPlanNodeDescendantCount}
+          lookups={{
+            lookupChapterName,
+            lookupTimePointTitle,
+            lookupCardLabel,
+            lookupBeatTitle,
+            lookupPlanNodeDescendantCount,
+          }}
         />
       ))}
       {switchTo === null ? (

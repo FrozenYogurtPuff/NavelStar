@@ -155,21 +155,20 @@ async function ask(text: string) {
 }
 
 /**
- * 把屏幕上的工具块挨个点开。
+ * 把屏幕上每一轮都切到「过程」页签。
  *
- * 工具块默认是折叠的，折叠时标题只说得出**调了什么**（`工具 · 读取时间点`），
- * 摘要那一行要展开才在屏幕上。下面几条问的还是原来那件事——「这四个查表分别接上
- * 了没有」——只是读摘要之前先得把块打开。
+ * ~~把工具块挨个点开~~——协作栏换成原型 D 之后，工具调用那一步住在每一轮的「过程 · N 步」页签里，默认在
+ * 「回复」（`CollabRound`）。下面几条问的还是原来那件事——「这四个查表分别接上了没有」——只是读摘要之前先得
+ * 切过去。
  */
-async function openToolBlocks() {
+async function openProcessTabs() {
   await waitFor(() =>
-    expect(screen.getAllByRole("button", { name: /^工具 · / }).length).toBeGreaterThan(0),
+    expect(screen.getAllByRole("tab", { name: /^过程 · / }).length).toBeGreaterThan(0),
   );
-  for (const toggle of screen.getAllByRole("button", { name: /^工具 · / })) {
-    // 只点还关着的那些。无条件点的话「默认折叠」就被这九条一起守着了，而它们问的
-    // 不是那件事——那是 `CollabThread.test.tsx` 里判据 C-2 的活。这一句让默认哪天
-    // 换了，红的还是该红的那一条。
-    if (toggle.getAttribute("aria-expanded") === "false") fireEvent.click(toggle);
+  for (const tab of screen.getAllByRole("tab", { name: /^过程 · / })) {
+    // 只切还没切过去的那些。「默认在回复」归 `CollabThread.test.tsx` / `CollabRound.test.tsx` 守，这一句让默认
+    // 哪天换了，红的还是该红的那一条。
+    if (tab.getAttribute("aria-selected") !== "true") fireEvent.click(tab);
   }
 }
 
@@ -194,7 +193,7 @@ async function askWithTool(toolCallName: string, args: Record<string, unknown>) 
   goToChapter("青绫纸");
   await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
   await ask("这一处改一下。");
-  await openToolBlocks();
+  await openProcessTabs();
 }
 
 describe("页边协作接进 MarginPanel", () => {
@@ -300,7 +299,7 @@ describe("页边协作接进 MarginPanel", () => {
     goToChapter("青绫纸");
     await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
     await ask("那个时刻发生了什么？");
-    await openToolBlocks();
+    await openProcessTabs();
 
     await waitFor(() =>
       expect(screen.getByText(`读取时间点 · ${point.title}`)).toBeInTheDocument(),

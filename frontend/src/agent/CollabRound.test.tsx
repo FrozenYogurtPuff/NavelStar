@@ -1,0 +1,331 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CollabRound, processSteps, type RoundLookups } from "./CollabRound";
+import type { ChatFailure } from "./errors";
+import type { Round, RoundSegment, ToolTrace } from "./rounds";
+
+/*
+ * 一轮（`CollabRound`）自己的行为：抬头、气泡、「参考了」、两个页签、过程里的步、回复里的提议卡、失败与重试。
+ * props 是直接喂的——接线（活对话把失败交给最后一轮、重试走 `send`）在 `CollabThread.test.tsx`。
+ */
+
+const LOOKUPS: RoundLookups = {
+  lookupChapterName: (id) => (id === "c3" ? "第三章 · 雨夜" : null),
+  lookupTimePointTitle: (id) => (id === "t3" ? "青绫抵司" : null),
+  lookupCardLabel: () => null,
+  lookupBeatTitle: () => null,
+  lookupPlanNodeDescendantCount: () => null,
+};
+
+function tool(id: string, name: string, args: Record<string, unknown>, extra: Partial<ToolTrace> = {}): ToolTrace {
+  return {
+    id,
+    name,
+    args: JSON.stringify(args),
+    result: '{"found":true}',
+    proposedItemId: null,
+    missed: false,
+    ...extra,
+  };
+}
+
+const READ_CHAPTER = tool("t-read", "read_chapter", { chapter_id: "c3", paragraph_start: 5, paragraph_end: 105 });
+const READ_TIMELINE = tool("t-time", "read_timeline", { at: "t3" });
+const MISSED_CARD = tool("t-miss", "read_setting_card", { title_or_id: "k9" }, { missed: true });
+const PROPOSAL = tool(
+  "t-prop",
+  "propose_text_change",
+  { chapter_id: "c3", anchored_text: "雨停了", new_text: "雨没有停", rationale: "上一段刚说雨大" },
+  { proposedItemId: "item-9" },
+);
+
+const thinking = (text: string): RoundSegment => ({ kind: "thinking", text });
+const text = (value: string): RoundSegment => ({ kind: "text", text: value });
+const call = (trace: ToolTrace): RoundSegment => ({ kind: "tool", tool: trace });
+
+function makeRound(segments: readonly RoundSegment[], overrides: Partial<Round> = {}): Round {
+  return {
+    id: "r1",
+    question: "这一章和前面对得上吗？",
+    contextText: "【正在参考】\n- 第三章",
+    segments,
+    tools: segments.flatMap((segment) => (segment.kind === "tool" ? [segment.tool] : [])),
+    answer: "",
+    answerUnavailable: false,
+    running: false,
+    createdAt: null,
+    source: "stored",
+    ...overrides,
+  };
+}
+
+function renderRound(round: Round, props: Partial<Parameters<typeof CollabRound>[0]> = {}) {
+  return render(<CollabRound round={round} ordinal={2} nowTimeId="t3" lookups={LOOKUPS} {...props} />);
+}
+
+const processTab = () => screen.getByRole("tab", { name: /^过程 · / });
+const replyTab = () => screen.getByRole("tab", { name: "回复" });
+
+/** 这几个节点按它们在 DOM 里的先后排，返回标签序。 */
+function domOrder(labelled: readonly (readonly [string, HTMLElement])[]): string[] {
+  return [...labelled]
+    .sort(([, a], [, b]) => ((a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 ? -1 : 1))
+    .map(([label]) => label);
+}
+
+describe("一轮 · 抬头与气泡", () => {
+  it("抬头写第几轮和相对时间", () => {
+    const createdAt = new Date(Date.now() - 5 * 60_000).toISOString();
+    renderRound(makeRound([text("答")], { createdAt }));
+    expect(screen.getByText("第 2 轮 · 5 分钟前")).toBeInTheDocument();
+  });
+
+  it("时间不在手上就只写第几轮，不印一个猜的时间", () => {
+    renderRound(makeRound([text("答")], { createdAt: null }));
+    expect(screen.getByText("第 2 轮")).toBeInTheDocument();
+  });
+
+  it("作者那句话原样，不过 markdown；agent 的回答过", () => {
+    renderRound(makeRound([text("改的是 **浆色** 那一句。")], { question: "帮我看看 **浆色** 那一句。" }));
+    expect(screen.getByText("帮我看看 **浆色** 那一句。")).toBeInTheDocument();
+    expect(screen.getByText("浆色").tagName).toBe("STRONG");
+  });
+
+  it("外层带 data-round-index，从 0 数（导航条认它）", () => {
+    const { container } = renderRound(makeRound([text("答")]));
+    expect(container.querySelector("article")?.getAttribute("data-round-index")).toBe("1");
+  });
+
+  it("没有「收起这一轮」（D10）", () => {
+    renderRound(makeRound([call(READ_CHAPTER), text("答")]));
+    expect(screen.queryByRole("button", { name: /收起这一轮|展开这一轮/ })).toBeNull();
+  });
+});
+
+describe("一轮 · 两个页签", () => {
+  it("纯讨论的一轮不出页签；本轮明细留在回复底下", () => {
+    renderRound(makeRound([text("我看了第三章……")]));
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.getByText("我看了第三章……")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "展开本轮明细 · 工具 0" }));
+    expect(screen.getByText("本轮上下文清单")).toBeInTheDocument();
+    expect(screen.getByText(/【正在参考】/)).toBeInTheDocument();
+  });
+
+  it("有过程的一轮默认在回复；过程要切过去才看得到，本轮明细在过程最底下", () => {
+    renderRound(makeRound([thinking("先看看第三章"), call(READ_CHAPTER), text("我看了第三章……")]));
+
+    expect(replyTab()).toHaveAttribute("aria-selected", "true");
+    expect(processTab()).toHaveTextContent("过程 · 2 步");
+    expect(screen.getByText("我看了第三章……")).toBeInTheDocument();
+    expect(screen.queryByText("读取 第三章 · 雨夜 第 6–105 段")).toBeNull();
+    expect(screen.queryByRole("button", { name: /展开本轮明细/ })).toBeNull();
+
+    fireEvent.click(processTab());
+    expect(processTab()).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("读取 第三章 · 雨夜 第 6–105 段")).toBeInTheDocument();
+    expect(screen.queryByText("我看了第三章……")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "展开本轮明细 · 工具 1" }));
+    // 凭据那一行：中文名在前、英文原名在后，两个都在。
+    expect(screen.getByText("read_chapter").parentElement?.textContent?.trim()).toBe("读取章节 read_chapter");
+  });
+
+  it("相邻的思考并成一步；被工具或正文隔开的另起一步（D14、判据 2-bis）", () => {
+    const round = makeRound([
+      thinking("先看看第三章写到哪了"),
+      thinking("顺便看看段落数"),
+      call(READ_CHAPTER),
+      thinking("看完了，这一章缺一个转折"),
+      text("我先说一句。"),
+      thinking("再想想要不要改"),
+    ]);
+    renderRound(round);
+    // 两段并一步 + 工具 + 隔着工具的一步 + 隔着正文的一步。
+    expect(processTab()).toHaveTextContent("过程 · 4 步");
+
+    fireEvent.click(processTab());
+    const steps = screen.getAllByText("想了想").map((label) => label.closest("li") as HTMLElement);
+    expect(steps).toHaveLength(3);
+    expect(within(steps[0]).getByText("先看看第三章写到哪了")).toBeInTheDocument();
+    expect(within(steps[0]).getByText("顺便看看段落数")).toBeInTheDocument();
+    expect(within(steps[1]).getByText("看完了，这一章缺一个转折")).toBeInTheDocument();
+    expect(within(steps[2]).getByText("再想想要不要改")).toBeInTheDocument();
+  });
+
+  it("processSteps 与页签上的步数同一个数", () => {
+    const segments = [thinking("a"), thinking("b"), call(READ_CHAPTER), text("x"), call(READ_TIMELINE)];
+    expect(processSteps(segments).map((step) => step.kind)).toEqual(["thinking", "tool", "tool"]);
+  });
+
+  it("导航条要「过程」：换一个令牌就切过去；没有过程的一轮不切", () => {
+    const round = makeRound([call(READ_CHAPTER), text("我看了第三章……")]);
+    const { rerender } = renderRound(round);
+    expect(replyTab()).toHaveAttribute("aria-selected", "true");
+
+    rerender(<CollabRound round={round} ordinal={2} nowTimeId="t3" lookups={LOOKUPS} processRequest={1} />);
+    expect(processTab()).toHaveAttribute("aria-selected", "true");
+
+    fireEvent.click(replyTab());
+    rerender(<CollabRound round={round} ordinal={2} nowTimeId="t3" lookups={LOOKUPS} processRequest={2} />);
+    expect(processTab()).toHaveAttribute("aria-selected", "true");
+
+    const discussion = makeRound([text("只是聊聊。")], { id: "r2" });
+    rerender(<CollabRound round={discussion} ordinal={3} nowTimeId="t3" lookups={LOOKUPS} processRequest={3} />);
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.getByText("只是聊聊。")).toBeInTheDocument();
+  });
+});
+
+describe("一轮 · 过程里的一步", () => {
+  it("工具一次一行：人话摘要；没找到的、记入清单的各带一句", () => {
+    renderRound(makeRound([call(READ_CHAPTER), call(MISSED_CARD), call(PROPOSAL), text("答")]));
+    fireEvent.click(processTab());
+    expect(screen.getByText("读取 第三章 · 雨夜 第 6–105 段")).toBeInTheDocument();
+    expect(screen.getByText(/没找到/).closest("li")?.getAttribute("data-step")).toBe("t-miss");
+    expect(screen.getByText(/记入清单/).closest("li")?.getAttribute("data-step")).toBe("t-prop");
+    // 英文函数名不上屏（本轮明细收着）。
+    expect(screen.queryByText(/read_chapter/)).toBeNull();
+  });
+
+  it("未登记的工具只显示名字，不编后半句", () => {
+    const unknown = tool("t-new", "some_new_tool", { whatever: 1 });
+    renderRound(makeRound([call(unknown), text("答")]));
+    fireEvent.click(processTab());
+    const step = screen.getByText("some_new_tool").closest("li") as HTMLElement;
+    // 这一步上的字：序号、记号、工具名，别的一个字都没有。
+    const glyph = step.querySelector('[aria-hidden="true"]')?.textContent ?? "";
+    expect(step.textContent).toBe(`1${glyph}some_new_tool`);
+  });
+});
+
+describe("一轮 · 思考 5 行", () => {
+  /** jsdom 不排版，`scrollHeight` 恒为 0：量出来多高由这一条说了算。行高读不出来时按 20px 算，5 行 = 100px。 */
+  function stubScrollHeight(px: number) {
+    Object.defineProperty(HTMLElement.prototype, "scrollHeight", { configurable: true, get: () => px });
+  }
+  afterEach(() => {
+    Reflect.deleteProperty(HTMLElement.prototype, "scrollHeight");
+  });
+
+  it("超过 5 行：截住，点正文展开、再点收回，旁边一个「展开 / 收起」", () => {
+    stubScrollHeight(200);
+    renderRound(makeRound([thinking("很长的一段思考"), text("答")]));
+    fireEvent.click(processTab());
+
+    const body = screen.getByText("很长的一段思考").closest('[role="button"]') as HTMLElement;
+    expect(body).toHaveAttribute("aria-expanded", "false");
+    expect(body.style.maxHeight).toBe("100px");
+    expect(screen.getByText("展开")).toBeInTheDocument();
+
+    fireEvent.click(body);
+    expect(body).toHaveAttribute("aria-expanded", "true");
+    expect(body.style.maxHeight).toBe("");
+    expect(screen.getByText("收起")).toBeInTheDocument();
+
+    fireEvent.keyDown(body, { key: "Enter" });
+    expect(body).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("不超过 5 行：原样全显示，没有任何入口", () => {
+    stubScrollHeight(60);
+    renderRound(makeRound([thinking("短短一段"), text("答")]));
+    fireEvent.click(processTab());
+
+    expect(screen.getByText("短短一段").closest('[role="button"]')).toBeNull();
+    expect(screen.queryByText("展开")).toBeNull();
+  });
+});
+
+describe("一轮 · 参考了", () => {
+  it("列的是读到手的东西：没找到的、提议都不进；点一个切到过程并标出那一步", () => {
+    renderRound(
+      makeRound([call(MISSED_CARD), call(READ_CHAPTER), call(PROPOSAL), call(READ_TIMELINE), text("答")]),
+    );
+    const sources = screen.getByText("参考了").parentElement as HTMLElement;
+    expect(within(sources).getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "第三章 · 雨夜 · 第 6–105 段",
+      "时间轴 · 在「青绫抵司」",
+    ]);
+
+    fireEvent.click(within(sources).getByRole("button", { name: "时间轴 · 在「青绫抵司」" }));
+    expect(processTab()).toHaveAttribute("aria-selected", "true");
+    const focused = document.querySelector('[aria-current="step"]');
+    expect(focused?.getAttribute("data-step")).toBe("t-time");
+  });
+
+  it("一样都没读到：整排不出，不画一个空的「参考了」", () => {
+    renderRound(makeRound([call(MISSED_CARD), text("答")]));
+    expect(screen.queryByText("参考了")).toBeNull();
+  });
+
+  it("没调工具：整排不出", () => {
+    renderRound(makeRound([text("答")]));
+    expect(screen.queryByText("参考了")).toBeNull();
+  });
+});
+
+describe("一轮 · 回复", () => {
+  const CARD = (itemId: string) => <p>清单卡 · {itemId}</p>;
+
+  it("提议卡挂在回复里它提出的那个位置，不点任何东西就看得见", () => {
+    renderRound(makeRound([text("先说一句。"), call(PROPOSAL), text("再说一句。")]), {
+      renderProposedItem: CARD,
+    });
+    expect(
+      domOrder([
+        ["后", screen.getByText("再说一句。")],
+        ["卡", screen.getByText("清单卡 · item-9")],
+        ["前", screen.getByText("先说一句。")],
+      ]),
+    ).toEqual(["前", "卡", "后"]);
+  });
+
+  it("不给回调（历史）就不画卡，这一轮照常画完", () => {
+    renderRound(makeRound([text("先说一句。"), call(PROPOSAL), text("再说一句。")]));
+    expect(screen.queryByText(/清单卡/)).toBeNull();
+    expect(screen.getByText("再说一句。")).toBeInTheDocument();
+  });
+
+  it("正在回答的那一轮说「正在读作品…」", () => {
+    renderRound(makeRound([], { running: true }));
+    expect(screen.getByText("正在读作品…")).toBeInTheDocument();
+  });
+
+  it("读不出来的那一轮明说，不画成一片空白", () => {
+    renderRound(makeRound([call(READ_CHAPTER)], { answerUnavailable: true }));
+    expect(screen.getByText(/这一轮的回答读不出来/)).toBeInTheDocument();
+  });
+});
+
+describe("一轮 · 失败与重试（D15）", () => {
+  const FAILURE: ChatFailure = {
+    kind: "other",
+    message: "这一轮没有说完：network error",
+    remedy: "再问一次；一直这样就先看看后端还在不在。",
+    disablesChat: false,
+  };
+
+  it("「无响应」+ 那句话 + 能做的事，「重试」按下去调 onRetry", () => {
+    const onRetry = vi.fn();
+    renderRound(makeRound([]), { failure: FAILURE, onRetry });
+    expect(screen.getByText("无响应")).toBeInTheDocument();
+    expect(screen.getByText(FAILURE.message)).toBeInTheDocument();
+    expect(screen.getByText(FAILURE.remedy as string)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("不给 onRetry（历史）就没有「重试」", () => {
+    renderRound(makeRound([]), { failure: FAILURE });
+    expect(screen.getByText("无响应")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+  });
+
+  it("有过程的一轮失败了：失败在回复页签里", () => {
+    renderRound(makeRound([call(READ_CHAPTER)]), { failure: FAILURE, onRetry: () => {} });
+    expect(replyTab()).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("无响应")).toBeInTheDocument();
+  });
+});
