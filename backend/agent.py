@@ -126,7 +126,7 @@ def semantic_search_tool(ctx: RunContext[AgentDeps], query: str, chapter_ids: li
 
 
 def read_appearances_tool(ctx: RunContext[AgentDeps], card_id_or_title: str, at: str | None = None) -> dict[str, Any]:
-    """按故事时间列出设定卡的每次出场；此刻之后不列出，避免把未来内容当作已发生。"""
+    """按故事时间列出设定卡的每次出场；每条带 status（before_now / after_now）。此刻之后会标 after_now，不许当成已经发生的事来用。"""
     at = resolve_at_alias(ctx.deps.now_time_id if at is None else at, ctx.deps.now_time_id)
     card = next((c for c in ctx.deps.work.get("concepts", []) if str(c.get("id")) == card_id_or_title or str(c.get("title", "")) == card_id_or_title), None)
     if card is None:
@@ -140,8 +140,7 @@ def read_appearances_tool(ctx: RunContext[AgentDeps], card_id_or_title: str, at:
     for chapter in ctx.deps.work.get("chapters", []):
         chapter_time = chapter.get("timePointId", chapter.get("time_point_id"))
         chapter_rank = -1 if chapter_time is None else chapter_ranks.get(str(chapter_time), -1)
-        if chapter_rank > selected_rank:
-            continue
+        status = "after_now" if chapter_rank > selected_rank else "before_now"
         text = str(chapter.get("text", ""))
         for term in terms:
             if not term:
@@ -155,14 +154,14 @@ def read_appearances_tool(ctx: RunContext[AgentDeps], card_id_or_title: str, at:
                 occurrence += 1
                 hit_key = (str(chapter.get("id")), pos)
                 if not any((existing["chapter_id"], existing["position"]) == hit_key for existing in hits):
-                    hits.append({"chapter_id": str(chapter.get("id")), "chapter_title": chapter.get("title", ""), "position": pos, "occurrence": occurrence, "term": term, "excerpt": text[max(0, pos-40):pos+len(term)+40]})
+                    hits.append({"chapter_id": str(chapter.get("id")), "chapter_title": chapter.get("title", ""), "position": pos, "occurrence": occurrence, "term": term, "status": status, "excerpt": text[max(0, pos-40):pos+len(term)+40]})
                 start = pos + len(term)
     chapter_order = {str(c.get("id")): i for i, c in enumerate(sorted(ctx.deps.work.get("chapters", []), key=lambda c: -1 if c.get("timePointId", c.get("time_point_id")) is None else ranks.get(str(c.get("timePointId", c.get("time_point_id"))), -1))) }
     hits.sort(key=lambda hit: (chapter_order.get(hit["chapter_id"], 0), hit["position"]))
-    if hits:
-        for index, hit in enumerate(hits):
-            hit["first"] = index == 0
-            hit["latest"] = index == len(hits) - 1
+    before_hits = [hit for hit in hits if hit["status"] == "before_now"]
+    if before_hits:
+        before_hits[0]["first"] = True
+        before_hits[-1]["latest"] = True
     return ctx.deps.call("read_appearances", {"card_id_or_title": card_id_or_title, "at": at}, {"found": bool(hits), "card_id": str(card.get("id")), "title": card.get("title", ""), "hits": hits})
 
 

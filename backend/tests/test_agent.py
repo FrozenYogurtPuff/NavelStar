@@ -658,9 +658,17 @@ def test_read_appearances_keeps_past_and_current_for_selected_time() -> None:
     assert ids[:3] == ["origin", "past", "current"]
 
 
-def test_read_appearances_does_not_list_future_for_selected_time() -> None:
-    ids = _appearance_ids(_appearance_deps(), "t2")
-    assert "future" not in ids, "选择 t2 时不能把 t3 的未来出场列给模型"
+def test_read_appearances_lists_future_with_status_without_latest() -> None:
+    result = agent_module.read_appearances_tool(cast(Any, SimpleNamespace(deps=_appearance_deps())), "card", at="t2")
+    future = next(hit for hit in result["hits"] if hit["chapter_id"] == "future")
+    assert future["status"] == "after_now"
+    assert "latest" not in future
+    assert all(hit["status"] in {"before_now", "after_now"} for hit in result["hits"])
+
+
+def test_read_appearances_at_t3_marks_future_as_before_now() -> None:
+    result = agent_module.read_appearances_tool(cast(Any, SimpleNamespace(deps=_appearance_deps())), "card", at="t3")
+    assert next(hit for hit in result["hits"] if hit["chapter_id"] == "future")["status"] == "before_now"
 
 
 def test_read_appearances_omitted_at_uses_and_records_current_time() -> None:
@@ -673,7 +681,7 @@ def test_read_appearances_omitted_at_uses_and_records_current_time() -> None:
 
 def test_read_appearances_origin_uses_point_rank_and_only_lists_initial() -> None:
     ids = _appearance_ids(_appearance_deps(), "origin")
-    assert ids == ["origin"]
+    assert ids == ["origin", "past", "current", "future"]
 
 
 def test_read_appearances_returns_every_occurrence_in_story_time_order_and_alias_excerpt() -> None:
@@ -691,8 +699,8 @@ def test_read_appearances_returns_every_occurrence_in_story_time_order_and_alias
     assert [hit["chapter_id"] for hit in result["hits"]] == ["early", "early", "late", "late"]
     assert result["hits"][0]["occurrence"] == 1
     assert result["hits"][1]["occurrence"] == 2
-    assert [hit["first"] for hit in result["hits"]].count(True) == 1
-    assert [hit["latest"] for hit in result["hits"]].count(True) == 1
+    assert sum(hit.get("first", False) for hit in result["hits"]) == 1
+    assert sum(hit.get("latest", False) for hit in result["hits"]) == 1
     assert result["hits"][0]["first"] is True
     assert result["hits"][-1]["latest"] is True
     assert result["hits"][1]["excerpt"].count("北衙") >= 1
