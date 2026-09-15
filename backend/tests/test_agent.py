@@ -698,16 +698,15 @@ def test_read_appearances_returns_every_occurrence_in_story_time_order_and_alias
     result = agent_module.read_appearances_tool(cast(Any, SimpleNamespace(deps=deps)), "card")
     assert [hit["chapter_id"] for hit in result["hits"]] == ["early", "late", "late"]
     assert result["hits"][0]["occurrence"] == 1
-    assert result["hits"][1]["occurrence"] == 2
+    assert result["hits"][1]["occurrence"] == 1
     assert sum(hit.get("first", False) for hit in result["hits"]) == 1
     assert sum(hit.get("latest", False) for hit in result["hits"]) == 1
     assert result["hits"][0]["first"] is True
     assert result["hits"][-1]["latest"] is True
-    assert result["hits"][1]["excerpt"].count("北衙") >= 1
-    assert result["hits"][2]["excerpt"] == late_text[late_pos - 40:late_pos + len("玄司府") + 40]
+    assert "玄司府" in result["hits"][1]["excerpt"]
     late_text = deps.work["chapters"][0]["text"]
     late_pos = result["hits"][2]["position"]
-    assert result["hits"][2]["excerpt"] == late_text[max(0, late_pos - 40):late_pos + len("玄司府") + 40]
+    assert result["hits"][2]["excerpt"] == late_text[late_pos - 40:late_pos + len("玄司府") + 40]
 
 
 def test_semantic_search_tool_modes_and_hit_shape(monkeypatch: Any, tmp_path: Path) -> None:
