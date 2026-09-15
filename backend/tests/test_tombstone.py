@@ -40,7 +40,8 @@ def test_restore_handles_deep_nested_time_and_plan_trees(seeded: Path) -> None:
             conn.execute("BEGIN IMMEDIATE")
             restored = restore(conn, kind, tombstone["payload"])
             conn.commit()
-        assert any(target in group_ids for group_ids in ({row["id"] for row in rows} for rows in restored.values()))
+        expected_group = "timeNodes" if kind == "timePointRemove" else "planNodes"
+        assert target in {row["id"] for row in restored[expected_group]}
         with connect(seeded) as conn:
             assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] >= 3
 
@@ -309,3 +310,21 @@ def test_restore_removed_route_relation_shape(seeded: Path) -> None:
     assert restored["relations"][0]["id"] == "rel1"
     assert isinstance(restored["relations"][0]["directed"], bool)
     assert len(restored["snapshots"]) == expected_snapshot_count
+
+
+def test_patch_reverted_rejected_and_unchanged(seeded: Path) -> None:
+    item = append_item(seeded, thread_id="status-test", round_id="r", kind="chapter", target={}, payload={}, rationale="r", base={})
+    client = TestClient(create_app(seeded))
+    response = client.patch(f"/change-items/{item['id']}/status", json={"status": "reverted"})
+    assert response.status_code == 422
+    assert response.json()["error"] == "bad_application"
+    assert client.get(f"/change-items/{item['id']}").json()["status"] == "pending"
+
+
+def test_patch_bad_application_uses_stable_error(seeded: Path) -> None:
+    item = append_item(seeded, thread_id="application-test", round_id="r", kind="chapter", target={}, payload={}, rationale="r", base={})
+    client = TestClient(create_app(seeded))
+    response = client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": {"kind": "unknown"}})
+    assert response.status_code == 422
+    assert response.json()["error"] == "bad_application"
+    assert response.json()["detail"]
