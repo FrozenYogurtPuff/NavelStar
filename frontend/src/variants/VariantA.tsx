@@ -60,7 +60,6 @@ import {
   ChangePreviewBanner,
   WriteSurface,
   CollabBody,
-  contextSection,
 } from "./VariantAWrite";
 import {
   SidebarBanner,
@@ -1674,7 +1673,7 @@ function PlanWorkbench() {
         作者 2026-09-09：「现在三个页面上共享页边协作的内容」，「正在参考」「跟着一起过去」。作者 2026-09-15 第 4 条：「将协作
         作为侧边栏唯一的section」（D63）——协作那一格占满这一栏；「正在参考」B8-4 之前暂时挂在它下面。
       */}
-      <UnifiedSidebar sections={[]} pane={<CollabBody />} footer={[contextSection()]} />
+      <UnifiedSidebar sections={[]} pane={<CollabBody />} />
       </div>
       {dragPreview && dragNode && createPortal(
         <div
@@ -2406,7 +2405,6 @@ function WorldWorkbench() {
         }
         sections={worldSections}
         pane={<CollabBody />}
-        footer={[contextSection()]}
       />
     </div>
   );

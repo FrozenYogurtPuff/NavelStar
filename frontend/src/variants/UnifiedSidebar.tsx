@@ -45,20 +45,18 @@ function Badge({ children }: { children: ReactNode }) {
  * - 创作页、故事计划页：只有它（加上创作页的抬头）。
  * - 世界观页：那一页自己的几段（操作、关系）照旧在上面、照旧能折（D70，CONTROL 2026-09-15 照推荐定），协作那一格在它们下面。
  *
- * **`footer`**：排在协作那一格下面的段。只有「正在参考」一段，B8-4 之前暂时挂在这里；B8-4 把它嵌进协作那一格
- * （「下一轮」卡，D64）之后这一格就不要了。
+ * ~~**`footer`**：排在协作那一格下面的段（「正在参考」）~~——B8-4 把它嵌进了正在说的那一条最后的「下一轮」卡（D64），
+ * 这一格删了。
  */
 export function UnifiedSidebar({
   header,
   sections,
   pane,
-  footer = [],
   dimmed = false,
 }: {
   header?: ReactNode;
   sections: readonly SidebarSection[];
   pane?: ReactNode;
-  footer?: readonly SidebarSection[];
   dimmed?: boolean;
 }) {
   const [shut, setShut] = useState<ReadonlySet<string>>(new Set());
@@ -70,7 +68,7 @@ export function UnifiedSidebar({
       return next;
     });
 
-  if (sections.length === 0 && pane === undefined && footer.length === 0) return null;
+  if (sections.length === 0 && pane === undefined) return null;
   const dim = dimmed ? "pointer-events-none opacity-30" : "";
 
   const renderSection = (section: SidebarSection) => {
@@ -108,7 +106,6 @@ export function UnifiedSidebar({
       {pane === undefined ? (
         <div className="min-h-0 flex-1 overflow-y-auto">
           {sections.map(renderSection)}
-          {footer.map(renderSection)}
         </div>
       ) : (
         <>
@@ -118,11 +115,6 @@ export function UnifiedSidebar({
             </div>
           )}
           <div className="flex min-h-[320px] min-w-0 flex-1 flex-col">{pane}</div>
-          {footer.length > 0 && (
-            <div className="max-h-[40%] shrink-0 overflow-y-auto border-t border-[#e6ded4]">
-              {footer.map(renderSection)}
-            </div>
-          )}
         </>
       )}
     </aside>

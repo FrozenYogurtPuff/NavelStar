@@ -21,6 +21,7 @@ import { RETRY_SAVE_ACTION } from "../packages/library";
 import { CARET_CLOSED, CARET_OPEN } from "../ui";
 import { recordScrolls, restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
+import { sendableCount } from "./VariantAWrite";
 
 /**
  * 关联正文 fills backwards until the word budget runs out, and the budget is a
@@ -158,7 +159,8 @@ function overrideWith(title: string) {
 
 /**
  * 创作页侧边栏两段自上而下的次序：协作 → 正在参考。B8-3 起「协作」不是一段了，是占满这一栏的那一格，没有标题条、
- * 不能折（作者 2026-09-15 第 4 条，D63）；「正在参考」一段在它下面（B8-4 之前）。
+ * 不能折（作者 2026-09-15 第 4 条，D63）；~~「正在参考」一段在它下面~~ B8-4 起它收进了正在说的那一条最后的「下一轮」卡
+ * （D64），侧栏上一段都没有了。
  *
  * **这是个决定，不是巧合。** 次序是作者定的（原话：「协作放在上面，正在参考放在
  * 下面」）。中间原来还夹着「变更清单」那一格，理由是三段连起来读成一句话——说了什么
@@ -177,7 +179,7 @@ function overrideWith(title: string) {
  * 那一族各自钉；这一条只管创作页。
  */
 describe("创作页侧边栏 · 段落次序", () => {
-  it("自上而下是协作那一格、正在参考；协作那一格没有能折的标题条", () => {
+  it("侧栏上只有协作那一格：没有能折的标题条；「正在参考」收进了正在说的那一条最后的「下一轮」卡", () => {
     openWrite();
 
     const sidebar = screen.getByRole("complementary", { name: "统一侧边栏" });
@@ -194,13 +196,13 @@ describe("创作页侧边栏 · 段落次序", () => {
       (header) => within(header).getByText(/^(协作|正在参考)$/).textContent,
     );
 
-    // ~~["协作", "正在参考"]~~——B8-3（D63）：「协作」没有标题条了，段落只剩「正在参考」。
-    expect(titles).toEqual(["正在参考"]);
+    // ~~["协作", "正在参考"]~~——B8-3（D63）：「协作」没有标题条了；B8-4（D64）：「正在参考」收进了「下一轮」卡。
+    expect(titles).toEqual([]);
     expect(within(sidebar).queryByRole("button", { name: /^协作/ })).toBeNull();
-    // 协作那一格（正在说的那一条）在它上面。
-    const pane = sidebar.querySelector('[data-collab-view="live"]');
+    // 「下一轮」卡在正在说的那一条里。
+    const pane = sidebar.querySelector<HTMLElement>('[data-collab-view="live"]');
     if (pane === null) throw new Error("协作那一格不在");
-    expect(pane.compareDocumentPosition(headers[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(pane).toContainElement(within(sidebar).getByRole("region", { name: "下一轮会带上" }));
   });
 });
 
@@ -246,6 +248,7 @@ describe("字数 · 右栏「关联正文」和抬头是同一把尺", () => {
 
   it("往正文里打字，右栏「关联正文」那一章的字数跟着动，和抬头那个数一样", () => {
     openWrite();
+    openNextRound();
     const before = headerWordCount("青绫纸");
 
     const editor = screen.getByRole("textbox", { name: "章节正文" });
@@ -265,6 +268,7 @@ describe("字数 · 右栏「关联正文」和抬头是同一把尺", () => {
    */
   it("打字、存上、再发送：送出去的「关联正文」里就是刚打的那一句", async () => {
     const calls = openWriteWithAgent();
+    openNextRound();
     const editor = screen.getByRole("textbox", { name: "章节正文" });
     editor.textContent = `${editor.textContent ?? ""}\n\n${added}`;
     fireEvent.input(editor);
@@ -1139,8 +1143,15 @@ describe("current story time badge · conflict", () => {
 // 上下文清单
 // ---------------------------------------------------------------------------
 
-const section = (title: string) => screen.getByRole("region", { name: title });
-const row = (title: string) => screen.getByRole("group", { name: title });
+// 上下文清单那一格在「下一轮」卡里（B8-4，D64），默认收着：先摊开再找。
+const section = (title: string) => {
+  openNextRound();
+  return screen.getByRole("region", { name: title });
+};
+const row = (title: string) => {
+  openNextRound();
+  return screen.getByRole("group", { name: title });
+};
 const badgeOf = (title: string) =>
   within(row(title))
     .getByRole("button", { name: new RegExp(`^${title} · ◷`) })
@@ -1302,9 +1313,12 @@ function titlesIn(sectionTitle: string): string[] {
 describe("上下文清单 · 五区", () => {
   it("lists the five sections in the order they are sent", () => {
     openWrite();
+    openNextRound();
+    // 「下一轮」卡自己也是一个 region（B8-4），不是清单上的一区。
     const titles = screen
       .getAllByRole("region")
-      .map((node) => node.getAttribute("aria-label"));
+      .map((node) => node.getAttribute("aria-label"))
+      .filter((name) => name !== "下一轮会带上");
     expect(titles).toEqual([
       "当前选区",
       "计划",
@@ -1316,6 +1330,7 @@ describe("上下文清单 · 五区", () => {
 
   it("shows the selection as a quote rather than something to tick off", () => {
     openWrite();
+    openNextRound();
     expect(
       within(section("当前选区")).queryByRole("checkbox"),
     ).not.toBeInTheDocument();
@@ -1324,6 +1339,7 @@ describe("上下文清单 · 五区", () => {
 
   it("carries the plan node's whole chain, titles and descriptions", () => {
     openWrite();
+    openNextRound();
     expect(
       within(row("北衙旧案 · 2 核心诡计 · 青绫辨伪")).getByText(
         "同一手法要用五次，读者第五次才该看懂。",
@@ -1343,6 +1359,7 @@ describe("上下文清单 · 五区", () => {
     // 进 [291, 303]，取 300，和 `contextList.test.ts` 里那两处同一个数。
     budget.words = 300;
     openWrite();
+    openNextRound();
     expect(within(section("关联正文")).getByText("约 291 字")).toBeInTheDocument();
   });
 });
@@ -1350,6 +1367,7 @@ describe("上下文清单 · 五区", () => {
 describe("上下文清单 · 自动带出", () => {
   it("takes the version in force at 此刻", () => {
     openWrite();
+    openNextRound();
     goToChapter("认纸");
     // 第八章由核心诡计节点定在结案前夜；沈砚在那一刻没有自己的版本，
     // 仍沿用青绫抵司那一版。
@@ -1358,6 +1376,7 @@ describe("上下文清单 · 自动带出", () => {
 
   it("leaves out a card that does not hold at 此刻", () => {
     openWrite();
+    openNextRound();
     expect(row("程录事")).toBeInTheDocument();
 
     // 第一章是入司夜，程录事要到青绫抵司才登场。
@@ -1367,6 +1386,7 @@ describe("上下文清单 · 自动带出", () => {
 
   it("takes both sides of a card that turns at 此刻, and says so", () => {
     openWrite();
+    openNextRound();
     goToChapter("认纸");
     const relation = row("沈砚 →怀疑→ 程录事");
 
@@ -1394,6 +1414,7 @@ describe("上下文清单 · 自动带出", () => {
    */
   it("shows 卷纲 and 章纲 as writable, with 字数 / 还没写 on the badge", () => {
     openWrite();
+    openNextRound();
 
     // 样例书的卷一写了纲目，第三章还没写——两种状态各要一行。
     const volume = row("卷纲 · 卷一 · 青绫");
@@ -1452,7 +1473,11 @@ describe("上下文清单 · 右栏那一排「添加」按钮是一族", () => 
    * 区、什么次序由 `上下文清单 · 五区` 钉着，这里只管它们各自底下有几颗按钮。
    */
   const byRegion = () =>
-    screen.getAllByRole("region").map((region) => ({
+    screen
+      .getAllByRole("region")
+      // 「下一轮」卡自己也是一个 region（B8-4），不是清单上的一区。
+      .filter((region) => region.getAttribute("aria-label") !== "下一轮会带上")
+      .map((region) => ({
       title: region.getAttribute("aria-label") ?? "",
       labels: Array.from(
         region.querySelectorAll<HTMLElement>("button[aria-label]"),
@@ -1473,6 +1498,7 @@ describe("上下文清单 · 右栏那一排「添加」按钮是一族", () => 
 
   it("五颗都在——每一区底下都有得加，一共就这五颗", () => {
     openWrite();
+    openNextRound();
 
     // 「当前选区」那一区**故意**没有按钮（`section.id !== "selection"` 那道口
     // 子）：选区是照着光标算出来的，不是手工加进来的东西。
@@ -1489,6 +1515,7 @@ describe("上下文清单 · 右栏那一排「添加」按钮是一族", () => 
 
   it("五颗的动词是同一个", () => {
     openWrite();
+    openNextRound();
 
     const all = labels();
     // 拿第一颗的动词当尺，不写死是哪两个字：这一条问的只是「五颗一样」。**是不是
@@ -1499,6 +1526,7 @@ describe("上下文清单 · 右栏那一排「添加」按钮是一族", () => 
 
   it("那个动词不是「加入」", () => {
     openWrite();
+    openNextRound();
 
     // 上一条只问「五颗一样」——五颗**一起**翻回「加入」它照样全绿。这一条钉的是
     // 方向：作者 2026-09-11 的裁决是「添加」。
@@ -1507,6 +1535,7 @@ describe("上下文清单 · 右栏那一排「添加」按钮是一族", () => 
 
   it("按钮的词和它点开那个框的抬头是同一个词", () => {
     openWrite();
+    openNextRound();
 
     const pairs = labels().map((label) => {
       fireEvent.click(screen.getByRole("button", { name: label }));
@@ -1538,6 +1567,7 @@ describe("上下文清单 · 手动添加", () => {
 
   it("goes through the multi-select moment picker", () => {
     openWrite();
+    openNextRound();
     const moments = addCard("沈砚 →怀疑→ 程录事");
     // 时刻本身与装着它的两层文件夹都标了「← 此刻」。
     expect(within(moments).getAllByText("← 此刻").length).toBeGreaterThan(0);
@@ -1548,6 +1578,7 @@ describe("上下文清单 · 手动添加", () => {
 
   it("opens on both sides of the turn and prefills the note", () => {
     openWrite();
+    openNextRound();
     goToChapter("认纸");
     const moments = addCard("沈砚 →隶属→ 巡夜司");
     // 隶属那条在此刻没有自己的版本，所以只默认选一刻，也不预填说明。
@@ -1572,6 +1603,7 @@ describe("上下文清单 · 手动添加", () => {
 
   it("pins a hand-added entry and puts it after the automatic ones", () => {
     openWrite();
+    openNextRound();
     goToChapter("入司");
     const before = titlesIn("关联设定与关系");
     expect(before).not.toContain("程录事");
@@ -1587,6 +1619,7 @@ describe("上下文清单 · 手动添加", () => {
 
   it("takes a hand-added card at a moment it was never active at", async () => {
     const calls = openWriteWithAgent();
+    openNextRound();
     goToChapter("入司");
     const moments = addCard("程录事");
     fireEvent.click(within(moments).getByRole("button", { name: "确定" }));
@@ -1603,6 +1636,7 @@ describe("上下文清单 · 手动添加", () => {
    */
   it("此刻还没出场的卡，选择器那一行上写着「此刻尚未出现」", () => {
     openWrite();
+    openNextRound();
     goToChapter("入司");
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加设定" }));
     const picker = screen.getByRole("dialog", { name: "添加设定与关系" });
@@ -1617,6 +1651,7 @@ describe("上下文清单 · 手动添加", () => {
 
   it("removes a hand-added entry with ✕", () => {
     openWrite();
+    openNextRound();
     goToChapter("入司");
     const moments = addCard("程录事");
     fireEvent.click(within(moments).getByRole("button", { name: "确定" }));
@@ -1637,6 +1672,7 @@ describe("上下文清单 · 手动添加", () => {
     // 之间，把「第三章进、第二章第一个超」这个原意原封不动搬回来。
     budget.words = 300;
     const calls = openWriteWithAgent();
+    openNextRound();
     goToChapter("认纸");
     // ~~`not.toContain("入司")`~~ → 写全称。清单上每一条章都连着号
     // （`chapterLabel`），手动加进去的这一条也一样（`session.tsx` 的 `case "text":`
@@ -1669,6 +1705,7 @@ describe("上下文清单 · 手动添加", () => {
     if (loaded === undefined) throw new Error("样例书里没有青绫纸");
 
     openWrite();
+    openNextRound();
     const editor = screen.getByRole("textbox", { name: "章节正文" });
     editor.textContent = `${editor.textContent ?? ""}\n\n回归测试补一句。`;
     fireEvent.input(editor);
@@ -1688,6 +1725,7 @@ describe("上下文清单 · 手动添加", () => {
 
   it("adds a plan node and a 资料 by hand", () => {
     openWrite();
+    openNextRound();
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加计划节点" }));
     const plan = screen.getByRole("dialog", { name: "添加计划节点" });
     fireEvent.click(
@@ -1705,6 +1743,7 @@ describe("上下文清单 · 手动添加", () => {
 
   it("carries the author's own line into the sent text", async () => {
     const calls = openWriteWithAgent();
+    openNextRound();
     fireEvent.click(screen.getByRole("button", { name: "为 北衙 添加说明文本" }));
     fireEvent.change(screen.getByLabelText("北衙 的说明"), {
       target: { value: "只提一句界限，不要展开。" },
@@ -1789,11 +1828,13 @@ describe("上下文清单 · 已添加的不再给选", () => {
 
   it("⑤ 已添加的设定不再给选", () => {
     openWrite();
+    openNextRound();
     expect(addedSettingRow()).toBeDisabled();
   });
 
   it("⑥ 已添加的章节不再给选，连它的节拍一起", () => {
     openWrite();
+    openNextRound();
     const chapter = addedTextRow();
     expect(chapter).toBeDisabled();
     // 节拍行交回的也是同一章，留着就是一行点了没反应的按钮。
@@ -1814,16 +1855,19 @@ describe("上下文清单 · 已添加的不再给选", () => {
 
   it("⑦ 已添加的计划节点不再给选", () => {
     openWrite();
+    openNextRound();
     expect(addedPlanRow()).toBeDisabled();
   });
 
   it("⑧ 已添加的资料不再给选", () => {
     openWrite();
+    openNextRound();
     expect(addedMaterialRow()).toBeDisabled();
   });
 
   it("点不动，而且清单里也没有多出第二条", () => {
     openWrite();
+    openNextRound();
     const material = addedMaterialRow();
     fireEvent.click(material);
 
@@ -1840,6 +1884,7 @@ describe("上下文清单 · 已添加的不再给选", () => {
       addedMaterialRow,
     ].map((open) => {
       openWrite();
+      openNextRound();
       const found = open();
       const look = {
         className: found.className,
@@ -1883,6 +1928,7 @@ describe("上下文清单 · 资料条目为什么在这里", () => {
 
   it("资料条目上写着它为什么在这里", () => {
     openWrite();
+    openNextRound();
     expect(
       within(row("青绫与笺纸笔记")).getByText("用于写纸色、封缄、辨伪"),
     ).toBeInTheDocument();
@@ -1894,6 +1940,7 @@ describe("上下文清单 · 资料条目为什么在这里", () => {
   it("那句话照抄 reason，不拿 useWhen 现拼一遍", () => {
     handMade.materials = [bareReason()];
     openWrite();
+    openNextRound();
 
     // 这一条身上 `useWhen` 是有字的。现拼的话屏幕上会冒出这句话来。
     expect(
@@ -1904,6 +1951,7 @@ describe("上下文清单 · 资料条目为什么在这里", () => {
   it("reason 是空串就整行不出现，不出一个光秃秃的「用于」", () => {
     handMade.materials = [bareReason()];
     openWrite();
+    openNextRound();
 
     // 空串照出是一个没有字的元素，只按文字找找不着，所以按形状找。
     expect(within(row("没写用场的一张资料")).queryByRole("note")).toBeNull();
@@ -1911,6 +1959,7 @@ describe("上下文清单 · 资料条目为什么在这里", () => {
 
   it("设定卡不吃这一行：「此刻正在改变」在行上只说一次", () => {
     openWrite();
+    openNextRound();
     goToChapter("认纸");
     const relation = row("沈砚 →怀疑→ 程录事");
 
@@ -1922,6 +1971,7 @@ describe("上下文清单 · 资料条目为什么在这里", () => {
 
   it("作者手工加进来的资料卡，行上显示的还是「用于…」", () => {
     openWrite();
+    openNextRound();
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加资料" }));
     fireEvent.click(
       within(screen.getByRole("dialog", { name: "添加资料" })).getByRole(
@@ -1944,12 +1994,14 @@ describe("上下文清单 · 资料条目为什么在这里", () => {
 describe("上下文清单 · 页边说明", () => {
   it("① 顶部说明只讲清单是怎么来的", () => {
     openWrite();
+    openNextRound();
     expect(screen.getByText("基于当前选区自动计算")).toBeInTheDocument();
     expect(document.body.textContent).not.toContain("随光标变");
   });
 
   it("③ ✎ 按上有字，没说明时是「添加」，有说明时是「编辑」", () => {
     openWrite();
+    openNextRound();
     expect(
       within(row("北衙")).getByRole("button", { name: "为 北衙 添加说明文本" }),
     ).toHaveTextContent("添加说明文本");
@@ -1970,6 +2022,7 @@ describe("上下文清单 · 页边说明", () => {
 
   it("④ 换版本改叫选取时间节点", () => {
     openWrite();
+    openNextRound();
     expect(
       within(row("沈砚")).getByRole("button", { name: "为 沈砚 选取时间节点" }),
     ).toHaveTextContent("选取时间节点");
@@ -1978,6 +2031,7 @@ describe("上下文清单 · 页边说明", () => {
 
   it("⑪ 底部那条「当前故事时间来源」已经整条删掉", () => {
     openWrite();
+    openNextRound();
     expect(document.body.textContent).not.toContain("当前故事时间来源");
     // 那枚时间标签不在这一条的范围里，仍然照旧——只是它 2026-09-09 从页边搬去了正文
     // 抬头，所以这里不再往侧栏里找。在哪一格由「摆在历史那一列里」那一条钉。
@@ -2000,6 +2054,7 @@ describe("上下文清单 · 稀疏覆盖", () => {
 
   it("keeps an edited entry while the untouched ones follow the caret", () => {
     openWrite();
+    openNextRound();
     expect(badgeOf("沈砚")).toBe("◷ 初始+青绫抵司");
     expect(badgeOf("青绫纸")).toBe("◷ 初始+青绫抵司");
 
@@ -2019,6 +2074,7 @@ describe("上下文清单 · 稀疏覆盖", () => {
 
   it("keeps a tick the same way", async () => {
     const calls = openWriteWithAgent();
+    openNextRound();
     fireEvent.click(screen.getByLabelText("选中 北衙"));
     expect(screen.getByLabelText("选中 北衙")).not.toBeChecked();
 
@@ -2029,6 +2085,7 @@ describe("上下文清单 · 稀疏覆盖", () => {
 
   it("puts one entry's version back with ⟲", () => {
     openWrite();
+    openNextRound();
     reVersion("沈砚", /^选择 初始/);
     expect(
       screen.queryByRole("button", { name: "把 青绫纸 的版本退回默认" }),
@@ -2040,6 +2097,7 @@ describe("上下文清单 · 稀疏覆盖", () => {
 
   it("resets everything from the top", () => {
     openWrite();
+    openNextRound();
     reVersion("沈砚", /^选择 初始/);
     fireEvent.click(screen.getByLabelText("选中 北衙"));
     expect(screen.getByText("已手动改动 2 处")).toBeInTheDocument();
@@ -2063,6 +2121,7 @@ describe("上下文清单 · 稀疏覆盖", () => {
    */
   it("「已手动改动 N 处」跟着换章走：数的是这一章清单上动过的行", () => {
     openWrite();
+    openNextRound();
     const node = "北衙旧案 · 2 核心诡计 · 青绫辨伪";
     fireEvent.click(screen.getByLabelText(`选中 ${node}`));
     expect(screen.getByText("已手动改动 1 处")).toBeInTheDocument();
@@ -2080,6 +2139,7 @@ describe("上下文清单 · 稀疏覆盖", () => {
 
   it("drops a hand-added entry on reset too", () => {
     openWrite();
+    openNextRound();
     goToChapter("入司");
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加设定" }));
     const picker = screen.getByRole("dialog", { name: "添加设定与关系" });
@@ -2099,6 +2159,7 @@ describe("上下文清单 · 稀疏覆盖", () => {
 describe("上下文清单 · 送出", () => {
   it("sends the sections in the order the panel lists them", async () => {
     const calls = openWriteWithAgent();
+    openNextRound();
     const text = await sentContextText(calls);
     const order = [
       "【正在写的位置】",
@@ -2114,6 +2175,7 @@ describe("上下文清单 · 送出", () => {
 
   it("sends the cards in the order the panel lists them", async () => {
     const calls = openWriteWithAgent();
+    openNextRound();
     const text = await sentContextText(calls);
     // 卡名也会出现在别的卡的描述里（沈砚那一版就提到青绫纸），所以按行首对齐。
     // 行首现在是这张卡的域内 id，先把 `<id> · ` 削掉再对齐——问的还是同一个顺序。
@@ -2135,6 +2197,7 @@ describe("上下文清单 · 送出", () => {
 
   it("names no time point on a single-version card, and both on a pair", async () => {
     const calls = openWriteWithAgent();
+    openNextRound();
     goToChapter("认纸");
     const text = await sentContextText(calls);
 
@@ -2146,6 +2209,7 @@ describe("上下文清单 · 送出", () => {
 
   it("leaves out anything unticked", async () => {
     const calls = openWriteWithAgent();
+    openNextRound();
     expect(await sentContextText(calls)).toContain("南衙下属，掌夜巡与火盗");
 
     fireEvent.click(screen.getByLabelText("选中 巡夜司"));
@@ -2163,6 +2227,7 @@ describe("上下文清单 · 送出", () => {
    */
   it("sends 卷纲 in the 安排 block, never inside 正文, and drops it when unticked", async () => {
     const calls = openWriteWithAgent();
+    openNextRound();
     const text = await sentContextText(calls);
     const body = work.volumes[0].outline.split("\n")[0];
 
@@ -2180,6 +2245,7 @@ describe("上下文清单 · 送出", () => {
 describe("上下文清单 · 版本标签", () => {
   it("jumps to that card at that moment on the world page", () => {
     openWrite();
+    openNextRound();
     goToChapter("认纸");
     fireEvent.click(screen.getByRole("button", { name: "沈砚 · ◷ 青绫抵司" }));
 
@@ -2692,6 +2758,16 @@ function enterDirectory() {
   fireEvent.click(
     within(screen.getByRole("complementary", { name: "统一侧边栏" })).getByRole("button", { name: "历史" }),
   );
+}
+
+/**
+ * 把「下一轮」卡摊开（B8-4，D64）：原来侧栏里那一段「正在参考」收进了正在说的那一条最后这张卡，默认收着。已经摊开就
+ * 不动；换页之后协作那一格是新挂的、卡又收着，所以用到清单那一格的地方每次都先叫一声。
+ */
+function openNextRound() {
+  const card = screen.getByRole("region", { name: "下一轮会带上" });
+  const toggle = within(card).getByRole("button", { name: /^下一轮会带上/ });
+  if (toggle.getAttribute("aria-expanded") === "false") fireEvent.click(toggle);
 }
 
 /**
@@ -3530,13 +3606,20 @@ describe("协作与正在参考 · 三个页面都挂", () => {
     return pane.compareDocumentPosition(header) & Node.DOCUMENT_POSITION_FOLLOWING ? "above" : "below";
   };
 
-  it("三个页面的侧边栏上都是协作那一格加「正在参考」一段，上下次序一样，摆的是同一条提议", async () => {
+  /** 「下一轮」卡在协作那一格正在说的那一条里（B8-4，D64）。 */
+  const nextRoundInLivePane = () => {
+    const aside = screen.getByRole("complementary", { name: "统一侧边栏" });
+    const pane = aside.querySelector('[data-collab-view="live"]');
+    return pane !== null && pane.querySelector("[data-next-round]") !== null;
+  };
+
+  it("三个页面的侧边栏上都是协作那一格、里面都有「下一轮」卡，摆的是同一条提议", async () => {
     stubChangeList([changeItem()]);
     openWrite();
     await screen.findByRole("button", { name: "这一段可以照原样替换" });
-    // B8-3（D63）：协作那一格没有标题条，段落只剩「正在参考」，协作在它上面。
-    expect(sectionTitles(/^(协作|正在参考)$/)).toEqual(["正在参考"]);
-    expect(collabPaneOrder("正在参考")).toBe("above");
+    // B8-3（D63）：协作那一格没有标题条；B8-4（D64）：「正在参考」收进了「下一轮」卡。
+    expect(sectionTitles(/^(协作|正在参考)$/)).toEqual([]);
+    expect(nextRoundInLivePane()).toBe(true);
     expect(listSectionHeader()).toEqual([]);
 
     /*
@@ -3547,19 +3630,19 @@ describe("协作与正在参考 · 三个页面都挂", () => {
      * 页上出现的是第三章那一条，跟创作页上那一条逐字同一句。
      */
     goToSurface("故事计划");
-    // 「视图」那一段随版图切换搬上顶栏一起撤了，计划页这一栏现在只剩协作那一格和「正在参考」。
-    expect(sectionTitles(/^(协作|正在参考)$/)).toEqual(["正在参考"]);
-    expect(collabPaneOrder("正在参考")).toBe("above");
+    // 「视图」那一段随版图切换搬上顶栏一起撤了，计划页这一栏现在只剩协作那一格。
+    expect(sectionTitles(/^(协作|正在参考)$/)).toEqual([]);
+    expect(nextRoundInLivePane()).toBe(true);
     expect(listSectionHeader()).toEqual([]);
     expect(
       await screen.findByRole("button", { name: "这一段可以照原样替换" }),
     ).toBeInTheDocument();
 
     goToSurface("世界观");
-    // D70：世界观页自己那几段照旧在上面、照旧能折，协作那一格在它们下面，「正在参考」再下面。
-    expect(sectionTitles(/^(条目|关系|协作|正在参考)$/)).toEqual(["条目", "关系", "正在参考"]);
+    // D70：世界观页自己那几段照旧在上面、照旧能折，协作那一格在它们下面。
+    expect(sectionTitles(/^(条目|关系|协作|正在参考)$/)).toEqual(["条目", "关系"]);
     expect(collabPaneOrder("关系")).toBe("below");
-    expect(collabPaneOrder("正在参考")).toBe("above");
+    expect(nextRoundInLivePane()).toBe(true);
     expect(listSectionHeader()).toEqual([]);
     expect(
       await screen.findByRole("button", { name: "这一段可以照原样替换" }),
@@ -4193,6 +4276,7 @@ describe("上下文清单 · 计划行上的「第 N / M 处」", () => {
 
   it("三处里的第二处，行上写着 第 2 / 3 处", () => {
     openWith(threePlaces);
+    openNextRound();
 
     // 光标停在第三章整章上，盖住它的是第二处（r2）。第一处是章里的节拍，
     // 第三处在第六章。
@@ -4203,6 +4287,7 @@ describe("上下文清单 · 计划行上的「第 N / M 处」", () => {
 
   it("光标落在本章某个节拍上时，那一行报的是节拍那一处的序号", () => {
     openWith(threePlaces);
+    openNextRound();
     goToBeat("雨停");
 
     // 同一个节点、同一章，只是光标从章挪到了章里的节拍：盖住这一点的换成了
@@ -4250,6 +4335,7 @@ describe("上下文清单 · 计划行上的「第 N / M 处」", () => {
 
   it("上级安排那一行不带处号", () => {
     openWith(chained);
+    openNextRound();
 
     // 下面那条真的落在这一章，报第一处；上面那条一处都不落在这一章，
     // `refOrdinalAt` 交回 null——那不是「第 0 处」，是没有这一处可说。
@@ -4278,6 +4364,7 @@ describe("上下文清单 · 计划行上的「第 N / M 处」", () => {
 
   it("只有一处对应的节点，那一行上不出现「处」字", () => {
     openWith(onePlace);
+    openNextRound();
 
     // 「第 1 / 1 处」没有别的处可以拿来比，不回答任何问题，所以不印。
     const solo = row("主线 · 1 只落在一个地方的安排");
@@ -4290,6 +4377,7 @@ describe("上下文清单 · 计划行上的「第 N / M 处」", () => {
   it("序号不进发给模型的那一份", async () => {
     const calls = stubChangeList([]);
     openWith(threePlaces);
+    openNextRound();
 
     // 屏幕上有，送出的清单里没有：这个序号是给作者看的，不是给模型的。
     expect(
@@ -4302,6 +4390,7 @@ describe("上下文清单 · 计划行上的「第 N / M 处」", () => {
 
   it("序号不进跳回计划页那颗按钮的名字", () => {
     openWith(threePlaces);
+    openNextRound();
 
     // 按钮名字保持「去计划页查看 ${entry.title}」原样——序号是另起的一个元素。
     expect(
@@ -4745,5 +4834,72 @@ describe("底栏引用条：印的就是这一轮送出去的那一段", () => {
     // × 在这一页也管用：正文不在屏幕上，清的是会话上那一份。
     fireEvent.click(within(quoteBar() as HTMLElement).getByRole("button", { name: "取消引用" }));
     expect(quoteBar()).toBeNull();
+  });
+});
+
+/**
+ * 「下一轮」卡（B8-4，`design.md` §13.4、D64）。作者 2026-09-15 第 4 条：「正在参考部分在协作时可以重新设计，嵌入到现在的
+ * 协作流程中。」原来侧栏里那一段收进了正在说的那一条最后这张卡：默认收着，一行「下一轮会带上 · N 项」；摊开就是原来那一格。
+ * 「只在正在说的那一条里」「收起回位（D59）」两条在 `collab-history.test.tsx`（那边有目录和只读那一条的桩）。
+ */
+describe("「下一轮」卡（B8-4）", () => {
+  const card = () => screen.getByRole("region", { name: "下一轮会带上" });
+  const toggle = () => within(card()).getByRole("button", { name: /^下一轮会带上/ });
+  const count = () => {
+    const match = /^下一轮会带上 · (\d+) 项/.exec(toggle().textContent ?? "");
+    if (match === null) throw new Error(`卡上那一行不是「下一轮会带上 · N 项」：${toggle().textContent}`);
+    return Number(match[1]);
+  };
+
+  it("默认收着：一行「下一轮会带上 · N 项」，清单那一格不在；摊开就是原来「正在参考」那一格，收起又没了", () => {
+    openWrite();
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    expect(count()).toBeGreaterThan(0);
+    expect(within(card()).queryByText("基于当前选区自动计算")).toBeNull();
+    expect(screen.queryByRole("region", { name: "关联正文" })).toBeNull();
+
+    fireEvent.click(toggle());
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+    expect(within(card()).getByText("基于当前选区自动计算")).toBeInTheDocument();
+    expect(within(card()).getByRole("region", { name: "关联正文" })).toBeInTheDocument();
+
+    fireEvent.click(toggle());
+    expect(within(card()).queryByText("基于当前选区自动计算")).toBeNull();
+  });
+
+  it("勾掉一行，N 当场少一；摊开着换一章，卡不收回去", () => {
+    openWrite();
+    openNextRound();
+    const before = count();
+    const box = within(card())
+      .getAllByRole("checkbox")
+      .find((item) => (item as HTMLInputElement).checked && !(item as HTMLInputElement).disabled);
+    if (box === undefined) throw new Error("清单里没有一行勾着、勾得动的");
+    fireEvent.click(box);
+    expect(count()).toBe(before - 1);
+
+    goToChapter("青绫纸");
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("有选区时，收着那一行下面写「选区：章名「前几个字…」」", () => {
+    stubChangeList([]);
+    const session = openWriteWithSession();
+    act(() => {
+      session().setSelection({ from: 24, to: 38, text: "外面仿得再像，浆色也对不上。", paragraphIndex: 0 });
+    });
+    expect(within(card()).getByText(/^选区：.*「外面仿得再像，浆…」$/)).toBeInTheDocument();
+  });
+
+  it("N 的算法：勾着、而且此刻用得上的才算（原来「正在参考」角标那一个）", () => {
+    // 界面上今天造不出「勾着但此刻用不上」的一行（`ContextEntry.available` 头上：今天没有一条是 false），所以直接问算法。
+    const entry = (included: boolean, available: boolean) => ({ included, available });
+    const list = {
+      sections: [
+        { entries: [entry(true, true), entry(true, false), entry(false, true)] },
+        { entries: [entry(true, true)] },
+      ],
+    } as unknown as Parameters<typeof sendableCount>[0];
+    expect(sendableCount(list)).toBe(2);
   });
 });

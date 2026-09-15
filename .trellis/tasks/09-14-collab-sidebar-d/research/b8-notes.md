@@ -78,3 +78,25 @@
     - 基线 198 条全过；
     - 14 个变异全红（`mut-b8-3.log`）。`bottom-no-thread-wait` 在改名之后锚点对不上，单独补跑了一次（`mut-b8-3b.log`）。
 - 全量 verify：102 个测试文件、2790 条全过，build 通过（`scratchpad/b8-3-verify2.log`）。
+
+## B8-4：「正在参考」收进「下一轮」卡（D64）
+
+- 三页侧栏里单独那一段「正在参考」撤了，`UnifiedSidebar` 的 `footer` 删了。
+- `NextRoundCard`（`VariantAWrite.tsx`）：
+  - 默认收着，一行「下一轮会带上 · N 项」；有选区时再一行「选区：章名「前几个字…」」；
+  - 摊开就是原来的 `ContextPanel`，能改的照旧能改，发出去的仍是这一份；
+  - N 沿用原角标的算法（勾着、而且此刻用得上），抽成 `sendableCount`；
+  - 收起走 D59。
+- **放在哪（计划里写的是「看依赖定」）：** 挂在 `CollabPane` 正在说的那一条的滚动区里、对话后面，不挂进 `CollabThread`。
+  - 第一版挂在 `CollabThread` 里。那一格按 `threadId` 换 key，换一章卡就自己收回去；
+  - 那一格还要等认出是哪一条，停用时对话那一片也不挂，这时候卡也就跟着不在。
+  - 挂在协作那一格上：换章不收，开页就在，看目录或只读那一条时照样跟着藏起来，导航条也不算它。
+- **测试：**
+  - 用到清单那一格的地方先把卡摊开：`section()` / `row()` 里自动摊开，另外在各组开页的地方补一句，还有 margin-panel 的 `checkedTitles()`、chapter-delete、volumes；
+  - 「五区」「五颗都在」两条按 region 数，要把卡自己那个 region 筛掉；
+  - 新的测试有：默认收着、摊开、收起；勾掉一行 N 少一；换章不收回去；选区那一行；N 的算法；只在正在说的那一条里；收起回位。
+- **变异**（`scratchpad/mut-b8-4.log`、`mut-b8-4b.log`）：全红。
+  - `card-in-directory` 第一版把卡整个挪走了，67 条测试是因为卡不在才红的，问不出「目录里多了一张」；
+  - 换成窄版 `card-also-in-history`：正在说的那一条里的卡照旧在，目录那一片再多画一张。这回只红「目录、只读那一条里都没有它」那一条。
+  - 「N 把此刻用不上的也算上」从界面上咬不到：`ContextEntry.available` 头上写着今天没有一条是 `false`。所以直接对 `sendableCount` 写单测，是那一条单测红的。
+- 全量 verify：102 个测试文件、2796 条全过，build 通过（`scratchpad/b8-4-verify.log`）。之后只改了三处注释里的旧名字，类型检查照旧是 0 个错。

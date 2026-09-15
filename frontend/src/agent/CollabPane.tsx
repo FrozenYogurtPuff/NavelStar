@@ -59,6 +59,7 @@ export function CollabPane({
   liveRoundCount,
   liveThreadId,
   landing,
+  nextRound,
 }: {
   view: PaneView;
   /** 正在说的那一条钉在哪一章（抬头那一行小字）；认不出就 `null`。 */
@@ -78,6 +79,14 @@ export function CollabPane({
   /** 手上的轮数（`liveRoundCount`）是哪一条报的；还没报过是 `null`。 */
   liveThreadId: string | null;
   landing: LiveLanding | null;
+  /**
+   * 正在说的那一条最后那张「下一轮」卡（B8-4，D64）：排在对话后面、同一个滚动区里，跟着正在说的那一条藏（目录、只读那一条
+   * 里没有它），不进导航条（导航条只数 `CollabThread` 里的轮次）。
+   *
+   * 挂在这一格上、不挂进 `CollabThread`：那一格按 `threadId` 重挂，还要等认出是哪一条、停用时对话那一片干脆不挂——卡要是
+   * 跟着它，换章时会自己收回去、开页那一刻还不在。
+   */
+  nextRound?: ReactNode;
 }) {
   const outerSlot = useComposerSlot();
   const [paneSlot, setPaneSlot] = useState<HTMLElement | null>(null);
@@ -173,6 +182,7 @@ export function CollabPane({
           <ComposerSlotProvider slot={outerSlot ?? paneSlot} floating={outerSlot !== null}>
             {live}
           </ComposerSlotProvider>
+          {nextRound !== undefined && <div className="mt-3">{nextRound}</div>}
         </div>
       </div>
       {!isLive && <div className="flex min-h-0 flex-1 flex-col">{history}</div>}

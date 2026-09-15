@@ -1268,3 +1268,54 @@ describe("进出落点（§13.2）", () => {
     expectLive();
   });
 });
+
+/**
+ * 「下一轮」卡（B8-4，`design.md` §13.4、D64）只在正在说的那一条里；收起走 D59。卡的其余几件在 `VariantAWrite.test.tsx`
+ * 「「下一轮」卡（B8-4）」那一组。
+ */
+describe("「下一轮」卡只在正在说的那一条里（B8-4）", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("目录、只读那一条里都没有它", async () => {
+    stubBackend();
+    openWrite();
+    goToChapter("青绫纸");
+    await waitFor(() => expect(composer()).toBeInTheDocument());
+    expect(within(live()).getByRole("region", { name: "下一轮会带上" })).toBeVisible();
+
+    await openHistory();
+    expect(within(sidebar()).queryByRole("region", { name: "下一轮会带上" })).toBeNull();
+
+    fireEvent.click(row(/入司这一场再紧一点/));
+    await waitFor(() => expect(within(readOnly()).getByText("把点卯那两句并了。")).toBeInTheDocument());
+    expect(within(sidebar()).queryByRole("region", { name: "下一轮会带上" })).toBeNull();
+    expect(readOnly().querySelector("[data-next-round]")).toBeNull();
+  });
+
+  it("摊开着往下读过了头再收起：卡顶端放回可视区顶端下方 10px（D59）", async () => {
+    stubBackend();
+    openWrite();
+    goToChapter("青绫纸");
+    await waitFor(() => expect(composer()).toBeInTheDocument());
+    const pane = live();
+    // jsdom 不认 Tailwind 的类名，`scrollPaneOf` 按算出来的 overflow 找滚动区。
+    pane.style.overflowY = "auto";
+    const card = within(pane).getByRole("region", { name: "下一轮会带上" });
+    const toggle = within(card).getByRole("button", { name: /^下一轮会带上/ });
+    fireEvent.click(toggle);
+    // 摊开之后往下读：卡顶端在内容里 200，滚到 900，卡顶端已经在可视区上面 700。
+    pane.scrollTop = 900;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const top = this === card ? 200 - pane.scrollTop : 0;
+      return { top, bottom: top, left: 0, right: 0, width: 0, height: 0, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
+    });
+
+    fireEvent.click(toggle);
+
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    // 900 −（0 + 10 −（−700））= 190：卡顶端落在可视区顶端下方 10px。
+    expect(pane.scrollTop).toBe(190);
+  });
+});

@@ -459,6 +459,8 @@ describe("故事计划 · 大纲 · 章那一行的字数", () => {
 });
 
 describe("上下文清单 · ＋ 添加大纲", () => {
+  /** 上下文清单在「下一轮」卡里，默认收着（B8-4，D64）。 */
+  const openNextRound = () => fireEvent.click(screen.getByRole("button", { name: /^下一轮会带上/ }));
   const openPicker = () => {
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加大纲" }));
     return screen.getByRole("dialog", { name: "添加卷纲与章纲" });
@@ -466,6 +468,7 @@ describe("上下文清单 · ＋ 添加大纲", () => {
 
   it("卷和章都能选，各自带上写了多少的小字", () => {
     openWrite();
+    openNextRound();
     const picker = openPicker();
 
     const volume = within(picker).getByRole("button", {
@@ -489,6 +492,7 @@ describe("上下文清单 · ＋ 添加大纲", () => {
    */
   it("加进去的那一条出现在清单里", () => {
     openWrite();
+    openNextRound();
     // 挑一条不会被自动带出来的：自动那两条是当前章和当前章所属的卷。
     expect(
       screen.queryByRole("group", { name: "章纲 · 第5章 火班" }),
@@ -504,6 +508,7 @@ describe("上下文清单 · ＋ 添加大纲", () => {
 
   it("已经在清单里的那一条，选择器里选不动", () => {
     openWrite();
+    openNextRound();
     fireEvent.click(
       within(openPicker()).getByRole("button", { name: "选择 第5章 火班" }),
     );

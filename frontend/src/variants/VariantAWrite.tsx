@@ -70,6 +70,7 @@ import {
   TinyButton,
 } from "../ui";
 import { CollabThread, type PendingAsk } from "../agent/CollabThread";
+import { useFoldAnchor } from "../agent/foldAnchor";
 import { ComposerSlotProvider } from "../agent/composerSlot";
 import { NameDialog } from "../NameDialog";
 import { CollabHistory, type DirectoryMemory, type HistoryGroupBy } from "../agent/CollabHistory";
@@ -1390,8 +1391,9 @@ function CurrentStoryTimePicker({
  *
  * **段落本身已经不住在这里了。** 作者 2026-09-09：「现在三个页面上共享页边协作的
  * 内容，协作清单都撤掉」，追问「『正在参考』跟着一起过去吗」答「跟着一起过去」。
- * 所以「协作」和「正在参考」变成 `collabSection()` / `contextSection()` 两个不收
- * props 的段落，三个页面各排一份；这一层只剩下这一屏独有的那一件事：抬头（~~预览横幅
+ * 所以「协作」和「正在参考」变成 ~~`collabSection()` / `contextSection()` 两个不收
+ * props 的段落~~ 三个页面共用的一格（B8-3 起是没有标题条的 `CollabBody`；B8-4 起「正在参考」收进了它里面的
+ * 「下一轮」卡），三个页面各排一份；这一层只剩下这一屏独有的那一件事：抬头（~~预览横幅
  * 加当前故事时间~~，当前故事时间 2026-09-09 又搬回正文抬头去了，只剩预览横幅），外加
  * 把「协作」点名摊开的那条指令（`useCollabReveal`，只这一栏
  * 有，理由写在它头上）。中间原来那一段「变更清单」整格撤了，去处见 `ChangeListTab`
@@ -1436,7 +1438,6 @@ function WriteSidebar({ dimmed }: { dimmed: boolean }) {
       sections={[]}
       // 作者 2026-09-15 第 4 条：「将协作作为侧边栏唯一的section」（D63）。「正在参考」B8-4 之前暂时挂在它下面。
       pane={<CollabBody />}
-      footer={[contextSection()]}
     />
   );
 }
@@ -1684,6 +1685,7 @@ function CollabTab({
       liveRoundCount={conversation.roundCount}
       liveThreadId={conversation.threadId}
       landing={landing}
+      nextRound={<NextRoundCard list={list} />}
       history={
         view.kind === "live" ? null : (
         <CollabHistory
@@ -2431,40 +2433,90 @@ export function CollabBody() {
   );
 }
 
-export function contextSection(): SidebarSection {
-  return {
-    id: "write-context",
-    title: "正在参考",
-    badge: <ContextBadge />,
-    hint: "本轮实际会发出去的材料：计划、设定与关系。",
-    body: <ContextBody />,
-  };
+/**
+ * 「下一轮」卡（B8-4，`design.md` §13.4、D64）——~~侧栏里单独一段「正在参考」（`contextSection`）~~。
+ *
+ * 作者 2026-09-15 第 4 条：「正在参考部分在协作时可以重新设计，嵌入到现在的协作流程中。」发之前在正在说的那一条最后看
+ * 「下一轮带什么」，发之后在那一轮「过程」的第 1 步看「带了什么」（D61）——同一条流水。
+ *
+ * - 收着（默认）：一行「下一轮会带上 · N 项」；有选区再一行「选区：章名「前几个字…」」。
+ * - 摊开：就是原来「正在参考」那一格（`ContextPanel` 原样），能改的照旧能改；发出去的仍然就是这一份（`CollabTab` 头上
+ *   「作者确认的就是送出的」那一段照旧）。
+ * - 收起走 D59（`useFoldAnchor`）：卡顶端要是已经滚到可视区上面，放回可视区顶端下方 10px。
+ * - 只挂在正在说的那一条里（`CollabPane` 的 `nextRound`，排在对话后面）：目录、只读那一条里没有；不进导航条。换章不收回去
+ *   （卡挂在协作这一格上，不跟着按 `threadId` 重挂的 `CollabThread` 走）。
+ */
+function NextRoundCard({ list }: { list: ContextList }) {
+  const [open, setOpen] = useState(false);
+  const fold = useFoldAnchor<HTMLElement>(open);
+  const count = sendableCount(list);
+  const selection = selectionOf(list);
+  return (
+    <section
+      ref={fold.ref}
+      data-fold-block
+      data-next-round
+      aria-label="下一轮会带上"
+      className="rounded-xl border border-[#e4d9cb] bg-[#fbf8f3]"
+    >
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => {
+          if (open) fold.willCollapse();
+          setOpen(!open);
+        }}
+        className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left transition hover:bg-white/70"
+      >
+        <span className="min-w-0 flex-1 text-[12px] font-medium text-[#5b5047]">下一轮会带上 · {count} 项</span>
+        <span
+          aria-hidden="true"
+          className={`text-[11px] text-[#a79b8d] transition-transform ${open ? "rotate-90" : ""}`}
+        >
+          ▶
+        </span>
+      </button>
+      {!open && selection !== null && (
+        <p className="-mt-1 truncate px-3 pb-2 text-[11px] leading-4 text-[#8c7860]">
+          选区：{selection.where}「{clip(selection.text)}」
+        </p>
+      )}
+      {open && (
+        <div className="border-t border-[#ece3d8] px-3 pb-3 pt-3">
+          <ContextPanel list={list} />
+        </div>
+      )}
+    </section>
+  );
 }
 
 /**
- * 角标上那个数：本轮**真的会发出去**的条目数。
+ * 下一轮**真的会发出去**的条目数——原来「正在参考」角标上那个数，算法照搬。
  *
  * `included` 和 `available` 要一起看——作者勾着、但这一刻还没出现（时间点在「此刻」
- * 之后）的那些条目不算数，因为它们发不出去。这段算法原来长在创作页的侧栏里，随这两
- * 段一起搬进来了：留在那边就得往下传，那就又长出一条只有创作页才有的线。
+ * 之后）的那些条目不算数，因为它们发不出去。
  */
-function ContextBadge() {
-  const session = useSession();
-  const list = useContextList(session.selection);
-  const included = list.sections.reduce(
-    (sum, section) =>
-      sum +
-      section.entries.filter((entry) => entry.included && entry.available)
-        .length,
+export function sendableCount(list: ContextList): number {
+  return list.sections.reduce(
+    (sum, section) => sum + section.entries.filter((entry) => entry.included && entry.available).length,
     0,
   );
-  return <>{included}</>;
 }
 
-function ContextBody() {
-  const session = useSession();
-  const list = useContextList(session.selection);
-  return <ContextPanel list={list} />;
+/** 清单里「当前选区」那一格（同 `selectionQuote` 读的那一格）；没有、或者是空的，就是 `null`。 */
+function selectionOf(list: ContextList): { where: string; text: string } | null {
+  for (const section of list.sections) {
+    for (const entry of section.entries) {
+      if (entry.detail.kind === "selection" && entry.detail.text.trim() !== "") return entry.detail;
+    }
+  }
+  return null;
+}
+
+/** 收着那一行只露前几个字。 */
+function clip(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > 8 ? `${flat.slice(0, 8)}…` : flat;
 }
 
 /**

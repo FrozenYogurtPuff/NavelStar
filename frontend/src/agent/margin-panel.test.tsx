@@ -122,7 +122,7 @@ function shownContextList(): string {
 }
 
 /**
- * 「正在参考」那一段里此刻勾着的行的标题，按屏幕上的顺序。
+ * 「下一轮」卡（原来的「正在参考」，B8-4）里此刻勾着的行的标题，按屏幕上的顺序。卡默认收着，先摊开。
  *
  * **关系那些行取不出来，所以不取。** 面板上写的是 `沈砚 →怀疑→ 程录事`，送出的原文
  * 里写的是 `沈砚对程录事（怀疑）`——同一条关系的两种写法，本来就不是同一串字。拿面板
@@ -130,6 +130,8 @@ function shownContextList(): string {
  * 收不带箭头的那些行；关系接得对不对由别处问（下面那四个查表各有自己的用例）。
  */
 function checkedTitles(): string[] {
+  const toggle = screen.getByRole("button", { name: /^下一轮会带上/ });
+  if (toggle.getAttribute("aria-expanded") === "false") fireEvent.click(toggle);
   return screen
     .getAllByRole("group")
     .filter((row) => {

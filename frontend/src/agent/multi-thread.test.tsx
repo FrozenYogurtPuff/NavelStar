@@ -528,17 +528,20 @@ describe("离开正在说的那一条时它也在（B8-3）", () => {
     await waitFor(() => expect(within(live()).getByText("前半句，后半句。")).toBeVisible());
   });
 
-  it("「正在参考」折起来照旧卸掉", async () => {
+  it("「下一轮」卡跟着正在说的那一条：进目录就看不见，点「当前」回来还在（B8-4）", async () => {
     stubBackend();
     openWrite();
     goToChapter("青绫纸");
     await waitFor(() => expect(composer()).toBeInTheDocument());
+    // ~~「正在参考」折起来照旧卸掉~~——B8-4 起侧栏里没有「正在参考」那一段了（D64），它是正在说的那一条最后那张卡。
+    expect(within(sidebar()).queryByRole("button", { name: /^正在参考/ })).toBeNull();
+    const card = within(live()).getByRole("region", { name: "下一轮会带上" });
 
-    const contextHeader = within(sidebar()).getByRole("button", { name: /^正在参考/ });
-    fireEvent.click(contextHeader);
-    expect(contextHeader).toHaveAttribute("aria-expanded", "false");
-    // 身体整个不在：标题条后面什么都没有。
-    expect(contextHeader.nextElementSibling).toBeNull();
+    fireEvent.click(within(sidebar()).getByRole("button", { name: "历史" }));
+    expect(card).not.toBeVisible();
+
+    fireEvent.click(await waitFor(() => currentRow()));
+    expect(card).toBeVisible();
   });
 });
 
