@@ -243,3 +243,27 @@ def test_a_gap_in_the_migration_table_is_reported(tmp_path: Path, monkeypatch) -
     monkeypatch.setattr("backend.storage.MIGRATIONS", {})
     with pytest.raises(PackageError, match="missing migration"):
         load_work(package)
+
+
+def test_writing_rules_migrate_and_round_trip(tmp_path: Path) -> None:
+    from backend.storage import create_package
+    package = tmp_path / "rules.navelstar"
+    create_package(package, {"title": "规则书", "concepts": [], "relations": []})
+    assert load_work(package)["writingRules"] == []
+    with connect(package) as conn:
+        conn.execute("INSERT INTO writing_rule VALUES(?,?,?,?,?,?)", ("wr1", "保持克制", 1, "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z", None))
+        conn.commit()
+    assert load_work(package)["writingRules"] == [{"id":"wr1", "text":"保持克制", "enabled":True, "createdAt":"2026-01-01T00:00:00Z", "updatedAt":"2026-01-02T00:00:00Z", "sourceChangeItemId":None}]
+
+
+def test_old_package_migration_creates_empty_writing_rules_table(tmp_path: Path) -> None:
+    package = tmp_path / "old-rules.navelstar"
+    package.mkdir()
+    conn = sqlite3.connect(package / "work.sqlite3")
+    conn.execute("CREATE TABLE work (id INTEGER PRIMARY KEY CHECK(id=1), title TEXT NOT NULL, schema_version INTEGER NOT NULL)")
+    conn.execute("INSERT INTO work VALUES(1, '旧包', 6)")
+    conn.execute("CREATE TABLE schema_migration (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)")
+    for version in range(1, 7): conn.execute("INSERT INTO schema_migration VALUES (?, 'now')", (version,))
+    conn.commit(); conn.close()
+    with connect(package) as migrated:
+        assert migrated.execute("SELECT COUNT(*) FROM writing_rule").fetchone()[0] == 0

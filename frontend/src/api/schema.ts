@@ -2528,6 +2528,11 @@ export interface components {
             relations: components["schemas"]["Relation"][];
             /** Materials */
             materials: components["schemas"]["Material"][];
+            /**
+             * Writingrules
+             * @default []
+             */
+            writingRules: components["schemas"]["WritingRule"][];
             /** Revisions */
             revisions: components["schemas"]["Revision"][];
             /** Context */
@@ -2562,6 +2567,21 @@ export interface components {
             source: "env" | "settings" | "default";
             /** Exists */
             exists: boolean;
+        };
+        /** WritingRule */
+        WritingRule: {
+            /** Id */
+            id: string;
+            /** Text */
+            text: string;
+            /** Enabled */
+            enabled: boolean;
+            /** Createdat */
+            createdAt: string;
+            /** Updatedat */
+            updatedAt: string;
+            /** Sourcechangeitemid */
+            sourceChangeItemId?: string | null;
         };
     };
     responses: never;

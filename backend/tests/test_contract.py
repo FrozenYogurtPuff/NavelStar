@@ -15,7 +15,7 @@ from .conftest import work_keys_from_types_ts
 # `revision` rides along with every read (design 3.2) and is the one field the
 # aggregate carries beyond `types.ts`. See
 # `research/dto-vs-types-ts.md` for the deltas the front end owes this DTO.
-EXTRA_OVER_TYPES_TS = {"revision"}
+EXTRA_OVER_TYPES_TS = {"revision", "writingRules"}
 
 CHAPTER_FIELDS = {
     "id", "volumeId", "position", "title", "wordCount", "version",
@@ -348,7 +348,7 @@ def test_openapi_work_response_describes_the_work_model(seeded: Path) -> None:
     work_schema = schema["components"]["schemas"]["Work"]
     assert set(work_schema["properties"]) == {
         "title", "packageName", "revision", "volumes", "chapters", "timeNodes", "lines",
-        "nodes", "concepts", "relations", "materials", "revisions", "context", "candidates",
+        "nodes", "concepts", "relations", "materials", "writingRules", "revisions", "context", "candidates",
         "analysis", "thread",
     }
 

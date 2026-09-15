@@ -21,7 +21,7 @@ from urllib.parse import quote
 from .aggregate import aggregate_assembler
 from .text_metrics import manuscript_character_count
 
-CURRENT_SCHEMA_VERSION = 6
+CURRENT_SCHEMA_VERSION = 7
 PACKAGE_SUFFIX = ".navelstar"
 DB_FILENAME = "work.sqlite3"
 DERIVED_DIRNAME = "derived"
@@ -190,6 +190,20 @@ def _migration_6(conn: sqlite3.Connection) -> None:
     conn.execute("INSERT OR IGNORE INTO schema_migration(version, applied_at) VALUES (6, strftime('%Y-%m-%dT%H:%M:%fZ','now'))")
 
 
+def _migration_7(conn: sqlite3.Connection) -> None:
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS writing_rule (
+          id TEXT PRIMARY KEY,
+          text TEXT NOT NULL,
+          enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          source_change_item_id TEXT
+        )
+    """)
+    conn.execute("INSERT OR IGNORE INTO schema_migration(version, applied_at) VALUES (7, strftime('%Y-%m-%dT%H:%M:%fZ','now'))")
+
+
 def _migration_3(conn: sqlite3.Connection) -> None:
     volume_columns = {row[1] for row in conn.execute("PRAGMA table_info(volume)")}
     if "outline" not in volume_columns:
@@ -251,6 +265,7 @@ MIGRATIONS: dict[int, Migration] = {
     4: _migration_4,
     5: _migration_5,
     6: _migration_6,
+    7: _migration_7,
 }
 
 
@@ -820,6 +835,19 @@ def _load_materials(conn: sqlite3.Connection) -> dict[str, Any]:
     }
 
 
+def _load_writing_rules(conn: sqlite3.Connection) -> dict[str, Any]:
+    return {
+        "writingRules": [
+            {
+                "id": row["id"], "text": row["text"], "enabled": bool(row["enabled"]),
+                "createdAt": row["created_at"], "updatedAt": row["updated_at"],
+                "sourceChangeItemId": row["source_change_item_id"],
+            }
+            for row in _rows(conn, "writing_rule", "created_at, id")
+        ]
+    }
+
+
 def _load_unowned_sections(_: sqlite3.Connection) -> dict[str, Any]:
     """Aggregate fields this tree deliberately does not persist.
 
@@ -846,6 +874,7 @@ SECTION_LOADERS: tuple[Callable[[sqlite3.Connection], dict[str, Any]], ...] = (
     _load_lines,
     _load_plan_nodes,
     _load_materials,
+    _load_writing_rules,
     _load_unowned_sections,
 )
 

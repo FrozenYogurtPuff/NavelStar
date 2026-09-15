@@ -416,6 +416,15 @@ class CardExistenceImpact(ResponseModel):
     snapshots_outside_range: int = Field(description="Number of card snapshots that would become inactive outside the proposed existence range.")
 
 
+class WritingRule(ResponseModel):
+    id: str
+    text: str
+    enabled: bool
+    created_at: str
+    updated_at: str
+    source_change_item_id: str | None = None
+
+
 class Work(ResponseModel):
     title: str
     package_name: str
@@ -428,6 +437,7 @@ class Work(ResponseModel):
     concepts: list[Concept]
     relations: list[Relation]
     materials: list[Material]
+    writing_rules: list[WritingRule] = []
     revisions: list[Revision]
     context: list[ContextItem]
     candidates: list[CandidateVersion]
