@@ -9,7 +9,7 @@ import { SessionProvider } from "../session";
 import { storedThreadWithProposals } from "../test-setup";
 import type { Work } from "../types";
 import { VariantA } from "../variants/VariantA";
-import { CollabHistory, type HistoryGroupBy } from "./CollabHistory";
+import { CollabHistory, type DirectoryMemory, type HistoryGroupBy } from "./CollabHistory";
 import { ReadOnlyProposal } from "./ReadOnlyProposal";
 import type { ThreadFilter } from "./collabOutcome";
 
@@ -173,7 +173,7 @@ function goToChapter(shortTitle: string) {
   fireEvent.click(row);
 }
 
-/** 摊开协作历史，等目录读回来。 */
+/** 进目录（正在说的那一条左上「‹ 历史」，B8-3），等目录读回来。 */
 async function openHistory() {
   fireEvent.click(within(sidebar()).getByRole("button", { name: "历史" }));
   await waitFor(() =>
@@ -189,6 +189,27 @@ function row(pattern: RegExp) {
 /** 摊开的那一片只读区。它是唯一一个叫这个名字的 region。 */
 function readOnly() {
   return within(sidebar()).getByRole("region", { name: "只读的协作记录" });
+}
+
+/** 目录里标「当前」的那一行（`aria-current`）。点它回到正在说的那一条（B8-3，§13.2）。只在目录里找，正好一行。 */
+function currentRow() {
+  const found = sidebar().querySelectorAll<HTMLElement>('[data-collab-scroll="index"] button[aria-current="true"]');
+  if (found.length !== 1) throw new Error(`目录里标「当前」的应当正好一行，现在是 ${found.length} 行`);
+  return found[0];
+}
+
+/** 正在说的那一条的滚动区。抬头另算：抬头上也写着这一条的第一句（B8-3，同原型 D）。 */
+function live() {
+  const pane = sidebar().querySelector<HTMLElement>('[data-collab-scroll="live"]');
+  if (pane === null) throw new Error("正在说的那一条的滚动区不在");
+  return pane;
+}
+
+/** 眼前是正在说的那一条：目录、只读那一条都不在，它的滚动区看得见。 */
+function expectLive() {
+  expect(within(sidebar()).queryByRole("region", { name: "只读的协作记录" })).toBeNull();
+  expect(within(sidebar()).queryByRole("group", { name: "筛选" })).toBeNull();
+  expect(live()).toBeVisible();
 }
 
 /** 「发送」真的走得通那一条通道上的请求（探测那一发没有 body，不算）。 */
@@ -232,7 +253,7 @@ describe("协作历史", () => {
     expect(c5).toHaveAccessibleName(expect.stringContaining("0 轮"));
   });
 
-  it("当前这一章那条标着「当前」，点它是收起历史回到活的那一格", async () => {
+  it("当前这一章那条标着「当前」，点它是回到正在说的那一条", async () => {
     stubBackend();
     openWrite();
     goToChapter("青绫纸");
@@ -248,10 +269,11 @@ describe("协作历史", () => {
 
     const current = row(/青绫纸这一段的浆色对不上/);
     expect(current).toHaveAccessibleName(expect.stringContaining("当前"));
-    // 当前那条不摊开只读——同一条脉络当场两份，作者分不清哪份是真的。点它是收起历史。
+    expect(current).toBe(currentRow());
+    // 当前那条不进只读——同一条脉络当场两份，作者分不清哪份是真的。~~点它是收起历史~~ 点它是回到正在说的那一条
+    // （B8-3，§13.2）。
     fireEvent.click(current);
-    expect(within(sidebar()).queryByRole("region", { name: "只读的协作记录" })).toBeNull();
-    expect(within(sidebar()).getByRole("button", { name: "历史" })).toHaveAttribute("aria-expanded", "false");
+    expectLive();
     await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
   });
 
@@ -504,7 +526,7 @@ describe("历史卷宗（B5）：按章 / 按时间 / 三个筛选", () => {
     expect(within(sidebar()).getByRole("group", { name: "认不出钉在哪" })).toContainElement(row(/世界观这边问一句/));
   });
 
-  it("按时间：今天 / 昨天 / 更早，每行上面写在哪一章；切到按时间关掉历史，下次打开还是按时间", async () => {
+  it("按时间：今天 / 昨天 / 更早，每行上面写在哪一章；切到按时间、回到正在说的那一条，下次进目录还是按时间", async () => {
     stubBook();
     openWrite();
     await openHistory();
@@ -520,7 +542,7 @@ describe("历史卷宗（B5）：按章 / 按时间 / 三个筛选", () => {
       expect.stringContaining("已删除的章"),
     );
 
-    fireEvent.click(within(sidebar()).getByRole("button", { name: "历史" }));
+    fireEvent.click(currentRow());
     expect(within(sidebar()).queryByRole("group", { name: "今天" })).toBeNull();
     await openHistory();
     expect(byTime()).toHaveAttribute("aria-pressed", "true");
@@ -610,7 +632,7 @@ describe("只读卡 · 长改动「收回」回位（D59）", () => {
 });
 
 describe("历史里点进一条（B5，D20 / D21）", () => {
-  it("顶上「‹ 返回历史 · 章名 · 只读」、右边导航条；提议卡只读：状态 + 自己记下的前→后，没有一颗动作按钮", async () => {
+  it("顶上「‹ 历史 · 章名 · 只读」、右边导航条；提议卡只读：状态 + 自己记下的前→后，没有一颗动作按钮", async () => {
     stubBook();
     openWrite();
     await openHistory();
@@ -618,7 +640,7 @@ describe("历史里点进一条（B5，D20 / D21）", () => {
 
     await waitFor(() => expect(readOnly().querySelectorAll("[data-read-only-proposal]")).toHaveLength(2));
     const view = readOnly();
-    expect(within(view).getByRole("button", { name: "返回历史" })).toBeInTheDocument();
+    expect(within(view).getByRole("button", { name: "历史" })).toBeInTheDocument();
     expect(within(view).getByText("第3章 青绫纸")).toBeInTheDocument();
     expect(within(view).getByText("只读")).toBeInTheDocument();
     expect(within(view).getByRole("listbox", { name: "快速跳转" })).toBeInTheDocument();
@@ -643,22 +665,21 @@ describe("历史里点进一条（B5，D20 / D21）", () => {
     expect(within(view).queryByRole("button", { name: /^(应用|仍然应用|放弃|撤回)$/ })).toBeNull();
   });
 
-  it("「‹ 返回历史」回到目录；「返回当前」收起历史，回到活的那一格", async () => {
+  it("「‹ 历史」回到目录；「返回当前」回到正在说的那一条", async () => {
     stubBook();
     openWrite();
     await openHistory();
 
     fireEvent.click(row(/青绫纸这一段的浆色对不上/));
-    await waitFor(() => expect(within(readOnly()).getByRole("button", { name: "返回历史" })).toBeInTheDocument());
-    fireEvent.click(within(readOnly()).getByRole("button", { name: "返回历史" }));
+    await waitFor(() => expect(within(readOnly()).getByRole("button", { name: "历史" })).toBeInTheDocument());
+    fireEvent.click(within(readOnly()).getByRole("button", { name: "历史" }));
     expect(within(sidebar()).queryByRole("region", { name: "只读的协作记录" })).toBeNull();
     expect(row(/青绫纸这一段的浆色对不上/)).toBeVisible();
 
     fireEvent.click(row(/青绫纸这一段的浆色对不上/));
     await waitFor(() => expect(within(readOnly()).getByRole("button", { name: "返回当前" })).toBeInTheDocument());
     fireEvent.click(within(readOnly()).getByRole("button", { name: "返回当前" }));
-    expect(within(sidebar()).getByRole("button", { name: "历史" })).toHaveAttribute("aria-expanded", "false");
-    expect(within(sidebar()).queryByRole("region", { name: "只读的协作记录" })).toBeNull();
+    expectLive();
   });
 });
 
@@ -711,7 +732,7 @@ describe("只读那两份文件的 import（D21）", () => {
 });
 
 /**
- * 「按章显示的时候默认 scroll 到当前章为起始的位置」（作者）。jsdom 不排版：侧栏可视区顶在 0、高 300；按内容坐标，
+ * 「按章显示的时候默认 scroll 到当前章为起始的位置」（作者）。jsdom 不排版：目录的滚动区（B8-3 起它自己一个，D66）可视区顶在 0、高 300；按内容坐标，
  * 第一章那一组顶在 0，第三章那一组（当前章）顶在 200，目录内容到 350 为止——当前章下面不够一屏，不垫滚不到。
  */
 describe("按章打开：当前章组头贴在可视区顶端（B5）", () => {
@@ -724,10 +745,19 @@ describe("按章打开：当前章组头贴在可视区顶端（B5）", () => {
   function Harness() {
     const [groupBy, setGroupBy] = useState<HistoryGroupBy>("chapter");
     const [filter, setFilter] = useState<ThreadFilter | null>(null);
+    const [openId, setOpenId] = useState<string | null>(null);
+    const [memory, setMemory] = useState<DirectoryMemory | null>(null);
     const names: Record<string, string> = { c1: "第1章 入司", c3: "第3章 青绫纸" };
+    // B8-3：目录、只读那一条各自一个滚动区（D66）；在哪一种视图、目录滚到哪儿由上一层记（`CollabTab`），这里照它接。
     return (
-      <div data-testid="pane" style={{ overflowY: "auto" }}>
+      <div>
         <CollabHistory
+          openId={openId}
+          onOpen={setOpenId}
+          onBack={() => setOpenId(null)}
+          newThread={{ blocked: false, onNew: () => {} }}
+          directoryMemory={memory}
+          onDirectoryMemory={setMemory}
           currentThreadId="chapter:c1"
           currentChapterId="c3"
           chapterOrder={["c1", "c3"]}
@@ -748,10 +778,16 @@ describe("按章打开：当前章组头贴在可视区顶端（B5）", () => {
     );
   }
 
+  /** 目录自己的滚动区（D66）。从只读那一条退回来时目录是重挂的，所以每次现找。 */
+  const indexPane = () => document.querySelector<HTMLElement>('[data-collab-scroll="index"]');
+
   async function mountAnchored() {
     stubBook();
-    let pane: HTMLElement | null = null;
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(function (this: Element) {
+      return this instanceof HTMLElement && this.dataset.collabScroll === "index" ? 300 : 0;
+    });
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const pane = indexPane();
       const shift = pane?.scrollTop ?? 0;
       const group = this.dataset.chapterGroup;
       const box =
@@ -771,11 +807,10 @@ describe("按章打开：当前章组头贴在可视区顶端（B5）", () => {
         <Harness />
       </StrictMode>,
     );
-    pane = screen.getByTestId("pane");
-    Object.defineProperty(pane, "clientHeight", { configurable: true, value: 300 });
-    const mounted = pane;
     await waitFor(() => expect(screen.getByRole("group", { name: "第3章 青绫纸" })).toBeInTheDocument());
-    return mounted;
+    const pane = indexPane();
+    if (pane === null) throw new Error("目录的滚动区不在");
+    return pane;
   }
 
   it("当前章那一组的组头贴顶，前面的章还在上面；当前章下面不够一屏就垫够", async () => {
@@ -787,7 +822,7 @@ describe("按章打开：当前章组头贴在可视区顶端（B5）", () => {
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     // 200 + 300 − 350 = 150：垫上这么多，第三章那一组才滚得到顶。
-    const spacer = pane.firstElementChild?.lastElementChild as HTMLElement | null;
+    const spacer = pane.lastElementChild as HTMLElement | null;
     expect(spacer?.style.height).toBe("150px");
   });
 
@@ -800,12 +835,15 @@ describe("按章打开：当前章组头贴在可视区顶端（B5）", () => {
     fireEvent.click(screen.getByRole("button", { name: "按章" }));
     expect(pane.scrollTop).toBe(200);
 
-    // 作者往回翻到第一章，点开那边的一条，再退回来。
+    // 作者往回翻到第一章，点开那边的一条，再退回来。位置是滚的时候记下的（真浏览器里写 `scrollTop` 也会发滚动事件）。
     pane.scrollTop = 120;
+    fireEvent.scroll(pane);
     fireEvent.click(screen.getByRole("button", { name: /点卯那一段先放着/ }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "返回历史" })).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: "返回历史" }));
-    expect(pane.scrollTop).toBe(120);
+    await waitFor(() => expect(screen.getByRole("button", { name: "历史" })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "历史" }));
+    // 退回来的目录是重挂的一片（只读那一条换走了它），不是原来那个节点。
+    expect(indexPane()).not.toBe(pane);
+    expect(indexPane()?.scrollTop).toBe(120);
   });
 });
 
@@ -898,7 +936,7 @@ describe("协作底栏 · 摊开历史也还在", () => {
     expect(composer()).toHaveValue("");
   });
 
-  it("B：摊开历史时从底栏发出去——发给当前这一章，不是历史里点开的那一条；发出去那一下历史收起", async () => {
+  it("B：摊开历史时从底栏发出去——发给当前这一章，不是历史里点开的那一条；发出去那一下回到正在说的那一条", async () => {
     const sent = stubBackend();
     openWrite();
     goToChapter("青绫纸");
@@ -915,14 +953,10 @@ describe("协作底栏 · 摊开历史也还在", () => {
     expect(runs[0].headers["x-agent-thread-id"]).toBe("chapter:c3");
     expect(JSON.parse(runs[0].headers["x-agent-focus"])).toEqual({ id: "c3", kind: "chapter" });
     // ~~从底栏发出去不收起历史：作者说的就是「不与旁边的历史挂钩」。~~ 作者 2026-09-12：
-    // 「发了就自动收起历史」。发出去那一下历史收起，侧栏回到正在说的这一条，问的那句当场
-    // 看得见——而它发给的仍是上面断过的第三章，不是刚才点开的第一章。
-    expect(within(sidebar()).queryByRole("region", { name: "只读的协作记录" })).toBeNull();
-    expect(within(sidebar()).getByRole("button", { name: "历史" })).toHaveAttribute(
-      "aria-expanded",
-      "false",
-    );
-    await waitFor(() => expect(within(sidebar()).getByText("这一处再压一压。")).toBeVisible());
+    // 「发了就自动收起历史」。~~发出去那一下历史收起~~ B8-3（§13.2、D69）：发出去那一下回到正在说的这一条，问的
+    // 那句当场看得见——而它发给的仍是上面断过的第三章，不是刚才点开的第一章。
+    expectLive();
+    await waitFor(() => expect(within(live()).getByText("这一处再压一压。")).toBeVisible());
   });
 
   /**
@@ -936,16 +970,17 @@ describe("协作底栏 · 摊开历史也还在", () => {
     await waitFor(() => expect(composer()).toBeInTheDocument());
     await ask("这一章还缺什么？");
     // 前提：这一轮真的画在活脉络里、看得见。不然下面那几句「看不见」是白断。
-    await waitFor(() => expect(within(sidebar()).getByText("这一章还缺什么？")).toBeVisible());
+    await waitFor(() => expect(within(live()).getByText("这一章还缺什么？")).toBeVisible());
 
     await openHistory();
 
-    expectNotDrawn(within(sidebar()).queryByText("这一章还缺什么？"));
+    // B8-3 起这一句在正在说的那一条里有两处：抬头（第一句）和那一轮。两处都不许画。
+    for (const node of within(sidebar()).queryAllByText("这一章还缺什么？")) expectNotDrawn(node);
     // 历史自己是看得见的。
     expect(row(/入司这一场再紧一点/)).toBeVisible();
   });
 
-  it("D：一轮正在跑的时候摊开历史、再收起——那一轮没断，收起后还是那一轮", async () => {
+  it("D：一轮正在跑的时候进目录、再点「当前」回来——那一轮没断，回来还是那一轮", async () => {
     const held = heldStream();
     stubBackend(summaries(), held.make);
     openWrite();
@@ -961,10 +996,10 @@ describe("协作底栏 · 摊开历史也还在", () => {
     // 摊开着：底栏还在，而且还是「正在回答…」——这一轮没有被掐断。
     expect(within(main()).getByRole("button", { name: "正在回答…" })).toBeInTheDocument();
 
-    fireEvent.click(within(sidebar()).getByRole("button", { name: "历史" }));
-    // 收起来之后看到的和摊开前是同一份：问的那句、说了一半的那句都在。
-    expect(within(sidebar()).getByText("慢慢说。")).toBeVisible();
-    expect(within(sidebar()).getByText(/前半句/)).toBeVisible();
+    fireEvent.click(currentRow());
+    // 回来之后看到的和进目录前是同一份：问的那句、说了一半的那句都在。
+    expect(within(live()).getByText("慢慢说。")).toBeVisible();
+    expect(within(live()).getByText(/前半句/)).toBeVisible();
 
     // 流接着往下走，落在的仍是这一轮上。
     await act(async () => {
@@ -1012,9 +1047,224 @@ describe("协作底栏 · 摊开历史也还在", () => {
     const runs = chatRuns(sent);
     expect(runs).toHaveLength(1);
     expect(runs[0].headers["x-agent-thread-id"]).not.toBe("chapter:c1");
-    // 「发了就自动收起历史」（作者 2026-09-12）同一条规矩，不分页：发出去那一下历史收起，
-    // 问的那句在侧栏里看得见。
-    expect(within(sidebar()).queryByRole("region", { name: "只读的协作记录" })).toBeNull();
-    await waitFor(() => expect(within(sidebar()).getByText("计划页上问一句。")).toBeVisible());
+    // 「发了就自动收起历史」（作者 2026-09-12）同一条规矩，不分页：~~发出去那一下历史收起~~ 发出去那一下回到正在说的
+    // 那一条（B8-3），问的那句在侧栏里看得见。
+    expectLive();
+    await waitFor(() => expect(within(live()).getByText("计划页上问一句。")).toBeVisible());
+  });
+});
+
+/**
+ * §13.2 那张表，一行一条（B8-3）。
+ *
+ * jsdom 不排版：位置全靠 `scrollTop` 自己记着的那个数。浏览器里藏起来（`display: none`）的滚动区位置会清零、jsdom 不会，
+ * 所以凡是问「回来还原」的，都在藏着的时候手动清一次零——不清的话，拿掉还原那一段这几条照样绿（B8-1 复现里差 2651px
+ * 的那一下就是它）。位置是滚的时候记的，所以设完 `scrollTop` 都补一个滚动事件（真浏览器里写 `scrollTop` 也会发）。
+ *
+ * 表里另外两行不在这一组：换排法 / 换筛选、只读那一条「‹ 历史」回目录的位置（上面「按章打开」那一组第二条）。换章不动
+ * 滚动区那一行两处守：`VariantAWrite.test.tsx`「光标换章不会把侧栏拽走」数的是谁被滚过，可 jsdom 里 `scrollHeight` 是 0，
+ * 「停到最底下」写不下去，那一条看不见它（B8-3 变异 `chapter-switch-lands-bottom` 在那边是绿的）；这一组那一条给了高度。
+ *
+ * 落点是跟着正在说的那一条报上来的轮数走的，报数在 effect 里，比屏幕上的字晚一拍：断言落点要 `waitFor` 它落定，不能字
+ * 一出来就量（满负载下会假红，B8-3 变异基线上抓到的）。
+ */
+describe("进出落点（§13.2）", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const indexPane = () => {
+    const pane = sidebar().querySelector<HTMLElement>('[data-collab-scroll="index"]');
+    if (pane === null) throw new Error("目录的滚动区不在");
+    return pane;
+  };
+
+  /** 正在说的那一条的抬头（章名 + 第一句）。 */
+  const liveTitle = () => {
+    const header = sidebar().querySelector<HTMLElement>('[data-collab-view="live"] header');
+    if (header === null) throw new Error("正在说的那一条的抬头不在");
+    return header;
+  };
+
+  /** 在第三章正在说的那一条里说一句，再把它滚到 500。 */
+  async function liveAt500() {
+    stubBackend();
+    openWrite();
+    goToChapter("青绫纸");
+    await waitFor(() => expect(composer()).toBeInTheDocument());
+    await ask("这一章还缺什么？");
+    await waitFor(() => expect(within(live()).getByText("这一章还缺什么？")).toBeVisible());
+    const pane = live();
+    pane.scrollTop = 500;
+    fireEvent.scroll(pane);
+    return pane;
+  }
+
+  it("目录里点「当前」：回到离开时的位置", async () => {
+    const pane = await liveAt500();
+    await openHistory();
+    pane.scrollTop = 0;
+    fireEvent.click(currentRow());
+    expectLive();
+    expect(live()).toBe(pane);
+    expect(pane.scrollTop).toBe(500);
+  });
+
+  it("只读那一条点「返回当前」：回到离开时的位置", async () => {
+    const pane = await liveAt500();
+    await openHistory();
+    fireEvent.click(row(/入司这一场再紧一点/));
+    await waitFor(() => expect(within(readOnly()).getByText("把点卯那两句并了。")).toBeInTheDocument());
+    pane.scrollTop = 0;
+    fireEvent.click(within(readOnly()).getByRole("button", { name: "返回当前" }));
+    expectLive();
+    expect(pane.scrollTop).toBe(500);
+  });
+
+  it("再进目录：回到上次离开目录时的位置", async () => {
+    stubBackend();
+    openWrite();
+    goToChapter("青绫纸");
+    await waitFor(() => expect(composer()).toBeInTheDocument());
+    await openHistory();
+    const first = indexPane();
+    first.scrollTop = 80;
+    fireEvent.scroll(first);
+    fireEvent.click(currentRow());
+    expectLive();
+
+    await openHistory();
+    const again = indexPane();
+    // 目录是重挂的（回到正在说的那一条时它卸掉了）：位置是记下来还回去的，不是原来那个节点留着的。
+    expect(again).not.toBe(first);
+    expect(again.scrollTop).toBe(80);
+  });
+
+  it("目录里点别的一行：只读那一条停在最底下", async () => {
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+      return this instanceof HTMLElement && this.dataset.collabScroll === "thread" ? 2000 : 0;
+    });
+    stubBackend();
+    openWrite();
+    goToChapter("青绫纸");
+    await waitFor(() => expect(composer()).toBeInTheDocument());
+    await openHistory();
+    fireEvent.click(row(/入司这一场再紧一点/));
+    await waitFor(() => expect(within(readOnly()).getByText("把点卯那两句并了。")).toBeInTheDocument());
+    const pane = readOnly().querySelector<HTMLElement>('[data-collab-scroll="thread"]');
+    expect(pane?.scrollTop).toBe(2000);
+  });
+
+  it("「接着这条说」：等那一条读回来再停到最底下——不拿上一条手上的轮次先落", async () => {
+    /*
+     * 换过去那一下，协作这一格手上的轮数还是上一条报的（新那一条挂上、报一次之前）。只看「有没有轮次」的话，落点
+     * 当场就用掉了，落在上一条的高度上；这一条读回来之后没人再落。滚动区的总高跟着里面的字走，两条不一样高，先落就红。
+     */
+    STORED["chapter:c3"] = {
+      question: "青绫纸这一段的浆色对不上。",
+      answer: "浆色那一处改成了月白，前后三处一起改，第二章那一处不动。",
+    };
+    try {
+      vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+        return this instanceof HTMLElement && this.dataset.collabScroll === "live"
+          ? (this.textContent ?? "").length * 10
+          : 0;
+      });
+      stubBackend();
+      openWrite();
+      goToChapter("入司");
+      await waitFor(() => expect(within(live()).getByText("把点卯那两句并了。")).toBeVisible());
+      await openHistory();
+      fireEvent.click(row(/青绫纸这一段的浆色对不上/));
+      const answer = STORED["chapter:c3"].answer;
+      await waitFor(() => expect(within(readOnly()).getByText(answer)).toBeInTheDocument());
+
+      fireEvent.click(within(readOnly()).getByRole("button", { name: "接着这条说" }));
+
+      await waitFor(() => expect(within(live()).getByText(answer)).toBeVisible());
+      // 落点跟着「这一条报上来的轮数」走，比字晚一拍到（报数在 effect 里）——等它落定，不是等字。
+      await waitFor(() => {
+        expect(live().scrollTop).toBeGreaterThan(0);
+        expect(live().scrollTop).toBe(live().scrollHeight);
+      });
+    } finally {
+      delete STORED["chapter:c3"];
+    }
+  });
+
+  it("在目录上从输入框发一句：回到正在说的那一条，新的那一轮顶端停在可视区顶端下方 10px", async () => {
+    // 每一轮卡 400 高、一张接一张，第一张顶在内容顶端下 30；正在说的那一条的滚动区顶在 0。
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const pane = document.querySelector<HTMLElement>('[data-collab-scroll="live"]');
+      const index = this.dataset.roundIndex;
+      const top = index === undefined ? 0 : 30 + Number(index) * 400 - (pane?.scrollTop ?? 0);
+      return { top, bottom: top + 400, left: 0, right: 0, width: 0, height: 400, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
+    });
+    stubBackend();
+    openWrite();
+    goToChapter("青绫纸");
+    await waitFor(() => expect(composer()).toBeInTheDocument());
+    await ask("第一句。");
+    await waitFor(() => expect(within(live()).getByText("第一句。")).toBeVisible());
+    await openHistory();
+
+    await ask("第二句。");
+
+    expectLive();
+    await waitFor(() => expect(within(live()).getByText("第二句。")).toBeVisible());
+    // 第二轮（`data-round-index` 1）的顶端在内容里 430，停在 430 − 10。
+    await waitFor(() => expect(live().scrollTop).toBe(420));
+  });
+
+  it("在结构树里换章：正在说的那一条不动滚动区（光标换章不许把侧栏拽走）", async () => {
+    // 滚动区要有高度，「停到最底下」才写得下去——jsdom 里 `scrollHeight` 是 0，换章时要是落了一次也看不出来
+    // （`VariantAWrite.test.tsx`「光标换章不会把侧栏拽走」那一条就是这样漏过去的）。
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+      return this instanceof HTMLElement && this.dataset.collabScroll === "live" ? 2000 : 0;
+    });
+    const pane = await liveAt500();
+    goToChapter("入司");
+    await waitFor(() => expect(within(live()).getByText("把点卯那两句并了。")).toBeVisible());
+    // 等抬头换成这一章那一条的第一句：轮数和它是同一次报上来的，要落早落了。
+    await waitFor(() => expect(liveTitle()).toHaveTextContent("入司这一场再紧一点。"));
+    expect(live()).toBe(pane);
+    expect(pane.scrollTop).toBe(500);
+  });
+
+  it("目录没能读回来：那一片底下有「返回当前」，点它回到正在说的那一条", async () => {
+    // 目录不在，「当前」那一行也不在；不给这一颗，作者就困在这一片里（B8-3 实现时核出来的死路）。
+    stubBackend();
+    openWrite();
+    goToChapter("青绫纸");
+    await waitFor(() => expect(composer()).toBeInTheDocument());
+    // 认这一章接着哪一条也读这份目录，所以等章开好了再让它读砸。
+    const base = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input instanceof Request ? input.url : input);
+        if (url.endsWith("/agent/threads")) return new Response("{}", { status: 500 });
+        return base(input, init);
+      }),
+    );
+
+    fireEvent.click(within(sidebar()).getByRole("button", { name: "历史" }));
+    await waitFor(() => expect(within(sidebar()).getByText("协作历史没能读回来")).toBeInTheDocument());
+    fireEvent.click(within(sidebar()).getByRole("button", { name: "返回当前" }));
+    expectLive();
+  });
+
+  it("「＋ 新对话」：停在顶上；目录里给这一条新的补一行「当前」，点它回来", async () => {
+    const pane = await liveAt500();
+    fireEvent.click(within(sidebar()).getByRole("button", { name: "＋ 新对话" }));
+    expect(pane.scrollTop).toBe(0);
+
+    await openHistory();
+    // 新的那一条一句还没说，服务端的目录里没有它：补一行「当前」（原型 D 的 `showNewRow`），不然回不来。
+    const current = currentRow();
+    expect(current).toHaveTextContent("当前无协作记录");
+    expect(row(/青绫纸这一段的浆色对不上/)).not.toHaveAttribute("aria-current");
+    fireEvent.click(current);
+    expectLive();
   });
 });

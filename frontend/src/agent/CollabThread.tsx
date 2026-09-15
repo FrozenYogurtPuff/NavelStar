@@ -11,7 +11,7 @@ import { createPortal } from "react-dom";
 import { AssistantRuntimeProvider, type ThreadMessage } from "@assistant-ui/react";
 import { useAgUiRuntime } from "@assistant-ui/react-ag-ui";
 import { AgentPicker } from "../settings/AgentPicker";
-import { useComposerSlot } from "./composerSlot";
+import { useComposerSlot, useComposerSlotFloating } from "./composerSlot";
 import { LeaveBlockedNotice } from "../packages/LeaveNotice";
 import { SettingsModal } from "../settings/SettingsModal";
 import { useModelSettings } from "../settings/store";
@@ -97,7 +97,16 @@ export type CollabThreadProps = {
    * 今天听的是「＋ 新对话」那颗按钮：回答中按不下去（换一条就是换 `key`，会把 runtime 连
    * 同正在跑的那一轮一起卸掉），一轮都没有时也按不下去（这一条本来就是新的）。
    */
-  onConversationState?: (state: { running: boolean; roundCount: number }) => void;
+  onConversationState?: (state: {
+    running: boolean;
+    roundCount: number;
+    firstQuestion: string | null;
+    /**
+     * 这一份是哪一条报的。换一条时这一格按 `threadId` 重挂（外面那一层的 `key`），新那一条挂上、报一次之前，上层手上那份
+     * 还是上一条的；要等「那一条」的人（「接着这条说」停到最底下，B8-3）拿它对。
+     */
+    threadId: string;
+  }) => void;
   /** 本轮要送出的清单原文（`renderContextList()` 的结果）。 */
   contextText: string;
   /** 已经确认还活着的时间点 id；「初始」是 `null`。 */
@@ -619,9 +628,11 @@ function PinnedThread({
   const rounds = mergeRounds(storedRounds, liveRounds);
   // 报给上层：回答中、说过几轮。见 `onConversationState`。
   const roundCount = rounds.length;
+  // 第一句：协作那一格的抬头上写它（B8-3，D60；同原型 D 的 `ThreadHeader`）。
+  const firstQuestion = rounds[0]?.question ?? null;
   useEffect(() => {
-    onConversationState?.({ running, roundCount });
-  }, [running, roundCount, onConversationState]);
+    onConversationState?.({ threadId, running, roundCount, firstQuestion });
+  }, [threadId, running, roundCount, firstQuestion, onConversationState]);
 
   /**
    * 往上抛「刚发生了一件事」。见 `onCollabActivity`。
@@ -708,6 +719,8 @@ function PinnedThread({
 
   /** 正文那一列给输入框留的位置。`null` 就是这一页没有，照旧画在原地。 */
   const composerSlot = useComposerSlot();
+  /** 挂点是正文底下浮着的那一个，还是协作那一格底下那一个（B8-3，D69：那一个不浮、没有正文可滚）。 */
+  const composerSlotFloating = useComposerSlotFloating();
   /**
    * 输入框那一条路：发，再告诉上层「是从输入框发的」（见 `onComposerSend`）。输入框的两种
    * 摆法——portal 到正文底栏、画在侧栏原地——用的是这同一个，所以三页是一条规矩。
@@ -863,10 +876,10 @@ function PinnedThread({
                 {...composerProps}
                 onSend={sendFromComposer}
                 running={running}
-                floating
+                floating={composerSlotFloating}
                 quote={quote}
                 onQuoteDismiss={onQuoteDismiss}
-                onQuoteReveal={onQuoteReveal}
+                onQuoteReveal={composerSlotFloating ? onQuoteReveal : undefined}
               />,
               composerSlot,
             )

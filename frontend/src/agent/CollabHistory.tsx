@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { MouseEvent as ReactMouseEvent } from "react";
+import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import {
   listAllChangeItems,
   listAllChangeSets,
@@ -59,7 +59,8 @@ import {
  * - **点进那一条**（D20）：目录换成那一条的只读视图——顶上「‹ 返回历史 · 章名 · 只读」，中间一轮一轮和活对话同一张卡
  *   （`CollabRound`），右边同一条导航条，底下「返回当前」「接着这条说」。~~在目录那一行底下原地摊开~~——摊开的那一格
  *   放不下导航条。
- * - 排法与筛选的 state 在 `CollabTab`（历史收起时这一格整个卸掉，那两样得活过去）；点进哪一条关在这里。
+ * - 排法与筛选的 state 在 `CollabTab`（看正在说的那一条时这一格整个卸掉，那两样得活过去）。B8-3 起点进哪一条、目录滚
+ *   到哪儿也由外面管（D60、D66）：「目录 / 一条」是协作那一格（`CollabPane`）的视图，不再是这一格自己的开合。
  *
  * ---
  *
@@ -121,9 +122,23 @@ export type CollabHistoryProps = {
    * 换章路径、钉上这一条、收起这一片。
    */
   onContinue: (chapterId: string, threadId: string) => void;
-  /** 点「当前」那一条、或只读那一条底下的「返回当前」：收起历史，回到活的那一格。 */
+  /** 点「当前」那一条、或只读那一条底下的「返回当前」：回到正在说的那一条。 */
   onBackToLive: () => void;
+  /** 点进了哪一条（只读）；`null` = 在目录上（B8-3，D60）。 */
+  openId: string | null;
+  /** 目录里点了一条（不是「当前」那一条）。 */
+  onOpen: (threadId: string) => void;
+  /** 只读那一条左上角「‹ 历史」：回到目录。 */
+  onBack: () => void;
+  /** 目录抬头上那颗「＋ 新对话」（原型 D；D68）。 */
+  newThread: { blocked: boolean; onNew: () => void };
+  /** 目录上一次滚到哪儿；`null` = 本页还没进过目录（D60：再进目录回到这里）。 */
+  directoryMemory: DirectoryMemory | null;
+  onDirectoryMemory: (memory: DirectoryMemory) => void;
 };
+
+/** 目录记下的位置：滚到哪儿，以及当时是按哪一组条件（排法、筛选、当前章）排的。条件变了就不算数，重新贴顶。 */
+export type DirectoryMemory = { readonly top: number; readonly key: string };
 
 /** 一条脉络在目录里怎么称呼，以及能不能切过去。 */
 type RowIdentity = {
@@ -255,21 +270,34 @@ function proposalRoundMarks(proposals: Proposals): Map<string, MarkState[]> {
 }
 
 // ---------------------------------------------------------------------------
-// 滚动
+// 滚动区
 // ---------------------------------------------------------------------------
 
 /**
- * 离它最近的那个纵向滚动的祖先：侧栏只有一个滚动容器（`UnifiedSidebar`，D17）。同 `JumpRail.tsx` 里那一个——那个
- * 文件归 B4，这里不为了一个八行的函数去动它的导出面。
+ * 目录、只读那一条各自一个滚动区（B8-3，D66），抬头与只读底栏在它外面、不随内容滚。读回来之前 / 读不回来时那几句话
+ * 也放在这同一个位置上，不另起一种摆法。
  */
-function scrollPaneOf(element: HTMLElement): HTMLElement | null {
-  let pane = element.parentElement;
-  while (pane !== null) {
-    const overflowY = getComputedStyle(pane).overflowY;
-    if (overflowY === "auto" || overflowY === "scroll") return pane;
-    pane = pane.parentElement;
-  }
-  return null;
+function Body({ children }: { children: ReactNode }) {
+  return <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">{children}</div>;
+}
+
+/**
+ * 目录还画不出来（在读、读砸了）时的那一片。B8-3 起回到正在说的那一条靠目录里「当前」那一行（§13.2）；目录不在，那一行
+ * 也不在，作者就困在这里——所以另给一颗「返回当前」，同只读那一条底栏上那一颗。
+ */
+function NotYet({ children, onBackToLive }: { children: ReactNode; onBackToLive: () => void }) {
+  return (
+    <Body>
+      {children}
+      <button
+        type="button"
+        onClick={onBackToLive}
+        className="mt-3 rounded-lg px-2.5 py-1.5 text-[12px] text-[#8b5716] ring-1 ring-[#e6d8c2] transition hover:bg-white"
+      >
+        返回当前
+      </button>
+    </Body>
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -292,19 +320,16 @@ export function CollabHistory({
   lookupPlanNodeDescendantCount,
   onContinue,
   onBackToLive,
+  openId,
+  onOpen,
+  onBack,
+  newThread,
+  directoryMemory,
+  onDirectoryMemory,
 }: CollabHistoryProps) {
   const [list, setList] = useState<ThreadList | null>(null);
   /** `null` 还在读；`"failed"` 读砸了。 */
   const [proposals, setProposals] = useState<Proposals | "failed" | null>(null);
-  const [openId, setOpenId] = useState<string | null>(null);
-  /**
-   * 从一条只读退回目录时，目录回到点进去之前那个位置。「当前章组头贴顶」只在进历史、换排法、换筛选时做（作者：
-   * 「默认 scroll 到当前章」）；翻到第一章点开一条再退回来，被拽回当前章就是把作者翻过的路抹掉。
-   *
-   * 记在 state 里交给目录去读，~~由目录的 effect「用掉就清」~~：开发态 `StrictMode` 会把 layout effect 跑两遍，第一遍
-   * 用掉、第二遍就当没有，又拽回当前章（B5 真浏览器自查时抓到的；`collab-history.test.tsx` 那一组现在包着 `StrictMode`）。
-   */
-  const [returnTo, setReturnTo] = useState<number | null>(null);
   // `now` 取一次就定住：相对时间读的那个「现在」在一次浏览里不该自己变。
   const now = useMemo(() => new Date(), []);
 
@@ -351,23 +376,24 @@ export function CollabHistory({
 
   // 两份都落定了才画目录：筛选、小方块、红点都读后一份，先画一版再跳一版，按下的筛选会先放出全部再收回去。
   if (list === null || proposals === null) {
-    return <p className="text-[12px] leading-5 text-[#a0958a]">正在读协作历史…</p>;
+    return (
+      <NotYet onBackToLive={onBackToLive}>
+        <p className="text-[12px] leading-5 text-[#a0958a]">正在读协作历史…</p>
+      </NotYet>
+    );
   }
   if (list.kind === "unsupported") {
     // 「读不回来」不能画成「一条都没有」：作者看到的会是「我以前的对话全没了」。
     return (
-      <Notice title="协作历史没能读回来">
-        记录还在作品包里。重开这一页再试一次。
-      </Notice>
+      <NotYet onBackToLive={onBackToLive}>
+        <Notice title="协作历史没能读回来">
+          记录还在作品包里。重开这一页再试一次。
+        </Notice>
+      </NotYet>
     );
   }
-  if (list.threads.length === 0) {
-    return (
-      <p className="text-[12px] leading-5 text-[#a0958a]">
-        这本书还没有过协作记录。在下面写下想问的，第一条就从这一章开始。
-      </p>
-    );
-  }
+  // ~~一条都没有就只画一句话~~——B8-3 起回到正在说的那一条靠目录里「当前」那一行（§13.2），只画一句话就回不去了。一条
+  // 都没有照样画目录：「当前」那一行照补，那句话挂在列表顶上（`Directory` 里 `threads.length === 0` 那一处）。
 
   // 「当前」那一条走不到这里：目录那一行点下去就是 `onBackToLive`，不会记成 `openId`（只守那一道，不在这里再挡一次——
   // 两道等价的闸门，拆掉哪一道测试都不红）。
@@ -377,6 +403,7 @@ export function CollabHistory({
       <ReadOnlyThread
         key={opened.threadId}
         threadId={opened.threadId}
+        firstMessage={opened.firstMessage}
         identity={identify(opened, lookupChapterName)}
         awaitingCount={awaiting.get(opened.threadId) ?? 0}
         items={itemsById}
@@ -388,7 +415,7 @@ export function CollabHistory({
           lookupBeatTitle,
           lookupPlanNodeDescendantCount,
         }}
-        onBack={() => setOpenId(null)}
+        onBack={onBack}
         onBackToLive={onBackToLive}
         onContinue={onContinue}
       />
@@ -409,12 +436,11 @@ export function CollabHistory({
       onFilter={onFilter}
       lookupChapterName={lookupChapterName}
       now={now}
-      restoreTo={returnTo}
-      onOpen={(threadId, scrollTop) => {
-        setReturnTo(scrollTop);
-        setOpenId(threadId);
-      }}
+      memory={directoryMemory}
+      onMemory={onDirectoryMemory}
+      onOpen={onOpen}
       onBackToLive={onBackToLive}
+      newThread={newThread}
     />
   );
 }
@@ -442,9 +468,11 @@ function Directory({
   onFilter,
   lookupChapterName,
   now,
-  restoreTo,
+  memory,
+  onMemory,
   onOpen,
   onBackToLive,
+  newThread,
 }: {
   threads: readonly ThreadSummary[];
   /** `null` = 没读回来：筛选按不下去，小方块不画。 */
@@ -459,16 +487,20 @@ function Directory({
   onFilter: (filter: ThreadFilter | null) => void;
   lookupChapterName: LookupChapterName;
   now: Date;
-  /** 从一条只读退回来时回到哪儿；`null` = 没有要回的地方（刚打开历史）。 */
-  restoreTo: number | null;
-  /** 点进一条；`scrollTop` 是点的那一刻侧栏滚到哪儿（退回来时回到这里）。 */
-  onOpen: (threadId: string, scrollTop: number | null) => void;
+  /** 上一次离开目录时滚到哪儿（D60）；`null` = 本页还没进过。 */
+  memory: DirectoryMemory | null;
+  onMemory: (memory: DirectoryMemory) => void;
+  /** 点进一条（不是「当前」那一条）。 */
+  onOpen: (threadId: string) => void;
   onBackToLive: () => void;
+  newThread: { blocked: boolean; onNew: () => void };
 }) {
+  const scrollRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const spacerRef = useRef<HTMLDivElement>(null);
-  /** 上一次贴顶 / 回位是按哪一组条件（排法、筛选、当前章）做的。见下面那个 layout effect。 */
-  const anchoredFor = useRef<string | null>(null);
+  // 记下的位置不进下面那个 effect 的依赖：作者每滚一下它都变，跟着重跑就是把他往回拽。
+  const memoryRef = useRef(memory);
+  memoryRef.current = memory;
   const statuses = useMemo(
     () => (proposals === null ? null : statusesByThread(proposals.sets, proposals.items)),
     [proposals],
@@ -480,32 +512,43 @@ function Directory({
   const statusesOf = (threadId: string) => statuses?.get(threadId) ?? [];
   // 读砸了就不筛：拿一份空的状态去筛，「只讨论」会把每一条都收进来——那是在说假话。
   const active = statuses === null ? null : filter;
+  /*
+   * 正在说的那一条一句都还没说（刚按过「＋ 新对话」、刚打开一章）：服务端的目录里没有它。照原型 D 补一行「当前」
+   * （`showNewRow`）——目录回到正在说的那一条靠的就是点「当前」那一行（§13.2），少了这一行就回不去了。按着筛选时不补，
+   * 同原型 D。
+   */
+  const listed =
+    currentThreadId === null || filter !== null || threads.some((entry) => entry.threadId === currentThreadId)
+      ? threads
+      : [
+          ...threads,
+          { threadId: currentThreadId, chapterId: currentChapterId, updatedAt: now.toISOString(), roundCount: 0, firstMessage: null },
+        ];
   const visible =
-    active === null ? threads : threads.filter((entry) => inThreadFilter(active, statusesOf(entry.threadId)));
+    active === null ? listed : threads.filter((entry) => inThreadFilter(active, statusesOf(entry.threadId)));
+  /** 这一次是按哪一组条件排的：排法、筛选、当前章。变了才重新贴顶，没变就回到上次的位置。 */
+  const anchorKey = `${groupBy} ${filter ?? ""} ${currentChapterId ?? ""}`;
 
   /*
-   * 按章时，把「当前章」那一组的组头滚到侧栏可视区的顶端（作者：「默认 scroll 到当前章为起始的位置」）；前面的章还在
-   * 上面，往回翻得到。进历史、切到按章、换筛选时各做一次；作者自己往上翻之后不会被拽回来。
+   * 按章时，把「当前章」那一组的组头滚到目录可视区的顶端（作者：「默认 scroll 到当前章为起始的位置」）；前面的章还在
+   * 上面，往回翻得到。按时间（从最近往下读）、或者当前章这一组不在（这一章没有对话、被筛掉了）：停在顶上。
    *
-   * 当前章往往排在书的后面，它下面的内容不够一屏的话，侧栏根本滚不到让它贴顶——所以目录底下垫一块空白，高度刚好补够。
-   * 内容在哪儿结束**量侧栏里每一块的下沿**，不拿 `scrollHeight` 算：内容不满一屏时 `scrollHeight` 就等于可视高度，减出
-   * 来的「还差多少」偏小，垫块就垫不够（原型 D 的第一版正是这样，当前章停在屏幕中间）。
+   * B8-3 起目录自己一个滚动区（D66），抬头不随列表滚（D65）。**再进目录回到上次的位置**（D60，§13.2 那张表）：从正在说的
+   * 那一条点「‹ 历史」、从只读那一条点「‹ 历史」都是；排法、筛选、当前章变了才重新贴顶。本页第一次进目录，照旧贴顶。
    *
-   * 按时间（从最近往下读）、或者当前章这一组不在（这一章没有对话、被筛掉了）：目录顶端要是在可视区上面，就把它拉到顶上。
+   * 当前章往往排在书的后面，它下面的内容不够一屏的话，目录根本滚不到让它贴顶——所以底下垫一块空白，高度刚好补够。
+   * 内容在哪儿结束**量滚动区里每一块的下沿**，不拿 `scrollHeight` 算：内容不满一屏时 `scrollHeight` 就等于可视高度，
+   * 减出来的「还差多少」偏小，垫块就垫不够（原型 D 的第一版正是这样，当前章停在屏幕中间）。
    */
   useLayoutEffect(() => {
     const root = rootRef.current;
     const spacer = spacerRef.current;
-    if (root === null || spacer === null) return;
+    const pane = scrollRef.current;
+    if (root === null || spacer === null || pane === null) return;
     spacer.style.height = "0px";
-    // 同一组条件再跑一遍（开发态 `StrictMode` 会把 layout effect 跑两遍）照旧回到记下的位置；排法、筛选、当前章真的变了
-    // 才重新贴顶。`restoreTo` 只在目录卸着的时候变（点进一条时记下），所以挂上来那一遍用的就是它。
-    const key = `${groupBy} ${filter ?? ""} ${currentChapterId ?? ""}`;
-    const saved = anchoredFor.current === null || anchoredFor.current === key ? restoreTo : null;
-    anchoredFor.current = key;
-    const pane = scrollPaneOf(root);
-    if (pane === null) return;
-    // 都换算成「离侧栏内容顶端多远」。
+    const remembered = memoryRef.current;
+    const saved = remembered !== null && remembered.key === anchorKey ? remembered.top : null;
+    // 都换算成「离滚动区内容顶端多远」。
     const origin = pane.getBoundingClientRect().top - pane.scrollTop;
     const group =
       groupBy === "chapter" && currentChapterId !== null
@@ -523,22 +566,18 @@ function Directory({
       pane.scrollTop = saved ?? top;
       return;
     }
-    if (saved !== null) {
-      pane.scrollTop = saved;
-      return;
-    }
-    const rootTop = root.getBoundingClientRect().top - origin;
-    if (rootTop < pane.scrollTop) pane.scrollTop = rootTop;
+    pane.scrollTop = saved ?? 0;
     // 数据落定之后才挂这一格（见 `CollabHistory`），所以不跟着数据重跑——重跑就是把作者往回翻的那一下拽回去。
-  }, [groupBy, filter, currentChapterId, restoreTo]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [anchorKey]);
 
-  const open = (entry: ThreadSummary) => (event: ReactMouseEvent<HTMLButtonElement>) => {
-    // 「当前」那一条不进只读，直接把作者送回活的那一格。
+  const open = (entry: ThreadSummary) => () => {
+    // 「当前」那一条不进只读，直接把作者送回正在说的那一条。
     if (currentThreadId !== null && entry.threadId === currentThreadId) {
       onBackToLive();
       return;
     }
-    onOpen(entry.threadId, scrollPaneOf(event.currentTarget)?.scrollTop ?? null);
+    onOpen(entry.threadId);
   };
 
   const row = (entry: ThreadSummary, kicker?: string) => (
@@ -590,65 +629,91 @@ function Directory({
         ));
 
   return (
-    <div ref={rootRef}>
-      <div role="group" aria-label="排列方式" className="inline-flex items-center gap-0.5 rounded-lg bg-[#f0ece6] p-0.5">
-        {(["chapter", "time"] as const).map((one) => (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {/* 抬头不随列表滚（D65，原型 D 的 `HistoryView`）：排法、「＋ 新对话」、三个筛选一直在顶上。 */}
+      <header className="shrink-0 border-b border-[#e6ddd2] px-3 pb-2.5 pt-2.5">
+        <div className="flex items-center gap-2">
+          <h2 className="text-[14px] font-semibold text-[#3f4844]">历史</h2>
+          <div role="group" aria-label="排列方式" className="inline-flex items-center gap-0.5 rounded-lg bg-[#f0ece6] p-0.5">
+            {(["chapter", "time"] as const).map((one) => (
+              <button
+                key={one}
+                type="button"
+                aria-pressed={groupBy === one}
+                onClick={() => onGroupBy(one)}
+                className={`grid h-6 min-w-7 place-items-center rounded-md px-2 text-[12px] font-medium transition ${
+                  groupBy === one ? "bg-white text-[#172c2a] shadow-sm" : "text-[#887e74] hover:text-[#384540]"
+                }`}
+              >
+                {one === "chapter" ? "按章" : "按时间"}
+              </button>
+            ))}
+          </div>
           <button
-            key={one}
             type="button"
-            aria-pressed={groupBy === one}
-            onClick={() => onGroupBy(one)}
-            className={`grid h-6 min-w-7 place-items-center rounded-md px-2 text-[12px] font-medium transition ${
-              groupBy === one ? "bg-white text-[#172c2a] shadow-sm" : "text-[#887e74] hover:text-[#384540]"
-            }`}
+            disabled={newThread.blocked}
+            onClick={newThread.onNew}
+            className="ml-auto shrink-0 rounded-lg px-2 py-1 text-[12px] text-[#8b5716] transition hover:bg-[#efe7db] disabled:cursor-default disabled:text-[#c4bab0] disabled:hover:bg-transparent"
           >
-            {one === "chapter" ? "按章" : "按时间"}
+            ＋ 新对话
           </button>
-        ))}
-      </div>
-      <div role="group" aria-label="筛选" className="mt-2 flex flex-wrap gap-1.5">
-        {FILTERS.map((item) => {
-          const count =
-            statuses === null
-              ? null
-              : threads.filter((entry) => inThreadFilter(item.id, statusesOf(entry.threadId))).length;
-          const pressed = active === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              aria-pressed={pressed}
-              disabled={statuses === null}
-              // 再按一次当前那个就是取消。
-              onClick={() => onFilter(pressed ? null : item.id)}
-              className={`rounded-full border px-2.5 py-0.5 text-[12px] transition disabled:cursor-default disabled:opacity-50 ${
-                pressed
-                  ? `border-transparent ${item.fill}`
-                  : "border-[#e3d9cc] bg-white text-[#75695f] hover:border-[#d1c2ae]"
-              }`}
-            >
-              {item.label}
-              {count !== null && <span className={pressed ? "ml-1 opacity-80" : "ml-1 text-[#b3a89c]"}>{count}</span>}
-            </button>
-          );
-        })}
-      </div>
-      {statuses === null && (
-        <p className="mt-1 text-[11px] leading-4 text-[#a0958a]">提议的状态没读回来，三个筛选暂时用不了。</p>
-      )}
-      <div className="mt-2">
-        {groups.length === 0 ? (
-          <p className="py-6 text-center text-[12px] text-[#a0958a]">这一类还没有</p>
-        ) : (
-          groups
+        </div>
+        <div role="group" aria-label="筛选" className="mt-2 flex flex-wrap gap-1.5">
+          {FILTERS.map((item) => {
+            const count =
+              statuses === null
+                ? null
+                : threads.filter((entry) => inThreadFilter(item.id, statusesOf(entry.threadId))).length;
+            const pressed = active === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={pressed}
+                disabled={statuses === null}
+                // 再按一次当前那个就是取消。
+                onClick={() => onFilter(pressed ? null : item.id)}
+                className={`rounded-full border px-2.5 py-0.5 text-[12px] transition disabled:cursor-default disabled:opacity-50 ${
+                  pressed
+                    ? `border-transparent ${item.fill}`
+                    : "border-[#e3d9cc] bg-white text-[#75695f] hover:border-[#d1c2ae]"
+                }`}
+              >
+                {item.label}
+                {count !== null && <span className={pressed ? "ml-1 opacity-80" : "ml-1 text-[#b3a89c]"}>{count}</span>}
+              </button>
+            );
+          })}
+        </div>
+        {statuses === null && (
+          <p className="mt-1 text-[11px] leading-4 text-[#a0958a]">提议的状态没读回来，三个筛选暂时用不了。</p>
         )}
+      </header>
+      <div
+        ref={scrollRef}
+        data-collab-scroll="index"
+        onScroll={(event) => onMemory({ top: event.currentTarget.scrollTop, key: anchorKey })}
+        className="min-h-0 flex-1 overflow-y-auto px-3"
+      >
+        <div ref={rootRef}>
+          {threads.length === 0 && (
+            <p className="pb-1 pt-3 text-[12px] leading-5 text-[#a0958a]">
+              这本书还没有过协作记录。在下面写下想问的，第一条就从这一章开始。
+            </p>
+          )}
+          {groups.length > 0 ? (
+            groups
+          ) : threads.length > 0 ? (
+            <p className="py-6 text-center text-[12px] text-[#a0958a]">这一类还没有</p>
+          ) : null}
+        </div>
+        <div ref={spacerRef} aria-hidden="true" />
       </div>
-      <div ref={spacerRef} aria-hidden="true" />
     </div>
   );
 }
 
-/** 列表里一组的抬头（一章，或者一个时间段）。滚动时贴在侧栏顶上。 */
+/** 列表里一组的抬头（一章，或者一个时间段）。滚动时贴在目录滚动区的顶上。 */
 function GroupHeader({ title, tag, count }: { title: string; tag?: string; count: number }) {
   return (
     <div className="sticky top-0 z-10 flex items-baseline gap-2 border-b border-[#ece5dc] bg-[#f7f4ef] px-1 py-1.5">
@@ -741,6 +806,7 @@ function parseArgs(args: string): unknown {
  */
 function ReadOnlyThread({
   threadId,
+  firstMessage,
   identity,
   awaitingCount,
   items,
@@ -751,6 +817,8 @@ function ReadOnlyThread({
   onContinue,
 }: {
   threadId: string;
+  /** 这一条的第一句（抬头大字）；一句都没有是 `null`。 */
+  firstMessage: string | null;
   identity: RowIdentity;
   /** 这一条还有几张没处理的提议卡；`0` 就不挂。 */
   awaitingCount: number;
@@ -763,8 +831,9 @@ function ReadOnlyThread({
   onContinue: (chapterId: string, threadId: string) => void;
 }) {
   const [stored, setStored] = useState<StoredThread | null>(null);
-  const sectionRef = useRef<HTMLElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const landed = useRef(false);
   /** 小卡上点「过程 · N 步」：跳过去并切到「过程」。同 `CollabThread` 那一处。 */
   const [processRequest, setProcessRequest] = useState<{ index: number; token: number } | null>(null);
 
@@ -778,17 +847,18 @@ function ReadOnlyThread({
     };
   }, [threadId]);
 
-  // 从目录深处点进来时，侧栏还停在那一行的位置上：这一片的抬头不在可视区里，就把它拉到顶上——「‹ 返回历史」得看得见。
-  useLayoutEffect(() => {
-    const section = sectionRef.current;
-    if (section === null) return;
-    const pane = scrollPaneOf(section);
-    if (pane === null) return;
-    const offset = section.getBoundingClientRect().top - pane.getBoundingClientRect().top;
-    if (offset < 0 || offset > pane.clientHeight) pane.scrollTop += offset;
-  }, []);
-
   const rounds: readonly Round[] = stored?.kind === "ok" ? stored.rounds : [];
+
+  // 原型 D：打开一条就停在最底下（最新的那一轮，`body.scrollTop = body.scrollHeight`）。轮次读回来之后落一次；之后是
+  // 作者自己的事（B8-3，§13.2 那张表）。~~从目录深处点进来时把这一片的抬头拉到顶上~~：抬头不随内容滚了，不用拉。
+  useLayoutEffect(() => {
+    if (landed.current || rounds.length === 0) return;
+    const pane = scrollRef.current;
+    if (pane === null) return;
+    landed.current = true;
+    pane.scrollTop = pane.scrollHeight;
+  }, [rounds.length]);
+
   const switchTo = identity.switchTo;
   const railShown = rounds.length >= 2;
   const proposedIds = rounds.map((round) =>
@@ -829,97 +899,105 @@ function ReadOnlyThread({
   }
 
   return (
-    <section ref={sectionRef} aria-label="只读的协作记录" className="space-y-3">
-      <div className="flex items-center gap-1.5 border-b border-[#efe9e0] pb-2">
+    <section aria-label="只读的协作记录" className="flex min-h-0 flex-1 flex-col">
+      {/* 抬头不随内容滚（原型 D 的 `ThreadHeader`）：「‹ 历史」回到目录，章名、第一句、「只读」。 */}
+      <header className="flex shrink-0 items-center gap-1.5 border-b border-[#e6ddd2] px-2 py-1.5">
         <button
           type="button"
           onClick={onBack}
-          className="flex shrink-0 items-center gap-0.5 rounded-lg px-1.5 py-1 text-[12px] text-[#75695f] transition hover:bg-[#ede6dc]"
+          className="flex shrink-0 items-center gap-0.5 rounded-lg px-2 py-1.5 text-[12px] text-[#75695f] transition hover:bg-[#ede6dc]"
         >
           <span aria-hidden="true" className="text-[14px] leading-none">
             ‹
           </span>
-          返回历史
+          历史
         </button>
-        <span aria-hidden="true" className="text-[12px] text-[#c4bab0]">
-          ·
-        </span>
-        <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-[#3f4844]">{identity.title}</span>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-[11px] text-[#a0958a]">{identity.title}</div>
+          <div className="truncate text-[13px] font-medium text-[#3f4844]">{firstMessage ?? NO_FIRST_MESSAGE}</div>
+        </div>
         <span className="shrink-0 rounded-full bg-[#ece5da] px-2 py-0.5 text-[11px] text-[#8c8176]">只读</span>
         {/* 点进来那一格的右上角也挂一颗——作者：「对话折叠和展开时右上角都有」。 */}
         <AwaitingBadge count={awaitingCount} />
-      </div>
-      {stored === null && <p className="text-[12px] leading-5 text-[#a0958a]">正在读这条脉络…</p>}
-      {stored?.kind === "unreadable" && <Notice title="协作记录读不动">{stored.message}</Notice>}
-      {stored?.kind === "unsupported" && (
-        <Notice title="这条脉络没能读回来">记录还在作品包里。返回历史再点开一次。</Notice>
-      )}
-      {(stored?.kind === "absent" || (stored?.kind === "ok" && rounds.length === 0)) && (
-        <p className="text-[13px] leading-5 text-[#a0958a]">{NO_FIRST_MESSAGE}</p>
-      )}
-      {rounds.length > 0 && (
-        <div className="flex items-start gap-1">
-          <div ref={listRef} className="min-w-0 flex-1 space-y-3">
-            {rounds.map((round, index) => (
-              // 不传 `onRetry`：只读那一片没有「重试」。提议卡画的是只读那一张，没有按钮。
-              <CollabRound
-                key={round.id}
-                round={round}
-                ordinal={index + 1}
-                nowTimeId={nowTimeId}
-                lookups={lookups}
-                renderProposedItem={(itemId) => (
-                  <ReadOnlyProposal
-                    item={items?.get(itemId) ?? null}
-                    summary={summaries.get(itemId) ?? "提议"}
-                  />
-                )}
-                processRequest={processRequest?.index === index ? processRequest.token : null}
-              />
-            ))}
-          </div>
-          {railShown && (
-            // 同活对话那一栏（`CollabThread`）：单独一栏、sticky 在侧栏那一个滚动容器里；在它上面按指针、按键不算「自己在滚」。
-            <div data-jump-rail className="sticky top-0 shrink-0 self-start" style={{ height: jumps.railHeight }}>
-              <JumpRail
-                rounds={railRounds}
-                current={jumps.current}
-                onJump={(index, { process }) => {
-                  if (process) setProcessRequest((was) => ({ index, token: (was?.token ?? 0) + 1 }));
-                  jumps.jump(index);
-                }}
-              />
+      </header>
+      <div ref={scrollRef} data-collab-scroll="thread" className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 pb-4 pt-3">
+        {stored === null && <p className="text-[12px] leading-5 text-[#a0958a]">正在读这条脉络…</p>}
+        {stored?.kind === "unreadable" && <Notice title="协作记录读不动">{stored.message}</Notice>}
+        {stored?.kind === "unsupported" && (
+          <Notice title="这条脉络没能读回来">记录还在作品包里。回到目录再点开一次。</Notice>
+        )}
+        {(stored?.kind === "absent" || (stored?.kind === "ok" && rounds.length === 0)) && (
+          <p className="text-[13px] leading-5 text-[#a0958a]">{NO_FIRST_MESSAGE}</p>
+        )}
+        {rounds.length > 0 && (
+          <div className="flex items-start gap-1">
+            <div ref={listRef} className="min-w-0 flex-1 space-y-3">
+              {rounds.map((round, index) => (
+                // 不传 `onRetry`：只读那一片没有「重试」。提议卡画的是只读那一张，没有按钮。
+                <CollabRound
+                  key={round.id}
+                  round={round}
+                  ordinal={index + 1}
+                  nowTimeId={nowTimeId}
+                  lookups={lookups}
+                  renderProposedItem={(itemId) => (
+                    <ReadOnlyProposal
+                      item={items?.get(itemId) ?? null}
+                      summary={summaries.get(itemId) ?? "提议"}
+                    />
+                  )}
+                  processRequest={processRequest?.index === index ? processRequest.token : null}
+                />
+              ))}
             </div>
-          )}
-        </div>
-      )}
-      <div className="flex flex-wrap items-center gap-2 border-t border-[#efe9e0] pt-2.5">
-        <button
-          type="button"
-          onClick={onBackToLive}
-          className="text-[12px] text-[#75695f] underline-offset-2 transition hover:underline"
-        >
-          返回当前
-        </button>
-        {switchTo === null ? (
-          <button
-            type="button"
-            disabled
-            className="ml-auto rounded-lg border border-[#e5ded5] bg-[#f7f4ef] px-3 py-1 text-[12px] text-[#b3aaa1]"
-          >
-            接着这条说
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => onContinue(switchTo, threadId)}
-            className="ml-auto rounded-lg bg-[#8b5716] px-3 py-1 text-[12px] font-medium text-white transition hover:bg-[#744711]"
-          >
-            接着这条说
-          </button>
+            {railShown && (
+              // 同正在说的那一条（`CollabThread`）：单独一栏、sticky 在这一片自己的滚动区里（D66）；在它上面按指针、按键
+              // 不算「自己在滚」。
+              <div data-jump-rail className="sticky top-0 shrink-0 self-start" style={{ height: jumps.railHeight }}>
+                <JumpRail
+                  rounds={railRounds}
+                  current={jumps.current}
+                  onJump={(index, { process }) => {
+                    if (process) setProcessRequest((was) => ({ index, token: (was?.token ?? 0) + 1 }));
+                    jumps.jump(index);
+                  }}
+                />
+              </div>
+            )}
+          </div>
         )}
       </div>
-      {switchTo === null && <p className="text-[12px] leading-5 text-[#a0958a]">{identity.blocked}</p>}
+      {/* 底栏不随内容滚（原型 D 的 `ReadOnlyBar`）：回到正在说的那一条，或者接着这条说。 */}
+      <div className="shrink-0 border-t border-[#e6ddd2] bg-[#f1ebe2] px-3 py-2">
+        <div className="flex items-center gap-2">
+          <span className="min-w-0 flex-1 truncate text-[12px] text-[#8c8176]">历史记录 · 只读</span>
+          <button
+            type="button"
+            onClick={onBackToLive}
+            className="shrink-0 text-[12px] text-[#75695f] underline-offset-2 transition hover:underline"
+          >
+            返回当前
+          </button>
+          {switchTo === null ? (
+            <button
+              type="button"
+              disabled
+              className="shrink-0 rounded-lg border border-[#e5ded5] bg-[#f7f4ef] px-3 py-1 text-[12px] text-[#b3aaa1]"
+            >
+              接着这条说
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onContinue(switchTo, threadId)}
+              className="shrink-0 rounded-lg bg-[#8b5716] px-3 py-1 text-[12px] font-medium text-white transition hover:bg-[#744711]"
+            >
+              接着这条说
+            </button>
+          )}
+        </div>
+        {switchTo === null && <p className="mt-1 text-[12px] leading-5 text-[#a0958a]">{identity.blocked}</p>}
+      </div>
     </section>
   );
 }

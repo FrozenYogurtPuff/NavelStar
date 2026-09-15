@@ -161,7 +161,18 @@ const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏
 const main = () => screen.getByRole("main");
 const composer = () => screen.getByLabelText("对这一章说点什么");
 /** 「协作」那一段的标题条。可访问名是「协作 + 提示 + 角标」，所以认开头。 */
-const collabHeader = () => within(sidebar()).getByRole("button", { name: /^协作/ });
+/** 目录里标「当前」的那一行（`aria-current`）：点它回到正在说的那一条（B8-3，§13.2）。只在目录里找，正好一行。 */
+function currentRow() {
+  const found = sidebar().querySelectorAll<HTMLElement>('[data-collab-scroll="index"] button[aria-current="true"]');
+  if (found.length !== 1) throw new Error(`目录里标「当前」的应当正好一行，现在是 ${found.length} 行`);
+  return found[0];
+}
+/** 正在说的那一条的滚动区（抬头上也写着第一句，另算）。 */
+function live() {
+  const pane = sidebar().querySelector<HTMLElement>('[data-collab-scroll="live"]');
+  if (pane === null) throw new Error("正在说的那一条的滚动区不在");
+  return pane;
+}
 const newThreadButton = () => within(sidebar()).getByRole("button", { name: "＋ 新对话" });
 const readOnly = () => within(sidebar()).getByRole("region", { name: "只读的协作记录" });
 const row = (pattern: RegExp) => within(sidebar()).getByRole("button", { name: pattern });
@@ -425,42 +436,49 @@ function pendingCardItem(): ChangeItemView {
   };
 }
 
-describe("「协作」折起来也在", () => {
-  it("B1：折起「协作」——底栏还在正文那一列里，看得见", async () => {
+/**
+ * ~~「协作」折起来也在~~——B8-3 起「协作」没有能折的标题条了（作者 2026-09-15 第 4 条，D63）。那一组问的事换了一个动作
+ * 还在：离开正在说的那一条（进目录、点进只读的一条）时，它**藏着不卸**，底栏还在正文那一列里，正在跑的那一轮不断，发一句
+ * 就回到它（§13.2）。
+ *
+ * ~~B3「折起再摊开，页边提议卡重新读了一遍清单」~~ 删了：它问的是「重新摊开是一次重挂，重挂才重新去拉清单」，而 B8-3
+ * 之后没有一个动作会只把对话那一片卸掉再挂上（进目录只是藏起来）。换页、换章、换一条对话照旧是重挂、照旧重读。
+ */
+describe("离开正在说的那一条时它也在（B8-3）", () => {
+  it("进目录：底栏还在正文那一列里，看得见；侧栏上没有「协作」那条能折的标题条", async () => {
     stubBackend();
     openWrite();
     goToChapter("青绫纸");
     await waitFor(() => expect(composer()).toBeInTheDocument());
+    expect(within(sidebar()).queryByRole("button", { name: /^协作/ })).toBeNull();
 
-    fireEvent.click(collabHeader());
+    fireEvent.click(within(sidebar()).getByRole("button", { name: "历史" }));
 
-    expect(collabHeader()).toHaveAttribute("aria-expanded", "false");
+    expect(live()).not.toBeVisible();
     expect(main()).toContainElement(composer());
     expect(composer()).toBeVisible();
   });
 
-  it("折着的时候从底栏发一句——发给正在说的那条，「协作」自己摊开，问的那句当场看得见", async () => {
+  it("在目录上从底栏发一句——发给正在说的那条，回到它，问的那句当场看得见", async () => {
     const sent = stubBackend({
       threads: [{ threadId: "chapter:c3~b", chapterId: "c3", firstMessage: NEW.question }],
       stored: { "chapter:c3~b": NEW },
     });
     openWrite();
     goToChapter("青绫纸");
-    await waitFor(() => expect(within(sidebar()).getByText(NEW.answer)).toBeInTheDocument());
+    await waitFor(() => expect(within(live()).getByText(NEW.answer)).toBeInTheDocument());
 
-    fireEvent.click(collabHeader());
-    expect(collabHeader()).toHaveAttribute("aria-expanded", "false");
-    await ask("折着也问一句。");
+    await openHistory(/新那条问过的/);
+    await ask("目录上也问一句。");
 
     expect(chatRuns(sent)).toHaveLength(1);
     expect(lastThreadId(sent)).toBe("chapter:c3~b");
-    // 作者 2026-09-12：「发了就自动摊开『协作』」。
-    await waitFor(() => expect(collabHeader()).toHaveAttribute("aria-expanded", "true"));
-    await waitFor(() => expect(within(sidebar()).getByText("折着也问一句。")).toBeVisible());
+    await waitFor(() => expect(within(live()).getByText("目录上也问一句。")).toBeVisible());
+    expect(within(sidebar()).queryByRole("group", { name: "筛选" })).toBeNull();
   });
 
-  it("历史开着 +「协作」折着：发出去之后两件一起发生——摊开「协作」、收起历史", async () => {
-    stubBackend({
+  it("点开只读的一条再发一句：只读那一条和目录都收掉，回到正在说的那一条，发给的是它", async () => {
+    const sent = stubBackend({
       threads: [
         { threadId: "chapter:c3", chapterId: "c3", firstMessage: OLD.question },
         { threadId: "chapter:c1", chapterId: "c1", firstMessage: "入司这一场再紧一点。" },
@@ -471,20 +489,18 @@ describe("「协作」折起来也在", () => {
     goToChapter("青绫纸");
     await waitFor(() => expect(composer()).toBeInTheDocument());
     await openHistory(/入司这一场再紧一点/);
-    fireEvent.click(collabHeader());
+    fireEvent.click(row(/入司这一场再紧一点/));
+    expect(readOnly()).toBeInTheDocument();
 
-    await ask("两件一起。");
+    await ask("只读上问一句。");
 
-    await waitFor(() => expect(collabHeader()).toHaveAttribute("aria-expanded", "true"));
-    expect(within(sidebar()).getByRole("button", { name: "历史" })).toHaveAttribute(
-      "aria-expanded",
-      "false",
-    );
+    expect(lastThreadId(sent)).toBe("chapter:c3");
     expect(within(sidebar()).queryByRole("region", { name: "只读的协作记录" })).toBeNull();
-    await waitFor(() => expect(within(sidebar()).getByText("两件一起。")).toBeVisible());
+    expect(within(sidebar()).queryByRole("group", { name: "筛选" })).toBeNull();
+    await waitFor(() => expect(within(live()).getByText("只读上问一句。")).toBeVisible());
   });
 
-  it("B2：一轮正在跑的时候折起「协作」再摊开——那一轮没断，轮次都在", async () => {
+  it("一轮正在跑的时候进目录再点「当前」回来——那一轮没断，轮次都在", async () => {
     const held = heldStream();
     stubBackend({ chat: held.make });
     openWrite();
@@ -494,50 +510,25 @@ describe("「协作」折起来也在", () => {
     await waitFor(() =>
       expect(within(main()).getByRole("button", { name: "正在回答…" })).toBeInTheDocument(),
     );
-    await waitFor(() => expect(within(sidebar()).getByText(/前半句/)).toBeVisible());
+    await waitFor(() => expect(within(live()).getByText(/前半句/)).toBeVisible());
 
-    fireEvent.click(collabHeader());
-    // 折着：底栏还是「正在回答…」——这一轮没有被掐断。
+    fireEvent.click(within(sidebar()).getByRole("button", { name: "历史" }));
+    // 在目录上：底栏还是「正在回答…」——这一轮没有被掐断。
     expect(within(main()).getByRole("button", { name: "正在回答…" })).toBeInTheDocument();
 
-    fireEvent.click(collabHeader());
-    await waitFor(() => expect(within(sidebar()).getByText("慢慢说。")).toBeVisible());
-    expect(within(sidebar()).getByText(/前半句/)).toBeVisible();
+    // 目录里没有这一条（服务端那份是空的），标「当前」的那一行是补上的（原型 D 的 `showNewRow`）。
+    fireEvent.click(await waitFor(() => currentRow()));
+    await waitFor(() => expect(within(live()).getByText("慢慢说。")).toBeVisible());
+    expect(within(live()).getByText(/前半句/)).toBeVisible();
 
     await act(async () => {
       held.finish();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    await waitFor(() => expect(within(sidebar()).getByText("前半句，后半句。")).toBeVisible());
+    await waitFor(() => expect(within(live()).getByText("前半句，后半句。")).toBeVisible());
   });
 
-  /**
-   * `UnifiedSidebar` 那一条承重的：「清单不轮询……所以『重新摊开』必须是一次重挂，重挂才
-   * 会重新去拉一遍」。「协作」折起来不卸之后，这一条靠的是**对话那一片在折着时卸掉**。
-   *
-   * 造的是「折着的时候那一条在别处被处理掉了」：服务端那一侧改 `status`，不经过这一格的
-   * 任何一个动作，也不涨 `collabActivity`——只有重新去拉一遍才看得见。
-   */
-  it("B3：折起再摊开，页边提议卡重新读了一遍清单——折着的时候被处理掉的那一条，摊开看到的是新的", async () => {
-    const items = [pendingCardItem()];
-    const sent = stubBackend({ stored: { "chapter:c3": { proposals: ["i1"] } }, items });
-    openWrite();
-    goToChapter("青绫纸");
-    await screen.findByRole("button", { name: "应用" });
-    const itemReads = () =>
-      sent.filter((one) => one.method === "GET" && one.url.includes("/items")).length;
-
-    fireEvent.click(collabHeader());
-    const before = itemReads();
-    items[0].status = "rejected";
-    fireEvent.click(collabHeader());
-
-    await waitFor(() => expect(itemReads()).toBeGreaterThan(before));
-    await waitFor(() => expect(within(sidebar()).getByText("已放弃")).toBeInTheDocument());
-    expect(within(sidebar()).queryByRole("button", { name: "应用" })).toBeNull();
-  });
-
-  it("B4：只有「协作」折起来还挂着——「正在参考」折起来照旧卸掉", async () => {
+  it("「正在参考」折起来照旧卸掉", async () => {
     stubBackend();
     openWrite();
     goToChapter("青绫纸");
@@ -548,12 +539,6 @@ describe("「协作」折起来也在", () => {
     expect(contextHeader).toHaveAttribute("aria-expanded", "false");
     // 身体整个不在：标题条后面什么都没有。
     expect(contextHeader.nextElementSibling).toBeNull();
-
-    fireEvent.click(collabHeader());
-    // 「协作」的身体还在，只是藏起来了。
-    const body = collabHeader().nextElementSibling;
-    expect(body).not.toBeNull();
-    expect(body).toHaveAttribute("hidden");
   });
 });
 
@@ -713,8 +698,8 @@ describe("没处理的提议：历史里的小红点 + 数字", () => {
       expect.stringMatching(/1\s*条提议没处理/),
     );
 
-    // 收起历史，在页边那张卡上放弃它。
-    fireEvent.click(within(sidebar()).getByRole("button", { name: "历史" }));
+    // ~~收起历史~~ 回到正在说的那一条（B8-3），在页边那张卡上放弃它。
+    fireEvent.click(currentRow());
     fireEvent.click(within(sidebar()).getByRole("button", { name: "放弃" }));
     await waitFor(() => expect(items[0].status).toBe("rejected"));
 
