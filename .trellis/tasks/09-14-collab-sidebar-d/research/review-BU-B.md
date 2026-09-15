@@ -391,3 +391,55 @@
 - `bubf-pair-focus.log` / `bubf-pair-full.log`：8-B 那个成对变异；
 - `bubf-base-full.log`、`bubf-base-focus.log`、`bubf-apicheck.log`：评审树基线；
 - `buf-verify8.log`：合并后的 `npm run verify`。
+
+## 2i 复审 de43bef
+
+- **基线**：`de43bef`（`csd-be-w1-undo`）。`205553e..de43bef` 四个提交（`c2a9e29`、`3748fd7`、`8186275`、`de43bef`），只动 `backend/tests/test_history.py`、`backend/tests/test_tombstone.py`，生产代码一行没改。
+- **范围**：只看整单复审提的三条测试缺口：1d48654-A、8-A、8-B。
+- **评审树**：游离检出 `/Volumes/YumePower/Projects/csd-review-bub-2i`，只读，评完已删。变异在它的 rsync 副本里做（副本不带 `frontend/`）。
+- **隔离**：照整单复审。`HOME`、`NAVELSTAR_CONFIG_HOME`、`NAVELSTAR_WORKS_HOME`、`XDG_CONFIG_HOME` 指到临时目录，`PYTHONUSERBASE=/Users/froyo/.local`，pytest 用绝对路径，输出落盘再读。没碰 8000 与真书，没开浏览器。
+- CONTROL 附的变异结果我没有照抄，每一个都自己做了一遍。
+
+### 结论
+
+**通过，问题 0 条。** 三条缺口都补上了，而且每条补法的判据都满足「让它发生，测试必须红」：
+
+- x1、8p15、8p16 各自红；
+- 8-B 的成对变异红。
+
+### 跑过的东西
+
+- **后端全量**：
+  - 评审树副本（de43bef）：724 passed / 1 skipped，即整单复审时的 720 加这次的 4 条；
+  - 合并后的 `collab-sidebar-d`：725 passed（主检出带 `frontend/`，那一条不再跳过）。
+- **聚焦**（`test_tombstone.py`、`test_change_set.py`、`test_contract.py`、`test_response_shapes.py`、`test_history.py`）：175 passed / 1 skipped。
+- **`npm run api:check`**（合并后）：`src/api/schema.ts matches the backend's OpenAPI document.`
+- **合并**：`d62af07`，只动那两个测试文件；`git merge-tree` 预演无冲突。只动测试，8000 不用重启。
+- **新测试的前提**：拿样书核过数据。
+  - rel1 的登场在 t3，快照在 t3、t5；把登场改到 t2 之后，t2 上没有 rel1 的快照。所以两条关系用例各自只会触发自己那一个原因。
+  - k1 原本没有登场。8-B 那条先把 k1 的登场改成 t1，再删 t1 并记墓碑，然后删卡。
+- **类型标注**：`de43bef` 把辅助函数返回值里的作品改标成 `dict[str, Any]`。与 `load_work`（`backend/storage.py:843`）的返回类型一致。
+
+### 逐条
+
+| 缺口 | 变异 | 结果 | 红在哪、怎么红的 |
+| --- | --- | --- | --- |
+| 1d48654-A `before-revert` 走路由 | x1：把 `before-revert` 从 `SERVER_LABEL_SOURCES`（`backend/history.py:26`）拿掉 | 红 2 条 | `test_history_endpoint_routes_before_revert_to_server_label`：422 ≠ 200。`test_automatic_history_sources_reject_client_labels`：自带 label 的那一笔变成 200 ≠ 422。 |
+| 8-A 快照指向的时刻不在 | 8p16：拿掉 `snapshot time point is missing`（`tombstone.py:228`） | 红 1 条 | 只红 `test_restore_removed_relation_rejects_missing_snapshot_time_point`：复原回 200 ≠ 409。登场那条仍绿。 |
+| 8-A 登场 / 退场指向的时刻不在 | 8p15：拿掉 `relation existence time point is missing`（`tombstone.py:225`） | 红 2 条 | `test_restore_removed_relation_rejects_missing_existence_time_point`：复原回 200 ≠ 409。另一条是原有的 `validate()` 单测。快照那条仍绿。 |
+| 8-B 时刻复原「卡已经不在了」 | 成对：`:185` 改成 `current is not None and any(…)`（卡不在时放过而不是崩），加上拿掉 `:189` 的 `card is missing` | 红 1 条 | `test_restore_removed_time_rejects_missing_card`：复原回 200 ≠ 409。这正是整单复审写的后果：落空的复原被当成成功。 |
+| 8-B 单拆 `:185` | 同上，只拆这一道 | 绿（聚焦、全量 724 passed） | 冗余闸门：后一道「card is missing」照样挡住。与 CONTROL 跑的一致。 |
+| 8-B 单拆 `:189`（整单复审里的 8p14） | 只拿掉 `card is missing` | 红 1 条 | 同一条用例。仍是 409，但 `detail` 只剩两句 `card existence reference changed`。用例钉的是「card is missing」这个原因，所以红。 |
+
+- 8-B 单拆 `:189` 时 `detail` 里有两句，是因为删 k1 连带删掉了以 k1 为一端的关系，那条关系在 t1 上的登场引用也一起落空。
+- 门是逐行查的，多出来那一行不影响这条用例守的东西。
+
+### 变异原始记录
+
+在前端 agent 会话临时目录 `…/scratchpad/`：
+
+- `bu2i-mut.sh`：6 个变异的清单与锚点（8-B 的成对变异这次把改法写死在脚本里）；
+- `bu2i-mut.log`：汇总；
+- `bu2i-mut-<名>.log` / `bu2i-mut-8b-185-only-full.log`：原始输出；
+- `bu2i-base-full.log`、`bu2i-base-focus.log`：评审树基线；
+- `bu2i-merged-full.log`、`bu2i-apicheck.log`：合并后。
