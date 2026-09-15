@@ -714,7 +714,7 @@ def test_semantic_search_tool_modes_and_hit_shape(monkeypatch: Any, tmp_path: Pa
     package = str(tmp_path / "book")
     deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "命中正文"}]}, now_time_id=None, focus={}, package=package, thread_id="t", round_id="r")
     async def fresh(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        return {"available": True, "stale": False, "hits": [{"kind": "chapter", "id": "c1", "score": 0.9, "excerpt": "命中正文"}]}
+        return {"available": True, "stale": False, "hits": [{"kind": "chapter", "id": "c1", "field": "text", "score": 0.9, "excerpt": "命中正文"}]}
     monkeypatch.setattr(agent_module, "semantic_search", fresh)
     result = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "命中")
     assert result["mode"] == "semantic" and result["reason"]
@@ -735,7 +735,7 @@ def test_semantic_search_keyword_fallback_matches_search_text(monkeypatch: Any, 
 def test_semantic_search_stale_uses_stale_mode(monkeypatch: Any, tmp_path: Path) -> None:
     package = str(tmp_path / "book")
     deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "命中正文"}]}, now_time_id=None, focus={}, package=package, thread_id="t", round_id="r")
-    async def stale(*args: Any, **kwargs: Any) -> dict[str, Any]: return {"available": True, "stale": True, "hits": [{"kind": "chapter", "id": "c1", "score": 0.9, "excerpt": "命中正文"}]}
+    async def stale(*args: Any, **kwargs: Any) -> dict[str, Any]: return {"available": True, "stale": True, "hits": [{"kind": "chapter", "id": "c1", "field": "text", "score": 0.9, "excerpt": "命中正文"}]}
     monkeypatch.setattr(agent_module, "semantic_search", stale)
     result = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "命中")
     assert result["mode"] == "stale" and "索引过期" in result["reason"]
@@ -753,7 +753,7 @@ def test_semantic_search_empty_is_unavailable(monkeypatch: Any, tmp_path: Path) 
 def test_find_style_examples_keeps_only_body_paragraphs(monkeypatch: Any, tmp_path: Path) -> None:
     deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "北衙正文"}], "concepts": [{"id": "k1", "title": "北衙", "description": "设定说明"}]}, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
     async def fake(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        return {"available": True, "stale": False, "hits": [{"kind": "concept", "id": "k1", "score": .9, "excerpt": "设定说明"}, {"kind": "chapter", "id": "c1", "score": .8, "excerpt": "北衙正文"}]}
+        return {"available": True, "stale": False, "hits": [{"kind": "concept", "id": "k1", "score": .9, "excerpt": "设定说明"}, {"kind": "chapter", "id": "c1", "field": "text", "score": .8, "excerpt": "北衙正文"}]}
     monkeypatch.setattr(agent_module, "semantic_search", fake)
     result = agent_module.find_style_examples_tool(cast(Any, SimpleNamespace(deps=deps)), "北衙")
     assert result["mode"] == "semantic"
@@ -763,10 +763,20 @@ def test_find_style_examples_keeps_only_body_paragraphs(monkeypatch: Any, tmp_pa
 def test_find_style_examples_filters_by_viewpoint_card(monkeypatch: Any, tmp_path: Path) -> None:
     deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "北衙正文"}, {"id": "c2", "text": "无关正文"}], "concepts": [{"id": "k1", "title": "北衙", "aliases": ["玄司府"]}]}, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
     async def fake(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        return {"available": True, "stale": False, "hits": [{"kind": "chapter", "id": "c1", "score": .9, "excerpt": "北衙正文"}, {"kind": "chapter", "id": "c2", "score": .8, "excerpt": "无关正文"}]}
+        return {"available": True, "stale": False, "hits": [{"kind": "chapter", "id": "c1", "field": "text", "score": .9, "excerpt": "北衙正文"}, {"kind": "chapter", "id": "c2", "field": "text", "score": .8, "excerpt": "无关正文"}]}
     monkeypatch.setattr(agent_module, "semantic_search", fake)
     result = agent_module.find_style_examples_tool(cast(Any, SimpleNamespace(deps=deps)), "场面", viewpoint_card_id="k1")
     assert [hit["chapter_id"] for hit in result["hits"]] == ["c1"]
+
+
+def test_tools_resolve_contained_excerpt_to_exact_paragraph_and_ignore_title(monkeypatch: Any, tmp_path: Path) -> None:
+    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "甲乙丙丁\n\n乙丙"}]}, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
+    async def fake(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"available": True, "stale": False, "hits": [{"kind": "chapter", "id": "c1", "field": "text", "score": .9, "excerpt": "乙丙"}, {"kind": "chapter", "id": "c1", "field": "title", "score": .8, "excerpt": "乙丙"}]}
+    monkeypatch.setattr(agent_module, "semantic_search", fake)
+    for tool, args in ((agent_module.semantic_search_tool, ("乙丙",)), (agent_module.find_style_examples_tool, ("乙丙",))):
+        result = tool(cast(Any, SimpleNamespace(deps=deps)), *args)
+        assert result["hits"] == [{"chapter_id": "c1", "paragraph_start": 1, "paragraph_end": 2, "score": .9, "excerpt": "乙丙"}]
 
 
 def test_find_style_examples_unavailable_is_empty(monkeypatch: Any, tmp_path: Path) -> None:
@@ -782,10 +792,10 @@ def test_semantic_search_tool_returns_only_chapter_paragraph_hits_and_filters_ch
     deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "甲乙\n\n命中正文"}, {"id": "c2", "text": "另一段"}]}, now_time_id=None, focus={}, package=package, thread_id="t", round_id="r")
     async def fake_semantic_search(*args: Any, **kwargs: Any) -> dict[str, Any]:
         return {"available": True, "hits": [
-        {"kind": "chapter", "id": "c1", "score": 0.9, "excerpt": "命中正文"},
+        {"kind": "chapter", "id": "c1", "field": "text", "score": 0.9, "excerpt": "命中正文"},
         {"kind": "concept", "id": "k1", "score": 0.8, "excerpt": "命中正文"},
         {"kind": "planNode", "id": "n1", "score": 0.7, "excerpt": "计划"},
-        {"kind": "chapter", "id": "c2", "score": 0.6, "excerpt": "另一段"},
+        {"kind": "chapter", "id": "c2", "field": "text", "score": 0.6, "excerpt": "另一段"},
         ]}
     monkeypatch.setattr(agent_module, "semantic_search", fake_semantic_search)
     result = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "命中", ["c1"])

@@ -101,6 +101,17 @@ def _register_tools(target: Any) -> None:
         target.tool(tool, name=name)
 
 
+def _hit_paragraph(hit: dict[str, Any], paragraphs: list[str]) -> int | None:
+    if hit.get("field") != "text":
+        return None
+    indexed = hit.get("paragraph_start")
+    if isinstance(indexed, int) and 0 <= indexed < len(paragraphs):
+        return indexed
+    prefix = str(hit.get("excerpt", "")).rstrip("…")
+    matches = [i for i, paragraph in enumerate(paragraphs) if paragraph.startswith(prefix)]
+    return matches[0] if len(matches) == 1 else None
+
+
 def semantic_search_tool(ctx: RunContext[AgentDeps], query: str, chapter_ids: list[str] | None = None, limit: int = 8) -> dict[str, Any]:
     """按意思搜索正文；索引过期时保留旧索引结果并标记 stale，不假装它包含最近改动。"""
     result = asyncio.run(semantic_search(ctx.deps.package, query, max(1, min(limit, 20))))
@@ -116,7 +127,7 @@ def semantic_search_tool(ctx: RunContext[AgentDeps], query: str, chapter_ids: li
             mode, reason, semantic_hits = "unavailable", "语义索引不可用，关键词搜索也没有命中", []
         else:
             mode, reason, semantic_hits = "keyword_fallback", ("语义索引已过期，改用关键词搜索" if stale else "语义索引不可用，改用关键词搜索"), [
-                {"kind": "chapter", "id": hit["chapter_id"], "score": None, "excerpt": hit["paragraph"]}
+                {"kind": "chapter", "id": hit["chapter_id"], "field": "text", "score": None, "excerpt": hit["paragraph"]}
                 for hit in keyword.get("hits", [])
             ]
     result = {**result, "mode": mode, "reason": reason, "hits": semantic_hits}
@@ -133,7 +144,7 @@ def semantic_search_tool(ctx: RunContext[AgentDeps], query: str, chapter_ids: li
         if chapter is None:
             continue
         paragraphs = _paragraphs(str(chapter.get("text", "")))
-        paragraph_index = next((i for i, paragraph in enumerate(paragraphs) if str(hit.get("excerpt", "")).rstrip("…") in paragraph), None)
+        paragraph_index = _hit_paragraph(hit, paragraphs)
         if paragraph_index is None:
             continue
         hits.append({"chapter_id": chapter_id, "paragraph_start": paragraph_index, "paragraph_end": paragraph_index + 1, "score": hit.get("score"), "excerpt": paragraphs[paragraph_index]})
@@ -196,7 +207,7 @@ def find_style_examples_tool(ctx: RunContext[AgentDeps], query: str, viewpoint_c
         if chapter is None:
             continue
         paragraphs = _paragraphs(str(chapter.get("text", "")))
-        paragraph_index = next((i for i, p in enumerate(paragraphs) if str(hit.get("excerpt", "")).rstrip("…") in p), None)
+        paragraph_index = _hit_paragraph(hit, paragraphs)
         if paragraph_index is None or (terms and not any(term and term in paragraphs[paragraph_index] for term in terms)):
             continue
         hits.append({"chapter_id": str(hit["id"]), "paragraph_start": paragraph_index, "paragraph_end": paragraph_index + 1, "score": hit.get("score"), "excerpt": paragraphs[paragraph_index]})
