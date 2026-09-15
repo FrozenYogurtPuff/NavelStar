@@ -1077,8 +1077,8 @@ def test_agent_system_prompt_pins_safe_proposal_guidance(seeded: Path) -> None:
     assert "find_style_examples" in prompt and "同类场面当样子" in prompt
     assert "semantic_search 会返回 mode；mode 不是 semantic 时，照实告诉作者实际使用的是哪一种，不许装作按意思找过" in prompt
     assert "不可用或索引过期时，照实说，改用 search_text" not in prompt
-    assert "有自检工具时先调" in prompt
-    assert "先做自检；" not in prompt
+    assert "先调 check_draft；查出问题先改，再提议" in prompt
+    assert "有自检工具时先调" not in prompt
 
 
 def test_agent_tool_parameter_contract_comes_from_model_schema(seeded: Path, monkeypatch) -> None:

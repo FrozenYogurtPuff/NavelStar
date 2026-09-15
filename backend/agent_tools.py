@@ -704,6 +704,22 @@ def check_draft(work: Mapping[str, Any], chapter_id: str, draft_text: str, at: s
         if kind:
             term, pos = hit
             issues.append({"kind": kind, "target": {"id": cid, "name": title}, "message": "此刻尚未登场" if kind == "not_yet_present" else "此刻已经退场", "evidence": {"text": term, "start": pos, "end": pos + len(term)}})
+    # Conservative dialogue form: only “A 道/说/叫：……B……” identifies speaker A and addressee B.
+    cards = {str(c.get("id")): c for c in _items(work, "concepts")}
+    allowed = set(card_ids or cards)
+    for match in re.finditer(r"(?P<speaker>[\u4e00-\u9fff]{1,8})\s*(?:道|说|叫)[:：]?[“\"](?P<body>[^”\"]+)[”\"]", draft_text):
+        speaker_name, body = match.group("speaker"), match.group("body")
+        speaker = next((c for c in cards.values() if speaker_name == c.get("title") or speaker_name in (c.get("aliases") or [])), None)
+        if not speaker: continue
+        for addressee in cards.values():
+            if str(speaker.get("id")) == str(addressee.get("id")) or str(addressee.get("id")) not in allowed or str(speaker.get("id")) not in allowed: continue
+            for owner in cards.values():
+                for rule in owner.get("addressForms", []) or []:
+                    if str(rule.get("speakerCardId")) != str(speaker.get("id")) or str(rule.get("addresseeCardId")) != str(addressee.get("id")): continue
+                    form = str(rule.get("form", ""))
+                    if form and form not in body:
+                        pos = match.start()
+                        issues.append({"kind": "address_mismatch", "target": {"id": addressee.get("id"), "name": addressee.get("title")}, "message": f"称谓应为「{form}」", "evidence": {"text": match.group(0), "start": pos, "end": match.end(), "speaker": speaker.get("title"), "addressee": addressee.get("title"), "expected": form, "source_card_id": owner.get("id")}})
     return {"chapter_id": chapter_id, "at": effective_at, "issues": issues}
 
 def read_writing_rules(work: Mapping[str, Any], at: str | None = None) -> dict[str, Any]:

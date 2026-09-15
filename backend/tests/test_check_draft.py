@@ -45,3 +45,15 @@ def test_default_at_uses_chapter_pin_or_now_and_is_read_only(tmp_path):
     assert unpinned["at"] == "t1" and unpinned["issues"][0]["kind"] == "not_yet_present"
     assert before == work()
     assert load_work is not None
+
+def address_work():
+    w=work(); w["concepts"][0]["addressForms"]=[{"speakerCardId":"future","addresseeCardId":"gone","form":"林师姐"}]; return w
+
+def test_address_mismatch_reports_speaker_addressee_form():
+    r=check_draft(address_work(),"c1",'沈砚说：“林照，你来了。”',at="t2",card_ids=["future","gone"])
+    assert any(i["kind"] == "address_mismatch" for i in r["issues"])
+    assert next(i for i in r["issues"] if i["kind"] == "address_mismatch")["evidence"]["expected"] == "林师姐"
+
+def test_address_match_and_unknown_speaker_are_silent():
+    assert not check_draft(address_work(),"c1",'沈砚说：“林师姐，你来了。”',at="t2")["issues"]
+    assert not check_draft(address_work(),"c1",'他说：“你来了。”',at="t2")["issues"]
