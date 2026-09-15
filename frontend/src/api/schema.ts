@@ -2785,6 +2785,10 @@ export interface components {
         WritingRuleCreate: {
             /** Text */
             text: string;
+            /** Id */
+            id?: string | null;
+            /** Sourcechangeitemid */
+            sourceChangeItemId?: string | null;
         };
         /** WritingRulePatch */
         WritingRulePatch: {

@@ -15,11 +15,15 @@ def _text(value: str) -> str:
     if not value: raise WritingRuleConstraintError('writing rule text must not be empty')
     return value
 
-def create_writing_rule(package_path: str, text: str) -> dict[str,int]:
-    value=_text(text); now=_now(); rid=uuid.uuid4().hex
+def create_writing_rule(package_path: str, text: str, rule_id: str | None = None, source_change_item_id: str | None = None) -> dict[str, int]:
+    value = _text(text); now = _now(); rid = rule_id or uuid.uuid4().hex
     with open_package(package_path) as c:
-        c.execute('BEGIN IMMEDIATE'); c.execute('INSERT INTO writing_rule VALUES (?,?,?,?,?,?)',(rid,value,1,now,now,None)); c.execute('UPDATE work SET revision=revision+1 WHERE id=1'); rev=c.execute('SELECT revision FROM work WHERE id=1').fetchone()[0]; c.commit()
-    return {'revision':rev}
+        c.execute('BEGIN IMMEDIATE')
+        if c.execute('SELECT 1 FROM writing_rule WHERE id=?', (rid,)).fetchone() is not None:
+            raise PackageError('rule_exists')
+        c.execute('INSERT INTO writing_rule VALUES (?,?,?,?,?,?)', (rid, value, 1, now, now, source_change_item_id))
+        c.execute('UPDATE work SET revision=revision+1 WHERE id=1'); rev = c.execute('SELECT revision FROM work WHERE id=1').fetchone()[0]; c.commit()
+    return {'revision': rev}
 
 def update_writing_rule(package_path: str, rid: str, changes: dict[str,Any]) -> dict[str,int]:
     if not changes or not any(k in changes for k in ('text','enabled')): raise WritingRuleConstraintError('writing rule update is empty')

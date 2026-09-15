@@ -255,6 +255,8 @@ class TimeNodeLocation(StrictRequest):
 
 class WritingRuleCreate(StrictRequest):
     text: str
+    id: str | None = None
+    sourceChangeItemId: str | None = None
 
 class WritingRulePatch(StrictRequest):
     text: str | None = None
@@ -649,6 +651,8 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
 
     @app.exception_handler(PackageError)
     async def package_handler(_: Any, exc: PackageError) -> JSONResponse:
+        if str(exc) == "rule_exists":
+            return JSONResponse(status_code=409, content={"error": "rule_exists", "detail": str(exc)})
         return JSONResponse(
             status_code=422, content={"error": "invalid_package", "detail": str(exc)}
         )
@@ -1167,7 +1171,7 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
 
     @app.post("/writing-rules", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_writing_rule(body: WritingRuleCreate, package: str | None = None) -> dict[str, int]:
-        return create_writing_rule(str(selected_package(package)), body.text)
+        return create_writing_rule(str(selected_package(package)), body.text, body.id, body.sourceChangeItemId)
 
     @app.patch("/writing-rules/{rule_id}", response_model=None, responses={200: {"model": RevisionResponse}})
     def patch_writing_rule(rule_id: str, body: WritingRulePatch, package: str | None = None) -> dict[str, int]:
