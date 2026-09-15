@@ -18,7 +18,7 @@
 | T2 | A1 语义搜索、A2 出场索引、C2 样本检索 | `backend/agent_tools.py`、`semantic_search.py`、`agent.py`、后端测试 | T0；T1 提示可后接 |
 | T3 | B2 别名 / 称谓数据与读工具 | `backend/storage.py`、`agent_tools.py`、`agent.py`、DTO / migration / 后端测试 | T0 |
 | T4 | B1 自检与 C1 守则后端存储、工具、开场清单服务 | `backend/`、`frontend/src/contextList.ts` 不可混；后端部分先做 | T2/T3 |
-| T5 | E2 章节 / 节拍提议合同与后端写入 | `backend/change_set.py`、manuscript/plan/timeline 路由、DTO、后端测试 | T0；等前端协作栏合同稳定核对 |
+| T5 | E2 章节 / 节拍提议合同与后端写入（T5-1～T5-6） | `backend/change_set.py`、manuscript/plan/timeline 路由、tombstone、DTO、后端测试 | T0；T5-0 设计审阅后；等前端协作栏合同稳定核对 |
 | T6 | E3 资料卡提议合同与写入 | `backend/change_set.py`、materials、DTO、后端测试 | T0 |
 | T7 | 前端工具名 / 摘要与 round 展示 | `frontend/src/agent/toolSummary.ts`、测试 | 协作栏合 main；不得与其同文件并行 |
 | T8 | C1 守则界面与开场清单 | `frontend/src/contextList.ts`、session / settings / UI、测试 | T4；协作栏合 main |
@@ -39,6 +39,17 @@
 - T11：固定副本跑 F1/E1 三组新旧提示，各 3 轮；保存完整 tool call / proposal / group 证据，任何未满足先读、候选≤3、同组、fallback 诚实的项标红。不得使用作者真实设置或书。
 
 每块评审前必须提供基线 SHA、显式文件清单、原始输出路径、变异日志与主检出状态；失败即停在当前块。
+
+## 2.1 T5 小步执行与门槛
+
+每一步均必须跑 `ruff`、`mypy`、隔离后端全量 pytest，以及前端 `cd frontend && npm run verify`；回包或 DTO 增字段时先同步 `frontend/src/types.ts`，不得修改 `contract.ts` 断言。每一步均补跨层回归：点号 proposal kind + 驼峰 application kind 的采纳，以及协作栏 13 类照旧可采纳。
+
+- **T5-1：chapter.rename / chapter.move**。补工具、payload、分组、application 映射和现有写入口。变异：`group_target` 改成 `{}`；`APPLICATION_TO_PROPOSAL_KIND["chapterRename"]` 改成 `"material.edit"`；move 撤回时跳过 sibling 顺序校验；三项测试必须分别红。
+- **T5-2：chapter.add / beat.add**。后端预铸 id，补采纳与空级联撤回。变异：把 `chapterId`/`beatId` 改为采纳时重新 `_new_ulid()`；删除新增对象时去掉“无子项/引用”校验；新增标题规范化前后分组不一致；均须红。
+- **T5-3：beat.move / beat.range**。补严格范围和顺序校验。变异：`beatRange` 的 before/after 校验改成只比较 start；`beatMove` 的 sibling 组改成只比较目标 id；均须红。
+- **T5-4：chapter.remove / beat.remove 和墓碑**。补 tombstone capture、带参数删除、GET、restore-removed 章节/节拍级联。变异：`chapterRemove` capture 漏掉 `textRefs`；restore 校验删除后的 sibling 顺序改成恒真；`beatRemove` 不校验所属 chapter；每项必须红且失败不留历史。
+- **T5-5：chapter.split / beat.split 组合入口和提议**。四个组合入口先实现 split 两个。变异：split 事务中间抛错后去掉 rollback；application 删除 `beatMapping`；new id 改由前端生成；均须红。
+- **T5-6：chapter.merge / beat.merge 组合入口和提议**。实现 merge 两个、完整 before/after 和严格撤回。变异：merge 忽略 `keepId`；合并后撤回跳过现状等于 after；`chapterIds` 排序改成 set 无序；均须红。
 
 ## 3. 回退点
 
