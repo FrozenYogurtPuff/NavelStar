@@ -992,7 +992,7 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     @app.patch("/change-items/{item_id}/status", response_model=None, responses={200: {"model": ChangeItemView}})
     def patch_change_item_status(
         item_id: str, body: ChangeStatusBody, package: str | None = None
-    ) -> dict[str, Any]:
+    ) -> dict[str, Any] | JSONResponse:
         from .change_set import update_status
         try:
             return update_status(str(selected_package(package)), item_id, body.status, body.application)
@@ -1000,6 +1000,13 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="change item not found") from exc
         except ChangeApplicationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            if str(exc) == "already_reverted":
+                return JSONResponse(
+                    status_code=409,
+                    content={"error": "already_reverted", "detail": "already_reverted"},
+                )
+            raise
 
     @app.post("/change-items/{item_id}/revert", response_model=None, responses={200: {"model": ChangeItemView}})
     def post_change_item_revert(item_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:

@@ -21,6 +21,29 @@ def _rows(package: Path, table: str, order: str = "id") -> list[tuple[object, ..
         return [tuple(row) for row in conn.execute(f"SELECT * FROM {table} ORDER BY {order}")]
 
 
+def test_restore_handles_deep_nested_time_and_plan_trees(seeded: Path) -> None:
+    with connect(seeded) as conn:
+        conn.execute("INSERT INTO time_node VALUES ('t-deep', 't1', 0, 'point', 'deep', '')")
+        conn.execute("INSERT INTO time_node VALUES ('t-deeper', 't-deep', 0, 'point', 'deeper', '')")
+        conn.execute("INSERT INTO plan_node VALUES ('n-deep', 'l1', 'n2', 1, 'deep', '', NULL)")
+        conn.execute("INSERT INTO plan_node VALUES ('n-deeper', 'l1', 'n-deep', 0, 'deeper', '', NULL)")
+        conn.commit()
+    for kind, delete, target, table in (
+        ("timePointRemove", delete_time_node, "t1", "time_node"),
+        ("planNodeRemove", delete_plan_node, "n1", "plan_node"),
+    ):
+        result = delete(seeded, target, tombstone=True)
+        tombstone = get(str(seeded), result["tombstoneId"])
+        assert tombstone is not None
+        with connect(seeded) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            restored = restore(conn, kind, tombstone["payload"])
+            conn.commit()
+        assert {row["id"] for row in restored if "id" in row} >= {target}
+        with connect(seeded) as conn:
+            assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] >= 3
+
+
 def test_three_delete_kinds_capture_and_restore_every_persisted_row(tmp_path: Path) -> None:
     cases: list[tuple[str, Callable[..., dict[str, Any]], tuple[str, ...], str, str]] = [
         ("timePointRemove", delete_time_node, ("t1",), "time_node", "id"),
@@ -54,6 +77,33 @@ def test_delete_without_tombstone_keeps_legacy_response_shape(seeded: Path) -> N
         assert conn.execute(
             "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='tombstone'"
         ).fetchone()[0] == 0
+
+
+def test_restore_rejects_changed_nonempty_existence_reference(seeded: Path) -> None:
+    result = delete_time_node(seeded, "t1", tombstone=True)
+    tombstone = get(str(seeded), result["tombstoneId"])
+    assert tombstone is not None
+    with connect(seeded) as conn:
+        conn.execute("UPDATE relation SET exists_from='t2' WHERE id='rel2'")
+        conn.commit()
+        conn.execute("BEGIN IMMEDIATE")
+        reasons = validate(conn, "timePointRemove", tombstone["payload"])
+        conn.rollback()
+    assert "card existence reference changed" in reasons
+
+
+def test_restore_rejects_relation_existence_point_that_was_deleted(seeded: Path) -> None:
+    result = delete_card(seeded, "relation", "rel1", tombstone=True)
+    tombstone = get(str(seeded), result["tombstoneId"])
+    assert tombstone is not None
+    relation = tombstone["payload"]["relation"]
+    with connect(seeded) as conn:
+        conn.execute("UPDATE time_node SET id='t2-renamed' WHERE id='t2'")
+        conn.commit()
+        conn.execute("BEGIN IMMEDIATE")
+        reasons = validate(conn, "relationRemove", {**tombstone["payload"], "relation": {**relation, "exists_from": "t2"}})
+        conn.rollback()
+    assert "relation existence time point is missing" in reasons
 
 
 def test_restore_conflict_does_not_change_work(seeded: Path) -> None:

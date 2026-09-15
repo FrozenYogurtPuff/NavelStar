@@ -168,7 +168,9 @@ def validate_time(conn: sqlite3.Connection, payload: dict[str, Any]) -> list[str
             reasons.append("card snapshot reference changed")
     for row in refs["existence"]:
         current = conn.execute(f"SELECT exists_from,exists_until FROM {row['cardKind']} WHERE id=?", (row["id"],)).fetchone()
-        if current is None or current[0] is not None and current[0] in {n["id"] for n in nodes} or current[1] is not None and current[1] in {n["id"] for n in nodes}:
+        # The deletion cleared these fields.  Any later non-empty value is a
+        # modification, even when it points at a different surviving moment.
+        if current is None or current[0] is not None or current[1] is not None:
             reasons.append("card existence reference changed")
     for row in refs["existence"]:
         if conn.execute(f"SELECT 1 FROM {row['cardKind']} WHERE id=?", (row["id"],)).fetchone() is None:
@@ -201,6 +203,9 @@ def validate_relation(conn: sqlite3.Connection, payload: dict[str, Any]) -> list
     for endpoint in (relation["a_id"], relation["b_id"]):
         if conn.execute("SELECT 1 FROM concept WHERE id=?", (endpoint,)).fetchone() is None:
             reasons.append("relation endpoint is missing")
+    for time_id in (relation.get("exists_from"), relation.get("exists_until")):
+        if time_id is not None and conn.execute("SELECT 1 FROM time_node WHERE id=?", (time_id,)).fetchone() is None:
+            reasons.append("relation existence time point is missing")
     for row in payload["snapshots"]:
         if conn.execute("SELECT 1 FROM time_node WHERE id=?", (row["time_point_id"],)).fetchone() is None:
             reasons.append("snapshot time point is missing")
@@ -248,10 +253,22 @@ def restore(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> lis
         root = nodes[0]
         parent = payload["rootParentId"]
         _park_siblings(conn, "time_node", "parent_id IS ?", (parent,))
-        # Insert parents before children while all surviving siblings are parked.
-        for row in sorted(nodes, key=lambda item: (item["parent_id"] is not None, item["position"], item["id"])):
-            _insert_rows(conn, "time_node", [row])
-            restored.append({"kind": "timeNode", **row})
+        # Parents must exist before their children.  A flat position sort is
+        # insufficient: a child at position 0 can otherwise be inserted before
+        # its parent and violate the self-reference foreign key.
+        remaining = {str(row["id"]): row for row in nodes}
+        while remaining:
+            inserted = False
+            for entity_id, row in list(remaining.items()):
+                parent_id = row["parent_id"]
+                if parent_id is not None and str(parent_id) in remaining:
+                    continue
+                _insert_rows(conn, "time_node", [row])
+                restored.append({"kind": "timeNode", **row})
+                del remaining[entity_id]
+                inserted = True
+            if not inserted:
+                raise RestoreConflict(["time node parent cycle"])
         _restore_sibling_order(conn, "time_node", "parent_id IS ?", (parent,), root["id"], int(root["position"]), payload["siblingsAfter"])
         for key, table in (("planNodes", "plan_node"), ("textRefs", "text_ref"), ("chapters", "chapter")):
             for row in payload["references"][key]:
@@ -266,8 +283,19 @@ def restore(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> lis
         nodes = payload["nodes"]
         root = nodes[0]
         _park_siblings(conn, "plan_node", "line_id=? AND parent_id IS ?", (root["line_id"], root["parent_id"]))
-        for row in sorted(nodes, key=lambda item: (item["parent_id"] is not None, item["position"], item["id"])):
-            _insert_rows(conn, "plan_node", [row]); restored.append({"kind": "planNode", **row})
+        remaining = {str(row["id"]): row for row in nodes}
+        while remaining:
+            inserted = False
+            for entity_id, row in list(remaining.items()):
+                parent_id = row["parent_id"]
+                if parent_id is not None and str(parent_id) in remaining:
+                    continue
+                _insert_rows(conn, "plan_node", [row])
+                restored.append({"kind": "planNode", **row})
+                del remaining[entity_id]
+                inserted = True
+            if not inserted:
+                raise RestoreConflict(["plan node parent cycle"])
         _restore_sibling_order(conn, "plan_node", "line_id=? AND parent_id IS ?", (root["line_id"], root["parent_id"]), root["id"], int(root["position"]), payload["siblingsAfter"])
         _insert_rows(conn, "text_ref", payload["textRefs"])
         restored.extend({"kind": "textRef", **row} for row in payload["textRefs"])

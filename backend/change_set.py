@@ -321,42 +321,109 @@ def _is_str(value: Any) -> bool:
     return isinstance(value, str)
 
 
+def _is_optional_str(value: Any) -> bool:
+    return value is None or _is_str(value)
+
+
+def _exact_keys(value: Any, keys: set[str]) -> bool:
+    return isinstance(value, dict) and set(value) == keys
+
+
+def _patch(value: Any, allowed: set[str]) -> bool:
+    return (
+        isinstance(value, dict)
+        and set(value) <= allowed
+        and all(_is_optional_str(item) for item in value.values())
+    )
+
+
+def _siblings(value: Any, *, parent: bool) -> bool:
+    keys = {"siblings", "parentId"} if parent else {"siblings"}
+    return (
+        _exact_keys(value, keys)
+        and isinstance(value["siblings"], list)
+        and all(_is_str(item) for item in value["siblings"])
+        and (not parent or _is_optional_str(value["parentId"]))
+    )
+
+
 def _validate_application(application: Any) -> dict[str, Any]:
+    """Validate the persisted undo record as the closed §4.4.2 union.
+
+    This stays explicit instead of accepting a loose JSON object because the
+    frontend later treats every stored field as authority for a reverse write.
+    Accepting an extra or wrongly typed field here would turn a transport typo
+    into an apparently valid adopted item that can never be safely reverted.
+    """
     if not isinstance(application, dict) or not isinstance(application.get("kind"), str):
         raise ChangeApplicationError("bad_application")
     kind = application["kind"]
     if kind not in _APPLICATION_KINDS:
         raise ChangeApplicationError("bad_application")
-    required: dict[str, tuple[str, ...]] = {
-        "chapter": ("chapterId", "before", "after", "contextBefore", "contextAfter"),
-        "node": ("nodeId", "before", "after"),
-        "card": ("cardKind", "cardId", "at", "hadOwnVersion", "before", "after"),
-        "timePointEdit": ("timeNodeId", "before", "after"),
-        "cardExistence": ("cardKind", "cardId", "before", "after"),
-        "timePointAdd": ("timeNodeId", "parentId", "afterId", "title", "description"),
-        "planNodeAdd": ("planNodeId", "lineId", "parentId", "afterId", "title", "body"),
-        "relationAdd": ("relationId", "aId", "bId", "type", "directed", "description"),
-        "timePointMove": ("timeNodeId", "before", "after"),
-        "planNodeMove": ("planNodeId", "parentId", "before", "after"),
-        "timePointRemove": ("targetId", "tombstoneId"),
-        "planNodeRemove": ("targetId", "tombstoneId"),
-        "relationRemove": ("targetId", "tombstoneId"),
+    fields: dict[str, set[str]] = {
+        "chapter": {"kind", "chapterId", "before", "after", "contextBefore", "contextAfter"},
+        "node": {"kind", "nodeId", "before", "after"},
+        "card": {"kind", "cardKind", "cardId", "at", "hadOwnVersion", "before", "after"},
+        "timePointEdit": {"kind", "timeNodeId", "before", "after"},
+        "cardExistence": {"kind", "cardKind", "cardId", "before", "after"},
+        "timePointAdd": {"kind", "timeNodeId", "parentId", "afterId", "title", "description"},
+        "planNodeAdd": {"kind", "planNodeId", "lineId", "parentId", "afterId", "title", "body"},
+        "relationAdd": {"kind", "relationId", "aId", "bId", "type", "directed", "description"},
+        "timePointMove": {"kind", "timeNodeId", "before", "after"},
+        "planNodeMove": {"kind", "planNodeId", "parentId", "before", "after"},
+        "timePointRemove": {"kind", "targetId", "tombstoneId"},
+        "planNodeRemove": {"kind", "targetId", "tombstoneId"},
+        "relationRemove": {"kind", "targetId", "tombstoneId"},
     }
-    if any(field not in application for field in required[kind]):
+    if set(application) != fields[kind]:
         raise ChangeApplicationError("bad_application")
-    if any(not _is_str(application[field]) for field in required[kind] if field not in {"at", "parentId", "afterId", "before", "after", "directed", "hadOwnVersion"}):
+
+    string_fields = fields[kind] - {
+        "kind", "at", "parentId", "afterId", "before", "after", "directed",
+        "hadOwnVersion", "cardKind",
+    }
+    if any(not _is_str(application[field]) for field in string_fields):
         raise ChangeApplicationError("bad_application")
-    if kind in {"card", "cardExistence"} and application.get("cardKind") not in {"concept", "relation"}:
+    if any(
+        not _is_optional_str(application[field])
+        for field in ("at", "parentId", "afterId")
+        if field in application
+    ):
         raise ChangeApplicationError("bad_application")
-    if kind == "card" and (not isinstance(application["hadOwnVersion"], bool) or (application["at"] is not None and not _is_str(application["at"]))):
-        raise ChangeApplicationError("bad_application")
-    if kind == "relationAdd" and not isinstance(application["directed"], bool):
-        raise ChangeApplicationError("bad_application")
-    if kind in {"timePointEdit", "cardExistence"} and any(not isinstance(application[field], dict) for field in ("before", "after")):
-        raise ChangeApplicationError("bad_application")
-    if kind in {"timePointMove", "planNodeMove"} and any(not isinstance(application[field], dict) for field in ("before", "after")):
-        raise ChangeApplicationError("bad_application")
-    if kind in {"timePointRemove", "planNodeRemove", "relationRemove"} and not application["tombstoneId"]:
+
+    valid = True
+    if kind in {"chapter", "node"}:
+        valid = _is_str(application["before"]) and _is_str(application["after"])
+    elif kind == "card":
+        valid = (
+            application["cardKind"] in {"concept", "relation"}
+            and isinstance(application["hadOwnVersion"], bool)
+            and _is_optional_str(application["before"])
+            and _is_str(application["after"])
+        )
+    elif kind == "timePointEdit":
+        valid = _patch(application["before"], {"title", "description"}) and _patch(
+            application["after"], {"title", "description"}
+        )
+    elif kind == "cardExistence":
+        valid = (
+            application["cardKind"] in {"concept", "relation"}
+            and _patch(application["before"], {"existsFrom", "existsUntil"})
+            and _patch(application["after"], {"existsFrom", "existsUntil"})
+        )
+    elif kind == "relationAdd":
+        valid = isinstance(application["directed"], bool)
+    elif kind == "timePointMove":
+        valid = _siblings(application["before"], parent=True) and _siblings(
+            application["after"], parent=True
+        )
+    elif kind == "planNodeMove":
+        valid = _siblings(application["before"], parent=False) and _siblings(
+            application["after"], parent=False
+        )
+    elif kind in {"timePointRemove", "planNodeRemove", "relationRemove"}:
+        valid = bool(application["tombstoneId"])
+    if not valid:
         raise ChangeApplicationError("bad_application")
     return application
 
@@ -373,6 +440,11 @@ def update_status(package: str | Path, item_id: str, status: str, application: A
         row = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
         if row is None:
             raise KeyError("change item not found")
+        # `reverted` is deliberately terminal.  PATCH is the author's decision
+        # endpoint and must not provide a back door around the dedicated
+        # adopted -> reverted transition.
+        if row["status"] == "reverted":
+            raise RuntimeError("already_reverted")
         if status == "adopted":
             if application is not None and application["kind"] in {"timePointRemove", "planNodeRemove", "relationRemove"}:
                 from .tombstone import get
