@@ -127,62 +127,25 @@ live overlay 只认 change item 的稳定 `itemId`、kind、target，不直接�
 
 ### 6.1 E2 后端合同细则
 
-本节是 T5 后端与 T10 前端之间的合同。提议 kind 与 application kind 是两个闭集，不能混用：前者用于 `change_item.kind`、分组和提议路由，后者用于 `application.kind`、`_validate_application` 与 `APPLICATION_TO_PROPOSAL_KIND`。采纳时既校验 application 形状，也校验 application 中代表提议内容的字段与当前 item payload；`before` 是采纳时从作品读取的真实值，不参与该内容一致性比较。
+提议 kind 使用点号，application kind 使用驼峰；`_validate_application` 只校验 application kind，`group_target` 只使用 proposal kind。键集合逐类严格相等，`before` 由采纳时从作品读取。唯一行形状：`ChapterRow={id,volumeId,position,title,text,outline,timePointId}`、`BeatRow={id,chapterId,position,title,rangeStart,rangeEnd,color,tailFollowing}`、`TextRefRow={id,nodeId,position,fromChapterId,fromBeatId,toChapterId,toBeatId,timePointId}`；text_ref 没有字符偏移，偏移只在 beat range。
 
-| 提议 kind / 工具 | 参数与 payload | application schema | variant_group | 采纳写入口 | 撤回 / 墓碑 |
-|---|---|---|---|---|---|
-| `chapter.rename` / `propose_chapter_rename` | `chapter_id,title,rationale`; `{chapterId,before:{title},after:{title}}` | `{kind:"chapterRename",chapterId:string,before:{title:string},after:{title:string}}` | 章 id | `PATCH /chapters/{id}` | 严格校验 title=after 后写 before，随后 `/revert`；无墓碑 |
-| `chapter.move` / `propose_chapter_move` | `chapter_id,volume_id,after_id,rationale`; `{chapterId,before:{volumeId,afterId},after:{volumeId,afterId}}` | `{kind:"chapterMove",chapterId:string,before:{volumeId:string|null,afterId:string|null},after:{volumeId:string|null,afterId:string|null}}` | 章 id | 章节排序写入口 | 严格校验卷与兄弟序列后移回；无墓碑 |
-| `chapter.add` / `propose_chapter_add` | `volume_id,title,text,outline,after_id,rationale`; 后端预铸 `chapterId`，payload 含完整字段 | `{kind:"chapterAdd",chapterId,volumeId:string|null,title,text,outline:string,afterId:string|null}` | 卷 id + 规范化标题 | `POST /chapters`，使用提议 chapterId | 空级联才删；无墓碑 |
-| `chapter.remove` / `propose_chapter_remove` | `chapter_id,rationale`; payload 含 chapterId 与删除前字段 | `{kind:"chapterRemove",chapterId:string,tombstoneId:string}` | 章 id | `DELETE /chapters/{id}?tombstone=1` | `restore-removed`；章节墓碑 |
-| `chapter.split` / `propose_chapter_split` | `chapter_id,offset,new_title,new_id,beat_mapping,rationale`; new chapter id 后端预铸 | `{kind:"chapterSplit",chapterId,newChapterId:string,offset:number,beatMapping:object,before:object,after:object}` | 被拆章 id | `POST /chapters/{id}/split` | 现状严格等于 after 才调用合回复原入口；无墓碑 |
-| `chapter.merge` / `propose_chapter_merge` | `chapter_ids,keep_id,rationale`; payload 按顺序保存 ids 与 before/after | `{kind:"chapterMerge",chapterIds:string[],keepChapterId:string,before:object,after:object}` | 按顺序排列的章 id 组 | `POST /chapters/merge` | 现状严格等于 after 才按 before 拆回；无墓碑 |
-| `beat.add` / `propose_beat_add` | `chapter_id,title,body,after_id,rationale`; 后端预铸 beatId | `{kind:"beatAdd",beatId,chapterId,title,body,afterId:string|null}` | 章 id + 规范化标题 | `POST /beats`，使用提议 beatId | 空子引用才删；无墓碑 |
-| `beat.remove` / `propose_beat_remove` | `beat_id,rationale`; payload 含删除前 beat | `{kind:"beatRemove",beatId:string,tombstoneId:string}` | beat id | `DELETE /beats/{id}?tombstone=1` | `restore-removed`；节拍墓碑 |
-| `beat.move` / `propose_beat_move` | `beat_id,chapter_id,after_id,rationale`; payload before/after sibling order | `{kind:"beatMove",beatId,chapterId:string,before:{afterId:string|null},after:{afterId:string|null}}` | beat id | beat 排序写入口 | 严格兄弟序列后移回；无墓碑 |
-| `beat.range` / `propose_beat_range` | `beat_id,start,end,rationale`; payload before/after range | `{kind:"beatRange",beatId,before:{start:number,end:number},after:{start:number,end:number}}` | beat id | `PATCH /beats/{id}` | 严格值相等后写 before；无墓碑 |
-| `beat.split` / `propose_beat_split` | `beat_id,offset,new_id,rationale`; new beat id 后端预铸 | `{kind:"beatSplit",beatId,newBeatId:string,offset:number,before:object,after:object}` | 被拆 beat id | `POST /beats/{id}/split` | 现状严格等于 after 才合回复原；无墓碑 |
-| `beat.merge` / `propose_beat_merge` | `beat_ids,keep_id,rationale`; payload 按顺序保存 ids 与 before/after | `{kind:"beatMerge",beatIds:string[],keepBeatId:string,before:object,after:object}` | 按顺序排列的 beat id 组 | `POST /beats/merge` | 现状严格等于 after 才按 before 拆回；无墓碑 |
+| 提议 kind | application（键恰好如下） | 写入与分组 | 撤回 |
+|---|---|---|---|
+| `chapter.rename` | `{kind,chapterId,before:{title:string},after:{title:string}}` | `PATCH /chapters/{id}`；章 id | 严格值后逆写 |
+| `chapter.move` | `{kind,chapterId,before:{volumeId:string|null,siblings:string[]},after:{volumeId:string|null,siblings:string[]}}` | 新 `PUT /chapters/{id}/location` `{volumeId,orderedSiblingIds}`；完整顺序校验 | 严格 siblings 后逆写 |
+| `chapter.add` | `{kind,chapterId,volumeId:string|null,position:integer,title:string,text:string,outline:string}` | ChapterCreate 增可选 text/outline；一次 `POST /chapters`；卷 id+标题 trim/折叠空白 | 值严格相等且无 beat/text_ref/引用才删 |
+| `chapter.remove` | `{kind,targetId:string,tombstoneId:string}` | `DELETE /chapters/{id}?tombstone=1` | `restore-removed` |
+| `chapter.split` | `{kind,chapterId,newChapterId:string,offset:integer,newTitle:string,before:{volumeId:string|null,siblings:string[],chapters:ChapterRow[],beats:BeatRow[],textRefs:TextRefRow[]},after:{volumeId:string|null,siblings:string[],chapters:ChapterRow[],beats:BeatRow[],textRefs:TextRefRow[]}}` | `POST /chapters/{id}/split`；new id 后端铸，不接收 new_id | `restore-structure` |
+| `chapter.merge` | `{kind,chapterIds:string[],keepChapterId:string,before:{volumeId:string|null,siblings:string[],chapters:ChapterRow[],beats:BeatRow[],textRefs:TextRefRow[]},after:{volumeId:string|null,siblings:string[],chapters:ChapterRow[],beats:BeatRow[],textRefs:TextRefRow[]}}` | `POST /chapters/merge`；相邻有序章组 | `restore-structure` |
+| `beat.add` | `{kind,beatId:string,chapterId:string,position:integer,title:string,rangeStart:number|null,rangeEnd:number|null,color:string,tailFollowing:boolean}` | `POST /chapters/{chapter_id}/beats` BeatBody；无 body；章 id+规范化标题 | 值严格相等且无引用才删 |
+| `beat.remove` | `{kind,targetId:string,tombstoneId:string}` | `DELETE /beats/{id}?tombstone=1` | `restore-removed` |
+| `beat.move` | `{kind,beatId,chapterId:string,before:{siblings:string[]},after:{siblings:string[]}}` | `PUT /chapters/{chapter_id}/beats/order`；同章且必须为全部 beat | 严格 siblings 后逆写 |
+| `beat.range` | `{kind,beatId,before:{rangeStart:number|null,rangeEnd:number|null},after:{rangeStart:number|null,rangeEnd:number|null}}` | `PUT /chapters/{chapter_id}/beat-ranges` | 严格范围后逆写 |
+| `beat.split` | `{kind,beatId,newBeatId:string,before:{chapterId:string,beats:BeatRow[],textRefs:TextRefRow[]},after:{chapterId:string,beats:BeatRow[],textRefs:TextRefRow[]}}` | `POST /beats/{id}/split`；new id 后端铸，不接收 new_id | `restore-structure` |
+| `beat.merge` | `{kind,beatIds:string[],keepBeatId:string,before:{chapterId:string,beats:BeatRow[],textRefs:TextRefRow[]},after:{chapterId:string,beats:BeatRow[],textRefs:TextRefRow[]}}` | `POST /beats/merge`；相邻有序 beat 组 | `restore-structure` |
 
-上表的 12 行为 `chapter.add/remove/move/rename/split/merge` 与 `beat.add/remove/move/range/split/merge`；实施时不得登记任何 `beat.rename` kind。每个新增或 split 产生的 id 必须由后端在提议时预铸并贯穿 payload、application、写入口和回包，前端不得重铸。
+不登记 `beat.rename`。ChapterCreate 采用增加可选 text/outline 的方案，contract.ts 两条精确断言只增加这两个键，`frontend/src/types.ts` 同步；不存在的卷或越界 position 回 422。beat.add 严格使用 BeatBody 字段。拆章 X 满足 0<X<正文长度：原章 text[:X]、新章 text[X:]，新章继承 volumeId/timePointId、紧跟原章；X 后 beat 挪入并 range 减 X，X 前留下，跨 X 的 beat 422，无范围 beat 留原章，两章 position 重编；text_ref 无偏移，挪走 beat 的端只改 chapterId，章级端留原章。合章要求同卷相邻，正文直接拼接不加分隔，保留章的标题/章纲/timePointId；beat range 加前置正文长度，引用端改保留章，删除被并章。拆 beat 要有 range 且 start<X<end，原/新范围 [start,X)/[X,end)，新 beat 紧后、颜色沿用、tailFollowing 归新 beat；合 beat 要求同章相邻且都有 range，取首 start 到末 end，引用改 keep beat。
 
-#### 6.1 修订：严格 schema、历史守卫与组合撤回
+四个组合入口只管采纳，不带 mode；正常过 generation 与每日一次 history_write_guard，不另建版本。新增 `POST /change-items/{id}/restore-structure`：服务端读取已采纳 application，不接收客户端 before；事务内先严格现状==after，再写 before 并 bump 一次 revision，回 `{revision,restored}`；失败 409 `already_modified`、作品不动。该路由与 restore-removed/revert 一样加入 app.py:524 跳过自动存档，前端先建 `source:"before-revert"`，成功后再 `/revert`。
 
-以下规则覆盖上表中原先写作 `object`、只记 `afterId` 或“调用合回复原入口”的简写。
-
-- `chapterSplit` 的 application 顶层键**恰好**为 `kind, chapterId, newChapterId, offset, beatMapping, before, after`；`chapterId/newChapterId` 为 string，`offset` 为非负 integer，`beatMapping` 为数组且每项顶层键恰好为 `oldBeatId,newBeatId,oldChapterId,newChapterId,oldOffset,newOffset`，其中四个 id 为 string、`newChapterId` 可为 null、偏移为非负 integer；`before/after` 顶层键恰好为 `chapter, volumeId, timePointId, position, text, outline, beats, textRefs`。两者均为对象：`chapter` 是 string，`volumeId/timePointId` 可为 string 或 null，`position` 为 integer，`text/outline` 为 string，`beats/textRefs` 为完整数组；每个 beat 和 text_ref 的键集合、字段类型按对应持久化 DTO 闭集定义。`after` 还必须含新章 id、切分后的 beat 列表和引用归属。
-- `chapterMerge` 的 application 顶层键恰好为 `kind, chapterIds, keepChapterId, before, after`；`chapterIds` 为至少两个、顺序不可变的 string 数组，`keepChapterId` 为其中一个 string；`before/after` 顶层键均恰好为 `chapters, beats, textRefs, order`，四项均为完整数组，其中 `order` 为 string id 数组。`before` 保存每章整行、所有 beats、所有 text_refs 与兄弟顺序；`after` 保存合并后保留章整行、删除章 id、重映射后的 beats/text_refs 与顺序。
-- `beatSplit` 的 application 顶层键恰好为 `kind, beatId, newBeatId, offset, before, after`；id 为 string，offset 为非负 integer；`before/after` 顶层键恰好为 `beat, chapterId, position, textRefs`，`chapterId` 为 string，position 为 integer，`beat` 为完整 beat 行，`textRefs` 为完整 text_ref 数组；`after` 必须包含原 beat 与新 beat 的完整行及引用归属。
-- `beatMerge` 的 application 顶层键恰好为 `kind, beatIds, keepBeatId, before, after`；`beatIds` 为至少两个、顺序不可变的 string 数组，`keepBeatId` 为其中一个 string；`before/after` 顶层键均恰好为 `beats, chapterId, textRefs, order`，均为完整数组/字段，`order` 为 string id 数组；`before` 保存所有原 beat 与引用，`after` 保存保留 beat、被移除 id、合并正文与重映射引用。
-- `chapterMove` application 改为 `{kind,chapterId,before:{volumeId:string|null,siblings:string[]},after:{volumeId:string|null,siblings:string[]}}`；`beatMove` 改为 `{kind,beatId,before:{chapterId:string,siblings:string[]},after:{chapterId:string,siblings:string[]}}`。这两个列表是完整同容器兄弟 id 顺序，不是单一 `afterId`；若产品允许跨章移动，before/after 的 `chapterId` 分别保存原章与新章。
-- `chapterRemove` 与 `beatRemove` application 统一为 `{kind,targetId:string,tombstoneId:string}`。`restore-removed` 用 `targetId` 与墓碑 `targetId`、kind 三方核对；`tombstone.py` 的 `capture`、`validate`、`restore` 增加 `chapterRemove` 与 `beatRemove` 分派。章节墓碑继续保存章节整行、全部 beat、级联 text_ref 与删除后兄弟顺序；节拍墓碑保存节拍整行与删除后兄弟顺序。复原条件逐条为：目标 id 仍不存在；所属卷/章仍存在；兄弟顺序完全等于墓碑的 `siblingsAfter`；章节墓碑每个 text_ref 仍不存在且另一端章节存在、其所属计划节点也存在；没有同 id 重建对象。任一不满足均 409 `already_modified`，不写作品、不留历史版本。
-
-提议工具 `propose_chapter_split` 和 `propose_beat_split` 不接受 `new_id`；后端在提议阶段铸造 `newChapterId/newBeatId`，模型只提供切分位置与内容，两个 id 进入 payload、application 和组合入口请求体。拆章的新章继承原章的 `volumeId`、`timePointId`，插在原章之后；切分点之后的 beats 与 text_refs 归新章，text_ref 的章内偏移减去切分偏移。合章按 `chapterIds` 顺序把被并章的 text_refs 迁到保留章，偏移加上各前置章正文长度；before/after 必须记录卷、钉点、位置、正文、章纲、beats、text_refs 与映射。
-
-四个组合入口的 split/merge 请求增加 `mode`：正常采纳用 `mode:"apply"`，撤回用 `mode:"restore"` 并携带完整 `before`。撤回先在同一事务内严格比较当前作品逐字段等于 application 的 `after`，再按 `before` 原样恢复原 id、位置、正文、章纲、beats、text_refs 与引用归属，只 bump 一次 revision；回包统一为 `{revision,mode,restored,chapters,beats,textRefs}`。失败 rollback，返回 409 `already_modified`。
-
-组合入口是正常作品写入，照常经过 generation guard 与 history guard，一个组合动作只存一个历史版本。`POST /change-items/{id}/revert` 与 `/restore-removed` 按 `app.py` 当前路径跳过自动存档；“撤回变更前”存档由前端调用撤回接口前以 `source:"before-revert"` 先建。非删除类写回后调用 `/revert`；删除类调用 `/restore-removed`，成功后再调用 `/revert`。
-
-#### application 闭集与逐类采纳一致性
-
-`_APPLICATION_KINDS` 新增 `chapterAdd`、`chapterRemove`、`chapterMove`、`chapterRename`、`chapterSplit`、`chapterMerge`、`beatAdd`、`beatRemove`、`beatMove`、`beatRange`、`beatSplit`、`beatMerge`。`APPLICATION_TO_PROPOSAL_KIND` 必须逐项映射到上表点号 kind。`_validate_application` 的分支只看驼峰 application kind；`append_item` 的 `group_target` 只看点号 proposal kind。每一类都必须有“点号提议 + 驼峰 application”采纳回归，且协作栏既有 13 类仍能采纳。
-
-#### 墓碑合同
-
-`chapterRemove` 的 `tombstoneId` 指向 `kind=chapterRemove,targetId=chapterId` 的墓碑。payload 版本为 `{v:1, chapter, beats:[...], textRefs:[...], siblingsAfter:[...]}`：`chapter` 是删除前整行（正文、章纲、钉的时刻、卷 id、position 及所有持久化列），`beats` 是该章全部 beat 整行，`textRefs` 是 from 或 to 在该章的全部整行，`siblingsAfter` 是删除后的同卷兄弟 id 顺序。
-
-`beatRemove` 的 payload 为 `{v:1, beat, siblingsAfter:[...]}`，其中 `beat` 是整行，`siblingsAfter` 是删除后的同章兄弟顺序。复原接口先校验后写、一个事务内完成：
-
-- 章节 id 当前不存在；所在卷（若非空）存在；当前同卷兄弟顺序严格等于 `siblingsAfter`；墓碑中每个 text_ref id 当前不存在；每个 text_ref 另一端的章存在，且其所属计划节点仍存在；墓碑中的 beat、chapter、引用目标没有被同 id 重建；任一条件失败均 409 `already_modified`，作品与历史均不变。
-- 节拍 id 当前不存在；所属章存在；当前同章兄弟顺序严格等于 `siblingsAfter`；不存在同 id 重建对象；所有墓碑字段可按原值写回。任一条件失败均 409 `already_modified`，作品与历史均不变。
-
-删除路由只在 `tombstone=1` 时捕获完整墓碑并在回包返回 `tombstoneId`；不带参数的旧删除回包保持不变。`restore-removed` 通过既有 generation/history guard，校验必须发生在可见历史快照之前或失败时撤销空快照。
-
-#### 四个组合入口
-
-- `POST /chapters/{chapter_id}/split`：`{offset:number,newChapterId:string,newTitle:string,beatMapping:{oldBeatId:string,newBeatId:string|null}[],newBeats:[{id,title,body,afterId}]}`；回 `{revision,chapterId,newChapterId,chapters:[...],beats:[...]}`。
-- `POST /chapters/merge`：`{chapterIds:string[],keepChapterId:string}`；回 `{revision,keepChapterId,removedChapterIds:string[],chapter:...,beats:[...],textRefs:[...]}`。
-- `POST /beats/{beat_id}/split`：`{offset:number,newBeatId:string,newTitle:string,newBody:string}`；回 `{revision,beatId,newBeatId,beats:[...]}`。
-- `POST /beats/merge`：`{beatIds:string[],keepBeatId:string}`；回 `{revision,keepBeatId,removedBeatIds:string[],beat:...}`。
-
-四个入口均先验证所有 id、顺序、切分位置、引用和 generation，再在同一作品库事务中写入并 bump 一次 revision；任一校验失败 rollback，不能留下半个章/节拍或历史版本。成功后历史守卫只产生一个组合动作的版本。application 保存完整 before/after、映射和顺序，撤回时严格比较当前结构；不满足就显示「已经修改，无法撤回」。
+`tombstone.py` 的 capture/validate/restore 增加 chapterRemove、beatRemove；restore-removed 白名单增加这两类，其他仍 409 unsupported_kind；严格校验 target、所属容器、完整兄弟序列和无同 id 重建。
