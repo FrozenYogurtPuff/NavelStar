@@ -241,7 +241,7 @@ class ChangeSetView(ResponseModel):
     thread_id: str
     round_id: str
     created_at: str
-    status: Literal["pending", "adopted", "rejected", "superseded", "stale"]
+    status: Literal["pending", "adopted", "rejected", "superseded", "stale", "reverted"]
 
 
 class ChangeItemView(ResponseModel):
@@ -256,7 +256,8 @@ class ChangeItemView(ResponseModel):
     variant_group: str
     variant_index: int
     edited_by_author: bool
-    status: Literal["pending", "adopted", "rejected", "superseded", "stale"]
+    status: Literal["pending", "adopted", "rejected", "superseded", "stale", "reverted"]
+    application: dict[str, object] | None = None
 
 
 class MaskedApiKey(ResponseModel):

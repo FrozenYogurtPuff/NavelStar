@@ -452,6 +452,7 @@ class AgentThreadSummary(ResponseModel):
 
 class ChangeStatusBody(StrictRequest):
     status: ChangeStatus
+    application: dict[str, Any] | None = None
 
 
 class ChangePayloadBody(StrictRequest):
@@ -1004,9 +1005,26 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     ) -> dict[str, Any]:
         from .change_set import update_status
         try:
-            return update_status(str(selected_package(package)), item_id, body.status)
+            return update_status(str(selected_package(package)), item_id, body.status, body.application)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="change item not found") from exc
+
+    @app.post("/change-items/{item_id}/revert", response_model=None, responses={200: {"model": ChangeItemView}})
+    def revert_change_item(item_id: str, package: str | None = None) -> dict[str, Any]:
+        from .change_set import get_item, update_status
+        selected = str(selected_package(package))
+        item = get_item(selected, item_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail="change item not found")
+        if item["status"] == "reverted":
+            raise HTTPException(status_code=409, detail="already_reverted")
+        if item["status"] != "adopted":
+            raise HTTPException(status_code=409, detail="not_adopted")
+        if item.get("application") is None:
+            raise HTTPException(status_code=409, detail="no_application")
+        return update_status(selected, item_id, "reverted")
 
     @app.patch("/change-items/{item_id}/payload", response_model=None, responses={200: {"model": ChangeItemView}})
     def patch_change_item_payload(

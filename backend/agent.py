@@ -20,6 +20,7 @@ from .agent_tools import (
     propose_relation_add,
     propose_relation_remove,
     propose_text_change,
+    propose_writing_rule,
     read_aliases_terms,
     read_card_versions,
     read_chapter,
@@ -102,6 +103,7 @@ def _register_tools(target: Any) -> None:
     target.tool(read_aliases_terms_tool, name="read_aliases_terms")
     target.tool(find_style_examples_tool, name="find_style_examples")
     target.tool(propose_text_change_tool, name="propose_text_change")
+    target.tool(propose_writing_rule_tool, name="propose_writing_rule")
     target.tool(propose_description_change_tool, name="propose_description_change")
     for tool, name in ((propose_time_point_add_tool, "propose_time_point_add"), (propose_time_point_move_tool, "propose_time_point_move"), (propose_time_point_rename_tool, "propose_time_point_rename"), (propose_time_point_remove_tool, "propose_time_point_remove"), (propose_card_existence_tool, "propose_card_existence"), (propose_plan_node_add_tool, "propose_plan_node_add"), (propose_plan_node_remove_tool, "propose_plan_node_remove"), (propose_plan_node_move_tool, "propose_plan_node_move"), (propose_relation_add_tool, "propose_relation_add"), (propose_relation_remove_tool, "propose_relation_remove")):
         target.tool(tool, name=name)
@@ -313,6 +315,12 @@ def read_material_tool(ctx: RunContext[AgentDeps], title_or_id: str) -> dict[str
     args = {"title_or_id": title_or_id}
     return ctx.deps.call("read_material", args, read_material(ctx.deps.work, title_or_id, ctx.deps.now_time_id))
 
+
+
+def propose_writing_rule_tool(ctx: RunContext[AgentDeps], text: str, rationale: str) -> dict[str, Any]:
+    """提议新增全书写作守则；只写入变更清单，不修改作品。"""
+    args = {"text": text, "rationale": rationale}
+    return ctx.deps.call("propose_writing_rule", args, propose_writing_rule(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, text, rationale))
 
 
 def propose_text_change_tool(

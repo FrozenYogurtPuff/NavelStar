@@ -15,7 +15,7 @@ from .collab import _connect
 from .projection import version_at
 from .storage import load_work
 
-ChangeStatus = Literal["pending", "adopted", "rejected", "superseded", "stale"]
+ChangeStatus = Literal["pending", "adopted", "rejected", "superseded", "stale", "reverted"]
 
 
 def resolve_target(work: Mapping[str, Any], card_id: Any) -> tuple[str, dict[str, Any]]:
@@ -70,6 +70,7 @@ def _create_tables(conn: sqlite3.Connection) -> None:
           variant_index INTEGER NOT NULL,
           edited_by_author INTEGER NOT NULL DEFAULT 0 CHECK(edited_by_author IN (0,1)),
           status TEXT NOT NULL {check},
+          application_json TEXT,
           UNIQUE(set_id, position)
         );
         CREATE INDEX IF NOT EXISTS ix_change_set_thread ON change_set(thread_id, created_at);
@@ -154,6 +155,8 @@ def _row(row: sqlite3.Row) -> dict[str, Any]:
     for key in ("target_json", "payload_json", "base_json"):
         result[key.removesuffix("_json")] = json.loads(result.pop(key))
     result["edited_by_author"] = bool(result["edited_by_author"])
+    application_json = result.pop("application_json")
+    result["application"] = json.loads(application_json) if application_json else None
     return _camel_keys(result)
 
 
@@ -204,7 +207,10 @@ def append_item(
     conn = _open(package)
     try:
         set_id = _ensure_change_set_in_connection(conn, thread_id=thread_id, round_id=round_id)
-        group = _group(thread_id, kind, target)
+        group_target = target
+        if kind == "writing_rule_add":
+            group_target = {"text": " ".join(str(payload.get("text", "")).split())}
+        group = _group(thread_id, kind, group_target)
         index = int(conn.execute(
             "SELECT COALESCE(MAX(variant_index),0)+1 FROM change_item WHERE variant_group=?", (group,)
         ).fetchone()[0])
@@ -213,10 +219,10 @@ def append_item(
         ).fetchone()[0])
         item_id = str(uuid4())
         conn.execute(
-            "INSERT INTO change_item(id,set_id,position,kind,target_json,payload_json,rationale,base_json,variant_group,variant_index,edited_by_author,status) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO change_item(id,set_id,position,kind,target_json,payload_json,rationale,base_json,variant_group,variant_index,edited_by_author,status,application_json) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (item_id, set_id, position, kind, _json(target), _json(payload), rationale,
-             _json(base), group, index, 0, "pending"),
+             _json(base), group, index, 0, "pending", None),
         )
         conn.commit()
         row = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
@@ -289,15 +295,17 @@ def get_item(package: str | Path, item_id: str) -> dict[str, Any] | None:
         conn.close()
 
 
-def update_status(package: str | Path, item_id: str, status: str) -> dict[str, Any]:
+def update_status(package: str | Path, item_id: str, status: str, application: Mapping[str, Any] | None = None) -> dict[str, Any]:
     if status not in STATUSES:
         raise ValueError("invalid change item status")
+    if status == "adopted" and application is not None and (set(application) != {"kind", "ruleId", "text"} or application.get("kind") != "writing_rule_add" or not isinstance(application.get("ruleId"), str) or not isinstance(application.get("text"), str) or not application["text"].strip()):
+        raise ValueError("bad_application")
     conn = _open(package)
     try:
         row = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
         if row is None:
             raise KeyError("change item not found")
-        conn.execute("UPDATE change_item SET status=? WHERE id=?", (status, item_id))
+        conn.execute("UPDATE change_item SET status=?, application_json=? WHERE id=?", (status, _json(application) if application is not None else None, item_id))
         if status == "adopted":
             # Content application is deliberately a separate frontend write;
             # this status write is intentionally not a cross-database transaction.

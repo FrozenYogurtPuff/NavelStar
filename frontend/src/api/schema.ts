@@ -560,6 +560,23 @@ export interface paths {
         patch: operations["patch_change_item_status_change_items__item_id__status_patch"];
         trace?: never;
     };
+    "/change-items/{item_id}/revert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revert Change Item */
+        post: operations["revert_change_item_change_items__item_id__revert_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/change-items/{item_id}/payload": {
         parameters: {
             query?: never;
@@ -1559,7 +1576,11 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "pending" | "adopted" | "rejected" | "superseded" | "stale";
+            status: "pending" | "adopted" | "rejected" | "superseded" | "stale" | "reverted";
+            /** Application */
+            application?: {
+                [key: string]: unknown;
+            } | null;
         };
         /** ChangePayloadBody */
         ChangePayloadBody: {
@@ -1582,7 +1603,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "pending" | "adopted" | "rejected" | "superseded" | "stale";
+            status: "pending" | "adopted" | "rejected" | "superseded" | "stale" | "reverted";
         };
         /** ChangeStatusBody */
         ChangeStatusBody: {
@@ -1590,7 +1611,11 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "pending" | "adopted" | "rejected" | "superseded" | "stale";
+            status: "pending" | "adopted" | "rejected" | "superseded" | "stale" | "reverted";
+            /** Application */
+            application?: {
+                [key: string]: unknown;
+            } | null;
         };
         /** Chapter */
         Chapter: {
@@ -3698,7 +3723,7 @@ export interface operations {
     get_change_items_change_items_get: {
         parameters: {
             query?: {
-                status?: ("pending" | "adopted" | "rejected" | "superseded" | "stale") | null;
+                status?: ("pending" | "adopted" | "rejected" | "superseded" | "stale" | "reverted") | null;
                 package?: string | null;
             };
             header?: never;
@@ -3776,6 +3801,39 @@ export interface operations {
                 "application/json": components["schemas"]["ChangeStatusBody"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeItemView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revert_change_item_change_items__item_id__revert_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

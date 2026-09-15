@@ -171,6 +171,8 @@ export function toolSummary(
         lookupBeatTitle,
         lookupTimePointTitle,
       );
+    case "propose_writing_rule":
+      return typeof args.text === "string" && args.text ? `提议把「${args.text.slice(0, 12)}」加进写作守则` : "提议加写作守则";
     case "propose_text_change":
       return proposeTextChangeSummary(args, lookupChapterName);
     case "propose_description_change":

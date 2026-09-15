@@ -879,6 +879,13 @@ def read_material(
             "time_behavior": "不随时间变化"}
 
 
+def propose_writing_rule(package: str, thread_id: str, round_id: str, text: str, rationale: str) -> dict[str, Any]:
+    """提议新增写作守则，只写入变更清单，不修改作品。"""
+    rule_id = _new_ulid()
+    normalized = " ".join(text.split())
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="writing_rule_add", target={"ruleId": rule_id, "text": normalized}, payload={"ruleId": rule_id, "text": text}, rationale=rationale, base={"exists": False, "ruleId": rule_id})
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
 def propose_text_change(
     package: str, thread_id: str, round_id: str, chapter_id: str,
     anchored_text: str, new_text: str, rationale: str,

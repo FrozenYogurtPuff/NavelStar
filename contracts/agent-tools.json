@@ -126,5 +126,9 @@
     "draft_text",
     "at",
     "card_ids"
+  ],
+  "propose_writing_rule": [
+    "text",
+    "rationale"
   ]
 }
