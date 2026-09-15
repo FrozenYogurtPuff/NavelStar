@@ -639,3 +639,37 @@ def test_relation_delete_route_declares_tombstone_shape(seeded: Path) -> None:
     with TestClient(app) as client:
         response = client.delete('/relations/rel1?tombstone=1')
     assert response.status_code == 200 and response.json()['tombstoneId']
+
+
+def test_restore_time_existence_restores_only_deleted_endpoint(seeded: Path) -> None:
+    # 未被删除的另一端允许继续编辑；复原不得校验或覆盖它。
+    with connect(seeded) as conn:
+        assert {row[0] for row in conn.execute("SELECT id FROM time_node WHERE id IN ('t2','t3')")} == {'t2', 't3'}
+        conn.execute("UPDATE concept SET exists_from='t1', exists_until='t2' WHERE id='k1'")
+        conn.commit()
+    deleted = delete_time_node(seeded, 't1', tombstone=True)
+    with connect(seeded) as conn:
+        assert {row[0] for row in conn.execute("SELECT id FROM time_node WHERE id IN ('t2','t3')")} == {'t2', 't3'}
+        conn.execute("UPDATE concept SET exists_until='t3' WHERE id='k1'")
+        conn.commit()
+    item_id = _adopt_for_restore(seeded, 'timePointRemove', 't1', deleted['tombstoneId'])
+    with TestClient(create_app(seeded)) as client:
+        response = client.post(f'/change-items/{item_id}/restore-removed')
+    assert response.status_code == 200
+    with connect(seeded) as conn:
+        row = conn.execute("SELECT exists_from, exists_until FROM concept WHERE id='k1'").fetchone()
+    assert tuple(row) == ('t1', 't3')
+
+
+def test_restore_time_existence_restores_both_deleted_endpoints(seeded: Path) -> None:
+    with connect(seeded) as conn:
+        conn.execute("INSERT INTO concept(id, type, title, description, exists_from, exists_until) VALUES ('k-both','person','both','', 't1','t1')")
+        conn.commit()
+    deleted = delete_time_node(seeded, 't1', tombstone=True)
+    item_id = _adopt_for_restore(seeded, 'timePointRemove', 't1', deleted['tombstoneId'])
+    with TestClient(create_app(seeded)) as client:
+        response = client.post(f'/change-items/{item_id}/restore-removed')
+    assert response.status_code == 200
+    with connect(seeded) as conn:
+        row = conn.execute("SELECT exists_from, exists_until FROM concept WHERE id='k-both'").fetchone()
+    assert tuple(row) == ('t1', 't1')
