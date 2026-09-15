@@ -112,9 +112,12 @@ def _hit_paragraph(hit: dict[str, Any], paragraphs: list[str]) -> int | None:
     return matches[0] if len(matches) == 1 else None
 
 
+SEMANTIC_CORE_MIN_LIMIT = 20
+SEMANTIC_CORE_LIMIT_MULTIPLIER = 5
+
 def semantic_search_tool(ctx: RunContext[AgentDeps], query: str, chapter_ids: list[str] | None = None, limit: int = 8) -> dict[str, Any]:
     """按意思搜索正文；索引过期时保留旧索引结果并标记 stale，不假装它包含最近改动。"""
-    result = asyncio.run(semantic_search(ctx.deps.package, query, max(1, min(limit, 20))))
+    result = asyncio.run(semantic_search(ctx.deps.package, query, max(SEMANTIC_CORE_MIN_LIMIT, limit * SEMANTIC_CORE_LIMIT_MULTIPLIER)))
     semantic_hits = result.get("hits", [])
     stale = bool(result.get("stale"))
     if result.get("available") and not stale:
@@ -196,7 +199,7 @@ def read_appearances_tool(ctx: RunContext[AgentDeps], card_id_or_title: str, at:
 
 def find_style_examples_tool(ctx: RunContext[AgentDeps], query: str, viewpoint_card_id: str | None = None, limit: int = 3) -> dict[str, Any]:
     """只返回正文段落；设定卡视角筛选不足时少给，不拿设定说明凑数。"""
-    result = asyncio.run(semantic_search(ctx.deps.package, query, max(1, min(limit, 3))))
+    result = asyncio.run(semantic_search(ctx.deps.package, query, max(SEMANTIC_CORE_MIN_LIMIT, limit * SEMANTIC_CORE_LIMIT_MULTIPLIER)))
     mode = "stale" if result.get("stale") and result.get("available") else ("semantic" if result.get("available") else "unavailable")
     semantic_reason = "没有和这句话意思相近的内容" if mode == "semantic" and not result.get("hits") else None
     hits: list[dict[str, Any]] = []
@@ -213,7 +216,9 @@ def find_style_examples_tool(ctx: RunContext[AgentDeps], query: str, viewpoint_c
         paragraph_index = _hit_paragraph(hit, paragraphs)
         if paragraph_index is None:
             if mode == "stale" and hit.get("field") == "text":
-                hits.append({"chapter_id": str(hit["id"]), "paragraph_start": None, "paragraph_end": None, "score": hit.get("score"), "excerpt": hit.get("excerpt", ""), "position": "changed"})
+                excerpt = str(hit.get("excerpt", ""))
+                if not terms or any(term and term in excerpt for term in terms):
+                    hits.append({"chapter_id": str(hit["id"]), "paragraph_start": None, "paragraph_end": None, "score": hit.get("score"), "excerpt": excerpt, "position": "changed"})
             continue
         if terms and not any(term and term in paragraphs[paragraph_index] for term in terms):
             continue

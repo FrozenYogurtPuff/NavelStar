@@ -1451,3 +1451,14 @@ def test_available_empty_semantic_index_is_not_unavailable(monkeypatch: Any, tmp
     fn = agent_module.semantic_search_tool if tool == "semantic" else agent_module.find_style_examples_tool
     result = fn(cast(Any, SimpleNamespace(deps=deps)), "不存在")
     assert result["mode"] == "semantic" and "不可用" not in result["reason"]
+
+def test_search_tools_request_headroom_before_filtering(monkeypatch: Any, tmp_path: Path) -> None:
+    calls: list[int] = []
+    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "正文"}]}, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
+    async def fake(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        calls.append(int(args[2])); return {"available": True, "stale": False, "hits": [{"kind": "concept", "id": f"k{i}"} for i in range(3)] + [{"kind": "chapter", "id": "c1", "field": "text", "excerpt": "正文", "score": .8}]}
+    monkeypatch.setattr(agent_module, "semantic_search", fake)
+    for fn in (agent_module.semantic_search_tool, agent_module.find_style_examples_tool):
+        result = fn(cast(Any, SimpleNamespace(deps=deps)), "正文", limit=1)
+        assert result["hits"] and result["hits"][0]["chapter_id"] == "c1"
+    assert calls == [20, 20]
