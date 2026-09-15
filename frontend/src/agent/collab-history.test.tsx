@@ -1193,7 +1193,11 @@ describe("进出落点（§13.2）", () => {
   });
 
   it("在目录上从输入框发一句：回到正在说的那一条，新的那一轮顶端停在可视区顶端下方 10px", async () => {
-    // 每一轮卡 400 高、一张接一张，第一张顶在内容顶端下 30；正在说的那一条的滚动区顶在 0。
+    // 每一轮卡 400 高、一张接一张，第一张顶在内容顶端下 30；正在说的那一条的滚动区顶在 0。内容够高，顶端 +10 够得着
+    // （够不着的那一路见下面「一时够不着」那一条）。
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+      return this instanceof HTMLElement && this.dataset.collabScroll === "live" ? 5000 : 0;
+    });
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       const pane = document.querySelector<HTMLElement>('[data-collab-scroll="live"]');
       const index = this.dataset.roundIndex;
@@ -1252,6 +1256,106 @@ describe("进出落点（§13.2）", () => {
     await waitFor(() => expect(within(sidebar()).getByText("协作历史没能读回来")).toBeInTheDocument());
     fireEvent.click(within(sidebar()).getByRole("button", { name: "返回当前" }));
     expectLive();
+  });
+
+  /** 自己塞一个能手动触发的 `ResizeObserver`（jsdom 没有）：「内容又长了」那一下由测试喊。挂载之前塞。 */
+  function stubResizeObserver() {
+    const callbacks: (() => void)[] = [];
+    const original = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
+    Object.defineProperty(globalThis, "ResizeObserver", {
+      configurable: true,
+      writable: true,
+      value: class {
+        constructor(callback: () => void) {
+          callbacks.push(callback);
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    });
+    return {
+      grew: () => act(() => callbacks.forEach((callback) => callback())),
+      restore: () => {
+        if (original === undefined) Reflect.deleteProperty(globalThis, "ResizeObserver");
+        else Object.defineProperty(globalThis, "ResizeObserver", original);
+      },
+    };
+  }
+
+  it("「接着这条说」停到底之后内容又长了（提议卡读回来）：跟着再贴底；作者自己滚了就不追", async () => {
+    // 副本上量到的：落在轮次一报上来那一刻，5 张提议卡随后读回来，又长了 424px，离底差一截（B8-5）。
+    const observer = stubResizeObserver();
+    STORED["chapter:c3"] = { question: "青绫纸这一段的浆色对不上。", answer: "浆色那一处改成了月白。" };
+    let extra = 0;
+    try {
+      vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+        return this instanceof HTMLElement && this.dataset.collabScroll === "live"
+          ? (this.textContent ?? "").length * 10 + extra
+          : 0;
+      });
+      stubBackend();
+      openWrite();
+      goToChapter("入司");
+      await waitFor(() => expect(within(live()).getByText("把点卯那两句并了。")).toBeVisible());
+      await openHistory();
+      fireEvent.click(row(/青绫纸这一段的浆色对不上/));
+      await waitFor(() => expect(within(readOnly()).getByText("浆色那一处改成了月白。")).toBeInTheDocument());
+      fireEvent.click(within(readOnly()).getByRole("button", { name: "接着这条说" }));
+      await waitFor(() => {
+        expect(live().scrollTop).toBeGreaterThan(0);
+        expect(live().scrollTop).toBe(live().scrollHeight);
+      });
+
+      extra = 424;
+      observer.grew();
+      expect(live().scrollTop).toBe(live().scrollHeight);
+
+      // 作者自己滚了：放手，内容再长也不拽他。
+      fireEvent.wheel(live());
+      live().scrollTop = 100;
+      extra = 900;
+      observer.grew();
+      expect(live().scrollTop).toBe(100);
+    } finally {
+      delete STORED["chapter:c3"];
+      observer.restore();
+    }
+  });
+
+  it("从目录发一句、新那一轮顶端 +10 一时够不着：先停在最底下，内容长了再追到 +10", async () => {
+    // 副本上量到的：新那一轮只有问的那句，下面内容不够一屏，停在当时的最底下（B8-5）。回答长出来之后要追上去。
+    const observer = stubResizeObserver();
+    let height = 300;
+    try {
+      vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+        return this instanceof HTMLElement && this.dataset.collabScroll === "live" ? height : 0;
+      });
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        const pane = document.querySelector<HTMLElement>('[data-collab-scroll="live"]');
+        const index = this.dataset.roundIndex;
+        const top = index === undefined ? 0 : 30 + Number(index) * 400 - (pane?.scrollTop ?? 0);
+        return { top, bottom: top + 400, left: 0, right: 0, width: 0, height: 400, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
+      });
+      stubBackend();
+      openWrite();
+      goToChapter("青绫纸");
+      await waitFor(() => expect(composer()).toBeInTheDocument());
+      await ask("第一句。");
+      await waitFor(() => expect(within(live()).getByText("第一句。")).toBeVisible());
+      await openHistory();
+
+      await ask("第二句。");
+
+      expectLive();
+      // 第二轮顶端在内容里 430，要停在 420；可内容只有 300 高（jsdom 的可视高是 0），先停在够得着的最底下。
+      await waitFor(() => expect(live().scrollTop).toBe(300));
+      height = 1400;
+      observer.grew();
+      expect(live().scrollTop).toBe(420);
+    } finally {
+      observer.restore();
+    }
   });
 
   it("「＋ 新对话」：停在顶上；目录里给这一条新的补一行「当前」，点它回来", async () => {

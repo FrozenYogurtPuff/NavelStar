@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ComposerSlotProvider, useComposerSlot } from "./composerSlot";
 
 /**
@@ -24,6 +24,7 @@ import { ComposerSlotProvider, useComposerSlot } from "./composerSlot";
  * - `landing` 给 `bottom`（「接着这条说」）：等**那一条**的轮次读回来，停在最底下（原型 D：「打开一条就停在最底下」）。换过去
  *   那一下手上的轮数还是上一条的，只看「有没有轮次」会当场落在上一条的高度上。换章不给：光标换章不许把侧栏拽走
  *   （`VariantAWrite.test`「光标换章不会把侧栏拽走」），照今天。
+ * - 落下之后内容还在长（提议卡读回来、回答长出来）：跟着再落，作者自己动手才放手（`chase`，B8-5）。
  * - `landing` 给 `top`（「＋ 新对话」）：顶上。浏览器里空的那一条自己就顶到头了，可记下的位置不一定跟着清（内容缩短、位置
  *   被夹回去那一下不保证有滚动事件），下次回来会把上一条的位置写回去，所以明写。
  *
@@ -47,6 +48,27 @@ export type LiveLanding = {
 
 /** 跳过去之后卡片顶端离可视区顶端留多少，同导航条（`JumpRail` 的落点、原型 D 的 `LANDING_MARGIN`）。 */
 const LANDING_MARGIN = 10;
+
+/**
+ * 把正在说的那一条落到 `kind` 那个落点上：`bottom` 是最底下；`land` 是最后一轮顶端 +10，够不着就停在够得着的最底下（同原型 D
+ * 的 `jump`：「滚不到让它贴顶，就停在最底下，不另垫空白」）。位置没变就不写。
+ *
+ * 返回「这一回够着了没有」：`land` 目标够得着才算；`bottom` 永远不算——内容再长还得跟着贴底。
+ */
+function landAt(pane: HTMLElement, kind: "land" | "bottom", liveTop: { current: number }): boolean {
+  const max = Math.max(0, pane.scrollHeight - pane.clientHeight);
+  let want = max;
+  if (kind === "land") {
+    const cards = pane.querySelectorAll<HTMLElement>("[data-round-index]");
+    const last = cards[cards.length - 1];
+    if (last === undefined) return true;
+    want = Math.max(0, last.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop - LANDING_MARGIN);
+  }
+  const next = Math.min(want, max);
+  if (Math.abs(pane.scrollTop - next) > 0.5) pane.scrollTop = next;
+  liveTop.current = pane.scrollTop;
+  return kind === "land" && want <= max + 0.5;
+}
 
 export function CollabPane({
   view,
@@ -92,11 +114,24 @@ export function CollabPane({
   const [paneSlot, setPaneSlot] = useState<HTMLElement | null>(null);
   const liveRef = useRef<HTMLDivElement>(null);
   const liveTop = useRef(0);
+  const contentRef = useRef<HTMLDivElement>(null);
+  /**
+   * 落下之后还在追的那个落点（B8-5 真浏览器抓到的）。落点在轮次一报上来就落，可提议卡、回答随后才长出来：
+   * - 「接着这条说」停到底之后，提议卡读回来又长了 424px，离底差一截；
+   * - 从目录发一句时，新那一轮只有问的那句，停在当时的最底下，回答长出来之后既不在底、也没到「顶端 +10」。
+   *
+   * 所以内容再长（`ResizeObserver` 盯着对话那一片），就再落一次：`bottom` 一直贴底，`land` 追到「顶端 +10」够得着为止。
+   * 作者自己动手（滚轮、触摸、按下指针、按键——同导航条认的那几样），或者离开正在说的那一条，就放手。
+   */
+  const chase = useRef<"land" | "bottom" | null>(null);
   const isLive = view.kind === "live";
 
   // 回到正在说的那一条：还原离开时的位置（D66）。
   useLayoutEffect(() => {
-    if (!isLive) return;
+    if (!isLive) {
+      chase.current = null;
+      return;
+    }
     const pane = liveRef.current;
     // 位置没变就不写：别的地方数「谁被滚过」（`VariantAWrite.test`「光标换章不会把侧栏拽走」一族）。
     if (pane !== null && pane.scrollTop !== liveTop.current) pane.scrollTop = liveTop.current;
@@ -117,6 +152,7 @@ export function CollabPane({
     if (want === null || pane === null || !isLive) return;
     if (want.kind === "top") {
       pending.current = null;
+      chase.current = null;
       if (pane.scrollTop !== 0) pane.scrollTop = 0;
       liveTop.current = 0;
       return;
@@ -125,20 +161,42 @@ export function CollabPane({
       if (want.thread !== undefined && liveThreadId !== want.thread) return;
       if (liveRoundCount === 0) return;
       pending.current = null;
-      if (pane.scrollTop < pane.scrollHeight - pane.clientHeight) pane.scrollTop = pane.scrollHeight;
-      liveTop.current = pane.scrollTop;
+      landAt(pane, "bottom", liveTop);
+      chase.current = "bottom";
       return;
     }
     if (liveRoundCount <= want.from) return;
     pending.current = null;
-    const cards = pane.querySelectorAll<HTMLElement>("[data-round-index]");
-    const last = cards[cards.length - 1];
-    if (last === undefined) return;
-    const target = last.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop - LANDING_MARGIN;
-    const next = Math.max(0, target);
-    if (Math.abs(pane.scrollTop - next) > 0.5) pane.scrollTop = next;
-    liveTop.current = pane.scrollTop;
+    chase.current = landAt(pane, "land", liveTop) ? null : "land";
   }, [liveRoundCount, liveThreadId, isLive, token]);
+
+  // 追落点：对话那一片长了就再落一次；作者自己动手就放手（见 `chase`）。
+  useEffect(() => {
+    const pane = liveRef.current;
+    const content = contentRef.current;
+    if (pane === null || content === null) return;
+    const stop = () => {
+      chase.current = null;
+    };
+    const grew = () => {
+      const kind = chase.current;
+      if (kind === null || pane.closest("[hidden]") !== null) return;
+      if (landAt(pane, kind, liveTop)) chase.current = null;
+    };
+    pane.addEventListener("wheel", stop, { passive: true });
+    pane.addEventListener("touchstart", stop, { passive: true });
+    pane.addEventListener("pointerdown", stop, { passive: true });
+    pane.addEventListener("keydown", stop);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(grew);
+    observer?.observe(content);
+    return () => {
+      pane.removeEventListener("wheel", stop);
+      pane.removeEventListener("touchstart", stop);
+      pane.removeEventListener("pointerdown", stop);
+      pane.removeEventListener("keydown", stop);
+      observer?.disconnect();
+    };
+  }, []);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -179,10 +237,13 @@ export function CollabPane({
           }}
           className="min-h-0 flex-1 overflow-y-auto px-3 pb-4 pt-3"
         >
-          <ComposerSlotProvider slot={outerSlot ?? paneSlot} floating={outerSlot !== null}>
-            {live}
-          </ComposerSlotProvider>
-          {nextRound !== undefined && <div className="mt-3">{nextRound}</div>}
+          {/* 包一层给 `ResizeObserver` 盯：对话那一片长高长矮，滚动区自己的框不变（见 `chase`）。 */}
+          <div ref={contentRef}>
+            <ComposerSlotProvider slot={outerSlot ?? paneSlot} floating={outerSlot !== null}>
+              {live}
+            </ComposerSlotProvider>
+            {nextRound !== undefined && <div className="mt-3">{nextRound}</div>}
+          </div>
         </div>
       </div>
       {!isLive && <div className="flex min-h-0 flex-1 flex-col">{history}</div>}
