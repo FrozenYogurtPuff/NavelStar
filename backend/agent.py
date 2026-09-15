@@ -113,7 +113,7 @@ def _register_tools(target: Any) -> None:
         target.tool(tool, name=name)
 
 
-def _hit_paragraph(hit: dict[str, Any], paragraphs: list[str]) -> int | None:
+def _hit_paragraph(hit: dict[str, Any], paragraphs: list[str]) -> int | list[int] | None:
     if hit.get("field") != "text":
         return None
     indexed = hit.get("paragraph_start")
@@ -121,7 +121,7 @@ def _hit_paragraph(hit: dict[str, Any], paragraphs: list[str]) -> int | None:
         return indexed
     prefix = str(hit.get("excerpt", "")).rstrip("…")
     matches = [i for i, paragraph in enumerate(paragraphs) if paragraph.startswith(prefix)]
-    return matches[0] if len(matches) == 1 else None
+    return matches[0] if len(matches) == 1 else matches or None
 
 
 SEMANTIC_CORE_MIN_LIMIT = 20
@@ -164,8 +164,10 @@ def semantic_search_tool(ctx: RunContext[AgentDeps], query: str, chapter_ids: li
             if stale and hit.get("field") == "text":
                 hits.append({"chapter_id": chapter_id, "paragraph_start": None, "paragraph_end": None, "score": hit.get("score"), "excerpt": hit.get("excerpt", ""), "position": "changed"})
             continue
-        hits.append({"chapter_id": chapter_id, "paragraph_start": paragraph_index, "paragraph_end": paragraph_index + 1, "score": hit.get("score"), "excerpt": paragraphs[paragraph_index]})
-    filtered = {**result, "hits": hits[:max(0, limit)], "truncated": bool(result.get("truncated"))}
+        indices = paragraph_index if isinstance(paragraph_index, list) else [paragraph_index]
+        for index in indices:
+            hits.append({"chapter_id": chapter_id, "paragraph_start": index, "paragraph_end": index + 1, "score": hit.get("score"), "excerpt": paragraphs[index]})
+    filtered = {**result, "hits": hits[:max(0, limit)], "truncated": bool(result.get("truncated")) or len(hits) > max(0, limit)}
     return ctx.deps.call("semantic_search", {"query": query, "chapter_ids": chapter_ids, "limit": limit}, filtered)
 
 
@@ -249,9 +251,11 @@ def find_style_examples_tool(ctx: RunContext[AgentDeps], query: str, viewpoint_c
                 if not terms or any(term and term in excerpt for term in terms):
                     hits.append({"chapter_id": str(hit["id"]), "paragraph_start": None, "paragraph_end": None, "score": hit.get("score"), "excerpt": excerpt, "position": "changed"})
             continue
-        if terms and not any(term and term in paragraphs[paragraph_index] for term in terms):
-            continue
-        hits.append({"chapter_id": str(hit["id"]), "paragraph_start": paragraph_index, "paragraph_end": paragraph_index + 1, "score": hit.get("score"), "excerpt": paragraphs[paragraph_index]})
+        indices = paragraph_index if isinstance(paragraph_index, list) else [paragraph_index]
+        for index in indices:
+            if terms and not any(term and term in paragraphs[index] for term in terms):
+                continue
+            hits.append({"chapter_id": str(hit["id"]), "paragraph_start": index, "paragraph_end": index + 1, "score": hit.get("score"), "excerpt": paragraphs[index]})
     if mode == "unavailable":
         hits = []
     output = {"found": bool(hits), "mode": mode, "hits": hits[:limit], "reason": semantic_reason or result.get("reason") or ("索引过期，以下结果来自旧索引" if mode == "stale" else ("按意思搜索不可用" if mode == "unavailable" else "使用语义索引"))}

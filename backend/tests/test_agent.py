@@ -1824,3 +1824,44 @@ def test_read_writing_rules_tool_is_shared_across_threads(seeded: Path) -> None:
         results.append(agent_module.read_writing_rules_tool(cast(Any, SimpleNamespace(deps=deps)), at=thread_id))
     assert all(item['text'] for result in results for item in result['rules'])
     assert [result['rules'][0]['text'] for result in results] == ['跨对话可见', '跨对话可见']
+
+
+def test_duplicate_paragraph_hits_use_index_and_survive_stale(monkeypatch: Any, tmp_path: Path) -> None:
+    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "「是。」\n\n沈砚点头。\n\n「是。」"}]}, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
+    async def fake(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"available": True, "stale": bool(kwargs.get("stale")), "hits": [{"kind": "chapter", "id": "c1", "field": "text", "score": .9, "excerpt": "「是。」", "paragraph_start": 2}]}
+    monkeypatch.setattr(agent_module, "semantic_search", fake)
+    fresh = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "是")
+    assert fresh["hits"][0]["paragraph_start"] == 2
+    async def stale(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"available": True, "stale": True, "hits": [{"kind": "chapter", "id": "c1", "field": "text", "score": .9, "excerpt": "「是。」", "paragraph_start": 2}]}
+    monkeypatch.setattr(agent_module, "semantic_search", stale)
+    result = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "是")
+    assert result["hits"][0]["paragraph_start"] == 2
+    assert result["hits"][0].get("position") != "changed"
+
+
+def test_filtered_hits_also_report_truncated(monkeypatch: Any, tmp_path: Path) -> None:
+    deps = agent_module.AgentDeps(work={"chapters": [{"id": f"c{i}", "text": f"段落{i}"} for i in range(5)]}, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
+    async def fake(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"available": True, "stale": False, "hits": [{"kind": "chapter", "id": f"c{i}", "field": "text", "excerpt": f"段落{i}"} for i in range(5)]}
+    monkeypatch.setattr(agent_module, "semantic_search", fake)
+    result = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "段落", limit=2)
+    assert len(result["hits"]) == 2 and result["truncated"] is True
+
+
+def test_find_style_examples_empty_semantic_result_has_exact_reason(monkeypatch: Any, tmp_path: Path) -> None:
+    deps = agent_module.AgentDeps(work={"chapters": []}, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
+    async def fake(*args: Any, **kwargs: Any) -> dict[str, Any]: return {"available": True, "stale": False, "hits": []}
+    monkeypatch.setattr(agent_module, "semantic_search", fake)
+    result = agent_module.find_style_examples_tool(cast(Any, SimpleNamespace(deps=deps)), "场面")
+    assert result["reason"] == "没有和这句话意思相近的内容"
+
+
+def test_semantic_core_request_uses_five_times_default_limit(monkeypatch: Any, tmp_path: Path) -> None:
+    deps = agent_module.AgentDeps(work={"chapters": []}, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
+    seen: list[int] = []
+    async def fake(*args: Any, **kwargs: Any) -> dict[str, Any]: seen.append(args[2]); return {"available": True, "stale": False, "hits": []}
+    monkeypatch.setattr(agent_module, "semantic_search", fake)
+    agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "场面")
+    assert seen == [40]
