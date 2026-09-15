@@ -77,6 +77,9 @@ function useMeasuredLines(bodyRef: RefObject<HTMLDivElement | null>, paragraphs:
     if (body === null) return;
     const texts = JSON.parse(key) as string[];
     const measure = () => {
+      // 藏着的时候量到的不算（同 `CollabRound` 的 `FoldText`，B8-5）：看目录、只读那一条时正在说的那一条是 `hidden`，
+      // 量出来是 0 行，拿它判「不长」就把长改动摊成全文；回来那一帧先摊开、下一帧再收回去，读的位置被滚动锚点挪走。
+      if (body.closest("[hidden]") !== null) return;
       const meter = document.createElement("div");
       meter.setAttribute("aria-hidden", "true");
       meter.style.cssText = "position:absolute;left:0;right:0;top:0;visibility:hidden;pointer-events:none";
@@ -119,6 +122,8 @@ function Clamped({ lines, children }: { lines: number | null; children: ReactNod
       return;
     }
     const measure = () => {
+      // 藏着的时候量到的不算：理由同上面 `useMeasuredLines`。
+      if (inner.closest("[hidden]") !== null) return;
       const max = lineHeightOf(inner) * lines;
       setMaxHeight(inner.offsetHeight > max + 1 ? max : null);
     };

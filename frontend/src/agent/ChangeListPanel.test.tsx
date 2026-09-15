@@ -2675,6 +2675,92 @@ describe("面板 · 「前→后」照原型 D 画", () => {
     }
   });
 
+  /**
+   * 藏着的时候量到的不算（B8-5 真浏览器抓到的，同 `CollabRound` 的 `FoldText`）：看目录、只读那一条时正在说的那一条是
+   * `hidden`（display: none），量出来是 0。拿它判「不长」「不用收」就把长改动摊成全文；回来那一帧先摊开、下一帧再收回去，
+   * 浏览器的滚动锚点借着这一缩把读的位置挪走。两处量法各问一句：「展开全文」还在（判长），两格还收着（收几行）。
+   */
+  it("藏起来时量到的不算：长改动回来那一下不先全文摊开", async () => {
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
+    const originalObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
+    const remeasure: (() => void)[] = [];
+    Object.defineProperty(globalThis, "ResizeObserver", {
+      configurable: true,
+      writable: true,
+      value: class {
+        constructor(callback: () => void) {
+          remeasure.push(callback);
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    });
+    let height = 280;
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => height });
+    try {
+      replaceInChapter("b3-hidden", run(150, 0x4e00), run(150, 0x5e00));
+      await screen.findByRole("button", { name: "展开全文" });
+      const row = screen.getAllByRole("listitem")[0];
+      expect(row.querySelectorAll("[data-clamp]")).toHaveLength(2);
+      // 前提：桩真的接上了——不然下面「还在」是白绿。
+      expect(remeasure.length).toBeGreaterThan(0);
+
+      row.hidden = true;
+      height = 0;
+      act(() => remeasure.forEach((callback) => callback()));
+      row.hidden = false;
+      height = 280;
+
+      expect(screen.getByRole("button", { name: "展开全文" })).toBeInTheDocument();
+      const clamped = [...row.querySelectorAll<HTMLElement>("[data-clamp]")];
+      expect(clamped).toHaveLength(2);
+      for (const box of clamped) expect(box.style.maxHeight).toBe("112px");
+    } finally {
+      if (original !== undefined) Object.defineProperty(HTMLElement.prototype, "offsetHeight", original);
+      if (originalObserver === undefined) Reflect.deleteProperty(globalThis, "ResizeObserver");
+      else Object.defineProperty(globalThis, "ResizeObserver", originalObserver);
+    }
+  });
+
+  it("藏起来时量到的不算：字不多、只因为排出来超过 12 行才算长的那张，回来也还是长的", async () => {
+    // 上一条的长改动光字数就够长，走不到「量出来几行」那一道（`useMeasuredLines`）；这一条字少，长不长全看量出来的行数。
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
+    const originalObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
+    const remeasure: (() => void)[] = [];
+    Object.defineProperty(globalThis, "ResizeObserver", {
+      configurable: true,
+      writable: true,
+      value: class {
+        constructor(callback: () => void) {
+          remeasure.push(callback);
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    });
+    let height = 13 * 28;
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => height });
+    try {
+      replaceInChapter("b3-hidden-lines", "应声下去", "应声退下");
+      expect(await screen.findByRole("button", { name: "展开全文" })).toBeInTheDocument();
+      const row = screen.getAllByRole("listitem")[0];
+
+      row.hidden = true;
+      height = 0;
+      act(() => remeasure.forEach((callback) => callback()));
+      row.hidden = false;
+      height = 13 * 28;
+
+      expect(screen.getByRole("button", { name: "展开全文" })).toBeInTheDocument();
+    } finally {
+      if (original !== undefined) Object.defineProperty(HTMLElement.prototype, "offsetHeight", original);
+      if (originalObserver === undefined) Reflect.deleteProperty(globalThis, "ResizeObserver");
+      else Object.defineProperty(globalThis, "ResizeObserver", originalObserver);
+    }
+  });
+
   it("待定的卡抬头挂「待你处理」；收了口的就不挂", async () => {
     replaceInChapter("b3-badge", "应声下去", "应声退下");
     const row = () => screen.getAllByRole("listitem")[0];

@@ -507,6 +507,10 @@ function FoldText({
     const body = bodyRef.current;
     if (body === null) return;
     const measure = () => {
+      // 藏着的时候量到的不算（B8-5 真浏览器抓到的）：看目录、只读那一条时正在说的那一条是 `hidden`（display: none），
+      // 量出来的高是 0，拿它判「不超过 5 行」就把截断撤了。回来那一帧全文先摊开、下一帧再截回去，浏览器的滚动锚点借着
+      // 这一缩把读的位置挪走（副本上一回差 224px，正是第 1 轮「想了想」摊开与收着的高度差）。截断照离开前的样子留着。
+      if (body.closest("[hidden]") !== null) return;
       const line = Number.parseFloat(getComputedStyle(body).lineHeight) || 20;
       setLineHeight(line);
       setOverflows(body.scrollHeight > line * THINKING_LINES + 1);

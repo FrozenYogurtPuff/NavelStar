@@ -116,3 +116,28 @@
 - 变异 `no-reread-on-return`（去掉回来时那次 `noteCollabActivity()`）：改写后的 B3 那条红了（`scratchpad/mut-b8-3c.log`）。
 - 全量 verify：102 个测试文件、2797 条全过，build 通过（`scratchpad/b8-3c-verify.log`）。
 - 真浏览器（副本 5180）：点「当前」回来那一下，确实发出了 `/change-sets?threadId=…` 和 `/change-sets/{id}/items`。
+
+## B8-5 自查抓到的：回到正在说的那一条，读的位置差 224px
+
+- **现象**（副本 5180，窗口在前台）：
+  - 正在说的那一条滚到 `scrollTop` 2400，第 5 轮的顶端在可视区上方 93px；
+  - 进目录，再点「当前」回来：`scrollTop` 变成 2176，第 5 轮落到可视区里 131px。读的位置差了 224px，D66 没兑现。
+- **怎么查的：**
+  - 临时拦截对那一格 `scrollTop` 的写入：一次 JS 写入都没有。所以不是「还原」写错了，是浏览器自己挪的。
+  - 逐帧采样：回来的第一帧内容高 8148、`scrollTop` 2400；第二帧内容高 6093、`scrollTop` 2176。
+  - 224 正好是第 1 轮「想了想」摊开（368）与收着（144）的高度差。
+- **病根：**
+  - `FoldText`（「想了想」和读取说明共用的折叠件）按量出来的高判「超没超 5 行」，`ResizeObserver` 一变就重量。
+  - 看目录、只读那一条时，正在说的那一条是 `hidden`（display: none），量到 0，就判成「不超」、把截断撤了。
+  - 回来那一帧全文先摊开、下一帧再截回去，浏览器的滚动锚点借着这一缩把读的位置挪走。「还原」那一段在第一帧读到的位置已经对了，就没写。
+  - 和 CONTROL 那一处补漏（回来时重读清单）无关：去掉重读，这一缩照样在。
+- **同一类还有两处**，都在 `changeText.tsx`：`useMeasuredLines`（判长改动）和 `Clamped`（收着露几行）。藏着时量到 0，就把长改动摊成全文、不再收。
+- **补法：** 三处量高的函数开头都加一句：祖先带 `hidden` 就不量，截断照离开前的样子留着。
+- **测试**（jsdom 里自己塞一个能手动触发的 `ResizeObserver`）：
+  - `CollabRound.test.tsx`「藏起来时量到的不算：回来那一下不先全文摊开」；
+  - `ChangeListPanel.test.tsx`「藏起来时量到的不算：长改动回来那一下不先全文摊开」。
+- 变异（`scratchpad/mut-b8-5a.log`、`mut-b8-5b.log`）：
+  - `foldtext-measures-hidden`、`clamp-measure-hidden`：各红一条。
+  - `lines-measure-hidden` 起初是绿的：长改动那条光字数就够长，走不到「量出来几行」那一道。补了一条「字不多、只因为排出来超过 12 行才算长」的测试，这回红了。
+- 全量 verify：102 个测试文件、2799 条全过，build 通过（`scratchpad/b8-5a-verify.log`）。之后补的那一条是测试，ChangeListPanel 这一份 107 条全过。
+- 真浏览器复量（副本 5180）：滚到 `scrollTop` 2400，第 5 轮在可视区上方 93px；进目录再点「当前」回来，还是 2400、上方 93px，一点没挪。

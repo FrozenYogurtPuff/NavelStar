@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CollabRound, processSteps, roundSteps, type RoundLookups } from "./CollabRound";
 import type { ChatFailure } from "./errors";
@@ -311,6 +311,48 @@ describe("一轮 · 思考 5 行", () => {
 
     expect(screen.getByText("短短一段").closest('[role="button"]')).toBeNull();
     expect(screen.queryByText("展开")).toBeNull();
+  });
+
+  it("藏起来时量到的不算：回来那一下不先全文摊开（B8-5 真浏览器抓到的）", () => {
+    // 看目录、只读那一条时正在说的那一条是 `hidden`（display: none），`ResizeObserver` 那一下量到的高是 0。拿它判「不超过
+    // 5 行」就把截断撤了：回来那一帧全文先摊开、下一帧再截回去，浏览器的滚动锚点借这一缩把读的位置挪走（副本上 224px）。
+    const remeasure: (() => void)[] = [];
+    const original = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
+    Object.defineProperty(globalThis, "ResizeObserver", {
+      configurable: true,
+      writable: true,
+      value: class {
+        constructor(callback: () => void) {
+          remeasure.push(callback);
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    });
+    try {
+      let height = 200;
+      Object.defineProperty(HTMLElement.prototype, "scrollHeight", { configurable: true, get: () => height });
+      renderRound(makeRound([thinking("很长的一段思考"), text("答")], { contextText: null }));
+      fireEvent.click(processTab());
+      const body = screen.getByText("很长的一段思考").closest('[role="button"]') as HTMLElement;
+      expect(body.style.maxHeight).toBe("100px");
+      // 前提：桩真的接上了——不然下面「截断还在」是白绿。
+      expect(remeasure.length).toBeGreaterThan(0);
+
+      const step = body.closest("li") as HTMLElement;
+      step.hidden = true;
+      height = 0;
+      act(() => remeasure.forEach((callback) => callback()));
+      step.hidden = false;
+      height = 200;
+
+      expect(body.style.maxHeight).toBe("100px");
+      expect(body).toHaveAttribute("aria-expanded", "false");
+    } finally {
+      if (original === undefined) Reflect.deleteProperty(globalThis, "ResizeObserver");
+      else Object.defineProperty(globalThis, "ResizeObserver", original);
+    }
   });
 });
 
