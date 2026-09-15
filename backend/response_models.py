@@ -197,6 +197,15 @@ class RevisionResponse(ResponseModel):
     revision: int
 
 
+class WritingRule(ResponseModel):
+    id: str
+    text: str
+    enabled: bool
+    created_at: str
+    updated_at: str
+    source_change_item_id: str | None
+
+
 class PackageNameResponse(ResponseModel):
     name: str
 
@@ -414,15 +423,6 @@ class StoryLineDeleteImpact(ResponseModel):
 
 class CardExistenceImpact(ResponseModel):
     snapshots_outside_range: int = Field(description="Number of card snapshots that would become inactive outside the proposed existence range.")
-
-
-class WritingRule(ResponseModel):
-    id: str
-    text: str
-    enabled: bool
-    created_at: str
-    updated_at: str
-    source_change_item_id: str | None = None
 
 
 class Work(ResponseModel):

@@ -25,7 +25,9 @@ from . import agent as _agent
 # a cascade. `08-15` adds its card module to this list.
 from . import cards as _cards  # noqa: F401  (imported for registrations)
 from . import manuscript as _manuscript
-from . import timeline as _timeline  # noqa: F401  (imported for its registrations)
+from . import (
+    writing_rules as _writing_rules,  # noqa: F401  # noqa: F401  (imported for its registrations)
+)
 from .app_requests import StrictRequest
 from .cards import (
     CardConstraintError,
@@ -166,6 +168,7 @@ from .timeline import (
     update_time_node,
 )
 from .txt_import import import_manuscript, split_manuscript
+from .writing_rules import create_writing_rule, delete_writing_rule, update_writing_rule
 
 
 class TextBody(StrictRequest):
@@ -243,6 +246,14 @@ class TimeNodePatch(StrictRequest):
 class TimeNodeLocation(StrictRequest):
     parentId: str | None
     orderedSiblingIds: list[str]
+
+
+class WritingRuleCreate(StrictRequest):
+    text: str
+
+class WritingRulePatch(StrictRequest):
+    text: str | None = None
+    enabled: bool | None = None
 
 
 class MaterialCreate(StrictRequest):
@@ -1066,6 +1077,18 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     @app.patch("/work", response_model=None, responses={200: {"model": RevisionResponse}})
     def patch_work(body: WorkPatch, package: str | None = None) -> dict[str, int]:
         return update_work_title(str(selected_package(package)), body.title)
+
+    @app.post("/writing-rules", response_model=None, responses={200: {"model": RevisionResponse}})
+    def post_writing_rule(body: WritingRuleCreate, package: str | None = None) -> dict[str, int]:
+        return create_writing_rule(str(selected_package(package)), body.text)
+
+    @app.patch("/writing-rules/{rule_id}", response_model=None, responses={200: {"model": RevisionResponse}})
+    def patch_writing_rule(rule_id: str, body: WritingRulePatch, package: str | None = None) -> dict[str, int]:
+        return update_writing_rule(str(selected_package(package)), rule_id, body.model_dump(exclude_unset=True))
+
+    @app.delete("/writing-rules/{rule_id}", response_model=None, responses={200: {"model": DeletionResponse}})
+    def remove_writing_rule(rule_id: str, package: str | None = None) -> dict[str, Any]:
+        return delete_writing_rule(str(selected_package(package)), rule_id)
 
     @app.post("/materials", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_material(body: MaterialCreate, package: str | None = None) -> dict[str, int]:

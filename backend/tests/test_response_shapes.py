@@ -102,3 +102,15 @@ def test_change_set_bodies_carry_the_keys_their_contract_model_promises(
     promised = _promised_keys(schema, method, path)
     for row in rows:
         assert set(row) == promised, (method, path, sorted(set(row) ^ promised))
+
+def test_writing_rule_routes_runtime_shapes(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    created = client.post('/writing-rules', json={'text': 'rule'})
+    assert created.status_code == 200
+    import sqlite3
+
+    from backend.storage import package_db_path
+    with sqlite3.connect(package_db_path(seeded)) as conn:
+        rule_id = conn.execute('SELECT id FROM writing_rule').fetchone()[0]
+    assert client.patch(f'/writing-rules/{rule_id}', json={'enabled': False}).status_code == 200
+    assert client.delete(f'/writing-rules/{rule_id}').status_code == 200

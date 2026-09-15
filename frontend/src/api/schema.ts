@@ -750,6 +750,41 @@ export interface paths {
         patch: operations["patch_card_existence_cards__kind___card_id__existence_patch"];
         trace?: never;
     };
+    "/writing-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Writing Rule */
+        post: operations["post_writing_rule_writing_rules_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/writing-rules/{rule_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove Writing Rule */
+        delete: operations["remove_writing_rule_writing_rules__rule_id__delete"];
+        options?: never;
+        head?: never;
+        /** Patch Writing Rule */
+        patch: operations["patch_writing_rule_writing_rules__rule_id__patch"];
+        trace?: never;
+    };
     "/materials": {
         parameters: {
             query?: never;
@@ -2581,7 +2616,19 @@ export interface components {
             /** Updatedat */
             updatedAt: string;
             /** Sourcechangeitemid */
-            sourceChangeItemId?: string | null;
+            sourceChangeItemId: string | null;
+        };
+        /** WritingRuleCreate */
+        WritingRuleCreate: {
+            /** Text */
+            text: string;
+        };
+        /** WritingRulePatch */
+        WritingRulePatch: {
+            /** Text */
+            text?: string | null;
+            /** Enabled */
+            enabled?: boolean | null;
         };
     };
     responses: never;
@@ -4221,6 +4268,111 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CardExistencePatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_writing_rule_writing_rules_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WritingRuleCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_writing_rule_writing_rules__rule_id__delete: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                rule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_writing_rule_writing_rules__rule_id__patch: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                rule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WritingRulePatch"];
             };
         };
         responses: {
