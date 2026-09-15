@@ -923,12 +923,11 @@ def propose_chapter_move(package: str, thread_id: str, round_id: str, chapter_id
     if after_id is not None and (after_id not in siblings or after_id == chapter_id):
         raise InvalidTarget("落点不在目标卷")
     old = _chapter_siblings(work, chapter.get("volumeId"))
-    current = old.copy()
-    current.remove(chapter_id)
     dest = [x for x in siblings if x != chapter_id]
     index = 0 if after_id is None else dest.index(after_id) + 1
     dest.insert(index, chapter_id)
-    if chapter.get("volumeId") == volume_id and dest == old: raise InvalidTarget("挪完顺序没有变化")
+    if chapter.get("volumeId") == volume_id and dest == old:
+        raise InvalidTarget("挪完顺序没有变化")
     payload = {"chapterId": chapter_id, "volumeId": volume_id, "afterId": after_id}
     item = append_item(package, thread_id=thread_id, round_id=round_id, kind="chapter.move", target={"chapterId": chapter_id}, payload=payload, rationale=rationale, base={"volumeId": chapter.get("volumeId"), "siblings": old})
     return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
