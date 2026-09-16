@@ -119,6 +119,23 @@ def test_chapter_merge_shifts_beat_ranges_and_refs() -> None:
     ]
 
 
+def test_chapter_merge_requires_given_order() -> None:
+    before = {
+        "volumeId": "v",
+        "siblings": ["a", "b"],
+        "chapters": [chapter("a", 0), chapter("b", 1)],
+        "beats": [],
+        "textRefs": [],
+    }
+    with pytest.raises(StructureRuleError, match="^not_adjacent_in_order$"):
+        plan_chapter_merge(before, ["b", "a"], "a")
+
+
+def test_beat_merge_requires_given_order() -> None:
+    with pytest.raises(StructureRuleError, match="^not_adjacent_in_order$"):
+        plan_beat_merge(bs(), ["b", "a"], "a")
+
+
 def test_beat_split_moves_to_end_refs() -> None:
     before = bs()
     before["beats"][0]["rangeEnd"] = 4
