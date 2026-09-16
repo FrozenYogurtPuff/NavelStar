@@ -198,6 +198,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/collaboration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Collaboration Settings */
+        get: operations["get_collaboration_settings_settings_collaboration_get"];
+        /** Put Collaboration Settings */
+        put: operations["put_collaboration_settings_settings_collaboration_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings/provider": {
         parameters: {
             query?: never;
@@ -1388,6 +1406,10 @@ export interface components {
             id: string;
             /** Createdat */
             createdAt: string;
+            /** Focus */
+            focus: {
+                [key: string]: unknown;
+            };
             /** Usermessage */
             userMessage: string;
             /** Contexttext */
@@ -1826,6 +1848,20 @@ export interface components {
              * @description Card identifiers encoded as kind:id because this field combines concepts and relations.
              */
             cards: string[];
+        };
+        /** CollaborationSettingsBody */
+        CollaborationSettingsBody: {
+            /** Collabnewthreadtimeoutminutes */
+            collabNewThreadTimeoutMinutes: number;
+            /** Collabnewthreadoncrosschaptertimeout */
+            collabNewThreadOnCrossChapterTimeout: boolean;
+        };
+        /** CollaborationSettingsResponse */
+        CollaborationSettingsResponse: {
+            /** Collabnewthreadtimeoutminutes */
+            collabNewThreadTimeoutMinutes: number;
+            /** Collabnewthreadoncrosschaptertimeout */
+            collabNewThreadOnCrossChapterTimeout: boolean;
         };
         /** Concept */
         Concept: {
@@ -3264,6 +3300,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModelSettingsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_collaboration_settings_settings_collaboration_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollaborationSettingsResponse"];
+                };
+            };
+        };
+    };
+    put_collaboration_settings_settings_collaboration_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CollaborationSettingsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsSavedResponse"];
                 };
             };
             /** @description Validation Error */

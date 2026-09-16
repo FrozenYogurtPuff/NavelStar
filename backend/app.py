@@ -44,7 +44,7 @@ from .cards import (
     write_card_text,
 )
 from .change_set import ChangeApplicationError, ChangeStatus, revert_status
-from .collab import InvalidCollaborationHistoryError, ThreadFocusConflictError, load_thread
+from .collab import InvalidCollaborationHistoryError, load_thread
 from .history import (
     SERVER_LABEL_SOURCES,
     HistorySource,
@@ -117,6 +117,7 @@ from .response_models import (
     ChangeSetView,
     ChapterCascadeDeletionResponse,
     ChapterDeleteImpact,
+    CollaborationSettingsResponse,
     ConceptDeleteImpact,
     DeleteImpact,
     DeletionResponse,
@@ -316,6 +317,11 @@ class EmbeddingSettingsBody(StrictRequest):
     model: str | None = None
 
 
+class CollaborationSettingsBody(StrictRequest):
+    collabNewThreadTimeoutMinutes: int
+    collabNewThreadOnCrossChapterTimeout: bool
+
+
 class ManuscriptImportBody(StrictRequest):
     text: str
     overrides: dict[int, Literal["volume", "chapter", "prose"]] = Field(default_factory=dict)
@@ -443,6 +449,7 @@ class AgentSegment(ResponseModel):
 class AgentRound(ResponseModel):
     id: str
     created_at: str
+    focus: dict[str, Any]
     user_message: str
     context_text: str
     segments: list[AgentSegment]
@@ -807,6 +814,27 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         selected = selected_package(package) if package is not None or app.state.default_package is not None else None
         return model_view(str(selected) if selected is not None else None)
 
+    @app.get(
+        "/settings/collaboration",
+        response_model=None,
+        responses={200: {"model": CollaborationSettingsResponse}},
+    )
+    def get_collaboration_settings() -> dict[str, Any]:
+        from .settings import collaboration_settings
+        return collaboration_settings()
+
+    @app.put(
+        "/settings/collaboration",
+        response_model=None,
+        responses={200: {"model": SettingsSavedResponse}},
+    )
+    def put_collaboration_settings(body: CollaborationSettingsBody) -> dict[str, Any]:
+        from .settings import write_collaboration_settings
+        return write_collaboration_settings(
+            body.collabNewThreadTimeoutMinutes,
+            body.collabNewThreadOnCrossChapterTimeout,
+        )
+
     @app.put("/settings/provider", response_model=None, responses={200: {"model": SettingsSavedResponse}})
     def put_provider_settings(body: ProviderSettingsBody) -> dict[str, Any]:
         from .settings import write_provider
@@ -918,8 +946,6 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         try:
             return await _agent.dispatch(request, str(selected), thread_id=thread_id,
                                          now_time_id=now_time_id, focus=focus)
-        except ThreadFocusConflictError as exc:
-            raise HTTPException(status_code=409, detail="这条协作已钉在另一个焦点上") from exc
         except InvalidCollaborationHistoryError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 

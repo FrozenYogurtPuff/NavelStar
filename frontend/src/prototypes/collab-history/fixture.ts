@@ -255,10 +255,12 @@ function storedRound(
   userMessage: string,
   contextText: string,
   segments: AgentSegmentDto[],
+  focus: Record<string, unknown> = {},
 ): AgentRoundDto {
   return {
     id,
     createdAt,
+    focus,
     userMessage,
     contextText,
     segments,

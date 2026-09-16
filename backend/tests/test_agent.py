@@ -508,16 +508,44 @@ def test_registered_description_tool_explains_target_shapes(seeded: Path, monkey
     assert '按 id 反查' in description
 
 
-def test_focus_mismatch_uses_collaboration_wording(seeded: Path, monkeypatch) -> None:
-    save_round(seeded, thread_id="focus-wording", round_id="first", focus={"id": "c1"},
-               user_message="q", context_text="", messages=[], tool_calls=[])
-    monkeypatch.setattr(agent_module, "configured_model", lambda: "unused")
-    response = TestClient(create_app(seeded)).post(
-        "/agent/chat", headers={"x-agent-thread-id": "focus-wording",
-        "x-agent-focus": json.dumps({"id": "c2"})},
-        content=json.dumps({"messages": [{"role": "user", "content": "q2"}]}).encode())
-    assert response.status_code == 409
-    assert response.json()["detail"] == "这条协作已钉在另一个焦点上"
+def test_round_carries_its_own_focus(seeded: Path, monkeypatch) -> None:
+    save_round(
+        seeded,
+        thread_id="focus-per-round",
+        round_id="first",
+        focus={"kind": "chapter", "id": "c1"},
+        user_message="q1",
+        context_text="",
+        messages=[],
+        tool_calls=[],
+    )
+    monkeypatch.setattr(
+        agent_module,
+        "configured_model",
+        lambda: TestModel(call_tools=[], custom_output_text="reply"),
+    )
+    client = TestClient(create_app(seeded))
+    response = client.post(
+        "/agent/chat",
+        headers={
+            "x-agent-thread-id": "focus-per-round",
+            "x-agent-focus": json.dumps({"kind": "chapter", "id": "c2"}),
+        },
+        content=json.dumps({
+            "threadId": "focus-per-round",
+            "runId": "focus-per-round-run",
+            "messages": [{"id": "focus-per-round-message", "role": "user", "content": "q2"}],
+            "tools": [],
+            "context": [],
+            "forwardedProps": {},
+        }).encode(),
+    )
+    assert response.status_code == 200, response.text
+    rounds = client.get("/agent/threads/focus-per-round").json()["rounds"]
+    assert [(item["userMessage"], item["focus"]) for item in rounds] == [
+        ("q1", {"kind": "chapter", "id": "c1"}),
+        ("q2", {"kind": "chapter", "id": "c2"}),
+    ]
 
 
 def test_dispatch_invalid_description_target_is_visible_and_recorded(seeded: Path, monkeypatch) -> None:
@@ -1345,18 +1373,45 @@ def test_malformed_agent_bodies_are_client_errors(seeded: Path, monkeypatch) -> 
     assert "messages must be a list" in response.json()["detail"]
 
 
-def test_focus_mismatch_is_rejected_before_stream_and_does_not_poison_thread(seeded: Path, monkeypatch) -> None:
+def test_changed_focus_reaches_stream_and_keeps_thread_history(seeded: Path, monkeypatch) -> None:
     package = seeded
-    save_round(package, thread_id="t", round_id="first", focus={"id": "c1"}, user_message="q",
-               context_text="", messages=[], tool_calls=[])
-    monkeypatch.setattr(agent_module, "configured_model", lambda: "unused")
+    save_round(
+        package,
+        thread_id="t",
+        round_id="first",
+        focus={"kind": "chapter", "id": "c1"},
+        user_message="q",
+        context_text="",
+        messages=[],
+        tool_calls=[],
+    )
+    monkeypatch.setattr(
+        agent_module,
+        "configured_model",
+        lambda: TestModel(call_tools=[], custom_output_text="reply"),
+    )
     client = TestClient(create_app(package))
-    response = client.post("/agent/chat", headers={"x-agent-thread-id": "t",
-                            "x-agent-focus": json.dumps({"id": "c2"})},
-                           content=json.dumps({"messages": [{"role": "user", "content": "q2"}]}).encode())
-    assert response.status_code == 409
+    response = client.post(
+        "/agent/chat",
+        headers={
+            "x-agent-thread-id": "t",
+            "x-agent-focus": json.dumps({"kind": "chapter", "id": "c2"}),
+        },
+        content=json.dumps({
+            "threadId": "t",
+            "runId": "changed-focus-run",
+            "messages": [{"id": "changed-focus-message", "role": "user", "content": "q2"}],
+            "tools": [],
+            "context": [],
+            "forwardedProps": {},
+        }).encode(),
+    )
+    assert response.status_code == 200, response.text
     with sqlite3.connect(package / "collab.sqlite3") as conn:
-        assert conn.execute("SELECT count(*) FROM round WHERE thread_id='t'").fetchone()[0] == 1
+        assert conn.execute("SELECT count(*) FROM round WHERE thread_id='t'").fetchone()[0] == 2
+        assert json.loads(
+            conn.execute("SELECT focus_json FROM thread WHERE id='t'").fetchone()[0]
+        ) == {"kind": "chapter", "id": "c1"}
 
 
 def test_matching_focus_header_is_used_for_the_existing_thread(seeded: Path, monkeypatch) -> None:
@@ -1424,16 +1479,42 @@ def test_server_history_is_loaded_in_chronological_order_and_sent_to_model(
     assert rendered.index("第二答") < rendered.index("第三问")
 
 
-def test_thread_focus_is_immutable_and_each_round_keeps_focus(tmp_path: Path) -> None:
+def test_thread_focus_no_longer_pinned(tmp_path: Path) -> None:
     package = tmp_path / "book.navelstar"
     package.mkdir()
-    save_round(package, thread_id="t", round_id="r1", focus={"id": "c1"}, user_message="q1",
-               context_text="", messages=[], tool_calls=[])
-    with pytest.raises(Exception, match="focus"):
-        save_round(package, thread_id="t", round_id="r2", focus={"id": "c2"}, user_message="q2",
-                   context_text="", messages=[], tool_calls=[])
+    save_round(
+        package,
+        thread_id="t",
+        round_id="r1",
+        focus={"kind": "chapter", "id": "c1"},
+        user_message="q1",
+        context_text="",
+        messages=[],
+        tool_calls=[],
+    )
+    save_round(
+        package,
+        thread_id="t",
+        round_id="r2",
+        focus={"kind": "chapter", "id": "c2"},
+        user_message="q2",
+        context_text="",
+        messages=[],
+        tool_calls=[],
+    )
     with sqlite3.connect(package / "collab.sqlite3") as conn:
-        assert conn.execute("SELECT focus_json FROM round WHERE id='r1'").fetchone()[0] == '{"id": "c1"}'
+        round_focuses = {
+            row[0]: json.loads(row[1])
+            for row in conn.execute("SELECT id, focus_json FROM round WHERE thread_id='t'")
+        }
+        thread_focus = json.loads(
+            conn.execute("SELECT focus_json FROM thread WHERE id='t'").fetchone()[0]
+        )
+    assert round_focuses == {
+        "r1": {"kind": "chapter", "id": "c1"},
+        "r2": {"kind": "chapter", "id": "c2"},
+    }
+    assert thread_focus == {"kind": "chapter", "id": "c1"}
 
 
 def test_collaboration_records_are_outside_work_database(tmp_path: Path) -> None:

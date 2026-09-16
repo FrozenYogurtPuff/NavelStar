@@ -44,7 +44,7 @@ from .agent_tools import (
     search_text,
 )
 from .change_set import InvalidTarget
-from .collab import load_history, save_round, validate_thread_focus
+from .collab import load_history, save_round
 from .projection import point_ranks
 from .semantic_search import semantic_search
 from .settings import configured_model as _configured_model
@@ -685,7 +685,6 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         return {"type": "http.request", "body": b"", "more_body": False}
 
     filtered_request = Request(request.scope, receive)
-    validate_thread_focus(package, thread_id, focus)
     work = load_work(package)
     round_id = str(uuid4())
     deps = AgentDeps(

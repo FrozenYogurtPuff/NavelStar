@@ -302,6 +302,11 @@ class ModelSettingsResponse(ResponseModel):
     embedding_model_status: ModelStatus
 
 
+class CollaborationSettingsResponse(ResponseModel):
+    collab_new_thread_timeout_minutes: int
+    collab_new_thread_on_cross_chapter_timeout: bool
+
+
 class IndexRebuildResponse(ResponseModel):
     chunks: int
     reused: int

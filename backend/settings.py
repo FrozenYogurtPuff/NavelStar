@@ -408,6 +408,41 @@ def save_available_models(models: list[str], base_url: str, profile_id: str) -> 
     _write(user_settings_path(), _canonical_settings(existing, profiles))
 
 
+DEFAULT_COLLAB_NEW_THREAD_TIMEOUT_MINUTES = 30
+DEFAULT_COLLAB_NEW_THREAD_ON_CROSS_CHAPTER_TIMEOUT = True
+
+
+def collaboration_settings() -> dict[str, Any]:
+    """Return author-level continuation preferences with stable defaults."""
+    settings = user_settings()
+    timeout = settings.get("collabNewThreadTimeoutMinutes")
+    cross_chapter = settings.get("collabNewThreadOnCrossChapterTimeout")
+    return {
+        "collabNewThreadTimeoutMinutes": (
+            timeout
+            if isinstance(timeout, int) and not isinstance(timeout, bool)
+            else DEFAULT_COLLAB_NEW_THREAD_TIMEOUT_MINUTES
+        ),
+        "collabNewThreadOnCrossChapterTimeout": (
+            cross_chapter
+            if isinstance(cross_chapter, bool)
+            else DEFAULT_COLLAB_NEW_THREAD_ON_CROSS_CHAPTER_TIMEOUT
+        ),
+    }
+
+
+def write_collaboration_settings(
+    timeout_minutes: int, new_thread_on_cross_chapter_timeout: bool,
+) -> dict[str, bool]:
+    existing, profiles = _settings_for_write()
+    existing.update({
+        "collabNewThreadTimeoutMinutes": timeout_minutes,
+        "collabNewThreadOnCrossChapterTimeout": new_thread_on_cross_chapter_timeout,
+    })
+    _write(user_settings_path(), _canonical_settings(existing, profiles))
+    return {"saved": True}
+
+
 def write_provider(base_url: str, api_key: str | None, enabled_models: list[str], profile_id: str,
                    name: str | None = None, keyless: bool = False) -> dict[str, Any]:
     existing, profiles = _settings_for_write()

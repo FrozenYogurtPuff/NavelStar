@@ -158,6 +158,68 @@ def test_model_settings_survive_reopening_the_app(tmp_path: Path, monkeypatch) -
     assert body["reasoningEffort"] == "high"
 
 
+def test_collaboration_settings_defaults_and_round_trip(tmp_path: Path, monkeypatch) -> None:
+    config = tmp_path / "config"
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
+    first = TestClient(create_app())
+    assert first.get("/settings/collaboration").json() == {
+        "collabNewThreadTimeoutMinutes": 30,
+        "collabNewThreadOnCrossChapterTimeout": True,
+    }
+    assert first.put(
+        "/settings/collaboration",
+        json={
+            "collabNewThreadTimeoutMinutes": 75,
+            "collabNewThreadOnCrossChapterTimeout": False,
+        },
+    ).json() == {"saved": True}
+    assert TestClient(create_app()).get("/settings/collaboration").json() == {
+        "collabNewThreadTimeoutMinutes": 75,
+        "collabNewThreadOnCrossChapterTimeout": False,
+    }
+    saved = json.loads((config / "settings.json").read_text(encoding="utf-8"))
+    assert saved["collabNewThreadTimeoutMinutes"] == 75
+    assert saved["collabNewThreadOnCrossChapterTimeout"] is False
+
+
+def test_collaboration_settings_follow_the_author_not_the_book(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    config = tmp_path / "config"
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
+    first_package = tmp_path / "first.navelstar"
+    second_package = tmp_path / "second.navelstar"
+    seed_package(first_package)
+    seed_package(second_package)
+    first = TestClient(create_app(first_package))
+    second = TestClient(create_app(second_package))
+    assert first.put(
+        "/settings/collaboration",
+        json={
+            "collabNewThreadTimeoutMinutes": 12,
+            "collabNewThreadOnCrossChapterTimeout": False,
+        },
+    ).status_code == 200
+    assert second.get("/settings/collaboration").json() == {
+        "collabNewThreadTimeoutMinutes": 12,
+        "collabNewThreadOnCrossChapterTimeout": False,
+    }
+    assert first.put(
+        "/settings/provider",
+        json={
+            "profileId": "default",
+            "baseUrl": "http://localhost/v1",
+            "enabledModels": [],
+        },
+    ).status_code == 200
+    assert second.get("/settings/collaboration").json() == {
+        "collabNewThreadTimeoutMinutes": 12,
+        "collabNewThreadOnCrossChapterTimeout": False,
+    }
+    for package in (first_package, second_package):
+        assert not (package / "settings.json").exists()
+
+
 def test_provider_profile_rename_only_changes_name(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
     package = tmp_path / "book.navelstar"

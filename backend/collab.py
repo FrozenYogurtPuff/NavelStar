@@ -8,10 +8,6 @@ from pathlib import Path
 from typing import Any
 
 
-class ThreadFocusConflictError(Exception):
-    """A client attempted to reuse a collaboration thread for another focus."""
-
-
 class InvalidCollaborationHistoryError(Exception):
     """Stored collaboration messages cannot be decoded by this build."""
 
@@ -53,15 +49,6 @@ def _connect(package: str | Path) -> sqlite3.Connection:
     )
     conn.commit()
     return conn
-
-
-def validate_thread_focus(package: str | Path, thread_id: str, focus: dict[str, Any]) -> None:
-    """Reject a changed focus before starting an expensive model run."""
-    focus_json = json.dumps(focus, ensure_ascii=False, sort_keys=True)
-    with _connect(package) as conn:
-        existing = conn.execute("SELECT focus_json FROM thread WHERE id=?", (thread_id,)).fetchone()
-    if existing is not None and existing[0] != focus_json:
-        raise ThreadFocusConflictError("thread focus cannot change")
 
 
 def _decode_messages(messages_json: str) -> list[Any]:
@@ -171,7 +158,7 @@ def load_thread(package: str | Path, thread_id: str) -> dict[str, Any] | None:
             if not isinstance(focus, dict):
                 raise TypeError
             rounds = conn.execute(
-                "SELECT id, created_at, user_message, messages_json FROM round "
+                "SELECT id, created_at, user_message, messages_json, focus_json FROM round "
                 "WHERE thread_id=? ORDER BY created_at, rowid", (thread_id,)
             ).fetchall()
             result: list[dict[str, Any]] = []
@@ -202,6 +189,7 @@ def load_thread(package: str | Path, thread_id: str) -> dict[str, Any] | None:
                 result.append({
                     "id": row["id"],
                     "createdAt": row["created_at"],
+                    "focus": json.loads(row["focus_json"]),
                     "userMessage": row["user_message"],
                     "contextText": context["context_text"] if context is not None else "",
                     "segments": segments,
@@ -245,12 +233,6 @@ def save_round(
     now = _now()
     with _connect(package) as conn:
         focus_json = json.dumps(focus, ensure_ascii=False, sort_keys=True)
-        existing = conn.execute("SELECT focus_json FROM thread WHERE id=?", (thread_id,)).fetchone()
-        if existing is not None and existing[0] != focus_json:
-            # Defensive transaction-level guard for direct callers. The HTTP
-            # path validates before dispatch so an answer is never streamed
-            # before this rejection.
-            raise ThreadFocusConflictError("thread focus cannot change")
         conn.execute(
             "INSERT INTO thread(id,focus_json,created_at,updated_at) VALUES(?,?,?,?) "
             "ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at",

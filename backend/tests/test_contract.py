@@ -161,7 +161,10 @@ def test_openapi_schema_is_exportable(seeded: Path) -> None:
 
 # This checks only declared OpenAPI shapes, not runtime response keys; 368ae4e
 # demonstrated that declaration and implementation can drift independently.
-def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
+def test_write_responses_describe_contract_shapes(
+    seeded: Path, tmp_path: Path, monkeypatch,
+) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
     schema = TestClient(create_app(seeded)).get("/openapi.json").json()
     expected = {
         ("post", "/agent/chat"): ("Response", set()),
@@ -269,6 +272,11 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("post", "/search/index/rebuild"): ("IndexRebuildResponse", {"chunks", "reused", "embedded", "model", "profileId", "indexedRevision"}),
         ("get", "/search/index"): ("IndexStatus", {"built", "model", "profileId", "indexedRevision", "currentRevision", "chunks", "stale", "mismatch", "reason"}),
         ("get", "/settings/model"): ("ModelSettingsResponse", {"model", "embeddingModel", "reasoningEffort", "configPath", "settingsRecovery", "profiles", "models", "modelStatus", "embeddingModelStatus"}),
+        ("get", "/settings/collaboration"): (
+            "CollaborationSettingsResponse",
+            {"collabNewThreadTimeoutMinutes", "collabNewThreadOnCrossChapterTimeout"},
+        ),
+        ("put", "/settings/collaboration"): ("SettingsSavedResponse", {"saved"}),
         ("put", "/settings/provider"): ("SettingsSavedResponse", {"saved"}),
         ("put", "/settings/provider/profiles/{profile_id}/enabled"): ("SettingsSavedResponse", {"saved"}),
         ("patch", "/settings/provider/profiles/{profile_id}"): ("SettingsSavedResponse", {"saved"}),
@@ -282,8 +290,11 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("get", "/settings/works-root"): ("WorksRootResponse", {"worksRoot", "effective", "source", "exists"}),
         ("put", "/settings/works-root"): ("WorksRootResponse", {"worksRoot", "effective", "source", "exists"}),
     }
-    settings_model_keys = set(TestClient(create_app(seeded)).get("/settings/model").json())
+    client = TestClient(create_app(seeded))
+    settings_model_keys = set(client.get("/settings/model").json())
     assert settings_model_keys == expected[("get", "/settings/model")][1]
+    collaboration_settings_keys = set(client.get("/settings/collaboration").json())
+    assert collaboration_settings_keys == expected[("get", "/settings/collaboration")][1]
 
     app_routes = {
         (method.lower(), route.path)
