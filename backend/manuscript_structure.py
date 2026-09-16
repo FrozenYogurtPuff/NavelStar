@@ -76,3 +76,8 @@ def text_ref_row(row: Mapping[str, Any], *, for_storage: bool = False) -> dict[s
         "toBeatId": row["to_beat_id"],
         "timePointId": row["time_point_id"],
     }
+
+
+def utf16_len(text: str) -> int:
+    """Offsets belong to the frontend: supplementary characters occupy two units."""
+    return len(text.encode("utf-16-le")) // 2

@@ -7,6 +7,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any, cast
 
+from .manuscript_structure import utf16_len
 from .plan import (
     PlanConstraintError,
     _bump,
@@ -314,7 +315,7 @@ def create_beat(package_path: str, chapter_id: str, beat: dict[str, Any]) -> dic
             if conn.execute("SELECT 1 FROM beat WHERE id = ?", (beat["id"],)).fetchone() is not None:
                 raise DuplicateIdError("id already exists")
             rng = beat.get("range")
-            _validate_range(rng, len(chapter["text"]))
+            _validate_range(rng, utf16_len(str(chapter["text"])))
             _validate_no_overlap(conn, chapter_id, None, rng)
             position = int(beat["position"])
             count = conn.execute("SELECT COUNT(*) FROM beat WHERE chapter_id = ?", (chapter_id,)).fetchone()[0]
@@ -378,7 +379,7 @@ def update_beat_ranges(
             validated: list[tuple[str, dict[str, int] | None]] = []
             for item in ranges:
                 value = item.get("range")
-                _validate_range(value, len(chapter["text"]))
+                _validate_range(value, utf16_len(str(chapter["text"])))
                 validated.append((str(item["beatId"]), value))
 
             conn.executemany(
@@ -440,7 +441,7 @@ def update_beat(package_path: str, beat_id: str, changes: dict[str, Any]) -> dic
                 raise NotFoundError("no such beat")
             if "range" in changes:
                 rng = changes["range"]
-                _validate_range(rng, len(row["text"]))
+                _validate_range(rng, utf16_len(str(row["text"])))
                 _validate_no_overlap(conn, row["chapter_id"], beat_id, rng)
             allowed = {
                 "title": "title",

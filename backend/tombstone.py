@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
-from .manuscript_structure import beat_row, chapter_row, text_ref_row
+from .manuscript_structure import beat_row, chapter_row, text_ref_row, utf16_len
 from .storage import NotFoundError
 
 
@@ -344,10 +344,6 @@ def validate_chapter(conn: sqlite3.Connection, payload: dict[str, Any]) -> list[
     return reasons
 
 
-def _utf16_length(text: str) -> int:
-    return len(text.encode("utf-16-le")) // 2
-
-
 def validate_beat(conn: sqlite3.Connection, payload: dict[str, Any]) -> list[str]:
     reasons: list[str] = []
     beat = payload["beat"]
@@ -371,7 +367,7 @@ def validate_beat(conn: sqlite3.Connection, payload: dict[str, Any]) -> list[str
     if (start is None) != (end is None) or (
         start is not None
         and end is not None
-        and (start < 0 or end <= start or end > _utf16_length(str(chapter["text"])))
+        and (start < 0 or end <= start or end > utf16_len(str(chapter["text"])))
     ):
         reasons.append("beat range is outside chapter text")
     elif start is not None and end is not None:
