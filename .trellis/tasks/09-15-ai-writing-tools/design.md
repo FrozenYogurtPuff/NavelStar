@@ -321,11 +321,14 @@ live overlay 只认 change item 的稳定 `itemId`、kind、target，不直接�
      - 换法和 `model.ts:1801` 的 `positionAfter` 同构，按卷分组。
    - 拼：payload 六个字段原样。
    - **后端改动**：
-     - `ChapterCreate`（`app.py:191`）加 `text: str = ""`、`outline: str = ""`；
-     - `create_chapter` 在同一个 INSERT 里写 text、outline，`version` 仍为 0；
-     - `frontend/src/api/contract.ts:96` 的 `_ChapterCreateBodyKeys` 加 `"text" | "outline"`；
-     - `:128` 的 `_ChapterCreateBodyRequired` **不动**（两者都有缺省，不是必填）；
-     - `_ChapterFitsItsCreateBody` / `_ChapterCreateBodyValues` 若因此不成立，只许为这两个键调整。
+     - `ChapterCreate`（`app.py:191`）加 `text: str | None = None`、`outline: str | None = None`。
+       - **不能写成 `str = ""`**：生成器把「有默认值」也发成必填属性，见 6.1.8 第 17 条。
+     - `create_chapter` 在同一个 INSERT 里写 text、outline，`None` 当空串落库（`chapter.text`、`chapter.outline` 都是 `NOT NULL DEFAULT ''`，`storage.py:74`）；`version` 仍为 0。
+     - `frontend/src/api/contract.ts` **要改的是两条**：
+       - `:96` 的 `_ChapterCreateBodyKeys` 加 `"text" | "outline"`；
+       - `:262` 的 `_ChapterCreateBodyValues` 只为这两个键调整，仍写成精确的 `Same<…>`。
+     - `:128` 的 `_ChapterCreateBodyRequired` **不动，而且必须照旧是绿的**。它红了就是那两个键没写成可选——回去改后端，不是改这条断言。
+     - `_ChapterFitsItsCreateBody`（`:223`）不动。
 7. **撤回**：
    - 判：
      - 章在；
@@ -864,3 +867,8 @@ live overlay 只认 change item 的稳定 `itemId`、kind、target，不直接�
     - 章节结构提议的叠加画法留给 live mode 设计（design §7）。
 15. **拆、合采纳前先冲掉相关章的正文保存**（6.1.1 的 5、6、11）。不然作者刚打的字可能在规划之后才落库，切在别处。
 16. **payload、target、base、application 一律驼峰**（6.1.0）。
+17. **生成器把「有默认值」的字段发成必填属性：要真可选，后端就得写 `| None`。**
+    - `npm run api:generate` 对 `text: str = ""` 生成的是 `text: string`，只挂一句 `@default`。于是 `RequiredKeys<ChapterCreateBody>` 多出两个键，`Required<ChapterCreateBody>` 也比领域那一半宽。
+    - CONTROL 2026-09-16 在游离树里实跑：照 `str = ""` 改完，`npm run verify` 红三处——`contract.ts:129` 的 `_ChapterCreateBodyRequired`、`contract.ts:263` 的 `_ChapterCreateBodyValues`，以及 `session.tsx:2598`（现有建章调用只传四个字段，typecheck 红）。
+    - 写成 `str | None = None`，生成的是 `text?: string | null`（真可选）：`api:check` 过，`session.tsx` 一个字不用动，`_ChapterCreateBodyRequired` 照旧绿——它绿着，正好证明这两个键是可选的。
+    - **T5 以后每加一个可选字段都照这条办**：后端写 `X | None = None`，落库时 `None` 当缺省值。`_ChapterCreateBodyRequired` 这类「今天哪几格必须发」的断言红了，先回头看后端是不是把可选写成了有默认值的必填，别去改断言。

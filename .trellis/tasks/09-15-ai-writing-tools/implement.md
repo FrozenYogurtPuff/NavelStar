@@ -63,7 +63,9 @@ cd $T/frontend && PYTHON=$PY/python3 npm run verify
   - 在这棵干净的树里 `cd frontend && PYTHON=$PY/python3 npm run api:generate`，重新生成 `schema.ts`；
   - `types.ts` 补对应的领域字段；
   - 以 `api:check` 绿为准，不手改 `schema.ts`。
-- **`contract.ts` 只许动一处**：T5-2 给 `_ChapterCreateBodyKeys` 加 `"text" | "outline"`；别的断言一字不动。
+- **`contract.ts` 只许动两条**：T5-2 给 `:96` 的 `_ChapterCreateBodyKeys` 加 `"text" | "outline"`，给 `:262` 的 `_ChapterCreateBodyValues` 只为这两个键调整（仍是精确的 `Same<…>`）。
+  - `:128` 的 `_ChapterCreateBodyRequired` **不许动，而且必须照旧是绿的**：它红了就是后端把可选字段写成了有默认值的必填（design §6.1.8 第 17 条），回去改后端。
+  - 别的断言一字不动。
 - **登记工具**：同一个提交带上 `contracts/agent-tools.json`、`toolNames.ts`、`toolSummary.ts`（design §6.1.7）。
 - **`npm run verify` 满负载时组件测试会假红**：红在没碰过的文件上，先单跑那几个文件，再复跑一次全量；两次都红才算真的。报告里两次都写。
 - **交活**：写明基线 sha、显式文件清单、四条门槛的原始输出路径、变异日志。
@@ -125,7 +127,7 @@ cd $T/frontend && PYTHON=$PY/python3 npm run verify
 
 ### T5-2：chapter.add / beat.add
 
-- **文件**：`backend/agent.py`、`agent_tools.py`、`change_set.py`、`manuscript.py`（`create_chapter` 写 text / outline；`create_beat` 插入并顺延）、`app.py`（`ChapterCreate`）、`contracts/agent-tools.json`、`frontend/src/api/contract.ts`（只加两个键）、`toolNames.ts`、`toolSummary.ts`、生成的 `schema.ts`、测试。
+- **文件**：`backend/agent.py`、`agent_tools.py`、`change_set.py`、`manuscript.py`（`create_chapter` 写 text / outline；`create_beat` 插入并顺延）、`app.py`（`ChapterCreate`）、`contracts/agent-tools.json`、`frontend/src/api/contract.ts`（`_ChapterCreateBodyKeys`、`_ChapterCreateBodyValues` 两条）、`toolNames.ts`、`toolSummary.ts`、生成的 `schema.ts`、测试。
 - **做**：design §6.1.1 的 3、7，§6.1.2 这两类，§6.1.7 这两个工具。
 - **新写的测试**：
   - `test_chapter_add_writes_text_and_outline_in_one_post`：一次 POST 之后正文、章纲都在，`version` 为 0，revision 只 +1。
