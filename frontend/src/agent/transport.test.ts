@@ -157,15 +157,22 @@ describe("请求真正带出去的东西", () => {
 });
 
 describe("失败在 fetch 这一层就被认出来", () => {
-  it("409 认成焦点冲突，响应照样往下走", async () => {
+  it("未知的 409 落到通用失败，保留服务端说明且响应照样往下走", async () => {
     const seen: ChatFailure[] = [];
     const wrapped = makeChatFetch(
       (failure) => seen.push(failure),
-      async () => jsonResponse(409, { detail: "这条协作已钉在另一个焦点上" }),
+      async () => jsonResponse(409, { detail: "服务端拒绝了这次协作请求" }),
     );
     const response = await wrapped(AGENT_CHAT_URL, {});
     expect(response.status).toBe(409);
-    expect(seen.map((failure) => failure.kind)).toEqual(["focus_conflict"]);
+    expect(seen).toEqual([
+      {
+        kind: "other",
+        message: "服务端拒绝了这次协作请求",
+        remedy: null,
+        disablesChat: false,
+      },
+    ]);
   });
 
   it("422 认成协作历史读不动", async () => {
