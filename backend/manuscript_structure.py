@@ -664,3 +664,55 @@ def plan_beat_merge(structure: dict[str, Any], beat_ids: list[str], keep_id: str
             if ref[f"{end_name}BeatId"] in beat_ids:
                 ref[f"{end_name}BeatId"] = keep_id
     return after
+
+
+def merge_beats(package_path: str, beat_ids: list[str], keep_id: str) -> dict[str, Any]:
+    """Apply a planned adjacent beat merge atomically and verify the persisted result."""
+    from .plan import _bump, _write_package
+
+    if not beat_ids:
+        raise StructureRuleError("too_few")
+    with _write_package(package_path) as conn:
+        first = conn.execute("SELECT chapter_id FROM beat WHERE id=?", (beat_ids[0],)).fetchone()
+        if first is None:
+            raise NotFoundError("no such beat")
+        chapter_id = str(first[0])
+        before = capture_beat_structure(conn, chapter_id, beat_ids)
+        planned = plan_beat_merge(before, beat_ids, keep_id)
+        chapter_beats = [beat["id"] for beat in before["beats"]]
+        deleted_ids = set(beat_ids) - {keep_id}
+
+        conn.executemany(
+            "UPDATE beat SET position=? WHERE id=?",
+            [(-index - 1, beat_id) for index, beat_id in enumerate(chapter_beats)],
+        )
+        kept = next(beat for beat in planned["beats"] if beat["id"] == keep_id)
+        conn.execute(
+            """UPDATE beat
+               SET position=?, title=?, range_start=?, range_end=?, color=?, tail_following=?
+               WHERE id=?""",
+            (
+                kept["position"], kept["title"], kept["rangeStart"], kept["rangeEnd"],
+                kept["color"], int(kept["tailFollowing"]), keep_id,
+            ),
+        )
+        conn.executemany(
+            "UPDATE text_ref SET from_beat_id=?, to_beat_id=? WHERE id=?",
+            [(ref["fromBeatId"], ref["toBeatId"], ref["id"]) for ref in planned["textRefs"]],
+        )
+        for beat_id in deleted_ids:
+            if conn.execute(
+                "SELECT 1 FROM text_ref WHERE from_beat_id=? OR to_beat_id=? LIMIT 1",
+                (beat_id, beat_id),
+            ).fetchone() is not None:
+                raise RuntimeError(f"beat still has text references: {beat_id}")
+        conn.executemany("DELETE FROM beat WHERE id=?", [(beat_id,) for beat_id in deleted_ids])
+        conn.executemany(
+            "UPDATE beat SET position=? WHERE id=?",
+            [(beat["position"], beat["id"]) for beat in planned["beats"]],
+        )
+        after = capture_beat_structure(conn, chapter_id, [keep_id])
+        if after != planned:
+            raise RuntimeError("beat merge write mismatch")
+        revision = _bump(conn)
+        return {"revision": revision, "before": before, "after": after}

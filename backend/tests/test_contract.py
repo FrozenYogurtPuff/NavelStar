@@ -201,6 +201,7 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/chapters/merge"): ("ChapterStructureChange", {"revision", "before", "after"}),
         ("post", "/chapters/{chapter_id}/split"): ("ChapterStructureChange", {"revision", "before", "after"}),
         ("post", "/beats/{beat_id}/split"): ("BeatStructureChange", {"revision", "before", "after"}),
+        ("post", "/beats/merge"): ("BeatStructureChange", {"revision", "before", "after"}),
         ("patch", "/chapters/{chapter_id}"): ("RevisionResponse", {"revision"}),
         ("put", "/chapters/{chapter_id}/location"): ("RevisionResponse", {"revision"}),
         ("get", "/chapters/{chapter_id}/delete-impact"): (

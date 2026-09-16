@@ -226,6 +226,28 @@ def _post_beat_split(client: TestClient, beat_id: str = "b1", **body: Any) -> An
     return client.post(f"/beats/{beat_id}/split", json=payload)
 
 
+def _seed_beat_merge_route_case(seeded: Path) -> None:
+    with connect(seeded) as conn:
+        conn.execute("UPDATE chapter SET text='甲乙丙丁戊己', version=6 WHERE id='c1'")
+        conn.execute("UPDATE chapter SET version=9 WHERE id='c2'")
+        conn.execute("UPDATE beat SET position=0, range_start=0, range_end=2, title='第一拍', color='#111111', tail_following=0 WHERE id='b1'")
+        conn.execute("UPDATE beat SET position=1, range_start=2, range_end=4, title='第二拍', color='#222222', tail_following=1 WHERE id='b2'")
+        conn.execute("UPDATE beat SET chapter_id='c1', position=2, range_start=4, range_end=6 WHERE id='b3'")
+        conn.execute(
+            "UPDATE text_ref SET from_chapter_id='c1', from_beat_id='b1', to_chapter_id='c1', to_beat_id='b2' WHERE id='ref-n1-1'"
+        )
+        conn.execute(
+            "UPDATE text_ref SET from_chapter_id='c1', from_beat_id='b2', to_chapter_id='c1', to_beat_id='b2' WHERE id='ref-n8-1'"
+        )
+        conn.commit()
+
+
+def _post_beat_merge(client: TestClient, **body: Any) -> Any:
+    payload = {"beatIds": ["b1", "b2"], "keepBeatId": "b2"}
+    payload.update(body)
+    return client.post("/beats/merge", json=payload)
+
+
 def test_chapter_split_route_writes_plan(seeded: Path) -> None:
     _seed_split_route_case(seeded)
     client = TestClient(create_app(seeded))
@@ -414,6 +436,174 @@ def test_beat_split_body_is_strict(seeded: Path) -> None:
     response = _post_beat_split(client, unexpected=True)
     assert response.status_code == 422
     assert response.json()["error"] == "invalid_request"
+
+
+def test_beat_merge_route_writes_plan(seeded: Path) -> None:
+    _seed_beat_merge_route_case(seeded)
+    client = TestClient(create_app(seeded))
+    before = _get_work(client)
+    before_chapter = next(chapter for chapter in before["chapters"] if chapter["id"] == "c1")
+    before_beats = {beat["id"]: beat for beat in before_chapter["beats"]}
+    response = _post_beat_merge(client)
+
+    assert response.status_code == 200
+    body = response.json()
+    actual = _get_work(client)
+    actual_chapter = next(chapter for chapter in actual["chapters"] if chapter["id"] == "c1")
+    actual_beats = {beat["id"]: beat for beat in actual_chapter["beats"]}
+    actual_refs = {ref["id"]: ref for node in actual["nodes"] for ref in node["textRefs"]}
+    assert actual_beats["b2"]["range"] == {
+        "start": before_beats["b1"]["range"]["start"],
+        "end": before_beats["b2"]["range"]["end"],
+    }
+    assert actual_beats["b2"]["title"] == before_beats["b2"]["title"]
+    assert actual_beats["b2"]["color"] == before_beats["b2"]["color"]
+    assert actual_beats["b2"]["tailFollowing"] == before_beats["b2"]["tailFollowing"]
+    assert "b1" not in actual_beats
+    assert actual_beats["b2"]["position"] == before_beats["b1"]["position"]
+    assert actual_beats["b3"]["position"] == before_beats["b1"]["position"] + 1
+    assert actual_refs["ref-n1-1"]["from"]["beatId"] == "b2"
+    assert actual_refs["ref-n8-1"]["to"]["beatId"] == "b2"
+    assert actual_chapter["text"] == before_chapter["text"]
+    assert actual_chapter["version"] == before_chapter["version"]
+    assert actual["revision"] == before["revision"] + 1
+    assert body["revision"] == actual["revision"]
+    assert body["after"] == {
+        "chapterId": "c1",
+        "beats": [
+            {
+                "id": "b2",
+                "chapterId": "c1",
+                "position": 0,
+                "title": before_beats["b2"]["title"],
+                "rangeStart": before_beats["b1"]["range"]["start"],
+                "rangeEnd": before_beats["b2"]["range"]["end"],
+                "color": before_beats["b2"]["color"],
+                "tailFollowing": before_beats["b2"]["tailFollowing"],
+            },
+            {
+                "id": "b3",
+                "chapterId": "c1",
+                "position": 1,
+                "title": actual_beats["b3"]["title"],
+                "rangeStart": actual_beats["b3"]["range"]["start"],
+                "rangeEnd": actual_beats["b3"]["range"]["end"],
+                "color": actual_beats["b3"]["color"],
+                "tailFollowing": actual_beats["b3"]["tailFollowing"],
+            },
+        ],
+        "textRefs": body["after"]["textRefs"],
+    }
+    with connect(seeded) as conn:
+        assert body["after"] == capture_beat_structure(conn, "c1", ["b2"])
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        ({"beatIds": ["b1", "b3"], "keepBeatId": "b1"}, "not_adjacent_in_order"),
+        ({"beatIds": ["b2", "b1"], "keepBeatId": "b2"}, "not_adjacent_in_order"),
+        ({"beatIds": ["b1", "b2"]}, "missing_range"),
+        ({"beatIds": ["b1", "b2"]}, "range_overlap"),
+        ({"beatIds": ["b1", "b2"], "keepBeatId": "b3"}, "keep_not_in_group"),
+        ({"beatIds": ["b1"]}, "too_few"),
+        ({"beatIds": ["b1", "b1"]}, "duplicate_ids"),
+        ({"beatIds": ["b1", "b3"], "keepBeatId": "b1"}, "not_same_chapter"),
+    ],
+)
+def test_beat_merge_rejects_rule(seeded: Path, body: dict[str, Any], reason: str) -> None:
+    _seed_beat_merge_route_case(seeded)
+    with connect(seeded) as conn:
+        if reason == "missing_range":
+            conn.execute("UPDATE beat SET range_start=NULL, range_end=NULL WHERE id='b2'")
+        elif reason == "range_overlap":
+            conn.execute("UPDATE beat SET range_start=3, range_end=5 WHERE id='b3'")
+        elif reason == "not_same_chapter":
+
+            conn.execute("UPDATE beat SET chapter_id='c2' WHERE id='b3'")
+        conn.commit()
+    client = TestClient(create_app(seeded))
+    before = _get_work(client)
+    response = _post_beat_merge(client, **body)
+    assert response.status_code == 422
+    assert response.json()["detail"] == reason
+    assert _get_work(client) == before
+
+
+def test_beat_merge_unknown_beat(seeded: Path) -> None:
+    _seed_beat_merge_route_case(seeded)
+    client = TestClient(create_app(seeded))
+    before = _get_work(client)
+    response = client.post("/beats/merge", json={"beatIds": ["missing", "b2"], "keepBeatId": "b2"})
+    assert response.status_code == 404
+    assert response.json()["error"] == "not_found"
+    assert _get_work(client) == before
+
+
+def test_beat_merge_body_is_strict(seeded: Path) -> None:
+    _seed_beat_merge_route_case(seeded)
+    response = _post_beat_merge(TestClient(create_app(seeded)), unexpected=True)
+    assert response.status_code == 422
+    assert response.json()["error"] == "invalid_request"
+
+
+def test_beat_merge_transaction_rolls_back(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import backend.plan as plan_module
+
+    _seed_beat_merge_route_case(seeded)
+    original_write_package = plan_module._write_package
+
+    class FailingReferenceWrite:
+        def __init__(self, conn: Any) -> None:
+            self.conn = conn
+
+        def execute(self, *args: Any, **kwargs: Any) -> Any:
+            return self.conn.execute(*args, **kwargs)
+
+        def executemany(self, sql: str, values: Any) -> Any:
+            if sql.startswith("UPDATE text_ref SET"):
+                raise RuntimeError("reference write failed")
+            return self.conn.executemany(sql, values)
+
+    @contextmanager
+    def fail_reference_write(package: str | Path) -> Iterator[FailingReferenceWrite]:
+        with original_write_package(package) as conn:
+            yield FailingReferenceWrite(conn)
+
+    monkeypatch.setattr(plan_module, "_write_package", fail_reference_write)
+    client = TestClient(create_app(seeded), raise_server_exceptions=False)
+    before = _get_work(client)
+    response = _post_beat_merge(client)
+    assert response.status_code == 500
+    after = _get_work(client)
+    assert after["revision"] == before["revision"]
+    chapter_after = next(chapter for chapter in after["chapters"] if chapter["id"] == "c1")
+    assert {beat["id"] for beat in chapter_after["beats"]} >= {"b1", "b2"}
+    assert next(beat for beat in chapter_after["beats"] if beat["id"] == "b2")["range"] == {"start": 2, "end": 4}
+
+
+def test_beat_merge_write_mismatch_is_500(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import backend.manuscript_structure as structure_module
+
+    _seed_beat_merge_route_case(seeded)
+    original_capture = structure_module.capture_beat_structure
+    calls = 0
+
+    def mismatched_capture(conn: Any, chapter_id: str, beat_ids: list[str]) -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
+        captured = original_capture(conn, chapter_id, beat_ids)
+        if calls == 2:
+            captured["beats"][0]["title"] += "错"
+        return captured
+
+    monkeypatch.setattr(structure_module, "capture_beat_structure", mismatched_capture)
+    client = TestClient(create_app(seeded), raise_server_exceptions=False)
+    before = _get_work(client)
+    response = _post_beat_merge(client)
+    assert response.status_code == 500
+    assert calls == 2
+    assert _get_work(client) == before
 
 
 def test_beat_split_transaction_rolls_back(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
