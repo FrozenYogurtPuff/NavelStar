@@ -80,7 +80,7 @@ import { CollabThread, type PendingAsk } from "../agent/CollabThread";
 import { useFoldAnchor } from "../agent/foldAnchor";
 import { ComposerSlotProvider } from "../agent/composerSlot";
 import { NameDialog } from "../NameDialog";
-import { CollabHistory, type DirectoryMemory, type HistoryGroupBy } from "../agent/CollabHistory";
+import { CollabHistory, type DirectoryMemory } from "../agent/CollabHistory";
 import { CollabPane, type LiveLanding, type PaneView } from "../agent/CollabPane";
 import type { ThreadFilter } from "../agent/collabOutcome";
 import type {
@@ -1555,10 +1555,10 @@ function CollabTab({
   /** 目录上一次滚到哪儿（D60：再进目录回到这里）。本页内记住，同排法与筛选。 */
   const [directoryMemory, setDirectoryMemory] = useState<DirectoryMemory | null>(null);
   /**
-   * 历史的排法（按章 / 按时间）与三个筛选（B5，D24）。放在这一层、不放进 `CollabHistory`：历史一收起那一格整个卸掉，
+   * 历史的三个筛选（B5，D24；~~排法~~ B9-3 之后只按时间排，没有排法可记）。放在这一层、不放进 `CollabHistory`：历史一收起那一格整个卸掉，
    * 而作者切到按时间、关掉历史，下次打开还得是按时间（prd「历史」：本页内记住）。
    */
-  const [historyGroupBy, setHistoryGroupBy] = useState<HistoryGroupBy>("chapter");
+  // ~~`historyGroupBy`：目录按章还是按时间排~~——B9-3 之后只按时间，这一格连同那个开关一起删。
   const [historyFilter, setHistoryFilter] = useState<ThreadFilter | null>(null);
   /**
    * 提议卡拟好一句话送过来时，历史让位。
@@ -1742,10 +1742,6 @@ function CollabTab({
           directoryMemory={directoryMemory}
           onDirectoryMemory={setDirectoryMemory}
           currentThreadId={threadId}
-          currentChapterId={focus?.id ?? null}
-          chapterOrder={chapters.map((item) => item.id)}
-          groupBy={historyGroupBy}
-          onGroupBy={setHistoryGroupBy}
           filter={historyFilter}
           onFilter={setHistoryFilter}
           nowTimeId={nowTimeId}

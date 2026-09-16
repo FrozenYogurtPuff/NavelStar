@@ -2,7 +2,7 @@ import type { ChangeStatus } from "../api/writes";
 import { awaitsDecision } from "../changeList";
 
 /**
- * 协作栏 D 的几样纯计算：一轮的提议结果、导航条小卡上的那一行字、历史的三个筛选、按章 / 按时间分组、每一轮
+ * 协作栏 D 的几样纯计算：一轮的提议结果、导航条小卡上的那一行字、历史的三个筛选、按时间分组（~~按章~~ B9-3 删）、每一轮
  * 顶上的相对时间。
  *
  * 都不碰界面、不发请求：清单状态、目录、章的先后都由调用方读好了递进来。「还等着拿主意」认的是
@@ -163,7 +163,7 @@ function groupStatuses(
 }
 
 /**
- * 一条对话算不算进这个筛选（作者选的是 C 的三个：待你处理 / 已采纳 / 只讨论，按章、按时间两种排法下都在）。
+ * 一条对话算不算进这个筛选（作者选的是 C 的三个：待你处理 / 已采纳 / 只讨论）。三个筛选和章无关，B9-3 删掉按章排之后原样留着。
  *
  * - 待你处理：还有等着拿主意的提议——和那颗小红点是同一句 `awaitsDecision`。
  * - 已采纳：至少一条采纳了。
@@ -186,39 +186,15 @@ export function inThreadFilter(filter: ThreadFilter, statuses: readonly ChangeSt
 }
 
 // ---------------------------------------------------------------------------
-// 历史：按章 / 按时间
+// 历史：按时间
 // ---------------------------------------------------------------------------
 
-export type ChapterGroup<T> =
-  | { readonly kind: "chapter"; readonly chapterId: string; readonly threads: readonly T[] }
-  /** 钉在一章上、但那一章已经不在书里了。 */
-  | { readonly kind: "deleted"; readonly threads: readonly T[] }
-  /** 认不出钉在哪（`ThreadSummary.chapterId` 是 `null`）。 */
-  | { readonly kind: "unknown"; readonly threads: readonly T[] };
-
-/**
- * 按章归档：章按书里的先后排，不按最近——卷宗是翻着找的，不是刷着看的。每章里的对话保持传进来的次序（服务端
- * 按最近说话倒着排好了）。
- *
- * 钉在已删除的章上的、认不出钉在哪的，**照样列出来**，各成一组排在最后：悄悄滤掉的话，作者只会看见自己谈过的
- * 一段对话凭空少了一条（同 `CollabHistory` 那条规矩）。没有对话的章不出组。
- */
-export function groupByChapter<T extends { readonly chapterId: string | null }>(
-  threads: readonly T[],
-  chapterOrder: readonly string[],
-): ChapterGroup<T>[] {
-  const inBook = new Set(chapterOrder);
-  const groups: ChapterGroup<T>[] = [];
-  for (const chapterId of chapterOrder) {
-    const inChapter = threads.filter((thread) => thread.chapterId === chapterId);
-    if (inChapter.length > 0) groups.push({ kind: "chapter", chapterId, threads: inChapter });
-  }
-  const deleted = threads.filter((thread) => thread.chapterId !== null && !inBook.has(thread.chapterId));
-  if (deleted.length > 0) groups.push({ kind: "deleted", threads: deleted });
-  const unknown = threads.filter((thread) => thread.chapterId === null);
-  if (unknown.length > 0) groups.push({ kind: "unknown", threads: unknown });
-  return groups;
-}
+/*
+  ~~`ChapterGroup` / `groupByChapter`：按章归档（章按书里的先后排，已删除的章、认不出钉在哪的各成一组）~~
+  ——作者 2026-09-16 第二轮验收第 5 条取消了协作对话与章的归属关系（B9-3），目录从此只按时间排，
+  这两样没有第二个调用点，跟着删。历史记在这里：删的是「按章排」这条路，不是「一条对话聊过哪一章」
+  ——那条信息还在每一行上（`CollabHistory` 的 `identify`）。
+*/
 
 export type TimeBucket = "今天" | "昨天" | "更早";
 

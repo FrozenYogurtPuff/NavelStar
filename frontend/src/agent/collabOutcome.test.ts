@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChangeStatus } from "../api/writes";
 import {
-  groupByChapter,
   groupByTime,
   inThreadFilter,
   railResultLine,
@@ -143,30 +142,11 @@ describe("历史的三个筛选", () => {
   });
 });
 
-describe("按章归档", () => {
-  const thread = (id: string, chapterId: string | null) => ({ id, chapterId });
-
-  it("章按书里的先后排，组里保持传进来的次序；没有对话的章不出组", () => {
-    const groups = groupByChapter(
-      [thread("a", "c3"), thread("b", "c1"), thread("c", "c3")],
-      ["c1", "c2", "c3"],
-    );
-    expect(groups).toEqual([
-      { kind: "chapter", chapterId: "c1", threads: [thread("b", "c1")] },
-      { kind: "chapter", chapterId: "c3", threads: [thread("a", "c3"), thread("c", "c3")] },
-    ]);
-  });
-
-  it("钉在已删除的章上的、认不出钉在哪的，照样列出来，各成一组排在最后", () => {
-    const groups = groupByChapter(
-      [thread("x", null), thread("d", "c9"), thread("a", "c1")],
-      ["c1"],
-    );
-    expect(groups.map((group) => group.kind)).toEqual(["chapter", "deleted", "unknown"]);
-    expect(groups[1].threads).toEqual([thread("d", "c9")]);
-    expect(groups[2].threads).toEqual([thread("x", null)]);
-  });
-});
+/*
+  ~~`describe("按章归档")`：两条钉 `groupByChapter`（章按书里的先后排、已删除的章和认不出钉在哪的各成一组）~~
+  ——B9-3 取消了对话与章的归属关系，那个函数连同这两条一起删。留这几行是为了说清它们是**跟着功能走的**，
+  不是为了让谁变绿而抹掉的断言。
+*/
 
 describe("按时间：今天 / 昨天 / 更早", () => {
   const now = new Date(2026, 8, 15, 10, 0);

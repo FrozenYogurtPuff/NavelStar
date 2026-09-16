@@ -9,7 +9,7 @@ import { SessionProvider } from "../session";
 import { storedThreadWithProposals } from "../test-setup";
 import type { Work } from "../types";
 import { VariantA } from "../variants/VariantA";
-import { CollabHistory, type DirectoryMemory, type HistoryGroupBy } from "./CollabHistory";
+import { CollabHistory, type DirectoryMemory } from "./CollabHistory";
 import { ReadOnlyProposal } from "./ReadOnlyProposal";
 import type { ThreadFilter } from "./collabOutcome";
 
@@ -232,8 +232,9 @@ describe("协作历史", () => {
     await openHistory();
 
     const c1 = row(/入司这一场再紧一点/);
-    // ~~章名在这一行的可访问名里~~——B5 按章归档（原型 C 的卷宗）：章名在这一行所在那一组的组头上，一章一组。
-    expect(within(sidebar()).getByRole("group", { name: "第1章 入司" })).toContainElement(c1);
+    // ~~章名在这一行的可访问名里~~ B5 按章归档：章名在组头上，一章一组 ~~~~——B9-3 取消归属关系之后按章分组没了，
+    // 章名回到**这一行**上（那一小行写「聊过哪一章」）。绕了一圈回到最早那个位置，判据也跟着回来。
+    expect(c1).toHaveAccessibleName(expect.stringContaining("第1章 入司"));
     expect(c1).toHaveAccessibleName(expect.stringContaining("2 轮"));
     // ~~`clockLabel` 那套写法：刚刚更新过的那条念「今天 HH:MM」~~——prd「历史」：相对时间（`relativeTime`），
     // 刚刚更新过的那条念「刚刚」。仍然不是一串 ISO。
@@ -246,8 +247,9 @@ describe("协作历史", () => {
     openWrite();
     await openHistory();
 
-    // `firstMessage` 是 `null`。这一行照样认得出是第五章（在「火班」那一组里，B5），也照样说得出它是空的。
-    const c5 = within(within(sidebar()).getByRole("group", { name: /火班/ })).getByRole("button", { name: /轮/ });
+    // `firstMessage` 是 `null`。这一行照样认得出是第五章（~~在「火班」那一组里~~ B9-3 之后章名在行上），也照样说得出它是空的。
+    const c5 = within(sidebar()).getByRole("button", { name: /火班/ });
+    expect(c5).toHaveAccessibleName(expect.stringContaining("火班"));
     // ~~「还没有说过话」~~——D29：和空对话那一句同一件事一个说法。
     expect(c5).toHaveAccessibleName(expect.stringContaining("当前无协作记录"));
     expect(c5).toHaveAccessibleName(expect.stringContaining("0 轮"));
@@ -307,13 +309,11 @@ describe("协作历史", () => {
     openWrite();
     await openHistory();
 
-    // 不许悄悄滤掉，也不许显示空白：作者要能认出这是哪一条。B5 起它在最后一组「已删除的章」里（D23）。
+    // 不许悄悄滤掉，也不许显示空白：作者要能认出这是哪一条。
+    // ~~B5 起它在最后一组「已删除的章」里（D23）~~——B9-3 取消归属关系之后没有按章分出来的组了，
+    // 「已删除的章」回到**这一行**的章名小字上；「照样列出来」这件事本身一字未改。
     const gone = row(/这一章后来被删掉了/);
-    const groups = within(sidebar())
-      .getAllByRole("group")
-      .filter((group) => group.hasAttribute("data-history-group"));
-    expect(groups[groups.length - 1]).toHaveAccessibleName("已删除的章");
-    expect(groups[groups.length - 1]).toContainElement(gone);
+    expect(gone).toHaveAccessibleName(expect.stringContaining("已删除的章"));
 
     fireEvent.click(gone);
     await waitFor(() =>
@@ -345,8 +345,10 @@ describe("协作历史", () => {
     });
     await openHistory();
 
-    // B5 起章名在这一行所在那一组的组头上（按章归档），问的是那一组叫什么。
-    const unnamed = row(/青绫纸这一段的浆色对不上/).closest<HTMLElement>("[data-history-group]");
+    // ~~B5 起章名在这一行所在那一组的组头上（按章归档），问的是那一组叫什么。~~
+    // B9-3 之后没有按章分出来的组了，章名在**这一行**上——判据跟着搬回行上，守的还是同一件事：
+    // 空名走的是「未命名」那一支，不是 `lookupChapterName` 给 `null` 的「已删除的章」那一支。
+    const unnamed = row(/青绫纸这一段的浆色对不上/);
     expect(unnamed).toHaveAccessibleName(expect.stringContaining("第3章 未命名"));
     expect(unnamed).toHaveAccessibleName(
       expect.not.stringContaining("已删除的章"),
@@ -507,49 +509,59 @@ function historyGroups() {
 
 const groupNames = () => historyGroups().map((group) => group.getAttribute("aria-label"));
 const chip = (label: string) => within(sidebar()).getByRole("button", { name: new RegExp(`^${label}`) });
-const byTime = () => within(sidebar()).getByRole("button", { name: "按时间" });
+/*
+  ~~`byTime`：顶上那个「按时间」按钮~~——B9-3 之后没有排法开关了，取不着也不该取。
+*/
 
-describe("历史卷宗（B5）：按章 / 按时间 / 三个筛选", () => {
-  it("按章：章按书里的先后，当前章那一组标「当前章」；已删除的章、认不出钉在哪各成一组排在最后", async () => {
+describe("历史卷宗（B5）：只按时间 / 三个筛选", () => {
+  it("目录只按时间排：没有「按章 / 按时间」那个开关，也没有按章分出来的组", async () => {
     stubBook();
     openWrite();
     await openHistory();
 
-    expect(groupNames()).toEqual(["第1章 入司", "第3章 青绫纸", "已删除的章", "认不出钉在哪"]);
-    // 一上来光标在第一章。
-    const first = within(sidebar()).getByRole("group", { name: "第1章 入司" });
-    expect(within(first).getByText("当前章")).toBeInTheDocument();
-    expect(within(sidebar()).getByRole("group", { name: "第3章 青绫纸" })).not.toHaveTextContent("当前章");
-    // 同一章的两条都在这一组里；认不出钉在哪的那条照样列出来。
-    expect(first).toContainElement(row(/入司这一场再紧一点/));
-    expect(first).toContainElement(row(/点卯那一段先放着/));
-    expect(within(sidebar()).getByRole("group", { name: "认不出钉在哪" })).toContainElement(row(/世界观这边问一句/));
+    // ~~按章：章按书里的先后，当前章那一组标「当前章」；已删除的章、认不出钉在哪各成一组排在最后~~
+    // ——作者 2026-09-16 第二轮验收第 5 条取消了协作对话与章的归属关系（B9-3），整套删掉。
+    // 反过来钉住：谁把开关、或者按章分出来的组加回来，这一条就红。
+    expect(groupNames()).toEqual(["今天", "昨天", "更早"]);
+    expect(within(sidebar()).queryByRole("group", { name: "排列方式" })).toBeNull();
+    expect(within(sidebar()).queryByRole("button", { name: "按章" })).toBeNull();
+    expect(within(sidebar()).queryByRole("button", { name: "按时间" })).toBeNull();
+    expect(within(sidebar()).queryByText("当前章")).toBeNull();
+    expect(within(sidebar()).queryByRole("group", { name: "第1章 入司" })).toBeNull();
+    expect(within(sidebar()).queryByRole("group", { name: "认不出钉在哪" })).toBeNull();
+
+    // 每一条都还在，只是不再按章归堆。
+    for (const shown of [/入司这一场再紧一点/, /点卯那一段先放着/, /世界观这边问一句/]) {
+      expect(row(shown)).toBeInTheDocument();
+    }
   });
 
-  it("按时间：今天 / 昨天 / 更早，每行上面写在哪一章；切到按时间、回到正在说的那一条，下次进目录还是按时间", async () => {
+  it("今天 / 昨天 / 更早，聊过哪一章写在那一行上面；没有章的那一条不写", async () => {
     stubBook();
     openWrite();
     await openHistory();
 
-    fireEvent.click(byTime());
     expect(groupNames()).toEqual(["今天", "昨天", "更早"]);
     expect(within(sidebar()).getByRole("group", { name: "昨天" })).toContainElement(row(/入司这一场再紧一点/));
     const earlier = within(sidebar()).getByRole("group", { name: "更早" });
+    // 章名留着：那是「这条对话聊过哪一章」，不是归属（B9-3 删的是归属）。
     expect(within(earlier).getByRole("button", { name: /点卯那一段先放着/ })).toHaveAccessibleName(
       expect.stringContaining("第1章 入司"),
     );
     expect(within(earlier).getByRole("button", { name: /这一章后来被删掉了/ })).toHaveAccessibleName(
       expect.stringContaining("已删除的章"),
     );
+    // ~~没有章的那一条顶着「认不出钉在哪」~~——B9-3 之后「不属于任何章」是常态，不是认不出，那一行不写章名。
+    expect(row(/世界观这边问一句/)).not.toHaveAccessibleName(expect.stringContaining("认不出钉在哪"));
 
+    // 回到正在说的那一条，再进目录：照旧是这三组。
     fireEvent.click(currentRow());
     expect(within(sidebar()).queryByRole("group", { name: "今天" })).toBeNull();
     await openHistory();
-    expect(byTime()).toHaveAttribute("aria-pressed", "true");
     expect(groupNames()).toEqual(["今天", "昨天", "更早"]);
   });
 
-  it("三个筛选带着条数；按下去只剩那一类，换到按时间照样筛着；再按一次取消", async () => {
+  it("三个筛选带着条数；按下去只剩那一类；再按一次取消", async () => {
     stubBook();
     openWrite();
     await openHistory();
@@ -563,9 +575,7 @@ describe("历史卷宗（B5）：按章 / 按时间 / 三个筛选", () => {
     expect(chip("待你处理")).toHaveAttribute("aria-pressed", "true");
     expect(row(/青绫纸这一段的浆色对不上/)).toBeInTheDocument();
     expect(within(sidebar()).queryByRole("button", { name: /入司这一场再紧一点/ })).toBeNull();
-    fireEvent.click(byTime());
-    expect(row(/青绫纸这一段的浆色对不上/)).toBeInTheDocument();
-    expect(within(sidebar()).queryByRole("button", { name: /入司这一场再紧一点/ })).toBeNull();
+    // ~~换到按时间照样筛着~~：B9-3 之后没有第二种排法可换，筛选本身照旧（三个筛选和章无关）。
 
     fireEvent.click(chip("只讨论"));
     for (const shown of [/点卯那一段先放着/, /这一章后来被删掉了/, /世界观这边问一句/]) {
@@ -732,18 +742,18 @@ describe("只读那两份文件的 import（D21）", () => {
 });
 
 /**
- * 「按章显示的时候默认 scroll 到当前章为起始的位置」（作者）。jsdom 不排版：目录的滚动区（B8-3 起它自己一个，D66）可视区顶在 0、高 300；按内容坐标，
- * 第一章那一组顶在 0，第三章那一组（当前章）顶在 200，目录内容到 350 为止——当前章下面不够一屏，不垫滚不到。
+ * ~~「按章显示的时候默认 scroll 到当前章为起始的位置」（作者）~~——B9-3 取消了对话与章的归属关系，贴顶那一套
+ * （当前章组头贴在可视区顶端、当前章下面不够一屏就垫够）连同按章排一起删了。
+ *
+ * 这一组留下的是 §13.2 那张表里**另一半**：从只读那一条「‹ 历史」退回目录，回到点进去之前的位置（D60）。
+ * jsdom 不排版，位置全靠 `scrollTop` 自己记着的那个数。
  */
-describe("按章打开：当前章组头贴在可视区顶端（B5）", () => {
+describe("目录的位置（D60）", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  const GROUP_TOP: Record<string, number> = { c1: 0, c3: 200 };
-
   function Harness() {
-    const [groupBy, setGroupBy] = useState<HistoryGroupBy>("chapter");
     const [filter, setFilter] = useState<ThreadFilter | null>(null);
     const [openId, setOpenId] = useState<string | null>(null);
     const [memory, setMemory] = useState<DirectoryMemory | null>(null);
@@ -759,10 +769,6 @@ describe("按章打开：当前章组头贴在可视区顶端（B5）", () => {
           directoryMemory={memory}
           onDirectoryMemory={setMemory}
           currentThreadId="chapter:c1"
-          currentChapterId="c3"
-          chapterOrder={["c1", "c3"]}
-          groupBy={groupBy}
-          onGroupBy={setGroupBy}
           filter={filter}
           onFilter={setFilter}
           nowTimeId={null}
@@ -783,23 +789,8 @@ describe("按章打开：当前章组头贴在可视区顶端（B5）", () => {
 
   async function mountAnchored() {
     stubBook();
-    vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(function (this: Element) {
-      return this instanceof HTMLElement && this.dataset.collabScroll === "index" ? 300 : 0;
-    });
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      const pane = indexPane();
-      const shift = pane?.scrollTop ?? 0;
-      const group = this.dataset.chapterGroup;
-      const box =
-        this === pane
-          ? { top: 0, bottom: 300 }
-          : pane !== null && this.parentElement === pane
-            ? { top: -shift, bottom: 350 - shift }
-            : group !== undefined && group in GROUP_TOP
-              ? { top: GROUP_TOP[group] - shift, bottom: GROUP_TOP[group] + 100 - shift }
-              : { top: 0, bottom: 0 };
-      return { ...box, left: 0, right: 0, width: 0, height: box.bottom - box.top, x: 0, y: box.top, toJSON: () => ({}) } as DOMRect;
-    });
+    // ~~这里原来还装了 `clientHeight` 和 `getBoundingClientRect` 两个桩~~：贴顶那一套要量当前章那一组的位置、
+    // 要算垫块高度，所以非量不可。B9-3 之后目录进来就停在顶上，什么都不用量，两个桩跟着删。
     // 照应用的样子包一层 `StrictMode`（`main.tsx`）：开发态下 layout effect 会跑两遍。「退回来回到原处」第一版在第一遍
     // 里把记下的位置用掉、第二遍就当没有、又拽回当前章——不包这一层测不出来（B5 真浏览器自查时抓到的）。
     render(
@@ -807,35 +798,29 @@ describe("按章打开：当前章组头贴在可视区顶端（B5）", () => {
         <Harness />
       </StrictMode>,
     );
-    await waitFor(() => expect(screen.getByRole("group", { name: "第3章 青绫纸" })).toBeInTheDocument());
+    // ~~等「第3章 青绫纸」那一组~~：按章分组没了（B9-3），等时间那一组。
+    await waitFor(() => expect(screen.getByRole("group", { name: "更早" })).toBeInTheDocument());
     const pane = indexPane();
     if (pane === null) throw new Error("目录的滚动区不在");
     return pane;
   }
 
-  it("当前章那一组的组头贴顶，前面的章还在上面；当前章下面不够一屏就垫够", async () => {
+  it("进目录停在顶上：没有贴顶那一套，也不再垫一块空白", async () => {
     const pane = await mountAnchored();
-    expect(pane.scrollTop).toBe(200);
-    const current = screen.getByRole("group", { name: "第3章 青绫纸" });
-    expect(
-      screen.getByRole("group", { name: "第1章 入司" }).compareDocumentPosition(current) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    // 200 + 300 − 350 = 150：垫上这么多，第三章那一组才滚得到顶。
-    const spacer = pane.lastElementChild as HTMLElement | null;
-    expect(spacer?.style.height).toBe("150px");
+
+    // ~~当前章那一组的组头贴顶（`scrollTop` 落在 200），底下垫 150px~~——B9-3 删掉了整套。
+    // 反过来钉住：谁把贴顶或者垫块加回来，这一条就红。
+    //
+    // 垫块那一半要问「滚动区里有没有一块 `aria-hidden` 的空 div」。**不能问 `lastElementChild` 是不是它**：
+    // 垫块删掉之后最后一个子节点变成了列表容器，那一问永远为真，是条假绿。
+    expect(pane.scrollTop).toBe(0);
+    expect(pane.querySelector('div[aria-hidden="true"]:empty')).toBeNull();
   });
 
-  it("换到按时间再换回按章，重新贴顶；从一条只读退回目录，回到点进去之前的位置，不再拽回当前章", async () => {
+  it("从一条只读退回目录，回到点进去之前的位置", async () => {
     const pane = await mountAnchored();
-    pane.scrollTop = 40;
-    fireEvent.click(screen.getByRole("button", { name: "按时间" }));
-    // 按时间从最近往下读：目录顶端在可视区上面，拉到顶上。
-    expect(pane.scrollTop).toBe(0);
-    fireEvent.click(screen.getByRole("button", { name: "按章" }));
-    expect(pane.scrollTop).toBe(200);
 
-    // 作者往回翻到第一章，点开那边的一条，再退回来。位置是滚的时候记下的（真浏览器里写 `scrollTop` 也会发滚动事件）。
+    // 作者往下翻，点开一条，再退回来。位置是滚的时候记下的（真浏览器里写 `scrollTop` 也会发滚动事件）。
     pane.scrollTop = 120;
     fireEvent.scroll(pane);
     fireEvent.click(screen.getByRole("button", { name: /点卯那一段先放着/ }));
@@ -1061,7 +1046,7 @@ describe("协作底栏 · 摊开历史也还在", () => {
  * 所以凡是问「回来还原」的，都在藏着的时候手动清一次零——不清的话，拿掉还原那一段这几条照样绿（B8-1 复现里差 2651px
  * 的那一下就是它）。位置是滚的时候记的，所以设完 `scrollTop` 都补一个滚动事件（真浏览器里写 `scrollTop` 也会发）。
  *
- * 表里另外两行不在这一组：换排法 / 换筛选、只读那一条「‹ 历史」回目录的位置（上面「按章打开」那一组第二条）。换章不动
+ * 表里另外两行不在这一组：换筛选（~~换排法~~ B9-3 之后没有排法了）、只读那一条「‹ 历史」回目录的位置（上面「目录的位置（D60）」那一组第二条）。换章不动
  * 滚动区那一行两处守：`VariantAWrite.test.tsx`「光标换章不会把侧栏拽走」数的是谁被滚过，可 jsdom 里 `scrollHeight` 是 0，
  * 「停到最底下」写不下去，那一条看不见它（B8-3 变异 `chapter-switch-lands-bottom` 在那边是绿的）；这一组那一条给了高度。
  *

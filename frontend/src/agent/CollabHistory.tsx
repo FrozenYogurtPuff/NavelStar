@@ -8,7 +8,6 @@ import {
 } from "../api/writes";
 import { awaitingByThread } from "./awaiting";
 import {
-  groupByChapter,
   groupByTime,
   inThreadFilter,
   railResultLine,
@@ -53,13 +52,15 @@ import {
  *
  * 2026-09-14 作者看完原型 D 定的样子（B5，`design.md` §6；D20–D24、D28、D29）：
  *
- * - **目录**是原型 C 的卷宗：顶上「按章 / 按时间」切换和三个筛选（待你处理 / 已采纳 / 只讨论），两种排法下都在。
- *   按章：章按书里的先后，组头贴着滚；打开时当前章那一组的组头贴在可视区顶端，前面的章还在上面、往回翻得到；钉在
- *   已删除的章上的、认不出钉在哪的各成一组排在最后。按时间：今天 / 昨天 / 更早，每行上面一小行写在哪一章。
+ * - **目录**是原型 C 的卷宗：顶上三个筛选（待你处理 / 已采纳 / 只讨论）。~~和「按章 / 按时间」切换~~——作者
+ *   2026-09-16 第二轮验收第 5 条取消了协作对话与章的归属关系（B9-3），排法只剩一种：**按时间**（今天 / 昨天 /
+ *   更早，服务端就按最近说话倒着给）。~~按章：章按书里的先后、组头贴着滚、打开时当前章那一组贴顶、已删除的章
+ *   和认不出钉在哪的各成一组~~ 整套删掉。每行上面那一小行**章名照旧写**：那是「这条对话聊过哪一章」，不是归属；
+ *   没有章的那些不写。
  * - **点进那一条**（D20）：目录换成那一条的只读视图——顶上「‹ 返回历史 · 章名 · 只读」，中间一轮一轮和活对话同一张卡
  *   （`CollabRound`），右边同一条导航条，底下「返回当前」「接着这条说」。~~在目录那一行底下原地摊开~~——摊开的那一格
  *   放不下导航条。
- * - 排法与筛选的 state 在 `CollabTab`（看正在说的那一条时这一格整个卸掉，那两样得活过去）。B8-3 起点进哪一条、目录滚
+ * - 筛选的 state 在 `CollabTab`（看正在说的那一条时这一格整个卸掉，它得活过去；~~排法~~ B9-3 之后没有排法了）。B8-3 起点进哪一条、目录滚
  *   到哪儿也由外面管（D60、D66）：「目录 / 一条」是协作那一格（`CollabPane`）的视图，不再是这一格自己的开合。
  *
  * ---
@@ -82,8 +83,9 @@ import {
  * 守卫见 `collab-history.test.tsx`「只读那一片里没有任何可提交的输入」「只读那两份文件的 import」。
  */
 
-/** 按章还是按时间排。 */
-export type HistoryGroupBy = "chapter" | "time";
+/*
+  ~~`HistoryGroupBy`（"chapter" | "time"）~~——B9-3：只按时间排，没有第二种，也就没有这个类型和那个开关了。
+*/
 
 export type CollabHistoryProps = {
   /**
@@ -93,12 +95,11 @@ export type CollabHistoryProps = {
    * 这一条是调度端定的，不是作者说的。
    */
   currentThreadId: string | null;
-  /** 光标所在的那一章。按章排时这一组标「当前章」，打开历史时它的组头贴在可视区顶端。 */
-  currentChapterId: string | null;
-  /** 书里各章的先后（章 id）。按章排就照它排；不在里面的章算「已删除的章」。 */
-  chapterOrder: readonly string[];
-  groupBy: HistoryGroupBy;
-  onGroupBy: (groupBy: HistoryGroupBy) => void;
+  /*
+    ~~`currentChapterId`（按章排时标「当前章」、打开时贴顶）~~、~~`chapterOrder`（书里各章的先后）~~、
+    ~~`groupBy` / `onGroupBy`~~ 都随按章那一套一起删（B9-3）。**没有留成没人读的参数**：留着它们既骗后来的人，
+    也会在改接续规则那一单里挡路。
+  */
   /** 三个筛选里按下的那一个；`null` = 都没按。 */
   filter: ThreadFilter | null;
   onFilter: (filter: ThreadFilter | null) => void;
@@ -306,10 +307,6 @@ function NotYet({ children, onBackToLive }: { children: ReactNode; onBackToLive:
 
 export function CollabHistory({
   currentThreadId,
-  currentChapterId,
-  chapterOrder,
-  groupBy,
-  onGroupBy,
   filter,
   onFilter,
   nowTimeId,
@@ -428,10 +425,6 @@ export function CollabHistory({
       proposals={loaded}
       awaiting={awaiting}
       currentThreadId={currentThreadId}
-      currentChapterId={currentChapterId}
-      chapterOrder={chapterOrder}
-      groupBy={groupBy}
-      onGroupBy={onGroupBy}
       filter={filter}
       onFilter={onFilter}
       lookupChapterName={lookupChapterName}
@@ -460,10 +453,6 @@ function Directory({
   proposals,
   awaiting,
   currentThreadId,
-  currentChapterId,
-  chapterOrder,
-  groupBy,
-  onGroupBy,
   filter,
   onFilter,
   lookupChapterName,
@@ -479,10 +468,6 @@ function Directory({
   proposals: Proposals | null;
   awaiting: ReadonlyMap<string, number>;
   currentThreadId: string | null;
-  currentChapterId: string | null;
-  chapterOrder: readonly string[];
-  groupBy: HistoryGroupBy;
-  onGroupBy: (groupBy: HistoryGroupBy) => void;
   filter: ThreadFilter | null;
   onFilter: (filter: ThreadFilter | null) => void;
   lookupChapterName: LookupChapterName;
@@ -496,8 +481,10 @@ function Directory({
   newThread: { blocked: boolean; onNew: () => void };
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const spacerRef = useRef<HTMLDivElement>(null);
+  /*
+    ~~`rootRef`（贴顶那段拿它找当前章那一组）~~、~~`spacerRef`（当前章下面不够一屏时垫够）~~——B9-3 之后
+    没有「当前章那一组」可贴，两个 ref 连同那块垫高一起删。
+  */
   // 记下的位置不进下面那个 effect 的依赖：作者每滚一下它都变，跟着重跑就是把他往回拽。
   const memoryRef = useRef(memory);
   memoryRef.current = memory;
@@ -522,51 +509,29 @@ function Directory({
       ? threads
       : [
           ...threads,
-          { threadId: currentThreadId, chapterId: currentChapterId, updatedAt: now.toISOString(), roundCount: 0, firstMessage: null },
+          // `chapterId: null`：这一条还没落库，而 B9-3 之后对话本来就不属于哪一章——从前这里填的是光标所在那一章。
+          { threadId: currentThreadId, chapterId: null, updatedAt: now.toISOString(), roundCount: 0, firstMessage: null },
         ];
   const visible =
     active === null ? listed : threads.filter((entry) => inThreadFilter(active, statusesOf(entry.threadId)));
-  /** 这一次是按哪一组条件排的：排法、筛选、当前章。变了才重新贴顶，没变就回到上次的位置。 */
-  const anchorKey = `${groupBy} ${filter ?? ""} ${currentChapterId ?? ""}`;
+  /** 这一次是按哪一组条件排的：~~排法、当前章~~ B9-3 之后只剩筛选。变了才回到顶上，没变就回到上次的位置。 */
+  const anchorKey = filter ?? "";
 
   /*
-   * 按章时，把「当前章」那一组的组头滚到目录可视区的顶端（作者：「默认 scroll 到当前章为起始的位置」）；前面的章还在
-   * 上面，往回翻得到。按时间（从最近往下读）、或者当前章这一组不在（这一章没有对话、被筛掉了）：停在顶上。
+   * ~~按章时，把「当前章」那一组的组头滚到目录可视区的顶端（作者：「默认 scroll 到当前章为起始的位置」），当前章
+   * 下面不够一屏就垫一块空白补够~~——B9-3：对话不再属于哪一章，目录只按时间排，没有「当前章那一组」可贴，整套
+   * 贴顶和垫块一起删。按时间是从最近往下读的，停在顶上本来就是对的。
    *
-   * B8-3 起目录自己一个滚动区（D66），抬头不随列表滚（D65）。**再进目录回到上次的位置**（D60，§13.2 那张表）：从正在说的
-   * 那一条点「‹ 历史」、从只读那一条点「‹ 历史」都是；排法、筛选、当前章变了才重新贴顶。本页第一次进目录，照旧贴顶。
+   * 留下的是 D60 那一半：**再进目录回到上次的位置**（§13.2 那张表）——从正在说的那一条点「‹ 历史」、从只读那一条点
+   * 「‹ 历史」都是；筛选变了才回到顶上。本页第一次进目录，停在顶上。
    *
-   * 当前章往往排在书的后面，它下面的内容不够一屏的话，目录根本滚不到让它贴顶——所以底下垫一块空白，高度刚好补够。
-   * 内容在哪儿结束**量滚动区里每一块的下沿**，不拿 `scrollHeight` 算：内容不满一屏时 `scrollHeight` 就等于可视高度，
-   * 减出来的「还差多少」偏小，垫块就垫不够（原型 D 的第一版正是这样，当前章停在屏幕中间）。
+   * B8-3 起目录自己一个滚动区（D66），抬头不随列表滚（D65）。
    */
   useLayoutEffect(() => {
-    const root = rootRef.current;
-    const spacer = spacerRef.current;
     const pane = scrollRef.current;
-    if (root === null || spacer === null || pane === null) return;
-    spacer.style.height = "0px";
+    if (pane === null) return;
     const remembered = memoryRef.current;
-    const saved = remembered !== null && remembered.key === anchorKey ? remembered.top : null;
-    // 都换算成「离滚动区内容顶端多远」。
-    const origin = pane.getBoundingClientRect().top - pane.scrollTop;
-    const group =
-      groupBy === "chapter" && currentChapterId !== null
-        ? ([...root.querySelectorAll<HTMLElement>("[data-chapter-group]")].find(
-            (element) => element.dataset.chapterGroup === currentChapterId,
-          ) ?? null)
-        : null;
-    if (group !== null) {
-      const top = group.getBoundingClientRect().top - origin;
-      const contentEnd = Math.max(
-        ...[...pane.children].map((child) => child.getBoundingClientRect().bottom - origin),
-      );
-      // 要能滚到 `top`，内容总高得至少是 `top + 可视高`。
-      spacer.style.height = `${Math.max(0, Math.ceil(top + pane.clientHeight - contentEnd))}px`;
-      pane.scrollTop = saved ?? top;
-      return;
-    }
-    pane.scrollTop = saved ?? 0;
+    pane.scrollTop = remembered !== null && remembered.key === anchorKey ? remembered.top : 0;
     // 数据落定之后才挂这一格（见 `CollabHistory`），所以不跟着数据重跑——重跑就是把作者往回翻的那一下拽回去。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [anchorKey]);
@@ -593,40 +558,25 @@ function Directory({
     />
   );
 
-  const groups =
-    groupBy === "chapter"
-      ? groupByChapter(visible, chapterOrder).map((group) => {
-          const title =
-            group.kind === "chapter"
-              ? (lookupChapterName(group.chapterId) ?? DELETED_CHAPTER)
-              : group.kind === "deleted"
-                ? DELETED_CHAPTER
-                : UNKNOWN_FOCUS;
-          return (
-            <section
-              key={group.kind === "chapter" ? group.chapterId : group.kind}
-              role="group"
-              aria-label={title}
-              data-chapter-group={group.kind === "chapter" ? group.chapterId : undefined}
-              data-history-group={group.kind}
-            >
-              <GroupHeader
-                title={title}
-                tag={group.kind === "chapter" && group.chapterId === currentChapterId ? "当前章" : undefined}
-                count={group.threads.length}
-              />
-              <div className="py-1">{group.threads.map((entry) => row(entry))}</div>
-            </section>
-          );
-        })
-      : groupByTime(visible, now).map((group) => (
-          <section key={group.bucket} role="group" aria-label={group.bucket} data-history-group="time">
-            <GroupHeader title={group.bucket} count={group.threads.length} />
-            <div className="py-1">
-              {group.threads.map((entry) => row(entry, identify(entry, lookupChapterName).title))}
-            </div>
-          </section>
-        ));
+  /*
+   * 只按时间分组（B9-3）。次序照服务端给的那一份（`list_thread_summaries` 按 `updated_at DESC, rowid DESC`
+   * 排好了），**这一层不再排第二遍**：两套口径迟早会分叉。
+   */
+  const groups = groupByTime(visible, now).map((group) => (
+    <section key={group.bucket} role="group" aria-label={group.bucket} data-history-group="time">
+      <GroupHeader title={group.bucket} count={group.threads.length} />
+      <div className="py-1">
+        {group.threads.map((entry) =>
+          /*
+            章名那一小行是「这条对话聊过哪一章」，不是归属，所以留着。**没有章的那些不写**：从前它们会顶着
+            「认不出钉在哪」，而 B9-3 之后「不属于任何章」是常态，不是认不出——那句话现在只会让作者以为出了错。
+            还没落库的「当前」那一行也走这一支。
+          */
+          row(entry, entry.chapterId === null ? undefined : identify(entry, lookupChapterName).title),
+        )}
+      </div>
+    </section>
+  ));
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -634,21 +584,10 @@ function Directory({
       <header className="shrink-0 border-b border-[#e6ddd2] px-3 pb-2.5 pt-2.5">
         <div className="flex items-center gap-2">
           <h2 className="text-[14px] font-semibold text-[#3f4844]">历史</h2>
-          <div role="group" aria-label="排列方式" className="inline-flex items-center gap-0.5 rounded-lg bg-[#f0ece6] p-0.5">
-            {(["chapter", "time"] as const).map((one) => (
-              <button
-                key={one}
-                type="button"
-                aria-pressed={groupBy === one}
-                onClick={() => onGroupBy(one)}
-                className={`grid h-6 min-w-7 place-items-center rounded-md px-2 text-[12px] font-medium transition ${
-                  groupBy === one ? "bg-white text-[#172c2a] shadow-sm" : "text-[#887e74] hover:text-[#384540]"
-                }`}
-              >
-                {one === "chapter" ? "按章" : "按时间"}
-              </button>
-            ))}
-          </div>
+          {/*
+            ~~这里原来有一组「按章 / 按时间」切换（`role="group" aria-label="排列方式"`）~~——B9-3 删掉，
+            排法只剩按时间。守卫在 `collab-history.test.tsx`「目录只按时间排」那一条：它反过来断言这个开关不在。
+          */}
           <button
             type="button"
             disabled={newThread.blocked}
@@ -695,7 +634,7 @@ function Directory({
         onScroll={(event) => onMemory({ top: event.currentTarget.scrollTop, key: anchorKey })}
         className="min-h-0 flex-1 overflow-y-auto px-3"
       >
-        <div ref={rootRef}>
+        <div>
           {threads.length === 0 && (
             <p className="pb-1 pt-3 text-[12px] leading-5 text-[#a0958a]">
               这本书还没有过协作记录。在下面写下想问的，第一条就从这一章开始。
@@ -707,18 +646,17 @@ function Directory({
             <p className="py-6 text-center text-[12px] text-[#a0958a]">这一类还没有</p>
           ) : null}
         </div>
-        <div ref={spacerRef} aria-hidden="true" />
       </div>
     </div>
   );
 }
 
-/** 列表里一组的抬头（一章，或者一个时间段）。滚动时贴在目录滚动区的顶上。 */
-function GroupHeader({ title, tag, count }: { title: string; tag?: string; count: number }) {
+/** 列表里一组的抬头（一个时间段）。滚动时贴在目录滚动区的顶上。 */
+function GroupHeader({ title, count }: { title: string; count: number }) {
+  // ~~`tag`~~：只为按章那一套的「当前章」标记而存在，随它一起删（B9-3）。
   return (
     <div className="sticky top-0 z-10 flex items-baseline gap-2 border-b border-[#ece5dc] bg-[#f7f4ef] px-1 py-1.5">
       <span className="min-w-0 truncate text-[12px] font-semibold text-[#766b60]">{title}</span>
-      {tag !== undefined && <span className="shrink-0 text-[11px] text-[#b07a2e]">{tag}</span>}
       <span className="ml-auto shrink-0 text-[11px] text-[#b3a89c]">{count} 条</span>
     </div>
   );
