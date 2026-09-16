@@ -12,9 +12,10 @@ import { VariantA } from "../variants/VariantA";
  *
  * 作者 2026-09-12 的几句裁决：
  *
- * - 「一章可有多条，手动开新的」——打开一章默认接着这章最近说过话的那条；点「新对话」后，
- *   下一句起一条新的，旧的收进历史；只读那一格里的按钮改成「接着这条说」：切到那一章，
- *   并且接着的就是这一条。
+ * - 「一章可有多条，手动开新的」——~~打开一章默认接着这章最近说过话的那条~~（2026-09-16：
+ *   重开停在历史列表上，不自动认）；点「新对话」后，下一句起一条新的，旧的收进历史；
+ *   ~~只读那一格里的按钮改成「接着这条说」：切到那一章，并且接着的就是这一条~~——只读那一层
+ *   2026-09-16 整层删了，**目录里点一行就是进这条对话**，而且**不跳章**。
  * - 「折起来也在」——把侧栏「协作」整段折起来，正文底下那条底栏照旧在。
  * - 「发了就自动摊开『协作』」——折着的时候从底栏发出去，「协作」摊开，回答当场看得见。
  *
@@ -174,7 +175,10 @@ function live() {
   return pane;
 }
 const newThreadButton = () => within(sidebar()).getByRole("button", { name: "＋ 新对话" });
-const readOnly = () => within(sidebar()).getByRole("region", { name: "只读的协作记录" });
+/*
+  ~~`readOnly()`：摊开的那一片只读区~~——只读这一层 2026-09-16 删了（作者「去掉吧」）。目录里点
+  一行进的就是那条对话，用 `live()` 看。
+*/
 const row = (pattern: RegExp) => within(sidebar()).getByRole("button", { name: pattern });
 
 /** 章那一行。认的是章名那一个节点再爬回按钮，理由同 `collab-history.test.tsx`。 */
@@ -185,8 +189,13 @@ function goToChapter(shortTitle: string) {
   fireEvent.click(button);
 }
 
+/**
+ * 进目录。**已经在目录里就什么都不点**：2026-09-16 起开页就停在目录（作者「停在历史列表上，你自己
+ * 点」），那颗「‹ 历史」长在正在说的那一条的抬头上，这时候根本不在屏幕上。
+ */
 async function openHistory(expectedRow: RegExp) {
-  fireEvent.click(within(sidebar()).getByRole("button", { name: "历史" }));
+  const toIndex = within(sidebar()).queryByRole("button", { name: "历史" });
+  if (toIndex !== null) fireEvent.click(toIndex);
   await waitFor(() => expect(row(expectedRow)).toBeInTheDocument());
 }
 
@@ -362,7 +371,7 @@ describe("一章多条对话", () => {
    * 同一章**两条**、点**较旧**那条——只有这样，「接着这条说」和「接着那一章最新那条」、
    * 「接着旧形状那条」才分得开。两条都不是旧形状的 id。
    */
-  it("A5 / A4：「接着这条说」——切到那一章，接着的就是这一条；历史里「当前」认的也是它", async () => {
+  it("A5 / A4：目录里点一行——接着的就是这一条，而且**不跳章**；历史里「当前」认的也是它", async () => {
     const sent = stubBackend({
       threads: [
         { threadId: "chapter:c3~b", chapterId: "c3", firstMessage: NEW.question },
@@ -378,20 +387,23 @@ describe("一章多条对话", () => {
     goToChapter("名册");
     await waitFor(() => expect(composer()).toBeInTheDocument());
 
+    // 先在光标所在那一章发一句，把「这一章的焦点长什么样」记下来——下面要拿它对
+    // 「点一行没把光标拽走」。**不写死章 id**：写死了，夹具换一章这条就悄悄不成立了。
+    await ask("先在这一章问一句。");
+    const focusBefore = JSON.parse(chatRuns(sent)[0].headers["x-agent-focus"]);
+
     await openHistory(/旧那条问过的/);
     fireEvent.click(row(/旧那条问过的/));
-    await waitFor(() => expect(within(readOnly()).getByText(OLD.answer)).toBeInTheDocument());
-    fireEvent.click(within(readOnly()).getByRole("button", { name: "接着这条说" }));
 
     await waitFor(() => expect(within(sidebar()).getByText(OLD.answer)).toBeVisible());
     await ask("接着旧那条说。");
 
     const runs = chatRuns(sent);
+    // 接着的就是点的那一条（A5）。
     expect(lastThreadId(sent)).toBe("chapter:c3~a");
-    expect(JSON.parse(runs[runs.length - 1].headers["x-agent-focus"])).toEqual({
-      id: "c3",
-      kind: "chapter",
-    });
+    // ~~切到那一章：焦点变成 c3~~——作者 2026-09-16「不跳。对话已经不属于任何章，跳过去会把光标
+    // 从你正在写的地方拉走。」所以反过来钉住：焦点**一个字都没变**。
+    expect(JSON.parse(runs[runs.length - 1].headers["x-agent-focus"])).toEqual(focusBefore);
 
     await openHistory(/旧那条问过的/);
     expect(row(/旧那条问过的/)).toHaveAccessibleName(expect.stringContaining("当前"));
@@ -478,7 +490,7 @@ describe("离开正在说的那一条时它也在（B8-3）", () => {
     expect(within(sidebar()).queryByRole("group", { name: "筛选" })).toBeNull();
   });
 
-  it("点开只读的一条再发一句：只读那一条和目录都收掉，回到正在说的那一条，发给的是它", async () => {
+  it("目录里点一行再发一句：目录收掉，回到那条对话，发给的就是它", async () => {
     const sent = stubBackend({
       threads: [
         { threadId: "chapter:c3", chapterId: "c3", firstMessage: OLD.question },
@@ -491,14 +503,14 @@ describe("离开正在说的那一条时它也在（B8-3）", () => {
     await waitFor(() => expect(composer()).toBeInTheDocument());
     await openHistory(/入司这一场再紧一点/);
     fireEvent.click(row(/入司这一场再紧一点/));
-    expect(readOnly()).toBeInTheDocument();
 
-    await ask("只读上问一句。");
+    await ask("进来之后问一句。");
 
-    expect(lastThreadId(sent)).toBe("chapter:c3");
-    expect(within(sidebar()).queryByRole("region", { name: "只读的协作记录" })).toBeNull();
+    // ~~发给的是原来正在说的那一条（`chapter:c3`）~~——点一行现在是**进那条对话**（2026-09-16），
+    // 所以这一句落在点的那一条上。
+    expect(lastThreadId(sent)).toBe("chapter:c1");
     expect(within(sidebar()).queryByRole("group", { name: "筛选" })).toBeNull();
-    await waitFor(() => expect(within(live()).getByText("只读上问一句。")).toBeVisible());
+    await waitFor(() => expect(within(live()).getByText("进来之后问一句。")).toBeVisible());
   });
 
   it("一轮正在跑的时候进目录再点「当前」回来——那一轮没断，轮次都在", async () => {
@@ -657,16 +669,9 @@ describe("没处理的提议：历史里的小红点 + 数字", () => {
       expect.not.stringContaining("条提议没处理"),
     );
 
+    // ~~点一行进只读那一片，那里是两张只读卡（B5，D21）：说「待你处理」但一颗能点的都没有~~——
+    // 只读那一层 2026-09-16 删了。点一行进的就是那条对话，页边直接是两张**还能点**的卡。
     fireEvent.click(row(/旧那条问过的/));
-    // 那颗红点里「2」和读屏那半句是两个节点，`getByText` 只认一个节点自己的字，所以问
-    // 整片的 `textContent`——这一片里除了红点，没有别的东西会说「条提议没处理」。
-    await waitFor(() => expect(readOnly().textContent ?? "").toMatch(/2\s*条提议没处理/));
-    // 只读那一片里是两张只读卡（B5，D21）：同样说「待你处理」，但一颗能点的都没有——点得动的只在接着说之后的页边。
-    await waitFor(() => expect(within(readOnly()).getAllByText("待你处理")).toHaveLength(2));
-    expect(within(readOnly()).queryAllByRole("button", { name: "放弃" })).toHaveLength(0);
-
-    // 数的是作者会看到的卡：接着这条说，页边就是两张还能点的卡。
-    fireEvent.click(within(readOnly()).getByRole("button", { name: "接着这条说" }));
     await waitFor(() =>
       expect(within(sidebar()).getAllByRole("button", { name: "放弃" })).toHaveLength(2),
     );
@@ -692,12 +697,13 @@ describe("没处理的提议：历史里的小红点 + 数字", () => {
     expect(row(/旧那条问过的/)).toHaveAccessibleName(expect.not.stringContaining("条提议没处理"));
     expect(within(row(/旧那条问过的/)).queryByText("0")).toBeNull();
 
+    // 进那条对话之后也一样：没有红点，也不挂一个「0」。（~~只读那一片里~~——只读 2026-09-16 删了。）
     fireEvent.click(row(/旧那条问过的/));
-    await waitFor(() =>
-      expect(within(readOnly()).getByRole("button", { name: "接着这条说" })).toBeInTheDocument(),
-    );
-    expect(within(readOnly()).queryByText(/条提议没处理/)).toBeNull();
-    expect(within(readOnly()).queryByText("0")).toBeNull();
+    // 这一条的 stored 是 `{ proposals: [...] }`，轮次里是 `storedThreadWithProposals` 写的那句话，
+    // **没有** `OLD.answer`——拿它等会等不到。
+    await waitFor(() => expect(within(live()).getByText("这一段再想想。（1）")).toBeVisible());
+    expect(within(live()).queryByText(/条提议没处理/)).toBeNull();
+    expect(within(live()).queryByText("0")).toBeNull();
   });
 
   it("当前那条：放弃一条之后再摊开历史，那一行的数跟着变", async () => {

@@ -10,22 +10,22 @@ import { storedThreadWithProposals } from "../test-setup";
 import type { Work } from "../types";
 import { VariantA } from "../variants/VariantA";
 import { CollabHistory, type DirectoryMemory } from "./CollabHistory";
-import { ReadOnlyProposal } from "./ReadOnlyProposal";
 import type { ThreadFilter } from "./collabOutcome";
 
 /**
  * 协作历史 —— 整本书的协作脉络在协作那一格里摊开。
  *
- * 作者的裁决是**两件事**：点一条就**原地只读**摊开；想接着说，另有一个明确动作把
- * 作者**切到那一章**去。所以这里问的也是两件：
+ * ~~作者的裁决是两件事：点一条就原地只读摊开；想接着说，另有一个明确动作把作者切到那一章去。~~
+ * **2026-09-16 整条作废**（作者「去掉吧」）。现在问的是：
  *
- * - 只读那一片里**结构上就没有发送这回事**（§2）。不是「输入框藏起来了」——藏起来
- *   的输入框还是输入框。
- * - 「接着这条说」和作者自己去点那一章是**同一回事**（§5）：切过去之后活
- *   脉络钉的焦点，必须就是那条历史的焦点。
+ * - **目录里点一行 = 进这条对话**：钉上它、回到正在说的那一条；接着发出去的那一句必须落在**它**
+ *   上面。判据在 `x-agent-thread-id` 上，不在界面上——「打开了另一条却发给别处」在界面上长得一
+ *   模一样。
+ * - **不跳章**：点一行不许动作者的光标（作者：「跳过去会把光标从你正在写的地方拉走」）。
+ * - 目录这一片自己**不发消息**：收窄后的 import 边界。
  *
  * 外加一条最容易被悄悄做没的：**章被删掉的那条脉络照样要列出来**，写明「已删除的
- * 章」，切换动作明确不可用并说清为什么。
+ * 章」——~~切换动作明确不可用并说清为什么~~（那颗按钮没了，它现在照样点得进去）。
  */
 
 type Sent = { url: string; headers: Record<string, string>; body: string | null };
@@ -173,9 +173,15 @@ function goToChapter(shortTitle: string) {
   fireEvent.click(row);
 }
 
-/** 进目录（正在说的那一条左上「‹ 历史」，B8-3），等目录读回来。 */
+/**
+ * 进目录（正在说的那一条左上「‹ 历史」，B8-3），等目录读回来。
+ *
+ * **已经在目录里就什么都不点**：2026-09-16 起开页就停在目录（作者「停在历史列表上，你自己点」），
+ * 那颗「‹ 历史」长在正在说的那一条的抬头上，这时候根本不在屏幕上。
+ */
 async function openHistory() {
-  fireEvent.click(within(sidebar()).getByRole("button", { name: "历史" }));
+  const toIndex = within(sidebar()).queryByRole("button", { name: "历史" });
+  if (toIndex !== null) fireEvent.click(toIndex);
   await waitFor(() =>
     expect(within(sidebar()).getByRole("button", { name: /入司这一场再紧一点/ })).toBeInTheDocument(),
   );
@@ -186,9 +192,15 @@ function row(pattern: RegExp) {
   return within(sidebar()).getByRole("button", { name: pattern });
 }
 
-/** 摊开的那一片只读区。它是唯一一个叫这个名字的 region。 */
-function readOnly() {
-  return within(sidebar()).getByRole("region", { name: "只读的协作记录" });
+/*
+  ~~`readOnly()`：摊开的那一片只读区~~——只读这一层 2026-09-16 删了（作者「去掉吧」），
+  没有那个 region 了。点一行之后作者面对的是正在说的那一条，用 `live()` / `expectLive()`。
+*/
+
+/** 目录里点一行：进那条对话。等它在正在说的那一条里露出来（那一条是常驻的，只是先前藏着）。 */
+async function enterThread(pattern: RegExp, shown: string) {
+  fireEvent.click(row(pattern));
+  await waitFor(() => expect(within(live()).getByText(shown)).toBeVisible());
 }
 
 /** 目录里标「当前」的那一行（`aria-current`）。点它回到正在说的那一条（B8-3，§13.2）。只在目录里找，正好一行。 */
@@ -205,9 +217,8 @@ function live() {
   return pane;
 }
 
-/** 眼前是正在说的那一条：目录、只读那一条都不在，它的滚动区看得见。 */
+/** 眼前是正在说的那一条：目录不在，它的滚动区看得见。 */
 function expectLive() {
-  expect(within(sidebar()).queryByRole("region", { name: "只读的协作记录" })).toBeNull();
   expect(within(sidebar()).queryByRole("group", { name: "筛选" })).toBeNull();
   expect(live()).toBeVisible();
 }
@@ -279,32 +290,66 @@ describe("协作历史", () => {
     await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
   });
 
-  it("只读那一片里没有任何可提交的输入，也没有起过一轮", async () => {
+  /*
+    ~~it「只读那一片里没有任何可提交的输入，也没有起过一轮」~~ —— **删**（作者 2026-09-16
+    「去掉吧」，只读这一层整层拿掉）。它问的是「只读那一片有没有被写」，而那一片不存在了；
+    点一行进去的就是那条对话本身，**有**输入框正是现在要的。它那一半仍然成立的意思
+    （目录这一片自己不发消息）由下面「目录这一片不自己发消息」那条 import 边界守着。
+  */
+
+  it("目录里点一行，下一句就发给那一行", async () => {
+    // 判据落在真的出去的那一份上：界面上「进了另一条」和「发给了别处」长得一模一样。
     const sent = stubBackend();
     openWrite();
     goToChapter("青绫纸");
     await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
     await openHistory();
-    const before = sent.filter((one) => one.url.includes("/agent/chat")).length;
 
-    fireEvent.click(row(/入司这一场再紧一点/));
-    await waitFor(() => expect(within(readOnly()).getByText("把点卯那两句并了。")).toBeInTheDocument());
+    await enterThread(/入司这一场再紧一点/, "把点卯那两句并了。");
+    expectLive();
 
-    // §2 的那一句：**结构上没有发送这回事**。三个问法各挡一种「只是没画出来」。
-    expect(within(readOnly()).queryByLabelText("对这一章说点什么")).toBeNull();
-    expect(within(readOnly()).queryAllByRole("textbox")).toHaveLength(0);
-    expect(within(readOnly()).queryByRole("button", { name: "发送" })).toBeNull();
-    // ~~整格里也不该有——活的那一格已经卸掉了，多出来一个就是历史自己带来的。~~
-    // 2026-09-11 起底栏常驻：整页上**有**一个，但它在正文那一列里；侧边栏里一个都不许
-    // 有——那里多出来一个，就是历史自己带来的。
-    expect(within(sidebar()).queryByLabelText("对这一章说点什么")).toBeNull();
-    expect(screen.getByRole("main")).toContainElement(screen.getByLabelText("对这一章说点什么"));
-
-    // 也没有 runtime：摊开只读没有往 `/agent/chat` 上发过任何东西（连探测都没有）。
-    expect(sent.filter((one) => one.url.includes("/agent/chat"))).toHaveLength(before);
+    await ask("接着这条说点什么。");
+    const runs = chatRuns(sent);
+    expect(runs).toHaveLength(1);
+    expect(runs[0].headers["x-agent-thread-id"]).toBe("chapter:c1");
   });
 
-  it("章被删掉的那条照样列出来，切换动作明确不可用并说了为什么", async () => {
+  it("点一行不跳章：光标还在原来那一章", async () => {
+    // 作者 2026-09-16：「不跳。对话已经不属于任何章，跳过去会把光标从你正在写的地方拉走。」
+    // 判据同样落在出去的那一份上——`x-agent-focus` 是光标所在那一章算出来的。
+    const sent = stubBackend();
+    openWrite();
+    goToChapter("青绫纸");
+    await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
+    await openHistory();
+
+    // 点的是第 1 章那条对话，而光标停在第 3 章。
+    await enterThread(/入司这一场再紧一点/, "把点卯那两句并了。");
+    await ask("光标别动。");
+
+    const runs = chatRuns(sent);
+    expect(JSON.parse(runs[runs.length - 1].headers["x-agent-focus"])).toEqual({
+      id: "c3",
+      kind: "chapter",
+    });
+  });
+
+  it("点一行之后「＋ 新对话」按得下去——那一条已经说过话了", async () => {
+    stubBackend();
+    openWrite();
+    goToChapter("青绫纸");
+    await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
+    await openHistory();
+    await enterThread(/入司这一场再紧一点/, "把点卯那两句并了。");
+
+    // 等它落定，不是等字：轮数由 `onConversationState` 在 effect 里报上来，比屏幕上那句话晚一拍
+    // （同「进出落点」那一组里落点的理由）。「＋ 新对话」按不按得下去读的正是那个轮数。
+    await waitFor(() =>
+      expect(within(sidebar()).getByRole("button", { name: "＋ 新对话" })).not.toBeDisabled(),
+    );
+  });
+
+  it("章被删掉的那条照样列出来，写明「已删除的章」，而且照样点得进去", async () => {
     stubBackend();
     openWrite();
     await openHistory();
@@ -315,13 +360,10 @@ describe("协作历史", () => {
     const gone = row(/这一章后来被删掉了/);
     expect(gone).toHaveAccessibleName(expect.stringContaining("已删除的章"));
 
-    fireEvent.click(gone);
-    await waitFor(() =>
-      expect(within(readOnly()).getByText("那时候还在的时候说的。")).toBeInTheDocument(),
-    );
-    const move = within(readOnly()).getByRole("button", { name: "接着这条说" });
-    expect(move).toBeDisabled();
-    expect(within(readOnly()).getByText(/这一章已经不在作品里了/)).toBeInTheDocument();
+    // ~~切换动作明确不可用并说了为什么~~——那颗「接着这条说」2026-09-16 删了（作者「去掉吧」），
+    // 「切不过去」这回事跟着没了。反过来钉住：删掉的章那一条**照样进得去**。
+    await enterThread(/这一章后来被删掉了/, "那时候还在的时候说的。");
+    expectLive();
   });
 
   /**
@@ -355,29 +397,12 @@ describe("协作历史", () => {
     );
   });
 
-  it("「接着这条说」之后，活脉络钉的就是那条历史的那一章", async () => {
-    const sent = stubBackend();
-    openWrite();
-    goToChapter("青绫纸");
-    await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
-    await openHistory();
-
-    fireEvent.click(row(/入司这一场再紧一点/));
-    await waitFor(() => expect(within(readOnly()).getByText("把点卯那两句并了。")).toBeInTheDocument());
-    fireEvent.click(within(readOnly()).getByRole("button", { name: "接着这条说" }));
-
-    // 切过去之后历史收起来，作者面对的是活的那一格。
-    expect(within(sidebar()).queryByRole("region", { name: "只读的协作记录" })).toBeNull();
-    await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
-
-    // §5 的判据：真发一轮出去，服务端收到的焦点必须就是那条历史的焦点。
-    // 光看界面不算数——「打开了另一条 thread 还允许发送」在界面上长得一模一样。
-    await ask("接着上次那句说。");
-    const runs = chatRuns(sent);
-    expect(runs).toHaveLength(1);
-    expect(runs[0].headers["x-agent-thread-id"]).toBe("chapter:c1");
-    expect(JSON.parse(runs[0].headers["x-agent-focus"])).toEqual({ id: "c1", kind: "chapter" });
-  });
+  /*
+    ~~it「『接着这条说』之后，活脉络钉的就是那条历史的那一章」~~ —— **改写成上面那两条**
+    （「目录里点一行，下一句就发给那一行」＋「点一行不跳章」）。理由：那颗按钮 2026-09-16 删了，
+    而它守的两件事一分为二——「接着的是这一条」原样保留（判据仍落在 `x-agent-thread-id` 上），
+    「切到那一章」则被作者当天推翻（「不跳」），所以反过来钉住：焦点**不许**跟着变。
+  */
 
   it("一条都没有时那句退路文案说的是「协作记录」，不是改名前的「协作脉络」", async () => {
     // **这条守的是界面上的字，不是仓里的字。** 全仓 grep 「协作脉络」会把注释、
@@ -607,89 +632,35 @@ describe("历史卷宗（B5）：只按时间 / 三个筛选", () => {
   });
 });
 
-describe("只读卡 · 长改动「收回」回位（D59）", () => {
-  it("回到的是整张只读卡的开头，不是正文那一截", () => {
-    const run = (count: number, start: number) =>
-      Array.from({ length: count }, (_, index) => String.fromCodePoint(start + index)).join("");
-    const item = bookItem("ro-long", "sa", "adopted", {
-      target: { chapter_id: "c3", anchor: run(150, 0x4e00) },
-      payload: { text: run(150, 0x5e00) },
-    });
-    render(
-      <div style={{ overflowY: "auto" }}>
-        <ReadOnlyProposal item={item} summary="提议改 第3章 青绫纸" />
-      </div>,
+/*
+  ~~describe「只读卡 · 长改动『收回』回位（D59）」~~ —— **删**（作者 2026-09-16「去掉吧」）：
+  它直接渲染 `ReadOnlyProposal`，那个组件整个文件删了。
+
+  **核过不会净减守卫**：D59 这件事在活卡上另有 `ChangeListPanel.test.tsx`「长改动『收回』：卡顶
+  已在可视顶端之上，放回可视顶端下方 10px（D59）」，纯函数另有 `foldAnchor.test.ts` 八条，折叠件
+  另有 `CollabRound.test.tsx`「超过 5 行：截住，点正文展开、再点收回」。
+
+  ~~describe「历史里点进一条（B5，D20 / D21）」两条~~ —— **删**，换成上面那三条新的
+  （点一行就发给那一行 / 不跳章 / ＋新对话按得下去）和下面这一条（进去之后提议卡能采纳）。
+  理由：「顶上『‹ 历史 · 章名 · 只读』、提议卡没有一颗动作按钮」问的正是作者要去掉的那个东西。
+*/
+
+describe("目录里点一行 = 进这条对话（2026-09-16）", () => {
+  it("进了一条旧对话，它的提议卡在页边能采纳——不再是只读的", async () => {
+    stubBook();
+    openWrite();
+    await openHistory();
+
+    // `chapter:c3` 那条存着两条提议（`storedThreadWithProposals(["a1", "b1"])`），其中 b1 待你处理。
+    // 等的是**轮次里**那句话（`storedThreadWithProposals` 写的 `userMessage`）：`REPLACEMENT` 是提议
+    // 卡的载荷，画在卡上、不在对话里，拿它等会等不到。
+    await enterThread(/青绫纸这一段的浆色对不上/, "这一段再想想。（1）");
+
+    // 只读时代这里一颗动作按钮都没有；现在它就是正在说的那一条，页边卡上动作齐全。
+    await waitFor(() =>
+      expect(within(sidebar()).getAllByRole("button", { name: "放弃" }).length).toBeGreaterThan(0),
     );
-    fireEvent.click(screen.getByRole("button", { name: "展开全文" }));
-    const back = screen.getByRole("button", { name: "收回" });
-    const card = back.closest("[data-fold-block]") as HTMLElement;
-    expect(card).toHaveAttribute("data-read-only-proposal", "ro-long");
-    // jsdom 不排版：位置由这里给。副本上量到的那一次：卡顶离可视顶端 −2240.5。
-    const pane = card.parentElement as HTMLElement;
-    let scrollTop = 2395;
-    Object.defineProperty(pane, "scrollTop", {
-      configurable: true,
-      get: () => scrollTop,
-      set: (value: number) => {
-        scrollTop = value;
-      },
-    });
-    pane.getBoundingClientRect = () => ({ top: 100 }) as DOMRect;
-    card.getBoundingClientRect = () => ({ top: 100 - 2240.5 }) as DOMRect;
-    fireEvent.click(back);
-    expect(scrollTop).toBe(2395 - 2250.5);
-  });
-});
-
-describe("历史里点进一条（B5，D20 / D21）", () => {
-  it("顶上「‹ 历史 · 章名 · 只读」、右边导航条；提议卡只读：状态 + 自己记下的前→后，没有一颗动作按钮", async () => {
-    stubBook();
-    openWrite();
-    await openHistory();
-    fireEvent.click(row(/青绫纸这一段的浆色对不上/));
-
-    await waitFor(() => expect(readOnly().querySelectorAll("[data-read-only-proposal]")).toHaveLength(2));
-    const view = readOnly();
-    expect(within(view).getByRole("button", { name: "历史" })).toBeInTheDocument();
-    expect(within(view).getByText("第3章 青绫纸")).toBeInTheDocument();
-    expect(within(view).getByText("只读")).toBeInTheDocument();
-    expect(within(view).getByRole("listbox", { name: "快速跳转" })).toBeInTheDocument();
-    // 目录那一片换走了（D20：点进那一条，不是在那一行底下摊开）。
-    expect(within(sidebar()).queryByRole("group", { name: "筛选" })).toBeNull();
-
-    const adopted = view.querySelector<HTMLElement>('[data-read-only-proposal="a1"]');
-    const pending = view.querySelector<HTMLElement>('[data-read-only-proposal="b1"]');
-    if (adopted === null || pending === null) throw new Error("只读提议卡没画出来");
-    expect(within(adopted).getByText("已采纳")).toBeInTheDocument();
-    // 前→后是这一条自己记下的：原文是要换掉的那一截（不是 `base.text` 那一整章），修改后是 agent 的原话。
-    expect(adopted.textContent).toContain(REPLACED);
-    expect(adopted.textContent).toContain(REPLACEMENT);
-    expect(adopted.textContent).not.toContain("整章正文");
-    expect(within(pending).getByText("待你处理")).toBeInTheDocument();
-    // 没有任何动作：卡里的按钮只许是「看的方式」。
-    for (const card of [adopted, pending]) {
-      for (const button of within(card).queryAllByRole("button")) {
-        expect(["逐字", "对照", "展开全文", "收回"]).toContain(button.textContent);
-      }
-    }
-    expect(within(view).queryByRole("button", { name: /^(应用|仍然应用|放弃|撤回)$/ })).toBeNull();
-  });
-
-  it("「‹ 历史」回到目录；「返回当前」回到正在说的那一条", async () => {
-    stubBook();
-    openWrite();
-    await openHistory();
-
-    fireEvent.click(row(/青绫纸这一段的浆色对不上/));
-    await waitFor(() => expect(within(readOnly()).getByRole("button", { name: "历史" })).toBeInTheDocument());
-    fireEvent.click(within(readOnly()).getByRole("button", { name: "历史" }));
-    expect(within(sidebar()).queryByRole("region", { name: "只读的协作记录" })).toBeNull();
-    expect(row(/青绫纸这一段的浆色对不上/)).toBeVisible();
-
-    fireEvent.click(row(/青绫纸这一段的浆色对不上/));
-    await waitFor(() => expect(within(readOnly()).getByRole("button", { name: "返回当前" })).toBeInTheDocument());
-    fireEvent.click(within(readOnly()).getByRole("button", { name: "返回当前" }));
-    expectLive();
+    expect(within(sidebar()).getAllByRole("button", { name: /^(应用|仍然应用)$/ }).length).toBeGreaterThan(0);
   });
 });
 
@@ -700,28 +671,23 @@ describe("历史里点进一条（B5，D20 / D21）", () => {
  *
  * 变异：往 `CollabHistory.tsx` 头上加一行 `import { Composer } from "./CollabThread";`——这一条必须红。
  */
-describe("只读那两份文件的 import（D21）", () => {
-  const FORBIDDEN_NAMES = [
-    "Composer",
-    "ChangeListPanel",
-    "ChangeListTab",
-    "useAgUiRuntime",
-    "AssistantRuntimeProvider",
-    "probeModel",
-    "PendingAsk",
-    "useSession",
-    "setChangeItemStatus",
-    "revertChangeItem",
-    "restoreRemovedChange",
-    "assessUndo",
-    "restoreRemoved",
-    "getTombstone",
-    "applicationOf",
-  ];
-  const FORBIDDEN_MODULES = ["./ChangeListPanel", "../session", "@assistant-ui/react", "@assistant-ui/react-ag-ui"];
+describe("目录这一片不自己发消息（收窄后的 import 边界）", () => {
+  /*
+    ~~名单里原来还有 `ChangeListPanel` / `ChangeListTab` / `PendingAsk` / `useSession` /
+    `setChangeItemStatus` / 撤回那一串（`revertChangeItem`、`restoreRemovedChange`、
+    `assessUndo`、`restoreRemoved`、`getTombstone`、`applicationOf`），模块名单里还有
+    `./ChangeListPanel` 与 `../session`~~ —— 那些守的是「只读那一片不许写」，而只读这一层
+    2026-09-16 删了：点进去之后就是那条对话本身，采纳 / 撤回那条路**本来就该通**，再禁它们
+    就是禁一件应该发生的事。
 
-  for (const file of ["CollabHistory.tsx", "ReadOnlyProposal.tsx"]) {
-    it(`${file} 不 import 任何会写的东西`, () => {
+    **收窄保留，不整组删**：整组删掉，「目录这一片哪天自己挂上 runtime、自己发消息」就没人
+    守了——那是净减守卫。发消息的口子只该有一个（`CollabThread` 的 `PinnedThread`）。
+  */
+  const FORBIDDEN_NAMES = ["Composer", "useAgUiRuntime", "AssistantRuntimeProvider", "probeModel"];
+  const FORBIDDEN_MODULES = ["@assistant-ui/react", "@assistant-ui/react-ag-ui"];
+
+  for (const file of ["CollabHistory.tsx"]) {
+    it(`${file} 不 import 任何能自己发消息的东西`, () => {
       const source = readFileSync(join(__dirname, file), "utf8");
       // 只认行首的 import 语句：文件抬头的注释里就写着「不 import `Composer`」，不能被当成一条 import。
       const imports = [...source.matchAll(/^import\s+(?:type\s+)?([\s\S]*?)\s+from\s+"([^"]+)";/gm)];
@@ -745,7 +711,9 @@ describe("只读那两份文件的 import（D21）", () => {
  * ~~「按章显示的时候默认 scroll 到当前章为起始的位置」（作者）~~——B9-3 取消了对话与章的归属关系，贴顶那一套
  * （当前章组头贴在可视区顶端、当前章下面不够一屏就垫够）连同按章排一起删了。
  *
- * 这一组留下的是 §13.2 那张表里**另一半**：从只读那一条「‹ 历史」退回目录，回到点进去之前的位置（D60）。
+ * ~~这一组留下的是 §13.2 那张表里另一半：从只读那一条「‹ 历史」退回目录，回到点进去之前的位置（D60）。~~
+ * 只读那一层 2026-09-16 删了，「从只读退回目录」这条路没了；D60 剩下的那一半（**再进目录回到上次的位置**）
+ * 由「进出落点（§13.2）」那一组里「再进目录：回到上次离开目录时的位置」守着。这一组留下的是「进目录停在顶上」。
  * jsdom 不排版，位置全靠 `scrollTop` 自己记着的那个数。
  */
 describe("目录的位置（D60）", () => {
@@ -755,36 +723,29 @@ describe("目录的位置（D60）", () => {
 
   function Harness() {
     const [filter, setFilter] = useState<ThreadFilter | null>(null);
-    const [openId, setOpenId] = useState<string | null>(null);
     const [memory, setMemory] = useState<DirectoryMemory | null>(null);
     const names: Record<string, string> = { c1: "第1章 入司", c3: "第3章 青绫纸" };
-    // B8-3：目录、只读那一条各自一个滚动区（D66）；在哪一种视图、目录滚到哪儿由上一层记（`CollabTab`），这里照它接。
+    // 目录自己一个滚动区（D66）；目录滚到哪儿由上一层记（`CollabTab`），这里照它接。
+    // ~~`openId` / `onOpen` / `onBack` / `onContinue` / `nowTimeId` / 四个查表~~：只读那一层
+    // 2026-09-16 删了，目录没有第二种样子可进，那几样也跟着从 props 里没了。
     return (
       <div>
         <CollabHistory
-          openId={openId}
-          onOpen={setOpenId}
-          onBack={() => setOpenId(null)}
           newThread={{ blocked: false, onNew: () => {} }}
           directoryMemory={memory}
           onDirectoryMemory={setMemory}
           currentThreadId="chapter:c1"
           filter={filter}
           onFilter={setFilter}
-          nowTimeId={null}
           lookupChapterName={(id) => names[id] ?? null}
-          lookupTimePointTitle={() => null}
-          lookupCardLabel={() => null}
-          lookupBeatTitle={() => null}
-          lookupPlanNodeDescendantCount={() => null}
-          onContinue={() => {}}
+          onEnter={() => {}}
           onBackToLive={() => {}}
         />
       </div>
     );
   }
 
-  /** 目录自己的滚动区（D66）。从只读那一条退回来时目录是重挂的，所以每次现找。 */
+  /** 目录自己的滚动区（D66）。回到正在说的那一条时目录卸掉，再进来是重挂的一片，所以每次现找。 */
   const indexPane = () => document.querySelector<HTMLElement>('[data-collab-scroll="index"]');
 
   async function mountAnchored() {
@@ -817,19 +778,13 @@ describe("目录的位置（D60）", () => {
     expect(pane.querySelector('div[aria-hidden="true"]:empty')).toBeNull();
   });
 
-  it("从一条只读退回目录，回到点进去之前的位置", async () => {
-    const pane = await mountAnchored();
+  /*
+    ~~it「从一条只读退回目录，回到点进去之前的位置」~~ —— **删**（作者 2026-09-16「去掉吧」）：
+    它走的是「点一行 → 只读那一条 → 『‹ 历史』退回来」，中间那一站没了。
 
-    // 作者往下翻，点开一条，再退回来。位置是滚的时候记下的（真浏览器里写 `scrollTop` 也会发滚动事件）。
-    pane.scrollTop = 120;
-    fireEvent.scroll(pane);
-    fireEvent.click(screen.getByRole("button", { name: /点卯那一段先放着/ }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "历史" })).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: "历史" }));
-    // 退回来的目录是重挂的一片（只读那一条换走了它），不是原来那个节点。
-    expect(indexPane()).not.toBe(pane);
-    expect(indexPane()?.scrollTop).toBe(120);
-  });
+    D60「再进目录回到上次的位置」**没有跟着丢**：它在「进出落点（§13.2）」那一组里由
+    「再进目录：回到上次离开目录时的位置」守着（走的是「点『当前』回到正在说的那一条 → 再进目录」）。
+  */
 });
 
 /** 创作页上那一列正文。这一屏上 `<main>` 只有一个（故事计划页那个不在这一屏）。 */
@@ -921,16 +876,18 @@ describe("协作底栏 · 摊开历史也还在", () => {
     expect(composer()).toHaveValue("");
   });
 
-  it("B：摊开历史时从底栏发出去——发给当前这一章，不是历史里点开的那一条；发出去那一下回到正在说的那一条", async () => {
+  it("B：在目录上从底栏发出去——发给正在说的那一条；发出去那一下回到它", async () => {
     const sent = stubBackend();
     openWrite();
     goToChapter("青绫纸");
     await waitFor(() => expect(composer()).toBeInTheDocument());
     await openHistory();
-    // 点开的是第一章那一条：只读那一片摊在眼前，作者最容易以为自己在跟它说话。
-    fireEvent.click(row(/入司这一场再紧一点/));
-    await waitFor(() => expect(within(readOnly()).getByText("把点卯那两句并了。")).toBeInTheDocument());
-
+    /*
+      ~~先点开第一章那一条（只读那一片摊在眼前，作者最容易以为自己在跟它说话），再从底栏发一句~~
+      ——只读那一层 2026-09-16 删了，**点一行现在就是进那条对话**，「点开了却发给别处」这个陷阱
+      不存在了（点一行之后发给谁，由「目录里点一行，下一句就发给那一行」那一条守）。
+      这一条留下的是它真正的主题：**在目录上底栏照样能发**，而且发给的是正在说的那一条。
+    */
     await ask("这一处再压一压。");
 
     const runs = chatRuns(sent);
@@ -939,7 +896,7 @@ describe("协作底栏 · 摊开历史也还在", () => {
     expect(JSON.parse(runs[0].headers["x-agent-focus"])).toEqual({ id: "c3", kind: "chapter" });
     // ~~从底栏发出去不收起历史：作者说的就是「不与旁边的历史挂钩」。~~ 作者 2026-09-12：
     // 「发了就自动收起历史」。~~发出去那一下历史收起~~ B8-3（§13.2、D69）：发出去那一下回到正在说的这一条，问的
-    // 那句当场看得见——而它发给的仍是上面断过的第三章，不是刚才点开的第一章。
+    // 那句当场看得见。
     expectLive();
     await waitFor(() => expect(within(live()).getByText("这一处再压一压。")).toBeVisible());
   });
@@ -1006,7 +963,7 @@ describe("协作底栏 · 摊开历史也还在", () => {
    * 的关系，没说哪一页例外；按页分两套规矩，就得在这一格里写「现在是哪一页」，而这一格
    * 从来只认「有没有挂点」。
    */
-  it("故事计划页：输入框在侧边栏原地，摊开历史它也还在，排在历史下面、不进只读那一片", async () => {
+  it("故事计划页：输入框在侧边栏原地，摊开历史它也还在，排在目录下面、不进目录那一片", async () => {
     const sent = stubBackend();
     openWrite();
     goToChapter("青绫纸");
@@ -1017,15 +974,16 @@ describe("协作底栏 · 摊开历史也还在", () => {
     expect(sidebar()).toContainElement(composer());
 
     await openHistory();
-    fireEvent.click(row(/入司这一场再紧一点/));
-    await waitFor(() => expect(within(readOnly()).getByText("把点卯那两句并了。")).toBeInTheDocument());
 
     expect(sidebar()).toContainElement(composer());
     expect(composer()).toBeVisible();
-    expect(readOnly()).not.toContainElement(composer());
-    // 排在历史下面：只读那一片在 DOM 次序上先于输入框。~~目录那一行~~——点进一条之后目录换成那一条（D20）。
+    // ~~点进一条之后目录换成那一条（D20），量的是只读那一片~~——只读 2026-09-16 删了，量目录那一片。
+    const index = sidebar().querySelector<HTMLElement>('[data-collab-scroll="index"]');
+    if (index === null) throw new Error("目录的滚动区不在");
+    expect(index).not.toContainElement(composer());
+    // 排在历史下面：目录那一片在 DOM 次序上先于输入框。
     expect(
-      readOnly().compareDocumentPosition(composer()) & Node.DOCUMENT_POSITION_FOLLOWING,
+      index.compareDocumentPosition(composer()) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
 
     await ask("计划页上问一句。");
@@ -1095,16 +1053,11 @@ describe("进出落点（§13.2）", () => {
     expect(pane.scrollTop).toBe(500);
   });
 
-  it("只读那一条点「返回当前」：回到离开时的位置", async () => {
-    const pane = await liveAt500();
-    await openHistory();
-    fireEvent.click(row(/入司这一场再紧一点/));
-    await waitFor(() => expect(within(readOnly()).getByText("把点卯那两句并了。")).toBeInTheDocument());
-    pane.scrollTop = 0;
-    fireEvent.click(within(readOnly()).getByRole("button", { name: "返回当前" }));
-    expectLive();
-    expect(pane.scrollTop).toBe(500);
-  });
+  /*
+    ~~it「只读那一条点『返回当前』：回到离开时的位置」~~ —— **删**（作者 2026-09-16「去掉吧」）：
+    那颗「返回当前」在只读那一条的底栏上，随只读整层没了。「回到离开时的位置」这件事由上面
+    「目录里点『当前』：回到离开时的位置」守着，是同一条路。
+  */
 
   it("再进目录：回到上次离开目录时的位置", async () => {
     stubBackend();
@@ -1125,22 +1078,13 @@ describe("进出落点（§13.2）", () => {
     expect(again.scrollTop).toBe(80);
   });
 
-  it("目录里点别的一行：只读那一条停在最底下", async () => {
-    vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
-      return this instanceof HTMLElement && this.dataset.collabScroll === "thread" ? 2000 : 0;
-    });
-    stubBackend();
-    openWrite();
-    goToChapter("青绫纸");
-    await waitFor(() => expect(composer()).toBeInTheDocument());
-    await openHistory();
-    fireEvent.click(row(/入司这一场再紧一点/));
-    await waitFor(() => expect(within(readOnly()).getByText("把点卯那两句并了。")).toBeInTheDocument());
-    const pane = readOnly().querySelector<HTMLElement>('[data-collab-scroll="thread"]');
-    expect(pane?.scrollTop).toBe(2000);
-  });
+  /*
+    ~~it「目录里点别的一行：只读那一条停在最底下」~~ —— 落点这件事没变，只是到达的那一片从
+    「只读那一条」换成了「正在说的那一条」（作者 2026-09-16「去掉吧」）。原样并进下面那一条
+    （它量的是同一个落点，而且多守一道「等这一条报上来再落」）。
+  */
 
-  it("「接着这条说」：等那一条读回来再停到最底下——不拿上一条手上的轮次先落", async () => {
+  it("目录里点一行：等那一条读回来再停到最底下——不拿上一条手上的轮次先落", async () => {
     /*
      * 换过去那一下，协作这一格手上的轮数还是上一条报的（新那一条挂上、报一次之前）。只看「有没有轮次」的话，落点
      * 当场就用掉了，落在上一条的高度上；这一条读回来之后没人再落。滚动区的总高跟着里面的字走，两条不一样高，先落就红。
@@ -1160,11 +1104,9 @@ describe("进出落点（§13.2）", () => {
       goToChapter("入司");
       await waitFor(() => expect(within(live()).getByText("把点卯那两句并了。")).toBeVisible());
       await openHistory();
-      fireEvent.click(row(/青绫纸这一段的浆色对不上/));
       const answer = STORED["chapter:c3"].answer;
-      await waitFor(() => expect(within(readOnly()).getByText(answer)).toBeInTheDocument());
 
-      fireEvent.click(within(readOnly()).getByRole("button", { name: "接着这条说" }));
+      fireEvent.click(row(/青绫纸这一段的浆色对不上/));
 
       await waitFor(() => expect(within(live()).getByText(answer)).toBeVisible());
       // 落点跟着「这一条报上来的轮数」走，比字晚一拍到（报数在 effect 里）——等它落定，不是等字。
@@ -1268,7 +1210,7 @@ describe("进出落点（§13.2）", () => {
     };
   }
 
-  it("「接着这条说」停到底之后内容又长了（提议卡读回来）：跟着再贴底；作者自己滚了就不追", async () => {
+  it("点一行停到底之后内容又长了（提议卡读回来）：跟着再贴底；作者自己滚了就不追", async () => {
     // 副本上量到的：落在轮次一报上来那一刻，5 张提议卡随后读回来，又长了 424px，离底差一截（B8-5）。
     const observer = stubResizeObserver();
     STORED["chapter:c3"] = { question: "青绫纸这一段的浆色对不上。", answer: "浆色那一处改成了月白。" };
@@ -1285,8 +1227,7 @@ describe("进出落点（§13.2）", () => {
       await waitFor(() => expect(within(live()).getByText("把点卯那两句并了。")).toBeVisible());
       await openHistory();
       fireEvent.click(row(/青绫纸这一段的浆色对不上/));
-      await waitFor(() => expect(within(readOnly()).getByText("浆色那一处改成了月白。")).toBeInTheDocument());
-      fireEvent.click(within(readOnly()).getByRole("button", { name: "接着这条说" }));
+      await waitFor(() => expect(within(live()).getByText("浆色那一处改成了月白。")).toBeVisible());
       await waitFor(() => {
         expect(live().scrollTop).toBeGreaterThan(0);
         expect(live().scrollTop).toBe(live().scrollHeight);
@@ -1367,7 +1308,7 @@ describe("「下一轮」卡只在正在说的那一条里（B8-4）", () => {
     vi.restoreAllMocks();
   });
 
-  it("目录、只读那一条里都没有它", async () => {
+  it("目录里没有它；点一行进了那条对话之后它又回来了", async () => {
     stubBackend();
     openWrite();
     goToChapter("青绫纸");
@@ -1377,10 +1318,10 @@ describe("「下一轮」卡只在正在说的那一条里（B8-4）", () => {
     await openHistory();
     expect(within(sidebar()).queryByRole("region", { name: "上下文" })).toBeNull();
 
-    fireEvent.click(row(/入司这一场再紧一点/));
-    await waitFor(() => expect(within(readOnly()).getByText("把点卯那两句并了。")).toBeInTheDocument());
-    expect(within(sidebar()).queryByRole("region", { name: "上下文" })).toBeNull();
-    expect(readOnly().querySelector("[data-next-round]")).toBeNull();
+    // ~~点一行进只读那一条，那里也没有它~~——只读没了（2026-09-16）。点一行进的是**那条对话**，
+    // 它就是正在说的那一条，所以卡**该在**：反过来钉住这一点，免得哪天把它连着目录一起藏掉。
+    await enterThread(/入司这一场再紧一点/, "把点卯那两句并了。");
+    expect(within(live()).getByRole("region", { name: "上下文" })).toBeVisible();
   });
 
   it("摊开着往下读过了头再收起：卡顶端放回可视区顶端下方 10px（D59）", async () => {

@@ -762,8 +762,9 @@ function PinnedThread({
         {transcriptMounted && (
           <div hidden={transcriptHidden} className="flex min-h-0 flex-col gap-3">
             {/* ~~`FocusBanner`：「本条脉络钉在：X」~~ 作者 2026-09-14 点名删掉整个圆角框。它上面
-                没有别的功能（没有解钉按钮），而它说的永远是光标所在那一章——`activeThreadFor`
-                只认章 id 对得上的那枚钉子——正文抬头上已经写着同一章。 */}
+                没有别的功能（没有解钉按钮），而它说的永远是光标所在那一章，正文抬头上已经写着
+                同一章。（~~`activeThreadFor` 只认章 id 对得上的那枚钉子~~——2026-09-16 起钉子不带
+                章了，这半句跟着删。） */}
             <StoredNotice stored={stored} />
             {/*
               「还没说过话」只有在**服务端确认过**这条脉络是空的时候才成立。历史还

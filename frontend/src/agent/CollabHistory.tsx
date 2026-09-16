@@ -10,45 +10,31 @@ import { awaitingByThread } from "./awaiting";
 import {
   groupByTime,
   inThreadFilter,
-  railResultLine,
   relativeTime,
   roundOutcome,
   statusesByThread,
   type RoundOutcomeState,
   type ThreadFilter,
 } from "./collabOutcome";
-import { CollabRound, roundSteps, type RoundLookups } from "./CollabRound";
 import { Notice } from "./CollabThread";
-import { JumpRail, useRoundJumps, type RailRound } from "./JumpRail";
-import { ReadOnlyProposal } from "./ReadOnlyProposal";
-import type { Round, StoredThread } from "./rounds";
-import { toolDisplayName } from "./toolNames";
-import {
-  toolSummary,
-  type LookupBeatTitle,
-  type LookupCardLabel,
-  type LookupChapterName,
-  type LookupPlanNodeDescendantCount,
-  type LookupTimePointTitle,
-} from "./toolSummary";
-import {
-  loadStoredThread,
-  loadThreadList,
-  type ThreadList,
-  type ThreadSummary,
-} from "./transport";
+import type { LookupChapterName } from "./toolSummary";
+import { loadThreadList, type ThreadList, type ThreadSummary } from "./transport";
 
 /**
  * 协作历史 —— 整本书的协作脉络在一处摊开。
  *
  * 作者原话：「这个历史是整个作品内部全局可见的，所有章节的协作脉络都能看到，
- * 类似 Chatbot 的历史记录。」裁决是**两件事**：点开一条，就在协作这一格**原地
- * 只读**摊开；想接着说，另有一个明确动作把作者**切到那一章**去，切过去才是可写
- * 的活脉络。
+ * 类似 Chatbot 的历史记录。」
  *
- * 2026-09-12 作者又定了一句（「一章可有多条，手动开新的」）：同一章可以有好几行；那个
- * 明确动作从「切换到该章继续对话」改成「**接着这条说**」——切到那一章，**并且接着的
- * 就是这一条**，不是那一章最新那条。
+ * ~~裁决是**两件事**：点开一条，就在协作这一格**原地只读**摊开；想接着说，另有一个明确
+ * 动作把作者**切到那一章**去，切过去才是可写的活脉络。2026-09-12 那个明确动作从「切换到
+ * 该章继续对话」改成「**接着这条说**」。~~
+ *
+ * **2026-09-16 整条作废**：只读这一层的存在前提是「一条对话锁在一章上、别章的只能看」
+ * ——⑤-2 删掉服务端那把锁之后这个前提没了，作者当天先定「不跳章」，再答「去掉吧」。
+ * 于是：**目录里点一行 = 进这条对话**（钉上它、回到正在说的那一条、停在最底下），进去
+ * 之后能说话、提议卡能采纳能撤回，和正在说的那一条完全一样；`ReadOnlyThread`、
+ * `ReadOnlyProposal`、底栏那三颗（「历史记录 · 只读」「返回当前」「接着这条说」）一并删。
  *
  * 2026-09-14 作者看完原型 D 定的样子（B5，`design.md` §6；D20–D24、D28、D29）：
  *
@@ -57,30 +43,26 @@ import {
  *   更早，服务端就按最近说话倒着给）。~~按章：章按书里的先后、组头贴着滚、打开时当前章那一组贴顶、已删除的章
  *   和认不出钉在哪的各成一组~~ 整套删掉。每行上面那一小行**章名照旧写**：那是「这条对话聊过哪一章」，不是归属；
  *   没有章的那些不写。
- * - **点进那一条**（D20）：目录换成那一条的只读视图——顶上「‹ 返回历史 · 章名 · 只读」，中间一轮一轮和活对话同一张卡
- *   （`CollabRound`），右边同一条导航条，底下「返回当前」「接着这条说」。~~在目录那一行底下原地摊开~~——摊开的那一格
- *   放不下导航条。
+ * - ~~**点进那一条**（D20）：目录换成那一条的只读视图——顶上「‹ 返回历史 · 章名 · 只读」，中间一轮一轮和活对话同一张卡
+ *   （`CollabRound`），右边同一条导航条，底下「返回当前」「接着这条说」。~~ **2026-09-16 作废**：点一行直接进那条对话
+ *   （`onEnter`），协作这一格回到正在说的那一条。
  * - 筛选的 state 在 `CollabTab`（看正在说的那一条时这一格整个卸掉，它得活过去；~~排法~~ B9-3 之后没有排法了）。B8-3 起点进哪一条、目录滚
  *   到哪儿也由外面管（D60、D66）：「目录 / 一条」是协作那一格（`CollabPane`）的视图，不再是这一格自己的开合。
  *
  * ---
  *
- * **为什么只读是另一个组件，而不是给 `CollabThread` 加一个 `readOnly`。**
+ * **这一片自己不发消息。**
  *
- * 开关式的只读，安全靠的是「每一处会写的地方都记得看这个开关」。`CollabThread`
- * 里会写的不止输入框那一个：它挂着 `useAgUiRuntime` 的 runtime、开着
- * `probeModel`、还收 `pendingAsk`——那一条根本不经过输入框，是别处拟好直接
- * `send` 的。一个 `readOnly` 要同时挡住这四处，漏掉任何一处都是「界面上看不见输
- * 入框，但这条历史照样被写了一轮进去」，而且只在别人加第五处的那一天才发作。
+ * ~~为什么只读是另一个组件，而不是给 `CollabThread` 加一个 `readOnly`~~——只读这一层
+ * 2026-09-16 整个没了，那段话跟着没了。留下的是它那条**收窄后仍然成立**的一半：目录
+ * 这一片是一张列表，发消息的口子只该有一个（`CollabThread` 的 `PinnedThread`）。所以
+ * 这个文件不 import `Composer`、不建 runtime、不 probe。要让它能自己发，得先在这里写出
+ * 发送来——那是一次显眼的改动，不是一次漏看。
  *
- * 这里换成**结构上就没有发送这回事**：这个文件不 import `Composer`，不建
- * runtime，不 probe，不认 `pendingAsk`。要让它能发送，得先在这里写出发送来——
- * 那是一次显眼的改动，不是一次漏看。复用的只有 `CollabRound`：一轮长什么样，历史
- * 里和活脉络里本来就该是同一张卡。
+ * ~~提议卡画的是 `ReadOnlyProposal`，也不 import 撤回~~：点进去之后就是那条对话本身，
+ * 采纳 / 放弃 / 撤回该有的都有，那条路本来就该通。
  *
- * 提议卡同理（D21）：只读这一片画的是 `ReadOnlyProposal`，不是 `ChangeListPanel` 加开关；这里也不 import 撤回。
- *
- * 守卫见 `collab-history.test.tsx`「只读那一片里没有任何可提交的输入」「只读那两份文件的 import」。
+ * 守卫见 `collab-history.test.tsx`「`CollabHistory.tsx` 不自己发消息」（收窄后的 import 边界）。
  */
 
 /*
@@ -103,34 +85,23 @@ export type CollabHistoryProps = {
   /** 三个筛选里按下的那一个；`null` = 都没按。 */
   filter: ThreadFilter | null;
   onFilter: (filter: ThreadFilter | null) => void;
-  /**
-   * 已经确认还活着的时间点 id；「初始」是 `null`。一路传到 `CollabRound`，摘要句拿它
-   * 把模型写的 `at: "now"` 换成一个作者读得懂的时刻（见 `toolSummary`）。
-   *
-   * **这里传的是「现在的此刻」，不是那一轮发生时的此刻**——库里存的是模型原样吐出
-   * 的 `"now"` 那串字，那一刻是什么没有人记下来。所以一条很旧的脉络里，这句话说的
-   * 是「今天的此刻」。已知的偏差，认了：另外两条路更差——原样印 `now` 是句天书，
-   * 一律当没有此刻则会把每一条历史都说成「初始」。
-   */
-  nowTimeId: string | null;
+  /*
+    ~~`nowTimeId`、`lookupTimePointTitle` / `lookupCardLabel` / `lookupBeatTitle` /
+    `lookupPlanNodeDescendantCount`~~——这五个只服务只读那一片里的 `CollabRound` 与工具摘要，
+    随只读一起删（2026-09-16）。目录只用得着章名。
+  */
   lookupChapterName: LookupChapterName;
-  lookupTimePointTitle: LookupTimePointTitle;
-  lookupCardLabel: LookupCardLabel;
-  lookupBeatTitle: LookupBeatTitle;
-  lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount;
   /**
-   * 「接着这条说」：切到那一章，并且让**这一条**成为正在说的那条。调用方负责走现有的
-   * 换章路径、钉上这一条、收起这一片。
+   * 目录里点了一行（不是标「当前」那一行）：**进这条对话**。调用方负责钉上它、回到正在说的
+   * 那一条、停在最底下。
+   *
+   * ~~`onContinue(chapterId, threadId)`：切到那一章再钉~~——作者 2026-09-16「不跳。对话已经
+   * 不属于任何章，跳过去会把光标从你正在写的地方拉走。」所以这里只交出 thread id，一个字都
+   * 不提章。
    */
-  onContinue: (chapterId: string, threadId: string) => void;
-  /** 点「当前」那一条、或只读那一条底下的「返回当前」：回到正在说的那一条。 */
+  onEnter: (threadId: string) => void;
+  /** 点「当前」那一行、或目录读不回来时那一片底下的「返回当前」：回到正在说的那一条。 */
   onBackToLive: () => void;
-  /** 点进了哪一条（只读）；`null` = 在目录上（B8-3，D60）。 */
-  openId: string | null;
-  /** 目录里点了一条（不是「当前」那一条）。 */
-  onOpen: (threadId: string) => void;
-  /** 只读那一条左上角「‹ 历史」：回到目录。 */
-  onBack: () => void;
   /** 目录抬头上那颗「＋ 新对话」（原型 D；D68）。 */
   newThread: { blocked: boolean; onNew: () => void };
   /** 目录上一次滚到哪儿；`null` = 本页还没进过目录（D60：再进目录回到这里）。 */
@@ -141,18 +112,18 @@ export type CollabHistoryProps = {
 /** 目录记下的位置：滚到哪儿，以及当时是按哪一组条件（排法、筛选、当前章）排的。条件变了就不算数，重新贴顶。 */
 export type DirectoryMemory = { readonly top: number; readonly key: string };
 
-/** 一条脉络在目录里怎么称呼，以及能不能切过去。 */
+/**
+ * 一条对话在目录里那一行上面的小字：它**聊过**哪一章。
+ *
+ * ~~`switchTo`（能切过去时是章 id）、`blocked`（切不过去的原因）~~：随「接着这条说」一起删
+ * （2026-09-16）。点一行现在永远进得去，没有「切不过去」这回事。
+ */
 type RowIdentity = {
   /** 作者看得见的那个名字。**任何情况下都不是空的**。 */
   title: string;
-  /** 能切过去时是章 id；不能切时是 `null`。 */
-  switchTo: string | null;
-  /** 切不过去的原因。能切时是 `null`。 */
-  blocked: string | null;
 };
 
 const DELETED_CHAPTER = "已删除的章";
-const UNKNOWN_FOCUS = "认不出钉在哪";
 
 /**
  * 这条脉络钉在哪一章、还在不在。
@@ -162,22 +133,14 @@ const UNKNOWN_FOCUS = "认不出钉在哪";
  * 谈过，只是那一章后来删了。
  */
 function identify(entry: ThreadSummary, lookupChapterName: LookupChapterName): RowIdentity {
-  if (entry.chapterId === null) {
-    return {
-      title: UNKNOWN_FOCUS,
-      switchTo: null,
-      blocked: "这条脉络钉的不是某一章，没有可以切过去的地方。",
-    };
-  }
+  // 没有章的那些行根本不写这一小行（见下面 `row(...)` 那一处），所以这里走不到；留一个
+  // 老实的值，不编一句「认不出钉在哪」——B9-3 之后「不属于任何章」是常态，不是认不出。
+  if (entry.chapterId === null) return { title: "" };
   const name = lookupChapterName(entry.chapterId);
-  if (name === null) {
-    return {
-      title: DELETED_CHAPTER,
-      switchTo: null,
-      blocked: "这一章已经不在作品里了，没有可以切过去的地方。记录还在，能读不能接着说。",
-    };
-  }
-  return { title: name, switchTo: entry.chapterId, blocked: null };
+  // ~~「这一章已经不在作品里了，没有可以切过去的地方。记录还在，能读不能接着说。」~~——那句话
+  // 说的是「接着这条说」按不下去，那颗按钮 2026-09-16 删了：删掉的章那一条现在照样点得进去。
+  if (name === null) return { title: DELETED_CHAPTER };
+  return { title: name };
 }
 
 /**
@@ -284,7 +247,10 @@ function Body({ children }: { children: ReactNode }) {
 
 /**
  * 目录还画不出来（在读、读砸了）时的那一片。B8-3 起回到正在说的那一条靠目录里「当前」那一行（§13.2）；目录不在，那一行
- * 也不在，作者就困在这里——所以另给一颗「返回当前」，同只读那一条底栏上那一颗。
+ * 也不在，作者就困在这里——所以另给一颗「返回当前」。
+ *
+ * **这一颗留着**（2026-09-16 删掉的是只读那一条底栏上的那一颗）：它守的是「目录读不回来时作者出不去」那条死路，和只读
+ * 这一层无关。守卫见 `collab-history.test.tsx`「目录没能读回来：那一片底下有『返回当前』」。
  */
 function NotYet({ children, onBackToLive }: { children: ReactNode; onBackToLive: () => void }) {
   return (
@@ -309,17 +275,9 @@ export function CollabHistory({
   currentThreadId,
   filter,
   onFilter,
-  nowTimeId,
   lookupChapterName,
-  lookupTimePointTitle,
-  lookupCardLabel,
-  lookupBeatTitle,
-  lookupPlanNodeDescendantCount,
-  onContinue,
+  onEnter,
   onBackToLive,
-  openId,
-  onOpen,
-  onBack,
   newThread,
   directoryMemory,
   onDirectoryMemory,
@@ -366,10 +324,10 @@ export function CollabHistory({
     () => (loaded === null ? NO_AWAITING : awaitingByThread(loaded.sets, loaded.items)),
     [loaded],
   );
-  const itemsById = useMemo(
-    () => (loaded === null ? null : new Map(loaded.items.map((item) => [item.id, item]))),
-    [loaded],
-  );
+  /*
+    ~~`itemsById`（全书条目按 id，只读卡拿它认自己现在是什么状态）~~——只读那一片删掉之后
+    没有人再按 id 取单条了（目录那几行读的是 `loaded` 算出来的红点与小方块），2026-09-16 一并删。
+  */
 
   // 两份都落定了才画目录：筛选、小方块、红点都读后一份，先画一版再跳一版，按下的筛选会先放出全部再收回去。
   if (list === null || proposals === null) {
@@ -392,32 +350,10 @@ export function CollabHistory({
   // ~~一条都没有就只画一句话~~——B8-3 起回到正在说的那一条靠目录里「当前」那一行（§13.2），只画一句话就回不去了。一条
   // 都没有照样画目录：「当前」那一行照补，那句话挂在列表顶上（`Directory` 里 `threads.length === 0` 那一处）。
 
-  // 「当前」那一条走不到这里：目录那一行点下去就是 `onBackToLive`，不会记成 `openId`（只守那一道，不在这里再挡一次——
-  // 两道等价的闸门，拆掉哪一道测试都不红）。
-  const opened = openId === null ? null : (list.threads.find((entry) => entry.threadId === openId) ?? null);
-  if (opened !== null) {
-    return (
-      <ReadOnlyThread
-        key={opened.threadId}
-        threadId={opened.threadId}
-        firstMessage={opened.firstMessage}
-        identity={identify(opened, lookupChapterName)}
-        awaitingCount={awaiting.get(opened.threadId) ?? 0}
-        items={itemsById}
-        nowTimeId={nowTimeId}
-        lookups={{
-          lookupChapterName,
-          lookupTimePointTitle,
-          lookupCardLabel,
-          lookupBeatTitle,
-          lookupPlanNodeDescendantCount,
-        }}
-        onBack={onBack}
-        onBackToLive={onBackToLive}
-        onContinue={onContinue}
-      />
-    );
-  }
+  /*
+    ~~点进了某一条就换成 `ReadOnlyThread`（只读）~~——作者 2026-09-16「去掉吧」。目录里点一行
+    现在由 `onEnter` 往上交，上层钉上它、回到正在说的那一条；这一片自己不再有第二种样子。
+  */
 
   return (
     <Directory
@@ -431,7 +367,7 @@ export function CollabHistory({
       now={now}
       memory={directoryMemory}
       onMemory={onDirectoryMemory}
-      onOpen={onOpen}
+      onEnter={onEnter}
       onBackToLive={onBackToLive}
       newThread={newThread}
     />
@@ -459,7 +395,7 @@ function Directory({
   now,
   memory,
   onMemory,
-  onOpen,
+  onEnter,
   onBackToLive,
   newThread,
 }: {
@@ -475,8 +411,8 @@ function Directory({
   /** 上一次离开目录时滚到哪儿（D60）；`null` = 本页还没进过。 */
   memory: DirectoryMemory | null;
   onMemory: (memory: DirectoryMemory) => void;
-  /** 点进一条（不是「当前」那一条）。 */
-  onOpen: (threadId: string) => void;
+  /** 点一行进那条对话（不是「当前」那一条）。 */
+  onEnter: (threadId: string) => void;
   onBackToLive: () => void;
   newThread: { blocked: boolean; onNew: () => void };
 }) {
@@ -537,12 +473,12 @@ function Directory({
   }, [anchorKey]);
 
   const open = (entry: ThreadSummary) => () => {
-    // 「当前」那一条不进只读，直接把作者送回正在说的那一条。
+    // 标「当前」那一行就是正在说的那一条，直接把作者送回去（不用再钉一次）。
     if (currentThreadId !== null && entry.threadId === currentThreadId) {
       onBackToLive();
       return;
     }
-    onOpen(entry.threadId);
+    onEnter(entry.threadId);
   };
 
   const row = (entry: ThreadSummary, kicker?: string) => (
@@ -717,225 +653,5 @@ function IndexRow({
         {when !== null && <span className="ml-auto shrink-0">{when}</span>}
       </span>
     </button>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// 只读那一条
-// ---------------------------------------------------------------------------
-
-function parseArgs(args: string): unknown {
-  try {
-    return JSON.parse(args);
-  } catch {
-    return null;
-  }
-}
-
-/**
- * 点进来的那一条，**只读**。
- *
- * 自己去读 `GET /agent/threads/{id}`，走的是活脉络那条一模一样的路
- * （`loadStoredThread` → `parseStoredThread`）——历史与活脉络对同一份记录的理解
- * 必须是同一套，另写一份解析只是等着两边慢慢分岔。
- *
- * 这里没有 runtime、没有 probe、没有 `Composer`，提议卡是 `ReadOnlyProposal`。见文件抬头。导航条是活对话那一条
- * （`JumpRail` + `useRoundJumps`，BRIEF「D · 快速跳转导航条」第 6 条）；失败不记进库里，所以这里没有偏红的那一根。
- */
-function ReadOnlyThread({
-  threadId,
-  firstMessage,
-  identity,
-  awaitingCount,
-  items,
-  nowTimeId,
-  lookups,
-  onBack,
-  onBackToLive,
-  onContinue,
-}: {
-  threadId: string;
-  /** 这一条的第一句（抬头大字）；一句都没有是 `null`。 */
-  firstMessage: string | null;
-  identity: RowIdentity;
-  /** 这一条还有几张没处理的提议卡；`0` 就不挂。 */
-  awaitingCount: number;
-  /** 全书清单按 id；`null` = 没读回来（卡上说一句，导航条的结果行不猜状态）。 */
-  items: ReadonlyMap<string, ChangeItemView> | null;
-  nowTimeId: string | null;
-  lookups: RoundLookups;
-  onBack: () => void;
-  onBackToLive: () => void;
-  onContinue: (chapterId: string, threadId: string) => void;
-}) {
-  const [stored, setStored] = useState<StoredThread | null>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
-  const landed = useRef(false);
-  /** 小卡上点「过程 · N 步」：跳过去并切到「过程」。同 `CollabThread` 那一处。 */
-  const [processRequest, setProcessRequest] = useState<{ index: number; token: number } | null>(null);
-
-  useEffect(() => {
-    let alive = true;
-    void loadStoredThread(threadId).then((result) => {
-      if (alive) setStored(result);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [threadId]);
-
-  const rounds: readonly Round[] = stored?.kind === "ok" ? stored.rounds : [];
-
-  // 原型 D：打开一条就停在最底下（最新的那一轮，`body.scrollTop = body.scrollHeight`）。轮次读回来之后落一次；之后是
-  // 作者自己的事（B8-3，§13.2 那张表）。~~从目录深处点进来时把这一片的抬头拉到顶上~~：抬头不随内容滚了，不用拉。
-  useLayoutEffect(() => {
-    if (landed.current || rounds.length === 0) return;
-    const pane = scrollRef.current;
-    if (pane === null) return;
-    landed.current = true;
-    pane.scrollTop = pane.scrollHeight;
-  }, [rounds.length]);
-
-  const switchTo = identity.switchTo;
-  const railShown = rounds.length >= 2;
-  const proposedIds = rounds.map((round) =>
-    round.tools.flatMap((tool) => (tool.proposedItemId === null ? [] : [tool.proposedItemId])),
-  );
-  const railRounds: RailRound[] = rounds.map((round, index) => {
-    const outcome = roundOutcome(proposedIds[index], (itemId) => items?.get(itemId)?.status);
-    return {
-      ordinal: index + 1,
-      createdAt: round.createdAt,
-      question: round.question,
-      result: railResultLine(outcome, false),
-      steps: roundSteps(round).length,
-      pending: outcome.pending > 0,
-      failed: false,
-    };
-  });
-  const jumps = useRoundJumps(listRef, railShown);
-  /** 每一条提议卡抬头那一行：提出它的那一次调用的人话摘要，认不出来就是工具名（同「过程」里那一步）。 */
-  const summaries = new Map<string, string>();
-  for (const round of rounds) {
-    for (const tool of round.tools) {
-      if (tool.proposedItemId === null) continue;
-      summaries.set(
-        tool.proposedItemId,
-        toolSummary(
-          tool.name,
-          parseArgs(tool.args),
-          lookups.lookupChapterName,
-          lookups.lookupTimePointTitle,
-          lookups.lookupCardLabel,
-          lookups.lookupBeatTitle,
-          lookups.lookupPlanNodeDescendantCount,
-          nowTimeId,
-        ) ?? toolDisplayName(tool.name),
-      );
-    }
-  }
-
-  return (
-    <section aria-label="只读的协作记录" className="flex min-h-0 flex-1 flex-col">
-      {/* 抬头不随内容滚（原型 D 的 `ThreadHeader`）：「‹ 历史」回到目录，章名、第一句、「只读」。 */}
-      <header className="flex shrink-0 items-center gap-1.5 border-b border-[#e6ddd2] px-2 py-1.5">
-        <button
-          type="button"
-          onClick={onBack}
-          className="flex shrink-0 items-center gap-0.5 rounded-lg px-2 py-1.5 text-[12px] text-[#75695f] transition hover:bg-[#ede6dc]"
-        >
-          <span aria-hidden="true" className="text-[14px] leading-none">
-            ‹
-          </span>
-          历史
-        </button>
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-[11px] text-[#a0958a]">{identity.title}</div>
-          <div className="truncate text-[13px] font-medium text-[#3f4844]">{firstMessage ?? NO_FIRST_MESSAGE}</div>
-        </div>
-        <span className="shrink-0 rounded-full bg-[#ece5da] px-2 py-0.5 text-[11px] text-[#8c8176]">只读</span>
-        {/* 点进来那一格的右上角也挂一颗——作者：「对话折叠和展开时右上角都有」。 */}
-        <AwaitingBadge count={awaitingCount} />
-      </header>
-      <div ref={scrollRef} data-collab-scroll="thread" className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 pb-4 pt-3">
-        {stored === null && <p className="text-[12px] leading-5 text-[#a0958a]">正在读这条脉络…</p>}
-        {stored?.kind === "unreadable" && <Notice title="协作记录读不动">{stored.message}</Notice>}
-        {stored?.kind === "unsupported" && (
-          <Notice title="这条脉络没能读回来">记录还在作品包里。回到目录再点开一次。</Notice>
-        )}
-        {(stored?.kind === "absent" || (stored?.kind === "ok" && rounds.length === 0)) && (
-          <p className="text-[13px] leading-5 text-[#a0958a]">{NO_FIRST_MESSAGE}</p>
-        )}
-        {rounds.length > 0 && (
-          <div className="flex items-start gap-1">
-            <div ref={listRef} className="min-w-0 flex-1 space-y-3">
-              {rounds.map((round, index) => (
-                // 不传 `onRetry`：只读那一片没有「重试」。提议卡画的是只读那一张，没有按钮。
-                <CollabRound
-                  key={round.id}
-                  round={round}
-                  ordinal={index + 1}
-                  nowTimeId={nowTimeId}
-                  lookups={lookups}
-                  renderProposedItem={(itemId) => (
-                    <ReadOnlyProposal
-                      item={items?.get(itemId) ?? null}
-                      summary={summaries.get(itemId) ?? "提议"}
-                    />
-                  )}
-                  processRequest={processRequest?.index === index ? processRequest.token : null}
-                />
-              ))}
-            </div>
-            {railShown && (
-              // 同正在说的那一条（`CollabThread`）：单独一栏、sticky 在这一片自己的滚动区里（D66）；在它上面按指针、按键
-              // 不算「自己在滚」。
-              <div data-jump-rail className="sticky top-0 shrink-0 self-start" style={{ height: jumps.railHeight }}>
-                <JumpRail
-                  rounds={railRounds}
-                  current={jumps.current}
-                  onJump={(index, { process }) => {
-                    if (process) setProcessRequest((was) => ({ index, token: (was?.token ?? 0) + 1 }));
-                    jumps.jump(index);
-                  }}
-                />
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-      {/* 底栏不随内容滚（原型 D 的 `ReadOnlyBar`）：回到正在说的那一条，或者接着这条说。 */}
-      <div className="shrink-0 border-t border-[#e6ddd2] bg-[#f1ebe2] px-3 py-2">
-        <div className="flex items-center gap-2">
-          <span className="min-w-0 flex-1 truncate text-[12px] text-[#8c8176]">历史记录 · 只读</span>
-          <button
-            type="button"
-            onClick={onBackToLive}
-            className="shrink-0 text-[12px] text-[#75695f] underline-offset-2 transition hover:underline"
-          >
-            返回当前
-          </button>
-          {switchTo === null ? (
-            <button
-              type="button"
-              disabled
-              className="shrink-0 rounded-lg border border-[#e5ded5] bg-[#f7f4ef] px-3 py-1 text-[12px] text-[#b3aaa1]"
-            >
-              接着这条说
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => onContinue(switchTo, threadId)}
-              className="shrink-0 rounded-lg bg-[#8b5716] px-3 py-1 text-[12px] font-medium text-white transition hover:bg-[#744711]"
-            >
-              接着这条说
-            </button>
-          )}
-        </div>
-        {switchTo === null && <p className="mt-1 text-[12px] leading-5 text-[#a0958a]">{identity.blocked}</p>}
-      </div>
-    </section>
   );
 }

@@ -1546,6 +1546,14 @@ function CollabTab({
    * 2026-09-11 那条照旧成立：**正在说的那一条常驻**，看目录或只读那一条时只藏（`CollabPane`），runtime、正在跑的那一轮、
    * 还没落库的轮次都不断；输入框也不跟着视图出没（「底栏总是出现」）。
    */
+  /*
+    开页停在正在说的那一条。
+
+    作者 2026-09-16 定的是「停在历史列表上，你自己点」，那一条连同「开页 mint 一条空的钉上」
+    **挪到第二步**（CONTROL 2026-09-16）：改成目录会把 live 那一片 `hidden` 掉，而页边提议卡、
+    「上下文」都画在它里面——112 条与历史无关的判据会跟着红。这一步只做「去掉只读 + 点一行即
+    进入」，那一条和它的返工一起留给第二步。
+  */
   const [view, setView] = useState<PaneView>({ kind: "live" });
   /** 正在说的那一条要换的落点（`CollabPane`）：新的那一轮顶端 +10、最底下，或者顶上（「＋ 新对话」）。 */
   const [landing, setLanding] = useState<LiveLanding | null>(null);
@@ -1735,41 +1743,30 @@ function CollabTab({
       history={
         view.kind === "live" ? null : (
         <CollabHistory
-          openId={view.kind === "thread" ? view.id : null}
-          onOpen={(id) => setView({ kind: "thread", id })}
-          onBack={() => setView({ kind: "index" })}
           newThread={newThread}
           directoryMemory={directoryMemory}
           onDirectoryMemory={setDirectoryMemory}
           currentThreadId={threadId}
           filter={historyFilter}
           onFilter={setHistoryFilter}
-          nowTimeId={nowTimeId}
           lookupChapterName={lookupChapterName}
-          lookupTimePointTitle={lookupTimePointTitle}
-          lookupCardLabel={lookupCardLabel}
-          lookupBeatTitle={lookupBeatTitle}
-          lookupPlanNodeDescendantCount={lookupPlanNodeDescendantCount}
-          onContinue={(chapterId, continued) => {
-            // **走的是作者自己换章那条路**，不是另开一条「打开这条 thread 并允许
-            // 发送」。结构树里那颗章按钮做的就是这三件事（`setChapterId` 通到
-            // `goToChapter`：先 flush 写入队列再换章），这里一字不差地照做——切过
-            // 去之后 `CollabThread` 拿到的焦点，和作者手动把光标放进那一章拿到的
-            // 是同一个。
-            //
-            // 少的那一件是结构树按钮里的 `onBeatModeClear`：它是创作页根组件里的
-            // 局部复位（`setInitialBeatId(null)`），这一层够不着，而它管的是「从
-            // 节拍模式进来的那次初始定位」，和换章后焦点是哪一章无关。
-            session.setChapterId(chapterId);
-            session.setParagraph(null);
-            session.setBeatId(null);
-            // 2026-09-12「接着这条说」：切过去之后接着的就是**这一条**，不是那一章最新那条。
-            // 钉子上写着这一章，所以上面那次换章不会让它失效，认目录那一趟也不会再发生。
-            session.pinThread({ chapterId, threadId: continued });
+          onEnter={(entered) => {
+            /*
+              目录里点一行 = **进这条对话**（作者 2026-09-16：只读那一层「去掉吧」）。
+
+              ~~先 `setChapterId` 切到那一章再钉~~：作者同日定了「不跳。对话已经不属于任何章，
+              跳过去会把光标从你正在写的地方拉走。」所以这里**一个字都不碰光标**——
+              `session.setChapterId` / `setParagraph` / `setBeatId` 三句连同它们的理由一起删了。
+
+              钉子上写的章因此是**光标此刻所在的那一章**，不是这条对话聊过的那一章：作者停在哪，
+              这一条就在哪作数。钉子不再按章那一半（连同「开页停在目录」）在第二步。
+            */
+            if (focus === null) return;
+            session.pinThread({ chapterId: focus.id, threadId: entered });
             setView({ kind: "live" });
-            // 接着的那一条停在最底下（原型 D：打开一条就停在最底下），等它读回来再落。换章本身不动滚动区——光标换章不许
-            // 把侧栏拽走。
-            land("bottom", continued);
+            // 打开一条就停在最底下（原型 D），等**这一条**读回来再落——换过去那一下手上的轮数
+            // 还是上一条报的，只看「有没有轮次」会当场落在上一条的高度上。
+            land("bottom", entered);
           }}
           onBackToLive={() => {
             setView({ kind: "live" });
