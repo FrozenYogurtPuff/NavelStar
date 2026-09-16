@@ -1593,7 +1593,9 @@ describe("重开之后", () => {
 
     await waitFor(() => expect(screen.getByText("上一次问的")).toBeInTheDocument());
     expect(screen.getByText("上一次的回答")).toBeInTheDocument();
-    expect(screen.getByText(/来自作品包里的协作记录/)).toBeInTheDocument();
+    // ~~「以下 N 轮来自作品包里的协作记录。」~~ 作者 2026-09-16 第二轮验收点名删掉（B9-1）。
+    // 反过来钉住：谁把这句话加回来，这一条就红。库里那几轮照旧要画出来（上面两句）。
+    expect(screen.queryByText(/来自作品包里的协作记录/)).toBeNull();
 
     openRoundProcess();
     expect(screen.getByText("上一次的清单")).toBeInTheDocument();

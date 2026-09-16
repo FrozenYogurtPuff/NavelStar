@@ -764,7 +764,7 @@ function PinnedThread({
             {/* ~~`FocusBanner`：「本条脉络钉在：X」~~ 作者 2026-09-14 点名删掉整个圆角框。它上面
                 没有别的功能（没有解钉按钮），而它说的永远是光标所在那一章——`activeThreadFor`
                 只认章 id 对得上的那枚钉子——正文抬头上已经写着同一章。 */}
-            <StoredNotice stored={stored} storedCount={storedRounds.length} />
+            <StoredNotice stored={stored} />
             {/*
               「还没说过话」只有在**服务端确认过**这条脉络是空的时候才成立。历史还
               没读回来（`null`）或者读不回来（`unsupported` / `unreadable`）时说这
@@ -919,22 +919,10 @@ function PinnedThread({
  * 已经落地），不是「这个功能还没做」——但要说的话是同一句：画成空脉络，作者看到
  * 的是「我上次说的话没了」，然后他会去做找回记录的事。
  */
-function StoredNotice({
-  stored,
-  storedCount,
-}: {
-  stored: StoredThread | null;
-  storedCount: number;
-}) {
-  if (stored === null || stored.kind === "absent") return null;
-  if (stored.kind === "ok") {
-    if (storedCount === 0) return null;
-    return (
-      <p className="text-[12px] leading-5 text-[#a0958a]">
-        以下 {storedCount} 轮来自作品包里的协作记录。
-      </p>
-    );
-  }
+function StoredNotice({ stored }: { stored: StoredThread | null }) {
+  // ~~「以下 N 轮来自作品包里的协作记录。」~~ 作者 2026-09-16 第二轮验收点名删掉（B9-1）。
+  // 读回来了就一个字都不说；底下两支说的是**读不回来**，那两句照旧要说（理由见函数头上）。
+  if (stored === null || stored.kind === "absent" || stored.kind === "ok") return null;
   if (stored.kind === "unreadable") {
     // 422：原样显示，不提示换焦点，不清作品包。
     return <Notice title="协作记录读不动">{stored.message}</Notice>;

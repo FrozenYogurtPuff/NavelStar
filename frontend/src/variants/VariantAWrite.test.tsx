@@ -204,6 +204,20 @@ describe("创作页侧边栏 · 段落次序", () => {
     if (pane === null) throw new Error("协作那一格不在");
     expect(pane).toContainElement(within(sidebar).getByRole("region", { name: "下一轮会带上" }));
   });
+
+  it("右侧栏顶上不再有「页边协作」那一条", () => {
+    openWrite();
+
+    // 作者 2026-09-16 第二轮验收：「右侧顶栏页边协作这一条删掉」。四个字、底下那条
+    // `border-b`、为空横幅留的那一格一起走；`header` 现在就是 `ChangePreviewBanner`
+    // 本身，没有预览时它 `return null`，`UnifiedSidebar` 那句光秃秃的 `{header}` 于是
+    // 什么都不出。反过来钉住：谁把这条抬头加回来，这一条就红。
+    const sidebar = screen.getByRole("complementary", { name: "统一侧边栏" });
+    expect(within(sidebar).queryByText("页边协作")).toBeNull();
+    // 连那条空横线也不许剩下：抬头那一块是侧边栏的直接子 div，自带 `border-b`。
+    // （本页 `sections={[]}`，所以段落那一层带 `border-b` 的容器根本不渲染。）
+    expect(sidebar.querySelector(":scope > div.border-b")).toBeNull();
+  });
 });
 
 describe("结构树 · 章字数跟着手上的草稿走", () => {
@@ -3793,8 +3807,11 @@ describe("协作与正在参考 · 三个页面都挂", () => {
  * （「选2，整块删掉，连抬头一起」），而 `ChangePreviewBanner` 就挂在那块抬头里，
  * 于是这一页上再没有「退出预览」那颗按钮。所以下面变成：
  *
- * - **创作页、世界观页**：照旧问横幅——那两页的抬头都还在（创作页在 `WriteSidebar`
- *   的 `SidebarHeader kicker="页边协作"`，世界观页在 `VariantA` 里那块 `kicker="此刻"`）；
+ * - **世界观页**：照旧对着抬头问（`VariantA` 里那块 `kicker="此刻"`，那一页的抬头还在）；
+ * - **创作页**：2026-09-16 作者第二轮验收裁掉了「页边协作」那条抬头，横幅改成直接当
+ *   `UnifiedSidebar` 的 `header`。横幅还在、「退出预览」也还在，但**判据要对着整条侧边栏
+ *   问**：抬头没了之后 `sidebarHeader()` 取的 `:scope > div` 会落到下面的段落容器上，拿它
+ *   断言「没有横幅」是恒真的假绿——和下面故事计划页那一条踩的是同一个坑；
  * - **故事计划页**：问**剩下的那条出口**——再点一下那条点亮着的提议卡。
  *   `toggleChangePreview` 头一句就是「同一条同一章再点一次 → `setChangePreview(null)`」
  *   并且**当场 return**（不走后面的 `setSurface("write")`），所以在这一页点它就是
@@ -3805,7 +3822,8 @@ describe("协作与正在参考 · 三个页面都挂", () => {
  */
 describe("变更清单预览 · 进出都在右侧栏抬头上", () => {
   /**
-   * 右侧栏最上面那一块抬头（`SidebarHeader`）。
+   * 右侧栏最上面那一块抬头（`SidebarHeader`）。**今天只有世界观页还有这一块**——创作页
+   * 那一条 2026-09-16 被作者裁掉了，那一页的判法见下面那一条 `it`。
    *
    * 判据钉的是「摆在抬头里」：底下那些段落收起来是**卸掉**的
    * （`UnifiedSidebar` 的 `open &&`），出口混进去就会跟着一起消失。
@@ -3830,16 +3848,22 @@ describe("变更清单预览 · 进出都在右侧栏抬头上", () => {
     await screen.findByLabelText("正文预览");
   }
 
-  it("创作页：横幅在抬头上，点它正文就回到作者自己那一份", async () => {
+  it("创作页：横幅在右侧栏顶上，点它正文就回到作者自己那一份", async () => {
     await previewOnWritePage();
 
-    expect(sidebarHeader()).toHaveTextContent("正在应用变更清单预览");
+    // 「页边协作」那条抬头 2026-09-16 删了（作者第二轮验收），横幅现在**就是**
+    // `UnifiedSidebar` 的 `header`。所以这一页不能再用 `sidebarHeader()`：横幅收起来
+    // 之后它取的 `:scope > div` 会落到下面的段落容器上，拿那个断言「没有横幅」是恒真
+    // 的假绿。对着整条侧边栏问，和故事计划页那一条同一个理由。
+    const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
+    expect(sidebar()).toHaveTextContent("正在应用变更清单预览");
 
-    exitPreview();
+    fireEvent.click(within(sidebar()).getByRole("button", { name: "退出预览" }));
     await waitFor(() =>
       expect(screen.getByLabelText("章节正文")).toBeInTheDocument(),
     );
-    expect(sidebarHeader()).not.toHaveTextContent("正在应用变更清单预览");
+    expect(within(sidebar()).queryByRole("button", { name: "退出预览" })).toBeNull();
+    expect(sidebar()).not.toHaveTextContent("正在应用变更清单预览");
     expect(screen.queryByLabelText("正文预览")).toBeNull();
   });
 

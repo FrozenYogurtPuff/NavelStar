@@ -94,7 +94,6 @@ import { cardDescriptionKey } from "../changeList";
 import type { UndoApply, UndoWork, WorkText } from "../changeList";
 import {
   SidebarBanner,
-  SidebarHeader,
   UnifiedSidebar,
   type SidebarSection,
 } from "./UnifiedSidebar";
@@ -1393,8 +1392,9 @@ function CurrentStoryTimePicker({
  * 内容，协作清单都撤掉」，追问「『正在参考』跟着一起过去吗」答「跟着一起过去」。
  * 所以「协作」和「正在参考」变成 ~~`collabSection()` / `contextSection()` 两个不收
  * props 的段落~~ 三个页面共用的一格（B8-3 起是没有标题条的 `CollabBody`；B8-4 起「正在参考」收进了它里面的
- * 「下一轮」卡），三个页面各排一份；这一层只剩下这一屏独有的那一件事：抬头（~~预览横幅
- * 加当前故事时间~~，当前故事时间 2026-09-09 又搬回正文抬头去了，只剩预览横幅），外加
+ * 「下一轮」卡），三个页面各排一份；这一层只剩下这一屏独有的那一件事：~~抬头~~ 那个
+ * `header` 位（2026-09-16 作者裁掉了「页边协作」那条抬头，这一格现在就是预览横幅本身；
+ * 当前故事时间 2026-09-09 已经搬回正文抬头去了），外加
  * 把「协作」点名摊开的那条指令（`useCollabReveal`，只这一栏
  * 有，理由写在它头上）。中间原来那一段「变更清单」整格撤了，去处见 `ChangeListTab`
  * 头上那一段。
@@ -1405,36 +1405,15 @@ function WriteSidebar({ dimmed }: { dimmed: boolean }) {
   return (
     <UnifiedSidebar
       dimmed={dimmed}
-      header={
-        <SidebarHeader kicker="页边协作">
-          <ChangePreviewBanner />
-          {/*
-            这里原本还挂着两行「现在光标在哪」的状态：一行粗体说状态名（等待正文焦点
-            /当前插入位置/当前选区已锁定），一行小字说该拿它做什么。作者 2026-09-09
-            对着 dev server 看完的原话是「这些状态没有用」——他要的信息正文那边已经
-            给了（光标旁的 ✦ 自己会出现），抬头再复述一遍只是占地方。两行一起撤，
-            算这两行的 `focusNote` 也跟着删掉，不留没人调的函数。
-
-            ~~`<CurrentStoryTimePicker />`~~ 也不在这里了：作者 2026-09-09 原话
-            「移动到正文部分修订历史下边吧」，那一颗搬去了 `WriteSurface()` 抬头右
-            边那一列，跟「自动保存 / 本章历史」同栏（作者说的「修订历史」那一颗
-            2026-09-10 已经删掉，那一行剩的是「本章历史」）。搬走之后这个抬头常态下
-            只剩一个
-            `ChangePreviewBanner`，而它没有预览的时候返回 `null`——也就是说常态下
-            这里是一条只写着「页边协作」的空横条。**这一条已如实上报，没有自己加东
-            西补位。**
-
-            作者 2026-09-10 裁决：**「留标题，去掉空的那块」**。所以这里一个字没
-            补——「页边协作」四个字和底下那条 `border-b` 原样留着，空的那一格由
-            `SidebarHeader` 自己用 `empty:hidden` 收掉（见那边的注释：为什么是 CSS
-            而不是在这里判、以及为什么这条 jsdom 守不住）。**不要在这里改成
-            `{hasPreview ? <ChangePreviewBanner /> : null}` 这一类**：那等于把「有没
-            有预览」这个判断在父子两处各写一遍，而父组件手里的 `children` 是
-            `<ChangePreviewBanner />` 这个元素本身，永远不是 `null`，它根本问不出子
-            组件会不会渲染成空。
-          */}
-        </SidebarHeader>
-      }
+      // ~~`SidebarHeader kicker="页边协作"`~~ 作者 2026-09-16 第二轮验收：「右侧顶栏页边协作
+      // 这一条删掉」。四个字、底下那条 `border-b`、为空横幅留的那一格，一起走。
+      //
+      // **横幅留着**（CONTROL 2026-09-16 裁决）：那是作者 2026-09-10 自己要的「⚠ 正在应用
+      // 变更清单预览 / 退出预览」，也是这一页退出预览的两个出口之一（另一个是再点一下那条
+      // 点亮着的提议卡）。现在它**就是** `header`：没有预览时它 `return null`，而
+      // `UnifiedSidebar` 那一层是光秃秃的一句 `{header}`（没有包一层带边框或内边距的壳），
+      // 所以常态下右侧栏顶上一个像素都不出——不留空横线，也不留空白占位。
+      header={<ChangePreviewBanner />}
       sections={[]}
       // 作者 2026-09-15 第 4 条：「将协作作为侧边栏唯一的section」（D63）。「正在参考」B8-4 之前暂时挂在它下面。
       pane={<CollabBody />}
@@ -2536,7 +2515,8 @@ function clip(text: string): string {
  * 是提议的样子，出口就在这句话底下。
  *
  * ~~**三个页面都挂。**~~ **今天挂两页**：创作页（`VariantAWrite.tsx` 的
- * `WriteSidebar`，就是本文件里那个 `SidebarHeader kicker="页边协作"`）和世界观页
+ * `WriteSidebar` 把它**直接当 `UnifiedSidebar` 的 `header`** 递进去——「页边协作」那条
+ * 抬头 2026-09-16 被作者裁掉了，横幅留着）和世界观页
  * （`VariantA.tsx` 的 `SidebarHeader kicker="此刻"`）。故事计划页那一份 2026-09-10
  * 被 E4（`22291c5`）连着整块「此刻」抬头一起删掉了——作者原话「此刻这个板块，好像在
  * 故事计划这四个标签页里都是没用的。可以直接删掉」，裁决「选2，整块删掉，连抬头一
