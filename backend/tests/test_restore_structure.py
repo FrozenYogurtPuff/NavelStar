@@ -84,6 +84,57 @@ def test_restore_structure_blocked_when_changed(seeded: Path) -> None:
     assert load_work(seeded)["revision"] == revision
 
 
+def test_restore_structure_blocked_when_new_chapter_deleted(seeded: Path) -> None:
+    application, _ = _split_application(seeded)
+    item_id = _adopt(seeded, application)
+    client = TestClient(create_app(seeded), raise_server_exceptions=False)
+    deleted = client.delete(f"/chapters/{NEW_CHAPTER_ID}")
+    assert deleted.status_code == 200, deleted.text
+    after_delete = load_work(seeded)
+    revision = after_delete["revision"]
+    response = client.post(f"/change-items/{item_id}/restore-structure")
+    assert response.status_code == 409, response.text
+    body = response.json()
+    assert body["error"] == "already_modified"
+    assert body["detail"]
+    assert load_work(seeded) == after_delete
+    assert load_work(seeded)["revision"] == revision
+
+
+def test_restore_structure_blocked_when_new_beat_deleted(seeded: Path) -> None:
+    application, _, _ = _beat_split_application(seeded)
+    item_id = _adopt_beat_split(seeded, application)
+    client = TestClient(create_app(seeded), raise_server_exceptions=False)
+    deleted = client.delete(f"/beats/{NEW_BEAT_ID}")
+    assert deleted.status_code == 200, deleted.text
+    after_delete = load_work(seeded)
+    revision = after_delete["revision"]
+    response = client.post(f"/change-items/{item_id}/restore-structure")
+    assert response.status_code == 409, response.text
+    body = response.json()
+    assert body["error"] == "already_modified"
+    assert body["detail"]
+    assert load_work(seeded) == after_delete
+    assert load_work(seeded)["revision"] == revision
+
+
+def test_restore_structure_blocked_when_original_beat_deleted(seeded: Path) -> None:
+    application, _, _ = _beat_split_application(seeded)
+    item_id = _adopt_beat_split(seeded, application)
+    client = TestClient(create_app(seeded), raise_server_exceptions=False)
+    deleted = client.delete("/beats/b6")
+    assert deleted.status_code == 200, deleted.text
+    after_delete = load_work(seeded)
+    revision = after_delete["revision"]
+    response = client.post(f"/change-items/{item_id}/restore-structure")
+    assert response.status_code == 409, response.text
+    body = response.json()
+    assert body["error"] == "already_modified"
+    assert body["detail"]
+    assert load_work(seeded) == after_delete
+    assert load_work(seeded)["revision"] == revision
+
+
 @pytest.mark.parametrize(
     ("mode", "status", "error"),
     [

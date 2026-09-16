@@ -241,7 +241,7 @@ def restore_chapter_split(package_path: str, application: Mapping[str, Any]) -> 
         except NotFoundError:
             current_ids = {str(row[0]) for row in conn.execute("SELECT id FROM chapter")}
             reasons.extend(f"chapter missing: {chapter_id}" for chapter_id in chapter_ids if chapter_id not in current_ids)
-            raise ValueError(*reasons or ["chapter structure changed"])
+            raise StructureModified(*reasons or ["chapter structure changed"])
         if current != after:
             if current is not None:
                 reasons.append("chapter structure changed")
@@ -328,7 +328,24 @@ def restore_beat_split(package_path: str, application: Mapping[str, Any]) -> dic
     new_beat_id = str(application["newBeatId"])
 
     with _write_package(package_path) as conn:
-        current = capture_beat_structure(conn, chapter_id, [beat_id, new_beat_id])
+        try:
+            current = capture_beat_structure(conn, chapter_id, [beat_id, new_beat_id])
+        except NotFoundError:
+            reasons: list[str] = []
+            if conn.execute("SELECT 1 FROM chapter WHERE id=?", (chapter_id,)).fetchone() is None:
+                reasons.append(f"chapter missing: {chapter_id}")
+            present_beats = {
+                str(row[0])
+                for row in conn.execute(
+                    "SELECT id FROM beat WHERE id IN (?, ?)", (beat_id, new_beat_id)
+                )
+            }
+            reasons.extend(
+                f"beat missing: {missing_id}"
+                for missing_id in (beat_id, new_beat_id)
+                if missing_id not in present_beats
+            )
+            raise StructureModified(*reasons or ["beat structure changed"])
         if current != after:
             raise StructureModified("beat structure changed")
 
