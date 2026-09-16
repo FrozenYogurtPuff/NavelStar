@@ -22,9 +22,17 @@ from .change_set import (
 )
 from .change_transform import TransformSkip, transform
 from .context_list import build_context_list
-from .manuscript_structure import utf16_len
+from .manuscript import DuplicateIdError
+from .manuscript_structure import (
+    StructureRuleError,
+    capture_beat_structure,
+    capture_chapter_structure,
+    plan_beat_split,
+    plan_chapter_split,
+    utf16_len,
+)
 from .projection import _time_nodes, point_rank, point_ranks, project, standing_at, version_at
-from .storage import load_work, normalize_chapter_title
+from .storage import connect, load_work, normalize_chapter_title
 from .structural_change import merge as merge_structural
 
 
@@ -928,6 +936,59 @@ def propose_chapter_add(package: str, thread_id: str, round_id: str, volume_id: 
     chapter_id = _new_ulid()
     payload = {"chapterId": chapter_id, "volumeId": volume_id, "afterId": after_id, "title": normalized, "text": text, "outline": outline}
     item = append_item(package, thread_id=thread_id, round_id=round_id, kind="chapter.add", target={"volumeId": volume_id, "afterId": after_id}, payload=payload, rationale=rationale, base={})
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
+def _split_error(exc: Exception) -> InvalidTarget:
+    names = {
+        "offset_out_of_range": "拆分位置必须在正文内部",
+        "beat_crosses_offset": "有节拍跨过拆分位置",
+        "not_paragraph_start": "拆分位置必须在段落开头",
+        "no_range": "节拍没有正文范围",
+        "title_blank": "新标题不能为空",
+        "title_unstable": "新章标题规范化后不稳定",
+        "invalid_id": "新条目 id 无效",
+    }
+    return InvalidTarget(names.get(str(exc), f"不能拆分：{exc}"))
+
+
+def propose_chapter_split(package: str, thread_id: str, round_id: str, chapter_id: str, at_text: str, new_title: str, rationale: str) -> dict[str, Any]:
+    chapter = _chapter(package, chapter_id)
+    text = str(chapter.get("text", ""))
+    if not at_text or text.count(at_text) != 1:
+        raise InvalidTarget("拆分文字必须在章节正文中恰好出现一次")
+    offset = utf16_len(text[:text.index(at_text)])
+    new_id = _new_ulid()
+    conn = connect(package)
+    try:
+        before = capture_chapter_structure(conn, [chapter_id])
+        after = plan_chapter_split(before, offset, new_id, new_title)
+    except (StructureRuleError, DuplicateIdError) as exc:
+        raise _split_error(exc) from None
+    finally:
+        conn.close()
+    payload = {"chapterId": chapter_id, "newChapterId": new_id, "offset": offset, "newTitle": after["chapters"][1]["title"], "preview": {"before": before, "after": after}}
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="chapter.split", target={"chapterId": chapter_id}, payload=payload, rationale=rationale, base=before)
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
+def propose_beat_split(package: str, thread_id: str, round_id: str, beat_id: str, at_text: str, new_title: str, rationale: str) -> dict[str, Any]:
+    chapter, _beat_row = _beat(package, beat_id)
+    text = str(chapter.get("text", ""))
+    if not at_text or text.count(at_text) != 1:
+        raise InvalidTarget("拆分文字必须在章节正文中恰好出现一次")
+    offset = utf16_len(text[:text.index(at_text)])
+    new_id = _new_ulid()
+    conn = connect(package)
+    try:
+        before = capture_beat_structure(conn, str(chapter["id"]), [beat_id])
+        after = plan_beat_split(before, beat_id, text, offset, new_id, new_title)
+    except (StructureRuleError, DuplicateIdError) as exc:
+        raise _split_error(exc) from None
+    finally:
+        conn.close()
+    payload = {"beatId": beat_id, "newBeatId": new_id, "offset": offset, "newTitle": next(beat["title"] for beat in after["beats"] if beat["id"] == new_id), "preview": {"before": before, "after": after}}
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="beat.split", target={"beatId": beat_id}, payload=payload, rationale=rationale, base=before)
     return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
 
 
