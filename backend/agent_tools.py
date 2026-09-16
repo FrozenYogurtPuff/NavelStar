@@ -914,6 +914,22 @@ def propose_chapter_rename(package: str, thread_id: str, round_id: str, chapter_
     item = append_item(package, thread_id=thread_id, round_id=round_id, kind="chapter.rename", target={"chapterId": chapter_id}, payload={"chapterId": chapter_id, "title": normalized}, rationale=rationale, base={"title": chapter.get("title", "")})
     return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
 
+def propose_chapter_add(package: str, thread_id: str, round_id: str, volume_id: str | None, after_id: str | None, title: str, text: str = "", outline: str = "", rationale: str = "") -> dict[str, Any]:
+    work = load_work(package)
+    if volume_id is not None and not any(v.get("id") == volume_id for v in work.get("volumes", [])):
+        raise InvalidTarget("找不到目标卷")
+    siblings = _chapter_siblings(work, volume_id)
+    if after_id is not None and after_id not in siblings:
+        raise InvalidTarget("落点不在目标卷")
+    normalized = normalize_chapter_title(title)
+    if not normalized or normalize_chapter_title(normalized) != normalized:
+        raise InvalidTarget("章标题无效")
+    chapter_id = _new_ulid()
+    payload = {"chapterId": chapter_id, "volumeId": volume_id, "afterId": after_id, "title": normalized, "text": text, "outline": outline}
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="chapter.add", target={"volumeId": volume_id, "afterId": after_id}, payload=payload, rationale=rationale, base={})
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
 def propose_chapter_move(package: str, thread_id: str, round_id: str, chapter_id: str, volume_id: str | None, after_id: str | None, rationale: str) -> dict[str, Any]:
     work = load_work(package)
     chapter = _chapter(package, chapter_id)
@@ -992,6 +1008,38 @@ def propose_text_change(
 
 def _append_structural(package: str, thread_id: str, round_id: str, kind: str, target: dict[str, Any], payload: dict[str, Any], rationale: str) -> dict[str, Any]:
     item = append_item(package, thread_id=thread_id, round_id=round_id, kind=kind, target=target, payload=payload, rationale=rationale, base=proposal_base(package, kind, target))
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
+def propose_beat_add(package: str, thread_id: str, round_id: str, chapter_id: str, after_id: str | None, title: str, range_text: str | None = None, color: str | None = None, tail_following: bool = False, rationale: str = "") -> dict[str, Any]:
+    chapter = _chapter(package, chapter_id)
+    beats = chapter.get("beats", [])
+    if after_id is not None and not any(b.get("id") == after_id for b in beats):
+        raise InvalidTarget("落点不在本章")
+    if not title.strip():
+        raise InvalidTarget("节拍标题不能为空")
+    if color is None:
+        color = "#64748b"
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+        raise InvalidTarget("颜色格式无效")
+    start = end = None
+    if range_text is not None:
+        text = str(chapter.get("text", ""))
+        first = text.find(range_text)
+        if first < 0 or first != text.rfind(range_text):
+            raise InvalidTarget("范围必须在正文中恰好出现一次")
+        start, end = first, first + len(range_text)
+        if start and text[start - 1] != "\n":
+            raise InvalidTarget("范围必须从段首开始")
+        if end != len(text) and text[end] != "\n":
+            raise InvalidTarget("范围必须到段尾结束")
+        for beat in beats:
+            rng = beat.get("range")
+            if rng and start < rng.get("end", 0) and end > rng.get("start", 0):
+                raise InvalidTarget("范围与现有节拍重叠")
+    beat_id = _new_ulid()
+    payload = {"beatId": beat_id, "chapterId": chapter_id, "afterId": after_id, "title": title, "rangeStart": start, "rangeEnd": end, "color": color, "tailFollowing": tail_following}
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="beat.add", target={"chapterId": chapter_id, "afterId": after_id}, payload=payload, rationale=rationale, base={})
     return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
 
 

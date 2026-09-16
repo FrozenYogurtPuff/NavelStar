@@ -2134,6 +2134,23 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     propose_writing_rule: { rationale: "理由是内容，不放进短摘要。" },
     propose_chapter_rename: { title: "新章名尚未落地，写进摘要后作者会在屏幕上找不到它。", rationale: "理由是内容，不放进短摘要。" },
     propose_chapter_move: { rationale: "理由是内容，不放进短摘要。" },
+    propose_chapter_add: {
+      volume_id: "卷是定位，不放进内容摘要。",
+      after_id: "落点是定位，不放进内容摘要。",
+      title: "新章名是内容，不放进定位摘要。",
+      text: "正文是内容，由变更清单完整显示。",
+      outline: "章纲是内容，由变更清单完整显示。",
+      rationale: "理由是内容，不放进短摘要。",
+    },
+    propose_beat_add: {
+      chapter_id: "章节是定位，不放进内容摘要。",
+      after_id: "落点是定位，不放进内容摘要。",
+      range_text: "范围是内容，不放进定位摘要。",
+      title: "新节拍标题是内容，不放进定位摘要。",
+      color: "颜色是外观设置，不放进定位摘要。",
+      tail_following: "尾随设置是外观，不放进定位摘要。",
+      rationale: "理由是内容，不放进短摘要。",
+    },
     propose_material_add: { title: "新资料", body: "正文", use_when: "提示", after_id: "m1", rationale: "理由" },
     propose_text_change: {
       new_text:

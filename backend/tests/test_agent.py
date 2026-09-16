@@ -25,7 +25,7 @@ from pydantic_ai.models.test import TestModel
 import backend.agent as agent_module
 import backend.agent_tools as agent_tools_module
 from backend.app import create_app
-from backend.change_set import list_items
+from backend.change_set import append_item, get_item, list_items
 from backend.collab import load_history, save_round
 from backend.storage import load_work
 
@@ -991,6 +991,8 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
         "propose_material_edit": (agent_module.propose_material_edit_tool, {"id": "m1", "body": "改", "use_when": None, "rationale": "r"}),
         "propose_chapter_rename": (agent_module.propose_chapter_rename_tool, {"chapter_id": "c1", "title": "新章名", "rationale": "r"}),
         "propose_chapter_move": (agent_module.propose_chapter_move_tool, {"chapter_id": "c1", "volume_id": "sf1", "after_id": None, "rationale": "r"}),
+        "propose_chapter_add": (agent_module.propose_chapter_add_tool, {"volume_id": "sf1", "after_id": None, "title": "新增章", "text": "正文", "outline": "章纲", "rationale": "r"}),
+        "propose_beat_add": (agent_module.propose_beat_add_tool, {"chapter_id": "c1", "after_id": None, "title": "新增节拍", "range_text": None, "color": None, "tail_following": False, "rationale": "r"}),
     }
 
 
@@ -1026,7 +1028,7 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
         assert len(deps.tool_calls) == 1
         recorded.append(deps.tool_calls[0]["name"])
 
-    assert len(recorded) == 31
+    assert len(recorded) == 33
     assert sorted(observed["registered"]) == sorted(recorded), (
         f"模型看见的是 {observed['registered']}，落表的是 {recorded}；prd.md §3 按这二十个名字写死了摘要句式"
     )
@@ -1318,7 +1320,7 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     assert "伪造历史" not in rendered and "伪造工具返回" not in rendered
     assert "真实提问" in rendered and "作者确认清单：原样中文" in rendered
     tools = observed["tools"]
-    assert isinstance(tools, list) and len(tools) == 31
+    assert isinstance(tools, list) and len(tools) == 33
     assert {tool.name for tool in tools} >= {
         "propose_text_change", "propose_description_change",
     }
@@ -1900,3 +1902,85 @@ def test_duplicate_paragraphs_without_index_list_both_in_style_examples(monkeypa
     result = agent_module.find_style_examples_tool(cast(Any, SimpleNamespace(deps=deps)), "是")
     assert [hit["paragraph_start"] for hit in result["hits"]] == [0, 2]
     assert all(hit.get("position") != "changed" for hit in result["hits"])
+
+
+def _proposal_deps(seeded: Path, thread: str = "t5", round_id: str = "r") -> Any:
+    return SimpleNamespace(deps=agent_module.AgentDeps(work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded), thread_id=thread, round_id=round_id))
+
+
+def test_chapter_add_group_normalizes_title(seeded: Path) -> None:
+    groups = []
+    for i, title in enumerate((" 新 章 ", "新 章", "新\t章", "另一章")):
+        groups.append(agent_module.propose_chapter_add_tool(cast(Any, _proposal_deps(seeded, round_id=str(i))), "v1", None, title, rationale="r")["item"]["variantGroup"])
+    assert groups[0] == groups[1] == groups[2] != groups[3]
+
+
+def test_beat_add_group_normalizes_title(seeded: Path) -> None:
+    groups = []
+    for i, title in enumerate((" 新 节拍 ", "新 节拍", "新\t节拍", "另一节拍")):
+        groups.append(agent_module.propose_beat_add_tool(cast(Any, _proposal_deps(seeded, round_id=str(i))), "c1", None, title, rationale="r")["item"]["variantGroup"])
+    assert groups[0] == groups[1] == groups[2] != groups[3]
+
+
+@pytest.mark.parametrize("field", ["chapterId", "volumeId", "afterId", "title", "text", "outline"])
+def test_chapter_add_adoption_binds_all_fields(seeded: Path, field: str) -> None:
+    item = append_item(seeded, thread_id="bind", round_id=field, kind="chapter.add", target={"volumeId": "v1", "afterId": None}, payload={"chapterId": "new", "volumeId": "v1", "afterId": None, "title": "新章", "text": "正文", "outline": "纲"}, rationale="r", base={})
+    app = {"kind": "chapterAdd", "chapterId": "new", "volumeId": "v1", "afterId": None, "title": "新章", "text": "正文", "outline": "纲"}
+    app[field] = cast(Any, {"chapterId": "other", "volumeId": "v2", "afterId": "c1", "title": "另一章", "text": "另一正文", "outline": "另一纲"}[field])
+    response = TestClient(create_app(seeded)).patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": app})
+    stored = get_item(seeded, item["id"])
+    assert response.status_code == 422 and stored is not None and stored["status"] == "pending"
+
+
+@pytest.mark.parametrize("field", ["beatId", "chapterId", "afterId", "title", "rangeStart", "rangeEnd", "color", "tailFollowing"])
+def test_beat_add_adoption_binds_all_fields(seeded: Path, field: str) -> None:
+    payload = {"beatId": "new", "chapterId": "c1", "afterId": None, "title": "新节拍", "rangeStart": None, "rangeEnd": None, "color": "#64748b", "tailFollowing": False}
+    item = append_item(seeded, thread_id="bind", round_id=field, kind="beat.add", target={"chapterId": "c1", "afterId": None}, payload=payload, rationale="r", base={})
+    app = {"kind": "beatAdd", **payload}
+    replacements = {"beatId": "other", "chapterId": "c2", "afterId": "missing", "title": "另一节拍", "rangeStart": 1, "rangeEnd": 2, "color": "#ffffff", "tailFollowing": True}
+    app[field] = cast(Any, replacements[field])
+    response = TestClient(create_app(seeded)).patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": app})
+    stored = get_item(seeded, item["id"])
+    assert response.status_code == 422 and stored is not None and stored["status"] == "pending"
+
+
+def test_add_ids_are_minted_at_proposal(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    values = iter(("01J00000000000000000000001", "01J00000000000000000000002"))
+    monkeypatch.setattr(agent_tools_module, "_new_ulid", lambda: next(values))
+    chapter = agent_module.propose_chapter_add_tool(cast(Any, _proposal_deps(seeded)), "v1", None, "新章", "正文", "纲", "r")["item"]
+    beat = agent_module.propose_beat_add_tool(cast(Any, _proposal_deps(seeded, round_id="b")), "c1", None, "新节拍", rationale="r")["item"]
+    assert "chapterId" not in chapter["target"] and chapter["payload"]["chapterId"] == "01J00000000000000000000001"
+    assert beat["payload"]["beatId"] == "01J00000000000000000000002"
+    client = TestClient(create_app(seeded))
+    response = client.post("/chapters", json={"id": "01J00000000000000000000001", "volumeId": "v1", "position": 1, "title": chapter["payload"]["title"], "text": "正文", "outline": "纲"})
+    assert response.status_code == 200, response.json()
+    assert any(c["id"] == "01J00000000000000000000001" for c in load_work(seeded)["chapters"])
+
+
+def test_beat_add_range_text_must_be_paragraph_aligned(seeded: Path) -> None:
+    from backend.manuscript import save_chapter_text
+    save_chapter_text(str(seeded), "c1", "甲段一\n乙段二\n丙段三")
+    for range_text in ("段", "乙段", "段二"):
+        result = agent_module.propose_beat_add_tool(cast(Any, _proposal_deps(seeded, round_id=range_text)), "c1", None, "范围节拍", range_text=range_text, rationale="r")
+        assert result["error"] == "invalid_target"
+    assert list_items(seeded) == []
+
+
+def test_t5_chapter_add_dotted_proposal_adopts_with_camel_application(seeded: Path) -> None:
+    from backend.agent_tools import propose_chapter_add
+    item = propose_chapter_add(str(seeded), "t5", "r", "v1", None, "跨层新章", "正文", "纲", "r")["item"]
+    client = TestClient(create_app(seeded))
+    assert client.post("/chapters", json={"id": item["payload"]["chapterId"], "volumeId": "v1", "position": 0, "title": item["payload"]["title"], "text": "正文", "outline": "纲"}).status_code == 200
+    app = {"kind": "chapterAdd", **{k: item["payload"][k] for k in ("chapterId", "volumeId", "afterId", "title", "text", "outline")}}
+    response = client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": app})
+    assert response.status_code == 200, {"response": response.json(), "payload": item["payload"], "application": app}
+
+
+def test_t5_beat_add_dotted_proposal_adopts_with_camel_application(seeded: Path) -> None:
+    from backend.agent_tools import propose_beat_add
+    item = propose_beat_add(str(seeded), "t5", "r", "c1", None, "跨层新节拍", None, None, False, "r")["item"]
+    client = TestClient(create_app(seeded))
+    assert client.post("/chapters/c1/beats", json={"id": item["payload"]["beatId"], "position": 0, "title": item["payload"]["title"], "range": None, "color": item["payload"]["color"], "tailFollowing": False}).status_code == 200
+    app = {"kind": "beatAdd", **{k: item["payload"][k] for k in ("beatId", "chapterId", "afterId", "title", "rangeStart", "rangeEnd", "color", "tailFollowing")}}
+    response = client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": app})
+    assert response.status_code == 200, response.json()

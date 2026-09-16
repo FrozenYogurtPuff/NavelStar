@@ -54,6 +54,8 @@ export const TOOL_NAMES_IN_CHINESE: Readonly<Record<string, string>> = {
   propose_text_change: "提议改正文",
   propose_chapter_rename: "提议改章名",
   propose_chapter_move: "提议挪章",
+  propose_chapter_add: "提议新添一章",
+  propose_beat_add: "提议新添节拍",
   propose_description_change: "提议改描述",
   propose_time_point_add: "提议加时间点",
   propose_time_point_move: "提议挪时间点",
