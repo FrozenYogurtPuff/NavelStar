@@ -1960,9 +1960,17 @@ def test_add_ids_are_minted_at_proposal(seeded: Path, monkeypatch: pytest.Monkey
 def test_beat_add_range_text_must_be_paragraph_aligned(seeded: Path) -> None:
     from backend.manuscript import save_chapter_text
     save_chapter_text(str(seeded), "c1", "甲段一\n乙段二\n丙段三")
-    for range_text in ("段", "乙段", "段二"):
+    cases = [
+        # 这一例只测唯一性，不计作段落对齐覆盖。
+        ("段", "范围必须在正文中恰好出现一次"),
+        ("乙段", "范围必须到段尾结束"),
+        ("段二", "范围必须从段首开始"),
+        ("一\n乙", "范围必须从段首开始"),
+    ]
+    for range_text, message in cases:
         result = agent_module.propose_beat_add_tool(cast(Any, _proposal_deps(seeded, round_id=range_text)), "c1", None, "范围节拍", range_text=range_text, rationale="r")
         assert result["error"] == "invalid_target"
+        assert result["message"] == message
     assert list_items(seeded) == []
 
 
