@@ -14,6 +14,8 @@ from .agent_tools import (
     _paragraphs,
     check_draft,
     propose_beat_add,
+    propose_beat_move,
+    propose_beat_range,
     propose_chapter_add,
     propose_chapter_move,
     propose_chapter_rename,
@@ -115,6 +117,8 @@ def _register_tools(target: Any) -> None:
     target.tool(propose_chapter_move_tool, name="propose_chapter_move")
     target.tool(propose_chapter_add_tool, name="propose_chapter_add")
     target.tool(propose_beat_add_tool, name="propose_beat_add")
+    target.tool(propose_beat_move_tool, name="propose_beat_move")
+    target.tool(propose_beat_range_tool, name="propose_beat_range")
     target.tool(propose_material_edit_tool, name="propose_material_edit")
     target.tool(propose_description_change_tool, name="propose_description_change")
     for tool, name in ((propose_time_point_add_tool, "propose_time_point_add"), (propose_time_point_move_tool, "propose_time_point_move"), (propose_time_point_rename_tool, "propose_time_point_rename"), (propose_time_point_remove_tool, "propose_time_point_remove"), (propose_card_existence_tool, "propose_card_existence"), (propose_plan_node_add_tool, "propose_plan_node_add"), (propose_plan_node_remove_tool, "propose_plan_node_remove"), (propose_plan_node_move_tool, "propose_plan_node_move"), (propose_relation_add_tool, "propose_relation_add"), (propose_relation_remove_tool, "propose_relation_remove")):
@@ -371,6 +375,20 @@ def propose_beat_add_tool(ctx: RunContext[AgentDeps], chapter_id: str, after_id:
         result = {"error": "invalid_target", "message": str(exc)}
     return ctx.deps.call("propose_beat_add", args, result)
 
+
+def propose_beat_move_tool(ctx: RunContext[AgentDeps], beat_id: str, after_id: str | None, rationale: str) -> dict[str, Any]:
+    """提议调整同一章节内节拍顺序；after_id 为 null 表示置于最前。节拍或落点不存在、跨章、自己落自己或顺序不变时拒绝。"""
+    args = {"beat_id": beat_id, "after_id": after_id, "rationale": rationale}
+    try: result = propose_beat_move(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, beat_id, after_id, rationale)
+    except InvalidTarget as exc: result = {"error": "invalid_target", "message": str(exc)}
+    return ctx.deps.call("propose_beat_move", args, result)
+
+def propose_beat_range_tool(ctx: RunContext[AgentDeps], beat_id: str, range_text: str | None, rationale: str) -> dict[str, Any]:
+    """提议修改节拍正文范围；range_text 为 null 表示清除范围。节拍不存在、文本不唯一、未按段首段尾对齐、重叠或范围不变时拒绝。"""
+    args = {"beat_id": beat_id, "range_text": range_text, "rationale": rationale}
+    try: result = propose_beat_range(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, beat_id, range_text, rationale)
+    except InvalidTarget as exc: result = {"error": "invalid_target", "message": str(exc)}
+    return ctx.deps.call("propose_beat_range", args, result)
 
 def propose_chapter_move_tool(ctx: RunContext[AgentDeps], chapter_id: str, volume_id: str | None, after_id: str | None, rationale: str) -> dict[str, Any]:
     """作者要调整章节顺序或换卷时使用；给章节 id、目标卷和锚点。

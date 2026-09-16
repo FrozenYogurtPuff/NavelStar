@@ -171,5 +171,15 @@
     "use_when",
     "after_id",
     "rationale"
+  ],
+  "propose_beat_move": [
+    "beat_id",
+    "after_id",
+    "rationale"
+  ],
+  "propose_beat_range": [
+    "beat_id",
+    "range_text",
+    "rationale"
   ]
 }

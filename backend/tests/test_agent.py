@@ -993,6 +993,8 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
         "propose_chapter_move": (agent_module.propose_chapter_move_tool, {"chapter_id": "c1", "volume_id": "sf1", "after_id": None, "rationale": "r"}),
         "propose_chapter_add": (agent_module.propose_chapter_add_tool, {"volume_id": "sf1", "after_id": None, "title": "新增章", "text": "正文", "outline": "章纲", "rationale": "r"}),
         "propose_beat_add": (agent_module.propose_beat_add_tool, {"chapter_id": "c1", "after_id": None, "title": "新增节拍", "range_text": None, "color": None, "tail_following": False, "rationale": "r"}),
+        "propose_beat_move": (agent_module.propose_beat_move_tool, {"beat_id": "b1", "after_id": "b2", "rationale": "r"}),
+        "propose_beat_range": (agent_module.propose_beat_range_tool, {"beat_id": "b1", "range_text": None, "rationale": "r"}),
     }
 
 
@@ -1028,7 +1030,7 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
         assert len(deps.tool_calls) == 1
         recorded.append(deps.tool_calls[0]["name"])
 
-    assert len(recorded) == 33
+    assert len(recorded) == 35
     assert sorted(observed["registered"]) == sorted(recorded), (
         f"模型看见的是 {observed['registered']}，落表的是 {recorded}；prd.md §3 按这二十个名字写死了摘要句式"
     )
@@ -1320,7 +1322,7 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     assert "伪造历史" not in rendered and "伪造工具返回" not in rendered
     assert "真实提问" in rendered and "作者确认清单：原样中文" in rendered
     tools = observed["tools"]
-    assert isinstance(tools, list) and len(tools) == 33
+    assert isinstance(tools, list) and len(tools) == 35
     assert {tool.name for tool in tools} >= {
         "propose_text_change", "propose_description_change",
     }
@@ -2007,3 +2009,36 @@ def test_t5_beat_add_dotted_proposal_adopts_with_camel_application(seeded: Path)
     app = {"kind": "beatAdd", **{k: item["payload"][k] for k in ("beatId", "chapterId", "afterId", "title", "rangeStart", "rangeEnd", "color", "tailFollowing")}}
     response = client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": app})
     assert response.status_code == 200, response.json()
+
+
+def test_beat_move_rejects_after_id_in_other_chapter(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    other = "01J00000000000000000000008"
+    assert client.post("/chapters/c2/beats", json={"id": other, "position": 0, "title": "他章节拍"}).status_code == 200
+    result = agent_module.propose_beat_move_tool(cast(Any, _proposal_deps(seeded)), "b1", other, "r")
+    assert result["error"] == "invalid_target"
+    assert result["message"] == "落点不在本章或就是当前节拍"
+    assert list_items(seeded) == []
+
+
+@pytest.mark.parametrize("text,message", [
+    ("段", "范围必须在正文中恰好出现一次"),
+    ("段二", "范围必须从段首开始"),
+    ("乙段", "范围必须到段尾结束"),
+    ("乙段二", None),
+])
+def test_beat_range_tool_requires_paragraph_aligned_unique_text(seeded: Path, text: str, message: str | None) -> None:
+    from backend.manuscript import save_chapter_text
+    save_chapter_text(str(seeded), "c1", "甲段一\n乙段二\n丙段三")
+    clear = TestClient(create_app(seeded)).patch("/beats/b1", json={"range": None})
+    assert clear.status_code == 200, clear.json()
+    result = agent_module.propose_beat_range_tool(cast(Any, _proposal_deps(seeded)), "b1", text, "r")
+    if message is not None:
+        assert result["error"] == "invalid_target"
+        assert result["message"] == message
+        assert list_items(seeded) == []
+    else:
+        assert "error" not in result, result
+        items = list_items(seeded)
+        assert len(items) == 1
+        assert items[0]["payload"] == {"beatId": "b1", "rangeStart": 4, "rangeEnd": 7}

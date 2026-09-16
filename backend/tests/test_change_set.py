@@ -934,3 +934,94 @@ def test_collab_delete_kinds_adopt_with_real_tombstone(
         json={"status": "adopted", "application": application},
     )
     assert response.status_code == 200
+
+
+def _beat_proposal_application(seeded: Path, kind: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    payload: dict[str, Any]
+    if kind == "beatMove":
+        payload = {"beatId": "b1", "chapterId": "c1", "afterId": "b2"}
+        application = {"kind": kind, "beatId": "b1", "chapterId": "c1", "before": {"siblings": ["b1", "b2", "b3"]}, "after": {"siblings": ["b2", "b1", "b3"]}}
+        proposal = "beat.move"
+    else:
+        payload = {"beatId": "b1", "rangeStart": 4, "rangeEnd": 7}
+        application = {"kind": kind, "beatId": "b1", "before": {"rangeStart": None, "rangeEnd": None}, "after": {"rangeStart": 4, "rangeEnd": 7}}
+        proposal = "beat.range"
+    item = append_item(seeded, thread_id="t5-3", round_id=kind, kind=proposal, target={"beatId": "b1"}, payload=payload, rationale="r", base={})
+    return item, application
+
+
+def _assert_beat_application_rejected(seeded: Path, item: dict[str, Any], application: dict[str, Any]) -> None:
+    response = TestClient(create_app(seeded)).patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
+    assert response.status_code == 422, response.json()
+    assert "bad_application" in response.text
+    stored = get_item(seeded, item["id"])
+    assert stored is not None and stored["status"] == "pending"
+
+
+@pytest.mark.parametrize("after_id,bad_order", [("b2", ["b2", "b3", "b1"]), (None, ["b2", "b1", "b3"])])
+def test_beat_move_adoption_binds_placement(seeded: Path, after_id: str | None, bad_order: list[str]) -> None:
+    payload = {"beatId": "b1", "chapterId": "c1", "afterId": after_id}
+    item = append_item(seeded, thread_id="t5-3", round_id="move", kind="beat.move", target={"beatId": "b1"}, payload=payload, rationale="r", base={})
+    application = {"kind": "beatMove", "beatId": "b1", "chapterId": "c1", "before": {"siblings": ["b1", "b2", "b3"]}, "after": {"siblings": bad_order}}
+    _assert_beat_application_rejected(seeded, item, application)
+
+
+def test_beat_range_adoption_binds_both_ends(seeded: Path) -> None:
+    item, application = _beat_proposal_application(seeded, "beatRange")
+    application["after"]["rangeEnd"] = 8
+    _assert_beat_application_rejected(seeded, item, application)
+
+
+def test_beat_range_application_shape(seeded: Path) -> None:
+    item, application = _beat_proposal_application(seeded, "beatRange")
+    application["before"]["extra"] = 0
+    _assert_beat_application_rejected(seeded, item, application)
+
+
+@pytest.mark.parametrize("kind", ["beatMove", "beatRange"])
+def test_t5_beat_application_on_wrong_proposal_kind_is_rejected(seeded: Path, kind: str) -> None:
+    _, application = _beat_proposal_application(seeded, kind)
+    payload = {"beatId": "b1", "chapterId": "c1", "afterId": "b2", "rangeStart": 4, "rangeEnd": 7}
+    item = append_item(seeded, thread_id="wrong", round_id=kind, kind="beat.range" if kind == "beatMove" else "beat.move", target={"beatId": "b1"}, payload=payload, rationale="r", base={})
+    _assert_beat_application_rejected(seeded, item, application)
+
+
+def test_t5_beat_move_dotted_proposal_adopts_with_camel_application(seeded: Path) -> None:
+    from backend.agent_tools import propose_beat_move
+    client = TestClient(create_app(seeded))
+    new_id = "01J00000000000000000000009"
+    assert client.post("/chapters/c1/beats", json={"id": new_id, "position": 1, "title": "下一拍"}).status_code == 200
+    before = next(c for c in load_work(seeded)["chapters"] if c["id"] == "c1")
+    order = [b["id"] for b in before["beats"]]
+    item = propose_beat_move(str(seeded), "t5-3", "move", "b1", new_id, "r")["item"]
+    assert item["kind"] == "beat.move"
+    assert item["base"] == {"chapterId": "c1", "siblings": order}
+    after = [x for x in order if x != "b1"]
+    after.insert(after.index(new_id) + 1, "b1")
+    response = client.put("/chapters/c1/beats/order", json={"beatIds": after})
+    assert response.status_code == 200, response.json()
+    chapter = next(c for c in load_work(seeded)["chapters"] if c["id"] == "c1")
+    assert [b["id"] for b in chapter["beats"]] == after
+    application = {"kind": "beatMove", "beatId": "b1", "chapterId": "c1", "before": {"siblings": order}, "after": {"siblings": after}}
+    response = client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
+    assert response.status_code == 200, response.json()
+    assert response.json()["application"] == application
+
+
+def test_t5_beat_range_dotted_proposal_adopts_with_camel_application(seeded: Path) -> None:
+    from backend.agent_tools import propose_beat_range
+    from backend.manuscript import save_chapter_text
+    save_chapter_text(str(seeded), "c1", "甲段一\n乙段二\n丙段三")
+    client = TestClient(create_app(seeded))
+    assert client.patch("/beats/b1", json={"range": None}).status_code == 200
+    item = propose_beat_range(str(seeded), "t5-3", "range", "b1", "乙段二", "r")["item"]
+    assert item["kind"] == "beat.range"
+    assert item["base"] == {"chapterId": "c1", "rangeStart": None, "rangeEnd": None}
+    response = client.patch("/beats/b1", json={"range": {"start": 4, "end": 7}})
+    assert response.status_code == 200, response.json()
+    chapter = next(c for c in load_work(seeded)["chapters"] if c["id"] == "c1")
+    assert chapter["beats"][0]["range"] == {"start": 4, "end": 7}
+    application = {"kind": "beatRange", "beatId": "b1", "before": {"rangeStart": None, "rangeEnd": None}, "after": {"rangeStart": 4, "rangeEnd": 7}}
+    response = client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
+    assert response.status_code == 200, response.json()
+    assert response.json()["application"] == application

@@ -948,6 +948,49 @@ def propose_chapter_move(package: str, thread_id: str, round_id: str, chapter_id
     item = append_item(package, thread_id=thread_id, round_id=round_id, kind="chapter.move", target={"chapterId": chapter_id}, payload=payload, rationale=rationale, base={"volumeId": chapter.get("volumeId"), "siblings": old})
     return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
 
+def _beat(package: str, beat_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    work = load_work(package)
+    for chapter in work.get("chapters", []):
+        for beat in chapter.get("beats", []):
+            if beat.get("id") == beat_id:
+                return chapter, beat
+    raise InvalidTarget(f"找不到节拍「{beat_id}」")
+
+def propose_beat_move(package: str, thread_id: str, round_id: str, beat_id: str, after_id: str | None, rationale: str) -> dict[str, Any]:
+    chapter, _beat_row = _beat(package, beat_id)
+    beats = chapter.get("beats", [])
+    ids = [b["id"] for b in beats]
+    if after_id is not None and (after_id not in ids or after_id == beat_id):
+        raise InvalidTarget("落点不在本章或就是当前节拍")
+    before = ids[:]
+    dest = [x for x in ids if x != beat_id]
+    dest.insert(0 if after_id is None else dest.index(after_id) + 1, beat_id)
+    if dest == before:
+        raise InvalidTarget("挪完顺序没有变化")
+    payload = {"beatId": beat_id, "chapterId": chapter["id"], "afterId": after_id}
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="beat.move", target={"beatId": beat_id}, payload=payload, rationale=rationale, base={"chapterId": chapter["id"], "siblings": before})
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+def propose_beat_range(package: str, thread_id: str, round_id: str, beat_id: str, range_text: str | None, rationale: str) -> dict[str, Any]:
+    chapter, beat = _beat(package, beat_id)
+    current = beat.get("range")
+    start = end = None
+    if range_text is not None:
+        text = str(chapter.get("text", "")); start = text.find(range_text)
+        if start < 0 or start != text.rfind(range_text): raise InvalidTarget("范围必须在正文中恰好出现一次")
+        end = start + len(range_text)
+        if start and text[start - 1] != "\n": raise InvalidTarget("范围必须从段首开始")
+        if end != len(text) and text[end] != "\n": raise InvalidTarget("范围必须到段尾结束")
+        for other in chapter.get("beats", []):
+            rng = other.get("range")
+            if other["id"] != beat_id and rng and start < rng.get("end", 0) and end > rng.get("start", 0): raise InvalidTarget("范围与现有节拍重叠")
+    old = (current or {})
+    if old.get("start") == start and old.get("end") == end: raise InvalidTarget("范围没有变化")
+    payload = {"beatId": beat_id, "rangeStart": start, "rangeEnd": end}
+    base = {"chapterId": chapter["id"], "rangeStart": old.get("start"), "rangeEnd": old.get("end")}
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="beat.range", target={"beatId": beat_id}, payload=payload, rationale=rationale, base=base)
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
 def propose_material_add(
     package: str, thread_id: str, round_id: str, title: str, body: str,
     use_when: str, after_id: str | None, rationale: str,

@@ -180,6 +180,20 @@ export function toolSummary(
       const after = placementClause(args, "after_id", (x) => chapterName(x, lookupChapterName), "排在最前", (t) => `排在「${t}」之后`);
       return after === null ? null : `提议新添一章 · 到${volume} · ${after}`;
     }
+    case "propose_beat_move": {
+      const id = requiredString(args, "beat_id");
+      if (id === null) return null;
+      const after = placementClause(args, "after_id", (x) => beatName(x, lookupBeatTitle), "排在最前", (t) => `排在「${t}」之后`);
+      const rationale = typeof args.rationale === "string" ? ` · 理由「${args.rationale.slice(0, 12)}」` : "";
+      return after === null ? null : `提议挪节拍 · ${beatName(id, lookupBeatTitle)} · ${after}${rationale}`;
+    }
+    case "propose_beat_range": {
+      const id = requiredString(args, "beat_id");
+      if (id === null) return null;
+      const range = typeof args.range_text === "string" ? `改为「${args.range_text.slice(0, 12)}」` : "清除范围";
+      const rationale = typeof args.rationale === "string" ? ` · 理由「${args.rationale.slice(0, 12)}」` : "";
+      return `提议改节拍范围 · ${beatName(id, lookupBeatTitle)} · ${range}${rationale}`;
+    }
     case "propose_beat_add": {
       const id = requiredString(args, "chapter_id");
       if (id === null) return null;

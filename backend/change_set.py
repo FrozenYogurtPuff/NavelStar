@@ -230,7 +230,8 @@ def append_item(
             group_target = {"volumeId": target.get("volumeId"), "title": " ".join(str(payload.get("title", "")).split())}
         elif kind == "beat.add":
             group_target = {"chapterId": target.get("chapterId"), "title": " ".join(str(payload.get("title", "")).split())}
-        elif kind in {"chapter.rename", "chapter.move"}:
+        elif kind in {"chapter.rename", "chapter.move", "beat.move", "beat.range"}:
+            group_target = {"beatId": target.get("beatId")} if kind.startswith("beat.") else {"chapterId": target.get("chapterId")}
             group_target = {"chapterId": target.get("chapterId")}
         elif kind == "material.edit":
             group_target = {"materialId": target.get("materialId"), "fields": target.get("fields", ())}
@@ -326,7 +327,7 @@ class ChangeApplicationError(ValueError):
 _APPLICATION_KINDS = {
     "chapter", "node", "card", "timePointEdit", "cardExistence", "timePointAdd",
     "planNodeAdd", "relationAdd", "timePointMove", "planNodeMove",
-    "timePointRemove", "planNodeRemove", "relationRemove", "writingRuleAdd", "materialEdit", "materialAdd", "chapterRename", "chapterMove", "chapterAdd", "beatAdd",
+    "timePointRemove", "planNodeRemove", "relationRemove", "writingRuleAdd", "materialEdit", "materialAdd", "chapterRename", "chapterMove", "chapterAdd", "beatAdd", "beatMove", "beatRange",
 }
 
 
@@ -397,6 +398,8 @@ def _validate_application(application: Any) -> dict[str, Any]:
         "chapterMove": {"kind", "chapterId", "before", "after"},
         "chapterAdd": {"kind", "chapterId", "volumeId", "afterId", "title", "text", "outline"},
         "beatAdd": {"kind", "beatId", "chapterId", "afterId", "title", "rangeStart", "rangeEnd", "color", "tailFollowing"},
+        "beatMove": {"kind", "beatId", "chapterId", "before", "after"},
+        "beatRange": {"kind", "beatId", "before", "after"},
     }
     if set(application) != fields[kind]:
         raise ChangeApplicationError("bad_application")
@@ -469,6 +472,10 @@ def _validate_application(application: Any) -> dict[str, Any]:
         valid = _is_optional_str(application["volumeId"]) and _is_optional_str(application["afterId"]) and bool(application["title"].strip()) and _is_str(application["text"]) and _is_str(application["outline"])
     elif kind == "beatAdd":
         valid = _is_optional_str(application["afterId"]) and bool(application["title"].strip()) and _is_str(application["color"]) and isinstance(application["tailFollowing"], bool) and ((application["rangeStart"] is None and application["rangeEnd"] is None) or (isinstance(application["rangeStart"], int) and isinstance(application["rangeEnd"], int) and application["rangeStart"] < application["rangeEnd"]))
+    elif kind == "beatMove":
+        valid = _siblings(application["before"], parent=False) and _siblings(application["after"], parent=False)
+    elif kind == "beatRange":
+        valid = all(_exact_keys(application[x], {"rangeStart", "rangeEnd"}) and ((application[x]["rangeStart"] is None and application[x]["rangeEnd"] is None) or (isinstance(application[x]["rangeStart"], int) and isinstance(application[x]["rangeEnd"], int) and application[x]["rangeStart"] < application[x]["rangeEnd"])) for x in ("before", "after"))
     elif kind in {"timePointRemove", "planNodeRemove", "relationRemove"}:
         valid = bool(application["tombstoneId"])
     if not valid:
@@ -476,7 +483,7 @@ def _validate_application(application: Any) -> dict[str, Any]:
     return application
 
 
-APPLICATION_TO_PROPOSAL_KIND = {"writingRuleAdd": "writing.rule.add", "materialEdit": "material.edit", "materialAdd": "material.add", "chapterRename": "chapter.rename", "chapterMove": "chapter.move", "chapterAdd": "chapter.add", "beatAdd": "beat.add"}
+APPLICATION_TO_PROPOSAL_KIND = {"beatMove": "beat.move", "beatRange": "beat.range", "writingRuleAdd": "writing.rule.add", "materialEdit": "material.edit", "materialAdd": "material.add", "chapterRename": "chapter.rename", "chapterMove": "chapter.move", "chapterAdd": "chapter.add", "beatAdd": "beat.add"}
 
 
 def update_status(package: str | Path, item_id: str, status: str, application: Any = None) -> dict[str, Any]:
@@ -524,6 +531,11 @@ def update_status(package: str | Path, item_id: str, status: str, application: A
             elif application["kind"] == "chapterAdd":
                 if any(application[key] != payload.get(key) for key in ("chapterId", "volumeId", "afterId", "title", "text", "outline")):
                     raise ChangeApplicationError("bad_application")
+            elif application["kind"] == "beatMove":
+                after = application["after"]["siblings"]; idx = after.index(payload["beatId"]); aid = payload.get("afterId")
+                if application["chapterId"] != payload.get("chapterId") or (idx != 0 if aid is None else idx == 0 or after[idx - 1] != aid): raise ChangeApplicationError("bad_application")
+            elif application["kind"] == "beatRange":
+                if application["beatId"] != payload.get("beatId") or any(application["after"][k] != payload.get(k) for k in ("rangeStart", "rangeEnd")): raise ChangeApplicationError("bad_application")
             elif application["kind"] == "beatAdd":
                 if any(application[key] != payload.get(key) for key in ("beatId", "chapterId", "afterId", "title", "rangeStart", "rangeEnd", "color", "tailFollowing")):
                     raise ChangeApplicationError("bad_application")
