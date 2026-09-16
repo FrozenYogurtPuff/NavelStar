@@ -232,7 +232,6 @@ def append_item(
             group_target = {"chapterId": target.get("chapterId"), "title": " ".join(str(payload.get("title", "")).split())}
         elif kind in {"chapter.rename", "chapter.move", "beat.move", "beat.range"}:
             group_target = {"beatId": target.get("beatId")} if kind.startswith("beat.") else {"chapterId": target.get("chapterId")}
-            group_target = {"chapterId": target.get("chapterId")}
         elif kind == "material.edit":
             group_target = {"materialId": target.get("materialId"), "fields": target.get("fields", ())}
         group = _group(thread_id, kind, group_target)

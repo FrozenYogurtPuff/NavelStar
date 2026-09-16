@@ -644,6 +644,81 @@ def test_variant_group_crosses_change_sets_but_changes_with_target(seeded: Path)
     assert other["variantGroup"] != first["variantGroup"]
 
 
+def _append_beat_variant(
+    seeded: Path, *, round_id: str, kind: str, beat_id: str, payload: dict[str, Any],
+) -> dict[str, Any]:
+    return append_item(
+        seeded,
+        thread_id="beat-variant-groups",
+        round_id=round_id,
+        kind=kind,
+        target={"beatId": beat_id},
+        payload=payload,
+        rationale="r",
+        base={},
+    )
+
+
+@pytest.mark.parametrize(
+    "kind,first_payload,second_payload",
+    [
+        pytest.param(
+            "beat.move",
+            {"beatId": "b1", "chapterId": "c1", "afterId": "b2"},
+            {"beatId": "b3", "chapterId": "c1", "afterId": "b2"},
+            id="move",
+        ),
+        pytest.param(
+            "beat.range",
+            {"beatId": "b1", "rangeStart": 0, "rangeEnd": 1},
+            {"beatId": "b3", "rangeStart": 2, "rangeEnd": 3},
+            id="range",
+        ),
+    ],
+)
+def test_beat_variant_groups_change_with_beat(
+    seeded: Path,
+    kind: str,
+    first_payload: dict[str, Any],
+    second_payload: dict[str, Any],
+) -> None:
+    first = _append_beat_variant(
+        seeded, round_id="first", kind=kind, beat_id="b1", payload=first_payload,
+    )
+    second = _append_beat_variant(
+        seeded, round_id="second", kind=kind, beat_id="b3", payload=second_payload,
+    )
+    assert first["variantGroup"] != second["variantGroup"]
+
+    update_status(seeded, first["id"], "adopted")
+
+    stored = get_item(seeded, second["id"])
+    assert stored is not None and stored["status"] == "pending"
+
+
+def test_beat_move_variants_for_same_beat_share_group(seeded: Path) -> None:
+    first = _append_beat_variant(
+        seeded,
+        round_id="first",
+        kind="beat.move",
+        beat_id="b1",
+        payload={"beatId": "b1", "chapterId": "c1", "afterId": None},
+    )
+    second = _append_beat_variant(
+        seeded,
+        round_id="second",
+        kind="beat.move",
+        beat_id="b1",
+        payload={"beatId": "b1", "chapterId": "c1", "afterId": "b2"},
+    )
+    assert first["variantGroup"] == second["variantGroup"]
+
+    update_status(seeded, first["id"], "adopted")
+
+    stored = get_item(seeded, second["id"])
+    assert stored is not None and stored["status"] == "superseded"
+
+
 def test_change_items_route_lists_all_statuses_across_threads(seeded: Path) -> None:
     items = []
     for thread_id, statuses in (("thread-a", ("pending", "adopted")), ("thread-b", ("pending", "rejected", "superseded"))):
