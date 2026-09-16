@@ -238,6 +238,7 @@ def test_beat_split_route_writes_plan(seeded: Path) -> None:
     _seed_beat_split_route_case(seeded)
     client = TestClient(create_app(seeded))
     before = _get_work(client)
+    before_chapter = next(chapter for chapter in before["chapters"] if chapter["id"] == "c1")
 
     response = _post_beat_split(client)
 
@@ -344,6 +345,9 @@ def test_beat_split_route_writes_plan(seeded: Path) -> None:
     expected_refs.sort(key=lambda item: item["id"])
     assert body["after"] == {"chapterId": "c1", "beats": expected_beats, "textRefs": expected_refs}
     assert body["revision"] == before["revision"] + 1 == actual["revision"]
+    after_chapter = next(chapter for chapter in actual["chapters"] if chapter["id"] == "c1")
+    assert after_chapter["text"] == before_chapter["text"]
+    assert after_chapter["version"] == before_chapter["version"]
 
 
 def test_beat_split_rejects_not_paragraph_start(seeded: Path) -> None:
