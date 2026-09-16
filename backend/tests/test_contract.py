@@ -198,6 +198,7 @@ def test_write_responses_describe_contract_shapes(
         ),
         ("post", "/volumes"): ("RevisionResponse", {"revision"}),
         ("post", "/chapters"): ("RevisionResponse", {"revision"}),
+        ("post", "/chapters/{chapter_id}/split"): ("ChapterStructureChange", {"revision", "before", "after"}),
         ("patch", "/chapters/{chapter_id}"): ("RevisionResponse", {"revision"}),
         ("put", "/chapters/{chapter_id}/location"): ("RevisionResponse", {"revision"}),
         ("get", "/chapters/{chapter_id}/delete-impact"): (

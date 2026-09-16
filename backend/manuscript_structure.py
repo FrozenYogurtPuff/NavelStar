@@ -216,6 +216,53 @@ def plan_chapter_split(structure: dict[str, Any], offset: int, new_chapter_id: s
     return after
 
 
+def split_chapter(package_path: str, chapter_id: str, offset: int, new_chapter_id: str, new_title: str) -> dict[str, Any]:
+    """Apply a planned chapter split atomically and verify the persisted result."""
+    from .plan import _bump, _write_package
+
+    with _write_package(package_path) as conn:
+        before = capture_chapter_structure(conn, [chapter_id])
+        _new_id(
+            new_chapter_id,
+            [str(row[0]) for row in conn.execute("SELECT id FROM chapter")],
+        )
+        planned = plan_chapter_split(before, offset, new_chapter_id, new_title)
+        original = planned["chapters"][0]
+        created = planned["chapters"][1]
+        siblings = before["siblings"]
+        conn.executemany("UPDATE chapter SET position=? WHERE id=?", [(-i - 1, cid) for i, cid in enumerate(siblings)])
+        conn.execute(
+            "UPDATE chapter SET position=?, text=?, version=version+1 WHERE id=?",
+            (original["position"], original["text"], chapter_id),
+        )
+        conn.execute(
+            "INSERT INTO chapter(id, volume_id, position, title, text, outline, time_point_id, version) VALUES(?,?,?,?,?,?,?,0)",
+            (created["id"], created["volumeId"], created["position"], created["title"], created["text"], created["outline"], created["timePointId"]),
+        )
+        conn.executemany("UPDATE chapter SET position=? WHERE id=?", [(i, cid) for i, cid in enumerate(planned["siblings"])])
+        affected_beats = [b["id"] for b in before["beats"]]
+        conn.executemany(
+            "UPDATE beat SET position=? WHERE id=?",
+            [(-i - 1, beat_id) for i, beat_id in enumerate(affected_beats)],
+        )
+        conn.executemany(
+            "UPDATE beat SET position=?, chapter_id=?, range_start=?, range_end=? WHERE id=?",
+            [(b["position"], b["chapterId"], b["rangeStart"], b["rangeEnd"], b["id"]) for b in planned["beats"]],
+        )
+        for chapter in (chapter_id, new_chapter_id):
+            rows = [b for b in planned["beats"] if b["chapterId"] == chapter]
+            conn.executemany("UPDATE beat SET position=? WHERE id=?", [(i, b["id"]) for i, b in enumerate(rows)])
+        conn.executemany(
+            "UPDATE text_ref SET from_chapter_id=?, from_beat_id=?, to_chapter_id=?, to_beat_id=? WHERE id=?",
+            [(r["fromChapterId"], r["fromBeatId"], r["toChapterId"], r["toBeatId"], r["id"]) for r in planned["textRefs"]],
+        )
+        after = capture_chapter_structure(conn, [chapter_id, new_chapter_id])
+        if after != planned:
+            raise RuntimeError("chapter split write mismatch")
+        revision = _bump(conn)
+        return {"revision": revision, "before": before, "after": after}
+
+
 def plan_chapter_merge(structure: dict[str, Any], chapter_ids: list[str], keep_id: str) -> dict[str, Any]:
     _merge_ids(chapter_ids, keep_id)
     chosen = _selected(structure["chapters"], chapter_ids, "chapter")

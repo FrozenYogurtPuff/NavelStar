@@ -23,6 +23,52 @@ class BeatTextRange(ResponseModel):
     end: int
 
 
+class ChapterRow(ResponseModel):
+    id: str
+    volume_id: str | None
+    position: int
+    title: str
+    text: str
+    outline: str
+    time_point_id: str | None
+
+
+class BeatRow(ResponseModel):
+    id: str
+    chapter_id: str
+    position: int
+    title: str
+    range_start: int | None
+    range_end: int | None
+    color: str
+    tail_following: bool
+
+
+class TextRefRow(ResponseModel):
+    id: str
+    node_id: str
+    position: int
+    from_chapter_id: str
+    from_beat_id: str | None
+    to_chapter_id: str
+    to_beat_id: str | None
+    time_point_id: str | None
+
+
+class ChapterStructure(ResponseModel):
+    volume_id: str | None
+    siblings: list[str]
+    chapters: list[ChapterRow]
+    beats: list[BeatRow]
+    text_refs: list[TextRefRow]
+
+
+class ChapterStructureChange(ResponseModel):
+    revision: int
+    before: ChapterStructure
+    after: ChapterStructure
+
+
 class Beat(ResponseModel):
     id: str
     position: int

@@ -1,9 +1,13 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 
+from backend.app import create_app
 from backend.manuscript import DuplicateIdError
 from backend.manuscript_structure import (
     capture_beat_structure,
@@ -18,6 +22,8 @@ from backend.plan import StructureRuleError
 from backend.storage import NotFoundError, connect
 
 NEW = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+ROUTE_NEW = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
+OTHER_VOLUME_CHAPTER = "01ARZ3NDEKTSV4RRFFQ69G5FAX"
 
 
 def chapter(cid: str, pos: int, text: str = "甲\n乙\n") -> dict[str, Any]:
@@ -74,6 +80,222 @@ def bs() -> dict[str, Any]:
         "beats": [beat("a", "c", 0, 0, 2), beat("b", "c", 1, 2, 4), beat("z", "c", 2, 6, 8)],
         "textRefs": [ref()],
     }
+
+
+def _seed_split_route_case(seeded: Path) -> None:
+    """Give the route one beat on each side and one reference spanning them."""
+    with connect(seeded) as conn:
+        conn.execute("UPDATE chapter SET text='甲乙丙丁戊己' WHERE id='c1'")
+        conn.execute("UPDATE beat SET range_start=0, range_end=2 WHERE id='b1'")
+        conn.execute("UPDATE beat SET range_start=3, range_end=6 WHERE id='b2'")
+        conn.execute(
+            "UPDATE text_ref SET from_chapter_id='c1', from_beat_id='b1', "
+            "to_chapter_id='c1', to_beat_id='b2' WHERE id='ref-n8-1'"
+        )
+        conn.commit()
+
+
+def _get_work(client: TestClient) -> dict[str, Any]:
+    response = client.get("/work")
+    assert response.status_code == 200
+    return response.json()
+
+
+def _structure_from_work(work: dict[str, Any], chapter_ids: list[str]) -> dict[str, Any]:
+    chosen = [chapter for chapter in work["chapters"] if chapter["id"] in chapter_ids]
+    chosen.sort(key=lambda chapter: chapter["position"])
+    volume_id = chosen[0]["volumeId"]
+    ranks = {chapter["id"]: index for index, chapter in enumerate(chosen)}
+    beats = [
+        {
+            "id": beat["id"],
+            "chapterId": chapter["id"],
+            "position": beat["position"],
+            "title": beat["title"],
+            "rangeStart": None if beat["range"] is None else beat["range"]["start"],
+            "rangeEnd": None if beat["range"] is None else beat["range"]["end"],
+            "color": beat["color"],
+            "tailFollowing": beat["tailFollowing"],
+        }
+        for chapter in chosen
+        for beat in chapter["beats"]
+    ]
+    beats.sort(key=lambda beat: (ranks[beat["chapterId"]], beat["position"]))
+    refs = [
+        {
+            "id": ref["id"],
+            "nodeId": node["id"],
+            "position": ref["position"],
+            "fromChapterId": ref["from"]["chapterId"],
+            "fromBeatId": ref["from"].get("beatId"),
+            "toChapterId": ref["to"]["chapterId"],
+            "toBeatId": ref["to"].get("beatId"),
+            "timePointId": ref.get("timePointId"),
+        }
+        for node in work["nodes"]
+        for ref in node["textRefs"]
+        if ref["from"]["chapterId"] in chapter_ids or ref["to"]["chapterId"] in chapter_ids
+    ]
+    refs.sort(key=lambda ref: ref["id"])
+    return {
+        "volumeId": volume_id,
+        "siblings": [
+            chapter["id"]
+            for chapter in work["chapters"]
+            if chapter["volumeId"] == volume_id
+        ],
+        "chapters": [
+            {
+                "id": chapter["id"],
+                "volumeId": chapter["volumeId"],
+                "position": chapter["position"],
+                "title": chapter["title"],
+                "text": chapter["text"],
+                "outline": chapter["outline"],
+                "timePointId": chapter["timePointId"],
+            }
+            for chapter in chosen
+        ],
+        "beats": beats,
+        "textRefs": refs,
+    }
+
+
+def _post_split(client: TestClient, **body: Any) -> Any:
+    payload = {"newChapterId": ROUTE_NEW, "offset": 3, "newTitle": "分章"}
+    payload.update(body)
+    return client.post("/chapters/c1/split", json=payload)
+
+
+def test_chapter_split_route_writes_plan(seeded: Path) -> None:
+    _seed_split_route_case(seeded)
+    client = TestClient(create_app(seeded))
+    before = _get_work(client)
+
+    response = _post_split(client)
+
+    assert response.status_code == 200
+    body = response.json()
+    actual = _get_work(client)
+    assert body["after"] == _structure_from_work(actual, ["c1", ROUTE_NEW])
+    assert body["revision"] == before["revision"] + 1 == actual["revision"]
+    versions = {chapter["id"]: chapter["version"] for chapter in actual["chapters"]}
+    # These versions come from the GET /work response, not the structure response.
+    assert versions["c1"] == next(c["version"] for c in before["chapters"] if c["id"] == "c1") + 1
+    assert versions[ROUTE_NEW] == 0
+
+
+def test_chapter_split_rejects_beat_crossing_offset(seeded: Path) -> None:
+    _seed_split_route_case(seeded)
+    with connect(seeded) as conn:
+        conn.execute("UPDATE beat SET range_end=4 WHERE id='b1'")
+        conn.commit()
+    client = TestClient(create_app(seeded))
+    before = _get_work(client)
+
+    response = _post_split(client)
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "beat_crosses_offset"
+    assert _get_work(client) == before
+
+
+def test_chapter_split_duplicate_new_id(seeded: Path) -> None:
+    _seed_split_route_case(seeded)
+    with connect(seeded) as conn:
+        conn.execute(
+            "INSERT INTO chapter(id, volume_id, position, title, text, outline, version) "
+            "VALUES(?, 'v2', 99, '别卷已有章', '', '', 0)",
+            (OTHER_VOLUME_CHAPTER,),
+        )
+        conn.commit()
+    client = TestClient(create_app(seeded))
+    before = _get_work(client)
+
+    response = _post_split(client, newChapterId=OTHER_VOLUME_CHAPTER)
+
+    assert response.status_code == 409
+    assert response.json()["error"] == "duplicate_id"
+    assert _get_work(client) == before
+
+
+def test_chapter_split_unknown_chapter(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    response = client.post(
+        "/chapters/missing/split",
+        json={"newChapterId": ROUTE_NEW, "offset": 3, "newTitle": "分章"},
+    )
+    assert response.status_code == 404
+    assert response.json()["error"] == "not_found"
+
+
+def test_chapter_split_body_is_strict(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    response = _post_split(client, unexpected=True)
+    assert response.status_code == 422
+    assert response.json()["error"] == "invalid_request"
+
+
+def test_split_transaction_rolls_back(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import backend.plan as plan_module
+
+    _seed_split_route_case(seeded)
+    original_write_package = plan_module._write_package
+
+    class FailingReferenceWrite:
+        def __init__(self, conn: Any) -> None:
+            self.conn = conn
+
+        def execute(self, *args: Any, **kwargs: Any) -> Any:
+            return self.conn.execute(*args, **kwargs)
+
+        def executemany(self, sql: str, values: Any) -> Any:
+            if sql.startswith("UPDATE text_ref SET"):
+                raise RuntimeError("reference write failed")
+            return self.conn.executemany(sql, values)
+
+    @contextmanager
+    def fail_reference_write(package: str | Path) -> Iterator[FailingReferenceWrite]:
+        with original_write_package(package) as conn:
+            yield FailingReferenceWrite(conn)
+
+    monkeypatch.setattr(plan_module, "_write_package", fail_reference_write)
+    client = TestClient(create_app(seeded), raise_server_exceptions=False)
+    before = _get_work(client)
+
+    response = _post_split(client)
+
+    assert response.status_code == 500
+    after = _get_work(client)
+    assert after["revision"] == before["revision"]
+    assert next(c["text"] for c in after["chapters"] if c["id"] == "c1") == "甲乙丙丁戊己"
+    assert all(c["id"] != ROUTE_NEW for c in after["chapters"])
+
+
+def test_chapter_split_write_mismatch_is_500(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import backend.manuscript_structure as structure_module
+
+    _seed_split_route_case(seeded)
+    original_capture = structure_module.capture_chapter_structure
+    calls = 0
+
+    def mismatched_capture(conn: Any, chapter_ids: list[str]) -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
+        captured = original_capture(conn, chapter_ids)
+        if calls == 2:
+            captured["chapters"][0]["text"] += "错"
+        return captured
+
+    monkeypatch.setattr(structure_module, "capture_chapter_structure", mismatched_capture)
+    client = TestClient(create_app(seeded), raise_server_exceptions=False)
+    before = _get_work(client)
+
+    response = _post_split(client)
+
+    assert response.status_code == 500
+    assert calls == 2
+    assert _get_work(client) == before
 
 
 def test_chapter_split_moves_text_beats_and_refs() -> None:
