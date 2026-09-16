@@ -941,6 +941,108 @@ def test_downstream_append_type_error_is_not_labeled_invalid_target(seeded: Path
     assert list_items(seeded) == []
 
 
+@pytest.mark.parametrize(
+    ("chapter_id", "at_text", "new_title", "message"),
+    [
+        ("c3", "不存在的锚点", "新章", "拆分文字必须在章节正文中恰好出现一次"),
+        ("c3", "雨落", "新章", "拆分位置必须在正文内部"),
+        ("c3", "信是用旧年的青绫纸封的。", "   ", "新标题不能为空"),
+        ("c3", "信是用旧年的青绫纸封的。", "第一章 第二章", "新章标题规范化后不稳定"),
+        ("missing-chapter", "手里", "新章", "找不到章节「missing-chapter」"),
+    ],
+)
+def test_chapter_split_tool_rejects(
+    seeded: Path, chapter_id: str, at_text: str, new_title: str, message: str,
+) -> None:
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+        thread_id="split-chapter-reject", round_id="split-chapter-reject-round",
+    )
+    result = agent_module.propose_chapter_split_tool(
+        cast(Any, SimpleNamespace(deps=deps)), chapter_id, at_text, new_title, "不应写入",
+    )
+    assert result["error"] == "invalid_target"
+    assert result["message"] == message
+    assert list_items(seeded) == []
+
+
+@pytest.mark.parametrize(
+    ("beat_id", "at_text", "new_title", "message", "prepare"),
+    [
+        ("missing-beat", "报。", "新节拍", "找不到节拍「missing-beat」", None),
+        ("b2", "沈砚", "新节拍", "节拍没有正文范围", None),
+        ("b6", "火光", "新节拍", "拆分文字必须在章节正文中恰好出现一次", "duplicate"),
+        ("b6", "「大人。」", "新节拍", "拆分位置必须在正文内部", None),
+        ("b6", "南市方向", "新节拍", "拆分位置必须在段落开头", None),
+        ("b6", "「大人。」", "   ", "新标题不能为空", "title_blank"),
+    ],
+)
+def test_beat_split_tool_rejects(
+    seeded: Path,
+    beat_id: str,
+    at_text: str,
+    new_title: str,
+    message: str,
+    prepare: str | None,
+) -> None:
+    if prepare == "duplicate":
+        with agent_tools_module.connect(seeded) as conn:
+            conn.execute("UPDATE chapter SET text = text || ? WHERE id='c3'", ("\n\n火光",))
+            conn.commit()
+    elif prepare == "title_blank":
+        with agent_tools_module.connect(seeded) as conn:
+            conn.execute("UPDATE beat SET range_start=100 WHERE id='b6'")
+            conn.commit()
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+        thread_id="split-beat-reject", round_id="split-beat-reject-round",
+    )
+    result = agent_module.propose_beat_split_tool(
+        cast(Any, SimpleNamespace(deps=deps)), beat_id, at_text, new_title, "不应写入",
+    )
+    assert result["error"] == "invalid_target"
+    assert result["message"] == message
+    assert list_items(seeded) == []
+
+
+def test_chapter_split_tool_payload(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+        thread_id="split-chapter-payload", round_id="split-chapter-payload-round",
+    )
+    result = agent_module.propose_chapter_split_tool(
+        cast(Any, SimpleNamespace(deps=deps)),
+        "c3", "信是用旧年的青绫纸封的。", "  第一章 第二段  ", "检查载荷",
+    )
+    item = result["item"]
+    payload = item["payload"]
+    assert set(payload) == {"chapterId", "newChapterId", "offset", "newTitle", "preview"}
+    assert item["target"] == {"chapterId": "c3"}
+    assert item["base"] == payload["preview"]["before"]
+    assert payload["newTitle"] == "第二段"
+
+
+def test_beat_split_tool_payload(seeded: Path) -> None:
+    with agent_tools_module.connect(seeded) as conn:
+        conn.execute("UPDATE chapter SET text=? WHERE id='c2'", ("𠀀甲乙\n丙丁",))
+        conn.execute("UPDATE beat SET range_start=0, range_end=7 WHERE id='b3'")
+        conn.commit()
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+        thread_id="split-beat-payload", round_id="split-beat-payload-round",
+    )
+    result = agent_module.propose_beat_split_tool(
+        cast(Any, SimpleNamespace(deps=deps)), "b3", "丙丁", "  后半  ", "检查载荷",
+    )
+    item = result["item"]
+    payload = item["payload"]
+    assert set(payload) == {"beatId", "newBeatId", "offset", "newTitle", "preview"}
+    assert item["target"] == {"beatId": "b3"}
+    assert item["base"] == payload["preview"]["before"]
+    assert payload["offset"] == 5
+    assert payload["newTitle"] == "后半"
+
+
 def test_split_proposal_preview_matches_the_real_chapter_split_write(seeded: Path) -> None:
     deps = agent_module.AgentDeps(
         work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
@@ -956,6 +1058,7 @@ def test_split_proposal_preview_matches_the_real_chapter_split_write(seeded: Pat
     written = split_chapter(
         str(seeded), "c3", payload["offset"], payload["newChapterId"], payload["newTitle"]
     )
+    assert written["before"] == payload["preview"]["before"]
     assert written["after"] == payload["preview"]["after"]
     assert deps.tool_calls[0]["name"] == "propose_chapter_split"
 
@@ -979,6 +1082,7 @@ def test_split_proposal_preview_matches_the_real_beat_split_write(seeded: Path) 
     written = split_beat(
         str(seeded), "b6", payload["offset"], payload["newBeatId"], payload["newTitle"]
     )
+    assert written["before"] == payload["preview"]["before"]
     assert written["after"] == payload["preview"]["after"]
     assert deps.tool_calls[0]["name"] == "propose_beat_split"
 

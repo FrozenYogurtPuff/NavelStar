@@ -2680,6 +2680,68 @@ describe("工具摘要 · 「此刻」这个别名", () => {
 const basis = (name: string, args: unknown): string | null =>
   basisLine(name, args, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow);
 
+describe("工具摘要 · 拆章 / 拆节拍的定位句", () => {
+  it("propose_chapter_split：查得到章名，并只保留 at_text 前 8 个字", () => {
+    expect(
+      toolSummary(
+        "propose_chapter_split",
+        { chapter_id: "c1", at_text: "一二三四五六七八九十", new_title: "新章", rationale: "r" },
+        lookup,
+        timeLookup,
+        cardLookup,
+        beatLookup,
+        descendantLookup,
+        noNow,
+      ),
+    ).toBe("提议拆章 · 第三章 · 从「一二三四五六七八」起");
+  });
+
+  it("propose_chapter_split：查不到章名时退回 chapter_id", () => {
+    expect(
+      toolSummary(
+        "propose_chapter_split",
+        { chapter_id: "missing", at_text: "一二三四五六七八九", new_title: "新章", rationale: "r" },
+        noLookup,
+        timeLookup,
+        cardLookup,
+        beatLookup,
+        descendantLookup,
+        noNow,
+      ),
+    ).toBe("提议拆章 · missing · 从「一二三四五六七八」起");
+  });
+
+  it("propose_beat_split：查得到节拍名，并只保留 at_text 前 8 个字", () => {
+    expect(
+      toolSummary(
+        "propose_beat_split",
+        { beat_id: "b5", at_text: "一二三四五六七八九十", new_title: "新节拍", rationale: "r" },
+        lookup,
+        timeLookup,
+        cardLookup,
+        beatLookup,
+        descendantLookup,
+        noNow,
+      ),
+    ).toBe("提议拆节拍 · 未拆的信 · 从「一二三四五六七八」起");
+  });
+
+  it("propose_beat_split：查不到节拍名时退回 beat_id", () => {
+    expect(
+      toolSummary(
+        "propose_beat_split",
+        { beat_id: "missing", at_text: "一二三四五六七八九", new_title: "新节拍", rationale: "r" },
+        lookup,
+        timeLookup,
+        cardLookup,
+        noBeatLookup,
+        descendantLookup,
+        noNow,
+      ),
+    ).toBe("提议拆节拍 · missing · 从「一二三四五六七八」起");
+  });
+});
+
 describe("根据 · read_chapter 那一行说的是「哪一章、哪几段」", () => {
   // 作者 2026-09-11 画的那一屏上，这一行原样是 `第三章 入司 · 第 12 段`：
   // **一个出处，不是一个动作。** 摘要行那边说的是「读取 第三章 第 12–13 段」，
