@@ -175,6 +175,14 @@ export function toolSummary(
       const id = requiredString(args, "chapter_id");
       return id === null ? null : `提议改章名 · ${chapterName(id, lookupChapterName)}`;
     }
+    case "propose_chapter_remove": {
+      const id = requiredString(args, "chapter_id");
+      return id === null ? null : `提议删章 · ${chapterName(id, lookupChapterName)}`;
+    }
+    case "propose_beat_remove": {
+      const id = requiredString(args, "beat_id");
+      return id === null ? null : `提议删节拍 · ${beatName(id, lookupBeatTitle)}`;
+    }
     case "propose_chapter_add": {
       const volume = args.volume_id === null ? "卷外" : chapterName(String(args.volume_id), lookupChapterName);
       const after = placementClause(args, "after_id", (x) => chapterName(x, lookupChapterName), "排在最前", (t) => `排在「${t}」之后`);

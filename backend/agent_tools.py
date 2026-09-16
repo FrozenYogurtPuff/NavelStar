@@ -930,6 +930,23 @@ def propose_chapter_add(package: str, thread_id: str, round_id: str, volume_id: 
     return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
 
 
+def propose_chapter_remove(package: str, thread_id: str, round_id: str, chapter_id: str, rationale: str) -> dict[str, Any]:
+    work = load_work(package)
+    chapter = _chapter(package, chapter_id)
+    siblings = _chapter_siblings(work, chapter.get("volumeId"))
+    payload = {"chapterId": chapter_id}
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="chapter.remove", target={"chapterId": chapter_id}, payload=payload, rationale=rationale, base={"chapterId": chapter_id, "siblings": siblings})
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
+def propose_beat_remove(package: str, thread_id: str, round_id: str, beat_id: str, rationale: str) -> dict[str, Any]:
+    chapter, _beat_row = _beat(package, beat_id)
+    siblings = [str(item["id"]) for item in chapter.get("beats", [])]
+    payload = {"beatId": beat_id}
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="beat.remove", target={"beatId": beat_id}, payload=payload, rationale=rationale, base={"chapterId": chapter["id"], "siblings": siblings})
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
 def propose_chapter_move(package: str, thread_id: str, round_id: str, chapter_id: str, volume_id: str | None, after_id: str | None, rationale: str) -> dict[str, Any]:
     work = load_work(package)
     chapter = _chapter(package, chapter_id)

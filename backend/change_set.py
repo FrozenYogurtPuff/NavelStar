@@ -230,7 +230,7 @@ def append_item(
             group_target = {"volumeId": target.get("volumeId"), "title": " ".join(str(payload.get("title", "")).split())}
         elif kind == "beat.add":
             group_target = {"chapterId": target.get("chapterId"), "title": " ".join(str(payload.get("title", "")).split())}
-        elif kind in {"chapter.rename", "chapter.move", "beat.move", "beat.range"}:
+        elif kind in {"chapter.rename", "chapter.move", "chapter.remove", "beat.move", "beat.range", "beat.remove"}:
             group_target = {"beatId": target.get("beatId")} if kind.startswith("beat.") else {"chapterId": target.get("chapterId")}
         elif kind == "material.edit":
             group_target = {"materialId": target.get("materialId"), "fields": target.get("fields", ())}
@@ -326,7 +326,7 @@ class ChangeApplicationError(ValueError):
 _APPLICATION_KINDS = {
     "chapter", "node", "card", "timePointEdit", "cardExistence", "timePointAdd",
     "planNodeAdd", "relationAdd", "timePointMove", "planNodeMove",
-    "timePointRemove", "planNodeRemove", "relationRemove", "writingRuleAdd", "materialEdit", "materialAdd", "chapterRename", "chapterMove", "chapterAdd", "beatAdd", "beatMove", "beatRange",
+    "timePointRemove", "planNodeRemove", "relationRemove", "chapterRemove", "beatRemove", "writingRuleAdd", "materialEdit", "materialAdd", "chapterRename", "chapterMove", "chapterAdd", "beatAdd", "beatMove", "beatRange",
 }
 
 
@@ -401,6 +401,8 @@ def _validate_application(application: Any) -> dict[str, Any]:
         "timePointRemove": {"kind", "targetId", "tombstoneId"},
         "planNodeRemove": {"kind", "targetId", "tombstoneId"},
         "relationRemove": {"kind", "targetId", "tombstoneId"},
+        "chapterRemove": {"kind", "targetId", "tombstoneId"},
+        "beatRemove": {"kind", "targetId", "tombstoneId"},
         "writingRuleAdd": {"kind", "ruleId", "text"},
         "materialEdit": {"kind", "materialId", "before", "after"},
         "materialAdd": {"kind", "materialId", "title", "body", "useWhen", "afterId"},
@@ -486,14 +488,14 @@ def _validate_application(application: Any) -> dict[str, Any]:
         valid = _beat_siblings(application["before"], application["beatId"]) and _beat_siblings(application["after"], application["beatId"])
     elif kind == "beatRange":
         valid = all(_exact_keys(application[x], {"rangeStart", "rangeEnd"}) and ((application[x]["rangeStart"] is None and application[x]["rangeEnd"] is None) or (isinstance(application[x]["rangeStart"], int) and isinstance(application[x]["rangeEnd"], int) and application[x]["rangeStart"] < application[x]["rangeEnd"])) for x in ("before", "after"))
-    elif kind in {"timePointRemove", "planNodeRemove", "relationRemove"}:
+    elif kind in {"timePointRemove", "planNodeRemove", "relationRemove", "chapterRemove", "beatRemove"}:
         valid = bool(application["tombstoneId"])
     if not valid:
         raise ChangeApplicationError("bad_application")
     return application
 
 
-APPLICATION_TO_PROPOSAL_KIND = {"beatMove": "beat.move", "beatRange": "beat.range", "writingRuleAdd": "writing.rule.add", "materialEdit": "material.edit", "materialAdd": "material.add", "chapterRename": "chapter.rename", "chapterMove": "chapter.move", "chapterAdd": "chapter.add", "beatAdd": "beat.add"}
+APPLICATION_TO_PROPOSAL_KIND = {"chapterRemove": "chapter.remove", "beatRemove": "beat.remove", "beatMove": "beat.move", "beatRange": "beat.range", "writingRuleAdd": "writing.rule.add", "materialEdit": "material.edit", "materialAdd": "material.add", "chapterRename": "chapter.rename", "chapterMove": "chapter.move", "chapterAdd": "chapter.add", "beatAdd": "beat.add"}
 
 
 def update_status(package: str | Path, item_id: str, status: str, application: Any = None) -> dict[str, Any]:
@@ -555,7 +557,7 @@ def update_status(package: str | Path, item_id: str, status: str, application: A
             ):
                 raise ChangeApplicationError("bad_application")
         if status == "adopted":
-            if application is not None and application["kind"] in {"timePointRemove", "planNodeRemove", "relationRemove"}:
+            if application is not None and application["kind"] in {"timePointRemove", "planNodeRemove", "relationRemove", "chapterRemove", "beatRemove"}:
                 from .tombstone import get
                 tombstone = get(str(package), application["tombstoneId"])
                 if tombstone is None or tombstone["kind"] != application["kind"] or tombstone["targetId"] != application["targetId"]:

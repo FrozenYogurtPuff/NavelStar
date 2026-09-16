@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
+from .manuscript_structure import beat_row, chapter_row, text_ref_row
 from .storage import NotFoundError
 
 
@@ -136,6 +137,52 @@ def capture_relation(conn: sqlite3.Connection, target_id: str) -> dict[str, Any]
     return {"relation": _row(row), "snapshots": snapshots}
 
 
+def capture_chapter(conn: sqlite3.Connection, target_id: str) -> dict[str, Any]:
+    row = conn.execute("SELECT * FROM chapter WHERE id=?", (target_id,)).fetchone()
+    if row is None:
+        raise NotFoundError("no such chapter")
+    beats = [
+        beat_row(item)
+        for item in conn.execute(
+            "SELECT * FROM beat WHERE chapter_id=? ORDER BY position,id", (target_id,)
+        )
+    ]
+    references = [
+        text_ref_row(item)
+        for item in conn.execute(
+            "SELECT * FROM text_ref WHERE from_chapter_id=? OR to_chapter_id=? "
+            "ORDER BY node_id,position,id",
+            (target_id, target_id),
+        )
+    ]
+    return {
+        "chapter": chapter_row(row),
+        "beats": beats,
+        "textRefs": references,
+        "siblingsAfter": _ids(
+            conn,
+            "chapter",
+            "volume_id IS ? AND id != ?",
+            (row["volume_id"], target_id),
+        ),
+    }
+
+
+def capture_beat(conn: sqlite3.Connection, target_id: str) -> dict[str, Any]:
+    row = conn.execute("SELECT * FROM beat WHERE id=?", (target_id,)).fetchone()
+    if row is None:
+        raise NotFoundError("no such beat")
+    return {
+        "beat": beat_row(row),
+        "siblingsAfter": _ids(
+            conn,
+            "beat",
+            "chapter_id=? AND id != ?",
+            (row["chapter_id"], target_id),
+        ),
+    }
+
+
 def capture(conn: sqlite3.Connection, kind: str, target_id: str) -> dict[str, Any]:
     if kind == "timePointRemove":
         return capture_time(conn, target_id)
@@ -143,6 +190,10 @@ def capture(conn: sqlite3.Connection, kind: str, target_id: str) -> dict[str, An
         return capture_plan(conn, target_id)
     if kind == "relationRemove":
         return capture_relation(conn, target_id)
+    if kind == "chapterRemove":
+        return capture_chapter(conn, target_id)
+    if kind == "beatRemove":
+        return capture_beat(conn, target_id)
     raise ValueError("unsupported tombstone kind")
 
 
@@ -229,10 +280,123 @@ def validate_relation(conn: sqlite3.Connection, payload: dict[str, Any]) -> list
     return reasons
 
 
+def validate_chapter(conn: sqlite3.Connection, payload: dict[str, Any]) -> list[str]:
+    reasons: list[str] = []
+    chapter = payload["chapter"]
+    chapter_id = str(chapter["id"])
+    _check_ids_absent(conn, "chapter", [chapter_id], reasons)
+    _check_ids_absent(conn, "beat", [str(row["id"]) for row in payload["beats"]], reasons)
+    volume_id = chapter["volumeId"]
+    if volume_id is not None and conn.execute(
+        "SELECT 1 FROM volume WHERE id=?", (volume_id,)
+    ).fetchone() is None:
+        reasons.append("chapter volume is missing")
+    _check_order(
+        conn,
+        "chapter",
+        "volume_id IS ?",
+        (volume_id,),
+        payload["siblingsAfter"],
+        reasons,
+    )
+    time_point_id = chapter["timePointId"]
+    if time_point_id is not None and conn.execute(
+        "SELECT 1 FROM time_node WHERE id=?", (time_point_id,)
+    ).fetchone() is None:
+        reasons.append("chapter time point is missing")
+    references = payload["textRefs"]
+    _check_ids_absent(
+        conn,
+        "text_ref",
+        [str(row["id"]) for row in references],
+        reasons,
+    )
+    for reference in references:
+        if conn.execute(
+            "SELECT 1 FROM plan_node WHERE id=?", (reference["nodeId"],)
+        ).fetchone() is None:
+            reasons.append("text reference plan node is missing")
+        if conn.execute(
+            "SELECT 1 FROM text_ref WHERE node_id=? AND position=?",
+            (reference["nodeId"], reference["position"]),
+        ).fetchone() is not None:
+            reasons.append("text reference position is occupied")
+        ref_time_id = reference["timePointId"]
+        if ref_time_id is not None and conn.execute(
+            "SELECT 1 FROM time_node WHERE id=?", (ref_time_id,)
+        ).fetchone() is None:
+            reasons.append("text reference time point is missing")
+        for endpoint in ("from", "to"):
+            endpoint_chapter = reference[f"{endpoint}ChapterId"]
+            endpoint_beat = reference[f"{endpoint}BeatId"]
+            if endpoint_chapter == chapter_id:
+                continue
+            if conn.execute(
+                "SELECT 1 FROM chapter WHERE id=?", (endpoint_chapter,)
+            ).fetchone() is None:
+                reasons.append("text reference chapter is missing")
+                continue
+            if endpoint_beat is not None and conn.execute(
+                "SELECT 1 FROM beat WHERE id=? AND chapter_id=?",
+                (endpoint_beat, endpoint_chapter),
+            ).fetchone() is None:
+                reasons.append("text reference beat is missing")
+    return reasons
+
+
+def _utf16_length(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+def validate_beat(conn: sqlite3.Connection, payload: dict[str, Any]) -> list[str]:
+    reasons: list[str] = []
+    beat = payload["beat"]
+    _check_ids_absent(conn, "beat", [str(beat["id"])], reasons)
+    chapter = conn.execute(
+        "SELECT text FROM chapter WHERE id=?", (beat["chapterId"],)
+    ).fetchone()
+    if chapter is None:
+        reasons.append("beat chapter is missing")
+        return reasons
+    _check_order(
+        conn,
+        "beat",
+        "chapter_id=?",
+        (beat["chapterId"],),
+        payload["siblingsAfter"],
+        reasons,
+    )
+    start = beat["rangeStart"]
+    end = beat["rangeEnd"]
+    if (start is None) != (end is None) or (
+        start is not None
+        and end is not None
+        and (start < 0 or end <= start or end > _utf16_length(str(chapter["text"])))
+    ):
+        reasons.append("beat range is outside chapter text")
+    elif start is not None and end is not None:
+        overlap = conn.execute(
+            "SELECT 1 FROM beat WHERE chapter_id=? "
+            "AND range_start IS NOT NULL AND range_end IS NOT NULL "
+            "AND ? < range_end AND range_start < ? LIMIT 1",
+            (beat["chapterId"], start, end),
+        ).fetchone()
+        if overlap is not None:
+            reasons.append("beat range overlaps existing beat")
+    return reasons
+
+
 def validate(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> list[str]:
-    if kind == "timePointRemove": return validate_time(conn, payload)
-    if kind == "planNodeRemove": return validate_plan(conn, payload)
-    if kind == "relationRemove": return validate_relation(conn, payload)
+    if kind == "timePointRemove":
+        return validate_time(conn, payload)
+    if kind == "planNodeRemove":
+        return validate_plan(conn, payload)
+    if kind == "relationRemove":
+        return validate_relation(conn, payload)
+    if kind == "chapterRemove":
+        return validate_chapter(conn, payload)
+    if kind == "beatRemove":
+        return validate_beat(conn, payload)
     return ["unsupported tombstone kind"]
 
 
@@ -271,7 +435,7 @@ def _root_node(payload: dict[str, Any]) -> dict[str, Any]:
 
 def restore(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> dict[str, Any]:
     from .cards import _load_cards
-    from .storage import _load_plan_nodes, _load_time_nodes
+    from .storage import _load_chapters, _load_plan_nodes, _load_time_nodes
 
     reasons = validate(conn, kind, payload)
     if reasons:
@@ -279,7 +443,20 @@ def restore(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> dic
     time_ids: set[str] = set()
     plan_ids: set[str] = set()
     relation_ids: set[str] = set()
-    restored: dict[str, Any] = {"snapshots": [], "timeLinks": [], "existence": []}
+    chapter_ids: set[str] = set()
+    restored_beat_ids: set[str] = set()
+    restored: dict[str, Any] = {
+        "timeNodes": [],
+        "planNodes": [],
+        "relations": [],
+        "chapters": [],
+        "beats": [],
+        "textRefs": [],
+        "snapshots": [],
+        "timeLinks": [],
+        "existence": [],
+    }
+    snapshots: list[dict[str, Any]] = []
     if kind in ("timePointRemove", "planNodeRemove"):
         root = _root_node(payload)
         is_time = kind == "timePointRemove"
@@ -300,35 +477,146 @@ def restore(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> dic
                 inserted = True
             if not inserted:
                 raise RestoreConflict(["node parent cycle"])
-        _restore_sibling_order(conn, table, where, args, root["id"], int(root["position"]), payload["siblingsAfter"])
+        _restore_sibling_order(
+            conn,
+            table,
+            where,
+            args,
+            root["id"],
+            int(root["position"]),
+            payload["siblingsAfter"],
+        )
     if kind == "timePointRemove":
         refs = payload["references"]
-        for key, label, table in (("planNodes", "planNode", "plan_node"), ("textRefs", "textRef", "text_ref"), ("chapters", "chapter", "chapter")):
+        for key, label, table in (
+            ("planNodes", "planNode", "plan_node"),
+            ("textRefs", "textRef", "text_ref"),
+            ("chapters", "chapter", "chapter"),
+        ):
             for row in refs[key]:
-                conn.execute(f"UPDATE {table} SET time_point_id=? WHERE id=?", (row["time_point_id"], row["id"]))
-                restored["timeLinks"].append({"kind": label, "id": row["id"], "timePointId": row["time_point_id"]})
+                conn.execute(
+                    f"UPDATE {table} SET time_point_id=? WHERE id=?",
+                    (row["time_point_id"], row["id"]),
+                )
+                restored["timeLinks"].append(
+                    {
+                        "kind": label,
+                        "id": row["id"],
+                        "timePointId": row["time_point_id"],
+                    }
+                )
         snapshots = refs["snapshots"]
         for row in refs["existence"]:
             sets = ",".join(f"{field}=?" for field, _ in row["fields"])
-            conn.execute(f"UPDATE {row['cardKind']} SET {sets} WHERE id=?", [v for _, v in row["fields"]] + [row["id"]])
+            conn.execute(
+                f"UPDATE {row['cardKind']} SET {sets} WHERE id=?",
+                [value for _, value in row["fields"]] + [row["id"]],
+            )
             fields = {"existsFrom": None, "existsUntil": None}
             for field, value in row["fields"]:
                 fields[{"exists_from": "existsFrom", "exists_until": "existsUntil"}[field]] = value
-            restored["existence"].append({"cardKind": row["cardKind"], "id": row["id"], "fields": {key: value for key, value in fields.items() if value is not None}})
+            restored["existence"].append(
+                {
+                    "cardKind": row["cardKind"],
+                    "id": row["id"],
+                    "fields": {
+                        key: value for key, value in fields.items() if value is not None
+                    },
+                }
+            )
     elif kind == "planNodeRemove":
         for row in payload["textRefs"]:
             _insert_rows(conn, "text_ref", [row])
-        snapshots = []
-    else:
+    elif kind == "relationRemove":
         row = payload["relation"]
         _insert_rows(conn, "relation", [row])
         relation_ids.add(row["id"])
         snapshots = payload["snapshots"]
+    elif kind == "chapterRemove":
+        chapter = payload["chapter"]
+        volume_id = chapter["volumeId"]
+        where = "volume_id IS ?"
+        args = (volume_id,)
+        _park_siblings(conn, "chapter", where, args)
+        _insert_rows(conn, "chapter", [chapter_row(chapter, for_storage=True)])
+        for beat in payload["beats"]:
+            _insert_rows(conn, "beat", [beat_row(beat, for_storage=True)])
+            restored_beat_ids.add(str(beat["id"]))
+        for reference in payload["textRefs"]:
+            _insert_rows(
+                conn,
+                "text_ref",
+                [text_ref_row(reference, for_storage=True)],
+            )
+            restored["textRefs"].append(
+                {
+                    "id": reference["id"],
+                    "nodeId": reference["nodeId"],
+                    "position": reference["position"],
+                    "from": {
+                        "chapterId": reference["fromChapterId"],
+                        "beatId": reference["fromBeatId"],
+                    },
+                    "to": {
+                        "chapterId": reference["toChapterId"],
+                        "beatId": reference["toBeatId"],
+                    },
+                    "timePointId": reference["timePointId"],
+                }
+            )
+        _restore_sibling_order(
+            conn,
+            "chapter",
+            where,
+            args,
+            str(chapter["id"]),
+            int(chapter["position"]),
+            payload["siblingsAfter"],
+        )
+        chapter_ids.add(str(chapter["id"]))
+    elif kind == "beatRemove":
+        beat = payload["beat"]
+        chapter_id = str(beat["chapterId"])
+        where = "chapter_id=?"
+        args = (chapter_id,)
+        _park_siblings(conn, "beat", where, args)
+        _insert_rows(conn, "beat", [beat_row(beat, for_storage=True)])
+        _restore_sibling_order(
+            conn,
+            "beat",
+            where,
+            args,
+            str(beat["id"]),
+            int(beat["position"]),
+            payload["siblingsAfter"],
+        )
+        restored_beat_ids.add(str(beat["id"]))
     for row in snapshots:
         _insert_rows(conn, "card_snapshot", [row])
-        restored["snapshots"].append({"cardId": row["card_id"], "cardKind": row["card_kind"], "timePointId": row["time_point_id"], "text": row["text"]})
+        restored["snapshots"].append(
+            {
+                "cardId": row["card_id"],
+                "cardKind": row["card_kind"],
+                "timePointId": row["time_point_id"],
+                "text": row["text"],
+            }
+        )
     # 与 GET /work 共用转换，并在写入的同一连接上读取，避免另开连接造成快照漂移。
-    restored["timeNodes"] = [row for row in _load_time_nodes(conn)["timeNodes"] if row["id"] in time_ids]
-    restored["planNodes"] = [row for row in _load_plan_nodes(conn)["nodes"] if row["id"] in plan_ids]
-    restored["relations"] = [row for row in _load_cards(conn)["relations"] if row["id"] in relation_ids]
+    restored["timeNodes"] = [
+        row for row in _load_time_nodes(conn)["timeNodes"] if row["id"] in time_ids
+    ]
+    restored["planNodes"] = [
+        row for row in _load_plan_nodes(conn)["nodes"] if row["id"] in plan_ids
+    ]
+    restored["relations"] = [
+        row for row in _load_cards(conn)["relations"] if row["id"] in relation_ids
+    ]
+    loaded_chapters = _load_chapters(conn)["chapters"]
+    restored["chapters"] = [
+        row for row in loaded_chapters if row["id"] in chapter_ids
+    ]
+    for chapter in loaded_chapters:
+        for beat in chapter["beats"]:
+            if beat["id"] in restored_beat_ids:
+                restored["beats"].append({"chapterId": chapter["id"], **beat})
     return restored

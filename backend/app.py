@@ -110,6 +110,7 @@ from .plan_request_models import (
     TextRefPatch,
 )
 from .response_models import (
+    BeatDeletionResponse,
     CardExistenceImpact,
     CascadeDeletionResponse,
     ChangeItemView,
@@ -1081,7 +1082,7 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         if not isinstance(application, dict):
             return JSONResponse(status_code=409, content={"error":"no_application", "detail":"no_application"})
         kind = application.get("kind")
-        if kind not in {"timePointRemove", "planNodeRemove", "relationRemove"}:
+        if kind not in {"timePointRemove", "planNodeRemove", "relationRemove", "chapterRemove", "beatRemove"}:
             return JSONResponse(status_code=409, content={"error":"unsupported_kind", "detail":"unsupported_kind"})
         tombstone = get(selected, str(application.get("tombstoneId")))
         if tombstone is None or tombstone["kind"] != kind or tombstone["targetId"] != application.get("targetId"):
@@ -1218,8 +1219,12 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         return chapter_delete_impact(selected_package(package), chapter_id)
 
     @app.delete("/chapters/{chapter_id}", response_model=None, responses={200: {"model": ChapterCascadeDeletionResponse}})
-    def remove_chapter(chapter_id: str, package: str | None = None) -> dict[str, Any]:
-        return delete_chapter(str(selected_package(package)), chapter_id)
+    def remove_chapter(
+        chapter_id: str,
+        package: str | None = None,
+        tombstone: int = Query(0, ge=0, le=1),
+    ) -> dict[str, Any]:
+        return delete_chapter(str(selected_package(package)), chapter_id, tombstone=bool(tombstone))
 
     @app.patch("/chapters/{chapter_id}", response_model=None, responses={200: {"model": RevisionResponse}})
     def patch_chapter(chapter_id: str, body: ChapterPatch, package: str | None = None) -> dict[str, Any]:
@@ -1261,9 +1266,13 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             str(selected_package(package)), beat_id, body.model_dump(exclude_unset=True)
         )
 
-    @app.delete("/beats/{beat_id}", response_model=None, responses={200: {"model": DeletionResponse}})
-    def remove_beat(beat_id: str, package: str | None = None) -> dict[str, Any]:
-        return _manuscript.delete_beat(str(selected_package(package)), beat_id)
+    @app.delete("/beats/{beat_id}", response_model=None, responses={200: {"model": BeatDeletionResponse}})
+    def remove_beat(
+        beat_id: str,
+        package: str | None = None,
+        tombstone: int = Query(0, ge=0, le=1),
+    ) -> dict[str, Any]:
+        return _manuscript.delete_beat(str(selected_package(package)), beat_id, tombstone=bool(tombstone))
 
     @app.put("/chapters/{chapter_id}/beats/order", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_beat_order(

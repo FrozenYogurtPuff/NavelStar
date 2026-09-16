@@ -164,13 +164,20 @@ def chapter_delete_impact(package_path: str | Path, chapter_id: str) -> dict[str
     }
 
 
-def delete_chapter(package_path: str, chapter_id: str) -> dict[str, Any]:
+def delete_chapter(
+    package_path: str, chapter_id: str, *, tombstone: bool = False
+) -> dict[str, Any]:
+    from .tombstone import capture, save
+
+    payload: dict[str, Any] | None = None
     with _write_package(package_path) as conn:
         chapter = conn.execute(
             "SELECT id, volume_id FROM chapter WHERE id = ?", (chapter_id,)
         ).fetchone()
         if chapter is None:
             raise NotFoundError("no such chapter")
+        if tombstone:
+            payload = capture(conn, "chapterRemove", chapter_id)
         refs = [
             str(row[0])
             for row in conn.execute(
@@ -184,12 +191,31 @@ def delete_chapter(package_path: str, chapter_id: str) -> dict[str, Any]:
                 "SELECT id FROM beat WHERE chapter_id = ? ORDER BY position, id", (chapter_id,)
             )
         ]
-        conn.execute("DELETE FROM text_ref WHERE from_chapter_id = ? OR to_chapter_id = ?", (chapter_id, chapter_id))
+        conn.execute(
+            "DELETE FROM text_ref WHERE from_chapter_id = ? OR to_chapter_id = ?",
+            (chapter_id, chapter_id),
+        )
         conn.execute("DELETE FROM chapter WHERE id = ?", (chapter_id,))
         siblings = _ordered_ids(conn, "chapter", "volume_id IS ?", (chapter["volume_id"],))
         _set_order(conn, "chapter", "volume_id IS ?", (chapter["volume_id"],), siblings)
         revision = _bump(conn)
-    return {"revision": revision, "deleted": [chapter_id], "cleared": {"textRefs": refs, "beats": beats}}
+    result: dict[str, Any] = {
+        "revision": revision,
+        "deleted": [chapter_id],
+        "cleared": {"textRefs": refs, "beats": beats},
+    }
+    if payload is not None:
+        from .collab import _connect
+
+        with _connect(package_path) as collab_conn:
+            result["tombstoneId"] = save(
+                collab_conn,
+                kind="chapterRemove",
+                target_id=chapter_id,
+                payload=payload,
+            )
+            collab_conn.commit()
+    return result
 
 
 def relocate_chapter(package_path: str | Path, chapter_id: str, *, volume_id: str | None, ordered_sibling_ids: list[str]) -> dict[str, int]:
@@ -450,12 +476,19 @@ def update_beat(package_path: str, beat_id: str, changes: dict[str, Any]) -> dic
         return {"revision": revision}
 
 
-def delete_beat(package_path: str, beat_id: str) -> dict[str, Any]:
+def delete_beat(
+    package_path: str, beat_id: str, *, tombstone: bool = False
+) -> dict[str, Any]:
+    from .tombstone import capture, save
+
+    payload: dict[str, Any] | None = None
     with open_package(package_path) as conn:
         row = conn.execute("SELECT chapter_id FROM beat WHERE id = ?", (beat_id,)).fetchone()
         if row is None:
             raise NotFoundError("no such beat")
         with conn:
+            if tombstone:
+                payload = capture(conn, "beatRemove", beat_id)
             conn.execute("DELETE FROM beat WHERE id = ?", (beat_id,))
             survivors = conn.execute(
                 "SELECT id FROM beat WHERE chapter_id = ? ORDER BY position", (row["chapter_id"],)
@@ -469,7 +502,19 @@ def delete_beat(package_path: str, beat_id: str) -> dict[str, Any]:
                 [(index, survivor["id"]) for index, survivor in enumerate(survivors)],
             )
             revision = _bump_revision(conn)
-        return {"revision": revision, "deleted": [beat_id]}
+    result: dict[str, Any] = {"revision": revision, "deleted": [beat_id]}
+    if payload is not None:
+        from .collab import _connect
+
+        with _connect(package_path) as collab_conn:
+            result["tombstoneId"] = save(
+                collab_conn,
+                kind="beatRemove",
+                target_id=beat_id,
+                payload=payload,
+            )
+            collab_conn.commit()
+    return result
 
 
 def reorder_beats(package_path: str, chapter_id: str, beat_ids: list[str]) -> dict[str, Any]:

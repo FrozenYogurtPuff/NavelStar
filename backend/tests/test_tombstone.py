@@ -642,7 +642,7 @@ def test_restored_rows_required_groups() -> None:
     from backend.response_models import RestoredRows
 
     schema = RestoredRows.model_json_schema(by_alias=True)
-    groups = {"timeNodes", "planNodes", "relations", "snapshots", "timeLinks", "existence"}
+    groups = {"timeNodes", "planNodes", "relations", "chapters", "beats", "textRefs", "snapshots", "timeLinks", "existence"}
     assert set(schema.get("required", [])) == groups
 
 

@@ -55,6 +55,14 @@
     "outline",
     "rationale"
   ],
+  "propose_chapter_remove": [
+    "chapter_id",
+    "rationale"
+  ],
+  "propose_beat_remove": [
+    "beat_id",
+    "rationale"
+  ],
   "propose_beat_add": [
     "chapter_id",
     "after_id",

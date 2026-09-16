@@ -407,10 +407,21 @@ class RestoredExistence(ResponseModel):
     fields: RestoredExistenceFields
 
 
+class RestoredBeat(Beat):
+    chapter_id: str
+
+
+class RestoredTextRef(TextRef):
+    node_id: str
+
+
 class RestoredRows(ResponseModel):
     time_nodes: list[TimeNode]
     plan_nodes: list[PlanNode]
     relations: list[Relation]
+    chapters: list[Chapter]
+    beats: list[RestoredBeat]
+    text_refs: list[RestoredTextRef]
     snapshots: list[RestoredSnapshot]
     time_links: list[RestoredTimeLink]
     existence: list[RestoredExistence]
@@ -451,6 +462,11 @@ class ChapterCleared(ResponseModel):
 
 class ChapterCascadeDeletionResponse(DeletionResponse):
     cleared: ChapterCleared
+    tombstone_id: str | None = None
+
+
+class BeatDeletionResponse(DeletionResponse):
+    tombstone_id: str | None = None
 
 
 class DeleteImpact(ResponseModel):

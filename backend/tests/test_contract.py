@@ -201,14 +201,14 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
             "ChapterDeleteImpact", {"textRefs", "planNodes", "beats", "threads"}
         ),
         ("delete", "/chapters/{chapter_id}"): (
-            "ChapterCascadeDeletionResponse", {"revision", "deleted", "cleared"}
+            "ChapterCascadeDeletionResponse", {"revision", "deleted", "cleared", "tombstoneId"}
         ),
         ("put", "/chapters/{chapter_id}/text"): ("RevisionResponse", {"revision"}),
         ("put", "/volumes/{volume_id}/outline"): ("RevisionResponse", {"revision"}),
         ("put", "/chapters/{chapter_id}/outline"): ("RevisionResponse", {"revision"}),
         ("post", "/chapters/{chapter_id}/beats"): ("RevisionResponse", {"revision"}),
         ("patch", "/beats/{beat_id}"): ("RevisionResponse", {"revision"}),
-        ("delete", "/beats/{beat_id}"): ("DeletionResponse", {"revision", "deleted"}),
+        ("delete", "/beats/{beat_id}"): ("BeatDeletionResponse", {"revision", "deleted", "tombstoneId"}),
         ("put", "/chapters/{chapter_id}/beats/order"): ("RevisionResponse", {"revision"}),
         ("post", "/story-lines"): ("RevisionResponse", {"revision"}),
         ("get", "/story-lines/{line_id}/delete-impact"): (

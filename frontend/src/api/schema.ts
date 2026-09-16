@@ -1515,6 +1515,15 @@ export interface components {
              */
             tailFollowing: boolean;
         };
+        /** BeatDeletionResponse */
+        BeatDeletionResponse: {
+            /** Revision */
+            revision: number;
+            /** Deleted */
+            deleted: string[];
+            /** Tombstoneid */
+            tombstoneId?: string | null;
+        };
         /** BeatOrder */
         BeatOrder: {
             /** Beatids */
@@ -1704,6 +1713,8 @@ export interface components {
             /** Deleted */
             deleted: string[];
             cleared: components["schemas"]["ChapterCleared"];
+            /** Tombstoneid */
+            tombstoneId?: string | null;
         };
         /** ChapterCleared */
         ChapterCleared: {
@@ -2359,6 +2370,22 @@ export interface components {
             revision: number;
             restored: components["schemas"]["RestoredRows"];
         };
+        /** RestoredBeat */
+        RestoredBeat: {
+            /** Id */
+            id: string;
+            /** Position */
+            position: number;
+            /** Title */
+            title: string;
+            range: components["schemas"]["BeatTextRange"] | null;
+            /** Color */
+            color: string;
+            /** Tailfollowing */
+            tailFollowing: boolean;
+            /** Chapterid */
+            chapterId: string;
+        };
         /** RestoredExistence */
         RestoredExistence: {
             /**
@@ -2385,6 +2412,12 @@ export interface components {
             planNodes: components["schemas"]["PlanNode"][];
             /** Relations */
             relations: components["schemas"]["Relation"][];
+            /** Chapters */
+            chapters: components["schemas"]["Chapter"][];
+            /** Beats */
+            beats: components["schemas"]["RestoredBeat"][];
+            /** Textrefs */
+            textRefs: components["schemas"]["RestoredTextRef"][];
             /** Snapshots */
             snapshots: components["schemas"]["RestoredSnapshot"][];
             /** Timelinks */
@@ -2405,6 +2438,19 @@ export interface components {
             timePointId: string | null;
             /** Text */
             text: string;
+        };
+        /** RestoredTextRef */
+        RestoredTextRef: {
+            /** Id */
+            id: string;
+            /** Position */
+            position: number;
+            from: components["schemas"]["NarrativePoint-Output"];
+            to: components["schemas"]["NarrativePoint-Output"];
+            /** Timepointid */
+            timePointId: string | null;
+            /** Nodeid */
+            nodeId: string;
         };
         /** RestoredTimeLink */
         RestoredTimeLink: {
@@ -4938,6 +4984,7 @@ export interface operations {
         parameters: {
             query?: {
                 package?: string | null;
+                tombstone?: number;
             };
             header?: never;
             path: {
@@ -5193,6 +5240,7 @@ export interface operations {
         parameters: {
             query?: {
                 package?: string | null;
+                tombstone?: number;
             };
             header?: never;
             path: {
@@ -5208,7 +5256,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeletionResponse"];
+                    "application/json": components["schemas"]["BeatDeletionResponse"];
                 };
             };
             /** @description Validation Error */

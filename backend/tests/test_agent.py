@@ -992,7 +992,9 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
         "propose_chapter_rename": (agent_module.propose_chapter_rename_tool, {"chapter_id": "c1", "title": "新章名", "rationale": "r"}),
         "propose_chapter_move": (agent_module.propose_chapter_move_tool, {"chapter_id": "c1", "volume_id": "sf1", "after_id": None, "rationale": "r"}),
         "propose_chapter_add": (agent_module.propose_chapter_add_tool, {"volume_id": "sf1", "after_id": None, "title": "新增章", "text": "正文", "outline": "章纲", "rationale": "r"}),
+        "propose_chapter_remove": (agent_module.propose_chapter_remove_tool, {"chapter_id": "c1", "rationale": "r"}),
         "propose_beat_add": (agent_module.propose_beat_add_tool, {"chapter_id": "c1", "after_id": None, "title": "新增节拍", "range_text": None, "color": None, "tail_following": False, "rationale": "r"}),
+        "propose_beat_remove": (agent_module.propose_beat_remove_tool, {"beat_id": "b1", "rationale": "r"}),
         "propose_beat_move": (agent_module.propose_beat_move_tool, {"beat_id": "b1", "after_id": "b2", "rationale": "r"}),
         "propose_beat_range": (agent_module.propose_beat_range_tool, {"beat_id": "b1", "range_text": None, "rationale": "r"}),
     }
@@ -1030,7 +1032,7 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
         assert len(deps.tool_calls) == 1
         recorded.append(deps.tool_calls[0]["name"])
 
-    assert len(recorded) == 35
+    assert len(recorded) == 37
     assert sorted(observed["registered"]) == sorted(recorded), (
         f"模型看见的是 {observed['registered']}，落表的是 {recorded}；prd.md §3 按这二十个名字写死了摘要句式"
     )
@@ -1322,7 +1324,7 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     assert "伪造历史" not in rendered and "伪造工具返回" not in rendered
     assert "真实提问" in rendered and "作者确认清单：原样中文" in rendered
     tools = observed["tools"]
-    assert isinstance(tools, list) and len(tools) == 35
+    assert isinstance(tools, list) and len(tools) == 37
     assert {tool.name for tool in tools} >= {
         "propose_text_change", "propose_description_change",
     }
