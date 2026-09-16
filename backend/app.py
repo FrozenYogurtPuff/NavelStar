@@ -71,7 +71,7 @@ from .manuscript import (
     update_chapter,
 )
 from .manuscript_export import export_manuscript_text
-from .manuscript_structure import split_beat, split_chapter
+from .manuscript_structure import merge_chapters, split_beat, split_chapter
 from .materials import (
     MaterialConstraintError,
     create_material,
@@ -199,6 +199,11 @@ class ChapterSplitBody(StrictRequest):
     newChapterId: str
     offset: int
     newTitle: str
+
+
+class ChapterMergeBody(StrictRequest):
+    chapterIds: list[str]
+    keepChapterId: str
 
 
 class BeatSplitBody(StrictRequest):
@@ -1292,6 +1297,10 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     @app.post("/chapters", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_chapter(body: ChapterCreate, package: str | None = None) -> dict[str, int]:
         return create_chapter(str(selected_package(package)), body.model_dump())
+
+    @app.post("/chapters/merge", response_model=None, responses={200: {"model": ChapterStructureChange}})
+    def post_chapter_merge(body: ChapterMergeBody, package: str | None = None) -> dict[str, Any]:
+        return merge_chapters(str(selected_package(package)), body.chapterIds, body.keepChapterId)
 
     @app.post("/chapters/{chapter_id}/split", response_model=None, responses={200: {"model": ChapterStructureChange}})
     def post_chapter_split(chapter_id: str, body: ChapterSplitBody, package: str | None = None) -> dict[str, Any]:

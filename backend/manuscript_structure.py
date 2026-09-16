@@ -443,12 +443,81 @@ def split_chapter(package_path: str, chapter_id: str, offset: int, new_chapter_i
         return {"revision": revision, "before": before, "after": after}
 
 
+def merge_chapters(package_path: str, chapter_ids: list[str], keep_id: str) -> dict[str, Any]:
+    """Apply a planned adjacent chapter merge atomically and verify the result."""
+    from .plan import _bump, _write_package
+
+    with _write_package(package_path) as conn:
+        before = capture_chapter_structure(conn, chapter_ids)
+        planned = plan_chapter_merge(before, chapter_ids, keep_id)
+        siblings = before["siblings"]
+        selected_ids = set(chapter_ids)
+        deleted_ids = selected_ids - {keep_id}
+        beat_ids = [beat["id"] for beat in before["beats"]]
+
+        conn.executemany(
+            "UPDATE chapter SET position=? WHERE id=?",
+            [(-index - 1, chapter_id) for index, chapter_id in enumerate(siblings)],
+        )
+        conn.executemany(
+            "UPDATE beat SET position=? WHERE id=?",
+            [(-index - 1, beat_id) for index, beat_id in enumerate(beat_ids)],
+        )
+        kept = planned["chapters"][0]
+        conn.execute(
+            """UPDATE chapter
+               SET position=?, title=?, text=?, outline=?, time_point_id=?, version=version+1
+               WHERE id=?""",
+            (
+                kept["position"], kept["title"], kept["text"], kept["outline"],
+                kept["timePointId"], keep_id,
+            ),
+        )
+        conn.executemany(
+            "UPDATE beat SET chapter_id=?, position=?, range_start=?, range_end=? WHERE id=?",
+            [
+                (beat["chapterId"], beat["position"], beat["rangeStart"], beat["rangeEnd"], beat["id"])
+                for beat in planned["beats"]
+            ],
+        )
+        conn.executemany(
+            "UPDATE text_ref SET from_chapter_id=?, to_chapter_id=? WHERE id=?",
+            [
+                (ref["fromChapterId"], ref["toChapterId"], ref["id"])
+                for ref in planned["textRefs"]
+            ],
+        )
+        for chapter_id in deleted_ids:
+            if conn.execute("SELECT 1 FROM beat WHERE chapter_id=? LIMIT 1", (chapter_id,)).fetchone() is not None:
+                raise RuntimeError(f"chapter still has beats: {chapter_id}")
+            if conn.execute(
+                "SELECT 1 FROM text_ref WHERE from_chapter_id=? OR to_chapter_id=? LIMIT 1",
+                (chapter_id, chapter_id),
+            ).fetchone() is not None:
+                raise RuntimeError(f"chapter still has text references: {chapter_id}")
+        conn.executemany("DELETE FROM chapter WHERE id=?", [(chapter_id,) for chapter_id in deleted_ids])
+        conn.executemany(
+            "UPDATE chapter SET position=? WHERE id=?",
+            [(index, chapter_id) for index, chapter_id in enumerate(planned["siblings"])],
+        )
+        after = capture_chapter_structure(conn, [keep_id])
+        if after != planned:
+            raise RuntimeError("chapter merge write mismatch")
+        revision = _bump(conn)
+        return {"revision": revision, "before": before, "after": after}
+
+
 def plan_chapter_merge(structure: dict[str, Any], chapter_ids: list[str], keep_id: str) -> dict[str, Any]:
-    _merge_ids(chapter_ids, keep_id)
+    if len(chapter_ids) < 2:
+        raise StructureRuleError("too_few")
+    if len(set(chapter_ids)) != len(chapter_ids):
+        raise StructureRuleError("duplicate_ids")
     chosen = _selected(structure["chapters"], chapter_ids, "chapter")
     if any(row["volumeId"] != structure["volumeId"] for row in chosen):
         raise StructureRuleError("not_same_group")
     at = _adjacent(structure["siblings"], chapter_ids)
+    if keep_id not in chapter_ids:
+        raise StructureRuleError("keep_not_in_group")
     after = deepcopy(structure)
     kept = deepcopy(next(row for row in chosen if row["id"] == keep_id))
     kept["text"] = "".join(row["text"] for row in chosen)

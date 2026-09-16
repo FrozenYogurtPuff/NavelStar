@@ -201,6 +201,25 @@ def _post_split(client: TestClient, **body: Any) -> Any:
     return client.post("/chapters/c1/split", json=payload)
 
 
+def _seed_merge_route_case(seeded: Path) -> None:
+    with connect(seeded) as conn:
+        conn.execute("UPDATE chapter SET text='甲𠀀乙', version=4 WHERE id='c1'")
+        conn.execute("UPDATE chapter SET text='丙丁', version=7 WHERE id='c2'")
+        conn.execute("UPDATE beat SET range_start=0, range_end=3 WHERE id='b1'")
+        conn.execute("UPDATE beat SET range_start=0, range_end=2 WHERE id='b3'")
+        conn.execute(
+            "UPDATE text_ref SET from_chapter_id='c2', from_beat_id='b3', "
+            "to_chapter_id='c2', to_beat_id='b3' WHERE id='ref-n7-1'"
+        )
+        conn.commit()
+
+
+def _post_merge(client: TestClient, **body: Any) -> Any:
+    payload = {"chapterIds": ["c1", "c2"], "keepChapterId": "c2"}
+    payload.update(body)
+    return client.post("/chapters/merge", json=payload)
+
+
 def _post_beat_split(client: TestClient, beat_id: str = "b1", **body: Any) -> Any:
     payload = {"newBeatId": ROUTE_NEW_BEAT, "offset": 3, "newTitle": "后半拍"}
     payload.update(body)
@@ -501,6 +520,138 @@ def test_chapter_split_body_is_strict(seeded: Path) -> None:
     response = _post_split(client, unexpected=True)
     assert response.status_code == 422
     assert response.json()["error"] == "invalid_request"
+
+
+def test_chapter_merge_route_writes_plan(seeded: Path) -> None:
+    _seed_merge_route_case(seeded)
+    client = TestClient(create_app(seeded))
+    before = _get_work(client)
+    c1 = next(chapter for chapter in before["chapters"] if chapter["id"] == "c1")
+    c2 = next(chapter for chapter in before["chapters"] if chapter["id"] == "c2")
+    response = _post_merge(client)
+
+    assert response.status_code == 200
+    body = response.json()
+    actual = _get_work(client)
+    after_chapters = {chapter["id"]: chapter for chapter in actual["chapters"]}
+    assert after_chapters["c2"]["text"] == c1["text"] + c2["text"]
+    assert after_chapters["c2"]["version"] == c2["version"] + 1
+    assert "c1" not in after_chapters
+    beats = [
+        (chapter["id"], beat)
+        for chapter in actual["chapters"]
+        for beat in chapter["beats"]
+        if beat["id"] in {"b1", "b2", "b3"}
+    ]
+    assert [(chapter_id, beat["id"], beat["position"], beat.get("range")) for chapter_id, beat in beats] == [
+        ("c2", "b1", 0, {"start": 0, "end": 3}),
+        ("c2", "b2", 1, None),
+        ("c2", "b3", 2, {"start": utf16_len(c1["text"]), "end": utf16_len(c1["text"]) + 2}),
+    ]
+    references = {ref["id"]: ref for node in actual["nodes"] for ref in node["textRefs"]}
+    assert references["ref-n7-1"]["from"]["chapterId"] == "c2"
+    assert references["ref-n7-1"]["to"]["chapterId"] == "c2"
+    assert [chapter["id"] for chapter in actual["chapters"][:3]] == ["c2", "c3", "c4"]
+    assert actual["revision"] == before["revision"] + 1
+    assert body["revision"] == actual["revision"]
+    assert body["after"] == _structure_from_work(actual, ["c2"])
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        ({"chapterIds": ["c1", "c3"]}, "not_adjacent_in_order"),
+        ({"chapterIds": ["c2", "c1"]}, "not_adjacent_in_order"),
+        ({"chapterIds": ["c1", "c2"], "keepChapterId": "c3"}, "keep_not_in_group"),
+        ({"chapterIds": ["c1"]}, "too_few"),
+        ({"chapterIds": ["c1", "c1"]}, "duplicate_ids"),
+        ({"chapterIds": ["c1", "c7"]}, "not_same_group"),
+    ],
+)
+def test_chapter_merge_rejects_rule(seeded: Path, body: dict[str, Any], reason: str) -> None:
+    _seed_merge_route_case(seeded)
+    client = TestClient(create_app(seeded))
+    before = _get_work(client)
+    payload = {"chapterIds": ["c1", "c2"], "keepChapterId": "c2"}
+    payload.update(body)
+    response = client.post("/chapters/merge", json=payload)
+    assert response.status_code == 422
+    assert response.json()["detail"] == reason
+    assert _get_work(client) == before
+
+
+def test_chapter_merge_unknown_chapter(seeded: Path) -> None:
+    _seed_merge_route_case(seeded)
+    client = TestClient(create_app(seeded))
+    before = _get_work(client)
+    response = client.post("/chapters/merge", json={"chapterIds": ["c1", "missing"], "keepChapterId": "c1"})
+    assert response.status_code == 404
+    assert response.json()["error"] == "not_found"
+    assert _get_work(client) == before
+
+
+def test_chapter_merge_body_is_strict(seeded: Path) -> None:
+    response = _post_merge(TestClient(create_app(seeded)), unexpected=True)
+    assert response.status_code == 422
+    assert response.json()["error"] == "invalid_request"
+
+
+def test_chapter_merge_transaction_rolls_back(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import backend.plan as plan_module
+
+    _seed_merge_route_case(seeded)
+    original_write_package = plan_module._write_package
+
+    class FailingReferenceWrite:
+        def __init__(self, conn: Any) -> None:
+            self.conn = conn
+
+        def execute(self, *args: Any, **kwargs: Any) -> Any:
+            return self.conn.execute(*args, **kwargs)
+
+        def executemany(self, sql: str, values: Any) -> Any:
+            if sql.startswith("UPDATE text_ref SET"):
+                raise RuntimeError("reference write failed")
+            return self.conn.executemany(sql, values)
+
+    @contextmanager
+    def fail_reference_write(package: str | Path) -> Iterator[FailingReferenceWrite]:
+        with original_write_package(package) as conn:
+            yield FailingReferenceWrite(conn)
+
+    monkeypatch.setattr(plan_module, "_write_package", fail_reference_write)
+    client = TestClient(create_app(seeded), raise_server_exceptions=False)
+    before = _get_work(client)
+    response = _post_merge(client)
+    assert response.status_code == 500
+    after = _get_work(client)
+    assert after["revision"] == before["revision"]
+    assert any(chapter["id"] == "c1" for chapter in after["chapters"])
+    assert next(chapter["text"] for chapter in after["chapters"] if chapter["id"] == "c2") == "丙丁"
+
+
+def test_chapter_merge_write_mismatch_is_500(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import backend.manuscript_structure as structure_module
+
+    _seed_merge_route_case(seeded)
+    original_capture = structure_module.capture_chapter_structure
+    calls = 0
+
+    def mismatched_capture(conn: Any, chapter_ids: list[str]) -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
+        captured = original_capture(conn, chapter_ids)
+        if calls == 2:
+            captured["chapters"][0]["text"] += "错"
+        return captured
+
+    monkeypatch.setattr(structure_module, "capture_chapter_structure", mismatched_capture)
+    client = TestClient(create_app(seeded), raise_server_exceptions=False)
+    before = _get_work(client)
+    response = _post_merge(client)
+    assert response.status_code == 500
+    assert calls == 2
+    assert _get_work(client) == before
 
 
 def test_split_transaction_rolls_back(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:

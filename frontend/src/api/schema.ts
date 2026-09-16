@@ -957,6 +957,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/chapters/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Chapter Merge */
+        post: operations["post_chapter_merge_chapters_merge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/chapters/{chapter_id}/split": {
         parameters: {
             query?: never;
@@ -1924,6 +1941,13 @@ export interface components {
             volumeId: string | null;
             /** Orderedsiblingids */
             orderedSiblingIds: string[];
+        };
+        /** ChapterMergeBody */
+        ChapterMergeBody: {
+            /** Chapterids */
+            chapterIds: string[];
+            /** Keepchapterid */
+            keepChapterId: string;
         };
         /** ChapterPatch */
         ChapterPatch: {
@@ -5223,6 +5247,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_chapter_merge_chapters_merge_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChapterMergeBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChapterStructureChange"];
                 };
             };
             /** @description Validation Error */
