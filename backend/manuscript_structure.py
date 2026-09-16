@@ -11,6 +11,14 @@ from .plan import StructureRuleError, _validate_id
 from .storage import NotFoundError, normalize_chapter_title
 
 
+class StructureModified(Exception):
+    """The adopted structure no longer matches the work and cannot be restored."""
+
+    def __init__(self, *reasons: str) -> None:
+        self.reasons = list(reasons) or ["structure changed"]
+        super().__init__(*self.reasons)
+
+
 def chapter_row(row: Mapping[str, Any], *, for_storage: bool = False) -> dict[str, Any]:
     """Translate one chapter between SQLite columns and the ChapterRow contract."""
     if for_storage:
@@ -239,7 +247,7 @@ def restore_chapter_split(package_path: str, application: Mapping[str, Any]) -> 
                 reasons.append("chapter structure changed")
             if not reasons:
                 reasons.append("chapter structure changed")
-            raise ValueError(*reasons)
+            raise StructureModified(*reasons)
 
         new_ids = after_ids - before_ids
         siblings = before["siblings"]
@@ -305,6 +313,68 @@ def restore_chapter_split(package_path: str, application: Mapping[str, Any]) -> 
         restored = capture_chapter_structure(conn, list(before_ids))
         if restored != before:
             raise RuntimeError("chapter split restore write mismatch")
+        revision = _bump(conn)
+        return {"revision": revision, "restored": restored}
+
+
+def restore_beat_split(package_path: str, application: Mapping[str, Any]) -> dict[str, Any]:
+    """Undo one adopted beat split without overwriting later edits."""
+    from .plan import _bump, _write_package
+
+    before = application["before"]
+    after = application["after"]
+    chapter_id = str(after["chapterId"])
+    beat_id = str(application["beatId"])
+    new_beat_id = str(application["newBeatId"])
+
+    with _write_package(package_path) as conn:
+        current = capture_beat_structure(conn, chapter_id, [beat_id, new_beat_id])
+        if current != after:
+            raise StructureModified("beat structure changed")
+
+        before_beats = list(before["beats"])
+        conn.executemany(
+            "UPDATE beat SET position=? WHERE id=?",
+            [(-index - 1, beat["id"]) for index, beat in enumerate(current["beats"])],
+        )
+        original = next((beat for beat in before_beats if beat["id"] == beat_id), None)
+        if original is None:
+            raise StructureModified("original beat missing")
+        conn.execute(
+            """UPDATE beat
+               SET chapter_id=?, position=?, title=?, range_start=?, range_end=?, color=?, tail_following=?
+               WHERE id=?""",
+            (
+                original["chapterId"], original["position"], original["title"], original["rangeStart"],
+                original["rangeEnd"], original["color"], int(original["tailFollowing"]), beat_id,
+            ),
+        )
+        conn.executemany(
+            """UPDATE text_ref
+               SET node_id=?, position=?, from_chapter_id=?, from_beat_id=?,
+                   to_chapter_id=?, to_beat_id=?, time_point_id=?
+               WHERE id=?""",
+            [
+                (
+                    ref["nodeId"], ref["position"], ref["fromChapterId"], ref["fromBeatId"],
+                    ref["toChapterId"], ref["toBeatId"], ref["timePointId"], ref["id"],
+                )
+                for ref in before["textRefs"]
+            ],
+        )
+        if conn.execute(
+            "SELECT 1 FROM text_ref WHERE from_beat_id=? OR to_beat_id=? LIMIT 1",
+            (new_beat_id, new_beat_id),
+        ).fetchone() is not None:
+            raise RuntimeError(f"beat still has text references: {new_beat_id}")
+        conn.execute("DELETE FROM beat WHERE id=?", (new_beat_id,))
+        conn.executemany(
+            "UPDATE beat SET position=? WHERE id=?",
+            [(index, beat["id"]) for index, beat in enumerate(before_beats)],
+        )
+        restored = capture_beat_structure(conn, chapter_id, [beat_id])
+        if restored != before:
+            raise RuntimeError("beat split restore write mismatch")
         revision = _bump(conn)
         return {"revision": revision, "restored": restored}
 

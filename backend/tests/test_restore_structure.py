@@ -16,6 +16,7 @@ from backend.history import list_versions
 from backend.storage import connect, load_work
 
 NEW_CHAPTER_ID = "01J00000000000000000000000"
+NEW_BEAT_ID = "01J00000000000000000000001"
 
 
 def _split_application(package: Path) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -140,6 +141,132 @@ def test_restore_structure_skips_history_guard(seeded: Path) -> None:
     )
     assert ordinary.status_code == 200
     assert len([row for row in list_versions(seeded) if row["source"] == "session"]) == len(session_versions_before) + 1
+
+
+def _beat_split_application(package: Path) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    client = TestClient(create_app(package))
+    with connect(package) as conn:
+        conn.execute(
+            "UPDATE text_ref SET from_beat_id='b6', to_beat_id='b6' WHERE id='ref-n5-1'"
+        )
+        conn.execute(
+            "INSERT INTO beat(id, chapter_id, position, title, range_start, range_end, color, tail_following) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            ("b7", "c3", 3, "后续", None, None, "#3cb371", 1),
+        )
+        conn.commit()
+    before_work = load_work(package)
+    response = client.post(
+        "/beats/b6/split",
+        json={"offset": 151, "newBeatId": NEW_BEAT_ID, "newTitle": "信尾"},
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    application = {
+        "kind": "beatSplit", "beatId": "b6", "newBeatId": NEW_BEAT_ID,
+        "offset": 151, "newTitle": "信尾", "before": result["before"], "after": result["after"],
+    }
+    return application, result, before_work
+
+
+def _adopt_beat_split(package: Path, application: dict[str, Any]) -> str:
+    item = append_item(
+        package, thread_id="restore-beat-test", round_id=str(uuid4()), kind="beat.split",
+        target={"chapterId": "c3", "beatId": "b6"}, payload={
+            "chapterId": "c3", "beatId": "b6", "newBeatId": NEW_BEAT_ID,
+            "offset": 151, "newTitle": "信尾",
+        }, rationale="test", base={},
+    )
+    adopted = update_status(package, item["id"], "adopted", application)
+    assert adopted["status"] == "adopted"
+    return item["id"]
+
+
+def test_restore_structure_undoes_beat_split(seeded: Path) -> None:
+    application, split_result, before_work = _beat_split_application(seeded)
+    item_id = _adopt_beat_split(seeded, application)
+    before_restore_revision = split_result["revision"]
+    chapter_before = next(chapter for chapter in before_work["chapters"] if chapter["id"] == "c3")
+    response = TestClient(create_app(seeded)).post(f"/change-items/{item_id}/restore-structure")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["restored"] == application["before"]
+    after_work = load_work(seeded)
+    chapter_after = next(chapter for chapter in after_work["chapters"] if chapter["id"] == "c3")
+    assert NEW_BEAT_ID not in {beat["id"] for beat in chapter_after["beats"]}
+    assert next(beat for beat in chapter_after["beats"] if beat["id"] == "b6")["range"] == next(
+        beat for beat in chapter_before["beats"] if beat["id"] == "b6"
+    )["range"]
+    assert next(beat for beat in chapter_after["beats"] if beat["id"] == "b6")["tailFollowing"] == next(
+        beat for beat in chapter_before["beats"] if beat["id"] == "b6"
+    )["tailFollowing"]
+    assert next(beat for beat in chapter_after["beats"] if beat["id"] == "b7")["position"] == next(
+        beat for beat in chapter_before["beats"] if beat["id"] == "b7"
+    )["position"]
+    with connect(seeded) as conn:
+        ref = dict(conn.execute("SELECT * FROM text_ref WHERE id='ref-n5-1'").fetchone())
+        assert ref["to_beat_id"] == "b6"
+    assert body["revision"] == before_restore_revision + 1
+    assert chapter_after["text"] == chapter_before["text"]
+    assert chapter_after["version"] == chapter_before["version"]
+
+
+def test_restore_structure_blocked_when_beat_changed(seeded: Path) -> None:
+    application, _, _ = _beat_split_application(seeded)
+    item_id = _adopt_beat_split(seeded, application)
+    changed = TestClient(create_app(seeded)).patch(
+        f"/beats/{NEW_BEAT_ID}", json={"range": {"start": 152, "end": 242}}
+    )
+    assert changed.status_code == 200, changed.text
+    after_change = load_work(seeded)
+    response = TestClient(create_app(seeded)).post(f"/change-items/{item_id}/restore-structure")
+    assert response.status_code == 409
+    assert response.json()["error"] == "already_modified"
+    assert load_work(seeded) == after_change
+
+
+def test_restore_structure_beat_readback_mismatch_is_500(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    application, _, _ = _beat_split_application(seeded)
+    item_id = _adopt_beat_split(seeded, application)
+    import backend.manuscript_structure as structure
+
+    original = structure.capture_beat_structure
+    calls = 0
+
+    def altered(conn: Any, chapter_id: str, beat_ids: list[str]) -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
+        result = original(conn, chapter_id, beat_ids)
+        if calls >= 2:
+            result["chapterId"] = "mutation"
+        return result
+
+    monkeypatch.setattr(structure, "capture_beat_structure", altered)
+    before = load_work(seeded)
+    response = TestClient(create_app(seeded), raise_server_exceptions=False).post(
+        f"/change-items/{item_id}/restore-structure"
+    )
+    assert response.status_code == 500
+    assert load_work(seeded) == before
+    assert NEW_BEAT_ID in {beat["id"] for chapter in load_work(seeded)["chapters"] for beat in chapter["beats"]}
+
+
+def test_restore_structure_unexpected_value_error_is_500(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    application, _ = _split_application(seeded)
+    item_id = _adopt(seeded, application)
+    import backend.manuscript_structure as structure
+
+    def boom(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        raise ValueError("boom")
+
+    monkeypatch.setattr(structure, "restore_chapter_split", boom)
+    before = load_work(seeded)
+    response = TestClient(create_app(seeded), raise_server_exceptions=False).post(
+        f"/change-items/{item_id}/restore-structure"
+    )
+    assert response.status_code == 500
+    assert response.text == "Internal Server Error"
+    assert load_work(seeded) == before
 
 
 def test_restore_structure_readback_mismatch_is_500(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -2551,7 +2551,8 @@ export interface components {
         RestoreStructureResponse: {
             /** Revision */
             revision: number;
-            restored: components["schemas"]["ChapterStructure"];
+            /** Restored */
+            restored: components["schemas"]["ChapterStructure"] | components["schemas"]["BeatStructure"];
         };
         /** RestoredBeat */
         RestoredBeat: {

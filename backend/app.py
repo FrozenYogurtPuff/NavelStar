@@ -1153,7 +1153,11 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     @app.post("/change-items/{item_id}/restore-structure", response_model=None, responses={200: {"model": RestoreStructureResponse}})
     def post_restore_structure(item_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
         from .change_set import get_item
-        from .manuscript_structure import restore_chapter_split
+        from .manuscript_structure import (
+            StructureModified,
+            restore_beat_split,
+            restore_chapter_split,
+        )
 
         selected = str(selected_package(package))
         item = get_item(selected, item_id)
@@ -1166,14 +1170,17 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         application = item.get("application")
         if not isinstance(application, dict):
             return JSONResponse(status_code=409, content={"error": "no_application", "detail": "no_application"})
-        if application.get("kind") != "chapterSplit":
+        kind = application.get("kind")
+        if kind not in {"chapterSplit", "beatSplit"}:
             return JSONResponse(status_code=409, content={"error": "unsupported_kind", "detail": "unsupported_kind"})
         try:
+            if kind == "beatSplit":
+                return restore_beat_split(selected, application)
             return restore_chapter_split(selected, application)
         except RuntimeError as exc:
             return JSONResponse(status_code=500, content={"error": "internal_server_error", "detail": str(exc)})
-        except ValueError as exc:
-            return JSONResponse(status_code=409, content={"error": "already_modified", "detail": list(exc.args) if exc.args else [str(exc)]})
+        except StructureModified as exc:
+            return JSONResponse(status_code=409, content={"error": "already_modified", "detail": exc.reasons})
 
     @app.patch("/change-items/{item_id}/payload", response_model=None, responses={200: {"model": ChangeItemView}})
     def patch_change_item_payload(
